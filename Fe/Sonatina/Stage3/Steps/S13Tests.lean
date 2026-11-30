@@ -8,7 +8,8 @@ At the interpreter: `S13.check` on the real record of FeConstant, FeScalarStore 
 corpus v14 writes them at `-O0` (`S13Tests/*.O0.sidecar.json`, sidecar version 7), both
 sections, accepts; mutants made by editing the objects the reader builds from the record (the
 record's `lowered` functions, or the functions of `source_ir`) are each rejected for the reason
-they should be (`S13.why`); a hand-written pair with phis, and its mutants, as text; and the
+they should be (`S13.why`, among them a pre-split object whose fixed memory limit is not the
+output's); a hand-written pair with phis, and its mutants, as text; and the
 reader's own checks.  The count over the whole `-O0` corpus is `scripts/S13Count.lean`.
 -/
 
@@ -150,7 +151,13 @@ def mutants (get : H.Object → HSection) (set : H.Object → HSection → H.Obj
    ("the entry function", "entry", some (h, set h' { S' with entry := S'.entry ++ "_" })),
    ("a symbol", "symbols", some (h, set h' { S' with symbols := ("x", 0, 0) :: S'.symbols })),
    ("a struct type", "struct types", some (h, set h' { S' with
-      module := { S'.module with structs := ("x", []) :: S'.module.structs } }))]
+      module := { S'.module with structs := ("x", []) :: S'.module.structs } })),
+   ("a fixed memory limit of the record that differs", "fixed limit",
+      some (set h { S with module := { S.module with fixedLimit := some 0x100 } }, h')),
+   ("no fixed memory limit of the record", "fixed limit",
+      some (set h { S with module := { S.module with fixedLimit := none } }, h')),
+   ("a fixed memory limit of the output that differs", "fixed limit",
+      some (h, set h' { S' with module := { S'.module with fixedLimit := some 0x100 } }))]
 
 /-- Every mutant of `n`'s section is rejected for its reason. -/
 def mutantsReject (n : String) (sec : String) (get : H.Object → HSection)

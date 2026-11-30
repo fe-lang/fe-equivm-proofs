@@ -8,13 +8,14 @@ Slice 1 (`slice1_sound`) says the bytes refine the handover object `h'`, the IR 
 compiler's last critical-edge split.  `S13.check h h'` says `h'` is `h` with some functions
 edge-split, so that the bytes refine `h`, the IR before the split (`slice2_sound`).
 
-`S13.secCheck S S'`: the section `S'` has the entry, symbols and struct types of `S`, and each of
-its functions is the function of its name in `S` (unchanged) or an edge split of it that
-`checkEdgeSplitH` accepts.  It establishes the hypotheses of `Cfg.edgeSplitH_stepRefines`
-(`secCheck_sound`), and `S13.check` asks it of both sections (`check_sound`: `ObjRefines`).  A
-function of `S` that `S'` lacks is not asked about: no run of `S'` calls it.  Nothing is asked
-of the module's declared fixed memory limit either: H's semantics does not read it
-(`HSection.ctx`).
+`S13.secCheck S S'`: the section `S'` has the entry, symbols, struct types and declared fixed
+memory limit of `S`, and each of its functions is the function of its name in `S` (unchanged) or an
+edge split of it that `checkEdgeSplitH` accepts.  It establishes the hypotheses of
+`Cfg.edgeSplitH_stepRefines` (`secCheck_sound`), and `S13.check` asks it of both sections
+(`check_sound`: `ObjRefines`).  A function of `S` that `S'` lacks is not asked about: no run of
+`S'` calls it.  The fixed memory limit is not a hypothesis of the proof (H's semantics does not read
+it, `HSection.ctx`), but Slice 1 requires `some 0` of `h'` (`placeSec`), and `h` carries the same
+header, so that the facts about `h` are those about `h'`.
 
 As in Slice 1 (review 27 M1), `h` is whatever the trusted reader builds from the sidecar
 (`S13.before`, `Stage3/Steps/S13Read.lean`): nothing ties it to S12's real output until Slice 3
@@ -28,9 +29,10 @@ open Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Steps Ethereum Ethereum.EVM
 namespace S13
 
 /-- Section `S'` is section `S`'s with each function the same or an edge split the check accepts,
-    and the same entry, symbols and struct types. -/
+    and the same entry, symbols, struct types and fixed memory limit. -/
 def secCheck (S S' : HSection) : Bool :=
   S'.entry == S.entry && S'.symbols == S.symbols && S'.module.structs == S.module.structs &&
+    S'.module.fixedLimit == S.module.fixedLimit &&
     S'.module.funcs.all fun f' => match S.module.func? f'.name with
       | none => false
       | some f => decide (f' = f) || Cfg.checkEdgeSplitH f f'
@@ -41,7 +43,7 @@ def check (h h' : H.Object) : Bool :=
 
 theorem secCheck_sound {S S' : HSection} (h : secCheck S S' = true) : StepRefines S S' := by
   simp only [secCheck, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
-  obtain ⟨⟨⟨hentry, hsym⟩, hstr⟩, hf⟩ := h
+  obtain ⟨⟨⟨⟨hentry, hsym⟩, hstr⟩, -⟩, hf⟩ := h
   refine Cfg.edgeSplitH_stepRefines hentry hsym hstr fun g f' hg => ?_
   have hname : f'.name = g := by simpa using List.find?_some hg
   have hc := hf f' (List.mem_of_find?_eq_some hg)
