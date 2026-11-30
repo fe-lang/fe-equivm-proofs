@@ -34,15 +34,82 @@ open Fe.Sonatina
 variable {F B S T : Type}
 
 /-- What the check reads of a pair of functions: the input's and the output's blocks by id, and
-    the output's terminator slots (block and target). -/
+    for each block the output's terminator slots target, the one block they are slots of
+    (`predsOf`). -/
 structure ESCtx (Blk : Type) where
   B : Steps.NatMap Blk
   B' : Steps.NatMap Blk
-  slots : List (Nat × Nat)
+  preds : Steps.NatMap (Option Nat)
+
+/-- The entry of a target after one more slot to it, from the block `p`, given its entry before:
+    `some p` if it had none or `some p`, none (several sources) otherwise. -/
+def ESCtx.predNext (p : Nat) : Option (Option Nat) → Option Nat
+  | none => some p
+  | some (some q) => if q == p then some q else none
+  | some none => none
+
+/-- The sources of output slots `(block, target)`, by target, in one pass: a target's entry is
+    `some p` if every slot to it is from the block `p`, none if slots from two blocks target it,
+    and absent if no slot does (`predsOf_spec`). -/
+def ESCtx.predsOf (slots : List (Nat × Nat)) : Steps.NatMap (Option Nat) :=
+  slots.foldl (fun m s => m.insert s.2 (ESCtx.predNext s.1 (m.find? s.2))) .empty
+
+theorem ESCtx.foldl_predNext_find (n : Nat) :
+    ∀ (slots : List (Nat × Nat)) (m : Steps.NatMap (Option Nat)),
+      (slots.foldl (fun m s => m.insert s.2 (ESCtx.predNext s.1 (m.find? s.2))) m).find? n =
+        ((slots.filter (·.2 == n)).map (·.1)).foldl (fun o p => some (ESCtx.predNext p o))
+          (m.find? n)
+  | [], m => rfl
+  | s :: rest, m => by
+    rw [List.foldl_cons, ESCtx.foldl_predNext_find n rest, List.filter_cons]
+    by_cases h : s.2 = n
+    · simp [h, Steps.NatMap.find?_insert]
+    · simp [h, Steps.NatMap.find?_insert, Ne.symm h]
+
+theorem ESCtx.foldl_predNext_getD (p : Nat) : ∀ (ps : List Nat) (o : Option (Option Nat)),
+    (ps.foldl (fun o q => some (ESCtx.predNext q o)) o).getD none = some p ↔
+      ((o = none ∧ ps ≠ [] ∧ ∀ q ∈ ps, q = p) ∨ (o = some (some p) ∧ ∀ q ∈ ps, q = p))
+  | [], o => by
+    cases o with
+    | none => simp
+    | some e => simp [eq_comm]
+  | q :: rest, o => by
+    rw [List.foldl_cons, ESCtx.foldl_predNext_getD p rest]
+    rcases o with _ | _ | r <;> simp [ESCtx.predNext]
+    constructor
+    · rintro ⟨⟨h1, h2⟩, h3⟩
+      exact ⟨h2, h1.symm.trans h2, h3⟩
+    · rintro ⟨h1, h2, h3⟩
+      exact ⟨⟨h1.trans h2.symm, h1⟩, h3⟩
+
+/-- `predsOf slots` maps `n` to `some p` exactly where `p` is the one block with a slot to `n`. -/
+theorem ESCtx.predsOf_spec (slots : List (Nat × Nat)) (n p : Nat) :
+    ((ESCtx.predsOf slots).find? n).getD none = some p ↔
+      (p, n) ∈ slots ∧ ∀ q, (q, n) ∈ slots → q = p := by
+  have key : ∀ q, q ∈ (slots.filter (·.2 == n)).map (·.1) ↔ (q, n) ∈ slots := fun q => by
+    simp only [List.mem_map, List.mem_filter, beq_iff_eq]
+    constructor
+    · rintro ⟨⟨a, b⟩, ⟨hm, hb⟩, rfl⟩
+      simp only at hb
+      subst hb
+      exact hm
+    · intro h
+      exact ⟨(q, n), ⟨h, rfl⟩, rfl⟩
+  unfold ESCtx.predsOf
+  rw [ESCtx.foldl_predNext_find, Steps.NatMap.find?_empty, ESCtx.foldl_predNext_getD]
+  simp only [reduceCtorEq, false_and, or_false, true_and]
+  constructor
+  · rintro ⟨hne, hall⟩
+    obtain ⟨q, hq⟩ := List.exists_mem_of_ne_nil _ hne
+    have := hall q hq
+    subst this
+    exact ⟨(key q).1 hq, fun q' hq' => hall q' ((key q').2 hq')⟩
+  · rintro ⟨hp, hall⟩
+    exact ⟨List.ne_nil_of_mem ((key p).2 hp), fun q hq => hall q ((key q).1 hq)⟩
 
 def ESCtx.of (Y : Syn F B S T) (f f' : F) : ESCtx B :=
   ⟨.ofListBy Y.bid (Y.blocks f), .ofListBy Y.bid (Y.blocks f'),
-    (Y.blocks f').flatMap fun b => (Y.succs (Y.term b)).map (Y.bid b, ·)⟩
+    ESCtx.predsOf ((Y.blocks f').flatMap fun b => (Y.succs (Y.term b)).map (Y.bid b, ·))⟩
 
 namespace ESCtx
 
@@ -51,11 +118,17 @@ variable (Y : Syn F B S T) (X : ESCtx B)
 /-- An input block. -/
 def orig (id : Nat) : Bool := (X.B.find? id).isSome
 
-/-- The one block whose output slots target `n` (one or more of them). -/
-def predOf (n : Nat) : Option Nat :=
-  match ((X.slots.filter (·.2 == n)).map (·.1)).eraseDups with
-  | [p] => some p
-  | _ => none
+/-- The one block whose output slots target `n` (one or more of them): `predOf_of`. -/
+def predOf (n : Nat) : Option Nat := (X.preds.find? n).getD none
+
+/-- In the context of a pair of functions, `p` is `predOf n` exactly where some output slot of
+    block `p` targets `n`, and every output slot targeting `n` is of `p`. -/
+theorem predOf_of (f f' : F) (n p : Nat) :
+    (ESCtx.of Y f f').predOf n = some p ↔
+      (p, n) ∈ (Y.blocks f').flatMap (fun b => (Y.succs (Y.term b)).map (Y.bid b, ·)) ∧
+        ∀ q, (q, n) ∈ (Y.blocks f').flatMap (fun b => (Y.succs (Y.term b)).map (Y.bid b, ·)) →
+          q = p :=
+  ESCtx.predsOf_spec _ n p
 
 /-- `n` is a new block that only jumps to the input block `t`. -/
 def split (n t : Nat) : Bool :=
