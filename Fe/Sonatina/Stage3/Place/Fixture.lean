@@ -5,7 +5,7 @@ import Fe.Sonatina.Steps.Machine
 /-!
 # Fixtures for the S14 check
 
-`place_fixture name "sidecar" "section"` defines, from a sidecar file of version 6 (path from
+`place_fixture name "sidecar" "section"` defines, from a sidecar file of version 7 (path from
 the project root), `name.src : HSection` (the section's `source_ir`, read by
 `H.Parse.objectOfSidecar`), `name.low : Module` (the lowered machine IR, `s.asLowered`),
 `name.efp : Option Nat` and `name.rec : Record` (the section's placement record, read by
@@ -68,7 +68,7 @@ def slice1FixtureOf (text : String) : Except String (Sidecar × H.Object × Reco
     return (← placementOf text sec).record.withHints hs (s.asLowered.machineOf sec)
   return (s, h, ← recOf "runtime" h.runtime, ← recOf "init" h.init)
 
-/-- `slice1_fixture name "sidecar"` defines, from a sidecar file of version 6 (path from the
+/-- `slice1_fixture name "sidecar"` defines, from a sidecar file of version 7 (path from the
     project root), `name.s : Sidecar` (`Parse.parseSidecar`), `name.h : H.Object`
     (`H.Parse.objectOfSidecar`), and `name.rr`, `name.ri : Record`, the placement records of its
     runtime and init sections (`placementOf`, `Record.withHints`): the arguments of
