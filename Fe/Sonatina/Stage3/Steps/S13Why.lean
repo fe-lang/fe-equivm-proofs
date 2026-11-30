@@ -1,0 +1,65 @@
+import Fe.Sonatina.Stage3.Steps.S13
+
+/-!
+# Why `S13.check` rejects (a diagnostic)
+
+`S13.secWhy S S'` is `none` exactly when `S13.secCheck S S'` holds (`S13.Tests` tests that it
+agrees with it), and otherwise the first reason it fails, as a category and a detail, following
+`secCheck` and the generic `Cfg.checkEdgeSplit`.  Nothing here is proved or used by a theorem:
+the tests and the corpus count (`scripts/S13Count.lean`) print it.
+-/
+
+namespace Fe.Sonatina.Stage3.Place.S13
+
+open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
+
+/-- Why `checkEdgeSplitH f f'` fails at the block `b'` of `f'`, as a category and a detail. -/
+def whyBlock (X : ESCtx HBlock) (b' : HBlock) : Option (String × String) :=
+  match X.B.find? b'.id with
+  | some b =>
+    if !decide (b'.body = b.body) then some ("statements differ", s!"block{b'.id}")
+    else if !X.phisOk b'.phis b.phis then some ("phis differ", s!"block{b'.id}")
+    else if !hSyn.termRel (X.tgt hSyn b.id) b'.term b.term then
+      some ("terminator differs", s!"block{b'.id}")
+    else none
+  | none =>
+    if !b'.phis.isEmpty || !b'.body.isEmpty then
+      some ("new block has phis or statements", s!"block{b'.id}")
+    else if !hSyn.jumpTo b'.term (X.split hSyn b'.id) then
+      some ("new block is not a jump to an input block", s!"block{b'.id}")
+    else if !(X.predOf b'.id).any X.orig then
+      some ("new block has no one input predecessor", s!"block{b'.id}")
+    else none
+
+/-- Why `checkEdgeSplitH f f'` fails, as a category and a detail: the new blocks first, then the
+    input's. -/
+def whyFunc (f f' : HFunc) : Option (String × String) :=
+  if f'.name != f.name then some ("function name", f'.name)
+  else if !decide (f'.params = f.params) then some ("parameters differ", f'.name)
+  else match f.blocks.head?, f'.blocks.head? with
+    | some e, some e' =>
+      if e.id != e'.id then some ("entry block differs", s!"block{e.id} and block{e'.id}")
+      else
+        let X := ESCtx.of hSyn f f'
+        let (old, new) := f'.blocks.partition (X.orig ·.id)
+        (new ++ old).findSome? (whyBlock X)
+    | _, _ => some ("no blocks", f'.name)
+
+/-- Why `secCheck S S'` fails, as a category and a detail, with the function's name in the
+    detail. -/
+def secWhy (S S' : HSection) : Option (String × String) :=
+  if S'.entry != S.entry then some ("entry", S'.entry)
+  else if S'.symbols != S.symbols then some ("symbols", "")
+  else if S'.module.structs != S.module.structs then some ("struct types", "")
+  else S'.module.funcs.findSome? fun f' => match S.module.func? f'.name with
+    | none => some ("function not in the input", f'.name)
+    | some f =>
+      if decide (f' = f) then none
+      else (whyFunc f f').map fun (cat, d) => (cat, s!"{f'.name} {d}")
+
+/-- Why `check h h'` fails: the section and the reason. -/
+def why (h h' : H.Object) : Option (String × String × String) :=
+  ((secWhy h.init h'.init).map fun (c, d) => ("init", c, d)) <|>
+    ((secWhy h.runtime h'.runtime).map fun (c, d) => ("runtime", c, d))
+
+end Fe.Sonatina.Stage3.Place.S13
