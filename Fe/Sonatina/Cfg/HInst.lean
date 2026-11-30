@@ -1,0 +1,483 @@
+import Fe.Sonatina.Cfg.EdgeSplit
+import Fe.Sonatina.Stage3.Steps.Refines
+import Fe.Sonatina.Stage3.Steps.Syntax
+
+/-!
+# H as an instance (`s3/slice2/SHARED.md` §1.5, §8.3)
+
+`hSyn` reads H's syntax; `HLang c I` is H's semantics in the context `c` (a section's symbols
+and struct types) and the execution environment `I`: a statement that is not a call steps by
+`HStep`, which is `stepInst`'s results with the allocation rules of `H.ExecBody`; a terminator
+by `stepTerm`, keeping the state; `ub` and `exhausted` excuse.
+
+`fundH`: H's primitives respect the equality relation (`Rel.eq`), whose environments are "the
+output binds less": `stepInst`, `stepTerm` and the allocations read the environment only
+through `evalOp` (`stepInst_mono`, `stepTerm_mono`).
+
+The bridge (`execFunc_gen`, `gen_execFunc`): H's own `ExecFunc` (`H/Sem.lean`, unchanged) is the
+generic inline form at `HLang P.ctx I`, the module's functions by name.
+
+`edgeSplitH_stepRefines`: a section whose functions are those of another, each the same or an
+edge split the check accepts (`checkEdgeSplitH`, the generic check at H with no collapse),
+refines it (`StepRefines`, `Stage3/Steps/Refines.lean`), through the relational C1
+(`ExecFunc.of_funcs`).  This is what `S13.check` (`s3/slice2/PLAN.md` §4, §5) concludes from.
+-/
+
+namespace Fe.Sonatina.Cfg
+
+open Ethereum Fe Fe.EVM Fe.Sonatina
+
+/-! ## The syntax and the semantics -/
+
+/-- H's control-flow syntax. -/
+def hSyn : Syn H.HFunc H.HBlock H.HStmt H.HTerm where
+  name := H.HFunc.name
+  params := H.HFunc.params
+  blocks := H.HFunc.blocks
+  bid := H.HBlock.id
+  phis := H.HBlock.phis
+  body := H.HBlock.body
+  term := H.HBlock.term
+  dsts := H.HStmt.dsts
+  call? := fun s => match s.inst with
+    | .base (.call g as) => some (g, as)
+    | _ => none
+  succs := H.HTerm.succs
+  jumpTo := fun t k => match t with
+    | .base (.jump d) => k d
+    | _ => false
+  termRel := H.termRelH
+
+/-- A statement of H that is not a call: `stepInst`'s results, and the rules of `H.ExecBody`
+    for `alloca` and `evm_malloc`. -/
+inductive HStep (c : H.Ctx) (I : ExecutionEnv) :
+    H.HEnv → H.State → H.HStmt → SRes H.Val H.State H.Outcome → Prop
+  | ok {env : H.HEnv} {st st' : H.State} {s : H.HStmt} {vals : List H.Val}
+      (h : H.stepInst c I env st s.inst = .ok vals st') : HStep c I env st s (.ok vals st')
+  | exit {env : H.HEnv} {st : H.State} {s : H.HStmt} {e : Exit World}
+      (h : H.stepInst c I env st s.inst = .exit e) : HStep c I env st s (.halt (.ends (.error e)))
+  | ub {env : H.HEnv} {st : H.State} {s : H.HStmt}
+      (h : H.stepInst c I env st s.inst = .ub) : HStep c I env st s (.halt .ub)
+  | alloca {env : H.HEnv} {st : H.State} {s : H.HStmt} {ty : Ty} {n addr : Nat}
+      {fresh : List UInt8} (hs : s.inst = .base (.alloca ty))
+      (hn : H.sizeOf c.structs H.sizeFuel ty = some n) (ha : H.AddrOk addr n)
+      (hf : fresh.length = n) :
+      HStep c I env st s (.ok [.ptr st.blocks.size 0] (st.alloc .alloca n addr fresh))
+  | malloc {env : H.HEnv} {st : H.State} {s : H.HStmt} {a : Operand} {v : H.Val} {addr : Nat}
+      {fresh : List UInt8} (hs : s.inst = .base (.malloc a)) (hv : H.evalOp env a = some v)
+      (hbud : st.heapReq + H.align32 (st.word v) < H.heapBudget)
+      (ha : H.AddrOk addr (st.word v)) (hf : fresh.length = st.word v) :
+      HStep c I env st s (.ok [.ptr st.blocks.size 0]
+        { st.alloc .malloc (st.word v) addr fresh with
+          heapReq := st.heapReq + H.align32 (st.word v) })
+  | exhausted {env : H.HEnv} {st : H.State} {s : H.HStmt} {a : Operand} {v : H.Val}
+      (hs : s.inst = .base (.malloc a)) (hv : H.evalOp env a = some v)
+      (hbud : H.heapBudget ≤ st.heapReq + H.align32 (st.word v)) :
+      HStep c I env st s (.halt .exhausted)
+
+/-- A terminator's result of H as the relation's: H's terminators keep the state. -/
+def hTRes (st : H.State) : H.TRes → Option (TRes H.Val H.State H.Outcome)
+  | .goto d => some (.goto d st)
+  | .ret vs => some (.ret vs st)
+  | .halt o => some (.halt o)
+  | _ => none
+
+/-- H's semantics in the context `c` and the execution environment `I`. -/
+abbrev HLang (c : H.Ctx) (I : ExecutionEnv) : Lang hSyn where
+  V := H.Val
+  St := H.State
+  H := H.Outcome
+  evalOp := H.evalOp
+  bindV := H.bindVals
+  stmt := HStep c I
+  term := fun env st t r => hTRes st (H.stepTerm I env st t) = some r
+  Excuse := fun o => o = .ub ∨ o = .exhausted
+
+/-! ## Reading the environment only through `evalOp` -/
+
+/-- `stepInst` is stuck. -/
+def stuckI : H.IRes → Bool
+  | .stuck _ => true
+  | _ => false
+
+/-- `stepTerm` is stuck. -/
+def stuckT : H.TRes → Bool
+  | .stuck _ => true
+  | _ => false
+
+theorem insert_get {α : Type} {m : Std.TreeMap Nat α} {k id : Nat} {v : α} :
+    (m.insert k v)[id]? = if k = id then some v else m[id]? := by
+  rw [Std.TreeMap.getElem?_insert]
+  by_cases h : k = id
+  · subst h; simp
+  · have : ¬compare k id = .eq := by rw [compare_eq_iff_eq]; exact h
+    simp [this, h]
+
+theorem fold_insert_le {β : Type} {g : H.HEnv → β → H.HEnv} (key : β → Nat) (val : β → H.Val)
+    (hg : ∀ m x, g m x = m.insert (key x) (val x)) :
+    ∀ (l : List β) {e' e : H.HEnv}, (∀ (k : Nat) (v : H.Val), e'[k]? = some v → e[k]? = some v) →
+      ∀ (k : Nat) (v : H.Val), (l.foldl g e')[k]? = some v → (l.foldl g e)[k]? = some v
+  | [], _, _, h => h
+  | x :: l, e', e, h => by
+    refine fold_insert_le key val hg l (fun k v hk => ?_)
+    rw [hg, insert_get] at hk ⊢
+    by_cases hc : key x = k
+    · rw [if_pos hc] at hk ⊢; exact hk
+    · rw [if_neg hc] at hk ⊢; exact h k v hk
+
+section mono
+
+variable {e' e : H.HEnv} (hle : ∀ (k : Nat) (v : H.Val), e'[k]? = some v → e[k]? = some v)
+include hle
+
+theorem evalOp_mono {o : Operand} {v : H.Val} (h : H.evalOp e' o = some v) :
+    H.evalOp e o = some v := by
+  cases o with
+  | var id => exact hle id v h
+  | imm => exact h
+
+theorem evalOp_mono' (o : Operand) (h : (H.evalOp e' o).isSome = true) :
+    H.evalOp e o = H.evalOp e' o := by
+  obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp h
+  rw [hv, evalOp_mono hle hv]
+
+theorem mapM_mono : ∀ {os : List Operand} {vs : List H.Val},
+    os.mapM (H.evalOp e') = some vs → os.mapM (H.evalOp e) = some vs
+  | [], _, h => h
+  | o :: os, vs, h => by
+    rw [List.mapM_cons] at h ⊢
+    rcases ho : H.evalOp e' o with _ | v
+    · rw [ho] at h; simp at h
+    rcases hl : os.mapM (H.evalOp e') with _ | ws
+    · rw [ho, hl] at h; simp at h
+    rw [evalOp_mono hle ho, mapM_mono hl]
+    rw [ho, hl] at h
+    exact h
+
+theorem mapM_mono' (os : List Operand) (h : (os.mapM (H.evalOp e')).isSome = true) :
+    os.mapM (H.evalOp e) = os.mapM (H.evalOp e') := by
+  obtain ⟨vs, hv⟩ := Option.isSome_iff_exists.mp h
+  rw [hv, mapM_mono hle hv]
+
+/-- An instruction's result, not stuck, in an environment that binds less is its result. -/
+theorem stepInst_mono (c : H.Ctx) (I : ExecutionEnv) (st : H.State) (i : H.HInst)
+    (hd : stuckI (H.stepInst c I e' st i) = false) :
+    H.stepInst c I e st i = H.stepInst c I e' st i := by
+  have h₁ := evalOp_mono' hle
+  have h₂ := mapM_mono' hle
+  clear hle
+  cases i with
+  | base i =>
+    cases i <;> simp only [H.stepInst] at hd ⊢ <;> (repeat' split at hd) <;> simp_all [stuckI, stuckT]
+  | _ => simp only [H.stepInst] at hd ⊢ <;> (repeat' split at hd) <;> simp_all [stuckI, stuckT]
+
+/-- The cases of a `br_table`, evaluated, in an environment that binds less. -/
+theorem cases_mono (F : H.Val → Nat) : ∀ (cs : List (Operand × Nat)) (vs : List (Nat × Nat)),
+    (cs.mapM fun (o, b) => (H.evalOp e' o).map (F ·, b)) = some vs →
+      (cs.mapM fun (o, b) => (H.evalOp e o).map (F ·, b)) = some vs
+  | [], _, h => h
+  | (o, b) :: cs, vs, h => by
+    simp only [List.mapM_cons] at h ⊢
+    rcases ho : H.evalOp e' o with _ | v
+    · simp [ho] at h
+    rcases hl : (cs.mapM fun (o, b) => (H.evalOp e' o).map (F ·, b)) with _ | ws
+    · simp [ho, hl] at h
+    rw [evalOp_mono hle ho, cases_mono F cs ws hl]
+    simpa [ho, hl] using h
+
+/-- A terminator's result, not stuck, in an environment that binds less is its result. -/
+theorem stepTerm_mono (I : ExecutionEnv) (st : H.State) (t : H.HTerm)
+    (hd : stuckT (H.stepTerm I e' st t) = false) :
+    H.stepTerm I e st t = H.stepTerm I e' st t := by
+  have h₁ := evalOp_mono' hle
+  have h₂ := mapM_mono' hle
+  have h₃ := cases_mono hle
+  clear hle
+  cases t with
+  | base t =>
+    cases t
+    case brTable s d cs =>
+      simp only [H.stepTerm] at hd ⊢
+      rcases hs' : H.evalOp e' s with _ | x
+      · simp [hs', stuckT] at hd
+      rcases hm' : (cs.mapM fun (o, b) => (H.evalOp e' o).map (st.word ·, b)) with _ | vs
+      · simp [hs', hm', stuckT] at hd
+      rw [h₁ s (by simp [hs']), hs', h₃ st.word cs vs hm', hm']
+    all_goals
+      simp only [H.stepTerm] at hd ⊢ <;> (repeat' split at hd) <;> simp_all [stuckI, stuckT]
+  | _ => simp only [H.stepTerm] at hd ⊢ <;> (repeat' split at hd) <;> simp_all [stuckI, stuckT]
+
+theorem bindVals_mono {ds : List (Nat × Ty)} {vs : List H.Val} {e₁' : H.HEnv}
+    (h : H.bindVals e' ds vs = some e₁') :
+    ∃ e₁, H.bindVals e ds vs = some e₁ ∧
+      ∀ (k : Nat) (v : H.Val), e₁'[k]? = some v → e₁[k]? = some v := by
+  unfold H.bindVals at h ⊢
+  split at h
+  · next hc =>
+    cases h
+    rw [if_pos hc]
+    exact ⟨_, rfl, fold_insert_le (fun x => x.1.1) (fun x => x.2)
+      (fun m x => by rcases x with ⟨⟨_, _⟩, _⟩; rfl) _ hle⟩
+  · cases h
+
+theorem hstep_mono {c : H.Ctx} {I : ExecutionEnv} {st : H.State} {s : H.HStmt}
+    {r : SRes H.Val H.State H.Outcome} (h : HStep c I e' st s r) : HStep c I e st s r := by
+  cases h with
+  | ok hi => exact .ok ((stepInst_mono hle c I st _ (by rw [hi]; rfl)).trans hi)
+  | exit hi => exact .exit ((stepInst_mono hle c I st _ (by rw [hi]; rfl)).trans hi)
+  | ub hi => exact .ub ((stepInst_mono hle c I st _ (by rw [hi]; rfl)).trans hi)
+  | alloca hs hn ha hf => exact .alloca hs hn ha hf
+  | malloc hs hv hbud ha hf => exact .malloc hs (evalOp_mono hle hv) hbud ha hf
+  | exhausted hs hv hbud => exact .exhausted hs (evalOp_mono hle hv) hbud
+
+theorem hterm_mono {I : ExecutionEnv} {st : H.State} {t : H.HTerm}
+    {r : TRes H.Val H.State H.Outcome} (h : hTRes st (H.stepTerm I e' st t) = some r) :
+    hTRes st (H.stepTerm I e st t) = some r := by
+  rw [stepTerm_mono hle I st t ?_]
+  · exact h
+  · revert h
+    cases H.stepTerm I e' st t <;> simp [hTRes, stuckT]
+
+end mono
+
+/-! ## The equality relation -/
+
+/-- The fundamental law of H for equality: H's primitives read the environment only through
+    `evalOp`. -/
+theorem fundH (c : H.Ctx) (I : ExecutionEnv) : (Rel.eq (HLang c I)).Fund where
+  evalOp he h := ⟨_, evalOp_mono (Rel.eq_env he) h, rfl⟩
+  bindV he hvs h := by
+    obtain rfl := Rel.eq_vals hvs
+    obtain ⟨e₁, h₁, hle⟩ := bindVals_mono (Rel.eq_env he) h
+    exact ⟨e₁, h₁, Rel.eq_env_of hle⟩
+  stmt he hs h := by
+    cases hs
+    exact ⟨_, hstep_mono (Rel.eq_env he) h, Rel.eq_sres _⟩
+  term he hs h := by
+    cases hs
+    exact ⟨_, hterm_mono (Rel.eq_env he) h, Rel.eq_tres _⟩
+
+/-! ## The bridge to H's own relation -/
+
+/-- H's results of a run of statements as the relation's. -/
+def bOut : H.BOut → BOut H.Val H.State H.Outcome
+  | .cont env st => .cont env st
+  | .halt o => .halt o
+
+/-- H's results of a function as the relation's. -/
+def fOut : H.FOut → FOut H.Val H.State H.Outcome
+  | .ret vs st => .ret vs st
+  | .halt o => .halt o
+
+def bIn : BOut H.Val H.State H.Outcome → H.BOut
+  | .cont env st => .cont env st
+  | .halt o => .halt o
+
+def fIn : FOut H.Val H.State H.Outcome → H.FOut
+  | .ret vs st => .ret vs st
+  | .halt o => .halt o
+
+theorem fIn_fOut (o : H.FOut) : fIn (fOut o) = o := by cases o <;> rfl
+
+theorem hSyn_call {s : H.HStmt} {g : String} {as : List Operand} :
+    hSyn.call? s = some (g, as) ↔ s.inst = .base (.call g as) := by
+  constructor
+  · intro h
+    simp only [hSyn] at h
+    split at h
+    · next g' as' heq => cases h; exact heq
+    · cases h
+  · intro h
+    simp only [hSyn, h]
+
+theorem enter_eq (c : H.Ctx) (I : ExecutionEnv) (env : H.HEnv) (prev : Option Nat)
+    (b : H.HBlock) : H.enter env prev b = (HLang c I).enter env prev b := by
+  unfold H.enter Lang.enter
+  congr 1
+  congr 1
+  funext φ
+  cases prev with
+  | none => rfl
+  | some p =>
+    show (φ.incoming.find? (·.2 == p) >>= fun x => H.evalOp env x.1) = (Steps.inc φ p >>= H.evalOp env)
+    unfold Steps.inc
+    rcases hf : φ.incoming.find? (·.2 == p) with _ | ⟨o, q⟩ <;> simp [hf]
+
+theorem hTRes_goto {st st' : H.State} {x : H.TRes} {d : Nat}
+    (h : hTRes st x = some (.goto d st')) : x = .goto d ∧ st' = st := by
+  cases x <;> simp [hTRes] at h
+  obtain ⟨rfl, rfl⟩ := h
+  exact ⟨rfl, rfl⟩
+
+theorem hTRes_ret {st st' : H.State} {x : H.TRes} {vs : List H.Val}
+    (h : hTRes st x = some (.ret vs st')) : x = .ret vs ∧ st' = st := by
+  cases x <;> simp [hTRes] at h
+  obtain ⟨rfl, rfl⟩ := h
+  exact ⟨rfl, rfl⟩
+
+theorem hTRes_halt {st : H.State} {x : H.TRes} {o : H.Outcome}
+    (h : hTRes st x = some (.halt o)) : x = .halt o := by
+  cases x <;> simp [hTRes] at h
+  rw [h]
+
+section bridge
+
+variable {P : H.HSection} {I : ExecutionEnv}
+
+/-- A run of H is a run of the relation at `HLang P.ctx I`. -/
+theorem execFunc_gen {g : String} {args : List H.Val} {st : H.State} {o : H.FOut}
+    (h : H.ExecFunc P I g args st o) :
+    ExecFunc (HLang P.ctx I) P.module.func? g args st (fOut o) := by
+  refine H.ExecFunc.rec (P := P) (I := I)
+    (motive_1 := fun env body st b _ => ExecBody (HLang P.ctx I) P.module.func? env body st (bOut b))
+    (motive_2 := fun f env prev id st o _ =>
+      ExecBlocks (HLang P.ctx I) P.module.func? f (env, prev, id, st) (fOut o))
+    (motive_3 := fun g args st o _ => ExecFunc (HLang P.ctx I) P.module.func? g args st (fOut o))
+    (nil := .nil)
+    (step := fun hi hb _ ih => .step (HStep.ok hi) hb ih)
+    (exit := fun hi => .halt (HStep.exit hi))
+    (ub := fun hi => .halt (HStep.ub hi))
+    (alloca := fun hs hn ha hf hb _ ih => .step (HStep.alloca hs hn ha hf) hb ih)
+    (malloc := fun hs hv hbud ha hf hb _ ih => .step (HStep.malloc hs hv hbud ha hf) hb ih)
+    (exhausted := fun hs hv hbud => .halt (HStep.exhausted hs hv hbud))
+    (call := fun hs ha _ hb _ ihc ihr => .call (hSyn_call.mpr hs) ha ihc hb ihr)
+    (callHalt := fun hs ha _ ihc => .callHalt (hSyn_call.mpr hs) ha ihc)
+    (goto := fun hb he _ ht _ ihb ihr =>
+      .goto hb ((enter_eq _ _ _ _ _).symm.trans he) ihb ((congrArg (hTRes _) ht).trans rfl) ihr)
+    (ret := fun hb he _ ht ihb =>
+      .ret hb ((enter_eq _ _ _ _ _).symm.trans he) ihb ((congrArg (hTRes _) ht).trans rfl))
+    (halt := fun hb he _ ht ihb =>
+      .thalt hb ((enter_eq _ _ _ _ _).symm.trans he) ihb ((congrArg (hTRes _) ht).trans rfl))
+    (bodyHalt := fun hb he _ ihb => .bodyHalt hb ((enter_eq _ _ _ _ _).symm.trans he) ihb)
+    (mk := fun hf he hp _ ih => .mk hf he hp ih)
+    h
+
+theorem HStep.body {c : H.Ctx} (hc : P.ctx = c) {env env' : H.HEnv} {st st' : H.State}
+    {s : H.HStmt} {rest : List H.HStmt} {vs : List H.Val} {o : H.BOut}
+    (h : HStep c I env st s (.ok vs st')) (hb : H.bindVals env s.dsts vs = some env')
+    (hr : H.ExecBody P I env' rest st' o) : H.ExecBody P I env (s :: rest) st o := by
+  subst hc
+  cases h with
+  | ok hi => exact .step hi hb hr
+  | alloca hs hn ha hf => exact .alloca hs hn ha hf hb hr
+  | malloc hs hv hbud ha hf => exact .malloc hs hv hbud ha hf hb hr
+
+theorem HStep.halt {c : H.Ctx} (hc : P.ctx = c) {env : H.HEnv} {st : H.State}
+    {s : H.HStmt} {rest : List H.HStmt} {x : H.Outcome}
+    (h : HStep c I env st s (.halt x)) : H.ExecBody P I env (s :: rest) st (.halt x) := by
+  subst hc
+  cases h with
+  | exit hi => exact .exit hi
+  | ub hi => exact .ub hi
+  | exhausted hs hv hbud => exact .exhausted hs hv hbud
+
+/-- A run of the relation at `HLang P.ctx I` is a run of H. -/
+theorem gen_execFunc {g : String} {args : List H.Val} {st : H.State} {o : FOut H.Val H.State H.Outcome}
+    (h : ExecFunc (HLang P.ctx I) P.module.func? g args st o) :
+    H.ExecFunc P I g args st (fIn o) := by
+  refine ExecFunc.rec (L := HLang P.ctx I) (P := P.module.func?)
+    (motive_1 := fun env body st b _ => H.ExecBody P I env body st (bIn b))
+    (motive_2 := fun f s o _ => H.ExecBlocks P I f s.1 s.2.1 s.2.2.1 s.2.2.2 (fIn o))
+    (motive_3 := fun g args st o _ => H.ExecFunc P I g args st (fIn o))
+    (nil := .nil)
+    (step := fun hs hb _ ih => HStep.body rfl hs hb ih)
+    (halt := fun hs => HStep.halt rfl hs)
+    (call := fun hs ha _ hb _ ihc ihr => .call (hSyn_call.mp hs) ha ihc hb ihr)
+    (callHalt := fun hs ha _ ihc => .callHalt (hSyn_call.mp hs) ha ihc)
+    (goto := fun hb he _ ht _ ihb ihr => by
+      obtain ⟨ht', rfl⟩ := hTRes_goto ht
+      exact .goto hb ((enter_eq _ _ _ _ _).trans he) ihb ht' ihr)
+    (ret := fun hb he _ ht ihb => by
+      obtain ⟨ht', rfl⟩ := hTRes_ret ht
+      exact .ret hb ((enter_eq _ _ _ _ _).trans he) ihb ht')
+    (thalt := fun hb he _ ht ihb => .halt hb ((enter_eq _ _ _ _ _).trans he) ihb (hTRes_halt ht))
+    (bodyHalt := fun hb he _ ihb => .bodyHalt hb ((enter_eq _ _ _ _ _).trans he) ihb)
+    (mk := fun hf he hp _ ih => .mk hf he hp ih)
+    h
+
+end bridge
+
+/-! ## Edge split on H -/
+
+/-- H's edge-split check: the generic check at H's syntax, which has no collapse
+    (`termRelH`), and nothing to check of the input alone. -/
+def checkEdgeSplitH (f f' : H.HFunc) : Bool := checkEdgeSplit hSyn (fun _ => true) f f'
+
+theorem esLangH (c : H.Ctx) (I : ExecutionEnv) : ESLang (HLang c I) where
+  bindV_nil e := by simp [H.bindVals]
+  jump {t k} h := by
+    cases t with
+    | base t =>
+      cases t with
+      | jump d =>
+        refine ⟨d, h, fun e st r hr => ?_⟩
+        change hTRes st (H.stepTerm I e st (.base (.jump d))) = some r at hr
+        simp only [H.stepTerm, hTRes, Option.some.injEq] at hr
+        exact hr.symm
+      | _ => cases h
+    | _ => cases h
+
+theorem esLawsH (c : H.Ctx) (I : ExecutionEnv) (C : CallRel (HLang c I)) (f : H.HFunc) :
+    ESLaws (HLang c I) (Rel.eq _) C f fun _ => True where
+  fund := fundH c I
+  term := by
+    intro P ρ e e₁ e₂ e₂' prev id st st₂ st₂' b t' r' _ _ _ _ hrel he hs ht'
+    have hs' : st₂' = st₂ := hs
+    subst st₂'
+    change hTRes st₂ (H.stepTerm I e₂' st₂ t') = some r' at ht'
+    have key := H.stepTerm_rel hrel I e₂' st₂
+    have hle := Rel.eq_env he
+    rcases hx : H.stepTerm I e₂' st₂ t' with d' | vs | o | why | _ <;> rw [hx] at key ht' <;>
+      simp only [hTRes, reduceCtorEq, Option.some.injEq] at ht' <;> subst ht' <;>
+      rcases hy : H.stepTerm I e₂' st₂ (hSyn.term b) with d | vs₂ | o₂ | why | _ <;>
+      rw [hy] at key <;>
+      simp only [H.TRes.Rel, reduceCtorEq, H.TRes.ret.injEq, H.TRes.halt.injEq] at key
+    · exact ⟨.goto _ st₂, hterm_mono hle (by rw [hy]; rfl), key, (), trivial, rfl⟩
+    · subst key
+      exact ⟨.ret _ st₂, hterm_mono hle (by rw [hy]; rfl), (), trivial, Rel.forall₂_eq _, rfl⟩
+    · subst key
+      exact ⟨.halt _, hterm_mono hle (by rw [hy]; rfl), rfl⟩
+  inv _ _ := trivial
+
+/-- A step whose output section has the input's entry, symbols and struct types, each of whose
+    functions is a `FuncSim` (for equality, in every execution environment) of the input's
+    function of its name, refines (`StepRefines`): every run of the output is a run of the
+    input, from the same function, arguments and state, that ends the same or excuses. -/
+theorem stepRefinesH_of_funcSim {S S' : H.HSection} (hentry : S'.entry = S.entry)
+    (hsym : S'.symbols = S.symbols) (hstr : S'.module.structs = S.module.structs)
+    (hf : ∀ g f', S'.module.func? g = some f' → ∃ f, S.module.func? g = some f ∧
+      ∀ I, FuncSim (HLang S.ctx I) (Rel.eq _) f' f) :
+    H.StepRefines S S' := by
+  have hctx : S'.ctx = S.ctx := by simp only [H.HSection.ctx, hsym, hstr]
+  refine ⟨hentry, fun I name args st o h => ?_⟩
+  have h' := execFunc_gen h
+  rw [hctx] at h'
+  have hC : CallLe (Rel.eq (HLang S.ctx I)) (ExecFunc (HLang S.ctx I) S'.module.func?)
+      (ExecFunc (HLang S.ctx I) S.module.func?) := by
+    refine ExecFunc.of_funcs fun g f' hg => ?_
+    obtain ⟨f, hfS, hsim⟩ := hf g f' hg
+    exact ⟨f, hfS, hsim I⟩
+  obtain ⟨o₀, h₀, hr⟩ := hC () name args args st st _ (Rel.forall₂_eq args) rfl h'
+  refine ⟨fIn o₀, gen_execFunc h₀, ?_⟩
+  rcases hr with ⟨x, rfl, rfl | rfl⟩ | hr
+  · exact .inl rfl
+  · exact .inr (.inl rfl)
+  · rw [← Rel.eq_fres hr, fIn_fOut]
+    exact .inr (.inr rfl)
+
+/-- Edge split on H (Slice 2a's step, S13 and S9a): a step whose output section has the input's
+    entry, symbols and struct types, and each of whose functions is the input's function of its
+    name or an edge split of it the check accepts, refines. -/
+theorem edgeSplitH_stepRefines {S S' : H.HSection} (hentry : S'.entry = S.entry)
+    (hsym : S'.symbols = S.symbols) (hstr : S'.module.structs = S.module.structs)
+    (hf : ∀ g f', S'.module.func? g = some f' →
+      ∃ f, S.module.func? g = some f ∧ (f' = f ∨ checkEdgeSplitH f f' = true)) :
+    H.StepRefines S S' := by
+  refine stepRefinesH_of_funcSim hentry hsym hstr fun g f' hg => ?_
+  obtain ⟨f, hfS, hor⟩ := hf g f' hg
+  refine ⟨f, hfS, fun I => ?_⟩
+  rcases hor with rfl | hc
+  · exact FuncSim.refl (fundH _ _) _
+  · exact edgeSplit_funcSim hc (esLangH _ _) fun C => esLawsH _ _ C _
+
+end Fe.Sonatina.Cfg
