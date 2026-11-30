@@ -1,0 +1,219 @@
+import Fe.Sonatina.H.Compose
+import Fe.Sonatina.FrameSafe
+
+/-!
+# Steps on H refine (design `s3/design.md` §3.1, §7.3)
+
+How a step from a handover object `h` (the step's input) to `h'` (its output) is sound, and how
+sound steps compose with the bytes' theorem.
+
+- `OutRefines o₀ o`: the input's outcome `o₀` excuses the output's `o` (`ub`, `exhausted`) or ends
+  as it does (`EndsAs`: the same exit, return data, accounts, logs and calls; §3.1).
+- `ObjRefines h h'`: every run of `h'`'s runtime (constructor) from a world is matched by a run of
+  `h`'s from the same world, feed included, whose outcome refines it.  It speaks of the section
+  entries only, as `Object.Runtime` and `Object.Deploy` do, so a step that changes the calling
+  convention of other functions (S4a, S4b, S5) can establish it too.  This is the relation the
+  chain composes (`ObjRefines.trans`), and the one the bytes' theorem transfers along
+  (`RefinesOnH.of_refines`, `RefinesDeployH.of_refines`, `ImplementsH.of_refines`).
+- `StepRefines S S'`: the stronger, per-function form for a step that keeps every function's
+  calling convention and the state exactly (S13, `edge_split`, `cfg_cleanup`, `adce` without
+  allocation removal): every run of every function of `S'` from any arguments and state is
+  matched by a run of the same function of `S` whose result is the same, or `ub` or
+  `exhausted`.  It is what an induction over the output's derivation proves, calls included; it
+  gives `ObjRefines` (`ObjRefines.of_steps`).
+-/
+
+namespace Fe.Sonatina.H
+
+open Ethereum Ethereum.EVM Fe Fe.EVM
+
+/-! ## Outcomes -/
+
+/-- The input's outcome `o₀` excuses the output's `o`, or ends as it does (§3.1). -/
+def OutRefines (o₀ o : Outcome) : Prop :=
+  o₀ = .ub ∨ o₀ = .exhausted ∨ ∃ r₀ r, o₀ = .ends r₀ ∧ o = .ends r ∧ EndsAs (some r₀) (some r)
+
+theorem OutRefines.refl (o : Outcome) : OutRefines o o := by
+  cases o with
+  | ends r => exact .inr (.inr ⟨r, r, rfl, rfl, EndsAs.refl _⟩)
+  | ub => exact .inl rfl
+  | exhausted => exact .inr (.inl rfl)
+
+theorem OutRefines.trans {o₁ o₂ o₃ : Outcome} (h₁ : OutRefines o₁ o₂) (h₂ : OutRefines o₂ o₃) :
+    OutRefines o₁ o₃ := by
+  rcases h₁ with h | h | ⟨r₁, r₂, rfl, rfl, e₁⟩
+  · exact .inl h
+  · exact .inr (.inl h)
+  · rcases h₂ with h | h | ⟨r₂', r₃, h₂', rfl, e₂⟩
+    · cases h
+    · cases h
+    · cases h₂'
+      exact .inr (.inr ⟨r₁, r₃, rfl, rfl, e₁.trans e₂⟩)
+
+/-- An outcome that refines a matching one matches (§7.2). -/
+theorem Matches.of_refines {o₀ o : Outcome} {r : Except (Exit World) (ByteArray × World)}
+    (h : OutRefines o₀ o) (hm : Matches o r) : Matches o₀ r := by
+  rcases h with h | h | ⟨r₀, r', rfl, rfl, e⟩
+  · exact .inl h
+  · exact .inr (.inl h)
+  · rcases hm with hm | hm | ⟨r'', hm, e'⟩
+    · cases hm
+    · cases hm
+    · cases hm
+      exact .inr (.inr ⟨r₀, rfl, e.trans e'⟩)
+
+/-- An outcome that refines one that is an excuse or agrees with the bytes is one too. -/
+theorem OutRefines.agrees {p : Profile} {evm : EvmResult} {o₀ o : Outcome} (h : OutRefines o₀ o)
+    (ho : o = .ub ∨ o = .exhausted ∨ ∃ r, o = .ends r ∧ Agrees p evm (some r)) :
+    o₀ = .ub ∨ o₀ = .exhausted ∨ ∃ r, o₀ = .ends r ∧ Agrees p evm (some r) := by
+  rcases h with h | h | ⟨r₀, r', rfl, rfl, e⟩
+  · exact .inl h
+  · exact .inr (.inl h)
+  · rcases ho with ho | ho | ⟨r'', ho, hag⟩
+    · cases ho
+    · cases ho
+    · cases ho
+      exact .inr (.inr ⟨r₀, rfl, Agrees.of_endsAs e hag⟩)
+
+/-! ## Objects -/
+
+/-- A step from `h` to `h'` is sound: every run of `h'`'s runtime and constructor is matched by a
+    run of `h`'s from the same world, feed included, whose outcome refines it. -/
+def ObjRefines (h h' : Object) : Prop :=
+  (∀ I w out, h'.Runtime I w out → ∃ out₀, h.Runtime I w out₀ ∧ OutRefines out₀ out) ∧
+    ∀ args I w out, h'.Deploy args I w out → ∃ out₀, h.Deploy args I w out₀ ∧ OutRefines out₀ out
+
+theorem ObjRefines.runtime {h h' : Object} (r : ObjRefines h h') {I : ExecutionEnv} {w : World}
+    {out : Outcome} (hr : h'.Runtime I w out) : ∃ out₀, h.Runtime I w out₀ ∧ OutRefines out₀ out :=
+  r.1 I w out hr
+
+theorem ObjRefines.deploy {h h' : Object} (r : ObjRefines h h') {args : ByteArray}
+    {I : ExecutionEnv} {w : World} {out : Outcome} (hr : h'.Deploy args I w out) :
+    ∃ out₀, h.Deploy args I w out₀ ∧ OutRefines out₀ out :=
+  r.2 args I w out hr
+
+theorem ObjRefines.refl (h : Object) : ObjRefines h h :=
+  ⟨fun _ _ out hr => ⟨out, hr, .refl out⟩, fun _ _ _ out hr => ⟨out, hr, .refl out⟩⟩
+
+theorem ObjRefines.trans {h₁ h₂ h₃ : Object} (r₁ : ObjRefines h₁ h₂) (r₂ : ObjRefines h₂ h₃) :
+    ObjRefines h₁ h₃ := by
+  refine ⟨fun I w out hr => ?_, fun args I w out hr => ?_⟩
+  · obtain ⟨o₂, h₂, e₂⟩ := r₂.runtime hr
+    obtain ⟨o₁, h₁, e₁⟩ := r₁.runtime h₂
+    exact ⟨o₁, h₁, e₁.trans e₂⟩
+  · obtain ⟨o₂, h₂, e₂⟩ := r₂.deploy hr
+    obtain ⟨o₁, h₁, e₁⟩ := r₁.deploy h₂
+    exact ⟨o₁, h₁, e₁.trans e₂⟩
+
+/-! ## Per-function steps -/
+
+/-- The input's function result `o₀` is `ub` or `exhausted`, or the output's `o` itself. -/
+def FOutRefines (o₀ o : FOut) : Prop := o₀ = .halt .ub ∨ o₀ = .halt .exhausted ∨ o₀ = o
+
+theorem FOutRefines.refl (o : FOut) : FOutRefines o o := .inr (.inr rfl)
+
+theorem FOutRefines.trans {o₁ o₂ o₃ : FOut} (h₁ : FOutRefines o₁ o₂) (h₂ : FOutRefines o₂ o₃) :
+    FOutRefines o₁ o₃ := by
+  rcases h₁ with h | h | rfl
+  · exact .inl h
+  · exact .inr (.inl h)
+  · exact h₂
+
+theorem FOutRefines.halt {o₀ : FOut} {out : Outcome} (h : FOutRefines o₀ (.halt out)) :
+    ∃ out₀, o₀ = .halt out₀ ∧ OutRefines out₀ out := by
+  rcases h with rfl | rfl | rfl
+  · exact ⟨.ub, rfl, .inl rfl⟩
+  · exact ⟨.exhausted, rfl, .inr (.inl rfl)⟩
+  · exact ⟨out, rfl, .refl out⟩
+
+/-- A step from section `S` to `S'` that keeps every function's calling convention and the state:
+    the same entry, and every run of a function of `S'` is matched by a run of the same function
+    of `S` from the same arguments and state, feed included, that ends the same, or is `ub` or
+    `exhausted`. -/
+def StepRefines (S S' : HSection) : Prop :=
+  S'.entry = S.entry ∧
+    ∀ I name args st o, ExecFunc S' I name args st o →
+      ∃ o₀, ExecFunc S I name args st o₀ ∧ FOutRefines o₀ o
+
+theorem StepRefines.refl (S : HSection) : StepRefines S S :=
+  ⟨rfl, fun _ _ _ _ o h => ⟨o, h, .refl o⟩⟩
+
+theorem StepRefines.trans {S₁ S₂ S₃ : HSection} (r₁ : StepRefines S₁ S₂) (r₂ : StepRefines S₂ S₃) :
+    StepRefines S₁ S₃ := by
+  refine ⟨r₂.1.trans r₁.1, fun I name args st o h => ?_⟩
+  obtain ⟨o₂, h₂, e₂⟩ := r₂.2 I name args st o h
+  obtain ⟨o₁, h₁, e₁⟩ := r₁.2 I name args st o₂ h₂
+  exact ⟨o₁, h₁, e₁.trans e₂⟩
+
+/-- A section entry's run refines along a per-function step. -/
+theorem StepRefines.entry {S S' : HSection} (r : StepRefines S S') {I : ExecutionEnv}
+    {st : State} {out : Outcome} (h : ExecFunc S' I S'.entry [] st (.halt out)) :
+    ∃ out₀, ExecFunc S I S.entry [] st (.halt out₀) ∧ OutRefines out₀ out := by
+  obtain ⟨o₀, h₀, e⟩ := r.2 I _ _ st _ h
+  obtain ⟨out₀, rfl, e'⟩ := e.halt
+  exact ⟨out₀, r.1 ▸ h₀, e'⟩
+
+/-- Per-function steps of both sections give a step of the object. -/
+theorem ObjRefines.of_steps {h h' : Object} (ri : StepRefines h.init h'.init)
+    (rr : StepRefines h.runtime h'.runtime) : ObjRefines h h' :=
+  ⟨fun _ _ _ hr => rr.entry hr, fun _ _ _ _ hr => ri.entry hr⟩
+
+/-! ## The bytes' theorem along a step -/
+
+/-- Partial correctness against `h'` (§7.2) gives it against `h`. -/
+theorem ImplementsH.of_refines {h h' : Object} {ir : ContractModel} {admits : ExecutionEnv → Prop}
+    (hm : ImplementsH h' ir admits) (r : ObjRefines h h') : ImplementsH h ir admits := by
+  intro I σ A feed res ho ha hrun
+  obtain ⟨out, hout, hmat⟩ := hm I σ A feed res ho ha hrun
+  obtain ⟨out₀, h₀, e⟩ := r.runtime hout
+  exact ⟨out₀, h₀, hmat.of_refines e⟩
+
+theorem ImplementsDeployH.of_refines {h h' : Object} {ir : ContractModel}
+    {creation irRuntime : ByteArray} {validArgs : ByteArray → Prop} {admits : ExecutionEnv → Prop}
+    (hm : ImplementsDeployH h' ir creation irRuntime validArgs admits) (r : ObjRefines h h') :
+    ImplementsDeployH h ir creation irRuntime validArgs admits := by
+  intro I σ A feed args res hv hc ho hp ha hrun
+  obtain ⟨out, hout, hmat⟩ := hm I σ A feed args res hv hc ho hp ha hrun
+  obtain ⟨out₀, h₀, e⟩ := r.deploy hout
+  exact ⟨out₀, h₀, hmat.of_refines e⟩
+
+/-- The bytes refine `h'` on calls (§7.4), so they refine `h`. -/
+theorem RefinesOnH.of_refines {p : Profile} {code : ByteArray} {h h' : Object}
+    {admits : ExecutionEnv → Prop} (hb : RefinesOnH p code h' admits) (r : ObjRefines h h') :
+    RefinesOnH p code h admits := by
+  intro σ σ₀ g A I tail hc ht ho ha
+  rcases hb σ σ₀ g A I tail hc ht ho ha with hx | ⟨feed, hreal, out, hout, hcase⟩
+  · exact .inl hx
+  · obtain ⟨out₀, h₀, e⟩ := r.runtime hout
+    exact .inr ⟨feed, hreal, out₀, h₀, e.agrees hcase⟩
+
+/-- The bytes refine `h'` on deployments (§7.4), so they refine `h`. -/
+theorem RefinesDeployH.of_refines {p : Profile} {creation : ByteArray} {h h' : Object}
+    {validArgs : ByteArray → Prop} {admits : ExecutionEnv → Prop}
+    (hb : RefinesDeployH p creation h' validArgs admits) (r : ObjRefines h h') :
+    RefinesDeployH p creation h validArgs admits := by
+  intro σ σ₀ g A I args hv hc ho hp ha
+  rcases hb σ σ₀ g A I args hv hc ho hp ha with hx | ⟨feed, hreal, out, hout, hcase⟩
+  · exact .inl hx
+  · obtain ⟨out₀, h₀, e⟩ := r.deploy hout
+    exact .inr ⟨feed, hreal, out₀, h₀, e.agrees hcase⟩
+
+/-- The excuse of `slice1_deploy_code` (`Stage3/Place/Deploy.lean`) along a step: where `h'`'s
+    constructor has a `ub` or `exhausted` run from a world, so has `h`'s. -/
+theorem ObjRefines.deploy_excuse {h h' : Object} (r : ObjRefines h h') {args : ByteArray}
+    {I : ExecutionEnv} {w : World}
+    (hx : h'.Deploy args I w .ub ∨ h'.Deploy args I w .exhausted) :
+    h.Deploy args I w .ub ∨ h.Deploy args I w .exhausted := by
+  have key : ∀ {o : Outcome}, (o = .ub ∨ o = .exhausted) → h'.Deploy args I w o →
+      h.Deploy args I w .ub ∨ h.Deploy args I w .exhausted := by
+    intro o ho hd
+    obtain ⟨o₀, h₀, e⟩ := r.deploy hd
+    rcases e with rfl | rfl | ⟨r₀, r', rfl, rfl, -⟩
+    · exact .inl h₀
+    · exact .inr h₀
+    · rcases ho with ho | ho <;> cases ho
+  rcases hx with hx | hx
+  · exact key (.inl rfl) hx
+  · exact key (.inr rfl) hx
+
+end Fe.Sonatina.H
