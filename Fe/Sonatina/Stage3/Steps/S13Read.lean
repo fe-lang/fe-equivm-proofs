@@ -22,22 +22,35 @@ proved: `S13.check` is what makes `before S'` a step to `S'`.
 
 `S13.objectBefore text`: the handover object of a sidecar `text` and the object before the last
 edge split, both read from the sidecar.  The struct types, symbols, entries and fixed memory
-limits are `source_ir`'s.
+limits are `source_ir`'s: a function snapshot's text may declare none of its own, or the section's.
+The record is read strictly: its `profile` is one the compiler writes (`profiles`), no function is
+named twice in it, in the section's `source_ir` or among the sidecar's sections.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.S13
 
 open Lean Fe.Sonatina Fe.Sonatina.Parse Fe.Sonatina.Steps Fe.Sonatina.H
 
-/-- A function snapshot of the record: the one function of its text, and, as `parseFuncSnap`
-    checks, as many instruction ids as lines in each block.  Instruction ids and the `FuncRef`
-    are not read otherwise: S13's check does not use them. -/
-def parseSnap (j : Json) : P HFunc := do
+/-- The names of the compiler's late cleanup profile (Sonatina's `LateCleanupProfile`: `off` at
+    `-O0`, `speed` at `-O1` and `-O2`, `size` at `-Os`), which a record's `profile` is.
+    `Parse.parseMachineSteps` keeps any string. -/
+def profiles : List String := ["off", "size", "speed"]
+
+/-- A function snapshot of the record, in the section `S'`: the one function of its text, and, as
+    `parseFuncSnap` checks, as many instruction ids as lines in each block.  The text declares no
+    struct types and no fixed memory limit, or those of `S'` (`source_ir`'s): the parser reads
+    them and `S13` uses `S'`'s.  Instruction ids and the `FuncRef` are not read otherwise: S13's
+    check does not use them. -/
+def parseSnap (S' : HSection) (j : Json) : P HFunc := do
   Schemas.exactKeys "snapshot" ["func", "func_ref", "text", "insts"] j
   let name ← j.getObjValAs? String "func"
   let m ← H.Parse.parseModule (← j.getObjValAs? String "text")
   let [f] := m.funcs | throw s!"snapshot of {name}: not one function"
   unless f.name == name do throw s!"snapshot of {name} holds {f.name}"
+  unless m.structs.isEmpty || m.structs == S'.module.structs do
+    throw s!"snapshot of {name}: its struct types are not the section's"
+  unless m.fixedLimit.isNone || m.fixedLimit == S'.module.fixedLimit do
+    throw s!"snapshot of {name}: its fixed memory limit is not the section's"
   let insts ← j.getObjValAs? (List (List Nat)) "insts"
   unless insts.length == f.blocks.length &&
       (insts.zip f.blocks).all (fun (ids, b) => ids.length == b.phis.length + b.body.length + 1) do
@@ -52,12 +65,14 @@ structure PreSteps where
   changed : List HFunc
   deriving Repr
 
-/-- The record, as sidecar version 7 writes it (`pre_machine_steps`): one pass `edge_split` with
-    no `func_behavior` and at most one step `edge_split`, whose function steps have no facts. -/
-def parsePreSteps (j : Json) : P PreSteps := do
+/-- The record of the section `S'`, as sidecar version 7 writes it (`pre_machine_steps`): a
+    `profile` of `profiles`, one pass `edge_split` with no `func_behavior` and at most one step
+    `edge_split`, whose function steps have no facts. -/
+def parsePreSteps (S' : HSection) (j : Json) : P PreSteps := do
   Schemas.exactKeys "pre_machine_steps" ["profile", "lowered", "passes"] j
-  discard <| j.getObjValAs? String "profile"
-  let lowered ← (← j.getObjValAs? (Array Json) "lowered").toList.mapM parseSnap
+  let profile ← j.getObjValAs? String "profile"
+  unless profiles.contains profile do throw s!"pre_machine_steps: the profile is {profile}"
+  let lowered ← (← j.getObjValAs? (Array Json) "lowered").toList.mapM (parseSnap S')
   distinctNames "lowered" (lowered.map (·.name))
   let [pass] := (← j.getObjValAs? (Array Json) "passes").toList
     | throw "pre_machine_steps: not one pass"
@@ -76,7 +91,7 @@ def parsePreSteps (j : Json) : P PreSteps := do
         Schemas.exactKeys "function step" ["out", "facts"] fs
         unless (← parseFacts (← fs.getObjVal? "facts")).isEmpty do
           throw "pre_machine_steps: a function step has facts"
-        parseSnap (← fs.getObjVal? "out")
+        parseSnap S' (← fs.getObjVal? "out")
     | _ => throw "pre_machine_steps: more than one step"
   distinctNames "edge_split step" (changed.map (·.name))
   return { lowered, changed }
@@ -84,8 +99,10 @@ def parsePreSteps (j : Json) : P PreSteps := do
 /-- The section before the split, from the section `S'` after it: each changed function replaced by
     its `lowered` text.  An error if the record is not of `S'`: a changed function whose output is
     not `S'`'s function of its name or has no `lowered` text, a `lowered` function `S'` lacks or
-    an unchanged one that differs, a function of `S'` not in `lowered`. -/
+    an unchanged one that differs, a function of `S'` not in `lowered`, or `S'` has two functions
+    of one name (`func?` finds the first, `update` replaces by name). -/
 def PreSteps.before (p : PreSteps) (S' : HSection) : P HSection := do
+  distinctNames "the section's source_ir" (S'.module.funcs.map (·.name))
   for f' in p.changed do
     unless S'.module.func? f'.name == some f' do
       throw s!"{f'.name}: the step's output is not the section's function"
@@ -107,10 +124,12 @@ def objectBefore (text : String) : P (H.Object × H.Object) := do
   unless version == 7 do throw s!"sidecar version {version} has no pre_machine_steps"
   let h' ← H.Parse.objectOfSidecar text
   let sections ← json.getObjValAs? (Array Json) "sections"
+  let names ← sections.toList.mapM (·.getObjValAs? String "name")
+  unless names.eraseDups.length == names.length do throw "two sections of the sidecar have one name"
   let before (name : String) (S' : HSection) : P HSection := do
     let some s := sections.find? (·.getObjValAs? String "name" == .ok name)
       | throw s!"no compiled section {name}"
-    let pre ← parsePreSteps (← (← s.getObjVal? "lowering").getObjVal? "pre_machine_steps")
+    let pre ← parsePreSteps S' (← (← s.getObjVal? "lowering").getObjVal? "pre_machine_steps")
     (pre.before S').mapError (s!"{name}: " ++ ·)
   return (⟨← before "init" h'.init, ← before "runtime" h'.runtime⟩, h')
 

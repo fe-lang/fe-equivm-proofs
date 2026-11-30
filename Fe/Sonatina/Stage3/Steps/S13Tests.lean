@@ -9,8 +9,10 @@ corpus v14 writes them at `-O0` (`S13Tests/*.O0.sidecar.json`, sidecar version 7
 sections, accepts; mutants made by editing the objects the reader builds from the record (the
 record's `lowered` functions, or the functions of `source_ir`) are each rejected for the reason
 they should be (`S13.why`, among them a pre-split object whose fixed memory limit is not the
-output's); a hand-written pair with phis, and its mutants, as text; and the
-reader's own checks.  The count over the whole `-O0` corpus is `scripts/S13Count.lean`.
+output's); a hand-written pair with phis, and its mutants, as text; and the reader's own checks,
+and what it rejects (a profile the compiler does not write, a snapshot with types or a limit of
+its own, a function or a section named twice).  The count over the whole `-O0` corpus is
+`scripts/S13Count.lean`.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.S13.Tests
@@ -276,14 +278,53 @@ def preOf (text sec : String) : Except String (PreSteps × HSection) := do
   let json ← Json.parse text
   let sections ← json.getObjValAs? (Array Json) "sections"
   let some s := sections.find? (·.getObjValAs? String "name" == .ok sec) | throw "no section"
-  let pre ← parsePreSteps (← (← s.getObjVal? "lowering").getObjVal? "pre_machine_steps")
   let h' ← H.Parse.objectOfSidecar text
-  return (pre, if sec == "init" then h'.init else h'.runtime)
+  let S' := if sec == "init" then h'.init else h'.runtime
+  let pre ← parsePreSteps S' (← (← s.getObjVal? "lowering").getObjVal? "pre_machine_steps")
+  return (pre, S')
 
 def errors (what : String) (r : Except String α) : IO Unit :=
   match r with
   | .ok _ => fail s!"{what}: read"
   | .error _ => pure ()
+
+/-- `r` is an error whose message contains `sub`. -/
+def errorsWith (what sub : String) (r : Except String α) : IO Unit :=
+  match r with
+  | .ok _ => fail s!"{what}: read"
+  | .error e => unless (e.splitOn sub).length > 1 do fail s!"{what}: the error `{e}` lacks `{sub}`"
+
+/-- The field `k` of the object `j` edited by `f`. -/
+def modObj (k : String) (f : Json → Json) (j : Json) : Json := j.setObjVal! k (f (j.getObjValD k))
+
+/-- The element `i` of the array `j` edited by `f`. -/
+def modIdx (i : Nat) (f : Json → Json) : Json → Json
+  | .arr xs => .arr (xs.modify i f)
+  | j => j
+
+/-- The array `j` with its first element once more. -/
+def dupFirst : Json → Json
+  | .arr xs => .arr (xs ++ xs.extract 0 1)
+  | j => j
+
+def modStr (f : String → String) : Json → Json
+  | .str s => .str (f s)
+  | j => j
+
+/-- The sidecar `j` with the record of section `sec` edited by `f`. -/
+def editRecord (sec : String) (f : Json → Json) : Json → Json :=
+  modObj "sections" fun
+    | .arr ss => .arr (ss.map fun s =>
+        if s.getObjValAs? String "name" == .ok sec then modObj "lowering" (modObj "pre_machine_steps" f) s
+        else s)
+    | j => j
+
+/-- The text of the first snapshot of the record's `lowered`, and of the first function the step
+    lists, edited by `f`. -/
+def editLowered (f : String → String) : Json → Json := modObj "lowered" (modIdx 0 (modObj "text" (modStr f)))
+def editChanged (f : String → String) : Json → Json :=
+  modObj "passes" (modIdx 0 (modObj "steps" (modIdx 0 (modObj "funcs"
+    (modIdx 0 (modObj "out" (modObj "text" (modStr f))))))))
 
 #eval show IO Unit from do
   let text ← IO.FS.readFile (path "FeConstant")
@@ -312,5 +353,47 @@ def errors (what : String) (r : Except String α) : IO Unit :=
   let .ok S := pre.before S' | fail "unreachable"
   unless S.module.funcs.length == pre.lowered.length && S.module.funcs.all pre.lowered.contains do
     fail "the section before the split is not the record's `lowered`"
+  -- a section with two functions of one name
+  errorsWith "two functions of one name in source_ir" "a function twice"
+    (pre.before { S' with module := { S'.module with funcs := S'.module.funcs ++ S'.module.funcs.take 1 } })
+
+/-! ## The reader is strict -/
+
+#eval show IO Unit from do
+  let text ← IO.FS.readFile (path "FeConstant")
+  let .ok json := Json.parse text | fail "FeConstant: not JSON"
+  let read (f : Json → Json) : Except String (H.Object × H.Object) :=
+    objectBefore (editRecord "runtime" f json).compress
+  let target := "target = \"evm-ethereum-osaka\"\n"
+  -- the record reads unedited, and with the profile of either optimized build
+  unless (read id).isOk do fail "FeConstant: the unedited record is not read"
+  for p in ["off", "size", "speed"] do
+    unless (read (modObj "profile" fun _ => .str p)).isOk do fail s!"profile {p}: not read"
+  -- a profile the compiler does not write
+  for p in ["", "Off", "on", "not-a-profile"] do
+    errorsWith s!"profile {p}" "the profile is" (read (modObj "profile" fun _ => .str p))
+  errors "profile not a string" (read (modObj "profile" fun _ => .num 0))
+  -- a snapshot, in `lowered` or the step's outputs, that declares struct types or a fixed memory
+  -- limit other than the section's (its own are accepted: the section has limit 0 and types)
+  let source := ((json.getObjValD "sections").getArrVal? 1 |>.toOption.getD .null).getObjValD "lowering"
+  let types := ((source.getObjValAs? String "source_ir").toOption.getD "").splitOn "\n"
+    |>.filter (·.startsWith "type ")
+  unless !types.isEmpty do fail "FeConstant runtime: no types"
+  for (where_, edit) in [("lowered", editLowered), ("step output", editChanged)] do
+    errorsWith s!"{where_}: a struct type" "struct types"
+      (read (edit ("type @Bogus = {i256};\n" ++ ·)))
+    errorsWith s!"{where_}: a limit" "fixed memory limit"
+      (read (edit (target ++ "evm_fixed_memory_limit = 0x999\n" ++ ·)))
+    unless (read (edit (target ++ "evm_fixed_memory_limit = 0x0\n" ++ ·))).isOk do
+      fail s!"{where_}: the section's limit not read"
+    unless (read (edit (String.intercalate "\n" types ++ "\n" ++ ·))).isOk do
+      fail s!"{where_}: the section's types not read"
+  -- a function twice in the record, in `lowered` or in the step
+  errorsWith "lowered twice" "a function twice" (read (modObj "lowered" dupFirst))
+  errorsWith "step output twice" "a function twice"
+    (read (modObj "passes" (modIdx 0 (modObj "steps" (modIdx 0 (modObj "funcs" dupFirst))))))
+  -- a section twice in the sidecar
+  errorsWith "a section twice" "one name"
+    (objectBefore (modObj "sections" dupFirst json).compress)
 
 end Fe.Sonatina.Stage3.Place.S13.Tests
