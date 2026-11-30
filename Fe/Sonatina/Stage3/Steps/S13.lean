@@ -1,0 +1,95 @@
+import Fe.Sonatina.Cfg.HInst
+import Fe.Sonatina.Stage3.Place.Deploy
+
+/-!
+# Slice 2a: the last edge split (S13), on H (`s3/slice2/PLAN.md` §4)
+
+Slice 1 (`slice1_sound`) says the bytes refine the handover object `h'`, the IR after the
+compiler's last critical-edge split.  `S13.check h h'` says `h'` is `h` with some functions
+edge-split, so that the bytes refine `h`, the IR before the split (`slice2_sound`).
+
+`S13.secCheck S S'`: the section `S'` has the entry, symbols and struct types of `S`, and each of
+its functions is the function of its name in `S` (unchanged) or an edge split of it that
+`checkEdgeSplitH` accepts.  It establishes the hypotheses of `Cfg.edgeSplitH_stepRefines`
+(`secCheck_sound`), and `S13.check` asks it of both sections (`check_sound`: `ObjRefines`).  A
+function of `S` that `S'` lacks is not asked about: no run of `S'` calls it.  Nothing is asked
+of the module's declared fixed memory limit either: H's semantics does not read it
+(`HSection.ctx`).
+
+As in Slice 1 (review 27 M1), `h` is whatever the trusted reader builds from the sidecar
+(`S13.before`, `Stage3/Steps/S13Read.lean`): nothing ties it to S12's real output until Slice 3
+checks S12.
+-/
+
+namespace Fe.Sonatina.Stage3.Place
+
+open Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Steps Ethereum Ethereum.EVM
+
+namespace S13
+
+/-- Section `S'` is section `S`'s with each function the same or an edge split the check accepts,
+    and the same entry, symbols and struct types. -/
+def secCheck (S S' : HSection) : Bool :=
+  S'.entry == S.entry && S'.symbols == S.symbols && S'.module.structs == S.module.structs &&
+    S'.module.funcs.all fun f' => match S.module.func? f'.name with
+      | none => false
+      | some f => decide (f' = f) || Cfg.checkEdgeSplitH f f'
+
+/-- Both sections of `h'` are those of `h`, with some functions edge-split. -/
+def check (h h' : H.Object) : Bool :=
+  secCheck h.init h'.init && secCheck h.runtime h'.runtime
+
+theorem secCheck_sound {S S' : HSection} (h : secCheck S S' = true) : StepRefines S S' := by
+  simp only [secCheck, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
+  obtain ⟨⟨⟨hentry, hsym⟩, hstr⟩, hf⟩ := h
+  refine Cfg.edgeSplitH_stepRefines hentry hsym hstr fun g f' hg => ?_
+  have hname : f'.name = g := by simpa using List.find?_some hg
+  have hc := hf f' (List.mem_of_find?_eq_some hg)
+  subst hname
+  cases hS : S.module.func? f'.name with
+  | none => simp [hS] at hc
+  | some f =>
+    refine ⟨f, rfl, ?_⟩
+    simp only [hS, Bool.or_eq_true, decide_eq_true_eq] at hc
+    exact hc
+
+/-- An accepted pair of objects is a step: the runs of `h'`'s runtime and constructor are
+    matched by runs of `h`'s from the same world, feed included. -/
+theorem check_sound {h h' : H.Object} (he : check h h' = true) : ObjRefines h h' := by
+  simp only [check, Bool.and_eq_true] at he
+  exact ObjRefines.of_steps (secCheck_sound he.1) (secCheck_sound he.2)
+
+end S13
+
+/-- Slice 2a: the bytes refine the handover object `h` before the last edge split, when they refine
+    the one `h'` after it (`slice1_sound`'s three checks) and `h'` is an edge split of `h`
+    (`S13.check`). -/
+theorem slice2_sound {s : Sidecar} {h h' : H.Object} {rr ri : Record}
+    (hv : s.validate = true) (hc : Fe.Sonatina.Check.check s = true)
+    (hp : s.placeCheck h' rr ri = true) (he : S13.check h h' = true) :
+    RefinesOnH .P1 (s.code "runtime") h CalldataFits ∧
+      RefinesDeployH .P1 (s.code "init") h (fun _ => True) CalldataFits := by
+  obtain ⟨hR, hD⟩ := slice1_sound hv hc hp
+  have hr := S13.check_sound he
+  exact ⟨hR.of_refines hr, hD.of_refines hr⟩
+
+/-- `slice1_deploy_code` for the handover object before the last edge split: a deployment by the
+    init bytes that succeeds returns the runtime bytes as the code, unless, under the call's real
+    feed, `h`'s init section has a run that is `ub` or `exhausted`.  `deployCheck` is about `h'`,
+    the section `deployReturns` reads. -/
+theorem slice2_deploy_code {s : Sidecar} {h h' : H.Object} {rr ri : Record}
+    (hv : s.validate = true) (hc : Fe.Sonatina.Check.check s = true)
+    (hp : s.placeCheck h' rr ri = true) (hd : s.deployCheck h' = true)
+    (he : S13.check h h' = true)
+    {σ σ₀ : AccountMap} {g : UInt256} {A : Substate} {I : ExecutionEnv} {args : ByteArray}
+    (hI : I.code = s.code "init" ++ args) (ho : OwnerExists σ I) (hperm : I.perm = true)
+    (hcf : CalldataFits I) {accounts : AccountMap} {g' : UInt256} {A' : Substate}
+    {code : ByteArray} (hx : Ξ σ σ₀ g A I = .ok (.success (accounts, g', A') code)) :
+    code = s.code "runtime" ∨ ∃ feed, RealFeed σ σ₀ g A I feed ∧
+      (h.Deploy args I (World.init σ A feed) .ub ∨
+        h.Deploy args I (World.init σ A feed) .exhausted) := by
+  rcases slice1_deploy_code hv hc hp hd hI ho hperm hcf hx with hcode | ⟨feed, hreal, hex⟩
+  · exact .inl hcode
+  · exact .inr ⟨feed, hreal, (S13.check_sound he).deploy_excuse hex⟩
+
+end Fe.Sonatina.Stage3.Place
