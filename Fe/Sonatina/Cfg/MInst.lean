@@ -35,6 +35,9 @@ def mSyn : Syn Func Block Stmt Term where
     | .call g as => some (g, as)
     | _ => none
   succs := Term.succs
+  jumpTo := fun t k => match t with
+    | .jump d => k d
+    | _ => false
   termRel := termRel
 
 theorem mSyn_block? (f : Func) (id : Nat) : mSyn.block? f id = f.block? id := rfl
