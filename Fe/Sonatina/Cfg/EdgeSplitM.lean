@@ -299,37 +299,33 @@ theorem mFOut_inj {x y : Except (Exit World) (List Val × World)} (h : mFOut x =
   · rw [h.1, h.2]
 
 /-- A per-function refinement of the shared layer, at the machine IR for equality, with calls
-    by the oracle, gives link 4's `FuncRef`: from `WRel`-related worlds, by `FuncRef.refl` on the
-    output (where the oracle's `Mono` and `IntRet` are used) and adequacy both ways. -/
+    by the oracle, gives link 4's `FuncRef`: the output's run in the output's world is the
+    input's in that world, by adequacy both ways, and that is related to the input's run in the
+    input's world by `FuncRef.refl` on the input (where the oracle's `Mono` and `IntRet` are
+    used). -/
 theorem FuncRef.of_gen {o : Oracle} (ho : Oracle.Mono o) (hoi : o.IntRet) (c : Ctx)
-    {f' f : Func} (hf' : f'.machine = true)
+    {f' f : Func} (hf : f.machine = true)
     (h : ∀ I w args, IntVals args → ∀ out, ExecFuncO (MLang c I) (orel o c I) f' args w out →
       ExecFuncO (MLang c I) (orel o c I) f args w out) :
     FuncRef o c (some f') (some f) := by
   intro args hargs I w' w hw
-  have hrefl := FuncRef.refl ho hoi c hf' args hargs I w' w hw
   rcases h' : (runFuncO o c (some f') args).exec I w' with _ | r'
   · exact trivial
-  rw [h'] at hrefl
-  rcases h'' : (runFuncO o c (some f') args).exec I w with _ | r''
-  · rw [h''] at hrefl; simp [ResRel] at hrefl
-  rw [h''] at hrefl
-  obtain ⟨x, hx, hxm⟩ := gen_runFuncO (h I w args hargs _ (runFuncO_gen h''))
+  obtain ⟨x, hx, hxm⟩ := gen_runFuncO (h I w' args hargs _ (runFuncO_gen h'))
   obtain rfl := mFOut_inj hxm
-  rw [hx]
-  exact hrefl
+  have hrefl := FuncRef.refl ho hoi c hf args hargs I w' w hw
+  rwa [hx] at hrefl
 
 /-- Link 4's `edgeSplit_sound` from the generic proof: an accepted edge split of a well-formed
     function to a machine function. -/
 theorem edgeSplit_funcRef {sig : Sigs} {syms : List String} {o : Oracle} (ho : Oracle.Mono o)
     (hoi : o.IntRet) (c : Ctx) {f f' : Func} (hwf : f.wf sig syms = true)
-    (hm' : f'.machine = true) (h : Steps.checkEdgeSplit f f' = true) :
-    FuncRef o c (some f') (some f) := by
+    (h : Steps.checkEdgeSplit f f' = true) : FuncRef o c (some f') (some f) := by
   rw [checkEdgeSplit_eq] at h
   have hpre := h
   simp only [Cfg.checkEdgeSplit, mPre, Bool.and_eq_true] at hpre
   obtain ⟨⟨-, hv, hs⟩, -⟩ := hpre
-  refine FuncRef.of_gen ho hoi c hm' fun I w args hargs out hx => ?_
+  refine FuncRef.of_gen ho hoi c (Func.wf_machine hwf) fun I w args hargs out hx => ?_
   obtain ⟨out₀, h₀, hr⟩ := edgeSplit_sim h (esLangM c I) (CallLe.eq_refl _)
     (esLawsM hoi c I hwf hv hs) (ρ := ()) (Rel.forall₂_eq args) rfl
     (fun e env he hb => by
@@ -343,19 +339,9 @@ theorem edgeSplit_funcRef {sig : Sigs} {syms : List String} {o : Oracle} (ho : O
     exact h₀
 
 /-- `edge_split` is sound, by the shared layer: the statement of `edgeSplit_stepSound`. -/
-theorem edgeSplit_stepSound' : StepSound .edgeSplit := by
-  intro syms O M I fs hM hc o c _ ho hoi _ name
-  rw [stepOut, Module.update_func?]
-  cases hg : M.func? name with
-  | none => exact FuncRef.none o c
-  | some g =>
-    have hgw := Module.wf_func hM hg
-    dsimp only [Option.map]
-    rcases stepOut_func hc hg with hr | ⟨s, _, hr, _, _, hw', hck⟩
-    · rw [hr]; exact FuncRef.refl ho hoi c (Func.wf_machine hgw)
-    · rw [hr]
-      exact edgeSplit_funcRef ho hoi c hgw (Func.wf_machine hw')
-        (by simp only [checkFunc, Bool.and_eq_true] at hck; exact hck.2)
+theorem edgeSplit_stepSound' : StepSound .edgeSplit :=
+  StepSound.of_func fun _ _ _ _ c ho hoi _ _ _ _ _ hw h =>
+    edgeSplit_funcRef ho hoi c hw (by simp only [checkFunc, Bool.and_eq_true] at h; exact h.2)
 
 /-- The two theorems have one statement: this is `rfl` only if their types are the same. -/
 example : @edgeSplit_stepSound' = @edgeSplit_stepSound := rfl
