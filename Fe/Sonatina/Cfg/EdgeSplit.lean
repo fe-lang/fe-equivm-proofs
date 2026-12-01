@@ -177,9 +177,8 @@ def checkEdgeSplit (Y : Syn F B S T) [DecidableEq S] (pre : F → Bool) (f f' : 
 
 variable {Y : Syn F B S T}
 
-/-- Equality: one world; equal values, states and outcomes.  Its environments are those of every
-    relation: the output binds less (`Rel.env`). -/
-def Rel.eq (L : Lang Y) : Rel L where
+/-- One world; equal values, states and outcomes; environments related by `env`. -/
+def Rel.eqWith (L : Lang Y) (env : L.Env → L.Env → Prop) : Rel L where
   W := Unit
   le _ _ := True
   le_refl _ := trivial
@@ -187,50 +186,64 @@ def Rel.eq (L : Lang Y) : Rel L where
   val _ := Eq
   st _ := Eq
   halt := Eq
+  env _ := env
   val_mono _ h := h
+
+/-- Equality: the environments are equal too. -/
+abbrev Rel.eq (L : Lang Y) : Rel L := Rel.eqWith L Eq
+
+/-- Environments where the output binds less, with equal values (`Rel.envSub` for equality). -/
+def Rel.subEnv (L : Lang Y) : L.Env → L.Env → Prop := Rel.envSub (fun _ : Unit => Eq) ()
+
+/-- Equality of values, states and outcomes, where the output's environment binds less: the
+    relation of a pass that drops bindings. -/
+abbrev Rel.eqSub (L : Lang Y) : Rel L := Rel.eqWith L (Rel.subEnv L)
 
 theorem Rel.forall₂_eq {α : Type} : ∀ l : List α, List.Forall₂ Eq l l
   | [] => .nil
   | _ :: l => .cons rfl (Rel.forall₂_eq l)
 
-theorem Rel.eq_vals {L : Lang Y} {ρ : Unit} :
-    ∀ {vs' vs : List L.V}, List.Forall₂ ((Rel.eq L).val ρ) vs' vs → vs' = vs
+theorem Rel.eqWith_vals {L : Lang Y} {E : L.Env → L.Env → Prop} {ρ : Unit} :
+    ∀ {vs' vs : List L.V}, List.Forall₂ ((Rel.eqWith L E).val ρ) vs' vs → vs' = vs
   | [], [], .nil => rfl
   | a :: _, b :: _, .cons h hs => by
     have h' : a = b := h
-    rw [h', Rel.eq_vals hs]
+    rw [h', Rel.eqWith_vals hs]
 
-theorem Rel.eq_env {L : Lang Y} {ρ : Unit} {e' e : L.Env} (h : (Rel.eq L).env ρ e' e) :
+/-- The environments `Rel.eqSub` relates: the output's bindings are the input's. -/
+theorem Rel.eqSub_env {L : Lang Y} {ρ : Unit} {e' e : L.Env} (h : (Rel.eqSub L).env ρ e' e) :
     ∀ (k : Nat) (v : L.V), e'[k]? = some v → e[k]? = some v := fun k v hk => by
   obtain ⟨w, hw, hvw⟩ := h k v hk
   have hvw' : v = w := hvw
   rw [hvw']
   exact hw
 
-theorem Rel.eq_env_of {L : Lang Y} {ρ : Unit} {e' e : L.Env}
-    (h : ∀ (k : Nat) (v : L.V), e'[k]? = some v → e[k]? = some v) : (Rel.eq L).env ρ e' e :=
+theorem Rel.eqSub_env_of {L : Lang Y} {ρ : Unit} {e' e : L.Env}
+    (h : ∀ (k : Nat) (v : L.V), e'[k]? = some v → e[k]? = some v) : (Rel.eqSub L).env ρ e' e :=
   fun k v hk => ⟨v, h k v hk, rfl⟩
 
-theorem Rel.eq_sres {L : Lang Y} {ρ : Unit} (r : SRes L.V L.St L.H) : (Rel.eq L).sres ρ r r := by
+theorem Rel.eqWith_sres {L : Lang Y} {E : L.Env → L.Env → Prop} {ρ : Unit}
+    (r : SRes L.V L.St L.H) : (Rel.eqWith L E).sres ρ r r := by
   cases r with
   | ok vs st => exact ⟨(), trivial, Rel.forall₂_eq vs, rfl⟩
   | halt h => exact rfl
 
-theorem Rel.eq_tres {L : Lang Y} {ρ : Unit} (r : TRes L.V L.St L.H) : (Rel.eq L).tres ρ r r := by
+theorem Rel.eqWith_tres {L : Lang Y} {E : L.Env → L.Env → Prop} {ρ : Unit}
+    (r : TRes L.V L.St L.H) : (Rel.eqWith L E).tres ρ r r := by
   cases r with
   | goto d st => exact ⟨rfl, (), trivial, rfl⟩
   | ret vs st => exact ⟨(), trivial, Rel.forall₂_eq vs, rfl⟩
   | halt h => exact rfl
 
-theorem Rel.eq_fres {L : Lang Y} {ρ : Unit} {o' o : L.FO} (h : (Rel.eq L).fres ρ o' o) :
-    o' = o := by
+theorem Rel.eqWith_fres {L : Lang Y} {E : L.Env → L.Env → Prop} {ρ : Unit} {o' o : L.FO}
+    (h : (Rel.eqWith L E).fres ρ o' o) : o' = o := by
   cases o' with
   | ret vs' st' =>
     cases o with
     | ret vs st =>
       obtain ⟨_, _, hv, hs⟩ := h
       have hs' : st' = st := hs
-      rw [Rel.eq_vals hv, hs']
+      rw [Rel.eqWith_vals hv, hs']
     | halt x => exact h.elim
   | halt x' =>
     cases o with
@@ -238,6 +251,27 @@ theorem Rel.eq_fres {L : Lang Y} {ρ : Unit} {o' o : L.FO} (h : (Rel.eq L).fres 
     | halt x =>
       have h' : x' = x := h
       rw [h']
+
+/-- Equality satisfies the fundamental law in every language: the same inputs, the same
+    derivation. -/
+theorem Rel.eq_fund (L : Lang Y) : (Rel.eq L).Fund where
+  env_mono _ he := he
+  env_empty _ := rfl
+  evalOp {ρ e' e o v'} he h := by
+    obtain rfl : e' = e := he
+    exact ⟨v', h, rfl⟩
+  bindV {ρ e' e ds vs' vs e₁'} he hvs h := by
+    obtain rfl : e' = e := he
+    obtain rfl := Rel.eqWith_vals hvs
+    exact ⟨e₁', h, rfl⟩
+  stmt {ρ e' e st' st s r'} he hs h := by
+    obtain rfl : e' = e := he
+    obtain rfl : st' = st := hs
+    exact ⟨r', h, Rel.eqWith_sres r'⟩
+  term {ρ e' e st' st t r'} he hs h := by
+    obtain rfl : e' = e := he
+    obtain rfl : st' = st := hs
+    exact ⟨r', h, Rel.eqWith_tres r'⟩
 
 /-- A terminator's result against another's, targets related by `P`, the rest as `Rel.tres`. -/
 def Rel.tgo {L : Lang Y} (R : Rel L) (P : Nat → Nat → Prop) (ρ : R.W) :
@@ -476,7 +510,7 @@ theorem edgeSplit_sim {L : Lang Y} {pre : F → Bool} {f f' : F}
             | goto d st₃ =>
               obtain ⟨htg, ρ₃, hle₃, hst₃⟩ := hrr
               have h₂ := OneBlock.goto hbb' he₁ hbo hr
-              exact .inr ⟨_, ⟨ρ₃, R.le_trans hle (R.le_trans hle₂ hle₃), Rel.env_mono hle₃ he₂,
+              exact .inr ⟨_, ⟨ρ₃, R.le_trans hle (R.le_trans hle₂ hle₃), hw.fund.env_mono hle₃ he₂,
                 hst₃, hw.inv hinv h₂, ESCtx.pos_of_tgt horig htg⟩, fun o ho => .next h₂ ho⟩
             | ret _ _ => exact hrr.elim
             | halt _ => exact hrr.elim
@@ -524,7 +558,7 @@ theorem edgeSplit_sim {L : Lang Y} {pre : F → Bool} {f f' : F}
   rw [hh, he₀'] at hentry
   simp only [beq_iff_eq] at hentry
   rw [hparams] at hp'
-  obtain ⟨env, hp, henv⟩ := hw.fund.bindV (env_empty ρ) ha hp'
+  obtain ⟨env, hp, henv⟩ := hw.fund.bindV (hw.fund.env_empty ρ) ha hp'
   have horig : X.orig (Y.bid e₀') = true := by
     have : (Y.block? f (Y.bid e₀)).isSome = true :=
       List.find?_isSome.mpr ⟨e₀, List.mem_of_mem_head? hh, by simp⟩

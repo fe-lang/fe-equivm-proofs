@@ -139,6 +139,10 @@ structure RmSpec (Y : Syn F B S T) (dead : List S → S → Prop) (f' f : F) : P
     it, gives values that bind, in the same state, or halts with an excuse. -/
 structure RmLaws (L : Lang Y) (R : Rel L) (dead : List S → S → Prop) : Prop where
   fund : R.Fund
+  /-- Environments stay related when the input binds more, leaving alone what the output
+      binds. -/
+  env_frame : ∀ {ρ : R.W} {e' e e₁ : L.Env}, R.env ρ e' e →
+    (∀ (k : Nat) (v' : L.V), e'[k]? = some v' → e₁[k]? = e[k]?) → R.env ρ e' e₁
   frame : ∀ {e e₁ : L.Env} {ds : List (Nat × Ty)} {vs : List L.V}, L.bindV e ds vs = some e₁ →
     ∀ k, k ∉ ds.map (·.1) → e₁[k]? = e[k]?
   dead : ∀ {C : CallRel L} {pre : List S} {s : S} {e₀ e₁ : L.Env} {st₀ st₁ : L.St}, dead pre s →
@@ -225,13 +229,12 @@ theorem rm_body (hL : RmLaws L R dead) {C' C : CallRel L} (hC : CallLe R C' C) {
         OutDef.body hL h₁ (fun s hs => hdef s (List.mem_append_left _ hs)) hod
       rcases hL.dead hd hbo with ⟨vs, e₄, hs₄, hb₄⟩ | ⟨x, hs₄, hx⟩
       · -- The input binds the removed values, which the output never binds.
-        have he₄ : R.env ρ₂ e₃' e₄ := fun k v' hk => by
+        have he₄ : R.env ρ₂ e₃' e₄ := hL.env_frame he₃ fun k v' hk => by
           have hkd : k ∉ (Y.dsts s).map (·.1) := fun hm => by
             obtain ⟨d, hd', rfl⟩ := List.mem_map.mp hm
             rw [hod₃ _ (hfresh d hd')] at hk
             cases hk
-          rw [hL.frame hb₄ k hkd]
-          exact he₃ k v' hk
+          exact hL.frame hb₄ k hkd
         obtain ⟨bo, hbo₂, hbr₂⟩ := h₂.fund hF hC ρ₂ e₄ st₃ he₄ hst₃
         exact ⟨bo, hbo.append (.step hs₄ hb₄ hbo₂), Rel.bref_weaken hle₂ hbr₂⟩
       · -- The input's removed statement halts with an excuse.
@@ -291,7 +294,7 @@ theorem rm_sim {f' f : F} (hs : RmSpec Y dead f' f) (hL : RmLaws L R dead) : Fun
             obtain ⟨hdd, ρ₃, hle₃, hst₃⟩ := hrr
             subst hdd
             exact .inr ⟨_, ⟨rfl, rfl, hod₂, ρ₃, R.le_trans hle (R.le_trans hle₂ hle₃),
-              Rel.env_mono hle₃ he₂, hst₃⟩, fun o ho => .next (.goto hbb he₁ hbo hr) ho⟩
+              hF.env_mono hle₃ he₂, hst₃⟩, fun o ho => .next (.goto hbb he₁ hbo hr) ho⟩
           | ret _ _ => exact hrr.elim
           | halt _ => exact hrr.elim
         | ret vs' st₃' =>
@@ -311,7 +314,7 @@ theorem rm_sim {f' f : F} (hs : RmSpec Y dead f' f) (hL : RmLaws L R dead) : Fun
   have hod₀ : OutDef Y f' env' :=
     OutDef.bind hL (fun k _ => by simp) (fun d hd => .inl (List.mem_map_of_mem hd)) hp'
   rw [hs.params] at hp'
-  obtain ⟨env, hp, henv⟩ := hF.bindV (env_empty ρ) ha hp'
+  obtain ⟨env, hp, henv⟩ := hF.bindV (hF.env_empty ρ) ha hp'
   obtain ⟨e₀, hh, hid⟩ := rm_head hs.blocks he₀'
   obtain ⟨o, ho, hor⟩ := sim.run hr' (env, none, Y.bid e₀, st)
     ⟨rfl, hid, hod₀, ρ, R.le_refl ρ, henv, hst⟩
@@ -428,8 +431,11 @@ theorem deadH_run {pre : List H.HStmt} {s : H.HStmt} {e₀ e₁ : H.HEnv} {st₀
     rw [hi]
     simp [H.stepInst, hx, hv, hlt, Ty.bits]
 
-theorem rmLawsH (c : H.Ctx) (I : ExecutionEnv) : RmLaws (HLang c I) (Rel.eq _) deadH where
+theorem rmLawsH (c : H.Ctx) (I : ExecutionEnv) : RmLaws (HLang c I) (Rel.eqSub _) deadH where
   fund := fundH c I
+  env_frame he hk := fun k v' hk' => by
+    obtain ⟨v, hv, hvv⟩ := he k v' hk'
+    exact ⟨v, by rw [hk k v' hk']; exact hv, hvv⟩
   frame h k hk := bindVals_frame h k hk
   dead hd h := deadH_run hd h
 
@@ -444,8 +450,9 @@ theorem rmH_stepRefines {S S' : H.HSection} (hentry : S'.entry = S.entry)
     (hf : ∀ g f', S'.module.func? g = some f' →
       ∃ f, S.module.func? g = some f ∧ RmSpec hSyn deadH f' f) :
     H.StepRefines S S' :=
-  stepRefinesH_of_funcSim hentry hsym hstr fun g f' hg => by
+  stepRefinesH_of_funcSim (E := Rel.subEnv) hentry hsym hstr
+    fun g f' hg => by
     obtain ⟨f, hfS, hs⟩ := hf g f' hg
-    exact ⟨f, hfS, fun I => rm_sim hs (rmLawsH _ _)⟩
+    exact ⟨f, hfS, fun I => rm_sim hs (rmLawsH S.ctx I)⟩
 
 end Fe.Sonatina.Cfg

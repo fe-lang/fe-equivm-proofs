@@ -10,9 +10,10 @@ and struct types) and the execution environment `I`: a statement that is not a c
 `HStep`, which is `stepInst`'s results with the allocation rules of `H.ExecBody`; a terminator
 by `stepTerm`, keeping the state; `ub` and `exhausted` excuse.
 
-`fundH`: H's primitives respect the equality relation (`Rel.eq`), whose environments are "the
-output binds less": `stepInst`, `stepTerm` and the allocations read the environment only
-through `evalOp` (`stepInst_mono`, `stepTerm_mono`).
+`fundH`: H's primitives respect equality with environments where the output binds less
+(`Rel.eqSub`): `stepInst`, `stepTerm` and the allocations read the environment only through
+`evalOp` (`stepInst_mono`, `stepTerm_mono`).  Edge split needs no such law: it relates equal
+environments (`Rel.eq`, `Rel.eq_fund`).
 
 The bridge (`execFunc_gen`, `gen_execFunc`): H's own `ExecFunc` (`H/Sem.lean`, unchanged) is the
 generic inline form at `HLang P.ctx I`, the module's functions by name.
@@ -240,22 +241,24 @@ theorem hterm_mono {I : ExecutionEnv} {st : H.State} {t : H.HTerm}
 
 end mono
 
-/-! ## The equality relation -/
+/-! ## Equality where the output binds less -/
 
-/-- The fundamental law of H for equality: H's primitives read the environment only through
-    `evalOp`. -/
-theorem fundH (c : H.Ctx) (I : ExecutionEnv) : (Rel.eq (HLang c I)).Fund where
-  evalOp he h := ⟨_, evalOp_mono (Rel.eq_env he) h, rfl⟩
+/-- The fundamental law of H for equality with environments where the output binds less: H's
+    primitives read the environment only through `evalOp`. -/
+theorem fundH (c : H.Ctx) (I : ExecutionEnv) : (Rel.eqSub (HLang c I)).Fund where
+  env_mono _ he := he
+  env_empty _ := fun k v hk => by simp at hk
+  evalOp he h := ⟨_, evalOp_mono (Rel.eqSub_env he) h, rfl⟩
   bindV he hvs h := by
-    obtain rfl := Rel.eq_vals hvs
-    obtain ⟨e₁, h₁, hle⟩ := bindVals_mono (Rel.eq_env he) h
-    exact ⟨e₁, h₁, Rel.eq_env_of hle⟩
+    obtain rfl := Rel.eqWith_vals hvs
+    obtain ⟨e₁, h₁, hle⟩ := bindVals_mono (Rel.eqSub_env he) h
+    exact ⟨e₁, h₁, Rel.eqSub_env_of hle⟩
   stmt he hs h := by
     cases hs
-    exact ⟨_, hstep_mono (Rel.eq_env he) h, Rel.eq_sres _⟩
+    exact ⟨_, hstep_mono (Rel.eqSub_env he) h, Rel.eqWith_sres _⟩
   term he hs h := by
     cases hs
-    exact ⟨_, hterm_mono (Rel.eq_env he) h, Rel.eq_tres _⟩
+    exact ⟨_, hterm_mono (Rel.eqSub_env he) h, Rel.eqWith_tres _⟩
 
 /-! ## The bridge to H's own relation -/
 
@@ -419,40 +422,45 @@ theorem esLangH (c : H.Ctx) (I : ExecutionEnv) : ESLang (HLang c I) where
 
 theorem esLawsH (c : H.Ctx) (I : ExecutionEnv) (C : CallRel (HLang c I)) (f : H.HFunc) :
     ESLaws (HLang c I) (Rel.eq _) C f fun _ => True where
-  fund := fundH c I
+  fund := Rel.eq_fund _
   term := by
     intro P ρ e e₁ e₂ e₂' prev id st st₂ st₂' b t' r' _ _ _ _ hrel he hs ht'
     have hs' : st₂' = st₂ := hs
     subst st₂'
     change hTRes st₂ (H.stepTerm I e₂' st₂ t') = some r' at ht'
     have key := H.stepTerm_rel hrel I e₂' st₂
-    have hle := Rel.eq_env he
+    have hee : e₂' = e₂ := he
+    subst hee
     rcases hx : H.stepTerm I e₂' st₂ t' with d' | vs | o | why | _ <;> rw [hx] at key ht' <;>
       simp only [hTRes, reduceCtorEq, Option.some.injEq] at ht' <;> subst ht' <;>
       rcases hy : H.stepTerm I e₂' st₂ (hSyn.term b) with d | vs₂ | o₂ | why | _ <;>
       rw [hy] at key <;>
       simp only [H.TRes.Rel, reduceCtorEq, H.TRes.ret.injEq, H.TRes.halt.injEq] at key
-    · exact ⟨.goto _ st₂, hterm_mono hle (by rw [hy]; rfl), key, (), trivial, rfl⟩
+    · exact ⟨.goto _ st₂, by change hTRes st₂ (H.stepTerm I e₂' st₂ (hSyn.term b)) = _; rw [hy]; rfl,
+        key, (), trivial, rfl⟩
     · subst key
-      exact ⟨.ret _ st₂, hterm_mono hle (by rw [hy]; rfl), (), trivial, Rel.forall₂_eq _, rfl⟩
+      exact ⟨.ret _ st₂, by change hTRes st₂ (H.stepTerm I e₂' st₂ (hSyn.term b)) = _; rw [hy]; rfl,
+        (), trivial, Rel.forall₂_eq _, rfl⟩
     · subst key
-      exact ⟨.halt _, hterm_mono hle (by rw [hy]; rfl), rfl⟩
+      exact ⟨.halt _, by change hTRes st₂ (H.stepTerm I e₂' st₂ (hSyn.term b)) = _; rw [hy]; rfl, rfl⟩
   inv _ _ := trivial
 
 /-- A step whose output section has the input's entry, symbols and struct types, each of whose
-    functions is a `FuncSim` (for equality, in every execution environment) of the input's
-    function of its name, refines (`StepRefines`): every run of the output is a run of the
-    input, from the same function, arguments and state, that ends the same or excuses. -/
-theorem stepRefinesH_of_funcSim {S S' : H.HSection} (hentry : S'.entry = S.entry)
+    functions is a `FuncSim` (for equal values, states and outcomes, environments related by `E`,
+    in every execution environment) of the input's function of its name, refines
+    (`StepRefines`): every run of the output is a run of the input, from the same function,
+    arguments and state, that ends the same or excuses. -/
+theorem stepRefinesH_of_funcSim {S S' : H.HSection} {E : ∀ L : Lang hSyn, L.Env → L.Env → Prop}
+    (hentry : S'.entry = S.entry)
     (hsym : S'.symbols = S.symbols) (hstr : S'.module.structs = S.module.structs)
     (hf : ∀ g f', S'.module.func? g = some f' → ∃ f, S.module.func? g = some f ∧
-      ∀ I, FuncSim (HLang S.ctx I) (Rel.eq _) f' f) :
+      ∀ I, FuncSim (HLang S.ctx I) (Rel.eqWith _ (E _)) f' f) :
     H.StepRefines S S' := by
   have hctx : S'.ctx = S.ctx := by simp only [H.HSection.ctx, hsym, hstr]
   refine ⟨hentry, fun I name args st o h => ?_⟩
   have h' := execFunc_gen h
   rw [hctx] at h'
-  have hC : CallLe (Rel.eq (HLang S.ctx I)) (ExecFunc (HLang S.ctx I) S'.module.func?)
+  have hC : CallLe (Rel.eqWith (HLang S.ctx I) (E _)) (ExecFunc (HLang S.ctx I) S'.module.func?)
       (ExecFunc (HLang S.ctx I) S.module.func?) := by
     refine ExecFunc.of_funcs fun g f' hg => ?_
     obtain ⟨f, hfS, hsim⟩ := hf g f' hg
@@ -462,7 +470,7 @@ theorem stepRefinesH_of_funcSim {S S' : H.HSection} (hentry : S'.entry = S.entry
   rcases hr with ⟨x, rfl, rfl | rfl⟩ | hr
   · exact .inl rfl
   · exact .inr (.inl rfl)
-  · rw [← Rel.eq_fres hr, fIn_fOut]
+  · rw [← Rel.eqWith_fres hr, fIn_fOut]
     exact .inr (.inr rfl)
 
 /-- Edge split on H (Slice 2a's step, S13 and S9a): a step whose output section has the input's
@@ -473,11 +481,11 @@ theorem edgeSplitH_stepRefines {S S' : H.HSection} (hentry : S'.entry = S.entry)
     (hf : ∀ g f', S'.module.func? g = some f' →
       ∃ f, S.module.func? g = some f ∧ (f' = f ∨ checkEdgeSplitH f f' = true)) :
     H.StepRefines S S' := by
-  refine stepRefinesH_of_funcSim hentry hsym hstr fun g f' hg => ?_
+  refine stepRefinesH_of_funcSim (E := fun _ => Eq) hentry hsym hstr fun g f' hg => ?_
   obtain ⟨f, hfS, hor⟩ := hf g f' hg
   refine ⟨f, hfS, fun I => ?_⟩
   rcases hor with rfl | hc
-  · exact FuncSim.refl (fundH _ _) _
+  · exact FuncSim.refl (Rel.eq_fund _) _
   · exact edgeSplit_funcSim hc (esLangH _ _) fun C => esLawsH _ _ C _
 
 end Fe.Sonatina.Cfg

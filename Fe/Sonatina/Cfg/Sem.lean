@@ -132,8 +132,10 @@ def ExecFuncO (L : Lang Y) (C : CallRel L) (f : F) (args : List L.V) (st : L.St)
 
 /-- A Kripke relation between the runs of two programs of one language, the output first and the
     input second: worlds with an extension preorder, values and states related at a world, and
-    halting outcomes related outright.  Equality, the machine IR's `WRel` and a block injection
-    for H are instances (`SHARED.md` §8.3). -/
+    halting outcomes related outright, and environments related at a world (`env`: what a pass
+    relates its output's environment to its input's by; the output binds less for a pass that
+    drops bindings, `Rel.envSub`; the same one for a pass that keeps them all).  Equality, the
+    machine IR's `WRel` and a block injection for H are instances (`SHARED.md` §8.3). -/
 structure Rel (L : Lang Y) where
   W : Type
   le : W → W → Prop
@@ -142,15 +144,18 @@ structure Rel (L : Lang Y) where
   val : W → L.V → L.V → Prop
   st : W → L.St → L.St → Prop
   halt : L.H → L.H → Prop
+  env : W → L.Env → L.Env → Prop
   val_mono : ∀ {ρ ρ' : W} {v' v : L.V}, le ρ ρ' → val ρ v' v → val ρ' v' v
+
+/-- Environments where the output binds less, each of its values related to the input's by
+    `val`: the `env` of a relation for a pass that drops bindings. -/
+def Rel.envSub {L : Lang Y} {W : Type} (val : W → L.V → L.V → Prop) (ρ : W) (e' e : L.Env) :
+    Prop :=
+  ∀ (k : Nat) (v' : L.V), e'[k]? = some v' → ∃ v, e[k]? = some v ∧ val ρ v' v
 
 namespace Rel
 
 variable {L : Lang Y} (R : Rel L)
-
-/-- Environments: the output binds less, each of its values related to the input's. -/
-def env (ρ : R.W) (e' e : L.Env) : Prop :=
-  ∀ (k : Nat) (v' : L.V), e'[k]? = some v' → ∃ v, e[k]? = some v ∧ R.val ρ v' v
 
 /-- Statements' results, related at an extension of the world. -/
 def sres (ρ : R.W) : SRes L.V L.St L.H → SRes L.V L.St L.H → Prop
@@ -185,13 +190,6 @@ def bref (ρ : R.W) (b' b : L.BO) : Prop := (∃ x, b = .halt x ∧ L.Excuse x) 
 
 variable {R}
 
-theorem env_mono {ρ ρ' : R.W} {e' e : L.Env} (h : R.le ρ ρ') (he : R.env ρ e' e) :
-    R.env ρ' e' e := by
-  unfold Rel.env at he ⊢
-  intro k v' hk
-  obtain ⟨v, hv, hr⟩ := he k v' hk
-  exact ⟨v, hv, R.val_mono h hr⟩
-
 theorem fres_weaken {ρ ρ' : R.W} {o' o : L.FO} (h : R.le ρ ρ') (ho : R.fres ρ' o' o) :
     R.fres ρ o' o := by
   cases o' <;> cases o <;> simp only [fres] at ho ⊢
@@ -210,8 +208,11 @@ theorem bref_weaken {ρ ρ' : R.W} {b' b : L.BO} (h : R.le ρ ρ') (hb : R.bref 
     exact ⟨ρ'', R.le_trans h h', he, hs⟩
   · exact hb
 
-/-- The fundamental law: the instance's primitives respect the relation. -/
+/-- The fundamental law: the instance's primitives respect the relation, and its environments
+    are monotone in the world and related for the empty ones. -/
 structure Fund (R : Rel L) : Prop where
+  env_mono : ∀ {ρ ρ' e' e}, R.le ρ ρ' → R.env ρ e' e → R.env ρ' e' e
+  env_empty : ∀ ρ, R.env ρ {} {}
   evalOp : ∀ {ρ e' e o v'}, R.env ρ e' e → L.evalOp e' o = some v' →
     ∃ v, L.evalOp e o = some v ∧ R.val ρ v' v
   bindV : ∀ {ρ e' e ds vs' vs e₁'}, R.env ρ e' e → List.Forall₂ (R.val ρ) vs' vs →
@@ -300,7 +301,7 @@ theorem ExecBodyO.fund (hF : R.Fund) (hC : CallLe R C' C) {e' : L.Env} {body : L
     | halt x => simp [Rel.sres] at hrel
     | ok vs st₁ =>
       obtain ⟨ρ', hle, hvs, hst⟩ := hrel
-      obtain ⟨e₁, he₁, hrel₁⟩ := hF.bindV (Rel.env_mono hle he) hvs hb
+      obtain ⟨e₁, he₁, hrel₁⟩ := hF.bindV (hF.env_mono hle he) hvs hb
       obtain ⟨b, hrest, hbr⟩ := ih ρ' e₁ st₁ hrel₁ hst
       exact ⟨b, .step hr he₁ hrest, Rel.bref_weaken hle hbr⟩
   | halt h =>
@@ -319,7 +320,7 @@ theorem ExecBodyO.fund (hF : R.Fund) (hC : CallLe R C' C) {e' : L.Env} {body : L
       | halt x => simp [Rel.fres] at hor
       | ret rs st₁ =>
         obtain ⟨ρ', hle, hrs, hst₁⟩ := hor
-        obtain ⟨e₁, he₁, hrel₁⟩ := hF.bindV (Rel.env_mono hle he) hrs hb
+        obtain ⟨e₁, he₁, hrel₁⟩ := hF.bindV (hF.env_mono hle he) hrs hb
         obtain ⟨b, hrest, hbr⟩ := ih ρ' e₁ st₁ hrel₁ hst₁
         exact ⟨b, .call hs hvs ho he₁ hrest, Rel.bref_weaken hle hbr⟩
   | callHalt hs ha hc =>

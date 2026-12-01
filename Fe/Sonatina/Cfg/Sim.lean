@@ -86,7 +86,7 @@ theorem OneBlock.fund (hF : R.Fund) (hC : CallLe R C' C) {f : F} {s' : L.BState}
       | goto d st₃ =>
         obtain ⟨rfl, ρ'', hle', hst₃⟩ := hrr
         exact .inr ⟨_, .goto hb he₁ hb₀ hr, ρ'', R.le_trans hle hle', rfl, rfl,
-          Rel.env_mono hle' he₂, hst₃⟩
+          hF.env_mono hle' he₂, hst₃⟩
       | ret vs st₃ => simp [Rel.tres] at hrr
       | halt x => simp [Rel.tres] at hrr
   | ret hb he hbody ht =>
@@ -151,15 +151,10 @@ def FuncSim (L : Lang Y) (R : Rel L) (f' f : F) : Prop :=
   ∀ C' C, CallLe R C' C → ∀ ρ args' args st' st o', List.Forall₂ (R.val ρ) args' args →
     R.st ρ st' st → ExecFuncO L C' f' args' st' o' → ∃ o, ExecFuncO L C f args st o ∧ R.ref ρ o' o
 
-theorem env_empty (ρ : R.W) : R.env ρ {} {} := by
-  unfold Rel.env
-  intro k v' hk
-  simp at hk
-
 /-- The fundamental lemma: a function refines itself. -/
 theorem FuncSim.refl (hF : R.Fund) (f : F) : FuncSim L R f f := by
   intro C' C hC ρ args' args st' st o' hargs hst ⟨e, env', he, hp, hr⟩
-  obtain ⟨env, hp₀, henv⟩ := hF.bindV (env_empty ρ) hargs hp
+  obtain ⟨env, hp₀, henv⟩ := hF.bindV (hF.env_empty ρ) hargs hp
   obtain ⟨o, ho, hor⟩ := hr.fund hF hC ρ (env, none, Y.bid e, st) ⟨rfl, rfl, henv, hst⟩
   exact ⟨o, ⟨e, env, he, hp₀, ho⟩, hor⟩
 
