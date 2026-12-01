@@ -1,6 +1,7 @@
 import FeProofs
 import FeModel
 import Fe.Sonatina.Stage3.Steps.S13
+import Fe.Sonatina.Cfg.EdgeSplitM
 /-! Prints the axioms each capstone theorem depends on, in order of name, counting the
 `native_decide` evaluations instead of listing them.  The capstones are each contract's Stele certificate
 (`fe…ContractCorrect`), the refinement certificates (`fe…Refines…`), the conservation theorems
@@ -15,7 +16,8 @@ refinement, `Fe.EVM.RefinesOnFut.toH`, `Fe.EVM.RefinesDeployFut.toH`; Stage 3 Sl
 `place_lower_sound`, `place_sidecar_sound` and `slice1_sound`, with the deployed code
 `slice1_deploy_runtime` and `slice1_deploy_code`, and its instances' `refines_bin` and
 `deploy_code` for FeConstant and FeERC20; Slice 2a's `S13.check_sound`, `slice2_sound` and
-`slice2_deploy_code`).  Run:
+`slice2_deploy_code`; and `edgeSplit_stepSound'`, link 4's `edge_split` soundness proved again through
+the shared layer, at the machine IR).  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -29,7 +31,8 @@ open Lean
     "machine_sound_spills_sidecar_fut", "proved_sound",
     "runH_sound", "runRuntime_sound", "runDeploy_sound", "message_eq_core", "createWith_eq_core",
     "kb_reaches", "kb_point", "place_lower_sound", "place_sidecar_sound", "slice1_sound",
-    "slice1_deploy_runtime", "slice1_deploy_code", "slice2_sound", "slice2_deploy_code"]
+    "slice1_deploy_runtime", "slice1_deploy_code", "slice2_sound", "slice2_deploy_code",
+    "edgeSplit_stepSound'"]
   let capstones := (← getEnv).constants.toList.filterMap fun (n, _) =>
     let last := n.lastComponentAsString
     let has (part : String) := (last.splitOn part).length > 1
