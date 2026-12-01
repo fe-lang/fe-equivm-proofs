@@ -242,7 +242,7 @@ theorem rm_body (hL : RmLaws L R dead) {C' C : CallRel L} (hC : CallLe R C' C) {
 
 /-- The removal is a refinement, parametric in the calls. -/
 theorem rm_sim {f' f : F} (hs : RmSpec Y dead f' f) (hL : RmLaws L R dead) : FuncSim L R f' f := by
-  intro C' C hC ρ args' args st' st o' ha hst ⟨e₀', env', he₀', hp', hr'⟩
+  intro C C' hC ρ args' args st' st o' ha hst ⟨e₀', env', he₀', hp', hr'⟩
   have hF := hL.fund
   have hdefB : ∀ b ∈ Y.blocks f', (∀ φ ∈ Y.phis b, Defines Y f' φ.dst) ∧
       ∀ s ∈ Y.body b, ∀ d ∈ Y.dsts s, Defines Y f' d.1 := fun b hb =>

@@ -13,9 +13,14 @@ arbitrary: block states carry the state, so a relation that grows (a block injec
 `ExecBlocksO.fund`, `FuncSim.refl`: the same code, from inputs related by a relation whose
 primitives respect it (`Rel.Fund`), with calls `CallLe`-related, ends related or excused.
 
-`ExecFunc.of_funcs` (C1): if each function of `P'` is a `FuncSim` of the function of its name of
-`P` (parametric in the calls), then `P'`'s calls are `CallLe`-related to `P`'s.  By induction on
-the call depth (`Depth`), so no reflexivity or transitivity of the relation is needed.
+`FuncSimAt L R C f' f`: `f'` refines `f` with the input's calls answered by the one relation `C`
+and the output's by any relation below it; `FuncSim` is that at every `C`.
+
+`ExecFunc.of_funcs_at` (C1): if each function of `P'` is a `FuncSimAt L R (ExecFunc L P)` of the
+function of its name of `P`, then `P'`'s calls are `CallLe`-related to `P`'s; each function's proof
+may use facts about the input's calls (a callee that never returns).  `ExecFunc.of_funcs`: the same
+for a `FuncSim`.  By induction on the call depth (`Depth`), so no reflexivity or transitivity of
+the relation is needed.
 -/
 
 namespace Fe.Sonatina.Cfg
@@ -146,14 +151,18 @@ theorem ExecBlocksO.fund (hF : R.Fund) (hC : CallLe R C' C) {f : F} {s' : L.BSta
   obtain ⟨o, ho, e⟩ := sim.run h s ⟨ρ, R.le_refl ρ, hs⟩
   exact ⟨o, ho, e⟩
 
-/-- A per-function refinement of `f` by `f'`, parametric in the calls. -/
-def FuncSim (L : Lang Y) (R : Rel L) (f' f : F) : Prop :=
-  ∀ C' C, CallLe R C' C → ∀ ρ args' args st' st o', List.Forall₂ (R.val ρ) args' args →
+/-- A per-function refinement of `f` by `f'`, the input's calls answered by `C` and the output's
+    by any `C'` that `CallLe` relates to it. -/
+def FuncSimAt (L : Lang Y) (R : Rel L) (C : CallRel L) (f' f : F) : Prop :=
+  ∀ C', CallLe R C' C → ∀ ρ args' args st' st o', List.Forall₂ (R.val ρ) args' args →
     R.st ρ st' st → ExecFuncO L C' f' args' st' o' → ∃ o, ExecFuncO L C f args st o ∧ R.ref ρ o' o
+
+/-- A per-function refinement of `f` by `f'`, parametric in the calls. -/
+abbrev FuncSim (L : Lang Y) (R : Rel L) (f' f : F) : Prop := ∀ C, FuncSimAt L R C f' f
 
 /-- The fundamental lemma: a function refines itself. -/
 theorem FuncSim.refl (hF : R.Fund) (f : F) : FuncSim L R f f := by
-  intro C' C hC ρ args' args st' st o' hargs hst ⟨e, env', he, hp, hr⟩
+  intro C C' hC ρ args' args st' st o' hargs hst ⟨e, env', he, hp, hr⟩
   obtain ⟨env, hp₀, henv⟩ := hF.bindV (hF.env_empty ρ) hargs hp
   obtain ⟨o, ho, hor⟩ := hr.fund hF hC ρ (env, none, Y.bid e, st) ⟨rfl, rfl, henv, hst⟩
   exact ⟨o, ⟨e, env, he, hp₀, ho⟩, hor⟩
@@ -231,10 +240,10 @@ theorem ExecFunc.depth {g : String} {args : List L.V} {st : L.St} {o : L.FO}
     (mk := fun hf he hp _ ⟨n, hr⟩ => ⟨n + 1, _, hf, _, _, he, hp, hr⟩)
     h
 
-/-- Composition (C1): when each function of `P'` is a `FuncSim` of the function of its name of
-    `P`, the two modules answer related calls relatedly. -/
-theorem ExecFunc.of_funcs {R : Rel L} {P' : String → Option F}
-    (hP : ∀ g f', P' g = some f' → ∃ f, P g = some f ∧ FuncSim L R f' f) :
+/-- Composition (C1): when each function of `P'` is a `FuncSimAt` the calls of `P` of the function
+    of its name of `P`, the two modules answer related calls relatedly. -/
+theorem ExecFunc.of_funcs_at {R : Rel L} {P' : String → Option F}
+    (hP : ∀ g f', P' g = some f' → ∃ f, P g = some f ∧ FuncSimAt L R (ExecFunc L P) f' f) :
     CallLe R (ExecFunc L P') (ExecFunc L P) := by
   have key : ∀ n, CallLe R (Depth L P' n) (ExecFunc L P) := by
     intro n
@@ -243,11 +252,20 @@ theorem ExecFunc.of_funcs {R : Rel L} {P' : String → Option F}
     | succ n ih =>
       intro ρ g vs' vs st' st o' hv hs ⟨f', hf', hx⟩
       obtain ⟨f, hf, hsim⟩ := hP g f' hf'
-      obtain ⟨o, ho, hr⟩ := hsim _ _ ih ρ vs' vs st' st o' hv hs hx
+      obtain ⟨o, ho, hr⟩ := hsim _ ih ρ vs' vs st' st o' hv hs hx
       exact ⟨o, ho.inline hf, hr⟩
   intro ρ g vs' vs st' st o' hv hs h
   obtain ⟨n, hd⟩ := h.depth
   exact key n ρ g vs' vs st' st o' hv hs hd
+
+/-- Composition (C1): when each function of `P'` is a `FuncSim` of the function of its name of
+    `P`, the two modules answer related calls relatedly. -/
+theorem ExecFunc.of_funcs {R : Rel L} {P' : String → Option F}
+    (hP : ∀ g f', P' g = some f' → ∃ f, P g = some f ∧ FuncSim L R f' f) :
+    CallLe R (ExecFunc L P') (ExecFunc L P) :=
+  ExecFunc.of_funcs_at fun g f' hg => by
+    obtain ⟨f, hf, hsim⟩ := hP g f' hg
+    exact ⟨f, hf, hsim _⟩
 
 end depth
 
