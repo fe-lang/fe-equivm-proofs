@@ -8,18 +8,23 @@ import Lean.Elab.Command
 `parseModule` reads a module in the text form Sonatina's `ModuleWriter` prints, a statement a
 line, and `parseSidecar` the JSON `fe build --emit sidecar` writes: that text, and the bytes and
 symbols of each section compiled from it.  An instruction outside the subset of `Syntax.lean` is
-an error, not skipped.  A module's header is its `target` line and, when the module declares
-one, its EVM fixed memory limit on the next line (`header`), read strictly.  In a sidecar, what the checker reads (the object declarations, and per
+an error, not skipped.  A module's header is its `target` line, which is the corpus's one
+(`targetLine`), and, when the module declares one, its EVM fixed memory limit on the next line
+(`header`), read strictly.  A `declare` is an error, and so are an enum or a global that is not
+in the form the corpus has, an enum left open, and a function, type, global, object or section
+named twice; enums and globals are read for their form and names and kept in no other way, and a
+`sym_addr` or `sym_size` of a `$name` in a section's text must name a global it declares
+(`parseSectionModule`).  In a sidecar, what the checker reads (the object declarations, and per
 section the bytes, symbols, machine IR, hints and record of machine steps) must be read; the
 module after optimization and a section's IR before machine lowering are `none` where they are
 outside the subset, and a model of either level is then stuck.
 
 `parseMachineSteps` reads a section lowering's record of machine steps (`machine_steps`, design
-§3.1), which versions 5, 6 and 7 have in every section's lowering and version 4 in none.  It reads the
-record strictly: every key the writer (`SidecarMachineSteps` of Fe's `sidecar.rs`) writes must
-be there, a key it does not write is an error, and so are a step kind outside `StepKind.all` and
-a function twice in the lowered functions or in one step.  Each snapshot's text is one function
-as `FuncWriter` prints it, read by `parseModule`.
+§3.1), which versions 5, 6 and 7 have in every section's lowering and version 4 in none.  It reads
+the record strictly: every key the writer (`SidecarMachineSteps` of Fe's `sidecar.rs`) writes must
+be there, a key it does not write is an error, and so are a step kind outside `StepKind.all`, a
+`profile` outside `profiles` and a function twice in the lowered functions or in one step.  Each
+snapshot's text is one function as `FuncWriter` prints it, read by `parseModule`.
 
 `sonatina_sidecar name "path"` reads a sidecar when it elaborates and defines `name` as the
 `Sidecar` it holds, so that the IR is a term of its own.  The parser runs only then; nothing
@@ -318,26 +323,93 @@ def fixedLimit (line : String) : P Nat :=
     | none => throw s!"bad fixed memory limit: {line}"
   | _ => throw s!"bad fixed memory limit: {line}"
 
-/-- The fixed memory limit a module's header declares, `none` if it declares none, and the
-    module's lines without the limit's line.  `ModuleWriter` (`ir_writer.rs`) prints the limit
-    on the line after the `target` line, the first one, when the module declares one, and
-    Sonatina's grammar admits it only there: anywhere else it is an unsupported declaration. -/
-def header (lines : List String) : P (Option Nat × List String) :=
-  match lines with
-  | t :: l :: rest =>
-    if t.startsWith "target" && l.startsWith "evm_fixed_memory_limit" then
-      return (some (← fixedLimit l), t :: rest)
-    else pure (none, lines)
-  | _ => pure (none, lines)
+/-- No name of `names` is there twice; `noun` is what the names are of, as the error says it. -/
+def distinctNames (what : String) (names : List String) (noun := "a function") : P Unit := do
+  unless names.eraseDups.length == names.length do throw s!"{what}: {noun} twice"
 
-/-- A module and its objects from the lines of the text `ModuleWriter` prints.  The header's
-    fixed memory limit is read (`header`) and not kept: the machine IR's memory is the EVM's,
-    and the limit is about the IR machine lowering reads, which H models (`H.Parse`). -/
-def parseLines (lines : List String) : P (Module × List Object) := do
+/-- The target line of every module the compiler writes: the only target the semantics models
+    (Osaka).  Corpus v14 has no other; the older fixtures end it with a `;`. -/
+def targetLine : String := "target = \"evm-ethereum-osaka\""
+
+/-- A `target` line the readers read: `targetLine`, with or without the `;` of older writers. -/
+def isTarget (line : String) : Bool := line == targetLine || line == targetLine ++ ";"
+
+/-- The text starts with a `target` line, as the module `ModuleWriter` prints does (`header`
+    reads the line).  A section's `source_ir` and `machine_ir` do; a snapshot of one function
+    does not. -/
+def hasTarget (text : String) : Bool := (lines text).head?.any (·.startsWith "target")
+
+/-- The fixed memory limit a module's header declares, `none` if it declares none, and the
+    module's lines without the header.  `ModuleWriter` (`ir_writer.rs`) prints the `target`
+    line first, if the module has one (a text of a function alone has not), and the limit on
+    the line after it, when the module declares one; Sonatina's grammar admits both only there:
+    anywhere else they are unsupported declarations.  The target is `targetLine`, the only one
+    the corpus has. -/
+def header (lines : List String) : P (Option Nat × List String) := do
+  let t :: rest := lines | pure (none, lines)
+  unless t.startsWith "target" do return (none, lines)
+  unless isTarget t do throw s!"unsupported target: {t}"
+  match rest with
+  | l :: rest' =>
+    if l.startsWith "evm_fixed_memory_limit" then return (some (← fixedLimit l), rest')
+    else pure (none, rest)
+  | [] => pure (none, rest)
+
+/-- The name `@name` of the enum a line `type @name = enum {` opens. -/
+def enumName (line : String) : P String := do
+  let ["type", name, "=", "enum", "{"] := tokens line
+    | throw s!"unsupported enum declaration: {line}"
+  unless name.startsWith "@" && name.length > 1 do throw s!"bad enum name: {line}"
+  return (name.drop 1).toString
+
+/-- A line of an enum's body: a variant `#name,` or `#name(T),`.  The subset does not use enums,
+    and the readers keep nothing of one, but its lines must be variants and nothing else. -/
+def enumVariant (line : String) : P Unit := do
+  let some body := (line.dropPrefix? "#").bind (·.toString.dropSuffix? ",")
+    | throw s!"bad enum variant: {line}"
+  let body := body.toString
+  let name := (body.takeWhile (· != '(')).toString
+  unless !name.isEmpty && name.all (fun c => c.isAlphanum || c == '_') do
+    throw s!"bad enum variant: {line}"
+  let payload := (body.dropWhile (· != '(')).toString
+  unless payload.isEmpty do
+    let some ty := (payload.dropPrefix? "(").bind (·.toString.dropSuffix? ")")
+      | throw s!"bad enum variant: {line}"
+    discard <| parseTy ty.toString
+
+/-- The name `$name` of the global a line `global private const T $name = init;` declares: the
+    only form the corpus has, a constant, private, of a type the reader knows, with an initializer
+    in brackets (an array) or braces (a struct).  The readers keep neither its type nor its data:
+    the semantics locates it by the section's symbol table (`sym_addr $name`), and the data is in
+    the code. -/
+def globalName (line : String) : P String := do
+  let some rest := (line.dropEndWhile (· == ';')).toString.dropPrefix? "global private const "
+    | throw s!"unsupported global: {line}"
+  let ty :: decl@(_ :: _) := rest.toString.splitOn " $" | throw s!"unsupported global: {line}"
+  discard <| parseTy ty
+  let decl := " $".intercalate decl
+  let name := (decl.takeWhile (· != ' ')).toString
+  let init := (decl.dropWhile (· != ' ')).toString
+  let some init := init.dropPrefix? " = " | throw s!"unsupported global: {line}"
+  let init := init.toString
+  unless !name.isEmpty && ((init.startsWith "[" && init.endsWith "]")
+      || (init.startsWith "{" && init.endsWith "}")) do
+    throw s!"unsupported global: {line}"
+  return "$" ++ name
+
+/-- A module, its objects and the names of its globals from the lines of the text `ModuleWriter`
+    prints.  The header (`header`) is read; its fixed memory limit is not kept: the machine IR's
+    memory is the EVM's, and the limit is about the IR machine lowering reads, which H models
+    (`H.Parse`).  Enum declarations and globals are read for their form and their names and
+    kept in no other way; a `declare` is an error, as is a name twice (a function, a type, a
+    global, an object, a section of an object). -/
+def parseDecls (lines : List String) : P (Module × List Object × List String) := do
   let (_, lines) ← header lines
   let mut structs : List (String × List Ty) := []
   let mut funcs : List Func := []
   let mut objects : List Object := []
+  let mut globals : List String := []
+  let mut types : List String := []
   -- The function, block and object being read, if any.
   let mut func : Option (String × List (Nat × Ty) × List Ty × List Block) := none
   let mut block : Option OpenBlock := none
@@ -347,7 +419,7 @@ def parseLines (lines : List String) : P (Module × List Object) := do
   let mut inEnum := false
   for line in lines do
     if inEnum then
-      inEnum := line != "};"
+      if line == "};" then inEnum := false else enumVariant line
     else if let some (name, params, rets, blocks) := func then
       if line == "}" then
         if block.isSome then throw s!"block of {name} has no terminator"
@@ -377,20 +449,22 @@ def parseLines (lines : List String) : P (Module × List Object) := do
             sect := some { s with embeds := (sym, (source.drop 1).toString) :: s.embeds }
           | _ => throw s!"unsupported section directive {line}"
       else if line == "}" then
+        distinctNames s!"object {oname}" (sections.map (·.name)) "a section"
         objects := ⟨oname, sections.reverse⟩ :: objects
         object := none
       else
         match tokens line with
         | ["section", name, "{"] => sect := some ⟨name, "", []⟩
         | _ => throw s!"expected a section: {line}"
-    else if line.startsWith "target" || line.startsWith "declare" then
-      pure ()
-    -- A global is not part of the subset; an instruction or directive that names one is an
-    -- error.
+    else if line.startsWith "target" then
+      throw s!"a target line that is not the module's first: {line}"
+    else if line.startsWith "declare" then
+      throw s!"declare is not supported: {line}"
     else if line.startsWith "global " then
-      pure ()
+      globals := (← globalName line) :: globals
     else if line.startsWith "type " && (line.splitOn "= enum {").length == 2 then
-      inEnum := !line.endsWith "};"
+      types := (← enumName line) :: types
+      inEnum := true
     else if line.startsWith "type " then
       let ws := tokens line
       let name :: _ := ws.drop 1 | throw s!"bad type: {line}"
@@ -400,6 +474,7 @@ def parseLines (lines : List String) : P (Module × List Object) := do
       let fields ← (fields.splitOn ",").map (·.trimAscii.toString) |>.filter (!·.isEmpty)
         |>.mapM parseTy
       structs := ((name.drop 1).toString, fields) :: structs
+      types := (name.drop 1).toString :: types
     else if line.startsWith "func " then
       let (name, params, rets) ← funcHeader line
       func := some (name, params, rets, [])
@@ -408,8 +483,18 @@ def parseLines (lines : List String) : P (Module × List Object) := do
       | ["object", name, "{"] => object := some ((name.drop 1).toString, [])
       | _ => throw s!"bad object: {line}"
     else throw s!"unsupported declaration: {line}"
+  if inEnum then throw "unterminated enum"
   if func.isSome || object.isSome then throw "unterminated function or object"
-  return (⟨structs.reverse, funcs.reverse⟩, objects.reverse)
+  distinctNames "functions" (funcs.map (·.name))
+  distinctNames "types" types "a type"
+  distinctNames "globals" globals "a global"
+  distinctNames "objects" (objects.map (·.name)) "an object"
+  return (⟨structs.reverse, funcs.reverse⟩, objects.reverse, globals)
+
+/-- A module and its objects from the lines of the text `ModuleWriter` prints. -/
+def parseLines (lines : List String) : P (Module × List Object) := do
+  let (m, objects, _) ← parseDecls lines
+  return (m, objects)
 
 /-- A module from the text `ModuleWriter` prints. -/
 def parseModule (text : String) : P Module := (·.1) <$> parseLines (lines text)
@@ -491,10 +576,6 @@ section Record
 
 open Steps
 
-/-- No function is named twice. -/
-def distinctNames (what : String) (names : List String) : P Unit := do
-  unless names.eraseDups.length == names.length do throw s!"{what}: a function twice"
-
 /-- A function snapshot: its text, of exactly one function of the name given, and the
     instruction ids of each block's lines, as many as the block has lines. -/
 def parseFuncSnap (j : Json) : P FuncSnap := do
@@ -538,6 +619,17 @@ def parseSummary (j : Json) : P Summary := do
            writes := ← j.getObjValAs? Bool "writes"
            mutates := ← j.getObjValAs? Bool "mutates" }
 
+/-- The names of the compiler's late cleanup profile (Sonatina's `LateCleanupProfile`: `off` at
+    `-O0`, `speed` at `-O1` and `-O2`, `size` at `-Os`), which a record's `profile` is. -/
+def profiles : List String := ["off", "size", "speed"]
+
+/-- The `profile` of a record `j`, which is one of `profiles`; `what` names the record in the
+    error. -/
+def parseProfile (what : String) (j : Json) : P String := do
+  let profile ← j.getObjValAs? String "profile"
+  unless profiles.contains profile do throw s!"{what}: the profile is {profile}"
+  return profile
+
 /-- The record, as sidecar version 5 writes it (`SidecarMachineSteps`): a pass's `kind`, a
     function step named by its `out`. -/
 def parseMachineSteps (j : Json) : P MachineSteps := do
@@ -563,9 +655,31 @@ def parseMachineSteps (j : Json) : P MachineSteps := do
       distinctNames s!"{kind.name} step of pass {name}" (funcs.map (·.func))
       return ({ kind, funcs } : Step)
     return ({ name, funcBehavior, steps } : Pass)
-  return { profile := ← j.getObjValAs? String "profile", lowered, passes }
+  return { profile := ← parseProfile "machine_steps" j, lowered, passes }
 
 end Record
+
+/-- A module from the text of a section's `source_ir` or `machine_ir`: the text starts with its
+    target line (`hasTarget`), and each `$name` that a `sym_addr` or `sym_size` names is a global
+    it declares.  Neither can be asked of the text of one function, a snapshot's, which is read
+    by `parseModule`. -/
+def parseSectionModule (text : String) : P Module := do
+  unless hasTarget text do throw "the text does not start with a target line"
+  let (m, _, globals) ← parseDecls (lines text)
+  for f in m.funcs do
+    for b in f.blocks do
+      for s in b.body do
+        match s.inst with
+        | .symAddr n | .symSize n =>
+          if n.startsWith "$" && !globals.contains n then
+            throw s!"{f.name}: {n} is not a global of the module"
+        | _ => pure ()
+  return m
+
+/-- No two of a sidecar's sections have one name: a section is found by its name. -/
+def distinctSections (sections : Array Json) : P Unit := do
+  distinctNames "the sidecar's sections" (← sections.toList.mapM (·.getObjValAs? String "name"))
+    "a section"
 
 /-- A section's lowering, in a sidecar of version `version`: versions 5 and 7 have a record of
     machine steps (`machine_steps`), which must be there and be read, version 4 none, whose
@@ -604,8 +718,8 @@ def parseLowering (version : Nat) (json : Json) : P Lowering := do
       ← u.getObjValAs? Nat "size")
   let redirects ← (← json.getObjValAs? (Array Json) "redirects").toList.mapM fun r => do
     return (← parseLabel (← r.getObjVal? "from"), ← parseLabel (← r.getObjVal? "to"))
-  return { source := (parseModule (← json.getObjValAs? String "source_ir")).toOption
-           machine := ← parseModule (← json.getObjValAs? String "machine_ir")
+  return { source := (parseSectionModule (← json.getObjValAs? String "source_ir")).toOption
+           machine := ← parseSectionModule (← json.getObjValAs? String "machine_ir")
            codeSize := ← json.getObjValAs? Nat "code_size"
            arenaBase := ← json.getObjValAs? Nat "arena_base"
            dynBase := ← json.getObjValAs? Nat "dyn_base"
@@ -633,7 +747,9 @@ def parseSidecar (text : String) : P Sidecar := do
   let (objectLines, moduleLines) := splitObjects (lines (← json.getObjValAs? String "ir"))
   let (_, objects) ← parseLines objectLines
   let module := (parseLines moduleLines).toOption.map (·.1)
-  let sections ← (← json.getObjValAs? (Array Json) "sections").toList.mapM fun s => do
+  let sectionJsons ← json.getObjValAs? (Array Json) "sections"
+  distinctSections sectionJsons
+  let sections ← sectionJsons.toList.mapM fun s => do
     let symbols ← (← s.getObjValAs? (Array Json) "symbols").toList.mapM fun sym =>
       return (← sym.getObjValAs? String "symbol", ← sym.getObjValAs? Nat "offset",
         ← sym.getObjValAs? Nat "size")

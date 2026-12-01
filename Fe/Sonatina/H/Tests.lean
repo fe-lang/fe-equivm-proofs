@@ -356,4 +356,157 @@ def badHeaders : List (List String) :=
 #guard limitOf (prog "        evm_fixed_memory_limit = 0x0;\n        evm_stop;\n") == none
 #guard !machineReads (prog "        evm_fixed_memory_limit = 0x0;\n        evm_stop;\n")
 
+/-! ## The readers are strict
+
+Both readers (H's and the machine IR's) read what a text declares or reject it: a function, type,
+global, object or section named twice; a `target` other than the corpus's, or not first; a
+`declare`; a global or an enum in a form the corpus does not have, an enum left open; and, in a
+section's text, a `sym_addr` of a global it does not declare, or no `target`.  Each rejection has
+the text it rejects and the same text without the fault, which reads. -/
+
+/-- The error of a read, `none` if it read. -/
+def errOf {α : Type} (r : Except String α) : Option String := match r with
+  | .ok _ => none
+  | .error e => some e
+
+/-- The error contains `sub`. -/
+def hasSub (e : Option String) (sub : String) : Bool := match e with
+  | some e => (e.splitOn sub).length > 1
+  | none => false
+
+/-- Both readers read the text of a module. -/
+def readsBoth (text : String) : Bool :=
+  (errOf (Parse.parseModule text)).isNone && (errOf (Fe.Sonatina.Parse.parseModule text)).isNone
+
+/-- Both readers reject the text, with an error that contains `sub`. -/
+def rejectsBoth (text sub : String) : Bool :=
+  hasSub (errOf (Parse.parseModule text)) sub &&
+    hasSub (errOf (Fe.Sonatina.Parse.parseModule text)) sub
+
+/-- Both readers reject the text of a module. -/
+def failsBoth (text : String) : Bool :=
+  (errOf (Parse.parseModule text)).isSome && (errOf (Fe.Sonatina.Parse.parseModule text)).isSome
+
+/-- Both readers read the text of a section's module (`parseSectionModule`). -/
+def readsSection (text : String) : Bool :=
+  (errOf (Parse.parseSectionModule text)).isNone &&
+    (errOf (Fe.Sonatina.Parse.parseSectionModule text)).isNone
+
+/-- Both readers reject the text of a section's module, with an error that contains `sub`. -/
+def rejectsSection (text sub : String) : Bool :=
+  hasSub (errOf (Parse.parseSectionModule text)) sub &&
+    hasSub (errOf (Fe.Sonatina.Parse.parseSectionModule text)) sub
+
+/-- A function of that name that stops. -/
+def fn (name : String) : String := prog "        evm_stop;\n" |>.replace "%main" s!"%{name}"
+
+/-- The lines of a module: the header lines, then the items. -/
+def modText (hdr items : List String) : String := "\n".intercalate (hdr ++ items)
+
+-- A function twice (`func?` finds the first); two of different names, and a type twice.
+#guard readsBoth (modText [tgt] [fn "a", fn "b"])
+#guard rejectsBoth (modText [tgt] [fn "a", fn "a"]) "a function twice"
+#guard readsBoth (modText [tgt, "type @s = {i256};", "type @t = {i256};"] [fn "a"])
+#guard rejectsBoth (modText [tgt, "type @s = {i256};", "type @s = {i256, i256};"] [fn "a"])
+  "a type twice"
+
+-- The target: the corpus's, with the `;` older writers end it with, or none (a function's text).
+#guard readsBoth (modText [tgt] [fn "a"])
+#guard readsBoth (modText [tgt ++ ";"] [fn "a"])
+#guard readsBoth (modText [] [fn "a"])
+#guard ["target = \"evm-ethereum-cancun\"", "target = \"evm-ethereum-osaka\" x",
+  "target = \"evm-ethereum-osaka\";;", "target = evm-ethereum-osaka",
+  "targets = \"evm-ethereum-osaka\"", "target"].all fun t =>
+    rejectsBoth (modText [t] [fn "a"]) "unsupported target"
+-- Not first, or twice.
+#guard rejectsBoth (modText [tgt, tgt] [fn "a"]) "not the module's first"
+#guard rejectsBoth (modText [tgt, "type @s = {i256};", tgt] [fn "a"]) "not the module's first"
+#guard rejectsBoth (modText ["type @s = {i256};", tgt] [fn "a"]) "not the module's first"
+#guard rejectsBoth (modText [tgt] [fn "a", tgt]) "not the module's first"
+#guard rejectsBoth (modText [tgt, "evm_fixed_memory_limit = 0x0", tgt] [fn "a"]) "not the module's first"
+-- A section's text starts with it.
+#guard readsSection (modText [tgt] [fn "a"])
+#guard readsSection (modText [tgt ++ ";", "evm_fixed_memory_limit = 0x0"] [fn "a"])
+#guard rejectsSection (modText [] [fn "a"]) "target line"
+#guard rejectsSection (modText ["evm_fixed_memory_limit = 0x0"] [fn "a"]) "target line"
+
+-- `declare`: no text of the corpus has one.  A call of a function the text does not define reads
+-- (`wfH` rejects it: `callSig`), so a `declare` would have read as a call of nothing.
+def decl : String := "declare external %f(i256) -> i256;"
+#guard rejectsBoth (modText [tgt, decl] [fn "a"]) "declare is not supported"
+#guard rejectsBoth (modText [tgt] [fn "a", decl]) "declare is not supported"
+#guard rejectsBoth (modText [tgt, "type @s = {i256};", decl] [fn "a"]) "declare is not supported"
+#guard readsBoth (modText [tgt] [prog "        v1.i256 = call %f 1.i256;\n        evm_stop;\n"])
+#guard rs (obj (modText [tgt] [prog "        v1.i256 = call %f 1.i256;\n        evm_stop;\n"])).runtime
+  == ["callSig"]
+
+-- Globals: `global private const T $name = init;` of a type, once.
+def g1 : String := "global private const [i64; 2] $g = [1, 2];"
+def g2 : String := "global private const [[i256; 2]; 2] $h = [[2, 0], [0, 0]];"
+-- Of a struct type, with braces: the corpus has these, nested.
+def g3 : String := "global private const @s $k = {{1}, [2, 3], -4, {}};"
+def g4 : String := "global private const [@s; 2] $m = [{1, {2}}, {3, {4}}];"
+#guard readsBoth (modText [tgt, g1, g2, g3, g4] [fn "a"])
+#guard rejectsBoth (modText [tgt, g1, g1] [fn "a"]) "a global twice"
+#guard rejectsBoth (modText [tgt, g1, "global private const [i64; 2] $g = [3, 4];"] [fn "a"])
+  "a global twice"
+#guard ["global public const [i64; 2] $g = [1, 2];", "global private mut [i64; 2] $g = [1, 2];",
+  "global private const [i64; 2] g = [1, 2];", "global private const [i64; 2] $ = [1, 2];",
+  "global private const [i64; 2] $g [1, 2];", "global private const [i64; 2] $g = [1, 2] x;",
+  "global private const $g = [1, 2];", "global private const i7 $g = [1, 2];",
+  "global private const [i64; 2] $g = ;", "global private const [i64; 2] $g = 5;",
+  "global private const [i64; 2] $g = [1, 2};", "global private const [i64; 2] $g = {1, 2];",
+  "global private const [i64; 2] $g=[1, 2];"].all fun l =>
+    failsBoth (modText [tgt, l] [fn "a"])
+-- A `sym_addr` or `sym_size` of a `$name` names a global the section's text declares; other
+-- symbols are not globals.  A function's text alone cannot be asked.
+def symUse (op sym : String) : String := prog s!"        v1.i256 = {op} {sym};\n        evm_stop;\n"
+#guard readsSection (modText [tgt, g1] [symUse "sym_addr" "$g"])
+#guard readsSection (modText [tgt, g1] [symUse "sym_size" "$g"])
+#guard readsSection (modText [tgt, g1] [symUse "sym_addr" "%main"])
+#guard readsSection (modText [tgt, g1] [symUse "sym_addr" "&embedded"])
+#guard readsSection (modText [tgt, g1] [symUse "sym_addr" "."])
+#guard rejectsSection (modText [tgt, g1] [symUse "sym_addr" "$h"]) "is not a global of the module"
+#guard rejectsSection (modText [tgt, g1] [symUse "sym_size" "$h"]) "is not a global of the module"
+#guard rejectsSection (modText [tgt] [symUse "sym_addr" "$g"]) "is not a global of the module"
+#guard readsBoth (symUse "sym_addr" "$g")
+
+-- Enums: `type @e = enum {`, one variant `#name,` or `#name(T),` a line, `};`.  Nothing of one is
+-- kept, but a line that is not a variant, or an enum left open, is not skipped.
+def enumOf (name : String) (body : List String) : List String :=
+  [s!"type @{name} = enum \{"] ++ body ++ ["};"]
+#guard readsBoth (modText (tgt :: enumOf "e"
+  ["#a,", "#b(i256),", "#c([i256; 2]),", "#d(objref<@s>),", "#e(@s),"]) [fn "a"])
+#guard readsBoth (modText (tgt :: "type @s = {i256};" :: enumOf "e" ["#a,"]) [fn "a"])
+#guard rejectsBoth (modText (tgt :: "type @s = {i256};" :: enumOf "s" ["#a,"]) [fn "a"]) "a type twice"
+#guard rejectsBoth (modText (tgt :: enumOf "e" ["#a,"] ++ enumOf "e" ["#b,"]) [fn "a"]) "a type twice"
+-- Left open: it would take the functions after it.
+#guard rejectsBoth (modText [tgt, "type @e = enum {", "#a,"] []) "unterminated enum"
+#guard rejectsBoth (modText [tgt, "type @e = enum {", "#a,"] [fn "a"]) "bad enum variant"
+-- Not variants, among them a function that the enum would have taken in.
+#guard ["#a", "a,", "#,", "#(i256),", "#a(i256,", "#a(i256) x,", "#a b,", "func public %main() {",
+  "evm_stop;", "}"].all fun l =>
+    rejectsBoth (modText (tgt :: enumOf "e" [l]) [fn "a"]) "bad enum variant"
+-- Or a payload of no type.
+#guard ["#a(i7),", "#a(i256, i256),", "#a(),", "#a(x),"].all fun l =>
+  failsBoth (modText (tgt :: enumOf "e" [l]) [fn "a"])
+#guard rejectsBoth (modText (tgt :: enumOf "e" [fn "a"]) [fn "b"]) "bad enum variant"
+-- One line, or a name without `@`.
+#guard rejectsBoth (modText [tgt, "type @e = enum { #a, };"] [fn "a"]) "unsupported enum declaration"
+#guard rejectsBoth (modText [tgt, "type e = enum {", "#a,", "};"] [fn "a"]) "bad enum name"
+
+-- Objects and sections: an object or a section of an object named twice (`find?` finds the
+-- first).  The text is the object declarations of `ir`.
+def objectsText (objs : List String) : List String := objs.flatMap fun o =>
+  [s!"object @{o} \{", "section init {", "entry %main;", "}", "section runtime {", "entry %main;",
+   "}", "}"]
+#guard (errOf (Fe.Sonatina.Parse.parseLines (objectsText ["o", "p"]))).isNone
+#guard hasSub (errOf (Fe.Sonatina.Parse.parseLines (objectsText ["o", "o"]))) "an object twice"
+#guard (errOf (Fe.Sonatina.Parse.parseLines
+  ["object @o {", "section init {", "entry %main;", "}", "section runtime {", "entry %main;", "}",
+   "}"])).isNone
+#guard hasSub (errOf (Fe.Sonatina.Parse.parseLines
+  ["object @o {", "section init {", "entry %main;", "}", "section init {", "entry %main;", "}",
+   "}"])) "a section twice"
+
 end Fe.Sonatina.H.Tests

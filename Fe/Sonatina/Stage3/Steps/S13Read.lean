@@ -23,18 +23,14 @@ proved: `S13.check` is what makes `before S'` a step to `S'`.
 `S13.objectBefore text`: the handover object of a sidecar `text` and the object before the last
 edge split, both read from the sidecar.  The struct types, symbols, entries and fixed memory
 limits are `source_ir`'s: a function snapshot's text may declare none of its own, or the section's.
-The record is read strictly: its `profile` is one the compiler writes (`profiles`), no function is
-named twice in it, in the section's `source_ir` or among the sidecar's sections.
+The record is read strictly: its `profile` is one the compiler writes (`Parse.profiles`), no
+function is named twice in it or in the section's `source_ir`, and (`H.Parse.objectOfSidecar`) no
+section is named twice in the sidecar.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.S13
 
 open Lean Fe.Sonatina Fe.Sonatina.Parse Fe.Sonatina.Steps Fe.Sonatina.H
-
-/-- The names of the compiler's late cleanup profile (Sonatina's `LateCleanupProfile`: `off` at
-    `-O0`, `speed` at `-O1` and `-O2`, `size` at `-Os`), which a record's `profile` is.
-    `Parse.parseMachineSteps` keeps any string. -/
-def profiles : List String := ["off", "size", "speed"]
 
 /-- A function snapshot of the record, in the section `S'`: the one function of its text, and, as
     `parseFuncSnap` checks, as many instruction ids as lines in each block.  The text declares no
@@ -70,8 +66,7 @@ structure PreSteps where
     `edge_split`, whose function steps have no facts. -/
 def parsePreSteps (S' : HSection) (j : Json) : P PreSteps := do
   Schemas.exactKeys "pre_machine_steps" ["profile", "lowered", "passes"] j
-  let profile ← j.getObjValAs? String "profile"
-  unless profiles.contains profile do throw s!"pre_machine_steps: the profile is {profile}"
+  discard <| parseProfile "pre_machine_steps" j
   let lowered ← (← j.getObjValAs? (Array Json) "lowered").toList.mapM (parseSnap S')
   distinctNames "lowered" (lowered.map (·.name))
   let [pass] := (← j.getObjValAs? (Array Json) "passes").toList
@@ -124,8 +119,6 @@ def objectBefore (text : String) : P (H.Object × H.Object) := do
   unless version == 7 do throw s!"sidecar version {version} has no pre_machine_steps"
   let h' ← H.Parse.objectOfSidecar text
   let sections ← json.getObjValAs? (Array Json) "sections"
-  let names ← sections.toList.mapM (·.getObjValAs? String "name")
-  unless names.eraseDups.length == names.length do throw "two sections of the sidecar have one name"
   let before (name : String) (S' : HSection) : P HSection := do
     let some s := sections.find? (·.getObjValAs? String "name" == .ok name)
       | throw s!"no compiled section {name}"

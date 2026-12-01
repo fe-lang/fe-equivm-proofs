@@ -393,7 +393,100 @@ def editChanged (f : String → String) : Json → Json :=
   errorsWith "step output twice" "a function twice"
     (read (modObj "passes" (modIdx 0 (modObj "steps" (modIdx 0 (modObj "funcs" dupFirst))))))
   -- a section twice in the sidecar
-  errorsWith "a section twice" "one name"
+  errorsWith "a section twice" "a section twice"
     (objectBefore (modObj "sections" dupFirst json).compress)
+
+/-! ## The sidecar readers are strict
+
+What `H.Parse.objectOfSidecar` (the handover object: `source_ir`, the object declarations) and
+`Parse.parseSidecar` (`machine_ir`, the record of machine steps) reject, on FeConstant's sidecar
+edited in one place each, and the edit that does not make a difference, which reads.  The texts
+of `H/Tests.lean` are the same rejections one by one. -/
+
+/-- `s` with the first `pat` replaced by `rep`. -/
+def replaceFirst (s pat rep : String) : String :=
+  match s.splitOn pat with
+  | a :: rest@(_ :: _) => a ++ rep ++ pat.intercalate rest
+  | _ => s
+
+/-- `s` with its first function twice. -/
+def dupFirstFunc (s : String) : String :=
+  match s.splitOn "\nfunc " with
+  | pre :: f :: rest => "\nfunc ".intercalate (pre :: f :: f :: rest)
+  | _ => s
+
+/-- The sidecar `j` with the key `key` of the lowering of section `sec` edited by `f`. -/
+def editLowering (sec key : String) (f : Json → Json) : Json → Json :=
+  modObj "sections" fun
+    | .arr ss => .arr (ss.map fun s =>
+        if s.getObjValAs? String "name" == .ok sec then modObj "lowering" (modObj key f) s else s)
+    | j => j
+
+#eval show IO Unit from do
+  let text ← IO.FS.readFile (path "FeConstant")
+  let .ok json := Json.parse text | fail "FeConstant: not JSON"
+  let tgt := "target = \"evm-ethereum-osaka\""
+  let obj (j : Json) : Except String Unit := (H.Parse.objectOfSidecar j.compress).map fun _ => ()
+  let side (j : Json) : Except String Unit :=
+    (Fe.Sonatina.Parse.parseSidecar j.compress).map fun _ => ()
+  -- `f` applied to the text of the init section's `source_ir`, or `machine_ir`
+  let src (f : String → String) := obj (editLowering "init" "source_ir" (modStr f) json)
+  let mach (f : String → String) := side (editLowering "init" "machine_ir" (modStr f) json)
+  unless (obj json).isOk && (side json).isOk do fail "FeConstant: not read"
+  let func := "\nfunc "
+  for (what, read) in [("source_ir", src), ("machine_ir", mach)] do
+    -- the target: the corpus's, with the `;` of older writers; no other, none, or not first
+    unless (read (replaceFirst · tgt (tgt ++ ";"))).isOk do fail s!"{what}: the target with a `;`"
+    errorsWith s!"{what}: another target" "unsupported target"
+      (read (replaceFirst · tgt "target = \"evm-ethereum-cancun\""))
+    errorsWith s!"{what}: no target" "target line" (read (replaceFirst · (tgt ++ "\n") ""))
+    errorsWith s!"{what}: a second target" "not the module's first"
+      (read (replaceFirst · func s!"\n{tgt}{func}"))
+    -- a `declare`
+    errorsWith s!"{what}: a declare" "declare is not supported"
+      (read (replaceFirst · func s!"\ndeclare external %f(i256) -> i256;{func}"))
+    -- a function twice
+    errorsWith s!"{what}: a function twice" "a function twice" (read dupFirstFunc)
+    -- globals and enums: in the form the corpus has, they read; in another, or open, not
+    let g := "global private const [i64; 1] $g = [0];"
+    unless (read (replaceFirst · func s!"\n{g}{func}")).isOk do fail s!"{what}: a global"
+    errorsWith s!"{what}: a public global" "unsupported global"
+      (read (replaceFirst · func s!"\nglobal public const [i64; 1] $g = [0];{func}"))
+    errorsWith s!"{what}: a global twice" "a global twice"
+      (read (replaceFirst · func s!"\n{g}\n{g}{func}"))
+    let e := "type @e = enum {\n    #a,\n    #b(i256),\n};"
+    unless (read (replaceFirst · func s!"\n{e}{func}")).isOk do fail s!"{what}: an enum"
+    errorsWith s!"{what}: an open enum" "bad enum variant"
+      (read (replaceFirst · func s!"\ntype @e = enum \{\n    #a,{func}"))
+    errorsWith s!"{what}: an enum of a struct's name" "a type twice"
+      (read (replaceFirst · func s!"\ntype @layout_0 = enum \{\n    #a,\n};{func}"))
+  -- a `sym_addr` of a global the text declares, and of one it does not
+  let sym := "sym_addr &FeConstant_runtime"
+  let addrOfG (t : String) := replaceFirst (replaceFirst t sym "sym_addr $g") func
+    s!"\nglobal private const [i64; 1] $g = [0];{func}"
+  unless (src addrOfG).isOk do fail "the address of a declared global: not read"
+  errorsWith "the address of an undeclared global" "is not a global of the module"
+    (src (replaceFirst · sym "sym_addr $g"))
+  errorsWith "the size of an undeclared global" "is not a global of the module"
+    (src (replaceFirst · sym "sym_size $g"))
+  -- a section twice in the object declarations of `ir`, and in the sidecar
+  let runtime := "    section runtime {\n        entry %contract_runtime_root_FeConstant;\n    }\n"
+  unless (((json.getObjValAs? String "ir").toOption.getD "").splitOn runtime).length == 2 do
+    fail "FeConstant: the object declaration changed"
+  let twice := modObj "ir" (modStr fun ir => ir.replace runtime (runtime ++ runtime)) json
+  errorsWith "a section twice in the object" "a section twice" (obj twice)
+  errorsWith "a section twice in the object (machine IR's reader)" "a section twice" (side twice)
+  errorsWith "a section twice in the sidecar" "a section twice"
+    (obj (modObj "sections" dupFirst json))
+  errorsWith "a section twice in the sidecar (machine IR's reader)" "a section twice"
+    (side (modObj "sections" dupFirst json))
+  -- the profile of the record of machine steps, which the machine IR's reader reads
+  let prof (p : Json) :=
+    side (editLowering "runtime" "machine_steps" (modObj "profile" fun _ => p) json)
+  for p in ["off", "size", "speed"] do
+    unless (prof (.str p)).isOk do fail s!"profile {p}: not read"
+  for p in ["", "Off", "on", "default", "not-a-profile"] do
+    errorsWith s!"profile {p}" "the profile is" (prof (.str p))
+  errors "a profile that is not a string" (prof (.num 0))
 
 end Fe.Sonatina.Stage3.Place.S13.Tests
