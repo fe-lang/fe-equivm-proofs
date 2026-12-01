@@ -450,9 +450,11 @@ theorem rmH_stepRefines {S S' : H.HSection} (hentry : S'.entry = S.entry)
     (hf : ∀ g f', S'.module.func? g = some f' →
       ∃ f, S.module.func? g = some f ∧ RmSpec hSyn deadH f' f) :
     H.StepRefines S S' :=
-  stepRefinesH_of_funcSim (E := Rel.subEnv) hentry hsym hstr
+  stepRefinesH_of_funcSim (R := fun _ => Rel.eqSub _) (fun _ => ())
+    (fun _ args _ => ⟨Rel.forall₂_eq args, rfl⟩)
+    (fun _ _ _ h => by rw [← Rel.eqWith_fres h, fIn_fOut]) hentry hsym hstr
     fun g f' hg => by
     obtain ⟨f, hfS, hs⟩ := hf g f' hg
-    exact ⟨f, hfS, fun I => rm_sim hs (rmLawsH S.ctx I)⟩
+    exact ⟨f, hfS, fun I => rm_sim hs (rmLawsH S.ctx I) _⟩
 
 end Fe.Sonatina.Cfg

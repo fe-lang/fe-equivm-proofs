@@ -21,7 +21,9 @@ generic inline form at `HLang P.ctx I`, the module's functions by name.
 `edgeSplitH_stepRefines`: a section whose functions are those of another, each the same or an
 edge split the check accepts (`checkEdgeSplitH`, the generic check at H with no collapse),
 refines it (`StepRefines`, `Stage3/Steps/Refines.lean`), through the relational C1
-(`ExecFunc.of_funcs`).  This is what `S13.check` (`s3/slice2/PLAN.md` §4, §5) concludes from.
+(`ExecFunc.of_funcs_at`, in `stepRefinesH_of_funcSim`, which takes the relation as a family `R I`
+with the one world and the two facts about it that the step's statement needs).  This is what
+`S13.check` (`s3/slice2/PLAN.md` §4, §5) concludes from.
 -/
 
 namespace Fe.Sonatina.Cfg
@@ -446,31 +448,38 @@ theorem esLawsH (c : H.Ctx) (I : ExecutionEnv) (C : CallRel (HLang c I)) (f : H.
   inv _ _ := trivial
 
 /-- A step whose output section has the input's entry, symbols and struct types, each of whose
-    functions is a `FuncSim` (for equal values, states and outcomes, environments related by `E`,
-    in every execution environment) of the input's function of its name, refines
-    (`StepRefines`): every run of the output is a run of the input, from the same function,
-    arguments and state, that ends the same or excuses. -/
-theorem stepRefinesH_of_funcSim {S S' : H.HSection} {E : ∀ L : Lang hSyn, L.Env → L.Env → Prop}
+    functions is a `FuncSimAt` the input's calls (in every execution environment) of the input's
+    function of its name, under a relation `R I` the caller builds, refines (`StepRefines`).  The
+    relation is used at one world `ρ₀ I`, at which equal arguments and equal states are related
+    (`hρ₀`) and a related result is the output's (`hres`): every run of the output is a run of
+    the input, from the same function, arguments and state, that ends the same or excuses. -/
+theorem stepRefinesH_of_funcSim {S S' : H.HSection} {R : ∀ I, Rel (HLang S.ctx I)}
+    (ρ₀ : ∀ I, (R I).W)
+    (hρ₀ : ∀ I (args : List H.Val) (st : H.State),
+      List.Forall₂ ((R I).val (ρ₀ I)) args args ∧ (R I).st (ρ₀ I) st st)
+    (hres : ∀ I (o : H.FOut) (o₀ : FOut H.Val H.State H.Outcome),
+      (R I).fres (ρ₀ I) (fOut o) o₀ → fIn o₀ = o)
     (hentry : S'.entry = S.entry)
     (hsym : S'.symbols = S.symbols) (hstr : S'.module.structs = S.module.structs)
     (hf : ∀ g f', S'.module.func? g = some f' → ∃ f, S.module.func? g = some f ∧
-      ∀ I, FuncSim (HLang S.ctx I) (Rel.eqWith _ (E _)) f' f) :
+      ∀ I, FuncSimAt (HLang S.ctx I) (R I) (ExecFunc (HLang S.ctx I) S.module.func?) f' f) :
     H.StepRefines S S' := by
   have hctx : S'.ctx = S.ctx := by simp only [H.HSection.ctx, hsym, hstr]
   refine ⟨hentry, fun I name args st o h => ?_⟩
   have h' := execFunc_gen h
   rw [hctx] at h'
-  have hC : CallLe (Rel.eqWith (HLang S.ctx I) (E _)) (ExecFunc (HLang S.ctx I) S'.module.func?)
+  have hC : CallLe (R I) (ExecFunc (HLang S.ctx I) S'.module.func?)
       (ExecFunc (HLang S.ctx I) S.module.func?) := by
-    refine ExecFunc.of_funcs fun g f' hg => ?_
+    refine ExecFunc.of_funcs_at fun g f' hg => ?_
     obtain ⟨f, hfS, hsim⟩ := hf g f' hg
     exact ⟨f, hfS, hsim I⟩
-  obtain ⟨o₀, h₀, hr⟩ := hC () name args args st st _ (Rel.forall₂_eq args) rfl h'
+  obtain ⟨hargs, hst⟩ := hρ₀ I args st
+  obtain ⟨o₀, h₀, hr⟩ := hC (ρ₀ I) name args args st st _ hargs hst h'
   refine ⟨fIn o₀, gen_execFunc h₀, ?_⟩
   rcases hr with ⟨x, rfl, rfl | rfl⟩ | hr
   · exact .inl rfl
   · exact .inr (.inl rfl)
-  · rw [← Rel.eqWith_fres hr, fIn_fOut]
+  · rw [hres I o o₀ hr]
     exact .inr (.inr rfl)
 
 /-- Edge split on H (Slice 2a's step, S13 and S9a): a step whose output section has the input's
@@ -481,11 +490,13 @@ theorem edgeSplitH_stepRefines {S S' : H.HSection} (hentry : S'.entry = S.entry)
     (hf : ∀ g f', S'.module.func? g = some f' →
       ∃ f, S.module.func? g = some f ∧ (f' = f ∨ checkEdgeSplitH f f' = true)) :
     H.StepRefines S S' := by
-  refine stepRefinesH_of_funcSim (E := fun _ => Eq) hentry hsym hstr fun g f' hg => ?_
+  refine stepRefinesH_of_funcSim (R := fun _ => Rel.eq _) (fun _ => ())
+    (fun _ args _ => ⟨Rel.forall₂_eq args, rfl⟩)
+    (fun _ _ _ h => by rw [← Rel.eqWith_fres h, fIn_fOut]) hentry hsym hstr fun g f' hg => ?_
   obtain ⟨f, hfS, hor⟩ := hf g f' hg
   refine ⟨f, hfS, fun I => ?_⟩
   rcases hor with rfl | hc
-  · exact FuncSim.refl (Rel.eq_fund _) _
-  · exact edgeSplit_funcSim hc (esLangH _ _) fun C => esLawsH _ _ C _
+  · exact FuncSim.refl (Rel.eq_fund _) _ _
+  · exact edgeSplit_funcSim hc (esLangH _ _) (fun C => esLawsH _ _ C _) _
 
 end Fe.Sonatina.Cfg
