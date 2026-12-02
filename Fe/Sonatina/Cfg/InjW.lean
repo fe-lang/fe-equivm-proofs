@@ -21,8 +21,11 @@ adds that, as a world of the same `Rel` (`Cfg/Sem.lean`), with no change to `Sem
 
 `StRelW` is `StRel` plus the watermark bounds and the frozen blocks.  `fundInjW` is the fundamental
 law of `Rel.injW`; `hstep_relW` and `hterm_relW` are its statement and terminator cases for any
-environment relation.  `injW_call` is the one lemma a pass calls at a `call`: it freezes the slots
-the pass names, applies the hypothesis `CallLe`, and unfreezes them.  `secRefinesH_refl_injW` is the
+environment relation, and `hstep_relW_frame` the statement case with what a pass that holds slots
+needs besides (the unmapped blocks unchanged and still unmapped, the frozen blocks kept).  A
+terminator keeps the state, so its relation is `stepTerm_rel` of `InjH` at the same world.
+`injW_call` is the one lemma a pass calls at a `call`: it freezes the slots the pass names, applies
+the hypothesis `CallLe`, and restores the caller's frozen blocks.  `secRefinesH_refl_injW` is the
 identity instance.
 -/
 
@@ -283,13 +286,39 @@ theorem StRelW.alloc_right {w : InjW} {st' st : H.State} (hs : StRelW w st' st) 
 def InjW.extend (w : InjW) {st' st : H.State} (hs : StRelW w st' st) : InjW :=
   { w with inj := w.inj.extend st'.blocks.size st.blocks.size hs.dom_fresh hs.rng_fresh }
 
+/-- The pair of the next block ids keeps the frozen blocks. -/
+theorem InjW.extend_priv {w : InjW} {st' st : H.State} (hs : StRelW w st' st) :
+    (w.extend hs).priv = w.priv := rfl
+
+/-- Output blocks that exist and are unmapped stay unmapped in `w.extend hs`. -/
+theorem StRelW.extend_unmapped_left {w : InjW} {st' st : H.State} (hs : StRelW w st' st) {b' : Nat}
+    (hb : b' < st'.blocks.size) (hn : w.inj.map b' = none) : (w.extend hs).inj.map b' = none := by
+  show (w.inj.extend st'.blocks.size st.blocks.size hs.dom_fresh hs.rng_fresh).map b' = none
+  rw [Inj.extend_map, ite_eq_right (by omega)]
+  exact hn
+
+/-- Input blocks that exist and are outside the range stay outside it in `w.extend hs`. -/
+theorem StRelW.extend_unmapped_right {w : InjW} {st' st : H.State} (hs : StRelW w st' st) {b : Nat}
+    (hb : b < st.blocks.size) (hn : ∀ x', w.inj.map x' ≠ some b) :
+    ∀ x', (w.extend hs).inj.map x' ≠ some b := by
+  intro x' hx
+  have hx' : (w.inj.extend st'.blocks.size st.blocks.size hs.dom_fresh hs.rng_fresh).map x' =
+      some b := hx
+  rw [Inj.extend_map] at hx'
+  by_cases e : x' = st'.blocks.size
+  · rw [ite_eq_left e] at hx'
+    have := Option.some.inj hx'
+    omega
+  · rw [ite_eq_right e] at hx'
+    exact hn x' hx'
+
 /-- Both runs allocate a block of the same size, address word and bytes: the world grows by the pair
-    of the new ids, at or above both watermarks. -/
+    of the new ids, at or above both watermarks (`w.extend hs`). -/
 theorem StRelW.alloc_both {w : InjW} {st' st : H.State} (hs : StRelW w st' st)
     (k' k : H.BlockKind) (n addr : Nat) (fresh : List UInt8) :
-    ∃ w', InjW.le w w' ∧
-      StRelW w' (st'.alloc k' n addr fresh) (st.alloc k n addr fresh) ∧
-      ValRel w'.inj (.ptr st'.blocks.size 0) (.ptr st.blocks.size 0) := by
+    InjW.le w (w.extend hs) ∧
+      StRelW (w.extend hs) (st'.alloc k' n addr fresh) (st.alloc k n addr fresh) ∧
+      ValRel (w.extend hs).inj (.ptr st'.blocks.size 0) (.ptr st.blocks.size 0) := by
   obtain ⟨hle, hst, hptr⟩ := hs.base.alloc_both k' k n addr fresh
   have hL : (st'.alloc k' n addr fresh).blocks.size = st'.blocks.size + 1 := by
     simp [H.State.alloc]
@@ -297,7 +326,7 @@ theorem StRelW.alloc_both {w : InjW} {st' st : H.State} (hs : StRelW w st' st)
     simp [H.State.alloc]
   have hL' := hs.nL_le
   have hR' := hs.nR_le
-  refine ⟨w.extend hs, ⟨Nat.le_refl _, Nat.le_refl _, hle, fun {b' b} h h0 => ?_, fun h => h⟩,
+  refine ⟨⟨Nat.le_refl _, Nat.le_refl _, hle, fun {b' b} h h0 => ?_, fun h => h⟩,
     ⟨hst, by show w.nL ≤ _; omega, by show w.nR ≤ _; omega, fun {b' blk'} h => ?_⟩, hptr⟩
   · have h' : (w.inj.extend st'.blocks.size st.blocks.size hs.dom_fresh hs.rng_fresh).map b' =
         some b := h
@@ -311,12 +340,9 @@ theorem StRelW.alloc_both {w : InjW} {st' st : H.State} (hs : StRelW w st' st)
       cases h'
   · obtain ⟨hn, hbl⟩ := hs.priv_ok h
     have hlt : b' < st'.blocks.size := (Array.getElem?_eq_some_iff.mp hbl).1
-    refine ⟨?_, ?_⟩
-    · show (w.inj.extend st'.blocks.size st.blocks.size hs.dom_fresh hs.rng_fresh).map b' = none
-      rw [Inj.extend_map, ite_eq_right (by omega)]
-      exact hn
-    · rw [H.alloc_get?, ite_eq_right (by omega)]
-      exact hbl
+    refine ⟨hs.extend_unmapped_left hlt hn, ?_⟩
+    rw [H.alloc_get?, ite_eq_right (by omega)]
+    exact hbl
 
 /-- Allocations that change only the heap request count, equally, keep the states related. -/
 theorem StRelW.setHeapReq {w : InjW} {st' st : H.State} (hs : StRelW w st' st) {h' h : Nat}
@@ -379,40 +405,29 @@ theorem StRelW.freeze {w : InjW} {st' st : H.State} (hs : StRelW w st' st) {S : 
       ⟨_, Array.getElem?_eq_getElem hlt⟩
     exact ⟨blk, hblk, by rw [hp, ite_eq_left hb, hblk]⟩
 
-/-- `w` with the blocks of `S` no longer frozen. -/
-def InjW.unfreeze (w : InjW) (S : List Nat) : InjW :=
-  { w with priv := fun b' => if b' ∈ S then none else w.priv b' }
+/-- `w₁` with the frozen blocks of the caller's world `w` restored, whatever the callee froze. -/
+def InjW.unfreeze (w₁ w : InjW) : InjW :=
+  { w₁ with priv := w.priv }
 
-/-- The callee's world `w₁`, above the world `w_call` a call was made at, gives back a world
-    above the caller's own `w` from before it froze `S`, with `S` unfrozen again, and with the
-    states related there: the contents of `S` are those of the call, and `S` is still unmapped. -/
+/-- The callee's world `w₁`, above the world `w.freeze st' st S` a call was made at, gives back a
+    world above the caller's own `w` from before it froze `S`, with the caller's frozen blocks of
+    `w` and no others, and with the states related there: the contents of `S` are those of the
+    call, and `S` is still unmapped.  The caller's frozen blocks are frozen in `w₁` (the order of
+    `InjW.le`), so they hold their contents. -/
 theorem StRelW.unfreeze {w w₁ : InjW} {st' st st₁' st₁ : H.State} {S : List Nat}
     (hs : StRelW w st' st)
     (hS : ∀ b' ∈ S, b' < st'.blocks.size ∧ w.inj.map b' = none ∧ w.priv b' = none)
     (hle : InjW.le (w.freeze st' st S) w₁) (hs₁ : StRelW w₁ st₁' st₁) :
-    InjW.le w (w₁.unfreeze S) ∧ StRelW (w₁.unfreeze S) st₁' st₁ ∧
-      ∀ b' ∈ S, st₁'.blocks[b']? = st'.blocks[b']? ∧ (w₁.unfreeze S).inj.map b' = none ∧
-        (w₁.unfreeze S).priv b' = none := by
+    InjW.le w (w₁.unfreeze w) ∧ StRelW (w₁.unfreeze w) st₁' st₁ ∧
+      ∀ b' ∈ S, st₁'.blocks[b']? = st'.blocks[b']? ∧ (w₁.unfreeze w).inj.map b' = none := by
   obtain ⟨hw, -, hfr⟩ := hs.freeze hS
-  have hp : ∀ b', (w₁.unfreeze S).priv b' = if b' ∈ S then none else w₁.priv b' := fun _ => rfl
   have hw₁ := InjW.le_trans hw hle
-  refine ⟨⟨hw₁.nL, hw₁.nR, hw₁.inj, hw₁.sep, fun {b' blk'} h => ?_⟩,
-    ⟨hs₁.base, hs₁.nL_le, hs₁.nR_le, fun {b' blk'} h => ?_⟩, fun b' hb => ?_⟩
-  · rw [hp]
-    by_cases hm : b' ∈ S
-    · rw [(hS b' hm).2.2] at h
-      cases h
-    · rw [ite_eq_right hm]
-      exact hw₁.priv h
-  · rw [hp] at h
-    by_cases hm : b' ∈ S
-    · rw [ite_eq_left hm] at h
-      cases h
-    · rw [ite_eq_right hm] at h
-      exact hs₁.priv_ok h
-  · obtain ⟨blk, hblk, hf⟩ := hfr b' hb
-    obtain ⟨hn, hbl⟩ := hs₁.priv_ok (hle.priv hf)
-    exact ⟨hbl.trans hblk.symm, hn, by rw [hp, ite_eq_left hb]⟩
+  refine ⟨⟨hw₁.nL, hw₁.nR, hw₁.inj, hw₁.sep, fun h => h⟩,
+    ⟨hs₁.base, hs₁.nL_le, hs₁.nR_le, fun {b' blk'} h => hs₁.priv_ok (hw₁.priv h)⟩,
+    fun b' hb => ?_⟩
+  obtain ⟨blk, hblk, hf⟩ := hfr b' hb
+  obtain ⟨hn, hbl⟩ := hs₁.priv_ok (hle.priv hf)
+  exact ⟨hbl.trans hblk.symm, hn⟩
 
 /-! ## The blocks an instruction writes
 
@@ -693,21 +708,58 @@ theorem stepInst_relW (c : H.Ctx) (I : ExecutionEnv) {w : InjW} {st' st : H.Stat
 
 /-! ## Statements and terminators -/
 
+theorem alloc_get?_lt (st : H.State) (k : H.BlockKind) (n a : Nat) (fresh : List UInt8)
+    {b : Nat} (hb : b < st.blocks.size) :
+    (st.alloc k n a fresh).blocks[b]? = st.blocks[b]? := by
+  rw [H.alloc_get?, ite_eq_right (by omega)]
+
+/-- The result of a statement of the output against the input's, at an extension `w'` of `w` that
+    keeps the frozen blocks: the output's blocks that were below its block count and unmapped are
+    unchanged and still unmapped, and the input's blocks that were below its block count and out of
+    the range are still out of it. -/
+def SResFrame (w : InjW) (st' st : H.State) :
+    SRes H.Val H.State H.Outcome → SRes H.Val H.State H.Outcome → Prop
+  | .ok vs' st₁', .ok vs st₁ =>
+    ∃ w', InjW.le w w' ∧ w'.priv = w.priv ∧ List.Forall₂ (ValRel w'.inj) vs' vs ∧
+      StRelW w' st₁' st₁ ∧
+      (∀ b', b' < st'.blocks.size → w.inj.map b' = none →
+        st₁'.blocks[b']? = st'.blocks[b']? ∧ w'.inj.map b' = none) ∧
+      (∀ b, b < st.blocks.size → (∀ x', w.inj.map x' ≠ some b) → ∀ x', w'.inj.map x' ≠ some b)
+  | .halt x', .halt x => x' = x
+  | _, _ => False
+
+theorem SResFrame.sres {c : H.Ctx} {I : ExecutionEnv} {env : InjW → H.HEnv → H.HEnv → Prop}
+    {w : InjW} {st' st : H.State} {r' r : SRes H.Val H.State H.Outcome}
+    (h : SResFrame w st' st r' r) : (Rel.injWWith c I env).sres w r' r := by
+  cases r' with
+  | ok vs' st₁' =>
+    cases r with
+    | ok vs st₁ =>
+      obtain ⟨w', hle, -, hv, hst, -⟩ := h
+      exact ⟨w', hle, hv, hst⟩
+    | halt x => exact h.elim
+  | halt x' =>
+    cases r with
+    | ok vs st₁ => exact h.elim
+    | halt x => exact h
+
 /-- A statement of the output (not a call) is matched by the same statement of the input, at an
-    extension of the world: a non-allocating one at the same world, an allocation at the world
-    grown by the new pair of ids.  For every environment relation. -/
-theorem hstep_relW {c : H.Ctx} {I : ExecutionEnv} {env : InjW → H.HEnv → H.HEnv → Prop}
-    {w : InjW} {st' st : H.State} (hs : StRelW w st' st) {e' e : H.HEnv}
-    (he : EnvRel w.inj e' e) {s : H.HStmt} {r' : SRes H.Val H.State H.Outcome}
-    (h : HStep c I e' st' s r') :
-    ∃ r, HStep c I e st s r ∧ (Rel.injWWith c I env).sres w r' r := by
+    extension of the world that keeps the frozen blocks and the unmapped blocks (`SResFrame`): a
+    non-allocating one at the same world, an allocation at the world grown by the new pair of ids
+    (`w.extend hs`).  For every environment relation. -/
+theorem hstep_relW_frame {c : H.Ctx} {I : ExecutionEnv} {w : InjW} {st' st : H.State}
+    (hs : StRelW w st' st) {e' e : H.HEnv} (he : EnvRel w.inj e' e) {s : H.HStmt}
+    {r' : SRes H.Val H.State H.Outcome} (h : HStep c I e' st' s r') :
+    ∃ r, HStep c I e st s r ∧ SResFrame w st' st r' r := by
   cases h with
   | ok hi =>
     have key := stepInst_relW c I hs he s.inst
+    have hfr := stepInst_preserves_unmapped c I hs he hi
     rw [hi] at key
     rcases hy : H.stepInst c I e st s.inst with vs | x | _ | _ | _ <;> rw [hy] at key <;>
       simp only [IResRelW] at key
-    exact ⟨_, .ok hy, w, InjW.le_refl w, key.1, key.2⟩
+    exact ⟨_, .ok hy, w, InjW.le_refl w, rfl, key.1, key.2, fun b' _ hn => ⟨hfr.2 b' hn, hn⟩,
+      fun _ _ h => h⟩
   | exit hi =>
     have key := stepInst_relW c I hs he s.inst
     rw [hi] at key
@@ -722,8 +774,11 @@ theorem hstep_relW {c : H.Ctx} {I : ExecutionEnv} {env : InjW → H.HEnv → H.H
       simp only [IResRelW] at key
     exact ⟨_, .ub hy, rfl⟩
   | alloca hsi hn ha hf =>
-    obtain ⟨w', hle, hst, hptr⟩ := hs.alloc_both .alloca .alloca _ _ _
-    exact ⟨_, .alloca hsi hn ha hf, w', hle, .cons hptr .nil, hst⟩
+    rename_i n addr fresh
+    obtain ⟨hle, hst, hptr⟩ := hs.alloc_both .alloca .alloca n addr fresh
+    exact ⟨_, .alloca hsi hn ha hf, w.extend hs, hle, rfl, .cons hptr .nil, hst,
+      fun b' hb hn => ⟨alloc_get?_lt _ _ _ _ _ hb, hs.extend_unmapped_left hb hn⟩,
+      fun b hb hn => hs.extend_unmapped_right hb hn⟩
   | malloc hsi hv hbud ha hf =>
     rename_i a₀ v₀ addr fresh
     obtain ⟨v, hv2, hvr⟩ := evalOp_rel he hv
@@ -733,14 +788,26 @@ theorem hstep_relW {c : H.Ctx} {I : ExecutionEnv} {env : InjW → H.HEnv → H.H
       exact hbud
     refine ⟨_, .malloc hsi hv2 hbud2 (hw ▸ ha) (hw ▸ hf), ?_⟩
     rw [hw]
-    obtain ⟨w', hle, hst, hptr⟩ := hs.alloc_both .malloc .malloc (st.word v) addr fresh
-    exact ⟨w', hle, .cons hptr .nil, hst.setHeapReq (by rw [hs.base.heapReq])⟩
+    obtain ⟨hle, hst, hptr⟩ := hs.alloc_both .malloc .malloc (st.word v) addr fresh
+    exact ⟨w.extend hs, hle, rfl, .cons hptr .nil, hst.setHeapReq (by rw [hs.base.heapReq]),
+      fun b' hb hn => ⟨alloc_get?_lt _ _ _ _ _ hb, hs.extend_unmapped_left hb hn⟩,
+      fun b hb hn => hs.extend_unmapped_right hb hn⟩
   | exhausted hsi hv hbud =>
     obtain ⟨v, hv2, hvr⟩ := evalOp_rel he hv
     have hw := hvr.word_eq hs.base
     refine ⟨_, .exhausted hsi hv2 ?_, rfl⟩
     rw [← hw, ← hs.base.heapReq]
     exact hbud
+
+/-- A statement of the output (not a call) is matched by the same statement of the input, at an
+    extension of the world.  For every environment relation. -/
+theorem hstep_relW {c : H.Ctx} {I : ExecutionEnv} {env : InjW → H.HEnv → H.HEnv → Prop}
+    {w : InjW} {st' st : H.State} (hs : StRelW w st' st) {e' e : H.HEnv}
+    (he : EnvRel w.inj e' e) {s : H.HStmt} {r' : SRes H.Val H.State H.Outcome}
+    (h : HStep c I e' st' s r') :
+    ∃ r, HStep c I e st s r ∧ (Rel.injWWith c I env).sres w r' r :=
+  let ⟨r, hr, hf⟩ := hstep_relW_frame hs he h
+  ⟨r, hr, hf.sres⟩
 
 /-- A terminator of the output is matched by the same terminator of the input, at the same world:
     terminators keep the state. -/
@@ -808,15 +875,17 @@ the call returns at.  Nothing else about worlds is needed at a call. -/
 /-- How the output's call result relates to the input's, for a caller that froze `S` at the states
     `st'`, `st`: as `Rel.fres` at `w` (`w₁` extends `w`), and moreover, as no pair the call adds
     is below the block counts at the call, every block of the output that was unmapped and every
-    block of the input that was out of the range still is; and each block of `S` holds what it
-    held, and is unmapped and not frozen. -/
+    block of the input that was out of the range still is; the frozen blocks are exactly the
+    caller's (`w₁.priv = w.priv`); and each block of `S` holds what it held and is unmapped (it is
+    not frozen, as `S` was not in `w.priv`). -/
 def CallRes (w : InjW) (S : List Nat) (st' st : H.State) :
     FOut H.Val H.State H.Outcome → FOut H.Val H.State H.Outcome → Prop
   | .ret vs₁' st₁', .ret vs₁ st₁ =>
-    ∃ w₁, InjW.le w w₁ ∧ List.Forall₂ (ValRel w₁.inj) vs₁' vs₁ ∧ StRelW w₁ st₁' st₁ ∧
+    ∃ w₁, InjW.le w w₁ ∧ w₁.priv = w.priv ∧ List.Forall₂ (ValRel w₁.inj) vs₁' vs₁ ∧
+      StRelW w₁ st₁' st₁ ∧
       (∀ b', b' < st'.blocks.size → w.inj.map b' = none → w₁.inj.map b' = none) ∧
       (∀ b, b < st.blocks.size → (∀ x', w.inj.map x' ≠ some b) → ∀ x', w₁.inj.map x' ≠ some b) ∧
-      ∀ b' ∈ S, st₁'.blocks[b']? = st'.blocks[b']? ∧ w₁.inj.map b' = none ∧ w₁.priv b' = none
+      ∀ b' ∈ S, st₁'.blocks[b']? = st'.blocks[b']? ∧ w₁.inj.map b' = none
   | .halt x', .halt x => x' = x
   | _, _ => False
 
@@ -827,7 +896,7 @@ theorem CallRes.fres {c : H.Ctx} {I : ExecutionEnv} {env : InjW → H.HEnv → H
   | ret vs₁' st₁' =>
     cases o with
     | ret vs₁ st₁ =>
-      obtain ⟨w₁, hle, hv, hs, -⟩ := h
+      obtain ⟨w₁, hle, -, hv, hs, -⟩ := h
       exact ⟨w₁, hle, hv, hs⟩
     | halt x => exact h.elim
   | halt x' =>
@@ -838,7 +907,8 @@ theorem CallRes.fres {c : H.Ctx} {I : ExecutionEnv} {env : InjW → H.HEnv → H
 /-- A call, for a caller with output blocks `S` to keep: the arguments and states are related at
     `w`, `S` is below the output's block count, unmapped and not frozen; the output's call `C'`
     is answered by the input's `C` such that the input halts with an excuse, or the call results
-    are related at a world above `w` and each block of `S` holds what it held. -/
+    are related at a world above `w` with the caller's frozen blocks, and each block of `S` holds
+    what it held. -/
 theorem injW_call {c : H.Ctx} {I : ExecutionEnv} {env : InjW → H.HEnv → H.HEnv → Prop}
     {C' C : CallRel (HLang c I)} (hC : CallLe (Rel.injWWith c I env) C' C)
     {w : InjW} {st' st : H.State} (hs : StRelW w st' st) {vs' vs : List H.Val}
@@ -856,7 +926,7 @@ theorem injW_call {c : H.Ctx} {I : ExecutionEnv} {env : InjW → H.HEnv → H.HE
     | ret vs₁ st₁ =>
       obtain ⟨w₁, hle₁, hv₁, hs₁⟩ := hr
       obtain ⟨hle₂, hs₂, hfin⟩ := hs.unfreeze hS hle₁ hs₁
-      exact ⟨_, hle₂, hv₁, hs₂, fun b' hb hn => InjW.le.unmapped_left hle₁ hb hn,
+      exact ⟨_, hle₂, rfl, hv₁, hs₂, fun b' hb hn => InjW.le.unmapped_left hle₁ hb hn,
         fun b hb hn => InjW.le.unmapped_right hle₁ hb hn, hfin⟩
     | halt x => exact hr.elim
   | halt x' =>
@@ -951,6 +1021,51 @@ theorem cellsAt_write_val (st : H.State) {b o : Nat} (hb : b < st.blocks.size)
     (st.write (.at b o) v.cells).cellsAt b o 32 = v.cells := by
   have h := cellsAt_write_self st hb v.cells (by rw [cells_length]; exact hsz)
   rwa [cells_length] at h
+
+/-- A cell outside the written window is unchanged. -/
+theorem cell_write_disjoint (st : H.State) (b o : Nat) (cs : List MByte) {i : Nat}
+    (hi : i < o ∨ o + cs.length ≤ i) : (st.write (.at b o) cs).cell b i = st.cell b i := by
+  simp only [State.cell, write_blocks_get?, Option.map_map]
+  cases st.blocks[b]? with
+  | none => rfl
+  | some blk =>
+    simp only [Option.map_some, Function.comp_apply, ↓reduceIte, Option.getD_some]
+    rw [foldl_set_getD o (.byte 0) cs 0 _ i]
+    split
+    · rename_i h
+      rw [List.getElem?_eq_none (by omega)]
+      rfl
+    · rfl
+
+/-- A write to one byte range of a block leaves the cells of a disjoint range of it unchanged
+    (the other fields of a slot while one is written). -/
+theorem cellsAt_write_disjoint (st : H.State) {b o₁ o₂ len : Nat} (hb : b < st.blocks.size)
+    (cs : List MByte) (hd : o₂ + len ≤ o₁ ∨ o₁ + cs.length ≤ o₂) :
+    (st.write (.at b o₁) cs).cellsAt b o₂ len = st.cellsAt b o₂ len := by
+  rw [cellsAt_eq (by rw [write_blocks_size]; exact hb), cellsAt_eq hb]
+  apply List.map_congr_left
+  intro i hi
+  rw [List.mem_range] at hi
+  exact cell_write_disjoint st b o₁ cs (by omega)
+
+/-- A write to one block leaves the others alone. -/
+theorem write_blocks_get?_ne (st : H.State) {b o b' : Nat} (cs : List MByte) (h : b' ≠ b) :
+    (st.write (.at b o) cs).blocks[b']? = st.blocks[b']? := by
+  rw [write_blocks_get?]
+  cases st.blocks[b']? <;> simp [h]
+
+/-- A write to one block leaves the cells of another unchanged (another slot). -/
+theorem cellsAt_write_ne (st : H.State) {b o b' o' len : Nat} (cs : List MByte) (h : b' ≠ b) :
+    (st.write (.at b o) cs).cellsAt b' o' len = st.cellsAt b' o' len :=
+  cellsAt_congr (write_blocks_get?_ne st cs h) o' len
+
+/-- A write keeps the size of every block's bytes. -/
+theorem write_bytes_size_get (st : H.State) (b o : Nat) (cs : List MByte) {b' : Nat}
+    (hb : b' < st.blocks.size) (hb₂ : b' < (st.write (.at b o) cs).blocks.size) :
+    (st.write (.at b o) cs).blocks[b'].bytes.size = st.blocks[b'].bytes.size := by
+  have h := write_bytes_size st b o cs b'
+  rw [Array.getElem?_eq_getElem hb₂, Array.getElem?_eq_getElem hb] at h
+  simpa using h
 
 /-- After a typed store of a value within a block, a typed load of the same place at a type the
     value fits gives the value. -/

@@ -16,6 +16,7 @@ Fe.Sonatina.Cfg.DefinedH.stmt_uses: [Classical.choice, Quot.sound, propext] + 0 
 Fe.Sonatina.Cfg.DefinedH.term_uses: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.fundInjSub: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.fundInjW: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.hstep_relW_frame: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.injW_call: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.rmD_stepRefines: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.secRefinesH_of_funcSim: [Classical.choice, Quot.sound, propext] + 0 native_decide

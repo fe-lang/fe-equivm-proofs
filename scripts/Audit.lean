@@ -28,7 +28,7 @@ refinement, `Fe.EVM.RefinesOnFut.toH`, `Fe.EVM.RefinesDeployFut.toH`; Stage 3 Sl
 `S13.secCheck_globalsRead`, which carry the sections' read globals across the edge split;
 the entry-level step lemma `secRefinesH_of_funcSim`, the fundamental law `fundInjSub` of the memory
 injection `Rel.injSub` and its identity instance `secRefinesH_refl_inj`, and the same for the injection
-with private blocks, `fundInjW`, the lemma `injW_call` a pass proof calls at a `call`, and the
+with private blocks, `fundInjW`, the lemma `injW_call` a pass proof calls at a `call`, the step lemma `hstep_relW_frame`, and the
 identity instance `secRefinesH_refl_injW`; S11a's (`keccak_words`)
 `S11a.checkFunc_sound`, `S11a.secCheck_sound`, `S11a.check_sound`, `S11a.globalsRead_of_check`,
 `S11a.secCheck_globalsRead`, and the check of only the functions a step changed,
@@ -54,7 +54,7 @@ open Lean
     "globalsRead_of_embeds", "embedsGlobalsAt_read", "embedsGlobals_read", "globalsRead_window",
     "globalsRead_of_check", "secCheck_globalsRead", "slice3a_sound", "slice3a_deploy_code",
     "globalsRead_before", "slice3a_globalsRead", "secRefinesH_of_funcSim", "fundInjSub",
-    "secRefinesH_refl_inj", "fundInjW", "injW_call", "secRefinesH_refl_injW"]
+    "secRefinesH_refl_inj", "fundInjW", "injW_call", "hstep_relW_frame", "secRefinesH_refl_injW"]
   let capstones := (← getEnv).constants.toList.filterMap fun (n, _) =>
     let last := n.lastComponentAsString
     let has (part : String) := (last.splitOn part).length > 1
