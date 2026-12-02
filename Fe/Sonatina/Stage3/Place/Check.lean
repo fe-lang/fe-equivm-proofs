@@ -342,7 +342,7 @@ def facts (src : HSection) (r : Record) (P : List (Nat × HFunc × FuncRec)) : F
       if changed then flagIter m F' else F'
   let F := flagIter n .empty
   { ranges, flags := F, orig := origAll F, fp := fpIter (fpInput P ranges) n .empty
-    derived := derivedIter (derivedInput P) n ⟨.empty, .empty, []⟩ }
+    derived := derivedIter (derivedInput P) (derivedFuel (derivedInput P)) ⟨.empty, .empty, []⟩ }
 
 /-- Some `alloca` or fixed buffer of the section is at address 0 (rule S8 applies). -/
 def zeroMode (P : List (Nat × HFunc × FuncRec)) (rs : List Range) : Bool :=

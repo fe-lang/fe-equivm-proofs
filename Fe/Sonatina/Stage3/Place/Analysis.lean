@@ -322,6 +322,16 @@ def Derived.size (D : Derived) (ks : List Nat) : Nat :=
   (ks.map fun k => ((D.vals.find? k).getD []).length + ((D.params.find? k).getD []).length).sum +
     D.rets.length
 
+/-- Rounds enough for `derivedIter` to reach its fixpoint.  A round that continues makes `Derived`
+    larger (`Derived.size`; the round only adds), and the size is at most the number of
+    parameters, definitions and call arguments of the section plus one per function (the values
+    of a function, the parameter positions of its callees, the functions that return one), so
+    this many rounds, one more than that bound, end in the fixpoint.  The result is checked
+    (`derivedOk`) whatever the fuel: it only decides whether the checker finds the fixpoint. -/
+def derivedFuel (fs : List (Nat × HFunc × List (List (HStmt × Option Nat)))) : Nat :=
+  fs.foldl (fun n (_, f, _) => n + 2 + 2 * f.params.length + f.blocks.foldl (fun m b =>
+    m + b.phis.length + b.body.foldl (fun m s => m + s.dsts.length + s.inst.args.length) 0) 0) 2
+
 def derivedIter (fs : List (Nat × HFunc × List (List (HStmt × Option Nat)))) : Nat → Derived → Derived
   | 0, D => D
   | n + 1, D =>
@@ -394,8 +404,7 @@ def notObserved (D : Derived) (k : Nat) (f : HFunc) : Bool :=
       s.inst.args.zipIdx.all fun (a, i) => !D.op k a || ok.contains i) &&
     match b.term with
     | .base (.ret _) => true
-    | .base (.evmReturn a l) | .base (.evmRevert a l) =>
-      !D.op k l && (!D.op k a || !isZeroImm l)
+    | .base (.evmReturn a l) | .base (.evmRevert a l) => !D.op k l
     | t => !t.skel.args.any (D.op k)
 
 end Fe.Sonatina.Stage3.Place
