@@ -23,6 +23,8 @@ deriving instance Lean.ToExpr for HTerm
 deriving instance Lean.ToExpr for HStmt
 deriving instance Lean.ToExpr for HBlock
 deriving instance Lean.ToExpr for HFunc
+deriving instance Lean.ToExpr for GInit
+deriving instance Lean.ToExpr for HGlobal
 deriving instance Lean.ToExpr for HModule
 deriving instance Lean.ToExpr for HSection
 deriving instance Lean.ToExpr for H.Object

@@ -159,7 +159,18 @@ def mutants (get : H.Object → HSection) (set : H.Object → HSection → H.Obj
    ("no fixed memory limit of the record", "fixed limit",
       some (set h { S with module := { S.module with fixedLimit := none } }, h')),
    ("a fixed memory limit of the output that differs", "fixed limit",
-      some (h, set h' { S' with module := { S'.module with fixedLimit := some 0x100 } }))]
+      some (h, set h' { S' with module := { S'.module with fixedLimit := some 0x100 } })),
+   ("a global of the output that the record lacks", "globals",
+      some (h, set h' { S' with module := { S'.module with
+        globals := ⟨"$x", .int 8, .int 0⟩ :: S'.module.globals } })),
+   ("a global of the record that the output lacks", "globals",
+      some (set h { S with module := { S.module with globals := [⟨"$x", .int 8, .int 0⟩] } }, h')),
+   ("a global whose initializer differs", "globals",
+      some (set h { S with module := { S.module with globals := [⟨"$x", .int 8, .int 0⟩] } },
+        set h' { S' with module := { S'.module with globals := [⟨"$x", .int 8, .int 1⟩] } })),
+   ("a global whose type differs", "globals",
+      some (set h { S with module := { S.module with globals := [⟨"$x", .int 8, .int 0⟩] } },
+        set h' { S' with module := { S'.module with globals := [⟨"$x", .int 16, .int 0⟩] } }))]
 
 /-- Every mutant of `n`'s section is rejected for its reason. -/
 def mutantsReject (n : String) (sec : String) (get : H.Object → HSection)

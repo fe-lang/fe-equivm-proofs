@@ -1,3 +1,4 @@
+import Fe.Sonatina.Global
 import Fe.Sonatina.Sidecar
 import Lean.Data.Json
 import Lean.Elab.Command
@@ -15,19 +16,25 @@ are a function header with hints, linkage or parameter attributes the corpus doe
 (`funcHeader`), a struct type that is not `type @name = {T, …};`, an enum or a global that is not
 in the form the corpus has, an enum left open, with no variant or a variant twice, an object section
 with an `include`, a second or no `entry`, and a function, type, global, object, section, embed or
-symbol named twice, or a block twice in a function; enums and globals are read for their form and
-names and kept in no other way.  A statement ends in exactly one `;` and, with an `=`, declares a
+symbol named twice, or a block twice in a function; an enum is read for its form and name and kept
+in no other way.  A global is read in full (`parseGlobal`, `checkGlobals`): its type and its
+initializer, which must be of the type (an array of its length, a struct with its fields, integers
+in range), as the writer prints it; this reader keeps none of it (`H.Parse` keeps them in
+`HModule.globals`).  A statement ends in exactly one `;` and, with an `=`, declares a
 value before it (`splitStatement`); an immediate is `n.iN` as Sonatina's writer prints it, in the
 range of `iN` (`parseOperand`); a name after `@`, `%`, `$` or `&` is an identifier (`sigilName`,
-`parseTy`, `symbol`).  A section's text (`parseSectionModule`) must name a global it declares in
-each `sym_addr` or `sym_size` of a `$name`, declare no object, have only struct fields and function
-types that name types it declares, and have no function that names an enum or a struct that holds
-one (`checkStructUses`).  In a sidecar, what the checker reads (the object declarations, and per
-section the bytes, symbols, machine IR, hints and record of machine steps) must be read, and the
-sidecar, its sections, their lowerings and symbols have exactly the keys the writer writes
-(`sidecarSections`, `loweringKeys`, `parseSymbols`); the module after optimization and a section's IR
-before machine lowering are `none` where they are outside the subset, and a model of either level is
-then stuck.
+`parseTy`, `symbol`).  Every number the readers read from IR text (a value id, a block id, an
+array length, a fixed memory limit, an immediate or an initializer's leaf) is decimal as the writer
+prints it, not as `String.toNat?` reads it (`decimal?`).  A section's text (`parseSectionModule`)
+must name a global it declares in each `sym_addr` or `sym_size` of a `$name`, declare no object,
+have only struct fields and function types that name types it declares, have no function that
+names an enum or a struct that holds one, no global whose type does, and no enum variant whose
+payload names a type it does not declare (`checkStructUses`).  In a sidecar, what the checker
+reads (the object declarations, and per section the bytes, symbols, machine IR, hints and record of
+machine steps) must be read, and the sidecar, its sections, their lowerings and symbols have exactly
+the keys the writer writes (`sidecarSections`, `loweringKeys`, `parseSymbols`); the module after
+optimization and a section's IR before machine lowering are `none` where they are outside the
+subset, and a model of either level is then stuck.
 
 `parseMachineSteps` reads a section lowering's record of machine steps (`machine_steps`, design
 §3.1), which versions 5, 6 and 7 have in every section's lowering and version 4 in none.  It reads
@@ -84,6 +91,18 @@ def intWidths : List Nat := [1, 8, 16, 32, 64, 128, 256]
 /-- The width of the integer type `s` names, spelled as Sonatina's writer prints it. -/
 def intWidth? (s : String) : Option Nat := intWidths.find? fun w => s == s!"i{w}"
 
+/-- A natural number as Sonatina's writer prints one: ASCII digits only and no leading zero
+    (`0` is the one number that starts with `0`).  `String.toNat?` reads `_` as a separator
+    (`1_0` is `10`) and leading zeros, which no text of the corpus has (value ids, block ids,
+    array lengths, spill-slot immediates), so no reader uses it on IR text. -/
+def decimal? (s : String) : Option Nat :=
+  match s.toList with
+  | c :: cs =>
+    if (c :: cs).all Char.isDigit && (c != '0' || cs.isEmpty) then
+      some ((c :: cs).foldl (fun n c => 10 * n + (c.toNat - '0'.toNat)) 0)
+    else none
+  | [] => none
+
 partial def parseTy (s : String) : P Ty :=
   match s.toList with
   | '*' :: rest => return .ptr (← parseTy (String.ofList rest))
@@ -95,7 +114,7 @@ partial def parseTy (s : String) : P Ty :=
     -- The length follows the last `;`: the element type may be an array.
     match body.toString.splitOn ";" |>.reverse with
     | len :: elem@(_ :: _) =>
-      let some len := len.trimAscii.toString.toNat? | throw s!"bad array type {s}"
+      let some len := decimal? len.trimAscii.toString | throw s!"bad array type {s}"
       return .array (← parseTy (";".intercalate elem.reverse).trimAscii.toString) len
     | _ => throw s!"bad array type {s}"
   | 'i' :: _ => do
@@ -115,10 +134,16 @@ def splitDot (word : String) : String × String :=
   | head :: rest => (head, ".".intercalate rest)
   | [] => (word, "")
 
+/-- An integer as Sonatina's writer prints one: `decimal?`, with a `-` before a nonzero value. -/
+def signedDecimal? (s : String) : Option Int :=
+  match s.toList with
+  | '-' :: ds => (decimal? (String.ofList ds)).bind fun n => if n == 0 then none else some (-n)
+  | _ => (decimal? s).map Int.ofNat
+
 /-- The id of `v<id>`. -/
 def valueId? (s : String) : Option Nat :=
   match s.toList with
-  | 'v' :: digits => (String.ofList digits).toNat?
+  | 'v' :: digits => decimal? (String.ofList digits)
   | _ => none
 
 /-- `v<id>.T`, a value a statement or a parameter declares. -/
@@ -127,7 +152,7 @@ def parseDecl (word : String) : P (Nat × Ty) := do
   let some id := valueId? name | throw s!"expected a value declaration, got {word}"
   return (id, ← parseTy ty)
 
-/-- A decimal or `0x` hexadecimal natural number. -/
+/-- A decimal natural number (`decimal?`) or a `0x` hexadecimal one. -/
 def parseNat (cs : List Char) : Option Nat :=
   match cs with
   | '0' :: 'x' :: hex@(_ :: _) =>
@@ -136,7 +161,7 @@ def parseNat (cs : List Char) : Option Nat :=
       else if 'a' ≤ c && c ≤ 'f' then some (16 * n + (c.toNat - 'a'.toNat + 10))
       else if 'A' ≤ c && c ≤ 'F' then some (16 * n + (c.toNat - 'A'.toNat + 10))
       else none
-  | _ => (String.ofList cs).toNat?
+  | _ => decimal? (String.ofList cs)
 
 /-- An operand: `v<id>` or an immediate `n.iN`, as Sonatina's writer prints one: `N` one of
     `intWidths`, `n` in decimal, no leading zero, `-` before a nonzero value only, and in the range
@@ -148,14 +173,7 @@ def parseOperand (word : String) : P Operand := do
   if let some id := valueId? word then return .var id
   let (head, ty) := splitDot word
   let some bits := intWidth? ty | throw s!"expected an operand, got {word}"
-  let (neg, digits) := match head.toList with
-    | '-' :: ds => (true, ds)
-    | ds => (false, ds)
-  unless !digits.isEmpty && digits.all Char.isDigit && (digits == ['0'] || digits.head? != some '0')
-      && !(neg && digits == ['0']) do
-    throw s!"expected an operand, got {word}"
-  let n : Int := digits.foldl (fun n c => 10 * n + (c.toNat - '0'.toNat)) 0
-  let n := if neg then -n else n
+  let some n := signedDecimal? head | throw s!"expected an operand, got {word}"
   let (lo, hi) : Int × Int :=
     if bits == 1 then (0, 1) else (-(2 ^ (bits - 1) : Int), 2 ^ (bits - 1) - 1)
   unless lo ≤ n && n ≤ hi do throw s!"immediate out of range for {ty}: {word}"
@@ -163,7 +181,7 @@ def parseOperand (word : String) : P Operand := do
 
 /-- The id of `block<id>`. -/
 def blockId (word : String) : P Nat := do
-  let some id := (word.dropPrefix? "block").bind (·.toString.toNat?)
+  let some id := (word.dropPrefix? "block").bind (decimal? ·.toString)
     | throw s!"expected a block, got {word}"
   return id
 
@@ -383,8 +401,7 @@ def fixedLimit (line : String) : P Nat :=
   match tokens line with
   | ["evm_fixed_memory_limit", "=", v] =>
     match parseNat v.toList with
-    | some n => if v.startsWith "0x" || (!v.isEmpty && v.all Char.isDigit) then pure n
-      else throw s!"bad fixed memory limit: {line}"
+    | some n => pure n
     | none => throw s!"bad fixed memory limit: {line}"
   | _ => throw s!"bad fixed memory limit: {line}"
 
@@ -420,46 +437,101 @@ def header (lines : List String) : P (Option Nat × List String) := do
     else pure (none, rest)
   | [] => pure (none, rest)
 
+/-- The names of the structs `T` mentions, through pointers, arrays and references. -/
+def structNames : Ty → List String
+  | .struct n => [n]
+  | .ptr t | .array t _ | .objRef t | .constRef t => structNames t
+  | _ => []
+
 /-- The name `@name` of the enum a line `type @name = enum {` opens. -/
 def enumName (line : String) : P String := do
   let ["type", name, "=", "enum", "{"] := tokens line
     | throw s!"unsupported enum declaration: {line}"
   (sigilName "@" name).mapError fun _ => s!"bad enum name: {line}"
 
-/-- A line of an enum's body: a variant `#name,` or `#name(T),`, whose name it gives.  The subset
-    does not use enums, and the readers keep nothing of one, but its lines must be variants and
-    nothing else, named once each, and an enum has one. -/
-def enumVariant (line : String) : P String := do
+/-- A line of an enum's body: a variant `#name,` or `#name(T),`, whose name it gives, and the
+    names of the types its payload `T` mentions (`structNames`).  The subset does not use enums, and
+    the readers keep nothing of one, but its lines must be variants and nothing else, named once
+    each, and an enum has one. -/
+def enumVariant (line : String) : P (String × List String) := do
   let some body := (line.dropPrefix? "#").bind (·.toString.dropSuffix? ",")
     | throw s!"bad enum variant: {line}"
   let body := body.toString
   let name := (body.takeWhile (· != '(')).toString
   unless isIdent name do throw s!"bad enum variant: {line}"
   let payload := (body.dropWhile (· != '(')).toString
-  unless payload.isEmpty do
-    let some ty := (payload.dropPrefix? "(").bind (·.toString.dropSuffix? ")")
-      | throw s!"bad enum variant: {line}"
-    discard <| parseTy ty.toString
-  return name
+  if payload.isEmpty then return (name, [])
+  let some ty := (payload.dropPrefix? "(").bind (·.toString.dropSuffix? ")")
+    | throw s!"bad enum variant: {line}"
+  return (name, structNames (← parseTy ty.toString))
 
-/-- The name `$name` of the global a line `global private const T $name = init;` declares: the
-    only form the corpus has, a constant, private, of a type the reader knows, with an initializer
-    in brackets (an array) or braces (a struct).  The readers keep neither its type nor its data:
-    the semantics locates it by the section's symbol table (`sym_addr $name`), and the data is in
-    the code. -/
-def globalName (line : String) : P String := do
+mutual
+/-- An initializer as `GInit` has it, from the start of `cs`, and what follows it: an integer
+    (`signedDecimal?`; the number is whatever the writer prints for a leaf, up to a comma, a space
+    or a bracket), `[` elements `]` or `{` elements `}`. -/
+partial def parseInit : List Char → P (GInit × List Char)
+  | '[' :: cs => do
+    let (es, cs) ← parseItems ']' cs
+    return (.array es, cs)
+  | '{' :: cs => do
+    let (fs, cs) ← parseItems '}' cs
+    return (.struct fs, cs)
+  | cs => do
+    let (tok, rest) := cs.span fun c => c == '-' || c.isAlphanum || c == '_'
+    let some n := signedDecimal? (String.ofList tok) | throw s!"bad number {String.ofList tok}"
+    return (.int n, rest)
+
+/-- The elements of an array or a struct after its opening bracket, up to the `close` that
+    ends it: none, or one initializer and then each further one after `, `. -/
+partial def parseItems (close : Char) : List Char → P (List GInit × List Char)
+  | c :: cs =>
+    if c == close then pure ([], cs)
+    else do
+      let (g, cs) ← parseInit (c :: cs)
+      let (gs, cs) ← parseMore close cs
+      return (g :: gs, cs)
+  | [] => throw "an initializer that is not closed"
+
+/-- The elements after one: the `close` that ends the list, or `, ` and one more. -/
+partial def parseMore (close : Char) : List Char → P (List GInit × List Char)
+  | c :: cs =>
+    if c == close then pure ([], cs)
+    else match c :: cs with
+      | ',' :: ' ' :: cs => do
+        let (g, cs) ← parseInit cs
+        let (gs, cs) ← parseMore close cs
+        return (g :: gs, cs)
+      | _ => throw "an initializer that is not `, `-separated"
+  | [] => throw "an initializer that is not closed"
+end
+
+/-- The name `$name` of the global a line `global private const T $name = init;` declares, its
+    type and its initializer: the only form the corpus has, a constant, private, of a type the
+    reader knows, with an initializer as `ModuleWriter` prints one (`parseInit`): an integer,
+    `[a, b]` or `{a, b}` with `, ` between elements and no trailing comma.  That the initializer
+    is of the type needs the module's struct types (`checkGlobals`). -/
+def parseGlobal (line : String) : P (String × Ty × GInit) := do
   let some rest := (line.dropSuffix? ";").bind (·.toString.dropPrefix? "global private const ")
     | throw s!"unsupported global: {line}"
   let ty :: decl@(_ :: _) := rest.toString.splitOn " $" | throw s!"unsupported global: {line}"
-  discard <| parseTy ty
+  let ty ← parseTy ty
   let decl := " $".intercalate decl
   let name ← sigilName "$" ("$" ++ (decl.takeWhile (· != ' ')).toString)
   let init := (decl.dropWhile (· != ' ')).toString
   let some init := init.dropPrefix? " = " | throw s!"unsupported global: {line}"
-  let init := init.toString
-  unless (init.startsWith "[" && init.endsWith "]") || (init.startsWith "{" && init.endsWith "}") do
-    throw s!"unsupported global: {line}"
-  return "$" ++ name
+  match parseInit init.toString.toList with
+  | .ok (init, []) => return ("$" ++ name, ty, init)
+  | .ok _ => throw s!"unsupported global: {line}"
+  | .error e => throw s!"unsupported global: {line} ({e})"
+
+/-- Each global's initializer is of its type, with the module's struct types
+    (`GInit.fits`): an array of its length, a struct with the fields of its declaration, an integer
+    leaf in the range of its type. -/
+def checkGlobals (structs : List (String × List Ty)) (globals : List (String × Ty × GInit)) :
+    P Unit := do
+  for (name, ty, init) in globals do
+    unless init.fits structs ty do
+      throw s!"unsupported global: the initializer of {name} is not of its type"
 
 /-- A struct declaration `type @name = {T, …};`, the form `ModuleWriter` prints (a packed struct,
     `<{…}>`, is not read): its name and its field types. -/
@@ -473,28 +545,26 @@ def structDecl (line : String) : P (String × List Ty) := do
     else (fields.splitOn ",").mapM fun f => parseTy f.trimAscii.toString
   return (← sigilName "@" name, tys)
 
-/-- The names of the structs `T` mentions, through pointers, arrays and references. -/
-def structNames : Ty → List String
-  | .struct n => [n]
-  | .ptr t | .array t _ | .objRef t | .constRef t => structNames t
-  | _ => []
-
 /-- The names `@name` a line mentions: each struct or enum it uses as a type. -/
 def typeNames (line : String) : List String :=
   (line.splitOn "@").tail.map fun s => (s.takeWhile fun c => c.isAlphanum || c == '_').toString
 
-/-- What a text names, besides its functions and its struct types: its globals and enums, and
-    every type name `@name` its functions mention (headers and statements). -/
+/-- What a text names, besides its functions and its struct types: its globals and enums, every
+    type name `@name` its functions mention (headers and statements), those its globals' types
+    mention and those its enum variants' payloads mention. -/
 structure Names where
   globals : List String
   enums : List String
   used : List String
+  globalTypes : List String
+  payloads : List String
 
 /-- A module, its objects and what it names from the lines of the text `ModuleWriter` prints.
     The header (`header`) is read; its fixed memory limit is not kept: the machine IR's memory is
     the EVM's, and the limit is about the IR machine lowering reads, which H models (`H.Parse`).
-    Enum declarations and globals are read for their form and their names and kept in no other
-    way; a `declare` is an error, as is a name twice (a function, a type, a global, an object, a
+    An enum declaration is read for its form and its name and kept in no other way, and so is
+    a global (its type and initializer are checked, `checkGlobals`; `H.Parse` keeps them); a
+    `declare` is an error, as is a name twice (a function, a type, a global, an object, a
     section of an object, a block of a function, an embed of a section).  A `snapshot`, the text
     of one function as the record of machine steps has it, declares nothing but functions: no
     header, and any other top-level line is an error. -/
@@ -504,10 +574,11 @@ def parseDecls (lines : List String) (snapshot := false) :
   let mut structs : List (String × List Ty) := []
   let mut funcs : List Func := []
   let mut objects : List Object := []
-  let mut globals : List String := []
+  let mut globals : List (String × Ty × GInit) := []
   let mut types : List String := []
   let mut enums : List String := []
   let mut used : List String := []
+  let mut payloads : List String := []
   -- The function, block and object being read, if any.
   let mut func : Option (String × List (Nat × Ty) × List Ty × List Block) := none
   let mut block : Option OpenBlock := none
@@ -521,7 +592,10 @@ def parseDecls (lines : List String) (snapshot := false) :
         if variants.isEmpty then throw s!"enum {ename} has no variant"
         distinctNames s!"enum {ename}" variants "a variant"
         openEnum := none
-      else openEnum := some (ename, (← enumVariant line) :: variants)
+      else
+        let (variant, names) ← enumVariant line
+        payloads := payloads ++ names
+        openEnum := some (ename, variant :: variants)
     else if let some (name, params, rets, blocks) := func then
       used := used ++ typeNames line
       if line == "}" then
@@ -575,7 +649,7 @@ def parseDecls (lines : List String) (snapshot := false) :
     else if line.startsWith "declare" then
       throw s!"declare is not supported: {line}"
     else if line.startsWith "global " then
-      globals := (← globalName line) :: globals
+      globals := (← parseGlobal line) :: globals
     else if line.startsWith "type " && (line.splitOn "= enum {").length == 2 then
       let name ← enumName line
       types := name :: types
@@ -598,9 +672,11 @@ def parseDecls (lines : List String) (snapshot := false) :
   if func.isSome || object.isSome then throw "unterminated function or object"
   distinctNames "functions" (funcs.map (·.name))
   distinctNames "types" types "a type"
-  distinctNames "globals" globals "a global"
+  distinctNames "globals" (globals.map (·.1)) "a global"
+  checkGlobals structs globals
   distinctNames "objects" (objects.map (·.name)) "an object"
-  return (⟨structs.reverse, funcs.reverse⟩, objects.reverse, ⟨globals, enums, used⟩)
+  return (⟨structs.reverse, funcs.reverse⟩, objects.reverse,
+    ⟨globals.map (·.1), enums, used, globals.flatMap (structNames ·.2.1), payloads⟩)
 
 /-- A module and its objects from the lines of the text `ModuleWriter` prints. -/
 def parseLines (lines : List String) : P (Module × List Object) := do
@@ -632,7 +708,9 @@ def enumHolders (enums : List String) (structs : List (String × List Ty)) : Lis
     (`enumHolders`): in a parameter, a return, a phi, a result or an instruction of one, however
     deep.  The check is on the type names `@name` of the functions' lines, so it covers every place
     a type is written; `wfH` rejects only a use at the type itself, not one under a pointer, and
-    takes an undeclared struct for a type of no size. -/
+    takes an undeclared struct for a type of no size.  The type of a global is a struct the text
+    declares that holds no enum (`encodeGlobal` has no encoding for one), and a variant's payload
+    names a struct or an enum the text declares. -/
 def checkStructUses (names : Names) (structs : List (String × List Ty)) : P Unit := do
   let holders := enumHolders names.enums structs
   let declared := structs.map (·.1) ++ names.enums
@@ -643,6 +721,13 @@ def checkStructUses (names : Names) (structs : List (String × List Ty)) : P Uni
     if holders.contains n then throw s!"a function names @{n}, which holds an enum"
     unless structs.any (·.1 == n) do
       throw s!"a function names @{n}, which is not a struct of the text"
+  for n in names.globalTypes do
+    if holders.contains n then throw s!"the type of a global names @{n}, which holds an enum"
+    unless structs.any (·.1 == n) do
+      throw s!"the type of a global names @{n}, which is not a struct of the text"
+  for n in names.payloads do
+    unless declared.contains n do
+      throw s!"an enum variant's payload names @{n}, which the text does not declare"
 
 /-- The lines of the text's object declarations, and the other lines.  An object is declared
     at the top level, from `object @name {` to the `}` that closes it. -/
@@ -682,7 +767,7 @@ def variant (json : Json) : P (String × Json) :=
 def parseSlot (json : Json) : P Slot := do
   match ← variant json with
   | ("value", v) => return .value (← v.getNat?)
-  | ("imm", v) => match (← v.getStr?).toNat? with
+  | ("imm", v) => match decimal? (← v.getStr?) with
     | some n => return .imm n
     | none => throw s!"bad immediate {v.compress}"
   | ("func_return", _) => return .funcReturn

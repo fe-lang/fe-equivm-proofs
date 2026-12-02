@@ -1,3 +1,4 @@
+import Fe.Sonatina.Global
 import Fe.Sonatina.Plan
 
 /-!
@@ -72,15 +73,28 @@ structure HFunc where
   blocks : List HBlock
   deriving Repr, BEq, Inhabited
 
-/-- The struct types and functions of a section's module, and the end `L` of the EVM fixed
-    memory region `[0, L)` it declares (`evm_fixed_memory_limit`, Sonatina's `docs/memory.md`
-    E2), `none` if it declares none.  H has no fixed region: it is the semantics of a module that
-    declares `L = 0`, the only one `placeSec` admits.  Without a declaration, E2 takes
-    `L = 0xa0` and lets the module share the free pointer at `0x40`, which H does not model. -/
+/-- A constant global of a section's module, `global private const T $g = init;`: its symbol
+    (`$g`, as `sym_addr`/`sym_size` and the section's symbol table name it), its type and its
+    initializer.  H's semantics reads none of it: `sym_addr $g` gives the offset the section's
+    symbol table has, and the data is read from the running code.  What ties the code at that offset
+    to the initializer is `Sidecar.embedsGlobals` (`Stage3/Place/Globals.lean`). -/
+structure HGlobal where
+  name : String
+  ty : Ty
+  init : GInit
+  deriving Repr, BEq, Inhabited
+
+/-- The struct types, functions and constant globals of a section's module, and the end `L` of
+    the EVM fixed memory region `[0, L)` it declares (`evm_fixed_memory_limit`, Sonatina's
+    `docs/memory.md` E2), `none` if it declares none.  H has no fixed region: it is the semantics
+    of a module that declares `L = 0`, the only one `placeSec` admits.  Without a declaration, E2
+    takes `L = 0xa0` and lets the module share the free pointer at `0x40`, which H does not
+    model. -/
 structure HModule where
   structs : List (String × List Ty)
   funcs : List HFunc
   fixedLimit : Option Nat
+  globals : List HGlobal
   deriving Repr, BEq, Inhabited
 
 def HModule.func? (m : HModule) (name : String) : Option HFunc := m.funcs.find? (·.name == name)

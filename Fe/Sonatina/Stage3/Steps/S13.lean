@@ -61,10 +61,12 @@ theorem lookupName_nameMap (l : List HFunc) (g : String) :
   by_cases h : a.name = g <;> simp [h]
 
 /-- Section `S'` is section `S`'s with each function the same or an edge split the check accepts,
-    and the same entry, symbols, struct types and fixed memory limit. -/
+    and the same entry, symbols, struct types, fixed memory limit and constant globals (which H
+    does not read, but which `Sidecar.embedsGlobals` ties to the code of the section it is applied
+    to, and which then hold for `S` too). -/
 def secCheck (S S' : HSection) : Bool :=
   S'.entry == S.entry && S'.symbols == S.symbols && S'.module.structs == S.module.structs &&
-    S'.module.fixedLimit == S.module.fixedLimit &&
+    S'.module.fixedLimit == S.module.fixedLimit && S'.module.globals == S.module.globals &&
     let M := nameMap S.module.funcs
     S'.module.funcs.all fun f' => match lookupName M f'.name with
       | none => false
@@ -76,7 +78,7 @@ def check (h h' : H.Object) : Bool :=
 
 theorem secCheck_sound {S S' : HSection} (h : secCheck S S' = true) : StepRefines S S' := by
   simp only [secCheck, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
-  obtain ⟨⟨⟨⟨hentry, hsym⟩, hstr⟩, -⟩, hf⟩ := h
+  obtain ⟨⟨⟨⟨⟨hentry, hsym⟩, hstr⟩, -⟩, -⟩, hf⟩ := h
   refine Cfg.edgeSplitH_stepRefines hentry hsym hstr fun g f' hg => ?_
   have hname : f'.name = g := by simpa using List.find?_some hg
   have hc := hf f' (List.mem_of_find?_eq_some hg)

@@ -52,6 +52,7 @@ def secWhy (S S' : HSection) : Option (String × String) :=
   else if S'.symbols != S.symbols then some ("symbols", "")
   else if S'.module.structs != S.module.structs then some ("struct types", "")
   else if S'.module.fixedLimit != S.module.fixedLimit then some ("fixed limit", "")
+  else if S'.module.globals != S.module.globals then some ("globals", "")
   else S'.module.funcs.findSome? fun f' => match S.module.func? f'.name with
     | none => some ("function not in the input", f'.name)
     | some f =>

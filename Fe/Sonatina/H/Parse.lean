@@ -8,15 +8,18 @@ import Fe.Sonatina.Parse
 with the machine IR's reader (`Fe/Sonatina/Parse.lean`) for every line that reader knows and
 the instructions of `H/Syntax.lean` it does not.  An instruction outside both is an error.
 Global declarations (constant data, which `sym_addr $g` locates in the code by the section's
-symbol table) and enum type declarations (lowered before this dialect) are read for their form
-and names, as the machine IR's reader reads them, and kept in no other way: `HModule` has no place
-for them, and H's semantics reads neither.  A `declare` is an error.  The header is the machine
-IR's (`Fe.Sonatina.Parse.header`): the `target` line, if there is one, is the corpus's, and the
-fixed memory limit is kept (`HModule.fixedLimit`).  A function, type or global named twice is an
-error, and so are a block twice in a function and, in a section's text, a struct field of a type
-the text does not declare and a function that names an enum, a struct that holds one, or a name
-that is not a struct of the text (`Fe.Sonatina.Parse.checkStructUses`).  Statements, immediates,
-names and an enum's variants are read as the machine IR's reader reads them.
+symbol table) are read in full, the type and the initializer, checked to be of its type, and kept
+in `HModule.globals`; H's semantics does not read them (`Sidecar.embedsGlobals` ties them to the
+code).  Enum type declarations (lowered before this dialect) are read for their form and names, as
+the machine IR's reader reads them, and kept in no other way.  A `declare` is an error.  The header
+is the machine IR's (`Fe.Sonatina.Parse.header`): the `target` line, if there is one, is the
+corpus's, and the fixed memory limit is kept (`HModule.fixedLimit`).  A function, type or global
+named twice is an error, and so are a block twice in a function and, in a section's text, a struct
+field of a type the text does not declare, a function that names an enum, a struct that holds one,
+or a name that is not a struct of the text, the type of a global that names an enum, a struct that
+holds one or a name that is not a struct of the text, and an enum variant's payload that names a
+type the text does not declare (`Fe.Sonatina.Parse.checkStructUses`).  Statements, immediates,
+numbers, names and an enum's variants are read as the machine IR's reader reads them.
 
 Each `gep` is given the type its base operand is declared with, from the function's parameters,
 phis and statement results.
@@ -89,17 +92,19 @@ def annotate (params : List (Nat × Ty)) (blocks : List HBlock) : P (List HBlock
     return { b with body }
 
 /-- A module and what it names from the lines of a section's `source_ir`, with the fixed memory
-    limit its header declares (`Fe.Sonatina.Parse.header`).  Enums and globals are read for their
-    form and kept in no other way; see `Fe.Sonatina.Parse.parseDecls`, whose rules for a name
-    twice (here also a block of a function) and for a `snapshot` this reader keeps. -/
+    limit its header declares (`Fe.Sonatina.Parse.header`).  Enums are read for their form and
+    kept in no other way; globals are kept (`HModule.globals`); see `Fe.Sonatina.Parse.parseDecls`,
+    whose rules for a name twice (here also a block of a function) and for a `snapshot` this
+    reader keeps. -/
 def parseDecls (lines : List String) (snapshot := false) : P (HModule × Names) := do
   let (fixedLimit, lines) ← if snapshot then pure (none, lines) else Fe.Sonatina.Parse.header lines
   let mut structs : List (String × List Ty) := []
   let mut funcs : List HFunc := []
-  let mut globals : List String := []
+  let mut globals : List (String × Ty × GInit) := []
   let mut types : List String := []
   let mut enums : List String := []
   let mut used : List String := []
+  let mut payloads : List String := []
   let mut func : Option (String × List (Nat × Ty) × List Ty × List HBlock) := none
   let mut block : Option OpenBlock := none
   let mut openEnum : Option (String × List String) := none
@@ -109,7 +114,10 @@ def parseDecls (lines : List String) (snapshot := false) : P (HModule × Names) 
         if variants.isEmpty then throw s!"enum {ename} has no variant"
         distinctNames s!"enum {ename}" variants "a variant"
         openEnum := none
-      else openEnum := some (ename, (← enumVariant line) :: variants)
+      else
+        let (variant, names) ← enumVariant line
+        payloads := payloads ++ names
+        openEnum := some (ename, variant :: variants)
     else if let some (name, params, rets, blocks) := func then
       used := used ++ typeNames line
       if line == "}" then
@@ -134,7 +142,7 @@ def parseDecls (lines : List String) (snapshot := false) : P (HModule × Names) 
     else if line.startsWith "declare" then
       throw s!"declare is not supported: {line}"
     else if line.startsWith "global " then
-      globals := (← globalName line) :: globals
+      globals := (← parseGlobal line) :: globals
     else if line.startsWith "type " && (line.splitOn "= enum {").length == 2 then
       let name ← enumName line
       types := name :: types
@@ -153,8 +161,11 @@ def parseDecls (lines : List String) (snapshot := false) : P (HModule × Names) 
   if func.isSome then throw "unterminated function"
   distinctNames "functions" (funcs.map (·.name))
   distinctNames "types" types "a type"
-  distinctNames "globals" globals "a global"
-  return (⟨structs.reverse, funcs.reverse, fixedLimit⟩, ⟨globals, enums, used⟩)
+  distinctNames "globals" (globals.map (·.1)) "a global"
+  checkGlobals structs globals
+  let kept := globals.reverse.map fun (name, ty, init) => ⟨name, ty, init⟩
+  return (⟨structs.reverse, funcs.reverse, fixedLimit, kept⟩,
+    ⟨globals.map (·.1), enums, used, globals.flatMap (structNames ·.2.1), payloads⟩)
 
 /-- A module from the lines of a section's `source_ir`. -/
 def parseLines (lines : List String) : P HModule := (·.1) <$> parseDecls lines

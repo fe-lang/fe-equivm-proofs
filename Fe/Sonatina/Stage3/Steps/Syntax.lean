@@ -26,6 +26,7 @@ deriving instance DecidableEq for HTerm
 deriving instance DecidableEq for HStmt
 deriving instance DecidableEq for HBlock
 deriving instance DecidableEq for HFunc
+deriving instance DecidableEq for HGlobal
 deriving instance DecidableEq for HModule
 deriving instance DecidableEq for HSection
 deriving instance DecidableEq for Object
@@ -56,6 +57,9 @@ theorem HModule.update_func? (M : HModule) (fs : List HFunc) (name : String) :
 
 @[simp] theorem HModule.update_fixedLimit (M : HModule) (fs : List HFunc) :
     (M.update fs).fixedLimit = M.fixedLimit := rfl
+
+@[simp] theorem HModule.update_globals (M : HModule) (fs : List HFunc) :
+    (M.update fs).globals = M.globals := rfl
 
 /-- The section with the functions `fs` in place of those of the same name. -/
 def HSection.update (S : HSection) (fs : List HFunc) : HSection :=

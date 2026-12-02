@@ -150,7 +150,7 @@ def blk (id : Nat) (body : List HStmt) (term : HTerm) (phis : List Phi := []) : 
 /-- A section of these functions and structs, entered at `main`. -/
 def sec (funcs : List HFunc) (structs : List (String × List Ty) := [])
     (symbols : List (String × Nat × Nat) := [(".", 0, 0)]) : HSection :=
-  ⟨⟨structs, funcs, some 0⟩, "main", symbols⟩
+  ⟨⟨structs, funcs, some 0, []⟩, "main", symbols⟩
 /-- A section whose `main` is one block. -/
 def main1 (body : List HStmt) (term : HTerm := stop) : HSection := sec [func "main" [blk 0 body term]]
 def rs (s : HSection) : List String := ((wfReasons s).map (·.1)).eraseDups
@@ -456,10 +456,13 @@ def decl : String := "declare external %f(i256) -> i256;"
 -- Globals: `global private const T $name = init;` of a type, once.
 def g1 : String := "global private const [i64; 2] $g = [1, 2];"
 def g2 : String := "global private const [[i256; 2]; 2] $h = [[2, 0], [0, 0]];"
--- Of a struct type, with braces: the corpus has these, nested.
+-- Of a struct type, with braces: the corpus has these, nested.  The initializer is of the type
+-- (`GInit.fits`), so the struct types are declared.
+def gTypes : List String :=
+  ["type @a = {i64};", "type @z = {};", "type @s = {@a, [i64; 2], i64, @z};", "type @t = {i64, @a};"]
 def g3 : String := "global private const @s $k = {{1}, [2, 3], -4, {}};"
-def g4 : String := "global private const [@s; 2] $m = [{1, {2}}, {3, {4}}];"
-#guard readsBoth (modText [tgt, g1, g2, g3, g4] [fn "a"])
+def g4 : String := "global private const [@t; 2] $m = [{1, {2}}, {3, {4}}];"
+#guard readsBoth (modText ([tgt] ++ gTypes ++ [g1, g2, g3, g4]) [fn "a"])
 #guard rejectsBoth (modText [tgt, g1, g1] [fn "a"]) "a global twice"
 #guard rejectsBoth (modText [tgt, g1, "global private const [i64; 2] $g = [3, 4];"] [fn "a"])
   "a global twice"
@@ -472,6 +475,7 @@ def g4 : String := "global private const [@s; 2] $m = [{1, {2}}, {3, {4}}];"
    ("global private const $g = [1, 2];", "unsupported global"),
    ("global private const [i64; 2] $g = ;", "unsupported global"),
    ("global private const [i64; 2] $g = 5;", "unsupported global"),
+   ("global private const [i64; 2] $g = [1, 2, 3];", "unsupported global"),
    ("global private const [i64; 2] $g = [1, 2};", "unsupported global"),
    ("global private const [i64; 2] $g = {1, 2];", "unsupported global"),
    -- the name is the sigil and an identifier
@@ -886,5 +890,291 @@ def snapErr (text : String) : Option String × Option String :=
     [e ++ "\n" ++ fn "a", fn "a" ++ "\n" ++ e].all fun text =>
       hasSub (snapErr text).1 "declares functions only" &&
         hasSub (snapErr text).2 "declares functions only"
+
+/-! ## Numbers
+
+A value id, a block id, an array length, a fixed memory limit, a spill slot's immediate and a
+global's leaf are decimal as the writer prints them (`Fe.Sonatina.Parse.decimal?`): ASCII digits,
+and no leading zero.  `String.toNat?` reads `_` as a separator and leading zeros, so `v1_0` read as
+`v10` and `[i64; 2_0]` as an array of 20; the corpus (v14: 1.8 million value ids, 0.5 million
+block ids, 5,772 array lengths in `feproofs`, the spill slots' immediates) has no number with an `_`
+or a leading zero.  Each kind has its mutants, rejected by both readers with the error of the
+kind, and its twin, which reads. -/
+
+#guard ["0", "7", "10", "123456789012345678901234567890"].all fun s =>
+  (Fe.Sonatina.Parse.decimal? s).isSome
+#guard Fe.Sonatina.Parse.decimal? "10" == some 10
+#guard Fe.Sonatina.Parse.decimal? "0" == some 0
+#guard Fe.Sonatina.Parse.decimal? "123456789012345678901234567890" == some 123456789012345678901234567890
+#guard ["", "00", "01", "1_0", "_1", "1_", "+1", "-1", "1 ", " 1", "0x1", "1e3", "٣", "1٣"].all fun s =>
+  (Fe.Sonatina.Parse.decimal? s).isNone
+#guard Fe.Sonatina.Parse.signedDecimal? "-128" == some (-128)
+#guard Fe.Sonatina.Parse.signedDecimal? "5" == some 5
+#guard Fe.Sonatina.Parse.signedDecimal? "0" == some 0
+#guard ["-0", "--1", "-", "+1", "-01", "-1_0", "1_0", "", "0x1"].all fun s =>
+  (Fe.Sonatina.Parse.signedDecimal? s).isNone
+
+/-- A function whose parameter, one statement's result and one operand are the value `id`. -/
+def valIds (id : String) : List String :=
+  [s!"func private %f({id}.i256) \{\n    block0:\n        evm_stop;\n}\n",
+   stmtText s!"{id}.i256 = add 1.i256 2.i256;", stmtText s!"v1.i256 = add {id} 1.i256;",
+   stmtText s!"v1.i256 = phi ({id} block0);"]
+-- Value ids: `v10` and `v0` read in each place; `v1_0`, `v01`, `v00` and `v` do not.
+#guard ["v10", "v0", "v7"].all fun id => (valIds id).all fun t => readsBoth (modText [tgt] [t])
+#guard ["v1_0", "v01", "v00", "v_1", "v1_", "v+1", "v-1", "v٣", "v"].all fun id =>
+  (valIds id).all fun t =>
+    rejectsBoth (modText [tgt] [t]) "expected a value declaration" ||
+      rejectsBoth (modText [tgt] [t]) "expected an operand"
+#guard rejectsBoth (modText [tgt] [stmtText "v1.i256 = add v1_0 1.i256;"]) "expected an operand"
+#guard rejectsBoth (modText [tgt] [stmtText "v1_0.i256 = add 1.i256 1.i256;"])
+  "expected a value declaration"
+#guard rejectsBoth (modText [tgt] [valIds "v01" |>.head!]) "expected a value declaration"
+
+/-- Modules with the block `id` as a label, a jump's target, a branch's targets and a phi's source. -/
+def blockIds (id : String) : List String :=
+  [modText [tgt] [s!"func private %f() \{\n    block0:\n        evm_stop;\n    {id}:\n        evm_stop;\n}\n"],
+   jumpText s!"jump {id};", jumpText s!"br v1 {id} block1;", jumpText s!"br v1 block1 {id};",
+   modText [tgt] [stmtText s!"v1.i256 = phi (0.i256 {id});"]]
+-- Block ids: `block10`, `block7` and `block1` read, `block1_0`, `block01`, `block00` and `block` do not.
+#guard ["block10", "block7", "block1"].all fun id => (blockIds id).all readsBoth
+#guard ["block1_0", "block01", "block00", "block_1", "block+1", "block-1", "block٣", "block"].all fun id =>
+  (blockIds id).all fun t => rejectsBoth t "expected a block"
+
+/-- A type `ty` of an array in each place a type is read: a parameter, a struct field, a global's
+    type and an `alloca`. -/
+def arrayTys (ty : String) : List String :=
+  [s!"func private %f(v0.*{ty}) \{\n    block0:\n        evm_stop;\n}\n",
+   s!"type @s = \{{ty}};\n{fn "a"}", s!"global private const {ty} $g = [];\n{fn "a"}",
+   stmtText s!"v1.*{ty} = alloca {ty};"]
+-- Array lengths: `[i64; 20]` and `[i64; 0]` read (a global of type `[i64; 0]` has an empty
+-- initializer), `[i64; 2_0]`, `[i64; 02]`, `[i64; +2]`, `[i64; -2]`, `[i64; 0x2]` and `[i64; ]` do not.
+#guard ["[i64; 0]", "[i64; 20]", "[[i64; 2]; 3]"].all fun ty =>
+  (arrayTys ty).all fun t => !hasSub (errOf (Parse.parseModule (modText [tgt] [t]))) "bad array type"
+#guard readsBoth (modText [tgt] [(arrayTys "[i64; 0]")[0]!])
+#guard readsBoth (modText [tgt] [(arrayTys "[i64; 0]")[1]!])
+#guard readsBoth (modText [tgt] [(arrayTys "[i64; 0]")[2]!])
+#guard ["[i64; 2_0]", "[i64; 02]", "[i64; 00]", "[i64; +2]", "[i64; -2]", "[i64; 0x2]", "[i64; ]",
+  "[[i64; 2_0]; 3]", "[[i64; 2]; 3_0]"].all fun ty =>
+    (arrayTys ty).all fun t => rejectsBoth (modText [tgt] [t]) "bad array type"
+
+-- The fixed memory limit: `0`, `7` and `4096` read; `00`, `007` and `0_0` do not (`0x…` is Sonatina's
+-- hexadecimal, read as before).
+#guard ["0", "7", "4096", "0x00", "0x1000"].all fun l =>
+  (limitOf (withHeader [tgt, s!"evm_fixed_memory_limit = {l}"])).isSome
+#guard ["00", "007", "0_0", "1_000", "+7", "٣"].all fun l =>
+  limitOf (withHeader [tgt, s!"evm_fixed_memory_limit = {l}"]) == none &&
+    !machineReads (withHeader [tgt, s!"evm_fixed_memory_limit = {l}"])
+
+/-- The spill-slot immediate (`entry_stack` of a block hint) is a JSON string of a decimal number. -/
+def slotOf (imm : String) : Option Fe.Sonatina.Slot :=
+  (Lean.Json.parse s!"\{\"imm\": \"{imm}\"}").toOption.bind fun j =>
+    (Fe.Sonatina.Parse.parseSlot j).toOption
+#guard slotOf "10" == some (.imm 10)
+#guard slotOf "0" == some (.imm 0)
+#guard slotOf (toString (2 ^ 255)) == some (.imm (2 ^ 255))
+#guard ["1_0", "010", "00", "", "+1", "-1", "0x1", "1e3", "٣"].all fun s => (slotOf s).isNone
+
+/-! ## Globals are read in full
+
+`global private const T $g = init;` is read with its type and its initializer, which is of the
+type (`GInit.fits`): an integer leaf of an integer type in the signed range of its width (`i1`:
+`0` or `1`), an array of exactly its length, a struct with the fields of its declaration.  The
+initializer is as `ModuleWriter` prints it: `[a, b]` or `{a, b}` with `, `, no trailing comma, no
+other spaces, leaves in signed decimal.  H's reader keeps the global (`HModule.globals`); the
+machine IR's reads it as strictly and drops it.  In a section's text, the type of a global names
+a struct the text declares that holds no enum, and an enum variant's payload a struct or an
+enum it declares. -/
+
+/-- The globals H's reader keeps from the text of a module. -/
+def globalsOf (text : String) : Option (List HGlobal) :=
+  (Parse.parseModule text).toOption.map (·.globals)
+
+#guard globalsOf (modText [tgt, g1] [fn "a"]) ==
+  some [⟨"$g", .array (.int 64) 2, .array [.int 1, .int 2]⟩]
+#guard globalsOf (modText [tgt, g1, g2] [fn "a"]) ==
+  some [⟨"$g", .array (.int 64) 2, .array [.int 1, .int 2]⟩,
+        ⟨"$h", .array (.array (.int 256) 2) 2, .array [.array [.int 2, .int 0], .array [.int 0, .int 0]]⟩]
+#guard globalsOf (modText ([tgt] ++ gTypes ++ [g3, g4]) [fn "a"]) ==
+  some [⟨"$k", .struct "s", .struct [.struct [.int 1], .array [.int 2, .int 3], .int (-4), .struct []]⟩,
+        ⟨"$m", .array (.struct "t") 2,
+          .array [.struct [.int 1, .struct [.int 2]], .struct [.int 3, .struct [.int 4]]]⟩]
+#guard globalsOf (modText [tgt] [fn "a"]) == some []
+-- Empty arrays and structs; and an array of length 0 is read as its length says.
+#guard globalsOf (modText [tgt, "global private const [i8; 0] $e = [];"] [fn "a"]) ==
+  some [⟨"$e", .array (.int 8) 0, .array []⟩]
+#guard readsBoth (modText [tgt, "type @z = {};", "global private const @z $e = {};"] [fn "a"])
+-- Each width's range ends, in an array of two; one past each end, and `i1`'s `2` and `-1`, are not.
+def gLeaf (bits : Nat) (a b : String) : String :=
+  s!"global private const [i{bits}; 2] $g = [{a}, {b}];"
+#guard [1, 8, 16, 32, 64, 128, 256].all fun b =>
+  readsBoth (modText [tgt, gLeaf b (if b == 1 then "0" else s!"-{2 ^ (b - 1)}")
+    (if b == 1 then "1" else s!"{2 ^ (b - 1) - 1}")] [fn "a"])
+#guard [8, 16, 32, 64, 128, 256].all fun b =>
+  rejectsBoth (modText [tgt, gLeaf b s!"{2 ^ (b - 1)}" "0"] [fn "a"]) "not of its type" &&
+  rejectsBoth (modText [tgt, gLeaf b "0" s!"-{2 ^ (b - 1) + 1}"] [fn "a"]) "not of its type" &&
+  rejectsBoth (modText [tgt, gLeaf b "0" s!"{2 ^ b - 1}"] [fn "a"]) "not of its type"
+#guard rejectsBoth (modText [tgt, gLeaf 1 "0" "2"] [fn "a"]) "not of its type"
+#guard rejectsBoth (modText [tgt, gLeaf 1 "-1" "0"] [fn "a"]) "not of its type"
+-- A shape that is not the type's: an array of another length, a struct of another field count, a
+-- leaf for an array, an array for a leaf, an array for a struct, a struct for an array, a leaf of
+-- a type that is not an integer, a struct that is not declared.
+#guard rejectsAll (fun l => modText ([tgt] ++ gTypes ++ [l]) [fn "a"])
+  [("global private const [i64; 3] $g = [1, 2];", "not of its type"),
+   ("global private const [i64; 1] $g = [1, 2];", "not of its type"),
+   ("global private const [i64; 0] $g = [1];", "not of its type"),
+   ("global private const [i64; 2] $g = [];", "not of its type"),
+   ("global private const @a $g = {};", "not of its type"),
+   ("global private const @a $g = {1, 2};", "not of its type"),
+   ("global private const @a $g = {{1}};", "not of its type"),
+   ("global private const @a $g = [1];", "not of its type"),
+   ("global private const @a $g = 1;", "not of its type"),
+   ("global private const [i64; 2] $g = {1, 2};", "not of its type"),
+   ("global private const [i64; 2] $g = 5;", "not of its type"),
+   ("global private const i64 $g = [5];", "not of its type"),
+   ("global private const [[i64; 2]; 2] $g = [[1, 2], [3]];", "not of its type"),
+   ("global private const [[i64; 2]; 2] $g = [1, 2];", "not of its type"),
+   ("global private const [i64; 2] $g = [[1], 2];", "not of its type"),
+   ("global private const @s $g = {{1}, [2], -4, {}};", "not of its type"),
+   ("global private const @s $g = {{1}, [2, 3], {-4}, {}};", "not of its type"),
+   ("global private const *i64 $g = 5;", "not of its type"),
+   ("global private const unit $g = 5;", "not of its type"),
+   ("global private const objref<@a> $g = 5;", "not of its type"),
+   ("global private const @Ghost $g = {1};", "not of its type"),
+   ("global private const [@Ghost; 1] $g = [{1}];", "not of its type"),
+   ("global private const @e $g = {1};", "not of its type")]
+-- Not as the writer prints it.
+#guard rejectsAll (fun l => modText [tgt, l] [fn "a"])
+  [("global private const [i64; 2] $g = [1, 2, ];", "unsupported global"),
+   ("global private const [i64; 2] $g = [1,2];", "unsupported global"),
+   ("global private const [i64; 2] $g = [1 , 2];", "unsupported global"),
+   ("global private const [i64; 2] $g = [1,  2];", "unsupported global"),
+   ("global private const [i64; 2] $g = [ 1, 2];", "unsupported global"),
+   ("global private const [i64; 2] $g = [1, 2 ];", "unsupported global"),
+   ("global private const [i64; 2] $g = [1, 2] ;", "unsupported global"),
+   ("global private const [i64; 2] $g =  [1, 2];", "unsupported global"),
+   ("global private const [i64; 2] $g = [1, 2]];", "unsupported global"),
+   ("global private const [i64; 2] $g = [[1, 2];", "unsupported global"),
+   ("global private const [i64; 2] $g = [1, , 2];", "unsupported global"),
+   ("global private const [i64; 2] $g = [,];", "unsupported global"),
+   ("global private const [i64; 2] $g = [1, 2", "unsupported global"),
+   ("global private const [i64; 2] $g = [01, 2];", "unsupported global"),
+   ("global private const [i64; 2] $g = [1, 00];", "unsupported global"),
+   ("global private const [i64; 2] $g = [1_0, 2];", "unsupported global"),
+   ("global private const [i64; 2] $g = [0x1, 2];", "unsupported global"),
+   ("global private const [i64; 2] $g = [-0, 2];", "unsupported global"),
+   ("global private const [i64; 2] $g = [+1, 2];", "unsupported global"),
+   ("global private const [i64; 2] $g = [--1, 2];", "unsupported global"),
+   ("global private const [i64; 2] $g = [-, 2];", "unsupported global"),
+   ("global private const [i64; 2] $g = [1.i64, 2];", "unsupported global"),
+   ("global private const [i64; 2] $g = [1e3, 2];", "unsupported global"),
+   ("global private const [i64; 2] $g = [٣, 2];", "unsupported global"),
+   ("global private const [i64; 2] $g = [true, 2];", "unsupported global")]
+#guard readsBoth (modText [tgt, "global private const [i64; 3] $g = [1, -2, 0];"] [fn "a"])
+
+-- In a section's text the type of a global is a struct the text declares that holds no enum; and a
+-- payload names a declared struct or enum, in any position.  (An empty array has no leaf to
+-- reject its element type.)
+def secG (decls : List String) : String := modText ([tgt] ++ decls) [fn "a"]
+#guard readsSection (secG ["type @a = {i64};", "global private const @a $g = {1};"])
+#guard readsSection (secG ["type @a = {i64};", "global private const [@a; 0] $g = [];"])
+#guard readsSection (secG ["type @a = {i64};", "global private const [[@a; 0]; 2] $g = [[], []];"])
+#guard rejectsSection (secG ["global private const [@Ghost; 0] $g = [];"])
+  "the type of a global names @Ghost, which is not a struct of the text"
+#guard rejectsSection (secG ["type @a = {i64};", "global private const [[@Ghost; 0]; 1] $g = [[]];"])
+  "which is not a struct of the text"
+#guard rejectsSection (secG ["global private const @Ghost $g = {1};"]) "not of its type"
+#guard rejectsSection (secG ["type @e = enum {", "#a,", "};", "global private const [@e; 0] $g = [];"])
+  "which holds an enum"
+#guard rejectsSection
+  (secG ["type @e = enum {", "#a,", "};", "type @h = {@e};", "global private const [@h; 0] $g = [];"])
+  "which holds an enum"
+#guard rejectsSection
+  (secG ["type @e = enum {", "#a,", "};", "type @h = {[@e; 2]};", "type @k = {@h};",
+    "global private const [@k; 0] $g = [];"]) "which holds an enum"
+#guard readsSection
+  (secG ["type @e = enum {", "#a,", "};", "type @h = {i64};", "global private const [@h; 0] $g = [];"])
+def payload (decls : List String) (ty : String) : String :=
+  secG (decls ++ ["type @e = enum {", s!"#a({ty}),", "};"])
+#guard readsSection (payload [] "i256")
+#guard readsSection (payload ["type @s = {i64};"] "@s")
+#guard readsSection (payload ["type @s = {i64};"] "*@s")
+#guard readsSection (payload ["type @s = {i64};"] "[@s; 2]")
+#guard readsSection (payload ["type @s = {i64};"] "objref<@s>")
+#guard readsSection (payload [] "@e")
+#guard readsSection (payload ["type @f = enum {", "#b,", "};"] "@f")
+#guard ["@Ghost", "*@Ghost", "[@Ghost; 2]", "objref<@Ghost>", "constref<@Ghost>", "[[*@Ghost; 2]; 3]"].all fun ty =>
+  rejectsSection (payload ["type @s = {i64};"] ty) "an enum variant's payload names @Ghost, which the text does not declare"
+#guard rejectsSection (secG ["type @e = enum {", "#a(@e2),", "#b(@e),", "};"])
+  "an enum variant's payload names @e2, which the text does not declare"
+-- The machine IR's and H's readers read a payload of an undeclared name outside a section's text
+-- (a snapshot of one function has no enum, and `ir` is read apart).
+#guard readsBoth (secG ["type @e = enum {", "#a(@Ghost),", "};"])
+
+/-! ## `encodeGlobal`: the bytes of Sonatina's data section -/
+
+/-- The bytes of a global as a list. -/
+def encodes (structs : List (String × List Ty)) (ty : Ty) (init : GInit) : Option (List UInt8) :=
+  (encodeGlobal structs ty init).map (·.data.toList)
+
+-- Integers: big-endian two's complement at the type's width.
+#guard encodes [] (.int 32) (.int 0x01020304) == some [1, 2, 3, 4]
+#guard encodes [] (.int 16) (.int (-2)) == some [0xff, 0xfe]
+#guard encodes [] (.int 8) (.int 127) == some [0x7f]
+#guard encodes [] (.int 8) (.int (-128)) == some [0x80]
+#guard encodes [] (.int 8) (.int 0) == some [0]
+#guard encodes [] (.int 64) (.int 0x0102030405060708) == some [1, 2, 3, 4, 5, 6, 7, 8]
+#guard encodes [] (.int 64) (.int (-1)) == some (List.replicate 8 0xff)
+#guard encodes [] (.int 128) (.int 1) == some (List.replicate 15 0 ++ [1])
+#guard encodes [] (.int 128) (.int (-2)) == some (List.replicate 15 0xff ++ [0xfe])
+#guard encodes [] (.int 256) (.int 5) == some (List.replicate 31 0 ++ [5])
+#guard encodes [] (.int 256) (.int (-1)) == some (List.replicate 32 0xff)
+#guard encodes [] (.int 256) (.int (-(2 ^ 255))) == some (0x80 :: List.replicate 31 0)
+#guard encodes [] (.int 256) (.int (2 ^ 255 - 1)) == some (0x7f :: List.replicate 31 0xff)
+-- Arrays and structs: the elements and fields one after the other, no padding.
+#guard encodes [] (.array (.int 8) 4) (.array [.int 1, .int 2, .int 3, .int 4]) == some [1, 2, 3, 4]
+#guard encodes [] (.array (.int 16) 2) (.array [.int 258, .int (-2)]) == some [1, 2, 0xff, 0xfe]
+#guard encodes [] (.array (.array (.int 8) 2) 2) (.array [.array [.int 1, .int 2], .array [.int 3, .int 4]]) ==
+  some [1, 2, 3, 4]
+#guard encodes [("s", [.int 8, .int 16])] (.struct "s") (.struct [.int 0x11, .int 0x2233]) ==
+  some [0x11, 0x22, 0x33]
+#guard encodes [("s", [.int 8, .int 16]), ("t", [.struct "s", .array (.int 8) 2])] (.array (.struct "t") 2)
+    (.array [.struct [.struct [.int 1, .int 0x0203], .array [.int 4, .int 5]],
+             .struct [.struct [.int 6, .int 0x0708], .array [.int 9, .int 10]]]) ==
+  some [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+#guard encodes [] (.array (.int 8) 0) (.array []) == some []
+#guard encodes [("z", [])] (.struct "z") (.struct []) == some []
+-- The reader's text through the encoder.
+#guard (do
+  let m ← (Parse.parseModule (modText [tgt, "global private const [i16; 3] $g = [-2, 258, 0];"] [fn "a"])).toOption
+  let g ← m.globals.head?
+  encodes m.structs g.ty g.init) == some [0xff, 0xfe, 1, 2, 0, 0]
+-- No encoding: an `i1` leaf (Sonatina writes `true` as `0xFF`, which no test of it pins), a pointer, an
+-- enum, a reference, `unit`, a struct that is not declared.
+#guard encodes [] (.int 1) (.int 0) == none
+#guard encodes [] (.int 1) (.int 1) == none
+#guard encodes [] (.array (.int 1) 2) (.array [.int 0, .int 1]) == none
+#guard encodes [("s", [.int 8, .int 1])] (.struct "s") (.struct [.int 1, .int 1]) == none
+#guard encodes [] (.ptr (.int 8)) (.int 0) == none
+#guard encodes [] (.array (.ptr (.int 8)) 1) (.array [.int 0]) == none
+#guard encodes [] .unit (.struct []) == none
+#guard encodes [] (.objRef (.int 8)) (.int 0) == none
+#guard encodes [] (.constRef (.int 8)) (.int 0) == none
+#guard encodes [] (.struct "e") (.struct []) == none
+#guard encodes [] (.struct "ghost") (.int 0) == none
+#guard encodes [] (.int 7) (.int 0) == none
+-- An initializer that is not of the type: a length, a field count, a leaf where an aggregate is,
+-- an aggregate where a leaf is, a leaf out of range.
+#guard encodes [] (.array (.int 8) 2) (.array [.int 1]) == none
+#guard encodes [] (.array (.int 8) 2) (.array [.int 1, .int 2, .int 3]) == none
+#guard encodes [] (.array (.int 8) 0) (.array [.int 1]) == none
+#guard encodes [("s", [.int 8])] (.struct "s") (.struct []) == none
+#guard encodes [("s", [.int 8])] (.struct "s") (.struct [.int 1, .int 2]) == none
+#guard encodes [] (.array (.int 8) 2) (.int 1) == none
+#guard encodes [] (.array (.int 8) 2) (.struct [.int 1, .int 2]) == none
+#guard encodes [("s", [.int 8])] (.struct "s") (.array [.int 1]) == none
+#guard encodes [] (.int 8) (.array [.int 1]) == none
+#guard encodes [] (.int 8) (.int 128) == none
+#guard encodes [] (.int 8) (.int (-129)) == none
+#guard encodes [] (.int 256) (.int (2 ^ 255)) == none
 
 end Fe.Sonatina.H.Tests
