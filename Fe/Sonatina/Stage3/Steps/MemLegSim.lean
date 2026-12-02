@@ -1,7 +1,7 @@
 import Fe.Sonatina.Stage3.Steps.MemLegInv
 
 /-!
-# One statement of the input and its window (`s3/memleg`)
+# One statement of the input and its window (`s3/memleg2a`)
 
 `StepOut`: what the output's run of one input statement's window (and what follows) gives: the
 input's matching step (or its halt, which excuses the output or is the output's), the invariant at
@@ -18,10 +18,10 @@ open Fe.Sonatina.Steps (DomAt UniqueDefs)
 
 section facts
 
-variable {structs : List (String × List Ty)} {f f' : HFunc} {m : LegMap} {geps : List Nat}
+variable {structs : List (String × List Ty)} {f f' : HFunc} {m : LegMap} {geps lds : List Nat}
 
-theorem Spec.plain (G : Spec structs f f' m geps) {d : Nat} (hd : d ∈ f.ids) (hd' : d ∈ f'.ids) :
-    Plain f.ids (S11a.renId m.ren) d := by
+theorem Spec.plain (G : Spec structs f f' m geps lds) {d : Nat} (hd : d ∈ f.ids)
+    (hd' : d ∈ f'.ids) : Plain f.ids (S11a.renId m.ren) d := by
   have hnone : m.ren.lookup d = none :=
     S11a.lookup_eq_none (fun p hp hpd =>
       G.repK p.1 (List.mem_append_right _ (List.mem_map_of_mem hp)) (hpd ▸ hd'))
@@ -32,37 +32,63 @@ theorem Spec.plain (G : Spec structs f f' m geps) {d : Nat} (hd : d ∈ f.ids) (
     rw [S11a.renId_some hl] at hkd
     exact absurd (hkd ▸ hd) (G.newK l (List.mem_append_right _ (S11a.digest_mem hl)))
 
-theorem Spec.slot_notK (G : Spec structs f f' m geps) {sl : Nat} (h : sl ∈ m.slots.map (·.1)) :
-    sl ∉ f.ids :=
-  G.newK sl (List.mem_append_left _ (List.mem_append_left _ h))
+theorem Spec.slot_notK (G : Spec structs f f' m geps lds) {sl : Nat}
+    (h : sl ∈ m.slots.map (·.1)) : sl ∉ f.ids :=
+  G.newK sl (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ h)))
 
-theorem Spec.gep_notK (G : Spec structs f f' m geps) {g : Nat} (h : g ∈ geps) : g ∉ f.ids :=
-  G.newK g (List.mem_append_left _ (List.mem_append_right _ h))
+theorem Spec.gep_notK (G : Spec structs f f' m geps lds) {g : Nat} (h : g ∈ geps) : g ∉ f.ids :=
+  G.newK g (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _ h)))
 
-theorem Spec.load_notK (G : Spec structs f f' m geps) {l : Nat} (h : l ∈ m.ren.map (·.2)) :
+theorem Spec.ld_notK (G : Spec structs f f' m geps lds) {x : Nat} (h : x ∈ lds) : x ∉ f.ids :=
+  G.newK x (List.mem_append_left _ (List.mem_append_right _ h))
+
+theorem Spec.load_notK (G : Spec structs f f' m geps lds) {l : Nat} (h : l ∈ m.ren.map (·.2)) :
     l ∉ f.ids :=
   G.newK l (List.mem_append_right _ h)
 
-theorem Spec.gep_ne_slot (G : Spec structs f f' m geps) {g sl : Nat} (hg : g ∈ geps)
+theorem Spec.gep_ne_slot (G : Spec structs f f' m geps lds) {g sl : Nat} (hg : g ∈ geps)
     (hs : sl ∈ m.slots.map (·.1)) : g ≠ sl :=
-  fun h => (List.nodup_append.mp (List.nodup_append.mp G.new_nodup).1).2.2 sl hs g hg h.symm
+  fun h => (List.nodup_append.mp (List.nodup_append.mp (List.nodup_append.mp
+    G.new_nodup).1).1).2.2 sl hs g hg h.symm
 
-theorem Spec.gep_ne_load (G : Spec structs f f' m geps) {g l : Nat} (hg : g ∈ geps)
+theorem Spec.gep_ne_load (G : Spec structs f f' m geps lds) {g l : Nat} (hg : g ∈ geps)
     (hl : l ∈ m.ren.map (·.2)) : g ≠ l :=
-  (List.nodup_append.mp G.new_nodup).2.2 g (List.mem_append_right _ hg) l hl
+  (List.nodup_append.mp G.new_nodup).2.2 g
+    (List.mem_append_left _ (List.mem_append_right _ hg)) l hl
 
-theorem Spec.slot_ne_load (G : Spec structs f f' m geps) {sl l : Nat}
+theorem Spec.slot_ne_load (G : Spec structs f f' m geps lds) {sl l : Nat}
     (hs : sl ∈ m.slots.map (·.1)) (hl : l ∈ m.ren.map (·.2)) : sl ≠ l :=
-  (List.nodup_append.mp G.new_nodup).2.2 sl (List.mem_append_left _ hs) l hl
+  (List.nodup_append.mp G.new_nodup).2.2 sl
+    (List.mem_append_left _ (List.mem_append_left _ hs)) l hl
+
+theorem Spec.ld_ne_slot (G : Spec structs f f' m geps lds) {x sl : Nat} (hx : x ∈ lds)
+    (hs : sl ∈ m.slots.map (·.1)) : x ≠ sl :=
+  fun h => (List.nodup_append.mp (List.nodup_append.mp G.new_nodup).1).2.2 sl
+    (List.mem_append_left _ hs) x hx h.symm
+
+theorem Spec.ld_ne_gep (G : Spec structs f f' m geps lds) {x g : Nat} (hx : x ∈ lds)
+    (hg : g ∈ geps) : g ≠ x :=
+  (List.nodup_append.mp (List.nodup_append.mp G.new_nodup).1).2.2 g
+    (List.mem_append_right _ hg) x hx
+
+theorem Spec.ld_ne_load (G : Spec structs f f' m geps lds) {x l : Nat} (hx : x ∈ lds)
+    (hl : l ∈ m.ren.map (·.2)) : x ≠ l :=
+  (List.nodup_append.mp G.new_nodup).2.2 x (List.mem_append_right _ hx) l hl
 
 /-- The renaming of an id of the input is not a new pointer or a slot. -/
-theorem Spec.ren_ne_gep (G : Spec structs f f' m geps) {x g : Nat} (hx : x ∈ f.ids)
+theorem Spec.ren_ne_gep (G : Spec structs f f' m geps lds) {x g : Nat} (hx : x ∈ f.ids)
     (hg : g ∈ geps) : S11a.renId m.ren x ≠ g := by
   rcases S11a.ren_mem (ps := m.ren) (f := f) hx with h | h
   · exact fun hh => G.gep_notK hg (hh ▸ h)
   · exact fun hh => G.gep_ne_load hg (hh ▸ h) rfl
 
-theorem Spec.ren_ne_slot (G : Spec structs f f' m geps) {x sl : Nat} (hx : x ∈ f.ids)
+theorem Spec.ren_ne_ld (G : Spec structs f f' m geps lds) {x l : Nat} (hx : x ∈ f.ids)
+    (hl : l ∈ lds) : S11a.renId m.ren x ≠ l := by
+  rcases S11a.ren_mem (ps := m.ren) (f := f) hx with h | h
+  · exact fun hh => G.ld_notK hl (hh ▸ h)
+  · exact fun hh => G.ld_ne_load hl (hh ▸ h) rfl
+
+theorem Spec.ren_ne_slot (G : Spec structs f f' m geps lds) {x sl : Nat} (hx : x ∈ f.ids)
     (hs : sl ∈ m.slots.map (·.1)) : S11a.renId m.ren x ≠ sl := by
   rcases S11a.ren_mem (ps := m.ren) (f := f) hx with h | h
   · exact fun hh => G.slot_notK hs (hh ▸ h)
@@ -154,7 +180,7 @@ theorem stmt_simW {ren : Nat → Nat} {keys : List Nat} {w : InjW} {st' st : H.S
 /-- The invariant after an unchanged statement: its results are bound alike, in a world above
     the old one, the slots unchanged. -/
 theorem plain_inv {structs : List (String × List Ty)} {f f' : HFunc} {m : LegMap}
-    {geps : List Nat} (G : Spec structs f f' m geps) {b k : Nat} {blk : HBlock} {s : HStmt}
+    {geps lds : List Nat} (G : Spec structs f f' m geps lds) {b k : Nat} {blk : HBlock} {s : HStmt}
     (hb : f.block? b = some blk) (hs : blk.body[k]? = some s)
     (hdsts' : ∀ d ∈ s.dsts, d.1 ∈ f'.ids)
     {w w₁ : InjW} {e' e e₁' : HEnv} {st' st st₁' st₁ : H.State} {vs' vs : List H.Val}
@@ -174,7 +200,7 @@ theorem plain_inv {structs : List (String × List Ty)} {f f' : HFunc} {m : LegMa
     intro p hp hm
     obtain ⟨d, hd, hdp⟩ := List.mem_map.mp hm
     exact G.slot_notK (List.mem_map_of_mem hp) (hdp ▸ hbi.dsts s hsmem d hd)
-  have hda : ∀ a ∈ s.dsts.map (·.1), a ∉ (aggTable f).map (·.1) := by
+  have hda : ∀ a ∈ s.dsts.map (·.1), a ∉ (aggDefs f).map (·.1) := by
     intro a ha hD
     obtain ⟨d, hd, rfl⟩ := List.mem_map.mp ha
     exact G.repK d.1 (List.mem_append_left _ hD) (hdsts' d hd)
@@ -195,12 +221,12 @@ theorem plain_inv {structs : List (String × List Ty)} {f f' : HFunc} {m : LegMa
   · exact (bindVals_get hb₀).1
   · intro p hp
     exact (bindVals_get hbind).1 p.1 (hsd p hp)
-  · intro a₂ T₂ os₂ sl₂ b₂' hlk hso hdom hep₂
-    obtain ⟨T₃, os₃, -, hsT⟩ := G.slotOf_slots (a₂, sl₂) (Steps.mem_of_lookup hso)
-    exact (hfr (sl₂, T₃) (Steps.mem_of_lookup hsT) b₂' hep₂).1
-  · intro a T os hlk hdom ha
+  · intro a₂ d₂ sl₂ b₂' hlk hso hdom hep₂
+    obtain ⟨d₃, -, hsT⟩ := G.slotOf_slots (a₂, sl₂) (Steps.mem_of_lookup hso)
+    exact (hfr (sl₂, d₃.ty) (Steps.mem_of_lookup hsT) b₂' hep₂).1
+  · intro a d hlk hdom ha
     exact absurd (List.mem_map_of_mem (f := (·.1)) (Steps.mem_of_lookup hlk)) (hda a ha)
-  · intro a T os sl hlk hso hdom ha
+  · intro a d sl hlk hso hdom ha
     exact absurd (List.mem_map_of_mem (f := (·.1)) (Steps.mem_of_lookup hlk)) (hda a ha)
 
 
@@ -221,7 +247,7 @@ theorem slot_frame {f : HFunc} {m : LegMap}
   exact hfr b' (Array.getElem?_eq_some_iff.mp hbl).1 hum
 
 theorem plain_step {structs : List (String × List Ty)} {f f' : HFunc} {m : LegMap}
-    {geps : List Nat} (G : Spec structs f f' m geps) {C' C : CallRel (HLang c I)}
+    {geps lds : List Nat} (G : Spec structs f f' m geps lds) {C' C : CallRel (HLang c I)}
     (hC : CallLe (Rel.injW c I) C' C) {b k : Nat} {blk : HBlock} {s : HStmt}
     (hb : f.block? b = some blk) (hs : blk.body[k]? = some s)
     (hdsts' : ∀ d ∈ s.dsts, d.1 ∈ f'.ids)

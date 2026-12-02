@@ -1,9 +1,10 @@
 import Fe.Sonatina.Stage3.Steps.MemLegRead
+import Fe.Sonatina.Stage3.Steps.MemLeg
 
 /-!
 # Tests of the memory legalization checker (`s3/memleg`)
 
-`MemLeg.checkFunc` on hand-written pairs in the IR text syntax (read by the handover reader) and
+`MemLeg.checkFunc` (tier 2a) on hand-written pairs in the IR text syntax (read by the handover reader) and
 on real pairs of corpus v16: the three examples of review 53, every function the legalization
 changed in FeConstant and in the `Aborter` contract.  Each rejected mutant is rejected for the
 reason it should be (`MemLeg.whyFunc`).  The section and object checks; one accepted pair decided
@@ -22,6 +23,13 @@ def readFn (types : List String) (fn : String) : List (String × List Ty) × HFu
   match H.Parse.parseModule (hdr types ++ fn) with
   | .ok m => (m.structs, m.funcs.head?.getD default)
   | .error e => panic! e
+
+/-- The check of a changed function's texts (`MemLeg.RawPair`): `none` if accepted, else the reason. -/
+def whyRaw (structs : List (String × List Ty)) (p : MemLeg.RawPair) : Option String :=
+  match MemLeg.readFunc p.before, MemLeg.readFunc p.after with
+  | .ok f, .ok f' => whyFunc structs f f'
+  | .error e, _ => some s!"the input is not read: {e}"
+  | _, .error e => some s!"the output is not read: {e}"
 
 def why (types : List String) (pre post : String) : Option String :=
   let (s, f) := readFn types pre
@@ -446,7 +454,7 @@ func private %f(v0.i256, v1.i256) -> i256 {
 
 #guard accepts lp twoPre twoPost
 -- two `agg.make` results share a slot
-#guard rejects "two agg.make results share a slot" lp twoPre
+#guard rejects "two aggregates share a slot" lp twoPre
   (replaceOnce (replaceOnce twoPost "v13.*i256 = gep v11 0.i64 0.i64;" "v13.*i256 = gep v10 0.i64 0.i64;")
     "v16.*i256 = gep v11 0.i64 0.i64;" "v16.*i256 = gep v10 0.i64 0.i64;")
 -- a load from the slot of another aggregate
@@ -521,8 +529,8 @@ func private %f(v0.i256) -> i256 {
 
 def nestTypes : List String := ["type @in = {i256};", "type @out = {@in, i256};"]
 
--- a nested aggregate
-#guard rejects "agg.make is not of the tier" nestTypes "
+-- a nested aggregate: both `agg.make`s unused, so no slot (tier 1b rejected it)
+#guard accepts nestTypes "
 func private %f(v0.i256) -> i256 {
     block0:
         v1.@in = agg.make @in v0;
@@ -535,8 +543,8 @@ func private %f(v0.i256) -> i256 {
         return v0;
 }
 "
--- a `zero.T` field
-#guard rejects "agg.make is not in the table" nestTypes "
+-- a `zero.T` field of a type with a runtime leaf
+#guard rejects "a zero.T field has runtime leaves" nestTypes "
 func private %f(v0.i256) -> i256 {
     block0:
         v2.@out = agg.make @out zero.@in v0;
@@ -562,8 +570,9 @@ func private %f(v0.*@p) -> i256 {
         return 0.i256;
 }
 "
--- an aggregate-result `extract_value`
-#guard rejects "an extract_value window differs" ["type @l = {i256};", "type @in = {i256};"] "
+-- an aggregate-result `extract_value` whose field is a scalar, the output `mload`s the aggregate:
+-- no slot for the result
+#guard rejects "extract_value of an aggregate that is not in a slot" ["type @l = {i256};", "type @in = {i256};"] "
 func private %f(v0.i256) -> i256 {
     block0:
         v1.@l = agg.make @l v0;
@@ -625,13 +634,13 @@ func private %f(v0.@layout_3) -> i256 {
 def fixture (n : String) : String := s!"Fe/Sonatina/Stage3/Steps/S13Tests/{n}.O0.sidecar.json"
 
 /-- A sidecar fixture's changed functions, with each section's struct types. -/
-def changedOf (n : String) : IO (List (List (String × List Ty) × RawPair)) := do
-  match pairsOfSidecar (← IO.FS.readFile (fixture n)) with
+def changedOf (n : String) : IO (List (List (String × List Ty) × MemLeg.RawPair)) := do
+  match MemLeg.pairsOfSidecar (← IO.FS.readFile (fixture n)) with
   | .error e => throw (IO.userError s!"{n}: {e}")
   | .ok secs => return secs.flatMap fun s => s.pairs.map (s.structs, ·)
 
 #eval show IO Unit from do
-  for (n, cnt) in [("FeConstant", 17), ("FeScalarStore", 23)] do
+  for (n, cnt) in [("FeConstant", 17), ("FeScalarStore", 23), ("FeERC20", 75), ("Aborter", 2)] do
     let all ← changedOf n
     unless all.length == cnt do throw (IO.userError s!"{n}: {all.length} changed functions, not {cnt}")
     for (st, p) in all do
@@ -769,5 +778,265 @@ def bigIsUb : Bool :=
 
 -- (the kernel evaluates it: `bigSt`'s block is larger than the interpreter's arrays)
 example : bigIsUb = true := by decide +kernel
+
+
+/-! ## Tier 2a: nested aggregates, aggregate-result `extract_value`, `zero.T` of an empty type
+
+Four real pairs of corpus v16 (`s3/memleg2a`, review 58 §1, examples 1, 2, 5 and 6), accepted: a nested
+`agg.make` whose inner `agg.make` is virtual (`len__g9e2d`), an `extract_value` of an aggregate type
+from a slot copied into a slot of its own, then a scalar extract of that (`decode_from_prechecked_head`),
+an `mstore` of an `agg.make` whose fields are aggregates extracted from a slotted one, copied leaf by
+leaf (`impl_trait_Pair__encode`), and a `zero.T` field of an empty struct (`has`), whose following
+field is at the leaf offset `0`, not `32`.  Then mutants, each rejected for its reason. -/
+def ex1Types : List String := ["type @layout_1 = {i256};", "type @layout_3 = {@layout_1, i256, i256};"]
+def ex1Pre : String := "
+func private %len__g9e2d(v4.i256, v5.i256, v6.i256) -> i256 {
+    block0:
+        v7.@layout_1 = agg.make @layout_1 v4;
+        v8.@layout_3 = agg.make @layout_3 v7 v5 v6;
+        v3.i256 = extract_value v8 2.i256;
+        return v3;
+}
+"
+def ex1Post : String := "
+func private %len__g9e2d(v4.i256, v5.i256, v6.i256) -> i256 {
+    block0:
+        v12.*@layout_3 = alloca @layout_3;
+        v13.*i256 = gep v12 0.i64 0.i64 0.i64;
+        mstore v13 v4 i256;
+        v15.*i256 = gep v12 0.i64 1.i64;
+        mstore v15 v5 i256;
+        v17.*i256 = gep v12 0.i64 2.i64;
+        mstore v17 v6 i256;
+        v18.*i256 = gep v12 0.i64 2.i64;
+        v19.i256 = mload v18 i256;
+        return v19;
+}
+"
+#guard accepts ex1Types ex1Pre ex1Post
+def ex2Types : List String := ["type @layout_2 = {i256};", "type @layout_8 = {@layout_2};"]
+def ex2Pre : String := "
+func inline(always) private %decode_from_prechecked_head__g89ff(v6.i256, v1.i256, v2.i256) -> i256 {
+    block0:
+        v11.i256 = call %impl_trait_SupportsInterface__decode_from__g8f43 v6 v1;
+        v12.@layout_2 = agg.make @layout_2 v11;
+        v13.@layout_8 = agg.make @layout_8 v12;
+        v9.@layout_2 = extract_value v13 0.i256;
+        v10.i256 = extract_value v9 0.i256;
+        return v10;
+}
+"
+def ex2Post : String := "
+func inline(always) private %decode_from_prechecked_head__g89ff(v6.i256, v1.i256, v2.i256) -> i256 {
+    block0:
+        v19.*@layout_2 = alloca @layout_2;
+        v17.*@layout_8 = alloca @layout_8;
+        v11.i256 = call %impl_trait_SupportsInterface__decode_from__g8f43 v6 v1;
+        v18.*i256 = gep v17 0.i64 0.i64 0.i64;
+        mstore v18 v11 i256;
+        v20.*i256 = gep v17 0.i64 0.i64 0.i64;
+        v21.i256 = mload v20 i256;
+        v22.*i256 = gep v19 0.i64 0.i64;
+        mstore v22 v21 i256;
+        v23.*i256 = gep v19 0.i64 0.i64;
+        v24.i256 = mload v23 i256;
+        return v24;
+}
+"
+#guard accepts ex2Types ex2Pre ex2Post
+def ex5Types : List String := ["type @layout_0 = {i256};", "type @layout_1 = {@layout_0, @layout_0};"]
+def ex5Pre : String := "
+func private %impl_trait_Pair__encode(v11.i256, v12.i256, v16.i256, v17.i256) {
+    block0:
+        v13.@layout_0 = agg.make @layout_0 v11;
+        v14.@layout_0 = agg.make @layout_0 v12;
+        v15.@layout_1 = agg.make @layout_1 v13 v14;
+        v2.*@layout_1 = alloca @layout_1;
+        v5.@layout_0 = extract_value v15 0.i256;
+        v7.@layout_0 = extract_value v15 1.i256;
+        v8.@layout_1 = agg.make @layout_1 v5 v7;
+        mstore v2 v8 @layout_1;
+        call %encode__g9d51 v2 v16 v17;
+        return;
+}
+"
+def ex5Post : String := "
+func private %impl_trait_Pair__encode(v11.i256, v12.i256, v16.i256, v17.i256) {
+    block0:
+        v32.*@layout_0 = alloca @layout_0;
+        v28.*@layout_0 = alloca @layout_0;
+        v24.*@layout_1 = alloca @layout_1;
+        v25.*i256 = gep v24 0.i64 0.i64 0.i64;
+        mstore v25 v11 i256;
+        v27.*i256 = gep v24 0.i64 1.i64 0.i64;
+        mstore v27 v12 i256;
+        v2.*@layout_1 = alloca @layout_1;
+        v29.*i256 = gep v24 0.i64 0.i64 0.i64;
+        v30.i256 = mload v29 i256;
+        v31.*i256 = gep v28 0.i64 0.i64;
+        mstore v31 v30 i256;
+        v33.*i256 = gep v24 0.i64 1.i64 0.i64;
+        v34.i256 = mload v33 i256;
+        v35.*i256 = gep v32 0.i64 0.i64;
+        mstore v35 v34 i256;
+        v43.*i256 = gep v28 0.i64 0.i64;
+        v44.i256 = mload v43 i256;
+        v45.*i256 = gep v2 0.i64 0.i64 0.i64;
+        mstore v45 v44 i256;
+        v46.*i256 = gep v32 0.i64 0.i64;
+        v47.i256 = mload v46 i256;
+        v48.*i256 = gep v2 0.i64 1.i64 0.i64;
+        mstore v48 v47 i256;
+        call %encode__g9d51 v2 v16 v17;
+        return;
+}
+"
+#guard accepts ex5Types ex5Pre ex5Post
+def ex6Types : List String := ["type @layout_9 = {};", "type @layout_11 = {@layout_9, i256};"]
+def ex6Pre : String := "
+func inline(always) private %has(v8.i256, v1.i256) -> i1 {
+    block0:
+        v10.@layout_11 = agg.make @layout_11 zero.@layout_9 v8;
+        v5.i256 = extract_value v10 1.i256;
+        v7.i1 = call %range_has v1 0.i256 v5;
+        return v7;
+}
+"
+def ex6Post : String := "
+func inline(always) private %has(v8.i256, v1.i256) -> i1 {
+    block0:
+        v11.*@layout_11 = alloca @layout_11;
+        v14.*i256 = gep v11 0.i64 1.i64;
+        mstore v14 v8 i256;
+        v15.*i256 = gep v11 0.i64 1.i64;
+        v16.i256 = mload v15 i256;
+        v7.i1 = call %range_has v1 0.i256 v16;
+        return v7;
+}
+"
+#guard accepts ex6Types ex6Pre ex6Post
+
+/-! The mutants of the `mstore` pair (`ex5`): the first of the two copies of `v7` is dropped, the
+copy comes from the wrong path of the parent, from a slot of another type or into the slot of the
+other aggregate. -/
+
+-- a leaf store dropped (the second field of the `agg.make`)
+#guard rejects "the stores of an agg.make differ" ex5Types ex5Pre
+  (replaceOnce ex5Post "        v27.*i256 = gep v24 0.i64 1.i64 0.i64;\n        mstore v27 v12 i256;\n" "")
+-- a copy from the wrong path of the parent
+#guard rejects "an extract_value window differs" ex5Types ex5Pre
+  (replaceOnce ex5Post "v33.*i256 = gep v24 0.i64 1.i64 0.i64;" "v33.*i256 = gep v24 0.i64 0.i64 0.i64;")
+-- a copy into the slot of the other aggregate only: the `mstore`'s copies do not agree with it
+#guard rejects "the stores of an mstore differ" ex5Types ex5Pre
+  (replaceOnce ex5Post "v35.*i256 = gep v32 0.i64 0.i64;" "v35.*i256 = gep v28 0.i64 0.i64;")
+-- both aggregates in one slot, the `mstore` reading both from it (two aggregates share a slot)
+#guard rejects "two aggregates share a slot" ex5Types ex5Pre
+  (replaceOnce (replaceOnce ex5Post "v35.*i256 = gep v32 0.i64 0.i64;" "v35.*i256 = gep v28 0.i64 0.i64;")
+    "v46.*i256 = gep v32 0.i64 0.i64;" "v46.*i256 = gep v28 0.i64 0.i64;")
+-- a copy into a slot of another type: the aggregate has no slot
+#guard rejects "extract_value of an aggregate that is not in a slot" ex5Types ex5Pre
+  (replaceOnce ex5Post "v35.*i256 = gep v32 0.i64 0.i64;" "v35.*i256 = gep v24 0.i64 0.i64;")
+-- a copy that loads from the wrong slot (`v32` for `v28`) in the `mstore`
+#guard rejects "the stores of an mstore differ" ex5Types ex5Pre
+  (replaceOnce ex5Post "v43.*i256 = gep v28 0.i64 0.i64;" "v43.*i256 = gep v32 0.i64 0.i64;")
+-- the stores of the `mstore` exchanged
+#guard rejects "the stores of an mstore differ" ex5Types ex5Pre
+  (replaceOnce (replaceOnce ex5Post "v45.*i256 = gep v2 0.i64 0.i64 0.i64;" "v45.*i256 = gep v2 0.i64 1.i64 0.i64;")
+    "v48.*i256 = gep v2 0.i64 1.i64 0.i64;" "v48.*i256 = gep v2 0.i64 0.i64 0.i64;")
+
+-- An inner aggregate (`v13`, virtual) that the output also names, as a call's argument in both.
+#guard rejects "a replaced id is named in the output" ex5Types
+  (replaceOnce ex5Pre "        call %encode__g9d51 v2 v16 v17;" "        call %g v13;\n        call %encode__g9d51 v2 v16 v17;")
+  (replaceOnce ex5Post "        call %encode__g9d51 v2 v16 v17;" "        call %g v13;\n        call %encode__g9d51 v2 v16 v17;")
+
+/-! The `zero.T` field and the empty struct (`ex6`), and a `zero.T` with a runtime leaf. -/
+
+-- the stores' `gep` uses the field's own index, not the leaf's (the leaf is at offset 0)
+#guard rejects "the stores of an agg.make differ" ex6Types ex6Pre
+  (replaceOnce ex6Post "v14.*i256 = gep v11 0.i64 1.i64;" "v14.*i256 = gep v11 0.i64 0.i64;")
+-- the empty field stored as a word
+#guard rejects "the stores of an agg.make differ" ex6Types ex6Pre
+  (replaceOnce ex6Post "v14.*i256 = gep v11 0.i64 1.i64;\n        mstore v14 v8 i256;"
+    "v13.*i256 = gep v11 0.i64 0.i64;\n        mstore v13 0.i256 i256;\n        v14.*i256 = gep v11 0.i64 1.i64;\n        mstore v14 v8 i256;")
+-- a `zero.T` with a runtime leaf
+#guard rejects "a zero.T field has runtime leaves" ["type @s = {i256};", "type @t = {@s, i256};"] "
+func private %f(v8.i256) -> i256 {
+    block0:
+        v10.@t = agg.make @t zero.@s v8;
+        v5.i256 = extract_value v10 1.i256;
+        return v5;
+}
+" "
+func private %f(v8.i256) -> i256 {
+    block0:
+        v11.*@t = alloca @t;
+        v14.*i256 = gep v11 0.i64 1.i64;
+        mstore v14 v8 i256;
+        v15.*i256 = gep v11 0.i64 1.i64;
+        v16.i256 = mload v15 i256;
+        return v16;
+}
+"
+
+/-! A nested `agg.make` stored through its leaves; an aggregate `mload`, which tier 2b has. -/
+
+def nestStoreTypes : List String := ["type @in = {i256};", "type @out = {@in, i256};"]
+
+def nestStorePre : String := "
+func private %f(v0.i256, v9.*@out) -> i256 {
+    block0:
+        v1.@in = agg.make @in v0;
+        v2.@out = agg.make @out v1 v0;
+        mstore v9 v2 @out;
+        return v0;
+}
+"
+
+def nestStorePost : String := "
+func private %f(v0.i256, v9.*@out) -> i256 {
+    block0:
+        v3.*i256 = gep v9 0.i64 0.i64 0.i64;
+        mstore v3 v0 i256;
+        v4.*i256 = gep v9 0.i64 1.i64;
+        mstore v4 v0 i256;
+        return v0;
+}
+"
+
+#guard accepts nestStoreTypes nestStorePre nestStorePost
+#guard rejects "the stores of an mstore differ" nestStoreTypes nestStorePre
+  (replaceOnce nestStorePost "v4.*i256 = gep v9 0.i64 1.i64;" "v4.*i256 = gep v9 0.i64 0.i64 0.i64;")
+
+#guard rejects "a statement differs" nestStoreTypes "
+func private %f(v0.*@out) -> i256 {
+    block0:
+        v1.@out = mload v0 @out;
+        v2.@in = extract_value v1 0.i256;
+        v3.i256 = extract_value v2 0.i256;
+        return v3;
+}
+" "
+func private %f(v0.*@out) -> i256 {
+    block0:
+        v4.*i256 = gep v0 0.i64 0.i64 0.i64;
+        v3.i256 = mload v4 i256;
+        return v3;
+}
+"
+
+/-! ## WETH9 and FeERC20 (the fixtures): every changed function of FeERC20 is accepted, and of WETH9
+all but two -/
+
+def wethFixture : String := "Fe/Sonatina/Stage3/Place/Tests/WETH9.O0.sidecar.json"
+
+#eval show IO Unit from do
+  match MemLeg.pairsOfSidecar (← IO.FS.readFile wethFixture) with
+  | .error e => throw (IO.userError s!"WETH9: {e}")
+  | .ok secs =>
+    let all := secs.flatMap fun s => s.pairs.map (s.structs, ·)
+    unless all.length == 111 do throw (IO.userError s!"WETH9: {all.length} changed functions")
+    let bad := all.filterMap fun (st, p) => (whyRaw st p).map (p.name, ·)
+    unless bad.length == 2 do throw (IO.userError s!"WETH9: refused {bad}")
+    unless bad == [("encode_calldata", "terminator differs"), ("encode_calldata", "terminator differs")] do throw (IO.userError s!"WETH9: refused {bad}")
 
 end Fe.Sonatina.Stage3.Place.MemLeg.Tests

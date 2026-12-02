@@ -24,7 +24,7 @@ the record and the one object `FeConstant.before`, and equal to it by `Pre.Rec.b
 
 FeConstant's memory legalization is not empty (17 functions in the runtime): `FeConstant.mem_check`
 is the kernel deciding `Mem.check` of its record, whose composite step `MemLeg.checkUpdate` checks
-function by function (tier 1b), and `FeConstant.refines_h00` ends at the object before the memory
+function by function (tier 2a), and `FeConstant.refines_h00` ends at the object before the memory
 legalization, `FeConstant.mem.before (FeConstant.pre.before FeConstant.before)`: the 17 functions
 `legalize_edge_split` left with aggregates, put back into the object before `fold_fresh`.
 `StorageOther` is the one `-O0` sidecar of corpus v16 with no memory-legalization work
@@ -103,6 +103,36 @@ s13_fixture FeERC20 "Fe/Sonatina/Stage3/Steps/S13Tests/FeERC20.O0.sidecar.json"
 theorem FeERC20.s13_runtime :
     secCheck FeERC20.before.runtime FeERC20.after.runtime = true := by
   decide +kernel
+
+/-- FeERC20's four early passes changed nothing: the kernel reads the four pairs of empty lists. -/
+theorem FeERC20.pre_check : Pre.check FeERC20.pre FeERC20.before = true := by
+  decide +kernel
+
+theorem FeERC20.pre_isEmpty : FeERC20.pre.isEmpty = true := by decide +kernel
+
+theorem FeERC20.s13_check : check FeERC20.before FeERC20.after = true := by
+  decide +kernel
+
+/-- FeERC20's object before `fold_fresh` is the one before the split. -/
+theorem FeERC20.h0_eq : FeERC20.pre.before FeERC20.before = FeERC20.before :=
+  Pre.Rec.before_of_isEmpty FeERC20.pre_isEmpty _
+
+/-- The object before `fold_fresh` refines to the handover object `source_ir` gives. -/
+theorem FeERC20.refines_h0 :
+    ObjRefines (FeERC20.pre.before FeERC20.before) FeERC20.after :=
+  (Pre.check_sound FeERC20.pre_check).trans (S13.check_sound FeERC20.s13_check)
+
+/-- FeERC20's memory legalization changed 75 functions: `Mem.check` accepts the record, the
+composite step by `MemLeg.checkUpdate` (tier 2a: nested aggregates, aggregate `extract_value`s), run
+by the kernel on the object after the step. -/
+theorem FeERC20.mem_check :
+    Mem.check FeERC20.mem (FeERC20.pre.before FeERC20.before) = true := by
+  decide +kernel
+
+/-- The object before the memory legalization refines to the handover object `source_ir` gives. -/
+theorem FeERC20.refines_h00 :
+    ObjRefines (FeERC20.mem.before (FeERC20.pre.before FeERC20.before)) FeERC20.after :=
+  (Mem.check_sound FeERC20.mem_check).trans FeERC20.refines_h0
 
 s13_fixture StorageOther "Fe/Sonatina/Stage3/Steps/S13Tests/StorageOther.O0.sidecar.json"
 
