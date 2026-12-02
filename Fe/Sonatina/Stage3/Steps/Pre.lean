@@ -1,5 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.S11a
-import Fe.Sonatina.Stage3.Steps.Syntax
+import Fe.Sonatina.H.StepSyntax
 
 /-!
 # The four passes before the edge split (sidecar version 8)

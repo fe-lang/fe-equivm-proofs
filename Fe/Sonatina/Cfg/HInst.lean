@@ -1,6 +1,6 @@
 import Fe.Sonatina.Cfg.EdgeSplit
-import Fe.Sonatina.Stage3.Steps.Refines
-import Fe.Sonatina.Stage3.Steps.Syntax
+import Fe.Sonatina.H.Refines
+import Fe.Sonatina.H.StepSyntax
 
 /-!
 # H as an instance (`s3/slice2/SHARED.md` §1.5, §8.3)
@@ -20,7 +20,7 @@ generic inline form at `HLang P.ctx I`, the module's functions by name.
 
 `edgeSplitH_stepRefines`: a section whose functions are those of another, each the same or an
 edge split the check accepts (`checkEdgeSplitH`, the generic check at H with no collapse),
-refines it (`StepRefines`, `Stage3/Steps/Refines.lean`), through the relational C1
+refines it (`StepRefines`, `H/Refines.lean`), through the relational C1
 (`ExecFunc.of_funcs_at`, in `stepRefinesH_of_funcSim`, which takes the relation as a family `R I`
 with the one world and the two facts about it that the step's statement needs).  This is what
 `S13.check` (`s3/slice2/PLAN.md` §4, §5) concludes from.
