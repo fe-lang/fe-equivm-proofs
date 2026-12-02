@@ -1,5 +1,15 @@
 Fe.EVM.RefinesDeployFut.toH: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.EVM.RefinesOnFut.toH: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.AdceH.adce_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.AdceH.body_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.AdceH.checkFunc_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.AdceH.checkFunc_spec: [Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.AdceH.checkUpdate_globalsRead: [propext] + 0 native_decide
+Fe.Sonatina.Cfg.AdceH.checkUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.AdceH.drops_run: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.AdceH.enter_rm: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.AdceH.rmInst_dead: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.AdceH.secCheckUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.DefinedH.blockInv_of_point: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.DefinedH.blockInv_run: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.DefinedH.decl_unique: [Classical.choice, Quot.sound, propext] + 0 native_decide

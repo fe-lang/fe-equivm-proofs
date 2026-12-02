@@ -12,6 +12,7 @@ import Fe.Sonatina.Cfg.MiniAdceD
 import Fe.Sonatina.Cfg.AggFacts
 import Fe.Sonatina.Cfg.DomFacts
 import Fe.Sonatina.Stage3.Steps.MemLegSound
+import Fe.Sonatina.Stage3.Steps.AdceHUpdate
 import Fe.Sonatina.Stage3.Steps.S13ExamplesBin
 /-! Prints the axioms each capstone theorem depends on, in order of name, counting the
 `native_decide` evaluations instead of listing them.  The capstones are each contract's Stele certificate
@@ -51,7 +52,10 @@ legalization (`MemLeg`, tier 1b): `writeLeaves_eq`, `writeLeaves_private`, `writ
 `cellsAt_writeLeaves`, `storeAll_run`, `loadStmts_run` and `stepInst_mstore_agg`, and the dominance
 facts its proof calls, `Cfg.DefinedH.no_clobber_stmt`, `no_clobber_phi`, `domAt_succ`, `domAt_edge`
 and `no_domAt_entry`; the legalization check's soundness (`MemLeg.checkFunc_sound`,
-`secCheckUpdate_sound`, `checkUpdate_sound` and `checkUpdate_globalsRead`)).  Run:
+`secCheckUpdate_sound`, `checkUpdate_sound` and `checkUpdate_globalsRead`); the dead code elimination
+check (`Cfg.AdceH`): its pieces `checkFunc_spec`, `rmInst_dead`, `drops_run`, `body_sim`, `enter_rm` and
+`adce_sim`, and its soundness (`checkFunc_sound`, `secCheckUpdate_sound`, `checkUpdate_sound` and
+`checkUpdate_globalsRead`)).  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -111,6 +115,11 @@ open Lean
           ``Fe.Sonatina.Cfg.DefinedH.no_clobber_stmt, ``Fe.Sonatina.Cfg.DefinedH.no_clobber_phi,
           ``Fe.Sonatina.Cfg.DefinedH.domAt_succ, ``Fe.Sonatina.Cfg.DefinedH.domAt_edge,
           ``Fe.Sonatina.Cfg.DefinedH.no_domAt_entry,
+          ``Fe.Sonatina.Cfg.AdceH.checkFunc_spec, ``Fe.Sonatina.Cfg.AdceH.rmInst_dead,
+          ``Fe.Sonatina.Cfg.AdceH.drops_run, ``Fe.Sonatina.Cfg.AdceH.body_sim,
+          ``Fe.Sonatina.Cfg.AdceH.enter_rm, ``Fe.Sonatina.Cfg.AdceH.adce_sim,
+          ``Fe.Sonatina.Cfg.AdceH.checkFunc_sound, ``Fe.Sonatina.Cfg.AdceH.secCheckUpdate_sound,
+          ``Fe.Sonatina.Cfg.AdceH.checkUpdate_sound, ``Fe.Sonatina.Cfg.AdceH.checkUpdate_globalsRead,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.refines_bin,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.deploy_code,
           ``Fe.Sonatina.Stage3.Place.Examples.FeERC20.refines_bin,
