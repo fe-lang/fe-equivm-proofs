@@ -9,8 +9,11 @@ wrote into their sidecars, checked in the kernel, with mutants of the parsed rec
 of a real sidecar whose modules declare another fixed memory limit or none; the reader of the
 record on small lowerings; and small hand-written sections, accepted, with a rejected mutant for each rule and
 for each attack of design §5.5 that applies without free-pointer restores (attacks 10, 16–19,
-21, 27 for S8, S5 and S1; 3, 8, 22 for S3; 7 and the call footprint for S7; 9 for S6).  The
-small ones run by `#guard`.
+21, 27 for S8, S5 and S1; 3, 8, 22 for S3; 7 and the call footprint for S7; 9 for S6), and
+transient heap blocks (S10a: a block used after another allocation, a pointer stored, a block
+passed to or live across a call to a function that allocates, a block live across a loop's back
+edge that allocates; the real sections `FeCodeScalar`'s init and `NestedMsgReceiver`'s runtime
+accepted, `Store`'s runtime rejected by S3 in a callee).  The small ones run by `#guard`.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.Tests
@@ -29,6 +32,31 @@ example : check feErc20Rt.src feErc20Rt.low feErc20Rt.efp feErc20Rt.rec = true :
   decide +kernel
 example : check feErc20Init.src feErc20Init.low feErc20Init.efp feErc20Init.rec = true := by
   decide +kernel
+
+-- Transient heap blocks (S10a), in real sections: `FeCodeScalar`'s init copies the runtime
+-- code and a word into one (`evm_malloc`, `ptr_to_int`, `evm_code_copy`, `evm_mcopy`,
+-- `evm_return`); `NestedMsgReceiver`'s runtime passes one to a function that only loads.
+place_fixture feCodeScalarInit "Fe/Sonatina/Stage3/Place/Tests/FeCodeScalar.O0.sidecar.json" "init"
+place_fixture nestedRt "Fe/Sonatina/Stage3/Place/Tests/NestedMsgReceiver.O0.sidecar.json" "runtime"
+place_fixture storeRt "Fe/Sonatina/Stage3/Place/Tests/Store.O0.sidecar.json" "runtime"
+
+example : check feCodeScalarInit.src feCodeScalarInit.low feCodeScalarInit.efp
+    feCodeScalarInit.rec = true := by decide +kernel
+example : check nestedRt.src nestedRt.low nestedRt.efp nestedRt.rec = true := by decide +kernel
+
+#guard feCodeScalarInit.rec.funcs.any fun fr => fr.mallocs.any (·.2 matches .heap _ none false)
+#guard nestedRt.rec.funcs.any fun fr => fr.mallocs.any (·.2 matches .heap _ none false)
+#guard storeRt.rec.funcs.any fun fr => fr.mallocs.any (·.2 matches .heap _ none false)
+
+-- `Store`'s two transient blocks are passed to functions that store the pointer parameter into
+-- their own `alloca`s: S3 rejects it there (the planner's analysis follows memory, the check's
+-- does not).
+#guard ((diagnose storeRt.src storeRt.low storeRt.efp storeRt.rec).getD "").startsWith "S3"
+
+-- The record's heap floor is the entry free pointer.
+#guard (diagnose feCodeScalarInit.src feCodeScalarInit.low feCodeScalarInit.efp
+  { feCodeScalarInit.rec with heapLo := feCodeScalarInit.rec.heapLo + 32 }).isSome
+#guard feCodeScalarInit.rec.heapLo == feCodeScalarInit.efp.getD 0 && feCodeScalarInit.efp.isSome
 
 -- Each of the three sections ends its panics with `evm_revert_word`, so the checks above cover
 -- its lowering.
@@ -53,7 +81,9 @@ def feErc20InitBadBlocks : Record :=
 #guard feErc20Init.rec.funcs.any fun fr => (fr.blockMap.getD []).length ≥ 2
 #guard (diagnose feErc20Init.src feErc20Init.low feErc20Init.efp feErc20InitBadBlocks).isSome
 
-/-- The heap mallocs of FeERC20's init made transient are a stage-1 rejection. -/
+/-- The heap mallocs of FeERC20's init made transient or exact-base: the machine statements are
+    those of a bumping malloc, so the first is a translation rejection and the second the
+    stage-1 rejection. -/
 def feErc20InitHeap (g : Nat → Option Nat → Bool → Malloc) : Record :=
   { feErc20Init.rec with funcs := feErc20Init.rec.funcs.map fun fr =>
       { fr with mallocs := fr.mallocs.map fun (x, m) => match m with
@@ -62,7 +92,9 @@ def feErc20InitHeap (g : Nat → Option Nat → Bool → Malloc) : Record :=
 
 #guard feErc20Init.rec.funcs.any fun fr => fr.mallocs.any (·.2 matches .heap ..)
 #guard ((diagnose feErc20Init.src feErc20Init.low feErc20Init.efp
-  (feErc20InitHeap fun b e _ => .heap b e false)).getD "").startsWith "stage 1"
+  (feErc20InitHeap fun b e _ => .heap b e false)).getD "").startsWith "translation"
+#guard ((diagnose feErc20Init.src feErc20Init.low feErc20Init.efp
+  (feErc20InitHeap fun b _ u => .heap b (some 0) u)).getD "").startsWith "stage 1"
 
 /-! ## The fixed memory limit (`placeSec`) -/
 
@@ -150,7 +182,7 @@ def run (src mach : String) (r : Record) (efp : Option Nat := none) : Option Str
   match H.Parse.parseModule src, Fe.Sonatina.Parse.parseModule mach with
   | .ok hm, .ok mm =>
     let s : HSection := ⟨hm, "main", [(".", 0, 0)]⟩
-    diagnose s mm efp (r.withHints s mm)
+    diagnose s mm efp ({ r with heapLo := efp.getD 0 }.withHints s mm)
   | .error e, _ => some s!"source: {e}"
   | _, .error e => some s!"machine: {e}"
 
@@ -160,7 +192,7 @@ def runSyms (syms : List (String × Nat × Nat)) (src mach : String) (r : Record
   match H.Parse.parseModule src, Fe.Sonatina.Parse.parseModule mach with
   | .ok hm, .ok mm =>
     let s : HSection := ⟨hm, "main", syms⟩
-    diagnose s mm efp (r.withHints s mm)
+    diagnose s mm efp ({ r with heapLo := efp.getD 0 }.withHints s mm)
   | .error e, _ => some s!"source: {e}"
   | _, .error e => some s!"machine: {e}"
 
@@ -235,10 +267,11 @@ def r2 : Record := rec1 160 [fr "main" [] [(1, .heap 128 none true)]]
 #guard rule (run s2 m2 r2 (some 0x40)) == "S1"
 -- Attack 21: an entry free pointer of 2^40.
 #guard rule (run s2 m2 r2 (some (2 ^ 40))) == "S5"
--- A free-pointer restore; a transient and an exact-base heap malloc (the stage-1 switch); a
--- fixed malloc that is not terminal.
+-- A free-pointer restore; an exact-base heap malloc (the stage-1 switch); a fixed malloc that is
+-- not terminal.  A transient record with the machine statements of a bumping malloc is a
+-- translation rejection.
 #guard rule (run s2 m2 { r2 with funcs := [{ fr "main" [] [(1, .heap 128 none true)] with restoresFp := true }] } (some 128)) == "S2"
-#guard rule (run s2 m2 (rec1 160 [fr "main" [] [(1, .heap 128 none false)]]) (some 128)) == "stage 1"
+#guard rule (run s2 m2 (rec1 160 [fr "main" [] [(1, .heap 128 none false)]]) (some 128)) == "translation"
 #guard rule (run s2 m2 (rec1 160 [fr "main" [] [(1, .heap 128 (some 128) true)]]) (some 128)) == "stage 1"
 #guard rule (run s2 m2 (rec1 160 [fr "main" [] [(1, .fixed 128 .program)]]) (some 128)) == "S2"
 -- The machine does not bump the free pointer.
@@ -420,6 +453,201 @@ def r8 : Record := rec1 160 [fr "main" [] [(1, .fixed 512 .terminal)]]
 #guard rule (run (s8 "        v2.i256 = mload v1 i256;\n") (m8 "        v0.i256 = evm_mload 512.i256;\n") r8) == "S6"
 #guard rule (run (s8 "        v2.i256 = evm_calldata_size;\n        evm_sstore 0.i256 v2;\n")
   (m8 "        v0.i256 = evm_calldata_size;\n        evm_sstore 0.i256 v0;\n") r8) == "S6"
+
+/-! ### S10a, transient heap blocks -/
+
+-- A transient block: the machine reads the free pointer and does not t_bump it.
+def t_s12 : String := "
+func private %main() {
+    block0:
+        v1.*i256 = evm_malloc 64.i256;
+        mstore v1 7.i256 i256;
+        evm_return v1 32.i256;
+}
+"
+def t_m12 : String := "
+func private %main() {
+    block0:
+        v0.i256 = evm_mload 64.i256;
+        evm_mstore v0 7.i256;
+        evm_return v0 32.i256;
+}
+"
+def t_r12 : Record := rec1 160 [fr "main" [] [(1, .heap 128 none false)]]
+#guard rule (run t_s12 t_m12 t_r12 (some 128)) == "accepted"
+-- The machine bumps the free pointer, or computes the size, or reads another slot.
+#guard rule (run t_s12 m2 t_r12 (some 128)) == "translation"
+#guard rule (run t_s12 (t_m12.replace "evm_mload 64" "evm_mload 96") t_r12 (some 128)) == "translation"
+-- The same statements with a bumping record.
+#guard rule (run t_s12 t_m12 (rec1 160 [fr "main" [] [(1, .heap 128 none true)]]) (some 128)) == "translation"
+-- No entry free pointer, or one below the free-pointer slot's end: S1 as for a bumping malloc.
+#guard rule (run t_s12 t_m12 t_r12) == "S1"
+#guard rule (run t_s12 t_m12 t_r12 (some 0x40)) == "S1"
+
+-- A block used after another allocation: the later one makes the earlier unusable (A1).
+def t_s13 (order : Bool) : String :=
+  "\nfunc private %main() {\n    block0:\n" ++
+  (if order then "        v1.*i256 = evm_malloc 32.i256;\n        v2.*i256 = evm_malloc 32.i256;\n"
+   else "        v2.*i256 = evm_malloc 32.i256;\n        v1.*i256 = evm_malloc 32.i256;\n") ++
+  "        mstore v1 7.i256 i256;\n        evm_return v1 32.i256;\n}\n"
+def t_bump (a b : Nat) : String :=
+  s!"        v{a}.i256 = evm_mload 64.i256;\n        v{b}.i256 = add v{a} 32.i256;\n        evm_mstore 64.i256 v{b};\n"
+def t_m13 (order : Bool) : String :=
+  "\nfunc private %main() {\n    block0:\n" ++
+  (if order then "        v0.i256 = evm_mload 64.i256;\n" ++ t_bump 1 2
+   else t_bump 0 1 ++ "        v2.i256 = evm_mload 64.i256;\n") ++
+  s!"        evm_mstore {if order then "v0" else "v2"} 7.i256;\n" ++
+  s!"        evm_return {if order then "v0" else "v2"} 32.i256;\n}\n"
+-- v1 transient, then v2 bumping while v1 is live: S7.  v2 bumping, then v1 transient: accepted.
+#guard rule (run (t_s13 true) (t_m13 true) (rec1 160 [fr "main" [] [(1, .heap 128 none false), (2, .heap 128 none true)]]) (some 128)) == "S7"
+#guard rule (run (t_s13 false) (t_m13 false) (rec1 160 [fr "main" [] [(1, .heap 128 none false), (2, .heap 128 none true)]]) (some 128)) == "accepted"
+-- Two transient blocks, the first used after the second.
+#guard rule (run (t_s13 true) ((t_m13 true).replace (t_bump 1 2) "        v1.i256 = evm_mload 64.i256;\n")
+  (rec1 160 [fr "main" [] [(1, .heap 128 none false), (2, .heap 128 none false)]]) (some 128)) == "S7"
+
+-- A pointer to the block stored as data, so that it could be loaded after an allocation: S3.
+def t_s14 : String := "
+func private %main() {
+    block0:
+        v1.*i256 = evm_malloc 32.i256;
+        mstore v1 v1 *i256;
+        evm_stop;
+}
+"
+def t_m14 : String := "
+func private %main() {
+    block0:
+        v0.i256 = evm_mload 64.i256;
+        evm_mstore v0 v0;
+        evm_stop;
+}
+"
+#guard rule (run t_s14 t_m14 (rec1 160 [fr "main" [] [(1, .heap 128 none false)]]) (some 128)) == "S3"
+
+-- Passed to a function that only stores through it: accepted.  Passed to one that t_allocates: S7
+-- (A2: the callee's footprint holds the heap region).
+def t_s15 (callee : String) : String :=
+  "\nfunc private %g(v0.*i256) {\n    block0:\n" ++ callee ++ "        return;\n}\n\n" ++
+  "func private %main() {\n    block0:\n        v1.*i256 = evm_malloc 32.i256;\n" ++
+  "        call %g v1;\n        mstore v1 3.i256 i256;\n        evm_stop;\n}\n"
+def t_m15 (callee : String) : String :=
+  "\nfunc private %g(v0.i256) {\n    block0:\n" ++ callee ++ "        return;\n}\n\n" ++
+  "func private %main() {\n    block0:\n        v0.i256 = evm_mload 64.i256;\n" ++
+  "        call %g v0;\n        evm_mstore v0 3.i256;\n        evm_stop;\n}\n"
+def t_storeThrough := "        mstore v0 1.i256 i256;\n"
+def t_storeThroughM := "        evm_mstore v0 1.i256;\n"
+def t_allocates := "        v1.*i256 = evm_malloc 32.i256;\n"
+def t_allocatesM := t_bump 1 2
+def t_r15 (gm : List (Nat × Malloc)) : Record :=
+  rec1 160 [fr "g" [] gm, fr "main" [] [(1, .heap 128 none false)]]
+#guard rule (run (t_s15 t_storeThrough) (t_m15 t_storeThroughM) (t_r15 []) (some 128)) == "accepted"
+#guard rule (run (t_s15 t_allocates) (t_m15 t_allocatesM) (t_r15 [(1, .heap 128 none true)]) (some 128)) == "S7"
+-- Live across the call without being passed to it.
+def t_s16 : String := "
+func private %g() {
+    block0:
+        v1.*i256 = evm_malloc 32.i256;
+        return;
+}
+
+func private %main() {
+    block0:
+        v1.*i256 = evm_malloc 32.i256;
+        call %g;
+        mstore v1 3.i256 i256;
+        evm_stop;
+}
+"
+def t_m16 : String := "
+func private %g() {
+    block0:
+        v0.i256 = evm_mload 64.i256;
+        v1.i256 = add v0 32.i256;
+        evm_mstore 64.i256 v1;
+        return;
+}
+
+func private %main() {
+    block0:
+        v0.i256 = evm_mload 64.i256;
+        call %g;
+        evm_mstore v0 3.i256;
+        evm_stop;
+}
+"
+#guard rule (run t_s16 t_m16 (t_r15 [(1, .heap 128 none true)]) (some 128)) == "S7"
+-- Not live after the call: accepted.
+#guard rule (run (t_s16.replace "        mstore v1 3.i256 i256;\n" "") (t_m16.replace "        evm_mstore v0 3.i256;\n" "")
+  (t_r15 [(1, .heap 128 none true)]) (some 128)) == "accepted"
+
+-- Live across a loop's back edge that t_allocates: the phi carries the previous iteration's block.
+def t_s17 : String := "
+func private %main() {
+    block0:
+        v9.*i256 = evm_malloc 32.i256;
+        jump block1;
+
+    block1:
+        v1.*i256 = phi (v9 block0) (v2 block1);
+        v2.*i256 = evm_malloc 32.i256;
+        mstore v1 2.i256 i256;
+        v3.i256 = evm_calldata_size;
+        br v3 block1 block2;
+
+    block2:
+        evm_stop;
+}
+"
+def t_m17 : String := "
+func private %main() {
+    block0:
+        v0.i256 = evm_mload 64.i256;
+        jump block1;
+
+    block1:
+        v1.i256 = phi (v0 block0) (v2 block1);
+        v2.i256 = evm_mload 64.i256;
+        evm_mstore v1 2.i256;
+        v3.i256 = evm_calldata_size;
+        br v3 block1 block2;
+
+    block2:
+        evm_stop;
+}
+"
+#guard rule (run t_s17 t_m17 (rec1 160 [fr "main" [] [(9, .heap 128 none false), (2, .heap 128 none false)]]) (some 128)) == "S7"
+-- A block allocated in the loop and dead at its back edge: accepted.
+def t_s18 : String := "
+func private %main() {
+    block0:
+        jump block1;
+
+    block1:
+        v2.*i256 = evm_malloc 32.i256;
+        mstore v2 2.i256 i256;
+        v3.i256 = evm_calldata_size;
+        br v3 block1 block2;
+
+    block2:
+        evm_stop;
+}
+"
+def t_m18 : String := "
+func private %main() {
+    block0:
+        jump block1;
+
+    block1:
+        v2.i256 = evm_mload 64.i256;
+        evm_mstore v2 2.i256;
+        v3.i256 = evm_calldata_size;
+        br v3 block1 block2;
+
+    block2:
+        evm_stop;
+}
+"
+#guard rule (run t_s18 t_m18 (rec1 160 [fr "main" [] [(2, .heap 128 none false)]]) (some 128)) == "accepted"
 
 /-! ### S8 (an `alloca` at address 0) -/
 
