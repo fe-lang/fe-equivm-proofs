@@ -3,6 +3,7 @@ import FeModel
 import Fe.Sonatina.Stage3.Place.Globals
 import Fe.Sonatina.Stage3.Steps.S13
 import Fe.Sonatina.Stage3.Steps.Slice3a
+import Fe.Sonatina.Stage3.Steps.S11a
 import Fe.Sonatina.Cfg.InjH
 /-! Prints the axioms each capstone theorem depends on, in order of name, counting the
 `native_decide` evaluations instead of listing them.  The capstones are each contract's Stele certificate
@@ -23,7 +24,9 @@ refinement, `Fe.EVM.RefinesOnFut.toH`, `Fe.EVM.RefinesDeployFut.toH`; Stage 3 Sl
 `embedsGlobalsAt_read` and `globalsRead_window`, and `S13.globalsRead_of_check` with its section form
 `S13.secCheck_globalsRead`, which carry the sections' read globals across the edge split;
 the entry-level step lemma `secRefinesH_of_funcSim`, the fundamental law `fundInjSub` of the memory
-injection `Rel.injSub` and its identity instance `secRefinesH_refl_inj`).  Run:
+injection `Rel.injSub` and its identity instance `secRefinesH_refl_inj`; S11a's (`keccak_words`)
+`S11a.checkFunc_sound`, `S11a.secCheck_sound`, `S11a.check_sound`, `S11a.globalsRead_of_check` and
+`S11a.secCheck_globalsRead`).  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -50,6 +53,8 @@ open Lean
         || has "conserves")
       || (`Fe.Sonatina).isPrefixOf n && (machine.contains last || last.endsWith "_stepSound")
       || [``Fe.EVM.RefinesOnFut.toH, ``Fe.EVM.RefinesDeployFut.toH,
+          ``Fe.Sonatina.Stage3.Place.S11a.checkFunc_sound,
+          ``Fe.Sonatina.Stage3.Place.S11a.secCheck_sound,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.refines_bin,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.deploy_code,
           ``Fe.Sonatina.Stage3.Place.Examples.FeERC20.refines_bin,
