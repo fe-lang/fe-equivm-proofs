@@ -5,7 +5,7 @@ import Fe.Sonatina.Stage3.Steps.S13Why
 /-!
 # Tests of S13 (`s3/slice2/PLAN.md` §6 step 5)
 
-At the interpreter: `S13.check` on the real record of FeConstant, FeScalarStore and FeERC20 as
+At the interpreter: `S13.check` on the real record of FeConstant, FeScalarStore, FeERC20 and Aborter as
 corpus v16 writes them at `-O0` (`S13Tests/*.O0.sidecar.json`, sidecar version 9), both
 sections, accepts, and so does `Pre.check` on the record of the four passes before the split (no
 step, and the object before `fold_fresh` is the one before the split); mutants made by editing the
@@ -24,8 +24,10 @@ legalization that lists it, the handover reader cannot read, a function or a sec
 and what it accepts (a function that two passes changed, texts of the first four passes that no
 object needs and that the handover reader cannot read, a step of `raw_memory_cleanup` at another
 profile, any number of steps in `mem_cleanup`).  The record of the memory legalization (`Mem.Rec`)
-is tested against the JSON, and `Mem.check` accepts three empty steps and refuses each step with
-functions.  WETH9 (`Place/Tests/WETH9.O0.sidecar.json`) has a
+is tested against the JSON, and `Mem.check` accepts three empty steps, accepts FeConstant's and
+FeScalarStore's composite step (`MemLeg.checkUpdate`), refuses FeERC20's and WETH9's with the reason
+`MemLeg.whyFunc` gives, refuses the composite step's functions in either other step, and refuses
+mutants of FeConstant's composite step.  WETH9 (`Place/Tests/WETH9.O0.sidecar.json`) has a
 `keccak_words` step in each section: the reader reads it, `S13.check` accepts the split as before,
 and `Pre.check` accepts the step (S11a, `S11a.checkUpdate`, which agrees with `S11a.check` of the
 object before the pass and the one after it); mutants of the recorded step, which the reader
@@ -74,7 +76,7 @@ def rejects (what cat : String) (h h' : H.Object) : IO Unit := do
 
 #eval show IO Unit from do
   for (n, i, r) in [("FeConstant", 0, 5), ("FeScalarStore", 2, 6), ("FeERC20", 5, 11),
-      ("StorageOther", 0, 0)] do
+      ("StorageOther", 0, 0), ("Aborter", 0, 4)] do
     let (_, _, pre, h, h') ← load n
     let (ci, cr) := ((changed h.init h'.init).length, (changed h.runtime h'.runtime).length)
     unless ci == i && cr == r do fail s!"{n}: {ci} changed init and {cr} runtime functions"
@@ -1234,7 +1236,8 @@ def memFixtures : List (String × String × List (Nat × Nat × Nat)) :=
    ("FeScalarStore", path "FeScalarStore", [(0, 2, 0), (0, 21, 0)]),
    ("FeERC20", path "FeERC20", [(0, 16, 0), (0, 59, 0)]),
    ("WETH9", wethPath, [(0, 14, 0), (0, 97, 0)]),
-   ("StorageOther", path "StorageOther", [(0, 0, 0), (0, 0, 0)])]
+   ("StorageOther", path "StorageOther", [(0, 0, 0), (0, 0, 0)]),
+   ("Aborter", path "Aborter", [(0, 0, 0), (0, 2, 0)])]
 
 #eval show IO Unit from do
   for (n, file, counts) in memFixtures do
@@ -1419,43 +1422,62 @@ order of `source_ir`, which is not the order of `lowered`: `HSection.update` put
     errorsWith s!"{what} lists a function that lowered lacks" s!"input: a function of the pass {pass} with no `lowered` text"
       (read f)
 
-/-! ## `Mem.check` -/
+/-! ## `Mem.check`
+
+The composite step (`mem_legalize` with its cleanup) is checked by `MemLeg.checkUpdate` (tier 1b);
+the other two steps accept only an empty step.  At `-O0` the composite step is the only step with
+functions in every fixture.  FeConstant, FeScalarStore and Aborter (`never_returning_recv_returns`:
+`input` and `size`, review 53's examples) are accepted (as is StorageOther, which has no step).  FeERC20 and WETH9 are refused at `mem_legalize`, at the first function their records
+list whose pair `MemLeg.whyFunc` refuses, with the reason it gives: FeERC20's `init` function
+`impl_trait_Transfer__emit__gcd5c` has a nested aggregate (`agg.make is not of the tier`), WETH9's
+`init` function `encode_calldata` is not the tier's windows (`terminator differs`: it has an
+aggregate `phi` or `mload` or an aggregate-result `extract_value`, which tier 1b rejects). -/
+
+/-- What `Mem.why` says of each fixture's record: `none` for an accepted one. -/
+def memVerdicts : List (String × Option (String × String × String)) :=
+  [("FeConstant", none), ("FeScalarStore", none),
+   ("FeERC20", some ("mem_legalize", "init", "impl_trait_Transfer__emit__gcd5c: agg.make is not of the tier")),
+   ("WETH9", some ("mem_legalize", "init", "encode_calldata: terminator differs")),
+   ("StorageOther", none), ("Aborter", none)]
 
 #eval show IO Unit from do
   let empty : Mem.Rec := ⟨⟨[], []⟩, ⟨[], []⟩, ⟨[], []⟩⟩
   let firstOf (c : Pre.Changed) : Option (String × String) :=
     (c.init.head?.map fun f => ("init", f.name)) <|> (c.runtime.head?.map fun f => ("runtime", f.name))
-  for (n, file, counts) in memFixtures do
+  for (n, file, _) in memFixtures do
     let (_, m, r, h, _) ← loadFile file
     let h₀ := r.before h
+    let some verdict := memVerdicts.lookup n | fail s!"{n}: no verdict"
     -- three empty steps are accepted, whatever the object
     unless Mem.check empty h₀ && (Mem.why empty h₀).isNone && empty.isEmpty do fail s!"{n}: an empty record is refused"
-    unless (Mem.check m h₀) == (counts.all fun (a, b, c) => a + b + c == 0) do fail s!"{n}: Mem.check"
-    -- the diagnostic agrees with the check
-    unless (Mem.why m h₀).isNone == Mem.check m h₀ do fail s!"{n}: Mem.why and Mem.check differ"
+    -- the real record: accepted or refused as above, and the diagnostic agrees with the check
+    unless Mem.check m h₀ == verdict.isNone do fail s!"{n}: Mem.check {Mem.check m h₀}"
+    unless Mem.why m h₀ == verdict do fail s!"{n}: Mem.why {repr (Mem.why m h₀)}"
     if m.isEmpty then continue
-    -- the legalization of the fixture lists functions in the composite step only: refused there
-    unless Mem.why m h₀ == ((firstOf m.memLegalize).map fun (sec, f) => ("mem_legalize", sec, f)) do
-      fail s!"{n}: Mem.why {repr (Mem.why m h₀)}"
-    -- each step refused on its own, with the function it lists first
+    -- the composite step is the only step with functions
+    unless m.legalizeEdgeSplit.isEmpty && m.rawMemoryCleanup.isEmpty do fail s!"{n}: another step lists functions"
+    -- each of the other two steps refuses the functions of the composite step, with the first it lists
     let c := m.memLegalize
-    let others : List (String × Mem.Rec) :=
-      [("legalize_edge_split", { empty with legalizeEdgeSplit := c }),
-       ("mem_legalize", { empty with memLegalize := c }),
-       ("raw_memory_cleanup", { empty with rawMemoryCleanup := c })]
-    for (k, m') in others do
+    for (k, m') in [("legalize_edge_split", { empty with legalizeEdgeSplit := c }),
+        ("raw_memory_cleanup", { empty with rawMemoryCleanup := c })] do
       if Mem.check m' h₀ then fail s!"{n}: {k}: accepted"
       unless Mem.why m' h₀ == ((firstOf c).map fun (sec, f) => (k, sec, f)) do
         fail s!"{n}: {k}: Mem.why {repr (Mem.why m' h₀)}"
+    -- the composite step on its own has the verdict of the record
+    unless Mem.check { empty with memLegalize := c } h₀ == verdict.isNone &&
+        Mem.why { empty with memLegalize := c } h₀ == verdict do
+      fail s!"{n}: the composite step alone"
     -- all three: the first in the order of the compiler
     unless Mem.why ⟨c, c, c⟩ h₀ == ((firstOf c).map fun (sec, f) => ("legalize_edge_split", sec, f)) do
       fail s!"{n}: all three steps list functions: Mem.why {repr (Mem.why ⟨c, c, c⟩ h₀)}"
-    -- the checkers refuse a step with a function and accept an empty one, whatever the object they get
+    -- the checkers accept an empty step, whatever the object they get; the two empty ones refuse a step
+    -- with a function; the composite one has the verdict (given the object after it)
     for h' in [h₀, h] do
       unless Mem.checkLegalizeEdgeSplit h' ⟨[], []⟩ && Mem.checkMemLegalize h' ⟨[], []⟩ &&
           Mem.checkRawMemoryCleanup h' ⟨[], []⟩ do fail s!"{n}: a checker refuses an empty step"
-      if Mem.checkLegalizeEdgeSplit h' c || Mem.checkMemLegalize h' c || Mem.checkRawMemoryCleanup h' c then
+      if Mem.checkLegalizeEdgeSplit h' c || Mem.checkRawMemoryCleanup h' c then
         fail s!"{n}: a checker accepts a step with functions"
+    unless Mem.checkMemLegalize h₀ c == verdict.isNone do fail s!"{n}: checkMemLegalize"
     -- a step that lists a function in the constructor section only is refused there
     match c.runtime.head? with
     | some f =>
@@ -1464,6 +1486,100 @@ order of `source_ir`, which is not the order of `lowered`: `HSection.update` put
           !Mem.check { empty with rawMemoryCleanup := ci } h₀ do
         fail s!"{n}: a step in the constructor section only"
     | none => pure ()
+
+/-! ## Mutants of FeConstant's composite step
+
+The record lists the functions as `legalize_edge_split` left them (aggregates), the object `h₀` has
+the functions as `mem_cleanup` left them (scalars).  Each mutant edits one function of `h₀`'s
+runtime section, or one of the record's, and `Mem.check` refuses it at `mem_legalize` with the
+reason `MemLeg.whyFunc` gives (`Mem.why`).  The functions: `impl_AbiFrame__len` has one `agg.make`
+of two fields (`layout_4`) and a load of the second; `encode_return_alloc` has two `agg.make`s of
+three fields (`layout_5`) in two blocks, so two slots. -/
+
+/-- `f`'s block bodies, each statement edited by `g`. -/
+def mapStmts (f : HFunc) (g : HStmt → HStmt) : HFunc :=
+  { f with blocks := f.blocks.map fun b => { b with body := b.body.map g } }
+
+def isStore (s : HStmt) : Bool := match s.inst with | .base (.mstore ..) => true | _ => false
+
+/-- The body with its `n`-th `mstore` removed. -/
+def dropStore (n : Nat) (body : List HStmt) : Option (List HStmt) :=
+  ((body.zipIdx.filter fun (s, _) => isStore s)[n]?).map fun (_, i) => body.eraseIdx i
+
+/-- The body with the stored values of its first two `mstore`s exchanged. -/
+def swapStoreValues (body : List HStmt) : Option (List HStmt) :=
+  match body.filter isStore with
+  | s₁ :: s₂ :: _ =>
+    match s₁.inst, s₂.inst with
+    | .base (.mstore a₁ v₁ t₁), .base (.mstore a₂ v₂ t₂) =>
+      if v₁ == v₂ then none
+      else some (body.map fun s =>
+        if s == s₁ then { s with inst := .base (.mstore a₁ v₂ t₁) }
+        else if s == s₂ then { s with inst := .base (.mstore a₂ v₁ t₂) } else s)
+    | _, _ => none
+  | _ => none
+
+/-- The body with the `gep` before its first `mload` pointing at the other of fields 0 and 1. -/
+def wrongLoadField : List HStmt → Option (List HStmt)
+  | s₁ :: s₂ :: rest =>
+    match s₁.inst, s₂.inst with
+    | .gep T b [i, .imm n j], .base (.mload _ _) =>
+      some ({ s₁ with inst := .gep T b [i, .imm n (if j == 0 then 1 else 0)] } :: s₂ :: rest)
+    | _, _ => (wrongLoadField (s₂ :: rest)).map (s₁ :: ·)
+  | _ => none
+
+/-- The body with its first two-field `agg.make` operands exchanged. -/
+def swapMakeArgs : List HStmt → Option (List HStmt)
+  | s :: rest =>
+    match s.inst with
+    | .aggMake T [a, b] => some ({ s with inst := .aggMake T [b, a] } :: rest)
+    | _ => (swapMakeArgs rest).map (s :: ·)
+  | [] => none
+
+/-- The `gep`s through the slot `src` go through `dst`. -/
+def shareSlot (src dst : Nat) (s : HStmt) : HStmt :=
+  match s.inst with
+  | .gep T (.var x) idxs => if x == src then { s with inst := .gep T (.var dst) idxs } else s
+  | _ => s
+
+#eval show IO Unit from do
+  let (_, m, r, h, _) ← load "FeConstant"
+  let h₀ := r.before h
+  let inBody (g : List HStmt → Option (List HStmt)) (f : HFunc) : Option HFunc :=
+    editBlock f fun b => (g b.body).map fun body => { b with body }
+  -- the function of the output edited
+  let outMutants : List (String × String × (HFunc → Option HFunc) × String) :=
+    [("a field store dropped (the second)", "impl_AbiFrame__len", inBody (dropStore 1),
+        "terminator differs"),
+     ("a field store dropped (the first)", "impl_AbiFrame__len", inBody (dropStore 0),
+        "terminator differs"),
+     ("two fields' stored values exchanged", "impl_AbiFrame__len", inBody swapStoreValues,
+        "the stores of an agg.make differ"),
+     ("the load of an extract_value from the wrong field", "impl_AbiFrame__len",
+        inBody wrongLoadField, "an extract_value window differs"),
+     ("a slot shared by two agg.makes", "encode_return_alloc",
+        fun f => some (mapStmts f (shareSlot 23 36)), "two agg.make results share a slot"),
+     ("the slot not allocated", "impl_AbiFrame__len", inBody fun body => if body.isEmpty then none else some body.tail,
+        "terminator differs")]
+  for (what, n, e, reason) in outMutants do
+    let some f₂ := h₀.runtime.module.func? n >>= e | fail s!"{what}: no place for the edit"
+    let h₂ : H.Object := ⟨h₀.init, replaceFunc h₀.runtime n f₂⟩
+    if Mem.check m h₂ then fail s!"{what}: accepted"
+    unless Mem.why m h₂ == some ("mem_legalize", "runtime", s!"{n}: {reason}") do
+      fail s!"{what}: Mem.why {repr (Mem.why m h₂)}"
+  -- the function of the record edited: its `agg.make` operands exchanged, the output unchanged
+  let mi : Mem.Rec := { m with memLegalize := { m.memLegalize with runtime := m.memLegalize.runtime.map fun f =>
+    if f.name == "impl_AbiFrame__len" then (inBody swapMakeArgs f).getD f else f } }
+  if decide (mi = m) then fail "the record's operands exchanged: no place for the edit"
+  if Mem.check mi h₀ then fail "the record's operands exchanged: accepted"
+  unless Mem.why mi h₀ == some ("mem_legalize", "runtime", "impl_AbiFrame__len: the stores of an agg.make differ") do
+    fail s!"the record's operands exchanged: Mem.why {repr (Mem.why mi h₀)}"
+  -- a function the object lacks
+  let mg : Mem.Rec := { m with memLegalize := { m.memLegalize with runtime :=
+    { m.memLegalize.runtime.head! with name := "ghost" } :: m.memLegalize.runtime } }
+  if Mem.check mg h₀ then fail "a step that lists a function the object lacks: accepted"
+  unless Mem.why mg h₀ == some ("mem_legalize", "runtime", "ghost: not in the object after the pass") do
+    fail s!"a ghost function: Mem.why {repr (Mem.why mg h₀)}"
 
 /-! ## `Mem.Rec.before`: the steps are undone last first -/
 

@@ -1,3 +1,4 @@
+import Fe.Sonatina.Stage3.Steps.MemLegSound
 import Fe.Sonatina.Stage3.Steps.Pre
 
 /-!
@@ -24,16 +25,18 @@ object.  They are checked as three steps, not four, since `mem_cleanup` only rem
 before the memory legalization (every function as `lowered` has it), from the object `h₀` before
 `fold_fresh` (`Pre.Rec.before r h`): the functions each step lists put back, last step first.
 `Mem.check m h₀` has a checker for each step, each given the object after its step and the
-step's `Changed` (as `Pre.checkKeccakWords` is), and today accepts a step only if it changed
-nothing; `Mem.check_sound` is `Slice3b.lean`.  A checker with a proof replaces `checkMemLegalize`
-(`s3/memread/HANDOFF.md`), and later `checkLegalizeEdgeSplit` (the critical-edge split, as `S13.check`
-checks one) and `checkRawMemoryCleanup` (opaque, at `-O1` and `-Os` only).
+step's `Changed` (as `Pre.checkKeccakWords` is); `Mem.check_sound` is `Slice3b.lean`.
+`checkMemLegalize` is `MemLeg.checkUpdate` (`MemLeg.lean`: the rewrite of the aggregates of
+tier 1b into memory, with the cleanup that follows it, function by function); the other two
+accept a step only if it changed nothing, until `checkLegalizeEdgeSplit` (the critical-edge split,
+as `S13.check` checks one) and `checkRawMemoryCleanup` (opaque, at `-O1` and `-Os` only) have
+checkers of their own (`s3/memread/HANDOFF.md`).
 
 An empty step costs nothing in the kernel, as in `Pre.lean`: `Rec.before` is built from the one
 object `h₀` and the lists of functions, a checker that reads the lists only never makes the kernel
 evaluate an object (`Mem.check_empty`, proved by `rfl` for an object that is a variable, which
-nothing can evaluate), and for an empty record the object before the legalization is `h₀`
-(`Rec.before_of_isEmpty`).
+nothing can evaluate: `MemLeg.checkUpdate` runs `List.all` over the lists), and for an empty record
+the object before the legalization is `h₀` (`Rec.before_of_isEmpty`).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.Mem
@@ -60,9 +63,11 @@ def Rec.before (m : Rec) (h₀ : H.Object) : H.Object :=
     object after the pass. -/
 def checkLegalizeEdgeSplit (_h : H.Object) (c : Pre.Changed) : Bool := c.isEmpty
 
-/-- The composite legalization (`mem_legalize` and `mem_cleanup`) is accepted only if it changed no
-    function.  The first argument is the object after the last step of `mem_cleanup`. -/
-def checkMemLegalize (_h : H.Object) (c : Pre.Changed) : Bool := c.isEmpty
+/-- The composite legalization (`mem_legalize` and `mem_cleanup`) is accepted if each function it
+    lists, as it was after `legalize_edge_split`, is the function of its name in the object after the
+    last step of `mem_cleanup` (the first argument) or that function is its legalization
+    (`MemLeg.checkFunc`, tier 1b). -/
+def checkMemLegalize (h : H.Object) (c : Pre.Changed) : Bool := MemLeg.checkUpdate h c.init c.runtime
 
 /-- `raw_memory_cleanup` is accepted only if it changed no function: this is tested here, whatever
     the reader accepted (it rejects a step at the profile `off` only).  The first argument is the

@@ -22,12 +22,16 @@ FeConstant.after`.  The object before `fold_fresh` is not built by the kernel: i
 the record and the one object `FeConstant.before`, and equal to it by `Pre.Rec.before_of_isEmpty`
 (`HSection.update_nil`), not by comparing two objects.
 
-FeConstant's memory legalization is not empty (17 functions in the runtime), so `FeConstant.mem` is a
-record that `Mem.check` refuses.  `StorageOther` is the one `-O0` sidecar of corpus v16 with no
-memory-legalization work (`top265-O0/storage_layout_agreement/Other`: three functions, no step in
-any of the nine passes): `StorageOther.refines_h00` ends at the object before the memory
-legalization, `Mem.Rec.before` of the empty record and `Pre.Rec.before` of the empty one, neither of
-which the kernel builds (`StorageOther.h00_eq` is the equality by `Rec.before_of_isEmpty`).
+FeConstant's memory legalization is not empty (17 functions in the runtime): `FeConstant.mem_check`
+is the kernel deciding `Mem.check` of its record, whose composite step `MemLeg.checkUpdate` checks
+function by function (tier 1b), and `FeConstant.refines_h00` ends at the object before the memory
+legalization, `FeConstant.mem.before (FeConstant.pre.before FeConstant.before)`: the 17 functions
+`legalize_edge_split` left with aggregates, put back into the object before `fold_fresh`.
+`StorageOther` is the one `-O0` sidecar of corpus v16 with no memory-legalization work
+(`top265-O0/storage_layout_agreement/Other`: three functions, no step in any of the nine passes):
+`StorageOther.refines_h00` ends at the same object, `Mem.Rec.before` of the empty record and
+`Pre.Rec.before` of the empty one, neither of which the kernel builds (`StorageOther.h00_eq` is the
+equality by `Rec.before_of_isEmpty`).  `S13ExamplesBin.lean` takes FeConstant's bytes to that object.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.S13.Examples
@@ -82,9 +86,17 @@ theorem FeConstant.refines_h0 :
     ObjRefines (FeConstant.pre.before FeConstant.before) FeConstant.after :=
   (Pre.check_sound FeConstant.pre_check).trans (S13.check_sound FeConstant.s13_check)
 
-/-- FeConstant's memory legalization changed functions: `Mem.check` refuses the record. -/
-theorem FeConstant.mem_check_false : Mem.check FeConstant.mem (FeConstant.pre.before FeConstant.before) = false := by
+/-- FeConstant's memory legalization changed 17 functions of the runtime: `Mem.check` accepts the
+record, the composite step by `MemLeg.checkUpdate`, run by the kernel on the object after the step
+(the pre-`fold_fresh` object, FeConstant's four early passes being empty, `Pre.check` the same). -/
+theorem FeConstant.mem_check :
+    Mem.check FeConstant.mem (FeConstant.pre.before FeConstant.before) = true := by
   decide +kernel
+
+/-- The object before the memory legalization refines to the handover object `source_ir` gives. -/
+theorem FeConstant.refines_h00 :
+    ObjRefines (FeConstant.mem.before (FeConstant.pre.before FeConstant.before)) FeConstant.after :=
+  (Mem.check_sound FeConstant.mem_check).trans FeConstant.refines_h0
 
 s13_fixture FeERC20 "Fe/Sonatina/Stage3/Steps/S13Tests/FeERC20.O0.sidecar.json"
 

@@ -6,12 +6,13 @@ import Fe.Sonatina.Stage3.Steps.Slice3a
 
 `slice3a_sound` takes the bytes to the handover object `r.before h` before `fold_fresh`.  The
 sidecar's record of the three steps of the memory legalization (`Mem.Rec`, `Mem.lean`) gives the
-object `m.before (r.before h)` before it; `Mem.check m (r.before h)` accepts each of the three
-steps only when it changed nothing, so that its object is the one after it
+object `m.before (r.before h)` before it; `Mem.check m (r.before h)` accepts the composite step
+(`mem_legalize` with its cleanup) when `MemLeg.checkUpdate` does (tier 1b), and the other two only
+when they changed nothing, so that their object is the one after them
 (`Pre.Changed.before_of_isEmpty`); `slice3b_sound` is `slice3a_sound` for the object before them.
 Each step has its own soundness lemma, `checkX h c = true → ObjRefines (c.before h) h` for the
-object `h` after the step, the shape a step with a real checker proves in its place; `check_sound`
-chains them, so that the theorems keep their statements when a step gets one.
+object `h` after the step; `check_sound` chains them, so that the theorems keep their statements
+when a step gets a checker.
 
 As in Slice 3a, nothing ties `m`, `r` and `h` to the compiler's IR (they are what the trusted
 reader builds from the sidecar, `S13.objectsOf`) until the steps are checked.
@@ -29,9 +30,8 @@ theorem checkLegalizeEdgeSplit_sound {h : H.Object} {c : Pre.Changed}
   exact ObjRefines.refl h
 
 theorem checkMemLegalize_sound {h : H.Object} {c : Pre.Changed}
-    (hc : checkMemLegalize h c = true) : ObjRefines (c.before h) h := by
-  rw [Pre.Changed.before_of_isEmpty hc]
-  exact ObjRefines.refl h
+    (hc : checkMemLegalize h c = true) : ObjRefines (c.before h) h :=
+  MemLeg.checkUpdate_sound hc
 
 theorem checkRawMemoryCleanup_sound {h : H.Object} {c : Pre.Changed}
     (hc : checkRawMemoryCleanup h c = true) : ObjRefines (c.before h) h := by
