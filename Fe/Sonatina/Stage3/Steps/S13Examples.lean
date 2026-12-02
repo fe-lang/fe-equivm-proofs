@@ -1,15 +1,15 @@
 import Fe.Sonatina.Stage3.Place.Fixture
 import Fe.Sonatina.Stage3.Steps.S13
 import Fe.Sonatina.Stage3.Steps.S13Read
-import Fe.Sonatina.Stage3.Steps.Slice3a
+import Fe.Sonatina.Stage3.Steps.Slice3b
 
 /-!
 # S13 in the kernel
 
 `s13_fixture name "sidecar"` defines `name.before` and `name.after : H.Object`, the object before
-the last edge split (`S13.objectsOf`) and the handover object `source_ir` gives, and `name.pre :
-Pre.Rec`, the record of the four earlier passes, from a sidecar file of version 9 (path from the
-project root).  `FeConstant.s13_runtime`: the kernel decides `S13.secCheck` of FeConstant's runtime
+the last edge split (`S13.objectsOf`) and the handover object `source_ir` gives, `name.pre :
+Pre.Rec`, the record of the four earlier passes, and `name.mem : Mem.Rec`, the record of the three
+steps of the memory legalization, from a sidecar file of version 9 (path from the project root).  `FeConstant.s13_runtime`: the kernel decides `S13.secCheck` of FeConstant's runtime
 section (corpus v16, `-O0`; 52 functions, 5 of them split), and `FeERC20.s13_runtime` of FeERC20's
 (125 functions, 11 of them split): the kernel's type checking takes about 0.6 s and 2.4 s
 (`s3/slice2/HANDOFF.md`, "Review 38 follow-ups", has the measurements).
@@ -21,6 +21,13 @@ them (it is given the object `FeConstant.before`, which an empty pass never forc
 FeConstant.after`.  The object before `fold_fresh` is not built by the kernel: it is `Rec.before` of
 the record and the one object `FeConstant.before`, and equal to it by `Pre.Rec.before_of_isEmpty`
 (`HSection.update_nil`), not by comparing two objects.
+
+FeConstant's memory legalization is not empty (17 functions in the runtime), so `FeConstant.mem` is a
+record that `Mem.check` refuses.  `StorageOther` is the one `-O0` sidecar of corpus v16 with no
+memory-legalization work (`top265-O0/storage_layout_agreement/Other`: three functions, no step in
+any of the nine passes): `StorageOther.refines_h00` ends at the object before the memory
+legalization, `Mem.Rec.before` of the empty record and `Pre.Rec.before` of the empty one, neither of
+which the kernel builds (`StorageOther.h00_eq` is the equality by `Rec.before_of_isEmpty`).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.S13.Examples
@@ -33,14 +40,16 @@ private def defConst (name : Name) (ty val : Expr) : CommandElabM Unit :=
 
 deriving instance Lean.ToExpr for Pre.Changed
 deriving instance Lean.ToExpr for Pre.Rec
+deriving instance Lean.ToExpr for Mem.Rec
 
 /-- `s13_fixture name "sidecar"`. -/
 elab "s13_fixture " name:ident path:str : command => do
   let text ← IO.FS.readFile path.getString
   match objectsOf text with
   | .error e => throwError "{path.getString}: {e}"
-  | .ok (r, h, h') =>
+  | .ok (m, r, h, h') =>
     let n := (← getCurrNamespace) ++ name.getId
+    defConst (n ++ `mem) (mkConst ``Mem.Rec) (toExpr m)
     defConst (n ++ `pre) (mkConst ``Pre.Rec) (toExpr r)
     defConst (n ++ `before) (mkConst ``H.Object) (toExpr h)
     defConst (n ++ `after) (mkConst ``H.Object) (toExpr h')
@@ -73,11 +82,46 @@ theorem FeConstant.refines_h0 :
     ObjRefines (FeConstant.pre.before FeConstant.before) FeConstant.after :=
   (Pre.check_sound FeConstant.pre_check).trans (S13.check_sound FeConstant.s13_check)
 
+/-- FeConstant's memory legalization changed functions: `Mem.check` refuses the record. -/
+theorem FeConstant.mem_check_false : Mem.check FeConstant.mem (FeConstant.pre.before FeConstant.before) = false := by
+  decide +kernel
+
 s13_fixture FeERC20 "Fe/Sonatina/Stage3/Steps/S13Tests/FeERC20.O0.sidecar.json"
 
 theorem FeERC20.s13_runtime :
     secCheck FeERC20.before.runtime FeERC20.after.runtime = true := by
   decide +kernel
+
+s13_fixture StorageOther "Fe/Sonatina/Stage3/Steps/S13Tests/StorageOther.O0.sidecar.json"
+
+/-- No step of the memory legalization changed a function of this contract: the kernel reads three
+pairs of empty lists, and `StorageOther.pre.before StorageOther.before` is never built. -/
+theorem StorageOther.mem_check :
+    Mem.check StorageOther.mem (StorageOther.pre.before StorageOther.before) = true := by
+  decide +kernel
+
+theorem StorageOther.mem_isEmpty : StorageOther.mem.isEmpty = true := by decide +kernel
+
+theorem StorageOther.pre_check : Pre.check StorageOther.pre StorageOther.before = true := by
+  decide +kernel
+
+theorem StorageOther.pre_isEmpty : StorageOther.pre.isEmpty = true := by decide +kernel
+
+theorem StorageOther.s13_check : check StorageOther.before StorageOther.after = true := by
+  decide +kernel
+
+/-- The object before the memory legalization is the one before the split. -/
+theorem StorageOther.h00_eq :
+    StorageOther.mem.before (StorageOther.pre.before StorageOther.before) = StorageOther.before := by
+  rw [Mem.Rec.before_of_isEmpty StorageOther.mem_isEmpty,
+    Pre.Rec.before_of_isEmpty StorageOther.pre_isEmpty]
+
+/-- The object before the memory legalization refines to the handover object `source_ir` gives. -/
+theorem StorageOther.refines_h00 :
+    ObjRefines (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))
+      StorageOther.after :=
+  (Mem.check_sound StorageOther.mem_check).trans
+    ((Pre.check_sound StorageOther.pre_check).trans (S13.check_sound StorageOther.s13_check))
 
 /-! ## Constant globals
 

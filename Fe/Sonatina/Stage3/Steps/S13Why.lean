@@ -1,3 +1,4 @@
+import Fe.Sonatina.Stage3.Steps.Mem
 import Fe.Sonatina.Stage3.Steps.Pre
 import Fe.Sonatina.Stage3.Steps.S13
 
@@ -9,9 +10,12 @@ agrees with it), and otherwise the first reason it fails, as a category and a de
 `secCheck` and the generic `Cfg.checkEdgeSplit`.  `Pre.why r h` is `none` exactly when
 `Pre.check r h` holds, and otherwise the first of the four early passes whose checker refuses, with
 the section and the function it lists first; for `keccak_words` the function is the first pair
-`S11a.whyFunc` refuses, with the reason it gives (`Pre.whyKeccakWords`).  Nothing here is proved or
+`S11a.whyFunc` refuses, with the reason it gives (`Pre.whyKeccakWords`).  `Mem.why m h₀` is the same
+for the three steps of the memory legalization (`Mem.check m h₀`): the first step whose checker
+refuses, `legalize_edge_split`, `mem_legalize` (the composite step: the rewrite and its cleanup) or
+`raw_memory_cleanup`, with the section and the first function it lists.  Nothing here is proved or
 used by a theorem: the tests and the corpus counts (`scripts/S13Count.lean`,
-`scripts/PreCount.lean`) print it.
+`scripts/PreCount.lean`, `scripts/MemCount.lean`) print it.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.S13
@@ -88,6 +92,13 @@ def whyKeccakWords (h : H.Object) (c : Changed) : Option (String × String) :=
   ((whyKeccakSec h.init c.init).map fun d => ("init", d)) <|>
     ((whyKeccakSec h.runtime c.runtime).map fun d => ("runtime", d))
 
+/-- A pass whose checker refused (`ok` is false): its name, then the section and the name of the first
+    function it lists (empty if it lists none). -/
+def whyChanged (pass : String) (ok : Bool) (c : Changed) : Option (String × String × String) :=
+  if ok then none
+  else some (((c.init.head?.map fun f => (pass, "init", f.name)) <|>
+    (c.runtime.head?.map fun f => (pass, "runtime", f.name))).getD (pass, "", ""))
+
 /-- Why `check r h` fails: the first pass whose checker refuses, as its name, then the section and
     the name of the first function it lists (empty if it lists none); for `keccak_words`, the
     function and the reason `S11a` gives. -/
@@ -95,13 +106,24 @@ def why (r : Rec) (h : H.Object) : Option (String × String × String) :=
   let h₃ := r.unitErasure.before h
   let h₂ := r.promoteMallocs.before h₃
   let h₁ := r.keccakWords.before h₂
-  let refused (pass : String) (ok : Bool) (c : Changed) : Option (String × String × String) :=
-    if ok then none
-    else some (((c.init.head?.map fun f => (pass, "init", f.name)) <|>
-      (c.runtime.head?.map fun f => (pass, "runtime", f.name))).getD (pass, "", ""))
-  refused "fold_fresh" (checkFoldFresh h₁ r.foldFresh) r.foldFresh <|>
+  whyChanged "fold_fresh" (checkFoldFresh h₁ r.foldFresh) r.foldFresh <|>
     ((whyKeccakWords h₂ r.keccakWords).map fun (sec, d) => ("keccak_words", sec, d)) <|>
-    refused "promote_mallocs" (checkPromoteMallocs h₃ r.promoteMallocs) r.promoteMallocs <|>
-    refused "unit_erasure" (checkUnitErasure h r.unitErasure) r.unitErasure
+    whyChanged "promote_mallocs" (checkPromoteMallocs h₃ r.promoteMallocs) r.promoteMallocs <|>
+    whyChanged "unit_erasure" (checkUnitErasure h r.unitErasure) r.unitErasure
 
 end Fe.Sonatina.Stage3.Place.Pre
+
+namespace Fe.Sonatina.Stage3.Place.Mem
+
+open Fe.Sonatina.H
+
+/-- Why `check m h₀` fails: the first step whose checker refuses, as its name (`mem_legalize` is the
+    composite step), then the section and the name of the first function it lists. -/
+def why (m : Rec) (h₀ : H.Object) : Option (String × String × String) :=
+  let h₂ := m.rawMemoryCleanup.before h₀
+  let h₁ := m.memLegalize.before h₂
+  Pre.whyChanged "legalize_edge_split" (checkLegalizeEdgeSplit h₁ m.legalizeEdgeSplit) m.legalizeEdgeSplit <|>
+    Pre.whyChanged "mem_legalize" (checkMemLegalize h₂ m.memLegalize) m.memLegalize <|>
+    Pre.whyChanged "raw_memory_cleanup" (checkRawMemoryCleanup h₀ m.rawMemoryCleanup) m.rawMemoryCleanup
+
+end Fe.Sonatina.Stage3.Place.Mem
