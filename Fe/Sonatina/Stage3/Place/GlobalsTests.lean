@@ -240,4 +240,20 @@ def d16 : List UInt8 := [0xff, 0xfe, 0x01, 0x02, 0x00, 0x00, 0x11, 0x11, 0x11, 0
     { hs with module := { hs.module with globals := m.globals }, symbols := hs.symbols ++ tbl }
   if s'.embedsGlobals h' then fail "the bytes in the other section: accepted"
 
+-- What `GlobalsRead` gives a reader of a word inside a global: with `embedsGlobals` the range of the
+-- global lies inside the code, so the address `off + k` does not wrap modulo `2 ^ 256`, and the
+-- window of the global's bytes at `(off + k) % 2 ^ 256`, which is where `evm_code_load` reads, is
+-- the window at `off + k`.
+example {hs : HSection} {code : ByteArray} {codeSize : Nat}
+    (he : hs.embedsGlobals code codeSize = true) (hcode : code.size < 2 ^ 256)
+    {g : HGlobal} (hg : g ∈ hs.module.globals) {off size : Nat}
+    (hsym : hs.ctx.symbol g.name = some (off, size)) {k n : Nat} (hkn : k + n ≤ size) :
+    ∃ bs, encodeGlobal hs.module.structs g.ty g.init = some bs ∧
+      ∀ args : ByteArray, (code ++ args).readWithPadding ((off + k) % 2 ^ 256) n =
+        bs.extract k (k + n) := by
+  obtain ⟨hrange, bs, hbs, hread⟩ := globalsRead_window (HSection.globalsRead_of_embeds he) hg hsym hkn
+  have hlt : off + k < 2 ^ 256 := by omega
+  rw [Nat.mod_eq_of_lt hlt]
+  exact ⟨bs, hbs, hread⟩
+
 end Fe.Sonatina.Stage3.Place.GlobalsTests
