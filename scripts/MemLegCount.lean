@@ -8,7 +8,8 @@ import Fe.Sonatina.Stage3.Steps.MemLegRead
 legalization changed (`pairsOfSidecar`: its text after `legalize_edge_split` against its text after
 `mem_cleanup`) is run through `MemLeg.whyFunc` with the section's struct types.  Prints one line
 per rejected function, `path<TAB>section<TAB>function<TAB>reason`, a line per sidecar that could
-not be read, and then per `ROOT`: the sidecars, the functions accepted and rejected, each distinct
+not be read, a line `all accepted<TAB>path<TAB>n functions` per sidecar all of whose changed
+functions are accepted and `no changed function<TAB>path` per sidecar with none, and then per `ROOT`: the sidecars, the functions accepted and rejected, each distinct
 rejection reason with a count and one example, and the sidecars all of whose changed functions are
 accepted (at least one).
 -/
@@ -47,8 +48,12 @@ def main (roots : List String) : IO Unit := do
               rej := rej + 1; sideRej := sideRej + 1
               IO.println s!"{p}\t{sec.name}\t{pr.name}\t{why}"
               reasons := bump reasons (why.take 100).toString s!"{p} {sec.name} {pr.name}"
-        if sideRej == 0 && sideAcc > 0 then allAcc := allAcc + 1
-        if sideRej == 0 && sideAcc == 0 then noPairs := noPairs + 1
+        if sideRej == 0 && sideAcc > 0 then
+          allAcc := allAcc + 1
+          IO.println s!"all accepted\t{p}\t{sideAcc} functions"
+        if sideRej == 0 && sideAcc == 0 then
+          noPairs := noPairs + 1
+          IO.println s!"no changed function\t{p}"
     IO.println s!"# {root}: {paths.size} sidecars ({unreadable} unreadable), {acc} functions accepted, {rej} rejected"
     IO.println s!"# {root}: sidecars all of whose changed functions are accepted: {allAcc}; with no changed function: {noPairs}"
     for (k, n, x) in reasons do
