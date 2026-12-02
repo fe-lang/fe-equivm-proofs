@@ -1,5 +1,6 @@
 import Fe.Sonatina.Cfg.HInst
 import Fe.Sonatina.Stage3.Place.Deploy
+import Fe.Sonatina.Stage3.Place.Globals
 
 /-!
 # Slice 2a: the last edge split (S13), on H (`s3/slice2/PLAN.md` §4)
@@ -97,6 +98,32 @@ theorem secCheck_sound {S S' : HSection} (h : secCheck S S' = true) : StepRefine
 theorem check_sound {h h' : H.Object} (he : check h h' = true) : ObjRefines h h' := by
   simp only [check, Bool.and_eq_true] at he
   exact ObjRefines.of_steps (secCheck_sound he.1) (secCheck_sound he.2)
+
+/-- The code reads each global of the section `S'` at its symbol (`GlobalsRead`), and `secCheck S S'`
+    gives `S` the same globals, struct types and symbols (the three things `GlobalsRead` reads: the
+    globals, `encodeGlobal`'s struct table, and `HSection.ctx`'s symbol lookup), so the code
+    reads those of `S`. -/
+theorem secCheck_globalsRead {S S' : HSection} {code : ByteArray} (h : secCheck S S' = true)
+    (hr : S'.GlobalsRead code) : S.GlobalsRead code := by
+  simp only [secCheck, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨-, hsym⟩, hstr⟩, -⟩, hglob⟩, -⟩ := h
+  intro g hg off size hsy
+  have hsy' : S'.ctx.symbol g.name = some (off, size) := by
+    unfold HSection.ctx at hsy ⊢
+    rw [hsym]
+    exact hsy
+  rw [← hstr]
+  exact hr g (hglob ▸ hg) off size hsy'
+
+/-- An accepted pair of objects: the code reads each global of the sections of `h'`, runtime and
+    constructor, at its symbol, so it does those of `h` (the same globals, struct types and symbol
+    tables).  With `embedsGlobals_read` this carries what the bytes embed from the object
+    after the last edge split to the one before it. -/
+theorem globalsRead_of_check {h h' : H.Object} {rc ic : ByteArray} (he : check h h' = true)
+    (hr : h'.runtime.GlobalsRead rc ∧ h'.init.GlobalsRead ic) :
+    h.runtime.GlobalsRead rc ∧ h.init.GlobalsRead ic := by
+  simp only [check, Bool.and_eq_true] at he
+  exact ⟨secCheck_globalsRead he.2 hr.1, secCheck_globalsRead he.1 hr.2⟩
 
 end S13
 
