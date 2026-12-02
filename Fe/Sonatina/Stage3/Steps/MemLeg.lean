@@ -1,12 +1,14 @@
 import Fe.Sonatina.Stage3.Steps.S11a
+import Fe.Sonatina.Stage3.Steps.S13
 import Fe.Sonatina.Cfg.DefinedH
 
 /-!
-# The memory legalization, tier 2a (`s3/memleg2a`)
+# The memory legalization, tier 2b (`s3/memleg2a`, `s3/memleg2b`)
 
 The check of the rewrite of aggregate values to memory slots (tier 1b: `agg.make` of scalar fields,
 scalar `extract_value` from a slot, an aggregate `mstore` of an `agg.make`; tier 2a: the aggregates
-below, which may have aggregate fields):
+below, which may have aggregate fields; tier 2b: aggregates loaded from memory and what derives
+from them):
 
 * `agg.make T a₀ … a_{m-1}` whose field `aᵢ` is a scalar operand, another aggregate (an `agg.make`,
   which is then flattened into its outer one, or an aggregate-result `extract_value` from a slot,
@@ -14,10 +16,17 @@ below, which may have aggregate fields):
   empty struct: nothing is stored);
 * `extract_value a j` of an aggregate `a` that has a slot: a scalar result is loaded from the leaf
   of the slot, an aggregate result gets a slot of its own and is copied leaf by leaf from `a`'s;
-* an aggregate `mstore dst a T` of any of these: its leaves are stored, or copied, into `dst`.
+* an aggregate `mstore dst a T` of any of these: its leaves are stored, or copied, into `dst`;
+* `r.T = mload addr T` of an aggregate type (tier 2b): the output loads, at that point, the demanded
+  leaves, in increasing leaf order, each by `g.*τ = gep addr 0 path; l.τ = mload g τ` (its
+  *snapshot*), and the aggregate has no slot.  An `extract_value` of a loaded aggregate or of a view
+  of one emits nothing: a scalar result is renamed to the load of its leaf (two results of one leaf
+  share a load, which is why the renaming of views is not injective), an aggregate result is a view
+  again.  A field of an `agg.make` or the value of an aggregate `mstore` that is a view is stored
+  from the snapshot loads.
 
-Not in the tier (rejected): an aggregate `mload` and anything made from one, `zero.T` with runtime
-leaves, aggregate `phi`s, parameters and returns, `insert_value`.
+Not in the tier (rejected): `zero.T` with runtime leaves, aggregate `phi`s (and so a loaded
+aggregate that has a slot), parameters and returns, `insert_value`.
 
 A value of an aggregate type is stored as its *runtime leaves*, the scalar values at its leaves in
 left-to-right order, one word each (`aggLeaves`); an empty struct has none, so a field after one is
@@ -571,9 +580,19 @@ def blocksOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
 /-- The ids a function names, as a set. -/
 def idSet (f : HFunc) : Steps.NatMap Unit := Steps.NatMap.ofList (f.ids.map fun x => (x, ()))
 
+/-- `hPre` with the skeleton and the dominator tree named once: the kernel evaluates a shared term
+    once, and `hPre`'s four occurrences of the skeleton and two of the tree cost about ten times as
+    much on the functions of FeERC20. -/
+def hPreShared (f : HFunc) : Bool :=
+  let sk := f.skel
+  let T := Steps.domTree sk
+  sk.cfgOk && T.valid sk && Steps.ssa sk T
+
+theorem hPreShared_eq (f : HFunc) : hPreShared f = hPre f := rfl
+
 /-- Why the pair `(f, f')` is rejected with the map `m`, if it is: `none` is acceptance. -/
 def whyWith (structs : List (String × List Ty)) (f f' : HFunc) (m : LegMap) : Option String :=
-  if !hPre f then some "the input is not in strict SSA form"
+  if !hPreShared f then some "the input is not in strict SSA form"
   else if f'.name ≠ f.name then some "function name"
   else if f'.params ≠ f.params then some "parameters differ"
   else if f'.rets ≠ f.rets then some "return types differ"
@@ -802,9 +821,12 @@ def checkFunc (structs : List (String × List Ty)) (f f' : HFunc) : Bool :=
 /-! ## Sections and objects -/
 
 /-- Each function of `pre`, as it stood before the legalization, is the function of its name in
-    `S'`, or `S'`'s is its legalization. -/
+    `S'`, or `S'`'s is its legalization.  The functions of `S'` are looked up through the buckets of
+    `S13.nameMap` (by the byte size of the name): the kernel compares the long mangled names only
+    within a bucket. -/
 def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool :=
-  pre.all fun f => match S'.module.func? f.name with
+  let M := S13.nameMap S'.module.funcs
+  pre.all fun f => match S13.lookupName M f.name with
     | none => false
     | some f' => decide (f' = f) || checkFunc S'.module.structs f f'
 

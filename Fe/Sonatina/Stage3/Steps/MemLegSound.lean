@@ -69,7 +69,13 @@ theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc}
     have hmem := List.mem_of_find?_eq_some hf
     have hfn : f.name = g := by simpa using List.find?_some hf
     have hok := List.all_eq_true.mp h f hmem
-    simp only [hfn, hg] at hok
+    have hok' : (match S'.module.func? g with
+        | none => false
+        | some f' => decide (f' = f) || checkFunc S'.module.structs f f') = true := by
+      simp only [hfn, S13.lookupName_nameMap] at hok
+      exact hok
+    simp only [hg] at hok'
+    replace hok := hok'
     rcases Bool.or_eq_true_iff.1 hok with hd | hc
     · have := of_decide_eq_true hd
       subst this

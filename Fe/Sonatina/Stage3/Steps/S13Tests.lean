@@ -25,8 +25,8 @@ and what it accepts (a function that two passes changed, texts of the first four
 object needs and that the handover reader cannot read, a step of `raw_memory_cleanup` at another
 profile, any number of steps in `mem_cleanup`).  The record of the memory legalization (`Mem.Rec`)
 is tested against the JSON, and `Mem.check` accepts three empty steps, accepts FeConstant's,
-FeScalarStore's and FeERC20's composite step (`MemLeg.checkUpdate`), refuses WETH9's with the reason
-`MemLeg.whyFunc` gives, refuses the composite step's functions in either other step, and refuses
+FeScalarStore's, FeERC20's and WETH9's composite step (`MemLeg.checkUpdate`), refuses the composite
+step's functions in either other step, and refuses
 mutants of FeConstant's composite step.  WETH9 (`Place/Tests/WETH9.O0.sidecar.json`) has a
 `keccak_words` step in each section: the reader reads it, `S13.check` accepts the split as before,
 and `Pre.check` accepts the step (S11a, `S11a.checkUpdate`, which agrees with `S11a.check` of the
@@ -1424,19 +1424,17 @@ order of `source_ir`, which is not the order of `lowered`: `HSection.update` put
 
 /-! ## `Mem.check`
 
-The composite step (`mem_legalize` with its cleanup) is checked by `MemLeg.checkUpdate` (tier 2a);
+The composite step (`mem_legalize` with its cleanup) is checked by `MemLeg.checkUpdate` (tier 2b);
 the other two steps accept only an empty step.  At `-O0` the composite step is the only step with
-functions in every fixture.  FeConstant, FeScalarStore, FeERC20 and Aborter (`never_returning_recv_returns`:
-`input` and `size`, review 53's examples) are accepted (as is StorageOther, which has no step).  WETH9 is
-refused at `mem_legalize`, at the first function its record lists whose pair `MemLeg.whyFunc` refuses, with the
-reason it gives: its `init` function `encode_calldata` is not the tier's windows (`terminator differs`: an
-aggregate `phi` or `mload` feeds it, which tier 2a rejects). -/
+functions in every fixture.  FeConstant, FeScalarStore, FeERC20, WETH9 and Aborter (`never_returning_recv_returns`:
+`input` and `size`, review 53's examples) are accepted (as is StorageOther, which has no step): WETH9's
+`init` function `encode_calldata` loads an aggregate, which tier 2a refused (`terminator differs`). -/
 
 /-- What `Mem.why` says of each fixture's record: `none` for an accepted one. -/
 def memVerdicts : List (String × Option (String × String × String)) :=
   [("FeConstant", none), ("FeScalarStore", none),
    ("FeERC20", none),
-   ("WETH9", some ("mem_legalize", "init", "encode_calldata: terminator differs")),
+   ("WETH9", none),
    ("StorageOther", none), ("Aborter", none)]
 
 #eval show IO Unit from do
