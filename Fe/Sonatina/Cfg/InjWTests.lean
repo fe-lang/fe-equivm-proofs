@@ -60,9 +60,9 @@ theorem SlotHolds.congr {st₁ st₂ : H.State} {b : Nat} {x : H.Val}
   ⟨hh.1.congr h, by rw [H.cellsAt_congr h]; exact hh.2⟩
 
 /-- A store of a value into a block with room for it. -/
-theorem Room.write_slot {st : H.State} {b : Nat} (hr : Room st b 32) (x : H.Val) :
-    SlotHolds (st.write (.at b 0) x.cells) b x :=
-  ⟨hr.write b 0 _, H.cellsAt_write_val st hr.1 (by have := hr.2; omega) x⟩
+theorem Room.write_slot {st : H.State} {b : Nat} (hr : Room st b 32) (x : H.Val)
+    (hx : x.isScalar = true) : SlotHolds (st.write (.at b 0) x.cells) b x :=
+  ⟨hr.write b 0 _, H.cellsAt_write_val st hr.1 (by have := hr.2; omega) x hx⟩
 
 theorem SlotHolds.load {st : H.State} {b : Nat} {x : H.Val} {ty : Ty} (hh : SlotHolds st b x)
     (hx : x.fits ty = true) (hty : H.Ty.value ty = true) : st.load b 0 ty = some x :=
@@ -134,7 +134,8 @@ theorem slot_survives_call {C' C : CallRel (HLang c I)}
       SlotRes w st'.blocks.size ty x o' o) := by
   obtain ⟨hs₁, -, hdom, hpriv⟩ := hs.alloc_left .alloca n addr fresh
   exact slot_call hC (hs₁.write_unmapped_left hdom hpriv 0 x.cells) hv hdom hpriv
-    ((Room.fresh st' .alloca n addr fresh hfl hn).write_slot x) hx hty hc
+    ((Room.fresh st' .alloca n addr fresh hfl hn).write_slot x
+      (H.Val.isScalar_of_fits hx)) hx hty hc
 
 /-- The slot is overwritten after the first call and the second call keeps the new contents. -/
 theorem slot_overwritten_survives_second_call {C' C : CallRel (HLang c I)}
@@ -152,7 +153,8 @@ theorem slot_overwritten_survives_second_call {C' C : CallRel (HLang c I)}
         ((∃ z, o₂ = .halt z ∧ (HLang c I).Excuse z) ∨ SlotRes w st'.blocks.size ty y o₂' o₂)) := by
   obtain ⟨hs₁, -, hdom, hpriv⟩ := hs.alloc_left .alloca n addr fresh
   obtain ⟨o₁, ho₁, hr₁⟩ := slot_call hC (hs₁.write_unmapped_left hdom hpriv 0 x.cells) hv hdom
-    hpriv ((Room.fresh st' .alloca n addr fresh hfl hn).write_slot x) hx hty hc₁
+    hpriv ((Room.fresh st' .alloca n addr fresh hfl hn).write_slot x
+      (H.Val.isScalar_of_fits hx)) hx hty hc₁
   refine ⟨o₁, ho₁, hr₁.imp id fun hr₁ => ?_⟩
   cases o₁ with
   | halt z => exact hr₁.elim
@@ -160,7 +162,7 @@ theorem slot_overwritten_survives_second_call {C' C : CallRel (HLang c I)}
     obtain ⟨w₁, hle, hpr, hv₁, hs₃, hn₁, hh₁, -⟩ := hr₁
     have hp₁ : w₁.priv st'.blocks.size = none := by rw [hpr]; exact hpriv
     obtain ⟨o₂, ho₂, hr₂⟩ := slot_call hC (hs₃.write_unmapped_left hn₁ hp₁ 0 y.cells)
-      (hle.vals hv₂) hn₁ hp₁ (hh₁.1.write_slot y) hy hty hc₂
+      (hle.vals hv₂) hn₁ hp₁ (hh₁.1.write_slot y (H.Val.isScalar_of_fits hy)) hy hty hc₂
     exact ⟨vs₁, st₁, rfl, o₂, ho₂, hr₂.imp id (SlotRes.mono hle hpr)⟩
 
 /-- An unchanged `alloca` on both sides between `alloc_left` and the write of the slot: the slot is
@@ -191,7 +193,8 @@ theorem slot_after_unchanged_alloca {C' C : CallRel (HLang c I)}
     have hp' : w'.priv st'.blocks.size = none := by rw [hpr]; exact hpriv
     obtain ⟨o, ho, hr'⟩ := slot_call hC (hst.write_unmapped_left hn' hp' 0 x.cells)
       (hle.vals hv) hn' hp'
-      (((Room.fresh st' .alloca n addr fresh hfl hn).alloc .alloca n₂ addr₂ fresh₂).write_slot x)
+      (((Room.fresh st' .alloca n addr fresh hfl hn).alloc .alloca n₂ addr₂ fresh₂).write_slot x
+        (H.Val.isScalar_of_fits hx))
       hx hty hc
     exact ⟨vs₂, st₂, hr, o, ho, hr'.imp id (SlotRes.mono hle hpr)⟩
 
@@ -199,7 +202,8 @@ theorem slot_after_unchanged_alloca {C' C : CallRel (HLang c I)}
     slot, unchanged, and the states stay related at the same world. -/
 theorem two_slots_field_writes {w : InjW} {st' st : H.State} (hs : StRelW w st' st)
     (n addr : Nat) (fresh : List UInt8) (hfl : fresh.length = n) (hn : 64 ≤ n)
-    (x₁ y₁ z : H.Val) {s₀ s₂ : H.State} {b₁ b₂ : Nat} (hb₁ : b₁ = st'.blocks.size)
+    (x₁ y₁ z : H.Val) (hx₁ : x₁.isScalar = true) (hy₁ : y₁.isScalar = true)
+    (hz : z.isScalar = true) {s₀ s₂ : H.State} {b₁ b₂ : Nat} (hb₁ : b₁ = st'.blocks.size)
     (hb₂ : b₂ = (st'.alloc .alloca n addr fresh).blocks.size)
     (h₀ : s₀ = (st'.alloc .alloca n addr fresh).alloc .alloca n addr fresh)
     (h₂ : s₂ = ((s₀.write (.at b₂ 0) z.cells).write (.at b₁ 0) x₁.cells).write (.at b₁ 32)
@@ -219,10 +223,10 @@ theorem two_slots_field_writes {w : InjW} {st' st : H.State} (hs : StRelW w st' 
   refine ⟨((hs₂.write_unmapped_left hdom₂ hpriv₂ 0 z.cells).write_unmapped_left hdom₁ hpriv₁ 0
     x₁.cells).write_unmapped_left hdom₁ hpriv₁ 32 y₁.cells, ?_, ?_, ?_⟩
   · rw [H.cellsAt_write_ne _ _ hne, H.cellsAt_write_ne _ _ hne]
-    exact H.cellsAt_write_val _ r₂.1 (by have := r₂.2; omega) z
+    exact H.cellsAt_write_val _ r₂.1 (by have := r₂.2; omega) z hz
   · rw [H.cellsAt_write_disjoint _ (t₂.1) _ (Or.inl (by omega))]
-    exact H.cellsAt_write_val _ (t₁.1) (by have := t₁.2; omega) x₁
-  · exact H.cellsAt_write_val _ t₂.1 (by have := t₂.2; omega) y₁
+    exact H.cellsAt_write_val _ (t₁.1) (by have := t₁.2; omega) x₁ hx₁
+  · exact H.cellsAt_write_val _ t₂.1 (by have := t₂.2; omega) y₁ hy₁
 
 /-- A callee entered at a world where its caller froze `S₁`, which freezes and unfreezes its own
     slots `S₂` around a call, returns above its entry world with the caller's blocks still frozen

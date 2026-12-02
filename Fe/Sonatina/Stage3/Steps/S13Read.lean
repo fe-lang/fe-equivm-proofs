@@ -18,9 +18,9 @@ machine IR's reader) does not read, so each that is read is read with `H.Parse.p
 one function of its text, and no declaration of any other kind.
 
 The IR before the end of `mem_cleanup` has aggregate values (`agg.make`, `extract_value`, aggregate
-`phi`, `mload` and `mstore`), which `H.Parse.parseSnapshot` does not read.  So the reader reads only
-what it needs for what is proved (`S13.check`, `Pre.check`): the text of each function as it stood
-just before `fold_fresh`, which is the output of the last of the first four passes that lists it,
+`phi`, `mload` and `mstore`), which `H.Parse.parseSnapshot` reads since H has aggregates, though
+what is proved (`S13.check`, `Pre.check`) is about scalar H.  So the reader reads only what it
+needs for what is proved: the text of each function as it stood just before `fold_fresh`, which is the output of the last of the first four passes that lists it,
 or else its `lowered` text.  The other texts, the ones of `lowered` and of the steps of the first
 four passes, are checked for their JSON shape only (`parseRawSnap`: the keys of a snapshot, a
 string `func` and `text`, a number `func_ref`, `insts` a list of lists of numbers) and kept as
@@ -111,8 +111,8 @@ def stepKinds (kind : String) : List String :=
 /-- What a section's record has of the first four passes, as strings: the functions as they were
     before the memory legalization (`lowered`) and, for each pass of `memKinds`, its steps in
     order, each as its kind and the functions it lists (`out` of each function step), in the
-    step's order.  The texts are in the dialect with aggregates, which the handover reader cannot
-    read; nothing is built from them. -/
+    step's order.  The texts are in the dialect with aggregates, which H reads but the proved
+    checks do not cover; nothing is built from them. -/
 structure MemRec where
   lowered : List RawSnap
   passes : List (List (String × List RawSnap))

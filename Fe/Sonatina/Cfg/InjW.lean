@@ -612,7 +612,9 @@ theorem stepInst_frame (c : H.Ctx) (I : ExecutionEnv) {U : Nat → Prop} {env : 
       simp only [H.stepInst]
       split
       · rename_i vs hvs
-        exact evmH_frame I (mapM_evalOp_safe hsafe args hvs) eop
+        split
+        · exact evmH_frame I (mapM_evalOp_safe hsafe args hvs) eop
+        · exact True.intro
       · exact True.intro
     | _ =>
       simp only [H.stepInst]
@@ -843,7 +845,7 @@ theorem fundInjW (c : H.Ctx) (I : ExecutionEnv) : (Rel.injW c I).Fund where
   env_mono hle he := hle.env he
   env_empty _ := fun k v hk => by simp at hk
   evalOp he h := evalOp_rel he h
-  bindV he hv h := bindVals_rel he hv h
+  bindV he hv h := bindVals_rel c.structs he hv h
   stmt he hs h := hstep_relW hs he h
   term he hs h := hterm_relW hs he h
 
@@ -977,7 +979,7 @@ theorem load_of_cells {st : H.State} {b o : Nat} {v : H.Val} {ty : Ty}
     st.load b o ty = some v := by
   have hw : (uInt256OfByteArray ⟨(v.cells.map (·.val st.addrOf)).toArray⟩).toNat =
       st.word v % 2 ^ 256 := by
-    rw [cells_val]
+    rw [cells_val _ _ (Val.isScalar_of_fits hv)]
     have : (⟨(wordBytes (st.word v)).toList.toArray⟩ : ByteArray) = wordBytes (st.word v) := by
       apply ByteArray.ext
       rw [Reasoning.Theory.byteArray_toList_eq]
@@ -987,6 +989,7 @@ theorem load_of_cells {st : H.State} {b o : Nat} {v : H.Val} {ty : Ty}
     (uInt256OfByteArray ⟨((st.cellsAt b o 32).map (·.val st.addrOf)).toArray⟩).toNat ty = some v
   rw [hc, hw]
   cases v with
+  | agg _ => simp [Val.fits] at hv
   | ptr b₁ o₁ =>
     rw [Cfg.fragsOf_of_eq (cs := (Val.ptr b₁ o₁).cells) (b := b₁) (o := o₁) rfl]
     cases ty with
@@ -1017,10 +1020,10 @@ theorem load_of_cells {st : H.State} {b o : Nat} {v : H.Val} {ty : Ty}
 
 /-- After a typed store of a value within a block, the 32 cells there are the value's. -/
 theorem cellsAt_write_val (st : H.State) {b o : Nat} (hb : b < st.blocks.size)
-    (hsz : o + 32 ≤ st.blocks[b].bytes.size) (v : H.Val) :
+    (hsz : o + 32 ≤ st.blocks[b].bytes.size) (v : H.Val) (hv : v.isScalar = true) :
     (st.write (.at b o) v.cells).cellsAt b o 32 = v.cells := by
-  have h := cellsAt_write_self st hb v.cells (by rw [cells_length]; exact hsz)
-  rwa [cells_length] at h
+  have h := cellsAt_write_self st hb v.cells (by rw [cells_length v hv]; exact hsz)
+  rwa [cells_length v hv] at h
 
 /-- A cell outside the written window is unchanged. -/
 theorem cell_write_disjoint (st : H.State) (b o : Nat) (cs : List MByte) {i : Nat}
@@ -1072,6 +1075,6 @@ theorem write_bytes_size_get (st : H.State) (b o : Nat) (cs : List MByte) {b' : 
 theorem load_write_cells (st : H.State) {b o : Nat} (hb : b < st.blocks.size)
     (hsz : o + 32 ≤ st.blocks[b].bytes.size) {v : H.Val} {ty : Ty} (hv : v.fits ty = true)
     (hty : Ty.value ty = true) : (st.write (.at b o) v.cells).load b o ty = some v :=
-  load_of_cells (cellsAt_write_val st hb hsz v) hv hty
+  load_of_cells (cellsAt_write_val st hb hsz v (Val.isScalar_of_fits hv)) hv hty
 
 end Fe.Sonatina.H

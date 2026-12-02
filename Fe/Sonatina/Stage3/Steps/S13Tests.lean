@@ -1029,8 +1029,8 @@ def editSection (sec : String) (f : Json → Json) : Json → Json :=
 /-! ## The first four passes: shape only, texts kept
 
 A snapshot of `lowered` or of a step of the four passes of the memory legalization is checked for its
-JSON shape and kept as strings (`PreSteps.mem`): its text has aggregate instructions that the
-handover reader cannot read.  What is read is each function's text just before `fold_fresh`, the
+JSON shape and kept as strings (`PreSteps.mem`): its text has aggregate instructions, which the
+handover reader reads since H has aggregates, but nothing here needs.  What is read is each function's text just before `fold_fresh`, the
 last that the four passes list, else its `lowered` text. -/
 
 #eval show IO Unit from do
@@ -1067,26 +1067,27 @@ last that the four passes list, else its `lowered` text. -/
     | .ok f => unless pre.beforeFold.find? (·.name == s.name) == some f do fail s!"{s.name}: the text before fold_fresh"
     | .error e => fail s!"{s.name}: the text before fold_fresh: {e}"
   unless pre.beforeFold.map (·.name) == pre.mem.lowered.map (·.name) do fail "the functions before fold_fresh"
-  -- an aggregate in a text that is not the one before `fold_fresh`: read, whatever the text is
+  -- an instruction the handover reader does not read, in a text that is not the one before
+  -- `fold_fresh`: read, whatever the text is
   let agg (t : String) : String :=
-    t.replace "block0:\n" "block0:\n        v9999.@layout_0 = agg.make @layout_0 1.i256;\n"
-  for (what, e) in [("an aggregate in the first output of mem_legalize", editStep 1 0 agg),
+    t.replace "block0:\n" "block0:\n        v9999.i256 = frobnicate 1.i256;\n"
+  for (what, e) in [("an unreadable instruction in the first output of mem_legalize", editStep 1 0 agg),
       ("no function in it", editStep 1 0 fun _ => ""),
       ("a declaration before it", editStep 1 0 ("target = \"evm-ethereum-osaka\"\n" ++ ·)),
-      ("an aggregate in the first output of dead_slots", editStep 2 0 agg),
-      ("an aggregate in the lowered text of a function mem_legalize lists", editLoweredOf "input" agg),
+      ("an unreadable instruction in the first output of dead_slots", editStep 2 0 agg),
+      ("an unreadable instruction in the lowered text of a function mem_legalize lists", editLoweredOf "input" agg),
       ("an unreadable lowered text of a function mem_legalize lists", editLoweredOf "input" (· ++ "x")),
       ("ids that do not match in the first output of mem_legalize",
         editStepSnap 1 0 (modObj "insts" fun _ => .arr #[]))] do
     unless (read e).isOk do fail s!"{what}: not read"
-  -- the text before `fold_fresh` is read: an aggregate in the last output of `mem_adce` (the first
-  -- function its step lists), or in the `lowered` text of a function no pass lists, or a
-  -- legalization with no cleanup; the error names the pass, the step and the function
+  -- the text before `fold_fresh` is read: an unreadable instruction in the last output of `mem_adce`
+  -- (the first function its step lists), or in the `lowered` text of a function no pass lists;
+  -- the error names the pass, the step and the function
   let adce0 := ((((record.getObjValD "passes").getArrVal? 2 |>.toOption.getD .null).getObjValD "steps"
     |>.getArrVal? 1 |>.toOption.getD .null).getObjValD "funcs" |>.getArrVal? 0 |>.toOption.getD .null)
     |>.getObjValD "out" |>.getObjValAs? String "func" |>.toOption.getD ""
   let fromAdce := s!"the text before fold_fresh, from pass mem_cleanup, step mem_adce, function {adce0}: "
-  errorsWith "an aggregate in the last output of mem_adce" (fromAdce ++ "unsupported instruction agg.make")
+  errorsWith "an unreadable instruction in the last output of mem_adce" (fromAdce ++ "unsupported instruction frobnicate")
     (read (editStep 2 1 agg))
   errorsWith "the same, an unreadable text" fromAdce (read (editStep 2 1 (· ++ "x")))
   errorsWith "ids that do not match in the last output of mem_adce"
@@ -1094,11 +1095,13 @@ last that the four passes list, else its `lowered` text. -/
     (read (editStepSnap 2 1 (modObj "insts" fun _ => .arr #[])))
   errorsWith "a last output of another function" (fromAdce ++ s!"snapshot of {adce0} holds other")
     (read (editStep 2 1 (·.replace s!"%{adce0}(" "%other(")))
-  errorsWith "an aggregate in the lowered text of a function no pass lists"
-    "the text before fold_fresh, from lowered, function contract_runtime_root_FeConstant: unsupported instruction agg.make"
+  errorsWith "an unreadable instruction in the lowered text of a function no pass lists"
+    "the text before fold_fresh, from lowered, function contract_runtime_root_FeConstant: unsupported instruction frobnicate"
     (read (editLowered agg))
+  -- (its text before `fold_fresh` is `mem_legalize`'s output, which has aggregates: it is read
+  -- and is not the section's function)
   errorsWith "a legalization with no cleanup"
-    "the text before fold_fresh, from pass mem_legalize, step mem_legalize, function input: unsupported instruction agg.make"
+    "runtime: input: an unchanged function differs from the section's"
     (read (editPass 2 (modObj "steps" fun _ => .arr #[])))
   -- a function twice in a step
   for (i, k) in [(1, "mem_legalize"), (2, "mem_cleanup")] do
