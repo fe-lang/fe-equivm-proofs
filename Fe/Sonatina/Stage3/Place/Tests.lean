@@ -4,7 +4,7 @@ import Fe.Sonatina.Stage3.Place.Sidecar
 /-!
 # Tests of the S14 check
 
-Real sections of corpus v15 (`-O0`, sidecar version 8), under the placement records the compiler
+Real sections of corpus v16 (`-O0`, sidecar version 9), under the placement records the compiler
 wrote into their sidecars, checked in the kernel, with mutants of the parsed records; `placeCheck`
 of a real sidecar whose modules declare another fixed memory limit or none; the reader of the
 record on small lowerings; and small hand-written sections, accepted, with a rejected mutant for each rule and
@@ -91,7 +91,7 @@ def placeCheckOf (text : String) : Except String Bool := do
 /-- JSON written with `'` for `"`. -/
 def q (s : String) : String := s.replace "'" "\""
 
-/-- A section lowering with one function `f`, as version 8 writes it, with the given `allocas`,
+/-- A section lowering with one function `f`, as version 9 writes it, with the given `allocas`,
     `mallocs` and `frame.stable`. -/
 def lowering (allocas mallocs stable : String) : String := q s!"
 \{'arena_base': 160, 'fixed_slot_spills': true, 'funcs': [\{'name': 'f',

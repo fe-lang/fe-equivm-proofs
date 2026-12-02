@@ -8,9 +8,9 @@ import Fe.Sonatina.Stage3.Steps.Slice3a
 
 `s13_fixture name "sidecar"` defines `name.before` and `name.after : H.Object`, the object before
 the last edge split (`S13.objectsOf`) and the handover object `source_ir` gives, and `name.pre :
-Pre.Rec`, the record of the four earlier passes, from a sidecar file of version 8 (path from the
+Pre.Rec`, the record of the four earlier passes, from a sidecar file of version 9 (path from the
 project root).  `FeConstant.s13_runtime`: the kernel decides `S13.secCheck` of FeConstant's runtime
-section (corpus v15, `-O0`; 52 functions, 5 of them split), and `FeERC20.s13_runtime` of FeERC20's
+section (corpus v16, `-O0`; 52 functions, 5 of them split), and `FeERC20.s13_runtime` of FeERC20's
 (125 functions, 11 of them split): the kernel's type checking takes about 0.6 s and 2.4 s
 (`s3/slice2/HANDOFF.md`, "Review 38 follow-ups", has the measurements).
 

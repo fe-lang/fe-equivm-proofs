@@ -1,7 +1,7 @@
 import Fe.Sonatina.Stage3.Steps.S11a
 import Fe.Sonatina.H.Parse
 
-/-! Counts the `keccak_words` steps of sidecars (version 8) that `S11a.checkFunc` accepts: the
+/-! Counts the `keccak_words` steps of sidecars (version 9) that `S11a.checkFunc` accepts: the
 function of each step as `pre_machine_steps` has it before the pass and the pass's output. -/
 
 open Lean Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place

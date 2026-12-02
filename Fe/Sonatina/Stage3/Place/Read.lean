@@ -2,7 +2,7 @@ import Fe.Sonatina.Stage3.Place.Record
 import Fe.Sonatina.Parse
 
 /-!
-# Reading the placement record from a sidecar (version 8)
+# Reading the placement record from a sidecar (version 9)
 
 `readPlacement` reads the placement record of a section from its `lowering` JSON, as the
 compiler writes it (format note `s3/placement-record-format.md`), and `placementOf` from a
@@ -106,7 +106,7 @@ def readFuncRec (f : Json) : Except String (FuncRec × List (Nat × Nat)) := do
             reserves := (scratch :: stable.toList).filter fun (lo, hi) => lo != hi
             blockMap := some blockMap }, allocas.map (·.2))
 
-/-- The placement record of a section, from its `lowering` JSON (sidecar version 8). -/
+/-- The placement record of a section, from its `lowering` JSON (sidecar version 9). -/
 def readPlacement (lowering : Json) : Except String Placement := do
   let fs ← (← lowering.getObjValAs? (Array Json) "funcs").toList.mapM readFuncRec
   Parse.distinctNames "placement record" (fs.map (·.1.name))
@@ -115,12 +115,12 @@ def readPlacement (lowering : Json) : Except String Placement := do
                        fixedSlots := ← lowering.getObjValAs? Bool "fixed_slot_spills" }
            words := fs.map fun (fr, ws) => (fr.name, ws) }
 
-/-- The placement record of section `sec` of the sidecar `text`, which must be of version 8
-    (earlier versions have none, and versions 6 and 7 are no longer read). -/
+/-- The placement record of section `sec` of the sidecar `text`, which must be of version 9
+    (earlier versions have none, and versions 6, 7 and 8 are no longer read). -/
 def placementOf (text sec : String) : Except String Placement := do
   let json ← Json.parse text
   let version ← json.getObjValAs? Nat "version"
-  unless version == 8 do throw s!"sidecar version {version} has no placement record"
+  unless version == 9 do throw s!"sidecar version {version} has no placement record"
   let some s := (← json.getObjValAs? (Array Json) "sections").find?
       (·.getObjValAs? String "name" == .ok sec)
     | throw s!"no section {sec}"
