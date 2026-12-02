@@ -39,7 +39,7 @@ optimization and a section's IR before machine lowering are `none` where they ar
 subset, and a model of either level is then stuck.
 
 `parseMachineSteps` reads a section lowering's record of machine steps (`machine_steps`, design
-§3.1), which versions 5, 6 and 7 have in every section's lowering and version 4 in none.  It reads
+§3.1), which versions 5 and 8 have in every section's lowering and version 4 in none.  It reads
 the record strictly: every key the writer (`SidecarMachineSteps` of Fe's `sidecar.rs`) writes must
 be there, a key it does not write is an error, and so are a step kind outside `StepKind.all`, a
 `profile` outside `profiles` and a function twice in the lowered functions or in one step.  Each
@@ -902,12 +902,13 @@ def parseSectionModule (text : String) : P Module := do
 
 /-- The sidecar versions this reader reads: 5 adds `machine_steps` to a section's lowering
     (`parseMachineSteps`), 6 the placement record (`Place.readPlacement`), 7 the record of the
-    steps before the last edge split (`pre_machine_steps`, `Stage3/Steps/S13Read.lean`).  Version
-    6 is no longer read: the chain's Stage 3 reads version 7 only. -/
-def sidecarVersions : List Nat := [4, 5, 7]
+    steps before the last edge split (`pre_machine_steps`), 8 makes that record five passes: the
+    four before the split as well as the split (`Stage3/Steps/S13Read.lean`).  Versions 6 and 7
+    are no longer read: the chain's Stage 3 reads version 8 only. -/
+def sidecarVersions : List Nat := [4, 5, 8]
 
 /-- The keys of a sidecar's JSON object, as `fe build --emit sidecar` writes them (`sidecar.rs`):
-    every sidecar of corpus v14 and every fixture has exactly these, and the readers reject any
+    every sidecar of corpus v15 and every fixture has exactly these, and the readers reject any
     other (`Steps.Schemas.exactKeys`), as they do for the record of machine steps. -/
 def sidecarKeys : List String := ["version", "object", "ir", "sections"]
 
@@ -918,12 +919,12 @@ def sectionKeys : List String := ["name", "bytecode", "symbols", "lowering"]
 def symbolKeys : List String := ["symbol", "offset", "size"]
 
 /-- The keys of a section's `lowering` in a sidecar of `version` (one of `sidecarVersions`): version
-    5 adds `machine_steps` to version 4's, and 7 adds the placement record's `fixed_slot_spills`
+    5 adds `machine_steps` to version 4's, and 8 adds the placement record's `fixed_slot_spills`
     and `pre_machine_steps`. -/
 def loweringKeys (version : Nat) : List String :=
   ["code_size", "arena_base", "dyn_base", "entry_free_ptr", "funcs", "units", "redirects",
    "source_ir", "machine_ir"] ++ (if version ≥ 5 then ["machine_steps"] else [])
-    ++ (if version ≥ 7 then ["fixed_slot_spills", "pre_machine_steps"] else [])
+    ++ (if version ≥ 8 then ["fixed_slot_spills", "pre_machine_steps"] else [])
 
 /-- The symbol table of a sidecar's section `s`, as `(symbol, offset, size)`: each entry has the
     keys of `symbolKeys`, and no symbol is there twice (`lookup` finds the first). -/
@@ -950,12 +951,12 @@ def sidecarSections (json : Json) : P (Nat × Array Json) := do
     "a section"
   return (version, sections)
 
-/-- A section's lowering, in a sidecar of version `version`: versions 5 and 7 have a record of
+/-- A section's lowering, in a sidecar of version `version`: versions 5 and 8 have a record of
     machine steps (`machine_steps`), which must be there and be read, version 4 none, whose
     lowering then has the empty record.  The lowering has exactly the keys of `loweringKeys`.
-    Version 7's placement record is read by
-    `Place.readPlacement` (`Stage3/Place/Read.lean`), and its record of the steps before the last
-    edge split (`pre_machine_steps`) by `Stage3/Steps/S13Read.lean`, not here. -/
+    Version 8's placement record is read by
+    `Place.readPlacement` (`Stage3/Place/Read.lean`), and its record of the five passes before the
+    section's `source_ir` (`pre_machine_steps`) by `Stage3/Steps/S13Read.lean`, not here. -/
 def parseLowering (version : Nat) (json : Json) : P Lowering := do
   let funcs ← (← json.getObjValAs? (Array Json) "funcs").toList.mapM fun f => do
     let blocks ← (← f.getObjValAs? (Array Json) "blocks").toList.mapM fun b => do

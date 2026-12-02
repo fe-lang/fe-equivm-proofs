@@ -7,7 +7,7 @@ import Fe.Sonatina.Steps.Machine
 # The S14 check on sidecars
 
 `lake lean scripts/Place.lean -- --run scripts/Place.lean SIDECAR SECTION`: the first rule
-`Place.diagnose` reports for the section of a version-7 sidecar under its placement record
+`Place.diagnose` reports for the section of a version-8 sidecar under its placement record
 (`placementOf`), or `accepted`, or why the record cannot be read (`reader: …`); then how the
 record's `alloca` words compare with the sizes of the `alloca`s' types (`words`).
 

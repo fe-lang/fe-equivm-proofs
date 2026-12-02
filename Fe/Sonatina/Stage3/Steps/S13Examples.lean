@@ -6,12 +6,15 @@ import Fe.Sonatina.Stage3.Steps.S13Read
 # S13 in the kernel
 
 `s13_fixture name "sidecar"` defines `name.before` and `name.after : H.Object`, the object before
-the last edge split (`S13.objectBefore`) and the handover object `source_ir` gives, from a sidecar
-file of version 7 (path from the project root).  `FeConstant.s13_runtime`: the kernel decides
-`S13.secCheck` of FeConstant's runtime section (corpus v14, `-O0`; 52 functions, 5 of them split),
-and `FeERC20.s13_runtime` of FeERC20's (125 functions, 11 of them split): the kernel's type
-checking takes about 0.6 s and 2.4 s (`s3/slice2/HANDOFF.md`, "Review 38 follow-ups", has the
-measurements).
+the last edge split (`S13.objectsOf`) and the handover object `source_ir` gives, and `name.pre :
+Pre.Rec`, the record of the four earlier passes, from a sidecar file of version 8 (path from the
+project root).  `FeConstant.s13_runtime`: the kernel decides `S13.secCheck` of FeConstant's runtime
+section (corpus v15, `-O0`; 52 functions, 5 of them split), and `FeERC20.s13_runtime` of FeERC20's
+(125 functions, 11 of them split): the kernel's type checking takes about 0.6 s and 2.4 s
+(`s3/slice2/HANDOFF.md`, "Review 38 follow-ups", has the measurements).
+
+`FeConstant.pre_check`: FeConstant's four early passes changed nothing, so `FeConstant.pre` is four
+empty pairs of lists and the kernel decides `Pre.check` by reading them.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.S13.Examples
@@ -22,13 +25,17 @@ private def defConst (name : Name) (ty val : Expr) : CommandElabM Unit :=
   liftCoreM <| addAndCompile <| .defnDecl
     { name, levelParams := [], type := ty, value := val, hints := .abbrev, safety := .safe }
 
+deriving instance Lean.ToExpr for Pre.Changed
+deriving instance Lean.ToExpr for Pre.Rec
+
 /-- `s13_fixture name "sidecar"`. -/
 elab "s13_fixture " name:ident path:str : command => do
   let text ← IO.FS.readFile path.getString
-  match objectBefore text with
+  match objectsOf text with
   | .error e => throwError "{path.getString}: {e}"
-  | .ok (h, h') =>
+  | .ok (r, h, h') =>
     let n := (← getCurrNamespace) ++ name.getId
+    defConst (n ++ `pre) (mkConst ``Pre.Rec) (toExpr r)
     defConst (n ++ `before) (mkConst ``H.Object) (toExpr h)
     defConst (n ++ `after) (mkConst ``H.Object) (toExpr h')
 
@@ -39,6 +46,13 @@ s13_fixture FeConstant "Fe/Sonatina/Stage3/Steps/S13Tests/FeConstant.O0.sidecar.
 
 theorem FeConstant.s13_runtime :
     secCheck FeConstant.before.runtime FeConstant.after.runtime = true := by
+  decide +kernel
+
+/-- No pass before the split changed a function of FeConstant: the kernel reads the four pairs of
+empty lists. -/
+theorem FeConstant.pre_check : Pre.check FeConstant.pre = true := by decide +kernel
+
+theorem FeConstant.s13_check : check FeConstant.before FeConstant.after = true := by
   decide +kernel
 
 s13_fixture FeERC20 "Fe/Sonatina/Stage3/Steps/S13Tests/FeERC20.O0.sidecar.json"

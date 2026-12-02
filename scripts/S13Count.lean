@@ -5,8 +5,8 @@ import Fe.Sonatina.Stage3.Steps.S13Why
 # `S13.check` on a corpus
 
 `lake lean scripts/S13Count.lean -- --run scripts/S13Count.lean ROOT…`: for each sidecar
-(`*.sidecar.json`, version 7) under each `ROOT`, read the handover object and the object before
-the last edge split (`S13.objectBefore`) and run `S13.check` on each section.  Prints one line per
+(`*.sidecar.json`, version 8) under each `ROOT`, read the handover object and the object before
+the last edge split (`S13.objectsOf`) and run `S13.check` on each section.  Prints one line per
 section, `path<TAB>section<TAB>verdict<TAB>detail<TAB>changed functions`, where the verdict is
 `accepted`, the first reason `S13.why` gives, `reader error` (the sidecar or its record cannot be
 read: both sections), or `DISAGREES` (`secWhy` and `secCheck` differ: a bug of the diagnostic);
@@ -23,9 +23,9 @@ structure Row where
   changed : Nat
 
 def rowsOf (path text : String) : List Row :=
-  match objectBefore text with
+  match objectsOf text with
   | .error e => [⟨path, "init", "reader error", e, 0⟩, ⟨path, "runtime", "reader error", e, 0⟩]
-  | .ok (h, h') =>
+  | .ok (_, h, h') =>
     [("init", h.init, h'.init), ("runtime", h.runtime, h'.runtime)].map fun (sec, S, S') =>
       let ch := (S'.module.funcs.filter fun f' => S.module.func? f'.name != some f').length
       match secWhy S S', secCheck S S' with

@@ -1,3 +1,4 @@
+import Fe.Sonatina.Stage3.Steps.Pre
 import Fe.Sonatina.Stage3.Steps.S13
 
 /-!
@@ -5,8 +6,10 @@ import Fe.Sonatina.Stage3.Steps.S13
 
 `S13.secWhy S S'` is `none` exactly when `S13.secCheck S S'` holds (`S13.Tests` tests that it
 agrees with it), and otherwise the first reason it fails, as a category and a detail, following
-`secCheck` and the generic `Cfg.checkEdgeSplit`.  Nothing here is proved or used by a theorem:
-the tests and the corpus count (`scripts/S13Count.lean`) print it.
+`secCheck` and the generic `Cfg.checkEdgeSplit`.  `Pre.why r` is `none` exactly when `Pre.check r`
+holds, and otherwise the first of the four early passes whose checker refuses, with the section and
+the function it lists first.  Nothing here is proved or used by a theorem: the tests and the corpus
+counts (`scripts/S13Count.lean`, `scripts/PreCount.lean`) print it.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.S13
@@ -65,3 +68,20 @@ def why (h h' : H.Object) : Option (String × String × String) :=
     ((secWhy h.runtime h'.runtime).map fun (c, d) => ("runtime", c, d))
 
 end Fe.Sonatina.Stage3.Place.S13
+
+namespace Fe.Sonatina.Stage3.Place.Pre
+
+open Fe.Sonatina.H
+
+/-- Why `check r` fails: the first pass whose checker refuses, as its name, then the section and the
+    name of the first function it lists (empty if it lists none). -/
+def why (r : Rec) : Option (String × String × String) :=
+  [("fold_fresh", checkFoldFresh r.foldFresh, r.foldFresh),
+   ("keccak_words", checkKeccakWords r.keccakWords, r.keccakWords),
+   ("promote_mallocs", checkPromoteMallocs r.promoteMallocs, r.promoteMallocs),
+   ("unit_erasure", checkUnitErasure r.unitErasure, r.unitErasure)].findSome? fun (pass, ok, c) =>
+    if ok then none
+    else some (((c.init.head?.map fun f => (pass, "init", f.name)) <|>
+      (c.runtime.head?.map fun f => (pass, "runtime", f.name))).getD (pass, "", ""))
+
+end Fe.Sonatina.Stage3.Place.Pre

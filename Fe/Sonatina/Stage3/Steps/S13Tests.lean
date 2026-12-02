@@ -5,14 +5,21 @@ import Fe.Sonatina.Stage3.Steps.S13Why
 # Tests of S13 (`s3/slice2/PLAN.md` §6 step 5)
 
 At the interpreter: `S13.check` on the real record of FeConstant, FeScalarStore and FeERC20 as
-corpus v14 writes them at `-O0` (`S13Tests/*.O0.sidecar.json`, sidecar version 7), both
-sections, accepts; mutants made by editing the objects the reader builds from the record (the
-record's `lowered` functions, or the functions of `source_ir`) are each rejected for the reason
-they should be (`S13.why`, among them a pre-split object whose fixed memory limit is not the
-output's); a hand-written pair with phis, and its mutants, as text; and the reader's own checks,
-and what it rejects (a profile the compiler does not write, a snapshot that declares anything but
-its function, a function or a section named twice).  The count over the whole `-O0` corpus is
-`scripts/S13Count.lean`.
+corpus v15 writes them at `-O0` (`S13Tests/*.O0.sidecar.json`, sidecar version 8), both
+sections, accepts, and so does `Pre.check` on the record of the four passes before the split (no
+step, and the object before `fold_fresh` is the one before the split); mutants made by editing the
+objects the reader builds from the record (the record's `lowered` functions, or the functions of
+`source_ir`) are each rejected for the reason they should be (`S13.why`, among them a pre-split
+object whose fixed memory limit is not the output's); a hand-written pair with phis, and its
+mutants, as text; and the reader's own checks, and what it rejects (version 7, a record with four
+passes, the passes in another order, a kind that is unknown or a machine pass's, a step of another
+kind than its pass, two steps, `func_behavior`, facts, an output that is not the section's function
+or a `lowered` text that differs from it, a profile the compiler does not write, a snapshot that
+declares anything but its function, a function or a section named twice), and what it accepts
+(a function that two passes changed).  WETH9 (`Place/Tests/WETH9.O0.sidecar.json`) has a
+`keccak_words` step in each section: the reader reads it, `S13.check` accepts the split as before,
+and `Pre.check` refuses it, naming the pass.  The counts over the whole corpus are
+`scripts/S13Count.lean` and `scripts/PreCount.lean`.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.S13.Tests
@@ -23,12 +30,20 @@ def fail {α : Type} (msg : String) : IO α := throw (IO.userError msg)
 
 def path (n : String) : String := s!"Fe/Sonatina/Stage3/Steps/S13Tests/{n}.O0.sidecar.json"
 
-/-- A fixture's text and the objects before and after the split. -/
-def load (n : String) : IO (String × H.Object × H.Object) := do
-  let text ← IO.FS.readFile (path n)
-  match objectBefore text with
-  | .ok (h, h') => pure (text, h, h')
-  | .error e => fail s!"{n}: {e}"
+/-- WETH9 at `-O0`, which `Place/Tests` has: a `keccak_words` step in each section. -/
+def wethPath : String := "Fe/Sonatina/Stage3/Place/Tests/WETH9.O0.sidecar.json"
+
+/-- The text of a sidecar file and the record of its four early passes, the object before the split
+    and the object after it. -/
+def loadFile (file : String) : IO (String × Pre.Rec × H.Object × H.Object) := do
+  let text ← IO.FS.readFile file
+  match objectsOf text with
+  | .ok (r, h, h') => pure (text, r, h, h')
+  | .error e => fail s!"{file}: {e}"
+
+/-- A fixture's text, the record of its four early passes and the objects before and after the
+    split. -/
+def load (n : String) : IO (String × Pre.Rec × H.Object × H.Object) := loadFile (path n)
 
 /-- The functions of `S'` that are not `S`'s. -/
 def changed (S S' : HSection) : List HFunc :=
@@ -48,10 +63,14 @@ def rejects (what cat : String) (h h' : H.Object) : IO Unit := do
 
 #eval show IO Unit from do
   for (n, i, r) in [("FeConstant", 0, 5), ("FeScalarStore", 2, 6), ("FeERC20", 5, 11)] do
-    let (_, h, h') ← load n
+    let (_, pre, h, h') ← load n
     let (ci, cr) := ((changed h.init h'.init).length, (changed h.runtime h'.runtime).length)
     unless ci == i && cr == r do fail s!"{n}: {ci} changed init and {cr} runtime functions"
     accepts n h h'
+    -- no step before the split: the early check accepts, and the object before `fold_fresh` is `h`
+    unless Pre.check pre do fail s!"{n}: Pre.check rejects: {repr (Pre.why pre)}"
+    unless (Pre.why pre).isNone do fail s!"{n}: Pre.check accepts, but `Pre.why` gives {repr (Pre.why pre)}"
+    unless decide (pre.before h = h) do fail s!"{n}: the object before fold_fresh is not the one before the split"
 
 /-! ## Mutants of the real records -/
 
@@ -175,7 +194,7 @@ def mutants (get : H.Object → HSection) (set : H.Object → HSection → H.Obj
 /-- Every mutant of `n`'s section is rejected for its reason. -/
 def mutantsReject (n : String) (sec : String) (get : H.Object → HSection)
     (set : H.Object → HSection → H.Object) : IO Unit := do
-  let (_, h, h') ← load n
+  let (_, _, h, h') ← load n
   for (what, cat, m) in mutants get set h h' do
     let some (h₂, h'₂) := m | fail s!"{n} {sec}: no place for `{what}`"
     rejects s!"{n} {sec}: {what}" cat h₂ h'₂
@@ -330,43 +349,182 @@ def editRecord (sec : String) (f : Json → Json) : Json → Json :=
         else s)
     | j => j
 
-/-- The text of the first snapshot of the record's `lowered`, and of the first function the step
-    lists, edited by `f`. -/
+/-- The text of the first snapshot of the record's `lowered`, edited by `f`. -/
 def editLowered (f : String → String) : Json → Json := modObj "lowered" (modIdx 0 (modObj "text" (modStr f)))
-def editChanged (f : String → String) : Json → Json :=
-  modObj "passes" (modIdx 0 (modObj "steps" (modIdx 0 (modObj "funcs"
-    (modIdx 0 (modObj "out" (modObj "text" (modStr f))))))))
+
+/-- The record with its pass `i` edited by `f`. -/
+def editPass (i : Nat) (f : Json → Json) : Json → Json := modObj "passes" (modIdx i f)
+
+/-- The record with the text of the first function the step of pass `i` lists edited by `f`. -/
+def editOut (i : Nat) (f : String → String) : Json → Json :=
+  editPass i (modObj "steps" (modIdx 0 (modObj "funcs"
+    (modIdx 0 (modObj "out" (modObj "text" (modStr f)))))))
+
+/-- The text of the first function of the edge split's step (pass 4), edited by `f`. -/
+def editChanged (f : String → String) : Json → Json := editOut 4 f
+
+/-- The `lowered` snapshot of the function `n` of a record. -/
+def loweredSnap (rec : Json) (n : String) : Json :=
+  (((rec.getObjValD "lowered").getArr?.toOption.getD #[]).find?
+    (·.getObjValAs? String "func" == .ok n)).getD .null
+
+/-- The facts of a step without any. -/
+def noFacts : Json :=
+  Json.mkObj [("known_bits", .arr #[]), ("demanded_bits", .null), ("sccp", .null),
+    ("finite_loops", .arr #[]), ("gvn", .null), ("ranges", .null)]
+
+/-- A step of the pass `kind` that lists the snapshots `outs`. -/
+def stepOf (kind : String) (outs : List Json) : Json :=
+  Json.mkObj [("kind", .str kind), ("funcs", .arr (outs.map fun o =>
+    Json.mkObj [("out", o), ("facts", noFacts)]).toArray)]
+
+/-- The list `l` with its element `i` edited by `f`. -/
+def modAt {α : Type} (i : Nat) (f : α → α) (l : List α) : List α :=
+  l.mapIdx fun j x => if j == i then f x else x
 
 #eval show IO Unit from do
   let text ← IO.FS.readFile (path "FeConstant")
-  -- version 7 only, and the record must be there
-  errors "version 6" (objectBefore (text.replace "\"version\": 7" "\"version\": 6"))
-  errors "no record" (objectBefore (text.replace "\"pre_machine_steps\"" "\"pre_machine_steps_\""))
+  -- version 8 only (the reader's own check: the sidecar readers reject 7 too, below), and the record
+  -- must be there
+  for v in [4, 5, 6, 7, 9] do
+    errorsWith s!"version {v}" s!"sidecar version {v}: no record"
+      (objectsOf (text.replace "\"version\": 8" s!"\"version\": {v}"))
+  errors "no record" (objectsOf (text.replace "\"pre_machine_steps\"" "\"pre_machine_steps_\""))
   let .ok (pre, S') := preOf text "runtime" | fail "FeConstant: no record"
-  unless pre.lowered.length == 52 && pre.changed.length == 5 do
-    fail s!"FeConstant runtime: {pre.lowered.length} lowered, {pre.changed.length} changed"
+  unless pre.lowered.length == 52 && pre.changed.map (·.length) == [0, 0, 0, 0, 5] do
+    fail s!"FeConstant runtime: {pre.lowered.length} lowered, {pre.changed.map (·.length)} changed"
   unless (pre.before S').isOk do fail "FeConstant runtime: the record does not fit the section"
+  errorsWith "a record of four passes" "the record has 4 passes, not 5"
+    ({ pre with changed := pre.changed.drop 1 }.before S')
   -- a record that is not of the section
-  let c := pre.changed.head!
-  errors "an output that is not the section's function"
+  let c := pre.changed[4]!.head!
+  errorsWith "an output that is not the section's function" "the last to change it"
     (pre.before (replaceFunc S' c.name { c with rets := .unit :: c.rets }))
   let noLowered : PreSteps := { pre with lowered := pre.lowered.filter (·.name != c.name) }
-  errors "a changed function with no lowered text" (noLowered.before S')
+  errorsWith "a changed function with no lowered text" "with no `lowered` text" (noLowered.before S')
   let lacking : PreSteps :=
     { lowered := pre.lowered.drop 1
-      changed := pre.changed.filter fun f => f.name != pre.lowered[0]!.name }
-  errors "a function of the section the record lacks" (lacking.before S')
-  let u := (pre.lowered.filter fun f => !pre.changed.any (·.name == f.name)).head!
+      changed := pre.changed.map (·.filter fun f => f.name != pre.lowered[0]!.name) }
+  errorsWith "a function of the section the record lacks" "not in the record's `lowered`"
+    (lacking.before S')
+  let u := (pre.lowered.filter fun f => !pre.changed.any (·.any (·.name == f.name))).head!
   let differs : PreSteps := { pre with lowered := pre.lowered.map fun f =>
     if f.name == u.name then { f with rets := .unit :: f.rets } else f }
-  errors "an unchanged function that differs" (differs.before S')
-  -- the pre-split section is the record's lowered functions
-  let .ok S := pre.before S' | fail "unreachable"
+  errorsWith "an unchanged function that differs" s!"{u.name}: an unchanged function differs"
+    (differs.before S')
+  -- the section before the split is the record's lowered functions, and each pass's functions are
+  -- as they stood
+  let .ok (ins, S) := pre.before S' | fail "unreachable"
   unless S.module.funcs.length == pre.lowered.length && S.module.funcs.all pre.lowered.contains do
     fail "the section before the split is not the record's `lowered`"
+  unless ins.map (·.length) == [0, 0, 0, 0, 5] do fail "the functions each pass changed"
   -- a section with two functions of one name
   errorsWith "two functions of one name in source_ir" "a function twice"
     (pre.before { S' with module := { S'.module with funcs := S'.module.funcs ++ S'.module.funcs.take 1 } })
+  -- a function two passes changed: the version between them is the later pass's input, and nothing
+  -- else is asked of it, so the record is read; the last pass's output is the section's
+  let fl := (pre.lowered.find? (·.name == c.name)).get!
+  let x : HFunc := { fl with rets := .unit :: fl.rets }
+  let two : PreSteps := { pre with changed := modAt 1 (· ++ [x]) pre.changed }
+  let .ok (ins₂, S₂) := two.before S' | fail "a function two passes changed: not read"
+  unless ins₂.map (·.length) == [0, 1, 0, 0, 5] && ins₂[1]! == [fl] && ins₂[4]!.head? == some x &&
+      S₂.module.func? c.name == some x && ins₂[4]!.tail == ins[4]!.tail do
+    fail "a function two passes changed: the versions before each pass"
+  let swap (l : List HFunc) : List HFunc := l.map fun g => if g.name == c.name then x else g
+  let lastWrong : PreSteps := { pre with changed := modAt 4 swap (modAt 1 (· ++ [c]) pre.changed) }
+  errorsWith "the last pass to change a function leaves another version" "the last to change it"
+    (lastWrong.before S')
+
+#eval show IO Unit from do
+  let text ← IO.FS.readFile (path "FeConstant")
+  let .ok json := Json.parse text | fail "FeConstant: not JSON"
+  let read (f : Json → Json) := objectsOf (editRecord "runtime" f json).compress
+  let passes (f : Array Json → Array Json) : Json → Json :=
+    modObj "passes" fun | .arr ps => .arr (f ps) | j => j
+  unless (read id).isOk do fail "FeConstant: the unedited record is not read"
+  -- not five passes
+  errorsWith "four passes" "4 passes, not 5" (read (passes (·.pop)))
+  errorsWith "six passes" "6 passes, not 5" (read (passes fun ps => ps ++ ps.extract 0 1))
+  errorsWith "no pass" "0 passes, not 5" (read (passes fun _ => #[]))
+  -- five, not in the order of the compiler's
+  errorsWith "the first two passes exchanged" "the pass keccak_words stands where fold_fresh belongs"
+    (read (passes fun ps => #[ps[1]!, ps[0]!] ++ ps.extract 2 5))
+  errorsWith "the edge split first" "the pass edge_split stands where fold_fresh belongs"
+    (read (passes fun ps => #[ps[4]!] ++ ps.extract 0 4))
+  errorsWith "a pass twice" "the pass fold_fresh stands where keccak_words belongs"
+    (read (passes fun ps => #[ps[0]!, ps[0]!] ++ ps.extract 2 5))
+  -- a kind that is none of the five, and a machine pass's
+  errorsWith "an unknown kind" "the pass bogus stands where fold_fresh belongs"
+    (read (editPass 0 (modObj "kind" fun _ => .str "bogus")))
+  for k in ["cfg_cleanup", "scalar_canonicalize", "coalesce_copies"] do
+    errorsWith s!"the machine pass {k}" s!"the pass {k} stands where promote_mallocs belongs"
+      (read (editPass 2 (modObj "kind" fun _ => .str k)))
+  -- a step of another kind than its pass, a machine pass's too
+  for k in ["keccak_words", "fold_fresh", "cfg_cleanup", "bogus"] do
+    errorsWith s!"the step {k} in the edge split" s!"the step of the pass edge_split is {k}"
+      (read (editPass 4 (modObj "steps" (modIdx 0 (modObj "kind" fun _ => .str k)))))
+  -- two steps in a pass (a pass with a step, and one with none)
+  errorsWith "two steps in the edge split" "the pass edge_split has more than one step"
+    (read (editPass 4 (modObj "steps" dupFirst)))
+  let step := (((json.getObjValD "sections").getArrVal? 1 |>.toOption.getD .null).getObjValD "lowering"
+    |>.getObjValD "pre_machine_steps").getObjValD "passes" |>.getArrVal? 4 |>.toOption.getD .null
+    |>.getObjValD "steps" |>.getArrVal? 0 |>.toOption.getD .null
+  errorsWith "two steps in fold_fresh" "the pass fold_fresh has more than one step"
+    (read (editPass 0 (modObj "steps" fun _ => .arr #[step, step])))
+  -- `func_behavior` is null
+  for (i, k) in [(0, "fold_fresh"), (4, "edge_split")] do
+    for v in [Json.arr #[], .str "x", .num 0, .bool false] do
+      errorsWith s!"func_behavior {v.compress} in {k}" s!"the pass {k} has func_behavior"
+        (read (editPass i (modObj "func_behavior" fun _ => v)))
+  -- no facts
+  errorsWith "facts in the edge split's function step" "a function step of edge_split has facts"
+    (read (editPass 4 (modObj "steps" (modIdx 0 (modObj "funcs" (modIdx 0 (modObj "facts"
+      (modObj "known_bits" fun _ => .arr #[.arr #[.num 1, .num 0, .num 0]])))))))) 
+  -- the record is of the section: the output of the last pass that changed a function is the
+  -- section's function, and an unlisted function's `lowered` text is
+  errorsWith "an output that is not the section's function" "the last to change it"
+    (read (editOut 4 (·.replace "lt v1 4.i256" "lt v1 5.i256")))
+  errorsWith "an unlisted function whose lowered text differs"
+    "contract_recv_abi_FeConstant_2243657065: an unchanged function differs from the section's"
+    (read (modObj "lowered" (modIdx 1 (modObj "text" (modStr (·.replace "eq v1 0.i256" "eq v1 1.i256"))))))
+  errorsWith "a function of the section missing from lowered" "not in the record's `lowered`"
+    (read (modObj "lowered" fun | .arr xs => .arr (xs.extract 0 1 ++ xs.extract 2 xs.size) | j => j))
+  -- a snapshot the handover reader cannot read: the error says which pass and function
+  errorsWith "an unreadable snapshot of lowered" "lowered, function contract_runtime_root_FeConstant: "
+    (read (editLowered (· ++ "x")))
+  errorsWith "an unreadable snapshot of the edge split" "pass edge_split, function contract_runtime_root_FeConstant: "
+    (read (editOut 4 (· ++ "x")))
+  -- a function that two passes changed.  `keccak_words` lists the split's function with its `lowered`
+  -- text, so the record is as before in the passes that count: read, and `S13.check` accepts the
+  -- split as it did; `Pre.check` refuses the pass
+  let record := ((json.getObjValD "sections").getArrVal? 1 |>.toOption.getD .null).getObjValD "lowering"
+    |>.getObjValD "pre_machine_steps"
+  let fname := "contract_runtime_root_FeConstant"
+  let low := loweredSnap record fname
+  let withKeccak (out : Json) :=
+    read (editPass 1 (modObj "steps" fun _ => .arr #[stepOf "keccak_words" [out]]))
+  let .ok (r, h, h') := withKeccak low | fail "a function two passes changed: not read"
+  unless r.keccakWords.runtime.map (·.name) == [fname] && r.keccakWords.init.isEmpty &&
+      r.foldFresh.isEmpty && r.promoteMallocs.isEmpty && r.unitErasure.isEmpty do
+    fail "a function two passes changed: the record of the early passes"
+  unless !Pre.check r && Pre.why r == some ("keccak_words", "runtime", fname) do
+    fail "a function two passes changed: Pre.check"
+  accepts "a function two passes changed, the first leaving its text" h h'
+  -- the first pass leaves another text: that is the split's input, which the split's check refuses
+  let lowX := modObj "text" (modStr (·.replace "lt v1 4.i256" "lt v1 5.i256")) low
+  let .ok (r₂, h₂, h'₂) := withKeccak lowX | fail "a function two passes changed: not read"
+  unless h'₂.runtime.module.func? fname == h'.runtime.module.func? fname &&
+      h₂.runtime.module.func? fname != h.runtime.module.func? fname do
+    fail "a function two passes changed: the object before the split"
+  rejects "a function two passes changed, the first leaving another text" "statements differ" h₂ h'₂
+  unless Pre.why r₂ == some ("keccak_words", "runtime", fname) do fail "Pre.why of the second"
+  -- the split's own output must be the section's
+  let edgeOut := ((record.getObjValD "passes").getArrVal? 4 |>.toOption.getD .null).getObjValD "steps"
+    |>.getArrVal? 0 |>.toOption.getD .null |>.getObjValD "funcs" |>.getArrVal? 0 |>.toOption.getD .null
+    |>.getObjValD "out"
+  errorsWith "the last pass leaves another text than the first" "the last to change it"
+    (read fun j => editOut 4 (·.replace "lt v1 4.i256" "lt v1 5.i256")
+      (editPass 1 (modObj "steps" fun _ => .arr #[stepOf "keccak_words" [edgeOut]]) j))
 
 /-! ## The reader is strict -/
 
@@ -386,8 +544,8 @@ def otherDecls (types : List String) : List (String × String) :=
 #eval show IO Unit from do
   let text ← IO.FS.readFile (path "FeConstant")
   let .ok json := Json.parse text | fail "FeConstant: not JSON"
-  let read (f : Json → Json) : Except String (H.Object × H.Object) :=
-    objectBefore (editRecord "runtime" f json).compress
+  let read (f : Json → Json) : Except String (Pre.Rec × H.Object × H.Object) :=
+    objectsOf (editRecord "runtime" f json).compress
   -- the record reads unedited, and with the profile of either optimized build
   unless (read id).isOk do fail "FeConstant: the unedited record is not read"
   for p in ["off", "size", "speed"] do
@@ -415,10 +573,57 @@ def otherDecls (types : List String) : List (String × String) :=
   -- a function twice in the record, in `lowered` or in the step
   errorsWith "lowered twice" "a function twice" (read (modObj "lowered" dupFirst))
   errorsWith "step output twice" "a function twice"
-    (read (modObj "passes" (modIdx 0 (modObj "steps" (modIdx 0 (modObj "funcs" dupFirst))))))
+    (read (editPass 4 (modObj "steps" (modIdx 0 (modObj "funcs" dupFirst)))))
   -- a section twice in the sidecar
   errorsWith "a section twice" "a section twice"
-    (objectBefore (modObj "sections" dupFirst json).compress)
+    (objectsOf (modObj "sections" dupFirst json).compress)
+
+/-! ## A real `keccak_words` step: WETH9
+
+WETH9 at `-O0` has one in each section (the function `keccak_words`, which `evm_keccak256_words`
+becomes `alloca`, `mstore`s and `evm_keccak256`).  The reader reads it; the split is checked as
+before; the early check refuses the pass and says so. -/
+
+#eval show IO Unit from do
+  let (text, r, h, h') ← loadFile wethPath
+  accepts "WETH9" h h'
+  unless r.keccakWords.init.map (·.name) == ["keccak_words"] &&
+      r.keccakWords.runtime.map (·.name) == ["keccak_words"] do
+    fail "WETH9: the functions keccak_words changed"
+  unless r.foldFresh.isEmpty && r.promoteMallocs.isEmpty && r.unitErasure.isEmpty do
+    fail "WETH9: another early pass has a step"
+  -- the other three passes' checks accept, `keccak_words`' refuses, and the reason names it
+  unless Pre.checkFoldFresh r.foldFresh && !Pre.checkKeccakWords r.keccakWords &&
+      Pre.checkPromoteMallocs r.promoteMallocs && Pre.checkUnitErasure r.unitErasure do
+    fail "WETH9: the checks of the passes"
+  if Pre.check r then fail "WETH9: Pre.check accepts"
+  unless Pre.why r == some ("keccak_words", "init", "keccak_words") do
+    fail s!"WETH9: Pre.why gives {repr (Pre.why r)}"
+  -- the object before `fold_fresh` has the function as it was, with `evm_keccak256_words`; the
+  -- object before the split has it as the pass left it, without
+  let h₀ := r.before h
+  let f₀ := (h₀.runtime.module.func? "keccak_words").get!
+  let f₁ := (h.runtime.module.func? "keccak_words").get!
+  unless f₀ != f₁ && h₀.runtime.module.funcs.length == h.runtime.module.funcs.length do
+    fail "WETH9: the object before fold_fresh"
+  let has (f : HFunc) (name : String) : Bool :=
+    f.blocks.any fun b => b.body.any fun s => ((repr s.inst).pretty.splitOn name).length > 1
+  unless has f₀ "keccakWords" && !has f₁ "keccakWords" do
+    fail "WETH9: the keccak_words function before and after the pass"
+  -- a snapshot of the step that cannot be read: the error names the pass and the function
+  let .ok json := Json.parse text | fail "WETH9: not JSON"
+  let source := ((json.getObjValD "sections").getArrVal? 1 |>.toOption.getD .null).getObjValD "lowering"
+  let types := ((source.getObjValAs? String "source_ir").toOption.getD "").splitOn "\n"
+    |>.filter (·.startsWith "type ")
+  for (what, decl) in otherDecls types do
+    errorsWith s!"WETH9 keccak_words step output: {what}" "pass keccak_words, function keccak_words: "
+      (objectsOf (editRecord "runtime" (editOut 1 (decl ++ ·)) json).compress)
+    errorsWith s!"WETH9 keccak_words step output: {what} after the function" "declares functions only"
+      (objectsOf (editRecord "runtime" (editOut 1 (· ++ decl)) json).compress)
+  errorsWith "WETH9: an unreadable keccak_words output" "pass keccak_words, function keccak_words: "
+    (objectsOf (editRecord "runtime" (editOut 1 (· ++ "x")) json).compress)
+  errorsWith "WETH9: an unreadable keccak_words output (init)" "pass keccak_words, function keccak_words: "
+    (objectsOf (editRecord "init" (editOut 1 (· ++ "x")) json).compress)
 
 /-! ## The sidecar readers are strict
 
@@ -469,6 +674,12 @@ def editSection (sec : String) (f : Json → Json) : Json → Json :=
   let src (f : String → String) := obj (editLowering "init" "source_ir" (modStr f) json)
   let mach (f : String → String) := side (editLowering "init" "machine_ir" (modStr f) json)
   unless (obj json).isOk && (side json).isOk do fail "FeConstant: not read"
+  -- version 7 (one pass before the split) is not read by either reader, nor are 6 and 9
+  for v in [6, 7, 9] do
+    errorsWith s!"version {v}" s!"sidecar version {v}, not one of [4, 5, 8]"
+      (obj (json.setObjVal! "version" (toJson v)))
+    errorsWith s!"version {v} (machine IR's reader)" s!"sidecar version {v}, not one of [4, 5, 8]"
+      (side (json.setObjVal! "version" (toJson v)))
   let func := "\nfunc "
   -- the error of an object block in the text: H's reader has no object to read, the machine IR's
   -- reader reads the declaration of one and rejects it in a section's text
@@ -632,7 +843,7 @@ def editSection (sec : String) (f : Json → Json) : Json → Json :=
     errorsWith what sub (obj j')
     errorsWith s!"{what} (machine IR's reader)" sub (side j')
 
-/-! The keys of a lowering depend on the sidecar's version: 5 adds `machine_steps` to 4's, and 7
+/-! The keys of a lowering depend on the sidecar's version: 5 adds `machine_steps` to 4's, and 8
 the placement record's `fixed_slot_spills` and `pre_machine_steps`. -/
 
 #eval show IO Unit from do
