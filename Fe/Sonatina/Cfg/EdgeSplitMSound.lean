@@ -206,7 +206,7 @@ theorem FuncRef.of_gen {o : Oracle} (ho : Oracle.Mono o) (hoi : o.IntRet) (c : C
   have hrefl := FuncRef.refl ho hoi c hf args hargs I w' w hw
   rwa [hx] at hrefl
 
-/-- An accepted edge split of a well-formed function to a machine function. -/
+/-- An accepted edge split of a well-formed function. -/
 theorem edgeSplit_funcRef {sig : Sigs} {syms : List String} {o : Oracle} (ho : Oracle.Mono o)
     (hoi : o.IntRet) (c : Ctx) {f f' : Func} (hwf : f.wf sig syms = true)
     (h : checkEdgeSplit mSyn mPre f f' = true) : FuncRef o c (some f') (some f) := by
