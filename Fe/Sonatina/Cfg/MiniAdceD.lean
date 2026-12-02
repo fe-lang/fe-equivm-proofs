@@ -82,10 +82,7 @@ theorem rmD_body {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
       have hod₃ : OutDef hSyn f' e₃' :=
         OutDef.body (rmLawsH c I) h₁ (fun s hs => hdef s (List.mem_append_left _ hs)) hod
       -- the input is at the point before the removed statement, where its operands are bound
-      have hpi₃ : DefinedH.PointInv f b pre.length e₃ := by
-        have := DefinedH.execBody_inv hP hbb hbo (k := 0) (post := s :: post)
-          (by rw [h1, List.drop_zero]) hpi
-        rwa [Nat.zero_add] at this
+      have hpi₃ : DefinedH.PointInv f b pre.length e₃ := DefinedH.prefix_inv hP hbb h1 hbo hpi
       have hs : bb.body[pre.length]? = some s := by rw [h1]; simp
       have hx := DefinedH.stmt_uses hP hbb hr hs hpi₃
       rcases deadHD_run (c := c) (I := I) (st := st₃) hd

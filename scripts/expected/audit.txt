@@ -10,6 +10,7 @@ Fe.Sonatina.Cfg.DefinedH.oneBlock_inv: [Classical.choice, Quot.sound, propext] +
 Fe.Sonatina.Cfg.DefinedH.phi_operand: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.DefinedH.point_succ: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.DefinedH.point_zero: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.DefinedH.prefix_inv: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.DefinedH.reaches_inv: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.DefinedH.stmt_uses: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.DefinedH.term_uses: [Classical.choice, Quot.sound, propext] + 0 native_decide

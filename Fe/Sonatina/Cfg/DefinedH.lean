@@ -49,8 +49,8 @@ needs only the `bindVals` fact.  So the invariant holds whatever `C` answers cal
 
 They are stated over the shared layer's relations at `HLang c I` (`Cfg/Sem.lean`): `ExecBodyO`,
 `OneBlock`, `ExecBlocksO`, which `Sim` and the deletion pilot (`Cfg/MiniAdce.lean`) induct on, with
-the calls answered by any `C : CallRel (HLang c I)`.  H's own `ExecFunc` is one of them at
-`C := ExecFunc` (`execFunc_gen`).  They are over H directly rather than over `Lang`: the laws a
+the calls answered by any `C : CallRel (HLang c I)`, so also by the module's own runs (the generic
+`ExecFunc`, which `execFunc_gen` ties to H's `H.ExecFunc`).  They are over H directly rather than over `Lang`: the laws a
 generic statement would need (a skeleton, a typing predicate on values, "a terminator's target is
 a successor", "a phi's operand is the one `inc` finds") are all H's, and the machine IR has its own
 proof.
@@ -58,7 +58,8 @@ proof.
 In the order a deletion proof calls them:
 `entry_inv` (the function's entry, from `bindVals {} f.params args`), `oneBlock_inv` (a block of the
 input goes to a block state that satisfies `BlockInv`), `point_zero` (entering: the point before
-the first statement), `execBody_inv` / `body_inv` / `point_succ` (along the block's statements),
+the first statement), `point_succ` (across one statement), `prefix_inv` / `body_inv` /
+`execBody_inv` (along the block's statements),
 `stmt_uses`, `term_uses`, `phi_operand` (at a point, the operands the point uses evaluate),
 `blockInv_of_point` (from the end of a block to a successor's entry).  `defined` packages them for
 a whole run.
@@ -436,6 +437,16 @@ theorem execBody_inv {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)} {f
   | callHalt => cases hbo
 
 
+/-- The first statements of the block, run from the point before the first: the point after
+    them.  `execBody_inv` at `k = 0`. -/
+theorem prefix_inv {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)} {f : H.HFunc}
+    (hP : hPre f = true) {b : Nat} {blk : H.HBlock} (hb : f.block? b = some blk)
+    {l post : List H.HStmt} (hbody : blk.body = l ++ post) {env₁ env₂ : (HLang c I).Env}
+    {st st₂ : (HLang c I).St} (h : ExecBodyO (HLang c I) C env₁ l st (.cont env₂ st₂))
+    (h₀ : PointInv f b 0 env₁) : PointInv f b l.length env₂ := by
+  have := execBody_inv hP hb h (k := 0) (post := post) (by rw [hbody, List.drop_zero]) h₀
+  rwa [Nat.zero_add] at this
+
 /-! ## The end of a block -/
 
 theorem mapM_snd_mem {env : H.HEnv} {w : H.Val → Nat} :
@@ -506,10 +517,9 @@ theorem oneBlock_inv {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)} {f
     (h : OneBlock (HLang c I) C f s (.next t)) : BlockInv f t.1 t.2.1 t.2.2.1 := by
   cases h with
   | goto hb he hbody ht =>
-    have hpi := execBody_inv hP hb hbody (k := 0) (post := [])
-      (by rw [List.drop_zero, List.append_nil]; rfl) (point_zero hP hi hb he)
-    rw [Nat.zero_add] at hpi
-    exact blockInv_of_point hP hb hi.reach hpi (stepTerm_goto (hTRes_goto ht).1)
+    exact blockInv_of_point hP hb hi.reach
+      (prefix_inv hP hb (post := []) (List.append_nil _).symm hbody (point_zero hP hi hb he))
+      (stepTerm_goto (hTRes_goto ht).1)
 
 
 /-! ## The block states of a run -/
@@ -686,9 +696,8 @@ theorem body_inv {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)} {f : H
     (hP : hPre f = true) {b : Nat} {blk : H.HBlock} (hb : f.block? b = some blk)
     {env₁ env₂ : (HLang c I).Env} {st st₂ : (HLang c I).St}
     (h : ExecBodyO (HLang c I) C env₁ blk.body st (.cont env₂ st₂)) (h₀ : PointInv f b 0 env₁) :
-    PointInv f b blk.body.length env₂ := by
-  have := execBody_inv hP hb h (k := 0) (post := []) (by rw [List.drop_zero, List.append_nil]) h₀
-  rwa [Nat.zero_add] at this
+    PointInv f b blk.body.length env₂ :=
+  prefix_inv hP hb (post := []) (List.append_nil _).symm h h₀
 
 /-- The definedness invariant.  Run a function `f` the check accepts from its entry, its
     parameters bound by the call, with calls answered by any `C`.  At every block state the run
@@ -706,9 +715,8 @@ theorem defined {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)} {f : H.
     PointInv f s.2.2.1 k env₂ ∧ ∀ o ∈ blk.usesAt k, OperandOk f env₂ o := by
   have hi := reaches_inv hP hr (entry_inv hP he hp)
   have hpi : PointInv f s.2.2.1 k env₂ := by
-    have := execBody_inv hP hb hbody (k := 0) (post := blk.body.drop k)
-      (by rw [List.drop_zero, List.take_append_drop]) (point_zero hP hi hb he₁)
-    rwa [List.length_take, Nat.min_eq_left hk, Nat.zero_add] at this
+    have := prefix_inv hP hb (List.take_append_drop k blk.body).symm hbody (point_zero hP hi hb he₁)
+    rwa [List.length_take, Nat.min_eq_left hk] at this
   refine ⟨hpi, fun o ho => ?_⟩
   unfold H.HBlock.usesAt at ho
   split at ho

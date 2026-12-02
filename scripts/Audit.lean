@@ -31,7 +31,7 @@ injection `Rel.injSub` and its identity instance `secRefinesH_refl_inj`; S11a's 
 `S11a.secCheck_globalsRead`, and the check of only the functions a step changed,
 `S11a.secCheckUpdate_sound` and `S11a.checkUpdate_sound`; the definedness invariant of H,
 `Cfg.DefinedH.defined` and the lemmas a deletion proof calls, `entry_inv`, `point_zero`, `point_succ`,
-`execBody_inv`, `blockInv_of_point`, `oneBlock_inv`, `reaches_inv`, `blockInv_run`, `stmt_uses`,
+`execBody_inv`, `prefix_inv`, `blockInv_of_point`, `oneBlock_inv`, `reaches_inv`, `blockInv_run`, `stmt_uses`,
 `term_uses`, `phi_operand` and `decl_unique`; and the second mini-ADCE built on them,
 `Cfg.rmD_stepRefines`).  Run:
 `lake lean scripts/Audit.lean`. -/
@@ -66,7 +66,8 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.S11a.checkUpdate_sound,
           ``Fe.Sonatina.Cfg.DefinedH.defined, ``Fe.Sonatina.Cfg.DefinedH.entry_inv,
           ``Fe.Sonatina.Cfg.DefinedH.point_zero, ``Fe.Sonatina.Cfg.DefinedH.point_succ,
-          ``Fe.Sonatina.Cfg.DefinedH.execBody_inv, ``Fe.Sonatina.Cfg.DefinedH.blockInv_of_point,
+          ``Fe.Sonatina.Cfg.DefinedH.execBody_inv, ``Fe.Sonatina.Cfg.DefinedH.prefix_inv,
+          ``Fe.Sonatina.Cfg.DefinedH.blockInv_of_point,
           ``Fe.Sonatina.Cfg.DefinedH.oneBlock_inv, ``Fe.Sonatina.Cfg.DefinedH.reaches_inv,
           ``Fe.Sonatina.Cfg.DefinedH.blockInv_run, ``Fe.Sonatina.Cfg.DefinedH.stmt_uses,
           ``Fe.Sonatina.Cfg.DefinedH.term_uses, ``Fe.Sonatina.Cfg.DefinedH.phi_operand,
