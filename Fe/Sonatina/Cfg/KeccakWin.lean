@@ -1,5 +1,5 @@
 import Fe.Sonatina.Cfg.Rename
-import Fe.Sonatina.Stage3.Place.Mem
+import Fe.Sonatina.H.MemoryFacts
 
 /-!
 # The window `keccak_words` writes, and what running it does (`s3/s11a`)

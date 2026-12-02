@@ -1,5 +1,5 @@
 import Fe.Sonatina.Cfg.HInst
-import Fe.Sonatina.Stage3.Place.Mem
+import Fe.Sonatina.H.MemoryFacts
 
 /-!
 # A block injection between H states (`s3/inj/BRIEF.md`, review 46 §2, §3)
