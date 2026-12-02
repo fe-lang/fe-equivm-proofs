@@ -290,6 +290,46 @@ theorem ops_domAt {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock}
   rw [show blk.skel.id = b from hid] at this
   exact this
 
+theorem HTerm.ops_eq_args (t : HTerm) : t.ops = t.args := by
+  cases t <;> simp [HTerm.ops, HTerm.args, HTerm.skel, Term.args]
+
+/-- The operands the terminator of a reachable block reads are in scope at its end. -/
+theorem term_ops_domAt {f : HFunc} (hP : hPre f = true) {b : Nat} {blk : HBlock}
+    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) :
+    ∀ o ∈ blk.term.ops, ∀ x, o = .var x → DomAt f.skel f.dom b blk.body.length x := by
+  have hmem : blk.skel ∈ f.skel.blocks := List.mem_map_of_mem (List.mem_of_find?_eq_some hb)
+  have hid : blk.id = b := by simpa using List.find?_some hb
+  have hr' : (f.dom.reach.find? blk.skel.id).isSome = true := by
+    simpa [H.HBlock.skel, hid] using hr
+  obtain ⟨_, _, hterm⟩ := Steps.ssa_block (hPre_ssa hP) hmem hr'
+  intro o ho x hox
+  subst hox
+  rw [HTerm.ops_eq_args] at ho
+  have hu := hterm (.var x) ho
+  have := Steps.useOk_sound (hPre_ids hP) hu
+  rw [show blk.skel.id = b from hid] at this
+  have hl : blk.skel.body.length = blk.body.length := by simp [H.HBlock.skel]
+  rw [hl] at this
+  exact this
+
+/-- What a block defines, at an ancestor-or-self, is in scope at the end of the block. -/
+theorem domAt_end {f : HFunc} {pb : Nat} {pblk : HBlock} (hpb : f.block? pb = some pblk)
+    {x d : Nat} (hanc : f.dom.Anc d pb) (hdef : Fe.Sonatina.Steps.DefinedIn f.skel d x) :
+    DomAt f.skel f.dom pb pblk.body.length x := by
+  by_cases hd : d = pb
+  · subst hd
+    obtain ⟨blk', hblk', hx⟩ := hdef
+    have hbs : f.skel.block? d = some pblk.skel := by rw [skel_block?, hpb]; rfl
+    rw [hbs] at hblk'
+    cases hblk'
+    refine Or.inr (Or.inl ⟨pblk.skel, hbs, ?_⟩)
+    rcases hx with hx | ⟨s, hs, hxs⟩
+    · exact Or.inl hx
+    · obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hs
+      have hl : pblk.skel.body.length = pblk.body.length := by simp [H.HBlock.skel]
+      exact Or.inr ⟨j, hl ▸ (List.getElem?_eq_some_iff.mp hj).1, s, hj, hxs⟩
+  · exact Or.inr (Or.inr ⟨d, hd, hanc, hdef⟩)
+
 theorem HInst.ops_eq_args (i : HInst) : i.ops = i.args := by
   cases i <;> simp [HInst.ops, HInst.args, HInst.skel, Inst.args]
 
@@ -333,6 +373,26 @@ theorem Spec.views_stmtAt {structs : List (String × List Ty)} {f f' : HFunc} {m
   have := classify_extract hcl
   exact stmtAt_of_mem G.hP hblk hs (by rw [this]; simp)
 
+/-- The operands a block's phis take from a reachable predecessor are in scope at its end. -/
+theorem phi_ops_domAt {f : HFunc} (hP : hPre f = true) {pb b : Nat} {pblk blk : HBlock}
+    (hpb : f.block? pb = some pblk) (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true) (hpr : (f.dom.reach.find? pb).isSome = true) :
+    ∀ φ ∈ blk.phis, ∀ q ∈ φ.incoming, q.2 = pb → ∀ x ∈ q.1.ids,
+      DomAt f.skel f.dom pb pblk.body.length x := by
+  have hmem : blk.skel ∈ f.skel.blocks := List.mem_map_of_mem (List.mem_of_find?_eq_some hb)
+  have hid : blk.id = b := by simpa using List.find?_some hb
+  have hr' : (f.dom.reach.find? blk.skel.id).isSome = true := by
+    simpa [H.HBlock.skel, hid] using hr
+  obtain ⟨hphis, -, -⟩ := Steps.ssa_block (hPre_ssa hP) hmem hr'
+  intro φ hφ q hq hq2 x hx
+  have hov := Operand.eq_var_of_mem_ids hx
+  have hu := hphis φ hφ q hq (by rw [hq2]; exact hpr)
+  rw [hov] at hu
+  rcases Steps.phiUseOk_sound (hPre_ids hP) hu with hv | ⟨d, hanc, hdef⟩
+  · exact Or.inl hv
+  · rw [hq2] at hanc
+    exact domAt_end hpb hanc hdef
+
 theorem Spec.views_ren {structs : List (String × List Ty)} {f f' : HFunc} {m : LegMap}
     {geps lds : List Nat} (G : Spec structs f f' m geps lds) {x : Nat}
     (hx : x ∈ m.views.map (·.1)) : m.ren.lookup x = none :=
@@ -368,6 +428,18 @@ theorem Inv.envStmt {structs : List (String × List Ty)} {c : H.Ctx} {f f' : HFu
   refine ⟨hbi.ops s hsmem o ho x hxo, fun _ => ?_⟩
   have hov := Operand.eq_var_of_mem_ids hxo
   exact ops_domAt G.hP hb hinv.reach hs o (by rw [← HInst.ops_eq_args]; exact ho) x hov
+
+/-- The output's values of the operands the terminator reads are related to the input's. -/
+theorem Inv.envTerm {structs : List (String × List Ty)} {c : H.Ctx} {f f' : HFunc} {m : LegMap}
+    {geps lds : List Nat} (G : Spec structs f f' m geps lds) {w : InjW} {b : Nat}
+    {e' e : HEnv} {st' st : H.State} {blk : HBlock} (hb : f.block? b = some blk)
+    (hinv : Inv c f m w b blk.body.length e' e st' st) :
+    EnvM (blk.term.ops.flatMap Operand.ids) m.rn w.inj e' e := by
+  have hbi := Cfg.HFunc.blockIn (List.mem_of_find?_eq_some hb)
+  refine hinv.envOps G fun x hx => ?_
+  obtain ⟨o, ho, hxo⟩ := List.mem_flatMap.mp hx
+  exact ⟨hbi.term o ho x hxo, fun _ => term_ops_domAt G.hP hb hinv.reach o ho x
+    (Operand.eq_var_of_mem_ids hxo)⟩
 
 /-! ## Carrying the invariant over a statement -/
 
