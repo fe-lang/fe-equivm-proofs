@@ -5,7 +5,7 @@ import Fe.Sonatina.Cfg.DefinedH
 # `hPre` on a corpus
 
 `lake lean scripts/DefinedCount.lean -- --run scripts/DefinedCount.lean ROOT…`: for each sidecar
-(`*.sidecar.json`, version 8) under each `ROOT`, read the object before `fold_fresh`
+(`*.sidecar.json`, version 9) under each `ROOT`, read the object before `fold_fresh`
 (`S13.objectsOf`, `Pre.Rec.before`) and run `Cfg.hPre` on every function of both its sections.
 Prints one line per rejected function, `path<TAB>section<TAB>function<TAB>reason<TAB>where`, then
 one line per sidecar, `path<TAB>sidecar<TAB>functions<TAB>accepted<TAB>rejected` (or
