@@ -7,7 +7,7 @@ import Fe.Sonatina.Stage3.Steps.Slice3a
 `slice3a_sound` takes the bytes to the handover object `r.before h` before `fold_fresh`.  The
 sidecar's record of the three steps of the memory legalization (`Mem.Rec`, `Mem.lean`) gives the
 object `m.before (r.before h)` before it; `Mem.check m (r.before h)` accepts the composite step
-(`mem_legalize` with its cleanup) when `MemLeg.checkUpdate` does (tier 1b), and the other two only
+(`mem_legalize` with its cleanup) when `MemLeg.checkUpdate` does (tier 2a), and the other two only
 when they changed nothing, so that their object is the one after them
 (`Pre.Changed.before_of_isEmpty`); `slice3b_sound` is `slice3a_sound` for the object before them.
 Each step has its own soundness lemma, `checkX h c = true → ObjRefines (c.before h) h` for the

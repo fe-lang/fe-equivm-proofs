@@ -24,7 +24,7 @@ the record and the one object `FeConstant.before`, and equal to it by `Pre.Rec.b
 
 FeConstant's memory legalization is not empty (17 functions in the runtime): `FeConstant.mem_check`
 is the kernel deciding `Mem.check` of its record, whose composite step `MemLeg.checkUpdate` checks
-function by function (tier 1b), and `FeConstant.refines_h00` ends at the object before the memory
+function by function (tier 2a), and `FeConstant.refines_h00` ends at the object before the memory
 legalization, `FeConstant.mem.before (FeConstant.pre.before FeConstant.before)`: the 17 functions
 `legalize_edge_split` left with aggregates, put back into the object before `fold_fresh`.
 `StorageOther` is the one `-O0` sidecar of corpus v16 with no memory-legalization work

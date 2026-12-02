@@ -4,9 +4,9 @@ import Fe.Sonatina.Cfg.DefinedH
 /-!
 # The memory legalization, tier 2a (`s3/memleg2a`)
 
-Tier 1b (`MemLeg.lean`) checks `agg.make` of scalar fields, scalar `extract_value` from a slot and
-an aggregate `mstore` of such an `agg.make`.  This is the same check with the aggregates of tier
-2a, where an aggregate may have aggregate fields:
+The check of the rewrite of aggregate values to memory slots (tier 1b: `agg.make` of scalar fields,
+scalar `extract_value` from a slot, an aggregate `mstore` of an `agg.make`; tier 2a: the aggregates
+below, which may have aggregate fields):
 
 * `agg.make T a₀ … a_{m-1}` whose field `aᵢ` is a scalar operand, another aggregate (an `agg.make`,
   which is then flattened into its outer one, or an aggregate-result `extract_value` from a slot,
@@ -30,8 +30,8 @@ at the offset the leaves before it give, not `32 j`.  A leaf of `T` is named by 
 
 `aggSrcs` computes, leaf by leaf, where the leaves of an aggregate come from: its operands, an
 `agg.make`'s expanded recursively whether or not it has a slot of its own, or its slot, if it is
-an `extract_value`.  The map `LegMap` has the same three parts as in tier 1b; `slotOf` now covers
-the `extract_value`s of aggregate type too.  `infer` reads it off the pair and is not trusted;
+an `extract_value`.  The map `LegMap` has three parts: the slots, the slot of each aggregate (an
+`agg.make` or an `extract_value` of aggregate type) and the loads that replace scalar `extract_value`s.  `infer` reads it off the pair and is not trusted;
 `whyWith` checks it.
 -/
 
