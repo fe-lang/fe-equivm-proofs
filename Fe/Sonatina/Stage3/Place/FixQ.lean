@@ -89,6 +89,8 @@ theorem intStmt_int {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State}
     all_goals (try simp only [IRes.ok.injEq, reduceCtorEq] at h)
     all_goals (try (obtain ⟨rfl, -⟩ := h))
     all_goals (intro v hv; simp only [List.mem_cons, List.not_mem_nil, or_false] at hv; subst hv; intro b o hh; cases hh)
+  | aggMake ty args => simp only [stepInst] at h; cases h
+  | extractConst a k => simp only [stepInst] at h; cases h
 
 /-- A value of a type narrower than a word is an integer. -/
 theorem fits_narrow {v : H.Val} {t : Ty} (h : v.fits t = true) (ht : t.bits < 256) : IsInt v := by

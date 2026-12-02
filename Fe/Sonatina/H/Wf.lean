@@ -66,7 +66,9 @@ widths.  Each check names the way a run would otherwise be stuck:
   scrutinee, which this dialect has none of) and distinct immediate keys;
 - §3.7's rejections that are no stuck run but outside the subset: `genericDiv` (generic
   `udiv`/`sdiv`/`umod`/`smod`, §3.6), `select` (until #625), `funcPtr` (`get_function_ptr`;
-  indirect calls have no syntax), `aggregate` (`insert_value`/`extract_value`).
+  indirect calls have no syntax), `aggregate` (`agg.make`, `extract_value`, `insert_value`; no
+  aggregate type is a value type, so an aggregate parameter, phi, result, `mload` or `mstore` is
+  rejected too: `aggregateValue`, `memType`).
 
 Every function of the module is checked, called or not, so a callee is well formed in the same
 module.  Typing is checked in every block, reachable or not; dominance in the reachable ones.
@@ -86,13 +88,16 @@ open Fe.Sonatina Fe.Sonatina.Steps
 /-! ## The function as machine IR syntax -/
 
 /-- An instruction as one of the machine IR's syntax that reads the same operands: itself, or for
-    one the machine IR has no constructor for, `evm_keccak256_words` (`gep`), `memzero`
-    (`evm_mload_bytes`) or `black_box` (`trunc_nuw`) of its operands. -/
+    one the machine IR has no constructor for, `evm_keccak256_words` (`gep`, `agg.make`),
+    `memzero` (`evm_mload_bytes`) or `black_box` (`trunc_nuw`, `extract_value` with a constant
+    index) of its operands. -/
 def HInst.skel : HInst → Inst
   | .base i => i
   | .gep _ b idxs => .keccakWords (b :: idxs)
   | .mloadBytes a l => .memzero a l
   | .truncNuw a _ => .blackBox a
+  | .aggMake _ args => .keccakWords (args.filterMap AggArg.operand?)
+  | .extractConst agg _ => .blackBox agg
 
 /-- A terminator as one of the machine IR's syntax with the same successors and operands. -/
 def HTerm.skel : HTerm → Term
@@ -174,6 +179,7 @@ def resultWidths (M : HModule) (syms : List (String × Nat × Nat)) (tyOf : Oper
     else .error "gep"
   | .mloadBytes .. => .ok [256]
   | .truncNuw _ ty => if ty matches .int _ && Ty.value ty then .ok [ty.bits] else .error "truncNuw"
+  | .aggMake .. | .extractConst .. => .error "aggregate"
 
 /-- §3.7's rejections of an instruction H defines: `select` until #625. -/
 def HInst.excluded : HInst → Option String

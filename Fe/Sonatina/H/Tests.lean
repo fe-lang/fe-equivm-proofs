@@ -1265,4 +1265,111 @@ def encodes (structs : List (String × List Ty)) (ty : Ty) (init : GInit) : Opti
 #guard encodes [] (.int 8) (.int (-129)) == none
 #guard encodes [] (.int 256) (.int (2 ^ 255)) == none
 
+/-! ## Aggregates: reading
+
+`agg.make T a₀ …` (an operand or `zero.T` of a struct or array type for each field) and
+`extract_value v k` with an immediate index are H's own instructions (`HInst.aggMake`,
+`HInst.extractConst`); an `extract_value` with a value index and `insert_value` stay the machine
+IR's, and `zero.` is read nowhere but as a field of `agg.make`.  The machine IR's reader reads none
+of the first two. -/
+
+/-- A module with a few struct types and one function that runs `body` (and stops). -/
+def aggMod (body : String) : String :=
+  modText [tgt, "type @p = {i256, i256};", "type @e = {};", "type @q = {@p, i256};"] [prog body]
+
+/-- The statements of the module's first function, if the H reader reads it. -/
+def aggStmts (body : String) : Option (List HStmt) :=
+  match Parse.parseModule (aggMod body) with
+  | .ok m => m.funcs.head?.map fun f => f.blocks.flatMap (·.body)
+  | .error _ => none
+
+/-- The error the H reader gives, `none` if it reads. -/
+def aggErr (body : String) : Option String := errOf (Parse.parseModule (aggMod body))
+
+private def sp : Ty := .struct "p"
+private def sq : Ty := .struct "q"
+private def se : Ty := .struct "e"
+
+-- A struct of two operands; a nested struct whose first field is a value; an array.
+#guard aggStmts "        v1.@p = agg.make @p 1.i256 2.i256;\n        evm_stop;\n" ==
+  some [⟨[(1, sp)], .aggMake sp [.op (k 1), .op (k 2)]⟩]
+#guard aggStmts "        v1.@p = agg.make @p 1.i256 2.i256;\n        v2.@q = agg.make @q v1 3.i256;\n        evm_stop;\n" ==
+  some [⟨[(1, sp)], .aggMake sp [.op (k 1), .op (k 2)]⟩,
+    ⟨[(2, sq)], .aggMake sq [.op (v 1), .op (k 3)]⟩]
+#guard aggStmts "        v1.[i256; 2] = agg.make [i256; 2] 1.i256 2.i256;\n        evm_stop;\n" ==
+  some [⟨[(1, .array i256 2)], .aggMake (.array i256 2) [.op (k 1), .op (k 2)]⟩]
+#guard aggStmts "        v1.[[i256; 2]; 1] = agg.make [[i256; 2]; 1] zero.[i256; 2];\n        evm_stop;\n" ==
+  some [⟨[(1, .array (.array i256 2) 1)], .aggMake (.array (.array i256 2) 1) [.zero (.array i256 2)]⟩]
+-- A type without fields takes no operand.
+#guard aggStmts "        v1.@e = agg.make @e;\n        evm_stop;\n" == some [⟨[(1, se)], .aggMake se []⟩]
+-- `zero.T` fields, as the writer prints a zero aggregate.
+#guard aggStmts "        v1.@q = agg.make @q zero.@p 3.i256;\n        evm_stop;\n" ==
+  some [⟨[(1, sq)], .aggMake sq [.zero sp, .op (k 3)]⟩]
+#guard aggStmts "        v1.@q = agg.make @q zero.@p 3.i256;\n        v2.@p = extract_value v1 0.i256;\n        evm_stop;\n" ==
+  some [⟨[(1, sq)], .aggMake sq [.zero sp, .op (k 3)]⟩, ⟨[(2, sp)], .extractConst (v 1) 0⟩]
+-- `extract_value` with an immediate index, of a scalar or an aggregate; with a value index it is
+-- the machine IR's (and stuck).
+#guard aggStmts "        v1.@p = agg.make @p 1.i256 2.i256;\n        v2.i256 = extract_value v1 1.i256;\n        evm_stop;\n" ==
+  some [⟨[(1, sp)], .aggMake sp [.op (k 1), .op (k 2)]⟩, ⟨[(2, i256)], .extractConst (v 1) 1⟩]
+#guard aggStmts "        v1.@p = agg.make @p 1.i256 2.i256;\n        v2.i256 = extract_value v1 v1;\n        evm_stop;\n" ==
+  some [⟨[(1, sp)], .aggMake sp [.op (k 1), .op (k 2)]⟩,
+    ⟨[(2, i256)], .base (.extractValue (v 1) (v 1))⟩]
+-- A field count or a type that does not fit is read (and stuck, below).
+#guard aggStmts "        v1.@p = agg.make @p 1.i256;\n        evm_stop;\n" ==
+  some [⟨[(1, sp)], .aggMake sp [.op (k 1)]⟩]
+#guard aggStmts "        v1.i256 = agg.make i256 1.i256;\n        evm_stop;\n" ==
+  some [⟨[(1, i256)], .aggMake i256 [.op (k 1)]⟩]
+-- Aggregate `mload`, `mstore` and `phi` are read as the scalar ones are.
+#guard aggStmts "        v1.*@p = alloca @p;\n        v2.@p = mload v1 @p;\n        mstore v1 v2 @p;\n        evm_stop;\n" ==
+  some [⟨[(1, .ptr sp)], .base (.alloca sp)⟩, ⟨[(2, sp)], .base (.mload (v 1) sp)⟩,
+    ⟨[], .base (.mstore (v 1) (v 2) sp)⟩]
+#guard (aggErr "        v1.*@p = alloca @p;\n        v2.@p = mload v1 @p;\n        jump block1;\n    block1:\n        v3.@p = phi (v2 block0);\n        evm_stop;\n").isNone
+-- The machine IR's reader knows none of the new instructions.
+#guard errOf (Fe.Sonatina.Parse.parseModule (aggMod "        v1.@p = agg.make @p 1.i256 2.i256;\n        evm_stop;\n")) |>.isSome
+#guard errOf (Fe.Sonatina.Parse.parseModule (aggMod "        v2.i256 = extract_value v1 1.i256;\n        evm_stop;\n")) |>.isNone
+-- `zero.` is read as a field of `agg.make` and nowhere else; the type is a struct or an array.
+#guard hasSub (aggErr "        v1.@q = agg.make @q zero.i256 3.i256;\n        evm_stop;\n")
+  "zero. of a type that is not a struct or an array"
+#guard hasSub (aggErr "        v1.@q = agg.make @q zero.unit 3.i256;\n        evm_stop;\n")
+  "zero. of a type that is not a struct or an array"
+#guard hasSub (aggErr "        v1.@q = agg.make @q zero.*i256 3.i256;\n        evm_stop;\n")
+  "zero. of a type that is not a struct or an array"
+-- (`zero.@p` for the one field of two is a count the reader does not check.)
+#guard (aggErr "        v1.@q = agg.make @q zero.@p;\n        evm_stop;\n").isNone
+#guard hasSub (aggErr "        v1.i256 = add zero.i256 1.i256;\n        evm_stop;\n") "expected an operand"
+#guard hasSub (aggErr "        v1.@p = add zero.@p 1.i256;\n        evm_stop;\n") "expected an operand"
+#guard hasSub (aggErr "        mstore 0.i256 zero.@p @p;\n        evm_stop;\n") "expected an operand"
+#guard hasSub (aggErr "        v1.@p = extract_value zero.@q 0.i256;\n        evm_stop;\n") "expected an operand"
+#guard hasSub (aggErr "        v2.@p = phi (zero.@p block0);\n        evm_stop;\n") "expected an operand"
+#guard (aggErr "        v1.@p = zero.@p;\n        evm_stop;\n").isSome
+-- Operands, types and counts of `agg.make` and `extract_value` as the writer prints them.
+#guard (aggErr "        v1.@p = agg.make 1.i256 2.i256;\n        evm_stop;\n").isSome
+#guard (aggErr "        v1.@p = agg.make @p 1.i257;\n        evm_stop;\n").isSome
+#guard (aggErr "        v1.@p = agg.make;\n        evm_stop;\n").isSome
+#guard (aggErr "        v1.i256 = extract_value 1.i256;\n        evm_stop;\n").isSome
+#guard (aggErr "        v1.i256 = extract_value v2 0.i256 1.i256;\n        evm_stop;\n").isSome
+-- The names a line uses are checked as for any: a struct the text does not declare.
+#guard hasSub (errOf (Parse.parseSectionModule (modText [tgt] [prog "        v1.@z = agg.make @z;\n        evm_stop;\n"])))
+  "a function names @z, which is not a struct of the text"
+#guard (errOf (Parse.parseSectionModule (aggMod "        v1.@e = agg.make @e;\n        evm_stop;\n"))).isNone
+
+/-! ### `wfH` rejects aggregates
+
+The values of H (Slice 1) are scalars: an aggregate parameter, phi or result, an aggregate `mload`
+or `mstore` and the aggregate instructions are rejected as before the reader knew them. -/
+
+#guard reasons (aggMod "        v1.@p = agg.make @p 1.i256 2.i256;\n        evm_stop;\n") ==
+  ["aggregateValue", "aggregate"]
+#guard reasons (aggMod "        v1.@e = agg.make @e;\n        evm_stop;\n") == ["aggregateValue", "aggregate"]
+#guard reasons (aggMod "        v1.@p = agg.make @p zero.@p 2.i256;\n        evm_stop;\n") ==
+  ["aggregateValue", "aggregate"]
+#guard reasons (aggMod "        v1.@p = agg.make @p 1.i256 2.i256;\n        v2.i256 = extract_value v1 1.i256;\n        evm_stop;\n") ==
+  ["aggregateValue", "aggregate", "aggregate"]
+#guard reasons (aggMod "        v1.*@p = alloca @p;\n        v2.@p = mload v1 @p;\n        evm_stop;\n") ==
+  ["aggregateValue", "memType"]
+#guard reasons (aggMod "        v1.*@p = alloca @p;\n        mstore v1 1.i256 @p;\n        evm_stop;\n") == ["memType"]
+#guard reasons (aggMod "        v1.*@p = alloca @p;\n        v2.@p = mload v1 @p;\n        jump block1;\n    block1:\n        v3.@p = phi (v2 block0);\n        evm_stop;\n") ==
+  ["aggregateValue", "aggregateValue", "memType"]
+#guard reasons (aggMod "        v1.i256 = extract_value 1.i256 0.i256;\n        evm_stop;\n") == ["aggregate"]
+
 end Fe.Sonatina.H.Tests

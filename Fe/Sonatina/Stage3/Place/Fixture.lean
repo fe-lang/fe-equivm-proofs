@@ -18,6 +18,7 @@ namespace Fe.Sonatina.Stage3.Place
 
 open Lean Elab Command Fe.Sonatina.H
 
+deriving instance Lean.ToExpr for AggArg
 deriving instance Lean.ToExpr for HInst
 deriving instance Lean.ToExpr for HTerm
 deriving instance Lean.ToExpr for HStmt

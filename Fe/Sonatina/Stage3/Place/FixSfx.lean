@@ -60,6 +60,8 @@ theorem step_congr {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State} 
     simp only [stepInst, hw]
     all_goals (repeat' split) <;> simp_all [setSt]
   | mloadBytes => simp [sfxPure] at hp
+  | aggMake => simp [sfxPure] at hp
+  | extractConst => simp [sfxPure] at hp
 
 theorem step_keep {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st₁ : H.State} {i : HInst}
     {vals : List H.Val} (hp : sfxPure i = true) (h : stepInst c I env st i = .ok vals st₁) :

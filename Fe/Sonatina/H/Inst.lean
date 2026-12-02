@@ -378,6 +378,7 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
       if !(ty matches .int _ && Ty.value ty) then .stuck "trunc_nuw to a type that is not an integer"
       else if st.word x < 2 ^ ty.bits then .ok [.int ty.bits (st.word x)] st else .ub
     | none => .stuck "an operand with no value"
+  | .aggMake .. | .extractConst .. => .stuck "an aggregate"
 
 /-- How a terminator ends a block. -/
 inductive TRes where

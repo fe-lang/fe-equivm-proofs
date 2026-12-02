@@ -34,10 +34,28 @@ namespace Fe.Sonatina.H.Parse
 
 open Lean Fe.Sonatina Fe.Sonatina.Parse
 
+/-- A field of `agg.make`: an operand, or `zero.T` of a struct or array type, as Sonatina's writer
+    prints a zero aggregate.  `zero.` of any other type (a scalar, a pointer, `unit`) is an
+    error, and so is `zero.` anywhere but here (`parseOperand` reads no such word). -/
+def parseAggArg (w : String) : P AggArg := do
+  if let some t := w.dropPrefix? "zero." then
+    let ty ← parseTy t.toString
+    unless ty matches .struct _ | .array _ _ do
+      throw s!"zero. of a type that is not a struct or an array: {w}"
+    return .zero ty
+  return .op (← parseOperand w)
+
 /-- An instruction from its name and the words after it: one of this dialect's own, else the
-    machine IR reader's.  A `gep`'s base type is filled in later (`annotate`). -/
+    machine IR reader's.  A `gep`'s base type is filled in later (`annotate`).  An
+    `extract_value` with an immediate index is `HInst.extractConst`; one with a value index stays
+    the machine IR's. -/
 def parseInst (name : String) (args : List String) : P HInst := do
   match name, args with
+  | "agg.make", ty :: fields => return .aggMake (← parseTy ty) (← fields.mapM parseAggArg)
+  | "extract_value", [agg, idx] =>
+    match ← parseOperand idx with
+    | .imm _ k => return .extractConst (← parseOperand agg) k
+    | i => return .base (.extractValue (← parseOperand agg) i)
   | "gep", base :: idxs@(_ :: _) =>
     return .gep .unit (← parseOperand base) (← operands idxs)
   | "evm_mload_bytes", [a, l] => return .mloadBytes (← parseOperand a) (← parseOperand l)

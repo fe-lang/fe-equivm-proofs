@@ -1263,6 +1263,8 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
         · rw [ite_eq_right hlt, ite_eq_right hlt]
           exact True.intro
     | _ => exact True.intro
+  | aggMake ty args => exact True.intro
+  | extractConst a k => exact True.intro
 
 
 /-! ## Terminators -/

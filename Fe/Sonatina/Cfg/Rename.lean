@@ -28,6 +28,13 @@ def HInst.ops : HInst → List Operand
   | .gep _ b idxs => b :: idxs
   | .mloadBytes a l => [a, l]
   | .truncNuw a _ => [a]
+  | .aggMake _ args => args.filterMap AggArg.operand?
+  | .extractConst agg _ => [agg]
+
+/-- The field with `g` applied to its operand, if it has one. -/
+def AggArg.mapOp (g : Operand → Operand) : AggArg → AggArg
+  | .op o => .op (g o)
+  | .zero ty => .zero ty
 
 /-- The instruction with `g` applied to each operand. -/
 def HInst.mapOps (g : Operand → Operand) : HInst → HInst
@@ -35,6 +42,8 @@ def HInst.mapOps (g : Operand → Operand) : HInst → HInst
   | .gep ty b idxs => .gep ty (g b) (idxs.map g)
   | .mloadBytes a l => .mloadBytes (g a) (g l)
   | .truncNuw a ty => .truncNuw (g a) ty
+  | .aggMake ty args => .aggMake ty (args.map (AggArg.mapOp g))
+  | .extractConst agg k => .extractConst (g agg) k
 
 /-- The statement with `g` applied to each operand. -/
 def HStmt.mapOps (g : Operand → Operand) (s : HStmt) : HStmt := ⟨s.dsts, s.inst.mapOps g⟩
@@ -112,6 +121,8 @@ theorem stepInst_mapOps (c : H.Ctx) (I : ExecutionEnv) (st : H.State) (g : Opera
   | truncNuw a ty =>
     have ha := h a (by simp [HInst.ops])
     simp only [HInst.mapOps, H.stepInst, ha]
+  | aggMake ty args => simp only [HInst.mapOps, H.stepInst]
+  | extractConst agg k => simp only [HInst.mapOps, H.stepInst]
 
 /-- A terminator with renamed operands, in an environment, is the original in one that agrees on
     its operands. -/

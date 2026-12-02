@@ -18,17 +18,36 @@ instructions of this dialect it has no constructor for.
   the function's declarations (`H/Parse.lean`).
 - `evm_mload_bytes addr len` (R4 of Sonatina's `docs/memory.md`, U5a of the design).
 - `trunc_nuw x T` (§3.6, U2c).
+- `agg.make T a₀ …` and `extract_value v k` with a constant index `k` (`HInst.aggMake`,
+  `HInst.extractConst`): the aggregate values of the IR before the memory legalization
+  (`Val.agg`), scoped to the features that IR has (`s3/agg/BRIEF.md`).  The machine IR's
+  `extract_value` (a value index) and `insert_value` stay as `HInst.base`, stuck.
 - `evm_return_code off len`, a terminal (E5, §3.6).
 - `evm_revert_word sel word`, a terminal (decision 9.2, §3.6): the panic and error payload as
   operands.
 
-Later slices add the instructions of the earlier dialects (objects, enums, aggregates,
-constant references); none of them is in `source_ir`.
+Later slices add the instructions of the earlier dialects (objects, enums, constant
+references); none of them is in `source_ir`.  Aggregates (`agg.make`, `extract_value`, aggregate
+`phi`, `mload` and `mstore`) are in the IR before the memory legalization, which H reads and
+runs; `wfH` (`H/Wf.lean`) rejects them, and so does Slice 1.
 -/
 
 namespace Fe.Sonatina.H
 
 open Fe.Sonatina
+
+/-- A field of `agg.make`: an ordinary operand, or `zero.T` for an aggregate type `T` (the
+    value whose leaves are all zero).  `zero.` is read nowhere else, so the shared `Operand`
+    has no such constructor. -/
+inductive AggArg where
+  | op (o : Operand)
+  | zero (ty : Ty)
+  deriving Repr, DecidableEq, Inhabited
+
+/-- The operand of a field, if it is one (`zero.T` reads none). -/
+def AggArg.operand? : AggArg → Option Operand
+  | .op o => some o
+  | .zero _ => none
 
 /-- An instruction of the dialect. -/
 inductive HInst where
@@ -40,6 +59,11 @@ inductive HInst where
   | mloadBytes (addr len : Operand)
   /-- `trunc_nuw x T`: `x` as a `T`, undefined if a dropped bit is set. -/
   | truncNuw (arg : Operand) (ty : Ty)
+  /-- `agg.make T a₀ …`: a value of the struct or array type `T`, one field or element for each
+      argument, in order (`args` is `[]` for a type without fields). -/
+  | aggMake (ty : Ty) (args : List AggArg)
+  /-- `extract_value v k`: field or element `k` of the aggregate `v`, a constant index. -/
+  | extractConst (agg : Operand) (idx : Nat)
   deriving Repr, BEq, Inhabited
 
 /-- A terminator of the dialect. -/
