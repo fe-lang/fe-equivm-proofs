@@ -27,9 +27,9 @@ def counts (r : Pre.Rec) : List Nat :=
 def rowOf (text : String) : String × List String :=
   match objectsOf text with
   | .error e => ("reader error", [e])
-  | .ok (r, _, _) =>
+  | .ok (r, h, _) =>
     let cs := toString (counts r)
-    match Pre.why r, Pre.check r with
+    match Pre.why r h, Pre.check r h with
     | none, true => ("accepted", ["", "", "", cs])
     | some (pass, sec, f), false => ("rejected", [pass, sec, f, cs])
     | _, _ => ("DISAGREES", ["", "", "", cs])

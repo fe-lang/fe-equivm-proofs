@@ -16,10 +16,11 @@ section (corpus v15, `-O0`; 52 functions, 5 of them split), and `FeERC20.s13_run
 
 `FeConstant.refines_h0` ends at the object before `fold_fresh`: FeConstant's four early passes
 changed nothing, so `FeConstant.pre` is four empty pairs of lists, `Pre.check` decides it by reading
-them, and `Pre.check_sound` and `S13.check_sound` give `ObjRefines (FeConstant.pre.before
-FeConstant.before) FeConstant.after`.  The object before `fold_fresh` is not built by the kernel:
-it is `Rec.before` of the record and the one object `FeConstant.before`, and equal to it by
-`Pre.Rec.before_of_check` (`HSection.update_nil`), not by comparing two objects.
+them (it is given the object `FeConstant.before`, which an empty pass never forces), and
+`Pre.check_sound` and `S13.check_sound` give `ObjRefines (FeConstant.pre.before FeConstant.before)
+FeConstant.after`.  The object before `fold_fresh` is not built by the kernel: it is `Rec.before` of
+the record and the one object `FeConstant.before`, and equal to it by `Pre.Rec.before_of_isEmpty`
+(`HSection.update_nil`), not by comparing two objects.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.S13.Examples
@@ -55,14 +56,17 @@ theorem FeConstant.s13_runtime :
 
 /-- No pass before the split changed a function of FeConstant: the kernel reads the four pairs of
 empty lists. -/
-theorem FeConstant.pre_check : Pre.check FeConstant.pre = true := by decide +kernel
+theorem FeConstant.pre_check : Pre.check FeConstant.pre FeConstant.before = true := by
+  decide +kernel
+
+theorem FeConstant.pre_isEmpty : FeConstant.pre.isEmpty = true := by decide +kernel
 
 theorem FeConstant.s13_check : check FeConstant.before FeConstant.after = true := by
   decide +kernel
 
 /-- FeConstant's object before `fold_fresh` is the one before the split. -/
 theorem FeConstant.h0_eq : FeConstant.pre.before FeConstant.before = FeConstant.before :=
-  Pre.Rec.before_of_check FeConstant.pre_check _
+  Pre.Rec.before_of_isEmpty FeConstant.pre_isEmpty _
 
 /-- The object before `fold_fresh` refines to the handover object `source_ir` gives. -/
 theorem FeConstant.refines_h0 :

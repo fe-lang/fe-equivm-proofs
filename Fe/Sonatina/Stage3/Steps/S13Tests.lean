@@ -1,3 +1,4 @@
+import Fe.Sonatina.Stage3.Place.Read
 import Fe.Sonatina.Stage3.Steps.S13Read
 import Fe.Sonatina.Stage3.Steps.S13Why
 
@@ -68,8 +69,10 @@ def rejects (what cat : String) (h h' : H.Object) : IO Unit := do
     unless ci == i && cr == r do fail s!"{n}: {ci} changed init and {cr} runtime functions"
     accepts n h h'
     -- no step before the split: the early check accepts, and the object before `fold_fresh` is `h`
-    unless Pre.check pre do fail s!"{n}: Pre.check rejects: {repr (Pre.why pre)}"
-    unless (Pre.why pre).isNone do fail s!"{n}: Pre.check accepts, but `Pre.why` gives {repr (Pre.why pre)}"
+    unless Pre.check pre h do fail s!"{n}: Pre.check rejects: {repr (Pre.why pre h)}"
+    unless (Pre.why pre h).isNone do
+      fail s!"{n}: Pre.check accepts, but `Pre.why` gives {repr (Pre.why pre h)}"
+    unless pre.isEmpty do fail s!"{n}: the record of the early passes has a step"
     unless decide (pre.before h = h) do fail s!"{n}: the object before fold_fresh is not the one before the split"
 
 /-! ## Mutants of the real records -/
@@ -507,7 +510,7 @@ def modAt {α : Type} (i : Nat) (f : α → α) (l : List α) : List α :=
   unless r.keccakWords.runtime.map (·.name) == [fname] && r.keccakWords.init.isEmpty &&
       r.foldFresh.isEmpty && r.promoteMallocs.isEmpty && r.unitErasure.isEmpty do
     fail "a function two passes changed: the record of the early passes"
-  unless !Pre.check r && Pre.why r == some ("keccak_words", "runtime", fname) do
+  unless !Pre.check r h && Pre.why r h == some ("keccak_words", "runtime", fname) do
     fail "a function two passes changed: Pre.check"
   accepts "a function two passes changed, the first leaving its text" h h'
   -- the first pass leaves another text: that is the split's input, which the split's check refuses
@@ -517,7 +520,7 @@ def modAt {α : Type} (i : Nat) (f : α → α) (l : List α) : List α :=
       h₂.runtime.module.func? fname != h.runtime.module.func? fname do
     fail "a function two passes changed: the object before the split"
   rejects "a function two passes changed, the first leaving another text" "statements differ" h₂ h'₂
-  unless Pre.why r₂ == some ("keccak_words", "runtime", fname) do fail "Pre.why of the second"
+  unless Pre.why r₂ h₂ == some ("keccak_words", "runtime", fname) do fail "Pre.why of the second"
   -- the split's own output must be the section's
   let edgeOut := ((record.getObjValD "passes").getArrVal? 4 |>.toOption.getD .null).getObjValD "steps"
     |>.getArrVal? 0 |>.toOption.getD .null |>.getObjValD "funcs" |>.getArrVal? 0 |>.toOption.getD .null
@@ -592,13 +595,17 @@ before; the early check refuses the pass and says so. -/
     fail "WETH9: the functions keccak_words changed"
   unless r.foldFresh.isEmpty && r.promoteMallocs.isEmpty && r.unitErasure.isEmpty do
     fail "WETH9: another early pass has a step"
-  -- the other three passes' checks accept, `keccak_words`' refuses, and the reason names it
-  unless Pre.checkFoldFresh r.foldFresh && !Pre.checkKeccakWords r.keccakWords &&
-      Pre.checkPromoteMallocs r.promoteMallocs && Pre.checkUnitErasure r.unitErasure do
+  -- the other three passes' checks accept, `keccak_words`' refuses, and the reason names it; each
+  -- check gets the object after its pass
+  let h₃ := r.unitErasure.before h
+  let h₂ := r.promoteMallocs.before h₃
+  let h₁ := r.keccakWords.before h₂
+  unless Pre.checkFoldFresh h₁ r.foldFresh && !Pre.checkKeccakWords h₂ r.keccakWords &&
+      Pre.checkPromoteMallocs h₃ r.promoteMallocs && Pre.checkUnitErasure h r.unitErasure do
     fail "WETH9: the checks of the passes"
-  if Pre.check r then fail "WETH9: Pre.check accepts"
-  unless Pre.why r == some ("keccak_words", "init", "keccak_words") do
-    fail s!"WETH9: Pre.why gives {repr (Pre.why r)}"
+  if Pre.check r h then fail "WETH9: Pre.check accepts"
+  unless Pre.why r h == some ("keccak_words", "init", "keccak_words") do
+    fail s!"WETH9: Pre.why gives {repr (Pre.why r h)}"
   -- the object before `fold_fresh` has the function as it was, with `evm_keccak256_words`; the
   -- object before the split has it as the pass left it, without
   let h₀ := r.before h
@@ -680,6 +687,13 @@ def editSection (sec : String) (f : Json → Json) : Json → Json :=
       (obj (json.setObjVal! "version" (toJson v)))
     errorsWith s!"version {v} (machine IR's reader)" s!"sidecar version {v}, not one of [4, 5, 8]"
       (side (json.setObjVal! "version" (toJson v)))
+  -- the placement record is read from version 8 only: both sections of this file's version 8 read,
+  -- and no other version does, version 7 (the one before) among them
+  for sec in ["init", "runtime"] do
+    unless (placementOf text sec).isOk do fail s!"FeConstant: the placement record of {sec}"
+    for v in [4, 5, 6, 7, 9] do
+      errorsWith s!"placementOf, version {v}, {sec}" s!"sidecar version {v} has no placement record"
+        (placementOf (json.setObjVal! "version" (toJson v)).compress sec)
   let func := "\nfunc "
   -- the error of an object block in the text: H's reader has no object to read, the machine IR's
   -- reader reads the declaration of one and rejects it in a section's text

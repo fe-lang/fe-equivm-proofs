@@ -6,11 +6,11 @@ import Fe.Sonatina.Stage3.Steps.S13
 
 `slice2_sound` takes the bytes to the handover object `h` before the last edge split.  The
 sidecar's record of the four earlier passes (`Pre.Rec`, `Pre.lean`) gives the object `r.before h`
-before `fold_fresh`; `Pre.check r` accepts it only when each of the four passes changed nothing, so
-that the object is `h` itself (`Pre.Changed.before_of_isEmpty`), and `slice3a_sound` is
-`slice2_sound` for it.  Each pass has its own soundness lemma, `ObjRefines (c.before h) h` for the
-object `h` after the pass, which is what a pass with a real checker proves in its place; `check_sound`
-chains them, so that the theorem keeps its statement when a pass gets one.
+before `fold_fresh`; `Pre.check r h` accepts a pass today only when it changed nothing, so that its
+object is the one after it (`Pre.Changed.before_of_isEmpty`), and `slice3a_sound` is `slice2_sound`
+for it.  Each pass has its own soundness lemma, `checkX h c = true → ObjRefines (c.before h) h` for
+the object `h` after the pass, the shape a pass with a real checker proves in its place;
+`check_sound` chains them, so that the theorems keep their statements when a pass gets one.
 
 As in Slice 2a, nothing ties `r` and `h` to the compiler's IR (they are what the trusted reader
 builds from the sidecar, `S13.objectsOf`) until a later slice checks those passes.
@@ -29,40 +29,41 @@ theorem Changed.before_of_isEmpty {c : Changed} (hc : c.isEmpty = true) (h : H.O
   simp only [Changed.isEmpty, Bool.and_eq_true, List.isEmpty_iff] at hc
   simp [Changed.before, hc.1, hc.2]
 
-theorem checkFoldFresh_sound {c : Changed} (hc : checkFoldFresh c = true) {h : H.Object} :
+theorem checkFoldFresh_sound {h : H.Object} {c : Changed} (hc : checkFoldFresh h c = true) :
     ObjRefines (c.before h) h := by
   rw [Changed.before_of_isEmpty hc]
   exact ObjRefines.refl h
 
-theorem checkKeccakWords_sound {c : Changed} (hc : checkKeccakWords c = true) {h : H.Object} :
+theorem checkKeccakWords_sound {h : H.Object} {c : Changed} (hc : checkKeccakWords h c = true) :
     ObjRefines (c.before h) h := by
   rw [Changed.before_of_isEmpty hc]
   exact ObjRefines.refl h
 
-theorem checkPromoteMallocs_sound {c : Changed} (hc : checkPromoteMallocs c = true)
-    {h : H.Object} : ObjRefines (c.before h) h := by
+theorem checkPromoteMallocs_sound {h : H.Object} {c : Changed}
+    (hc : checkPromoteMallocs h c = true) : ObjRefines (c.before h) h := by
   rw [Changed.before_of_isEmpty hc]
   exact ObjRefines.refl h
 
-theorem checkUnitErasure_sound {c : Changed} (hc : checkUnitErasure c = true) {h : H.Object} :
+theorem checkUnitErasure_sound {h : H.Object} {c : Changed} (hc : checkUnitErasure h c = true) :
     ObjRefines (c.before h) h := by
   rw [Changed.before_of_isEmpty hc]
   exact ObjRefines.refl h
 
 /-- An accepted record is a step: every run of `h`'s runtime and constructor, `h` being the object
     before the edge split, is matched by a run of the object before `fold_fresh`. -/
-theorem check_sound {r : Rec} {h : H.Object} (hc : check r = true) :
+theorem check_sound {r : Rec} {h : H.Object} (hc : check r h = true) :
     ObjRefines (r.before h) h := by
   simp only [check, Bool.and_eq_true] at hc
   obtain ⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩ := hc
   exact (checkFoldFresh_sound h₁).trans ((checkKeccakWords_sound h₂).trans
     ((checkPromoteMallocs_sound h₃).trans (checkUnitErasure_sound h₄)))
 
-/-- An accepted record leaves the object as it was: the object before `fold_fresh` is the one
+/-- A record with no step leaves the object as it was: the object before `fold_fresh` is the one
     before the edge split. -/
-theorem Rec.before_of_check {r : Rec} (hc : check r = true) (h : H.Object) : r.before h = h := by
-  simp only [check, Bool.and_eq_true] at hc
-  obtain ⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩ := hc
+theorem Rec.before_of_isEmpty {r : Rec} (hr : r.isEmpty = true) (h : H.Object) :
+    r.before h = h := by
+  simp only [Rec.isEmpty, Bool.and_eq_true] at hr
+  obtain ⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩ := hr
   simp only [Rec.before, Changed.before_of_isEmpty h₁, Changed.before_of_isEmpty h₂,
     Changed.before_of_isEmpty h₃, Changed.before_of_isEmpty h₄]
 
@@ -77,12 +78,12 @@ end Pre
 
 /-- Slice 3a: the bytes refine the handover object `r.before h` before the compiler's `fold_fresh`,
     when they refine the one `h'` after the last edge split (`slice1_sound`'s three checks), `h'`
-    is an edge split of `h` (`S13.check`) and none of the four passes between changed anything
-    (`Pre.check`). -/
+    is an edge split of `h` (`S13.check`) and each of the four passes between is accepted
+    (`Pre.check r h`). -/
 theorem slice3a_sound {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {rr ri : Record}
     (hv : s.validate = true) (hc : Fe.Sonatina.Check.check s = true)
     (hp : s.placeCheck h' rr ri = true) (he : S13.check h h' = true)
-    (hpre : Pre.check r = true) :
+    (hpre : Pre.check r h = true) :
     RefinesOnH .P1 (s.code "runtime") (r.before h) CalldataFits ∧
       RefinesDeployH .P1 (s.code "init") (r.before h) (fun _ => True) CalldataFits := by
   obtain ⟨hR, hD⟩ := slice2_sound hv hc hp he
@@ -95,7 +96,7 @@ theorem slice3a_sound {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {rr ri : Rec
 theorem slice3a_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {rr ri : Record}
     (hv : s.validate = true) (hc : Fe.Sonatina.Check.check s = true)
     (hp : s.placeCheck h' rr ri = true) (hd : s.deployCheck h' = true)
-    (he : S13.check h h' = true) (hpre : Pre.check r = true)
+    (he : S13.check h h' = true) (hpre : Pre.check r h = true)
     {σ σ₀ : AccountMap} {g : UInt256} {A : Substate} {I : ExecutionEnv} {args : ByteArray}
     (hI : I.code = s.code "init" ++ args) (ho : OwnerExists σ I) (hperm : I.perm = true)
     (hcf : CalldataFits I) {accounts : AccountMap} {g' : UInt256} {A' : Substate}
