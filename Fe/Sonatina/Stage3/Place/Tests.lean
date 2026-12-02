@@ -653,7 +653,7 @@ func private %main() {
     block0:
         v1.*i256 = alloca i256;
         v2.*i256 = bitcast v1 *i256;
-        v1.*[i256;0] = alloca [i256;0];
+        v1.*[i256; 0] = alloca [i256; 0];
         v3.*i256 = alloca i256;
         mstore v2 42.i256 i256;
         mstore v3 99.i256 i256;

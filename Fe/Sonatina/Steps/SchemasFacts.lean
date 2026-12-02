@@ -1,3 +1,4 @@
+import Fe.Sonatina.Decimal
 import Lean.Data.Json
 import Lean.ToExpr
 
@@ -10,7 +11,7 @@ keeps them (each key with its JSON), at elaboration, strictly: a key the record'
 not write is an error, and so is a missing one (`exactKeys`).  The record's one key no checker
 reads (`ranges`) is kept in `unread`, and a checker handed it for its own kind rejects.  This
 module imports neither the schema library nor `Validate`, so that the record's reader can
-import it.
+import it (it imports `Decimal`, the writer's decimal numbers, and nothing of the parser).
 -/
 
 namespace Fe.Sonatina.Steps.Schemas
@@ -66,9 +67,12 @@ section Read
 
 open Lean
 
+/-- A natural number of the record: a JSON number, or a JSON string of one (the record writes a
+    256-bit word as a string), which is plain decimal as the writer prints it (`Parse.decimal?`),
+    not as `String.toNat?` reads it (`_` as a separator, leading zeros). -/
 def jNat (j : Json) : Except String Nat :=
   match j with
-  | .str s => match s.toNat? with
+  | .str s => match Parse.decimal? s with
     | some n => pure n
     | none => throw s!"not a number: {s}"
   | _ => match j.getNat? with

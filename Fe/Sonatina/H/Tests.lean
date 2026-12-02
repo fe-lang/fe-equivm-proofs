@@ -957,6 +957,42 @@ def arrayTys (ty : String) : List String :=
   "[[i64; 2_0]; 3]", "[[i64; 2]; 3_0]"].all fun ty =>
     (arrayTys ty).all fun t => rejectsBoth (modText [tgt] [t]) "bad array type"
 
+/-- Both readers reject the text. -/
+def rejectsAny (text : String) : Bool :=
+  (errOf (Parse.parseModule text)).isSome && (errOf (Fe.Sonatina.Parse.parseModule text)).isSome
+
+/-- `arrayTys` without the global, whose empty initializer is of an array of length 0 only. -/
+def arrayTysN (ty : String) : List String := (arrayTys ty).take 2 ++ (arrayTys ty).drop 3
+
+/-! ### Array types in the writer's form
+
+An array type is `[T; n]` as the writer prints it: one space after the `;` and none around the
+parts.  `parseTy` trimmed them, so `[i64;2]` and `[ i64 ; 2 ]` read as `[i64; 2]`; the corpus (v14:
+14,925 array types in the sidecars' texts, nested ones included) has only the writer's form.  Each
+mutant differs from its twin by a space (or a tab), and the twin reads in the same places. -/
+
+#guard ["[i64; 2]", "[[i64; 2]; 3]", "[[[i8; 4]; 2]; 3]"].all fun ty =>
+  (arrayTysN ty).all fun t => readsBoth (modText [tgt] [t])
+#guard ["[i64; 0]", "[[i64; 0]; 0]", "[[i64; 2]; 0]"].all fun ty =>
+  (arrayTys ty).all fun t => readsBoth (modText [tgt] [t])
+#guard (Fe.Sonatina.Parse.parseTy "[[i64; 2]; 3]").toOption ==
+  some (Ty.array (Ty.array (Ty.int 64) 2) 3)
+#guard ["[i64;2]", "[ i64; 2]", "[i64 ; 2]", "[i64;  2]", "[i64; 2 ]", "[ i64 ; 2 ]", "[i64;\t2]",
+  "[i64; \t2]", "[i64;2 ]", "[i64 ;2]", "[i64 ;  2 ]",
+  "[[i64;2]; 3]", "[[i64; 2];3]", "[[ i64; 2]; 3]", "[[i64 ; 2]; 3]", "[[i64; 2 ]; 3]",
+  "[[i64; 2] ; 3]", "[ [i64; 2]; 3]", "[[i64; 2];  3]", "[[i64; 2]; 3 ]", "[[[i8; 4]; 2];3]",
+  "[[[i8;4]; 2]; 3]"].all fun ty =>
+    (arrayTysN ty).all fun t => rejectsAny (modText [tgt] [t])
+#guard ["[i64;0]", "[ i64; 0]", "[i64; 0 ]", "[[i64; 0];0]", "[[i64;0]; 0]"].all fun ty =>
+  rejectsAny (modText [tgt] [(arrayTys ty)[2]!])
+#guard errOf (Fe.Sonatina.Parse.parseTy "[i64;2]") == some "bad array type [i64;2]"
+#guard errOf (Fe.Sonatina.Parse.parseTy "[i64;  2]") == some "bad array type [i64;  2]"
+#guard errOf (Fe.Sonatina.Parse.parseTy "[i64; 2 ]") == some "bad array type [i64; 2 ]"
+#guard errOf (Fe.Sonatina.Parse.parseTy "[ i64; 2]") == some "unsupported type  i64"
+#guard errOf (Fe.Sonatina.Parse.parseTy "[i64 ; 2]") == some "unknown type i64 "
+#guard errOf (Fe.Sonatina.Parse.parseTy "[[i64; 2] ; 3]") == some "bad array type [i64; 2] "
+#guard errOf (Fe.Sonatina.Parse.parseTy "[ [i64; 2]; 3]") == some "unsupported type  [i64; 2]"
+
 -- The fixed memory limit: `0`, `7` and `4096` read; `00`, `007` and `0_0` do not (`0x…` is Sonatina's
 -- hexadecimal, read as before).
 #guard ["0", "7", "4096", "0x00", "0x1000"].all fun l =>

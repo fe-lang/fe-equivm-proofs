@@ -1,3 +1,4 @@
+import Fe.Sonatina.Decimal
 import Fe.Sonatina.Global
 import Fe.Sonatina.Sidecar
 import Lean.Data.Json
@@ -25,8 +26,9 @@ value before it (`splitStatement`); an immediate is `n.iN` as Sonatina's writer 
 range of `iN` (`parseOperand`); a name after `@`, `%`, `$` or `&` is an identifier (`sigilName`,
 `parseTy`, `symbol`).  Every number the readers read from IR text (a value id, a block id, an
 array length, a fixed memory limit, an immediate or an initializer's leaf) is decimal as the writer
-prints it, not as `String.toNat?` reads it (`decimal?`).  A section's text (`parseSectionModule`)
-must name a global it declares in each `sym_addr` or `sym_size` of a `$name`, declare no object,
+prints it, not as `String.toNat?` reads it (`decimal?`), and an array type is `[T; n]` as the
+writer prints it, with no space around its parts but the one after the `;` (`parseTy`).  A
+section's text (`parseSectionModule`) must name a global it declares in each `sym_addr` or `sym_size` of a `$name`, declare no object,
 have only struct fields and function types that name types it declares, have no function that
 names an enum or a struct that holds one, no global whose type does, and no enum variant whose
 payload names a type it does not declare (`checkStructUses`).  In a sidecar, what the checker
@@ -91,18 +93,6 @@ def intWidths : List Nat := [1, 8, 16, 32, 64, 128, 256]
 /-- The width of the integer type `s` names, spelled as Sonatina's writer prints it. -/
 def intWidth? (s : String) : Option Nat := intWidths.find? fun w => s == s!"i{w}"
 
-/-- A natural number as Sonatina's writer prints one: ASCII digits only and no leading zero
-    (`0` is the one number that starts with `0`).  `String.toNat?` reads `_` as a separator
-    (`1_0` is `10`) and leading zeros, which no text of the corpus has (value ids, block ids,
-    array lengths, spill-slot immediates), so no reader uses it on IR text. -/
-def decimal? (s : String) : Option Nat :=
-  match s.toList with
-  | c :: cs =>
-    if (c :: cs).all Char.isDigit && (c != '0' || cs.isEmpty) then
-      some ((c :: cs).foldl (fun n c => 10 * n + (c.toNat - '0'.toNat)) 0)
-    else none
-  | [] => none
-
 partial def parseTy (s : String) : P Ty :=
   match s.toList with
   | '*' :: rest => return .ptr (← parseTy (String.ofList rest))
@@ -111,11 +101,12 @@ partial def parseTy (s : String) : P Ty :=
     return .struct (String.ofList rest)
   | '[' :: rest => do
     let some body := (String.ofList rest).dropSuffix? "]" | throw s!"bad array type {s}"
-    -- The length follows the last `;`: the element type may be an array.
+    -- The length follows the last `;`: the element type may be an array.  The writer prints
+    -- `[T; n]`: one space after the `;`, none around the parts (`parseTy` reads no other).
     match body.toString.splitOn ";" |>.reverse with
     | len :: elem@(_ :: _) =>
-      let some len := decimal? len.trimAscii.toString | throw s!"bad array type {s}"
-      return .array (← parseTy (";".intercalate elem.reverse).trimAscii.toString) len
+      let some len := (len.dropPrefix? " ").bind (decimal? ·.toString) | throw s!"bad array type {s}"
+      return .array (← parseTy (";".intercalate elem.reverse)) len
     | _ => throw s!"bad array type {s}"
   | 'i' :: _ => do
     let some bits := intWidth? s | throw s!"unknown type {s}"

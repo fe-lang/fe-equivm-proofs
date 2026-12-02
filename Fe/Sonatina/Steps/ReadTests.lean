@@ -37,4 +37,30 @@ open Lean
 #guard (Schemas.readFacts [("foo", "1")]).toOption.isNone
 #guard (Schemas.readFacts [("ranges", "{}")]).toOption.map (·.unread) == some ["ranges"]
 
+-- A number the record writes as a string is plain decimal, as in the corpus (`Parse.decimal?`):
+-- `"1_0"` and `"010"` are not `10`, which `String.toNat?` reads them as.  Each mutant is an error
+-- in each place a number is read; its twin reads.
+/-- The demanded masks of the facts `"demanded_bits": [[a, "3"]]`. -/
+def demandOf (a : String) : Option (Option (List (Nat × Nat))) :=
+  (Schemas.readFacts [("demanded_bits", s!"[[{a}, \"3\"]]")]).toOption.map (·.demanded)
+#guard demandOf "\"10\"" == some (some [(10, 3)])
+#guard demandOf "\"0\"" == some (some [(0, 3)])
+#guard demandOf "10" == some (some [(10, 3)])
+#guard demandOf "\"115792089237316195423570985008687907853269984665640564039457584007913129639934\"" ==
+  some (some [(2 ^ 256 - 2, 3)])
+#guard ["1_0", "010", "00", "_1", "1_", "+1", "-1", "1 ", " 1", "0x10", "", "٣"].all fun a =>
+  demandOf s!"\"{a}\"" == none
+#guard (Schemas.readFacts [("known_bits", "[[\"1\", \"2\", \"3\"]]")]).toOption.map (·.knownBits) ==
+  some [(1, 2, 3)]
+#guard ["[[\"1_0\", \"2\", \"3\"]]", "[[\"1\", \"02\", \"3\"]]", "[[\"1\", \"2\", \"3_\"]]"].all fun v =>
+  (Schemas.readFacts [("known_bits", v)]).toOption.isNone
+#guard (Schemas.readFacts [("sccp", "{\"consts\": [[\"1\", \"2\"]], \"dead_edges\": [[\"3\", \"4\"]]}")]).toOption.map
+    (fun F => (F.consts, F.deadEdges)) == some (some [(1, 2)], [(3, 4)])
+#guard ["{\"consts\": [[\"1_0\", \"2\"]], \"dead_edges\": []}",
+    "{\"consts\": [], \"dead_edges\": [[\"3\", \"04\"]]}"].all fun v =>
+  (Schemas.readFacts [("sccp", v)]).toOption.isNone
+#guard (Schemas.readFacts [("finite_loops", "[{\"header\": \"1\", \"latch\": \"2\", \"iv\": \"3\", \"step\": \"4\", \"exit\": \"5\"}]")]).toOption.map
+    (·.finiteLoops) == some [(1, 2, 3, 4, 5)]
+#guard (Schemas.readFacts [("finite_loops", "[{\"header\": \"1\", \"latch\": \"2\", \"iv\": \"3\", \"step\": \"4\", \"exit\": \"5_0\"}]")]).toOption.isNone
+
 end Fe.Sonatina.Steps.ReadTests
