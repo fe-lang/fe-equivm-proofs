@@ -1605,6 +1605,19 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
     split
     · exact IResRel.ok (.cons (ValRel.agg' hvr) .nil) hs
     · exact True.intro
+  | divOvf dop a b =>
+    simp only [H.stepInst]
+    osplit hxr
+    osplit hyr
+    rw [hxr.bits_eq, hyr.bits_eq, hxr.word_eq hs, hyr.word_eq hs]
+    split
+    · split <;> exact IResRel.ok (.cons .int (.cons .int .nil)) hs
+    · exact True.intro
+  | bswap a =>
+    simp only [H.stepInst]
+    osplit hxr
+    rw [hxr.bits_eq, hxr.word_eq hs]
+    exact IResRel.ok (.cons .int .nil) hs
   | extractConst agg k =>
     simp only [H.stepInst]
     split

@@ -60,6 +60,9 @@ def parseInst (name : String) (args : List String) : P HInst := do
     return .gep .unit (← parseOperand base) (← operands idxs)
   | "evm_mload_bytes", [a, l] => return .mloadBytes (← parseOperand a) (← parseOperand l)
   | "trunc_nuw", [a, ty] => return .truncNuw (← parseOperand a) (← parseTy ty)
+  | "evm_udivo", [a, b] => return .divOvf .udivo (← parseOperand a) (← parseOperand b)
+  | "evm_sdivo", [a, b] => return .divOvf .sdivo (← parseOperand a) (← parseOperand b)
+  | "bswap", [a] => return .bswap (← parseOperand a)
   | _, _ => return .base (← Fe.Sonatina.Parse.parseInst name args)
 
 /-- A terminator from its name and the words after it, or `none` if the name is not one. -/

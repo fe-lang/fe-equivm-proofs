@@ -1620,4 +1620,80 @@ example : isOk (fragStep (2 ^ 256 - 1) (.base (.mload (.var 9) (.array (.ptr (.i
 example : isUb (fragStep (2 ^ 256) (.base (.mload (.var 9) (.array (.ptr (.int 256)) 1)))) = true := by
   decide +kernel
 
+/-! ## `evm_udivo`, `evm_sdivo`, `bswap`
+
+The input of EVM legalization (S7a).  Each is read by the H reader only (the machine IR's has none),
+runs on the operand's word and width, and is rejected by `wfH`: Slice 1 has no lowering for any of
+them (the machine IR has no such instruction; S7a expands them before the `source_ir` it reads). -/
+
+-- Reading: both results, the operands, and the machine IR's reader that knows none of them.
+#guard aggStmts "        (v1.i256, v2.i1) = evm_udivo 7.i256 2.i256;\n        evm_stop;\n" ==
+  some [⟨[(1, i256), (2, .int 1)], .divOvf .udivo (k 7) (k 2)⟩]
+#guard aggStmts "        (v1.i8, v2.i1) = evm_sdivo v0 -1.i8;\n        evm_stop;\n" ==
+  some [⟨[(1, .int 8), (2, .int 1)], .divOvf .sdivo (v 0) (.imm 8 255)⟩]
+#guard aggStmts "        v1.i64 = bswap v0;\n        evm_stop;\n" == some [⟨[(1, .int 64)], .bswap (v 0)⟩]
+#guard (errOf (Fe.Sonatina.Parse.parseModule (aggMod "        (v1.i256, v2.i1) = evm_udivo 7.i256 2.i256;\n        evm_stop;\n"))).isSome
+#guard (errOf (Fe.Sonatina.Parse.parseModule (aggMod "        (v1.i8, v2.i1) = evm_sdivo 7.i8 2.i8;\n        evm_stop;\n"))).isSome
+#guard (errOf (Fe.Sonatina.Parse.parseModule (aggMod "        v1.i64 = bswap 7.i64;\n        evm_stop;\n"))).isSome
+-- The reader takes the operand counts of the writer's forms and no other.
+#guard (aggErr "        (v1.i256, v2.i1) = evm_udivo 7.i256;\n        evm_stop;\n").isSome
+#guard (aggErr "        (v1.i256, v2.i1) = evm_sdivo 7.i256 2.i256 3.i256;\n        evm_stop;\n").isSome
+#guard (aggErr "        v1.i64 = bswap 7.i64 8.i64;\n        evm_stop;\n").isSome
+#guard (aggErr "        v1.i64 = bswap;\n        evm_stop;\n").isSome
+
+/-- The value of `v` (an `iN`) as one byte: its low byte. -/
+def lowByte (v : String) (ty : String) : String :=
+  s!"        v80.{ty} = and {v} 255.{ty};\n        v81.i256 = zext v80 i256;\n" ++ ret1 "v81"
+
+-- `evm_udivo`: the quotient, and the flag only for a zero divisor.
+#guard aggOut apart ("        (v1.i256, v2.i1) = evm_udivo 7.i256 2.i256;\n" ++ ret1 "v1") == "return [3]"
+#guard aggOut apart ("        (v1.i256, v2.i1) = evm_udivo 7.i256 2.i256;\n        v3.i256 = zext v2 i256;\n" ++ ret1 "v3") == "return [0]"
+#guard aggOut apart ("        (v1.i256, v2.i1) = evm_udivo 7.i256 0.i256;\n" ++ ret1 "v1") == "return [0]"
+#guard aggOut apart ("        (v1.i256, v2.i1) = evm_udivo 7.i256 0.i256;\n        v3.i256 = zext v2 i256;\n" ++ ret1 "v3") == "return [1]"
+-- At a narrow width the operands are read at it; `-1.i8` is 255, unsigned.
+#guard aggOut apart ("        (v1.i8, v2.i1) = evm_udivo -1.i8 2.i8;\n        v3.i256 = zext v1 i256;\n" ++ ret1 "v3") == "return [127]"
+#guard aggOut apart ("        (v1.i8, v2.i1) = evm_udivo -1.i8 -1.i8;\n        v3.i256 = zext v1 i256;\n" ++ ret1 "v3") == "return [1]"
+-- `evm_sdivo`: truncating signed quotient, flag for a zero divisor and for the minimum over `-1`.
+#guard aggOut apart ("        (v1.i8, v2.i1) = evm_sdivo -7.i8 2.i8;\n        v3.i256 = zext v1 i256;\n" ++ ret1 "v3") == "return [253]"
+#guard aggOut apart ("        (v1.i8, v2.i1) = evm_sdivo -7.i8 2.i8;\n        v3.i256 = zext v2 i256;\n" ++ ret1 "v3") == "return [0]"
+#guard aggOut apart ("        (v1.i8, v2.i1) = evm_sdivo 5.i8 0.i8;\n        v3.i256 = zext v1 i256;\n" ++ ret1 "v3") == "return [0]"
+#guard aggOut apart ("        (v1.i8, v2.i1) = evm_sdivo 5.i8 0.i8;\n        v3.i256 = zext v2 i256;\n" ++ ret1 "v3") == "return [1]"
+-- the minimum over `-1` wraps to the minimum and sets the flag, at `i8` and at `i256`; the minimum
+-- over 1, and the next value over `-1`, do not set it.
+#guard aggOut apart ("        (v1.i8, v2.i1) = evm_sdivo -128.i8 -1.i8;\n        v3.i256 = zext v1 i256;\n" ++ ret1 "v3") == "return [128]"
+#guard aggOut apart ("        (v1.i8, v2.i1) = evm_sdivo -128.i8 -1.i8;\n        v3.i256 = zext v2 i256;\n" ++ ret1 "v3") == "return [1]"
+#guard aggOut apart ("        (v1.i8, v2.i1) = evm_sdivo -128.i8 1.i8;\n        v3.i256 = zext v2 i256;\n" ++ ret1 "v3") == "return [0]"
+#guard aggOut apart ("        (v1.i8, v2.i1) = evm_sdivo -127.i8 -1.i8;\n        v3.i256 = zext v2 i256;\n" ++ ret1 "v3") == "return [0]"
+#guard aggOut apart ("        (v1.i8, v2.i1) = evm_sdivo -127.i8 -1.i8;\n        v3.i256 = zext v1 i256;\n" ++ ret1 "v3") == "return [127]"
+#guard aggOut apart ("        (v1.i256, v2.i1) = evm_sdivo -57896044618658097711785492504343953926634992332820282019728792003956564819968.i256 -1.i256;\n        v3.i256 = zext v2 i256;\n" ++ ret1 "v3") == "return [1]"
+#guard aggOut apart ("        (v1.i256, v2.i1) = evm_sdivo -57896044618658097711785492504343953926634992332820282019728792003956564819968.i256 -1.i256;\n        v3.i256 = shr 255.i256 v1;\n" ++ ret1 "v3") == "return [1]"
+-- Operands of two widths, or an aggregate, are stuck.
+#guard stuckAgg "        (v1.i8, v2.i1) = evm_udivo 1.i8 1.i256;\n        evm_stop;\n"
+#guard stuckAgg "        v3.@p = agg.make @p 1.i256 2.i256;\n        (v1.i256, v2.i1) = evm_sdivo v3 1.i256;\n        evm_stop;\n"
+#guard stuckAgg "        v3.@p = agg.make @p 1.i256 2.i256;\n        (v1.i256, v2.i1) = evm_udivo 1.i256 v3;\n        evm_stop;\n"
+-- A pointer operand is its word (at 256 bits): under `same`, a block at `0x80` divided by two.
+#guard aggOut same ("        v3.*i256 = alloca i256;\n        (v1.i256, v2.i1) = evm_udivo v3 2.i256;\n" ++ ret1 "v1") == "return [64]"
+
+-- `bswap`: the bytes reversed at 16 to 256 bits, unchanged at 8 and 1.
+#guard aggOut apart ("        v1.i16 = bswap 258.i16;\n" ++ lowByte "v1" "i16") == "return [1]"
+#guard aggOut apart ("        v1.i16 = bswap 258.i16;\n        v2.i16 = shr 8.i16 v1;\n" ++ lowByte "v2" "i16") == "return [2]"
+#guard aggOut apart ("        v1.i32 = bswap 16909060.i32;\n" ++ lowByte "v1" "i32") == "return [1]"
+#guard aggOut apart ("        v1.i32 = bswap 16909060.i32;\n        v2.i32 = shr 24.i32 v1;\n" ++ lowByte "v2" "i32") == "return [4]"
+#guard aggOut apart ("        v1.i64 = bswap 1.i64;\n" ++ lowByte "v1" "i64") == "return [0]"
+#guard aggOut apart ("        v1.i64 = bswap 1.i64;\n        v2.i64 = shr 56.i64 v1;\n" ++ lowByte "v2" "i64") == "return [1]"
+#guard aggOut apart ("        v1.i128 = bswap 1.i128;\n        v2.i128 = shr 120.i128 v1;\n" ++ lowByte "v2" "i128") == "return [1]"
+#guard aggOut apart ("        v1.i256 = bswap 1.i256;\n        v2.i256 = shr 248.i256 v1;\n" ++ lowByte "v2" "i256") == "return [1]"
+#guard aggOut apart ("        v1.i256 = bswap 1.i256;\n" ++ lowByte "v1" "i256") == "return [0]"
+#guard aggOut apart ("        v1.i8 = bswap -85.i8;\n        v2.i256 = zext v1 i256;\n" ++ ret1 "v2") == "return [171]"
+#guard aggOut apart ("        v1.i1 = bswap 1.i1;\n        v2.i256 = zext v1 i256;\n" ++ ret1 "v2") == "return [1]"
+#guard stuckAgg "        v3.@p = agg.make @p 1.i256 2.i256;\n        v1.i256 = bswap v3;\n        evm_stop;\n"
+-- A pointer operand is its word (256 bits), as a result an integer.
+#guard aggOut same ("        v3.*i256 = alloca i256;\n        v1.i256 = bswap v3;\n        v2.i256 = shr 248.i256 v1;\n" ++ lowByte "v2" "i256") == "return [128]"
+
+-- `wfH` rejects each (Slice 1 has no lowering for any), with its own reason.
+#guard reasons (aggMod "        (v1.i256, v2.i1) = evm_udivo 7.i256 2.i256;\n        evm_stop;\n") == ["divOvf"]
+#guard reasons (aggMod "        (v1.i8, v2.i1) = evm_sdivo 7.i8 2.i8;\n        evm_stop;\n") == ["divOvf"]
+#guard reasons (aggMod "        v1.i64 = bswap 7.i64;\n        evm_stop;\n") == ["bswap"]
+#guard reasons (aggMod "        v1.i64 = bswap 7.i64;\n        v2.i256 = evm_msize;\n        evm_stop;\n") == ["bswap", "msize"]
+
 end Fe.Sonatina.H.Tests

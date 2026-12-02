@@ -91,6 +91,8 @@ theorem intStmt_int {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State}
     all_goals (intro v hv; simp only [List.mem_cons, List.not_mem_nil, or_false] at hv; subst hv; intro b o hh; cases hh)
   | aggMake ty args => simp [intStmt] at hi
   | extractConst a k => simp [intStmt] at hi
+  | divOvf op a b => simp [intStmt] at hi
+  | bswap a => simp [intStmt] at hi
 
 /-- A value of a type narrower than a word is an integer. -/
 theorem fits_narrow {structs : List (String × List Ty)} {v : H.Val} {t : Ty}

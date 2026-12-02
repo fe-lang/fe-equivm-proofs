@@ -52,6 +52,14 @@ aggregates included: a function's results are typed where they are bound, by the
 (`Val.fitsIn` against the call statement's declared result types, in `ExecBody.call`), as its
 arguments are typed by the callee's (`ExecFunc.mk`), so no check is made at the `ret`.
 
+**Overflow-reporting divisions and `bswap`** (the input of EVM legalization, S7a): `evm_udivo` and
+`evm_sdivo` give the EVM quotient (`BinOp.eval`: zero for a zero divisor, the signed minimum divided
+by `-1` wraps to itself) and an `i1` flag set for a zero divisor and, signed, for that overflow
+(`DivOvfOp.eval`); `bswap` reverses the bytes of an integer of 16 to 256 bits and leaves an `i1` or
+`i8` as it is (`bswapNat`).  Both compute on the operand's word and width, as `ovf` and the other
+integer instructions do (a pointer operand: its word, at 256 bits).  `wfH` rejects them: the machine
+IR has no such instruction, so Slice 1 lowers none.
+
 **Not in H** (§3.6): `evm_msize`, `get_function_ptr`, generic `udiv`/`sdiv`/`umod`/`smod`
 (outside the subset on EVM), `insert_value`, `extract_value` with a value index: each is `stuck`.  `unreachable` and `evm_invalid`
 trap; EVM division is total, as the model library's `BinOp.eval` computes it.
@@ -107,6 +115,22 @@ def evalAggArg (c : Ctx) (env : HEnv) : AggArg → Option Val
 def _root_.Fe.Sonatina.BinOp.generic : BinOp → Bool
   | .udiv | .sdiv | .umod | .smod => true
   | _ => false
+
+/-- The quotient and flag of `evm_udivo` and `evm_sdivo` at width `bits` on the words `x` and `y`, as
+    Sonatina's interpreter computes them (`interpret/evm/mod.rs`, `EvmUdivo`, `EvmSdivo`): the
+    quotient is the EVM's (`BinOp.eval`: zero for a zero divisor, the signed minimum divided by `-1`
+    wraps to itself) and the flag is set for a zero divisor and, signed, for the minimum
+    (`2 ^ (bits - 1)`) divided by `-1` (`2 ^ bits - 1`). -/
+def DivOvfOp.eval : DivOvfOp → (bits x y : Nat) → Nat × Bool
+  | .udivo, bits, x, y => (BinOp.eval .evmUdiv bits x y, y == 0)
+  | .sdivo, bits, x, y =>
+    (BinOp.eval .evmSdiv bits x y, y == 0 || (x == 2 ^ (bits - 1) && y == 2 ^ bits - 1))
+
+/-- The integer of `bits` bits whose bytes are those of `x` in reverse order, as Sonatina's
+    `Immediate::bswap` computes it (`value.rs`): an integer of at most one byte (`i1`, `i8`) is
+    unchanged. -/
+def bswapNat (bits x : Nat) : Nat :=
+  if bits ≤ 8 then x else (List.range (bits / 8)).foldl (fun acc i => acc * 256 + x / 256 ^ i % 256) 0
 
 /-- A binary operation with a pointer `ptr b o` and an integer `k`, the pointer first if
     `ptrFirst`, that keeps the pointer's origin (§3.2), if it is one. -/
@@ -442,6 +466,26 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
       | some v => .ok [v] st
       | none => .stuck "an extract_value index out of bounds"
     | some _ => .stuck "extract_value of a scalar"
+    | none => .stuck "an operand with no value"
+  | .divOvf dop a b =>
+    match evalOp env a with
+    | some x =>
+      if x.isScalar then match evalOp env b with
+        | some y =>
+          if y.isScalar then
+            if x.bits == y.bits then
+              let (r, f) := dop.eval x.bits (st.word x) (st.word y)
+              .ok [.int x.bits r, .int 1 (if f then 1 else 0)] st
+            else .stuck "ill-typed operands"
+          else .stuck "an aggregate operand of a scalar instruction"
+        | none => .stuck "an operand with no value"
+      else .stuck "an aggregate operand of a scalar instruction"
+    | none => .stuck "an operand with no value"
+  | .bswap a =>
+    match evalOp env a with
+    | some x =>
+      if x.isScalar then .ok [.int x.bits (bswapNat x.bits (st.word x))] st
+      else .stuck "an aggregate operand of a scalar instruction"
     | none => .stuck "an operand with no value"
 
 /-- How a terminator ends a block. -/

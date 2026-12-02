@@ -68,7 +68,8 @@ widths.  Each check names the way a run would otherwise be stuck:
   `udiv`/`sdiv`/`umod`/`smod`, §3.6), `select` (until #625), `funcPtr` (`get_function_ptr`;
   indirect calls have no syntax), `aggregate` (`agg.make`, `extract_value`, `insert_value`; no
   aggregate type is a value type, so an aggregate parameter, phi, result, `mload` or `mstore` is
-  rejected too: `aggregateValue`, `memType`).
+  rejected too: `aggregateValue`, `memType`), `divOvf` (`evm_udivo`, `evm_sdivo`) and `bswap`: the
+  machine IR has none of the three (EVM legalization, S7a, expands them), so Slice 1 lowers none.
 
 Every function of the module is checked, called or not, so a callee is well formed in the same
 module.  Typing is checked in every block, reachable or not; dominance in the reachable ones.
@@ -98,6 +99,8 @@ def HInst.skel : HInst → Inst
   | .truncNuw a _ => .blackBox a
   | .aggMake _ args => .keccakWords (args.filterMap AggArg.operand?)
   | .extractConst agg _ => .blackBox agg
+  | .divOvf _ a b => .ovf .uaddo a b
+  | .bswap a => .blackBox a
 
 /-- A terminator as one of the machine IR's syntax with the same successors and operands. -/
 def HTerm.skel : HTerm → Term
@@ -180,6 +183,8 @@ def resultWidths (M : HModule) (syms : List (String × Nat × Nat)) (tyOf : Oper
   | .mloadBytes .. => .ok [256]
   | .truncNuw _ ty => if ty matches .int _ && Ty.value ty then .ok [ty.bits] else .error "truncNuw"
   | .aggMake .. | .extractConst .. => .error "aggregate"
+  | .divOvf .. => .error "divOvf"
+  | .bswap .. => .error "bswap"
 
 /-- §3.7's rejections of an instruction H defines: `select` until #625. -/
 def HInst.excluded : HInst → Option String
