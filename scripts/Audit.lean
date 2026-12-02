@@ -43,7 +43,9 @@ identity instance `secRefinesH_refl_injW`; S11a's (`keccak_words`)
 `S11a.secCheck_globalsRead`, and the check of only the functions a step changed,
 `S11a.secCheckUpdate_sound` and `S11a.checkUpdate_sound`, and the same for the edge split of the
 memory legalization, `S13.secCheckUpdate_sound` and `S13.checkUpdate_sound`, with `S13.Examples.Response.les_refines`
-(the kernel's check of a real split of an aggregate `phi`'s critical edges); the removal of empty
+(the kernel's check of a real split of an aggregate `phi`'s critical edges) and
+`S13.Examples.ZeroOptionC.{les,cfg}_refines` (the kernel's check of a real split, and of the removal of the empty
+blocks the cleanup leaves, of one contract); the removal of empty
 blocks, `Cfg.tunnel_funcSim` and `Cfg.tunnelH_funcSim` (a `FuncSim` at equality, generic over the shared
 language and at H) and its step form `Tunnel.secCheckUpdate_sound`, `Tunnel.checkUpdate_sound` and
 `Tunnel.checkUpdate_globalsRead`; the definedness invariant of H,
@@ -92,6 +94,8 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.S13.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.S13.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.Response.les_refines,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.ZeroOptionC.les_refines,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.ZeroOptionC.cfg_refines,
           ``Fe.Sonatina.Cfg.tunnel_funcSim, ``Fe.Sonatina.Cfg.tunnelH_funcSim,
           ``Fe.Sonatina.Stage3.Place.Tunnel.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.Tunnel.checkUpdate_sound,
