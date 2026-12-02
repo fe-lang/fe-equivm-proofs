@@ -867,4 +867,72 @@ theorem exB_secRefines : H.SecRefines secIn secOut := by
 
 end ExB
 
+/-! ## Test C: an out-parameter convention in the injection world (S4b `obj_byval_abi`)
+
+The output's callee takes a hidden pointer `p` to a block the caller allocated first (no
+counterpart in the input, so unmapped), and returns nothing; the input's callee returns the value
+`x`.  The convention's `pre` mentions the output's state (the block has room) and its first
+argument; `rv` mentions the return state (the block holds `x`) and the call.  The caller keeps
+another slot `q` frozen across the call and learns that `q` is as it was and `p` holds `x`. -/
+
+namespace OutParam
+
+open InjWTests
+
+def outParamConv (c' c : H.Ctx) (I : ExecutionEnv) : Conv (Rel2.injW c' c I) where
+  pre ρ cl := ∃ b' as', cl.args' = .ptr b' 0 :: as' ∧ ρ.inj.map b' = none ∧ ρ.priv b' = none ∧
+    Room cl.st' b' 32 ∧ List.Forall₂ (ValRel ρ.inj) as' cl.args
+  rv _ ρ₁ cl r := ∃ b' as' x, cl.args' = .ptr b' 0 :: as' ∧ r.vals' = [] ∧ r.vals = [x] ∧
+    SlotHolds r.st' b' x ∧ ρ₁.inj.map b' = none
+
+/-- What the caller learns of the call that returned. -/
+def OutRes (w : InjW) (p q : Nat) (st' : H.State) :
+    FOut H.Val H.State H.Outcome → FOut H.Val H.State H.Outcome → Prop
+  | .ret vs₁' st₁', .ret vs₁ st₁ =>
+    ∃ w₁ x, InjW.le w w₁ ∧ w₁.priv = w.priv ∧ StRelW w₁ st₁' st₁ ∧ vs₁' = [] ∧ vs₁ = [x] ∧
+      SlotHolds st₁' p x ∧ w₁.inj.map p = none ∧ st₁'.blocks[q]? = st'.blocks[q]? ∧
+      w₁.inj.map q = none
+  | .halt x', .halt x => x' = x
+  | _, _ => False
+
+theorem outParam_call {c' c : H.Ctx} {I : ExecutionEnv} {K : String → Conv (Rel2.injW c' c I)}
+    {g : String} (hK : K g = outParamConv c' c I) {C' : CallRel (HLang c' I)}
+    {C : CallRel (HLang c I)} (hC : CallLeConv K C' C) {w : InjW} {st' st : H.State}
+    (hs : StRelW w st' st) {p q : Nat} (hq : q < st'.blocks.size ∧ w.inj.map q = none ∧ w.priv q = none)
+    (hpq : p ≠ q) (hp : w.inj.map p = none) (hpp : w.priv p = none) (hroom : Room st' p 32)
+    {as' as : List H.Val} (has : List.Forall₂ (ValRel w.inj) as' as)
+    {o' : (HLang c' I).FO} (hc : C' g (.ptr p 0 :: as') st' o') :
+    ∃ o, C g as st o ∧ ((∃ x, o = .halt x ∧ (HLang c I).Excuse x) ∨ OutRes w p q st' o' o) := by
+  have hS : ∀ b' ∈ [q], b' < st'.blocks.size ∧ w.inj.map b' = none ∧ w.priv b' = none := by
+    intro b' hb'
+    rw [List.mem_singleton] at hb'
+    subst hb'
+    exact hq
+  have hpre : (K g).pre (w.freeze st' st [q]) ⟨.ptr p 0 :: as', st', as, st⟩ := by
+    rw [hK]
+    refine ⟨p, as', rfl, hp, ?_, hroom, has⟩
+    simp [InjW.freeze, hpq, hpp]
+  obtain ⟨o, ho, hr⟩ := injW_call_conv hC hs hS hpre hc
+  refine ⟨o, ho, hr.imp id fun hr => ?_⟩
+  rw [hK] at hr
+  cases o' with
+  | ret vs₁' st₁' =>
+    cases o with
+    | ret vs₁ st₁ =>
+      obtain ⟨ρ₁, -, ⟨b', as'', x, hargs, hv', hv, hslot, hmap⟩, hle, hpr, hs₁, -, -, hfin⟩ := hr
+      obtain ⟨h₁, -⟩ : b' = p ∧ as'' = as' := by
+        injection hargs with h₁ h₂
+        injection h₁ with h₃
+        exact ⟨h₃.symm, h₂.symm⟩
+      subst h₁
+      obtain ⟨hblk, hmq⟩ := hfin q (List.mem_singleton_self _)
+      exact ⟨ρ₁.unfreeze w, x, hle, hpr, hs₁, hv', hv, hslot, hmap, hblk, hmq⟩
+    | halt x => exact hr.elim
+  | halt x' =>
+    cases o with
+    | ret vs₁ st₁ => exact hr.elim
+    | halt x => exact hr
+
+end OutParam
+
 end Fe.Sonatina.Cfg.ConvTests

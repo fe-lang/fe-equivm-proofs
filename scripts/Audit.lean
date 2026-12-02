@@ -7,6 +7,9 @@ import Fe.Sonatina.Stage3.Steps.Slice3b
 import Fe.Sonatina.Stage3.Steps.S11a
 import Fe.Sonatina.Cfg.InjH
 import Fe.Sonatina.Cfg.InjW
+import Fe.Sonatina.Cfg.Conv
+import Fe.Sonatina.Cfg.ConvInjW
+import Fe.Sonatina.Cfg.ConvTests
 import Fe.Sonatina.Cfg.DefinedH
 import Fe.Sonatina.Cfg.MiniAdceD
 import Fe.Sonatina.Cfg.AggFacts
@@ -36,7 +39,12 @@ bytes to the IR before its memory legalization); Slice 2a's `S13.check_sound`, `
 the entry-level step lemma `secRefinesH_of_funcSim`, the fundamental law `fundInjSub` of the memory
 injection `Rel.injSub` and its identity instance `secRefinesH_refl_inj`, and the same for the injection
 with private blocks, `fundInjW`, the lemma `injW_call` a pass proof calls at a `call`, the step lemma `hstep_relW_frame`, and the
-identity instance `secRefinesH_refl_injW`; S11a's (`keccak_words`)
+identity instance `secRefinesH_refl_injW`; the conventions between two contexts (`Cfg/Conv.lean`,
+`Cfg/ConvInjW.lean`): the call-depth induction `ExecFunc.of_funcs_conv`, the fundamental lemma for two
+languages `fund2` and `funcSimConv_refl`, the entry-level theorem `secRefinesH_of_conv` and the old one
+derived from it (`secRefinesH_of_funcSim_conv`, `callLe_iff`, `funcSimAt_iff`), the call lemma
+`injW_call_conv` and `injW_call` derived from it (`injW_call_of_conv`), `fundEqH`, `fundInjW2`, and their
+tests `exA_secRefines`, `exB_secRefines`, `outParam_call`; S11a's (`keccak_words`)
 `S11a.checkFunc_sound`, `S11a.secCheck_sound`, `S11a.check_sound`, `S11a.globalsRead_of_check`,
 `S11a.secCheck_globalsRead`, and the check of only the functions a step changed,
 `S11a.secCheckUpdate_sound` and `S11a.checkUpdate_sound`; the definedness invariant of H,
@@ -69,7 +77,10 @@ open Lean
     "globalsRead_of_embeds", "embedsGlobalsAt_read", "embedsGlobals_read", "globalsRead_window",
     "globalsRead_of_check", "secCheck_globalsRead", "slice3a_sound", "slice3a_deploy_code",
     "globalsRead_before", "slice3a_globalsRead", "slice3b_sound", "slice3b_deploy_code",
-    "slice3b_globalsRead", "secRefinesH_of_funcSim", "fundInjSub", "secRefinesH_refl_inj", "fundInjW", "injW_call", "hstep_relW_frame", "secRefinesH_refl_injW"]
+    "slice3b_globalsRead", "secRefinesH_of_funcSim", "fundInjSub", "secRefinesH_refl_inj", "fundInjW", "injW_call", "hstep_relW_frame", "secRefinesH_refl_injW",
+    "of_funcs_conv", "fund2", "funcSimConv_refl", "secRefinesH_of_conv", "secRefinesH_of_funcSim_conv",
+    "callLe_iff", "funcSimAt_iff", "injW_call_conv", "injW_call_of_conv", "fundEqH", "fundInjW2",
+    "exA_secRefines", "exB_secRefines", "outParam_call"]
   let capstones := (← getEnv).constants.toList.filterMap fun (n, _) =>
     let last := n.lastComponentAsString
     let has (part : String) := (last.splitOn part).length > 1
