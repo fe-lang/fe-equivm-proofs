@@ -3,7 +3,7 @@ import Fe.Sonatina.Stage3.Steps.S13Examples
 /-!
 # `Pre.check` on WETH9, with a `keccak_words` step
 
-`S13Examples.lean` for a contract whose `keccak_words` step is not empty: WETH9 as corpus v15 builds
+`S13Examples.lean` for a contract whose `keccak_words` step is not empty: WETH9 as corpus v16 builds
 it at `-O0` (`Place/Tests/WETH9.O0.sidecar.json`) has the pass in both sections (the function
 `keccak_words`, one word).  The kernel decides `Pre.check` of its record: `checkKeccakWords` is
 `S11a.checkUpdate`, which finds the one function the step lists among the 226 of the runtime (and the

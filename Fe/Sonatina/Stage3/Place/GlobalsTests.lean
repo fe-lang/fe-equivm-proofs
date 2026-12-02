@@ -3,7 +3,7 @@ import Fe.Sonatina.Stage3.Place.Globals
 /-!
 # Tests of `Sidecar.embedsGlobals`
 
-At the interpreter: FeConstant's sidecar as corpus v15 writes it at `-O0`
+At the interpreter: FeConstant's sidecar as corpus v16 writes it at `-O0`
 (`Tests/FeConstant.O0.sidecar.json`), which has no global, with a global declared by a text in a
 section's module, its bytes after the section's bytecode, and its symbol in both symbol tables.
 Each mutant is rejected for the one reason it has, next to the twin that is accepted:
