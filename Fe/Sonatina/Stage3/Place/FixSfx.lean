@@ -474,8 +474,8 @@ theorem execBody_halt_one {P : HSection} {I : Fe.EVM.Env} {envH : HEnv} {s : HSt
   | exit hi => exact Or.inl ⟨_, hi, rfl⟩
   | ub hi => exact Or.inr (Or.inl ⟨hi, rfl⟩)
   | alloca _ _ _ _ _ hr => cases hr
-  | malloc _ _ _ _ _ _ hr => cases hr
-  | exhausted hs _ _ => exact Or.inr (Or.inr (Or.inl ⟨_, hs⟩))
+  | malloc _ _ _ _ _ _ _ hr => cases hr
+  | exhausted hs _ _ _ => exact Or.inr (Or.inr (Or.inl ⟨_, hs⟩))
   | call _ _ _ _ hr => cases hr
   | callHalt hs _ _ => exact Or.inr (Or.inr (Or.inr ⟨_, _, hs⟩))
 

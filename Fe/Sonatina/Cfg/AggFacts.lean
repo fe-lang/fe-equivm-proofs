@@ -73,12 +73,12 @@ theorem Val.fitsIn_cells_length (structs : List (String × List Ty)) :
         cases ty with
         | int k => simp_all [Ty.hType, Ty.value]
         | ptr _ => simp_all [Ty.value]
-        | unit | objRef _ | constRef _ => simp [Ty.hType, Ty.fieldTys] at hh
+        | unit | objRef _ | constRef _ => simp [Ty.hType] at hh
         | struct name =>
           cases v with
           | int _ _ | ptr _ _ => simp [Val.fitsIn] at hf
           | agg fs =>
-            simp only [Ty.hType, Ty.fieldTys] at hh
+            simp only [Ty.hType] at hh
             simp only [Val.fitsIn, Ty.fieldTys] at hf
             cases hl : structs.lookup name with
             | none => simp [hl] at hh
@@ -91,30 +91,29 @@ theorem Val.fitsIn_cells_length (structs : List (String × List Ty)) :
           cases v with
           | int _ _ | ptr _ _ => simp [Val.fitsIn] at hf
           | agg fs =>
-            simp only [Ty.hType, Ty.fieldTys] at hh
+            simp only [Ty.hType] at hh
             simp only [Val.fitsIn, Ty.fieldTys] at hf
             simp only [sizeOf] at hs
             cases hso : sizeOf structs fuel elem with
             | none => simp [hso] at hs
             | some s =>
               simp only [hso, Option.map_some, Option.some.injEq] at hs
-              have key : ∀ (k : Nat) (fs : List Val), (k = 0 ∨ Ty.hType structs fuel elem = true) →
+              have key : ∀ (k : Nat) (fs : List Val),
                   Val.fitsEach structs fs (List.replicate k elem) = true →
                   (Val.cellsAll fs).length = k * s := by
                 intro k
                 induction k with
-                | zero => intro fs _ hf; cases fs with
+                | zero => intro fs hf; cases fs with
                   | nil => simp [Val.cellsAll]
                   | cons _ _ => simp [Val.fitsEach] at hf
-                | succ k ihk => intro fs hk hf; cases fs with
+                | succ k ihk => intro fs hf; cases fs with
                   | nil => simp [List.replicate_succ, Val.fitsEach] at hf
                   | cons v fs =>
-                    have hel : Ty.hType structs fuel elem = true := hk.resolve_left (Nat.succ_ne_zero k)
                     simp only [List.replicate_succ, Val.fitsEach, Bool.and_eq_true] at hf
-                    have h1 : v.cells.length = s := ih elem v s hel hso hf.1
-                    simp only [Val.cellsAll, List.length_append, h1, ihk fs (Or.inr hel) hf.2]
+                    have h1 : v.cells.length = s := ih elem v s hh hso hf.1
+                    simp only [Val.cellsAll, List.length_append, h1, ihk fs hf.2]
                     rw [Nat.succ_mul]; omega
-              simpa [Val.cells, ← hs] using key len fs (by simpa [List.all_replicate] using hh) hf
+              simpa [Val.cells, ← hs] using key len fs hf
 
 
 /-- The cells of the zero integer are 32 zero bytes. -/
@@ -183,9 +182,9 @@ theorem Val.zeroOf_cells (structs : List (String × List Ty)) :
         cases ty with
         | int k => simp_all [Val.zeroOf, Ty.value]
         | ptr _ => simp_all [Ty.value]
-        | unit | objRef _ | constRef _ => simp [Val.zeroOf, Ty.fieldTys] at hz
+        | unit | objRef _ | constRef _ => simp [Val.zeroOf] at hz
         | struct name =>
-          simp only [Val.zeroOf, Ty.fieldTys] at hz
+          simp only [Val.zeroOf] at hz
           cases hl : structs.lookup name with
           | none => simp [hl] at hz
           | some tys =>
@@ -199,41 +198,197 @@ theorem Val.zeroOf_cells (structs : List (String × List Ty)) :
               obtain ⟨-, h⟩ := cellsAll_zero_of structs fuel ih tys zs 0 n hzs hs
               simpa [Val.cells] using h
         | array elem len =>
-          simp only [Val.zeroOf, Ty.fieldTys] at hz
+          simp only [Val.zeroOf] at hz
           simp only [sizeOf] at hs
           cases hso : sizeOf structs fuel elem with
           | none => simp [hso] at hs
           | some s =>
             simp only [hso, Option.map_some, Option.some.injEq] at hs
-            have key : ∀ (k : Nat) (zs : List Val), (List.replicate k elem).mapM (Val.zeroOf structs fuel) = some zs →
-                Val.cellsAll zs = List.replicate (k * s) (MByte.byte 0) := by
-              intro k
-              induction k with
-              | zero => intro zs hzs; simp at hzs; subst hzs; simp [Val.cellsAll]
-              | succ k ihk =>
-                intro zs hzs
-                simp only [List.replicate_succ, List.mapM_cons] at hzs
-                cases hze : Val.zeroOf structs fuel elem with
-                | none => simp [hze] at hzs
-                | some z0 =>
-                  cases hzk : (List.replicate k elem).mapM (Val.zeroOf structs fuel) with
-                  | none => simp [hze, hzk] at hzs
-                  | some zs' =>
-                    have hzs' : zs = z0 :: zs' := by simpa [hze, hzk] using hzs.symm
-                    subst hzs'
-                    
-                    simp only [Val.cellsAll, ih elem z0 s hze hso, ihk zs' hzk, ← List.replicate_add]
-                    congr 1
-                    rw [Nat.succ_mul]; omega
-            cases hzs : (List.replicate len elem).mapM (Val.zeroOf structs fuel) with
-            | none => simp [hzs] at hz
-            | some zs =>
-              have hz' : z = .agg zs := by simpa [hzs] using hz.symm
+            cases hze : Val.zeroOf structs fuel elem with
+            | none => simp [hze] at hz
+            | some z0 =>
+              have hz' : z = .agg (List.replicate len z0) := by simpa [hze] using hz.symm
               subst hz'
-              simpa [Val.cells, ← hs] using key len zs hzs
+              have h0 := ih elem z0 s hze hso
+              have key : ∀ k : Nat, Val.cellsAll (List.replicate k z0) =
+                  List.replicate (k * s) (MByte.byte 0) := by
+                intro k
+                induction k with
+                | zero => simp [Val.cellsAll]
+                | succ k ihk =>
+                  simp only [List.replicate_succ, Val.cellsAll, h0, ihk, ← List.replicate_add]
+                  congr 1
+                  rw [Nat.succ_mul]; omega
+              simpa [Val.cells, ← hs] using key len
 
 
-/-! ## A typed load after a typed store -/
+/-! ## Types of H's values have sizes and zeros -/
+
+/-- The sizes of types of H's values, summed from `a`, exist. -/
+theorem foldlM_sizeOf_some (structs : List (String × List Ty)) (fuel : Nat)
+    (ih : ∀ ty : Ty, Ty.hType structs fuel ty = true → ∃ n, sizeOf structs fuel ty = some n) :
+    ∀ (tys : List Ty) (a : Nat), tys.all (Ty.hType structs fuel) = true →
+      ∃ m, tys.foldlM (fun acc t => (acc + ·) <$> sizeOf structs fuel t) a = some m
+  | [], a, _ => ⟨a, by simp⟩
+  | t :: tys, a, hh => by
+    simp only [List.all_cons, Bool.and_eq_true] at hh
+    obtain ⟨s, hs⟩ := ih t hh.1
+    obtain ⟨m, hm⟩ := foldlM_sizeOf_some structs fuel ih tys (a + s) hh.2
+    refine ⟨m, ?_⟩
+    simp only [List.foldlM_cons, hs]
+    exact hm
+
+/-- A type of H's values has a size: `Ty.hType` and `sizeOf` take the same fuel and recurse on
+    the same types, a zero-length array's element included. -/
+theorem Ty.hType_sizeOf (structs : List (String × List Ty)) :
+    ∀ (fuel : Nat) (ty : Ty), Ty.hType structs fuel ty = true →
+      ∃ n, sizeOf structs fuel ty = some n
+  | fuel, ty, hh => by
+    cases fuel with
+    | zero => cases ty <;> simp_all [Ty.hType, sizeOf]
+    | succ fuel =>
+      have ih := fun ty h => Ty.hType_sizeOf structs fuel ty h
+      cases ty with
+      | int k => exact ⟨32, by simp [sizeOf]⟩
+      | ptr _ => exact ⟨32, by simp [sizeOf]⟩
+      | unit | objRef _ | constRef _ => simp [Ty.hType] at hh
+      | struct name =>
+        simp only [Ty.hType] at hh
+        cases hl : structs.lookup name with
+        | none => simp [hl] at hh
+        | some tys =>
+          simp only [hl] at hh
+          obtain ⟨m, hm⟩ := foldlM_sizeOf_some structs fuel ih tys 0 hh
+          exact ⟨m, by simp only [sizeOf, hl]; exact hm⟩
+      | array elem len =>
+        simp only [Ty.hType] at hh
+        obtain ⟨s, hs⟩ := ih elem hh
+        exact ⟨len * s, by simp [sizeOf, hs]⟩
+
+/-- The zeros of types of H's values exist. -/
+theorem mapM_zeroOf_some (structs : List (String × List Ty)) (fuel : Nat)
+    (ih : ∀ ty : Ty, Ty.hType structs fuel ty = true → ∃ z, Val.zeroOf structs fuel ty = some z) :
+    ∀ tys : List Ty, tys.all (Ty.hType structs fuel) = true →
+      ∃ zs, tys.mapM (Val.zeroOf structs fuel) = some zs
+  | [], _ => ⟨[], by simp⟩
+  | t :: tys, hh => by
+    simp only [List.all_cons, Bool.and_eq_true] at hh
+    obtain ⟨z, hz⟩ := ih t hh.1
+    obtain ⟨zs, hzs⟩ := mapM_zeroOf_some structs fuel ih tys hh.2
+    exact ⟨z :: zs, by simp [List.mapM_cons, hz, hzs]⟩
+
+/-- A type of H's values has a zero. -/
+theorem Ty.hType_zeroOf (structs : List (String × List Ty)) :
+    ∀ (fuel : Nat) (ty : Ty), Ty.hType structs fuel ty = true →
+      ∃ z, Val.zeroOf structs fuel ty = some z
+  | fuel, ty, hh => by
+    cases fuel with
+    | zero => cases ty <;> simp_all [Ty.hType, Val.zeroOf]
+    | succ fuel =>
+      have ih := fun ty h => Ty.hType_zeroOf structs fuel ty h
+      cases ty with
+      | int k => simp_all [Ty.hType, Val.zeroOf]
+      | ptr _ => exact ⟨.int 256 0, by simp [Val.zeroOf]⟩
+      | unit | objRef _ | constRef _ => simp [Ty.hType] at hh
+      | struct name =>
+        simp only [Ty.hType] at hh
+        cases hl : structs.lookup name with
+        | none => simp [hl] at hh
+        | some tys =>
+          simp only [hl] at hh
+          obtain ⟨zs, hzs⟩ := mapM_zeroOf_some structs fuel ih tys hh
+          exact ⟨.agg zs, by simp [Val.zeroOf, hl, hzs]⟩
+      | array elem len =>
+        simp only [Ty.hType] at hh
+        obtain ⟨z, hz⟩ := ih elem hh
+        exact ⟨.agg (List.replicate len z), by simp [Val.zeroOf, hz]⟩
+
+/-- The zero of a type is of the type. -/
+theorem mapM_zeroOf_fitsEach (structs : List (String × List Ty)) (fuel : Nat)
+    (ih : ∀ (ty : Ty) (z : Val), Val.zeroOf structs fuel ty = some z → z.fitsIn structs ty = true) :
+    ∀ (tys : List Ty) (zs : List Val), tys.mapM (Val.zeroOf structs fuel) = some zs →
+      Val.fitsEach structs zs tys = true
+  | [], zs, h => by simp at h; subst h; rfl
+  | t :: tys, zs, h => by
+    simp only [List.mapM_cons] at h
+    cases hz : Val.zeroOf structs fuel t with
+    | none => simp [hz] at h
+    | some z =>
+      cases hzs : tys.mapM (Val.zeroOf structs fuel) with
+      | none => simp [hz, hzs] at h
+      | some zs' =>
+        have h' : zs = z :: zs' := by simpa [hz, hzs] using h.symm
+        subst h'
+        simp only [Val.fitsEach, ih t z hz, mapM_zeroOf_fitsEach structs fuel ih tys zs' hzs,
+          Bool.and_self]
+
+theorem Val.zeroOf_fitsIn (structs : List (String × List Ty)) :
+    ∀ (fuel : Nat) (ty : Ty) (z : Val), Val.zeroOf structs fuel ty = some z →
+      z.fitsIn structs ty = true
+  | fuel, ty, z, hz => by
+    cases ty with
+    | int k =>
+      simp only [Val.zeroOf] at hz
+      split at hz
+      · simp only [Option.some.injEq] at hz
+        subst hz; simp [Val.fitsIn]
+      · cases hz
+    | ptr _ =>
+      simp only [Val.zeroOf, Option.some.injEq] at hz
+      subst hz; simp [Val.fitsIn]
+    | unit | objRef _ | constRef _ => cases fuel <;> simp [Val.zeroOf] at hz
+    | struct name =>
+      cases fuel with
+      | zero => simp [Val.zeroOf] at hz
+      | succ fuel =>
+        have ih := fun ty z h => Val.zeroOf_fitsIn structs fuel ty z h
+        simp only [Val.zeroOf] at hz
+        cases hl : structs.lookup name with
+        | none => simp [hl] at hz
+        | some tys =>
+          simp only [hl] at hz
+          cases hzs : tys.mapM (Val.zeroOf structs fuel) with
+          | none => simp [hzs] at hz
+          | some zs =>
+            have hz' : z = .agg zs := by simpa [hzs] using hz.symm
+            subst hz'
+            simp only [Val.fitsIn, Ty.fieldTys, hl]
+            exact mapM_zeroOf_fitsEach structs fuel ih tys zs hzs
+    | array elem len =>
+      cases fuel with
+      | zero => simp [Val.zeroOf] at hz
+      | succ fuel =>
+        have ih := fun ty z h => Val.zeroOf_fitsIn structs fuel ty z h
+        simp only [Val.zeroOf] at hz
+        cases hze : Val.zeroOf structs fuel elem with
+        | none => simp [hze] at hz
+        | some z0 =>
+          have hz' : z = .agg (List.replicate len z0) := by simpa [hze] using hz.symm
+          subst hz'
+          have key : ∀ k : Nat, Val.fitsEach structs (List.replicate k z0) (List.replicate k elem) = true := by
+            intro k
+            induction k with
+            | zero => rfl
+            | succ k ihk => simp only [List.replicate_succ, Val.fitsEach, ih elem z0 hze, ihk, Bool.and_self]
+          simpa [Val.fitsIn, Ty.fieldTys] using key len
+
+/-! ## A typed load of what the memory holds -/
+
+/-- The cells of a window of a window are the matching slice. -/
+theorem cellsAt_slice (st : H.State) (b o n i len : Nat) (h : i + len ≤ n) :
+    st.cellsAt b (o + i) len = ((st.cellsAt b o n).drop i).take len := by
+  unfold State.cellsAt
+  cases hb : st.blocks[b]? with
+  | none => simp
+  | some blk =>
+    simp only
+    apply List.ext_getElem
+    · simp only [List.length_map, List.length_range, List.length_take, List.length_drop]
+      omega
+    · intro k h1 h2
+      simp only [List.getElem_map, List.getElem_range, List.getElem_take, List.getElem_drop]
+      congr 1
+      omega
 
 /-- After a write, the cells at an offset inside the written window are the matching slice of it. -/
 theorem cellsAt_write_slice (st : H.State) {b o₀ : Nat} (hb : b < st.blocks.size) (cs : List MByte)
@@ -250,64 +405,6 @@ theorem cellsAt_write_slice (st : H.State) {b o₀ : Nat} (hb : b < st.blocks.si
     have : o₀ + i + k - o₀ = i + k := by omega
     rw [this, List.getElem?_eq_getElem (by simp at h2; omega)]
     simp
-
-/-- A typed scalar load of a leaf inside what a store wrote gives the value. -/
-theorem load_write_slice (st : H.State) {b o₀ : Nat} (hb : b < st.blocks.size)
-    (pre post : List MByte) {v : H.Val} {ty : Ty} (hv : v.fits ty = true)
-    (hty : Ty.value ty = true)
-    (hsz : o₀ + (pre ++ v.cells ++ post).length ≤ st.blocks[b].bytes.size) :
-    (st.write (.at b o₀) (pre ++ v.cells ++ post)).load b (o₀ + pre.length) ty = some v := by
-  have hl := cells_length v (Val.isScalar_of_fits hv)
-  apply load_of_cells _ hv hty
-  rw [cellsAt_write_slice st hb _ hsz (by simp [hl])]
-  simp [hl]
-
-/-- Loading the fields of an aggregate one after the other, from what a store of them wrote. -/
-theorem foldl_loadTy_write (structs : List (String × List Ty)) (fuel : Nat) (st : H.State)
-    {b o₀ : Nat} (hb : b < st.blocks.size) (o : Nat)
-    (ih : ∀ (ty : Ty) (v : Val) (n : Nat), Ty.hType structs fuel ty = true →
-      sizeOf structs fuel ty = some n → v.fitsIn structs ty = true →
-      ∀ pre post : List MByte, o₀ + (pre ++ v.cells ++ post).length ≤ st.blocks[b].bytes.size →
-      (st.write (.at b o₀) (pre ++ v.cells ++ post)).loadTy structs b fuel (o₀ + pre.length) ty =
-        some (v, n)) :
-    ∀ (tys : List Ty) (fs done : List Val) (a m : Nat) (pre post : List MByte),
-      pre.length + o₀ = o + a → tys.all (Ty.hType structs fuel) = true →
-      tys.foldlM (fun acc t => (acc + ·) <$> sizeOf structs fuel t) a = some m →
-      Val.fitsEach structs fs tys = true →
-      o₀ + (pre ++ Val.cellsAll fs ++ post).length ≤ st.blocks[b].bytes.size →
-      tys.foldlM (fun (acc : List Val × Nat) t => do
-        let r ← (st.write (.at b o₀) (pre ++ Val.cellsAll fs ++ post)).loadTy structs b fuel
-          (o + acc.2) t
-        return (acc.1 ++ [r.1], acc.2 + r.2)) (done, a) = some (done ++ fs, m)
-  | [], fs, done, a, m, pre, post, _, _, hs, hf, _ => by
-    cases fs with
-    | nil => simp [List.foldlM] at hs ⊢; omega
-    | cons _ _ => simp [Val.fitsEach] at hf
-  | t :: tys, fs, done, a, m, pre, post, hpos, hh, hs, hf, hbd => by
-    cases fs with
-    | nil => simp [Val.fitsEach] at hf
-    | cons v fs =>
-      simp only [List.all_cons, Bool.and_eq_true] at hh
-      simp only [Val.fitsEach, Bool.and_eq_true] at hf
-      simp only [List.foldlM_cons] at hs ⊢
-      cases hso : sizeOf structs fuel t with
-      | none => simp [hso] at hs
-      | some s =>
-        simp only [hso] at hs
-        have hlen := Val.fitsIn_cells_length structs fuel t v s hh.1 hso hf.1
-        have hcs : pre ++ Val.cellsAll (v :: fs) ++ post = pre ++ v.cells ++ (Val.cellsAll fs ++ post) := by
-          simp [Val.cellsAll, List.append_assoc]
-        have hbd' : o₀ + (pre ++ v.cells ++ (Val.cellsAll fs ++ post)).length ≤ st.blocks[b].bytes.size := by
-          rw [← hcs]; exact hbd
-        have h1 := ih t v s hh.1 hso hf.1 pre (Val.cellsAll fs ++ post) hbd'
-        have hoff : o + a = o₀ + pre.length := by omega
-        rw [hcs]
-        simp only [hoff, h1, Option.pure_def]
-        have h2 := foldl_loadTy_write structs fuel st hb o ih tys fs (done ++ [v]) (a + s) m
-          (pre ++ v.cells) post (by simp [hlen]; omega) hh.2 hs hf.2
-          (by simpa [List.append_assoc] using hbd')
-        simpa [List.append_assoc, hcs] using h2
-
 
 theorem some_bind' {α β : Type} (x : α) (f : α → Option β) : (some x >>= f) = f x := rfl
 
@@ -327,56 +424,102 @@ theorem foldlM_sizeOf_replicate (structs : List (String × List Ty)) (fuel : Nat
     congr 1
     omega
 
-/-- A typed load of the type of a value, from what a typed store of the value wrote, gives the
-    value and the size of the type: a store followed by a load of the same type, for a value that
-    fits it, an aggregate leaf by leaf as the scalar cases (`load_write_slice`).  `pre` and `post`
-    are the cells before and after it in the written window, as when it is a field of a larger
-    value. -/
-theorem State.loadTy_write (structs : List (String × List Ty)) (st : H.State) {b o₀ : Nat}
-    (hb : b < st.blocks.size) :
-    ∀ (fuel : Nat) (ty : Ty) (v : Val) (n : Nat), Ty.hType structs fuel ty = true →
-      sizeOf structs fuel ty = some n → v.fitsIn structs ty = true →
-      ∀ pre post : List MByte, o₀ + (pre ++ v.cells ++ post).length ≤ st.blocks[b].bytes.size →
-      (st.write (.at b o₀) (pre ++ v.cells ++ post)).loadTy structs b fuel (o₀ + pre.length) ty =
-        some (v, n)
-  | fuel, ty, v, n, hh, hs, hf, pre, post, hbd => by
+/-- Loading the fields of an aggregate one after the other, from memory that holds their cells. -/
+theorem foldl_loadTy_of_cells (structs : List (String × List Ty)) (fuel : Nat) (st : H.State)
+    (b o : Nat)
+    (ih : ∀ (ty : Ty) (v : Val) (n o' : Nat), Ty.hType structs fuel ty = true →
+      sizeOf structs fuel ty = some n → v.fitsIn structs ty = true → st.cellsAt b o' n = v.cells →
+      st.loadTy structs b fuel o' ty = some (v, n)) :
+    ∀ (tys : List Ty) (fs done : List Val) (a m : Nat),
+      tys.all (Ty.hType structs fuel) = true →
+      tys.foldlM (fun acc t => (acc + ·) <$> sizeOf structs fuel t) a = some m →
+      Val.fitsEach structs fs tys = true →
+      st.cellsAt b (o + a) (Val.cellsAll fs).length = Val.cellsAll fs →
+      tys.foldlM (fun (acc : List Val × Nat) t => do
+        let r ← st.loadTy structs b fuel (o + acc.2) t
+        return (acc.1 ++ [r.1], acc.2 + r.2)) (done, a) = some (done ++ fs, m)
+  | [], fs, done, a, m, _, hs, hf, _ => by
+    cases fs with
+    | nil => simp [List.foldlM] at hs ⊢; omega
+    | cons _ _ => simp [Val.fitsEach] at hf
+  | t :: tys, fs, done, a, m, hh, hs, hf, hc => by
+    cases fs with
+    | nil => simp [Val.fitsEach] at hf
+    | cons v fs =>
+      simp only [List.all_cons, Bool.and_eq_true] at hh
+      simp only [Val.fitsEach, Bool.and_eq_true] at hf
+      simp only [List.foldlM_cons] at hs ⊢
+      cases hso : sizeOf structs fuel t with
+      | none => simp [hso] at hs
+      | some s =>
+        simp only [hso] at hs
+        have hlen := Val.fitsIn_cells_length structs fuel t v s hh.1 hso hf.1
+        have hL : (Val.cellsAll (v :: fs)).length = s + (Val.cellsAll fs).length := by
+          simp [Val.cellsAll, hlen]
+        have hc1 : st.cellsAt b (o + a) s = v.cells := by
+          have := cellsAt_slice st b (o + a) (Val.cellsAll (v :: fs)).length 0 s (by omega)
+          simp only [Nat.add_zero, List.drop_zero] at this
+          rw [this, hc]
+          simp [Val.cellsAll, hlen]
+        have hc2 : st.cellsAt b (o + (a + s)) (Val.cellsAll fs).length = Val.cellsAll fs := by
+          have := cellsAt_slice st b (o + a) (Val.cellsAll (v :: fs)).length s
+            (Val.cellsAll fs).length (by omega)
+          rw [← Nat.add_assoc, this, hc]
+          simp [Val.cellsAll, hlen]
+        have h1 := ih t v s (o + a) hh.1 hso hf.1 hc1
+        simp only [h1, Option.pure_def]
+        have h2 := foldl_loadTy_of_cells structs fuel st b o ih tys fs (done ++ [v]) (a + s) m hh.2 hs hf.2 hc2
+        simpa [List.append_assoc] using h2
+
+/-- A typed load of the type of a value, from memory that holds the value's cells, gives the value
+    and the size of the type.  Only the cells of the window matter (`st.cellsAt b o n`, the
+    value's cells), not how they got there, so it holds after a call that left block `b` as it
+    was (`cellsAt_congr`), where `loadTy_write` needs the write itself. -/
+theorem State.loadTy_of_cells (structs : List (String × List Ty)) (st : H.State) (b : Nat) :
+    ∀ (fuel : Nat) (ty : Ty) (v : Val) (n o : Nat), Ty.hType structs fuel ty = true →
+      sizeOf structs fuel ty = some n → v.fitsIn structs ty = true → st.cellsAt b o n = v.cells →
+      st.loadTy structs b fuel o ty = some (v, n)
+  | fuel, ty, v, n, o, hh, hs, hf, hc => by
     by_cases hty : Ty.value ty = true
     · have hs' : sizeOf structs fuel ty = some 32 := by
         cases ty <;> simp_all [Ty.value, sizeOf]
       have hn : n = 32 := by rw [hs'] at hs; exact (Option.some.inj hs).symm
       have hfit : v.fits ty = true := by rw [← Val.fitsIn_eq_fits_of_value hty v]; exact hf
-      have := load_write_slice st hb pre post hfit hty hbd
+      have hl := load_of_cells (hn ▸ hc) hfit hty
       subst hn
       cases ty <;> simp_all [State.loadTy, Ty.value]
     · cases fuel with
       | zero => cases ty <;> simp_all [Ty.hType, Ty.value]
       | succ fuel =>
-        have ih := fun ty v n h1 h2 h3 pre post h4 =>
-          State.loadTy_write (o₀ := o₀) structs st hb fuel ty v n h1 h2 h3 pre post h4
+        have ih := fun ty v n o' h1 h2 h3 h4 =>
+          State.loadTy_of_cells structs st b fuel ty v n o' h1 h2 h3 h4
         cases ty with
         | int k => simp_all [Ty.hType, Ty.value]
         | ptr _ => simp_all [Ty.value]
-        | unit | objRef _ | constRef _ => simp [Ty.hType, Ty.fieldTys] at hh
+        | unit | objRef _ | constRef _ => simp [Ty.hType] at hh
         | struct name =>
           cases v with
           | int _ _ | ptr _ _ => simp [Val.fitsIn] at hf
           | agg fs =>
-            simp only [Ty.hType, Ty.fieldTys] at hh
+            simp only [Ty.hType] at hh
             simp only [Val.fitsIn, Ty.fieldTys] at hf
             cases hl : structs.lookup name with
             | none => simp [hl] at hh
             | some tys =>
               simp only [hl] at hh hf
               simp only [sizeOf, hl] at hs
-              have := foldl_loadTy_write structs fuel st hb (o₀ + pre.length) ih tys fs [] 0 n pre
-                post (by omega) hh hs hf (by simpa [Val.cells] using hbd)
-              simp only [State.loadTy, Ty.fieldTys, hl, Val.cells, some_bind']
+              have hlen := cellsAll_length_fitsEach structs fuel
+                (fun ty v n h1 h2 h3 => Val.fitsIn_cells_length structs fuel ty v n h1 h2 h3)
+                tys fs 0 n hh hs hf
+              have := foldl_loadTy_of_cells structs fuel st b o ih tys fs [] 0 n hh hs hf
+                (by simpa [Val.cells, Nat.add_zero] using (by omega : (Val.cellsAll fs).length = n) ▸ hc)
+              simp only [State.loadTy, Ty.fieldTys, hl, some_bind']
               rw [this]; rfl
         | array elem len =>
           cases v with
           | int _ _ | ptr _ _ => simp [Val.fitsIn] at hf
           | agg fs =>
-            simp only [Ty.hType, Ty.fieldTys] at hh
+            simp only [Ty.hType] at hh
             simp only [Val.fitsIn, Ty.fieldTys] at hf
             simp only [sizeOf] at hs
             cases hso : sizeOf structs fuel elem with
@@ -385,13 +528,180 @@ theorem State.loadTy_write (structs : List (String × List Ty)) (st : H.State) {
               simp only [hso, Option.map_some, Option.some.injEq] at hs
               have hsz := foldlM_sizeOf_replicate structs fuel hso len 0
               rw [Nat.zero_add] at hsz
-              have := foldl_loadTy_write structs fuel st hb (o₀ + pre.length) ih
-                (List.replicate len elem) fs [] 0 n pre post (by omega)
-                (by simpa [List.all_replicate] using hh) (by rw [hsz, hs]) hf
-                (by simpa [Val.cells] using hbd)
-              simp only [State.loadTy, Ty.fieldTys, Val.cells, some_bind']
+              have hall : (List.replicate len elem).all (Ty.hType structs fuel) = true := by
+                simp [List.all_replicate, hh]
+              have hlen := cellsAll_length_fitsEach structs fuel
+                (fun ty v n h1 h2 h3 => Val.fitsIn_cells_length structs fuel ty v n h1 h2 h3)
+                (List.replicate len elem) fs 0 n hall (by rw [hsz, hs]) hf
+              have := foldl_loadTy_of_cells structs fuel st b o ih (List.replicate len elem) fs [] 0 n
+                hall (by rw [hsz, hs]) hf
+                (by simpa [Val.cells, Nat.add_zero] using (by omega : (Val.cellsAll fs).length = n) ▸ hc)
+              simp only [State.loadTy, Ty.fieldTys, some_bind']
               rw [this]; rfl
 
+/-- A typed load of the type of a value, from what a typed store of the value wrote, gives the
+    value and the size of the type: a store followed by a load of the same type, for a value that
+    fits it.  `pre` and `post` are the cells before and after it in the written window, as when it
+    is a field of a larger value. -/
+theorem State.loadTy_write (structs : List (String × List Ty)) (st : H.State) {b o₀ : Nat}
+    (hb : b < st.blocks.size) :
+    ∀ (fuel : Nat) (ty : Ty) (v : Val) (n : Nat), Ty.hType structs fuel ty = true →
+      sizeOf structs fuel ty = some n → v.fitsIn structs ty = true →
+      ∀ pre post : List MByte, o₀ + (pre ++ v.cells ++ post).length ≤ st.blocks[b].bytes.size →
+      (st.write (.at b o₀) (pre ++ v.cells ++ post)).loadTy structs b fuel (o₀ + pre.length) ty =
+        some (v, n)
+  | fuel, ty, v, n, hh, hs, hf, pre, post, hbd => by
+    have hlen := Val.fitsIn_cells_length structs fuel ty v n hh hs hf
+    refine State.loadTy_of_cells structs _ b fuel ty v n _ hh hs hf ?_
+    rw [cellsAt_write_slice st hb _ hbd (by simp [hlen])]
+    simp [hlen]
+
+/-! ## What a load gives fits the type -/
+
+/-- The pointer fragments of block `b` that a typed store of a value that fits writes are of
+    offsets below `2 ^ 256`: the one thing `State.load` needs of memory for its result to fit.
+    (A state that holds the cells of `ptr _ (2 ^ 256)` is not one a run reaches: pointer
+    arithmetic keeps offsets modulo `2 ^ 256`, and a store of a value that does not fit is stuck.) -/
+def State.FragsOkAt (st : H.State) (b : Nat) : Prop :=
+  ∀ (i b' o' : Nat) (j : Fin 32), st.cell b i = .frag b' o' j → o' < 2 ^ 256
+
+theorem cellsAt_mem_cell {st : H.State} {b o len : Nat} {c : MByte} (h : c ∈ st.cellsAt b o len) :
+    ∃ i, c = st.cell b i := by
+  unfold State.cellsAt at h
+  cases hb : st.blocks[b]? with
+  | none => simp [hb] at h
+  | some blk =>
+    simp only [hb, List.mem_map, List.mem_range] at h
+    obtain ⟨k, -, rfl⟩ := h
+    exact ⟨o + k, by simp [State.cell, hb]⟩
+
+theorem uInt256OfByteArray_toNat_lt (arr : ByteArray) : (uInt256OfByteArray arr).toNat < 2 ^ 256 :=
+  (uInt256OfByteArray arr).val.isLt
+
+/-- `State.load`'s result from the pointer found in the cells and the word of their bytes fits the
+    type, if the pointer's offset and the word are in range. -/
+theorem loadAux_fits {f : Option (Nat × Nat)} {w : Nat} {ty : Ty} {v : Val}
+    (hf : ∀ b' o', f = some (b', o') → o' < 2 ^ 256) (hw : w < 2 ^ 256)
+    (hty : (∃ n, ty = .int n) ∨ ∃ p, ty = .ptr p) (h : Cfg.loadAux f w ty = some v) :
+    v.fits ty = true := by
+  rcases hty with ⟨n, rfl⟩ | ⟨p, rfl⟩
+  · rcases f with _ | ⟨b', o'⟩
+    · simp only [Cfg.loadAux] at h
+      by_cases hlt : w < 2 ^ n
+      · simp only [hlt, ↓reduceIte, Option.some.injEq] at h
+        subst h
+        simp [Val.fits, hlt]
+      · simp only [hlt, ↓reduceIte] at h
+        cases h
+    · have ho := hf b' o' rfl
+      by_cases hn : n = 256
+      · subst hn
+        simp only [Cfg.loadAux, Option.some.injEq] at h
+        subst h
+        simp only [Val.fits, beq_self_eq_true, Bool.true_and, decide_eq_true_eq]
+        exact ho
+      · by_cases hlt : w < 2 ^ n
+        · simp [Cfg.loadAux, hn, hlt] at h
+          subst h
+          simp [Val.fits, hlt]
+        · simp [Cfg.loadAux, hn, hlt] at h
+  · rcases f with _ | ⟨b', o'⟩
+    · simp only [Cfg.loadAux, Option.some.injEq] at h
+      subst h
+      simp only [Val.fits, beq_self_eq_true, Bool.true_and, decide_eq_true_eq]
+      exact hw
+    · simp only [Cfg.loadAux, Option.some.injEq] at h
+      subst h
+      simp only [Val.fits, decide_eq_true_eq]
+      exact hf b' o' rfl
+
+/-- A scalar load from a block whose fragments are in range gives a value that fits the type. -/
+theorem State.load_fits (st : H.State) {b o : Nat} {ty : Ty} {v : Val}
+    (hfr : st.FragsOkAt b) (hty : (∃ n, ty = .int n) ∨ ∃ p, ty = .ptr p)
+    (h : st.load b o ty = some v) : v.fits ty = true := by
+  have hfrag : ∀ b' o', fragsOf (st.cellsAt b o 32) = some (b', o') → o' < 2 ^ 256 := by
+    intro b' o' hf
+    have hc := fragsOf_some hf
+    have hmem : MByte.frag b' o' ⟨0, by decide⟩ ∈ st.cellsAt b o 32 := by
+      rw [hc]
+      exact List.mem_map.mpr ⟨⟨0, by decide⟩, List.mem_finRange _, rfl⟩
+    obtain ⟨i, hi⟩ := cellsAt_mem_cell hmem
+    exact hfr i b' o' _ hi.symm
+  have hw := uInt256OfByteArray_toNat_lt ⟨((st.cellsAt b o 32).map (·.val st.addrOf)).toArray⟩
+  exact loadAux_fits hfrag hw hty h
+
+/-- The fields loaded one after the other fit their types. -/
+theorem foldl_loadTy_fitsEach (structs : List (String × List Ty)) (fuel : Nat) (st : H.State)
+    (b o : Nat)
+    (ih : ∀ (ty : Ty) (o' : Nat) (v : Val) (n : Nat), st.loadTy structs b fuel o' ty = some (v, n) →
+      v.fitsIn structs ty = true) :
+    ∀ (tys : List Ty) (done : List Val) (a : Nat) (res : List Val × Nat),
+      tys.foldlM (fun (acc : List Val × Nat) t => do
+        let r ← st.loadTy structs b fuel (o + acc.2) t
+        return (acc.1 ++ [r.1], acc.2 + r.2)) (done, a) = some res →
+      ∃ rest, res.1 = done ++ rest ∧ Val.fitsEach structs rest tys = true
+  | [], done, a, res, h => by
+    simp only [List.foldlM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h
+    exact ⟨[], by simp, rfl⟩
+  | t :: tys, done, a, res, h => by
+    simp only [List.foldlM_cons] at h
+    cases hl : st.loadTy structs b fuel (o + a) t with
+    | none => simp [hl] at h
+    | some r =>
+      simp only [hl, some_bind', Option.pure_def] at h
+      obtain ⟨rest, hr, hf⟩ := foldl_loadTy_fitsEach structs fuel st b o ih tys (done ++ [r.1])
+        (a + r.2) res h
+      refine ⟨r.1 :: rest, by simpa using hr, ?_⟩
+      simp only [Val.fitsEach, ih t _ r.1 r.2 hl, hf, Bool.and_self]
+
+/-- A successful typed load gives a value that fits the type, if the block's pointer fragments are
+    in range (`State.FragsOkAt`, which every state a run reaches has). -/
+theorem State.loadTy_fitsIn (structs : List (String × List Ty)) (st : H.State) (b : Nat)
+    (hfr : st.FragsOkAt b) :
+    ∀ (fuel : Nat) (ty : Ty) (o : Nat) (v : Val) (n : Nat),
+      st.loadTy structs b fuel o ty = some (v, n) → v.fitsIn structs ty = true
+  | fuel, ty, o, v, n, h => by
+    cases ty with
+    | int k =>
+      simp only [State.loadTy, Option.map_eq_some_iff, Prod.mk.injEq] at h
+      obtain ⟨v', hv', rfl, -⟩ := h
+      exact Val.fitsIn_of_fits (State.load_fits st hfr (Or.inl ⟨k, rfl⟩) hv')
+    | ptr p =>
+      simp only [State.loadTy, Option.map_eq_some_iff, Prod.mk.injEq] at h
+      obtain ⟨v', hv', rfl, -⟩ := h
+      exact Val.fitsIn_of_fits (State.load_fits st hfr (Or.inr ⟨p, rfl⟩) hv')
+    | unit | objRef _ | constRef _ =>
+      cases fuel <;> simp [State.loadTy, Ty.fieldTys] at h
+    | struct name =>
+      cases fuel with
+      | zero => simp [State.loadTy] at h
+      | succ fuel =>
+        have ih := fun ty o v n h => State.loadTy_fitsIn structs st b hfr fuel ty o v n h
+        simp only [State.loadTy, Ty.fieldTys] at h
+        cases hl : structs.lookup name with
+        | none => simp [hl] at h
+        | some tys =>
+          simp only [hl, some_bind'] at h
+          obtain ⟨res, hres, hv⟩ := Option.bind_eq_some_iff.mp h
+          have hv' : Val.agg res.1 = v ∧ res.2 = n := by simpa using hv
+          obtain ⟨rfl, -⟩ := hv'
+          obtain ⟨rest, hr, hfe⟩ := foldl_loadTy_fitsEach structs fuel st b o ih tys [] 0 res hres
+          simp only [Val.fitsIn, Ty.fieldTys, hl]
+          simpa [hr] using hfe
+    | array elem len =>
+      cases fuel with
+      | zero => simp [State.loadTy] at h
+      | succ fuel =>
+        have ih := fun ty o v n h => State.loadTy_fitsIn structs st b hfr fuel ty o v n h
+        simp only [State.loadTy, Ty.fieldTys, some_bind'] at h
+        obtain ⟨res, hres, hv⟩ := Option.bind_eq_some_iff.mp h
+        have hv' : Val.agg res.1 = v ∧ res.2 = n := by simpa using hv
+        obtain ⟨rfl, -⟩ := hv'
+        obtain ⟨rest, hr, hfe⟩ := foldl_loadTy_fitsEach structs fuel st b o ih
+          (List.replicate len elem) [] 0 res hres
+        simp only [Val.fitsIn, Ty.fieldTys]
+        simpa [hr] using hfe
 
 /-! ## A store of an aggregate is the stores of its leaves, and of a zero is `memzero` -/
 
@@ -467,5 +777,11 @@ example : ((Val.zeroOf [("p", [.int 256, .int 256]), ("q", [.struct "p", .ptr (.
 -- The cells of an aggregate are those of its leaves in order.
 example : (Val.agg [Val.agg [.int 256 1, .int 256 2], .int 256 3]).cells =
     (Val.int 256 1).cells ++ (Val.int 256 2).cells ++ (Val.int 256 3).cells := by decide +kernel
+
+-- `State.loadTy_fitsIn` needs `FragsOkAt`: block 0 holding the cells of `ptr 0 (2 ^ 256)`, which no
+-- run writes (a store of it is stuck, `Val.fits`), loads as that pointer, which fits no type.
+example : ((State.loadTy [] ({ State.init (Fe.EVM.World.init (∅ : AccountMap) default) with blocks :=
+    #[⟨32, (Val.ptr 0 (2 ^ 256)).cells.toArray, 0, .alloca⟩] } : State) 0 1 0 (.ptr (.int 256))).map
+      fun r => r.1.fitsIn [] (.ptr (.int 256))) = some false := by decide +kernel
 
 end Fe.Sonatina.H

@@ -42,9 +42,11 @@ with the 36 bytes of its operands (`revertWordData`); neither touches memory.
 **Aggregates**: `agg.make` builds a struct or array value from operands and `zero.T` fields (field
 count and types checked against the type), constant-index `extract_value` projects a field, an
 aggregate `phi` binds one (`enter`, `bindVals` check it with `Val.fitsIn`), and an aggregate `mload`
-and `mstore` read and write it leaf by leaf at the layout of `sizeOf` and `gep`.  An aggregate
-operand of any other instruction or of a terminator is `stuck` (`Val.isScalar`), as is an aggregate
-returned or passed to a callee's parameter of a scalar type.
+and `mstore` read and write it leaf by leaf at the layout of `sizeOf` and `gep`.  The types are
+those of `Ty.hType`, which have a size and a zero (`Ty.hType_sizeOf`, `Ty.hType_zeroOf`): an array's
+element type counts whatever the length.  An aggregate operand of any other instruction (`evm_malloc`,
+which the relation runs, included) or of a terminator is `stuck` (`Val.isScalar`), as is an
+aggregate returned or passed to a callee's parameter of a scalar type.
 
 **Not in H** (§3.6): `evm_msize`, `get_function_ptr`, generic `udiv`/`sdiv`/`umod`/`smod`
 (outside the subset on EVM), `insert_value`, `extract_value` with a value index: each is `stuck`.  `unreachable` and `evm_invalid`

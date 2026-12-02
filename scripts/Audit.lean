@@ -38,8 +38,9 @@ identity instance `secRefinesH_refl_injW`; S11a's (`keccak_words`)
 `execBody_inv`, `prefix_inv`, `blockInv_of_point`, `oneBlock_inv`, `reaches_inv`, `blockInv_run`, `stmt_uses`,
 `term_uses`, `phi_operand` and `decl_unique`; and the second mini-ADCE built on them,
 `Cfg.rmD_stepRefines`; and the facts about aggregates in memory a memory-legalization proof calls,
-`Val.fitsIn_cells_length`, `Val.zeroOf_cells`, `cells_int_zero`, `State.loadTy_write`, `write_append`
-and `zeroOf_write_eq_memzero`).  Run:
+`Val.fitsIn_cells_length`, `Val.zeroOf_cells`, `cells_int_zero`, `State.loadTy_write`, `write_append`,
+`zeroOf_write_eq_memzero`, `Ty.hType_sizeOf`, `Ty.hType_zeroOf`, `State.loadTy_of_cells`,
+`Val.zeroOf_fitsIn` and `State.loadTy_fitsIn`).  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -81,6 +82,9 @@ open Lean
           ``Fe.Sonatina.H.Val.fitsIn_cells_length, ``Fe.Sonatina.H.Val.zeroOf_cells,
           ``Fe.Sonatina.H.cells_int_zero, ``Fe.Sonatina.H.State.loadTy_write,
           ``Fe.Sonatina.H.write_append, ``Fe.Sonatina.H.zeroOf_write_eq_memzero,
+          ``Fe.Sonatina.H.Ty.hType_sizeOf, ``Fe.Sonatina.H.Ty.hType_zeroOf,
+          ``Fe.Sonatina.H.State.loadTy_of_cells, ``Fe.Sonatina.H.Val.zeroOf_fitsIn,
+          ``Fe.Sonatina.H.State.loadTy_fitsIn,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.refines_bin,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.deploy_code,
           ``Fe.Sonatina.Stage3.Place.Examples.FeERC20.refines_bin,

@@ -195,16 +195,16 @@ theorem hstep_mapOps {c : H.Ctx} {I : ExecutionEnv} {st : H.State} {g : Operand 
   | alloca hs hn ha hf =>
     have hs' : s.inst.mapOps g = .base (.alloca _) := hs
     exact .alloca (HInst.mapOps_eq_alloca hs') hn ha hf
-  | malloc hs hv hbud ha hf =>
+  | malloc hs hv hsc hbud ha hf =>
     have hs' : s.inst.mapOps g = .base (.malloc _) := hs
     obtain ⟨a, hi, rfl⟩ := HInst.mapOps_eq_malloc hs'
-    refine .malloc hi ?_ hbud ha hf
+    refine .malloc hi ?_ hsc hbud ha hf
     rw [← h a (by simp [hi, HInst.ops, Inst.args])]
     exact hv
-  | exhausted hs hv hbud =>
+  | exhausted hs hv hsc hbud =>
     have hs' : s.inst.mapOps g = .base (.malloc _) := hs
     obtain ⟨a, hi, rfl⟩ := HInst.mapOps_eq_malloc hs'
-    refine .exhausted hi ?_ hbud
+    refine .exhausted hi ?_ hsc hbud
     rw [← h a (by simp [hi, HInst.ops, Inst.args])]
     exact hv
 

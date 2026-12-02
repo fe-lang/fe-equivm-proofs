@@ -83,15 +83,15 @@ theorem FnUnp.fixSiteStep {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
   have hbase : base < 2 ^ 32 := s45_bases hS.s45 U.mplaced hmem rfl
   -- The size operand.
   have hargs : s.inst.args = [a] := by simp [hi, HInst.args, HInst.skel, Inst.args]
-  obtain ⟨v, hv⟩ : ∃ v, evalOp envH a = some v := by
+  obtain ⟨v, hv, hvsc⟩ : ∃ v, evalOp envH a = some v ∧ v.isScalar = true := by
     cases a with
-    | imm => exact ⟨_, rfl⟩
+    | imm => exact ⟨_, rfl, rfl⟩
     | var y =>
-      obtain ⟨v, -, h1, -⟩ := hE y (hA.uses y (by rw [hargs]; simp))
-      exact ⟨v, h1⟩
+      obtain ⟨v, -, h1, ⟨t, -, hft⟩, -⟩ := hE y (hA.uses y (by rw [hargs]; simp))
+      exact ⟨v, h1, H.Val.isScalar_of_fits hft⟩
   by_cases hbud : hst.heapReq + align32 (hst.word v) < heapBudget
   swap
-  · exact Or.inl fun rest => ExecBody.exhausted hi hv (by omega)
+  · exact Or.inl fun rest => ExecBody.exhausted hi hv hvsc (by omega)
   set n := hst.word v with hn
   have hn' : n < 2 ^ 255 := by
     have := align32_ge n; unfold heapBudget at hbud; omega
@@ -110,7 +110,7 @@ theorem FnUnp.fixSiteStep {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
     simp [bindVals, hd, H.Val.fitsIn_of_fits hfit]
   have hexec : ∀ rest o, ExecBody src I (envH.insert x (.ptr kt 0)) rest hst' o →
       ExecBody src I envH (s :: rest) hst o := fun rest o hr =>
-    ExecBody.malloc hi hv hbud hAok (freshAt_length _ _ _) hbv hr
+    ExecBody.malloc hi hv hvsc hbud hAok (freshAt_length _ _ _) hbv hr
   set g' : Ghost := { g with j := fun bb => if bb = kt then base else g.j bb }
   have hsz' : hst'.blocks.size = kt + 1 := alloc_size ..
   have hgj : ∀ bb, bb < kt → g'.j bb = g.j bb := fun bb hbb => by simp [g', show bb ≠ kt by omega]

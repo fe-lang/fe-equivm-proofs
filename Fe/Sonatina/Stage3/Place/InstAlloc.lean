@@ -376,7 +376,7 @@ theorem heap_tail {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F :
   set fp := fpWord w.memory with hfp
   by_cases hbud : hst.heapReq + align32 ma < heapBudget
   swap
-  · exact Or.inl ⟨.exhausted, fun rest => ExecBody.exhausted hi hva (by rw [hwa]; omega),
+  · exact Or.inl ⟨.exhausted, fun rest => ExecBody.exhausted hi hva (H.Val.isScalar_of_fits hfa) (by rw [hwa]; omega),
       Or.inr (Or.inl rfl)⟩
   have hbud' : hst.heapReq + align32 ma < 2 ^ 255 := hbud
   have hlt : ma + 31 < W := by have := align32_ge ma; unfold W; omega
@@ -420,7 +420,7 @@ theorem heap_tail {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F :
     simp only [Ghost.rg]
     rw [hg', Ghost.add_j_old (by omega : b ≠ kb), hsz' b hb']
   refine Or.inr ⟨_, _, rfl, envH.insert x (.ptr kb 0), _, g', hI', ?_, ?_,
-    fun rest o hr => ExecBody.malloc hi hva (by rw [hwa]; exact hbud) (by rw [hwa]; exact haddr)
+    fun rest o hr => ExecBody.malloc hi hva (H.Val.isScalar_of_fits hfa) (by rw [hwa]; exact hbud) (by rw [hwa]; exact haddr)
       (by rw [hwa]; exact freshAt_length w.memory B ma) hb (by rw [hwa]; exact hr)⟩
   · refine envRel_step' hE (fun y hy hn' => hA.keep y hy (by rw [hdefs]; rwa [hd] at hn')) hb
       (fun r hr => ?_) (fun y hy hn' => hA.clob y (Or.inr hy) (by rw [hdefs]; rwa [hd] at hn'))

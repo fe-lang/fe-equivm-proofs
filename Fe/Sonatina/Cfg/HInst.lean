@@ -68,13 +68,14 @@ inductive HStep (c : H.Ctx) (I : ExecutionEnv) :
       HStep c I env st s (.ok [.ptr st.blocks.size 0] (st.alloc .alloca n addr fresh))
   | malloc {env : H.HEnv} {st : H.State} {s : H.HStmt} {a : Operand} {v : H.Val} {addr : Nat}
       {fresh : List UInt8} (hs : s.inst = .base (.malloc a)) (hv : H.evalOp env a = some v)
+      (hsc : v.isScalar = true)
       (hbud : st.heapReq + H.align32 (st.word v) < H.heapBudget)
       (ha : H.AddrOk addr (st.word v)) (hf : fresh.length = st.word v) :
       HStep c I env st s (.ok [.ptr st.blocks.size 0]
         { st.alloc .malloc (st.word v) addr fresh with
           heapReq := st.heapReq + H.align32 (st.word v) })
   | exhausted {env : H.HEnv} {st : H.State} {s : H.HStmt} {a : Operand} {v : H.Val}
-      (hs : s.inst = .base (.malloc a)) (hv : H.evalOp env a = some v)
+      (hs : s.inst = .base (.malloc a)) (hv : H.evalOp env a = some v) (hsc : v.isScalar = true)
       (hbud : H.heapBudget ≤ st.heapReq + H.align32 (st.word v)) :
       HStep c I env st s (.halt .exhausted)
 
@@ -253,8 +254,8 @@ theorem hstep_mono {c : H.Ctx} {I : ExecutionEnv} {st : H.State} {s : H.HStmt}
   | exit hi => exact .exit ((stepInst_mono hle c I st _ (by rw [hi]; rfl)).trans hi)
   | ub hi => exact .ub ((stepInst_mono hle c I st _ (by rw [hi]; rfl)).trans hi)
   | alloca hs hn ha hf => exact .alloca hs hn ha hf
-  | malloc hs hv hbud ha hf => exact .malloc hs (evalOp_mono hle hv) hbud ha hf
-  | exhausted hs hv hbud => exact .exhausted hs (evalOp_mono hle hv) hbud
+  | malloc hs hv hsc hbud ha hf => exact .malloc hs (evalOp_mono hle hv) hsc hbud ha hf
+  | exhausted hs hv hsc hbud => exact .exhausted hs (evalOp_mono hle hv) hsc hbud
 
 theorem hterm_mono {I : ExecutionEnv} {st : H.State} {t : H.HTerm}
     {r : TRes H.Val H.State H.Outcome} (h : hTRes st (H.stepTerm I e' st t) = some r) :
@@ -366,8 +367,8 @@ theorem execFunc_gen {g : String} {args : List H.Val} {st : H.State} {o : H.FOut
     (exit := fun hi => .halt (HStep.exit hi))
     (ub := fun hi => .halt (HStep.ub hi))
     (alloca := fun hs hn ha hf hb _ ih => .step (HStep.alloca hs hn ha hf) hb ih)
-    (malloc := fun hs hv hbud ha hf hb _ ih => .step (HStep.malloc hs hv hbud ha hf) hb ih)
-    (exhausted := fun hs hv hbud => .halt (HStep.exhausted hs hv hbud))
+    (malloc := fun hs hv hsc hbud ha hf hb _ ih => .step (HStep.malloc hs hv hsc hbud ha hf) hb ih)
+    (exhausted := fun hs hv hsc hbud => .halt (HStep.exhausted hs hv hsc hbud))
     (call := fun hs ha _ hb _ ihc ihr => .call (hSyn_call.mpr hs) ha ihc hb ihr)
     (callHalt := fun hs ha _ ihc => .callHalt (hSyn_call.mpr hs) ha ihc)
     (goto := fun hb he _ ht _ ihb ihr =>
@@ -388,7 +389,7 @@ theorem HStep.body {c : H.Ctx} (hc : P.ctx = c) {env env' : H.HEnv} {st st' : H.
   cases h with
   | ok hi => exact .step hi hb hr
   | alloca hs hn ha hf => exact .alloca hs hn ha hf hb hr
-  | malloc hs hv hbud ha hf => exact .malloc hs hv hbud ha hf hb hr
+  | malloc hs hv hsc hbud ha hf => exact .malloc hs hv hsc hbud ha hf hb hr
 
 theorem HStep.halt {c : H.Ctx} (hc : P.ctx = c) {env : H.HEnv} {st : H.State}
     {s : H.HStmt} {rest : List H.HStmt} {x : H.Outcome}
@@ -397,7 +398,7 @@ theorem HStep.halt {c : H.Ctx} (hc : P.ctx = c) {env : H.HEnv} {st : H.State}
   cases h with
   | exit hi => exact .exit hi
   | ub hi => exact .ub hi
-  | exhausted hs hv hbud => exact .exhausted hs hv hbud
+  | exhausted hs hv hsc hbud => exact .exhausted hs hv hsc hbud
 
 /-- A run of the relation at `HLang P.ctx I` is a run of H. -/
 theorem gen_execFunc {g : String} {args : List H.Val} {st : H.State} {o : FOut H.Val H.State H.Outcome}

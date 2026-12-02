@@ -1191,24 +1191,26 @@ theorem zeroOf_rel (structs : List (String × List Ty)) :
       · cases h
     | ptr t => simp only [H.Val.zeroOf, Option.some.injEq] at h; subst h; exact .int
     | struct name =>
-      rcases hft : Ty.fieldTys structs (.struct name) with _ | tys
-      · simp [H.Val.zeroOf, hft] at h
+      rcases hl : structs.lookup name with _ | tys
+      · simp [H.Val.zeroOf, hl] at h
       · rcases hz : tys.mapM (fun t => H.Val.zeroOf structs fuel t) with _ | zs
-        · simp [H.Val.zeroOf, hft, hz] at h
-        · simp [H.Val.zeroOf, hft, hz] at h
+        · simp [H.Val.zeroOf, hl, hz] at h
+        · simp [H.Val.zeroOf, hl, hz] at h
           subst h
           exact .agg (hm tys zs hz)
     | array elem len =>
-      rcases hft : Ty.fieldTys structs (.array elem len) with _ | tys
-      · simp [H.Val.zeroOf, hft] at h
-      · rcases hz : tys.mapM (fun t => H.Val.zeroOf structs fuel t) with _ | zs
-        · simp [H.Val.zeroOf, hft, hz] at h
-        · simp [H.Val.zeroOf, hft, hz] at h
-          subst h
-          exact .agg (hm tys zs hz)
-    | unit => simp [H.Val.zeroOf, Ty.fieldTys] at h
-    | objRef t => simp [H.Val.zeroOf, Ty.fieldTys] at h
-    | constRef t => simp [H.Val.zeroOf, Ty.fieldTys] at h
+      rcases hz : H.Val.zeroOf structs fuel elem with _ | z1
+      · simp [H.Val.zeroOf, hz] at h
+      · simp [H.Val.zeroOf, hz] at h
+        subst h
+        have hrep : ∀ k, ValsRel ρ (List.replicate k z1) (List.replicate k z1) := fun k => by
+          induction k with
+          | zero => exact .nil
+          | succ k ihk => exact .cons (ih elem hz) ihk
+        exact .agg (hrep len)
+    | unit => simp [H.Val.zeroOf] at h
+    | objRef t => simp [H.Val.zeroOf] at h
+    | constRef t => simp [H.Val.zeroOf] at h
 
 theorem evalAggArg_rel (c : H.Ctx) {e' e : H.HEnv} (he : EnvRel ρ e' e) {a : H.AggArg} {v' : H.Val}
     (h : H.evalAggArg c e' a = some v') : ∃ v, H.evalAggArg c e a = some v ∧ ValRel ρ v' v := by
@@ -1872,23 +1874,23 @@ theorem hstep_rel (hs : StRel ρ st' st) {e' e : H.HEnv} (he : EnvRel ρ e' e) {
   | alloca hsi hn ha hf =>
     obtain ⟨hle, hst, hptr⟩ := hs.alloc_both .alloca .alloca _ _ _
     exact ⟨_, .alloca hsi hn ha hf, sres_ok hle (.cons hptr .nil) hst⟩
-  | malloc hsi hv hbud ha hf =>
+  | malloc hsi hv hsc hbud ha hf =>
     rename_i a₀ v₀ addr fresh
     obtain ⟨v, hv2, hvr⟩ := evalOp_rel he hv
     have hw := hvr.word_eq hs
     have hbud2 : st.heapReq + H.align32 (st.word v) < H.heapBudget := by
       rw [← hw, ← hs.heapReq]
       exact hbud
-    refine ⟨_, .malloc hsi hv2 hbud2 (hw ▸ ha) (hw ▸ hf), ?_⟩
+    refine ⟨_, .malloc hsi hv2 (by rw [← hvr.isScalar_eq]; exact hsc) hbud2 (hw ▸ ha) (hw ▸ hf), ?_⟩
     rw [hw]
     obtain ⟨hle, hst, hptr⟩ := hs.alloc_both .malloc .malloc (st.word v) addr fresh
     refine sres_ok hle (.cons hptr .nil) ⟨hst.world, ?_, hst.blocks⟩
     show st'.heapReq + _ = st.heapReq + _
     rw [hs.heapReq]
-  | exhausted hsi hv hbud =>
+  | exhausted hsi hv hsc hbud =>
     obtain ⟨v, hv2, hvr⟩ := evalOp_rel he hv
     have hw := hvr.word_eq hs
-    refine ⟨_, .exhausted hsi hv2 ?_, sres_halt rfl⟩
+    refine ⟨_, .exhausted hsi hv2 (by rw [← hvr.isScalar_eq]; exact hsc) ?_, sres_halt rfl⟩
     rw [← hw, ← hs.heapReq]
     exact hbud
 
