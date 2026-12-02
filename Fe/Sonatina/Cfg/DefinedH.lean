@@ -34,13 +34,14 @@ the diagnostic: the first reason `hPre f` rejects, if any.
 
 `DefinedH.PointInv f structs b k env`: every value whose definition dominates the point before statement
 `k` of block `b` (`DomAt f.skel f.dom b k`; before the terminator for `k` the statement count) is
-bound in `env`, to a value that fits (`Val.fits`) every type `f` declares it at (`HFunc.Decl`,
-unique under `hPre`).  `fits` takes no struct table.  `DefinedH.BlockInv f structs env prev b` is what
+bound in `env`, to a value that fits (`Val.fitsIn structs`: an integer or a pointer as `Val.fits`
+has it, an aggregate field by field against its struct or array type) every type `f` declares it at
+(`HFunc.Decl`, unique under `hPre`).  `DefinedH.BlockInv f structs env prev b` is what
 holds on entering `b` from `prev` (the parameters bound; `b` reachable; the edge; everything
 defined in an ancestor-or-self of the predecessor bound).
 
 The typing half comes from the same induction as the binding half, because every binding in H goes
-through `bindVals`, which checks `Val.fits` against the declared type: preservation across a
+through `bindVals`, which checks `Val.fitsIn structs` against the declared type: preservation across a
 statement (`point_succ`), a phi entry (`point_zero`) and a call's results (the same `bindVals`)
 needs only the `bindVals` fact.  So the invariant holds whatever `C` answers calls, and for
 `alloca` and `evm_malloc` too.
