@@ -44,8 +44,8 @@ Fe.Sonatina.Cfg.funcSimAt_iff: [Classical.choice, Quot.sound, propext] + 0 nativ
 Fe.Sonatina.Cfg.funcSimConv_refl: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.fundEqH: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.fundInjSub: [Classical.choice, Quot.sound, propext] + 0 native_decide
-Fe.Sonatina.Cfg.fundInjW2: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.fundInjW: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.fundInjW2: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.hstep_ctxFree: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.hstep_relW_frame: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.injW_call: [Classical.choice, Quot.sound, propext] + 0 native_decide
