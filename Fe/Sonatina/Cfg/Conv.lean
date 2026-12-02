@@ -612,6 +612,27 @@ theorem secRefinesH_of_conv {S S' : H.HSection} {c' c : H.Ctx} (hc' : S'.ctx = c
     | ret _ _ => exact hr.elim
     | halt out₀ => exact ⟨out₀, gen_execFunc h₀, hres I out out₀ hr⟩
 
+/-- Equal values, states, environments and outcomes between the output in `c'` and the input in
+    `c`, one world: the relation of a pass that touches no memory and keeps its values (an
+    aggregate ABI change relates them through the conventions). -/
+def Rel2.eqH (c' c : H.Ctx) (I : ExecutionEnv) : Rel2 (HLang c' I) (HLang c I) where
+  W := Unit
+  le _ _ := True
+  le_refl _ := trivial
+  le_trans _ _ := trivial
+  val _ := Eq
+  st _ := Eq
+  halt := Eq
+  env _ := Eq
+  val_mono _ h := h
+
+theorem Rel2.eqH_self (c : H.Ctx) (I : ExecutionEnv) :
+    Rel2.eqH c c I = (Rel.eq (HLang c I)).toRel2 := rfl
+
+/-- The fundamental law of `Rel2.eqH` in one context. -/
+theorem fundEqH (c : H.Ctx) (I : ExecutionEnv) : (Rel2.eqH c c I).Fund :=
+  (Rel.eq_fund (HLang c I)).toRel2
+
 /-- `secRefinesH_of_funcSim` from `secRefinesH_of_conv`: one relation, the identity convention for
     every function, and the same context. -/
 theorem secRefinesH_of_funcSim_conv {S S' : H.HSection} {R : ∀ I, Rel (HLang S.ctx I)}
