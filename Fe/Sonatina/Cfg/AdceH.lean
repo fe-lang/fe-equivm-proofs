@@ -37,6 +37,12 @@ or a change of the state (the output's state must equal the input's).  So per in
   stuck; `ub` when the address is out of range (excused).
 * `gep` through immediate indices of a base declared at a value type, a path H defines, the result
   declared at a pointer or `i256`.  Never stuck.
+* the pure scalar instructions (`Cfg/AdceHOps.lean`): a binary operation other than a generic
+  division, on two scalars of one width (`exp`, `byte`, `signextend` only at 256 bits), a comparison,
+  `is_zero`, `not`, `neg`, `ctz`, a cast, `trunc_nuw` (which is `ub` past its width), `select`,
+  `black_box`, and an overflow operation; each needs its operands to be scalars that fit their
+  declared types and its results declared at the width they have.
+* a phi whose every incoming operand has the phi's type.
 
 Everything else is rejected, each for its reason (`whyInst`): the instruction may be stuck given the
 types the check can see (a generic division, an operand of another width), may exit (`clz` before
