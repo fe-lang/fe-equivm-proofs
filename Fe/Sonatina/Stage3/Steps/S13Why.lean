@@ -13,8 +13,10 @@ the section and the function it lists first; for `keccak_words` the function is 
 `S11a.whyFunc` refuses, with the reason it gives (`Pre.whyKeccakWords`).  `Mem.why m h₀` is the same
 for the three steps of the memory legalization (`Mem.check m h₀`): the first step whose checker
 refuses, `legalize_edge_split`, `mem_legalize` (the composite step: the rewrite and its cleanup) or
-`raw_memory_cleanup`, with the section and the first function it lists; for `mem_legalize` the
-function is the first pair `MemLeg.whyFunc` refuses, with the reason it gives (`Mem.whyMemLegalize`).  Nothing here is proved or
+`raw_memory_cleanup`, with the section and the first function it lists; for `legalize_edge_split` the
+function is the first pair `S13.whyFunc` refuses, with the reason it gives (`Mem.whyLegalizeEdgeSplit`),
+for `mem_legalize` the first pair `MemLeg.whyFunc` refuses, with the reason it gives
+(`Mem.whyMemLegalize`).  Nothing here is proved or
 used by a theorem: the tests and the corpus counts (`scripts/S13Count.lean`,
 `scripts/PreCount.lean`, `scripts/MemCount.lean`) print it.
 -/
@@ -118,6 +120,21 @@ namespace Fe.Sonatina.Stage3.Place.Mem
 
 open Fe.Sonatina.H
 
+/-- Why `S13.secCheckUpdate S' pre` fails, following it: the first function of `pre` that `S'` does
+    not have, or whose pair `S13.whyFunc` refuses, as the function's name and the category and the
+    detail it gives. -/
+def whyLegalizeEdgeSplitSec (S' : HSection) (pre : List HFunc) : Option String :=
+  pre.findSome? fun f => match S'.module.func? f.name with
+    | none => some s!"{f.name}: not in the object after the pass"
+    | some f' =>
+      if decide (f' = f) then none
+      else (S13.whyFunc f f').map fun (cat, d) => s!"{f.name}: {cat} ({d})"
+
+/-- Why `checkLegalizeEdgeSplit h c` fails: the section and the reason `S13.whyFunc` gives. -/
+def whyLegalizeEdgeSplit (h : H.Object) (c : Pre.Changed) : Option (String × String) :=
+  ((whyLegalizeEdgeSplitSec h.init c.init).map fun d => ("init", d)) <|>
+    ((whyLegalizeEdgeSplitSec h.runtime c.runtime).map fun d => ("runtime", d))
+
 /-- Why `MemLeg.secCheckUpdate S' pre` fails, following it: the first function of `pre` that `S'` does
     not have, or whose pair `MemLeg.whyFunc` refuses, as the function's name and its reason. -/
 def whyMemLegalizeSec (S' : HSection) (pre : List HFunc) : Option String :=
@@ -133,12 +150,13 @@ def whyMemLegalize (h : H.Object) (c : Pre.Changed) : Option (String × String) 
     ((whyMemLegalizeSec h.runtime c.runtime).map fun d => ("runtime", d))
 
 /-- Why `check m h₀` fails: the first step whose checker refuses, as its name (`mem_legalize` is the
-    composite step), then the section and the name of the first function it lists (for `mem_legalize`,
-    the first function whose pair `MemLeg.whyFunc` refuses and its reason). -/
+    composite step), then the section and the name of the first function it lists (for
+    `legalize_edge_split` and `mem_legalize`, the first function whose pair `S13.whyFunc` or
+    `MemLeg.whyFunc` refuses and its reason). -/
 def why (m : Rec) (h₀ : H.Object) : Option (String × String × String) :=
   let h₂ := m.rawMemoryCleanup.before h₀
   let h₁ := m.memLegalize.before h₂
-  Pre.whyChanged "legalize_edge_split" (checkLegalizeEdgeSplit h₁ m.legalizeEdgeSplit) m.legalizeEdgeSplit <|>
+  ((whyLegalizeEdgeSplit h₁ m.legalizeEdgeSplit).map fun (sec, d) => ("legalize_edge_split", sec, d)) <|>
     ((whyMemLegalize h₂ m.memLegalize).map fun (sec, d) => ("mem_legalize", sec, d)) <|>
     Pre.whyChanged "raw_memory_cleanup" (checkRawMemoryCleanup h₀ m.rawMemoryCleanup) m.rawMemoryCleanup
 

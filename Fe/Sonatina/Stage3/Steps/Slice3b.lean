@@ -6,9 +6,10 @@ import Fe.Sonatina.Stage3.Steps.Slice3a
 
 `slice3a_sound` takes the bytes to the handover object `r.before h` before `fold_fresh`.  The
 sidecar's record of the three steps of the memory legalization (`Mem.Rec`, `Mem.lean`) gives the
-object `m.before (r.before h)` before it; `Mem.check m (r.before h)` accepts the composite step
-(`mem_legalize` with its cleanup) when `MemLeg.checkUpdate` does (tier 1b), and the other two only
-when they changed nothing, so that their object is the one after them
+object `m.before (r.before h)` before it; `Mem.check m (r.before h)` accepts `legalize_edge_split`
+when `S13.checkUpdate` does (each function it lists is the function after it or its edge split), the
+composite step (`mem_legalize` with its cleanup) when `MemLeg.checkUpdate` does (tier 1b), and
+`raw_memory_cleanup` only when it changed nothing, so that its object is the one after it
 (`Pre.Changed.before_of_isEmpty`); `slice3b_sound` is `slice3a_sound` for the object before them.
 Each step has its own soundness lemma, `checkX h c = true → ObjRefines (c.before h) h` for the
 object `h` after the step; `check_sound` chains them, so that the theorems keep their statements
@@ -25,9 +26,8 @@ open Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Ethereum Ethereum.EVM
 namespace Mem
 
 theorem checkLegalizeEdgeSplit_sound {h : H.Object} {c : Pre.Changed}
-    (hc : checkLegalizeEdgeSplit h c = true) : ObjRefines (c.before h) h := by
-  rw [Pre.Changed.before_of_isEmpty hc]
-  exact ObjRefines.refl h
+    (hc : checkLegalizeEdgeSplit h c = true) : ObjRefines (c.before h) h :=
+  S13.checkUpdate_sound hc
 
 theorem checkMemLegalize_sound {h : H.Object} {c : Pre.Changed}
     (hc : checkMemLegalize h c = true) : ObjRefines (c.before h) h :=

@@ -1457,18 +1457,23 @@ def memVerdicts : List (String × Option (String × String × String)) :=
     -- the composite step is the only step with functions
     unless m.legalizeEdgeSplit.isEmpty && m.rawMemoryCleanup.isEmpty do fail s!"{n}: another step lists functions"
     -- each of the other two steps refuses the functions of the composite step, with the first it lists
+    -- (`legalize_edge_split` gives the reason of `S13.whyFunc` after the function's name)
     let c := m.memLegalize
     for (k, m') in [("legalize_edge_split", { empty with legalizeEdgeSplit := c }),
         ("raw_memory_cleanup", { empty with rawMemoryCleanup := c })] do
       if Mem.check m' h₀ then fail s!"{n}: {k}: accepted"
-      unless Mem.why m' h₀ == ((firstOf c).map fun (sec, f) => (k, sec, f)) do
+      let named := (Mem.why m' h₀).map fun (k', sec, d) =>
+        (k', sec, if k == "legalize_edge_split" then (d.splitOn ": ").head! else d)
+      unless named == ((firstOf c).map fun (sec, f) => (k, sec, f)) do
         fail s!"{n}: {k}: Mem.why {repr (Mem.why m' h₀)}"
     -- the composite step on its own has the verdict of the record
     unless Mem.check { empty with memLegalize := c } h₀ == verdict.isNone &&
         Mem.why { empty with memLegalize := c } h₀ == verdict do
       fail s!"{n}: the composite step alone"
-    -- all three: the first in the order of the compiler
-    unless Mem.why ⟨c, c, c⟩ h₀ == ((firstOf c).map fun (sec, f) => ("legalize_edge_split", sec, f)) do
+    -- all three list them: the object after `legalize_edge_split` and the one after the composite step
+    -- have each function as the record has it, so those two accept (an equal pair is a split of
+    -- nothing, and the composite step's own pair is equal) and `raw_memory_cleanup` is the first to refuse
+    unless Mem.why ⟨c, c, c⟩ h₀ == ((firstOf c).map fun (sec, f) => ("raw_memory_cleanup", sec, f)) do
       fail s!"{n}: all three steps list functions: Mem.why {repr (Mem.why ⟨c, c, c⟩ h₀)}"
     -- the checkers accept an empty step, whatever the object they get; the two empty ones refuse a step
     -- with a function; the composite one has the verdict (given the object after it)
@@ -1611,5 +1616,320 @@ def shareSlot (src dst : Nat) (s : HStmt) : HStmt :=
   unless (m₃.before h₀).runtime.module.funcs.map (·.name) == h₀.runtime.module.funcs.map (·.name) &&
       at_ m₃ g == some g do
     fail "Mem.Rec.before: the other functions"
+
+/-! ## `legalize_edge_split`: the split of the critical edges of a function with an aggregate `phi`
+
+`Mem.checkLegalizeEdgeSplit h c` is `S13.checkUpdate`: each function the step lists, as it was before
+the pass, against the function of its name in the object `h` after it.  The input has an aggregate
+`phi` (`v12.@__enum_lowered_layout_5_6 = phi …`) and aggregate values (`agg.make`, `extract_value`),
+which the last edge split of the pipeline never had; the check compares them as it compares any
+operand, type and statement.  The pair is the real one: `downcast` of
+`top265-O0/typed_call_returns/Response` at corpus v16, the text `lowered` has and the output of
+`legalize_edge_split` (four of its critical edges split, `block24` to `block27`, as the compiler splits
+every critical edge of a function with an aggregate `phi`, whether or not it enters one). -/
+
+def downcastPre : String := "
+func private %downcast(v0.i256) -> (i1, i256) {
+    block0:
+        v2.i256 = call %to_word v0;
+        br 0.i1 block2 block3;
+
+    block2:
+        v68.i256 = sub 0.i256 1.i256;
+        v69.i1 = lt 0.i256 1.i256;
+        br v69 block22 block23;
+
+    block3:
+        br 0.i1 block18 block16;
+
+    block4:
+        v12.@__enum_lowered_layout_5_6 = phi (v55 block5) (v57 block9) (v59 block12) (v60 block13) (v62 block15) (v64 block19) (v65 block20);
+        v70.i256 = extract_value v12 0.i256;
+        v71.i1 = bitcast v70 i1;
+        v67.i256 = extract_value v12 1.i256;
+        return (v71, v67);
+
+    block5:
+        v73.i256 = bitcast 0.i1 i256;
+        v55.@__enum_lowered_layout_5_6 = agg.make @__enum_lowered_layout_5_6 v73 0.i256;
+        jump block4;
+
+    block6:
+        v17.i1 = slt v2 0.i256;
+        br v17 block9 block10;
+
+    block8:
+        v21.i256 = and v2 -57896044618658097711785492504343953926634992332820282019728792003956564819968.i256;
+        v22.i1 = eq v21 0.i256;
+        v23.i1 = is_zero v22;
+        br v23 block5 block6;
+
+    block9:
+        v75.i256 = bitcast 0.i1 i256;
+        v57.@__enum_lowered_layout_5_6 = agg.make @__enum_lowered_layout_5_6 v75 0.i256;
+        jump block4;
+
+    block10:
+        v28.i1 = slt v68 v2;
+        br v28 block12 block13;
+
+    block12:
+        v77.i256 = bitcast 0.i1 i256;
+        v59.@__enum_lowered_layout_5_6 = agg.make @__enum_lowered_layout_5_6 v77 0.i256;
+        jump block4;
+
+    block13:
+        v33.i256 = call %impl_trait_usize__from_word v2;
+        v78.i256 = bitcast 1.i1 i256;
+        v60.@__enum_lowered_layout_5_6 = agg.make @__enum_lowered_layout_5_6 v78 v33;
+        jump block4;
+
+    block15:
+        v80.i256 = bitcast 0.i1 i256;
+        v62.@__enum_lowered_layout_5_6 = agg.make @__enum_lowered_layout_5_6 v80 0.i256;
+        jump block4;
+
+    block16:
+        v39.i1 = gt v2 -1.i256;
+        br v39 block19 block20;
+
+    block18:
+        v42.i256 = and v2 -57896044618658097711785492504343953926634992332820282019728792003956564819968.i256;
+        v43.i1 = eq v42 0.i256;
+        v44.i1 = is_zero v43;
+        br v44 block15 block16;
+
+    block19:
+        v82.i256 = bitcast 0.i1 i256;
+        v64.@__enum_lowered_layout_5_6 = agg.make @__enum_lowered_layout_5_6 v82 0.i256;
+        jump block4;
+
+    block20:
+        v48.i256 = call %impl_trait_usize__from_word v2;
+        v83.i256 = bitcast 1.i1 i256;
+        v65.@__enum_lowered_layout_5_6 = agg.make @__enum_lowered_layout_5_6 v83 v48;
+        jump block4;
+
+    block22:
+        evm_revert_word 1313373041.i256 17.i256;
+
+    block23:
+        br 1.i1 block8 block6;
+}
+"
+
+def downcastPost : String := "
+func private %downcast(v0.i256) -> (i1, i256) {
+    block0:
+        v2.i256 = call %to_word v0;
+        br 0.i1 block2 block3;
+
+    block2:
+        v68.i256 = sub 0.i256 1.i256;
+        v69.i1 = lt 0.i256 1.i256;
+        br v69 block22 block23;
+
+    block3:
+        br 0.i1 block18 block24;
+
+    block4:
+        v12.@__enum_lowered_layout_5_6 = phi (v55 block5) (v57 block9) (v59 block12) (v60 block13) (v62 block15) (v64 block19) (v65 block20);
+        v70.i256 = extract_value v12 0.i256;
+        v71.i1 = bitcast v70 i1;
+        v67.i256 = extract_value v12 1.i256;
+        return (v71, v67);
+
+    block5:
+        v73.i256 = bitcast 0.i1 i256;
+        v55.@__enum_lowered_layout_5_6 = agg.make @__enum_lowered_layout_5_6 v73 0.i256;
+        jump block4;
+
+    block25:
+        jump block6;
+
+    block27:
+        jump block6;
+
+    block6:
+        v17.i1 = slt v2 0.i256;
+        br v17 block9 block10;
+
+    block8:
+        v21.i256 = and v2 -57896044618658097711785492504343953926634992332820282019728792003956564819968.i256;
+        v22.i1 = eq v21 0.i256;
+        v23.i1 = is_zero v22;
+        br v23 block5 block25;
+
+    block9:
+        v75.i256 = bitcast 0.i1 i256;
+        v57.@__enum_lowered_layout_5_6 = agg.make @__enum_lowered_layout_5_6 v75 0.i256;
+        jump block4;
+
+    block10:
+        v28.i1 = slt v68 v2;
+        br v28 block12 block13;
+
+    block12:
+        v77.i256 = bitcast 0.i1 i256;
+        v59.@__enum_lowered_layout_5_6 = agg.make @__enum_lowered_layout_5_6 v77 0.i256;
+        jump block4;
+
+    block13:
+        v33.i256 = call %impl_trait_usize__from_word v2;
+        v78.i256 = bitcast 1.i1 i256;
+        v60.@__enum_lowered_layout_5_6 = agg.make @__enum_lowered_layout_5_6 v78 v33;
+        jump block4;
+
+    block15:
+        v80.i256 = bitcast 0.i1 i256;
+        v62.@__enum_lowered_layout_5_6 = agg.make @__enum_lowered_layout_5_6 v80 0.i256;
+        jump block4;
+
+    block24:
+        jump block16;
+
+    block26:
+        jump block16;
+
+    block16:
+        v39.i1 = gt v2 -1.i256;
+        br v39 block19 block20;
+
+    block18:
+        v42.i256 = and v2 -57896044618658097711785492504343953926634992332820282019728792003956564819968.i256;
+        v43.i1 = eq v42 0.i256;
+        v44.i1 = is_zero v43;
+        br v44 block15 block26;
+
+    block19:
+        v82.i256 = bitcast 0.i1 i256;
+        v64.@__enum_lowered_layout_5_6 = agg.make @__enum_lowered_layout_5_6 v82 0.i256;
+        jump block4;
+
+    block20:
+        v48.i256 = call %impl_trait_usize__from_word v2;
+        v83.i256 = bitcast 1.i1 i256;
+        v65.@__enum_lowered_layout_5_6 = agg.make @__enum_lowered_layout_5_6 v83 v48;
+        jump block4;
+
+    block22:
+        evm_revert_word 1313373041.i256 17.i256;
+
+    block23:
+        br 1.i1 block8 block27;
+}
+"
+
+def enumTypes : String := "type @__enum_lowered_layout_5_6 = {i256, i256};\n"
+
+/-- The step's record, `f` listed in both sections, and the object after it. -/
+def splitPair (preText postText : String) : Pre.Changed × H.Object :=
+  let (h, h') := pair (enumTypes ++ preText) (enumTypes ++ postText)
+  (⟨h.init.module.funcs, h.runtime.module.funcs⟩, h')
+
+def splitRec (c : Pre.Changed) : Mem.Rec := ⟨c, ⟨[], []⟩, ⟨[], []⟩⟩
+
+/-- `Mem.checkLegalizeEdgeSplit` accepts, `Mem.why` agrees, and `c.before h'` is the object before. -/
+def splitAccepts (what preText postText : String) : IO Unit := do
+  let (c, h') := splitPair preText postText
+  unless Mem.checkLegalizeEdgeSplit h' c do fail s!"{what}: rejected: {repr (Mem.why (splitRec c) h')}"
+  unless (Mem.why (splitRec c) h').isNone && Mem.check (splitRec c) h' do
+    fail s!"{what}: accepted, but Mem.why/Mem.check give {repr (Mem.why (splitRec c) h')}"
+  unless decide (c.before h' = (pair (enumTypes ++ preText) (enumTypes ++ postText)).1) do
+    fail s!"{what}: the object before the pass is not the input"
+
+/-- It is rejected at `legalize_edge_split`, in both sections, for the reason `r` of `S13.whyFunc`. -/
+def splitRejects (what cat detail preText postText : String) : IO Unit := do
+  let (c, h') := splitPair preText postText
+  if Mem.checkLegalizeEdgeSplit h' c || Mem.check (splitRec c) h' then fail s!"{what}: accepted"
+  let name := (c.init.head?.map (·.name)).getD ""
+  unless Mem.why (splitRec c) h' == some ("legalize_edge_split", "init", s!"{name}: {cat} ({detail})") do
+    fail s!"{what}: Mem.why {repr (Mem.why (splitRec c) h')}"
+
+#eval show IO Unit from do
+  -- the real split: accepted
+  splitAccepts "downcast" downcastPre downcastPost
+  -- nothing split: the same function
+  splitAccepts "downcast, unsplit" downcastPre downcastPre
+  -- a step that lists nothing is accepted without reading the object
+  unless Mem.checkLegalizeEdgeSplit (pair downcastPost downcastPost).2 ⟨[], []⟩ do fail "an empty step"
+  -- mutants of the output
+  splitRejects "a split block jumps elsewhere" "terminator differs" "block8" downcastPre
+    (downcastPost.replace "block25:\n        jump block6;" "block25:\n        jump block16;")
+  splitRejects "a split block holds a statement" "new block has phis or statements" "block25" downcastPre
+    (downcastPost.replace "block25:\n        jump block6;"
+      "block25:\n        v200.i256 = add v2 1.i256;\n        jump block6;")
+  splitRejects "a split block has two predecessors" "new block has no one input predecessor" "block25" downcastPre
+    (downcastPost.replace "br 1.i1 block8 block27;" "br 1.i1 block8 block25;")
+  splitRejects "a stray block" "new block has no one input predecessor" "block28" downcastPre
+    (downcastPost.replace "block22:\n        evm_revert_word" "block28:\n        jump block6;\n\n    block22:\n        evm_revert_word")
+  splitRejects "the aggregate phi's operand changed" "phis differ" "block4" downcastPre
+    (downcastPost.replace "(v55 block5) (v57 block9)" "(v57 block5) (v57 block9)")
+  splitRejects "the aggregate phi's operands exchanged" "phis differ" "block4" downcastPre
+    (downcastPost.replace "(v55 block5) (v57 block9)" "(v57 block5) (v55 block9)")
+  splitRejects "the aggregate phi's type changed" "phis differ" "block4" downcastPre
+    (downcastPost.replace "v12.@__enum_lowered_layout_5_6 = phi" "v12.i256 = phi")
+  splitRejects "an aggregate statement changed" "statements differ" "block13" downcastPre
+    (downcastPost.replace "agg.make @__enum_lowered_layout_5_6 v78 v33" "agg.make @__enum_lowered_layout_5_6 v33 v78")
+  splitRejects "a call changed" "statements differ" "block13" downcastPre
+    (downcastPost.replace "call %impl_trait_usize__from_word v2" "call %impl_trait_usize__from_word v0")
+  splitRejects "a branch slot retargeted to an input block" "new block has no one input predecessor" "block24"
+    downcastPre
+    (downcastPost.replace "br 0.i1 block18 block24;" "br 0.i1 block18 block6;")
+  splitRejects "the entry's statements changed" "statements differ" "block0" downcastPre
+    (downcastPost.replace "call %to_word v0" "call %to_word v2")
+  splitRejects "the return changed" "terminator differs" "block4" downcastPre
+    (downcastPost.replace "return (v71, v67)" "return (v67, v71)")
+  -- mutants of the input (the record's side)
+  splitRejects "the input's branch slot changed" "terminator differs" "block3"
+    (downcastPre.replace "br 0.i1 block18 block16;" "br 0.i1 block16 block16;") downcastPost
+  splitRejects "the input's phi operand changed" "phis differ" "block4"
+    (downcastPre.replace "(v60 block13)" "(v33 block13)") downcastPost
+  splitRejects "the input's statement changed" "statements differ" "block0"
+    (downcastPre.replace "call %to_word v0" "call %to_word v7") downcastPost
+  -- the function the step lists is not in the object after it
+  let (c, h') := splitPair downcastPre downcastPost
+  let ghost : Pre.Changed := ⟨c.init.map ({ · with name := "ghost" }), c.runtime.map ({ · with name := "ghost" })⟩
+  if Mem.checkLegalizeEdgeSplit h' ghost then fail "a step that lists a function the object lacks: accepted"
+  unless Mem.why (splitRec ghost) h' ==
+      some ("legalize_edge_split", "init", "ghost: not in the object after the pass") do
+    fail s!"a ghost function: Mem.why {repr (Mem.why (splitRec ghost) h')}"
+  -- a step that lists the function in the runtime section only is checked there
+  unless Mem.why (splitRec ⟨[], c.runtime⟩) h' == none do fail "a step in the runtime section only: accepted"
+  let (cm, hm) := splitPair downcastPre (downcastPost.replace "br v69 block22 block23" "br v69 block22 block22")
+  unless Mem.why (splitRec ⟨[], cm.runtime⟩) hm ==
+      some ("legalize_edge_split", "runtime", "downcast: terminator differs (block2)") do
+    fail s!"a step in the runtime section only: {repr (Mem.why (splitRec ⟨[], cm.runtime⟩) hm)}"
+
+/-! Response's own record at `-O0` (`S13Tests/Response.O0.sidecar.json`, `typed_call_returns/Response`):
+    `legalize_edge_split` lists `downcast` of the runtime section and nothing else, with the pair above.
+    The step is accepted; the whole record is refused at `mem_legalize`, which cannot read `downcast`'s
+    aggregate `phi`, and no longer at `legalize_edge_split`. -/
+#eval show IO Unit from do
+  let (_, m, r, h, _) ← load "Response"
+  let h₀ := r.before h
+  let h₂ := m.rawMemoryCleanup.before h₀
+  let h₁ := m.memLegalize.before h₂
+  unless m.legalizeEdgeSplit.init.isEmpty && m.legalizeEdgeSplit.runtime.map (·.name) == ["downcast"] do
+    fail "Response: the step lists another function"
+  unless m.rawMemoryCleanup.isEmpty do fail "Response: raw_memory_cleanup lists a function"
+  -- the text above is the record's
+  let (c, _) := splitPair downcastPre downcastPost
+  unless c.runtime == m.legalizeEdgeSplit.runtime do fail "Response: the text is not the record's function"
+  unless Mem.checkLegalizeEdgeSplit h₁ m.legalizeEdgeSplit do
+    fail s!"Response: legalize_edge_split rejected: {repr (Mem.why m h₀)}"
+  unless (Mem.whyLegalizeEdgeSplit h₁ m.legalizeEdgeSplit).isNone do fail "Response: why disagrees"
+  if Mem.check m h₀ then fail "Response: Mem.check accepts"
+  match Mem.why m h₀ with
+  | some ("mem_legalize", "runtime", d) =>
+    unless (d.splitOn ": ").head! == "downcast" do fail s!"Response: refused at the wrong function: {d}"
+  | w => fail s!"Response: Mem.why {repr w}"
+  -- the step alone, on an object whose `downcast` is not the split: refused
+  let h₃ : H.Object := ⟨h₁.init, replaceFunc h₁.runtime "downcast" (m.legalizeEdgeSplit.runtime.head!)⟩
+  unless Mem.checkLegalizeEdgeSplit h₃ m.legalizeEdgeSplit do fail "Response: the function unsplit is refused"
+  let some f' := h₁.runtime.module.func? "downcast" | fail "Response: no downcast"
+  let f₂ := { f' with blocks := f'.blocks.filter (·.id != 24) }
+  if Mem.checkLegalizeEdgeSplit ⟨h₁.init, replaceFunc h₁.runtime "downcast" f₂⟩ m.legalizeEdgeSplit then
+    fail "Response: a split block removed but its predecessor's slot kept: accepted"
 
 end Fe.Sonatina.Stage3.Place.S13.Tests
