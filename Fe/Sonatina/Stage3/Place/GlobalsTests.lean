@@ -13,6 +13,8 @@ Each mutant is rejected for the one reason it has, next to the twin that is acce
 - a `$sym` with no declaration;
 - a range past the end of the code, and one before the code size;
 - an `i1` global with a symbol (it has no encoding here), and one of `i8`, which has;
+- an empty array of a type with no encoding (`[*i8; 0]`, `[unit; 0]`, a struct with such a field),
+  which Sonatina refuses as it does a non-empty one, next to `[i8; 0]` and `[@s; 0]`, which pass;
 - a symbol twice, one entry wrong (every entry is checked, not the first);
 - a section with no lowering (no code size);
 - the same in the init section.
@@ -186,6 +188,26 @@ def d16 : List UInt8 := [0xff, 0xfe, 0x01, 0x02, 0x00, 0x00, 0x11, 0x11, 0x11, 0
     verdict sec ["type @b = {i8, i1};", "global private const @b $g = {1, 1};"] [1, 1] [("$g", 0, 2)]
   eachSec "i1 global with no symbol" true fun sec =>
     verdict sec ["global private const [i1; 2] $g = [0, 1];"] [0, 1] []
+
+-- An empty array of a type with no encoding is refused as a non-empty one is (Sonatina computes the
+-- element's encoded size whatever the length), with a symbol anywhere in the data; with no symbol it
+-- is not emitted, and not checked.  `[i8; 0]` and an empty array of a struct that has an encoding
+-- pass.
+#eval show IO Unit from do
+  for ty in ["*i8", "unit", "objref<i256>", "constref<i256>", "i1", "[unit; 2]", "[*i8; 0]"] do
+    for rel in [0, 6, 10] do
+      eachSec s!"[{ty}; 0] at {rel}" false fun sec =>
+        verdict sec [s!"global private const [{ty}; 0] $e = [];"] d16 [("$e", rel, 0)]
+    eachSec s!"[{ty}; 0] with no symbol" true fun sec =>
+      verdict sec [s!"global private const [{ty}; 0] $e = [];"] d16 []
+  for (decls, ty) in [(["type @p = {i8, *i8};"], "@p"), (["type @p = {i8, [unit; 0]};"], "@p"),
+      (["type @q = {*i8};", "type @p = {@q};"], "@p")] do
+    eachSec s!"[{ty}; 0] of {decls}" false fun sec =>
+      verdict sec (decls ++ [s!"global private const [{ty}; 0] $e = [];"]) d16 [("$e", 10, 0)]
+  for (decls, ty) in [([], "i8"), ([], "i256"), (["type @s = {i8, i16};"], "@s"),
+      (["type @q = {i8};", "type @p = {@q, [i16; 0]};"], "@p")] do
+    eachSec s!"[{ty}; 0] of {decls}, accepted" true fun sec =>
+      verdict sec (decls ++ [s!"global private const [{ty}; 0] $e = [];"]) d16 [("$e", 10, 0)]
 
 -- Every entry of the table is checked, not the first for the name.
 #eval show IO Unit from do

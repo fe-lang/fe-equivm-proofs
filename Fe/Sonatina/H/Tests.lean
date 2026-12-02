@@ -1179,11 +1179,63 @@ def encodes (structs : List (String × List Ty)) (ty : Ty) (init : GInit) : Opti
   some [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 #guard encodes [] (.array (.int 8) 0) (.array []) == some []
 #guard encodes [("z", [])] (.struct "z") (.struct []) == some []
+-- An empty array's element type has an encoding too (Sonatina's `encoded_size` recurses into it
+-- whatever the length), with its twins: `[i8; 0]` and the like encode to nothing.
+#guard encodes [] (.array (.int 256) 0) (.array []) == some []
+#guard encodes [] (.array (.array (.int 8) 0) 3) (.array [.array [], .array [], .array []]) == some []
+#guard encodes [] (.array (.array (.int 8) 2) 0) (.array []) == some []
+#guard encodes [("s", [.int 8])] (.array (.struct "s") 0) (.array []) == some []
+#guard encodes [("z", [])] (.array (.struct "z") 0) (.array []) == some []
+#guard encodes [("s", [.int 8, .array (.int 16) 0])] (.struct "s") (.struct [.int 1, .array []]) ==
+  some [1]
+#guard encodes [("a", [.struct "b"]), ("b", [.array (.struct "c") 0]), ("c", [.int 8])]
+    (.array (.struct "a") 0) (.array []) == some []
+#guard encodes [("a", [.struct "b"]), ("b", [.int 8])] (.array (.struct "a") 0) (.array []) == some []
 -- The reader's text through the encoder.
 #guard (do
   let m ← (Parse.parseModule (modText [tgt, "global private const [i16; 3] $g = [-2, 258, 0];"] [fn "a"])).toOption
   let g ← m.globals.head?
   encodes m.structs g.ty g.init) == some [0xff, 0xfe, 1, 2, 0, 0]
+-- An empty array of an element type with no encoding has none: a pointer, `unit`, a reference, `i1`,
+-- an integer of no width of the encoder, a struct that is not declared (an enum is one), or one with
+-- a field that has no encoding; also nested, and as a field.
+#guard encodes [] (.array (.ptr (.int 8)) 0) (.array []) == none
+#guard encodes [] (.array .unit 0) (.array []) == none
+#guard encodes [] (.array (.objRef (.int 256)) 0) (.array []) == none
+#guard encodes [] (.array (.constRef (.int 256)) 0) (.array []) == none
+#guard encodes [] (.array (.int 1) 0) (.array []) == none
+#guard encodes [] (.array (.int 7) 0) (.array []) == none
+#guard encodes [] (.array (.struct "ghost") 0) (.array []) == none
+#guard encodes [] (.array (.struct "e") 0) (.array []) == none
+#guard encodes [("h", [.int 8, .struct "e"])] (.array (.struct "h") 0) (.array []) == none
+#guard encodes [("h", [.ptr (.int 8)])] (.array (.struct "h") 0) (.array []) == none
+#guard encodes [("a", [.struct "b"]), ("b", [.array .unit 0])] (.array (.struct "a") 0) (.array []) == none
+#guard encodes [("a", [.array (.struct "b") 2]), ("b", [.ptr (.int 8)])] (.array (.struct "a") 0)
+    (.array []) == none
+#guard encodes [] (.array (.array (.ptr (.int 8)) 0) 2) (.array [.array [], .array []]) == none
+#guard encodes [] (.array (.array (.ptr (.int 8)) 2) 0) (.array []) == none
+#guard encodes [] (.array (.array (.array .unit 0) 0) 0) (.array []) == none
+#guard encodes [("s", [.int 8, .array .unit 0])] (.struct "s") (.struct [.int 1, .array []]) == none
+#guard encodes [("s", [.array (.int 1) 0])] (.struct "s") (.struct [.array []]) == none
+-- A struct that holds itself has no encoding, and the check ends.
+#guard encodes [("r", [.array (.struct "r") 0])] (.array (.struct "r") 0) (.array []) == none
+-- The same through the reader's text: `[i8; 0]` reads and encodes to nothing, the others read and have no encoding.
+#guard ["[i8; 0]", "[[i8; 3]; 0]", "[[i256; 0]; 0]"].all fun ty =>
+  (do
+    let m ← (Parse.parseModule (modText [tgt, s!"global private const {ty} $g = [];"] [fn "a"])).toOption
+    let g ← m.globals.head?
+    pure (encodes m.structs g.ty g.init)) == some (some [])
+#guard ["[*i8; 0]", "[unit; 0]", "[objref<i256>; 0]", "[constref<i256>; 0]", "[i1; 0]", "[@ghost; 0]",
+    "[[unit; 0]; 0]", "[[unit; 3]; 0]", "[[*i8; 0]; 0]"].all fun ty =>
+  (do
+    let m ← (Parse.parseModule (modText [tgt, s!"global private const {ty} $g = [];"] [fn "a"])).toOption
+    let g ← m.globals.head?
+    pure (encodes m.structs g.ty g.init)) == some none
+#guard (do
+    let m ← (Parse.parseModule (modText [tgt, "type @s = {i8, [unit; 0]};",
+      "global private const @s $g = {1, []};"] [fn "a"])).toOption
+    let g ← m.globals.head?
+    pure (encodes m.structs g.ty g.init)) == some none
 -- No encoding: an `i1` leaf (Sonatina writes `true` as `0xFF`, which no test of it pins), a pointer, an
 -- enum, a reference, `unit`, a struct that is not declared.
 #guard encodes [] (.int 1) (.int 0) == none

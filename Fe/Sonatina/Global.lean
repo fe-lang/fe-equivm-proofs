@@ -11,7 +11,10 @@ bytes of the initializer, which `encode_gv_initializer_to_bytes`
 - an integer is big-endian two's complement at the type's byte width (`i8` 1 byte, `i16` 2, `i32` 4,
   `i64` 8, `i128` 16, `i256` 32);
 - an array is its elements and a struct its fields, one after the other, with no padding;
-- a pointer, an enum, a reference, a function, `unit` and a packed struct have no encoding.
+- a pointer, an enum, a reference, a function, `unit` and a packed struct have no encoding, and
+  neither has an array of one: `encode_gv_initializer_to_bytes` computes the encoded size of the
+  global's type (`encoded_size`), which recurses into an array's element type whatever the length,
+  so `[*i8; 0]` and `[unit; 0]` are refused as `[*i8; 2]` is (`Ty.encodable`).
 
 `GInit` is the initializer as `ModuleWriter` prints it (`global_variable.rs`): an integer leaf in
 signed decimal, `[a, b]` for an array and `{a, b}` for a struct.  `GInit.fits` is the reader's
@@ -91,17 +94,38 @@ def intBytes (w : Nat) (n : Int) : List UInt8 :=
   let v := (n % (2 ^ (8 * w) : Int)).toNat
   (List.range w).reverse.map fun i => UInt8.ofNat (v / 256 ^ i)
 
+/-- The integer widths with an encoding: whole bytes up to 32 (not `i1`, see the header). -/
+def encodableBits (bits : Nat) : Bool := [8, 16, 32, 64, 128, 256].contains bits
+
+/-- The innermost element type of nested arrays: `T` for `[[T; n]; m]`. -/
+def Ty.base : Ty → Ty
+  | .array t _ => t.base
+  | t => t
+
+/-- The type has an encoding in the data section, whatever the initializer: an integer of a
+    width with one (`encodableBits`), an array of such a type (of any length), or a struct of
+    `structs` whose fields are such types.  Nesting of structs is bounded by `fuel`: a
+    struct that holds itself has no encoding (`structs.length` is enough for every other). -/
+def Ty.encodable (structs : List (String × List Ty)) : Nat → Ty → Bool
+  | fuel, t => match t.base, fuel with
+    | .int bits, _ => encodableBits bits
+    | .struct name, fuel + 1 => match structs.lookup name with
+      | some tys => tys.all (Ty.encodable structs fuel)
+      | none => false
+    | _, _ => false
+
 mutual
 /-- The bytes Sonatina's data section holds for the initializer of a global of the type, `none`
     where it has none: an `i1` leaf (see the header), a type that is not an integer, an array or
-    a struct of `structs`, a leaf outside the range of its type, or an initializer that is not of
-    the type. -/
+    a struct of `structs`, an array of elements of a type with no encoding (also of length 0), a
+    leaf outside the range of its type, or an initializer that is not of the type. -/
 def GInit.encode (structs : List (String × List Ty)) : Ty → GInit → Option (List UInt8)
   | .int bits, .int n =>
-    if [8, 16, 32, 64, 128, 256].contains bits && intFits bits n then some (intBytes (bits / 8) n)
-    else none
+    if encodableBits bits && intFits bits n then some (intBytes (bits / 8) n) else none
   | .array t len, .array es =>
-    if es.length == len then GInit.encodeEach structs (es.map fun _ => t) es else none
+    if es.length == len && Ty.encodable structs structs.length t then
+      GInit.encodeEach structs (es.map fun _ => t) es
+    else none
   | .struct name, .struct fs => (structs.lookup name).bind (GInit.encodeEach structs · fs)
   | _, _ => none
 
