@@ -5,6 +5,8 @@ import Fe.Sonatina.Stage3.Steps.S13
 import Fe.Sonatina.Stage3.Steps.Slice3a
 import Fe.Sonatina.Stage3.Steps.S11a
 import Fe.Sonatina.Cfg.InjH
+import Fe.Sonatina.Cfg.DefinedH
+import Fe.Sonatina.Cfg.MiniAdceD
 /-! Prints the axioms each capstone theorem depends on, in order of name, counting the
 `native_decide` evaluations instead of listing them.  The capstones are each contract's Stele certificate
 (`fe…ContractCorrect`), the refinement certificates (`fe…Refines…`), the conservation theorems
@@ -27,7 +29,11 @@ the entry-level step lemma `secRefinesH_of_funcSim`, the fundamental law `fundIn
 injection `Rel.injSub` and its identity instance `secRefinesH_refl_inj`; S11a's (`keccak_words`)
 `S11a.checkFunc_sound`, `S11a.secCheck_sound`, `S11a.check_sound`, `S11a.globalsRead_of_check`,
 `S11a.secCheck_globalsRead`, and the check of only the functions a step changed,
-`S11a.secCheckUpdate_sound` and `S11a.checkUpdate_sound`).  Run:
+`S11a.secCheckUpdate_sound` and `S11a.checkUpdate_sound`; the definedness invariant of H,
+`Cfg.DefinedH.defined` and the lemmas a deletion proof calls, `entry_inv`, `point_zero`, `point_succ`,
+`execBody_inv`, `prefix_inv`, `blockInv_of_point`, `oneBlock_inv`, `reaches_inv`, `blockInv_run`, `stmt_uses`,
+`term_uses`, `phi_operand` and `decl_unique`; and the second mini-ADCE built on them,
+`Cfg.rmD_stepRefines`).  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -58,6 +64,14 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.S11a.secCheck_sound,
           ``Fe.Sonatina.Stage3.Place.S11a.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.S11a.checkUpdate_sound,
+          ``Fe.Sonatina.Cfg.DefinedH.defined, ``Fe.Sonatina.Cfg.DefinedH.entry_inv,
+          ``Fe.Sonatina.Cfg.DefinedH.point_zero, ``Fe.Sonatina.Cfg.DefinedH.point_succ,
+          ``Fe.Sonatina.Cfg.DefinedH.execBody_inv, ``Fe.Sonatina.Cfg.DefinedH.prefix_inv,
+          ``Fe.Sonatina.Cfg.DefinedH.blockInv_of_point,
+          ``Fe.Sonatina.Cfg.DefinedH.oneBlock_inv, ``Fe.Sonatina.Cfg.DefinedH.reaches_inv,
+          ``Fe.Sonatina.Cfg.DefinedH.blockInv_run, ``Fe.Sonatina.Cfg.DefinedH.stmt_uses,
+          ``Fe.Sonatina.Cfg.DefinedH.term_uses, ``Fe.Sonatina.Cfg.DefinedH.phi_operand,
+          ``Fe.Sonatina.Cfg.DefinedH.decl_unique, ``Fe.Sonatina.Cfg.rmD_stepRefines,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.refines_bin,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.deploy_code,
           ``Fe.Sonatina.Stage3.Place.Examples.FeERC20.refines_bin,
