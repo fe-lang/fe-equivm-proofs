@@ -8,10 +8,10 @@ A sidecar of version 9 records, per section, nine passes of the compiler between
 machine lowering starts from (`lowered`) and the section's `source_ir`: the four of the memory
 legalization (`legalize_edge_split`, `mem_legalize`, `mem_cleanup`, `raw_memory_cleanup`), then
 `fold_fresh`, `keccak_words`, `promote_mallocs`, `unit_erasure` and `edge_split` (`S13Read.lean`).
-The memory legalization's four are read there for their shape only and are not checked: their texts
-have aggregate values, which the handover reader cannot read, and this file starts at the object
-before `fold_fresh`.  The last pass is S13's (`S13.check`).  This file is about the four between,
-whose objects and check it defines:
+The memory legalization's four are `Mem.lean`'s (three steps, whose texts have aggregate values, which
+the handover reader reads): its record starts at the object before `fold_fresh`, where this file's
+ends.  The last pass is S13's (`S13.check`).  This file is about the four between, whose objects and
+check it defines:
 
 - `Pre.Changed`: what one pass changed in an object: the functions it lists, in the constructor
   section and in the runtime, each as it stood before the pass.  `Changed.before c h` is the

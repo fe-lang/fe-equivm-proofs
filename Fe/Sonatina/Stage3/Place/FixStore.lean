@@ -30,7 +30,22 @@ theorem SR.blk (hR : SR S fn kt base n t b j L g hst w envH envM) :
 theorem SR.range (hR : SR S fn kt base n t b j L g hst w envH envM) {o len : Nat} (hl : len ≠ 0) :
     hst.range (.ptr kt o) len = if o + len ≤ n then some (.at kt o) else none := by
   obtain ⟨blk, hblk, hsz, -⟩ := hR.blk
-  simp [State.range, hl, hblk, hsz]
+  have hn : n < 2 ^ 256 := by have h := hR.bn; unfold W at h; omega
+  by_cases hc : o + len ≤ n
+  · rw [if_pos hc]
+    unfold State.range
+    rw [if_neg hl]
+    dsimp only
+    rw [hblk]
+    dsimp only
+    rw [hsz, if_pos ⟨hc, Nat.lt_of_le_of_lt hc hn⟩]
+  · rw [if_neg hc]
+    unfold State.range
+    rw [if_neg hl]
+    dsimp only
+    rw [hblk]
+    dsimp only
+    rw [hsz, if_neg (fun h => hc h.1)]
 
 /-- A write into the buffer, the machine writing the cells' byte values at the base plus the
     offset, keeps `SR`. -/

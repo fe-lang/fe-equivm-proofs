@@ -19,7 +19,8 @@ except through a block.
   as `exhausted` (`H/Sem.lean`).  This dialect has no `obj.alloc` or `mem.alloc_dynamic`.
 - **Access** (§3.4, E1, U1): `State.range st a len` resolves an access of `len` bytes at `a`:
   `len = 0` touches nothing and is never `ub`; otherwise `a` must be `ptr b o` with
-  `o + len ≤ size b`, else the access is `ub` (`none`): U1a out of its block, U1b through an
+  `o + len ≤ size b` and `o + len < 2 ^ 256` (an access does not reach the end of the address
+  space, whatever the block's size, as `AddrOk` keeps every allocated block), else the access is `ub` (`none`): U1a out of its block, U1b through an
   integer address.
 - **Bytes** (§3.4): typed 32-byte stores write `Val.cells`; a typed 32-byte load of the 32
   fragments of one pointer, in order, gives the pointer at pointer and `i256` types; any other
@@ -77,14 +78,34 @@ inductive Range where
   | at (b o : Nat)
   deriving Repr, DecidableEq, Inhabited
 
-/-- Resolve an access of `len` bytes at `a` (§3.4, E1, U1): `none` is `ub`. -/
+/-- Resolve an access of `len` bytes at `a` (§3.4, E1, U1): `none` is `ub`.  An access is inside
+    the block and below `2 ^ 256` (`o + len < 2 ^ 256`, which a block's offsets satisfy anyway when
+    its `size` is below `2 ^ 256`, as `AddrOk` makes every allocated block's: `gep` adds modulo
+    `2 ^ 256`, so an access that reached past the address space would wrap to the block's start
+    there, and be another access than the one H makes). -/
 def State.range (st : State) (a : Val) (len : Nat) : Option Range :=
   if len = 0 then some .empty
   else match a with
     | .ptr b o => match st.blocks[b]? with
-      | some blk => if o + len ≤ blk.size then some (.at b o) else none
+      | some blk => if o + len ≤ blk.size ∧ o + len < 2 ^ 256 then some (.at b o) else none
       | none => none
     | .int _ _ | .agg _ => none
+
+/-- An access of `len > 0` bytes at a pointer that resolves ends below `2 ^ 256`: it does not wrap
+    the address space. -/
+theorem State.range_no_wrap {st : State} {b o len : Nat} {r : Range} (hl : len ≠ 0)
+    (h : st.range (.ptr b o) len = some r) : o + len < 2 ^ 256 := by
+  unfold State.range at h
+  rw [if_neg hl] at h
+  dsimp only at h
+  cases hb : st.blocks[b]? with
+  | none => rw [hb] at h; cases h
+  | some blk =>
+    rw [hb] at h
+    dsimp only at h
+    split at h
+    · next hc => exact hc.2
+    · cases h
 
 /-- The `len` cells of block `b` from offset `o`. -/
 def State.cellsAt (st : State) (b o len : Nat) : List MByte :=

@@ -36,7 +36,7 @@ theorem range_ptr {st : H.State} {v : H.Val} {len : Nat} {r : H.Range}
       split at h
       · next hle =>
         cases h
-        refine ⟨b, o, rfl, rfl, by simp [State.bsize, hb, hle], ?_⟩
+        refine ⟨b, o, rfl, rfl, by simp [State.bsize, hb, hle.1], ?_⟩
         exact (Array.getElem?_eq_some_iff.mp hb).1
       · cases h
 

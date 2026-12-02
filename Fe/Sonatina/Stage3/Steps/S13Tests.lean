@@ -15,14 +15,17 @@ object whose fixed memory limit is not the output's); a hand-written pair with p
 mutants, as text; and the reader's own checks, and what it rejects (version 8, a record with eight
 or ten passes, the passes in another order, a kind that is unknown or a machine pass's, a step of
 another kind than its pass (a `dead_slots` step outside `mem_cleanup`, a step of `mem_cleanup` of
-another kind), two steps (but in `mem_cleanup`), a step of `mem_cleanup` that lists no function, a
+another kind), two steps (but in `mem_cleanup`), a step that lists no function (in any pass), a
 step of `raw_memory_cleanup` at the profile `off`, `func_behavior`, facts, an output that is not the
 section's function or a `lowered` text that differs from it, a profile the compiler does not write,
 a snapshot that declares anything but its function, a snapshot of the first four passes that is not
-of the right shape, a function whose text before `fold_fresh` the handover reader cannot read, a
-function or a section named twice), and what it accepts (a function that two passes changed, texts
-of the first four passes that the handover reader cannot read, a step of `raw_memory_cleanup` at
-another profile, any number of steps in `mem_cleanup`).  WETH9 (`Place/Tests/WETH9.O0.sidecar.json`) has a
+of the right shape, a function whose text before `fold_fresh`, or before a step of the memory
+legalization that lists it, the handover reader cannot read, a function or a section named twice),
+and what it accepts (a function that two passes changed, texts of the first four passes that no
+object needs and that the handover reader cannot read, a step of `raw_memory_cleanup` at another
+profile, any number of steps in `mem_cleanup`).  The record of the memory legalization (`Mem.Rec`)
+is tested against the JSON, and `Mem.check` accepts three empty steps and refuses each step with
+functions.  WETH9 (`Place/Tests/WETH9.O0.sidecar.json`) has a
 `keccak_words` step in each section: the reader reads it, `S13.check` accepts the split as before,
 and `Pre.check` accepts the step (S11a, `S11a.checkUpdate`, which agrees with `S11a.check` of the
 object before the pass and the one after it); mutants of the recorded step, which the reader
@@ -41,17 +44,17 @@ def path (n : String) : String := s!"Fe/Sonatina/Stage3/Steps/S13Tests/{n}.O0.si
 /-- WETH9 at `-O0`, which `Place/Tests` has: a `keccak_words` step in each section. -/
 def wethPath : String := "Fe/Sonatina/Stage3/Place/Tests/WETH9.O0.sidecar.json"
 
-/-- The text of a sidecar file and the record of its four early passes, the object before the split
-    and the object after it. -/
-def loadFile (file : String) : IO (String × Pre.Rec × H.Object × H.Object) := do
+/-- The text of a sidecar file, the record of its memory legalization, the record of its four early
+    passes, the object before the split and the object after it. -/
+def loadFile (file : String) : IO (String × Mem.Rec × Pre.Rec × H.Object × H.Object) := do
   let text ← IO.FS.readFile file
   match objectsOf text with
-  | .ok (r, h, h') => pure (text, r, h, h')
+  | .ok (m, r, h, h') => pure (text, m, r, h, h')
   | .error e => fail s!"{file}: {e}"
 
-/-- A fixture's text, the record of its four early passes and the objects before and after the
-    split. -/
-def load (n : String) : IO (String × Pre.Rec × H.Object × H.Object) := loadFile (path n)
+/-- A fixture's text, the records of its memory legalization and of its four early passes and the
+    objects before and after the split. -/
+def load (n : String) : IO (String × Mem.Rec × Pre.Rec × H.Object × H.Object) := loadFile (path n)
 
 /-- The functions of `S'` that are not `S`'s. -/
 def changed (S S' : HSection) : List HFunc :=
@@ -70,8 +73,9 @@ def rejects (what cat : String) (h h' : H.Object) : IO Unit := do
 /-! ## The real records accept -/
 
 #eval show IO Unit from do
-  for (n, i, r) in [("FeConstant", 0, 5), ("FeScalarStore", 2, 6), ("FeERC20", 5, 11)] do
-    let (_, pre, h, h') ← load n
+  for (n, i, r) in [("FeConstant", 0, 5), ("FeScalarStore", 2, 6), ("FeERC20", 5, 11),
+      ("StorageOther", 0, 0)] do
+    let (_, _, pre, h, h') ← load n
     let (ci, cr) := ((changed h.init h'.init).length, (changed h.runtime h'.runtime).length)
     unless ci == i && cr == r do fail s!"{n}: {ci} changed init and {cr} runtime functions"
     accepts n h h'
@@ -204,7 +208,7 @@ def mutants (get : H.Object → HSection) (set : H.Object → HSection → H.Obj
 /-- Every mutant of `n`'s section is rejected for its reason. -/
 def mutantsReject (n : String) (sec : String) (get : H.Object → HSection)
     (set : H.Object → HSection → H.Object) : IO Unit := do
-  let (_, _, h, h') ← load n
+  let (_, _, _, h, h') ← load n
   for (what, cat, m) in mutants get set h h' do
     let some (h₂, h'₂) := m | fail s!"{n} {sec}: no place for `{what}`"
     rejects s!"{n} {sec}: {what}" cat h₂ h'₂
@@ -397,6 +401,18 @@ def editOutOf (i j : Nat) (n : String) (f : String → String) : Json → Json :
           modObj "out" (modObj "text" (modStr f)) e else e)
     | j => j)))
 
+/-- The record's `lowered` snapshot of the function `n`, edited by `f`. -/
+def editLoweredSnapOf (n : String) (f : Json → Json) : Json → Json :=
+  modObj "lowered" fun
+    | .arr xs => .arr (xs.map fun e => if e.getObjValAs? String "func" == .ok n then f e else e)
+    | j => j
+
+/-- The record of section `sec` of the sidecar `j`, read (`parsePreSteps`). -/
+def preOfJson (j : Json) (sec : String) : Except String PreSteps := do
+  let sections ← j.getObjValAs? (Array Json) "sections"
+  let some s := sections.find? (·.getObjValAs? String "name" == .ok sec) | throw "no section"
+  parsePreSteps (← (← s.getObjVal? "lowering").getObjVal? "pre_machine_steps")
+
 /-- The `lowered` snapshot of the function `n` of a record. -/
 def loweredSnap (rec : Json) (n : String) : Json :=
   (((rec.getObjValD "lowered").getArr?.toOption.getD #[]).find?
@@ -563,9 +579,11 @@ def modAt {α : Type} (i : Nat) (f : α → α) (l : List α) : List α :=
   for j in [0, 1] do
     errorsWith s!"an empty step {j} of mem_cleanup" "a step of the pass mem_cleanup lists no function"
       (read (editPass 2 (modObj "steps" (modIdx j (modObj "funcs" fun _ => .arr #[])))))
-  -- an empty step of another pass reads as no step (the compiler writes none)
-  unless (read (editPass 4 (modObj "steps" fun _ => .arr #[stepOf "fold_fresh" []]))).isOk do
-    fail "an empty step of fold_fresh: not read"
+  -- nor does a step of any other pass (the compiler writes none)
+  for (i, k) in [(0, "legalize_edge_split"), (1, "mem_legalize"), (3, "raw_memory_cleanup"),
+      (4, "fold_fresh"), (5, "keccak_words"), (6, "promote_mallocs"), (7, "unit_erasure"), (8, "edge_split")] do
+    errorsWith s!"an empty step of {k}" s!"a step of the pass {k} lists no function"
+      (read (editPass i (modObj "steps" fun _ => .arr #[stepOf k []])))
   -- `func_behavior` is null
   for (i, k) in [(0, "legalize_edge_split"), (1, "mem_legalize"), (2, "mem_cleanup"),
       (3, "raw_memory_cleanup"), (4, "fold_fresh"), (8, "edge_split")] do
@@ -618,7 +636,7 @@ def modAt {α : Type} (i : Nat) (f : α → α) (l : List α) : List α :=
   let low := loweredSnap record fname
   let withKeccak (out : Json) :=
     read (editPass 5 (modObj "steps" fun _ => .arr #[stepOf "keccak_words" [out]]))
-  let .ok (r, h, h') := withKeccak low | fail "a function two passes changed: not read"
+  let .ok (_, r, h, h') := withKeccak low | fail "a function two passes changed: not read"
   unless r.keccakWords.runtime.map (·.name) == [fname] && r.keccakWords.init.isEmpty &&
       r.foldFresh.isEmpty && r.promoteMallocs.isEmpty && r.unitErasure.isEmpty do
     fail "a function two passes changed: the record of the early passes"
@@ -626,7 +644,7 @@ def modAt {α : Type} (i : Nat) (f : α → α) (l : List α) : List α :=
   accepts "a function two passes changed, the first leaving its text" h h'
   -- the first pass leaves another text: that is the split's input, which the split's check refuses
   let lowX := modObj "text" (modStr (·.replace "lt v1 4.i256" "lt v1 5.i256")) low
-  let .ok (r₂, h₂, h'₂) := withKeccak lowX | fail "a function two passes changed: not read"
+  let .ok (_, r₂, h₂, h'₂) := withKeccak lowX | fail "a function two passes changed: not read"
   unless h'₂.runtime.module.func? fname == h'.runtime.module.func? fname &&
       h₂.runtime.module.func? fname != h.runtime.module.func? fname do
     fail "a function two passes changed: the object before the split"
@@ -659,7 +677,7 @@ def otherDecls (types : List String) : List (String × String) :=
 #eval show IO Unit from do
   let text ← IO.FS.readFile (path "FeConstant")
   let .ok json := Json.parse text | fail "FeConstant: not JSON"
-  let read (f : Json → Json) : Except String (Pre.Rec × H.Object × H.Object) :=
+  let read (f : Json → Json) : Except String (Mem.Rec × Pre.Rec × H.Object × H.Object) :=
     objectsOf (editRecord "runtime" f json).compress
   -- the record reads unedited, and with the profile of either optimized build
   unless (read id).isOk do fail "FeConstant: the unedited record is not read"
@@ -707,7 +725,7 @@ becomes `alloca`, `mstore`s and `evm_keccak256`).  The reader reads it; the spli
 before; the early check accepts the pass (S11a) and refuses its mutants, giving the reason. -/
 
 #eval show IO Unit from do
-  let (text, r, h, h') ← loadFile wethPath
+  let (text, _, r, h, h') ← loadFile wethPath
   accepts "WETH9" h h'
   unless r.keccakWords.init.map (·.name) == ["keccak_words"] &&
       r.keccakWords.runtime.map (·.name) == ["keccak_words"] do
@@ -789,7 +807,7 @@ before; the early check accepts the pass (S11a) and refuses its mutants, giving 
         ("the output names the digest as the input's result", outMut (·.replace "v15" "v4"), "a new id is in the input"),
         ("the output names the digest as an input id", outMut (·.replace "v15" "v7"), "a new id is in the input"),
         ("the output names the digest as its own scratch id", outMut (·.replace "v15" "v14"), "a new id is defined twice")] do
-      let .ok (r', h₀, h₀') := objectsOf j'.compress | fail s!"WETH9 {sec}: {what}: not read"
+      let .ok (_, r', h₀, h₀') := objectsOf j'.compress | fail s!"WETH9 {sec}: {what}: not read"
       accepts s!"WETH9 {sec}: {what}: the split" h₀ h₀'
       let h₂' := r'.promoteMallocs.before (r'.unitErasure.before h₀)
       if Pre.check r' h₀ || Pre.checkKeccakWords h₂' r'.keccakWords ||
@@ -1026,12 +1044,14 @@ def editSection (sec : String) (f : Json → Json) : Json → Json :=
     errorsWith what sub (obj j')
     errorsWith s!"{what} (machine IR's reader)" sub (side j')
 
-/-! ## The first four passes: shape only, texts kept
+/-! ## The first four passes: the texts that go into an object, and the others, kept
 
 A snapshot of `lowered` or of a step of the four passes of the memory legalization is checked for its
 JSON shape and kept as strings (`PreSteps.mem`): its text has aggregate instructions, which the
-handover reader reads since H has aggregates, but nothing here needs.  What is read is each function's text just before `fold_fresh`, the
-last that the four passes list, else its `lowered` text. -/
+handover reader reads since H has aggregates.  What is read into an object is each function's text
+just before `fold_fresh`, the last that the four passes list, else its `lowered` text, and the texts
+the three steps of the memory legalization put back (`PreSteps.memChanged`, below); the other texts,
+among them the outputs between the rewrite and the cleanup, are not read. -/
 
 #eval show IO Unit from do
   let text ← IO.FS.readFile (path "FeConstant")
@@ -1050,16 +1070,18 @@ last that the four passes list, else its `lowered` text. -/
       |>.getArr?.toOption.getD #[]).toList.map fun st =>
       (st.getObjValAs? String "kind" |>.toOption.getD "",
         snapsOf (.arr ((st.getObjValD "funcs").getArr?.toOption.getD #[] |>.map (·.getObjValD "out"))))
-  let keptOf (i : Nat) := (pre.mem.passes.getD i []).map fun (k, fs) =>
-    (k, fs.map fun s => (s.name, s.text, s.insts))
-  unless pre.mem.lowered.map (fun s => (s.name, s.text, s.insts)) == snapsOf (record.getObjValD "lowered") &&
-      pre.mem.lowered.length == 52 do
+  let kept (l : List RawSnap) := l.map fun s => (s.name, s.text, s.insts)
+  unless kept pre.mem.lowered == snapsOf (record.getObjValD "lowered") && pre.mem.lowered.length == 52 do
     fail "FeConstant runtime: the kept `lowered` snapshots"
-  unless pre.mem.passes.length == 4 && [0, 1, 2, 3].all fun i => keptOf i == stepsOf i do
+  unless kept pre.mem.legalizeEdgeSplit == (stepsOf 0).flatMap (·.2) &&
+      kept pre.mem.memLegalize == (stepsOf 1).flatMap (·.2) &&
+      pre.mem.memCleanup.map (fun (k, fs) => (k, kept fs)) == stepsOf 2 &&
+      kept pre.mem.rawMemoryCleanup == (stepsOf 3).flatMap (·.2) do
     fail "FeConstant runtime: the kept steps of the first four passes"
-  unless pre.mem.passes.map (·.map fun (k, fs) => (k, fs.length)) ==
-      [[], [("mem_legalize", 17)], [("dead_slots", 1), ("mem_adce", 17)], []] do
-    fail s!"FeConstant runtime: the steps of the first four passes: {pre.mem.passes.map (·.map (·.1))}"
+  unless pre.mem.legalizeEdgeSplit.isEmpty && pre.mem.memLegalize.length == 17 &&
+      pre.mem.memCleanup.map (fun (k, fs) => (k, fs.length)) == [("dead_slots", 1), ("mem_adce", 17)] &&
+      pre.mem.rawMemoryCleanup.isEmpty do
+    fail s!"FeConstant runtime: the steps of the first four passes: {pre.mem.memCleanup.map (·.1)}"
   -- each function's text before `fold_fresh` is the one of its last listing (else of `lowered`)
   for s in pre.mem.lowered do
     let .ok snap := parseRawSnap "t" (foldSnap record s.name) | fail s!"{s.name}: not a snapshot"
@@ -1067,19 +1089,25 @@ last that the four passes list, else its `lowered` text. -/
     | .ok f => unless pre.beforeFold.find? (·.name == s.name) == some f do fail s!"{s.name}: the text before fold_fresh"
     | .error e => fail s!"{s.name}: the text before fold_fresh: {e}"
   unless pre.beforeFold.map (·.name) == pre.mem.lowered.map (·.name) do fail "the functions before fold_fresh"
-  -- an instruction the handover reader does not read, in a text that is not the one before
-  -- `fold_fresh`: read, whatever the text is
+  -- an instruction the handover reader does not read, in a text that goes into no object (the
+  -- output of `mem_legalize`, the first of `dead_slots`'s, which `mem_adce`'s follows): read, whatever
+  -- the text is
   let agg (t : String) : String :=
     t.replace "block0:\n" "block0:\n        v9999.i256 = frobnicate 1.i256;\n"
   for (what, e) in [("an unreadable instruction in the first output of mem_legalize", editStep 1 0 agg),
       ("no function in it", editStep 1 0 fun _ => ""),
       ("a declaration before it", editStep 1 0 ("target = \"evm-ethereum-osaka\"\n" ++ ·)),
       ("an unreadable instruction in the first output of dead_slots", editStep 2 0 agg),
-      ("an unreadable instruction in the lowered text of a function mem_legalize lists", editLoweredOf "input" agg),
-      ("an unreadable lowered text of a function mem_legalize lists", editLoweredOf "input" (· ++ "x")),
       ("ids that do not match in the first output of mem_legalize",
         editStepSnap 1 0 (modObj "insts" fun _ => .arr #[]))] do
     unless (read e).isOk do fail s!"{what}: not read"
+  -- the `lowered` text of a function `mem_legalize` lists goes into the record of the legalization
+  -- (the text before it): read, and the error names the step, where it comes from and the function
+  let fromLowered := "the text before mem_legalize, from lowered, function input: "
+  errorsWith "an unreadable instruction in the lowered text of a function mem_legalize lists"
+    (fromLowered ++ "unsupported instruction frobnicate") (read (editLoweredOf "input" agg))
+  errorsWith "an unreadable lowered text of a function mem_legalize lists" fromLowered
+    (read (editLoweredOf "input" (· ++ "x")))
   -- the text before `fold_fresh` is read: an unreadable instruction in the last output of `mem_adce`
   -- (the first function its step lists), or in the `lowered` text of a function no pass lists;
   -- the error names the pass, the step and the function
@@ -1148,5 +1176,324 @@ the placement record's `fixed_slot_spills` and `pre_machine_steps`. -/
     else
       errorsWith "version 5: no machine_steps" "no key machine_steps"
         (obj (editSection "runtime" (modObj "lowering" (dropKey "machine_steps")) json))
+
+/-! ## The record of the memory legalization
+
+`Mem.Rec` from the sidecar: the functions each of the three steps lists, as they were before it.  Read
+into the record (`PreSteps.memChanged`) and compared with a reading of the JSON by the record's rules:
+the functions `legalize_edge_split` lists as `lowered` has them, those of `mem_legalize` and every step
+of `mem_cleanup` as they were after `legalize_edge_split` (its output if it lists the function, else the
+`lowered` text), those of `raw_memory_cleanup` as they were after `mem_cleanup`, each in the order of
+`lowered`.  The texts the record is built from are read, and no other. -/
+
+/-- The record of section `sec` of the sidecar `j`. -/
+def recordOf (j : Json) (sec : String) : Json :=
+  ((((j.getObjValD "sections").getArr?.toOption.getD #[]).find?
+    (·.getObjValAs? String "name" == .ok sec)).getD .null).getObjValD "lowering"
+    |>.getObjValD "pre_machine_steps"
+
+/-- The snapshots of the function `n` that the first `k` passes of a record list, in order. -/
+def outsBefore (k : Nat) (rec : Json) (n : String) : List Json :=
+  (((rec.getObjValD "passes").getArr?.toOption.getD #[]).toList.take k).flatMap fun p =>
+    ((p.getObjValD "steps").getArr?.toOption.getD #[]).toList.flatMap fun st =>
+      (((st.getObjValD "funcs").getArr?.toOption.getD #[]).toList.map (·.getObjValD "out")).filter
+        (·.getObjValAs? String "func" == .ok n)
+
+/-- The snapshot of the function `n` just before pass `k`: the last the passes before it list, else
+    its `lowered` one. -/
+def snapBefore (k : Nat) (rec : Json) (n : String) : Json :=
+  (outsBefore k rec n).getLast?.getD (loweredSnap rec n)
+
+/-- The function the snapshot `j` holds, read. -/
+def readSnap (j : Json) : IO HFunc :=
+  match (do (← parseRawSnap "t" j).read "t" : Except String HFunc) with
+  | .ok f => pure f
+  | .error e => fail s!"a snapshot: {e}"
+
+/-- The names the passes `ks` of a record list, each once, in the order of `lowered`. -/
+def listedNames (rec : Json) (ks : List Nat) : List String :=
+  let listed := ks.flatMap fun k =>
+    ((((rec.getObjValD "passes").getArrVal? k).toOption.getD .null).getObjValD "steps"
+      |>.getArr?.toOption.getD #[]).toList.flatMap fun st =>
+      ((st.getObjValD "funcs").getArr?.toOption.getD #[]).toList.map fun f =>
+        (f.getObjValD "out").getObjValAs? String "func" |>.toOption.getD ""
+  ((rec.getObjValD "lowered").getArr?.toOption.getD #[]).toList.filterMap fun f =>
+    (f.getObjValAs? String "func").toOption.filter listed.contains
+
+/-- What the record `rec` says the three steps changed, by the rules above: the functions of
+    `legalize_edge_split`, of the composite step and of `raw_memory_cleanup`. -/
+def expectedMem (rec : Json) : IO (List HFunc × List HFunc × List HFunc) := do
+  let of (ks : List Nat) (before : Nat) : IO (List HFunc) :=
+    (listedNames rec ks).mapM fun n => readSnap (snapBefore before rec n)
+  return (← of [0] 0, ← of [1, 2] 1, ← of [3] 3)
+
+/-- The fixtures that have a record of the memory legalization, with the number of functions each of
+    its three steps lists in the constructor and in the runtime section. -/
+def memFixtures : List (String × String × List (Nat × Nat × Nat)) :=
+  [("FeConstant", path "FeConstant", [(0, 0, 0), (0, 17, 0)]),
+   ("FeScalarStore", path "FeScalarStore", [(0, 2, 0), (0, 21, 0)]),
+   ("FeERC20", path "FeERC20", [(0, 16, 0), (0, 59, 0)]),
+   ("WETH9", wethPath, [(0, 14, 0), (0, 97, 0)]),
+   ("StorageOther", path "StorageOther", [(0, 0, 0), (0, 0, 0)])]
+
+#eval show IO Unit from do
+  for (n, file, counts) in memFixtures do
+    let (text, m, _, _, _) ← loadFile file
+    let .ok json := Json.parse text | fail s!"{n}: not JSON"
+    for (sec, get, cs) in [("init", (·.init : Pre.Changed → List HFunc), counts[0]!),
+        ("runtime", (·.runtime : Pre.Changed → List HFunc), counts[1]!)] do
+      let (lesFs, mlFs, rawFs) ← expectedMem (recordOf json sec)
+      unless get m.legalizeEdgeSplit == lesFs && get m.memLegalize == mlFs && get m.rawMemoryCleanup == rawFs do
+        fail s!"{n} {sec}: the record of the memory legalization is not the JSON's"
+      let got := ((get m.legalizeEdgeSplit).length, (get m.memLegalize).length, (get m.rawMemoryCleanup).length)
+      unless got == cs do fail s!"{n} {sec}: functions per step {got}, not {cs}"
+
+/-- The reading of every `lowered` text of a section of a sidecar. -/
+def loweredFuncs (text sec : String) : IO (List HFunc) := do
+  let .ok (pre, _) := preOf text sec | fail s!"{sec}: no record"
+  match pre.mem.lowered.mapM (·.read "lowered") with
+  | .ok fs => pure fs
+  | .error e => fail s!"{sec}: a lowered text: {e}"
+
+/-! The object before the memory legalization, `Mem.Rec.before` of the record and the object before
+`fold_fresh`, is the object one gets by reading every `lowered` text: each section's functions are
+the `lowered` texts' (the sections are the object before `fold_fresh`'s, whose functions are in the
+order of `source_ir`, which is not the order of `lowered`: `HSection.update` puts them in by name). -/
+
+#eval show IO Unit from do
+  for (n, file, counts) in memFixtures do
+    let (text, m, r, h, _) ← loadFile file
+    let h₀ := r.before h
+    let lowInit ← loweredFuncs text "init"
+    let lowRuntime ← loweredFuncs text "runtime"
+    unless lowInit.length == h₀.init.module.funcs.length && lowRuntime.length == h₀.runtime.module.funcs.length do
+      fail s!"{n}: the sections and `lowered` have different numbers of functions"
+    let low : H.Object := ⟨h₀.init.update lowInit, h₀.runtime.update lowRuntime⟩
+    unless decide (m.before h₀ = low) do
+      fail s!"{n}: the object before the memory legalization is not the one of the lowered texts"
+    -- it is the object before `fold_fresh` where no step lists a function, and not where one does
+    unless decide (m.before h₀ = h₀) == (counts.all fun (a, b, c) => a + b + c == 0) do
+      fail s!"{n}: the object before the memory legalization and the one before fold_fresh"
+
+/-! ## What the record's texts are read from, and what is an error -/
+
+#eval show IO Unit from do
+  let text ← IO.FS.readFile (path "FeConstant")
+  let .ok json := Json.parse text | fail "FeConstant: not JSON"
+  let record := recordOf json "runtime"
+  let read (f : Json → Json) := preOfJson (editRecord "runtime" f json) "runtime"
+  let agg (t : String) : String :=
+    t.replace "block0:\n" "block0:\n        v9999.i256 = frobnicate 1.i256;\n"
+  let noIds := modObj "insts" fun _ => .arr #[]
+  let editText (f : String → String) := modObj "text" (modStr f)
+  let step (kind : String) (i : Nat) (outs : List Json) : Json → Json :=
+    editPass i (modObj "steps" fun _ => .arr #[stepOf kind outs])
+  let noSteps (i : Nat) : Json → Json := editPass i (modObj "steps" fun _ => .arr #[])
+  let les (outs : List Json) := step "legalize_edge_split" 0 outs
+  -- `raw_memory_cleanup` has a step only at the profile `speed` or `size`
+  let rawStep (outs : List Json) : Json → Json :=
+    fun j => modObj "profile" (fun _ => .str "speed") (step "raw_memory_cleanup" 3 outs j)
+  let snapOf (n : String) := loweredSnap record n
+  let lastOf (n : String) := foldSnap record n
+  let firstOf (pass step : Nat) := (((((record.getObjValD "passes").getArrVal? pass |>.toOption.getD .null).getObjValD
+    "steps" |>.getArrVal? step |>.toOption.getD .null).getObjValD "funcs" |>.getArrVal? 0 |>.toOption.getD .null)
+    |>.getObjValD "out" |>.getObjValAs? String "func" |>.toOption.getD "")
+  -- the first function `mem_legalize` lists and the first `mem_adce` lists: `input`, whose text the
+  -- cleanup changes
+  unless firstOf 1 0 == "input" && firstOf 2 1 == "input" && snapOf "input" != lastOf "input" do
+    fail "FeConstant: the functions the tests start from"
+  -- the record is the JSON's by the record's rules, whatever the steps list
+  let sameAsJson (what : String) (f : Json → Json) : IO PreSteps := do
+    let .ok pre := read f | fail s!"{what}: not read"
+    let (l, c, r) ← expectedMem (f record)
+    unless pre.memChanged.legalizeEdgeSplit == l && pre.memChanged.memLegalize == c &&
+        pre.memChanged.rawMemoryCleanup == r do
+      fail s!"{what}: the record is not the JSON's"
+    pure pre
+  let pre ← sameAsJson "the record as it is" id
+  unless pre.memChanged.legalizeEdgeSplit.isEmpty && pre.memChanged.memLegalize.length == 17 &&
+      pre.memChanged.rawMemoryCleanup.isEmpty do fail "FeConstant runtime: the record"
+  -- `legalize_edge_split` lists `size` and `input`: they are put back in the order of `lowered`, as
+  -- `lowered` has them; `mem_legalize` starts `input` from the output of the split (here the text the
+  -- cleanup leaves, which is not its `lowered` text) and `size` from its `lowered` text
+  let pre ← sameAsJson "legalize_edge_split lists two functions" (les [snapOf "size", lastOf "input"])
+  unless pre.memChanged.legalizeEdgeSplit == [← readSnap (snapOf "input"), ← readSnap (snapOf "size")] do
+    fail "legalize_edge_split lists two functions: the record"
+  unless pre.memChanged.memLegalize.find? (·.name == "input") == some (← readSnap (lastOf "input")) &&
+      pre.memChanged.memLegalize.find? (·.name == "size") == some (← readSnap (snapOf "size")) do
+    fail "legalize_edge_split lists two functions: the texts mem_legalize starts from"
+  -- `raw_memory_cleanup` lists `input`: it starts from the text the cleanup left, and the object
+  -- before `fold_fresh` has the pass's output
+  let pre ← sameAsJson "raw_memory_cleanup lists a function" (rawStep [snapOf "input"])
+  unless pre.memChanged.rawMemoryCleanup == [← readSnap (lastOf "input")] &&
+      pre.beforeFold.find? (·.name == "input") == some (← readSnap (snapOf "input")) do
+    fail "raw_memory_cleanup lists a function: the record"
+  -- it starts from the output of the last pass before it that lists the function: `mem_legalize`,
+  -- and `legalize_edge_split`
+  let pre ← sameAsJson "raw_memory_cleanup after mem_legalize" (fun j => rawStep [snapOf "input"] (noSteps 2 j))
+  unless pre.memChanged.rawMemoryCleanup == [← readSnap (snapBefore 2 record "input")] do
+    fail "raw_memory_cleanup after mem_legalize: the record"
+  let pre ← sameAsJson "raw_memory_cleanup after legalize_edge_split"
+    (fun j => rawStep [snapOf "input"] (les [lastOf "input"] (noSteps 1 (noSteps 2 j))))
+  unless pre.memChanged.rawMemoryCleanup == [← readSnap (lastOf "input")] &&
+      pre.memChanged.legalizeEdgeSplit == [← readSnap (snapOf "input")] && pre.memChanged.memLegalize.isEmpty do
+    fail "raw_memory_cleanup after legalize_edge_split: the record"
+  -- the composite step lists the functions of `mem_legalize` and of `mem_cleanup`, each once
+  let dropFrom (i j : Nat) (n : String) : Json → Json :=
+    editPass i (modObj "steps" (modIdx j (modObj "funcs" fun
+      | .arr xs => .arr (xs.filter fun e => (e.getObjValD "out").getObjValAs? String "func" != .ok n)
+      | x => x)))
+  for (what, f, count) in [
+      ("mem_legalize does not list `size`", dropFrom 1 0 "size", 17),
+      ("no step of mem_cleanup lists `size`", dropFrom 2 0 "size" ∘ dropFrom 2 1 "size", 17),
+      ("only mem_cleanup lists the functions", noSteps 1, 17),
+      ("only mem_legalize lists the functions", noSteps 2, 17),
+      ("neither lists `size`", dropFrom 1 0 "size" ∘ dropFrom 2 0 "size" ∘ dropFrom 2 1 "size", 16)] do
+    let pre ← sameAsJson what f
+    unless pre.memChanged.memLegalize.length == count do
+      fail s!"{what}: {pre.memChanged.memLegalize.length} functions in the composite step, not {count}"
+  -- an unreadable text is an error naming the step it is the text before, where it comes from and
+  -- the function.  The three places a text is read from for a step:
+  let from_ (pass where_ : String) := s!"the text before {pass}, from {where_}, function input: "
+  let noIdsErr := "snapshot of input: instruction ids do not match its lines"
+  let unsupported := "unsupported instruction frobnicate"
+  let lesOut := from_ "mem_legalize" "pass legalize_edge_split, step legalize_edge_split"
+  for (what, res, sub) in [
+      -- `legalize_edge_split`: the `lowered` text
+      ("legalize_edge_split: an unsupported instruction",
+        read (fun j => editLoweredOf "input" agg (les [snapOf "input"] j)),
+        from_ "legalize_edge_split" "lowered" ++ unsupported),
+      ("legalize_edge_split: an unreadable text",
+        read (fun j => editLoweredOf "input" (· ++ "x") (les [snapOf "input"] j)),
+        from_ "legalize_edge_split" "lowered"),
+      ("legalize_edge_split: ids that do not match",
+        read (fun j => editLoweredSnapOf "input" noIds (les [snapOf "input"] j)),
+        from_ "legalize_edge_split" "lowered" ++ noIdsErr),
+      -- `mem_legalize` (the composite step): the `lowered` text, or the output of `legalize_edge_split`
+      ("mem_legalize: an unsupported instruction in the lowered text",
+        read (editLoweredOf "input" agg), from_ "mem_legalize" "lowered" ++ unsupported),
+      ("mem_legalize: ids that do not match in the lowered text",
+        read (editLoweredSnapOf "input" noIds), from_ "mem_legalize" "lowered" ++ noIdsErr),
+      ("mem_legalize: an unsupported instruction in the output of legalize_edge_split",
+        read (les [editText agg (snapOf "input")]), lesOut ++ unsupported),
+      ("mem_legalize: an unreadable output of legalize_edge_split",
+        read (les [editText (· ++ "x") (snapOf "input")]), lesOut),
+      ("mem_legalize: ids that do not match in the output of legalize_edge_split",
+        read (les [noIds (snapOf "input")]), lesOut ++ noIdsErr),
+      ("mem_legalize: a function only mem_cleanup lists",
+        read (fun j => les [editText agg (snapOf "input")] (dropFrom 1 0 "input" j)), lesOut ++ unsupported),
+      -- `raw_memory_cleanup`: the last output of the passes before it that list the function, else
+      -- the `lowered` text
+      ("raw_memory_cleanup: an unsupported instruction in the last output of mem_adce",
+        read (fun j => rawStep [lastOf "input"] (editStep 2 1 agg j)),
+        from_ "raw_memory_cleanup" "pass mem_cleanup, step mem_adce" ++ unsupported),
+      ("raw_memory_cleanup: ids that do not match in the last output of mem_adce",
+        read (fun j => rawStep [lastOf "input"] (editStepSnap 2 1 noIds j)),
+        from_ "raw_memory_cleanup" "pass mem_cleanup, step mem_adce" ++ noIdsErr),
+      ("raw_memory_cleanup: an unsupported instruction in the output of mem_legalize",
+        read (fun j => rawStep [snapOf "input"] (editStep 1 0 agg (noSteps 2 j))),
+        from_ "raw_memory_cleanup" "pass mem_legalize, step mem_legalize" ++ unsupported),
+      ("raw_memory_cleanup: an unsupported instruction in the output of legalize_edge_split",
+        read (fun j => rawStep [snapOf "input"] (les [editText agg (snapOf "input")] (noSteps 1 (noSteps 2 j)))),
+        from_ "raw_memory_cleanup" "pass legalize_edge_split, step legalize_edge_split" ++ unsupported),
+      ("raw_memory_cleanup: an unsupported instruction in the lowered text",
+        read (fun j => rawStep [snapOf "input"] (editLoweredOf "input" agg (noSteps 1 (noSteps 2 j)))),
+        from_ "raw_memory_cleanup" "lowered" ++ unsupported)] do
+    errorsWith what sub res
+  -- a text that goes into no object is not read: the output of `mem_legalize`, and the first of
+  -- `dead_slots`'s (`mem_adce`'s follows); with `raw_memory_cleanup` listing the function after the
+  -- cleanup it is `mem_adce`'s output that is read, not these
+  for (what, f) in [("the output of mem_legalize", editStep 1 0 agg),
+      ("the output of dead_slots", editStep 2 0 agg),
+      ("the output of mem_legalize, raw_memory_cleanup after the cleanup",
+        fun j => rawStep [lastOf "input"] (editStep 1 0 agg j))] do
+    unless (read f).isOk do fail s!"{what}: not read"
+  -- a function a step lists, that `lowered` lacks
+  let lacking := modObj "lowered" fun
+    | .arr xs => .arr (xs.filter (·.getObjValAs? String "func" != .ok "input"))
+    | x => x
+  for (what, f, pass) in [
+      ("legalize_edge_split", fun j => lacking (les [snapOf "input"] (noSteps 1 (noSteps 2 j))), "legalize_edge_split"),
+      ("mem_cleanup", fun j => lacking (noSteps 1 j), "mem_cleanup"),
+      ("raw_memory_cleanup", fun j => lacking (rawStep [snapOf "input"] (noSteps 1 (noSteps 2 j))), "raw_memory_cleanup")] do
+    errorsWith s!"{what} lists a function that lowered lacks" s!"input: a function of the pass {pass} with no `lowered` text"
+      (read f)
+
+/-! ## `Mem.check` -/
+
+#eval show IO Unit from do
+  let empty : Mem.Rec := ⟨⟨[], []⟩, ⟨[], []⟩, ⟨[], []⟩⟩
+  let firstOf (c : Pre.Changed) : Option (String × String) :=
+    (c.init.head?.map fun f => ("init", f.name)) <|> (c.runtime.head?.map fun f => ("runtime", f.name))
+  for (n, file, counts) in memFixtures do
+    let (_, m, r, h, _) ← loadFile file
+    let h₀ := r.before h
+    -- three empty steps are accepted, whatever the object
+    unless Mem.check empty h₀ && (Mem.why empty h₀).isNone && empty.isEmpty do fail s!"{n}: an empty record is refused"
+    unless (Mem.check m h₀) == (counts.all fun (a, b, c) => a + b + c == 0) do fail s!"{n}: Mem.check"
+    -- the diagnostic agrees with the check
+    unless (Mem.why m h₀).isNone == Mem.check m h₀ do fail s!"{n}: Mem.why and Mem.check differ"
+    if m.isEmpty then continue
+    -- the legalization of the fixture lists functions in the composite step only: refused there
+    unless Mem.why m h₀ == ((firstOf m.memLegalize).map fun (sec, f) => ("mem_legalize", sec, f)) do
+      fail s!"{n}: Mem.why {repr (Mem.why m h₀)}"
+    -- each step refused on its own, with the function it lists first
+    let c := m.memLegalize
+    let others : List (String × Mem.Rec) :=
+      [("legalize_edge_split", { empty with legalizeEdgeSplit := c }),
+       ("mem_legalize", { empty with memLegalize := c }),
+       ("raw_memory_cleanup", { empty with rawMemoryCleanup := c })]
+    for (k, m') in others do
+      if Mem.check m' h₀ then fail s!"{n}: {k}: accepted"
+      unless Mem.why m' h₀ == ((firstOf c).map fun (sec, f) => (k, sec, f)) do
+        fail s!"{n}: {k}: Mem.why {repr (Mem.why m' h₀)}"
+    -- all three: the first in the order of the compiler
+    unless Mem.why ⟨c, c, c⟩ h₀ == ((firstOf c).map fun (sec, f) => ("legalize_edge_split", sec, f)) do
+      fail s!"{n}: all three steps list functions: Mem.why {repr (Mem.why ⟨c, c, c⟩ h₀)}"
+    -- the checkers refuse a step with a function and accept an empty one, whatever the object they get
+    for h' in [h₀, h] do
+      unless Mem.checkLegalizeEdgeSplit h' ⟨[], []⟩ && Mem.checkMemLegalize h' ⟨[], []⟩ &&
+          Mem.checkRawMemoryCleanup h' ⟨[], []⟩ do fail s!"{n}: a checker refuses an empty step"
+      if Mem.checkLegalizeEdgeSplit h' c || Mem.checkMemLegalize h' c || Mem.checkRawMemoryCleanup h' c then
+        fail s!"{n}: a checker accepts a step with functions"
+    -- a step that lists a function in the constructor section only is refused there
+    match c.runtime.head? with
+    | some f =>
+      let ci : Pre.Changed := ⟨[f], []⟩
+      unless Mem.why { empty with rawMemoryCleanup := ci } h₀ == some ("raw_memory_cleanup", "init", f.name) &&
+          !Mem.check { empty with rawMemoryCleanup := ci } h₀ do
+        fail s!"{n}: a step in the constructor section only"
+    | none => pure ()
+
+/-! ## `Mem.Rec.before`: the steps are undone last first -/
+
+#eval show IO Unit from do
+  let (_, _, r, h, _) ← load "FeConstant"
+  let h₀ := r.before h
+  let f := h₀.runtime.module.funcs.head!
+  -- three versions of one function, one for each step to put back
+  let v (k : Nat) : HFunc := { f with rets := (List.replicate k Ty.unit) ++ f.rets }
+  let some (g : HFunc) := h₀.runtime.module.funcs.find? (·.name != f.name) | fail "FeConstant: one function"
+  let at_ (m : Mem.Rec) (x : HFunc) : Option HFunc := (m.before h₀).runtime.module.func? x.name
+  -- the object before the legalization has each function as the first step that lists it had it: the
+  -- composite step puts back the version before it, and `legalize_edge_split`, which ran before,
+  -- puts back the version before that
+  let m₃ : Mem.Rec := ⟨⟨[], [v 1]⟩, ⟨[], [v 2]⟩, ⟨[], [v 3]⟩⟩
+  unless at_ m₃ f == some (v 1) do fail "Mem.Rec.before: the function three steps list"
+  unless at_ { m₃ with legalizeEdgeSplit := ⟨[], []⟩ } f == some (v 2) do
+    fail "Mem.Rec.before: the function the composite step and raw_memory_cleanup list"
+  unless at_ { m₃ with legalizeEdgeSplit := ⟨[], []⟩, memLegalize := ⟨[], []⟩ } f == some (v 3) do
+    fail "Mem.Rec.before: the function raw_memory_cleanup lists"
+  unless at_ { m₃ with memLegalize := ⟨[], []⟩ } f == some (v 1) do
+    fail "Mem.Rec.before: the function legalize_edge_split and raw_memory_cleanup list"
+  -- the constructor section's functions are put back there only
+  let mi : Mem.Rec := ⟨⟨[], []⟩, ⟨[{ (h₀.init.module.funcs.head!) with rets := [.unit] }], []⟩, ⟨[], []⟩⟩
+  unless (mi.before h₀).init.module.funcs.head? == some { (h₀.init.module.funcs.head!) with rets := [.unit] } &&
+      (mi.before h₀).runtime == h₀.runtime do
+    fail "Mem.Rec.before: a function of the constructor section"
+  -- the other functions are left as they were, in their place
+  unless (m₃.before h₀).runtime.module.funcs.map (·.name) == h₀.runtime.module.funcs.map (·.name) &&
+      at_ m₃ g == some g do
+    fail "Mem.Rec.before: the other functions"
 
 end Fe.Sonatina.Stage3.Place.S13.Tests

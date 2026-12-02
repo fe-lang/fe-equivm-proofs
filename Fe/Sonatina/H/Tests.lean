@@ -1277,7 +1277,8 @@ of the first two. -/
 def aggMod (body : String) : String :=
   modText [tgt, "type @p = {i256, i256};", "type @e = {};", "type @q = {@p, i256};",
     "type @pp = {*i256, i256};", "type @zp = {@pp, i256};", "type @n = {i8, i256};",
-    "type @a3 = {[i256; 3], i256};"] [prog body]
+    "type @a3 = {[i256; 3], i256};", "type @ez = {[unit; 0], i256};", "type @ze = {[@e; 0], i256};"]
+    [prog body]
 
 /-- The statements of the module's first function, if the H reader reads it. -/
 def aggStmts (body : String) : Option (List HStmt) :=
@@ -1445,6 +1446,23 @@ def retAggMod : String := modText [tgt, "type @p = {i256, i256};"] [
 #guard stuckAgg "        v1.*@p = alloca @p;\n        v2.@e = agg.make @e;\n        mstore v1 v2 @p;\n        evm_stop;\n"
 #guard stuckAgg "        v1.*@p = alloca @p;\n        v2.unit = mload v1 unit;\n        evm_stop;\n"
 #guard stuckAgg "        v1.*@p = alloca @p;\n        v2.@zz = mload v1 @zz;\n        evm_stop;\n"
+-- `evm_malloc` of an aggregate size is stuck, as every scalar instruction is (it used to allocate
+-- 0 bytes); of a word it still allocates.
+#guard stuckAgg "        v1.@p = agg.make @p 1.i256 2.i256;\n        v2.*i256 = evm_malloc v1;\n        evm_stop;\n"
+#guard aggOut apart "        v2.*i256 = evm_malloc 32.i256;\n        evm_stop;\n" == "return []"
+-- A zero-length array is an H type exactly when its element is: `[i256; 0]` and `[@e; 0]` are, and
+-- `agg.make`, `mload`, `mstore` and a `zero.` field of `[unit; 0]`, `[objref<i256>; 0]` and an
+-- undeclared struct's are stuck (they used to go through, though `sizeOf` has no size for the last).
+#guard aggOut apart ("        v1.[i256; 0] = agg.make [i256; 0];\n        v2.*[i256; 0] = alloca [i256; 0];\n        mstore v2 v1 [i256; 0];\n        v3.[i256; 0] = mload v2 [i256; 0];\n        evm_stop;\n") == "return []"
+#guard aggOut apart ("        v1.[@e; 0] = agg.make [@e; 0];\n        v2.@ze = agg.make @ze zero.[@e; 0] 7.i256;\n        v3.i256 = extract_value v2 1.i256;\n" ++ ret1 "v3") == "return [7]"
+#guard aggOut apart ("        v1.[@e; 0] = mload 0.i256 [@e; 0];\n        evm_stop;\n") == "return []"
+#guard stuckAgg "        v1.[unit; 0] = agg.make [unit; 0];\n        evm_stop;\n"
+#guard stuckAgg "        v1.[objref<i256>; 0] = agg.make [objref<i256>; 0];\n        evm_stop;\n"
+#guard stuckAgg "        v1.[@undeclared; 0] = agg.make [@undeclared; 0];\n        evm_stop;\n"
+#guard stuckAgg "        v1.@ez = agg.make @ez zero.[unit; 0] 1.i256;\n        evm_stop;\n"
+#guard stuckAgg "        v1.[unit; 0] = mload 0.i256 [unit; 0];\n        evm_stop;\n"
+#guard stuckAgg "        v1.[@undeclared; 0] = mload 0.i256 [@undeclared; 0];\n        evm_stop;\n"
+#guard stuckAgg "        v1.[@undeclared; 0] = agg.make [@e; 0];\n        v2.*[@undeclared; 0] = alloca [@e; 0];\n        mstore v2 v1 [@undeclared; 0];\n        evm_stop;\n"
 -- Aggregate values are exactly equal as values: a kernel test of the hand-written `DecidableEq`.
 example : H.Val.agg [.int 1 0, .agg [.ptr 2 3], .agg []] = .agg [.int 1 0, .agg [.ptr 2 3], .agg []] := by
   decide +kernel
@@ -1458,6 +1476,16 @@ example : (H.Val.agg [.agg [.int 256 2, .int 256 3], .int 256 1]).fitsIn
     [("p", [i256, i256]), ("q", [.struct "p", i256])] (.struct "q") = true := by decide +kernel
 example : H.Val.zeroOf [("p", [i256, i256]), ("q", [.struct "p", .ptr i256])] 64 (.struct "q") =
     some (.agg [.agg [.int 256 0, .int 256 0], .int 256 0]) := by decide +kernel
+-- `Ty.hType`, `sizeOf` and `Val.zeroOf` agree on zero-length arrays: all three look at the element.
+example : Ty.hType [("S", [i256])] 64 (.array (.struct "S") 0) = true := by decide +kernel
+example : Ty.hType [] 64 (.array i256 0) = true := by decide +kernel
+example : Ty.hType [] 64 (.array (.struct "u") 0) = false := by decide +kernel
+example : Ty.hType [] 64 (.array .unit 0) = false := by decide +kernel
+example : Ty.hType [] 64 (.array (.objRef i256) 0) = false := by decide +kernel
+example : sizeOf [] 64 (.array (.struct "u") 0) = none := by decide +kernel
+example : H.Val.zeroOf [] 64 (.array (.struct "u") 0) = none := by decide +kernel
+example : H.Val.zeroOf [] 64 (.array .unit 0) = none := by decide +kernel
+example : H.Val.zeroOf [("S", [i256])] 64 (.array (.struct "S") 0) = some (.agg []) := by decide +kernel
 
 /-! ### `wfH` rejects aggregates
 
@@ -1477,5 +1505,61 @@ or `mstore` and the aggregate instructions are rejected as before the reader kne
 #guard reasons (aggMod "        v1.*@p = alloca @p;\n        v2.@p = mload v1 @p;\n        jump block1;\n    block1:\n        v3.@p = phi (v2 block0);\n        evm_stop;\n") ==
   ["aggregateValue", "aggregateValue", "memType"]
 #guard reasons (aggMod "        v1.i256 = extract_value 1.i256 0.i256;\n        evm_stop;\n") == ["aggregate"]
+
+/-! ### An access does not wrap the address space
+
+`State.range` resolves an access only if `o + len ≤ size` and `o + len < 2 ^ 256`: a block's `size` is
+not bounded by any state invariant (`AddrOk` bounds what a run allocates), and `gep` adds modulo
+`2 ^ 256`, so an access that passes the first test alone could reach the end of the address space.  The state has one block of
+`2 ^ 256 + 64` bytes whose `bytes` array has 64 cells (`State.write` sets cells with `set!`, which
+the interpreter would panic on past the end of `bytes`, so these are kernel evaluations). -/
+
+/-- One block of `2 ^ 256 + 64` bytes. -/
+def wrapSt : State :=
+  let I : ExecutionEnv := default
+  { world := World.init ((∅ : AccountMap).insert I.codeOwner default) default
+    blocks := #[⟨2 ^ 256 + 64, Array.replicate 64 (.byte 0), 1, .malloc⟩] }
+
+def wrapCtx : Ctx := ⟨fun _ => none, [("p", [.int 256, .int 256])]⟩
+
+/-- The environment: `v9` a pointer `ptr 0 o` into the block, `v3` a `@p`. -/
+def wrapEnv (o : Nat) : HEnv :=
+  (({} : HEnv).insert 9 (.ptr 0 o)).insert 3 (.agg [.int 256 5, .int 256 6])
+
+def isOk : IRes → Bool
+  | .ok .. => true
+  | _ => false
+
+def isUb : IRes → Bool
+  | .ub => true
+  | _ => false
+
+/-- `stepInst` of an instruction on `v9 = ptr 0 o`. -/
+def wrapStep (o : Nat) (i : HInst) : IRes := stepInst wrapCtx default (wrapEnv o) wrapSt i
+
+-- The range itself: `o + len = 2 ^ 256 - 1` resolves, one more is `ub`; a length too long is too.
+example : wrapSt.range (.ptr 0 (2 ^ 256 - 33)) 32 = some (.at 0 (2 ^ 256 - 33)) := by decide +kernel
+example : wrapSt.range (.ptr 0 (2 ^ 256 - 32)) 32 = none := by decide +kernel
+example : wrapSt.range (.ptr 0 (2 ^ 256 - 33)) 33 = none := by decide +kernel
+example : wrapSt.range (.ptr 0 (2 ^ 256 - 34)) 33 = some (.at 0 (2 ^ 256 - 34)) := by decide +kernel
+-- `o = 2 ^ 256 + 1` is inside the block's `size` but past `2 ^ 256`: `ub`.
+example : wrapSt.range (.ptr 0 (2 ^ 256 + 1)) 8 = none := by decide +kernel
+-- A scalar `mload` and `mstore`.
+example : isOk (wrapStep (2 ^ 256 - 33) (.base (.mload (.var 9) (.int 256)))) = true := by decide +kernel
+example : isUb (wrapStep (2 ^ 256 - 32) (.base (.mload (.var 9) (.int 256)))) = true := by decide +kernel
+example : isOk (wrapStep (2 ^ 256 - 33) (.base (.mstore (.var 9) (.imm 256 7) (.int 256)))) = true := by
+  decide +kernel
+example : isUb (wrapStep (2 ^ 256 - 32) (.base (.mstore (.var 9) (.imm 256 7) (.int 256)))) = true := by
+  decide +kernel
+-- An aggregate `mstore` and `mload` of the 64 bytes of `@p`: ending one byte below `2 ^ 256` is in
+-- range, one byte more is `ub`.
+example : isOk (wrapStep (2 ^ 256 - 65) (.base (.mstore (.var 9) (.var 3) (.struct "p")))) = true := by
+  decide +kernel
+example : isUb (wrapStep (2 ^ 256 - 64) (.base (.mstore (.var 9) (.var 3) (.struct "p")))) = true := by
+  decide +kernel
+example : isOk (wrapStep (2 ^ 256 - 65) (.base (.mload (.var 9) (.struct "p")))) = true := by
+  decide +kernel
+example : isUb (wrapStep (2 ^ 256 - 64) (.base (.mload (.var 9) (.struct "p")))) = true := by
+  decide +kernel
 
 end Fe.Sonatina.H.Tests

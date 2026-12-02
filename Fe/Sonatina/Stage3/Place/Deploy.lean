@@ -250,9 +250,9 @@ theorem execBody_append {P : HSection} {I : ExecutionEnv} :
       obtain ⟨_, _, h1, h2⟩ := execBody_append hr; exact ⟨_, _, .step hi hb h1, h2⟩
     | alloca hs hn ha hf hb hr =>
       obtain ⟨_, _, h1, h2⟩ := execBody_append hr; exact ⟨_, _, .alloca hs hn ha hf hb h1, h2⟩
-    | malloc hs hv hbud ha hf hb hr =>
+    | malloc hs hv hsc hbud ha hf hb hr =>
       obtain ⟨_, _, h1, h2⟩ := execBody_append hr
-      exact ⟨_, _, .malloc hs hv hbud ha hf hb h1, h2⟩
+      exact ⟨_, _, .malloc hs hv hsc hbud ha hf hb h1, h2⟩
     | call hs ha hc hb hr =>
       obtain ⟨_, _, h1, h2⟩ := execBody_append hr; exact ⟨_, _, .call hs ha hc hb h1, h2⟩
 
@@ -343,8 +343,8 @@ theorem func_stops {P : HSection} {I : ExecutionEnv} {sym : String} {off size : 
       exact absurd hi (stepInst_noStop (hb _ List.mem_cons_self)))
     (ub := fun _ _ d w he => by rcases he with he | he <;> cases he)
     (alloca := fun _ _ _ _ _ _ ih hb => ih fun s hs => hb s (List.mem_cons_of_mem _ hs))
-    (malloc := fun _ _ _ _ _ _ _ ih hb => ih fun s hs => hb s (List.mem_cons_of_mem _ hs))
-    (exhausted := fun _ _ _ _ d w he => by rcases he with he | he <;> cases he)
+    (malloc := fun _ _ _ _ _ _ _ _ ih hb => ih fun s hs => hb s (List.mem_cons_of_mem _ hs))
+    (exhausted := fun _ _ _ _ _ d w he => by rcases he with he | he <;> cases he)
     (call := fun _ _ _ _ _ _ ih hb => ih fun s hs => hb s (List.mem_cons_of_mem _ hs))
     (callHalt := fun _ _ _ ih _ => ih)
     (goto := fun _ _ _ _ _ _ ih hf => ih hf)

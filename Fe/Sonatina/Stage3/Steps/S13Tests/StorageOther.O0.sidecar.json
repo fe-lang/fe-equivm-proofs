@@ -1,0 +1,453 @@
+{
+  "version": 9,
+  "object": "Other",
+  "ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\nfunc inline(always) private %contract_init_abi_Other() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        return;\n}\n\nfunc private %contract_init_root_Other() {\n    block0:\n        jump block1;\n\n    block1:\n        call %contract_init_abi_Other;\n        v1.i256 = sym_addr &Other_runtime;\n        v2.i256 = sym_size &Other_runtime;\n        evm_return_code v1 v2;\n}\n\nfunc private %contract_runtime_root_Other() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        v7.i32 = trunc v6 i32;\n        br_table v7 block3;\n\n    block3:\n        evm_revert 0.i256 0.i256;\n}\n\n\nobject @Other {\n    section init {\n        entry %contract_init_root_Other;\n        embed .runtime as &Other_runtime;\n    }\n    section runtime {\n        entry %contract_runtime_root_Other;\n    }\n}\n",
+  "sections": [
+    {
+      "name": "init",
+      "bytecode": "60056010565b601b600380915f395ff35b34156019575f80fd5b565f80fd",
+      "symbols": [
+        {
+          "symbol": "%contract_init_root_Other",
+          "offset": 0,
+          "size": 16
+        },
+        {
+          "symbol": ".",
+          "offset": 0,
+          "size": 30
+        },
+        {
+          "symbol": "%contract_init_abi_Other",
+          "offset": 16,
+          "size": 11
+        },
+        {
+          "symbol": "&Other_runtime",
+          "offset": 27,
+          "size": 3
+        }
+      ],
+      "lowering": {
+        "source_ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\nfunc inline(always) private %contract_init_abi_Other() {\n    block0:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        return;\n}\n\nfunc private %contract_init_root_Other() {\n    block0:\n        call %contract_init_abi_Other;\n        v1.i256 = sym_addr &Other_runtime;\n        v2.i256 = sym_size &Other_runtime;\n        evm_return_code v1 v2;\n}\n\n",
+        "machine_ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\nfunc inline(always) private %contract_init_abi_Other() {\n    block0:\n        v0.i256 = evm_call_value;\n        v2.i256 = eq v0 0.i256;\n        v3.i256 = is_zero v2;\n        br v3 block1 block2;\n\n    block1:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        return;\n}\n\nfunc private %contract_init_root_Other() {\n    block0:\n        call %contract_init_abi_Other;\n        v0.i256 = sym_addr &Other_runtime;\n        v1.i256 = sym_size &Other_runtime;\n        evm_code_copy 0.i256 v0 v1;\n        evm_return 0.i256 v1;\n}\n\n",
+        "code_size": 27,
+        "arena_base": 0,
+        "dyn_base": 0,
+        "entry_free_ptr": null,
+        "fixed_slot_spills": false,
+        "funcs": [
+          {
+            "name": "contract_init_root_Other",
+            "offset": 0,
+            "blocks": [
+              {
+                "block": 0,
+                "sources": [
+                  0
+                ],
+                "offset": 0,
+                "alias": null,
+                "entry_stack": []
+              }
+            ],
+            "lowered_blocks": [
+              [
+                0,
+                0
+              ]
+            ],
+            "spills": [],
+            "frame": {
+              "stable": "none",
+              "scratch_words": 0,
+              "stable_words": 0,
+              "lazy_frame": false,
+              "dyn_sp_entry_init": null,
+              "dyn_sp_init_calls": 0,
+              "call_preserves": []
+            },
+            "mallocs": [],
+            "allocas": [],
+            "restores_free_ptr": false,
+            "spill_reserve": {
+              "scratch": {
+                "start": 0,
+                "words": 0
+              },
+              "stable": null
+            }
+          },
+          {
+            "name": "contract_init_abi_Other",
+            "offset": 16,
+            "blocks": [
+              {
+                "block": 0,
+                "sources": [
+                  0
+                ],
+                "offset": 16,
+                "alias": null,
+                "entry_stack": [
+                  "func_return"
+                ]
+              },
+              {
+                "block": 1,
+                "sources": [
+                  2
+                ],
+                "offset": 22,
+                "alias": null,
+                "entry_stack": [
+                  "func_return"
+                ]
+              },
+              {
+                "block": 2,
+                "sources": [
+                  3
+                ],
+                "offset": 25,
+                "alias": null,
+                "entry_stack": [
+                  "func_return"
+                ]
+              }
+            ],
+            "lowered_blocks": [
+              [
+                0,
+                0
+              ],
+              [
+                2,
+                1
+              ],
+              [
+                3,
+                2
+              ]
+            ],
+            "spills": [],
+            "frame": {
+              "stable": "none",
+              "scratch_words": 0,
+              "stable_words": 0,
+              "lazy_frame": false,
+              "dyn_sp_entry_init": null,
+              "dyn_sp_init_calls": 0,
+              "call_preserves": []
+            },
+            "mallocs": [],
+            "allocas": [],
+            "restores_free_ptr": false,
+            "spill_reserve": {
+              "scratch": {
+                "start": 0,
+                "words": 0
+              },
+              "stable": null
+            }
+          }
+        ],
+        "units": [],
+        "redirects": [],
+        "machine_steps": {
+          "profile": "off",
+          "lowered": [
+            {
+              "func": "contract_init_root_Other",
+              "func_ref": 1,
+              "text": "func private %contract_init_root_Other() {\n    block0:\n        call %contract_init_abi_Other;\n        v0.i256 = sym_addr &Other_runtime;\n        v1.i256 = sym_size &Other_runtime;\n        evm_code_copy 0.i256 v0 v1;\n        evm_return 0.i256 v1;\n}\n",
+              "insts": [
+                [
+                  0,
+                  1,
+                  2,
+                  3,
+                  4
+                ]
+              ]
+            },
+            {
+              "func": "contract_init_abi_Other",
+              "func_ref": 0,
+              "text": "func inline(always) private %contract_init_abi_Other() {\n    block0:\n        v0.i256 = evm_call_value;\n        v2.i256 = eq v0 0.i256;\n        v3.i256 = is_zero v2;\n        br v3 block1 block2;\n\n    block1:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        return;\n}\n",
+              "insts": [
+                [
+                  0,
+                  1,
+                  2,
+                  3
+                ],
+                [
+                  4
+                ],
+                [
+                  5
+                ]
+              ]
+            }
+          ],
+          "passes": [
+            {
+              "kind": "coalesce_copies",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "edge_split",
+              "func_behavior": null,
+              "steps": []
+            }
+          ]
+        },
+        "pre_machine_steps": {
+          "profile": "off",
+          "lowered": [
+            {
+              "func": "contract_init_root_Other",
+              "func_ref": 1,
+              "text": "func private %contract_init_root_Other() {\n    block0:\n        call %contract_init_abi_Other;\n        v1.i256 = sym_addr &Other_runtime;\n        v2.i256 = sym_size &Other_runtime;\n        evm_return_code v1 v2;\n}\n",
+              "insts": [
+                [
+                  1,
+                  2,
+                  3,
+                  4
+                ]
+              ]
+            },
+            {
+              "func": "contract_init_abi_Other",
+              "func_ref": 0,
+              "text": "func inline(always) private %contract_init_abi_Other() {\n    block0:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        return;\n}\n",
+              "insts": [
+                [
+                  1,
+                  2,
+                  3,
+                  4
+                ],
+                [
+                  5
+                ],
+                [
+                  6
+                ]
+              ]
+            }
+          ],
+          "passes": [
+            {
+              "kind": "legalize_edge_split",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "mem_legalize",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "mem_cleanup",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "raw_memory_cleanup",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "fold_fresh",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "keccak_words",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "promote_mallocs",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "unit_erasure",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "edge_split",
+              "func_behavior": null,
+              "steps": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "runtime",
+      "bytecode": "5f80fd",
+      "symbols": [
+        {
+          "symbol": "%contract_runtime_root_Other",
+          "offset": 0,
+          "size": 3
+        },
+        {
+          "symbol": ".",
+          "offset": 0,
+          "size": 3
+        }
+      ],
+      "lowering": {
+        "source_ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\nfunc private %contract_runtime_root_Other() {\n    block0:\n        evm_revert 0.i256 0.i256;\n}\n\n",
+        "machine_ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\nfunc private %contract_runtime_root_Other() {\n    block0:\n        evm_revert 0.i256 0.i256;\n}\n\n",
+        "code_size": 3,
+        "arena_base": 0,
+        "dyn_base": 0,
+        "entry_free_ptr": null,
+        "fixed_slot_spills": false,
+        "funcs": [
+          {
+            "name": "contract_runtime_root_Other",
+            "offset": 0,
+            "blocks": [
+              {
+                "block": 0,
+                "sources": [
+                  0
+                ],
+                "offset": 0,
+                "alias": null,
+                "entry_stack": []
+              }
+            ],
+            "lowered_blocks": [
+              [
+                0,
+                0
+              ]
+            ],
+            "spills": [],
+            "frame": {
+              "stable": "none",
+              "scratch_words": 0,
+              "stable_words": 0,
+              "lazy_frame": false,
+              "dyn_sp_entry_init": null,
+              "dyn_sp_init_calls": 0,
+              "call_preserves": []
+            },
+            "mallocs": [],
+            "allocas": [],
+            "restores_free_ptr": false,
+            "spill_reserve": {
+              "scratch": {
+                "start": 0,
+                "words": 0
+              },
+              "stable": null
+            }
+          }
+        ],
+        "units": [],
+        "redirects": [],
+        "machine_steps": {
+          "profile": "off",
+          "lowered": [
+            {
+              "func": "contract_runtime_root_Other",
+              "func_ref": 2,
+              "text": "func private %contract_runtime_root_Other() {\n    block0:\n        evm_revert 0.i256 0.i256;\n}\n",
+              "insts": [
+                [
+                  0
+                ]
+              ]
+            }
+          ],
+          "passes": [
+            {
+              "kind": "coalesce_copies",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "edge_split",
+              "func_behavior": null,
+              "steps": []
+            }
+          ]
+        },
+        "pre_machine_steps": {
+          "profile": "off",
+          "lowered": [
+            {
+              "func": "contract_runtime_root_Other",
+              "func_ref": 2,
+              "text": "func private %contract_runtime_root_Other() {\n    block0:\n        evm_revert 0.i256 0.i256;\n}\n",
+              "insts": [
+                [
+                  8
+                ]
+              ]
+            }
+          ],
+          "passes": [
+            {
+              "kind": "legalize_edge_split",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "mem_legalize",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "mem_cleanup",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "raw_memory_cleanup",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "fold_fresh",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "keccak_words",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "promote_mallocs",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "unit_erasure",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "edge_split",
+              "func_behavior": null,
+              "steps": []
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

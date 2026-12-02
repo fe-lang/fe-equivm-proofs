@@ -125,7 +125,11 @@ def _root_.Fe.Sonatina.Ty.fieldTys (structs : List (String × List Ty)) : Ty →
 mutual
 /-- The value is of type `ty`, in the module whose struct types are `structs`: `Val.fits` for an
     integer or a pointer, and an aggregate has as many fields as its type, each of the type at
-    its place.  An aggregate fits no scalar type, and a scalar fits no aggregate type. -/
+    its place.  An aggregate fits no scalar type, and a scalar fits no aggregate type.  The empty
+    aggregate fits every `[E; 0]`, whatever `E`: it holds no element whose type could be checked
+    (and `fitsIn` is structural on the value, with no fuel for `Ty.hType`); the instructions that
+    make or move an aggregate (`agg.make`, `mload`, `mstore`) check their own type with
+    `Ty.hType` first. -/
 def Val.fitsIn (structs : List (String × List Ty)) : Val → Ty → Bool
   | .int bits v, .int n => bits == n && decide (v < 2 ^ n)
   | .int bits v, .ptr _ => bits == 256 && decide (v < 2 ^ 256)
@@ -163,25 +167,34 @@ theorem Val.isScalar_of_fits {v : Val} {ty : Ty} (h : v.fits ty = true) : v.isSc
   cases v <;> simp_all [Val.fits, Val.isScalar]
 
 /-- The types a value of H may have (§3.2): a scalar, or a struct or array all of whose leaves
-    are scalars (no `unit`, reference or undeclared struct), within `fuel` levels of nesting. -/
+    are scalars (no `unit`, reference or undeclared struct), within `fuel` levels of nesting.  An
+    array's element type is one of them whatever the length, as `sizeOf` has it: `[E; 0]` is one
+    only if `E` is (`Ty.hType_sizeOf`, `Ty.hType_zeroOf`, `Cfg/AggFacts.lean`). -/
 def Ty.hType (structs : List (String × List Ty)) : Nat → Ty → Bool
   | _, .int n => widths.contains n
   | _, .ptr _ => true
   | 0, _ => false
-  | fuel + 1, ty => match ty.fieldTys structs with
+  | fuel + 1, .struct name => match structs.lookup name with
     | some tys => tys.all fun t => Ty.hType structs fuel t
     | none => false
+  | fuel + 1, .array elem _ => Ty.hType structs fuel elem
+  | _ + 1, _ => false
 
 /-- The zero of a type of H's values (`zero.T`): an integer's `0`, the zero word at a pointer type
     (`zero.*T` is `int 256 0`, so an access through it is `ub`, `memzero`'s bytes), and an
-    aggregate of the zeros of its fields.  `none` for a type that is not one of H's values. -/
+    aggregate of the zeros of its fields.  `none` for a type that is not one of H's values; an
+    array has the zero of its element type whatever the length, as `Ty.hType` has it. -/
 def Val.zeroOf (structs : List (String × List Ty)) : Nat → Ty → Option Val
   | _, .int n => if widths.contains n then some (.int n 0) else none
   | _, .ptr _ => some (.int 256 0)
   | 0, _ => none
-  | fuel + 1, ty => do
-    let tys ← ty.fieldTys structs
+  | fuel + 1, .struct name => do
+    let tys ← structs.lookup name
     return .agg (← tys.mapM fun t => Val.zeroOf structs fuel t)
+  | fuel + 1, .array elem len => do
+    let z ← Val.zeroOf structs fuel elem
+    return .agg (List.replicate len z)
+  | _ + 1, _ => none
 
 /-- A memory cell (§3.4): a byte, or byte `i` (big-endian) of the pointer `ptr b o` a typed
     store wrote.  Its value is byte `i` of the pointer's word. -/

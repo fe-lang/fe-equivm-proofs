@@ -151,10 +151,11 @@ inductive ExecBody (P : HSection) (I : ExecutionEnv) :
       (hr : ExecBody P I env' rest (st.alloc .alloca n addr fresh) o) :
       ExecBody P I env (s :: rest) st o
   /-- `evm_malloc n` within the budget: a block of `n` bytes, chosen as for `alloca`, and the
-      request counted (§3.3). -/
+      request counted (§3.3).  `n` is a scalar: an aggregate size is stuck, as for every scalar
+      instruction. -/
   | malloc {env env' : HEnv} {s : HStmt} {rest : List HStmt} {st : State} {a : Operand}
       {v : Val} {addr : Nat} {fresh : List UInt8} {o : BOut}
-      (hs : s.inst = .base (.malloc a)) (hv : evalOp env a = some v)
+      (hs : s.inst = .base (.malloc a)) (hv : evalOp env a = some v) (hsc : v.isScalar = true)
       (hbud : st.heapReq + align32 (st.word v) < heapBudget)
       (ha : AddrOk addr (st.word v)) (hf : fresh.length = st.word v)
       (hb : bindVals P.module.structs env s.dsts [.ptr st.blocks.size 0] = some env')
@@ -164,7 +165,7 @@ inductive ExecBody (P : HSection) (I : ExecutionEnv) :
       ExecBody P I env (s :: rest) st o
   /-- `evm_malloc n` past the budget ends the run (§3.3, decision 3). -/
   | exhausted {env : HEnv} {s : HStmt} {rest : List HStmt} {st : State} {a : Operand} {v : Val}
-      (hs : s.inst = .base (.malloc a)) (hv : evalOp env a = some v)
+      (hs : s.inst = .base (.malloc a)) (hv : evalOp env a = some v) (hsc : v.isScalar = true)
       (hbud : heapBudget ≤ st.heapReq + align32 (st.word v)) :
       ExecBody P I env (s :: rest) st (.halt .exhausted)
   | call {env env' : HEnv} {s : HStmt} {rest : List HStmt} {st st' : State} {callee : String}

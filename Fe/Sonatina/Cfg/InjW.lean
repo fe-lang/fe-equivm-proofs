@@ -781,23 +781,23 @@ theorem hstep_relW_frame {c : H.Ctx} {I : ExecutionEnv} {w : InjW} {st' st : H.S
     exact ⟨_, .alloca hsi hn ha hf, w.extend hs, hle, rfl, .cons hptr .nil, hst,
       fun b' hb hn => ⟨alloc_get?_lt _ _ _ _ _ hb, hs.extend_unmapped_left hb hn⟩,
       fun b hb hn => hs.extend_unmapped_right hb hn⟩
-  | malloc hsi hv hbud ha hf =>
+  | malloc hsi hv hsc hbud ha hf =>
     rename_i a₀ v₀ addr fresh
     obtain ⟨v, hv2, hvr⟩ := evalOp_rel he hv
     have hw := hvr.word_eq hs.base
     have hbud2 : st.heapReq + H.align32 (st.word v) < H.heapBudget := by
       rw [← hw, ← hs.base.heapReq]
       exact hbud
-    refine ⟨_, .malloc hsi hv2 hbud2 (hw ▸ ha) (hw ▸ hf), ?_⟩
+    refine ⟨_, .malloc hsi hv2 (by rw [← hvr.isScalar_eq]; exact hsc) hbud2 (hw ▸ ha) (hw ▸ hf), ?_⟩
     rw [hw]
     obtain ⟨hle, hst, hptr⟩ := hs.alloc_both .malloc .malloc (st.word v) addr fresh
     exact ⟨w.extend hs, hle, rfl, .cons hptr .nil, hst.setHeapReq (by rw [hs.base.heapReq]),
       fun b' hb hn => ⟨alloc_get?_lt _ _ _ _ _ hb, hs.extend_unmapped_left hb hn⟩,
       fun b hb hn => hs.extend_unmapped_right hb hn⟩
-  | exhausted hsi hv hbud =>
+  | exhausted hsi hv hsc hbud =>
     obtain ⟨v, hv2, hvr⟩ := evalOp_rel he hv
     have hw := hvr.word_eq hs.base
-    refine ⟨_, .exhausted hsi hv2 ?_, rfl⟩
+    refine ⟨_, .exhausted hsi hv2 (by rw [← hvr.isScalar_eq]; exact hsc) ?_, rfl⟩
     rw [← hw, ← hs.base.heapReq]
     exact hbud
 

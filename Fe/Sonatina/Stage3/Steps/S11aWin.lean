@@ -223,9 +223,14 @@ theorem exec_add {e : HEnv} {vB vA b off : Nat} {rest : List HStmt} {st : H.Stat
   exact hr
 
 theorem range_ptr {st : H.State} {b o len n : Nat} {blk : H.MemBlock} (hb : st.blocks[b]? = some blk)
-    (hsz : blk.size = n) (hlen : len ≠ 0) (hle : o + len ≤ n) :
+    (hsz : blk.size = n) (hlen : len ≠ 0) (hle : o + len ≤ n) (hlt : o + len < 2 ^ 256) :
     st.range (.ptr b o) len = some (.at b o) := by
-  simp [H.State.range, hlen, hb, hsz, hle]
+  unfold H.State.range
+  rw [if_neg hlen]
+  dsimp only
+  rw [hb]
+  dsimp only
+  rw [if_pos ⟨hsz ▸ hle, hlt⟩]
 
 theorem stepInst_mstore (e : HEnv) (st : H.State) {a b o : Nat} {w : Operand}
     (ha : e[a]? = some (.ptr b o)) (hr : st.range (.ptr b o) 32 = some (.at b o)) :
@@ -243,11 +248,11 @@ theorem stepInst_mstore (e : HEnv) (st : H.State) {a b o : Nat} {w : Operand}
 theorem exec_mstore {e : HEnv} {a b o n : Nat} {blk : H.MemBlock} {w : Operand}
     {rest : List HStmt} {st : H.State} {o' : BOut H.Val H.State H.Outcome}
     (ha : e[a]? = some (.ptr b o)) (hb : st.blocks[b]? = some blk) (hsz : blk.size = n)
-    (hle : o + 32 ≤ n)
+    (hle : o + 32 ≤ n) (hn : n < 2 ^ 256)
     (h : ExecBodyO (HLang c I) C e (⟨[], .base (.mstore (.var a) w (.int 256))⟩ :: rest) st o') :
     ∃ v, H.evalOp e w = some v ∧ v.fits (.int 256) = true ∧
       ExecBodyO (HLang c I) C e rest (st.write (.at b o) v.cells) o' := by
-  have hr : st.range (.ptr b o) 32 = some (.at b o) := range_ptr hb hsz (by decide) hle
+  have hr : st.range (.ptr b o) 32 = some (.at b o) := range_ptr hb hsz (by decide) hle (Nat.lt_of_le_of_lt hle hn)
   rcases stepInst_mstore (c := c) (I := I) e st (w := w) ha hr with
     ⟨v, hw, hf, hstep⟩ | hstuck
   · obtain ⟨vals, st₂, e₁, hi, hbd, hrest⟩ := exec_stmt_ok (c := c) (I := I) (by simp) (by simp)
@@ -275,13 +280,13 @@ theorem stepInst_keccak (e : HEnv) (st : H.State) {vB b k : Nat} (he : e[vB]? = 
 
 theorem exec_keccak {e : HEnv} {vB vD b k : Nat} {blk : H.MemBlock} {rest : List HStmt}
     {st : H.State} {o' : BOut H.Val H.State H.Outcome} (he : e[vB]? = some (.ptr b 0))
-    (hb : st.blocks[b]? = some blk) (hk : k ≠ 0) (hle : k ≤ blk.size)
+    (hb : st.blocks[b]? = some blk) (hk : k ≠ 0) (hle : k ≤ blk.size) (hn : k < 2 ^ 256)
     (h : ExecBodyO (HLang c I) C e
       (⟨[(vD, .int 256)], .base (.evm .keccak256 [.var vB, .imm 256 k])⟩ :: rest) st o') :
     ExecBodyO (HLang c I) C
       (e.insert vD (.int 256 (fromByteArrayBigEndian (KEC (st.bytes (.at b 0) k)) % 2 ^ 256)))
       rest st o' := by
-  have hr : st.range (.ptr b 0) k = some (.at b 0) := range_ptr hb rfl hk (by omega)
+  have hr : st.range (.ptr b 0) k = some (.at b 0) := range_ptr hb rfl hk (by omega) (by omega)
   obtain ⟨vals, st₂, e₁, hi, hbd, hrest⟩ := exec_stmt_ok (c := c) (I := I) (by simp) (by simp)
     (by simp) (.inl ⟨_, _, stepInst_keccak e st he hr⟩) h
   have hi' := (stepInst_keccak (c := c) (I := I) e st he hr).symm.trans hi
@@ -504,7 +509,7 @@ theorem storeStmts_run {vB b n : Nat} (ws : List Operand) :
       rw [hoff] at h1
       have he1 : (e.insert vA (.ptr b (32 * i)))[vA]? = some (.ptr b (32 * i)) := by
         simp
-      obtain ⟨v, hw, hfit, h2⟩ := exec_mstore he1 hb hsz (by omega) h1
+      obtain ⟨v, hw, hfit, h2⟩ := exec_mstore he1 hb hsz (by omega) hn h1
       have hvA : vB ≠ vA := fun hh => hvB (by rw [hh]; exact List.mem_cons_self ..)
       have hwA : ∀ w' ∈ ws, ∀ y ∈ w'.ids, y ≠ vA := fun w' hw' y hy hh =>
         (hwv w' (List.mem_cons_of_mem _ hw') y hy).2 (by rw [hh]; exact List.mem_cons_self ..)
@@ -561,7 +566,7 @@ theorem window_run {ws : List Operand} {vP vB vD : Nat} {vAs : List Nat} {rest :
         some ⟨(ws'.length + 1) * 32, (fresh.map H.MByte.byte).toArray, addr, .alloca⟩ := by
       rw [alloc_get?]; simp
     obtain ⟨v₀, hw₀, hfit₀, h3⟩ := exec_mstore (n := (ws'.length + 1) * 32) he₂ hblk rfl
-      (by omega) h2
+      (by omega) hlt h2
     obtain ⟨vs'', e₃, hmap, hscs, henv, h4⟩ := storeStmts_run (b := st.blocks.size)
       (n := (ws'.length + 1) * 32) ws' 1 vAs _ _ _ _ _ (by omega) he₂ (write_blk hblk) rfl
       (by simp only [writeBlk, foldl_set_size]; simp [hf]) (by omega) hlt
@@ -571,7 +576,7 @@ theorem window_run {ws : List Operand} {vP vB vD : Nat} {vAs : List Nat} {rest :
     obtain ⟨blk₃, hb₃, hsz₃, -⟩ := chainSt_blk st.blocks.size vs'' 1 _ _ (write_blk hblk)
     have he₃ : e₃[vB]? = some (.ptr st.blocks.size 0) := by
       rw [henv vB hnB, he₂]
-    have h5 := exec_keccak he₃ hb₃ (by omega) (by simp only [writeBlk] at hsz₃; omega) h4
+    have h5 := exec_keccak he₃ hb₃ (by omega) (by simp only [writeBlk] at hsz₃; omega) (by omega) h4
     have hwP : ∀ w ∈ w₀ :: ws', ∀ y ∈ w.ids, y ≠ vP := fun w hw y hy => (hwv w hw y hy).1
     have hwB : ∀ w ∈ w₀ :: ws', ∀ y ∈ w.ids, y ≠ vB := fun w hw y hy => (hwv w hw y hy).2.1
     have hwB' : ∀ w ∈ ws', ∀ y ∈ w.ids, y ≠ vB := fun w hw y hy =>

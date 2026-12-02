@@ -117,7 +117,8 @@ def runBody (P : HSection) (O : Oracle) (I : ExecutionEnv) (f : HFunc) (bid : Na
       | none => .stuck s!"an operand with no value at {at_}"
       | some v =>
         let n := st.word v
-        if heapBudget ≤ st.heapReq + align32 n then .halt .exhausted at_
+        if !v.isScalar then .stuck s!"an aggregate operand of a scalar instruction at {at_}"
+        else if heapBudget ≤ st.heapReq + align32 n then .halt .exhausted at_
         else
           let info : AllocInfo := ⟨f.name, s.site, .malloc, n, st.blocks.size, st.heapReq⟩
           let addr := O.addr info
@@ -243,8 +244,12 @@ theorem runH_sound (P : HSection) (O : Oracle) (I : ExecutionEnv) :
           | none => simp [RRes.Sound]
           | some v =>
             dsimp only
+            by_cases hsc : v.isScalar = true
+            swap
+            · simp [hsc, RRes.Sound]
+            simp only [hsc, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
             by_cases hbud : heapBudget ≤ st.heapReq + align32 (st.word v)
-            · rw [if_pos hbud]; simpa [RRes.Sound] using ExecBody.exhausted hs hv hbud
+            · rw [if_pos hbud]; simpa [RRes.Sound] using ExecBody.exhausted hs hv hsc hbud
             · rw [if_neg hbud]
               have hbud' := Nat.lt_of_not_le hbud
               generalize hi : (⟨f.name, s.site, .malloc, st.word v, st.blocks.size, st.heapReq⟩ :
@@ -256,8 +261,8 @@ theorem runH_sound (P : HSection) (O : Oracle) (I : ExecutionEnv) :
                 | some env' =>
                   dsimp only
                   exact (ihBody f bid (k + 1) env' rest _).mono
-                    (fun _ h => ExecBody.malloc hs hv hbud' ha.1 (by simp) hb h)
-                    (fun _ h => ExecBody.malloc hs hv hbud' ha.1 (by simp) hb h)
+                    (fun _ h => ExecBody.malloc hs hv hsc hbud' ha.1 (by simp) hb h)
+                    (fun _ h => ExecBody.malloc hs hv hsc hbud' ha.1 (by simp) hb h)
               · rw [if_neg ha]; simp [RRes.Sound]
         | call callee args =>
           have hs := HInst.special_call hsp

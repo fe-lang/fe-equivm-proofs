@@ -3,6 +3,7 @@ import FeModel
 import Fe.Sonatina.Stage3.Place.Globals
 import Fe.Sonatina.Stage3.Steps.S13
 import Fe.Sonatina.Stage3.Steps.Slice3a
+import Fe.Sonatina.Stage3.Steps.Slice3b
 import Fe.Sonatina.Stage3.Steps.S11a
 import Fe.Sonatina.Cfg.InjH
 import Fe.Sonatina.Cfg.InjW
@@ -26,7 +27,8 @@ refinement, `Fe.EVM.RefinesOnFut.toH`, `Fe.EVM.RefinesDeployFut.toH`; Stage 3 Sl
 `slice1_deploy_runtime` and `slice1_deploy_code`, and its instances' `refines_bin` and
 `deploy_code` for FeConstant and FeERC20; Slice 2a's `S13.check_sound`, `slice2_sound` and
 `slice2_deploy_code`, and Slice 3a's `Pre.check_sound`, `slice3a_sound`, `slice3a_deploy_code`,
-`Pre.globalsRead_before` and `slice3a_globalsRead`; Stage 3's `embedsGlobals_read` and its parts `globalsRead_of_embeds`,
+`Pre.globalsRead_before` and `slice3a_globalsRead`, and Slice 3b's `Mem.check_sound`, `slice3b_sound`,
+`slice3b_deploy_code`, `Mem.globalsRead_before` and `slice3b_globalsRead`; Stage 3's `embedsGlobals_read` and its parts `globalsRead_of_embeds`,
 `embedsGlobalsAt_read` and `globalsRead_window`, and `S13.globalsRead_of_check` with its section form
 `S13.secCheck_globalsRead`, which carry the sections' read globals across the edge split;
 the entry-level step lemma `secRefinesH_of_funcSim`, the fundamental law `fundInjSub` of the memory
@@ -40,12 +42,13 @@ identity instance `secRefinesH_refl_injW`; S11a's (`keccak_words`)
 `execBody_inv`, `prefix_inv`, `blockInv_of_point`, `oneBlock_inv`, `reaches_inv`, `blockInv_run`, `stmt_uses`,
 `term_uses`, `phi_operand` and `decl_unique`; and the second mini-ADCE built on them,
 `Cfg.rmD_stepRefines`; and the facts about aggregates in memory a memory-legalization proof calls,
-`Val.fitsIn_cells_length`, `Val.zeroOf_cells`, `cells_int_zero`, `State.loadTy_write`, `write_append`
-and `zeroOf_write_eq_memzero`; the windows of the memory legalization (`MemLeg`, tier 1b):
-`writeLeaves_eq`, `writeLeaves_private`, `writeLeaves_mapped`, `cellsAt_writeLeaves`,
-`storeAll_run`, `loadStmts_run` and `stepInst_mstore_agg`, and the dominance facts its proof calls,
-`Cfg.DefinedH.no_clobber_stmt`, `no_clobber_phi`, `domAt_succ`, `domAt_edge` and
-`no_domAt_entry`).  Run:
+`Val.fitsIn_cells_length`, `Val.zeroOf_cells`, `cells_int_zero`, `State.loadTy_write`, `write_append`,
+`zeroOf_write_eq_memzero`, `Ty.hType_sizeOf`, `Ty.hType_zeroOf`, `State.loadTy_of_cells`,
+`Val.zeroOf_fitsIn`, `State.loadTy_fitsIn` and `State.range_no_wrap`; the windows of the memory
+legalization (`MemLeg`, tier 1b): `writeLeaves_eq`, `writeLeaves_private`, `writeLeaves_mapped`,
+`cellsAt_writeLeaves`, `storeAll_run`, `loadStmts_run` and `stepInst_mstore_agg`, and the dominance
+facts its proof calls, `Cfg.DefinedH.no_clobber_stmt`, `no_clobber_phi`, `domAt_succ`, `domAt_edge`
+and `no_domAt_entry`).  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -62,8 +65,8 @@ open Lean
     "slice1_deploy_runtime", "slice1_deploy_code", "slice2_sound", "slice2_deploy_code",
     "globalsRead_of_embeds", "embedsGlobalsAt_read", "embedsGlobals_read", "globalsRead_window",
     "globalsRead_of_check", "secCheck_globalsRead", "slice3a_sound", "slice3a_deploy_code",
-    "globalsRead_before", "slice3a_globalsRead", "secRefinesH_of_funcSim", "fundInjSub",
-    "secRefinesH_refl_inj", "fundInjW", "injW_call", "hstep_relW_frame", "secRefinesH_refl_injW"]
+    "globalsRead_before", "slice3a_globalsRead", "slice3b_sound", "slice3b_deploy_code",
+    "slice3b_globalsRead", "secRefinesH_of_funcSim", "fundInjSub", "secRefinesH_refl_inj", "fundInjW", "injW_call", "hstep_relW_frame", "secRefinesH_refl_injW"]
   let capstones := (← getEnv).constants.toList.filterMap fun (n, _) =>
     let last := n.lastComponentAsString
     let has (part : String) := (last.splitOn part).length > 1
@@ -87,6 +90,9 @@ open Lean
           ``Fe.Sonatina.H.Val.fitsIn_cells_length, ``Fe.Sonatina.H.Val.zeroOf_cells,
           ``Fe.Sonatina.H.cells_int_zero, ``Fe.Sonatina.H.State.loadTy_write,
           ``Fe.Sonatina.H.write_append, ``Fe.Sonatina.H.zeroOf_write_eq_memzero,
+          ``Fe.Sonatina.H.Ty.hType_sizeOf, ``Fe.Sonatina.H.Ty.hType_zeroOf,
+          ``Fe.Sonatina.H.State.loadTy_of_cells, ``Fe.Sonatina.H.Val.zeroOf_fitsIn,
+          ``Fe.Sonatina.H.State.loadTy_fitsIn, ``Fe.Sonatina.H.State.range_no_wrap,
           ``Fe.Sonatina.Stage3.Place.MemLeg.writeLeaves_eq,
           ``Fe.Sonatina.Stage3.Place.MemLeg.writeLeaves_private,
           ``Fe.Sonatina.Stage3.Place.MemLeg.writeLeaves_mapped,

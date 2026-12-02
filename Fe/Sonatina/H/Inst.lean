@@ -24,7 +24,7 @@ operand computes on the operand's word (`State.word`) and gives an integer (`bin
 on the address words chosen.
 
 **Memory** (§3.4): an access of `len > 0` bytes resolves through `State.range`; an access
-outside a block, or through an integer, is `ub`.  An instruction decides the failures it has
+outside a block, through an integer, or reaching `2 ^ 256` (it would wrap the address space) is `ub`.  An instruction decides the failures it has
 besides memory first, in the order the model library (`Fe/EVM/World.lean`,
 `Fe/EVM/Calls.lean`) and the EVM decide them, and resolves its ranges after (review 24, M2;
 `I3` in `H/Sem.lean` lists the order of each instruction).  `evm_mcopy` copies cells,
@@ -42,9 +42,11 @@ with the 36 bytes of its operands (`revertWordData`); neither touches memory.
 **Aggregates**: `agg.make` builds a struct or array value from operands and `zero.T` fields (field
 count and types checked against the type), constant-index `extract_value` projects a field, an
 aggregate `phi` binds one (`enter`, `bindVals` check it with `Val.fitsIn`), and an aggregate `mload`
-and `mstore` read and write it leaf by leaf at the layout of `sizeOf` and `gep`.  An aggregate
-operand of any other instruction or of a terminator is `stuck` (`Val.isScalar`), as is an aggregate
-returned or passed to a callee's parameter of a scalar type.
+and `mstore` read and write it leaf by leaf at the layout of `sizeOf` and `gep`.  The types are
+those of `Ty.hType`, which have a size and a zero (`Ty.hType_sizeOf`, `Ty.hType_zeroOf`): an array's
+element type counts whatever the length.  An aggregate operand of any other instruction (`evm_malloc`,
+which the relation runs, included) or of a terminator is `stuck` (`Val.isScalar`), as is an
+aggregate returned or passed to a callee's parameter of a scalar type.
 
 **Not in H** (§3.6): `evm_msize`, `get_function_ptr`, generic `udiv`/`sdiv`/`umod`/`smod`
 (outside the subset on EVM), `insert_value`, `extract_value` with a value index: each is `stuck`.  `unreachable` and `evm_invalid`

@@ -110,7 +110,7 @@ theorem execBody_one {P : HSection} {I : Fe.EVM.Env} {envH envH' : HEnv} {s : HS
   cases h with
   | step hi hb hr => cases hr; exact ⟨_, hb, Or.inl hi⟩
   | alloca hs _ _ _ hb hr => cases hr; exact ⟨_, hb, Or.inr (Or.inl ⟨_, hs⟩)⟩
-  | malloc hs _ _ _ _ hb hr => cases hr; exact ⟨_, hb, Or.inr (Or.inr (Or.inl ⟨_, hs⟩))⟩
+  | malloc hs _ _ _ _ _ hb hr => cases hr; exact ⟨_, hb, Or.inr (Or.inr (Or.inl ⟨_, hs⟩))⟩
   | call hs _ _ hb hr => cases hr; exact ⟨_, hb, Or.inr (Or.inr (Or.inr ⟨_, _, hs⟩))⟩
 
 theorem foldl_insert_find {y : Nat} {v : H.Val} :
