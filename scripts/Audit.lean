@@ -12,6 +12,7 @@ import Fe.Sonatina.Cfg.MiniAdceD
 import Fe.Sonatina.Cfg.AggFacts
 import Fe.Sonatina.Cfg.DomFacts
 import Fe.Sonatina.Stage3.Steps.MemLegSound
+import Fe.Sonatina.Stage3.Steps.S13ExamplesBin
 /-! Prints the axioms each capstone theorem depends on, in order of name, counting the
 `native_decide` evaluations instead of listing them.  The capstones are each contract's Stele certificate
 (`fe…ContractCorrect`), the refinement certificates (`fe…Refines…`), the conservation theorems
@@ -25,7 +26,8 @@ and `kb_point`, and the handover semantics' `runH_sound`, `runRuntime_sound`,
 refinement, `Fe.EVM.RefinesOnFut.toH`, `Fe.EVM.RefinesDeployFut.toH`; Stage 3 Slice 1's
 `place_lower_sound`, `place_sidecar_sound` and `slice1_sound`, with the deployed code
 `slice1_deploy_runtime` and `slice1_deploy_code`, and its instances' `refines_bin` and
-`deploy_code` for FeConstant and FeERC20; Slice 2a's `S13.check_sound`, `slice2_sound` and
+`deploy_code` for FeConstant and FeERC20, and `S13.Examples.FeConstant.refines_bin_h00` (FeConstant's
+bytes to the IR before its memory legalization); Slice 2a's `S13.check_sound`, `slice2_sound` and
 `slice2_deploy_code`, and Slice 3a's `Pre.check_sound`, `slice3a_sound`, `slice3a_deploy_code`,
 `Pre.globalsRead_before` and `slice3a_globalsRead`, and Slice 3b's `Mem.check_sound`, `slice3b_sound`,
 `slice3b_deploy_code`, `Mem.globalsRead_before` and `slice3b_globalsRead`; Stage 3's `embedsGlobals_read` and its parts `globalsRead_of_embeds`,
@@ -111,7 +113,8 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.refines_bin,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.deploy_code,
           ``Fe.Sonatina.Stage3.Place.Examples.FeERC20.refines_bin,
-          ``Fe.Sonatina.Stage3.Place.Examples.FeERC20.deploy_code].contains n then
+          ``Fe.Sonatina.Stage3.Place.Examples.FeERC20.deploy_code,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.refines_bin_h00].contains n then
       some n
     else none
   for n in capstones.toArray.qsort (fun a b => a.toString < b.toString) do
