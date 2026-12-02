@@ -759,17 +759,28 @@ theorem way_not_halt {e : Exit} {cond : Expr} {taken : Bool} {w : Way}
     (h : e.way cond taken = some w) (op : Operation) (args : List Expr) : e ≠ .halt op args := by
   rintro rfl; simp [Exit.way] at h
 
+/-- A conditional jump that narrows the exit narrows a `br_table`. -/
+theorem way_exit_table {e e' : Exit} {cond : Expr} {taken : Bool}
+    (h : e.way cond taken = some (.exit e')) :
+    ∃ s default cases ruled, e' = .table s default cases ruled := by
+  unfold Exit.way at h
+  split at h
+  · unfold Way.constant at h; split_ifs at h <;> cases h
+  · unfold Way.constant at h; split_ifs at h <;> cases h
+  · unfold Way.constant at h; split_ifs at h <;> cases h
+  · split_ifs at h <;> cases h
+  · split at h
+    · split_ifs at h
+      · simp at h
+      · cases h; exact ⟨_, _, _, _, rfl⟩
+    · cases h
+  · cases h
+
 theorem way_exit_not_halt {e e' : Exit} {cond : Expr} {taken : Bool}
     (h : e.way cond taken = some (.exit e')) (op : Operation) (args : List Expr) :
     e' ≠ .halt op args := by
-  rintro rfl
-  unfold Exit.way at h
-  split at h
-  · split at h <;> (try split_ifs at h) <;> simp at h
-  · split at h
-    · split_ifs at h <;> simp at h
-    · cases h
-  · cases h
+  obtain ⟨_, _, _, _, rfl⟩ := way_exit_table h
+  intro h'; cases h'
 
 theorem ne_zero_toNat (a : UInt256) : (a != ⟨0⟩) = (a.toNat != 0) := by
   obtain ⟨⟨a, ha⟩⟩ := a
@@ -810,14 +821,8 @@ theorem isJump_of_way {code tail : ByteArray} {I : ExecutionEnv} {ρ : Nat → U
 /-- A conditional jump's narrowed exit is a jump's. -/
 theorem way_exit_isJump {e e' : Exit} {cond : Expr} {taken : Bool}
     (h : e.way cond taken = some (.exit e')) : e'.IsJump := by
-  unfold Exit.way at h
-  split at h
-  · split at h <;> (try split_ifs at h) <;> simp at h
-  · split at h
-    · split_ifs at h <;> simp at h
-      cases h; trivial
-    · cases h
-  · cases h
+  obtain ⟨_, _, _, _, rfl⟩ := way_exit_table h
+  trivial
 
 /-- The block lemma: a path of block `b`'s bytes that `run` accepts ends from a state where it
     is as the block's exit `e0` and events say, the words below its stack `B`. -/
