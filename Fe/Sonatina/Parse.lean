@@ -39,7 +39,7 @@ optimization and a section's IR before machine lowering are `none` where they ar
 subset, and a model of either level is then stuck.
 
 `parseMachineSteps` reads a section lowering's record of machine steps (`machine_steps`, design
-§3.1), which versions 5 and 9 have in every section's lowering and version 4 in none.  It reads
+§3.1), which versions 5 and 11 have in every section's lowering and version 4 in none.  It reads
 the record strictly: every key the writer (`SidecarMachineSteps` of Fe's `sidecar.rs`) writes must
 be there, a key it does not write is an error, and so are a step kind outside `StepKind.all`, a
 `profile` outside `profiles` and a function twice in the lowered functions or in one step.  Each
@@ -904,9 +904,13 @@ def parseSectionModule (text : String) : P Module := do
     (`parseMachineSteps`), 6 the placement record (`Place.readPlacement`), 7 the record of the
     steps before the last edge split (`pre_machine_steps`), 8 makes that record five passes: the
     four before the split as well as the split, and 9 nine passes: the four of the memory
-    legalization in front (`Stage3/Steps/S13Read.lean`).  Versions 6, 7 and 8 are no longer read:
-    the chain's Stage 3 reads version 9 only. -/
-def sidecarVersions : List Nat := [4, 5, 9]
+    legalization in front (`Stage3/Steps/S13Read.lean`), and 10 makes the `CfgCleanup` that ends each
+    run of the dead code elimination in the memory legalization (`mem_cleanup`) a step of its own,
+    `mem_cfg_cleanup`, and 11 starts the record when the section's functions are selected and puts the
+    sixteen passes of the EVM pipeline before the memory legalization in front (`start_decls`, a new
+    `lowered`, the keys `decls`, `added` and `removed` of every pass).  Versions 6 to 10 are no longer read:
+    the chain's Stage 3 reads version 11 only. -/
+def sidecarVersions : List Nat := [4, 5, 11]
 
 /-- The keys of a sidecar's JSON object, as `fe build --emit sidecar` writes them (`sidecar.rs`):
     every sidecar of corpus v16 and every fixture has exactly these, and the readers reject any
@@ -920,12 +924,12 @@ def sectionKeys : List String := ["name", "bytecode", "symbols", "lowering"]
 def symbolKeys : List String := ["symbol", "offset", "size"]
 
 /-- The keys of a section's `lowering` in a sidecar of `version` (one of `sidecarVersions`): version
-    5 adds `machine_steps` to version 4's, and 9 adds the placement record's `fixed_slot_spills`
+    5 adds `machine_steps` to version 4's, and 11 adds the placement record's `fixed_slot_spills`
     and `pre_machine_steps`. -/
 def loweringKeys (version : Nat) : List String :=
   ["code_size", "arena_base", "dyn_base", "entry_free_ptr", "funcs", "units", "redirects",
    "source_ir", "machine_ir"] ++ (if version ≥ 5 then ["machine_steps"] else [])
-    ++ (if version ≥ 9 then ["fixed_slot_spills", "pre_machine_steps"] else [])
+    ++ (if version ≥ 11 then ["fixed_slot_spills", "pre_machine_steps"] else [])
 
 /-- The symbol table of a sidecar's section `s`, as `(symbol, offset, size)`: each entry has the
     keys of `symbolKeys`, and no symbol is there twice (`lookup` finds the first). -/
@@ -952,11 +956,11 @@ def sidecarSections (json : Json) : P (Nat × Array Json) := do
     "a section"
   return (version, sections)
 
-/-- A section's lowering, in a sidecar of version `version`: versions 5 and 9 have a record of
+/-- A section's lowering, in a sidecar of version `version`: versions 5 and 11 have a record of
     machine steps (`machine_steps`), which must be there and be read, version 4 none, whose
     lowering then has the empty record.  The lowering has exactly the keys of `loweringKeys`.
-    Version 9's placement record is read by
-    `Place.readPlacement` (`Stage3/Place/Read.lean`), and its record of the nine passes before the
+    Version 11's placement record is read by
+    `Place.readPlacement` (`Stage3/Place/Read.lean`), and its record of the 25 passes before the
     section's `source_ir` (`pre_machine_steps`) by `Stage3/Steps/S13Read.lean`, not here. -/
 def parseLowering (version : Nat) (json : Json) : P Lowering := do
   let funcs ← (← json.getObjValAs? (Array Json) "funcs").toList.mapM fun f => do

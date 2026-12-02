@@ -5,9 +5,9 @@ import Fe.Sonatina.Stage3.Steps.Tunnel
 # `Cfg.checkTunnelH` on the pairs of a corpus (`s3/cfgsteps`)
 
 `lake lean scripts/TunnelCount.lean -- --run scripts/TunnelCount.lean ROOT…`: for each sidecar
-(`*.sidecar.json`, version 9 or 10) under each `ROOT`, each section's `pre_machine_steps` is walked
-(`lowered`, then the passes `legalize_edge_split`, `mem_legalize` and `mem_cleanup` in order, the shapes
-of their snapshots checked by `parseRawSnap`, their texts read by `RawSnap.read`), and the function
+(`*.sidecar.json`, version 11) under each `ROOT`, each section's `pre_machine_steps` is walked
+(the early passes composed over `lowered`, then the passes `legalize_edge_split`, `mem_legalize` and
+`mem_cleanup` in order: `parsePreSteps` reads and checks the record, and `RawSnap.read` the texts), and the function
 pairs are tested with `Cfg.checkTunnelH`:
 
 - per step kind of `mem_cleanup` (`dead_slots`, `mem_adce`, `mem_cfg_cleanup`): each function a step
@@ -74,27 +74,13 @@ def Tallies.add (ts : Tallies) (kind : String) (f f' : HFunc) : Tallies :=
 def Tallies.unreadable (ts : Tallies) (kind : String) : Tallies :=
   ts.map fun (k, t) => if k == kind then (k, { t with unreadable := t.unreadable + 1 }) else (k, t)
 
-/-- The snapshots of a pass: its steps, each as its kind and its snapshots. -/
-def passSnaps (pass : Json) : Except String (List (String × List RawSnap)) := do
-  (← pass.getObjValAs? (Array Json) "steps").toList.mapM fun st => do
-    let k ← st.getObjValAs? String "kind"
-    let outs ← (← st.getObjValAs? (Array Json) "funcs").toList.mapM fun fs => do
-      parseRawSnap "snapshot" (← fs.getObjVal? "out")
-    return (k, outs)
-
 /-- The tallies of one section: each step of `mem_cleanup` and the composite step. -/
 def sectionTallies (sec : Json) : Except String Tallies := do
-  let pre ← (← sec.getObjVal? "lowering").getObjVal? "pre_machine_steps"
-  let lowered ← (← pre.getObjValAs? (Array Json) "lowered").toList.mapM (parseRawSnap "lowered")
-  let passes := (← pre.getObjValAs? (Array Json) "passes").toList
-  let some les := passes[0]? | throw "no passes"
-  let some ml := passes[1]? | throw "no passes"
-  let some mc := passes[2]? | throw "no passes"
-  let (les, ml, mc) := (← passSnaps les, ← passSnaps ml, ← passSnaps mc)
+  let pre ← parsePreSteps (← (← sec.getObjVal? "lowering").getObjVal? "pre_machine_steps")
+  let (lowered, les, ml, mc) := (pre.mem.lowered, pre.mem.legalizeEdgeSplit, pre.mem.memLegalize, pre.mem.memCleanup)
   let upd (cur : List RawSnap) (o : RawSnap) : List RawSnap := cur.map fun g => if g.name == o.name then o else g
-  let afterLes := les.flatMap (·.2) |>.foldl upd lowered
-  let mut cur := afterLes
-  for (_, outs) in ml do cur := outs.foldl upd cur
+  let afterLes := les.foldl upd lowered
+  let mut cur := ml.foldl upd afterLes
   let mut ts := Tallies.empty
   for (k, outs) in mc do
     for o in outs do
@@ -105,7 +91,7 @@ def sectionTallies (sec : Json) : Except String Tallies := do
         | .ok f, .ok f' => ts := ts.add k f f'
         | _, _ => ts := ts.unreadable k
       cur := upd cur o
-  let listed := (ml ++ mc).flatMap (·.2.map (·.name))
+  let listed := ml.map (·.name) ++ mc.flatMap (·.2.map (·.name))
   for g in cur do
     if listed.contains g.name then
       let before : Except String HFunc := match afterLes.find? (·.name == g.name) with

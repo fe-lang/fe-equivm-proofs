@@ -1,7 +1,8 @@
 import Fe.Sonatina.Stage3.Steps.S11a
 import Fe.Sonatina.H.Parse
+import Fe.Sonatina.Stage3.Steps.PreJson
 
-/-! Counts the `keccak_words` steps of sidecars (version 9) that `S11a.checkFunc` accepts: the
+/-! Counts the `keccak_words` steps of sidecars (version 11) that `S11a.checkFunc` accepts: the
 function of each step as `pre_machine_steps` has it before the pass and the pass's output. -/
 
 open Lean Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place
@@ -22,11 +23,8 @@ def main (args : List String) : IO UInt32 := do
     for sec in secs do
       let some low := (sec.getObjVal? "lowering").toOption | continue
       let some pre := (low.getObjVal? "pre_machine_steps").toOption | continue
-      let lowered ← IO.ofExcept (pre.getObjValAs? (Array Json) "lowered")
-      let mut cur : List (String × String) := []
-      for f in lowered do
-        cur := (← IO.ofExcept (f.getObjValAs? String "func"), ← IO.ofExcept (f.getObjValAs? String "text")) :: cur
-      let passes ← IO.ofExcept (pre.getObjValAs? (Array Json) "passes")
+      let mut cur : List (String × String) := (← IO.ofExcept (Fe.Sonatina.Stage3.Place.PreJson.startTexts pre)).reverse
+      let passes ← IO.ofExcept (Fe.Sonatina.Stage3.Place.PreJson.laterPasses pre)
       for p in passes do
         let kind ← IO.ofExcept (p.getObjValAs? String "kind")
         let steps ← IO.ofExcept (p.getObjValAs? (Array Json) "steps")

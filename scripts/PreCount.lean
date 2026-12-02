@@ -5,7 +5,7 @@ import Fe.Sonatina.Stage3.Steps.S13Why
 # `Pre.check` on a corpus
 
 `lake lean scripts/PreCount.lean -- --run scripts/PreCount.lean ROOT…`: for each sidecar
-(`*.sidecar.json`, version 9) under each `ROOT`, read the record of the four passes before the last
+(`*.sidecar.json`, version 11) under each `ROOT`, read the record of the four passes before the last
 edge split (`S13.objectsOf`) and run `Pre.check` on it.  Prints one line per sidecar,
 `path<TAB>verdict<TAB>pass<TAB>section<TAB>function<TAB>functions per pass`, where the verdict is
 `accepted`, `rejected` (`pass`, `section` and `function` are the first the checks refuse,

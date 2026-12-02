@@ -4,7 +4,7 @@ import Fe.Sonatina.Stage3.Place.Sidecar
 /-!
 # Tests of the S14 check
 
-Real sections of corpus v16 (`-O0`, sidecar version 9), under the placement records the compiler
+Real sections of corpus v18 (`-O0`, sidecar version 11), under the placement records the compiler
 wrote into their sidecars, checked in the kernel, with mutants of the parsed records; `placeCheck`
 of a real sidecar whose modules declare another fixed memory limit or none; the reader of the
 record on small lowerings; and small hand-written sections, accepted, with a rejected mutant for each rule and
@@ -72,12 +72,14 @@ def placeCheckOf (text : String) : Except String Bool := do
   return s.placeCheck h rr ri
 
 -- FeConstant's sidecar declares the limit 0 in each of its five module texts (`ir`, and each
--- section's `source_ir` and `machine_ir`).  `placeCheck` accepts it, also with the limit written
+-- section's `source_ir` and `machine_ir`), and in the declarations of the early record (version 11:
+-- `start_decls` and the `decls` of the passes that changed them), which `placeCheck` does not read.
+-- `placeCheck` accepts it, also with the limit written
 -- in decimal, and rejects it with the limit `0x20` or with no declaration (the line removed).
 #eval show IO Unit from do
   let text ← IO.FS.readFile "Fe/Sonatina/Stage3/Place/Tests/FeConstant.O0.sidecar.json"
   let decl := "evm_fixed_memory_limit = 0x0\\n"
-  unless (text.splitOn decl).length == 6 do throw (IO.userError "expected five declarations")
+  unless (text.splitOn decl).length ≥ 6 do throw (IO.userError "expected five declarations at least")
   for (what, t, want) in [("0x0", text, true),
       ("0", text.replace decl "evm_fixed_memory_limit = 0\\n", true),
       ("0x20", text.replace decl "evm_fixed_memory_limit = 0x20\\n", false),
@@ -91,7 +93,7 @@ def placeCheckOf (text : String) : Except String Bool := do
 /-- JSON written with `'` for `"`. -/
 def q (s : String) : String := s.replace "'" "\""
 
-/-- A section lowering with one function `f`, as version 9 writes it, with the given `allocas`,
+/-- A section lowering with one function `f`, as version 11 writes it, with the given `allocas`,
     `mallocs` and `frame.stable`. -/
 def lowering (allocas mallocs stable : String) : String := q s!"
 \{'arena_base': 160, 'fixed_slot_spills': true, 'funcs': [\{'name': 'f',

@@ -5,12 +5,14 @@ import Fe.Sonatina.Stage3.Steps.Slice3a
 # Slice 3b: the memory legalization
 
 `slice3a_sound` takes the bytes to the handover object `r.before h` before `fold_fresh`.  The
-sidecar's record of the three steps of the memory legalization (`Mem.Rec`, `Mem.lean`) gives the
+sidecar's record of the four steps of the memory legalization (`Mem.Rec`, `Mem.lean`) gives the
 object `m.before (r.before h)` before it; `Mem.check m (r.before h)` accepts `legalize_edge_split`
 when `S13.checkUpdate` does (each function it lists is the function after it or its edge split), the
-composite step (`mem_legalize` with its cleanup) when `MemLeg.checkUpdate` does (tier 1b), and
-`raw_memory_cleanup` only when it changed nothing, so that its object is the one after it
-(`Pre.Changed.before_of_isEmpty`); `slice3b_sound` is `slice3a_sound` for the object before them.
+composite step (`mem_legalize` with its statement cleanup) when `MemLeg.checkUpdate` does (tier 1b),
+the `mem_cfg_cleanup` steps when `Tunnel.checkUpdate` does (each function they list is the function
+after them or has empty `jump` blocks removed), and `raw_memory_cleanup` only when it changed nothing,
+so that its object is the one after it (`Pre.Changed.before_of_isEmpty`); `slice3b_sound` is
+`slice3a_sound` for the object before them.
 Each step has its own soundness lemma, `checkX h c = true → ObjRefines (c.before h) h` for the
 object `h` after the step; `check_sound` chains them, so that the theorems keep their statements
 when a step gets a checker.
@@ -33,6 +35,10 @@ theorem checkMemLegalize_sound {h : H.Object} {c : Pre.Changed}
     (hc : checkMemLegalize h c = true) : ObjRefines (c.before h) h :=
   MemLeg.checkUpdate_sound hc
 
+theorem checkMemCfgCleanup_sound {h : H.Object} {c : Pre.Changed}
+    (hc : checkMemCfgCleanup h c = true) : ObjRefines (c.before h) h :=
+  Tunnel.checkUpdate_sound hc
+
 theorem checkRawMemoryCleanup_sound {h : H.Object} {c : Pre.Changed}
     (hc : checkRawMemoryCleanup h c = true) : ObjRefines (c.before h) h := by
   rw [Pre.Changed.before_of_isEmpty hc]
@@ -43,18 +49,19 @@ theorem checkRawMemoryCleanup_sound {h : H.Object} {c : Pre.Changed}
 theorem check_sound {m : Rec} {h₀ : H.Object} (hc : check m h₀ = true) :
     ObjRefines (m.before h₀) h₀ := by
   simp only [check, Bool.and_eq_true] at hc
-  obtain ⟨⟨h₁, h₂⟩, h₃⟩ := hc
+  obtain ⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩ := hc
   exact (checkLegalizeEdgeSplit_sound h₁).trans
-    ((checkMemLegalize_sound h₂).trans (checkRawMemoryCleanup_sound h₃))
+    ((checkMemLegalize_sound h₂).trans
+      ((checkMemCfgCleanup_sound h₃).trans (checkRawMemoryCleanup_sound h₄)))
 
 /-- A record with no step leaves the object as it was: the object before the memory legalization is
     the one before `fold_fresh`. -/
 theorem Rec.before_of_isEmpty {m : Rec} (hm : m.isEmpty = true) (h₀ : H.Object) :
     m.before h₀ = h₀ := by
   simp only [Rec.isEmpty, Bool.and_eq_true] at hm
-  obtain ⟨⟨h₁, h₂⟩, h₃⟩ := hm
+  obtain ⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩ := hm
   simp only [Rec.before, Pre.Changed.before_of_isEmpty h₁, Pre.Changed.before_of_isEmpty h₂,
-    Pre.Changed.before_of_isEmpty h₃]
+    Pre.Changed.before_of_isEmpty h₃, Pre.Changed.before_of_isEmpty h₄]
 
 /-- The code reads each global of `h₀`'s sections at its symbol, so it does those of `m.before h₀`:
     putting functions back keeps the globals, struct types and symbols (the three things
