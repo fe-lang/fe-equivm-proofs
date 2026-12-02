@@ -1,0 +1,221 @@
+import Fe.Sonatina.Stage3.Place.Globals
+
+/-!
+# Tests of `Sidecar.embedsGlobals`
+
+At the interpreter: FeConstant's sidecar as corpus v14 writes it at `-O0`
+(`Tests/FeConstant.O0.sidecar.json`), which has no global, with a global declared by a text in a
+section's module, its bytes after the section's bytecode, and its symbol in both symbol tables.
+Each mutant is rejected for the one reason it has, next to the twin that is accepted:
+
+- a data byte flipped, the symbol's offset moved, its size changed;
+- the initializer changed in the text, the global's type changed;
+- a `$sym` with no declaration;
+- a range past the end of the code, and one before the code size;
+- an `i1` global with a symbol (it has no encoding here), and one of `i8`, which has;
+- a symbol twice, one entry wrong (every entry is checked, not the first);
+- a section with no lowering (no code size);
+- the same in the init section.
+
+Accepted too: a declared global with no symbol (not emitted), two globals whose bytes overlap
+(Sonatina merges its synthetic `__sonatina_const_words_*` globals), a struct and an array of
+structs, the empty global, and one repeated at two offsets.
+-/
+
+namespace Fe.Sonatina.Stage3.Place.GlobalsTests
+
+open Lean Fe.Sonatina Fe.Sonatina.H
+
+def fail {α : Type} (msg : String) : IO α := throw (IO.userError msg)
+
+def fixture : String := "Fe/Sonatina/Stage3/Place/Tests/FeConstant.O0.sidecar.json"
+
+/-- The fixture's sidecar and handover object. -/
+def load : IO (Sidecar × H.Object) := do
+  let text ← IO.FS.readFile fixture
+  match Parse.parseSidecar text, H.Parse.objectOfSidecar text with
+  | .ok s, .ok h => pure (s, h)
+  | .error e, _ | _, .error e => fail e
+
+def setSection (s : Sidecar) (sec : String) (f : CodeSection → CodeSection) : Sidecar :=
+  { s with sections := s.sections.map fun c => if c.name == sec then f c else c }
+
+def setH (h : H.Object) (sec : String) (f : HSection → HSection) : H.Object :=
+  if sec == "init" then { h with init := f h.init } else { h with runtime := f h.runtime }
+
+/-- A section's module text: its declarations, then a function. -/
+def modText (decls : List String) : String :=
+  "\n".intercalate (["target = \"evm-ethereum-osaka\""] ++ decls ++
+    ["func private %main() {\n    block0:\n        evm_stop;\n}\n"])
+
+/-- What `embedsGlobals` says of the fixture with the declarations `decls` in section `sec`'s
+    module, `data` after the section's bytecode, and these entries `(symbol, offset past the
+    bytecode, size)` in both symbol tables.  `tweak n` edits the sidecar, `n` being the length of
+    the bytecode. -/
+def verdict (sec : String) (decls : List String) (data : List UInt8)
+    (syms : List (String × Nat × Nat)) (tweak : Nat → Sidecar → Sidecar := fun _ s => s) :
+    IO Bool := do
+  let (s, h) ← load
+  let some c := s.section? sec | fail s!"no section {sec}"
+  let n := c.bytecode.size
+  let some l := c.lowering | fail "no lowering"
+  unless l.codeSize ≤ n do fail "the fixture's code size is past its bytecode"
+  let m ← match H.Parse.parseSectionModule (modText decls) with
+    | .ok m => pure m
+    | .error e => fail s!"{decls}: {e}"
+  let tbl := syms.map fun (name, rel, size) => (name, n + rel, size)
+  let s' := tweak n <| setSection s sec fun c =>
+    { c with bytecode := c.bytecode ++ ⟨data.toArray⟩, symbols := c.symbols ++ tbl }
+  let h' := setH h sec fun hs =>
+    { hs with module := { hs.module with structs := hs.module.structs ++ m.structs,
+                                         globals := m.globals },
+              symbols := hs.symbols ++ tbl }
+  return s'.embedsGlobals h'
+
+def expect (what : String) (want : Bool) (got : IO Bool) : IO Unit := do
+  if (← got) != want then fail s!"{what}: {if want then "rejected" else "accepted"}"
+
+/-- Each case in each of the two sections. -/
+def eachSec (what : String) (want : Bool) (f : String → IO Bool) : IO Unit := do
+  for sec in ["runtime", "init"] do expect s!"{what} ({sec})" want (f sec)
+
+def g16 : String := "global private const [i16; 3] $g = [-2, 258, 0];"
+/-- The bytes of `g16`, and four bytes after them. -/
+def d16 : List UInt8 := [0xff, 0xfe, 0x01, 0x02, 0x00, 0x00, 0x11, 0x11, 0x11, 0x11]
+
+-- The fixture has no global, and its symbols (functions, the embed, `.`) are not globals.
+#eval show IO Unit from do
+  let (s, h) ← load
+  unless s.embedsGlobals h do fail "the fixture is rejected"
+
+-- A global that passes, in each section; its twins that pass.
+#eval show IO Unit from do
+  eachSec "a global" true fun sec => verdict sec [g16] d16 [("$g", 0, 6)]
+  -- not emitted: no symbol
+  eachSec "no symbol" true fun sec => verdict sec [g16] d16 []
+  eachSec "no data" true fun sec => verdict sec [g16] [] []
+  -- the empty global, at the end of the data and at its start
+  eachSec "empty array" true fun sec =>
+    verdict sec ["global private const [i8; 0] $e = [];"] d16 [("$e", 10, 0)]
+  eachSec "empty array at the start" true fun sec =>
+    verdict sec ["global private const [i8; 0] $e = [];"] d16 [("$e", 0, 0)]
+  -- two globals whose bytes overlap
+  eachSec "overlap" true fun sec =>
+    verdict sec [g16, "global private const [i8; 2] $h = [1, 2];"] d16 [("$g", 0, 6), ("$h", 2, 2)]
+  eachSec "the same global at two offsets" true fun sec =>
+    verdict sec [g16] (d16.take 6 ++ d16.take 6) [("$g", 0, 6), ("$g", 6, 6)]
+  -- a struct, a struct in an array, nested arrays
+  eachSec "a struct" true fun sec =>
+    verdict sec ["type @gs = {i8, i16};", "global private const @gs $s = {17, 8755};"]
+      [0x11, 0x22, 0x33] [("$s", 0, 3)]
+  eachSec "an array of structs" true fun sec =>
+    verdict sec ["type @gs = {i8, i16};", "global private const [@gs; 2] $s = [{1, 2}, {3, -1}];"]
+      [1, 0, 2, 3, 0xff, 0xff] [("$s", 0, 6)]
+  eachSec "nested arrays" true fun sec =>
+    verdict sec ["global private const [[i32; 2]; 2] $n = [[1, 2], [3, -4]];"]
+      [0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0xff, 0xff, 0xff, 0xfc] [("$n", 0, 16)]
+  eachSec "i8 where i1 is refused" true fun sec =>
+    verdict sec ["global private const [i8; 2] $g = [0, 1];"] [0, 1] [("$g", 0, 2)]
+
+-- A data byte flipped, in each byte; the symbol's offset moved; the size changed.
+#eval show IO Unit from do
+  for i in [0, 1, 2, 3, 4, 5] do
+    eachSec s!"byte {i} flipped" false fun sec =>
+      verdict sec [g16] (d16.set i (d16[i]! ^^^ 1)) [("$g", 0, 6)]
+  eachSec "offset moved by 1" false fun sec => verdict sec [g16] d16 [("$g", 1, 6)]
+  eachSec "offset moved by 4" false fun sec => verdict sec [g16] d16 [("$g", 4, 6)]
+  eachSec "size 5" false fun sec => verdict sec [g16] d16 [("$g", 0, 5)]
+  eachSec "size 7" false fun sec => verdict sec [g16] d16 [("$g", 0, 7)]
+  eachSec "size 0" false fun sec => verdict sec [g16] d16 [("$g", 0, 0)]
+
+-- The initializer changed in the text (the bytes are the old ones), and the type.
+#eval show IO Unit from do
+  eachSec "initializer: 258 to 259" false fun sec =>
+    verdict sec ["global private const [i16; 3] $g = [-2, 259, 0];"] d16 [("$g", 0, 6)]
+  eachSec "initializer: -2 to -1" false fun sec =>
+    verdict sec ["global private const [i16; 3] $g = [-1, 258, 0];"] d16 [("$g", 0, 6)]
+  eachSec "initializer: order" false fun sec =>
+    verdict sec ["global private const [i16; 3] $g = [258, -2, 0];"] d16 [("$g", 0, 6)]
+  -- `i32` has the same leaves and 12 bytes, not the symbol's 6
+  eachSec "type: i32" false fun sec =>
+    verdict sec ["global private const [i32; 3] $g = [-2, 258, 0];"] d16 [("$g", 0, 6)]
+  eachSec "type: i8 of the symbol's size, other bytes" false fun sec =>
+    verdict sec ["global private const [i8; 6] $g = [-1, -2, 1, 2, 0, 1];"] d16 [("$g", 0, 6)]
+  -- the same six bytes as `[i8; 6]` are the bytes of `g16`, which is not a fault
+  eachSec "type: i8 with the same bytes" true fun sec =>
+    verdict sec ["global private const [i8; 6] $g = [-1, -2, 1, 2, 0, 0];"] d16 [("$g", 0, 6)]
+
+-- A symbol with no declaration; a declaration of another name.
+#eval show IO Unit from do
+  eachSec "$sym with no declaration" false fun sec =>
+    verdict sec [g16] d16 [("$g", 0, 6), ("$h", 0, 6)]
+  eachSec "$sym with no declaration at all" false fun sec => verdict sec [] d16 [("$g", 0, 6)]
+  eachSec "another name declared" false fun sec =>
+    verdict sec ["global private const [i16; 3] $h = [-2, 258, 0];"] d16 [("$g", 0, 6)]
+
+-- A range past the end of the code: the data cut short; the empty global past it, and at its end.
+#eval show IO Unit from do
+  eachSec "range past the end" false fun sec => verdict sec [g16] (d16.take 5) [("$g", 0, 6)]
+  eachSec "range past the end by one" false fun sec => verdict sec [g16] (d16.take 6) [("$g", 1, 6)]
+  eachSec "empty global past the end" false fun sec =>
+    verdict sec ["global private const [i8; 0] $e = [];"] d16 [("$e", 11, 0)]
+  eachSec "empty global far past the end" false fun sec =>
+    verdict sec ["global private const [i8; 0] $e = [];"] d16 [("$e", 1000, 0)]
+  eachSec "range at the end" true fun sec => verdict sec [g16] (d16.take 6) [("$g", 0, 6)]
+
+-- The code size: the data starts at or after it (Sonatina's `check_record`).
+#eval show IO Unit from do
+  let codeSizeAt (k : Nat → Nat) (sec : String) : Nat → Sidecar → Sidecar := fun n s =>
+    setSection s sec fun c => { c with lowering := c.lowering.map fun l => { l with codeSize := k n } }
+  eachSec "code size at the data" true fun sec =>
+    verdict sec [g16] d16 [("$g", 0, 6)] (codeSizeAt (· + 0) sec)
+  eachSec "code size one past the data" false fun sec =>
+    verdict sec [g16] d16 [("$g", 0, 6)] (codeSizeAt (· + 1) sec)
+  eachSec "data inside the code" false fun sec =>
+    verdict sec [g16] d16 [("$g", 0, 6)] (codeSizeAt (· + 4) sec)
+  eachSec "code size past the data, and no symbol" true fun sec =>
+    verdict sec [g16] d16 [] (codeSizeAt (· + 4) sec)
+
+-- `i1` has no encoding here; `i8` has.
+#eval show IO Unit from do
+  eachSec "i1 global with a symbol" false fun sec =>
+    verdict sec ["global private const [i1; 2] $g = [0, 1];"] [0, 1] [("$g", 0, 2)]
+  eachSec "i1 global with a symbol, 0xff" false fun sec =>
+    verdict sec ["global private const [i1; 2] $g = [0, 1];"] [0, 0xff] [("$g", 0, 2)]
+  eachSec "i1 in a struct with a symbol" false fun sec =>
+    verdict sec ["type @b = {i8, i1};", "global private const @b $g = {1, 1};"] [1, 1] [("$g", 0, 2)]
+  eachSec "i1 global with no symbol" true fun sec =>
+    verdict sec ["global private const [i1; 2] $g = [0, 1];"] [0, 1] []
+
+-- Every entry of the table is checked, not the first for the name.
+#eval show IO Unit from do
+  eachSec "a symbol twice, both right" true fun sec =>
+    verdict sec [g16] (d16.take 6 ++ d16.take 6) [("$g", 0, 6), ("$g", 6, 6)]
+  eachSec "a symbol twice, the second wrong" false fun sec =>
+    verdict sec [g16] (d16.take 6 ++ d16.take 6) [("$g", 0, 6), ("$g", 7, 6)]
+  eachSec "a symbol twice, the first wrong" false fun sec =>
+    verdict sec [g16] (d16.take 6 ++ d16.take 6) [("$g", 1, 6), ("$g", 6, 6)]
+
+-- No lowering, no code size.
+#eval show IO Unit from do
+  let (s, h) ← load
+  for sec in ["runtime", "init"] do
+    let s' := setSection s sec fun c => { c with lowering := none }
+    if s'.embedsGlobals h then fail s!"no lowering ({sec}): accepted"
+
+-- A global the other section declares is not checked against this one's code: each section against
+-- its own bytes.
+#eval show IO Unit from do
+  let (s, h) ← load
+  let m ← match H.Parse.parseSectionModule (modText [g16]) with
+    | .ok m => pure m
+    | .error e => fail e
+  let n := (s.code "runtime").size
+  let tbl := [("$g", n, 6)]
+  -- the global and its symbol in the runtime section, its bytes in the init section's code
+  let s' := setSection s "init" fun c => { c with bytecode := c.bytecode ++ ⟨d16.toArray⟩ }
+  let h' := setH h "runtime" fun hs =>
+    { hs with module := { hs.module with globals := m.globals }, symbols := hs.symbols ++ tbl }
+  if s'.embedsGlobals h' then fail "the bytes in the other section: accepted"
+
+end Fe.Sonatina.Stage3.Place.GlobalsTests

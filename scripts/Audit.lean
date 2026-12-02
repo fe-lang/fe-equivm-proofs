@@ -1,5 +1,6 @@
 import FeProofs
 import FeModel
+import Fe.Sonatina.Stage3.Place.Globals
 import Fe.Sonatina.Stage3.Steps.S13
 /-! Prints the axioms each capstone theorem depends on, in order of name, counting the
 `native_decide` evaluations instead of listing them.  The capstones are each contract's Stele certificate
@@ -15,7 +16,8 @@ refinement, `Fe.EVM.RefinesOnFut.toH`, `Fe.EVM.RefinesDeployFut.toH`; Stage 3 Sl
 `place_lower_sound`, `place_sidecar_sound` and `slice1_sound`, with the deployed code
 `slice1_deploy_runtime` and `slice1_deploy_code`, and its instances' `refines_bin` and
 `deploy_code` for FeConstant and FeERC20; Slice 2a's `S13.check_sound`, `slice2_sound` and
-`slice2_deploy_code`).  Run:
+`slice2_deploy_code`; Stage 3's `embedsGlobals_read` and its parts `globalsRead_of_embeds`,
+`embedsGlobalsAt_read` and `globalsRead_window`).  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -29,7 +31,8 @@ open Lean
     "machine_sound_spills_sidecar_fut", "proved_sound",
     "runH_sound", "runRuntime_sound", "runDeploy_sound", "message_eq_core", "createWith_eq_core",
     "kb_reaches", "kb_point", "place_lower_sound", "place_sidecar_sound", "slice1_sound",
-    "slice1_deploy_runtime", "slice1_deploy_code", "slice2_sound", "slice2_deploy_code"]
+    "slice1_deploy_runtime", "slice1_deploy_code", "slice2_sound", "slice2_deploy_code",
+    "globalsRead_of_embeds", "embedsGlobalsAt_read", "embedsGlobals_read", "globalsRead_window"]
   let capstones := (← getEnv).constants.toList.filterMap fun (n, _) =>
     let last := n.lastComponentAsString
     let has (part : String) := (last.splitOn part).length > 1
