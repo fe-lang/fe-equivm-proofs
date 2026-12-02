@@ -239,6 +239,27 @@ def slotStmts (slots : List (Nat × Ty)) : List HStmt :=
 
 /-! ## Where the leaves of an aggregate come from -/
 
+/-- The sources of the leaves of one field of an `agg.make`, of type `G`: a scalar operand that fits
+    it is its own leaf; for an aggregate operand `y`, `rec y G` (the sources of `y`'s leaves); a
+    `zero.T` has none, if `T` has no runtime leaf. -/
+def fieldSrcs (structs : List (String × List Ty)) (decls : List (Nat × Ty))
+    (rec : Nat → Ty → Except String (List LeafSrc)) (arg : AggArg) (G : Ty) :
+    Except String (List LeafSrc) :=
+  match arg with
+  | .zero zT =>
+    if zT = G && !Ty.value zT && Ty.hType structs sizeFuel zT &&
+        aggLeaves structs sizeFuel zT == some [] then .ok []
+    else .error "a zero.T field has runtime leaves"
+  | .op o =>
+    if Ty.value G then
+      if argOk structs decls G o then .ok [LeafSrc.op o]
+      else .error "agg.make is not of the tier"
+    else match o with
+      | .var y =>
+        if decls.lookup y = some G then rec y G
+        else .error "agg.make is not of the tier"
+      | .imm .. => .error "agg.make is not of the tier"
+
 /-- The sources of the leaves of the aggregate `x`, of type `F`, in order: for an `agg.make`, those of
     its fields' (a scalar operand; the leaves of an aggregate operand, which is an `agg.make`
     expanded, whether or not it has a slot, or an `extract_value` in its slot; nothing for the
@@ -258,22 +279,9 @@ def aggSrcs (structs : List (String × List Ty)) (decls : List (Nat × Ty))
         | some fs =>
           if args.length ≠ fs.length then .error "agg.make is not of the tier"
           else
-            ((args.zip fs).mapM fun ((arg, G) : AggArg × Ty) =>
-              (match arg with
-              | .zero zT =>
-                if zT = G && !Ty.value zT && Ty.hType structs sizeFuel zT &&
-                    aggLeaves structs sizeFuel zT == some [] then Except.ok []
-                else Except.error "a zero.T field has runtime leaves"
-              | .op o =>
-                if Ty.value G then
-                  if argOk structs decls G o then Except.ok [LeafSrc.op o]
-                  else Except.error "agg.make is not of the tier"
-                else match o with
-                  | .var y =>
-                    if decls.lookup y = some G then aggSrcs structs decls D m fuel y G
-                    else Except.error "agg.make is not of the tier"
-                  | .imm .. => Except.error "agg.make is not of the tier" :
-                Except String (List LeafSrc))).map List.flatten
+            ((args.zip fs).mapM fun (p : AggArg × Ty) =>
+              fieldSrcs structs decls (fun y G => aggSrcs structs decls D m fuel y G) p.1 p.2).map
+              List.flatten
     | some (.ext T _ _) =>
       if T ≠ F then .error "an aggregate field has another type"
       else match m.slotOf.lookup x with
