@@ -7,10 +7,16 @@ import Fe.Sonatina.Parse
 `parseModule` reads a section's `source_ir` in the text form Sonatina's `ModuleWriter` prints,
 with the machine IR's reader (`Fe/Sonatina/Parse.lean`) for every line that reader knows and
 the instructions of `H/Syntax.lean` it does not.  An instruction outside both is an error.
-Global declarations (constant data, which `sym_addr $g` locates in the code) and enum type
-declarations (lowered before this dialect) are skipped, as the machine IR's reader skips them.
-The header's fixed memory limit is read as the machine IR's reader reads it, and kept
-(`HModule.fixedLimit`).
+Global declarations (constant data, which `sym_addr $g` locates in the code by the section's
+symbol table) and enum type declarations (lowered before this dialect) are read for their form
+and names, as the machine IR's reader reads them, and kept in no other way: `HModule` has no place
+for them, and H's semantics reads neither.  A `declare` is an error.  The header is the machine
+IR's (`Fe.Sonatina.Parse.header`): the `target` line, if there is one, is the corpus's, and the
+fixed memory limit is kept (`HModule.fixedLimit`).  A function, type or global named twice is an
+error, and so are a block twice in a function and, in a section's text, a struct field of a type
+the text does not declare and a function that names an enum, a struct that holds one, or a name
+that is not a struct of the text (`Fe.Sonatina.Parse.checkStructUses`).  Statements, immediates,
+names and an enum's variants are read as the machine IR's reader reads them.
 
 Each `gep` is given the type its base operand is declared with, from the function's parameters,
 phis and statement results.
@@ -48,14 +54,9 @@ structure OpenBlock where
   phis : List Phi := []
   body : List HStmt := []
 
-/-- Add a statement line, without its `;`, to the block; a terminator closes it. -/
+/-- Add a statement line to the block; a terminator closes it. -/
 def statement (b : OpenBlock) (line : String) : P (OpenBlock ⊕ HBlock) := do
-  let ws := tokens line
-  let (dsts, rest) ← match ws.span (· != "=") with
-    | (_, []) => pure ([], ws)
-    | (lhs, _ :: rhs) =>
-      let decls := lhs.filter fun w => w != "(" && w != ")" && w != ","
-      pure (← decls.mapM parseDecl, rhs)
+  let (dsts, rest) ← splitStatement line
   let name :: args := rest | throw s!"empty statement: {line}"
   if name == "phi" then
     let [(dst, ty)] := dsts | throw s!"phi defines one value: {line}"
@@ -87,21 +88,33 @@ def annotate (params : List (Nat × Ty)) (blocks : List HBlock) : P (List HBlock
       | _ => pure s
     return { b with body }
 
-/-- A module from the lines of a section's `source_ir`, with the fixed memory limit its header
-    declares (`Fe.Sonatina.Parse.header`). -/
-def parseLines (lines : List String) : P HModule := do
-  let (fixedLimit, lines) ← Fe.Sonatina.Parse.header lines
+/-- A module and what it names from the lines of a section's `source_ir`, with the fixed memory
+    limit its header declares (`Fe.Sonatina.Parse.header`).  Enums and globals are read for their
+    form and kept in no other way; see `Fe.Sonatina.Parse.parseDecls`, whose rules for a name
+    twice (here also a block of a function) and for a `snapshot` this reader keeps. -/
+def parseDecls (lines : List String) (snapshot := false) : P (HModule × Names) := do
+  let (fixedLimit, lines) ← if snapshot then pure (none, lines) else Fe.Sonatina.Parse.header lines
   let mut structs : List (String × List Ty) := []
   let mut funcs : List HFunc := []
+  let mut globals : List String := []
+  let mut types : List String := []
+  let mut enums : List String := []
+  let mut used : List String := []
   let mut func : Option (String × List (Nat × Ty) × List Ty × List HBlock) := none
   let mut block : Option OpenBlock := none
-  let mut inEnum := false
+  let mut openEnum : Option (String × List String) := none
   for line in lines do
-    if inEnum then
-      inEnum := line != "};"
+    if let some (ename, variants) := openEnum then
+      if line == "};" then
+        if variants.isEmpty then throw s!"enum {ename} has no variant"
+        distinctNames s!"enum {ename}" variants "a variant"
+        openEnum := none
+      else openEnum := some (ename, (← enumVariant line) :: variants)
     else if let some (name, params, rets, blocks) := func then
+      used := used ++ typeNames line
       if line == "}" then
         if block.isSome then throw s!"block of {name} has no terminator"
+        distinctNames s!"function {name}" (blocks.map fun b => toString b.id) "a block"
         funcs := ⟨name, params, rets, ← annotate params blocks.reverse⟩ :: funcs
         func := none
       else if line.endsWith ":" then
@@ -109,54 +122,91 @@ def parseLines (lines : List String) : P HModule := do
         block := some { id := ← blockId (line.dropEnd 1).toString }
       else
         let some b := block | throw s!"statement outside a block: {line}"
-        match ← statement b (line.dropEndWhile (· == ';')).toString with
+        match ← statement b line with
         | .inl b => block := some b
         | .inr done =>
           func := some (name, params, rets, done :: blocks)
           block := none
-    else if line.startsWith "target" || line.startsWith "declare" || line.startsWith "global "
-    then
-      pure ()
+    else if snapshot && !line.startsWith "func " then
+      throw s!"a snapshot declares functions only: {line}"
+    else if line.startsWith "target" then
+      throw s!"a target line that is not the module's first: {line}"
+    else if line.startsWith "declare" then
+      throw s!"declare is not supported: {line}"
+    else if line.startsWith "global " then
+      globals := (← globalName line) :: globals
     else if line.startsWith "type " && (line.splitOn "= enum {").length == 2 then
-      inEnum := !line.endsWith "};"
+      let name ← enumName line
+      types := name :: types
+      enums := name :: enums
+      openEnum := some (name, [])
     else if line.startsWith "type " then
-      let ws := tokens line
-      let name :: _ := ws.drop 1 | throw s!"bad type: {line}"
-      let body := (line.dropWhile (· != '{')).toString
-      unless body.startsWith "{" do throw s!"unsupported type declaration: {line}"
-      let fields := body.drop 1 |>.takeWhile (· != '}') |>.toString
-      let fields ← (fields.splitOn ",").map (·.trimAscii.toString) |>.filter (!·.isEmpty)
-        |>.mapM parseTy
-      structs := ((name.drop 1).toString, fields) :: structs
+      let (name, fields) ← structDecl line
+      structs := (name, fields) :: structs
+      types := name :: types
     else if line.startsWith "func " then
       let (name, params, rets) ← funcHeader line
+      used := used ++ typeNames line
       func := some (name, params, rets, [])
     else throw s!"unsupported declaration: {line}"
+  if openEnum.isSome then throw "unterminated enum"
   if func.isSome then throw "unterminated function"
-  return ⟨structs.reverse, funcs.reverse, fixedLimit⟩
+  distinctNames "functions" (funcs.map (·.name))
+  distinctNames "types" types "a type"
+  distinctNames "globals" globals "a global"
+  return (⟨structs.reverse, funcs.reverse, fixedLimit⟩, ⟨globals, enums, used⟩)
+
+/-- A module from the lines of a section's `source_ir`. -/
+def parseLines (lines : List String) : P HModule := (·.1) <$> parseDecls lines
 
 /-- A module from the text of a section's `source_ir`. -/
 def parseModule (text : String) : P HModule := parseLines (Fe.Sonatina.Parse.lines text)
 
+/-- The module of the text of a snapshot, one function: functions only
+    (`Fe.Sonatina.Parse.parseSnapshot`). -/
+def parseSnapshot (text : String) : P HModule := do
+  let (m, _) ← parseDecls (Fe.Sonatina.Parse.lines text) (snapshot := true)
+  return m
+
+/-- A section's module from the text of its `source_ir`: the text starts with its target line
+    (`Fe.Sonatina.Parse.hasTarget`), its types are its own (`Fe.Sonatina.Parse.checkStructUses`),
+    and each `$name` that a `sym_addr` or `sym_size` names is a global it declares, which the text
+    of one function, a snapshot's, cannot be asked (`parseSnapshot`). -/
+def parseSectionModule (text : String) : P HModule := do
+  unless hasTarget text do throw "the text does not start with a target line"
+  let (m, names) ← parseDecls (Fe.Sonatina.Parse.lines text)
+  checkStructUses names m.structs
+  for f in m.funcs do
+    for b in f.blocks do
+      for s in b.body do
+        match s.inst with
+        | .base (.symAddr n) | .base (.symSize n) =>
+          if n.startsWith "$" && !names.globals.contains n then
+            throw s!"{f.name}: {n} is not a global of the module"
+        | _ => pure ()
+  return m
+
 /-- The handover object of a sidecar, from the JSON `fe build --emit sidecar` writes: for each
     of `init` and `runtime`, its `source_ir`, its entry from the object declarations of `ir`,
-    and its symbols. -/
+    and its symbols.  No object, section of an object, section of the sidecar or symbol of a
+    section is named twice (each is found by its name), and the sidecar, its sections, their
+    symbols and the lowerings it reads have no keys but the writer's (`sidecarSections`,
+    `symbolKeys`, `loweringKeys`). -/
 def objectOfSidecar (text : String) : P Object := do
   let json ← Json.parse text
+  let (version, sections) ← sidecarSections json
   let objectName ← json.getObjValAs? String "object"
   let (objectLines, _) := splitObjects (Fe.Sonatina.Parse.lines (← json.getObjValAs? String "ir"))
   let (_, objects) ← Fe.Sonatina.Parse.parseLines objectLines
   let some obj := objects.find? (·.name == objectName) | throw s!"no object {objectName}"
-  let sections ← json.getObjValAs? (Array Json) "sections"
   let sectionOf (name : String) : P HSection := do
     let some sec := obj.sections.find? (·.name == name) | throw s!"no section {name}"
     let some s := sections.find? (·.getObjValAs? String "name" == .ok name)
       | throw s!"no compiled section {name}"
-    let symbols ← (← s.getObjValAs? (Array Json) "symbols").toList.mapM fun sym =>
-      return (← sym.getObjValAs? String "symbol", ← sym.getObjValAs? Nat "offset",
-        ← sym.getObjValAs? Nat "size")
+    let symbols ← parseSymbols s
     let lowering ← s.getObjVal? "lowering"
-    let module ← (parseModule (← lowering.getObjValAs? String "source_ir")).mapError
+    Steps.Schemas.exactKeys "lowering" (loweringKeys version) lowering
+    let module ← (parseSectionModule (← lowering.getObjValAs? String "source_ir")).mapError
       (s!"{name}: " ++ ·)
     return ⟨module, sec.entry, symbols⟩
   return ⟨← sectionOf "init", ← sectionOf "runtime"⟩

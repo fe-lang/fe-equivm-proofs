@@ -134,8 +134,11 @@ example : KBS r13_f3_ids_empty = false := by decide +kernel
 example : SCCP r13_f3_ids_none_sccp = false := by decide +kernel
 example : KBS r13_f3_params = false := by decide +kernel
 example : SCCP r13_f3_params_sccp = false := by decide +kernel
-/-- The parser reads `2^256.i256` as `0`: this one is the correct `add 0 0 → 0`. -/
+/-- Read from text, this record is the correct `add 0 0 → 0`: the parser used to read `2^256.i256`
+    as `0` and now rejects a literal out of the range of its type. -/
 example : KBS r13_f3_bigimm = true := by decide +kernel
+#guard (Fe.Sonatina.Parse.parseOperand
+  "115792089237316195423570985008687907853269984665640564039457584007913129639936.i256").toOption.isNone
 /-- The output's literal `2 ^ 256` itself, unreduced, as a record could only give by bypassing
     the parser: rejected by `Operand.wf`. -/
 def r13_f3_bigimm_raw : OneStep :=

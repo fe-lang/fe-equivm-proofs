@@ -159,9 +159,10 @@ p_out = snap("f", ["v1.i256", "v0.i256"], R, [(0, ["return v0"])], [[0]])
 write("r13_f3_params.json", one(KBS, p_in, p_out, facts()))
 write("r13_f3_params_sccp.json", one(SCCP, p_in, p_out, facts(consts=[])))
 z_in = snap("f", [], R, [(0, ["v1.i256 = add 0.i256 0.i256", "return v1"])], [[0, 1]])
-# (The parser reduces literals modulo 2^width, so the out-of-range literal itself is built in
-# SchemasStepTests.lean; read from text this record is the correct add 0 0 -> 0.)
-write("r13_f3_bigimm.json", one(KBS, z_in, snap("f", [], R, [(0, [f"return {2**256}.i256"])], [[1]]), facts()))
+# (The parser rejects a literal out of the range of its type, so the out-of-range literal itself,
+# `2^256`, is built in SchemasStepTests.lean; read from text this record is the correct
+# add 0 0 -> 0.)
+write("r13_f3_bigimm.json", one(KBS, z_in, snap("f", [], R, [(0, ["return 0.i256"])], [[1]]), facts()))
 write("r13_f3_i8imm.json", one(SCCP, z_in, snap("f", [], R, [(0, ["return 0.i8"])], [[1]]), facts(consts=[(1, 0)])))
 
 # Review 13, finding 4 (1): a same-round operand rewrite (v1 -> v0 in v2, and v3 -> v2).

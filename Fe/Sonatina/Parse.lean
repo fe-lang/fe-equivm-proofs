@@ -8,18 +8,34 @@ import Lean.Elab.Command
 `parseModule` reads a module in the text form Sonatina's `ModuleWriter` prints, a statement a
 line, and `parseSidecar` the JSON `fe build --emit sidecar` writes: that text, and the bytes and
 symbols of each section compiled from it.  An instruction outside the subset of `Syntax.lean` is
-an error, not skipped.  A module's header is its `target` line and, when the module declares
-one, its EVM fixed memory limit on the next line (`header`), read strictly.  In a sidecar, what the checker reads (the object declarations, and per
-section the bytes, symbols, machine IR, hints and record of machine steps) must be read; the
-module after optimization and a section's IR before machine lowering are `none` where they are
-outside the subset, and a model of either level is then stuck.
+an error, not skipped.  A module's header is its `target` line, which is the corpus's one
+(`targetLine`), and, when the module declares one, its EVM fixed memory limit on the next line
+(`header`), read strictly.  A line is read whole or it is an error: a `declare` is an error, and so
+are a function header with hints, linkage or parameter attributes the corpus does not have
+(`funcHeader`), a struct type that is not `type @name = {T, …};`, an enum or a global that is not
+in the form the corpus has, an enum left open, with no variant or a variant twice, an object section
+with an `include`, a second or no `entry`, and a function, type, global, object, section, embed or
+symbol named twice, or a block twice in a function; enums and globals are read for their form and
+names and kept in no other way.  A statement ends in exactly one `;` and, with an `=`, declares a
+value before it (`splitStatement`); an immediate is `n.iN` as Sonatina's writer prints it, in the
+range of `iN` (`parseOperand`); a name after `@`, `%`, `$` or `&` is an identifier (`sigilName`,
+`parseTy`, `symbol`).  A section's text (`parseSectionModule`) must name a global it declares in
+each `sym_addr` or `sym_size` of a `$name`, declare no object, have only struct fields and function
+types that name types it declares, and have no function that names an enum or a struct that holds
+one (`checkStructUses`).  In a sidecar, what the checker reads (the object declarations, and per
+section the bytes, symbols, machine IR, hints and record of machine steps) must be read, and the
+sidecar, its sections, their lowerings and symbols have exactly the keys the writer writes
+(`sidecarSections`, `loweringKeys`, `parseSymbols`); the module after optimization and a section's IR
+before machine lowering are `none` where they are outside the subset, and a model of either level is
+then stuck.
 
 `parseMachineSteps` reads a section lowering's record of machine steps (`machine_steps`, design
-§3.1), which versions 5, 6 and 7 have in every section's lowering and version 4 in none.  It reads the
-record strictly: every key the writer (`SidecarMachineSteps` of Fe's `sidecar.rs`) writes must
-be there, a key it does not write is an error, and so are a step kind outside `StepKind.all` and
-a function twice in the lowered functions or in one step.  Each snapshot's text is one function
-as `FuncWriter` prints it, read by `parseModule`.
+§3.1), which versions 5, 6 and 7 have in every section's lowering and version 4 in none.  It reads
+the record strictly: every key the writer (`SidecarMachineSteps` of Fe's `sidecar.rs`) writes must
+be there, a key it does not write is an error, and so are a step kind outside `StepKind.all`, a
+`profile` outside `profiles` and a function twice in the lowered functions or in one step.  Each
+snapshot's text is one function as `FuncWriter` prints it, and nothing else, read by
+`parseSnapshot`.
 
 `sonatina_sidecar name "path"` reads a sidecar when it elaborates and defines `name` as the
 `Sidecar` it holds, so that the IR is a term of its own.  The parser runs only then; nothing
@@ -49,24 +65,42 @@ def tokens (line : String) : List String :=
     else (acc, c :: word, depth)
   (flush acc word).reverse
 
+/-- `s` is an identifier of Sonatina's grammar: a letter or `_`, then letters, digits and `_`. -/
+def isIdent (s : String) : Bool :=
+  match s.toList with
+  | c :: cs => (c.isAlpha || c == '_') && cs.all fun c => c.isAlphanum || c == '_'
+  | [] => false
+
+/-- The identifier of the word `<sigil>name`, `%` of a function or an entry, `@` of a type or an
+    object, `&` of an embedded section's symbol and `.` of a section. -/
+def sigilName (sigil word : String) : P String := do
+  let some name := word.dropPrefix? sigil | throw s!"expected {sigil}name, got {word}"
+  unless isIdent name.toString do throw s!"expected {sigil}name, got {word}"
+  return name.toString
+
+/-- The widths of the integer types `i1` to `i256`. -/
+def intWidths : List Nat := [1, 8, 16, 32, 64, 128, 256]
+
+/-- The width of the integer type `s` names, spelled as Sonatina's writer prints it. -/
+def intWidth? (s : String) : Option Nat := intWidths.find? fun w => s == s!"i{w}"
+
 partial def parseTy (s : String) : P Ty :=
   match s.toList with
   | '*' :: rest => return .ptr (← parseTy (String.ofList rest))
-  | '@' :: rest => return .struct (String.ofList rest)
-  | '[' :: rest =>
+  | '@' :: rest => do
+    unless isIdent (String.ofList rest) do throw s!"bad struct type {s}"
+    return .struct (String.ofList rest)
+  | '[' :: rest => do
+    let some body := (String.ofList rest).dropSuffix? "]" | throw s!"bad array type {s}"
     -- The length follows the last `;`: the element type may be an array.
-    let body := ((String.ofList rest).dropEnd 1).toString
-    match body.splitOn ";" |>.reverse with
-    | len :: elem@(_ :: _) => do
+    match body.toString.splitOn ";" |>.reverse with
+    | len :: elem@(_ :: _) =>
       let some len := len.trimAscii.toString.toNat? | throw s!"bad array type {s}"
       return .array (← parseTy (";".intercalate elem.reverse).trimAscii.toString) len
     | _ => throw s!"bad array type {s}"
-  | 'i' :: rest =>
-    match (String.ofList rest).toNat? with
-    | some bits =>
-      if [1, 8, 16, 32, 64, 128, 256].contains bits then pure (.int bits)
-      else throw s!"unknown type {s}"
-    | none => throw s!"unknown type {s}"
+  | 'i' :: _ => do
+    let some bits := intWidth? s | throw s!"unknown type {s}"
+    pure (.int bits)
   | _ =>
     if s == "unit" then pure .unit
     else if let some t := (s.dropPrefix? "objref<").bind (·.toString.dropSuffix? ">") then
@@ -104,16 +138,27 @@ def parseNat (cs : List Char) : Option Nat :=
       else none
   | _ => (String.ofList cs).toNat?
 
-/-- An operand: `v<id>` or an integer `n.T`, held as its value modulo `2 ^ bits`. -/
+/-- An operand: `v<id>` or an immediate `n.iN`, as Sonatina's writer prints one: `N` one of
+    `intWidths`, `n` in decimal, no leading zero, `-` before a nonzero value only, and in the range
+    of `iN` read as signed (`i1`: `0` or `1`).  Its value is `n` modulo `2 ^ N`, the bits the
+    compiler's `iN` immediate holds (`-1.i256` is every bit set).  The writer prints no other form
+    (not hex, not an unsigned value above the signed range, not another type), and nothing is
+    reduced modulo `2 ^ N` that does not fit. -/
 def parseOperand (word : String) : P Operand := do
   if let some id := valueId? word then return .var id
   let (head, ty) := splitDot word
-  let ty ← parseTy ty
-  let n : Option Int := match head.toList with
-    | '-' :: rest => (parseNat rest).map fun n => -(n : Int)
-    | cs => (parseNat cs).map Int.ofNat
-  let some n := n | throw s!"expected an operand, got {word}"
-  let bits := ty.bits
+  let some bits := intWidth? ty | throw s!"expected an operand, got {word}"
+  let (neg, digits) := match head.toList with
+    | '-' :: ds => (true, ds)
+    | ds => (false, ds)
+  unless !digits.isEmpty && digits.all Char.isDigit && (digits == ['0'] || digits.head? != some '0')
+      && !(neg && digits == ['0']) do
+    throw s!"expected an operand, got {word}"
+  let n : Int := digits.foldl (fun n c => 10 * n + (c.toNat - '0'.toNat)) 0
+  let n := if neg then -n else n
+  let (lo, hi) : Int × Int :=
+    if bits == 1 then (0, 1) else (-(2 ^ (bits - 1) : Int), 2 ^ (bits - 1) - 1)
+  unless lo ≤ n && n ≤ hi do throw s!"immediate out of range for {ty}: {word}"
   return .imm bits (n % (2 ^ bits : Int)).toNat
 
 /-- The id of `block<id>`. -/
@@ -129,11 +174,11 @@ def pairs : List String → P (List (Operand × Nat))
     return (← parseOperand value, ← blockId block) :: (← pairs rest)
   | ws => throw s!"expected (value block), got {ws}"
 
-/-- The name of a symbol: `&embed`, `%func`, `$global` or `.`. -/
-def symbol (word : String) : P String :=
-  if word == "." || word.startsWith "&" || word.startsWith "%" || word.startsWith "$" then
-    pure word
-  else throw s!"expected a symbol, got {word}"
+/-- The name of a symbol: `&embed`, `%func` or `$global`, the sigil and an identifier, or `.`. -/
+def symbol (word : String) : P String := do
+  unless word == "." || ["&", "%", "$"].any fun sigil => (sigilName sigil word).toOption.isSome do
+    throw s!"expected a symbol, got {word}"
+  pure word
 
 def binOps : List (String × BinOp) :=
   [("add", .add), ("sub", .sub), ("mul", .mul), ("udiv", .udiv), ("sdiv", .sdiv),
@@ -226,18 +271,14 @@ def parseInst (name : String) (args : List String) : P Inst := do
   | "alloca", [ty] => return .alloca (← parseTy ty)
   | "sym_addr", [s] => return .symAddr (← symbol s)
   | "sym_size", [s] => return .symSize (← symbol s)
-  | "get_function_ptr", [f] =>
-    unless f.startsWith "%" do throw s!"get_function_ptr of {f}"
-    return .funcPtr (f.drop 1).toString
+  | "get_function_ptr", [f] => return .funcPtr (← sigilName "%" f)
   | "black_box", [a] => return .blackBox (← parseOperand a)
   | "insert_value", [agg, index, value] =>
     return .insertValue (← parseOperand agg) (← parseOperand index) (← parseOperand value)
   | "extract_value", [agg, index] =>
     return .extractValue (← parseOperand agg) (← parseOperand index)
   | "evm_keccak256_words", _ => return .keccakWords (← ops ())
-  | "call", callee :: rest =>
-    unless callee.startsWith "%" do throw s!"call of {callee}"
-    return .call (callee.drop 1).toString (← operands rest)
+  | "call", callee :: rest => return .call (← sigilName "%" callee) (← operands rest)
   | _, _ => throw s!"unsupported instruction {name} {args}"
 
 /-- A terminator from its name and the words after it, or `none` if the name is not one. -/
@@ -266,14 +307,23 @@ structure OpenBlock where
   phis : List Phi := []
   body : List Stmt := []
 
-/-- Add a statement line, without its `;`, to the block; a terminator closes it. -/
+/-- The values a statement line declares and the words of what it does: the line ends in one `;`,
+    and when it has an `=` the values before it are at least one. -/
+def splitStatement (line : String) : P (List (Nat × Ty) × List String) := do
+  let some body := line.dropSuffix? ";" | throw s!"statement without a `;`: {line}"
+  let body := body.toString
+  if body.endsWith ";" then throw s!"statement with more than one `;`: {line}"
+  let ws := tokens body
+  match ws.span (· != "=") with
+  | (_, []) => pure ([], ws)
+  | (lhs, _ :: rhs) =>
+    let dsts ← (lhs.filter fun w => w != "(" && w != ")" && w != ",").mapM parseDecl
+    if dsts.isEmpty then throw s!"statement with `=` and no value before it: {line}"
+    pure (dsts, rhs)
+
+/-- Add a statement line to the block; a terminator closes it. -/
 def statement (b : OpenBlock) (line : String) : P (OpenBlock ⊕ Block) := do
-  let ws := tokens line
-  let (dsts, rest) ← match ws.span (· != "=") with
-    | (_, []) => pure ([], ws)
-    | (lhs, _ :: rhs) =>
-      let decls := lhs.filter fun w => w != "(" && w != ")" && w != ","
-      pure (← decls.mapM parseDecl, rhs)
+  let (dsts, rest) ← splitStatement line
   let name :: args := rest | throw s!"empty statement: {line}"
   if name == "phi" then
     let [(dst, ty)] := dsts | throw s!"phi defines one value: {line}"
@@ -285,21 +335,41 @@ def statement (b : OpenBlock) (line : String) : P (OpenBlock ⊕ Block) := do
       return .inr ⟨b.id, b.phis.reverse, b.body.reverse, term⟩
   return .inl { b with body := ⟨dsts, ← parseInst name args⟩ :: b.body }
 
-/-- `%name(v0.T, …) -> R {` after `func` and its hints and linkage. -/
+/-- The hints and linkage a function header may carry, as `tokens`: every function of the corpus
+    is `private`, some `inline(always)` or `inline(never)`.  The reader keeps none of them
+    (`Func` has no place), so a word it does not know is an error, not skipped. -/
+def funcPrefixes : List (List String) :=
+  [["private"], ["inline", "(", "always", ")", "private"], ["inline", "(", "never", ")", "private"]]
+
+/-- The attributes a parameter may carry before its `v<id>.T`, in the order the writer prints
+    them (`function_param` of Sonatina's grammar); the corpus has `noalias`, `nocapture` and
+    `readonly`.  The reader keeps none of them. -/
+def paramAttrs : List String := ["noalias", "nocapture", "readonly"]
+
+/-- `func`, the hints and linkage (`funcPrefixes`), `%name(`, the parameters `v0.T`, each with
+    its attributes (`paramAttrs`), `)`, the return types, none, `-> T` or `-> (T, T, …)` of two
+    or more, and the `{` that opens the body, which ends the line. -/
 def funcHeader (line : String) : P (String × List (Nat × Ty) × List Ty) := do
-  let some start := line.find? (· == '%') | throw s!"no function name: {line}"
-  let rest := (line.sliceFrom start).toString.drop 1 |>.toString
-  let name := (rest.takeWhile (· != '(')).toString
-  let afterName := (rest.dropWhile (· != '(')).toString
-  let params := (afterName.drop 1 |>.takeWhile (· != ')')).toString
-  let params ← (params.splitOn ",").map String.trimAscii |>.filter (!·.isEmpty)
-    |>.mapM fun p => parseDecl (tokens p.toString).getLast!
-  let afterParams := (afterName.dropWhile (· != ')')).toString.drop 1 |>.toString
-  let rets ← match afterParams.splitOn "->" with
-    | [_, ret] =>
-      let ret := ret.replace "{" "" |>.replace "(" "" |>.replace ")" ""
-      (ret.splitOn ",").map (·.trimAscii.toString) |>.filter (!·.isEmpty) |>.mapM parseTy
-    | _ => pure []
+  let "func" :: ws := tokens line | throw s!"bad function header: {line}"
+  let some pre := funcPrefixes.find? (·.isPrefixOf ws)
+    | throw s!"unsupported function hints or linkage: {line}"
+  let name :: "(" :: ws := ws.drop pre.length | throw s!"bad function header: {line}"
+  let name ← sigilName "%" name
+  let (params, ws) := ws.span (· != ")")
+  let ")" :: ws := ws | throw s!"bad function header: {line}"
+  let params ← (if params.isEmpty then [] else params.splitOn ",").mapM fun p => do
+    let some decl := p.getLast? | throw s!"empty parameter: {line}"
+    unless p.dropLast.isSublist paramAttrs do throw s!"unsupported parameter attributes: {line}"
+    parseDecl decl
+  let rets ← match ws with
+    | ["{"] => pure []
+    | ["->", ty, "{"] => pure [← parseTy ty]
+    | "->" :: "(" :: ws =>
+      let (tys, ws) := ws.span (· != ")")
+      let tys := tys.splitOn ","
+      unless ws == [")", "{"] && tys.length ≥ 2 do throw s!"bad return types: {line}"
+      tys.mapM fun | [ty] => parseTy ty | _ => throw s!"bad return types: {line}"
+    | _ => throw s!"bad return types: {line}"
   return (name, params, rets)
 
 /-- The lines of a text, trimmed, without empty ones. -/
@@ -318,39 +388,145 @@ def fixedLimit (line : String) : P Nat :=
     | none => throw s!"bad fixed memory limit: {line}"
   | _ => throw s!"bad fixed memory limit: {line}"
 
-/-- The fixed memory limit a module's header declares, `none` if it declares none, and the
-    module's lines without the limit's line.  `ModuleWriter` (`ir_writer.rs`) prints the limit
-    on the line after the `target` line, the first one, when the module declares one, and
-    Sonatina's grammar admits it only there: anywhere else it is an unsupported declaration. -/
-def header (lines : List String) : P (Option Nat × List String) :=
-  match lines with
-  | t :: l :: rest =>
-    if t.startsWith "target" && l.startsWith "evm_fixed_memory_limit" then
-      return (some (← fixedLimit l), t :: rest)
-    else pure (none, lines)
-  | _ => pure (none, lines)
+/-- No name of `names` is there twice; `noun` is what the names are of, as the error says it. -/
+def distinctNames (what : String) (names : List String) (noun := "a function") : P Unit := do
+  unless names.eraseDups.length == names.length do throw s!"{what}: {noun} twice"
 
-/-- A module and its objects from the lines of the text `ModuleWriter` prints.  The header's
-    fixed memory limit is read (`header`) and not kept: the machine IR's memory is the EVM's,
-    and the limit is about the IR machine lowering reads, which H models (`H.Parse`). -/
-def parseLines (lines : List String) : P (Module × List Object) := do
-  let (_, lines) ← header lines
+/-- The target line of every module the compiler writes: the only target the semantics models
+    (Osaka).  Corpus v14 has no other; the older fixtures end it with a `;`. -/
+def targetLine : String := "target = \"evm-ethereum-osaka\""
+
+/-- A `target` line the readers read: `targetLine`, with or without the `;` of older writers. -/
+def isTarget (line : String) : Bool := line == targetLine || line == targetLine ++ ";"
+
+/-- The text starts with a `target` line, as the module `ModuleWriter` prints does (`header`
+    reads the line).  A section's `source_ir` and `machine_ir` do; a snapshot of one function
+    does not. -/
+def hasTarget (text : String) : Bool := (lines text).head?.any (·.startsWith "target")
+
+/-- The fixed memory limit a module's header declares, `none` if it declares none, and the
+    module's lines without the header.  `ModuleWriter` (`ir_writer.rs`) prints the `target`
+    line first, if the module has one (a text of a function alone has not), and the limit on
+    the line after it, when the module declares one; Sonatina's grammar admits both only there:
+    anywhere else they are unsupported declarations.  The target is `targetLine`, the only one
+    the corpus has. -/
+def header (lines : List String) : P (Option Nat × List String) := do
+  let t :: rest := lines | pure (none, lines)
+  unless t.startsWith "target" do return (none, lines)
+  unless isTarget t do throw s!"unsupported target: {t}"
+  match rest with
+  | l :: rest' =>
+    if l.startsWith "evm_fixed_memory_limit" then return (some (← fixedLimit l), rest')
+    else pure (none, rest)
+  | [] => pure (none, rest)
+
+/-- The name `@name` of the enum a line `type @name = enum {` opens. -/
+def enumName (line : String) : P String := do
+  let ["type", name, "=", "enum", "{"] := tokens line
+    | throw s!"unsupported enum declaration: {line}"
+  (sigilName "@" name).mapError fun _ => s!"bad enum name: {line}"
+
+/-- A line of an enum's body: a variant `#name,` or `#name(T),`, whose name it gives.  The subset
+    does not use enums, and the readers keep nothing of one, but its lines must be variants and
+    nothing else, named once each, and an enum has one. -/
+def enumVariant (line : String) : P String := do
+  let some body := (line.dropPrefix? "#").bind (·.toString.dropSuffix? ",")
+    | throw s!"bad enum variant: {line}"
+  let body := body.toString
+  let name := (body.takeWhile (· != '(')).toString
+  unless isIdent name do throw s!"bad enum variant: {line}"
+  let payload := (body.dropWhile (· != '(')).toString
+  unless payload.isEmpty do
+    let some ty := (payload.dropPrefix? "(").bind (·.toString.dropSuffix? ")")
+      | throw s!"bad enum variant: {line}"
+    discard <| parseTy ty.toString
+  return name
+
+/-- The name `$name` of the global a line `global private const T $name = init;` declares: the
+    only form the corpus has, a constant, private, of a type the reader knows, with an initializer
+    in brackets (an array) or braces (a struct).  The readers keep neither its type nor its data:
+    the semantics locates it by the section's symbol table (`sym_addr $name`), and the data is in
+    the code. -/
+def globalName (line : String) : P String := do
+  let some rest := (line.dropSuffix? ";").bind (·.toString.dropPrefix? "global private const ")
+    | throw s!"unsupported global: {line}"
+  let ty :: decl@(_ :: _) := rest.toString.splitOn " $" | throw s!"unsupported global: {line}"
+  discard <| parseTy ty
+  let decl := " $".intercalate decl
+  let name ← sigilName "$" ("$" ++ (decl.takeWhile (· != ' ')).toString)
+  let init := (decl.dropWhile (· != ' ')).toString
+  let some init := init.dropPrefix? " = " | throw s!"unsupported global: {line}"
+  let init := init.toString
+  unless (init.startsWith "[" && init.endsWith "]") || (init.startsWith "{" && init.endsWith "}") do
+    throw s!"unsupported global: {line}"
+  return "$" ++ name
+
+/-- A struct declaration `type @name = {T, …};`, the form `ModuleWriter` prints (a packed struct,
+    `<{…}>`, is not read): its name and its field types. -/
+def structDecl (line : String) : P (String × List Ty) := do
+  let [head, body] := line.splitOn " = " | throw s!"unsupported type declaration: {line}"
+  let ["type", name] := tokens head | throw s!"unsupported type declaration: {line}"
+  let some fields := (body.dropPrefix? "{").bind (·.toString.dropSuffix? "};")
+    | throw s!"unsupported type declaration: {line}"
+  let fields := fields.toString
+  let tys ← if fields.trimAscii.isEmpty then pure []
+    else (fields.splitOn ",").mapM fun f => parseTy f.trimAscii.toString
+  return (← sigilName "@" name, tys)
+
+/-- The names of the structs `T` mentions, through pointers, arrays and references. -/
+def structNames : Ty → List String
+  | .struct n => [n]
+  | .ptr t | .array t _ | .objRef t | .constRef t => structNames t
+  | _ => []
+
+/-- The names `@name` a line mentions: each struct or enum it uses as a type. -/
+def typeNames (line : String) : List String :=
+  (line.splitOn "@").tail.map fun s => (s.takeWhile fun c => c.isAlphanum || c == '_').toString
+
+/-- What a text names, besides its functions and its struct types: its globals and enums, and
+    every type name `@name` its functions mention (headers and statements). -/
+structure Names where
+  globals : List String
+  enums : List String
+  used : List String
+
+/-- A module, its objects and what it names from the lines of the text `ModuleWriter` prints.
+    The header (`header`) is read; its fixed memory limit is not kept: the machine IR's memory is
+    the EVM's, and the limit is about the IR machine lowering reads, which H models (`H.Parse`).
+    Enum declarations and globals are read for their form and their names and kept in no other
+    way; a `declare` is an error, as is a name twice (a function, a type, a global, an object, a
+    section of an object, a block of a function, an embed of a section).  A `snapshot`, the text
+    of one function as the record of machine steps has it, declares nothing but functions: no
+    header, and any other top-level line is an error. -/
+def parseDecls (lines : List String) (snapshot := false) :
+    P (Module × List Object × Names) := do
+  let (_, lines) ← if snapshot then pure (none, lines) else header lines
   let mut structs : List (String × List Ty) := []
   let mut funcs : List Func := []
   let mut objects : List Object := []
+  let mut globals : List String := []
+  let mut types : List String := []
+  let mut enums : List String := []
+  let mut used : List String := []
   -- The function, block and object being read, if any.
   let mut func : Option (String × List (Nat × Ty) × List Ty × List Block) := none
   let mut block : Option OpenBlock := none
   let mut object : Option (String × List Section) := none
   let mut sect : Option Section := none
-  -- Inside an enum declaration, which the subset does not use.
-  let mut inEnum := false
+  -- Inside an enum declaration, which the subset does not use: its name and variants so far.
+  let mut openEnum : Option (String × List String) := none
   for line in lines do
-    if inEnum then
-      inEnum := line != "};"
+    if let some (ename, variants) := openEnum then
+      if line == "};" then
+        if variants.isEmpty then throw s!"enum {ename} has no variant"
+        distinctNames s!"enum {ename}" variants "a variant"
+        openEnum := none
+      else openEnum := some (ename, (← enumVariant line) :: variants)
     else if let some (name, params, rets, blocks) := func then
+      used := used ++ typeNames line
       if line == "}" then
         if block.isSome then throw s!"block of {name} has no terminator"
+        distinctNames s!"function {name}" (blocks.map fun b => toString b.id) "a block"
         funcs := ⟨name, params, rets, blocks.reverse⟩ :: funcs
         func := none
       else if line.endsWith ":" then
@@ -358,7 +534,7 @@ def parseLines (lines : List String) : P (Module × List Object) := do
         block := some { id := ← blockId (line.dropEnd 1).toString }
       else
         let some b := block | throw s!"statement outside a block: {line}"
-        match ← statement b (line.dropEndWhile (· == ';')).toString with
+        match ← statement b line with
         | .inl b => block := some b
         | .inr done =>
           func := some (name, params, rets, done :: blocks)
@@ -366,53 +542,107 @@ def parseLines (lines : List String) : P (Module × List Object) := do
     else if let some (oname, sections) := object then
       if let some s := sect then
         if line == "}" then
+          if s.entry.isEmpty then throw s!"section {s.name} of {oname} has no entry"
+          distinctNames s!"section {s.name} of {oname}" (s.embeds.map (·.1)) "an embed"
           sect := none
           object := some (oname, { s with embeds := s.embeds.reverse } :: sections)
         else
-          match tokens (line.dropEndWhile (· == ';')).toString with
-          | ["entry", f] => sect := some { s with entry := (f.drop 1).toString }
-          | ["include", _] => pure ()
+          let some directive := line.dropSuffix? ";" | throw s!"section directive without `;`: {line}"
+          match tokens directive.toString with
+          | ["entry", f] =>
+            unless s.entry.isEmpty do throw s!"section {s.name} of {oname} has a second entry: {line}"
+            sect := some { s with entry := ← sigilName "%" f }
+          | ["include", _] => throw s!"include is not supported: {line}"
           | ["embed", source, "as", sym] =>
-            unless source.startsWith "." do throw s!"external embed {source}"
-            sect := some { s with embeds := (sym, (source.drop 1).toString) :: s.embeds }
+            -- The symbol keeps its `&`, as the section's symbol table has it.
+            discard <| sigilName "&" sym
+            sect := some { s with embeds := (sym, ← sigilName "." source) :: s.embeds }
           | _ => throw s!"unsupported section directive {line}"
       else if line == "}" then
+        distinctNames s!"object {oname}" (sections.map (·.name)) "a section"
         objects := ⟨oname, sections.reverse⟩ :: objects
         object := none
       else
         match tokens line with
-        | ["section", name, "{"] => sect := some ⟨name, "", []⟩
+        | ["section", name, "{"] =>
+          unless isIdent name do throw s!"bad section name: {line}"
+          sect := some ⟨name, "", []⟩
         | _ => throw s!"expected a section: {line}"
-    else if line.startsWith "target" || line.startsWith "declare" then
-      pure ()
-    -- A global is not part of the subset; an instruction or directive that names one is an
-    -- error.
+    else if snapshot && !line.startsWith "func " then
+      throw s!"a snapshot declares functions only: {line}"
+    else if line.startsWith "target" then
+      throw s!"a target line that is not the module's first: {line}"
+    else if line.startsWith "declare" then
+      throw s!"declare is not supported: {line}"
     else if line.startsWith "global " then
-      pure ()
+      globals := (← globalName line) :: globals
     else if line.startsWith "type " && (line.splitOn "= enum {").length == 2 then
-      inEnum := !line.endsWith "};"
+      let name ← enumName line
+      types := name :: types
+      enums := name :: enums
+      openEnum := some (name, [])
     else if line.startsWith "type " then
-      let ws := tokens line
-      let name :: _ := ws.drop 1 | throw s!"bad type: {line}"
-      let body := (line.dropWhile (· != '{')).toString
-      unless body.startsWith "{" do throw s!"unsupported type declaration: {line}"
-      let fields := body.drop 1 |>.takeWhile (· != '}') |>.toString
-      let fields ← (fields.splitOn ",").map (·.trimAscii.toString) |>.filter (!·.isEmpty)
-        |>.mapM parseTy
-      structs := ((name.drop 1).toString, fields) :: structs
+      let (name, fields) ← structDecl line
+      structs := (name, fields) :: structs
+      types := name :: types
     else if line.startsWith "func " then
       let (name, params, rets) ← funcHeader line
+      used := used ++ typeNames line
       func := some (name, params, rets, [])
     else if line.startsWith "object " then
       match tokens line with
-      | ["object", name, "{"] => object := some ((name.drop 1).toString, [])
+      | ["object", name, "{"] => object := some (← sigilName "@" name, [])
       | _ => throw s!"bad object: {line}"
     else throw s!"unsupported declaration: {line}"
+  if openEnum.isSome then throw "unterminated enum"
   if func.isSome || object.isSome then throw "unterminated function or object"
-  return (⟨structs.reverse, funcs.reverse⟩, objects.reverse)
+  distinctNames "functions" (funcs.map (·.name))
+  distinctNames "types" types "a type"
+  distinctNames "globals" globals "a global"
+  distinctNames "objects" (objects.map (·.name)) "an object"
+  return (⟨structs.reverse, funcs.reverse⟩, objects.reverse, ⟨globals, enums, used⟩)
+
+/-- A module and its objects from the lines of the text `ModuleWriter` prints. -/
+def parseLines (lines : List String) : P (Module × List Object) := do
+  let (m, objects, _) ← parseDecls lines
+  return (m, objects)
 
 /-- A module from the text `ModuleWriter` prints. -/
 def parseModule (text : String) : P Module := (·.1) <$> parseLines (lines text)
+
+/-- The module of the text of a snapshot, one function as `FuncWriter` prints it: functions only
+    (`parseDecls`). -/
+def parseSnapshot (text : String) : P Module := do
+  let (m, _, _) ← parseDecls (lines text) (snapshot := true)
+  return m
+
+/-- The names of the types whose values hold an enum, which neither semantics models: the enums,
+    and each struct with a field that mentions one (a pointer to one, or an array of them, holds
+    one too) or a struct that holds one. -/
+def enumHolders (enums : List String) (structs : List (String × List Ty)) : List String :=
+  -- One round adds each struct that reaches a holder, so as many rounds as structs suffice.
+  structs.foldl (init := enums) fun holders _ =>
+    holders ++ structs.filterMap fun (name, fields) =>
+      if !holders.contains name && fields.any (fun t => (structNames t).any holders.contains) then
+        some name
+      else none
+
+/-- The types of a section's text are the text's own: a field of a struct is a struct or an enum
+    it declares, and a function names only a struct it declares that holds no enum
+    (`enumHolders`): in a parameter, a return, a phi, a result or an instruction of one, however
+    deep.  The check is on the type names `@name` of the functions' lines, so it covers every place
+    a type is written; `wfH` rejects only a use at the type itself, not one under a pointer, and
+    takes an undeclared struct for a type of no size. -/
+def checkStructUses (names : Names) (structs : List (String × List Ty)) : P Unit := do
+  let holders := enumHolders names.enums structs
+  let declared := structs.map (·.1) ++ names.enums
+  for (s, fields) in structs do
+    if let some n := (fields.flatMap structNames).find? (!declared.contains ·) then
+      throw s!"the struct {s} has a field of the type @{n}, which the text does not declare"
+  for n in names.used do
+    if holders.contains n then throw s!"a function names @{n}, which holds an enum"
+    unless structs.any (·.1 == n) do
+      throw s!"a function names @{n}, which is not a struct of the text"
 
 /-- The lines of the text's object declarations, and the other lines.  An object is declared
     at the top level, from `object @name {` to the `}` that closes it. -/
@@ -491,16 +721,12 @@ section Record
 
 open Steps
 
-/-- No function is named twice. -/
-def distinctNames (what : String) (names : List String) : P Unit := do
-  unless names.eraseDups.length == names.length do throw s!"{what}: a function twice"
-
 /-- A function snapshot: its text, of exactly one function of the name given, and the
     instruction ids of each block's lines, as many as the block has lines. -/
 def parseFuncSnap (j : Json) : P FuncSnap := do
   Schemas.exactKeys "snapshot" ["func", "func_ref", "text", "insts"] j
   let name ← j.getObjValAs? String "func"
-  let m ← parseModule (← j.getObjValAs? String "text")
+  let m ← parseSnapshot (← j.getObjValAs? String "text")
   let [f] := m.funcs | throw s!"snapshot of {name}: not one function"
   unless f.name == name do throw s!"snapshot of {name} holds {f.name}"
   let insts ← j.getObjValAs? (List (List Nat)) "insts"
@@ -538,6 +764,17 @@ def parseSummary (j : Json) : P Summary := do
            writes := ← j.getObjValAs? Bool "writes"
            mutates := ← j.getObjValAs? Bool "mutates" }
 
+/-- The names of the compiler's late cleanup profile (Sonatina's `LateCleanupProfile`: `off` at
+    `-O0`, `speed` at `-O1` and `-O2`, `size` at `-Os`), which a record's `profile` is. -/
+def profiles : List String := ["off", "size", "speed"]
+
+/-- The `profile` of a record `j`, which is one of `profiles`; `what` names the record in the
+    error. -/
+def parseProfile (what : String) (j : Json) : P String := do
+  let profile ← j.getObjValAs? String "profile"
+  unless profiles.contains profile do throw s!"{what}: the profile is {profile}"
+  return profile
+
 /-- The record, as sidecar version 5 writes it (`SidecarMachineSteps`): a pass's `kind`, a
     function step named by its `out`. -/
 def parseMachineSteps (j : Json) : P MachineSteps := do
@@ -563,13 +800,84 @@ def parseMachineSteps (j : Json) : P MachineSteps := do
       distinctNames s!"{kind.name} step of pass {name}" (funcs.map (·.func))
       return ({ kind, funcs } : Step)
     return ({ name, funcBehavior, steps } : Pass)
-  return { profile := ← j.getObjValAs? String "profile", lowered, passes }
+  return { profile := ← parseProfile "machine_steps" j, lowered, passes }
 
 end Record
 
+/-- A module from the text of a section's `source_ir` or `machine_ir`: the text starts with its
+    target line (`hasTarget`), declares no object (those are the object declarations of `ir`),
+    its types are its own (`checkStructUses`), and each `$name` that a `sym_addr` or `sym_size`
+    names is a global it declares.  None can be asked of the text of one function, a snapshot's,
+    which is read by `parseSnapshot`. -/
+def parseSectionModule (text : String) : P Module := do
+  unless hasTarget text do throw "the text does not start with a target line"
+  let (m, objects, names) ← parseDecls (lines text)
+  if let o :: _ := objects then throw s!"the text declares the object {o.name}"
+  checkStructUses names m.structs
+  for f in m.funcs do
+    for b in f.blocks do
+      for s in b.body do
+        match s.inst with
+        | .symAddr n | .symSize n =>
+          if n.startsWith "$" && !names.globals.contains n then
+            throw s!"{f.name}: {n} is not a global of the module"
+        | _ => pure ()
+  return m
+
+/-- The sidecar versions this reader reads: 5 adds `machine_steps` to a section's lowering
+    (`parseMachineSteps`), 6 the placement record (`Place.readPlacement`), 7 the record of the
+    steps before the last edge split (`pre_machine_steps`, `Stage3/Steps/S13Read.lean`).  Version
+    6 is no longer read: the chain's Stage 3 reads version 7 only. -/
+def sidecarVersions : List Nat := [4, 5, 7]
+
+/-- The keys of a sidecar's JSON object, as `fe build --emit sidecar` writes them (`sidecar.rs`):
+    every sidecar of corpus v14 and every fixture has exactly these, and the readers reject any
+    other (`Steps.Schemas.exactKeys`), as they do for the record of machine steps. -/
+def sidecarKeys : List String := ["version", "object", "ir", "sections"]
+
+/-- The keys of a section of a sidecar. -/
+def sectionKeys : List String := ["name", "bytecode", "symbols", "lowering"]
+
+/-- The keys of an entry of a section's symbol table. -/
+def symbolKeys : List String := ["symbol", "offset", "size"]
+
+/-- The keys of a section's `lowering` in a sidecar of `version` (one of `sidecarVersions`): version
+    5 adds `machine_steps` to version 4's, and 7 adds the placement record's `fixed_slot_spills`
+    and `pre_machine_steps`. -/
+def loweringKeys (version : Nat) : List String :=
+  ["code_size", "arena_base", "dyn_base", "entry_free_ptr", "funcs", "units", "redirects",
+   "source_ir", "machine_ir"] ++ (if version ≥ 5 then ["machine_steps"] else [])
+    ++ (if version ≥ 7 then ["fixed_slot_spills", "pre_machine_steps"] else [])
+
+/-- The symbol table of a sidecar's section `s`, as `(symbol, offset, size)`: each entry has the
+    keys of `symbolKeys`, and no symbol is there twice (`lookup` finds the first). -/
+def parseSymbols (s : Json) : P (List (String × Nat × Nat)) := do
+  let symbols ← (← s.getObjValAs? (Array Json) "symbols").toList.mapM fun sym => do
+    Steps.Schemas.exactKeys "symbol" symbolKeys sym
+    return (← sym.getObjValAs? String "symbol", ← sym.getObjValAs? Nat "offset",
+      ← sym.getObjValAs? Nat "size")
+  distinctNames s!"the symbols of section {← s.getObjValAs? String "name"}" (symbols.map (·.1))
+    "a symbol"
+  return symbols
+
+/-- The version and the sections of a sidecar's JSON, for both readers: the version is one of
+    `sidecarVersions`, the sidecar and each section have exactly the keys of `sidecarKeys` and
+    `sectionKeys`, and no two sections have one name (a section is found by its name). -/
+def sidecarSections (json : Json) : P (Nat × Array Json) := do
+  Steps.Schemas.exactKeys "sidecar" sidecarKeys json
+  let version ← json.getObjValAs? Nat "version"
+  unless sidecarVersions.contains version do
+    throw s!"sidecar version {version}, not one of {sidecarVersions}"
+  let sections ← json.getObjValAs? (Array Json) "sections"
+  for s in sections do Steps.Schemas.exactKeys "section" sectionKeys s
+  distinctNames "the sidecar's sections" (← sections.toList.mapM (·.getObjValAs? String "name"))
+    "a section"
+  return (version, sections)
+
 /-- A section's lowering, in a sidecar of version `version`: versions 5 and 7 have a record of
     machine steps (`machine_steps`), which must be there and be read, version 4 none, whose
-    lowering then has the empty record.  Version 7's placement record is read by
+    lowering then has the empty record.  The lowering has exactly the keys of `loweringKeys`.
+    Version 7's placement record is read by
     `Place.readPlacement` (`Stage3/Place/Read.lean`), and its record of the steps before the last
     edge split (`pre_machine_steps`) by `Stage3/Steps/S13Read.lean`, not here. -/
 def parseLowering (version : Nat) (json : Json) : P Lowering := do
@@ -604,39 +912,30 @@ def parseLowering (version : Nat) (json : Json) : P Lowering := do
       ← u.getObjValAs? Nat "size")
   let redirects ← (← json.getObjValAs? (Array Json) "redirects").toList.mapM fun r => do
     return (← parseLabel (← r.getObjVal? "from"), ← parseLabel (← r.getObjVal? "to"))
-  return { source := (parseModule (← json.getObjValAs? String "source_ir")).toOption
-           machine := ← parseModule (← json.getObjValAs? String "machine_ir")
+  let machineSteps ← match version, json.getObjVal? "machine_steps" with
+    | 4, .error _ => pure default
+    | 4, .ok _ => throw "machine_steps in a version 4 sidecar"
+    | _, r => do parseMachineSteps (← r)
+  Steps.Schemas.exactKeys "lowering" (loweringKeys version) json
+  return { source := (parseSectionModule (← json.getObjValAs? String "source_ir")).toOption
+           machine := ← parseSectionModule (← json.getObjValAs? String "machine_ir")
            codeSize := ← json.getObjValAs? Nat "code_size"
            arenaBase := ← json.getObjValAs? Nat "arena_base"
            dynBase := ← json.getObjValAs? Nat "dyn_base"
            entryFreePtr := ← json.getObjValAs? (Option Nat) "entry_free_ptr"
-           funcs, units, redirects
-           machineSteps := ← match version, json.getObjVal? "machine_steps" with
-             | 4, .error _ => pure default
-             | 4, .ok _ => throw "machine_steps in a version 4 sidecar"
-             | _, r => do parseMachineSteps (← r) }
-
-/-- The sidecar versions this reader reads: 5 adds `machine_steps` to a section's lowering
-    (`parseMachineSteps`), 6 the placement record (`Place.readPlacement`), 7 the record of the
-    steps before the last edge split (`pre_machine_steps`, `Stage3/Steps/S13Read.lean`).  Version
-    6 is no longer read: the chain's Stage 3 reads version 7 only. -/
-def sidecarVersions : List Nat := [4, 5, 7]
+           funcs, units, redirects, machineSteps }
 
 /-- A sidecar from the JSON `fe build --emit sidecar` writes. -/
 def parseSidecar (text : String) : P Sidecar := do
   let json ← Json.parse text
-  let version ← json.getObjValAs? Nat "version"
-  unless sidecarVersions.contains version do
-    throw s!"sidecar version {version}, not one of {sidecarVersions}"
+  let (version, sectionJsons) ← sidecarSections json
   -- The objects are read strictly, since the checker reads each section's entry from them; the
   -- rest of the module only where it is in the subset, as no check needs it.
   let (objectLines, moduleLines) := splitObjects (lines (← json.getObjValAs? String "ir"))
   let (_, objects) ← parseLines objectLines
   let module := (parseLines moduleLines).toOption.map (·.1)
-  let sections ← (← json.getObjValAs? (Array Json) "sections").toList.mapM fun s => do
-    let symbols ← (← s.getObjValAs? (Array Json) "symbols").toList.mapM fun sym =>
-      return (← sym.getObjValAs? String "symbol", ← sym.getObjValAs? Nat "offset",
-        ← sym.getObjValAs? Nat "size")
+  let sections ← sectionJsons.toList.mapM fun s => do
+    let symbols ← parseSymbols s
     let bytecode ← hexBytes (← s.getObjValAs? String "bytecode")
     let lowering ← match ← s.getObjVal? "lowering" with
       | .null => pure none

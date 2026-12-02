@@ -177,7 +177,7 @@ def rec1 (arena : Nat) (fs : List FuncRec) : Record := { arenaBase := arena, fun
 
 /-- An `alloca`, a store, a load, and a return of the cell. -/
 def s1 : String := "
-func public %main() {
+func private %main() {
     block0:
         v1.*i256 = alloca i256;
         mstore v1 7.i256 i256;
@@ -186,7 +186,7 @@ func public %main() {
 }
 "
 def m1 : String := "
-func public %main() {
+func private %main() {
     block0:
         evm_mstore 160.i256 7.i256;
         v0.i256 = evm_mload 160.i256;
@@ -209,7 +209,7 @@ def r1 : Record := rec1 160 [fr "main" [(1, .scratch 0)]]
 
 /-- A heap malloc of 64 bytes, a store into it, and a return of it. -/
 def s2 : String := "
-func public %main() {
+func private %main() {
     block0:
         v1.*i256 = evm_malloc 64.i256;
         mstore v1 7.i256 i256;
@@ -217,7 +217,7 @@ func public %main() {
 }
 "
 def m2 : String := "
-func public %main() {
+func private %main() {
     block0:
         v0.i256 = evm_mload 64.i256;
         v1.i256 = add v0 64.i256;
@@ -251,7 +251,7 @@ def r2 : Record := rec1 160 [fr "main" [] [(1, .heap 128 none true)]]
 /-- S1 and S4 with an `alloca` and a heap site: the `alloca` meets the free-pointer slot, or
     lies above the heap floor. -/
 def s3 : String := "
-func public %main() {
+func private %main() {
     block0:
         v1.*i256 = alloca i256;
         v2.*i256 = evm_malloc 32.i256;
@@ -260,7 +260,7 @@ func public %main() {
 }
 "
 def m3 (a : Nat) : String := s!"
-func public %main() \{
+func private %main() \{
     block0:
         v0.i256 = evm_mload 64.i256;
         v1.i256 = add v0 32.i256;
@@ -277,7 +277,7 @@ func public %main() \{
 
 -- Attacks 3 and 22: an `alloca`'s address stored as data.
 def s4 : String := "
-func public %main() {
+func private %main() {
     block0:
         v1.*i256 = alloca i256;
         v2.i256 = ptr_to_int v1 i256;
@@ -286,7 +286,7 @@ func public %main() {
 }
 "
 def m4 : String := "
-func public %main() {
+func private %main() {
     block0:
         evm_mstore 160.i256 160.i256;
         evm_return 160.i256 32.i256;
@@ -301,7 +301,7 @@ func private %f(v0.*i256) -> *i256 {
         return v0;
 }
 
-func public %main() {
+func private %main() {
     block0:
         v1.*i256 = alloca i256;
         v2.*i256 = call %f v1;
@@ -315,7 +315,7 @@ func private %f(v0.i256) -> i256 {
         return v0;
 }
 
-func public %main() {
+func private %main() {
     block0:
         v0.i256 = call %f 160.i256;
         v1.i256 = evm_mload v0;
@@ -328,7 +328,7 @@ func public %main() {
 
 -- Attack 7: a loop's phi keeps the previous iteration's `alloca` while it runs again.
 def s6 : String := "
-func public %main() {
+func private %main() {
     block0:
         v9.*i256 = alloca i256;
         jump block1;
@@ -346,7 +346,7 @@ func public %main() {
 }
 "
 def m6 : String := "
-func public %main() {
+func private %main() {
     block0:
         jump block1;
 
@@ -372,7 +372,7 @@ func private %f() {
         return;
 }
 
-func public %main() {
+func private %main() {
     block0:
         v1.*i256 = alloca i256;
         mstore v1 7.i256 i256;
@@ -387,7 +387,7 @@ func private %f() \{
         return;
 }
 
-func public %main() \{
+func private %main() \{
     block0:
         evm_mstore {a}.i256 7.i256;
         call %f;
@@ -401,7 +401,7 @@ func public %main() \{
 
 -- Attack 9: a terminal buffer's suffix reads memory.
 def s8 (extra : String) : String := s!"
-func public %main() \{
+func private %main() \{
     block0:
         v1.*i256 = evm_malloc 64.i256;
         mstore v1 7.i256 i256;
@@ -409,7 +409,7 @@ func public %main() \{
 }
 "
 def m8 (extra : String) : String := s!"
-func public %main() \{
+func private %main() \{
     block0:
         evm_mstore 512.i256 7.i256;
 {extra}        evm_revert 512.i256 32.i256;
@@ -424,7 +424,7 @@ def r8 : Record := rec1 160 [fr "main" [] [(1, .fixed 512 .terminal)]]
 /-! ### S8 (an `alloca` at address 0) -/
 
 def s9 (uses : String) : String := s!"
-func public %main() \{
+func private %main() \{
     block0:
         v1.*i256 = alloca i256;
         v2.i256 = ptr_to_int v1 i256;
@@ -432,7 +432,7 @@ func public %main() \{
 }
 "
 def m9 (uses : String) : String := s!"
-func public %main() \{
+func private %main() \{
     block0:
 {uses}        evm_stop;
 }
@@ -460,7 +460,7 @@ def r9 : Record := rec1 0 [fr "main" [(1, .scratch 0)]]
 
 -- An `i1` addition: H wraps at width 1, the machine at 256.
 def s10 (op : String) : String := s!"
-func public %main() \{
+func private %main() \{
     block0:
         v1.i256 = evm_calldata_size;
         v2.i1 = is_zero v1;
@@ -475,7 +475,7 @@ func public %main() \{
 }
 "
 def m10 (op : String) : String := s!"
-func public %main() \{
+func private %main() \{
     block0:
         v0.i256 = evm_calldata_size;
         v1.i256 = is_zero v0;
@@ -495,7 +495,7 @@ func public %main() \{
 #guard rule (run (s10 "xor") ((m10 "xor").replace "br v2 block1 block2" "br v2 block2 block1") (rec1 0 [])) == "translation"
 -- `ne` is lowered as `is_zero (eq …)`.
 def s11 : String := "
-func public %main() {
+func private %main() {
     block0:
         v1.i256 = evm_calldata_size;
         v2.i1 = ne v1 4.i256;
@@ -509,7 +509,7 @@ func public %main() {
 }
 "
 def m11 : String := "
-func public %main() {
+func private %main() {
     block0:
         v0.i256 = evm_calldata_size;
         v1.i256 = eq v0 4.i256;
@@ -527,7 +527,7 @@ func public %main() {
 #guard rule (run s11 (m11.replace "is_zero v1" "is_zero v0") (rec1 0 [])) == "translation"
 -- A default-less `br_table` (a miss on a word has no rule in H).
 def s12 (dflt : String) : String := s!"
-func public %main() \{
+func private %main() \{
     block0:
         v1.i256 = evm_calldata_size;
         br_table v1 {dflt}(0.i256 block1) (1.i256 block2);
@@ -540,7 +540,7 @@ func public %main() \{
 }
 "
 def m12 : String := "
-func public %main() {
+func private %main() {
     block0:
         v0.i256 = evm_calldata_size;
         br_table v0 block2 (0.i256 block1);
@@ -561,7 +561,7 @@ Each was accepted by the checker before the fix (checked once) and is rejected n
 -- C1: `sub p p` is an integer in H, and `add` of it and another block's pointer points there:
 -- neither is a pointer into the terminal buffer.  M returns 99, H 42.
 def c1s : String := "
-func public %main() {
+func private %main() {
     block0:
         v1.*i256 = alloca i256;
         mstore v1 42.i256 i256;
@@ -574,7 +574,7 @@ func public %main() {
 }
 "
 def c1m : String := "
-func public %main() {
+func private %main() {
     block0:
         evm_mstore 160.i256 42.i256;
         evm_mstore 160.i256 99.i256;
@@ -587,7 +587,7 @@ func public %main() {
 
 -- C2: a machine value defined twice: the heap malloc's new free pointer in its base's id.
 def c2s : String := "
-func public %main() {
+func private %main() {
     block0:
         v1.*i256 = evm_malloc 32.i256;
         v2.*i256 = evm_malloc 32.i256;
@@ -599,7 +599,7 @@ func public %main() {
 }
 "
 def c2m : String := "
-func public %main() {
+func private %main() {
     block0:
         v10.i256 = evm_mload 64.i256;
         v10.i256 = add v10 32.i256;
@@ -623,7 +623,7 @@ func private %f(v1.i256, v2.i256) -> i256 {
         return v1;
 }
 
-func public %main() {
+func private %main() {
     block0:
         v1.i256 = call %f 42.i256 99.i256;
         v2.*i256 = alloca i256;
@@ -637,7 +637,7 @@ func private %f(v0.i256, v0.i256) -> i256 {
         return v0;
 }
 
-func public %main() {
+func private %main() {
     block0:
         v0.i256 = call %f 42.i256 99.i256;
         evm_mstore 160.i256 v0;
@@ -649,7 +649,7 @@ func public %main() {
 -- C4: a source value defined twice: the second `alloca v1`, of no bytes, hides the first's range
 -- from S7.
 def c4s : String := "
-func public %main() {
+func private %main() {
     block0:
         v1.*i256 = alloca i256;
         v2.*i256 = bitcast v1 *i256;
@@ -664,7 +664,7 @@ func public %main() {
 }
 "
 def c4m : String := "
-func public %main() {
+func private %main() {
     block0:
         evm_mstore 160.i256 42.i256;
         evm_mstore 160.i256 99.i256;
@@ -675,9 +675,10 @@ func public %main() {
 "
 #guard rule (run c4s c4m (rec1 160 [fr "main" [(1, .scratch 0), (3, .scratch 0), (5, .scratch 1)]])) == "translation"
 
--- C5a: two source blocks of one id: the checks read the second, H runs the first.
+-- C5a: two source blocks of one id: the reader rejects the text (the checks used to read the second,
+-- H ran the first).
 def c5as : String := "
-func public %main() {
+func private %main() {
     block0:
         v1.*i256 = alloca i256;
         v5.*i256 = alloca i256;
@@ -703,7 +704,7 @@ func public %main() {
 }
 "
 def c5am : String := "
-func public %main() {
+func private %main() {
     block0:
         evm_mstore 160.i256 42.i256;
         jump block1;
@@ -715,13 +716,15 @@ func public %main() {
         evm_return 192.i256 32.i256;
 }
 "
-#guard rule (run c5as c5am (rec1 160 [{ fr "main" [(1, .scratch 0), (3, .scratch 0), (5, .scratch 1)] with
-  blockMap := some [(0, 0), (1, 1)] }])) == "translation"
+#guard run c5as c5am (rec1 160 [{ fr "main" [(1, .scratch 0), (3, .scratch 0), (5, .scratch 1)] with
+  blockMap := some [(0, 0), (1, 1)] }]) == some "source: function main: a block twice"
+-- The same text with the second block renamed reads.
+#guard (H.Parse.parseModule (c5as.replace "    block1:\n        mstore v1 99" "    block2:\n        mstore v1 99")).toOption.isSome
 
 -- C5b: two source blocks mapped to one machine block: the machine takes a phi's operand from it
 -- on an edge H's phi has none for.
 def c5bs : String := "
-func public %main() {
+func private %main() {
     block0:
         v1.i256 = evm_calldata_size;
         br v1 block1 block2;
@@ -740,7 +743,7 @@ func public %main() {
 }
 "
 def c5bm : String := "
-func public %main() {
+func private %main() {
     block0:
         v0.i256 = evm_calldata_size;
         br v0 block1 block1;
@@ -759,7 +762,7 @@ func public %main() {
 
 -- H1: a symbol offset of `2 ^ 256`: H is stuck binding it, the machine wraps it to 0.
 def h1s : String := "
-func public %main() {
+func private %main() {
     block0:
         v1.i256 = sym_addr &big;
         v2.*i256 = alloca i256;
@@ -768,7 +771,7 @@ func public %main() {
 }
 "
 def h1m : String := "
-func public %main() {
+func private %main() {
     block0:
         v0.i256 = sym_addr &big;
         evm_mstore 160.i256 v0;
@@ -784,7 +787,7 @@ func public %main() {
 -- M1: a clamp diamond whose two arms are one block: the machine's phi always takes the first
 -- operand.
 def m1s : String := "
-func public %main() {
+func private %main() {
     block0:
         v1.*i256 = evm_malloc 32.i256;
         mstore v1 7.i256 i256;
@@ -792,7 +795,7 @@ func public %main() {
 }
 "
 def m1m : String := "
-func public %main() {
+func private %main() {
     block0:
         v0.i256 = evm_mload 64.i256;
         v1.i256 = gt v0 255.i256;
@@ -813,7 +816,7 @@ func public %main() {
 
 -- M2: a `br_table` case on the terminal buffer's address.
 def m2s : String := "
-func public %main() {
+func private %main() {
     block0:
         v1.*i256 = evm_malloc 64.i256;
         mstore v1 7.i256 i256;
@@ -828,7 +831,7 @@ func public %main() {
 }
 "
 def m2m : String := "
-func public %main() {
+func private %main() {
     block0:
         evm_mstore 512.i256 7.i256;
         br_table 5.i256 block1 (512.i256 block2);
@@ -863,7 +866,7 @@ def runVm (src mach : String) (r : Record) (vmc : List (Nat × Operand)) : Optio
 -- its operands' machine values after some of its statements (`gep`, `evm_malloc`), so the
 -- simulation needs operands other than the result.
 def t1s : String := "
-func public %main() {
+func private %main() {
     block0:
         evm_stop;
     block1:
@@ -872,7 +875,7 @@ func public %main() {
 }
 "
 def t1m : String := "
-func public %main() {
+func private %main() {
     block0:
         evm_stop;
     block1:
@@ -889,13 +892,13 @@ Each was accepted by the checker before the change (checked once) and is rejecte
 -- T2: a source terminator that goes to a block the function does not have.  H has no rule for
 -- it (`ExecBlocks` needs the block), while a record's block map sends the machine on.
 def t2s : String := "
-func public %main() {
+func private %main() {
     block0:
         jump block7;
 }
 "
 def t2m : String := "
-func public %main() {
+func private %main() {
     block0:
         jump block1;
     block1:
@@ -913,13 +916,13 @@ rule that rejects it. -/
 
 /-- `Panic(0x11)`: `0x4e487b71` and 17. -/
 def rws : String := "
-func public %main() {
+func private %main() {
     block0:
         evm_revert_word 1313373041.i32 17.i256;
 }
 "
 def rwm : String := "
-func public %main() {
+func private %main() {
     block0:
         evm_mstore 0.i256 35408467139433450592217433187231851964531694900788300625387963629091585785856.i256;
         evm_mstore 4.i256 17.i256;
@@ -937,7 +940,7 @@ func public %main() {
 #guard rule (run rws (rwm.replace "evm_mstore 4.i256 17.i256" "evm_mstore 4.i256 18.i256") (rec1 160 [])) == "translation"
 -- The stores in the other order (the selector word's zeros then overwrite the word's bytes).
 #guard rule (run rws "
-func public %main() {
+func private %main() {
     block0:
         evm_mstore 4.i256 17.i256;
         evm_mstore 0.i256 35408467139433450592217433187231851964531694900788300625387963629091585785856.i256;
@@ -963,14 +966,19 @@ func public %main() {
 -- An `i256` immediate of `2 ^ 32` or more: its high bits are dropped (`(v mod 2 ^ 32) · 2 ^ 224`,
 -- `lower_revert_word`), so `2 ^ 32 + 0x4e487b71` gives Panic's constant: accepted.
 #guard rule (run (rws.replace "1313373041.i32" "5608340337.i256") rwm (rec1 160 [])) == "accepted"
--- A machine immediate that keeps the high bits, `v · 2 ^ 224`, is the same word once read (the
--- reader takes immediates modulo `2 ^ 256`), so that mutant cannot be written; one with a wrong
--- low word, the selector's high word (`1 · 2 ^ 224`): rejected.
+-- A machine immediate that keeps the high bits, `v · 2 ^ 224` (`2 ^ 256` more than Panic's
+-- constant), is not an `i256` the reader reads: it takes no immediate out of the range of its type
+-- (it used to reduce it modulo `2 ^ 256`, to the accepted word), so that mutant is unreadable.  A
+-- wrong low word, the selector's high word (`1 · 2 ^ 224`): rejected; and so is a wrong word that
+-- is Panic's constant times 1000 modulo `2 ^ 256`, as the writer prints it (signed).
+#guard rule (run (rws.replace "1313373041.i32" "5608340337.i256")
+  (rwm.replace "35408467139433450592217433187231851964531694900788300625387963629091585785856" "151200556376749646015788418195919759817801679566428864664845547637004715425792")
+  (rec1 160 [])) == "machine"
 #guard rule (run (rws.replace "1313373041.i32" "5608340337.i256")
   (rwm.replace "35408467139433450592217433187231851964531694900788300625387963629091585785856" "26959946667150639794667015087019630673637144422540572481103610249216")
   (rec1 160 [])) == "translation"
 #guard rule (run (rws.replace "1313373041.i32" "5608340337.i256")
-  (rwm.replace "35408467139433450592217433187231851964531694900788300625387963629091585785856" "35408467139433450592217433187231851964531694900788300625387963629091585785856000") (rec1 160 [])) == "translation"
+  (rwm.replace "35408467139433450592217433187231851964531694900788300625387963629091585785856" "-23912167185305207395288225426647838568920406897711970686057077329831883964416") (rec1 160 [])) == "translation"
 -- `-1.i256`: the low four bytes are `0xffffffff`.
 #guard rule (run (rws.replace "1313373041.i32" "-1.i256")
   (rwm.replace "35408467139433450592217433187231851964531694900788300625387963629091585785856" "-26959946667150639794667015087019630673637144422540572481103610249216")
@@ -979,7 +987,7 @@ func public %main() {
 /-- A computed selector (an `i32` truncated from a word) and word: the shift `shl 224 sel` before
     the first store. -/
 def rwvs : String := "
-func public %main() {
+func private %main() {
     block0:
         v1.i256 = evm_calldata_load 0.i256;
         v2.i32 = trunc v1 i32;
@@ -987,7 +995,7 @@ func public %main() {
 }
 "
 def rwvm : String := "
-func public %main() {
+func private %main() {
     block0:
         v1.i256 = evm_calldata_load 0.i256;
         v2.i256 = and v1 4294967295.i256;
@@ -1009,7 +1017,7 @@ func public %main() {
 
 /-- The word a pointer to an `alloca` at `a`: its address word. -/
 def rwps : String := "
-func public %main() {
+func private %main() {
     block0:
         v1.*i256 = alloca i256;
         mstore v1 1.i256 i256;
@@ -1017,7 +1025,7 @@ func public %main() {
 }
 "
 def rwpm (a : Nat) : String := s!"
-func public %main() \{
+func private %main() \{
     block0:
         evm_mstore {a}.i256 1.i256;
         evm_mstore 0.i256 35408467139433450592217433187231851964531694900788300625387963629091585785856.i256;
@@ -1031,14 +1039,14 @@ func public %main() \{
 #guard rule (run rwps (rwpm 0) (rec1 0 [fr "main" [(1, .scratch 0)]])) == "S8"
 -- The same through the selector (an `i32` of the address, `ptr_to_int` narrowed): S8.
 #guard rule (run "
-func public %main() {
+func private %main() {
     block0:
         v1.*i256 = alloca i256;
         v2.i32 = ptr_to_int v1 i32;
         evm_revert_word v2 0.i256;
 }
 " "
-func public %main() {
+func private %main() {
     block0:
         v2.i256 = and 0.i256 4294967295.i256;
         v3.i256 = shl 224.i256 v2;

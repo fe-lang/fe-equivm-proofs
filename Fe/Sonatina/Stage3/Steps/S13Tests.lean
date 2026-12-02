@@ -10,8 +10,8 @@ sections, accepts; mutants made by editing the objects the reader builds from th
 record's `lowered` functions, or the functions of `source_ir`) are each rejected for the reason
 they should be (`S13.why`, among them a pre-split object whose fixed memory limit is not the
 output's); a hand-written pair with phis, and its mutants, as text; and the reader's own checks,
-and what it rejects (a profile the compiler does not write, a snapshot with types or a limit of
-its own, a function or a section named twice).  The count over the whole `-O0` corpus is
+and what it rejects (a profile the compiler does not write, a snapshot that declares anything but
+its function, a function or a section named twice).  The count over the whole `-O0` corpus is
 `scripts/S13Count.lean`.
 -/
 
@@ -280,7 +280,7 @@ def preOf (text sec : String) : Except String (PreSteps × HSection) := do
   let some s := sections.find? (·.getObjValAs? String "name" == .ok sec) | throw "no section"
   let h' ← H.Parse.objectOfSidecar text
   let S' := if sec == "init" then h'.init else h'.runtime
-  let pre ← parsePreSteps S' (← (← s.getObjVal? "lowering").getObjVal? "pre_machine_steps")
+  let pre ← parsePreSteps (← (← s.getObjVal? "lowering").getObjVal? "pre_machine_steps")
   return (pre, S')
 
 def errors (what : String) (r : Except String α) : IO Unit :=
@@ -359,12 +359,24 @@ def editChanged (f : String → String) : Json → Json :=
 
 /-! ## The reader is strict -/
 
+/-- Top-level declarations a snapshot, which is one function, does not have, each with a name for
+    the error; `types` are a section's own struct type lines. -/
+def otherDecls (types : List String) : List (String × String) :=
+  [("a target", "target = \"evm-ethereum-osaka\"\n"),
+   ("a fixed memory limit", "evm_fixed_memory_limit = 0x0\n"),
+   ("a target and a limit", "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n"),
+   ("a struct type", "type @Bogus = {i256};\n"),
+   ("the section's struct types", String.intercalate "\n" types ++ "\n"),
+   ("an enum", "type @e = enum {\n    #a,\n};\n"),
+   ("a global", "global private const [i64; 1] $g = [0];\n"),
+   ("a declare", "declare external %f(i256) -> i256;\n"),
+   ("an object", "object @o {\n    section init {\n        entry %f;\n    }\n}\n")]
+
 #eval show IO Unit from do
   let text ← IO.FS.readFile (path "FeConstant")
   let .ok json := Json.parse text | fail "FeConstant: not JSON"
   let read (f : Json → Json) : Except String (H.Object × H.Object) :=
     objectBefore (editRecord "runtime" f json).compress
-  let target := "target = \"evm-ethereum-osaka\"\n"
   -- the record reads unedited, and with the profile of either optimized build
   unless (read id).isOk do fail "FeConstant: the unedited record is not read"
   for p in ["off", "size", "speed"] do
@@ -373,27 +385,264 @@ def editChanged (f : String → String) : Json → Json :=
   for p in ["", "Off", "on", "not-a-profile"] do
     errorsWith s!"profile {p}" "the profile is" (read (modObj "profile" fun _ => .str p))
   errors "profile not a string" (read (modObj "profile" fun _ => .num 0))
-  -- a snapshot, in `lowered` or the step's outputs, that declares struct types or a fixed memory
-  -- limit other than the section's (its own are accepted: the section has limit 0 and types)
+  -- a snapshot, in `lowered` or the step's outputs, is a function and nothing else: it declares no
+  -- target, fixed memory limit, struct type (the section's own too), enum, global, `declare` or
+  -- object, before its function or after it
   let source := ((json.getObjValD "sections").getArrVal? 1 |>.toOption.getD .null).getObjValD "lowering"
   let types := ((source.getObjValAs? String "source_ir").toOption.getD "").splitOn "\n"
     |>.filter (·.startsWith "type ")
   unless !types.isEmpty do fail "FeConstant runtime: no types"
   for (where_, edit) in [("lowered", editLowered), ("step output", editChanged)] do
-    errorsWith s!"{where_}: a struct type" "struct types"
-      (read (edit ("type @Bogus = {i256};\n" ++ ·)))
-    errorsWith s!"{where_}: a limit" "fixed memory limit"
-      (read (edit (target ++ "evm_fixed_memory_limit = 0x999\n" ++ ·)))
-    unless (read (edit (target ++ "evm_fixed_memory_limit = 0x0\n" ++ ·))).isOk do
-      fail s!"{where_}: the section's limit not read"
-    unless (read (edit (String.intercalate "\n" types ++ "\n" ++ ·))).isOk do
-      fail s!"{where_}: the section's types not read"
+    for (what, decl) in otherDecls types do
+      errorsWith s!"{where_}: {what}" "declares functions only" (read (edit (decl ++ ·)))
+      errorsWith s!"{where_}: {what} after the function" "declares functions only"
+        (read (edit (· ++ decl)))
+    -- a snapshot of no function, or of two
+    let other := "\nfunc private %other() {\n    block0:\n        evm_stop;\n}\n"
+    errorsWith s!"{where_}: no function" "not one function" (read (edit fun _ => ""))
+    errorsWith s!"{where_}: two functions" "not one function" (read (edit (· ++ other)))
   -- a function twice in the record, in `lowered` or in the step
   errorsWith "lowered twice" "a function twice" (read (modObj "lowered" dupFirst))
   errorsWith "step output twice" "a function twice"
     (read (modObj "passes" (modIdx 0 (modObj "steps" (modIdx 0 (modObj "funcs" dupFirst))))))
   -- a section twice in the sidecar
-  errorsWith "a section twice" "one name"
+  errorsWith "a section twice" "a section twice"
     (objectBefore (modObj "sections" dupFirst json).compress)
+
+/-! ## The sidecar readers are strict
+
+What `H.Parse.objectOfSidecar` (the handover object: `source_ir`, the object declarations) and
+`Parse.parseSidecar` (`machine_ir`, the record of machine steps) reject, on FeConstant's sidecar
+edited in one place each, and the edit that does not make a difference, which reads.  The texts
+of `H/Tests.lean` are the same rejections one by one. -/
+
+/-- `s` with the first `pat` replaced by `rep`. -/
+def replaceFirst (s pat rep : String) : String :=
+  match s.splitOn pat with
+  | a :: rest@(_ :: _) => a ++ rep ++ pat.intercalate rest
+  | _ => s
+
+/-- `s` with its first function twice. -/
+def dupFirstFunc (s : String) : String :=
+  match s.splitOn "\nfunc " with
+  | pre :: f :: rest => "\nfunc ".intercalate (pre :: f :: f :: rest)
+  | _ => s
+
+/-- The sidecar `j` with the key `key` of the lowering of section `sec` edited by `f`. -/
+def editLowering (sec key : String) (f : Json → Json) : Json → Json :=
+  modObj "sections" fun
+    | .arr ss => .arr (ss.map fun s =>
+        if s.getObjValAs? String "name" == .ok sec then modObj "lowering" (modObj key f) s else s)
+    | j => j
+
+/-- The object `j` without the key `k`. -/
+def dropKey (k : String) (j : Json) : Json :=
+  match j.getObj? with
+  | .ok kvs => Json.mkObj (kvs.toList.filter (·.1 != k))
+  | .error _ => j
+
+/-- The sidecar `j` with section `sec` edited by `f`. -/
+def editSection (sec : String) (f : Json → Json) : Json → Json :=
+  modObj "sections" fun
+    | .arr ss => .arr (ss.map fun s => if s.getObjValAs? String "name" == .ok sec then f s else s)
+    | j => j
+
+#eval show IO Unit from do
+  let text ← IO.FS.readFile (path "FeConstant")
+  let .ok json := Json.parse text | fail "FeConstant: not JSON"
+  let tgt := "target = \"evm-ethereum-osaka\""
+  let obj (j : Json) : Except String Unit := (H.Parse.objectOfSidecar j.compress).map fun _ => ()
+  let side (j : Json) : Except String Unit :=
+    (Fe.Sonatina.Parse.parseSidecar j.compress).map fun _ => ()
+  -- `f` applied to the text of the init section's `source_ir`, or `machine_ir`
+  let src (f : String → String) := obj (editLowering "init" "source_ir" (modStr f) json)
+  let mach (f : String → String) := side (editLowering "init" "machine_ir" (modStr f) json)
+  unless (obj json).isOk && (side json).isOk do fail "FeConstant: not read"
+  let func := "\nfunc "
+  -- the error of an object block in the text: H's reader has no object to read, the machine IR's
+  -- reader reads the declaration of one and rejects it in a section's text
+  for (what, read, objSub) in [("source_ir", src, "unsupported declaration"),
+      ("machine_ir", mach, "declares the object")] do
+    -- the target: the corpus's, with the `;` of older writers; no other, none, or not first
+    unless (read (replaceFirst · tgt (tgt ++ ";"))).isOk do fail s!"{what}: the target with a `;`"
+    errorsWith s!"{what}: another target" "unsupported target"
+      (read (replaceFirst · tgt "target = \"evm-ethereum-cancun\""))
+    errorsWith s!"{what}: no target" "target line" (read (replaceFirst · (tgt ++ "\n") ""))
+    errorsWith s!"{what}: a second target" "not the module's first"
+      (read (replaceFirst · func s!"\n{tgt}{func}"))
+    -- a `declare`
+    errorsWith s!"{what}: a declare" "declare is not supported"
+      (read (replaceFirst · func s!"\ndeclare external %f(i256) -> i256;{func}"))
+    -- a function twice
+    errorsWith s!"{what}: a function twice" "a function twice" (read dupFirstFunc)
+    -- globals and enums: in the form the corpus has, they read; in another, or open, not
+    let g := "global private const [i64; 1] $g = [0];"
+    unless (read (replaceFirst · func s!"\n{g}{func}")).isOk do fail s!"{what}: a global"
+    errorsWith s!"{what}: a public global" "unsupported global"
+      (read (replaceFirst · func s!"\nglobal public const [i64; 1] $g = [0];{func}"))
+    errorsWith s!"{what}: a global twice" "a global twice"
+      (read (replaceFirst · func s!"\n{g}\n{g}{func}"))
+    let e := "type @e = enum {\n    #a,\n    #b(i256),\n};"
+    unless (read (replaceFirst · func s!"\n{e}{func}")).isOk do fail s!"{what}: an enum"
+    errorsWith s!"{what}: an open enum" "bad enum variant"
+      (read (replaceFirst · func s!"\ntype @e = enum \{\n    #a,{func}"))
+    errorsWith s!"{what}: an enum of a struct's name" "a type twice"
+      (read (replaceFirst · func s!"\ntype @layout_0 = enum \{\n    #a,\n};{func}"))
+    -- a struct type with more on its line, a function header with other linkage, a block twice
+    errorsWith s!"{what}: a struct type with more" "unsupported type declaration"
+      (read (replaceFirst · "type @layout_0 = {i256};" "type @layout_0 = {i256} x;"))
+    errorsWith s!"{what}: a packed struct type" "unsupported type declaration"
+      (read (replaceFirst · "type @layout_0 = {i256};" "type @layout_0 = <{i256}>;"))
+    errorsWith s!"{what}: public linkage" "unsupported function hints or linkage"
+      (read (replaceFirst · "func private " "func public "))
+    errorsWith s!"{what}: a parameter with an attribute the corpus lacks" "unsupported parameter attributes"
+      (read (replaceFirst · "() {" "(byval v0.i256) {"))
+    errorsWith s!"{what}: a block twice" "a block twice"
+      (read (replaceFirst · "\n    block0:\n" "\n    block0:\n        jump block0;\n    block0:\n"))
+    -- the types are the text's own: a function that names an enum, a struct that holds one or a
+    -- name no struct of the text has, and a struct field of a type it does not declare; and a
+    -- text declares no object
+    let named (ty : String) :=
+      s!"\ntype @e = enum \{\n    #a,\n};\ntype @h = \{@e};\ntype @e2 = \{i256};\nfunc private %g(v0.{ty}) \{\n    block0:\n        evm_stop;\n}{func}"
+    unless (read (replaceFirst · func (named "i256"))).isOk do fail s!"{what}: an enum no function names"
+    unless (read (replaceFirst · func (named "@e2"))).isOk do fail s!"{what}: a struct named like the enum's"
+    for ty in ["@e", "*@e", "@h", "[@h; 2]", "objref<@h>"] do
+      errorsWith s!"{what}: a function that names {ty}" "holds an enum"
+        (read (replaceFirst · func (named ty)))
+    errorsWith s!"{what}: a function that names an undeclared struct" "not a struct of the text"
+      (read (replaceFirst · func (named "*@Ghost")))
+    errorsWith s!"{what}: a struct field of an undeclared type" "does not declare"
+      (read (replaceFirst · "type @layout_0 = {i256};" "type @layout_0 = {@ghost};"))
+    errorsWith s!"{what}: an object" objSub
+      (read (replaceFirst · func s!"\nobject @o \{\n    section init \{\n        entry %f;\n    }\n}{func}"))
+  -- a `sym_addr` of a global the text declares, and of one it does not
+  let sym := "sym_addr &FeConstant_runtime"
+  let addrOfG (t : String) := replaceFirst (replaceFirst t sym "sym_addr $g") func
+    s!"\nglobal private const [i64; 1] $g = [0];{func}"
+  unless (src addrOfG).isOk do fail "the address of a declared global: not read"
+  errorsWith "the address of an undeclared global" "is not a global of the module"
+    (src (replaceFirst · sym "sym_addr $g"))
+  errorsWith "the size of an undeclared global" "is not a global of the module"
+    (src (replaceFirst · sym "sym_size $g"))
+  -- a symbol twice in a section's table (`lookup` finds the first)
+  let symbols := ((json.getObjValD "sections").getArrVal? 0 |>.toOption.getD .null).getObjValD "symbols"
+  unless symbols.getArrVal? 0 |>.isOk do fail "FeConstant init: no symbols"
+  let symTwice := editSection "init" (modObj "symbols" dupFirst) json
+  errorsWith "a symbol twice" "a symbol twice" (obj symTwice)
+  errorsWith "a symbol twice (machine IR's reader)" "a symbol twice" (side symTwice)
+  -- a snapshot of the record of machine steps is a function and nothing else
+  let snap (f : String → String) :=
+    side (editLowering "runtime" "machine_steps" (modObj "lowered" (modIdx 0 (modObj "text" (modStr f)))) json)
+  unless (snap id).isOk do fail "machine_steps: the unedited snapshot is not read"
+  for (what, decl) in otherDecls ["type @layout_0 = {i256};"] do
+    errorsWith s!"machine_steps: {what}" "declares functions only" (snap (decl ++ ·))
+    errorsWith s!"machine_steps: {what} after the function" "declares functions only" (snap (· ++ decl))
+  -- a snapshot of no function, or of two (`parseFuncSnap`)
+  errorsWith "machine_steps: a snapshot of no function" "not one function" (snap fun _ => "")
+  errorsWith "machine_steps: a snapshot of two functions" "not one function"
+    (snap (· ++ "\nfunc private %other() {\n    block0:\n        evm_stop;\n}\n"))
+  -- object sections in the object declarations of `ir`: an `include`, a second entry, none, a
+  -- directive without its sigil
+  let entry := "        entry %contract_runtime_root_FeConstant;\n"
+  unless (((json.getObjValAs? String "ir").toOption.getD "").splitOn entry).length == 2 do
+    fail "FeConstant: the object declaration changed"
+  let inIr (rep : String) := modObj "ir" (modStr (·.replace entry rep)) json
+  for (what, rep, sub) in [("an include", entry ++ "        include %f;\n", "include is not supported"),
+      ("a second entry", entry ++ entry, "a second entry"), ("no entry", "", "has no entry"),
+      ("an entry without its %", "        entry contract_runtime_root_FeConstant;\n", "expected %name"),
+      ("an entry with a ;;", entry.replace ";" ";;", "expected %name")] do
+    errorsWith s!"{what} in the object" sub (obj (inIr rep))
+    errorsWith s!"{what} in the object (machine IR's reader)" sub (side (inIr rep))
+  -- the embed of the init section: another one reads; its name twice, a name or a section without
+  -- its sigil, a second `;`, and none, do not
+  let embed := "        embed .runtime as &FeConstant_runtime;\n"
+  unless (((json.getObjValAs? String "ir").toOption.getD "").splitOn embed).length == 2 do
+    fail "FeConstant: the embed changed"
+  let inIrEmbed (rep : String) := modObj "ir" (modStr (·.replace embed rep)) json
+  let more := embed ++ "        embed .init as &FeConstant_init;\n"
+  unless (obj (inIrEmbed more)).isOk && (side (inIrEmbed more)).isOk do fail "a second embed: not read"
+  for (what, rep, sub) in [("an embed twice", embed ++ embed, "an embed twice"),
+      ("an embed named twice", more.replace "&FeConstant_init" "&FeConstant_runtime", "an embed twice"),
+      ("an embed name without its &", embed.replace "&" "", "expected &name"),
+      ("an embed name with a %", embed.replace "&" "%", "expected &name"),
+      ("an embedded section without its .", embed.replace ".runtime" "runtime", "expected .name"),
+      ("an embed with a ;;", embed.replace ";" ";;", "expected &name"),
+      ("an embed without its ;", embed.replace ";" "", "without `;`")] do
+    errorsWith s!"{what} in the object" sub (obj (inIrEmbed rep))
+    errorsWith s!"{what} in the object (machine IR's reader)" sub (side (inIrEmbed rep))
+  -- a section twice in the object declarations of `ir`, and in the sidecar
+  let runtime := "    section runtime {\n        entry %contract_runtime_root_FeConstant;\n    }\n"
+  unless (((json.getObjValAs? String "ir").toOption.getD "").splitOn runtime).length == 2 do
+    fail "FeConstant: the object declaration changed"
+  let twice := modObj "ir" (modStr fun ir => ir.replace runtime (runtime ++ runtime)) json
+  errorsWith "a section twice in the object" "a section twice" (obj twice)
+  errorsWith "a section twice in the object (machine IR's reader)" "a section twice" (side twice)
+  errorsWith "a section twice in the sidecar" "a section twice"
+    (obj (modObj "sections" dupFirst json))
+  errorsWith "a section twice in the sidecar (machine IR's reader)" "a section twice"
+    (side (modObj "sections" dupFirst json))
+  -- the profile of the record of machine steps, which the machine IR's reader reads
+  let prof (p : Json) :=
+    side (editLowering "runtime" "machine_steps" (modObj "profile" fun _ => p) json)
+  for p in ["off", "size", "speed"] do
+    unless (prof (.str p)).isOk do fail s!"profile {p}: not read"
+  for p in ["", "Off", "on", "default", "not-a-profile"] do
+    errorsWith s!"profile {p}" "the profile is" (prof (.str p))
+  errors "a profile that is not a string" (prof (.num 0))
+  -- a snapshot of a step's output in the record of machine steps (`machine_steps`, which at `-O0`
+  -- has no step) is a function and nothing else, and one
+  let real ← IO.FS.readFile "Fe/Sonatina/Steps/SccpPruneTests/real_is_null_O1.sidecar.json"
+  let .ok realJson := Json.parse real | fail "real_is_null_O1: not JSON"
+  let stepOut (f : String → String) :=
+    side (editLowering "runtime" "machine_steps" (modObj "passes" (modIdx 0 (modObj "steps"
+      (modIdx 0 (modObj "funcs" (modIdx 0 (modObj "out" (modObj "text" (modStr f))))))))) realJson)
+  unless (stepOut id).isOk do fail "machine_steps: the unedited step output is not read"
+  for (what, decl) in otherDecls ["type @layout_0 = {i256};"] do
+    errorsWith s!"machine_steps step output: {what}" "declares functions only" (stepOut (decl ++ ·))
+    errorsWith s!"machine_steps step output: {what} after the function" "declares functions only"
+      (stepOut (· ++ decl))
+  errorsWith "machine_steps step output: no function" "not one function" (stepOut fun _ => "")
+  errorsWith "machine_steps step output: two functions" "not one function"
+    (stepOut (· ++ "\nfunc private %other() {\n    block0:\n        evm_stop;\n}\n"))
+  -- keys the writer does not write, in the sidecar, a section, a lowering or a symbol of a table,
+  -- and keys it always writes, missing
+  let extra (j : Json) : Json := j.setObjVal! "extra" (.num 1)
+  for (what, j', sub) in [("the sidecar", extra json, "sidecar: unknown key extra"),
+      ("a section", editSection "runtime" extra json, "section: unknown key extra"),
+      ("a lowering", editSection "runtime" (modObj "lowering" extra) json, "lowering: unknown key extra"),
+      ("a symbol", editSection "init" (modObj "symbols" (modIdx 0 extra)) json, "symbol: unknown key extra"),
+      ("a section without its bytecode", editSection "init" (dropKey "bytecode") json, "no key bytecode"),
+      ("a lowering without fixed_slot_spills",
+        editSection "init" (modObj "lowering" (dropKey "fixed_slot_spills")) json, "no key fixed_slot_spills"),
+      ("a lowering without pre_machine_steps",
+        editSection "runtime" (modObj "lowering" (dropKey "pre_machine_steps")) json, "no key pre_machine_steps"),
+      ("a symbol without its size", editSection "init" (modObj "symbols" (modIdx 0 (dropKey "size"))) json,
+        "no key size")] do
+    errorsWith what sub (obj j')
+    errorsWith s!"{what} (machine IR's reader)" sub (side j')
+
+/-! The keys of a lowering depend on the sidecar's version: 5 adds `machine_steps` to 4's, and 7
+the placement record's `fixed_slot_spills` and `pre_machine_steps`. -/
+
+#eval show IO Unit from do
+  for (path, version) in [("Fe/Sonatina/Fixtures/FeConstant.sidecar.json", 4),
+      ("Fe/Sonatina/Steps/SccpPruneTests/real_is_null_O1.sidecar.json", 5)] do
+    let text ← IO.FS.readFile path
+    let .ok json := Json.parse text | fail s!"{path}: not JSON"
+    let obj (j : Json) : Except String Unit := (H.Parse.objectOfSidecar j.compress).map fun _ => ()
+    let side (j : Json) : Except String Unit :=
+      (Fe.Sonatina.Parse.parseSidecar j.compress).map fun _ => ()
+    unless (obj json).isOk && (side json).isOk do fail s!"version {version}: not read"
+    let withKey (k : String) := editSection "runtime" (modObj "lowering" (·.setObjVal! k (.num 1))) json
+    for k in ["fixed_slot_spills", "pre_machine_steps"] do
+      errorsWith s!"version {version}: {k}" s!"lowering: unknown key {k}" (obj (withKey k))
+      errorsWith s!"version {version}: {k} (machine IR's reader)" s!"lowering: unknown key {k}" (side (withKey k))
+    if version == 4 then
+      errorsWith "version 4: machine_steps" "lowering: unknown key machine_steps" (obj (withKey "machine_steps"))
+      errorsWith "version 4: machine_steps (machine IR's reader)" "machine_steps in a version 4 sidecar"
+        (side (withKey "machine_steps"))
+    else
+      errorsWith "version 5: no machine_steps" "no key machine_steps"
+        (obj (editSection "runtime" (modObj "lowering" (dropKey "machine_steps")) json))
 
 end Fe.Sonatina.Stage3.Place.S13.Tests
