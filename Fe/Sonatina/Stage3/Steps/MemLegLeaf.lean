@@ -85,7 +85,7 @@ theorem extSrcs_get {structs : List (String × List Ty)} {sl : Nat} {T τ : Ty} 
   obtain ⟨y3, hy3⟩ : ∃ y, fieldOffset structs T j = y := ⟨_, rfl⟩
   rw [hy1, hy2, hy3] at h
   rcases y1 with _ | lsA <;> rcases y2 with _ | lsτ <;> rcases y3 with _ | off <;>
-    simp only at h <;> try (simp at h; done)
+    simp only at h <;> try (simp at h <;> done)
   obtain ⟨y4, hy4⟩ : ∃ y, (lsτ.zipIdx).mapM (extLeafSrc sl T lsA off j) = y := ⟨_, rfl⟩
   rw [hy4] at h
   rcases y4 with _ | srcs'
