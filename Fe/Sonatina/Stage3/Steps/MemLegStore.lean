@@ -58,11 +58,11 @@ variable {c : H.Ctx} {I : ExecutionEnv} {structs : List (String × List Ty)} {f 
 
 /-- A new id is not read by a renamed operand of the input. -/
 theorem Spec.new_ne_renOp (G : Spec structs f f' m geps lds) {x : Nat} (hx : x ∈ geps ++ lds)
-    {o : Operand} (ho : ∀ y ∈ o.ids, y ∈ f.ids) : x ∉ (renOp (S11a.renId m.ren) o).ids := by
+    {o : Operand} (ho : ∀ y ∈ o.ids, y ∈ f.ids) : x ∉ (renOp (m.rn) o).ids := by
   cases o with
   | var y =>
     intro hm
-    have : x = S11a.renId m.ren y := by simpa [renOp, Operand.ids] using hm
+    have : x = m.rn y := by simpa [renOp, Operand.ids] using hm
     exact G.new_ne_ren hx (ho y (by simp [Operand.ids])) this.symm
   | imm bb nn => simp [renOp, Operand.ids]
 
@@ -76,7 +76,7 @@ theorem store_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c
     (hlk : (aggDefs f).lookup a = some d) (hdT : d.ty = T) (hvd : valueOp f.decls dst = true)
     (hlay : aggLayout c.structs T = some ls)
     (hsrc : aggSrcs c.structs f.decls (aggDefs f) m sizeFuel a T = .ok srcs)
-    (hw : copyWin T (renOp (S11a.renId m.ren) dst) (S11a.renId m.ren) ls srcs body' =
+    (hw : copyWin T (renOp (m.rn) dst) (m.rn) ls srcs body' =
       some (gs, lds', body''))
     (hgs : ∀ g ∈ gs, g ∈ geps) (hls : ∀ x ∈ lds', x ∈ lds) {w : InjW} {e' e : HEnv}
     {st' st : H.State} (hinv : Inv c f m w b k e' e st' st) {o' : BOut H.Val H.State H.Outcome}
@@ -104,12 +104,12 @@ theorem store_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c
     omega
   have hok := aggSrcs_ok (ids := f.ids) (fun a' T' args' hD' => aggDefs_keys hD') sizeFuel a T
     srcs hsrc
-  have hfr : ∀ y ∈ gs ++ lds', y ∉ (renOp (S11a.renId m.ren) dst).ids ∧
-      ∀ s ∈ srcs, y ∉ s.ids (S11a.renId m.ren) := fun y hy =>
+  have hfr : ∀ y ∈ gs ++ lds', y ∉ (renOp (m.rn) dst).ids ∧
+      ∀ s ∈ srcs, y ∉ s.ids (m.rn) := fun y hy =>
     ⟨G.new_ne_renOp (Spec.new_of hgs hls hy) hkd, fun s hs' => G.src_fresh hok (Spec.new_of hgs hls hy) hs'⟩
   rcases hrx : st.range x (32 * ls.length) with _ | r
   · exact .inr (.inr (.inl ⟨.ub, .ub (hmst1 hrx), .inl (by exact Or.inl rfl)⟩))
-  obtain ⟨x', hx'⟩ : ∃ x', H.evalOp e' (renOp (S11a.renId m.ren) dst) = some x' := by
+  obtain ⟨x', hx'⟩ : ∃ x', H.evalOp e' (renOp (m.rn) dst) = some x' := by
     cases ls with
     | nil => exact absurd rfl hne
     | cons l ls₁ =>
@@ -144,7 +144,7 @@ theorem store_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c
       rw [← hb1, hbb, hm] at hum₁
       cases hum₁
   obtain ⟨us, ea, hfit'', hsrc'', hea', hrest⟩ := copyWin_run (c := c) (I := I) (C := C')
-    (T := T) (dst := renOp (S11a.renId m.ren) dst) (ren := S11a.renId m.ren) (d := d')
+    (T := T) (dst := renOp (m.rn) dst) (ren := m.rn) (d := d')
     (off := o₁) ls srcs 0 body' gs lds' body'' e' st' blk' o' hw hx'
     (fun i l hl => by rw [Nat.zero_add]; exact hlk' i l hl)
     (fun s hs' => ⟨(hok s hs').1, hpre s hs', hdisj s hs'⟩) hbl' (by omega) (by omega) hfr

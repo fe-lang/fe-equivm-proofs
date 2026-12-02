@@ -161,12 +161,12 @@ variable {c : H.Ctx} {I : ExecutionEnv} {structs : List (String × List Ty)} {f 
 /-- Entering the output's block and the input's: the environments are related, and differ from
     the earlier ones at the phis' results only. -/
 theorem enter_rel (G : Spec structs f f' m geps lds) {prev : Option Nat} {blk ob : HBlock}
-    (hbm : blk ∈ f.blocks) (hph : ob.phis = blk.phis.map (mapPhi (renOp (S11a.renId m.ren))))
+    (hbm : blk ∈ f.blocks) (hph : ob.phis = blk.phis.map (mapPhi (renOp (m.rn))))
     (hdst' : ∀ φ ∈ ob.phis, φ.dst ∈ f'.ids) {w : InjW} {e' e : HEnv}
-    (henv : EnvM f.ids (S11a.renId m.ren) w.inj e' e) {e₁' : HEnv}
+    (henv : EnvM f.ids (m.rn) w.inj e' e) {e₁' : HEnv}
     (hen : (HLang c I).enter e' prev ob = some e₁') :
     ∃ e₁, (HLang c I).enter e prev blk = some e₁ ∧
-      EnvM f.ids (S11a.renId m.ren) w.inj e₁' e₁ ∧
+      EnvM f.ids (m.rn) w.inj e₁' e₁ ∧
       (∀ x, x ∉ blk.phis.map (·.dst) → e₁'[x]? = e'[x]?) ∧
       (∀ x, x ∉ blk.phis.map (·.dst) → e₁[x]? = e[x]?) ∧
       (∀ x ∈ blk.phis.map (·.dst), x ∈ f.ids ∧ x ∈ f'.ids) := by
@@ -174,11 +174,11 @@ theorem enter_rel (G : Spec structs f f' m geps lds) {prev : Option Nat} {blk ob
   have hphK : ∀ x ∈ blk.phis.map (·.dst), x ∈ f.ids ∧ x ∈ f'.ids := by
     intro x hx
     obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hx
-    exact ⟨hbi.phiDst φ hφ, hdst' (mapPhi (renOp (S11a.renId m.ren)) φ)
+    exact ⟨hbi.phiDst φ hφ, hdst' (mapPhi (renOp (m.rn)) φ)
       (by rw [hph]; exact List.mem_map_of_mem hφ)⟩
-  have hplain : ∀ φ ∈ blk.phis, Plain f.ids (S11a.renId m.ren) φ.dst := fun φ hφ =>
+  have hplain : ∀ φ ∈ blk.phis, Plain f.ids (m.rn) φ.dst := fun φ hφ =>
     G.plain (hbi.phiDst φ hφ)
-      (hdst' (mapPhi (renOp (S11a.renId m.ren)) φ) (by rw [hph]; exact List.mem_map_of_mem hφ))
+      (hdst' (mapPhi (renOp (m.rn)) φ) (by rw [hph]; exact List.mem_map_of_mem hφ))
   have hen' : H.enter c.structs e' prev ob = some e₁' := (enter_eq c I e' _ ob).trans hen
   obtain ⟨e₁, hen₁, henv₁⟩ := S11a.enter_sim hbi.phiOps hph hplain henv hen'
   have hphd : ob.phis.map (·.dst) = blk.phis.map (·.dst) := by rw [hph]; simp [mapPhi]
@@ -187,9 +187,9 @@ theorem enter_rel (G : Spec structs f f' m geps lds) {prev : Option Nat} {blk ob
 
 /-- The entry block, after the slots: no `agg.make` result is in scope. -/
 theorem inv_entry (G : Spec structs f f' m geps lds) {b : Nat} {blk ob : HBlock}
-    (hb : f.block? b = some blk) (hph : ob.phis = blk.phis.map (mapPhi (renOp (S11a.renId m.ren))))
+    (hb : f.block? b = some blk) (hph : ob.phis = blk.phis.map (mapPhi (renOp (m.rn))))
     (hdst' : ∀ φ ∈ ob.phis, φ.dst ∈ f'.ids) {w : InjW} {e' e : HEnv} {st' st : H.State}
-    (henv : EnvM f.ids (S11a.renId m.ren) w.inj e' e) (hna : NoAgg ((aggDefs f).map (·.1)) e')
+    (henv : EnvM f.ids (m.rn) w.inj e' e) (hna : NoAgg ((aggDefs f).map (·.1)) e')
     (hbinv : BlockInv f c.structs e none b) (hstw : StRelW w st' st) {e₁' : HEnv}
     (hen : (HLang c I).enter e' none ob = some e₁') :
     ∃ e₁, (HLang c I).enter e none blk = some e₁ ∧
@@ -221,7 +221,7 @@ theorem inv_entry (G : Spec structs f f' m geps lds) {b : Nat} {blk ob : HBlock}
 /-- A block entered from a block whose end the invariant holds at. -/
 theorem inv_enter (G : Spec structs f f' m geps lds) {pb b : Nat} {pblk blk ob : HBlock}
     (hpb : f.block? pb = some pblk) (hb : f.block? b = some blk) (hd : b ∈ pblk.term.succs)
-    (hph : ob.phis = blk.phis.map (mapPhi (renOp (S11a.renId m.ren))))
+    (hph : ob.phis = blk.phis.map (mapPhi (renOp (m.rn))))
     (hdst' : ∀ φ ∈ ob.phis, φ.dst ∈ f'.ids) {w : InjW} {e' e : HEnv} {st' st : H.State}
     (hinv : Inv c f m w pb pblk.body.length e' e st' st) {e₁' : HEnv}
     (hen : (HLang c I).enter e' (some pb) ob = some e₁') :

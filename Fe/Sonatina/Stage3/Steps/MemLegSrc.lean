@@ -233,11 +233,11 @@ variable {c : H.Ctx} {structs : List (String × List Ty)} {f f' : HFunc} {m : Le
 
 /-- The values of the output's operands are related to the input's. -/
 theorem window_vals {w : InjW} {e' e : HEnv} {os : List Operand} {vs'' vs : List H.Val}
-    (hk : KeysOps f.ids os) (he : EnvM f.ids (S11a.renId m.ren) w.inj e' e)
-    (hvs'' : (os.map (renOp (S11a.renId m.ren))).mapM (H.evalOp e') = some vs'')
+    (hk : KeysOps f.ids os) (he : EnvM f.ids (m.rn) w.inj e' e)
+    (hvs'' : (os.map (renOp (m.rn))).mapM (H.evalOp e') = some vs'')
     (hvs : os.mapM (H.evalOp e) = some vs) : ValsRel w.inj vs'' vs := by
-  rw [mapM_agree (H.evalOp e') (H.evalOp (pullEnv f.ids (S11a.renId m.ren) e'))
-    (renOp (S11a.renId m.ren)) os (fun o ho => (evalOp_pull (hk o ho)).symm)] at hvs''
+  rw [mapM_agree (H.evalOp e') (H.evalOp (pullEnv f.ids (m.rn) e'))
+    (renOp (m.rn)) os (fun o ho => (evalOp_pull (hk o ho)).symm)] at hvs''
   obtain ⟨vs₂, hvs₂, hr⟩ := mapM_evalOp_rel he.pull os hvs''
   rw [hvs] at hvs₂
   cases hvs₂
@@ -245,8 +245,8 @@ theorem window_vals {w : InjW} {e' e : HEnv} {os : List Operand} {vs'' vs : List
 
 /-- A value of the input's operand and the output's renamed operand, both evaluated. -/
 theorem window_val {w : InjW} {e' e : HEnv} {o : Operand} {x' x : H.Val}
-    (hk : ∀ y ∈ o.ids, y ∈ f.ids) (he : EnvM f.ids (S11a.renId m.ren) w.inj e' e)
-    (hx' : H.evalOp e' (renOp (S11a.renId m.ren) o) = some x') (hx : H.evalOp e o = some x) :
+    (hk : ∀ y ∈ o.ids, y ∈ f.ids) (he : EnvM f.ids (m.rn) w.inj e' e)
+    (hx' : H.evalOp e' (renOp (m.rn) o) = some x') (hx : H.evalOp e o = some x) :
     ValRel w.inj x' x := by
   have := window_vals (m := m) (os := [o]) (vs'' := [x']) (vs := [x])
     (fun o' ho => by rw [List.mem_singleton.mp ho]; exact hk) he (by simp [hx']) (by simp [hx])
@@ -271,7 +271,7 @@ theorem slotSrc_at (hc : c.structs = structs) {w : InjW} {e' : HEnv} {st' : H.St
     (hep : e'[sl]? = some (.ptr b'' 0)) (hrel : ValsRel w.inj us' v.leaves)
     (hcells : ∀ k (hk : k < us'.length), st'.cellsAt b'' (32 * k) 32 = us'[k].cells)
     {i : Nat} {l : Leaf} (hl : ls[i]? = some l) :
-    ∃ u, us'[i]? = some u ∧ SrcAt (S11a.renId m.ren) e' st' (.slot sl T i l) u := by
+    ∃ u, us'[i]? = some u ∧ SrcAt (m.rn) e' st' (.slot sl T i l) u := by
   have hlen' := slotUs_length hc hlay hfit hrel
   subst hc
   obtain ⟨-, -, hleaves, -, hsize, hlk⟩ := aggLayout_spec hlay
@@ -312,7 +312,7 @@ theorem slotSrcs_eq (hc : c.structs = structs) {w : InjW} {e' : HEnv} {st' : H.S
     (hep : e'[sl]? = some (.ptr b'' 0)) (hrel : ValsRel w.inj us' v.leaves)
     (hcells : ∀ k (hk : k < us'.length), st'.cellsAt b'' (32 * k) 32 = us'[k].cells)
     {us : List H.Val}
-    (h : List.Forall₂ (SrcAt (S11a.renId m.ren) e' st')
+    (h : List.Forall₂ (SrcAt (m.rn) e' st')
       ((ls.zipIdx).map fun (l, k) => LeafSrc.slot sl T k l) us) : us = us' := by
   have hlen' := slotUs_length hc hlay hfit hrel
   have hl₁ : ls.length = us.length := by simpa using h.length_eq
@@ -340,8 +340,8 @@ theorem fields_sound (Gs : Spec structs f f' m geps lds) (hc : c.structs = struc
     (ih : ∀ (y : Nat) (F' : Ty) (srcs' : List LeafSrc),
       aggSrcs structs f.decls (aggDefs f) m fuel y F' = .ok srcs' → DomAt f.skel f.dom b k y →
       ∃ v, e[y]? = some v ∧ v.fitsIn c.structs F' = true ∧
-        (∀ s ∈ srcs', SrcPre (S11a.renId m.ren) e' st' s) ∧
-        ∀ us, List.Forall₂ (SrcAt (S11a.renId m.ren) e' st') srcs' us →
+        (∀ s ∈ srcs', SrcPre (m.rn) e' st' s) ∧
+        ∀ us, List.Forall₂ (SrcAt (m.rn) e' st') srcs' us →
           ValsRel w.inj us v.leaves) :
     ∀ (args : List AggArg) (fs : List Ty) (vs : List H.Val) (ss : List (List LeafSrc)),
       args.mapM (H.evalAggArg c e) = some vs → H.Val.fitsEach c.structs vs fs = true →
@@ -350,8 +350,8 @@ theorem fields_sound (Gs : Spec structs f f' m geps lds) (hc : c.structs = struc
       (∀ o ∈ args.filterMap AggArg.operand?, ∀ y ∈ o.ids, y ∈ f.ids) →
       (∀ y dd, AggArg.op (.var y) ∈ args → (aggDefs f).lookup y = some dd →
         DomAt f.skel f.dom b k y) →
-      (∀ s ∈ ss.flatten, SrcPre (S11a.renId m.ren) e' st' s) ∧
-        ∀ us, List.Forall₂ (SrcAt (S11a.renId m.ren) e' st') ss.flatten us →
+      (∀ s ∈ ss.flatten, SrcPre (m.rn) e' st' s) ∧
+        ∀ us, List.Forall₂ (SrcAt (m.rn) e' st') ss.flatten us →
           ValsRel w.inj us (H.Val.leavesAll vs)
   | [], fs, vs, ss, hos, hfe, hm, hK, hdom => by
     simp only [List.mapM_nil, pure, Option.some.injEq] at hos
@@ -376,9 +376,9 @@ theorem fields_sound (Gs : Spec structs f f' m geps lds) (hc : c.structs = struc
         exact List.mem_filterMap.mpr ⟨x, List.mem_cons_of_mem _ hx, hxo⟩) y hy)
       (fun y dd hy hlk => hdom y dd (List.mem_cons_of_mem _ hy) hlk)
     simp only [List.flatten_cons, H.Val.leavesAll]
-    have hsplit : ∀ {us : List H.Val}, List.Forall₂ (SrcAt (S11a.renId m.ren) e' st')
+    have hsplit : ∀ {us : List H.Val}, List.Forall₂ (SrcAt (m.rn) e' st')
         (s₀ ++ ss₁.flatten) us → ∃ us₁ us₂, us = us₁ ++ us₂ ∧
-          List.Forall₂ (SrcAt (S11a.renId m.ren) e' st') s₀ us₁ ∧ 
+          List.Forall₂ (SrcAt (m.rn) e' st') s₀ us₁ ∧ 
           ValsRel w.inj us₂ (H.Val.leavesAll vs₁) := by
       intro us hus
       obtain ⟨us₁, us₂, rfl, h1, h2⟩ := forall₂_append_split hus
@@ -440,8 +440,8 @@ theorem aggSrcs_sound (G : Spec structs f f' m geps lds) (hc : c.structs = struc
     ∀ (fuel x : Nat) (F : Ty) (srcs : List LeafSrc),
       aggSrcs structs f.decls (aggDefs f) m fuel x F = .ok srcs → DomAt f.skel f.dom b k x →
       ∃ v, e[x]? = some v ∧ v.fitsIn c.structs F = true ∧
-        (∀ s ∈ srcs, SrcPre (S11a.renId m.ren) e' st' s) ∧
-        ∀ us, List.Forall₂ (SrcAt (S11a.renId m.ren) e' st') srcs us → ValsRel w.inj us v.leaves
+        (∀ s ∈ srcs, SrcPre (m.rn) e' st' s) ∧
+        ∀ us, List.Forall₂ (SrcAt (m.rn) e' st') srcs us → ValsRel w.inj us v.leaves
   | 0, x, F, srcs, h, hdom => by simp [aggSrcs] at h
   | fuel + 1, x, F, srcs, h, hdom => by
     obtain ⟨dd, hD⟩ := aggSrcs_lookup h

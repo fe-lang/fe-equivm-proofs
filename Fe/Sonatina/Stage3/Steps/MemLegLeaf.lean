@@ -226,7 +226,7 @@ theorem extract_scalar (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLa
     rcases List.mem_cons.mp hx with hx | hx
     · exact G.gep_ne_slot hg (hx ▸ hpm) rfl
     · exact G.slot_ne_load (List.mem_singleton.mp hx ▸ hpm) hlmem rfl
-  have henv : EnvM f.ids (S11a.renId m.ren) w.inj
+  have henv : EnvM f.ids (m.rn) w.inj
       ((e'.insert g (.ptr b₁ (32 * off))).insert l u') (e.insert v vj) := by
     intro k' hk' x hx
     by_cases hkv : k' = v
@@ -234,7 +234,7 @@ theorem extract_scalar (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLa
       refine ⟨vj, by rw [hkv, insert_get, ite_eq_left rfl], ?_⟩
       rw [← Option.some.inj hx]
       exact hr'
-    · have hkl : S11a.renId m.ren k' ≠ l := by
+    · have hkl : m.rn k' ≠ l := by
         intro hh
         rcases hlk' : m.ren.lookup k' with _ | l₂
         · rw [S11a.renId_none hlk'] at hh
@@ -278,7 +278,7 @@ theorem extract_agg (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang 
     (hlkv : (aggDefs f).lookup v = some (.ext τ a j)) (hsov : m.slotOf.lookup v = some dsl)
     (hsl : m.slots.lookup sl = some d.ty) (hsl' : m.slots.lookup dsl = some τ)
     (hext : extSrcs c.structs sl d.ty τ j = .ok (ls, srcs))
-    (hw : copyWin τ (.var dsl) (S11a.renId m.ren) ls srcs body' = some (gs, lds', body''))
+    (hw : copyWin τ (.var dsl) (m.rn) ls srcs body' = some (gs, lds', body''))
     (hgs : ∀ g ∈ gs, g ∈ geps) (hls : ∀ x ∈ lds', x ∈ lds) {w : InjW} {e' e : HEnv}
     {st' st : H.State} (hinv : Inv c f m w b k e' e st' st) {o' : BOut H.Val H.State H.Outcome}
     (h : ExecBodyO (HLang c I) C' e' body' st' o') :
@@ -332,7 +332,7 @@ theorem extract_agg (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang 
     obtain ⟨la, hla, -, hsi⟩ := hget i l hl
     have : s = .slot sl d.ty (off + i) la := Option.some.inj (hi.symm.trans hsi)
     exact ⟨i, la, by rw [hl]; simp, hla, this⟩
-  have hsrc : ∀ s ∈ srcs, s.Ok c.structs ∧ SrcPre (S11a.renId m.ren) e' st' s ∧ SrcDisj bd e' s := by
+  have hsrc : ∀ s ∈ srcs, s.Ok c.structs ∧ SrcPre (m.rn) e' st' s ∧ SrcDisj bd e' s := by
     intro s hs'
     obtain ⟨i, la, -, hla, rfl⟩ := hsrcs s hs'
     refine ⟨⟨lsA, hlayA, hla⟩, ?_, ?_⟩
@@ -344,7 +344,7 @@ theorem extract_agg (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang 
       exact hb0ne (this.trans hbb)
   have hdis : ∀ g ∈ gs, g ∉ lds' := fun g hg hm => G.ld_ne_gep (hls _ hm) (hgs g hg) rfl
   have hfr : ∀ x ∈ gs ++ lds', x ∉ (Operand.var dsl).ids ∧
-      ∀ s ∈ srcs, x ∉ s.ids (S11a.renId m.ren) := by
+      ∀ s ∈ srcs, x ∉ s.ids (m.rn) := by
     intro x hx
     have hxn := Spec.new_of hgs hls hx
     refine ⟨fun hm => ?_, fun s hs' hm => ?_⟩
@@ -354,7 +354,7 @@ theorem extract_agg (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang 
       have : x = sl := by simpa [LeafSrc.ids] using hm
       exact G.new_ne_slot hxn hslid this
   obtain ⟨us, ea, hfit'', hsrc'', hea', hrest⟩ := copyWin_run (c := c) (I := I) (C := C')
-    (T := τ) (dst := .var dsl) (ren := S11a.renId m.ren) (d := bd) (off := 0) ls srcs 0 body' gs
+    (T := τ) (dst := .var dsl) (ren := m.rn) (d := bd) (off := 0) ls srcs 0 body' gs
     lds' body'' e' st' blkd o' hw (by simpa [H.evalOp] using hepd)
     (fun i l hl => by rw [Nat.zero_add]; exact hlkτ i l hl) hsrc hbld (by omega) (by omega) hfr
     hdis h

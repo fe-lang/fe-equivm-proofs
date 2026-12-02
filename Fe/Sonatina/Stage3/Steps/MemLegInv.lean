@@ -81,7 +81,7 @@ abbrev ContAt (w : InjW) (e' e : HEnv) (st' : H.State) (a sl : Nat) : Prop :=
 structure Inv (c : H.Ctx) (f : HFunc) (m : LegMap) (w : InjW) (b k : Nat) (e' e : HEnv)
     (st' st : H.State) : Prop where
   stw : StRelW w st' st
-  env : EnvM f.ids (S11a.renId m.ren) w.inj e' e
+  env : EnvM f.ids (m.rn) w.inj e' e
   noAgg : NoAgg ((aggDefs f).map (·.1)) e'
   pt : PointInv f c.structs b k e
   slots : SlotsOk c.structs m w st' e'
@@ -191,7 +191,7 @@ theorem inv_next {structs : List (String × List Ty)} {c : H.Ctx} {f f' : HFunc}
     (hb : f.block? b = some blk) (hs : blk.body[k]? = some s)
     {w w₁ : InjW} {e' e e₁' e₁ : HEnv} {st' st st₁' st₁ : H.State}
     (hinv : Inv c f m w b k e' e st' st) (hle : InjW.le w w₁) (stw : StRelW w₁ st₁' st₁)
-    (env : EnvM f.ids (S11a.renId m.ren) w₁.inj e₁' e₁)
+    (env : EnvM f.ids (m.rn) w₁.inj e₁' e₁)
     (noAgg : NoAgg ((aggDefs f).map (·.1)) e₁') (pt : PointInv f c.structs b (k + 1) e₁)
     (slots : SlotsOk c.structs m w₁ st₁' e₁')
     (hB : ∀ x, x ∉ s.dsts.map (·.1) → e₁[x]? = e[x]?)
