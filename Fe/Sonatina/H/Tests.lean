@@ -49,7 +49,7 @@ def outcome (o : Oracle) (text : String) : String := outcomeOf true o (obj text)
 def ret1 (v : String) : String :=
   s!"        v90.*i256 = alloca i256;\n        mstore v90 {v} i256;\n        v91.i256 = ptr_to_int v90 i256;\n        v92.i256 = add v91 31.i256;\n        evm_return v92 1.i256;\n"
 
-def prog (body : String) : String := s!"func public %main() \{\n    block0:\n{body}}\n"
+def prog (body : String) : String := s!"func private %main() \{\n    block0:\n{body}}\n"
 
 -- A store and a load of a word in a block.
 #guard outcome apart (prog ("        v1.*i256 = alloca i256;\n        mstore v1 7.i256 i256;\n        v2.i256 = mload v1 i256;\n" ++ ret1 "v2")) == "return [7]"
@@ -359,10 +359,12 @@ def badHeaders : List (List String) :=
 /-! ## The readers are strict
 
 Both readers (H's and the machine IR's) read what a text declares or reject it: a function, type,
-global, object or section named twice; a `target` other than the corpus's, or not first; a
-`declare`; a global or an enum in a form the corpus does not have, an enum left open; and, in a
-section's text, a `sym_addr` of a global it does not declare, or no `target`.  Each rejection has
-the text it rejects and the same text without the fault, which reads. -/
+global, object, section, embed or block named twice; a `target` other than the corpus's, or not
+first; a `declare`; a struct type, a function header, a global or an enum in a form the corpus does
+not have, an enum left open; an object section with an `include` or without exactly one `entry`;
+a snapshot of a function with anything else in it; and, in a section's text, a `sym_addr` of a
+global it does not declare, no `target`, an object, or a function that names an enum.  Each
+rejection has the text it rejects and the same text without the fault, which reads. -/
 
 /-- The error of a read, `none` if it read. -/
 def errOf {α : Type} (r : Except String α) : Option String := match r with
@@ -456,7 +458,10 @@ def g4 : String := "global private const [@s; 2] $m = [{1, {2}}, {3, {4}}];"
   "global private const $g = [1, 2];", "global private const i7 $g = [1, 2];",
   "global private const [i64; 2] $g = ;", "global private const [i64; 2] $g = 5;",
   "global private const [i64; 2] $g = [1, 2};", "global private const [i64; 2] $g = {1, 2];",
-  "global private const [i64; 2] $g=[1, 2];"].all fun l =>
+  "global private const [i64; 2] $g=[1, 2];",
+  -- the `;` once, and a type of closed brackets
+  "global private const [i64; 2] $g = [1, 2]", "global private const [i64; 2] $g = [1, 2];;",
+  "global private const [i64; 2} $g = [1, 2];", "global private const [i64; 2 $g = [1, 2];"].all fun l =>
     failsBoth (modText [tgt, l] [fn "a"])
 -- A `sym_addr` or `sym_size` of a `$name` names a global the section's text declares; other
 -- symbols are not globals.  A function's text alone cannot be asked.
@@ -484,7 +489,7 @@ def enumOf (name : String) (body : List String) : List String :=
 #guard rejectsBoth (modText [tgt, "type @e = enum {", "#a,"] []) "unterminated enum"
 #guard rejectsBoth (modText [tgt, "type @e = enum {", "#a,"] [fn "a"]) "bad enum variant"
 -- Not variants, among them a function that the enum would have taken in.
-#guard ["#a", "a,", "#,", "#(i256),", "#a(i256,", "#a(i256) x,", "#a b,", "func public %main() {",
+#guard ["#a", "a,", "#,", "#(i256),", "#a(i256,", "#a(i256) x,", "#a b,", "func private %main() {",
   "evm_stop;", "}"].all fun l =>
     rejectsBoth (modText (tgt :: enumOf "e" [l]) [fn "a"]) "bad enum variant"
 -- Or a payload of no type.
@@ -508,5 +513,175 @@ def objectsText (objs : List String) : List String := objs.flatMap fun o =>
 #guard hasSub (errOf (Fe.Sonatina.Parse.parseLines
   ["object @o {", "section init {", "entry %main;", "}", "section init {", "entry %main;", "}",
    "}"])) "a section twice"
+
+
+-- Object sections: one `entry %f;`, embeds `embed .section as &name;`, each ending in a `;`, and
+-- no `include`.  The text is the object declarations of `ir`; an embed's symbol keeps its `&`, as
+-- the section's symbol table has it.
+/-- An object whose `init` section has these directives, and a `runtime` section. -/
+def initObj (directives : List String) : List String :=
+  ["object @o {", "section init {"] ++ directives ++ ["}", "section runtime {", "entry %main;", "}", "}"]
+def objErr (directives : List String) : Option String :=
+  errOf (Fe.Sonatina.Parse.parseLines (initObj directives))
+#guard (Fe.Sonatina.Parse.parseLines (initObj ["entry %a;", "embed .runtime as &rt;"])).toOption.map (·.2)
+  == some [⟨"o", [⟨"init", "a", [("&rt", "runtime")]⟩, ⟨"runtime", "main", []⟩]⟩]
+#guard (objErr ["entry %a;", "embed .runtime as &rt;", "embed .init as &it;"]).isNone
+#guard hasSub (objErr ["entry %a;", "include %f;"]) "include is not supported"
+#guard hasSub (objErr ["include %f;", "entry %a;"]) "include is not supported"
+-- A second `entry` (the last would win), none, or an embed name twice.
+#guard hasSub (objErr ["entry %a;", "entry %b;"]) "a second entry"
+#guard hasSub (objErr ["entry %a;", "embed .runtime as &rt;", "entry %a;"]) "a second entry"
+#guard hasSub (objErr []) "has no entry"
+#guard hasSub (objErr ["embed .runtime as &rt;"]) "has no entry"
+#guard hasSub (objErr ["entry %a;", "embed .runtime as &rt;", "embed .runtime as &rt;"]) "an embed twice"
+#guard hasSub (objErr ["entry %a;", "embed .runtime as &rt;", "embed .init as &rt;"]) "an embed twice"
+-- The sigils: `%` of the entry, `&` of the embed, `.` of the embedded section, `@` of the object.
+#guard ["entry a;", "entry &a;", "entry $a;", "entry @a;", "entry .a;", "entry %;", "entry %a-b;",
+  "entry %1a;", "entry % a;", "entry %a %b;", "entry;"].all fun d =>
+    (objErr [d]).isSome
+#guard ["embed .runtime as rt;", "embed .runtime as %rt;", "embed .runtime as $rt;",
+  "embed .runtime as .rt;", "embed .runtime as &;", "embed .runtime as &r-t;",
+  "embed runtime as &rt;", "embed %runtime as &rt;", "embed &runtime as &rt;", "embed . as &rt;",
+  "embed @o.runtime as &rt;", "embed .runtime &rt;", "embed .runtime as &rt &st;",
+  "embed .runtime as &rt"].all fun d =>
+    (objErr ["entry %a;", d]).isSome
+-- A directive ends in one `;`, and is one of these.
+#guard ["entry %a", "entry %a;;", "entry %a; x", "data $g;", "x"].all fun d => (objErr [d]).isSome
+#guard (objErr ["entry %a;"]).isNone
+#guard (errOf (Fe.Sonatina.Parse.parseLines
+  ["object o {", "section init {", "entry %main;", "}", "}"])).isSome
+#guard ["object %o {", "object @ {", "object @o-p {", "object @o x {", "object $o {"].all fun o =>
+  (errOf (Fe.Sonatina.Parse.parseLines
+    [o, "section init {", "entry %main;", "}", "}"])).isSome
+#guard (errOf (Fe.Sonatina.Parse.parseLines
+  ["object @o {", "section %init {", "entry %main;", "}", "}"])).isSome
+-- A section's text declares no object (H's reader has no object to read).
+#guard readsSection (modText [tgt] [fn "a"])
+#guard hasSub (errOf (Fe.Sonatina.Parse.parseSectionModule
+  (modText [tgt] (fn "a" :: objectsText ["o"])))) "declares the object"
+#guard (errOf (Parse.parseSectionModule (modText [tgt] (fn "a" :: objectsText ["o"])))).isSome
+
+-- Two symbols of a name are in a section's symbol table, in the sidecar: `S13Tests`.
+
+/-- A module of one function that stops, with this header line. -/
+def funcText (header : String) : String :=
+  s!"{tgt}\n{header}\n    block0:\n        evm_stop;\n}\n"
+
+/-- A section's text with an enum `e`; the structs `h`, `p` and `a` that hold it, as a field, under
+    a pointer and in an array; `n` that holds `h`; `s` that holds none; and a function with this
+    header and body. -/
+def enumSection (header : String) (body := "        evm_stop;\n") : String :=
+  modText ([tgt, "type @s = {i256};", "type @h = {@e};", "type @p = {*@e};", "type @a = {[@e; 2]};",
+    "type @n = {@h};"] ++ enumOf "e" ["#a,"]) [s!"{header}\n    block0:\n{body}}\n"]
+
+-- Array types: the closing `]`, where the type ends.
+#guard ["[i64; 2]", "[[i64; 2]; 3]", "*[@s; 1]", "objref<[i8; 4]>"].all fun t =>
+  (Fe.Sonatina.Parse.parseTy t).toOption.isSome
+#guard (Fe.Sonatina.Parse.parseTy "[i64; 2]").toOption == some (Ty.array (Ty.int 64) 2)
+#guard ["[i64; 2", "[i64; 2}", "[i64; 2)", "[i64; 2]x", "[i64; 2];", "[[i64; 2]; 3", "[[i64; 2]; 3}",
+  "[i64; ]", "[i64]", "[; 2]", "["].all fun t => (Fe.Sonatina.Parse.parseTy t).toOption.isNone
+#guard failsBoth (modText [tgt, "global private const [i64; 2} $g = [1, 2];"] [fn "a"])
+#guard failsBoth (modText [tgt, "type @e = enum {", "#a([i64; 2}),", "};"] [fn "a"])
+#guard failsBoth (funcText "func private %f(v0.[i64; 2}) {")
+
+/-! Struct types, function headers, blocks -/
+
+-- A struct type: `type @name = {T, …};`, and nothing else on the line.
+#guard readsBoth (modText [tgt, "type @s = {i256, [i64; 2], *@s, @t};", "type @t = {};",
+  "type @u = {i256};"] [fn "a"])
+#guard (Fe.Sonatina.Parse.parseModule (modText [tgt, "type @s = {i256, *@s};", "type @t = {};"] [fn "a"])).toOption.map
+  (·.structs) == some [("s", [Ty.int 256, Ty.ptr (Ty.struct "s")]), ("t", [])]
+#guard ["type @s = packed {i256};", "type @s = <{i256}>;", "type s = {i256};", "type @ = {i256};",
+  "type @s-t = {i256};", "type @s {i256};", "type @s = {i256}", "type @s = {i256} align(8);",
+  "type @s = {i256};;", "type @s = {i256}; x", "type @s x = {i256};", "type @s = x {i256};",
+  "type @s = {i256, };", "type @s = {, i256};", "type @s = {i256,, i256};", "type @s = {i256, i7};",
+  "type @s = {i256;", "type @s = {i256}};", "type @s = {{i256}};", "type @s = = {i256};",
+  "type @s = {i256} = {i256};", "type @s;", "type"].all fun l =>
+    failsBoth (modText [tgt, l] [fn "a"])
+
+-- A function header: the hints and linkage, the parameters with their attributes, the returns.
+#guard ["func private %f() {", "func private %f(v0.i256) -> i256 {",
+  "func inline(always) private %f() {", "func inline(never) private %f(v0.i256, v1.i1) {",
+  "func private %f(noalias v0.*@s, noalias nocapture readonly v1.objref<[i64; 2]>, nocapture v2.objref<i256>) -> (i256, i1) {",
+  "func private %f() -> @s {", "func private %f(v0.[i64; 2]) -> [i64; 2] {",
+  "func private %f(v0.i256) -> (i256, i256, i256) {", "func private %f( v0.i256 , v1.i256 ) -> i256 {"].all
+    fun h => readsBoth (funcText h)
+#guard (Fe.Sonatina.Parse.parseModule (funcText
+  "func inline(never) private %f(noalias v0.i256, noalias nocapture readonly v1.*i1) -> (i256, i1) {")).toOption.map
+  (·.funcs.map fun f => (f.name, f.params, f.rets)) ==
+  some [("f", [(0, Ty.int 256), (1, Ty.ptr (Ty.int 1))], [Ty.int 256, Ty.int 1])]
+-- Hints and linkage the corpus does not have (every function of it is `private`), or none.
+#guard ["func %f() {", "func public %f() {", "func external %f() {", "func inline private %f() {",
+  "func cold private %f() {", "func inline(always) inline(never) private %f() {",
+  "func inline(sometimes) private %f() {", "func inline() private %f() {", "func foo private %f() {",
+  "func inline(always) %f() {"].all fun h =>
+    rejectsBoth (funcText h) "unsupported function hints or linkage"
+-- Or after the linkage, where the name is.
+#guard ["func private inline(always) %f() {", "func private private %f() {",
+  "func private cold %f() {", "func private public %f() {"].all fun h => failsBoth (funcText h)
+-- A name that is not an identifier.
+#guard ["func private f() {", "func private %() {", "func private %f-g() {", "func private %1f() {", "func private %f g() {",
+  "func private %f.g() {", "func private %$f() {", "func private &f() {"].all fun h =>
+    failsBoth (funcText h)
+-- Parameters: `v<id>.T` each, one attribute word at most each of `noalias`, `nocapture`,
+-- `readonly`, in that order, comma between.
+#guard ["func private %f(i256) {", "func private %f(v0.i256 v1.i256) {", "func private %f(v0.i256,) {",
+  "func private %f(,v0.i256) {", "func private %f(v0.i256,, v1.i256) {", "func private %f(byval v0.i256) {",
+  "func private %f(nocapture noalias v0.i256) {", "func private %f(noalias noalias v0.i256) {",
+  "func private %f(readonly nocapture v0.i256) {", "func private %f(noalias) {",
+  "func private %f(x v0.i256) {", "func private %f(v0.i256 {", "func private %f(v0) {",
+  "func private %f(v0.i7) {", "func private %f(w0.i256) {", "func private %f(v0.i256 = 1.i256) {",
+  "func private %f((v0.i256)) {", "func private %f(v0.i256))) {"].all fun h =>
+    failsBoth (funcText h)
+-- Returns: none, `-> T` or `-> (T, T, …)` of two or more, then `{`, which ends the line.
+#guard ["func private %f() -> {", "func private %f() -> i256 i256 {", "func private %f() -> (i256) {",
+  "func private %f() -> (i256, i256 {", "func private %f() -> i256, i256 {",
+  "func private %f() -> i256 -> i256 {", "func private %f() -> (i256, ) {", "func private %f() i256 {",
+  "func private %f() -> i7 {", "func private %f() -> () {", "func private %f() -> (i256 i256) {",
+  "func private %f() -> ((i256, i256), i256) {", "func private %f()", "func private %f() -> i256",
+  "func private %f() { x", "func private %f() {{", "func private %f() }", "func private %f() {;"].all fun h =>
+    failsBoth (funcText h)
+
+-- A block id twice in a function (`block?` finds the first).
+def blocksText (last : Nat) : String :=
+  modText [tgt] [s!"func private %f() \{\n    block0:\n        jump block1;\n    block1:\n        jump block{last};\n    block{last}:\n        evm_stop;\n}\n"]
+#guard readsBoth (blocksText 2)
+#guard rejectsBoth (blocksText 1) "function f: a block twice"
+#guard rejectsBoth (blocksText 0) "function f: a block twice"
+
+-- A function that names an enum, or a struct that holds one, in a section's text: in a
+-- parameter, a return, a phi, a result or an instruction, at the type itself or under a pointer,
+-- an array or a reference.  The enum and structs that hold it may be declared and unused.
+#guard readsSection (enumSection "func private %f() {")
+#guard readsSection (enumSection "func private %f(v0.@s, v1.*@s, v2.[@s; 2]) -> (@s, *@s) {")
+#guard ["func private %f(v0.@e) {", "func private %f(v0.*@e) {", "func private %f(v0.[@e; 2]) {",
+  "func private %f(v0.objref<@e>) {", "func private %f(v0.constref<@e>) {",
+  "func private %f(v0.@h) {", "func private %f(v0.*@p) {", "func private %f(v0.@a) {",
+  "func private %f(v0.[@n; 3]) {", "func private %f(v0.*[*@h; 2]) {", "func private %f() -> @e {",
+  "func private %f() -> *@e {", "func private %f() -> (i256, *@h) {"].all fun h =>
+    rejectsSection (enumSection h) "holds an enum"
+#guard ["        v1.*@e = phi (0.i256 block0);\n        evm_stop;\n",
+  "        v1.*@e = alloca i256;\n        evm_stop;\n", "        v1.@h = alloca i256;\n        evm_stop;\n",
+  "        v1.*i256 = alloca @e;\n        evm_stop;\n", "        v1.*i256 = alloca [@n; 2];\n        evm_stop;\n",
+  "        v1.i256 = mload v0 *@e;\n        evm_stop;\n", "        mstore v0 v0 @p;\n        evm_stop;\n",
+  "        v1.i256 = ptr_to_int v0 *@a;\n        evm_stop;\n"].all fun b =>
+    rejectsSection (enumSection "func private %f(v0.i256) {" b) "holds an enum"
+#guard readsSection (enumSection "func private %f(v0.i256) {"
+  "        v1.*@s = alloca @s;\n        v2.i256 = mload v0 *@s;\n        evm_stop;\n")
+-- Only a function's lines count: the enum's own variants, and the structs, name it.
+#guard readsSection (modText ([tgt, "type @h = {@e};"] ++ enumOf "e" ["#a(@h),"]) [fn "a"])
+
+-- A snapshot is functions only (`parseSnapshot`): no target, limit, type, enum, global, object or
+-- `declare`, before or after its function.
+def snapErr (text : String) : Option String × Option String :=
+  (errOf (Parse.parseSnapshot text), errOf (Fe.Sonatina.Parse.parseSnapshot text))
+#guard snapErr (fn "a") == (none, none)
+#guard snapErr (fn "a" ++ "\n" ++ fn "b") == (none, none)
+#guard ["target = \"evm-ethereum-osaka\"", "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0",
+  "evm_fixed_memory_limit = 0x0", "type @s = {i256};", "type @e = enum {\n#a,\n};", g1,
+  "declare external %f(i256) -> i256;", "object @o {\n}", "x"].all fun e =>
+    [e ++ "\n" ++ fn "a", fn "a" ++ "\n" ++ e].all fun text =>
+      hasSub (snapErr text).1 "declares functions only" &&
+        hasSub (snapErr text).2 "declares functions only"
 
 end Fe.Sonatina.H.Tests
