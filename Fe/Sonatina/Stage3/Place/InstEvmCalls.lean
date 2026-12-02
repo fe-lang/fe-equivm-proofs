@@ -66,7 +66,7 @@ theorem evm_call {ag aa av aap aal arp arl : Operand} {args' : List Operand} {r 
   have hwrl := hwrl fun h => by simpa using hno h
   have hstep : stepInst P.ctx I envH hst s.inst =
       evmH I hst .call [vg, va, vv, vap, val, vrp, vrl] :=
-    step_evm hi (by simp [hvg, hva, hvv, hvap, hval, hvrp, hvrl])
+    step_evm hi (by simp [hvg, hva, hvv, hvap, hval, hvrp, hvrl]) (by simp [hvg, hva, hvv, hvap, hval, hvrp, hvrl])
   intro O res hres
   rw [run_evm1 O cM envM .call (.cons hmg (.cons hma (.cons hmv (.cons hmap (.cons hmal
     (.cons hmrp (.cons hmrl .nil))))))) r
@@ -147,7 +147,7 @@ theorem evm_callCode {ag aa av aap aal arp arl : Operand} {args' : List Operand}
   have hwrl := hwrl fun h => by simpa using hno h
   have hstep : stepInst P.ctx I envH hst s.inst =
       evmH I hst .callCode [vg, va, vv, vap, val, vrp, vrl] :=
-    step_evm hi (by simp [hvg, hva, hvv, hvap, hval, hvrp, hvrl])
+    step_evm hi (by simp [hvg, hva, hvv, hvap, hval, hvrp, hvrl]) (by simp [hvg, hva, hvv, hvap, hval, hvrp, hvrl])
   intro O res hres
   rw [run_evm1 O cM envM .callCode (.cons hmg (.cons hma (.cons hmv (.cons hmap (.cons hmal
     (.cons hmrp (.cons hmrl .nil))))))) r
@@ -219,7 +219,7 @@ theorem evm_staticCall {ag aa aap aal arp arl : Operand} {args' : List Operand} 
   have hwrl := hwrl fun h => by simpa using hno h
   have hstep : stepInst P.ctx I envH hst s.inst =
       evmH I hst .staticCall [vg, va, vap, val, vrp, vrl] :=
-    step_evm hi (by simp [hvg, hva, hvap, hval, hvrp, hvrl])
+    step_evm hi (by simp [hvg, hva, hvap, hval, hvrp, hvrl]) (by simp [hvg, hva, hvap, hval, hvrp, hvrl])
   intro O res hres
   rw [run_evm1 O cM envM .staticCall (.cons hmg (.cons hma (.cons hmap (.cons hmal
     (.cons hmrp (.cons hmrl .nil)))))) r
@@ -291,7 +291,7 @@ theorem evm_delegateCall {ag aa aap aal arp arl : Operand} {args' : List Operand
   have hwrl := hwrl fun h => by simpa using hno h
   have hstep : stepInst P.ctx I envH hst s.inst =
       evmH I hst .delegateCall [vg, va, vap, val, vrp, vrl] :=
-    step_evm hi (by simp [hvg, hva, hvap, hval, hvrp, hvrl])
+    step_evm hi (by simp [hvg, hva, hvap, hval, hvrp, hvrl]) (by simp [hvg, hva, hvap, hval, hvrp, hvrl])
   intro O res hres
   rw [run_evm1 O cM envM .delegateCall (.cons hmg (.cons hma (.cons hmap (.cons hmal
     (.cons hmrp (.cons hmrl .nil)))))) r

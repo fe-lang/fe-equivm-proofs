@@ -36,7 +36,7 @@ theorem evm_mstore8 {p v : Operand} {args' : List Operand}
     (harg v (by simp)) hv
   have hwv := hwv (by simp [nonObserving, hi, EvmOp.addrPos])
   have hstep : stepInst P.ctx I envH hst s.inst = evmH I hst .mstore8 [vp, vv] :=
-    step_evm hi (by simp [hvp, hvv])
+    step_evm hi (by simp [hvp, hvv]) (by simp [hvp, hvv])
   intro O res hres
   rw [run_evm0 O cM envM .mstore8 (.cons hmp (.cons hmv .nil))
     (Fe.EVM.mstore8 (.ofNat mp) (.ofNat mv)) rfl] at hres
@@ -73,7 +73,7 @@ theorem evm_keccak {p l : Operand} {args' : List Operand} {r x : Nat} {tx : Ty}
     (harg l (by simp)) hl
   have hwl := hwl (by simp [nonObserving, hi, EvmOp.addrPos])
   have hstep : stepInst P.ctx I envH hst s.inst = evmH I hst .keccak256 [vp, vl] :=
-    step_evm hi (by simp [hvp, hvl])
+    step_evm hi (by simp [hvp, hvl]) (by simp [hvp, hvl])
   intro O res hres
   rw [run_evm1 O cM envM .keccak256 (.cons hmp (.cons hml .nil)) r
     (Fe.EVM.keccak256 (.ofNat mp) (.ofNat ml)) rfl] at hres
@@ -103,7 +103,7 @@ theorem evm_mload {a : Operand} {args' : List Operand} {r x : Nat} {tx : Ty}
   obtain ⟨va, ma, hva, hma, hla, hra, -, hga, -⟩ := evm_arg hI hE hA (i := 0) (by rw [hargs]; rfl)
     (harg a (by simp)) ha
   have hstep : stepInst P.ctx I envH hst s.inst = evmH I hst .mload [va] :=
-    step_evm hi (by simp [hva])
+    step_evm hi (by simp [hva]) (by simp [hva])
   intro O res hres
   rw [run_evm1 O cM envM .mload (.cons hma .nil) r (Fe.EVM.mload (.ofNat ma)) rfl] at hres
   cases hr : hst.range va 32 with
@@ -124,6 +124,7 @@ theorem evm_mload {a : Operand} {args' : List Operand} {r x : Nat} {tx : Ty}
       refine stepOk_pure1 hI hE hA hd (by rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hr, hl])
         (fits_sameW (sameW_symm (isWord_sameW hwx)) hfit) insert_keep (mval_ins hvx) hrel hok ?_
       cases v with
+      | agg _ => agg_absurd
       | int => trivial
       | ptr b' o' => exact Or.inl (hheap b' o' rfl)
 
@@ -151,7 +152,7 @@ theorem evm_mstore {a v : Operand} {args' : List Operand}
     · rfl
     · exact absurd (hA.obs hz 1 v (by rw [hargs]; rfl) e) (by simp [nonObserving, hi, EvmOp.addrPos])
   have hstep : stepInst P.ctx I envH hst s.inst = evmH I hst .mstore [va, vv] :=
-    step_evm hi (by simp [hva, hvv])
+    step_evm hi (by simp [hva, hvv]) (by simp [hva, hvv])
   intro O res hres
   rw [run_evm0 O cM envM .mstore (.cons hma (.cons hmv .nil))
     (Fe.EVM.mstore (.ofNat ma) (.ofNat mv)) rfl] at hres
@@ -162,17 +163,18 @@ theorem evm_mstore {a v : Operand} {args' : List Operand}
     simp only [Fe.EVM.mstore, Fe.M.exec_bind, Fe.M.exec_modify, Fe.M.exec_pure,
       Option.some.injEq, toNat_ofNat_lt hla] at hres
     subst hres
-    have hI' := inv_write_at hI hR (cs := vv.cells) (cells_length vv)
+    have hI' := inv_write_at hI hR (cs := vv.cells) (cells_length vv hvv.2)
       (m' := (Ethereum.UInt256.ofNat mv).toByteArray.write 0 w.memory ma 32) (fun i => by
         rw [mem_write]
         split
         · next hin =>
-          rw [Nat.zero_add, cells_byte hst vv (by omega), hwv]; rfl
+          rw [Nat.zero_add, cells_byte hst vv hvv.2 (by omega), hwv]; rfl
         · rfl) (fun cc hc b' o' k' he => ?_)
     · exact stepOk_st0 hI hE hA hd (by rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hr])
         hI' (write_size ..) (fun _ _ => bsize_write ..) (fun _ _ => by rw [addrOf_write])
         (fun _ _ => rfl)
     · cases vv with
+      | agg _ => agg_absurd
       | int => simp [H.Val.cells] at hc; obtain ⟨_, _, rfl⟩ := hc; cases he
       | ptr bp op' =>
         simp only [H.Val.cells, List.mem_map, List.mem_finRange, true_and] at hc
@@ -210,7 +212,7 @@ theorem evm_mcopy {d sr l : Operand} {args' : List Operand}
     (harg l (by simp)) hl'
   have hwl := hwl (by simp [nonObserving, hi, EvmOp.addrPos])
   have hstep : stepInst P.ctx I envH hst s.inst = evmH I hst .mcopy [vd, vs, vl] :=
-    step_evm hi (by simp [hvd, hvs, hvl])
+    step_evm hi (by simp [hvd, hvs, hvl]) (by simp [hvd, hvs, hvl])
   intro O res hres
   rw [run_evm0 O cM envM .mcopy (.cons hmd (.cons hms (.cons hml .nil)))
     (mcopyIR (.ofNat md) (.ofNat ms) (.ofNat ml)) rfl] at hres
@@ -261,7 +263,7 @@ theorem evm_calldataCopy {d o l : Operand} {args' : List Operand}
   have hwo := hwo (by simp [nonObserving, hi, EvmOp.addrPos])
   have hwl := hwl (by simp [nonObserving, hi, EvmOp.addrPos])
   have hstep : stepInst P.ctx I envH hst s.inst = evmH I hst .calldataCopy [vd, vo, vl] :=
-    step_evm hi (by simp [hvd, hvo, hvl])
+    step_evm hi (by simp [hvd, hvo, hvl]) (by simp [hvd, hvo, hvl])
   intro O res hres
   rw [run_evm0 O cM envM .calldataCopy (.cons hmd (.cons hmo (.cons hml .nil)))
     (Fe.EVM.calldatacopy (.ofNat md) (.ofNat mo) (.ofNat ml)) rfl] at hres
@@ -302,7 +304,7 @@ theorem evm_codeCopy {d o l : Operand} {args' : List Operand}
   have hwo := hwo (by simp [nonObserving, hi, EvmOp.addrPos])
   have hwl := hwl (by simp [nonObserving, hi, EvmOp.addrPos])
   have hstep : stepInst P.ctx I envH hst s.inst = evmH I hst .codeCopy [vd, vo, vl] :=
-    step_evm hi (by simp [hvd, hvo, hvl])
+    step_evm hi (by simp [hvd, hvo, hvl]) (by simp [hvd, hvo, hvl])
   intro O res hres
   rw [run_evm0 O cM envM .codeCopy (.cons hmd (.cons hmo (.cons hml .nil)))
     (Fe.EVM.codecopy (.ofNat md) (.ofNat mo) (.ofNat ml)) rfl] at hres
@@ -347,7 +349,7 @@ theorem evm_extCodeCopy {a d o l : Operand} {args' : List Operand}
   have hwo := hwo (by simp [nonObserving, hi, EvmOp.addrPos])
   have hwl := hwl (by simp [nonObserving, hi, EvmOp.addrPos])
   have hstep : stepInst P.ctx I envH hst s.inst = evmH I hst .extCodeCopy [va, vd, vo, vl] :=
-    step_evm hi (by simp [hva, hvd, hvo, hvl])
+    step_evm hi (by simp [hva, hvd, hvo, hvl]) (by simp [hva, hvd, hvo, hvl])
   intro O res hres
   rw [run_evm0 O cM envM .extCodeCopy (.cons hma (.cons hmd (.cons hmo (.cons hml .nil))))
     (Fe.EVM.extcodecopy (.ofNat ma) (.ofNat md) (.ofNat mo) (.ofNat ml)) rfl] at hres
@@ -394,7 +396,7 @@ theorem evm_returnDataCopy {d o l : Operand} {args' : List Operand}
   have hwo := hwo (by simp [nonObserving, hi, EvmOp.addrPos])
   have hwl := hwl (by simp [nonObserving, hi, EvmOp.addrPos])
   have hstep : stepInst P.ctx I envH hst s.inst = evmH I hst .returnDataCopy [vd, vo, vl] :=
-    step_evm hi (by simp [hvd, hvo, hvl])
+    step_evm hi (by simp [hvd, hvo, hvl]) (by simp [hvd, hvo, hvl])
   have hrdw := world_returnData hI
   intro O res hres
   rw [run_evm0 O cM envM .returnDataCopy (.cons hmd (.cons hmo (.cons hml .nil)))
@@ -438,14 +440,14 @@ theorem evm_log {kk : Nat} {p l : Operand} {ts : List Operand} {args' : List Ope
   obtain ⟨vl, ml, hvl, hml, hll, -, -, -, hwl⟩ := evm_arg hI hE hA (i := 1) (by rw [hargs]; rfl)
     (harg l (by simp)) hl'
   have hwl := hwl (by simp [nonObserving, hi, EvmOp.addrPos])
-  obtain ⟨tvs, tms, htvs, htms, hmap, hlt⟩ := args_rel (st := hst) (envH := envH) (envM := envM) hts
+  obtain ⟨tvs, tms, htvs, htms, hmap, hlt, htsc⟩ := args_rel (st := hst) (envH := envH) (envM := envM) hts
     (fun a ha a' ha' => by
       obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp ha
       obtain ⟨v, m, hv, hm, -, -, -, -, hw⟩ := evm_arg hI hE hA (i := j + 2)
         (by rw [hargs]; simpa using hj) (harg a (by simp [ha])) ha'
-      exact ⟨v, m, hv, hm, hw (by simp [nonObserving, hi, EvmOp.addrPos])⟩)
+      exact ⟨v, m, hv.1, hv.2, hm, hw (by simp [nonObserving, hi, EvmOp.addrPos])⟩)
   have hstep : stepInst P.ctx I envH hst s.inst = evmH I hst (.log kk) (vp :: vl :: tvs) :=
-    step_evm hi (by simp [hvp, hvl, htvs])
+    step_evm hi (by simp [hvp, hvl, htvs]) (by simp [hvp, hvl, htsc])
   rw [hlen] at hlt
   intro O res hres
   rw [run_evm0 O cM envM (.log kk) (.cons hmp (.cons hml htms))
@@ -492,7 +494,7 @@ theorem evm_create {v p l : Operand} {args' : List Operand} {r x : Nat} {tx : Ty
   have hwv := hwv (by simp [nonObserving, hi, EvmOp.addrPos])
   have hwl := hwl (by simp [nonObserving, hi, EvmOp.addrPos])
   have hstep : stepInst P.ctx I envH hst s.inst = evmH I hst .create [vv, vp, vl] :=
-    step_evm hi (by simp [hvv, hvp, hvl])
+    step_evm hi (by simp [hvv, hvp, hvl]) (by simp [hvv, hvp, hvl])
   intro O res hres
   rw [run_evm1 O cM envM .create (.cons hmv (.cons hmp (.cons hml .nil))) r
     (Fe.EVM.create (.ofNat mv) (.ofNat mp) (.ofNat ml)) rfl, Fe.EVM.create,
@@ -542,7 +544,7 @@ theorem evm_create2 {v p l sa : Operand} {args' : List Operand} {r x : Nat} {tx 
   have hwl := hwl (by simp [nonObserving, hi, EvmOp.addrPos])
   have hws := hws (by simp [nonObserving, hi, EvmOp.addrPos])
   have hstep : stepInst P.ctx I envH hst s.inst = evmH I hst .create2 [vv, vp, vl, vs] :=
-    step_evm hi (by simp [hvv, hvp, hvl, hvs])
+    step_evm hi (by simp [hvv, hvp, hvl, hvs]) (by simp [hvv, hvp, hvl, hvs])
   intro O res hres
   rw [run_evm1 O cM envM .create2 (.cons hmv (.cons hmp (.cons hml (.cons hms .nil)))) r
     (Fe.EVM.create2 (.ofNat mv) (.ofNat mp) (.ofNat ml) (.ofNat ms)) rfl, Fe.EVM.create2,

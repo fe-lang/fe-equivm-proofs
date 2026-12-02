@@ -110,6 +110,7 @@ theorem origOk_arg {g : Ghost} {hst : H.State} {R R' : NatMap Range} {fpf fpf' :
     (hA2 : ∀ o ∈ os, o = 0 ∨ ∃ rr, R.find? (o - 1) = some rr ∧ ∀ r ∈ fpf', Disj rr r) :
     OrigOk g hst R' fpf' os' v := by
   cases v with
+  | agg _ => agg_absurd
   | int => trivial
   | ptr b o =>
     rcases h with h | ⟨hl, ⟨s, hs1, hs2⟩ | ⟨hp0, hd⟩⟩
@@ -130,6 +131,7 @@ theorem origOk_after {g g' : Ghost} {hst hst' : H.State} {R : NatMap Range} {fpf
     (hA2 : ∀ o ∈ os, o = 0 ∨ ∃ rr, R.find? (o - 1) = some rr ∧ ∀ r ∈ fpf', Disj rr r) :
     OrigOk g' hst' R fpf os v := by
   cases v with
+  | agg _ => agg_absurd
   | int => trivial
   | ptr b o =>
     have hrg := hle.rg hv.1
@@ -151,12 +153,14 @@ theorem vrel_after {g g' : Ghost} {hst hst' : H.State} {fp : List Range} {z dx :
     {m : Nat} (hle : GhostLe fp g g' hst hst') (hr : VRel g z dx v m) (hv : ValOk hst v) :
     VRel g' z dx v m := by
   cases v with
+  | agg _ => agg_absurd
   | int => exact hr
   | ptr b o => exact ⟨by rw [hle.j b hv.1]; exact hr.1, hr.2⟩
 
 theorem valOk_after {g g' : Ghost} {hst hst' : H.State} {fp : List Range} {v : H.Val}
     (hle : GhostLe fp g g' hst hst') (hv : ValOk hst v) : ValOk hst' v := by
   cases v with
+  | agg _ => agg_absurd
   | int => trivial
   | ptr b o => exact ⟨lt_of_lt_of_le hv.1 hle.size, hv.2⟩
 
@@ -258,6 +262,7 @@ theorem inst_call {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {Dr 
       have hsw : sameW tj p.2 = true := hl2 (tj, p) (mem_zip_of htj hp)
       refine ⟨m, rfl, fits_sameW (sameW_symm hsw) hf, ?_, ho, ?_⟩
       · cases v with
+        | agg _ => agg_absurd
         | int => exact hr
         | ptr b o => exact ⟨hr.1, fun hz => hd hz (by rw [← hA.dOp aj]; exact hr.2 hz)⟩
       · refine origOk_arg hor h0 hfp fun o ho' => ?_
@@ -294,7 +299,7 @@ theorem inst_call {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {Dr 
         obtain ⟨t, ht⟩ := get_of_len (l₂ := fg.f.rets) hd hl3
         have hsw := hl4 (d, t) (mem_zip_of hd ht)
         exact fits_sameW hsw (forall₂_get hrf hv ht)
-      have hbv : bindVals envH s.dsts valsH = some ((s.dsts.zip valsH).foldl
+      have hbv : bindVals P.module.structs envH s.dsts valsH = some ((s.dsts.zip valsH).foldl
           (fun env (q : (Nat × Ty) × H.Val) => env.insert q.1.1 q.2) envH) := by
         unfold bindVals
         rw [if_pos]
@@ -302,7 +307,7 @@ theorem inst_call {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {Dr 
         refine ⟨by rw [hl3, hlr], fun q hq => ?_⟩
         obtain ⟨i, hqi⟩ := List.mem_iff_getElem?.mp hq
         rw [List.getElem?_zip_eq_some] at hqi
-        exact hfit i q.1 q.2 hqi.1 hqi.2
+        exact H.Val.fitsIn_of_fits (hfit i q.1 q.2 hqi.1 hqi.2)
       have hdl : s.dsts.length = valsH.length := by rw [hl3, hlr]
       refine Or.inr ⟨_, w', rfl, _, hst', g', hI', ?_, hle.mono_fp hfp,
         fun rest o hr => ExecBody.call hi hvs hex hbv hr⟩
@@ -349,6 +354,7 @@ theorem inst_call {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {Dr 
           simp only [W] at hmW
           simpa [Val.as, Ty.bits] using hmW
         · cases v with
+          | agg _ => agg_absurd
           | int => exact hvr
           | ptr b o =>
             refine ⟨hvr.1, fun hz => ?_⟩
@@ -359,6 +365,7 @@ theorem inst_call {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {Dr 
             rw [hA.D]
             exact hA.der hz hs d.1 (by rw [hdefs]; exact hx)
         · cases v with
+          | agg _ => agg_absurd
           | int => trivial
           | ptr b o => exact Or.inl (hheap b o rfl)
 

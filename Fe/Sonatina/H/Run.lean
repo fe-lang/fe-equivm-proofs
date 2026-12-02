@@ -108,7 +108,7 @@ def runBody (P : HSection) (O : Oracle) (I : ExecutionEnv) (f : HFunc) (bid : Na
         let info : AllocInfo := ⟨f.name, s.site, .alloca, n, st.blocks.size, st.heapReq⟩
         let addr := O.addr info
         if AddrOk addr n ∧ n ≤ O.maxSize then
-          match bindVals env s.dsts [.ptr st.blocks.size 0] with
+          match bindVals P.module.structs env s.dsts [.ptr st.blocks.size 0] with
           | some env' => runBody P O I f bid fuel (k + 1) env' rest
               (st.alloc .alloca n addr ((List.range n).map (O.fresh info)))
           | none => .stuck s!"ill-typed result at {at_}"
@@ -122,7 +122,7 @@ def runBody (P : HSection) (O : Oracle) (I : ExecutionEnv) (f : HFunc) (bid : Na
           let info : AllocInfo := ⟨f.name, s.site, .malloc, n, st.blocks.size, st.heapReq⟩
           let addr := O.addr info
           if AddrOk addr n ∧ n ≤ O.maxSize then
-            match bindVals env s.dsts [.ptr st.blocks.size 0] with
+            match bindVals P.module.structs env s.dsts [.ptr st.blocks.size 0] with
             | some env' => runBody P O I f bid fuel (k + 1) env' rest
                 { st.alloc .malloc n addr ((List.range n).map (O.fresh info)) with
                   heapReq := st.heapReq + align32 n }
@@ -131,11 +131,11 @@ def runBody (P : HSection) (O : Oracle) (I : ExecutionEnv) (f : HFunc) (bid : Na
     | .call callee args => match args.mapM (evalOp env) with
       | none => .stuck s!"an operand with no value at {at_}"
       | some vs => (runFunc P O I fuel callee vs st).bind fun (vals, st') =>
-        match bindVals env s.dsts vals with
+        match bindVals P.module.structs env s.dsts vals with
         | some env' => runBody P O I f bid fuel (k + 1) env' rest st'
         | none => .stuck s!"ill-typed result at {at_}"
     | .none => match stepInst P.ctx I env st s.inst with
-      | .ok vals st' => match bindVals env s.dsts vals with
+      | .ok vals st' => match bindVals P.module.structs env s.dsts vals with
         | some env' => runBody P O I f bid fuel (k + 1) env' rest st'
         | none => .stuck s!"ill-typed result at {at_}"
       | .exit e => .halt (.ends (.error e)) at_
@@ -150,7 +150,7 @@ def runBlocks (P : HSection) (O : Oracle) (I : ExecutionEnv) :
   | fuel + 1, f, env, prev, id, st =>
     match f.block? id with
     | none => .stuck s!"no block {id} in {f.name}"
-    | some b => match enter env prev b with
+    | some b => match enter P.module.structs env prev b with
       | none => .stuck s!"the phis of {f.name} block{id}"
       | some env₁ => (runBody P O I f id fuel 0 env₁ b.body st).bind fun (env₂, st₂) =>
         let at_ : String := s!"{f.name} block{id} terminator: {(repr b.term).pretty 100000}"
@@ -170,7 +170,7 @@ def runFunc (P : HSection) (O : Oracle) (I : ExecutionEnv) :
     | none => .stuck s!"no function {name}"
     | some f => match f.blocks.head? with
       | none => .stuck s!"{name} has no blocks"
-      | some e => match bindVals {} f.params args with
+      | some e => match bindVals P.module.structs {} f.params args with
         | none => .stuck s!"ill-typed arguments of {name}"
         | some env => runBlocks P O I fuel f env none e.id st
 
@@ -228,7 +228,7 @@ theorem runH_sound (P : HSection) (O : Oracle) (I : ExecutionEnv) :
               = info
             by_cases ha : AddrOk (O.addr info) n ∧ n ≤ O.maxSize
             · rw [if_pos ha]
-              cases hb : bindVals env s.dsts [.ptr st.blocks.size 0] with
+              cases hb : bindVals P.module.structs env s.dsts [.ptr st.blocks.size 0] with
               | none => simp [RRes.Sound]
               | some env' =>
                 dsimp only
@@ -251,7 +251,7 @@ theorem runH_sound (P : HSection) (O : Oracle) (I : ExecutionEnv) :
                 AllocInfo) = info
               by_cases ha : AddrOk (O.addr info) (st.word v) ∧ st.word v ≤ O.maxSize
               · rw [if_pos ha]
-                cases hb : bindVals env s.dsts [.ptr st.blocks.size 0] with
+                cases hb : bindVals P.module.structs env s.dsts [.ptr st.blocks.size 0] with
                 | none => simp [RRes.Sound]
                 | some env' =>
                   dsimp only
@@ -269,7 +269,7 @@ theorem runH_sound (P : HSection) (O : Oracle) (I : ExecutionEnv) :
             refine RRes.Sound.bind (ihFunc callee vs st) ?_ (fun o ho => ExecBody.callHalt hs hvs ho)
             rintro ⟨vals, st'⟩ hc
             dsimp only
-            cases hb : bindVals env s.dsts vals with
+            cases hb : bindVals P.module.structs env s.dsts vals with
             | none => simp [RRes.Sound]
             | some env' =>
               dsimp only
@@ -280,7 +280,7 @@ theorem runH_sound (P : HSection) (O : Oracle) (I : ExecutionEnv) :
           cases hi : stepInst P.ctx I env st s.inst with
           | ok vals st' =>
             dsimp only
-            cases hb : bindVals env s.dsts vals with
+            cases hb : bindVals P.module.structs env s.dsts vals with
             | none => simp [RRes.Sound]
             | some env' =>
               dsimp only
@@ -296,7 +296,7 @@ theorem runH_sound (P : HSection) (O : Oracle) (I : ExecutionEnv) :
       | none => simp [RRes.Sound]
       | some b =>
         dsimp only
-        cases he : enter env prev b with
+        cases he : enter P.module.structs env prev b with
         | none => simp [RRes.Sound]
         | some env₁ =>
           dsimp only
@@ -323,7 +323,7 @@ theorem runH_sound (P : HSection) (O : Oracle) (I : ExecutionEnv) :
         | none => simp [RRes.Sound]
         | some e =>
           dsimp only
-          cases hp : bindVals {} f.params args with
+          cases hp : bindVals P.module.structs {} f.params args with
           | none => simp [RRes.Sound]
           | some env =>
             dsimp only

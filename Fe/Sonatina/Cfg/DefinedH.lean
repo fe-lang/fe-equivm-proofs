@@ -32,10 +32,10 @@ the diagnostic: the first reason `hPre f` rejects, if any.
 
 ## The invariant
 
-`DefinedH.PointInv f b k env`: every value whose definition dominates the point before statement
+`DefinedH.PointInv f structs b k env`: every value whose definition dominates the point before statement
 `k` of block `b` (`DomAt f.skel f.dom b k`; before the terminator for `k` the statement count) is
 bound in `env`, to a value that fits (`Val.fits`) every type `f` declares it at (`HFunc.Decl`,
-unique under `hPre`).  `fits` takes no struct table.  `DefinedH.BlockInv f env prev b` is what
+unique under `hPre`).  `fits` takes no struct table.  `DefinedH.BlockInv f structs env prev b` is what
 holds on entering `b` from `prev` (the parameters bound; `b` reachable; the edge; everything
 defined in an ancestor-or-self of the predecessor bound).
 
@@ -121,6 +121,8 @@ def hWhy (f : H.HFunc) : Option (String × String) :=
 /-! ## The function as machine IR's syntax -/
 
 namespace DefinedH
+
+variable {structs : List (String × List Ty)}
 
 /-- A block as the machine IR's syntax: `HFunc.skel` maps it over the blocks. -/
 def _root_.Fe.Sonatina.H.HBlock.skel (b : H.HBlock) : Block :=
@@ -261,9 +263,10 @@ theorem foldl_bind_last {β : Type} {g : H.HEnv → β → H.HEnv} (key : β →
 /-- What binding does: the keys it does not name keep their values, and each key it names has a
     value that fits the type of one of its entries for the key. -/
 theorem bindVals_get {env env' : H.HEnv} {ds : List (Nat × Ty)} {vs : List H.Val}
-    (h : H.bindVals env ds vs = some env') :
+    (h : H.bindVals structs env ds vs = some env') :
     (∀ k, k ∉ ds.map (·.1) → env'[k]? = env[k]?) ∧
-      ∀ d ∈ ds, ∃ val d', d' ∈ ds ∧ d'.1 = d.1 ∧ env'[d.1]? = some val ∧ val.fits d'.2 = true := by
+      ∀ d ∈ ds, ∃ val d', d' ∈ ds ∧ d'.1 = d.1 ∧ env'[d.1]? = some val ∧
+        val.fitsIn structs d'.2 = true := by
   unfold H.bindVals at h
   split at h
   · next hc =>
@@ -289,33 +292,36 @@ theorem bindVals_get {env env' : H.HEnv} {ds : List (Nat × Ty)} {vs : List H.Va
 /-- The dominator tree of the skeleton: the one the check validates. -/
 abbrev _root_.Fe.Sonatina.H.HFunc.dom (f : H.HFunc) : DomTree := domTree f.skel
 
-/-- `env` binds `v`, to a value that fits every type `f` declares `v` at. -/
-def Bound (f : H.HFunc) (env : H.HEnv) (v : Nat) : Prop :=
-  ∃ val, env[v]? = some val ∧ ∀ ty, f.Decl v ty → val.fits ty = true
+/-- `env` binds `v`, to a value that fits every type `f` declares `v` at, in the module whose
+    struct types are `structs` (`Val.fitsIn`: an aggregate fits its struct or array type). -/
+def Bound (f : H.HFunc) (structs : List (String × List Ty)) (env : H.HEnv) (v : Nat) : Prop :=
+  ∃ val, env[v]? = some val ∧ ∀ ty, f.Decl v ty → val.fitsIn structs ty = true
 
 /-- What holds at the point before statement `k` of block `b` (before its terminator for `k` the
     statement count): every value whose definition dominates the point is bound, to a value that
     fits its declared type. -/
-def PointInv (f : H.HFunc) (b k : Nat) (env : H.HEnv) : Prop :=
-  ∀ v, DomAt f.skel f.dom b k v → Bound f env v
+def PointInv (f : H.HFunc) (structs : List (String × List Ty)) (b k : Nat) (env : H.HEnv) :
+    Prop :=
+  ∀ v, DomAt f.skel f.dom b k v → Bound f structs env v
 
 /-- What holds when block `b` is entered from `prev` in `env`: the parameters are bound; the
     block is reachable; entered from nowhere it has no immediate dominator; entered from `p`, `p`
     is reachable, `p → b` is an edge, and every value defined in an ancestor-or-self of `p` is
     bound. -/
-def BlockInv (f : H.HFunc) (env : H.HEnv) (prev : Option Nat) (b : Nat) : Prop :=
-  (∀ p ∈ f.params, Bound f env p.1) ∧ (f.dom.reach.find? b).isSome = true ∧
+def BlockInv (f : H.HFunc) (structs : List (String × List Ty)) (env : H.HEnv)
+    (prev : Option Nat) (b : Nat) : Prop :=
+  (∀ p ∈ f.params, Bound f structs env p.1) ∧ (f.dom.reach.find? b).isSome = true ∧
   match prev with
   | none => f.dom.idom.find? b = none
   | some p => (f.dom.reach.find? p).isSome = true ∧ Edge f.skel p b ∧
-      ∀ d v, f.dom.Anc d p → DefinedIn f.skel d v → Bound f env v
+      ∀ d v, f.dom.Anc d p → DefinedIn f.skel d v → Bound f structs env v
 
 theorem BlockInv.reach {f : H.HFunc} {env : H.HEnv} {prev : Option Nat} {b : Nat}
-    (h : BlockInv f env prev b) : (f.dom.reach.find? b).isSome = true := h.2.1
+    (h : BlockInv f structs env prev b) : (f.dom.reach.find? b).isSome = true := h.2.1
 
 theorem bound_bind {f : H.HFunc} (hU : DeclUnique f) {env env' : H.HEnv} {ds : List (Nat × Ty)}
-    {vs : List H.Val} (h : H.bindVals env ds vs = some env') (hds : ∀ d ∈ ds, f.Decl d.1 d.2)
-    {v : Nat} (hv : v ∈ ds.map (·.1) ∨ Bound f env v) : Bound f env' v := by
+    {vs : List H.Val} (h : H.bindVals structs env ds vs = some env') (hds : ∀ d ∈ ds, f.Decl d.1 d.2)
+    {v : Nat} (hv : v ∈ ds.map (·.1) ∨ Bound f structs env v) : Bound f structs env' v := by
   obtain ⟨hframe, hnew⟩ := bindVals_get h
   by_cases hm : v ∈ ds.map (·.1)
   · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hm
@@ -329,8 +335,8 @@ theorem bound_bind {f : H.HFunc} (hU : DeclUnique f) {env env' : H.HEnv} {ds : L
 
 /-- The function's entry: the parameters bound by the call. -/
 theorem entry_inv {f : H.HFunc} (hP : hPre f = true) {e : H.HBlock} (he : f.blocks.head? = some e)
-    {args : List H.Val} {env : H.HEnv} (hp : H.bindVals {} f.params args = some env) :
-    BlockInv f env none e.id := by
+    {args : List H.Val} {env : H.HEnv} (hp : H.bindVals structs {} f.params args = some env) :
+    BlockInv f structs env none e.id := by
   obtain ⟨hre, hroot⟩ := DomTree.valid_entry (hPre_valid hP) (skel_head f he)
   exact ⟨fun p hp' => bound_bind (hPre_declUnique hP) hp (fun d hd => decl_param hd)
     (Or.inl (List.mem_map_of_mem hp')), hre, hroot⟩
@@ -338,11 +344,11 @@ theorem entry_inv {f : H.HFunc} (hP : hPre f = true) {e : H.HBlock} (he : f.bloc
 
 /-- Entering a block: the point before its first statement. -/
 theorem point_zero {c : H.Ctx} {I : ExecutionEnv} {f : H.HFunc} (hP : hPre f = true)
-    {env : H.HEnv} {prev : Option Nat} {b : Nat} (hi : BlockInv f env prev b) {blk : H.HBlock}
+    {env : H.HEnv} {prev : Option Nat} {b : Nat} (hi : BlockInv f c.structs env prev b) {blk : H.HBlock}
     (hb : f.block? b = some blk) {env₁ : H.HEnv} (he : (HLang c I).enter env prev blk = some env₁) :
-    PointInv f b 0 env₁ := by
+    PointInv f c.structs b 0 env₁ := by
   rw [← enter_eq] at he
-  obtain ⟨vals, hbind⟩ : ∃ vals, H.bindVals env (blk.phis.map fun phi => (phi.dst, phi.ty)) vals =
+  obtain ⟨vals, hbind⟩ : ∃ vals, H.bindVals c.structs env (blk.phis.map fun phi => (phi.dst, phi.ty)) vals =
       some env₁ := by
     unfold H.enter at he
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at he
@@ -381,8 +387,8 @@ theorem point_zero {c : H.Ctx} {I : ExecutionEnv} {f : H.HFunc} (hP : hPre f = t
     statement is (an instruction, an allocation, a call), its results are bound by `bindVals`. -/
 theorem point_succ {f : H.HFunc} (hP : hPre f = true) {b k : Nat} {blk : H.HBlock}
     (hb : f.block? b = some blk) {s : H.HStmt} (hs : blk.body[k]? = some s) {env : H.HEnv}
-    (hpi : PointInv f b k env) {vs : List H.Val} {env' : H.HEnv}
-    (h : H.bindVals env s.dsts vs = some env') : PointInv f b (k + 1) env' := by
+    (hpi : PointInv f structs b k env) {vs : List H.Val} {env' : H.HEnv}
+    (h : H.bindVals structs env s.dsts vs = some env') : PointInv f structs b (k + 1) env' := by
   have hmem : blk ∈ f.blocks := List.mem_of_find?_eq_some hb
   have hbs : f.skel.block? b = some blk.skel := by rw [skel_block?, hb]; rfl
   have hU := hPre_declUnique hP
@@ -410,8 +416,8 @@ theorem execBody_inv {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)} {f
     (hP : hPre f = true) {b : Nat} {blk : H.HBlock} (hb : f.block? b = some blk)
     {l : List H.HStmt} {env env' : (HLang c I).Env} {st st' : (HLang c I).St}
     (h : ExecBodyO (HLang c I) C env l st (.cont env' st')) :
-    ∀ {k : Nat} {post : List H.HStmt}, blk.body.drop k = l ++ post → PointInv f b k env →
-      PointInv f b (k + l.length) env' := by
+    ∀ {k : Nat} {post : List H.HStmt}, blk.body.drop k = l ++ post → PointInv f c.structs b k env →
+      PointInv f c.structs b (k + l.length) env' := by
   generalize hbo : BOut.cont env' st' = bo at h
   induction h with
   | nil => intro k post _ hpi; cases hbo; exact hpi
@@ -443,7 +449,7 @@ theorem prefix_inv {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)} {f :
     (hP : hPre f = true) {b : Nat} {blk : H.HBlock} (hb : f.block? b = some blk)
     {l post : List H.HStmt} (hbody : blk.body = l ++ post) {env₁ env₂ : (HLang c I).Env}
     {st st₂ : (HLang c I).St} (h : ExecBodyO (HLang c I) C env₁ l st (.cont env₂ st₂))
-    (h₀ : PointInv f b 0 env₁) : PointInv f b l.length env₂ := by
+    (h₀ : PointInv f c.structs b 0 env₁) : PointInv f c.structs b l.length env₂ := by
   have := execBody_inv hP hb h (k := 0) (post := post) (by rw [hbody, List.drop_zero]) h₀
   rwa [Nat.zero_add] at this
 
@@ -451,16 +457,25 @@ theorem prefix_inv {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)} {f :
 
 theorem mapM_snd_mem {env : H.HEnv} {w : H.Val → Nat} :
     ∀ {cs : List (Operand × Nat)} {vals : List (Nat × Nat)},
-      cs.mapM (fun x => (H.evalOp env x.1).map (w ·, x.2)) = some vals →
-      ∀ p ∈ vals, p.2 ∈ cs.map (·.2)
+      cs.mapM (H.caseEval w env) = some vals → ∀ p ∈ vals, p.2 ∈ cs.map (·.2)
   | [], vals, h, p, hp => by simp at h; subst h; cases hp
   | x :: cs, vals, h, p, hp => by
-    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq, Option.map_eq_some_iff] at h
-    obtain ⟨q, ⟨v, hv, rfl⟩, rest, hrest, rfl⟩ := h
+    rw [List.mapM_cons] at h
+    rcases hx : H.caseEval w env x with _ | q
+    · rw [hx] at h; simp at h
+    rcases hr : cs.mapM (H.caseEval w env) with _ | rest
+    · rw [hx, hr] at h; simp at h
+    rw [hx, hr] at h
+    simp only [Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq] at h
+    subst h
+    have hq2 : q.2 = x.2 := by
+      rcases x with ⟨o, b⟩
+      simp only [H.caseEval, Option.map_eq_some_iff] at hx
+      obtain ⟨a, _, rfl⟩ := hx
+      rfl
     rcases List.mem_cons.mp hp with rfl | hp
-    · exact List.mem_cons_self ..
-    · exact List.mem_cons_of_mem _ (mapM_snd_mem hrest p hp)
+    · rw [hq2]; exact List.mem_cons_self ..
+    · exact List.mem_cons_of_mem _ (mapM_snd_mem hr p hp)
 
 theorem orElse_eq_some' {α : Type} {x y : Option α} {a : α} (h : (x <|> y) = some a) :
     x = some a ∨ (x = none ∧ y = some a) := by
@@ -472,10 +487,12 @@ theorem stepTerm_goto {I : ExecutionEnv} {env : H.HEnv} {st : H.State} {t : H.HT
   cases t with
   | returnCode o l =>
     simp only [H.stepTerm] at h
-    split at h <;> cases h
+    repeat' split at h
+    all_goals cases h
   | revertWord s w =>
     simp only [H.stepTerm] at h
-    split at h <;> cases h
+    repeat' split at h
+    all_goals cases h
   | base t =>
     cases t <;> simp only [H.stepTerm] at h
     all_goals (repeat' split at h)
@@ -492,8 +509,8 @@ theorem stepTerm_goto {I : ExecutionEnv} {env : H.HEnv} {st : H.State} {t : H.HT
 /-- From the point at the end of a reachable block, the entry condition of its successors. -/
 theorem blockInv_of_point {f : H.HFunc} (hP : hPre f = true) {env : H.HEnv} {b : Nat}
     {blk : H.HBlock} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
-    (hpi : PointInv f b blk.body.length env) {d : Nat} (hd : d ∈ blk.term.succs) :
-    BlockInv f env (some b) d := by
+    (hpi : PointInv f structs b blk.body.length env) {d : Nat} (hd : d ∈ blk.term.succs) :
+    BlockInv f structs env (some b) d := by
   have hbs : f.skel.block? b = some blk.skel := by rw [skel_block?, hb]; rfl
   have hedge : Edge f.skel b d := edge_skel.mpr ⟨blk, hb, hd⟩
   refine ⟨fun p hp => hpi p.1 (Or.inl (List.mem_map_of_mem hp)),
@@ -513,8 +530,8 @@ theorem blockInv_of_point {f : H.HFunc} (hP : hPre f = true) {env : H.HEnv} {b :
 /-- One block of a run, from a block state satisfying `BlockInv`, to the next block state, which
     satisfies it.  The calls may be answered by any `C`. -/
 theorem oneBlock_inv {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)} {f : H.HFunc}
-    (hP : hPre f = true) {s t : (HLang c I).BState} (hi : BlockInv f s.1 s.2.1 s.2.2.1)
-    (h : OneBlock (HLang c I) C f s (.next t)) : BlockInv f t.1 t.2.1 t.2.2.1 := by
+    (hP : hPre f = true) {s t : (HLang c I).BState} (hi : BlockInv f c.structs s.1 s.2.1 s.2.2.1)
+    (h : OneBlock (HLang c I) C f s (.next t)) : BlockInv f c.structs t.1 t.2.1 t.2.2.1 := by
   cases h with
   | goto hb he hbody ht =>
     exact blockInv_of_point hP hb hi.reach
@@ -534,7 +551,7 @@ inductive Reaches {c : H.Ctx} {I : ExecutionEnv} (C : CallRel (HLang c I)) (f : 
 
 theorem reaches_inv {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)} {f : H.HFunc}
     (hP : hPre f = true) {s₀ s : (HLang c I).BState} (hr : Reaches C f s₀ s)
-    (h₀ : BlockInv f s₀.1 s₀.2.1 s₀.2.2.1) : BlockInv f s.1 s.2.1 s.2.2.1 := by
+    (h₀ : BlockInv f c.structs s₀.1 s₀.2.1 s₀.2.2.1) : BlockInv f c.structs s.1 s.2.1 s.2.2.1 := by
   induction hr with
   | start => exact h₀
   | step _ hx ih => exact oneBlock_inv hP ih hx
@@ -579,11 +596,12 @@ def _root_.Fe.Sonatina.H.HBlock.usesAt (blk : H.HBlock) (k : Nat) : List Operand
 
 /-- `o` evaluates in `env`, and if it is a variable, its value fits every type `f` declares it
     at. -/
-def OperandOk (f : H.HFunc) (env : H.HEnv) (o : Operand) : Prop :=
-  ∃ val, H.evalOp env o = some val ∧ ∀ v ty, o = .var v → f.Decl v ty → val.fits ty = true
+def OperandOk (f : H.HFunc) (structs : List (String × List Ty)) (env : H.HEnv) (o : Operand) :
+    Prop :=
+  ∃ val, H.evalOp env o = some val ∧ ∀ v ty, o = .var v → f.Decl v ty → val.fitsIn structs ty = true
 
 theorem operandOk_of_bound {f : H.HFunc} {env : H.HEnv} {o : Operand}
-    (h : ∀ v, o = .var v → Bound f env v) : OperandOk f env o := by
+    (h : ∀ v, o = .var v → Bound f structs env v) : OperandOk f structs env o := by
   cases o with
   | var v =>
     obtain ⟨val, hval, hfit⟩ := h v rfl
@@ -594,8 +612,8 @@ theorem operandOk_of_bound {f : H.HFunc} {env : H.HEnv} {o : Operand}
     fits the declared type if it is a variable. -/
 theorem stmt_uses {f : H.HFunc} (hP : hPre f = true) {b k : Nat} {blk : H.HBlock}
     (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) {s : H.HStmt}
-    (hs : blk.body[k]? = some s) {env : H.HEnv} (hpi : PointInv f b k env) :
-    ∀ o ∈ s.inst.args, OperandOk f env o := by
+    (hs : blk.body[k]? = some s) {env : H.HEnv} (hpi : PointInv f structs b k env) :
+    ∀ o ∈ s.inst.args, OperandOk f structs env o := by
   have hmem : blk.skel ∈ f.skel.blocks := List.mem_map_of_mem (List.mem_of_find?_eq_some hb)
   have hid : blk.id = b := by simpa using List.find?_some hb
   have hr' : (f.dom.reach.find? blk.skel.id).isSome = true := by
@@ -614,7 +632,7 @@ theorem stmt_uses {f : H.HFunc} (hP : hPre f = true) {b k : Nat} {blk : H.HBlock
     fits the declared type if it is a variable. -/
 theorem term_uses {f : H.HFunc} (hP : hPre f = true) {b : Nat} {blk : H.HBlock}
     (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) {env : H.HEnv}
-    (hpi : PointInv f b blk.body.length env) : ∀ o ∈ blk.term.args, OperandOk f env o := by
+    (hpi : PointInv f structs b blk.body.length env) : ∀ o ∈ blk.term.args, OperandOk f structs env o := by
   have hmem : blk.skel ∈ f.skel.blocks := List.mem_map_of_mem (List.mem_of_find?_eq_some hb)
   have hid : blk.id = b := by simpa using List.find?_some hb
   have hr' : (f.dom.reach.find? blk.skel.id).isSome = true := by
@@ -633,8 +651,8 @@ theorem term_uses {f : H.HFunc} (hP : hPre f = true) {b : Nat} {blk : H.HBlock}
 /-- Entering a reachable block from `p`, every operand its phis take from `p` evaluates, to a
     value that fits the declared type if it is a variable. -/
 theorem phi_uses {f : H.HFunc} (hP : hPre f = true) {env : H.HEnv} {p b : Nat}
-    (hi : BlockInv f env (some p) b) {blk : H.HBlock} (hb : f.block? b = some blk) :
-    ∀ φ ∈ blk.phis, ∀ op ∈ φ.incoming, op.2 = p → OperandOk f env op.1 := by
+    (hi : BlockInv f structs env (some p) b) {blk : H.HBlock} (hb : f.block? b = some blk) :
+    ∀ φ ∈ blk.phis, ∀ op ∈ φ.incoming, op.2 = p → OperandOk f structs env op.1 := by
   obtain ⟨hpar, hr, hpr, _, hdefs⟩ := hi
   have hmem : blk.skel ∈ f.skel.blocks := List.mem_map_of_mem (List.mem_of_find?_eq_some hb)
   have hid : blk.id = b := by simpa using List.find?_some hb
@@ -679,8 +697,8 @@ theorem phi_has_pred_cfg {F : Func} (hc : F.cfgOk = true) {q b : Nat} {qb blk : 
 /-- Entering a reachable block from `p`, each phi has an operand from `p`, the one `enter`
     takes, and it evaluates, to a value that fits the declared type if it is a variable. -/
 theorem phi_operand {f : H.HFunc} (hP : hPre f = true) {env : H.HEnv} {p b : Nat}
-    (hi : BlockInv f env (some p) b) {blk : H.HBlock} (hb : f.block? b = some blk) :
-    ∀ φ ∈ blk.phis, ∃ o, inc φ p = some o ∧ OperandOk f env o := by
+    (hi : BlockInv f structs env (some p) b) {blk : H.HBlock} (hb : f.block? b = some blk) :
+    ∀ φ ∈ blk.phis, ∃ o, inc φ p = some o ∧ OperandOk f structs env o := by
   intro φ hφ
   obtain ⟨qb, hqb, hsucc⟩ := edge_skel.mp hi.2.2.2.1
   have hqbs : f.skel.block? p = some qb.skel := by rw [skel_block?, hqb]; rfl
@@ -695,8 +713,8 @@ theorem phi_operand {f : H.HFunc} (hP : hPre f = true) {env : H.HEnv} {p b : Nat
 theorem body_inv {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)} {f : H.HFunc}
     (hP : hPre f = true) {b : Nat} {blk : H.HBlock} (hb : f.block? b = some blk)
     {env₁ env₂ : (HLang c I).Env} {st st₂ : (HLang c I).St}
-    (h : ExecBodyO (HLang c I) C env₁ blk.body st (.cont env₂ st₂)) (h₀ : PointInv f b 0 env₁) :
-    PointInv f b blk.body.length env₂ :=
+    (h : ExecBodyO (HLang c I) C env₁ blk.body st (.cont env₂ st₂)) (h₀ : PointInv f c.structs b 0 env₁) :
+    PointInv f c.structs b blk.body.length env₂ :=
   prefix_inv hP hb (post := []) (List.append_nil _).symm h h₀
 
 /-- The definedness invariant.  Run a function `f` the check accepts from its entry, its
@@ -706,15 +724,15 @@ theorem body_inv {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)} {f : H
     operand the point uses evaluates (to a value of the declared type, for a variable). -/
 theorem defined {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)} {f : H.HFunc}
     (hP : hPre f = true) {e : H.HBlock} (he : f.blocks.head? = some e) {args : List H.Val}
-    {env₀ : H.HEnv} (hp : H.bindVals {} f.params args = some env₀) {st : H.State}
+    {env₀ : H.HEnv} (hp : H.bindVals c.structs {} f.params args = some env₀) {st : H.State}
     {s : (HLang c I).BState} (hr : Reaches C f (env₀, none, e.id, st) s) {blk : H.HBlock}
     (hb : f.block? s.2.2.1 = some blk) {k : Nat} (hk : k ≤ blk.body.length)
     {env₁ env₂ : (HLang c I).Env} {st₂ : (HLang c I).St}
     (he₁ : (HLang c I).enter s.1 s.2.1 blk = some env₁)
     (hbody : ExecBodyO (HLang c I) C env₁ (blk.body.take k) s.2.2.2 (.cont env₂ st₂)) :
-    PointInv f s.2.2.1 k env₂ ∧ ∀ o ∈ blk.usesAt k, OperandOk f env₂ o := by
+    PointInv f c.structs s.2.2.1 k env₂ ∧ ∀ o ∈ blk.usesAt k, OperandOk f c.structs env₂ o := by
   have hi := reaches_inv hP hr (entry_inv hP he hp)
-  have hpi : PointInv f s.2.2.1 k env₂ := by
+  have hpi : PointInv f c.structs s.2.2.1 k env₂ := by
     have := prefix_inv hP hb (List.take_append_drop k blk.body).symm hbody (point_zero hP hi hb he₁)
     rwa [List.length_take, Nat.min_eq_left hk] at this
   refine ⟨hpi, fun o ho => ?_⟩
@@ -732,9 +750,9 @@ theorem defined {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)} {f : H.
     `BlockInv`. -/
 theorem blockInv_run {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)} {f : H.HFunc}
     (hP : hPre f = true) {e : H.HBlock} (he : f.blocks.head? = some e) {args : List H.Val}
-    {env₀ : H.HEnv} (hp : H.bindVals {} f.params args = some env₀) {st : H.State}
+    {env₀ : H.HEnv} (hp : H.bindVals c.structs {} f.params args = some env₀) {st : H.State}
     {o : (HLang c I).FO} (hr : ExecBlocksO (HLang c I) C f (env₀, none, e.id, st) o)
-    {u : (HLang c I).BState} (hu : Through hr u) : BlockInv f u.1 u.2.1 u.2.2.1 :=
+    {u : (HLang c I).BState} (hu : Through hr u) : BlockInv f c.structs u.1 u.2.1 u.2.2.1 :=
   reaches_inv hP hu.reaches (entry_inv hP he hp)
 
 end DefinedH

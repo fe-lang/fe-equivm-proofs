@@ -39,8 +39,8 @@ theorem SR.mono (hR : SR S fn kt base n t b j L g hst w envH envM) {L' : List Na
 
 end rel
 
-theorem enter_other {env env₁ : HEnv} {p : Option Nat} {db : HBlock}
-    (h : H.enter env p db = some env₁) {y : Nat} (hy : y ∉ db.phis.map (·.dst)) :
+theorem enter_other {structs : List (String × List Ty)} {env env₁ : HEnv} {p : Option Nat}
+    {db : HBlock} (h : H.enter structs env p db = some env₁) {y : Nat} (hy : y ∉ db.phis.map (·.dst)) :
     env₁[y]? = env[y]? := by
   simp only [H.enter, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨vals, -, hbv⟩ := h
@@ -239,6 +239,7 @@ theorem FnUnp.sfxBlocks {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
         obtain ⟨v, m, e1, e2, e3, e4, e5, e6⟩ := hR.vals x hx
         refine ⟨v, m, e1, e2, e3, e4, e5, ?_⟩
         cases v with
+        | agg _ => agg_absurd
         | int => trivial
         | ptr bb o => exact Or.inl ⟨e5.1, e6 bb o rfl⟩
       obtain ⟨envH₁, he, hE₁⟩ := U.phiObl hS I db hdb id dblk hstart (some pb.id) prev gE hst envH

@@ -91,7 +91,7 @@ abbrev HLang (c : H.Ctx) (I : ExecutionEnv) : Lang hSyn where
   St := H.State
   H := H.Outcome
   evalOp := H.evalOp
-  bindV := H.bindVals
+  bindV := H.bindVals c.structs
   stmt := HStep c I
   term := fun env st t r => hTRes st (H.stepTerm I env st t) = some r
   Excuse := fun o => o = .ub ∨ o = .exhausted
@@ -128,6 +128,20 @@ theorem fold_insert_le {β : Type} {g : H.HEnv → β → H.HEnv} (key : β → 
     · rw [if_pos hc] at hk ⊢; exact hk
     · rw [if_neg hc] at hk ⊢; exact h k v hk
 
+/-- A list mapped by a partial function that only gains values as the environment grows. -/
+theorem mapM_some_mono {α β : Type} {f g : α → Option β} (h : ∀ a b, f a = some b → g a = some b) :
+    ∀ (l : List α) {vs : List β}, l.mapM f = some vs → l.mapM g = some vs
+  | [], _, h' => h'
+  | a :: l, vs, h' => by
+    rw [List.mapM_cons] at h' ⊢
+    rcases hfa : f a with _ | b
+    · rw [hfa] at h'; simp at h'
+    rcases hl : l.mapM f with _ | bs
+    · rw [hfa, hl] at h'; simp at h'
+    rw [hfa, hl] at h'
+    rw [h a b hfa, mapM_some_mono h l hl]
+    exact h'
+
 section mono
 
 variable {e' e : H.HEnv} (hle : ∀ (k : Nat) (v : H.Val), e'[k]? = some v → e[k]? = some v)
@@ -162,12 +176,25 @@ theorem mapM_mono' (os : List Operand) (h : (os.mapM (H.evalOp e')).isSome = tru
   obtain ⟨vs, hv⟩ := Option.isSome_iff_exists.mp h
   rw [hv, mapM_mono hle hv]
 
+theorem evalAggArg_mono (c : H.Ctx) {a : H.AggArg} {v : H.Val} (h : H.evalAggArg c e' a = some v) :
+    H.evalAggArg c e a = some v := by
+  cases a with
+  | op o => exact evalOp_mono hle h
+  | zero ty => exact h
+
+theorem mapM_aggArg_mono' (c : H.Ctx) (as : List H.AggArg)
+    (h : (as.mapM (H.evalAggArg c e')).isSome = true) :
+    as.mapM (H.evalAggArg c e) = as.mapM (H.evalAggArg c e') := by
+  obtain ⟨vs, hv⟩ := Option.isSome_iff_exists.mp h
+  rw [hv, mapM_some_mono (fun _ _ => evalAggArg_mono hle c) as hv]
+
 /-- An instruction's result, not stuck, in an environment that binds less is its result. -/
 theorem stepInst_mono (c : H.Ctx) (I : ExecutionEnv) (st : H.State) (i : H.HInst)
     (hd : stuckI (H.stepInst c I e' st i) = false) :
     H.stepInst c I e st i = H.stepInst c I e' st i := by
   have h₁ := evalOp_mono' hle
   have h₂ := mapM_mono' hle
+  have h₄ := mapM_aggArg_mono' hle c
   clear hle
   cases i with
   | base i =>
@@ -175,18 +202,14 @@ theorem stepInst_mono (c : H.Ctx) (I : ExecutionEnv) (st : H.State) (i : H.HInst
   | _ => simp only [H.stepInst] at hd ⊢ <;> (repeat' split at hd) <;> simp_all [stuckI, stuckT]
 
 /-- The cases of a `br_table`, evaluated, in an environment that binds less. -/
-theorem cases_mono (F : H.Val → Nat) : ∀ (cs : List (Operand × Nat)) (vs : List (Nat × Nat)),
-    (cs.mapM fun (o, b) => (H.evalOp e' o).map (F ·, b)) = some vs →
-      (cs.mapM fun (o, b) => (H.evalOp e o).map (F ·, b)) = some vs
-  | [], _, h => h
-  | (o, b) :: cs, vs, h => by
-    simp only [List.mapM_cons] at h ⊢
+theorem cases_mono (F : H.Val → Nat) (cs : List (Operand × Nat)) (vs : List (Nat × Nat))
+    (h : cs.mapM (H.caseEval F e') = some vs) : cs.mapM (H.caseEval F e) = some vs :=
+  mapM_some_mono (fun c p hc => by
+    rcases c with ⟨o, b⟩
+    simp only [H.caseEval] at hc ⊢
     rcases ho : H.evalOp e' o with _ | v
-    · simp [ho] at h
-    rcases hl : (cs.mapM fun (o, b) => (H.evalOp e' o).map (F ·, b)) with _ | ws
-    · simp [ho, hl] at h
-    rw [evalOp_mono hle ho, cases_mono F cs ws hl]
-    simpa [ho, hl] using h
+    · simp [ho] at hc
+    · rw [evalOp_mono hle ho]; simpa [ho] using hc) cs h
 
 /-- A terminator's result, not stuck, in an environment that binds less is its result. -/
 theorem stepTerm_mono (I : ExecutionEnv) (st : H.State) (t : H.HTerm)
@@ -203,16 +226,16 @@ theorem stepTerm_mono (I : ExecutionEnv) (st : H.State) (t : H.HTerm)
       simp only [H.stepTerm] at hd ⊢
       rcases hs' : H.evalOp e' s with _ | x
       · simp [hs', stuckT] at hd
-      rcases hm' : (cs.mapM fun (o, b) => (H.evalOp e' o).map (st.word ·, b)) with _ | vs
+      rcases hm' : cs.mapM (H.caseEval st.word e') with _ | vs
       · simp [hs', hm', stuckT] at hd
-      rw [h₁ s (by simp [hs']), hs', h₃ st.word cs vs hm', hm']
+      rw [h₁ s (by simp [hs']), hs', h₃ st.word cs vs hm']
     all_goals
       simp only [H.stepTerm] at hd ⊢ <;> (repeat' split at hd) <;> simp_all [stuckI, stuckT]
   | _ => simp only [H.stepTerm] at hd ⊢ <;> (repeat' split at hd) <;> simp_all [stuckI, stuckT]
 
-theorem bindVals_mono {ds : List (Nat × Ty)} {vs : List H.Val} {e₁' : H.HEnv}
-    (h : H.bindVals e' ds vs = some e₁') :
-    ∃ e₁, H.bindVals e ds vs = some e₁ ∧
+theorem bindVals_mono {structs : List (String × List Ty)} {ds : List (Nat × Ty)}
+    {vs : List H.Val} {e₁' : H.HEnv} (h : H.bindVals structs e' ds vs = some e₁') :
+    ∃ e₁, H.bindVals structs e ds vs = some e₁ ∧
       ∀ (k : Nat) (v : H.Val), e₁'[k]? = some v → e₁[k]? = some v := by
   unfold H.bindVals at h ⊢
   split at h
@@ -296,7 +319,7 @@ theorem hSyn_call {s : H.HStmt} {g : String} {as : List Operand} :
     simp only [hSyn, h]
 
 theorem enter_eq (c : H.Ctx) (I : ExecutionEnv) (env : H.HEnv) (prev : Option Nat)
-    (b : H.HBlock) : H.enter env prev b = (HLang c I).enter env prev b := by
+    (b : H.HBlock) : H.enter c.structs env prev b = (HLang c I).enter env prev b := by
   unfold H.enter Lang.enter
   congr 1
   congr 1
@@ -359,7 +382,7 @@ theorem execFunc_gen {g : String} {args : List H.Val} {st : H.State} {o : H.FOut
 
 theorem HStep.body {c : H.Ctx} (hc : P.ctx = c) {env env' : H.HEnv} {st st' : H.State}
     {s : H.HStmt} {rest : List H.HStmt} {vs : List H.Val} {o : H.BOut}
-    (h : HStep c I env st s (.ok vs st')) (hb : H.bindVals env s.dsts vs = some env')
+    (h : HStep c I env st s (.ok vs st')) (hb : H.bindVals c.structs env s.dsts vs = some env')
     (hr : H.ExecBody P I env' rest st' o) : H.ExecBody P I env (s :: rest) st o := by
   subst hc
   cases h with

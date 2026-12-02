@@ -124,9 +124,11 @@ theorem FnUnp.sfxPureStep {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
       obtain ⟨v, m, e1, e2, e3, e4, e5, e6⟩ := hE' x hx
       refine ⟨v, m, e1, e2, e3, ?_, ?_, ?_⟩
       · cases v with
+        | agg _ => agg_absurd
         | int => exact e4
         | ptr bb o => exact ⟨by rw [← hjj bb (by rw [← hsz]; exact e5.1)]; exact e4.1, e4.2⟩
       · cases v with
+        | agg _ => agg_absurd
         | int => trivial
         | ptr bb o => exact ⟨by rw [← hsz]; exact e5.1, e5.2⟩
       · intro bb o hv

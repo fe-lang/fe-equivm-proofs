@@ -31,23 +31,27 @@ def deadHD (s : H.HStmt) : Prop :=
 structure RmSpecD (f' f : H.HFunc) : Prop where
   pre : hPre f = true
   rm : RmSpec hSyn (fun _ => deadHD) f' f
+  /-- A dead `trunc_nuw`'s operand is a value `f` declares at a scalar type (an aggregate operand
+      is stuck, not `ub`: removing the statement would not refine). -/
+  scalar : ∀ b ∈ f.blocks, ∀ s ∈ b.body, deadHD s → ∀ a n, s.inst = .truncNuw a (.int n) →
+    ∀ v, a = .var v → ∃ ty, f.Decl v ty ∧ H.Ty.value ty = true
 
 /-- A dead `trunc_nuw`, whose operands evaluate: a value that fits, or `ub`. -/
 theorem deadHD_run {c : H.Ctx} {I : ExecutionEnv} {s : H.HStmt} {e : H.HEnv} {st : H.State}
-    (hd : deadHD s) (hx : ∀ o ∈ s.inst.args, ∃ v, H.evalOp e o = some v) :
-    (∃ vs e₂, HStep c I e st s (.ok vs st) ∧ H.bindVals e s.dsts vs = some e₂) ∨
+    (hd : deadHD s) (hx : ∀ o ∈ s.inst.args, ∃ v, H.evalOp e o = some v ∧ v.isScalar = true) :
+    (∃ vs e₂, HStep c I e st s (.ok vs st) ∧ H.bindVals c.structs e s.dsts vs = some e₂) ∨
       ∃ x, HStep c I e st s (.halt x) ∧ (x = .ub ∨ x = .exhausted) := by
   obtain ⟨a, n, d, hi, hv, hds⟩ := hd
-  obtain ⟨x, hx⟩ := hx a (by simp [hi, H.HInst.args, H.HInst.skel, Inst.args])
+  obtain ⟨x, hx, hsc⟩ := hx a (by simp [hi, H.HInst.args, H.HInst.skel, Inst.args])
   by_cases hlt : st.word x < 2 ^ n
   · refine .inl ⟨[.int n (st.word x)], e.insert d (.int n (st.word x)), .ok ?_, ?_⟩
     · rw [hi]
-      simp [H.stepInst, hx, hv, hlt, Ty.bits]
+      simp [H.stepInst, hx, hsc, hv, hlt, Ty.bits]
     · rw [hds]
-      simp [H.bindVals, H.Val.fits, hlt]
+      simp [H.bindVals, H.Val.fitsIn, hlt]
   · refine .inr ⟨.ub, .ub ?_, .inl rfl⟩
     rw [hi]
-    simp [H.stepInst, hx, hv, hlt, Ty.bits]
+    simp [H.stepInst, hx, hsc, hv, hlt, Ty.bits]
 
 /-- A block's statements with one removed, from related environments and states: the input's run
     relates or excuses.  As `rm_body`, with the input's operand bound by the invariant at the
@@ -59,7 +63,9 @@ theorem rmD_body {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
     (hdef : ∀ s ∈ body', ∀ d ∈ hSyn.dsts s, Defines hSyn f' d.1)
     {ρ : (Rel.eqSub (HLang c I)).W} {e' e : (HLang c I).Env} {st' st : (HLang c I).St}
     (he : (Rel.eqSub (HLang c I)).env ρ e' e) (hst : (Rel.eqSub (HLang c I)).st ρ st' st)
-    (hod : OutDef hSyn f' e') (hpi : DefinedH.PointInv f b 0 e) {bo' : (HLang c I).BO}
+    (hscl : ∀ s ∈ bb.body, deadHD s → ∀ a n, s.inst = .truncNuw a (.int n) →
+      ∀ v, a = .var v → ∃ ty, f.Decl v ty ∧ H.Ty.value ty = true)
+    (hod : OutDef hSyn f' e') (hpi : DefinedH.PointInv f c.structs b 0 e) {bo' : (HLang c I).BO}
     (h : ExecBodyO (HLang c I) C' e' body' st' bo') :
     ∃ bo, ExecBodyO (HLang c I) C e bb.body st bo ∧ (Rel.eqSub (HLang c I)).bref ρ bo' bo := by
   have hF := fundH c I
@@ -82,11 +88,25 @@ theorem rmD_body {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
       have hod₃ : OutDef hSyn f' e₃' :=
         OutDef.body (rmLawsH c I) h₁ (fun s hs => hdef s (List.mem_append_left _ hs)) hod
       -- the input is at the point before the removed statement, where its operands are bound
-      have hpi₃ : DefinedH.PointInv f b pre.length e₃ := DefinedH.prefix_inv hP hbb h1 hbo hpi
+      have hpi₃ : DefinedH.PointInv f c.structs b pre.length e₃ := DefinedH.prefix_inv hP hbb h1 hbo hpi
       have hs : bb.body[pre.length]? = some s := by rw [h1]; simp
       have hx := DefinedH.stmt_uses hP hbb hr hs hpi₃
-      rcases deadHD_run (c := c) (I := I) (st := st₃) hd
-        (fun o ho => (hx o ho).elim fun v hv => ⟨v, hv.1⟩) with
+      obtain ⟨a₀, n₀, d₀, hi₀, hv₀, hds₀⟩ := hd
+      have hs_mem : s ∈ bb.body := List.mem_of_getElem? hs
+      rcases deadHD_run (c := c) (I := I) (st := st₃) ⟨a₀, n₀, d₀, hi₀, hv₀, hds₀⟩
+        (fun o ho => by
+          obtain ⟨val, hval, hfit⟩ := hx o ho
+          refine ⟨val, hval, ?_⟩
+          have ho' : o = a₀ := by
+            simpa [hi₀, H.HInst.args, H.HInst.skel, Inst.args] using ho
+          subst ho'
+          cases o with
+          | imm b v => simp only [H.evalOp, Option.some.injEq] at hval; subst hval; rfl
+          | var v =>
+            obtain ⟨ty, hdecl, hty⟩ := hscl s hs_mem ⟨_, n₀, d₀, hi₀, hv₀, hds₀⟩ _ n₀ hi₀ v rfl
+            have := hfit v ty rfl hdecl
+            rw [H.Val.fitsIn_eq_fits_of_value hty] at this
+            exact H.Val.isScalar_of_fits this) with
         ⟨vs, e₄, hs₄, hb₄⟩ | ⟨x, hs₄, hx⟩
       · -- The input binds the removed values, which the output never binds.
         have he₄ : (Rel.eqSub (HLang c I)).env ρ₂ e₃' e₄ := (rmLawsH c I).env_frame he₃ fun k v' hk => by
@@ -113,7 +133,7 @@ theorem rmD_sim {c : H.Ctx} {I : ExecutionEnv} {f' f : H.HFunc} (hs : RmSpecD f'
     ⟨fun φ hφ => .inr ⟨b, hb, .inl (List.mem_map_of_mem hφ)⟩,
      fun s hs d hd => .inr ⟨b, hb, .inr ⟨s, hs, List.mem_map_of_mem hd⟩⟩⟩
   let Q : (HLang c I).BState → (HLang c I).BState → Prop := fun ⟨e', p', b', st'⟩ ⟨e, p, b, st⟩ =>
-    p' = p ∧ b' = b ∧ OutDef hSyn f' e' ∧ DefinedH.BlockInv f e p b ∧
+    p' = p ∧ b' = b ∧ OutDef hSyn f' e' ∧ DefinedH.BlockInv f c.structs e p b ∧
       ∃ ρ', (Rel.eqSub (HLang c I)).le ρ ρ' ∧ (Rel.eqSub (HLang c I)).env ρ' e' e ∧
         (Rel.eqSub (HLang c I)).st ρ' st' st
   have sim : Sim (HLang c I) C' C f' f Q ((Rel.eqSub (HLang c I)).fres ρ) := by
@@ -138,14 +158,14 @@ theorem rmD_sim {c : H.Ctx} {I : ExecutionEnv} {f' f : H.HFunc} (hs : RmSpecD f'
       obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hd
       exact (hdefB ob hobm).1 φ hφ
     rcases hrest with ⟨x', hb', rfl⟩ | ⟨e₂', st₂', r', hb', ht', rfl⟩
-    · obtain ⟨bo, hbo, hbr⟩ := rmD_body hC hs.pre hbb hbi.reach hbody (hdefB ob hobm).2 hr₁ hst₁ hod₁
+    · obtain ⟨bo, hbo, hbr⟩ := rmD_body hC hs.pre hbb hbi.reach hbody (hdefB ob hobm).2 hr₁ hst₁ (hs.scalar bb (List.mem_of_find?_eq_some hbb)) hod₁
         hpi hb'
       rcases hbr with ⟨x, rfl, hx⟩ | hbr
       · exact .inl ⟨x, hx, .done (.bodyHalt hbb he₁ hbo)⟩
       cases bo with
       | cont _ _ => exact hbr.elim
       | halt x => exact .inr ⟨_, .done (.bodyHalt hbb he₁ hbo), hbr⟩
-    · obtain ⟨bo, hbo, hbr⟩ := rmD_body hC hs.pre hbb hbi.reach hbody (hdefB ob hobm).2 hr₁ hst₁ hod₁
+    · obtain ⟨bo, hbo, hbr⟩ := rmD_body hC hs.pre hbb hbi.reach hbody (hdefB ob hobm).2 hr₁ hst₁ (hs.scalar bb (List.mem_of_find?_eq_some hbb)) hod₁
         hpi hb'
       rcases hbr with ⟨x, rfl, hx⟩ | hbr
       · exact .inl ⟨x, hx, .done (.bodyHalt hbb he₁ hbo)⟩

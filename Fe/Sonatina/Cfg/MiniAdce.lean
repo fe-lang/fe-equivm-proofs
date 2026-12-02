@@ -109,6 +109,38 @@ theorem ExecBodyO.binds (hk : ∀ {e e₁ : L.Env} {ds : List (Nat × Ty)} {vs :
       · exact ExecBodyO.keeps hk hr (hb hbv d hd)
       · exact ExecBodyO.binds hk hb hr s hs d hd
 
+/-- A run of statements: a value of the final environment is one a statement bound at one of its
+    declared types, or the old one when no statement binds the key, where each binding is. -/
+theorem ExecBodyO.typed {P : Ty → L.V → Prop}
+    (hb : ∀ {e e₁ : L.Env} {ds : List (Nat × Ty)} {vs : List L.V},
+      L.bindV e ds vs = some e₁ → ∀ (k : Nat) (x : L.V), e₁[k]? = some x →
+        (∃ d ∈ ds, d.1 = k ∧ P d.2 x) ∨ ((∀ d ∈ ds, d.1 ≠ k) ∧ e[k]? = some x)) :
+    ∀ {pre : List S} {e e₁ : L.Env} {st st₁ : L.St},
+      ExecBodyO L C e pre st (.cont e₁ st₁) → ∀ (k : Nat) (x : L.V), e₁[k]? = some x →
+        (∃ s ∈ pre, ∃ d ∈ Y.dsts s, d.1 = k ∧ P d.2 x) ∨
+          ((∀ s ∈ pre, ∀ d ∈ Y.dsts s, d.1 ≠ k) ∧ e[k]? = some x)
+  | [], _, _, _, _, h, k, x, hx => by cases h; exact .inr ⟨(fun s hs => nomatch hs), hx⟩
+  | s₀ :: _, _, _, _, _, h, k, x, hx => by
+    cases h with
+    | step _ hbv hr =>
+      rcases ExecBodyO.typed hb hr k x hx with ⟨s, hs, d, hd, hk, hp⟩ | ⟨hno, he'⟩
+      · exact .inl ⟨s, List.mem_cons_of_mem _ hs, d, hd, hk, hp⟩
+      · rcases hb hbv k x he' with ⟨d, hd, hk, hp⟩ | ⟨hno', he''⟩
+        · exact .inl ⟨s₀, List.mem_cons_self .., d, hd, hk, hp⟩
+        · refine .inr ⟨fun s hs => ?_, he''⟩
+          rcases List.mem_cons.mp hs with rfl | hs
+          · exact hno'
+          · exact hno s hs
+    | call _ _ _ hbv hr =>
+      rcases ExecBodyO.typed hb hr k x hx with ⟨s, hs, d, hd, hk, hp⟩ | ⟨hno, he'⟩
+      · exact .inl ⟨s, List.mem_cons_of_mem _ hs, d, hd, hk, hp⟩
+      · rcases hb hbv k x he' with ⟨d, hd, hk, hp⟩ | ⟨hno', he''⟩
+        · exact .inl ⟨s₀, List.mem_cons_self .., d, hd, hk, hp⟩
+        · refine .inr ⟨fun s hs => ?_, he''⟩
+          rcases List.mem_cons.mp hs with rfl | hs
+          · exact hno'
+          · exact hno s hs
+
 end append
 
 /-! ## The removal and its laws -/
@@ -325,10 +357,13 @@ end sound
 /-! ## The H instance: a dead `trunc_nuw` -/
 
 /-- The test's dead statement of H: `trunc_nuw a T`, `T` an integer value type, its one value
-    declared `T`, `a` an immediate or a value a statement before it defines. -/
+    declared `T`, `a` an immediate or a value a statement before it defines, every statement
+    before it that defines it at a scalar type (an aggregate operand is stuck, not `ub`: removing
+    the statement would not refine). -/
 def deadH (pre : List H.HStmt) (s : H.HStmt) : Prop :=
   ∃ a n d, s.inst = .truncNuw a (.int n) ∧ H.Ty.value (.int n) = true ∧ s.dsts = [(d, .int n)] ∧
-    ∀ v, a = .var v → ∃ s₀ ∈ pre, v ∈ s₀.dsts.map (·.1)
+    ∀ v, a = .var v → (∃ s₀ ∈ pre, v ∈ s₀.dsts.map (·.1)) ∧
+      ∀ s₀ ∈ pre, ∀ d ∈ s₀.dsts, d.1 = v → H.Ty.value d.2 = true
 
 section laws
 
@@ -370,8 +405,8 @@ theorem bindVals_hg (m : H.HEnv) (x : (Nat × Ty) × H.Val) :
       m.insert x.1.1 x.2 := by
   rcases x with ⟨⟨_, _⟩, _⟩; rfl
 
-theorem bindVals_frame {e e₁ : H.HEnv} {ds : List (Nat × Ty)} {vs : List H.Val}
-    (h : H.bindVals e ds vs = some e₁) (k : Nat) (hk : k ∉ ds.map (·.1)) : e₁[k]? = e[k]? := by
+theorem bindVals_frame {structs : List (String × List Ty)} {e e₁ : H.HEnv} {ds : List (Nat × Ty)} {vs : List H.Val}
+    (h : H.bindVals structs e ds vs = some e₁) (k : Nat) (hk : k ∉ ds.map (·.1)) : e₁[k]? = e[k]? := by
   unfold H.bindVals at h
   split at h
   · cases h
@@ -381,8 +416,8 @@ theorem bindVals_frame {e e₁ : H.HEnv} {ds : List (Nat × Ty)} {vs : List H.Va
     exact List.mem_map_of_mem (List.of_mem_zip hx).1
   · cases h
 
-theorem bindVals_keys {e e₁ : H.HEnv} {ds : List (Nat × Ty)} {vs : List H.Val}
-    (h : H.bindVals e ds vs = some e₁) : ∀ d ∈ ds, (e₁[d.1]?).isSome = true := by
+theorem bindVals_keys {structs : List (String × List Ty)} {e e₁ : H.HEnv} {ds : List (Nat × Ty)} {vs : List H.Val}
+    (h : H.bindVals structs e ds vs = some e₁) : ∀ d ∈ ds, (e₁[d.1]?).isSome = true := by
   unfold H.bindVals at h
   split at h
   · next hc =>
@@ -395,8 +430,8 @@ theorem bindVals_keys {e e₁ : H.HEnv} {ds : List (Nat × Ty)} {vs : List H.Val
       rcases x with ⟨⟨_, _⟩, _⟩; rfl) _ e (List.mem_map_of_mem hx)
   · cases h
 
-theorem bindVals_keeps {e e₁ : H.HEnv} {ds : List (Nat × Ty)} {vs : List H.Val}
-    (h : H.bindVals e ds vs = some e₁) {k : Nat} (hk : (e[k]?).isSome = true) :
+theorem bindVals_keeps {structs : List (String × List Ty)} {e e₁ : H.HEnv} {ds : List (Nat × Ty)} {vs : List H.Val}
+    (h : H.bindVals structs e ds vs = some e₁) {k : Nat} (hk : (e[k]?).isSome = true) :
     (e₁[k]?).isSome = true := by
   unfold H.bindVals at h
   split at h
@@ -405,31 +440,78 @@ theorem bindVals_keeps {e e₁ : H.HEnv} {ds : List (Nat × Ty)} {vs : List H.Va
       rcases x with ⟨⟨_, _⟩, _⟩; rfl) _ e hk
   · cases h
 
+/-- A foldl of `bindVals`'s inserts: the value of a key is one inserted, or the old one. -/
+theorem fold_insert_find {β : Type} {g : H.HEnv → β → H.HEnv} (key : β → Nat)
+    (val : β → H.Val) (hg : ∀ m x, g m x = m.insert (key x) (val x)) (v : Nat) (w : H.Val) :
+    ∀ (l : List β) (e : H.HEnv), (l.foldl g e)[v]? = some w →
+      (∃ x ∈ l, key x = v ∧ val x = w) ∨ ((∀ x ∈ l, key x ≠ v) ∧ e[v]? = some w)
+  | [], e, h => .inr ⟨(fun _ hx => nomatch hx), h⟩
+  | x :: l, e, h => by
+    rw [List.foldl_cons] at h
+    rcases fold_insert_find key val hg v w l _ h with ⟨y, hy, hk, hv⟩ | ⟨hno, he⟩
+    · exact .inl ⟨y, List.mem_cons_of_mem _ hy, hk, hv⟩
+    · rw [hg, insert_get] at he
+      by_cases hx : key x = v
+      · rw [if_pos hx] at he
+        exact .inl ⟨x, List.mem_cons_self .., hx, Option.some.inj he⟩
+      · rw [if_neg hx] at he
+        refine .inr ⟨fun y hy => ?_, he⟩
+        rcases List.mem_cons.mp hy with rfl | hy
+        · exact hx
+        · exact hno y hy
+
+/-- Binding gives a key a value that fits one of its entries' types, or leaves it. -/
+theorem bindVals_cases {structs : List (String × List Ty)} {e e₁ : H.HEnv} {ds : List (Nat × Ty)}
+    {vs : List H.Val} (h : H.bindVals structs e ds vs = some e₁) (k : Nat) (x : H.Val)
+    (hx : e₁[k]? = some x) :
+    (∃ d ∈ ds, d.1 = k ∧ x.fitsIn structs d.2 = true) ∨ ((∀ d ∈ ds, d.1 ≠ k) ∧ e[k]? = some x) := by
+  unfold H.bindVals at h
+  split at h
+  · next hc =>
+    cases h
+    simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hc
+    rcases fold_insert_find (fun q : (Nat × Ty) × H.Val => q.1.1) (fun q => q.2)
+      (fun m q => by rcases q with ⟨⟨_, _⟩, _⟩; rfl) k x _ e hx with ⟨q, hq, hk, hv⟩ | ⟨hno, he⟩
+    · subst hv
+      exact .inl ⟨q.1, (List.of_mem_zip hq).1, hk, hc.2 q hq⟩
+    · refine .inr ⟨fun d hd => ?_, he⟩
+      rw [← List.map_fst_zip (by have := hc.1; omega : ds.length ≤ vs.length)] at hd
+      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hd
+      exact hno q hq
+  · cases h
+
 variable {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)}
 
 /-- A dead `trunc_nuw`, after its block's statements before it: a value that fits, or `ub`. -/
 theorem deadH_run {pre : List H.HStmt} {s : H.HStmt} {e₀ e₁ : H.HEnv} {st₀ st₁ : H.State}
     (hd : deadH pre s) (h : ExecBodyO (HLang c I) C e₀ pre st₀ (.cont e₁ st₁)) :
-    (∃ vs e₂, HStep c I e₁ st₁ s (.ok vs st₁) ∧ H.bindVals e₁ s.dsts vs = some e₂) ∨
+    (∃ vs e₂, HStep c I e₁ st₁ s (.ok vs st₁) ∧ H.bindVals c.structs e₁ s.dsts vs = some e₂) ∨
       ∃ x, HStep c I e₁ st₁ s (.halt x) ∧ (x = .ub ∨ x = .exhausted) := by
   obtain ⟨a, n, d, hi, hv, hds, ha⟩ := hd
-  obtain ⟨x, hx⟩ : ∃ x, H.evalOp e₁ a = some x := by
+  obtain ⟨x, hx, hsc⟩ : ∃ x, H.evalOp e₁ a = some x ∧ x.isScalar = true := by
     cases a with
     | var v =>
-      obtain ⟨s₀, hs₀, hm⟩ := ha v rfl
+      obtain ⟨⟨s₀, hs₀, hm⟩, hty⟩ := ha v rfl
       obtain ⟨dd, hdd, rfl⟩ := List.mem_map.mp hm
-      exact Option.isSome_iff_exists.mp (ExecBodyO.binds (fun hb _ hk => bindVals_keeps hb hk)
-        (fun hb => bindVals_keys hb) h s₀ hs₀ dd hdd)
-    | imm b v => exact ⟨_, rfl⟩
+      obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (ExecBodyO.binds
+        (fun hb _ hk => bindVals_keeps hb hk) (fun hb => bindVals_keys hb) h s₀ hs₀ dd hdd)
+      refine ⟨x, hx, ?_⟩
+      rcases ExecBodyO.typed (P := fun (ty : Ty) (x : H.Val) => x.fitsIn c.structs ty = true)
+        (fun hb k x hx => bindVals_cases hb k x hx) h _ x hx with
+        ⟨s₁, hs₁, d₁, hd₁, hk₁, hfit⟩ | ⟨hno, _⟩
+      · rw [H.Val.fitsIn_eq_fits_of_value (hty s₁ hs₁ d₁ hd₁ hk₁)] at hfit
+        exact H.Val.isScalar_of_fits hfit
+      · exact absurd rfl (hno s₀ hs₀ dd hdd)
+    | imm b v => exact ⟨_, rfl, rfl⟩
   by_cases hlt : st₁.word x < 2 ^ n
   · refine .inl ⟨[.int n (st₁.word x)], e₁.insert d (.int n (st₁.word x)), .ok ?_, ?_⟩
     · rw [hi]
-      simp [H.stepInst, hx, hv, hlt, Ty.bits]
+      simp [H.stepInst, hx, hsc, hv, hlt, Ty.bits]
     · rw [hds]
-      simp [H.bindVals, H.Val.fits, hlt]
+      simp [H.bindVals, H.Val.fitsIn, hlt]
   · refine .inr ⟨.ub, .ub ?_, .inl rfl⟩
     rw [hi]
-    simp [H.stepInst, hx, hv, hlt, Ty.bits]
+    simp [H.stepInst, hx, hsc, hv, hlt, Ty.bits]
 
 theorem rmLawsH (c : H.Ctx) (I : ExecutionEnv) : RmLaws (HLang c I) (Rel.eqSub _) deadH where
   fund := fundH c I

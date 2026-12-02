@@ -213,10 +213,12 @@ theorem exists_forall₂ {α β : Type} {R : α → β → Prop} :
     exact ⟨b :: bs, .cons hb hbs⟩
 
 /-- H's entry into block `db` from `p`, when each phi has an entry from `p` with a value. -/
-theorem henter_some {env : HEnv} {p : Nat} {db : HBlock} {vs : List H.Val}
+theorem henter_some {structs : List (String × List Ty)} {env : HEnv} {p : Nat} {db : HBlock}
+    {vs : List H.Val}
     (h : List.Forall₂ (fun (phi : Phi) v => ∃ o, phi.incoming.find? (·.2 == p) = some (o, p) ∧
       evalOp env o = some v) db.phis vs) :
-    H.enter env (some p) db = bindVals env (db.phis.map fun phi => (phi.dst, phi.ty)) vs := by
+    H.enter structs env (some p) db =
+      bindVals structs env (db.phis.map fun phi => (phi.dst, phi.ty)) vs := by
   unfold H.enter
   suffices hm : ∀ (l : List Phi) (vs : List H.Val), List.Forall₂ (fun (phi : Phi) v =>
       ∃ o, phi.incoming.find? (·.2 == p) = some (o, p) ∧ evalOp env o = some v) l vs →
@@ -270,7 +272,7 @@ theorem FnUnp.mparamsNodup (U : FnUnp src low r fn fr fl e me be rs) :
 
 /-- The function's entry. -/
 theorem FnUnp.entryObl {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
-    (I : Fe.EVM.Env) : EntryObl I (secS src r efp) fn := by
+    (I : Fe.EVM.Env) : EntryObl src I (secS src r efp) fn := by
   obtain ⟨hpl, hmpw, hpv, -, -, -, he0, hj, -, -, -, -⟩ := U.shape'
   have heb : e ∈ fn.f.blocks := mem_of_head U.he
   obtain ⟨mb₀, mblk₀, _, _, _, _, _, hst, -⟩ := U.walkOk heb
@@ -291,7 +293,7 @@ theorem FnUnp.entryObl {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be 
       simp only [Fe.M.exec_pure, Option.some.injEq, Except.ok.injEq, Prod.mk.injEq] at hb
       obtain ⟨rfl, -⟩ := hb
       simp only [beq_iff_eq] at hlen
-      have hbv : bindVals {} fn.f.params vs = some ((fn.f.params.zip vs).foldl
+      have hbv : bindVals src.module.structs {} fn.f.params vs = some ((fn.f.params.zip vs).foldl
           (fun env (q : (Nat × Ty) × H.Val) => env.insert q.1.1 q.2) {}) := by
         unfold bindVals
         rw [if_pos]
@@ -301,7 +303,7 @@ theorem FnUnp.entryObl {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be 
         rw [List.getElem?_zip_eq_some] at hqi
         obtain ⟨a, ha⟩ := get_of_len hqi.1 hal.symm
         obtain ⟨m, -, hf, -⟩ := hrel i q.1 q.2 a hqi.1 hqi.2 ha
-        exact hf
+        exact H.Val.fitsIn_of_fits hf
       refine ⟨_, hbv, he0, ?_⟩
       intro x hx
       have hlv := U.rules.live
@@ -438,6 +440,7 @@ theorem FnUnp.phiOne {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs
   refine ⟨o, vH, m, hfo, hev, hmv, fits_sameW (sameW_symm hsw) hfit, ?_, hvo,
     hor.mono (U.origPhi hdb hpm hom)⟩
   cases vH with
+  | agg _ => agg_absurd
   | int => exact hvr
   | ptr b' o' =>
     refine ⟨hvr.1, fun hz => ?_⟩
@@ -490,7 +493,7 @@ theorem FnUnp.mphiDstsNodup (U : FnUnp src low r fn fr fl e me be rs) {mb : Nat}
 
 /-- Every block's entry. -/
 theorem FnUnp.phiObl {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
-    (hS : SecChecked src low efp r) (I : Fe.EVM.Env) : PhiObl I (secS src r efp) fn := by
+    (hS : SecChecked src low efp r) (I : Fe.EVM.Env) : PhiObl src I (secS src r efp) fn := by
   intro db hdb mb mblk hstart pH prev g hst envH envM w env₁ hedge hprev hen
   have hmb := start_block hstart
   have hph : phisOk fn.c fn.F.vm fn.tb db.phis mblk.phis = true := by
@@ -584,7 +587,7 @@ theorem FnUnp.phiObl {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs
         obtain ⟨hvmp, hmty, -⟩ := hpj j p mp hp hmp
         exact ⟨mp, m, hmp, hv, hfit, hvmp, hmty, hvr, hvo, hor⟩
       have hlH : db.phis.length = valsH.length := hFH.length_eq
-      have hbv : bindVals envH (db.phis.map fun phi => (phi.dst, phi.ty)) valsH =
+      have hbv : bindVals src.module.structs envH (db.phis.map fun phi => (phi.dst, phi.ty)) valsH =
           some (((db.phis.map fun phi => (phi.dst, phi.ty)).zip valsH).foldl
             (fun env (q : (Nat × Ty) × H.Val) => env.insert q.1.1 q.2) envH) := by
         unfold bindVals
@@ -601,7 +604,7 @@ theorem FnUnp.phiObl {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs
           simp only [Option.map_some, Option.some.injEq] at h1
           rw [← h1]
           obtain ⟨_, _, _, _, hfit, _⟩ := hval i p q.2 hpi h2
-          exact hfit
+          exact H.Val.fitsIn_of_fits hfit
       refine ⟨_, (henter_some hFH).trans hbv, ?_⟩
       intro x hx
       have hxL := hlive0 x hx

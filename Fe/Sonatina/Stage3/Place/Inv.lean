@@ -96,11 +96,13 @@ structure Inv (S : SecFacts) (hst : H.State) (w : World) (g : Ghost) : Prop wher
 def VRel (g : Ghost) (z dx : Bool) : H.Val → Nat → Prop
   | .int _ n, m => n = m
   | .ptr b o, m => (g.j b + o) % W = m ∧ (z = true → dx = true)
+  | .agg _, _ => False
 
 /-- A pointer is into a block that exists, at an offset below `2 ^ 256`. -/
 def ValOk (st : H.State) : H.Val → Prop
   | .int .. => True
   | .ptr b o => b < st.blocks.size ∧ o < W
+  | .agg _ => False
 
 /-- Rule S3's consequence for a value with origins `os` (`0` a parameter, `s + 1` site `vs`) in
     a function whose `alloca` ranges are `R` and footprint `fpf`: a pointer is into a heap
@@ -112,6 +114,16 @@ def OrigOk (g : Ghost) (st : H.State) (R : NatMap Range) (fpf : List Range) (os 
   | .ptr b _ => g.heap b ∨ (g.live b ∧
       ((∃ s, s + 1 ∈ os ∧ R.find? s = some (g.rg st b)) ∨
         (0 ∈ os ∧ ∀ r ∈ fpf, Disj r (g.rg st b))))
+  | .agg _ => False
+
+set_option hygiene false in
+/-- The aggregate case of an analysis of a value: H's Slice 1 values are scalars, and a value the
+    invariant relates, or that fits a scalar type, is not an aggregate. -/
+macro "agg_absurd" : tactic =>
+  `(tactic| first
+    | contradiction
+    | (exfalso; simp_all [VRel, ValOk, OrigOk, H.Val.fits, H.Val.isScalar]; done)
+    | simp_all [VRel, ValOk, OrigOk, H.Val.fits, H.Val.isScalar])
 
 /-! ## Values and words -/
 
@@ -121,6 +133,7 @@ theorem vrel_word {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : I
     {dx : Bool} {v : H.Val} {m : Nat} (hv : VRel g S.z dx v m) (hok : ValOk hst v)
     (hnz : S.z = false ∨ ∀ b o, v ≠ .ptr b o) : hst.word v = m := by
   cases v with
+  | agg _ => exact hv.elim
   | int bits n => exact hv
   | ptr b o =>
     rcases hnz with hz | hp

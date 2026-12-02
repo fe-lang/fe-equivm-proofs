@@ -437,12 +437,13 @@ theorem phiVals_rel {ρ : Inj} {e' e : HEnv} (he : Cfg.EnvRel ρ e' e) (prev : O
 
 /-- Entering an aligned block from the same predecessor: the output's phis, which are the input's
     renamed, take related values, and what they define is bound alike. -/
-theorem enter_sim {keys : List Nat} {ren : Nat → Nat} {ρ : Inj} {e' e : HEnv} {prev : Option Nat}
+theorem enter_sim {structs : List (String × List Ty)} {keys : List Nat} {ren : Nat → Nat}
+    {ρ : Inj} {e' e : HEnv} {prev : Option Nat}
     {b b' : HBlock} (hk : ∀ φ ∈ b.phis, ∀ q ∈ φ.incoming, ∀ x ∈ q.1.ids, x ∈ keys)
     (hph : b'.phis = b.phis.map (mapPhi (renOp ren)))
     (hpl : ∀ φ ∈ b.phis, Plain keys ren φ.dst) (he : EnvM keys ren ρ e' e) {e₁' : HEnv}
-    (h : H.enter e' prev b' = some e₁') :
-    ∃ e₁, H.enter e prev b = some e₁ ∧ EnvM keys ren ρ e₁' e₁ := by
+    (h : H.enter structs e' prev b' = some e₁') :
+    ∃ e₁, H.enter structs e prev b = some e₁ ∧ EnvM keys ren ρ e₁' e₁ := by
   rw [enter_phiVals] at h ⊢
   rcases hv : phiVals e' prev b'.phis with _ | vs'
   · rw [hv] at h; simp at h
@@ -457,7 +458,7 @@ theorem enter_sim {keys : List Nat} {ren : Nat → Nat} {ρ : Inj} {e' e : HEnv}
       b.phis.map fun phi => (phi.dst, phi.ty) := by
     simp [List.map_map, Function.comp_def, mapPhi]
   rw [hds] at h
-  exact he.bindVals hrel (fun d hd => by
+  exact he.bindVals structs hrel (fun d hd => by
     obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hd
     exact hpl φ hφ) h
 
@@ -497,11 +498,11 @@ theorem execBody_nil {e : HEnv} {st : H.State} {o : BOut H.Val H.State H.Outcome
 theorem execBody_full_aux {C : CallRel (HLang c I)} {e : (HLang c I).Env} {l : List HStmt}
     {st : (HLang c I).St} {o : (HLang c I).BO} (h : ExecBodyO (HLang c I) C e l st o) :
     ∀ (s : HStmt) (rest : List HStmt), l = s :: rest →
-    (∃ vs st₁ e₁, HStep c I e st s (.ok vs st₁) ∧ H.bindVals e s.dsts vs = some e₁ ∧
+    (∃ vs st₁ e₁, HStep c I e st s (.ok vs st₁) ∧ H.bindVals c.structs e s.dsts vs = some e₁ ∧
         ExecBodyO (HLang c I) C e₁ rest st₁ o) ∨
       (∃ x, HStep c I e st s (.halt x) ∧ o = .halt x) ∨
       (∃ g as vs rs st₁ e₁, s.inst = .base (.call g as) ∧ as.mapM (H.evalOp e) = some vs ∧
-        C g vs st (.ret rs st₁) ∧ H.bindVals e s.dsts rs = some e₁ ∧
+        C g vs st (.ret rs st₁) ∧ H.bindVals c.structs e s.dsts rs = some e₁ ∧
         ExecBodyO (HLang c I) C e₁ rest st₁ o) ∨
       (∃ g as vs x, s.inst = .base (.call g as) ∧ as.mapM (H.evalOp e) = some vs ∧
         C g vs st (.halt x) ∧ o = .halt x) := by
@@ -524,11 +525,11 @@ theorem execBody_full_aux {C : CallRel (HLang c I)} {e : (HLang c I).Env} {l : L
 theorem execBody_full {C : CallRel (HLang c I)} {e : HEnv} {s : HStmt} {rest : List HStmt}
     {st : H.State} {o : BOut H.Val H.State H.Outcome}
     (h : ExecBodyO (HLang c I) C e (s :: rest) st o) :
-    (∃ vs st₁ e₁, HStep c I e st s (.ok vs st₁) ∧ H.bindVals e s.dsts vs = some e₁ ∧
+    (∃ vs st₁ e₁, HStep c I e st s (.ok vs st₁) ∧ H.bindVals c.structs e s.dsts vs = some e₁ ∧
         ExecBodyO (HLang c I) C e₁ rest st₁ o) ∨
       (∃ x, HStep c I e st s (.halt x) ∧ o = .halt x) ∨
       (∃ g as vs rs st₁ e₁, s.inst = .base (.call g as) ∧ as.mapM (H.evalOp e) = some vs ∧
-        C g vs st (.ret rs st₁) ∧ H.bindVals e s.dsts rs = some e₁ ∧
+        C g vs st (.ret rs st₁) ∧ H.bindVals c.structs e s.dsts rs = some e₁ ∧
         ExecBodyO (HLang c I) C e₁ rest st₁ o) ∨
       (∃ g as vs x, s.inst = .base (.call g as) ∧ as.mapM (H.evalOp e) = some vs ∧
         C g vs st (.halt x) ∧ o = .halt x) :=
@@ -591,11 +592,11 @@ theorem toNat_ofNat' (n : Nat) : (UInt256.ofNat n).toNat = n % 2 ^ 256 := rfl
 
 theorem digest_eq {ρ : Inj} {st' st : H.State} (hs : StRel ρ st' st) {vs' vs : List H.Val}
     (hr : List.Forall₂ (ValRel ρ) vs' vs) (addr : Nat) (fresh : List UInt8)
-    (hf : fresh.length = vs'.length * 32) :
+    (hf : fresh.length = vs'.length * 32) (hsc : ∀ v ∈ vs', v.isScalar = true) :
     fromByteArrayBigEndian (KEC ((winSt st' (vs'.length * 32) addr fresh vs').bytes
         (.at st'.blocks.size 0) (32 * vs'.length))) % 2 ^ 256 =
       (keccakOfWords (vs.map st.uword)).toNat := by
-  rw [winSt_bytes st' addr fresh vs' hf,
+  rw [winSt_bytes st' addr fresh vs' hf hsc,
     flatMap_forall₂ (R := ValRel ρ) (g := fun v => (wordBytes (st.word v)).toList)
       (fun a b hab => by rw [winSt_word_eq hs hab]) hr]
   unfold keccakOfWords
@@ -608,10 +609,11 @@ theorem keccakOfWords_lt (ws : List UInt256) : (keccakOfWords ws).toNat < 2 ^ 25
   exact Nat.mod_lt _ (by positivity)
 
 theorem stepInst_keccakWords (c : H.Ctx) (I : ExecutionEnv) (e : HEnv) (st : H.State)
-    {ws : List Operand} {vs : List H.Val} (h : ws.mapM (H.evalOp e) = some vs) :
+    {ws : List Operand} {vs : List H.Val} (h : ws.mapM (H.evalOp e) = some vs)
+    (hsc : vs.all H.Val.isScalar = true) :
     H.stepInst c I e st (.base (.keccakWords ws)) =
       .ok [.int 256 (keccakOfWords (vs.map st.uword)).toNat] st := by
-  simp [H.stepInst, h]
+  simp [H.stepInst, h, hsc]
 
 /-! ### The environment after a window -/
 
@@ -684,7 +686,7 @@ theorem body_sim {ps : List (Nat × Nat)} {sc : List Nat} {f f' : HFunc}
         | halt x => exact hrel.elim
         | ok vs st₁ =>
           obtain ⟨ρ', hle, hvs, hst₁⟩ := hrel
-          obtain ⟨e₁, he₁, hrel₁⟩ := (he.mono hle).bindVals hvs hplain hb
+          obtain ⟨e₁, he₁, hrel₁⟩ := (he.mono hle).bindVals c.structs hvs hplain hb
           obtain ⟨b, hb₀, hbr⟩ := ih rest' scb hrest hsub hin' hdef' ρ' e₁' e₁ st₁' st₁ o'
             hrel₁ hst₁ hr
           exact ⟨b, .step hr₀ he₁ hb₀, Rel.bref_weaken hle hbr⟩
@@ -709,7 +711,7 @@ theorem body_sim {ps : List (Nat × Nat)} {sc : List Nat} {f f' : HFunc}
           | halt x => exact hor.elim
           | ret rs st₁ =>
             obtain ⟨ρ', hle, hrs, hst₁⟩ := hor
-            obtain ⟨e₁, he₁, hrel₁⟩ := (he.mono hle).bindVals hrs hplain hb
+            obtain ⟨e₁, he₁, hrel₁⟩ := (he.mono hle).bindVals c.structs hrs hplain hb
             obtain ⟨b, hb₀, hbr⟩ := ih rest' scb hrest hsub hin' hdef' ρ' e₁' e₁ st₁' st₁ o'
               hrel₁ hst₁ hr
             exact ⟨b, .call hcs hvs ho he₁ hb₀, Rel.bref_weaken hle hbr⟩
@@ -760,7 +762,7 @@ theorem body_sim {ps : List (Nat × Nat)} {sc : List Nat} {f f' : HFunc}
             · exact G.sc_notD (hsc z hz) (hz' ▸ hr)
           exact ⟨hnot vP (by simp), hnot vB (by simp),
             fun hh => hnot _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hh)) rfl⟩
-      obtain ⟨vs', addr, fresh, e'₁, hmap, hA, hf, hdig, henv, hrun⟩ :=
+      obtain ⟨vs', addr, fresh, e'₁, hmap, hscs, hA, hf, hdig, henv, hrun⟩ :=
         window_run hne hlen hnd hwv h
       have hmap' : ws.mapM (H.evalOp (pullEnv f.ids (renId ps) e')) = some vs' := by
         rw [← mapM_agree (H.evalOp e') (H.evalOp (pullEnv f.ids (renId ps) e')) (renOp (renId ps))
@@ -773,13 +775,16 @@ theorem body_sim {ps : List (Nat × Nat)} {sc : List Nat} {f f' : HFunc}
       have hl2 : (ws.map (renOp (renId ps))).length = vs'.length := by rw [List.length_map, hlen']
       have hf' : fresh.length = vs'.length * 32 := by rw [← hl2]; exact hf
       rw [hl2] at hdig hrun
-      rw [digest_eq hs hrel addr fresh hf'] at hdig
+      rw [digest_eq hs hrel addr fresh hf' hscs] at hdig
+      have hscv : vs.all H.Val.isScalar = true := by
+        rw [← forall₂_all_isScalar hrel]
+        exact List.all_eq_true.mpr fun v hv => hscs v (by simpa using hv)
       have hstepIn : HStep c I e st ⟨[(vR, .int 256)], .base (.keccakWords ws)⟩
           (.ok [.int 256 (keccakOfWords (vs.map st.uword)).toNat] st) :=
-        .ok (stepInst_keccakWords c I e st hvs)
-      have hbind : H.bindVals e [(vR, .int 256)] [.int 256 (keccakOfWords (vs.map st.uword)).toNat] =
+        .ok (stepInst_keccakWords c I e st hvs hscv)
+      have hbind : H.bindVals c.structs e [(vR, .int 256)] [.int 256 (keccakOfWords (vs.map st.uword)).toNat] =
           some (e.insert vR (.int 256 (keccakOfWords (vs.map st.uword)).toNat)) :=
-        bindVals_single _ _ _ _ (by simpa [H.Val.fits] using keccakOfWords_lt _)
+        bindVals_single _ _ _ _ _ (by simpa [H.Val.fits] using keccakOfWords_lt _)
       have henv' : ∀ x, x ≠ vD → x ∉ vP :: vB :: vAs → e'₁[x]? = e'[x]? := fun x hx hn =>
         henv x hx (fun hh => hn (by rw [hh]; exact List.mem_cons_self ..))
           (fun hh => hn (by rw [hh]; exact List.mem_cons_of_mem _ (List.mem_cons_self ..)))
@@ -814,7 +819,7 @@ theorem keccak_funcSimAt {ps : List (Nat × Nat)} {sc : List Nat} {f f' : HFunc}
     have hobmem := List.mem_of_find?_eq_some hob
     have hkb := HFunc.blockIn hbbmem
     have hkb' := HFunc.blockIn hobmem
-    have he₁'' : H.enter e' p ob = some e₁' := (enter_eq c I e' p ob).trans he₁'
+    have he₁'' : H.enter c.structs e' p ob = some e₁' := (enter_eq c I e' p ob).trans he₁'
     obtain ⟨e₁, hen, hrel₁⟩ := enter_sim hkb.phiOps hph (fun φ hφ =>
       G.plain' (hkb.phiDst φ hφ) (hkb'.phiDst (mapPhi (renOp (renId ps)) φ)
         (by rw [hph]; exact List.mem_map_of_mem hφ))) he he₁''
@@ -868,8 +873,8 @@ theorem keccak_funcSimAt {ps : List (Nat × Nat)} {sc : List Nat} {f f' : HFunc}
   -- the entry
   have hplain : ∀ d ∈ f.params, Plain f.ids (renId ps) d.1 := fun d hd =>
     G.plain' (HFunc.param_mem hd) (HFunc.param_mem (hp ▸ hd))
-  have hp'' : H.bindVals {} f.params args' = some env' := by rw [← hp]; exact hp'
-  obtain ⟨env, hpe, henv⟩ := (EnvM.empty f.ids (renId ps) ρ).bindVals hargs hplain hp''
+  have hp'' : H.bindVals c.structs {} f.params args' = some env' := by rw [← hp]; exact hp'
+  obtain ⟨env, hpe, henv⟩ := (EnvM.empty f.ids (renId ps) ρ).bindVals c.structs hargs hplain hp''
   obtain ⟨e₀, hh, hid⟩ := head_aligned hF he₀'
   obtain ⟨o, ho, hor⟩ := sim.run hr' (env, none, e₀.id, st)
     ⟨rfl, hid, ρ, Inj.le_refl ρ, henv, hst⟩

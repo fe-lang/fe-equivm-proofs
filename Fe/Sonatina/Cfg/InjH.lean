@@ -111,11 +111,35 @@ theorem forall₂_map_rel {α γ : Type} (R : γ → γ → Prop) (f g : α → 
 
 /-! ## Values, cells, blocks, states, ranges -/
 
-/-- Related H values: identical integers, or pointers with the same offset into `ρ`-related
-    blocks. -/
+mutual
+/-- Related H values: identical integers, pointers with the same offset into `ρ`-related blocks,
+    or aggregates with related fields. -/
 inductive ValRel (ρ : Inj) : H.Val → H.Val → Prop
   | int {bits v : Nat} : ValRel ρ (.int bits v) (.int bits v)
   | ptr {b' b o : Nat} (h : ρ.map b' = some b) : ValRel ρ (.ptr b' o) (.ptr b o)
+  | agg {fs' fs : List H.Val} (h : ValsRel ρ fs' fs) : ValRel ρ (.agg fs') (.agg fs)
+
+/-- Related lists of values: pointwise `ValRel` (`ValsRel.toForall₂`; the list is a separate
+    inductive because `ValRel`, nested through `List.Forall₂`, would have no induction principle). -/
+inductive ValsRel (ρ : Inj) : List H.Val → List H.Val → Prop
+  | nil : ValsRel ρ [] []
+  | cons {v' v : H.Val} {vs' vs : List H.Val} :
+      ValRel ρ v' v → ValsRel ρ vs' vs → ValsRel ρ (v' :: vs') (v :: vs)
+end
+
+theorem ValsRel.toForall₂ {ρ : Inj} : ∀ {vs' vs : List H.Val},
+    ValsRel ρ vs' vs → List.Forall₂ (ValRel ρ) vs' vs
+  | _, _, .nil => .nil
+  | _, _, .cons h hs => .cons h hs.toForall₂
+
+theorem ValsRel.ofForall₂ {ρ : Inj} : ∀ {vs' vs : List H.Val},
+    List.Forall₂ (ValRel ρ) vs' vs → ValsRel ρ vs' vs
+  | _, _, .nil => .nil
+  | _, _, .cons h hs => .cons h (ValsRel.ofForall₂ hs)
+
+/-- Aggregates with `Forall₂`-related fields are related. -/
+theorem ValRel.agg' {ρ : Inj} {fs' fs : List H.Val} (h : List.Forall₂ (ValRel ρ) fs' fs) :
+    ValRel ρ (.agg fs') (.agg fs) := .agg (ValsRel.ofForall₂ h)
 
 /-- Related memory cells: identical bytes, or the same fragment of `ρ`-related pointers. -/
 inductive MByteRel (ρ : Inj) : H.MByte → H.MByte → Prop
@@ -152,9 +176,17 @@ section mono
 
 variable {ρ ρ' : Inj}
 
-theorem ValRel.mono (h : Inj.le ρ ρ') : ValRel ρ v' v → ValRel ρ' v' v
-  | .int => .int
-  | .ptr hm => .ptr (h _ _ hm)
+mutual
+theorem ValRel.mono (h : Inj.le ρ ρ') : ∀ {v' v : H.Val}, ValRel ρ v' v → ValRel ρ' v' v
+  | _, _, .int => .int
+  | _, _, .ptr hm => .ptr (h _ _ hm)
+  | _, _, .agg hs => .agg (ValsRel.mono h hs)
+
+theorem ValsRel.mono (h : Inj.le ρ ρ') :
+    ∀ {vs' vs : List H.Val}, ValsRel ρ vs' vs → ValsRel ρ' vs' vs
+  | _, _, .nil => .nil
+  | _, _, .cons hv hs => .cons (ValRel.mono h hv) (ValsRel.mono h hs)
+end
 
 theorem MByteRel.mono (h : Inj.le ρ ρ') : MByteRel ρ c' c → MByteRel ρ' c' c
   | .byte => .byte
@@ -177,7 +209,7 @@ def Rel.injWith (c : H.Ctx) (I : ExecutionEnv) (env : Inj → H.HEnv → H.HEnv 
   st := StRel
   halt := Eq
   env := env
-  val_mono := ValRel.mono
+  val_mono := fun h hv => ValRel.mono h hv
 
 /-- The injection where the output binds a subset of the input's variables, related values: the
     relation of a pass that drops bindings and adds or removes blocks. -/
@@ -226,10 +258,35 @@ variable {ρ : Inj} {st' st : H.State}
 theorem ValRel.bits_eq {v' v : H.Val} (h : ValRel ρ v' v) : v'.bits = v.bits := by
   cases h <;> rfl
 
+theorem ValRel.isScalar_eq {v' v : H.Val} (h : ValRel ρ v' v) : v'.isScalar = v.isScalar := by
+  cases h <;> rfl
+
 theorem ValRel.fits_eq {v' v : H.Val} (h : ValRel ρ v' v) (ty : Ty) : v'.fits ty = v.fits ty := by
   cases h with
   | int => rfl
   | ptr hm => cases ty <;> rfl
+  | agg hs => rfl
+
+mutual
+/-- Related values are of the same types: the fits of an aggregate are those of its fields. -/
+theorem ValRel.fitsIn_eq (structs : List (String × List Ty)) :
+    ∀ {v' v : H.Val}, ValRel ρ v' v → ∀ ty, v'.fitsIn structs ty = v.fitsIn structs ty
+  | _, _, .int, _ => rfl
+  | _, _, .ptr _, ty => by cases ty <;> rfl
+  | _, _, .agg hs, ty => by
+    simp only [H.Val.fitsIn]
+    cases ty.fieldTys structs with
+    | none => rfl
+    | some tys => exact ValsRel.fitsEach_eq structs hs tys
+
+theorem ValsRel.fitsEach_eq (structs : List (String × List Ty)) :
+    ∀ {vs' vs : List H.Val}, ValsRel ρ vs' vs → ∀ tys, H.Val.fitsEach structs vs' tys = H.Val.fitsEach structs vs tys
+  | _, _, .nil, tys => rfl
+  | _, _, .cons hv hs, tys => by
+    cases tys with
+    | nil => rfl
+    | cons t ts => simp only [H.Val.fitsEach, ValRel.fitsIn_eq structs hv, ValsRel.fitsEach_eq structs hs ts]
+end
 
 /-- Related values have the same word: block address words are equal. -/
 theorem ValRel.word_eq (hs : StRel ρ st' st) {v' v : H.Val} (h : ValRel ρ v' v) :
@@ -237,6 +294,7 @@ theorem ValRel.word_eq (hs : StRel ρ st' st) {v' v : H.Val} (h : ValRel ρ v' v
   cases h with
   | int => rfl
   | ptr hm => simp only [H.State.word, H.Val.word, hs.addrOf_eq hm]
+  | agg _ => rfl
 
 theorem ValRel.uword_eq (hs : StRel ρ st' st) {v' v : H.Val} (h : ValRel ρ v' v) :
     st'.uword v' = st.uword v := by
@@ -267,12 +325,26 @@ theorem forall₂_val_eq (hs : StRel ρ st' st) {cs' cs : List H.MByte}
   | nil => rfl
   | cons hc _ ih => simp only [List.map_cons, hc.val_eq hs, ih]
 
+theorem forall₂_append' {α β : Type} {R : α → β → Prop} :
+    ∀ {l₁ : List α} {l₂ : List β} {l₃ : List α} {l₄ : List β},
+      List.Forall₂ R l₁ l₂ → List.Forall₂ R l₃ l₄ → List.Forall₂ R (l₁ ++ l₃) (l₂ ++ l₄)
+  | _, _, _, _, .nil, h => h
+  | _, _, _, _, .cons hr hs, h => .cons hr (forall₂_append' hs h)
+
+mutual
 /-- The cells a typed store of related values writes are related. -/
-theorem ValRel.cells {v' v : H.Val} (h : ValRel ρ v' v) :
-    List.Forall₂ (MByteRel ρ) v'.cells v.cells := by
-  cases h with
-  | int => simp only [H.Val.cells]; exact forall₂_map_rel _ _ _ (fun _ => .byte) _
-  | ptr hm => simp only [H.Val.cells]; exact forall₂_map_rel _ _ _ (fun _ => .frag hm) _
+theorem ValRel.cells : ∀ {v' v : H.Val}, ValRel ρ v' v →
+    List.Forall₂ (MByteRel ρ) v'.cells v.cells
+  | _, _, .int => by simp only [H.Val.cells]; exact forall₂_map_rel _ _ _ (fun _ => .byte) _
+  | _, _, .ptr hm => by simp only [H.Val.cells]; exact forall₂_map_rel _ _ _ (fun _ => .frag hm) _
+  | _, _, .agg hs => by simp only [H.Val.cells]; exact ValsRel.cellsAll hs
+
+theorem ValsRel.cellsAll : ∀ {vs' vs : List H.Val}, ValsRel ρ vs' vs →
+    List.Forall₂ (MByteRel ρ) (H.Val.cellsAll vs') (H.Val.cellsAll vs)
+  | _, _, .nil => .nil
+  | _, _, .cons hv hs => by
+    simp only [H.Val.cellsAll]; exact forall₂_append' (ValRel.cells hv) (ValsRel.cellsAll hs)
+end
 
 end vals
 
@@ -322,6 +394,7 @@ theorem StRel.range_rel (hs : StRel ρ st' st) {a' a : H.Val} (ha : ValRel ρ a'
   · simp only [hl, ↓reduceIte]
     cases ha with
     | int => exact .none
+    | agg _ => exact .none
     | ptr hm =>
       rename_i b' b o
       obtain ⟨blk', blk, h', h, hb⟩ := hs.blocks hm
@@ -663,6 +736,7 @@ theorem binVal_rel (hs : StRel ρ st' st) (op : BinOp) {x' x y' y : H.Val} (hx :
         rw [wy] at h
         cases h
         exact ⟨_, rfl, ptrBin_getD_rel hm op _ _ false _⟩
+      | agg _ => cases h
     | ptr hm =>
       cases hy with
       | int =>
@@ -675,6 +749,8 @@ theorem binVal_rel (hs : StRel ρ st' st) (op : BinOp) {x' x y' y : H.Val} (hx :
         rw [wx, wy] at h
         cases h
         exact ⟨_, rfl, .int⟩
+      | agg _ => cases h
+    | agg _ => cases h
 
 /-- A cast of a related operand gives a related value. -/
 theorem castVal_rel (hs : StRel ρ st' st) (op : CastOp) {x' x : H.Val} (hx : ValRel ρ x' x)
@@ -707,6 +783,7 @@ theorem castVal_rel (hs : StRel ρ st' st) (op : CastOp) {x' x : H.Val} (hx : Va
         cases op <;> simp [H.Val.bits, wx] at h ⊢ <;>
           first | (subst h; exact .int) | (subst h; exact .ptr hm)
       | _ => simp [H.Ty.value] at hv
+    | agg _ => cases op <;> cases ty <;> simp at h
   · simp [hv] at h
 
 
@@ -1040,8 +1117,196 @@ theorem gepOffset_rel (hs : StRel ρ st' st) (structs : List (String × List Ty)
     intro ty
     cases ty <;> simp only [H.gepOffset, hv.word_eq hs, ih]
 
+
+/-- Related lists of values are scalar together. -/
+theorem forall₂_all_isScalar {vs' vs : List H.Val} (h : List.Forall₂ (ValRel ρ) vs' vs) :
+    vs'.all H.Val.isScalar = vs.all H.Val.isScalar := by
+  induction h with
+  | nil => rfl
+  | cons hv _ ih => simp only [List.all_cons, hv.isScalar_eq, ih]
+
+/-! ## Aggregates -/
+
+theorem ORel.bind' {α β γ δ : Type} {R : α → β → Prop} {S : γ → δ → Prop} {a' : Option α}
+    {a : Option β} (h : ORel R a' a) {f' : α → Option γ} {f : β → Option δ}
+    (hf : ∀ x' x, R x' x → ORel S (f' x') (f x)) : ORel S (a'.bind f') (a.bind f) := by
+  cases h with
+  | none => exact .none
+  | some hr => exact hf _ _ hr
+
+theorem ORel.map' {α β γ δ : Type} {R : α → β → Prop} {S : γ → δ → Prop} {a' : Option α}
+    {a : Option β} (h : ORel R a' a) {f' : α → γ} {f : β → δ}
+    (hf : ∀ x' x, R x' x → S (f' x') (f x)) : ORel S (a'.map f') (a.map f) := by
+  cases h with
+  | none => exact .none
+  | some hr => exact .some (hf _ _ hr)
+
+theorem ValsRel.append {ρ : Inj} :
+    ∀ {as' as bs' bs : List H.Val}, ValsRel ρ as' as → ValsRel ρ bs' bs →
+      ValsRel ρ (as' ++ bs') (as ++ bs)
+  | _, _, _, _, .nil, h => h
+  | _, _, _, _, .cons hv hs, h => .cons hv (ValsRel.append hs h)
+
+/-- The field of an aggregate at an index, in related aggregates. -/
+theorem ValsRel.getElem?_rel {ρ : Inj} :
+    ∀ {fs' fs : List H.Val}, ValsRel ρ fs' fs → ∀ k : Nat, ORel (ValRel ρ) fs'[k]? fs[k]?
+  | _, _, .nil, _ => .none
+  | _, _, .cons hv _, 0 => .some hv
+  | _, _, .cons _ hs, k + 1 => by
+    simp only [List.getElem?_cons_succ]
+    exact ValsRel.getElem?_rel hs k
+
+theorem zeroOf_rel (structs : List (String × List Ty)) :
+    ∀ (fuel : Nat) (ty : Ty) {z : H.Val}, H.Val.zeroOf structs fuel ty = some z → ValRel ρ z z := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro ty z h
+    cases ty <;> simp [H.Val.zeroOf] at h
+    all_goals first
+      | (obtain ⟨_, rfl⟩ := h; exact .int)
+      | (subst h; exact .int)
+  | succ fuel ih =>
+    have hm : ∀ (tys : List Ty) (zs : List H.Val),
+        tys.mapM (fun t => H.Val.zeroOf structs fuel t) = some zs → ValsRel ρ zs zs := by
+      intro tys
+      induction tys with
+      | nil => intro zs h; simp at h; subst h; exact .nil
+      | cons t ts ihts =>
+        intro zs h
+        simp only [List.mapM_cons] at h
+        rcases hz : H.Val.zeroOf structs fuel t with _ | z1
+        · simp [hz] at h
+        · rcases hr : ts.mapM (fun t => H.Val.zeroOf structs fuel t) with _ | zs1
+          · simp [hz, hr] at h
+          · simp [hz, hr] at h
+            subst h
+            exact .cons (ih t hz) (ihts zs1 hr)
+    intro ty z h
+    cases ty with
+    | int n =>
+      simp only [H.Val.zeroOf] at h
+      split at h
+      · cases h; exact .int
+      · cases h
+    | ptr t => simp only [H.Val.zeroOf, Option.some.injEq] at h; subst h; exact .int
+    | struct name =>
+      rcases hft : Ty.fieldTys structs (.struct name) with _ | tys
+      · simp [H.Val.zeroOf, hft] at h
+      · rcases hz : tys.mapM (fun t => H.Val.zeroOf structs fuel t) with _ | zs
+        · simp [H.Val.zeroOf, hft, hz] at h
+        · simp [H.Val.zeroOf, hft, hz] at h
+          subst h
+          exact .agg (hm tys zs hz)
+    | array elem len =>
+      rcases hft : Ty.fieldTys structs (.array elem len) with _ | tys
+      · simp [H.Val.zeroOf, hft] at h
+      · rcases hz : tys.mapM (fun t => H.Val.zeroOf structs fuel t) with _ | zs
+        · simp [H.Val.zeroOf, hft, hz] at h
+        · simp [H.Val.zeroOf, hft, hz] at h
+          subst h
+          exact .agg (hm tys zs hz)
+    | unit => simp [H.Val.zeroOf, Ty.fieldTys] at h
+    | objRef t => simp [H.Val.zeroOf, Ty.fieldTys] at h
+    | constRef t => simp [H.Val.zeroOf, Ty.fieldTys] at h
+
+theorem evalAggArg_rel (c : H.Ctx) {e' e : H.HEnv} (he : EnvRel ρ e' e) {a : H.AggArg} {v' : H.Val}
+    (h : H.evalAggArg c e' a = some v') : ∃ v, H.evalAggArg c e a = some v ∧ ValRel ρ v' v := by
+  cases a with
+  | op o => exact evalOp_rel he h
+  | zero ty =>
+    simp only [H.evalAggArg] at h ⊢
+    by_cases hv : H.Ty.value ty = true
+    · simp only [hv, ↓reduceIte] at h
+      cases h
+    · simp only [hv, ↓reduceIte] at h ⊢
+      exact ⟨v', h, zeroOf_rel c.structs _ _ h⟩
+
+theorem mapM_evalAggArg_rel (c : H.Ctx) {e' e : H.HEnv} (he : EnvRel ρ e' e) :
+    ∀ (as : List H.AggArg) {vs' : List H.Val}, as.mapM (H.evalAggArg c e') = some vs' →
+      ∃ vs, as.mapM (H.evalAggArg c e) = some vs ∧ List.Forall₂ (ValRel ρ) vs' vs
+  | [], vs', h => by
+    simp at h
+    subst h
+    exact ⟨[], rfl, .nil⟩
+  | a :: as, vs', h => by
+    rw [List.mapM_cons] at h
+    rcases ha : H.evalAggArg c e' a with _ | v'
+    · rw [ha] at h
+      simp at h
+    rcases hl : as.mapM (H.evalAggArg c e') with _ | ws'
+    · rw [ha, hl] at h
+      simp at h
+    rw [ha, hl] at h
+    simp only [Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq] at h
+    subst h
+    obtain ⟨v, hv, hr⟩ := evalAggArg_rel c he ha
+    obtain ⟨ws, hws, hrs⟩ := mapM_evalAggArg_rel c he as hl
+    exact ⟨v :: ws, by rw [List.mapM_cons, hv, hws]; rfl, .cons hr hrs⟩
+
+/-- Pairs of a loaded value and the bytes it spans, related. -/
+def LoadRel (ρ : Inj) (p' p : H.Val × Nat) : Prop := ValRel ρ p'.1 p.1 ∧ p'.2 = p.2
+
+/-- The accumulator of `State.loadTy`'s fold, related. -/
+def AccRel (ρ : Inj) (a' a : List H.Val × Nat) : Prop := ValsRel ρ a'.1 a.1 ∧ a'.2 = a.2
+
+theorem foldlM_accRel {α : Type} (f' f : List H.Val × Nat → α → Option (List H.Val × Nat))
+    (hf : ∀ acc' acc x, AccRel ρ acc' acc → ORel (AccRel ρ) (f' acc' x) (f acc x)) :
+    ∀ (l : List α) (acc' acc : List H.Val × Nat), AccRel ρ acc' acc →
+      ORel (AccRel ρ) (l.foldlM f' acc') (l.foldlM f acc)
+  | [], acc', acc, h => by
+    simp only [List.foldlM_nil]
+    exact .some h
+  | x :: l, acc', acc, h => by
+    simp only [List.foldlM_cons]
+    exact (hf acc' acc x h).bind' fun a1' a1 h1 => foldlM_accRel f' f hf l a1' a1 h1
+
+theorem ORel.bind_same {α γ δ : Type} {S : γ → δ → Prop} (a : Option α) {f' : α → Option γ}
+    {f : α → Option δ} (hf : ∀ x, ORel S (f' x) (f x)) : ORel S (a.bind f') (a.bind f) := by
+  cases a with
+  | none => exact .none
+  | some x => exact hf x
+
+/-- A typed load from related blocks and offsets is `ub` in the output exactly when it is in the
+    input, and gives related values (and the same size) otherwise. -/
+theorem StRel.loadTy_rel (hs : StRel ρ st' st) (structs : List (String × List Ty)) {b' b : Nat}
+    (hm : ρ.map b' = some b) :
+    ∀ (fuel o : Nat) (ty : Ty),
+      ORel (LoadRel ρ) (st'.loadTy structs b' fuel o ty) (st.loadTy structs b fuel o ty) := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro o ty
+    cases ty with
+    | int n => exact (hs.load_rel hm o _).map' fun v' v hv => ⟨hv, rfl⟩
+    | ptr t => exact (hs.load_rel hm o _).map' fun v' v hv => ⟨hv, rfl⟩
+    | _ => exact .none
+  | succ fuel ih =>
+    intro o ty
+    cases ty with
+    | int n => exact (hs.load_rel hm o _).map' fun v' v hv => ⟨hv, rfl⟩
+    | ptr t => exact (hs.load_rel hm o _).map' fun v' v hv => ⟨hv, rfl⟩
+    | _ =>
+      all_goals
+        unfold H.State.loadTy
+        refine ORel.bind_same _ fun tys => ?_
+        refine (foldlM_accRel (ρ := ρ) _ _ (fun acc' acc t hacc => ?_) tys ([], 0) ([], 0)
+          ⟨.nil, rfl⟩).bind' fun r' r hr => ?_
+        · dsimp only
+          have h1 := ih (o + acc.2) t
+          rw [hacc.2]
+          refine h1.bind' ?_
+          rintro ⟨v', m'⟩ ⟨v, m⟩ ⟨hv, hmm⟩
+          dsimp only at hv hmm ⊢
+          exact .some ⟨ValsRel.append hacc.1 (.cons hv .nil), by simp [hmm]⟩
+        · rcases r' with ⟨vs', n'⟩
+          rcases r with ⟨vs, n⟩
+          obtain ⟨hv, hn⟩ := hr
+          exact .some ⟨.agg hv, hn⟩
+
 set_option hygiene false in
-/-- Split the first `match` of the goal on an operand's value, relating the input's by `he`. -/
+/-- Split the first `match` of the goal on an operand's value, relating the input's by `he`, and
+    the scalar guard after it, the same on both sides (an aggregate is stuck, in both). -/
 local macro "osplit " n:ident : tactic =>
   `(tactic| (split
              rotate_left
@@ -1049,7 +1314,11 @@ local macro "osplit " n:ident : tactic =>
              rename_i x' hx'
              obtain ⟨x, hx, $n⟩ := evalOp_rel he hx'
              rw [hx]
-             dsimp only))
+             dsimp only
+             rw [ValRel.isScalar_eq $n]
+             split
+             rotate_left
+             next hsc => exact True.intro))
 
 set_option hygiene false in
 /-- Split the first `match` of the goal on an option `pf` relates to the input's. -/
@@ -1148,7 +1417,10 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
     | evm eop args =>
       simp only [H.stepInst]
       psplit mapM_evalOp_rel he args with hvr
-      exact evmH_rel hs eop hvr
+      rw [forall₂_all_isScalar hvr]
+      split
+      · exact evmH_rel hs eop hvr
+      · exact True.intro
     | mload a ty =>
       simp only [H.stepInst]
       osplit hxr
@@ -1167,15 +1439,56 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
             dsimp only
             lsplit hm with hvr
             exact IResRel.ok (.cons hvr .nil) hs
-      · exact True.intro
+      · split
+        · split
+          · rename_i n hn
+            have hr := hs.range_rel hxr n
+            revert hr
+            generalize st'.range x' n = r1
+            generalize st.range x n = r2
+            intro hr
+            cases hr with
+            | none => exact True.intro
+            | some hrr =>
+              cases hrr with
+              | empty =>
+                dsimp only
+                split
+                · rename_i z hz
+                  exact IResRel.ok (.cons (zeroOf_rel c.structs _ _ hz) .nil) hs
+                · exact True.intro
+              | «at» hm =>
+                rename_i b' b o
+                dsimp only
+                have hl := hs.loadTy_rel c.structs hm H.sizeFuel o ty
+                revert hl
+                generalize st'.loadTy c.structs _ H.sizeFuel _ ty = l1
+                generalize st.loadTy c.structs _ H.sizeFuel _ ty = l2
+                intro hl
+                cases hl with
+                | none => exact True.intro
+                | some hp => exact IResRel.ok (.cons hp.1 .nil) hs
+          · exact True.intro
+        · exact True.intro
     | mstore a v ty =>
       simp only [H.stepInst]
       osplit hxr
-      osplit hyr
-      rw [hyr.fits_eq]
       split
-      · rsplit hxr with hrr
-        exact IResRel.ok .nil (hs.write hrr hyr.cells)
+      · rename_i y' hy'
+        obtain ⟨y, hy, hyr⟩ := evalOp_rel he hy'
+        rw [hy]
+        dsimp only
+        rw [hyr.fits_eq ty, hyr.fitsIn_eq c.structs ty]
+        split
+        · rsplit hxr with hrr
+          exact IResRel.ok .nil (hs.write hrr hyr.cells)
+        · split
+          · split
+            · rename_i n hn
+              rsplit hxr with hrr
+              exact IResRel.ok .nil (hs.write hrr hyr.cells)
+            · exact True.intro
+          · exact True.intro
       · exact True.intro
     | memzero d l =>
       simp only [H.stepInst]
@@ -1206,8 +1519,11 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
     | keccakWords ws =>
       simp only [H.stepInst]
       psplit mapM_evalOp_rel he ws with hvr
-      rw [forall₂_uword_eq hs hvr]
-      exact IResRel.ok (.cons .int .nil) hs
+      rw [forall₂_all_isScalar hvr]
+      split
+      · rw [forall₂_uword_eq hs hvr]
+        exact IResRel.ok (.cons .int .nil) hs
+      · exact True.intro
     | call g args => exact True.intro
   | gep baseTy base idxs =>
     rcases hb : H.evalOp e' base with _ | b'
@@ -1219,16 +1535,21 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
       exact True.intro
     obtain ⟨is, hi2, hir⟩ := mapM_evalOp_rel he idxs hi
     simp only [H.stepInst, hb, hb2, hi, hi2]
-    rw [gepOffset_rel hs c.structs hir baseTy]
-    cases hbr with
-    | int =>
-      split
-      · exact IResRel.ok (.cons .int .nil) hs
-      · exact True.intro
-    | ptr hm =>
-      split
-      · exact IResRel.ok (.cons (.ptr hm) .nil) hs
-      · exact True.intro
+    rw [hbr.isScalar_eq, forall₂_all_isScalar hir]
+    split
+    · rename_i hsc
+      rw [gepOffset_rel hs c.structs hir baseTy]
+      cases hbr with
+      | int =>
+        split
+        · exact IResRel.ok (.cons .int .nil) hs
+        · exact True.intro
+      | ptr hm =>
+        split
+        · exact IResRel.ok (.cons (.ptr hm) .nil) hs
+        · exact True.intro
+      | agg _ => simp [H.Val.isScalar] at hsc
+    · exact True.intro
   | mloadBytes a l =>
     rcases ha' : H.evalOp e' a with _ | x'
     · simp only [H.stepInst, ha']
@@ -1239,14 +1560,17 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
       exact True.intro
     obtain ⟨n, hn, hnr⟩ := evalOp_rel he hl'
     simp only [H.stepInst, ha', hl', hx, hn]
-    rw [hnr.word_eq hs]
+    rw [hxr.isScalar_eq, hnr.isScalar_eq]
     split
+    · rw [hnr.word_eq hs]
+      split
+      · exact True.intro
+      · split
+        · exact IResRel.ok (.cons .int .nil) hs
+        · rsplit hxr with hrr
+          rw [hs.bytes_eq hrr]
+          exact IResRel.ok (.cons .int .nil) hs
     · exact True.intro
-    · split
-      · exact IResRel.ok (.cons .int .nil) hs
-      · rsplit hxr with hrr
-        rw [hs.bytes_eq hrr]
-        exact IResRel.ok (.cons .int .nil) hs
   | truncNuw a ty =>
     simp only [H.stepInst]
     osplit hxr
@@ -1263,8 +1587,32 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
         · rw [ite_eq_right hlt, ite_eq_right hlt]
           exact True.intro
     | _ => exact True.intro
-  | aggMake ty args => exact True.intro
-  | extractConst a k => exact True.intro
+  | aggMake ty args =>
+    simp only [H.stepInst]
+    psplit mapM_evalAggArg_rel c he args with hvr
+    rw [(ValRel.agg' hvr).fitsIn_eq c.structs ty]
+    split
+    · exact IResRel.ok (.cons (ValRel.agg' hvr) .nil) hs
+    · exact True.intro
+  | extractConst agg k =>
+    simp only [H.stepInst]
+    split
+    · rename_i fs' hfs'
+      obtain ⟨x, hx, hxr⟩ := evalOp_rel he hfs'
+      cases hxr with
+      | @agg _ fs hs' =>
+        rw [hx]
+        dsimp only
+        have hk := ValsRel.getElem?_rel hs' k
+        revert hk
+        generalize fs'[k]? = a1
+        generalize fs[k]? = a2
+        intro hk
+        cases hk with
+        | none => exact True.intro
+        | some hv => exact IResRel.ok (.cons hv .nil) hs
+    · exact True.intro
+    · exact True.intro
 
 
 /-! ## Terminators -/
@@ -1282,18 +1630,16 @@ def TResRel (ρ : Inj) : H.TRes → H.TRes → Prop
 /-- The cases of a `br_table` evaluate to the same words. -/
 theorem brCases_rel (hs : StRel ρ st' st) {e' e : H.HEnv} (he : EnvRel ρ e' e) :
     ∀ (cs : List (Operand × Nat)) {vals : List (Nat × Nat)},
-      (cs.mapM fun (o, b) => (H.evalOp e' o).map (st'.word ·, b)) = some vals →
-      (cs.mapM fun (o, b) => (H.evalOp e o).map (st.word ·, b)) = some vals
-  | [], _, h => h
-  | (o, b) :: cs, vals, h => by
-    simp only [List.mapM_cons] at h ⊢
+      cs.mapM (H.caseEval st'.word e') = some vals → cs.mapM (H.caseEval st.word e) = some vals :=
+  fun cs vals h => mapM_some_mono (fun c p hc => by
+    rcases c with ⟨o, b⟩
+    dsimp only [H.caseEval] at hc ⊢
     rcases ho : H.evalOp e' o with _ | v'
-    · simp [ho] at h
-    rcases hl : (cs.mapM fun (o, b) => (H.evalOp e' o).map (st'.word ·, b)) with _ | ws
-    · simp [ho, hl] at h
-    obtain ⟨v, hv, hvr⟩ := evalOp_rel he ho
-    simp only [hv, brCases_rel hs he cs hl, Option.map_some, ← hvr.word_eq hs]
-    simpa [ho, hl] using h
+    · rw [ho] at hc; simp at hc
+    · obtain ⟨v, hv, hvr⟩ := evalOp_rel he ho
+      rw [ho] at hc
+      rw [hv]
+      simpa only [Option.bind_some, H.scalarWord, ← hvr.isScalar_eq, ← hvr.word_eq hs] using hc) cs h
 
 set_option hygiene false in
 /-- The terminator's form of `rsplit`: the range is `ub` in both, ending the same. -/
@@ -1330,13 +1676,18 @@ theorem stepTerm_rel (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e : H.HEnv}
         obtain ⟨x, hx, hxr⟩ := evalOp_rel he hx'
         rw [hx, brCases_rel hs he cs hm]
         dsimp only
-        rw [hxr.word_eq hs]
-        split <;> first | exact rfl | exact True.intro
+        rw [hxr.isScalar_eq, hxr.word_eq hs]
+        split
+        · split <;> first | exact rfl | exact True.intro
+        · exact True.intro
       · exact True.intro
     | ret vs =>
       simp only [H.stepTerm]
       psplit mapM_evalOp_rel he vs with hvr
-      exact hvr
+      rw [forall₂_all_isScalar hvr]
+      split
+      · exact hvr
+      · exact True.intro
     | evmReturn a l =>
       simp only [H.stepTerm]
       split
@@ -1345,10 +1696,13 @@ theorem stepTerm_rel (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e : H.HEnv}
         obtain ⟨n, hn, hnr⟩ := evalOp_rel he hn'
         rw [hx, hn]
         dsimp only
-        rw [hnr.word_eq hs]
-        trsplit hxr with hrr
-        rw [hs.bytes_eq hrr, hs.world]
-        exact rfl
+        rw [hxr.isScalar_eq, hnr.isScalar_eq]
+        split
+        · rw [hnr.word_eq hs]
+          trsplit hxr with hrr
+          rw [hs.bytes_eq hrr, hs.world]
+          exact rfl
+        · exact True.intro
       · exact True.intro
     | evmRevert a l =>
       simp only [H.stepTerm]
@@ -1358,10 +1712,13 @@ theorem stepTerm_rel (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e : H.HEnv}
         obtain ⟨n, hn, hnr⟩ := evalOp_rel he hn'
         rw [hx, hn]
         dsimp only
-        rw [hnr.word_eq hs]
-        trsplit hxr with hrr
-        rw [hs.bytes_eq hrr]
-        exact rfl
+        rw [hxr.isScalar_eq, hnr.isScalar_eq]
+        split
+        · rw [hnr.word_eq hs]
+          trsplit hxr with hrr
+          rw [hs.bytes_eq hrr]
+          exact rfl
+        · exact True.intro
       · exact True.intro
     | evmStop =>
       simp only [H.stepTerm]
@@ -1386,8 +1743,11 @@ theorem stepTerm_rel (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e : H.HEnv}
       obtain ⟨n, hn, hnr⟩ := evalOp_rel he hn'
       rw [hx, hn]
       dsimp only
-      rw [hxr.word_eq hs, hnr.word_eq hs, hs.world]
-      exact rfl
+      rw [hxr.isScalar_eq, hnr.isScalar_eq]
+      split
+      · rw [hxr.word_eq hs, hnr.word_eq hs, hs.world]
+        exact rfl
+      · exact True.intro
     · exact True.intro
   | revertWord sl w =>
     simp only [H.stepTerm]
@@ -1397,8 +1757,11 @@ theorem stepTerm_rel (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e : H.HEnv}
       obtain ⟨n, hn, hnr⟩ := evalOp_rel he hn'
       rw [hx, hn]
       dsimp only
-      rw [hxr.word_eq hs, hnr.word_eq hs]
-      exact rfl
+      rw [hxr.isScalar_eq, hnr.isScalar_eq]
+      split
+      · rw [hxr.word_eq hs, hnr.word_eq hs]
+        exact rfl
+      · exact True.intro
     · exact True.intro
 
 
@@ -1423,16 +1786,18 @@ theorem EnvRel.insert {e' e : H.HEnv} (he : EnvRel ρ e' e) (k : Nat) {v' v : H.
     obtain ⟨w, hw, hr⟩ := he j w' hj
     exact ⟨w, by rw [insert_get, ite_eq_right hk]; exact hw, hr⟩
 
-theorem zip_fits_eq {vs' vs : List H.Val} (hv : List.Forall₂ (ValRel ρ) vs' vs) :
+theorem zip_fits_eq (structs : List (String × List Ty)) {vs' vs : List H.Val}
+    (hv : List.Forall₂ (ValRel ρ) vs' vs) :
     ∀ ds : List (Nat × Ty),
-      ((ds.zip vs').all fun (d, v) => v.fits d.2) = ((ds.zip vs).all fun (d, v) => v.fits d.2) := by
+      ((ds.zip vs').all fun (d, v) => v.fitsIn structs d.2) =
+        ((ds.zip vs).all fun (d, v) => v.fitsIn structs d.2) := by
   induction hv with
   | nil => intro ds; cases ds <;> rfl
   | cons h _ ih =>
     intro ds
     cases ds with
     | nil => rfl
-    | cons d ds => simp only [List.zip_cons_cons, List.all_cons, h.fits_eq, ih]
+    | cons d ds => simp only [List.zip_cons_cons, List.all_cons, h.fitsIn_eq structs, ih]
 
 theorem foldl_insert_rel {vs' vs : List H.Val} (hv : List.Forall₂ (ValRel ρ) vs' vs) :
     ∀ (ds : List (Nat × Ty)) {e' e : H.HEnv}, EnvRel ρ e' e →
@@ -1450,9 +1815,10 @@ theorem foldl_insert_rel {vs' vs : List H.Val} (hv : List.Forall₂ (ValRel ρ) 
 
 /-- Binding related values to the same declarations succeeds in the input when it does in the
     output, and keeps the environments related. -/
-theorem bindVals_rel {e' e : H.HEnv} (he : EnvRel ρ e' e) {ds : List (Nat × Ty)}
-    {vs' vs : List H.Val} (hv : List.Forall₂ (ValRel ρ) vs' vs) {e₁' : H.HEnv}
-    (h : H.bindVals e' ds vs' = some e₁') : ∃ e₁, H.bindVals e ds vs = some e₁ ∧ EnvRel ρ e₁' e₁ := by
+theorem bindVals_rel (structs : List (String × List Ty)) {e' e : H.HEnv} (he : EnvRel ρ e' e)
+    {ds : List (Nat × Ty)} {vs' vs : List H.Val} (hv : List.Forall₂ (ValRel ρ) vs' vs)
+    {e₁' : H.HEnv} (h : H.bindVals structs e' ds vs' = some e₁') :
+    ∃ e₁, H.bindVals structs e ds vs = some e₁ ∧ EnvRel ρ e₁' e₁ := by
   unfold H.bindVals at h ⊢
   split at h
   · rename_i hc
@@ -1461,7 +1827,7 @@ theorem bindVals_rel {e' e : H.HEnv} (he : EnvRel ρ e' e) {ds : List (Nat × Ty
     rw [ite_eq_left]
     · exact ⟨_, rfl, foldl_insert_rel hv ds he⟩
     · simp only [Bool.and_eq_true, beq_iff_eq]
-      exact ⟨hc.1.trans hv.length_eq, by rw [← zip_fits_eq hv]; exact hc.2⟩
+      exact ⟨hc.1.trans hv.length_eq, by rw [← zip_fits_eq structs hv]; exact hc.2⟩
   · cases h
 
 section rel
@@ -1573,7 +1939,7 @@ theorem fundInjSub (c : H.Ctx) (I : ExecutionEnv) : (Rel.injSub c I).Fund where
   env_mono hle he := EnvRel.mono hle he
   env_empty _ := fun k v hk => by simp at hk
   evalOp he h := evalOp_rel he h
-  bindV he hv h := bindVals_rel he hv h
+  bindV he hv h := bindVals_rel c.structs he hv h
   stmt he hs h := hstep_rel hs he h
   term he hs h := hterm_rel hs he h
 

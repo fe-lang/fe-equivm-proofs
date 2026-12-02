@@ -128,8 +128,8 @@ theorem stepTerm_ne_goto (I : ExecutionEnv) (env : HEnv) (st : State) {t : HTerm
       simp only [stepTerm]
       repeat' split
       all_goals simp_all
-  | returnCode o l => simp only [stepTerm]; split <;> simp
-  | revertWord s w => simp only [stepTerm]; split <;> simp
+  | returnCode o l => simp only [stepTerm]; repeat' split; all_goals simp
+  | revertWord s w => simp only [stepTerm]; repeat' split; all_goals simp
 
 /-- A result that does not go on is related to itself. -/
 theorem TRes.Rel.refl_of {P : Nat → Nat → Bool} {r : TRes} (h : ∀ d, r ≠ .goto d) :
@@ -204,10 +204,10 @@ theorem find_relabel (v : Nat) (g : Nat → Nat) (l : List (Nat × Nat)) :
   rw [List.find?_map, Option.map_map, Option.map_map]
   rfl
 
-/-- How `stepTerm` evaluates a `br_table` case: its operand's word, and its target. -/
+/-- How `stepTerm` evaluates a `br_table` case: its operand's word (an aggregate has none), and
+    its target. -/
 theorem evalCase (env : HEnv) (w : Val → Nat) (o : Operand) (b : Nat) :
-    (evalOp env o).map (w ·, b) = ((evalOp env o).map w).map (·, b) := by
-  cases evalOp env o <;> rfl
+    caseEval w env (o, b) = ((evalOp env o).bind (scalarWord w)).map (·, b) := rfl
 
 /-- A relabelled terminator runs to the input's result, relabelled. -/
 theorem stepTerm_relabel (I : ExecutionEnv) (env : HEnv) (st : State) (g : Nat → Nat) (t : HTerm) :
@@ -220,7 +220,10 @@ theorem stepTerm_relabel (I : ExecutionEnv) (env : HEnv) (st : State) (g : Nat �
       simp only [HTerm.relabel, stepTerm]
       cases evalOp env c with
       | none => rfl
-      | some x => simp only [TRes.relabel]; split <;> rfl
+      | some x =>
+        by_cases hx : x.isScalar = true
+        · simp only [hx, ↓reduceIte, TRes.relabel]; split <;> rfl
+        · simp only [hx, Bool.false_eq_true, ↓reduceIte, TRes.relabel]
     | brTable s d cs =>
       simp only [HTerm.relabel, stepTerm]
       rw [mapM_cases_relabel ?hF g]
@@ -228,11 +231,13 @@ theorem stepTerm_relabel (I : ExecutionEnv) (env : HEnv) (st : State) (g : Nat �
       cases evalOp env s with
       | none => rfl
       | some x =>
-        cases hm : (cs.mapM fun (o, b) => (evalOp env o).map (st.word ·, b)) with
+        cases hm : cs.mapM (caseEval st.word env) with
         | none => rfl
         | some vals =>
-          simp only [Option.map_some, find_relabel]
-          cases (vals.find? (·.1 == st.word x)).map (·.2) <;> cases d <;> rfl
+          by_cases hx : x.isScalar = true
+          · simp only [Option.map_some, find_relabel, hx, ↓reduceIte]
+            cases (vals.find? (·.1 == st.word x)).map (·.2) <;> cases d <;> rfl
+          · simp only [Option.map_some, hx, Bool.false_eq_true, ↓reduceIte, TRes.relabel]
     | ret vs => exact (TRes.relabel_of_ne (stepTerm_ne_goto I env st rfl)).symm
     | evmReturn a l => exact (TRes.relabel_of_ne (stepTerm_ne_goto I env st rfl)).symm
     | evmRevert a l => exact (TRes.relabel_of_ne (stepTerm_ne_goto I env st rfl)).symm
@@ -256,7 +261,10 @@ theorem stepTerm_rel {P : Nat → Nat → Bool} {t' t : HTerm} (h : termRelH P t
     simp only [stepTerm]
     cases evalOp env c' with
     | none => rfl
-    | some x => simp only [TRes.Rel]; split <;> assumption
+    | some x =>
+      by_cases hx : x.isScalar = true
+      · simp only [hx, Bool.false_eq_true, ↓reduceIte, TRes.Rel]; split <;> assumption
+      · simp only [hx, Bool.false_eq_true, ↓reduceIte, TRes.Rel]
   · next s' d' cs' s d cs =>
     simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true] at h
     obtain ⟨⟨⟨rfl, hd⟩, hlen⟩, hcs⟩ := h
@@ -270,7 +278,7 @@ theorem stepTerm_rel {P : Nat → Nat → Bool} {t' t : HTerm} (h : termRelH P t
     cases evalOp env s' with
     | none => rfl
     | some x =>
-      cases hm' : (cs'.mapM fun (o, b) => (evalOp env o).map (st.word ·, b)) with
+      cases hm' : cs'.mapM (caseEval st.word env) with
       | none =>
         rw [mapM_cases_none (fun o b => evalCase env st.word o b)
           (P := fun d' d => P d' d = true) hF hm']
@@ -280,14 +288,18 @@ theorem stepTerm_rel {P : Nat → Nat → Bool} {t' t : HTerm} (h : termRelH P t
           (P := fun d' d => P d' d = true) hF hm'
         rw [hm]
         dsimp only
-        rcases Steps.find_rel (P := fun d' d => P d' d = true) (st.word x) hr with
-          ⟨f₁, f₂⟩ | ⟨e', e, f₁, f₂, he⟩
-        · rw [f₁, f₂]
-          cases d' <;> cases d <;> simp only [Steps.optRel, Bool.false_eq_true] at hd
-          · rfl
-          · exact hd
-        · rw [f₁, f₂]
-          exact he
+        by_cases hx : x.isScalar = true
+        · simp only [hx, ↓reduceIte]
+          rcases Steps.find_rel (P := fun d' d => P d' d = true) (st.word x) hr with
+            ⟨f₁, f₂⟩ | ⟨e', e, f₁, f₂, he⟩
+          · rw [f₁, f₂]
+            cases d' <;> cases d <;> simp only [Steps.optRel, Bool.false_eq_true] at hd
+            · rfl
+            · exact hd
+          · rw [f₁, f₂]
+            exact he
+        · simp only [hx, Bool.false_eq_true, ↓reduceIte]
+          rfl
   · simp only [Bool.and_eq_true, List.isEmpty_iff, decide_eq_true_eq] at h
     obtain ⟨hs, rfl⟩ := h
     exact TRes.Rel.refl_of (stepTerm_ne_goto I env st hs)

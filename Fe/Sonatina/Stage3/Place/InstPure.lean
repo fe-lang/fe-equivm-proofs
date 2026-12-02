@@ -23,6 +23,7 @@ theorem vrel_exact {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : 
     {dx : Bool} {v : H.Val} {m : Nat} (hv : VRel g S.z dx v m) (hok : ValOk hst v)
     (hd : S.z = true → dx = false) : hst.word v = m := by
   cases v with
+  | agg _ => agg_absurd
   | int => exact hv
   | ptr b o =>
     cases hz : S.z
@@ -33,6 +34,7 @@ theorem fits_bits {v : H.Val} {t : Ty} (h : v.fits t = true) (ht : Ty.value t = 
     v.bits = t.bits := by
   rw [fits_iff ht] at h
   cases v with
+  | agg _ => agg_absurd
   | int bits n => exact h.1
   | ptr _ _ => exact h.1.symm
 
@@ -175,7 +177,7 @@ theorem inst_cmp {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F : 
   have hbits' : va.bits = 256 ∨ (va.bits = 1 ∧ op.okI1 = true) := by rw [hba]; exact hbits
   have hstep : stepInst P.ctx I envH hst s.inst =
       .ok [.int 1 (if op.eval 256 ma mb0 then 1 else 0)] hst := by
-    simp only [stepInst, hi, hva, hvb, hba, hbb, beq_self_eq_true, if_true]
+    simp only [stepInst, hi, hva, hvb, hba, hbb, beq_self_eq_true, if_true, H.Val.isScalar_of_fits hfa, H.Val.isScalar_of_fits hfb]
     rw [← hba, cmp_word hbits', hwa, hwb]
   have hfit : (H.Val.int 1 (if op.eval 256 ma mb0 then 1 else 0)).fits (.int 1) = true := by
     simp only [H.Val.fits]; split <;> decide
@@ -230,7 +232,7 @@ theorem inst_isZero {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F
   obtain ⟨va, ma, hva, hfa, hma, hwa, hla⟩ := opnd_word hI hE hA (i := 0) (by rw [hargs]; rfl)
     (by simp [nonObserving, hi]) hta ha' hval
   have hstep : stepInst P.ctx I envH hst s.inst = .ok [.int 1 (if ma = 0 then 1 else 0)] hst := by
-    simp only [stepInst, hi, hva, hwa]; simp
+    simp only [stepInst, hi, hva, hwa, H.Val.isScalar_of_fits hfa]; simp
   refine ⟨[_], take1_some ht, rfl, templ_one (bits := 1) hI hE hA hd hx (by simp)
     (by simp [runInst, mval_evalInt hma, Fe.Sonatina.bool]) (ite_lt _) hstep
     (by simp only [H.Val.fits]; split <;> decide) rfl trivial trivial⟩
@@ -281,17 +283,17 @@ theorem inst_unary {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F 
   rcases hmk with rfl | rfl | rfl | rfl
   · exact templ_one (bits := 256) (M := 2 ^ 256 - 1 - ma) hI hE hA hd hx (by simp)
       (by simp [runInst, mval_evalInt hma]) (by unfold W; omega)
-      (by simp only [stepInst, hi, hva, hbv, hwa]) (hfit _ (by unfold W; omega)) rfl trivial trivial
+      (by simp only [stepInst, hi, hva, hbv, hwa, H.Val.isScalar_of_fits hfa, if_true]) (hfit _ (by unfold W; omega)) rfl trivial trivial
   · exact templ_one (bits := 256) (M := wrap 256 (-(ma : Int))) hI hE hA hd hx (by simp)
       (by simp [runInst, mval_evalInt hma]) (wrap_lt _ _)
-      (by simp only [stepInst, hi, hva, hbv, hwa]) (hfit _ (wrap_lt _ _)) rfl trivial trivial
+      (by simp only [stepInst, hi, hva, hbv, hwa, H.Val.isScalar_of_fits hfa, if_true]) (hfit _ (wrap_lt _ _)) rfl trivial trivial
   · by_cases hos : I.header.fork = .Osaka
     · have hlt : (if ma = 0 then 256 else 256 - 1 - ma.log2) < W := by
         split <;> unfold W <;> omega
       exact templ_one (bits := 256) (M := if ma = 0 then 256 else 256 - 1 - ma.log2) hI hE hA hd
         hx (by simp) (by simp [runInst, mval_evalInt hma, hos]) hlt
-        (by simp only [stepInst, hi, hva, hbv, hwa, hos, if_true]) (hfit _ hlt) rfl trivial trivial
-    · refine templ_exit (e := .trap) (by simp only [stepInst, hi, hva, hos, if_false]) fun O => ?_
+        (by simp only [stepInst, hi, hva, hbv, hwa, hos, if_true, H.Val.isScalar_of_fits hfa]) (hfit _ hlt) rfl trivial trivial
+    · refine templ_exit (e := .trap) (by simp only [stepInst, hi, hva, hos, if_false, H.Val.isScalar_of_fits hfa, if_true]) fun O => ?_
       rw [runBodyO_plain O cM envM _ (by simp)]
       simp [runPlain, runInst, mval_evalInt hma, hos, trap]
   · have hlt : ((List.range 256).find? ma.testBit).getD 256 < W := by
@@ -302,7 +304,7 @@ theorem inst_unary {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F 
         simp only [Option.getD_some]; unfold W; omega
     exact templ_one (bits := 256) (M := ((List.range 256).find? ma.testBit).getD 256) hI hE hA hd hx
       (by simp) (by simp [runInst, mval_evalInt hma]) hlt
-      (by simp only [stepInst, hi, hva, hbv, hwa]) (hfit _ hlt) rfl trivial trivial
+      (by simp only [stepInst, hi, hva, hbv, hwa, H.Val.isScalar_of_fits hfa, if_true]) (hfit _ hlt) rfl trivial trivial
 
 /-! ## Saturating and overflowing operations, `black_box`, symbols -/
 
@@ -317,6 +319,7 @@ theorem sameW_symm {t u : Ty} (h : sameW t u = true) : sameW u t = true := by
 theorem VRel.mono {g : Ghost} {z da db : Bool} {v : H.Val} {m : Nat} (h : VRel g z da v m)
     (hd : z = true → da = true → db = true) : VRel g z db v m := by
   cases v with
+  | agg _ => agg_absurd
   | int => exact h
   | ptr b o => exact ⟨h.1, fun hz => hd hz (h.2 hz)⟩
 
@@ -351,15 +354,15 @@ theorem inst_sat {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F : 
   obtain ⟨n, rfl⟩ : ∃ n, t = .int n := by cases t <;> simp at hc ⊢
   simp only [Bool.and_eq_true] at hc
   obtain ⟨⟨⟨hva', hvb'⟩, -⟩, hvt⟩ := hc
-  obtain ⟨va, ma, hva, -, hma, hwa, hla⟩ := opnd_word hI hE hA (i := 0) (by rw [hargs]; rfl)
+  obtain ⟨va, ma, hva, hfa, hma, hwa, hla⟩ := opnd_word hI hE hA (i := 0) (by rw [hargs]; rfl)
     (by simp [nonObserving, hi]) hta ha' hva'
-  obtain ⟨vb, mb0, hvb, -, hmb, hwb, hlb⟩ := opnd_word hI hE hA (i := 1) (by rw [hargs]; rfl)
+  obtain ⟨vb, mb0, hvb, hfb, hmb, hwb, hlb⟩ := opnd_word hI hE hA (i := 1) (by rw [hargs]; rfl)
     (by simp [nonObserving, hi]) htb hb' hvb'
   have hn : n ≤ 256 := by simpa [Ty.bits] using (value_bits hvt).2
   have hlt := sat_lt op hn ma mb0
   exact ⟨[_], take1_some ht, rfl, templ_one (bits := 256) (M := op.eval n ma mb0) hI hE hA hd hx
     (by simp) (by simp [runInst, mval_evalInt hma, mval_evalInt hmb, Ty.bits]) hlt
-    (by simp [stepInst, hi, hva, hvb, hwa, hwb, hvt, Ty.bits]) (fits_word hwx hlt) rfl trivial
+    (by simp [stepInst, hi, hva, hvb, hwa, hwb, hvt, Ty.bits, H.Val.isScalar_of_fits hfa, H.Val.isScalar_of_fits hfb]) (fits_word hwx hlt) rfl trivial
     trivial⟩
 
 theorem take0_some {inst : Inst} {ms rest : List Stmt} (h : take0 inst ms = some rest) :
@@ -409,8 +412,9 @@ theorem stepOk_pure2 {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} 
     (hg2 : OrigOk g hst F.R F.fpf (origOf F.O (.var y)) v2) :
     StepOk P I S F g hst envH s L' (.ok (envM', w)) := by
   have hxy : x ≠ y := by have := hA.nodup; rw [hd] at this; simpa using this
-  have hb : bindVals envH s.dsts [v1, v2] = some ((envH.insert x v1).insert y v2) := by
-    simp [bindVals, hd, hf1, hf2]
+  have hb : bindVals P.module.structs envH s.dsts [v1, v2] =
+      some ((envH.insert x v1).insert y v2) := by
+    simp [bindVals, hd, H.Val.fitsIn_of_fits hf1, H.Val.fitsIn_of_fits hf2]
   have hdefs : s.defs = [x, y] := by simp [HStmt.defs, hd]
   have hdt1 : F.decls.find? x = some tx := hA.dsts (x, tx) (by simp [hd])
   have hdt2 : F.decls.find? y = some ty := hA.dsts (y, ty) (by simp [hd])
@@ -476,7 +480,7 @@ theorem inst_ovf {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F : 
   refine stepOk_pure2 (m1 := (op.eval 256 ma mb0).1)
     (m2 := if (op.eval 256 ma mb0).2 then 1 else 0) (v1 := .int 256 (op.eval 256 ma mb0).1)
     (v2 := .int 1 (if (op.eval 256 ma mb0).2 then 1 else 0)) hI hE hA hd
-    (by simp [stepInst, hi, hva, hvb, hba, hbb, hwa, hwb]) (fits_word hwx hR)
+    (by simp [stepInst, hi, hva, hvb, hba, hbb, hwa, hwb, H.Val.isScalar_of_fits hfa, H.Val.isScalar_of_fits hfb]) (fits_word hwx hR)
     (by simp only [H.Val.fits]; split <;> decide) (fun r' hr' => ?_) ?_ ?_ rfl rfl trivial trivial
     trivial trivial
   · simp only [List.mem_cons, List.mem_singleton, not_or, List.not_mem_nil, or_false] at hr'
@@ -511,7 +515,7 @@ theorem inst_blackBox {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} 
   have hval : Ty.value ta = true := by simp only [sameW, Bool.and_eq_true] at hsw; exact hsw.1.1
   have hlt := vrel_lt hra hfa hval
   refine ⟨[_], take1_some ht, rfl, templ_one (bits := 256) (M := ma) hI hE hA hd hx (by simp)
-    (by simp [runInst, mval_eval hma]) hlt (by simp [stepInst, hi, hva])
+    (by simp [runInst, mval_eval hma]) hlt (by simp [stepInst, hi, hva, H.Val.isScalar_of_fits hfa])
     (fits_sameW (sameW_symm hsw) hfa) ?_ hoa ?_⟩
   · refine VRel.mono hra fun hz hda => ?_
     rw [hA.D]
@@ -586,9 +590,9 @@ theorem inst_truncNuw {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} 
   refine ⟨[], rfl, rfl, ?_⟩
   by_cases hlt : ma < 2 ^ n
   · exact templ_alias (M := ma) (v := .int n ma) hI hE hA hd hx hma
-      (by simp [stepInst, hi, hva, hwa, hvt, hlt, Ty.bits])
+      (by simp [stepInst, hi, hva, hwa, hvt, hlt, Ty.bits, H.Val.isScalar_of_fits hfa])
       (fits_sameW hsw (by simp [H.Val.fits, hlt])) rfl trivial trivial
-  · exact templ_ub [] (by simp [stepInst, hi, hva, hwa, hvt, hlt, Ty.bits])
+  · exact templ_ub [] (by simp [stepInst, hi, hva, hwa, hvt, hlt, Ty.bits, H.Val.isScalar_of_fits hfa])
 
 /-! ## Casts -/
 
@@ -658,20 +662,24 @@ theorem inst_cast {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F :
   have hla := vrel_lt hra hfa hva'
   -- H's step.
   have hval : ∃ v, castVal hst op va t = some v := by
-    unfold castVal; rw [show (!Ty.value t) = false by simp [hvt]]; simp only [Bool.false_eq_true,
-      if_false]; split <;> exact ⟨_, rfl⟩
+    cases va <;> first
+      | (simp [H.Val.fits] at hfa; done)
+      | (unfold castVal; rw [show (!Ty.value t) = false by simp [hvt]]; simp only [Bool.false_eq_true,
+          if_false]; split <;> first | exact ⟨_, rfl⟩ | (exfalso; simp_all))
   obtain ⟨v, hcv⟩ := hval
   obtain ⟨hwv, hfv⟩ := castVal_word hcv hk hfa hva'
-  have hstep : stepInst P.ctx I envH hst s.inst = .ok [v] hst := by simp [stepInst, hi, hva, hcv]
+  have hstep : stepInst P.ctx I envH hst s.inst = .ok [v] hst := by simp [stepInst, hi, hva, hcv, H.Val.isScalar_of_fits hfa]
   -- The value is related to the operand's low `kk` bits.
   have hrel : VRel g S.z (F.D x) v (ma % 2 ^ kk) := by
     cases v with
+    | agg _ => agg_absurd
     | int bits n =>
       show n = ma % 2 ^ kk
       rw [word_int] at hwv
       rw [hwv]
       congr 1
       cases va with
+      | agg _ => agg_absurd
       | int => exact hra
       | ptr b o =>
         cases hz : S.z
@@ -695,10 +703,12 @@ theorem inst_cast {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F :
       exact hA.der hz (stmtDerived_cast hi hkp hda) x (by simp [HStmt.defs, hd])
   have hok : ValOk hst v := by
     cases v with
+    | agg _ => agg_absurd
     | int => trivial
     | ptr b' o' => obtain ⟨rfl, _⟩ := castVal_ptr hcv; exact hoa
   have horig : OrigOk g hst F.R F.fpf (origOf F.O (.var x)) v := by
     cases v with
+    | agg _ => agg_absurd
     | int => trivial
     | ptr b' o' =>
       obtain ⟨rfl, hkp⟩ := castVal_ptr hcv

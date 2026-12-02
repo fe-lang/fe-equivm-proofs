@@ -390,7 +390,7 @@ def PhiObl (fn : Fn) : Prop :=
   ∀ db ∈ fn.f.blocks, ∀ mb mblk, fn.start db = some (mb, mblk) →
     ∀ pH prev g hst envH envM w env₁, EdgeRel S fn g hst pH db envH envM → PrevOk fn pH prev →
       (Fe.Sonatina.enter envM prev mblk).exec I w = some (.ok (env₁, w)) →
-      ∃ envH₁, H.enter envH pH db = some envH₁ ∧ EnvRel S.z fn.F g hst envH₁ env₁ (fn.live db 0)
+      ∃ envH₁, H.enter P.module.structs envH pH db = some envH₁ ∧ EnvRel S.z fn.F g hst envH₁ env₁ (fn.live db 0)
 
 /-- The function's entry: the machine's entry is the region start of the source entry, or a
     block that only jumps there; related arguments bind related parameters. -/
@@ -399,7 +399,7 @@ def EntryObl (fn : Fn) : Prop :=
     fn.start e = some (be, ebl) ∧ (me.id = be ∨ (me.phis = [] ∧ me.body = [] ∧ me.term = .jump be)) ∧
     ∀ args vs g hst envM w, ArgRel S fn g hst vs args →
       (Fe.Sonatina.bind {} fn.c.mf.params args).exec I w = some (.ok (envM, w)) →
-      ∃ envH, bindVals {} fn.f.params vs = some envH ∧ EdgeRel S fn g hst none e envH envM
+      ∃ envH, bindVals P.module.structs {} fn.f.params vs = some envH ∧ EdgeRel S fn g hst none e envH envM
 
 /-- The obligations of one function of the section.  `Q` is an invariant of H's environments at
     the points of the function's runs (before statement `i` of block `b`): it holds at the entry,
@@ -409,17 +409,17 @@ structure FnOk (low : Module) (fn : Fn) : Prop where
   hsrc : P.module.func? fn.f.name = some fn.f
   blk : ∀ b ∈ fn.f.blocks, fn.f.block? b.id = some b
   walks : ∀ b ∈ fn.f.blocks, (fn.pos b b.body.length).isSome
-  entry : EntryObl I S fn
-  phi : PhiObl I S fn
+  entry : EntryObl P I S fn
+  phi : PhiObl P I S fn
   stmt : StmtObl P I cM S Dr CP Q fn
   term : TermObl I cM S Dr fn
-  qEntry : ∀ e, fn.f.blocks.head? = some e → ∀ vs envH, bindVals {} fn.f.params vs = some envH →
-    ∀ envH₁, H.enter envH none e = some envH₁ → Q fn e 0 envH₁
+  qEntry : ∀ e, fn.f.blocks.head? = some e → ∀ vs envH, bindVals P.module.structs {} fn.f.params vs = some envH →
+    ∀ envH₁, H.enter P.module.structs envH none e = some envH₁ → Q fn e 0 envH₁
   qStep : ∀ b ∈ fn.f.blocks, ∀ i s, b.body[i]? = some s → ∀ envH hst envH' hst', Q fn b i envH →
     ExecBody P I envH [s] hst (.cont envH' hst') → Q fn b (i + 1) envH'
   qEdge : ∀ b ∈ fn.f.blocks, ∀ envH hst d, Q fn b b.body.length envH →
     stepTerm I envH hst b.term = .goto d → ∀ db ∈ fn.f.blocks, db.id = d →
-    ∀ envH₁, H.enter envH (some b.id) db = some envH₁ → Q fn db 0 envH₁
+    ∀ envH₁, H.enter P.module.structs envH (some b.id) db = some envH₁ → Q fn db 0 envH₁
 
 /-- What the motive of `blocks_sim` says of a run of machine block `id` of `fn`, entered from
     `prev` with `env` in world `w`, that ends in `r`: it is a run of `runBlocksO` (the
@@ -432,7 +432,7 @@ def BQ (fn : Fn) (O : Oracle) (env : Env) (prev : Option Nat) (id : Nat) (w : Wo
   (∀ b ∈ fn.f.blocks, ∀ mblk pH envH g g₀ hst hst₀, fn.start b = some (id, mblk) →
     PrevOk fn pH prev → EdgeRel S fn g hst pH b envH env → Inv S hst w g →
     GhostLe fn.F.fpf g₀ g hst₀ hst → (∀ b, g₀.live b → b < hst₀.blocks.size) →
-    (∀ envH₁, H.enter envH pH b = some envH₁ → Q fn b 0 envH₁) →
+    (∀ envH₁, H.enter P.module.structs envH pH b = some envH₁ → Q fn b 0 envH₁) →
     ∃ fo, ExecBlocks P I fn.f envH pH b.id hst fo ∧ FRel S Dr fn g₀ hst₀ fo r) ∧
   (∀ b ∈ fn.f.blocks, ∀ i s mb ms cs vm' jn ms' ds cs' mblk cv t₁ t₂ jb pre₂ envH envM g g₀ hst hst₀
       w₀,
@@ -477,7 +477,7 @@ theorem admissible_endsAt {α : Type} (I₀ : Fe.EVM.Env)
 /-- H's run of a block, from its entry and the run of its body and on. -/
 theorem tail_blocks {fn : Fn} {g₀ : Ghost} {hst₀ : H.State} {b : HBlock} {envH envH₁ : HEnv}
     {pH : Option Nat} {hst : H.State} {r : Except (Exit World) (List Val × World)}
-    (hb : fn.f.block? b.id = some b) (he : H.enter envH pH b = some envH₁)
+    (hb : fn.f.block? b.id = some b) (he : H.enter P.module.structs envH pH b = some envH₁)
     (ht : Tail P I S Dr fn g₀ hst₀ b b.body envH₁ hst r) :
     ∃ fo, ExecBlocks P I fn.f envH pH b.id hst fo ∧ FRel S Dr fn g₀ hst₀ fo r := by
   obtain ⟨ob, hbody, hk⟩ := ht

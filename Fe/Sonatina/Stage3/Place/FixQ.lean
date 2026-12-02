@@ -89,13 +89,14 @@ theorem intStmt_int {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State}
     all_goals (try simp only [IRes.ok.injEq, reduceCtorEq] at h)
     all_goals (try (obtain ⟨rfl, -⟩ := h))
     all_goals (intro v hv; simp only [List.mem_cons, List.not_mem_nil, or_false] at hv; subst hv; intro b o hh; cases hh)
-  | aggMake ty args => simp only [stepInst] at h; cases h
-  | extractConst a k => simp only [stepInst] at h; cases h
+  | aggMake ty args => simp [intStmt] at hi
+  | extractConst a k => simp [intStmt] at hi
 
 /-- A value of a type narrower than a word is an integer. -/
-theorem fits_narrow {v : H.Val} {t : Ty} (h : v.fits t = true) (ht : t.bits < 256) : IsInt v := by
+theorem fits_narrow {structs : List (String × List Ty)} {v : H.Val} {t : Ty}
+    (h : v.fitsIn structs t = true) (ht : t.bits < 256) : IsInt v := by
   intro b o hv; subst hv
-  cases t <;> simp_all [H.Val.fits, Ty.bits]
+  cases t <;> simp_all [H.Val.fitsIn, Ty.bits]
 
 /-! ## What H binds -/
 
@@ -103,7 +104,7 @@ theorem fits_narrow {v : H.Val} {t : Ty} (h : v.fits t = true) (ht : t.bits < 25
     `stepInst` step gives, or to an allocation's pointer, or to a call's results. -/
 theorem execBody_one {P : HSection} {I : Fe.EVM.Env} {envH envH' : HEnv} {s : HStmt}
     {hst hst' : H.State} (h : ExecBody P I envH [s] hst (.cont envH' hst')) :
-    ∃ vals, bindVals envH s.dsts vals = some envH' ∧
+    ∃ vals, bindVals P.module.structs envH s.dsts vals = some envH' ∧
       (stepInst P.ctx I envH hst s.inst = .ok vals hst' ∨ (∃ ty, s.inst = .base (.alloca ty)) ∨
        (∃ a, s.inst = .base (.malloc a)) ∨ ∃ g args, s.inst = .base (.call g args)) := by
   cases h with
@@ -133,9 +134,10 @@ theorem foldl_insert_find {y : Nat} {v : H.Val} :
           · exact h2 q' hq'⟩
 
 /-- A value bound by `bindVals`: one of its own, of its declaration's type, or an old one. -/
-theorem bindVals_find {env env' : HEnv} {dsts : List (Nat × Ty)} {vals : List H.Val}
-    (h : bindVals env dsts vals = some env') {y : Nat} {v : H.Val} (hy : env'[y]? = some v) :
-    (∃ d ∈ dsts, d.1 = y ∧ v.fits d.2 = true ∧ v ∈ vals) ∨
+theorem bindVals_find {structs : List (String × List Ty)} {env env' : HEnv}
+    {dsts : List (Nat × Ty)} {vals : List H.Val}
+    (h : bindVals structs env dsts vals = some env') {y : Nat} {v : H.Val} (hy : env'[y]? = some v) :
+    (∃ d ∈ dsts, d.1 = y ∧ v.fitsIn structs d.2 = true ∧ v ∈ vals) ∨
       (env[y]? = some v ∧ y ∉ dsts.map (·.1)) := by
   unfold bindVals at h
   split at h
@@ -157,8 +159,9 @@ theorem bindVals_find {env env' : HEnv} {dsts : List (Nat × Ty)} {vals : List H
   · cases h
 
 /-- `bindVals` binds each of its declarations. -/
-theorem bindVals_bound {env env' : HEnv} {dsts : List (Nat × Ty)} {vals : List H.Val}
-    (h : bindVals env dsts vals = some env') {y : Nat} (hy : y ∈ dsts.map (·.1)) :
+theorem bindVals_bound {structs : List (String × List Ty)} {env env' : HEnv}
+    {dsts : List (Nat × Ty)} {vals : List H.Val}
+    (h : bindVals structs env dsts vals = some env') {y : Nat} (hy : y ∈ dsts.map (·.1)) :
     (env'[y]?).isSome := by
   unfold bindVals at h
   split at h
@@ -463,7 +466,7 @@ theorem mustStep_bound {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.Sta
     | none => simp [ea] at h
     | some _ =>
       cases eb : evalOp env b' with
-      | none => simp [ea, eb] at h
+      | none => simp [ea, eb] at h; split at h <;> simp at h
       | some _ =>
         simp only [Bool.or_eq_true, Bool.and_eq_true] at hm
         rcases hm with ⟨hm, -⟩ | ⟨hm, -⟩
@@ -493,16 +496,26 @@ theorem mustStep_bound {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.Sta
 
 theorem mapM_snd {env : HEnv} {w : H.Val → Nat} :
     ∀ {cases : List (Operand × Nat)} {vals : List (Nat × Nat)},
-      cases.mapM (fun x => (evalOp env x.1).map (w ·, x.2)) = some vals →
+      cases.mapM (H.caseEval w env) = some vals →
       ∀ p ∈ vals, p.2 ∈ cases.map (·.2)
   | [], vals, h, p, hp => by simp at h; subst h; cases hp
   | x :: cases, vals, h, p, hp => by
-    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq, Option.map_eq_some_iff] at h
-    obtain ⟨q, ⟨v, hv, rfl⟩, rest, hrest, rfl⟩ := h
+    rw [List.mapM_cons] at h
+    rcases hx : H.caseEval w env x with _ | q
+    · rw [hx] at h; simp at h
+    rcases hr : cases.mapM (H.caseEval w env) with _ | rest
+    · rw [hx, hr] at h; simp at h
+    rw [hx, hr] at h
+    simp only [Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq] at h
+    subst h
+    have hq2 : q.2 = x.2 := by
+      rcases x with ⟨o, b⟩
+      simp only [H.caseEval, Option.map_eq_some_iff] at hx
+      obtain ⟨a, _, rfl⟩ := hx
+      rfl
     rcases List.mem_cons.mp hp with rfl | hp
-    · exact List.mem_cons_self ..
-    · exact List.mem_cons_of_mem _ (mapM_snd hrest p hp)
+    · rw [hq2]; exact List.mem_cons_self ..
+    · exact List.mem_cons_of_mem _ (mapM_snd hr p hp)
 
 /-- H goes only to a successor of its terminator. -/
 theorem stepTerm_succ {I : Fe.EVM.Env} {env : HEnv} {st : H.State} {t : HTerm} {d : Nat}
@@ -510,10 +523,12 @@ theorem stepTerm_succ {I : Fe.EVM.Env} {env : HEnv} {st : H.State} {t : HTerm} {
   cases t with
   | returnCode o l =>
     simp only [stepTerm] at h
-    split at h <;> cases h
+    repeat' split at h
+    all_goals cases h
   | revertWord s w =>
     simp only [stepTerm] at h
-    split at h <;> cases h
+    repeat' split at h
+    all_goals cases h
   | base t =>
     cases t <;> simp only [stepTerm] at h
     all_goals (repeat' split at h)
@@ -568,7 +583,7 @@ theorem FnUnp.siteDef (U : FnUnp src low r fn fr fl e me be rs) {bt : HBlock} {i
 theorem FnUnp.intStep (U : FnUnp src low r fn fr fl e me be rs) {b : HBlock} (hb : b ∈ fn.f.blocks)
     {s : HStmt} (hs : s ∈ b.body) {envH envH' : HEnv} {vals : List H.Val} {c : H.Ctx}
     {I : Fe.EVM.Env} {hst : H.State} (hI : IntEnv fn.f envH)
-    (hbv : bindVals envH s.dsts vals = some envH')
+    (hbv : bindVals src.module.structs envH s.dsts vals = some envH')
     (hk : (∃ st', stepInst c I envH hst s.inst = .ok vals st') ∨ (∃ ty, s.inst = .base (.alloca ty)) ∨
        (∃ a, s.inst = .base (.malloc a)) ∨ ∃ g args, s.inst = .base (.call g args)) :
     IntEnv fn.f envH' := by
@@ -593,8 +608,8 @@ theorem FnUnp.intStep (U : FnUnp src low r fn fr fl e me be rs) {b : HBlock} (hb
   · exact hI y hy v hold
 
 theorem FnUnp.fixEntry (U : FnUnp src low r fn fr fl e me be rs) :
-    ∀ e', fn.f.blocks.head? = some e' → ∀ vs envH, bindVals {} fn.f.params vs = some envH →
-      ∀ envH₁, H.enter envH none e' = some envH₁ → FixInv fn e' 0 envH₁ := by
+    ∀ e', fn.f.blocks.head? = some e' → ∀ vs envH, bindVals src.module.structs {} fn.f.params vs = some envH →
+      ∀ envH₁, H.enter src.module.structs envH none e' = some envH₁ → FixInv fn e' 0 envH₁ := by
   intro e' he' vs envH hbv envH₁ hen
   have hnd := U.defsNodup
   rw [U.he] at he'
@@ -606,7 +621,8 @@ theorem FnUnp.fixEntry (U : FnUnp src low r fn fr fl e me be rs) :
       List.all_nil, Bool.and_self, ite_true, List.foldl_nil, Option.some.injEq] at hen
     exact hen.symm
   subst h1
-  have hpar : ∀ y v, envH₁[y]? = some v → ∃ p ∈ fn.f.params, p.1 = y ∧ v.fits p.2 = true := by
+  have hpar : ∀ y v, envH₁[y]? = some v → ∃ p ∈ fn.f.params, p.1 = y ∧
+      v.fitsIn src.module.structs p.2 = true := by
     intro y v hv
     rcases bindVals_find hbv hv with ⟨d, hd, hdy, hf, -⟩ | ⟨h0, -⟩
     · exact ⟨d, hd, hdy, hf⟩
@@ -666,7 +682,7 @@ theorem FnUnp.fixStep (U : FnUnp src low r fn fr fl e me be rs) (I : Fe.EVM.Env)
 theorem FnUnp.fixEdge (U : FnUnp src low r fn fr fl e me be rs) (I : Fe.EVM.Env) :
     ∀ b ∈ fn.f.blocks, ∀ envH hst d, FixInv fn b b.body.length envH →
       stepTerm I envH hst b.term = .goto d → ∀ db ∈ fn.f.blocks, db.id = d →
-      ∀ envH₁, H.enter envH (some b.id) db = some envH₁ → FixInv fn db 0 envH₁ := by
+      ∀ envH₁, H.enter src.module.structs envH (some b.id) db = some envH₁ → FixInv fn db 0 envH₁ := by
   intro b hb envH hst d hQ hgo db hdb hid envH₁ hen
   have hnd := U.defsNodup
   simp only [H.enter, Option.bind_eq_bind, Option.bind_eq_some_iff] at hen

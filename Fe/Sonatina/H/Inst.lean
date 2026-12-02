@@ -84,6 +84,12 @@ def evalOp (env : HEnv) : Operand → Option Val
   | .var id => env[id]?
   | .imm bits value => some (.int bits value)
 
+/-- A field of `agg.make`: an operand's value, or the zero of an aggregate type (`zero.T`; at a
+    scalar or a type that is not one of H's values it has none, so the instruction is stuck). -/
+def evalAggArg (c : Ctx) (env : HEnv) : AggArg → Option Val
+  | .op o => evalOp env o
+  | .zero ty => if Ty.value ty then none else Val.zeroOf c.structs sizeFuel ty
+
 /-- The generic divisions, outside the certified subset on EVM (§3.6). -/
 def _root_.Fe.Sonatina.BinOp.generic : BinOp → Bool
   | .udiv | .sdiv | .umod | .smod => true
@@ -101,8 +107,8 @@ def ptrBin (op : BinOp) (b o k : Nat) (ptrFirst : Bool) : Option Val :=
 
 /-- A binary operation (§3.2): on integers of one width as the machine IR's interpreter computes
     it; with a pointer operand (both 256 bits), the origin-keeping forms of `ptrBin`, else on
-    the words, to an integer.  `none` for operands of different widths and for the generic
-    divisions. -/
+    the words, to an integer.  `none` for operands of different widths, for the generic
+    divisions and for an aggregate. -/
 def binVal (st : State) (op : BinOp) (x y : Val) : Option Val :=
   if op.generic || x.bits != y.bits then none
   else match x, y with
@@ -110,6 +116,7 @@ def binVal (st : State) (op : BinOp) (x y : Val) : Option Val :=
     | .ptr b o, .int _ k => (ptrBin op b o k true).getD (.int 256 (op.eval 256 (st.word x) k))
     | .int _ k, .ptr b o => (ptrBin op b o k false).getD (.int 256 (op.eval 256 k (st.word y)))
     | .ptr .., .ptr .. => some (.int 256 (op.eval 256 (st.word x) (st.word y)))
+    | _, _ => none
 
 /-- A cast (§3.2): `ptr_to_int` to `i256`, `int_to_ptr` to a pointer type and `bitcast` to a
     pointer type or to `i256` keep a pointer (`bitcast *T i256` is the identity, as Sonatina's
@@ -127,6 +134,7 @@ def castVal (st : State) (op : CastOp) (x : Val) (ty : Ty) : Option Val :=
     | .intToPtr, .ptr .., .ptr _ => some x
     | .bitcast, .ptr .., .ptr _ | .bitcast, .ptr .., .int 256 => some x
     | .intToPtr, .int _ v, .ptr _ | .bitcast, .int _ v, .ptr _ => some (.int 256 v)
+    | _, .agg _, _ => none
     | op, x, _ => some (.int bits (op.eval x.bits (st.word x) bits))
 
 /-- The offset a `gep` adds, from the type `ty` it steps through and its indices (§3.2):
@@ -291,7 +299,7 @@ def evmH (I : ExecutionEnv) (st : State) (op : EvmOp) (args : List Val) : IRes :
 def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → IRes
   | .base i =>
     let op (o : Operand) (k : Val → IRes) : IRes := match evalOp env o with
-      | some v => k v
+      | some v => if v.isScalar then k v else .stuck "an aggregate operand of a scalar instruction"
       | none => .stuck "an operand with no value"
     let opt (o : Option Val) : IRes := match o with
       | some v => .ok [v] st
@@ -324,7 +332,9 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
     | .select cnd a b => op cnd fun x => op a fun va => op b fun vb =>
       .ok [if w x != 0 then va else vb] st
     | .evm eop args => match args.mapM (evalOp env) with
-      | some vs => evmH I st eop vs
+      | some vs =>
+        if vs.all Val.isScalar then evmH I st eop vs
+        else .stuck "an aggregate operand of a scalar instruction"
       | none => .stuck "an operand with no value"
     | .mload a ty => op a fun x =>
       if Ty.value ty then match st.range x 32 with
@@ -332,12 +342,30 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
           | some v => .ok [v] st
           | none => .ub
         | _ => .ub
-      else .stuck "a load of a type that is not a scalar"
-    | .mstore a v ty => op a fun x => op v fun y =>
-      if Ty.value ty && y.fits ty then match st.range x 32 with
-        | some r => .ok [] (st.write r y.cells)
-        | none => .ub
-      else .stuck "a store of a type that is not a scalar, or of a value not of its type"
+      else if Ty.hType c.structs sizeFuel ty then match sizeOf c.structs sizeFuel ty with
+        | some n => match st.range x n with
+          | some (.at b o) => match st.loadTy c.structs b sizeFuel o ty with
+            | some (v, _) => .ok [v] st
+            | none => .ub
+          | some .empty => match Val.zeroOf c.structs sizeFuel ty with
+            | some z => .ok [z] st
+            | none => .stuck "a load of a type with no value"
+          | none => .ub
+        | none => .stuck "a load of a type with no size"
+      else .stuck "a load of a type that is not a value"
+    | .mstore a v ty => op a fun x => match evalOp env v with
+      | some y =>
+        if Ty.value ty && y.fits ty then match st.range x 32 with
+          | some r => .ok [] (st.write r y.cells)
+          | none => .ub
+        else if !Ty.value ty && Ty.hType c.structs sizeFuel ty && y.fitsIn c.structs ty then
+          match sizeOf c.structs sizeFuel ty with
+          | some n => match st.range x n with
+            | some r => .ok [] (st.write r y.cells)
+            | none => .ub
+          | none => .stuck "a store of a type with no size"
+        else .stuck "a store of a type that is not a value, or of a value not of its type"
+      | none => .stuck "an operand with no value"
     | .memzero d l => op d fun x => op l fun n => match st.range x (w n) with
       | some r => .ok [] (st.writeBytes r ⟨Array.replicate (w n) 0⟩)
       | none => .ub
@@ -349,36 +377,59 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
       | none => .stuck "a symbol the section does not have"
     | .blackBox a => op a fun x => .ok [x] st
     | .keccakWords ws => match ws.mapM (evalOp env) with
-      | some vs => .ok [.int 256 (keccakOfWords (vs.map st.uword)).toNat] st
+      | some vs =>
+        if vs.all Val.isScalar then .ok [.int 256 (keccakOfWords (vs.map st.uword)).toNat] st
+        else .stuck "an aggregate operand of a scalar instruction"
       | none => .stuck "an operand with no value"
     | .funcPtr _ => .stuck "get_function_ptr is not in H"
     | .malloc _ | .alloca _ | .call _ _ => .stuck "an allocation or call outside the relation"
     | .insertValue .. | .extractValue .. => .stuck "an aggregate"
   | .gep baseTy base idxs =>
     match evalOp env base, idxs.mapM (evalOp env) with
-    | some b, some is => match gepOffset c.structs st.word baseTy is, baseTy with
-      | some off, .ptr _ => match b with
-        | .ptr blk o => .ok [.ptr blk ((o + off) % 2 ^ 256)] st
-        | .int _ n => .ok [.int 256 ((n + off) % 2 ^ 256)] st
-      | _, _ => .stuck "a gep H does not define"
+    | some b, some is =>
+      if b.isScalar && is.all Val.isScalar then
+        match gepOffset c.structs st.word baseTy is, baseTy with
+        | some off, .ptr _ => match b with
+          | .ptr blk o => .ok [.ptr blk ((o + off) % 2 ^ 256)] st
+          | .int _ n => .ok [.int 256 ((n + off) % 2 ^ 256)] st
+          | .agg _ => .stuck "an aggregate operand of a scalar instruction"
+        | _, _ => .stuck "a gep H does not define"
+      else .stuck "an aggregate operand of a scalar instruction"
     | _, _ => .stuck "an operand with no value"
   | .mloadBytes a l =>
     match evalOp env a, evalOp env l with
     | some x, some n =>
-      let len := st.word n
-      if len > 32 then .ub
-      else if len = 0 then .ok [.int 256 0] st
-      else match st.range x len with
-        | some r => .ok [.int 256 (fromByteArrayBigEndian (st.bytes r len))] st
-        | none => .ub
+      if x.isScalar && n.isScalar then
+        let len := st.word n
+        if len > 32 then .ub
+        else if len = 0 then .ok [.int 256 0] st
+        else match st.range x len with
+          | some r => .ok [.int 256 (fromByteArrayBigEndian (st.bytes r len))] st
+          | none => .ub
+      else .stuck "an aggregate operand of a scalar instruction"
     | _, _ => .stuck "an operand with no value"
   | .truncNuw a ty =>
     match evalOp env a with
     | some x =>
-      if !(ty matches .int _ && Ty.value ty) then .stuck "trunc_nuw to a type that is not an integer"
-      else if st.word x < 2 ^ ty.bits then .ok [.int ty.bits (st.word x)] st else .ub
+      if x.isScalar then
+        if !(ty matches .int _ && Ty.value ty) then .stuck "trunc_nuw to a type that is not an integer"
+        else if st.word x < 2 ^ ty.bits then .ok [.int ty.bits (st.word x)] st else .ub
+      else .stuck "an aggregate operand of a scalar instruction"
     | none => .stuck "an operand with no value"
-  | .aggMake .. | .extractConst .. => .stuck "an aggregate"
+  | .aggMake ty args =>
+    match args.mapM (evalAggArg c env) with
+    | some vals =>
+      if Ty.hType c.structs sizeFuel ty && Val.fitsIn c.structs (.agg vals) ty then
+        .ok [.agg vals] st
+      else .stuck "agg.make of a type that is not an aggregate type of H, or of fields that do not fit it"
+    | none => .stuck "an operand with no value"
+  | .extractConst agg k =>
+    match evalOp env agg with
+    | some (.agg fs) => match fs[k]? with
+      | some v => .ok [v] st
+      | none => .stuck "an extract_value index out of bounds"
+    | some _ => .stuck "extract_value of a scalar"
+    | none => .stuck "an operand with no value"
 
 /-- How a terminator ends a block. -/
 inductive TRes where
@@ -401,45 +452,69 @@ inductive TRes where
 def revertWordData (sel word : Nat) : ByteArray :=
   (UInt256.ofNat sel).toByteArray.extract 28 32 ++ (UInt256.ofNat word).toByteArray
 
-/-- Run a terminator (§3.6). -/
+/-- The word of a scalar value; an aggregate has none. -/
+def scalarWord (w : Val → Nat) (v : Val) : Option Nat := if v.isScalar then some (w v) else none
+
+/-- A case of a `br_table`: its key's word (none if it has no value, or is an aggregate) and its
+    target. -/
+def caseEval (w : Val → Nat) (env : HEnv) : Operand × Nat → Option (Nat × Nat)
+  | (o, b) => ((evalOp env o).bind (scalarWord w)).map (·, b)
+
+/-- Run a terminator (§3.6).  A terminator is stuck on an aggregate operand: a branch condition or
+    scrutinee, a memory range, a selector, a returned value (aggregates are not returned). -/
 def stepTerm (I : ExecutionEnv) (env : HEnv) (st : State) : HTerm → TRes
   | .base t =>
     let w := st.word
     let data (a l : Operand) (k : ByteArray → TRes) : TRes :=
       match evalOp env a, evalOp env l with
-      | some x, some n => match st.range x (w n) with
-        | some r => k (st.bytes r (w n))
-        | none => .halt .ub
+      | some x, some n =>
+        if x.isScalar && n.isScalar then match st.range x (w n) with
+          | some r => k (st.bytes r (w n))
+          | none => .halt .ub
+        else .stuck "an aggregate operand of a scalar instruction"
       | _, _ => .stuck "an operand with no value"
     match t with
     | .jump d => .goto d
     | .br c nz z => match evalOp env c with
-      | some x => .goto (if w x != 0 then nz else z)
+      | some x =>
+        if x.isScalar then .goto (if w x != 0 then nz else z)
+        else .stuck "an aggregate operand of a scalar instruction"
       | none => .stuck "an operand with no value"
-    | .brTable s d cases => match evalOp env s, cases.mapM fun (o, b) => (evalOp env o).map (w ·, b) with
-      | some x, some vals => match (vals.find? (·.1 == w x)).map (·.2) <|> d with
-        | some dest => .goto dest
-        | none => .stuck "a br_table with no case for its scrutinee and no default"
+    | .brTable s d cases =>
+      match evalOp env s, cases.mapM (caseEval w env) with
+      | some x, some vals =>
+        if x.isScalar then match (vals.find? (·.1 == w x)).map (·.2) <|> d with
+          | some dest => .goto dest
+          | none => .stuck "a br_table with no case for its scrutinee and no default"
+        else .stuck "an aggregate operand of a scalar instruction"
       | _, _ => .stuck "an operand with no value"
     | .ret vs => match vs.mapM (evalOp env) with
-      | some vals => .ret vals
+      | some vals =>
+        if vals.all Val.isScalar then .ret vals else .stuck "an aggregate operand of a terminator"
       | none => .stuck "an operand with no value"
     | .evmReturn a l => data a l fun d => .halt (.ends (.error (.stop d st.world)))
     | .evmRevert a l => data a l fun d => .halt (.ends (.error (.revert d)))
     | .evmStop => .halt (.ends (.error (.stop .empty st.world)))
     | .evmInvalid | .unreachable => .halt (.ends (.error .trap))
     | .evmSelfDestruct a => match evalOp env a with
-      | some x => match (Fe.EVM.selfdestruct (st.uword x)).exec I st.world with
-        | some (.error e) => .halt (.ends (.error e))
-        | some (.ok (e, _)) => nomatch e
-        | none => .diverge
+      | some x =>
+        if x.isScalar then match (Fe.EVM.selfdestruct (st.uword x)).exec I st.world with
+          | some (.error e) => .halt (.ends (.error e))
+          | some (.ok (e, _)) => nomatch e
+          | none => .diverge
+        else .stuck "an aggregate operand of a scalar instruction"
       | none => .stuck "an operand with no value"
   | .returnCode o l => match evalOp env o, evalOp env l with
     | some x, some n =>
-      .halt (.ends (.error (.stop (I.code.readWithPadding (st.word x) (st.word n)) st.world)))
+      if x.isScalar && n.isScalar then
+        .halt (.ends (.error (.stop (I.code.readWithPadding (st.word x) (st.word n)) st.world)))
+      else .stuck "an aggregate operand of a scalar instruction"
     | _, _ => .stuck "an operand with no value"
   | .revertWord s w => match evalOp env s, evalOp env w with
-    | some x, some y => .halt (.ends (.error (.revert (revertWordData (st.word x) (st.word y)))))
+    | some x, some y =>
+      if x.isScalar && y.isScalar then
+        .halt (.ends (.error (.revert (revertWordData (st.word x) (st.word y)))))
+      else .stuck "an aggregate operand of a scalar instruction"
     | _, _ => .stuck "an operand with no value"
 
 end Fe.Sonatina.H

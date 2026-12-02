@@ -21,12 +21,12 @@ open Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Steps
 
 /-- The frame relation after a statement that changes the ghost: as `envRel_step`, each value
     live after it that it does not define is carried over by `htr`. -/
-theorem envRel_step' {z : Bool} {F : Frame} {g g' : Ghost} {hst hst' : H.State}
+theorem envRel_step' {structs : List (String × List Ty)} {z : Bool} {F : Frame} {g g' : Ghost} {hst hst' : H.State}
     {envH envH' : HEnv} {envM envM' : Env} {L L' : List Nat} {dsts : List (Nat × Ty)}
     {vals : List H.Val} {ds : List Nat}
     (hE : EnvRel z F g hst envH envM L)
     (hL : ∀ y ∈ L', y ∉ dsts.map (·.1) → y ∈ L)
-    (hb : bindVals envH dsts vals = some envH')
+    (hb : bindVals structs envH dsts vals = some envH')
     (hkeep : ∀ r, r ∉ ds → envM'[r]? = envM[r]?)
     (hcl : ∀ y ∈ L', y ∉ dsts.map (·.1) → ∀ m ∈ ds, F.vm.find? y ≠ some (.var m))
     (htr : ∀ y ∈ L', y ∉ dsts.map (·.1) → ∀ v m, envH[y]? = some v → VRel g z (F.D y) v m →
@@ -57,6 +57,7 @@ theorem vrel_add {g : Ghost} {z dx : Bool} {hst : H.State} {k A : Nat} {keep : N
     {p : Prop} {v : H.Val} {m : Nat} (hk : k = hst.blocks.size) (hv : VRel g z dx v m)
     (hok : ValOk hst v) : VRel (g.add k A keep p) z dx v m := by
   cases v with
+  | agg _ => agg_absurd
   | int => exact hv
   | ptr b o =>
     have hb : b ≠ k := by have := hok.1; omega
@@ -102,8 +103,8 @@ theorem inst_alloca {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F
     simp only [isWord, Bool.and_eq_true, beq_iff_eq] at hwx; exact hwx
   have hfit : (H.Val.ptr kb 0).fits tx = true := by
     rw [fits_iff hwx'.1]; exact ⟨hwx'.2, by positivity⟩
-  have hb : bindVals envH s.dsts [.ptr kb 0] = some (envH.insert x (.ptr kb 0)) := by
-    simp [bindVals, hd, hfit]
+  have hb : bindVals P.module.structs envH s.dsts [.ptr kb 0] = some (envH.insert x (.ptr kb 0)) := by
+    simp [bindVals, hd, H.Val.fitsIn_of_fits hfit]
   have hdefs : s.defs = [x] := by simp [HStmt.defs, hd]
   have hdt : F.decls.find? x = some tx := hA.dsts (x, tx) (by simp [hd])
   have hAW : A < W := lt_of_lt_of_le (by omega) (by unfold W; norm_num : 2 ^ 32 ≤ W)
@@ -120,6 +121,7 @@ theorem inst_alloca {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F
     · intro y hy hny v m _ hv hok horig
       refine ⟨vrel_add hkb hv hok, hok.state (by rw [hhst', alloc_size]; omega), ?_⟩
       cases v with
+      | agg _ => agg_absurd
       | int => trivial
       | ptr b o =>
         have hbk : b < kb := hok.1
@@ -403,8 +405,8 @@ theorem heap_tail {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F :
     simp only [isWord, Bool.and_eq_true, beq_iff_eq] at hwx; exact hwx
   have hfit : (H.Val.ptr kb 0).fits tx = true := by
     rw [fits_iff hwx'.1]; exact ⟨hwx'.2, by positivity⟩
-  have hb : bindVals envH s.dsts [.ptr kb 0] = some (envH.insert x (.ptr kb 0)) := by
-    simp [bindVals, hd, hfit]
+  have hb : bindVals P.module.structs envH s.dsts [.ptr kb 0] = some (envH.insert x (.ptr kb 0)) := by
+    simp [bindVals, hd, H.Val.fitsIn_of_fits hfit]
   have hdefs : s.defs = [x] := by simp [HStmt.defs, hd]
   have hdt : F.decls.find? x = some tx := hA.dsts (x, tx) (by simp [hd])
   have hlive_lt := hI.live_lt
@@ -431,6 +433,7 @@ theorem heap_tail {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F :
       refine ⟨vrel_add hkb hv hok,
         hok.state (by show _ ≤ (hst.alloc _ _ _ _).blocks.size; rw [alloc_size]; omega), ?_⟩
       cases v with
+      | agg _ => agg_absurd
       | int => trivial
       | ptr b o =>
         have hbk : b < kb := hok.1

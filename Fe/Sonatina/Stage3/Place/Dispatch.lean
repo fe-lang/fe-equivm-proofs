@@ -151,13 +151,13 @@ structure FixObls (src : HSection) (low : Module) (r : Record) (efp : Option Nat
     (cM : Ctx) (fn : Fn) : Prop where
   site : FixSiteOk src low r efp I cM
     (CallP src I (secS src r efp) (secX src r).derived (mkFn src low r)) fn
-  qEntry : ∀ e, fn.f.blocks.head? = some e → ∀ vs envH, bindVals {} fn.f.params vs = some envH →
-    ∀ envH₁, H.enter envH none e = some envH₁ → FixInv fn e 0 envH₁
+  qEntry : ∀ e, fn.f.blocks.head? = some e → ∀ vs envH, bindVals src.module.structs {} fn.f.params vs = some envH →
+    ∀ envH₁, H.enter src.module.structs envH none e = some envH₁ → FixInv fn e 0 envH₁
   qStep : ∀ b ∈ fn.f.blocks, ∀ i s, b.body[i]? = some s → ∀ envH hst envH' hst', FixInv fn b i envH →
     ExecBody src I envH [s] hst (.cont envH' hst') → FixInv fn b (i + 1) envH'
   qEdge : ∀ b ∈ fn.f.blocks, ∀ envH hst d, FixInv fn b b.body.length envH →
     stepTerm I envH hst b.term = .goto d → ∀ db ∈ fn.f.blocks, db.id = d →
-    ∀ envH₁, H.enter envH (some b.id) db = some envH₁ → FixInv fn db 0 envH₁
+    ∀ envH₁, H.enter src.module.structs envH (some b.id) db = some envH₁ → FixInv fn db 0 envH₁
 
 /-- Every function of the section the check accepts satisfies the simulation's obligations. -/
 theorem fnOk_of {src : HSection} {low : Module} {r : Record} {efp : Option Nat} {k : Nat} {fn : Fn}

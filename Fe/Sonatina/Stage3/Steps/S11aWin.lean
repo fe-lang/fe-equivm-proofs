@@ -80,11 +80,13 @@ theorem winOk_spec {ws body vP vB vAs vD rest}
 /-! ## Running the statements -/
 
 /-- Binding one value that fits. -/
-theorem bindVals_single (e : HEnv) (d : Nat) (ty : Ty) (v : H.Val) (hf : v.fits ty = true) :
-    H.bindVals e [(d, ty)] [v] = some (e.insert d v) := by
-  simp [H.bindVals, hf]
+theorem bindVals_single (structs : List (String × List Ty)) (e : HEnv) (d : Nat) (ty : Ty)
+    (v : H.Val) (hf : v.fits ty = true) :
+    H.bindVals structs e [(d, ty)] [v] = some (e.insert d v) := by
+  simp [H.bindVals, H.Val.fitsIn_of_fits hf]
 
-theorem bindVals_nil (e : HEnv) : H.bindVals e [] [] = some e := by simp [H.bindVals]
+theorem bindVals_nil (structs : List (String × List Ty)) (e : HEnv) :
+    H.bindVals structs e [] [] = some e := by simp [H.bindVals]
 
 section run
 
@@ -95,7 +97,7 @@ theorem evalOp_var' (e : HEnv) (x : Nat) : H.evalOp e (.var x) = e[x]? := rfl
 theorem execBody_cons_aux {e : (HLang c I).Env} {l : List HStmt} {st : (HLang c I).St}
     {o : (HLang c I).BO} (h : ExecBodyO (HLang c I) C e l st o) :
     ∀ (s : HStmt) (rest : List HStmt), l = s :: rest → (∀ g as, s.inst ≠ .base (.call g as)) →
-    (∃ vs st₁ e₁, HStep c I e st s (.ok vs st₁) ∧ H.bindVals e s.dsts vs = some e₁ ∧
+    (∃ vs st₁ e₁, HStep c I e st s (.ok vs st₁) ∧ H.bindVals c.structs e s.dsts vs = some e₁ ∧
         ExecBodyO (HLang c I) C e₁ rest st₁ o) ∨
       (∃ x, HStep c I e st s (.halt x) ∧ o = .halt x) := by
   intro s rest hl hnc
@@ -117,7 +119,7 @@ theorem execBody_cons_aux {e : (HLang c I).Env} {l : List HStmt} {st : (HLang c 
 theorem execBody_cons {e : HEnv} {s : HStmt} {rest : List HStmt} {st : H.State}
     {o : BOut H.Val H.State H.Outcome} (hnc : ∀ g as, s.inst ≠ .base (.call g as))
     (h : ExecBodyO (HLang c I) C e (s :: rest) st o) :
-    (∃ vs st₁ e₁, HStep c I e st s (.ok vs st₁) ∧ H.bindVals e s.dsts vs = some e₁ ∧
+    (∃ vs st₁ e₁, HStep c I e st s (.ok vs st₁) ∧ H.bindVals c.structs e s.dsts vs = some e₁ ∧
         ExecBodyO (HLang c I) C e₁ rest st₁ o) ∨
       (∃ x, HStep c I e st s (.halt x) ∧ o = .halt x) :=
   execBody_cons_aux h s rest rfl hnc
@@ -132,7 +134,7 @@ theorem exec_stmt_ok {e : HEnv} {st : H.State} {s : HStmt} {rest : List HStmt}
       stuckI (H.stepInst c I e st s.inst) = true)
     (h : ExecBodyO (HLang c I) C e (s :: rest) st o) :
     ∃ vals st₁ e₁, H.stepInst c I e st s.inst = .ok vals st₁ ∧
-      H.bindVals e s.dsts vals = some e₁ ∧ ExecBodyO (HLang c I) C e₁ rest st₁ o := by
+      H.bindVals c.structs e s.dsts vals = some e₁ ∧ ExecBodyO (HLang c I) C e₁ rest st₁ o := by
   have key : ∀ r, HStep c I e st s r →
       ∃ vals st₁, H.stepInst c I e st s.inst = .ok vals st₁ ∧ r = .ok vals st₁ := by
     intro r hr
@@ -169,8 +171,8 @@ theorem exec_alloca {e : HEnv} {vP : Nat} {ty q : Ty} {rest : List HStmt} {st : 
     | alloca hs' hn ha hf =>
       simp only [HInst.base.injEq, Inst.alloca.injEq] at hs'
       subst hs'
-      have hb' : H.bindVals e [(vP, .ptr q)] [.ptr st.blocks.size 0] = some e₁ := hb
-      rw [bindVals_single _ _ _ _ (by simp [H.Val.fits])] at hb'
+      have hb' : H.bindVals c.structs e [(vP, .ptr q)] [.ptr st.blocks.size 0] = some e₁ := hb
+      rw [bindVals_single _ _ _ _ _ (by simp [H.Val.fits])] at hb'
       cases hb'
       exact ⟨_, _, _, hn, ha, hf, hr⟩
     | malloc hs' => simp at hs'
@@ -182,7 +184,7 @@ theorem exec_alloca {e : HEnv} {vP : Nat} {ty q : Ty} {rest : List HStmt} {st : 
 theorem stepInst_ptrToInt (e : HEnv) (st : H.State) {vP b o : Nat} (he : e[vP]? = some (.ptr b o)) :
     H.stepInst c I e st (.base (.cast .ptrToInt (.var vP) (.int 256))) = .ok [.ptr b o] st := by
   have hv : H.Ty.value (.int 256) = true := by decide
-  simp [H.stepInst, H.evalOp, he, H.castVal, hv]
+  simp [H.stepInst, H.evalOp, he, H.castVal, hv, H.Val.isScalar]
 
 theorem exec_ptrToInt {e : HEnv} {vP vB b o : Nat} {rest : List HStmt} {st : H.State}
     {o' : BOut H.Val H.State H.Outcome} (ho : o < 2 ^ 256) (he : e[vP]? = some (.ptr b o))
@@ -194,15 +196,15 @@ theorem exec_ptrToInt {e : HEnv} {vP vB b o : Nat} {rest : List HStmt} {st : H.S
   have hi' := (stepInst_ptrToInt (c := c) (I := I) e st he).symm.trans hi
   simp only [IRes.ok.injEq] at hi'
   obtain ⟨rfl, rfl⟩ := hi'
-  have hb' : H.bindVals e [(vB, .int 256)] [.ptr b o] = some e₁ := hb
-  rw [bindVals_single _ _ _ _ (by simpa [H.Val.fits] using ho)] at hb'
+  have hb' : H.bindVals c.structs e [(vB, .int 256)] [.ptr b o] = some e₁ := hb
+  rw [bindVals_single _ _ _ _ _ (by simpa [H.Val.fits] using ho)] at hb'
   cases hb'
   exact hr
 
 theorem stepInst_add (e : HEnv) (st : H.State) {vB b off : Nat} (he : e[vB]? = some (.ptr b 0)) :
     H.stepInst c I e st (.base (.bin .add (.var vB) (.imm 256 off))) =
       .ok [.ptr b (off % 2 ^ 256)] st := by
-  simp [H.stepInst, H.evalOp, he, H.binVal, H.ptrBin, BinOp.generic, H.Val.bits]
+  simp [H.stepInst, H.evalOp, he, H.binVal, H.ptrBin, BinOp.generic, H.Val.bits, H.Val.isScalar]
 
 theorem exec_add {e : HEnv} {vB vA b off : Nat} {rest : List HStmt} {st : H.State}
     {o' : BOut H.Val H.State H.Outcome} (he : e[vB]? = some (.ptr b 0))
@@ -215,8 +217,8 @@ theorem exec_add {e : HEnv} {vB vA b off : Nat} {rest : List HStmt} {st : H.Stat
   simp only [IRes.ok.injEq] at hi'
   obtain ⟨rfl, rfl⟩ := hi'
   have hlt : off % 2 ^ 256 < 2 ^ 256 := Nat.mod_lt _ (by positivity)
-  have hb' : H.bindVals e [(vA, .int 256)] [.ptr b (off % 2 ^ 256)] = some e₁ := hb
-  rw [bindVals_single _ _ _ _ (by simpa [H.Val.fits] using hlt)] at hb'
+  have hb' : H.bindVals c.structs e [(vA, .int 256)] [.ptr b (off % 2 ^ 256)] = some e₁ := hb
+  rw [bindVals_single _ _ _ _ _ (by simpa [H.Val.fits] using hlt)] at hb'
   cases hb'
   exact hr
 
@@ -233,10 +235,10 @@ theorem stepInst_mstore (e : HEnv) (st : H.State) {a b o : Nat} {w : Operand}
       stuckI (H.stepInst c I e st (.base (.mstore (.var a) w (.int 256)))) = true := by
   have hv : H.Ty.value (.int 256) = true := by decide
   rcases hw : H.evalOp e w with _ | v
-  · exact .inr (by simp [H.stepInst, evalOp_var', ha, hw, stuckI])
+  · exact .inr (by simp [H.stepInst, evalOp_var', ha, hw, stuckI, H.Val.isScalar])
   · by_cases hf : v.fits (.int 256) = true
-    · exact .inl ⟨v, rfl, hf, by simp [H.stepInst, evalOp_var', ha, hw, hv, hf, hr]⟩
-    · exact .inr (by simp [H.stepInst, evalOp_var', ha, hw, hv, hf, stuckI])
+    · exact .inl ⟨v, rfl, hf, by simp [H.stepInst, evalOp_var', ha, hw, hv, hf, hr, H.Val.isScalar]⟩
+    · exact .inr (by simp [H.stepInst, evalOp_var', ha, hw, hv, hf, stuckI, H.Val.isScalar])
 
 theorem exec_mstore {e : HEnv} {a b o n : Nat} {blk : H.MemBlock} {w : Operand}
     {rest : List HStmt} {st : H.State} {o' : BOut H.Val H.State H.Outcome}
@@ -253,7 +255,7 @@ theorem exec_mstore {e : HEnv} {a b o n : Nat} {blk : H.MemBlock} {w : Operand}
     have hi' := hstep.symm.trans hi
     simp only [IRes.ok.injEq] at hi'
     obtain ⟨rfl, rfl⟩ := hi'
-    have hbd' : H.bindVals e [] [] = some e₁ := hbd
+    have hbd' : H.bindVals c.structs e [] [] = some e₁ := hbd
     rw [bindVals_nil] at hbd'
     cases hbd'
     exact ⟨v, hw, hf, hrest⟩
@@ -269,7 +271,7 @@ theorem stepInst_keccak (e : HEnv) (st : H.State) {vB b k : Nat} (he : e[vB]? = 
     H.stepInst c I e st (.base (.evm .keccak256 [.var vB, .imm 256 k])) =
       .ok [.int 256 (fromByteArrayBigEndian (KEC (st.bytes (.at b 0) k)) % 2 ^ 256)] st := by
   simp [H.stepInst, H.evalOp, he, H.evmH, EvmOp.arity, EvmOp.memFree, H.State.word,
-    H.Val.word, hr]
+    H.Val.word, hr, H.Val.isScalar]
 
 theorem exec_keccak {e : HEnv} {vB vD b k : Nat} {blk : H.MemBlock} {rest : List HStmt}
     {st : H.State} {o' : BOut H.Val H.State H.Outcome} (he : e[vB]? = some (.ptr b 0))
@@ -287,9 +289,9 @@ theorem exec_keccak {e : HEnv} {vB vD b k : Nat} {blk : H.MemBlock} {rest : List
   obtain ⟨rfl, rfl⟩ := hi'
   have hlt : fromByteArrayBigEndian (KEC (st.bytes (.at b 0) k)) % 2 ^ 256 < 2 ^ 256 :=
     Nat.mod_lt _ (by positivity)
-  have hbd' : H.bindVals e [(vD, .int 256)]
+  have hbd' : H.bindVals c.structs e [(vD, .int 256)]
       [.int 256 (fromByteArrayBigEndian (KEC (st.bytes (.at b 0) k)) % 2 ^ 256)] = some e₁ := hbd
-  rw [bindVals_single _ _ _ _ (by simpa [H.Val.fits] using hlt)] at hbd'
+  rw [bindVals_single _ _ _ _ _ (by simpa [H.Val.fits] using hlt)] at hbd'
   cases hbd'
   exact hrest
 
@@ -340,26 +342,29 @@ theorem chainSt_stRel {ρ : Inj} {b : Nat} (hb : ρ.map b = none) :
   | [], _, _, _, h => h
   | v :: vs, i, _, _, h => chainSt_stRel hb vs (i + 1) (h.write_unmapped_left hb (32 * i) v.cells)
 
-theorem flat_length : ∀ (vs : List H.Val), (vs.flatMap H.Val.cells).length = 32 * vs.length
-  | [] => rfl
-  | v :: vs => by
-    simp only [List.flatMap_cons, List.length_append, cells_length, flat_length vs,
-      List.length_cons]
+theorem flat_length : ∀ (vs : List H.Val), (∀ v ∈ vs, v.isScalar = true) →
+    (vs.flatMap H.Val.cells).length = 32 * vs.length
+  | [], _ => rfl
+  | v :: vs, hsc => by
+    simp only [List.flatMap_cons, List.length_append,
+      cells_length v (hsc v (List.mem_cons_self ..)),
+      flat_length vs (fun w hw => hsc w (List.mem_cons_of_mem _ hw)), List.length_cons]
     omega
 
 /-- The cells of block `b` after the stores: those of `vs` laid end to end from word `i`, the old
     ones elsewhere. -/
 theorem chainSt_cell (b : Nat) : ∀ (vs : List H.Val) (i : Nat) (st : H.State) (blk : H.MemBlock),
-    st.blocks[b]? = some blk → 32 * i + 32 * vs.length ≤ blk.bytes.size → ∀ j,
+    st.blocks[b]? = some blk → 32 * i + 32 * vs.length ≤ blk.bytes.size →
+    (∀ v ∈ vs, v.isScalar = true) → ∀ j,
     (chainSt b st i vs).cell b j =
       if 32 * i ≤ j ∧ j < 32 * i + 32 * vs.length then
         ((vs.flatMap H.Val.cells)[j - 32 * i]?).getD (st.cell b j)
       else st.cell b j
-  | [], i, st, blk, _, _, j => by
+  | [], i, st, blk, _, _, _, j => by
     simp only [chainSt, List.length_nil, Nat.mul_zero, Nat.add_zero]
     rw [ite_eq_right (by omega)]
-  | v :: vs, i, st, blk, hb, hsz, j => by
-    have hv : v.cells.length = 32 := cells_length v
+  | v :: vs, i, st, blk, hb, hsz, hsc, j => by
+    have hv : v.cells.length = 32 := cells_length v (hsc v (List.mem_cons_self ..))
     obtain ⟨hlt, hblk⟩ := Array.getElem?_eq_some_iff.mp hb
     have hb₁ := write_blk (o := 32 * i) (cs := v.cells) hb
     simp only [List.length_cons] at hsz
@@ -368,7 +373,8 @@ theorem chainSt_cell (b : Nat) : ∀ (vs : List H.Val) (i : Nat) (st : H.State) 
     have hsz₁ : 32 * (i + 1) + 32 * vs.length ≤ (writeBlk (32 * i) v.cells blk).bytes.size := by
       simp only [writeBlk, foldl_set_size]; omega
     show (chainSt b (st.write (.at b (32 * i)) v.cells) (i + 1) vs).cell b j = _
-    rw [chainSt_cell b vs (i + 1) _ _ hb₁ hsz₁ j, cell_write st b (32 * i) v.cells b j hlt hsz']
+    rw [chainSt_cell b vs (i + 1) _ _ hb₁ hsz₁ (fun w hw => hsc w (List.mem_cons_of_mem _ hw)) j,
+      cell_write st b (32 * i) v.cells b j hlt hsz']
     have L1 : ∀ m, m < 32 → (v.cells ++ vs.flatMap H.Val.cells)[m]? = v.cells[m]? :=
       fun m hm => List.getElem?_append_left (by omega)
     have L2 : ∀ m, 32 ≤ m → (v.cells ++ vs.flatMap H.Val.cells)[m]? =
@@ -387,7 +393,7 @@ theorem chainSt_cell (b : Nat) : ∀ (vs : List H.Val) (i : Nat) (st : H.State) 
       | (rw [L3 _ (by omega)]; rfl)
 
 theorem winSt_cells (st : H.State) (addr : Nat) (fresh : List UInt8) (vs : List H.Val)
-    (hf : fresh.length = vs.length * 32) :
+    (hf : fresh.length = vs.length * 32) (hsc : ∀ v ∈ vs, v.isScalar = true) :
     (winSt st (vs.length * 32) addr fresh vs).cellsAt st.blocks.size 0 (32 * vs.length) =
       vs.flatMap H.Val.cells := by
   have hblk : (st.alloc .alloca (vs.length * 32) addr fresh).blocks[st.blocks.size]? =
@@ -401,24 +407,24 @@ theorem winSt_cells (st : H.State) (addr : Nat) (fresh : List UInt8) (vs : List 
   unfold winSt
   rw [cellsAt_eq hlt]
   apply List.ext_getElem
-  · rw [List.length_map, List.length_range, flat_length]
+  · rw [List.length_map, List.length_range, flat_length vs hsc]
   · intro j h1 h2
     have hj : j < 32 * vs.length := by simpa using h1
     simp only [List.getElem_map, List.getElem_range, Nat.zero_add]
-    rw [chainSt_cell st.blocks.size vs 0 _ _ hblk hsz j]
+    rw [chainSt_cell st.blocks.size vs 0 _ _ hblk hsz hsc j]
     rw [ite_eq_left ⟨by omega, by omega⟩]
     simp [List.getElem?_eq_getElem h2]
 
 theorem winSt_bytes (st : H.State) (addr : Nat) (fresh : List UInt8) (vs : List H.Val)
-    (hf : fresh.length = vs.length * 32) :
+    (hf : fresh.length = vs.length * 32) (hsc : ∀ v ∈ vs, v.isScalar = true) :
     (winSt st (vs.length * 32) addr fresh vs).bytes (.at st.blocks.size 0) (32 * vs.length) =
       ⟨((vs.flatMap fun v => (wordBytes ((winSt st (vs.length * 32) addr fresh vs).word v)).toList)).toArray⟩ := by
-  simp only [H.State.bytes, H.State.cells, winSt_cells st addr fresh vs hf]
+  simp only [H.State.bytes, H.State.cells, winSt_cells st addr fresh vs hf hsc]
   have : List.map (fun x => x.val (winSt st (vs.length * 32) addr fresh vs).addrOf)
       (vs.flatMap H.Val.cells) = vs.flatMap fun v =>
         (wordBytes ((winSt st (vs.length * 32) addr fresh vs).word v)).toList := by
     rw [List.map_flatMap]
-    exact List.flatMap_congr fun v _ => cells_val _ v
+    exact List.flatMap_congr fun v hv => cells_val _ v (hsc v hv)
   rw [this]
 
 theorem winSt_word_eq {ρ : Inj} {st' st : H.State} (hs : StRel ρ st' st) {v' v : H.Val}
@@ -428,6 +434,7 @@ theorem winSt_word_eq {ρ : Inj} {st' st : H.State} (hs : StRel ρ st' st) {v' v
   rw [← h]
   cases hv with
   | int => rfl
+  | agg _ => rfl
   | ptr hm =>
     simp only [H.State.word, H.Val.word]
     unfold winSt
@@ -476,14 +483,15 @@ theorem storeStmts_run {vB b n : Nat} (ws : List Operand) :
     blk.size = n → blk.bytes.size = n → 32 * (i + ws.length) ≤ n → n < 2 ^ 256 → vB ∉ vAs →
     vAs.Nodup → (∀ w ∈ ws, ∀ x ∈ w.ids, x ≠ vB ∧ x ∉ vAs) →
     ExecBodyO (HLang c I) C e (storeStmts vB i ws vAs ++ rest) st o →
-    ∃ vs' e₁, ws.mapM (H.evalOp e) = some vs' ∧ (∀ x, x ∉ vAs → e₁[x]? = e[x]?) ∧
+    ∃ vs' e₁, ws.mapM (H.evalOp e) = some vs' ∧ (∀ v ∈ vs', v.isScalar = true) ∧
+      (∀ x, x ∉ vAs → e₁[x]? = e[x]?) ∧
       ExecBodyO (HLang c I) C e₁ rest (chainSt b st i vs') o := by
   induction ws with
   | nil =>
     intro i vAs rest e st blk o hl he hb hsz hbs hle hn hvB hnd hwv h
     have : vAs = [] := List.length_eq_zero_iff.mp (by simpa using hl)
     subst this
-    exact ⟨[], e, rfl, fun _ _ => rfl, by simpa [storeStmts, chainSt] using h⟩
+    exact ⟨[], e, rfl, (by intro v hv; cases hv), fun _ _ => rfl, by simpa [storeStmts, chainSt] using h⟩
   | cons w ws ih =>
     intro i vAs rest e st blk o hl he hb hsz hbs hle hn hvB hnd hwv h
     cases vAs with
@@ -500,7 +508,7 @@ theorem storeStmts_run {vB b n : Nat} (ws : List Operand) :
       have hvA : vB ≠ vA := fun hh => hvB (by rw [hh]; exact List.mem_cons_self ..)
       have hwA : ∀ w' ∈ ws, ∀ y ∈ w'.ids, y ≠ vA := fun w' hw' y hy hh =>
         (hwv w' (List.mem_cons_of_mem _ hw') y hy).2 (by rw [hh]; exact List.mem_cons_self ..)
-      obtain ⟨vs'', e₁, hmap, henv, hexec⟩ := ih (i + 1) vAs rest (e.insert vA (.ptr b (32 * i)))
+      obtain ⟨vs'', e₁, hmap, hscs, henv, hexec⟩ := ih (i + 1) vAs rest (e.insert vA (.ptr b (32 * i)))
         (st.write (.at b (32 * i)) v.cells) (writeBlk (32 * i) v.cells blk) o hl
         (by rw [insert_get, ite_eq_right (Ne.symm hvA)]; exact he) (write_blk hb) hsz
         (by simp only [writeBlk, foldl_set_size]; exact hbs) (by omega) hn
@@ -511,8 +519,12 @@ theorem storeStmts_run {vB b n : Nat} (ws : List Operand) :
         (hwv w (List.mem_cons_self ..) y hy).2 (by rw [hh]; exact List.mem_cons_self ..)
       rw [evalOp_insert_ne e _ hwA'] at hw
       rw [mapM_evalOp_insert_ne e _ hwA] at hmap
-      refine ⟨v :: vs'', e₁, ?_, fun x hx => ?_, hexec⟩
+      refine ⟨v :: vs'', e₁, ?_, ?_, fun x hx => ?_, hexec⟩
       · simp [List.mapM_cons, hw, hmap]
+      · intro u hu
+        rcases List.mem_cons.mp hu with rfl | hu
+        · exact H.Val.isScalar_of_fits hfit
+        · exact hscs u hu
       · rw [henv x (fun hh => hx (List.mem_cons_of_mem _ hh)), insert_get,
           ite_eq_right (fun hh => hx (by rw [← hh]; exact List.mem_cons_self ..))]
 
@@ -521,8 +533,8 @@ theorem window_run {ws : List Operand} {vP vB vD : Nat} {vAs : List Nat} {rest :
     (hwv : ∀ w ∈ ws, ∀ x ∈ w.ids, x ≠ vP ∧ x ≠ vB ∧ x ∉ vAs)
     {e : HEnv} {st : H.State} {o : BOut H.Val H.State H.Outcome}
     (h : ExecBodyO (HLang c I) C e (winStmts ws vP vB vAs vD ++ rest) st o) :
-    ∃ vs' addr fresh e₁, ws.mapM (H.evalOp e) = some vs' ∧ H.AddrOk addr (ws.length * 32) ∧
-      fresh.length = ws.length * 32 ∧
+    ∃ vs' addr fresh e₁, ws.mapM (H.evalOp e) = some vs' ∧ (∀ v ∈ vs', v.isScalar = true) ∧
+      H.AddrOk addr (ws.length * 32) ∧ fresh.length = ws.length * 32 ∧
       e₁[vD]? = some (.int 256 (fromByteArrayBigEndian
         (KEC ((winSt st (ws.length * 32) addr fresh vs').bytes (.at st.blocks.size 0)
           (32 * ws.length))) % 2 ^ 256)) ∧
@@ -550,7 +562,7 @@ theorem window_run {ws : List Operand} {vP vB vD : Nat} {vAs : List Nat} {rest :
       rw [alloc_get?]; simp
     obtain ⟨v₀, hw₀, hfit₀, h3⟩ := exec_mstore (n := (ws'.length + 1) * 32) he₂ hblk rfl
       (by omega) h2
-    obtain ⟨vs'', e₃, hmap, henv, h4⟩ := storeStmts_run (b := st.blocks.size)
+    obtain ⟨vs'', e₃, hmap, hscs, henv, h4⟩ := storeStmts_run (b := st.blocks.size)
       (n := (ws'.length + 1) * 32) ws' 1 vAs _ _ _ _ _ (by omega) he₂ (write_blk hblk) rfl
       (by simp only [writeBlk, foldl_set_size]; simp [hf]) (by omega) hlt
       (fun hh => hnB hh) hndA
@@ -566,11 +578,15 @@ theorem window_run {ws : List Operand} {vP vB vD : Nat} {vAs : List Nat} {rest :
       hwB w (List.mem_cons_of_mem _ hw) y hy
     have hwP' : ∀ w ∈ ws', ∀ y ∈ w.ids, y ≠ vP := fun w hw y hy =>
       hwP w (List.mem_cons_of_mem _ hw) y hy
-    refine ⟨v₀ :: vs'', addr, fresh, _, ?_, ha, hf, ?_, ?_, h5⟩
+    refine ⟨v₀ :: vs'', addr, fresh, _, ?_, ?_, ha, hf, ?_, ?_, h5⟩
     · rw [mapM_evalOp_insert_ne _ _ hwB', mapM_evalOp_insert_ne _ _ hwP'] at hmap
       rw [evalOp_insert_ne _ _ (hwB w₀ (List.mem_cons_self ..)),
         evalOp_insert_ne _ _ (hwP w₀ (List.mem_cons_self ..))] at hw₀
       simp [List.mapM_cons, hw₀, hmap]
+    · intro u hu
+      rcases List.mem_cons.mp hu with rfl | hu
+      · exact H.Val.isScalar_of_fits hfit₀
+      · exact hscs u hu
     · simp
       rfl
     · intro x hxD hxP hxB hxA

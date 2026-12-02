@@ -84,7 +84,7 @@ def State.range (st : State) (a : Val) (len : Nat) : Option Range :=
     | .ptr b o => match st.blocks[b]? with
       | some blk => if o + len ≤ blk.size then some (.at b o) else none
       | none => none
-    | .int _ _ => none
+    | .int _ _ | .agg _ => none
 
 /-- The `len` cells of block `b` from offset `o`. -/
 def State.cellsAt (st : State) (b o len : Nat) : List MByte :=
@@ -124,6 +124,23 @@ def State.load (st : State) (b o : Nat) (ty : Ty) : Option Val :=
   | some (b', o'), .ptr _ | some (b', o'), .int 256 => some (.ptr b' o')
   | _, .int n => if w < 2 ^ n then some (.int n w) else none
   | _, _ => some (.int 256 w)
+
+/-- A typed load of type `ty` at block `b`, offset `o`, leaf by leaf (§3.4): a scalar leaf as
+    `State.load` loads it, a struct or array the values of its fields one after the other, from
+    the offset where the previous one ended (every leaf is 32 bytes and every alignment 1 or 32,
+    so the layout has no padding: `sizeOf`).  It gives the value and the bytes it spans; `none`
+    is `ub` (a narrow leaf with upper bits set, U2b) or, past `fuel` levels of nesting or for a
+    type that is not one of H's values, a type the caller checked (`Ty.hType`) away. -/
+def State.loadTy (structs : List (String × List Ty)) (st : State) (b : Nat) :
+    Nat → Nat → Ty → Option (Val × Nat)
+  | _, o, ty@(.int _) | _, o, ty@(.ptr _) => (st.load b o ty).map (·, 32)
+  | 0, _, _ => none
+  | fuel + 1, o, ty => do
+    let tys ← ty.fieldTys structs
+    let (vs, n) ← tys.foldlM (fun (acc : List Val × Nat) t => do
+      let (v, m) ← st.loadTy structs b fuel (o + acc.2) t
+      return (acc.1 ++ [v], acc.2 + m)) ([], 0)
+    return (.agg vs, n)
 
 /-- The bytes of a size, in Sonatina's EVM layout (`crates/ir/src/isa/evm.rs`): every scalar and
     pointer a word, a struct the sum of its fields, an array its length times its element's.

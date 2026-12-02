@@ -29,6 +29,12 @@ theorem forall₂_of_zip {α β : Type} {R : α → β → Prop} :
   | [], _ :: _, hl, _ => by simp at hl
   | _ :: _, [], hl, _ => by simp at hl
 
+theorem forall₂_fits_scalar :
+    ∀ {vs : List H.Val} {ts : List Ty}, List.Forall₂ (fun v t => v.fits t = true) vs ts →
+      vs.all H.Val.isScalar = true
+  | _, _, .nil => rfl
+  | _, _, .cons h hs => by simp [List.all_cons, H.Val.isScalar_of_fits h, forall₂_fits_scalar hs]
+
 /-- The values of a `return`, operand by operand. -/
 theorem ret_lists {envH : HEnv} {envM : Env} {vm : VM} {tyOf : Operand → Option Ty}
     (P : Operand → H.Val → Nat → Prop) :
@@ -79,10 +85,10 @@ theorem find_rel {bm : NatMap Nat} (k : Nat) :
 theorem table_lists {envH : HEnv} {envM : Env} {vm : VM} {bm : NatMap Nat} {word : H.Val → Nat} :
     ∀ (cases cases' : List (Operand × Nat)),
       (∀ x ∈ cases, ∀ o', mop vm x.1 = some o' → ∃ v m, evalOp envH x.1 = some v ∧
-        mval envM o' = some m ∧ word v = m) →
+        v.isScalar = true ∧ mval envM o' = some m ∧ word v = m) →
       cases.mapM (fun x => (mop vm x.1).bind fun a => (bm.find? x.2).bind fun b => some (a, b)) =
         some cases' →
-      ∃ valsH valsM, cases.mapM (fun x => (evalOp envH x.1).map (word ·, x.2)) = some valsH ∧
+      ∃ valsH valsM, cases.mapM (H.caseEval word envH) = some valsH ∧
         cases'.mapM (fun (x : Operand × Nat) => do return ((← evalInt envM x.1).2, x.2)) =
           pure valsM ∧
         List.Forall₂ (fun p q => p.1 = q.1 ∧ bm.find? p.2 = some q.2) valsH valsM ∧
@@ -97,10 +103,11 @@ theorem table_lists {envH : HEnv} {envM : Env} {vm : VM} {bm : NatMap Nat} {word
     obtain ⟨⟨o', b'⟩, hx, rest, hrest, rfl⟩ := h
     obtain ⟨o'', ho'', b'', hb'', hxe⟩ := hx
     cases hxe
-    obtain ⟨v, m, hv, hm, hw⟩ := hop x (List.mem_cons_self ..) o' ho''
+    obtain ⟨v, m, hv, hsc, hm, hw⟩ := hop x (List.mem_cons_self ..) o' ho''
     obtain ⟨valsH, valsM, e1, e2, e3, e4⟩ := table_lists cases rest
       (fun y hy => hop y (List.mem_cons_of_mem _ hy)) hrest
-    refine ⟨(word v, x.2) :: valsH, (m, b') :: valsM, by simp [List.mapM_cons, hv, e1], ?_,
+    refine ⟨(word v, x.2) :: valsH, (m, b') :: valsM,
+      by simp [List.mapM_cons, H.caseEval, H.scalarWord, hv, hsc, e1], ?_,
       .cons ⟨by simp [hw], hb''⟩ e3, fun p hp => ?_⟩
     · simp only [List.mapM_cons, mval_evalInt hm, e2, pure_bind]
     · rcases List.mem_cons.mp hp with rfl | hp
@@ -339,7 +346,8 @@ theorem FnUnp.topnd {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
     (hE : EnvRel (secS src r efp).z fn.F g hst envH envM (fn.live b b.body.length))
     {a : Operand} (ha : a ∈ b.term.skel.args) {ta : Ty} (ht : fn.c.tyOf a = some ta)
     (hval : Ty.value ta = true) {a' : Operand} (hm : mop fn.F.vm a = some a') :
-    ∃ v m, evalOp envH a = some v ∧ v.fits ta = true ∧ mval envM a' = some m ∧ m < W ∧
+    ∃ v m, (evalOp envH a = some v ∧ v.isScalar = true) ∧ v.fits ta = true ∧
+      mval envM a' = some m ∧ m < W ∧
       VRel g (secS src r efp).z (fn.F.dOp a) v m ∧ ValOk hst v ∧
       OrigOk g hst fn.F.R fn.F.fpf (origOf fn.F.O a) v := by
   have hdecl : fn.F.decls = fn.c.decls := by rw [U.hF, U.hc]; rfl
@@ -348,7 +356,7 @@ theorem FnUnp.topnd {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
     refine List.mem_append_left _ ?_
     unfold HTerm.uses varsOf
     exact List.mem_filterMap.mpr ⟨a, ha, by rw [hy]⟩) ht hm
-  exact ⟨v, m, h1, h2, h3, vrel_lt h4 h2 hval, h4, h5, h6⟩
+  exact ⟨v, m, ⟨h1, H.Val.isScalar_of_fits h2⟩, h2, h3, vrel_lt h4 h2 hval, h4, h5, h6⟩
 
 /-- The function's terminator conclusion, for block `b` with H terminator `t`. -/
 def TermGoal (I : Fe.EVM.Env) (S : SecFacts) (Dr : Derived) (fn : Fn) (b : HBlock) (t : HTerm)
@@ -407,7 +415,8 @@ theorem FnUnp.dataOk {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs
     (hta : (fn.c.tyOf a).any Ty.value = true) (htl : (fn.c.tyOf l).any Ty.value = true)
     (hlobs : (secS src r efp).z = true → fn.F.dOp l = false) {a' l' : Operand}
     (hma : mop fn.F.vm a = some a') (hml : mop fn.F.vm l = some l') :
-    ∃ x n ma ml, evalOp envH a = some x ∧ evalOp envH l = some n ∧ mval envM a' = some ma ∧
+    ∃ x n ma ml, (evalOp envH a = some x ∧ x.isScalar = true) ∧
+      (evalOp envH l = some n ∧ n.isScalar = true) ∧ mval envM a' = some ma ∧
       mval envM l' = some ml ∧ ma < W ∧ ml < W ∧ hst.word n = ml ∧
       ∀ rr, hst.range x ml = some rr → hst.bytes rr ml = w.memory.readWithPadding ma ml := by
   obtain ⟨ta, hta', hva⟩ := tyOf_any hta
@@ -537,14 +546,14 @@ theorem FnUnp.termBase {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be 
       obtain ⟨dbd, dblkd, hidd, hdbd, hstd, hedd⟩ := U.gotoOk hb hE (d := d)
         (by rw [ht]; simp [HTerm.succs, Term.succs]) hd'
       have hcase : ∀ x ∈ cases, ∀ o', mop fn.F.vm x.1 = some o' → ∃ v m, evalOp envH x.1 = some v ∧
-          mval envM o' = some m ∧ hst.word v = m := by
+          v.isScalar = true ∧ mval envM o' = some m ∧ hst.word v = m := by
         intro x hx o' ho'
         obtain ⟨tx, htx, hvx⟩ := tyOf_any (hc.2 x hx)
         have hxa : x.1 ∈ (Term.brTable sc (some d) cases).args := by
           simp only [Term.args]; exact List.mem_cons_of_mem _ (List.mem_map_of_mem hx)
         obtain ⟨v, m, hev, -, hmv, -, hvr, hvo, -⟩ := U.topnd hb hE (a := x.1)
           (by rw [ht]; exact hxa) htx hvx ho'
-        exact ⟨v, m, hev, hmv, vrel_exact hI hvr hvo fun hz =>
+        exact ⟨v, m, hev.1, hev.2, hmv, vrel_exact hI hvr hvo fun hz =>
           hobs hz x.1 hxa (by intro a' l'; simp) (by intro vs; simp)⟩
       obtain ⟨valsH, valsM, hvH, hvM, hrel, hmem⟩ := table_lists (word := hst.word) cases cases'
         hcase hcases'
@@ -632,8 +641,9 @@ theorem FnUnp.termBase {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be 
             exact this.1.1
           obtain ⟨v, m, hev, hfit, hmv, -, hvr, hvo, hor⟩ := U.topnd hb hE (a := a)
             (by rw [ht]; simpa [HTerm.skel, Term.args] using ha) hta hval hma
-          refine ⟨v, m, hev, hmv, hfit, ?_, hvo, ?_⟩
+          refine ⟨v, m, hev.1, hmv, hfit, ?_, hvo, ?_⟩
           · cases v with
+            | agg _ => agg_absurd
             | int => exact hvr
             | ptr b' o' =>
               exact ⟨hvr.1, fun hz => U.derRet hS hz hb ht ha (by rw [← U.dOp]; exact hvr.2 hz)⟩
@@ -647,7 +657,7 @@ theorem FnUnp.termBase {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be 
             · cases h0)
       simp only [runTerm, mapM_evalOperand hmws, pure_bind, Fe.M.exec_pure, Option.some.injEq] at hres
       subst hres
-      refine Or.inr (Or.inr ⟨_, w, valsH, rfl, by simp [stepTerm, hvals], hI, ?_, hfits⟩)
+      refine Or.inr (Or.inr ⟨_, w, valsH, rfl, by simp [stepTerm, hvals, forall₂_fits_scalar hfits], hI, ?_, hfits⟩)
       rw [List.forall₂_map_right_iff]
       exact hrel.imp fun v m ⟨_, _, h1, h2, h3⟩ => ⟨m, rfl, h1, h2, h3⟩
     · cases hmt

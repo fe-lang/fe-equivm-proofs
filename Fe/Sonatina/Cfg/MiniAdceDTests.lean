@@ -29,5 +29,20 @@ theorem rmD_example : RmSpecD output input where
     have : d = (2, .int 8) := by simpa [hSyn, trunc] using hd
     subst this
     simp [Defines, hSyn, output, func, blk, add] at hdef
+  scalar := by
+    intro b hb s hs _ a n hi w hw
+    simp only [input, func, blk, List.mem_cons, List.not_mem_nil, or_false] at hb
+    rcases hb with rfl | rfl
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hs
+      subst hs
+      simp [add] at hi
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hs
+      subst hs
+      simp only [trunc, HInst.truncNuw.injEq] at hi
+      obtain ⟨rfl, -⟩ := hi
+      have : w = 1 := by simpa [v] using hw.symm
+      subst this
+      exact ⟨.int 256, by simp [HFunc.Decl, HFunc.decls, H.Parse.declTypes, input, func, blk, add, i256],
+        by decide⟩
 
 end Fe.Sonatina.Cfg.MiniAdceDTests

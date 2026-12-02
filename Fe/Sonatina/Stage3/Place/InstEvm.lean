@@ -53,21 +53,24 @@ theorem foldlM_bindV {vm vm' : VM} :
 
 theorem args_rel {vm : VM} {envH : HEnv} {envM : Env} {st : H.State} :
     ∀ {args args' : List Operand}, args.mapM (mop vm) = some args' →
-    (∀ a ∈ args, ∀ a', mop vm a = some a' → ∃ v m, evalOp envH a = some v ∧
+    (∀ a ∈ args, ∀ a', mop vm a = some a' → ∃ v m, evalOp envH a = some v ∧ v.isScalar = true ∧
       mval envM a' = some m ∧ st.word v = m) →
     ∃ vs mws, args.mapM (evalOp envH) = some vs ∧
       List.Forall₂ (fun a' m => mval envM a' = some m) args' mws ∧
-      vs.map st.uword = mws.map Ethereum.UInt256.ofNat ∧ vs.length = args.length
+      vs.map st.uword = mws.map Ethereum.UInt256.ofNat ∧ vs.length = args.length ∧
+      vs.all H.Val.isScalar = true
   | [], args', h, _ => by
     simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
-    subst h; exact ⟨[], [], rfl, .nil, rfl, rfl⟩
+    subst h; exact ⟨[], [], rfl, .nil, rfl, rfl, rfl⟩
   | a :: as, args', h, hok => by
     simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq] at h
     obtain ⟨a', ha', as', has', rfl⟩ := h
-    obtain ⟨v, m, hv, hm, hw⟩ := hok a (List.mem_cons_self ..) a' ha'
-    obtain ⟨vs, mws, hvs, hf, hmap, hl⟩ := args_rel has' (fun b hb => hok b (List.mem_cons_of_mem _ hb))
-    refine ⟨v :: vs, m :: mws, by simp [List.mapM_cons, hv, hvs], .cons hm hf, ?_, by simp [hl]⟩
+    obtain ⟨v, m, hv, hsc, hm, hw⟩ := hok a (List.mem_cons_self ..) a' ha'
+    obtain ⟨vs, mws, hvs, hf, hmap, hl, hall⟩ :=
+      args_rel has' (fun b hb => hok b (List.mem_cons_of_mem _ hb))
+    refine ⟨v :: vs, m :: mws, by simp [List.mapM_cons, hv, hvs], .cons hm hf, ?_, by simp [hl],
+      by simp [hsc, hall]⟩
     simp [State.uword, hw, hmap]
 
 theorem len1 {α : Type} {l : List α} (h : l.length = 1) : ∃ a, l = [a] := by
@@ -94,8 +97,8 @@ theorem stepOk_st1 {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} {g
     (hm : (F.vm.find? x).bind (mval envM') = some m) (hv : VRel g S.z (F.D x) v m)
     (hok : ValOk hst' v) (horig : OrigOk g hst' F.R F.fpf (origOf F.O (.var x)) v) :
     StepOk P I S F g hst envH s L' (.ok (envM', w')) := by
-  have hb : bindVals envH s.dsts [v] = some (envH.insert x v) := by
-    simp [bindVals, hd, hfit]
+  have hb : bindVals P.module.structs envH s.dsts [v] = some (envH.insert x v) := by
+    simp [bindVals, hd, H.Val.fitsIn_of_fits hfit]
   have hdefs : s.defs = [x] := by simp [HStmt.defs, hd]
   have hdt : F.decls.find? x = some tx := hA.dsts (x, tx) (by simp [hd])
   have hbs : ∀ b, hst'.bsize b = hst.bsize b := fun b => by simp [State.bsize, hbl]
@@ -134,13 +137,13 @@ theorem inst_evmFree {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {
   obtain ⟨⟨⟨⟨_, hnA⟩, hnR⟩, hdw⟩, harg⟩ := hc
   have hargs : s.inst.args = args := by simp [hi, HInst.args, HInst.skel, Inst.args]
   have hno : nonObserving Dr k s = [] := by simp [nonObserving, hi, addrPos_memFree hfree]
-  obtain ⟨vs, mws, hvs, hmws, hmap, hvl⟩ := args_rel (st := hst) (envH := envH) (envM := envM)
-    hargs' (fun a ha a' ha' => by
+  obtain ⟨vs, mws, hvs, hmws, hmap, hvl, hvsc⟩ := args_rel (st := hst) (envH := envH)
+    (envM := envM) hargs' (fun a ha a' ha' => by
       obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp ha
       obtain ⟨t, ht, hvt⟩ := tyOf_any (harg a ha)
-      obtain ⟨v, m, hv, _, hm, hw, _⟩ := opnd_word hI hE hA (i := j) (by rw [hargs]; exact hj)
+      obtain ⟨v, m, hv, hfv, hm, hw, _⟩ := opnd_word hI hE hA (i := j) (by rw [hargs]; exact hj)
         (by rw [hno]; simp) ht ha' hvt
-      exact ⟨v, m, hv, hm, hw⟩)
+      exact ⟨v, m, hv, H.Val.isScalar_of_fits hfv, hm, hw⟩)
   have hR1 := arity_memFree hfree har
   refine ⟨[_], hms, rfl, fun O res hres => ?_⟩
   rw [runBodyO_plain O cM envM _ (by simp)] at hres
@@ -151,7 +154,7 @@ theorem inst_evmFree {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {
   have hstepE : ∀ e, ((op.run (vs.map hst.uword)).exec I w = some (.error e)) →
       stepInst P.ctx I envH hst s.inst = .exit e := fun e he => by
     simp only [stepInst, hi, hvs, evmH, har, Option.map_some, hvl, hnA, bne_self_eq_false,
-      Bool.false_eq_true, if_false, hfree, if_true, liftFe, hon, he, withMemory]
+      Bool.false_eq_true, if_false, hfree, if_true, hvsc, liftFe, hon, he, withMemory]
   cases hrun : (op.run (vs.map hst.uword)).exec I w with
   | none => rw [hrun] at hres; cases hres
   | some r =>
@@ -186,7 +189,7 @@ theorem inst_evmFree {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {
           | .int b n => H.Val.int b n
           | .agg _ => H.Val.int 0 0) { hst with world := { w' with memory := hst.world.memory } } := by
         simp only [stepInst, hi, hvs, evmH, har, Option.map_some, hvl, hnA, bne_self_eq_false,
-          Bool.false_eq_true, if_false, hfree, if_true, liftFe, hon, hrun, withMemory, hvsH]
+          Bool.false_eq_true, if_false, hfree, if_true, hvsc, liftFe, hon, hrun, withMemory, hvsH]
       rcases Nat.le_one_iff_eq_zero_or_eq_one.mp (hnR ▸ hR1) with h0 | h1
       · have hd : s.dsts = [] := List.eq_nil_of_length_eq_zero h0
         have hds' : ds' = [] := List.eq_nil_of_length_eq_zero (by omega)

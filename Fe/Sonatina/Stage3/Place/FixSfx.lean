@@ -269,9 +269,11 @@ theorem SR.envRel (hR : SR S fn kt base n t b j L g hst w envH envM) {l : List N
   obtain ⟨v, m, h1, h2, h3, h4, h5, h6⟩ := hR.vals x hx
   refine ⟨v, m, h1, h2, h3, h4, ?_, ?_⟩
   · cases v with
+    | agg _ => agg_absurd
     | int => trivial
     | ptr bb o => exact ⟨by rw [vSt_size]; exact h5.1, h5.2⟩
   · cases v with
+    | agg _ => agg_absurd
     | int => trivial
     | ptr bb o =>
       exact Or.inr ⟨⟨h5.1, h6 bb o rfl⟩, Or.inr ⟨origOf_vO_mem (hl x hx), fun _ h => by cases h⟩⟩
@@ -330,10 +332,13 @@ theorem mustStep_ptr {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State
     split at h
     · next x is hx _ =>
       obtain ⟨o, rfl⟩ := km b' hm x hx
+      simp only [H.Val.isScalar, Bool.true_and] at h
       split at h
-      · simp only [IRes.ok.injEq] at h
-        obtain ⟨rfl, -⟩ := h
-        intro v hv; simp at hv; subst hv; exact ⟨_, rfl⟩
+      · split at h
+        · simp only [IRes.ok.injEq] at h
+          obtain ⟨rfl, -⟩ := h
+          intro v hv; simp at hv; subst hv; exact ⟨_, rfl⟩
+        · cases h
       · cases h
     · cases h
   · next a b' hi =>
@@ -343,9 +348,16 @@ theorem mustStep_ptr {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State
     | none => simp [ea] at h
     | some x =>
       cases eb : evalOp env b' with
-      | none => simp [ea, eb] at h
+      | none => (simp [ea, eb] at h) <;> (split at h <;> simp at h)
       | some y =>
         simp only [ea, eb] at h
+        by_cases hxs : x.isScalar = true
+        swap
+        · simp [hxs] at h
+        by_cases hys : y.isScalar = true
+        swap
+        · simp [hxs, hys] at h
+        simp only [hxs, hys, ↓reduceIte] at h
         split at h
         · next v hv =>
           simp only [IRes.ok.injEq] at h
@@ -356,6 +368,7 @@ theorem mustStep_ptr {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State
           · obtain ⟨o, rfl⟩ := km a h1 x ea
             have hy := ki b' h2 y eb
             cases y with
+            | agg _ => agg_absurd
             | ptr => exact absurd rfl (hy _ _)
             | int bits k =>
               unfold binVal at hv
@@ -366,6 +379,7 @@ theorem mustStep_ptr {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State
           · obtain ⟨o, rfl⟩ := km b' h1 y eb
             have hx := ki a h2 x ea
             cases x with
+            | agg _ => agg_absurd
             | ptr => exact absurd rfl (hx _ _)
             | int bits k =>
               unfold binVal at hv
@@ -382,9 +396,16 @@ theorem mustStep_ptr {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State
     | none => simp [ea] at h
     | some x =>
       cases eb : evalOp env b' with
-      | none => simp [ea, eb] at h
+      | none => (simp [ea, eb] at h) <;> (split at h <;> simp at h)
       | some y =>
         simp only [ea, eb] at h
+        by_cases hxs : x.isScalar = true
+        swap
+        · simp [hxs] at h
+        by_cases hys : y.isScalar = true
+        swap
+        · simp [hxs, hys] at h
+        simp only [hxs, hys, ↓reduceIte] at h
         split at h
         · next v hv =>
           simp only [IRes.ok.injEq] at h
@@ -393,6 +414,7 @@ theorem mustStep_ptr {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State
           obtain ⟨o, rfl⟩ := km a hm.1 x ea
           have hy := ki b' hm.2 y eb
           cases y with
+          | agg _ => agg_absurd
           | ptr => exact absurd rfl (hy _ _)
           | int bits k =>
             unfold binVal at hv
@@ -409,6 +431,10 @@ theorem mustStep_ptr {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State
     | none => simp [ea] at h
     | some x =>
       simp only [ea] at h
+      by_cases hxs : x.isScalar = true
+      swap
+      · simp [hxs] at h
+      simp only [hxs, ↓reduceIte] at h
       split at h
       · next v hv =>
         simp only [IRes.ok.injEq] at h
@@ -426,7 +452,11 @@ theorem mustStep_ptr {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State
     cases ea : evalOp env a with
     | none => simp [ea] at h
     | some x =>
-      simp only [ea, IRes.ok.injEq] at h
+      simp only [ea] at h
+      by_cases hxs : x.isScalar = true
+      swap
+      · simp [hxs] at h
+      simp only [hxs, ↓reduceIte, IRes.ok.injEq] at h
       obtain ⟨rfl, -⟩ := h
       intro v hv; simp at hv; subst hv
       exact km a hm _ ea

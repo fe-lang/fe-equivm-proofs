@@ -95,19 +95,22 @@ open Ethereum Ethereum.EVM Fe Fe.EVM Fe.Sonatina
 /-- The context of a section's instructions. -/
 def HSection.ctx (s : HSection) : Ctx := ⟨(s.symbols.lookup ·), s.module.structs⟩
 
-/-- Bind each value to its id, if each is of the id's declared type (I10). -/
-def bindVals (env : HEnv) (dsts : List (Nat × Ty)) (vals : List Val) : Option HEnv :=
-  if dsts.length == vals.length && (dsts.zip vals).all (fun (d, v) => v.fits d.2) then
+/-- Bind each value to its id, if each is of the id's declared type (I10), in the module whose
+    struct types are `structs` (`Val.fitsIn`). -/
+def bindVals (structs : List (String × List Ty)) (env : HEnv) (dsts : List (Nat × Ty))
+    (vals : List Val) : Option HEnv :=
+  if dsts.length == vals.length && (dsts.zip vals).all (fun (d, v) => v.fitsIn structs d.2) then
     some ((dsts.zip vals).foldl (fun env (d, v) => env.insert d.1 v) env)
   else none
 
 /-- Enter block `b` from block `prev`: each phi takes, at once, its operand for `prev`. -/
-def enter (env : HEnv) (prev : Option Nat) (b : HBlock) : Option HEnv := do
+def enter (structs : List (String × List Ty)) (env : HEnv) (prev : Option Nat) (b : HBlock) :
+    Option HEnv := do
   let vals ← b.phis.mapM fun phi => do
     let p ← prev
     let (o, _) ← phi.incoming.find? (·.2 == p)
     evalOp env o
-  bindVals env (b.phis.map fun phi => (phi.dst, phi.ty)) vals
+  bindVals structs env (b.phis.map fun phi => (phi.dst, phi.ty)) vals
 
 /-- How a run of statements ends: it goes on, in an environment and a state, or halts. -/
 inductive BOut where
@@ -128,7 +131,7 @@ inductive ExecBody (P : HSection) (I : ExecutionEnv) :
   | step {env env' : HEnv} {s : HStmt} {rest : List HStmt} {st st' : State} {vals : List Val}
       {o : BOut}
       (hi : stepInst P.ctx I env st s.inst = .ok vals st')
-      (hb : bindVals env s.dsts vals = some env')
+      (hb : bindVals P.module.structs env s.dsts vals = some env')
       (hr : ExecBody P I env' rest st' o) :
       ExecBody P I env (s :: rest) st o
   | exit {env : HEnv} {s : HStmt} {rest : List HStmt} {st : State} {e : Exit World}
@@ -144,7 +147,7 @@ inductive ExecBody (P : HSection) (I : ExecutionEnv) :
       (hs : s.inst = .base (.alloca ty))
       (hn : sizeOf P.module.structs sizeFuel ty = some n)
       (ha : AddrOk addr n) (hf : fresh.length = n)
-      (hb : bindVals env s.dsts [.ptr st.blocks.size 0] = some env')
+      (hb : bindVals P.module.structs env s.dsts [.ptr st.blocks.size 0] = some env')
       (hr : ExecBody P I env' rest (st.alloc .alloca n addr fresh) o) :
       ExecBody P I env (s :: rest) st o
   /-- `evm_malloc n` within the budget: a block of `n` bytes, chosen as for `alloca`, and the
@@ -154,7 +157,7 @@ inductive ExecBody (P : HSection) (I : ExecutionEnv) :
       (hs : s.inst = .base (.malloc a)) (hv : evalOp env a = some v)
       (hbud : st.heapReq + align32 (st.word v) < heapBudget)
       (ha : AddrOk addr (st.word v)) (hf : fresh.length = st.word v)
-      (hb : bindVals env s.dsts [.ptr st.blocks.size 0] = some env')
+      (hb : bindVals P.module.structs env s.dsts [.ptr st.blocks.size 0] = some env')
       (hr : ExecBody P I env' rest
         { st.alloc .malloc (st.word v) addr fresh with
           heapReq := st.heapReq + align32 (st.word v) } o) :
@@ -168,7 +171,7 @@ inductive ExecBody (P : HSection) (I : ExecutionEnv) :
       {args : List Operand} {vs vals : List Val} {o : BOut}
       (hs : s.inst = .base (.call callee args)) (ha : args.mapM (evalOp env) = some vs)
       (hc : ExecFunc P I callee vs st (.ret vals st'))
-      (hb : bindVals env s.dsts vals = some env')
+      (hb : bindVals P.module.structs env s.dsts vals = some env')
       (hr : ExecBody P I env' rest st' o) :
       ExecBody P I env (s :: rest) st o
   | callHalt {env : HEnv} {s : HStmt} {rest : List HStmt} {st : State} {callee : String}
@@ -182,26 +185,26 @@ inductive ExecBlocks (P : HSection) (I : ExecutionEnv) :
     HFunc → HEnv → Option Nat → Nat → State → FOut → Prop
   | goto {f : HFunc} {env env₁ env₂ : HEnv} {prev : Option Nat} {id dest : Nat} {st st₂ : State}
       {b : HBlock} {o : FOut}
-      (hb : f.block? id = some b) (he : enter env prev b = some env₁)
+      (hb : f.block? id = some b) (he : enter P.module.structs env prev b = some env₁)
       (hbody : ExecBody P I env₁ b.body st (.cont env₂ st₂))
       (ht : stepTerm I env₂ st₂ b.term = .goto dest)
       (hr : ExecBlocks P I f env₂ (some id) dest st₂ o) :
       ExecBlocks P I f env prev id st o
   | ret {f : HFunc} {env env₁ env₂ : HEnv} {prev : Option Nat} {id : Nat} {st st₂ : State}
       {b : HBlock} {vals : List Val}
-      (hb : f.block? id = some b) (he : enter env prev b = some env₁)
+      (hb : f.block? id = some b) (he : enter P.module.structs env prev b = some env₁)
       (hbody : ExecBody P I env₁ b.body st (.cont env₂ st₂))
       (ht : stepTerm I env₂ st₂ b.term = .ret vals) :
       ExecBlocks P I f env prev id st (.ret vals st₂)
   | halt {f : HFunc} {env env₁ env₂ : HEnv} {prev : Option Nat} {id : Nat} {st st₂ : State}
       {b : HBlock} {o : Outcome}
-      (hb : f.block? id = some b) (he : enter env prev b = some env₁)
+      (hb : f.block? id = some b) (he : enter P.module.structs env prev b = some env₁)
       (hbody : ExecBody P I env₁ b.body st (.cont env₂ st₂))
       (ht : stepTerm I env₂ st₂ b.term = .halt o) :
       ExecBlocks P I f env prev id st (.halt o)
   | bodyHalt {f : HFunc} {env env₁ : HEnv} {prev : Option Nat} {id : Nat} {st : State}
       {b : HBlock} {o : Outcome}
-      (hb : f.block? id = some b) (he : enter env prev b = some env₁)
+      (hb : f.block? id = some b) (he : enter P.module.structs env prev b = some env₁)
       (hbody : ExecBody P I env₁ b.body st (.halt o)) :
       ExecBlocks P I f env prev id st (.halt o)
 
@@ -210,7 +213,7 @@ inductive ExecFunc (P : HSection) (I : ExecutionEnv) : String → List Val → S
   | mk {name : String} {args : List Val} {st : State} {f : HFunc} {e : HBlock} {env : HEnv}
       {o : FOut}
       (hf : P.module.func? name = some f) (he : f.blocks.head? = some e)
-      (hp : bindVals {} f.params args = some env)
+      (hp : bindVals P.module.structs {} f.params args = some env)
       (hr : ExecBlocks P I f env none e.id st o) :
       ExecFunc P I name args st o
 

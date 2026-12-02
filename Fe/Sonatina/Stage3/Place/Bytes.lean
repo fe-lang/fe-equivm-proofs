@@ -58,10 +58,10 @@ theorem inst_bytesImm {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} 
     obtain ⟨vm1, ⟨hx, -⟩, rfl, rfl, rfl, rfl⟩ := h
     simp only [Bool.and_eq_true] at hc
     obtain ⟨⟨hwx, hta⟩, -⟩ := hc
-    obtain ⟨va, ma, hva, -, -, -, -, -, -⟩ := evm_arg hI hE hA (i := 0) (by rw [hargs]; rfl) hta ha'
+    obtain ⟨va, ma, ⟨hva, hvsc⟩, -, -, -, -, -, -⟩ := evm_arg hI hE hA (i := 0) (by rw [hargs]; rfl) hta ha'
     have hA' : At S F c Dr k s callee? L L' [] := hA
     refine ⟨[], rfl, rfl, templ_alias hI hE hA' hd hx (by simp [mval, imm]) (v := .int 256 0)
-      (by simp only [stepInst, hi, hva]; simp [evalOp, H.State.word, H.Val.word]) (fits_word hwx (by unfold W; norm_num))
+      (by simp only [stepInst, hi, hva]; simp [evalOp, H.State.word, H.Val.word, hvsc, show (H.Val.int bits 0).isScalar = true from rfl]) (fits_word hwx (by unfold W; norm_num))
       rfl trivial trivial⟩
   | succ n =>
     simp only [stmt, hi, hd, bindV, Option.bind_eq_bind, Option.bind_eq_some_iff,
@@ -70,7 +70,7 @@ theorem inst_bytesImm {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} 
     obtain ⟨hc, a', ha', h⟩ := h
     simp only [Bool.and_eq_true] at hc
     obtain ⟨⟨hwx, hta⟩, -⟩ := hc
-    obtain ⟨va, ma, hva, hma, hla, hra, -, hga, -⟩ :=
+    obtain ⟨va, ma, ⟨hva, hvsc⟩, hma, hla, hra, -, hga, -⟩ :=
       evm_arg hI hE hA (i := 0) (by rw [hargs]; rfl) hta ha'
     have hwn : ∀ st : H.State, st.word (.int bits (n + 1)) = n + 1 := fun _ => rfl
     by_cases h32 : 32 < n + 1
@@ -85,14 +85,14 @@ theorem inst_bytesImm {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} 
         · assumption
         · cases hvm1
       exact ⟨[_], take1_some hr, rfl, templ_ub _ (by
-        simp only [stepInst, hi, hva]; simp [evalOp, hwn, h32])⟩
+        simp only [stepInst, hi, hva]; simp [evalOp, hwn, h32, hvsc, show (H.Val.int bits (n + 1)).isScalar = true from rfl])⟩
     have hstep : ∀ rg, hst.range va (n + 1) = some rg → stepInst P.ctx I envH hst s.inst =
         .ok [.int 256 (Ethereum.fromByteArrayBigEndian (hst.bytes rg (n + 1)))] hst := by
       intro rg hrg
-      simp only [stepInst, hi, hva]; simp [evalOp, hwn, h32, hrg]
+      simp only [stepInst, hi, hva]; simp [evalOp, hwn, h32, hrg, hvsc, show (H.Val.int bits (n + 1)).isScalar = true from rfl]
     have hstepN : hst.range va (n + 1) = none → stepInst P.ctx I envH hst s.inst = .ub := by
       intro hrg
-      simp only [stepInst, hi, hva]; simp [evalOp, hwn, h32, hrg]
+      simp only [stepInst, hi, hva]; simp [evalOp, hwn, h32, hrg, hvsc, show (H.Val.int bits (n + 1)).isScalar = true from rfl]
     by_cases h32' : 32 ≤ n + 1
     · have hn32 : n + 1 = 32 := by omega
       rw [if_pos h32'] at h
@@ -275,9 +275,9 @@ theorem inst_bytesDyn {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} 
     · exact absurd rfl hbj
   intro O g hst w envH envM hI hE res hres
   have hargs : s.inst.args = [a, .var y] := by rw [hi]; rfl
-  obtain ⟨va, ma, hva, hma, hla, hra, -, hga, -⟩ :=
+  obtain ⟨va, ma, ⟨hva, hvsc⟩, hma, hla, hra, -, hga, -⟩ :=
     evm_arg hI hE hA (i := 0) (by rw [hargs]; rfl) hta ha'
-  obtain ⟨vl, ml, hvl, hml, hll, -, -, -, hwl⟩ :=
+  obtain ⟨vl, ml, ⟨hvl, hvlsc⟩, hml, hll, -, -, -, hwl⟩ :=
     evm_arg hI hE hA (i := 1) (by rw [hargs]; rfl) htl hl'
   have hwl := hwl (by simp [nonObserving, hi, isZeroImm])
   have hφd : jb.phis.map (fun p => (p.dst, p.ty)) = [(φ.dst, .int 256)] := by
@@ -287,7 +287,7 @@ theorem inst_bytesDyn {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} 
       .ok [.int 256 0] hst else match hst.range va ml with
         | some r => .ok [.int 256 (Ethereum.fromByteArrayBigEndian (hst.bytes r ml))] hst
         | none => .ub) := by
-    simp only [stepInst, hi, hva, hvl, hwl]; rfl
+    simp only [stepInst, hi, hva, hvl, hwl, hvsc, hvlsc, Bool.and_self, ↓reduceIte]; rfl
   unfold diaRun at hres
   simp only [runBodyO, pure_bind, mval_evalInt hml] at hres
   by_cases h0 : ml = 0

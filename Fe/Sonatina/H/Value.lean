@@ -30,18 +30,63 @@ inductive Val where
   /-- A pointer with origin block `b`, at offset `off < 2 ^ 256` from the block's address
       word. -/
   | ptr (b off : Nat)
-  deriving Repr, DecidableEq, Inhabited
+  /-- A struct or array: all its fields or elements, in order (V3). -/
+  | agg (fields : List Val)
+  deriving Repr, Inhabited
+
+-- `deriving DecidableEq` does not handle a nested inductive type, and a derived `BEq` on one is
+-- `partial`, so opaque to the kernel (as for `GInit`, `Global.lean`): the decision procedure is
+-- written out, and structural, so the kernel evaluates it.
+mutual
+def Val.decEq : (a b : Val) → Decidable (a = b)
+  | .int b₁ v₁, .int b₂ v₂ =>
+    if h : b₁ = b₂ ∧ v₁ = v₂ then isTrue (by obtain ⟨rfl, rfl⟩ := h; rfl)
+    else isFalse (fun e => h (by cases e; exact ⟨rfl, rfl⟩))
+  | .ptr b₁ o₁, .ptr b₂ o₂ =>
+    if h : b₁ = b₂ ∧ o₁ = o₂ then isTrue (by obtain ⟨rfl, rfl⟩ := h; rfl)
+    else isFalse (fun e => h (by cases e; exact ⟨rfl, rfl⟩))
+  | .agg as, .agg bs =>
+    match Val.decEqList as bs with
+    | isTrue h => isTrue (h ▸ rfl)
+    | isFalse h => isFalse (fun e => h (Val.agg.inj e))
+  | .int .., .ptr .. | .int .., .agg _ | .ptr .., .int .. | .ptr .., .agg _
+  | .agg _, .int .. | .agg _, .ptr .. => isFalse (fun e => Val.noConfusion e)
+
+def Val.decEqList : (as bs : List Val) → Decidable (as = bs)
+  | [], [] => isTrue rfl
+  | [], _ :: _ => isFalse nofun
+  | _ :: _, [] => isFalse nofun
+  | a :: as, b :: bs =>
+    match Val.decEq a b with
+    | isTrue h =>
+      match Val.decEqList as bs with
+      | isTrue h' => isTrue (h ▸ h' ▸ rfl)
+      | isFalse h' => isFalse (fun e => h' (List.cons.inj e).2)
+    | isFalse h => isFalse (fun e => h (List.cons.inj e).1)
+end
+
+instance : DecidableEq Val := Val.decEq
+
+/-- The value is an integer or a pointer, not an aggregate.  Every instruction that computes on
+    words (the scalar instructions and the terminators that read an operand's word) is stuck on
+    an aggregate operand: this is its guard, not `Val.bits`, which an aggregate has no use for. -/
+def Val.isScalar : Val → Bool
+  | .agg _ => false
+  | _ => true
 
 /-- The word a value denotes, given each block's address word: an integer's value, and a
-    pointer's `(addr b + o) mod 2 ^ 256` (§3.2). -/
+    pointer's `(addr b + o) mod 2 ^ 256` (§3.2).  An aggregate has none (no instruction asks). -/
 def Val.word (addr : Nat → Nat) : Val → Nat
   | .int _ v => v
   | .ptr b o => (addr b + o) % 2 ^ 256
+  | .agg _ => 0
 
-/-- The bits a value has as an operand: an integer's width; a pointer is a word (§3.2). -/
+/-- The bits a value has as an operand: an integer's width; a pointer is a word (§3.2).  An
+    aggregate has none. -/
 def Val.bits : Val → Nat
   | .int bits _ => bits
   | .ptr _ _ => 256
+  | .agg _ => 0
 
 /-- The integer widths of Sonatina's types. -/
 def widths : List Nat := [1, 8, 16, 32, 64, 128, 256]
@@ -64,6 +109,75 @@ def Val.fits : Val → Ty → Bool
   | .ptr _ o, .ptr _ => decide (o < 2 ^ 256)
   | _, _ => false
 
+/-- The types of the fields of an aggregate type: a struct's, from the module's struct table, or
+    an array's `len` copies of its element type.  `none` for a scalar, and for a struct the table
+    does not declare. -/
+def _root_.Fe.Sonatina.Ty.fieldTys (structs : List (String × List Ty)) : Ty → Option (List Ty)
+  | .struct name => structs.lookup name
+  | .array elem len => some (List.replicate len elem)
+  | _ => none
+
+mutual
+/-- The value is of type `ty`, in the module whose struct types are `structs`: `Val.fits` for an
+    integer or a pointer, and an aggregate has as many fields as its type, each of the type at
+    its place.  An aggregate fits no scalar type, and a scalar fits no aggregate type. -/
+def Val.fitsIn (structs : List (String × List Ty)) : Val → Ty → Bool
+  | .int bits v, .int n => bits == n && decide (v < 2 ^ n)
+  | .int bits v, .ptr _ => bits == 256 && decide (v < 2 ^ 256)
+  | .ptr _ o, .int n => n == 256 && decide (o < 2 ^ 256)
+  | .ptr _ o, .ptr _ => decide (o < 2 ^ 256)
+  | .agg fs, ty => match ty.fieldTys structs with
+    | some tys => Val.fitsEach structs fs tys
+    | none => false
+  | _, _ => false
+
+/-- Each value is of the type at its place; as many values as types. -/
+def Val.fitsEach (structs : List (String × List Ty)) : List Val → List Ty → Bool
+  | [], [] => true
+  | v :: vs, t :: ts => v.fitsIn structs t && Val.fitsEach structs vs ts
+  | _, _ => false
+end
+
+/-- A value that fits a scalar type in the sense of `Val.fits` fits it in the module's. -/
+theorem Val.fitsIn_of_fits {structs : List (String × List Ty)} {v : Val} {ty : Ty}
+    (h : v.fits ty = true) : v.fitsIn structs ty = true := by
+  cases v <;> cases ty <;> simp_all [Val.fits, Val.fitsIn]
+
+/-- On a scalar value, `fitsIn` is `fits`. -/
+theorem Val.fitsIn_eq_fits_of_scalar {structs : List (String × List Ty)} {v : Val}
+    (h : v.isScalar = true) (ty : Ty) : v.fitsIn structs ty = v.fits ty := by
+  cases v <;> cases ty <;> simp_all [Val.fits, Val.fitsIn, Val.isScalar]
+
+/-- At a scalar type, `fitsIn` is `fits`. -/
+theorem Val.fitsIn_eq_fits_of_value {structs : List (String × List Ty)} {ty : Ty}
+    (h : Ty.value ty = true) (v : Val) : v.fitsIn structs ty = v.fits ty := by
+  cases v <;> cases ty <;> simp_all [Val.fits, Val.fitsIn, Ty.value, Ty.fieldTys]
+
+/-- A value that fits a scalar type is a scalar. -/
+theorem Val.isScalar_of_fits {v : Val} {ty : Ty} (h : v.fits ty = true) : v.isScalar = true := by
+  cases v <;> simp_all [Val.fits, Val.isScalar]
+
+/-- The types a value of H may have (§3.2): a scalar, or a struct or array all of whose leaves
+    are scalars (no `unit`, reference or undeclared struct), within `fuel` levels of nesting. -/
+def Ty.hType (structs : List (String × List Ty)) : Nat → Ty → Bool
+  | _, .int n => widths.contains n
+  | _, .ptr _ => true
+  | 0, _ => false
+  | fuel + 1, ty => match ty.fieldTys structs with
+    | some tys => tys.all fun t => Ty.hType structs fuel t
+    | none => false
+
+/-- The zero of a type of H's values (`zero.T`): an integer's `0`, the zero word at a pointer type
+    (`zero.*T` is `int 256 0`, so an access through it is `ub`, `memzero`'s bytes), and an
+    aggregate of the zeros of its fields.  `none` for a type that is not one of H's values. -/
+def Val.zeroOf (structs : List (String × List Ty)) : Nat → Ty → Option Val
+  | _, .int n => if widths.contains n then some (.int n 0) else none
+  | _, .ptr _ => some (.int 256 0)
+  | 0, _ => none
+  | fuel + 1, ty => do
+    let tys ← ty.fieldTys structs
+    return .agg (← tys.mapM fun t => Val.zeroOf structs fuel t)
+
 /-- A memory cell (§3.4): a byte, or byte `i` (big-endian) of the pointer `ptr b o` a typed
     store wrote.  Its value is byte `i` of the pointer's word. -/
 inductive MByte where
@@ -79,11 +193,21 @@ def MByte.val (addr : Nat → Nat) : MByte → UInt8
   | .byte x => x
   | .frag b o i => (wordBytes ((addr b + o) % 2 ^ 256)).get! i
 
+mutual
 /-- The cells a typed store of `v` writes (§3.4): the 32 fragments of a pointer, in order, or
-    the 32 big-endian bytes of an integer, zero-extended (an `i1` as 0 or 1). -/
+    the 32 big-endian bytes of an integer, zero-extended (an `i1` as 0 or 1); for an aggregate,
+    the cells of its leaves in order, a struct's fields and an array's elements one after the
+    other (the layout has no padding, `H/Memory.lean`). -/
 def Val.cells : Val → List MByte
   | .int _ x => (wordBytes x).toList.map .byte
   | .ptr b o => (List.finRange 32).map (.frag b o)
+  | .agg fs => Val.cellsAll fs
+
+/-- The cells of values, one after the other. -/
+def Val.cellsAll : List Val → List MByte
+  | [] => []
+  | v :: vs => v.cells ++ Val.cellsAll vs
+end
 
 /-- The pointer whose 32 fragments the cells are, in order (§3.4), if they are. -/
 def fragsOf (cs : List MByte) : Option (Nat × Nat) :=

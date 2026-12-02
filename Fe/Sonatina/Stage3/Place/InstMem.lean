@@ -24,6 +24,7 @@ theorem range_ptr {st : H.State} {v : H.Val} {len : Nat} {r : H.Range}
   unfold State.range at h
   rw [if_neg hl] at h
   cases v with
+  | agg _ => agg_absurd
   | int => cases h
   | ptr b o =>
     dsimp only at h
@@ -60,6 +61,7 @@ theorem OrigOk.state {g : Ghost} {hst hst' : H.State} {R : NatMap Range} {fpf : 
     (hlt : ∀ b, g.live b → b < hst.blocks.size)
     (hbs : ∀ b, b < hst.blocks.size → hst'.bsize b = hst.bsize b) : OrigOk g hst' R fpf os v := by
   cases v with
+  | agg _ => agg_absurd
   | int => trivial
   | ptr b o =>
     rcases h with h | ⟨hl, h⟩
@@ -72,6 +74,7 @@ theorem OrigOk.state {g : Ghost} {hst hst' : H.State} {R : NatMap Range} {fpf : 
 theorem ValOk.state {hst hst' : H.State} {v : H.Val} (h : ValOk hst v)
     (hsz : hst.blocks.size ≤ hst'.blocks.size) : ValOk hst' v := by
   cases v with
+  | agg _ => agg_absurd
   | int => trivial
   | ptr b o => exact ⟨lt_of_lt_of_le h.1 hsz, h.2⟩
 
@@ -88,7 +91,7 @@ theorem stepOk_st0 {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} {g
     (had : ∀ b, b < hst.blocks.size → hst'.addrOf b = hst.addrOf b)
     (hkeep : ∀ r, r ∉ ds → envM'[r]? = envM[r]?) :
     StepOk P I S F g hst envH s L' (.ok (envM', w')) := by
-  have hb : bindVals envH s.dsts [] = some envH := by simp [bindVals, hd]
+  have hb : bindVals P.module.structs envH s.dsts [] = some envH := by simp [bindVals, hd]
   have hdefs : s.defs = [] := by simp [HStmt.defs, hd]
   refine Or.inr ⟨envM', w', rfl, envH, hst', g, hI', ?_, ⟨le_of_eq hsz.symm, fun _ _ => rfl, hbs,
     had, fun _ h => h, fun _ h _ => h⟩, fun rest o hr => ExecBody.step hstep hb hr⟩
@@ -116,10 +119,10 @@ theorem run_mstore (cM : Ctx) (I : Fe.EVM.Env) {env : Env} {a v : Operand} {ma m
   simp [runInst, EvmOp.run, Fe.EVM.mstore, mval_evalWord ha, mval_evalWord hv, toNat_ofNat_lt hm]
 
 /-- The byte value of cell `k` of a stored value is byte `k` of its word. -/
-theorem cells_byte (st : H.State) (v : H.Val) {k : Nat} (hk : k < 32) :
+theorem cells_byte (st : H.State) (v : H.Val) (hsc : v.isScalar = true) {k : Nat} (hk : k < 32) :
     ((v.cells[k]?).getD (.byte 0)).val st.addrOf = (wordBytes (st.word v)).data.getD k 0 := by
-  have h1 := congrArg (·[k]?) (cells_val st v)
-  have hl := cells_length v
+  have h1 := congrArg (·[k]?) (cells_val st v hsc)
+  have hl := cells_length v hsc
   simp only [List.getElem?_map] at h1
   rw [List.getElem?_eq_getElem (by omega : k < v.cells.length)] at h1 ⊢
   simp only [Option.map_some, Option.getD_some] at h1 ⊢
@@ -200,11 +203,11 @@ theorem inst_mload {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F 
     (fun y hy => hA.uses y (by rw [hargs, ← hy]; simp)) hta' ha'
   refine ⟨[_], take1_some ht, rfl, ?_⟩
   cases hr : hst.range va 32 with
-  | none => exact templ_ub _ (by simp [stepInst, hi, hva, hvt, hr])
+  | none => exact templ_ub _ (by simp [stepInst, hi, hva, hvt, hr, H.Val.isScalar_of_fits hfa])
   | some rg =>
     obtain ⟨b, o, rfl, rfl, hob, hbl⟩ := range_ptr hr (by norm_num)
     cases hl : hst.load b o t with
-    | none => exact templ_ub _ (by simp [stepInst, hi, hva, hvt, hr, hl])
+    | none => exact templ_ub _ (by simp [stepInst, hi, hva, hvt, hr, hl, H.Val.isScalar_of_fits hfa])
     | some v =>
       have hlive := live_of_orig hI hga
       have hmaddr := addr_of_vrel hI hra hlive hob
@@ -213,9 +216,10 @@ theorem inst_mload {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F 
       have hfit : v.fits t = true := load_fits hl hvt fun b' o' e => by subst e; exact hok.2
       have hlt : hst.word v < W := word_lt hst v hfit (value_bits hvt).2
       refine templ_one (bits := 256) (M := hst.word v) hI hE hA hd hx (by simp) ?_ hlt
-        (by simp [stepInst, hi, hva, hvt, hr, hl]) (fits_sameW hsw hfit) hrel hok ?_
+        (by simp [stepInst, hi, hva, hvt, hr, hl, H.Val.isScalar_of_fits hfa]) (fits_sameW hsw hfit) hrel hok ?_
       · rw [run_mload cM I w hma (by omega), hmaddr, hw]
       · cases v with
+        | agg _ => agg_absurd
         | int => trivial
         | ptr b' o' => exact Or.inl (hheap b' o' rfl)
 
@@ -252,7 +256,7 @@ theorem inst_mstore {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F
   have hfvt : vv.fits t = true := fits_sameW (sameW_symm hsw) hfv
   refine ⟨[_], take0_some ht0, rfl, ?_⟩
   cases hr : hst.range va 32 with
-  | none => exact templ_ub _ (by simp [stepInst, hi, hva, hvv, hvt, hfvt, hr])
+  | none => exact templ_ub _ (by simp [stepInst, hi, hva, hvv, hvt, hfvt, hr, H.Val.isScalar_of_fits hfa])
   | some rg =>
     obtain ⟨b, o, rfl, rfl, hob, hbl⟩ := range_ptr hr (by norm_num)
     have hlive := live_of_orig hI hga
@@ -263,19 +267,20 @@ theorem inst_mstore {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F
     simp only [runPlain, Fe.M.exec_bind, run_mstore cM I w hma hmv (by omega)] at hres
     simp [Fe.Sonatina.bind] at hres
     subst hres
-    have hI' := inv_write hI hlive (cs := vv.cells) (o := o) (by rw [cells_length]; exact hob)
+    have hI' := inv_write hI hlive (cs := vv.cells) (o := o) (by rw [cells_length vv (H.Val.isScalar_of_fits hfv)]; exact hob)
       (m' := (Ethereum.UInt256.ofNat mv).toByteArray.write 0 w.memory ma 32) (fun i => ?_)
       (fun cc hc b' o' k' he => ?_)
-    · exact stepOk_st0 hI hE hA hd (by simp [stepInst, hi, hva, hvv, hvt, hfvt, hr]) hI'
+    · exact stepOk_st0 hI hE hA hd (by simp [stepInst, hi, hva, hvv, hvt, hfvt, hr, H.Val.isScalar_of_fits hfa]) hI'
         (write_blocks_size ..) (fun b' _ => bsize_write ..) (fun b' _ => by rw [addrOf_write])
         (fun _ _ => rfl)
-    · rw [mem_write, cells_length, hmaddr]
+    · rw [mem_write, cells_length vv (H.Val.isScalar_of_fits hfv), hmaddr]
       split
       · next hin =>
         rw [Nat.zero_add, ← hwv]
-        exact (cells_byte hst vv (by omega)).symm
+        exact (cells_byte hst vv (H.Val.isScalar_of_fits hfv) (by omega)).symm
       · rfl
     · cases vv with
+      | agg _ => agg_absurd
       | int => simp [H.Val.cells] at hc; obtain ⟨_, _, rfl⟩ := hc; cases he
       | ptr bp op' =>
         simp only [H.Val.cells, List.mem_map, List.mem_finRange, true_and] at hc
@@ -366,11 +371,11 @@ theorem inst_memzero {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {
     have hI' := hI.mem_congr (m' := I.calldata.write I.calldata.size w.memory md 0)
       (fun i => by rw [mem_write]; simp)
     have hr0 : hst.range vd 0 = some .empty := by simp [State.range]
-    exact stepOk_st0 hI hE hA hdd (by simp only [stepInst, hi, hvd', hvl', hwl, hr0]; rfl) hI'
+    exact stepOk_st0 hI hE hA hdd (by simp only [stepInst, hi, hvd', hvl', hwl, hr0, H.Val.isScalar_of_fits hfd, H.Val.isScalar_of_fits hfl, ↓reduceIte]; rfl) hI'
       rfl (fun _ _ => rfl) (fun _ _ => rfl) hkeep
   · cases hr : hst.range vd ml with
     | none => exact Or.inl ⟨.ub, fun _ => ExecBody.ub (by simp only [stepInst, hi, hvd', hvl', hwl,
-        hr]), Or.inl rfl⟩
+        hr, H.Val.isScalar_of_fits hfd, H.Val.isScalar_of_fits hfl, ↓reduceIte]), Or.inl rfl⟩
     | some rg =>
       obtain ⟨b, o, rfl, rfl, hob, hbl⟩ := range_ptr hr h0
       have hlive := live_of_orig hI hgd
@@ -379,7 +384,7 @@ theorem inst_memzero {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {
         (o := o) (by rw [List.length_map, toList_length, zeros_size]; exact hob)
         (m' := I.calldata.write I.calldata.size w.memory md ml) (fun i => ?_)
         (fun cc hc b' o' k' he => ?_)
-      · exact stepOk_st0 hI hE hA hdd (by simp only [stepInst, hi, hvd', hvl', hwl, hr]; rfl)
+      · exact stepOk_st0 hI hE hA hdd (by simp only [stepInst, hi, hvd', hvl', hwl, hr, H.Val.isScalar_of_fits hfd, H.Val.isScalar_of_fits hfl, ↓reduceIte]; rfl)
           hI' (write_blocks_size ..) (fun b' _ => bsize_write ..) (fun b' _ => by rw [addrOf_write])
           hkeep
       · rw [mem_write, hmaddr]

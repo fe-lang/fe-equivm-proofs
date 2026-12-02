@@ -26,7 +26,7 @@ theorem FnUnp.sfxOpnd {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be r
     (hR : SR (secS src r efp) fn kt base n t b b.body.length (fn.live b b.body.length) g hst w envH envM)
     {a : Operand} (ha : a ∈ b.term.skel.args) {ta : Ty} (ht : fn.c.tyOf a = some ta)
     (hval : Ty.value ta = true) {a' : Operand} (hm : mop fn.F.vm a = some a') :
-    ∃ v m, evalOp envH a = some v ∧ mval envM a' = some m ∧ m < W ∧
+    ∃ v m, (evalOp envH a = some v ∧ v.isScalar = true) ∧ mval envM a' = some m ∧ m < W ∧
       VRel (vG g hst) (secS src r efp).z (fn.F.dOp a) v m ∧ ValOk (vSt hst w kt n base) v ∧
       (((secS src r efp).z = true → fn.F.dOp a = false) → hst.word v = m) := by
   have hdecl : (vF fn.F (fn.live b b.body.length)).decls = fn.c.decls := by rw [U.hF, U.hc]; rfl
@@ -36,7 +36,7 @@ theorem FnUnp.sfxOpnd {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be r
       refine List.mem_append_left _ ?_
       unfold HTerm.uses varsOf
       exact List.mem_filterMap.mpr ⟨a, ha, by rw [hy]⟩) ht hm
-  refine ⟨v, m, h1, h3, vrel_lt h4 h2 hval, h4, h5, fun hobs => ?_⟩
+  refine ⟨v, m, ⟨h1, H.Val.isScalar_of_fits h2⟩, h3, vrel_lt h4 h2 hval, h4, h5, fun hobs => ?_⟩
   have := vrel_exact hR.inv h4 h5 hobs
   rwa [vSt_word] at this
 
@@ -89,7 +89,8 @@ theorem FnUnp.sfxData {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be r
     (hlobs : (secS src r efp).z = true → fn.F.dOp l = false)
     (hok : fixInM (fixM fn.f t) a = true ∨ isZeroImm l = true) {a' l' : Operand}
     (hma : mop fn.F.vm a = some a') (hml : mop fn.F.vm l = some l') :
-    ∃ x nv ma ml, evalOp envH a = some x ∧ evalOp envH l = some nv ∧ mval envM a' = some ma ∧
+    ∃ x nv ma ml, (evalOp envH a = some x ∧ x.isScalar = true) ∧
+      (evalOp envH l = some nv ∧ nv.isScalar = true) ∧ mval envM a' = some ma ∧
       mval envM l' = some ml ∧ ma < W ∧ ml < W ∧ hst.word nv = ml ∧
       ∀ rr, hst.range x ml = some rr → hst.bytes rr ml = w.memory.readWithPadding ma ml := by
   obtain ⟨ta, hta', hva⟩ := tyOf_any hta
@@ -121,7 +122,7 @@ theorem FnUnp.sfxData {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be r
       cases a with
       | var y => exact ⟨y, rfl⟩
       | imm => simp [fixInM] at hinM
-    obtain ⟨o, rfl⟩ := hR.must y (by simpa [fixInM] using hinM) x hx
+    obtain ⟨o, rfl⟩ := hR.must y (by simpa [fixInM] using hinM) x hx.1
     rw [hR.range h0] at hr
     split at hr
     · next hw =>
@@ -200,14 +201,14 @@ theorem FnUnp.sfxTermBase {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
       obtain ⟨d', hd', hmt⟩ := Option.bind_eq_some_iff.mp hmt
       obtain ⟨cases', hcases', hmt⟩ := Option.bind_eq_some_iff.mp hmt
       have hcase : ∀ x ∈ cases, ∀ o', mop fn.F.vm x.1 = some o' → ∃ v m, evalOp envH x.1 = some v ∧
-          mval envM o' = some m ∧ hst.word v = m := by
+          v.isScalar = true ∧ mval envM o' = some m ∧ hst.word v = m := by
         intro x hx o' ho'
         obtain ⟨tx, htx, hvx⟩ := tyOf_any (hc.2 x hx)
         have hxa : x.1 ∈ (Term.brTable sc (some d) cases).args := by
           simp only [Term.args]; exact List.mem_cons_of_mem _ (List.mem_map_of_mem hx)
         obtain ⟨v, m, hev, hmv, -, -, -, hw⟩ := U.sfxOpnd hb hR (a := x.1)
           (by rw [ht]; exact hxa) htx hvx ho'
-        exact ⟨v, m, hev, hmv, hw fun hz =>
+        exact ⟨v, m, hev.1, hev.2, hmv, hw fun hz =>
           hobs hz x.1 hxa (by intro a' l'; simp) (by intro vs; simp)⟩
       obtain ⟨valsH, valsM, hvH, hvM, hrel, hmem⟩ := table_lists (word := hst.word) cases cases'
         hcase hcases'

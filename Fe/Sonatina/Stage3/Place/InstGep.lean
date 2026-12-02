@@ -303,6 +303,12 @@ theorem At.opnd {S : SecFacts} {F : Frame} {c : FCtx} {Dr : Derived} {k : Nat} {
     exact hA.clob y (Or.inl (hA.uses y ha)) (hA.self y ha) q hqd (by rw [hm, hq])
   | imm => simp only [mop, Option.some.injEq] at hm; rw [← hm] at hq; cases hq
 
+theorem forall₂_scalar {α : Type} {Q : α → H.Val → Prop} :
+    ∀ {l : List α} {vs : List H.Val},
+      List.Forall₂ (fun i v => v.isScalar = true ∧ Q i v) l vs → vs.all H.Val.isScalar = true
+  | _, _, .nil => rfl
+  | _, _, .cons h hs => by simp [List.all_cons, h.1, forall₂_scalar hs]
+
 theorem gep_mod2 (J o off : Nat) : (J + (o + off) % W) % W = ((J + o) % W + 0 + off) % W := by
   simp only [W]; omega
 
@@ -339,7 +345,8 @@ theorem inst_gep {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F : 
   have hndd : ds2.Nodup := by
     rw [hds]; rw [hms, defsOf_append] at hnd; exact (List.nodup_append.mp hnd).1
   -- The indices: their values and words.
-  obtain ⟨is, his, hf2⟩ := mapM_forall₂ (f := evalOp envH) (P := fun i v => ∃ i', mop F.vm i = some i' ∧
+  obtain ⟨is, his, hf2'⟩ := mapM_forall₂ (f := evalOp envH)
+    (P := fun i v => v.isScalar = true ∧ ∃ i', mop F.vm i = some i' ∧
       mval envM i' = some (hst.word v) ∧ hst.word v < W ∧ (∀ q, i' = .var q → q ∉ ds2) ∧
       (∀ bits n, i = .imm bits n → hst.word v = n)) idxs (by
     intro i hi'
@@ -357,15 +364,17 @@ theorem inst_gep {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F : 
         cases h : F.vm.find? y with
         | none => rw [h] at h3; cases h3
         | some o => exact ⟨o, h⟩
-    obtain ⟨v, m, hv, _, hm, hwv, hlt⟩ := opnd_word hI hE hA (i := j + 1)
+    obtain ⟨v, m, hv, hfiv, hm, hwv, hlt⟩ := opnd_word hI hE hA (i := j + 1)
       (by rw [hargs]; simpa using hj) (by simp [nonObserving, hi]) hti hmi hvi
-    refine ⟨v, hv, i', hmi, by rw [hwv]; exact hm, by rw [hwv]; exact hlt,
+    refine ⟨v, hv, H.Val.isScalar_of_fits hfiv, i', hmi, by rw [hwv]; exact hm, by rw [hwv]; exact hlt,
       hA.opnd (by rw [hargs]; exact List.mem_cons_of_mem _ hi') hmi, ?_⟩
     intro bits n hin
     subst hin
     simp only [evalOp, Option.some.injEq] at hv
     subst hv
     rfl)
+  have hscs : is.all H.Val.isScalar = true := forall₂_scalar hf2'
+  have hf2 := hf2'.imp fun _ _ h => h.2
   obtain ⟨pre2, off, E', hms2, hoff, hrun, hres, hag⟩ := gepWalk_run cM hst.word idxs is base' 0
     (.ptr elem) ms res ms2 ds2 envM mbs hw hndd hmb hlb
     (hA.opnd (by rw [hargs]; simp) hb') hf2
@@ -378,7 +387,7 @@ theorem inst_gep {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F : 
         | .ptr blk o => .ptr blk ((o + off) % 2 ^ 256)
         | .int _ n => .int 256 ((n + off) % 2 ^ 256)] hst := by
     simp only [stepInst, hi, hvb', his, HSection.ctx, hoff]
-    cases vb <;> rfl
+    cases vb <;> first | (simp [H.Val.fits] at hfb; done) | simp [H.Val.isScalar, hscs]
   refine ⟨pre, hms, rfl, fun O r hr => ?_⟩
   rw [runBodyO_plain O cM envM pre hcall, hrun] at hr
   simp only [Fe.M.exec_pure, Option.some.injEq] at hr
@@ -387,9 +396,11 @@ theorem inst_gep {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F : 
     simp only [isWord, Bool.and_eq_true, beq_iff_eq] at hwx; exact hwx
   refine stepOk_pure1 (m := (mbs + 0 + off) % W) hI hE hA hd hstep ?_ hag (by rw [hx]; exact hres) ?_ ?_ ?_
   · cases vb with
+    | agg _ => agg_absurd
     | ptr blk o => rw [fits_iff hwx'.1]; exact ⟨hwx'.2, Nat.mod_lt _ (by positivity)⟩
     | int bits n => exact fits_word hwx (Nat.mod_lt _ (by positivity))
   · cases vb with
+    | agg _ => agg_absurd
     | ptr blk o =>
       refine ⟨by rw [← hrb.1]; exact gep_mod2 _ _ _, fun hz => ?_⟩
       rw [hA.D]
@@ -402,9 +413,11 @@ theorem inst_gep {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F : 
       show (n + off) % 2 ^ 256 = (n + 0 + off) % W
       rw [Nat.add_zero]
   · cases vb with
+    | agg _ => agg_absurd
     | ptr blk o => exact ⟨hob.1, Nat.mod_lt _ (by positivity)⟩
     | int => trivial
   · cases vb with
+    | agg _ => agg_absurd
     | ptr blk o =>
       exact OrigOk.mono (hgb.ptr_off _) fun o' ho => hA.orig x tx hd o' (by simp [stmtOrig, hi, ho])
     | int => trivial

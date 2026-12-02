@@ -61,6 +61,7 @@ theorem SR.write (hR : SR S fn kt base n t b j L g hst w envH envM) {o : Nat} {c
   · obtain ⟨v, m, e1, e2, e3, e4, e5, e6⟩ := hR.vals x (hL x hx)
     refine ⟨v, m, e1, e2, e3, e4, ?_, e6⟩
     cases v with
+    | agg _ => agg_absurd
     | int => trivial
     | ptr => exact ⟨by rw [hsz]; exact e5.1, e5.2⟩
   · have hk0 : hst.blocks[kt]'hR.hkt = blk0 := by
@@ -162,7 +163,7 @@ theorem FnUnp.storeTail {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
   by_cases hw : o + len ≤ n
   · obtain ⟨hstep, hm, hrun⟩ := hin hw
     obtain rfl := hrun res hres
-    have hbv : bindVals envH s.dsts [] = some envH := by simp [bindVals, hd]
+    have hbv : bindVals src.module.structs envH s.dsts [] = some envH := by simp [bindVals, hd]
     have hexec : ∀ rest o', ExecBody src I envH rest (hst.write (.at kt o) cs) o' →
         ExecBody src I envH (s :: rest) hst o' := fun rest o' hr => ExecBody.step hstep hbv hr
     have hA := U.at hS hb hs hp hstm
@@ -243,28 +244,31 @@ theorem FnUnp.sfxStoreStep {efp : Option Nat} (U : FnUnp src low r fn fr fl e me
   refine ⟨[⟨[], .evm op [a', v']⟩], hms, rfl, ?_⟩
   rcases hop with ⟨rfl, rfl, hk⟩ | ⟨rfl, rfl, hi⟩
   · refine U.storeTail hS I hb hs hp hstm hd hR (o := o) (len := 32) (cs := vv.cells)
-      (m' := (Ethereum.UInt256.ofNat mv).toByteArray.write 0 w.memory (base + o) 32) (cells_length vv)
+      (m' := (Ethereum.UInt256.ofNat mv).toByteArray.write 0 w.memory (base + o) 32)
+      (cells_length vv (H.Val.isScalar_of_fits hfv))
       (fun hw => ?_) (fun hw => ?_)
     · have hr : hst.range (.ptr kt o) 32 = none := by rw [hR.range (by norm_num), if_neg hw]
       rcases hk with hi | ⟨t, tv', hi, htv'', hvt, hsw⟩
-      · simp [stepInst, hi, List.mapM_cons, hva, hvv, evmH, EvmOp.arity, EvmOp.memFree, hr]
+      · simp [stepInst, hi, List.mapM_cons, hva, hvv, evmH, EvmOp.arity, EvmOp.memFree, hr,
+          show (H.Val.ptr kt o).isScalar = true from rfl, H.Val.isScalar_of_fits hfv]
       · have hfvt : vv.fits t = true := by
           rw [htv'] at htv''; cases htv''; exact fits_sameW (sameW_symm hsw) hfv
-        simp [stepInst, hi, hva, hvv, hvt, hfvt, hr]
+        simp [stepInst, hi, hva, hvv, hvt, hfvt, hr, show (H.Val.ptr kt o).isScalar = true from rfl]
     · have hr : hst.range (.ptr kt o) 32 = some (.at kt o) := by rw [hR.range (by norm_num), if_pos hw]
       have hmaE : ma = base + o := by rw [← hma', Nat.mod_eq_of_lt (by omega)]
       subst hmaE
       refine ⟨?_, fun k => ?_, fun res hres => ?_⟩
       · rcases hk with hi | ⟨t, tv', hi, htv'', hvt, hsw⟩
-        · simp [stepInst, hi, List.mapM_cons, hva, hvv, evmH, EvmOp.arity, EvmOp.memFree, hr]
+        · simp [stepInst, hi, List.mapM_cons, hva, hvv, evmH, EvmOp.arity, EvmOp.memFree, hr,
+          show (H.Val.ptr kt o).isScalar = true from rfl, H.Val.isScalar_of_fits hfv]
         · have hfvt : vv.fits t = true := by
             rw [htv'] at htv''; cases htv''; exact fits_sameW (sameW_symm hsw) hfv
-          simp [stepInst, hi, hva, hvv, hvt, hfvt, hr]
-      · rw [mem_write, cells_length]
+          simp [stepInst, hi, hva, hvv, hvt, hfvt, hr, show (H.Val.ptr kt o).isScalar = true from rfl]
+      · rw [mem_write, cells_length vv (H.Val.isScalar_of_fits hfv)]
         split
         · next hin =>
           rw [Nat.zero_add, ← hwv]
-          exact (cells_byte hst vv (by omega)).symm
+          exact (cells_byte hst vv (H.Val.isScalar_of_fits hfv) (by omega)).symm
         · rfl
       · rw [runBodyO_plain O cM envM _ (by simp)] at hres
         simp only [runPlain, Fe.M.exec_bind, run_mstore cM I w hma hmv (by omega)] at hres
@@ -275,12 +279,14 @@ theorem FnUnp.sfxStoreStep {efp : Option Nat} (U : FnUnp src low r fn fr fl e me
       (m' := (byte1 (Ethereum.UInt256.ofNat mv).toNat).write 0 w.memory (base + o) 1) rfl
       (fun hw => ?_) (fun hw => ?_)
     · have hr : hst.range (.ptr kt o) 1 = none := by rw [hR.range (by norm_num), if_neg hw]
-      simp [stepInst, hi, List.mapM_cons, hva, hvv, evmH, EvmOp.arity, EvmOp.memFree, hr]
+      simp [stepInst, hi, List.mapM_cons, hva, hvv, evmH, EvmOp.arity, EvmOp.memFree, hr,
+          show (H.Val.ptr kt o).isScalar = true from rfl, H.Val.isScalar_of_fits hfv]
     · have hr : hst.range (.ptr kt o) 1 = some (.at kt o) := by rw [hR.range (by norm_num), if_pos hw]
       have hmaE : ma = base + o := by rw [← hma', Nat.mod_eq_of_lt (by omega)]
       subst hmaE
       refine ⟨?_, fun k => ?_, fun res hres => ?_⟩
       · simp [stepInst, hi, List.mapM_cons, hva, hvv, evmH, EvmOp.arity, EvmOp.memFree, hr,
+          show (H.Val.ptr kt o).isScalar = true from rfl, H.Val.isScalar_of_fits hfv,
           State.writeBytes, Reasoning.Theory.byteArray_toList_eq]
       · rw [mem_write, List.length_singleton]
         split

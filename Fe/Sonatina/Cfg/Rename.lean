@@ -84,15 +84,22 @@ theorem mapM_agree {β : Type} (f₁ f₂ : Operand → Option β) (g : Operand 
     simp only [List.map_cons, List.mapM_cons, h o (List.mem_cons_self ..),
       mapM_agree f₁ f₂ g l (fun o' ho' => h o' (List.mem_cons_of_mem _ ho'))]
 
+theorem mapM_map_agree {α γ : Type} (m : α → α) (f₁ f₂ : α → Option γ) :
+    ∀ (l : List α), (∀ a ∈ l, f₁ (m a) = f₂ a) → (l.map m).mapM f₁ = l.mapM f₂
+  | [], _ => rfl
+  | a :: l, h => by
+    rw [List.map_cons, List.mapM_cons, List.mapM_cons, h a (List.mem_cons_self ..),
+      mapM_map_agree m f₁ f₂ l (fun a' ha' => h a' (List.mem_cons_of_mem _ ha'))]
+
 theorem brCases_agree (w : H.Val → Nat) {e₁ e₂ : H.HEnv} (g : Operand → Operand) :
     ∀ (cs : List (Operand × Nat)), (∀ c ∈ cs, H.evalOp e₁ (g c.1) = H.evalOp e₂ c.1) →
-      (cs.map fun c => (g c.1, c.2)).mapM (fun (o, b) => (H.evalOp e₁ o).map (w ·, b)) =
-        cs.mapM (fun (o, b) => (H.evalOp e₂ o).map (w ·, b))
+      (cs.map fun c => (g c.1, c.2)).mapM (H.caseEval w e₁) = cs.mapM (H.caseEval w e₂)
   | [], _ => rfl
   | (o, b) :: cs, h => by
     simp only [List.map_cons, List.mapM_cons]
-    rw [h (o, b) (List.mem_cons_self ..),
-      brCases_agree w g cs (fun c hc => h c (List.mem_cons_of_mem _ hc))]
+    have := h (o, b) (List.mem_cons_self ..)
+    simp only [H.caseEval, this]
+    rw [brCases_agree w g cs (fun c hc => h c (List.mem_cons_of_mem _ hc))]
 
 /-- An instruction with renamed operands, in an environment, is the original in one that agrees
     on its operands. -/
@@ -121,8 +128,16 @@ theorem stepInst_mapOps (c : H.Ctx) (I : ExecutionEnv) (st : H.State) (g : Opera
   | truncNuw a ty =>
     have ha := h a (by simp [HInst.ops])
     simp only [HInst.mapOps, H.stepInst, ha]
-  | aggMake ty args => simp only [HInst.mapOps, H.stepInst]
-  | extractConst agg k => simp only [HInst.mapOps, H.stepInst]
+  | aggMake ty args =>
+    have hm : (args.map (AggArg.mapOp g)).mapM (H.evalAggArg c e₁) = args.mapM (H.evalAggArg c e₂) :=
+      mapM_map_agree _ _ _ args fun a ha => by
+        cases a with
+        | op o => exact h o (List.mem_filterMap.mpr ⟨.op o, ha, rfl⟩)
+        | zero t => rfl
+    simp only [HInst.mapOps, H.stepInst, hm]
+  | extractConst agg k =>
+    have ha := h agg (by simp [HInst.ops])
+    simp only [HInst.mapOps, H.stepInst, ha]
 
 /-- A terminator with renamed operands, in an environment, is the original in one that agrees on
     its operands. -/
@@ -205,9 +220,10 @@ def phiVal (env : H.HEnv) (prev : Option Nat) (phi : Phi) : Option H.Val := do
 def phiVals (env : H.HEnv) (prev : Option Nat) (phis : List Phi) : Option (List H.Val) :=
   phis.mapM (phiVal env prev)
 
-theorem enter_phiVals (env : H.HEnv) (prev : Option Nat) (b : HBlock) :
-    H.enter env prev b = (phiVals env prev b.phis).bind fun vals =>
-      H.bindVals env (b.phis.map fun phi => (phi.dst, phi.ty)) vals := rfl
+theorem enter_phiVals (structs : List (String × List Ty)) (env : H.HEnv) (prev : Option Nat)
+    (b : HBlock) :
+    H.enter structs env prev b = (phiVals env prev b.phis).bind fun vals =>
+      H.bindVals structs env (b.phis.map fun phi => (phi.dst, phi.ty)) vals := rfl
 
 theorem find_mapPhi (g : Operand → Operand) (inc : List (Operand × Nat)) (p : Nat) :
     (inc.map fun q => (g q.1, q.2)).find? (·.2 == p) =
@@ -359,10 +375,11 @@ theorem foldl_insert_envM {keys : List Nat} {ren : Nat → Nat} {ρ : Inj} {vs' 
 /-- Binding related values to the same declarations, none of which the renaming touches, succeeds
     in the input when it does in the output, and keeps the environments related. -/
 theorem EnvM.bindVals {keys : List Nat} {ren : Nat → Nat} {ρ : Inj} {e' e : H.HEnv}
-    (he : EnvM keys ren ρ e' e) {ds : List (Nat × Ty)} {vs' vs : List H.Val}
-    (hv : List.Forall₂ (ValRel ρ) vs' vs) (hds : ∀ d ∈ ds, Plain keys ren d.1) {e₁' : H.HEnv}
-    (h : H.bindVals e' ds vs' = some e₁') :
-    ∃ e₁, H.bindVals e ds vs = some e₁ ∧ EnvM keys ren ρ e₁' e₁ := by
+    (structs : List (String × List Ty)) (he : EnvM keys ren ρ e' e) {ds : List (Nat × Ty)}
+    {vs' vs : List H.Val} (hv : List.Forall₂ (ValRel ρ) vs' vs)
+    (hds : ∀ d ∈ ds, Plain keys ren d.1) {e₁' : H.HEnv}
+    (h : H.bindVals structs e' ds vs' = some e₁') :
+    ∃ e₁, H.bindVals structs e ds vs = some e₁ ∧ EnvM keys ren ρ e₁' e₁ := by
   unfold H.bindVals at h ⊢
   split at h
   · rename_i hc
@@ -371,7 +388,7 @@ theorem EnvM.bindVals {keys : List Nat} {ren : Nat → Nat} {ρ : Inj} {e' e : H
     rw [ite_eq_left]
     · exact ⟨_, rfl, foldl_insert_envM hv ds he hds⟩
     · simp only [Bool.and_eq_true, beq_iff_eq]
-      exact ⟨hc.1.trans hv.length_eq, by rw [← zip_fits_eq hv]; exact hc.2⟩
+      exact ⟨hc.1.trans hv.length_eq, by rw [← zip_fits_eq structs hv]; exact hc.2⟩
   · cases h
 
 /-! ## The ids of a function -/

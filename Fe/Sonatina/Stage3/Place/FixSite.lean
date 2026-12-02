@@ -106,8 +106,8 @@ theorem FnUnp.fixSiteStep {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
     simp only [isWord, Bool.and_eq_true, beq_iff_eq] at hwx; exact hwx
   have hfit : (H.Val.ptr kt 0).fits tx = true := by
     rw [fits_iff hwx'.1]; exact ⟨hwx'.2, by positivity⟩
-  have hbv : bindVals envH s.dsts [.ptr kt 0] = some (envH.insert x (.ptr kt 0)) := by
-    simp [bindVals, hd, hfit]
+  have hbv : bindVals src.module.structs envH s.dsts [.ptr kt 0] = some (envH.insert x (.ptr kt 0)) := by
+    simp [bindVals, hd, H.Val.fitsIn_of_fits hfit]
   have hexec : ∀ rest o, ExecBody src I (envH.insert x (.ptr kt 0)) rest hst' o →
       ExecBody src I envH (s :: rest) hst o := fun rest o hr =>
     ExecBody.malloc hi hv hbud hAok (freshAt_length _ _ _) hbv hr
@@ -165,9 +165,11 @@ theorem FnUnp.fixSiteStep {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
       refine ⟨v', m, by rw [Std.TreeMap.getElem?_insert]; simp [compare_eq_iff_eq, Ne.symm hyx, e1],
         e2, e3, ?_, ?_, ?_⟩
       · cases v' with
+        | agg _ => agg_absurd
         | int => exact e4
         | ptr bb o => exact ⟨by rw [hgj bb e5.1]; exact e4.1, e4.2⟩
       · cases v' with
+        | agg _ => agg_absurd
         | int => trivial
         | ptr bb o => exact ⟨by show bb < (hst.alloc _ _ _ _).blocks.size; rw [alloc_size]; have := e5.1; omega, e5.2⟩
       · intro bb o hvo

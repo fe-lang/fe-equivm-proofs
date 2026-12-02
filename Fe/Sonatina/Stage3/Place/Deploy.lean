@@ -201,7 +201,9 @@ theorem stepInst_noStop {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : H.Stat
     | evm op args =>
       simp only [stepInst] at he
       split at he
-      · exact evmH_noStop h he
+      · split at he
+        · exact evmH_noStop h he
+        · cases he
       · cases he
     | _ =>
       simp only [stepInst] at he
@@ -359,7 +361,7 @@ theorem func_stops {P : HSection} {I : ExecutionEnv} {sym : String} {off size : 
         rw [hbd] at hbody
         obtain ⟨ha, hl⟩ := execBody_symTail hsym hne hbody
         rw [hrc] at ht
-        simp only [stepTerm, evalOp, ha, hl, TRes.halt.injEq] at ht
+        simp only [stepTerm, evalOp, ha, hl, H.Val.isScalar, Bool.and_self, if_true, TRes.halt.injEq] at ht
         rcases he with rfl | rfl
         · simp at ht
         · simp only [Outcome.ends.injEq, Except.error.injEq, Exit.stop.injEq] at ht

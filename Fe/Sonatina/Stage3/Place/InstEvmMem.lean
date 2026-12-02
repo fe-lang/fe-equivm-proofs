@@ -144,8 +144,8 @@ theorem stepOk_st1' {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} {
     (hm : (F.vm.find? x).bind (mval envM') = some m) (hv : VRel g S.z (F.D x) v m)
     (hok : ValOk hst' v) (horig : OrigOk g hst' F.R F.fpf (origOf F.O (.var x)) v) :
     StepOk P I S F g hst envH s L' (.ok (envM', w')) := by
-  have hb : bindVals envH s.dsts [v] = some (envH.insert x v) := by
-    simp [bindVals, hd, hfit]
+  have hb : bindVals P.module.structs envH s.dsts [v] = some (envH.insert x v) := by
+    simp [bindVals, hd, H.Val.fitsIn_of_fits hfit]
   have hdefs : s.defs = [x] := by simp [HStmt.defs, hd]
   have hdt : F.decls.find? x = some tx := hA.dsts (x, tx) (by simp [hd])
   refine Or.inr ⟨envM', w', rfl, envH.insert x v, hst', g, hI', ?_,
@@ -294,13 +294,14 @@ theorem evm_arg {S : SecFacts} {F : Frame} {g : Ghost} {hst : H.State} {w : Worl
     (hA : At S F c Dr k s callee? L L' ds) {i : Nat} {a a' : Operand}
     (hai : s.inst.args[i]? = some a) (ht : (c.tyOf a).any Ty.value = true)
     (hm : mop F.vm a = some a') :
-    ∃ v m, evalOp envH a = some v ∧ mval envM a' = some m ∧ m < W ∧ VRel g S.z (F.dOp a) v m ∧
-      ValOk hst v ∧ OrigOk g hst F.R F.fpf (origOf F.O a) v ∧
+    ∃ v m, (evalOp envH a = some v ∧ v.isScalar = true) ∧ mval envM a' = some m ∧ m < W ∧
+      VRel g S.z (F.dOp a) v m ∧ ValOk hst v ∧ OrigOk g hst F.R F.fpf (origOf F.O a) v ∧
       (i ∉ nonObserving Dr k s → hst.word v = m) := by
   obtain ⟨ta, hta, hv⟩ := tyOf_any ht
   obtain ⟨v, m, h1, h2, h3, h4, h5, h6⟩ := opnd_rel hE hA.decls rfl
     (fun y hy => hA.uses y (by rw [← hy]; exact List.mem_of_getElem? hai)) hta hm
-  refine ⟨v, m, h1, h3, vrel_lt h4 h2 hv, h4, h5, h6, fun hni => vrel_exact hI h4 h5 fun hz => ?_⟩
+  refine ⟨v, m, ⟨h1, H.Val.isScalar_of_fits h2⟩, h3, vrel_lt h4 h2 hv, h4, h5, h6,
+    fun hni => vrel_exact hI h4 h5 fun hz => ?_⟩
   rw [hA.dOp]
   cases hd : Dr.op k a
   · rfl
@@ -352,9 +353,9 @@ theorem run_evm1 (O : Oracle) (cM : Ctx) (envM : Env) (op : EvmOp) {args' : List
 
 theorem step_evm {P : HSection} {I : Fe.EVM.Env} {envH : HEnv} {hst : H.State} {s : HStmt}
     {op : EvmOp} {args : List Operand} {vs : List H.Val} (hi : s.inst = .base (.evm op args))
-    (hvs : args.mapM (evalOp envH) = some vs) :
+    (hvs : args.mapM (evalOp envH) = some vs) (hsc : vs.all H.Val.isScalar = true) :
     stepInst P.ctx I envH hst s.inst = evmH I hst op vs := by
-  simp only [stepInst, hi, hvs]
+  simp only [stepInst, hi, hvs, hsc, if_true]
 
 /-- The cells of a range H resolves: their values are the machine's bytes there, and each
     fragment among them is a heap pointer's, outside address-0 mode. -/
