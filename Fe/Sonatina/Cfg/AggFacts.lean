@@ -303,7 +303,7 @@ theorem Ty.hType_zeroOf (structs : List (String × List Ty)) :
         obtain ⟨z, hz⟩ := ih elem hh
         exact ⟨.agg (List.replicate len z), by simp [Val.zeroOf, hz]⟩
 
-/-- The zero of a type is of the type. -/
+/-- The zeros of types, in order, fit them. -/
 theorem mapM_zeroOf_fitsEach (structs : List (String × List Ty)) (fuel : Nat)
     (ih : ∀ (ty : Ty) (z : Val), Val.zeroOf structs fuel ty = some z → z.fitsIn structs ty = true) :
     ∀ (tys : List Ty) (zs : List Val), tys.mapM (Val.zeroOf structs fuel) = some zs →
@@ -322,6 +322,7 @@ theorem mapM_zeroOf_fitsEach (structs : List (String × List Ty)) (fuel : Nat)
         simp only [Val.fitsEach, ih t z hz, mapM_zeroOf_fitsEach structs fuel ih tys zs' hzs,
           Bool.and_self]
 
+/-- The zero of a type fits it (`zero.T` in an `agg.make`, and the load of a zero-size type). -/
 theorem Val.zeroOf_fitsIn (structs : List (String × List Ty)) :
     ∀ (fuel : Nat) (ty : Ty) (z : Val), Val.zeroOf structs fuel ty = some z →
       z.fitsIn structs ty = true
