@@ -5,6 +5,7 @@ import Fe.Sonatina.Stage3.Steps.S13
 import Fe.Sonatina.Stage3.Steps.Slice3a
 import Fe.Sonatina.Stage3.Steps.S11a
 import Fe.Sonatina.Cfg.InjH
+import Fe.Sonatina.Cfg.InjW
 import Fe.Sonatina.Cfg.DefinedH
 import Fe.Sonatina.Cfg.MiniAdceD
 /-! Prints the axioms each capstone theorem depends on, in order of name, counting the
@@ -26,7 +27,9 @@ refinement, `Fe.EVM.RefinesOnFut.toH`, `Fe.EVM.RefinesDeployFut.toH`; Stage 3 Sl
 `embedsGlobalsAt_read` and `globalsRead_window`, and `S13.globalsRead_of_check` with its section form
 `S13.secCheck_globalsRead`, which carry the sections' read globals across the edge split;
 the entry-level step lemma `secRefinesH_of_funcSim`, the fundamental law `fundInjSub` of the memory
-injection `Rel.injSub` and its identity instance `secRefinesH_refl_inj`; S11a's (`keccak_words`)
+injection `Rel.injSub` and its identity instance `secRefinesH_refl_inj`, and the same for the injection
+with private blocks, `fundInjW`, the lemma `injW_call` a pass proof calls at a `call`, and the
+identity instance `secRefinesH_refl_injW`; S11a's (`keccak_words`)
 `S11a.checkFunc_sound`, `S11a.secCheck_sound`, `S11a.check_sound`, `S11a.globalsRead_of_check`,
 `S11a.secCheck_globalsRead`, and the check of only the functions a step changed,
 `S11a.secCheckUpdate_sound` and `S11a.checkUpdate_sound`; the definedness invariant of H,
@@ -51,7 +54,7 @@ open Lean
     "globalsRead_of_embeds", "embedsGlobalsAt_read", "embedsGlobals_read", "globalsRead_window",
     "globalsRead_of_check", "secCheck_globalsRead", "slice3a_sound", "slice3a_deploy_code",
     "globalsRead_before", "slice3a_globalsRead", "secRefinesH_of_funcSim", "fundInjSub",
-    "secRefinesH_refl_inj"]
+    "secRefinesH_refl_inj", "fundInjW", "injW_call", "secRefinesH_refl_injW"]
   let capstones := (← getEnv).constants.toList.filterMap fun (n, _) =>
     let last := n.lastComponentAsString
     let has (part : String) := (last.splitOn part).length > 1
