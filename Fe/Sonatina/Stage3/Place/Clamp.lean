@@ -32,6 +32,9 @@ theorem inst_clamp {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F 
     {minBase b0 : Nat} {rest1 : List Stmt} {base : Operand} {mb1 : Nat} {ms1 : List Stmt}
     {dc : List Nat} {szo : Operand} {ms2 ms3 : List Stmt} {dsz : List Nat} {nf : Nat}
     (hheap : S.hasHeap = true) (hF0 : S.F0 < 2 ^ 32) (hmin : minBase ≤ S.F0)
+    (hfpH : (S.e, 2 ^ 256) ∈ F.fpf)
+    (hA1 : ∀ y ∈ L', y ≠ x → ∀ o ∈ origOf F.O (.var y), o ≠ 0 →
+      ∀ r', F.R.find? (o - 1) = some r' → Disj (S.e, 2 ^ 256) r')
     (hA : At S F c Dr k s callee? L L' ds) (hmd : (mdefs c.mf).Nodup) (hnd : (defsOf ms).Nodup)
     (hi : s.inst = .base (.malloc a)) (hd : s.dsts = [(x, tx)]) (hwx : isWord tx = true)
     (hta : (c.tyOf a).any Ty.value = true)
@@ -137,7 +140,7 @@ theorem inst_clamp {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F 
       rw [show (115792089237316195423570985008687907853269984665640564039457584007913129639936 : Nat)
         = W from rfl, Nat.mod_eq_of_lt hmW] at hres
       exact hres
-  exact heap_tail (D := [b0, cnd, φ.dst]) (ms3 := ms3) hheap hF0 hI hE hA hi hd hwx hta
+  exact heap_tail (D := [b0, cnd, φ.dst]) (ms3 := ms3) hheap hF0 hfpH hA1 hI hE hA hi hd hwx hta
     (mval_insert_self _ _ _) (fun q e => by cases e; exact hqφ) (by rw [← hfp]; exact hfpB) hBF
     (fun r hr => by
       simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hr

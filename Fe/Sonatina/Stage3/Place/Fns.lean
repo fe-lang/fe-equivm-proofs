@@ -634,7 +634,9 @@ theorem stmt_sfx (c : FCtx) (vm : VM) (s : HStmt) (mb : Nat) (ms : List Stmt)
     rcases hl : c.frec.mallocs.lookup x with _ | m
     · simp [hl] at hy
     rcases m with ⟨minBase, _ | eb, _ | _⟩ | ⟨base, rule⟩
-    · simp [hl] at hy
+    · obtain ⟨-, -, -, b0, h0, -, rfl, -⟩ := stmt_trans (s := ⟨[(x, tx)], .base (.malloc a)⟩)
+        (c := c) (vm := vm) (mb := mb) (ms := ms) (callee? := callee?) rfl rfl hl hy
+      exact Or.inl ⟨rfl, by rw [h0]; exact List.suffix_cons _ _⟩
     · obtain ⟨-, -, -, b0, rest1, base, mb1, ms1, dc, szo, ms2, dsz, nf, ms3, h0, hcl, hsz, h2, h3, -,
         rfl, -⟩ := stmt_heap (s := ⟨[(x, tx)], .base (.malloc a)⟩) (c := c) (vm := vm) (mb := mb)
         (ms := ms) (callee? := callee?) rfl rfl hl hy

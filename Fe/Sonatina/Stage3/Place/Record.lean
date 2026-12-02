@@ -84,6 +84,10 @@ structure FuncRec where
 structure Record where
   /-- The byte address of word 0 of the frames (`arena_base`). -/
   arenaBase : Nat
+  /-- Where the heap region starts: the entry free pointer (`entry_free_ptr`, 0 if there is none).
+      The check requires it to be the section's entry free pointer, so that every function
+      that allocates in the heap has the region `[heapLo, 2 ^ 256)` in its footprint (S10a). -/
+  heapLo : Nat := 0
   funcs : List FuncRec
   /-- The fixed spill slots `[0, 64)` are in use (S9). -/
   fixedSlots : Bool := false

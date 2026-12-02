@@ -12,7 +12,9 @@ own: an `alloca`'s or malloc's object, a location, a placement, a fixed rule and
 range must have exactly the keys the format note gives.
 
 Field by field (`Record`, `FuncRec`):
-- `arenaBase` is `arena_base`, `fixedSlots` is `fixed_slot_spills`; `funcs` are `funcs`, one per
+- `arenaBase` is `arena_base`, `heapLo` is `entry_free_ptr` (0 if null or absent: the check
+  requires it to be the section's entry free pointer), `fixedSlots` is `fixed_slot_spills`;
+  `funcs` are `funcs`, one per
   name (a name twice is an error).
 - `allocas`: `{"scratch_abs": w}` is `Loc.scratch w`, `{"stable_abs": w}` is `Loc.stable w`.  A
   `{"stable_frame": w}` alloca lives in a dynamic frame, outside rule set S (S1), and has no
@@ -110,7 +112,12 @@ def readFuncRec (f : Json) : Except String (FuncRec × List (Nat × Nat)) := do
 def readPlacement (lowering : Json) : Except String Placement := do
   let fs ← (← lowering.getObjValAs? (Array Json) "funcs").toList.mapM readFuncRec
   Parse.distinctNames "placement record" (fs.map (·.1.name))
+  -- The heap floor is the entry free pointer, or 0 without one (the check compares them).
+  let heapLo : Nat := match lowering.getObjValAs? (Option Nat) "entry_free_ptr" with
+    | .ok (some e) => e
+    | _ => 0
   return { record := { arenaBase := ← lowering.getObjValAs? Nat "arena_base"
+                       heapLo
                        funcs := fs.map (·.1)
                        fixedSlots := ← lowering.getObjValAs? Bool "fixed_slot_spills" }
            words := fs.map fun (fr, ws) => (fr.name, ws) }
