@@ -205,25 +205,35 @@ theorem extract_scalar (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLa
     rcases List.mem_cons.mp hx with hx | hx
     · exact G.gep_ne_slot hg (hx ▸ hpm) rfl
     · exact G.slot_ne_load (List.mem_singleton.mp hx ▸ hpm) hlmem rfl
-  have henv : EnvM f.ids (m.rn) w.inj
+  have hvviews : m.views.lookup v = none :=
+    S11a.lookup_eq_none (fun p hp hpv =>
+      (List.nodup_append.mp G.views_nodup).2.2 v
+        (List.mem_append_right _ (List.mem_map_of_mem (f := (·.1)) (Steps.mem_of_lookup hren)))
+        p.1 (List.mem_map_of_mem (f := (·.1)) hp) hpv.symm)
+  have henv : EnvM (keys0 f m) (m.rn) w.inj
       ((e'.insert g (.ptr b₁ (32 * off))).insert l u') (e.insert v vj) := by
     intro k' hk' x hx
+    have hk'f : k' ∈ f.ids := (mem_keys0.mp hk').1
     by_cases hkv : k' = v
-    · rw [hkv, S11a.renId_some hren, insert_get, ite_eq_left rfl] at hx
+    · rw [hkv, m.rn_ren hren, insert_get, ite_eq_left rfl] at hx
       refine ⟨vj, by rw [hkv, insert_get, ite_eq_left rfl], ?_⟩
       rw [← Option.some.inj hx]
       exact hr'
     · have hkl : m.rn k' ≠ l := by
         intro hh
         rcases hlk' : m.ren.lookup k' with _ | l₂
-        · rw [S11a.renId_none hlk'] at hh
-          exact G.load_notK hlmem (by rw [← hh]; exact hk')
-        · rw [S11a.renId_some hlk'] at hh
+        · rcases hwk : m.views.lookup k' with _ | t
+          · rw [m.rn_none hlk' hwk] at hh
+            exact G.load_notK hlmem (by rw [← hh]; exact hk'f)
+          · rw [m.rn_views hlk' hwk] at hh
+            exact G.snap_disj (List.mem_append_right _ hlmem)
+              (G.views_snap (k', t) (Steps.mem_of_lookup hwk)) hh.symm
+        · rw [m.rn_ren hlk'] at hh
           rw [hh] at hlk'
           exact hkv (lookup_inj G.ren_nodup hlk' hren)
       rw [hea' _ (fun hx' => by
         rcases List.mem_cons.mp hx' with hx' | hx'
-        · exact G.ren_ne_gep hk' hg hx'
+        · exact G.ren_ne_gep hk'f hg hx'
         · exact hkl (List.mem_singleton.mp hx'))] at hx
       obtain ⟨v₂, hv₂, hrr⟩ := hinv.env k' hk' x hx
       refine ⟨v₂, ?_, hrr⟩
@@ -231,10 +241,14 @@ theorem extract_scalar (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLa
       exact hv₂
   have hinv₁ : Inv c f m w b (k + 1) ((e'.insert g (.ptr b₁ (32 * off))).insert l u')
       (e.insert v vj) st' st := by
-    refine inv_next G hb hs hinv (InjW.le_refl w) hinv.stw henv
+    refine inv_next0 G hb hs hinv (InjW.le_refl w) hinv.stw henv
       (noAgg_frame hX hea' hinv.noAgg) (point_succ G.hP hb hs hinv.pt hbd)
       (slots_frame hinv.slots hsl' fun _ blk₂ h₂ => ⟨blk₂, h₂, rfl, rfl⟩) ?_ hsl'
-      (fun _ _ _ _ _ _ _ _ => rfl) ?_ ?_
+      (fun _ _ _ _ _ _ _ _ => rfl) (fun l' hl' => hea' l' (fun hx' => by
+        rcases List.mem_cons.mp hx' with hx' | hx'
+        · exact G.snap_ne_new (List.mem_append_left _ hg) hl' hx'.symm
+        · exact G.snap_disj (List.mem_append_right _ hlmem) hl'
+            (List.mem_singleton.mp hx' ▸ rfl))) ?_ ?_ ?_ ?_
     · intro x hx
       have hvx : v ≠ x := fun h => hx (by simp [h])
       rw [insert_get_ne' hvx]
@@ -244,6 +258,13 @@ theorem extract_scalar (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLa
     · intro a₂ d₂ sl₂ hlk₂ hso₂ hdom₂ ha₂
       have haa : a₂ = v := by simpa using ha₂
       exact absurd (haa ▸ List.mem_map_of_mem (f := (·.1)) (Steps.mem_of_lookup hlk₂)) hvD
+    · intro x l' hl' hdom' hx
+      have hxv : x = v := by simpa using hx
+      rw [hxv, hvviews] at hl'
+      cases hl'
+    · intro r T' addr pairs hlk₂ hsn hdom' hr
+      have hrv : r = v := by simpa using hr
+      exact absurd (hrv ▸ List.mem_map_of_mem (f := (·.1)) (Steps.mem_of_lookup hlk₂)) hvD
   exact .inl ⟨[vj], e.insert v vj, _, w, st', st, InjW.le_refl w, hst, hbd, hinv₁, hrest⟩
 
 /-- The aggregate `extract_value` of the tier: the output copies the leaves of the field out of the
@@ -384,12 +405,14 @@ theorem extract_agg (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang 
     bindVals_one hfitj
   have hinv₁ : Inv c f m w b (k + 1) ea (e.insert v (.agg vsj))
       (writeLeaves st' bd 0 (v₀ :: vs₀)) st := by
-    refine inv_next G hb hs hinv (InjW.le_refl w) hstw ?_
+    refine inv_next0 G hb hs hinv (InjW.le_refl w) hstw ?_
       (noAgg_frame hgnot hea' hinv.noAgg) (point_succ G.hP hb hs hinv.pt hbd)
-      (slots_frame hinv.slots hsl₂ hblk) ?_ hsl₂ ?_ ?_ ?_
+      (slots_frame hinv.slots hsl₂ hblk) ?_ hsl₂ ?_
+      (fun l hl => hea' l (fun hx => G.snap_ne_new (Spec.new_of hgs hls hx) hl rfl)) ?_ ?_ ?_ ?_
     · refine envM_insert_in (envM_frame (X := gs ++ lds')
-        (fun g hg k hk => G.new_ne_ren (Spec.new_of hgs hls hg) hk) hea' hinv.env) ?_
-      rw [S11a.renId_none (G.ren_agg hvD), hea' v (fun hg => hgnot v hg (aggDefs_ids hvD))]
+        (fun g hg k hk => G.new_ne_ren (Spec.new_of hgs hls hg) (mem_keys0.mp hk).1) hea'
+        hinv.env) ?_
+      rw [G.rn_agg hvD, hea' v (fun hg => hgnot v hg (aggDefs_ids hvD))]
       exact hinv.noAgg v hvD
     · intro x hx
       have hvx : v ≠ x := fun h => hx (by simp [h])
@@ -409,7 +432,9 @@ theorem extract_agg (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang 
       rw [haa, hlkv] at hlk₂
       cases hlk₂
       rw [haa]
-      exact ⟨vsj, b, k, by simp, hfitj, stmtAt_of_hblock hb hs (by simp)⟩
+      have hav : v ≠ a := fun h => domAt_not_dst G.hP hb hs hdom (by simp [h])
+      exact ⟨vsj, b, k, vs, by simp, hfitj, stmtAt_of_hblock hb hs (by simp), hdom,
+        by rw [insert_get_ne' hav]; exact hea, hvj⟩
     · intro a₂ d₂ sl₂ hlk₂ hso₂ hdom₂ ha₂
       have haa : a₂ = v := by simpa using ha₂
       rw [haa, hsov] at hso₂
@@ -424,6 +449,14 @@ theorem extract_agg (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang 
           omega
         have := cellsAt_writeLeaves st' hbd₀ v₀ vs₀ hsc hsz₂ hj
         rwa [Nat.zero_add] at this
+    · intro x l' hl' hdom' hx
+      have hxv : x = v := by simpa using hx
+      rw [hxv, G.views_agg hvD] at hl'
+      cases hl'
+    · intro r T' addr pairs hlk₂ hsn hdom' hr
+      have hrv : r = v := by simpa using hr
+      rw [hrv, hlkv] at hlk₂
+      cases hlk₂
   exact .inl ⟨[.agg vsj], e.insert v (.agg vsj), ea, w, writeLeaves st' bd 0 (v₀ :: vs₀), st,
     InjW.le_refl w, hst, hbd, hinv₁, hrest⟩
 
