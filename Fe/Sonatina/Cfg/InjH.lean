@@ -814,7 +814,7 @@ theorem StRel.load_some (hs : StRel ρ st' st) {b' b : Nat} (hm : ρ.map b' = so
 set_option hygiene false in
 /-- Split the first `match` of the goal on `State.range`, relating the input's by `hs` and `h`
     (`ValRel` of the addresses): `n` is the relation of the resolved ranges. -/
-macro "rsplit " h:term " with " n:ident : tactic =>
+local macro "rsplit " h:term " with " n:ident : tactic =>
   `(tactic| (split
              rotate_left
              next hr =>
@@ -828,7 +828,7 @@ macro "rsplit " h:term " with " n:ident : tactic =>
 
 set_option hygiene false in
 /-- The same for `State.load` at related blocks `hm`: `n` is the relation of the values. -/
-macro "lsplit " hm:term " with " n:ident : tactic =>
+local macro "lsplit " hm:term " with " n:ident : tactic =>
   `(tactic| (split
              rotate_left
              next hr =>
@@ -1042,7 +1042,7 @@ theorem gepOffset_rel (hs : StRel ρ st' st) (structs : List (String × List Ty)
 
 set_option hygiene false in
 /-- Split the first `match` of the goal on an operand's value, relating the input's by `he`. -/
-macro "osplit " n:ident : tactic =>
+local macro "osplit " n:ident : tactic =>
   `(tactic| (split
              rotate_left
              next hr => exact True.intro
@@ -1053,7 +1053,7 @@ macro "osplit " n:ident : tactic =>
 
 set_option hygiene false in
 /-- Split the first `match` of the goal on an option `pf` relates to the input's. -/
-macro "psplit " pf:term " with " n:ident : tactic =>
+local macro "psplit " pf:term " with " n:ident : tactic =>
   `(tactic| (split
              rotate_left
              next _ => exact True.intro
@@ -1295,7 +1295,7 @@ theorem brCases_rel (hs : StRel ρ st' st) {e' e : H.HEnv} (he : EnvRel ρ e' e)
 
 set_option hygiene false in
 /-- The terminator's form of `rsplit`: the range is `ub` in both, ending the same. -/
-macro "trsplit " h:term " with " n:ident : tactic =>
+local macro "trsplit " h:term " with " n:ident : tactic =>
   `(tactic| (split
              rotate_left
              next hr =>
