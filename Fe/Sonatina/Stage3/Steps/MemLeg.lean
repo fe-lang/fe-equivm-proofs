@@ -3,7 +3,7 @@ import Fe.Sonatina.Stage3.Steps.S13
 import Fe.Sonatina.Cfg.DefinedH
 
 /-!
-# The memory legalization, tier 2b (`s3/memleg2a`, `s3/memleg2b`)
+# The memory legalization, tier 3 (`s3/memleg2a`, `s3/memleg2b`, `s3/memleg3`)
 
 The check of the rewrite of aggregate values to memory slots (tier 1b: `agg.make` of scalar fields,
 scalar `extract_value` from a slot, an aggregate `mstore` of an `agg.make`; tier 2a: the aggregates
@@ -25,8 +25,18 @@ from them):
   again.  A field of an `agg.make` or the value of an aggregate `mstore` that is a view is stored
   from the snapshot loads.
 
-Not in the tier (rejected): `zero.T` with runtime leaves, aggregate `phi`s (and so a loaded
-aggregate that has a slot), parameters and returns, `insert_value`.
+* an aggregate `phi` (tier 3): it has a slot of its own, and each predecessor, which `jump`s to the
+  phi's block, ends with a window that fills the slot from the operand it takes there (its leaves
+  stored from an `agg.make`'s operands or the snapshots of a loaded aggregate, copied from the slot
+  of another phi or of an `extract_value`, or zeroed by one `memzero`); the block's phis are
+  copied one after the other, so a copy must not read a slot an earlier copy of the block filled;
+* `zero.T` with runtime leaves in an `agg.make`: one `g.*τ = gep dst 0 path; memzero g 32n` for its
+  `n` leaves (an `agg.make` with one keeps its slot, even if only a phi takes it);
+* a loaded aggregate, or a view of one, that a phi takes on a back edge has a slot after all: its
+  loads are stored into it right after them.
+
+Not in the tier (rejected): aggregate parameters and returns, `insert_value`, a critical edge into
+an aggregate phi's block.
 
 A value of an aggregate type is stored as its *runtime leaves*, the scalar values at its leaves in
 left-to-right order, one word each (`aggLeaves`); an empty struct has none, so a field after one is
@@ -191,21 +201,27 @@ inductive AggDef where
   | make (T : Ty) (args : List AggArg)
   | ext (T : Ty) (src j : Nat)
   | load (T : Ty) (addr : Operand)
+  | phi (T : Ty)
   deriving DecidableEq, Repr
 
 def AggDef.ty : AggDef → Ty
   | .make T _ => T
   | .ext T _ _ => T
   | .load T _ => T
+  | .phi T => T
 
-/-- The aggregates `f` defines, with their definitions, in the order of the blocks. -/
+/-- The aggregates `f` defines, with their definitions, in the order of the blocks: the aggregate
+    phis of a block, then its statements'. -/
 def aggDefs (f : HFunc) : List (Nat × AggDef) :=
-  f.blocks.flatMap fun b => b.body.filterMap fun s =>
-    match s.dsts, s.inst with
-    | [(a, T)], .aggMake T' args => if T = T' then some (a, .make T args) else none
-    | [(v, τ)], .extractConst (.var a) j => if Ty.value τ then none else some (v, .ext τ a j)
-    | [(r, T)], .base (.mload addr T') => if T = T' && !Ty.value T then some (r, .load T addr) else none
-    | _, _ => none
+  f.blocks.flatMap fun b =>
+    (b.phis.filterMap fun φ => if Ty.value φ.ty then none else some (φ.dst, .phi φ.ty)) ++
+    b.body.filterMap fun s =>
+      match s.dsts, s.inst with
+      | [(a, T)], .aggMake T' args => if T = T' then some (a, .make T args) else none
+      | [(v, τ)], .extractConst (.var a) j => if Ty.value τ then none else some (v, .ext τ a j)
+      | [(r, T)], .base (.mload addr T') =>
+        if T = T' && !Ty.value T then some (r, .load T addr) else none
+      | _, _ => none
 
 /-- A field operand fits the field's type: a variable is declared at it, an immediate fits it. -/
 def argOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty) :
@@ -227,12 +243,20 @@ inductive LeafSrc where
   | slot (sl : Nat) (srcT : Ty) (k : Nat) (leaf : Leaf)
   /-- The output's load of the leaf, at the `mload` of the aggregate it comes from. -/
   | snap (l : Nat)
+  /-- The first of the `n` leaves a `zero.T` fills, `n ≥ 1`: one `memzero` window for all of them. -/
+  | zeroHead (n : Nat)
+  /-- Another leaf of the same `zero.T`: nothing is emitted for it. -/
+  | zeroTail
   deriving DecidableEq, Repr
 
 /-- The leaf store: `g.*τ = gep base 0 path; mstore g o τ`; `T` is the aggregate type `base` points
     to. -/
 def storeStmts (T : Ty) (base : Operand) (l : Leaf) (g : Nat) (o : Operand) : List HStmt :=
   [⟨[(g, .ptr l.ty)], .gep (.ptr T) base l.idxs⟩, ⟨[], .base (.mstore (.var g) o l.ty)⟩]
+
+/-- The `n` leaves from the leaf `l` on, zeroed: `g.*τ = gep base 0 path; memzero g 32n`. -/
+def zeroStmts (T : Ty) (base : Operand) (l : Leaf) (g n : Nat) : List HStmt :=
+  [⟨[(g, .ptr l.ty)], .gep (.ptr T) base l.idxs⟩, ⟨[], .base (.memzero (.var g) (.imm 256 (32 * n)))⟩]
 
 /-- The leaf load at `base`: `g.*τ = gep base 0 path; ld.τ = mload g τ`. -/
 def loadAt (T : Ty) (base : Operand) (l : Leaf) (g ld : Nat) : List HStmt :=
@@ -252,6 +276,9 @@ def copyAll (T : Ty) (dst : Operand) (ren : Nat → Nat) :
     storeStmts T dst l g (.var sn) ++ copyAll T dst ren ls srcs gs lds
   | l :: ls, .slot sl sT _ sl' :: srcs, g₁ :: g₂ :: gs, ld :: lds =>
     loadStmts sT sl sl' g₁ ld ++ storeStmts T dst l g₂ (.var ld) ++ copyAll T dst ren ls srcs gs lds
+  | l :: ls, .zeroHead n :: srcs, g :: gs, lds =>
+    zeroStmts T dst l g n ++ copyAll T dst ren ls srcs gs lds
+  | _ :: ls, .zeroTail :: srcs, gs, lds => copyAll T dst ren ls srcs gs lds
   | _, _, _, _ => []
 
 /-- The output starts with the window `copyAll` of the leaves `ls` from `srcs`: the new pointers and
@@ -280,6 +307,14 @@ def copyWin (T : Ty) (dst : Operand) (ren : Nat → Nat) :
         (copyWin T dst ren ls srcs rest).map fun r => (g₁ :: g₂ :: r.1, ld :: r.2.1, r.2.2)
       else none
     | _, _, _ => none
+  | l :: ls, .zeroHead n :: srcs, s₁ :: s₂ :: rest =>
+    match s₁.dsts with
+    | [(g, _)] =>
+      if [s₁, s₂] = zeroStmts T dst l g n then
+        (copyWin T dst ren ls srcs rest).map fun r => (g :: r.1, r.2.1, r.2.2)
+      else none
+    | _ => none
+  | _ :: ls, .zeroTail :: srcs, rest => copyWin T dst ren ls srcs rest
   | _, _, _ => none
 
 /-- The output starts with the loads of the demanded leaves `pairs` (leaf index, load id) of an
@@ -316,9 +351,16 @@ def fieldSrcs (structs : List (String × List Ty)) (decls : List (Nat × Ty))
     Except String (List LeafSrc) :=
   match arg with
   | .zero zT =>
-    if zT = G && !Ty.value zT && Ty.hType structs sizeFuel zT &&
-        aggLeaves structs sizeFuel zT == some [] then .ok []
-    else .error "a zero.T field has runtime leaves"
+    if zT = G && !Ty.value zT && Ty.hType structs sizeFuel zT then
+      match aggLeaves structs sizeFuel zT with
+      | some [] => .ok []
+      | some (l :: ls) =>
+        if sizeOf structs sizeFuel zT == some (32 * (ls.length + 1)) &&
+            decide (32 * (ls.length + 1) < 2 ^ 256) then
+          .ok (.zeroHead (ls.length + 1) :: List.replicate ls.length .zeroTail)
+        else .error "a zero.T field is not of the tier"
+      | none => .error "a zero.T field is not of the tier"
+    else .error "a zero.T field is not of the tier"
   | .op o =>
     if Ty.value G then
       if argOk structs decls G o then .ok [LeafSrc.op o]
@@ -357,6 +399,17 @@ def snapSrcs (pairs : Option (List (Nat × Nat))) (fl cnt : Nat) : Except String
       | some l => .ok (.snap l)
       | none => .error "a leaf of a loaded aggregate is not loaded"
 
+/-- The sources of the leaves of an aggregate that has a slot: the leaves of the slot. -/
+def slotSrcs (structs : List (String × List Ty)) (m : LegMap) (x : Nat) (T : Ty) :
+    Except String (List LeafSrc) :=
+  match m.slotOf.lookup x with
+  | none => .error "an aggregate that is not in a slot"
+  | some sl =>
+    if m.slots.lookup sl ≠ some T then .error "the slot has another type"
+    else match aggLayout structs T with
+      | none => .error "agg.make is not of the tier"
+      | some ls => .ok ((ls.zipIdx).map fun (l, k) => .slot sl T k l)
+
 /-- The sources of the leaves of the aggregate `x`, of type `F`, in order: for an `agg.make`, those of
     its fields' (a scalar operand; the leaves of an aggregate operand, which is an `agg.make`
     expanded, whether or not it has a slot, or an `extract_value` in its slot; nothing for the
@@ -381,21 +434,22 @@ def aggSrcs (structs : List (String × List Ty)) (decls : List (Nat × Ty))
               List.flatten
     | some (.ext T _ _) =>
       if T ≠ F then .error "an aggregate field has another type"
-      else match projView structs D sizeFuel x with
-        | some (r, fl, cnt) => snapSrcs (m.snaps.lookup r) fl cnt
+      else match m.slotOf.lookup x with
+        | some _ => slotSrcs structs m x T
         | none =>
-          match m.slotOf.lookup x with
+          match projView structs D sizeFuel x with
+          | some (r, fl, cnt) => snapSrcs (m.snaps.lookup r) fl cnt
           | none => .error "extract_value of an aggregate that is not in a slot"
-          | some sl =>
-            if m.slots.lookup sl ≠ some T then .error "the slot has another type"
-            else match aggLayout structs T with
-              | none => .error "agg.make is not of the tier"
-              | some ls => .ok ((ls.zipIdx).map fun (l, k) => .slot sl T k l)
     | some (.load T _) =>
       if T ≠ F then .error "an aggregate field has another type"
-      else match projView structs D sizeFuel x with
-        | some (r, fl, cnt) => snapSrcs (m.snaps.lookup r) fl cnt
-        | none => .error "agg.make is not of the tier"
+      else match m.slotOf.lookup x with
+        | some _ => slotSrcs structs m x T
+        | none =>
+          match projView structs D sizeFuel x with
+          | some (r, fl, cnt) => snapSrcs (m.snaps.lookup r) fl cnt
+          | none => .error "agg.make is not of the tier"
+    | some (.phi T) =>
+      if T ≠ F then .error "an aggregate field has another type" else slotSrcs structs m x T
 
 /-- Leaf `i` of the field `j`, of path `l.path`, is a leaf of the aggregate with the path `j :: l.path`
     and the same type, at index `off + i`: read from the slot `sl` of the aggregate, of type `T`. -/
@@ -424,15 +478,75 @@ def extSrcs (structs : List (String × List Ty)) (sl : Nat) (T τ : Ty) (j : Nat
 
 /-! ## The check -/
 
+/-- The copies the end of a block `b` makes: for the aggregate phis of the block `b` jumps to, in
+    their order, the phi, its type and the operand it takes from `b`.  None if `b` does not end in
+    a `jump` to a block with aggregate phis. -/
+def copiesOf (all : List HBlock) (b : HBlock) : Except String (List (Nat × Ty × Operand)) :=
+  match b.term with
+  | .base (.jump t) =>
+    match all.find? (·.id == t) with
+    | none => .ok []
+    | some tb =>
+      (tb.phis.filter fun φ => !Ty.value φ.ty).mapM fun φ =>
+        match φ.incoming.find? (·.2 == b.id) with
+        | some (o, _) => .ok (φ.dst, φ.ty, o)
+        | none => .error "an aggregate phi takes nothing from a predecessor"
+  | _ => .ok []
+
+/-- Every edge into a block with an aggregate phi is a `jump`: the copies are made at the end of the
+    predecessor, which then has no other successor. -/
+def edgeOk (all : List HBlock) (b : HBlock) : Bool :=
+  b.term.succs.all fun t => match all.find? (·.id == t) with
+    | some tb => (tb.phis.all fun φ => Ty.value φ.ty) || decide (b.term = .base (.jump t))
+    | none => true
+
+/-- The aggregate phis of a block each have a slot of their type, and take only variables of it:
+    the `(phi, slot)` pairs. -/
+def phiSlots (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (m : LegMap) :
+    List Phi → Except String (List (Nat × Nat))
+  | [] => .ok []
+  | φ :: φs =>
+    match m.slotOf.lookup φ.dst, aggLayout structs φ.ty with
+    | some sl, some _ =>
+      if m.slots.lookup sl = some φ.ty &&
+          φ.incoming.all (fun q => match q.1 with | .var _ => argOk structs decls φ.ty q.1 | .imm .. => false)
+      then (phiSlots structs decls m φs).map fun r => (φ.dst, sl) :: r
+      else .error "an aggregate phi is not of the tier"
+    | _, _ => .error "an aggregate phi has no slot"
+
+/-- The copy windows at the end of a block: the output has, in order, the window of each copy `(phi,
+    type, operand)` that fills the phi's slot from the operand's leaves, and nothing else.  `written`
+    are the slots the earlier copies of the block filled: the input binds all the phis at once, so a
+    later copy must not read one of them. -/
+def copiesOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
+    (D : List (Nat × AggDef)) (m : LegMap) :
+    List Nat → List (Nat × Ty × Operand) → List HStmt → Except String Found
+  | _, [], [] => .ok .empty
+  | _, [], _ :: _ => .error "statements differ"
+  | written, (φ, T, o) :: cs, body' =>
+    match o, m.slotOf.lookup φ, aggLayout structs T with
+    | .var x, some sl, some ls =>
+      if m.slots.lookup sl ≠ some T then .error "the slot has another type"
+      else match aggSrcs structs decls D m sizeFuel x T with
+        | .error e => .error e
+        | .ok srcs =>
+          if !srcs.all (fun s => match s with | .slot sl' .. => !written.contains sl' | _ => true) then
+            .error "a copy of an aggregate phi reads the slot of an earlier one"
+          else match copyWin T (.var sl) m.rn ls srcs body' with
+            | none => .error "the copies of an aggregate phi differ"
+            | some (gs, lds, body'') =>
+              (copiesOk structs decls D m (sl :: written) cs body'').map fun r =>
+                Found.cons gs lds [] [] r
+    | _, _, _ => .error "an aggregate phi has no slot"
+
 /-- A block's statements against the output's, with the map `m`: each input statement is, in the
     output, its image (`plainOk`), or an `agg.make` is nothing (no slot) or the window into its slot,
     an `extract_value` is the load, or the copy into its slot, an aggregate `mstore` is the window
     at its destination.  What the windows define. -/
 def bodyOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
-    (D : List (Nat × AggDef)) (m : LegMap) :
+    (D : List (Nat × AggDef)) (m : LegMap) (cp : List (Nat × Ty × Operand)) :
     List HStmt → List HStmt → Except String Found
-  | [], [] => .ok .empty
-  | [], _ :: _ => .error "statements differ"
+  | [], body' => copiesOk structs decls D m [] cp body'
   | s :: rest, body' =>
     match classify s with
     | .make a T args =>
@@ -443,7 +557,7 @@ def bodyOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
           | .error e => .error e
           | .ok srcs =>
             match m.slotOf.lookup a with
-            | none => bodyOk structs decls D m rest body'
+            | none => bodyOk structs decls D m cp rest body'
             | some sl =>
               if m.slots.lookup sl ≠ some T then .error "the slot has another type"
               else match aggLayout structs T with
@@ -452,7 +566,7 @@ def bodyOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
                   match copyWin T (.var sl) (m.rn) ls srcs body' with
                   | none => .error "the stores of an agg.make differ"
                   | some (gs, lds, body'') =>
-                    (bodyOk structs decls D m rest body'').map fun r =>
+                    (bodyOk structs decls D m cp rest body'').map fun r =>
                       Found.cons gs lds [(a, sl)] [] r
       | _ => .error "agg.make is not in the table"
     | .load r T addr =>
@@ -460,14 +574,27 @@ def bodyOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
       | some (.load T₀ addr₀) =>
         if T₀ ≠ T ∨ addr₀ ≠ addr then .error "mload is not in the table"
         else if !valueOp decls addr then .error "the mload's address is not a value"
-        else if m.slotOf.lookup r ≠ none then .error "a loaded aggregate has a slot"
         else match aggLayout structs T, m.snaps.lookup r with
           | some ls, some pairs =>
             if !snapsOk ls.length 0 pairs then .error "the loads of an mload are not in leaf order"
             else match loadWin T (renOp m.rn addr) ls pairs body' with
               | none => .error "the loads of an mload differ"
               | some (gs, ids, body'') =>
-                (bodyOk structs decls D m rest body'').map fun r' => Found.consLoad r pairs gs ids r'
+                match m.slotOf.lookup r with
+                | none =>
+                  (bodyOk structs decls D m cp rest body'').map fun r' =>
+                    Found.consLoad r pairs gs ids r'
+                | some sl =>
+                  if m.slots.lookup sl ≠ some T || pairs.map (·.1) ≠ List.range ls.length then
+                    .error "the slot of a loaded aggregate is not filled from all its loads"
+                  else match snapSrcs (some pairs) 0 ls.length with
+                    | .error e => .error e
+                    | .ok srcs =>
+                      match copyWin T (.var sl) m.rn ls srcs body'' with
+                      | none => .error "the slot of a loaded aggregate is not filled"
+                      | some (gs₂, lds₂, body₃) =>
+                        (bodyOk structs decls D m cp rest body₃).map fun r' =>
+                          Found.consLoad r pairs gs ids (Found.cons gs₂ lds₂ [(r, sl)] [] r')
           | _, _ => .error "mload is not of the tier"
       | _ => .error "mload is not in the table"
     | .extract v τ a j =>
@@ -486,7 +613,7 @@ def bodyOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
                 if ls[off]? = some ⟨[j], τ⟩ ∧
                     ((aggLayout structs rT).bind (·[fl + off]?)).map (·.ty) = some τ ∧
                     m.views.lookup v = some l then
-                  (bodyOk structs decls D m rest body').map (Found.consView v l)
+                  (bodyOk structs decls D m cp rest body').map (Found.consView v l)
                 else .error "an extract_value window differs"
               | none => .error "a leaf of a loaded aggregate is not loaded"
             | _, _, _, _ => .error "an extract_value window differs"
@@ -494,9 +621,21 @@ def bodyOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
             match D.lookup v with
             | some (.ext τ₀ a₀ j₀) =>
               if τ₀ ≠ τ ∨ a₀ ≠ a ∨ j₀ ≠ j then .error "extract_value is not in the table"
-              else if m.slotOf.lookup v ≠ none then .error "a view of a loaded aggregate has a slot"
-              else if (projView structs D sizeFuel v).isNone then .error "agg.make is not of the tier"
-              else bodyOk structs decls D m rest body'
+              else match projView structs D sizeFuel v, aggLayout structs τ with
+                | some (rt, fl, _), some ls =>
+                  match m.slotOf.lookup v with
+                  | none => bodyOk structs decls D m cp rest body'
+                  | some sl =>
+                    if m.slots.lookup sl ≠ some τ then .error "the slot has another type"
+                    else match snapSrcs (m.snaps.lookup rt) fl ls.length with
+                      | .error e => .error e
+                      | .ok srcs =>
+                        match copyWin τ (.var sl) m.rn ls srcs body' with
+                        | none => .error "the slot of a view is not filled"
+                        | some (gs, lds, body'') =>
+                          (bodyOk structs decls D m cp rest body'').map fun r =>
+                            Found.cons gs lds [(v, sl)] [] r
+                | _, _ => .error "agg.make is not of the tier"
             | _ => .error "extract_value is not in the table"
         | none =>
           match m.slotOf.lookup a with
@@ -509,7 +648,7 @@ def bodyOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
                   if (d.ty.fieldTys structs).bind (·[j]?) = some τ ∧ ls[off]? = some ⟨[j], τ⟩ ∧
                       m.slots.lookup sl = some d.ty ∧ m.ren.lookup v = some l ∧
                       [s₁, s₂] = loadStmts d.ty sl ⟨[j], τ⟩ g l then
-                    (bodyOk structs decls D m rest rest').map fun r =>
+                    (bodyOk structs decls D m cp rest rest').map fun r =>
                       Found.cons [g] [] [] [(v, l)] r
                   else .error "an extract_value window differs"
                 | _, _, _, _ => .error "an extract_value window differs"
@@ -526,7 +665,7 @@ def bodyOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
                     match copyWin τ (.var dsl) m.rn ls srcs body' with
                     | none => .error "an extract_value window differs"
                     | some (gs, lds, body'') =>
-                      (bodyOk structs decls D m rest body'').map fun r =>
+                      (bodyOk structs decls D m cp rest body'').map fun r =>
                         Found.cons gs lds [(v, dsl)] [] r
               | _, _ => .error "extract_value of an aggregate that is not in a slot"
           | none => .error "extract_value of an aggregate that is not in a slot"
@@ -545,36 +684,45 @@ def bodyOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
               match copyWin T (renOp (m.rn) dst) (m.rn) ls srcs body' with
               | none => .error "the stores of an mstore differ"
               | some (gs, lds, body'') =>
-                (bodyOk structs decls D m rest body'').map fun r => Found.cons gs lds [] [] r
+                (bodyOk structs decls D m cp rest body'').map fun r => Found.cons gs lds [] [] r
     | .plain =>
       match body' with
       | [] => .error "statements differ"
       | s' :: rest' =>
-        if plainOk (m.rn) s s' then bodyOk structs decls D m rest rest'
+        if plainOk (m.rn) s s' then bodyOk structs decls D m cp rest rest'
         else .error "a statement differs"
 
-/-- The blocks, one by one: the same id; the phis and terminator the input's renamed; the entry
-    block starts with the slots; the statements (`bodyOk`).  What the windows define. -/
+/-- The blocks, one by one: the same id; the value phis and terminator the input's renamed (the
+    aggregate phis are gone: each has a slot, and the copies fill it at the end of its predecessors,
+    which `jump` to its block); the entry block starts with the slots; the statements and the copies
+    (`bodyOk`).  What the windows define.  `all` are the input's blocks. -/
 def blocksOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
-    (D : List (Nat × AggDef)) (m : LegMap) :
+    (D : List (Nat × AggDef)) (m : LegMap) (all : List HBlock) :
     Bool → List HBlock → List HBlock → Except String Found
   | _, [], [] => .ok .empty
   | first, b :: bs, b' :: bs' =>
     if b'.id ≠ b.id then .error "block ids differ"
-    else if b'.phis ≠ b.phis.map (mapPhi (renOp (m.rn))) then .error "phis differ"
-    else if !b.phis.all (fun φ => Ty.value φ.ty) then .error "an aggregate phi"
+    else if b'.phis ≠ (b.phis.filter fun φ => Ty.value φ.ty).map (mapPhi (renOp (m.rn))) then
+      .error "phis differ"
     else if b'.term ≠ b.term.mapOps (renOp (m.rn)) then .error "terminator differs"
+    else if !edgeOk all b then .error "an edge into an aggregate phi is not a jump"
     else if first && b'.body.take m.slots.length ≠ slotStmts m.slots then
       .error "the entry block does not start with the slots"
     else
-      match bodyOk structs decls D m b.body (if first then b'.body.drop m.slots.length else b'.body) with
-      | .error e => .error e
-      | .ok r =>
-        match blocksOk structs decls D m false bs bs' with
+      match phiSlots structs decls m (b.phis.filter fun φ => !Ty.value φ.ty), copiesOf all b with
+      | .error e, _ => .error e
+      | _, .error e => .error e
+      | .ok sp, .ok cp =>
+        match bodyOk structs decls D m cp b.body
+            (if first then b'.body.drop m.slots.length else b'.body) with
         | .error e => .error e
-        | .ok r' =>
-          .ok ⟨r.geps ++ r'.geps, r.lds ++ r'.lds, r.mloads ++ r'.mloads, r.slotOf ++ r'.slotOf,
-            r.ren ++ r'.ren, r.snaps ++ r'.snaps, r.views ++ r'.views⟩
+        | .ok r =>
+          match blocksOk structs decls D m all false bs bs' with
+          | .error e => .error e
+          | .ok r' =>
+            .ok ⟨r.geps ++ r'.geps, r.lds ++ r'.lds, r.mloads ++ r'.mloads,
+              sp ++ r.slotOf ++ r'.slotOf, r.ren ++ r'.ren, r.snaps ++ r'.snaps,
+              r.views ++ r'.views⟩
   | _, _, _ => .error "blocks differ"
 
 /-- The ids a function names, as a set. -/
@@ -591,7 +739,7 @@ def whyWith (structs : List (String × List Ty)) (f f' : HFunc) (m : LegMap) : O
   else
     let D := aggDefs f
     let decls := f.decls
-    match blocksOk structs decls D m true f.blocks f'.blocks with
+    match blocksOk structs decls D m f.blocks true f.blocks f'.blocks with
     | .error e => some e
     | .ok r =>
       let K := idSet f
@@ -626,10 +774,12 @@ def slotPrefix (fids : List Nat) : List HStmt → List (Nat × Ty)
     if T = T' && !fids.contains s then (s, T) :: slotPrefix fids rest else []
   | _ => []
 
-/-- The number of statements of the window of the aggregate `x` of type `F`, from the shapes of the
-    definitions only: two a scalar operand or a leaf of a loaded aggregate, nothing a `zero.T`,
-    four a leaf copied from a slot. -/
-def aggWin (structs : List (String × List Ty)) (D : List (Nat × AggDef)) : Nat → Nat → Option Nat
+/-- The number of statements of the window of the aggregate `x`, from the shapes of the definitions
+    only: two a scalar operand or a leaf of a loaded aggregate, two a `zero.T` with leaves (none
+    without), four a leaf copied from a slot (the slot of an `extract_value`, of a phi, of an
+    aggregate the map `m` gives a slot). -/
+def aggWin (structs : List (String × List Ty)) (m : LegMap) (D : List (Nat × AggDef)) :
+    Nat → Nat → Option Nat
   | 0, _ => none
   | fuel + 1, x =>
     match D.lookup x with
@@ -639,22 +789,35 @@ def aggWin (structs : List (String × List Ty)) (D : List (Nat × AggDef)) : Nat
         if args.length = fs.length then
           ((args.zip fs).mapM fun ((arg, G) : AggArg × Ty) =>
             match arg with
-            | .zero _ => some 0
-            | .op (.var y) => if Ty.value G then some 2 else aggWin structs D fuel y
+            | .zero zT =>
+              match aggLeaves structs sizeFuel zT with
+              | some [] => some 0
+              | some _ => some 2
+              | none => none
+            | .op (.var y) => if Ty.value G then some 2 else aggWin structs m D fuel y
             | .op (.imm ..) => some 2).map List.sum
         else none
       | none => none
     | some (.ext T _ _) =>
-      match projView structs D sizeFuel x with
-      | some (_, _, cnt) => some (2 * cnt)
-      | none => (aggLayout structs T).map fun ls => 4 * ls.length
-    | some (.load ..) => (projView structs D sizeFuel x).map fun (_, _, cnt) => 2 * cnt
+      match m.slotOf.lookup x with
+      | some _ => (aggLayout structs T).map fun ls => 4 * ls.length
+      | none =>
+        match projView structs D sizeFuel x with
+        | some (_, _, cnt) => some (2 * cnt)
+        | none => (aggLayout structs T).map fun ls => 4 * ls.length
+    | some (.load T _) =>
+      match m.slotOf.lookup x with
+      | some _ => (aggLayout structs T).map fun ls => 4 * ls.length
+      | none => (projView structs D sizeFuel x).map fun (_, _, cnt) => 2 * cnt
+    | some (.phi T) => (aggLayout structs T).map fun ls => 4 * ls.length
     | none => none
 
 /-- The slot a window at the head of `body'` writes, when it fills an aggregate of type `T`: the base
-    of the first `gep` of a leaf store, or of the second of a first leaf copy. -/
+    of the first `gep` of a leaf store or of a `memzero`, or of the second of a first leaf copy. -/
 def peekSlot (slots : List (Nat × Ty)) (T : Ty) : List HStmt → Option Nat
   | ⟨_, .gep _ (.var sl) _⟩ :: ⟨[], .base (.mstore ..)⟩ :: _ =>
+    if slots.lookup sl = some T then some sl else none
+  | ⟨_, .gep _ (.var sl) _⟩ :: ⟨[], .base (.memzero ..)⟩ :: _ =>
     if slots.lookup sl = some T then some sl else none
   | ⟨_, .gep _ (.var _) _⟩ :: ⟨_, .base (.mload ..)⟩ :: ⟨_, .gep _ (.var sl) _⟩ ::
       ⟨[], .base (.mstore ..)⟩ :: _ =>
@@ -674,6 +837,41 @@ def peekLoads (T : Ty) (ls : List Leaf) (base : Option Operand) :
     else []
   | _, _ => []
 
+/-- The number of statements of the copy windows at the end of a block, from the shapes of the
+    definitions of what they copy. -/
+def tailSize (structs : List (String × List Ty)) (m : LegMap) (D : List (Nat × AggDef))
+    (cp : List (Nat × Ty × Operand)) : Option Nat :=
+  (cp.mapM fun (c : Nat × Ty × Operand) => match c.2.2 with
+    | .var x => aggWin structs m D sizeFuel x
+    | .imm .. => none).map List.sum
+
+/-- The slots of the aggregate phis a block's copies fill, read off the output's statements that
+    remain after its own: the destination of each window, which `aggWin` of what it copies spans.
+    A guess: `copiesOk` checks it. -/
+def walkTail (structs : List (String × List Ty)) (slots : List (Nat × Ty)) (m : LegMap)
+    (D : List (Nat × AggDef)) : List (Nat × Ty × Operand) → List HStmt → List (Nat × Nat)
+  | (φ, T, o) :: cs, tail =>
+    match o, peekSlot slots T tail with
+    | .var x, some sl =>
+      (φ, sl) :: walkTail structs slots m D cs (tail.drop ((aggWin structs m D sizeFuel x).getD 0))
+    | _, _ => []
+  | [], _ => []
+
+/-- The slots of the aggregate phis of the blocks `bs`, read off the tails of their predecessors'
+    outputs. -/
+def tailPhis (structs : List (String × List Ty)) (slots : List (Nat × Ty)) (m : LegMap)
+    (D : List (Nat × AggDef)) (all : List HBlock) :
+    Bool → List HBlock → List HBlock → List (Nat × Nat)
+  | first, b :: bs, b' :: bs' =>
+    let body' := if first then b'.body.drop slots.length else b'.body
+    (match copiesOf all b with
+      | .ok cp =>
+        match tailSize structs m D cp with
+        | some tl => walkTail structs slots m D cp (body'.drop (body'.length - tl))
+        | none => []
+      | .error _ => []) ++ tailPhis structs slots m D all false bs bs'
+  | _, _, _ => []
+
 /-- What the walk of a pair finds. -/
 structure Guess where
   slotOf : List (Nat × Nat)
@@ -690,10 +888,12 @@ def Guess.append (r r' : Guess) : Guess :=
     demanded leaves)` and `(extract_value result, snapshot load)` pairs, walking the input's
     statements against the output's as `bodyOk` does but taking each window's ids from the output.
     With `strict` an `agg.make` has the slot of the stores that follow only if they are exactly its
-    window (the map `m` known); without, any window into a slot of its type is.  A guess: `bodyOk`
-    checks it. -/
+    window (the map `m` known); without, any window into a slot of its type is.  No aggregate has a
+    slot of a phi (`phiSet`); a loaded aggregate or a view of one has a slot only if a phi takes it
+    (`phiIncs`): the loads are then stored into it.  A guess: `bodyOk` checks it. -/
 def walkBody (structs : List (String × List Ty)) (decls : List (Nat × Ty))
-    (slots : List (Nat × Ty)) (D : List (Nat × AggDef)) (strict : Bool) (m : LegMap) :
+    (slots : List (Nat × Ty)) (D : List (Nat × AggDef)) (strict : Bool) (m : LegMap)
+    (phiSet phiIncs : List Nat) :
     List HStmt → List HStmt → Guess
   | [], _ => Guess.empty
   | s :: rest, body' =>
@@ -702,7 +902,8 @@ def walkBody (structs : List (String × List Ty)) (decls : List (Nat × Ty))
       let slotted : Option Nat :=
         match peekSlot slots T body' with
         | some sl =>
-          if strict then
+          if phiSet.contains sl then none
+          else if strict then
             match aggLayout structs T, aggSrcs structs decls D m sizeFuel a T with
             | some ls, .ok srcs =>
               if (copyWin T (.var sl) m.rn ls srcs body').isSome then some sl else none
@@ -711,21 +912,46 @@ def walkBody (structs : List (String × List Ty)) (decls : List (Nat × Ty))
         | none => none
       match slotted with
       | some sl =>
-        let r := walkBody structs decls slots D strict m rest
-          (body'.drop ((aggWin structs D sizeFuel a).getD 0))
+        let r := walkBody structs decls slots D strict m phiSet phiIncs rest
+          (body'.drop ((aggWin structs m D sizeFuel a).getD 0))
         { r with slotOf := (a, sl) :: r.slotOf }
-      | none => walkBody structs decls slots D strict m rest body'
+      | none => walkBody structs decls slots D strict m phiSet phiIncs rest body'
     | .load r T addr =>
       match aggLayout structs T with
       | some ls =>
         let pairs := peekLoads T ls (if strict then some (renOp m.rn addr) else none) 0 body'
-        let rr := walkBody structs decls slots D strict m rest (body'.drop (2 * pairs.length))
-        { rr with snaps := (r, pairs) :: rr.snaps }
-      | none => walkBody structs decls slots D strict m rest body'
+        let after := body'.drop (2 * pairs.length)
+        let slot : Option Nat :=
+          if phiIncs.contains r && pairs.length = ls.length then
+            match peekSlot slots T after with
+            | some sl => if phiSet.contains sl then none else some sl
+            | none => none
+          else none
+        match slot with
+        | some sl =>
+          let rr := walkBody structs decls slots D strict m phiSet phiIncs rest
+            (after.drop (2 * ls.length))
+          { rr with snaps := (r, pairs) :: rr.snaps, slotOf := (r, sl) :: rr.slotOf }
+        | none =>
+          let rr := walkBody structs decls slots D strict m phiSet phiIncs rest after
+          { rr with snaps := (r, pairs) :: rr.snaps }
+      | none => walkBody structs decls slots D strict m phiSet phiIncs rest body'
     | .extract v τ a j =>
       match projView structs D sizeFuel a with
       | some (r, fl, _) =>
-        let rr := walkBody structs decls slots D strict m rest body'
+        let slot : Option Nat :=
+          if phiIncs.contains v && !Ty.value τ then
+            match peekSlot slots τ body' with
+            | some sl => if phiSet.contains sl then none else some sl
+            | none => none
+          else none
+        let n := match slot, aggLayout structs τ with
+          | some _, some ls => 2 * ls.length
+          | _, _ => 0
+        let rr := walkBody structs decls slots D strict m phiSet phiIncs rest (body'.drop n)
+        let rr := match slot with
+          | some sl => { rr with slotOf := (v, sl) :: rr.slotOf }
+          | none => rr
         match D.lookup a with
         | some d =>
           match Ty.value τ, fieldOffset structs d.ty j, m.snaps.lookup r with
@@ -741,37 +967,51 @@ def walkBody (structs : List (String × List Ty)) (decls : List (Nat × Ty))
           | _ :: l :: rest' =>
             match l.dsts with
             | [(vl, _)] =>
-              let r := walkBody structs decls slots D strict m rest rest'
+              let r := walkBody structs decls slots D strict m phiSet phiIncs rest rest'
               { r with ren := (v, vl) :: r.ren }
-            | _ => walkBody structs decls slots D strict m rest body'
-          | _ => walkBody structs decls slots D strict m rest body'
+            | _ => walkBody structs decls slots D strict m phiSet phiIncs rest body'
+          | _ => walkBody structs decls slots D strict m phiSet phiIncs rest body'
         else
           let n := (aggLayout structs τ).map (4 * ·.length)
           match peekSlot slots τ body', n with
           | some dsl, some n =>
-            let r := walkBody structs decls slots D strict m rest (body'.drop n)
-            { r with slotOf := (v, dsl) :: r.slotOf }
-          | _, _ => walkBody structs decls slots D strict m rest body'
+            if phiSet.contains dsl then
+              walkBody structs decls slots D strict m phiSet phiIncs rest body'
+            else
+              let r := walkBody structs decls slots D strict m phiSet phiIncs rest (body'.drop n)
+              { r with slotOf := (v, dsl) :: r.slotOf }
+          | _, _ => walkBody structs decls slots D strict m phiSet phiIncs rest body'
     | .store _ a _ =>
-      walkBody structs decls slots D strict m rest
-        (body'.drop ((aggWin structs D sizeFuel a).getD 0))
-    | .plain => walkBody structs decls slots D strict m rest (body'.drop 1)
+      walkBody structs decls slots D strict m phiSet phiIncs rest
+        (body'.drop ((aggWin structs m D sizeFuel a).getD 0))
+    | .plain => walkBody structs decls slots D strict m phiSet phiIncs rest (body'.drop 1)
 
+/-- The blocks' pairs: each block's phi slots (from `phiTab`), then what its statements give; the
+    copies at the end of a block are not walked with them. -/
 def walkBlocks (structs : List (String × List Ty)) (decls : List (Nat × Ty))
-    (slots : List (Nat × Ty)) (D : List (Nat × AggDef)) (strict : Bool) (m : LegMap) :
+    (slots : List (Nat × Ty)) (D : List (Nat × AggDef)) (strict : Bool) (m : LegMap)
+    (phiTab : List (Nat × Nat)) (phiIncs : List Nat) (all : List HBlock) :
     Bool → List HBlock → List HBlock → Guess
   | first, b :: bs, b' :: bs' =>
-    (walkBody structs decls slots D strict m b.body
-      (if first then b'.body.drop slots.length else b'.body)).append
-      (walkBlocks structs decls slots D strict m false bs bs')
+    let body' := if first then b'.body.drop slots.length else b'.body
+    let tl := match copiesOf all b with
+      | .ok cp => (tailSize structs m D cp).getD 0
+      | .error _ => 0
+    let pre := body'.take (body'.length - tl)
+    Guess.append
+      ⟨((b.phis.filter fun φ => !Ty.value φ.ty).filterMap fun φ =>
+        (phiTab.lookup φ.dst).map fun sl => (φ.dst, sl)), [], [], []⟩
+      (Guess.append (walkBody structs decls slots D strict m (phiTab.map (·.2)) phiIncs b.body pre)
+        (walkBlocks structs decls slots D strict m phiTab phiIncs all false bs bs'))
   | _, _, _ => Guess.empty
 
 /-- The map of a pair: the slots at the top of the output's entry block; the renaming of the scalar
-    `extract_value` windows, the slots of the aggregates and the demanded leaves of the loaded
-    aggregates, read in a first pass without looking at the windows' operands, and again with what
-    the previous pass found (an operand may be defined in a block that comes later in the layout; a
-    view needs the loads of the aggregate it is read from), the slots of an `agg.make` only if the
-    stores that follow are exactly its window if `strict`.  A guess. -/
+    `extract_value` windows, the slots of the aggregates (the phis' from the copies at the end of
+    their predecessors) and the demanded leaves of the loaded aggregates, read in a first pass
+    without looking at the windows' operands, and again with what the previous pass found (an
+    operand may be defined in a block that comes later in the layout; a view needs the loads of the
+    aggregate it is read from; the sizes of the copies need the slots), the slots of an `agg.make`
+    only if the stores that follow are exactly its window if `strict`.  A guess. -/
 def infer (structs : List (String × List Ty)) (f f' : HFunc) (strict : Bool) : Option LegMap :=
   match f'.blocks.head? with
   | none => none
@@ -779,9 +1019,14 @@ def infer (structs : List (String × List Ty)) (f f' : HFunc) (strict : Bool) : 
     let slots := slotPrefix f.ids b0.body
     let D := aggDefs f
     let decls := f.decls
+    let phiIncs : List Nat := f.blocks.flatMap fun b => b.phis.flatMap fun φ =>
+      if Ty.value φ.ty then [] else φ.incoming.filterMap fun q => match q.1 with
+        | .var x => some x
+        | .imm .. => none
     let step (strict : Bool) (g : Guess) :=
-      walkBlocks structs decls slots D strict ⟨slots, g.slotOf, g.ren, g.snaps, g.views⟩ true
-        f.blocks f'.blocks
+      let m : LegMap := ⟨slots, g.slotOf, g.ren, g.snaps, g.views⟩
+      let phiTab := tailPhis structs slots m D f.blocks true f.blocks f'.blocks
+      walkBlocks structs decls slots D strict m phiTab phiIncs f.blocks true f.blocks f'.blocks
     let r₁ := step false Guess.empty
     let r₂ := step false r₁
     let r₃ := step strict r₂
