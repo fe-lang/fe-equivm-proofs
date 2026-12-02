@@ -92,11 +92,12 @@ theorem stepOk_st1 {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} {g
     (hI : Inv S hst w g) (hE : EnvRel S.z F g hst envH envM L)
     (hA : At S F c Dr k s callee? L L' ds) {x : Nat} {tx : Ty} (hd : s.dsts = [(x, tx)])
     {v : H.Val} (hstep : stepInst P.ctx I envH hst s.inst = .ok [v] hst')
-    (hI' : Inv S hst' w' g) (hbl : hst'.blocks = hst.blocks) (hfit : v.fits tx = true)
+    (hI' : Inv S hst' w' g) (hloc : WriteLocal g hst w w') (hbl : hst'.blocks = hst.blocks)
+    (hfit : v.fits tx = true)
     (hkeep : ∀ r, r ∉ ds → envM'[r]? = envM[r]?) {m : Nat}
     (hm : (F.vm.find? x).bind (mval envM') = some m) (hv : VRel g S.z (F.D x) v m)
     (hok : ValOk hst' v) (horig : OrigOk g hst' F.R F.fpf (origOf F.O (.var x)) v) :
-    StepOk P I S F g hst envH s L' (.ok (envM', w')) := by
+    StepOk P I S F g hst w envH s L' (.ok (envM', w')) := by
   have hb : bindVals P.module.structs envH s.dsts [v] = some (envH.insert x v) := by
     simp [bindVals, hd, H.Val.fitsIn_of_fits hfit]
   have hdefs : s.defs = [x] := by simp [HStmt.defs, hd]
@@ -105,7 +106,7 @@ theorem stepOk_st1 {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} {g
   have had : ∀ b, hst'.addrOf b = hst.addrOf b := fun b => by simp [State.addrOf, hbl]
   refine Or.inr ⟨envM', w', rfl, envH.insert x v, hst', g, hI', ?_,
     ⟨by rw [hbl], fun _ _ => rfl, fun b _ => hbs b, fun b _ => had b, fun _ h => h,
-      fun _ h _ => h⟩, fun rest o hr => ExecBody.step hstep hb hr⟩
+      fun _ h _ => h⟩, fun rest o hr => ExecBody.step hstep hb hr, fun _ => hloc⟩
   refine envRel_step hE (fun y hy hn => hA.keep y hy (by rw [hdefs]; rwa [hd] at hn)) hb hkeep
     (fun y hy hn => hA.clob y (Or.inr hy) (by rw [hdefs]; rwa [hd] at hn))
     (fun v h => h.state (by rw [hbl])) (fun _ _ h => h.state hI.live_lt fun b _ => hbs b) ?_
@@ -195,7 +196,8 @@ theorem inst_evmFree {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {
         have hds' : ds' = [] := List.eq_nil_of_length_eq_zero (by omega)
         have hvals : vals = [] := List.eq_nil_of_length_eq_zero (by omega)
         subst hds' hvals
-        exact stepOk_st0 hI hE hA hd (by simpa using hstep) hI' rfl (fun _ _ => rfl)
+        exact stepOk_st0 hI hE hA hd (by simpa using hstep) hI'
+          (WriteLocal.of_mem fun i => by rw [hmem]) rfl (fun _ _ => rfl)
           (fun _ _ => rfl) (fun _ _ => rfl)
       · obtain ⟨⟨x, tx⟩, hd⟩ := len1 h1
         obtain ⟨⟨r, tr⟩, rfl⟩ := len1 (show ds'.length = 1 by omega)
@@ -210,7 +212,8 @@ theorem inst_evmFree {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {
           simp only [mval, Std.TreeMap.getElem?_insert_self, word, Val.as, Ty.bits]
           rw [Nat.mod_eq_of_lt hu]
         exact stepOk_st1 (m := u.toNat) (v := .int 256 u.toNat) hI hE hA hd
-          (by simpa [word] using hstep) hI' rfl (fits_word hwx hu)
+          (by simpa [word] using hstep) hI' (WriteLocal.of_mem fun i => by rw [hmem]) rfl
+          (fits_word hwx hu)
           (fun r' hr' => insert_other fun e => hr' (by simp at e ⊢; simp [e])) (by rw [hx]; exact hM) rfl
           trivial trivial
 

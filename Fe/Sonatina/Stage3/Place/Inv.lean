@@ -30,6 +30,11 @@ The preservation lemmas: `inv_write` (a write of cells into a live block, the ma
 their byte values), `inv_alloca`, `inv_heap` and `inv_trans` (an allocation: H's block where the machine puts
 it, its fresh bytes the machine's; the transient one leaves the free pointer), `inv_load` (a typed load's value is related), `inv_world`
 (an operation on the world other than memory).
+
+`WriteLocal` is the other half of what a step does to memory: the bytes it changes lie in a live
+block or below `0x60`.  `inv_write` and `inv_add` already say what the machine writes; `WriteLocal`
+says that nothing else changes, so that a spill reserve (which no live block meets) is not written
+by a step of a run H does not end in `ub`.
 -/
 
 namespace Fe.Sonatina.Stage3.Place
@@ -146,6 +151,54 @@ theorem vrel_word {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : I
     · have hj : g.j b ≠ 0 := fun h0 => by rw [hI.zero b hok.1 h0] at hz; cases hz
       rw [word_ptr, hI.exact b hok.1 hj]; exact hv.1
     · exact absurd rfl (hp b o)
+
+/-! ## Where the machine writes -/
+
+/-- A byte the simulation accounts for: one below `0x60` (the scratch words and the free
+    pointer's), or one of a live block. -/
+def Covered (g : Ghost) (hst : H.State) (x : Nat) : Prop :=
+  x < 0x60 ∨ ∃ b, g.live b ∧ g.j b ≤ x ∧ x < g.j b + hst.bsize b
+
+/-- The machine's step from `w` to `w'` changes no byte that is not covered.  A byte the machine
+    changes outside the live blocks is a write H does not resolve (`ub`), so a spill reserve, which
+    no live block meets, is not written by a step of a run H does not end in `ub`. -/
+def WriteLocal (g : Ghost) (hst : H.State) (w w' : World) : Prop :=
+  ∀ x, ¬ Covered g hst x → mem w'.memory x = mem w.memory x
+
+theorem WriteLocal.of_mem {g : Ghost} {hst : H.State} {w w' : World}
+    (h : ∀ x, mem w'.memory x = mem w.memory x) : WriteLocal g hst w w' := fun x _ => h x
+
+theorem WriteLocal.refl (g : Ghost) (hst : H.State) (w : World) : WriteLocal g hst w w :=
+  WriteLocal.of_mem fun _ => rfl
+
+theorem WriteLocal.trans {g : Ghost} {hst : H.State} {w₁ w₂ w₃ : World}
+    (h₁ : WriteLocal g hst w₁ w₂) (h₂ : WriteLocal g hst w₂ w₃) : WriteLocal g hst w₁ w₃ :=
+  fun x hx => (h₂ x hx).trans (h₁ x hx)
+
+/-- The states' block sizes agree: the covered bytes are the same. -/
+theorem WriteLocal.state {g : Ghost} {hst hst' : H.State} {w w' : World}
+    (hbs : ∀ b, hst'.bsize b = hst.bsize b) (h : WriteLocal g hst' w w') : WriteLocal g hst w w' := by
+  intro x hx
+  apply h x
+  intro hc
+  apply hx
+  rcases hc with hc | ⟨b, hb, h1, h2⟩
+  · exact Or.inl hc
+  · exact Or.inr ⟨b, hb, h1, by rw [← hbs b]; exact h2⟩
+
+/-- A write of a window that lies in a live block, or below `0x60`, changes covered bytes only. -/
+theorem WriteLocal.window {g : Ghost} {hst : H.State} {w : World} {m' : ByteArray} {lo n : Nat}
+    (hw : (∃ b, g.live b ∧ g.j b ≤ lo ∧ lo + n ≤ g.j b + hst.bsize b) ∨ lo + n ≤ 0x60)
+    (hm : ∀ i, ¬ (lo ≤ i ∧ i < lo + n) → mem m' i = mem w.memory i) :
+    WriteLocal g hst w { w with memory := m' } := by
+  intro x hx
+  by_cases h : lo ≤ x ∧ x < lo + n
+  · exfalso
+    apply hx
+    rcases hw with ⟨b, hb, h1, h2⟩ | h3
+    · exact Or.inr ⟨b, hb, by omega, by omega⟩
+    · exact Or.inl (by omega)
+  · exact hm x h
 
 /-! ## Writes -/
 

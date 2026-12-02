@@ -114,7 +114,8 @@ theorem inst_alloca {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F
     simp only [Ghost.rg]
     rw [hg', Ghost.add_j_old (by omega : b ≠ kb), hhst', bsize_alloc, if_neg (by omega)]
   refine Or.inr ⟨envM, w, rfl, envH.insert x (.ptr kb 0), hst', g', hI', ?_, ?_,
-    fun rest o hr => ExecBody.alloca hi (by rw [← hstr]; exact hn) haddr (freshAt_length _ _ _) hb hr⟩
+    fun rest o hr => ExecBody.alloca hi (by rw [← hstr]; exact hn) haddr (freshAt_length _ _ _) hb hr,
+    fun _ => WriteLocal.refl _ _ _⟩
   · refine envRel_step' hE (fun y hy hn' => hA.keep y hy (by rw [hdefs]; rwa [hd] at hn')) hb
       (fun _ _ => rfl) (fun y hy hn' => hA.clob y (Or.inr hy) (by rw [hdefs]; rwa [hd] at hn'))
       ?_ ?_
@@ -345,7 +346,7 @@ theorem heap_tail {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F :
     (hms3 : ms3 = ⟨[], .evm .mstore [imm 64, .var nf]⟩ :: ms')
     (hx : F.vm.find? x = some base) (hds : ds = D ++ dsz ++ [nf]) (hpre : ms1 = pre ++ ms') :
     ∀ (O : Oracle) res, (runBodyO O cM E pre).exec I w = some res →
-      StepOk P I S F g hst envH s L' res := by
+      StepOk P I S F g hst w envH s L' res := by
   intro O res hres
   have hargs : s.inst.args = [a] := by simp [hi, HInst.args, HInst.skel, Inst.args]
   obtain ⟨ta, hta', hva'⟩ := tyOf_any hta
@@ -428,7 +429,9 @@ theorem heap_tail {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F :
     rw [hg', Ghost.add_j_old (by omega : b ≠ kb), hsz' b hb']
   refine Or.inr ⟨_, _, rfl, envH.insert x (.ptr kb 0), _, g', hI', ?_, ?_,
     fun rest o hr => ExecBody.malloc hi hva (H.Val.isScalar_of_fits hfa) (by rw [hwa]; exact hbud) (by rw [hwa]; exact haddr)
-      (by rw [hwa]; exact freshAt_length w.memory B ma) hb (by rw [hwa]; exact hr)⟩
+      (by rw [hwa]; exact freshAt_length w.memory B ma) hb (by rw [hwa]; exact hr),
+    fun _ => WriteLocal.window (lo := 64) (n := 32) (Or.inr (by omega))
+      (fun i hi => by rw [mem_write, if_neg hi])⟩
   · refine envRel_step' hE (fun y hy hn' => hA.keep y hy (by rw [hdefs]; rwa [hd] at hn')) hb
       (fun r hr => ?_) (fun y hy hn' => hA.clob y (Or.inr hy) (by rw [hdefs]; rwa [hd] at hn'))
       ?_ ?_
@@ -630,7 +633,7 @@ theorem inst_trans {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F 
   refine Or.inr ⟨_, _, rfl, envH.insert x (.ptr kb 0), _, g', hI', ?_, ?_,
     fun rest o hr => ExecBody.malloc hi hva (H.Val.isScalar_of_fits hfa) (by rw [hwa]; exact hbud)
       (by rw [hwa]; exact haddr) (by rw [hwa]; exact freshAt_length w.memory (fpWord w.memory) ma)
-      hb (by rw [hwa]; exact hr)⟩
+      hb (by rw [hwa]; exact hr), fun _ => WriteLocal.refl _ _ _⟩
   · refine envRel_step' hE (fun y hy hn' => hA.keep y hy (by rw [hdefs]; rwa [hd] at hn')) hb
       (fun r hr => ?_) (fun y hy hn' => hA.clob y (Or.inr hy) (by rw [hdefs]; rwa [hd] at hn'))
       ?_ ?_

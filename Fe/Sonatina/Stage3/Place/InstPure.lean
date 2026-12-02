@@ -410,7 +410,7 @@ theorem stepOk_pure2 {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} 
     (ho1 : ValOk hst v1) (ho2 : ValOk hst v2)
     (hg1 : OrigOk g hst F.R F.fpf (origOf F.O (.var x)) v1)
     (hg2 : OrigOk g hst F.R F.fpf (origOf F.O (.var y)) v2) :
-    StepOk P I S F g hst envH s L' (.ok (envM', w)) := by
+    StepOk P I S F g hst w envH s L' (.ok (envM', w)) := by
   have hxy : x ≠ y := by have := hA.nodup; rw [hd] at this; simpa using this
   have hb : bindVals P.module.structs envH s.dsts [v1, v2] =
       some ((envH.insert x v1).insert y v2) := by
@@ -419,7 +419,7 @@ theorem stepOk_pure2 {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} 
   have hdt1 : F.decls.find? x = some tx := hA.dsts (x, tx) (by simp [hd])
   have hdt2 : F.decls.find? y = some ty := hA.dsts (y, ty) (by simp [hd])
   refine Or.inr ⟨envM', w, rfl, _, hst, g, hI, ?_, GhostLe.refl _ _ _,
-    fun rest o hr => ExecBody.step hstep hb hr⟩
+    fun rest o hr => ExecBody.step hstep hb hr, fun _ => WriteLocal.refl _ _ _⟩
   refine envRel_step hE (fun z hz hn => hA.keep z hz (by rw [hdefs]; rwa [hd] at hn)) hb hkeep
     (fun z hz hn => hA.clob z (Or.inr hz) (by rw [hdefs]; rwa [hd] at hn)) (fun _ h => h)
     (fun _ _ h => h) ?_

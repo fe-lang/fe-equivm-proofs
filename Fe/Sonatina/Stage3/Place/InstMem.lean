@@ -86,15 +86,16 @@ theorem stepOk_st0 {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} {g
     (hI : Inv S hst w g) (hE : EnvRel S.z F g hst envH envM L)
     (hA : At S F c Dr k s callee? L L' ds) (hd : s.dsts = [])
     (hstep : stepInst P.ctx I envH hst s.inst = .ok [] hst') (hI' : Inv S hst' w' g)
-    (hsz : hst'.blocks.size = hst.blocks.size)
+    (hloc : WriteLocal g hst w w') (hsz : hst'.blocks.size = hst.blocks.size)
     (hbs : ∀ b, b < hst.blocks.size → hst'.bsize b = hst.bsize b)
     (had : ∀ b, b < hst.blocks.size → hst'.addrOf b = hst.addrOf b)
     (hkeep : ∀ r, r ∉ ds → envM'[r]? = envM[r]?) :
-    StepOk P I S F g hst envH s L' (.ok (envM', w')) := by
+    StepOk P I S F g hst w envH s L' (.ok (envM', w')) := by
   have hb : bindVals P.module.structs envH s.dsts [] = some envH := by simp [bindVals, hd]
   have hdefs : s.defs = [] := by simp [HStmt.defs, hd]
   refine Or.inr ⟨envM', w', rfl, envH, hst', g, hI', ?_, ⟨le_of_eq hsz.symm, fun _ _ => rfl, hbs,
-    had, fun _ h => h, fun _ h _ => h⟩, fun rest o hr => ExecBody.step hstep hb hr⟩
+    had, fun _ h => h, fun _ h _ => h⟩, fun rest o hr => ExecBody.step hstep hb hr,
+    fun _ => hloc⟩
   refine envRel_step hE (fun y hy _ => hA.keep y hy (by rw [hdefs]; simp)) hb hkeep
     (fun y hy _ => hA.clob y (Or.inr hy) (by rw [hdefs]; simp))
     (fun v h => h.state (le_of_eq hsz.symm)) (fun _ _ h => h.state hI.live_lt hbs) ?_
@@ -275,7 +276,8 @@ theorem inst_mstore {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F
       (m' := (Ethereum.UInt256.ofNat mv).toByteArray.write 0 w.memory ma 32) (fun i => ?_)
       (fun cc hc b' o' k' he => ?_)
     · exact stepOk_st0 hI hE hA hd (by simp [stepInst, hi, hva, hvv, hvt, hfvt, hr, H.Val.isScalar_of_fits hfa]) hI'
-        (write_blocks_size ..) (fun b' _ => bsize_write ..) (fun b' _ => by rw [addrOf_write])
+        (WriteLocal.window (lo := ma) (n := 32) (Or.inl ⟨b, hlive, by omega, by omega⟩)
+          (fun i hi => by rw [mem_write, if_neg hi])) (write_blocks_size ..) (fun b' _ => bsize_write ..) (fun b' _ => by rw [addrOf_write])
         (fun _ _ => rfl)
     · rw [mem_write, cells_length vv (H.Val.isScalar_of_fits hfv), hmaddr]
       split
@@ -376,7 +378,7 @@ theorem inst_memzero {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {
       (fun i => by rw [mem_write]; simp)
     have hr0 : hst.range vd 0 = some .empty := by simp [State.range]
     exact stepOk_st0 hI hE hA hdd (by simp only [stepInst, hi, hvd', hvl', hwl, hr0, H.Val.isScalar_of_fits hfd, H.Val.isScalar_of_fits hfl, ↓reduceIte]; rfl) hI'
-      rfl (fun _ _ => rfl) (fun _ _ => rfl) hkeep
+      (WriteLocal.of_mem fun i => by rw [mem_write]; simp) rfl (fun _ _ => rfl) (fun _ _ => rfl) hkeep
   · cases hr : hst.range vd ml with
     | none => exact Or.inl ⟨.ub, fun _ => ExecBody.ub (by simp only [stepInst, hi, hvd', hvl', hwl,
         hr, H.Val.isScalar_of_fits hfd, H.Val.isScalar_of_fits hfl, ↓reduceIte]), Or.inl rfl⟩
@@ -389,7 +391,9 @@ theorem inst_memzero {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {
         (m' := I.calldata.write I.calldata.size w.memory md ml) (fun i => ?_)
         (fun cc hc b' o' k' he => ?_)
       · exact stepOk_st0 hI hE hA hdd (by simp only [stepInst, hi, hvd', hvl', hwl, hr, H.Val.isScalar_of_fits hfd, H.Val.isScalar_of_fits hfl, ↓reduceIte]; rfl)
-          hI' (write_blocks_size ..) (fun b' _ => bsize_write ..) (fun b' _ => by rw [addrOf_write])
+          hI' (WriteLocal.window (lo := md) (n := ml) (Or.inl ⟨b, hlive, by omega, by omega⟩)
+            (fun i hi => by rw [mem_write, if_neg hi]))
+          (write_blocks_size ..) (fun b' _ => bsize_write ..) (fun b' _ => by rw [addrOf_write])
           hkeep
       · rw [mem_write, hmaddr]
         rw [List.length_map, toList_length, zeros_size]
