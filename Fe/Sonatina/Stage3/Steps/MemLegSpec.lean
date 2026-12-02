@@ -203,7 +203,7 @@ theorem bodyOk_extract_scalar {s : HStmt} {rest body' : List HStmt} {r : Found} 
       rw [hd₁, hd₂, hy₁, hy₂] at h
       rcases d₁ with _ | ⟨⟨g, ty₁⟩, _ | ⟨_, _⟩⟩ <;>
         rcases d₂ with _ | ⟨⟨l, ty₂⟩, _ | ⟨_, _⟩⟩ <;> rcases y₁ with _ | ls <;>
-        rcases y₂ with _ | off <;> simp only at h <;> try (simp at h <;> done)
+        rcases y₂ with _ | off <;> simp only at h <;> try simp at h
       by_cases hc : (d.ty.fieldTys structs).bind (·[j]?) = some τ ∧ ls[off]? = some ⟨[j], τ⟩ ∧
           m.slots.lookup sl = some d.ty ∧ m.ren.lookup v = some l ∧
           [s₁, s₂] = loadStmts d.ty sl ⟨[j], τ⟩ g l
