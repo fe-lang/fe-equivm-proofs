@@ -4,8 +4,13 @@ Fe.Sonatina.Cfg.DefinedH.blockInv_of_point: [Classical.choice, Quot.sound, prope
 Fe.Sonatina.Cfg.DefinedH.blockInv_run: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.DefinedH.decl_unique: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.DefinedH.defined: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.DefinedH.domAt_edge: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.DefinedH.domAt_succ: [Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.DefinedH.entry_inv: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.DefinedH.execBody_inv: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.DefinedH.no_clobber_phi: [Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.DefinedH.no_clobber_stmt: [Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.DefinedH.no_domAt_entry: [Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.DefinedH.oneBlock_inv: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.DefinedH.phi_operand: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.DefinedH.point_succ: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -44,6 +49,13 @@ Fe.Sonatina.Stage3.Place.Examples.FeConstant.deploy_code: [Classical.choice, Quo
 Fe.Sonatina.Stage3.Place.Examples.FeConstant.refines_bin: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Examples.FeERC20.deploy_code: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Examples.FeERC20.refines_bin: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.MemLeg.cellsAt_writeLeaves: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.MemLeg.loadStmts_run: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.MemLeg.stepInst_mstore_agg: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.MemLeg.storeAll_run: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.MemLeg.writeLeaves_eq: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.MemLeg.writeLeaves_mapped: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.MemLeg.writeLeaves_private: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Pre.check_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Pre.globalsRead_before: [propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.S11a.checkFunc_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide

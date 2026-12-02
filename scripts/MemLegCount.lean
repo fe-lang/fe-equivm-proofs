@@ -9,9 +9,10 @@ legalization changed (`pairsOfSidecar`: its text after `legalize_edge_split` aga
 `mem_cleanup`) is run through `MemLeg.whyFunc` with the section's struct types.  Prints one line
 per rejected function, `path<TAB>section<TAB>function<TAB>reason`, a line per sidecar that could
 not be read, a line `all accepted<TAB>path<TAB>n functions` per sidecar all of whose changed
-functions are accepted and `no changed function<TAB>path` per sidecar with none, and then per `ROOT`: the sidecars, the functions accepted and rejected, each distinct
-rejection reason with a count and one example, and the sidecars all of whose changed functions are
-accepted (at least one).
+functions are accepted and `no changed function<TAB>path` per sidecar with none, and then per
+`ROOT`: the sidecars, the functions accepted and rejected, each distinct rejection reason with a
+count and one example, and the number of sidecars all of whose changed functions are accepted (at
+least one).
 -/
 
 open Fe.Sonatina Fe.Sonatina.Stage3.Place.MemLeg

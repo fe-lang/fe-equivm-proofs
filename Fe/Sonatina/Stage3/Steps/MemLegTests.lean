@@ -703,6 +703,30 @@ output writes the first 32 bytes of the block where the input writes past the en
 The relation `StRelW` (like `StRel`) says nothing about block sizes, so `FuncSim` at `Rel.injW`
 would have to hold of this pair at this state: it does not.  Run on `H.stepInst` itself. -/
 
+/-- The function `bigRun` runs: the destination is a parameter, so the checker accepts the pair
+    (`#guard`), and `storeStmts` below are its output's windows (ids 20 and 21). -/
+def paramPre : String := "
+func private %f(v0.i256, v1.i256, v9.*@p) -> i256 {
+    block0:
+        v3.@p = agg.make @p v0 v1;
+        mstore v9 v3 @p;
+        return 0.i256;
+}
+"
+
+def paramPost : String := "
+func private %f(v0.i256, v1.i256, v9.*@p) -> i256 {
+    block0:
+        v20.*i256 = gep v9 0.i64 0.i64;
+        mstore v20 v0 i256;
+        v21.*i256 = gep v9 0.i64 1.i64;
+        mstore v21 v1 i256;
+        return 0.i256;
+}
+"
+
+#guard accepts p2 paramPre paramPost
+
 open Ethereum Fe Fe.EVM
 
 /-- The state: one block of `2 ^ 256 + 64` bytes (its `bytes` array has 64 cells). -/

@@ -9,6 +9,8 @@ import Fe.Sonatina.Cfg.InjW
 import Fe.Sonatina.Cfg.DefinedH
 import Fe.Sonatina.Cfg.MiniAdceD
 import Fe.Sonatina.Cfg.AggFacts
+import Fe.Sonatina.Cfg.DomFacts
+import Fe.Sonatina.Stage3.Steps.MemLegWin
 /-! Prints the axioms each capstone theorem depends on, in order of name, counting the
 `native_decide` evaluations instead of listing them.  The capstones are each contract's Stele certificate
 (`fe…ContractCorrect`), the refinement certificates (`fe…Refines…`), the conservation theorems
@@ -39,7 +41,11 @@ identity instance `secRefinesH_refl_injW`; S11a's (`keccak_words`)
 `term_uses`, `phi_operand` and `decl_unique`; and the second mini-ADCE built on them,
 `Cfg.rmD_stepRefines`; and the facts about aggregates in memory a memory-legalization proof calls,
 `Val.fitsIn_cells_length`, `Val.zeroOf_cells`, `cells_int_zero`, `State.loadTy_write`, `write_append`
-and `zeroOf_write_eq_memzero`).  Run:
+and `zeroOf_write_eq_memzero`; the windows of the memory legalization (`MemLeg`, tier 1b):
+`writeLeaves_eq`, `writeLeaves_private`, `writeLeaves_mapped`, `cellsAt_writeLeaves`,
+`storeAll_run`, `loadStmts_run` and `stepInst_mstore_agg`, and the dominance facts its proof calls,
+`Cfg.DefinedH.no_clobber_stmt`, `no_clobber_phi`, `domAt_succ`, `domAt_edge` and
+`no_domAt_entry`).  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -81,6 +87,16 @@ open Lean
           ``Fe.Sonatina.H.Val.fitsIn_cells_length, ``Fe.Sonatina.H.Val.zeroOf_cells,
           ``Fe.Sonatina.H.cells_int_zero, ``Fe.Sonatina.H.State.loadTy_write,
           ``Fe.Sonatina.H.write_append, ``Fe.Sonatina.H.zeroOf_write_eq_memzero,
+          ``Fe.Sonatina.Stage3.Place.MemLeg.writeLeaves_eq,
+          ``Fe.Sonatina.Stage3.Place.MemLeg.writeLeaves_private,
+          ``Fe.Sonatina.Stage3.Place.MemLeg.writeLeaves_mapped,
+          ``Fe.Sonatina.Stage3.Place.MemLeg.cellsAt_writeLeaves,
+          ``Fe.Sonatina.Stage3.Place.MemLeg.storeAll_run,
+          ``Fe.Sonatina.Stage3.Place.MemLeg.loadStmts_run,
+          ``Fe.Sonatina.Stage3.Place.MemLeg.stepInst_mstore_agg,
+          ``Fe.Sonatina.Cfg.DefinedH.no_clobber_stmt, ``Fe.Sonatina.Cfg.DefinedH.no_clobber_phi,
+          ``Fe.Sonatina.Cfg.DefinedH.domAt_succ, ``Fe.Sonatina.Cfg.DefinedH.domAt_edge,
+          ``Fe.Sonatina.Cfg.DefinedH.no_domAt_entry,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.refines_bin,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.deploy_code,
           ``Fe.Sonatina.Stage3.Place.Examples.FeERC20.refines_bin,
