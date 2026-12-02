@@ -19,27 +19,6 @@ theorem Spec.ren_nodup {structs : List (String × List Ty)} {f f' : HFunc} {m : 
     {geps lds : List Nat} (G : Spec structs f f' m geps lds) : (m.ren.map (·.2)).Nodup :=
   (List.nodup_append.mp G.new_nodup).2.1
 
-/-- What the invariant says of an aggregate in scope: its value, an aggregate that fits its type. -/
-theorem virt_agg {c : H.Ctx} {f : HFunc} {e : HEnv} {a : Nat} {d : AggDef}
-    (h : VirtAt c f e a d) :
-    ∃ vs, e[a]? = some (.agg vs) ∧ (H.Val.agg vs).fitsIn c.structs d.ty = true := by
-  cases d with
-  | make T args =>
-    obtain ⟨vs, -, -, hea, -, hfit, -⟩ := h
-    exact ⟨vs, hea, hfit⟩
-  | ext T s' j' =>
-    obtain ⟨vs, -, -, hea, hfit, -⟩ := h
-    exact ⟨vs, hea, hfit⟩
-
-theorem valsRel_of_get {ρ : Inj} : ∀ {us vs : List H.Val}, us.length = vs.length →
-    (∀ (i : Nat) (u v : H.Val), us[i]? = some u → vs[i]? = some v → ValRel ρ u v) →
-      ValsRel ρ us vs
-  | [], [], _, _ => .nil
-  | u :: us, v :: vs, hl, h =>
-    .cons (h 0 u v rfl rfl) (valsRel_of_get (by simpa using hl) (fun i => h (i + 1)))
-  | [], _ :: _, hl, _ => by simp at hl
-  | _ :: _, [], hl, _ => by simp at hl
-
 theorem option_mapM_get {α β : Type} (g : α → Option β) :
     ∀ (l : List α) (bs : List β), l.mapM g = some bs →
       bs.length = l.length ∧ ∀ (i : Nat) (a : α), l[i]? = some a → ∃ b, g a = some b ∧ bs[i]? = some b

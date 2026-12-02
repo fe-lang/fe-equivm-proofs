@@ -290,6 +290,46 @@ theorem ops_domAt {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock}
 theorem HInst.ops_eq_args (i : HInst) : i.ops = i.args := by
   cases i <;> simp [HInst.ops, HInst.args, HInst.skel, Inst.args]
 
+/-- What the invariant says of an aggregate in scope: its value, an aggregate that fits its type. -/
+theorem virt_agg {c : H.Ctx} {f : HFunc} {e : HEnv} {a : Nat} {d : AggDef}
+    (h : VirtAt c f e a d) :
+    ∃ vs, e[a]? = some (.agg vs) ∧ (H.Val.agg vs).fitsIn c.structs d.ty = true := by
+  cases d with
+  | make T args =>
+    obtain ⟨vs, -, -, hea, -, hfit, -⟩ := h
+    exact ⟨vs, hea, hfit⟩
+  | ext T s' j' =>
+    obtain ⟨vs, -, -, -, hea, hfit, -⟩ := h
+    exact ⟨vs, hea, hfit⟩
+  | load T addr =>
+    obtain ⟨vs, -, -, hea, hfit, -⟩ := h
+    exact ⟨vs, hea, hfit⟩
+
+theorem Operand.eq_var_of_mem_ids {o : Operand} {y : Nat} (h : y ∈ o.ids) : o = .var y := by
+  cases o with
+  | var z =>
+    have : y = z := by simpa [Operand.ids] using h
+    rw [this]
+  | imm b n => simp [Operand.ids] at h
+
+/-- A result of a statement of the function is defined at a point. -/
+theorem stmtAt_of_mem {f : HFunc} (hP : hPre f = true) {blk : HBlock} (hblk : blk ∈ f.blocks)
+    {s : HStmt} (hs : s ∈ blk.body) {x : Nat} (hx : x ∈ s.dsts.map (·.1)) :
+    ∃ ba ka, StmtAt f.skel ba ka x := by
+  obtain ⟨k, hk⟩ := List.mem_iff_getElem?.mp hs
+  refine ⟨blk.id, k, blk.skel, ⟨s.dsts, s.inst.skel⟩, ?_, ?_, by simpa using hx⟩
+  · exact find?_of_nodup_mem (fun b : Block => b.id) (hPre_ids hP)
+      (x := blk.skel) (List.mem_map_of_mem hblk)
+  · simp [H.HBlock.skel, hk]
+
+theorem Spec.views_stmtAt {structs : List (String × List Ty)} {f f' : HFunc} {m : LegMap}
+    {geps lds : List Nat} (G : Spec structs f f' m geps lds) {y : Nat}
+    (hy : y ∈ m.views.map (·.1)) : ∃ ba ka, StmtAt f.skel ba ka y := by
+  obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hy
+  obtain ⟨blk, hblk, s, hs, τ, a, j, rt, fl, cnt, pairs, idx, hcl, -⟩ := G.views_spec p hp
+  have := classify_extract hcl
+  exact stmtAt_of_mem G.hP hblk hs (by rw [this]; simp)
+
 theorem Spec.views_ren {structs : List (String × List Ty)} {f f' : HFunc} {m : LegMap}
     {geps lds : List Nat} (G : Spec structs f f' m geps lds) {x : Nat}
     (hx : x ∈ m.views.map (·.1)) : m.ren.lookup x = none :=
@@ -302,13 +342,14 @@ theorem Spec.views_ren {structs : List (String × List Ty)} {f f' : HFunc} {m : 
 theorem Inv.envOps {structs : List (String × List Ty)} {c : H.Ctx} {f f' : HFunc} {m : LegMap}
     {geps lds : List Nat} (G : Spec structs f f' m geps lds) {w : InjW} {b k : Nat}
     {e' e : HEnv} {st' st : H.State} (hinv : Inv c f m w b k e' e st' st) {keys : List Nat}
-    (hk : ∀ x ∈ keys, x ∈ f.ids ∧ DomAt f.skel f.dom b k x) : EnvM keys m.rn w.inj e' e := by
+    (hk : ∀ x ∈ keys, x ∈ f.ids ∧ (x ∈ m.views.map (·.1) → DomAt f.skel f.dom b k x)) :
+    EnvM keys m.rn w.inj e' e := by
   intro x hx v' hv'
   obtain ⟨hxf, hxd⟩ := hk x hx
   by_cases hxv : x ∈ m.views.map (·.1)
   · obtain ⟨l, hl⟩ := lookup_keys hxv
     rw [LegMap.rn_views (G.views_ren hxv) hl] at hv'
-    exact hinv.viewV x l hl hxd v' hv'
+    exact hinv.viewV x l hl (hxd hxv) v' hv'
   · exact hinv.env x (mem_keys0.mpr ⟨hxf, hxv⟩) v' hv'
 
 /-- The output's values of the operands a statement reads are related to the input's. -/
@@ -321,13 +362,9 @@ theorem Inv.envStmt {structs : List (String × List Ty)} {c : H.Ctx} {f f' : HFu
   have hsmem := List.mem_of_getElem? hs
   refine hinv.envOps G fun x hx => ?_
   obtain ⟨o, ho, hxo⟩ := List.mem_flatMap.mp hx
-  refine ⟨hbi.ops s hsmem o ho x hxo, ?_⟩
-  cases o with
-  | var y =>
-    have hxy : x = y := by simpa [Operand.ids] using hxo
-    subst hxy
-    exact ops_domAt G.hP hb hinv.reach hs (.var x) (by rw [← HInst.ops_eq_args]; exact ho) x rfl
-  | imm bb nn => simp [Operand.ids] at hxo
+  refine ⟨hbi.ops s hsmem o ho x hxo, fun _ => ?_⟩
+  have hov := Operand.eq_var_of_mem_ids hxo
+  exact ops_domAt G.hP hb hinv.reach hs o (by rw [← HInst.ops_eq_args]; exact ho) x hov
 
 /-! ## Carrying the invariant over a statement -/
 
