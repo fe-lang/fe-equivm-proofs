@@ -99,6 +99,7 @@ def machOracle (p : Placement) : Oracle where
       | some (_, some base) => base
       | some (minBase, none) => max (p.freePtr + i.heapReq) minBase
       | none => p.freePtr + i.heapReq
+    | .obj => p.freePtr + i.heapReq
   fresh i k := UInt8.ofNat (1 + (i.id * 37 + k * 11) % 255)
 
 def farOracle : Oracle where
