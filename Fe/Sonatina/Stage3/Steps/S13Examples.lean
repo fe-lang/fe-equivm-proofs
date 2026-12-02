@@ -8,9 +8,9 @@ import Fe.Sonatina.Stage3.Steps.Slice3b
 
 `s13_fixture name "sidecar"` defines `name.before` and `name.after : H.Object`, the object before
 the last edge split (`S13.objectsOf`) and the handover object `source_ir` gives, `name.pre :
-Pre.Rec`, the record of the four earlier passes, and `name.mem : Mem.Rec`, the record of the three
-steps of the memory legalization, from a sidecar file of version 9 (path from the project root).  `FeConstant.s13_runtime`: the kernel decides `S13.secCheck` of FeConstant's runtime
-section (corpus v16, `-O0`; 52 functions, 5 of them split), and `FeERC20.s13_runtime` of FeERC20's
+Pre.Rec`, the record of the four earlier passes, and `name.mem : Mem.Rec`, the record of the four
+steps of the memory legalization, from a sidecar file of version 11 (path from the project root).  `FeConstant.s13_runtime`: the kernel decides `S13.secCheck` of FeConstant's runtime
+section (corpus v18, `-O0`; 52 functions, 5 of them split), and `FeERC20.s13_runtime` of FeERC20's
 (125 functions, 11 of them split): the kernel's type checking takes about 0.6 s and 2.4 s
 (`s3/slice2/HANDOFF.md`, "Review 38 follow-ups", has the measurements).
 
@@ -27,8 +27,8 @@ is the kernel deciding `Mem.check` of its record, whose composite step `MemLeg.c
 function by function (tier 2a), and `FeConstant.refines_h00` ends at the object before the memory
 legalization, `FeConstant.mem.before (FeConstant.pre.before FeConstant.before)`: the 17 functions
 `legalize_edge_split` left with aggregates, put back into the object before `fold_fresh`.
-`StorageOther` is the one `-O0` sidecar of corpus v16 with no memory-legalization work
-(`top265-O0/storage_layout_agreement/Other`: three functions, no step in any of the nine passes):
+`StorageOther` is the one `-O0` sidecar of corpus v18 with no memory-legalization work
+(`top265-O0/storage_layout_agreement/Other`: three functions, no step in any of the nine passes from `legalize_edge_split` on):
 `StorageOther.refines_h00` ends at the same object, `Mem.Rec.before` of the empty record and
 `Pre.Rec.before` of the empty one, neither of which the kernel builds (`StorageOther.h00_eq` is the
 equality by `Rec.before_of_isEmpty`).  `S13ExamplesBin.lean` takes FeConstant's bytes to that object.
