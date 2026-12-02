@@ -10,6 +10,8 @@ import Fe.Sonatina.Cfg.InjW
 import Fe.Sonatina.Cfg.DefinedH
 import Fe.Sonatina.Cfg.MiniAdceD
 import Fe.Sonatina.Cfg.AggFacts
+import Fe.Sonatina.Cfg.DomFacts
+import Fe.Sonatina.Stage3.Steps.MemLegSound
 /-! Prints the axioms each capstone theorem depends on, in order of name, counting the
 `native_decide` evaluations instead of listing them.  The capstones are each contract's Stele certificate
 (`fe…ContractCorrect`), the refinement certificates (`fe…Refines…`), the conservation theorems
@@ -42,7 +44,12 @@ identity instance `secRefinesH_refl_injW`; S11a's (`keccak_words`)
 `Cfg.rmD_stepRefines`; and the facts about aggregates in memory a memory-legalization proof calls,
 `Val.fitsIn_cells_length`, `Val.zeroOf_cells`, `cells_int_zero`, `State.loadTy_write`, `write_append`,
 `zeroOf_write_eq_memzero`, `Ty.hType_sizeOf`, `Ty.hType_zeroOf`, `State.loadTy_of_cells`,
-`Val.zeroOf_fitsIn`, `State.loadTy_fitsIn`, `State.load_fits` and `State.range_no_wrap`).  Run:
+`Val.zeroOf_fitsIn`, `State.loadTy_fitsIn`, `State.load_fits` and `State.range_no_wrap`; the windows of the memory
+legalization (`MemLeg`, tier 1b): `writeLeaves_eq`, `writeLeaves_private`, `writeLeaves_mapped`,
+`cellsAt_writeLeaves`, `storeAll_run`, `loadStmts_run` and `stepInst_mstore_agg`, and the dominance
+facts its proof calls, `Cfg.DefinedH.no_clobber_stmt`, `no_clobber_phi`, `domAt_succ`, `domAt_edge`
+and `no_domAt_entry`; the legalization check's soundness (`MemLeg.checkFunc_sound`,
+`secCheckUpdate_sound`, `checkUpdate_sound` and `checkUpdate_globalsRead`)).  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -88,6 +95,20 @@ open Lean
           ``Fe.Sonatina.H.State.loadTy_of_cells, ``Fe.Sonatina.H.Val.zeroOf_fitsIn,
           ``Fe.Sonatina.H.State.loadTy_fitsIn, ``Fe.Sonatina.H.State.range_no_wrap,
           ``Fe.Sonatina.H.State.load_fits,
+          ``Fe.Sonatina.Stage3.Place.MemLeg.writeLeaves_eq,
+          ``Fe.Sonatina.Stage3.Place.MemLeg.writeLeaves_private,
+          ``Fe.Sonatina.Stage3.Place.MemLeg.writeLeaves_mapped,
+          ``Fe.Sonatina.Stage3.Place.MemLeg.cellsAt_writeLeaves,
+          ``Fe.Sonatina.Stage3.Place.MemLeg.storeAll_run,
+          ``Fe.Sonatina.Stage3.Place.MemLeg.loadStmts_run,
+          ``Fe.Sonatina.Stage3.Place.MemLeg.stepInst_mstore_agg,
+          ``Fe.Sonatina.Stage3.Place.MemLeg.checkFunc_sound,
+          ``Fe.Sonatina.Stage3.Place.MemLeg.secCheckUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.MemLeg.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.MemLeg.checkUpdate_globalsRead,
+          ``Fe.Sonatina.Cfg.DefinedH.no_clobber_stmt, ``Fe.Sonatina.Cfg.DefinedH.no_clobber_phi,
+          ``Fe.Sonatina.Cfg.DefinedH.domAt_succ, ``Fe.Sonatina.Cfg.DefinedH.domAt_edge,
+          ``Fe.Sonatina.Cfg.DefinedH.no_domAt_entry,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.refines_bin,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.deploy_code,
           ``Fe.Sonatina.Stage3.Place.Examples.FeERC20.refines_bin,
