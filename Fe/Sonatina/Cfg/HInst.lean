@@ -482,6 +482,40 @@ theorem stepRefinesH_of_funcSim {S S' : H.HSection} {R : ∀ I, Rel (HLang S.ctx
   · rw [hres I o o₀ hr]
     exact .inr (.inr rfl)
 
+/-- The entry-level sibling of `stepRefinesH_of_funcSim`: a section whose functions are each a
+    `FuncSimAt` the input's calls (in every execution environment) of the input's function of its
+    name, under a relation `R I`, refines the input at its entry (`SecRefines`).  The relation is
+    used at one world `ρ₀ I w` that relates the initial state of `w` to itself (`hρ₀`), and a
+    related halting outcome refines (`hres`).  States at the returns of internal functions need
+    only be related at an extended world, not equal, so a step that adds or removes `alloca`s
+    fits. -/
+theorem secRefinesH_of_funcSim {S S' : H.HSection} {R : ∀ I, Rel (HLang S.ctx I)}
+    (ρ₀ : ∀ I (_ : World), (R I).W)
+    (hρ₀ : ∀ I (w : World), (R I).st (ρ₀ I w) (H.State.init w) (H.State.init w))
+    (hres : ∀ I (out out₀ : H.Outcome), (R I).halt out out₀ → H.OutRefines out₀ out)
+    (hentry : S'.entry = S.entry)
+    (hsym : S'.symbols = S.symbols) (hstr : S'.module.structs = S.module.structs)
+    (hf : ∀ g f', S'.module.func? g = some f' → ∃ f, S.module.func? g = some f ∧
+      ∀ I, FuncSimAt (HLang S.ctx I) (R I) (ExecFunc (HLang S.ctx I) S.module.func?) f' f) :
+    H.SecRefines S S' := by
+  have hctx : S'.ctx = S.ctx := by simp only [H.HSection.ctx, hsym, hstr]
+  intro I w out h
+  have h' := execFunc_gen h
+  rw [hctx, hentry] at h'
+  have hC : CallLe (R I) (ExecFunc (HLang S.ctx I) S'.module.func?)
+      (ExecFunc (HLang S.ctx I) S.module.func?) := by
+    refine ExecFunc.of_funcs_at fun g f' hg => ?_
+    obtain ⟨f, hfS, hsim⟩ := hf g f' hg
+    exact ⟨f, hfS, hsim I⟩
+  obtain ⟨o₀, h₀, hr⟩ := hC (ρ₀ I w) S.entry [] [] (H.State.init w) (H.State.init w) (.halt out)
+    .nil (hρ₀ I w) h'
+  rcases hr with ⟨x, rfl, rfl | rfl⟩ | hr
+  · exact ⟨.ub, gen_execFunc h₀, .inl rfl⟩
+  · exact ⟨.exhausted, gen_execFunc h₀, .inr (.inl rfl)⟩
+  · cases o₀ with
+    | ret _ _ => exact hr.elim
+    | halt out₀ => exact ⟨out₀, gen_execFunc h₀, hres I out out₀ hr⟩
+
 /-- Edge split on H (Slice 2a's step, S13 and S9a): a step whose output section has the input's
     entry, symbols and struct types, and each of whose functions is the input's function of its
     name or an edge split of it the check accepts, refines. -/
