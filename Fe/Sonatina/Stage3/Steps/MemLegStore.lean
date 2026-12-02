@@ -115,7 +115,9 @@ theorem store_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c
     | cons l ls₁ =>
       exact copyWin_base (c := c) (I := I) (C := C') hw
         (fun s hs' => ⟨(hok s hs').1, hpre s hs'⟩) hfr h
-  have hrelx : ValRel w.inj x' x := window_val hkd hinv.env hx' hx
+  have hrelx : ValRel w.inj x' x := window_val (keys := dst.ids) (fun y hy => hy)
+    (hinv.envOps G fun y hy => ⟨hkd y hy, fun _ => ops_domAt G.hP hb hinv.reach hs dst
+      (by simp [HInst.args, HInst.skel, Inst.args]) y (Operand.eq_var_of_mem_ids hy)⟩) hx' hx
   have hor := hinv.stw.base.range_rel hrelx (32 * ls.length)
   rw [hrx] at hor
   obtain ⟨r', hr', hrr⟩ : ∃ r', st'.range x' (32 * ls.length) = some r' ∧ RangeRel w.inj r' r := by
@@ -133,9 +135,10 @@ theorem store_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c
     intro s hs'
     cases s with
     | op o => trivial
+    | snap l => trivial
     | slot sl' sT k' leaf =>
       intro b' hb' hbb
-      obtain ⟨y, s'', j, hyD, hyso, hysl⟩ := (hok _ hs').2.2 sl' sT k' leaf rfl
+      obtain ⟨y, s'', j, hyD, hyso, hysl⟩ := (hok _ hs').2.2.1 sl' sT k' leaf rfl
       obtain ⟨b₁, -, -, hep₁, -, -, -, -, -, hum₁, -, -⟩ :=
         hinv.slots (sl', sT) (Steps.mem_of_lookup hysl)
       have hep₁' : e'[sl']? = some (.ptr b₁ 0) := hep₁
@@ -172,12 +175,14 @@ theorem store_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c
     hea' _ (fun hg => G.new_ne_slot (Spec.new_of hgs hls hg)
       (List.mem_map_of_mem (f := (·.1)) hp) rfl)
   refine .inl ⟨[], e, ea, w, _, _, InjW.le_refl w, hst, hbd, ?_, hrest⟩
-  refine inv_next G hb hs hinv (InjW.le_refl w) hstw
-    (envM_frame (X := gs ++ lds') (fun g hg k hk => G.new_ne_ren (Spec.new_of hgs hls hg) hk)
+  refine inv_next0 G hb hs hinv (InjW.le_refl w) hstw
+    (envM_frame (X := gs ++ lds')
+      (fun g hg k hk => G.new_ne_ren (Spec.new_of hgs hls hg) (mem_keys0.mp hk).1)
       hea' hinv.env)
     (noAgg_frame hgnot hea' hinv.noAgg) (point_succ G.hP hb hs hinv.pt hbd)
     (slots_frame hinv.slots hsl' fun _ _ h₂ => writeLeaves_size_get (b := d') st' o₁ hsc h₂)
-    (fun _ _ => rfl) hsl' ?_ ?_ ?_
+    (fun _ _ => rfl) hsl' ?_
+    (fun l hl => hea' l (fun hx => G.snap_ne_new (Spec.new_of hgs hls hx) hl rfl)) ?_ ?_ ?_ ?_
   · intro a₂ d₂ sl₂ b₂' hlk₂ hso₂ hdom₂ hep₂
     have hne₂ : b₂' ≠ d' := by
       intro hbb
@@ -195,6 +200,10 @@ theorem store_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c
     simp at ha₂
   · intro a₂ d₂ sl₂ hlk₂ hso₂ hdom₂ ha₂
     simp at ha₂
+  · intro x l hl hdom hx
+    simp at hx
+  · intro r T' addr pairs hlk hsn hdom hr
+    simp at hr
 
 end store
 
