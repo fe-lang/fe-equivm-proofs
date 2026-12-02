@@ -1506,4 +1506,60 @@ or `mstore` and the aggregate instructions are rejected as before the reader kne
   ["aggregateValue", "aggregateValue", "memType"]
 #guard reasons (aggMod "        v1.i256 = extract_value 1.i256 0.i256;\n        evm_stop;\n") == ["aggregate"]
 
+/-! ### An access does not wrap the address space
+
+`State.range` resolves an access only if `o + len ≤ size` and `o + len < 2 ^ 256`: a block's `size` is
+not bounded by any state invariant (`AddrOk` bounds what a run allocates), and `gep` adds modulo
+`2 ^ 256`, so an access that passes the first test alone could reach the end of the address space.  The state has one block of
+`2 ^ 256 + 64` bytes whose `bytes` array has 64 cells (`State.write` sets cells with `set!`, which
+the interpreter would panic on past the end of `bytes`, so these are kernel evaluations). -/
+
+/-- One block of `2 ^ 256 + 64` bytes. -/
+def wrapSt : State :=
+  let I : ExecutionEnv := default
+  { world := World.init ((∅ : AccountMap).insert I.codeOwner default) default
+    blocks := #[⟨2 ^ 256 + 64, Array.replicate 64 (.byte 0), 1, .malloc⟩] }
+
+def wrapCtx : Ctx := ⟨fun _ => none, [("p", [.int 256, .int 256])]⟩
+
+/-- The environment: `v9` a pointer `ptr 0 o` into the block, `v3` a `@p`. -/
+def wrapEnv (o : Nat) : HEnv :=
+  (({} : HEnv).insert 9 (.ptr 0 o)).insert 3 (.agg [.int 256 5, .int 256 6])
+
+def isOk : IRes → Bool
+  | .ok .. => true
+  | _ => false
+
+def isUb : IRes → Bool
+  | .ub => true
+  | _ => false
+
+/-- `stepInst` of an instruction on `v9 = ptr 0 o`. -/
+def wrapStep (o : Nat) (i : HInst) : IRes := stepInst wrapCtx default (wrapEnv o) wrapSt i
+
+-- The range itself: `o + len = 2 ^ 256 - 1` resolves, one more is `ub`; a length too long is too.
+example : wrapSt.range (.ptr 0 (2 ^ 256 - 33)) 32 = some (.at 0 (2 ^ 256 - 33)) := by decide +kernel
+example : wrapSt.range (.ptr 0 (2 ^ 256 - 32)) 32 = none := by decide +kernel
+example : wrapSt.range (.ptr 0 (2 ^ 256 - 33)) 33 = none := by decide +kernel
+example : wrapSt.range (.ptr 0 (2 ^ 256 - 34)) 33 = some (.at 0 (2 ^ 256 - 34)) := by decide +kernel
+-- `o = 2 ^ 256 + 1` is inside the block's `size` but past `2 ^ 256`: `ub`.
+example : wrapSt.range (.ptr 0 (2 ^ 256 + 1)) 8 = none := by decide +kernel
+-- A scalar `mload` and `mstore`.
+example : isOk (wrapStep (2 ^ 256 - 33) (.base (.mload (.var 9) (.int 256)))) = true := by decide +kernel
+example : isUb (wrapStep (2 ^ 256 - 32) (.base (.mload (.var 9) (.int 256)))) = true := by decide +kernel
+example : isOk (wrapStep (2 ^ 256 - 33) (.base (.mstore (.var 9) (.imm 256 7) (.int 256)))) = true := by
+  decide +kernel
+example : isUb (wrapStep (2 ^ 256 - 32) (.base (.mstore (.var 9) (.imm 256 7) (.int 256)))) = true := by
+  decide +kernel
+-- An aggregate `mstore` and `mload` of the 64 bytes of `@p`: ending one byte below `2 ^ 256` is in
+-- range, one byte more is `ub`.
+example : isOk (wrapStep (2 ^ 256 - 65) (.base (.mstore (.var 9) (.var 3) (.struct "p")))) = true := by
+  decide +kernel
+example : isUb (wrapStep (2 ^ 256 - 64) (.base (.mstore (.var 9) (.var 3) (.struct "p")))) = true := by
+  decide +kernel
+example : isOk (wrapStep (2 ^ 256 - 65) (.base (.mload (.var 9) (.struct "p")))) = true := by
+  decide +kernel
+example : isUb (wrapStep (2 ^ 256 - 64) (.base (.mload (.var 9) (.struct "p")))) = true := by
+  decide +kernel
+
 end Fe.Sonatina.H.Tests

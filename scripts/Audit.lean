@@ -40,7 +40,7 @@ identity instance `secRefinesH_refl_injW`; S11a's (`keccak_words`)
 `Cfg.rmD_stepRefines`; and the facts about aggregates in memory a memory-legalization proof calls,
 `Val.fitsIn_cells_length`, `Val.zeroOf_cells`, `cells_int_zero`, `State.loadTy_write`, `write_append`,
 `zeroOf_write_eq_memzero`, `Ty.hType_sizeOf`, `Ty.hType_zeroOf`, `State.loadTy_of_cells`,
-`Val.zeroOf_fitsIn` and `State.loadTy_fitsIn`).  Run:
+`Val.zeroOf_fitsIn`, `State.loadTy_fitsIn` and `State.range_no_wrap`).  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -84,7 +84,7 @@ open Lean
           ``Fe.Sonatina.H.write_append, ``Fe.Sonatina.H.zeroOf_write_eq_memzero,
           ``Fe.Sonatina.H.Ty.hType_sizeOf, ``Fe.Sonatina.H.Ty.hType_zeroOf,
           ``Fe.Sonatina.H.State.loadTy_of_cells, ``Fe.Sonatina.H.Val.zeroOf_fitsIn,
-          ``Fe.Sonatina.H.State.loadTy_fitsIn,
+          ``Fe.Sonatina.H.State.loadTy_fitsIn, ``Fe.Sonatina.H.State.range_no_wrap,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.refines_bin,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.deploy_code,
           ``Fe.Sonatina.Stage3.Place.Examples.FeERC20.refines_bin,

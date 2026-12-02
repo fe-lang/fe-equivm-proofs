@@ -399,8 +399,8 @@ theorem StRel.range_rel (hs : StRel ρ st' st) {a' a : H.Val} (ha : ValRel ρ a'
       rename_i b' b o
       obtain ⟨blk', blk, h', h, hb⟩ := hs.blocks hm
       simp only [h', h, hb.size]
-      by_cases hc : o + len ≤ blk.size
-      · simp only [hc, ↓reduceIte]
+      by_cases hc : o + len ≤ blk.size ∧ o + len < 2 ^ 256
+      · simp only [hc, and_self, ↓reduceIte]
         exact .some (.at hm)
       · simp only [hc, ↓reduceIte]
         exact .none

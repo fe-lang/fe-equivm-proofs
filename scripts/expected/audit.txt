@@ -32,6 +32,7 @@ Fe.Sonatina.H.HSection.globalsRead_of_embeds: [Classical.choice, Quot.sound, pro
 Fe.Sonatina.H.State.loadTy_fitsIn: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.State.loadTy_of_cells: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.State.loadTy_write: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.H.State.range_no_wrap: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.Ty.hType_sizeOf: [Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.Ty.hType_zeroOf: [Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.Val.fitsIn_cells_length: [Classical.choice, Quot.sound, propext] + 0 native_decide

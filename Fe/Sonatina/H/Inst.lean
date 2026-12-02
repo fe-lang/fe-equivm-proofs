@@ -24,7 +24,7 @@ operand computes on the operand's word (`State.word`) and gives an integer (`bin
 on the address words chosen.
 
 **Memory** (§3.4): an access of `len > 0` bytes resolves through `State.range`; an access
-outside a block, or through an integer, is `ub`.  An instruction decides the failures it has
+outside a block, through an integer, or reaching `2 ^ 256` (it would wrap the address space) is `ub`.  An instruction decides the failures it has
 besides memory first, in the order the model library (`Fe/EVM/World.lean`,
 `Fe/EVM/Calls.lean`) and the EVM decide them, and resolves its ranges after (review 24, M2;
 `I3` in `H/Sem.lean` lists the order of each instruction).  `evm_mcopy` copies cells,
