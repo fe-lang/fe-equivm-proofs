@@ -13,6 +13,7 @@ import Fe.Sonatina.Cfg.AggFacts
 import Fe.Sonatina.Cfg.DomFacts
 import Fe.Sonatina.Stage3.Steps.MemLegSound
 import Fe.Sonatina.Stage3.Steps.S13ExamplesBin
+import Fe.Sonatina.Stage3.Steps.S13ExamplesSplit
 /-! Prints the axioms each capstone theorem depends on, in order of name, counting the
 `native_decide` evaluations instead of listing them.  The capstones are each contract's Stele certificate
 (`fe…ContractCorrect`), the refinement certificates (`fe…Refines…`), the conservation theorems
@@ -39,7 +40,9 @@ with private blocks, `fundInjW`, the lemma `injW_call` a pass proof calls at a `
 identity instance `secRefinesH_refl_injW`; S11a's (`keccak_words`)
 `S11a.checkFunc_sound`, `S11a.secCheck_sound`, `S11a.check_sound`, `S11a.globalsRead_of_check`,
 `S11a.secCheck_globalsRead`, and the check of only the functions a step changed,
-`S11a.secCheckUpdate_sound` and `S11a.checkUpdate_sound`; the definedness invariant of H,
+`S11a.secCheckUpdate_sound` and `S11a.checkUpdate_sound`, and the same for the edge split of the
+memory legalization, `S13.secCheckUpdate_sound` and `S13.checkUpdate_sound`, with `S13.Examples.Response.les_refines`
+(the kernel's check of a real split of an aggregate `phi`'s critical edges); the definedness invariant of H,
 `Cfg.DefinedH.defined` and the lemmas a deletion proof calls, `entry_inv`, `point_zero`, `point_succ`,
 `execBody_inv`, `prefix_inv`, `blockInv_of_point`, `oneBlock_inv`, `reaches_inv`, `blockInv_run`, `stmt_uses`,
 `term_uses`, `phi_operand` and `decl_unique`; and the second mini-ADCE built on them,
@@ -82,6 +85,9 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.S11a.secCheck_sound,
           ``Fe.Sonatina.Stage3.Place.S11a.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.S11a.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.S13.secCheckUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.S13.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.Response.les_refines,
           ``Fe.Sonatina.Cfg.DefinedH.defined, ``Fe.Sonatina.Cfg.DefinedH.entry_inv,
           ``Fe.Sonatina.Cfg.DefinedH.point_zero, ``Fe.Sonatina.Cfg.DefinedH.point_succ,
           ``Fe.Sonatina.Cfg.DefinedH.execBody_inv, ``Fe.Sonatina.Cfg.DefinedH.prefix_inv,
