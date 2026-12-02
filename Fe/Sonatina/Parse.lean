@@ -913,7 +913,7 @@ def parseSectionModule (text : String) : P Module := do
 def sidecarVersions : List Nat := [4, 5, 11]
 
 /-- The keys of a sidecar's JSON object, as `fe build --emit sidecar` writes them (`sidecar.rs`):
-    every sidecar of corpus v16 and every fixture has exactly these, and the readers reject any
+    every sidecar of corpus v18 and every fixture has exactly these, and the readers reject any
     other (`Steps.Schemas.exactKeys`), as they do for the record of machine steps. -/
 def sidecarKeys : List String := ["version", "object", "ir", "sections"]
 

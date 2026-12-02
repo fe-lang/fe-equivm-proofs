@@ -9,7 +9,7 @@ import Fe.Sonatina.Cfg.AdceH
 `evm`: for each sidecar (`*.sidecar.json`; the JSON is read directly) under each `ROOT`, and each
 section, every function a step of the pass lists is a pair: its text before the step (the last text
 any earlier step of any pass gave it, a function a pass added included, else its `lowered` text) and
-the step's `out`.  `mem` is the `mem_adce` steps of `mem_cleanup` (sidecar version 9 or later, the
+the step's `out`.  `mem` is the `mem_adce` steps of `mem_cleanup` (sidecar version 11, the
 section's struct types those of its `source_ir`); `evm` is the `evm_legalize_adce` pass of version 11
 (the struct types those of the declarations at that point: `start_decls`, or the last `decls` of an
 earlier pass).  A pair whose block ids are the same in the same order is run through

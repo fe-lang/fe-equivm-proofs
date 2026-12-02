@@ -3,7 +3,7 @@ import Fe.Sonatina.Stage3.Steps.S13Examples
 /-!
 # `legalize_edge_split` and `mem_cfg_cleanup` in the kernel
 
-`Response` is `top265-O0/typed_call_returns/Response` at corpus v16 (`S13Tests/Response.O0.sidecar.json`),
+`Response` is `top265-O0/typed_call_returns/Response` at corpus v18 (`S13Tests/Response.O0.sidecar.json`),
 the smallest `-O0` sidecar whose record has a `legalize_edge_split` step: `downcast` of the runtime
 section, a function with an aggregate `phi`, four of whose critical edges the compiler splits.  The
 kernel decides `Mem.checkLegalizeEdgeSplit` of that step on the object after it, and

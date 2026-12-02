@@ -14,7 +14,7 @@ import Fe.Sonatina.Parse
    constants: each `JUMPI` goes to the successor the IR selects, or never (`Exit.way`,
    `Way.constant_sound`).
 
-Hand-written sidecars (`CheckTests/*.sidecar.json`, version 9: the machine IR, the bytes and the
+Hand-written sidecars (`CheckTests/*.sidecar.json`, version 11: the machine IR, the bytes and the
 hints are written by hand, and the step records are empty since `check` reads none of them) and
 their mutants, each refused for the reason it should be; and two sidecars the compiler of corpus
 v16 wrote at `-O0` that `check` refused before these rules, `Aborter` (`never_returning_recv_returns`,
