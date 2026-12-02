@@ -269,6 +269,27 @@ theorem domAt_trans {f : HFunc} (hP : hPre f = true) {b k ba ka by' ky a y : Nat
   exact (domAt_stmt hU hSy).mpr (Before.trans hroot hre ((domAt_stmt hU hSy).mp hy)
     ((domAt_stmt hU hSa).mp ha))
 
+/-- The operands a statement of the input uses are in scope where it is. -/
+theorem ops_domAt {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock}
+    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) {s : HStmt}
+    (hs : blk.body[k]? = some s) :
+    ∀ o ∈ s.inst.args, ∀ x, o = .var x → DomAt f.skel f.dom b k x := by
+  have hmem : blk.skel ∈ f.skel.blocks := List.mem_map_of_mem (List.mem_of_find?_eq_some hb)
+  have hid : blk.id = b := by simpa using List.find?_some hb
+  have hr' : (f.dom.reach.find? blk.skel.id).isSome = true := by
+    simpa [H.HBlock.skel, hid] using hr
+  obtain ⟨_, hbody, _⟩ := Steps.ssa_block (hPre_ssa hP) hmem hr'
+  intro o ho x hox
+  subst hox
+  have hs' : blk.skel.body[k]? = some ⟨s.dsts, s.inst.skel⟩ := by simp [H.HBlock.skel, hs]
+  have hu := hbody k _ hs' (.var x) ho
+  have := Steps.useOk_sound (hPre_ids hP) hu
+  rw [show blk.skel.id = b from hid] at this
+  exact this
+
+theorem HInst.ops_eq_args (i : HInst) : i.ops = i.args := by
+  cases i <;> simp [HInst.ops, HInst.args, HInst.skel, Inst.args]
+
 theorem Spec.views_ren {structs : List (String × List Ty)} {f f' : HFunc} {m : LegMap}
     {geps lds : List Nat} (G : Spec structs f f' m geps lds) {x : Nat}
     (hx : x ∈ m.views.map (·.1)) : m.ren.lookup x = none :=
@@ -289,6 +310,24 @@ theorem Inv.envOps {structs : List (String × List Ty)} {c : H.Ctx} {f f' : HFun
     rw [LegMap.rn_views (G.views_ren hxv) hl] at hv'
     exact hinv.viewV x l hl hxd v' hv'
   · exact hinv.env x (mem_keys0.mpr ⟨hxf, hxv⟩) v' hv'
+
+/-- The output's values of the operands a statement reads are related to the input's. -/
+theorem Inv.envStmt {structs : List (String × List Ty)} {c : H.Ctx} {f f' : HFunc} {m : LegMap}
+    {geps lds : List Nat} (G : Spec structs f f' m geps lds) {w : InjW} {b k : Nat}
+    {e' e : HEnv} {st' st : H.State} (hinv : Inv c f m w b k e' e st' st) {blk : HBlock}
+    {s : HStmt} (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) :
+    EnvM (s.inst.ops.flatMap Operand.ids) m.rn w.inj e' e := by
+  have hbi := Cfg.HFunc.blockIn (List.mem_of_find?_eq_some hb)
+  have hsmem := List.mem_of_getElem? hs
+  refine hinv.envOps G fun x hx => ?_
+  obtain ⟨o, ho, hxo⟩ := List.mem_flatMap.mp hx
+  refine ⟨hbi.ops s hsmem o ho x hxo, ?_⟩
+  cases o with
+  | var y =>
+    have hxy : x = y := by simpa [Operand.ids] using hxo
+    subst hxy
+    exact ops_domAt G.hP hb hinv.reach hs (.var x) (by rw [← HInst.ops_eq_args]; exact ho) x rfl
+  | imm bb nn => simp [Operand.ids] at hxo
 
 /-! ## Carrying the invariant over a statement -/
 

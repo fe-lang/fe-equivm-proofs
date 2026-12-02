@@ -15,24 +15,6 @@ open Fe.Sonatina.Steps (DomAt UniqueDefs)
 
 /-! ## Helpers -/
 
-/-- The operands a statement of the input uses are in scope where it is. -/
-theorem ops_domAt {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock}
-    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) {s : HStmt}
-    (hs : blk.body[k]? = some s) :
-    ∀ o ∈ s.inst.args, ∀ x, o = .var x → DomAt f.skel f.dom b k x := by
-  have hmem : blk.skel ∈ f.skel.blocks := List.mem_map_of_mem (List.mem_of_find?_eq_some hb)
-  have hid : blk.id = b := by simpa using List.find?_some hb
-  have hr' : (f.dom.reach.find? blk.skel.id).isSome = true := by
-    simpa [H.HBlock.skel, hid] using hr
-  obtain ⟨_, hbody, _⟩ := Steps.ssa_block (hPre_ssa hP) hmem hr'
-  intro o ho x hox
-  subst hox
-  have hs' : blk.skel.body[k]? = some ⟨s.dsts, s.inst.skel⟩ := by simp [H.HBlock.skel, hs]
-  have hu := hbody k _ hs' (.var x) ho
-  have := Steps.useOk_sound (hPre_ids hP) hu
-  rw [show blk.skel.id = b from hid] at this
-  exact this
-
 theorem agg_fitsIn {structs : List (String × List Ty)} {T : Ty} {fs : List Ty} {vs : List H.Val}
     (hf : T.fieldTys structs = some fs) (h : H.Val.fitsEach structs vs fs = true) :
     (H.Val.agg vs).fitsIn structs T = true := by

@@ -21,15 +21,23 @@ section facts
 variable {structs : List (String × List Ty)} {f f' : HFunc} {m : LegMap} {geps lds : List Nat}
 
 theorem Spec.plain (G : Spec structs f f' m geps lds) {d : Nat} (hd : d ∈ f.ids)
-    (hd' : d ∈ f'.ids) : Plain f.ids (m.rn) d := by
+    (hd' : d ∈ f'.ids) : Plain (keys0 f m) (m.rn) d := by
   have hnone : m.ren.lookup d = none :=
     S11a.lookup_eq_none (fun p hp hpd =>
       G.repK p.1 (List.mem_append_right _ (List.mem_map_of_mem hp)) (hpd ▸ hd'))
-  refine ⟨hd, S11a.renId_none hnone, fun k hk hkd => ?_⟩
+  have hvn : m.views.lookup d = none :=
+    S11a.lookup_eq_none (fun p hp hpd =>
+      G.viewsK p.1 (List.mem_map_of_mem hp) (hpd ▸ hd'))
+  refine ⟨mem_keys0.mpr ⟨hd, fun h => G.viewsK d h hd'⟩, m.rn_none hnone hvn, fun k hk hkd => ?_⟩
+  obtain ⟨hkf, hkv⟩ := mem_keys0.mp hk
   cases hl : m.ren.lookup k with
-  | none => rw [S11a.renId_none hl] at hkd; exact hkd
+  | none =>
+    have hvk : m.views.lookup k = none :=
+      S11a.lookup_eq_none (fun p hp hpk => hkv (hpk ▸ List.mem_map_of_mem hp))
+    rw [m.rn_none hl hvk] at hkd
+    exact hkd
   | some l =>
-    rw [S11a.renId_some hl] at hkd
+    rw [m.rn_ren hl] at hkd
     exact absurd (hkd ▸ hd) (G.newK l (List.mem_append_right _ (S11a.digest_mem hl)))
 
 theorem Spec.slot_notK (G : Spec structs f f' m geps lds) {sl : Nat}
@@ -75,24 +83,44 @@ theorem Spec.ld_ne_load (G : Spec structs f f' m geps lds) {x l : Nat} (hx : x �
     (hl : l ∈ m.ren.map (·.2)) : x ≠ l :=
   (List.nodup_append.mp G.new_nodup).2.2 x (List.mem_append_right _ hx) l hl
 
+theorem Spec.snap_disj (G : Spec structs f f' m geps lds) {x y : Nat}
+    (hx : x ∈ m.slots.map (·.1) ++ geps ++ lds ++ m.ren.map (·.2)) (hy : y ∈ m.snapIds) :
+    x ≠ y :=
+  (List.nodup_append.mp G.snap_new_nodup).2.2 x hx y hy
+
+/-- An id of the input is, renamed, an id of the input, a load of a scalar `extract_value` from a slot,
+    or a snapshot load. -/
+theorem Spec.rn_cases (G : Spec structs f f' m geps lds) {x : Nat} (hx : x ∈ f.ids) :
+    m.rn x ∈ f.ids ∨ m.rn x ∈ m.ren.map (·.2) ∨ m.rn x ∈ m.snapIds := by
+  rcases m.rn_mem hx with h | h | h
+  · exact .inl h
+  · exact .inr (.inl h)
+  · obtain ⟨p, hp, hpe⟩ := List.mem_map.mp h
+    exact .inr (.inr (hpe ▸ G.views_snap p hp))
+
 /-- The renaming of an id of the input is not a new pointer or a slot. -/
 theorem Spec.ren_ne_gep (G : Spec structs f f' m geps lds) {x g : Nat} (hx : x ∈ f.ids)
     (hg : g ∈ geps) : m.rn x ≠ g := by
-  rcases S11a.ren_mem (ps := m.ren) (f := f) hx with h | h
+  rcases G.rn_cases hx with h | h | h
   · exact fun hh => G.gep_notK hg (hh ▸ h)
   · exact fun hh => G.gep_ne_load hg (hh ▸ h) rfl
+  · exact fun hh => G.snap_disj (List.mem_append_left _ (List.mem_append_left _
+      (List.mem_append_right _ hg))) h hh.symm
 
 theorem Spec.ren_ne_ld (G : Spec structs f f' m geps lds) {x l : Nat} (hx : x ∈ f.ids)
     (hl : l ∈ lds) : m.rn x ≠ l := by
-  rcases S11a.ren_mem (ps := m.ren) (f := f) hx with h | h
+  rcases G.rn_cases hx with h | h | h
   · exact fun hh => G.ld_notK hl (hh ▸ h)
   · exact fun hh => G.ld_ne_load hl (hh ▸ h) rfl
+  · exact fun hh => G.snap_disj (List.mem_append_left _ (List.mem_append_right _ hl)) h hh.symm
 
 theorem Spec.ren_ne_slot (G : Spec structs f f' m geps lds) {x sl : Nat} (hx : x ∈ f.ids)
     (hs : sl ∈ m.slots.map (·.1)) : m.rn x ≠ sl := by
-  rcases S11a.ren_mem (ps := m.ren) (f := f) hx with h | h
+  rcases G.rn_cases hx with h | h | h
   · exact fun hh => G.slot_notK hs (hh ▸ h)
   · exact fun hh => G.slot_ne_load hs (hh ▸ h) rfl
+  · exact fun hh => G.snap_disj (List.mem_append_left _ (List.mem_append_left _
+      (List.mem_append_left _ hs))) h hh.symm
 
 end facts
 
@@ -193,7 +221,7 @@ theorem plain_inv {structs : List (String × List Ty)} {f f' : HFunc} {m : LegMa
       Inv c f m w₁ b (k + 1) e₁' e₁ st₁' st₁ := by
   have hbi := Cfg.HFunc.blockIn (List.mem_of_find?_eq_some hb)
   have hsmem : s ∈ blk.body := List.mem_of_getElem? hs
-  have hplain : ∀ d ∈ s.dsts, Plain f.ids (m.rn) d.1 := fun d hd =>
+  have hplain : ∀ d ∈ s.dsts, Plain (keys0 f m) (m.rn) d.1 := fun d hd =>
     G.plain (hbi.dsts s hsmem d hd) (hdsts' d hd)
   obtain ⟨e₁, hb₀, henv⟩ := (hinv.env.mono hle.inj).bindVals c.structs hvs hplain hbind
   have hsd : ∀ p ∈ m.slots, p.1 ∉ s.dsts.map (·.1) := by
@@ -204,7 +232,8 @@ theorem plain_inv {structs : List (String × List Ty)} {f f' : HFunc} {m : LegMa
     intro a ha hD
     obtain ⟨d, hd, rfl⟩ := List.mem_map.mp ha
     exact G.repK d.1 (List.mem_append_left _ hD) (hdsts' d hd)
-  refine ⟨e₁, hb₀, inv_next G hb hs hinv hle hst henv ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_⟩
+  refine ⟨e₁, hb₀, inv_next G hb hs hinv hle hst henv ?_ ?_ ?_ ?_ ?_ ?_ [] ?_ (fun _ _ _ hy => by simp at hy)
+    (fun _ _ _ _ _ => by simp) ?_ ?_ ?_ ?_⟩
   · exact hinv.noAgg.bind hbind (fun d hd hdD => hda d.1 (List.mem_map_of_mem hd) hdD)
   · exact point_succ G.hP hb hs hinv.pt hb₀
   · intro p hp
@@ -224,10 +253,20 @@ theorem plain_inv {structs : List (String × List Ty)} {f f' : HFunc} {m : LegMa
   · intro a₂ d₂ sl₂ b₂' hlk hso hdom hep₂
     obtain ⟨d₃, -, hsT⟩ := G.slotOf_slots (a₂, sl₂) (Steps.mem_of_lookup hso)
     exact (hfr (sl₂, d₃.ty) (Steps.mem_of_lookup hsT) b₂' hep₂).1
+  · rintro l hl -
+    exact (bindVals_get hbind).1 l (fun hm => by
+      obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hm
+      exact G.snapK d.1 hl (hbi.dsts s hsmem d hd))
   · intro a d hlk hdom ha
     exact absurd (List.mem_map_of_mem (f := (·.1)) (Steps.mem_of_lookup hlk)) (hda a ha)
   · intro a d sl hlk hso hdom ha
     exact absurd (List.mem_map_of_mem (f := (·.1)) (Steps.mem_of_lookup hlk)) (hda a ha)
+  · intro x l hl hdom ha
+    obtain ⟨d, hd, rfl⟩ := List.mem_map.mp ha
+    exact absurd (hdsts' d hd) (G.viewsK d.1 (List.mem_map_of_mem (f := (·.1))
+      (Steps.mem_of_lookup hl)))
+  · intro r T addr pairs hlk hsn hdom ha
+    exact absurd (List.mem_map_of_mem (f := (·.1)) (Steps.mem_of_lookup hlk)) (hda r ha)
 
 
 /-- The output's blocks of the slots, as they are unmapped in `w`, are as they were and unmapped in
@@ -257,10 +296,12 @@ theorem plain_step {structs : List (String × List Ty)} {f f' : HFunc} {m : LegM
     StepOut C' C f m b k s w e st rest' o' := by
   have hbi := Cfg.HFunc.blockIn (List.mem_of_find?_eq_some hb)
   have hsmem := List.mem_of_getElem? hs
-  have hk : KeysOps f.ids s.inst.ops := hbi.ops s hsmem
+  have hk : KeysOps (s.inst.ops.flatMap Operand.ids) s.inst.ops :=
+    fun o ho x hx => List.mem_flatMap.mpr ⟨o, ho, hx⟩
+  have henvS := hinv.envStmt G hb hs
   rcases S11a.execBody_full h with ⟨vs', st₁', e₁', hstep, hbind, hr⟩ | ⟨x', hstep, rfl⟩ |
       ⟨g, as', vs', rs', st₁', e₁', hcall, ha, hc', hbind, hr⟩ | ⟨g, as', vs', x', hcall, ha, hc', rfl⟩
-  · obtain ⟨r, hr₀, hrel⟩ := stmt_simW hinv.stw hinv.env hk hstep
+  · obtain ⟨r, hr₀, hrel⟩ := stmt_simW hinv.stw henvS hk hstep
     cases r with
     | halt x => exact hrel.elim
     | ok vs st₁ =>
@@ -268,7 +309,7 @@ theorem plain_step {structs : List (String × List Ty)} {f f' : HFunc} {m : LegM
       obtain ⟨e₁, hb₀, hinv₁⟩ := plain_inv G hb hs hdsts' hinv hle hst hvs hpriv
         (slot_frame hinv hfr) hbind
       exact .inl ⟨vs, e₁, e₁', w₁, st₁', st₁, hle, hr₀, hb₀, hinv₁, hr⟩
-  · obtain ⟨r, hr₀, hrel⟩ := stmt_simW hinv.stw hinv.env hk hstep
+  · obtain ⟨r, hr₀, hrel⟩ := stmt_simW hinv.stw henvS hk hstep
     cases r with
     | ok vs st₁ => exact hrel.elim
     | halt x =>
@@ -276,12 +317,12 @@ theorem plain_step {structs : List (String × List Ty)} {f f' : HFunc} {m : LegM
       subst hx
       exact .inr (.inr (.inl ⟨x', hr₀, .inr rfl⟩))
   · obtain ⟨as, hsi, rfl⟩ := S11a.HInst.mapOps_eq_call (g := renOp (m.rn)) hcall
-    have hargs : as.mapM (H.evalOp (pullEnv f.ids (m.rn) e')) = some vs' := by
-      rw [← mapM_agree (H.evalOp e') (H.evalOp (pullEnv f.ids (m.rn) e'))
+    have hargs : as.mapM (H.evalOp (pullEnv (s.inst.ops.flatMap Operand.ids) (m.rn) e')) = some vs' := by
+      rw [← mapM_agree (H.evalOp e') (H.evalOp (pullEnv (s.inst.ops.flatMap Operand.ids) (m.rn) e'))
         (renOp (m.rn)) as (fun o ho => (evalOp_pull (hk o (by
           simpa [hsi, HInst.ops, Inst.args] using ho))).symm)]
       exact ha
-    obtain ⟨vs, hvs, hrel⟩ := mapM_evalOp_rel hinv.env.pull as hargs
+    obtain ⟨vs, hvs, hrel⟩ := mapM_evalOp_rel henvS.pull as hargs
     have hS : ∀ b' ∈ m.slots.filterMap (fun p => match e'[p.1]? with
         | some (H.Val.ptr b' _) => some b' | _ => none),
         b' < st'.blocks.size ∧ w.inj.map b' = none ∧ w.priv b' = none := by
@@ -306,12 +347,12 @@ theorem plain_step {structs : List (String × List Ty)} {f f' : HFunc} {m : LegM
             exact this) hbind
         exact .inr (.inl ⟨g, as, vs, rs, e₁, e₁', w₁, st₁', st₁, hle, hcs, hvs, ho, hb₀, hinv₁, hr⟩)
   · obtain ⟨as, hsi, rfl⟩ := S11a.HInst.mapOps_eq_call (g := renOp (m.rn)) hcall
-    have hargs : as.mapM (H.evalOp (pullEnv f.ids (m.rn) e')) = some vs' := by
-      rw [← mapM_agree (H.evalOp e') (H.evalOp (pullEnv f.ids (m.rn) e'))
+    have hargs : as.mapM (H.evalOp (pullEnv (s.inst.ops.flatMap Operand.ids) (m.rn) e')) = some vs' := by
+      rw [← mapM_agree (H.evalOp e') (H.evalOp (pullEnv (s.inst.ops.flatMap Operand.ids) (m.rn) e'))
         (renOp (m.rn)) as (fun o ho => (evalOp_pull (hk o (by
           simpa [hsi, HInst.ops, Inst.args] using ho))).symm)]
       exact ha
-    obtain ⟨vs, hvs, hrel⟩ := mapM_evalOp_rel hinv.env.pull as hargs
+    obtain ⟨vs, hvs, hrel⟩ := mapM_evalOp_rel henvS.pull as hargs
     have hS : ∀ b' ∈ m.slots.filterMap (fun p => match e'[p.1]? with
         | some (H.Val.ptr b' _) => some b' | _ => none),
         b' < st'.blocks.size ∧ w.inj.map b' = none ∧ w.priv b' = none := by
