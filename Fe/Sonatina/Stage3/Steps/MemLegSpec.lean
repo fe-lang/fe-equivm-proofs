@@ -324,8 +324,8 @@ theorem bodyOk_extract_vscalar {s : HStmt} {rest body' : List HStmt} {r : Found}
       (d.ty.fieldTys structs).bind (·[j]?) = some τ ∧ aggLayout structs d.ty = some ls ∧
       fieldOffset structs d.ty j = some off ∧ ls[off]? = some ⟨[j], τ⟩ ∧
       m.snaps.lookup rt = some pairs ∧ D.lookup rt = some (.load rT ad) ∧
-      pairs.lookup (fl + off) = some l ∧ bodyOk structs decls D m rest body' = .ok r' ∧
-      r = Found.consView v l r' := by
+      pairs.lookup (fl + off) = some l ∧ m.views.lookup v = some l ∧
+      bodyOk structs decls D m rest body' = .ok r' ∧ r = Found.consView v l r' := by
   simp only [bodyOk] at h
   rw [hcl] at h
   simp only at h
@@ -361,15 +361,15 @@ theorem bodyOk_extract_vscalar {s : HStmt} {rest body' : List HStmt} {r : Found}
   · simp at h
   simp only at h
   by_cases hc : ls[off]? = some ⟨[j], τ⟩ ∧
-      ((aggLayout structs rT).bind (·[fl + off]?)).map (·.ty) = some τ
+      ((aggLayout structs rT).bind (·[fl + off]?)).map (·.ty) = some τ ∧ m.views.lookup v = some l
   · rw [ite_eq_left hc] at h
     obtain ⟨q, hrest⟩ : ∃ q, bodyOk structs decls D m rest body' = q := ⟨_, rfl⟩
     rw [hrest] at h
     rcases q with e | r'
     · simp [Except.map] at h
     · simp only [Except.map, Except.ok.injEq] at h
-      exact ⟨d, ls, off, pairs, l, rT, ad, r', hD, hfj', hy₁, hy₂, hc.1, hy₃, hy₄, hy₅, hrest,
-        h.symm⟩
+      exact ⟨d, ls, off, pairs, l, rT, ad, r', hD, hfj', hy₁, hy₂, hc.1, hy₃, hy₄, hy₅, hc.2.2,
+        hrest, h.symm⟩
   · rw [ite_eq_right hc] at h; simp at h
 
 theorem bodyOk_extract_vagg {s : HStmt} {rest body' : List HStmt} {r : Found} {v : Nat}
@@ -612,7 +612,7 @@ theorem bodyOk_found : ∀ (body body' : List HStmt) (r : Found),
         · obtain ⟨d, sl, ls, off, g, l, rest', -, -, -, -, -, -, -, -, -, r', hr', rfl⟩ :=
             bodyOk_extract_scalar h hcl hτ hpv
           exact hmono (bodyOk_found rest rest' r' hr')
-        · obtain ⟨d, ls, off, pairs, l, rT, ad, r', -, -, -, -, -, hsn, -, hlk, hr', rfl⟩ :=
+        · obtain ⟨d, ls, off, pairs, l, rT, ad, r', -, -, -, -, -, hsn, -, hlk, -, hr', rfl⟩ :=
             bodyOk_extract_vscalar h hcl hτ hpv
           obtain ⟨h1, h2, h3⟩ := hmono (bodyOk_found rest body' r' hr')
           refine ⟨h1, h2, fun p hp => ?_⟩

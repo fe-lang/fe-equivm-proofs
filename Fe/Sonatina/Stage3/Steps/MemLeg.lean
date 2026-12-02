@@ -475,7 +475,8 @@ def bodyOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
               match pairs.lookup (fl + off) with
               | some l =>
                 if ls[off]? = some ⟨[j], τ⟩ ∧
-                    ((aggLayout structs rT).bind (·[fl + off]?)).map (·.ty) = some τ then
+                    ((aggLayout structs rT).bind (·[fl + off]?)).map (·.ty) = some τ ∧
+                    m.views.lookup v = some l then
                   (bodyOk structs decls D m rest body').map (Found.consView v l)
                 else .error "an extract_value window differs"
               | none => .error "a leaf of a loaded aggregate is not loaded"

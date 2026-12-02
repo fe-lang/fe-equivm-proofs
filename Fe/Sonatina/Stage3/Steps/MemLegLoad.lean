@@ -380,6 +380,188 @@ theorem load_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c 
     obtain ⟨u, uv, hu, huv, hrel⟩ := hsnap (idx, l) hmem
     exact ⟨u, uv, hu, huv, hrel⟩
 
+theorem projView_ext_layout {structs : List (String × List Ty)} {D : List (Nat × AggDef)}
+    {fuel v r fl cnt : Nat} {τ : Ty} {a j : Nat}
+    (h : projView structs D (fuel + 1) v = some (r, fl, cnt)) (hD : D.lookup v = some (.ext τ a j)) :
+    ∃ ls, aggLayout structs τ = some ls := by
+  simp only [projView] at h
+  rw [hD] at h
+  simp only at h
+  obtain ⟨p₁, hp₁⟩ : ∃ p, projView structs D fuel a = p := ⟨_, rfl⟩
+  obtain ⟨p₂, hp₂⟩ : ∃ p, D.lookup a = p := ⟨_, rfl⟩
+  rw [hp₁, hp₂] at h
+  rcases p₁ with _ | ⟨r₀, fl₀, cnt₀⟩
+  · simp at h
+  rcases p₂ with _ | d
+  · simp at h
+  simp only at h
+  obtain ⟨q1, hq1⟩ : ∃ q, fieldOffset structs d.ty j = q := ⟨_, rfl⟩
+  obtain ⟨q2, hq2⟩ : ∃ q, aggLayout structs τ = q := ⟨_, rfl⟩
+  rw [hq1, hq2] at h
+  rcases q1 with _ | off
+  · simp at h
+  rcases q2 with _ | ls
+  · simp at h
+  exact ⟨ls, hq2⟩
+
+/-- A scalar `extract_value` of a loaded aggregate or a view of one: the output emits nothing; the
+    id is renamed to the load of the leaf, which holds the leaf's value. -/
+theorem vscalar_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c I)} {b k : Nat}
+    {blk : HBlock} {v : Nat} {τ : Ty} {a j rt fl cnt off l : Nat} {d : AggDef} {ls : List Leaf}
+    {pairs : List (Nat × Nat)} {body' : List HStmt} (hb : f.block? b = some blk)
+    (hs : blk.body[k]? = some ⟨[(v, τ)], .extractConst (.var a) j⟩)
+    (hpv : projView c.structs (aggDefs f) sizeFuel a = some (rt, fl, cnt))
+    (hlk : (aggDefs f).lookup a = some d) (hfj : (d.ty.fieldTys c.structs).bind (·[j]?) = some τ)
+    (hlay : aggLayout c.structs d.ty = some ls) (hfo : fieldOffset c.structs d.ty j = some off)
+    (hleaf : ls[off]? = some ⟨[j], τ⟩) (hsn : m.snaps.lookup rt = some pairs)
+    (hl : pairs.lookup (fl + off) = some l) (hview : m.views.lookup v = some l)
+    {w : InjW} {e' e : HEnv} {st' st : H.State} (hinv : Inv c f m w b k e' e st' st)
+    {o' : BOut H.Val H.State H.Outcome} (h : ExecBodyO (HLang c I) C' e' body' st' o') :
+    StepOut C' C f m b k ⟨[(v, τ)], .extractConst (.var a) j⟩ w e st body' o' := by
+  have hdom : DomAt f.skel f.dom b k a :=
+    ops_domAt G.hP hb hinv.reach hs (.var a) (by simp [HInst.args, HInst.skel, Inst.args]) a rfl
+  obtain ⟨vs, hea, hfit⟩ := virt_agg (hinv.virt a d hlk hdom)
+  obtain ⟨tys, hft, htj⟩ : ∃ tys, d.ty.fieldTys c.structs = some tys ∧ tys[j]? = some τ := by
+    rcases hx : d.ty.fieldTys c.structs with _ | tys
+    · rw [hx] at hfj; simp at hfj
+    · rw [hx] at hfj
+      exact ⟨tys, rfl, by simpa using hfj⟩
+  have hfe : H.Val.fitsEach c.structs vs tys = true := by
+    simpa only [H.Val.fitsIn, hft] using hfit
+  obtain ⟨vj, hvj, hfitj⟩ := fitsEach_get hfe htj
+  obtain ⟨-, -, hleaves, hne, hsize, hlk'⟩ := aggLayout_spec hlay
+  obtain ⟨hτl, -⟩ := hlk' off _ hleaf
+  have hfitsj : vj.fits τ = true := by
+    rw [← H.Val.fitsIn_eq_fits_of_value (structs := c.structs) hτl vj]; exact hfitj
+  have hl1 : vj.leaves = [vj] := H.Val.leaves_scalar (H.Val.isScalar_of_fits hfitsj)
+  have hoff : off = (H.Val.leavesAll (vs.take j)).length := fieldOffset_eq hft hfe hfo
+  have hleaf' : (H.Val.agg vs).leaves[off]? = some vj := by
+    have := H.Val.leavesAll_getElem? hvj (i := 0) (by rw [hl1]; simp)
+    rw [hl1] at this
+    rw [H.Val.leaves_agg, hoff]
+    simpa using this
+  have hst : HStep c I e st ⟨[(v, τ)], .extractConst (.var a) j⟩ (.ok [vj] st) :=
+    .ok (stepInst_extractConst c I e st hea hvj)
+  have hbd : H.bindVals c.structs e [(v, τ)] [vj] = some (e.insert v vj) := bindVals_one hfitj
+  obtain ⟨T₁, ad₁, vr, vs₁, hlr, hdr, her, hea₁, hlen, hleafv⟩ :=
+    view_facts G rfl hb hinv sizeFuel a rt fl cnt hpv hdom
+  rw [hea] at hea₁
+  have hvs : vs = vs₁ := by simpa using hea₁
+  subst hvs
+  have hoffc : off < cnt := by
+    rw [← hlen]; exact (List.getElem?_eq_some_iff.mp hleaf').1
+  have hvrl : vr.leaves[fl + off]? = some vj := by rw [← hleafv off hoffc]; exact hleaf'
+  obtain ⟨vr', her', hsnap⟩ := hinv.snap rt T₁ ad₁ pairs hlr hsn hdr
+  rw [her] at her'
+  have hvr : vr = vr' := by simpa using her'
+  subst hvr
+  obtain ⟨u, uv, hu, huv, hrel⟩ := hsnap (fl + off) l (S11a.lookup_mem hl)
+  rw [hvrl] at huv
+  have huv' : uv = vj := (Option.some.inj huv).symm
+  have hvD : (aggDefs f).lookup v = none := G.views_not_agg hview
+  have hvk : v ∉ keys0 f m := fun hk =>
+    (mem_keys0.mp hk).2 (List.mem_map_of_mem (f := (·.1)) (Steps.mem_of_lookup hview))
+  refine .inl ⟨[vj], e.insert v vj, e', w, st', st, InjW.le_refl w, hst, hbd, ?_, h⟩
+  refine inv_next0 G hb hs hinv (InjW.le_refl w) hinv.stw ?_ hinv.noAgg
+    (point_succ G.hP hb hs hinv.pt hbd) hinv.slots ?_ (fun _ _ => rfl)
+    (fun _ _ _ _ _ _ _ _ => rfl) (fun _ _ => rfl) ?_ ?_ ?_ ?_
+  · intro k' hk' v' hv'
+    obtain ⟨v₂, hv₂, hr⟩ := hinv.env k' hk' v' hv'
+    refine ⟨v₂, ?_, hr⟩
+    have hne' : v ≠ k' := fun hh => hvk (hh ▸ hk')
+    rw [insert_get_ne' hne']
+    exact hv₂
+  · intro y hy
+    have hvy : v ≠ y := fun hh => hy (by simp [hh])
+    rw [insert_get_ne' hvy]
+  · intro a₂ d₂ hlk₂ hdom₂ ha₂
+    have haa : a₂ = v := by simpa using ha₂
+    rw [haa, hvD] at hlk₂
+    cases hlk₂
+  · intro a₂ d₂ sl₂ hlk₂ hso₂ hdom₂ ha₂
+    have haa : a₂ = v := by simpa using ha₂
+    rw [haa, hvD] at hlk₂
+    cases hlk₂
+  · intro x l' hl' hdom' hx v' hv'
+    have hxv : x = v := by simpa using hx
+    rw [hxv, hview] at hl'
+    have hll : l = l' := Option.some.inj hl'
+    rw [← hll, hu] at hv'
+    have hvu : u = v' := Option.some.inj hv'
+    refine ⟨vj, by rw [hxv, insert_get]; simp, ?_⟩
+    rw [← hvu, ← huv']
+    exact hrel
+  · intro r₂ T₂ ad₂ pairs₂ hlk₂ hsn₂ hdom₂ hr₂
+    have hrr : r₂ = v := by simpa using hr₂
+    rw [hrr, hvD] at hlk₂
+    cases hlk₂
+
+/-- An aggregate `extract_value` of a loaded aggregate or a view of one: the output emits nothing; the
+    result is a view, the slice of the loads the check follows. -/
+theorem vagg_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c I)} {b k : Nat}
+    {blk : HBlock} {v : Nat} {τ : Ty} {a j : Nat} {d : AggDef} {body' : List HStmt}
+    (hb : f.block? b = some blk)
+    (hs : blk.body[k]? = some ⟨[(v, τ)], .extractConst (.var a) j⟩) (hτ : Ty.value τ = false)
+    (hlk : (aggDefs f).lookup a = some d) (hfj : (d.ty.fieldTys c.structs).bind (·[j]?) = some τ)
+    (hlkv : (aggDefs f).lookup v = some (.ext τ a j)) (hsov : m.slotOf.lookup v = none)
+    (hpvv : (projView c.structs (aggDefs f) sizeFuel v).isSome = true)
+    {w : InjW} {e' e : HEnv} {st' st : H.State} (hinv : Inv c f m w b k e' e st' st)
+    {o' : BOut H.Val H.State H.Outcome} (h : ExecBodyO (HLang c I) C' e' body' st' o') :
+    StepOut C' C f m b k ⟨[(v, τ)], .extractConst (.var a) j⟩ w e st body' o' := by
+  have hdom : DomAt f.skel f.dom b k a :=
+    ops_domAt G.hP hb hinv.reach hs (.var a) (by simp [HInst.args, HInst.skel, Inst.args]) a rfl
+  obtain ⟨vs, hea, hfit⟩ := virt_agg (hinv.virt a d hlk hdom)
+  obtain ⟨tys, hft, htj⟩ : ∃ tys, d.ty.fieldTys c.structs = some tys ∧ tys[j]? = some τ := by
+    rcases hx : d.ty.fieldTys c.structs with _ | tys
+    · rw [hx] at hfj; simp at hfj
+    · rw [hx] at hfj
+      exact ⟨tys, rfl, by simpa using hfj⟩
+  have hfe : H.Val.fitsEach c.structs vs tys = true := by
+    simpa only [H.Val.fitsIn, hft] using hfit
+  obtain ⟨vj, hvj, hfitj⟩ := fitsEach_get hfe htj
+  obtain ⟨ls, hlayτ⟩ : ∃ ls, aggLayout c.structs τ = some ls := by
+    obtain ⟨pv, hpv⟩ := Option.isSome_iff_exists.mp hpvv
+    obtain ⟨r₀, fl₀, cnt₀⟩ := pv
+    exact projView_ext_layout (fuel := 63) hpv hlkv
+  obtain ⟨-, -, hleavesτ, -⟩ := aggLayout_spec hlayτ
+  obtain ⟨vsj, rfl⟩ := fitsIn_isAgg hleavesτ hτ hfitj
+  have hst : HStep c I e st ⟨[(v, τ)], .extractConst (.var a) j⟩ (.ok [.agg vsj] st) :=
+    .ok (stepInst_extractConst c I e st hea hvj)
+  have hbd : H.bindVals c.structs e [(v, τ)] [.agg vsj] = some (e.insert v (.agg vsj)) :=
+    bindVals_one hfitj
+  have hvD : v ∈ (aggDefs f).map (·.1) :=
+    List.mem_map_of_mem (f := (·.1)) (Steps.mem_of_lookup hlkv)
+  have hav : v ≠ a := fun hh => domAt_not_dst G.hP hb hs hdom (by simp [hh])
+  refine .inl ⟨[.agg vsj], e.insert v (.agg vsj), e', w, st', st, InjW.le_refl w, hst, hbd, ?_, h⟩
+  refine inv_next0 G hb hs hinv (InjW.le_refl w) hinv.stw ?_ hinv.noAgg
+    (point_succ G.hP hb hs hinv.pt hbd) hinv.slots ?_ (fun _ _ => rfl)
+    (fun _ _ _ _ _ _ _ _ => rfl) (fun _ _ => rfl) ?_ ?_ ?_ ?_
+  · refine envM_insert_in hinv.env ?_
+    rw [G.rn_agg hvD]
+    exact hinv.noAgg v hvD
+  · intro y hy
+    have hvy : v ≠ y := fun hh => hy (by simp [hh])
+    rw [insert_get_ne' hvy]
+  · intro a₂ d₂ hlk₂ hdom₂ ha₂
+    have haa : a₂ = v := by simpa using ha₂
+    rw [haa, hlkv] at hlk₂
+    cases hlk₂
+    rw [haa]
+    exact ⟨vsj, b, k, vs, by rw [insert_get]; simp, hfitj, stmtAt_of_hblock hb hs (by simp), hdom,
+      by rw [insert_get_ne' hav]; exact hea, hvj⟩
+  · intro a₂ d₂ sl₂ hlk₂ hso₂ hdom₂ ha₂
+    have haa : a₂ = v := by simpa using ha₂
+    rw [haa, hsov] at hso₂
+    cases hso₂
+  · intro x l' hl' hdom' hx
+    have hxv : x = v := by simpa using hx
+    rw [hxv, G.views_agg hvD] at hl'
+    cases hl'
+  · intro r₂ T₂ ad₂ pairs₂ hlk₂ hsn₂ hdom₂ hr₂
+    have hrr : r₂ = v := by simpa using hr₂
+    rw [hrr, hlkv] at hlk₂
+    cases hlk₂
+
 end view
 
 end Fe.Sonatina.Stage3.Place.MemLeg

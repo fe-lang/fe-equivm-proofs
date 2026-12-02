@@ -1,4 +1,4 @@
-import Fe.Sonatina.Stage3.Steps.MemLegStore
+import Fe.Sonatina.Stage3.Steps.MemLegLoad
 
 /-!
 # The statements of a block (`s3/memleg2a`)
@@ -35,10 +35,27 @@ theorem copyWin_suffix {T : Ty} {dst : Operand} {ren : Nat → Nat} :
     obtain ⟨g, gs', body₂, rfl, -, hw⟩ := copyWin_op_inv h
     intro s hs
     exact List.mem_append_right _ (copyWin_suffix ls srcs body₂ gs' lds rest hw s hs)
+  | l :: ls, .snap sn :: srcs, body, gs, lds, rest, h => by
+    obtain ⟨g, gs', body₂, rfl, -, hw⟩ := copyWin_snap_inv h
+    intro s hs
+    exact List.mem_append_right _ (copyWin_suffix ls srcs body₂ gs' lds rest hw s hs)
   | l :: ls, .slot sl sT k leaf :: srcs, body, gs, lds, rest, h => by
     obtain ⟨g₁, g₂, ld, gs', lds', body₂, rfl, -, -, hw⟩ := copyWin_slot_inv h
     intro s hs
     exact List.mem_append_right _ (copyWin_suffix ls srcs body₂ gs' lds' rest hw s hs)
+
+/-- What follows a window of loads is a part of the statements. -/
+theorem loadWin_suffix {T : Ty} {base : Operand} {ls : List Leaf} :
+    ∀ (pairs : List (Nat × Nat)) (body : List HStmt) (gs ids : List Nat) (rest : List HStmt),
+      loadWin T base ls pairs body = some (gs, ids, rest) → ∀ s ∈ rest, s ∈ body
+  | [], body, gs, ids, rest, h => by
+    obtain ⟨-, -, rfl⟩ := loadWin_nil_inv h
+    exact fun s hs => hs
+  | (i, l) :: ps, body, gs, ids, rest, h => by
+    obtain ⟨leaf, g, gs', ids', body₂, -, hbody, -, -, hw⟩ := loadWin_cons_inv h
+    intro s hs
+    rw [hbody]
+    exact List.mem_append_right _ (loadWin_suffix ps body₂ gs' ids' rest hw s hs)
 
 section body
 
@@ -85,30 +102,45 @@ theorem body_sim (G : Spec c.structs f f' m geps lds)
     | extract v τ a j =>
       obtain rfl := classify_extract hcl
       by_cases hτ : Ty.value τ = true
-      · obtain ⟨d, sl, ls, off, g, l, rest', hlk, hso, hlay, hfo, hfj, hleaf, hsl, hren, hbody,
-          r', hbo', rfl⟩ := bodyOk_extract_scalar hbo hcl hτ
-        exact assemble
-          (extract_scalar G hb hs hlk hso hlay hfo hfj hleaf hsl hren hbody
-            (hgs g (List.mem_cons_self ..)) hinv h)
-          fun w₁ e₁' e₁ st₁' st₁ hinv₁ hr =>
-            body_sim G hC hb rest (k + 1) hk' rest' r' hbo'
-              (fun g' hg' => hgs g' (List.mem_cons_of_mem _ hg'))
-              (fun x hx => hls x hx)
-              (fun s' hs' => hsub s' (by rw [hbody]; exact List.mem_append_right _ hs'))
-              w₁ e₁' e₁ st₁' st₁ o' hinv₁ hr
+      · rcases hpv : projView c.structs (aggDefs f) sizeFuel a with _ | ⟨rt, fl, cnt⟩
+        · obtain ⟨d, sl, ls, off, g, l, rest', hlk, hso, hlay, hfo, hfj, hleaf, hsl, hren, hbody,
+            r', hbo', rfl⟩ := bodyOk_extract_scalar hbo hcl hτ hpv
+          exact assemble
+            (extract_scalar G hb hs hlk hso hlay hfo hfj hleaf hsl hren hbody
+              (hgs g (List.mem_cons_self ..)) hinv h)
+            fun w₁ e₁' e₁ st₁' st₁ hinv₁ hr =>
+              body_sim G hC hb rest (k + 1) hk' rest' r' hbo'
+                (fun g' hg' => hgs g' (List.mem_cons_of_mem _ hg'))
+                (fun x hx => hls x hx)
+                (fun s' hs' => hsub s' (by rw [hbody]; exact List.mem_append_right _ hs'))
+                w₁ e₁' e₁ st₁' st₁ o' hinv₁ hr
+        · obtain ⟨d, ls, off, pairs, l, rT, ad, r', hlk, hfj, hlay, hfo, hleaf, hsn, -, hl, hview,
+            hbo', rfl⟩ := bodyOk_extract_vscalar hbo hcl hτ hpv
+          exact assemble
+            (vscalar_step G hb hs hpv hlk hfj hlay hfo hleaf hsn hl hview hinv h)
+            fun w₁ e₁' e₁ st₁' st₁ hinv₁ hr =>
+              body_sim G hC hb rest (k + 1) hk' body' r' hbo' hgs hls hsub
+                w₁ e₁' e₁ st₁' st₁ o' hinv₁ hr
       · have hτ' : Ty.value τ = false := by simpa using hτ
-        obtain ⟨d, sl, dsl, ls, srcs, gs, lds', body'', r', hlk, hso, hlkv, hsov, hsl, hsl', hext,
-          hw, hbo', rfl⟩ := bodyOk_extract_agg hbo hcl hτ'
-        exact assemble
-          (extract_agg G hb hs hτ' hlk hso hlkv hsov hsl hsl' hext hw
-            (fun g hg => hgs g (List.mem_append_left _ hg))
-            (fun x hx => hls x (List.mem_append_left _ hx)) hinv h)
-          fun w₁ e₁' e₁ st₁' st₁ hinv₁ hr =>
-            body_sim G hC hb rest (k + 1) hk' body'' r' hbo'
-              (fun g hg => hgs g (List.mem_append_right _ hg))
-              (fun x hx => hls x (List.mem_append_right _ hx))
-              (fun s' hs' => hsub s' (copyWin_suffix ls srcs body' gs lds' body'' hw s' hs'))
-              w₁ e₁' e₁ st₁' st₁ o' hinv₁ hr
+        rcases hpv : projView c.structs (aggDefs f) sizeFuel a with _ | ⟨rt, fl, cnt⟩
+        · obtain ⟨d, sl, dsl, ls, srcs, gs, lds', body'', r', hlk, hso, hlkv, hsov, hsl, hsl', hext,
+            hw, hbo', rfl⟩ := bodyOk_extract_agg hbo hcl hτ' hpv
+          exact assemble
+            (extract_agg G hb hs hτ' hlk hso hlkv hsov hsl hsl' hext hw
+              (fun g hg => hgs g (List.mem_append_left _ hg))
+              (fun x hx => hls x (List.mem_append_left _ hx)) hinv h)
+            fun w₁ e₁' e₁ st₁' st₁ hinv₁ hr =>
+              body_sim G hC hb rest (k + 1) hk' body'' r' hbo'
+                (fun g hg => hgs g (List.mem_append_right _ hg))
+                (fun x hx => hls x (List.mem_append_right _ hx))
+                (fun s' hs' => hsub s' (copyWin_suffix ls srcs body' gs lds' body'' hw s' hs'))
+                w₁ e₁' e₁ st₁' st₁ o' hinv₁ hr
+        · obtain ⟨d, hlk, hfj, hlkv, hsov, hpvv, hbo'⟩ := bodyOk_extract_vagg hbo hcl hτ' hpv
+          exact assemble
+            (vagg_step G hb hs hτ' hlk hfj hlkv hsov hpvv hinv h)
+            fun w₁ e₁' e₁ st₁' st₁ hinv₁ hr =>
+              body_sim G hC hb rest (k + 1) hk' body' r hbo' hgs hls hsub
+                w₁ e₁' e₁ st₁' st₁ o' hinv₁ hr
     | store dst a T =>
       obtain ⟨rfl, hvT⟩ := classify_store hcl
       obtain ⟨d, ls, srcs, gs, lds', body'', r', hlk, hdT, hvd, hlay, hsrc, hw, hbo',
@@ -122,6 +154,18 @@ theorem body_sim (G : Spec c.structs f f' m geps lds)
             (fun g hg => hgs g (List.mem_append_right _ hg))
             (fun x hx => hls x (List.mem_append_right _ hx))
             (fun s' hs' => hsub s' (copyWin_suffix ls srcs body' gs lds' body'' hw s' hs'))
+            w₁ e₁' e₁ st₁' st₁ o' hinv₁ hr
+    | load rr T addr =>
+      obtain ⟨rfl, hvT⟩ := classify_load hcl
+      obtain ⟨ls, pairs, gs, ids, body'', r', hlk, hvd, hso, hlay, hsn, hok, hw, hbo', rfl⟩ :=
+        bodyOk_load hbo hcl
+      exact assemble
+        (load_step G hb hs hvT hlk hvd hso hlay hsn hok hw
+          (fun g hg => hgs g (List.mem_append_left _ hg)) hinv h)
+        fun w₁ e₁' e₁ st₁' st₁ hinv₁ hr =>
+          body_sim G hC hb rest (k + 1) hk' body'' r' hbo'
+            (fun g hg => hgs g (List.mem_append_right _ hg)) hls
+            (fun s' hs' => hsub s' (loadWin_suffix pairs body' gs ids body'' hw s' hs'))
             w₁ e₁' e₁ st₁' st₁ o' hinv₁ hr
     | plain =>
       obtain ⟨s', rest', rfl, hpl, hbo'⟩ := bodyOk_plain hbo hcl
