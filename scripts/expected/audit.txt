@@ -225,4 +225,3 @@ FeProofs.WETH9.feWETH9KeepsSolventP1: [Classical.choice, Quot.sound, propext] + 
 FeProofs.WETH9.feWETH9RefinesModel: [Classical.choice, Quot.sound, propext] + 1710 native_decide
 FeProofs.WETH9.feWETH9TxKeepsSolvent: [Classical.choice, Quot.sound, propext] + 1710 native_decide
 FeProofs.WETH9.feWETH9TxKeepsSolventP1: [Classical.choice, Quot.sound, propext] + 0 native_decide
-||||||| d7fd477
