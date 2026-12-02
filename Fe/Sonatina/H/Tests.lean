@@ -1562,4 +1562,35 @@ example : isOk (wrapStep (2 ^ 256 - 65) (.base (.mload (.var 9) (.struct "p"))))
 example : isUb (wrapStep (2 ^ 256 - 64) (.base (.mload (.var 9) (.struct "p")))) = true := by
   decide +kernel
 
+/-! ### A pointer whose offset is not a word is `ub` to load
+
+A typed 32-byte load of the 32 fragments of `ptr b o` gives the pointer at pointer and `i256` types
+only if `o < 2 ^ 256` (no run stores a pointer that does not fit: every value a variable holds fits
+its type), so a successful load always fits its type.  Otherwise it is `ub`, as a narrow word with
+high bits is; at a narrow type the cells are read as bytes whatever they are. -/
+
+/-- One block of the 32 cells of `ptr 0 o`. -/
+def fragSt (o : Nat) : State :=
+  let I : ExecutionEnv := default
+  { world := World.init ((∅ : AccountMap).insert I.codeOwner default) default
+    blocks := #[⟨32, (Val.ptr 0 o).cells.toArray, 1, .malloc⟩] }
+
+/-- `stepInst` of an instruction on `v9 = ptr 0 0`, in the state `fragSt o`. -/
+def fragStep (o : Nat) (i : HInst) : IRes := stepInst wrapCtx default (wrapEnv 0) (fragSt o) i
+
+example : isOk (fragStep (2 ^ 256 - 1) (.base (.mload (.var 9) (.int 256)))) = true := by decide +kernel
+example : isUb (fragStep (2 ^ 256) (.base (.mload (.var 9) (.int 256)))) = true := by decide +kernel
+example : isOk (fragStep (2 ^ 256 - 1) (.base (.mload (.var 9) (.ptr (.int 256))))) = true := by
+  decide +kernel
+example : isUb (fragStep (2 ^ 256) (.base (.mload (.var 9) (.ptr (.int 256))))) = true := by
+  decide +kernel
+example : isUb (fragStep (2 ^ 256 + 5) (.base (.evm .mload [.var 9]))) = true := by decide +kernel
+-- At a narrow type the word of the bytes is read (here 1), whatever the fragments are.
+example : isOk (fragStep (2 ^ 256) (.base (.mload (.var 9) (.int 64)))) = true := by decide +kernel
+-- An aggregate `mload` has the same leaf rule.
+example : isOk (fragStep (2 ^ 256 - 1) (.base (.mload (.var 9) (.array (.ptr (.int 256)) 1)))) = true := by
+  decide +kernel
+example : isUb (fragStep (2 ^ 256) (.base (.mload (.var 9) (.array (.ptr (.int 256)) 1)))) = true := by
+  decide +kernel
+
 end Fe.Sonatina.H.Tests

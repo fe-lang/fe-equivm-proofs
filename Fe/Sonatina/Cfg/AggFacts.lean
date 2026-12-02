@@ -559,32 +559,14 @@ theorem State.loadTy_write (structs : List (String × List Ty)) (st : H.State) {
 
 /-! ## What a load gives fits the type -/
 
-/-- The pointer fragments of block `b` that a typed store of a value that fits writes are of
-    offsets below `2 ^ 256`: the one thing `State.load` needs of memory for its result to fit.
-    (A state that holds the cells of `ptr _ (2 ^ 256)` is not one a run reaches: pointer
-    arithmetic keeps offsets modulo `2 ^ 256`, and a store of a value that does not fit is stuck.) -/
-def State.FragsOkAt (st : H.State) (b : Nat) : Prop :=
-  ∀ (i b' o' : Nat) (j : Fin 32), st.cell b i = .frag b' o' j → o' < 2 ^ 256
-
-theorem cellsAt_mem_cell {st : H.State} {b o len : Nat} {c : MByte} (h : c ∈ st.cellsAt b o len) :
-    ∃ i, c = st.cell b i := by
-  unfold State.cellsAt at h
-  cases hb : st.blocks[b]? with
-  | none => simp [hb] at h
-  | some blk =>
-    simp only [hb, List.mem_map, List.mem_range] at h
-    obtain ⟨k, -, rfl⟩ := h
-    exact ⟨o + k, by simp [State.cell, hb]⟩
-
 theorem uInt256OfByteArray_toNat_lt (arr : ByteArray) : (uInt256OfByteArray arr).toNat < 2 ^ 256 :=
   (uInt256OfByteArray arr).val.isLt
 
 /-- `State.load`'s result from the pointer found in the cells and the word of their bytes fits the
-    type, if the pointer's offset and the word are in range. -/
+    type, if the word is in range. -/
 theorem loadAux_fits {f : Option (Nat × Nat)} {w : Nat} {ty : Ty} {v : Val}
-    (hf : ∀ b' o', f = some (b', o') → o' < 2 ^ 256) (hw : w < 2 ^ 256)
-    (hty : (∃ n, ty = .int n) ∨ ∃ p, ty = .ptr p) (h : Cfg.loadAux f w ty = some v) :
-    v.fits ty = true := by
+    (hw : w < 2 ^ 256) (hty : (∃ n, ty = .int n) ∨ ∃ p, ty = .ptr p)
+    (h : Cfg.loadAux f w ty = some v) : v.fits ty = true := by
   rcases hty with ⟨n, rfl⟩ | ⟨p, rfl⟩
   · rcases f with _ | ⟨b', o'⟩
     · simp only [Cfg.loadAux] at h
@@ -594,13 +576,16 @@ theorem loadAux_fits {f : Option (Nat × Nat)} {w : Nat} {ty : Ty} {v : Val}
         simp [Val.fits, hlt]
       · simp only [hlt, ↓reduceIte] at h
         cases h
-    · have ho := hf b' o' rfl
-      by_cases hn : n = 256
+    · by_cases hn : n = 256
       · subst hn
-        simp only [Cfg.loadAux, Option.some.injEq] at h
-        subst h
-        simp only [Val.fits, beq_self_eq_true, Bool.true_and, decide_eq_true_eq]
-        exact ho
+        simp only [Cfg.loadAux] at h
+        by_cases ho : o' < 2 ^ 256
+        · simp only [ho, ↓reduceIte, Option.some.injEq] at h
+          subst h
+          simp only [Val.fits, beq_self_eq_true, Bool.true_and, decide_eq_true_eq]
+          exact ho
+        · simp only [ho, ↓reduceIte] at h
+          cases h
       · by_cases hlt : w < 2 ^ n
         · simp [Cfg.loadAux, hn, hlt] at h
           subst h
@@ -611,25 +596,21 @@ theorem loadAux_fits {f : Option (Nat × Nat)} {w : Nat} {ty : Ty} {v : Val}
       subst h
       simp only [Val.fits, beq_self_eq_true, Bool.true_and, decide_eq_true_eq]
       exact hw
-    · simp only [Cfg.loadAux, Option.some.injEq] at h
-      subst h
-      simp only [Val.fits, decide_eq_true_eq]
-      exact hf b' o' rfl
+    · simp only [Cfg.loadAux] at h
+      by_cases ho : o' < 2 ^ 256
+      · simp only [ho, ↓reduceIte, Option.some.injEq] at h
+        subst h
+        simp only [Val.fits, decide_eq_true_eq]
+        exact ho
+      · simp only [ho, ↓reduceIte] at h
+        cases h
 
-/-- A scalar load from a block whose fragments are in range gives a value that fits the type. -/
+/-- A scalar load gives a value that fits the type. -/
 theorem State.load_fits (st : H.State) {b o : Nat} {ty : Ty} {v : Val}
-    (hfr : st.FragsOkAt b) (hty : (∃ n, ty = .int n) ∨ ∃ p, ty = .ptr p)
+    (hty : (∃ n, ty = .int n) ∨ ∃ p, ty = .ptr p)
     (h : st.load b o ty = some v) : v.fits ty = true := by
-  have hfrag : ∀ b' o', fragsOf (st.cellsAt b o 32) = some (b', o') → o' < 2 ^ 256 := by
-    intro b' o' hf
-    have hc := fragsOf_some hf
-    have hmem : MByte.frag b' o' ⟨0, by decide⟩ ∈ st.cellsAt b o 32 := by
-      rw [hc]
-      exact List.mem_map.mpr ⟨⟨0, by decide⟩, List.mem_finRange _, rfl⟩
-    obtain ⟨i, hi⟩ := cellsAt_mem_cell hmem
-    exact hfr i b' o' _ hi.symm
   have hw := uInt256OfByteArray_toNat_lt ⟨((st.cellsAt b o 32).map (·.val st.addrOf)).toArray⟩
-  exact loadAux_fits hfrag hw hty h
+  exact loadAux_fits hw hty h
 
 /-- The fields loaded one after the other fit their types. -/
 theorem foldl_loadTy_fitsEach (structs : List (String × List Ty)) (fuel : Nat) (st : H.State)
@@ -656,10 +637,8 @@ theorem foldl_loadTy_fitsEach (structs : List (String × List Ty)) (fuel : Nat) 
       refine ⟨r.1 :: rest, by simpa using hr, ?_⟩
       simp only [Val.fitsEach, ih t _ r.1 r.2 hl, hf, Bool.and_self]
 
-/-- A successful typed load gives a value that fits the type, if the block's pointer fragments are
-    in range (`State.FragsOkAt`, which every state a run reaches has). -/
-theorem State.loadTy_fitsIn (structs : List (String × List Ty)) (st : H.State) (b : Nat)
-    (hfr : st.FragsOkAt b) :
+/-- A successful typed load gives a value that fits the type. -/
+theorem State.loadTy_fitsIn (structs : List (String × List Ty)) (st : H.State) (b : Nat) :
     ∀ (fuel : Nat) (ty : Ty) (o : Nat) (v : Val) (n : Nat),
       st.loadTy structs b fuel o ty = some (v, n) → v.fitsIn structs ty = true
   | fuel, ty, o, v, n, h => by
@@ -667,18 +646,18 @@ theorem State.loadTy_fitsIn (structs : List (String × List Ty)) (st : H.State) 
     | int k =>
       simp only [State.loadTy, Option.map_eq_some_iff, Prod.mk.injEq] at h
       obtain ⟨v', hv', rfl, -⟩ := h
-      exact Val.fitsIn_of_fits (State.load_fits st hfr (Or.inl ⟨k, rfl⟩) hv')
+      exact Val.fitsIn_of_fits (State.load_fits st (Or.inl ⟨k, rfl⟩) hv')
     | ptr p =>
       simp only [State.loadTy, Option.map_eq_some_iff, Prod.mk.injEq] at h
       obtain ⟨v', hv', rfl, -⟩ := h
-      exact Val.fitsIn_of_fits (State.load_fits st hfr (Or.inr ⟨p, rfl⟩) hv')
+      exact Val.fitsIn_of_fits (State.load_fits st (Or.inr ⟨p, rfl⟩) hv')
     | unit | objRef _ | constRef _ =>
       cases fuel <;> simp [State.loadTy, Ty.fieldTys] at h
     | struct name =>
       cases fuel with
       | zero => simp [State.loadTy] at h
       | succ fuel =>
-        have ih := fun ty o v n h => State.loadTy_fitsIn structs st b hfr fuel ty o v n h
+        have ih := fun ty o v n h => State.loadTy_fitsIn structs st b fuel ty o v n h
         simp only [State.loadTy, Ty.fieldTys] at h
         cases hl : structs.lookup name with
         | none => simp [hl] at h
@@ -694,7 +673,7 @@ theorem State.loadTy_fitsIn (structs : List (String × List Ty)) (st : H.State) 
       cases fuel with
       | zero => simp [State.loadTy] at h
       | succ fuel =>
-        have ih := fun ty o v n h => State.loadTy_fitsIn structs st b hfr fuel ty o v n h
+        have ih := fun ty o v n h => State.loadTy_fitsIn structs st b fuel ty o v n h
         simp only [State.loadTy, Ty.fieldTys, some_bind'] at h
         obtain ⟨res, hres, hv⟩ := Option.bind_eq_some_iff.mp h
         have hv' : Val.agg res.1 = v ∧ res.2 = n := by simpa using hv
@@ -779,10 +758,14 @@ example : ((Val.zeroOf [("p", [.int 256, .int 256]), ("q", [.struct "p", .ptr (.
 example : (Val.agg [Val.agg [.int 256 1, .int 256 2], .int 256 3]).cells =
     (Val.int 256 1).cells ++ (Val.int 256 2).cells ++ (Val.int 256 3).cells := by decide +kernel
 
--- `State.loadTy_fitsIn` needs `FragsOkAt`: block 0 holding the cells of `ptr 0 (2 ^ 256)`, which no
--- run writes (a store of it is stuck, `Val.fits`), loads as that pointer, which fits no type.
-example : ((State.loadTy [] ({ State.init (Fe.EVM.World.init (∅ : AccountMap) default) with blocks :=
-    #[⟨32, (Val.ptr 0 (2 ^ 256)).cells.toArray, 0, .alloca⟩] } : State) 0 1 0 (.ptr (.int 256))).map
-      fun r => r.1.fitsIn [] (.ptr (.int 256))) = some false := by decide +kernel
+-- A cell holding the fragments of `ptr 0 (2 ^ 256)`, which no run writes (a store of it is stuck,
+-- `Val.fits`), loads as `ub`: before, `loadTy_fitsIn` was false there (it gave that pointer, which
+-- fits no type).
+example : State.loadTy [] ({ State.init (Fe.EVM.World.init (∅ : AccountMap) default) with blocks :=
+    #[⟨32, (Val.ptr 0 (2 ^ 256)).cells.toArray, 0, .alloca⟩] } : State) 0 1 0 (.ptr (.int 256)) =
+      none := by decide +kernel
+example : State.loadTy [] ({ State.init (Fe.EVM.World.init (∅ : AccountMap) default) with blocks :=
+    #[⟨32, (Val.ptr 0 (2 ^ 256 - 1)).cells.toArray, 0, .alloca⟩] } : State) 0 1 0 (.ptr (.int 256)) =
+      some (.ptr 0 (2 ^ 256 - 1), 32) := by decide +kernel
 
 end Fe.Sonatina.H

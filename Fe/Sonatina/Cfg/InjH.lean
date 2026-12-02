@@ -475,7 +475,8 @@ theorem fragsOf_rel {cs' cs : List H.MByte} (h : List.Forall₂ (MByteRel ρ) cs
     bytes. -/
 def loadAux (f : Option (Nat × Nat)) (w : Nat) (ty : Ty) : Option H.Val :=
   match f, ty with
-  | some (b', o'), .ptr _ | some (b', o'), .int 256 => some (.ptr b' o')
+  | some (b', o'), .ptr _ | some (b', o'), .int 256 =>
+    if o' < 2 ^ 256 then some (.ptr b' o') else none
   | _, .int n => if w < 2 ^ n then some (.int n w) else none
   | _, _ => some (.int 256 w)
 
@@ -507,7 +508,11 @@ theorem loadAux_rel {f' f : Option (Nat × Nat)} (h : ORel (PtrRel ρ) f' f) (w 
       by_cases hn : n = 256
       · subst hn
         simp only [loadAux]
-        exact .some (.ptr hpm)
+        by_cases ho : o₁' < 2 ^ 256
+        · simp only [ho, ↓reduceIte]
+          exact .some (.ptr hpm)
+        · simp only [ho, ↓reduceIte]
+          exact .none
       · by_cases hlt : w < 2 ^ n
         · simp [loadAux, hn, hlt]
           exact .some .int
@@ -515,7 +520,11 @@ theorem loadAux_rel {f' f : Option (Nat × Nat)} (h : ORel (PtrRel ρ) f' f) (w 
           exact .none
     | ptr _ =>
       simp only [loadAux]
-      exact .some (.ptr hpm)
+      by_cases ho : o₁' < 2 ^ 256
+      · simp only [ho, ↓reduceIte]
+        exact .some (.ptr hpm)
+      · simp only [ho, ↓reduceIte]
+        exact .none
     | _ =>
       simp only [loadAux]
       exact .some .int

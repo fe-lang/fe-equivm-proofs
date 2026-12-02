@@ -25,7 +25,8 @@ except through a block.
 - **Bytes** (§3.4): typed 32-byte stores write `Val.cells`; a typed 32-byte load of the 32
   fragments of one pointer, in order, gives the pointer at pointer and `i256` types; any other
   read uses the byte values (`MByte.val`) and has no origin; a narrow load of a word with upper
-  bits set is `ub` (U2b).
+  bits set is `ub` (U2b), and so is the load of the fragments of a pointer whose offset is not a
+  word (`≥ 2 ^ 256`: no run stores one, every value a variable holds fits its type).
 -/
 
 namespace Fe.Sonatina.H
@@ -137,12 +138,16 @@ def State.writeBytes (st : State) (r : Range) (bs : ByteArray) : State :=
 
 /-- A typed 32-byte load at block `b`, offset `o`, of a scalar type (§3.4): the pointer whose
     fragments the cells are, at pointer and `i256` types; otherwise the word of the byte values,
-    `ub` (`none`) at a narrow type if a bit above its width is set (U2b). -/
+    `ub` (`none`) at a narrow type if a bit above its width is set (U2b), and at a pointer
+    whose offset is not a word (`o' ≥ 2 ^ 256`; a typed store writes only pointers that fit, so
+    no state a run reaches holds such fragments, and the load of one is `ub` as a narrow word
+    with high bits is, so that a successful load always gives a value that fits: `load_fits`). -/
 def State.load (st : State) (b o : Nat) (ty : Ty) : Option Val :=
   let cs := st.cellsAt b o 32
   let w := (uInt256OfByteArray ⟨(cs.map (·.val st.addrOf)).toArray⟩).toNat
   match fragsOf cs, ty with
-  | some (b', o'), .ptr _ | some (b', o'), .int 256 => some (.ptr b' o')
+  | some (b', o'), .ptr _ | some (b', o'), .int 256 =>
+    if o' < 2 ^ 256 then some (.ptr b' o') else none
   | _, .int n => if w < 2 ^ n then some (.int n w) else none
   | _, _ => some (.int 256 w)
 
