@@ -31,9 +31,11 @@ inductive GInit where
   | int (n : Int)
   | array (elems : List GInit)
   | struct (fields : List GInit)
-  deriving Repr, BEq, Inhabited
+  deriving Repr, Inhabited
 
--- `deriving DecidableEq` does not handle a nested inductive type.
+-- `deriving DecidableEq` does not handle a nested inductive type, and a derived `BEq` on one is
+-- `partial`, so opaque: the kernel cannot evaluate it and nothing can be proved about it.  `==` on
+-- `GInit` is `instBEqOfDecidableEq` of this decision procedure, which is structural.
 mutual
 def GInit.decEq : (a b : GInit) → Decidable (a = b)
   | .int m, .int n =>

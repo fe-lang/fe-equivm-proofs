@@ -26,7 +26,6 @@ deriving instance DecidableEq for HTerm
 deriving instance DecidableEq for HStmt
 deriving instance DecidableEq for HBlock
 deriving instance DecidableEq for HFunc
-deriving instance DecidableEq for HGlobal
 deriving instance DecidableEq for HModule
 deriving instance DecidableEq for HSection
 deriving instance DecidableEq for Object

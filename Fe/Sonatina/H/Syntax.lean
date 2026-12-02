@@ -1,5 +1,6 @@
 import Fe.Sonatina.Global
 import Fe.Sonatina.Plan
+import Fe.Sonatina.Steps.Eq
 
 /-!
 # The syntax of the handover dialect (H, Slice 1)
@@ -77,12 +78,15 @@ structure HFunc where
     (`$g`, as `sym_addr`/`sym_size` and the section's symbol table name it), its type and its
     initializer.  H's semantics reads none of it: `sym_addr $g` gives the offset the section's
     symbol table has, and the data is read from the running code.  What ties the code at that offset
-    to the initializer is `Sidecar.embedsGlobals` (`Stage3/Place/Globals.lean`). -/
+    to the initializer is `Sidecar.embedsGlobals` (`Stage3/Place/Globals.lean`).
+
+    `==` is `DecidableEq`'s (`instBEqOfDecidableEq`), not a derived `BEq`: `GInit` is a nested
+    inductive, so a derived `BEq` on it is `partial`, opaque to the kernel, and unprovable. -/
 structure HGlobal where
   name : String
   ty : Ty
   init : GInit
-  deriving Repr, BEq, Inhabited
+  deriving Repr, DecidableEq, Inhabited
 
 /-- The struct types, functions and constant globals of a section's module, and the end `L` of
     the EVM fixed memory region `[0, L)` it declares (`evm_fixed_memory_limit`, Sonatina's
