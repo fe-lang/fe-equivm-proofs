@@ -19,8 +19,9 @@ or a `lowered` text that differs from it, a profile the compiler does not write,
 declares anything but its function, a function or a section named twice), and what it accepts
 (a function that two passes changed).  WETH9 (`Place/Tests/WETH9.O0.sidecar.json`) has a
 `keccak_words` step in each section: the reader reads it, `S13.check` accepts the split as before,
-and `Pre.check` refuses it, naming the pass.  The counts over the whole corpus are
-`scripts/S13Count.lean` and `scripts/PreCount.lean`.
+and `Pre.check` accepts the step (S11a, `S11a.check`); mutants of the recorded step, which the reader
+still reads, are refused with the reason `S11a.whyFunc` gives, which `Pre.why` reports.  The counts
+over the whole corpus are `scripts/S13Count.lean` and `scripts/PreCount.lean`.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.S13.Tests
@@ -352,6 +353,13 @@ def editRecord (sec : String) (f : Json → Json) : Json → Json :=
         else s)
     | j => j
 
+/-- The sidecar `j` with the key `key` of the lowering of section `sec` edited by `f`. -/
+def editLowering (sec key : String) (f : Json → Json) : Json → Json :=
+  modObj "sections" fun
+    | .arr ss => .arr (ss.map fun s =>
+        if s.getObjValAs? String "name" == .ok sec then modObj "lowering" (modObj key f) s else s)
+    | j => j
+
 /-- The text of the first snapshot of the record's `lowered`, edited by `f`. -/
 def editLowered (f : String → String) : Json → Json := modObj "lowered" (modIdx 0 (modObj "text" (modStr f)))
 
@@ -499,7 +507,8 @@ def modAt {α : Type} (i : Nat) (f : α → α) (l : List α) : List α :=
     (read (editOut 4 (· ++ "x")))
   -- a function that two passes changed.  `keccak_words` lists the split's function with its `lowered`
   -- text, so the record is as before in the passes that count: read, and `S13.check` accepts the
-  -- split as it did; `Pre.check` refuses the pass
+  -- split as it did; `Pre.check` accepts the pass (the function is as it was, so `S11a.check` has an
+  -- equal pair) when the text is the `lowered` one, and refuses it when it is another
   let record := ((json.getObjValD "sections").getArrVal? 1 |>.toOption.getD .null).getObjValD "lowering"
     |>.getObjValD "pre_machine_steps"
   let fname := "contract_runtime_root_FeConstant"
@@ -510,8 +519,7 @@ def modAt {α : Type} (i : Nat) (f : α → α) (l : List α) : List α :=
   unless r.keccakWords.runtime.map (·.name) == [fname] && r.keccakWords.init.isEmpty &&
       r.foldFresh.isEmpty && r.promoteMallocs.isEmpty && r.unitErasure.isEmpty do
     fail "a function two passes changed: the record of the early passes"
-  unless !Pre.check r h && Pre.why r h == some ("keccak_words", "runtime", fname) do
-    fail "a function two passes changed: Pre.check"
+  unless Pre.check r h && (Pre.why r h).isNone do fail "a function two passes changed: Pre.check"
   accepts "a function two passes changed, the first leaving its text" h h'
   -- the first pass leaves another text: that is the split's input, which the split's check refuses
   let lowX := modObj "text" (modStr (·.replace "lt v1 4.i256" "lt v1 5.i256")) low
@@ -520,7 +528,8 @@ def modAt {α : Type} (i : Nat) (f : α → α) (l : List α) : List α :=
       h₂.runtime.module.func? fname != h.runtime.module.func? fname do
     fail "a function two passes changed: the object before the split"
   rejects "a function two passes changed, the first leaving another text" "statements differ" h₂ h'₂
-  unless Pre.why r₂ h₂ == some ("keccak_words", "runtime", fname) do fail "Pre.why of the second"
+  unless !Pre.check r₂ h₂ && Pre.why r₂ h₂ == some ("keccak_words", "runtime", s!"{fname}: statements differ") do
+    fail s!"a function two passes changed, the first leaving another text: Pre.why {repr (Pre.why r₂ h₂)}"
   -- the split's own output must be the section's
   let edgeOut := ((record.getObjValD "passes").getArrVal? 4 |>.toOption.getD .null).getObjValD "steps"
     |>.getArrVal? 0 |>.toOption.getD .null |>.getObjValD "funcs" |>.getArrVal? 0 |>.toOption.getD .null
@@ -581,11 +590,18 @@ def otherDecls (types : List String) : List (String × String) :=
   errorsWith "a section twice" "a section twice"
     (objectsOf (modObj "sections" dupFirst json).compress)
 
+/-- The record's `lowered` snapshot of the function `n`, its text edited by `f`. -/
+def editLoweredOf (n : String) (f : String → String) : Json → Json :=
+  modObj "lowered" fun
+    | .arr xs => .arr (xs.map fun e =>
+        if e.getObjValAs? String "func" == .ok n then modObj "text" (modStr f) e else e)
+    | j => j
+
 /-! ## A real `keccak_words` step: WETH9
 
 WETH9 at `-O0` has one in each section (the function `keccak_words`, which `evm_keccak256_words`
 becomes `alloca`, `mstore`s and `evm_keccak256`).  The reader reads it; the split is checked as
-before; the early check refuses the pass and says so. -/
+before; the early check accepts the pass (S11a) and refuses its mutants, giving the reason. -/
 
 #eval show IO Unit from do
   let (text, r, h, h') ← loadFile wethPath
@@ -595,17 +611,18 @@ before; the early check refuses the pass and says so. -/
     fail "WETH9: the functions keccak_words changed"
   unless r.foldFresh.isEmpty && r.promoteMallocs.isEmpty && r.unitErasure.isEmpty do
     fail "WETH9: another early pass has a step"
-  -- the other three passes' checks accept, `keccak_words`' refuses, and the reason names it; each
-  -- check gets the object after its pass
+  -- every pass's check accepts, `keccak_words`' by S11a (the pass has a step), so `Pre.check`
+  -- does; each check gets the object after its pass
   let h₃ := r.unitErasure.before h
   let h₂ := r.promoteMallocs.before h₃
   let h₁ := r.keccakWords.before h₂
-  unless Pre.checkFoldFresh h₁ r.foldFresh && !Pre.checkKeccakWords h₂ r.keccakWords &&
+  unless Pre.checkFoldFresh h₁ r.foldFresh && Pre.checkKeccakWords h₂ r.keccakWords &&
       Pre.checkPromoteMallocs h₃ r.promoteMallocs && Pre.checkUnitErasure h r.unitErasure do
     fail "WETH9: the checks of the passes"
-  if Pre.check r h then fail "WETH9: Pre.check accepts"
-  unless Pre.why r h == some ("keccak_words", "init", "keccak_words") do
-    fail s!"WETH9: Pre.why gives {repr (Pre.why r h)}"
+  unless !r.keccakWords.isEmpty && S11a.check h₁ h₂ do fail "WETH9: S11a.check"
+  unless Pre.check r h do fail s!"WETH9: Pre.check rejects: {repr (Pre.why r h)}"
+  unless (Pre.why r h).isNone do
+    fail s!"WETH9: Pre.check accepts, but Pre.why gives {repr (Pre.why r h)}"
   -- the object before `fold_fresh` has the function as it was, with `evm_keccak256_words`; the
   -- object before the split has it as the pass left it, without
   let h₀ := r.before h
@@ -631,6 +648,53 @@ before; the early check refuses the pass and says so. -/
     (objectsOf (editRecord "runtime" (editOut 1 (· ++ "x")) json).compress)
   errorsWith "WETH9: an unreadable keccak_words output (init)" "pass keccak_words, function keccak_words: "
     (objectsOf (editRecord "init" (editOut 1 (· ++ "x")) json).compress)
+  -- mutants of the recorded step, in each section, that the reader still reads: the input's word
+  -- changed (the `lowered` text of the function), and the output changed with the section's
+  -- function (`source_ir`), which the reader requires to be the last listing's output.  `S13.check`
+  -- accepts the split as before, `Pre.check` refuses the step and `Pre.why` gives S11a's reason
+  let hashIn := "evm_keccak256_words v11"
+  let loadOld := "v11.i256 = mload v10 i256;"
+  let storeOut := "mstore v14 v11 i256;"
+  let lenOut := "evm_keccak256 v14 32.i256"
+  let allocOut := "v13.*[i256; 1] = alloca [i256; 1];"
+  for sec in ["init", "runtime"] do
+    let secText := ((json.getObjValD "sections").getArr?.toOption.getD #[]).find?
+      (·.getObjValAs? String "name" == .ok sec) |>.getD .null
+    let lowering := secText.getObjValD "lowering"
+    let src := lowering.getObjValAs? String "source_ir" |>.toOption.getD ""
+    let record := lowering.getObjValD "pre_machine_steps"
+    let inFn := (loweredSnap record "keccak_words").getObjValAs? String "text" |>.toOption.getD ""
+    let outFn := ((((record.getObjValD "passes").getArrVal? 1 |>.toOption.getD .null).getObjValD "steps"
+      |>.getArrVal? 0 |>.toOption.getD .null).getObjValD "funcs" |>.getArrVal? 0 |>.toOption.getD .null
+      |>.getObjValD "out").getObjValAs? String "text" |>.toOption.getD ""
+    unless (src.splitOn outFn).length == 2 && (inFn.splitOn hashIn).length == 2 &&
+        (inFn.splitOn loadOld).length == 2 && (outFn.splitOn storeOut).length == 2 &&
+        (outFn.splitOn lenOut).length == 2 && (outFn.splitOn allocOut).length == 2 do
+      fail s!"WETH9 {sec}: the function keccak_words is not as the mutants expect"
+    -- the input's function edited, and the output's with the section's function alike
+    let inMut (f : String → String) : Json := editRecord sec (editLoweredOf "keccak_words" f) json
+    let outMut (f : String → String) : Json :=
+      editLowering sec "source_ir" (modStr (·.replace outFn (f outFn))) (editRecord sec (editOut 1 f) json)
+    for (what, j', sub) in [
+        ("the input's word is another", inMut (·.replace hashIn "evm_keccak256_words v5"), "window differs"),
+        ("the input has another load", inMut (·.replace loadOld "v11.i256 = mload v9 i256;"), "statements differ"),
+        ("the output stores another word", outMut (·.replace storeOut "mstore v14 v5 i256;"), "window differs"),
+        ("the output hashes another length", outMut (·.replace lenOut "evm_keccak256 v14 64.i256"), "window differs"),
+        ("the output's scratch block is another type",
+          outMut (·.replace allocOut "v13.*[i256; 2] = alloca [i256; 2];"), "window differs"),
+        ("the output names the digest as the input's result", outMut (·.replace "v15" "v4"), "a new id is in the input"),
+        ("the output names the digest as an input id", outMut (·.replace "v15" "v7"), "a new id is in the input"),
+        ("the output names the digest as its own scratch id", outMut (·.replace "v15" "v14"), "a new id is defined twice")] do
+      let .ok (r', h₀, h₀') := objectsOf j'.compress | fail s!"WETH9 {sec}: {what}: not read"
+      accepts s!"WETH9 {sec}: {what}: the split" h₀ h₀'
+      let h₂' := r'.promoteMallocs.before (r'.unitErasure.before h₀)
+      if Pre.check r' h₀ || Pre.checkKeccakWords h₂' r'.keccakWords then
+        fail s!"WETH9 {sec}: {what}: accepted"
+      match Pre.why r' h₀ with
+      | some ("keccak_words", s, d) =>
+        unless s == sec && d == s!"keccak_words: {sub}" do
+          fail s!"WETH9 {sec}: {what}: rejected as {repr (Pre.why r' h₀)}, not `{sub}`"
+      | w => fail s!"WETH9 {sec}: {what}: Pre.why gives {repr w}"
 
 /-! ## The sidecar readers are strict
 
@@ -650,13 +714,6 @@ def dupFirstFunc (s : String) : String :=
   match s.splitOn "\nfunc " with
   | pre :: f :: rest => "\nfunc ".intercalate (pre :: f :: f :: rest)
   | _ => s
-
-/-- The sidecar `j` with the key `key` of the lowering of section `sec` edited by `f`. -/
-def editLowering (sec key : String) (f : Json → Json) : Json → Json :=
-  modObj "sections" fun
-    | .arr ss => .arr (ss.map fun s =>
-        if s.getObjValAs? String "name" == .ok sec then modObj "lowering" (modObj key f) s else s)
-    | j => j
 
 /-- The object `j` without the key `k`. -/
 def dropKey (k : String) (j : Json) : Json :=
