@@ -1,0 +1,399 @@
+import Fe.Sonatina.Cfg.DefinedH
+import Fe.Sonatina.Cfg.Rename
+
+/-!
+# Dead code elimination on H: the check (`s3/adceh`)
+
+Sonatina's `AdceSolver` (`optim/adce.rs`) deletes the instructions and phis no live root uses.
+`checkFunc structs f f'` accepts an output `f'` that is the input `f` with dead statements and dead
+phis removed, and nothing else:
+
+* the same name, parameters, return types and block ids in the same order, and the same
+  terminators (a pass that also removes blocks or retargets branches is not this check);
+* each block's phis are a subsequence of the input's, and each block's statements are a
+  subsequence of the input's (`mergeOk`: a statement the output has is the input's next one, equal;
+  a statement the output lacks is removed);
+* every removed statement is `rmInst` (below), every removed phi is `rmPhi`, and no value a removed
+  statement or phi defines is named anywhere in `f'`, as a definition or as an operand;
+* the input passes `hPre` (`Cfg/DefinedH.lean`): the dominator tree validates and the function is in
+  strict SSA form over it.
+
+**What is removable.**  The proof (`Cfg/AdceHSim.lean`) runs the input through each removed
+statement: it must give values that bind in the same state, or end the run in `ub`.  `ub` and
+`exhausted` of the input excuse anything the output does (`Rel.ref`, `OutRefines`), so a removed
+statement may be `ub` (the pilot `Cfg/MiniAdce.lean` removes `trunc_nuw`, which is).  What it must
+not be is stuck (no derivation: the input has no run, the output's is not matched), an `exit` (a
+trap, a static-context violation: the input ends in an outcome the output does not reach), `diverge`,
+or a change of the state (the output's state must equal the input's).  So per instruction
+(`rmInst`, with the reason a proof needs each condition):
+
+* `agg.make T a₀ …`: the type has fields, is a type of H (`Ty.hType`), one operand per field, each
+  declared at its field's type (a variable), an immediate that fits it, or a `zero.F` of an
+  aggregate type `F`; the one result is declared at `T`.  Then the instruction is never stuck and
+  its result fits.  No state change, no `ub`.
+* `extract_value a k` (constant index): `a` is declared at a struct or array type with a field `k`,
+  the result is declared at the field's type.  Never stuck; no `ub`.
+* `mload a T`: `a` is declared at a value type, `T` a type of H, the result declared at `T`.  Never
+  stuck; `ub` when the address is out of range (excused).
+* `gep` through immediate indices of a base declared at a value type, a path H defines, the result
+  declared at a pointer or `i256`.  Never stuck.
+* the pure scalar instructions (`Cfg/AdceHOps.lean`): a binary operation other than a generic
+  division, on two scalars of one width (`exp`, `byte`, `signextend` only at 256 bits), a comparison,
+  `is_zero`, `not`, `neg`, `ctz`, a cast, `trunc_nuw` (which is `ub` past its width), `select`,
+  `black_box`, and an overflow operation; each needs its operands to be scalars that fit their
+  declared types and its results declared at the width they have.
+* a phi whose every incoming operand has the phi's type.
+
+Everything else is rejected, each for its reason (`whyInst`): the instruction may be stuck given the
+types the check can see (a generic division, an operand of another width), may exit (`clz` before
+Osaka, the EVM operations), may diverge, or changes the state (a store, `memzero`, `alloca`,
+`evm_malloc`, a call).  Which of them the corpus needs is in `s3/adceh/HANDOFF.md`.
+
+**What the proof uses of `hPre f`.**  The input's operands are bound at a removed statement and fit
+their declared types (`DefinedH.stmt_uses`); a removed phi's operand from the predecessor evaluates
+(`DefinedH.phi_operand`).  A kept statement never reads a removed value: that is not used by the
+proof (a read of an unbound value is stuck, and a stuck output has no run to match), it is the
+`fresh` check, which keeps the output a function of H a later check accepts.
+-/
+
+namespace Fe.Sonatina.Cfg.AdceH
+
+open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
+
+/-! ## Subsequences with removable elements -/
+
+/-- `out` is `inp` with removable elements removed: each element of `out` comes after a (possibly
+    empty) run of removed elements of `inp`, and the removed elements after the last one end `inp`. -/
+inductive Merge {α : Type} (rm : α → Prop) : List α → List α → Prop
+  | last {ds : List α} : (∀ d ∈ ds, rm d) → Merge rm [] ds
+  | cons {ds : List α} {a : α} {out inp : List α} :
+      (∀ d ∈ ds, rm d) → Merge rm out inp → Merge rm (a :: out) (ds ++ a :: inp)
+
+/-- The check of `Merge`, the input first: an element the output has is the input's next one; an
+    input element that is not is removed, if `rm` allows. -/
+def mergeOk {α : Type} [DecidableEq α] (rm : α → Bool) : List α → List α → Bool
+  | [], [] => true
+  | [], _ :: _ => false
+  | a :: inp, [] => rm a && mergeOk rm inp []
+  | a :: inp, o :: out =>
+    if a = o then mergeOk rm inp out else rm a && mergeOk rm inp (o :: out)
+
+theorem mergeOk_spec {α : Type} [DecidableEq α] {rm : α → Bool} :
+    ∀ {inp out : List α}, mergeOk rm inp out = true → Merge (fun a => rm a = true) out inp
+  | [], [], _ => .last (ds := []) (fun _ h => nomatch h)
+  | [], _ :: _, h => by simp [mergeOk] at h
+  | a :: inp, [], h => by
+    simp only [mergeOk, Bool.and_eq_true] at h
+    cases mergeOk_spec h.2 with
+    | last hds =>
+      exact .last (fun d hd => by
+        rcases List.mem_cons.mp hd with rfl | hd
+        · exact h.1
+        · exact hds d hd)
+  | a :: inp, o :: out, h => by
+    simp only [mergeOk] at h
+    split at h
+    · next hao =>
+      subst hao
+      exact .cons (ds := []) (fun _ h => nomatch h) (mergeOk_spec h)
+    · simp only [Bool.and_eq_true] at h
+      cases mergeOk_spec h.2 with
+      | cons hds hm =>
+        exact .cons (fun d hd => by
+          rcases List.mem_cons.mp hd with rfl | hd
+          · exact h.1
+          · exact hds d hd) hm
+
+/-- The first reason `mergeOk` rejects, if it does: the input element `a` is neither the
+    output's next nor removable (`why a`), or the output has an element the input lacks. -/
+def mergeWhy {α : Type} [DecidableEq α] (rm : α → Bool) (why : α → String) :
+    List α → List α → Option String
+  | [], [] => none
+  | [], _ :: _ => some "the output has an element the input lacks, or in another order"
+  | a :: inp, [] => if rm a then mergeWhy rm why inp [] else some (why a)
+  | a :: inp, o :: out =>
+    if a = o then mergeWhy rm why inp out
+    else if rm a then mergeWhy rm why inp (o :: out) else some (why a)
+
+/-! ## Types of operands -/
+
+/-- The type an operand has: a variable's declared type, `iN` for an `N`-bit immediate. -/
+def opTy (decls : List (Nat × Ty)) : Operand → Option Ty
+  | .var x => decls.lookup x
+  | .imm bits _ => some (.int bits)
+
+/-- The operand has a value type (an integer of a Sonatina width or a pointer), so it evaluates to
+    a scalar. -/
+def scalarOp (decls : List (Nat × Ty)) (o : Operand) : Bool := (opTy decls o).any Ty.value
+
+/-- An `agg.make` field, or a phi's operand, fits the type `τ`: a variable is declared at `τ`, an
+    immediate fits it, and `zero.F` is `F = τ`, an aggregate type with a zero. -/
+def argOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty) : AggArg → Bool
+  | .op (.var x) => decide (decls.lookup x = some τ)
+  | .op (.imm b v) => (H.Val.int b v).fitsIn structs τ
+  | .zero t => decide (t = τ) && !Ty.value t && (H.Val.zeroOf structs sizeFuel t).isSome
+
+/-- The value of an immediate. -/
+def immVal : Operand → Option H.Val
+  | .imm b v => some (.int b v)
+  | .var _ => none
+
+/-- A `gep` result is a pointer or a word: a pointer or a word fits it. -/
+def gepDst (τ : Ty) : Bool := match τ with
+  | .ptr _ => true
+  | .int n => n == 256
+  | _ => false
+
+/-! ## Removable instructions -/
+
+/-- An `agg.make ty args` with one result declared at `ty`: `ty` is a struct or array type of H,
+    one field operand for each field, each fitting its field's type. -/
+def aggMakeOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ ty : Ty)
+    (args : List AggArg) : Bool :=
+  match ty.fieldTys structs with
+  | some tys => decide (τ = ty) && Ty.hType structs sizeFuel ty && args.length == tys.length &&
+      (args.zip tys).all fun p => argOk structs decls p.2 p.1
+  | none => false
+
+/-- An `extract_value a k` of the field `k` of an aggregate declared at a struct or array type,
+    with one result declared at the field's type. -/
+def extractOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty)
+    (a : Operand) (k : Nat) : Bool :=
+  match (opTy decls a).bind (·.fieldTys structs) with
+  | some tys => decide (tys[k]? = some τ)
+  | none => false
+
+/-- An `mload a ty` of a scalar address, of a type of H, with one result declared at `ty`. -/
+def mloadOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ ty : Ty)
+    (a : Operand) : Bool :=
+  scalarOp decls a && decide (τ = ty) && Ty.hType structs sizeFuel ty
+
+/-- A `gep` through immediate indices, of a scalar base, along a path H defines, to a pointer or a
+    word. -/
+def gepOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ pt : Ty)
+    (base : Operand) (idxs : List Operand) : Bool :=
+  scalarOp decls base && gepDst τ &&
+    match idxs.mapM immVal with
+    | some is => (gepOffset structs (H.Val.word fun _ => 0) (.ptr pt) is).isSome
+    | none => false
+
+/-- An immediate fits its width: it evaluates to an integer of its own type. -/
+def immOk : Operand → Bool
+  | .imm b v => decide (v < 2 ^ b)
+  | .var _ => true
+
+/-- The operand has a value type (an integer of a Sonatina width, or a pointer) and, if it is an
+    immediate, fits it: it evaluates to a scalar that fits its type. -/
+def valOp (decls : List (Nat × Ty)) (o : Operand) : Bool := (opTy decls o).any Ty.value && immOk o
+
+/-- The width of an operand's type. -/
+def opBits (decls : List (Nat × Ty)) (o : Operand) : Option Nat := (opTy decls o).map Ty.bits
+
+/-- An integer of `n` bits fits the declared type `τ`: `τ = iN`, or a pointer if `n = 256`. -/
+def dstInt (τ : Ty) (n : Nat) : Bool :=
+  decide (τ = .int n) || (n == 256 && match τ with | .ptr _ => true | _ => false)
+
+/-- The EVM's `exp`, `byte` and `signextend` compute on words. -/
+def wideOp : BinOp → Bool
+  | .evmExp | .evmByte | .evmSignExtend => true
+  | _ => false
+
+/-- A binary operation (not a generic division, which is stuck) on two scalars of one width, to a
+    result of that width.  The EVM's `exp`, `byte` and `signextend` compute on words: their result
+    fits a narrower integer only by luck, so only at 256 bits. -/
+def binOk (decls : List (Nat × Ty)) (τ : Ty) (op : BinOp) (a b : Operand) : Bool :=
+  !op.generic && valOp decls a && valOp decls b && opBits decls a == opBits decls b &&
+    match opBits decls a with
+    | some n => dstInt τ n &&
+        (n == 256 || !wideOp op)
+    | none => false
+
+/-- A comparison of two scalars of one width, to an `i1`. -/
+def cmpOk (decls : List (Nat × Ty)) (τ : Ty) (a b : Operand) : Bool :=
+  valOp decls a && valOp decls b && opBits decls a == opBits decls b && decide (τ = .int 1)
+
+/-- `iszero` of a scalar, to an `i1`. -/
+def isZeroOk (decls : List (Nat × Ty)) (τ : Ty) (a : Operand) : Bool :=
+  valOp decls a && decide (τ = .int 1)
+
+/-- `not`, `neg` and `ctz` of a scalar, to an integer of its width. -/
+def unOk (decls : List (Nat × Ty)) (τ : Ty) (a : Operand) : Bool :=
+  valOp decls a && match opBits decls a with
+    | some n => dstInt τ n
+    | none => false
+
+/-- A cast of a scalar to a value type, with one result declared at it. -/
+def castOk (decls : List (Nat × Ty)) (τ : Ty) (a : Operand) (ty : Ty) : Bool :=
+  valOp decls a && Ty.value ty && decide (τ = ty)
+
+/-- `trunc_nuw` of a scalar to an integer value type. -/
+def truncOk (decls : List (Nat × Ty)) (τ : Ty) (a : Operand) (ty : Ty) : Bool :=
+  valOp decls a && Ty.value ty && decide (τ = ty) && (ty matches .int _)
+
+/-- `select` and `black_box` of values of the declared type: the result is one of them. -/
+def selectOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty)
+    (c a b : Operand) : Bool :=
+  valOp decls c && Ty.value τ && argOk structs decls τ (.op a) && argOk structs decls τ (.op b)
+
+def blackBoxOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty)
+    (a : Operand) : Bool :=
+  Ty.value τ && argOk structs decls τ (.op a)
+
+/-- An overflow operation on two scalars of one width: the wrapped result and an `i1`. -/
+def ovfOk (decls : List (Nat × Ty)) (τ₁ τ₂ : Ty) (a b : Operand) : Bool :=
+  valOp decls a && valOp decls b && opBits decls a == opBits decls b && decide (τ₂ = .int 1) &&
+    match opBits decls a with
+    | some n => decide (τ₁ = .int n)
+    | none => false
+
+/-- The statement is removable: it is never stuck at operands that evaluate to values of their
+    declared types, never exits, diverges or changes the state, and its values fit their declared
+    types.  It may be `ub` (excused). -/
+def rmInst (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (s : HStmt) : Bool :=
+  match s.dsts, s.inst with
+  | [(_, τ)], .aggMake ty args => aggMakeOk structs decls τ ty args
+  | [(_, τ)], .extractConst a k => extractOk structs decls τ a k
+  | [(_, τ)], .base (.mload a ty) => mloadOk structs decls τ ty a
+  | [(_, τ)], .gep (.ptr pt) base idxs => gepOk structs decls τ pt base idxs
+  | [(_, τ)], .truncNuw a ty => truncOk decls τ a ty
+  | [(_, τ)], .base (.bin op a b) => binOk decls τ op a b
+  | [(_, τ)], .base (.cmp _ a b) => cmpOk decls τ a b
+  | [(_, τ)], .base (.isZero a) => isZeroOk decls τ a
+  | [(_, τ)], .base (.not a) | [(_, τ)], .base (.neg a) | [(_, τ)], .base (.ctz a) =>
+    unOk decls τ a
+  | [(_, τ)], .base (.cast _ a ty) => castOk decls τ a ty
+  | [(_, τ)], .base (.select c a b) => selectOk structs decls τ c a b
+  | [(_, τ)], .base (.blackBox a) => blackBoxOk structs decls τ a
+  | [(_, τ₁), (_, τ₂)], .base (.ovf _ a b) => ovfOk decls τ₁ τ₂ a b
+  | _, _ => false
+
+/-- A phi is removable: each operand it takes fits its type, so that entering the block binds it. -/
+def rmPhi (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (φ : Phi) : Bool :=
+  φ.incoming.all fun q => argOk structs decls φ.ty (.op q.1)
+
+/-! ## The check -/
+
+/-- A block of the input `b` and of the output `b'`: the same id and terminator; the phis and the
+    statements merge, removing only removable ones whose values `fresh` (not named in the output)
+    allows. -/
+def blockOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (fresh : Nat → Bool)
+    (b b' : HBlock) : Bool :=
+  b'.id == b.id && decide (b'.term = b.term) &&
+    mergeOk (fun φ => rmPhi structs decls φ && fresh φ.dst) b.phis b'.phis &&
+    mergeOk (fun s => rmInst structs decls s && s.dsts.all fun d => fresh d.1) b.body b'.body
+
+/-- `f'` is `f` with dead statements and phis removed. -/
+def checkFunc (structs : List (String × List Ty)) (f f' : HFunc) : Bool :=
+  hPre f && f'.name == f.name && decide (f'.params = f.params) && decide (f'.rets = f.rets) &&
+    f'.blocks.length == f.blocks.length &&
+    (f'.blocks.zip f.blocks).all fun p => blockOk structs f.decls (fun x => !f'.ids.contains x) p.2 p.1
+
+/-! ## Why a pair is rejected
+
+For the tests and the corpus counts; not trusted: `checkFunc f f' = (whyFunc f f').isNone` is tested,
+not proved. -/
+
+/-- Why `rmInst` rejects the instruction: the class, and what it needs. -/
+def whyInst (s : HStmt) : String :=
+  match s.inst with
+  | .aggMake .. => "an agg.make whose type, fields or result type do not match (aggMakeOk)"
+  | .extractConst .. => "an extract_value of a value not declared at an aggregate type with that field (extractOk)"
+  | .base (.mload ..) => "an mload of an operand not declared at a value type, or of a type not of H (mloadOk)"
+  | .gep .. => "a gep with a variable index, an unscalar base, a path H does not define or a result type that is no pointer or word (gepOk)"
+  | .base (.call ..) => "a call is never removed: it may change the state"
+  | .base (.alloca _) => "an alloca adds a memory block: removing it changes the state (needs an injection world)"
+  | .base (.malloc _) => "an evm_malloc adds a memory block and counts the heap: removing it changes the state"
+  | .base (.mstore ..) | .base (.memzero ..) => "a store writes memory"
+  | .base (.evm ..) => "an EVM operation may exit, diverge or change the world (no fact about its run is proved)"
+  | .base (.clz _) => "clz exits (trap) before Osaka"
+  | .base (.insertValue ..) | .base (.extractValue ..) | .base (.funcPtr _) => "H does not define it: it is stuck"
+  | .base (.symAddr _) | .base (.symSize _) => "a symbol lookup is stuck if the section has no such symbol (not known to the check)"
+  | .base (.keccakWords _) | .mloadBytes .. => "a memory or hash read: not proved removable here"
+  | .base (.bin ..) => "a binary operation that may be stuck (a generic division, operands of different widths or not of a value type) or whose result type is not its width"
+  | .base (.cmp ..) | .base (.isZero _) => "a comparison whose operands are not scalars of one width, or whose result is not an i1"
+  | .base (.not _) | .base (.neg _) | .base (.ctz _) => "a unary operation whose operand is not a scalar, or whose result is not of its width"
+  | .base (.cast ..) | .truncNuw .. => "a cast of an operand that is not a scalar, to a type that is not a value type or is not the result's"
+  | .base (.select ..) | .base (.blackBox _) => "a select or black_box whose operands are not of the result's value type"
+  | .base (.ovf ..) => "an overflow operation whose operands are not scalars of one width, or whose results are not an iN and an i1"
+  | .base (.sat ..) => "a saturating operation: not proved removable here"
+
+/-- Why a removed phi is rejected. -/
+def whyPhi (φ : Phi) : String := s!"v{φ.dst}: an incoming operand's type is not the phi's (rmPhi)"
+
+/-- Why the statement may not be removed: it is not removable, or a value of it is named in `f'`. -/
+def whyStmt (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (s : HStmt) : String :=
+  if rmInst structs decls s then "a result of a removed statement is named in the output"
+  else whyInst s
+
+/-- Why a block of the input and a block of the output do not match, if they do not. -/
+def whyBlock (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (fresh : Nat → Bool)
+    (b b' : HBlock) : Option String :=
+  if b'.id != b.id then some s!"block {b.id}: the ids differ"
+  else if !decide (b'.term = b.term) then some s!"block {b.id}: the terminator differs"
+  else
+    (mergeWhy (fun φ => rmPhi structs decls φ && fresh φ.dst)
+      (fun φ => if rmPhi structs decls φ then s!"phi v{φ.dst} is named in the output" else whyPhi φ)
+      b.phis b'.phis).map (s!"block {b.id}, phis: " ++ ·) <|>
+    (mergeWhy (fun s => rmInst structs decls s && s.dsts.all fun d => fresh d.1)
+      (whyStmt structs decls) b.body b'.body).map (s!"block {b.id}, statements: " ++ ·)
+
+/-- Why `checkFunc` rejects the pair, if it does. -/
+def whyFunc (structs : List (String × List Ty)) (f f' : HFunc) : Option String :=
+  if f'.name != f.name then some "the name differs"
+  else if !decide (f'.params = f.params) then some "the parameters differ"
+  else if !decide (f'.rets = f.rets) then some "the return types differ"
+  else match hWhy f with
+    | some (r, w) => some s!"the input fails hPre: {r} ({w})"
+    | none =>
+      if f'.blocks.length != f.blocks.length then
+        some "the block lists differ in length (a pass that removes blocks is not this check)"
+      else (f'.blocks.zip f.blocks).findSome? fun p =>
+        whyBlock structs f.decls (fun x => !f'.ids.contains x) p.2 p.1
+
+/-! ## What an accepted pair is -/
+
+/-- A removed statement: removable, and none of its values is named in `f'`. -/
+def RmStmt (structs : List (String × List Ty)) (f f' : HFunc) (s : HStmt) : Prop :=
+  rmInst structs f.decls s = true ∧ ∀ d ∈ s.dsts, d.1 ∉ f'.ids
+
+/-- A removed phi: removable, and its value is not named in `f'`. -/
+def RmPhi (structs : List (String × List Ty)) (f f' : HFunc) (φ : Phi) : Prop :=
+  rmPhi structs f.decls φ = true ∧ φ.dst ∉ f'.ids
+
+/-- Block `b'` of `f'` is block `b` of `f` with removable phis and statements removed. -/
+def BlockRm (structs : List (String × List Ty)) (f f' : HFunc) (b' b : HBlock) : Prop :=
+  b'.id = b.id ∧ b'.term = b.term ∧ Merge (RmPhi structs f f') b'.phis b.phis ∧
+    Merge (RmStmt structs f f') b'.body b.body
+
+/-- What `checkFunc` accepting says. -/
+structure Spec (structs : List (String × List Ty)) (f f' : HFunc) : Prop where
+  pre : hPre f = true
+  params : f'.params = f.params
+  blocks : List.Forall₂ (BlockRm structs f f') f'.blocks f.blocks
+
+theorem Merge.mono {α : Type} {rm rm' : α → Prop} (h : ∀ a, rm a → rm' a) :
+    ∀ {out inp : List α}, Merge rm out inp → Merge rm' out inp
+  | _, _, .last hds => .last fun d hd => h d (hds d hd)
+  | _, _, .cons hds hm => .cons (fun d hd => h d (hds d hd)) (Merge.mono h hm)
+
+theorem not_mem_of_not_contains {l : List Nat} {x : Nat} (h : (!l.contains x) = true) : x ∉ l := by
+  simpa using h
+
+theorem checkFunc_spec {structs : List (String × List Ty)} {f f' : HFunc}
+    (h : checkFunc structs f f' = true) : Spec structs f f' := by
+  simp only [checkFunc, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨hpre, -⟩, hparams⟩, -⟩, hlen⟩, hall⟩ := h
+  refine ⟨hpre, hparams, ?_⟩
+  rw [List.forall₂_iff_zip]
+  refine ⟨hlen, fun {b' b} hm => ?_⟩
+  have hb := hall (b', b) hm
+  simp only [blockOk, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hb
+  obtain ⟨⟨⟨hid, hterm⟩, hphis⟩, hbody⟩ := hb
+  refine ⟨hid, hterm, Merge.mono (fun φ hφ => ?_) (mergeOk_spec hphis),
+    Merge.mono (fun s hs => ?_) (mergeOk_spec hbody)⟩
+  · simp only [Bool.and_eq_true] at hφ
+    exact ⟨hφ.1, not_mem_of_not_contains hφ.2⟩
+  · simp only [Bool.and_eq_true, List.all_eq_true] at hs
+    exact ⟨hs.1, fun d hd => not_mem_of_not_contains (hs.2 d hd)⟩
+
+end Fe.Sonatina.Cfg.AdceH
