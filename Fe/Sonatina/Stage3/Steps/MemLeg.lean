@@ -580,19 +580,9 @@ def blocksOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
 /-- The ids a function names, as a set. -/
 def idSet (f : HFunc) : Steps.NatMap Unit := Steps.NatMap.ofList (f.ids.map fun x => (x, ()))
 
-/-- `hPre` with the skeleton and the dominator tree named once: the kernel evaluates a shared term
-    once, and `hPre`'s four occurrences of the skeleton and two of the tree cost about ten times as
-    much on the functions of FeERC20. -/
-def hPreShared (f : HFunc) : Bool :=
-  let sk := f.skel
-  let T := Steps.domTree sk
-  sk.cfgOk && T.valid sk && Steps.ssa sk T
-
-theorem hPreShared_eq (f : HFunc) : hPreShared f = hPre f := rfl
-
 /-- Why the pair `(f, f')` is rejected with the map `m`, if it is: `none` is acceptance. -/
 def whyWith (structs : List (String × List Ty)) (f f' : HFunc) (m : LegMap) : Option String :=
-  if !hPreShared f then some "the input is not in strict SSA form"
+  if !hPre f then some "the input is not in strict SSA form"
   else if f'.name ≠ f.name then some "function name"
   else if f'.params ≠ f.params then some "parameters differ"
   else if f'.rets ≠ f.rets then some "return types differ"

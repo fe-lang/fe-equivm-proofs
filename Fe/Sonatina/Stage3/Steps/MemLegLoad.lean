@@ -96,7 +96,7 @@ theorem Spec.snaps_disj (G : Spec structs f f' m geps lds) {r r' : Nat}
   have hm1 : (r, pairs) ∈ m.snaps := Steps.mem_of_lookup hsn
   have hm2 : (r', pairs') ∈ m.snaps := Steps.mem_of_lookup hsn'
   have hne' : (r, pairs) ≠ (r', pairs') := fun h => hne (Prod.mk.inj h).1
-  haveI : Std.Symm (Function.onFun List.Disjoint
+  have : Std.Symm (Function.onFun List.Disjoint
       fun p : Nat × List (Nat × Nat) => List.map (fun x => x.2) p.2) :=
     ⟨fun a b h => List.Disjoint.symm h⟩
   have hdis := hp.forall hm1 hm2 hne'

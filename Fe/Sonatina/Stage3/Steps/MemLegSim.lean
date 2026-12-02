@@ -20,9 +20,8 @@ section facts
 
 variable {structs : List (String × List Ty)} {f f' : HFunc} {m : LegMap} {geps lds : List Nat}
 
-theorem Spec.plainK (G : Spec structs f f' m geps lds) {K : List Nat}
-    (hKf : ∀ x ∈ K, x ∈ f.ids) {d : Nat} (hdK : d ∈ K) (hd : d ∈ f.ids) (hd' : d ∈ f'.ids) :
-    Plain K (m.rn) d := by
+theorem Spec.plainK (G : Spec structs f f' m geps lds) {K : List Nat} {d : Nat} (hdK : d ∈ K)
+    (hd : d ∈ f.ids) (hd' : d ∈ f'.ids) : Plain K (m.rn) d := by
   have hnone : m.ren.lookup d = none :=
     S11a.lookup_eq_none (fun p hp hpd =>
       G.repK p.1 (List.mem_append_right _ (List.mem_map_of_mem hp)) (hpd ▸ hd'))
@@ -43,7 +42,7 @@ theorem Spec.plainK (G : Spec structs f f' m geps lds) {K : List Nat}
 
 theorem Spec.plain (G : Spec structs f f' m geps lds) {d : Nat} (hd : d ∈ f.ids)
     (hd' : d ∈ f'.ids) : Plain (keys0 f m) (m.rn) d :=
-  G.plainK (fun x hx => (mem_keys0.mp hx).1) (mem_keys0.mpr ⟨hd, fun h => G.viewsK d h hd'⟩) hd hd'
+  G.plainK (mem_keys0.mpr ⟨hd, fun h => G.viewsK d h hd'⟩) hd hd'
 
 theorem Spec.slot_notK (G : Spec structs f f' m geps lds) {sl : Nat}
     (h : sl ∈ m.slots.map (·.1)) : sl ∉ f.ids :=

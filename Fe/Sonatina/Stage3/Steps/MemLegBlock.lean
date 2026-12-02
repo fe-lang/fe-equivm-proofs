@@ -218,7 +218,7 @@ theorem EnvM.keys_mono {keys keys' : List Nat} {ren : Nat → Nat} {ρ : Inj} {e
 theorem enter_rel (G : Spec structs f f' m geps lds) {prev : Option Nat} {blk ob : HBlock}
     (hbm : blk ∈ f.blocks) (hph : ob.phis = blk.phis.map (mapPhi (renOp (m.rn))))
     (hdst' : ∀ φ ∈ ob.phis, φ.dst ∈ f'.ids) {w : InjW} {e' e : HEnv} {K : List Nat}
-    (hKf : ∀ x ∈ K, x ∈ f.ids) (hK0 : ∀ x ∈ keys0 f m, x ∈ K)
+    (hK0 : ∀ x ∈ keys0 f m, x ∈ K)
     (hK : ∀ φ ∈ blk.phis, ∀ q ∈ φ.incoming, prev = some q.2 → ∀ x ∈ q.1.ids, x ∈ K)
     (henv : EnvM K (m.rn) w.inj e' e) {e₁' : HEnv}
     (hen : (HLang c I).enter e' prev ob = some e₁') :
@@ -236,7 +236,7 @@ theorem enter_rel (G : Spec structs f f' m geps lds) {prev : Option Nat} {blk ob
   have hplain : ∀ φ ∈ blk.phis, Plain K (m.rn) φ.dst := fun φ hφ => by
     have hd' := hdst' (mapPhi (renOp (m.rn)) φ) (by rw [hph]; exact List.mem_map_of_mem hφ)
     have hd := hbi.phiDst φ hφ
-    exact G.plainK hKf (hK0 φ.dst (mem_keys0.mpr ⟨hd, fun h => G.viewsK _ h hd'⟩)) hd hd'
+    exact G.plainK (hK0 φ.dst (mem_keys0.mpr ⟨hd, fun h => G.viewsK _ h hd'⟩)) hd hd'
   have hen' : H.enter c.structs e' prev ob = some e₁' := (enter_eq c I e' _ ob).trans hen
   obtain ⟨e₁, hen₁, henv₁⟩ := enter_sim' hK hph hplain henv hen'
   have hphd : ob.phis.map (·.dst) = blk.phis.map (·.dst) := by rw [hph]; simp [mapPhi]
@@ -256,8 +256,7 @@ theorem inv_entry (G : Spec structs f f' m geps lds) {b : Nat} {blk ob : HBlock}
         ∃ e₂' st₂', ExecBodyO (HLang c I) C' e₂' rest st₂' o' ∧
           Inv c f m w b 0 e₂' e₁ st₂' st := by
   obtain ⟨e₁, hen₁, henv₁, hfr', -, hphK⟩ :=
-    enter_rel G (List.mem_of_find?_eq_some hb) hph hdst' (K := keys0 f m)
-      (fun x hx => (mem_keys0.mp hx).1) (fun x hx => hx)
+    enter_rel G (List.mem_of_find?_eq_some hb) hph hdst' (K := keys0 f m) (fun x hx => hx)
       (fun φ hφ q hq hp => by cases hp) henv hen
   refine ⟨e₁, hen₁, fun {C' rest o'} h => ?_⟩
   have hpt := point_zero G.hP hbinv hb hen₁
@@ -326,7 +325,7 @@ theorem inv_enter (G : Spec structs f f' m geps lds) {pb b : Nat} {pblk blk ob :
     · exact absurd hxv (mem_keys0.mp h).2
     · exact phi_ops_domAt G.hP hpb hb hbinv.reach hinv.reach φ hφ q hq hq2 x hxq
   obtain ⟨e₁, hen₁, henv, hfr', hg, hphK⟩ :=
-    enter_rel G (List.mem_of_find?_eq_some hb) hph hdst' hKf
+    enter_rel G (List.mem_of_find?_eq_some hb) hph hdst'
       (fun x hx => (hKmem x).mpr (.inl hx))
       (fun φ hφ q hq hp x hx => (hKmem x).mpr (.inr ⟨φ, hφ, q, hq, by
         simpa using hp.symm, hx⟩)) henvK hen
