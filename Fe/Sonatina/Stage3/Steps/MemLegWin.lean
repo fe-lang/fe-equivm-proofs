@@ -172,24 +172,44 @@ theorem exec_gep {e : HEnv} {st : H.State} {base : Operand} {T : Ty} {g : Nat} {
   cases hbd'
   exact hr
 
-/-- Running a leaf `mstore`: it writes the value's cells. -/
+/-- Running a leaf `mstore`: the operand has a value that fits, and the run goes on after the write
+    of the value's cells (a stuck store has no run). -/
 theorem exec_mstore_leaf {e : HEnv} {st : H.State} {g d off : Nat} {o : Operand} {τ : Ty}
-    {y : H.Val} {blk : H.MemBlock} {rest : List HStmt} {o' : BOut H.Val H.State H.Outcome}
-    (hg : e[g]? = some (.ptr d off)) (hy : H.evalOp e o = some y) (hf : y.fits τ = true)
-    (hv : Ty.value τ = true) (hb : st.blocks[d]? = some blk) (hle : off + 32 ≤ blk.size)
+    {blk : H.MemBlock} {rest : List HStmt} {o' : BOut H.Val H.State H.Outcome}
+    (hg : e[g]? = some (.ptr d off)) (hv : Ty.value τ = true) (hb : st.blocks[d]? = some blk)
+    (hle : off + 32 ≤ blk.size)
     (h : ExecBodyO (HLang c I) C e (⟨[], .base (.mstore (.var g) o τ)⟩ :: rest) st o') :
-    ExecBodyO (HLang c I) C e rest (st.write (.at d off) y.cells) o' := by
+    ∃ y, H.evalOp e o = some y ∧ y.fits τ = true ∧
+      ExecBodyO (HLang c I) C e rest (st.write (.at d off) y.cells) o' := by
   have hr : st.range (.ptr d off) 32 = some (.at d off) := S11a.range_ptr hb rfl (by decide) hle
-  have hs := stepInst_mstore_leaf (c := c) (I := I) e st hg hy hf hv hr
-  obtain ⟨vals, st₂, e₁, hi, hbd, hrest⟩ := exec_stmt_ok (c := c) (I := I) (by simp) (by simp)
-    (by simp) (.inl ⟨_, _, hs⟩) h
-  have hi' := hs.symm.trans hi
-  simp only [IRes.ok.injEq] at hi'
-  obtain ⟨rfl, rfl⟩ := hi'
-  have hbd' : H.bindVals c.structs e [] [] = some e₁ := hbd
-  rw [bindVals_nil] at hbd'
-  cases hbd'
-  exact hrest
+  rcases hy : H.evalOp e o with _ | y
+  · exfalso
+    have hstuck : stuckI (H.stepInst c I e st (.base (.mstore (.var g) o τ))) = true := by
+      simp [H.stepInst, evalOp_var', hg, hy, stuckI, H.Val.isScalar]
+    obtain ⟨vals, st₂, e₁, hi, -, -⟩ := exec_stmt_ok (c := c) (I := I) (by simp) (by simp)
+      (by simp) (.inr hstuck) h
+    rw [hi] at hstuck
+    simp [stuckI] at hstuck
+  · by_cases hf : y.fits τ = true
+    · refine ⟨y, rfl, hf, ?_⟩
+      have hs := stepInst_mstore_leaf (c := c) (I := I) e st hg hy hf hv hr
+      obtain ⟨vals, st₂, e₁, hi, hbd, hrest⟩ := exec_stmt_ok (c := c) (I := I) (by simp)
+        (by simp) (by simp) (.inl ⟨_, _, hs⟩) h
+      have hi' := hs.symm.trans hi
+      simp only [IRes.ok.injEq] at hi'
+      obtain ⟨rfl, rfl⟩ := hi'
+      have hbd' : H.bindVals c.structs e [] [] = some e₁ := hbd
+      rw [bindVals_nil] at hbd'
+      cases hbd'
+      exact hrest
+    · exfalso
+      have hf' : y.fits τ = false := by simpa using hf
+      have hstuck : stuckI (H.stepInst c I e st (.base (.mstore (.var g) o τ))) = true := by
+        simp [H.stepInst, evalOp_var', hg, hy, hv, hf', stuckI, H.Val.isScalar]
+      obtain ⟨vals, st₂, e₁, hi, -, -⟩ := exec_stmt_ok (c := c) (I := I) (by simp) (by simp)
+        (by simp) (.inr hstuck) h
+      rw [hi] at hstuck
+      simp [stuckI] at hstuck
 
 /-- Running a leaf `mload`: it gives the value, which is bound. -/
 theorem exec_mload_leaf {e : HEnv} {st : H.State} {g l d off : Nat} {τ : Ty} {v : H.Val}
@@ -227,15 +247,14 @@ theorem mapM_evalOp_insert_ne (e : HEnv) {x : Nat} (v : H.Val) :
     rw [List.mapM_cons, List.mapM_cons, evalOp_insert_ne' e v (h o (List.mem_cons_self ..)),
       mapM_evalOp_insert_ne e v (fun p hp => h p (List.mem_cons_of_mem _ hp))]
 
-/-- Running the leaf stores of the fields `vs` (types `τs`, operands `os`, new pointers `gs`) from
-    field `j` on, at the pointer `base`: they do not halt, the state is `writeLeaves`, and the
-    environment changes at the new pointers only.  Each access is inside the block `d` (the
-    caller's range check), and no offset wraps. -/
+/-- Running the leaf stores of the fields (types `τs`, operands `os`, new pointers `gs`) from field
+    `j` on, at the pointer `base`: the operands have values that fit, the state is `writeLeaves`
+    of them, and the environment changes at the new pointers only.  Each access is inside the
+    block `d` (the caller's range check), and no offset wraps. -/
 theorem storeAll_run {T : Ty} {base : Operand} {d off : Nat} :
-    ∀ (τs : List Ty) (gs : List Nat) (os : List Operand) (vs : List H.Val) (j : Nat) (e : HEnv)
+    ∀ (τs : List Ty) (gs : List Nat) (os : List Operand) (j : Nat) (e : HEnv)
       (st : H.State) (blk : H.MemBlock) (rest : List HStmt) (o' : BOut H.Val H.State H.Outcome),
     gs.length = τs.length → os.length = τs.length → H.evalOp e base = some (.ptr d off) →
-    os.mapM (H.evalOp e) = some vs → List.Forall₂ (fun v τ => v.fits τ = true) vs τs →
     (∀ τ ∈ τs, Ty.value τ = true) →
     (∀ k, k < τs.length →
       gepOffset c.structs (H.Val.word fun _ => 0) (.ptr T) [.int 64 0, .int 64 (j + k)] =
@@ -244,20 +263,18 @@ theorem storeAll_run {T : Ty} {base : Operand} {d off : Nat} :
     off + 32 * (j + τs.length) < 2 ^ 256 →
     (∀ g ∈ gs, g ∉ base.ids ∧ ∀ o ∈ os, g ∉ o.ids) →
     ExecBodyO (HLang c I) C e (storeAll T base j gs τs os ++ rest) st o' →
-    ∃ e₁, (∀ x, x ∉ gs → e₁[x]? = e[x]?) ∧
+    ∃ vs e₁, os.mapM (H.evalOp e) = some vs ∧ List.Forall₂ (fun v τ => v.fits τ = true) vs τs ∧
+      (∀ x, x ∉ gs → e₁[x]? = e[x]?) ∧
       ExecBodyO (HLang c I) C e₁ rest (writeLeaves st d (off + 32 * j) vs) o'
-  | [], gs, os, vs, j, e, st, blk, rest, o', hg, ho, _, hm, _, _, _, _, _, _, _, h => by
+  | [], gs, os, j, e, st, blk, rest, o', hg, ho, _, _, _, _, _, _, _, h => by
     cases gs with
     | cons _ _ => simp at hg
     | nil =>
       cases os with
       | cons _ _ => simp at ho
       | nil =>
-        simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at hm
-        subst hm
-        exact ⟨e, fun _ _ => rfl, by simpa [storeAll, writeLeaves] using h⟩
-  | τ :: τs, gs, os, vs, j, e, st, blk, rest, o', hg, ho, hb, hm, hfit, hval, hgep, hbl, hle,
-      hlt, hnew, h => by
+        exact ⟨[], e, rfl, .nil, fun _ _ => rfl, by simpa [storeAll, writeLeaves] using h⟩
+  | τ :: τs, gs, os, j, e, st, blk, rest, o', hg, ho, hb, hval, hgep, hbl, hle, hlt, hnew, h => by
     cases gs with
     | nil => simp at hg
     | cons g gs =>
@@ -265,15 +282,6 @@ theorem storeAll_run {T : Ty} {base : Operand} {d off : Nat} :
     | nil => simp at ho
     | cons o os =>
     simp only [List.length_cons, Nat.add_right_cancel_iff] at hg ho
-    rw [List.mapM_cons] at hm
-    rcases hvo : H.evalOp e o with _ | v
-    · rw [hvo] at hm; simp at hm
-    rcases hvs : os.mapM (H.evalOp e) with _ | vs'
-    · rw [hvo, hvs] at hm; simp at hm
-    rw [hvo, hvs] at hm
-    simp only [Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq] at hm
-    subst hm
-    obtain ⟨hfv, hfit'⟩ := List.forall₂_cons.mp hfit
     simp only [List.length_cons] at hle hlt
     have hgn := hnew g (List.mem_cons_self ..)
     have hlist : storeAll T base j (g :: gs) (τ :: τs) (o :: os) ++ rest =
@@ -287,26 +295,25 @@ theorem storeAll_run {T : Ty} {base : Operand} {d off : Nat} :
     rw [Nat.mod_eq_of_lt hjlt] at h₁
     have hbase₁ : H.evalOp (e.insert g (.ptr d (off + 32 * j))) base = some (.ptr d off) := by
       rw [evalOp_insert_ne' e _ hgn.1]; exact hb
-    have hvo₁ : H.evalOp (e.insert g (.ptr d (off + 32 * j))) o = some v := by
-      rw [evalOp_insert_ne' e _ (hgn.2 o (List.mem_cons_self ..))]; exact hvo
     have hg₁ : (e.insert g (.ptr d (off + 32 * j)))[g]? = some (.ptr d (off + 32 * j)) := by
       simp
     have hle₁ : off + 32 * j + 32 ≤ blk.size := by omega
-    have h₂ := exec_mstore_leaf (c := c) (I := I) (C := C) hg₁ hvo₁ hfv
+    obtain ⟨v, hvo₁, hfv, h₂⟩ := exec_mstore_leaf (c := c) (I := I) (C := C) hg₁
       (hval τ (List.mem_cons_self ..)) hbl hle₁ h₁
+    rw [evalOp_insert_ne' e _ (hgn.2 o (List.mem_cons_self ..))] at hvo₁
     obtain ⟨blk₁, hbl₁, hsz₁, -⟩ := write_size_get st d (off + 32 * j) v.cells hbl
-    have hos₁ : os.mapM (H.evalOp (e.insert g (.ptr d (off + 32 * j)))) = some vs' := by
-      rw [mapM_evalOp_insert_ne e _ (fun p hp => hgn.2 p (List.mem_cons_of_mem _ hp))]; exact hvs
-    obtain ⟨e₂, he₂, hrun⟩ := storeAll_run τs gs os vs' (j + 1)
+    obtain ⟨vs', e₂, hvs, hfit', he₂, hrun⟩ := storeAll_run τs gs os (j + 1)
       (e.insert g (.ptr d (off + 32 * j))) (st.write (.at d (off + 32 * j)) v.cells) blk₁ rest o'
-      hg ho hbase₁ hos₁ hfit' (fun t ht => hval t (List.mem_cons_of_mem _ ht))
+      hg ho hbase₁ (fun t ht => hval t (List.mem_cons_of_mem _ ht))
       (fun k hk => by
         have := hgep (k + 1) (by simp; omega)
         rwa [show j + (k + 1) = j + 1 + k by omega] at this)
       hbl₁ (by rw [hsz₁]; omega) (by omega)
       (fun g' hg' => ⟨(hnew g' (List.mem_cons_of_mem _ hg')).1,
         fun p hp => (hnew g' (List.mem_cons_of_mem _ hg')).2 p (List.mem_cons_of_mem _ hp)⟩) h₂
-    refine ⟨e₂, fun x hx => ?_, ?_⟩
+    rw [mapM_evalOp_insert_ne e _ (fun p hp => hgn.2 p (List.mem_cons_of_mem _ hp))] at hvs
+    refine ⟨v :: vs', e₂, ?_, .cons hfv hfit', fun x hx => ?_, ?_⟩
+    · rw [List.mapM_cons, hvo₁, hvs]; rfl
     · have hxg : x ≠ g := fun hh => hx (by rw [hh]; exact List.mem_cons_self ..)
       rw [he₂ x (fun hm => hx (List.mem_cons_of_mem _ hm))]
       simp [insert_get, Ne.symm hxg]

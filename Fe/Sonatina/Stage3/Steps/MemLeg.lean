@@ -50,11 +50,11 @@ structure LegMap where
   ren : List (Nat × Nat)
   deriving Repr
 
-/-- What the check of the statements finds besides success: the new ids the windows define (the
-    `gep` results and the loads), the `(agg.make result, slot)` pairs and the
-    `(extract_value result, load)` pairs, in the order of the blocks. -/
+/-- What the check of the statements finds besides success: the new pointers the windows define
+    (the `gep` results), the `(agg.make result, slot)` pairs and the `(extract_value result, load)`
+    pairs, in the order of the blocks. -/
 structure Found where
-  news : List Nat
+  geps : List Nat
   slotOf : List (Nat × Nat)
   ren : List (Nat × Nat)
   deriving Repr
@@ -204,7 +204,7 @@ def bodyOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
                 | none => .error "the stores of an agg.make differ"
                 | some (gs, body'') =>
                   (bodyOk structs decls D m rest body'').map fun r =>
-                    ⟨gs ++ r.news, (a, sl) :: r.slotOf, r.ren⟩
+                    ⟨gs ++ r.geps, (a, sl) :: r.slotOf, r.ren⟩
     | .extract v τ a j =>
       match D.lookup a, m.slotOf.lookup a, body' with
       | some (T, os), some sl, s₁ :: s₂ :: rest' =>
@@ -213,7 +213,7 @@ def bodyOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
           if fs[j]? = some τ ∧ m.slots.lookup sl = some T ∧ m.ren.lookup v = some l ∧
               [s₁, s₂] = loadStmts T sl j g l τ then
             (bodyOk structs decls D m rest rest').map fun r =>
-              ⟨g :: l :: r.news, r.slotOf, (v, l) :: r.ren⟩
+              ⟨g :: r.geps, r.slotOf, (v, l) :: r.ren⟩
           else .error "an extract_value window differs"
         | _, _, _ => .error "an extract_value window differs"
       | _, _, _ => .error "extract_value of an aggregate that is not in a slot"
@@ -231,7 +231,7 @@ def bodyOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
             | none => .error "the stores of an mstore differ"
             | some (gs, body'') =>
               (bodyOk structs decls D m rest body'').map fun r =>
-                ⟨gs ++ r.news, r.slotOf, r.ren⟩
+                ⟨gs ++ r.geps, r.slotOf, r.ren⟩
     | .plain =>
       match body' with
       | [] => .error "statements differ"
@@ -258,7 +258,7 @@ def blocksOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
       | .ok r =>
         match blocksOk structs decls D m false bs bs' with
         | .error e => .error e
-        | .ok r' => .ok ⟨r.news ++ r'.news, r.slotOf ++ r'.slotOf, r.ren ++ r'.ren⟩
+        | .ok r' => .ok ⟨r.geps ++ r'.geps, r.slotOf ++ r'.slotOf, r.ren ++ r'.ren⟩
   | _, _, _ => .error "blocks differ"
 
 /-- The ids a function names, as a set. -/
@@ -286,9 +286,11 @@ def whyWith (structs : List (String × List Ty)) (f f' : HFunc) (m : LegMap) : O
         some "a slot is not of an aggregate type of the tier"
       else if !Steps.distinct (D.map (·.1) ++ m.ren.map (·.1)) then
         some "an aggregate or an extract_value result is defined twice"
-      else if !Steps.distinct (m.slots.map (·.1) ++ r.news) then some "a new id is defined twice"
+      else if !Steps.distinct (m.slots.map (·.1) ++ r.geps ++ m.ren.map (·.2)) then
+        some "a new id is defined twice"
       else if !Steps.distinct (m.slotOf.map (·.2)) then some "two agg.make results share a slot"
-      else if !(m.slots.map (·.1) ++ r.news).all (fun x => (K.find? x).isNone) then
+      else if !(m.slots.map (·.1) ++ r.geps ++ m.ren.map (·.2)).all
+          (fun x => (K.find? x).isNone) then
         some "a new id is in the input"
       else if !(D.map (·.1) ++ m.ren.map (·.1)).all (fun x => (K'.find? x).isNone) then
         some "a replaced id is named in the output"

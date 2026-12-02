@@ -503,6 +503,22 @@ func private %f(v0.i256, v1.i256) -> i256 {
 
 /-! ## What the tier does not cover -/
 
+-- an `agg.make` id passed to a call: the output would name a removed id
+#guard rejects "a replaced id is named in the output" l3 "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v3.@layout_3 = agg.make @layout_3 v0;
+        call %g v3;
+        return v0;
+}
+" "
+func private %f(v0.i256) -> i256 {
+    block0:
+        call %g v3;
+        return v0;
+}
+"
+
 def nestTypes : List String := ["type @in = {i256};", "type @out = {@in, i256};"]
 
 -- a nested aggregate
