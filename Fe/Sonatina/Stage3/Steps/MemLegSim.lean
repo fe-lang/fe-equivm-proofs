@@ -88,6 +88,14 @@ theorem Spec.snap_disj (G : Spec structs f f' m geps lds) {x y : Nat}
     x ≠ y :=
   (List.nodup_append.mp G.snap_new_nodup).2.2 x hx y hy
 
+/-- A new id of a window is not the load of a snapshot. -/
+theorem Spec.snap_ne_new (G : Spec structs f f' m geps lds) {x l : Nat} (hx : x ∈ geps ++ lds)
+    (hl : l ∈ m.snapIds) : x ≠ l := by
+  refine G.snap_disj ?_ hl
+  rcases List.mem_append.mp hx with h | h
+  · exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _ h))
+  · exact List.mem_append_left _ (List.mem_append_right _ h)
+
 /-- An id of the input is, renamed, an id of the input, a load of a scalar `extract_value` from a slot,
     or a snapshot load. -/
 theorem Spec.rn_cases (G : Spec structs f f' m geps lds) {x : Nat} (hx : x ∈ f.ids) :

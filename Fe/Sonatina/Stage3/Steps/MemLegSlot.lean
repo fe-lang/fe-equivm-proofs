@@ -59,6 +59,19 @@ theorem Spec.ren_agg {structs : List (String × List Ty)} {f f' : HFunc} {m : Le
   S11a.lookup_eq_none (fun p hp hpa =>
     (List.nodup_append.mp G.D_nodup).2.2 a ha p.1 (List.mem_map_of_mem hp) hpa.symm)
 
+theorem Spec.views_agg {structs : List (String × List Ty)} {f f' : HFunc} {m : LegMap}
+    {geps lds : List Nat} (G : Spec structs f f' m geps lds) {a : Nat}
+    (ha : a ∈ (aggDefs f).map (·.1)) : m.views.lookup a = none :=
+  S11a.lookup_eq_none (fun p hp hpa =>
+    (List.nodup_append.mp G.views_nodup).2.2 a (List.mem_append_left _ ha) p.1
+      (List.mem_map_of_mem (f := (·.1)) hp) hpa.symm)
+
+/-- The renaming leaves an aggregate alone. -/
+theorem Spec.rn_agg {structs : List (String × List Ty)} {f f' : HFunc} {m : LegMap}
+    {geps lds : List Nat} (G : Spec structs f f' m geps lds) {a : Nat}
+    (ha : a ∈ (aggDefs f).map (·.1)) : m.rn a = a :=
+  m.rn_none (G.ren_agg ha) (G.views_agg ha)
+
 /-- A result of the statement is not in scope before it. -/
 theorem domAt_not_dst {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock} {s : HStmt}
     (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) {a : Nat}

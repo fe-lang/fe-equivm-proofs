@@ -256,16 +256,22 @@ theorem aggSrcs_load_inv {fuel x : Nat} {F : Ty} {srcs : List LeafSrc} {T : Ty} 
   · simp at h
   · exact ⟨r, fl, cnt, hpv, h⟩
 
-/-- The sources of an aggregate are well-formed, read operands of the function, and read the
-    slots of `extract_value` aggregates. -/
+theorem LegMap.snap_mem {m : LegMap} {r j l : Nat} {ps : List (Nat × Nat)}
+    (hps : m.snaps.lookup r = some ps) (hl : ps.lookup j = some l) : l ∈ m.snapIds :=
+  List.mem_flatMap.mpr ⟨(r, ps), Steps.mem_of_lookup hps,
+    List.mem_map.mpr ⟨(j, l), S11a.lookup_mem hl, rfl⟩⟩
+
+/-- The sources of an aggregate are well-formed, read operands of the function, read the slots of
+    `extract_value` aggregates, and read loads of the snapshots. -/
 theorem aggSrcs_ok {ids : List Nat}
     (hK : ∀ a T args, D.lookup a = some (.make T args) → ∀ o ∈ args.filterMap AggArg.operand?,
       ∀ y ∈ o.ids, y ∈ ids) :
     ∀ (fuel x : Nat) (F : Ty) (srcs : List LeafSrc),
       aggSrcs structs decls D m fuel x F = .ok srcs →
       ∀ s ∈ srcs, s.Ok structs ∧ (∀ o, s = .op o → ∀ y ∈ o.ids, y ∈ ids) ∧
-        ∀ sl sT k leaf, s = .slot sl sT k leaf → ∃ y s' j, D.lookup y = some (.ext sT s' j) ∧
-          m.slotOf.lookup y = some sl ∧ m.slots.lookup sl = some sT
+        (∀ sl sT k leaf, s = .slot sl sT k leaf → ∃ y s' j, D.lookup y = some (.ext sT s' j) ∧
+          m.slotOf.lookup y = some sl ∧ m.slots.lookup sl = some sT) ∧
+        ∀ l, s = .snap l → l ∈ m.snapIds
   | 0, x, F, srcs, h, s, hs => by simp [aggSrcs] at h
   | fuel + 1, x, F, srcs, h, s, hs => by
     obtain ⟨dd, hD⟩ := aggSrcs_lookup h
@@ -279,7 +285,7 @@ theorem aggSrcs_ok {ids : List Nat}
       · simp at hsm
       · simp only [List.mem_singleton] at hsm
         subst hsm
-        refine ⟨trivial, ?_, ?_⟩
+        refine ⟨trivial, ?_, ?_, fun l hh => by cases hh⟩
         · intro o' ho' y hy
           cases ho'
           exact hK x T args hD o (List.mem_filterMap.mpr ⟨.op o, harg, rfl⟩) y hy
@@ -289,14 +295,15 @@ theorem aggSrcs_ok {ids : List Nat}
     | ext T s' j' =>
       obtain ⟨-, hcase⟩ := aggSrcs_ext_inv h hD
       rcases hcase with ⟨r, fl, cnt, -, hsn⟩ | ⟨-, sl, ls, hso, hsl, hl, rfl⟩
-      · obtain ⟨ps, -, -, hi⟩ := snapSrcs_inv hsn
+      · obtain ⟨ps, hps, -, hi⟩ := snapSrcs_inv hsn
         obtain ⟨i, hi'⟩ := List.mem_iff_getElem?.mp hs
-        obtain ⟨l, rfl, -⟩ := hi i s hi'
-        exact ⟨trivial, (fun o ho => by cases ho), (fun sl' sT k' leaf hh => by cases hh)⟩
+        obtain ⟨l, rfl, hlk⟩ := hi i s hi'
+        exact ⟨trivial, (fun o ho => by cases ho), (fun sl' sT k' leaf hh => by cases hh),
+          fun l' hl' => by cases hl'; exact LegMap.snap_mem hps hlk⟩
       · simp only [List.mem_map] at hs
         obtain ⟨⟨l, k⟩, hlk, rfl⟩ := hs
         have hlk' : ls[k]? = some l := List.mk_mem_zipIdx_iff_getElem?.mp hlk
-        refine ⟨⟨ls, hl, hlk'⟩, ?_, ?_⟩
+        refine ⟨⟨ls, hl, hlk'⟩, ?_, ?_, fun l' hh => by cases hh⟩
         · intro o ho
           cases ho
         · intro sl' sT k' leaf hh
@@ -304,10 +311,11 @@ theorem aggSrcs_ok {ids : List Nat}
           exact ⟨x, s', j', hD, hso, hsl⟩
     | load T a =>
       obtain ⟨-, r, fl, cnt, -, hsn⟩ := aggSrcs_load_inv h hD
-      obtain ⟨ps, -, -, hi⟩ := snapSrcs_inv hsn
+      obtain ⟨ps, hps, -, hi⟩ := snapSrcs_inv hsn
       obtain ⟨i, hi'⟩ := List.mem_iff_getElem?.mp hs
-      obtain ⟨l, rfl, -⟩ := hi i s hi'
-      exact ⟨trivial, (fun o ho => by cases ho), (fun sl' sT k' leaf hh => by cases hh)⟩
+      obtain ⟨l, rfl, hlk⟩ := hi i s hi'
+      exact ⟨trivial, (fun o ho => by cases ho), (fun sl' sT k' leaf hh => by cases hh),
+        fun l' hl' => by cases hl'; exact LegMap.snap_mem hps hlk⟩
 
 end inv
 

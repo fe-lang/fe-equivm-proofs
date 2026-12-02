@@ -484,4 +484,32 @@ theorem inv_next {structs : List (String × List Ty)} {c : H.Ctx} {f f' : HFunc}
       exact ⟨v', vl, by rw [hX l hlm hlY]; exact hv', hvl, hr.mono hle.inj⟩
     · exact hnewsnap r T addr pairs hlk hsn hdom hn
 
+/-- `inv_next` for a window that rebinds no snapshot load. -/
+theorem inv_next0 {structs : List (String × List Ty)} {c : H.Ctx} {f f' : HFunc} {m : LegMap}
+    {geps lds : List Nat} (G : Spec structs f f' m geps lds) {b k : Nat} {blk : HBlock}
+    {s : HStmt} (hb : f.block? b = some blk) (hs : blk.body[k]? = some s)
+    {w w₁ : InjW} {e' e e₁' e₁ : HEnv} {st' st st₁' st₁ : H.State}
+    (hinv : Inv c f m w b k e' e st' st) (hle : InjW.le w w₁) (stw : StRelW w₁ st₁' st₁)
+    (env : EnvM (keys0 f m) m.rn w₁.inj e₁' e₁)
+    (noAgg : NoAgg ((aggDefs f).map (·.1)) e₁') (pt : PointInv f c.structs b (k + 1) e₁)
+    (slots : SlotsOk c.structs m w₁ st₁' e₁')
+    (hB : ∀ x, x ∉ s.dsts.map (·.1) → e₁[x]? = e[x]?)
+    (hsl : ∀ p ∈ m.slots, e₁'[p.1]? = e'[p.1]?)
+    (hcellsOld : ∀ a₂ d₂ sl₂ b₂', (aggDefs f).lookup a₂ = some d₂ →
+      m.slotOf.lookup a₂ = some sl₂ → DomAt f.skel f.dom b k a₂ →
+      e'[sl₂]? = some (.ptr b₂' 0) → st₁'.blocks[b₂']? = st'.blocks[b₂']?)
+    (hX : ∀ l ∈ m.snapIds, e₁'[l]? = e'[l]?)
+    (hnewv : ∀ a d, (aggDefs f).lookup a = some d → DomAt f.skel f.dom b (k + 1) a →
+      a ∈ s.dsts.map (·.1) → VirtAt c f e₁ a d)
+    (hnewc : ∀ a d sl, (aggDefs f).lookup a = some d → m.slotOf.lookup a = some sl →
+      DomAt f.skel f.dom b (k + 1) a → a ∈ s.dsts.map (·.1) → ContAt w₁ e₁' e₁ st₁' a sl)
+    (hnewal : ∀ x l, m.views.lookup x = some l → DomAt f.skel f.dom b (k + 1) x →
+      x ∈ s.dsts.map (·.1) → ∀ v', e₁'[l]? = some v' → ∃ v, e₁[x]? = some v ∧ ValRel w₁.inj v' v)
+    (hnewsnap : ∀ r T addr pairs, (aggDefs f).lookup r = some (.load T addr) →
+      m.snaps.lookup r = some pairs → DomAt f.skel f.dom b (k + 1) r →
+      r ∈ s.dsts.map (·.1) → SnapAt w₁ e₁' e₁ r pairs) :
+    Inv c f m w₁ b (k + 1) e₁' e₁ st₁' st₁ :=
+  inv_next G hb hs hinv hle stw env noAgg pt slots hB hsl hcellsOld [] (fun l hl _ => hX l hl)
+    (fun _ _ _ hy => by simp at hy) (fun _ _ _ _ _ => by simp) hnewv hnewc hnewal hnewsnap
+
 end Fe.Sonatina.Stage3.Place.MemLeg
