@@ -1726,6 +1726,15 @@ lists every function. -/
         p.early.passes.head?.map (·.added.map (·.name)) == some ["other"] do fail "a function added: the record"
   | .error e => fail s!"a function added: not read: {e}"
   errorsWith "a function added that the section lacks" "other: an unchanged function differs from the section's" (read addOther)
+  -- a function no early pass lists has its `lowered` text as the text the memory legalization starts from,
+  -- and H must read it (at `-O0` every function is listed, at `-O1` and `-Os` some are not): an unreadable
+  -- one is an error that names the function
+  let rawOther := modObj "text" (modStr fun t => (t.replace "%contract_runtime_root_FeConstant(" "%other(").replace
+    "block0:\n" "block0:\n        v9999.i256 = frobnicate 1.i256;\n") (snap.setObjVal! "func" (.str "other"))
+  errorsWith "a function whose raw lowered text H cannot read"
+    "the text before fold_fresh, from lowered, function other: unsupported instruction frobnicate"
+    (readPre fun j => addEffects 13 (addEffects startPass
+      (modObj "lowered" (fun | .arr xs => .arr (xs.push rawOther) | x => x) j)))
   -- a text an early pass leaves and a later one replaces is not read
   unless (read (editEarly 4 (modObj "steps" (modIdx 0 (modObj "funcs" (modIdx 0 (modObj "out"
       (modObj "text" (modStr (· ++ "x")))))))))).isOk do
