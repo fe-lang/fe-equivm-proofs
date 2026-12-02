@@ -1485,14 +1485,15 @@ def retAggNest : String := modText [tgt, "type @p = {i256, i256};", "type @q = {
 #guard stuckAgg "        v1.@p = agg.make @p 1.i256 2.i256;\n        v2.*i256 = evm_malloc v1;\n        evm_stop;\n"
 #guard aggOut apart "        v2.*i256 = evm_malloc 32.i256;\n        evm_stop;\n" == "return []"
 -- A zero-length array is an H type exactly when its element is: `[i256; 0]` and `[@e; 0]` are, and
--- `agg.make`, `mload`, `mstore` and a `zero.` field of `[unit; 0]`, `[constref<i256>; 0]` and an
--- undeclared struct's are stuck (they used to go through, though `sizeOf` has no size for the last).
--- The reader reads `objref<i256>` as `*i256` (`Parse.eraseObj`), so `[objref<i256>; 0]` is `[*i256; 0]`.
+-- `agg.make`, `mload`, `mstore` and a `zero.` field of `[unit; 0]`, `[objref<i256>; 0]`,
+-- `[constref<i256>; 0]` and an undeclared struct's are stuck (they used to go through, though `sizeOf`
+-- has no size for the last).  (The handover reader reads `objref<i256>` as `*i256`, which is one:
+-- the readers of `source_ir` and its snapshots do not, `Parse.eraseObj`.)
 #guard aggOut apart ("        v1.[i256; 0] = agg.make [i256; 0];\n        v2.*[i256; 0] = alloca [i256; 0];\n        mstore v2 v1 [i256; 0];\n        v3.[i256; 0] = mload v2 [i256; 0];\n        evm_stop;\n") == "return []"
 #guard aggOut apart ("        v1.[@e; 0] = agg.make [@e; 0];\n        v2.@ze = agg.make @ze zero.[@e; 0] 7.i256;\n        v3.i256 = extract_value v2 1.i256;\n" ++ ret1 "v3") == "return [7]"
 #guard aggOut apart ("        v1.[@e; 0] = mload 0.i256 [@e; 0];\n        evm_stop;\n") == "return []"
 #guard stuckAgg "        v1.[unit; 0] = agg.make [unit; 0];\n        evm_stop;\n"
-#guard aggOut apart "        v1.[objref<i256>; 0] = agg.make [objref<i256>; 0];\n        evm_stop;\n" == "return []"
+#guard stuckAgg "        v1.[objref<i256>; 0] = agg.make [objref<i256>; 0];\n        evm_stop;\n"
 #guard stuckAgg "        v1.[constref<i256>; 0] = agg.make [constref<i256>; 0];\n        evm_stop;\n"
 #guard stuckAgg "        v1.[@undeclared; 0] = agg.make [@undeclared; 0];\n        evm_stop;\n"
 #guard stuckAgg "        v1.@ez = agg.make @ez zero.[unit; 0] 1.i256;\n        evm_stop;\n"
@@ -1719,14 +1720,25 @@ def objMod (body : String) : String :=
     "type @po = {objref<i256>, i256};", "type @qo = {@po, i256};", "type @n = {i8, i256};"]
     [prog body]
 
-def objOut (o : Oracle) (body : String) : String := outcome o (objMod body)
+/-- A runtime section of the module text, read by the handover reader (`objref<T>` as `*T`). -/
+def hobj (text : String) : Object :=
+  let m := (Parse.parseHandoverModule text).toOption.getD default
+  let s : HSection := ⟨m, "main", [(".", 0, 0)]⟩
+  ⟨s, s⟩
 
-def objStmts (body : String) : Option (List HStmt) :=
-  match Parse.parseModule (objMod body) with
+def objOut (o : Oracle) (body : String) : String := outcomeOf true o (hobj (objMod body))
+
+def objStmtsWith (read : String → Except String HModule) (body : String) : Option (List HStmt) :=
+  match read (objMod body) with
   | .ok m => m.funcs.head?.map fun f => f.blocks.flatMap (·.body)
   | .error _ => none
 
-def objReadErr (body : String) : Option String := errOf (Parse.parseModule (objMod body))
+def objStmts (body : String) : Option (List HStmt) := objStmtsWith Parse.parseHandoverModule body
+
+def objReadErr (body : String) : Option String := errOf (Parse.parseHandoverModule (objMod body))
+
+/-- Why `wfH` rejects the handover module `objMod body`. -/
+def objReasons (body : String) : List String := (wfReasons (hobj (objMod body)).runtime).map (·.1)
 
 private def sps : Ty := .struct "p"
 /-- An `objref<t>` as the reader reads it (`Parse.eraseObj`). -/
@@ -1748,8 +1760,11 @@ private def oref (t : Ty) : Ty := .ptr t
 #guard objStmts "        v1.objref<i256> = obj.alloc i256;\n        v2.i256 = obj.load v1;\n        obj.store v1 v2;\n        evm_stop;\n" ==
   some [⟨[(1, oref i256)], .objAlloc i256⟩, ⟨[(2, i256)], .objLoad i256 (v 1)⟩,
     ⟨[], .objStore i256 (v 1) (v 2)⟩]
--- The machine IR's reader knows none of them.
+-- The machine IR's reader knows none of them; the reader of `source_ir` reads them and keeps the
+-- type `objref<@p>`.
 #guard (errOf (Fe.Sonatina.Parse.parseModule (objMod "        v1.objref<@p> = obj.alloc @p;\n        evm_stop;\n"))).isSome
+#guard objStmtsWith Parse.parseModule "        v1.objref<@p> = obj.alloc @p;\n        evm_stop;\n" ==
+  some [⟨[(1, .objRef sps)], .objAlloc sps⟩]
 -- An operand that is not declared as an object reference, an undeclared one, an immediate, and the
 -- operand counts of the writer's forms are errors.
 #guard hasSub (objReadErr "        v1.*i256 = alloca i256;\n        v2.i256 = obj.load v1;\n        evm_stop;\n")
@@ -1817,6 +1832,18 @@ private def oref (t : Ty) : Ty := .ptr t
 #guard objOut apart ("        v1.objref<i256> = obj.alloc i256;\n        obj.store v1 6.i256;\n        v2.objref<@po> = obj.alloc @po;\n        v3.objref<objref<i256>> = obj.proj v2 0.i256;\n        obj.store v3 v1;\n        v4.objref<i256> = obj.load v3;\n        v5.i256 = obj.load v4;\n" ++ ret1 "v5") == "return [6]"
 -- Objects are blocks that never die, and distinct ones are distinct (`same` gives them one word).
 #guard objOut same ("        v1.objref<i256> = obj.alloc i256;\n        v2.objref<i256> = obj.alloc i256;\n        obj.store v1 1.i256;\n        obj.store v2 2.i256;\n        v3.i256 = obj.load v1;\n" ++ ret1 "v3") == "return [1]"
+-- An object reference crosses calls as an argument and as a result; a callee's `obj.store` through
+-- an argument is seen by the caller, a callee's object lives on in the caller (blocks never die).
+def objCall (body : String) : String := modText [tgt] [
+  "func private %get(v0.objref<i256>) -> i256 {\n    block0:\n        v1.i256 = obj.load v0;\n        return v1;\n}\n",
+  "func private %set(v0.objref<i256>) {\n    block0:\n        obj.store v0 5.i256;\n        return;\n}\n",
+  "func private %mk() -> objref<i256> {\n    block0:\n        v0.objref<i256> = obj.alloc i256;\n        obj.store v0 9.i256;\n        return v0;\n}\n",
+  prog body]
+#guard outcomeOf true apart (hobj (objCall ("        v1.objref<i256> = call %mk;\n        v2.i256 = call %get v1;\n" ++ ret1 "v2"))) == "return [9]"
+#guard outcomeOf true same (hobj (objCall ("        v1.objref<i256> = call %mk;\n        v2.i256 = call %get v1;\n" ++ ret1 "v2"))) == "return [9]"
+#guard outcomeOf true apart (hobj (objCall ("        v1.objref<i256> = obj.alloc i256;\n        call %set v1;\n        v2.i256 = obj.load v1;\n" ++ ret1 "v2"))) == "return [5]"
+-- ... and an argument not written is `ub` where the callee loads it.
+#guard outcomeOf true apart (hobj (objCall "        v1.objref<i256> = obj.alloc i256;\n        v2.i256 = call %get v1;\n        evm_stop;\n")) == "ub"
 -- A raw read of an unwritten cell is the fresh byte (R2, R3), a raw write writes it: the object
 -- instructions then read what the raw ones wrote (the design's raw access, O2 only constrains
 -- `obj.load`).
@@ -1836,10 +1863,10 @@ private def oref (t : Ty) : Ty := .ptr t
 #guard objOut apart ("        v1.objref<i256> = obj.alloc i256;\n        v2.objref<i256> = obj.alloc i256;\n        v3.i256 = ptr_to_int v1 i256;\n        v4.i256 = ptr_to_int v2 i256;\n        obj.store v1 6.i256;\n        evm_mcopy v4 v3 32.i256;\n        v5.i256 = obj.load v2;\n" ++ ret1 "v5") == "return [6]"
 -- `wfH` rejects each (no object instruction is in the dialect S4d's output has; an object reference
 -- is a pointer, `objref<T>` read as `*T`, so its declaration is not rejected).
-#guard reasons (objMod "        v1.objref<@p> = obj.alloc @p;\n        evm_stop;\n") == ["object"]
-#guard reasons (objMod "        v1.objref<@p> = obj.alloc @p;\n        v2.objref<i256> = obj.proj v1 1.i256;\n        v3.i256 = obj.load v2;\n        obj.store v2 4.i256;\n        evm_stop;\n") ==
+#guard objReasons "        v1.objref<@p> = obj.alloc @p;\n        evm_stop;\n" == ["object"]
+#guard objReasons "        v1.objref<@p> = obj.alloc @p;\n        v2.objref<i256> = obj.proj v1 1.i256;\n        v3.i256 = obj.load v2;\n        obj.store v2 4.i256;\n        evm_stop;\n" ==
   ["object", "object", "object", "object"]
-#guard reasons (objMod "        v1.objref<[i256; 3]> = obj.alloc [i256; 3];\n        v2.objref<i256> = obj.index v1 1.i256;\n        evm_stop;\n") ==
+#guard objReasons "        v1.objref<[i256; 3]> = obj.alloc [i256; 3];\n        v2.objref<i256> = obj.index v1 1.i256;\n        evm_stop;\n" ==
   ["object", "object"]
 
 /-! ### `obj.alloc` is not in the heap budget

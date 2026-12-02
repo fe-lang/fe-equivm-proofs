@@ -26,8 +26,8 @@ instructions of this dialect it has no constructor for.
   legalization (S7a) expands, which `wfH` rejects (the machine IR has none, so Slice 1 lowers none).
 - `obj.alloc`, `obj.proj`, `obj.index`, `obj.load` and `obj.store` (`HInst.objAlloc` …
   `HInst.objStore`): the objects of the IR before `ObjectLowerToMemory` (S4d).  An `objref<T>` is a
-  `Val.ptr` into an object block, and the reader reads the type `objref<T>` as `*T` (H has no type of
-  its own for it); `obj.proj`, `obj.index`, `obj.load` and `obj.store` carry the pointee type of their
+  `Val.ptr` into an object block, and the handover reader reads the type `objref<T>` as `*T` (H has no
+  type of its own for it); `obj.proj`, `obj.index`, `obj.load` and `obj.store` carry the pointee type of their
   object operand, which the reader fills in from the function's declarations first
   (`H/Parse.lean`).  `wfH` rejects the instructions.
 - `evm_return_code off len`, a terminal (E5, §3.6).

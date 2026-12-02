@@ -23,8 +23,8 @@ numbers, names and an enum's variants are read as the machine IR's reader reads 
 
 Each `gep` is given the type its base operand is declared with, from the function's parameters,
 phis and statement results; each `obj.proj`, `obj.index`, `obj.load` and `obj.store` the type its
-object operand points to (an operand not declared `objref<T>` is an error).  Then every `objref<T>`
-is read as `*T` (`eraseObj`): H has no type of its own for an object reference.
+object operand points to (an operand not declared `objref<T>` is an error).  The handover readers
+then read every `objref<T>` as `*T` (`eraseObj`): H has no type of its own for an object reference.
 
 `objectOfSidecar` reads the handover object of a sidecar's JSON: each section's `source_ir`, its
 entry function from the object declarations, and its symbol table.  The machine IR's reader
@@ -141,9 +141,11 @@ def annotate (params : List (Nat × Ty)) (blocks : List HBlock) : P (List HBlock
 
 /-- `objref<T>` as `*T`.  H has no type of its own for an object reference: a `Val.ptr` into an
     object block stands at pointer types (§3.2), and `ObjectLowerToMemory` lowers `objref<T>` to
-    `*T`.  So the reader reads the type as the pointer type wherever it can occur, after `annotate`
-    has used it to find what an object operand points to; the semantics (`Val.fitsIn`, `Ty.hType`,
-    `Val.zeroOf`, `State.loadTy`) is then that of pointers and needs no `objref` case. -/
+    `*T`.  So the handover readers (`parseHandoverModule`, `parseHandoverSnapshot`) read the type as
+    the pointer type wherever it can occur, after `annotate` has used it to find what an object
+    operand points to; the semantics (`Val.fitsIn`, `Ty.hType`, `Val.zeroOf`, `State.loadTy`) is then
+    that of pointers and needs no `objref` case.  The other readers (`source_ir`, snapshots of the
+    steps after S4d) keep the types as written: their struct tables still name `objref` fields. -/
 def eraseObj : Ty → Ty
   | .objRef t => .ptr (eraseObj t)
   | .ptr t => .ptr (eraseObj t)
@@ -187,7 +189,8 @@ def eraseModule (m : HModule) : HModule :=
     kept in no other way; globals are kept (`HModule.globals`); see `Fe.Sonatina.Parse.parseDecls`,
     whose rules for a name twice (here also a block of a function) and for a `snapshot` this
     reader keeps. -/
-def parseDecls (lines : List String) (snapshot := false) : P (HModule × Names) := do
+def parseDecls (lines : List String) (snapshot := false) (objects := false) :
+    P (HModule × Names) := do
   let (fixedLimit, lines) ← if snapshot then pure (none, lines) else Fe.Sonatina.Parse.header lines
   let mut structs : List (String × List Ty) := []
   let mut funcs : List HFunc := []
@@ -255,7 +258,8 @@ def parseDecls (lines : List String) (snapshot := false) : P (HModule × Names) 
   distinctNames "globals" (globals.map (·.1)) "a global"
   checkGlobals structs globals
   let kept := globals.reverse.map fun (name, ty, init) => ⟨name, ty, init⟩
-  return (eraseModule ⟨structs.reverse, funcs.reverse, fixedLimit, kept⟩,
+  let m : HModule := ⟨structs.reverse, funcs.reverse, fixedLimit, kept⟩
+  return (if objects then eraseModule m else m,
     ⟨globals.map (·.1), enums, used, globals.flatMap (structNames ·.2.1), payloads⟩)
 
 /-- A module from the lines of a section's `source_ir`. -/
@@ -268,6 +272,18 @@ def parseModule (text : String) : P HModule := parseLines (Fe.Sonatina.Parse.lin
     (`Fe.Sonatina.Parse.parseSnapshot`). -/
 def parseSnapshot (text : String) : P HModule := do
   let (m, _) ← parseDecls (Fe.Sonatina.Parse.lines text) (snapshot := true)
+  return m
+
+/-- A module from the text of the handover IR (the module Fe hands over, before any Sonatina step),
+    its functions, struct types and globals, with each `objref<T>` read as `*T` (`eraseObj`).  Not
+    the `object` declarations (`objectOfSidecar` reads them from `ir` separately). -/
+def parseHandoverModule (text : String) : P HModule :=
+  (·.1) <$> parseDecls (Fe.Sonatina.Parse.lines text) (objects := true)
+
+/-- The module of the text of a snapshot of the handover IR (one function), as `parseSnapshot`
+    reads it, with each `objref<T>` read as `*T` (`eraseObj`). -/
+def parseHandoverSnapshot (text : String) : P HModule := do
+  let (m, _) ← parseDecls (Fe.Sonatina.Parse.lines text) (snapshot := true) (objects := true)
   return m
 
 /-- A section's module from the text of its `source_ir`: the text starts with its target line

@@ -9,7 +9,8 @@ import Fe.Sonatina.Interp
   aggregate `agg fields` (a struct or array, V3).  A pointer stands at pointer, `objref` and
   `i256` types.  An `objref<T>` is a pointer into an object block (`obj.alloc`, `H/Inst.lean`) or the
   word `0` (`zero.objref<T>`, through which every access is `ub`): H has no type of its own for
-  it, the reader reads `objref<T>` as `*T` (`H/Parse.lean`), as `ObjectLowerToMemory` lowers it.
+  it, the handover reader reads `objref<T>` as `*T` (`H/Parse.lean`), as `ObjectLowerToMemory`
+  lowers it.
   The design's `enum`, `tag` and `cref` values belong to the dialects before S4d and S3 (§4.2);
   this dialect has none.  The aggregates are those of the IR before the memory
   legalization (`s3/agg`): `agg.make`, constant-index `extract_value`, aggregate `phi`, `mload`
