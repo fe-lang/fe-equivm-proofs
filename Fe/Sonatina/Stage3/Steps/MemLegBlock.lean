@@ -1,7 +1,7 @@
 import Fe.Sonatina.Stage3.Steps.MemLegBody
 
 /-!
-# Entering a block (`s3/memleg`)
+# Entering a block (`s3/memleg2a`)
 
 `slots_run`: the output's entry block starts by allocating the slots; each is a new block, unmapped
 and not frozen, so the world is unchanged.  `inv_entry`: the invariant at the start of the entry
@@ -93,15 +93,15 @@ end slots
 section blocks
 
 variable {structs : List (String × List Ty)} {decls : List (Nat × Ty)}
-  {D : List (Nat × Ty × List Operand)} {m : LegMap} {geps : List Nat}
+  {D : List (Nat × AggDef)} {m : LegMap} {geps lds : List Nat}
 
 /-- A block of the output is that of the input with the same id, and the entry block of the
     output is aligned as the first only if it is the head. -/
 theorem blks_find : ∀ {first : Bool} {bs' bs : List HBlock},
-    BlksSpec structs decls D m geps first bs' bs → ∀ {id : Nat} {ob : HBlock},
+    BlksSpec structs decls D m geps lds first bs' bs → ∀ {id : Nat} {ob : HBlock},
       bs'.find? (·.id == id) = some ob →
       ∃ (bb : HBlock) (fl : Bool), bs.find? (·.id == id) = some bb ∧
-        BlkSpec structs decls D m geps fl ob bb ∧ (fl = true → first = true ∧ bs'.head? = some ob) ∧
+        BlkSpec structs decls D m geps lds fl ob bb ∧ (fl = true → first = true ∧ bs'.head? = some ob) ∧
         (∀ e₀, bs'.head? = some e₀ → e₀.id = id → fl = first)
   | _, [], [], _, _, _, h => by simp at h
   | first, b' :: bs', b :: bs, ⟨hb, hr⟩, id, ob, h => by
@@ -123,9 +123,9 @@ theorem blks_find : ∀ {first : Bool} {bs' bs : List HBlock},
   | _, [], _ :: _, h, _, _, _ => h.elim
   | _, _ :: _, [], h, _, _, _ => h.elim
 
-theorem blks_head : ∀ {bs' bs : List HBlock}, BlksSpec structs decls D m geps true bs' bs →
+theorem blks_head : ∀ {bs' bs : List HBlock}, BlksSpec structs decls D m geps lds true bs' bs →
     ∀ {b' : HBlock}, bs'.head? = some b' →
-      ∃ b, bs.head? = some b ∧ BlkSpec structs decls D m geps true b' b ∧ b'.id = b.id
+      ∃ b, bs.head? = some b ∧ BlkSpec structs decls D m geps lds true b' b ∧ b'.id = b.id
   | [], [], _, _, h => by simp at h
   | b' :: bs', b :: bs, ⟨hb, _⟩, e', h => by
     simp only [List.head?_cons, Option.some.injEq] at h
@@ -137,28 +137,6 @@ theorem blks_head : ∀ {bs' bs : List HBlock}, BlksSpec structs decls D m geps 
 end blocks
 
 /-! ## Facts about the input -/
-
-theorem find?_of_nodup_mem {α : Type} (g : α → Nat) :
-    ∀ {l : List α}, (l.map g).Nodup → ∀ {x : α}, x ∈ l → l.find? (fun y => g y == g x) = some x
-  | [], _, _, hx => by simp at hx
-  | y :: l, hnd, x, hx => by
-    obtain ⟨hy, hl⟩ := List.nodup_cons.mp hnd
-    simp only [List.find?_cons]
-    rcases List.mem_cons.mp hx with rfl | hx
-    · simp
-    · have hne : g y ≠ g x := fun h => hy (List.mem_map.mpr ⟨x, hx, h.symm⟩)
-      have : (g y == g x) = false := by simpa using hne
-      rw [this]
-      exact find?_of_nodup_mem g hl hx
-
-theorem aggTable_stmtAt {f : HFunc} (hP : hPre f = true) {a : Nat} {T : Ty} {os : List Operand}
-    (h : (aggTable f).lookup a = some (T, os)) : ∃ ba ka, StmtAt f.skel ba ka a := by
-  obtain ⟨blk, hblk, k, hk⟩ := aggTable_mem (Steps.mem_of_lookup h)
-  refine ⟨blk.id, k, blk.skel, ⟨[(a, T)], (HInst.aggMake T (os.map AggArg.op)).skel⟩, ?_, ?_,
-    by simp⟩
-  · exact find?_of_nodup_mem (fun b : Block => b.id) (hPre_ids hP)
-      (x := blk.skel) (List.mem_map_of_mem hblk)
-  · simp [H.HBlock.skel, hk]
 
 /-- What entering a block binds: the phis' results only. -/
 theorem enter_get {structs : List (String × List Ty)} {e e₁ : HEnv} {prev : Option Nat}
@@ -178,11 +156,11 @@ theorem enter_get {structs : List (String × List Ty)} {e e₁ : HEnv} {prev : O
 section enter
 
 variable {c : H.Ctx} {I : ExecutionEnv} {structs : List (String × List Ty)} {f f' : HFunc}
-  {m : LegMap} {geps : List Nat}
+  {m : LegMap} {geps lds : List Nat}
 
 /-- Entering the output's block and the input's: the environments are related, and differ from
     the earlier ones at the phis' results only. -/
-theorem enter_rel (G : Spec structs f f' m geps) {prev : Option Nat} {blk ob : HBlock}
+theorem enter_rel (G : Spec structs f f' m geps lds) {prev : Option Nat} {blk ob : HBlock}
     (hbm : blk ∈ f.blocks) (hph : ob.phis = blk.phis.map (mapPhi (renOp (S11a.renId m.ren))))
     (hdst' : ∀ φ ∈ ob.phis, φ.dst ∈ f'.ids) {w : InjW} {e' e : HEnv}
     (henv : EnvM f.ids (S11a.renId m.ren) w.inj e' e) {e₁' : HEnv}
@@ -208,10 +186,10 @@ theorem enter_rel (G : Spec structs f f' m geps) {prev : Option Nat} {blk ob : H
     fun x hx => enter_get hen' x (by rw [hphd]; exact hx), enter_get hen₁, hphK⟩
 
 /-- The entry block, after the slots: no `agg.make` result is in scope. -/
-theorem inv_entry (G : Spec structs f f' m geps) {b : Nat} {blk ob : HBlock}
+theorem inv_entry (G : Spec structs f f' m geps lds) {b : Nat} {blk ob : HBlock}
     (hb : f.block? b = some blk) (hph : ob.phis = blk.phis.map (mapPhi (renOp (S11a.renId m.ren))))
     (hdst' : ∀ φ ∈ ob.phis, φ.dst ∈ f'.ids) {w : InjW} {e' e : HEnv} {st' st : H.State}
-    (henv : EnvM f.ids (S11a.renId m.ren) w.inj e' e) (hna : NoAgg ((aggTable f).map (·.1)) e')
+    (henv : EnvM f.ids (S11a.renId m.ren) w.inj e' e) (hna : NoAgg ((aggDefs f).map (·.1)) e')
     (hbinv : BlockInv f c.structs e none b) (hstw : StRelW w st' st) {e₁' : HEnv}
     (hen : (HLang c I).enter e' none ob = some e₁') :
     ∃ e₁, (HLang c I).enter e none blk = some e₁ ∧
@@ -224,8 +202,8 @@ theorem inv_entry (G : Spec structs f f' m geps) {b : Nat} {blk ob : HBlock}
   refine ⟨e₁, hen₁, fun {C' rest o'} h => ?_⟩
   have hpt := point_zero G.hP hbinv hb hen₁
   have hnd : (m.slots.map (·.1)).Nodup :=
-    (List.nodup_append.mp (List.nodup_append.mp G.new_nodup).1).1
-  have hna₁ : NoAgg ((aggTable f).map (·.1)) e₁' := fun a ha => by
+    (List.nodup_append.mp (List.nodup_append.mp (List.nodup_append.mp G.new_nodup).1).1).1
+  have hna₁ : NoAgg ((aggDefs f).map (·.1)) e₁' := fun a ha => by
     rw [hfr' a (fun hx => G.repK a (List.mem_append_left _ ha) (hphK a hx).2)]
     exact hna a ha
   obtain ⟨e₂', st₂', hrest, hs₂, hfr, -, -, hok⟩ :=
@@ -233,15 +211,15 @@ theorem inv_entry (G : Spec structs f f' m geps) {b : Nat} {blk ob : HBlock}
   have hroot : f.dom.idom.find? b = none := hbinv.2.2
   refine ⟨e₂', st₂', hrest, hs₂, envM_frame (fun x hx k hk => G.ren_ne_slot hk hx) hfr henv₁,
     noAgg_frame (fun x hx => G.slot_notK hx) hfr hna₁, hpt, hok, ?_, ?_, hbinv.reach⟩
-  · intro a T os hlk hdom
-    obtain ⟨ba, ka, hSa⟩ := aggTable_stmtAt G.hP hlk
+  · intro a d hlk hdom
+    obtain ⟨ba, ka, hSa⟩ := aggDefs_stmtAt G.hP hlk
     exact absurd hdom (no_domAt_entry (uniqueDefs_of G.hP) hroot hSa)
-  · intro a T os sl hlk hso hdom
-    obtain ⟨ba, ka, hSa⟩ := aggTable_stmtAt G.hP hlk
+  · intro a d sl hlk hso hdom
+    obtain ⟨ba, ka, hSa⟩ := aggDefs_stmtAt G.hP hlk
     exact absurd hdom (no_domAt_entry (uniqueDefs_of G.hP) hroot hSa)
 
 /-- A block entered from a block whose end the invariant holds at. -/
-theorem inv_enter (G : Spec structs f f' m geps) {pb b : Nat} {pblk blk ob : HBlock}
+theorem inv_enter (G : Spec structs f f' m geps lds) {pb b : Nat} {pblk blk ob : HBlock}
     (hpb : f.block? pb = some pblk) (hb : f.block? b = some blk) (hd : b ∈ pblk.term.succs)
     (hph : ob.phis = blk.phis.map (mapPhi (renOp (S11a.renId m.ren))))
     (hdst' : ∀ φ ∈ ob.phis, φ.dst ∈ f'.ids) {w : InjW} {e' e : HEnv} {st' st : H.State}
@@ -254,17 +232,17 @@ theorem inv_enter (G : Spec structs f f' m geps) {pb b : Nat} {pblk blk ob : HBl
   refine ⟨e₁, hen₁, ?_⟩
   have hbinv := blockInv_of_point G.hP hpb hinv.reach hinv.pt hd
   have hpt := point_zero G.hP hbinv hb hen₁
-  have hnotD : ∀ a ∈ (aggTable f).map (·.1), a ∉ blk.phis.map (·.dst) := fun a ha hx =>
+  have hnotD : ∀ a ∈ (aggDefs f).map (·.1), a ∉ blk.phis.map (·.dst) := fun a ha hx =>
     G.repK a (List.mem_append_left _ ha) (hphK a hx).2
   have hnotS : ∀ p ∈ m.slots, p.1 ∉ blk.phis.map (·.dst) := fun p hp hx =>
     G.slot_notK (List.mem_map_of_mem (f := (·.1)) hp) (hphK p.1 hx).1
   have hpb' : f.skel.block? pb = some pblk.skel := by rw [skel_block?, hpb]; rfl
   have hbs : f.skel.block? b = some blk.skel := by rw [skel_block?, hb]; rfl
   obtain ⟨e₀, hroot, hre⟩ := root_anc G.hP hb hbinv.reach
-  have hkey : ∀ a T os, (aggTable f).lookup a = some (T, os) → DomAt f.skel f.dom b 0 a →
+  have hkey : ∀ a d, (aggDefs f).lookup a = some d → DomAt f.skel f.dom b 0 a →
       DomAt f.skel f.dom pb pblk.body.length a ∧ a ∉ blk.phis.map (·.dst) := by
-    intro a T os hlk hdom
-    obtain ⟨ba₀, ka₀, hSa₀⟩ := aggTable_stmtAt G.hP hlk
+    intro a d hlk hdom
+    obtain ⟨ba₀, ka₀, hSa₀⟩ := aggDefs_stmtAt G.hP hlk
     refine ⟨?_, fun hm => ?_⟩
     · have := domAt_edge hU (hPre_valid G.hP) hinv.reach (edge_skel.mpr ⟨pblk, hpb, hd⟩) hpb'
         hSa₀ hdom
@@ -277,31 +255,37 @@ theorem inv_enter (G : Spec structs f f' m geps) {pb b : Nat} {pblk blk ob : HBl
     rw [hfr' a (hnotD a ha)]
     exact hinv.noAgg a ha
   · exact slots_frame hinv.slots (fun p hp => hfr' p.1 (hnotS p hp)) fun _ _ h₂ => ⟨_, h₂, rfl, rfl⟩
-  · intro a T os hlk hdom
-    obtain ⟨hdom', haphi⟩ := hkey a T os hlk hdom
-    obtain ⟨vs, ba, ka, hea, hvs, hfit, hSa, hopsd⟩ := hinv.virt a T os hlk hdom'
-    refine ⟨vs, ba, ka, by rw [hg a haphi]; exact hea, ?_, hfit, hSa, hopsd⟩
-    have hag : ∀ o ∈ os, ∀ x ∈ o.ids, e₁[x]? = e[x]? := by
-      intro o ho x hx
-      apply hg x
-      intro hxm
-      have hxo : o = .var x := by
-        cases o with
-        | var y =>
-          have : x = y := by simpa [Operand.ids] using hx
-          rw [this]
-        | imm bb nn => simp [Operand.ids] at hx
-      exact no_clobber_phi hU hroot hre hbs hxm hSa hdom (hopsd o ho x hxo)
-    rw [mapM_evalOp_agree hag]
-    exact hvs
-  · intro a T os sl hlk hso hdom
-    obtain ⟨hdom', haphi⟩ := hkey a T os hlk hdom
-    obtain ⟨b₀, vs', vs, hep, hea, hrel, hcells⟩ := hinv.cont a T os sl hlk hso hdom'
-    obtain ⟨T₃, os₃, -, hsT⟩ := G.slotOf_slots (a, sl) (Steps.mem_of_lookup hso)
+  · intro a d hlk hdom
+    obtain ⟨hdom', haphi⟩ := hkey a d hlk hdom
+    have hv := hinv.virt a d hlk hdom'
+    cases d with
+    | make T args =>
+      obtain ⟨vs, ba, ka, hea, hvs, hfit, hSa, hopsd⟩ := hv
+      refine ⟨vs, ba, ka, by rw [hg a haphi]; exact hea, ?_, hfit, hSa, hopsd⟩
+      have hag : ∀ o ∈ args.filterMap AggArg.operand?, ∀ x ∈ o.ids, e₁[x]? = e[x]? := by
+        intro o ho x hx
+        apply hg x
+        intro hxm
+        have hxo : o = .var x := by
+          cases o with
+          | var y =>
+            have : x = y := by simpa [Operand.ids] using hx
+            rw [this]
+          | imm bb nn => simp [Operand.ids] at hx
+        exact no_clobber_phi hU hroot hre hbs hxm hSa hdom (hopsd o ho x hxo)
+      rw [mapM_evalAggArg_agree hag]
+      exact hvs
+    | ext T s' j' =>
+      obtain ⟨vs, ba, ka, hea, hfit, hSa⟩ := hv
+      exact ⟨vs, ba, ka, by rw [hg a haphi]; exact hea, hfit, hSa⟩
+  · intro a d sl hlk hso hdom
+    obtain ⟨hdom', haphi⟩ := hkey a d hlk hdom
+    obtain ⟨b₀, us', v, hep, hea, hrel, hcells⟩ := hinv.cont a d sl hlk hso hdom'
+    obtain ⟨d₃, -, hsT⟩ := G.slotOf_slots (a, sl) (Steps.mem_of_lookup hso)
     have hslS : sl ∈ m.slots.map (·.1) :=
       List.mem_map_of_mem (f := (·.1)) (Steps.mem_of_lookup hsT)
     have hsph : sl ∉ blk.phis.map (·.dst) := fun hx => G.slot_notK hslS (hphK sl hx).1
-    exact ⟨b₀, vs', vs, by rw [hfr' sl hsph]; exact hep, by rw [hg a haphi]; exact hea, hrel,
+    exact ⟨b₀, us', v, by rw [hfr' sl hsph]; exact hep, by rw [hg a haphi]; exact hea, hrel,
       hcells⟩
 
 end enter
