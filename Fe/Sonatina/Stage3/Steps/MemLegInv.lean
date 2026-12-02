@@ -180,6 +180,9 @@ structure Inv (c : H.Ctx) (f : HFunc) (m : LegMap) (w : InjW) (b k : Nat) (e' e 
   snap : ∀ r T addr pairs, (aggDefs f).lookup r = some (.load T addr) →
     m.snaps.lookup r = some pairs → DomAt f.skel f.dom b k r → SnapAt w e' e r pairs
   reach : (f.dom.reach.find? b).isSome = true
+  /-- The tree ancestors of the block are reachable too, so what they define is in scope as the
+      checked strict SSA says. -/
+  anc : ∀ d, f.dom.Anc d b → (f.dom.reach.find? d).isSome = true
 
 /-! ## Facts about the function -/
 
@@ -429,7 +432,7 @@ theorem inv_next {structs : List (String × List Ty)} {c : H.Ctx} {f f' : HFunc}
         | imm bb nn => simp [Operand.ids] at hx
       exact no_clobber_stmt hU hroot hre hSa (stmtAt_of_hblock hb hs hxB) hdom
         (hopsd o ho x hxo)
-  refine ⟨stw, env, ?_, noAgg, pt, slots, ?_, ?_, ?_, hinv.reach⟩
+  refine ⟨stw, env, ?_, noAgg, pt, slots, ?_, ?_, ?_, hinv.reach, hinv.anc⟩
   · intro x l hl hdom v' hv'
     rcases domAt_succ hbs hss hdom with hd | hn
     · have hxB : x ∉ s.dsts.map (·.1) := fun hm =>
