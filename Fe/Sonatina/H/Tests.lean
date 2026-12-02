@@ -1275,7 +1275,9 @@ of the first two. -/
 
 /-- A module with a few struct types and one function that runs `body` (and stops). -/
 def aggMod (body : String) : String :=
-  modText [tgt, "type @p = {i256, i256};", "type @e = {};", "type @q = {@p, i256};"] [prog body]
+  modText [tgt, "type @p = {i256, i256};", "type @e = {};", "type @q = {@p, i256};",
+    "type @pp = {*i256, i256};", "type @zp = {@pp, i256};", "type @n = {i8, i256};",
+    "type @a3 = {[i256; 3], i256};"] [prog body]
 
 /-- The statements of the module's first function, if the H reader reads it. -/
 def aggStmts (body : String) : Option (List HStmt) :=
@@ -1352,6 +1354,110 @@ private def se : Ty := .struct "e"
 #guard hasSub (errOf (Parse.parseSectionModule (modText [tgt] [prog "        v1.@z = agg.make @z;\n        evm_stop;\n"])))
   "a function names @z, which is not a struct of the text"
 #guard (errOf (Parse.parseSectionModule (aggMod "        v1.@e = agg.make @e;\n        evm_stop;\n"))).isNone
+
+/-! ### Running aggregates
+
+`agg.make`, `extract_value`, an aggregate `phi`, `mload` and `mstore` on the struct and array types
+of `aggMod`, each under both oracles where the result does not depend on the address words. -/
+
+/-- The outcome of running the module `aggMod body`, entered at `%main`. -/
+def aggOut (o : Oracle) (body : String) : String := outcome o (aggMod body)
+
+-- A struct: its fields in order; a nested struct; an array.
+#guard aggOut apart ("        v1.@p = agg.make @p 7.i256 9.i256;\n        v2.i256 = extract_value v1 1.i256;\n" ++ ret1 "v2") == "return [9]"
+#guard aggOut same ("        v1.@p = agg.make @p 7.i256 9.i256;\n        v2.i256 = extract_value v1 0.i256;\n" ++ ret1 "v2") == "return [7]"
+#guard aggOut apart ("        v1.@p = agg.make @p 1.i256 2.i256;\n        v2.@q = agg.make @q v1 3.i256;\n        v3.@p = extract_value v2 0.i256;\n        v4.i256 = extract_value v3 1.i256;\n" ++ ret1 "v4") == "return [2]"
+#guard aggOut apart ("        v1.[i256; 3] = agg.make [i256; 3] 4.i256 5.i256 6.i256;\n        v2.i256 = extract_value v1 2.i256;\n" ++ ret1 "v2") == "return [6]"
+-- The empty struct has no fields and no bytes: it is stored and loaded at an integer address
+-- without `ub`.
+#guard aggOut apart "        v1.@e = agg.make @e;\n        v2.*@e = alloca @e;\n        mstore v2 v1 @e;\n        v3.@e = mload v2 @e;\n        evm_stop;\n" == "return []"
+#guard aggOut apart "        v1.@e = agg.make @e;\n        mstore 0.i256 v1 @e;\n        v3.@e = mload 0.i256 @e;\n        evm_stop;\n" == "return []"
+-- `zero.T` fields are zeros, also under a pointer leaf (an integer, so an access through it is `ub`).
+#guard aggOut apart ("        v1.@q = agg.make @q zero.@p 3.i256;\n        v2.@p = extract_value v1 0.i256;\n        v3.i256 = extract_value v2 1.i256;\n" ++ ret1 "v3") == "return [0]"
+#guard aggOut apart ("        v1.[i256; 2] = agg.make [i256; 2] 5.i256 6.i256;\n        v2.@q = agg.make @q zero.@p 3.i256;\n        v3.i256 = extract_value v2 1.i256;\n" ++ ret1 "v3") == "return [3]"
+#guard aggOut apart "        v1.@zp = agg.make @zp zero.@pp 1.i256;\n        v2.@pp = extract_value v1 0.i256;\n        v3.*i256 = extract_value v2 0.i256;\n        v4.i256 = mload v3 i256;\n        evm_stop;\n" == "ub"
+-- A scalar `extract_value` of a field, an aggregate one of a field, and a field of a loaded aggregate.
+#guard aggOut apart ("        v1.*@p = alloca @p;\n        v2.@p = agg.make @p 5.i256 6.i256;\n        mstore v1 v2 @p;\n        v3.@p = mload v1 @p;\n        v4.i256 = extract_value v3 1.i256;\n" ++ ret1 "v4") == "return [6]"
+-- An aggregate `phi`.
+def aggPhi : String :=
+  "func private %main() {\n    block0:\n        v1.@p = agg.make @p 1.i256 2.i256;\n        jump block1;\n    block1:\n        v2.@p = phi (v1 block0);\n        v3.i256 = extract_value v2 1.i256;\n" ++ ret1 "v3" ++ "}\n"
+#guard outcome apart (modText [tgt, "type @p = {i256, i256};"] [aggPhi]) == "return [2]"
+def aggPhi2 : String :=
+  "func private %main() {\n    block0:\n        v1.@p = agg.make @p 1.i256 2.i256;\n        v2.@p = agg.make @p 3.i256 4.i256;\n        br 1.i1 block1 block2;\n    block1:\n        jump block3;\n    block2:\n        jump block3;\n    block3:\n        v4.@p = phi (v1 block1) (v2 block2);\n        v5.i256 = extract_value v4 0.i256;\n" ++ ret1 "v5" ++ "}\n"
+#guard outcome apart (modText [tgt, "type @p = {i256, i256};"] [aggPhi2]) == "return [1]"
+-- The layout: a struct's fields one word each in order; a nested struct inline; an array's elements.
+#guard aggOut apart ("        v1.*@p = alloca @p;\n        v2.@p = agg.make @p 5.i256 6.i256;\n        mstore v1 v2 @p;\n        v3.*i256 = gep v1 0.i256 1.i256;\n        v4.i256 = mload v3 i256;\n" ++ ret1 "v4") == "return [6]"
+#guard aggOut apart ("        v1.*@q = alloca @q;\n        v2.@p = agg.make @p 1.i256 2.i256;\n        v3.@q = agg.make @q v2 3.i256;\n        mstore v1 v3 @q;\n        v4.*i256 = gep v1 0.i256 1.i256;\n        v5.i256 = mload v4 i256;\n" ++ ret1 "v5") == "return [3]"
+#guard aggOut apart ("        v1.*@q = alloca @q;\n        v2.@p = agg.make @p 1.i256 2.i256;\n        v3.@q = agg.make @q v2 3.i256;\n        mstore v1 v3 @q;\n        v4.*i256 = gep v1 0.i256 0.i256 1.i256;\n        v5.i256 = mload v4 i256;\n" ++ ret1 "v5") == "return [2]"
+#guard aggOut apart ("        v1.*@a3 = alloca @a3;\n        v2.[i256; 3] = agg.make [i256; 3] 7.i256 8.i256 9.i256;\n        v3.@a3 = agg.make @a3 v2 10.i256;\n        mstore v1 v3 @a3;\n        v4.*i256 = gep v1 0.i256 0.i256 2.i256;\n        v5.i256 = mload v4 i256;\n" ++ ret1 "v5") == "return [9]"
+-- Leaves written one by one are read as an aggregate.
+#guard aggOut apart ("        v1.*@p = alloca @p;\n        mstore v1 5.i256 i256;\n        v2.*i256 = gep v1 0.i256 1.i256;\n        mstore v2 6.i256 i256;\n        v3.@p = mload v1 @p;\n        v4.i256 = extract_value v3 1.i256;\n" ++ ret1 "v4") == "return [6]"
+-- Fresh bytes load as an aggregate, leaf by leaf (R2).
+#guard aggOut apart ("        v1.*@p = alloca @p;\n        v2.@p = mload v1 @p;\n        v3.i256 = extract_value v2 1.i256;\n        v4.i256 = and v3 255.i256;\n" ++ ret1 "v4") == "return [171]"
+-- A pointer field keeps its origin through an aggregate store and load (E3, §3.4).
+#guard aggOut apart ("        v1.*i256 = alloca i256;\n        mstore v1 9.i256 i256;\n        v2.@pp = agg.make @pp v1 4.i256;\n        v3.*@pp = alloca @pp;\n        mstore v3 v2 @pp;\n        v4.@pp = mload v3 @pp;\n        v5.*i256 = extract_value v4 0.i256;\n        v6.i256 = mload v5 i256;\n" ++ ret1 "v6") == "return [9]"
+#guard aggOut same ("        v1.*i256 = alloca i256;\n        mstore v1 9.i256 i256;\n        v2.@pp = agg.make @pp v1 4.i256;\n        v3.*@pp = alloca @pp;\n        mstore v3 v2 @pp;\n        v4.@pp = mload v3 @pp;\n        v5.*i256 = extract_value v4 0.i256;\n        v6.i256 = mload v5 i256;\n" ++ ret1 "v6") == "return [9]"
+-- Out of bounds, and through an integer address, an aggregate access is `ub` (U1a, U1b).
+#guard aggOut apart "        v1.*i256 = alloca i256;\n        v2.@p = mload v1 @p;\n        evm_stop;\n" == "ub"
+#guard aggOut apart "        v1.*i256 = alloca i256;\n        v2.@p = agg.make @p 1.i256 2.i256;\n        mstore v1 v2 @p;\n        evm_stop;\n" == "ub"
+#guard aggOut apart "        v2.@p = mload 0.i256 @p;\n        evm_stop;\n" == "ub"
+#guard aggOut same "        v1.*@p = alloca @p;\n        v2.*i256 = gep v1 0.i256 1.i256;\n        v3.@p = mload v2 @p;\n        evm_stop;\n" == "ub"
+-- A narrow leaf with high bits set is `ub`, as the scalar load of it is (U2b).
+#guard aggOut apart "        v1.*@n = alloca @n;\n        mstore v1 256.i256 i256;\n        v2.@n = mload v1 @n;\n        evm_stop;\n" == "ub"
+#guard aggOut apart "        v1.*@n = alloca @n;\n        mstore v1 255.i256 i256;\n        v2.@n = mload v1 @n;\n        evm_stop;\n" == "return []"
+#guard aggOut apart ("        v1.*@n = alloca @n;\n        v2.@n = agg.make @n 100.i8 77.i256;\n        mstore v1 v2 @n;\n        v3.@n = mload v1 @n;\n        v4.i256 = extract_value v3 1.i256;\n" ++ ret1 "v4") == "return [77]"
+-- What stays stuck.
+def isStuck (o : String) : Bool := o.startsWith "stuck"
+/-- The body reads, and its run is stuck: not a reader error that leaves nothing to run. -/
+def stuckAgg (body : String) : Bool := (aggErr body).isNone && isStuck (aggOut apart body)
+-- `agg.make` of a field count that does not fit, of a scalar type, of operands of the wrong type, of
+-- a type with a field no value has (`unit`), or of a `zero.` of the wrong type.
+#guard stuckAgg "        v1.@p = agg.make @p 1.i256;\n        evm_stop;\n"
+#guard stuckAgg "        v1.@p = agg.make @p 1.i256 2.i256 3.i256;\n        evm_stop;\n"
+#guard stuckAgg "        v1.i256 = agg.make i256 1.i256;\n        evm_stop;\n"
+#guard stuckAgg "        v1.@p = agg.make @p 1.i256 2.i8;\n        evm_stop;\n"
+#guard stuckAgg "        v1.@q = agg.make @q 1.i256 2.i256;\n        evm_stop;\n"
+#guard stuckAgg "        v1.@q = agg.make @q zero.@e 2.i256;\n        evm_stop;\n"
+#guard stuckAgg "        v1.@e = agg.make @p 1.i256 2.i256;\n        evm_stop;\n"
+-- `extract_value` past the fields, of a scalar, with a value index.
+#guard stuckAgg "        v1.@p = agg.make @p 1.i256 2.i256;\n        v2.i256 = extract_value v1 2.i256;\n        evm_stop;\n"
+#guard stuckAgg "        v2.i256 = extract_value 1.i256 0.i256;\n        evm_stop;\n"
+#guard stuckAgg "        v1.@p = agg.make @p 1.i256 2.i256;\n        v2.i256 = extract_value v1 0.i256;\n        v3.i256 = extract_value v1 v2;\n        evm_stop;\n"
+-- A scalar instruction or terminator given an aggregate.
+#guard stuckAgg "        v1.@p = agg.make @p 1.i256 2.i256;\n        v2.i256 = add v1 v1;\n        evm_stop;\n"
+#guard stuckAgg "        v1.@p = agg.make @p 1.i256 2.i256;\n        v2.i1 = is_zero v1;\n        evm_stop;\n"
+#guard stuckAgg "        v1.@p = agg.make @p 1.i256 2.i256;\n        v2.i256 = evm_sload v1;\n        evm_stop;\n"
+#guard stuckAgg "        v1.@p = agg.make @p 1.i256 2.i256;\n        v2.i256 = evm_keccak256_words v1;\n        evm_stop;\n"
+#guard stuckAgg "        v1.@p = agg.make @p 1.i256 2.i256;\n        v2.i256 = black_box v1;\n        evm_stop;\n"
+#guard stuckAgg "        v1.@p = agg.make @p 1.i256 2.i256;\n        v2.i256 = mload v1 i256;\n        evm_stop;\n"
+#guard stuckAgg "        v1.@p = agg.make @p 1.i256 2.i256;\n        v3.*i256 = alloca i256;\n        mstore v3 v1 i256;\n        evm_stop;\n"
+#guard stuckAgg "        v1.@p = agg.make @p 1.i256 2.i256;\n        br v1 block0 block0;\n"
+#guard stuckAgg "        v1.@p = agg.make @p 1.i256 2.i256;\n        evm_return v1 1.i256;\n"
+#guard stuckAgg "        v1.@p = agg.make @p 1.i256 2.i256;\n        evm_revert 0.i256 v1;\n"
+-- An aggregate is not returned (a callee's `return` of one is stuck).
+def retAggMod : String := modText [tgt, "type @p = {i256, i256};"] [
+  "func private %f() -> @p {\n    block0:\n        v1.@p = agg.make @p 1.i256 2.i256;\n        return v1;\n}\n",
+  "func private %main() {\n    block0:\n        v2.@p = call %f;\n        evm_stop;\n}\n"]
+#guard (errOf (Parse.parseModule retAggMod)).isNone && isStuck (outcome apart retAggMod)
+-- A store of a scalar to an aggregate type, or of an aggregate of another type; a load of a type
+-- that is not one of H's values.
+#guard stuckAgg "        v1.*@p = alloca @p;\n        mstore v1 1.i256 @p;\n        evm_stop;\n"
+#guard stuckAgg "        v1.*@p = alloca @p;\n        v2.@e = agg.make @e;\n        mstore v1 v2 @p;\n        evm_stop;\n"
+#guard stuckAgg "        v1.*@p = alloca @p;\n        v2.unit = mload v1 unit;\n        evm_stop;\n"
+#guard stuckAgg "        v1.*@p = alloca @p;\n        v2.@zz = mload v1 @zz;\n        evm_stop;\n"
+-- Aggregate values are exactly equal as values: a kernel test of the hand-written `DecidableEq`.
+example : H.Val.agg [.int 1 0, .agg [.ptr 2 3], .agg []] = .agg [.int 1 0, .agg [.ptr 2 3], .agg []] := by
+  decide +kernel
+example : H.Val.agg [.int 1 0, .agg [.ptr 2 3]] ≠ .agg [.int 1 0, .agg [.ptr 2 4]] := by decide +kernel
+example : H.Val.agg [.int 1 0] ≠ .agg [.int 1 0, .agg []] := by decide +kernel
+example : H.Val.agg [] ≠ .int 0 0 := by decide +kernel
+-- `fitsIn` and `zeroOf` in the kernel.
+example : (H.Val.agg [.int 256 1, .agg [.int 256 2, .int 256 3]]).fitsIn
+    [("p", [i256, i256]), ("q", [.struct "p", i256])] (.struct "q") = false := by decide +kernel
+example : (H.Val.agg [.agg [.int 256 2, .int 256 3], .int 256 1]).fitsIn
+    [("p", [i256, i256]), ("q", [.struct "p", i256])] (.struct "q") = true := by decide +kernel
+example : H.Val.zeroOf [("p", [i256, i256]), ("q", [.struct "p", .ptr i256])] 64 (.struct "q") =
+    some (.agg [.agg [.int 256 0, .int 256 0], .int 256 0]) := by decide +kernel
 
 /-! ### `wfH` rejects aggregates
 

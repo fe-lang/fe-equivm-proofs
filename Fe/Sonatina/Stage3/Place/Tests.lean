@@ -1061,4 +1061,42 @@ func private %main() {
 #guard rule (run (rws.replace "        evm_revert_word" "        v1.*i256 = evm_malloc 64.i256;\n        mstore v1 7.i256 i256;\n        evm_revert_word")
   (rwm.replace "        evm_mstore 0" "        evm_mstore 512.i256 7.i256;\n        evm_mstore 0") r8) == "accepted"
 
+/-! ### Aggregates
+
+H reads aggregates (`agg.make`, constant `extract_value`, aggregate `phi`, `mload` and `mstore`), but
+Slice 1 certifies scalar H only.  The statement matcher `Lower.stmt` has no pattern for an aggregate
+statement: whatever machine statements follow, it matches none, while the scalar `mload` and
+`mstore` it matches with the same machine statements are accepted. -/
+
+/-- A function of one struct `@p` of two words, values `v1` a pointer to it and `v2` a `@p`. -/
+def aggCtx : FCtx where
+  prec := rec1 160 []
+  frec := fr "main"
+  src := { (default : HModule) with structs := [("p", [.int 256, .int 256])] }
+  symbols := []
+  decls := (Steps.NatMap.empty.insert 1 (.ptr (.struct "p"))).insert 2 (.struct "p")
+  bm := Steps.NatMap.empty
+  mf := default
+
+def aggVm : VM := (Steps.NatMap.empty.insert 1 (.imm 256 160)).insert 2 (.imm 256 160)
+
+/-- The machine statements a legalization could give an `mload` or an `mstore`. -/
+def aggMs : List Stmt :=
+  [⟨[(10, .int 256)], .evm .mload [.imm 256 160]⟩, ⟨[], .evm .mstore [.imm 256 160, .imm 256 7]⟩]
+
+def aggMatches (s : HStmt) : Bool := (stmt aggCtx false aggVm s 0 aggMs none).isSome
+
+-- The scalar `mload` of a word is matched: the machine statement is consumed.
+#guard aggMatches ⟨[(3, .int 256)], .base (.mload (.var 1) (.int 256))⟩
+-- `agg.make`, with operands or a `zero.` field, with no fields; constant `extract_value`.
+#guard !aggMatches ⟨[(3, .struct "p")], .aggMake (.struct "p") [.op (.imm 256 1), .op (.imm 256 2)]⟩
+#guard !aggMatches ⟨[(3, .struct "p")], .aggMake (.struct "p") [.zero (.struct "p"), .op (.imm 256 2)]⟩
+#guard !aggMatches ⟨[(3, .struct "e")], .aggMake (.struct "e") []⟩
+#guard !aggMatches ⟨[(3, .int 256)], .extractConst (.var 2) 1⟩
+#guard !aggMatches ⟨[(3, .struct "p")], .extractConst (.var 2) 0⟩
+-- An aggregate `mload` and `mstore`, which the same machine statements would give a word access.
+#guard !aggMatches ⟨[(3, .struct "p")], .base (.mload (.var 1) (.struct "p"))⟩
+#guard !aggMatches ⟨[], .base (.mstore (.var 1) (.var 2) (.struct "p"))⟩
+#guard !aggMatches ⟨[], .base (.mstore (.var 1) (.imm 256 7) (.struct "p"))⟩
+
 end Fe.Sonatina.Stage3.Place.Tests
