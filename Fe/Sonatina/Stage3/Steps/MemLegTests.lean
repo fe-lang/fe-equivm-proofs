@@ -556,8 +556,9 @@ func private %f(v0.i256) -> i256 {
         return v0;
 }
 "
--- an aggregate `mload`
-#guard rejects "a statement differs" p2 "
+-- an aggregate `mload` with no loads of its own (tier 2b: its demanded leaves are none, and the
+-- output keeps the `mload`)
+#guard rejects "statements differ" p2 "
 func private %f(v0.*@p) -> i256 {
     block0:
         v1.@p = mload v0 @p;
@@ -1007,7 +1008,9 @@ func private %f(v0.i256, v9.*@out) -> i256 {
 #guard rejects "the stores of an mstore differ" nestStoreTypes nestStorePre
   (replaceOnce nestStorePost "v4.*i256 = gep v9 0.i64 1.i64;" "v4.*i256 = gep v9 0.i64 0.i64 0.i64;")
 
-#guard rejects "a statement differs" nestStoreTypes "
+-- tier 2b: the `mload` of the nested type, the extracts through the inner aggregate: nothing is
+-- emitted for them, the scalar extract is the load of its leaf
+def nestLoadPre : String := "
 func private %f(v0.*@out) -> i256 {
     block0:
         v1.@out = mload v0 @out;
@@ -1015,17 +1018,244 @@ func private %f(v0.*@out) -> i256 {
         v3.i256 = extract_value v2 0.i256;
         return v3;
 }
-" "
+"
+
+def nestLoadPost : String := "
 func private %f(v0.*@out) -> i256 {
     block0:
         v4.*i256 = gep v0 0.i64 0.i64 0.i64;
-        v3.i256 = mload v4 i256;
+        v5.i256 = mload v4 i256;
+        return v5;
+}
+"
+
+#guard accepts nestStoreTypes nestLoadPre nestLoadPost
+-- the load's id is an id of the input
+#guard rejects "a new id is in the input" nestStoreTypes nestLoadPre
+  (replaceOnce (replaceOnce nestLoadPost "v5.i256" "v3.i256") "return v5" "return v3")
+
+/-! ## Tier 2b: aggregate `mload`s, the views read out of them (review 58's examples 3 and 4)
+
+`Bn254Add`'s `is_infinity` (example 3): an `mload` of `@layout_4` of which only the four leaves of
+the third field are demanded, read through an aggregate `extract_value` (a view) by four scalar
+`extract_value`s, which are the loads: the output has the four loads at the `mload`, nothing for
+the extracts.  `Signer`'s `__Signer_init` (example 4): the five leaves of an `mload` stored
+directly into the destination. -/
+
+def l4Types : List String :=
+  ["type @layout_3 = {i256, i256, i256, i256};", "type @layout_4 = {@layout_3, @layout_3, @layout_3};"]
+
+def ex3Pre : String := "
+func private %is_infinity(v5.*@layout_4) -> i1 {
+    block0:
+        v6.@layout_4 = mload v5 @layout_4;
+        v3.@layout_3 = extract_value v6 2.i256;
+        v8.i256 = extract_value v3 0.i256;
+        v10.i256 = extract_value v3 1.i256;
+        v11.i256 = extract_value v3 2.i256;
+        v13.i256 = extract_value v3 3.i256;
+        v14.i1 = call %is_zero__g6ad3 v8 v10 v11 v13;
+        return v14;
+}
+"
+
+def ex3Post : String := "
+func private %is_infinity(v5.*@layout_4) -> i1 {
+    block0:
+        v17.*i256 = gep v5 0.i64 2.i64 0.i64;
+        v18.i256 = mload v17 i256;
+        v20.*i256 = gep v5 0.i64 2.i64 1.i64;
+        v21.i256 = mload v20 i256;
+        v22.*i256 = gep v5 0.i64 2.i64 2.i64;
+        v23.i256 = mload v22 i256;
+        v25.*i256 = gep v5 0.i64 2.i64 3.i64;
+        v26.i256 = mload v25 i256;
+        v14.i1 = call %is_zero__g6ad3 v18 v21 v23 v26;
+        return v14;
+}
+"
+
+#guard accepts l4Types ex3Pre ex3Post
+-- a demanded leaf (the third extract's) not loaded: its use has no load
+#guard rejects "a leaf of a loaded aggregate is not loaded" l4Types ex3Pre
+  (replaceOnce (replaceOnce ex3Post "v22.*i256 = gep v5 0.i64 2.i64 2.i64;\n        v23.i256 = mload v22 i256;\n" "") "v18 v21 v23 v26" "v18 v21 v21 v26")
+-- the loads out of leaf order
+#guard rejects "a leaf of a loaded aggregate is not loaded" l4Types ex3Pre
+  (replaceOnce (replaceOnce (replaceOnce ex3Post "v17.*i256 = gep v5 0.i64 2.i64 0.i64;" "v17.*i256 = gep v5 0.i64 2.i64 1.i64;")
+    "v20.*i256 = gep v5 0.i64 2.i64 1.i64;" "v20.*i256 = gep v5 0.i64 2.i64 0.i64;") "v18 v21 v23 v26" "v21 v18 v23 v26")
+-- a scalar extract renamed to the wrong leaf's load
+#guard rejects "a statement differs" l4Types ex3Pre
+  (replaceOnce ex3Post "v18 v21 v23 v26" "v21 v18 v23 v26")
+-- a load of a place that is no leaf of the aggregate
+#guard rejects "a leaf of a loaded aggregate is not loaded" l4Types ex3Pre
+  (replaceOnce ex3Post "v22.*i256 = gep v5 0.i64 2.i64 2.i64;" "v22.*i256 = gep v5 0.i64 1.i64 2.i64;")
+-- the same snapshot load named twice
+#guard rejects "a new id is defined twice" l4Types ex3Pre
+  (replaceOnce (replaceOnce ex3Post "v21.i256 = mload v20 i256;" "v18.i256 = mload v20 i256;") "v18 v21 v23 v26" "v18 v18 v23 v26")
+
+def l1Types : List String :=
+  ["type @layout_0 = {i256};", "type @layout_1 = {i256, i256, i256, @layout_0, i256};"]
+
+def ex4Pre : String := "
+func private %__Signer_init(noalias v0.*@layout_1) {
+    block0:
+        v5.*@layout_1 = alloca @layout_1;
+        call %new__gcd5c v5 7.i256 8.i256;
+        v6.@layout_1 = mload v5 @layout_1;
+        mstore v0 v6 @layout_1;
+        return;
+}
+"
+
+def ex4Post : String := "
+func private %__Signer_init(noalias v0.*@layout_1) {
+    block0:
+        v5.*@layout_1 = alloca @layout_1;
+        call %new__gcd5c v5 7.i256 8.i256;
+        v8.*i256 = gep v5 0.i64 0.i64;
+        v9.i256 = mload v8 i256;
+        v11.*i256 = gep v5 0.i64 1.i64;
+        v12.i256 = mload v11 i256;
+        v14.*i256 = gep v5 0.i64 2.i64;
+        v15.i256 = mload v14 i256;
+        v17.*i256 = gep v5 0.i64 3.i64 0.i64;
+        v18.i256 = mload v17 i256;
+        v20.*i256 = gep v5 0.i64 4.i64;
+        v21.i256 = mload v20 i256;
+        v22.*i256 = gep v0 0.i64 0.i64;
+        mstore v22 v9 i256;
+        v23.*i256 = gep v0 0.i64 1.i64;
+        mstore v23 v12 i256;
+        v24.*i256 = gep v0 0.i64 2.i64;
+        mstore v24 v15 i256;
+        v25.*i256 = gep v0 0.i64 3.i64 0.i64;
+        mstore v25 v18 i256;
+        v26.*i256 = gep v0 0.i64 4.i64;
+        mstore v26 v21 i256;
+        return;
+}
+"
+
+#guard accepts l1Types ex4Pre ex4Post
+-- an `mstore` of a loaded aggregate storing a wrong leaf
+#guard rejects "the stores of an mstore differ" l1Types ex4Pre
+  (replaceOnce ex4Post "mstore v24 v15 i256;" "mstore v24 v12 i256;")
+-- a store dropped
+#guard rejects "the stores of an mstore differ" l1Types ex4Pre
+  (replaceOnce ex4Post "v26.*i256 = gep v0 0.i64 4.i64;\n        mstore v26 v21 i256;\n" "")
+-- a leaf of the loaded aggregate not loaded, though stored
+#guard rejects "a leaf of a loaded aggregate is not loaded" l1Types ex4Pre
+  (replaceOnce (replaceOnce ex4Post "v14.*i256 = gep v5 0.i64 2.i64;\n        v15.i256 = mload v14 i256;\n" "") "mstore v24 v15 i256;" "mstore v24 v12 i256;")
+
+-- two extracts of one leaf share one load (the renaming is not injective), and a nested `agg.make`
+-- of a view stored: the leaves of the load that are demanded are the loads
+def pairTypes : List String := ["type @pair = {i256, i256};", "type @quad = {@pair, @pair};"]
+
+def sharePre : String := "
+func private %f(v0.*@pair, v1.*@quad) -> i256 {
+    block0:
+        v2.@pair = mload v0 @pair;
+        v3.i256 = extract_value v2 0.i256;
+        v4.i256 = extract_value v2 0.i256;
+        v5.i256 = add v3 v4;
+        v6.@quad = agg.make @quad v2 v2;
+        mstore v1 v6 @quad;
+        return v5;
+}
+"
+
+def sharePost : String := "
+func private %f(v0.*@pair, v1.*@quad) -> i256 {
+    block0:
+        v7.*i256 = gep v0 0.i64 0.i64;
+        v8.i256 = mload v7 i256;
+        v9.*i256 = gep v0 0.i64 1.i64;
+        v10.i256 = mload v9 i256;
+        v5.i256 = add v8 v8;
+        v11.*i256 = gep v1 0.i64 0.i64 0.i64;
+        mstore v11 v8 i256;
+        v12.*i256 = gep v1 0.i64 0.i64 1.i64;
+        mstore v12 v10 i256;
+        v13.*i256 = gep v1 0.i64 1.i64 0.i64;
+        mstore v13 v8 i256;
+        v14.*i256 = gep v1 0.i64 1.i64 1.i64;
+        mstore v14 v10 i256;
+        return v5;
+}
+"
+
+#guard accepts pairTypes sharePre sharePost
+-- the first extract renamed to the load of leaf 1
+#guard rejects "a statement differs" pairTypes sharePre
+  (replaceOnce sharePost "add v8 v8" "add v10 v8")
+-- a store after the loads' values changed: the second copy stores the first leaf twice
+#guard rejects "the stores of an mstore differ" pairTypes sharePre
+  (replaceOnce sharePost "mstore v14 v10 i256;" "mstore v14 v8 i256;")
+
+-- the loads at the `mload`, not after the store between it and the extract
+def lateLoadPre : String := "
+func private %f(v0.*@pair, v1.*@pair) -> i256 {
+    block0:
+        v2.@pair = mload v0 @pair;
+        mstore v1 7.i256 i256;
+        v3.i256 = extract_value v2 0.i256;
         return v3;
 }
 "
 
-/-! ## WETH9 and FeERC20 (the fixtures): every changed function of FeERC20 is accepted, and of WETH9
-all but two -/
+def lateLoadPost : String := "
+func private %f(v0.*@pair, v1.*@pair) -> i256 {
+    block0:
+        v4.*i256 = gep v0 0.i64 0.i64;
+        v5.i256 = mload v4 i256;
+        mstore v1 7.i256 i256;
+        return v5;
+}
+"
+
+#guard accepts pairTypes lateLoadPre lateLoadPost
+#guard rejects "terminator differs" pairTypes lateLoadPre "
+func private %f(v0.*@pair, v1.*@pair) -> i256 {
+    block0:
+        mstore v1 7.i256 i256;
+        v4.*i256 = gep v0 0.i64 0.i64;
+        v5.i256 = mload v4 i256;
+        return v5;
+}
+"
+
+-- a loaded aggregate given a slot (with a map `infer` does not make: `whyWith` refuses it)
+def slotLoadPre : String := "
+func private %f(v0.*@pair) -> i256 {
+    block0:
+        v1.@pair = mload v0 @pair;
+        v2.i256 = extract_value v1 0.i256;
+        return v2;
+}
+"
+
+def slotLoadPost : String := "
+func private %f(v0.*@pair) -> i256 {
+    block0:
+        v9.*@pair = alloca @pair;
+        v4.*i256 = gep v0 0.i64 0.i64;
+        v5.i256 = mload v4 i256;
+        return v5;
+}
+"
+
+#guard
+  let (s, f) := readFn pairTypes slotLoadPre
+  whyWith s f (readFn pairTypes slotLoadPost).2
+    ⟨[(9, .struct "pair")], [(1, 9)], [], [(1, [(0, 5)])], [(2, 5)]⟩ ==
+    some "a loaded aggregate has a slot"
+-- the same map without the slot is the one `infer` makes
+#guard
+  let (s, f) := readFn pairTypes slotLoadPre
+  whyWith s f (readFn pairTypes slotLoadPost).2
+    ⟨[(9, .struct "pair")], [], [], [(1, [(0, 5)])], [(2, 5)]⟩ == none
+
+/-! ## WETH9 and FeERC20 (the fixtures): every changed function of both is accepted -/
 
 def wethFixture : String := "Fe/Sonatina/Stage3/Place/Tests/WETH9.O0.sidecar.json"
 
@@ -1036,7 +1266,6 @@ def wethFixture : String := "Fe/Sonatina/Stage3/Place/Tests/WETH9.O0.sidecar.jso
     let all := secs.flatMap fun s => s.pairs.map (s.structs, ·)
     unless all.length == 111 do throw (IO.userError s!"WETH9: {all.length} changed functions")
     let bad := all.filterMap fun (st, p) => (whyRaw st p).map (p.name, ·)
-    unless bad.length == 2 do throw (IO.userError s!"WETH9: refused {bad}")
-    unless bad == [("encode_calldata", "terminator differs"), ("encode_calldata", "terminator differs")] do throw (IO.userError s!"WETH9: refused {bad}")
+    unless bad.isEmpty do throw (IO.userError s!"WETH9: refused {bad}")
 
 end Fe.Sonatina.Stage3.Place.MemLeg.Tests
