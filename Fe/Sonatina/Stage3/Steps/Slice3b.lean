@@ -73,7 +73,7 @@ theorem globalsRead_before (m : Rec) {h₀ : H.Object} {rc ic : ByteArray}
 end Mem
 
 /-- Slice 3b: the bytes refine the handover object `m.before (r.before h)` before the compiler's
-    memory legalization, when `slice3a_sound`'s hypotheses hold and each of the three steps of the
+    memory legalization, when `slice3a_sound`'s hypotheses hold and each of the four steps of the
     legalization is accepted (`Mem.check m (r.before h)`). -/
 theorem slice3b_sound {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec} {rr ri : Record}
     (hv : s.validate = true) (hc : Fe.Sonatina.Check.check s = true)
