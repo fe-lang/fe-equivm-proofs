@@ -58,7 +58,11 @@ Fe.Sonatina.Stage3.Place.Examples.FeERC20.refines_bin: [Classical.choice, Quot.s
 Fe.Sonatina.Stage3.Place.Mem.check_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Mem.globalsRead_before: [propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.MemLeg.cellsAt_writeLeaves: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.MemLeg.checkFunc_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.MemLeg.checkUpdate_globalsRead: [propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.MemLeg.checkUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.MemLeg.loadStmts_run: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.MemLeg.secCheckUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.MemLeg.stepInst_mstore_agg: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.MemLeg.storeAll_run: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.MemLeg.writeLeaves_eq: [Classical.choice, Quot.sound, propext] + 0 native_decide

@@ -26,14 +26,6 @@ namespace Fe.Sonatina.Stage3.Place.MemLeg
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.DefinedH
 open Fe.Sonatina.Steps (DomAt UniqueDefs)
 
-/-- What an aggregate `mstore` needs of `State.range`: a resolved access of `len > 0` bytes at
-    a pointer does not reach `2 ^ 256`, so a `gep` that adds a field's offset to the pointer
-    does not wrap.  H states a run reaches have it (`AddrOk`); `State.range` is to give it
-    (`State.range_no_wrap`). -/
-def NoWrap : Prop :=
-  ∀ (st : H.State) (b o len : Nat) (r : H.Range), len ≠ 0 → st.range (.ptr b o) len = some r →
-    o + len < 2 ^ 256
-
 /-- None of the ids is bound. -/
 abbrev NoAgg (ids : List Nat) (e : HEnv) : Prop := ∀ a ∈ ids, e[a]? = none
 

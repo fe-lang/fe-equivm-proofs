@@ -695,6 +695,10 @@ def kPost : HFunc :=
 
 example : checkFunc [("layout_0", [.int 256])] kPre kPost = true := by decide +kernel
 
+/-- The same pair as the function of a section: the kernel decides `secCheckUpdate` too. -/
+example : secCheckUpdate ⟨⟨[("layout_0", [.int 256])], [kPost], none, []⟩, "alloc__g1d2b", []⟩
+    [kPre] = true := by decide +kernel
+
 /-- The struct table gives the type another field: the `agg.make` has the wrong number of operands. -/
 example : checkFunc [("layout_0", [.int 256, .int 256])] kPre
     { kPost with blocks := [⟨0, [],
@@ -709,18 +713,18 @@ example : checkFunc [("layout_0", [.int 256, .int 256])] kPre
        ⟨[(14, .int 256)], .base (.mload (.var 13) (.int 256))⟩],
       .base (.ret [.var 14])⟩] } = false := by decide +kernel
 
-/-! ## A pair the checker accepts that is not a refinement on every pair of related states
+/-! ## Pairs near the end of the address space
 
 An aggregate `mstore` through a pointer `x = ptr d o` writes all its cells at `o` after one range
-check `o + n ≤ size`; the output's `gep dst 0 j` adds `32 j` to the offset modulo `2 ^ 256`.  If the
-block's `size` field is `2 ^ 256` or more (no block a run allocates is: `AddrOk`), the offset
-`o = 2 ^ 256 - 32` passes the check and the second field's `gep` wraps to offset 0, so the
-output writes the first 32 bytes of the block where the input writes past the end of its bytes.
-The relation `StRelW` (like `StRel`) says nothing about block sizes, so `FuncSim` at `Rel.injW`
-would have to hold of this pair at this state: it does not.  Run on `H.stepInst` itself. -/
+check `o + n ≤ size ∧ o + n < 2 ^ 256`; the output's `gep dst 0 j` adds `32 j` to the offset modulo
+`2 ^ 256`.  The second conjunct (`State.range_no_wrap`) is what keeps the output's offsets from
+wrapping.  With a block of `2 ^ 256 + 64` bytes (no block a run allocates is: `AddrOk`) and the
+pointer `2 ^ 256 - 32`, the input's `mstore` used to pass the check and write past the end of the
+block's bytes while the output wrapped to offset 0; it is now `ub` at that state, which excuses
+the output. -/
 
-/-- The function `bigRun` runs: the destination is a parameter, so the checker accepts the pair
-    (`#guard`), and `storeStmts` below are its output's windows (ids 20 and 21). -/
+/-- The function the state below is for: the destination is a parameter, so the checker accepts
+    the pair. -/
 def paramPre : String := "
 func private %f(v0.i256, v1.i256, v9.*@p) -> i256 {
     block0:
@@ -754,31 +758,16 @@ def bigSt : H.State :=
 def bigEnv : HEnv :=
   ((({} : HEnv).insert 0 (.int 256 5)).insert 1 (.int 256 6)).insert 9 (.ptr 0 (2 ^ 256 - 32))
 
-/-- Run statements of the window one after the other with `stepInst`. -/
-def runStmts (c : H.Ctx) (I : ExecutionEnv) : HEnv → H.State → List HStmt → Option (HEnv × H.State)
-  | env, st, [] => some (env, st)
-  | env, st, s :: rest =>
-    match H.stepInst c I env st s.inst with
-    | .ok vs st₁ =>
-      match H.bindVals c.structs env s.dsts vs with
-      | some env₁ => runStmts c I env₁ st₁ rest
-      | none => none
-    | _ => none
-
-/-- The two blocks' bytes after the input's `mstore v9 v3 @p` and after the output's windows. -/
-def bigRun : Option (List MByte × List MByte) :=
+/-- The input's `mstore v9 v3 @p` at that state is `ub`. -/
+def bigIsUb : Bool :=
   let I : ExecutionEnv := default
   let c : H.Ctx := ⟨fun _ => none, [("p", [.int 256, .int 256])]⟩
-  let T := Ty.struct "p"
-  let win := storeStmts T (.var 9) 0 20 (.int 256) (.var 0) ++ storeStmts T (.var 9) 1 21 (.int 256) (.var 1)
   match H.stepInst c I (bigEnv.insert 3 (.agg [.int 256 5, .int 256 6])) bigSt
-      (.base (.mstore (.var 9) (.var 3) T)), runStmts c I bigEnv bigSt win with
-  | .ok _ st₁, some (_, st₂) =>
-    some ((st₁.blocks[0]?.map (·.bytes.toList)).getD [], (st₂.blocks[0]?.map (·.bytes.toList)).getD [])
-  | _, _ => none
+      (.base (.mstore (.var 9) (.var 3) (.struct "p"))) with
+  | .ub => true
+  | _ => false
 
--- (`State.write` sets array cells with `set!`, which the interpreter would panic on, past the
--- end of `bytes`: the kernel evaluates it)
-example : (match bigRun with | some (a, b) => a != b | none => false) = true := by decide +kernel
+-- (the kernel evaluates it: `bigSt`'s block is larger than the interpreter's arrays)
+example : bigIsUb = true := by decide +kernel
 
 end Fe.Sonatina.Stage3.Place.MemLeg.Tests

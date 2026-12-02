@@ -177,11 +177,11 @@ theorem exec_gep {e : HEnv} {st : H.State} {base : Operand} {T : Ty} {g : Nat} {
 theorem exec_mstore_leaf {e : HEnv} {st : H.State} {g d off : Nat} {o : Operand} {τ : Ty}
     {blk : H.MemBlock} {rest : List HStmt} {o' : BOut H.Val H.State H.Outcome}
     (hg : e[g]? = some (.ptr d off)) (hv : Ty.value τ = true) (hb : st.blocks[d]? = some blk)
-    (hle : off + 32 ≤ blk.size)
+    (hle : off + 32 ≤ blk.size) (hlt : off + 32 < 2 ^ 256)
     (h : ExecBodyO (HLang c I) C e (⟨[], .base (.mstore (.var g) o τ)⟩ :: rest) st o') :
     ∃ y, H.evalOp e o = some y ∧ y.fits τ = true ∧
       ExecBodyO (HLang c I) C e rest (st.write (.at d off) y.cells) o' := by
-  have hr : st.range (.ptr d off) 32 = some (.at d off) := S11a.range_ptr hb rfl (by decide) hle
+  have hr : st.range (.ptr d off) 32 = some (.at d off) := S11a.range_ptr hb rfl (by decide) hle hlt
   rcases hy : H.evalOp e o with _ | y
   · exfalso
     have hstuck : stuckI (H.stepInst c I e st (.base (.mstore (.var g) o τ))) = true := by
@@ -215,10 +215,11 @@ theorem exec_mstore_leaf {e : HEnv} {st : H.State} {g d off : Nat} {o : Operand}
 theorem exec_mload_leaf {e : HEnv} {st : H.State} {g l d off : Nat} {τ : Ty} {v : H.Val}
     {blk : H.MemBlock} {rest : List HStmt} {o' : BOut H.Val H.State H.Outcome}
     (hg : e[g]? = some (.ptr d off)) (hv : Ty.value τ = true) (hb : st.blocks[d]? = some blk)
-    (hle : off + 32 ≤ blk.size) (hl : st.load d off τ = some v) (hf : v.fits τ = true)
+    (hle : off + 32 ≤ blk.size) (hlt : off + 32 < 2 ^ 256) (hl : st.load d off τ = some v)
+    (hf : v.fits τ = true)
     (h : ExecBodyO (HLang c I) C e (⟨[(l, τ)], .base (.mload (.var g) τ)⟩ :: rest) st o') :
     ExecBodyO (HLang c I) C (e.insert l v) rest st o' := by
-  have hr : st.range (.ptr d off) 32 = some (.at d off) := S11a.range_ptr hb rfl (by decide) hle
+  have hr : st.range (.ptr d off) 32 = some (.at d off) := S11a.range_ptr hb rfl (by decide) hle hlt
   have hs := stepInst_mload_leaf (c := c) (I := I) e st hg hv hr hl
   obtain ⟨vals, st₂, e₁, hi, hbd, hrest⟩ := exec_stmt_ok (c := c) (I := I) (by simp) (by simp)
     (by simp) (.inl ⟨_, _, hs⟩) h
@@ -299,7 +300,7 @@ theorem storeAll_run {T : Ty} {base : Operand} {d off : Nat} :
       simp
     have hle₁ : off + 32 * j + 32 ≤ blk.size := by omega
     obtain ⟨v, hvo₁, hfv, h₂⟩ := exec_mstore_leaf (c := c) (I := I) (C := C) hg₁
-      (hval τ (List.mem_cons_self ..)) hbl hle₁ h₁
+      (hval τ (List.mem_cons_self ..)) hbl hle₁ (by omega) h₁
     rw [evalOp_insert_ne' e _ (hgn.2 o (List.mem_cons_self ..))] at hvo₁
     obtain ⟨blk₁, hbl₁, hsz₁, -⟩ := write_size_get st d (off + 32 * j) v.cells hbl
     obtain ⟨vs', e₂, hvs, hfit', he₂, hrun⟩ := storeAll_run τs gs os (j + 1)
@@ -330,7 +331,7 @@ theorem loadStmts_run {e : HEnv} {st : H.State} {T : Ty} {sl g l b' j : Nat} {τ
     (he : e[sl]? = some (.ptr b' 0))
     (hoff : gepOffset c.structs (H.Val.word fun _ => 0) (.ptr T) [.int 64 0, .int 64 j] =
       some (32 * j))
-    (hlt : 32 * j < 2 ^ 256) (hb : st.blocks[b']? = some blk) (hsz : 32 * j + 32 ≤ blk.size)
+    (hlt : 32 * j + 32 < 2 ^ 256) (hb : st.blocks[b']? = some blk) (hsz : 32 * j + 32 ≤ blk.size)
     (hc : st.cellsAt b' (32 * j) 32 = v.cells) (hv : v.fits τ = true) (hty : Ty.value τ = true)
     (h : ExecBodyO (HLang c I) C e (loadStmts T sl j g l τ ++ rest) st o') :
     ExecBodyO (HLang c I) C ((e.insert g (.ptr b' (32 * j))).insert l v) rest st o' := by
@@ -340,9 +341,10 @@ theorem loadStmts_run {e : HEnv} {st : H.State} {T : Ty} {sl g l b' j : Nat} {τ
   rw [hlist] at h
   have h₁ := exec_gep (c := c) (I := I) (C := C) (base := .var sl) (by simpa [H.evalOp] using he)
     (gepOffset_field c.structs st T j hoff) h
-  rw [show (0 + 32 * j) % 2 ^ 256 = 32 * j from by rw [Nat.zero_add]; exact Nat.mod_eq_of_lt hlt]
+  rw [show (0 + 32 * j) % 2 ^ 256 = 32 * j from by
+    rw [Nat.zero_add]; exact Nat.mod_eq_of_lt (by omega)]
     at h₁
-  exact exec_mload_leaf (c := c) (I := I) (C := C) (by simp) hty hb hsz
+  exact exec_mload_leaf (c := c) (I := I) (C := C) (by simp) hty hb hsz hlt
     (H.load_of_cells hc hv hty) hv h₁
 
 end run

@@ -7,7 +7,7 @@ The output stores the fields at the destination (`storeAll_run`) when the input'
 aggregate resolves.  The output's run of the first `gep` gives the destination's value
 (`exec_storeAll_base`); related states resolve both or neither (`StRel.range_rel`); an input that
 does not resolve is `ub`, which excuses the output.  The offsets the window adds do not wrap
-(`NoWrap`, the one place the bound is used).
+(`State.range_no_wrap`, the one place the bound is used).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.MemLeg
@@ -68,7 +68,7 @@ theorem exec_storeAll_base' {C : CallRel (HLang c I)} {T : Ty} {base : Operand} 
       | cons o os => exact exec_storeAll_base h
 
 /-- The aggregate `mstore` of the tier: the output stores the fields at the destination. -/
-theorem store_step (G : Spec structs f f' m geps) (hc : c.structs = structs) (hNW : NoWrap)
+theorem store_step (G : Spec structs f f' m geps) (hc : c.structs = structs)
     {C' C : CallRel (HLang c I)} {b k : Nat} {blk : HBlock} {dst : Operand} {a : Nat} {T : Ty}
     {os : List Operand} {fs : List Ty} {gs : List Nat} {body' body'' : List HStmt}
     (hb : f.block? b = some blk)
@@ -111,7 +111,7 @@ theorem store_step (G : Spec structs f f' m geps) (hc : c.structs = structs) (hN
     | some hh => exact ⟨_, rfl, hh⟩
   obtain ⟨d', o₁, rfl⟩ := range_is_ptr hn0 hr'
   obtain ⟨blk', hbl', hle', rfl⟩ := range_ptr_inv hn0 hr'
-  have hnw : o₁ + 32 * fs.length < 2 ^ 256 := hNW st' d' o₁ _ _ hn0 hr'
+  have hnw : o₁ + 32 * fs.length < 2 ^ 256 := H.State.range_no_wrap hn0 hr'
   obtain ⟨d₀, hm, rfl⟩ := rangeRel_at hrr
   have hst : HStep c I e st ⟨[], .base (.mstore dst (.var a) T)⟩
       (.ok [] (st.write (.at d₀ o₁) (H.Val.agg vs).cells)) := .ok (hmst2 _ hrx)

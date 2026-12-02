@@ -113,10 +113,11 @@ theorem range_ptr_inv {st : H.State} {b o len : Nat} {r : H.Range} (hl : len ≠
   | none => simp [hb] at h
   | some blk =>
     simp only [hb] at h
-    by_cases hle : o + len ≤ blk.size
-    · simp only [hle, ↓reduceIte, Option.some.injEq] at h
-      exact ⟨blk, rfl, hle, h.symm⟩
-    · simp [hle] at h
+    by_cases hle : o + len ≤ blk.size ∧ o + len < 2 ^ 256
+    · rw [ite_eq_left hle] at h
+      exact ⟨blk, rfl, hle.1, (Option.some.inj h).symm⟩
+    · rw [ite_eq_right hle] at h
+      cases h
 
 theorem range_is_ptr {st : H.State} {x : H.Val} {len : Nat} {r : H.Range} (hl : len ≠ 0)
     (h : st.range x len = some r) : ∃ b o, x = .ptr b o := by

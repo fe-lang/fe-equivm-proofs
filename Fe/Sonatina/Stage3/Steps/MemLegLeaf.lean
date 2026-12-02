@@ -1,16 +1,11 @@
 import Fe.Sonatina.Stage3.Steps.MemLegSlot
 
 /-!
-# `extract_value` and the aggregate `mstore` (`s3/memleg`)
+# `extract_value` (`s3/memleg`)
 
 `extract_step`: the output loads the field from the slot (`loadStmts_run`); the slot's cells are
-those of values related to the aggregate's fields (`ContAt`).
-
-`store_step`: the output stores the fields at the destination (`storeAll_run`) when the input's
-`mstore` of the aggregate resolves.  The output's run of the first `gep` gives the destination's
-value (`exec_storeAll_base`); related states resolve both or neither (`StRel.range_rel`); an input
-that does not resolve is `ub`, which excuses the output.  The offsets the window adds do not wrap
-(`NoWrap`, the one place the bound is used).
+those of values related to the aggregate's fields (`ContAt`).  `exec_storeAll_base`: the output's
+run of the first `gep` of the leaf stores gives the destination's value, which `MemLegStore` needs.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.MemLeg

@@ -37,7 +37,7 @@ variable {c : H.Ctx} {I : ExecutionEnv} {structs : List (String × List Ty)} {f 
 
 /-- An accepted pair of functions is a refinement: every run of `f'`, from related arguments and
     states, is matched by a run of `f` from them, whose result relates (or which is `ub`). -/
-theorem memleg_funcSimAt (G : Spec structs f f' m geps) (hc : c.structs = structs) (hNW : NoWrap)
+theorem memleg_funcSimAt (G : Spec structs f f' m geps) (hc : c.structs = structs)
     (C : CallRel (HLang c I)) : FuncSimAt (HLang c I) (Rel.injW c I) C f' f := by
   have hF := G.blocks
   intro C' hC ρ args' args st' st o' hargs hst ⟨e₀', env', he₀', hp', hr'⟩
@@ -104,7 +104,7 @@ theorem memleg_funcSimAt (G : Spec structs f f' m geps) (hc : c.structs = struct
     have hbody := fun (o₂ : BOut H.Val H.State H.Outcome)
         (hh : ExecBodyO (HLang c I) C' e₁' ob.body st₁' o₂) =>
       let ⟨e₂', st₂', hrun, hinv₂⟩ := hstart o₂ hh
-      body_sim G hc hNW hC hbb' bb.body 0 List.drop_zero rest' r hbo hgeps hsubr w e₂' e₁
+      body_sim G hc hC hbb' bb.body 0 List.drop_zero rest' r hbo hgeps hsubr w e₂' e₁
         st₂' st₁ o₂ hinv₂ hrun
     rcases hrest with ⟨x', hb', rfl⟩ | ⟨e₂', st₂', r', hb', ht', rfl⟩
     · obtain ⟨b₀, hbo₀, hbr⟩ := hbody (.halt x') hb'

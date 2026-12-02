@@ -27,7 +27,7 @@ section body
 variable {c : H.Ctx} {I : ExecutionEnv} {structs : List (String × List Ty)} {f f' : HFunc}
   {m : LegMap} {geps : List Nat}
 
-theorem body_sim (G : Spec structs f f' m geps) (hc : c.structs = structs) (hNW : NoWrap)
+theorem body_sim (G : Spec structs f f' m geps) (hc : c.structs = structs)
     {C' C : CallRel (HLang c I)} (hC : CallLe (Rel.injW c I) C' C) {b : Nat} {blk : HBlock}
     (hb : f.block? b = some blk) :
     ∀ (rest : List HStmt) (k : Nat), blk.body.drop k = rest →
@@ -52,14 +52,14 @@ theorem body_sim (G : Spec structs f f' m geps) (hc : c.structs = structs) (hNW 
       rcases hcase with ⟨hso, hbo'⟩ | ⟨sl, gs, body'', r', hso, hsl, hw, hbo', rfl⟩
       · exact assemble (make_virt G hc hb hs hcl hlk rfl hmk hso hinv h)
           fun w₁ e₁' e₁ st₁' st₁ hinv₁ hr =>
-            body_sim G hc hNW hC hb rest (k + 1) hk' body' r hbo' hgs hsub w₁ e₁' e₁ st₁' st₁ o'
+            body_sim G hc hC hb rest (k + 1) hk' body' r hbo' hgs hsub w₁ e₁' e₁ st₁' st₁ o'
               hinv₁ hr
       · obtain ⟨-, -, hbody'⟩ := storeWin_spec T (.var sl) 0 fs _ body' gs body'' hw
         exact assemble
           (make_slot G hc hb hs hlk hmk hso hsl hw (fun g hg => hgs g (List.mem_append_left _ hg))
             hinv h)
           fun w₁ e₁' e₁ st₁' st₁ hinv₁ hr =>
-            body_sim G hc hNW hC hb rest (k + 1) hk' body'' r' hbo'
+            body_sim G hc hC hb rest (k + 1) hk' body'' r' hbo'
               (fun g hg => hgs g (List.mem_append_right _ hg))
               (fun s' hs' => hsub s' (by rw [hbody']; exact List.mem_append_right _ hs'))
               w₁ e₁' e₁ st₁' st₁ o' hinv₁ hr
@@ -71,7 +71,7 @@ theorem body_sim (G : Spec structs f f' m geps) (hc : c.structs = structs) (hNW 
         (extract_step G hc hb hs hlk hso hbody hmk hfj hsl hren
           (hgs g (List.mem_cons_self ..)) hinv h)
         fun w₁ e₁' e₁ st₁' st₁ hinv₁ hr =>
-          body_sim G hc hNW hC hb rest (k + 1) hk' rest' r' hbo'
+          body_sim G hc hC hb rest (k + 1) hk' rest' r' hbo'
             (fun g' hg' => hgs g' (List.mem_cons_of_mem _ hg'))
             (fun s' hs' => hsub s' (by rw [hbody]; exact List.mem_append_right _ hs'))
             w₁ e₁' e₁ st₁' st₁ o' hinv₁ hr
@@ -80,10 +80,10 @@ theorem body_sim (G : Spec structs f f' m geps) (hc : c.structs = structs) (hNW 
       obtain ⟨os, fs, gs, body'', r', hlk, hvd, hmk, hw, hbo', rfl⟩ := bodyOk_store hbo hcl
       obtain ⟨-, -, hbody'⟩ := storeWin_spec T _ 0 fs _ body' gs body'' hw
       exact assemble
-        (store_step G hc hNW hb hs hvT hlk hvd hmk hw
+        (store_step G hc hb hs hvT hlk hvd hmk hw
           (fun g hg => hgs g (List.mem_append_left _ hg)) hinv h)
         fun w₁ e₁' e₁ st₁' st₁ hinv₁ hr =>
-          body_sim G hc hNW hC hb rest (k + 1) hk' body'' r' hbo'
+          body_sim G hc hC hb rest (k + 1) hk' body'' r' hbo'
             (fun g hg => hgs g (List.mem_append_right _ hg))
             (fun s' hs' => hsub s' (by rw [hbody']; exact List.mem_append_right _ hs'))
             w₁ e₁' e₁ st₁' st₁ o' hinv₁ hr
@@ -95,7 +95,7 @@ theorem body_sim (G : Spec structs f f' m geps) (hc : c.structs = structs) (hNW 
           (fun d hd => hsub _ (List.mem_cons_self ..) d (by simpa [HStmt.mapOps] using hd))
           hinv h)
         fun w₁ e₁' e₁ st₁' st₁ hinv₁ hr =>
-          body_sim G hc hNW hC hb rest (k + 1) hk' rest' r hbo' hgs
+          body_sim G hc hC hb rest (k + 1) hk' rest' r hbo' hgs
             (fun s'' hs'' => hsub s'' (List.mem_cons_of_mem _ hs''))
             w₁ e₁' e₁ st₁' st₁ o' hinv₁ hr
 

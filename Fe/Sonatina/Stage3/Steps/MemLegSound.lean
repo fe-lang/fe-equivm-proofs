@@ -7,9 +7,9 @@ import Fe.Sonatina.Stage3.Steps.MemLegFunc
 the injection with private blocks (`Rel.injW`).  `secCheckUpdate_sound` and `checkUpdate_sound`:
 the same for the functions a step records, in a section and an object, as `S11a`.
 
-The proofs carry `NoWrap`, the bound `State.range_no_wrap` is to give: an access that resolves
-at a pointer does not reach `2 ^ 256`.  Until `State.range` has it, it is a hypothesis of the
-three theorems, and they are not in the audit.
+The one place a bound on addresses is used is the aggregate `mstore`: the output's `gep`s add the
+fields' offsets modulo `2 ^ 256` to the pointer, and the access the input resolves does not wrap
+(`State.range_no_wrap`).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.MemLeg
@@ -42,13 +42,13 @@ theorem checkFunc_spec {structs : List (String × List Ty)} {f f' : HFunc}
           simp at h
 
 /-- An accepted pair of functions is a refinement, at every call relation. -/
-theorem checkFunc_sound (hNW : NoWrap) {structs : List (String × List Ty)} {f f' : HFunc}
+theorem checkFunc_sound {structs : List (String × List Ty)} {f f' : HFunc}
     (h : checkFunc structs f f' = true) (c : H.Ctx) (I : ExecutionEnv)
     (hc : c.structs = structs) : FuncSim (HLang c I) (Rel.injW c I) f' f := by
   obtain ⟨m, geps, G⟩ := checkFunc_spec h
-  exact fun C => memleg_funcSimAt G hc hNW C
+  exact fun C => memleg_funcSimAt G hc C
 
-theorem secCheckUpdate_sound (hNW : NoWrap) {S' : HSection} {pre : List HFunc}
+theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc}
     (h : secCheckUpdate S' pre = true) : H.SecRefines (S'.update pre) S' := by
   refine secRefinesH_of_funcSim (R := fun I => Rel.injW (S'.update pre).ctx I)
     (fun _ _ => InjW.empty) (fun _ w => StRelW.init w)
@@ -74,15 +74,15 @@ theorem secCheckUpdate_sound (hNW : NoWrap) {S' : HSection} {pre : List HFunc}
     · have := of_decide_eq_true hd
       subst this
       exact FuncSim.refl (fundInjW (S'.update pre).ctx I) f' _
-    · exact checkFunc_sound hNW hc (S'.update pre).ctx I rfl _
+    · exact checkFunc_sound hc (S'.update pre).ctx I rfl _
 
 /-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined
     by `h'`, when `checkUpdate` accepts them. -/
-theorem checkUpdate_sound (hNW : NoWrap) {h' : H.Object} {init runtime : List HFunc}
+theorem checkUpdate_sound {h' : H.Object} {init runtime : List HFunc}
     (he : checkUpdate h' init runtime = true) :
     ObjRefines ⟨h'.init.update init, h'.runtime.update runtime⟩ h' := by
   simp only [checkUpdate, Bool.and_eq_true] at he
-  exact ObjRefines.of_secs (secCheckUpdate_sound hNW he.1) (secCheckUpdate_sound hNW he.2)
+  exact ObjRefines.of_secs (secCheckUpdate_sound he.1) (secCheckUpdate_sound he.2)
 
 /-- The code reads each global of the sections of `h'` at its symbol, so it does those of the
     object with the functions put back: that keeps the globals, struct types and symbols. -/
