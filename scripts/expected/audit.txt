@@ -38,6 +38,8 @@ Fe.Sonatina.H.message_eq_core: [Classical.choice, Quot.sound, propext] + 0 nativ
 Fe.Sonatina.H.runDeploy_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.runH_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.runRuntime_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.H.write_append: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.H.zeroOf_write_eq_memzero: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Examples.FeConstant.deploy_code: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Examples.FeConstant.refines_bin: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Examples.FeERC20.deploy_code: [Classical.choice, Quot.sound, propext] + 0 native_decide

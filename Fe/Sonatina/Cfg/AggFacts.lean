@@ -10,6 +10,10 @@ What a proof about the memory legalization (aggregate values to memory slots) ne
   `sizeOf`, so the range `mstore` checks is the range it writes.
 - `Val.zeroOf_cells`: the cells of `zero.T` are `sizeOf T` zero bytes, the bytes `memzero` writes
   (`cells_int_zero`: the zero integer's cells are 32 zero bytes).
+- `write_append`, `write_cellsAll_cons`, `write_agg_cells`: a write of two runs of cells is the
+  write of the first, then of the second after it, so the store of an aggregate is its leaves'
+  stores in order; `writeBytes_replicate_zero`, `zeroOf_write_eq_memzero`: storing `zero.T` is
+  `memzero` of `sizeOf T` bytes.
 - `State.loadTy_write`: a typed load of the type of a value, from what a typed store of the value
   wrote, gives the value and the type's size (`load_write_slice` is the scalar leaf,
   `foldl_loadTy_write` the fields one after the other); `pre` and `post` are the cells around the
@@ -388,6 +392,67 @@ theorem State.loadTy_write (structs : List (String × List Ty)) (st : H.State) {
               simp only [State.loadTy, Ty.fieldTys, Val.cells, some_bind']
               rw [this]; rfl
 
+
+/-! ## A store of an aggregate is the stores of its leaves, and of a zero is `memzero` -/
+
+theorem foldl_set_shift (o m : Nat) (ds : List MByte) :
+    ∀ (arr : Array MByte) (k : Nat),
+    (ds.zipIdx (k + m)).foldl (fun a (c, i) => a.set! (o + i) c) arr =
+      (ds.zipIdx k).foldl (fun a (c, i) => a.set! (o + m + i) c) arr := by
+  induction ds with
+  | nil => intro arr k; simp
+  | cons c ds ih =>
+    intro arr k
+    simp only [List.zipIdx_cons, List.foldl_cons]
+    have e1 : o + (k + m) = o + m + k := by omega
+    have e2 : k + m + 1 = k + 1 + m := by omega
+    rw [e1, e2, ih]
+
+/-- A write of two runs of cells is the write of the first and then of the second after it. -/
+theorem write_append (st : H.State) (b o : Nat) (cs ds : List MByte) :
+    st.write (.at b o) (cs ++ ds) = (st.write (.at b o) cs).write (.at b (o + cs.length)) ds := by
+  simp only [State.write]
+  congr 1
+  apply Array.ext
+  · simp
+  · intro i h1 h2
+    by_cases hi : i = b
+    · subst hi
+      simp only [Array.getElem_modify_self]
+      simp only [List.zipIdx_append, List.foldl_append]
+      have hb : i < st.blocks.size := by simpa using h1
+      have := foldl_set_shift o cs.length ds (cs.zipIdx.foldl (fun a (c, i) => a.set! (o + i) c) (st.blocks[i]'hb).bytes) 0
+      simp only [Nat.zero_add] at this
+      simp only [Nat.zero_add]
+      rw [this]
+    · simp [Array.getElem_modify_of_ne (Ne.symm hi)]
+
+
+/-- A write of the cells of values one after the other: the first value's cells, then the rest at
+    the offset after them (an aggregate's store is its leaves' stores in order). -/
+theorem write_cellsAll_cons (st : H.State) (b o : Nat) (v : Val) (vs : List Val) :
+    st.write (.at b o) (Val.cellsAll (v :: vs)) =
+      (st.write (.at b o) v.cells).write (.at b (o + v.cells.length)) (Val.cellsAll vs) :=
+  write_append st b o v.cells (Val.cellsAll vs)
+
+/-- The store of an aggregate is the store of its fields' cells, in order. -/
+theorem write_agg_cells (st : H.State) (r : Range) (fs : List Val) :
+    st.write r (Val.agg fs).cells = st.write r (Val.cellsAll fs) := rfl
+
+/-- `memzero` writes plain zero bytes, as the cells of a zero value are. -/
+theorem writeBytes_replicate_zero (st : H.State) (r : Range) (n : Nat) :
+    st.writeBytes r ⟨Array.replicate n 0⟩ = st.write r (List.replicate n (MByte.byte 0)) := by
+  simp only [State.writeBytes]
+  congr 1
+  rw [Reasoning.Theory.byteArray_toList_eq]
+  simp [List.map_replicate]
+
+/-- Storing `zero.T` is `memzero` of the size of `T`. -/
+theorem zeroOf_write_eq_memzero (structs : List (String × List Ty)) (fuel : Nat) (st : H.State)
+    (r : Range) {ty : Ty} {z : Val} {n : Nat} (hz : Val.zeroOf structs fuel ty = some z)
+    (hs : sizeOf structs fuel ty = some n) :
+    st.write r z.cells = st.writeBytes r ⟨Array.replicate n 0⟩ := by
+  rw [Val.zeroOf_cells structs fuel ty z n hz hs, writeBytes_replicate_zero]
 
 /-! ## Examples (the kernel evaluates `cells`, `zeroOf` and `fitsIn`) -/
 
