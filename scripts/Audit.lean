@@ -2,6 +2,7 @@ import FeProofs
 import FeModel
 import Fe.Sonatina.Stage3.Place.Globals
 import Fe.Sonatina.Stage3.Steps.S13
+import Fe.Sonatina.Cfg.InjH
 /-! Prints the axioms each capstone theorem depends on, in order of name, counting the
 `native_decide` evaluations instead of listing them.  The capstones are each contract's Stele certificate
 (`fe…ContractCorrect`), the refinement certificates (`fe…Refines…`), the conservation theorems
@@ -18,7 +19,9 @@ refinement, `Fe.EVM.RefinesOnFut.toH`, `Fe.EVM.RefinesDeployFut.toH`; Stage 3 Sl
 `deploy_code` for FeConstant and FeERC20; Slice 2a's `S13.check_sound`, `slice2_sound` and
 `slice2_deploy_code`; Stage 3's `embedsGlobals_read` and its parts `globalsRead_of_embeds`,
 `embedsGlobalsAt_read` and `globalsRead_window`, and `S13.globalsRead_of_check` with its section form
-`S13.secCheck_globalsRead`, which carry the sections' read globals across the edge split).  Run:
+`S13.secCheck_globalsRead`, which carry the sections' read globals across the edge split;
+the entry-level step lemma `secRefinesH_of_funcSim`, the fundamental law `fundInjSub` of the memory
+injection `Rel.injSub` and its identity instance `secRefinesH_refl_inj`).  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -34,7 +37,8 @@ open Lean
     "kb_reaches", "kb_point", "place_lower_sound", "place_sidecar_sound", "slice1_sound",
     "slice1_deploy_runtime", "slice1_deploy_code", "slice2_sound", "slice2_deploy_code",
     "globalsRead_of_embeds", "embedsGlobalsAt_read", "embedsGlobals_read", "globalsRead_window",
-    "globalsRead_of_check", "secCheck_globalsRead"]
+    "globalsRead_of_check", "secCheck_globalsRead", "secRefinesH_of_funcSim", "fundInjSub",
+    "secRefinesH_refl_inj"]
   let capstones := (← getEnv).constants.toList.filterMap fun (n, _) =>
     let last := n.lastComponentAsString
     let has (part : String) := (last.splitOn part).length > 1
