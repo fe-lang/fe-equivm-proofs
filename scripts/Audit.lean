@@ -3,6 +3,7 @@ import FeModel
 import Fe.Sonatina.Stage3.Place.Globals
 import Fe.Sonatina.Stage3.Steps.S13
 import Fe.Sonatina.Stage3.Steps.Slice3a
+import Fe.Sonatina.Stage3.Steps.Slice3b
 import Fe.Sonatina.Stage3.Steps.S11a
 import Fe.Sonatina.Cfg.InjH
 import Fe.Sonatina.Cfg.InjW
@@ -24,7 +25,8 @@ refinement, `Fe.EVM.RefinesOnFut.toH`, `Fe.EVM.RefinesDeployFut.toH`; Stage 3 Sl
 `slice1_deploy_runtime` and `slice1_deploy_code`, and its instances' `refines_bin` and
 `deploy_code` for FeConstant and FeERC20; Slice 2a's `S13.check_sound`, `slice2_sound` and
 `slice2_deploy_code`, and Slice 3a's `Pre.check_sound`, `slice3a_sound`, `slice3a_deploy_code`,
-`Pre.globalsRead_before` and `slice3a_globalsRead`; Stage 3's `embedsGlobals_read` and its parts `globalsRead_of_embeds`,
+`Pre.globalsRead_before` and `slice3a_globalsRead`, and Slice 3b's `Mem.check_sound`, `slice3b_sound`,
+`slice3b_deploy_code`, `Mem.globalsRead_before` and `slice3b_globalsRead`; Stage 3's `embedsGlobals_read` and its parts `globalsRead_of_embeds`,
 `embedsGlobalsAt_read` and `globalsRead_window`, and `S13.globalsRead_of_check` with its section form
 `S13.secCheck_globalsRead`, which carry the sections' read globals across the edge split;
 the entry-level step lemma `secRefinesH_of_funcSim`, the fundamental law `fundInjSub` of the memory
@@ -56,8 +58,8 @@ open Lean
     "slice1_deploy_runtime", "slice1_deploy_code", "slice2_sound", "slice2_deploy_code",
     "globalsRead_of_embeds", "embedsGlobalsAt_read", "embedsGlobals_read", "globalsRead_window",
     "globalsRead_of_check", "secCheck_globalsRead", "slice3a_sound", "slice3a_deploy_code",
-    "globalsRead_before", "slice3a_globalsRead", "secRefinesH_of_funcSim", "fundInjSub",
-    "secRefinesH_refl_inj", "fundInjW", "injW_call", "hstep_relW_frame", "secRefinesH_refl_injW"]
+    "globalsRead_before", "slice3a_globalsRead", "slice3b_sound", "slice3b_deploy_code",
+    "slice3b_globalsRead", "secRefinesH_of_funcSim", "fundInjSub", "secRefinesH_refl_inj", "fundInjW", "injW_call", "hstep_relW_frame", "secRefinesH_refl_injW"]
   let capstones := (← getEnv).constants.toList.filterMap fun (n, _) =>
     let last := n.lastComponentAsString
     let has (part : String) := (last.splitOn part).length > 1
