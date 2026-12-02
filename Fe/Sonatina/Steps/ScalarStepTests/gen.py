@@ -8,6 +8,10 @@ import json
 M = 2**256 - 1
 NEG = lambda n: (-n) % 2**256
 
+def imm(v):
+    """The word `v` as an `i256` immediate is spelled as Sonatina's writer prints it: signed."""
+    return v - 2**256 if v >= 2**255 else v
+
 def func(name, params, rets, blocks):
     lines = [f"func private %{name}({', '.join(params)}){' -> ' + ', '.join(rets) if rets else ''} {{"]
     for b, stmts in blocks:
@@ -72,7 +76,7 @@ simple("sc_cancel_sub", P3, ["v3.i256 = sub v0 v2", "v4.i256 = sub v1 v2"],
        "v5.i256 = eq v3 v4", "v5.i256 = eq v0 v1", "v5")
 simple("sc_cancel_sub_cross_bad", P3, ["v3.i256 = sub v2 v0", "v4.i256 = sub v1 v2"],
        "v5.i256 = eq v3 v4", "v5.i256 = eq v0 v1", "v5")
-simple("sc_cancel_mul_odd", P3, [f"v3.i256 = mul {NEG(3)}.i256 v0", f"v4.i256 = mul {NEG(3)}.i256 v1"],
+simple("sc_cancel_mul_odd", P3, [f"v3.i256 = mul {imm(NEG(3))}.i256 v0", f"v4.i256 = mul {imm(NEG(3))}.i256 v1"],
        "v5.i256 = eq v3 v4", "v5.i256 = eq v0 v1", "v5")
 simple("sc_cancel_mul_even_bad", P3, ["v3.i256 = mul 6.i256 v0", "v4.i256 = mul 6.i256 v1"],
        "v5.i256 = eq v3 v4", "v5.i256 = eq v0 v1", "v5")
@@ -97,9 +101,9 @@ simple("sc_compl_sub1", P2, ["v2.i256 = sub v0 1.i256"], "v3.i256 = not v2",
 simple("sc_compl_sub1_bad", P2, ["v2.i256 = sub v0 2.i256"], "v3.i256 = not v2",
        "v3.i256 = sub 0.i256 v0", "v3")
 simple("sc_compl_shl", P2, ["v2.i256 = shl v0 1.i256", "v3.i256 = sub v2 1.i256"],
-       "v4.i256 = not v3", f"v4.i256 = shl v0 {M}.i256", "v4")
+       "v4.i256 = not v3", f"v4.i256 = shl v0 {imm(M)}.i256", "v4")
 simple("sc_compl_shl_bad", P2, ["v2.i256 = shl v0 2.i256", "v3.i256 = sub v2 1.i256"],
-       "v4.i256 = not v3", f"v4.i256 = shl v0 {M}.i256", "v4")
+       "v4.i256 = not v3", f"v4.i256 = shl v0 {imm(M)}.i256", "v4")
 # v1's own definition is pure: the input's term stops at the replacement's operands.
 simple("sc_compl_add", P2, ["v5.i256 = add v1 7.i256", "v2.i256 = not v0", "v3.i256 = add v5 v2"],
        "v4.i256 = not v3", "v4.i256 = sub v0 v5", "v4", keep=[0])
@@ -145,8 +149,8 @@ simple("sc_sign_slt", P2, ["v2.i256 = sar 8.i256 v0"], "v3.i256 = slt v2 0.i256"
        "v3.i256 = slt v0 0.i256", "v3")
 simple("sc_sign_sgt_left", P2, ["v2.i256 = sar 300.i256 v0"], "v3.i256 = sgt 0.i256 v2",
        "v3.i256 = slt v0 0.i256", "v3")
-simple("sc_sign_sgt_m1", P2, ["v2.i256 = sar v1 v0"], f"v3.i256 = sgt v2 {M}.i256",
-       f"v3.i256 = sgt v0 {M}.i256", "v3")
+simple("sc_sign_sgt_m1", P2, ["v2.i256 = sar v1 v0"], f"v3.i256 = sgt v2 {imm(M)}.i256",
+       f"v3.i256 = sgt v0 {imm(M)}.i256", "v3")
 simple("sc_sign_bad", P2, ["v2.i256 = sar 8.i256 v0"], "v3.i256 = slt v2 1.i256",
        "v3.i256 = slt v0 1.i256", "v3")
 

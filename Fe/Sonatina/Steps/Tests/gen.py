@@ -1,6 +1,10 @@
 # Generates the hand-written step records of Steps/Tests.lean: python3 gen.py (in this directory).
 import json
 
+def imm(v):
+    """The word `v` as an `i256` immediate is spelled as Sonatina's writer prints it: signed."""
+    return v - 2**256 if v >= 2**255 else v
+
 def func(name, params, rets, blocks):
     lines = [f"func private %{name}({', '.join(params)}){' -> ' + ', '.join(rets) if rets else ''} {{"]
     for b, stmts in blocks:
@@ -437,9 +441,9 @@ write("kc_base2.json", kc([(0, base2 + [RET], ids_from(7))],
     [(0, ["evm_mcopy v1 v0 64.i256", RET], [5, 6])], params=("v0.i256", "v1.i256")))
 # A constant range past 2^256, all loads first: the copy does not terminate there.
 big = 2**256 - 32
-past = [f"v1.i256 = evm_mload {big}.i256", f"v2.i256 = add {big}.i256 32.i256", "v3.i256 = evm_mload v2",
+past = [f"v1.i256 = evm_mload {imm(big)}.i256", f"v2.i256 = add {imm(big)}.i256 32.i256", "v3.i256 = evm_mload v2",
         "evm_mstore 512.i256 v1", "evm_mstore 544.i256 v3"]
-write("kc_past.json", kc(run_in(past), run_out([f"evm_mcopy 512.i256 {big}.i256 64.i256"], [4, 5])))
+write("kc_past.json", kc(run_in(past), run_out([f"evm_mcopy 512.i256 {imm(big)}.i256 64.i256"], [4, 5])))
 # Rejected: interleaved and overlapping; a length other than 32 n; store i not storing load i;
 # a load used twice; a store outside a run deleted; a changed copy operand; addresses not
 # contiguous; another instruction in the window; one word; a kept add moved after the copy;
@@ -465,9 +469,9 @@ base_inter = ["v1.i256 = evm_mload v0", "evm_mstore 512.i256 v1", "v2.i256 = add
               "v3.i256 = evm_mload v2", "evm_mstore 544.i256 v3"]
 write("kc_bad_base_inter.json", kc([(0, base_inter + [RET], ids_from(6))],
     [(0, ["evm_mcopy 512.i256 v0 64.i256", RET], [4, 5])], params=("v0.i256",)))
-past_inter = [f"v1.i256 = evm_mload {big}.i256", "evm_mstore 512.i256 v1", f"v2.i256 = add {big}.i256 32.i256",
+past_inter = [f"v1.i256 = evm_mload {imm(big)}.i256", "evm_mstore 512.i256 v1", f"v2.i256 = add {imm(big)}.i256 32.i256",
               "v3.i256 = evm_mload v2", "evm_mstore 544.i256 v3"]
-write("kc_bad_past_inter.json", kc(run_in(past_inter), run_out([f"evm_mcopy 512.i256 {big}.i256 64.i256"], [4, 5])))
+write("kc_bad_past_inter.json", kc(run_in(past_inter), run_out([f"evm_mcopy 512.i256 {imm(big)}.i256 64.i256"], [4, 5])))
 two_base = ["v2.i256 = evm_mload v0", "v3.i256 = add v1 32.i256", "v4.i256 = evm_mload v3",
             "evm_mstore 512.i256 v2", "evm_mstore 544.i256 v4"]
 write("kc_bad_two_base.json", kc([(0, two_base + [RET], ids_from(6))],
@@ -534,13 +538,13 @@ ls_mut(LSR, "ls_bad_node.json", [("br v31 block21 block20", "br v31 block5 block
 # two leaves go to, targets with phis, and a kept one-case table (block3).
 MAX = 2 ** 256 - 1
 ls_in = snap("f", P, ["i256"], [
-    (0, [f"br_table v0 block1 (0.i256 block3) (1.i256 block2) (2.i256 block3) (3.i256 block1) ({MAX}.i256 block2)"]),
+    (0, [f"br_table v0 block1 (0.i256 block3) (1.i256 block2) (2.i256 block3) (3.i256 block1) ({imm(MAX)}.i256 block2)"]),
     (1, ["v1.i256 = phi (10.i256 block0) (v0 block3)", "return v1"]),
     (2, ["v2.i256 = phi (v0 block0) (20.i256 block3)", "return v2"]),
     (3, ["br_table v0 block1 (7.i256 block2)"])],
     [[0], [1, 2], [3, 4], [5]])
 def ls_out(root=("v3.i256 = lt v0 2.i256", "br v3 block5 block4"),
-           up=f"br_table v0 block1 (2.i256 block3) (3.i256 block1) ({MAX}.i256 block2)",
+           up=f"br_table v0 block1 (2.i256 block3) (3.i256 block1) ({imm(MAX)}.i256 block2)",
            lo="br_table v0 block1 (0.i256 block3) (1.i256 block2)",
            phi1="v1.i256 = phi (v0 block3) (10.i256 block4) (10.i256 block5)",
            phi2="v2.i256 = phi (20.i256 block3) (v0 block4) (v0 block5)"):
@@ -561,7 +565,7 @@ write("ls_bad_phi_value.json", one("lower_switches", "f", ls_in,
     ls_out(phi2="v2.i256 = phi (20.i256 block3) (v0 block4) (20.i256 block5)")))
 write("ls_bad_max.json", one("lower_switches", "f", ls_in,
     ls_out(up="br_table v0 block1 (2.i256 block3) (3.i256 block1)",
-           lo=f"br_table v0 block1 (0.i256 block3) (1.i256 block2) ({MAX}.i256 block2)")))
+           lo=f"br_table v0 block1 (0.i256 block3) (1.i256 block2) ({imm(MAX)}.i256 block2)")))
 
 # adce.  The input: dead `add` and `evm_mload` in block0, a dead region block1..block3 (a
 # branch inside it) between block0 and block4, whose phi is dead; block5 is a live revert.

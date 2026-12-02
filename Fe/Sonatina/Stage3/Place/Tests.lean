@@ -966,14 +966,19 @@ func private %main() {
 -- An `i256` immediate of `2 ^ 32` or more: its high bits are dropped (`(v mod 2 ^ 32) · 2 ^ 224`,
 -- `lower_revert_word`), so `2 ^ 32 + 0x4e487b71` gives Panic's constant: accepted.
 #guard rule (run (rws.replace "1313373041.i32" "5608340337.i256") rwm (rec1 160 [])) == "accepted"
--- A machine immediate that keeps the high bits, `v · 2 ^ 224`, is the same word once read (the
--- reader takes immediates modulo `2 ^ 256`), so that mutant cannot be written; one with a wrong
--- low word, the selector's high word (`1 · 2 ^ 224`): rejected.
+-- A machine immediate that keeps the high bits, `v · 2 ^ 224` (`2 ^ 256` more than Panic's
+-- constant), is not an `i256` the reader reads: it takes no immediate out of the range of its type
+-- (it used to reduce it modulo `2 ^ 256`, to the accepted word), so that mutant is unreadable.  A
+-- wrong low word, the selector's high word (`1 · 2 ^ 224`): rejected; and so is a wrong word that
+-- is Panic's constant times 1000 modulo `2 ^ 256`, as the writer prints it (signed).
+#guard rule (run (rws.replace "1313373041.i32" "5608340337.i256")
+  (rwm.replace "35408467139433450592217433187231851964531694900788300625387963629091585785856" "151200556376749646015788418195919759817801679566428864664845547637004715425792")
+  (rec1 160 [])) == "machine"
 #guard rule (run (rws.replace "1313373041.i32" "5608340337.i256")
   (rwm.replace "35408467139433450592217433187231851964531694900788300625387963629091585785856" "26959946667150639794667015087019630673637144422540572481103610249216")
   (rec1 160 [])) == "translation"
 #guard rule (run (rws.replace "1313373041.i32" "5608340337.i256")
-  (rwm.replace "35408467139433450592217433187231851964531694900788300625387963629091585785856" "35408467139433450592217433187231851964531694900788300625387963629091585785856000") (rec1 160 [])) == "translation"
+  (rwm.replace "35408467139433450592217433187231851964531694900788300625387963629091585785856" "-23912167185305207395288225426647838568920406897711970686057077329831883964416") (rec1 160 [])) == "translation"
 -- `-1.i256`: the low four bytes are `0xffffffff`.
 #guard rule (run (rws.replace "1313373041.i32" "-1.i256")
   (rwm.replace "35408467139433450592217433187231851964531694900788300625387963629091585785856" "-26959946667150639794667015087019630673637144422540572481103610249216")

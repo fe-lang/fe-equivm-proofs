@@ -25,7 +25,8 @@ edge split, both read from the sidecar.  The struct types, symbols, entries and 
 limits are `source_ir`'s: a function snapshot's text declares none, and no target, global, enum or
 object either.  The record is read strictly: its `profile` is one the compiler writes
 (`Parse.profiles`), no function is named twice in it or in the section's `source_ir`, and
-(`H.Parse.objectOfSidecar`) no section is named twice in the sidecar.
+(`H.Parse.objectOfSidecar`) no section is named twice in the sidecar, which has, as its sections
+and their lowerings, exactly the keys the writer writes for its version.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.S13
