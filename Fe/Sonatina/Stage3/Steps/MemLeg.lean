@@ -243,10 +243,11 @@ inductive LeafSrc where
   | slot (sl : Nat) (srcT : Ty) (k : Nat) (leaf : Leaf)
   /-- The output's load of the leaf, at the `mload` of the aggregate it comes from. -/
   | snap (l : Nat)
-  /-- The first of the `n` leaves a `zero.T` fills, `n ≥ 1`: one `memzero` window for all of them. -/
-  | zeroHead (n : Nat)
-  /-- Another leaf of the same `zero.T`: nothing is emitted for it. -/
-  | zeroTail
+  /-- The first of the `n` leaves a `zero.T` fills, `n ≥ 1`, of type `ty`: one `memzero` window for
+      all of them. -/
+  | zeroHead (n : Nat) (ty : Ty)
+  /-- Another leaf, of type `ty`, of the same `zero.T`: nothing is emitted for it. -/
+  | zeroTail (ty : Ty)
   deriving DecidableEq, Repr
 
 /-- The leaf store: `g.*τ = gep base 0 path; mstore g o τ`; `T` is the aggregate type `base` points
@@ -266,56 +267,49 @@ def loadAt (T : Ty) (base : Operand) (l : Leaf) (g ld : Nat) : List HStmt :=
 def loadStmts (T : Ty) (slot : Nat) (l : Leaf) (g ld : Nat) : List HStmt :=
   loadAt T (.var slot) l g ld
 
-/-- The statements that fill the leaves `ls` of the aggregate of type `T` at `dst` from `srcs`, with
-    the new pointers `gs` and the temporaries `lds`, taken in order. -/
-def copyAll (T : Ty) (dst : Operand) (ren : Nat → Nat) :
-    List Leaf → List LeafSrc → List Nat → List Nat → List HStmt
-  | l :: ls, .op o :: srcs, g :: gs, lds =>
-    storeStmts T dst l g (renOp ren o) ++ copyAll T dst ren ls srcs gs lds
-  | l :: ls, .snap sn :: srcs, g :: gs, lds =>
-    storeStmts T dst l g (.var sn) ++ copyAll T dst ren ls srcs gs lds
-  | l :: ls, .slot sl sT _ sl' :: srcs, g₁ :: g₂ :: gs, ld :: lds =>
-    loadStmts sT sl sl' g₁ ld ++ storeStmts T dst l g₂ (.var ld) ++ copyAll T dst ren ls srcs gs lds
-  | l :: ls, .zeroHead n :: srcs, g :: gs, lds =>
-    zeroStmts T dst l g n ++ copyAll T dst ren ls srcs gs lds
-  | _ :: ls, .zeroTail :: srcs, gs, lds => copyAll T dst ren ls srcs gs lds
-  | _, _, _, _ => []
-
-/-- The output starts with the window `copyAll` of the leaves `ls` from `srcs`: the new pointers and
-    temporaries it defines, and the rest.  Read off, not guessed. -/
-def copyWin (T : Ty) (dst : Operand) (ren : Nat → Nat) :
-    List Leaf → List LeafSrc → List HStmt → Option (List Nat × List Nat × List HStmt)
-  | [], [], rest => some ([], [], rest)
-  | l :: ls, .op o :: srcs, s₁ :: s₂ :: rest =>
+/-- The output starts with the window that fills the leaves `ls` of the aggregate of type `T` at `dst`
+    from `srcs`: for each leaf a store of an operand or of a snapshot, a copy out of a slot, or, for
+    a `zero.T` of `n` leaves, one `memzero` of the first (`z` is the number of leaves of the
+    `zero.T` still to come, which have no statements).  The new pointers and temporaries it defines,
+    and the rest.  Read off, not guessed. -/
+def copyWinZ (T : Ty) (dst : Operand) (ren : Nat → Nat) :
+    Nat → List Leaf → List LeafSrc → List HStmt → Option (List Nat × List Nat × List HStmt)
+  | 0, [], [], rest => some ([], [], rest)
+  | 0, l :: ls, .op o :: srcs, s₁ :: s₂ :: rest =>
     match s₁.dsts with
     | [(g, _)] =>
       if [s₁, s₂] = storeStmts T dst l g (renOp ren o) then
-        (copyWin T dst ren ls srcs rest).map fun r => (g :: r.1, r.2.1, r.2.2)
+        (copyWinZ T dst ren 0 ls srcs rest).map fun r => (g :: r.1, r.2.1, r.2.2)
       else none
     | _ => none
-  | l :: ls, .snap sn :: srcs, s₁ :: s₂ :: rest =>
+  | 0, l :: ls, .snap sn :: srcs, s₁ :: s₂ :: rest =>
     match s₁.dsts with
     | [(g, _)] =>
       if [s₁, s₂] = storeStmts T dst l g (.var sn) then
-        (copyWin T dst ren ls srcs rest).map fun r => (g :: r.1, r.2.1, r.2.2)
+        (copyWinZ T dst ren 0 ls srcs rest).map fun r => (g :: r.1, r.2.1, r.2.2)
       else none
     | _ => none
-  | l :: ls, .slot sl sT _ sl' :: srcs, s₁ :: s₂ :: s₃ :: s₄ :: rest =>
+  | 0, l :: ls, .slot sl sT _ sl' :: srcs, s₁ :: s₂ :: s₃ :: s₄ :: rest =>
     match s₁.dsts, s₂.dsts, s₃.dsts with
     | [(g₁, _)], [(ld, _)], [(g₂, _)] =>
       if [s₁, s₂, s₃, s₄] = loadStmts sT sl sl' g₁ ld ++ storeStmts T dst l g₂ (.var ld) then
-        (copyWin T dst ren ls srcs rest).map fun r => (g₁ :: g₂ :: r.1, ld :: r.2.1, r.2.2)
+        (copyWinZ T dst ren 0 ls srcs rest).map fun r => (g₁ :: g₂ :: r.1, ld :: r.2.1, r.2.2)
       else none
     | _, _, _ => none
-  | l :: ls, .zeroHead n :: srcs, s₁ :: s₂ :: rest =>
+  | 0, l :: ls, .zeroHead n ty :: srcs, s₁ :: s₂ :: rest =>
     match s₁.dsts with
     | [(g, _)] =>
-      if [s₁, s₂] = zeroStmts T dst l g n then
-        (copyWin T dst ren ls srcs rest).map fun r => (g :: r.1, r.2.1, r.2.2)
+      if [s₁, s₂] = zeroStmts T dst l g n && decide (0 < n) && decide (ty = l.ty) then
+        (copyWinZ T dst ren (n - 1) ls srcs rest).map fun r => (g :: r.1, r.2.1, r.2.2)
       else none
     | _ => none
-  | _ :: ls, .zeroTail :: srcs, rest => copyWin T dst ren ls srcs rest
-  | _, _, _ => none
+  | z + 1, l :: ls, .zeroTail ty :: srcs, rest =>
+    if ty = l.ty then copyWinZ T dst ren z ls srcs rest else none
+  | _, _, _, _ => none
+
+def copyWin (T : Ty) (dst : Operand) (ren : Nat → Nat) :
+    List Leaf → List LeafSrc → List HStmt → Option (List Nat × List Nat × List HStmt) :=
+  copyWinZ T dst ren 0
 
 /-- The output starts with the loads of the demanded leaves `pairs` (leaf index, load id) of an
     aggregate `mload` of type `T` at `base`, in order: the new pointers, the loads' ids, the rest. -/
@@ -357,7 +351,7 @@ def fieldSrcs (structs : List (String × List Ty)) (decls : List (Nat × Ty))
       | some (l :: ls) =>
         if sizeOf structs sizeFuel zT == some (32 * (ls.length + 1)) &&
             decide (32 * (ls.length + 1) < 2 ^ 256) then
-          .ok (.zeroHead (ls.length + 1) :: List.replicate ls.length .zeroTail)
+          .ok (.zeroHead (ls.length + 1) l.ty :: ls.map fun l' => .zeroTail l'.ty)
         else .error "a zero.T field is not of the tier"
       | none => .error "a zero.T field is not of the tier"
     else .error "a zero.T field is not of the tier"
@@ -500,24 +494,39 @@ def edgeOk (all : List HBlock) (b : HBlock) : Bool :=
     | some tb => (tb.phis.all fun φ => Ty.value φ.ty) || decide (b.term = .base (.jump t))
     | none => true
 
-/-- The aggregate phis of a block each have a slot of their type, and take only variables of it:
-    the `(phi, slot)` pairs. -/
-def phiSlots (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (m : LegMap) :
-    List Phi → Except String (List (Nat × Nat))
+/-- An aggregate phi, with its slot, is of the tier: it is in the table, the slot is of its type,
+    and it takes only variables of it. -/
+def phiOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (D : List (Nat × AggDef))
+    (m : LegMap) (φ : Phi) (sl : Nat) : Bool :=
+  decide (D.lookup φ.dst = some (.phi φ.ty)) && decide (m.slots.lookup sl = some φ.ty) &&
+    φ.incoming.all fun q => match q.1 with
+      | .var _ => argOk structs decls φ.ty q.1
+      | .imm .. => false
+
+/-- The sources of a copy into the slot `sl` read none of the slots `written` by the earlier copies
+    of the block, and the slot `sl` itself only leaf for leaf (a phi that takes itself). -/
+def copySrcsOk (written : List Nat) (sl : Nat) (srcs : List LeafSrc) : Bool :=
+  srcs.zipIdx.all fun (s, q) => match s with
+    | .slot sl' _ k _ => !written.contains sl' && (sl' != sl || k == q)
+    | _ => true
+
+/-- The aggregate phis of a block each are in the table, have a slot of their type, and take only
+    variables of it: the `(phi, slot)` pairs. -/
+def phiSlots (structs : List (String × List Ty)) (decls : List (Nat × Ty))
+    (D : List (Nat × AggDef)) (m : LegMap) : List Phi → Except String (List (Nat × Nat))
   | [] => .ok []
   | φ :: φs =>
     match m.slotOf.lookup φ.dst, aggLayout structs φ.ty with
     | some sl, some _ =>
-      if m.slots.lookup sl = some φ.ty &&
-          φ.incoming.all (fun q => match q.1 with | .var _ => argOk structs decls φ.ty q.1 | .imm .. => false)
-      then (phiSlots structs decls m φs).map fun r => (φ.dst, sl) :: r
+      if phiOk structs decls D m φ sl then (phiSlots structs decls D m φs).map fun r => (φ.dst, sl) :: r
       else .error "an aggregate phi is not of the tier"
     | _, _ => .error "an aggregate phi has no slot"
 
 /-- The copy windows at the end of a block: the output has, in order, the window of each copy `(phi,
     type, operand)` that fills the phi's slot from the operand's leaves, and nothing else.  `written`
     are the slots the earlier copies of the block filled: the input binds all the phis at once, so a
-    later copy must not read one of them. -/
+    later copy must not read one of them.  A copy may read its own slot, leaf for leaf (a phi that
+    takes itself). -/
 def copiesOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
     (D : List (Nat × AggDef)) (m : LegMap) :
     List Nat → List (Nat × Ty × Operand) → List HStmt → Except String Found
@@ -530,7 +539,7 @@ def copiesOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
       else match aggSrcs structs decls D m sizeFuel x T with
         | .error e => .error e
         | .ok srcs =>
-          if !srcs.all (fun s => match s with | .slot sl' .. => !written.contains sl' | _ => true) then
+          if !copySrcsOk written sl srcs then
             .error "a copy of an aggregate phi reads the slot of an earlier one"
           else match copyWin T (.var sl) m.rn ls srcs body' with
             | none => .error "the copies of an aggregate phi differ"
@@ -709,7 +718,7 @@ def blocksOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
     else if first && b'.body.take m.slots.length ≠ slotStmts m.slots then
       .error "the entry block does not start with the slots"
     else
-      match phiSlots structs decls m (b.phis.filter fun φ => !Ty.value φ.ty), copiesOf all b with
+      match phiSlots structs decls D m (b.phis.filter fun φ => !Ty.value φ.ty), copiesOf all b with
       | .error e, _ => .error e
       | _, .error e => .error e
       | .ok sp, .ok cp =>
