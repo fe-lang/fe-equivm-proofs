@@ -375,7 +375,7 @@ theorem fragsOf_rel {cs' cs : List H.MByte} (h : List.Forall₂ (MByteRel ρ) cs
   · rcases h2 : H.fragsOf cs with _ | ⟨b, o'⟩
     · exact .none
     · exfalso
-      have hc := Stage3.Place.fragsOf_some h2
+      have hc := H.fragsOf_some h2
       subst hc
       obtain ⟨i, t, ht⟩ := List.exists_cons_of_ne_nil hfr
       rw [ht, List.map_cons] at h
@@ -385,7 +385,7 @@ theorem fragsOf_rel {cs' cs : List H.MByte} (h : List.Forall₂ (MByteRel ρ) cs
         have h5 := frag_bwd hm (List.finRange 32) (by rw [ht, List.map_cons]; exact h)
         rw [fragsOf_of_eq (by rw [ht] at h5 ⊢; exact h5)] at h1
         cases h1
-  · have hc := Stage3.Place.fragsOf_some h1
+  · have hc := H.fragsOf_some h1
     subst hc
     obtain ⟨i, t, ht⟩ := List.exists_cons_of_ne_nil hfr
     rw [ht, List.map_cons] at h
@@ -496,7 +496,7 @@ def writeBlk (o : Nat) (cs : List H.MByte) (blk : H.MemBlock) : H.MemBlock :=
 theorem write_get? (st : H.State) (b o x : Nat) (cs : List H.MByte) :
     (st.write (.at b o) cs).blocks[x]? =
       st.blocks[x]?.map fun blk => if x = b then writeBlk o cs blk else blk :=
-  Stage3.Place.write_blocks_get? st b o cs x
+  H.write_blocks_get? st b o cs x
 
 theorem BlockRel.write {blk' blk : H.MemBlock} (hb : BlockRel ρ blk' blk) {cs' cs : List H.MByte}
     (hcs : List.Forall₂ (MByteRel ρ) cs' cs) (o : Nat) :
@@ -573,14 +573,14 @@ theorem StRel.alloc_both (hs : StRel ρ st' st) (k' k : H.BlockKind) (n addr : N
     · rw [ite_eq_left hx] at hxy
       obtain rfl := Option.some.inj hxy
       subst hx
-      exact ⟨_, _, by rw [Stage3.Place.alloc_get?, ite_eq_left rfl],
-        by rw [Stage3.Place.alloc_get?, ite_eq_left rfl], BlockRel.fresh k' k n addr fresh⟩
+      exact ⟨_, _, by rw [H.alloc_get?, ite_eq_left rfl],
+        by rw [H.alloc_get?, ite_eq_left rfl], BlockRel.fresh k' k n addr fresh⟩
     · rw [ite_eq_right hx] at hxy
       obtain ⟨blk', blk, h', h, hb⟩ := hs.blocks hxy
       have h1 := hs.lt_left hxy
       have h2 := hs.lt_right hxy
-      exact ⟨blk', blk, by rw [Stage3.Place.alloc_get?, ite_eq_right (by omega)]; exact h',
-        by rw [Stage3.Place.alloc_get?, ite_eq_right (by omega)]; exact h, hb.mono hle⟩
+      exact ⟨blk', blk, by rw [H.alloc_get?, ite_eq_right (by omega)]; exact h',
+        by rw [H.alloc_get?, ite_eq_right (by omega)]; exact h, hb.mono hle⟩
   · rw [Inj.extend_map, ite_eq_left rfl]
 
 /-- Only the output allocates: the states stay related at the same world. -/
@@ -589,7 +589,7 @@ theorem StRel.alloc_left (hs : StRel ρ st' st) (k : H.BlockKind) (n addr : Nat)
   refine ⟨hs.world, hs.heapReq, fun {x' y} hxy => ?_⟩
   obtain ⟨blk', blk, h', h, hb⟩ := hs.blocks hxy
   have h1 := hs.lt_left hxy
-  exact ⟨blk', blk, by rw [Stage3.Place.alloc_get?, ite_eq_right (by omega)]; exact h', h, hb⟩
+  exact ⟨blk', blk, by rw [H.alloc_get?, ite_eq_right (by omega)]; exact h', h, hb⟩
 
 /-- Only the input allocates: the states stay related at the same world. -/
 theorem StRel.alloc_right (hs : StRel ρ st' st) (k : H.BlockKind) (n addr : Nat)
@@ -597,7 +597,7 @@ theorem StRel.alloc_right (hs : StRel ρ st' st) (k : H.BlockKind) (n addr : Nat
   refine ⟨hs.world, hs.heapReq, fun {x' y} hxy => ?_⟩
   obtain ⟨blk', blk, h', h, hb⟩ := hs.blocks hxy
   have h2 := hs.lt_right hxy
-  exact ⟨blk', blk, h', by rw [Stage3.Place.alloc_get?, ite_eq_right (by omega)]; exact h, hb⟩
+  exact ⟨blk', blk, h', by rw [H.alloc_get?, ite_eq_right (by omega)]; exact h, hb⟩
 
 /-- The output allocates a scratch block and writes it, as `keccak_words` does: the new block's
     id is outside the domain of `ρ`, so the states stay related at the same world. -/

@@ -17,22 +17,20 @@ injection `Cfg/InjH.lean` and the `keccak_words` window use, and which the place
 - the cells of a value (`cells_val`, `cells_length`) and the fragments of a pointer
   (`fragsOf_some`).
 
-They were `Stage3/Place/Mem.lean`'s; nothing here mentions the machine's memory or anything of
-`Stage3/`, and the names and the namespace are as they were, so that no use changes.
+They were `Stage3/Place/Mem.lean`'s, in the namespace `Fe.Sonatina.Stage3.Place`; nothing here
+mentions the machine's memory or anything of `Stage3/`.
 -/
 
-namespace Fe.Sonatina.Stage3.Place
-
-open Fe.Sonatina Fe.Sonatina.H
+namespace Fe.Sonatina.H
 
 /-! ## H's cells -/
 
 /-- Cell `i` of block `b` (a zero byte past its bytes, or for a block that does not exist). -/
-def _root_.Fe.Sonatina.H.State.cell (st : H.State) (b i : Nat) : MByte :=
+def State.cell (st : H.State) (b i : Nat) : MByte :=
   (st.blocks[b]?.map fun blk => blk.bytes.getD i (.byte 0)).getD (.byte 0)
 
 /-- The size of block `b` (0 for a block that does not exist). -/
-def _root_.Fe.Sonatina.H.State.bsize (st : H.State) (b : Nat) : Nat :=
+def State.bsize (st : H.State) (b : Nat) : Nat :=
   (st.blocks[b]?.map (·.size)).getD 0
 
 theorem cellsAt_eq {st : H.State} {b : Nat} (hb : b < st.blocks.size) (o len : Nat) :
@@ -233,4 +231,4 @@ theorem fragsOf_some {cs : List MByte} {b o : Nat} (h : fragsOf cs = some (b, o)
     · cases h
   · cases h
 
-end Fe.Sonatina.Stage3.Place
+end Fe.Sonatina.H
