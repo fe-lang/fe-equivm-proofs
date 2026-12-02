@@ -72,9 +72,9 @@ theorem noAgg_frame {f : HFunc} {X : List Nat} (hX : ∀ x ∈ X, x ∉ f.ids) {
   rw [hea a (fun hx => hX a hx (aggDefs_ids ha))]
   exact h a ha
 
-theorem envM_frame {f : HFunc} {ren : Nat → Nat} {X : List Nat} {ρ : Inj} {e' ea e : HEnv}
-    (hX : ∀ x ∈ X, ∀ k ∈ f.ids, ren k ≠ x) (hea : ∀ x, x ∉ X → ea[x]? = e'[x]?)
-    (he : EnvM f.ids ren ρ e' e) : EnvM f.ids ren ρ ea e := by
+theorem envM_frame {keys : List Nat} {ren : Nat → Nat} {X : List Nat} {ρ : Inj} {e' ea e : HEnv}
+    (hX : ∀ x ∈ X, ∀ k ∈ keys, ren k ≠ x) (hea : ∀ x, x ∉ X → ea[x]? = e'[x]?)
+    (he : EnvM keys ren ρ e' e) : EnvM keys ren ρ ea e := by
   intro k hk v hv
   rw [hea _ (fun hx => hX _ hx k hk rfl)] at hv
   exact he k hk v hv
