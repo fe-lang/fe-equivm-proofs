@@ -45,8 +45,12 @@ aggregate `phi` binds one (`enter`, `bindVals` check it with `Val.fitsIn`), and 
 and `mstore` read and write it leaf by leaf at the layout of `sizeOf` and `gep`.  The types are
 those of `Ty.hType`, which have a size and a zero (`Ty.hType_sizeOf`, `Ty.hType_zeroOf`): an array's
 element type counts whatever the length.  An aggregate operand of any other instruction (`evm_malloc`,
-which the relation runs, included) or of a terminator is `stuck` (`Val.isScalar`), as is an
-aggregate returned or passed to a callee's parameter of a scalar type.
+which the relation runs, included) or of a terminator other than `ret` is `stuck`
+(`Val.isScalar`), as is an aggregate passed to a callee's parameter of a scalar type or returned to
+a call whose result is declared at a scalar type.  `ret` returns its operands' values as they are,
+aggregates included: a function's results are typed where they are bound, by the caller's `bindVals`
+(`Val.fitsIn` against the call statement's declared result types, in `ExecBody.call`), as its
+arguments are typed by the callee's (`ExecFunc.mk`), so no check is made at the `ret`.
 
 **Not in H** (§3.6): `evm_msize`, `get_function_ptr`, generic `udiv`/`sdiv`/`umod`/`smod`
 (outside the subset on EVM), `insert_value`, `extract_value` with a value index: each is `stuck`.  `unreachable` and `evm_invalid`
@@ -469,8 +473,9 @@ def scalarWord (w : Val → Nat) (v : Val) : Option Nat := if v.isScalar then so
 def caseEval (w : Val → Nat) (env : HEnv) : Operand × Nat → Option (Nat × Nat)
   | (o, b) => ((evalOp env o).bind (scalarWord w)).map (·, b)
 
-/-- Run a terminator (§3.6).  A terminator is stuck on an aggregate operand: a branch condition or
-    scrutinee, a memory range, a selector, a returned value (aggregates are not returned). -/
+/-- Run a terminator (§3.6).  A terminator other than `ret` is stuck on an aggregate operand: a branch
+    condition or scrutinee, a memory range, a selector.  `ret` returns aggregates as it returns
+    scalars; the caller types what it gets (`bindVals`, see the header). -/
 def stepTerm (I : ExecutionEnv) (env : HEnv) (st : State) : HTerm → TRes
   | .base t =>
     let w := st.word
@@ -498,8 +503,7 @@ def stepTerm (I : ExecutionEnv) (env : HEnv) (st : State) : HTerm → TRes
         else .stuck "an aggregate operand of a scalar instruction"
       | _, _ => .stuck "an operand with no value"
     | .ret vs => match vs.mapM (evalOp env) with
-      | some vals =>
-        if vals.all Val.isScalar then .ret vals else .stuck "an aggregate operand of a terminator"
+      | some vals => .ret vals
       | none => .stuck "an operand with no value"
     | .evmReturn a l => data a l fun d => .halt (.ends (.error (.stop d st.world)))
     | .evmRevert a l => data a l fun d => .halt (.ends (.error (.revert d)))

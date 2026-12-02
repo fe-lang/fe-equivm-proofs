@@ -1695,10 +1695,7 @@ theorem stepTerm_rel (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e : H.HEnv}
     | ret vs =>
       simp only [H.stepTerm]
       psplit mapM_evalOp_rel he vs with hvr
-      rw [forall₂_all_isScalar hvr]
-      split
-      · exact hvr
-      · exact True.intro
+      exact hvr
     | evmReturn a l =>
       simp only [H.stepTerm]
       split

@@ -1435,11 +1435,38 @@ def stuckAgg (body : String) : Bool := (aggErr body).isNone && isStuck (aggOut a
 #guard stuckAgg "        v1.@p = agg.make @p 1.i256 2.i256;\n        br v1 block0 block0;\n"
 #guard stuckAgg "        v1.@p = agg.make @p 1.i256 2.i256;\n        evm_return v1 1.i256;\n"
 #guard stuckAgg "        v1.@p = agg.make @p 1.i256 2.i256;\n        evm_revert 0.i256 v1;\n"
--- An aggregate is not returned (a callee's `return` of one is stuck).
-def retAggMod : String := modText [tgt, "type @p = {i256, i256};"] [
+-- A function returns an aggregate (`ret` does not guard on one): the caller types the result where it
+-- binds it, by `bindVals` (`Val.fitsIn` against the call statement's declared result types).
+def retAgg (decl : String) : String := modText [tgt, "type @p = {i256, i256};", "type @q = {i256, i256, i256};"] [
   "func private %f() -> @p {\n    block0:\n        v1.@p = agg.make @p 1.i256 2.i256;\n        return v1;\n}\n",
-  "func private %main() {\n    block0:\n        v2.@p = call %f;\n        evm_stop;\n}\n"]
-#guard (errOf (Parse.parseModule retAggMod)).isNone && isStuck (outcome apart retAggMod)
+  s!"func private %main() \{\n    block0:\n        {decl} = call %f;\n        evm_stop;\n}\n"]
+#guard (errOf (Parse.parseModule (retAgg "v2.@p"))).isNone && outcome apart (retAgg "v2.@p") == "return []"
+-- The returned fields are those the callee built.
+def retAggUse : String := modText [tgt, "type @p = {i256, i256};"] [
+  "func private %f() -> @p {\n    block0:\n        v1.@p = agg.make @p 1.i256 2.i256;\n        return v1;\n}\n",
+  "func private %main() {\n    block0:\n        v2.@p = call %f;\n        v3.i256 = extract_value v2 1.i256;\n" ++ ret1 "v3" ++ "}\n"]
+#guard outcome apart retAggUse == "return [2]"
+#guard outcome same retAggUse == "return [2]"
+-- A result declared at another aggregate type, at a scalar type, or with the wrong count of results is
+-- stuck where the caller binds it, as an argument of the wrong type is where the callee binds it.
+#guard (errOf (Parse.parseModule (retAgg "v2.@q"))).isNone && isStuck (outcome apart (retAgg "v2.@q"))
+#guard (errOf (Parse.parseModule (retAgg "v2.i256"))).isNone && isStuck (outcome apart (retAgg "v2.i256"))
+#guard (errOf (Parse.parseModule (retAgg "(v2.@p, v3.i256)"))).isNone &&
+  isStuck (outcome apart (retAgg "(v2.@p, v3.i256)"))
+-- An aggregate and a scalar are returned together; a pointer field keeps its origin through the return
+-- (the callee's block is the caller's afterwards, blocks never die).
+def retAgg2 : String := modText [tgt, "type @pp = {*i256, i256};"] [
+  "func private %f() -> (@pp, i256) {\n    block0:\n        v1.*i256 = alloca i256;\n        mstore v1 9.i256 i256;\n        v2.@pp = agg.make @pp v1 4.i256;\n        return v2 5.i256;\n}\n",
+  "func private %main() {\n    block0:\n        (v2.@pp, v3.i256) = call %f;\n        v4.*i256 = extract_value v2 0.i256;\n        v5.i256 = mload v4 i256;\n        v6.i256 = add v5 v3;\n" ++ ret1 "v6" ++ "}\n"]
+#guard outcome apart retAgg2 == "return [14]"
+-- An aggregate returned through a call that discards no result, in a loop of the callee's: the value
+-- is the last one.
+def retAggPhi : String := modText [tgt, "type @p = {i256, i256};"] [
+  "func private %f() -> @p {\n    block0:\n        v1.@p = agg.make @p 1.i256 2.i256;\n        v2.@p = agg.make @p 3.i256 4.i256;\n        br 0.i1 block1 block2;\n    block1:\n        return v1;\n    block2:\n        return v2;\n}\n",
+  "func private %main() {\n    block0:\n        v2.@p = call %f;\n        v3.i256 = extract_value v2 0.i256;\n" ++ ret1 "v3" ++ "}\n"]
+#guard outcome apart retAggPhi == "return [3]"
+-- `wfH` still rejects an aggregate signature and call (Slice 1 is unchanged).
+#guard reasons (retAgg "v2.@p") == ["aggregateValue", "aggregateValue", "aggregate", "aggregateValue"]
 -- A store of a scalar to an aggregate type, or of an aggregate of another type; a load of a type
 -- that is not one of H's values.
 #guard stuckAgg "        v1.*@p = alloca @p;\n        mstore v1 1.i256 @p;\n        evm_stop;\n"
