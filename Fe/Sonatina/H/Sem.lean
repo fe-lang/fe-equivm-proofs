@@ -14,6 +14,9 @@ rules that choose:
 
 - `alloca T`: a block of `sizeOf T` bytes, any address word `addr` with `AddrOk addr size`
   (§3.3, decision 2), any fresh bytes (R2).  Not counted in the budget (§3.3).
+- `obj.alloc T`: the same as `alloca T`, but the block is an object, whose cells are all unwritten
+  (O1, `State.allocObj`).  Not counted in the budget, as `alloca` is not: counting it would make S4b
+  (which adds `obj.alloc`s at call sites) unprovable (`s3/h1/HANDOFF.md`).
 - `evm_malloc n`: if `heapReq + align32 n < 2 ^ 255`, a block of `n` bytes chosen the same way,
   and `heapReq` grows by `align32 n`; otherwise the run ends `exhausted` (§3.3, decision 3).
 
@@ -149,6 +152,16 @@ inductive ExecBody (P : HSection) (I : ExecutionEnv) :
       (ha : AddrOk addr n) (hf : fresh.length = n)
       (hb : bindVals P.module.structs env s.dsts [.ptr st.blocks.size 0] = some env')
       (hr : ExecBody P I env' rest (st.alloc .alloca n addr fresh) o) :
+      ExecBody P I env (s :: rest) st o
+  /-- `obj.alloc T`: an object of `T`'s size at any address word that does not wrap, every cell
+      unwritten and holding any byte (O1, R2).  `heapReq` is unchanged. -/
+  | objAlloc {env env' : HEnv} {s : HStmt} {rest : List HStmt} {st : State} {ty : Ty}
+      {n addr : Nat} {fresh : List UInt8} {o : BOut}
+      (hs : s.inst = .objAlloc ty)
+      (hn : sizeOf P.module.structs sizeFuel ty = some n)
+      (ha : AddrOk addr n) (hf : fresh.length = n)
+      (hb : bindVals P.module.structs env s.dsts [.ptr st.blocks.size 0] = some env')
+      (hr : ExecBody P I env' rest (st.allocObj n addr fresh) o) :
       ExecBody P I env (s :: rest) st o
   /-- `evm_malloc n` within the budget: a block of `n` bytes, chosen as for `alloca`, and the
       request counted (§3.3).  `n` is a scalar: an aggregate size is stuck, as for every scalar

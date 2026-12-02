@@ -14,9 +14,12 @@ except through a block.
   allocation holds arbitrary bytes, no pointer fragment).  The choice is constrained by
   `AddrOk addr size`: `1 ≤ addr` and `addr + size < 2 ^ 256`, nothing else; blocks may get
   equal or overlapping words (decision 2).  The relation (`H/Sem.lean`) quantifies over both.
+  `State.allocObj` is the same for an object (`obj.alloc`), whose cells start unwritten (O1).
 - **The heap budget** (§3.3, decision 3): `heapReq` sums `align32 n` over the message call's
   `evm_malloc n`; a request that would bring it to `heapBudget = 2 ^ 255` or more ends the run
-  as `exhausted` (`H/Sem.lean`).  This dialect has no `obj.alloc` or `mem.alloc_dynamic`.
+  as `exhausted` (`H/Sem.lean`).  `obj.alloc` is not counted (as `alloca` is not; `s3/h1/HANDOFF.md`
+  settles why: counting it would make S4b, which adds `obj.alloc`s, unsound), and this dialect has no
+  `mem.alloc_dynamic`.
 - **Access** (§3.4, E1, U1): `State.range st a len` resolves an access of `len` bytes at `a`:
   `len = 0` touches nothing and is never `ub`; otherwise `a` must be `ptr b o` with
   `o + len ≤ size b` and `o + len < 2 ^ 256` (an access does not reach the end of the address
@@ -72,6 +75,12 @@ def heapBudget : Nat := 2 ^ 255
 def State.alloc (st : State) (kind : BlockKind) (size addr : Nat) (fresh : List UInt8) :
     State :=
   { st with blocks := st.blocks.push ⟨size, (fresh.map MByte.byte).toArray, addr, kind⟩ }
+
+/-- The state with a new object of `size` bytes at address word `addr` (`obj.alloc`, O1): none of
+    its cells is written (`MByte.unw`), each holding one of the fresh bytes `fresh` (R2).  Its id is
+    `st.blocks.size`.  Not counted in the budget (`H/Sem.lean`). -/
+def State.allocObj (st : State) (size addr : Nat) (fresh : List UInt8) : State :=
+  { st with blocks := st.blocks.push ⟨size, (fresh.map MByte.unw).toArray, addr, .obj⟩ }
 
 /-- Where an access goes (§3.4): nowhere, for zero bytes, or block `b` from offset `o`. -/
 inductive Range where

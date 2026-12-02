@@ -32,6 +32,11 @@ def HInst.ops : HInst → List Operand
   | .extractConst agg _ => [agg]
   | .divOvf _ a b => [a, b]
   | .bswap a => [a]
+  | .objAlloc _ => []
+  | .objProj _ b idxs => b :: idxs
+  | .objIndex _ b i => [b, i]
+  | .objLoad _ o => [o]
+  | .objStore _ o v => [o, v]
 
 /-- The field with `g` applied to its operand, if it has one. -/
 def AggArg.mapOp (g : Operand → Operand) : AggArg → AggArg
@@ -48,6 +53,11 @@ def HInst.mapOps (g : Operand → Operand) : HInst → HInst
   | .extractConst agg k => .extractConst (g agg) k
   | .divOvf op a b => .divOvf op (g a) (g b)
   | .bswap a => .bswap (g a)
+  | .objAlloc ty => .objAlloc ty
+  | .objProj ty b idxs => .objProj ty (g b) (idxs.map g)
+  | .objIndex ty b i => .objIndex ty (g b) (g i)
+  | .objLoad ty o => .objLoad ty (g o)
+  | .objStore ty o v => .objStore ty (g o) (g v)
 
 /-- The statement with `g` applied to each operand. -/
 def HStmt.mapOps (g : Operand → Operand) (s : HStmt) : HStmt := ⟨s.dsts, s.inst.mapOps g⟩
@@ -149,6 +159,22 @@ theorem stepInst_mapOps (c : H.Ctx) (I : ExecutionEnv) (st : H.State) (g : Opera
   | bswap a =>
     have ha := h a (by simp [HInst.ops])
     simp only [HInst.mapOps, H.stepInst, ha]
+  | objAlloc ty => simp [HInst.mapOps, H.stepInst]
+  | objProj ty b idxs =>
+    have hb := h b (by simp [HInst.ops])
+    have hm := mapM_agree _ _ g idxs (fun o ho => h o (by simp [HInst.ops, ho]))
+    simp only [HInst.mapOps, H.stepInst, hb, hm]
+  | objIndex ty b i =>
+    have hb := h b (by simp [HInst.ops])
+    have hi := h i (by simp [HInst.ops])
+    simp only [HInst.mapOps, H.stepInst, hb, hi]
+  | objLoad ty o =>
+    have ho := h o (by simp [HInst.ops])
+    simp only [HInst.mapOps, H.stepInst, ho]
+  | objStore ty o v =>
+    have ho := h o (by simp [HInst.ops])
+    have hv := h v (by simp [HInst.ops])
+    simp only [HInst.mapOps, H.stepInst, ho, hv]
 
 /-- A terminator with renamed operands, in an environment, is the original in one that agrees on
     its operands. -/
@@ -193,6 +219,13 @@ theorem HInst.mapOps_eq_malloc {g : Operand → Operand} {i : HInst} {a' : Opera
     | _ => simp [HInst.mapOps, Inst.mapOps] at h
   | _ => simp [HInst.mapOps] at h
 
+theorem HInst.mapOps_eq_objAlloc {g : Operand → Operand} {i : HInst} {ty : Ty}
+    (h : i.mapOps g = .objAlloc ty) : i = .objAlloc ty := by
+  cases i with
+  | base i => cases i <;> simp [HInst.mapOps, Inst.mapOps] at h
+  | objAlloc ty' => simpa [HInst.mapOps] using h
+  | _ => simp [HInst.mapOps] at h
+
 /-- A statement (not a call) with renamed operands steps as the original in an environment that
     agrees on its operands. -/
 theorem hstep_mapOps {c : H.Ctx} {I : ExecutionEnv} {st : H.State} {g : Operand → Operand}
@@ -206,6 +239,9 @@ theorem hstep_mapOps {c : H.Ctx} {I : ExecutionEnv} {st : H.State} {g : Operand 
   | alloca hs hn ha hf =>
     have hs' : s.inst.mapOps g = .base (.alloca _) := hs
     exact .alloca (HInst.mapOps_eq_alloca hs') hn ha hf
+  | objAlloc hs hn ha hf =>
+    have hs' : s.inst.mapOps g = .objAlloc _ := hs
+    exact .objAlloc (HInst.mapOps_eq_objAlloc hs') hn ha hf
   | malloc hs hv hsc hbud ha hf =>
     have hs' : s.inst.mapOps g = .base (.malloc _) := hs
     obtain ⟨a, hi, rfl⟩ := HInst.mapOps_eq_malloc hs'

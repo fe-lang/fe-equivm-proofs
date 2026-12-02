@@ -249,6 +249,7 @@ theorem val_congr {c : MByte} {a a' : Nat → Nat} (h : ∀ b o k, c = .frag b o
   cases c with
   | byte x => rfl
   | frag b o k => simp only [MByte.val, h b o k rfl]
+  | unw x => rfl
 
 /-- The ghost with block `k` added at machine base `A`, kept live with the old blocks `keep`
     holds of, a heap block if `isHeap`. -/

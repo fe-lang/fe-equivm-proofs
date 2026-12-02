@@ -1465,6 +1465,13 @@ def retAggPhi : String := modText [tgt, "type @p = {i256, i256};"] [
   "func private %f() -> @p {\n    block0:\n        v1.@p = agg.make @p 1.i256 2.i256;\n        v2.@p = agg.make @p 3.i256 4.i256;\n        br 0.i1 block1 block2;\n    block1:\n        return v1;\n    block2:\n        return v2;\n}\n",
   "func private %main() {\n    block0:\n        v2.@p = call %f;\n        v3.i256 = extract_value v2 0.i256;\n" ++ ret1 "v3" ++ "}\n"]
 #guard outcome apart retAggPhi == "return [3]"
+-- A nested aggregate, an array and the empty struct are returned as the others are.
+def retAggNest : String := modText [tgt, "type @p = {i256, i256};", "type @q = {@p, i256};", "type @e = {};"] [
+  "func private %f() -> @q {\n    block0:\n        v1.@p = agg.make @p 1.i256 2.i256;\n        v2.@q = agg.make @q v1 3.i256;\n        return v2;\n}\n",
+  "func private %g() -> [i256; 2] {\n    block0:\n        v1.[i256; 2] = agg.make [i256; 2] 7.i256 8.i256;\n        return v1;\n}\n",
+  "func private %h() -> @e {\n    block0:\n        v1.@e = agg.make @e;\n        return v1;\n}\n",
+  "func private %main() {\n    block0:\n        v2.@q = call %f;\n        v3.@p = extract_value v2 0.i256;\n        v4.i256 = extract_value v3 1.i256;\n        v5.[i256; 2] = call %g;\n        v6.i256 = extract_value v5 1.i256;\n        v7.@e = call %h;\n        v8.i256 = add v4 v6;\n" ++ ret1 "v8" ++ "}\n"]
+#guard outcome apart retAggNest == "return [10]"
 -- `wfH` still rejects an aggregate signature and call (Slice 1 is unchanged).
 #guard reasons (retAgg "v2.@p") == ["aggregateValue", "aggregateValue", "aggregate", "aggregateValue"]
 -- A store of a scalar to an aggregate type, or of an aggregate of another type; a load of a type
@@ -1478,13 +1485,15 @@ def retAggPhi : String := modText [tgt, "type @p = {i256, i256};"] [
 #guard stuckAgg "        v1.@p = agg.make @p 1.i256 2.i256;\n        v2.*i256 = evm_malloc v1;\n        evm_stop;\n"
 #guard aggOut apart "        v2.*i256 = evm_malloc 32.i256;\n        evm_stop;\n" == "return []"
 -- A zero-length array is an H type exactly when its element is: `[i256; 0]` and `[@e; 0]` are, and
--- `agg.make`, `mload`, `mstore` and a `zero.` field of `[unit; 0]`, `[objref<i256>; 0]` and an
+-- `agg.make`, `mload`, `mstore` and a `zero.` field of `[unit; 0]`, `[constref<i256>; 0]` and an
 -- undeclared struct's are stuck (they used to go through, though `sizeOf` has no size for the last).
+-- The reader reads `objref<i256>` as `*i256` (`Parse.eraseObj`), so `[objref<i256>; 0]` is `[*i256; 0]`.
 #guard aggOut apart ("        v1.[i256; 0] = agg.make [i256; 0];\n        v2.*[i256; 0] = alloca [i256; 0];\n        mstore v2 v1 [i256; 0];\n        v3.[i256; 0] = mload v2 [i256; 0];\n        evm_stop;\n") == "return []"
 #guard aggOut apart ("        v1.[@e; 0] = agg.make [@e; 0];\n        v2.@ze = agg.make @ze zero.[@e; 0] 7.i256;\n        v3.i256 = extract_value v2 1.i256;\n" ++ ret1 "v3") == "return [7]"
 #guard aggOut apart ("        v1.[@e; 0] = mload 0.i256 [@e; 0];\n        evm_stop;\n") == "return []"
 #guard stuckAgg "        v1.[unit; 0] = agg.make [unit; 0];\n        evm_stop;\n"
-#guard stuckAgg "        v1.[objref<i256>; 0] = agg.make [objref<i256>; 0];\n        evm_stop;\n"
+#guard aggOut apart "        v1.[objref<i256>; 0] = agg.make [objref<i256>; 0];\n        evm_stop;\n" == "return []"
+#guard stuckAgg "        v1.[constref<i256>; 0] = agg.make [constref<i256>; 0];\n        evm_stop;\n"
 #guard stuckAgg "        v1.[@undeclared; 0] = agg.make [@undeclared; 0];\n        evm_stop;\n"
 #guard stuckAgg "        v1.@ez = agg.make @ez zero.[unit; 0] 1.i256;\n        evm_stop;\n"
 #guard stuckAgg "        v1.[unit; 0] = mload 0.i256 [unit; 0];\n        evm_stop;\n"
@@ -1509,6 +1518,7 @@ example : Ty.hType [] 64 (.array i256 0) = true := by decide +kernel
 example : Ty.hType [] 64 (.array (.struct "u") 0) = false := by decide +kernel
 example : Ty.hType [] 64 (.array .unit 0) = false := by decide +kernel
 example : Ty.hType [] 64 (.array (.objRef i256) 0) = false := by decide +kernel
+example : Ty.hType [] 64 (.array (.constRef i256) 0) = false := by decide +kernel
 example : sizeOf [] 64 (.array (.struct "u") 0) = none := by decide +kernel
 example : H.Val.zeroOf [] 64 (.array (.struct "u") 0) = none := by decide +kernel
 example : H.Val.zeroOf [] 64 (.array .unit 0) = none := by decide +kernel
@@ -1695,5 +1705,172 @@ def lowByte (v : String) (ty : String) : String :=
 #guard reasons (aggMod "        (v1.i8, v2.i1) = evm_sdivo 7.i8 2.i8;\n        evm_stop;\n") == ["divOvf"]
 #guard reasons (aggMod "        v1.i64 = bswap 7.i64;\n        evm_stop;\n") == ["bswap"]
 #guard reasons (aggMod "        v1.i64 = bswap 7.i64;\n        v2.i256 = evm_msize;\n        evm_stop;\n") == ["bswap", "msize"]
+
+/-! ## Objects (`obj.alloc`, `obj.proj`, `obj.index`, `obj.load`, `obj.store`; §3.5)
+
+An `objref<T>` is a pointer into an object block, `obj.alloc` is `alloca` with every cell unwritten, a
+load of an unwritten cell is `ub` (O1, O2, U2a), and an access through the word `0` or out of the
+block is `ub` (U1).  The object instructions are the raw ones on the same pointer, with the added
+`ub`. -/
+
+/-- A module with the struct types the object tests use and one function that runs `body`. -/
+def objMod (body : String) : String :=
+  modText [tgt, "type @p = {i256, i256};", "type @e = {};", "type @s = {@p, i256};",
+    "type @po = {objref<i256>, i256};", "type @qo = {@po, i256};", "type @n = {i8, i256};"]
+    [prog body]
+
+def objOut (o : Oracle) (body : String) : String := outcome o (objMod body)
+
+def objStmts (body : String) : Option (List HStmt) :=
+  match Parse.parseModule (objMod body) with
+  | .ok m => m.funcs.head?.map fun f => f.blocks.flatMap (·.body)
+  | .error _ => none
+
+def objReadErr (body : String) : Option String := errOf (Parse.parseModule (objMod body))
+
+private def sps : Ty := .struct "p"
+/-- An `objref<t>` as the reader reads it (`Parse.eraseObj`). -/
+private def oref (t : Ty) : Ty := .ptr t
+
+-- Reading: the type of each object operand is its declared pointee, and `objref<T>` is read as `*T`.
+#guard objStmts "        v1.objref<@p> = obj.alloc @p;\n        evm_stop;\n" ==
+  some [⟨[(1, oref sps)], .objAlloc sps⟩]
+#guard objStmts "        v1.objref<[i256; 3]> = obj.alloc [i256; 3];\n        evm_stop;\n" ==
+  some [⟨[(1, oref (.array i256 3))], .objAlloc (.array i256 3)⟩]
+#guard objStmts "        v1.objref<@p> = obj.alloc @p;\n        v2.objref<i256> = obj.proj v1 1.i256;\n        evm_stop;\n" ==
+  some [⟨[(1, oref sps)], .objAlloc sps⟩, ⟨[(2, oref i256)], .objProj sps (v 1) [k 1]⟩]
+#guard objStmts "        v1.objref<@s> = obj.alloc @s;\n        v2.objref<i256> = obj.proj v1 0.i256 1.i256;\n        evm_stop;\n" ==
+  some [⟨[(1, oref (.struct "s"))], .objAlloc (.struct "s")⟩,
+    ⟨[(2, oref i256)], .objProj (.struct "s") (v 1) [k 0, k 1]⟩]
+#guard objStmts "        v1.objref<[i256; 3]> = obj.alloc [i256; 3];\n        v2.objref<i256> = obj.index v1 v0;\n        evm_stop;\n" ==
+  some [⟨[(1, oref (.array i256 3))], .objAlloc (.array i256 3)⟩,
+    ⟨[(2, oref i256)], .objIndex (.array i256 3) (v 1) (v 0)⟩]
+#guard objStmts "        v1.objref<i256> = obj.alloc i256;\n        v2.i256 = obj.load v1;\n        obj.store v1 v2;\n        evm_stop;\n" ==
+  some [⟨[(1, oref i256)], .objAlloc i256⟩, ⟨[(2, i256)], .objLoad i256 (v 1)⟩,
+    ⟨[], .objStore i256 (v 1) (v 2)⟩]
+-- The machine IR's reader knows none of them.
+#guard (errOf (Fe.Sonatina.Parse.parseModule (objMod "        v1.objref<@p> = obj.alloc @p;\n        evm_stop;\n"))).isSome
+-- An operand that is not declared as an object reference, an undeclared one, an immediate, and the
+-- operand counts of the writer's forms are errors.
+#guard hasSub (objReadErr "        v1.*i256 = alloca i256;\n        v2.i256 = obj.load v1;\n        evm_stop;\n")
+  "obj.load of v1, which is not declared as an object reference"
+#guard hasSub (objReadErr "        v2.i256 = obj.load v1;\n        evm_stop;\n") "obj.load of the undeclared value v1"
+#guard hasSub (objReadErr "        v2.i256 = obj.load 0.i256;\n        evm_stop;\n") "obj.load of the immediate 0.i256"
+#guard (objReadErr "        v1.objref<@p> = obj.alloc @p;\n        v2.objref<i256> = obj.proj v1;\n        evm_stop;\n").isSome
+#guard (objReadErr "        v1.objref<[i256; 3]> = obj.alloc [i256; 3];\n        v2.objref<i256> = obj.index v1 1.i256 2.i256;\n        evm_stop;\n").isSome
+#guard (objReadErr "        v1.objref<i256> = obj.alloc i256;\n        obj.store v1;\n        evm_stop;\n").isSome
+#guard (objReadErr "        v1.objref<i256> = obj.alloc;\n        evm_stop;\n").isSome
+#guard (objReadErr "        v1.objref<i256> = obj.alloc i256 i256;\n        evm_stop;\n").isSome
+
+-- A store and a load of a field: what was stored.
+#guard objOut apart ("        v1.objref<@p> = obj.alloc @p;\n        v2.objref<i256> = obj.proj v1 1.i256;\n        obj.store v2 7.i256;\n        v3.i256 = obj.load v2;\n" ++ ret1 "v3") == "return [7]"
+#guard objOut same ("        v1.objref<@p> = obj.alloc @p;\n        v2.objref<i256> = obj.proj v1 1.i256;\n        obj.store v2 7.i256;\n        v3.i256 = obj.load v2;\n" ++ ret1 "v3") == "return [7]"
+-- The other field is another cell: unwritten, so `ub` to read (U2a, at both oracles).
+#guard objOut apart "        v1.objref<@p> = obj.alloc @p;\n        v2.objref<i256> = obj.proj v1 1.i256;\n        obj.store v2 7.i256;\n        v4.objref<i256> = obj.proj v1 0.i256;\n        v5.i256 = obj.load v4;\n        evm_stop;\n" == "ub"
+#guard objOut same "        v1.objref<@p> = obj.alloc @p;\n        v2.objref<i256> = obj.proj v1 1.i256;\n        obj.store v2 7.i256;\n        v4.objref<i256> = obj.proj v1 0.i256;\n        v5.i256 = obj.load v4;\n        evm_stop;\n" == "ub"
+-- A fresh object is unwritten, whole or in part: loading any of it is `ub`; an aggregate load needs
+-- every cell it spans.
+#guard objOut apart "        v1.objref<i256> = obj.alloc i256;\n        v2.i256 = obj.load v1;\n        evm_stop;\n" == "ub"
+#guard objOut apart "        v1.objref<@p> = obj.alloc @p;\n        v2.@p = obj.load v1;\n        evm_stop;\n" == "ub"
+#guard objOut apart "        v1.objref<@p> = obj.alloc @p;\n        v2.objref<i256> = obj.proj v1 0.i256;\n        obj.store v2 3.i256;\n        v3.@p = obj.load v1;\n        evm_stop;\n" == "ub"
+#guard objOut apart ("        v1.objref<@p> = obj.alloc @p;\n        v2.objref<i256> = obj.proj v1 0.i256;\n        obj.store v2 3.i256;\n        v4.objref<i256> = obj.proj v1 1.i256;\n        obj.store v4 4.i256;\n        v3.@p = obj.load v1;\n        v5.i256 = extract_value v3 1.i256;\n" ++ ret1 "v5") == "return [4]"
+-- A store of an aggregate writes every cell: a load of it, and of each field.
+#guard objOut apart ("        v1.objref<@p> = obj.alloc @p;\n        v2.@p = agg.make @p 5.i256 6.i256;\n        obj.store v1 v2;\n        v3.@p = obj.load v1;\n        v4.i256 = extract_value v3 0.i256;\n" ++ ret1 "v4") == "return [5]"
+#guard objOut apart ("        v1.objref<@p> = obj.alloc @p;\n        v2.@p = agg.make @p 5.i256 6.i256;\n        obj.store v1 v2;\n        v3.objref<i256> = obj.proj v1 1.i256;\n        v4.i256 = obj.load v3;\n" ++ ret1 "v4") == "return [6]"
+-- Nested structs: a path of two indices; a struct field is an object of its own.
+#guard objOut apart ("        v1.objref<@s> = obj.alloc @s;\n        v2.objref<i256> = obj.proj v1 0.i256 1.i256;\n        obj.store v2 9.i256;\n        v3.i256 = obj.load v2;\n" ++ ret1 "v3") == "return [9]"
+#guard objOut apart ("        v1.objref<@s> = obj.alloc @s;\n        v2.objref<@p> = obj.proj v1 0.i256;\n        v3.@p = agg.make @p 1.i256 2.i256;\n        obj.store v2 v3;\n        v4.objref<i256> = obj.proj v2 1.i256;\n        v5.i256 = obj.load v4;\n" ++ ret1 "v5") == "return [2]"
+-- Arrays: `obj.index` with a constant and a variable index; the element after the last is outside the
+-- block, so an access through it is `ub` (U4b, U1a), also `obj.index` itself does not fault.
+#guard objOut apart ("        v1.objref<[i256; 3]> = obj.alloc [i256; 3];\n        v2.objref<i256> = obj.index v1 2.i256;\n        obj.store v2 8.i256;\n        v4.i256 = obj.load v2;\n" ++ ret1 "v4") == "return [8]"
+#guard objOut apart ("        v1.objref<[i256; 3]> = obj.alloc [i256; 3];\n        v0.i64 = add 1.i64 1.i64;\n        v2.objref<i256> = obj.index v1 v0;\n        obj.store v2 8.i256;\n        v3.objref<i256> = obj.index v1 2.i256;\n        v4.i256 = obj.load v3;\n" ++ ret1 "v4") == "return [8]"
+#guard objOut apart "        v1.objref<[i256; 3]> = obj.alloc [i256; 3];\n        v2.objref<i256> = obj.index v1 3.i256;\n        evm_stop;\n" == "return []"
+#guard objOut apart "        v1.objref<[i256; 3]> = obj.alloc [i256; 3];\n        v2.objref<i256> = obj.index v1 3.i256;\n        obj.store v2 1.i256;\n        evm_stop;\n" == "ub"
+#guard objOut apart "        v1.objref<[i256; 3]> = obj.alloc [i256; 3];\n        v2.objref<i256> = obj.index v1 3.i256;\n        v3.i256 = obj.load v2;\n        evm_stop;\n" == "ub"
+#guard isStuck (objOut apart "        v1.objref<[i256; 3]> = obj.alloc [i256; 3];\n        v2.objref<i256> = obj.index v1 3.i256;\n        v3.objref<i256> = obj.proj v2 0.i256;\n        evm_stop;\n")
+-- An object of an array of arrays: the element is an array; a store of it writes its elements.
+#guard objOut apart ("        v1.objref<[[i256; 2]; 2]> = obj.alloc [[i256; 2]; 2];\n        v2.objref<[i256; 2]> = obj.index v1 1.i256;\n        v3.objref<i256> = obj.index v2 1.i256;\n        obj.store v3 5.i256;\n        v4.i256 = obj.load v3;\n" ++ ret1 "v4") == "return [5]"
+-- A store of a value that does not fit the pointee type is stuck; so is `obj.proj` of a field that
+-- is not there, `obj.index` of a struct, a load of a type that is not an H type.
+#guard isStuck (objOut apart "        v1.objref<i256> = obj.alloc i256;\n        obj.store v1 1.i8;\n        evm_stop;\n")
+#guard isStuck (objOut apart "        v1.objref<@p> = obj.alloc @p;\n        obj.store v1 1.i256;\n        evm_stop;\n")
+#guard isStuck (objOut apart "        v1.objref<@p> = obj.alloc @p;\n        v2.objref<i256> = obj.proj v1 2.i256;\n        evm_stop;\n")
+#guard isStuck (objOut apart "        v1.objref<@p> = obj.alloc @p;\n        v2.objref<i256> = obj.index v1 0.i256;\n        evm_stop;\n")
+#guard isStuck (objOut apart "        v1.objref<unit> = obj.alloc unit;\n        v2.unit = obj.load v1;\n        evm_stop;\n")
+#guard isStuck (objOut apart "        v1.objref<@zz> = obj.alloc @zz;\n        evm_stop;\n")
+-- An aggregate where an object is expected is stuck, as an aggregate is for every scalar operand.
+#guard isStuck (objOut apart "        v1.@p = agg.make @p 1.i256 2.i256;\n        v2.i256 = obj.load v1;\n        evm_stop;\n")
+-- The empty object has no cells to write: loading it is not `ub`, at any address word.
+#guard objOut apart "        v1.objref<@e> = obj.alloc @e;\n        v2.@e = obj.load v1;\n        evm_stop;\n" == "return []"
+#guard objOut same "        v1.objref<@e> = obj.alloc @e;\n        v2.@e = obj.load v1;\n        evm_stop;\n" == "return []"
+-- A narrow pointee: stored and loaded at its width, a word with upper bits is U2b, as a raw load.
+#guard objOut apart ("        v1.objref<i8> = obj.alloc i8;\n        obj.store v1 -3.i8;\n        v2.i8 = obj.load v1;\n        v3.i256 = zext v2 i256;\n" ++ ret1 "v3") == "return [253]"
+#guard objOut apart ("        v1.objref<@n> = obj.alloc @n;\n        v2.@n = agg.make @n 100.i8 77.i256;\n        obj.store v1 v2;\n        v3.@n = obj.load v1;\n        v4.i256 = extract_value v3 1.i256;\n" ++ ret1 "v4") == "return [77]"
+-- Through the word `0` (what `zero.objref<T>` is) every access is `ub` (U1b), a field too.
+#guard objOut apart "        v1.@qo = agg.make @qo zero.@po 1.i256;\n        v2.@po = extract_value v1 0.i256;\n        v3.objref<i256> = extract_value v2 0.i256;\n        v4.i256 = obj.load v3;\n        evm_stop;\n" == "ub"
+#guard objOut apart "        v1.@qo = agg.make @qo zero.@po 1.i256;\n        v2.@po = extract_value v1 0.i256;\n        v3.objref<i256> = extract_value v2 0.i256;\n        obj.store v3 1.i256;\n        evm_stop;\n" == "ub"
+-- A reference stored in an object and loaded back keeps its origin (E3): the object it names is
+-- the same.
+#guard objOut apart ("        v1.objref<i256> = obj.alloc i256;\n        v2.objref<@po> = obj.alloc @po;\n        v3.@po = agg.make @po v1 7.i256;\n        obj.store v2 v3;\n        v4.@po = obj.load v2;\n        v5.objref<i256> = extract_value v4 0.i256;\n        obj.store v5 4.i256;\n        v6.i256 = obj.load v1;\n" ++ ret1 "v6") == "return [4]"
+#guard objOut same ("        v1.objref<i256> = obj.alloc i256;\n        v2.objref<@po> = obj.alloc @po;\n        v3.@po = agg.make @po v1 7.i256;\n        obj.store v2 v3;\n        v4.@po = obj.load v2;\n        v5.objref<i256> = extract_value v4 0.i256;\n        obj.store v5 4.i256;\n        v6.i256 = obj.load v1;\n" ++ ret1 "v6") == "return [4]"
+-- Through a field that holds a reference (`obj.proj` to a field of type `objref<i256>`), load it.
+#guard objOut apart ("        v1.objref<i256> = obj.alloc i256;\n        obj.store v1 6.i256;\n        v2.objref<@po> = obj.alloc @po;\n        v3.objref<objref<i256>> = obj.proj v2 0.i256;\n        obj.store v3 v1;\n        v4.objref<i256> = obj.load v3;\n        v5.i256 = obj.load v4;\n" ++ ret1 "v5") == "return [6]"
+-- Objects are blocks that never die, and distinct ones are distinct (`same` gives them one word).
+#guard objOut same ("        v1.objref<i256> = obj.alloc i256;\n        v2.objref<i256> = obj.alloc i256;\n        obj.store v1 1.i256;\n        obj.store v2 2.i256;\n        v3.i256 = obj.load v1;\n" ++ ret1 "v3") == "return [1]"
+-- A raw read of an unwritten cell is the fresh byte (R2, R3), a raw write writes it: the object
+-- instructions then read what the raw ones wrote (the design's raw access, O2 only constrains
+-- `obj.load`).
+#guard objOut apart ("        v1.objref<@p> = obj.alloc @p;\n        v2.i256 = ptr_to_int v1 i256;\n        v3.*i256 = int_to_ptr v2 *i256;\n        v4.i256 = mload v3 i256;\n        v5.i256 = and v4 255.i256;\n" ++ ret1 "v5") == "return [171]"
+#guard objOut apart "        v1.objref<@p> = obj.alloc @p;\n        v3.objref<i256> = obj.proj v1 0.i256;\n        v4.i256 = obj.load v3;\n        evm_stop;\n" == "ub"
+#guard objOut apart ("        v1.objref<@p> = obj.alloc @p;\n        v2.i256 = ptr_to_int v1 i256;\n        v3.*i256 = int_to_ptr v2 *i256;\n        mstore v3 5.i256 i256;\n        v4.objref<i256> = obj.proj v1 0.i256;\n        v5.i256 = obj.load v4;\n" ++ ret1 "v5") == "return [5]"
+#guard objOut apart "        v1.objref<@p> = obj.alloc @p;\n        v2.i256 = ptr_to_int v1 i256;\n        v3.*i256 = int_to_ptr v2 *i256;\n        mstore v3 5.i256 i256;\n        v4.objref<i256> = obj.proj v1 1.i256;\n        v5.i256 = obj.load v4;\n        evm_stop;\n" == "ub"
+-- A raw write of fewer bytes than a cell does not write the cell (`evm_mstore8` writes one byte).
+#guard objOut apart "        v1.objref<i256> = obj.alloc i256;\n        v2.i256 = ptr_to_int v1 i256;\n        evm_mstore8 v2 5.i256;\n        v4.i256 = obj.load v1;\n        evm_stop;\n" == "ub"
+-- A raw write puts the word's bytes in the cell, so `obj.load` at a narrow type of a word with upper
+-- bits is U2b: `ub`, as the raw narrow load of it is.
+#guard objOut apart "        v1.objref<i8> = obj.alloc i8;\n        v2.i256 = ptr_to_int v1 i256;\n        v3.*i256 = int_to_ptr v2 *i256;\n        mstore v3 256.i256 i256;\n        v4.i8 = obj.load v1;\n        evm_stop;\n" == "ub"
+#guard objOut apart ("        v1.objref<i8> = obj.alloc i8;\n        v2.i256 = ptr_to_int v1 i256;\n        v3.*i256 = int_to_ptr v2 *i256;\n        mstore v3 255.i256 i256;\n        v4.i8 = obj.load v1;\n        v5.i256 = zext v4 i256;\n" ++ ret1 "v5") == "return [255]"
+-- A copy inside memory keeps the state of each cell (`evm_mcopy` copies cells as they are): copying
+-- an unwritten object over another leaves it unwritten, copying a written one writes it.
+#guard objOut apart "        v1.objref<i256> = obj.alloc i256;\n        v2.objref<i256> = obj.alloc i256;\n        v3.i256 = ptr_to_int v1 i256;\n        v4.i256 = ptr_to_int v2 i256;\n        obj.store v2 5.i256;\n        evm_mcopy v4 v3 32.i256;\n        v5.i256 = obj.load v2;\n        evm_stop;\n" == "ub"
+#guard objOut apart ("        v1.objref<i256> = obj.alloc i256;\n        v2.objref<i256> = obj.alloc i256;\n        v3.i256 = ptr_to_int v1 i256;\n        v4.i256 = ptr_to_int v2 i256;\n        obj.store v1 6.i256;\n        evm_mcopy v4 v3 32.i256;\n        v5.i256 = obj.load v2;\n" ++ ret1 "v5") == "return [6]"
+-- `wfH` rejects each (no object instruction is in the dialect S4d's output has; an object reference
+-- is a pointer, `objref<T>` read as `*T`, so its declaration is not rejected).
+#guard reasons (objMod "        v1.objref<@p> = obj.alloc @p;\n        evm_stop;\n") == ["object"]
+#guard reasons (objMod "        v1.objref<@p> = obj.alloc @p;\n        v2.objref<i256> = obj.proj v1 1.i256;\n        v3.i256 = obj.load v2;\n        obj.store v2 4.i256;\n        evm_stop;\n") ==
+  ["object", "object", "object", "object"]
+#guard reasons (objMod "        v1.objref<[i256; 3]> = obj.alloc [i256; 3];\n        v2.objref<i256> = obj.index v1 1.i256;\n        evm_stop;\n") ==
+  ["object", "object"]
+
+/-! ### `obj.alloc` is not in the heap budget
+
+An `evm_malloc` that would bring `heapReq` to `2 ^ 255` ends the run `exhausted`; an `obj.alloc` at the
+same state does not (as `alloca` does not), whatever its size (`s3/h1/HANDOFF.md`). -/
+
+/-- The state with `heapReq` 64 bytes below the budget. -/
+def nearBudget : State :=
+  let I : ExecutionEnv := default
+  { world := World.init ((∅ : AccountMap).insert I.codeOwner default) default
+    heapReq := heapBudget - 64 }
+
+/-- Run `body` in `nearBudget`: whether it halts exhausted, or what is left of the budget. -/
+def budgetRun (body : List HStmt) : String :=
+  let S := sec [func "main" [blk 0 body stop]] [("p", [.int 256, .int 256])]
+  match S.module.func? "main" with
+  | none => "no main"
+  | some f => match runBody S apart default f 0 100 0 {} body nearBudget with
+    | .ok (_, st) => s!"ok {st.heapReq == heapBudget - 64} {st.blocks.size}"
+    | .halt .exhausted _ => "exhausted"
+    | .halt .. => "halt"
+    | .stuck w => s!"stuck {w}"
+    | _ => "other"
+
+#guard budgetRun [⟨[(1, .ptr i256)], .base (.malloc (k 64))⟩] == "exhausted"
+#guard budgetRun [⟨[(1, .ptr i256)], .base (.malloc (k 32))⟩] == "ok false 1"
+#guard budgetRun [⟨[(1, oref sps)], .objAlloc sps⟩] == "ok true 1"
+#guard budgetRun [⟨[(1, oref sps)], .objAlloc sps⟩, ⟨[(2, oref sps)], .objAlloc sps⟩] == "ok true 2"
+#guard budgetRun [⟨[(1, .ptr sps)], .base (.alloca sps)⟩] == "ok true 1"
+-- The objects left `heapReq` where it was, so an `evm_malloc` of the last 64 bytes still exhausts it.
+#guard budgetRun [⟨[(1, oref sps)], .objAlloc sps⟩, ⟨[(2, .ptr i256)], .base (.malloc (k 64))⟩] == "exhausted"
 
 end Fe.Sonatina.H.Tests

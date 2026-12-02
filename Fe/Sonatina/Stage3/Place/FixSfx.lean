@@ -64,6 +64,11 @@ theorem step_congr {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State} 
   | extractConst => simp [sfxPure] at hp
   | divOvf => simp [sfxPure] at hp
   | bswap => simp [sfxPure] at hp
+  | objAlloc => simp [sfxPure] at hp
+  | objProj => simp [sfxPure] at hp
+  | objIndex => simp [sfxPure] at hp
+  | objLoad => simp [sfxPure] at hp
+  | objStore => simp [sfxPure] at hp
 
 theorem step_keep {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st₁ : H.State} {i : HInst}
     {vals : List H.Val} (hp : sfxPure i = true) (h : stepInst c I env st i = .ok vals st₁) :
@@ -476,6 +481,7 @@ theorem execBody_halt_one {P : HSection} {I : Fe.EVM.Env} {envH : HEnv} {s : HSt
   | exit hi => exact Or.inl ⟨_, hi, rfl⟩
   | ub hi => exact Or.inr (Or.inl ⟨hi, rfl⟩)
   | alloca _ _ _ _ _ hr => cases hr
+  | objAlloc _ _ _ _ _ hr => cases hr
   | malloc _ _ _ _ _ _ _ hr => cases hr
   | exhausted hs _ _ _ => exact Or.inr (Or.inr (Or.inl ⟨_, hs⟩))
   | call _ _ _ _ hr => cases hr

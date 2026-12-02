@@ -7,18 +7,24 @@ import Fe.Sonatina.Interp
 - `Val` (§3.2, the design's `HVal`): an integer `int bits value` with `value < 2 ^ bits` (V2) and
   no origin, a pointer `ptr b off` with origin block `b` and offset `off < 2 ^ 256`, or an
   aggregate `agg fields` (a struct or array, V3).  A pointer stands at pointer, `objref` and
-  `i256` types.  The design's `enum`, `tag` and `cref` values belong to the dialects before S4d
-  and S3 (§4.2); this dialect has none.  The aggregates are those of the IR before the memory
+  `i256` types.  An `objref<T>` is a pointer into an object block (`obj.alloc`, `H/Inst.lean`) or the
+  word `0` (`zero.objref<T>`, through which every access is `ub`): H has no type of its own for
+  it, the reader reads `objref<T>` as `*T` (`H/Parse.lean`), as `ObjectLowerToMemory` lowers it.
+  The design's `enum`, `tag` and `cref` values belong to the dialects before S4d and S3 (§4.2);
+  this dialect has none.  The aggregates are those of the IR before the memory
   legalization (`s3/agg`): `agg.make`, constant-index `extract_value`, aggregate `phi`, `mload`
   and `mstore`.  The well-formedness predicate (`H/Wf.lean`), which Slice 1 requires, still
   rejects every aggregate type and instruction.
 - `Val.fitsIn` types a value against the module's struct table, `Val.zeroOf` is `zero.T`,
   `Val.cells` the cells a typed store writes, `Val.isScalar` the guard of every scalar
   instruction.
-- `MByte` (§3.4): a memory cell, a byte or byte `i` of a stored pointer.
+- `MByte` (§3.4): a memory cell, a byte, byte `i` of a stored pointer, or a byte of an object that
+  was never written (`unw`).
 - `MemBlock` (§3.3, the design's `HBlock`): an allocation, with its size, its cells (always
-  concrete, R1), its address word and its kind.  The `init` ghost of §3.3 is for `.obj` blocks,
-  which this dialect does not have.
+  concrete, R1), its address word and its kind.  The `init` ghost of §3.3 (O1: each cell of an
+  object is written or not) is in the cells of an `.obj` block: a fresh `obj.alloc` holds `unw`
+  cells, any write replaces the cells it covers by written ones, and `obj.load` is `ub` (U2a)
+  on an `unw` cell (`MByte.written`).  A raw read takes an `unw` cell's byte as it is.
 
 **The word of a pointer** (§3.2): `ptr b o` denotes `(addr b + o) mod 2 ^ 256`, where `addr b`
 is block `b`'s address word; `Val.word` takes the address words as a function.
@@ -204,6 +210,9 @@ def Val.zeroOf (structs : List (String × List Ty)) : Nat → Ty → Option Val
 inductive MByte where
   | byte (x : UInt8)
   | frag (b o : Nat) (i : Fin 32)
+  /-- A byte of an object that no write has reached (O1).  Its byte `x` is arbitrary and stable
+      (R2): a raw read gives it, `obj.load` of it is `ub`. -/
+  | unw (x : UInt8)
   deriving Repr, DecidableEq, Inhabited
 
 /-- The 32 big-endian bytes of a word, as the machine IR's `mstore` writes them. -/
@@ -213,6 +222,12 @@ def wordBytes (w : Nat) : ByteArray := (UInt256.ofNat w).toByteArray
 def MByte.val (addr : Nat → Nat) : MByte → UInt8
   | .byte x => x
   | .frag b o i => (wordBytes ((addr b + o) % 2 ^ 256)).get! i
+  | .unw x => x
+
+/-- The cell has been written (O1): `obj.load` of an unwritten one is `ub` (U2a). -/
+def MByte.written : MByte → Bool
+  | .unw _ => false
+  | _ => true
 
 mutual
 /-- The cells a typed store of `v` writes (§3.4): the 32 fragments of a pointer, in order, or
@@ -240,6 +255,8 @@ def fragsOf (cs : List MByte) : Option (Nat × Nat) :=
 inductive BlockKind where
   | alloca
   | malloc
+  /-- An object, from `obj.alloc`: its cells start `unw` (O1). -/
+  | obj
   deriving Repr, DecidableEq, Inhabited
 
 /-- An allocation (§3.3): `size` bytes, its cells (`bytes.size = size`), its address word,

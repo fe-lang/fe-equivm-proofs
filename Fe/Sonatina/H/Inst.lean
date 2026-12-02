@@ -32,9 +32,10 @@ fragments included, reading the whole source first (§3.4, review 22 H2); copies
 code, return data and external code and a call's output write plain bytes; world operations
 read byte values (E3).
 
-**`ub`** (§3.7) in this dialect: U1a/U1b (`State.range`), U2b (`State.load`), U2c
-(`trunc_nuw`), U5a (`evm_mload_bytes` with `len > 32`).  U2a, U4a–U4c are about objects, enums
-and annotations, which this dialect does not have or H does not read (U4a).
+**`ub`** (§3.7) in this dialect: U1a/U1b (`State.range`), U2a (`obj.load` of an unwritten cell), U2b
+(`State.load`), U2c (`trunc_nuw`), U5a (`evm_mload_bytes` with `len > 32`).  U4b is the access
+through an `obj.index` out of bounds, U1a where it leaves the block.  U4a and U4c are about
+annotations and enums, which H does not read or does not have (U4a).
 
 **Memory-free terminals** (§3.6): `evm_return_code` returns code, `evm_revert_word` reverts
 with the 36 bytes of its operands (`revertWordData`); neither touches memory.
@@ -59,6 +60,17 @@ by `-1` wraps to itself) and an `i1` flag set for a zero divisor and, signed, fo
 `i8` as it is (`bswapNat`).  Both compute on the operand's word and width, as `ovf` and the other
 integer instructions do (a pointer operand: its word, at 256 bits).  `wfH` rejects them: the machine
 IR has no such instruction, so Slice 1 lowers none.
+
+**Objects** (§3.5; before `ObjectLowerToMemory`, S4d): an object is a block (`State.allocObj`, kind
+`.obj`) laid out by the target layout, each of whose cells is written or not (O1: `MByte.unw`).  An
+`objref<T>` is a `Val.ptr` into it, or the word `0`.  `obj.alloc` (run by the relation, `H/Sem.lean`,
+as `alloca` is, and not counted in the budget) starts every cell unwritten; `obj.proj` and
+`obj.index` are `gep 0 …` on the pointer (`obj.index` of an array only; a dynamic index out of
+bounds gives a pointer outside the object, whose access is `ub` where it leaves the block, U4b);
+`obj.load` is `mload` of the pointee type, `ub` if a cell it spans is unwritten (O2, U2a), and
+`obj.store` is `mstore`, which writes the cells.  So S4d, which turns each into the raw instruction,
+loses only the `ub` of O2.  An access through the word `0` is `ub` (U1b), as through every integer.
+Raw accesses read an unwritten cell's byte and a raw write replaces it, as for any block.
 
 **Not in H** (§3.6): `evm_msize`, `get_function_ptr`, generic `udiv`/`sdiv`/`umod`/`smod`
 (outside the subset on EVM), `insert_value`, `extract_value` with a value index: each is `stuck`.  `unreachable` and `evm_invalid`
@@ -485,6 +497,66 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
     match evalOp env a with
     | some x =>
       if x.isScalar then .ok [.int x.bits (bswapNat x.bits (st.word x))] st
+      else .stuck "an aggregate operand of a scalar instruction"
+    | none => .stuck "an operand with no value"
+  | .objAlloc _ => .stuck "an allocation outside the relation"
+  | .objProj baseTy base idxs =>
+    match evalOp env base, idxs.mapM (evalOp env) with
+    | some b, some is =>
+      if b.isScalar && is.all Val.isScalar then
+        match gepOffset c.structs st.word (.ptr baseTy) (.int 256 0 :: is) with
+        | some off => match b with
+          | .ptr blk o => .ok [.ptr blk ((o + off) % 2 ^ 256)] st
+          | .int _ n => .ok [.int 256 ((n + off) % 2 ^ 256)] st
+          | .agg _ => .stuck "an aggregate operand of a scalar instruction"
+        | none => .stuck "an obj.proj H does not define"
+      else .stuck "an aggregate operand of a scalar instruction"
+    | _, _ => .stuck "an operand with no value"
+  | .objIndex baseTy base idx =>
+    match evalOp env base, evalOp env idx with
+    | some b, some i =>
+      if b.isScalar && i.isScalar then
+        match baseTy, gepOffset c.structs st.word (.ptr baseTy) [.int 256 0, i] with
+        | .array _ _, some off => match b with
+          | .ptr blk o => .ok [.ptr blk ((o + off) % 2 ^ 256)] st
+          | .int _ n => .ok [.int 256 ((n + off) % 2 ^ 256)] st
+          | .agg _ => .stuck "an aggregate operand of a scalar instruction"
+        | _, _ => .stuck "an obj.index H does not define"
+      else .stuck "an aggregate operand of a scalar instruction"
+    | _, _ => .stuck "an operand with no value"
+  | .objLoad ty obj =>
+    match evalOp env obj with
+    | some x =>
+      if x.isScalar then
+        if Ty.hType c.structs sizeFuel ty then match sizeOf c.structs sizeFuel ty with
+          | some n => match st.range x n with
+            | some (.at b o) =>
+              if (st.cellsAt b o n).all MByte.written then
+                match st.loadTy c.structs b sizeFuel o ty with
+                | some (v, _) => .ok [v] st
+                | none => .ub
+              else .ub
+            | some .empty => match Val.zeroOf c.structs sizeFuel ty with
+              | some z => .ok [z] st
+              | none => .stuck "a load of a type with no value"
+            | none => .ub
+          | none => .stuck "a load of a type with no size"
+        else .stuck "a load of a type that is not a value"
+      else .stuck "an aggregate operand of a scalar instruction"
+    | none => .stuck "an operand with no value"
+  | .objStore ty obj val =>
+    match evalOp env obj with
+    | some x =>
+      if x.isScalar then match evalOp env val with
+        | some y =>
+          if Ty.hType c.structs sizeFuel ty && y.fitsIn c.structs ty then
+            match sizeOf c.structs sizeFuel ty with
+            | some n => match st.range x n with
+              | some r => .ok [] (st.write r y.cells)
+              | none => .ub
+            | none => .stuck "a store of a type with no size"
+          else .stuck "a store of a type that is not a value, or of a value not of its type"
+        | none => .stuck "an operand with no value"
       else .stuck "an aggregate operand of a scalar instruction"
     | none => .stuck "an operand with no value"
 

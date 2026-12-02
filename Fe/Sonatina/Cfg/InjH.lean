@@ -141,11 +141,13 @@ theorem ValsRel.ofForall₂ {ρ : Inj} : ∀ {vs' vs : List H.Val},
 theorem ValRel.agg' {ρ : Inj} {fs' fs : List H.Val} (h : List.Forall₂ (ValRel ρ) fs' fs) :
     ValRel ρ (.agg fs') (.agg fs) := .agg (ValsRel.ofForall₂ h)
 
-/-- Related memory cells: identical bytes, or the same fragment of `ρ`-related pointers. -/
+/-- Related memory cells: identical bytes, the same fragment of `ρ`-related pointers, or the same
+    unwritten byte of an object. -/
 inductive MByteRel (ρ : Inj) : H.MByte → H.MByte → Prop
   | byte {x : UInt8} : MByteRel ρ (.byte x) (.byte x)
   | frag {b' b o : Nat} {i : Fin 32} (h : ρ.map b' = some b) :
       MByteRel ρ (.frag b' o i) (.frag b o i)
+  | unw {x : UInt8} : MByteRel ρ (.unw x) (.unw x)
 
 /-- Related memory blocks: the same size and address word, and pointwise related cells.  The
     block's `kind` is not compared: H never reads it. -/
@@ -191,6 +193,7 @@ end
 theorem MByteRel.mono (h : Inj.le ρ ρ') : MByteRel ρ c' c → MByteRel ρ' c' c
   | .byte => .byte
   | .frag hm => .frag (h _ _ hm)
+  | .unw => .unw
 
 theorem BlockRel.mono (h : Inj.le ρ ρ') {blk' blk : H.MemBlock} (hb : BlockRel ρ blk' blk) :
     BlockRel ρ' blk' blk :=
@@ -317,6 +320,17 @@ theorem MByteRel.val_eq (hs : StRel ρ st' st) {c' c : H.MByte} (h : MByteRel ρ
   cases h with
   | byte => rfl
   | frag hm => simp only [H.MByte.val, hs.addrOf_eq hm]
+  | unw => rfl
+
+/-- Related cells are written together (O1). -/
+theorem MByteRel.written_eq {c' c : H.MByte} (h : MByteRel ρ c' c) : c'.written = c.written := by
+  cases h <;> rfl
+
+theorem forall₂_all_written {cs' cs : List H.MByte} (h : List.Forall₂ (MByteRel ρ) cs' cs) :
+    cs'.all H.MByte.written = cs.all H.MByte.written := by
+  induction h with
+  | nil => rfl
+  | cons hc _ ih => simp only [List.all_cons, hc.written_eq, ih]
 
 theorem forall₂_val_eq (hs : StRel ρ st' st) {cs' cs : List H.MByte}
     (h : List.Forall₂ (MByteRel ρ) cs' cs) :
@@ -663,6 +677,38 @@ theorem StRel.alloc_both (hs : StRel ρ st' st) (k' k : H.BlockKind) (n addr : N
       have h2 := hs.lt_right hxy
       exact ⟨blk', blk, by rw [H.alloc_get?, ite_eq_right (by omega)]; exact h',
         by rw [H.alloc_get?, ite_eq_right (by omega)]; exact h, hb.mono hle⟩
+  · rw [Inj.extend_map, ite_eq_left rfl]
+
+theorem BlockRel.freshObj (n addr : Nat) (fresh : List UInt8) :
+    BlockRel ρ ⟨n, (fresh.map H.MByte.unw).toArray, addr, .obj⟩
+      ⟨n, (fresh.map H.MByte.unw).toArray, addr, .obj⟩ :=
+  ⟨rfl, rfl, rfl, fun i h' h => by
+    simp only [List.getElem_toArray, List.getElem_map]
+    exact .unw⟩
+
+/-- Both runs allocate an object of the same size, address word and bytes, none written: the world
+    grows by the pair of the new ids, which are related pointers. -/
+theorem StRel.allocObj_both (hs : StRel ρ st' st) (n addr : Nat) (fresh : List UInt8) :
+    Inj.le ρ (ρ.extend st'.blocks.size st.blocks.size hs.dom_fresh hs.rng_fresh) ∧
+    StRel (ρ.extend st'.blocks.size st.blocks.size hs.dom_fresh hs.rng_fresh)
+      (st'.allocObj n addr fresh) (st.allocObj n addr fresh) ∧
+    ValRel (ρ.extend st'.blocks.size st.blocks.size hs.dom_fresh hs.rng_fresh)
+      (.ptr st'.blocks.size 0) (.ptr st.blocks.size 0) := by
+  have hle := Inj.le_extend ρ st'.blocks.size st.blocks.size hs.dom_fresh hs.rng_fresh
+  refine ⟨hle, ⟨hs.world, hs.heapReq, fun {x' y} hxy => ?_⟩, .ptr ?_⟩
+  · rw [Inj.extend_map] at hxy
+    by_cases hx : x' = st'.blocks.size
+    · rw [ite_eq_left hx] at hxy
+      obtain rfl := Option.some.inj hxy
+      subst hx
+      exact ⟨_, _, by rw [H.allocObj_get?, ite_eq_left rfl],
+        by rw [H.allocObj_get?, ite_eq_left rfl], BlockRel.freshObj n addr fresh⟩
+    · rw [ite_eq_right hx] at hxy
+      obtain ⟨blk', blk, h', h, hb⟩ := hs.blocks hxy
+      have h1 := hs.lt_left hxy
+      have h2 := hs.lt_right hxy
+      exact ⟨blk', blk, by rw [H.allocObj_get?, ite_eq_right (by omega)]; exact h',
+        by rw [H.allocObj_get?, ite_eq_right (by omega)]; exact h, hb.mono hle⟩
   · rw [Inj.extend_map, ite_eq_left rfl]
 
 /-- Only the output allocates: the states stay related at the same world. -/
@@ -1618,6 +1664,108 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
     osplit hxr
     rw [hxr.bits_eq, hxr.word_eq hs]
     exact IResRel.ok (.cons .int .nil) hs
+  | objAlloc ty => exact True.intro
+  | objProj baseTy base idxs =>
+    rcases hb : H.evalOp e' base with _ | b'
+    · simp only [H.stepInst, hb]
+      exact True.intro
+    obtain ⟨b, hb2, hbr⟩ := evalOp_rel he hb
+    rcases hi : idxs.mapM (H.evalOp e') with _ | is'
+    · simp only [H.stepInst, hb, hi]
+      exact True.intro
+    obtain ⟨is, hi2, hir⟩ := mapM_evalOp_rel he idxs hi
+    simp only [H.stepInst, hb, hb2, hi, hi2]
+    rw [hbr.isScalar_eq, forall₂_all_isScalar hir]
+    split
+    · rename_i hsc
+      rw [gepOffset_rel hs c.structs (.cons (ValRel.int (bits := 256) (v := 0)) hir) (.ptr baseTy)]
+      cases hbr with
+      | int =>
+        split
+        · exact IResRel.ok (.cons .int .nil) hs
+        · exact True.intro
+      | ptr hm =>
+        split
+        · exact IResRel.ok (.cons (.ptr hm) .nil) hs
+        · exact True.intro
+      | agg _ => simp [H.Val.isScalar] at hsc
+    · exact True.intro
+  | objIndex baseTy base idx =>
+    rcases hb : H.evalOp e' base with _ | b'
+    · simp only [H.stepInst, hb]
+      exact True.intro
+    obtain ⟨b, hb2, hbr⟩ := evalOp_rel he hb
+    rcases hi : H.evalOp e' idx with _ | i'
+    · simp only [H.stepInst, hb, hi]
+      exact True.intro
+    obtain ⟨i, hi2, hir⟩ := evalOp_rel he hi
+    simp only [H.stepInst, hb, hb2, hi, hi2]
+    rw [hbr.isScalar_eq, hir.isScalar_eq]
+    split
+    · rename_i hsc
+      rw [gepOffset_rel hs c.structs
+        (.cons (ValRel.int (bits := 256) (v := 0)) (.cons hir .nil)) (.ptr baseTy)]
+      split
+      · cases hbr with
+        | int => exact IResRel.ok (.cons .int .nil) hs
+        | ptr hm => exact IResRel.ok (.cons (.ptr hm) .nil) hs
+        | agg _ => simp [H.Val.isScalar] at hsc
+      · exact True.intro
+    · exact True.intro
+  | objLoad ty obj =>
+    simp only [H.stepInst]
+    osplit hxr
+    split
+    · split
+      · rename_i n hn
+        have hr := hs.range_rel hxr n
+        revert hr
+        generalize st'.range x' n = r1
+        generalize st.range x n = r2
+        intro hr
+        cases hr with
+        | none => exact True.intro
+        | some hrr =>
+          cases hrr with
+          | empty =>
+            dsimp only
+            split
+            · rename_i z hz
+              exact IResRel.ok (.cons (zeroOf_rel c.structs _ _ hz) .nil) hs
+            · exact True.intro
+          | «at» hm =>
+            rename_i b' b o
+            dsimp only
+            rw [forall₂_all_written (hs.cellsAt_rel hm o n)]
+            split
+            · have hl := hs.loadTy_rel c.structs hm H.sizeFuel o ty
+              revert hl
+              generalize st'.loadTy c.structs _ H.sizeFuel _ ty = l1
+              generalize st.loadTy c.structs _ H.sizeFuel _ ty = l2
+              intro hl
+              cases hl with
+              | none => exact True.intro
+              | some hp => exact IResRel.ok (.cons hp.1 .nil) hs
+            · exact True.intro
+      · exact True.intro
+    · exact True.intro
+  | objStore ty obj val =>
+    simp only [H.stepInst]
+    osplit hxr
+    split
+    · rename_i y' hy'
+      obtain ⟨y, hy, hyr⟩ := evalOp_rel he hy'
+      rw [hy]
+      dsimp only
+      rw [hyr.fitsIn_eq c.structs ty]
+      split
+      · split
+        · rename_i n hn
+          rsplit hxr with hrr
+          exact IResRel.ok .nil (hs.write hrr hyr.cells)
+        · exact True.intro
+      · exact True.intro
+    · exact True.intro
   | extractConst agg k =>
     simp only [H.stepInst]
     split
@@ -1893,6 +2041,9 @@ theorem hstep_rel (hs : StRel ρ st' st) {e' e : H.HEnv} (he : EnvRel ρ e' e) {
   | alloca hsi hn ha hf =>
     obtain ⟨hle, hst, hptr⟩ := hs.alloc_both .alloca .alloca _ _ _
     exact ⟨_, .alloca hsi hn ha hf, sres_ok hle (.cons hptr .nil) hst⟩
+  | objAlloc hsi hn ha hf =>
+    obtain ⟨hle, hst, hptr⟩ := hs.allocObj_both _ _ _
+    exact ⟨_, .objAlloc hsi hn ha hf, sres_ok hle (.cons hptr .nil) hst⟩
   | malloc hsi hv hsc hbud ha hf =>
     rename_i a₀ v₀ addr fresh
     obtain ⟨v, hv2, hvr⟩ := evalOp_rel he hv

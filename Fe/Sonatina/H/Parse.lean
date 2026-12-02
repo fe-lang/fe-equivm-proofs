@@ -22,7 +22,9 @@ type the text does not declare (`Fe.Sonatina.Parse.checkStructUses`).  Statement
 numbers, names and an enum's variants are read as the machine IR's reader reads them.
 
 Each `gep` is given the type its base operand is declared with, from the function's parameters,
-phis and statement results.
+phis and statement results; each `obj.proj`, `obj.index`, `obj.load` and `obj.store` the type its
+object operand points to (an operand not declared `objref<T>` is an error).  Then every `objref<T>`
+is read as `*T` (`eraseObj`): H has no type of its own for an object reference.
 
 `objectOfSidecar` reads the handover object of a sidecar's JSON: each section's `source_ir`, its
 entry function from the object declarations, and its symbol table.  The machine IR's reader
@@ -63,6 +65,12 @@ def parseInst (name : String) (args : List String) : P HInst := do
   | "evm_udivo", [a, b] => return .divOvf .udivo (← parseOperand a) (← parseOperand b)
   | "evm_sdivo", [a, b] => return .divOvf .sdivo (← parseOperand a) (← parseOperand b)
   | "bswap", [a] => return .bswap (← parseOperand a)
+  | "obj.alloc", [ty] => return .objAlloc (← parseTy ty)
+  | "obj.proj", base :: idxs@(_ :: _) =>
+    return .objProj .unit (← parseOperand base) (← operands idxs)
+  | "obj.index", [base, idx] => return .objIndex .unit (← parseOperand base) (← parseOperand idx)
+  | "obj.load", [o] => return .objLoad .unit (← parseOperand o)
+  | "obj.store", [o, v] => return .objStore .unit (← parseOperand o) (← parseOperand v)
   | _, _ => return .base (← Fe.Sonatina.Parse.parseInst name args)
 
 /-- A terminator from its name and the words after it, or `none` if the name is not one. -/
@@ -96,12 +104,31 @@ def declTypes (params : List (Nat × Ty)) (blocks : List HBlock) : List (Nat × 
   params ++ blocks.flatMap fun b =>
     b.phis.map (fun p => (p.dst, p.ty)) ++ b.body.flatMap (·.dsts)
 
+/-- The type an object operand points to: the `T` of its declared type `objref<T>`.  The text names
+    the operand by its value only, and an operand that is not declared as an object reference is not
+    what Sonatina's verifier admits. -/
+def objPointee (decls : List (Nat × Ty)) (name : String) : Operand → P Ty
+  | .var id => match decls.lookup id with
+    | some (.objRef t) => pure t
+    | some _ => throw s!"{name} of v{id}, which is not declared as an object reference"
+    | none => throw s!"{name} of the undeclared value v{id}"
+  | .imm bits n => throw s!"{name} of the immediate {n}.i{bits}"
+
 /-- Give each `gep` the type its base is declared with; an immediate base has its integer
-    type, which no `gep` accepts. -/
+    type, which no `gep` accepts.  Each `obj.proj`, `obj.index`, `obj.load` and `obj.store` is given
+    the type its object operand points to (`objPointee`). -/
 def annotate (params : List (Nat × Ty)) (blocks : List HBlock) : P (List HBlock) := do
   let decls := declTypes params blocks
   blocks.mapM fun b => do
     let body ← b.body.mapM fun s => match s.inst with
+      | .objProj _ base idxs => do
+        return { s with inst := .objProj (← objPointee decls "obj.proj" base) base idxs }
+      | .objIndex _ base idx => do
+        return { s with inst := .objIndex (← objPointee decls "obj.index" base) base idx }
+      | .objLoad _ o => do
+        return { s with inst := .objLoad (← objPointee decls "obj.load" o) o }
+      | .objStore _ o val => do
+        return { s with inst := .objStore (← objPointee decls "obj.store" o) o val }
       | .gep _ base idxs => do
         let ty ← match base with
           | .var id => match decls.lookup id with
@@ -111,6 +138,49 @@ def annotate (params : List (Nat × Ty)) (blocks : List HBlock) : P (List HBlock
         return { s with inst := .gep ty base idxs }
       | _ => pure s
     return { b with body }
+
+/-- `objref<T>` as `*T`.  H has no type of its own for an object reference: a `Val.ptr` into an
+    object block stands at pointer types (§3.2), and `ObjectLowerToMemory` lowers `objref<T>` to
+    `*T`.  So the reader reads the type as the pointer type wherever it can occur, after `annotate`
+    has used it to find what an object operand points to; the semantics (`Val.fitsIn`, `Ty.hType`,
+    `Val.zeroOf`, `State.loadTy`) is then that of pointers and needs no `objref` case. -/
+def eraseObj : Ty → Ty
+  | .objRef t => .ptr (eraseObj t)
+  | .ptr t => .ptr (eraseObj t)
+  | .array t n => .array (eraseObj t) n
+  | t => t
+
+/-- The instruction with `eraseObj` applied to each type it names. -/
+def eraseInst : HInst → HInst
+  | .base (.sat op a b t) => .base (.sat op a b (eraseObj t))
+  | .base (.cast op a t) => .base (.cast op a (eraseObj t))
+  | .base (.mload a t) => .base (.mload a (eraseObj t))
+  | .base (.mstore a v t) => .base (.mstore a v (eraseObj t))
+  | .base (.alloca t) => .base (.alloca (eraseObj t))
+  | .gep t b is => .gep (eraseObj t) b is
+  | .truncNuw a t => .truncNuw a (eraseObj t)
+  | .aggMake t args => .aggMake (eraseObj t) (args.map fun
+      | .zero z => .zero (eraseObj z)
+      | a => a)
+  | .objAlloc t => .objAlloc (eraseObj t)
+  | .objProj t b is => .objProj (eraseObj t) b is
+  | .objIndex t b i => .objIndex (eraseObj t) b i
+  | .objLoad t o => .objLoad (eraseObj t) o
+  | .objStore t o v => .objStore (eraseObj t) o v
+  | i => i
+
+/-- The module with `eraseObj` applied to every type of its structs and functions. -/
+def eraseModule (m : HModule) : HModule :=
+  { m with
+    structs := m.structs.map fun (n, fs) => (n, fs.map eraseObj)
+    funcs := m.funcs.map fun f =>
+      { f with
+        params := f.params.map fun (x, t) => (x, eraseObj t)
+        rets := f.rets.map eraseObj
+        blocks := f.blocks.map fun b =>
+          { b with
+            phis := b.phis.map fun p => { p with ty := eraseObj p.ty }
+            body := b.body.map fun s => ⟨s.dsts.map fun (x, t) => (x, eraseObj t), eraseInst s.inst⟩ } } }
 
 /-- A module and what it names from the lines of a section's `source_ir`, with the fixed memory
     limit its header declares (`Fe.Sonatina.Parse.header`).  Enums are read for their form and
@@ -185,7 +255,7 @@ def parseDecls (lines : List String) (snapshot := false) : P (HModule × Names) 
   distinctNames "globals" (globals.map (·.1)) "a global"
   checkGlobals structs globals
   let kept := globals.reverse.map fun (name, ty, init) => ⟨name, ty, init⟩
-  return (⟨structs.reverse, funcs.reverse, fixedLimit, kept⟩,
+  return (eraseModule ⟨structs.reverse, funcs.reverse, fixedLimit, kept⟩,
     ⟨globals.map (·.1), enums, used, globals.flatMap (structNames ·.2.1), payloads⟩)
 
 /-- A module from the lines of a section's `source_ir`. -/

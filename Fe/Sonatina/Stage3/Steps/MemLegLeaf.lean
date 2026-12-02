@@ -74,6 +74,7 @@ theorem exec_storeAll_base {C : CallRel (HLang c I)} {T : Ty} {base : Operand} {
       · rw [hmsg] at hi'
         cases hi'
     | alloca hsx => simp at hsx
+    | objAlloc hsx => simp at hsx
     | malloc hsx => simp at hsx
   · cases hs with
     | exit hi =>
