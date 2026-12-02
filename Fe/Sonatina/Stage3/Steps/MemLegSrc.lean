@@ -1,9 +1,9 @@
-import Fe.Sonatina.Stage3.Steps.MemLeg2Sim
+import Fe.Sonatina.Stage3.Steps.MemLegSim
 
 /-!
 # Where the leaves of an aggregate come from (`s3/memleg2a`)
 
-`aggSrcs` (`MemLeg2.lean`) names, leaf by leaf, where the window of an aggregate reads its leaves.
+`aggSrcs` (`MemLeg.lean`) names, leaf by leaf, where the window of an aggregate reads its leaves.
 This file shows what that means for the values: when the aggregate is in scope, every source can be
 read (`SrcPre`: the slot sources of the aggregates it is made of, which hold their leaves), and the
 values the window reads, whatever the output's operands evaluate to, are related to the leaves of
@@ -11,7 +11,7 @@ the aggregate the input has (`aggSrcs_sound`).  The slot sources are the slots o
 `extract_value` aggregates (`aggSrcs_ok`).
 -/
 
-namespace Fe.Sonatina.Stage3.Place.MemLeg2
+namespace Fe.Sonatina.Stage3.Place.MemLeg
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.DefinedH
 open Fe.Sonatina.Steps (DomAt UniqueDefs)
@@ -481,4 +481,4 @@ theorem aggSrcs_sound (G : Spec structs f f' m geps lds) (hc : c.structs = struc
 
 end sound
 
-end Fe.Sonatina.Stage3.Place.MemLeg2
+end Fe.Sonatina.Stage3.Place.MemLeg

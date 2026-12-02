@@ -1,4 +1,4 @@
-import Fe.Sonatina.Stage3.Steps.MemLeg2
+import Fe.Sonatina.Stage3.Steps.MemLeg
 import Fe.Sonatina.Cfg.LeafFacts
 
 /-!
@@ -10,7 +10,7 @@ leaf's type (`fitsIn_leaves`); the leaves of a field are the run of the aggregat
 fields before it, which are as many as the layout of the fields before says (`fieldOffset_eq`).
 -/
 
-namespace Fe.Sonatina.Stage3.Place.MemLeg2
+namespace Fe.Sonatina.Stage3.Place.MemLeg
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
@@ -258,4 +258,4 @@ theorem zeroOf_leaves {structs : List (String × List Ty)} {zT : Ty} {z : H.Val}
   have := fitsIn_leaves_length hf hl
   simpa using this
 
-end Fe.Sonatina.Stage3.Place.MemLeg2
+end Fe.Sonatina.Stage3.Place.MemLeg
