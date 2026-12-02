@@ -41,10 +41,11 @@ injection `Rel.injSub` and its identity instance `secRefinesH_refl_inj`, and the
 with private blocks, `fundInjW`, the lemma `injW_call` a pass proof calls at a `call`, the step lemma `hstep_relW_frame`, and the
 identity instance `secRefinesH_refl_injW`; the conventions between two contexts (`Cfg/Conv.lean`,
 `Cfg/ConvInjW.lean`): the call-depth induction `ExecFunc.of_funcs_conv`, the fundamental lemma for two
-languages `fund2` and `funcSimConv_refl`, the entry-level theorem `secRefinesH_of_conv` and the old one
+languages `fund2` (and `ExecBlocksO.fund` from it, `fund_of_fund2`) and `funcSimConv_refl`, the entry-level theorem `secRefinesH_of_conv` and the old one
 derived from it (`secRefinesH_of_funcSim_conv`, `callLe_iff`, `funcSimAt_iff`), the call lemma
-`injW_call_conv` and `injW_call` derived from it (`injW_call_of_conv`), `fundEqH`, `fundInjW2`, and their
-tests `exA_secRefines`, `exB_secRefines`, `outParam_call`; S11a's (`keccak_words`)
+`injW_call_conv` and `injW_call` derived from it (`injW_call_of_conv`), `fundEqH`, `fundInjW2`, the
+statements that run the same in two contexts (`stepInst_ctxFree`, `hstep_ctxFree`), and their tests
+`exA_secRefines`, `exA_variants`, `exB_secRefines`, `extract_across_contexts`, `outParam_call`; S11a's (`keccak_words`)
 `S11a.checkFunc_sound`, `S11a.secCheck_sound`, `S11a.check_sound`, `S11a.globalsRead_of_check`,
 `S11a.secCheck_globalsRead`, and the check of only the functions a step changed,
 `S11a.secCheckUpdate_sound` and `S11a.checkUpdate_sound`; the definedness invariant of H,
@@ -78,9 +79,10 @@ open Lean
     "globalsRead_of_check", "secCheck_globalsRead", "slice3a_sound", "slice3a_deploy_code",
     "globalsRead_before", "slice3a_globalsRead", "slice3b_sound", "slice3b_deploy_code",
     "slice3b_globalsRead", "secRefinesH_of_funcSim", "fundInjSub", "secRefinesH_refl_inj", "fundInjW", "injW_call", "hstep_relW_frame", "secRefinesH_refl_injW",
-    "of_funcs_conv", "fund2", "funcSimConv_refl", "secRefinesH_of_conv", "secRefinesH_of_funcSim_conv",
+    "of_funcs_conv", "fund2", "fund_of_fund2", "funcSimConv_refl", "secRefinesH_of_conv", "secRefinesH_of_funcSim_conv",
     "callLe_iff", "funcSimAt_iff", "injW_call_conv", "injW_call_of_conv", "fundEqH", "fundInjW2",
-    "exA_secRefines", "exB_secRefines", "outParam_call"]
+    "stepInst_ctxFree", "hstep_ctxFree", "exA_secRefines", "exA_variants", "exB_secRefines",
+    "extract_across_contexts", "outParam_call"]
   let capstones := (← getEnv).constants.toList.filterMap fun (n, _) =>
     let last := n.lastComponentAsString
     let has (part : String) := (last.splitOn part).length > 1

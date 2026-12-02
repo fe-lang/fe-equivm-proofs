@@ -577,6 +577,20 @@ theorem funcSimConv_refl {G : String → Prop} (hF : R.Fund) {K : String → Con
 
 end fund
 
+/-- `ExecBlocksO.fund` (`Cfg/Sim.lean`) from `ExecBlocksO.fund2`: the single-language fundamental
+    lemma is the diagonal case, with every callee name allowed.  (`Sim.lean` is not edited; its
+    proofs could be replaced by this one.) -/
+theorem ExecBlocksO.fund_of_fund2 {L : Lang Y} {R : Rel L} {C' C : CallRel L} (hF : R.Fund)
+    (hC : CallLe R C' C) {f : F} {s' : L.BState} {o' : L.FO} (h : ExecBlocksO L C' f s' o')
+    (ρ : R.W) (s : L.BState) (hs : R.cfg ρ s' s) :
+    ∃ o, ExecBlocksO L C f s o ∧ R.ref ρ o' o := by
+  have hC2 : CallLe2 R.toRel2 (fun _ => True) C' C := fun ρ g vs' vs st' st o' _ hv hs hc => by
+    obtain ⟨o, ho, hr⟩ := hC ρ g vs' vs st' st o' hv hs hc
+    exact ⟨o, ho, (Rel.toRel2_ref R _ _ _).mpr hr⟩
+  obtain ⟨o, ho, hr⟩ := h.fund2 (R := R.toRel2) (G := fun _ => True) hF.toRel2 hC2
+    (fun _ _ _ _ _ _ _ => trivial) ρ s hs
+  exact ⟨o, ho, (Rel.toRel2_ref R _ _ _).mp hr⟩
+
 /-! ## Sections of H with two contexts -/
 
 /-- A step whose sections have their own contexts (`c'` for the output `S'`, `c` for the input `S`),
@@ -632,6 +646,55 @@ theorem Rel2.eqH_self (c : H.Ctx) (I : ExecutionEnv) :
 /-- The fundamental law of `Rel2.eqH` in one context. -/
 theorem fundEqH (c : H.Ctx) (I : ExecutionEnv) : (Rel2.eqH c c I).Fund :=
   (Rel.eq_fund (HLang c I)).toRel2
+
+/-! ## Statements that do not read the context
+
+A pass that changes the struct table or the symbols leaves most statements alone.  The ones that
+read the context are `gep` (struct offsets), `agg.make`, aggregate `mload`/`mstore`, `alloca` of an
+aggregate (sizes) and `sym_addr`/`sym_size`; every other statement runs the same in any
+context. -/
+
+/-- The statement does not read the context's struct table or symbols. -/
+def _root_.Fe.Sonatina.H.HInst.ctxFree : H.HInst → Bool
+  | .base (.mload _ ty) | .base (.mstore _ _ ty) | .base (.alloca ty) => H.Ty.value ty
+  | .base (.symAddr _) | .base (.symSize _) => false
+  | .base _ => true
+  | .gep _ _ _ | .aggMake _ _ => false
+  | _ => true
+
+theorem stepInst_ctxFree {c' c : H.Ctx} (I : ExecutionEnv) (env : H.HEnv) (st : H.State)
+    {i : H.HInst} (h : i.ctxFree = true) : H.stepInst c' I env st i = H.stepInst c I env st i := by
+  cases i with
+  | base i =>
+    cases i
+    case mload a ty => simp only [H.HInst.ctxFree] at h; simp [H.stepInst, h]
+    case mstore a v ty => simp only [H.HInst.ctxFree] at h; simp [H.stepInst, h]
+    case symAddr s => cases h
+    case symSize s => cases h
+    all_goals rfl
+  | gep _ _ _ => cases h
+  | aggMake _ _ => cases h
+  | mloadBytes _ _ => rfl
+  | truncNuw _ _ => rfl
+  | extractConst _ _ => rfl
+
+theorem sizeOf_value {structs : List (String × List Ty)} {ty : Ty} (h : H.Ty.value ty = true)
+    (fuel : Nat) : H.sizeOf structs fuel ty = some 32 := by
+  cases ty <;> simp_all [H.Ty.value, H.sizeOf]
+
+/-- A statement that does not read the context steps in `c'` as in `c`. -/
+theorem hstep_ctxFree {c' c : H.Ctx} {I : ExecutionEnv} {env : H.HEnv} {st : H.State}
+    {s : H.HStmt} {r : SRes H.Val H.State H.Outcome} (h : s.inst.ctxFree = true)
+    (hs : HStep c' I env st s r) : HStep c I env st s r := by
+  cases hs with
+  | ok hi => exact .ok ((stepInst_ctxFree I env st h).symm.trans hi)
+  | exit hi => exact .exit ((stepInst_ctxFree I env st h).symm.trans hi)
+  | ub hi => exact .ub ((stepInst_ctxFree I env st h).symm.trans hi)
+  | alloca hs hn ha hf =>
+    rw [hs] at h
+    exact .alloca hs (by rw [sizeOf_value h] at hn ⊢; exact hn) ha hf
+  | malloc hs hv hsc hbud ha hf => exact .malloc hs hv hsc hbud ha hf
+  | exhausted hs hv hsc hbud => exact .exhausted hs hv hsc hbud
 
 /-- `secRefinesH_of_funcSim` from `secRefinesH_of_conv`: one relation, the identity convention for
     every function, and the same context. -/

@@ -570,36 +570,38 @@ theorem kA_sum (I : ExecutionEnv) : kA I "sum" = leafConv I := by simp [kA]
 
 theorem kA_main (I : ExecutionEnv) : kA I "main" = Conv.id _ := by simp [kA]
 
-theorem sum_sim (I : ExecutionEnv) (C : CallRel (HLang cA I)) :
-    FuncSimConv (kA I) "sum" C sumOut sumIn := by
+theorem sum_sim (I : ExecutionEnv) {K : String → Conv (Rel2.eqH cA cA I)}
+    (hsum : K "sum" = leafConv I) (C : CallRel (HLang cA I)) :
+    FuncSimConv K "sum" C sumOut sumIn := by
   intro C' hC ρ c o' hpre h
-  rw [kA_sum] at hpre
+  rw [hsum] at hpre
   rcases c with ⟨args', st', args, st⟩
   dsimp only at hpre h ⊢
   obtain ⟨x, y, rfl, rfl, hst⟩ := hpre
   obtain rfl : st' = st := hst
   obtain ⟨⟨hx, hy⟩, r, hb, hr, rfl⟩ := (sumOut_run I C' x y st' o').mp h
   refine ⟨.ret [r] st', (sumIn_run I C x y st' _).mpr ⟨⟨hx, hy⟩, r, hb, hr, rfl⟩, ?_⟩
-  rw [kA_sum]
+  rw [hsum]
   exact .inr ⟨(), trivial, rfl, rfl⟩
 
-theorem main_sim (I : ExecutionEnv) (C : CallRel (HLang cA I)) :
-    FuncSimConv (kA I) "main" C mainOut mainIn := by
+theorem main_sim (I : ExecutionEnv) {K : String → Conv (Rel2.eqH cA cA I)}
+    (hsum : K "sum" = leafConv I) (hmain : K "main" = Conv.id _) (C : CallRel (HLang cA I)) :
+    FuncSimConv K "main" C mainOut mainIn := by
   intro C' hC ρ c o' hpre h
-  rw [kA_main] at hpre
-  rw [kA_main]
+  rw [hmain] at hpre
+  rw [hmain]
   rcases c with ⟨args', st', args, st⟩
   dsimp only at hpre h ⊢
   obtain ⟨hv, hs⟩ := hpre
   obtain rfl : args' = args := forall₂_eq hv
   obtain rfl : st' = st := hs
-  have hpre : (kA I "sum").pre ρ ⟨[.int 256 3, .int 256 4], st', [pairV], st'⟩ := by
-    rw [kA_sum]
+  have hpre : (K "sum").pre ρ ⟨[.int 256 3, .int 256 4], st', [pairV], st'⟩ := by
+    rw [hsum]
     exact ⟨_, _, rfl, rfl, rfl⟩
   obtain ⟨rfl, hrun⟩ := (mainOut_run I C' _ st' o').mp h
   rcases hrun with ⟨r, st₁, hc, hr, rfl⟩ | ⟨x, hc, rfl⟩
   · obtain ⟨o₁, ho₁, hr₁⟩ := hC "sum" ρ _ _ hpre hc
-    rw [kA_sum] at hr₁
+    rw [hsum] at hr₁
     rcases hr₁ with ⟨y, rfl, hy⟩ | hpost
     · exact ⟨.halt y, (mainIn_run I C _ st' _).mpr ⟨rfl, .inr ⟨y, ho₁, rfl⟩⟩, .inl ⟨y, rfl, hy⟩⟩
     · cases o₁ with
@@ -610,7 +612,7 @@ theorem main_sim (I : ExecutionEnv) (C : CallRel (HLang cA I)) :
         exact ⟨_, (mainIn_run I C _ st' _).mpr ⟨rfl, .inl ⟨r, st₁, ho₁, hr, rfl⟩⟩, .inr rfl⟩
       | halt y => exact hpost.elim
   · obtain ⟨o₁, ho₁, hr₁⟩ := hC "sum" ρ _ _ hpre hc
-    rw [kA_sum] at hr₁
+    rw [hsum] at hr₁
     rcases hr₁ with ⟨y, rfl, hy⟩ | hpost
     · exact ⟨.halt y, (mainIn_run I C _ st' _).mpr ⟨rfl, .inr ⟨y, ho₁, rfl⟩⟩, .inl ⟨y, rfl, hy⟩⟩
     · cases o₁ with
@@ -632,15 +634,85 @@ theorem exA_secRefines : H.SecRefines secIn secOut := by
     by_cases hs : g = "sum"
     · subst hs
       obtain rfl : sumOut = f' := Option.some.inj hg
-      exact ⟨sumIn, rfl, fun I => sum_sim I _⟩
+      exact ⟨sumIn, rfl, fun I => sum_sim I (kA_sum I) _⟩
     by_cases hm : g = "main"
     · subst hm
       obtain rfl : mainOut = f' := Option.some.inj (by simpa [secOut, H.HModule.func?, sumOut, mainOut] using hg)
-      exact ⟨mainIn, rfl, fun I => main_sim I _⟩
+      exact ⟨mainIn, rfl, fun I => main_sim I (kA_sum I) (kA_main I) _⟩
     · exfalso
       have hs' : ¬"sum" = g := fun h => hs h.symm
       have hm' : ¬"main" = g := fun h => hm h.symm
       simp [secOut, H.HModule.func?, sumOut, mainOut, hs', hm'] at hg
+
+/-! A function the output adds that nobody calls (its convention is `Dead`), and an unchanged
+function checked by the fundamental lemma at its identity convention. -/
+
+def helper : H.HFunc := ⟨"helper", [], [], [⟨0, [], [], .base .evmStop⟩]⟩
+
+def extra : H.HFunc := ⟨"extra", [], [], [⟨0, [], [], .base .evmInvalid⟩]⟩
+
+def secIn2 : H.HSection :=
+  ⟨⟨structsP, [sumIn, mainIn, helper], none, []⟩, "main", [(".", 0, 0)]⟩
+
+def secOut2 : H.HSection :=
+  ⟨⟨structsP, [sumOut, mainOut, helper, extra], none, []⟩, "main", [(".", 0, 0)]⟩
+
+/-- Nobody can call it. -/
+def deadConv (I : ExecutionEnv) : Conv (Rel2.eqH cA cA I) where
+  pre _ _ := False
+  rv _ _ _ _ := False
+
+def kA2 (I : ExecutionEnv) (g : String) : Conv (Rel2.eqH cA cA I) :=
+  if g = "extra" then deadConv I else kA I g
+
+theorem kA2_sum (I : ExecutionEnv) : kA2 I "sum" = leafConv I := by simp [kA2, kA]
+
+theorem kA2_main (I : ExecutionEnv) : kA2 I "main" = Conv.id _ := by simp [kA2, kA]
+
+theorem kA2_extra (I : ExecutionEnv) : kA2 I "extra" = deadConv I := by simp [kA2]
+
+theorem kA2_helper (I : ExecutionEnv) : kA2 I "helper" = Conv.id _ := by simp [kA2, kA]
+
+theorem helper_sim (I : ExecutionEnv) (C : CallRel (HLang cA I)) :
+    FuncSimConv (kA2 I) "helper" C helper helper := by
+  refine funcSimConv_refl (G := fun _ => False) (fundEqH cA I) ?_ (fun g' hg' => hg'.elim) ?_
+  · rw [kA2_helper]
+    exact Conv.Serves.refl _
+  · intro b hb s hs
+    simp only [hSyn, helper, List.mem_singleton] at hb
+    subst hb
+    exact (List.not_mem_nil (a := s) hs).elim
+
+theorem exA_variants : H.SecRefines secIn2 secOut2 := by
+  refine secRefinesH_of_conv (c' := cA) (c := cA) rfl rfl (R := fun I => Rel2.eqH cA cA I) kA2
+    (fun _ _ => ()) (fun I w => ?_) (fun I out out₀ h => ?_) rfl fun g f' hg => ?_
+  · rw [show secIn2.entry = "main" from rfl, kA2_main]
+    exact ⟨.nil, rfl⟩
+  · obtain rfl : out = out₀ := h
+    exact H.OutRefines.refl _
+  · by_cases hs : g = "sum"
+    · subst hs
+      obtain rfl : sumOut = f' := Option.some.inj hg
+      exact .inr ⟨sumIn, rfl, fun I => sum_sim I (kA2_sum I) _⟩
+    by_cases hm : g = "main"
+    · subst hm
+      obtain rfl : mainOut = f' :=
+        Option.some.inj (by simpa [secOut2, H.HModule.func?, sumOut, mainOut] using hg)
+      exact .inr ⟨mainIn, rfl, fun I => main_sim I (kA2_sum I) (kA2_main I) _⟩
+    by_cases hh : g = "helper"
+    · subst hh
+      obtain rfl : helper = f' :=
+        Option.some.inj (by simpa [secOut2, H.HModule.func?, sumOut, mainOut, helper] using hg)
+      exact .inr ⟨helper, rfl, fun I => helper_sim I _⟩
+    by_cases he : g = "extra"
+    · subst he
+      exact .inl fun I ρ c hpre => by rw [kA2_extra] at hpre; exact hpre
+    · exfalso
+      have hs' : ¬"sum" = g := fun h => hs h.symm
+      have hm' : ¬"main" = g := fun h => hm h.symm
+      have hh' : ¬"helper" = g := fun h => hh h.symm
+      have he' : ¬"extra" = g := fun h => he h.symm
+      simp [secOut2, H.HModule.func?, sumOut, mainOut, helper, extra, hs', hm', hh', he'] at hg
 
 end ExA
 
@@ -864,6 +936,14 @@ theorem exB_secRefines : H.SecRefines secIn secOut := by
       have hs' : ¬"h" = g := fun h => hs h.symm
       have hm' : ¬"main" = g := fun h => hm h.symm
       simp [secOut, H.HModule.func?, hOut, mainOut, hs', hm'] at hg
+
+/-- A statement that does not read the context steps the same in the two contexts of this test:
+    the `extract_value` of `h`. -/
+theorem extract_across_contexts {I : ExecutionEnv} {env : H.HEnv} {st : H.State}
+    {r : SRes H.Val H.State H.Outcome}
+    (hs : HStep c256 I env st (stmt 2 i256 (.extractConst (.var 1) 0)) r) :
+    HStep c8 I env st (stmt 2 i256 (.extractConst (.var 1) 0)) r :=
+  hstep_ctxFree rfl hs
 
 end ExB
 
