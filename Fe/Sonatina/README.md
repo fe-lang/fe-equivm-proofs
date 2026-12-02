@@ -349,6 +349,14 @@ with the callee's results on top of what was below the arguments; a call to a fu
 not return ends the block, which ends in `unreachable`, never reached (elsewhere `unreachable` is the bytes' `INVALID`). A `ret` is a `JUMP` to the return address
 with exactly the results below it.
 
+The IR may name results of a call to a function that does not return (`v = call %f;` where
+`%f` is declared `-> i256` and no path of it reaches `ret`, followed by `unreachable`). The
+checker does not count them (`Ctx.segments` demands as many results as the callee returns only
+if it returns): no run of the IR gives them words, which `segs_ends` shows by the bytes of the
+callee, whose `Final'` has no return address. What the call's block may do after it is as before
+(`run`): no event, no further call, a terminator that is `unreachable` or `evm_invalid`; so
+nothing reads the results but pure statements that never run.
+
 Where the function may return from a block, the block's entry stack is the whole of its frame:
 the lowering record lists the return address last, and every arrival there hands over exactly the
 planned entry stack (`Frame.exact`), so the words below the frame are the caller's, untouched.
@@ -532,8 +540,11 @@ Proved so far:
 1. Operand normalization and the reading of jumps (`CheckSound.lean`): `mkOp_eval` (constant
    folding, commuted operands, `GT` as swapped `LT`, three `ISZERO`s as one) and `way_sound`,
    that the way `Exit.way` reads a conditional jump is where the exit goes (`Exit.next`) when the
-   condition's value says the jump is taken, the constant-branch rule and `br_table` cases among
-   it; `selected_sound` for a `br_table` with every case ruled out.
+   condition's value says the jump is taken, the constant-branch rules (`Way.constant_sound`: a
+   `br` on a constant, a `br_table` on a constant scrutinee, whose comparisons with the cases the
+   bytes fold to constants, and a `goto` after either, which a chain of such comparisons passes
+   through) and `br_table` cases among it; `selected_sound` for a `br_table` with every case
+   ruled out.
 2. Per-opcode steps (`CheckStep.lean`): one `Xstep` from any code `Moves` (runs out of gas or
    stack, or moves to the next pc and stack, the frame otherwise unchanged but for gas) for every
    opcode `run` moves the stack over: `pure_moves` for all of `pureOps` at once by `opEval`,

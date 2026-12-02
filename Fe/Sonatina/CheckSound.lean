@@ -359,7 +359,23 @@ def Way.Sound (ee : ExecutionEnv) (env : Nat → UInt256) (e : Exit) : Way → P
   | .never => False
   | .exit e' => e'.next ee env = e.next ee env ∧ e'.Valid ee env
 
-/-- The constant-branch rule and the reading of a jump's condition are sound: when the
+/-- The word of `k` and of `k` modulo the word size are one. -/
+theorem ofNat_mod (k : Nat) : UInt256.ofNat (k % UInt256.size) = UInt256.ofNat k := by
+  apply Reasoning.Theory.u256_inj
+  show (Fin.ofNat _ (k % UInt256.size)).val = (Fin.ofNat _ k).val
+  simp only [Fin.ofNat, Nat.mod_mod]
+
+/-- A jump on a constant word `k` goes where the exit goes if the constant says it is taken,
+    and never goes the other way. -/
+theorem Way.constant_sound {ee : ExecutionEnv} {env : Nat → UInt256} {e : Exit} {s k : Nat}
+    {taken : Bool} {c : UInt256} (hn : e.next ee env = some s) (hc : c = UInt256.ofNat k)
+    (ht : (c.toNat != 0) = taken) : (Way.constant s k taken).Sound ee env e := by
+  subst hc
+  rw [toNat_ofNat] at ht
+  subst ht
+  simpa [Way.constant, Way.Sound] using hn
+
+/-- The constant-branch rules and the reading of a jump's condition are sound: when the
     condition's value says the jump is taken (or not), the way `Exit.way` gives is the exit's. -/
 theorem way_sound {ee : ExecutionEnv} {env : Nat → UInt256} {e : Exit} {cond : Expr}
     {taken : Bool} {w : Way} (h : e.way cond taken = some w) {c : UInt256}
@@ -367,29 +383,33 @@ theorem way_sound {ee : ExecutionEnv} {env : Nat → UInt256} {e : Exit} {cond :
     w.Sound ee env e := by
   unfold Exit.way at h
   split at h
-  next bc nz z =>
-    split at h
-    next kc k =>
-      simp only [Expr.eval, Option.some.injEq] at hc
-      subst hc
-      rw [toNat_ofNat] at ht
-      simp only [ht, BEq.rfl, ite_true, Option.some.injEq] at h
-      subst h
-      simp [Way.Sound, Exit.next, Expr.eval, toNat_ofNat]
-      rfl
-    next =>
-      by_cases h1 : (cond.peel.1 == bc.peel.1) = true
-      · rw [ite_eq_left h1] at h
-        cases h
-        simp only [beq_iff_eq] at h1
-        obtain ⟨u, hu, hcu⟩ := (peel_eval cond).1 hc
-        rw [h1] at hu
-        obtain ⟨v, hv, hbv⟩ := (peel_eval bc).2 hu
-        simp only [Way.Sound, Exit.next, hv, Option.map_some, Option.some.injEq]
-        rw [hbv, ← ht, hcu]
-        cases (u.toNat != 0) <;> cases cond.peel.2 <;> cases bc.peel.2 <;> rfl
-      · rw [ite_eq_right h1] at h; cases h
-  next sc default cases ruled =>
+  · next s k =>
+    cases h
+    simp only [Expr.eval, Option.some.injEq] at hc
+    exact Way.constant_sound (by simp [Exit.next]) hc.symm ht
+  · next kc nz z k =>
+    cases h
+    simp only [Expr.eval, Option.some.injEq] at hc
+    exact Way.constant_sound (by simp [Exit.next, Expr.eval, toNat_ofNat]; rfl) hc.symm ht
+  · next sv default cases ruled k =>
+    cases h
+    simp only [Expr.eval, Option.some.injEq] at hc
+    refine Way.constant_sound ?_ hc.symm ht
+    simp only [Exit.next, Expr.eval, Option.map_some, Option.some.injEq]
+    rw [← ofNat_mod sv, find_ofNat (Nat.mod_lt _ (by decide)) hv.1]
+  · next bc nz z _ =>
+    by_cases h1 : (cond.peel.1 == bc.peel.1) = true
+    · rw [ite_eq_left h1] at h
+      cases h
+      simp only [beq_iff_eq] at h1
+      obtain ⟨u, hu, hcu⟩ := (peel_eval cond).1 hc
+      rw [h1] at hu
+      obtain ⟨v, hv, hbv⟩ := (peel_eval bc).2 hu
+      simp only [Way.Sound, Exit.next, hv, Option.map_some, Option.some.injEq]
+      rw [hbv, ← ht, hcu]
+      cases (u.toNat != 0) <;> cases cond.peel.2 <;> cases bc.peel.2 <;> rfl
+    · rw [ite_eq_right h1] at h; cases h
+  · next sc default cases ruled _ =>
     obtain ⟨hcases, hruled⟩ := hv
     split at h
     next k hk =>
@@ -409,7 +429,7 @@ theorem way_sound {ee : ExecutionEnv} {env : Nat → UInt256} {e : Exit} {cond :
         rw [← this, find_ofNat hk' hcases, hd]
         rfl
     next => cases h
-  next => simp at h
+  · cases h
 
 /-- The successor an exit has selected is where it goes. -/
 theorem selected_sound {ee : ExecutionEnv} {env : Nat → UInt256} {e : Exit} {s d : Nat}

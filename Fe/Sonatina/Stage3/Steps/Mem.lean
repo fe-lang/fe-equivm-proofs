@@ -42,7 +42,7 @@ step's `Changed` (as `Pre.checkKeccakWords` is); `Mem.check_sound` is `Slice3b.l
 function of its name in the object after the step, which is the function or its edge split, as
 `S13.check` checks the last edge split of the pipeline; the input has aggregate `phi`s and values,
 which that check does not look into).  `checkMemLegalize` is `MemLeg.checkUpdate` (`MemLeg.lean`: the
-rewrite of the aggregates of tier 1b into memory, with the cleanup that follows it, function by
+rewrite of the aggregates of tier 2a into memory, with the cleanup that follows it, function by
 function).  `checkRawMemoryCleanup` (opaque, at `-O1` and `-Os` only) accepts a step only if it
 changed nothing, until it has a checker of its own (`s3/memread/HANDOFF.md`).  `checkMemCfgCleanup` is
 `Tunnel.checkUpdate` (`Tunnel.lean`: each function the step lists against the function of its name in
@@ -86,7 +86,7 @@ def checkLegalizeEdgeSplit (h : H.Object) (c : Pre.Changed) : Bool := S13.checkU
 /-- The composite legalization (`mem_legalize` with the `dead_slots` and `mem_adce` steps of
     `mem_cleanup`) is accepted if each function it lists, as it was after `legalize_edge_split`, is the
     function of its name in the object after the last of those steps (the first argument) or that
-    function is its legalization (`MemLeg.checkFunc`, tier 1b). -/
+    function is its legalization (`MemLeg.checkFunc`, tier 2a). -/
 def checkMemLegalize (h : H.Object) (c : Pre.Changed) : Bool := MemLeg.checkUpdate h c.init c.runtime
 
 /-- The `mem_cfg_cleanup` steps are accepted if each function they list, as it was before its first

@@ -24,8 +24,8 @@ legalization that lists it, the handover reader cannot read, a function or a sec
 and what it accepts (a function that two passes changed, texts of the first four passes that no
 object needs and that the handover reader cannot read, a step of `raw_memory_cleanup` at another
 profile, any number of steps in `mem_cleanup`).  The record of the memory legalization (`Mem.Rec`)
-is tested against the JSON, and `Mem.check` accepts three empty steps, accepts FeConstant's and
-FeScalarStore's composite step (`MemLeg.checkUpdate`), refuses FeERC20's and WETH9's with the reason
+is tested against the JSON, and `Mem.check` accepts three empty steps, accepts FeConstant's,
+FeScalarStore's and FeERC20's composite step (`MemLeg.checkUpdate`), refuses WETH9's with the reason
 `MemLeg.whyFunc` gives, refuses the composite step's functions in either other step, and refuses
 mutants of FeConstant's composite step.  WETH9 (`Place/Tests/WETH9.O0.sidecar.json`) has a
 `keccak_words` step in each section: the reader reads it, `S13.check` accepts the split as before,
@@ -1537,19 +1537,18 @@ order of `source_ir`, which is not the order of `lowered`: `HSection.update` put
 
 /-! ## `Mem.check`
 
-The composite step (`mem_legalize` with its cleanup) is checked by `MemLeg.checkUpdate` (tier 1b);
+The composite step (`mem_legalize` with its cleanup) is checked by `MemLeg.checkUpdate` (tier 2a);
 the other two steps accept only an empty step.  At `-O0` the composite step is the only step with
-functions in every fixture.  FeConstant, FeScalarStore and Aborter (`never_returning_recv_returns`:
-`input` and `size`, review 53's examples) are accepted (as is StorageOther, which has no step).  FeERC20 and WETH9 are refused at `mem_legalize`, at the first function their records
-list whose pair `MemLeg.whyFunc` refuses, with the reason it gives: FeERC20's `init` function
-`impl_trait_Transfer__emit__gcd5c` has a nested aggregate (`agg.make is not of the tier`), WETH9's
-`init` function `encode_calldata` is not the tier's windows (`terminator differs`: it has an
-aggregate `phi` or `mload` or an aggregate-result `extract_value`, which tier 1b rejects). -/
+functions in every fixture.  FeConstant, FeScalarStore, FeERC20 and Aborter (`never_returning_recv_returns`:
+`input` and `size`, review 53's examples) are accepted (as is StorageOther, which has no step).  WETH9 is
+refused at `mem_legalize`, at the first function its record lists whose pair `MemLeg.whyFunc` refuses, with the
+reason it gives: its `init` function `encode_calldata` is not the tier's windows (`terminator differs`: an
+aggregate `phi` or `mload` feeds it, which tier 2a rejects). -/
 
 /-- What `Mem.why` says of each fixture's record: `none` for an accepted one. -/
 def memVerdicts : List (String × Option (String × String × String)) :=
   [("FeConstant", none), ("FeScalarStore", none),
-   ("FeERC20", some ("mem_legalize", "init", "impl_trait_Transfer__emit__gcd5c: agg.make is not of the tier")),
+   ("FeERC20", none),
    ("WETH9", some ("mem_legalize", "init", "encode_calldata: terminator differs")),
    ("StorageOther", none), ("Aborter", none)]
 
@@ -1874,7 +1873,7 @@ def shareSlot (src dst : Nat) (s : HStmt) : HStmt :=
      ("the load of an extract_value from the wrong field", "impl_AbiFrame__len",
         inBody wrongLoadField, "an extract_value window differs"),
      ("a slot shared by two agg.makes", "encode_return_alloc",
-        fun f => some (mapStmts f (shareSlot 23 36)), "two agg.make results share a slot"),
+        fun f => some (mapStmts f (shareSlot 23 36)), "two aggregates share a slot"),
      ("the slot not allocated", "impl_AbiFrame__len", inBody fun body => if body.isEmpty then none else some body.tail,
         "terminator differs")]
   for (what, n, e, reason) in outMutants do
