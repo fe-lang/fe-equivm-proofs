@@ -22,9 +22,9 @@ are inside the block the `alloca` made (`AddrOk addr (k * 32)`).  `winSt_bytes`:
 `evm_keccak256` reads are the words' 32-byte encodings in order, those of `Interp.keccakOfWords`.
 -/
 
-namespace Fe.Sonatina.Cfg
+namespace Fe.Sonatina.Stage3.Place.S11a
 
-open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place
+open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
 /-! ## The statements -/
 
@@ -579,4 +579,4 @@ theorem window_run {ws : List Operand} {vP vB vD : Nat} {vAs : List Nat} {rest :
 
 end win
 
-end Fe.Sonatina.Cfg
+end Fe.Sonatina.Stage3.Place.S11a

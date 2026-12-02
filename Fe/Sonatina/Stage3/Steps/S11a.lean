@@ -1,11 +1,11 @@
-import Fe.Sonatina.Cfg.KeccakWin
+import Fe.Sonatina.Stage3.Steps.S11aWin
 import Fe.Sonatina.Stage3.Place.Globals
 
 /-!
 # S11a: `keccak_words` (`s3/s11a`)
 
 Sonatina's `lower_keccak256_words` (`crates/codegen/src/transform/evm/keccak_words.rs`) replaces
-each `vR.i256 = evm_keccak256_words w₀ … w(k-1)` (`k ≥ 1`) by the window of `Cfg/KeccakWin.lean`
+each `vR.i256 = evm_keccak256_words w₀ … w(k-1)` (`k ≥ 1`) by the window of `S11aWin.lean`
 (`alloca [i256; k]`, `ptr_to_int`, the stores, `evm_keccak256`) that defines a fresh digest `vD`,
 and renames every use of `vR` to `vD`.  `S11a.checkFunc f f'` checks that `f'` is `f` so
 rewritten, for each hash it chooses; `S11a.secCheck` and `S11a.check` do it for every function of
