@@ -344,7 +344,8 @@ def bodyOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
           | s₁ :: s₂ :: rest' =>
             match s₁.dsts, s₂.dsts, aggLayout structs d.ty, fieldOffset structs d.ty j with
             | [(g, _)], [(l, _)], some ls, some off =>
-              if ls[off]? = some ⟨[j], τ⟩ ∧ m.slots.lookup sl = some d.ty ∧ m.ren.lookup v = some l ∧
+              if (d.ty.fieldTys structs).bind (·[j]?) = some τ ∧ ls[off]? = some ⟨[j], τ⟩ ∧
+                  m.slots.lookup sl = some d.ty ∧ m.ren.lookup v = some l ∧
                   [s₁, s₂] = loadStmts d.ty sl ⟨[j], τ⟩ g l then
                 (bodyOk structs decls D m rest rest').map fun r => Found.cons [g] [] [] [(v, l)] r
               else .error "an extract_value window differs"
