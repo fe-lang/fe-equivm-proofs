@@ -13,9 +13,9 @@ the object `WETH9.mem.before (WETH9.pre.before WETH9.before)`, the IR as `lowere
 `legalize_edge_split`, `mem_legalize` and `mem_cleanup`; the deployment and globals links of Slice 3b
 are instantiated at the same object.
 
-Not in the default build: `Place.ExamplesWETH9` is not (its kernel checks take about three minutes
-and peak at about 21 GB resident).  Build it on its own, with
-`lake build Fe.Sonatina.Stage3.Steps.S13ExamplesBinWETH9`.
+The file imports `Place.ExamplesWETH9` (whose kernel checks take about three minutes and peak at
+about 21 GB resident, once, when that file is built) and `S13ExamplesWETH9`; its own theorems build
+in about 13 s.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.S13.Examples
