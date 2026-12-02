@@ -8,6 +8,7 @@ import Fe.Sonatina.Cfg.InjH
 import Fe.Sonatina.Cfg.InjW
 import Fe.Sonatina.Cfg.DefinedH
 import Fe.Sonatina.Cfg.MiniAdceD
+import Fe.Sonatina.Cfg.AggFacts
 /-! Prints the axioms each capstone theorem depends on, in order of name, counting the
 `native_decide` evaluations instead of listing them.  The capstones are each contract's Stele certificate
 (`fe…ContractCorrect`), the refinement certificates (`fe…Refines…`), the conservation theorems
@@ -36,7 +37,8 @@ identity instance `secRefinesH_refl_injW`; S11a's (`keccak_words`)
 `Cfg.DefinedH.defined` and the lemmas a deletion proof calls, `entry_inv`, `point_zero`, `point_succ`,
 `execBody_inv`, `prefix_inv`, `blockInv_of_point`, `oneBlock_inv`, `reaches_inv`, `blockInv_run`, `stmt_uses`,
 `term_uses`, `phi_operand` and `decl_unique`; and the second mini-ADCE built on them,
-`Cfg.rmD_stepRefines`).  Run:
+`Cfg.rmD_stepRefines`; and the facts about aggregates in memory a memory-legalization proof calls,
+`Val.fitsIn_cells_length`, `Val.zeroOf_cells`, `cells_int_zero` and `State.loadTy_write`).  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -75,6 +77,8 @@ open Lean
           ``Fe.Sonatina.Cfg.DefinedH.blockInv_run, ``Fe.Sonatina.Cfg.DefinedH.stmt_uses,
           ``Fe.Sonatina.Cfg.DefinedH.term_uses, ``Fe.Sonatina.Cfg.DefinedH.phi_operand,
           ``Fe.Sonatina.Cfg.DefinedH.decl_unique, ``Fe.Sonatina.Cfg.rmD_stepRefines,
+          ``Fe.Sonatina.H.Val.fitsIn_cells_length, ``Fe.Sonatina.H.Val.zeroOf_cells,
+          ``Fe.Sonatina.H.cells_int_zero, ``Fe.Sonatina.H.State.loadTy_write,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.refines_bin,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.deploy_code,
           ``Fe.Sonatina.Stage3.Place.Examples.FeERC20.refines_bin,

@@ -29,6 +29,10 @@ Fe.Sonatina.Check.checkSpills_sound_fut: [Classical.choice, Quot.sound, propext]
 Fe.Sonatina.Check.check_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Check.check_sound_fut: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.HSection.globalsRead_of_embeds: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.H.State.loadTy_write: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.H.Val.fitsIn_cells_length: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.H.Val.zeroOf_cells: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.H.cells_int_zero: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.createWith_eq_core: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.message_eq_core: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.runDeploy_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide

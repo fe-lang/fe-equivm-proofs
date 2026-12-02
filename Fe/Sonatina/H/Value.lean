@@ -5,11 +5,16 @@ import Fe.Sonatina.Interp
 # Values and bytes of H (design §3.2, §3.3, §3.4)
 
 - `Val` (§3.2, the design's `HVal`): an integer `int bits value` with `value < 2 ^ bits` (V2) and
-  no origin, or a pointer `ptr b off` with origin block `b` and offset `off < 2 ^ 256`.  A
-  pointer stands at pointer, `objref` and `i256` types.  The design's `agg`, `enum`, `tag` and
-  `cref` values belong to the dialects before S12, S4d and S3 (§4.2); this dialect has none,
-  and the well-formedness predicate (`H/Wf.lean`) rejects every type and instruction that would
-  make one.
+  no origin, a pointer `ptr b off` with origin block `b` and offset `off < 2 ^ 256`, or an
+  aggregate `agg fields` (a struct or array, V3).  A pointer stands at pointer, `objref` and
+  `i256` types.  The design's `enum`, `tag` and `cref` values belong to the dialects before S4d
+  and S3 (§4.2); this dialect has none.  The aggregates are those of the IR before the memory
+  legalization (`s3/agg`): `agg.make`, constant-index `extract_value`, aggregate `phi`, `mload`
+  and `mstore`.  The well-formedness predicate (`H/Wf.lean`), which Slice 1 requires, still
+  rejects every aggregate type and instruction.
+- `Val.fitsIn` types a value against the module's struct table, `Val.zeroOf` is `zero.T`,
+  `Val.cells` the cells a typed store writes, `Val.isScalar` the guard of every scalar
+  instruction.
 - `MByte` (§3.4): a memory cell, a byte or byte `i` of a stored pointer.
 - `MemBlock` (§3.3, the design's `HBlock`): an allocation, with its size, its cells (always
   concrete, R1), its address word and its kind.  The `init` ghost of §3.3 is for `.obj` blocks,
