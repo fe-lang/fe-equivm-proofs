@@ -1,6 +1,7 @@
 import Fe.Sonatina.Stage3.Place.Fixture
 import Fe.Sonatina.Stage3.Steps.S13
 import Fe.Sonatina.Stage3.Steps.S13Read
+import Fe.Sonatina.Stage3.Steps.Slice3a
 
 /-!
 # S13 in the kernel
@@ -13,8 +14,12 @@ section (corpus v15, `-O0`; 52 functions, 5 of them split), and `FeERC20.s13_run
 (125 functions, 11 of them split): the kernel's type checking takes about 0.6 s and 2.4 s
 (`s3/slice2/HANDOFF.md`, "Review 38 follow-ups", has the measurements).
 
-`FeConstant.pre_check`: FeConstant's four early passes changed nothing, so `FeConstant.pre` is four
-empty pairs of lists and the kernel decides `Pre.check` by reading them.
+`FeConstant.refines_h0` ends at the object before `fold_fresh`: FeConstant's four early passes
+changed nothing, so `FeConstant.pre` is four empty pairs of lists, `Pre.check` decides it by reading
+them, and `Pre.check_sound` and `S13.check_sound` give `ObjRefines (FeConstant.pre.before
+FeConstant.before) FeConstant.after`.  The object before `fold_fresh` is not built by the kernel:
+it is `Rec.before` of the record and the one object `FeConstant.before`, and equal to it by
+`Pre.Rec.before_of_check` (`HSection.update_nil`), not by comparing two objects.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.S13.Examples
@@ -54,6 +59,15 @@ theorem FeConstant.pre_check : Pre.check FeConstant.pre = true := by decide +ker
 
 theorem FeConstant.s13_check : check FeConstant.before FeConstant.after = true := by
   decide +kernel
+
+/-- FeConstant's object before `fold_fresh` is the one before the split. -/
+theorem FeConstant.h0_eq : FeConstant.pre.before FeConstant.before = FeConstant.before :=
+  Pre.Rec.before_of_check FeConstant.pre_check _
+
+/-- The object before `fold_fresh` refines to the handover object `source_ir` gives. -/
+theorem FeConstant.refines_h0 :
+    ObjRefines (FeConstant.pre.before FeConstant.before) FeConstant.after :=
+  (Pre.check_sound FeConstant.pre_check).trans (S13.check_sound FeConstant.s13_check)
 
 s13_fixture FeERC20 "Fe/Sonatina/Stage3/Steps/S13Tests/FeERC20.O0.sidecar.json"
 
