@@ -126,10 +126,13 @@ mutual
 /-- The value is of type `ty`, in the module whose struct types are `structs`: `Val.fits` for an
     integer or a pointer, and an aggregate has as many fields as its type, each of the type at
     its place.  An aggregate fits no scalar type, and a scalar fits no aggregate type.  The empty
-    aggregate fits every `[E; 0]`, whatever `E`: it holds no element whose type could be checked
-    (and `fitsIn` is structural on the value, with no fuel for `Ty.hType`); the instructions that
-    make or move an aggregate (`agg.make`, `mload`, `mstore`) check their own type with
-    `Ty.hType` first. -/
+    aggregate fits every `[E; 0]`, whatever `E`: it holds no element whose type could be checked,
+    and `fitsIn` is structural on the value, with no fuel for `Ty.hType`.  So a variable declared
+    `[E; 0]`, for an `E` that is no H type, can be bound to `agg []` by any `bindVals`: a
+    parameter or a call's argument, a phi, a statement's result.  That is harmless: no instruction
+    computes at such a type (`agg.make`, `mload`, `mstore` and a `zero.` field need `Ty.hType` of
+    their own type, which fails; a scalar instruction is stuck on an aggregate), and the
+    legalization checker checks `Ty.hType` of the types it handles. -/
 def Val.fitsIn (structs : List (String × List Ty)) : Val → Ty → Bool
   | .int bits v, .int n => bits == n && decide (v < 2 ^ n)
   | .int bits v, .ptr _ => bits == 256 && decide (v < 2 ^ 256)

@@ -994,10 +994,12 @@ theorem load_of_cells {st : H.State} {b o : Nat} {v : H.Val} {ty : Ty}
     rw [Cfg.fragsOf_of_eq (cs := (Val.ptr b₁ o₁).cells) (b := b₁) (o := o₁) rfl]
     cases ty with
     | int n =>
-      simp only [Val.fits, Bool.and_eq_true, beq_iff_eq] at hv
-      obtain ⟨rfl, -⟩ := hv
-      rfl
-    | ptr _ => rfl
+      simp only [Val.fits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hv
+      obtain ⟨rfl, ho⟩ := hv
+      simp only [Cfg.loadAux, ho, ↓reduceIte]
+    | ptr _ =>
+      simp only [Val.fits, decide_eq_true_eq] at hv
+      simp only [Cfg.loadAux, hv, ↓reduceIte]
     | _ => simp [Ty.value] at hty
   | int bits x =>
     obtain ⟨l, hl⟩ : ∃ l : List UInt8, (Val.int bits x).cells = l.map MByte.byte :=

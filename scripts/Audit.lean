@@ -46,7 +46,7 @@ identity instance `secRefinesH_refl_injW`; S11a's (`keccak_words`)
 `Cfg.rmD_stepRefines`; and the facts about aggregates in memory a memory-legalization proof calls,
 `Val.fitsIn_cells_length`, `Val.zeroOf_cells`, `cells_int_zero`, `State.loadTy_write`, `write_append`,
 `zeroOf_write_eq_memzero`, `Ty.hType_sizeOf`, `Ty.hType_zeroOf`, `State.loadTy_of_cells`,
-`Val.zeroOf_fitsIn`, `State.loadTy_fitsIn` and `State.range_no_wrap`; the windows of the memory
+`Val.zeroOf_fitsIn`, `State.loadTy_fitsIn`, `State.load_fits` and `State.range_no_wrap`; the windows of the memory
 legalization (`MemLeg`, tier 1b): `writeLeaves_eq`, `writeLeaves_private`, `writeLeaves_mapped`,
 `cellsAt_writeLeaves`, `storeAll_run`, `loadStmts_run` and `stepInst_mstore_agg`, and the dominance
 facts its proof calls, `Cfg.DefinedH.no_clobber_stmt`, `no_clobber_phi`, `domAt_succ`, `domAt_edge`
@@ -96,6 +96,7 @@ open Lean
           ``Fe.Sonatina.H.Ty.hType_sizeOf, ``Fe.Sonatina.H.Ty.hType_zeroOf,
           ``Fe.Sonatina.H.State.loadTy_of_cells, ``Fe.Sonatina.H.Val.zeroOf_fitsIn,
           ``Fe.Sonatina.H.State.loadTy_fitsIn, ``Fe.Sonatina.H.State.range_no_wrap,
+          ``Fe.Sonatina.H.State.load_fits,
           ``Fe.Sonatina.Stage3.Place.MemLeg.writeLeaves_eq,
           ``Fe.Sonatina.Stage3.Place.MemLeg.writeLeaves_private,
           ``Fe.Sonatina.Stage3.Place.MemLeg.writeLeaves_mapped,
