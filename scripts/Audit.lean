@@ -7,13 +7,19 @@ import Fe.Sonatina.Stage3.Steps.Slice3b
 import Fe.Sonatina.Stage3.Steps.S11a
 import Fe.Sonatina.Cfg.InjH
 import Fe.Sonatina.Cfg.InjW
+import Fe.Sonatina.Cfg.Conv
+import Fe.Sonatina.Cfg.ConvInjW
+import Fe.Sonatina.Cfg.ConvTests
 import Fe.Sonatina.Cfg.DefinedH
 import Fe.Sonatina.Cfg.MiniAdceD
 import Fe.Sonatina.Cfg.AggFacts
 import Fe.Sonatina.Cfg.DomFacts
 import Fe.Sonatina.Stage3.Steps.MemLegSound
+import Fe.Sonatina.Stage3.Steps.AdceHUpdate
 import Fe.Sonatina.Stage3.Steps.S13ExamplesBin
 import Fe.Sonatina.Stage3.Steps.S13ExamplesBinWETH9
+import Fe.Sonatina.Stage3.Steps.S13ExamplesSplit
+import Fe.Sonatina.Stage3.Steps.Tunnel
 /-! Prints the axioms each capstone theorem depends on, in order of name, counting the
 `native_decide` evaluations instead of listing them.  The capstones are each contract's Stele certificate
 (`fe…ContractCorrect`), the refinement certificates (`fe…Refines…`), the conservation theorems
@@ -40,10 +46,23 @@ the deployment and globals links of Slice 3b instantiated at the same objects (`
 the entry-level step lemma `secRefinesH_of_funcSim`, the fundamental law `fundInjSub` of the memory
 injection `Rel.injSub` and its identity instance `secRefinesH_refl_inj`, and the same for the injection
 with private blocks, `fundInjW`, the lemma `injW_call` a pass proof calls at a `call`, the step lemma `hstep_relW_frame`, and the
-identity instance `secRefinesH_refl_injW`; S11a's (`keccak_words`)
+identity instance `secRefinesH_refl_injW`; the conventions between two contexts (`Cfg/Conv.lean`,
+`Cfg/ConvInjW.lean`): the call-depth induction `ExecFunc.of_funcs_conv`, the fundamental lemma for two
+languages `fund2` (and `ExecBlocksO.fund` from it, `fund_of_fund2`) and `funcSimConv_refl`, the entry-level theorem `secRefinesH_of_conv` and the old one
+derived from it (`secRefinesH_of_funcSim_conv`, `callLe_iff`, `funcSimAt_iff`), the call lemma
+`injW_call_conv` and `injW_call` derived from it (`injW_call_of_conv`), `fundEqH`, `fundInjW2`, the
+statements that run the same in two contexts (`stepInst_ctxFree`, `hstep_ctxFree`), and their tests
+`exA_secRefines`, `exA_variants`, `exB_secRefines`, `extract_across_contexts`, `outParam_call`; S11a's (`keccak_words`)
 `S11a.checkFunc_sound`, `S11a.secCheck_sound`, `S11a.check_sound`, `S11a.globalsRead_of_check`,
 `S11a.secCheck_globalsRead`, and the check of only the functions a step changed,
-`S11a.secCheckUpdate_sound` and `S11a.checkUpdate_sound`; the definedness invariant of H,
+`S11a.secCheckUpdate_sound` and `S11a.checkUpdate_sound`, and the same for the edge split of the
+memory legalization, `S13.secCheckUpdate_sound` and `S13.checkUpdate_sound`, with `S13.Examples.Response.les_refines`
+(the kernel's check of a real split of an aggregate `phi`'s critical edges) and
+`S13.Examples.ZeroOptionC.{les,cfg}_refines` (the kernel's check of a real split, and of the removal of the empty
+blocks the cleanup leaves, of one contract); the removal of empty
+blocks, `Cfg.tunnel_funcSim` and `Cfg.tunnelH_funcSim` (a `FuncSim` at equality, generic over the shared
+language and at H) and its step form `Tunnel.secCheckUpdate_sound`, `Tunnel.checkUpdate_sound` and
+`Tunnel.checkUpdate_globalsRead`; the definedness invariant of H,
 `Cfg.DefinedH.defined` and the lemmas a deletion proof calls, `entry_inv`, `point_zero`, `point_succ`,
 `execBody_inv`, `prefix_inv`, `blockInv_of_point`, `oneBlock_inv`, `reaches_inv`, `blockInv_run`, `stmt_uses`,
 `term_uses`, `phi_operand` and `decl_unique`; and the second mini-ADCE built on them,
@@ -58,7 +77,10 @@ legalization (`MemLeg`, tier 2b): `writeLeaves_eq`, `writeLeaves_private`, `writ
 an aggregate's leaves, `aggSrcs_sound`, and the dominance
 facts its proof calls, `Cfg.DefinedH.no_clobber_stmt`, `no_clobber_phi`, `domAt_succ`, `domAt_edge`
 and `no_domAt_entry`; the legalization check's soundness (`MemLeg.checkFunc_sound`,
-`secCheckUpdate_sound`, `checkUpdate_sound` and `checkUpdate_globalsRead`)).  Run:
+`secCheckUpdate_sound`, `checkUpdate_sound` and `checkUpdate_globalsRead`); the dead code elimination
+check (`Cfg.AdceH`): its pieces `checkFunc_spec`, `rmInst_dead`, `drops_run`, `body_sim`, `enter_rm` and
+`adce_sim`, and its soundness (`checkFunc_sound`, `secCheckUpdate_sound`, `checkUpdate_sound` and
+`checkUpdate_globalsRead`)).  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -76,7 +98,11 @@ open Lean
     "globalsRead_of_embeds", "embedsGlobalsAt_read", "embedsGlobals_read", "globalsRead_window",
     "globalsRead_of_check", "secCheck_globalsRead", "slice3a_sound", "slice3a_deploy_code",
     "globalsRead_before", "slice3a_globalsRead", "slice3b_sound", "slice3b_deploy_code",
-    "slice3b_globalsRead", "secRefinesH_of_funcSim", "fundInjSub", "secRefinesH_refl_inj", "fundInjW", "injW_call", "hstep_relW_frame", "secRefinesH_refl_injW"]
+    "slice3b_globalsRead", "secRefinesH_of_funcSim", "fundInjSub", "secRefinesH_refl_inj", "fundInjW", "injW_call", "hstep_relW_frame", "secRefinesH_refl_injW",
+    "of_funcs_conv", "fund2", "fund_of_fund2", "funcSimConv_refl", "secRefinesH_of_conv", "secRefinesH_of_funcSim_conv",
+    "callLe_iff", "funcSimAt_iff", "injW_call_conv", "injW_call_of_conv", "fundEqH", "fundInjW2",
+    "stepInst_ctxFree", "hstep_ctxFree", "exA_secRefines", "exA_variants", "exB_secRefines",
+    "extract_across_contexts", "outParam_call"]
   let capstones := (← getEnv).constants.toList.filterMap fun (n, _) =>
     let last := n.lastComponentAsString
     let has (part : String) := (last.splitOn part).length > 1
@@ -89,6 +115,15 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.S11a.secCheck_sound,
           ``Fe.Sonatina.Stage3.Place.S11a.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.S11a.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.S13.secCheckUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.S13.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.Response.les_refines,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.ZeroOptionC.les_refines,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.ZeroOptionC.cfg_refines,
+          ``Fe.Sonatina.Cfg.tunnel_funcSim, ``Fe.Sonatina.Cfg.tunnelH_funcSim,
+          ``Fe.Sonatina.Stage3.Place.Tunnel.secCheckUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.Tunnel.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.Tunnel.checkUpdate_globalsRead,
           ``Fe.Sonatina.Cfg.DefinedH.defined, ``Fe.Sonatina.Cfg.DefinedH.entry_inv,
           ``Fe.Sonatina.Cfg.DefinedH.point_zero, ``Fe.Sonatina.Cfg.DefinedH.point_succ,
           ``Fe.Sonatina.Cfg.DefinedH.execBody_inv, ``Fe.Sonatina.Cfg.DefinedH.prefix_inv,
@@ -122,6 +157,11 @@ open Lean
           ``Fe.Sonatina.Cfg.DefinedH.no_clobber_stmt, ``Fe.Sonatina.Cfg.DefinedH.no_clobber_phi,
           ``Fe.Sonatina.Cfg.DefinedH.domAt_succ, ``Fe.Sonatina.Cfg.DefinedH.domAt_edge,
           ``Fe.Sonatina.Cfg.DefinedH.no_domAt_entry,
+          ``Fe.Sonatina.Cfg.AdceH.checkFunc_spec, ``Fe.Sonatina.Cfg.AdceH.rmInst_dead,
+          ``Fe.Sonatina.Cfg.AdceH.drops_run, ``Fe.Sonatina.Cfg.AdceH.body_sim,
+          ``Fe.Sonatina.Cfg.AdceH.enter_rm, ``Fe.Sonatina.Cfg.AdceH.adce_sim,
+          ``Fe.Sonatina.Cfg.AdceH.checkFunc_sound, ``Fe.Sonatina.Cfg.AdceH.secCheckUpdate_sound,
+          ``Fe.Sonatina.Cfg.AdceH.checkUpdate_sound, ``Fe.Sonatina.Cfg.AdceH.checkUpdate_globalsRead,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.refines_bin,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.deploy_code,
           ``Fe.Sonatina.Stage3.Place.Examples.FeERC20.refines_bin,

@@ -64,7 +64,7 @@ theorem FnUnp.termObs {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be r
          simpa using h1 a ha)
   · rw [U.dOp]
     rcases hal with ht | ht <;> rw [ht] at h1 <;>
-      (simp only [Bool.and_eq_true, Bool.not_eq_true'] at h1; exact h1.1)
+      (simp only [Bool.and_eq_true, Bool.not_eq_true'] at h1; exact h1)
   · rw [ht] at h1
     simp only [HTerm.skel, Term.args, List.any_eq_false, Bool.not_eq_true'] at h1
     rw [U.dOp, U.dOp]

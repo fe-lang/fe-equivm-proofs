@@ -1,11 +1,12 @@
 import Fe.Sonatina.H.Parse
+import Fe.Sonatina.Stage3.Steps.PreJson
 import Fe.Sonatina.Cfg.DefinedH
 
 /-!
 # Aggregates in the memory legalization's texts
 
 `lake lean scripts/AggCount.lean -- --run scripts/AggCount.lean ROOT…`: for each sidecar
-(`*.sidecar.json`, version 9) under each `ROOT`, read as raw JSON every function text of
+(`*.sidecar.json`, version 11) under each `ROOT`, read as raw JSON every function text of
 `sections[i].lowering.pre_machine_steps.lowered` and every `out` text of the steps of the passes
 `legalize_edge_split`, `mem_legalize`, `mem_cleanup` and `raw_memory_cleanup`, with
 `H.Parse.parseSnapshot`, and run `Cfg.hPre` on the `lowered` functions.  Prints one line per
@@ -42,11 +43,9 @@ def kinds : List String :=
 
 /-- The texts of a section's record: kind, function name, text. -/
 def textsOf (pre : Json) : Except String (List (String × String × String)) := do
-  let lowered ← pre.getObjValAs? (Array Json) "lowered"
-  let mut out : List (String × String × String) := []
-  for f in lowered do
-    out := out ++ [("lowered", ← f.getObjValAs? String "func", ← f.getObjValAs? String "text")]
-  for p in ← pre.getObjValAs? (Array Json) "passes" do
+  let mut out : List (String × String × String) :=
+    (← Fe.Sonatina.Stage3.Place.PreJson.startTexts pre).map fun (n, t) => ("lowered", n, t)
+  for p in ← Fe.Sonatina.Stage3.Place.PreJson.laterPasses pre do
     let kind ← p.getObjValAs? String "kind"
     if kinds.contains kind then
       for st in ← p.getObjValAs? (Array Json) "steps" do

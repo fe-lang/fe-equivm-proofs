@@ -1,11 +1,12 @@
 import Fe.Sonatina.H.Run
 import Fe.Sonatina.H.Parse
+import Fe.Sonatina.Stage3.Steps.PreJson
 
 /-!
 # H on a function before and after the memory legalization
 
 `lake lean scripts/AggRun.lean -- --run scripts/AggRun.lean SIDECAR…`: for each section of each
-sidecar (version 9), build two modules from the section's `source_ir` header (everything before its
+sidecar (version 11), build two modules from the section's `source_ir` header (everything before its
 first function): `A`, with the `lowered` texts (before the memory legalization), and `B`, with, for
 each function, its text after the last of the passes `legalize_edge_split`, `mem_legalize`,
 `mem_cleanup`, `raw_memory_cleanup` that lists it.  Then run each function of `A` that has an
@@ -89,13 +90,9 @@ def main (paths : List String) : IO Unit := do
       let src ← IO.ofExcept (low.getObjValAs? String "source_ir")
       let hdr := ((src.splitOn "\n").takeWhile (fun l => !l.startsWith "func" && !l.startsWith "global"))
       let pre ← IO.ofExcept (low.getObjVal? "pre_machine_steps")
-      let lowered ← IO.ofExcept (pre.getObjValAs? (Array Json) "lowered")
-      let mut textA : List (String × String) := []
-      for f in lowered do
-        textA := textA ++ [(← IO.ofExcept (f.getObjValAs? String "func"),
-          ← IO.ofExcept (f.getObjValAs? String "text"))]
+      let textA ← IO.ofExcept (Fe.Sonatina.Stage3.Place.PreJson.startTexts pre)
       let mut textB := textA
-      for pass in ← IO.ofExcept (pre.getObjValAs? (Array Json) "passes") do
+      for pass in ← IO.ofExcept (Fe.Sonatina.Stage3.Place.PreJson.laterPasses pre) do
         let kind ← IO.ofExcept (pass.getObjValAs? String "kind")
         if ["legalize_edge_split", "mem_legalize", "mem_cleanup", "raw_memory_cleanup"].contains kind then
           for st in ← IO.ofExcept (pass.getObjValAs? (Array Json) "steps") do

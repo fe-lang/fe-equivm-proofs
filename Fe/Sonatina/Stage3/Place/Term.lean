@@ -671,7 +671,7 @@ theorem FnUnp.termBase {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be 
       have h1 := (h b hb).2
       rw [ht] at h1
       simp only [Bool.and_eq_true, Bool.not_eq_true'] at h1
-      rw [U.dOp]; exact h1.1
+      rw [U.dOp]; exact h1
     obtain ⟨x, n, ma, ml, hx, hn, hmx, hmn, hmaW, hmlW, hwn, hdat⟩ := U.dataOk hb hI hE
       (by rw [ht]; simp [HTerm.skel, Term.args]) (by rw [ht]; simp [HTerm.skel, Term.args]) hta htl
       hlobs ha' hl'
@@ -696,7 +696,7 @@ theorem FnUnp.termBase {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be 
       have h1 := (h b hb).2
       rw [ht] at h1
       simp only [Bool.and_eq_true, Bool.not_eq_true'] at h1
-      rw [U.dOp]; exact h1.1
+      rw [U.dOp]; exact h1
     obtain ⟨x, n, ma, ml, hx, hn, hmx, hmn, hmaW, hmlW, hwn, hdat⟩ := U.dataOk hb hI hE
       (by rw [ht]; simp [HTerm.skel, Term.args]) (by rw [ht]; simp [HTerm.skel, Term.args]) hta htl
       hlobs ha' hl'

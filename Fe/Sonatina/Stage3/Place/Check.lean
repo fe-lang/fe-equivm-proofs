@@ -12,9 +12,9 @@ The rules, in the order `diagnose` tries them (PLAN §3):
 
 - **S1** no dynamic or lazy frame, call preserves or dynamic stack pointer clamp; if the section
   has a heap site, an entry free pointer `e ≥ 0x60`, and no `alloca` range meets `[0x40, 0x60)`.
-- **S2** `alloca`s with a location; heap mallocs that bump the free pointer; terminal fixed
-  mallocs; no free-pointer restore.  **First-stage switch** (`Stage1`): transient heap mallocs
-  (S10a) and `exact_base` heap mallocs are rejected, each with its own reason.
+- **S2** `alloca`s with a location; heap mallocs, bumping or transient (S10a); terminal fixed
+  mallocs; no free-pointer restore.  **First-stage switch** (`Stage1`): `exact_base` heap
+  mallocs are rejected.
 - **S4** every `alloca` range ends at or below `e` when the section has a heap site.
 - **S5** `e`, every `min_base`, fixed base and `alloca` end below `2 ^ 32`.
 - **translation** (`funcLower`), for every source function against the machine function of its
@@ -25,7 +25,11 @@ The rules, in the order `diagnose` tries them (PLAN §3):
 - **S6** terminal fixed buffers: everything reachable after the site is pure, stores through
   the buffer, or halts with a payload in it, with none, or by a memory-free terminal
   (`evm_return_code`, `evm_revert_word`, which read no memory).
-- **S7** footprints certificate; A1 at each `alloca`, A2 at each call (PLAN §3).
+- **S7** footprints certificate; A1 at each `alloca` and heap malloc, A2 at each call (PLAN
+  §3).  A heap malloc's range is the heap region from `heapLo`, which is in the footprint of every
+  function that allocates in the heap: a transient block (S10a) is dropped by the next heap
+  allocation, so no value live across one points into it (A1), nor across a call to a
+  function that allocates (A2).
 - **S8** when an `alloca` or fixed buffer is at address 0: derived certificate, no derived
   value observed.
 - **entry**: the section entry is a source function without parameters.
@@ -45,8 +49,8 @@ namespace Fe.Sonatina.Stage3.Place
 
 open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Steps
 
-/-- The first-stage switch: when set, the check rejects transient heap mallocs (S10a) and
-    heap mallocs at an exact base, which `place_lower_sound` does not cover yet. -/
+/-- The first-stage switch: when set, the check rejects heap mallocs at an exact base, which
+    `place_lower_sound` does not cover yet. -/
 def Stage1 : Bool := true
 
 /-- Each function of the section with its place and its record. -/
@@ -88,9 +92,7 @@ def sitesRecorded (src : HSection) (r : Record) (P : List (Nat × HFunc × FuncR
         | none => some s!"S2: evm_malloc v{x} of {f.name} has no placement"
         | some (.heap _ (some _) _) =>
           if Stage1 then some s!"stage 1: exact_base heap malloc v{x} of {f.name}" else none
-        | some (.heap _ none false) =>
-          if Stage1 then some s!"stage 1: transient heap malloc v{x} of {f.name} (S10a)" else none
-        | some (.fixed _ .terminal) | some (.heap _ none true) => none
+        | some (.fixed _ .terminal) | some (.heap _ none _) => none
         | some (.fixed _ _) => some s!"S2: fixed malloc v{x} of {f.name} is not terminal"
       | _, _ => none
 
@@ -273,7 +275,8 @@ def ruleS6 (O : Orig) (fr : FuncRec) (f : HFunc) : Bool :=
     | _, _ => true
 
 /-- Rule S7 as A1 and A2 (PLAN §3): at an `alloca` with a nonempty range, the origins of every
-    other value live after it are ranges disjoint from its own; at a call, those of every value
+    other value live after it are ranges disjoint from its own; likewise at a heap malloc, whose
+    range is the heap region (S10a: a transient block's range); at a call, those of every value
     live after it other than its results, and of every argument, are disjoint from the callee's
     footprint.  A fixed buffer's origin conflicts with everything. -/
 def ruleS7 (R : NatMap Range) (fr : FuncRec) (P : FP) (O : Orig) (pts : NatMap (List (List Nat)))
@@ -285,6 +288,9 @@ def ruleS7 (R : NatMap Range) (fr : FuncRec) (P : FP) (O : Orig) (pts : NatMap (
       | .base (.alloca _), [(x, _)] => match R.find? x with
         | some r => r.1 == r.2 || (ptsAt pts b.id (k + 1)).all fun y => y == x || ok y (disjoint r)
         | none => false
+      | .base (.malloc _), [(x, _)] => match R.find? x with
+        | some r => r.1 == r.2 || (ptsAt pts b.id (k + 1)).all fun y => y == x || ok y (disjoint r)
+        | none => true
       | .base (.call _ args), _ => match c with
         | some g => ((ptsAt pts b.id (k + 1)).filter (!s.defs.contains ·) ++ varsOf args).all fun y =>
             ok y fun r => (fpOf P g).all (disjoint r)
@@ -305,7 +311,8 @@ def Facts.origAt (X : Facts) (k : Nat) : Orig := (X.orig.find? k).getD .empty
 /-- The functions with place, own ranges and callees, for footprints. -/
 def fpInput (P : List (Nat × HFunc × FuncRec)) (ranges : NatMap (NatMap Range)) :
     List (Nat × List Range × List Nat) :=
-  P.map fun (k, f, fr) => (k, ownRanges ((ranges.find? k).getD .empty) f, callees fr f)
+  P.map fun (k, f, fr) => (k, ownRanges ((ranges.find? k).getD .empty) f ++
+    heapRanges ((ranges.find? k).getD .empty) f, callees fr f)
 
 def derivedInput (P : List (Nat × HFunc × FuncRec)) :
     List (Nat × HFunc × List (List (HStmt × Option Nat))) :=
@@ -335,7 +342,7 @@ def facts (src : HSection) (r : Record) (P : List (Nat × HFunc × FuncRec)) : F
       if changed then flagIter m F' else F'
   let F := flagIter n .empty
   { ranges, flags := F, orig := origAll F, fp := fpIter (fpInput P ranges) n .empty
-    derived := derivedIter (derivedInput P) n ⟨.empty, .empty, []⟩ }
+    derived := derivedIter (derivedInput P) (derivedFuel (derivedInput P)) ⟨.empty, .empty, []⟩ }
 
 /-- Some `alloca` or fixed buffer of the section is at address 0 (rule S8 applies). -/
 def zeroMode (P : List (Nat × HFunc × FuncRec)) (rs : List Range) : Bool :=
@@ -374,6 +381,7 @@ def funcDiag (src : HSection) (low : Module) (r : Record) (X : Facts) (z : Bool)
 /-- The first rule the lowering of `src` to `low` under `r` fails, if any. -/
 def diagnose (src : HSection) (low : Module) (efp : Option Nat) (r : Record) : Option String :=
   if !hintsOk src low r then some "record: functions, machine functions or callees do not match"
+  else if r.heapLo != efp.getD 0 then some "record: the heap floor is not the entry free pointer"
   else
   let P := placed src r
   let X := facts src r P

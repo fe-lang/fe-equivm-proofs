@@ -65,6 +65,7 @@ abbrev secZ (src : HSection) (r : Record) : Bool := zeroMode (placed src r) (sec
 /-- What `check` accepting a section gives. -/
 structure SecChecked (src : HSection) (low : Module) (efp : Option Nat) (r : Record) : Prop where
   hints : hintsOk src low r = true
+  hlo : r.heapLo = efp.getD 0
   s1 : ruleS1 (secP src r) (secRs src r) efp = none
   s2 : ruleS2 src r (secP src r) = none
   s45 : ruleS45 (secP src r) (secRs src r) efp = none
@@ -81,6 +82,9 @@ theorem check_facts {src : HSection} {low : Module} {efp : Option Nat} {r : Reco
   split at hc
   · cases hc
   · next hh =>
+    split at hc
+    · cases hc
+    rename_i hlo
     simp only [orElse_none] at hc
     obtain ⟨h1, h2, h3, h4⟩ := hc
     split at h4
@@ -94,7 +98,7 @@ theorem check_facts {src : HSection} {low : Module} {efp : Option Nat} {r : Reco
           Bool.not_eq_true] at hh h5 h6
         rw [orElse_none] at h4
         obtain ⟨h7, h8⟩ := h4
-        refine ⟨t hh, h1, h2, h3, t h5, fun hz => by
+        refine ⟨t hh, by simpa using hlo, h1, h2, h3, t h5, fun hz => by
           cases hd : derivedOk (derivedInput (secP src r)) (secX src r).derived <;> simp_all, ?_, ?_⟩
         · intro kf hkf
           exact List.findSome?_eq_none_iff.mp h7 kf hkf

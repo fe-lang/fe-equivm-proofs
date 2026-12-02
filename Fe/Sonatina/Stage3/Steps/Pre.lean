@@ -2,15 +2,15 @@ import Fe.Sonatina.Stage3.Steps.S11a
 import Fe.Sonatina.H.StepSyntax
 
 /-!
-# The four passes before the edge split (sidecar version 9)
+# The four passes before the edge split (sidecar version 11)
 
-A sidecar of version 9 records, per section, nine passes of the compiler between the IR the
-machine lowering starts from (`lowered`) and the section's `source_ir`: the four of the memory
-legalization (`legalize_edge_split`, `mem_legalize`, `mem_cleanup`, `raw_memory_cleanup`), then
-`fold_fresh`, `keccak_words`, `promote_mallocs`, `unit_erasure` and `edge_split` (`S13Read.lean`).
-The memory legalization's four are `Mem.lean`'s (three steps, whose texts have aggregate values, which
-the handover reader reads): its record starts at the object before `fold_fresh`, where this file's
-ends.  The last pass is S13's (`S13.check`).  This file is about the four between, whose objects and
+A sidecar of version 11 records, per section, 25 passes of the compiler between the section's
+selected functions (`lowered`) and its `source_ir`: sixteen of the EVM pipeline before the memory
+legalization (`S13Read.lean`'s `EarlyRec`, kept as strings: H does not read their IR yet), the four
+of the memory legalization (`legalize_edge_split`, `mem_legalize`, `mem_cleanup`, `raw_memory_cleanup`),
+then `fold_fresh`, `keccak_words`, `promote_mallocs`, `unit_erasure` and `edge_split`.  The memory
+legalization's four are `Mem.lean`'s (four steps, whose texts have aggregate values, which the handover
+reader reads): its record starts at the object before `fold_fresh`, where this file's ends.  The last pass is S13's (`S13.check`).  This file is about the four between, whose objects and
 check it defines:
 
 - `Pre.Changed`: what one pass changed in an object: the functions it lists, in the constructor

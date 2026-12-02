@@ -125,6 +125,56 @@ theorem globalsRead_of_check {h h' : H.Object} {rc ic : ByteArray} (he : check h
   simp only [check, Bool.and_eq_true] at he
   exact ⟨secCheck_globalsRead he.2 hr.1, secCheck_globalsRead he.1 hr.2⟩
 
+/-! ## Checking only the functions a step changed
+
+A pass that edge-splits some functions records them (`Pre.Changed`: each as it stood before the
+pass), and the section before the pass is `S'.update pre`: the section `S'` after it with those
+functions put back, every other function `S'`'s own.  `secCheck (S'.update pre) S'` compares every
+function of the section, the unchanged ones too, and the kernel builds `S'.update pre` to do it.
+`secCheckUpdate S' pre` looks at the listed functions only, each against the function of its name
+in `S'`; the section's other fields are `S'`'s by `HSection.update`, and an unlisted function is
+`S'`'s own.  A step that lists nothing is `true` without reading `S'`.  This is how the memory
+legalization's `legalize_edge_split` is checked (`Mem.checkLegalizeEdgeSplit`): its input has
+aggregate `phi`s and aggregate values, which `checkEdgeSplitH` and its proof never look into (the
+`phi`s are compared by destination, type and operands, the statements by equality). -/
+
+/-- Each function of `pre` is the function of its name in `S'`, or `S'`'s is an edge split of it. -/
+def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool :=
+  pre.all fun f => match S'.module.func? f.name with
+    | none => false
+    | some f' => decide (f' = f) || Cfg.checkEdgeSplitH f f'
+
+/-- Both sections of `h'`, with the functions `init` and `runtime` put back, are checked by
+    `secCheckUpdate`. -/
+def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=
+  secCheckUpdate h'.init init && secCheckUpdate h'.runtime runtime
+
+theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc}
+    (h : secCheckUpdate S' pre = true) : StepRefines (S'.update pre) S' := by
+  refine Cfg.edgeSplitH_stepRefines rfl rfl rfl fun g f' hg => ?_
+  have hname : f'.name = g := by simpa using List.find?_some hg
+  have hup : (S'.update pre).module.func? g = some ((pre.find? (·.name == g)).getD f') := by
+    simp only [HSection.update, HModule.update_func?, hg, Option.map_some, hname]
+  cases hf : pre.find? (·.name == g) with
+  | none => rw [hf] at hup; exact ⟨f', hup, .inl rfl⟩
+  | some f =>
+    rw [hf] at hup
+    refine ⟨f, hup, ?_⟩
+    have hfn : f.name = g := by simpa using List.find?_some hf
+    have hok := List.all_eq_true.mp h f (List.mem_of_find?_eq_some hf)
+    simp only [hfn, hg] at hok
+    rcases Bool.or_eq_true_iff.1 hok with hd | hc
+    · exact .inl (of_decide_eq_true hd)
+    · exact .inr hc
+
+/-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined
+    by `h'`, when `checkUpdate` accepts them. -/
+theorem checkUpdate_sound {h' : H.Object} {init runtime : List HFunc}
+    (he : checkUpdate h' init runtime = true) :
+    ObjRefines ⟨h'.init.update init, h'.runtime.update runtime⟩ h' := by
+  simp only [checkUpdate, Bool.and_eq_true] at he
+  exact ObjRefines.of_steps (secCheckUpdate_sound he.1) (secCheckUpdate_sound he.2)
+
 end S13
 
 /-- Slice 2a: the bytes refine the handover object `h` before the last edge split, when they refine

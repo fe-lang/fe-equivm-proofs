@@ -78,7 +78,7 @@ theorem segments_call {c : Ctx} : ∀ {ps : List (List Nat)} {k : Nat} {stmts : 
       c.events ps k pre = some evs ∧ s.inst = .call cs.callee args ∧
       args.mapM (c.operand) = some cs.args ∧ cs.dsts = s.dsts.map (·.1) ∧
       c.frame.callee cs.callee = some ce ∧ cs.args.length = ce.params ∧
-      s.dsts.length = (if ce.returns then ce.rets else 0) ∧
+      (ce.returns = true → s.dsts.length = ce.rets) ∧
       cs.keep = (ps.drop pre.length).headD [] ∧
       c.segments (ps.drop pre.length).tail (k + pre.length + 1) q = some (cs.events, more)
   | _, _, [], evs, cs, more, h => by simp [Ctx.segments] at h
@@ -99,13 +99,13 @@ theorem segments_call {c : Ctx} : ∀ {ps : List (List Nat)} {k : Nat} {stmts : 
           | some es =>
             simp only [hce, hes, Option.bind_some] at h
             by_cases hk : (es.length == ce.params &&
-                s.dsts.length == (if ce.returns then ce.rets else 0)) = true
+                (!ce.returns || s.dsts.length == ce.rets)) = true
             · rw [ite_eq_left hk] at h
               simp only [Option.pure_def, Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at h
               obtain ⟨rfl, rfl, rfl⟩ := h
               simp only [Bool.and_eq_true, beq_iff_eq] at hk
-              exact ⟨[], s, rest, args, ce, rfl, by simp, rfl, hg, hes, rfl, hce, hk.1, hk.2,
-                rfl, by simpa using hr⟩
+              exact ⟨[], s, rest, args, ce, rfl, by simp, rfl, hg, hes, rfl, hce, hk.1,
+                fun hr' => by simpa [hr'] using hk.2, rfl, by simpa using hr⟩
             · rw [ite_eq_right hk] at h
               cases h
       · next hnc =>
@@ -156,7 +156,7 @@ theorem segments_last {c : Ctx} : ∀ {ps : List (List Nat)} {k : Nat} {stmts : 
           | some es =>
             simp only [hce, hes, Option.bind_some] at h
             by_cases hk : (es.length == ce.params &&
-                s.dsts.length == (if ce.returns then ce.rets else 0)) = true
+                (!ce.returns || s.dsts.length == ce.rets)) = true
             · rw [ite_eq_left hk] at h; simp at h
             · rw [ite_eq_right hk] at h; cases h
       · next hnc =>
@@ -233,7 +233,7 @@ theorem segments_messages {c : Ctx} : ∀ {ps : List (List Nat)} {k : Nat} {stmt
           | some es =>
             simp only [hce, hes, Option.bind_some] at h
             by_cases hk : (es.length == ce.params &&
-                s.dsts.length == (if ce.returns then ce.rets else 0)) = true
+                (!ce.returns || s.dsts.length == ce.rets)) = true
             · rw [ite_eq_left hk] at h
               simp only [Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
               obtain ⟨rfl, rfl⟩ := h
@@ -440,7 +440,7 @@ theorem body_calls {ee : ExecutionEnv} {g : Guard} {m : Module} {ic : Fe.Sonatin
         fun ρ hρ => ⟨(h4 ρ hρ).1, .last (h4 ρ hρ).2⟩⟩⟩
   | cs :: more, stmts, pre, ps, k, D, D', env, w, evs, hdefs, hpre, hd, hseg, hbits, hndd, hw, hc,
       hnp => by
-    obtain ⟨p0, s, q, args, ce, rfl, -, hev, hinst, hargs, hdsts, -, -, hdl, hkp, hq⟩ :=
+    obtain ⟨p0, s, q, args, ce, rfl, -, hev, hinst, hargs, hdsts, -, -, -, hkp, hq⟩ :=
       segments_call hseg
     rw [definedAfter_append] at hd
     cases hD1 : definedAfter D p0 with
@@ -727,12 +727,12 @@ theorem validJump_D_J {code tail : ByteArray} {I : ExecutionEnv} {t : Nat}
 theorem segments_calls {c : Ctx} : ∀ {ps : List (List Nat)} {k : Nat} {stmts : List Stmt}
     {evs : List Event} {calls : List CallSeg}, c.segments ps k stmts = some (evs, calls) →
     ∀ cs ∈ calls, ∃ ce, c.frame.callee cs.callee = some ce ∧ cs.args.length = ce.params ∧
-      cs.dsts.length = (if ce.returns then ce.rets else 0)
+      (ce.returns = true → cs.dsts.length = ce.rets)
   | _, _, stmts, evs, [], _, cs, hcs => by cases hcs
   | _, _, stmts, evs, cs' :: more, h, cs, hcs => by
     obtain ⟨pre, s, q, args, ce, -, -, -, -, -, hdsts, hce, hargs, hdl, -, hq⟩ := segments_call h
     rcases List.mem_cons.mp hcs with rfl | hcs
-    · exact ⟨ce, hce, hargs, by rw [hdsts, List.length_map]; exact hdl⟩
+    · exact ⟨ce, hce, hargs, fun hr => by rw [hdsts, List.length_map]; exact hdl hr⟩
     · exact segments_calls hq cs hcs
 
 /-- The block lemma with calls: a path of block `b`'s bytes that `run` accepts, from where it
@@ -761,7 +761,7 @@ theorem segs_ends {code tail : ByteArray} {I : ExecutionEnv} {ρ : Nat → UInt2
       (r : Option (Except (Fe.Exit World) World)) (B : List UInt256), p.calls = calls →
       (∀ ev ∈ p.events ++ calls.flatMap (·.events), messageOps.contains ev.op = true → K = true) →
       (∀ cs ∈ calls, ∃ ce, c.frame.callee cs.callee = some ce ∧ cs.args.length = ce.params ∧
-        cs.dsts.length = (if ce.returns then ce.rets else 0)) →
+        (ce.returns = true → cs.dsts.length = ce.rets)) →
       run code (codeTree code) (jumpdests code) c hints place b fuel p = true →
       PathRel code tail I ρ B e0 p s → Agree M s w →
       Segs I g m ic inh ρ p.events calls w r → s.machineState.gasAvailable.toNat ≤ G →
@@ -820,7 +820,7 @@ theorem segs_ends {code tail : ByteArray} {I : ExecutionEnv} {ρ : Nat → UInt2
         · simp only [Option.some.injEq] at hk'
           subst hk'
           refine .inr ⟨ws₂, w₂, s₂, n + n₂, restE, restW, ex', fuel', k, hs, hr₂,
-            by rw [hl₂, hld, ite_eq_left hret'], hst.append hx₂, hpc₂, hkj,
+            hl₂.trans (hld hret').symm, hst.append hx₂, hpc₂, hkj,
             by rw [hstk₂, List.append_assoc], hrestW, hrun', by rw [← hag.memory]; exact hheld,
             hval, hexr, henv₂.trans henv, hag₂⟩
       · obtain ⟨cs', ce', n, s', ws', t, hc', hce', hnr, hst, hpc, hargs', hstk, henv, hag⟩ := hnr
