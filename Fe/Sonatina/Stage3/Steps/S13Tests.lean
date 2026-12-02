@@ -19,7 +19,8 @@ or a `lowered` text that differs from it, a profile the compiler does not write,
 declares anything but its function, a function or a section named twice), and what it accepts
 (a function that two passes changed).  WETH9 (`Place/Tests/WETH9.O0.sidecar.json`) has a
 `keccak_words` step in each section: the reader reads it, `S13.check` accepts the split as before,
-and `Pre.check` accepts the step (S11a, `S11a.check`); mutants of the recorded step, which the reader
+and `Pre.check` accepts the step (S11a, `S11a.checkUpdate`, which agrees with `S11a.check` of the
+object before the pass and the one after it); mutants of the recorded step, which the reader
 still reads, are refused with the reason `S11a.whyFunc` gives, which `Pre.why` reports.  The counts
 over the whole corpus are `scripts/S13Count.lean` and `scripts/PreCount.lean`.
 -/
@@ -507,7 +508,7 @@ def modAt {α : Type} (i : Nat) (f : α → α) (l : List α) : List α :=
     (read (editOut 4 (· ++ "x")))
   -- a function that two passes changed.  `keccak_words` lists the split's function with its `lowered`
   -- text, so the record is as before in the passes that count: read, and `S13.check` accepts the
-  -- split as it did; `Pre.check` accepts the pass (the function is as it was, so `S11a.check` has an
+  -- split as it did; `Pre.check` accepts the pass (the function is as it was, so `S11a` has an
   -- equal pair) when the text is the `lowered` one, and refuses it when it is another
   let record := ((json.getObjValD "sections").getArrVal? 1 |>.toOption.getD .null).getObjValD "lowering"
     |>.getObjValD "pre_machine_steps"
@@ -620,6 +621,7 @@ before; the early check accepts the pass (S11a) and refuses its mutants, giving 
       Pre.checkPromoteMallocs h₃ r.promoteMallocs && Pre.checkUnitErasure h r.unitErasure do
     fail "WETH9: the checks of the passes"
   unless !r.keccakWords.isEmpty && S11a.check h₁ h₂ do fail "WETH9: S11a.check"
+  unless S11a.checkUpdate h₂ r.keccakWords.init r.keccakWords.runtime do fail "WETH9: S11a.checkUpdate"
   unless Pre.check r h do fail s!"WETH9: Pre.check rejects: {repr (Pre.why r h)}"
   unless (Pre.why r h).isNone do
     fail s!"WETH9: Pre.check accepts, but Pre.why gives {repr (Pre.why r h)}"
@@ -688,13 +690,21 @@ before; the early check accepts the pass (S11a) and refuses its mutants, giving 
       let .ok (r', h₀, h₀') := objectsOf j'.compress | fail s!"WETH9 {sec}: {what}: not read"
       accepts s!"WETH9 {sec}: {what}: the split" h₀ h₀'
       let h₂' := r'.promoteMallocs.before (r'.unitErasure.before h₀)
-      if Pre.check r' h₀ || Pre.checkKeccakWords h₂' r'.keccakWords then
+      if Pre.check r' h₀ || Pre.checkKeccakWords h₂' r'.keccakWords ||
+          S11a.check (r'.keccakWords.before h₂') h₂' then
         fail s!"WETH9 {sec}: {what}: accepted"
       match Pre.why r' h₀ with
       | some ("keccak_words", s, d) =>
         unless s == sec && d == s!"keccak_words: {sub}" do
           fail s!"WETH9 {sec}: {what}: rejected as {repr (Pre.why r' h₀)}, not `{sub}`"
       | w => fail s!"WETH9 {sec}: {what}: Pre.why gives {repr w}"
+  -- a step that lists a function the object after the pass lacks is refused, and says so
+  let ghost : Pre.Changed := { r.keccakWords with
+    runtime := ⟨"ghost", f₁.params, f₁.rets, f₁.blocks⟩ :: r.keccakWords.runtime }
+  if Pre.checkKeccakWords h₂ ghost then fail "WETH9: a step that lists a function the object lacks: accepted"
+  unless Pre.whyKeccakWords h₂ ghost ==
+      some ("runtime", "ghost: not in the object after the pass") do
+    fail s!"WETH9: a step that lists a function the object lacks: {repr (Pre.whyKeccakWords h₂ ghost)}"
 
 /-! ## The sidecar readers are strict
 

@@ -75,27 +75,18 @@ namespace Fe.Sonatina.Stage3.Place.Pre
 
 open Fe.Sonatina.H
 
-/-- Why `S11a.secCheck S S'` fails, following it: the section field that differs, or the first
-    pair of functions `S11a.whyFunc` refuses, as the function's name and its reason. -/
-def whyKeccakSec (S S' : HSection) : Option String :=
-  if S'.entry != S.entry then some "entry"
-  else if S'.symbols != S.symbols then some "symbols"
-  else if S'.module.structs != S.module.structs then some "struct types"
-  else if S'.module.fixedLimit != S.module.fixedLimit then some "fixed limit"
-  else if S'.module.globals != S.module.globals then some "globals"
-  else if S'.module.funcs.map (·.name) != S.module.funcs.map (·.name) then
-    some "function names or their order"
-  else (S.module.funcs.zip S'.module.funcs).findSome? fun (f, f') =>
-    if decide (f' = f) then none else (S11a.whyFunc f f').map fun d => s!"{f'.name}: {d}"
+/-- Why `S11a.secCheckUpdate S' pre` fails, following it: the first function of `pre` that `S'` does
+    not have, or whose pair `S11a.whyFunc` refuses, as the function's name and its reason. -/
+def whyKeccakSec (S' : HSection) (pre : List HFunc) : Option String :=
+  pre.findSome? fun f => match S'.module.func? f.name with
+    | none => some s!"{f.name}: not in the object after the pass"
+    | some f' =>
+      if decide (f' = f) then none else (S11a.whyFunc f f').map fun d => s!"{f.name}: {d}"
 
-/-- Why `checkKeccakWords h c` fails: the section and the reason `S11a` gives (`none` for a step
-    that changed nothing). -/
+/-- Why `checkKeccakWords h c` fails: the section and the reason `S11a` gives. -/
 def whyKeccakWords (h : H.Object) (c : Changed) : Option (String × String) :=
-  if c.isEmpty then none
-  else
-    let b := c.before h
-    ((whyKeccakSec b.init h.init).map fun d => ("init", d)) <|>
-      ((whyKeccakSec b.runtime h.runtime).map fun d => ("runtime", d))
+  ((whyKeccakSec h.init c.init).map fun d => ("init", d)) <|>
+    ((whyKeccakSec h.runtime c.runtime).map fun d => ("runtime", d))
 
 /-- Why `check r h` fails: the first pass whose checker refuses, as its name, then the section and
     the name of the first function it lists (empty if it lists none); for `keccak_words`, the

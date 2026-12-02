@@ -18,20 +18,21 @@ S13's (`S13.check`).  This file is about the first four, whose objects and check
 - `Pre.check r h`: `h` is the object before the edge split; each pass has its own checker
   (`checkFoldFresh`, `checkKeccakWords`, `checkPromoteMallocs`, `checkUnitErasure`), which takes the
   object after its pass and the pass's `Changed`.  `keccak_words` is checked by S11a
-  (`S11a.check`, on the object before the pass and the object after it) unless the step is empty;
-  the other three accept only a pass that changed nothing, and a checker with a proof replaces
-  each (`promote_mallocs` (S11b) has real work in the corpus, `s3/v8-reader/HANDOFF.md`; the other
-  two are the identity on it).  Each is sound as `ObjRefines (c.before h) h` (`Pre.check_sound`,
-  `Slice3a.lean`).
+  (`S11a.checkUpdate`: each function the step lists against the function of its name in the object
+  after the pass); the other three accept only a pass that changed nothing, and a checker with a
+  proof replaces each (`promote_mallocs` (S11b) has real work in the corpus,
+  `s3/v8-reader/HANDOFF.md`; the other two are the identity on it).  Each is sound as
+  `ObjRefines (c.before h) h` (`Pre.check_sound`, `Slice3a.lean`).
 
 An empty step costs nothing in the kernel.  The objects are not stored five times: the one object
 `h` and the record `r` (lists of functions, `[]` for a pass that changed nothing) are the data, and
 the object before or after a pass is a term built from them, a `let` that nothing forces until a
-checker reads it.  A checker that reads the lists only never makes the kernel evaluate an object,
-and `checkKeccakWords` reads the object only after `c.isEmpty` is `false` (`Bool.or` reduces on its
-first argument), so an empty step never forces `c.before h` nor `h`; for an empty record the object
-before `fold_fresh` is the one before the split by `HSection.update_nil` (a simp lemma,
-`Rec.before_of_isEmpty`), not a second copy that a `decide` has to compare.
+checker reads it.  A checker that reads the lists only never makes the kernel evaluate an object, and
+`S11a.checkUpdate` of a step that lists nothing is `true` without reading the object (`List.all` on
+`[]`); for a step that lists functions it finds each by name in the object after the pass and
+compares it, and never builds the object before the pass nor compares the unchanged functions.  For
+an empty record the object before `fold_fresh` is the one before the split by `HSection.update_nil`
+(a simp lemma, `Rec.before_of_isEmpty`), not a second copy that a `decide` has to compare.
 -/
 
 namespace Fe.Sonatina.H
@@ -83,10 +84,10 @@ def Rec.before (r : Rec) (h : H.Object) : H.Object :=
     first argument is the object after the pass. -/
 def checkFoldFresh (_h : H.Object) (c : Changed) : Bool := c.isEmpty
 
-/-- `keccak_words` (S11a, `lower_keccak256_words`) is accepted if it changed no function, or if
-    `S11a.check` accepts the object after the pass (the first argument) as the pass's rewrite of
-    the object before it. -/
-def checkKeccakWords (h : H.Object) (c : Changed) : Bool := c.isEmpty || S11a.check (c.before h) h
+/-- `keccak_words` (S11a, `lower_keccak256_words`) is accepted if each function it lists is the
+    function of its name in the object after the pass (the first argument), or `S11a.checkFunc`
+    accepts that function as its rewrite.  A pass that changed nothing is accepted. -/
+def checkKeccakWords (h : H.Object) (c : Changed) : Bool := S11a.checkUpdate h c.init c.runtime
 
 /-- `promote_mallocs` (S11b, `promote_local_mallocs`) is accepted only if it changed no function.
     The first argument is the object after the pass. -/

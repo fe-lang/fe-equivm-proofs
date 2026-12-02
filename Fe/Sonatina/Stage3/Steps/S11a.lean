@@ -958,4 +958,61 @@ theorem globalsRead_of_check {h h' : H.Object} {rc ic : ByteArray} (he : check h
   simp only [check, Bool.and_eq_true] at he
   exact ⟨secCheck_globalsRead he.2 hr.1, secCheck_globalsRead he.1 hr.2⟩
 
+/-! ## Checking only the functions a step changed
+
+A pass records the functions it changed (`Pre.Changed`: each as it stood before it), and the section
+before the pass is `S'.update pre`: the section `S'` after it with those functions put back, every
+other function `S'`'s own.  `secCheck (S'.update pre) S'` compares every function of the section,
+the unchanged ones too, by `decide (p.2 = p.1)`, and the kernel builds `S'.update pre` to do it.
+`secCheckUpdate S' pre` looks at the listed functions only, each against the function of its name in
+`S'`; the section's other fields are `S'`'s by `HSection.update`, and an unlisted function is
+`S'`'s own.  A step that lists nothing is `true` without reading `S'`. -/
+
+/-- Each function of `pre` is the function of its name in `S'`, or `S'`'s is its lowering. -/
+def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool :=
+  pre.all fun f => match S'.module.func? f.name with
+    | none => false
+    | some f' => decide (f' = f) || checkFunc f f'
+
+/-- Both sections of `h'`, with the functions `init` and `runtime` put back, are checked by
+    `secCheckUpdate`. -/
+def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=
+  secCheckUpdate h'.init init && secCheckUpdate h'.runtime runtime
+
+theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc}
+    (h : secCheckUpdate S' pre = true) : H.SecRefines (S'.update pre) S' := by
+  refine secRefinesH_of_funcSim (R := fun I => Rel.injSub (S'.update pre).ctx I)
+    (fun _ _ => Inj.empty) (fun _ w => StRel.init w)
+    (fun I _ _ hh => Rel.injSub_halt (S'.update pre).ctx I hh) rfl rfl rfl fun g f' hg => ?_
+  have hname : f'.name = g := by
+    have := List.find?_some hg
+    simpa using this
+  have hup : (S'.update pre).module.func? g =
+      some ((pre.find? (·.name == g)).getD f') := by
+    simp only [HSection.update, HModule.update_func?, hg, Option.map_some, hname]
+  cases hf : pre.find? (·.name == g) with
+  | none =>
+    rw [hf] at hup
+    exact ⟨f', hup, fun I => FuncSim.refl (fundInjSub (S'.update pre).ctx I) f' _⟩
+  | some f =>
+    rw [hf] at hup
+    refine ⟨f, hup, fun I => ?_⟩
+    have hmem := List.mem_of_find?_eq_some hf
+    have hfn : f.name = g := by simpa using List.find?_some hf
+    have hok := List.all_eq_true.mp h f hmem
+    simp only [hfn, hg] at hok
+    rcases Bool.or_eq_true_iff.1 hok with hd | hc
+    · have := of_decide_eq_true hd
+      subst this
+      exact FuncSim.refl (fundInjSub (S'.update pre).ctx I) f' _
+    · exact checkFunc_sound hc (S'.update pre).ctx I _
+
+/-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined
+    by `h'`, when `checkUpdate` accepts them. -/
+theorem checkUpdate_sound {h' : H.Object} {init runtime : List HFunc}
+    (he : checkUpdate h' init runtime = true) :
+    ObjRefines ⟨h'.init.update init, h'.runtime.update runtime⟩ h' := by
+  simp only [checkUpdate, Bool.and_eq_true] at he
+  exact ObjRefines.of_secs (secCheckUpdate_sound he.1) (secCheckUpdate_sound he.2)
+
 end Fe.Sonatina.Stage3.Place.S11a

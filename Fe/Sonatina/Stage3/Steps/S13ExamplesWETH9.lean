@@ -5,10 +5,13 @@ import Fe.Sonatina.Stage3.Steps.S13Examples
 
 `S13Examples.lean` for a contract whose `keccak_words` step is not empty: WETH9 as corpus v15 builds
 it at `-O0` (`Place/Tests/WETH9.O0.sidecar.json`) has the pass in both sections (the function
-`keccak_words`, one word).  The kernel decides `Pre.check` of its record: `checkKeccakWords` reads
-`S11a.check` of the object before the pass and the object after it, 226 functions in the runtime of
-which one differs; and `S13.check` of the edge split, so that `WETH9.refines_h0` ends at the object
-before `fold_fresh`, as `FeConstant.refines_h0` does.
+`keccak_words`, one word).  The kernel decides `Pre.check` of its record: `checkKeccakWords` is
+`S11a.checkUpdate`, which finds the one function the step lists among the 226 of the runtime (and the
+init section's) by name and checks it against the object after the pass, without building the object
+before the pass or comparing the other functions; and `S13.check` of the edge split, so that
+`WETH9.refines_h0` ends at the object before `fold_fresh`, as `FeConstant.refines_h0` does.  Building
+the file alone takes about 13 s and 3.8 GB resident, of which `s13_fixture` is 12.7 s and 3.7 GB; the
+kernel's check of `WETH9.pre_check` is about 0.3 s.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.S13.Examples
