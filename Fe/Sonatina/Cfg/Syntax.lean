@@ -33,8 +33,7 @@ structure Syn (F B S T : Type) where
   call? : S → Option (String × List Operand)
   succs : T → List Nat
   /-- `jumpTo t k`: `t` is a `jump` to a target `d` with `k d`.  In continuation form, so that a
-      checker written with it is, at a syntax, the checker that matches on the `jump`
-      constructor (`Cfg/EdgeSplitM.lean`). -/
+      checker written with it matches on the `jump` constructor at each syntax. -/
   jumpTo : T → (Nat → Bool) → Bool
   /-- Terminators slot by slot, output first, targets related by the predicate. -/
   termRel : (Nat → Nat → Bool) → T → T → Bool

@@ -1,3 +1,4 @@
+import Fe.Sonatina.Cfg.EdgeSplitM
 import Fe.Sonatina.Steps.CfgCleanup
 import Fe.Sonatina.Steps.BranchCanon
 import Fe.Sonatina.Steps.Coalesce
@@ -28,6 +29,7 @@ its input (`SummariesOk`, `Summary.lean`).
 every function, an output that approximates the input on integers under any oracle that
 approximates itself, returns integers, and never returns from a function the pass's table
 claims does not return (`NoRetHolds`), in any context with the symbols.  `edgeSplit_stepSound`
+(`Cfg/EdgeSplitMSound.lean`, for the check `checkFunc` runs: the shared layer's at the machine IR)
 proves it for `edge_split`, and `StepKind.proved_sound` (`Machine.lean`) for every proved kind;
 `validate_sound` takes it as a hypothesis on the allowed kinds.  Within a pass
 every step runs calls by the pass input's semantics, the module the table is checked against;
@@ -64,7 +66,7 @@ abbrev IdTab := List (String × List (List Nat))
     A kind that reads no facts rejects a step with any. -/
 def checkFunc : StepKind → Option (List Summary) → Func → Option (List (List Nat)) → FuncSnap →
     Schemas.StepFacts → Bool
-  | .edgeSplit, _, f, _, s, F => noFacts F && checkEdgeSplit f s.func
+  | .edgeSplit, _, f, _, s, F => noFacts F && Cfg.checkEdgeSplit Cfg.mSyn Cfg.mPre f s.func
   | .cfgCleanup, O, f, ids, s, F => noFacts F && checkCfgCleanup O f ids s
   | .branchCanonicalize, _, f, ids, s, F => noFacts F && checkBranchCanon f ids s
   | .branchConditions, _, f, ids, s, F => noFacts F && checkBranchCanon f ids s
@@ -220,10 +222,6 @@ theorem StepSound.of_func {k : StepKind}
         checkFunc k O f ids s F = true → FuncRef o c (some s.func) (some f)) :
     StepSound k :=
   StepSound.of_func_has fun O sig syms o c _ => h O sig syms o c
-
-theorem edgeSplit_stepSound : StepSound .edgeSplit :=
-  StepSound.of_func fun _ _ _ _ c ho hoi _ _ _ _ _ hw h =>
-    edgeSplit_sound ho hoi c hw (by simp only [checkFunc, Bool.and_eq_true] at h; exact h.2)
 
 /-! ## Replaying a record -/
 

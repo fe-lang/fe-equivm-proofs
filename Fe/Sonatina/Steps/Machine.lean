@@ -1,3 +1,4 @@
+import Fe.Sonatina.Cfg.EdgeSplitMSound
 import Fe.Sonatina.Steps.CfgCleanupSound
 import Fe.Sonatina.Steps.BranchCanonSound
 import Fe.Sonatina.Steps.CoalesceSound

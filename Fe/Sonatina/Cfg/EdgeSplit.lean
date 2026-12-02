@@ -4,7 +4,8 @@ import Fe.Sonatina.Steps.NatMap
 /-!
 # Edge split, once for both stages (`s3/slice2/SHARED.md` §1.8, §2, §8)
 
-The check of link 4's `edge_split` (`Steps/EdgeSplit.lean`) written over a syntax `Y`: the
+The check of `edge_split`, written over a syntax `Y` (the machine IR's, `EdgeSplitM.lean`, which
+`Steps/Validate.lean` runs, and H's, `HInst.lean`): the
 output's blocks are the input's, each with the same id, phis and statements, plus new blocks `n`
 that are exactly `{ jump t }`, each the target of the slots of one block `p`.  A slot of the
 output targets the input's target, or a new block whose `t` is it, from that block; a phi's

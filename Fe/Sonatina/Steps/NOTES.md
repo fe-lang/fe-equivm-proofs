@@ -15,7 +15,7 @@ Design: `fe-correctness-scratch/provable-pipeline/m1/design.md` (with section 10
 | `Sim.lean` | `Sim`, `Sim.approx`, `Sim.of_steps_env` (a stutter step may bind), `Sim.of_steps` |
 | `NatMap.lean` | bit trie, `find?_insert`, `find?_ofList`, `find?_ofListBy` |
 | `Eq.lean` | `DecidableEq` for the IR |
-| `EdgeSplit.lean` | `termRel` (terminators slot by slot, shared with `cfg_cleanup`), `approx_runTerm`, `checkEdgeSplit`, `edgeSplit_sound` |
+| `EdgeSplit.lean` | `optRel`, `termRel` (terminators slot by slot, shared with `cfg_cleanup`), `NextTgt`, `approx_runTerm`; the `edge_split` check and proof are the shared layer's: `Cfg/EdgeSplit.lean` (generic), `Cfg/EdgeSplitM.lean` (`mPre`, so `checkFunc` runs `Cfg.checkEdgeSplit Cfg.mSyn Cfg.mPre`) and `Cfg/EdgeSplitMSound.lean` (`edgeSplit_stepSound`) |
 | `Summary.lean` | `noRet`, `trimIdx`, `cut`, `liveSet`, `noRetOk`, `SummariesOk`, `NoRetHolds`, `summariesOk_sound` |
 | `CfgCleanup.lean` | `Inst.mapOps`/`Term.mapOps`, `CCtx` (the check's context), `sigmaOf`, `walk`, `slotOk`, `linkOk`, `chainFrom`, `blockOk`, `blockIdsOk`, `checkCfgCleanup` |
 | `Run.lean` | lemmas the simulations share: `Inst.mapOps`/`Term.mapOps`, `inc`, `Fol`, `enterOpt`, binding lemmas, `UniqueDefs`, `DomTree.anc_antisymm`, `phi_has_pred`, `blockInv_of_point`, `enter_total`, `DomSub` |
@@ -49,7 +49,7 @@ Design: `fe-correctness-scratch/provable-pipeline/m1/design.md` (with section 10
 | `Record.lean` | `MachineSteps`, the record of a section's machine steps (`Lowering.machineSteps`, `Sidecar.lean`), read with the sidecar by `Parse.parseMachineSteps` |
 | `Read.lean` | `machine_steps_file`: a record alone, for the tests |
 | `ReadTests.lean`, `ReadTests/` | the reader's rejections of malformed records (mutations of a real sidecar) |
-| `Validate.lean` | `IdTab`, `checkFunc`, `checkStep`, `StepSound`, `stepOut_wf`, `validateStep`, `validatePass` (checks `SummariesOk`), `validateWith`, `StepKind.proved`, `validate` (the proved kinds only), `validate_sound`, `edgeSplit_stepSound` |
+| `Validate.lean` | `IdTab`, `checkFunc`, `checkStep`, `StepSound`, `stepOut_wf`, `validateStep`, `validatePass` (checks `SummariesOk`), `validateWith`, `StepKind.proved`, `validate` (the proved kinds only), `validate_sound` |
 | `Machine.lean` | `Sidecar.lowered`, `Sidecar.symbolsOf`, `Sidecar.stepsOf`, `machine_implementsP`, `machine_sound_of_sound` (from `Sound s`), `machine_sound`, `machine_sound_edgeSplit`, `StepKind.proved_sound`, `machine_sound_proved_of_sound`, `machine_sound_proved` (on `validate` and `check`), `machine_sound_spills_proved` (on `validate`, `checkSpills` and `FrameSafe`); at the sidecar's own records `Sidecar.validate`, `Sidecar.asLowered`, `machine_sound_sidecar`, `machine_sound_spills_sidecar` |
 | `Dom.lean` | `domTree`, `DomTree.valid` (review H-1, review 6 F-8), D1 `DomTree.dominates`, `valid_root` |
 | `Tests.lean`, `Tests/` | hand-written records, accepted and mutated |
@@ -137,8 +137,8 @@ of `PointInv`.
    a trimmed call the output ends in `unreachable`, which the run never reaches, as the call does
    not return (`noRet_runBodyO`, `Fol.strengthen`).
 2. **`edge_split` restriction lifted (phase 2).**  `br c a a → jump a` for any `c`, and
-   `br_table s (some d) cases → jump d'` when every case goes to `d` (`ESCtx.termOk`).  The
-   checker computes the input's dominator tree, `DomTree.valid` and `ssa` (`checkEdgeSplit`);
+   `br_table s (some d) cases → jump d'` when every case goes to `d` (`termRel`).  The
+   checker computes the input's dominator tree, `DomTree.valid` and `ssa` (`Cfg.mPre`);
    with `Func.wf` of the input (from `Module.wf` of the step input, a `StepSound` premise) the
    invariant gives that the input's terminator reads words, so it is not stuck where the output
    goes on (`approx_runTerm`, `term_defined`).  A defaultless table is still rejected (review
@@ -940,7 +940,7 @@ tests a pointer), nor does any corpus program.
 - F-1: adopted.  `Parse.statement` rejects a `phi` line after a statement (phase 2's one change
   to `Parse.lean`); a scan of the repository's 58 JSON fixtures (1785 blocks) found no such line.
   `wf` checks the `insts` shape and distinct ids kernel side (`FuncSnap.idsOk`).
-- F-2: adopted.  `ESCtx.predOf` takes the distinct blocks whose slots target the block.
+- F-2: adopted.  `Cfg.ESCtx.predOf` takes the one block whose slots target the block.
 - F-3: adopted.  `domTree` walks successors without repeats (`succMapOnce`); `valid` reads
   `succMap`.
 - F-5: adopted for the symbols (above), and for the summary table in phase 2 item 2
