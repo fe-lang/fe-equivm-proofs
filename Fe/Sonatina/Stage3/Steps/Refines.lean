@@ -158,6 +158,35 @@ theorem ObjRefines.of_steps {h h' : Object} (ri : StepRefines h.init h'.init)
     (rr : StepRefines h.runtime h'.runtime) : ObjRefines h h' :=
   ⟨fun _ _ _ hr => rr.entry hr, fun _ _ _ _ hr => ri.entry hr⟩
 
+/-! ## Per-section steps -/
+
+/-- A step from section `S` to `S'` at its entry: every halting run of `S'`'s entry from the
+    initial state of a world `w` is matched by a run of `S`'s entry from the same state whose
+    outcome refines it.  Unlike `StepRefines`, it compares nothing but what the section's entry
+    run observes, so a step that adds or removes memory blocks (an `alloca`) in internal
+    functions, or changes their calling convention, can establish it. -/
+def SecRefines (S S' : HSection) : Prop :=
+  ∀ I w out, ExecFunc S' I S'.entry [] (State.init w) (.halt out) →
+    ∃ out₀, ExecFunc S I S.entry [] (State.init w) (.halt out₀) ∧ OutRefines out₀ out
+
+theorem SecRefines.refl (S : HSection) : SecRefines S S :=
+  fun _ _ out h => ⟨out, h, .refl out⟩
+
+theorem SecRefines.trans {S₁ S₂ S₃ : HSection} (r₁ : SecRefines S₁ S₂) (r₂ : SecRefines S₂ S₃) :
+    SecRefines S₁ S₃ := by
+  intro I w out h
+  obtain ⟨o₂, h₂, e₂⟩ := r₂ I w out h
+  obtain ⟨o₁, h₁, e₁⟩ := r₁ I w o₂ h₂
+  exact ⟨o₁, h₁, e₁.trans e₂⟩
+
+theorem StepRefines.toSec {S S' : HSection} (r : StepRefines S S') : SecRefines S S' :=
+  fun _ _ _ h => r.entry h
+
+/-- Entry-level refinements of both sections give a step of the object. -/
+theorem ObjRefines.of_secs {h h' : Object} (ri : SecRefines h.init h'.init)
+    (rr : SecRefines h.runtime h'.runtime) : ObjRefines h h' :=
+  ⟨fun I w out hr => rr I w out hr, fun _ I w out hr => ri I w out hr⟩
+
 /-! ## The bytes' theorem along a step -/
 
 /-- Partial correctness against `h'` (§7.2) gives it against `h`. -/
