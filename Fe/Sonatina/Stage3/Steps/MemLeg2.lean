@@ -292,6 +292,15 @@ def aggSrcs (structs : List (String × List Ty)) (decls : List (Nat × Ty))
             | none => .error "agg.make is not of the tier"
             | some ls => .ok ((ls.zipIdx).map fun (l, k) => .slot sl T k l)
 
+/-- Leaf `i` of the field `j`, of path `l.path`, is a leaf of the aggregate with the path `j :: l.path`
+    and the same type, at index `off + i`: read from the slot `sl` of the aggregate, of type `T`. -/
+def extLeafSrc (sl : Nat) (T : Ty) (lsA : List Leaf) (off j : Nat) (p : Leaf × Nat) :
+    Option LeafSrc :=
+  match lsA[off + p.2]? with
+  | some la =>
+    if la = ⟨j :: p.1.path, p.1.ty⟩ then some (LeafSrc.slot sl T (off + p.2) la) else none
+  | none => none
+
 /-- The leaves of `extract_value a j` of an aggregate type `τ` from the slot `sl` of `a`, whose type
     is `T`: leaf `off + i` of `T` for leaf `i` of `τ`, where `off` is the first leaf of field `j`,
     if their paths and types agree. -/
@@ -303,10 +312,7 @@ def extSrcs (structs : List (String × List Ty)) (sl : Nat) (T τ : Ty) (j : Nat
     if fs[j]? ≠ some τ then .error "an extract_value window differs"
     else match aggLayout structs T, aggLayout structs τ, fieldOffset structs T j with
       | some lsA, some lsτ, some off =>
-        match (lsτ.zipIdx).mapM fun (l, i) =>
-            match lsA[off + i]? with
-            | some la => if la = ⟨j :: l.path, l.ty⟩ then some (LeafSrc.slot sl T (off + i) la) else none
-            | none => none with
+        match (lsτ.zipIdx).mapM (extLeafSrc sl T lsA off j) with
         | some srcs => .ok (lsτ, srcs)
         | none => .error "an extract_value window differs"
       | _, _, _ => .error "agg.make is not of the tier"
