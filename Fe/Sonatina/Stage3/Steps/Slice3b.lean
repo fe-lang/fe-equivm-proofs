@@ -28,16 +28,19 @@ open Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Ethereum Ethereum.EVM
 namespace Mem
 
 theorem checkLegalizeEdgeSplit_sound {h : H.Object} {c : Pre.Changed}
-    (hc : checkLegalizeEdgeSplit h c = true) : ObjRefines (c.before h) h :=
-  S13.checkUpdate_sound hc
+    (hc : checkLegalizeEdgeSplit h c = true) : ObjRefines (c.before h) h := by
+  rw [Pre.Changed.before_eq]
+  exact S13.checkUpdate_sound hc
 
 theorem checkMemLegalize_sound {h : H.Object} {c : Pre.Changed}
-    (hc : checkMemLegalize h c = true) : ObjRefines (c.before h) h :=
-  MemLegTunnel.checkUpdate_sound hc
+    (hc : checkMemLegalize h c = true) : ObjRefines (c.before h) h := by
+  rw [Pre.Changed.before_eq]
+  exact MemLegTunnel.checkUpdate_sound hc
 
 theorem checkMemCfgCleanup_sound {h : H.Object} {c : Pre.Changed}
-    (hc : checkMemCfgCleanup h c = true) : ObjRefines (c.before h) h :=
-  Tunnel.checkUpdate_sound hc
+    (hc : checkMemCfgCleanup h c = true) : ObjRefines (c.before h) h := by
+  rw [Pre.Changed.before_eq]
+  exact Tunnel.checkUpdate_sound hc
 
 theorem checkRawMemoryCleanup_sound {h : H.Object} {c : Pre.Changed}
     (hc : checkRawMemoryCleanup h c = true) : ObjRefines (c.before h) h := by
@@ -105,13 +108,13 @@ theorem slice3b_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : M
   · exact .inl hcode
   · exact .inr ⟨feed, hreal, (Mem.check_sound hmem).deploy_excuse hex⟩
 
-/-- An accepted edge split: the code reads each global of the sections of `h'` at its symbol, so it
-    does those of `h`, of `r.before h` and of `m.before (r.before h)`.  With `embedsGlobals_read`
-    this carries what the bytes embed to the object before the memory legalization. -/
-theorem slice3b_globalsRead {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec} {rc ic : ByteArray}
-    (he : S13.check h h' = true)
-    (hr : h'.runtime.GlobalsRead rc ∧ h'.init.GlobalsRead ic) :
-    (m.before (r.before h)).runtime.GlobalsRead rc ∧ (m.before (r.before h)).init.GlobalsRead ic :=
-  Mem.globalsRead_before m (slice3a_globalsRead (r := r) he hr)
+/-- An accepted edge split: the code reads each global of the sections of `h'` at its symbol (`placeCheck`
+    has `embedsGlobals`), so it does those of `h`, of `r.before h` and of `m.before (r.before h)`.  This
+    carries what the bytes embed to the object before the memory legalization. -/
+theorem slice3b_globalsRead {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec}
+    {rr ri : Record} (hp : s.placeCheck h' rr ri = true) (he : S13.check h h' = true) :
+    (m.before (r.before h)).runtime.GlobalsRead (s.code "runtime") ∧
+      (m.before (r.before h)).init.GlobalsRead (s.code "init") :=
+  Mem.globalsRead_before m (slice3a_globalsRead (r := r) hp he)
 
 end Fe.Sonatina.Stage3.Place

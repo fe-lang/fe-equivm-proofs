@@ -55,6 +55,7 @@ theorem WETH9.place_init :
 
 theorem WETH9.placeCheck : WETH9.s.placeCheck WETH9.h WETH9.rr WETH9.ri = true := by
   exact Sidecar.placeCheck_intro WETH9.place_runtime WETH9.place_init (by decide +kernel) (by decide +kernel)
+    (by decide +kernel)
 
 /-- WETH9's bytes refine its handover object on every call and deployment. -/
 theorem WETH9.refines : RefinesOnH .P1 (WETH9.s.code "runtime") WETH9.h CalldataFits ∧

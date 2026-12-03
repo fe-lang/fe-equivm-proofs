@@ -28,7 +28,7 @@ namespace Pre
 theorem Changed.before_of_isEmpty {c : Changed} (hc : c.isEmpty = true) (h : H.Object) :
     c.before h = h := by
   simp only [Changed.isEmpty, Bool.and_eq_true, List.isEmpty_iff] at hc
-  simp [Changed.before, hc.1, hc.2]
+  simp [Changed.before_eq, hc.1, hc.2]
 
 theorem checkFoldFresh_sound {h : H.Object} {c : Changed} (hc : checkFoldFresh h c = true) :
     ObjRefines (c.before h) h := by
@@ -37,6 +37,7 @@ theorem checkFoldFresh_sound {h : H.Object} {c : Changed} (hc : checkFoldFresh h
 
 theorem checkKeccakWords_sound {h : H.Object} {c : Changed} (hc : checkKeccakWords h c = true) :
     ObjRefines (c.before h) h := by
+  rw [Changed.before_eq]
   exact S11a.checkUpdate_sound hc
 
 theorem checkPromoteMallocs_sound {h : H.Object} {c : Changed}
@@ -108,13 +109,13 @@ theorem slice3a_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {rr ri
   · exact .inl hcode
   · exact .inr ⟨feed, hreal, (Pre.check_sound (h := h) hpre).deploy_excuse hex⟩
 
-/-- An accepted edge split: the code reads each global of the sections of `h'` at its symbol, so it
-    does those of `h` (`S13.globalsRead_of_check`) and of `r.before h`.  With `embedsGlobals_read`
-    this carries what the bytes embed to the object before `fold_fresh`. -/
-theorem slice3a_globalsRead {h h' : H.Object} {r : Pre.Rec} {rc ic : ByteArray}
-    (he : S13.check h h' = true)
-    (hr : h'.runtime.GlobalsRead rc ∧ h'.init.GlobalsRead ic) :
-    (r.before h).runtime.GlobalsRead rc ∧ (r.before h).init.GlobalsRead ic :=
-  Pre.globalsRead_before r (S13.globalsRead_of_check he hr)
+/-- An accepted edge split: the code reads each global of the sections of `h'` at its symbol (`placeCheck`
+    has `embedsGlobals`: `globalsRead_of_placeCheck`), so it does those of `h` (`S13.globalsRead_of_check`)
+    and of `r.before h`.  This carries what the bytes embed to the object before `fold_fresh`. -/
+theorem slice3a_globalsRead {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {rr ri : Record}
+    (hp : s.placeCheck h' rr ri = true) (he : S13.check h h' = true) :
+    (r.before h).runtime.GlobalsRead (s.code "runtime") ∧
+      (r.before h).init.GlobalsRead (s.code "init") :=
+  Pre.globalsRead_before r (S13.globalsRead_of_check he (globalsRead_of_placeCheck hp))
 
 end Fe.Sonatina.Stage3.Place

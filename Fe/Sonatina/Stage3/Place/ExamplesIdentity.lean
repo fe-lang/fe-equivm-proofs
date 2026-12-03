@@ -52,7 +52,7 @@ theorem Identity.place_init :
 
 theorem Identity.placeCheck : Identity.s.placeCheck Identity.h Identity.rr Identity.ri = true := by
   exact Sidecar.placeCheck_intro Identity.place_runtime Identity.place_init (by decide +kernel)
-    (by decide +kernel)
+    (by decide +kernel) (by decide +kernel)
 
 /-- Identity's bytes refine its handover object on every call and deployment. -/
 theorem Identity.refines : RefinesOnH .P1 (Identity.s.code "runtime") Identity.h CalldataFits ∧

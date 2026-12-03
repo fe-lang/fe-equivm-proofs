@@ -60,14 +60,14 @@ theorem slice3c_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : M
   · exact .inl hcode
   · exact .inr ⟨feed, hreal, (Early.check_sound hearly).deploy_excuse hex⟩
 
-/-- An accepted edge split: the code reads each global of the sections of `h'` at its symbol, so it does
-    those of `h`, of `r.before h`, of `m.before (r.before h)` and of `e.before (m.before (r.before h))`.
-    With `embedsGlobals_read` this carries what the bytes embed to the object just after `evm_legalize`. -/
-theorem slice3c_globalsRead {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec} {e : Early.Rec}
-    {rc ic : ByteArray} (he : S13.check h h' = true)
-    (hr : h'.runtime.GlobalsRead rc ∧ h'.init.GlobalsRead ic) :
-    (e.before (m.before (r.before h))).runtime.GlobalsRead rc ∧
-      (e.before (m.before (r.before h))).init.GlobalsRead ic :=
-  Early.globalsRead_before e (slice3b_globalsRead (m := m) (r := r) he hr)
+/-- An accepted edge split: the code reads each global of the sections of `h'` at its symbol (`placeCheck`
+    has `embedsGlobals`), so it does those of `h`, of `r.before h`, of `m.before (r.before h)` and of
+    `e.before (m.before (r.before h))`.  This carries what the bytes embed to the object just after
+    `evm_legalize`. -/
+theorem slice3c_globalsRead {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec} {e : Early.Rec}
+    {rr ri : Record} (hp : s.placeCheck h' rr ri = true) (he : S13.check h h' = true) :
+    (e.before (m.before (r.before h))).runtime.GlobalsRead (s.code "runtime") ∧
+      (e.before (m.before (r.before h))).init.GlobalsRead (s.code "init") :=
+  Early.globalsRead_before e (slice3b_globalsRead (m := m) (r := r) hp he)
 
 end Fe.Sonatina.Stage3.Place

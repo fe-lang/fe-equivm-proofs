@@ -65,7 +65,7 @@ theorem checkBlock_ok {code : CodeSection} {low : Lowering} {hint : FuncHint} {f
       defined f hint.blocks sp b
         (hb.entryStack.filterMap fun | .value id => some id | _ => none) = true ∧
       (b.term.only.all fun s => place s != some pc || rank s < rank b.id) = true ∧
-      run code.bytecode (codeTree code.bytecode) (jumpdests code.bytecode)
+      run code.bytecode (codeTree code.bytecode)
         (Ctx.ofBlock f b code.symbols fr sp) hint.blocks place b.id
         (2 * low.codeSize + 2)
         ⟨pc, stack, prologue low (isRoot && b.id == entryBlock.id) events, exit, calls,
@@ -140,6 +140,7 @@ theorem checkFunc_ok {code : CodeSection} {low : Lowering} {plan : SpillPlan} {G
         entryBlock (placeIn low hint.name) (zeroRank f (placeIn low hint.name) f.blocks.length)
           b = .ok () := by
   unfold checkFunc at h
+  simp only [Module.funcN_eq] at h
   cases hf : low.machine.func? hint.name with
   | none => simp [hf] at h
   | some f =>

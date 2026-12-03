@@ -1,8 +1,9 @@
 import Fe.Sonatina.Stage3.Steps.EarlyHead
+import Fe.Sonatina.Stage3.Steps.ObjByvalSound
 import Fe.Sonatina.Stage3.Steps.ObjLowerSound
 
 /-!
-# The early passes 1 to 8 as steps (`s3/early5`, `s3/front1`)
+# The early passes 1 to 8 as steps (`s3/early5`, `s3/front1`, `s3/front2`)
 
 `EarlyHead.lean` has `expand_abi`, `prune_funcs` and `evm_legalize` as `Early.Head.Rec`, and `slice3d_sound` ends at
 the object just before `expand_abi`.  This file has the eight passes before them, from `constref_specialize` to
@@ -18,7 +19,7 @@ is the theorem for this boundary.
 | 2 | `const_data` | `DChanged` (adds globals: the declarations before lack them) | empty |
 | 3 | `object_combine` | `Pre.Changed` | empty |
 | 4 | `obj_out_param` | `Pre.Changed` | empty |
-| 5 | `obj_byval_abi` | `Pre.Changed` | empty |
+| 5 | `obj_byval_abi` | `Pre.Changed` | empty, or `ObjByval.checkUpdate` |
 | 6 | `obj_abi_elide` | `Pre.Changed` | empty |
 | 7 | `obj_load_store` | `Pre.Changed` | empty |
 | 8 | `obj_lower` | `DChanged` (enums become structs, `objref` types change) | empty, or `ObjLower.checkUpdate` |
@@ -34,7 +35,13 @@ ObjRefines ⟨h'.init.update init, h'.runtime.update runtime⟩ h'` and `checkUp
 struct table before the pass: its tier is the unchanged table, so `checkObjLowerOf ck` asks it of a step that changed no
 declarations (`declsInit` and `declsRuntime` are `none`) and refuses a step with a `some` (the checker would refuse the
 section); the step that changed no function and no declaration is accepted as before (nothing to check).
-`checkObjLower := checkObjLowerOf ObjLower.checkUpdate`.  The first seven passes' checks are the empty one.
+`checkObjLower := checkObjLowerOf ObjLower.checkUpdate`.
+
+**`obj_byval_abi`.**  `ObjByval.checkUpdate h' init runtime` has the same shape, with `checkUpdate_sound` (no hypothesis) and
+`checkUpdate_globalsRead`; it accepts the unfolded modes (a by-value parameter loaded or unused, a hidden output stored, the
+windows of a rewritten call) and refuses the folds of an entry copy-root and of a return root.  `checkObjByvalAbi` accepts a step that
+listed no function, or one the checker accepts; the pass has no `decls`, so its step is a `Pre.Changed`.  The other six passes' checks are
+the empty one (`const_data` has a step in 43 sidecars, all unread today).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.Early.Front
@@ -157,15 +164,6 @@ theorem checkObjOutParam_sound {h : H.Object} {c : Head.Slot Pre.Changed} (hc : 
 theorem checkObjOutParam_globalsRead {h : H.Object} {c : Head.Slot Pre.Changed} {rc ic : ByteArray} (hc : checkObjOutParam h c = true)
     (hr : GlobalsReadBoth h rc ic) : GlobalsReadBoth (c.apply Pre.Changed.before h) rc ic := emptyP_globalsRead hc hr
 
-/-- `obj_byval_abi` is accepted if it changed no function (until its checker lands). -/
-def checkObjByvalAbi (_h : H.Object) (c : Head.Slot Pre.Changed) : Bool := emptyP c
-
-theorem checkObjByvalAbi_sound {h : H.Object} {c : Head.Slot Pre.Changed} (hc : checkObjByvalAbi h c = true) :
-    ObjRefines (c.apply Pre.Changed.before h) h := emptyP_sound hc
-
-theorem checkObjByvalAbi_globalsRead {h : H.Object} {c : Head.Slot Pre.Changed} {rc ic : ByteArray} (hc : checkObjByvalAbi h c = true)
-    (hr : GlobalsReadBoth h rc ic) : GlobalsReadBoth (c.apply Pre.Changed.before h) rc ic := emptyP_globalsRead hc hr
-
 /-- `obj_abi_elide` is accepted if it changed no function (until its checker lands). -/
 def checkObjAbiElide (_h : H.Object) (c : Head.Slot Pre.Changed) : Bool := emptyP c
 
@@ -183,6 +181,39 @@ theorem checkObjLoadStore_sound {h : H.Object} {c : Head.Slot Pre.Changed} (hc :
 
 theorem checkObjLoadStore_globalsRead {h : H.Object} {c : Head.Slot Pre.Changed} {rc ic : ByteArray} (hc : checkObjLoadStore h c = true)
     (hr : GlobalsReadBoth h rc ic) : GlobalsReadBoth (c.apply Pre.Changed.before h) rc ic := emptyP_globalsRead hc hr
+
+/-- `obj_byval_abi` is accepted if it changed no function (nothing to check), or if `ObjByval.checkUpdate h' init runtime` accepts the
+    functions it lists: by-value parameters loaded or unused, hidden outputs stored, the windows of a rewritten call; a fold of a
+    copy-root or of a return root is refused. -/
+def checkObjByvalAbi (h : H.Object) (c : Head.Slot Pre.Changed) : Bool :=
+  emptyP c || match c with
+    | .step c => ObjByval.checkUpdate h c.init c.runtime
+    | .unread _ => false
+
+theorem checkObjByvalAbi_sound {h : H.Object} {c : Head.Slot Pre.Changed} (hc : checkObjByvalAbi h c = true) :
+    ObjRefines (c.apply Pre.Changed.before h) h := by
+  simp only [checkObjByvalAbi, Bool.or_eq_true] at hc
+  rcases hc with hc | hc
+  · exact emptyP_sound hc
+  · cases c with
+    | step c =>
+      show ObjRefines (Pre.Changed.before c h) h
+      rw [Pre.Changed.before_eq]
+      exact ObjByval.checkUpdate_sound hc
+    | unread _ => simp at hc
+
+theorem checkObjByvalAbi_globalsRead {h : H.Object} {c : Head.Slot Pre.Changed} {rc ic : ByteArray}
+    (hc : checkObjByvalAbi h c = true) (hr : GlobalsReadBoth h rc ic) :
+    GlobalsReadBoth (c.apply Pre.Changed.before h) rc ic := by
+  simp only [checkObjByvalAbi, Bool.or_eq_true] at hc
+  rcases hc with hc | hc
+  · exact emptyP_globalsRead hc hr
+  · cases c with
+    | step c =>
+      show GlobalsReadBoth (Pre.Changed.before c h) rc ic
+      rw [Pre.Changed.before_eq]
+      exact ObjByval.checkUpdate_globalsRead hr
+    | unread _ => simp at hc
 
 /-- `obj_lower` is accepted if it changed no function and no declaration (nothing to check), or if its checker `ck`
     (`ObjLower.checkUpdate h' init runtime`: the object after the pass and the functions it lists as before it) accepts
@@ -205,7 +236,7 @@ theorem checkObjLowerOf_sound {ck : H.Object → List HFunc → List HFunc → B
     | step c =>
       simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at hc
       obtain ⟨⟨hi, hr⟩, hk⟩ := hc
-      simpa [Head.Slot.apply, DChanged.before, hi, hr] using hck hk
+      simpa [Head.Slot.apply, DChanged.before_eq, hi, hr] using hck hk
     | unread _ => simp at hc
 
 theorem checkObjLowerOf_globalsRead {ck : H.Object → List HFunc → List HFunc → Bool} {h : H.Object}
@@ -219,7 +250,7 @@ theorem checkObjLowerOf_globalsRead {ck : H.Object → List HFunc → List HFunc
       simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at hc
       obtain ⟨⟨hi, hd⟩, -⟩ := hc
       have e : c.before h = ⟨h.init.update c.changed.init, h.runtime.update c.changed.runtime⟩ := by
-        simp [DChanged.before, hi, hd]
+        simp [DChanged.before_eq, hi, hd]
       show GlobalsReadBoth (c.before h) rc ic
       rw [e]
       exact hr
@@ -314,6 +345,16 @@ def whyEmptyD (pass : String) : Head.Slot DChanged → Option (String × String 
        else none)
   | .unread r => some (pass, "", r)
 
+/-- Why `obj_byval_abi` is refused: an unread step, else the first function `ObjByval.whySec` refuses in a section, with its
+    reason. -/
+def whyObjByvalAbi (h : H.Object) : Head.Slot Pre.Changed → Option (String × String × String)
+  | .step c =>
+    if emptyP (.step c) then none
+    else
+      ((ObjByval.whySec (h.init.update c.init) h.init).map ("obj_byval_abi", "init", ·)) <|>
+      ((ObjByval.whySec (h.runtime.update c.runtime) h.runtime).map ("obj_byval_abi", "runtime", ·))
+  | .unread r => some ("obj_byval_abi", "", r)
+
 /-- Why `obj_lower` is refused: an unread step; a step with declarations before the pass (the checker asks the table
     unchanged); else the first function `ObjLower.whySec` refuses in a section, with its reason. -/
 def whyObjLower (h : H.Object) : Head.Slot DChanged → Option (String × String × String)
@@ -331,11 +372,14 @@ def whyObjLower (h : H.Object) : Head.Slot DChanged → Option (String × String
 /-- Why each of the eight steps is refused, in the order the compiler runs them, `h` being the object just before
     `expand_abi`: for a refused step its name, the section and the reason, `none` for an accepted one. -/
 def verdicts (f : Rec) (h : H.Object) : List (Option (String × String × String)) :=
+  let h7 := f.objLower.apply DChanged.before h
+  let h6 := f.objLoadStore.apply Pre.Changed.before h7
+  let h5 := f.objAbiElide.apply Pre.Changed.before h6
   [whyEmptyP "constref_specialize" f.constrefSpecialize,
     whyEmptyD "const_data" f.constData,
     whyEmptyP "object_combine" f.objectCombine,
     whyEmptyP "obj_out_param" f.objOutParam,
-    whyEmptyP "obj_byval_abi" f.objByvalAbi,
+    whyObjByvalAbi h5 f.objByvalAbi,
     whyEmptyP "obj_abi_elide" f.objAbiElide,
     whyEmptyP "obj_load_store" f.objLoadStore,
     whyObjLower h f.objLower]

@@ -10,9 +10,10 @@ import Fe.Sonatina.Stage3.Steps.Select
 (`S13.objectsOf`) and run `Select.check` on the object `B` just before `constref_specialize`
 (`f.before (d.before (e.before (m.before (r.before h))))`).  Prints one line per sidecar,
 `path<TAB>module<TAB>module reason<TAB>select<TAB>select section<TAB>select reason`: `module` is `read` or `error`
-(the reason follows); `select` is `accepted` (`Select.check`), `rejected` (`Select.why`), `unread` (a step of passes 1 to
-11 of the records is unread, so `B` is no object), `no records` (`objectsOf` fails) or `DISAGREES` (`Select.why` and
-`Select.check` differ).  Then, per `ROOT`, the sidecars, the modules read, the reasons of the reader errors, and the
+(the reason follows); `select` is `accepted` (`Select.check` and `Select.lint`), `lint refused` (`Select.check` accepts, `Select.lint` does not:
+the entry or a callee is not a function of the section; `Select.lintWhy` gives the reason), `rejected` (`Select.why`),
+`unread` (a step of passes 1 to 11 of the records is unread, so `B` is no object), `no records` (`objectsOf` fails) or
+`DISAGREES` (`Select.why` and `Select.check`, or `Select.lintWhy` and `Select.lint`, differ).  Then, per `ROOT`, the sidecars, the modules read, the reasons of the reader errors, and the
 checks accepted.
 -/
 
@@ -41,7 +42,11 @@ def rowOf (text : String) : String × String × String × String × String :=
     if !read then (mv, mr, "unread", "", "")
     else
       match Select.why hov.module hov.initEntry hov.runtimeEntry b, Select.check hov.module hov.initEntry hov.runtimeEntry b with
-      | none, true => (mv, mr, "accepted", "", "")
+      | none, true =>
+        match Select.lintWhy hov.initEntry hov.runtimeEntry b, Select.lint hov.initEntry hov.runtimeEntry b with
+        | none, true => (mv, mr, "accepted", "", "")
+        | some (sec, why), false => (mv, mr, "lint refused", sec, why)
+        | _, _ => (mv, mr, "DISAGREES", "", "")
       | some (sec, why), false => (mv, mr, "rejected", sec, why)
       | _, _ => (mv, mr, "DISAGREES", "", "")
   | _, .error _ => (mv, mr, "no records", "", "")
@@ -67,9 +72,11 @@ def main (roots : List String) : IO Unit := do
     let read := rows.filter (·.1 == "read")
     let sel (v : String) := (rows.filter (·.2.2.1 == v)).length
     IO.println s!"# {root}: {paths.size} sidecars, {read.length} modules read, select accepted {sel "accepted"}, \
-      rejected {sel "rejected"}, step unread {sel "unread"} (among the modules read: \
+      lint refused {sel "lint refused"}, rejected {sel "rejected"}, step unread {sel "unread"} (among the modules read: \
       {(read.filter (·.2.2.1 == "unread")).length}), no records {sel "no records"}, disagrees {sel "DISAGREES"}"
     for (e, n) in countBy ((rows.filter (·.1 == "error")).map (·.2.1)) do
       IO.println s!"#   module reader error x{n}: {e}"
     for (e, n) in countBy ((rows.filter (·.2.2.1 == "rejected")).map fun r => r.2.2.2.2) do
       IO.println s!"#   rejected x{n}: {(e.take 120).toString}"
+    for (e, n) in countBy ((rows.filter (·.2.2.1 == "lint refused")).map fun r => r.2.2.2.2) do
+      IO.println s!"#   lint refused x{n}: {(e.take 120).toString}"

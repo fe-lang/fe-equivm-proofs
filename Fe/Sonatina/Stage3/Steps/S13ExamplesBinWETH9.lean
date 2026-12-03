@@ -74,11 +74,6 @@ theorem WETH9.deploy_code_bin {σ σ₀ : AccountMap} {g : UInt256} {A : Substat
     _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.deployCheck WETH9.s13_check_h
     WETH9.pre_check WETH9.mem_check hI ho hperm hcf hx
 
-theorem WETH9.embedsGlobals :
-    _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.s.embedsGlobals
-      _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.h = true := by
-  decide +kernel
-
 theorem WETH9.globalsRead_mem :
     (WETH9.mem.before (WETH9.pre.before WETH9.before)).runtime.GlobalsRead
         _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.runtimeBin ∧
@@ -86,7 +81,6 @@ theorem WETH9.globalsRead_mem :
         _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.initBin := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.code_runtime,
     ← _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.code_init]
-  exact slice3b_globalsRead (r := WETH9.pre) (m := WETH9.mem) WETH9.s13_check_h
-    (embedsGlobals_read WETH9.embedsGlobals)
+  exact slice3b_globalsRead (r := WETH9.pre) (m := WETH9.mem) _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.placeCheck WETH9.s13_check_h
 
 end Fe.Sonatina.Stage3.Place.S13.Examples

@@ -69,11 +69,6 @@ theorem Identity.deploy_code_bin {σ σ₀ : AccountMap} {g : UInt256} {A : Subs
     _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.deployCheck Identity.s13_check_h
     Identity.pre_check Identity.mem_check hI ho hperm hcf hx
 
-theorem Identity.embedsGlobals :
-    _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.s.embedsGlobals
-      _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.h = true := by
-  decide +kernel
-
 theorem Identity.globalsRead_mem :
     (Identity.mem.before (Identity.pre.before Identity.before)).runtime.GlobalsRead
         _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.runtimeBin ∧
@@ -81,7 +76,6 @@ theorem Identity.globalsRead_mem :
         _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.initBin := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.code_runtime,
     ← _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.code_init]
-  exact slice3b_globalsRead (r := Identity.pre) (m := Identity.mem) Identity.s13_check_h
-    (embedsGlobals_read Identity.embedsGlobals)
+  exact slice3b_globalsRead (r := Identity.pre) (m := Identity.mem) _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.placeCheck Identity.s13_check_h
 
 end Fe.Sonatina.Stage3.Place.S13.Examples

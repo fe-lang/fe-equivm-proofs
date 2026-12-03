@@ -332,7 +332,7 @@ theorem implementsH_runtime {s : Sidecar}
     ImplementsH h (s.spilledModel s.spillPlan) CalldataFits := by
   have hp0 := hp
   simp only [Sidecar.placeCheck, Bool.and_eq_true] at hp0
-  obtain ⟨⟨hpr, hpi⟩, hlr, hli⟩ := hp0
+  obtain ⟨⟨hpr, hpi⟩, ⟨hlr, hli⟩, -⟩ := hp0
   simp only [Sidecar.validate, Bool.and_eq_true] at hv
   by_cases hns : (s.spillPlan "runtime").isEmpty = true
   · -- the plan names no word: the machine IR's run is the lowered module's
@@ -361,7 +361,7 @@ theorem implementsDeployH_init {s : Sidecar}
       CalldataFits := by
   have hp0 := hp
   simp only [Sidecar.placeCheck, Bool.and_eq_true] at hp0
-  obtain ⟨⟨hpr, hpi⟩, hlr, hli⟩ := hp0
+  obtain ⟨⟨hpr, hpi⟩, ⟨hlr, hli⟩, -⟩ := hp0
   simp only [Sidecar.validate, Bool.and_eq_true] at hv
   by_cases hns : (s.spillPlan "init").isEmpty = true
   · have hP := (machine_implementsP_same (allowed := StepKind.proved) StepKind.proved_sound
