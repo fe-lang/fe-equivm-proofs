@@ -381,6 +381,17 @@ inductive RK where
   | codeLoad (d : Nat) (off : Operand)
   /-- `d.i1 = mload a i1`: an `i256` load into a temporary, then `trunc_nuw` of it to `i1`. -/
   | loadB (d : Nat) (a : Operand)
+  /-- `(d.iK, f.i1) = saddo a b` (`add`) or `ssubo a b` at a narrow width `K`: both operands sign-extended
+      (`sextWin`), the 256-bit `add` or `sub` `s`, its low `K` bits `r`, `r` sign-extended again and `ne` of it
+      and `s`. -/
+  | sovfN (add : Bool) (d f k : Nat) (a b : Operand)
+  /-- `(d.i256, f.i1) = saddo a b` (`add`) or `ssubo a b`: `add` or `sub`, the signs of the two operands and of
+      the result (`slt _ 0`), and the flag from them (`eq` of the signs of the operands and `ne` of the result's
+      for `saddo`, `ne` and `ne` for `ssubo`, `and`). -/
+  | sovf (add : Bool) (d f : Nat) (a b : Operand)
+  /-- `(d.iK, f.i1) = evm_sdivo a b` at a narrow width `K`: both operands sign-extended, `evm_sdiv`, the mask,
+      and the flag `b = 0 or (a = MIN and b = -1)` on the operands as they are. -/
+  | sdivoN (d f k : Nat) (a b : Operand)
   /-- `d.iN = trunc_nuw x iN` with `x` a word and `N` narrow: `or x 0` (the check is dropped). -/
   | truncNuw (d n : Nat) (x : Operand)
   /-- `d = mload a ty` of an aggregate type with narrow or `i1` members: in place, its types widened;
@@ -549,6 +560,26 @@ def classifyDiv (D : List (Nat × Ty)) (ds : List (Nat × Ty)) (op : DivOvfOp) (
     else .error "an evm_udivo of operands that are not words, or reading its result"
   | _, _ => .error "evm_sdivo, or an evm_udivo outside the tier"
 
+/-- A signed overflow operation `(d.iK, f.i1) = saddo/ssubo a b`: a window of sign extensions at a narrow
+    width, of sign tests at 256 bits. -/
+def classifySovf (D : List (Nat × Ty)) (d f k : Nat) (add : Bool) (a b : Operand) : Except String RK :=
+  if opBits D a == some k && opBits D b == some k then
+    if k == 256 then
+      if decide (a ≠ .var d ∧ b ≠ .var d) then .ok (.sovf add d f a b)
+      else .error "a signed overflow operation reading its result"
+    else if narrow k then .ok (.sovfN add d f k a b)
+    else .error "a signed overflow operation outside the tier"
+  else .error "an overflow operation of operands that are not words, or reading its result"
+
+/-- An `evm_sdivo` of two narrow operands of one width; the other widths are outside the tier. -/
+def classifyDivS (D : List (Nat × Ty)) (ds : List (Nat × Ty)) (a b : Operand) : Except String RK :=
+  match ds with
+  | [(d, .int k), (f, .int 1)] =>
+    if narrow k && opBits D a == some k && opBits D b == some k && decide (a ≠ .var d ∧ b ≠ .var d) then
+      .ok (.sdivoN d f k a b)
+    else .error "an evm_sdivo of operands that are not narrow words, or reading its result"
+  | _ => .error "an evm_sdivo outside the tier"
+
 /-- The lane mask of a halving step of `bswap`: the low `h` bits of each `2 h`-bit block of `k` bits. -/
 def bsMask (k h : Nat) : Nat :=
   (List.range (k / (2 * h))).foldl (fun acc j => acc ||| ((2 ^ h - 1) <<< (2 * h * j))) 0
@@ -657,11 +688,14 @@ def classify (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HS
       if n == n' && narrow n && (narrow k || k == 256) && n < k then .ok (.trunc d n k x)
       else .error "a trunc outside the tier"
     | none => .error "a trunc of an ill-typed operand"
+  | [(d, .int k), (f, .int 1)], .base (.ovf .saddo a b) => classifySovf D d f k true a b
+  | [(d, .int k), (f, .int 1)], .base (.ovf .ssubo a b) => classifySovf D d f k false a b
   | [(d, .int 256), (f, .int 1)], .base (.ovf op a b) => classifyOvf D d f op a b
   | [(d, .int k), (f, .int 1)], .base (.ovf op a b) => classifyOvfN D d f k op a b
   | _, .base (.cast .zext ..) => .error "a zext outside the tier"
   | _, .base (.cast .trunc ..) => .error "a trunc outside the tier"
   | _, .base (.ovf ..) => .error "an overflow operation outside uaddo, usubo and umulo at 256 bits"
+  | ds, .divOvf .sdivo a b => classifyDivS D ds a b
   | ds, .divOvf op a b => classifyDiv D ds op a b
   | [(d, dty)], .aggMake ty args => classifyMk structs D d dty ty args
   | _, .aggMake .. => .error "an agg.make outside the tier"
@@ -715,6 +749,9 @@ def RK.winLen : RK → Nat
   | .arithN .. => 2
   | .ovfN .. => 3
   | .udivo .. => 2
+  | .sovfN .. => 9
+  | .sovf .. => 7
+  | .sdivoN .. => 11
   | .loadAgg .. => 1
   | .truncNuw .. => 1
   | .loadB .. => 2
@@ -745,6 +782,9 @@ def RK.renPairs : RK → List Nat → List (Nat × Nat)
   | .codeLoad d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
   | .scmpN d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
   | .ovfN _ d f .., ids => match ids with | [_, i, j] => [(d, i), (f, j)] | _ => []
+  | .sovfN _ d f .., ids => match ids with | [_, _, _, _, _, r, _, _, j] => [(d, r), (f, j)] | _ => []
+  | .sovf _ d f .., ids => match ids with | [i, _, _, _, _, _, j] => [(d, i), (f, j)] | _ => []
+  | .sdivoN d f .., ids => match ids with | [_, _, _, _, _, r, _, _, _, _, j] => [(d, r), (f, j)] | _ => []
   | .mkAgg .., _ | .ext .., _ | .same .., _ | .loadAgg .., _ | .storeB .., _ => []
   | .extB d .., ids => match ids with | [_, j] => [(d, j)] | _ => []
 
@@ -756,6 +796,10 @@ def RK.tmpIds : RK → List Nat → List Nat
   | .mulp .., ids => match ids with | [_, x, _] => [x] | _ => []
   | .mkAgg .., ids | .extB .., ids | .arithN .., ids | .sext .., ids => ids.dropLast
   | .ovfN .., ids => ids.take 1
+  | .sovfN .., ids => match ids with | [t₁, u₁, t₂, u₂, s, _, t₃, u₃, _] => [t₁, u₁, t₂, u₂, s, t₃, u₃] | _ => []
+  | .sovf .., ids => match ids with | [_, a, b, c, e, n, _] => [a, b, c, e, n] | _ => []
+  | .sdivoN .., ids =>
+    match ids with | [t₁, u₁, t₂, u₂, q, _, z, m, n, o, _] => [t₁, u₁, t₂, u₂, q, z, m, n, o] | _ => []
   | .loadB .., ids => ids.take 1
   | .storeB .., ids => ids.take 1
   | .bswapN .., ids => ids.dropLast
@@ -955,6 +999,35 @@ def expectWins (bnd : List (Nat × Nat)) (ρ : Nat → Nat) : RK → List Nat �
     [[⟨[(r, .int 256)], .base (.bin (ovfBin op) (wop ρ a) (wop ρ b))⟩,
       ⟨[(s', .int 256)], .base (.bin .and (.var r) (.imm 256 (2 ^ k - 1)))⟩,
       ⟨[(f', .int 1)], .base (ovfFlag op (wop ρ a) (wop ρ b) r s')⟩]]
+  | .sovfN add _ _ k a b, [t₁, u₁, t₂, u₂, s', r, t₃, u₃, f'] =>
+    if decide [t₁, u₁, t₂, u₂, s', r, t₃, u₃, f'].Nodup then
+      [sextWin k (wop ρ a) t₁ u₁ ++ sextWin k (wop ρ b) t₂ u₂ ++
+        [⟨[(s', .int 256)], .base (.bin (if add then .add else .sub) (.var u₁) (.var u₂))⟩,
+         ⟨[(r, .int 256)], .base (.bin .and (.var s') (.imm 256 (2 ^ k - 1)))⟩] ++
+        sextWin k (.var r) t₃ u₃ ++
+        [⟨[(f', .int 1)], .base (.cmp .ne (.var u₃) (.var s'))⟩]]
+    else []
+  | .sovf add _ _ a b, [s', sa, sb, sr, e, n, f'] =>
+    if decide [s', sa, sb, sr, e, n, f'].Nodup then
+      [[⟨[(s', .int 256)], .base (.bin (if add then .add else .sub) (wop ρ a) (wop ρ b))⟩,
+        ⟨[(sa, .int 1)], .base (.cmp .slt (wop ρ a) (.imm 256 0))⟩,
+        ⟨[(sb, .int 1)], .base (.cmp .slt (wop ρ b) (.imm 256 0))⟩,
+        ⟨[(sr, .int 1)], .base (.cmp .slt (.var s') (.imm 256 0))⟩,
+        ⟨[(e, .int 1)], .base (.cmp (if add then .eq else .ne) (.var sa) (.var sb))⟩,
+        ⟨[(n, .int 1)], .base (.cmp .ne (.var sr) (.var sa))⟩,
+        ⟨[(f', .int 1)], .base (.bin .and (.var e) (.var n))⟩]]
+    else []
+  | .sdivoN _ _ k a b, [t₁, u₁, t₂, u₂, q, r, z, m, n, o, f'] =>
+    if decide [t₁, u₁, t₂, u₂, q, r, z, m, n, o, f'].Nodup then
+      [sextWin k (wop ρ a) t₁ u₁ ++ sextWin k (wop ρ b) t₂ u₂ ++
+        [⟨[(q, .int 256)], .base (.bin .evmSdiv (.var u₁) (.var u₂))⟩,
+         ⟨[(r, .int 256)], .base (.bin .and (.var q) (.imm 256 (2 ^ k - 1)))⟩,
+         ⟨[(z, .int 1)], .base (.cmp .eq (wop ρ b) (.imm 256 0))⟩,
+         ⟨[(m, .int 1)], .base (.cmp .eq (wop ρ a) (.imm 256 (2 ^ (k - 1))))⟩,
+         ⟨[(n, .int 1)], .base (.cmp .eq (wop ρ b) (.imm 256 (2 ^ k - 1)))⟩,
+         ⟨[(o, .int 1)], .base (.bin .and (.var m) (.var n))⟩,
+         ⟨[(f', .int 1)], .base (.bin .or (.var z) (.var o))⟩]]
+    else []
   | .sext _ k m a, [t, d'] =>
     if m == 256 then
       [[⟨[(t, .int 256)], .base (.bin .shl (.imm 256 (256 - k)) (wop ρ a))⟩,

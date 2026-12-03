@@ -394,10 +394,54 @@ theorem classifyBin_arithN {D : List (Nat × Ty)} {d d' k : Nat} {τ : Ty} {op o
   · unfold classifySame at h
     split at h <;> simp at h
 
+theorem classifySovf_ok {D : List (Nat × Ty)} {d f k : Nat} {add : Bool} {a b : Operand} {r : RK}
+    (h : classifySovf D d f k add a b = .ok r) :
+    opBits D a = some k ∧ opBits D b = some k ∧
+      ((k = 256 ∧ a ≠ .var d ∧ b ≠ .var d ∧ r = .sovf add d f a b) ∨
+        (narrow k = true ∧ r = .sovfN add d f k a b)) := by
+  unfold classifySovf at h
+  split at h
+  · next hc =>
+    simp only [Bool.and_eq_true, beq_iff_eq] at hc
+    refine ⟨hc.1, hc.2, ?_⟩
+    split at h
+    · next hk =>
+      simp only [beq_iff_eq] at hk
+      split at h
+      · next hd =>
+        simp only [decide_eq_true_eq] at hd
+        simp only [Except.ok.injEq] at h
+        exact .inl ⟨hk, hd.1, hd.2, h.symm⟩
+      · simp at h
+    · split at h
+      · next hn =>
+        simp only [Except.ok.injEq] at h
+        exact .inr ⟨hn, h.symm⟩
+      · simp at h
+  · simp at h
+
+theorem classifyDivS_ok {D : List (Nat × Ty)} {ds : List (Nat × Ty)} {a b : Operand} {r : RK}
+    (h : classifyDivS D ds a b = .ok r) :
+    ∃ d f k, ds = [(d, .int k), (f, .int 1)] ∧ r = .sdivoN d f k a b ∧ narrow k = true ∧
+      opBits D a = some k ∧ opBits D b = some k ∧ a ≠ .var d ∧ b ≠ .var d := by
+  unfold classifyDivS at h
+  split at h
+  · next d k f =>
+    split at h
+    · next hc =>
+      simp only [Except.ok.injEq] at h
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
+      obtain ⟨⟨⟨hk, ha⟩, hb⟩, hd⟩ := hc
+      exact ⟨d, f, k, rfl, h.symm, hk, ha, hb, hd.1, hd.2⟩
+    · simp at h
+  · simp at h
+
 set_option hygiene false in
 /-- Closes a `classify` equation that names another arm. -/
 local macro "cls_close" : tactic =>
   `(tactic| first | contradiction | (simp at h; done) |
+    (obtain ⟨-, -, hk₀⟩ := classifySovf_ok h; rcases hk₀ with ⟨-, -, -, hk₀⟩ | ⟨-, hk₀⟩ <;> simp at hk₀; done) |
+    (obtain ⟨_, _, _, _, hk₀, _⟩ := classifyDivS_ok h; simp at hk₀; done) |
     (rcases classifySame_cases (Except.ok.inj h) with hk₁ | ⟨_, _, _, hk₁⟩ <;> simp at hk₁; done) |
     (rcases classifyNot_cases (Except.ok.inj h) with hk₁ | ⟨_, _, _, hk₁⟩ <;> simp at hk₁; done) |
     (rcases classifyBin_cases (Except.ok.inj h) with hk₁ | ⟨_, _, _, hk₁⟩ | ⟨_, _, _, _, _, hk₁⟩ <;>
@@ -537,7 +581,9 @@ theorem classify_ovf_arm {structs : List (String × List Ty)} {D : List (Nat × 
       split at h
       · cls_close
       · cls_close
-    · next d₀ f₀ op a₀ b₀ h1 h2 => exact ⟨d₀, f₀, op, a₀, b₀, h1, h2, h⟩
+    · cls_close
+    · cls_close
+    · next d₀ f₀ op a₀ b₀ _ _ h1 h2 => exact ⟨d₀, f₀, op, a₀, b₀, h1, h2, h⟩
     all_goals cls_close
 
 theorem classify_ovf {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt} {add : Bool} {d f : Nat} {a b : Operand}
@@ -575,6 +621,21 @@ theorem classify_ne_mulpZ {structs : List (String × List Ty)} {D : List (Nat ×
   unfold classify at h
   split at h <;> first | cls_close | (simp at h; done)
 
+theorem classify_divOvf_cases {structs : List (String × List Ty)} {D : List (Nat × Ty)} {ds : List (Nat × Ty)}
+    {op : DivOvfOp} {a b : Operand} {k : RK} (h : classify structs D ⟨ds, .divOvf op a b⟩ = .ok k) :
+    (∃ d f kk, k = .udivo d f kk a b) ∨ ∃ d f kk, k = .sdivoN d f kk a b := by
+  cases op with
+  | udivo =>
+    have : classify structs D ⟨ds, .divOvf .udivo a b⟩ = classifyDiv D ds .udivo a b := by simp [classify]
+    rw [this] at h
+    obtain ⟨d, f, kk, -, -, hr, -⟩ := classifyDiv_ok h
+    exact .inl ⟨d, f, kk, hr⟩
+  | sdivo =>
+    have : classify structs D ⟨ds, .divOvf .sdivo a b⟩ = classifyDivS D ds a b := by simp [classify]
+    rw [this] at h
+    obtain ⟨d, f, kk, -, hr, -⟩ := classifyDivS_ok h
+    exact .inr ⟨d, f, kk, hr⟩
+
 theorem classify_udivo {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
     {d f k : Nat} {a b : Operand} (h : classify structs D s = .ok (.udivo d f k a b)) :
     s.dsts = [(d, .int k), (f, .int 1)] ∧ s.inst = .divOvf .udivo a b ∧ (k = 256 ∨ narrow k = true) ∧
@@ -582,12 +643,21 @@ theorem classify_udivo {structs : List (String × List Ty)} {D : List (Nat × Ty
   obtain ⟨ds, inst⟩ := s
   cases inst with
   | divOvf op a₀ b₀ =>
-    have : classify structs D ⟨ds, .divOvf op a₀ b₀⟩ = classifyDiv D ds op a₀ b₀ := by simp [classify]
-    rw [this] at h
-    obtain ⟨d₀, f₀, k₀, rfl, rfl, hr, hk, ha, hb, had, hbd⟩ := classifyDiv_ok h
-    simp only [RK.udivo.injEq] at hr
-    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hr
-    exact ⟨rfl, rfl, hk, ha, hb, had, hbd⟩
+    rcases classify_divOvf_cases h with ⟨d₀, f₀, k₀, hr⟩ | ⟨_, _, _, hr⟩
+    · have : classify structs D ⟨ds, .divOvf op a₀ b₀⟩ = classifyDiv D ds op a₀ b₀ ∨ op = .sdivo := by
+        cases op <;> simp [classify]
+      rcases this with this | rfl
+      · rw [this] at h
+        obtain ⟨d₁, f₁, k₁, rfl, hop, hr₁, hk, ha, hb, had, hbd⟩ := classifyDiv_ok h
+        subst hop
+        simp only [RK.udivo.injEq] at hr₁
+        obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hr₁
+        exact ⟨rfl, rfl, hk, ha, hb, had, hbd⟩
+      · have : classify structs D ⟨ds, .divOvf .sdivo a₀ b₀⟩ = classifyDivS D ds a₀ b₀ := by simp [classify]
+        rw [this] at h
+        obtain ⟨_, _, _, _, hr₂, _⟩ := classifyDivS_ok h
+        simp at hr₂
+    · simp at hr
   | base j =>
     unfold classify at h
     split at h <;> cls_close
@@ -652,10 +722,7 @@ theorem classify_mkAgg {structs : List (String × List Ty)} {D : List (Nat × Ty
     rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
     rcases classifyTN_cases h with h' | ⟨_, _, _, h'⟩ <;> simp at h'
   | divOvf op a b =>
-    have : classify structs D ⟨ds, .divOvf op a b⟩ = classifyDiv D ds op a b := by simp [classify]
-    rw [this] at h
-    obtain ⟨_, _, _, _, _, hr, _⟩ := classifyDiv_ok h
-    simp at hr
+    rcases classify_divOvf_cases h with ⟨_, _, _, hr⟩ | ⟨_, _, _, hr⟩ <;> simp at hr
   | bswap a₀ =>
     rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
     rcases classifyBswap_cases h with h' | ⟨_, _, _, h'⟩ <;> simp at h'
@@ -706,10 +773,7 @@ theorem classify_ext {structs : List (String × List Ty)} {D : List (Nat × Ty)}
     rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
     rcases classifyTN_cases h with h' | ⟨_, _, _, h'⟩ <;> simp at h'
   | divOvf op a b =>
-    have : classify structs D ⟨ds, .divOvf op a b⟩ = classifyDiv D ds op a b := by simp [classify]
-    rw [this] at h
-    obtain ⟨_, _, _, _, _, hr, _⟩ := classifyDiv_ok h
-    simp at hr
+    rcases classify_divOvf_cases h with ⟨_, _, _, hr⟩ | ⟨_, _, _, hr⟩ <;> simp at hr
   | bswap a₀ =>
     rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
     rcases classifyBswap_cases h with h' | ⟨_, _, _, h'⟩ <;> simp at h'
@@ -769,10 +833,7 @@ theorem classify_extB {structs : List (String × List Ty)} {D : List (Nat × Ty)
     rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
     rcases classifyTN_cases h with h' | ⟨_, _, _, h'⟩ <;> simp at h'
   | divOvf op a b =>
-    have : classify structs D ⟨ds, .divOvf op a b⟩ = classifyDiv D ds op a b := by simp [classify]
-    rw [this] at h
-    obtain ⟨_, _, _, _, _, hr, _⟩ := classifyDiv_ok h
-    simp at hr
+    rcases classify_divOvf_cases h with ⟨_, _, _, hr⟩ | ⟨_, _, _, hr⟩ <;> simp at hr
   | bswap a₀ =>
     rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
     rcases classifyBswap_cases h with h' | ⟨_, _, _, h'⟩ <;> simp at h'
@@ -962,5 +1023,58 @@ theorem classify_ovfN {structs : List (String × List Ty)} {D : List (Nat × Ty)
     simp only [RK.ovfN.injEq] at hr
     obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hr
     exact ⟨h1, h2, rest⟩
+
+theorem classify_sovfN {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
+    {add : Bool} {d f k : Nat} {a b : Operand} (h : classify structs D s = .ok (.sovfN add d f k a b)) :
+    ∃ op, s.dsts = [(d, .int k), (f, .int 1)] ∧ s.inst = .base (.ovf op a b) ∧
+      ((op = .saddo ∧ add = true) ∨ (op = .ssubo ∧ add = false)) ∧ narrow k = true ∧
+      opBits D a = some k ∧ opBits D b = some k := by
+  unfold classify at h
+  split at h <;> first
+    | cls_close
+    | (rename_i d₀ k₀ f₀ a₀ b₀ h1 h2
+       obtain ⟨ha, hb, hh⟩ := classifySovf_ok h
+       rcases hh with ⟨-, -, -, hr⟩ | ⟨hn, hr⟩
+       · simp at hr
+       · simp only [RK.sovfN.injEq] at hr
+         obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hr
+         first
+           | exact ⟨.saddo, h1, h2, .inl ⟨rfl, rfl⟩, hn, ha, hb⟩
+           | exact ⟨.ssubo, h1, h2, .inr ⟨rfl, rfl⟩, hn, ha, hb⟩)
+    | (simp at h; done)
+
+theorem classify_sovf {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
+    {add : Bool} {d f : Nat} {a b : Operand} (h : classify structs D s = .ok (.sovf add d f a b)) :
+    ∃ op, s.dsts = [(d, .int 256), (f, .int 1)] ∧ s.inst = .base (.ovf op a b) ∧
+      ((op = .saddo ∧ add = true) ∨ (op = .ssubo ∧ add = false)) ∧ opBits D a = some 256 ∧
+      opBits D b = some 256 ∧ a ≠ .var d ∧ b ≠ .var d := by
+  unfold classify at h
+  split at h <;> first
+    | cls_close
+    | (rename_i d₀ k₀ f₀ a₀ b₀ h1 h2
+       obtain ⟨ha, hb, hh⟩ := classifySovf_ok h
+       rcases hh with ⟨hk, had, hbd, hr⟩ | ⟨-, hr⟩
+       · simp only [RK.sovf.injEq] at hr
+         obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hr
+         subst hk
+         first
+           | exact ⟨.saddo, h1, h2, .inl ⟨rfl, rfl⟩, ha, hb, had, hbd⟩
+           | exact ⟨.ssubo, h1, h2, .inr ⟨rfl, rfl⟩, ha, hb, had, hbd⟩
+       · simp at hr)
+    | (simp at h; done)
+
+theorem classify_sdivoN {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
+    {d f k : Nat} {a b : Operand} (h : classify structs D s = .ok (.sdivoN d f k a b)) :
+    s.dsts = [(d, .int k), (f, .int 1)] ∧ s.inst = .divOvf .sdivo a b ∧ narrow k = true ∧
+      opBits D a = some k ∧ opBits D b = some k ∧ a ≠ .var d ∧ b ≠ .var d := by
+  unfold classify at h
+  split at h <;> first
+    | cls_close
+    | (rename_i a₀ b₀ h2
+       obtain ⟨d₁, f₁, k₁, hds, hr, hn, ha, hb, had, hbd⟩ := classifyDivS_ok h
+       simp only [RK.sdivoN.injEq] at hr
+       obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hr
+       exact ⟨hds, h2, hn, ha, hb, had, hbd⟩)
+    | (simp at h; done)
 
 end Fe.Sonatina.Stage3.Place.EvmLeg
