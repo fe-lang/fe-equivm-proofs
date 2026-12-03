@@ -89,4 +89,38 @@ theorem callsIn_of_not_callsFunc {f : HFunc} {G : String → Bool} (h : callsFun
   have := h b hb s hs
   simpa [hI] using this
 
+/-- An accepted pair of sections is a refinement.  Takes `RetAgg` (R1 of `chain-h1`). -/
+theorem secRefines_of_whySec (RA : RetAgg) {S S' : HSection} (h : whySec S S' = none) :
+    H.SecRefines S S' := by
+  obtain ⟨hent, hsym, hstr, hnames, sigMap, hsm, hentry, hpairs⟩ := whySec_spec h
+  have hctx : S'.ctx = S.ctx := by unfold HSection.ctx; rw [hsym, hstr]
+  have hentry' : sigMap.lookup S.entry = none := by
+    cases hl : sigMap.lookup S.entry with
+    | none => rfl
+    | some x => simp [hl] at hentry
+  refine secRefinesH_of_conv (c' := S.ctx) (c := S.ctx) hctx rfl
+    (R := fun I => Rel2.eqH S.ctx S.ctx I) (fun I => kOf S.ctx I sigMap) (fun _ _ => ())
+    (fun I w => ?_) (fun I out out₀ hh => ?_) hent fun g f' hg => ?_
+  · rw [show S.entry = S.entry from rfl, kOf_none hentry']
+    exact ⟨.nil, rfl⟩
+  · obtain rfl : out = out₀ := hh
+    exact H.OutRefines.refl _
+  · refine .inr ?_
+    have hname : f'.name = g := by simpa using List.find?_some hg
+    obtain ⟨f, hf, hwp⟩ := S11a.func?_aligned (P := fun f f' => whyPair S.module.structs sigMap f f' = none)
+      hnames (fun p hp => hpairs p hp) hg
+    refine ⟨f, hf, fun I => ?_⟩
+    rcases whyPair_spec hwp with ⟨rfl, hl, hcalls⟩ | hcheck
+    · have hfn : f'.name = g := hname
+      rw [← hfn]
+      refine funcSimConv_refl (G := fun g' => (fun g'' => (sigMap.lookup g'').isSome) g' = false)
+        (fundEqH S.ctx I) ?_ ?_ (callsIn_of_not_callsFunc hcalls)
+      · rw [kOf_none hl]; exact Conv.Serves.refl _
+      · intro g' hg'
+        have : sigMap.lookup g' = none := by simpa using hg'
+        rw [kOf_none this]; exact Conv.Serves.refl _
+    · obtain ⟨-, -, hnm, -⟩ := checkFuncE_spec hcheck
+      rw [← hname, hnm]
+      exact func_sim RA _ hcheck
+
 end Fe.Sonatina.Stage3.Place.ExpandAbi
