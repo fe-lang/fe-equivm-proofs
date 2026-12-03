@@ -212,4 +212,84 @@ def sizeOf (structs : List (String × List Ty)) : Nat → Ty → Option Nat
 /-- The nesting `sizeOf` allows: far more than any type of the corpus. -/
 def sizeFuel : Nat := 64
 
+/-! ## Values of types that hold an enum (E3b)
+
+An enum value is `agg [tag, agg fields-of-its-variant]` (V3) and says nothing of the payload words its
+variant does not use, whose number depends on the enum's type: so the cells of a value of such a type
+are `Val.cellsOf`, type-directed, and an object's load of one demands the cells of the tag and of the
+active variant only (O2). -/
+
+/-- The cells of the inactive payload of an enum an object holds after a store: unwritten (`obj.load`
+    and the enum instructions of them are `ub`, U2a), each holding a byte the run chose (R2, as the fresh
+    bytes of an allocation).  **This is the one definition of what the inactive payload is.** -/
+def enumPad (bytes : List UInt8) : List MByte := bytes.map .unw
+
+/-- The cells of the fields `fs` of types `tys`, one after the other, each as `f` gives them (a fold that
+    passes on the bytes `f` did not use); `none` for other numbers of fields and types. -/
+def cellsFold (f : Ty → Val → List UInt8 → Option (List MByte × List UInt8)) (tys : List Ty)
+    (fs : List Val) (pad : List UInt8) : Option (List MByte × List UInt8) :=
+  if tys.length = fs.length then
+    (tys.zip fs).foldlM (fun (acc : List MByte × List UInt8) (p : Ty × Val) => do
+      let (c, rest) ← f p.1 p.2 acc.2
+      return (acc.1 ++ c, rest)) ([], pad)
+  else none
+
+/-- The cells a value `v` of type `ty` is stored as, and the bytes of `pad` left over.  A scalar, a
+    struct and an array are the cells of `Val.cells`; an enum is the tag's word, the cells of the fields
+    of its active variant, and then the rest of its `sizeOf` (the payload words the variant does not
+    use) as `enumPad` of the next bytes of `pad`, at every nesting level: an enum that is a field of
+    the active variant is stored in its own right, one in an inactive variant is part of the padding.
+    `none` for a value that is not of the type's shape, or too few bytes. -/
+def Val.cellsOf (structs : List (String × List Ty)) :
+    Nat → Ty → Val → List UInt8 → Option (List MByte × List UInt8)
+  | _, .int _, v, pad | _, .ptr _, v, pad | _, .objRef _, v, pad => some (v.cells, pad)
+  | 0, _, _, _ => none
+  | fuel + 1, .enum name, v, pad => match v.enumParts with
+    | some (bits, t, fs) => do
+      let (_, vs) ← enumEntry structs name
+      if t < vs.length then
+        let tys ← structs.lookup (variantName name t)
+        let (cs, rest) ← cellsFold (Val.cellsOf structs fuel) tys fs pad
+        let total ← sizeOf structs (fuel + 1) (.enum name)
+        let k := total - 32 - cs.length
+        if k ≤ rest.length then
+          return ((Val.int bits t).cells ++ cs ++ enumPad (rest.take k), rest.drop k)
+        else none
+      else none
+    | none => none
+  | fuel + 1, ty, .agg fs, pad => do
+    let tys ← ty.fieldTys structs
+    cellsFold (Val.cellsOf structs fuel) tys fs pad
+  | _, _, _, _ => none
+
+/-- A typed load of type `ty` at block `b`, offset `o` that demands the cells it reads to be written, and
+    of an enum only the tag's and the active variant's (O2): the value and the bytes it spans.  `none` is
+    `ub`: an unwritten cell (U2a), a narrow leaf with upper bits set (U2b), a tag that is no variant (R3),
+    or past `fuel` levels of nesting, a type the caller checked (`Ty.vType`) away. -/
+def State.loadV (structs : List (String × List Ty)) (st : State) (b : Nat) :
+    Nat → Nat → Ty → Option (Val × Nat)
+  | _, o, ty@(.int _) | _, o, ty@(.ptr _) | _, o, ty@(.objRef _) =>
+    if (st.cellsAt b o 32).all MByte.written then (st.load b o ty).map (·, 32) else none
+  | 0, _, _ => none
+  | fuel + 1, o, .enum name => do
+    let (tb, vs) ← enumEntry structs name
+    let (tag, _) ← st.loadV structs b fuel o (.int tb)
+    match tag with
+    | .int _ t =>
+      if t < vs.length then
+        let tys ← structs.lookup (variantName name t)
+        let (fs, _) ← tys.foldlM (fun (acc : List Val × Nat) ty => do
+          let (v, m) ← st.loadV structs b fuel (o + 32 + acc.2) ty
+          return (acc.1 ++ [v], acc.2 + m)) ([], 0)
+        let n ← sizeOf structs (fuel + 1) (.enum name)
+        return (.agg [tag, .agg fs], n)
+      else none
+    | _ => none
+  | fuel + 1, o, ty => do
+    let tys ← ty.fieldTys structs
+    let (vs, n) ← tys.foldlM (fun (acc : List Val × Nat) t => do
+      let (v, m) ← st.loadV structs b fuel (o + acc.2) t
+      return (acc.1 ++ [v], acc.2 + m)) ([], 0)
+    return (.agg vs, n)
+
 end Fe.Sonatina.H

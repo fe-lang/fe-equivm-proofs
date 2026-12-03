@@ -303,6 +303,10 @@ theorem bounds_inplace {c : H.Ctx} {I : ExecutionEnv} {D : List (Nat × Ty)} {ρ
         exfalso
         rcases newBound_spec hnb with ⟨_, _, _, _, _, h2, _⟩ | ⟨_, _, _, _, _, h2, _⟩ |
           ⟨_, _, _, h2, _⟩ | ⟨_, _, _, _, h2, _⟩ <;> rw [hs] at h2 <;> cases h2
+      | objStoreEnum hs _ _ _ _ _ _ _ =>
+        exfalso
+        rcases newBound_spec hnb with ⟨_, _, _, _, _, h2, _⟩ | ⟨_, _, _, _, _, h2, _⟩ |
+          ⟨_, _, _, h2, _⟩ | ⟨_, _, _, _, h2, _⟩ <;> rw [hs] at h2 <;> cases h2
       | malloc hs _ _ _ _ _ =>
         exfalso
         rcases newBound_spec hnb with ⟨_, _, _, _, _, h2, _⟩ | ⟨_, _, _, _, _, h2, _⟩ |
