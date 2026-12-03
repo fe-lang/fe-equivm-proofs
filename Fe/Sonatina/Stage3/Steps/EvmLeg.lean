@@ -463,23 +463,36 @@ def phisWhy (structs : List (String × List Ty)) (D : List (Nat × Ty)) (ρ : Na
     else phisWhy structs D ρ ps ps'
   | _, _ => some "phis differ"
 
+/-- The terminators whose operands the output may widen from a narrow type: the others read a
+    scalar of the tier. -/
+def termWide : HTerm → Bool
+  | .base (.brTable ..) | .base (.ret _) | .revertWord .. => true
+  | _ => false
+
+/-- A `return` returns values of the function's result types. -/
+def retOk (structs : List (String × List Ty)) (D : List (Nat × Ty)) (f : HFunc) (vs : List Operand) :
+    Bool :=
+  vs.length == f.rets.length &&
+    (vs.zip f.rets).all fun (o, r) => (opTy D o).any (fun ty => compat structs ty r)
+
+/-- The terminator's operands are scalars: of the tier, or any for the terminators the output may
+    widen from a narrow type. -/
+def termOpsOk (D : List (Nat × Ty)) (t : HTerm) : Bool :=
+  t.ops.all fun o => valOp D o && (termWide t || opBits D o == some 256 || opBits D o == some 1)
+
+/-- The terminator is a `return` of values other than the function's result types. -/
+def retBad (structs : List (String × List Ty)) (D : List (Nat × Ty)) (f : HFunc) : HTerm → Bool
+  | .base (.ret vs) => !retOk structs D f vs
+  | _ => false
+
 /-- Why a terminator is not the input's widened, if it is not: every operand a scalar; a `return`
     returns the function's result types. -/
 def termWhy (structs : List (String × List Ty)) (D : List (Nat × Ty)) (f : HFunc) (ρ : Nat → Nat)
     (t t' : HTerm) : Option String :=
-  let core (o : Operand) : Bool := valOp D o && (opBits D o == some 256 || opBits D o == some 1)
-  let wide : Bool := match t with | .base (.brTable ..) | .base (.ret _) | .revertWord .. => true | _ => false
-  if !(t.ops.all fun o => if wide then valOp D o else core o) then
-    some "a terminator operand that is not a scalar of the tier"
-  else
-    match t with
-    | .base (.ret vs) =>
-      if !(vs.length == f.rets.length &&
-          (vs.zip f.rets).all fun (o, r) => (opTy D o).any (fun ty => compat structs ty r)) then
-        some "returned values differ from the function's results"
-      else if t' ≠ t.mapOps (wop ρ) then some "terminator differs"
-      else none
-    | _ => if t' ≠ t.mapOps (wop ρ) then some "terminator differs" else none
+  if !termOpsOk D t then some "a terminator operand that is not a scalar of the tier"
+  else if retBad structs D f t then some "returned values differ from the function's results"
+  else if t' ≠ t.mapOps (wop ρ) then some "terminator differs"
+  else none
 
 /-- The blocks, one by one: the same id; the phis, terminator and statements as above. -/
 def blocksOk (structs : List (String × List Ty)) (M : HModule) (D : List (Nat × Ty)) (f : HFunc)
