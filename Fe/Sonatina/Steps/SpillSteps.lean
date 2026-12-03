@@ -700,4 +700,57 @@ theorem ExecSp.lift {E : SpEnv} {M' : Module}
         ⟨f₂, entry', env, hf₂, he', hp', hr'⟩ w hw hargs
       exact ⟨r, ExecSp.run hr, hres, hint⟩) h
 
+/-! ## A step -/
+
+/-- A step kind whose accepted steps have, for each function of the output module, an input
+    function of its name that simulates it, in any context, for any calls. -/
+def StepSp (k : StepKind) : Prop :=
+  ∀ (syms : List String) (O : Option (List Summary)) (M : Module) (I : IdTab)
+    (fs : List FuncStep), M.wf syms = true → checkStep k syms O M I fs = true →
+    ∀ (E : SpEnv) (name : String) (f' : Func), (stepOut M fs).func? name = some f' →
+      ∃ f R, M.func? name = some f ∧ ∀ Cl' Cl, CallLift Cl' Cl → FuncSimSp E Cl' Cl f' f R
+
+/-- A step kind whose check of each function gives a simulation, with the other functions
+    simulated by themselves, is a `StepSp`. -/
+theorem StepSp.of_func {k : StepKind}
+    (h : ∀ (O : Option (List Summary)) (sig : Sigs) (syms : List String) (E : SpEnv) (f : Func)
+      (ids : Option (List (List Nat))) (s : FuncSnap) (F : Schemas.StepFacts),
+      f.wf sig syms = true → checkFunc k O f ids s F = true → s.func.name = f.name →
+      ∃ R, ∀ Cl' Cl, CallLift Cl' Cl → FuncSimSp E Cl' Cl s.func f R) :
+    StepSp k := by
+  intro syms O M I fs hM hc E name f' hf'
+  rw [stepOut, Module.update_func?] at hf'
+  cases hg : M.func? name with
+  | none => rw [hg] at hf'; cases hf'
+  | some g =>
+    rw [hg] at hf'
+    simp only [Option.map_some, Option.some.injEq] at hf'
+    have hgw := Module.wf_func hM hg
+    have hgn : g.name = name := by simpa using List.find?_some hg
+    rcases stepOut_func hc hg with hr | ⟨s, hs, hr, hsn, _, _, hck⟩
+    · rw [hr] at hf'
+      simp only [Option.getD_none] at hf'
+      subst hf'
+      exact ⟨g, _, rfl, fun Cl' Cl hcl => FuncSimSp.refl hcl (Func.wf_machine hgw)⟩
+    · rw [hr] at hf'
+      simp only [Option.getD_some] at hf'
+      subst hf'
+      obtain ⟨R, hR⟩ := h O _ syms E g _ s.out s.facts hgw hck hsn
+      exact ⟨g, R, rfl, hR⟩
+
+/-- The run of the output of an accepted step is matched, from a related world, by one of its
+    input module. -/
+theorem StepSp.lift {k : StepKind} (hk : StepSp k) {syms : List String}
+    {O : Option (List Summary)} {M : Module} {I : IdTab} {fs : List FuncStep}
+    (hM : M.wf syms = true) (hc : checkStep k syms O M I fs = true) {E : SpEnv} (hE : E.m = M)
+    {inh : List Nat} {name : String} {args : List Val} {w' : World}
+    {r' : Except (Exit World) (List Val × World)}
+    (h : ExecSp { E with m := stepOut M fs } inh name args w' r') :
+    ∀ w, WRel w' w → IntVals args →
+      ∃ r, ExecSp E inh name args w r ∧ SpResV Eq r' r ∧
+        ∀ vals w₁, r = .ok (vals, w₁) → IntVals vals :=
+  ExecSp.lift (fun name f' hf' => by
+    obtain ⟨f, R, hf, hF⟩ := hk syms O M I fs hM hc E name f' hf'
+    exact ⟨f, R, hE ▸ hf, hF⟩) h
+
 end Fe.Sonatina

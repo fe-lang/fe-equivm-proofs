@@ -342,6 +342,132 @@ theorem kc_stmts_sp (hwf : f.wf sig syms = true) (F : KFacts f f') {E : SpEnv} {
             rwa [List.take_append_drop] at this
       · cases hwin
 
+/-- Entering an output block of a reachable id against the input's. -/
+theorem enter_sim (hwf : f.wf sig syms = true) (F : KFacts f f') {b : Nat} {ob ib : Block}
+    (hobm : ob ∈ f'.blocks) (hib : f.block? b = some ib) (hph : ob.phis = ib.phis)
+    {env' env : Env} {prev : Option Nat} (hes : EnvSub env' env) (hds : DomSub f' env')
+    (hbi : BlockInv f (domTree f) (env, prev, b)) (hbp : BlockPure f (domTree f) (env, prev, b))
+    {I : ExecutionEnv} {w' w : World} {env₁' : Env}
+    (he' : (enter env' prev ob).exec I w' = some (.ok (env₁', w'))) :
+    ∃ e₁, (enter env prev ib).exec I w = some (.ok (e₁, w)) ∧ BMid f f' env₁' e₁ b 0 := by
+  rw [enter_eq] at he'
+  cases hen : enterOpt env' prev ob with
+  | none => rw [hen] at he'; simp [lift, stuck] at he'
+  | some e =>
+    rw [hen] at he'
+    simp only [lift, Fe.M.exec_pure, Option.some.injEq, Except.ok.injEq, Prod.mk.injEq,
+      and_true] at he'
+    subst he'
+    have hen' : enterOpt env' prev ib = some e := by
+      unfold enterOpt at hen ⊢; rw [← hph]; exact hen
+    obtain ⟨e₁, he₁, hes₁, hk⟩ := enterOpt_sub hes hen'
+    have hex : (enter env prev ib).exec I w = some (.ok (e₁, w)) := by
+      rw [enter_eq, he₁]; simp [lift, Fe.M.exec_pure]
+    refine ⟨e₁, hex, hes₁, fun k hk' => ?_, (point_zero hwf F.valid hbi hib) I w e₁ w hex,
+      (pureInv_enter hwf F.valid F.ssa hbi hbp hib) I w e₁ w hex, hbi.2.2.1⟩
+    rcases hk k hk' with h | h
+    · obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp h
+      rw [← hph] at hφ
+      exact defsOf_isSome (phi_def hobm hφ)
+    · exact hds k h
+
+/-- `BR` is a simulation of the input by the output of a `coalesce_copies` check. -/
+theorem kc_sim_sp (hwf : f.wf sig syms = true) (F : KFacts f f') {E : SpEnv} {Cl' Cl : CallRel}
+    (hcall : CallLift Cl' Cl) (hname : f'.name = f.name) : SimSp E Cl' Cl f' f (BR f f') := by
+  rintro ⟨env', prev', b⟩ ⟨env, prev, b₀⟩ hR inh w' w hw r' ⟨ob, env₁', hob, he', out, hbody', hterm'⟩
+  obtain ⟨hbb, hes, hds, hbi, hbp⟩ := hR
+  simp only [Prod.mk.injEq] at hbb
+  obtain ⟨rfl, rfl⟩ := hbb
+  simp only at hes hds hbi hbp hob he' ⊢
+  have hobm := List.mem_of_find?_eq_some hob
+  obtain ⟨ib, hib, _, hph, hterm, hbody⟩ := kc_block F hob hbi.2.2.1
+  obtain ⟨e₁, hex, hmid₀⟩ := enter_sim hwf F hobm hib hph hes hds hbi hbp he'
+  obtain ⟨out_in, hbody_in, hres⟩ := kc_stmts_sp hwf F hcall hib hobm (ib.body.length + 1)
+    ib.body ob.body 0 env₁' e₁ rfl (Nat.zero_le _) hbody (fun _ h => h) hmid₀ w' w hw out hbody'
+  have hbody_in : ExecSpBody E Cl f.name inh e₁ ib.body w out_in := by
+    rw [← hname]; exact hbody_in
+  rcases out with ex | ⟨e₂', w₂'⟩
+  · simp only at hterm'
+    subst hterm'
+    rcases hres with rfl | hres
+    · exact Or.inl (.bodyExit hib hex hbody_in)
+    · rcases out_in with ey | ⟨a, wa⟩
+      · exact Or.inr ⟨ey, .bodyExit hib hex hbody_in, hres⟩
+      · exact hres.elim
+  · simp only at hterm'
+    rcases hres with rfl | hres
+    · exact Or.inl (.bodyExit hib hex hbody_in)
+    rcases out_in with ey | ⟨e₂, w₂⟩
+    · exact hres.elim
+    obtain ⟨hmid, hw₂⟩ := hres
+    obtain ⟨hes₂, hds₂, hpi₂, hpu₂, hr₂⟩ := hmid
+    have hdef : ∀ op ∈ ib.term.args, ∃ v, intVal e₂ op = some v := fun op hop => by
+      obtain ⟨n, hn⟩ := term_defined hwf F.ssa hib hr₂ hpi₂ op hop
+      exact ⟨_, hn⟩
+    have happ : Approx (NextTgt (fun a b => a = e₂' ∧ b = e₂) fun d' d => d' = d)
+        (runTerm e₂' ib.term) (runTerm e₂ ib.term) :=
+      Approx.mono (approx_runTerm _ hes₂ ib.term ib.term (termRel_refl _) hdef) fun n' n h => by
+        cases n' <;> cases n <;> simp only [NextTgt] at h ⊢
+        · exact ⟨h.1, by simpa using h.2⟩
+        · exact h
+    rw [hterm] at hterm'
+    have ht := happ E.I w₂' w₂ hw₂
+    rw [hterm'] at ht
+    rcases r' with ex | ⟨n', w₁'⟩
+    · rcases hx : (runTerm e₂ ib.term).exec E.I w₂ with _ | (ey | ⟨n, w₃⟩)
+      · rw [hx] at ht; exact ht.elim
+      · rw [hx] at ht
+        exact Or.inr ⟨ey, .termExit hib hex hbody_in hx, ht⟩
+      · rw [hx] at ht; exact ht.elim
+    · rcases hx : (runTerm e₂ ib.term).exec E.I w₂ with _ | (ey | ⟨n, w₃⟩)
+      · rw [hx] at ht; exact ht.elim
+      · rw [hx] at ht; exact ht.elim
+      rw [hx] at ht
+      obtain ⟨hn, hw₃⟩ := ht
+      obtain ⟨rfl, hnok⟩ := runTerm_okQ e₂ ib.term E.I w₂ n w₃ hx
+      have hok := (returns_runTerm hpi₂.1.int ib.term) E.I _ _ _ hx
+      right
+      cases n' with
+      | goto e₃ d' =>
+        cases n with
+        | goto e₄ d =>
+          simp only [NextTgt] at hn
+          obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hn
+          obtain ⟨-, hd⟩ := hok
+          exact ⟨(e₄, some b, d'), w₃, fun out h => .goto hib hex hbody_in hx h,
+            ⟨rfl, hes₂, hds₂, blockInv_of_point F.valid hib hr₂ hpi₂ hd,
+              fun pblk hp => by rw [hib] at hp; cases hp; exact hpu₂⟩, hw₃⟩
+        | done v => exact hn.elim
+      | done v' =>
+        cases n with
+        | goto e₄ d => exact hn.elim
+        | done v =>
+          simp only [NextTgt] at hn
+          subst hn
+          exact ⟨w₃, .done hib hex hbody_in hx, hw₃, hok⟩
+
+/-- A function a `coalesce_copies` check accepts is simulated by the input. -/
+theorem kc_funcSim (hwf : f.wf sig syms = true) (F : KFacts f f') (E : SpEnv) :
+    f'.name = f.name → ∃ R, ∀ Cl' Cl, CallLift Cl' Cl → FuncSimSp E Cl' Cl f' f R :=
+  fun hname => ⟨BR f f', fun Cl' Cl hcall => ⟨F.params, kc_sim_sp hwf F hcall hname,
+    fun entry' he' => by
+      obtain ⟨e, he, hid⟩ := kc_head F he'
+      refine ⟨e, he, fun args hargs I w w₁ env hb => ?_⟩
+      have hbi := (entry_inv hwf F.valid he hargs) I w env w₁ hb
+      have hfold := (returns_bind {} f.params args) I w env w₁ hb
+      rw [hid]
+      refine ⟨rfl, EnvSub.refl _, fun k hk => ?_, hbi, trivial⟩
+      obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hk
+      rw [hfold.2] at hv
+      rcases fold_get_cases _ _ _ _ hv with ⟨x, hx, rfl, _⟩ | ⟨he₀, _⟩
+      · exact defsOf_isSome (param_def (F.params ▸ (List.of_mem_zip hx).1))
+      · simp at he₀⟩⟩
+
+theorem coalesceCopies_stepSp : StepSp .coalesceCopies :=
+  StepSp.of_func fun _ _ _ E f _ s _ hw h hname => by
+    simp only [Steps.checkFunc, Bool.and_eq_true] at h
+    exact kc_funcSim hw (checkCoalesce_facts h.2) E hname
+
 end coalesce
 
 end Fe.Sonatina
