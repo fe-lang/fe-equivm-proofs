@@ -47,9 +47,11 @@ def QRel (c : H.Ctx) (I : ExecutionEnv) (f : HFunc) (cx : Cx) (us : List Nat)
     (HLang c I).BState → (HLang c I).BState → Prop
   | (env', prev', id', st'), (env, prev, id, st) =>
     prev' = prev ∧ id' = id ∧ ∃ (w : InjW) (p : Nat) (pblk : HBlock), prev = some p ∧ InjW.le ρ w ∧
-      StRelW w st' st ∧ HidInv c.structs outBs outTys w st' ∧ BlockInv f c.structs env (some p) id ∧
-      f.block? p = some pblk ∧ EnvC f cx us w p pblk.body.length env' env ∧
-      List.Forall₂ (fun h b => env'[h]? = some (H.Val.ptr b 0)) cx.hid outBs
+      StRelW w st' st ∧ HidInv c.structs (rfBlocks cx outBs) outBs outTys w st' ∧
+      BlockInv f c.structs env (some p) id ∧ f.block? p = some pblk ∧
+      EnvC f cx us w p pblk.body.length env' env ∧
+      List.Forall₂ (fun h b => env'[h]? = some (H.Val.ptr b 0)) cx.hid outBs ∧
+      RAt c cx outBs w p pblk.body.length env' env st'
 
 /-- Where one block of the output goes, against the input's: to related states the input's reaches too,
     or out with related results. -/
@@ -68,11 +70,11 @@ variable {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)} {sigMap : L
     against the input's block: the body, then the terminator. -/
 theorem block_tail (hC : CallLeConv (kOf sigMap c I) C' C) (F : FnFacts c.structs sigMap f f' cx a zs us)
     (hPlans : ∀ g gp, sigMap.lookup g = some gp → PlanOk c.structs gp) {outBs : List Nat} {outTys : List Ty}
-    {ρ : InjW} {E : (HLang c I).FO → (HLang c I).FO → Prop}
+    (hnd : outBs.Nodup) {ρ : InjW} {E : (HLang c I).FO → (HLang c I).FO → Prop}
     (hEret : ∀ vs' vs st₁' st₁ w, InjW.le ρ w → StRelW w st₁' st₁ → RetRel c.structs cx.plan? outBs w st₁' vs' vs →
       E (.ret vs' st₁') (.ret vs st₁))
     (hEhalt : ∀ x, E (.halt x) (.halt x))
-    (hplanfacts : ∀ gp, cx.plan? = some gp → outTys = gp.outTys ∧ outBs.Nodup ∧
+    (hplanfacts : ∀ gp, cx.plan? = some gp → outTys = gp.outTys ∧
       outBs.length = gp.outTys.length ∧ PlanOk c.structs gp)
     {b : Nat} {bb ob : HBlock} (hbb : f.block? b = some bb) (hr : (f.dom.reach.find? b).isSome = true)
     {out₀ rest : List HStmt} {a₁ : Nat} {z₁ u₁ : List Nat}
@@ -83,7 +85,7 @@ theorem block_tail (hC : CallLeConv (kOf sigMap c I) C' C) (F : FnFacts c.struct
       ((∀ p ops, cx.plan? = some p → bb.term ≠ .base (.ret ops)) ∧ rest = [] ∧
         ob.term = bb.term.mapOps cx.rn))
     {env env₁ env₁' : HEnv} {prev : Option Nat} {st' st : H.State} {w : InjW}
-    (hρw : InjW.le ρ w) (hs : StRelW w st' st) (hhid : HidInv c.structs outBs outTys w st')
+    (hρw : InjW.le ρ w) (hs : StRelW w st' st) (hhid : HidInv c.structs (rfBlocks cx outBs) outBs outTys w st')
     (hE : EnvC f cx us w b 0 env₁' env₁) (hFA : FoldsAt c cx outBs w b 0 env₁' env₁ st' st)
     (hHE : List.Forall₂ (fun h b => env₁'[h]? = some (H.Val.ptr b 0)) cx.hid outBs)
     (hpi : PointInv f c.structs b 0 env₁) (hbi : BlockInv f c.structs env prev b)
@@ -97,35 +99,35 @@ theorem block_tail (hC : CallLeConv (kOf sigMap c I) C' C) (F : FnFacts c.struct
   have hP := F.hP
   subst hid
   rcases hrest with ⟨x, hbody', rfl⟩ | ⟨env₂', st₂', r', hbody', ht, rfl⟩
-  · rcases body_sim hC F hPlans hbb hr bb.body (k := 0) (kend := bb.body.length) (by simp) (by simp) hbody hz₁
-      hzsub hu₁ hs hhid hE hFA hpi hbody' with
-      ⟨x', hx, hex⟩ | ⟨x', hxx, hex⟩ | ⟨env₂'', env₂, st₂, st₂'', w₂, hle, hs₂, hhid₂, hE₂, hkeep, hex, hrest₂⟩
+  · rcases body_sim hC F hPlans hnd hbb hr bb.body (k := 0) (kend := bb.body.length) (by simp) (by simp) hbody hz₁
+      hzsub hu₁ hs hhid hE hFA hHE hpi hbody' with
+      ⟨x', hx, hex⟩ | ⟨x', hxx, hex⟩ | ⟨env₂'', env₂, st₂, st₂'', w₂, hle, hs₂, hhid₂, hE₂, hFA₂, hkeep, hex, hrest₂⟩
     · exact .inl ⟨x', hx, .done (.bodyHalt hbb he₁ hex)⟩
     · cases hxx
       exact .inr ⟨.halt x, .done (.bodyHalt hbb he₁ hex), hEhalt x⟩
     · exfalso
       rcases hterm with ⟨p, ops, hp, hbt, hret⟩ | ⟨-, hnil, -⟩
-      · obtain ⟨hot, hndBs, hlenBs, hplanOk⟩ := hplanfacts p hp
+      · obtain ⟨hot, hlenBs, hplanOk⟩ := hplanfacts p hp
         subst hot
         exact stores_nohalt F hplanOk hbb hr hbt hret hs₂ hhid₂ hE₂ htermNf
-          (forall₂_imp_mem hHE fun h hh b' hb' => by rw [hkeep h (Cx.keepIds_hid hh)]; exact hb') hndBs
+          (forall₂_imp_mem hHE fun h hh b' hb' => by rw [hkeep h (Cx.keepIds_hid hh)]; exact hb') hnd
           (body_inv hP hbb hex hpi) hrest₂
       · subst hnil
         have := ConvTests.execBodyO_nil.mp hrest₂
         cases this
-  · rcases body_sim hC F hPlans hbb hr bb.body (k := 0) (kend := bb.body.length) (by simp) (by simp) hbody hz₁
-      hzsub hu₁ hs hhid hE hFA hpi hbody' with
-      ⟨x', hx, hex⟩ | ⟨x', hxx, hex⟩ | ⟨env₂'', env₂, st₂, st₂'', w₂, hle, hs₂, hhid₂, hE₂, hkeep, hex, hrest₂⟩
+  · rcases body_sim hC F hPlans hnd hbb hr bb.body (k := 0) (kend := bb.body.length) (by simp) (by simp) hbody hz₁
+      hzsub hu₁ hs hhid hE hFA hHE hpi hbody' with
+      ⟨x', hx, hex⟩ | ⟨x', hxx, hex⟩ | ⟨env₂'', env₂, st₂, st₂'', w₂, hle, hs₂, hhid₂, hE₂, hFA₂, hkeep, hex, hrest₂⟩
     · exact .inl ⟨x', hx, .done (.bodyHalt hbb he₁ hex)⟩
     · cases hxx
     · have hpi₂ := body_inv hP hbb hex hpi
       have hHE₂ : List.Forall₂ (fun h b' => env₂''[h]? = some (H.Val.ptr b' 0)) cx.hid outBs :=
         forall₂_imp_mem hHE fun h hh b' hb' => by rw [hkeep h (Cx.keepIds_hid hh)]; exact hb'
       rcases hterm with ⟨p, ops, hp, hbt, hret⟩ | ⟨hne, hnil, hterm'⟩
-      · obtain ⟨hot, hndBs, hlenBs, hplanOk⟩ := hplanfacts p hp
+      · obtain ⟨hot, hlenBs, hplanOk⟩ := hplanfacts p hp
         subst hot
-        obtain ⟨vs, vs', st₁', hterm₁, rfl, hs₁, hRets⟩ := term_ret F hplanOk hbb hr hbt hret hs₂ hhid₂ hE₂ htermNf hHE₂
-          hndBs hlenBs hpi₂ hrest₂ ht
+        obtain ⟨vs, vs', st₁', hterm₁, rfl, hs₁, hRets⟩ := term_ret F hp hplanOk hbb hr hbt hret hs₂ hhid₂ hE₂
+          htermNf hFA₂ hex hHE₂ hnd hlenBs hpi₂ hrest₂ ht
         refine .inr ⟨.ret vs st₂, .done (.ret hbb he₁ hex hterm₁), ?_⟩
         exact hEret vs' vs st₁' st₂ w₂ (InjW.le_trans hρw hle) hs₁ (by simp only [RetRel, hp]; exact hRets)
       · subst hnil
@@ -145,7 +147,7 @@ theorem block_tail (hC : CallLeConv (kOf sigMap c I) C' C) (F : FnFacts c.struct
             have hin : OneBlock (HLang c I) C f (env, prev, bb.id, st) (.next (env₂, some bb.id, d', st₃)) :=
               .goto hbb he₁ hex hr₁
             exact .inr ⟨(env₂, some bb.id, d', st₃), ⟨rfl, rfl, w₂, bb.id, bb, rfl, InjW.le_trans hρw hle,
-              hs₂, hhid₂, oneBlock_inv hP hbi hin, hbb, hE₂, hHE₂⟩, fun o ho => .next hin ho⟩
+              hs₂, hhid₂, oneBlock_inv hP hbi hin, hbb, hE₂, hHE₂, hFA₂.2⟩, fun o ho => .next hin ho⟩
           | ret vs st₃ => exact htres.elim
           | halt x => exact htres.elim
         | ret vs' st₃' =>
@@ -236,11 +238,11 @@ theorem zs_nodup (F : FnFacts c.structs sigMap f f' cx a zs us) : zs.Nodup := by
 /-- A block of the output other than the entry's, from a state related to the input's. -/
 theorem sim_step (hC : CallLeConv (kOf sigMap c I) C' C) (F : FnFacts c.structs sigMap f f' cx a zs us)
     (hPlans : ∀ g gp, sigMap.lookup g = some gp → PlanOk c.structs gp) {outBs : List Nat} {outTys : List Ty}
-    {ρ : InjW} {E : (HLang c I).FO → (HLang c I).FO → Prop}
+    (hnd : outBs.Nodup) {ρ : InjW} {E : (HLang c I).FO → (HLang c I).FO → Prop}
     (hEret : ∀ vs' vs st₁' st₁ w, InjW.le ρ w → StRelW w st₁' st₁ → RetRel c.structs cx.plan? outBs w st₁' vs' vs →
       E (.ret vs' st₁') (.ret vs st₁))
     (hEhalt : ∀ x, E (.halt x) (.halt x))
-    (hplanfacts : ∀ gp, cx.plan? = some gp → outTys = gp.outTys ∧ outBs.Nodup ∧
+    (hplanfacts : ∀ gp, cx.plan? = some gp → outTys = gp.outTys ∧
       outBs.length = gp.outTys.length ∧ PlanOk c.structs gp)
     {e₀ e' : HBlock} {bs bs' : List HBlock} (hf : f.blocks = e₀ :: bs) (hf' : f'.blocks = e' :: bs')
     (hid₀ : e₀.id = e'.id) {z₂ u₂ : List Nat} (hrest : BlocksSpec cx false bs bs' z₂ u₂)
@@ -249,13 +251,13 @@ theorem sim_step (hC : CallLeConv (kOf sigMap c I) C' C) (F : FnFacts c.structs 
       (QRel c I f cx us outBs outTys ρ) E := by
   have hhead : f.blocks.head? = some e₀ := by rw [hf]; rfl
   rintro ⟨env', prev', id', st'⟩ ⟨env, prev, id, st⟩ n'
-    ⟨hprev, hid, w, p, pblk, hp, hρw, hs, hhid, hbi, hpb, hE, hHE⟩ h₁
+    ⟨hprev, hid, w, p, pblk, hp, hρw, hs, hhid, hbi, hpb, hE, hHE, hRA⟩ h₁
   subst hprev hid hp
   have hr := hbi.reach
   obtain ⟨ob, env₁', hob, he, hrest'⟩ := h₁.parts
+  obtain ⟨-, hedge, -⟩ := hbi.2.2
+  obtain ⟨pblk', hpblk, hsucc⟩ := edge_skel.mp hedge
   have hne : id' ≠ e'.id := by
-    obtain ⟨-, hedge, -⟩ := hbi.2.2
-    obtain ⟨pblk', hpblk, hsucc⟩ := edge_skel.mp hedge
     have := MemLeg.no_entry_edge F.hP hhead (List.mem_of_find?_eq_some hpblk) hsucc
     rwa [hid₀] at this
   obtain ⟨bb, z₁, u₁, hbb, hBS, hz, hu⟩ := aligned_block hf hf' hid₀ hrest hne hob
@@ -268,15 +270,15 @@ theorem sim_step (hC : CallLeConv (kOf sigMap c I) C' C) (F : FnFacts c.structs 
   obtain ⟨env₁, he₁, hE₁⟩ := EnvB.enter F hpb hbb hbi hE (F.hend hpb) hBS' he'
   have hmem : bb ∈ f.blocks := List.mem_of_find?_eq_some hbb
   have he₁' : (HLang c I).enter env (some p) bb = some env₁ := (enter_eq c I env (some p) bb).symm.trans he₁
+  have hkeep_hid : ∀ h ∈ cx.hid, env₁'[h]? = env'[h]? := fun h hh => by
+    rw [enter_keep he' h (fun hm => ?_)]
+    rw [hphis] at hm
+    obtain ⟨φ, hφ, hφd⟩ := List.mem_map.mp hm
+    obtain ⟨φ₀, hφ₀, rfl⟩ := List.mem_map.mp hφ
+    simp only [mapPhi] at hφd
+    exact F.hid_fresh h hh φ₀.ty (hφd ▸ decl_phi hmem hφ₀)
   have hHE₁ : List.Forall₂ (fun h b => env₁'[h]? = some (H.Val.ptr b 0)) cx.hid outBs :=
-    forall₂_imp_mem hHE fun h hh b hb => by
-      rw [enter_keep he' h (fun hm => ?_)]
-      · exact hb
-      · rw [hphis] at hm
-        obtain ⟨φ, hφ, hφd⟩ := List.mem_map.mp hm
-        obtain ⟨φ₀, hφ₀, rfl⟩ := List.mem_map.mp hφ
-        simp only [mapPhi] at hφd
-        exact F.hid_fresh h hh φ₀.ty (hφd ▸ decl_phi hmem hφ₀)
+    forall₂_imp_mem hHE fun h hh b hb => by rw [hkeep_hid h hh]; exact hb
   have hpi := point_zero F.hP hbi hbb he₁'
   have hid' : bb.id = id' := by simpa using List.find?_some hbb
   have hz₁' : z₁'.Sublist zs := by
@@ -290,8 +292,17 @@ theorem sim_step (hC : CallLeConv (kOf sigMap c I) C' C) (F : FnFacts c.structs 
     obtain rfl := Option.some.inj he
     rw [← hee, hid₀]
     exact hne
-  have := block_tail hC F hPlans hEret hEhalt hplanfacts hbb hr hbody hid' ((zs_nodup F).sublist hz₁')
-    (fun x hx => hz₁'.subset hx) hu₁ htermNf hterm hρw hs hhid hE₁ (FoldsAt.of_ne hne') hHE₁ hpi hbi he₁' hrest'
+  obtain rfl : pblk' = pblk := Option.some.inj (hpblk.symm.trans hpb)
+  have hRA₁ : RAt c cx outBs w id' 0 env₁' env₁ st' := RAt.step hRA (InjW.le_refl w)
+    (fun R hR hb => F.beforeR_edge hR hpb hsucc hb)
+    (fun R hR _ hpre => RPre.frame hpre rfl rfl (hkeep_hid R.h (F.rfoldH_mem hR)) (fun b' _ hm => ⟨rfl, hm⟩))
+    (fun R hR => enter_keep he₁ R.r (fun hm => by
+      obtain ⟨φ, hφ, hφr⟩ := List.mem_map.mp hm
+      exact (F.dst_ne (decl_phi hmem hφ) (hnone φ hφ) (R.r, R.h) (F.rfolds R hR).ren).1 hφr))
+    (fun R hR => hkeep_hid R.h (F.rfoldH_mem hR))
+  have := block_tail hC F hPlans hnd hEret hEhalt hplanfacts hbb hr hbody hid' ((zs_nodup F).sublist hz₁')
+    (fun x hx => hz₁'.subset hx) hu₁ htermNf hterm hρw hs hhid hE₁ ⟨fun hbe => absurd hbe hne', hRA₁⟩ hHE₁ hpi hbi
+    he₁' hrest'
   rcases this with h | h
   · exact .inl h
   · refine .inr ?_
@@ -317,16 +328,16 @@ theorem filterMap_loads (ls : List (Nat × Nat × Nat × Ty)) :
 /-- The entry block of the output, against the input's. -/
 theorem entry_tail (hC : CallLeConv (kOf sigMap c I) C' C) (F : FnFacts c.structs sigMap f f' cx a zs us)
     (hPlans : ∀ g gp, sigMap.lookup g = some gp → PlanOk c.structs gp) {outBs : List Nat} {outTys : List Ty}
-    {ρ : InjW} {E : (HLang c I).FO → (HLang c I).FO → Prop}
+    (hnd : outBs.Nodup) {ρ : InjW} {E : (HLang c I).FO → (HLang c I).FO → Prop}
     (hEret : ∀ vs' vs st₁' st₁ w, InjW.le ρ w → StRelW w st₁' st₁ → RetRel c.structs cx.plan? outBs w st₁' vs' vs →
       E (.ret vs' st₁') (.ret vs st₁))
     (hEhalt : ∀ x, E (.halt x) (.halt x))
-    (hplanfacts : ∀ gp, cx.plan? = some gp → outTys = gp.outTys ∧ outBs.Nodup ∧
+    (hplanfacts : ∀ gp, cx.plan? = some gp → outTys = gp.outTys ∧
       outBs.length = gp.outTys.length ∧ PlanOk c.structs gp)
     {e₀ e' : HBlock} {bs bs' : List HBlock} (hf : f.blocks = e₀ :: bs) (hf' : f'.blocks = e' :: bs')
     (hid₀ : e₀.id = e'.id) (hbl : BlocksSpec cx true (e₀ :: bs) (e' :: bs') zs us)
     {args : List H.Val} {env₀' : HEnv} {st' st : H.State} (hs : StRelW ρ st' st)
-    (hhid : HidInv c.structs outBs outTys ρ st')
+    (hhid : HidInv c.structs (rfBlocks cx outBs) outBs outTys ρ st')
     (hentry : ∀ {ls : List (Nat × Nat × Nat × Ty)},
       (∀ l ∈ ls, (l.1, l.2.1, l.2.2.1) ∈ cx.hints.loads ∧ (l.1, l.2.1, l.2.2.2) ∈ cx.byvals) →
       ls.map (fun l => (l.1, l.2.2.1)) = cx.hints.loads.map (fun x => (x.1, x.2.2)) →
@@ -388,11 +399,11 @@ theorem entry_tail (hC : CallLeConv (kOf sigMap c I) C' C) (F : FnFacts c.struct
   rcases hrest₁ with ⟨x, hbody', rfl⟩ | ⟨env₂', st₂', r', hbody', ht, rfl⟩
   · obtain ⟨env₁'', hexec, hE₁, hHE₁, hFA₁⟩ := hwin (by rw [← hpre_ls, ← hbody_eq]; exact hbody')
     rw [← hentryid] at hE₁ hFA₁
-    exact block_tail hC F hPlans hEret hEhalt hplanfacts hbb hr hbody rfl hzn (fun x hx => hzsub₁.subset hx)
+    exact block_tail hC F hPlans hnd hEret hEhalt hplanfacts hbb hr hbody rfl hzn (fun x hx => hzsub₁.subset hx)
       hu₁' htermNf hterm (InjW.le_refl ρ) hs hhid hE₁ hFA₁ hHE₁ hpi hbi he₁ (.inl ⟨x, hexec, rfl⟩)
   · obtain ⟨env₁'', hexec, hE₁, hHE₁, hFA₁⟩ := hwin (by rw [← hpre_ls, ← hbody_eq]; exact hbody')
     rw [← hentryid] at hE₁ hFA₁
-    exact block_tail hC F hPlans hEret hEhalt hplanfacts hbb hr hbody rfl hzn (fun x hx => hzsub₁.subset hx)
+    exact block_tail hC F hPlans hnd hEret hEhalt hplanfacts hbb hr hbody rfl hzn (fun x hx => hzsub₁.subset hx)
       hu₁' htermNf hterm (InjW.le_refl ρ) hs hhid hE₁ hFA₁ hHE₁ hpi hbi he₁ (.inr ⟨env₂', st₂', r', hexec, ht, rfl⟩)
 
 theorem blocksSpec_head {cx : Cx} {first : Bool} {bs : List HBlock} {e' : HBlock} {bs' : List HBlock}
@@ -403,14 +414,14 @@ theorem blocksSpec_head {cx : Cx} {first : Bool} {bs : List HBlock} {e' : HBlock
 /-- A call of the function, from the entry block on. -/
 theorem func_tail (hC : CallLeConv (kOf sigMap c I) C' C) (F : FnFacts c.structs sigMap f f' cx a zs us)
     (hPlans : ∀ g gp, sigMap.lookup g = some gp → PlanOk c.structs gp) {outBs : List Nat} {outTys : List Ty}
-    {ρ : InjW} {E : (HLang c I).FO → (HLang c I).FO → Prop}
+    (hnd : outBs.Nodup) {ρ : InjW} {E : (HLang c I).FO → (HLang c I).FO → Prop}
     (hEret : ∀ vs' vs st₁' st₁ w, InjW.le ρ w → StRelW w st₁' st₁ → RetRel c.structs cx.plan? outBs w st₁' vs' vs →
       E (.ret vs' st₁') (.ret vs st₁))
     (hEhalt : ∀ x, E (.halt x) (.halt x))
-    (hplanfacts : ∀ gp, cx.plan? = some gp → outTys = gp.outTys ∧ outBs.Nodup ∧
+    (hplanfacts : ∀ gp, cx.plan? = some gp → outTys = gp.outTys ∧
       outBs.length = gp.outTys.length ∧ PlanOk c.structs gp)
     {args : List H.Val} {env₀' : HEnv} {st' st : H.State} (hs : StRelW ρ st' st)
-    (hhid : HidInv c.structs outBs outTys ρ st') {e' : HBlock}
+    (hhid : HidInv c.structs (rfBlocks cx outBs) outBs outTys ρ st') {e' : HBlock}
     (he' : f'.blocks.head? = some e')
     (hentry : ∀ {ls : List (Nat × Nat × Nat × Ty)},
       (∀ l ∈ ls, (l.1, l.2.1, l.2.2.1) ∈ cx.hints.loads ∧ (l.1, l.2.1, l.2.2.2) ∈ cx.byvals) →
@@ -440,18 +451,18 @@ theorem func_tail (hC : CallLeConv (kOf sigMap c I) C' C) (F : FnFacts c.structs
   obtain ⟨z₁, u₁, z₂, u₂, hBS, hrest, hzeq, hueq⟩ := blocksSpec_cons_inv hbl
   have hid₀ : e₀.id = e'.id := hBS.id
   have hhead : f.blocks.head? = some e₀ := by rw [hf]; rfl
-  have hsim := sim_step hC F hPlans hEret hEhalt hplanfacts hf hf'b hid₀ hrest
+  have hsim := sim_step hC F hPlans hnd hEret hEhalt hplanfacts hf hf'b hid₀ hrest
     (by rw [hzeq]; exact List.sublist_append_right _ _) (by rw [hueq]; exact List.sublist_append_right _ _)
   cases hr' with
   | next h₁ hr₁ =>
-    obtain ⟨e_start, hp_in, hres⟩ := entry_tail hC F hPlans hEret hEhalt hplanfacts hf hf'b hid₀ hbl hs hhid
+    obtain ⟨e_start, hp_in, hres⟩ := entry_tail hC F hPlans hnd hEret hEhalt hplanfacts hf hf'b hid₀ hbl hs hhid
       hentry h₁
     rcases hres with ⟨x, hx, hexec⟩ | ⟨t, hQ, hfol⟩
     · exact ⟨.halt x, ⟨e₀, e_start, hhead, hp_in, hexec⟩, .inl ⟨x, rfl, hx⟩⟩
     · obtain ⟨o, ho, hor⟩ := hsim.run hr₁ t hQ
       exact ⟨o, ⟨e₀, e_start, hhead, hp_in, hfol o ho⟩, hor⟩
   | done h₁ =>
-    obtain ⟨e_start, hp_in, hres⟩ := entry_tail hC F hPlans hEret hEhalt hplanfacts hf hf'b hid₀ hbl hs hhid
+    obtain ⟨e_start, hp_in, hres⟩ := entry_tail hC F hPlans hnd hEret hEhalt hplanfacts hf hf'b hid₀ hbl hs hhid
       hentry h₁
     rcases hres with ⟨x, hx, hexec⟩ | ⟨o, ho, hE⟩
     · exact ⟨.halt x, ⟨e₀, e_start, hhead, hp_in, hexec⟩, .inl ⟨x, rfl, hx⟩⟩
@@ -471,7 +482,7 @@ theorem func_sim (F : FnFacts c.structs sigMap f f' cx a zs us)
     have hk : kOf sigMap c I f.name = Conv.id (Rel2.injW c c I) := by simp [kOf, hgp]
     rw [hk] at hpre ⊢
     obtain ⟨hv, hs⟩ := hpre
-    obtain ⟨o, hex, hor⟩ := func_tail hC F hPlans (outBs := []) (outTys := [])
+    obtain ⟨o, hex, hor⟩ := func_tail hC F hPlans List.nodup_nil (outBs := []) (outTys := [])
       (E := (Conv.id (Rel2.injW c c I)).post ρ ⟨args', st', args, st⟩) (ρ := ρ)
       (fun vs' vs st₁' st₁ w hle hs₁ hv₁ => ⟨w, hle, hs₁,
         (show List.Forall₂ (ValRel w.inj) vs' vs by simpa [RetRel, hsm, hgp] using hv₁)⟩)
@@ -483,19 +494,19 @@ theorem func_sim (F : FnFacts c.structs sigMap f f' cx a zs us)
     rw [hk] at hpre ⊢
     obtain ⟨hs, outBs, rest', byvalBs, hargs', hfresh, hA, hnd⟩ := hpre
     have hplanOk := hPlans f.name gp hgp
-    obtain ⟨o, hex, hor⟩ := func_tail hC F hPlans (outBs := outBs) (outTys := gp.outTys)
+    obtain ⟨o, hex, hor⟩ := func_tail hC F hPlans (List.nodup_append.mp hnd).1 (outBs := outBs) (outTys := gp.outTys)
       (E := (byvalConv c I gp).post ρ ⟨args', st', args, st⟩) (ρ := ρ)
       (fun vs' vs st₁' st₁ w hle hs₁ hv₁ => ⟨w, hle, hs₁, outBs, rest', hargs', hfresh.length_eq,
         by simpa [RetRel, hsm, hgp] using hv₁⟩)
       (fun x => rfl) (fun gp' hgp' => by
         rw [hsm, hgp] at hgp'
         cases hgp'
-        exact ⟨rfl, (List.nodup_append.mp hnd).1, hfresh.length_eq, hplanOk⟩) hs
-      ⟨forall₂_imp_mem hfresh fun b hb T hT => by obtain ⟨-, -, -, blk, h1, h2⟩ := hT; exact ⟨blk, h1, h2⟩,
-        fun b hb => by
+        exact ⟨rfl, hfresh.length_eq, hplanOk⟩) hs
+      ⟨forall₂_imp_mem hfresh fun b hb T hT => Or.inr (by obtain ⟨-, -, -, blk, h1, h2⟩ := hT; exact ⟨blk, h1, h2⟩),
+        fun b hb _ => by
           obtain ⟨T, hT⟩ := forall₂_mem_left hfresh b hb
           exact ⟨hT.2.1, hT.2.2.1⟩⟩ he''
-      (fun hmem hmap hz => entry_win F hgp hplanOk hargs' hfresh.length_eq hA hnd hp'' hmem hmap hz) hr'
+      (fun hmem hmap hz => entry_win F hgp hplanOk hargs' hfresh.length_eq hA hnd hfresh hp'' hmem hmap hz) hr'
     exact ⟨o, hex, hor⟩
 
 end sim

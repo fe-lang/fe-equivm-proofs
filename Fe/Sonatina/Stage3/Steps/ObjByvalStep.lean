@@ -26,34 +26,48 @@ theorem forall₂_mem_left {α β : Type} {R : α → β → Prop} :
 
 /-! ## The blocks of the hidden outputs -/
 
-/-- The blocks of the hidden outputs are fresh objects, unmapped and not frozen. -/
-structure HidInv (structs : List (String × List Ty)) (outBs : List Nat) (outTys : List Ty) (w : InjW)
-    (st' : H.State) : Prop where
-  fresh : List.Forall₂ (fun b T => ∃ blk, st'.blocks[b]? = some blk ∧ FreshBlk structs T blk) outBs outTys
-  unm : ∀ b ∈ outBs, w.inj.map b = none ∧ w.priv b = none
+/-- The blocks of the hidden outputs `pd` aside (a return fold's, which the root's allocation pairs), the blocks of the
+    hidden outputs are fresh objects, unmapped and not frozen. -/
+structure HidInv (structs : List (String × List Ty)) (pd : List Nat) (outBs : List Nat) (outTys : List Ty)
+    (w : InjW) (st' : H.State) : Prop where
+  fresh : List.Forall₂ (fun b T => b ∈ pd ∨ ∃ blk, st'.blocks[b]? = some blk ∧ FreshBlk structs T blk) outBs outTys
+  unm : ∀ b ∈ outBs, b ∉ pd → w.inj.map b = none ∧ w.priv b = none
 
-theorem HidInv.sizes {structs : List (String × List Ty)} {outBs : List Nat} {outTys : List Ty} {w : InjW}
-    {st' : H.State} (h : HidInv structs outBs outTys w st') :
-    ∀ b ∈ outBs, b < st'.blocks.size ∧ w.inj.map b = none ∧ w.priv b = none := by
+/-- The hidden outputs' blocks a call freezes. -/
+def storedBs (pd outBs : List Nat) : List Nat := outBs.filter fun b => decide (b ∉ pd)
+
+theorem mem_storedBs {pd outBs : List Nat} {b : Nat} : b ∈ storedBs pd outBs ↔ b ∈ outBs ∧ b ∉ pd := by
+  simp [storedBs]
+
+theorem HidInv.sizes {structs : List (String × List Ty)} {pd outBs : List Nat} {outTys : List Ty} {w : InjW}
+    {st' : H.State} (h : HidInv structs pd outBs outTys w st') :
+    ∀ b ∈ storedBs pd outBs, b < st'.blocks.size ∧ w.inj.map b = none ∧ w.priv b = none := by
   intro b hb
-  obtain ⟨T, blk, hblk, -⟩ := forall₂_mem_left h.fresh b hb
-  exact ⟨(Array.getElem?_eq_some_iff.mp hblk).1, (h.unm b hb).1, (h.unm b hb).2⟩
+  obtain ⟨hb, hnp⟩ := mem_storedBs.mp hb
+  obtain ⟨T, hT⟩ := forall₂_mem_left h.fresh b hb
+  rcases hT with hp | ⟨blk, hblk, -⟩
+  · exact absurd hp hnp
+  · exact ⟨(Array.getElem?_eq_some_iff.mp hblk).1, (h.unm b hb hnp).1, (h.unm b hb hnp).2⟩
 
-theorem HidInv.frame {structs : List (String × List Ty)} {outBs : List Nat} {outTys : List Ty} {w w₁ : InjW}
-    {st' st₁' : H.State} (h : HidInv structs outBs outTys w st') (hpr : w₁.priv = w.priv)
-    (hfr : ∀ b ∈ outBs, st₁'.blocks[b]? = st'.blocks[b]? ∧ w₁.inj.map b = none) :
-    HidInv structs outBs outTys w₁ st₁' where
+theorem HidInv.frame {structs : List (String × List Ty)} {pd outBs : List Nat} {outTys : List Ty} {w w₁ : InjW}
+    {st' st₁' : H.State} (h : HidInv structs pd outBs outTys w st') (hpr : w₁.priv = w.priv)
+    (hfr : ∀ b ∈ outBs, b ∉ pd → st₁'.blocks[b]? = st'.blocks[b]? ∧ w₁.inj.map b = none) :
+    HidInv structs pd outBs outTys w₁ st₁' where
   fresh := forall₂_imp_mem h.fresh fun b hb T hT => by
-    obtain ⟨blk, hblk, hF⟩ := hT
-    exact ⟨blk, by rw [(hfr b hb).1]; exact hblk, hF⟩
-  unm := fun b hb => ⟨(hfr b hb).2, by rw [hpr]; exact (h.unm b hb).2⟩
+    rcases hT with hp | ⟨blk, hblk, hF⟩
+    · exact Or.inl hp
+    · by_cases hp : b ∈ pd
+      · exact Or.inl hp
+      · exact Or.inr ⟨blk, by rw [(hfr b hb hp).1]; exact hblk, hF⟩
+  unm := fun b hb hp => ⟨(hfr b hb hp).2, by rw [hpr]; exact (h.unm b hb hp).2⟩
 
-theorem HidInv.frame_all {structs : List (String × List Ty)} {outBs : List Nat} {outTys : List Ty}
-    {w w₁ : InjW} {st' st₁' : H.State} (h : HidInv structs outBs outTys w st') (hpr : w₁.priv = w.priv)
+theorem HidInv.frame_all {structs : List (String × List Ty)} {pd outBs : List Nat} {outTys : List Ty}
+    {w w₁ : InjW} {st' st₁' : H.State} (h : HidInv structs pd outBs outTys w st') (hpr : w₁.priv = w.priv)
     (hfr : ∀ b', b' < st'.blocks.size → w.inj.map b' = none →
       st₁'.blocks[b']? = st'.blocks[b']? ∧ w₁.inj.map b' = none) :
-    HidInv structs outBs outTys w₁ st₁' :=
-  h.frame hpr fun b hb => hfr b (h.sizes b hb).1 (h.sizes b hb).2.1
+    HidInv structs pd outBs outTys w₁ st₁' :=
+  h.frame hpr fun b hb hp => hfr b (h.sizes b (mem_storedBs.mpr ⟨hb, hp⟩)).1
+    (h.sizes b (mem_storedBs.mpr ⟨hb, hp⟩)).2.1
 
 /-! ## Operands -/
 

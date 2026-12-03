@@ -18,6 +18,70 @@ def goneOf (cx : Cx) (us : List Nat) : List Nat := cx.ren.map (·.1) ++ cx.byval
 /-- The ids the pass adds: the hidden outputs, the by-value parameters' blocks and the windows' ids. -/
 def extraOf (cx : Cx) (zs : List Nat) : List Nat := cx.hid ++ cx.byvals.map (·.2.1) ++ zs
 
+/-- No call is made before the point `k` of block `b`: the statements of the entry block before it, or, when `b` is
+    entered from the entry block alone, the entry block's and `b`'s before it. -/
+def NoCallBefore (f : HFunc) (b k : Nat) : Prop :=
+  ∃ e, f.blocks.head? = some e ∧
+    ((b = e.id ∧ ∀ s ∈ e.body.take k, isCallStmt s = false) ∨
+     (b ≠ e.id ∧ (∀ s ∈ e.body, isCallStmt s = false) ∧ predsOf f b = [e.id] ∧
+       ∃ blk, f.block? b = some blk ∧ ∀ s ∈ blk.body.take k, isCallStmt s = false))
+
+theorem siteOk_nocall {f : HFunc} {b ia : Nat} (h : siteOk f b ia = true) : NoCallBefore f b ia := by
+  unfold siteOk at h
+  split at h
+  · rename_i e blk he hb
+    refine ⟨e, he, ?_⟩
+    split at h
+    · rename_i hbe
+      refine Or.inl ⟨by simpa using hbe, fun s hs => ?_⟩
+      have hid : b = e.id := by simpa using hbe
+      have hblk : blk = e := by
+        have h1 : f.block? e.id = some e := by
+          cases hh : f.blocks with
+          | nil => simp [hh] at he
+          | cons x xs =>
+            simp only [hh, List.head?_cons, Option.some.injEq] at he
+            subst he
+            simp [HFunc.block?, hh]
+        rw [hid] at hb
+        rw [h1] at hb
+        exact (Option.some.inj hb).symm
+      subst hblk
+      simpa using (List.any_eq_false.mp (by simpa using h)) s hs
+    · rename_i hbe
+      simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h
+      obtain ⟨⟨hpr, he1⟩, hb1⟩ := h
+      refine Or.inr ⟨by simpa using hbe, fun s hs => by simpa using (List.any_eq_false.mp he1) s hs, hpr,
+        blk, hb, fun s hs => by simpa using (List.any_eq_false.mp hb1) s hs⟩
+  · cases h
+
+theorem rfoldOk_facts {f : HFunc} {outs : List Ty} {hid : List Nat} {R : RFold} (h : rfoldOk f outs hid R = true) :
+    (∃ i : Nat, hid[i]? = some R.h ∧ outs[i]? = some R.T) ∧
+    (∃ blk, f.block? R.b = some blk ∧ blk.body[R.ia]? = some (allocStmt R.r R.T)) ∧ NoCallBefore f R.b R.ia := by
+  unfold rfoldOk at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨h1, h2⟩, h3⟩ := h
+  refine ⟨?_, ?_, siteOk_nocall h3⟩
+  · obtain ⟨⟨h', T'⟩, hm, hq⟩ := List.any_eq_true.mp h1
+    simp only [Bool.and_eq_true, beq_iff_eq] at hq
+    obtain ⟨rfl, rfl⟩ := hq
+    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hm
+    rw [List.getElem?_zip_eq_some] at hi
+    exact ⟨i, hi.1, hi.2⟩
+  · cases hb : f.block? R.b with
+    | none => rw [hb] at h2; cases h2
+    | some blk =>
+      rw [hb] at h2
+      exact ⟨blk, rfl, of_decide_eq_true h2⟩
+
+/-- What the checker says of a return fold: its root is the hidden output's alias, the hidden output is one of the
+    plan's with the root's type, the root is allocated at its site, and no call is made before the site. -/
+structure RFoldFacts (f : HFunc) (cx : Cx) (R : RFold) : Prop where
+  ren : (R.r, R.h) ∈ cx.ren
+  typed : ∃ (p : SigPlan) (i : Nat), cx.plan? = some p ∧ cx.hid[i]? = some R.h ∧ p.outTys[i]? = some R.T
+  site : ∃ blk, f.block? R.b = some blk ∧ blk.body[R.ia]? = some (allocStmt R.r R.T)
+  nocall : NoCallBefore f R.b R.ia
+
 /-- What the checker says of an entry fold of the entry block `e`: the allocation of its root at `ia` and the
     store of its parameter at `is`, no call before the store and no use of the root before it; the
     parameter is a by-value one and the root an alias of its block. -/
@@ -53,7 +117,7 @@ structure FnFacts (structs : List (String × List Ty)) (sigMap : List (String ×
   entryHead : ∃ e, f.blocks.head? = some e ∧ e.id = cx.entry
   folds : ∀ F ∈ cx.hints.folds, FoldFacts f cx F
   foldPos : (cx.hints.folds.map (·.is) ++ cx.hints.folds.map (·.ia)).Nodup
-  norfolds : cx.hints.rfolds = []
+  rfolds : ∀ R ∈ cx.hints.rfolds, RFoldFacts f cx R
 
 theorem not_bnot_all {α : Type} {l : List α} {g : α → Bool} (h : ¬(!l.all g) = true) :
     ∀ x ∈ l, g x = true := by simpa using h
@@ -75,7 +139,7 @@ structure ChkFacts (f f' : HFunc) (cx : Cx) (a : Nat) (zs us : List Nat) : Prop 
   foldsOk : ∀ F ∈ cx.hints.folds, foldOk f F = true
   foldBv : ∀ F ∈ cx.hints.folds, (F.p, F.q, F.T) ∈ cx.byvals
   foldPos : (cx.hints.folds.map (·.is) ++ cx.hints.folds.map (·.ia)).Nodup
-  norfolds : cx.hints.rfolds = []
+  rfoldsOk : ∀ R ∈ cx.hints.rfolds, rfoldOk f (match cx.plan? with | some p => p.outTys | none => []) cx.hid R = true
 
 /-- What the checker says of the shape of an entry fold. -/
 theorem foldOk_shape {f : HFunc} {F : Fold} (h : foldOk f F = true) :
@@ -109,25 +173,21 @@ theorem byvalsOk_folds {f : HFunc} {hints : Hints} {byvals : List (Nat × Nat ×
   exact hm
 
 theorem whyChecks_good {f f' : HFunc} {cx : Cx} {a : Nat} {zs us : List Nat}
-    (h : whyChecks f f' cx a zs us foldModes = .ok ()) : ChkFacts f f' cx a zs us := by
+    (h : whyChecks f f' cx a zs us = .ok ()) : ChkFacts f f' cx a zs us := by
   unfold whyChecks at h
   split at h
   · cases h
   rename_i hfind
-  have hall : ∀ c ∈ chkList f f' cx a zs us foldModes, c.1 = true := by
+  have hall : ∀ c ∈ chkList f f' cx a zs us, c.1 = true := by
     intro c hc
     have := List.find?_eq_none.mp hfind c hc
     simpa using this
   simp only [chkList, List.forall_mem_cons, List.not_mem_nil, IsEmpty.forall_iff, implies_true, and_true] at hall
-  obtain ⟨c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14⟩ := hall
-  have norf : cx.hints.rfolds = [] := by
-    have h2 : (cx.hints.rfolds.isEmpty || foldModes.2) = true := (Bool.and_eq_true _ _ |>.mp c14).2
-    have h3 : foldModes.2 = false := rfl
-    rw [h3, Bool.or_false] at h2
-    exact List.isEmpty_iff.mp h2
+  obtain ⟨c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13⟩ := hall
   simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at c5 c6
   refine ⟨by simpa using c13, c1, by simpa using c2, c5.1.2, c5.2, c6.1, ?_, ?_, ?_, ?_,
-    fun F hF => List.all_eq_true.mp c3 F hF, byvalsOk_folds c1, by simpa using c8, norf⟩
+    fun F hF => List.all_eq_true.mp c3 F hF, byvalsOk_folds c1, by simpa using c8,
+    fun R hR => List.all_eq_true.mp c4 R hR⟩
   · intro z hz
     simpa using List.all_eq_true.mp c6.2 z hz
   · intro p hp
@@ -170,7 +230,7 @@ theorem whyFn_good {structs : List (String × List Ty)} {sigMap : List (String �
     sigMap.lookup f.name, e₀.id, hid, byvals⟩, a, zs, us, ?_⟩
   refine ⟨by simpa using hn, hc.hP, ?hdr, rfl, hbl, hc.byvals, hc.paramsNd, hc.domNd, hc.imgNd, hc.extraNd,
     hc.extraFresh, hc.imgExtra, hc.callRenParams, hc.goneUsed, ⟨e₀, he₀, rfl⟩, fun F hF => ?fold, hc.foldPos,
-    hc.norfolds⟩
+    fun R hR => ?rfold⟩
   case fold =>
     obtain ⟨hlt, hsh⟩ := foldOk_shape (hc.foldsOk F hF)
     refine ⟨hlt, fun e he => (hsh e he).1, fun e he => (hsh e he).2.1, fun e he => (hsh e he).2.2.1,
@@ -178,6 +238,15 @@ theorem whyFn_good {structs : List (String × List Ty)} {sigMap : List (String �
     show (F.r, F.q) ∈ (infer sigMap byvals hid f f').ren
     simp only [Hints.ren, List.mem_append, List.mem_map]
     exact Or.inl (Or.inl (Or.inr ⟨F, hF, rfl⟩))
+  case rfold =>
+    obtain ⟨⟨i, hi1, hi2⟩, hs, hnc⟩ := rfoldOk_facts (hc.rfoldsOk R hR)
+    refine ⟨?_, ?_, hs, hnc⟩
+    · show (R.r, R.h) ∈ (infer sigMap byvals hid f f').ren
+      simp only [Hints.ren, List.mem_append, List.mem_map]
+      exact Or.inl (Or.inr ⟨R, hR, rfl⟩)
+    · cases hpl : sigMap.lookup f.name with
+      | none => simp [hpl] at hi2
+      | some p => exact ⟨p, i, rfl, hi1, by simpa [hpl] using hi2⟩
   show match sigMap.lookup f.name with
       | none => f'.params = f.params ∧ f'.rets = f.rets ∧ hid = [] ∧ byvals = []
       | some plan => f'.rets = plan.outRetTys ∧ paramsOk plan f.params f'.params = .ok (hid, byvals)
@@ -226,13 +295,16 @@ theorem keptWin_spec {cx : Cx} {s : HStmt} {out rest : List HStmt} {a : Nat} {z 
         · cases h
   · cases h
 
-theorem win_cases {cx : Cx} (hr : cx.hints.rfolds = []) {b k : Nat} {s : HStmt}
+theorem win_cases {cx : Cx} {b k : Nat} {s : HStmt}
     {out rest : List HStmt} {a : Nat} {z u : List Nat} (h : cx.win b k s out = .ok (rest, a, z, u)) :
     (∃ F ∈ cx.hints.folds, b = cx.entry ∧ k = F.ia ∧ s = allocStmt F.r F.T ∧ rest = out ∧ a = 0 ∧ z = [] ∧
         u = []) ∨
     (∃ F ∈ cx.hints.folds, b = cx.entry ∧ k = F.is ∧ s = storeStmt F.r F.T (.var F.p) ∧ rest = out ∧ a = 1 ∧
         z = [] ∧ u = []) ∨
+    (∃ R ∈ cx.hints.rfolds, b = R.b ∧ k = R.ia ∧ s = allocStmt R.r R.T ∧ rest = out ∧ a = 1 ∧ z = [] ∧ u = [] ∧
+        ∀ F ∈ cx.hints.folds, ¬(b = cx.entry ∧ (k = F.ia ∨ k = F.is))) ∨
     ((∀ F ∈ cx.hints.folds, ¬(b = cx.entry ∧ (k = F.ia ∨ k = F.is))) ∧
+      (∀ R ∈ cx.hints.rfolds, ¬(b = R.b ∧ k = R.ia)) ∧
       ((∃ g args gp hh, s.inst = .base (.call g args) ∧ cx.sigMap.lookup g = some gp ∧
           cx.callWin s g args gp hh out = .ok (rest, a, z, u)) ∨
         (cx.keptWin s out = .ok (rest, a, z, u) ∧ ∀ g args, s.inst = .base (.call g args) →
@@ -267,20 +339,37 @@ theorem win_cases {cx : Cx} (hr : cx.hints.rfolds = []) {b k : Nat} {s : HStmt}
       apply this
       simp only [Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true]
       exact ⟨hb, hk⟩
-    simp only [hr, List.find?_nil] at h
-    refine Or.inr (Or.inr ⟨hnf, ?_⟩)
     split at h
-    · rename_i g args hi
+    · rename_i R hfind
+      have hR := List.mem_of_find?_eq_some hfind
+      have hp := List.find?_some hfind
+      simp only [Bool.and_eq_true, beq_iff_eq] at hp
       split at h
-      · rename_i gp hl
+      · rename_i hs
+        simp only [Except.ok.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := h
+        exact Or.inr (Or.inr (Or.inl ⟨R, hR, hp.1, hp.2, of_decide_eq_true hs, rfl, rfl, rfl, rfl, hnf⟩))
+      · cases h
+    · rename_i hnoneR
+      have hnr : ∀ R ∈ cx.hints.rfolds, ¬(b = R.b ∧ k = R.ia) := by
+        intro R hR ⟨hb, hk⟩
+        have := List.find?_eq_none.mp hnoneR R hR
+        apply this
+        simp only [Bool.and_eq_true, beq_iff_eq]
+        exact ⟨hb, hk⟩
+      refine Or.inr (Or.inr (Or.inr ⟨hnf, hnr, ?_⟩))
+      split at h
+      · rename_i g args hi
         split at h
-        · rename_i b' k' hh hfind
-          exact Or.inl ⟨g, args, gp, hh, hi, hl, h⟩
-        · cases h
-      · rename_i hl
-        exact Or.inr ⟨h, fun g' args' hi' => by rw [hi] at hi'; cases hi'; exact hl⟩
-    · rename_i hne
-      exact Or.inr ⟨h, fun g args hi => absurd hi (hne g args)⟩
+        · rename_i gp hl
+          split at h
+          · rename_i b' k' hh hfind
+            exact Or.inl ⟨g, args, gp, hh, hi, hl, h⟩
+          · cases h
+        · rename_i hl
+          exact Or.inr ⟨h, fun g' args' hi' => by rw [hi] at hi'; cases hi'; exact hl⟩
+      · rename_i hne
+        exact Or.inr ⟨h, fun g args hi => absurd hi (hne g args)⟩
 
 theorem retWin_spec {cx : Cx} {p : SigPlan} {b : HBlock} {ops : List Operand} {rest : List HStmt} {t' : HTerm}
     (h : cx.retWin p b ops rest t' = .ok ()) :

@@ -57,7 +57,7 @@ def SecReport.ok (r : SecReport) : Bool :=
 def mentionsEnum (text : String) : Bool := (text.splitOn "enum").length > 1
 
 /-- The report on the section: every function of it is a pair. -/
-def reportSec (st : SecTexts) (modes : Bool × Bool := foldModes) : SecReport :=
+def reportSec (st : SecTexts) : SecReport :=
   match H.Parse.parseModule st.declsBefore, H.Parse.parseModule st.declsAfter with
   | .ok mb, .ok ma =>
     let structs := mb.structs
@@ -84,7 +84,7 @@ def reportSec (st : SecTexts) (modes : Bool × Bool := foldModes) : SecReport :=
         let r := if isCh then { r with changed := r.changed + 1 } else r
         match a, b with
         | .ok f, .ok f' =>
-          match whyPair structs sigMap f f' modes with
+          match whyPair structs sigMap f f' with
           | none =>
             if isCh then
               let r := { r with accepted := r.accepted + 1 }

@@ -25,7 +25,7 @@ def readMod (types : List String) (fns : String) : HModule :=
 def sec (types : List String) (fns : String) : HSection := ⟨readMod types fns, "main", []⟩
 
 def why (types : List String) (pre post : String) : Option String :=
-  whySec (sec types pre) (sec types post) (true, true)
+  whySec (sec types pre) (sec types post)
 
 def accepts (types : List String) (pre post : String) : Bool :=
   let w := why types pre post
@@ -414,6 +414,142 @@ func private %main() {
 
 #guard rejects "mkk" "a return fold is not of the shape the pass folds" pTypes preK postK
 
+/-! ## Review 85: recursion, an out-of-range index on a folded root -/
+
+-- 1.3: a function with a folded hidden output calls itself after the allocation of the root
+def preRecR : String := "
+func private %mkr(v0.i256) -> @P {
+    block0:
+        v1.objref<@P> = obj.alloc @P;
+        v2.objref<i256> = obj.proj v1 0.i256;
+        obj.store v2 v0;
+        v3.objref<i256> = obj.proj v1 1.i256;
+        obj.store v3 v0;
+        v5.@P = call %mkr v0;
+        v6.i256 = extract_value v5 0.i256;
+        obj.store v2 v6;
+        v4.@P = obj.load v1;
+        return v4;
+}
+
+func private %main() {
+    block0:
+        v1.@P = call %mkr 3.i256;
+        v2.i256 = extract_value v1 0.i256;
+        evm_stop;
+}
+"
+
+def postRecR : String := "
+func private %mkr(v10.objref<@P>, v0.i256) {
+    block0:
+        v2.objref<i256> = obj.proj v10 0.i256;
+        obj.store v2 v0;
+        v3.objref<i256> = obj.proj v10 1.i256;
+        obj.store v3 v0;
+        v11.objref<@P> = obj.alloc @P;
+        call %mkr v11 v0;
+        v15.@P = obj.load v11;
+        v6.i256 = extract_value v15 0.i256;
+        obj.store v2 v6;
+        v4.@P = obj.load v10;
+        return;
+}
+
+func private %main() {
+    block0:
+        v11.objref<@P> = obj.alloc @P;
+        call %mkr v11 3.i256;
+        v12.@P = obj.load v11;
+        v2.i256 = extract_value v12 0.i256;
+        evm_stop;
+}
+"
+
+#guard accepts pTypes preRecR postRecR
+
+-- 1.3: a function with an entry fold calls itself after the store of the parameter
+def preRecF : String := "
+func private %f(v0.@P) -> i256 {
+    block0:
+        v3.objref<@P> = obj.alloc @P;
+        obj.store v3 v0;
+        v8.i256 = add 1.i256 2.i256;
+        v6.@P = obj.load v3;
+        v7.i256 = call %f v6;
+        return v7;
+}
+
+func private %main() {
+    block0:
+        v0.@P = agg.make @P 1.i256 2.i256;
+        v1.i256 = call %f v0;
+        evm_stop;
+}
+"
+
+def postRecF : String := "
+func private %f(v20.objref<@P>) -> i256 {
+    block0:
+        v8.i256 = add 1.i256 2.i256;
+        v6.@P = obj.load v20;
+        v30.objref<@P> = obj.alloc @P;
+        obj.store v30 v6;
+        v37.i256 = call %f v30;
+        return v37;
+}
+
+func private %main() {
+    block0:
+        v0.@P = agg.make @P 1.i256 2.i256;
+        v30.objref<@P> = obj.alloc @P;
+        obj.store v30 v0;
+        v31.i256 = call %f v30;
+        evm_stop;
+}
+"
+
+#guard accepts pTypes preRecF postRecF
+
+-- 1.4: an `obj.index` out of range on the root of an entry fold: the index runs after the store, where the
+-- input's block and the output's have one address
+def preIdx : String := "
+func private %g(v0.[i256; 2]) -> i256 {
+    block0:
+        v1.objref<[i256; 2]> = obj.alloc [i256; 2];
+        obj.store v1 v0;
+        v2.objref<i256> = obj.index v1 5.i256;
+        v3.i256 = obj.load v2;
+        return v3;
+}
+
+func private %main() {
+    block0:
+        evm_stop;
+}
+"
+
+def postIdx : String := "
+func private %g(v20.objref<[i256; 2]>) -> i256 {
+    block0:
+        v2.objref<i256> = obj.index v20 5.i256;
+        v3.i256 = obj.load v2;
+        return v3;
+}
+
+func private %main() {
+    block0:
+        evm_stop;
+}
+"
+
+#guard accepts [] preIdx postIdx
+-- ... not before it
+#guard rejects "g" "an entry fold is not of the shape the pass folds" []
+  (replaceOnce preIdx "        obj.store v1 v0;\n        v2.objref<i256> = obj.index v1 5.i256;\n"
+    "        v2.objref<i256> = obj.index v1 5.i256;\n        obj.store v1 v0;\n")
+  postIdx
+
 /-! ## Unchanged functions, the entry, the types -/
 
 -- M7: a caller of a planned function that the pass left as it was
@@ -590,7 +726,7 @@ def fixtureDir : String := "Fe/Sonatina/Stage3/Place/Tests/"
       let mut f := 0
       let mut s := 0
       for st in secs do
-        let r := reportSec st (true, true)
+        let r := reportSec st
         unless r.ok do
           throw (IO.userError s!"{file} {st.name}: {r.declsErr} {r.planErr} {r.refused} {r.uRefused} {r.notRead}")
         c := c + r.accepted
@@ -605,7 +741,7 @@ def fixtureDir : String := "Fe/Sonatina/Stage3/Place/Tests/"
   match sectionsOf enum with
   | .error e => throw (IO.userError e)
   | .ok secs =>
-    let rs := secs.map (reportSec · (true, true))
+    let rs := secs.map reportSec
     unless rs.any (fun r => r.accepted == 2 && r.notRead.length == 3 && r.refused.isEmpty) do
       throw (IO.userError "Identity")
 
@@ -662,7 +798,7 @@ def mutants (text : String) : List String :=
           for t' in mutants t do
             if t' == t then continue
             let st' := { st with after := st.after.map fun (m, u) => if m == n then (m, t') else (m, u) }
-            let r := reportSec st' (true, true)
+            let r := reportSec st'
             count := count + 1
             if !(r.refused.any (·.1 == n)) && !(r.notRead.any (·.1 == n)) && r.planErr.isNone then
               throw (IO.userError s!"{file} {st.name} {n}: a mutant is accepted:\n{t'}")

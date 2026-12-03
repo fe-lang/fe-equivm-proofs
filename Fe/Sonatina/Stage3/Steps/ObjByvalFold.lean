@@ -44,6 +44,19 @@ theorem FnFacts.foldR_nd (F : FnFacts structs sigMap f f' cx a zs us) : (cx.hint
   have := (hsub.map Prod.fst).nodup h
   simpa [List.map_map, Function.comp_def] using this
 
+theorem FnFacts.foldr_ne_rfoldr (F : FnFacts structs sigMap f f' cx a zs us) {G : Fold} {R : RFold}
+    (hG : G ∈ cx.hints.folds) (hR : R ∈ cx.hints.rfolds) : G.r ≠ R.r := by
+  intro h
+  have hd := F.domNd
+  have hren : cx.ren = cx.hints.ren := by
+    rw [congrArg Cx.hints F.cxdef]
+    exact congrArg Cx.ren F.cxdef
+  rw [hren] at hd
+  simp only [Hints.ren, List.map_append, List.map_map, List.nodup_append] at hd
+  obtain ⟨⟨⟨-, -, h1⟩, -, h2⟩, -, h3⟩ := hd
+  exact h2 G.r (List.mem_append.mpr (Or.inr (List.mem_map.mpr ⟨G, hG, rfl⟩))) R.r
+    (List.mem_map.mpr ⟨R, hR, rfl⟩) h
+
 theorem FnFacts.foldIs_nd (F : FnFacts structs sigMap f f' cx a zs us) : (cx.hints.folds.map (·.is)).Nodup :=
   (List.nodup_append.mp F.foldPos).1
 
@@ -303,6 +316,143 @@ def FoldAlloc (c : H.Ctx) (F : Fold) (w : InjW) (env' env : HEnv) (st' st : H.St
     (∃ n, H.sizeOf c.structs sizeFuel F.T = some n ∧ blkr.size = n ∧ blkr.bytes.size = n) ∧
     blkr.addr = blkq.addr ∧ w.nR ≤ br ∧ (∀ x', w.inj.map x' ≠ some br)
 
+theorem ptr_inj {a b o : Nat} (h : H.Val.ptr a o = H.Val.ptr b o) : a = b := by injection h
+
+/-- The blocks, among `bs`, of the hidden outputs `hs` that a return fold names. -/
+def rfBlocksOf (rfh : List Nat) : List Nat → List Nat → List Nat
+  | h :: hs, b :: bs => if rfh.contains h then b :: rfBlocksOf rfh hs bs else rfBlocksOf rfh hs bs
+  | _, _ => []
+
+/-- The blocks of the hidden outputs the return folds name. -/
+def rfBlocks (cx : Cx) (outBs : List Nat) : List Nat := rfBlocksOf (cx.hints.rfolds.map (·.h)) cx.hid outBs
+
+theorem rfBlocksOf_sub (rfh : List Nat) : ∀ (hs bs : List Nat) {b : Nat}, b ∈ rfBlocksOf rfh hs bs → b ∈ bs
+  | h :: hs, b₀ :: bs, b, hb => by
+    simp only [rfBlocksOf] at hb
+    split at hb
+    · rcases List.mem_cons.mp hb with rfl | hb
+      · exact List.mem_cons_self ..
+      · exact List.mem_cons_of_mem _ (rfBlocksOf_sub rfh hs bs hb)
+    · exact List.mem_cons_of_mem _ (rfBlocksOf_sub rfh hs bs hb)
+  | [], _, _, hb => by simp [rfBlocksOf] at hb
+  | _ :: _, [], _, hb => by simp [rfBlocksOf] at hb
+
+theorem forall₂_exists_mem {α β : Type} {R : α → β → Prop} :
+    ∀ {l₁ : List α} {l₂ : List β}, List.Forall₂ R l₁ l₂ → ∀ a ∈ l₁, ∃ b ∈ l₂, R a b
+  | _, _, .nil, a, ha => by simp at ha
+  | _, _, .cons h hs, a, ha => by
+    rcases List.mem_cons.mp ha with rfl | ha
+    · exact ⟨_, List.mem_cons_self .., h⟩
+    · obtain ⟨b, hb, hr⟩ := forall₂_exists_mem hs a ha
+      exact ⟨b, List.mem_cons_of_mem _ hb, hr⟩
+
+/-- A hidden output's block is among the return folds' exactly when a return fold names the hidden output. -/
+theorem rfBlocksOf_iff {env' : HEnv} (rfh : List Nat) {hs bs : List Nat}
+    (hA : List.Forall₂ (fun h b => env'[h]? = some (.ptr b 0)) hs bs) :
+    bs.Nodup → ∀ h ∈ hs, ∀ b, env'[h]? = some (.ptr b 0) → (b ∈ rfBlocksOf rfh hs bs ↔ rfh.contains h = true) := by
+  induction hA with
+  | nil => intro _ h hh; simp at hh
+  | @cons h₀ b₀ hs₀ bs₀ hh₀ hrest ih =>
+    intro hnd h hh b hb
+    have hnd' := List.nodup_cons.mp hnd
+    by_cases hhh : h = h₀
+    · subst hhh
+      have hbb : b = b₀ := ptr_inj (Option.some.inj (hb.symm.trans hh₀))
+      subst hbb
+      simp only [rfBlocksOf]
+      split
+      · rename_i hc
+        exact ⟨fun _ => hc, fun _ => List.mem_cons_self ..⟩
+      · rename_i hc
+        simp only [hc]
+        constructor
+        · intro hm
+          exact absurd (rfBlocksOf_sub rfh hs₀ bs₀ hm) hnd'.1
+        · intro h; cases h
+    · have hh' : h ∈ hs₀ := by
+        rcases List.mem_cons.mp hh with h1 | h1
+        · exact absurd h1 hhh
+        · exact h1
+      obtain ⟨b', hb'm, hb'⟩ := forall₂_exists_mem hrest h hh'
+      have hbb : b = b' := ptr_inj (Option.some.inj (hb.symm.trans hb'))
+      subst hbb
+      have hne : b ≠ b₀ := fun e => hnd'.1 (e ▸ hb'm)
+      have := ih hnd'.2 h hh' b hb
+      simp only [rfBlocksOf]
+      split
+      · rw [List.mem_cons]
+        constructor
+        · rintro (h1 | h1)
+          · exact absurd h1 hne
+          · exact this.mp h1
+        · intro h1
+          exact Or.inr (this.mpr h1)
+      · exact this
+
+/-! ## What a return fold still has to do -/
+
+/-- The point `(b, k)` of the input is before the allocation of the return fold's root: the allocation's block up to
+    its statement, or, when that block is not the entry block, the entry block. -/
+def BeforeR (cx : Cx) (R : RFold) (b k : Nat) : Prop :=
+  (b = R.b ∧ k ≤ R.ia) ∨ (R.b ≠ cx.entry ∧ b = cx.entry)
+
+/-- Before the allocation of the root `R.r`: the output's block of the hidden output is a fresh object of the root's
+    type, unmapped and not frozen, above the watermark. -/
+def RPre (c : H.Ctx) (R : RFold) (outBs : List Nat) (w : InjW) (env' : HEnv) (st' : H.State) : Prop :=
+  ∃ (bh : Nat) (blkh : H.MemBlock), env'[R.h]? = some (.ptr bh 0) ∧ st'.blocks[bh]? = some blkh ∧
+    FreshBlk c.structs R.T blkh ∧ w.inj.map bh = none ∧ w.priv bh = none ∧ w.nL ≤ bh ∧ bh ∈ outBs ∧
+    (∀ n, H.sizeOf c.structs sizeFuel R.T = some n → 0 < n)
+
+/-- The return folds at the point `(b, k)`: before the root's allocation it is unbound and the hidden output's block
+    is as `RPre` says; once bound, the root is the input's block paired with the output's block of the hidden
+    output.  Two folds have two hidden outputs' blocks. -/
+def RAt (c : H.Ctx) (cx : Cx) (outBs : List Nat) (w : InjW) (b k : Nat) (env' env : HEnv)
+    (st' : H.State) : Prop :=
+  (∀ R ∈ cx.hints.rfolds, BeforeR cx R b k → env[R.r]? = none ∧ RPre c R outBs w env' st') ∧
+  (∀ R ∈ cx.hints.rfolds, ∀ v, env[R.r]? = some v →
+    ∃ bh br, v = .ptr br 0 ∧ env'[R.h]? = some (.ptr bh 0) ∧ w.inj.map bh = some br) ∧
+  (∀ R ∈ cx.hints.rfolds, ∀ R' ∈ cx.hints.rfolds, ∀ bh,
+    env'[R.h]? = some (.ptr bh 0) → env'[R'.h]? = some (.ptr bh 0) → R.h = R'.h)
+
+theorem BeforeR.pred {cx : Cx} {R : RFold} {b k : Nat} (h : BeforeR cx R b (k + 1)) : BeforeR cx R b k := by
+  rcases h with ⟨hb, hk⟩ | h
+  · exact Or.inl ⟨hb, by omega⟩
+  · exact Or.inr h
+
+/-- The output's block of a hidden output stays as it was, unmapped and not frozen, through a step that frames the
+    unmapped blocks. -/
+theorem RPre.frame {c : H.Ctx} {R : RFold} {outBs : List Nat} {w w₁ : InjW} {env' env₁' : HEnv}
+    {st' st₁' : H.State} (h : RPre c R outBs w env' st') (hpr : w₁.priv = w.priv) (hnL : w₁.nL = w.nL)
+    (hh : env₁'[R.h]? = env'[R.h]?)
+    (hout : ∀ b', b' < st'.blocks.size → w.inj.map b' = none →
+      st₁'.blocks[b']? = st'.blocks[b']? ∧ w₁.inj.map b' = none) :
+    RPre c R outBs w₁ env₁' st₁' := by
+  obtain ⟨bh, blkh, hq, hbl, hF, hum, hp, hnL', hbo, hpos⟩ := h
+  obtain ⟨hbl', hum'⟩ := hout bh (Array.getElem?_eq_some_iff.mp hbl).1 hum
+  exact ⟨bh, blkh, by rw [hh]; exact hq, by rw [hbl']; exact hbl, hF, hum', by rw [hpr]; exact hp,
+    by rw [hnL]; exact hnL', hbo, hpos⟩
+
+/-- A step that binds no return fold's root, leaves the hidden outputs' ids as they were and keeps the
+    return folds' pre-states: the return folds hold at the next point. -/
+theorem RAt.step {c : H.Ctx} {cx : Cx} {outBs : List Nat} {w w₁ : InjW} {b k b₁ k₁ : Nat}
+    {env' env₁' env env₁ : HEnv} {st' st₁' : H.State}
+    (hRA : RAt c cx outBs w b k env' env st') (hle : InjW.le w w₁)
+    (hbef : ∀ R ∈ cx.hints.rfolds, BeforeR cx R b₁ k₁ → BeforeR cx R b k)
+    (hpre : ∀ R ∈ cx.hints.rfolds, BeforeR cx R b₁ k₁ → RPre c R outBs w env' st' → RPre c R outBs w₁ env₁' st₁')
+    (hr : ∀ R ∈ cx.hints.rfolds, env₁[R.r]? = env[R.r]?)
+    (hh : ∀ R ∈ cx.hints.rfolds, env₁'[R.h]? = env'[R.h]?) :
+    RAt c cx outBs w₁ b₁ k₁ env₁' env₁ st₁' := by
+  obtain ⟨h1, h2, h3⟩ := hRA
+  refine ⟨fun R hR hb => ?_, fun R hR v hv => ?_, fun R hR R' hR' bh h1' h2' => ?_⟩
+  · obtain ⟨hn, hp⟩ := h1 R hR (hbef R hR hb)
+    exact ⟨by rw [hr R hR]; exact hn, hpre R hR hb hp⟩
+  · rw [hr R hR] at hv
+    obtain ⟨bh, br, rfl, hq, hm⟩ := h2 R hR v hv
+    exact ⟨bh, br, rfl, by rw [hh R hR]; exact hq, hle.inj _ _ hm⟩
+  · rw [hh R hR] at h1'
+    rw [hh R' hR'] at h2'
+    exact h3 R hR R' hR' bh h1' h2'
+
 /-- The blocks of two folds' by-value parameters are two. -/
 def QDistinct (cx : Cx) (env' : HEnv) : Prop :=
   ∀ F ∈ cx.hints.folds, ∀ F' ∈ cx.hints.folds, ∀ bq,
@@ -317,23 +467,20 @@ def BDistinct (cx : Cx) (k : Nat) (env : HEnv) : Prop :=
     still has its parameter's block (`FoldPre`), and from its allocation on the root (`FoldAlloc`). -/
 def FoldsAt (c : H.Ctx) (cx : Cx) (outBs : List Nat) (w : InjW) (b k : Nat) (env' env : HEnv)
     (st' st : H.State) : Prop :=
-  b = cx.entry → QDistinct cx env' ∧ BDistinct cx k env ∧ ∀ F ∈ cx.hints.folds,
+  (b = cx.entry → QDistinct cx env' ∧ BDistinct cx k env ∧ ∀ F ∈ cx.hints.folds,
     (k ≤ F.is → FoldPre c F outBs w env' env st') ∧
-    (F.ia < k → k ≤ F.is → FoldAlloc c F w env' env st' st)
-
-theorem FoldsAt.of_ne {c : H.Ctx} {cx : Cx} {outBs : List Nat} {w : InjW} {b k : Nat} {env' env : HEnv}
-    {st' st : H.State} (h : b ≠ cx.entry) : FoldsAt c cx outBs w b k env' env st' st :=
-  fun hb => absurd hb h
+    (F.ia < k → k ≤ F.is → FoldAlloc c F w env' env st' st)) ∧
+  RAt c cx outBs w b k env' env st'
 
 /-- After the last store of a fold, a point of the entry block has nothing pending: only the blocks of the
     output's parameters stay as they were. -/
 theorem FoldsAt.after {c : H.Ctx} {cx : Cx} {outBs : List Nat} {w w₁ : InjW} {b k : Nat}
     {env' env₁' env env₁ : HEnv} {st' st₁' st st₁ : H.State}
     (hFA : FoldsAt c cx outBs w b k env' env st' st) (hlast : ∀ G ∈ cx.hints.folds, G.is < k)
-    (hq : ∀ G ∈ cx.hints.folds, env₁'[G.q]? = env'[G.q]?) :
+    (hq : ∀ G ∈ cx.hints.folds, env₁'[G.q]? = env'[G.q]?) (hRA : RAt c cx outBs w₁ b (k + 1) env₁' env₁ st₁') :
     FoldsAt c cx outBs w₁ b (k + 1) env₁' env₁ st₁' st₁ := by
-  intro hbe
-  obtain ⟨hQ, -⟩ := hFA hbe
+  refine ⟨fun hbe => ?_, hRA⟩
+  obtain ⟨hQ, -⟩ := hFA.1 hbe
   refine ⟨fun G hG G' hG' bq h1 h2 => hQ G hG G' hG' bq (by rw [← hq G hG]; exact h1)
     (by rw [← hq G' hG']; exact h2), fun G hG G' hG' _ _ h => absurd h (by have := hlast G hG; omega),
     fun G hG => ⟨fun h => ?_, fun _ h => ?_⟩⟩
@@ -408,10 +555,13 @@ theorem FoldsAt.keep {outBs : List Nat} {w w₁ : InjW}
     (hin : ∀ b, b < st.blocks.size → (∀ x', w.inj.map x' ≠ some b) →
       st₁.blocks[b]? = st.blocks[b]? ∧ ∀ x', w₁.inj.map x' ≠ some b)
     (hq : ∀ G ∈ cx.hints.folds, env₁'[G.q]? = env'[G.q]?)
-    (hdn : ∀ G ∈ cx.hints.folds, env₁[G.p]? = env[G.p]? ∧ env₁[G.r]? = env[G.r]?) :
+    (hdn : ∀ G ∈ cx.hints.folds, env₁[G.p]? = env[G.p]? ∧ env₁[G.r]? = env[G.r]?)
+    (hrr : ∀ R ∈ cx.hints.rfolds, env₁[R.r]? = env[R.r]?)
+    (hrh : ∀ R ∈ cx.hints.rfolds, env₁'[R.h]? = env'[R.h]?) :
     FoldsAt c cx outBs w₁ b (k + 1) env₁' env₁ st₁' st₁ := by
-  intro hbe
-  obtain ⟨hQ, hB, hF⟩ := hFA hbe
+  refine ⟨fun hbe => ?_, hFA.2.step hle (fun R hR hb => hb.pred)
+    (fun R hR hb hp => RPre.frame hp hpr hnL (hrh R hR) hout) hrr hrh⟩
+  obtain ⟨hQ, hB, hF⟩ := hFA.1 hbe
   refine ⟨fun G hG G' hG' bq h1 h2 => hQ G hG G' hG' bq (by rw [← hq G hG]; exact h1)
     (by rw [← hq G' hG']; exact h2), ?_, fun G hG => ?_⟩
   · intro G hG G' hG' hne hia hle1 hia' hle1' br br' h1 h2
@@ -441,8 +591,6 @@ theorem FoldsAt.keep {outBs : List Nat} {w w₁ : InjW}
       exact ⟨bq', blkq', br, blkr, by rw [hq G hG]; exact hq', by rw [hbl]; exact hbq',
         by rw [(hdn G hG).2]; exact hr, by rw [hbl']; exact hbr, hshape, haddr, by rw [hnR]; exact hnR', hunr'⟩
 
-theorem ptr_inj {a b o : Nat} (h : H.Val.ptr a o = H.Val.ptr b o) : a = b := by injection h
-
 /-- The window of an entry fold's allocation: the input allocates its root, the output does nothing. -/
 theorem win_falloc (F : FnFacts c.structs sigMap f f' cx a zs us) {outBs : List Nat} {w : InjW} {b k : Nat}
     {blk : HBlock} {env' env : HEnv} {st' st : H.State} {G : Fold} {s : HStmt}
@@ -454,13 +602,16 @@ theorem win_falloc (F : FnFacts c.structs sigMap f f' cx a zs us) {outBs : List 
         some (env.insert G.r (.ptr st.blocks.size 0)) ∧
       StRelW w st' st₁ ∧
       FoldsAt c cx outBs w b (k + 1) env' (env.insert G.r (.ptr st.blocks.size 0)) st' st₁ := by
-  obtain ⟨hQ, hB, hF⟩ := hFA hbe
+  obtain ⟨hQ, hB, hF⟩ := hFA.1 hbe
   have hlt := (F.folds G hG).lt
   obtain ⟨hpre, -⟩ := hF G hG
   obtain ⟨bq, blkq, a₀, hqv, hbq, hH, hp, hnL, hunm, hpriv, hnout, hpos⟩ := hpre (by omega)
   have hH' := hH
   obtain ⟨n, a', hn, hht, hsz, hbs, hkd, hA, hfit, hv, hcells⟩ := hH
   obtain ⟨hs₁, hnR, hrng⟩ := hs₀.allocObj_right n blkq.addr (List.replicate n 0)
+  have hRA' : RAt c cx outBs w b (k + 1) env' (env.insert G.r (.ptr st.blocks.size 0)) st' :=
+    hFA.2.step (InjW.le_refl w) (fun R hR hb => hb.pred) (fun R hR hb hp => hp)
+      (fun R hR => by rw [insert_get, if_neg (F.foldr_ne_rfoldr hG hR)]) (fun R hR => rfl)
   have hdp : ∀ G' ∈ cx.hints.folds, (env.insert G.r (.ptr st.blocks.size 0))[G'.p]? = env[G'.p]? := by
     intro G' hG'
     obtain ⟨ty, hty⟩ := F.fold_param G' hG'
@@ -478,7 +629,7 @@ theorem win_falloc (F : FnFacts c.structs sigMap f f' cx a zs us) {outBs : List 
     have := bindVals_of_fitsEach (structs := c.structs) (env := env) (ds := [(G.r, Ty.objRef G.T)])
       (vs := [H.Val.ptr st.blocks.size 0]) rfl (by simp [H.Val.fitsEach, H.Val.fitsIn])
     simpa [allocStmt] using this
-  · intro hbe'
+  · refine ⟨fun hbe' => ?_, hRA'⟩
     refine ⟨hQ, ?_, fun G' hG' => ?_⟩
     · intro G₁ hG₁ G₂ hG₂ hne hia₁ hle₁ hia₂ hle₂ br₁ br₂ h₁ h₂
       by_cases e₁ : G₁ = G
@@ -528,16 +679,16 @@ theorem win_falloc (F : FnFacts c.structs sigMap f f' cx a zs us) {outBs : List 
 
 /-- The window of an entry fold's store: the input stores the argument in its root and the root is paired with the
     output's block of the parameter. -/
-theorem win_fstore (F : FnFacts c.structs sigMap f f' cx a zs us) {outBs : List Nat} {outTys : List Ty}
+theorem win_fstore (F : FnFacts c.structs sigMap f f' cx a zs us) {pd outBs : List Nat} {outTys : List Ty}
     {w : InjW} {b k : Nat} {env' env : HEnv} {st' st : H.State} {G : Fold} {s : HStmt}
     (hG : G ∈ cx.hints.folds) (hbe : b = cx.entry) (hk : k = G.is) (hs : s = storeStmt G.r G.T (.var G.p))
-    (hs₀ : StRelW w st' st) (hid : HidInv c.structs outBs outTys w st')
+    (hs₀ : StRelW w st' st) (hid : HidInv c.structs pd outBs outTys w st')
     (hFA : FoldsAt c cx outBs w b k env' env st' st) :
     ∃ (st₁ : H.State) (w₁ : InjW) (bq br : Nat), HStep c I env st s (.ok [] st₁) ∧ InjW.le w w₁ ∧
       w₁.priv = w.priv ∧ w₁.nL = w.nL ∧ w₁.nR = w.nR ∧ StRelW w₁ st' st₁ ∧
-      HidInv c.structs outBs outTys w₁ st' ∧ env'[G.q]? = some (.ptr bq 0) ∧ env[G.r]? = some (.ptr br 0) ∧
+      HidInv c.structs pd outBs outTys w₁ st' ∧ env'[G.q]? = some (.ptr bq 0) ∧ env[G.r]? = some (.ptr br 0) ∧
       w₁.inj.map bq = some br ∧ FoldsAt c cx outBs w₁ b (k + 1) env' env st' st₁ := by
-  obtain ⟨hQ, hB, hF⟩ := hFA hbe
+  obtain ⟨hQ, hB, hF⟩ := hFA.1 hbe
   have hlt := (F.folds G hG).lt
   obtain ⟨hPre, hAl⟩ := hF G hG
   obtain ⟨bq, blkq, a₀, hqv, hbq, hH, hp, hnL, hunm, hpriv, hnout, hpos⟩ := hPre (by omega)
@@ -568,10 +719,15 @@ theorem win_fstore (F : FnFacts c.structs sigMap f f' cx a zs us) {outBs : List 
     have := List.inj_on_of_nodup_map F.imgNd (F.folds G' hG').ren (F.folds G hG).ren hqq
     exact hne (List.inj_on_of_nodup_map F.foldR_nd hG' hG (by simpa using congrArg Prod.fst this))
   refine ⟨_, w₁, bq, br, hstep, hle, hpr, hnL₁, hnR₁, hs₂, ?_, hqv, hr, hmap, ?_⟩
-  · exact { fresh := hid.fresh, unm := fun b' hb' => ⟨by
-              rw [hother b' (fun h => hnout (h ▸ hb'))]; exact (hid.unm b' hb').1,
-            by rw [hpr]; exact (hid.unm b' hb').2⟩ }
-  · intro hbe'
+  · exact { fresh := hid.fresh, unm := fun b' hb' hp => ⟨by
+              rw [hother b' (fun h => hnout (h ▸ hb'))]; exact (hid.unm b' hb' hp).1,
+            by rw [hpr]; exact (hid.unm b' hb' hp).2⟩ }
+  · refine ⟨fun hbe' => ?_, hFA.2.step hle (fun R hR hb => hb.pred) (fun R hR hb hp => ?_)
+      (fun R hR => rfl) (fun R hR => rfl)⟩
+    swap
+    · obtain ⟨bh, blkh, hq, hbl, hF, hum, hp', hnL', hbo, hpos⟩ := hp
+      exact ⟨bh, blkh, hq, hbl, hF, by rw [hother bh (fun e => hnout (e ▸ hbo))]; exact hum,
+        by rw [hpr]; exact hp', by rw [hnL₁]; exact hnL', hbo, hpos⟩
     refine ⟨hQ, ?_, fun G' hG' => ?_⟩
     · intro G₁ hG₁ G₂ hG₂ hne hia₁ hle₁ hia₂ hle₂ br₁ br₂ h₁ h₂
       have e₁ : G₁ ≠ G := fun h => by subst h; omega

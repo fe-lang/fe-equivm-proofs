@@ -154,6 +154,27 @@ theorem EnvB.insertIn {w : InjW} {b k : Nat} {env' env : HEnv} (h : EnvB f gone 
     · rw [if_neg hdx'] at hu
       exact h.e2 p hp hg u hu
 
+/-- The input binds an alias's input to a value the output's alias already has, related. -/
+theorem EnvB.bindAlias {w : InjW} {b k : Nat} {env' env : HEnv} (h : EnvB f gone ren act entry w b k env' env)
+    (hnd : (ren.map (·.1)).Nodup) {p : Nat × Nat} (hp : p ∈ ren) (hpg : p.1 ∈ gone) {v' v : H.Val}
+    (hv : ValRel w.inj v' v) (henv' : env'[p.2]? = some v') :
+    EnvB f gone ren act entry w b k env' (env.insert p.1 v) where
+  e1 := fun x u hdx hx hu => by
+    rw [insert_get] at hu
+    by_cases hdx' : p.1 = x
+    · exact absurd (hdx' ▸ hpg) hx
+    · rw [if_neg hdx'] at hu
+      exact h.e1 x u hdx hx hu
+  e2 := fun q hq hg u hu => by
+    rw [insert_get] at hu
+    by_cases hdx' : p.1 = q.1
+    · rw [if_pos hdx'] at hu
+      obtain rfl := Option.some.inj hu
+      obtain rfl : p = q := List.inj_on_of_nodup_map hnd hp hq hdx'
+      exact ⟨v', henv', hv⟩
+    · rw [if_neg hdx'] at hu
+      exact h.e2 q hq hg u hu
+
 /-- Both runs bind the same id to related values, an id no alias names. -/
 theorem EnvB.insert {w : InjW} {b k : Nat} {env' env : HEnv} (hE : EnvB f gone ren act entry w b k env' env)
     {d : Nat} {v' v : H.Val} (hv : ValRel w.inj v' v) (hd : ∀ p ∈ ren, d ≠ p.1 ∧ d ≠ p.2) :

@@ -665,13 +665,9 @@ def rfoldOk (f : HFunc) (outs : List Ty) (hid : List Nat) (R : RFold) : Bool :=
       | none => false) &&
     siteOk f R.b R.ia
 
-/-- The fold modes the soundness proof covers: the entry copy-root fold (`.1`) and the return-root fold (`.2`).
-    A pair that uses a mode that is not covered is refused (a mode is switched on with its proof). -/
-def foldModes : Bool × Bool := (true, false)
-
 /-- The checks of a pair once its blocks have been walked, with what each says when it fails: the aliases,
     the new and the removed ids, the folds. -/
-def chkList (f f' : HFunc) (cx : Cx) (a : Nat) (zs us : List Nat) (modes : Bool × Bool) : List (Bool × String) :=
+def chkList (f f' : HFunc) (cx : Cx) (a : Nat) (zs us : List Nat) : List (Bool × String) :=
   let hints := cx.hints
   let extra := cx.hid ++ cx.byvals.map (·.2.1) ++ zs
   let gone := cx.ren.map (·.1) ++ cx.byvals.map (·.1) ++ us
@@ -690,19 +686,18 @@ def chkList (f f' : HFunc) (cx : Cx) (a : Nat) (zs us : List Nat) (modes : Bool 
     "the input names a value the pass removed and did not replace"),
    ((opIds f').all fun x => !gone.contains x, "the output names a value the pass removed"),
    ((defIds f').all fun x => !gone.contains x, "the output defines a value the pass removed"),
-   (hPre f, "the input is not in strict SSA form"),
-   ((hints.folds.isEmpty || modes.1) && (hints.rfolds.isEmpty || modes.2), "a fold the proof does not cover yet")]
+   (hPre f, "the input is not in strict SSA form")]
 
 /-- What is checked of a pair once its blocks have been walked: the first check of `chkList` that fails. -/
-def whyChecks (f f' : HFunc) (cx : Cx) (a : Nat) (zs us : List Nat) (modes : Bool × Bool) : Except String Unit :=
-  match (chkList f f' cx a zs us modes).find? (·.1 == false) with
+def whyChecks (f f' : HFunc) (cx : Cx) (a : Nat) (zs us : List Nat) : Except String Unit :=
+  match (chkList f f' cx a zs us).find? (·.1 == false) with
   | some c => .error c.2
   | none => .ok ()
 
 /-- A pair once its header (the hidden outputs' ids, the by-value parameters) is read: the hints, the walk of
     the blocks and the checks after it. -/
 def whyBody (structs : List (String × List Ty)) (sigMap : List (String × SigPlan)) (f f' : HFunc)
-    (hid : List Nat) (byvals : List (Nat × Nat × Ty)) (modes : Bool × Bool) : Except String Unit :=
+    (hid : List Nat) (byvals : List (Nat × Nat × Ty)) : Except String Unit :=
   match f.blocks.head? with
   | none => .error "a function without blocks"
   | some e =>
@@ -710,12 +705,12 @@ def whyBody (structs : List (String × List Ty)) (sigMap : List (String × SigPl
     let cx : Cx := ⟨structs, sigMap, hints, hints.ren, opIds f, sigMap.lookup f.name, e.id, hid, byvals⟩
     match cx.blocks true f.blocks f'.blocks with
     | .error err => .error err
-    | .ok (a, zs, us) => whyChecks f f' cx a zs us modes
+    | .ok (a, zs, us) => whyChecks f f' cx a zs us
 
 /-- Why the pair `(f, f')` is not the pass's rewrite of `f`: `structs` is the section's table and `sigMap`
     the plans of its functions. -/
-def whyFn (structs : List (String × List Ty)) (sigMap : List (String × SigPlan)) (f f' : HFunc)
-    (modes : Bool × Bool := foldModes) : Except String Unit :=
+def whyFn (structs : List (String × List Ty)) (sigMap : List (String × SigPlan)) (f f' : HFunc) :
+    Except String Unit :=
   if f'.name != f.name then .error "function name"
   else
     let hdr : Except String (List Nat × List (Nat × Nat × Ty)) :=
@@ -726,7 +721,7 @@ def whyFn (structs : List (String × List Ty)) (sigMap : List (String × SigPlan
         else paramsOk plan f.params f'.params
     match hdr with
     | .error e => .error e
-    | .ok (hid, byvals) => whyBody structs sigMap f f' hid byvals modes
+    | .ok (hid, byvals) => whyBody structs sigMap f f' hid byvals
 
 /-- Whether `f` mentions a function of `G` other than as the callee of a call (its address). -/
 def refsFunc := ExpandAbi.refsFunc
@@ -746,8 +741,8 @@ def whyHead (S S' : HSection) : Option String :=
 
 /-- Why the pair is not the pass's rewrite: an unchanged function has no plan, calls and names no function
     with one; a changed one is checked. -/
-def whyPair (structs : List (String × List Ty)) (sigMap : List (String × SigPlan)) (f f' : HFunc)
-    (modes : Bool × Bool := foldModes) : Option String :=
+def whyPair (structs : List (String × List Ty)) (sigMap : List (String × SigPlan)) (f f' : HFunc) :
+    Option String :=
   if decide (f' = f) then
     if (sigMap.lookup f.name).isSome then some "an unchanged function whose signature changes"
     else if ExpandAbi.callsFunc (fun g => (sigMap.lookup g).isSome) f then
@@ -757,12 +752,12 @@ def whyPair (structs : List (String × List Ty)) (sigMap : List (String × SigPl
     else none
   else if ExpandAbi.refsFunc (fun g => (sigMap.lookup g).isSome) f then
     some "a function takes the address of a planned one"
-  else match whyFn structs sigMap f f' modes with
+  else match whyFn structs sigMap f f' with
     | .error e => some e
     | .ok () => none
 
 /-- Why `S'` is not the pass's rewrite of `S`: the head, the plans, and every pair accepted. -/
-def whySec (S S' : HSection) (modes : Bool × Bool := foldModes) : Option String :=
+def whySec (S S' : HSection) : Option String :=
   match whyHead S S' with
   | some e => some e
   | none =>
@@ -772,7 +767,7 @@ def whySec (S S' : HSection) (modes : Bool × Bool := foldModes) : Option String
     | .ok sigMap =>
       if (sigMap.lookup S.entry).isSome then some "the entry's signature changes"
       else ps.findSome? fun (f, f') =>
-        (whyPair S.module.structs sigMap f f' modes).map fun w => s!"{f.name}: {w}"
+        (whyPair S.module.structs sigMap f f').map fun w => s!"{f.name}: {w}"
 
 def checkSec (S S' : HSection) : Bool := (whySec S S').isNone
 
