@@ -165,4 +165,126 @@ theorem constRel_readWithPadding {S' : HSection} {c : H.Ctx} {code tail : ByteAr
   refine Eq.trans ?_ hbytes
   simp only [ByteArray.data_extract, Array.toList_extract, List.extract_eq_take_drop, Nat.add_sub_cancel_left]
 
+/-! ## Zero fill: past the code's end the code reads zeros -/
+
+/-- `evm_code_copy` from the code's size on (the zero fill `evm_code_size; evm_code_copy p z n`) copies `n` zero bytes. -/
+theorem readWithPadding_size_zero (m : ByteArray) (n : Nat) :
+    (m.readWithPadding m.size n).data.toList = List.replicate n 0 := by
+  apply List.ext_getElem
+  · simp only [List.length_replicate]
+    exact Check.readWithPadding_size' m m.size n
+  · intro i h1 h2
+    have hi : i < n := by simpa using h2
+    have hg := Check.readWithPadding_getD m m.size n i hi
+    have hz : m.data.getD (m.size + i) 0 = 0 := by
+      have hsz : m.data.size ≤ m.size + i := by rw [ByteArray.size_data]; exact Nat.le_add_right _ _
+      rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_none hsz]
+      rfl
+    rw [hz] at hg
+    simp only [Array.getD_eq_getD_getElem?] at hg
+    simp only [List.getElem_replicate]
+    rw [Array.getElem?_eq_getElem (by simpa using h1)] at hg
+    simpa using hg
+
+theorem allZero_iff : ∀ es : List GInit, GInit.allZero es = true ↔ ∀ e ∈ es, GInit.isZero e = true
+  | [] => by simp [GInit.allZero]
+  | e :: es => by simp [GInit.allZero, allZero_iff es]
+
+theorem mapM_mem {α β : Type} (q : α → Option β) :
+    ∀ (l : List α) (bss : List β), l.mapM q = some bss → ∀ b ∈ bss, ∃ a ∈ l, q a = some b
+  | [], bss, h, b, hb => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h
+    cases hb
+  | a :: l, bss, h, b, hb => by
+    rw [List.mapM_cons] at h
+    cases hqa : q a with
+    | none => simp [hqa] at h
+    | some x =>
+      cases hl : l.mapM q with
+      | none => simp [hqa, hl] at h
+      | some xs =>
+        simp [hqa, hl] at h
+        subst h
+        rcases List.mem_cons.mp hb with rfl | hb
+        · exact ⟨a, List.mem_cons_self .., hqa⟩
+        · obtain ⟨a', ha', hq'⟩ := mapM_mem q l xs hl b hb
+          exact ⟨a', List.mem_cons_of_mem _ ha', hq'⟩
+
+theorem wordBytes_zero : (wordBytes 0).toList = List.replicate 32 0 := by decide +kernel
+
+/-- The words of a zero initializer are zero bytes. -/
+theorem encodeConstWords_zero (structs : List (String × List Ty)) :
+    ∀ (f : Nat) (ty : Ty) (init : GInit) (bs : List UInt8), GInit.isZero init = true →
+      encodeConstWords structs f ty init = some bs → ∀ b ∈ bs, b = 0 := by
+  intro f
+  induction f with
+  | zero =>
+    intro ty init bs hz h b hb
+    cases ty with
+    | int bits =>
+      cases init with
+      | int n =>
+        have hn : n = 0 := by simpa [GInit.isZero] using hz
+        subst hn
+        simp only [encodeConstWords] at h
+        split at h
+        · simp only [Option.some.injEq] at h
+          subst h
+          have : wrap bits 0 = 0 := by simp [wrap]
+          rw [this, wordBytes_zero] at hb
+          exact (List.eq_of_mem_replicate hb)
+        · cases h
+      | _ => simp [encodeConstWords] at h
+    | _ => cases init <;> simp [encodeConstWords] at h
+  | succ f ih =>
+    intro ty init bs hz h b hb
+    cases ty with
+    | int bits =>
+      cases init with
+      | int n =>
+        have hn : n = 0 := by simpa [GInit.isZero] using hz
+        subst hn
+        simp only [encodeConstWords] at h
+        split at h
+        · simp only [Option.some.injEq] at h
+          subst h
+          have : wrap bits 0 = 0 := by simp [wrap]
+          rw [this, wordBytes_zero] at hb
+          exact (List.eq_of_mem_replicate hb)
+        · cases h
+      | _ => simp [encodeConstWords] at h
+    | array e len =>
+      cases init with
+      | array items =>
+        simp only [encodeConstWords] at h
+        split at h
+        · simp only [Functor.map, Option.map_eq_some_iff] at h
+          obtain ⟨bss, hbss, rfl⟩ := h
+          obtain ⟨L, hL, hbL⟩ := List.mem_flatten.mp hb
+          obtain ⟨a, ha, hqa⟩ := mapM_mem _ items bss hbss L hL
+          exact ih e a L ((allZero_iff items).mp (by simpa [GInit.isZero] using hz) a ha) hqa b hbL
+        · cases h
+      | _ => simp [encodeConstWords] at h
+    | struct name =>
+      cases init with
+      | struct fields =>
+        simp only [encodeConstWords] at h
+        cases hs : structs.lookup name with
+        | none => simp [hs] at h
+        | some tys =>
+          rw [hs] at h
+          change (if (tys.length == fields.length) = true then
+            ((tys.zip fields).mapM fun p => encodeConstWords structs f p.1 p.2).map List.flatten else none) = some bs at h
+          split at h
+          · simp only [Functor.map, Option.map_eq_some_iff] at h
+            obtain ⟨bss, hbss, rfl⟩ := h
+            obtain ⟨L, hL, hbL⟩ := List.mem_flatten.mp hb
+            obtain ⟨⟨t, g⟩, hp, hqa⟩ := mapM_mem _ (tys.zip fields) bss hbss L hL
+            have hg : g ∈ fields := (List.of_mem_zip hp).2
+            exact ih t g L ((allZero_iff fields).mp (by simpa [GInit.isZero] using hz) g hg) hqa b hbL
+          · cases h
+      | _ => simp [encodeConstWords] at h
+    | _ => cases init <;> simp [encodeConstWords] at h
+
 end Fe.Sonatina.Stage3.Place.ConstData
