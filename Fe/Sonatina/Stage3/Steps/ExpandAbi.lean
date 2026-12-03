@@ -386,6 +386,7 @@ def checkFuncE (structs : List (String × List Ty)) (sigMap : List (String × Si
       checkParams X ren e'.body 0 f.params f'.params
     | none =>
       unless f'.params == f.params && f'.rets == f.rets do throw "the signature differs"
+      unless f.params.all (fun p => (ren.lookup p.1).isNone) do throw "a parameter is renamed"
       pure (0, 0)
   let n ← checkBlocks X decls ren sigMap plan? k₀ true f.blocks f'.blocks
   unless n₀ + n == ren.length && (ren.map (·.1)).Nodup do throw "the renaming has other entries"

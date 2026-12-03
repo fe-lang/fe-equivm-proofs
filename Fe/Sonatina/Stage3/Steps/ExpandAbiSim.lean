@@ -168,4 +168,158 @@ theorem matchCall_exec {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × 
       obtain rfl : x = y := hpost
       exact .inr ⟨x, vs, hvs, hco, .inl rfl⟩
 
+theorem forall₂_eq_refl {α : Type} : ∀ (l : List α), List.Forall₂ Eq l l
+  | [] => .nil
+  | a :: l => .cons rfl (forall₂_eq_refl l)
+
+theorem forall₂_eq_eq {α : Type} : ∀ {l₁ l₂ : List α}, List.Forall₂ Eq l₁ l₂ → l₁ = l₂
+  | _, _, .nil => rfl
+  | _, _, .cons h hs => by rw [h, forall₂_eq_eq hs]
+
+theorem mapOps_dsts (s : HStmt) (g : Operand → Operand) : (s.mapOps g).dsts = s.dsts := rfl
+
+/-- The statements of a block of the input against the output's, from related environments: the
+    output's run of its statements is the input's up to the windows, or one of them halts. -/
+theorem body_sim {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPlan)}
+    {f f' : HFunc} {ren : List (Nat × Nat)} {C' C : CallRel (HLang c I)}
+    (G : Good c I sigMap f f' ren C' C) {b : Nat} {blk B' : HBlock}
+    (hb : f.block? b = some blk) (hb' : f'.block? b = some B')
+    (hr : (f.dom.reach.find? b).isSome = true) (hr' : (f'.dom.reach.find? b).isSome = true) :
+    ∀ (ss : List HStmt) (j k k₁ n n₁ : Nat) (e env : HEnv) (st : H.State) (bo : (HLang c I).BO),
+      (∀ i s', ss[i]? = some s' → blk.body[j + i]? = some s') →
+      checkBody (outOf c.structs ren f f') f.decls ren sigMap b B'.body k ss n = .ok (k₁, n₁) →
+      PointInv f c.structs b j e → REnv (keysOf f) (S11a.renId ren) env e → AggOk c f' b k env →
+      ExecBodyO (HLang c I) C' env (B'.body.drop k) st bo →
+      (∃ (e₁ env₁ : HEnv) (st₁ : H.State), ExecBodyO (HLang c I) C e ss st (.cont e₁ st₁) ∧
+          ExecBodyO (HLang c I) C' env₁ (B'.body.drop k₁) st₁ bo ∧
+          REnv (keysOf f) (S11a.renId ren) env₁ e₁ ∧ AggOk c f' b k₁ env₁) ∨
+      (∃ x, ExecBodyO (HLang c I) C e ss st (.halt x) ∧ (bo = .halt x ∨ (HLang c I).Excuse x))
+  | [], j, k, k₁, n, n₁, e, env, st, bo, hss, hck, hpi, hre, hok, hrun => by
+    simp only [checkBody, Except.ok.injEq, Prod.mk.injEq] at hck
+    obtain ⟨rfl, -⟩ := hck
+    exact .inl ⟨e, env, st, .nil, hrun, hre, hok⟩
+  | s :: rest, j, k, k₁, n, n₁, e, env, st, bo, hss, hck, hpi, hre, hok, hrun => by
+    have hs : blk.body[j]? = some s := by simpa using hss 0 s rfl
+    have hss' : ∀ i s', rest[i]? = some s' → blk.body[(j + 1) + i]? = some s' := fun i s' h => by
+      have := hss (i + 1) s' (by simpa using h)
+      rwa [show j + (i + 1) = j + 1 + i by omega] at this
+    rcases checkBody_cons hck with ⟨g, args, plan, k', m, hI, hl, hmc, hrest⟩ |
+      ⟨s', hbk, hs', hnone, hnc, hrest⟩
+    · -- a call of a function with a plan
+      have hcs : hSyn.call? s = some (g, args) := hSyn_call.mpr hI
+      rcases matchCall_exec G hb hb' hr hr' hs hI hl hmc hpi hre hok hrun with
+        ⟨e₁, env₃, st₁, vs, rs, hvs, hco, hbind, hrun₃, hre₃, hok₃⟩ | ⟨x, vs, hvs, hco, hx⟩
+      · have hpi₁ := point_succ G.hP hb hs hpi hbind
+        rcases body_sim G hb hb' hr hr' rest (j + 1) k' k₁ (n + m) n₁ e₁ env₃ st₁ bo hss' hrest
+          hpi₁ hre₃ hok₃ hrun₃ with ⟨e₂, env₂, st₂, hx1, hx2, hx3, hx4⟩ | ⟨x, hx1, hx2⟩
+        · exact .inl ⟨e₂, env₂, st₂, .call hcs hvs hco hbind hx1, hx2, hx3, hx4⟩
+        · exact .inr ⟨x, .call hcs hvs hco hbind hx1, hx2⟩
+      · exact .inr ⟨x, .callHalt hcs hvs hco, hx⟩
+    · -- a statement kept, with its operands renamed
+      subst hs'
+      rw [drop_cons_of_getElem? hbk] at hrun
+      have hkeys : ∀ o ∈ s.inst.ops, ∀ x, o = .var x → x ∈ keysOf f := fun o ho x hx =>
+        domAt_key (ops_domAt G.hP hb hr hs o (by rw [← HInst.ops_eq_args]; exact ho) x hx)
+      have hagree : ∀ o ∈ s.inst.ops,
+          H.evalOp env (renOp (S11a.renId ren) o) = H.evalOp e o := fun o ho =>
+        evalOp_renOp hre (hkeys o ho)
+      have hds : ∀ d ∈ s.dsts, d.1 ∈ keysOf f ∧ S11a.renId ren d.1 = d.1 := fun d hd =>
+        ⟨stmt_dst_key G.hP hb hs hd,
+          S11a.renId_none (Option.isNone_iff_eq_none.mp (hnone d hd))⟩
+      have hnomake : ∀ ty args', (s.mapOps (renOp (S11a.renId ren))).inst ≠ .aggMake ty args' ∨
+          True := fun _ _ => .inr trivial
+      rcases S11a.execBody_full hrun with ⟨vs', st₁', env₁, hstep, hbind, hr₁⟩ | ⟨x', hstep, rfl⟩ |
+          ⟨g', as', vs', rs', st₁', env₁, hcall, ha, hc, hbind, hr₁⟩ |
+          ⟨g', as', vs', x', hcall, ha, hc, rfl⟩
+      · have hstep' := hstep_mapOps hagree hstep
+        rw [mapOps_dsts] at hbind
+        obtain ⟨e₁, hbind₁, hre₁⟩ := hre.bindVals G.inj c.structs hds hbind
+        have hmake : ∀ ty args', (s.mapOps (renOp (S11a.renId ren))).inst = .aggMake ty args' →
+            ∃ vals, args'.mapM (H.evalAggArg c env) = some vals ∧ vs' = [.agg vals] := by
+          intro ty args' h
+          cases hstep with
+          | ok hi =>
+            rw [h] at hi
+            obtain ⟨vals, hv, -, -, rfl, -⟩ := stepInst_aggMake_ok hi
+            exact ⟨vals, hv, rfl⟩
+          | alloca hs' _ _ _ => rw [h] at hs'; cases hs'
+          | malloc hs' _ _ _ _ _ => rw [h] at hs'; cases hs'
+        have hok₁ := aggOk_step G.hP' hb' hr' hbk hok hbind hmake
+        have hpi₁ := point_succ G.hP hb hs hpi hbind₁
+        rcases body_sim G hb hb' hr hr' rest (j + 1) (k + 1) k₁ n n₁ e₁ env₁ st₁' bo hss' hrest
+          hpi₁ hre₁ hok₁ hr₁ with ⟨e₂, env₂, st₂, hx1, hx2, hx3, hx4⟩ | ⟨x, hx1, hx2⟩
+        · exact .inl ⟨e₂, env₂, st₂, .step hstep' hbind₁ hx1, hx2, hx3, hx4⟩
+        · exact .inr ⟨x, .step hstep' hbind₁ hx1, hx2⟩
+      · exact .inr ⟨x', .halt (hstep_mapOps hagree hstep), .inl rfl⟩
+      · -- a call of a function with no plan
+        obtain ⟨as, hsi, rfl⟩ := S11a.HInst.mapOps_eq_call hcall
+        have hlnone : sigMap.lookup g' = none := by
+          cases hl : sigMap.lookup g' with
+          | none => rfl
+          | some plan => exact (hnc g' as plan hsi hl).elim
+        have hargs : s.inst.args = as := by rw [hsi]; rfl
+        have huses := stmt_uses G.hP hb hr hs hpi
+        obtain ⟨vs, hvs⟩ := mapM_exists_of_forall (f := H.evalOp e) (l := as) (fun o ho => by
+          obtain ⟨v, hv, -⟩ := huses o (by rw [hargs]; exact ho)
+          exact ⟨v, hv⟩)
+        have hops : ∀ o ∈ as, H.evalOp env (renOp (S11a.renId ren) o) = H.evalOp e o := fun o ho =>
+          hagree o (by rw [hsi]; simpa [HInst.ops, Inst.args] using ho)
+        have hvv : vs' = vs := by
+          rw [mapM_agree _ _ _ as hops] at ha
+          exact Option.some.inj (ha.symm.trans hvs)
+        subst hvv
+        have hcs : hSyn.call? s = some (g', as) := hSyn_call.mpr hsi
+        have hpre : (kOf c I sigMap g').pre () ⟨vs', st, vs', st⟩ := by
+          rw [kOf_none hlnone]
+          exact ⟨forall₂_eq_refl _, rfl⟩
+        obtain ⟨o, hco, href⟩ := G.hC g' () ⟨vs', st, vs', st⟩ _ hpre hc
+        rw [kOf_none hlnone] at href
+        rcases href with ⟨y, rfl, hy⟩ | hpost
+        · exact .inr ⟨y, .callHalt hcs hvs hco, .inr hy⟩
+        cases o with
+        | halt y => exact hpost.elim
+        | ret rs st₁ =>
+          obtain ⟨ρ₁, hle, hst, hv⟩ := hpost
+          obtain rfl : st₁' = st₁ := hst
+          obtain rfl : rs' = rs := forall₂_eq_eq hv
+          rw [mapOps_dsts] at hbind
+          obtain ⟨e₁, hbind₁, hre₁⟩ := hre.bindVals G.inj c.structs hds hbind
+          have hok₁ := aggOk_step G.hP' hb' hr' hbk hok hbind (fun ty args' h => by
+            rw [hcall] at h; cases h)
+          have hpi₁ := point_succ G.hP hb hs hpi hbind₁
+          rcases body_sim G hb hb' hr hr' rest (j + 1) (k + 1) k₁ n n₁ e₁ env₁ st₁' bo hss' hrest
+            hpi₁ hre₁ hok₁ hr₁ with ⟨e₂, env₂, st₂, hx1, hx2, hx3, hx4⟩ | ⟨x, hx1, hx2⟩
+          · exact .inl ⟨e₂, env₂, st₂, .call hcs hvs hco hbind₁ hx1, hx2, hx3, hx4⟩
+          · exact .inr ⟨x, .call hcs hvs hco hbind₁ hx1, hx2⟩
+      · -- a halting call of a function with no plan
+        obtain ⟨as, hsi, rfl⟩ := S11a.HInst.mapOps_eq_call hcall
+        have hlnone : sigMap.lookup g' = none := by
+          cases hl : sigMap.lookup g' with
+          | none => rfl
+          | some plan => exact (hnc g' as plan hsi hl).elim
+        have hargs : s.inst.args = as := by rw [hsi]; rfl
+        have huses := stmt_uses G.hP hb hr hs hpi
+        obtain ⟨vs, hvs⟩ := mapM_exists_of_forall (f := H.evalOp e) (l := as) (fun o ho => by
+          obtain ⟨v, hv, -⟩ := huses o (by rw [hargs]; exact ho)
+          exact ⟨v, hv⟩)
+        have hops : ∀ o ∈ as, H.evalOp env (renOp (S11a.renId ren) o) = H.evalOp e o := fun o ho =>
+          hagree o (by rw [hsi]; simpa [HInst.ops, Inst.args] using ho)
+        have hvv : vs' = vs := by
+          rw [mapM_agree _ _ _ as hops] at ha
+          exact Option.some.inj (ha.symm.trans hvs)
+        subst hvv
+        have hcs : hSyn.call? s = some (g', as) := hSyn_call.mpr hsi
+        have hpre : (kOf c I sigMap g').pre () ⟨vs', st, vs', st⟩ := by
+          rw [kOf_none hlnone]
+          exact ⟨forall₂_eq_refl _, rfl⟩
+        obtain ⟨o, hco, href⟩ := G.hC g' () ⟨vs', st, vs', st⟩ _ hpre hc
+        rw [kOf_none hlnone] at href
+        rcases href with ⟨y, rfl, hy⟩ | hpost
+        · exact .inr ⟨y, .callHalt hcs hvs hco, .inr hy⟩
+        cases o with
+        | ret rs st₁ => exact hpost.elim
+        | halt y =>
+          obtain rfl : x' = y := hpost
+          exact .inr ⟨x', .callHalt hcs hvs hco, .inl rfl⟩
+
 end Fe.Sonatina.Stage3.Place.ExpandAbi

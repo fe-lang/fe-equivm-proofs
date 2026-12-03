@@ -31,7 +31,8 @@ theorem checkFuncE_spec {structs : List (String × List Ty)} {sigMap : List (Str
             checkParams (outOf structs ren f f') ren e'.body 0 f.params f'.params = .ok (k₀, n₀) ∧
             checkBlocks (outOf structs ren f f') f.decls ren sigMap (some plan) k₀ true f.blocks
               f'.blocks = .ok n) ∨
-          (sigMap.lookup f.name = none ∧ f'.params = f.params ∧ f'.rets = f.rets ∧ k₀ = 0 ∧
+          (sigMap.lookup f.name = none ∧ f'.params = f.params ∧ f'.rets = f.rets ∧
+            (∀ p ∈ f.params, (ren.lookup p.1).isNone = true) ∧ k₀ = 0 ∧
             checkBlocks (outOf structs ren f f') f.decls ren sigMap none 0 true f.blocks
               f'.blocks = .ok n)) := by
   unfold checkFuncE at h
@@ -59,11 +60,15 @@ theorem checkFuncE_spec {structs : List (String × List Ty)} {sigMap : List (Str
     swap
     · simp [h1, h2, h3, hh, h4, hs, throw, throwThe, MonadExceptOf.throw, pure, Except.pure,
         except_error_bind, except_ok_bind] at h
+    by_cases hpn : (f.params.all fun p => (ren.lookup p.1).isNone) = true
+    swap
+    · simp [h1, h2, h3, hh, h4, hs, hpn, throw, throwThe, MonadExceptOf.throw, pure, Except.pure,
+        except_error_bind, except_ok_bind] at h
     rcases hb : checkBlocks (outOf structs ren f f') f.decls ren sigMap none 0 true f.blocks f'.blocks
       with e | n
-    · simp [h1, h2, h3, hh, h4, hs, hl, hb, throw, throwThe, MonadExceptOf.throw, pure, Except.pure,
-        except_error_bind, except_ok_bind] at h
-    exact ⟨h1, h2, h3', h4', e', 0, n, rfl, Or.inr ⟨rfl, hs.1, hs.2, rfl, rfl⟩⟩
+    · simp [h1, h2, h3, hh, h4, hs, hpn, hl, hb, throw, throwThe, MonadExceptOf.throw, pure,
+        Except.pure, except_error_bind, except_ok_bind] at h
+    exact ⟨h1, h2, h3', h4', e', 0, n, rfl, Or.inr ⟨rfl, hs.1, hs.2, List.all_eq_true.mp hpn, rfl, rfl⟩⟩
   · simp only [hl] at h
     by_cases hs : (((f.params.map (·.2) = plan.inParams ∧ f.rets = plan.inRets) ∧
         f'.params.map (·.2) = plan.outParams) ∧ f'.rets = plan.outRets)
