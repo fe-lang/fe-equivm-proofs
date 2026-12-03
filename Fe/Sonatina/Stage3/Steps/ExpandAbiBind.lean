@@ -64,7 +64,7 @@ theorem bindVals_mapM {structs : List (String × List Ty)} :
     have hb' : H.bindVals structs (env.insert d.1 v) ds vs =
         some ((ds.zip vs).foldl (fun e x => e.insert x.1.1 x.2) (env.insert d.1 v)) :=
       Cfg.AdceH.bindVals_iff.mpr ⟨by simpa using hlen, fun z hz =>
-        hfit z (by simp [List.zip_cons_cons, hz]), by simp [List.zip_cons_cons]⟩
+        hfit z (by simp [List.zip_cons_cons, hz]), by simp []⟩
     have hnd' : (ds.map (·.1)).Nodup := (List.nodup_cons.mp (by simpa using hnd)).2
     have hnm : d.1 ∉ ds.map (·.1) := (List.nodup_cons.mp (by simpa using hnd)).1
     refine (MemLeg.mapM_cons_some _ d ds (v :: vs)).mpr ⟨v, vs, ?_, bindVals_mapM hb' hnd', rfl⟩
@@ -72,7 +72,7 @@ theorem bindVals_mapM {structs : List (String × List Ty)} :
         (ds.zip vs).foldl (fun e x => e.insert x.1.1 x.2) (env.insert d.1 v) := by
       simp [List.zip_cons_cons]
     rw [hfold, (bindVals_get hb').1 d.1 hnm]
-    simp [insert_get]
+    simp []
 
 theorem mapM_exists_of_forall {α β : Type} {f : α → Option β} :
     ∀ {l : List α}, (∀ a ∈ l, ∃ b, f a = some b) → ∃ bs, l.mapM f = some bs

@@ -14,6 +14,9 @@ namespace Fe.Sonatina.Stage3.Place.ExpandAbi
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.DefinedH
 
+-- the steps below unfold the checker's `Except` do-blocks with one simp set; each needs a part of it
+set_option linter.unusedSimpArgs false
+
 theorem except_error_bind {ε α β : Type} (e : ε) (f : α → Except ε β) :
     (Except.error e >>= f) = Except.error e := rfl
 
@@ -200,7 +203,7 @@ theorem checkBlocks_head {X : Out} {decls : List (Nat × Ty)} {ren : List (Nat �
   unfold checkBlocks at h
   rcases h1 : checkBlock X decls ren sigMap plan? b b' k₀ with e | n₁
   · simp [h1, except_error_bind] at h
-  simp only [h1, except_ok_bind, if_true] at h
+  simp only [h1, except_ok_bind, ↓reduceIte] at h
   rcases h2 : checkBlocks X decls ren sigMap plan? k₀ false bs bs' with e | m
   · simp [h2, except_error_bind] at h
   exact ⟨⟨n₁, rfl⟩, m, rfl⟩
@@ -357,9 +360,9 @@ theorem resultWin_dsts {X : Out} {ren : List (Nat × Nat)} {body' : List HStmt} 
         simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hc
         rcases hrb : matchRebuild X.structs X.imgs body' sizeFuel T
             (k, (dsts'.take ls.length).map (·.1)) with _ | ⟨k', _ | ⟨i, is⟩, root⟩
-        · rw [hrb] at h; first | cases h | simp at h
+        · rw [hrb] at h; cases h
         swap
-        · rw [hrb] at h; first | cases h | simp at h
+        · rw [hrb] at h; cases h
         rw [hrb] at h
         by_cases hl : (List.lookup d ren == some root) = true
         swap

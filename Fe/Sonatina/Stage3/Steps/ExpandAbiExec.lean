@@ -209,9 +209,9 @@ theorem matchLeaf_exec {c : H.Ctx} {I : ExecutionEnv} {f' : HFunc} {X : Out} {b 
             obtain ⟨next, hnext, hB⟩ := Option.bind_eq_some_iff.mp hB
             have hnz : zeroFits childTy next = true := by
               by_contra hn
-              rw [if_neg hn] at hB
+              simp only [hn, ↓reduceIte] at hB
               cases hB
-            rw [if_pos hnz] at hB
+            simp only [hnz, ↓reduceIte] at hB
             have hmk' := hmk
             rw [O.makes, O.D, O.T] at hmk'
             have hMake := makesOf_make O.hP hmk'
@@ -463,7 +463,7 @@ theorem imgs_isSome {keys : List Nat} {g : Nat → Nat} {k : Nat} (hk : k ∈ ke
   | nil => cases hk
   | cons a l ih =>
     by_cases h : g a = g k
-    · simp [List.lookup, h]
+    · simp [h]
     · have hk' : k ∈ l := by
         rcases List.mem_cons.mp hk with rfl | hk'
         · exact absurd rfl h
@@ -580,10 +580,10 @@ theorem expandOps_exec {c : H.Ctx} {I : ExecutionEnv} {f' : HFunc} {X : Out} {b 
     have hko : ∀ x, o = .var x → x ∈ keys := hkeys o (List.mem_cons_self ..)
     simp only [expandOps] at h
     by_cases hop : (!opFits X.structs decls T o) = true
-    · rw [if_pos hop] at h; cases h
-    simp only [hop, ↓reduceIte] at h
+    · simp only [hop, ↓reduceIte] at h; cases h
+    simp only [hop] at h
     by_cases hval : Ty.value T = true
-    · rw [if_pos hval] at h
+    · simp only [hval, ↓reduceIte] at h
       have hsc : v.isScalar = true := ConvTests.isScalar_of_fitsIn hval hv
       have hev : H.evalOp env (renOp (S11a.renId ren) o) = some v := evalOp_renOp hre hko hov
       obtain ⟨env₁, hwon, hrun₁, hops, hstab⟩ := expandOps_exec O C decls ren keys hR e os Ts k
@@ -598,7 +598,7 @@ theorem expandOps_exec {c : H.Ctx} {I : ExecutionEnv} {f' : HFunc} {X : Out} {b 
         hok hrun
       refine ⟨env₁, hwon, hrun₁, ?_, hstab⟩
       simpa [H.Val.leavesAll, H.Val.leaves_scalar hsc] using hops
-    · simp only [hval, ↓reduceIte] at h
+    · simp only [hval] at h
       have hvf : Ty.value T = false := by simpa using hval
       cases o with
       | imm bits n => simp at h
@@ -695,7 +695,7 @@ theorem resultWin_exec {c : H.Ctx} {I : ExecutionEnv} {f' : HFunc} {X : Out} {b 
           obtain ⟨-, hl⟩ := hc
           rcases hr : resultWin X ren B'.body k ds qs with e | ⟨k', n'⟩
           · simp [hr] at h
-          simp only [hr, Except.bind, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+          simp only [hr, pure, Except.pure] at h
           obtain ⟨rfl, rfl⟩ := h
           obtain ⟨w, ws, hw, hqs, hws⟩ := (MemLeg.mapM_cons_some _ _ _ _).mp hleaf
           rw [show H.Val.leavesAll (v :: vs) = v :: H.Val.leavesAll vs by
@@ -714,7 +714,7 @@ theorem resultWin_exec {c : H.Ctx} {I : ExecutionEnv} {f' : HFunc} {X : Out} {b 
         · cases h
     · -- an aggregate result, rebuilt from its leaves
       have hvf : Ty.value T = false := by simpa using hval
-      simp only [resultWin, hval, ↓reduceIte] at h
+      simp only [resultWin, hval] at h
       cases hls : expandTy X.structs T with
       | none => simp [hls] at h
       | some ls =>
@@ -729,23 +729,23 @@ theorem resultWin_exec {c : H.Ctx} {I : ExecutionEnv} {f' : HFunc} {X : Out} {b 
               (dsts'.take ls.length).map (·.2) == ls.map (·.ty) &&
               (dsts'.take ls.length).all fun p => (X.imgs.find? p.1).isNone) = true)
         swap
-        · simp only [hc, ↓reduceIte] at h; cases h
+        · simp only [hc] at h; cases h
         simp only [hc, ↓reduceIte] at h
         simp only [Bool.and_eq_true, beq_iff_eq] at hc
         obtain ⟨⟨hlenT, -⟩, himg⟩ := hc
         rcases hrb : matchRebuild X.structs X.imgs B'.body sizeFuel T
             (k, (dsts'.take ls.length).map (·.1)) with _ | ⟨k', _ | ⟨i, is⟩, root⟩
-        · rw [hrb] at h; first | cases h | simp at h
+        · rw [hrb] at h; cases h
         swap
-        · rw [hrb] at h; first | cases h | simp at h
+        · rw [hrb] at h; cases h
         rw [hrb] at h
         by_cases hl : (List.lookup d ren == some root) = true
         swap
-        · simp only [hl, ↓reduceIte] at h; cases h
+        · simp only [hl] at h; cases h
         simp only [hl, ↓reduceIte] at h
         rcases hr : resultWin X ren B'.body k' ds (dsts'.drop ls.length) with e | ⟨k'', n'⟩
         · simp [hr] at h
-        simp only [hr, Functor.map, Except.map, Except.ok.injEq, Prod.mk.injEq] at h
+        simp only [hr] at h
         obtain ⟨rfl, rfl⟩ := h
         have hsplit : H.Val.leavesAll (v :: vs) = v.leaves ++ H.Val.leavesAll vs := by
           simp [H.Val.leavesAll]
@@ -835,7 +835,7 @@ theorem checkParams_exec {c : H.Ctx} {I : ExecutionEnv} {f' : HFunc} {X : Out} {
           subst hpu
           rcases hr : checkParams X ren B'.body k ps qs with e | ⟨k', n'⟩
           · simp [hr] at h
-          simp only [hr, Except.bind, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+          simp only [hr, Except.ok.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, rfl⟩ := h
           obtain ⟨w, ws, hw, hqs, hws⟩ := (MemLeg.mapM_cons_some _ _ _ _).mp hleaf
           rw [show H.Val.leavesAll (v :: vs) = v :: H.Val.leavesAll vs by
@@ -854,7 +854,7 @@ theorem checkParams_exec {c : H.Ctx} {I : ExecutionEnv} {f' : HFunc} {X : Out} {
         · cases h
     · -- an aggregate result, rebuilt from its leaves
       have hvf : Ty.value T = false := by simpa using hval
-      simp only [checkParams, hval, ↓reduceIte] at h
+      simp only [checkParams, hval] at h
       cases hls : expandTy X.structs T with
       | none => simp [hls] at h
       | some ls =>
@@ -869,23 +869,23 @@ theorem checkParams_exec {c : H.Ctx} {I : ExecutionEnv} {f' : HFunc} {X : Out} {
               (ps'.take ls.length).map (·.2) == ls.map (·.ty) &&
               (ps'.take ls.length).all fun p => (X.imgs.find? p.1).isNone) = true)
         swap
-        · simp only [hc, ↓reduceIte] at h; cases h
+        · simp only [hc] at h; cases h
         simp only [hc, ↓reduceIte] at h
         simp only [Bool.and_eq_true, beq_iff_eq] at hc
         obtain ⟨⟨hlenT, -⟩, himg⟩ := hc
         rcases hrb : matchRebuild X.structs X.imgs B'.body sizeFuel T
             (k, (ps'.take ls.length).map (·.1)) with _ | ⟨k', _ | ⟨i, is⟩, root⟩
-        · rw [hrb] at h; first | cases h | simp at h
+        · rw [hrb] at h; cases h
         swap
-        · rw [hrb] at h; first | cases h | simp at h
+        · rw [hrb] at h; cases h
         rw [hrb] at h
         by_cases hl : (List.lookup u ren == some root) = true
         swap
-        · simp only [hl, ↓reduceIte] at h; cases h
+        · simp only [hl] at h; cases h
         simp only [hl, ↓reduceIte] at h
         rcases hr : checkParams X ren B'.body k' ps (ps'.drop ls.length) with e | ⟨k'', n'⟩
         · simp [hr] at h
-        simp only [hr, Functor.map, Except.map, Except.ok.injEq, Prod.mk.injEq] at h
+        simp only [hr] at h
         obtain ⟨rfl, rfl⟩ := h
         have hsplit : H.Val.leavesAll (v :: vs) = v.leaves ++ H.Val.leavesAll vs := by
           simp [H.Val.leavesAll]

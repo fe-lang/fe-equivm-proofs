@@ -117,7 +117,7 @@ theorem bindVals_nth {structs : List (String × List Ty)} {e e₁ : HEnv} {ds : 
     have hm2 : (ds.map (·.1))[i]? = some d.1 := by simp [List.getElem?_map, hd]
     have hjl : j < (ds.map (·.1)).length := by
       simpa using (List.getElem?_eq_some_iff.mp hj1).1
-    exact (List.getElem?_inj hjl hnd).mp (by rw [hm1, hm2, hyk])
+    exact (hnd.getElem?_inj hjl).mp (by rw [hm1, hm2, hyk])
   subst hij
   have hyd : y.1 = d := by rw [hj1] at hd; exact Option.some.inj hd
   have hyv : y.2 = v := by rw [hj2] at hv; exact Option.some.inj hv
@@ -249,7 +249,7 @@ theorem aggOk_step {c : H.Ctx} {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk
     rw [hdst] at hbind
     obtain ⟨-, -, rfl⟩ := Cfg.AdceH.bindVals_iff.mp hbind
     simp only [List.zip_cons_cons, List.zip_nil_left, List.foldl_cons, List.foldl_nil]
-    refine ⟨vals, by simp [insert_get], ?_⟩
+    refine ⟨vals, by simp [], ?_⟩
     rw [evalAggArg_frame (e := e) (fun x hx => ?_)]
     · exact hvals
     · simp only [insert_get]

@@ -36,14 +36,14 @@ theorem whySec_spec {S S' : HSection} (h : whySec S S' = none) :
   · simp [h1, h2, h3, h4, h5, h6] at h
   by_cases h7 : (!(S.module.funcs.map (·.name)).Nodup) = true
   · simp [h1, h2, h3, h4, h5, h6, h7] at h
-  simp only [h1, h2, h3, h4, h5, h6, h7, ↓reduceIte] at h
+  simp only [h1, h2, h3, h4, h5, h6, h7] at h
   rcases hs : sigMapOf S.module.structs (S.module.funcs.zip S'.module.funcs) with e | sigMap
   · rw [hs] at h; cases h
   rw [hs] at h
   simp only at h
   by_cases h8 : (sigMap.lookup S.entry).isSome = true
   · simp [h8] at h
-  simp only [h8, ↓reduceIte] at h
+  simp only [h8] at h
   refine ⟨by simpa using h1, by simpa using h2, by simpa using h3, by simpa using h6, sigMap, rfl, ?_, ?_⟩
   · cases hl : sigMap.lookup S.entry with
     | none => rfl
@@ -75,7 +75,7 @@ theorem whyPair_spec {structs : List (String × List Ty)} {sigMap : List (String
     simp only [hd, decide_false, Bool.false_eq_true, ↓reduceIte] at h
     by_cases h1 : refsFunc (fun g => (sigMap.lookup g).isSome) f = true
     · simp [h1] at h
-    simp only [h1, ↓reduceIte] at h
+    simp only [h1] at h
     rcases hc : checkFuncE structs sigMap f f' (infer structs sigMap f f') with e | u
     · rw [hc] at h; cases h
     · cases u; rfl
