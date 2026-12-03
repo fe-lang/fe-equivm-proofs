@@ -1,6 +1,7 @@
 import FeProofs
 import FeModel
 import Fe.Sonatina.Stage3.Place.Globals
+import Fe.Sonatina.Stage3.Place.ExamplesSpill
 import Fe.Sonatina.Stage3.Steps.S13
 import Fe.Sonatina.Stage3.Steps.Slice3a
 import Fe.Sonatina.Stage3.Steps.Slice3b
@@ -44,7 +45,14 @@ and `kb_point`, and the handover semantics' `runH_sound`, `runRuntime_sound`,
 `runDeploy_sound`, `message_eq_core`, `createWith_eq_core`, and its composition with the real feed's
 refinement, `Fe.EVM.RefinesOnFut.toH`, `Fe.EVM.RefinesDeployFut.toH`; Stage 3 Slice 1's
 `place_lower_sound`, `place_sidecar_sound` and `slice1_sound`, with the deployed code
-`slice1_deploy_runtime` and `slice1_deploy_code`, and its instances' `refines_bin` and
+`slice1_deploy_runtime` and `slice1_deploy_code` (which take `Check.checkSpills`, so cover sidecars with memory
+spills), the spill route's links, S-1 `spilled_run_execSp` (the instrumented run is an `ExecSp` run), S-2 `validate_execSp`
+with `coalesceCopies_stepSp` and `edgeSplit_stepSp` (the two machine steps preserve `ExecSp`), S-3
+`place_lower_sound_spills` (with its core `callPSp_execSp` and `fnOkSp_of`), the join `matches_spill`,
+`spilled_section_implements`, `implementsH_runtime`, `implementsDeployH_init`, `implementsH_spilled`,
+`refinesOnH_spilled` and `refinesDeployH_spilled`, H's `Object.runtime_noPanic` and `Object.deploy_noPanic`, the
+counterexample `not_frameSafeAt` (the route replaces `FrameSafeAt`), and the instances `refines`, `refines_bin` and
+`deploy_code` of `ExamplesSpill.Probe` and `ExamplesSpill.MultiToken` (a memory spill in the runtime), and its instances' `refines_bin` and
 `deploy_code` for FeConstant and FeERC20, and `S13.Examples.FeConstant.refines_bin_h00`,
 `S13.Examples.FeERC20.refines_bin_h00`, `S13.Examples.WETH9.refines_bin_h00` and `S13.Examples.Identity.refines_bin_h00` (the bytes to the IR
 before the memory legalization), with
@@ -143,7 +151,12 @@ open Lean
     "of_funcs_conv", "fund2", "fund_of_fund2", "funcSimConv_refl", "secRefinesH_of_conv", "secRefinesH_of_funcSim_conv",
     "callLe_iff", "funcSimAt_iff", "injW_call_conv", "injW_call_of_conv", "fundEqH", "fundInjW2",
     "stepInst_ctxFree", "hstep_ctxFree", "exA_secRefines", "exA_variants", "exB_secRefines",
-    "extract_across_contexts", "outParam_call"]
+    "extract_across_contexts", "outParam_call",
+    "spilled_run_execSp", "validate_execSp", "coalesceCopies_stepSp", "edgeSplit_stepSp",
+    "callPSp_execSp", "fnOkSp_of", "place_lower_sound_spills", "matches_spill",
+    "spilled_section_implements", "implementsH_runtime", "implementsDeployH_init",
+    "implementsH_spilled", "refinesOnH_spilled", "refinesDeployH_spilled",
+    "runtime_noPanic", "deploy_noPanic", "not_frameSafeAt"]
   let capstones := (← getEnv).constants.toList.filterMap fun (n, _) =>
     let last := n.lastComponentAsString
     let has (part : String) := (last.splitOn part).length > 1
@@ -251,6 +264,12 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.AdceNorm.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.AdceNorm.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.AdceNorm.checkUpdate_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.ExamplesSpill.Probe.refines,
+          ``Fe.Sonatina.Stage3.Place.ExamplesSpill.Probe.refines_bin,
+          ``Fe.Sonatina.Stage3.Place.ExamplesSpill.Probe.deploy_code,
+          ``Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.refines,
+          ``Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.refines_bin,
+          ``Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.deploy_code,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.refines_bin,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.deploy_code,
           ``Fe.Sonatina.Stage3.Place.Examples.FeERC20.refines_bin,
