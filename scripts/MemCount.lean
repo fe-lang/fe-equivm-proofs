@@ -26,11 +26,12 @@ step, the `lowered` and the `hPre` verdicts.
 open Lean Fe.Sonatina Fe.Sonatina.Stage3.Place Fe.Sonatina.Stage3.Place.S13
 
 /-- The four steps, as `Mem.why` names them. -/
-def stepNames : List String := ["legalize_edge_split", "mem_legalize", "mem_cfg_cleanup", "raw_memory_cleanup"]
+def stepNames : List String := ["legalize_edge_split", "mem_legalize", "mem_cfg_cleanup", "raw_cleanup"]
 
 /-- The functions of each of the four steps, in both sections. -/
 def stepsOf (m : Mem.Rec) : List (List H.HFunc) :=
-  [m.legalizeEdgeSplit, m.memLegalize, m.memCfgCleanup, m.rawMemoryCleanup].map fun c => c.init ++ c.runtime
+  ([m.legalizeEdgeSplit, m.memLegalize, m.memCfgCleanup].map fun c => c.init ++ c.runtime) ++
+    [m.rawMemoryCleanup.flatMap fun | .step c => c.changed.init ++ c.changed.runtime | .unread _ => []]
 
 /-- The object of every `lowered` text of the sidecar: the sections of `h₀` with each function replaced,
     by name, by the reading of its `lowered` text (the sections have the functions of `lowered`, in the

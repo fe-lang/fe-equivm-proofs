@@ -44,11 +44,13 @@ def listed (f : Early.Front.Rec) : List Nat :=
   let lp (x : Early.Head.Slot Pre.Changed) : Nat := match x with | .step c => c.init.length + c.runtime.length | .unread _ => 0
   let ld (x : Early.Head.Slot Early.Head.DChanged) : Nat :=
     match x with | .step c => c.changed.init.length + c.changed.runtime.length | .unread _ => 0
+  let lg (cs : List Group.Step) : Nat :=
+    (cs.map fun | .step c => c.changed.init.length + c.changed.runtime.length + c.dropped.init.length + c.dropped.runtime.length | .unread _ => 0).foldl (· + ·) 0
   let dd (x : Early.Head.Slot Early.Head.DChanged) : Nat :=
     match x with
     | .step c => (if c.declsInit.isSome then 1 else 0) + (if c.declsRuntime.isSome then 1 else 0)
     | .unread _ => 0
-  [lp f.constrefSpecialize, ld f.constData, lp f.objectCombine, lp f.objOutParam, lp f.objByvalAbi, lp f.objAbiElide,
+  [lg f.constref, ld f.constData, lp f.objectCombine, lp f.objOutParam, lp f.objByvalAbi, lp f.objAbiElide,
     lp f.objLoadStore, ld f.objLower, dd f.constData, dd f.objLower]
 
 def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
@@ -88,8 +90,8 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
   -- `ObjByval.checkUpdate` accepts them all; `const_data` lists one function (it is read: `const.ref`) and is refused there by its empty checker
   let (f, h) ← loadFront "Fe/Sonatina/Stage3/Place/Tests/Probe.O0.sidecar.json"
   unless listed f == [0, 1, 0, 0, 23, 0, 0, 52, 0, 0] do fail s!"Probe: {listed f}"
-  unless (Early.Front.verdicts f h)[4]? == some none do
-    fail s!"Probe: obj_byval_abi: {repr (Early.Front.verdicts f h)[4]?}"
+  unless (Early.Front.verdicts f h)[9]? == some none do
+    fail s!"Probe: obj_byval_abi: {repr (Early.Front.verdicts f h)[9]?}"
   -- the step with the first `obj.store` of a listed function deleted from its text before the pass (for a fold, the
   -- store the pass deletes): refused, with the function in the reason; none of the listed functions with a store passes
   let .step c := f.objByvalAbi | fail "Probe: obj_byval_abi unread"
@@ -101,7 +103,7 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
     let g' : HFunc := { g with blocks := g.blocks.zipIdx.map fun (b, i) =>
       if i == k then { b with body := b.body.eraseIdx (b.body.findIdx isStore) } else b }
     let f' : Early.Front.Rec := { f with objByvalAbi := .step { c with runtime := c.runtime.map fun x => if x.name == g.name then g' else x } }
-    match (Early.Front.verdicts f' h)[4]? with
+    match (Early.Front.verdicts f' h)[9]? with
     | some (some ("obj_byval_abi", "runtime", r)) =>
       unless (r.splitOn g.name).length > 1 do fail s!"Probe: {g.name}: the reason `{r}`"
     | w => fail s!"Probe: {g.name} without its first store: {repr w}"
@@ -178,19 +180,19 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
   let g' : HFunc := { g with blocks := [] }
   let f₁ : Early.Front.Rec := { f with objByvalAbi := .step { c with runtime := g' :: c.runtime.drop 1 } }
   if Early.Front.check f₁ h then fail "a function that differs: accepted"
-  match (Early.Front.verdicts f₁ h)[4]? with
+  match (Early.Front.verdicts f₁ h)[9]? with
   | some (some ("obj_byval_abi", "runtime", r)) => unless (r.splitOn g.name).length > 1 do fail s!"a function that differs: {r}"
   | w => fail s!"a function that differs: {repr w}"
   -- a listed function the step lost (so the object before has the function after the pass): the calls of the caller that
   -- the pass rewrote are not matched: refused
   let some g₂ := c.runtime.getLast? | fail "MultiToken: no function listed"
   let f₂ : Early.Front.Rec := { f with objByvalAbi := .step { c with runtime := c.runtime.filter (·.name != g₂.name) } }
-  unless (Early.Front.verdicts f₂ h)[4]?.isSome do fail "a function lost: no verdict"
+  unless (Early.Front.verdicts f₂ h)[9]?.isSome do fail "a function lost: no verdict"
   -- an unread step is refused with its reason; an empty step is accepted
   let f₃ : Early.Front.Rec := { f with objByvalAbi := .unread "x" }
-  if Early.Front.check f₃ h || (Early.Front.verdicts f₃ h)[4]? != some (some ("obj_byval_abi", "", "x")) then fail "an unread step"
+  if Early.Front.check f₃ h || (Early.Front.verdicts f₃ h)[9]? != some (some ("obj_byval_abi", "", "x")) then fail "an unread step"
   let f₄ : Early.Front.Rec := { f with objByvalAbi := .step ⟨[], []⟩ }
-  unless (Early.Front.verdicts f₄ h)[4]? == some none do fail "an empty step: refused"
+  unless (Early.Front.verdicts f₄ h)[9]? == some none do fail "an empty step: refused"
 
 /-! ## The reader -/
 
@@ -210,7 +212,7 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
     let arr (k : Json → Json) : Json → Json := fun | .arr xs => .arr (xs.map k) | j => j
     let pass (p : Json) : Json := modObj "added" (arr snap) (modObj "steps" (arr (modObj "funcs" (arr (modObj "out" snap)))) p)
     fun rec => modObj "lowered" (arr snap) (modObj "passes" (fun
-      | .arr ps => .arr ((ps.toList.zipIdx.map fun (p, i) => if i < 7 then pass p else p).toArray)
+      | .arr ps => .arr ((ps.toList.zipIdx.map fun (p, i) => if i < plObjLower then pass p else p).toArray)
       | j => j) rec)
   match read (editLowered nLower badText) with
   | .error err => fail s!"an unreadable text before obj_lower: the sidecar is not read: {err}"
@@ -232,26 +234,26 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
     (modStr (·.replace "%contract_runtime_root_FeConstant(" "%other("))
   let addEffects (i : Nat) : Json → Json :=
     editEarly i (modObj "func_behavior" fun | .arr rs => .arr (rs.push (rs[0]!.setObjVal! "func" (.str "other"))) | x => x)
-  match read (fun j => editEarly 15 (modObj "removed" fun _ => .arr #[.str "other"])
-      (addEffects 13 (addEffects 12 (editEarly 0 (modObj "added" fun _ => .arr #[other]) j)))) with
+  match read (fun j => editEarly plPostPrune (modObj "removed" fun _ => .arr #[.str "other"])
+      (addEffects (plAdce + 2) (addEffects (plAdce + 1) (editEarly 0 (modObj "added" fun _ => .arr #[other]) j)))) with
   | .error err => fail s!"added in constref_specialize: not read: {err}"
   | .ok (f, _, _, _, _, _, _) =>
-    unless ((slotReason f.constrefSpecialize).splitOn "the pass constref_specialize adds a function").length > 1 do
-      fail s!"added in constref_specialize: `{slotReason f.constrefSpecialize}`"
-  match read (editEarly 3 (modObj "decls" fun _ => .str "x")) with
+    unless ((slotReason (f.constref.headD (.unread ""))).splitOn "the pass constref_specialize adds a function").length > 1 do
+      fail s!"added in constref_specialize: `{slotReason (f.constref.headD (.unread ""))}`"
+  match read (editEarly (plConstData + 2) (modObj "decls" fun _ => .str "x")) with
   | .error err => fail s!"decls in obj_out_param: not read: {err}"
   | .ok (f, _, _, _, _, _, _) =>
     unless ((slotReason f.objOutParam).splitOn "the pass obj_out_param changes the declarations").length > 1 do
       fail s!"decls in obj_out_param: `{slotReason f.objOutParam}`"
   -- `const_data` may change the declarations: the ones before it are `start_decls`; a `decls` text of it is read as
   -- the declarations after, and an unreadable `start_decls` makes the step unread
-  match read (fun j => modObj "start_decls" (fun _ => .str "garbage") (editEarly 1 (modObj "decls" fun _ => .str "x") j)) with
+  match read (fun j => modObj "start_decls" (fun _ => .str "garbage") (editEarly plConstData (modObj "decls" fun _ => .str "x") j)) with
   | .error err => fail s!"unreadable start_decls: not read: {err}"
   | .ok (f, _, _, _, _, _, _) =>
     unless ((slotReason f.constData).splitOn "runtime: ").length > 1 do fail s!"unreadable start_decls: `{slotReason f.constData}`"
   -- the `decls` of `const_data` or `obj_lower` unreadable: the step is unread, with the parse error (not skipped)
-  for (i, pass, slotOf) in [(1, "const_data", fun (f : Early.Front.Rec) => slotReason f.constData),
-      (7, "obj_lower", fun (f : Early.Front.Rec) => slotReason f.objLower)] do
+  for (i, pass, slotOf) in [(plConstData, "const_data", fun (f : Early.Front.Rec) => slotReason f.constData),
+      (plObjLower, "obj_lower", fun (f : Early.Front.Rec) => slotReason f.objLower)] do
     match read (editEarly i (modObj "decls" fun _ => .str "garbage")) with
     | .error err => fail s!"unreadable declarations after {pass}: not read: {err}"
     | .ok (f, d, _, _, _, _, _) =>
@@ -312,12 +314,13 @@ def fnText : String := "func private %main() {
   let empty : Early.Head.Slot Pre.Changed := .step ⟨[], []⟩
   let emptyD : Early.Head.Slot Early.Head.DChanged := .step ⟨⟨[], []⟩, none, none⟩
   let lists : Early.Head.Slot Pre.Changed := .step ⟨[], [g]⟩
-  let f : Early.Front.Rec := ⟨empty, emptyD, empty, empty, empty, lists, empty, emptyD⟩
+  let g0 := Group.empty Group.constrefPasses
+  let f : Early.Front.Rec := ⟨g0, emptyD, empty, empty, empty, lists, empty, emptyD⟩
   unless refusals f h == ["obj_abi_elide"] do fail s!"{refusals f h}"
-  let f' : Early.Front.Rec := ⟨empty, emptyD, empty, empty, empty, empty, empty, .step ⟨⟨[], [g]⟩, none, none⟩⟩
+  let f' : Early.Front.Rec := ⟨g0, emptyD, empty, empty, empty, empty, empty, .step ⟨⟨[], [g]⟩, none, none⟩⟩
   unless Early.Front.check f' h && (Early.Front.why f' h).isNone do fail "obj_lower: a function listed unchanged"
   -- an all-empty record is accepted on any object
-  let none' : Early.Front.Rec := ⟨empty, emptyD, empty, empty, empty, empty, empty, emptyD⟩
+  let none' : Early.Front.Rec := ⟨g0, emptyD, empty, empty, empty, empty, empty, emptyD⟩
   unless Early.Front.check none' h && (Early.Front.why none' h).isNone && decide (none'.before h = h) do fail "the empty record"
   -- the declarations: `const_data` adds a global, so the declarations before lack it; its empty check refuses the step,
   -- and `globalsAgree` (what the checker will ask besides the refinement) accepts it

@@ -70,6 +70,11 @@ open Ethereum Ethereum.EVM Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
 set_option maxRecDepth 1000000
 
 select_fixture StorageOther.ir "Fe/Sonatina/Stage3/Steps/S13Tests/StorageOther.O0.sidecar.json"
+select_unoptimized StorageOther.irU "Fe/Sonatina/Stage3/Steps/S13Tests/StorageOther.O0.sidecar.json" like StorageOther.ir
+
+/-- `ir` and `ir_unoptimized` of StorageOther are the same text (`S13.irIsUnoptimized` holds: `select_unoptimized` checks it), so the module read from
+either is the same (`Select.moduleOfUnoptimized_eq`). -/
+theorem StorageOther.irU_eq : StorageOther.irU = StorageOther.ir := rfl
 
 /-- The split, from the object before it to the Slice-1 fixture's. -/
 theorem StorageOther.s13_check_h :
@@ -110,6 +115,14 @@ theorem StorageOther.refines_bin_ir :
       RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.initBin (Object.ofModule StorageOther.ir.module StorageOther.ir.initEntry StorageOther.ir.runtimeEntry (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).init.symbols (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).runtime.symbols) (fun _ => True) CalldataFits := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.code_init]
   exact StorageOther.refines_code_ir
+
+/-- `StorageOther.refines_bin_ir` against the module read from `ir_unoptimized`: `ir` and `ir_unoptimized` are the same text at `-O0`
+(`StorageOther.irU_eq`). -/
+theorem StorageOther.refines_bin_ir_unoptimized :
+    RefinesOnH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.runtimeBin (Object.ofModule StorageOther.irU.module StorageOther.irU.initEntry StorageOther.irU.runtimeEntry (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).init.symbols (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).runtime.symbols) CalldataFits ∧
+      RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.initBin (Object.ofModule StorageOther.irU.module StorageOther.irU.initEntry StorageOther.irU.runtimeEntry (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).init.symbols (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).runtime.symbols) (fun _ => True) CalldataFits := by
+  rw [StorageOther.irU_eq]
+  exact StorageOther.refines_bin_ir
 
 /-- A deployment by StorageOther's init bytes that succeeds deploys its runtime bytes, unless the init section of the object
 its module denotes has a run that is `ub` or `exhausted` under the call's real feed (`slice3f_deploy_code`). -/

@@ -8,7 +8,7 @@ import Fe.Sonatina.Cfg.DefinedH
 `lake lean scripts/AggCount.lean -- --run scripts/AggCount.lean ROOT…`: for each sidecar
 (`*.sidecar.json`, version 11) under each `ROOT`, read as raw JSON every function text of
 `sections[i].lowering.pre_machine_steps.lowered` and every `out` text of the steps of the passes
-`legalize_edge_split`, `mem_legalize`, `mem_cleanup` and `raw_memory_cleanup`, with
+`legalize_edge_split`, `mem_legalize` and `mem_cleanup`, with
 `H.Parse.parseSnapshot`, and run `Cfg.hPre` on the `lowered` functions.  Prints one line per
 rejected text, `path<TAB>section<TAB>pass<TAB>function<TAB>reason`, one per `lowered` function
 `hPre` rejects, `path<TAB>section<TAB>hPre<TAB>function<TAB>reason<TAB>where`, then per `ROOT`: per
@@ -39,7 +39,7 @@ def Tally.add (t : Tally) (res : Except String Unit) (ex : String) : Tally :=
     { t with rejected := t.rejected + 1, reasons }
 
 def kinds : List String :=
-  ["lowered", "legalize_edge_split", "mem_legalize", "mem_cleanup", "raw_memory_cleanup"]
+  ["lowered", "legalize_edge_split", "mem_legalize", "mem_cleanup"]
 
 /-- The texts of a section's record: kind, function name, text. -/
 def textsOf (pre : Json) : Except String (List (String × String × String)) := do

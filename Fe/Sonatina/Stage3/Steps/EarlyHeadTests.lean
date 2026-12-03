@@ -177,7 +177,7 @@ def acceptsHead (n : String) (d : Early.Head.Rec) (h₀ : H.Object) : IO Unit :=
     fun rec => modObj "lowered" (arr snap) (modObj "passes" (fun
       | .arr ps => .arr ((ps.toList.zipIdx.map fun (p, i) => if i < k then pass p else p).toArray)
       | j => j) rec)
-  match read (editTextsOf 8 nExpand badText) with
+  match read (editTextsOf plExpandAbi nExpand badText) with
   | .error err => fail s!"an unreadable text before expand_abi: the sidecar is not read: {err}"
   | .ok (_, d, e, m, r, h, _) =>
     let r1 := slot d.expandAbi
@@ -196,7 +196,7 @@ def acceptsHead (n : String) (d : Early.Head.Rec) (h₀ : H.Object) : IO Unit :=
     let u : Early.Head.Rec := ⟨.unread "x", .unread "y", .unread "z"⟩
     unless decide (u.before hh = hh) && !Early.Head.check u hh do fail "unread steps"
   -- the same before `evm_legalize`: a function it lists whose text H cannot read
-  match read (editTextsOf 10 nEvm badText) with
+  match read (editTextsOf (plExpandAbi + 2) nEvm badText) with
   | .error err => fail s!"an unreadable text before evm_legalize: not read: {err}"
   | .ok (_, d, _, _, _, _, _) =>
     unless ((slot d.evmLegalize).splitOn "the text before evm_legalize, from ").length > 1 do
@@ -208,23 +208,23 @@ def acceptsHead (n : String) (d : Early.Head.Rec) (h₀ : H.Object) : IO Unit :=
   let addEffects (i : Nat) : Json → Json :=
     editEarly i (modObj "func_behavior" fun | .arr rs => .arr (rs.push (rs[0]!.setObjVal! "func" (.str "other"))) | x => x)
   -- a function added at pass `i` and dropped by `post_validate_prune`, so that the section is as it was
-  for (i, k) in [(8, "expand_abi"), (10, "evm_legalize")] do
-    let f := editEarly 15 (modObj "removed" fun _ => .arr #[.str "other"]) ∘ addEffects 13 ∘ addEffects 12 ∘
+  for (i, k) in [(plExpandAbi, "expand_abi"), (plExpandAbi + 2, "evm_legalize")] do
+    let f := editEarly plPostPrune (modObj "removed" fun _ => .arr #[.str "other"]) ∘ addEffects (plAdce + 2) ∘ addEffects (plAdce + 1) ∘
       editEarly i (modObj "added" fun _ => .arr #[other])
     match read f with
     | .error err => fail s!"added in {k}: not read: {err}"
     | .ok (_, d, _, _, _, _, _) =>
-      let r := if i == 8 then slot d.expandAbi else slot d.evmLegalize
+      let r := if i == plExpandAbi then slot d.expandAbi else slot d.evmLegalize
       unless (r.splitOn s!"the pass {k} adds a function").length > 1 do fail s!"added in {k}: `{r}`"
   -- a function added at the first pass and dropped by `expand_abi`: unread; dropped by `prune_funcs`: read, and
   -- `Prune.checkUpdate` accepts it
   let added0 := editEarly 0 (modObj "added" fun _ => .arr #[other])
-  match read (fun j => editEarly 8 (modObj "removed" fun _ => .arr #[.str "other"]) (added0 j)) with
+  match read (fun j => editEarly plExpandAbi (modObj "removed" fun _ => .arr #[.str "other"]) (added0 j)) with
   | .error err => fail s!"dropped by expand_abi: not read: {err}"
   | .ok (_, d, _, _, _, _, _) =>
     unless ((slot d.expandAbi).splitOn "the pass expand_abi drops a function").length > 1 do
       fail s!"dropped by expand_abi: `{slot d.expandAbi}`"
-  match read (fun j => editEarly 9 (modObj "removed" fun _ => .arr #[.str "other"]) (added0 j)) with
+  match read (fun j => editEarly (plExpandAbi + 1) (modObj "removed" fun _ => .arr #[.str "other"]) (added0 j)) with
   | .error err => fail s!"dropped by prune_funcs: not read: {err}"
   | .ok (_, d, e, m, r, h, _) =>
     let .step dr := d.pruneFuncs | fail s!"dropped by prune_funcs: unread: {slot d.pruneFuncs}"
@@ -236,11 +236,11 @@ def acceptsHead (n : String) (d : Early.Head.Rec) (h₀ : H.Object) : IO Unit :=
     unless (d.pruneFuncs.apply Prune.Dropped.before hh).runtime.module.func? "other" == some dr.runtime.head! do
       fail "prune_funcs: the object before the pass"
   -- `decls` of `expand_abi` or `prune_funcs`
-  for (i, k) in [(8, "expand_abi"), (9, "prune_funcs")] do
+  for (i, k) in [(plExpandAbi, "expand_abi"), (plExpandAbi + 1, "prune_funcs")] do
     match read (editEarly i (modObj "decls" fun _ => .str "x")) with
     | .error err => fail s!"decls in {k}: not read: {err}"
     | .ok (_, d, _, _, _, _, _) =>
-      let r := if i == 8 then slot d.expandAbi else slot d.pruneFuncs
+      let r := if i == plExpandAbi then slot d.expandAbi else slot d.pruneFuncs
       unless (r.splitOn s!"the pass {k} changes the declarations").length > 1 do fail s!"decls in {k}: `{r}`"
 
 /- A sidecar whose `evm_legalize` changes the declarations: those before it unreadable, and the ones after it not the
@@ -255,7 +255,7 @@ def acceptsHead (n : String) (d : Early.Head.Rec) (h₀ : H.Object) : IO Unit :=
   let record := recordOf json sec
   let passes := (record.getObjValD "passes").getArr?.toOption.getD #[]
   let declsOf (p : Json) : Option String := match p.getObjValD "decls" with | .str s => some s | _ => none
-  let lastBefore := ((passes.toList.take 10).zipIdx.filterMap fun (p, i) => (declsOf p).map fun _ => i).getLast?
+  let lastBefore := ((passes.toList.take (plExpandAbi + 2)).zipIdx.filterMap fun (p, i) => (declsOf p).map fun _ => i).getLast?
   let startDecls := (record.getObjValAs? String "start_decls").toOption.getD ""
   -- the declarations before the pass are unreadable: the step is unread, the sidecar is read
   let f : Json → Json := match lastBefore with
@@ -269,10 +269,10 @@ def acceptsHead (n : String) (d : Early.Head.Rec) (h₀ : H.Object) : IO Unit :=
     | .step _ => fail "unreadable declarations before evm_legalize: read"
   -- the declarations after the pass that are not the section's: a reader error
   errorsWith "the declarations after evm_legalize are another's" "the declarations after evm_legalize are not the section's"
-    (read (editEarly 10 (modObj "decls" fun _ => .str startDecls)))
+    (read (editEarly (plExpandAbi + 2) (modObj "decls" fun _ => .str startDecls)))
   -- the declarations after it unreadable: the sidecar is read and the step is unread, with the parse error (they are
   -- not skipped, as the record would then read as if it had changed nothing)
-  match read (editEarly 10 (modObj "decls" fun _ => .str "garbage")) with
+  match read (editEarly (plExpandAbi + 2) (modObj "decls" fun _ => .str "garbage")) with
   | .error err => fail s!"unreadable declarations after evm_legalize: not read: {err}"
   | .ok (_, d', _, _, _, _, _) =>
     match d'.evmLegalize with

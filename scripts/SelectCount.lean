@@ -36,7 +36,7 @@ def rowOf (text : String) : String × String × String × String × String :=
   match mod, objectsOf text with
   | .ok hov, .ok (f, d, e, m, r, h, _) =>
     let b := f.before (d.before (e.before (m.before (r.before h))))
-    let read := isStep f.constrefSpecialize && isStep f.constData && isStep f.objectCombine && isStep f.objOutParam &&
+    let read := f.constref.all isStep && isStep f.constData && isStep f.objectCombine && isStep f.objOutParam &&
       isStep f.objByvalAbi && isStep f.objAbiElide && isStep f.objLoadStore && isStep f.objLower &&
       isStep d.expandAbi && isStep d.pruneFuncs && isStep d.evmLegalize
     if !read then (mv, mr, "unread", "", "")

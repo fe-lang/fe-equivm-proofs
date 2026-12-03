@@ -9,7 +9,7 @@ import Fe.Sonatina.Stage3.Steps.PreJson
 sidecar (version 11), build two modules from the section's `source_ir` header (everything before its
 first function): `A`, with the `lowered` texts (before the memory legalization), and `B`, with, for
 each function, its text after the last of the passes `legalize_edge_split`, `mem_legalize`,
-`mem_cleanup`, `raw_memory_cleanup` that lists it.  Then run each function of `A` that has an
+`mem_cleanup` that lists it.  Then run each function of `A` that has an
 aggregate value and only integer parameters, from a few argument tuples and under two oracles
 (blocks far apart; blocks at one address word), in `A` and in `B`, and compare the outcomes:
 an integer result, the return data of a halt, or the kind of a halt.  `A` undefined (`ub`) allows
@@ -94,7 +94,7 @@ def main (paths : List String) : IO Unit := do
       let mut textB := textA
       for pass in ← IO.ofExcept (Fe.Sonatina.Stage3.Place.PreJson.laterPasses pre) do
         let kind ← IO.ofExcept (pass.getObjValAs? String "kind")
-        if ["legalize_edge_split", "mem_legalize", "mem_cleanup", "raw_memory_cleanup"].contains kind then
+        if ["legalize_edge_split", "mem_legalize", "mem_cleanup"].contains kind then
           for st in ← IO.ofExcept (pass.getObjValAs? (Array Json) "steps") do
             for fn in ← IO.ofExcept (st.getObjValAs? (Array Json) "funcs") do
               let o ← IO.ofExcept (fn.getObjVal? "out")

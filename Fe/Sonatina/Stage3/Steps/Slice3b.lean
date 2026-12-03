@@ -42,11 +42,6 @@ theorem checkMemCfgCleanup_sound {h : H.Object} {c : Pre.Changed}
   rw [Pre.Changed.before_eq]
   exact Tunnel.checkUpdate_sound hc
 
-theorem checkRawMemoryCleanup_sound {h : H.Object} {c : Pre.Changed}
-    (hc : checkRawMemoryCleanup h c = true) : ObjRefines (c.before h) h := by
-  rw [Pre.Changed.before_of_isEmpty hc]
-  exact ObjRefines.refl h
-
 /-- An accepted record is a step: every run of `h₀`'s runtime and constructor, `h₀` being the object
     before `fold_fresh`, is matched by a run of the object before the memory legalization. -/
 theorem check_sound {m : Rec} {h₀ : H.Object} (hc : check m h₀ = true) :
@@ -55,7 +50,7 @@ theorem check_sound {m : Rec} {h₀ : H.Object} (hc : check m h₀ = true) :
   obtain ⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩ := hc
   exact (checkLegalizeEdgeSplit_sound h₁).trans
     ((checkMemLegalize_sound h₂).trans
-      ((checkMemCfgCleanup_sound h₃).trans (checkRawMemoryCleanup_sound h₄)))
+      ((checkMemCfgCleanup_sound h₃).trans (Group.check_sound h₄)))
 
 /-- A record with no step leaves the object as it was: the object before the memory legalization is
     the one before `fold_fresh`. -/
@@ -64,14 +59,15 @@ theorem Rec.before_of_isEmpty {m : Rec} (hm : m.isEmpty = true) (h₀ : H.Object
   simp only [Rec.isEmpty, Bool.and_eq_true] at hm
   obtain ⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩ := hm
   simp only [Rec.before, Pre.Changed.before_of_isEmpty h₁, Pre.Changed.before_of_isEmpty h₂,
-    Pre.Changed.before_of_isEmpty h₃, Pre.Changed.before_of_isEmpty h₄]
+    Pre.Changed.before_of_isEmpty h₃, Group.before_of_allEmpty h₄]
 
 /-- The code reads each global of `h₀`'s sections at its symbol, so it does those of `m.before h₀`:
     putting functions back keeps the globals, struct types and symbols (the three things
     `GlobalsRead` reads), whatever the record is. -/
 theorem globalsRead_before (m : Rec) {h₀ : H.Object} {rc ic : ByteArray}
     (hr : h₀.runtime.GlobalsRead rc ∧ h₀.init.GlobalsRead ic) :
-    (m.before h₀).runtime.GlobalsRead rc ∧ (m.before h₀).init.GlobalsRead ic := hr
+    (m.before h₀).runtime.GlobalsRead rc ∧ (m.before h₀).init.GlobalsRead ic :=
+  Group.globalsRead_before m.rawMemoryCleanup (h := h₀) hr
 
 end Mem
 

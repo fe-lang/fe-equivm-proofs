@@ -39,7 +39,7 @@ optimization and a section's IR before machine lowering are `none` where they ar
 subset, and a model of either level is then stuck.
 
 `parseMachineSteps` reads a section lowering's record of machine steps (`machine_steps`, design
-§3.1), which versions 5 and 11 have in every section's lowering and version 4 in none.  It reads
+§3.1), which versions 5 and 12 have in every section's lowering and version 4 in none.  It reads
 the record strictly: every key the writer (`SidecarMachineSteps` of Fe's `sidecar.rs`) writes must
 be there, a key it does not write is an error, and so are a step kind outside `StepKind.all`, a
 `profile` outside `profiles` and a function twice in the lowered functions or in one step.  Each
@@ -911,14 +911,17 @@ def parseSectionModule (text : String) : P Module := do
     run of the dead code elimination in the memory legalization (`mem_cleanup`) a step of its own,
     `mem_cfg_cleanup`, and 11 starts the record when the section's functions are selected and puts the
     sixteen passes of the EVM pipeline before the memory legalization in front (`start_decls`, a new
-    `lowered`, the keys `decls`, `added` and `removed` of every pass).  Versions 6 to 10 are no longer read:
-    the chain's Stage 3 reads version 11 only. -/
-def sidecarVersions : List Nat := [4, 5, 11]
+    `lowered`, the keys `decls`, `added` and `removed` of every pass), and 12 splits `constref_specialize`,
+    `aggregate_cleanup` and `raw_memory_cleanup` into the passes they run (seventy-one in all, a step per round of
+    the dead code eliminations, the facts and effects of the passes that run in rounds) and adds the module before the
+    optimizer (`ir_unoptimized`).  Versions 6 to 11 are no longer read: the chain's Stage 3 reads version 12 only. -/
+def sidecarVersions : List Nat := [4, 5, 12]
 
-/-- The keys of a sidecar's JSON object, as `fe build --emit sidecar` writes them (`sidecar.rs`):
-    every sidecar of corpus v18 and every fixture has exactly these, and the readers reject any
-    other (`Steps.Schemas.exactKeys`), as they do for the record of machine steps. -/
-def sidecarKeys : List String := ["version", "object", "ir", "sections"]
+/-- The keys of a sidecar's JSON object in a sidecar of `version` (one of `sidecarVersions`), as `fe build --emit sidecar`
+    writes them (`sidecar.rs`): every sidecar of corpus v19 and every fixture has exactly these, and the readers reject
+    any other (`Steps.Schemas.exactKeys`), as they do for the record of machine steps.  Version 12 adds `ir_unoptimized`. -/
+def sidecarKeys (version : Nat) : List String :=
+  ["version", "object", "ir"] ++ (if version ≥ 12 then ["ir_unoptimized"] else []) ++ ["sections"]
 
 /-- The keys of a section of a sidecar. -/
 def sectionKeys : List String := ["name", "bytecode", "symbols", "lowering"]
@@ -927,12 +930,12 @@ def sectionKeys : List String := ["name", "bytecode", "symbols", "lowering"]
 def symbolKeys : List String := ["symbol", "offset", "size"]
 
 /-- The keys of a section's `lowering` in a sidecar of `version` (one of `sidecarVersions`): version
-    5 adds `machine_steps` to version 4's, and 11 adds the placement record's `fixed_slot_spills`
+    5 adds `machine_steps` to version 4's, and 12 adds the placement record's `fixed_slot_spills`
     and `pre_machine_steps`. -/
 def loweringKeys (version : Nat) : List String :=
   ["code_size", "arena_base", "dyn_base", "entry_free_ptr", "funcs", "units", "redirects",
    "source_ir", "machine_ir"] ++ (if version ≥ 5 then ["machine_steps"] else [])
-    ++ (if version ≥ 11 then ["fixed_slot_spills", "pre_machine_steps"] else [])
+    ++ (if version ≥ 12 then ["fixed_slot_spills", "pre_machine_steps"] else [])
 
 /-- The symbol table of a sidecar's section `s`, as `(symbol, offset, size)`: each entry has the
     keys of `symbolKeys`, and no symbol is there twice (`lookup` finds the first). -/
@@ -946,24 +949,24 @@ def parseSymbols (s : Json) : P (List (String × Nat × Nat)) := do
   return symbols
 
 /-- The version and the sections of a sidecar's JSON, for both readers: the version is one of
-    `sidecarVersions`, the sidecar and each section have exactly the keys of `sidecarKeys` and
+    `sidecarVersions`, the sidecar and each section have exactly the keys of `sidecarKeys version` and
     `sectionKeys`, and no two sections have one name (a section is found by its name). -/
 def sidecarSections (json : Json) : P (Nat × Array Json) := do
-  Steps.Schemas.exactKeys "sidecar" sidecarKeys json
   let version ← json.getObjValAs? Nat "version"
   unless sidecarVersions.contains version do
     throw s!"sidecar version {version}, not one of {sidecarVersions}"
+  Steps.Schemas.exactKeys "sidecar" (sidecarKeys version) json
   let sections ← json.getObjValAs? (Array Json) "sections"
   for s in sections do Steps.Schemas.exactKeys "section" sectionKeys s
   distinctNames "the sidecar's sections" (← sections.toList.mapM (·.getObjValAs? String "name"))
     "a section"
   return (version, sections)
 
-/-- A section's lowering, in a sidecar of version `version`: versions 5 and 11 have a record of
+/-- A section's lowering, in a sidecar of version `version`: versions 5 and 12 have a record of
     machine steps (`machine_steps`), which must be there and be read, version 4 none, whose
     lowering then has the empty record.  The lowering has exactly the keys of `loweringKeys`.
-    Version 11's placement record is read by
-    `Place.readPlacement` (`Stage3/Place/Read.lean`), and its record of the 25 passes before the
+    Version 12's placement record is read by
+    `Place.readPlacement` (`Stage3/Place/Read.lean`), and its record of the 71 passes before the
     section's `source_ir` (`pre_machine_steps`) by `Stage3/Steps/S13Read.lean`, not here. -/
 def parseLowering (version : Nat) (json : Json) : P Lowering := do
   let funcs ← (← json.getObjValAs? (Array Json) "funcs").toList.mapM fun f => do

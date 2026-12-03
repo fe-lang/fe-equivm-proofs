@@ -1,685 +1,1422 @@
 {
- "version": 11,
- "object": "NoRetCall",
- "ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\nfunc private %root() {\n    block0:\n        v0.i256 = call %aborts;\n        unreachable;\n}\n\nfunc private %aborts() -> i256 {\n    block0:\n        evm_revert 0.i256 0.i256;\n}\n\n\nobject @NoRetCall {\n    section init {\n        entry %root;\n    }\n    section runtime {\n        entry %root;\n    }\n}\n",
- "sections": [
-  {
-   "name": "init",
-   "bytecode": "600456fe5b5f80fd",
-   "symbols": [
+  "version": 12,
+  "object": "NoRetCall",
+  "ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\nfunc private %root() {\n    block0:\n        v0.i256 = call %aborts;\n        unreachable;\n}\n\nfunc private %aborts() -> i256 {\n    block0:\n        evm_revert 0.i256 0.i256;\n}\n\n\nobject @NoRetCall {\n    section init {\n        entry %root;\n    }\n    section runtime {\n        entry %root;\n    }\n}\n",
+  "ir_unoptimized": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\nfunc private %root() {\n    block0:\n        v0.i256 = call %aborts;\n        unreachable;\n}\n\nfunc private %aborts() -> i256 {\n    block0:\n        evm_revert 0.i256 0.i256;\n}\n\n\nobject @NoRetCall {\n    section init {\n        entry %root;\n    }\n    section runtime {\n        entry %root;\n    }\n}\n",
+  "sections": [
     {
-     "symbol": "%root",
-     "offset": 0,
-     "size": 4
-    },
-    {
-     "symbol": "%aborts",
-     "offset": 4,
-     "size": 4
-    },
-    {
-     "symbol": ".",
-     "offset": 0,
-     "size": 8
-    }
-   ],
-   "lowering": {
-    "source_ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\nfunc private %root() {\n    block0:\n        v0.i256 = call %aborts;\n        unreachable;\n}\n\nfunc private %aborts() -> i256 {\n    block0:\n        evm_revert 0.i256 0.i256;\n}\n\n",
-    "machine_ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\nfunc private %root() {\n    block0:\n        v0.i256 = call %aborts;\n        unreachable;\n}\n\nfunc private %aborts() -> i256 {\n    block0:\n        evm_revert 0.i256 0.i256;\n}\n\n",
-    "code_size": 8,
-    "arena_base": 0,
-    "dyn_base": 0,
-    "entry_free_ptr": null,
-    "fixed_slot_spills": false,
-    "funcs": [
-     {
-      "name": "root",
-      "offset": 0,
-      "blocks": [
-       {
-        "block": 0,
-        "sources": [
-         0
+      "name": "init",
+      "bytecode": "600456fe5b5f80fd",
+      "symbols": [
+        {
+          "symbol": "%root",
+          "offset": 0,
+          "size": 4
+        },
+        {
+          "symbol": "%aborts",
+          "offset": 4,
+          "size": 4
+        },
+        {
+          "symbol": ".",
+          "offset": 0,
+          "size": 8
+        }
+      ],
+      "lowering": {
+        "source_ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\nfunc private %root() {\n    block0:\n        v0.i256 = call %aborts;\n        unreachable;\n}\n\nfunc private %aborts() -> i256 {\n    block0:\n        evm_revert 0.i256 0.i256;\n}\n\n",
+        "machine_ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\nfunc private %root() {\n    block0:\n        v0.i256 = call %aborts;\n        unreachable;\n}\n\nfunc private %aborts() -> i256 {\n    block0:\n        evm_revert 0.i256 0.i256;\n}\n\n",
+        "code_size": 8,
+        "arena_base": 0,
+        "dyn_base": 0,
+        "entry_free_ptr": null,
+        "fixed_slot_spills": false,
+        "funcs": [
+          {
+            "name": "root",
+            "offset": 0,
+            "blocks": [
+              {
+                "block": 0,
+                "sources": [
+                  0
+                ],
+                "offset": 0,
+                "alias": null,
+                "entry_stack": []
+              }
+            ],
+            "lowered_blocks": [
+              [
+                0,
+                0
+              ]
+            ],
+            "spills": [],
+            "frame": {
+              "stable": "none",
+              "scratch_words": 0,
+              "stable_words": 0,
+              "lazy_frame": false,
+              "dyn_sp_entry_init": null,
+              "dyn_sp_init_calls": 0,
+              "call_preserves": []
+            },
+            "mallocs": [],
+            "allocas": [],
+            "restores_free_ptr": false,
+            "spill_reserve": {
+              "scratch": {
+                "start": 0,
+                "words": 0
+              },
+              "stable": null
+            }
+          },
+          {
+            "name": "aborts",
+            "offset": 4,
+            "blocks": [
+              {
+                "block": 0,
+                "sources": [
+                  0
+                ],
+                "offset": 4,
+                "alias": null,
+                "entry_stack": []
+              }
+            ],
+            "lowered_blocks": [
+              [
+                0,
+                0
+              ]
+            ],
+            "spills": [],
+            "frame": {
+              "stable": "none",
+              "scratch_words": 0,
+              "stable_words": 0,
+              "lazy_frame": false,
+              "dyn_sp_entry_init": null,
+              "dyn_sp_init_calls": 0,
+              "call_preserves": []
+            },
+            "mallocs": [],
+            "allocas": [],
+            "restores_free_ptr": false,
+            "spill_reserve": {
+              "scratch": {
+                "start": 0,
+                "words": 0
+              },
+              "stable": null
+            }
+          }
         ],
-        "offset": 0,
-        "alias": null,
-        "entry_stack": []
-       }
-      ],
-      "lowered_blocks": [
-       [
-        0,
-        0
-       ]
-      ],
-      "spills": [],
-      "frame": {
-       "stable": "none",
-       "scratch_words": 0,
-       "stable_words": 0,
-       "lazy_frame": false,
-       "dyn_sp_entry_init": null,
-       "dyn_sp_init_calls": 0,
-       "call_preserves": []
-      },
-      "mallocs": [],
-      "allocas": [],
-      "restores_free_ptr": false,
-      "spill_reserve": {
-       "scratch": {
-        "start": 0,
-        "words": 0
-       },
-       "stable": null
+        "units": [],
+        "redirects": [],
+        "machine_steps": {
+          "profile": "off",
+          "lowered": [],
+          "passes": [
+            {
+              "kind": "coalesce_copies",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "edge_split",
+              "func_behavior": null,
+              "steps": []
+            }
+          ]
+        },
+        "pre_machine_steps": {
+          "profile": "off",
+          "start_decls": "",
+          "lowered": [],
+          "passes": [
+            {
+              "kind": "constref_specialize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "const_data",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "object_combine",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_out_param",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_byval_abi",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_abi_elide",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_lower",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "expand_abi",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "evm_legalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "evm_legalize_adce",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "evm_legalize_cfg_cleanup",
+              "func_behavior": [],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "post_evm_legalize_cfg_cleanup",
+              "func_behavior": [],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_combine",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_scalarize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "uniform_const_arg",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "forwarded_ret_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_ret_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "post_validate_prune",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "legalize_edge_split",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "mem_legalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "mem_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "gvn",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "licm",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "checked_arith_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "merge_index_checks",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "range_branch_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "loop_strength_reduce",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_alloca_trees",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "reuse_terminal_word_buffers",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "fold_fresh",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "keccak_words",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "promote_mallocs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "unit_erasure",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "edge_split",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            }
+          ]
+        }
       }
-     },
-     {
-      "name": "aborts",
-      "offset": 4,
-      "blocks": [
-       {
-        "block": 0,
-        "sources": [
-         0
-        ],
-        "offset": 4,
-        "alias": null,
-        "entry_stack": []
-       }
-      ],
-      "lowered_blocks": [
-       [
-        0,
-        0
-       ]
-      ],
-      "spills": [],
-      "frame": {
-       "stable": "none",
-       "scratch_words": 0,
-       "stable_words": 0,
-       "lazy_frame": false,
-       "dyn_sp_entry_init": null,
-       "dyn_sp_init_calls": 0,
-       "call_preserves": []
-      },
-      "mallocs": [],
-      "allocas": [],
-      "restores_free_ptr": false,
-      "spill_reserve": {
-       "scratch": {
-        "start": 0,
-        "words": 0
-       },
-       "stable": null
-      }
-     }
-    ],
-    "units": [],
-    "redirects": [],
-    "machine_steps": {
-     "profile": "off",
-     "lowered": [],
-     "passes": [
-      {
-       "kind": "coalesce_copies",
-       "func_behavior": null,
-       "steps": []
-      },
-      {
-       "kind": "edge_split",
-       "func_behavior": null,
-       "steps": []
-      }
-     ]
     },
-    "pre_machine_steps": {
-     "profile": "off",
-     "start_decls": "",
-     "lowered": [],
-     "passes": [
-      {
-       "kind": "constref_specialize",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "const_data",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "object_combine",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "obj_out_param",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "obj_byval_abi",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "obj_abi_elide",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "obj_load_store",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "obj_lower",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "expand_abi",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "prune_funcs",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "evm_legalize",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "evm_legalize_adce",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "evm_legalize_cfg_cleanup",
-       "func_behavior": [],
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "post_evm_legalize_cfg_cleanup",
-       "func_behavior": [],
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "aggregate_cleanup",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "post_validate_prune",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "legalize_edge_split",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "mem_legalize",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "mem_cleanup",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "raw_memory_cleanup",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "fold_fresh",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "keccak_words",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "promote_mallocs",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "unit_erasure",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "edge_split",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      }
-     ]
-    }
-   }
-  },
-  {
-   "name": "runtime",
-   "bytecode": "600456fe5b5f80fd",
-   "symbols": [
     {
-     "symbol": "%root",
-     "offset": 0,
-     "size": 4
-    },
-    {
-     "symbol": "%aborts",
-     "offset": 4,
-     "size": 4
-    },
-    {
-     "symbol": ".",
-     "offset": 0,
-     "size": 8
-    }
-   ],
-   "lowering": {
-    "source_ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\nfunc private %root() {\n    block0:\n        v0.i256 = call %aborts;\n        unreachable;\n}\n\nfunc private %aborts() -> i256 {\n    block0:\n        evm_revert 0.i256 0.i256;\n}\n\n",
-    "machine_ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\nfunc private %root() {\n    block0:\n        v0.i256 = call %aborts;\n        unreachable;\n}\n\nfunc private %aborts() -> i256 {\n    block0:\n        evm_revert 0.i256 0.i256;\n}\n\n",
-    "code_size": 8,
-    "arena_base": 0,
-    "dyn_base": 0,
-    "entry_free_ptr": null,
-    "fixed_slot_spills": false,
-    "funcs": [
-     {
-      "name": "root",
-      "offset": 0,
-      "blocks": [
-       {
-        "block": 0,
-        "sources": [
-         0
+      "name": "runtime",
+      "bytecode": "600456fe5b5f80fd",
+      "symbols": [
+        {
+          "symbol": "%root",
+          "offset": 0,
+          "size": 4
+        },
+        {
+          "symbol": "%aborts",
+          "offset": 4,
+          "size": 4
+        },
+        {
+          "symbol": ".",
+          "offset": 0,
+          "size": 8
+        }
+      ],
+      "lowering": {
+        "source_ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\nfunc private %root() {\n    block0:\n        v0.i256 = call %aborts;\n        unreachable;\n}\n\nfunc private %aborts() -> i256 {\n    block0:\n        evm_revert 0.i256 0.i256;\n}\n\n",
+        "machine_ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\nfunc private %root() {\n    block0:\n        v0.i256 = call %aborts;\n        unreachable;\n}\n\nfunc private %aborts() -> i256 {\n    block0:\n        evm_revert 0.i256 0.i256;\n}\n\n",
+        "code_size": 8,
+        "arena_base": 0,
+        "dyn_base": 0,
+        "entry_free_ptr": null,
+        "fixed_slot_spills": false,
+        "funcs": [
+          {
+            "name": "root",
+            "offset": 0,
+            "blocks": [
+              {
+                "block": 0,
+                "sources": [
+                  0
+                ],
+                "offset": 0,
+                "alias": null,
+                "entry_stack": []
+              }
+            ],
+            "lowered_blocks": [
+              [
+                0,
+                0
+              ]
+            ],
+            "spills": [],
+            "frame": {
+              "stable": "none",
+              "scratch_words": 0,
+              "stable_words": 0,
+              "lazy_frame": false,
+              "dyn_sp_entry_init": null,
+              "dyn_sp_init_calls": 0,
+              "call_preserves": []
+            },
+            "mallocs": [],
+            "allocas": [],
+            "restores_free_ptr": false,
+            "spill_reserve": {
+              "scratch": {
+                "start": 0,
+                "words": 0
+              },
+              "stable": null
+            }
+          },
+          {
+            "name": "aborts",
+            "offset": 4,
+            "blocks": [
+              {
+                "block": 0,
+                "sources": [
+                  0
+                ],
+                "offset": 4,
+                "alias": null,
+                "entry_stack": []
+              }
+            ],
+            "lowered_blocks": [
+              [
+                0,
+                0
+              ]
+            ],
+            "spills": [],
+            "frame": {
+              "stable": "none",
+              "scratch_words": 0,
+              "stable_words": 0,
+              "lazy_frame": false,
+              "dyn_sp_entry_init": null,
+              "dyn_sp_init_calls": 0,
+              "call_preserves": []
+            },
+            "mallocs": [],
+            "allocas": [],
+            "restores_free_ptr": false,
+            "spill_reserve": {
+              "scratch": {
+                "start": 0,
+                "words": 0
+              },
+              "stable": null
+            }
+          }
         ],
-        "offset": 0,
-        "alias": null,
-        "entry_stack": []
-       }
-      ],
-      "lowered_blocks": [
-       [
-        0,
-        0
-       ]
-      ],
-      "spills": [],
-      "frame": {
-       "stable": "none",
-       "scratch_words": 0,
-       "stable_words": 0,
-       "lazy_frame": false,
-       "dyn_sp_entry_init": null,
-       "dyn_sp_init_calls": 0,
-       "call_preserves": []
-      },
-      "mallocs": [],
-      "allocas": [],
-      "restores_free_ptr": false,
-      "spill_reserve": {
-       "scratch": {
-        "start": 0,
-        "words": 0
-       },
-       "stable": null
+        "units": [],
+        "redirects": [],
+        "machine_steps": {
+          "profile": "off",
+          "lowered": [],
+          "passes": [
+            {
+              "kind": "coalesce_copies",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "edge_split",
+              "func_behavior": null,
+              "steps": []
+            }
+          ]
+        },
+        "pre_machine_steps": {
+          "profile": "off",
+          "start_decls": "",
+          "lowered": [],
+          "passes": [
+            {
+              "kind": "constref_specialize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "const_data",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "object_combine",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_out_param",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_byval_abi",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_abi_elide",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_lower",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "expand_abi",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "evm_legalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "evm_legalize_adce",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "evm_legalize_cfg_cleanup",
+              "func_behavior": [],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "post_evm_legalize_cfg_cleanup",
+              "func_behavior": [],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_combine",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_scalarize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "uniform_const_arg",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "forwarded_ret_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_ret_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "post_validate_prune",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "legalize_edge_split",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "mem_legalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "mem_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "gvn",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "licm",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "checked_arith_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "merge_index_checks",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "range_branch_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "loop_strength_reduce",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_alloca_trees",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "reuse_terminal_word_buffers",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "fold_fresh",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "keccak_words",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "promote_mallocs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "unit_erasure",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "edge_split",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            }
+          ]
+        }
       }
-     },
-     {
-      "name": "aborts",
-      "offset": 4,
-      "blocks": [
-       {
-        "block": 0,
-        "sources": [
-         0
-        ],
-        "offset": 4,
-        "alias": null,
-        "entry_stack": []
-       }
-      ],
-      "lowered_blocks": [
-       [
-        0,
-        0
-       ]
-      ],
-      "spills": [],
-      "frame": {
-       "stable": "none",
-       "scratch_words": 0,
-       "stable_words": 0,
-       "lazy_frame": false,
-       "dyn_sp_entry_init": null,
-       "dyn_sp_init_calls": 0,
-       "call_preserves": []
-      },
-      "mallocs": [],
-      "allocas": [],
-      "restores_free_ptr": false,
-      "spill_reserve": {
-       "scratch": {
-        "start": 0,
-        "words": 0
-       },
-       "stable": null
-      }
-     }
-    ],
-    "units": [],
-    "redirects": [],
-    "machine_steps": {
-     "profile": "off",
-     "lowered": [],
-     "passes": [
-      {
-       "kind": "coalesce_copies",
-       "func_behavior": null,
-       "steps": []
-      },
-      {
-       "kind": "edge_split",
-       "func_behavior": null,
-       "steps": []
-      }
-     ]
-    },
-    "pre_machine_steps": {
-     "profile": "off",
-     "start_decls": "",
-     "lowered": [],
-     "passes": [
-      {
-       "kind": "constref_specialize",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "const_data",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "object_combine",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "obj_out_param",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "obj_byval_abi",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "obj_abi_elide",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "obj_load_store",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "obj_lower",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "expand_abi",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "prune_funcs",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "evm_legalize",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "evm_legalize_adce",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "evm_legalize_cfg_cleanup",
-       "func_behavior": [],
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "post_evm_legalize_cfg_cleanup",
-       "func_behavior": [],
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "aggregate_cleanup",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "post_validate_prune",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "legalize_edge_split",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "mem_legalize",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "mem_cleanup",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "raw_memory_cleanup",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "fold_fresh",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "keccak_words",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "promote_mallocs",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "unit_erasure",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      },
-      {
-       "kind": "edge_split",
-       "func_behavior": null,
-       "decls": null,
-       "added": [],
-       "removed": [],
-       "steps": []
-      }
-     ]
     }
-   }
-  }
- ]
+  ]
 }
