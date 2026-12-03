@@ -1,5 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.S13Read
 import Fe.Sonatina.Stage3.Steps.Early
+import Fe.Sonatina.Stage3.Steps.EarlyHead
 
 /-!
 # The last five early passes on a corpus
@@ -27,24 +28,53 @@ def counts (e : Early.Rec) : List Nat :=
     (fun c => c.init.length + c.runtime.length) ++
     [e.postValidatePrune.init.length + e.postValidatePrune.runtime.length]
 
+/-- The functions `expand_abi` listed, `prune_funcs` dropped and `evm_legalize` listed, and the sections whose
+    declarations `evm_legalize` changed, in both sections (nothing for a step the reader could not read). -/
+def headCounts (d : Early.Head.Rec) : List Nat :=
+  [match d.expandAbi with | .step c => c.init.length + c.runtime.length | .unread _ => 0,
+   match d.pruneFuncs with | .step c => c.init.length + c.runtime.length | .unread _ => 0,
+   match d.evmLegalize with | .step c => c.changed.init.length + c.changed.runtime.length | .unread _ => 0,
+   match d.evmLegalize with
+   | .step c => (if c.declsInit.isSome then 1 else 0) + (if c.declsRuntime.isSome then 1 else 0)
+   | .unread _ => 0]
+
 def passNames : List String :=
   ["evm_legalize_adce", "evm_legalize_cfg_cleanup", "post_evm_legalize_cfg_cleanup", "aggregate_cleanup",
    "post_validate_prune"]
 
-/-- The verdict line of a sidecar's text: verdict, pass, section, reason, counts; and the verdicts of the five
-    passes, each `none` for an accepted pass. -/
-def rowOf (text : String) :
-    String × List String × List (Option (String × String × String)) × List Nat :=
+def headNames : List String := ["expand_abi", "prune_funcs", "evm_legalize"]
+
+/-- One sidecar: the verdict of `Early.check` (verdict, then pass, section and reason of the first step refused),
+    each pass's verdict (`Early.verdicts`), the functions each listed; and the same for `Early.Head.check`. -/
+structure Row where
+  verdict : String
+  info : List String
+  early : List (Option (String × String × String))
+  counts : List Nat
+  headVerdict : String
+  headInfo : List String
+  head : List (Option (String × String × String))
+  headCounts : List Nat
+
+def rowOf (text : String) : Row :=
   match objectsOf text with
-  | .error e => ("reader error", [e, "", ""], [], [])
-  | .ok (e, m, r, h, _) =>
+  | .error e => { verdict := "reader error", info := [e, "", ""], early := [], counts := [],
+                  headVerdict := "reader error", headInfo := [e, "", ""], head := [], headCounts := [] }
+  | .ok (d, e, m, r, h, _) =>
     let h₀ := m.before (r.before h)
     let vs := Early.verdicts e h₀
-    let cs := counts e
-    match Early.why e h₀, Early.check e h₀ with
-    | none, true => ("accepted", ["", "", ""], vs, cs)
-    | some (pass, sec, d), false => ("rejected", [pass, sec, d], vs, cs)
-    | _, _ => ("DISAGREES", ["", "", ""], vs, cs)
+    let h₁ := e.before h₀
+    let hv := Early.Head.verdicts d h₁
+    let (v, i) := match Early.why e h₀, Early.check e h₀ with
+      | none, true => ("accepted", ["", "", ""])
+      | some (pass, sec, d), false => ("rejected", [pass, sec, d])
+      | _, _ => ("DISAGREES", ["", "", ""])
+    let (hvv, hi) := match Early.Head.why d h₁, Early.Head.check d h₁ with
+      | none, true => ("accepted", ["", "", ""])
+      | some (pass, sec, d), false => ("rejected", [pass, sec, d])
+      | _, _ => ("DISAGREES", ["", "", ""])
+    { verdict := v, info := i, early := vs, counts := counts e,
+      headVerdict := hvv, headInfo := hi, head := hv, headCounts := headCounts d }
 
 def sidecarsUnder (root : String) : IO (Array System.FilePath) := do
   let fs ← System.FilePath.walkDir root
@@ -61,25 +91,42 @@ def generic (d : String) : String :=
   | _ :: rest@(_ :: _) => ": ".intercalate rest
   | _ => d
 
+/-- The reason a step is unreadable, without the section, the pass and the function: what H could not read. -/
+def unreadClass (reason : String) : String :=
+  match reason.splitOn "unsupported instruction " with
+  | [_, rest] => "unsupported instruction " ++ (rest.splitOn " ").headD ""
+  | _ => (reason.splitOn ": ").getLast?.getD reason
+
 def main (roots : List String) : IO Unit := do
   for root in roots do
-    let mut rows : List (String × List String × List (Option (String × String × String)) × List Nat) := []
+    let mut rows : List Row := []
     let paths ← sidecarsUnder root
     for p in paths do
       let row := rowOf (← IO.FS.readFile p)
-      let (verdict, rest, _, cs) := row
-      IO.println s!"{p}\t{verdict}\t{"\t".intercalate rest}\t{cs}"
+      IO.println s!"{p}\t{row.verdict}\t{"\t".intercalate row.info}\t{row.counts}\t{row.headVerdict}\t{"\t".intercalate row.headInfo}\t{row.headCounts}"
       rows := rows ++ [row]
-    let readable := rows.filter (·.1 != "reader error")
+    let readable := rows.filter (·.verdict != "reader error")
     IO.println s!"# {root}: {paths.size} sidecars, {readable.length} read, \
-      {(rows.filter (·.1 == "accepted")).length} accepted by Early.check"
-    for (v, n) in countBy ((rows.filter (·.1 ∉ ["accepted", "rejected"])).map (·.1)) do
+      {(rows.filter (·.verdict == "accepted")).length} accepted by Early.check (passes 12 to 16), \
+      {(rows.filter (·.headVerdict == "accepted")).length} by Early.Head.check (passes 9 to 11), \
+      {(rows.filter fun r => r.verdict == "accepted" && r.headVerdict == "accepted").length} by both"
+    for (v, n) in countBy ((rows.filter (·.verdict ∉ ["accepted", "rejected"])).map (·.verdict)) do
       IO.println s!"#   {n} {v}"
-    for (e, n) in countBy ((rows.filter (·.1 == "reader error")).map (·.2.1.headD "")) do
+    for (e, n) in countBy ((rows.filter (·.verdict == "reader error")).map (·.info.headD "")) do
       IO.println s!"#   reader error x{n}: {e}"
     for (name, i) in passNames.zip (List.range 5) do
-      let refused := readable.filter fun r => (r.2.2.1.getD i none).isSome
-      let changed := readable.filter fun r => r.2.2.2.getD i 0 > 0
+      let refused := readable.filter fun r => (r.early.getD i none).isSome
+      let changed := readable.filter fun r => r.counts.getD i 0 > 0
       IO.println s!"#   {name}: changed a function in {changed.length}, refused in {refused.length}"
-      for (d, n) in countBy (refused.map fun r => generic ((r.2.2.1.getD i none).map (·.2.2) |>.getD "")) do
+      for (d, n) in countBy (refused.map fun r => generic ((r.early.getD i none).map (·.2.2) |>.getD "")) do
         IO.println s!"#     x{n}: {d}"
+    for (name, i) in headNames.zip (List.range 3) do
+      let refused := readable.filter fun r => (r.head.getD i none).isSome
+      let unread := refused.filter fun r => ((r.head.getD i none).map (·.2.1) |>.getD "x") == ""
+      IO.println s!"#   {name}: empty step in {readable.length - refused.length}, a step that lists a function \
+        (or changes the declarations) in {refused.length - unread.length}, unreadable step in {unread.length}"
+      for (d, n) in countBy (unread.map fun r => unreadClass ((r.head.getD i none).map (·.2.2) |>.getD "")) do
+        IO.println s!"#     unreadable x{n}: {d}"
+    let declChanged := readable.filter fun r => r.headCounts.getD 3 0 > 0
+    IO.println s!"#   evm_legalize changed the declarations in {declChanged.length} sidecars \
+      ({(readable.map fun r => r.headCounts.getD 3 0).foldl (· + ·) 0} sections)"

@@ -12,9 +12,10 @@ legalization.  The sidecar's record of the five early passes that run after `evm
 accepts them when each step's checker does (dead code elimination with the empty blocks it leaves
 removed, merged and forwarding blocks, the cut after a call that never returns, no change at all
 for `aggregate_cleanup`, the dropped functions of the prune), and `slice3c_sound` is `slice3b_sound`
-for the object before them.  The eleven passes before (`evm_legalize` first) are strings in the
-reader (`S13.EarlyRec`) until their checkers land; each will add a step to `Early.Rec` in front, as `Mem.Rec`
-and `Pre.Rec` grew.
+for the object before them.  The three passes before them (`expand_abi`, `prune_funcs`, `evm_legalize`) are
+`Early.Head.Rec` (`EarlyHead.lean`) and `slice3d_sound` (`Slice3d.lean`) is `slice3c_sound` for the object before
+those; the eight before are strings in the reader (`S13.EarlyRec`) until their checkers land.  This theorem and
+its capstones stay the statement at the object just after `evm_legalize`, whatever the three checkers say.
 
 As in Slices 3a and 3b, nothing ties `e`, `m`, `r` and `h` to the compiler's IR (they are what the
 trusted reader builds from the sidecar, `S13.objectsOf`) until the steps are checked.
