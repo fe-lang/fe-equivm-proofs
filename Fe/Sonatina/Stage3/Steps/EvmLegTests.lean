@@ -26,7 +26,7 @@ not widened; an input that is not in strict SSA form; a struct table that change
 
 namespace Fe.Sonatina.Stage3.Place.EvmLeg.Tests
 
-open Fe.Sonatina Fe.Sonatina.H
+open Ethereum Fe.EVM Fe.Sonatina Fe.Sonatina.H
 
 def hdr (types : List String) : String :=
   "\n".intercalate (["target = \"evm-ethereum-osaka\"", "evm_fixed_memory_limit = 0x0"] ++ types) ++ "\n"
@@ -964,5 +964,74 @@ func private %extra() {
   (has ·.2 "struct table")
 #guard (secWhy (secOf ["type @S = {i1};"] mainPre) (secOf ["type @S = {i1};"] mainPost)).isNone
 #guard check ⟨secOf noTypes mainPre, secOf noTypes mainPre⟩ ⟨secOf noTypes mainPost, secOf noTypes mainPost⟩
+
+/-! ## `uaddo` on a pointer: accepted here, and not a refinement under H as it stands
+
+H's `uaddo` and `usubo` give an integer, from the operands' words; the `add` and `sub` the pass writes
+keep the origin of a pointer operand (`ptrBin`).  With `v1` a pointer, `v2 = uaddo v1 0` is the integer
+`word v1` in the input and the pointer `v1` in the output, and a later `add v0 v2` with `v0` a pointer
+is a pointer in the input (`ptr + int`) and an integer in the output (`ptr + ptr`): an `mload` through
+it is defined in the input, at the address `word v1` chosen for a small `v1`, and `ub` in the output.
+The pair below is accepted by the checker: its soundness needs H's `uaddo`/`usubo` to keep the
+origin as `add`/`sub` do (`s3/s7a/DESIGN.md`). -/
+
+def ptrPre : String := "
+func private %f() {
+    block0:
+        v0.*i256 = evm_malloc 64.i256;
+        v1.*i256 = evm_malloc 64.i256;
+        (v2.i256, v3.i1) = uaddo v1 0.i256;
+        v4.i256 = add v0 v2;
+        v5.i256 = mload v4 i256;
+        evm_stop;
+}
+"
+def ptrPost : String := "
+func private %f() {
+    block0:
+        v0.*i256 = evm_malloc 64.i256;
+        v1.*i256 = evm_malloc 64.i256;
+        v7.i256 = add v1 0.i256;
+        v8.i1 = lt v7 v1;
+        v4.i256 = add v0 v7;
+        v5.i256 = mload v4 i256;
+        evm_stop;
+}
+"
+#guard accepts noTypes [ptrPre] ptrPost
+
+/-- Two blocks of 64 bytes, at the address words 1000 and 8. -/
+def twoBlocks : H.State :=
+  let I : ExecutionEnv := default
+  { world := World.init ((∅ : AccountMap).insert I.codeOwner default) default
+    blocks := #[⟨64, Array.replicate 64 (.byte 0), 1000, .malloc⟩,
+      ⟨64, Array.replicate 64 (.byte 0), 8, .malloc⟩] }
+
+/-- `v4 = add v0 v2; mload v4 i256`: how it ends. -/
+def addLoad (v0 v2 : H.Val) : String :=
+  let ctx : H.Ctx := ⟨fun _ => none, ([] : List (String × List Ty))⟩
+  let env : H.HEnv := (({} : H.HEnv).insert 0 v0).insert 2 v2
+  match stepInst ctx default env twoBlocks (.base (.bin .add (.var 0) (.var 2))) with
+  | .ok [v4] st =>
+    match stepInst ctx default (env.insert 4 v4) st (.base (.mload (.var 4) (.int 256))) with
+    | .ok .. => "ok"
+    | .ub => "ub"
+    | _ => "other"
+  | _ => "stuck"
+
+/-- The sum `uaddo`/`add` gives of the pointer `v1` and 0. -/
+def sumOf (i : HInst) : Option H.Val :=
+  let ctx : H.Ctx := ⟨fun _ => none, ([] : List (String × List Ty))⟩
+  match stepInst ctx default ((({} : H.HEnv).insert 1 (H.Val.ptr 1 0))) twoBlocks i with
+  | .ok (v :: _) _ => some v
+  | _ => none
+
+-- the sums: an integer in the input, a pointer in the output
+#guard sumOf (.base (.ovf .uaddo (.var 1) (.imm 256 0))) == some (H.Val.int 256 8)
+#guard sumOf (.base (.bin .add (.var 1) (.imm 256 0))) == some (H.Val.ptr 1 0)
+-- the input's `add v0 v2` is a pointer into block 0, in range: the load is defined
+#guard addLoad (H.Val.ptr 0 0) (H.Val.int 256 8) == "ok"
+-- the output's is an integer: the load is `ub`
+#guard addLoad (H.Val.ptr 0 0) (H.Val.ptr 1 0) == "ub"
 
 end Fe.Sonatina.Stage3.Place.EvmLeg.Tests

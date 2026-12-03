@@ -328,14 +328,15 @@ def fitsLocally (bnd : List (Nat × Nat)) : Operand → Nat → Bool
   | .imm _ c, t => decide (c < 2 ^ t)
   | .var x, t => (bnd.lookup x).any (· ≤ t)
 
-/-- What an input statement tells the later `trunc`s of its block: its result is below `2 ^ k`. -/
+/-- What an input statement tells the later `trunc`s of its block: its result is an integer below `2 ^ k`
+    (`and _ m` with `m` all ones keeps a pointer, so it tells nothing). -/
 def updBounds (D : List (Nat × Ty)) (bnd : List (Nat × Nat)) (s : HStmt) : List (Nat × Nat) :=
   match s.dsts, s.inst with
   | [(v, _)], .base (.bin .shr (.imm _ c) _) => if c ≤ 256 then (v, 256 - c) :: bnd else bnd
   | [(v, _)], .base (.bin .and a b) =>
     let m (o : Operand) : Option Nat := match o with | .imm _ c => maskBits c | .var _ => none
     match m a <|> m b with
-    | some k => (v, k) :: bnd
+    | some k => if k < 256 then (v, k) :: bnd else bnd
     | none => bnd
   | [(v, _)], .base (.cast .bitcast x (.int 256)) =>
     if opBits D x == some 1 then (v, 1) :: bnd else bnd

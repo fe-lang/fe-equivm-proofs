@@ -101,6 +101,7 @@ def main (args : List String) : IO Unit := do
     let mut secsStructs := 0
     let mut sidecarsChanged := 0
     let mut sidecarsAll := 0
+    let mut sidecarsNoOvf := 0
     let mut reasons : List (String × Nat × String) := []
     let mut uReasons : List (String × Nat × String) := []
     for p in paths do
@@ -119,6 +120,7 @@ def main (args : List String) : IO Unit := do
       | .ok sections =>
         let mut okChanged := true
         let mut okAll := true
+        let mut anyOvf := false
         for (sec, before, after, changed, dBefore, dAfter) in sections do
           secs := secs + 1
           match H.Parse.parseModule dBefore, H.Parse.parseModule dAfter with
@@ -144,7 +146,9 @@ def main (args : List String) : IO Unit := do
                   if isChanged then
                     acc := acc + 1
                     if structsChanged then accC := accC + 1 else accU := accU + 1
-                    if usesOvf f then accOvf := accOvf + 1
+                    if usesOvf f then
+                      accOvf := accOvf + 1
+                      anyOvf := true
                   else uAcc := uAcc + 1
                 | some w =>
                   if isChanged then
@@ -179,6 +183,7 @@ def main (args : List String) : IO Unit := do
             okAll := false
         if okChanged then sidecarsChanged := sidecarsChanged + 1
         if okAll then sidecarsAll := sidecarsAll + 1
+        if okChanged && !anyOvf then sidecarsNoOvf := sidecarsNoOvf + 1
     IO.println s!"# {root}: {paths.size} sidecars ({unreadable} unreadable), {secs} sections, {pairs} functions read; {unread} not read"
     IO.println s!"#   sections whose struct table changes: {secsStructs}"
     IO.println s!"#   changed functions: accepted {acc} (using uaddo or usubo: {accOvf}), refused {rej}"
@@ -189,4 +194,4 @@ def main (args : List String) : IO Unit := do
     IO.println s!"#   unchanged functions: accepted {uAcc}, refused {uRej}"
     for (k, n, x) in uReasons do
       IO.println s!"#   unchanged refused: {n}\t{k}\t(e.g. {x})"
-    IO.println s!"#   sidecars with every changed function accepted and the struct tables unchanged: {sidecarsChanged}; with every function accepted too: {sidecarsAll}"
+    IO.println s!"#   sidecars with every changed function accepted and the struct tables unchanged: {sidecarsChanged}; with every function accepted too: {sidecarsAll}; of the first, without a uaddo or usubo: {sidecarsNoOvf}"
