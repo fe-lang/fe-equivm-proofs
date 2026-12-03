@@ -169,6 +169,14 @@ theorem win_mulp {bnd : List (Nat × Nat)} {ρ : Nat → Nat} {d f : Nat} {x : O
   refine ⟨r, hi, f', body'.drop 3, rfl, ?_, rfl⟩
   rw [← hmem]; exact (List.take_append_drop 3 body').symm
 
+theorem win_mulpZ {bnd : List (Nat × Nat)} {ρ : Nat → Nat} {d f : Nat} {x : Operand} {k : Nat}
+    {ids : List Nat} {body' : List HStmt} (hid : winIds (body'.take 2) = some ids)
+    (hmem : body'.take 2 ∈ expectWins bnd ρ (.mulpZ d f x k) ids) :
+    ∃ r z rest', ids = [r, z] ∧ body' = mulpZWin ρ r z x k ++ rest' ∧ body'.drop 2 = rest' := by
+  rcases ids with _ | ⟨r, _ | ⟨z, _ | ⟨y, ids⟩⟩⟩ <;> simp [expectWins] at hmem
+  refine ⟨r, z, body'.drop 2, rfl, ?_, rfl⟩
+  rw [← hmem]; exact (List.take_append_drop 2 body').symm
+
 theorem win_ext {bnd : List (Nat × Nat)} {ρ : Nat → Nat} {d : Nat} {F : Ty} {a : Operand} {k : Nat}
     {ids : List Nat} {body' : List HStmt} (hid : winIds (body'.take 1) = some ids)
     (hmem : body'.take 1 ∈ expectWins bnd ρ (.ext d F a k) ids) :
@@ -483,7 +491,7 @@ theorem body_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
           body_sim hcc hC hR hDN rest rest' (updBounds D bnd s) r e'₁ e₁ st₁ b' hrec hr ht hnd
             (fun w hw' => hout w (List.mem_cons_of_mem _ hw')) hrestD hrestTy hE₁ hB₁ hr₁
       | zext d k x =>
-        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win₁ hok hcl (by intro h; cases h) (by intro d f x j h; cases h)
         have hnd' : r'.tmp.Nodup := by
           rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
         obtain ⟨m₀, hsd, hsi, hk, hk1, hkm, hm⟩ := classify_zext hcl
@@ -500,7 +508,7 @@ theorem body_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
             (fun p hp => hr p (by rw [hreq]; simp [hp])) (fun t htt => ht t (by rw [hreq]; simp [htt])) hnd'
             (fun w hw' => hout w (List.mem_cons_of_mem _ hw')) hrestD hrestTy hE₁ hB₁ hr₁
       | trunc d n k x =>
-        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win₁ hok hcl (by intro h; cases h) (by intro d f x j h; cases h)
         have hnd' : r'.tmp.Nodup := by
           rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
         obtain ⟨hsd, hsi, hk, hn, hk', hnk⟩ := classify_trunc hcl
@@ -544,7 +552,7 @@ theorem body_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
               (fun w hw' => hout w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw')))
               hrestD hrestTy hE₁ hB₁ hr₁
       | ovf add d f a b =>
-        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win₁ hok hcl (by intro h; cases h) (by intro d f x j h; cases h)
         have hnd' : r'.tmp.Nodup := by
           rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
         obtain ⟨op, hsd, hsi, hop, ha, hb, had, hbd⟩ := classify_ovf hcl
@@ -566,7 +574,7 @@ theorem body_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
             hrestD hrestTy hE₁ hB₁ hr₁
 
       | mulo d f a b =>
-        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win₁ hok hcl (by intro h; cases h) (by intro d f x j h; cases h)
         have hnd' : r'.tmp.Nodup := by
           rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
         obtain ⟨hsd, hsi, ha, hb, had, hbd⟩ := classify_mulo hcl
@@ -591,32 +599,59 @@ theorem body_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
             (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
             (fun w hw' => hout w (List.mem_append_right _ hw')) hrestD hrestTy hE₁ hB₁ hr₁
       | mulp d f x k =>
-        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
-        have hnd' : r'.tmp.Nodup := by
-          rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
-        obtain ⟨a, b, hsd, hsi, ha, hb, had, hbd, hx⟩ := classify_mulp hcl
-        obtain ⟨hroles, hk1, hk, hxb, hxd⟩ := mulp_roles ha hb had hbd hx
-        have hwl : (RK.mulp d f x k).winLen = 3 := rfl
-        rw [hwl] at hids hmem hrec
-        obtain ⟨r₀, hi, f', rest', rfl, hbody, hdrop⟩ := win_mulp hids hmem
-        rw [hdrop] at hrec
-        subst hbody
-        have hρd : renId m d = r₀ := hR.ren (d, r₀) (hr _ (by rw [hreq]; simp [RK.renPairs]))
-        have hρf : renId m f = f' := hR.ren (f, f') (hr _ (by rw [hreq]; simp [RK.renPairs]))
-        have hT : ∀ w ∈ [hi], ∀ x ∈ D.map (·.1), renId m x ≠ w := fun w hw =>
-          hR.tmp w (ht w (by rw [hreq]; simp only [RK.tmpIds, List.mem_append]; exact .inl hw))
-        obtain ⟨hdl₁, hdk₁⟩ := hsD (d, .int 256) (by simp [hsd])
-        obtain ⟨hdl₂, hdk₂⟩ := hsD (f, .int 1) (by simp [hsd])
-        have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
-          mulp_sim hR.inj hsd hsi hxb hxd hroles hk1 hk hdl₁ hdl₂ hdk₁ hdk₂ hρd hρf hT hE hB h
-        exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
-          body_sim hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
-            (fun p hp => hr p (by rw [hreq]; simp [hp]))
-            (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
-            (fun w hw' => hout w (List.mem_append_right _ hw')) hrestD hrestTy hE₁ hB₁ hr₁
+        by_cases hfit : fitsLocally bnd x (256 - k) = true
+        · obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ :=
+            bodyOk_win hok hcl (by simp [RK.fold, hfit] : RK.fold bnd (.mulp d f x k) = .mulpZ d f x k)
+              (by intro h; cases h)
+          have hnd' : r'.tmp.Nodup := by
+            rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
+          obtain ⟨a, b, hsd, hsi, ha, hb, had, hbd, hx⟩ := classify_mulp hcl
+          obtain ⟨hroles, hk1, hk, hxb, hxd⟩ := mulp_roles ha hb had hbd hx
+          have hwl : (RK.mulpZ d f x k).winLen = 2 := rfl
+          rw [hwl] at hids hmem hrec
+          obtain ⟨r₀, z₀, rest', rfl, hbody, hdrop⟩ := win_mulpZ hids hmem
+          rw [hdrop] at hrec
+          subst hbody
+          have hρd : renId m d = r₀ := hR.ren (d, r₀) (hr _ (by rw [hreq]; simp [RK.renPairs]))
+          have hρf : renId m f = z₀ := hR.ren (f, z₀) (hr _ (by rw [hreq]; simp [RK.renPairs]))
+          obtain ⟨hdl₁, hdk₁⟩ := hsD (d, .int 256) (by simp [hsd])
+          obtain ⟨hdl₂, hdk₂⟩ := hsD (f, .int 1) (by simp [hsd])
+          have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
+            mulpZ_sim hR.inj hsd hsi hxb hxd hroles hk1 hk hdl₁ hdl₂ hdk₁ hdk₂ hρd hρf hE hB hfit h
+          exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
+            body_sim hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+              (fun p hp => hr p (by rw [hreq]; simp [hp]))
+              (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
+              (fun w hw' => hout w (List.mem_append_right _ hw')) hrestD hrestTy hE₁ hB₁ hr₁
+        · obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ :=
+            bodyOk_win hok hcl (by simp [RK.fold, hfit] : RK.fold bnd (.mulp d f x k) = .mulp d f x k)
+              (by intro h; cases h)
+          have hnd' : r'.tmp.Nodup := by
+            rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
+          obtain ⟨a, b, hsd, hsi, ha, hb, had, hbd, hx⟩ := classify_mulp hcl
+          obtain ⟨hroles, hk1, hk, hxb, hxd⟩ := mulp_roles ha hb had hbd hx
+          have hwl : (RK.mulp d f x k).winLen = 3 := rfl
+          rw [hwl] at hids hmem hrec
+          obtain ⟨r₀, hi, f', rest', rfl, hbody, hdrop⟩ := win_mulp hids hmem
+          rw [hdrop] at hrec
+          subst hbody
+          have hρd : renId m d = r₀ := hR.ren (d, r₀) (hr _ (by rw [hreq]; simp [RK.renPairs]))
+          have hρf : renId m f = f' := hR.ren (f, f') (hr _ (by rw [hreq]; simp [RK.renPairs]))
+          have hT : ∀ w ∈ [hi], ∀ x ∈ D.map (·.1), renId m x ≠ w := fun w hw =>
+            hR.tmp w (ht w (by rw [hreq]; simp only [RK.tmpIds, List.mem_append]; exact .inl hw))
+          obtain ⟨hdl₁, hdk₁⟩ := hsD (d, .int 256) (by simp [hsd])
+          obtain ⟨hdl₂, hdk₂⟩ := hsD (f, .int 1) (by simp [hsd])
+          have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
+            mulp_sim hR.inj hsd hsi hxb hxd hroles hk1 hk hdl₁ hdl₂ hdk₁ hdk₂ hρd hρf hT hE hB h
+          exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
+            body_sim hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+              (fun p hp => hr p (by rw [hreq]; simp [hp]))
+              (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
+              (fun w hw' => hout w (List.mem_append_right _ hw')) hrestD hrestTy hE₁ hB₁ hr₁
 
+      | mulpZ d f x k => exact (classify_ne_mulpZ hcl).elim
       | mkAgg d ty args fs =>
-        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win₁ hok hcl (by intro h; cases h) (by intro d f x j h; cases h)
         have hnd' : r'.tmp.Nodup := by
           rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
         obtain ⟨hsd, hsi, hfs, hv, hh, hl, hargs⟩ := classify_mkAgg hcl
@@ -655,7 +690,7 @@ theorem body_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
             (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
             (fun w hw' => hout w (List.mem_append_right _ hw')) hrestD hrestTy hE₁ hB₁ hr₁
       | ext d F a j =>
-        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win₁ hok hcl (by intro h; cases h) (by intro d f x j h; cases h)
         have hnd' : r'.tmp.Nodup := by
           rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
         obtain ⟨x, rfl, hsd, hsi, A, fs, F', hla, hfs, hk, hcm, hn1⟩ := classify_ext hcl
@@ -675,7 +710,7 @@ theorem body_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
             (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
             (fun w hw' => hout w (List.mem_cons_of_mem _ hw')) hrestD hrestTy hE₁ hB₁ hr₁
       | extB d a j =>
-        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win₁ hok hcl (by intro h; cases h) (by intro d f x j h; cases h)
         have hnd' : r'.tmp.Nodup := by
           rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
         obtain ⟨x, rfl, hsd, hsi, A, fs, hla, hfs, hk⟩ := classify_extB hcl
@@ -697,7 +732,7 @@ theorem body_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
             hrestD hrestTy hE₁ hB₁ hr₁
 
       | same d τ i =>
-        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win₁ hok hcl (by intro h; cases h) (by intro d f x j h; cases h)
         have hnd' : r'.tmp.Nodup := by
           rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
         obtain ⟨hsd, hsi, hsame⟩ := classify_same hcl
@@ -726,7 +761,7 @@ theorem body_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
             (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
             (fun w hw' => hout w (List.mem_cons_of_mem _ hw')) hrestD hrestTy hE₁ hB₁ hr₁
       | notN d n a =>
-        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win₁ hok hcl (by intro h; cases h) (by intro d f x j h; cases h)
         have hnd' : r'.tmp.Nodup := by
           rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
         obtain ⟨τ, hsd, hsi, hnot⟩ := classify_notN hcl
@@ -746,7 +781,7 @@ theorem body_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
             (fun w hw' => hout w (List.mem_cons_of_mem _ hw')) hrestD hrestTy hE₁ hB₁ hr₁
 
       | arithN d k op a b =>
-        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win₁ hok hcl (by intro h; cases h) (by intro d f x j h; cases h)
         have hnd' : r'.tmp.Nodup := by
           rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
         obtain ⟨τ, hsd, hsi, harith⟩ := classify_arithN hcl
@@ -794,7 +829,7 @@ theorem body_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
               hrestD hrestTy hE₁ hB₁ hr₁
 
       | bswapN d k a =>
-        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win₁ hok hcl (by intro h; cases h) (by intro d f x j h; cases h)
         have hnd' : r'.tmp.Nodup := by
           rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
         obtain ⟨hsd, hsi, ha, hk, -⟩ := classify_bswapN hcl
@@ -827,7 +862,7 @@ theorem body_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
               hrestD hrestTy hE₁ hB₁ hr₁
 
       | ctzW d k a =>
-        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win₁ hok hcl (by intro h; cases h) (by intro d f x j h; cases h)
         have hnd' : r'.tmp.Nodup := by
           rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
         obtain ⟨hsd, hsi, ha, hk, -⟩ := classify_ctzW hcl
@@ -853,7 +888,7 @@ theorem body_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
             hrestD hrestTy hE₁ hB₁ hr₁
 
       | scmpN d k op a b =>
-        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win₁ hok hcl (by intro h; cases h) (by intro d f x j h; cases h)
         have hnd' : r'.tmp.Nodup := by
           rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
         obtain ⟨τ, hsd, hsi, hok'⟩ := classify_scmpN hcl
@@ -903,7 +938,7 @@ theorem body_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
               hrestD hrestTy hE₁ hB₁ hr₁
 
       | sext d k mm a =>
-        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win₁ hok hcl (by intro h; cases h) (by intro d f x j h; cases h)
         have hnd' : r'.tmp.Nodup := by
           rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
         obtain ⟨hsd, hsi, ha, hk, hm, hkm⟩ := classify_sext hcl
@@ -942,7 +977,7 @@ theorem body_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
               hrestD hrestTy hE₁ hB₁ hr₁
 
       | ovfN op d f k a b =>
-        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win₁ hok hcl (by intro h; cases h) (by intro d f x j h; cases h)
         have hnd' : r'.tmp.Nodup := by
           rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
         obtain ⟨hsd, hsi, hk, ha, hb, had, hbd, hop⟩ := classify_ovfN hcl
@@ -967,7 +1002,7 @@ theorem body_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
             hrestD hrestTy hE₁ hB₁ hr₁
 
       | udivo d f k a b =>
-        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win₁ hok hcl (by intro h; cases h) (by intro d f x j h; cases h)
         have hnd' : r'.tmp.Nodup := by
           rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
         obtain ⟨hsd, hsi, hk, ha, hb, had, hbd⟩ := classify_udivo hcl
@@ -989,7 +1024,7 @@ theorem body_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
             hrestD hrestTy hE₁ hB₁ hr₁
 
       | loadAgg d ty a =>
-        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win₁ hok hcl (by intro h; cases h) (by intro d f x j h; cases h)
         have hnd' : r'.tmp.Nodup := by
           rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
         obtain ⟨hsd, hsi, hv, ha, hh⟩ := classify_loadAgg hcl
@@ -1010,7 +1045,7 @@ theorem body_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
             (fun w hw' => hout w (List.mem_cons_of_mem _ hw')) hrestD hrestTy hE₁ hB₁ hr₁
 
       | truncNuw d n x =>
-        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win₁ hok hcl (by intro h; cases h) (by intro d f x j h; cases h)
         have hnd' : r'.tmp.Nodup := by
           rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
         obtain ⟨hsd, hsi, hn, hx⟩ := classify_truncNuw hcl
@@ -1029,7 +1064,7 @@ theorem body_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
             (fun w hw' => hout w (List.mem_cons_of_mem _ hw')) hrestD hrestTy hE₁ hB₁ hr₁
 
       | loadB d a =>
-        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win₁ hok hcl (by intro h; cases h) (by intro d f x j h; cases h)
         have hnd' : r'.tmp.Nodup := by
           rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
         obtain ⟨hsd, hsi, ha⟩ := classify_loadB hcl
@@ -1051,7 +1086,7 @@ theorem body_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
             hrestD hrestTy hE₁ hB₁ hr₁
 
       | storeB a x =>
-        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win₁ hok hcl (by intro h; cases h) (by intro d f x j h; cases h)
         have hnd' : r'.tmp.Nodup := by
           rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
         obtain ⟨hsd, hsi, ha, hx⟩ := classify_storeB hcl

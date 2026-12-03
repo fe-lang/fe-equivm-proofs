@@ -206,6 +206,28 @@ theorem cast_i1_arm {c : H.Ctx} {I : ExecutionEnv} {D : List (Nat × Ty)} {ρ : 
       obtain ⟨rfl, -⟩ := h
       exact ⟨_, rfl, hy⟩
 
+/-- `zext` of a narrow operand to 256 bits: an integer below `2 ^ k`. -/
+theorem zext_arm {c : H.Ctx} {I : ExecutionEnv} {D : List (Nat × Ty)} {ρ : Nat → Nat}
+    {e' e : HEnv} {st st' : H.State} {vs : List H.Val} {x : Operand} {k : Nat}
+    (hE : EnvT c.structs D ρ e' e) (hx : opBits D x = some k) (hk : k = 1 ∨ narrow k = true)
+    (h : H.stepInst c I e st (.base (.cast .zext x (.int 256))) = .ok vs st') :
+    ∃ w, vs = [.int 256 w] ∧ w < 2 ^ k := by
+  have hk256 : k < 256 := by
+    rcases hk with rfl | hn
+    · decide
+    · simp only [narrow, Bool.or_eq_true, beq_iff_eq] at hn; omega
+  cases hxv : evalOp e x with
+  | none => simp [H.stepInst, hxv] at h
+  | some v =>
+    obtain ⟨y, rfl, hy⟩ := operand_narrow hE hx hk256 hxv
+    have hy' : y < 2 ^ 256 := Nat.lt_of_lt_of_le hy (Nat.pow_le_pow_right (by decide) hk256.le)
+    have hy'' : y < 115792089237316195423570985008687907853269984665640564039457584007913129639936 := by
+      simpa using hy'
+    simp [H.stepInst, hxv, isScalar_int, H.castVal, Ty.value, Ty.bits, widths, CastOp.eval,
+      H.Val.bits, H.State.word, H.Val.word, wrap_natCast, Nat.mod_eq_of_lt hy''] at h
+    obtain ⟨rfl, -⟩ := h
+    exact ⟨_, rfl, hy⟩
+
 theorem newBound_spec {D : List (Nat × Ty)} {s : HStmt} {p : Nat × Nat} (h : newBound D s = some p) :
     (∃ v n c₀ y, s.dsts = [(v, .int 256)] ∧ s.inst = .base (.bin .shr (.imm n c₀) y) ∧ c₀ ≤ 256 ∧
         opBits D y = some 256 ∧ p = (v, 256 - c₀)) ∨
@@ -214,8 +236,8 @@ theorem newBound_spec {D : List (Nat × Ty)} {s : HStmt} {p : Nat × Nat} (h : n
         opBits D a = some 256 ∧ opBits D b = some 256 ∧ p = (v, k)) ∨
     (∃ v x, s.dsts = [(v, .int 256)] ∧ s.inst = .base (.cast .bitcast x (.int 256)) ∧
         opBits D x = some 1 ∧ p = (v, 1)) ∨
-    (∃ v x, s.dsts = [(v, .int 256)] ∧ s.inst = .base (.cast .zext x (.int 256)) ∧
-        opBits D x = some 1 ∧ p = (v, 1)) := by
+    (∃ v x k, s.dsts = [(v, .int 256)] ∧ s.inst = .base (.cast .zext x (.int 256)) ∧
+        opBits D x = some k ∧ (k = 1 ∨ narrow k = true) ∧ p = (v, k)) := by
   unfold newBound at h
   split at h
   · next v n c₀ y h1 h2 =>
@@ -244,10 +266,13 @@ theorem newBound_spec {D : List (Nat × Ty)} {s : HStmt} {p : Nat × Nat} (h : n
     · simp at h
   · next v x h1 h2 =>
     split at h
-    · next hc =>
-      simp only [beq_iff_eq] at hc
-      obtain rfl := Option.some.inj h
-      exact .inr (.inr (.inr ⟨v, x, h1, h2, hc, rfl⟩))
+    · next k hk =>
+      split at h
+      · next hc =>
+        simp only [Bool.or_eq_true, beq_iff_eq] at hc
+        obtain rfl := Option.some.inj h
+        exact .inr (.inr (.inr ⟨v, x, k, h1, h2, hk, hc, rfl⟩))
+      · simp at h
     · simp at h
   · simp at h
 
@@ -273,15 +298,15 @@ theorem bounds_inplace {c : H.Ctx} {I : ExecutionEnv} {D : List (Nat × Ty)} {ρ
       | alloca hs _ _ _ =>
         exfalso
         rcases newBound_spec hnb with ⟨_, _, _, _, _, h2, _⟩ | ⟨_, _, _, _, _, h2, _⟩ |
-          ⟨_, _, _, h2, _⟩ | ⟨_, _, _, h2, _⟩ <;> rw [hs] at h2 <;> cases h2
+          ⟨_, _, _, h2, _⟩ | ⟨_, _, _, _, h2, _⟩ <;> rw [hs] at h2 <;> cases h2
       | objAlloc hs _ _ _ =>
         exfalso
         rcases newBound_spec hnb with ⟨_, _, _, _, _, h2, _⟩ | ⟨_, _, _, _, _, h2, _⟩ |
-          ⟨_, _, _, h2, _⟩ | ⟨_, _, _, h2, _⟩ <;> rw [hs] at h2 <;> cases h2
+          ⟨_, _, _, h2, _⟩ | ⟨_, _, _, _, h2, _⟩ <;> rw [hs] at h2 <;> cases h2
       | malloc hs _ _ _ _ _ =>
         exfalso
         rcases newBound_spec hnb with ⟨_, _, _, _, _, h2, _⟩ | ⟨_, _, _, _, _, h2, _⟩ |
-          ⟨_, _, _, h2, _⟩ | ⟨_, _, _, h2, _⟩ <;> rw [hs] at h2 <;> cases h2
+          ⟨_, _, _, h2, _⟩ | ⟨_, _, _, _, h2, _⟩ <;> rw [hs] at h2 <;> cases h2
     have hfin : ∀ v w, s.dsts = [(v, .int 256)] → vs = [.int 256 w] → e₁[v]? = some (.int 256 w) := by
       intro v w hd hv
       rw [AdceH.bindVals_iff] at hbind
@@ -289,7 +314,8 @@ theorem bounds_inplace {c : H.Ctx} {I : ExecutionEnv} {D : List (Nat × Ty)} {ρ
       rw [hd, hv]
       simp [List.zip, List.foldl, Cfg.insert_get]
     rcases newBound_spec hnb with ⟨v, n, c₀, y, hd, hi, hc, hy, rfl⟩ |
-        ⟨v, a, b, k, hd, hi, hm, hk, ha, hb', rfl⟩ | ⟨v, x, hd, hi, hx, rfl⟩ | ⟨v, x, hd, hi, hx, rfl⟩
+        ⟨v, a, b, k, hd, hi, hm, hk, ha, hb', rfl⟩ | ⟨v, x, hd, hi, hx, rfl⟩ |
+        ⟨v, x, k, hd, hi, hx, hkn, rfl⟩
     · rw [hi] at hok
       obtain ⟨w, hvs, hw⟩ := shr_arm hE hc hy hok
       exact ⟨(hdst (v, .int 256) (by simp [hd])).2.2, w, hfin v w hd hvs, hw⟩
@@ -300,7 +326,7 @@ theorem bounds_inplace {c : H.Ctx} {I : ExecutionEnv} {D : List (Nat × Ty)} {ρ
       obtain ⟨w, hvs, hw⟩ := cast_i1_arm hE (Or.inl rfl) hx hok
       exact ⟨(hdst (v, .int 256) (by simp [hd])).2.2, w, hfin v w hd hvs, hw⟩
     · rw [hi] at hok
-      obtain ⟨w, hvs, hw⟩ := cast_i1_arm hE (Or.inr rfl) hx hok
+      obtain ⟨w, hvs, hw⟩ := zext_arm hE hx hkn hok
       exact ⟨(hdst (v, .int 256) (by simp [hd])).2.2, w, hfin v w hd hvs, hw⟩
   · exact hB.bind hbind p hp
 

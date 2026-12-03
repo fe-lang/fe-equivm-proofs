@@ -1,4 +1,4 @@
-import Fe.Sonatina.Stage3.Steps.EvmLeg
+import Fe.Sonatina.Stage3.Steps.EvmLegSec
 import Fe.Sonatina.H.Parse
 
 /-!
@@ -48,14 +48,14 @@ def outOf (types : List String) (post : String) : HFunc :=
 /-- Why the first function of the input, `fns`, legalizes to `post` is rejected, if it is. -/
 def why (types : List String) (fns : List String) (post : String) : Option String :=
   let M := modOf types fns
-  whyFunc M (M.funcs.head?.getD default) (outOf types post)
+  whyFuncFull M M.structs (M.funcs.head?.getD default) (outOf types post)
 
 def has (s sub : String) : Bool := (s.splitOn sub).length > 1
 
 /-- The pair is accepted by `checkFunc` and `whyFunc`. -/
 def accepts (types : List String) (fns : List String) (post : String) : Bool :=
   let M := modOf types fns
-  (checkFunc M (M.funcs.head?.getD default) (outOf types post) &&
+  (checkFuncFull M M.structs (M.funcs.head?.getD default) (outOf types post) &&
       (why types fns post).isNone) ||
     dbgTrace s!"rejected: {repr (why types fns post)}" fun _ => false
 
@@ -63,7 +63,7 @@ def accepts (types : List String) (fns : List String) (post : String) : Bool :=
 def rejects (r : String) (types : List String) (fns : List String) (post : String) : Bool :=
   let M := modOf types fns
   let w := why types fns post
-  (!checkFunc M (M.funcs.head?.getD default) (outOf types post) && w.any (has · r)) ||
+  (!checkFuncFull M M.structs (M.funcs.head?.getD default) (outOf types post) && w.any (has · r)) ||
     dbgTrace s!"expected {repr r}, got {repr w}" fun _ => false
 
 def noTypes : List String := []
@@ -1748,6 +1748,102 @@ def sumOf (i : HInst) : Option H.Val :=
   ⟨[(3, .int 256), (4, .int 1)], .base (.ovf .uaddo (.var 3) (.var 1))⟩).toOption.isNone
 #guard (classify noStructs [(1, .int 256), (3, .int 256), (4, .int 1)]
   ⟨[(3, .int 256), (4, .int 1)], .base (.ovf .uaddo (.var 1) (.var 1))⟩).toOption.isSome
+
+/-! ## `umulo` of a small operand by a power of two: the flag folded to `0.i1` (corpus v18, `-O0`) -/
+
+-- an immediate below `2^(256 - k)`: the code-backed contracts' `init`
+def foldImmPre : String := "
+func private %f() {
+    block0:
+        (v1.i256, v2.i1) = umulo 0.i256 32.i256;
+        br v2 block1 block2;
+
+    block1:
+        evm_revert 0.i256 0.i256;
+
+    block2:
+        evm_stop;
+}
+"
+def foldImmPost : String := "
+func private %f() {
+    block0:
+        v5.i256 = shl 5.i256 0.i256;
+        br 0.i1 block1 block2;
+
+    block1:
+        evm_revert 0.i256 0.i256;
+
+    block2:
+        evm_stop;
+}
+"
+#guard accepts noTypes [foldImmPre] foldImmPost
+-- the flag branch kept as it is, the product as the pass would write it without the fold
+#guard rejects "differs" noTypes [foldImmPre] (foldImmPost.replace "br 0.i1 block1" "br 1.i1 block1")
+-- an immediate that is not below `2^(256 - k)` is not folded: the flag is not `0`
+#guard rejects "differs" noTypes [foldImmPre.replace "umulo 0.i256 32.i256" "umulo 3618502788666131106986593281521497120414687020801267626233049500247285301248.i256 32.i256"] foldImmPost
+-- a branch on another constant than the flag's
+#guard rejects "differs" noTypes [foldImmPre] (foldImmPost.replace "shl 5.i256 0.i256" "shl 6.i256 0.i256")
+
+-- an operand known below `2^64` by its `zext`: `Lanes`, `Packed`, `C`
+def foldZextPre : String := "
+func private %f(v0.i64) {
+    block0:
+        v1.i256 = zext v0 i256;
+        (v2.i256, v3.i1) = umulo v1 65536.i256;
+        br v3 block1 block2;
+
+    block1:
+        evm_revert 0.i256 0.i256;
+
+    block2:
+        evm_stop;
+}
+"
+def foldZextPost : String := "
+func private %f(v0.i256) {
+    block0:
+        v5.i256 = or v0 0.i256;
+        v6.i256 = shl 16.i256 v5;
+        br 0.i1 block1 block2;
+
+    block1:
+        evm_revert 0.i256 0.i256;
+
+    block2:
+        evm_stop;
+}
+"
+#guard accepts noTypes [foldZextPre] foldZextPost
+-- the operand is an unbounded word (a load): the pass keeps the check, and the folded flag would be wrong
+#guard rejects "differs" noTypes ["
+func private %f() {
+    block0:
+        v1.i256 = evm_calldata_load 0.i256;
+        (v2.i256, v3.i1) = umulo v1 65536.i256;
+        br v3 block1 block2;
+
+    block1:
+        evm_revert 0.i256 0.i256;
+
+    block2:
+        evm_stop;
+}
+"] "
+func private %f() {
+    block0:
+        v1.i256 = evm_calldata_load 0.i256;
+        v6.i256 = shl 16.i256 v1;
+        br 0.i1 block1 block2;
+
+    block1:
+        evm_revert 0.i256 0.i256;
+
+    block2:
+        evm_stop;
+}
+"
 
 /-! ## `umulo` at 256 bits (corpus v18, `-O0`: the pass's two windows) -/
 

@@ -58,10 +58,17 @@ theorem stepInst_bin_pure (c : H.Ctx) (I : ExecutionEnv) (e : HEnv) (st : H.Stat
 
 theorem newBound_zext {D : List (Nat × Ty)} {s : HStmt} {d m : Nat} {x : Operand}
     (hsd : s.dsts = [(d, .int m)]) (hsi : s.inst = .base (.cast .zext x (.int m))) :
-    newBound D s = if m = 256 ∧ opBits D x = some 1 then some (d, 1) else none := by
+    newBound D s = if m = 256 then (match opBits D x with
+      | some k => if k == 1 || narrow k then some (d, k) else none
+      | none => none) else none := by
   unfold newBound
   rw [hsd, hsi]
-  by_cases hm : m = 256 <;> simp [hm]
+  by_cases hm : m = 256
+  · subst hm
+    cases hb : opBits D x with
+    | none => simp [hb]
+    | some k => by_cases hc : k = 1 ∨ narrow k = true <;> simp [hb, hc]
+  · simp [hm]
 
 /-- The value of a narrow operand: below `2 ^ k`, so also the widening that `trunc` reads. -/
 theorem zext_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)}
@@ -145,16 +152,15 @@ theorem zext_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {
         rcases hp with hnb | hf
         · right
           rw [newBound_zext hsd hsi] at hnb
-          split at hnb
-          · next hc =>
-            obtain rfl := Option.some.inj hnb
-            refine ⟨rfl, y, ?_, ?_⟩
-            · rw [hc.1]
-            · obtain ⟨t', ht', -, hb', -⟩ := opBits_value hc.2
-              rw [hk] at hc
-              have : k = 1 := by have := Option.some.inj hc.2; omega
-              simpa [this] using hy
-          · simp at hnb
+          by_cases hm256 : m = 256
+          · rw [if_pos hm256, hk] at hnb
+            simp only at hnb
+            split at hnb
+            · obtain rfl := Option.some.inj hnb
+              exact ⟨rfl, y, by rw [hm256], hy⟩
+            · simp at hnb
+          · rw [if_neg hm256] at hnb
+            simp at hnb
         · left; exact filter_ext hsd p hf
 
 theorem evalOp_imm (e : HEnv) (n c : Nat) : H.evalOp e (.imm n c) = some (.int n c) := rfl

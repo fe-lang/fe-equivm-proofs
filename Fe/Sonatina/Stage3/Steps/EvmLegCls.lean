@@ -569,6 +569,12 @@ theorem classify_mulp {structs : List (String × List Ty)} {D : List (Nat × Ty)
   obtain ⟨ha, hb, had, hbd⟩ := classifyOvf_facts hc
   exact ⟨a₀, b₀, h1, h2, ha, hb, had, hbd, hx⟩
 
+/-- `classify` never gives `mulpZ`: the fold of `bodyOk` does. -/
+theorem classify_ne_mulpZ {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
+    {d f k : Nat} {x : Operand} (h : classify structs D s = .ok (.mulpZ d f x k)) : False := by
+  unfold classify at h
+  split at h <;> first | cls_close | (simp at h; done)
+
 theorem classify_udivo {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
     {d f k : Nat} {a b : Operand} (h : classify structs D s = .ok (.udivo d f k a b)) :
     s.dsts = [(d, .int k), (f, .int 1)] ∧ s.inst = .divOvf .udivo a b ∧ (k = 256 ∨ narrow k = true) ∧

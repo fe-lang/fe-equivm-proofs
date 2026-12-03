@@ -341,6 +341,10 @@ inductive RK where
   | mulo (d f : Nat) (a b : Operand)
   /-- `(d.i256, f.i1) = umulo x 2^k` (or `umulo 2^k x`): `shl k x`, `shr (256 - k) x`, `ne _ 0`. -/
   | mulp (d f : Nat) (x : Operand) (k : Nat)
+  /-- `(d.i256, f.i1) = umulo x 2^k` with `x` below `2^(256-k)` by an earlier statement of the block (`fitsLocally`):
+      the pass has `r = shl k x` and the flag folded to `0.i1`; the checker reads the flag as a variable
+      `z = ne 0 0` after the `shl`, which the next hop (`FoldConst`) substitutes. -/
+  | mulpZ (d f : Nat) (x : Operand) (k : Nat)
   /-- `d = agg.make ty args`, `fs` the field types: the output's `agg.make` of the widened type, an
       `i1` operand widened through a `bitcast` to a temporary before it; the result keeps its id. -/
   | mkAgg (d : Nat) (ty : Ty) (args : List AggArg) (fs : List Ty)
@@ -678,6 +682,17 @@ def classify (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HS
   | [(d, τ)], i => .ok (classifySame D d τ i)
   | _, _ => .ok .inPlace
 
+/-- The operand `x` is below `2 ^ t` by an earlier statement of its block, or is an immediate that is. -/
+def fitsLocally (bnd : List (Nat × Nat)) : Operand → Nat → Bool
+  | .imm _ c, t => decide (c < 2 ^ t)
+  | .var x, t => (bnd.lookup x).any (· ≤ t)
+
+/-- The kind of an input statement given what the earlier statements of its block bound: a product by a power
+    of two of an operand known to be small has no overflow check in the output. -/
+def RK.fold (bnd : List (Nat × Nat)) : RK → RK
+  | .mulp d f x k => if fitsLocally bnd x (256 - k) then .mulpZ d f x k else .mulp d f x k
+  | r => r
+
 /-- The number of statements the output has for an input statement. -/
 def RK.winLen : RK → Nat
   | .inPlace | .zext .. => 1
@@ -685,6 +700,7 @@ def RK.winLen : RK → Nat
   | .ovf .. => 2
   | .mulo .. => 5
   | .mulp .. => 3
+  | .mulpZ .. => 2
   | .mkAgg _ _ args fs => tmpCount args fs + 1
   | .ext .. => 1
   | .extB .. => 2
@@ -713,6 +729,7 @@ def RK.renPairs : RK → List Nat → List (Nat × Nat)
   | .udivo d f .., ids => match ids with | [i, j] => [(d, i), (f, j)] | _ => []
   | .mulo d f .., ids => match ids with | [i, _, _, _, j] => [(d, i), (f, j)] | _ => []
   | .mulp d f .., ids => match ids with | [i, _, j] => [(d, i), (f, j)] | _ => []
+  | .mulpZ d f .., ids => match ids with | [i, j] => [(d, i), (f, j)] | _ => []
   | .notN d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
   | .truncNuw d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
   | .loadB d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
@@ -738,11 +755,6 @@ def RK.tmpIds : RK → List Nat → List Nat
   | .scmpN .., ids => ids.dropLast
   | _, _ => []
 
-/-- The operand `x` is below `2 ^ t` by an earlier statement of its block, or is an immediate that is. -/
-def fitsLocally (bnd : List (Nat × Nat)) : Operand → Nat → Bool
-  | .imm _ c, t => decide (c < 2 ^ t)
-  | .var x, t => (bnd.lookup x).any (· ≤ t)
-
 /-- The width of the low mask an operand is, if it is one. -/
 def maskOf : Operand → Option Nat
   | .imm _ c => maskBits c
@@ -760,7 +772,10 @@ def newBound (D : List (Nat × Ty)) (s : HStmt) : Option (Nat × Nat) :=
     | none => none
   | [(v, .int 256)], .base (.cast .bitcast x (.int 256)) =>
     if opBits D x == some 1 then some (v, 1) else none
-  | [(v, .int 256)], .base (.cast .zext x (.int 256)) => if opBits D x == some 1 then some (v, 1) else none
+  | [(v, .int 256)], .base (.cast .zext x (.int 256)) =>
+    match opBits D x with
+    | some k => if k == 1 || narrow k then some (v, k) else none
+    | none => none
   | _, _ => none
 
 /-- The bounds after a statement: its own, and the earlier ones of the values it does not define. -/
@@ -837,6 +852,12 @@ def mulpWin (ρ : Nat → Nat) (r hi f : Nat) (x : Operand) (k : Nat) : List HSt
    ⟨[(hi, .int 256)], .base (.bin .shr (.imm 256 (256 - k)) (wop ρ x))⟩,
    ⟨[(f, .int 1)], .base (.cmp .ne (.var hi) (.imm 256 0))⟩]
 
+/-- The window of `umulo x 2^k` whose flag the pass folds: `r = shl k x` and the flag `z = ne 0 0`
+    (`FoldConst` substitutes the constant). -/
+def mulpZWin (ρ : Nat → Nat) (r z : Nat) (x : Operand) (k : Nat) : List HStmt :=
+  [⟨[(r, .int 256)], .base (.bin .shl (.imm 256 k) (wop ρ x))⟩,
+   ⟨[(z, .int 1)], .base (.cmp .ne (.imm 256 0) (.imm 256 0))⟩]
+
 /-- The 256-bit operation a narrow `uaddo`, `usubo` or `umulo` is lowered to. -/
 def ovfBin : OvfOp → BinOp
   | .uaddo => .add
@@ -873,6 +894,7 @@ def expectWins (bnd : List (Nat × Nat)) (ρ : Nat → Nat) : RK → List Nat �
       ⟨[(f', .int 1)], .base (.cmp .lt (if add then .var s' else wop ρ a) (if add then wop ρ a else wop ρ b))⟩]]
   | .mulo _ _ a b, [r, nz, q, c, f'] => [mulWin ρ r nz q c f' a b]
   | .mulp _ _ x k, [r, hi, f'] => [mulpWin ρ r hi f' x k]
+  | .mulpZ _ _ x k, [r, z] => [mulpZWin ρ r z x k]
   | .mkAgg d ty args fs, ids =>
     if ids.getLast? == some d then
       let r := mkParts ρ args fs ids.dropLast
@@ -972,7 +994,9 @@ def bodyOk (structs : List (String × List Ty)) (M : HModule) (D : List (Nat × 
   | bnd, s :: rest, body' =>
     match classify structs D s with
     | .error e => .error e
-    | .ok .inPlace =>
+    | .ok k₀ =>
+    match RK.fold bnd k₀ with
+    | .inPlace =>
       match body' with
       | [] => .error "statements differ"
       | s' :: rest' =>
@@ -982,7 +1006,7 @@ def bodyOk (structs : List (String × List Ty)) (M : HModule) (D : List (Nat × 
           if !plainShape structs D s then .error "an operand or a result of a narrow type"
           else if s' ≠ legalStmt ρ s then .error "a statement differs"
           else bodyOk structs M D ρ (updBounds D bnd s) rest rest'
-    | .ok k =>
+    | k =>
       let win := body'.take k.winLen
       match winIds win with
       | none => .error "a window defines something other than one value a statement"
@@ -1084,6 +1108,60 @@ def idSet (f : HFunc) : Steps.NatMap Unit := Steps.NatMap.ofList (f.ids.map fun 
 def typesWhy (structs : List (String × List Ty)) (f : HFunc) : Option String :=
   (f.decls.find? fun d => !coreTy structs d.2).map fun d => tyWhy structs d.2
 
+/-! ## The folded flags: the function between `EvmLeg` and `FoldConst` (untrusted) -/
+
+/-- The statement `z.i1 = ne 0.i256 0.i256`: the constant `0.i1` the pass folds a flag to, as a variable. -/
+def zStmt (z : Nat) : HStmt := ⟨[(z, .int 1)], .base (.cmp .ne (.imm 256 0) (.imm 256 0))⟩
+
+/-- A block's statements as `EvmLeg` reads them: the output's, with the statement `zStmt z` put back after the
+    `shl` of each product `umulo x 2^k` the pass left with no overflow check (`RK.mulpZ`), the ids `z` new
+    (`base + the flag's id`); and the flags with their `z`.  The leftover output statements stay at the end. -/
+def foldBody (structs : List (String × List Ty)) (D : List (Nat × Ty)) (base : Nat) :
+    List (Nat × Nat) → List HStmt → List HStmt → List HStmt × List (Nat × Nat)
+  | _, [], rest => (rest, [])
+  | bnd, s :: ss, body' =>
+    match classify structs D s with
+    | .error _ =>
+      let r := foldBody structs D base (updBounds D bnd s) ss (body'.drop 1)
+      (body'.take 1 ++ r.1, r.2)
+    | .ok k₀ =>
+      match RK.fold bnd k₀ with
+      | .inPlace =>
+        let r := foldBody structs D base (updBounds D bnd s) ss (body'.drop 1)
+        (body'.take 1 ++ r.1, r.2)
+      | .mulpZ _ f _ _ =>
+        let r := foldBody structs D base (updBounds D bnd s) ss (body'.drop 1)
+        (body'.take 1 ++ zStmt (base + f) :: r.1, (f, base + f) :: r.2)
+      | k =>
+        let r := foldBody structs D base (updBounds D bnd s) ss (body'.drop k.winLen)
+        (body'.take k.winLen ++ r.1, r.2)
+
+/-- The terminator with a branch on a folded flag put back: `br 0.i1` in the output where the input branches on
+    the flag. -/
+def foldTerm (flags : List (Nat × Nat)) (t t₂ : HTerm) : HTerm :=
+  match t, t₂ with
+  | .base (.br (.var v) _ _), .base (.br (.imm 1 0) a b) =>
+    match flags.lookup v with
+    | some z => .base (.br (.var z) a b)
+    | none => t₂
+  | _, _ => t₂
+
+/-- Some statement is a product by a power of two: the only statement whose flag the pass folds. -/
+def hasPow2Mul (f : HFunc) : Bool :=
+  f.blocks.any fun b => b.body.any fun s => match s.inst with
+    | .base (.ovf .umulo a b) => (pow2Imm a).isSome || (pow2Imm b).isSome
+    | _ => false
+
+/-- The function `f₂` (the output with its code loads put back) as `EvmLeg` reads it against the input
+    `f`: with the folded flags named.  The new ids are above every id of the output. -/
+def foldFunc (structs : List (String × List Ty)) (f f₂ : HFunc) : HFunc :=
+  if !hasPow2Mul f then f₂
+  else
+    let base := f₂.ids.foldl max 0 + 1
+    { f₂ with blocks := (f.blocks.zip f₂.blocks).map fun (b, b₂) =>
+        let r := foldBody structs f.decls base [] b.body b₂.body
+        { b₂ with body := r.1, term := foldTerm r.2 b.term b₂.term } }
+
 /-- Why the pair `(f, f')` is rejected with the renaming `m`, if it is, apart from the types it declares
     (`typesWhy`).  `M` is the module of the input: its struct types and the signatures of the
     callees. -/
@@ -1120,18 +1198,21 @@ def whyWith (M : HModule) (f f' : HFunc) (m : List (Nat × Nat)) : Option String
 /-- The renaming of a block's windows, read off the output without looking at their operands: the ids
     the window of each rewritten statement defines.  A guess: `bodyOk` checks it. -/
 def inferBody (structs : List (String × List Ty)) (D : List (Nat × Ty)) :
-    List HStmt → List HStmt → List (Nat × Nat)
-  | [], _ => []
-  | s :: rest, body' =>
+    List (Nat × Nat) → List HStmt → List HStmt → List (Nat × Nat)
+  | _, [], _ => []
+  | bnd, s :: rest, body' =>
     match classify structs D s with
-    | .ok .inPlace | .error _ => inferBody structs D rest (body'.drop 1)
-    | .ok k =>
-      let ids := (body'.take k.winLen).filterMap fun w => (w.dsts.head?).map (·.1)
-      k.renPairs ids ++ inferBody structs D rest (body'.drop k.winLen)
+    | .error _ => inferBody structs D (updBounds D bnd s) rest (body'.drop 1)
+    | .ok k₀ =>
+      match RK.fold bnd k₀ with
+      | .inPlace => inferBody structs D (updBounds D bnd s) rest (body'.drop 1)
+      | k =>
+        let ids := (body'.take k.winLen).filterMap fun w => (w.dsts.head?).map (·.1)
+        k.renPairs ids ++ inferBody structs D (updBounds D bnd s) rest (body'.drop k.winLen)
 
 /-- The renaming of a pair, read off the output.  A guess. -/
 def infer (structs : List (String × List Ty)) (f f' : HFunc) : List (Nat × Nat) :=
-  (f.blocks.zip f'.blocks).flatMap fun (b, b') => inferBody structs f.decls b.body b'.body
+  (f.blocks.zip f'.blocks).flatMap fun (b, b') => inferBody structs f.decls [] b.body b'.body
 
 /-- Why `checkFunc` rejects the pair, if it does. -/
 def whyFunc (M : HModule) (f f' : HFunc) : Option String := whyWith M f f' (infer M.structs f f')
@@ -1159,13 +1240,13 @@ def gepsIn (T' T : List (String × List Ty)) (f : HFunc) : Bool :=
     | .gep ty _ idxs => gepIn T' T ty idxs
     | _ => true
 
-/-- Why `S'` is not `S` legalized: the entry, symbols, globals and fixed memory limit are the
+/-- Why `S'` is not `S` legalized by the relation of `EvmLeg` alone, the first hop of `secWhy`: the entry, symbols, globals and fixed memory limit are the
     same, the bytes of each global are the same under the output's struct table, the entry has no
     parameters, every function of `S'` is the legalization of the function of its name in `S`
     (`checkFunc`), and the struct types that function names are the input's with their fields
     widened (the pass leaves a struct type that no value reaches as it was); the function and the
     reason of the first that is not. -/
-def secWhy (S S' : HSection) : Option (String × String) :=
+def legSecWhy (S S' : HSection) : Option (String × String) :=
   if S'.entry ≠ S.entry then some ("section", "entry")
   else if S'.symbols ≠ S.symbols then some ("section", "symbols")
   else if S'.module.globals ≠ S.module.globals then some ("section", "globals")
@@ -1187,10 +1268,7 @@ def secWhy (S S' : HSection) : Option (String × String) :=
           some (f'.name, "a struct type the pass left as it was")
         else (whyFunc S.module f f').map fun r => (f'.name, r)
 
-/-- `S'` is `S` legalized. -/
-def secCheck (S S' : HSection) : Bool := (secWhy S S').isNone
-
-/-- Both sections of `h'` are the legalization of those of `h`. -/
-def check (h h' : H.Object) : Bool := secCheck h.init h'.init && secCheck h.runtime h'.runtime
+/-- `S'` is `S` legalized, by the relation of `EvmLeg` alone (the first hop of `secWhy`). -/
+def legSecCheck (S S' : HSection) : Bool := (legSecWhy S S').isNone
 
 end Fe.Sonatina.Stage3.Place.EvmLeg
