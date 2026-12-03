@@ -336,12 +336,11 @@ def BodyRes (c : H.Ctx) (I : ExecutionEnv) (C : CallRel (HLang c I)) (f : HFunc)
     ExecBodyO (HLang c I) C env ss st (.cont env₂ st₂) ∧
     EnvT f (inferRen f) b (k + ss.length) env₂' env₂
 
-/-- What the checker's acceptance of a pair, the conventions and `MatInt` give a simulation. -/
+/-- What the checker's acceptance of a pair and the conventions give a simulation. -/
 structure Setup (S : HSection) (c : H.Ctx) (I : ExecutionEnv) (f f' : HFunc)
     (C' C : CallRel (HLang c I)) : Prop where
   G : Good c.structs (sigsOf S) f f'
   hC : CallLeConv (objK S c I) C' C
-  hMat : MatInt
 
 theorem cont_winres {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)} {f : HFunc}
     (hP : hPre f = true) {b k : Nat} {blk : HBlock} {s : HStmt} {ss rest : List HStmt}
@@ -518,7 +517,7 @@ theorem body_sim {S : HSection} {c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc} {C
         (by intro g as h; cases h) hrun (stepSim_store hn hpos hvo hvo' (h3 _ hoT) hvv hvv'))
     | @materialize ty vO vR out' hd hc hrenl =>
       have hmem' : (vR, vO) ∈ inferRen f := Steps.mem_of_lookup hrenl
-      exact cont_winres hP hb hs hpi ih' (win_mat T.hMat hP hb hr hs hmem' T.G.renNodup
+      exact cont_winres hP hb hs hpi ih' (win_mat hP hb hr hs hmem' T.G.renNodup
         (decl_of_lookup hd) (T.G.renTargets _ hmem') hE hpi hrun)
     | @plain _ _ hno hinv =>
       by_cases hcl : Cx.isCall s = true
@@ -777,10 +776,10 @@ theorem sim_step {S : HSection} {c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc} {C
 /-! ## The function -/
 
 theorem func_sim {S : HSection} {c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc} {g : String}
-    (hMat : MatInt) (hG : Good c.structs (sigsOf S) f f') (hf : S.module.func? g = some f) :
+    (hG : Good c.structs (sigsOf S) f f') (hf : S.module.func? g = some f) :
     FuncSimConv (objK S c I) g (ExecFunc (HLang c I) S.module.func?) f' f := by
   intro C' hC ρ cl o' hpre ⟨e', env₀', he', hp', hr'⟩
-  have T : Setup S c I f f' C' (ExecFunc (HLang c I) S.module.func?) := ⟨hG, hC, hMat⟩
+  have T : Setup S c I f f' C' (ExecFunc (HLang c I) S.module.func?) := ⟨hG, hC⟩
   have hP := hG.hP
   simp only [objK, hf] at hpre
   obtain ⟨hargs, hst⟩ := hpre

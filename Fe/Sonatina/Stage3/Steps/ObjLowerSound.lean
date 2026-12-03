@@ -4,8 +4,7 @@ import Fe.Sonatina.Stage3.Steps.ObjLowerSim
 # The object lowering, soundly (`s3/s4d`)
 
 `whySec S S' = none` gives `H.SecRefines S S'` (`secRefines_of_whySec`), by `secRefinesH_of_conv` at the
-conventions `objK`, with one context (the struct table is the same on both sides), under `MatInt`:
-H's `obj.materialize.stack` of an integer is `ub` (`chain-h1b`).  The object-level wrapper has the shape of
+conventions `objK`, with one context (the struct table is the same on both sides).  The object-level wrapper has the shape of
 every `checkUpdate`: the functions before the pass are put back in the sections after it.
 -/
 
@@ -14,7 +13,7 @@ namespace Fe.Sonatina.Stage3.Place.ObjLower
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.DefinedH
 
 /-- An accepted pair of sections is a refinement. -/
-theorem secRefines_of_whySec (hMat : MatInt) {S S' : HSection} (h : whySec S S' = none) :
+theorem secRefines_of_whySec {S S' : HSection} (h : whySec S S' = none) :
     H.SecRefines S S' := by
   obtain ⟨hent, hsym, hstr, hlow, hnames, hnd, hentryP, hpairs⟩ := whySec_spec h
   have hctx : S'.ctx = S.ctx := by unfold HSection.ctx; rw [hsym, hstr]
@@ -38,20 +37,20 @@ theorem secRefines_of_whySec (hMat : MatInt) {S S' : HSection} (h : whySec S S' 
     have hname : f'.name = g := by simpa using List.find?_some hg
     obtain ⟨f, hf, hwf⟩ := S11a.func?_aligned (P := fun f f' => whyFn S.module.structs (sigsOf S) f f' = .ok ())
       hnames (fun p hp => hpairs p hp) hg
-    exact ⟨f, hf, fun I => func_sim hMat (whyFn_good hwf) hf⟩
+    exact ⟨f, hf, fun I => func_sim (whyFn_good hwf) hf⟩
 
 /-- An accepted pair of objects is a refinement. -/
-theorem check_sound (hMat : MatInt) {h h' : H.Object} (he : check h h' = true) : ObjRefines h h' := by
+theorem check_sound {h h' : H.Object} (he : check h h' = true) : ObjRefines h h' := by
   simp only [check, checkSec, Bool.and_eq_true, Option.isNone_iff_eq_none] at he
-  exact ObjRefines.of_secs (secRefines_of_whySec hMat he.1) (secRefines_of_whySec hMat he.2)
+  exact ObjRefines.of_secs (secRefines_of_whySec he.1) (secRefines_of_whySec he.2)
 
 /-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined by `h'`,
     when `checkUpdate` accepts them. -/
-theorem checkUpdate_sound (hMat : MatInt) {h' : H.Object} {init runtime : List HFunc}
+theorem checkUpdate_sound {h' : H.Object} {init runtime : List HFunc}
     (he : checkUpdate h' init runtime = true) :
     ObjRefines ⟨h'.init.update init, h'.runtime.update runtime⟩ h' := by
   simp only [checkUpdate, secCheckUpdate, Bool.and_eq_true, Option.isNone_iff_eq_none] at he
-  exact ObjRefines.of_secs (secRefines_of_whySec hMat he.1) (secRefines_of_whySec hMat he.2)
+  exact ObjRefines.of_secs (secRefines_of_whySec he.1) (secRefines_of_whySec he.2)
 
 /-- The code reads each global of the sections of `h'` at its symbol, so it does those of the object with
     the functions put back: that keeps the globals, struct types and symbols. -/

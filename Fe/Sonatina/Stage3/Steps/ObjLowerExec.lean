@@ -465,14 +465,7 @@ theorem win_narrow {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} {f 
 
 /-! ## The deleted `obj.materialize.stack` -/
 
-/-- The one fact the proof needs of H's `obj.materialize.stack` that H on `chain` does not give:
-    of an integer it is `ub` (`chain-h1b`), so that its result, declared at a pointer type, is the pointer
-    the operand holds, which the output has too. -/
-def MatInt : Prop :=
-  ∀ (c : H.Ctx) (I : ExecutionEnv) (env : HEnv) (st : H.State) (ty : Ty) (o : Operand) (b w : Nat),
-    H.evalOp env o = some (.int b w) → H.stepInst c I env st (.objMaterializeStack ty o) = .ub
-
-theorem win_mat (hMat : MatInt) {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} {f : HFunc}
+theorem win_mat {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} {f : HFunc}
     (hP : hPre f = true) {b k : Nat} {blk : HBlock} {vR vO : Nat} {ty : Ty} {rest : List HStmt}
     (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
     (hs : blk.body[k]? = some ⟨[(vR, .ptr ty)], .objMaterializeStack ty (.var vO)⟩)
@@ -486,7 +479,7 @@ theorem win_mat (hMat : MatInt) {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HL
     (by simp [H.HInst.args, H.HInst.skel, Inst.args])
   have hfit' := hfit vO (.objRef ty) rfl hD
   cases val with
-  | int bb w => exact .inl ⟨.ub, Or.inl rfl, .ub (hMat c I env st ty _ bb w hval)⟩
+  | int bb w => exact .inl ⟨.ub, Or.inl rfl, .ub (by simp [H.stepInst, hval])⟩
   | agg fs => simp [H.Val.fitsIn, Ty.fieldTys] at hfit'
   | ptr bb o =>
     have ho : o < 2 ^ 256 := by simpa [H.Val.fitsIn] using hfit'
