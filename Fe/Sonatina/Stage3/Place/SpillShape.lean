@@ -396,7 +396,7 @@ theorem shape_alloca {t : Ty} {x : Nat} {tx : Ty}
   obtain ⟨hc, loc, hloc, _, ⟨hx, rfl⟩, rfl, rfl, rfl, rfl⟩ := h
   exact ⟨[], rfl, shape_low (by simp)⟩
 
-theorem shape_evm {op : EvmOp} {args : List Operand} {dsts : List (Nat × Ty)}
+theorem shape_evm {op : EvmOp} {args : List Operand}
     (hi : s.inst = .base (.evm op args))
     (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) :
     ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
