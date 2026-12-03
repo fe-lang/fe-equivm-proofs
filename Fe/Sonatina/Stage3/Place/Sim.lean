@@ -298,7 +298,7 @@ def CallP (fns : Nat → Option Fn) (O : Oracle) : Prop :=
 /-- `TemplOk` for one oracle. -/
 def TemplOkC (O : Oracle) (F : Frame) (g : Ghost) (hst : H.State) (w : World) (envH : HEnv)
     (envM : Env) (s : HStmt) (L' : List Nat) (pre : List Stmt) : Prop :=
-  ∀ r, (runBodyO O cM envM pre).exec I w = some r → StepOk P I S F g hst envH s L' r
+  ∀ r, (runBodyO O cM envM pre).exec I w = some r → StepOk P I S F g hst w envH s L' r
 
 theorem TemplOk.c {O : Oracle} {F : Frame} {g : Ghost} {hst : H.State} {w : World} {envH : HEnv}
     {envM : Env} {s : HStmt} {L' : List Nat} {pre : List Stmt}
@@ -348,7 +348,7 @@ def DiaK (fn : Fn) (b : HBlock) (i : Nat) (s : HStmt) (mb : Nat) (ms : List Stmt
     ∀ O, CP O → ∀ g hst w envH envM, Inv S hst w g →
       EnvRel S.z fn.F g hst envH envM (fn.live b i) →
       ∀ r, (diaRun cM O fn.c.mf mb ms cv t₁ t₂ mb' jb pre₂ envM).exec I w = some r →
-        StepOk P I S fn.F g hst envH s (fn.live b (i + 1)) r
+        StepOk P I S fn.F g hst w envH s (fn.live b (i + 1)) r
 
 /-- A terminal fixed buffer (rule S6): every run of the rest of the function from the site that
     ends, with any block runner below the machine's, is matched by H's run of the rest.  The
@@ -443,7 +443,7 @@ def BQ (fn : Fn) (O : Oracle) (env : Env) (prev : Option Nat) (id : Nat) (w : Wo
     jb.body = pre₂ ++ ms' → Inv S hst w₀ g → GhostLe fn.F.fpf g₀ g hst₀ hst →
     (∀ b, g₀.live b → b < hst₀.blocks.size) → Q fn b i envH →
     (∀ x, (diaRun cM O fn.c.mf mb ms cv t₁ t₂ jn jb pre₂ envM).exec I w₀ = some x →
-      StepOk P I S fn.F g hst envH s (fn.live b (i + 1)) x) →
+      StepOk P I S fn.F g hst w₀ envH s (fn.live b (i + 1)) x) →
     ((id = jn ∧ ∃ p, prev = some p ∧ ∀ x, (Fe.Sonatina.enter env (some p) jb >>= fun e =>
         runBodyO O cM e pre₂).exec I w = some x →
         (diaRun cM O fn.c.mf mb ms cv t₁ t₂ jn jb pre₂ envM).exec I w₀ = some x) ∨
@@ -628,7 +628,7 @@ theorem walk_sim {low : Module} {fn : Fn} (hfn : FnOk P I cM S Dr CP Q low fn) {
       · rcases hT _ h1 with ⟨o, hall, hx⟩ | ⟨_, _, heq, _⟩
         · exact tail_halt hall (Excuses.of_error hx)
         · cases heq
-      · rcases hT _ h1 with ⟨o, hall, hx⟩ | ⟨envM', w', heq, envH', hst', g', hI', hE', hgl', hc⟩
+      · rcases hT _ h1 with ⟨o, hall, hx⟩ | ⟨envM', w', heq, envH', hst', g', hI', hE', hgl', hc, -⟩
         · exact tail_halt hall (Excuses.of_ok hx r)
         · simp only [Except.ok.injEq, Prod.mk.injEq] at heq
           obtain ⟨rfl, rfl⟩ := heq
@@ -723,7 +723,7 @@ theorem blocks_sim {low : Module} {fn : Fn} (hfn : FnOk P I cM S Dr CP Q low fn)
           · rw [drop_cons hs]; exact tail_halt hall (Excuses.of_error hx)
           · cases heq
         · rcases hstep _ (hpre _ h1) with ⟨o, hall, hx⟩ |
-            ⟨envM', w', heq, envH', hst', g', hI', hE', hgl', hc⟩
+            ⟨envM', w', heq, envH', hst', g', hI', hE', hgl', hc, -⟩
           · rw [drop_cons hs]; exact tail_halt hall (Excuses.of_ok hx r)
           · simp only [Except.ok.injEq, Prod.mk.injEq] at heq
             obtain ⟨h5, h6⟩ := heq

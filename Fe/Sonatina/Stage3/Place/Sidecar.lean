@@ -14,8 +14,8 @@ that its module declares the fixed memory limit 0 (`evm_fixed_memory_limit = 0x0
 fixed region, every access of nonzero length through an integer address is `ub`, which is
 Sonatina's E2 for that limit and for no other, so a module that declares another limit or none
 is rejected.
-`place_sidecar_sound`: the lowered model then implements `h` under H; `slice1_sound` composes
-it with links 4 and 5 (`machine_sound_sidecar_fut`): the bytes refine `h`.
+`place_sidecar_sound`: the lowered model then implements `h` under H; `slice1_sound`
+(`SpillJoin.lean`) composes it with the spill links and the byte checker: the bytes refine `h`.
 -/
 
 namespace Fe.Sonatina.Stage3.Place
@@ -37,10 +37,30 @@ def placeSec (t : Sidecar) (hs : HSection) (name : String) (rec : Record) : Bool
         | some l => check hs l.machine l.entryFreePtr rec && hs.symbols == code.symbols &&
             hs.entry == sec.entry && hs.module.fixedLimit == some 0
 
+/-- The link between section `name`'s spill plan and its placement record `rec` against `hs`: a
+    section without memory spills has none to link; else the machine pipeline's steps are the two
+    the spill route handles (`spillKindsOk`) and the spill plan, over the machine IR the plan is
+    for (`s.machineOf name`), agrees with the record's reserves and footprints (`fpClosed`,
+    `spillPlanOk`). -/
+def spillLinkSec (s : Sidecar) (hs : HSection) (name : String) (rec : Record) : Bool :=
+  s.secNoSpills name ||
+    (spillKindsOk (s.stepsOf name) && fpClosed (s.machineOf name) (resTable hs rec) (fpTable hs rec) &&
+      spillPlanOk ((s.plans.lookup name).getD []) (s.machineOf name) (resTable hs rec) (fpTable hs rec))
+
 /-- Slice 1's check of a sidecar against the handover object `h`, with the placement records
-    of its runtime and init sections. -/
+    of its runtime and init sections: S14 of each section against its lowered machine IR, and the
+    link between its spill plan and its record. -/
 def _root_.Fe.Sonatina.Sidecar.placeCheck (s : Sidecar) (h : H.Object) (rr ri : Record) : Bool :=
-  placeSec s.asLowered h.runtime "runtime" rr && placeSec s.asLowered h.init "init" ri
+  (placeSec s.asLowered h.runtime "runtime" rr && placeSec s.asLowered h.init "init" ri) &&
+    (spillLinkSec s h.runtime "runtime" rr && spillLinkSec s h.init "init" ri)
+
+/-- A sidecar whose sections have no memory spills passes `placeCheck` when both pass S14. -/
+theorem _root_.Fe.Sonatina.Sidecar.placeCheck_intro {s : Sidecar} {h : H.Object} {rr ri : Record}
+    (hr : placeSec s.asLowered h.runtime "runtime" rr = true)
+    (hi : placeSec s.asLowered h.init "init" ri = true)
+    (hlr : s.secNoSpills "runtime" = true) (hli : s.secNoSpills "init" = true) :
+    s.placeCheck h rr ri = true := by
+  simp only [Sidecar.placeCheck, spillLinkSec, hlr, hli, hr, hi, Bool.true_or, Bool.and_self]
 
 /-- A section `placeSec` accepts runs as `runLowered` of a module S14 accepts. -/
 theorem placeSec_run {t : Sidecar} {hs : HSection} {name : String} {rec : Record}
@@ -75,8 +95,8 @@ theorem place_sidecar_sound_of (hL : PlaceLowerSound) {s : Sidecar} {h : H.Objec
       ImplementsDeployH h (s.asLowered.model .machine) (s.code "init") .empty (fun _ => True)
         CalldataFits := by
   simp only [Sidecar.placeCheck, Bool.and_eq_true] at hp
-  obtain ⟨lr, er, sr, nr, hcr, hsr, hnr, hrun⟩ := placeSec_run hp.1
-  obtain ⟨li, ei, si, ni, hci, hsi, hni, hini⟩ := placeSec_run hp.2
+  obtain ⟨lr, er, sr, nr, hcr, hsr, hnr, hrun⟩ := placeSec_run hp.1.1
+  obtain ⟨li, ei, si, ni, hci, hsi, hni, hini⟩ := placeSec_run hp.1.2
   have hfits : ∀ I : ExecutionEnv, CalldataFits I → I.calldata.size < 2 ^ 256 := fun I hI =>
     lt_of_lt_of_le hI (by norm_num)
   refine ⟨fun I σ A feed r _ hI hr => ?_, fun I σ A feed args r _ _ _ _ hI hr => ?_⟩
@@ -91,16 +111,6 @@ theorem place_sidecar_sound_of (hL : PlaceLowerSound) {s : Sidecar} {h : H.Objec
       exact absurd h1 (Fe.Sonatina.Check.runSectionWith_not_ok s.asLowered "init" .machine
         (fun m => (m, .none)) I _ v w')
 
-/-- Slice 1, given S14 for one section: the bytes refine the handover object. -/
-theorem slice1_sound_of (hL : PlaceLowerSound) {s : Sidecar} {h : H.Object} {rr ri : Record}
-    (hv : s.validate = true) (hc : Fe.Sonatina.Check.check s = true)
-    (hp : s.placeCheck h rr ri = true) :
-    RefinesOnH .P1 (s.code "runtime") h CalldataFits ∧
-      RefinesDeployH .P1 (s.code "init") h (fun _ => True) CalldataFits := by
-  obtain ⟨hR, hD⟩ := machine_sound_sidecar_fut hv hc
-  obtain ⟨hIR, hID⟩ := place_sidecar_sound_of hL hp
-  exact ⟨RefinesOnFut.toH hR hIR rfl, RefinesDeployFut.toH hD hID⟩
-
 /-- The lowered model of a sidecar `placeCheck` accepts implements the handover object under H
     (PLAN §0). -/
 theorem place_sidecar_sound {s : Sidecar} {h : H.Object} {rr ri : Record}
@@ -109,14 +119,5 @@ theorem place_sidecar_sound {s : Sidecar} {h : H.Object} {rr ri : Record}
       ImplementsDeployH h (s.asLowered.model .machine) (s.code "init") .empty (fun _ => True)
         CalldataFits :=
   place_sidecar_sound_of (fun hc hsym hentry => place_lower_sound hc hsym hentry) hp
-
-/-- Slice 1 (PLAN §0): when the machine records validate, the byte checker accepts the sidecar
-    and S14 accepts both sections against the handover object, the bytes refine the handover
-    object on every call and deployment. -/
-theorem slice1_sound {s : Sidecar} {h : H.Object} {rr ri : Record} (hv : s.validate = true)
-    (hc : Fe.Sonatina.Check.check s = true) (hp : s.placeCheck h rr ri = true) :
-    RefinesOnH .P1 (s.code "runtime") h CalldataFits ∧
-      RefinesDeployH .P1 (s.code "init") h (fun _ => True) CalldataFits :=
-  slice1_sound_of (fun hc hsym hentry => place_lower_sound hc hsym hentry) hv hc hp
 
 end Fe.Sonatina.Stage3.Place

@@ -47,11 +47,11 @@ theorem evm_mstore8 {p v : Operand} {args' : List Operand}
     simp only [Fe.EVM.mstore8, Fe.M.exec_bind, Fe.M.exec_modify, Fe.M.exec_pure,
       Option.some.injEq, toNat_ofNat_lt hlp, toNat_ofNat_lt hlv] at hres
     subst hres
-    have hI' := inv_writeBytes_at hI hR (bs := ⟨#[UInt8.ofNat mv]⟩) rfl
+    have hI2 := inv_writeBytes_at hI hR (bs := ⟨#[UInt8.ofNat mv]⟩) rfl
       (m' := (⟨#[UInt8.ofNat mv]⟩ : ByteArray).write 0 w.memory mp 1) (fun i => by
         rw [mem_write]; simp only [Nat.zero_add])
     exact stepOk_st0 hI hE hA hd (by rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hr, hwv])
-      hI' (write_size ..) (fun _ _ => bsize_write ..) (fun _ _ => by rw [State.writeBytes, addrOf_write])
+      hI2.1 hI2.2 (write_size ..) (fun _ _ => bsize_write ..) (fun _ _ => by rw [State.writeBytes, addrOf_write])
       (fun _ _ => rfl)
 
 /-- `evm_keccak256 p l`: the hash of H's bytes at the range, the machine's there. -/
@@ -163,7 +163,7 @@ theorem evm_mstore {a v : Operand} {args' : List Operand}
     simp only [Fe.EVM.mstore, Fe.M.exec_bind, Fe.M.exec_modify, Fe.M.exec_pure,
       Option.some.injEq, toNat_ofNat_lt hla] at hres
     subst hres
-    have hI' := inv_write_at hI hR (cs := vv.cells) (cells_length vv hvv.2)
+    have hI2 := inv_write_at hI hR (cs := vv.cells) (cells_length vv hvv.2)
       (m' := (Ethereum.UInt256.ofNat mv).toByteArray.write 0 w.memory ma 32) (fun i => by
         rw [mem_write]
         split
@@ -171,7 +171,7 @@ theorem evm_mstore {a v : Operand} {args' : List Operand}
           rw [Nat.zero_add, cells_byte hst vv hvv.2 (by omega), hwv]; rfl
         · rfl) (fun cc hc b' o' k' he => ?_)
     · exact stepOk_st0 hI hE hA hd (by rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hr])
-        hI' (write_size ..) (fun _ _ => bsize_write ..) (fun _ _ => by rw [addrOf_write])
+        hI2.1 hI2.2 (write_size ..) (fun _ _ => bsize_write ..) (fun _ _ => by rw [addrOf_write])
         (fun _ _ => rfl)
     · cases vv with
       | agg _ => agg_absurd
@@ -238,7 +238,7 @@ theorem evm_mcopy {d sr l : Operand} {args' : List Operand}
     simp only [Fe.EVM.mcopy, Fe.M.exec_bind, Fe.M.exec_modify, Fe.M.exec_pure, Option.some.injEq,
       toNat_ofNat_lt hld, toNat_ofNat_lt hls, toNat_ofNat_lt hll] at hres
     subst hres
-    have hI' := inv_write_at hI hRd (cs := (hst.cells rs ml).map MByte.init)
+    have hI2 := inv_write_at hI hRd (cs := (hst.cells rs ml).map MByte.init)
       (by rw [List.length_map]; exact hcl)
       (m' := w.memory.write ms w.memory md ml) (fun i => by
         rw [mem_write]
@@ -251,7 +251,7 @@ theorem evm_mcopy {d sr l : Operand} {args' : List Operand}
           | unw x => simp [MByte.init] at he
           | frag b₀ o₀ i₀ => exact hcf _ hc0 b' o' k he)
     exact stepOk_st0 hI hE hA hd (by rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hr, hr2, hwl])
-      hI' (write_size ..) (fun _ _ => bsize_write ..) (fun _ _ => by rw [addrOf_write])
+      hI2.1 hI2.2 (write_size ..) (fun _ _ => bsize_write ..) (fun _ _ => by rw [addrOf_write])
       (fun _ _ => rfl)
 
 /-- `evm_calldata_copy d o l`: H writes the calldata's bytes where the machine copies them. -/
@@ -288,11 +288,11 @@ theorem evm_calldataCopy {d o l : Operand} {args' : List Operand}
       Fe.M.exec_pure, Option.some.injEq, toNat_ofNat_lt hld, toNat_ofNat_lt hlo,
       toNat_ofNat_lt hll] at hres
     subst hres
-    have hI' := inv_writeBytes_at hI hR (bs := I.calldata.readWithPadding mo ml)
+    have hI2 := inv_writeBytes_at hI hR (bs := I.calldata.readWithPadding mo ml)
       (Check.readWithPadding_size' _ _ _) (m' := I.calldata.write mo w.memory md ml)
       (mem_copy _ _ _ _ _)
     exact stepOk_st0 hI hE hA hd (by rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hr, hwo, hwl])
-      hI' (write_size ..) (fun _ _ => bsize_write ..) (fun _ _ => by rw [State.writeBytes, addrOf_write])
+      hI2.1 hI2.2 (write_size ..) (fun _ _ => bsize_write ..) (fun _ _ => by rw [State.writeBytes, addrOf_write])
       (fun _ _ => rfl)
 
 /-- `evm_code_copy d o l`: H writes the code's bytes where the machine copies them. -/
@@ -329,11 +329,11 @@ theorem evm_codeCopy {d o l : Operand} {args' : List Operand}
       Fe.M.exec_pure, Option.some.injEq, toNat_ofNat_lt hld, toNat_ofNat_lt hlo,
       toNat_ofNat_lt hll] at hres
     subst hres
-    have hI' := inv_writeBytes_at hI hR (bs := I.code.readWithPadding mo ml)
+    have hI2 := inv_writeBytes_at hI hR (bs := I.code.readWithPadding mo ml)
       (Check.readWithPadding_size' _ _ _) (m' := I.code.write mo w.memory md ml)
       (mem_copy _ _ _ _ _)
     exact stepOk_st0 hI hE hA hd (by rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hr, hwo, hwl])
-      hI' (write_size ..) (fun _ _ => bsize_write ..) (fun _ _ => by rw [State.writeBytes, addrOf_write])
+      hI2.1 hI2.2 (write_size ..) (fun _ _ => bsize_write ..) (fun _ _ => by rw [State.writeBytes, addrOf_write])
       (fun _ _ => rfl)
 
 /-- `evm_ext_code_copy a d o l`: H writes the account's code bytes where the machine copies them. -/
@@ -374,7 +374,7 @@ theorem evm_extCodeCopy {a d o l : Operand} {args' : List Operand}
       Fe.M.exec_pure, Option.some.injEq, toNat_ofNat_lt hld, toNat_ofNat_lt hlo,
       toNat_ofNat_lt hll] at hres
     subst hres
-    have hI' := inv_writeBytes_at hI hR
+    have hI2 := inv_writeBytes_at hI hR
       (bs := (((w.accounts.get? (Ethereum.AccountAddress.ofUInt256 (.ofNat ma))).option
         ByteArray.empty (·.code)).readWithPadding mo ml))
       (Check.readWithPadding_size' _ _ _) (mem_copy _ _ _ _ _)
@@ -383,7 +383,7 @@ theorem evm_extCodeCopy {a d o l : Operand} {args' : List Operand}
           ByteArray.empty (·.code)).readWithPadding mo ml)) := by
       rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hr, State.uword, hwa, hwo, hwl,
         ← world_accounts hI]
-    exact stepOk_st0 hI hE hA hd hst1 hI' (write_size ..) (fun _ _ => bsize_write ..)
+    exact stepOk_st0 hI hE hA hd hst1 hI2.1 hI2.2 (write_size ..) (fun _ _ => bsize_write ..)
       (fun _ _ => by rw [State.writeBytes, addrOf_write]) (fun _ _ => rfl)
 
 /-- `evm_return_data_copy d o l`: past the return data both exit `oob`; else H writes the return
@@ -428,12 +428,12 @@ theorem evm_returnDataCopy {d o l : Operand} {args' : List Operand}
       Fe.M.exec_pure, Option.some.injEq, toNat_ofNat_lt hld, toNat_ofNat_lt hlo,
       toNat_ofNat_lt hll, hob, if_false] at hres
     subst hres
-    have hI' := inv_writeBytes_at hI hR (bs := w.returnData.readWithPadding mo ml)
+    have hI2 := inv_writeBytes_at hI hR (bs := w.returnData.readWithPadding mo ml)
       (Check.readWithPadding_size' _ _ _) (mem_copy _ _ _ _ _)
     have hst1 : stepInst P.ctx I envH hst s.inst =
         .ok [] (hst.writeBytes rg (w.returnData.readWithPadding mo ml)) := by
       rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hr, hwo, hwl, ← hrdw, hob]
-    exact stepOk_st0 hI hE hA hd hst1 hI' (write_size ..) (fun _ _ => bsize_write ..)
+    exact stepOk_st0 hI hE hA hd hst1 hI2.1 hI2.2 (write_size ..) (fun _ _ => bsize_write ..)
       (fun _ _ => by rw [State.writeBytes, addrOf_write]) (fun _ _ => rfl)
 
 /-- `evm_log k p l topics…`: under a static call both exit `static`; else H emits its bytes at
