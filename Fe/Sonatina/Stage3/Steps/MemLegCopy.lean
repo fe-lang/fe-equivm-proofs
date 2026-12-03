@@ -165,6 +165,50 @@ theorem srcs_keys (G : Spec structs f f' m geps lds) {srcs : List LeafSrc}
   | zeroHead n ty => simp [LeafSrc.ids] at hy
   | zeroTail ty => simp [LeafSrc.ids] at hy
 
+/-- The parallel-copy lemma.  The input binds all the phis of a block at once, so each takes the
+    value its operand has before any of them is bound; the output copies one phi after the other.
+    The check lets a copy read any slot but those the earlier copies of its block wrote
+    (`copySrcsOk`; its own slot only leaf for leaf, which is a no-op), and then the sources of a copy
+    give after the earlier copies what they gave before them: the environment differs at the new ids
+    only, and the blocks of the slots no copy wrote are as they were. -/
+theorem parallel_copy (G : Spec structs f f' m geps lds) {srcs : List LeafSrc} {written : List Nat}
+    {sl : Nat} {pre : List (Nat × Ty × Operand)} {e₀' e' : HEnv} {st₀' st' : H.State}
+    (hok : ∀ s ∈ srcs, s.Ok structs ∧ (∀ o, s = .op o → ∀ y ∈ o.ids, y ∈ f.ids) ∧
+      (∀ sl' sT k leaf, s = .slot sl' sT k leaf → ∃ y d, (aggDefs f).lookup y = some d ∧
+        (∀ T args, d ≠ .make T args) ∧ m.slotOf.lookup y = some sl' ∧
+        m.slots.lookup sl' = some sT) ∧
+      ∀ l, s = .snap l → l ∈ m.snapIds)
+    (hcs : copySrcsOk written sl srcs = true) (hw : ∀ sl', sl' ∈ written ↔ sl' ∈ cpSlots m pre)
+    (henv : ∀ x, (x ∈ f.ids ∨ x ∈ m.snapIds ∨ x ∈ m.slots.map (·.1) ∨ x ∈ m.ren.map (·.2)) →
+      e'[x]? = e₀'[x]?)
+    (hblk : ∀ sl ∈ m.slots.map (·.1), sl ∉ cpSlots m pre → ∀ b', e₀'[sl]? = some (.ptr b' 0) →
+      st'.blocks[b']? = st₀'.blocks[b']?) :
+    ∀ s ∈ srcs, ∀ u, SrcAt (m.rn) e' st' s u ↔ SrcAt (m.rn) e₀' st₀' s u := by
+  have hkeys := srcs_keys G hok
+  have hposok : SrcPosOk written sl 0 srcs := copySrcsOkAt_pos srcs 0 hcs
+  have hslotmem : ∀ s ∈ srcs, ∀ sl' sT k' leaf, s = .slot sl' sT k' leaf →
+      sl' ∈ m.slots.map (·.1) := by
+    intro s hs' sl' sT k' leaf hss
+    obtain ⟨y, d, -, -, -, hysl⟩ := (hok s hs').2.2.1 sl' sT k' leaf hss
+    exact List.mem_map_of_mem (f := (·.1)) (Steps.mem_of_lookup hysl)
+  have hblks : ∀ s ∈ srcs, ∀ sl' sT k' leaf, s = .slot sl' sT k' leaf → ∀ b',
+      e₀'[sl']? = some (.ptr b' 0) → st'.blocks[b']? = st₀'.blocks[b']? := by
+    intro s hs' sl' sT k' leaf hss b' hb'
+    have hnw : sl' ∉ written := SrcPosOk.notWritten hposok s hs' sl' sT k' leaf hss
+    have hnc : sl' ∉ cpSlots m pre := fun hm => hnw ((hw sl').mpr hm)
+    exact hblk sl' (hslotmem s hs' sl' sT k' leaf hss) hnc b' hb'
+  intro s hs' u
+  constructor
+  · intro h
+    exact h.agree (fun y hy => (henv y (hkeys s hs' y hy)).symm)
+      (fun sl' sT k' leaf hss b' hb' => by
+        have hb₀ : e₀'[sl']? = some (.ptr b' 0) := by
+          rw [← henv sl' (.inr (.inr (.inl (hslotmem s hs' sl' sT k' leaf hss))))]
+          exact hb'
+        exact (hblks s hs' sl' sT k' leaf hss b' hb₀).symm)
+  · intro h
+    exact h.agree (fun y hy => henv y (hkeys s hs' y hy)) (hblks s hs')
+
 /-- The run of the copies at the end of a block: each fills the slot of its phi from the leaves of
     the aggregate the phi takes, and nothing else the invariant reads changes.  By induction on the
     copies left (`cs`), after those done (`pre`), whose slots are `written`. -/
@@ -204,19 +248,8 @@ theorem copies_run (G : Spec c.structs f f' m geps lds) {C' : CallRel (HLang c I
     have hok := aggSrcs_ok (ids := f.ids) (fun a' T' args' hD' => aggDefs_keys hD') sizeFuel x T
       srcs hsrc
     obtain ⟨hstw, henv, hslots, hblk, hdone⟩ := hpost
-    have hkeys := srcs_keys G hok
     have hposok : SrcPosOk written sl 0 srcs := copySrcsOkAt_pos srcs 0 hcs
-    have hslotmem : ∀ s ∈ srcs, ∀ sl' sT k' leaf, s = .slot sl' sT k' leaf →
-        sl' ∈ m.slots.map (·.1) := by
-      intro s hs' sl' sT k' leaf hss
-      obtain ⟨y, d, -, -, -, hysl⟩ := (hok s hs').2.2.1 sl' sT k' leaf hss
-      exact List.mem_map_of_mem (f := (·.1)) (Steps.mem_of_lookup hysl)
-    have hblks : ∀ s ∈ srcs, ∀ sl' sT k' leaf, s = .slot sl' sT k' leaf → ∀ b',
-        e₀'[sl']? = some (.ptr b' 0) → st'.blocks[b']? = st₀'.blocks[b']? := by
-      intro s hs' sl' sT k' leaf hss b' hb'
-      have hnw : sl' ∉ written := SrcPosOk.notWritten hposok s hs' sl' sT k' leaf hss
-      have hnc : sl' ∉ cpSlots m pre := fun hm => hnw ((hw sl').mpr hm)
-      exact hblk sl' (hslotmem s hs' sl' sT k' leaf hss) hnc b' hb'
+    have hiff := parallel_copy G hok hcs hw henv hblk
     have hpre' : ∀ s ∈ srcs, SrcPre (m.rn) e' st' s := by
       intro s hs'
       cases s with
@@ -226,15 +259,9 @@ theorem copies_run (G : Spec c.structs f f' m geps lds) {C' : CallRel (HLang c I
       | zeroTail ty => trivial
       | slot sl' sT k' leaf =>
         obtain ⟨u, hu⟩ := hpre₀ _ hs'
-        exact ⟨u, hu.agree (fun y hy => henv y (hkeys _ hs' y hy)) (hblks _ hs')⟩
-    have hrelS : ∀ us, List.Forall₂ (SrcAt (m.rn) e' st') srcs us → ValsRel w.inj us v.leaves := by
-      intro us hus
-      refine hrel₀ us (forall₂_dep hus (fun s hs' u hu => hu.agree
-        (fun y hy => (henv y (hkeys s hs' y hy)).symm) (fun sl' sT k' leaf hss b' hb' => ?_)))
-      have hb₀ : e₀'[sl']? = some (.ptr b' 0) := by
-        rw [← henv sl' (.inr (.inr (.inl (hslotmem s hs' sl' sT k' leaf hss))))]
-        exact hb'
-      exact (hblks s hs' sl' sT k' leaf hss b' hb₀).symm
+        exact ⟨u, (hiff _ hs' u).mpr hu⟩
+    have hrelS : ∀ us, List.Forall₂ (SrcAt (m.rn) e' st') srcs us → ValsRel w.inj us v.leaves :=
+      fun us hus => hrel₀ us (forall₂_dep hus (fun s hs' u hu => (hiff s hs' u).mp hu))
     have hne : ∀ b₀', e'[sl]? = some (.ptr b₀' 0) → ∀ s ∈ srcs, ∀ sl' sT k' leaf,
         s = .slot sl' sT k' leaf → sl' ≠ sl → ∀ b', e'[sl']? = some (.ptr b' 0) → b' ≠ b₀' := by
       intro b₀' hep' s hs' sl' sT k' leaf hss hne b' hb' hbb

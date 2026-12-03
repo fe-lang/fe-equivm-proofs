@@ -1519,6 +1519,72 @@ func private %f(v0.i1, v1.i256, v2.i256) -> i256 {
 
 #guard rejects "a copy of an aggregate phi reads the slot of an earlier one" l3 swapPre swapPost
 
+-- three phis of a block; on the back edge the first two take the third (the loop's own): the second
+-- copy reads the slot the entry edge's copy wrote, which no earlier copy of this block did
+def parPre : String := "
+func private %f(v0.i1, v1.i256, v2.i256, v3.i256) -> i256 {
+    block0:
+        v4.@layout_3 = agg.make @layout_3 v1;
+        v5.@layout_3 = agg.make @layout_3 v2;
+        v6.@layout_3 = agg.make @layout_3 v3;
+        jump block1;
+
+    block1:
+        v7.@layout_3 = phi (v4 block0) (v9 block2);
+        v8.@layout_3 = phi (v5 block0) (v9 block2);
+        v9.@layout_3 = phi (v6 block0) (v9 block2);
+        br v0 block2 block3;
+
+    block2:
+        jump block1;
+
+    block3:
+        v10.i256 = extract_value v7 0.i256;
+        return v10;
+}
+"
+
+def parPost : String := "
+func private %f(v0.i1, v1.i256, v2.i256, v3.i256) -> i256 {
+    block0:
+        v20.*@layout_3 = alloca @layout_3;
+        v21.*@layout_3 = alloca @layout_3;
+        v22.*@layout_3 = alloca @layout_3;
+        v23.*i256 = gep v20 0.i64 0.i64;
+        mstore v23 v1 i256;
+        v24.*i256 = gep v21 0.i64 0.i64;
+        mstore v24 v2 i256;
+        v25.*i256 = gep v22 0.i64 0.i64;
+        mstore v25 v3 i256;
+        jump block1;
+
+    block1:
+        br v0 block2 block3;
+
+    block2:
+        v26.*i256 = gep v22 0.i64 0.i64;
+        v27.i256 = mload v26 i256;
+        v28.*i256 = gep v20 0.i64 0.i64;
+        mstore v28 v27 i256;
+        v29.*i256 = gep v22 0.i64 0.i64;
+        v30.i256 = mload v29 i256;
+        v31.*i256 = gep v21 0.i64 0.i64;
+        mstore v31 v30 i256;
+        v32.*i256 = gep v22 0.i64 0.i64;
+        v33.i256 = mload v32 i256;
+        v34.*i256 = gep v22 0.i64 0.i64;
+        mstore v34 v33 i256;
+        jump block1;
+
+    block3:
+        v35.*i256 = gep v20 0.i64 0.i64;
+        v36.i256 = mload v35 i256;
+        return v36;
+}
+"
+
+#guard accepts l3 parPre parPost
+
 -- a `zero.T` field with a leaf: one `memzero` for it
 def zeroTypes : List String := ["type @layout_0 = {i256};", "type @layout_1 = {i256, @layout_0};"]
 
