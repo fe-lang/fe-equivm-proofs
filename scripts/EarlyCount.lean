@@ -4,13 +4,14 @@ import Fe.Sonatina.Stage3.Steps.EarlyFront
 import Fe.Sonatina.Stage3.Steps.EarlyHead
 
 /-!
-# The last five early passes on a corpus
+# The early passes 1 to 41 on a corpus
 
 `lake lean scripts/EarlyCount.lean -- --run scripts/EarlyCount.lean ROOT…`: for each sidecar
-(`*.sidecar.json`, version 11) under each `ROOT`, read the records (`S13.objectsOf`, which also checks that the
+(`*.sidecar.json`, version 12) under each `ROOT`, read the records (`S13.objectsOf`, which also checks that the
 object the early record ends at is the one the memory legalization starts from) and run each of the five passes
-after `evm_legalize` (`evm_legalize_adce`, `evm_legalize_cfg_cleanup`, `post_evm_legalize_cfg_cleanup`,
-`aggregate_cleanup`, `post_validate_prune`) on its own (`Early.verdicts`).  Prints one line per sidecar,
+after `evm_legalize` (the rounds of `evm_legalize_adce`, `evm_legalize_cfg_cleanup`, `post_evm_legalize_cfg_cleanup`,
+the twenty-one passes of the aggregate cleanup, `post_validate_prune`) on its own (`Early.verdicts`), and the same for the passes
+before (`Early.Head.verdicts`, `Early.Front.verdicts`).  Prints one line per sidecar,
 `path<TAB>verdict<TAB>pass<TAB>section<TAB>reason<TAB>functions per pass`, where the verdict is `accepted`
 (`Early.check`), `rejected` (`pass`, `section` and `reason` are the first step refused, `Early.why`), `reader
 error` (the sidecar or its record cannot be read, or the early record does not end at the object the memory
@@ -23,11 +24,14 @@ reasons of the refusals by the checker's text with the function name taken out.
 
 open Lean Fe.Sonatina Fe.Sonatina.Stage3.Place Fe.Sonatina.Stage3.Place.S13
 
-/-- The functions each of the five passes listed or dropped, in both sections. -/
+/-- The functions each of the five groups of passes listed or dropped, in both sections: the rounds of `evm_legalize_adce`,
+    `evm_legalize_cfg_cleanup`, `post_evm_legalize_cfg_cleanup`, the aggregate cleanup (the functions its passes list),
+    `post_validate_prune`. -/
 def counts (e : Early.Rec) : List Nat :=
-  [e.evmLegalizeAdce, e.evmLegalizeCfgCleanup, e.postEvmLegalizeCfgCleanup, e.aggregateCleanup].map
-    (fun c => c.init.length + c.runtime.length) ++
-    [e.postValidatePrune.init.length + e.postValidatePrune.runtime.length]
+  let lc (c : Pre.Changed) : Nat := c.init.length + c.runtime.length
+  [(e.evmLegalizeAdce.map lc).foldl (· + ·) 0, lc e.evmLegalizeCfgCleanup, lc e.postEvmLegalizeCfgCleanup,
+    (e.aggregateCleanup.map fun | .step c => lc c.changed + c.dropped.init.length + c.dropped.runtime.length | .unread _ => 0).foldl (· + ·) 0,
+    e.postValidatePrune.init.length + e.postValidatePrune.runtime.length]
 
 /-- The functions `expand_abi` listed, `prune_funcs` dropped and `evm_legalize` listed, and the sections whose
     declarations `evm_legalize` changed, in both sections (nothing for a step the reader could not read). -/
@@ -49,18 +53,10 @@ def frontCounts (f : Early.Front.Rec) : List Nat :=
     match x with
     | .step c => (if c.declsInit.isSome then 1 else 0) + (if c.declsRuntime.isSome then 1 else 0)
     | .unread _ => 0
-  [lp f.constrefSpecialize, ld f.constData, lp f.objectCombine, lp f.objOutParam, lp f.objByvalAbi, lp f.objAbiElide,
+  let lg (cs : List Group.Step) : Nat :=
+    (cs.map fun | .step c => c.changed.init.length + c.changed.runtime.length + c.dropped.init.length + c.dropped.runtime.length | .unread _ => 0).foldl (· + ·) 0
+  [lg f.constref, ld f.constData, lp f.objectCombine, lp f.objOutParam, lp f.objByvalAbi, lp f.objAbiElide,
     lp f.objLoadStore, ld f.objLower, dd f.constData, dd f.objLower]
-
-def frontNames : List String :=
-  ["constref_specialize", "const_data", "object_combine", "obj_out_param", "obj_byval_abi", "obj_abi_elide",
-   "obj_load_store", "obj_lower"]
-
-def passNames : List String :=
-  ["evm_legalize_adce", "evm_legalize_cfg_cleanup", "post_evm_legalize_cfg_cleanup", "aggregate_cleanup",
-   "post_validate_prune"]
-
-def headNames : List String := ["expand_abi", "prune_funcs", "evm_legalize"]
 
 /-- One sidecar: the verdict of `Early.check` (verdict, then pass, section and reason of the first step refused),
     each pass's verdict (`Early.verdicts`), the functions each listed; and the same for `Early.Head.check`. -/
@@ -136,47 +132,29 @@ def main (roots : List String) : IO Unit := do
       rows := rows ++ [row]
     let readable := rows.filter (·.verdict != "reader error")
     IO.println s!"# {root}: {paths.size} sidecars, {readable.length} read, \
-      {(rows.filter (·.verdict == "accepted")).length} accepted by Early.check (passes 12 to 16), \
-      {(rows.filter (·.headVerdict == "accepted")).length} by Early.Head.check (passes 9 to 11), \
+      {(rows.filter (·.verdict == "accepted")).length} accepted by Early.check (places 16 to 40), \
+      {(rows.filter (·.headVerdict == "accepted")).length} by Early.Head.check (places 13 to 15), \
       {(rows.filter fun r => r.verdict == "accepted" && r.headVerdict == "accepted").length} by both"
     for (v, n) in countBy ((rows.filter (·.verdict ∉ ["accepted", "rejected"])).map (·.verdict)) do
       IO.println s!"#   {n} {v}"
     for (e, n) in countBy ((rows.filter (·.verdict == "reader error")).map (·.info.headD "")) do
       IO.println s!"#   reader error x{n}: {e}"
-    for (name, i) in passNames.zip (List.range 5) do
-      let refused := readable.filter fun r => (r.early.getD i none).isSome
-      let changed := readable.filter fun r => r.counts.getD i 0 > 0
-      IO.println s!"#   {name}: changed a function in {changed.length}, refused in {refused.length}"
-      for (d, n) in countBy (refused.map fun r => generic ((r.early.getD i none).map (·.2.2) |>.getD "")) do
-        IO.println s!"#     x{n}: {d}"
-    for (name, i) in headNames.zip (List.range 3) do
-      let refused := readable.filter fun r => (r.head.getD i none).isSome
-      let unread := refused.filter fun r => ((r.head.getD i none).map (·.2.1) |>.getD "x") == ""
-      IO.println s!"#   {name}: accepted in {readable.length - refused.length}, refused in {refused.length - unread.length}, \
-        unreadable step in {unread.length}"
-      for (d, n) in countBy (unread.map fun r => unreadClass ((r.head.getD i none).map (·.2.2) |>.getD "")) do
-        IO.println s!"#     unreadable x{n}: {d}"
-      for (d, n) in countBy ((refused.filter fun r => ((r.head.getD i none).map (·.2.1) |>.getD "") != "").map fun r =>
-          generic ((r.head.getD i none).map (·.2.2) |>.getD "")) do
-        IO.println s!"#     refused x{n}: {d.take 100}"
-    for (name, i) in frontNames.zip (List.range 8) do
-      let refused := readable.filter fun r => (r.front.getD i none).isSome
-      let unread := refused.filter fun r => ((r.front.getD i none).map (·.2.1) |>.getD "x") == ""
-      let listed := readable.filter fun r => r.frontCounts.getD i 0 > 0
-      let acceptedListing := listed.filter fun r => (r.front.getD i none).isNone
-      IO.println s!"#   {name}: accepted in {readable.length - refused.length} (lists a function in {acceptedListing.length}), \
-        refused in {refused.length - unread.length}, unreadable step in {unread.length}; lists a function in {listed.length}"
-      for (d, n) in countBy (unread.map fun r => unreadClass ((r.front.getD i none).map (·.2.2) |>.getD "")) do
-        IO.println s!"#     unreadable x{n}: {d}"
-      for (d, n) in countBy ((refused.filter fun r => ((r.front.getD i none).map (·.2.1) |>.getD "") != "").map fun r =>
-          generic ((r.front.getD i none).map (·.2.2) |>.getD "")) do
-        IO.println s!"#     refused x{n}: {(d.take 100).toString}"
+    -- every refusal, by pass: the sidecars where the pass is refused (alone or not), its unreadable steps and the reasons
+    let allRefusals (r : Row) : List (String × String × String) :=
+      (r.early ++ r.head ++ r.front).filterMap id
+    for name in countBy (readable.flatMap fun r => ((allRefusals r).map (·.1)).eraseDups) do
+      let refused := readable.filter fun r => (allRefusals r).any (·.1 == name.1)
+      let unread := refused.filter fun r => (allRefusals r).any fun x => x.1 == name.1 && x.2.1 == ""
+      IO.println s!"#   {name.1}: refused in {refused.length} sidecars, of which an unreadable step in {unread.length}"
+      for (d, n) in countBy ((readable.flatMap fun r => (allRefusals r).filter (·.1 == name.1)).map fun x =>
+          if x.2.1 == "" then unreadClass x.2.2 else generic x.2.2) do
+        IO.println s!"#     x{n}: {(d.take 100).toString}"
     -- `checkFrontEnd` ran (the reader asks it of a sidecar whose first eleven steps are all read)
     let unreadOf (v : Option (String × String × String)) : Bool := v.any (·.2.1 == "")
     let boundary := readable.filter fun r => !(r.front.any unreadOf || r.head.any unreadOf)
-    IO.println s!"#   the front record's start checked (`checkFrontEnd`: every step of passes 1 to 11 read): {boundary.length} sidecars"
-    let early7 := readable.filter fun r => (r.front.take 7).all (·.isNone)
-    IO.println s!"#   passes 1 to 7 all empty: {early7.length} sidecars; passes 1 to 8 accepted (Early.Front.check): \
+    IO.println s!"#   the front record's start checked (`checkFrontEnd`: every step of places 0 to 15 read): {boundary.length} sidecars"
+    let early7 := readable.filter fun r => (r.front.take plObjLower).all (·.isNone)
+    IO.println s!"#   passes 1 to 12 all empty (the first twelve of the front record: everything before `obj_lower`): {early7.length} sidecars; passes 1 to 13 accepted (Early.Front.check): \
       {(rows.filter (·.frontVerdict == "accepted")).length}; all three records accepted: \
       {(rows.filter fun r => r.verdict == "accepted" && r.headVerdict == "accepted" && r.frontVerdict == "accepted").length}"
     let declChanged := readable.filter fun r => r.headCounts.getD 3 0 > 0
