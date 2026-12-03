@@ -274,7 +274,9 @@ def callWin (cx : Cx) (s : HStmt) (g : String) (args : List Operand) (gp : SigPl
     | some (cps, newArgs), some (lds, a, us) =>
       let stmts := (h.os.zip gp.outTys).map (fun p => allocStmt p.1 p.2) ++ cps ++
         [⟨h.ds'.zip gp.outRetTys, .base (.call g (h.os.map Operand.var ++ newArgs))⟩] ++ lds
-      if decide (out.take stmts.length = stmts) then
+      if !((h.os ++ h.cs).all fun x => !(cx.ren.any fun p => p.2 == x)) then
+        .error "a block of a call's window is the alias of a value"
+      else if decide (out.take stmts.length = stmts) then
         .ok (out.drop stmts.length, a, h.os ++ h.cs ++ h.ds' ++ h.ls, us)
       else .error "the window of a call is not the plan's"
     | _, _ => .error "the window of a call is not the plan's"
@@ -670,7 +672,7 @@ def whyFn (structs : List (String × List Ty)) (sigMap : List (String × SigPlan
           if !byvalsOk f hints byvals then .error "a by-value parameter is neither loaded, folded nor unused"
           else if !(hints.folds.all (foldOk f)) then .error "an entry fold is not of the shape the pass folds"
           else if !(hints.rfolds.all (rfoldOk f outs hid)) then .error "a return fold is not of the shape the pass folds"
-          else if cx.ren.length != a || !(cx.ren.map (·.1)).Nodup then
+          else if cx.ren.length != a || !(cx.ren.map (·.1)).Nodup || !(cx.ren.map (·.2)).Nodup then
             .error "the aliases are not those of the deleted and replaced statements"
           else if !decide extra.Nodup || !(extra.all fun z => f.decls.lookup z == none) then
             .error "a new id is not fresh"

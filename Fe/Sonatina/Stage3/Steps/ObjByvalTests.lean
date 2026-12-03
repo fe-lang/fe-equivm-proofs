@@ -446,6 +446,134 @@ func private %main(v1.objref<@P>) {
   (replaceOnce postB "%mk2(v10.objref<@P>, v0.i256) -> i256" "%mk2(v0.i256, v10.objref<@P>) -> i256")
   == some "mk2: the signature is not the input's through hidden outputs and by-value parameters"
 
+/-! ## Review 85: zero-sized types, exact statements, non-dominated roots, shared ids -/
+
+def eTypes : List String := ["type @E = {};", "type @P = {i256, i256};", "type @Q = {i256, i256, i256};"]
+
+-- C1: a zero-sized aggregate is passed by value: refused (an access of no byte resolves to no range)
+#guard why eTypes
+  "func private %f(v0.@E) -> i256 {\n    block0:\n        return 1.i256;\n}\n\nfunc private %main() {\n    block0:\n        evm_stop;\n}\n"
+  "func private %f(v1.objref<@E>) -> i256 {\n    block0:\n        return 1.i256;\n}\n\nfunc private %main() {\n    block0:\n        evm_stop;\n}\n"
+  == some "f: a type passed by object is not an aggregate of H's types that spans a cell"
+
+-- C2: the root of an entry fold allocated at another type than the stored parameter's, or declared as
+-- another reference: the deleted statements are not those of the fold
+#guard rejects "f" "an entry fold does not delete the allocation of its root" pTypes
+  (replaceOnce preC "v3.objref<@P> = obj.alloc @P;" "v3.objref<@P> = obj.alloc @Q;") postC
+#guard rejects "f" "an entry fold does not delete the allocation of its root" pTypes
+  (replaceOnce (replaceOnce preC "v3.objref<@P> = obj.alloc @P;" "v3.objref<@Q> = obj.alloc @Q;")
+    "v6.@P = obj.load v3;" "v6.@Q = obj.load v3;") postC
+
+-- C6: a root allocated in a block that does not dominate the return block: refused by the input's SSA check
+def preN : String := "
+func private %mkn(v0.i256) -> @P {
+    block0:
+        v9.i1 = lt v0 5.i256;
+        br v9 block1 block2;
+
+    block1:
+        v1.objref<@P> = obj.alloc @P;
+        v2.objref<i256> = obj.proj v1 0.i256;
+        obj.store v2 v0;
+        jump block3;
+
+    block2:
+        jump block3;
+
+    block3:
+        v4.@P = obj.load v1;
+        return v4;
+}
+
+func private %main() {
+    block0:
+        v1.@P = call %mkn 3.i256;
+        v2.i256 = extract_value v1 0.i256;
+        evm_stop;
+}
+"
+
+def postN : String := "
+func private %mkn(v10.objref<@P>, v0.i256) {
+    block0:
+        v9.i1 = lt v0 5.i256;
+        br v9 block1 block2;
+
+    block1:
+        v2.objref<i256> = obj.proj v10 0.i256;
+        obj.store v2 v0;
+        jump block3;
+
+    block2:
+        jump block3;
+
+    block3:
+        v4.@P = obj.load v10;
+        return;
+}
+
+func private %main() {
+    block0:
+        v11.objref<@P> = obj.alloc @P;
+        call %mkn v11 3.i256;
+        v12.@P = obj.load v11;
+        v2.i256 = extract_value v12 0.i256;
+        evm_stop;
+}
+"
+
+#guard rejects "mkn" "the input is not in strict SSA form" pTypes preN postN
+
+-- C6: two hidden outputs allocated under one id
+def preT : String := "
+func private %two(v0.i256) -> (@P, @Q) {
+    block0:
+        v1.@P = agg.make @P v0 v0;
+        v2.@Q = agg.make @Q v0 v0 v0;
+        return (v1, v2);
+}
+
+func private %main() {
+    block0:
+        (v1.@P, v2.@Q) = call %two 3.i256;
+        v3.i256 = extract_value v1 0.i256;
+        v4.i256 = extract_value v2 0.i256;
+        evm_stop;
+}
+"
+
+def postT : String := "
+func private %two(v10.objref<@P>, v11.objref<@Q>, v0.i256) {
+    block0:
+        v1.@P = agg.make @P v0 v0;
+        v2.@Q = agg.make @Q v0 v0 v0;
+        obj.store v10 v1;
+        obj.store v11 v2;
+        return;
+}
+
+func private %main() {
+    block0:
+        v12.objref<@P> = obj.alloc @P;
+        v13.objref<@Q> = obj.alloc @Q;
+        call %two v12 v13 3.i256;
+        v14.@P = obj.load v12;
+        v15.@Q = obj.load v13;
+        v3.i256 = extract_value v14 0.i256;
+        v4.i256 = extract_value v15 0.i256;
+        evm_stop;
+}
+"
+
+#guard accepts pTypes preT postT
+-- the two hidden outputs of a call are one block
+#guard rejects "main" "the window of a call is not the plan's" pTypes preT
+  (replaceOnce postT "call %two v12 v13 3.i256;" "call %two v12 v12 3.i256;")
+-- a new id of a window is an id of the input
+#guard rejects "main" "a new id is not fresh" pTypes preT
+  (replaceOnce (replaceOnce postT "v14.@P = obj.load v12;" "v3.@P = obj.load v12;")
+    "extract_value v14 0.i256" "extract_value v3 0.i256")
+
 /-! ## Real sections (corpus v18, `-O0`) -/
 
 def fixtureDir : String := "Fe/Sonatina/Stage3/Place/Tests/"
