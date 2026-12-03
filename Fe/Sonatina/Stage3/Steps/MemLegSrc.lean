@@ -224,7 +224,7 @@ theorem zeroOf_leaves_eq (structs : List (String × List Ty)) :
 section inv
 
 variable {structs : List (String × List Ty)} {decls : List (Nat × Ty)} {D : List (Nat × AggDef)}
-  {m : LegMap}
+  {m : LegMap} {snap : Bool}
 
 theorem fieldSrcs_inv {rec : Nat → Ty → Except String (List LeafSrc)} {arg : AggArg} {G : Ty}
     {ss : List LeafSrc} (h : fieldSrcs structs decls rec arg G = .ok ss) :
@@ -280,7 +280,7 @@ theorem fieldSrcs_inv {rec : Nat → Ty → Except String (List LeafSrc)} {arg :
       | imm b n => simp at h
 
 theorem aggSrcs_lookup {fuel x : Nat} {F : Ty} {srcs : List LeafSrc}
-    (h : aggSrcs structs decls D m fuel x F = .ok srcs) : ∃ dd, D.lookup x = some dd := by
+    (h : aggSrcs structs decls D m snap fuel x F = .ok srcs) : ∃ dd, D.lookup x = some dd := by
   cases fuel with
   | zero => simp [aggSrcs] at h
   | succ fuel =>
@@ -290,12 +290,12 @@ theorem aggSrcs_lookup {fuel x : Nat} {F : Ty} {srcs : List LeafSrc}
     · exact ⟨dd, rfl⟩
 
 theorem aggSrcs_make_inv {fuel x : Nat} {F : Ty} {srcs : List LeafSrc} {T : Ty}
-    {args : List AggArg} (h : aggSrcs structs decls D m (fuel + 1) x F = .ok srcs)
+    {args : List AggArg} (h : aggSrcs structs decls D m snap (fuel + 1) x F = .ok srcs)
     (hD : D.lookup x = some (.make T args)) :
     T = F ∧ Ty.hType structs sizeFuel T = true ∧ ∃ fs ss, T.fieldTys structs = some fs ∧
       args.length = fs.length ∧
       (args.zip fs).mapM (fun p : AggArg × Ty =>
-        fieldSrcs structs decls (fun y G => aggSrcs structs decls D m fuel y G) p.1 p.2) =
+        fieldSrcs structs decls (fun y G => aggSrcs structs decls D m snap fuel y G) p.1 p.2) =
         .ok ss ∧ srcs = ss.flatten := by
   simp only [aggSrcs, hD] at h
   by_cases h1 : T ≠ F
@@ -313,7 +313,7 @@ theorem aggSrcs_make_inv {fuel x : Nat} {F : Ty} {srcs : List LeafSrc} {T : Ty}
   · rw [ite_eq_left h3] at h; cases h
   rw [ite_eq_right h3] at h
   obtain ⟨y, hy⟩ : ∃ y, (args.zip fs).mapM (fun p : AggArg × Ty =>
-      fieldSrcs structs decls (fun y G => aggSrcs structs decls D m fuel y G) p.1 p.2) = y :=
+      fieldSrcs structs decls (fun y G => aggSrcs structs decls D m snap fuel y G) p.1 p.2) = y :=
     ⟨_, rfl⟩
   rw [hy] at h
   rcases y with e | ss
@@ -362,15 +362,16 @@ theorem slotSrcs_inv {x : Nat} {T : Ty} {srcs : List LeafSrc}
   exact ⟨sl, ls, hso, by simpa using h2, hl, h.symm⟩
 
 /-- An aggregate that is read out of a loaded aggregate, `mload` or `extract_value` of one, has
-    sources: those of its slot if it has one, else the loads of its leaves. -/
+    sources: those of its slot if it has one (and they are not asked to be the snapshot's), else the
+    loads of its leaves. -/
 theorem aggSrcs_view_inv {fuel x : Nat} {F T : Ty} {srcs : List LeafSrc}
-    (h : aggSrcs structs decls D m (fuel + 1) x F = .ok srcs)
+    (h : aggSrcs structs decls D m snap (fuel + 1) x F = .ok srcs)
     (hD : (∃ s' j', D.lookup x = some (.ext T s' j')) ∨ ∃ a, D.lookup x = some (.load T a)) :
     T = F ∧
       ((∃ sl ls, m.slotOf.lookup x = some sl ∧ m.slots.lookup sl = some T ∧
           aggLayout structs T = some ls ∧
           srcs = (ls.zipIdx).map fun (l, k) => LeafSrc.slot sl T k l) ∨
-        (m.slotOf.lookup x = none ∧ ∃ r fl cnt, projView structs D sizeFuel x = some (r, fl, cnt) ∧
+        (∃ r fl cnt, projView structs D sizeFuel x = some (r, fl, cnt) ∧
           snapSrcs (m.snaps.lookup r) fl cnt = .ok srcs)) := by
   simp only [aggSrcs] at h
   rcases hD with ⟨s', j', hD⟩ | ⟨a, hD⟩ <;> rw [hD] at h <;> simp only at h <;>
@@ -378,22 +379,25 @@ theorem aggSrcs_view_inv {fuel x : Nat} {F T : Ty} {srcs : List LeafSrc}
     · rw [ite_eq_left h1] at h; cases h
     rw [ite_eq_right h1] at h
     refine ⟨by simpa using h1, ?_⟩
-    obtain ⟨z, hso⟩ : ∃ z, m.slotOf.lookup x = z := ⟨_, rfl⟩
+    obtain ⟨z, hso⟩ : ∃ z, (if snap = true then none else m.slotOf.lookup x) = z := ⟨_, rfl⟩
     rw [hso] at h
     rcases z with _ | sl
     · right
-      refine ⟨hso, ?_⟩
       obtain ⟨pv, hpv⟩ : ∃ pv, projView structs D sizeFuel x = pv := ⟨_, rfl⟩
       rw [hpv] at h
       rcases pv with _ | ⟨r, fl, cnt⟩
       · simp at h
       · exact ⟨r, fl, cnt, hpv, h⟩
     · left
+      have hso' : m.slotOf.lookup x = some sl := by
+        cases snap
+        · simpa using hso
+        · simp at hso
       simp only at h
       exact slotSrcs_inv h
 
 theorem aggSrcs_phi_inv {fuel x : Nat} {F T : Ty} {srcs : List LeafSrc}
-    (h : aggSrcs structs decls D m (fuel + 1) x F = .ok srcs)
+    (h : aggSrcs structs decls D m snap (fuel + 1) x F = .ok srcs)
     (hD : D.lookup x = some (.phi T)) :
     T = F ∧ ∃ sl ls, m.slotOf.lookup x = some sl ∧ m.slots.lookup sl = some T ∧
       aggLayout structs T = some ls ∧
@@ -416,14 +420,14 @@ theorem srcs_view_ok {ids : List Nat} {x : Nat} {d : AggDef} {T : Ty} {srcs : Li
     (hcase : (∃ sl ls, m.slotOf.lookup x = some sl ∧ m.slots.lookup sl = some T ∧
           aggLayout structs T = some ls ∧
           srcs = (ls.zipIdx).map fun (l, k) => LeafSrc.slot sl T k l) ∨
-        (m.slotOf.lookup x = none ∧ ∃ r fl cnt, projView structs D sizeFuel x = some (r, fl, cnt) ∧
+        (∃ r fl cnt, projView structs D sizeFuel x = some (r, fl, cnt) ∧
           snapSrcs (m.snaps.lookup r) fl cnt = .ok srcs)) :
     ∀ s ∈ srcs, s.Ok structs ∧ (∀ o, s = .op o → ∀ y ∈ o.ids, y ∈ ids) ∧
       (∀ sl sT k leaf, s = .slot sl sT k leaf → ∃ y d, D.lookup y = some d ∧
         (∀ T args, d ≠ .make T args) ∧ m.slotOf.lookup y = some sl ∧ m.slots.lookup sl = some sT) ∧
       ∀ l, s = .snap l → l ∈ m.snapIds := by
   intro s hs
-  rcases hcase with ⟨sl, ls, hso, hsl, hl, rfl⟩ | ⟨-, r, fl, cnt, -, hsn⟩
+  rcases hcase with ⟨sl, ls, hso, hsl, hl, rfl⟩ | ⟨r, fl, cnt, -, hsn⟩
   · simp only [List.mem_map] at hs
     obtain ⟨⟨l, i⟩, hli, rfl⟩ := hs
     have hlk' : ls[i]? = some l := List.mk_mem_zipIdx_iff_getElem?.mp hli
@@ -443,7 +447,7 @@ theorem aggSrcs_ok {ids : List Nat}
     (hK : ∀ a T args, D.lookup a = some (.make T args) → ∀ o ∈ args.filterMap AggArg.operand?,
       ∀ y ∈ o.ids, y ∈ ids) :
     ∀ (fuel x : Nat) (F : Ty) (srcs : List LeafSrc),
-      aggSrcs structs decls D m fuel x F = .ok srcs →
+      aggSrcs structs decls D m snap fuel x F = .ok srcs →
       ∀ s ∈ srcs, s.Ok structs ∧ (∀ o, s = .op o → ∀ y ∈ o.ids, y ∈ ids) ∧
         (∀ sl sT k leaf, s = .slot sl sT k leaf → ∃ y d, D.lookup y = some d ∧
           (∀ T args, d ≠ .make T args) ∧ m.slotOf.lookup y = some sl ∧
@@ -496,7 +500,7 @@ end inv
 section sound
 
 variable {c : H.Ctx} {structs : List (String × List Ty)} {f f' : HFunc} {m : LegMap}
-  {geps lds : List Nat}
+  {geps lds : List Nat} {snap : Bool}
 
 /-- The values of the output's operands are related to the input's. -/
 theorem window_vals {keys : List Nat} {w : InjW} {e' e : HEnv} {os : List Operand}
@@ -828,7 +832,7 @@ theorem fields_sound (Gs : Spec structs f f' m geps lds) (hc : c.structs = struc
     {b k : Nat} {w : InjW} {e' e : HEnv} {st' st : H.State}
     (hinv : Inv c f m w b k e' e st' st) {fuel : Nat}
     (ih : ∀ (y : Nat) (F' : Ty) (srcs' : List LeafSrc),
-      aggSrcs structs f.decls (aggDefs f) m fuel y F' = .ok srcs' → DomAt f.skel f.dom b k y →
+      aggSrcs structs f.decls (aggDefs f) m snap fuel y F' = .ok srcs' → DomAt f.skel f.dom b k y →
       ∃ v, e[y]? = some v ∧ v.fitsIn c.structs F' = true ∧
         (∀ s ∈ srcs', SrcPre (m.rn) e' st' s) ∧
         ∀ us, List.Forall₂ (SrcAt (m.rn) e' st') srcs' us →
@@ -836,7 +840,7 @@ theorem fields_sound (Gs : Spec structs f f' m geps lds) (hc : c.structs = struc
     ∀ (args : List AggArg) (fs : List Ty) (vs : List H.Val) (ss : List (List LeafSrc)),
       args.mapM (H.evalAggArg c e) = some vs → H.Val.fitsEach c.structs vs fs = true →
       (args.zip fs).mapM (fun p : AggArg × Ty => fieldSrcs structs f.decls
-        (fun y G => aggSrcs structs f.decls (aggDefs f) m fuel y G) p.1 p.2) = .ok ss →
+        (fun y G => aggSrcs structs f.decls (aggDefs f) m snap fuel y G) p.1 p.2) = .ok ss →
       (∀ o ∈ args.filterMap AggArg.operand?, ∀ y ∈ o.ids, y ∈ f.ids) →
       (∀ o ∈ args.filterMap AggArg.operand?, ∀ y ∈ o.ids, y ∈ m.views.map (·.1) →
         DomAt f.skel f.dom b k y) →
@@ -980,7 +984,7 @@ theorem aggSrcs_sound (G : Spec structs f f' m geps lds) (hc : c.structs = struc
     {b k : Nat} {blk : HBlock} (hb : f.block? b = some blk) {w : InjW} {e' e : HEnv}
     {st' st : H.State} (hinv : Inv c f m w b k e' e st' st) :
     ∀ (fuel x : Nat) (F : Ty) (srcs : List LeafSrc),
-      aggSrcs structs f.decls (aggDefs f) m fuel x F = .ok srcs → DomAt f.skel f.dom b k x →
+      aggSrcs structs f.decls (aggDefs f) m snap fuel x F = .ok srcs → DomAt f.skel f.dom b k x →
       ∃ v, e[x]? = some v ∧ v.fitsIn c.structs F = true ∧
         (∀ s ∈ srcs, SrcPre (m.rn) e' st' s) ∧
         ∀ us, List.Forall₂ (SrcAt (m.rn) e' st') srcs us → ValsRel w.inj us v.leaves
@@ -992,7 +996,7 @@ theorem aggSrcs_sound (G : Spec structs f f' m geps lds) (hc : c.structs = struc
       obtain ⟨hTF, hcase⟩ := aggSrcs_view_inv h (.inl ⟨s', j', hD⟩)
       subst hTF
       obtain ⟨vs, ba, ka, fs, hea, hfit, hSa, -, -, -⟩ := hinv.virt x _ hD hdom
-      rcases hcase with ⟨sl, ls, hso, hsl, hlay, rfl⟩ | ⟨-, r, fl, cnt, hproj, hsn⟩
+      rcases hcase with ⟨sl, ls, hso, hsl, hlay, rfl⟩ | ⟨r, fl, cnt, hproj, hsn⟩
       · obtain ⟨hpre, hrel⟩ := slotSrcs_sound hc hinv hD hdom hso hsl hlay hea hfit
         exact ⟨.agg vs, hea, hfit, hpre, hrel⟩
       · obtain ⟨hpre, hrel⟩ := snap_sound G hc hb hinv hproj hdom hsn hea
@@ -1001,7 +1005,7 @@ theorem aggSrcs_sound (G : Spec structs f f' m geps lds) (hc : c.structs = struc
       obtain ⟨hTF, hcase⟩ := aggSrcs_view_inv h (.inr ⟨a, hD⟩)
       subst hTF
       obtain ⟨vs, ba, ka, hea, hfit, hSa⟩ := hinv.virt x _ hD hdom
-      rcases hcase with ⟨sl, ls, hso, hsl, hlay, rfl⟩ | ⟨-, r, fl, cnt, hproj, hsn⟩
+      rcases hcase with ⟨sl, ls, hso, hsl, hlay, rfl⟩ | ⟨r, fl, cnt, hproj, hsn⟩
       · obtain ⟨hpre, hrel⟩ := slotSrcs_sound hc hinv hD hdom hso hsl hlay hea hfit
         exact ⟨.agg vs, hea, hfit, hpre, hrel⟩
       · obtain ⟨hpre, hrel⟩ := snap_sound G hc hb hinv hproj hdom hsn hea

@@ -408,9 +408,12 @@ def slotSrcs (structs : List (String × List Ty)) (m : LegMap) (x : Nat) (T : Ty
     its fields' (a scalar operand; the leaves of an aggregate operand, which is an `agg.make`
     expanded, whether or not it has a slot, or an `extract_value` in its slot; nothing for the
     `zero.T` of a type with no runtime leaf); for an `extract_value`, its own slot.  Also checks
-    that every operand fits its field's type. -/
+    that every operand fits its field's type.  A loaded aggregate, or a view of one, with a slot is
+    read from its slot, or, with `snap`, from the loads of its snapshot (a use after the `mload`
+    reads those even if a phi gave the aggregate a slot). -/
 def aggSrcs (structs : List (String × List Ty)) (decls : List (Nat × Ty))
-    (D : List (Nat × AggDef)) (m : LegMap) : Nat → Nat → Ty → Except String (List LeafSrc)
+    (D : List (Nat × AggDef)) (m : LegMap) (snap : Bool) :
+    Nat → Nat → Ty → Except String (List LeafSrc)
   | 0, _, _ => .error "aggregates nested too deeply"
   | fuel + 1, x, F =>
     match D.lookup x with
@@ -424,11 +427,11 @@ def aggSrcs (structs : List (String × List Ty)) (decls : List (Nat × Ty))
           if args.length ≠ fs.length then .error "agg.make is not of the tier"
           else
             ((args.zip fs).mapM fun (p : AggArg × Ty) =>
-              fieldSrcs structs decls (fun y G => aggSrcs structs decls D m fuel y G) p.1 p.2).map
+              fieldSrcs structs decls (fun y G => aggSrcs structs decls D m snap fuel y G) p.1 p.2).map
               List.flatten
     | some (.ext T _ _) =>
       if T ≠ F then .error "an aggregate field has another type"
-      else match m.slotOf.lookup x with
+      else match (if snap then none else m.slotOf.lookup x) with
         | some _ => slotSrcs structs m x T
         | none =>
           match projView structs D sizeFuel x with
@@ -436,7 +439,7 @@ def aggSrcs (structs : List (String × List Ty)) (decls : List (Nat × Ty))
           | none => .error "extract_value of an aggregate that is not in a slot"
     | some (.load T _) =>
       if T ≠ F then .error "an aggregate field has another type"
-      else match m.slotOf.lookup x with
+      else match (if snap then none else m.slotOf.lookup x) with
         | some _ => slotSrcs structs m x T
         | none =>
           match projView structs D sizeFuel x with
@@ -528,6 +531,26 @@ def phiSlots (structs : List (String × List Ty)) (decls : List (Nat × Ty))
       else .error "an aggregate phi is not of the tier"
     | _, _ => .error "an aggregate phi has no slot"
 
+/-- The window of an aggregate mstore of `x`, of type `T`, at `dst`: it reads the slots of the loaded
+    aggregates it names, or, if the output's does not, the loads of their snapshots.  The sources
+    read, with whether they are the snapshots', and the window's pointers, loads and rest. -/
+def storeWin (structs : List (String × List Ty)) (decls : List (Nat × Ty))
+    (D : List (Nat × AggDef)) (m : LegMap) (x : Nat) (T : Ty) (dst : Operand) (ls : List Leaf)
+    (body' : List HStmt) :
+    Except String (Bool × List LeafSrc × List Nat × List Nat × List HStmt) :=
+  match aggSrcs structs decls D m false sizeFuel x T with
+  | .error e => .error e
+  | .ok srcs =>
+    match copyWin T dst m.rn ls srcs body' with
+    | some (gs, lds, body'') => .ok (false, srcs, gs, lds, body'')
+    | none =>
+      match aggSrcs structs decls D m true sizeFuel x T with
+      | .error _ => .error "the stores of an mstore differ"
+      | .ok srcs' =>
+        match copyWin T dst m.rn ls srcs' body' with
+        | none => .error "the stores of an mstore differ"
+        | some (gs, lds, body'') => .ok (true, srcs', gs, lds, body'')
+
 /-- The copy windows at the end of a block: the output has, in order, the window of each copy `(phi,
     type, operand)` that fills the phi's slot from the operand's leaves, and nothing else.  `written`
     are the slots the earlier copies of the block filled: the input binds all the phis at once, so a
@@ -542,7 +565,7 @@ def copiesOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
     match o, m.slotOf.lookup φ, aggLayout structs T with
     | .var x, some sl, some ls =>
       if m.slots.lookup sl ≠ some T then .error "the slot has another type"
-      else match aggSrcs structs decls D m sizeFuel x T with
+      else match aggSrcs structs decls D m false sizeFuel x T with
         | .error e => .error e
         | .ok srcs =>
           if !copySrcsOk written sl srcs then
@@ -568,7 +591,7 @@ def bodyOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
       match D.lookup a with
       | some (.make T₀ args₀) =>
         if T₀ ≠ T ∨ args₀ ≠ args then .error "agg.make is not in the table"
-        else match aggSrcs structs decls D m sizeFuel a T with
+        else match aggSrcs structs decls D m false sizeFuel a T with
           | .error e => .error e
           | .ok srcs =>
             match m.slotOf.lookup a with
@@ -693,13 +716,10 @@ def bodyOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
         else match aggLayout structs T with
           | none => .error "agg.make is not of the tier"
           | some ls =>
-            match aggSrcs structs decls D m sizeFuel a T with
+            match storeWin structs decls D m a T (renOp (m.rn) dst) ls body' with
             | .error e => .error e
-            | .ok srcs =>
-              match copyWin T (renOp (m.rn) dst) (m.rn) ls srcs body' with
-              | none => .error "the stores of an mstore differ"
-              | some (gs, lds, body'') =>
-                (bodyOk structs decls D m cp rest body'').map fun r => Found.cons gs lds [] [] r
+            | .ok (_, _, gs, lds, body'') =>
+              (bodyOk structs decls D m cp rest body'').map fun r => Found.cons gs lds [] [] r
     | .plain =>
       match body' with
       | [] => .error "statements differ"
@@ -919,7 +939,7 @@ def walkBody (structs : List (String × List Ty)) (decls : List (Nat × Ty))
         | some sl =>
           if phiSet.contains sl then none
           else if strict then
-            match aggLayout structs T, aggSrcs structs decls D m sizeFuel a T with
+            match aggLayout structs T, aggSrcs structs decls D m false sizeFuel a T with
             | some ls, .ok srcs =>
               if (copyWin T (.var sl) m.rn ls srcs body').isSome then some sl else none
             | _, _ => none

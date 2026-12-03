@@ -162,7 +162,7 @@ theorem bodyOk_make {s : HStmt} {rest body' : List HStmt} {r : Found} {a : Nat} 
     {args : List AggArg} (h : bodyOk structs decls D m cp (s :: rest) body' = .ok r)
     (hcl : classify s = .make a T args) :
     ∃ srcs, D.lookup a = some (.make T args) ∧
-      aggSrcs structs decls D m sizeFuel a T = .ok srcs ∧
+      aggSrcs structs decls D m false sizeFuel a T = .ok srcs ∧
       ((m.slotOf.lookup a = none ∧ bodyOk structs decls D m cp rest body' = .ok r) ∨
         ∃ sl ls gs lds body'' r', m.slotOf.lookup a = some sl ∧ m.slots.lookup sl = some T ∧
           aggLayout structs T = some ls ∧
@@ -187,7 +187,7 @@ theorem bodyOk_make {s : HStmt} {rest body' : List HStmt} {r : Found} {a : Nat} 
       by_contra h2
       exact hne (.inr h2)
     rw [hT, hargs] at hD
-    obtain ⟨y, hy⟩ : ∃ y, aggSrcs structs decls D m sizeFuel a T = y := ⟨_, rfl⟩
+    obtain ⟨y, hy⟩ : ∃ y, aggSrcs structs decls D m false sizeFuel a T = y := ⟨_, rfl⟩
     rw [hy] at h
     rcases y with e | srcs
     · simp at h
@@ -585,11 +585,42 @@ theorem bodyOk_load {s : HStmt} {rest body' : List HStmt} {r : Found} {rr : Nat}
     exact ⟨ls, pairs, gs, ids, body'', hD, hv', hy₁, hy₂, hso', hw,
       .inr ⟨sl, srcs, gs₂, lds₂, body₃, r', hz, hc'.1, hc'.2, he₀, hw₂, hrest, h.symm⟩⟩
 
+theorem storeWin_spec {x : Nat} {T : Ty} {dst : Operand} {ls : List Leaf} {body' : List HStmt}
+    {snap : Bool} {srcs : List LeafSrc} {gs lds : List Nat} {body'' : List HStmt}
+    (h : storeWin structs decls D m x T dst ls body' = .ok (snap, srcs, gs, lds, body'')) :
+    aggSrcs structs decls D m snap sizeFuel x T = .ok srcs ∧
+      copyWin T dst m.rn ls srcs body' = some (gs, lds, body'') := by
+  simp only [storeWin] at h
+  obtain ⟨y, hy⟩ : ∃ y, aggSrcs structs decls D m false sizeFuel x T = y := ⟨_, rfl⟩
+  rw [hy] at h
+  rcases y with e | srcs₁
+  · simp at h
+  simp only at h
+  obtain ⟨w, hw⟩ : ∃ w, copyWin T dst m.rn ls srcs₁ body' = w := ⟨_, rfl⟩
+  rw [hw] at h
+  rcases w with _ | ⟨gs₁, lds₁, b₁⟩
+  · simp only at h
+    obtain ⟨y₂, hy₂⟩ : ∃ y, aggSrcs structs decls D m true sizeFuel x T = y := ⟨_, rfl⟩
+    rw [hy₂] at h
+    rcases y₂ with e | srcs₂
+    · simp at h
+    simp only at h
+    obtain ⟨w₂, hw₂⟩ : ∃ w, copyWin T dst m.rn ls srcs₂ body' = w := ⟨_, rfl⟩
+    rw [hw₂] at h
+    rcases w₂ with _ | ⟨gs₂, lds₂, b₂⟩
+    · simp at h
+    simp only [Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := h
+    exact ⟨hy₂, hw₂⟩
+  · simp only [Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := h
+    exact ⟨hy, hw⟩
+
 theorem bodyOk_store {s : HStmt} {rest body' : List HStmt} {r : Found} {dst : Operand} {a : Nat}
     {T : Ty} (h : bodyOk structs decls D m cp (s :: rest) body' = .ok r)
     (hcl : classify s = .store dst a T) :
-    ∃ d ls srcs gs lds body'' r', D.lookup a = some d ∧ d.ty = T ∧ valueOp decls dst = true ∧
-      aggLayout structs T = some ls ∧ aggSrcs structs decls D m sizeFuel a T = .ok srcs ∧
+    ∃ d ls snap srcs gs lds body'' r', D.lookup a = some d ∧ d.ty = T ∧ valueOp decls dst = true ∧
+      aggLayout structs T = some ls ∧ aggSrcs structs decls D m snap sizeFuel a T = .ok srcs ∧
       copyWin T (renOp (m.rn) dst) (m.rn) ls srcs body' =
         some (gs, lds, body'') ∧
       bodyOk structs decls D m cp rest body'' = .ok r' ∧ r = Found.cons gs lds [] [] r' := by
@@ -614,23 +645,19 @@ theorem bodyOk_store {s : HStmt} {rest body' : List HStmt} {r : Found} {dst : Op
   rcases l with _ | ls
   · simp at h
   simp only at h
-  obtain ⟨y, hy⟩ : ∃ y, aggSrcs structs decls D m sizeFuel a T = y := ⟨_, rfl⟩
+  obtain ⟨y, hy⟩ : ∃ y, storeWin structs decls D m a T (renOp (m.rn) dst) ls body' = y :=
+    ⟨_, rfl⟩
   rw [hy] at h
-  rcases y with e | srcs
+  rcases y with e | ⟨snap, srcs, gs, lds, body''⟩
   · simp at h
   simp only at h
-  obtain ⟨w, hw⟩ : ∃ w, copyWin T (renOp (m.rn) dst) (m.rn) ls srcs body' =
-      w := ⟨_, rfl⟩
-  rw [hw] at h
-  rcases w with _ | ⟨gs, lds, body''⟩
-  · simp at h
-  simp only at h
+  obtain ⟨hsrc, hw⟩ := storeWin_spec hy
   obtain ⟨q, hrest⟩ : ∃ q, bodyOk structs decls D m cp rest body'' = q := ⟨_, rfl⟩
   rw [hrest] at h
   rcases q with e | r'
   · simp [Except.map] at h
   simp only [Except.map, Except.ok.injEq] at h
-  exact ⟨d, ls, srcs, gs, lds, body'', r', hD, hT', hv', hl, hy, hw, hrest, h.symm⟩
+  exact ⟨d, ls, snap, srcs, gs, lds, body'', r', hD, hT', hv', hl, hsrc, hw, hrest, h.symm⟩
 
 theorem bodyOk_plain {s : HStmt} {rest body' : List HStmt} {r : Found}
     (h : bodyOk structs decls D m cp (s :: rest) body' = .ok r) (hcl : classify s = .plain) :
@@ -671,7 +698,7 @@ theorem copiesOk_cons {written : List Nat} {φ : Nat} {T : Ty} {o : Operand}
     (h : copiesOk structs decls D m written ((φ, T, o) :: cs) body' = .ok r) :
     ∃ x sl ls srcs gs lds body'' r', o = .var x ∧ m.slotOf.lookup φ = some sl ∧
       aggLayout structs T = some ls ∧ m.slots.lookup sl = some T ∧
-      aggSrcs structs decls D m sizeFuel x T = .ok srcs ∧
+      aggSrcs structs decls D m false sizeFuel x T = .ok srcs ∧
       copySrcsOk written sl srcs = true ∧
       copyWin T (.var sl) (m.rn) ls srcs body' = some (gs, lds, body'') ∧
       copiesOk structs decls D m (sl :: written) cs body'' = .ok r' ∧
@@ -692,7 +719,7 @@ theorem copiesOk_cons {written : List Nat} {φ : Nat} {T : Ty} {o : Operand}
     · rw [ite_eq_left hsl] at h; simp at h
     rw [ite_eq_right hsl] at h
     have hsl' : m.slots.lookup sl = some T := by simpa using hsl
-    obtain ⟨y, hy⟩ : ∃ y, aggSrcs structs decls D m sizeFuel x T = y := ⟨_, rfl⟩
+    obtain ⟨y, hy⟩ : ∃ y, aggSrcs structs decls D m false sizeFuel x T = y := ⟨_, rfl⟩
     rw [hy] at h
     rcases y with e | srcs
     · simp at h
@@ -798,7 +825,7 @@ theorem bodyOk_found : ∀ (body body' : List HStmt) (r : Found),
             · exact ⟨.ext τ a j, hD₂, hsl⟩
             · exact h1 p hp
     | store dst a T =>
-      obtain ⟨d, ls, srcs, gs, lds, body'', r', -, -, -, -, -, -, hr', rfl⟩ := bodyOk_store h hcl
+      obtain ⟨d, ls, snap, srcs, gs, lds, body'', r', -, -, -, -, -, -, hr', rfl⟩ := bodyOk_store h hcl
       exact hmono (bodyOk_found rest body'' r' hr')
     | load rr T addr =>
       obtain ⟨ls, pairs, gs, ids, body'', hD, -, -, -, -, hw, hcase⟩ := bodyOk_load h hcl

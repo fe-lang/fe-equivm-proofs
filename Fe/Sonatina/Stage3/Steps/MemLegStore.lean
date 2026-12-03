@@ -53,6 +53,8 @@ theorem writeLeaves_mapped' {w : InjW} {st' st : H.State} (hs : StRelW w st' st)
 
 section store
 
+variable {snap : Bool}
+
 variable {c : H.Ctx} {I : ExecutionEnv} {structs : List (String × List Ty)} {f f' : HFunc}
   {m : LegMap} {geps lds : List Nat}
 
@@ -75,7 +77,7 @@ theorem store_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c
     (hs : blk.body[k]? = some ⟨[], .base (.mstore dst (.var a) T)⟩) (hvT : Ty.value T = false)
     (hlk : (aggDefs f).lookup a = some d) (hdT : d.ty = T) (hvd : valueOp f.decls dst = true)
     (hlay : aggLayout c.structs T = some ls)
-    (hsrc : aggSrcs c.structs f.decls (aggDefs f) m sizeFuel a T = .ok srcs)
+    (hsrc : aggSrcs c.structs f.decls (aggDefs f) m snap sizeFuel a T = .ok srcs)
     (hw : copyWin T (renOp (m.rn) dst) (m.rn) ls srcs body' =
       some (gs, lds', body''))
     (hgs : ∀ g ∈ gs, g ∈ geps) (hls : ∀ x ∈ lds', x ∈ lds) {w : InjW} {e' e : HEnv}
