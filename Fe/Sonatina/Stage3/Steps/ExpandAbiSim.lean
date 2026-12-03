@@ -861,4 +861,47 @@ theorem func_tail (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (S
     · obtain ⟨o, ho, hEo⟩ := hpost
       exact ⟨o, ⟨e₀, e_start, hhead, hp_in, ho⟩, .inr hEo⟩
 
+/-- An accepted pair of functions is a `FuncSimConv` at the conventions of the plans.  Takes
+    `RetAgg` (R1 of `chain-h1`). -/
+theorem func_sim (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPlan)}
+    {f f' : HFunc} {ren : List (Nat × Nat)} (C : CallRel (HLang c I))
+    (hcheck : checkFuncE c.structs sigMap f f' ren = .ok ()) :
+    FuncSimConv (kOf c I sigMap) f.name C f' f := by
+  obtain ⟨hP, hP', hnm, hdist, e', k₀, n, hhead', hcase⟩ := checkFuncE_spec hcheck
+  intro C' hC ρ cl o' hpre ⟨e'', env₀', he'', hp', hr'⟩
+  obtain rfl : e'' = e' := Option.some.inj (he''.symm.trans hhead')
+  have G : Good c I sigMap f f' ren C' C := ⟨hP, hP', inj1_of_distinct hdist, hC⟩
+  rcases cl with ⟨args', st', args, st⟩
+  rcases hcase with ⟨plan, n₀, hl, hin, hrets, hout, hrets', hparams, hblocks⟩ |
+    ⟨hl, hpar, hret, hpnone, rfl, hblocks⟩
+  · obtain ⟨e₀, bs, bs', n₁, m, hf, hf', hck, hrest⟩ := blocks_split hhead' hblocks
+    rw [kOf_some hl] at hpre ⊢
+    obtain ⟨hfit, hargs, hst⟩ := (show _ ∧ _ ∧ _ from hpre)
+    dsimp only at hfit hargs hst
+    subst hargs hst
+    have hfit₂ : List.Forall₂ (fun d v => v.fitsIn c.structs d.2 = true) f.params args := by
+      rw [← hin] at hfit
+      exact forall₂_swap (List.forall₂_map_right_iff.mp hfit)
+    obtain ⟨e_start, hp_in⟩ := bindVals_exists (env := {}) hfit₂
+    refine func_tail RA G (E := fun o' o => (planConv c I plan).post ()
+        ⟨H.Val.leavesAll args, st', args, st'⟩ o' o) (plan? := some plan) ?_ (fun x => rfl) hf hf' hck
+      hrest hp_in hp' (entry_win_plan G hin hparams hhead' hfit hp_in hp') hr'
+    intro vs' vs st'' hrel
+    exact ⟨(), trivial, rfl, hrel.1, hrel.2⟩
+  · obtain ⟨e₀, bs, bs', n₁, m, hf, hf', hck, hrest⟩ := blocks_split hhead' hblocks
+    rw [kOf_none hl] at hpre ⊢
+    obtain ⟨hv, hst⟩ := (show _ ∧ _ from hpre)
+    dsimp only at hv hst
+    obtain rfl : args' = args := forall₂_eq_eq hv
+    obtain rfl : st' = st := hst
+    have hfit₂ : (∃ e_start, H.bindVals c.structs {} f.params args' = some e_start) := by
+      rw [← hpar]; exact ⟨env₀', hp'⟩
+    obtain ⟨e_start, hp_in⟩ := hfit₂
+    refine func_tail RA G (E := fun o' o => (Conv.id (Rel2.eqH c c I)).post ()
+        ⟨args', st', args', st'⟩ o' o) (plan? := none) ?_ (fun x => rfl) hf hf' hck hrest hp_in hp'
+      (entry_win_none G hpar hpnone hhead' hp_in hp') hr'
+    intro vs' vs st'' hrel
+    obtain rfl : vs' = vs := hrel
+    exact ⟨(), trivial, rfl, forall₂_eq_refl _⟩
+
 end Fe.Sonatina.Stage3.Place.ExpandAbi
