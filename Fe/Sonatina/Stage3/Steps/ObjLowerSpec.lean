@@ -28,7 +28,8 @@ inductive Win (cx : Cx) (fresh : Nat → Prop) : HStmt → List HStmt → List H
       Win cx fresh ⟨[(v, .objRef T)], .objAlloc T⟩
         (⟨[(v, .ptr (lowerTy T))], .base (.alloca (lowerTy T))⟩ :: rest) rest
   | proj {baseTy R : Ty} {base : Operand} {idxs : List Operand} {v : Nat} {rest : List HStmt}
-      (hb : cx.opTy' base = some (.objRef baseTy)) (hi : idxs.any cx.refOp = false) :
+      (hb : cx.opTy' base = some (.objRef baseTy)) (hi : idxs.any cx.refOp = false)
+      (hm : mentionsRef baseTy = false) :
       Win cx fresh ⟨[(v, .objRef R)], .objProj baseTy base idxs⟩
         (⟨[(v, .ptr (lowerTy R))], .gep (.ptr (lowerTy baseTy)) (cx.rn base)
           (.imm 64 0 :: idxs.map cx.rn)⟩ :: rest) rest
@@ -39,16 +40,17 @@ inductive Win (cx : Cx) (fresh : Nat → Prop) : HStmt → List HStmt → List H
           [.imm 64 0, cx.rn idx]⟩ :: rest) rest
   | indexNarrow {e E : Ty} {len w : Nat} {base idx : Operand} {v z : Nat} {rest : List HStmt}
       (hb : cx.opTy' base = some (.objRef (.array e len))) (hw : cx.opTy' idx = some (.int w))
-      (hw256 : (w == 256) = false) (hz : fresh z) :
+      (hw256 : w < 256) (hi : cx.idxOk idx w = true) (hz : fresh z) :
       Win cx fresh ⟨[(v, .objRef E)], .objIndex (.array e len) base idx⟩
         (⟨[(z, .int 256)], .base (.cast .zext (cx.rn idx) (.int 256))⟩ ::
           ⟨[(v, .ptr (lowerTy E))], .gep (.ptr (lowerTy (.array e len))) (cx.rn base)
             [.imm 64 0, .var z]⟩ :: rest) rest
   | load {ty : Ty} {obj : Operand} {v : Nat} {rest : List HStmt}
-      (ho : cx.opTy' obj = some (.objRef ty)) (hc : cx.refTy ty = false) :
+      (ho : cx.opTy' obj = some (.objRef ty)) (hc : cx.refTy ty = false) (hs : cx.sizePos ty = true) :
       Win cx fresh ⟨[(v, ty)], .objLoad ty obj⟩ (⟨[(v, ty)], .base (.mload (cx.rn obj) ty)⟩ :: rest) rest
   | store {ty : Ty} {obj val : Operand} {rest : List HStmt}
-      (ho : cx.opTy' obj = some (.objRef ty)) (hv : cx.opTy' val = some ty) (hc : cx.refTy ty = false) :
+      (ho : cx.opTy' obj = some (.objRef ty)) (hv : cx.opTy' val = some ty) (hc : cx.refTy ty = false)
+      (hs : cx.sizePos ty = true) :
       Win cx fresh ⟨[], .objStore ty obj val⟩
         (⟨[], .base (.mstore (cx.rn obj) (cx.rn val) ty)⟩ :: rest) rest
   | materialize {ty : Ty} {vO vR : Nat} {out : List HStmt}
@@ -95,10 +97,10 @@ theorem win_spec {cx : Cx} {fresh : Nat → Prop} {s : HStmt} {out rest : List H
           split at h
           · rename_i hc
             simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, Bool.not_eq_true'] at hc
-            obtain ⟨⟨hb, hi⟩, rfl⟩ := hc
+            obtain ⟨⟨⟨hb, hi⟩, hm⟩, rfl⟩ := hc
             simp only [Except.ok.injEq, Prod.mk.injEq] at h
             obtain ⟨rfl, -, -⟩ := h
-            exact Win.proj hb hi
+            exact Win.proj hb hi hm
           · simp at h
       | _ => simp [Cx.win] at h
     · simp [Cx.win] at h
@@ -135,18 +137,23 @@ theorem win_spec {cx : Cx} {fresh : Nat → Prop} {s : HStmt} {out rest : List H
                     · simp at h
                   · have hw' : (w == 256) = false := by simpa using hw
                     simp only [hw', Bool.false_eq_true, ↓reduceIte] at h
-                    split at h
-                    · rename_i r z s₂ rest₂ hrest
+                    by_cases hlt : (w < 256 && cx.idxOk idx w) = true
+                    · simp only [hlt, ↓reduceIte] at h
+                      have hlt' := hlt
+                      simp only [Bool.and_eq_true, decide_eq_true_eq] at hlt'
                       split at h
-                      · rename_i hc
-                        simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-                        obtain ⟨h1, h2⟩ := hc
-                        simp only [Except.ok.injEq, Prod.mk.injEq] at h
-                        obtain ⟨rfl, -, rfl⟩ := h
-                        subst h1 h2
-                        exact Win.indexNarrow hb hidx hw' (hf z (by simp))
+                      · rename_i r z s₂ rest₂ hrest
+                        split at h
+                        · rename_i hc
+                          simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+                          obtain ⟨h1, h2⟩ := hc
+                          simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                          obtain ⟨rfl, -, rfl⟩ := h
+                          subst h1 h2
+                          exact Win.indexNarrow hb hidx hlt'.1 hlt'.2 (hf z (by simp))
+                        · simp at h
                       · simp at h
-                    · simp at h
+                    · simp [hlt] at h
                 · simp only [hb] at h
                   simp at h
             | _ => rw [hidx] at h; simp at h
@@ -163,10 +170,10 @@ theorem win_spec {cx : Cx} {fresh : Nat → Prop} {s : HStmt} {out rest : List H
         split at h
         · rename_i hc
           simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, Bool.not_eq_true'] at hc
-          obtain ⟨⟨⟨rfl, ho⟩, hr⟩, rfl⟩ := hc
+          obtain ⟨⟨⟨⟨rfl, ho⟩, hr⟩, hsz⟩, rfl⟩ := hc
           simp only [Except.ok.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, -, -⟩ := h
-          exact Win.load ho hr
+          exact Win.load ho hr hsz
         · simp at h
     · simp [Cx.win] at h
   | objStore ty obj val =>
@@ -178,10 +185,10 @@ theorem win_spec {cx : Cx} {fresh : Nat → Prop} {s : HStmt} {out rest : List H
         split at h
         · rename_i hc
           simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, Bool.not_eq_true'] at hc
-          obtain ⟨⟨⟨ho, hv⟩, hr⟩, rfl⟩ := hc
+          obtain ⟨⟨⟨⟨ho, hv⟩, hr⟩, hsz⟩, rfl⟩ := hc
           simp only [Except.ok.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, -, -⟩ := h
-          exact Win.store ho hv hr
+          exact Win.store ho hv hr hsz
         · simp at h
     · simp [Cx.win] at h
   | objMaterializeStack ty o =>

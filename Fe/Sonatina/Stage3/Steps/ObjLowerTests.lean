@@ -93,14 +93,14 @@ func private %f(v0.*@S, v1.i256) -> i256 {
 #guard rejects "f" "an object projection is not the gep of the lowered type" sTypes sTypes pre1
   (replaceOnce post1 "gep v0 0.i64 0.i256" "gep v2 0.i64 0.i256")
 -- a load at another type, a store at another type, a store of another value
-#guard rejects "f" "an object load is not an mload of the same type, or of a type that holds a reference"
+#guard rejects "f" "an object load is not an mload of the same type, or of a type that holds a reference or spans no cell"
   sTypes sTypes pre1 (replaceOnce post1 "v5.i256 = mload v4 i256" "v5.i256 = mload v4 i128")
-#guard rejects "f" "an object store is not an mstore of the same type, or of a type that holds a reference"
+#guard rejects "f" "an object store is not an mstore of the same type, or of a type that holds a reference or spans no cell"
   sTypes sTypes pre1 (replaceOnce post1 "mstore v3 v1 i256" "mstore v3 v1 i128")
-#guard rejects "f" "an object store is not an mstore of the same type, or of a type that holds a reference"
+#guard rejects "f" "an object store is not an mstore of the same type, or of a type that holds a reference or spans no cell"
   sTypes sTypes pre1 (replaceOnce post1 "mstore v3 v1 i256" "mstore v3 v5 i256")
 -- a load of the wrong object
-#guard rejects "f" "an object load is not an mload of the same type, or of a type that holds a reference"
+#guard rejects "f" "an object load is not an mload of the same type, or of a type that holds a reference or spans no cell"
   sTypes sTypes pre1 (replaceOnce post1 "v6.i256 = mload v3 i256" "v6.i256 = mload v4 i256")
 -- a signature whose `objref<T>` became `*U`, a parameter dropped, a result retyped
 #guard rejects "f" "the parameters are not the input's lowered" sTypes sTypes pre1
@@ -110,7 +110,7 @@ func private %f(v0.*@S, v1.i256) -> i256 {
 #guard rejects "f" "the results are not the input's lowered" sTypes sTypes pre1
   (replaceOnce post1 "-> i256 {" "-> i128 {")
 -- a statement dropped, one added, one renamed
-#guard rejects "f" "an object load is not an mload of the same type, or of a type that holds a reference"
+#guard rejects "f" "an object load is not an mload of the same type, or of a type that holds a reference or spans no cell"
   sTypes sTypes pre1 (replaceOnce post1 "        v6.i256 = mload v3 i256;\n" "")
 #guard rejects "f" "the output has statements the input lacks" sTypes sTypes pre1
   (replaceOnce post1 "        v7.i256 = add v5 v6;\n" "        v7.i256 = add v5 v6;\n        v8.i256 = add v7 v7;\n")
@@ -351,7 +351,7 @@ func private %c(v0.i1) -> i256 {
   (replaceOnce post5 "func private %k(v0.*i256) -> *i256 {\n    block0:\n        return v0;"
     "func private %k(v0.*i256) -> *i256 {\n    block0:\n        v9.i256 = ptr_to_int v0 i256;\n        return v0;")
 -- a load of a reference from an object
-#guard rejects "f" "an object load is not an mload of the same type, or of a type that holds a reference"
+#guard rejects "f" "an object load is not an mload of the same type, or of a type that holds a reference or spans no cell"
   aTypes aTypes
   "func private %f(v0.objref<objref<i256>>) {\n    block0:\n        v1.objref<i256> = obj.load v0;\n        return;\n}\n"
   "func private %f(v0.**i256) {\n    block0:\n        v1.*i256 = mload v0 *i256;\n        return;\n}\n"

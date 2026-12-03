@@ -145,6 +145,18 @@ def refOp (cx : Cx) (o : Operand) : Bool :=
   | some T => cx.refTy T
   | none => false
 
+/-- A type that an object access spans some cells of: a zero-size access resolves to no range, whatever
+    the pointer is. -/
+def sizePos (cx : Cx) (ty : Ty) : Bool :=
+  match H.sizeOf cx.structs sizeFuel ty with
+  | some n => decide (0 < n)
+  | none => false
+
+/-- An immediate index fits its width. -/
+def idxOk (_ : Cx) : Operand → Nat → Bool
+  | .imm _ n, w => decide (n < 2 ^ w)
+  | .var _, _ => true
+
 /-- The operand renamed by the aliases. -/
 def rn (cx : Cx) (o : Operand) : Operand := renOp (S11a.renId cx.ren) o
 
@@ -197,7 +209,7 @@ def win (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt × 
   | .objProj baseTy base idxs, [(v, .objRef R)] =>
     match out with
     | s' :: rest =>
-      if cx.opTy' base == some (.objRef baseTy) && !idxs.any cx.refOp &&
+      if cx.opTy' base == some (.objRef baseTy) && !idxs.any cx.refOp && !mentionsRef baseTy &&
           decide (s' = ⟨[(v, .ptr (lowerTy R))], .gep (.ptr (lowerTy baseTy)) (cx.rn base)
             (.imm 64 0 :: idxs.map cx.rn)⟩) then .ok (rest, 0, [])
       else .error "an object projection is not the gep of the lowered type"
@@ -210,29 +222,30 @@ def win (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt × 
           if decide (s₁ = ⟨[(v, .ptr (lowerTy E))], .gep (.ptr (lowerTy baseTy)) (cx.rn base)
               [.imm 64 0, cx.rn idx]⟩) then .ok (rest, 0, [])
           else .error "an object index is not the gep of the lowered type"
-        else match s₁.dsts, rest with
+        else if w < 256 && cx.idxOk idx w then match s₁.dsts, rest with
           | [(z, .int 256)], s₂ :: rest₂ =>
             if decide (s₁ = ⟨[(z, .int 256)], .base (.cast .zext (cx.rn idx) (.int 256))⟩) &&
                 decide (s₂ = ⟨[(v, .ptr (lowerTy E))], .gep (.ptr (lowerTy baseTy)) (cx.rn base)
                   [.imm 64 0, .var z]⟩) then .ok (rest₂, 0, [z])
             else .error "a narrow object index is not a zext and a gep"
           | _, _ => .error "a narrow object index is not a zext and a gep"
+        else .error "an object index of an index wider than i256, or an immediate out of its width"
       else .error "an object index of a value not declared as a reference to its array"
     | .array _ _, some _, _ => .error "an object index of an index that is not an integer, or the output lacks a statement"
     | _, _, _ => .error "an object index of a type that is not an array, or of an undeclared index"
   | .objLoad ty obj, [(v, ty₀)] =>
     match out with
     | s' :: rest =>
-      if ty₀ == ty && cx.opTy' obj == some (.objRef ty) && !cx.refTy ty &&
+      if ty₀ == ty && cx.opTy' obj == some (.objRef ty) && !cx.refTy ty && cx.sizePos ty &&
           decide (s' = ⟨[(v, ty)], .base (.mload (cx.rn obj) ty)⟩) then .ok (rest, 0, [])
-      else .error "an object load is not an mload of the same type, or of a type that holds a reference"
+      else .error "an object load is not an mload of the same type, or of a type that holds a reference or spans no cell"
     | [] => .error "the output lacks a statement"
   | .objStore ty obj val, [] =>
     match out with
     | s' :: rest =>
-      if cx.opTy' obj == some (.objRef ty) && cx.opTy' val == some ty && !cx.refTy ty &&
+      if cx.opTy' obj == some (.objRef ty) && cx.opTy' val == some ty && !cx.refTy ty && cx.sizePos ty &&
           decide (s' = ⟨[], .base (.mstore (cx.rn obj) (cx.rn val) ty)⟩) then .ok (rest, 0, [])
-      else .error "an object store is not an mstore of the same type, or of a type that holds a reference"
+      else .error "an object store is not an mstore of the same type, or of a type that holds a reference or spans no cell"
     | [] => .error "the output lacks a statement"
   | .objMaterializeStack ty (.var vO), [(vR, .ptr ty₀)] =>
     if ty₀ == ty && cx.decls.lookup vO == some (.objRef ty) && !cx.refTy ty &&

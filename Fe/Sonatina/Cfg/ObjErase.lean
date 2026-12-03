@@ -356,12 +356,14 @@ theorem State.loadTy_value (structs : List (String × List Ty)) (st : State) (b 
   rcases Ty.value_cases h with ⟨n, rfl, -⟩ | ⟨U, rfl⟩ <;> cases fuel <;> simp [State.loadTy]
 
 /-- The output's `mload` gives a value only if the input's `obj.load` does, or is `ub`. -/
-theorem objLoad_back {c : Ctx} {I : ExecutionEnv} {env : HEnv} {st : State} {ty : Ty} {obj : Operand}
+theorem objLoad_back {c : Ctx} {I : ExecutionEnv} {env₁ env : HEnv} {st : State} {ty : Ty}
+    {obj₁ obj : Operand} (hop : evalOp env₁ obj₁ = evalOp env obj)
     {vals : List Val} {st₁ : State}
-    (h : stepInst c I env st.erase (.base (.mload obj ty)) = .ok vals st₁) :
+    (h : stepInst c I env₁ st.erase (.base (.mload obj₁ ty)) = .ok vals st₁) :
     stepInst c I env st (.objLoad ty obj) = .ub ∨
       (stepInst c I env st (.objLoad ty obj) = .ok vals st ∧ st₁ = st.erase) := by
   simp only [stepInst, State.erase_range, State.erase_load, State.erase_loadTy] at h ⊢
+  rw [hop] at h
   rcases hev : evalOp env obj with _ | x
   · simp [hev] at h
   simp only [hev] at h
@@ -419,10 +421,12 @@ theorem objLoad_back {c : Ctx} {I : ExecutionEnv} {env : HEnv} {st : State} {ty 
   · simp [hs] at h
 
 /-- The output's `mload` is `ub` only if the input's `obj.load` is. -/
-theorem objLoad_back_ub {c : Ctx} {I : ExecutionEnv} {env : HEnv} {st : State} {ty : Ty} {obj : Operand}
-    (h : stepInst c I env st.erase (.base (.mload obj ty)) = .ub) :
+theorem objLoad_back_ub {c : Ctx} {I : ExecutionEnv} {env₁ env : HEnv} {st : State} {ty : Ty}
+    {obj₁ obj : Operand} (hop : evalOp env₁ obj₁ = evalOp env obj)
+    (h : stepInst c I env₁ st.erase (.base (.mload obj₁ ty)) = .ub) :
     stepInst c I env st (.objLoad ty obj) = .ub := by
   simp only [stepInst, State.erase_range, State.erase_load, State.erase_loadTy] at h ⊢
+  rw [hop] at h
   rcases hev : evalOp env obj with _ | x
   · simp [hev] at h
   simp only [hev] at h
@@ -495,5 +499,12 @@ theorem stepInst_objStore (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State)
       · simp [hy]
     · simp [hv]
   · simp [hs]
+
+/-- `obj.store` is `mstore` at the same type, from operands that evaluate alike. -/
+theorem stepInst_objStore' (c : Ctx) (I : ExecutionEnv) {env₁ env₂ : HEnv} (st : State) (ty : Ty)
+    {o₁ v₁ o₂ v₂ : Operand} (ho : evalOp env₁ o₁ = evalOp env₂ o₂) (hv : evalOp env₁ v₁ = evalOp env₂ v₂) :
+    stepInst c I env₁ st (.base (.mstore o₁ v₁ ty)) = stepInst c I env₂ st (.objStore ty o₂ v₂) := by
+  rw [stepInst_objStore c I env₂ st ty o₂ v₂]
+  simp only [stepInst, ho, hv]
 
 end Fe.Sonatina.H
