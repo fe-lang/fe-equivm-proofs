@@ -89,15 +89,14 @@ theorem MultiToken.deploy_code_bin_ir {σ σ₀ : AccountMap} {g : UInt256} {A :
     MultiToken.pre_check MultiToken.mem_check MultiToken.early_check MultiToken.head_check MultiToken.front_check
     MultiToken.select_check hI ho hperm hcf hx
 
-/-- The bytes embed the sections' globals, so the code reads each global of the object the module denotes at its symbol. -/
-theorem MultiToken.embedsGlobals : _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.s.embedsGlobals _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.h = true := by decide +kernel
-
+/-- The code reads each global of the object the module denotes at its symbol (`slice3f_globalsRead`: `placeCheck` includes
+`embedsGlobals`). -/
 theorem MultiToken.globalsRead_ir :
     (Object.ofModule MultiToken.ir.module MultiToken.ir.initEntry MultiToken.ir.runtimeEntry (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).init.symbols (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).runtime.symbols).runtime.GlobalsRead _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.runtimeBin ∧
       (Object.ofModule MultiToken.ir.module MultiToken.ir.initEntry MultiToken.ir.runtimeEntry (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).init.symbols (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).runtime.symbols).init.GlobalsRead _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.initBin := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.code_init]
   exact slice3f_globalsRead (r := MultiToken.pre) (m := MultiToken.mem) (e := MultiToken.early) (d := MultiToken.head)
-    (f := MultiToken.front) MultiToken.s13_check_h MultiToken.head_check MultiToken.front_check
-    MultiToken.select_check (embedsGlobals_read MultiToken.embedsGlobals)
+    (f := MultiToken.front) _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.placeCheck MultiToken.s13_check_h MultiToken.head_check MultiToken.front_check
+    MultiToken.select_check
 
 end Fe.Sonatina.Stage3.Place.S13.Examples
