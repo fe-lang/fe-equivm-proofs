@@ -1,5 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.MemLegRead
 import Fe.Sonatina.Stage3.Steps.MemLeg
+import Fe.Sonatina.Stage3.Steps.MemLegTunnel
 
 /-!
 # Tests of the memory legalization checker (`s3/memleg`)
@@ -1708,6 +1709,101 @@ func private %f(v0.*@pair, v1.i1, v2.i256) -> i256 {
 -- the slot filled from the wrong load
 #guard rejects "the slot of a loaded aggregate is not filled" pairTypes backPre
   (replaceOnce backPost "mstore v19 v17 i256;" "mstore v19 v15 i256;")
+
+-- an aggregate with a slot that is also stored after its load: the store reads the loads of its
+-- snapshot, as the compiler's does once it has been past the `mload`
+def backSPre : String := "
+func private %f(v0.*@pair, v1.i1, v2.i256, v7.*@pair) -> i256 {
+    block0:
+        v3.@pair = agg.make @pair v2 v2;
+        jump block1;
+
+    block1:
+        v4.@pair = phi (v3 block0) (v5 block2);
+        br v1 block2 block3;
+
+    block2:
+        v5.@pair = mload v0 @pair;
+        mstore v7 v5 @pair;
+        jump block1;
+
+    block3:
+        v6.i256 = extract_value v4 0.i256;
+        return v6;
+}
+"
+
+def backSPost : String := "
+func private %f(v0.*@pair, v1.i1, v2.i256, v7.*@pair) -> i256 {
+    block0:
+        v10.*@pair = alloca @pair;
+        v11.*@pair = alloca @pair;
+        v12.*i256 = gep v10 0.i64 0.i64;
+        mstore v12 v2 i256;
+        v13.*i256 = gep v10 0.i64 1.i64;
+        mstore v13 v2 i256;
+        jump block1;
+
+    block1:
+        br v1 block2 block3;
+
+    block2:
+        v14.*i256 = gep v0 0.i64 0.i64;
+        v15.i256 = mload v14 i256;
+        v16.*i256 = gep v0 0.i64 1.i64;
+        v17.i256 = mload v16 i256;
+        v18.*i256 = gep v11 0.i64 0.i64;
+        mstore v18 v15 i256;
+        v19.*i256 = gep v11 0.i64 1.i64;
+        mstore v19 v17 i256;
+        v30.*i256 = gep v7 0.i64 0.i64;
+        mstore v30 v15 i256;
+        v31.*i256 = gep v7 0.i64 1.i64;
+        mstore v31 v17 i256;
+        v20.*i256 = gep v11 0.i64 0.i64;
+        v21.i256 = mload v20 i256;
+        v22.*i256 = gep v10 0.i64 0.i64;
+        mstore v22 v21 i256;
+        v23.*i256 = gep v11 0.i64 1.i64;
+        v24.i256 = mload v23 i256;
+        v25.*i256 = gep v10 0.i64 1.i64;
+        mstore v25 v24 i256;
+        jump block1;
+
+    block3:
+        v26.*i256 = gep v10 0.i64 0.i64;
+        v27.i256 = mload v26 i256;
+        return v27;
+}
+"
+
+#guard accepts pairTypes backSPre backSPost
+-- the store's second leaf from the first load
+#guard rejects "the stores of an mstore differ" pairTypes backSPre
+  (replaceOnce backSPost "mstore v31 v17 i256;" "mstore v31 v15 i256;")
+
+/-! ## The legalization with the removal of an empty `jump` block (`MemLegTunnel.checkPair`) -/
+
+def pairOk (types : List String) (pre post : String) : Bool :=
+  let (s, f) := readFn types pre
+  MemLegTunnel.checkPair s f (readFn types post).2
+
+-- `backPre` with an empty block between `block1` and `block3`, which the output has not
+def backTPre : String :=
+  (replaceOnce (replaceOnce backPre "br v1 block2 block3;" "br v1 block2 block4;")
+    "    block3:\n        v6.i256" "    block4:\n        jump block3;\n\n    block3:\n        v6.i256")
+
+#guard (why pairTypes backTPre backPost).isSome
+#guard pairOk pairTypes backTPre backPost
+#guard pairOk pairTypes backPre backPost
+-- a legalization that is wrong
+#guard !pairOk pairTypes backTPre (replaceOnce backPost "mstore v19 v17 i256;" "mstore v19 v15 i256;")
+-- the empty block removed, its predecessor sent somewhere else
+#guard !pairOk pairTypes backTPre (replaceOnce backPost "br v1 block2 block3;" "br v1 block2 block2;")
+-- a block that is not empty removed
+#guard !pairOk pairTypes
+  (replaceOnce backPre "br v1 block2 block3;" "br v1 block2 block4;\n\n    block4:\n        v8.i256 = add v2 v2;\n        jump block3;")
+  backPost
 
 /-! ## WETH9 and FeERC20 (the fixtures): every changed function of both is accepted -/
 
