@@ -381,4 +381,93 @@ theorem mulp_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {
     rw [norm_flag]
     exact hv3'
 
+/-- An operand that an earlier statement of its block bounds is an integer below the bound. -/
+theorem fitsLocally_val {D : List (Nat × Ty)} {e : HEnv} {bnd : List (Nat × Nat)} {x : Operand} {t : Nat}
+    (hB : BoundsOk D e bnd) (hfit : fitsLocally bnd x t = true) (hx : opBits D x = some 256) :
+    ∃ y, evalOp e x = some (.int 256 y) ∧ y < 2 ^ t := by
+  cases x with
+  | var x₀ =>
+    simp only [fitsLocally, Option.any_eq_true, decide_eq_true_eq] at hfit
+    obtain ⟨k₀, hlk, hle⟩ := hfit
+    obtain ⟨-, y, hy1, hy2⟩ := hB (x₀, k₀) (Steps.mem_of_lookup hlk)
+    exact ⟨y, hy1, Nat.lt_of_lt_of_le hy2 (Nat.pow_le_pow_right (by decide) hle)⟩
+  | imm n₀ c₀ =>
+    simp only [fitsLocally, decide_eq_true_eq] at hfit
+    have : n₀ = 256 := by
+      simp only [opBits, valOp, opTy, immOk, Bool.and_eq_true, Option.any_eq_true] at hx
+      split at hx <;> simp_all [Ty.bits]
+    subst this
+    exact ⟨c₀, rfl, hfit⟩
+
+/-- `umulo x 2^k` with `x` below `2^(256-k)`: `shl k x` and the flag `ne 0 0`, which is the input's `0`. -/
+theorem mulpZ_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)}
+    {D : List (Nat × Ty)} {ρ : Nat → Nat} (hinj : RInj D ρ) {s : HStmt} {d f r z : Nat}
+    {a b x : Operand} {k : Nat} (hsd : s.dsts = [(d, .int 256), (f, .int 1)])
+    (hsi : s.inst = .base (.ovf .umulo a b)) (hx : opBits D x = some 256) (hxd : x ≠ .var d)
+    (hroles : (b = .imm 256 (2 ^ k) ∧ x = a) ∨ (a = .imm 256 (2 ^ k) ∧ x = b))
+    (hk1 : 1 < 2 ^ k) (hk : k < 256) (hdl₁ : D.lookup d = some (.int 256))
+    (hdl₂ : D.lookup f = some (.int 1)) (hdk₁ : d ∈ D.map (·.1)) (hdk₂ : f ∈ D.map (·.1))
+    (hρ₁ : ρ d = r) (hρ₂ : ρ f = z)
+    {e' e : HEnv} {st : H.State} {bnd : List (Nat × Nat)} (hE : EnvT c.structs D ρ e' e)
+    (hB : BoundsOk D e bnd) (hfit : fitsLocally bnd x (256 - k) = true) {rest' : List HStmt}
+    {b' : (HLang c' I).BO}
+    (h : ExecBodyO (HLang c' I) C' e' (mulpZWin ρ r z x k ++ rest') st b') :
+    StmtSim C' C c.structs D ρ bnd s e st rest' b' := by
+  obtain ⟨t, ht, hval, hbits, hvx⟩ := opBits_value hx
+  have hws : ∀ w ∈ mulpZWin ρ r z x k, WinStmt c' I w := by
+    intro w hw
+    simp only [mulpZWin, List.mem_cons, List.not_mem_nil, or_false] at hw
+    rcases hw with rfl | rfl
+    · exact winStmt_bin c' I _ _ _ _ _
+    · exact winStmt_cmp c' I _ _ _ _ _
+  refine winN_sim2 hinj hsd (newBound_two hsd) hws hE hB ?_ h
+  intro e'₁ hrun
+  simp only [mulpZWin] at hrun
+  cases hrun with
+  | cons _ _ _ v₁ h1 hf1 hr1 =>
+  cases hr1 with
+  | cons _ _ _ v₂ h2 hf2 hr2 =>
+  cases hr2 with
+  | nil =>
+  have hk256 : k < 2 ^ 256 := lt_trans hk (Nat.lt_two_pow_self (n := 256))
+  obtain ⟨p, xv, v1', hpe, hxe, hp, hxw, hpo, hxo, hbin, hvv, -⟩ :=
+    bin_out (a := .imm 256 k) (b := x) hE (opBits_imm256 hk256) hx h1
+  obtain rfl : p = .int 256 k := (Option.some.inj hpe).symm
+  have hv1 : v₁ = .int 256 (st.word xv * 2 ^ k % 2 ^ 256) :=
+    (List.cons.inj hvv).1.trans (Option.some.inj (hbin.symm.trans (binVal_shl hxw hk)))
+  subst hv1
+  -- `ne 0 0`
+  obtain ⟨hv2, -⟩ := cmp_inv (show evalOp (e'.insert r (.int 256 (st.word xv * 2 ^ k % 2 ^ 256)))
+      (.imm 256 0) = some (.int 256 0) from rfl)
+    (show evalOp (e'.insert r (.int 256 (st.word xv * 2 ^ k % 2 ^ 256))) (.imm 256 0) = some (.int 256 0)
+      from rfl) rfl rfl rfl h2
+  have hv2' : v₂ = .int 1 0 := by
+    have := (List.cons.inj hv2).1
+    simpa [CmpOp.eval, H.State.word, H.Val.word] using this
+  subst hv2'
+  -- the bound
+  obtain ⟨y, hye, hylt⟩ := fitsLocally_val hB hfit hx
+  have hxy : xv = .int 256 y := Option.some.inj (hxe.symm.trans hye)
+  have hflag : (if 2 ^ 256 ≤ st.word xv * 2 ^ k then 1 else 0) = 0 := by
+    have hP : 2 ^ (256 - k) * 2 ^ k = 2 ^ 256 := by
+      rw [← Nat.pow_add]; congr 1; omega
+    have hlt : st.word xv * 2 ^ k < 2 ^ 256 := by
+      rw [hxy]
+      simp only [H.State.word, H.Val.word]
+      calc y * 2 ^ k < 2 ^ (256 - k) * 2 ^ k := Nat.mul_lt_mul_of_pos_right hylt (Nat.two_pow_pos k)
+        _ = 2 ^ 256 := hP
+    rw [if_neg (by omega)]
+  -- the input
+  have hin := umulo_pow2_step (c := c) (I := I) (st := st) (a := a) (b := b) hxe hxw hroles
+  rw [hflag] at hin
+  have hRlt : st.word xv * 2 ^ k % 2 ^ 256 < 2 ^ 256 := Nat.mod_lt _ (Nat.two_pow_pos 256)
+  have hf1' : (H.Val.int 256 (st.word xv * 2 ^ k % 2 ^ 256)).fitsIn c.structs (.int 256) = true :=
+    (W256.int hRlt).fits
+  refine ⟨.int 256 (st.word xv * 2 ^ k % 2 ^ 256), .int 1 0, ?_, hf1', ?_, ?_⟩
+  · rw [hsi]; exact hin
+  · simp [H.Val.fitsIn]
+  · refine EnvT.insert_eq (EnvT.insert_eq hE hinj hdl₁ hf1' hρ₁ hdk₁ (W256.int hRlt).norm.symm) hinj hdl₂
+      (by simp [H.Val.fitsIn]) hρ₂ hdk₂ ?_
+    simp [norm, wbits, narrow]
+
 end Fe.Sonatina.Stage3.Place.EvmLeg

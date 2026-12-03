@@ -24,10 +24,22 @@ theorem plainGen_cases {structs : List (String × List Ty)} {D : List (Nat × Ty
   · next ty => simpa [*] using h2
   · rfl
 
+/-- `evm_mstore8` reads its value by its word: the output's widened value stores the same byte. -/
+theorem stepInst_evm_mstore8_norm (c' c : H.Ctx) (I : ExecutionEnv) (e' e : HEnv) (st : H.State)
+    (a' x' a x : Operand) (ha : evalOp e' a' = evalOp e a)
+    (hx : evalOp e' x' = (evalOp e x).map norm) :
+    H.stepInst c' I e' st (.base (.evm .mstore8 [a', x'])) =
+      H.stepInst c I e st (.base (.evm .mstore8 [a, x])) := by
+  simp only [H.stepInst, List.mapM_cons, List.mapM_nil, ha, hx]
+  cases hva : evalOp e a <;> cases hvx : evalOp e x <;>
+    simp [norm_isScalar, H.evmH, norm_stWord, EvmOp.memFree, EvmOp.arity]
+
 theorem narrowStore_cases {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
     (h : narrowStore structs D s = true) :
-    ∃ a x n, s.inst = .base (.mstore a x (.int n)) ∧ narrow n = true ∧
-      plainOp structs D a = true ∧ valOp D x = true ∧ opBits D x = some n ∧ s.dsts = [] := by
+    (∃ a x n, s.inst = .base (.mstore a x (.int n)) ∧ narrow n = true ∧
+      plainOp structs D a = true ∧ valOp D x = true ∧ opBits D x = some n ∧ s.dsts = []) ∨
+    (∃ a x n, s.inst = .base (.evm .mstore8 [a, x]) ∧ narrow n = true ∧
+      plainOp structs D a = true ∧ valOp D x = true ∧ opBits D x = some n ∧ s.dsts = []) := by
   unfold narrowStore at h
   split at h
   · next a x ty hi =>
@@ -35,8 +47,14 @@ theorem narrowStore_cases {structs : List (String × List Ty)} {D : List (Nat ×
     obtain ⟨⟨⟨⟨hn, hpa⟩, hvx⟩, hb⟩, hd⟩ := h
     cases ty with
     | int n =>
-      refine ⟨a, x, n, hi, by simpa [narrowTy] using hn, hpa, hvx, by simpa [Ty.bits] using hb, hd⟩
+      exact .inl ⟨a, x, n, hi, by simpa [narrowTy] using hn, hpa, hvx, by simpa [Ty.bits] using hb, hd⟩
     | _ => simp [narrowTy] at hn
+  · next a x hi =>
+    simp only [Bool.and_eq_true, List.isEmpty_iff] at h
+    obtain ⟨⟨⟨hpa, hvx⟩, hn⟩, hd⟩ := h
+    cases hk : opBits D x with
+    | none => simp [hk] at hn
+    | some k => exact .inr ⟨a, x, k, hi, by simpa [hk] using hn, hpa, hvx, hk, hd⟩
   · simp at h
 
 /-- The cases of an in-place statement: a `gep`, a store of an aggregate variable, a load of a
@@ -51,8 +69,10 @@ theorem plainShape_cases {structs : List (String × List Ty)} {D : List (Nat × 
         plainOp structs D a = true ∧ D.lookup y = some ty ∧ Ty.hType structs sizeFuel ty = true) ∨
      (∃ a ty, s.inst = .base (.mload a ty) ∧ Ty.value ty = false ∧
         stableTy structs sizeFuel ty = true ∧ plainOp structs D a = true) ∨
-     (∃ a x n, s.inst = .base (.mstore a x (.int n)) ∧ narrow n = true ∧
+     ((∃ a x n, s.inst = .base (.mstore a x (.int n)) ∧ narrow n = true ∧
         plainOp structs D a = true ∧ valOp D x = true ∧ opBits D x = some n ∧ s.dsts = []) ∨
+      (∃ a x n, s.inst = .base (.evm .mstore8 [a, x]) ∧ narrow n = true ∧
+        plainOp structs D a = true ∧ valOp D x = true ∧ opBits D x = some n ∧ s.dsts = [])) ∨
      ((∀ ty b idxs, s.inst ≠ .gep ty b idxs) ∧ tblFree s.inst = true ∧ embOk s.inst = true ∧
         ∀ o ∈ s.inst.ops, plainOp structs D o = true)) := by
   -- the statements `plainGen` or `narrowStore` accepts
@@ -60,8 +80,10 @@ theorem plainShape_cases {structs : List (String × List Ty)} {D : List (Nat × 
       (∀ d ∈ s.dsts, plainTy structs d.2) ∧
       ((∃ a ty, s.inst = .base (.mload a ty) ∧ Ty.value ty = false ∧
           stableTy structs sizeFuel ty = true ∧ plainOp structs D a = true) ∨
-       (∃ a x n, s.inst = .base (.mstore a x (.int n)) ∧ narrow n = true ∧
+       ((∃ a x n, s.inst = .base (.mstore a x (.int n)) ∧ narrow n = true ∧
           plainOp structs D a = true ∧ valOp D x = true ∧ opBits D x = some n ∧ s.dsts = []) ∨
+        (∃ a x n, s.inst = .base (.evm .mstore8 [a, x]) ∧ narrow n = true ∧
+          plainOp structs D a = true ∧ valOp D x = true ∧ opBits D x = some n ∧ s.dsts = [])) ∨
        (tblFree s.inst = true ∧ embOk s.inst = true ∧
           ∀ o ∈ s.inst.ops, plainOp structs D o = true)) := by
     intro hg
@@ -78,8 +100,10 @@ theorem plainShape_cases {structs : List (String × List Ty)} {D : List (Nat × 
             exact .inl ⟨a, ty, rfl, hc.1, hc.2, hops a (by simp [hi, HInst.ops, Inst.args])⟩
           | _ => simp [stabLoad, hi] at hc
         | _ => simp [stabLoad, hi] at hc
-    · obtain ⟨a, x, n, hi, hn, hpa, hvx, hb, hd⟩ := narrowStore_cases hg
-      exact ⟨fun d hd' => by simp [hd] at hd', .inr (.inl ⟨a, x, n, hi, hn, hpa, hvx, hb, hd⟩)⟩
+    · rcases narrowStore_cases hg with ⟨a, x, n, hi, hn, hpa, hvx, hb, hd⟩ |
+        ⟨a, x, n, hi, hn, hpa, hvx, hb, hd⟩
+      · exact ⟨fun d hd' => by simp [hd] at hd', .inr (.inl (.inl ⟨a, x, n, hi, hn, hpa, hvx, hb, hd⟩))⟩
+      · exact ⟨fun d hd' => by simp [hd] at hd', .inr (.inl (.inr ⟨a, x, n, hi, hn, hpa, hvx, hb, hd⟩))⟩
   unfold plainShape at h
   split at h
   · next g as hi => exact absurd hi (hnc g as)
@@ -128,7 +152,8 @@ theorem inplace_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
   obtain ⟨hnn, hcase⟩ := plainShape_cases hp hnc
   have hEq : H.stepInst c' I e' st (legalStmt ρ s).inst = H.stepInst c I e st s.inst := by
     rcases hcase with ⟨ty, b, idxs, hi, hb, hix⟩ | ⟨a, y, ty, hi, hv, hpa, hly, hh⟩ |
-      ⟨a, ty, hi, hv, hs, hpa⟩ | ⟨a, x, n, hi, hn, hpa, hvx, hbx, hdE⟩ | ⟨hng, hcf, hemb, hops⟩
+      ⟨a, ty, hi, hv, hs, hpa⟩ | (⟨a, x, n, hi, hn, hpa, hvx, hbx, hdE⟩ | ⟨a, x, n, hi, hn, hpa, hvx, hbx, hdE⟩) |
+      ⟨hng, hcf, hemb, hops⟩
     · rw [show (legalStmt ρ s).inst = .gep (legalTy ty) (wop ρ b) (idxs.map (wop ρ)) by
         simp [legalStmt, hi, HInst.legalize], hi]
       exact stepInst_gep_wide hcc (evalOp_plain hE hb) (fun o ho => evalOp_wide hE (hix o ho))
@@ -152,13 +177,17 @@ theorem inplace_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
         simp only [narrow, Bool.or_eq_true, beq_iff_eq] at hn; omega
       obtain ⟨y, rfl, hy⟩ := operand_narrow hE hbx hn256 hx
       simp [H.Val.fits, hy]
+    · rw [show (legalStmt ρ s).inst = .base (.evm .mstore8 [wop ρ a, wop ρ x]) by
+        simp [legalStmt, hi, HInst.legalize, HInst.mapOps, Inst.mapOps], hi]
+      exact stepInst_evm_mstore8_norm c' c I e' e st _ _ _ _ (evalOp_plain hE hpa) (evalOp_wide hE hvx)
     · exact stepInst_eq_plain hcc hemb hcf (fun o ho => evalOp_plain hE (hops o ho))
   have hno : ∀ ty, s.inst ≠ .objAlloc ty := fun ty h => by
     simp [plainShape, plainGen, narrowStore, tblFree, stabLoad, h] at hp
   have hmal : ∀ a, s.inst = .base (.malloc a) → evalOp e' (wop ρ a) = evalOp e a := by
     intro a ha
     rcases hcase with ⟨ty, b, idxs, hi, _⟩ | ⟨a', y, ty, hi, _⟩ | ⟨a', ty, hi, _⟩ |
-      ⟨a', x, n, hi, _⟩ | ⟨_, _, _, hops⟩
+      (⟨a', x, n, hi, _⟩ | ⟨a', x, n, hi, _⟩) | ⟨_, _, _, hops⟩
+    · rw [hi] at ha; cases ha
     · rw [hi] at ha; cases ha
     · rw [hi] at ha; cases ha
     · rw [hi] at ha; cases ha

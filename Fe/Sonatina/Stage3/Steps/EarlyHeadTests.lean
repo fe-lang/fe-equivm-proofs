@@ -64,7 +64,8 @@ def acceptsHead (n : String) (d : Early.Head.Rec) (h₀ : H.Object) : IO Unit :=
 
 #eval show IO Unit from do
   -- accepted: `expand_abi` by `ExpandAbi.checkUpdate`, `prune_funcs` empty, `evm_legalize` by `EvmLeg.check` (with a changed
-  -- struct table in `Response` and `ZeroOptionC`), and `StorageOther`, whose `expand_abi` is empty
+  -- struct table in `Response` and `ZeroOptionC`; narrow typed loads in `Identity` and `Store`, an overflow-reporting
+  -- division in `WETH9`), and `StorageOther`, whose `expand_abi` is empty
   for (n, file, counts) in [
       ("FeConstant", path "FeConstant", [27, 0, 11, 0]),
       ("FeScalarStore", path "FeScalarStore", [41, 0, 23, 0]),
@@ -73,25 +74,14 @@ def acceptsHead (n : String) (d : Early.Head.Rec) (h₀ : H.Object) : IO Unit :=
       ("Response", path "Response", [42, 0, 20, 1]),
       ("ZeroOptionC", path "ZeroOptionC", [35, 0, 15, 1]),
       ("StorageOther", path "StorageOther", [0, 0, 1, 0]),
-      ("NestedMsgReceiver", placeTest "NestedMsgReceiver", [53, 0, 18, 0])] do
+      ("NestedMsgReceiver", placeTest "NestedMsgReceiver", [53, 0, 18, 0]),
+      ("Identity", placeTest "Identity", [15, 0, 23, 1]),
+      ("Store", placeTest "Store", [42, 0, 28, 1]),
+      ("WETH9", wethPath, [182, 0, 70, 1]),
+      ("FeCodeScalar", placeTest "FeCodeScalar", [31, 0, 25, 0])] do
     let (d, _, h₀) ← loadHead file
     unless listed d == counts do fail s!"{n}: the functions the passes list: {listed d}"
     acceptsHead n d h₀
-  -- refused by `evm_legalize` alone, with the checker's reason: the function and why (the corpus' reasons: a narrow
-  -- typed load, an overflow-reporting division, a window)
-  for (n, file, counts, sec, fn, why) in [
-      ("Identity", placeTest "Identity", [15, 0, 23, 1], "runtime", "__Identity_recv_0_0", "a narrow typed load (undecided)"),
-      ("Store", placeTest "Store", [42, 0, 28, 1], "runtime", "__Store_recv_0_3", "a narrow typed load (undecided)"),
-      ("WETH9", wethPath, [182, 0, 70, 1], "runtime", "round_up_words", "an overflow-reporting division"),
-      ("FeCodeScalar", placeTest "FeCodeScalar", [31, 0, 25, 0], "init", "contract_init_abi_FeCodeScalar",
-        "a rewritten statement's window differs")] do
-    let (d, _, h₀) ← loadHead file
-    unless listed d == counts do fail s!"{n}: the functions the passes list: {listed d}"
-    unless refusals d h₀ == ["evm_legalize"] do fail s!"{n}: refused by {refusals d h₀}"
-    match Early.Head.why d h₀ with
-    | some ("evm_legalize", s, r) =>
-      unless s == sec && (r.splitOn s!"{fn}: ").length > 1 && (r.splitOn why).length > 1 do fail s!"{n}: {s}: {r}"
-    | w => fail s!"{n}: why {repr w}"
   -- mutants: the first function a pass lists, with its first statement dropped, is refused by that pass alone
   -- (`ExpandAbi.whySec`, `EvmLeg.secWhy`: the function and the reason)
   let (d, _, h₀) ← loadHead (path "FeConstant")
@@ -280,12 +270,14 @@ def acceptsHead (n : String) (d : Early.Head.Rec) (h₀ : H.Object) : IO Unit :=
   -- the declarations after the pass that are not the section's: a reader error
   errorsWith "the declarations after evm_legalize are another's" "the declarations after evm_legalize are not the section's"
     (read (editEarly 10 (modObj "decls" fun _ => .str startDecls)))
-  -- the declarations after it unreadable: the step is read (they are not compared), the declarations before are
-  -- what they were
+  -- the declarations after it unreadable: the sidecar is read and the step is unread, with the parse error (they are
+  -- not skipped, as the record would then read as if it had changed nothing)
   match read (editEarly 10 (modObj "decls" fun _ => .str "garbage")) with
   | .error err => fail s!"unreadable declarations after evm_legalize: not read: {err}"
-  | .ok (_, d', _, _, _, _, _) => unless (match d'.evmLegalize with | .step _ => true | .unread _ => false) do
-      fail "unreadable declarations after evm_legalize: unread"
+  | .ok (_, d', _, _, _, _, _) =>
+    match d'.evmLegalize with
+    | .unread r => unless (r.splitOn "the declarations after evm_legalize").length > 1 do fail s!"the reason `{r}`"
+    | .step _ => fail "unreadable declarations after evm_legalize: read"
 
 /-! ## `globalsAgree`: a global that names a widened struct -/
 
@@ -295,6 +287,9 @@ def modOf (items : List String) : HModule :=
   | .error e => panic! e
 
 def sectionOf (m : HModule) : HSection := { module := m, entry := "main", symbols := [] }
+
+/-- The section whose symbol table emits `$k`. -/
+def emitted (m : HModule) : HSection := { sectionOf m with symbols := [("$k", 0, 64)] }
 
 def fnText : String := "func private %main() {
     block0:
@@ -310,28 +305,34 @@ def fnText : String := "func private %main() {
   let withoutK := modOf ["type @s = {i256, i256};", g, fnText]
   let withoutKBefore := modOf ["type @s = {i8, i1};", g, fnText]
   let db (m : HModule) := some (Early.Head.Decls.ofModule m)
-  -- `$k` encodes differently under the two tables: refused; without it, accepted
-  if Early.Head.globalsAgree (sectionOf after) (db before) then fail "a global that names a widened struct: agrees"
+  -- `$k` encodes differently under the two tables: refused when the section emits it (it has a symbol), and not asked
+  -- when it has none (a dead declaration: `const_data` leaves its `$const_region_K` behind); without it, accepted
+  if Early.Head.globalsAgree (emitted after) (db before) then fail "an emitted global that names a widened struct: agrees"
+  unless Early.Head.globalsAgree (sectionOf after) (db before) do fail "a dead global that names a widened struct: refused"
   unless Early.Head.globalsAgree (sectionOf withoutK) (db withoutKBefore) do fail "no global names it: refused"
   -- the same table: accepted; no declarations before: accepted
   unless Early.Head.globalsAgree (sectionOf after) (db after) && Early.Head.globalsAgree (sectionOf after) none do
     fail "the same declarations: refused"
   -- globals before that the section has (a pass may add globals, as `const_data` does) agree; one it lacks does not
   unless Early.Head.globalsAgree (sectionOf after) (db withoutKBefore) do fail "a global the pass added: refused"
-  if Early.Head.globalsAgree (sectionOf withoutK) (db before) then fail "a global the section lacks: agrees"
+  if Early.Head.globalsAgree (emitted withoutK) (db before) then fail "an emitted global the section lacks: agrees"
+  unless Early.Head.globalsAgree (sectionOf withoutK) (db before) do fail "a dead global the section lacks: refused"
   -- `DChanged.before`: the table before in that section, the functions put back, the other section as it is
   let h : H.Object := ⟨sectionOf after, sectionOf withoutK⟩
   let c : Early.Head.DChanged := ⟨⟨[], []⟩, db before, none⟩
   let hb := c.before h
   unless hb.init.module.structs == before.structs && hb.runtime.module.structs == withoutK.structs &&
       hb.init.module.funcs == after.funcs && hb.init.entry == "main" do fail "DChanged.before"
-  -- the check of the pass: the table before widened to the table after, but a global names the struct: `EvmLeg` refuses
-  -- (and `globalsOk` too)
-  if Early.Head.checkEvmLegalize h (.step c) then fail "the step that changes the declarations: accepted"
-  match Early.Head.whyEvmLegalize h (.step c) with
+  -- the check of the pass: the table before widened to the table after, but a global that the symbol table emits names
+  -- the struct: `EvmLeg` refuses (and `globalsOk` too)
+  let hS : H.Object := ⟨{ sectionOf after with symbols := [("$k", 0, 64)] }, sectionOf withoutK⟩
+  if Early.Head.checkEvmLegalize hS (.step c) then fail "the step that changes the declarations: accepted"
+  match Early.Head.whyEvmLegalize hS (.step c) with
   | some ("evm_legalize", "init", r) =>
     unless (r.splitOn "a global's bytes depend on a widened struct field").length > 1 do fail r
   | w => fail s!"why: {repr w}"
+  -- a global with no symbol is a dead declaration (`const_data` leaves them), so `EvmLeg` accepts the change of table
+  unless EvmLeg.check (c.before h) h do fail "a dead global that names the widened struct: refused by EvmLeg"
   -- without that global the same change of table is accepted, in each section: `EvmLeg.check` and the frame's `globalsOk`
   let h₂ : H.Object := ⟨sectionOf withoutK, sectionOf withoutK⟩
   let c₂ : Early.Head.DChanged := ⟨⟨[], []⟩, db withoutKBefore, db withoutKBefore⟩
@@ -339,7 +340,8 @@ def fnText : String := "func private %main() {
     fail s!"a widened table no global names: refused: {repr (Early.Head.whyEvmLegalize h₂ (.step c₂))}"
   unless (c₂.before h₂).init.module.structs == withoutKBefore.structs do fail "DChanged.before: the table before"
   -- the globals part alone: the section whose global names the widened struct
-  unless !(c.globalsOk h) do fail "globalsOk"
+  unless !(c.globalsOk hS) do fail "globalsOk, an emitted global names it"
+  unless c.globalsOk h do fail "globalsOk, a dead global names it"
   unless (Early.Head.DChanged.globalsOk ⟨⟨[], []⟩, db withoutKBefore, none⟩ ⟨sectionOf withoutK, sectionOf withoutK⟩) do
     fail "globalsOk, no global names it"
 
