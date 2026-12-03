@@ -39,6 +39,7 @@ import Fe.Sonatina.Stage3.Steps.AdceVia
 import Fe.Sonatina.Stage3.Steps.AdceAlloc
 import Fe.Sonatina.Stage3.Steps.AdceNorm
 import Fe.Sonatina.Stage3.Steps.EvmLegSec
+import Fe.Sonatina.Stage3.Steps.ObjLowerTests
 /-! Prints the axioms each capstone theorem depends on, in order of name, counting the
 `native_decide` evaluations instead of listing them.  The capstones are each contract's Stele certificate
 (`fe…ContractCorrect`), the refinement certificates (`fe…Refines…`), the conservation theorems
@@ -143,7 +144,11 @@ and the whole check of `evm_legalize_adce` (`Cfg.AdceNorm`: `finish_sound`, `go_
 aggregate ABI expansion (`ExpandAbi`, `s3/s5`): a changed function is a `FuncSimConv` at the conventions of the
 plans (`func_sim`), a section is refined (`secRefines_of_whySec`), the step on an object
 (`check_sound`, `checkUpdate_sound`, `checkUpdate_globalsRead`) and the kernel's decision of a real FeConstant pair
-(`kernel_secCheckUpdate`, `kernel_checkUpdate`, `kernel_refines`); and the EVM legalization
+(`kernel_secCheckUpdate`, `kernel_checkUpdate`, `kernel_refines`); the object lowering (`ObjLower`, `s3/s4d`): a changed
+function is a `FuncSimConv` at the conventions `objK` (`func_sim`), a section is refined (`secRefines_of_whySec`), the step
+on an object (`check_sound`, `checkUpdate_sound`, `checkUpdate_globalsRead`), the kernel's decision of a hand-written pair
+(`kernel_secCheckUpdate`, `kernel_checkUpdate`, `kernel_refines`) and the kernel-checked refusals of the review-79 cases
+(`f1_not_accepted`, `f1_not_accepted_update`, `f2_not_accepted`); and the EVM legalization
 (`s3/s7a`, `Place.EvmLeg`: `secCheck_sound`, `check_sound`, `secCheckUpdate_sound`, `checkUpdate_sound`, `secCheck_globalsRead`,
 `check_globalsRead` and `checkUpdate_globalsRead`).  Run:
 `lake lean scripts/Audit.lean`. -/
@@ -251,6 +256,17 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.ExpandAbi.Tests.kernel_secCheckUpdate,
           ``Fe.Sonatina.Stage3.Place.ExpandAbi.Tests.kernel_checkUpdate,
           ``Fe.Sonatina.Stage3.Place.ExpandAbi.Tests.kernel_refines,
+          ``Fe.Sonatina.Stage3.Place.ObjLower.func_sim,
+          ``Fe.Sonatina.Stage3.Place.ObjLower.secRefines_of_whySec,
+          ``Fe.Sonatina.Stage3.Place.ObjLower.check_sound,
+          ``Fe.Sonatina.Stage3.Place.ObjLower.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.ObjLower.checkUpdate_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.ObjLower.Tests.kernel_secCheckUpdate,
+          ``Fe.Sonatina.Stage3.Place.ObjLower.Tests.kernel_checkUpdate,
+          ``Fe.Sonatina.Stage3.Place.ObjLower.Tests.kernel_refines,
+          ``Fe.Sonatina.Stage3.Place.ObjLower.Tests.f1_not_accepted,
+          ``Fe.Sonatina.Stage3.Place.ObjLower.Tests.f1_not_accepted_update,
+          ``Fe.Sonatina.Stage3.Place.ObjLower.Tests.f2_not_accepted,
           ``Fe.Sonatina.Cfg.DefinedH.no_clobber_stmt, ``Fe.Sonatina.Cfg.DefinedH.no_clobber_phi,
           ``Fe.Sonatina.Cfg.DefinedH.domAt_succ, ``Fe.Sonatina.Cfg.DefinedH.domAt_edge,
           ``Fe.Sonatina.Cfg.DefinedH.no_domAt_entry,

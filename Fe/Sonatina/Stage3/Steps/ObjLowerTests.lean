@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.ObjLowerRead
+import Fe.Sonatina.Stage3.Steps.ObjLowerSound
 
 /-!
 # Tests of the object lowering checker (`s3/s4d`)
@@ -592,6 +593,11 @@ theorem kernel_secCheckUpdate : secCheckUpdate (kSec kFPost) [kFPre] = true := b
 
 theorem kernel_checkUpdate : checkUpdate ⟨kSec kFPost, kSec kFPost⟩ [kFPre] [kFPre] = true := by
   decide +kernel
+
+/-- The pair `kFPre`, `kFPost` is a refinement, with no hypothesis but the kernel's decision of the check. -/
+theorem kernel_refines : ObjRefines ⟨(kSec kFPost).update [kFPre], (kSec kFPost).update [kFPre]⟩
+    ⟨kSec kFPost, kSec kFPost⟩ :=
+  checkUpdate_sound kernel_checkUpdate
 
 /-- The allocation is of another type: refused. -/
 example : secCheckUpdate (kSec { kFPost with blocks := [⟨0, [],
