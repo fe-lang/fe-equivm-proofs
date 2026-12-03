@@ -13,6 +13,7 @@ import Fe.Sonatina.Stage3.Steps.Slice3f
 import Fe.Sonatina.Stage3.Steps.S13ExamplesStorageOther
 import Fe.Sonatina.Stage3.Steps.S13ExamplesIr
 import Fe.Sonatina.Stage3.Steps.S13ExamplesIrWETH9
+import Fe.Sonatina.Stage3.Steps.S13ExamplesMultiToken
 import Fe.Sonatina.Stage3.Steps.S13ExamplesEarly
 import Fe.Sonatina.Stage3.Steps.S13ExamplesEarlyWETH9
 import Fe.Sonatina.Stage3.Steps.S13ExamplesEarlyIdentity
@@ -82,7 +83,7 @@ steps, the plug-in shape of `obj_lower`'s checker `checkObjLowerOf_sound`, and o
 (a section whose functions are, by name, the module's refines the module's), `Select.check_sound` and `Select.globalsRead_of_check`
 (each section of the object is a selection from the module `ir`, so the object `Object.ofModule` the module denotes is refined by
 it), `slice3f_sound`, `slice3f_deploy_code` and `slice3f_globalsRead` (instantiated for StorageOther, the one `-O0` sidecar whose
-every pass is empty, and, with `obj_lower` checked by `ObjLower.checkUpdate` in the frame, FeConstant, FeERC20 and WETH9:
+every pass is empty, and, with `obj_lower` checked by `ObjLower.checkUpdate` in the frame, FeConstant, FeERC20 and WETH9, and, with `obj_byval_abi` checked by `ObjByval.checkUpdate`, MultiToken:
 `refines_bin_ir`, `deploy_code_bin_ir`, `globalsRead_ir`, the bytes the compiler wrote to the object the module of its `ir`
 denotes; `Early.Front.checkObjLower_sound` is `checkObjLowerOf_sound` at `ObjLower.checkUpdate_sound`), and the pruning step's `Prune.checkUpdate_sound` (with `Prune.addFuncs_refines`), and the
 instances `refines_bin_early`, `deploy_code_bin_early` and `globalsRead_early` for FeConstant, FeERC20, WETH9
@@ -396,6 +397,9 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.S13.Examples.WETH9.refines_bin_ir,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.WETH9.deploy_code_bin_ir,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.WETH9.globalsRead_ir,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.MultiToken.refines_bin_ir,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.MultiToken.deploy_code_bin_ir,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.MultiToken.globalsRead_ir,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.refines_bin_early,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.deploy_code_bin_early,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.globalsRead_early,
