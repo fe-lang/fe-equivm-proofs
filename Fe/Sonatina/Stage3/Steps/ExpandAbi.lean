@@ -287,14 +287,14 @@ def checkBody (X : Out) (decls : List (Nat × Ty)) (ren : List (Nat × Nat))
       | none =>
         match body'[k]? with
         | some s' =>
-          if s' == s.mapOps (renOp (S11a.renId ren)) && s.dsts.all (fun d => (ren.lookup d.1).isNone) then
+          if decide (s' = s.mapOps (renOp (S11a.renId ren))) && s.dsts.all (fun d => (ren.lookup d.1).isNone) then
             checkBody X decls ren sigMap blk body' (k + 1) rest n
           else .error "a statement differs"
         | none => .error "the output lacks a statement"
     | _ =>
       match body'[k]? with
       | some s' =>
-        if s' == s.mapOps (renOp (S11a.renId ren)) && s.dsts.all (fun d => (ren.lookup d.1).isNone) then
+        if decide (s' = s.mapOps (renOp (S11a.renId ren))) && s.dsts.all (fun d => (ren.lookup d.1).isNone) then
           checkBody X decls ren sigMap blk body' (k + 1) rest n
         else .error "a statement differs"
       | none => .error "the output lacks a statement"
@@ -342,10 +342,10 @@ def checkBlock (X : Out) (decls : List (Nat × Ty)) (ren : List (Nat × Nat))
   match plan?, b.term with
   | some plan, .base (.ret args) =>
     let (k', ops) ← expandOps X decls ren b.id b'.body args plan.inRets (k, [])
-    unless k' == b'.body.length && b'.term == .base (.ret ops) do throw "a return differs"
+    unless k' == b'.body.length && decide (b'.term = .base (.ret ops)) do throw "a return differs"
     pure n
   | _, _ =>
-    unless k == b'.body.length && b'.term == b.term.mapOps (renOp (S11a.renId ren)) do
+    unless k == b'.body.length && decide (b'.term = b.term.mapOps (renOp (S11a.renId ren))) do
       throw "a terminator differs"
     pure n
 
@@ -359,6 +359,13 @@ def checkBlocks (X : Out) (decls : List (Nat × Ty)) (ren : List (Nat × Nat))
     pure (n + m)
   | _, _, _ => .error "blocks differ"
 
+/-- What the matching reads of the output `f'` of `f` under the renaming `ren`. -/
+def outOf (structs : List (String × List Ty)) (ren : List (Nat × Nat)) (f f' : HFunc) : Out :=
+  let D' := Steps.defsOf f'.skel
+  let T' := Steps.domTree f'.skel
+  ⟨structs, D', T', makesOf D' T' f',
+    NatMap.ofList (((Steps.defList f.skel).map (·.1)).map fun k => (S11a.renId ren k, ()))⟩
+
 /-- Why the pair `(f, f')` is not the pass's rewrite of `f` under `sigMap` with the renaming `ren`. -/
 def checkFuncE (structs : List (String × List Ty)) (sigMap : List (String × SigPlan))
     (f f' : HFunc) (ren : List (Nat × Nat)) : Except String Unit := do
@@ -366,12 +373,9 @@ def checkFuncE (structs : List (String × List Ty)) (sigMap : List (String × Si
   unless hPre f' do throw "the output is not in strict SSA form"
   unless f'.name == f.name do throw "function name"
   let some e' := f'.blocks.head? | throw "the output has no blocks"
-  let keys := (Steps.defList f.skel).map (·.1)
-  let D' := Steps.defsOf f'.skel
-  let T' := Steps.domTree f'.skel
-  let X : Out := ⟨structs, D', T', makesOf D' T' f',
-    NatMap.ofList (keys.map fun k => (S11a.renId ren k, ()))⟩
-  unless Steps.distinct (keys.map (S11a.renId ren)) do throw "the renaming is not one-to-one"
+  let X := outOf structs ren f f'
+  unless Steps.distinct (((Steps.defList f.skel).map (·.1)).map (S11a.renId ren)) do
+    throw "the renaming is not one-to-one"
   let decls := f.decls
   let plan? := sigMap.lookup f.name
   let (k₀, n₀) ← match plan? with
