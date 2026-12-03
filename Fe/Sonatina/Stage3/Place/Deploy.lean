@@ -434,7 +434,7 @@ theorem deploy_runtime {s : Sidecar} {h : H.Object} {rr ri : Record}
     rw [hsym] at hat hd
     simp only [Option.bind_some] at hat
     simp only [Sidecar.placeCheck, Bool.and_eq_true] at hp
-    have hsy := placeSec_symbols hp.2
+    have hsy := placeSec_symbols hp.1.2
     rw [asLowered_symbols] at hsy
     rw [hsy, Option.getD_some] at hat
     have := deploy_stop_data hd.2 hat hr

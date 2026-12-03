@@ -69,7 +69,8 @@ structure SecChecked (src : HSection) (low : Module) (efp : Option Nat) (r : Rec
   s1 : ruleS1 (secP src r) (secRs src r) efp = none
   s2 : ruleS2 src r (secP src r) = none
   s45 : ruleS45 (secP src r) (secRs src r) efp = none
-  fp : fpOk (fpInput (secP src r) (secX src r).ranges) (secX src r).fp = true
+  s9 : ruleS9 r (secP src r) (secX src r).ranges efp = none
+  fp : fpOk (fpInput r (secP src r) (secX src r).ranges) (secX src r).fp = true
   der : secZ src r = true → derivedOk (derivedInput (secP src r)) (secX src r).derived = true
   fns : ∀ kf ∈ secP src r, funcDiag src low r (secX src r) (secZ src r) kf = none
   entry : ∃ k e, src.module.funcs.findIdx? (·.name == src.entry) = some k ∧
@@ -86,7 +87,7 @@ theorem check_facts {src : HSection} {low : Module} {efp : Option Nat} {r : Reco
     · cases hc
     rename_i hlo
     simp only [orElse_none] at hc
-    obtain ⟨h1, h2, h3, h4⟩ := hc
+    obtain ⟨h1, h2, h3, h3', h4⟩ := hc
     split at h4
     · cases h4
     · next h5 =>
@@ -98,7 +99,7 @@ theorem check_facts {src : HSection} {low : Module} {efp : Option Nat} {r : Reco
           Bool.not_eq_true] at hh h5 h6
         rw [orElse_none] at h4
         obtain ⟨h7, h8⟩ := h4
-        refine ⟨t hh, by simpa using hlo, h1, h2, h3, t h5, fun hz => by
+        refine ⟨t hh, by simpa using hlo, h1, h2, h3, h3', t h5, fun hz => by
           cases hd : derivedOk (derivedInput (secP src r)) (secX src r).derived <;> simp_all, ?_, ?_⟩
         · intro kf hkf
           exact List.findSome?_eq_none_iff.mp h7 kf hkf

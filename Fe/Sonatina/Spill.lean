@@ -397,10 +397,13 @@ theorem runBodyG_kept {g : Guard} {m : Module} {c : Ctx} {inh : List Nat} {I : E
         intro p hp
         rw [runBodyG_kept h p hp, h₁ p (List.mem_append_left _ hp)]
 
+/-- No memory spills in any function of section `name`. -/
+def Sidecar.secNoSpills (s : Sidecar) (name : String) : Bool :=
+  ((s.section? name).bind (·.lowering)).all (·.funcs.all (·.spills.isEmpty))
+
 /-- No memory spills in any function of the sections the checker checks. -/
 def Sidecar.noSpills (s : Sidecar) : Bool :=
-  (Check.entries s).all fun (name, _) =>
-    ((s.section? name).bind (·.lowering)).all (·.funcs.all (·.spills.isEmpty))
+  (Check.entries s).all fun (name, _) => s.secNoSpills name
 
 
 end Fe.Sonatina
