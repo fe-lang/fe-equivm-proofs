@@ -112,6 +112,7 @@ theorem callWhy_facts {structs : List (String × List Ty)} {M : HModule} {D : Li
       s.dsts.length = callee.rets.length ∧
       (∀ d r, (d, r) ∈ s.dsts.zip callee.rets → compat structs d.2 r = true) := by
   unfold callWhy at h
+  simp only [HModule.funcN_eq] at h
   cases hf : M.func? g with
   | none => simp [hf] at h
   | some callee =>

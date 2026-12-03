@@ -643,6 +643,7 @@ theorem whyHead_spec {S S' : HSection} (h : whyHead S S' = none) :
     S'.entry = S.entry ∧ S'.symbols = S.symbols ∧ S'.module.structs = S.module.structs ∧
       S'.module.globals = S.module.globals ∧ S'.module.funcs.map (·.name) = S.module.funcs.map (·.name) := by
   unfold whyHead at h
+  simp only [nodupN_eq] at h
   repeat' split at h
   all_goals first | (simp at h; done) | skip
   simp_all

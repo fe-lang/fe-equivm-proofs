@@ -449,6 +449,7 @@ theorem whyHead_spec {S S' : HSection} (h : whyHead S S' = none) :
       S'.module.funcs.map (·.name) = S.module.funcs.map (·.name) ∧
       (S.module.funcs.map (·.name)).Nodup ∧ (∀ f ∈ S.module.funcs, f.name = S.entry → f.params = []) := by
   unfold whyHead at h
+  simp only [nodupN_eq] at h
   repeat' split at h
   all_goals first | (simp at h; done) | skip
   simp_all

@@ -106,6 +106,7 @@ def CallFacts (cx : Cx) (s : HStmt) (g : String) (args : List Operand) : Prop :=
 theorem callOk_spec {cx : Cx} {s : HStmt} {g : String} {args : List Operand}
     (h : cx.callOk s g args = .ok ()) : CallFacts cx s g args := by
   unfold Cx.callOk at h
+  rw [lookupN_eq] at h
   rcases hl : cx.sigs.lookup g with _ | ⟨ps, rs⟩
   · rw [hl] at h
     by_cases hc : (args.any cx.refOp || s.dsts.any (cx.refTy ·.2)) = true
