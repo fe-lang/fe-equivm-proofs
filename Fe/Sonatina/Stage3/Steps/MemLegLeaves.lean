@@ -156,7 +156,9 @@ theorem fitsIn_leaves (structs : List (String × List Ty)) :
         cases T <;> simp_all [Ty.fieldTys, H.Val.fitsIn]
       | agg vs =>
         have hfe : H.Val.fitsEach structs vs fs = true := by
-          simpa only [H.Val.fitsIn, hft] using hf
+          have hf' := hf
+          rw [H.Val.fitsIn_agg_of_ne_enum (Ty.ne_enum_of_fieldTys hft)] at hf'
+          simpa only [hft] using hf'
         rw [H.Val.leaves_agg]
         exact fitsEach_leaves structs fuel' (fun T v ls hf hl => ih T v ls hf hl) fs vs 0 lss hfe hm
 
@@ -406,6 +408,7 @@ theorem loadTy_fields {fuel o : Nat} {T : Ty} {fs : List Ty} {v : H.Val} {n : Na
   | unit => simp [Ty.fieldTys] at hft
   | objRef x => simp [Ty.fieldTys] at hft
   | constRef x => simp [Ty.fieldTys] at hft
+  | enum x => simp [Ty.fieldTys] at hft
   | struct nm =>
     simp only [H.State.loadTy, hft] at hld
     exact hgen _ rfl hld

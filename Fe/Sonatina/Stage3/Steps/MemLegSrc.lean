@@ -702,7 +702,8 @@ theorem view_ext_facts (G : Spec structs f f' m geps lds) (hc : c.structs = stru
   subst hfs'
   have hfitS' : (H.Val.agg fs).fitsIn structs d.ty = true := hc ▸ hfitS
   have hfe : H.Val.fitsEach structs fs tys = true := by
-    simpa only [H.Val.fitsIn, hft] using hfitS'
+    rw [H.Val.fitsIn_agg_of_ne_enum (Ty.ne_enum_of_fieldTys hft)] at hfitS'
+    simpa only [hft] using hfitS'
   have hoff : off = (H.Val.leavesAll (fs.take j)).length := fieldOffset_eq hft hfe hq1
   obtain ⟨-, -, hleaves, -⟩ := aggLayout_spec hq2
   have hfit' : (H.Val.agg vs).fitsIn structs τ = true := hc ▸ hfit
@@ -1020,7 +1021,10 @@ theorem aggSrcs_sound (G : Spec structs f f' m geps lds) (hc : c.structs = struc
       subst hTF
       obtain ⟨vs, ba, ka, hea, hos, hfit, hSa, hopsd⟩ := hinv.virt x _ hD hdom
       have hfe : H.Val.fitsEach c.structs vs fs = true := by
-        simpa only [H.Val.fitsIn, hft, hc] using hfit
+        have hf2 := hfit
+        simp only [hc] at hf2 ⊢
+        rw [H.Val.fitsIn_agg_of_ne_enum (Ty.ne_enum_of_fieldTys hft)] at hf2
+        simpa only [hft] using hf2
       obtain ⟨hpre, hrel⟩ := fields_sound G hc hinv
         (fun y F' srcs' h' hd' => aggSrcs_sound G hc hb hinv fuel y F' srcs' h' hd')
         args fs vs ss hos hfe hm (aggDefs_keys hD)

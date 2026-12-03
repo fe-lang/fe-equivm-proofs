@@ -978,16 +978,19 @@ def editSection (sec : String) (f : Json → Json) : Json → Json :=
       (read (replaceFirst · "() {" "(byval v0.i256) {"))
     errorsWith s!"{what}: a block twice" "a block twice"
       (read (replaceFirst · "\n    block0:\n" "\n    block0:\n        jump block0;\n    block0:\n"))
-    -- the types are the text's own: a function that names an enum, a struct that holds one or a
-    -- name no struct of the text has, and a struct field of a type it does not declare; and a
-    -- text declares no object
+    -- the types are the text's own: a function that names an enum, a struct that holds one (H's
+    -- reader reads them, the machine IR's has no enum) or a name no struct of the text has, and a
+    -- struct field of a type it does not declare; and a text declares no object
     let named (ty : String) :=
       s!"\ntype @e = enum \{\n    #a,\n};\ntype @h = \{@e};\ntype @e2 = \{i256};\nfunc private %g(v0.{ty}) \{\n    block0:\n        evm_stop;\n}{func}"
     unless (read (replaceFirst · func (named "i256"))).isOk do fail s!"{what}: an enum no function names"
     unless (read (replaceFirst · func (named "@e2"))).isOk do fail s!"{what}: a struct named like the enum's"
     for ty in ["@e", "*@e", "@h", "[@h; 2]", "objref<@h>"] do
-      errorsWith s!"{what}: a function that names {ty}" "holds an enum"
-        (read (replaceFirst · func (named ty)))
+      if what == "source_ir" then
+        unless (read (replaceFirst · func (named ty))).isOk do fail s!"{what}: a function that names {ty}"
+      else
+        errorsWith s!"{what}: a function that names {ty}" "holds an enum"
+          (read (replaceFirst · func (named ty)))
     errorsWith s!"{what}: a function that names an undeclared struct" "not a struct of the text"
       (read (replaceFirst · func (named "*@Ghost")))
     errorsWith s!"{what}: a struct field of an undeclared type" "does not declare"

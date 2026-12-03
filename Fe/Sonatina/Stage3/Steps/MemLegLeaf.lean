@@ -136,7 +136,7 @@ theorem extract_scalar (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLa
     · rw [hx] at hfj
       exact ⟨tys, rfl, by simpa using hfj⟩
   have hfe : H.Val.fitsEach c.structs vs tys = true := by
-    simpa only [H.Val.fitsIn, hft] using hfit
+    rwa [H.Val.fitsIn_agg_of_fieldTys hft] at hfit
   obtain ⟨vj, hvj, hfitj⟩ := fitsEach_get hfe htj
   obtain ⟨-, -, hleaves, hne, hsize, hlk'⟩ := aggLayout_spec hlay
   obtain ⟨hτ, hgo⟩ := hlk' off _ hleaf
@@ -293,7 +293,7 @@ theorem extract_agg (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang 
     exact (Option.some.inj hev₁).symm
   subst hv₁
   have hfe : H.Val.fitsEach c.structs vs fs = true := by
-    simpa only [H.Val.fitsIn, hft] using hfit
+    rwa [H.Val.fitsIn_agg_of_fieldTys hft] at hfit
   obtain ⟨vj, hvj, hfitj⟩ := fitsEach_get hfe hfj
   obtain ⟨-, -, hleavesτ, hneτ, hsizeτ, hlkτ⟩ := aggLayout_spec hlayτ
   obtain ⟨vsj, rfl⟩ := fitsIn_isAgg hleavesτ hvτ hfitj

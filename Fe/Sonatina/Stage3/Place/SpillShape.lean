@@ -47,6 +47,7 @@ theorem gepWalk_pure {c : FCtx} {vm : VM} :
     | unit => simp [gepWalk] at h
     | objRef _ => simp [gepWalk] at h
     | constRef _ => simp [gepWalk] at h
+    | enum _ => simp [gepWalk] at h
     | ptr elem => ?_
     | array elem n => ?_
     all_goals

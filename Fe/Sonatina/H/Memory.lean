@@ -162,6 +162,20 @@ def State.load (st : State) (b o : Nat) (ty : Ty) : Option Val :=
   | _, .int n => if w < 2 ^ n then some (.int n w) else none
   | _, _ => some (.int 256 w)
 
+/-- The tag of the enum object at `x`, an enum of `n` variants whose tags are `tb` bits wide (O2, U1,
+    U2a, U2b, R3): `none` is `ub`, for a reference that is out of its block or an integer, a tag
+    cell that is unwritten, a tag word with a bit above its width or the fragments of a pointer, or
+    a tag that is no variant (an invalid representation).  The payload's cells are not looked at. -/
+def State.enumTagAt (st : State) (tb n : Nat) (x : Val) : Option Nat :=
+  match st.range x 32 with
+  | some (.at b o) =>
+    if (st.cellsAt b o 32).all MByte.written then
+      match st.load b o (.int tb) with
+      | some (.int _ t) => if t < n then some t else none
+      | _ => none
+    else none
+  | _ => none
+
 /-- A typed load of type `ty` at block `b`, offset `o`, leaf by leaf (§3.4): a scalar leaf as
     `State.load` loads it, a struct or array the values of its fields one after the other, from
     the offset where the previous one ended (every leaf is 32 bytes and every alignment 1 or 32,
@@ -187,6 +201,10 @@ def sizeOf (structs : List (String × List Ty)) : Nat → Ty → Option Nat
   | _, .unit => some 0
   | 0, _ => none
   | fuel + 1, .array elem len => (sizeOf structs fuel elem).map (len * ·)
+  | fuel + 1, .enum name => do
+    let (_, vs) ← enumEntry structs name
+    let sizes ← vs.mapM fun t => sizeOf structs fuel t
+    return 32 + sizes.foldl max 0
   | fuel + 1, .struct name => do
     let fields ← structs.lookup name
     fields.foldlM (fun acc t => (acc + ·) <$> sizeOf structs fuel t) 0

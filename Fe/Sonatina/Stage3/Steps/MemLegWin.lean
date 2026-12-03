@@ -107,7 +107,7 @@ theorem gepOffset_congr (structs : List (String × List Ty)) {w₁ w₂ : H.Val 
     | ptr elem => simp only [gepOffset, hi, hr]
     | array elem n => simp only [gepOffset, hi, hr]
     | struct name => simp only [gepOffset, hi, hr]
-    | int _ | unit | objRef _ | constRef _ => rfl
+    | int _ | unit | objRef _ | constRef _ | enum _ => rfl
 
 /-- The `gep` offset of a leaf of the aggregate `T`, which the layout check evaluates once and for
     all (`aggLayout`), is that of every state's word function. -/
