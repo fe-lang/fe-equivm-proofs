@@ -95,12 +95,205 @@ macro "np_ires" : tactic => `(tactic| repeat' first
   | refine liftFe_np _ _ _ _ ?_ (fun _ _ => ?_)
   | split)
 
-set_option maxHeartbeats 1000000 in
+/-- Prove `(stepInst c I env st (constructor ..)).NP`: unfold the match on the instruction, then
+    `np_ires`.  One lemma per constructor keeps each under the default heartbeat limit. -/
+macro "np_inst" : tactic => `(tactic| (unfold stepInst; dsimp only; np_ires))
+
+theorem stepInst_np_bin (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (bop : BinOp) (a b : Operand) :
+    (stepInst c I env st (.base (.bin bop a b))).NP := by
+  np_inst
+
+theorem stepInst_np_cmp (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (cop : CmpOp) (a b : Operand) :
+    (stepInst c I env st (.base (.cmp cop a b))).NP := by
+  np_inst
+
+theorem stepInst_np_isZero (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (a : Operand) :
+    (stepInst c I env st (.base (.isZero a))).NP := by
+  np_inst
+
+theorem stepInst_np_not (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (a : Operand) :
+    (stepInst c I env st (.base (.not a))).NP := by
+  np_inst
+
+theorem stepInst_np_neg (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (a : Operand) :
+    (stepInst c I env st (.base (.neg a))).NP := by
+  np_inst
+
+theorem stepInst_np_clz (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (a : Operand) :
+    (stepInst c I env st (.base (.clz a))).NP := by
+  np_inst
+
+theorem stepInst_np_ctz (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (a : Operand) :
+    (stepInst c I env st (.base (.ctz a))).NP := by
+  np_inst
+
+theorem stepInst_np_ovf (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (oop : OvfOp) (a b : Operand) :
+    (stepInst c I env st (.base (.ovf oop a b))).NP := by
+  np_inst
+
+theorem stepInst_np_sat (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (sop : SatOp) (a b : Operand) (ty : Ty) :
+    (stepInst c I env st (.base (.sat sop a b ty))).NP := by
+  np_inst
+
+theorem stepInst_np_cast (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (cop : CastOp) (a : Operand) (ty : Ty) :
+    (stepInst c I env st (.base (.cast cop a ty))).NP := by
+  np_inst
+
+theorem stepInst_np_select (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (cnd a b : Operand) :
+    (stepInst c I env st (.base (.select cnd a b))).NP := by
+  np_inst
+
+theorem stepInst_np_evm (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (eop : EvmOp) (args : List Operand) :
+    (stepInst c I env st (.base (.evm eop args))).NP := by
+  np_inst
+
+theorem stepInst_np_mload (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (a : Operand) (ty : Ty) :
+    (stepInst c I env st (.base (.mload a ty))).NP := by
+  np_inst
+
+theorem stepInst_np_mstore (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (a v : Operand) (ty : Ty) :
+    (stepInst c I env st (.base (.mstore a v ty))).NP := by
+  np_inst
+
+theorem stepInst_np_memzero (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (d l : Operand) :
+    (stepInst c I env st (.base (.memzero d l))).NP := by
+  np_inst
+
+theorem stepInst_np_malloc (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (a : Operand) :
+    (stepInst c I env st (.base (.malloc a))).NP := by
+  np_inst
+
+theorem stepInst_np_alloca (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (ty : Ty) :
+    (stepInst c I env st (.base (.alloca ty))).NP := by
+  np_inst
+
+theorem stepInst_np_symAddr (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (s : String) :
+    (stepInst c I env st (.base (.symAddr s))).NP := by
+  np_inst
+
+theorem stepInst_np_symSize (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (s : String) :
+    (stepInst c I env st (.base (.symSize s))).NP := by
+  np_inst
+
+theorem stepInst_np_funcPtr (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (f : String) :
+    (stepInst c I env st (.base (.funcPtr f))).NP := by
+  np_inst
+
+theorem stepInst_np_blackBox (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (a : Operand) :
+    (stepInst c I env st (.base (.blackBox a))).NP := by
+  np_inst
+
+theorem stepInst_np_insertValue (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (a b d : Operand) :
+    (stepInst c I env st (.base (.insertValue a b d))).NP := by
+  np_inst
+
+theorem stepInst_np_extractValue (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (a b : Operand) :
+    (stepInst c I env st (.base (.extractValue a b))).NP := by
+  np_inst
+
+theorem stepInst_np_keccakWords (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (ws : List Operand) :
+    (stepInst c I env st (.base (.keccakWords ws))).NP := by
+  np_inst
+
+theorem stepInst_np_call (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (g : String) (args : List Operand) :
+    (stepInst c I env st (.base (.call g args))).NP := by
+  np_inst
+
+theorem stepInst_np_gep (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (baseTy : Ty) (base : Operand) (idxs : List Operand) :
+    (stepInst c I env st (.gep baseTy base idxs)).NP := by
+  np_inst
+
+theorem stepInst_np_mloadBytes (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (a l : Operand) :
+    (stepInst c I env st (.mloadBytes a l)).NP := by
+  np_inst
+
+theorem stepInst_np_truncNuw (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (a : Operand) (ty : Ty) :
+    (stepInst c I env st (.truncNuw a ty)).NP := by
+  np_inst
+
+theorem stepInst_np_aggMake (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (ty : Ty) (args : List AggArg) :
+    (stepInst c I env st (.aggMake ty args)).NP := by
+  np_inst
+
+theorem stepInst_np_extractConst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (a : Operand) (idx : Nat) :
+    (stepInst c I env st (.extractConst a idx)).NP := by
+  np_inst
+
+theorem stepInst_np_divOvf (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (dop : DivOvfOp) (a b : Operand) :
+    (stepInst c I env st (.divOvf dop a b)).NP := by
+  np_inst
+
+theorem stepInst_np_bswap (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (a : Operand) :
+    (stepInst c I env st (.bswap a)).NP := by
+  np_inst
+
+theorem stepInst_np_objAlloc (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (ty : Ty) :
+    (stepInst c I env st (.objAlloc ty)).NP := by
+  np_inst
+
+theorem stepInst_np_objProj (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (baseTy : Ty) (base : Operand) (idxs : List Operand) :
+    (stepInst c I env st (.objProj baseTy base idxs)).NP := by
+  np_inst
+
+theorem stepInst_np_objIndex (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (baseTy : Ty) (base idx : Operand) :
+    (stepInst c I env st (.objIndex baseTy base idx)).NP := by
+  np_inst
+
+theorem stepInst_np_objLoad (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (ty : Ty) (obj : Operand) :
+    (stepInst c I env st (.objLoad ty obj)).NP := by
+  np_inst
+
+theorem stepInst_np_objStore (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (ty : Ty) (obj val : Operand) :
+    (stepInst c I env st (.objStore ty obj val)).NP := by
+  np_inst
+
+theorem stepInst_np_objMaterializeStack (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (ty : Ty) (obj : Operand) :
+    (stepInst c I env st (.objMaterializeStack ty obj)).NP := by
+  np_inst
+
 theorem stepInst_np (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (i : HInst) :
     (stepInst c I env st i).NP := by
-  unfold stepInst
-  dsimp only
-  np_ires
+  match i with
+  | .base i =>
+    match i with
+    | .bin .. => exact stepInst_np_bin c I env st _ _ _
+    | .cmp .. => exact stepInst_np_cmp c I env st _ _ _
+    | .isZero .. => exact stepInst_np_isZero c I env st _
+    | .not .. => exact stepInst_np_not c I env st _
+    | .neg .. => exact stepInst_np_neg c I env st _
+    | .clz .. => exact stepInst_np_clz c I env st _
+    | .ctz .. => exact stepInst_np_ctz c I env st _
+    | .ovf .. => exact stepInst_np_ovf c I env st _ _ _
+    | .sat .. => exact stepInst_np_sat c I env st _ _ _ _
+    | .cast .. => exact stepInst_np_cast c I env st _ _ _
+    | .select .. => exact stepInst_np_select c I env st _ _ _
+    | .evm .. => exact stepInst_np_evm c I env st _ _
+    | .mload .. => exact stepInst_np_mload c I env st _ _
+    | .mstore .. => exact stepInst_np_mstore c I env st _ _ _
+    | .memzero .. => exact stepInst_np_memzero c I env st _ _
+    | .malloc .. => exact stepInst_np_malloc c I env st _
+    | .alloca .. => exact stepInst_np_alloca c I env st _
+    | .symAddr .. => exact stepInst_np_symAddr c I env st _
+    | .symSize .. => exact stepInst_np_symSize c I env st _
+    | .funcPtr .. => exact stepInst_np_funcPtr c I env st _
+    | .blackBox .. => exact stepInst_np_blackBox c I env st _
+    | .insertValue .. => exact stepInst_np_insertValue c I env st _ _ _
+    | .extractValue .. => exact stepInst_np_extractValue c I env st _ _
+    | .keccakWords .. => exact stepInst_np_keccakWords c I env st _
+    | .call .. => exact stepInst_np_call c I env st _ _
+  | .gep .. => exact stepInst_np_gep c I env st _ _ _
+  | .mloadBytes .. => exact stepInst_np_mloadBytes c I env st _ _
+  | .truncNuw .. => exact stepInst_np_truncNuw c I env st _ _
+  | .aggMake .. => exact stepInst_np_aggMake c I env st _ _
+  | .extractConst .. => exact stepInst_np_extractConst c I env st _ _
+  | .divOvf .. => exact stepInst_np_divOvf c I env st _ _ _
+  | .bswap .. => exact stepInst_np_bswap c I env st _
+  | .objAlloc .. => exact stepInst_np_objAlloc c I env st _
+  | .objProj .. => exact stepInst_np_objProj c I env st _ _ _
+  | .objIndex .. => exact stepInst_np_objIndex c I env st _ _ _
+  | .objLoad .. => exact stepInst_np_objLoad c I env st _ _
+  | .objStore .. => exact stepInst_np_objStore c I env st _ _ _
+  | .objMaterializeStack .. => exact stepInst_np_objMaterializeStack c I env st _ _
 
 theorem stepTerm_np (I : ExecutionEnv) (env : HEnv) (st : State) (t : HTerm) :
     (stepTerm I env st t).NP := by
