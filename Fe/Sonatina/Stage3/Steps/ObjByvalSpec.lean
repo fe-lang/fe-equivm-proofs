@@ -1,0 +1,471 @@
+import Fe.Sonatina.Stage3.Steps.ObjByvalBody
+
+/-!
+# What the by-value checker's acceptance says (`s3/s4b`)
+
+`whyFn_good` reads the facts of an accepted pair off the checker (`FnFacts`: the hints' aliases, the new ids,
+the removed ids); `win_cases`, `block_spec` and `blocks_spec` read the windows, blocks and terminators the
+walk compared; `whySec_spec` and `whyPair_spec` split a section into its pairs.
+-/
+
+namespace Fe.Sonatina.Stage3.Place.ObjByval
+
+open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.DefinedH
+
+/-- The ids the pass removes: the aliases' inputs, the by-value parameters and the results nobody uses. -/
+def goneOf (cx : Cx) (us : List Nat) : List Nat := cx.ren.map (·.1) ++ cx.byvals.map (·.1) ++ us
+
+/-- The ids the pass adds: the hidden outputs, the by-value parameters' blocks and the windows' ids. -/
+def extraOf (cx : Cx) (zs : List Nat) : List Nat := cx.hid ++ cx.byvals.map (·.2.1) ++ zs
+
+/-- What the checker's acceptance of a pair says. -/
+structure FnFacts (structs : List (String × List Ty)) (sigMap : List (String × SigPlan)) (f f' : HFunc)
+    (cx : Cx) (a : Nat) (zs us : List Nat) : Prop where
+  name : f'.name = f.name
+  hP : hPre f = true
+  hdr : match sigMap.lookup f.name with
+    | none => f'.params = f.params ∧ f'.rets = f.rets ∧ cx.hid = [] ∧ cx.byvals = []
+    | some plan => f'.rets = plan.outRetTys ∧ paramsOk plan f.params f'.params = .ok (cx.hid, cx.byvals)
+  cxdef : cx = ⟨structs, sigMap, infer sigMap cx.byvals f f', (infer sigMap cx.byvals f f').ren, opIds f,
+    sigMap.lookup f.name, cx.hid, cx.byvals⟩
+  blocks : cx.blocks true f.blocks f'.blocks = .ok (a, zs, us)
+  byvals : byvalsOk f cx.hints cx.byvals = true
+  domNd : (cx.ren.map (·.1)).Nodup
+  imgNd : (cx.ren.map (·.2)).Nodup
+  extraNd : (extraOf cx zs).Nodup
+  extraFresh : ∀ z ∈ extraOf cx zs, f.decls.lookup z = none
+  imgExtra : ∀ p ∈ cx.ren, p.2 ∈ extraOf cx zs
+  callRenParams : ∀ p ∈ cx.hints.callRen, ∀ q ∈ f.params, p.1 ≠ q.1
+  goneUsed : ∀ x ∈ opIds f, x ∈ goneOf cx us → ∃ p ∈ cx.ren, p.1 = x
+
+theorem not_bnot_all {α : Type} {l : List α} {g : α → Bool} (h : ¬(!l.all g) = true) :
+    ∀ x ∈ l, g x = true := by simpa using h
+
+theorem not_bnot_decide {p : Prop} [Decidable p] (h : ¬(!decide p) = true) : p := by simpa using h
+
+theorem whyFn_good {structs : List (String × List Ty)} {sigMap : List (String × SigPlan)} {f f' : HFunc}
+    (h : whyFn structs sigMap f f' = .ok ()) :
+    ∃ (cx : Cx) (a : Nat) (zs us : List Nat), FnFacts structs sigMap f f' cx a zs us := by
+  unfold whyFn at h
+  by_cases hn : (f'.name != f.name) = true
+  · simp [hn] at h
+  simp only [hn, Bool.false_eq_true, ↓reduceIte] at h
+  split at h
+  · cases h
+  rename_i hid byvals hhdr
+  split at h
+  · cases h
+  rename_i e₀ he₀
+  split at h
+  · cases h
+  rename_i a zs us hbl
+  split at h
+  · cases h
+  rename_i k1
+  split at h
+  · cases h
+  rename_i k2
+  split at h
+  · cases h
+  rename_i k3
+  split at h
+  · cases h
+  rename_i k4
+  split at h
+  · cases h
+  rename_i k5
+  split at h
+  · cases h
+  rename_i k6
+  split at h
+  · cases h
+  rename_i k7
+  split at h
+  · cases h
+  rename_i k8
+  split at h
+  · cases h
+  rename_i k9
+  refine ⟨⟨structs, sigMap, infer sigMap byvals f f', (infer sigMap byvals f f').ren, opIds f,
+    sigMap.lookup f.name, hid, byvals⟩, a, zs, us, ?_⟩
+  refine ⟨by simpa using hn, by simpa using k9, ?_, rfl, hbl, by simpa using k1, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · show match sigMap.lookup f.name with
+      | none => f'.params = f.params ∧ f'.rets = f.rets ∧ hid = [] ∧ byvals = []
+      | some plan => f'.rets = plan.outRetTys ∧ paramsOk plan f.params f'.params = .ok (hid, byvals)
+    cases hl : sigMap.lookup f.name with
+    | none =>
+      rw [hl] at hhdr
+      simp only at hhdr
+      split at hhdr
+      · rename_i hc
+        simp only [Except.ok.injEq, Prod.mk.injEq] at hhdr
+        simp only [Bool.and_eq_true, beq_iff_eq] at hc
+        exact ⟨hc.1, hc.2, hhdr.1.symm, hhdr.2.symm⟩
+      · cases hhdr
+    | some plan =>
+      rw [hl] at hhdr
+      simp only at hhdr
+      split at hhdr
+      · cases hhdr
+      · rename_i hc
+        exact ⟨by simpa using hc, hhdr⟩
+  · simp only [Bool.or_eq_true, not_or] at k2
+    exact not_bnot_decide k2.1.2
+  · simp only [Bool.or_eq_true, not_or] at k2
+    exact not_bnot_decide k2.2
+  · simp only [Bool.or_eq_true, not_or] at k3
+    exact not_bnot_decide k3.1
+  · simp only [Bool.or_eq_true, not_or] at k3
+    intro z hz
+    simpa using not_bnot_all k3.2 z hz
+  · intro p hp
+    have := not_bnot_all k4 p hp
+    simpa [extraOf] using this
+  · intro p hp q hq hpq
+    have := not_bnot_all k5 p hp
+    simp only [Bool.not_eq_true', List.any_eq_false, beq_iff_eq] at this
+    exact this q hq hpq.symm
+  · intro x hx hg
+    have := not_bnot_all k6 x hx
+    simp only [Bool.or_eq_true, Bool.not_eq_true'] at this
+    rcases this with h1 | h1
+    · exact absurd hg (by simpa [goneOf] using h1)
+    · obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp h1
+      exact ⟨(x, y), Steps.mem_of_lookup hy, rfl⟩
+
+/-! ## The windows -/
+
+theorem keptWin_spec {cx : Cx} {s : HStmt} {out rest : List HStmt} {a : Nat} {z u : List Nat}
+    (h : cx.keptWin s out = .ok (rest, a, z, u)) :
+    out = s.mapOps cx.rn :: rest ∧ a = 0 ∧ z = [] ∧ u = [] ∧ ∀ d ∈ s.dsts, cx.ren.lookup d.1 = none := by
+  unfold Cx.keptWin at h
+  split at h
+  · rename_i s' rest'
+    split at h
+    · cases h
+    · rename_i h1
+      split at h
+      · rename_i h2
+        simp only [Except.ok.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := h
+        refine ⟨by rw [of_decide_eq_true h2], rfl, rfl, rfl, fun d hd => ?_⟩
+        exact Option.isNone_iff_eq_none.mp (not_bnot_all h1 d hd)
+      · cases h
+  · cases h
+
+theorem win_cases {cx : Cx} {b k : Nat} {s : HStmt} {out rest : List HStmt} {a : Nat} {z u : List Nat}
+    (h : cx.win b k s out = .ok (rest, a, z, u)) :
+    (∃ g args gp hh, s.inst = .base (.call g args) ∧ cx.sigMap.lookup g = some gp ∧
+      cx.callWin s g args gp hh out = .ok (rest, a, z, u)) ∨
+    (cx.keptWin s out = .ok (rest, a, z, u) ∧ ∀ g args, s.inst = .base (.call g args) → cx.sigMap.lookup g = none) := by
+  unfold Cx.win at h
+  split at h
+  · rename_i g args hi
+    split at h
+    · rename_i gp hl
+      split at h
+      · rename_i b' k' hh hfind
+        exact Or.inl ⟨g, args, gp, hh, hi, hl, h⟩
+      · cases h
+    · rename_i hl
+      exact Or.inr ⟨h, fun g' args' hi' => by rw [hi] at hi'; cases hi'; exact hl⟩
+  · rename_i hne
+    exact Or.inr ⟨h, fun g args hi => absurd hi (hne g args)⟩
+
+theorem retWin_spec {cx : Cx} {p : SigPlan} {ops : List Operand} {rest : List HStmt} {t' : HTerm}
+    (h : cx.retWin p ops rest t' = .ok ()) :
+    ops.length = p.rets.length ∧ ∃ stores ds, cx.retSplit (p.rets.zip ops) cx.hid = .ok (stores, ds) ∧
+      rest = stores ∧ t' = .base (.ret ds) := by
+  unfold Cx.retWin at h
+  split at h
+  · cases h
+  · rename_i hl
+    split at h
+    · cases h
+    · rename_i stores ds hs
+      split at h
+      · cases h
+      · rename_i h1
+        split at h
+        · cases h
+        · rename_i h2
+          exact ⟨by simpa using hl, stores, ds, hs, of_decide_eq_true (by simpa using h1),
+            of_decide_eq_true (by simpa using h2)⟩
+
+theorem termWin_spec {cx : Cx} {b b' : HBlock} {rest : List HStmt}
+    (h : (match cx.plan?, b.term with
+      | some p, .base (.ret ops) => cx.retWin p ops rest b'.term
+      | _, _ =>
+        if rest.isEmpty && decide (b'.term = b.term.mapOps cx.rn) then Except.ok ()
+        else Except.error "a terminator differs") = Except.ok ()) :
+    (∃ p ops, cx.plan? = some p ∧ b.term = .base (.ret ops) ∧ cx.retWin p ops rest b'.term = .ok ()) ∨
+    ((∀ p ops, cx.plan? = some p → b.term ≠ .base (.ret ops)) ∧ rest = [] ∧ b'.term = b.term.mapOps cx.rn) := by
+  split at h
+  · rename_i p ops hp ht
+    exact Or.inl ⟨p, ops, hp, ht, h⟩
+  · rename_i hne
+    split at h
+    · rename_i hc
+      simp only [Bool.and_eq_true] at hc
+      exact Or.inr ⟨fun p ops hp ht => hne p ops hp ht, List.isEmpty_iff.mp hc.1, of_decide_eq_true hc.2⟩
+    · cases h
+
+/-- What the checker says of a block that it accepts. -/
+structure BlockSpec (cx : Cx) (first : Bool) (b b' : HBlock) (z u : List Nat) : Prop where
+  id : b.id = b'.id
+  phis : b'.phis = b.phis.map (mapPhi cx.rn)
+  phisNone : ∀ φ ∈ b.phis, cx.ren.lookup φ.dst = none
+  start : ∃ (pre out₀ rest : List HStmt) (z₀ z₁ : List Nat) (a₁ : Nat),
+    (first = true → cx.entryPrefix = .ok pre ∧ b'.body = pre ++ out₀ ∧
+      z₀ = pre.filterMap fun s => s.dsts.head?.map (·.1)) ∧
+    (first = false → pre = [] ∧ out₀ = b'.body ∧ z₀ = []) ∧
+    cx.body b.id 0 b.body out₀ = .ok (rest, a₁, z₁, u) ∧ z = z₀ ++ z₁ ∧
+    ((∃ p ops, cx.plan? = some p ∧ b.term = .base (.ret ops) ∧ cx.retWin p ops rest b'.term = .ok ()) ∨
+      ((∀ p ops, cx.plan? = some p → b.term ≠ .base (.ret ops)) ∧ rest = [] ∧ b'.term = b.term.mapOps cx.rn))
+
+theorem block_spec {cx : Cx} {first : Bool} {b b' : HBlock} {a : Nat} {z u : List Nat}
+    (h : cx.block first b b' = .ok (a, z, u)) : BlockSpec cx first b b' z u := by
+  unfold Cx.block at h
+  split at h
+  · cases h
+  rename_i k1
+  split at h
+  · cases h
+  rename_i k2
+  split at h
+  · cases h
+  rename_i k3
+  refine ⟨by simpa using k1, by simpa using k2, fun φ hφ => Option.isNone_iff_eq_none.mp (not_bnot_all k3 φ hφ), ?_⟩
+  cases first
+  · simp only [Bool.false_eq_true, ↓reduceIte] at h
+    split at h
+    · cases h
+    rename_i rest a₁ z₁ u₁ hbd
+    split at h
+    · cases h
+    rename_i htm
+    simp only [Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨-, rfl, rfl⟩ := h
+    exact ⟨[], b'.body, rest, [], z₁, a₁, by simp, fun _ => ⟨rfl, rfl, rfl⟩, hbd, by simp, termWin_spec htm⟩
+  · simp only [↓reduceIte] at h
+    split at h
+    · cases h
+    rename_i out₀ a₀ z₀ hst
+    split at hst
+    · cases hst
+    rename_i pre hpre
+    split at hst
+    · rename_i hd
+      simp only [Except.ok.injEq, Prod.mk.injEq] at hst
+      obtain ⟨rfl, rfl, rfl⟩ := hst
+      split at h
+      · cases h
+      rename_i rest a₁ z₁ u₁ hbd
+      split at h
+      · cases h
+      rename_i htm
+      simp only [Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨-, rfl, rfl⟩ := h
+      have hd' := of_decide_eq_true hd
+      refine ⟨pre, List.drop pre.length b'.body, rest, _, z₁, a₁, fun _ => ⟨hpre, ?_, rfl⟩,
+        fun hh => absurd hh (by simp), hbd, rfl, termWin_spec htm⟩
+      conv_lhs => rw [← List.take_append_drop pre.length b'.body]
+      rw [hd']
+    · cases hst
+
+/-- What the checker says of the blocks it accepts, block by block. -/
+inductive BlocksSpec (cx : Cx) : Bool → List HBlock → List HBlock → List Nat → List Nat → Prop
+  | nil {first : Bool} : BlocksSpec cx first [] [] [] []
+  | cons {first : Bool} {b b' : HBlock} {bs bs' : List HBlock} {z₁ u₁ z₂ u₂ : List Nat} :
+      BlockSpec cx first b b' z₁ u₁ → BlocksSpec cx false bs bs' z₂ u₂ →
+      BlocksSpec cx first (b :: bs) (b' :: bs') (z₁ ++ z₂) (u₁ ++ u₂)
+
+theorem blocks_spec {cx : Cx} :
+    ∀ {first : Bool} {bs bs' : List HBlock} {a : Nat} {z u : List Nat},
+      cx.blocks first bs bs' = .ok (a, z, u) → BlocksSpec cx first bs bs' z u
+  | first, [], [], a, z, u, h => by
+    simp only [Cx.blocks, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨-, rfl, rfl⟩ := h
+    exact .nil
+  | first, b :: bs, b' :: bs', a, z, u, h => by
+    unfold Cx.blocks at h
+    split at h
+    · cases h
+    rename_i a₁ z₁ u₁ hb
+    split at h
+    · cases h
+    rename_i a₂ z₂ u₂ hbs
+    simp only [Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨-, rfl, rfl⟩ := h
+    exact .cons (block_spec hb) (blocks_spec hbs)
+  | first, [], _ :: _, a, z, u, h => by simp [Cx.blocks] at h
+  | first, _ :: _, [], a, z, u, h => by simp [Cx.blocks] at h
+
+/-- A block of the output among the blocks after the entry's: the input's, and what the checker says. -/
+theorem blocksSpec_find {cx : Cx} {id : Nat} :
+    ∀ {first : Bool} {bs bs' : List HBlock} {z u : List Nat}, BlocksSpec cx first bs bs' z u →
+      ∀ {ob : HBlock}, bs'.find? (·.id == id) = some ob →
+      ∃ (bb : HBlock) (first' : Bool) (z₁ u₁ : List Nat), bs.find? (·.id == id) = some bb ∧
+        BlockSpec cx first' bb ob z₁ u₁ ∧ z₁.Sublist z ∧ u₁.Sublist u ∧
+        (first' = true → first = true ∧ bs.head? = some bb)
+  | _, _, _, _, _, .nil, ob, h => by simp at h
+  | first, b :: bs, b' :: bs', _, _, @BlocksSpec.cons _ _ _ _ _ _ z₁ u₁ z₂ u₂ hb hrest, ob, h => by
+    simp only [List.find?_cons] at h ⊢
+    have hid : (b.id == id) = (b'.id == id) := by rw [hb.id]
+    by_cases hc : (b'.id == id) = true
+    · simp only [hc] at h
+      obtain rfl := Option.some.inj h
+      simp only [hid, hc]
+      exact ⟨b, first, z₁, u₁, rfl, hb, List.sublist_append_left _ _, List.sublist_append_left _ _,
+        fun hf => ⟨hf, rfl⟩⟩
+    · have hc' : (b'.id == id) = false := by simpa using hc
+      simp only [hc'] at h
+      simp only [hid, hc']
+      obtain ⟨bb, first', z₃, u₃, hf, hbs, hz, hu, hfirst⟩ := blocksSpec_find hrest h
+      refine ⟨bb, first', z₃, u₃, hf, hbs, hz.trans (List.sublist_append_right _ _),
+        hu.trans (List.sublist_append_right _ _), fun hf' => ?_⟩
+      have := hfirst hf'
+      exact absurd this.1 (by simp)
+
+/-! ## The plans -/
+
+theorem abiTy_spec {structs : List (String × List Ty)} {T : Ty} (h : abiTy structs T = true) :
+    ∃ n, H.sizeOf structs sizeFuel T = some n ∧ 0 < n ∧ Ty.hType structs sizeFuel T = true := by
+  unfold abiTy at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨-, hh⟩, hs⟩ := h
+  cases hn : H.sizeOf structs sizeFuel T with
+  | none => rw [hn] at hs; simp at hs
+  | some n =>
+    rw [hn] at hs
+    exact ⟨n, rfl, by simpa using hs, hh⟩
+
+theorem planOf_ok {structs : List (String × List Ty)} {f f' : HFunc} {plan : SigPlan}
+    (h : planOf structs f f' = .ok (some plan)) : PlanOk structs plan := by
+  unfold planOf at h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  dsimp only at h
+  split at h
+  · cases h
+  split at h
+  · rename_i args rets hargs hrets
+    split at h
+    · rename_i hc
+      simp only [Except.ok.injEq, Option.some.injEq] at h
+      subst h
+      simp only [Bool.and_eq_true, List.all_eq_true] at hc
+      refine ⟨fun T hT => ?_, fun T hT => ?_⟩
+      · simp only [SigPlan.outTys, List.mem_filterMap] at hT
+        obtain ⟨r, hr, hr2⟩ := hT
+        cases r with
+        | out t =>
+          simp only [Option.some.injEq] at hr2
+          subst hr2
+          have := hc.2 _ hr
+          exact abiTy_spec this
+        | direct t => simp at hr2
+      · have := hc.1 _ hT
+        simp only [ArgMode.isByval, Bool.not_true, Bool.false_or] at this
+        exact abiTy_spec this
+    · cases h
+  · cases h
+
+theorem sigMapOf_planOk {structs : List (String × List Ty)} :
+    ∀ {ps : List (HFunc × HFunc)} {sigMap : List (String × SigPlan)}, sigMapOf structs ps = .ok sigMap →
+      ∀ g gp, sigMap.lookup g = some gp → PlanOk structs gp
+  | [], sigMap, h, g, gp, hl => by
+    simp only [sigMapOf, Except.ok.injEq] at h
+    subst h
+    simp at hl
+  | (f, f') :: ps, sigMap, h, g, gp, hl => by
+    unfold sigMapOf at h
+    cases hr : sigMapOf structs ps with
+    | error err => simp [hr, Bind.bind, Except.bind] at h
+    | ok rest =>
+      simp only [hr, Bind.bind, Except.bind] at h
+      split at h
+      · cases h
+      · rename_i hp
+        simp only [Except.ok.injEq] at h
+        subst h
+        exact sigMapOf_planOk hr g gp hl
+      · rename_i plan hp
+        simp only [Except.ok.injEq] at h
+        subst h
+        simp only [List.lookup] at hl
+        split at hl
+        · simp only [Option.some.injEq] at hl
+          subst hl
+          exact planOf_ok hp
+        · exact sigMapOf_planOk hr g gp hl
+
+/-! ## The section -/
+
+theorem whyHead_spec {S S' : HSection} (h : whyHead S S' = none) :
+    S'.entry = S.entry ∧ S'.symbols = S.symbols ∧ S'.module.structs = S.module.structs ∧
+      S'.module.funcs.map (·.name) = S.module.funcs.map (·.name) := by
+  unfold whyHead at h
+  repeat' split at h
+  all_goals first | (simp at h; done) | skip
+  simp_all
+
+theorem whySec_spec {S S' : HSection} (h : whySec S S' = none) :
+    S'.entry = S.entry ∧ S'.symbols = S.symbols ∧ S'.module.structs = S.module.structs ∧
+      S'.module.funcs.map (·.name) = S.module.funcs.map (·.name) ∧
+      ∃ sigMap : List (String × SigPlan),
+        sigMapOf S.module.structs (S.module.funcs.zip S'.module.funcs) = .ok sigMap ∧
+        sigMap.lookup S.entry = none ∧
+        ∀ p ∈ S.module.funcs.zip S'.module.funcs, whyPair S.module.structs sigMap p.1 p.2 = none := by
+  unfold whySec at h
+  rcases hh : whyHead S S' with _ | e
+  · rw [hh] at h
+    simp only [] at h
+    obtain ⟨h1, h2, h3, h4⟩ := whyHead_spec hh
+    rcases hs : sigMapOf S.module.structs (S.module.funcs.zip S'.module.funcs) with e | sigMap
+    · rw [hs] at h; cases h
+    rw [hs] at h
+    simp only at h
+    by_cases h8 : (sigMap.lookup S.entry).isSome = true
+    · simp [h8] at h
+    simp only [h8] at h
+    refine ⟨h1, h2, h3, h4, sigMap, rfl, ?_, ?_⟩
+    · cases hl : sigMap.lookup S.entry with
+      | none => rfl
+      | some x => exact (h8 (by simp [hl])).elim
+    · intro p hp
+      have := List.findSome?_eq_none_iff.mp h p hp
+      simpa using this
+  · rw [hh] at h; simp at h
+
+theorem whyPair_spec {structs : List (String × List Ty)} {sigMap : List (String × SigPlan)}
+    {f f' : HFunc} (h : whyPair structs sigMap f f' = none) :
+    (f' = f ∧ sigMap.lookup f.name = none ∧
+        ExpandAbi.callsFunc (fun g => (sigMap.lookup g).isSome) f = false) ∨
+      whyFn structs sigMap f f' = .ok () := by
+  unfold whyPair at h
+  by_cases hd : f' = f
+  · left
+    refine ⟨hd, ?_, ?_⟩
+    · by_cases h1 : (sigMap.lookup f.name).isSome = true
+      · simp [hd, h1] at h
+      · cases hl : sigMap.lookup f.name with
+        | none => rfl
+        | some x => exact (h1 (by simp [hl])).elim
+    · by_cases h1 : (sigMap.lookup f.name).isSome = true
+      · simp [hd, h1] at h
+      by_cases h2 : ExpandAbi.callsFunc (fun g => (sigMap.lookup g).isSome) f = true
+      · simp [hd, h1, h2] at h
+      simpa using h2
+  · right
+    simp only [hd, decide_false, Bool.false_eq_true, ↓reduceIte] at h
+    by_cases h1 : ExpandAbi.refsFunc (fun g => (sigMap.lookup g).isSome) f = true
+    · simp [h1] at h
+    simp only [h1] at h
+    rcases hc : whyFn structs sigMap f f' with e | u
+    · rw [hc] at h; cases h
+    · cases u; rfl
+
+end Fe.Sonatina.Stage3.Place.ObjByval
