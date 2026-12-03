@@ -1,0 +1,590 @@
+import Fe.Sonatina.Stage3.Steps.ObjByvalRead
+
+/-!
+# Tests of the by-value object ABI checker (`s3/s4b`)
+
+`ObjByval.whySec` on hand-written sections (in the IR text syntax, read by the handover reader), one
+for each mode of the pass (a by-value parameter loaded or unused; a hidden output stored; a call with
+copies and loads; the folded modes, which are refused), and a rejected mutant of each condition, each for the reason it
+should be; and on the real sections of the fixtures (`MultiToken` and `Probe`: modes S, L and F), with
+mutants of their pairs.
+-/
+
+namespace Fe.Sonatina.Stage3.Place.ObjByval.Tests
+
+open Lean Fe.Sonatina Fe.Sonatina.H
+
+def hdr (types : List String) : String :=
+  "\n".intercalate (["target = \"evm-ethereum-osaka\"", "evm_fixed_memory_limit = 0x0"] ++ types) ++ "\n"
+
+def readMod (types : List String) (fns : String) : HModule :=
+  match H.Parse.parseModule (hdr types ++ fns) with
+  | .ok m => m
+  | .error e => panic! e
+
+def sec (types : List String) (fns : String) : HSection := ⟨readMod types fns, "main", []⟩
+
+def why (types : List String) (pre post : String) : Option String :=
+  whySec (sec types pre) (sec types post)
+
+def accepts (types : List String) (pre post : String) : Bool :=
+  let w := why types pre post
+  w.isNone || dbgTrace s!"rejected: {repr w}" fun _ => false
+
+/-- The section is rejected, at the function `fn`, for the reason `r`. -/
+def rejects (fn r : String) (types : List String) (pre post : String) : Bool :=
+  let w := why types pre post
+  w == some s!"{fn}: {r}" || dbgTrace s!"expected {fn}: {r}, got {repr w}" fun _ => false
+
+def replaceOnce (s a b : String) : String :=
+  match s.splitOn a with
+  | [x, y] => x ++ b ++ y
+  | _ => panic! s!"{a} is not in the text exactly once"
+
+def pTypes : List String := ["type @P = {i256, i256};", "type @Q = {i256, i256, i256};"]
+
+/-! ## A by-value parameter loaded, a hidden output stored, a call with a used result -/
+
+def preA : String := "
+func private %callee(v0.@P, v1.i256) -> @P {
+    block0:
+        v2.i256 = extract_value v0 0.i256;
+        v3.i256 = add v2 v1;
+        v4.@P = agg.make @P v3 v2;
+        return v4;
+}
+
+func private %main() {
+    block0:
+        v0.@P = agg.make @P 1.i256 2.i256;
+        v1.@P = call %callee v0 7.i256;
+        v2.i256 = extract_value v1 1.i256;
+        evm_stop;
+}
+"
+
+def postA : String := "
+func private %callee(v10.objref<@P>, v11.objref<@P>, v1.i256) {
+    block0:
+        v12.@P = obj.load v11;
+        v2.i256 = extract_value v12 0.i256;
+        v3.i256 = add v2 v1;
+        v4.@P = agg.make @P v3 v2;
+        obj.store v10 v4;
+        return;
+}
+
+func private %main() {
+    block0:
+        v0.@P = agg.make @P 1.i256 2.i256;
+        v13.objref<@P> = obj.alloc @P;
+        v14.objref<@P> = obj.alloc @P;
+        obj.store v14 v0;
+        call %callee v13 v14 7.i256;
+        v15.@P = obj.load v13;
+        v2.i256 = extract_value v15 1.i256;
+        evm_stop;
+}
+"
+
+#guard accepts pTypes preA postA
+-- the by-value parameter is not loaded (its uses name nothing)
+#guard rejects "callee" "a statement differs" pTypes preA
+  (replaceOnce postA "        v12.@P = obj.load v11;\n" "")
+-- loaded at another type
+#guard rejects "callee" "the entry block does not start with the loads of the by-value parameters" pTypes preA
+  (replaceOnce postA "v12.@P = obj.load v11;" "v12.@Q = obj.load v11;")
+-- the hidden output is never stored
+#guard rejects "callee" "the returns' stores are not those of the plan" pTypes preA
+  (replaceOnce postA "        obj.store v10 v4;\n" "")
+-- stored with the wrong value, to the wrong block, at the wrong type
+#guard rejects "callee" "the returns' stores are not those of the plan" pTypes preA
+  (replaceOnce postA "obj.store v10 v4;" "obj.store v10 v12;")
+#guard rejects "callee" "the returns' stores are not those of the plan" pTypes preA
+  (replaceOnce postA "obj.store v10 v4;" "obj.store v11 v4;")
+-- the parameter the output uses is not the load's result
+#guard rejects "callee" "a statement differs" pTypes preA
+  (replaceOnce postA "v2.i256 = extract_value v12 0.i256;" "v2.i256 = extract_value v4 0.i256;")
+-- the call allocates the hidden output at another type, does not copy the argument, copies another value,
+-- passes the blocks the other way round, passes another direct argument, loads at another type, does
+-- not load a used result
+#guard rejects "main" "the window of a call is not the plan's" pTypes preA
+  (replaceOnce postA "v13.objref<@P> = obj.alloc @P;" "v13.objref<@Q> = obj.alloc @Q;")
+#guard rejects "main" "a call's arguments differ in number from the callee's" pTypes preA
+  (replaceOnce postA "        obj.store v14 v0;\n" "")
+#guard rejects "main" "the window of a call is not the plan's" pTypes preA
+  (replaceOnce postA "obj.store v14 v0;" "obj.store v14 v13;")
+#guard rejects "main" "the window of a call is not the plan's" pTypes preA
+  (replaceOnce postA "call %callee v13 v14 7.i256;" "call %callee v14 v13 7.i256;")
+#guard rejects "main" "the window of a call is not the plan's" pTypes preA
+  (replaceOnce postA "call %callee v13 v14 7.i256;" "call %callee v13 v14 8.i256;")
+#guard rejects "main" "the window of a call is not the plan's" pTypes preA
+  (replaceOnce postA "v15.@P = obj.load v13;" "v15.@Q = obj.load v13;")
+#guard rejects "main" "the window of a call is not the plan's" pTypes preA
+  (replaceOnce postA "        v15.@P = obj.load v13;\n        v2.i256 = extract_value v15 1.i256;\n"
+    "        v2.i256 = extract_value v0 1.i256;\n")
+-- the load of the other block
+#guard rejects "main" "the window of a call is not the plan's" pTypes preA
+  (replaceOnce postA "v15.@P = obj.load v13;" "v15.@P = obj.load v14;")
+-- the result is used under the old name
+#guard rejects "main" "a statement differs" pTypes preA
+  (replaceOnce postA "extract_value v15 1.i256" "extract_value v13 1.i256")
+
+/-! ## A direct and a hidden result, the hidden one unused -/
+
+def preB : String := "
+func private %mk2(v0.i256) -> (i256, @P) {
+    block0:
+        v1.@P = agg.make @P v0 v0;
+        return (v0, v1);
+}
+
+func private %main() {
+    block0:
+        (v1.i256, v2.@P) = call %mk2 5.i256;
+        v3.i256 = add v1 v1;
+        evm_stop;
+}
+"
+
+def postB : String := "
+func private %mk2(v10.objref<@P>, v0.i256) -> i256 {
+    block0:
+        v1.@P = agg.make @P v0 v0;
+        obj.store v10 v1;
+        return v0;
+}
+
+func private %main() {
+    block0:
+        v11.objref<@P> = obj.alloc @P;
+        v12.i256 = call %mk2 v11 5.i256;
+        v3.i256 = add v12 v12;
+        evm_stop;
+}
+"
+
+#guard accepts pTypes preB postB
+-- M1: an unused result declared at another type than the callee's result
+#guard rejects "main" "a call's results differ in type from the callee's" pTypes
+  (replaceOnce preB "v2.@P) = call" "v2.@Q) = call") postB
+-- the direct result's alias is not the new call's
+#guard rejects "main" "a statement differs" pTypes preB
+  (replaceOnce postB "add v12 v12" "add v11 v12")
+-- the hidden output is not stored, or the wrong value is returned
+#guard rejects "mk2" "the returns' stores are not those of the plan" pTypes preB
+  (replaceOnce postB "        obj.store v10 v1;\n" "")
+#guard rejects "mk2" "a return differs" pTypes preB
+  (replaceOnce postB "return v0;" "return v1;")
+
+/-! ## By-value parameters loaded and unused; three copies at the call -/
+
+def preC : String := "
+func private %f(v0.@P, v1.@P, v2.@P) -> i256 {
+    block0:
+        v4.objref<i256> = obj.alloc i256;
+        v5.objref<i256> = obj.proj v4 0.i256;
+        obj.store v5 99.i256;
+        v7.i256 = extract_value v0 0.i256;
+        v8.i256 = extract_value v1 1.i256;
+        v9.i256 = add v7 v8;
+        return v9;
+}
+
+func private %main() {
+    block0:
+        v0.@P = agg.make @P 1.i256 2.i256;
+        v1.i256 = call %f v0 v0 v0;
+        evm_stop;
+}
+"
+
+def postC : String := "
+func private %f(v20.objref<@P>, v21.objref<@P>, v22.objref<@P>) -> i256 {
+    block0:
+        v24.@P = obj.load v20;
+        v23.@P = obj.load v21;
+        v4.objref<i256> = obj.alloc i256;
+        v5.objref<i256> = obj.proj v4 0.i256;
+        obj.store v5 99.i256;
+        v7.i256 = extract_value v24 0.i256;
+        v8.i256 = extract_value v23 1.i256;
+        v9.i256 = add v7 v8;
+        return v9;
+}
+
+func private %main() {
+    block0:
+        v0.@P = agg.make @P 1.i256 2.i256;
+        v30.objref<@P> = obj.alloc @P;
+        obj.store v30 v0;
+        v31.objref<@P> = obj.alloc @P;
+        obj.store v31 v0;
+        v32.objref<@P> = obj.alloc @P;
+        obj.store v32 v0;
+        v33.i256 = call %f v30 v31 v32;
+        evm_stop;
+}
+"
+
+#guard accepts pTypes preC postC
+-- M2: one block passed for two by-value parameters
+#guard rejects "main" "the window of a call is not the plan's" pTypes preC
+  (replaceOnce postC "call %f v30 v31 v32;" "call %f v30 v30 v32;")
+-- the parameter said unused is used: its use names nothing in the output
+#guard rejects "f" "a statement differs" pTypes
+  (replaceOnce preC "v8.i256 = extract_value v1 1.i256;" "v8.i256 = extract_value v2 1.i256;")
+  postC
+-- a loaded parameter that is loaded from the wrong block
+#guard rejects "f" "a statement differs" pTypes preC
+  (replaceOnce postC "v24.@P = obj.load v20;" "v24.@P = obj.load v22;")
+-- the section that folds the copy of a parameter into a root (mode F of the pass) is refused
+def preCF : String := "
+func private %f(v0.@P, v1.@P, v2.@P) -> i256 {
+    block0:
+        v3.objref<@P> = obj.alloc @P;
+        v4.objref<i256> = obj.alloc i256;
+        obj.store v3 v0;
+        v5.objref<i256> = obj.proj v3 0.i256;
+        obj.store v5 99.i256;
+        v6.@P = obj.load v3;
+        v7.i256 = extract_value v6 0.i256;
+        v8.i256 = extract_value v1 1.i256;
+        v9.i256 = add v7 v8;
+        return v9;
+}
+
+func private %main() {
+    block0:
+        v0.@P = agg.make @P 1.i256 2.i256;
+        v1.i256 = call %f v0 v0 v0;
+        evm_stop;
+}
+"
+
+def postCF : String := "
+func private %f(v20.objref<@P>, v21.objref<@P>, v22.objref<@P>) -> i256 {
+    block0:
+        v23.@P = obj.load v21;
+        v4.objref<i256> = obj.alloc i256;
+        v5.objref<i256> = obj.proj v20 0.i256;
+        obj.store v5 99.i256;
+        v6.@P = obj.load v20;
+        v7.i256 = extract_value v6 0.i256;
+        v8.i256 = extract_value v23 1.i256;
+        v9.i256 = add v7 v8;
+        return v9;
+}
+
+func private %main() {
+    block0:
+        v0.@P = agg.make @P 1.i256 2.i256;
+        v30.objref<@P> = obj.alloc @P;
+        obj.store v30 v0;
+        v31.objref<@P> = obj.alloc @P;
+        obj.store v31 v0;
+        v32.objref<@P> = obj.alloc @P;
+        obj.store v32 v0;
+        v33.i256 = call %f v30 v31 v32;
+        evm_stop;
+}
+"
+
+#guard rejects "f" "a statement differs" pTypes preCF postCF
+
+/-! ## A hidden output folded -/
+
+def preD : String := "
+func private %mkr(v0.i256) -> @P {
+    block0:
+        v1.objref<@P> = obj.alloc @P;
+        v2.objref<i256> = obj.proj v1 0.i256;
+        obj.store v2 v0;
+        v3.objref<i256> = obj.proj v1 1.i256;
+        obj.store v3 v0;
+        v4.@P = obj.load v1;
+        return v4;
+}
+
+func private %main() {
+    block0:
+        v1.@P = call %mkr 3.i256;
+        v2.i256 = extract_value v1 0.i256;
+        evm_stop;
+}
+"
+
+def postD : String := "
+func private %mkr(v10.objref<@P>, v0.i256) {
+    block0:
+        v2.objref<i256> = obj.proj v10 0.i256;
+        obj.store v2 v0;
+        v3.objref<i256> = obj.proj v10 1.i256;
+        obj.store v3 v0;
+        v4.@P = obj.load v10;
+        return;
+}
+
+func private %main() {
+    block0:
+        v11.objref<@P> = obj.alloc @P;
+        call %mkr v11 3.i256;
+        v12.@P = obj.load v11;
+        v2.i256 = extract_value v12 0.i256;
+        evm_stop;
+}
+"
+
+-- the pass folds a root into the hidden output (mode R): refused
+#guard rejects "mkr" "a statement differs" pTypes preD postD
+
+/-! ## Unchanged functions, the entry, the types -/
+
+-- M7: a caller of a planned function that the pass left as it was
+#guard rejects "main" "an unchanged function calls a planned one" pTypes preB
+  (replaceOnce postB "        v11.objref<@P> = obj.alloc @P;\n        v12.i256 = call %mk2 v11 5.i256;\n        v3.i256 = add v12 v12;\n"
+    "        (v1.i256, v2.@P) = call %mk2 5.i256;\n        v3.i256 = add v1 v1;\n")
+-- M8: the entry takes a by-value parameter
+def preE : String := "
+func private %main(v0.@P) {
+    block0:
+        evm_stop;
+}
+"
+def postE : String := "
+func private %main(v1.objref<@P>) {
+    block0:
+        evm_stop;
+}
+"
+#guard why pTypes preE postE == some "the entry's signature changes"
+-- a type passed by object that is not an aggregate
+#guard why pTypes
+  "func private %f(v0.i256) -> i256 {\n    block0:\n        return v0;\n}\n\nfunc private %main() {\n    block0:\n        evm_stop;\n}\n"
+  "func private %f(v1.objref<i256>) -> i256 {\n    block0:\n        v2.i256 = obj.load v1;\n        return v2;\n}\n\nfunc private %main() {\n    block0:\n        evm_stop;\n}\n"
+  == some "f: a type passed by object is not an aggregate of H's types that spans a cell"
+-- the section with no change
+#guard accepts pTypes preA preA
+-- the hidden output not first
+#guard why pTypes preB
+  (replaceOnce postB "%mk2(v10.objref<@P>, v0.i256) -> i256" "%mk2(v0.i256, v10.objref<@P>) -> i256")
+  == some "mk2: the signature is not the input's through hidden outputs and by-value parameters"
+
+/-! ## Review 85: zero-sized types, exact statements, non-dominated roots, shared ids -/
+
+def eTypes : List String := ["type @E = {};", "type @P = {i256, i256};", "type @Q = {i256, i256, i256};"]
+
+-- C1: a zero-sized aggregate is passed by value: refused (an access of no byte resolves to no range)
+#guard why eTypes
+  "func private %f(v0.@E) -> i256 {\n    block0:\n        return 1.i256;\n}\n\nfunc private %main() {\n    block0:\n        evm_stop;\n}\n"
+  "func private %f(v1.objref<@E>) -> i256 {\n    block0:\n        return 1.i256;\n}\n\nfunc private %main() {\n    block0:\n        evm_stop;\n}\n"
+  == some "f: a type passed by object is not an aggregate of H's types that spans a cell"
+
+-- C6: a value used in a block its definition does not dominate: refused by the input's SSA check
+def preN : String := "
+func private %mkn(v0.i256) -> @P {
+    block0:
+        v9.i1 = lt v0 5.i256;
+        br v9 block1 block2;
+
+    block1:
+        v1.objref<@P> = obj.alloc @P;
+        v2.objref<i256> = obj.proj v1 0.i256;
+        obj.store v2 v0;
+        jump block3;
+
+    block2:
+        jump block3;
+
+    block3:
+        v4.@P = obj.load v1;
+        return v4;
+}
+
+func private %main() {
+    block0:
+        v1.@P = call %mkn 3.i256;
+        v2.i256 = extract_value v1 0.i256;
+        evm_stop;
+}
+"
+
+def postN : String := "
+func private %mkn(v10.objref<@P>, v0.i256) {
+    block0:
+        v9.i1 = lt v0 5.i256;
+        br v9 block1 block2;
+
+    block1:
+        v1.objref<@P> = obj.alloc @P;
+        v2.objref<i256> = obj.proj v1 0.i256;
+        obj.store v2 v0;
+        jump block3;
+
+    block2:
+        jump block3;
+
+    block3:
+        v4.@P = obj.load v1;
+        obj.store v10 v4;
+        return;
+}
+
+func private %main() {
+    block0:
+        v11.objref<@P> = obj.alloc @P;
+        call %mkn v11 3.i256;
+        v12.@P = obj.load v11;
+        v2.i256 = extract_value v12 0.i256;
+        evm_stop;
+}
+"
+
+#guard rejects "mkn" "the input is not in strict SSA form" pTypes preN postN
+
+-- C6: two hidden outputs allocated under one id
+def preT : String := "
+func private %two(v0.i256) -> (@P, @Q) {
+    block0:
+        v1.@P = agg.make @P v0 v0;
+        v2.@Q = agg.make @Q v0 v0 v0;
+        return (v1, v2);
+}
+
+func private %main() {
+    block0:
+        (v1.@P, v2.@Q) = call %two 3.i256;
+        v3.i256 = extract_value v1 0.i256;
+        v4.i256 = extract_value v2 0.i256;
+        evm_stop;
+}
+"
+
+def postT : String := "
+func private %two(v10.objref<@P>, v11.objref<@Q>, v0.i256) {
+    block0:
+        v1.@P = agg.make @P v0 v0;
+        v2.@Q = agg.make @Q v0 v0 v0;
+        obj.store v10 v1;
+        obj.store v11 v2;
+        return;
+}
+
+func private %main() {
+    block0:
+        v12.objref<@P> = obj.alloc @P;
+        v13.objref<@Q> = obj.alloc @Q;
+        call %two v12 v13 3.i256;
+        v14.@P = obj.load v12;
+        v15.@Q = obj.load v13;
+        v3.i256 = extract_value v14 0.i256;
+        v4.i256 = extract_value v15 0.i256;
+        evm_stop;
+}
+"
+
+#guard accepts pTypes preT postT
+-- the two hidden outputs of a call are one block
+#guard rejects "main" "the window of a call is not the plan's" pTypes preT
+  (replaceOnce postT "call %two v12 v13 3.i256;" "call %two v12 v12 3.i256;")
+-- a new id of a window is an id of the input
+#guard rejects "main" "a new id is not fresh" pTypes preT
+  (replaceOnce (replaceOnce postT "v14.@P = obj.load v12;" "v3.@P = obj.load v12;")
+    "extract_value v14 0.i256" "extract_value v3 0.i256")
+
+/-! ## Real sections (corpus v18, `-O0`) -/
+
+def fixtureDir : String := "Fe/Sonatina/Stage3/Place/Tests/"
+
+#eval show IO Unit from do
+  -- (file, changed pairs accepted, loaded, stored, refused: the pairs that use a fold)
+  for (file, changed, nl, ns, nr) in [("MultiToken", 8, 0, 6, 0), ("Probe", 19, 14, 0, 4)] do
+    let text ← IO.FS.readFile s!"{fixtureDir}{file}.O0.sidecar.json"
+    match sectionsOf text with
+    | .error e => throw (IO.userError s!"{file}: {e}")
+    | .ok secs =>
+      let mut c := 0
+      let mut l := 0
+      let mut s := 0
+      let mut ref := 0
+      for st in secs do
+        let r := reportSec st
+        unless r.declsErr.isNone && r.planErr.isNone && r.uRefused.isEmpty && r.notRead.isEmpty do
+          throw (IO.userError s!"{file} {st.name}: {r.declsErr} {r.planErr} {r.uRefused} {r.notRead}")
+        c := c + r.accepted
+        l := l + r.nLoad
+        s := s + r.nStore
+        ref := ref + r.refused.length
+      unless (c, l, s, ref) == (changed, nl, ns, nr) do
+        throw (IO.userError s!"{file}: {(c, l, s, ref)}")
+      IO.println s!"{file}: {c} changed functions accepted: {l} loads, {s} stored outputs; {ref} refused"
+  -- an enum: the functions that use one are unread, the others are accepted
+  let enum ← IO.FS.readFile s!"{fixtureDir}Identity.O0.sidecar.json"
+  match sectionsOf enum with
+  | .error e => throw (IO.userError e)
+  | .ok secs =>
+    let rs := secs.map reportSec
+    unless rs.any (fun r => r.accepted == 2 && r.notRead.length == 3 && r.refused.isEmpty) do
+      throw (IO.userError "Identity")
+
+/-! ### Mutants of the real pairs
+
+In each changed function of the real sections, the output's text with its first `obj.store` deleted, with its
+first `obj.load` deleted, with its first `obj.alloc` of another type, and with the first two arguments of
+its first call with two or more arguments swapped: none of the mutants is accepted. -/
+
+/-- The lines with `f` applied to the first line it changes (`none` deletes the line). -/
+def mutateFirst (text : String) (f : String → Option (Option String)) : Option String :=
+  let ls := text.splitOn "\n"
+  let rec go : List String → Option (List String)
+    | [] => none
+    | l :: rest => match f l with
+      | some (some l') => some (l' :: rest)
+      | some none => some rest
+      | none => (go rest).map (l :: ·)
+  (go ls).map ("\n".intercalate)
+
+def trimmed (l : String) : String := (l.dropWhile (· == ' ')).toString
+
+def mutants (text : String) : List String :=
+  let store := mutateFirst text fun l => if (trimmed l).startsWith "obj.store " then some none else none
+  let load := mutateFirst text fun l => if (l.splitOn " = obj.load ").length == 2 then some none else none
+  let alloc := mutateFirst text fun l =>
+    if (l.splitOn " = obj.alloc ").length == 2 then
+      match l.splitOn " = obj.alloc " with
+      | [a, _] => some (some (a ++ " = obj.alloc i128;"))
+      | _ => none
+    else none
+  let swap := mutateFirst text fun l =>
+    if (l.splitOn "= call ").length == 2 then
+      match l.splitOn "= call " with
+      | [a, b] =>
+        match ((b.dropEnd 1).toString).splitOn " " with
+        | g :: x :: y :: more => some (some (a ++ "= call " ++ " ".intercalate (g :: y :: x :: more) ++ ";"))
+        | _ => none
+      | _ => none
+    else none
+  [store, load, alloc, swap].filterMap id
+
+#eval show IO Unit from do
+  for file in ["MultiToken", "Probe"] do
+    let text ← IO.FS.readFile s!"{fixtureDir}{file}.O0.sidecar.json"
+    match sectionsOf text with
+    | .error e => throw (IO.userError s!"{file}: {e}")
+    | .ok secs =>
+      let mut count := 0
+      for st in secs do
+        if st.changed.isEmpty then continue
+        for (n, t) in st.after do
+          if !st.changed.contains n then continue
+          for t' in mutants t do
+            if t' == t then continue
+            let st' := { st with after := st.after.map fun (m, u) => if m == n then (m, t') else (m, u) }
+            let r := reportSec st'
+            count := count + 1
+            if !(r.refused.any (·.1 == n)) && !(r.notRead.any (·.1 == n)) && r.planErr.isNone then
+              throw (IO.userError s!"{file} {st.name} {n}: a mutant is accepted:\n{t'}")
+      IO.println s!"{file}: {count} mutants, none accepted"
+      unless count ≥ 20 do throw (IO.userError s!"{file}: {count} mutants")
+
+end Fe.Sonatina.Stage3.Place.ObjByval.Tests

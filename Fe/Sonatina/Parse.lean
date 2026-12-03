@@ -117,6 +117,9 @@ partial def parseTy (s : String) : P Ty :=
       return .objRef (← parseTy t.toString)
     else if let some t := (s.dropPrefix? "constref<").bind (·.toString.dropSuffix? ">") then
       return .constRef (← parseTy t.toString)
+    else if let some t := s.dropPrefix? "enum." then do
+      unless isIdent t.toString do throw s!"bad enum type {s}"
+      return .enum t.toString
     else throw s!"unsupported type {s}"
 
 /-- `word` split at its first `.`. -/
@@ -430,7 +433,7 @@ def header (lines : List String) : P (Option Nat × List String) := do
 
 /-- The names of the structs `T` mentions, through pointers, arrays and references. -/
 def structNames : Ty → List String
-  | .struct n => [n]
+  | .struct n | .enum n => [n]
   | .ptr t | .array t _ | .objRef t | .constRef t => structNames t
   | _ => []
 

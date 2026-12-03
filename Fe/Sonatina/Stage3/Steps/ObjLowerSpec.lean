@@ -16,9 +16,11 @@ namespace Fe.Sonatina.Stage3.Place.ObjLower
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.DefinedH
 
-/-- The statement is an object instruction. -/
+/-- The statement is an object instruction (`enum.get_tag` and `enum.assert_variant_ref` read an object's
+    tag as `obj.load` reads its cells: the tier has no window for them yet). -/
 def HInst.isObj : HInst → Bool
-  | .objAlloc _ | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objMaterializeStack .. => true
+  | .objAlloc _ | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objMaterializeStack ..
+  | .enumGetTag .. | .enumAssertVariantRef .. => true
   | _ => false
 
 /-- The head of the output once the window of the input statement `s` has been matched: `rest` is what
@@ -210,6 +212,8 @@ theorem win_spec {cx : Cx} {fresh : Nat → Prop} {s : HStmt} {out rest : List H
         | _ => simp [Cx.win] at h
       · simp [Cx.win] at h
     | imm _ _ => simp [Cx.win] at h
+  | enumGetTag n o => simp [Cx.win] at h
+  | enumAssertVariantRef n o v => simp [Cx.win] at h
   | _ =>
     simp only [Cx.win] at h
     rcases out with _ | ⟨s', rest'⟩

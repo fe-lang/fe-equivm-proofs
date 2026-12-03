@@ -134,6 +134,104 @@ def Val.fits : Val → Ty → Bool
   | .ptr _ o, .ptr _ | .ptr _ o, .objRef _ => decide (o < 2 ^ 256)
   | _, _ => false
 
+/-- The name of the struct that declares the fields of variant `i` of the enum `name`. -/
+def variantName (name : String) (i : Nat) : String := s!"{name}#{i}"
+
+/-- The bits of the tags of an enum of `n` variants: Sonatina's `EnumData::tag_ty`, the narrowest
+    integer that holds the largest index (`i1` for at most two variants). -/
+def tagBits (n : Nat) : Nat :=
+  if n ≤ 2 then 1 else if n ≤ 2 ^ 8 then 8 else if n ≤ 2 ^ 16 then 16 else if n ≤ 2 ^ 32 then 32
+  else if n ≤ 2 ^ 64 then 64 else 256
+
+/-- The entry that lists the names of the variants of the enum `name`, as `.struct` types of those
+    names: the text names a variant (`#some`), which the instructions of H index. -/
+def namesEntry (name : String) : String := s!"{name}#names"
+
+/-- The struct table entries that declare the enum `name` whose variants are named and have the
+    fields `vs`: the enum, the names of its variants, and one entry for each variant.  **This and
+    `enumEntry` are the only places that know how an enum sits in the table** (the struct table's
+    type is what 415 statements of the proofs mention, so an enum is carried in it): the enum is the
+    entry `(name, [.int tagBits, .struct "name#0", .struct "name#1", …])`, its names the entry
+    `("name#names", [.struct "first", …])` and its variant `i` the entry `("name#i", fields)`.  `#` is no character of a name of the text, so no struct of the text is
+    named like a variant.  `Ty.enum name` is the type of its values, and an enum tag is the integer
+    `enumtag(@name)` reads as (`H/Parse.lean`, `normTags`), as it is after Sonatina's
+    `EnumTagLower`. -/
+def enumDecl (name : String) (vs : List (String × List Ty)) : List (String × List Ty) :=
+  (name, .int (tagBits vs.length) :: (List.range vs.length).map fun i => .struct (variantName name i)) ::
+    (namesEntry name, vs.map fun (v, _) => .struct v) ::
+    vs.zipIdx.map fun ((_, tys), i) => (variantName name i, tys)
+
+/-- The bits of the tags of the enum `name` and its variants (each as the struct type of its
+    fields), if the table declares it as `enumDecl` does: at least one variant, the tag as wide as
+    `tagBits` says, the variants `name#0`, `name#1`, … in order, each an entry of the table, and one
+    name for each in `name#names`.  Any
+    other entry is no enum, whatever its name (a hand-built table: `Ty.enum name` is then a type
+    with no value, no size and no fields, so every use of it is stuck). -/
+def enumEntry (structs : List (String × List Ty)) (name : String) : Option (Nat × List Ty) :=
+  match structs.lookup name with
+  | some (.int tb :: vs) =>
+    if !vs.isEmpty && tb == tagBits vs.length &&
+        vs == (List.range vs.length).map (fun i => Ty.struct (variantName name i)) &&
+        (List.range vs.length).all (fun i => (structs.lookup (variantName name i)).isSome) &&
+        ((structs.lookup (namesEntry name)).map (·.length)) == some vs.length
+    then some (tb, vs) else none
+  | _ => none
+
+/-- The field types of each variant of the enum `name`. -/
+def enumVariants (structs : List (String × List Ty)) (name : String) : Option (List (List Ty)) :=
+  (enumEntry structs name).bind fun (_, vs) => vs.mapM fun
+    | .struct v => structs.lookup v
+    | _ => none
+
+/-- The bits of the tags of the enum `name`. -/
+def enumTagBits (structs : List (String × List Ty)) (name : String) : Option Nat :=
+  (enumEntry structs name).map (·.1)
+
+/-- The names of the variants of the enum `name`, in order. -/
+def enumVariantNames (structs : List (String × List Ty)) (name : String) : Option (List String) :=
+  (enumEntry structs name).bind fun _ => (structs.lookup (namesEntry name)).bind (·.mapM fun
+    | .struct v => some v
+    | _ => none)
+
+/-- The index of the variant `v` of the enum `name`. -/
+def enumVariantIndex (structs : List (String × List Ty)) (name v : String) : Option Nat :=
+  (enumVariantNames structs name).bind (·.idxOf? v)
+
+/-- The names of the variants of all the enums of the table, each once, in order of first
+    appearance: a text that names a variant without its enum (`enum.extract v #some k`) is read to
+    an index here, and `Parse.annotate` makes it the variant's index in the enum of `v`. -/
+def allVariantNames (structs : List (String × List Ty)) : List String :=
+  (structs.filterMap fun (n, _) => enumVariantNames structs n).flatten.eraseDups
+
+/-- The offset of field `idx` of variant `variant` of the enum `name` in an object of it: after the
+    tag's word and the fields before it (the layout of `enum_lowering.rs`: the payload words are
+    shared by the variants, each variant's fields start at the payload's first). -/
+def enumFieldOffset (structs : List (String × List Ty)) (sz : Ty → Option Nat) (name : String)
+    (variant idx : Nat) : Option Nat := do
+  let (_, vs) ← enumEntry structs name
+  if variant < vs.length then
+    let tys ← structs.lookup (variantName name variant)
+    let _ ← tys[idx]?
+    let sizes ← (tys.take idx).mapM sz
+    return 32 + sizes.foldl (· + ·) 0
+  else none
+
+/-- The tag's width, the tag and the fields of the active variant of an enum value (V3: `agg [tag, agg
+    fields]`); `none` for a value of another shape. -/
+def Val.enumParts : Val → Option (Nat × Nat × List Val)
+  | .agg [.int bits t, .agg fs] => some (bits, t, fs)
+  | _ => none
+
+/-- The field types a value `agg fs` of the enum type `ty` should have: its tag, then the struct of
+    the variant the tag names.  `none` if `ty` is no enum, `fs` has no tag or the tag names no
+    variant. -/
+def enumShape (structs : List (String × List Ty)) (ty : Ty) (fs : List Val) : Option (List Ty) :=
+  match ty, fs with
+  | .enum name, .int _ t :: _ => match enumEntry structs name with
+    | some (tb, vs) => if t < vs.length then some [.int tb, vs[t]!] else none
+    | none => none
+  | _, _ => none
+
 /-- The types of the fields of an aggregate type: a struct's, from the module's struct table, or
     an array's `len` copies of its element type.  `none` for a scalar, and for a struct the table
     does not declare. -/
@@ -158,6 +256,9 @@ def Val.fitsIn (structs : List (String × List Ty)) : Val → Ty → Bool
   | .int bits v, .ptr _ | .int bits v, .objRef _ => bits == 256 && decide (v < 2 ^ 256)
   | .ptr _ o, .int n => n == 256 && decide (o < 2 ^ 256)
   | .ptr _ o, .ptr _ | .ptr _ o, .objRef _ => decide (o < 2 ^ 256)
+  | .agg fs, .enum name => match enumShape structs (.enum name) fs with
+    | some tys => Val.fitsEach structs fs tys
+    | none => false
   | .agg fs, ty => match ty.fieldTys structs with
     | some tys => Val.fitsEach structs fs tys
     | none => false
@@ -169,6 +270,25 @@ def Val.fitsEach (structs : List (String × List Ty)) : List Val → List Ty →
   | v :: vs, t :: ts => v.fitsIn structs t && Val.fitsEach structs vs ts
   | _, _ => false
 end
+
+/-- An aggregate fits a type that is no enum as its fields fit the fields of the type. -/
+theorem Val.fitsIn_agg_of_ne_enum {structs : List (String × List Ty)} {fs : List Val} {ty : Ty}
+    (h : ∀ n, ty ≠ .enum n) : (Val.agg fs).fitsIn structs ty =
+      match ty.fieldTys structs with
+      | some tys => Val.fitsEach structs fs tys
+      | none => false := by
+  cases ty <;> first | exact absurd rfl (h _) | simp [Val.fitsIn]
+
+/-- An aggregate fits a type with fields as its fields fit them. -/
+theorem Val.fitsIn_agg_of_fieldTys {structs : List (String × List Ty)} {fs : List Val} {ty : Ty}
+    {tys : List Ty} (hf : ty.fieldTys structs = some tys) :
+    (Val.agg fs).fitsIn structs ty = Val.fitsEach structs fs tys := by
+  rw [Val.fitsIn_agg_of_ne_enum fun n he => by subst he; simp [Ty.fieldTys] at hf, hf]
+
+/-- A type with fields is no enum. -/
+theorem Ty.ne_enum_of_fieldTys {structs : List (String × List Ty)} {ty : Ty} {tys : List Ty}
+    (h : ty.fieldTys structs = some tys) : ∀ n, ty ≠ .enum n := by
+  intro n he; subst he; simp [Ty.fieldTys] at h
 
 /-- A value that fits a scalar type in the sense of `Val.fits` fits it in the module's. -/
 theorem Val.fitsIn_of_fits {structs : List (String × List Ty)} {v : Val} {ty : Ty}
@@ -202,6 +322,22 @@ def Ty.hType (structs : List (String × List Ty)) : Nat → Ty → Bool
     | some tys => tys.all fun t => Ty.hType structs fuel t
     | none => false
   | fuel + 1, .array elem _ => Ty.hType structs fuel elem
+  | _ + 1, _ => false
+
+/-- The types of the values of H before `obj_lower`: `Ty.hType`, and an enum: its variants' fields
+    are values, and it is no type of raw memory (`mload`, `mstore` and `alloca` are stuck at one: an
+    enum's bytes are its object's and no raw access to them is defined, design §3.5). -/
+def Ty.vType (structs : List (String × List Ty)) : Nat → Ty → Bool
+  | _, .int n => widths.contains n
+  | _, .ptr _ | _, .objRef _ => true
+  | 0, _ => false
+  | fuel + 1, .struct name => match structs.lookup name with
+    | some tys => tys.all fun t => Ty.vType structs fuel t
+    | none => false
+  | fuel + 1, .array elem _ => Ty.vType structs fuel elem
+  | fuel + 1, .enum name => match enumEntry structs name with
+    | some (_, vs) => vs.all fun t => Ty.vType structs fuel t
+    | none => false
   | _ + 1, _ => false
 
 /-- The zero of a type of H's values (`zero.T`): an integer's `0`, the zero word at a pointer or

@@ -34,6 +34,10 @@ inductive Ty where
       of its section IR, some with such fields, which no machine instruction uses. -/
   | objRef (pointee : Ty)
   | constRef (pointee : Ty)
+  /-- An enum `@E`: a value of one of its variants, the tag and that variant's fields only.  `H`
+      reads an enum declaration into its struct table (`H/Value.lean`, `enumEntry`) and `@E` as
+      this type; the machine IR has none (lowered by `obj_lower`). -/
+  | enum (name : String)
   deriving Repr, BEq, Inhabited, Lean.ToExpr
 
 /-- The bits a scalar of the type takes; a struct takes none of its own.  An object reference is a
@@ -41,7 +45,7 @@ inductive Ty where
 def Ty.bits : Ty → Nat
   | .int bits => bits
   | .ptr _ | .objRef _ => 256
-  | .struct _ | .array _ _ | .unit | .constRef _ => 0
+  | .struct _ | .array _ _ | .unit | .constRef _ | .enum _ => 0
 
 /-- An operand: a value the function defines, or an immediate. -/
 inductive Operand where

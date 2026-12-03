@@ -11,8 +11,9 @@ mutants of them.
 - Real sidecars: the module of each fixture is read, and the object `B` just before `constref_specialize` is accepted
   as a selection from it, for the entries of the object declaration (`Select.why` is `none`); FeConstant's module has
   54 functions of which the sections keep 2 and 52.
-- The reader refuses, with a reason: an enum type declared (a dead one: nothing names it), an unsupported instruction (a
-  fixture's `enum.make`, `const.ref`, the type `enumtag`), a section the object does not declare, an entry that is not a
+- The reader reads an enum type declared (a dead one: nothing names it) into the struct table, and the enum
+  instructions of fixtures (`enum.make`, `enum.tag`), and refuses, with a
+  reason: an unsupported instruction (a fixture's `const.ref`), a section the object does not declare, an entry that is not a
   function of the module, a function of the same name twice, an `embed` symbol that is not a symbol of the section, a
   sidecar whose `object` is not declared.
 - The checker rejects, with a reason: a section function whose body differs from the module's, a wrong entry (a
@@ -94,15 +95,20 @@ def refused (what : String) (M : HModule) (ei er : String) (B : H.Object) (sec s
 
 #eval show IO Unit from do
   let file := path "FeConstant"
-  -- an enum type declared and unused: an error, with its name (the module has no use of it)
+  -- an enum type declared and unused: read, and in the module's struct table (`H.Value.enumEntry`)
   let enumDecl := "\ntype @layout_5 = {i256, i256, i256};\ntype @layout_9 = enum {\n    #variant_0,\n    #variant_1(i256),\n};\n"
-  errorsWith "an unused enum type" "the module declares the enum type"
-    (moduleOf (← withIr file (·.replace "\ntype @layout_5 = {i256, i256, i256};\n" enumDecl)))
-  -- unsupported instructions and types of fixtures that have enums and constant references
-  errorsWith "enum.make" "unsupported instruction enum.make" (moduleOf (← IO.FS.readFile (path "Response")))
+  match moduleOf (← withIr file (·.replace "\ntype @layout_5 = {i256, i256, i256};\n" enumDecl)) with
+  | .error e => fail s!"an unused enum type: {e}"
+  | .ok h => unless (H.enumEntry h.module.structs "layout_9").isSome do fail "an unused enum type: no entry"
+  -- fixtures with enum instructions (`enum.make`, `enum.tag`) are read; the constant references are not
+  match moduleOf (← IO.FS.readFile (path "Response")) with
+  | .error e => fail s!"enum.make: {e}"
+  | .ok _ => pure ()
   errorsWith "const.ref" "unsupported instruction const.ref"
     (moduleOf (← IO.FS.readFile "Fe/Sonatina/Stage3/Place/Tests/Probe.O0.sidecar.json"))
-  errorsWith "enumtag" "unsupported type enumtag" (moduleOf (← IO.FS.readFile "Fe/Sonatina/Stage3/Place/Tests/Identity.O0.sidecar.json"))
+  match moduleOf (← IO.FS.readFile "Fe/Sonatina/Stage3/Place/Tests/Identity.O0.sidecar.json") with
+  | .error e => fail s!"enumtag: {e}"
+  | .ok _ => pure ()
   -- the object declaration: a section it does not declare, an entry that is not a function, an object it does not have
   errorsWith "a section the object does not declare" "no section runtime"
     (moduleOf (← withIr file (·.replace "section runtime {" "section other {")))

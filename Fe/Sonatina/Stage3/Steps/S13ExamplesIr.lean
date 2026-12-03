@@ -74,8 +74,8 @@ theorem FeConstant.globalsRead_ir :
       (Object.ofModule FeConstant.ir.module FeConstant.ir.initEntry FeConstant.ir.runtimeEntry (FeConstant.front.before (FeConstant.head.before (FeConstant.early.before (FeConstant.mem.before (FeConstant.pre.before FeConstant.before))))).init.symbols (FeConstant.front.before (FeConstant.head.before (FeConstant.early.before (FeConstant.mem.before (FeConstant.pre.before FeConstant.before))))).runtime.symbols).init.GlobalsRead _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.initBin := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.code_init]
   exact slice3f_globalsRead (r := FeConstant.pre) (m := FeConstant.mem) (e := FeConstant.early) (d := FeConstant.head)
-    (f := FeConstant.front) FeConstant.s13_check_h FeConstant.head_check FeConstant.front_check
-    FeConstant.select_check (embedsGlobals_read FeConstant.embedsGlobals)
+    (f := FeConstant.front) _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.placeCheck FeConstant.s13_check_h FeConstant.head_check FeConstant.front_check
+    FeConstant.select_check
 
 /-! ## FeERC20 -/
 
@@ -130,7 +130,7 @@ theorem FeERC20.globalsRead_ir :
       (Object.ofModule FeERC20.ir.module FeERC20.ir.initEntry FeERC20.ir.runtimeEntry (FeERC20.front.before (FeERC20.head.before (FeERC20.early.before (FeERC20.mem.before (FeERC20.pre.before FeERC20.before))))).init.symbols (FeERC20.front.before (FeERC20.head.before (FeERC20.early.before (FeERC20.mem.before (FeERC20.pre.before FeERC20.before))))).runtime.symbols).init.GlobalsRead _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.initBin := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.code_init]
   exact slice3f_globalsRead (r := FeERC20.pre) (m := FeERC20.mem) (e := FeERC20.early) (d := FeERC20.head)
-    (f := FeERC20.front) FeERC20.s13_check_h FeERC20.head_check FeERC20.front_check
-    FeERC20.select_check (embedsGlobals_read FeERC20.embedsGlobals)
+    (f := FeERC20.front) _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.placeCheck FeERC20.s13_check_h FeERC20.head_check FeERC20.front_check
+    FeERC20.select_check
 
 end Fe.Sonatina.Stage3.Place.S13.Examples
