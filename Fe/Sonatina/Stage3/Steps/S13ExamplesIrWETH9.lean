@@ -26,6 +26,11 @@ theorem WETH9.head_check :
 /-! ## WETH9 -/
 
 select_fixture WETH9.ir "Fe/Sonatina/Stage3/Place/Tests/WETH9.O0.sidecar.json"
+select_unoptimized WETH9.irU "Fe/Sonatina/Stage3/Place/Tests/WETH9.O0.sidecar.json"
+
+/-- `ir` and `ir_unoptimized` of WETH9 are the same text (`S13.irIsUnoptimized` holds: `select_unoptimized` checks it), so the module read from
+either is the same (`Select.moduleOfUnoptimized_eq`). -/
+theorem WETH9.irU_eq : WETH9.irU = WETH9.ir := rfl
 
 /-- The eight passes `constref_specialize` to `obj_lower` of WETH9, accepted by the kernel: the first seven empty,
 `obj_lower` by `ObjLower.checkUpdate` on the functions it lists. -/
@@ -52,6 +57,14 @@ theorem WETH9.refines_bin_ir :
       RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.initBin (Object.ofModule WETH9.ir.module WETH9.ir.initEntry WETH9.ir.runtimeEntry (WETH9.front.before (WETH9.head.before (WETH9.early.before (WETH9.mem.before (WETH9.pre.before WETH9.before))))).init.symbols (WETH9.front.before (WETH9.head.before (WETH9.early.before (WETH9.mem.before (WETH9.pre.before WETH9.before))))).runtime.symbols) (fun _ => True) CalldataFits := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.code_init]
   exact WETH9.refines_code_ir
+
+/-- `WETH9.refines_bin_ir` against the module read from `ir_unoptimized`: `ir` and `ir_unoptimized` are the same text at `-O0`
+(`WETH9.irU_eq`). -/
+theorem WETH9.refines_bin_ir_unoptimized :
+    RefinesOnH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.runtimeBin (Object.ofModule WETH9.irU.module WETH9.irU.initEntry WETH9.irU.runtimeEntry (WETH9.front.before (WETH9.head.before (WETH9.early.before (WETH9.mem.before (WETH9.pre.before WETH9.before))))).init.symbols (WETH9.front.before (WETH9.head.before (WETH9.early.before (WETH9.mem.before (WETH9.pre.before WETH9.before))))).runtime.symbols) CalldataFits ∧
+      RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.initBin (Object.ofModule WETH9.irU.module WETH9.irU.initEntry WETH9.irU.runtimeEntry (WETH9.front.before (WETH9.head.before (WETH9.early.before (WETH9.mem.before (WETH9.pre.before WETH9.before))))).init.symbols (WETH9.front.before (WETH9.head.before (WETH9.early.before (WETH9.mem.before (WETH9.pre.before WETH9.before))))).runtime.symbols) (fun _ => True) CalldataFits := by
+  rw [WETH9.irU_eq]
+  exact WETH9.refines_bin_ir
 
 /-- A deployment by WETH9's init bytes that succeeds deploys its runtime bytes, unless the init section of the object its
 module denotes has a run that is `ub` or `exhausted` under the call's real feed (`slice3f_deploy_code`). -/

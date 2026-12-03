@@ -3,7 +3,7 @@ import Fe.Sonatina.H.Parse
 /-!
 # Reading the handover module `ir` (`s3/select`)
 
-`moduleOf` reads the module a sidecar compiles: the field `ir` (the text `ModuleWriter` prints: the module's types,
+`moduleOf` reads the module a sidecar compiles: the field `ir` (`moduleOfUnoptimized` the field `ir_unoptimized`, the module before the optimizer) (the text `ModuleWriter` prints: the module's types,
 globals and functions, and its `object` declaration) and the entry of each section of the object the sidecar names.
 The module is read by the code that reads every section's `source_ir` (`H.Parse.parseSectionModule`: one
 `parseDecls`, the same function parser, the same checks of what a text names), and the object declarations by the one
@@ -26,12 +26,11 @@ structure Handover where
   runtimeEntry : String
   deriving Repr
 
-/-- The module `ir` of the sidecar text, and the entries of the sections `init` and `runtime` of the object it names. -/
-def moduleOf (text : String) : P Handover := do
-  let json ← Json.parse text
-  let (_, sections) ← sidecarSections json
+/-- The module of the sidecar text's IR text `ir` (the field `ir` or `ir_unoptimized`), and the entries of the sections
+    `init` and `runtime` of the object it names.  `json` is the sidecar and `sections` its sections. -/
+def moduleOfText (json : Json) (sections : Array Json) (ir : String) : P Handover := do
   let objectName ← json.getObjValAs? String "object"
-  let (objectLines, rest) := splitObjects (lines (← json.getObjValAs? String "ir"))
+  let (objectLines, rest) := splitObjects (lines ir)
   let (_, objects) ← Fe.Sonatina.Parse.parseLines objectLines
   let some obj := objects.find? (·.name == objectName) | throw s!"no object {objectName}"
   let moduleText := "\n".intercalate rest
@@ -48,5 +47,19 @@ def moduleOf (text : String) : P Handover := do
         throw s!"the embed {sym} of section {name} is not a symbol of the section"
     return sec.entry
   return ⟨module, ← entryOf "init", ← entryOf "runtime"⟩
+
+/-- The module of the field `field` (`ir` or `ir_unoptimized`) of the sidecar `json`, and the entries of the sections `init`
+    and `runtime` of the object it names. -/
+def moduleOfJson (json : Json) (field : String) : P Handover := do
+  let (_, sections) ← sidecarSections json
+  moduleOfText json sections (← json.getObjValAs? String field)
+
+/-- The module `ir` of the sidecar text, and the entries of the sections `init` and `runtime` of the object it names. -/
+def moduleOf (text : String) : P Handover := do moduleOfJson (← Json.parse text) "ir"
+
+/-- The module `ir_unoptimized` of the sidecar text (the module before the optimizer; `ir` is the one after it), and the
+    entries of the sections `init` and `runtime` of the object it names.  At `-O0` the two fields are the same text
+    (`S13.irIsUnoptimized`) and so are the two readings (`moduleOfUnoptimized_eq`). -/
+def moduleOfUnoptimized (text : String) : P Handover := do moduleOfJson (← Json.parse text) "ir_unoptimized"
 
 end Fe.Sonatina.Stage3.Place.Select
