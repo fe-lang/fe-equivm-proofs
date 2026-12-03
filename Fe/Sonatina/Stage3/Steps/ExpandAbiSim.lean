@@ -733,4 +733,70 @@ theorem entry_win_plan {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × 
   · rw [(bindVals_get hp).1 k hkp] at hv
     simp at hv
 
+/-- The entry block of a function with no plan: the parameters are the input's. -/
+theorem entry_win_none {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPlan)}
+    {f f' : HFunc} {ren : List (Nat × Nat)} {C' C : CallRel (HLang c I)}
+    (G : Good c I sigMap f f' ren C' C) {e' : HBlock} (hpar : f'.params = f.params)
+    (hpnone : ∀ p ∈ f.params, (ren.lookup p.1).isNone = true)
+    (hhead' : f'.blocks.head? = some e') {vals : List H.Val} {e_start env₀' : HEnv}
+    (hp : H.bindVals c.structs {} f.params vals = some e_start)
+    (hp' : H.bindVals c.structs {} f'.params vals = some env₀') {st : H.State} :
+    ∀ bo : (HLang c I).BO, ExecBodyO (HLang c I) C' env₀' (e'.body.drop 0) st bo →
+      ∃ env₁ : HEnv, ExecBodyO (HLang c I) C' env₁ (e'.body.drop 0) st bo ∧
+        REnv (keysOf f) (S11a.renId ren) env₁ e_start ∧ AggOk c f' e'.id 0 env₁ := by
+  intro bo hrun
+  have hbi' := entry_inv G.hP' hhead' hp'
+  rw [hpar] at hp'
+  obtain rfl : env₀' = e_start := Option.some.inj (hp'.symm.trans hp)
+  refine ⟨env₀', hrun, ?_, aggOk_entry G.hP' hbi'.2.2⟩
+  intro k hk v hv
+  by_cases hkp : k ∈ f.params.map (·.1)
+  · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hkp
+    rw [S11a.renId_none (Option.isNone_iff_eq_none.mp (hpnone d hd))]
+    exact hv
+  · rw [(bindVals_get hp).1 k hkp] at hv
+    simp at hv
+
+/-- The entry block of the output against the input's: the same step as another block's, from the
+    environments after the window. -/
+theorem entry_step (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPlan)}
+    {f f' : HFunc} {ren : List (Nat × Nat)} {C' C : CallRel (HLang c I)}
+    (G : Good c I sigMap f f' ren C' C) {plan? : Option SigPlan} {k₀ n₀ : Nat}
+    {E : (HLang c I).FO → (HLang c I).FO → Prop}
+    (hE : ∀ vs' vs st, RetRel c.structs plan? vs' vs → E (.ret vs' st) (.ret vs st))
+    (hEh : ∀ x, E (.halt x) (.halt x)) {e₀ e' : HBlock}
+    (hhead : f.blocks.head? = some e₀) (hhead' : f'.blocks.head? = some e') (hid₀ : e₀.id = e'.id)
+    (hck : checkBlock (outOf c.structs ren f f') f.decls ren sigMap plan? e₀ e' k₀ = .ok n₀)
+    {e_start env₀' : HEnv} {st : H.State}
+    (hbi : BlockInv f c.structs e_start none e₀.id) (hbi' : BlockInv f' c.structs env₀' none e'.id)
+    (hwin : ∀ bo : (HLang c I).BO, ExecBodyO (HLang c I) C' env₀' (e'.body.drop 0) st bo →
+      ∃ env₁ : HEnv, ExecBodyO (HLang c I) C' env₁ (e'.body.drop k₀) st bo ∧
+        REnv (keysOf f) (S11a.renId ren) env₁ e_start ∧ AggOk c f' e'.id k₀ env₁)
+    {n' : Next (HLang c I)} (h₁ : OneBlock (HLang c I) C' f' (env₀', none, e'.id, st) n') :
+    (∃ x, (HLang c I).Excuse x ∧ ExecBlocksO (HLang c I) C f (e_start, none, e₀.id, st) (.halt x)) ∨
+      StepPost c I f f' ren C E (e_start, none, e₀.id, st) n' := by
+  have hbb : f.block? e₀.id = some e₀ := block_of_head hhead
+  have hob : f'.block? e'.id = some e' := block_of_head hhead'
+  obtain ⟨ob, env₁', hob', he, hrest'⟩ := h₁.parts
+  obtain rfl : ob = e' := Option.some.inj (hob'.symm.trans hob)
+  obtain ⟨-, hphis, hnone, -⟩ := checkBlock_spec hck
+  have hph0 : e₀.phis = [] := MemLeg.entry_phis_nil G.hP hhead
+  have hph : ob.phis = [] := by rw [hphis, hph0]; rfl
+  rw [enter_nil_phis hph] at he
+  obtain rfl : env₁' = env₀' := (Option.some.inj he).symm
+  have he₁ : (HLang c I).enter e_start none e₀ = some e_start := enter_nil_phis hph0
+  have hpi := point_zero G.hP hbi hbb he₁
+  have hr := hbi.reach
+  have hr' := hbi'.reach
+  rw [← hid₀] at hbi' h₁ hob hr'
+  rcases hrest' with ⟨x, hbody, rfl⟩ | ⟨env₂', st₂', r', hbody, ht, rfl⟩
+  · obtain ⟨env₁, hrun₁, hre₁, hok₁⟩ := hwin _ hbody
+    rw [← hid₀] at hok₁
+    exact step_tail RA G hE hEh hbb hob hr hr' hck he₁ hpi hre₁ hok₁ hbi hbi' h₁
+      (.inl ⟨x, hrun₁, rfl⟩)
+  · obtain ⟨env₁, hrun₁, hre₁, hok₁⟩ := hwin _ hbody
+    rw [← hid₀] at hok₁
+    exact step_tail RA G hE hEh hbb hob hr hr' hck he₁ hpi hre₁ hok₁ hbi hbi' h₁
+      (.inr ⟨env₂', st₂', r', hrun₁, ht, by rw [hid₀]⟩)
+
 end Fe.Sonatina.Stage3.Place.ExpandAbi
