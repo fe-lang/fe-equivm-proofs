@@ -2,6 +2,7 @@ import FeProofs
 import FeModel
 import Fe.Sonatina.Stage3.Place.Globals
 import Fe.Sonatina.Stage3.Place.ExamplesSpill
+import Fe.Sonatina.SpillCex
 import Fe.Sonatina.Stage3.Steps.S13
 import Fe.Sonatina.Stage3.Steps.Slice3a
 import Fe.Sonatina.Stage3.Steps.Slice3b
