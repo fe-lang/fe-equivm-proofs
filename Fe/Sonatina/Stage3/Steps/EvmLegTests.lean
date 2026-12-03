@@ -19,7 +19,7 @@ shifts, unsigned comparisons, `not`, `mstore`, `sext` and `uaddo`/`usubo`/`umulo
 Rejected: a mask dropped where nothing bounds the value; a mask omitted after a `shr` in another block
 or after a bound that is too wide; a sign-extending `zext`; an immediate widened with another value;
 a narrow `trunc` result used with no mask; a `uaddo`/`usubo` with a wrong flag; narrow signed
-comparisons, narrow `mload`, `ctz`, `select`, `evm_code_load`, `sext` from an `i1`, the signed overflow
+comparisons, `ctz`, `select`, `evm_code_load`, `sext` from an `i1`, the signed overflow
 operations; an ill-typed input (a comparison of
 two widths, a call argument of another width, an `mstore` of another width); a new id that is an input
 id; a replaced id named in the output; statements, terminators and phi operands changed; a parameter
@@ -789,10 +789,41 @@ func private %f(v0.*i64) -> i64 {
         return v1;
 }
 "
-#guard rejects "narrow typed load" noTypes [narrowLoadPre] "
+-- a narrow typed load is an `i256` one of the same cells (it differs only where the input is `ub`,
+-- under the rule that a narrow load of the bytes of a pointer is `ub`)
+#guard accepts noTypes [narrowLoadPre] "
 func private %f(v0.*i256) -> i256 {
     block0:
         v1.i256 = mload v0 i256;
+        return v1;
+}
+"
+-- the type left narrow, or the result id replaced
+#guard rejects "statement" noTypes [narrowLoadPre] "
+func private %f(v0.*i256) -> i256 {
+    block0:
+        v1.i256 = mload v0 i64;
+        return v1;
+}
+"
+#guard rejects "window differs" noTypes [narrowLoadPre] "
+func private %f(v0.*i256) -> i256 {
+    block0:
+        v2.i256 = mload v0 i256;
+        return v2;
+}
+"
+-- an `i1` typed load is not in this tier
+#guard rejects "i1 typed load" noTypes ["
+func private %f(v0.*i1) -> i1 {
+    block0:
+        v1.i1 = mload v0 i1;
+        return v1;
+}
+"] "
+func private %f(v0.*i1) -> i1 {
+    block0:
+        v1.i1 = mload v0 i1;
         return v1;
 }
 "
@@ -1539,7 +1570,7 @@ func private %main() {
 #guard (secWhy (secOf sTypes (sPre ++ mainFn))
     (secOf sTypesPost (sPost.replace "v12.i1 = bitcast v11 i1" "v12.i1 = and v11 1.i256" ++ mainFn))).any
   (has ·.2 "differs")
--- a load of an aggregate with narrow members is a narrow typed load
+-- a load of an aggregate with narrow members is the same load over the widened table
 #guard (secWhy (secOf sTypes ("
 func private %f(v0.*@S) -> i256 {
     block0:
@@ -1556,7 +1587,26 @@ func private %f(v0.*@S) -> i256 {
         v4.i256 = or v2 0.i256;
         return v4;
 }
-" ++ mainFn))).any (has ·.2 "narrow typed load")
+" ++ mainFn))).isNone
+-- its result renamed
+#guard (secWhy (secOf sTypes ("
+func private %f(v0.*@S) -> i256 {
+    block0:
+        v1.@S = mload v0 @S;
+        v2.i8 = extract_value v1 1.i256;
+        v3.i256 = zext v2 i256;
+        return v3;
+}
+" ++ mainFn)) (secOf sTypesPost ("
+func private %f(v0.*@S) -> i256 {
+    block0:
+        v5.@S = mload v0 @S;
+        v2.i256 = extract_value v5 1.i256;
+        v4.i256 = or v2 0.i256;
+        return v4;
+}
+" ++ mainFn))).any
+  (has ·.2 "differs")
 -- a global whose bytes depend on a widened struct: the Lean encoder packs `i8` members
 #guard (secWhy ⟨{ modOf sTypes [mainFn] with globals := [⟨"$g", .struct "S", .struct [.int 1, .int 8]⟩] }, "main", []⟩
     ⟨{ modOf sTypesPost [mainFn] with globals := [⟨"$g", .struct "S", .struct [.int 1, .int 8]⟩] }, "main", []⟩).any

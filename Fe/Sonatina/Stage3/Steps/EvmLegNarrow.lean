@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.EvmLegAggSim
+import Fe.Sonatina.Stage3.Steps.EvmLegRules
 
 /-!
 # EVM legalization, tier C: narrow arithmetic (`s3/s7a`)
@@ -290,7 +291,8 @@ theorem sameOk_cases {D : List (Nat × Ty)} {τ : Ty} {i : HInst} (h : sameOk D 
     (∃ cop a b k, i = .base (.cmp cop a b) ∧
       (cop = .lt ∨ cop = .gt ∨ cop = .le ∨ cop = .ge ∨ cop = .eq ∨ cop = .ne) ∧
       opBits D a = some k ∧ opBits D b = some k ∧ narrow k = true ∧ τ = .int 1) ∨
-    (∃ a k, i = .base (.isZero a) ∧ opBits D a = some k ∧ narrow k = true ∧ τ = .int 1) := by
+    (∃ a k, i = .base (.isZero a) ∧ opBits D a = some k ∧ narrow k = true ∧ τ = .int 1) ∨
+    (∃ a k, i = .base (.mload a (.int k)) ∧ opBits D a = some 256 ∧ narrow k = true ∧ τ = .int k) := by
   cases i with
   | base j =>
     cases j with
@@ -320,7 +322,13 @@ theorem sameOk_cases {D : List (Nat × Ty)} {τ : Ty} {i : HInst} (h : sameOk D 
       | none => simp [hk] at h
       | some k =>
         simp only [hk, Bool.and_eq_true, decide_eq_true_eq] at h
-        exact .inr (.inr ⟨a, k, rfl, hk, h.1, h.2⟩)
+        exact .inr (.inr (.inl ⟨a, k, rfl, hk, h.1, h.2⟩))
+    | mload a ty =>
+      cases ty with
+      | int k =>
+        simp only [sameOk, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+        exact .inr (.inr (.inr ⟨a, k, rfl, h.1.1, h.1.2, h.2⟩))
+      | _ => simp [sameOk] at h
     | _ => simp [sameOk] at h
   | _ => simp [sameOk] at h
 
@@ -864,5 +872,145 @@ theorem ovfN_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
         · exact ((hE.insert_tmp hr _).insert_eq hinj hdl₁ hfit hρ₁ hdk₁
             (by simp [norm, narrow_wbits hk])).insert_eq hinj hdl₂ (fits_flag _) hρ₂ hdk₂
             (norm_flag _).symm
+
+/-- `mload` never exits. -/
+theorem stepInst_mload_noexit (c : H.Ctx) (I : ExecutionEnv) (e : HEnv) (st : H.State) (a : Operand)
+    (ty : Ty) : ∀ x, H.stepInst c I e st (.base (.mload a ty)) ≠ .exit x := by
+  intro x h
+  simp only [H.stepInst] at h
+  repeat' split at h
+  all_goals simp_all
+
+/-- One output statement that loads, for an input statement that loads: the output ends in `ub` only
+    where the input does, and gives the widened value where the input gives its value. -/
+theorem load1_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
+    {C : CallRel (HLang c I)} {D : List (Nat × Ty)} {ρ : Nat → Nat} (hinj : RInj D ρ) {s : HStmt}
+    {d w : Nat} {τ τ' : Ty} (hsd : s.dsts = [(d, τ)]) (hdl : D.lookup d = some τ)
+    (hdk : d ∈ D.map (·.1)) (hρ : ρ d = w) {i' : HInst}
+    (hna : ∀ ty, i' ≠ .base (.alloca ty) ∧ i' ≠ .objAlloc ty) (hnm : ∀ a, i' ≠ .base (.malloc a))
+    (hnc : ∀ g as, i' ≠ .base (.call g as)) {e' e : HEnv} {st : H.State} {bnd : List (Nat × Nat)}
+    (hnx : ∀ x, H.stepInst c' I e' st i' ≠ .exit x)
+    (hub : H.stepInst c' I e' st i' = .ub → H.stepInst c I e st s.inst = .ub)
+    (hsim : ∀ vs st₁, H.stepInst c' I e' st i' = .ok vs st₁ →
+      H.stepInst c I e st s.inst = .ub ∨
+      ∃ v v', vs = [v'] ∧ st₁ = st ∧ H.stepInst c I e st s.inst = .ok [v] st ∧ v' = norm v ∧
+        v.fitsIn c.structs τ = true ∧ v'.fitsIn c'.structs τ' = true ∧
+        BoundsOk D (e.insert d v) (updBounds D bnd s))
+    {rest' : List HStmt} {b' : (HLang c' I).BO} (hE : EnvT c.structs D ρ e' e)
+    (h : ExecBodyO (HLang c' I) C' e' (⟨[(w, τ')], i'⟩ :: rest') st b') :
+    StmtSim C' C c.structs D ρ bnd s e st rest' b' := by
+  have hhalt : ∀ x, HStep c' I e' st ⟨[(w, τ')], i'⟩ (.halt x) →
+      H.stepInst c I e st s.inst = .ub := by
+    intro x hst
+    cases hst with
+    | exit h => exact absurd h (hnx _)
+    | ub h => exact hub h
+    | exhausted hs => exact absurd hs (hnm _)
+  rcases ExecBodyO.cons_inv h with ⟨vs, st₁, e'₁, hst, hb, hr⟩ | ⟨x, hst, rfl⟩ |
+      ⟨g', as', vs', rs', st', e'', hs, _⟩ | ⟨g', as', vs', x, hs, _⟩
+  · have hok : H.stepInst c' I e' st i' = .ok vs st₁ := by
+      cases hst with
+      | ok h => exact h
+      | alloca hs => exact absurd hs (hna _).1
+      | malloc hs => exact absurd hs (hnm _)
+      | objAlloc hs => exact absurd hs (hna _).2
+    rcases hsim _ _ hok with hubi | ⟨v, v', rfl, hst₁, hin, hv, hfit, hfit', hB⟩
+    · exact .inl ⟨.ub, Or.inl rfl, fun rest => ExecBodyO.halt (HStep.ub hubi)⟩
+    rw [hst₁] at hr
+    have hb' := hb
+    simp only [Lang.bindV, hSyn, HLang] at hb'
+    rw [AdceH.bindVals_iff] at hb'
+    obtain ⟨-, -, rfl⟩ := hb'
+    have hstep : HStep c I e st s (.ok [v] st) := HStep.ok hin
+    have hbind : H.bindVals c.structs e s.dsts [v] = some (e.insert d v) := by
+      rw [AdceH.bindVals_iff]
+      refine ⟨by simp [hsd], ?_, by simp [hsd]⟩
+      intro z hz; simp [hsd] at hz; subst hz; exact hfit
+    refine .inr (.inr ⟨e'.insert w v', e.insert d v, st, ?_, hB,
+      fun rest b hr' => ExecBodyO.step hstep hbind hr', ?_⟩)
+    · have := hE.insert hinj hdl hfit hρ hdk
+      simpa [hv, List.zip, List.foldl] using this
+    · simpa [List.zip, List.foldl] using hr
+  · exact .inl ⟨.ub, Or.inl rfl, fun rest => ExecBodyO.halt (HStep.ub (hhalt x hst))⟩
+  · exact absurd (hSyn_call.mp hs) (fun h' => hnc _ _ h')
+  · exact absurd (hSyn_call.mp hs) (fun h' => hnc _ _ h')
+
+/-- A narrow `mload` and the output's `i256` one: the input is `ub`, or both give the word. -/
+theorem mload_narrow_rel {c' c : H.Ctx} {I : ExecutionEnv} {D : List (Nat × Ty)} {ρ : Nat → Nat}
+    (hnl : NarrowLoad) {a : Operand} {k : Nat} (ha : opBits D a = some 256) (hk : narrow k = true)
+    {e' e : HEnv} (hE : EnvT c.structs D ρ e' e) (st : H.State) :
+    ∀ r, H.stepInst c' I e' st (.base (.mload (wop ρ a) (.int 256))) = r →
+      ((∃ vs st₁, r = .ok vs st₁) ∨ r = .ub) →
+      H.stepInst c I e st (.base (.mload a (.int k))) = .ub ∨
+        ∃ w, w < 2 ^ k ∧ H.stepInst c I e st (.base (.mload a (.int k))) = .ok [.int k w] st ∧
+          r = .ok [.int 256 w] st := by
+  intro r hr hr'
+  obtain ⟨t, ht, hval, hbits, hvo⟩ := opBits_value ha
+  have hev : evalOp e' (wop ρ a) = (evalOp e a).map norm := evalOp_wide hE hvo
+  cases hxa : evalOp e a with
+  | none =>
+    rw [hxa] at hev
+    simp [H.stepInst, hev] at hr
+    subst hr
+    simp at hr'
+  | some x =>
+    have hW := W256_of_fits hval (by rw [hbits]) (operand_fits hE hvo ht hxa)
+    rw [hxa] at hev
+    simp only [Option.map_some] at hev
+    have hk' : Ty.value (.int k) = true := by simp [Ty.value, widths_narrow hk]
+    have h256 : Ty.value (.int 256) = true := by decide
+    have hxs := hW.isScalar
+    simp only [H.stepInst, hev, hxa, norm_isScalar, hxs, ite_true, hk', h256, norm_range] at hr ⊢
+    cases hrng : st.range x 32 with
+    | none => left; simp [hrng]
+    | some rg =>
+      cases rg with
+      | empty => left; simp [hrng]
+      | «at» b o =>
+        rcases hnl st b o k (.inl hk) with hn | ⟨w, hw, hl, hl256⟩
+        · left; simp [hrng, hn]
+        · right
+          refine ⟨w, hw, by simp [hrng, hl], ?_⟩
+          simp only [hrng, hl256] at hr
+          exact hr.symm
+
+/-- A narrow `mload` through an address word, with the output's `i256` one, in place. -/
+theorem same_mload_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
+    {C : CallRel (HLang c I)} {D : List (Nat × Ty)} {ρ : Nat → Nat} (hnl : NarrowLoad)
+    (hinj : RInj D ρ) {s : HStmt} {d k : Nat} {a : Operand} (hsd : s.dsts = [(d, .int k)])
+    (hsi : s.inst = .base (.mload a (.int k))) (ha : opBits D a = some 256) (hk : narrow k = true)
+    (hdl : D.lookup d = some (.int k)) (hdk : d ∈ D.map (·.1)) (hρ : ρ d = d)
+    {e' e : HEnv} {st : H.State} {bnd : List (Nat × Nat)} (hE : EnvT c.structs D ρ e' e)
+    (hB : BoundsOk D e bnd) {rest' : List HStmt} {b' : (HLang c' I).BO}
+    (h : ExecBodyO (HLang c' I) C' e'
+      (⟨[(d, .int 256)], .base (.mload (wop ρ a) (.int 256))⟩ :: rest') st b') :
+    StmtSim C' C c.structs D ρ bnd s e st rest' b' := by
+  have hrel := mload_narrow_rel (c' := c') (c := c) (I := I) hnl ha hk hE st
+  have hk256 := narrow_lt hk
+  have hnorm : H.Val.int 256 = H.Val.int 256 := rfl
+  refine load1_sim hinj hsd hdl hdk hρ (i' := .base (.mload (wop ρ a) (.int 256)))
+    (by simp) (by simp) (by simp) (stepInst_mload_noexit c' I e' st _ _) ?_ ?_ hE h
+  · intro hu
+    rw [hsi]
+    rcases hrel _ rfl (.inr hu) with hi | ⟨w, -, -, hw⟩
+    · exact hi
+    · rw [hu] at hw; simp at hw
+  · intro vs st₁ hok
+    rw [hsi]
+    rcases hrel _ rfl (.inl ⟨vs, st₁, hok⟩) with hi | ⟨w, hw, hin, hout⟩
+    · exact .inl hi
+    · right
+      rw [hok] at hout
+      simp only [IRes.ok.injEq] at hout
+      obtain ⟨rfl, rfl⟩ := hout
+      refine ⟨.int k w, .int 256 w, rfl, rfl, hin, ?_, ?_, ?_, ?_⟩
+      · simp [norm, narrow_wbits hk]
+      · simp [H.Val.fitsIn, hw]
+      · simp [H.Val.fitsIn]
+        exact lt_of_lt_of_le hw (pow_le_256 hk)
+      · refine hB.upd hdk ?_
+        intro p hp
+        simp only [updBounds, newBound_narrow hk hsd, Option.toList_none, List.nil_append] at hp
+        exact .inl (filter_ext hsd p hp)
 
 end Fe.Sonatina.Stage3.Place.EvmLeg
