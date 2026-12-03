@@ -63,7 +63,7 @@ structure Row where
 def rowOf (text : String) : Row :=
   match objectsOf text with
   | .error e => { verdict := "reader error", func := e }
-  | .ok (_, _, m, r, h, _) =>
+  | .ok (_, _, _, m, r, h, _) =>
     let h₀ := r.before h
     let fs := (stepsOf m).flatten
     let lowered := match loweredObject text h₀ with

@@ -8,6 +8,7 @@ import Fe.Sonatina.Stage3.Steps.Slice3a
 import Fe.Sonatina.Stage3.Steps.Slice3b
 import Fe.Sonatina.Stage3.Steps.Slice3c
 import Fe.Sonatina.Stage3.Steps.Slice3d
+import Fe.Sonatina.Stage3.Steps.Slice3e
 import Fe.Sonatina.Stage3.Steps.S13ExamplesEarly
 import Fe.Sonatina.Stage3.Steps.S13ExamplesEarlyWETH9
 import Fe.Sonatina.Stage3.Steps.S13ExamplesEarlyIdentity
@@ -68,7 +69,11 @@ the deployment and globals links of Slice 3b instantiated at the same objects (`
 `slice3c_globalsRead`, and Slice 3d's `Early.Head.check_sound` (with the soundness of each of its three steps and
 of any three checkers, `Early.Head.checkWith_sound`), `slice3d_sound`, `slice3d_deploy_code`, `Early.Head.globalsRead_before` and
 `slice3d_globalsRead` (instantiated for FeConstant and FeERC20: `refines_bin_head`, `deploy_code_bin_head`, `globalsRead_head`, the bytes
-to the IR just before `expand_abi`), and the pruning step's `Prune.checkUpdate_sound` (with `Prune.addFuncs_refines`), and the
+to the IR just before `expand_abi`), and Slice 3e's `Early.Front.check_sound` (with the soundness of each of its eight
+steps, the plug-in shape of `obj_lower`'s checker `checkObjLowerOf_sound`, and of any eight checkers,
+`Early.Front.checkWith_sound`), `slice3e_sound`, `slice3e_deploy_code`, `Early.Front.globalsRead_before` and `slice3e_globalsRead`
+(the bytes to the functions right after the section selection; no fixture is instantiated, since no real record is accepted
+yet), and the pruning step's `Prune.checkUpdate_sound` (with `Prune.addFuncs_refines`), and the
 instances `refines_bin_early`, `deploy_code_bin_early` and `globalsRead_early` for FeConstant, FeERC20, WETH9
 and Identity (the bytes to the IR just after `evm_legalize`); Stage 3's `embedsGlobals_read` and its parts `globalsRead_of_embeds`,
 `embedsGlobalsAt_read` and `globalsRead_window`, and `S13.globalsRead_of_check` with its section form
@@ -153,7 +158,8 @@ open Lean
     "globalsRead_of_check", "secCheck_globalsRead", "slice3a_sound", "slice3a_deploy_code",
     "globalsRead_before", "slice3a_globalsRead", "slice3b_sound", "slice3b_deploy_code",
     "slice3b_globalsRead", "slice3c_sound", "slice3c_deploy_code", "slice3c_globalsRead", "slice3d_sound", "slice3d_deploy_code",
-    "slice3d_globalsRead", "secRefinesH_of_funcSim", "fundInjSub", "secRefinesH_refl_inj", "fundInjW", "injW_call", "hstep_relW_frame", "secRefinesH_refl_injW",
+    "slice3d_globalsRead", "slice3e_sound", "slice3e_deploy_code", "slice3e_globalsRead",
+    "secRefinesH_of_funcSim", "fundInjSub", "secRefinesH_refl_inj", "fundInjW", "injW_call", "hstep_relW_frame", "secRefinesH_refl_injW",
     "of_funcs_conv", "fund2", "fund_of_fund2", "funcSimConv_refl", "secRefinesH_of_conv", "secRefinesH_of_funcSim_conv",
     "callLe_iff", "funcSimAt_iff", "injW_call_conv", "injW_call_of_conv", "fundEqH", "fundInjW2",
     "stepInst_ctxFree", "hstep_ctxFree", "exA_secRefines", "exA_variants", "exB_secRefines",
@@ -312,6 +318,24 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.Early.Head.checkWith_sound,
           ``Fe.Sonatina.Stage3.Place.Early.Head.checkWith_globalsRead,
           ``Fe.Sonatina.Stage3.Place.Early.Head.globalsRead_withDecls,
+          ``Fe.Sonatina.Stage3.Place.Early.Front.checkConstrefSpecialize_sound,
+          ``Fe.Sonatina.Stage3.Place.Early.Front.checkConstData_sound,
+          ``Fe.Sonatina.Stage3.Place.Early.Front.checkObjectCombine_sound,
+          ``Fe.Sonatina.Stage3.Place.Early.Front.checkObjOutParam_sound,
+          ``Fe.Sonatina.Stage3.Place.Early.Front.checkObjByvalAbi_sound,
+          ``Fe.Sonatina.Stage3.Place.Early.Front.checkObjAbiElide_sound,
+          ``Fe.Sonatina.Stage3.Place.Early.Front.checkObjLoadStore_sound,
+          ``Fe.Sonatina.Stage3.Place.Early.Front.checkObjLowerOf_sound,
+          ``Fe.Sonatina.Stage3.Place.Early.Front.checkConstrefSpecialize_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.Early.Front.checkConstData_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.Early.Front.checkObjectCombine_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.Early.Front.checkObjOutParam_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.Early.Front.checkObjByvalAbi_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.Early.Front.checkObjAbiElide_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.Early.Front.checkObjLoadStore_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.Early.Front.checkObjLowerOf_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.Early.Front.checkWith_sound,
+          ``Fe.Sonatina.Stage3.Place.Early.Front.checkWith_globalsRead,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.refines_bin_early,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.deploy_code_bin_early,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.globalsRead_early,

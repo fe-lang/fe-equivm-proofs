@@ -10,7 +10,8 @@ import Fe.Sonatina.Stage3.Steps.Slice3b
 the last edge split (`S13.objectsOf`) and the handover object `source_ir` gives, `name.pre :
 Pre.Rec`, the record of the four earlier passes, `name.mem : Mem.Rec`, the record of the four
 steps of the memory legalization, and `name.early : Early.Rec`, the record of the five early passes
-after `evm_legalize`, and `name.head : Early.Head.Rec`, the record of `expand_abi`, `prune_funcs` and `evm_legalize`, from a sidecar file of version 11 (path from the project root).  `FeConstant.s13_runtime`: the kernel decides `S13.secCheck` of FeConstant's runtime
+after `evm_legalize`, `name.head : Early.Head.Rec`, the record of `expand_abi`, `prune_funcs` and `evm_legalize`, and `name.front :
+Early.Front.Rec`, the record of the eight passes `constref_specialize` to `obj_lower`, from a sidecar file of version 11 (path from the project root).  `FeConstant.s13_runtime`: the kernel decides `S13.secCheck` of FeConstant's runtime
 section (corpus v18, `-O0`; 52 functions, 5 of them split), and `FeERC20.s13_runtime` of FeERC20's
 (125 functions, 11 of them split): the kernel's type checking takes about 0.6 s and 2.4 s
 (`s3/slice2/HANDOFF.md`, "Review 38 follow-ups", has the measurements).
@@ -52,14 +53,16 @@ deriving instance Lean.ToExpr for Early.Head.Slot
 deriving instance Lean.ToExpr for Early.Head.Decls
 deriving instance Lean.ToExpr for Early.Head.DChanged
 deriving instance Lean.ToExpr for Early.Head.Rec
+deriving instance Lean.ToExpr for Early.Front.Rec
 
 /-- `s13_fixture name "sidecar"`. -/
 elab "s13_fixture " name:ident path:str : command => do
   let text ← IO.FS.readFile path.getString
   match objectsOf text with
   | .error e => throwError "{path.getString}: {e}"
-  | .ok (d, e, m, r, h, h') =>
+  | .ok (f, d, e, m, r, h, h') =>
     let n := (← getCurrNamespace) ++ name.getId
+    defConst (n ++ `front) (mkConst ``Early.Front.Rec) (toExpr f)
     defConst (n ++ `head) (mkConst ``Early.Head.Rec) (toExpr d)
     defConst (n ++ `early) (mkConst ``Early.Rec) (toExpr e)
     defConst (n ++ `mem) (mkConst ``Mem.Rec) (toExpr m)

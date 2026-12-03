@@ -1,5 +1,6 @@
 import Fe.Sonatina.H.Parse
 import Fe.Sonatina.Stage3.Steps.Early
+import Fe.Sonatina.Stage3.Steps.EarlyFront
 import Fe.Sonatina.Stage3.Steps.EarlyHead
 import Fe.Sonatina.Stage3.Steps.Mem
 import Fe.Sonatina.Stage3.Steps.Pre
@@ -247,6 +248,22 @@ structure HeadChanged where
   declsAfter : Except String Early.Head.Decls
   deriving Repr
 
+/-- The first eight early passes, `constref_specialize` to `obj_lower`: the functions a section's step lists, each as it
+    stood before the pass, and the declarations before `const_data` and `obj_lower` where they changed them, or
+    the reason the reader could not say.  A result, not a reader error, like `HeadChanged`. -/
+structure FrontChanged where
+  constrefSpecialize : Except String (List HFunc)
+  constData : Except String (List HFunc)
+  objectCombine : Except String (List HFunc)
+  objOutParam : Except String (List HFunc)
+  objByvalAbi : Except String (List HFunc)
+  objAbiElide : Except String (List HFunc)
+  objLoadStore : Except String (List HFunc)
+  objLower : Except String (List HFunc)
+  declsConstData : Except String (Option Early.Head.Decls)
+  declsObjLower : Except String (Option Early.Head.Decls)
+  deriving Repr
+
 /-- The three early passes whose steps are read into `Early.Head.Rec`, in the order the compiler runs them. -/
 def headObjectKinds : List String := ["expand_abi", "prune_funcs", "evm_legalize"]
 
@@ -301,6 +318,7 @@ structure PreSteps where
   memChanged : MemChanged
   earlyChanged : EarlyChanged
   headChanged : HeadChanged
+  frontChanged : FrontChanged
   beforeFold : List HFunc
   changed : List (List HFunc)
   deriving Repr
@@ -473,7 +491,32 @@ def parsePreSteps (j : Json) : P PreSteps := do
   -- the functions just before `legalize_edge_split`: the early passes composed over `lowered`
   let (firstEight, rest) := early.passes.splitAt (earlyKinds.length - earlyObjectKinds.length - headObjectKinds.length)
   let (headPasses, lastFive) := rest.splitAt headObjectKinds.length
-  let c₈ ← firstEight.foldlM (fun cur p => applyEarly p cur) (early.lowered.map (·, "lowered"))
+  -- the first eight: the functions each lists as before it, or why not (`const_data` and `obj_lower` may change the
+  -- declarations: the ones before are the last `decls` before the pass, else `start_decls`)
+  let mut frontCur := early.lowered.map (·, "lowered")
+  let mut frontLists : List (Except String (List HFunc)) := []
+  for p in firstEight do
+    let next ← applyEarly p frontCur
+    let listed := p.steps.flatMap (·.2.map (·.name))
+    let cur := frontCur
+    frontLists := frontLists ++ [do
+      unless p.added.isEmpty do throw s!"the pass {p.kind} adds a function"
+      unless p.removed.isEmpty do throw s!"the pass {p.kind} drops a function"
+      unless p.kind == "const_data" || p.kind == "obj_lower" || p.decls.isNone do
+        throw s!"the pass {p.kind} changes the declarations"
+      (cur.filter (listed.contains ·.1.name)).mapM fun (s, w) => s.read s!"the text before {p.kind}, from {w}"]
+    frontCur := next
+  let c₈ := frontCur
+  let declsBefore (k : Nat) : Except String (Option Early.Head.Decls) :=
+    if (early.passes[k]?.bind (·.decls)).isSome then
+      some <$> parseDeclsText (((early.passes.take k).filterMap (·.decls)).getLast?.getD startDecls)
+    else .ok none
+  let frontChanged : FrontChanged :=
+    { constrefSpecialize := frontLists.getD 0 (.ok []), constData := frontLists.getD 1 (.ok []),
+      objectCombine := frontLists.getD 2 (.ok []), objOutParam := frontLists.getD 3 (.ok []),
+      objByvalAbi := frontLists.getD 4 (.ok []), objAbiElide := frontLists.getD 5 (.ok []),
+      objLoadStore := frontLists.getD 6 (.ok []), objLower := frontLists.getD 7 (.ok []),
+      declsConstData := declsBefore 1, declsObjLower := declsBefore 7 }
   -- `expand_abi`, `prune_funcs`, `evm_legalize`: the functions each lists as before it, or why not
   let mut headCur := c₈
   let mut headLists : List (Except String (List HFunc)) := []
@@ -537,7 +580,7 @@ def parsePreSteps (j : Json) : P PreSteps := do
       rawMemoryCleanup := ← readListed "raw_memory_cleanup" s₄ (names rawSteps) }
   let beforeFold ← s₅.mapM fun (s, w) => s.read s!"the text before fold_fresh, from {w}"
   return { early, mem := ⟨s₀.map (·.1), les.flatMap (·.2), ml.flatMap (·.2), mc, rawSteps.flatMap (·.2)⟩,
-           memChanged, earlyChanged, headChanged, beforeFold, changed }
+           memChanged, earlyChanged, headChanged, frontChanged, beforeFold, changed }
 
 /-- The functions each of the last five passes changed, as they stood before it, and the section
     before the last pass, from the section `S'` after the nine.  Each function is followed through
@@ -578,9 +621,18 @@ def checkEarlyEnd (name : String) (S : HSection) (texts : List RawSnap) : P Unit
     unless S.module.func? t.name == some (← t.read s!"{name}, the early record's last text") do
       throw s!"{name}: {t.name}: the early record's last text is not the object's function before the memory legalization"
 
-/-- The records of the early passes 9 to 11, of the last five early passes, of the memory legalization and of the
+/-- The object the front record ends at, the object just before `constref_specialize`, is what the record starts from: the
+    section has exactly the functions of `lowered`, each the function its text reads as, and the declarations of
+    `start_decls`.  Only asked when every step of the first eleven passes is read (an unread step is no object). -/
+def checkFrontEnd (name : String) (S : HSection) (lowered : List RawSnap) (startDecls : String) : P Unit := do
+  checkEarlyEnd s!"{name} (the record's start)" S lowered
+  let d ← (parseDeclsText startDecls).mapError (s!"{name}: start_decls: " ++ ·)
+  unless d == Early.Head.Decls.ofModule S.module do
+    throw s!"{name}: the declarations of start_decls are not the declarations of the object the record starts from"
+
+/-- The records of the early passes 1 to 8, 9 to 11, of the last five early passes, of the memory legalization and of the
     passes before the last edge split, the handover object `h` before it, and the handover object `h'` of a
-    sidecar of version 11 (`H.Parse.objectOfSidecar`), as `(d, e, m, r, h, h')`: `h` is `h'` with, in each section, the functions
+    sidecar of version 11 (`H.Parse.objectOfSidecar`), as `(f, d, e, m, r, h, h')`: `h` is `h'` with, in each section, the functions
     the split changed as they were (`PreSteps.before`), `r` has the other four passes' functions as
     they were, `m` the functions of the four steps of the memory legalization as they were
     (`PreSteps.memChanged`), `e` the functions of the five early passes after `evm_legalize` as they
@@ -590,7 +642,7 @@ def checkEarlyEnd (name : String) (S : HSection) (texts : List RawSnap) : P Unit
     shape, and not returned; the object `Mem.Rec.before m (r.before h)` is checked to be the one the early
     record composes to (`checkEarlyEnd`). -/
 def objectsOf (text : String) :
-    P (Early.Head.Rec × Early.Rec × Mem.Rec × Pre.Rec × H.Object × H.Object) := do
+    P (Early.Front.Rec × Early.Head.Rec × Early.Rec × Mem.Rec × Pre.Rec × H.Object × H.Object) := do
   let json ← Json.parse text
   let version ← json.getObjValAs? Nat "version"
   unless version == 11 do
@@ -598,7 +650,7 @@ def objectsOf (text : String) :
   let h' ← H.Parse.objectOfSidecar text
   let sections ← json.getObjValAs? (Array Json) "sections"
   let before (name : String) (S' : HSection) :
-      P (HeadChanged × EarlyChanged × MemChanged × List (List HFunc) × HSection × List RawSnap) := do
+      P (PreSteps × List (List HFunc) × HSection) := do
     let some s := sections.find? (·.getObjValAs? String "name" == .ok name)
       | throw s!"no compiled section {name}"
     let pre ← parsePreSteps (← (← s.getObjVal? "lowering").getObjVal? "pre_machine_steps")
@@ -607,9 +659,13 @@ def objectsOf (text : String) :
     if let .ok d := pre.headChanged.declsAfter then
       unless d == Early.Head.Decls.ofModule S'.module do
         throw s!"{name}: the declarations after evm_legalize are not the section's"
-    return (pre.headChanged, pre.earlyChanged, pre.memChanged, ins, S, pre.mem.lowered)
-  let (headInit, earlyInit, memInit, insInit, init, endInit) ← before "init" h'.init
-  let (headRuntime, earlyRuntime, memRuntime, insRuntime, runtime, endRuntime) ← before "runtime" h'.runtime
+    return (pre, ins, S)
+  let (preInit, insInit, init) ← before "init" h'.init
+  let (preRuntime, insRuntime, runtime) ← before "runtime" h'.runtime
+  let (headInit, earlyInit, memInit) := (preInit.headChanged, preInit.earlyChanged, preInit.memChanged)
+  let (headRuntime, earlyRuntime, memRuntime) := (preRuntime.headChanged, preRuntime.earlyChanged, preRuntime.memChanged)
+  let (frontInit, frontRuntime) := (preInit.frontChanged, preRuntime.frontChanged)
+  let (endInit, endRuntime) := (preInit.mem.lowered, preRuntime.mem.lowered)
   let pass (i : Nat) : Pre.Changed := ⟨insInit.getD i [], insRuntime.getD i []⟩
   let step (f : MemChanged → List HFunc) : Pre.Changed := ⟨f memInit, f memRuntime⟩
   let early (f : EarlyChanged → List HFunc) : Pre.Changed := ⟨f earlyInit, f earlyRuntime⟩
@@ -628,6 +684,22 @@ def objectsOf (text : String) :
         let (i, r) ← both (·.evmLegalize)
         let (di, dr) ← both (·.declsBefore)
         return ⟨⟨i, r⟩, di, dr⟩)⟩
+  let bothF {α : Type} (f : FrontChanged → Except String α) : Except String (α × α) := do
+    let i ← (f frontInit).mapError ("init: " ++ ·)
+    let r ← (f frontRuntime).mapError ("runtime: " ++ ·)
+    return (i, r)
+  let slotP (f : FrontChanged → Except String (List HFunc)) : Early.Head.Slot Pre.Changed :=
+    slot ((bothF f).map fun (i, r) => ⟨i, r⟩)
+  let slotD (f : FrontChanged → Except String (List HFunc))
+      (g : FrontChanged → Except String (Option Early.Head.Decls)) : Early.Head.Slot Early.Head.DChanged :=
+    slot (do
+      let (i, r) ← bothF f
+      let (di, dr) ← bothF g
+      return ⟨⟨i, r⟩, di, dr⟩)
+  let fr : Early.Front.Rec :=
+    ⟨slotP (·.constrefSpecialize), slotD (·.constData) (·.declsConstData), slotP (·.objectCombine),
+      slotP (·.objOutParam), slotP (·.objByvalAbi), slotP (·.objAbiElide), slotP (·.objLoadStore),
+      slotD (·.objLower) (·.declsObjLower)⟩
   let e : Early.Rec :=
     ⟨early (·.adce), early (·.cfgCleanup), early (·.postCfgCleanup), early (·.aggregateCleanup),
       ⟨earlyInit.dropped, earlyRuntime.dropped⟩⟩
@@ -639,6 +711,14 @@ def objectsOf (text : String) :
   let hEnd := m.before (r.before h)
   checkEarlyEnd "init" hEnd.init endInit
   checkEarlyEnd "runtime" hEnd.runtime endRuntime
-  return (d, e, m, r, h, h')
+  -- the front record ends at what the sidecar starts from, when it is an object
+  let allRead {α : Type} (x : Early.Head.Slot α) : Bool := match x with | .step _ => true | .unread _ => false
+  if allRead fr.constrefSpecialize && allRead fr.constData && allRead fr.objectCombine && allRead fr.objOutParam &&
+      allRead fr.objByvalAbi && allRead fr.objAbiElide && allRead fr.objLoadStore && allRead fr.objLower &&
+      allRead d.expandAbi && allRead d.pruneFuncs && allRead d.evmLegalize then
+    let hFront := fr.before (d.before (e.before hEnd))
+    checkFrontEnd "init" hFront.init preInit.early.lowered preInit.early.startDecls
+    checkFrontEnd "runtime" hFront.runtime preRuntime.early.lowered preRuntime.early.startDecls
+  return (fr, d, e, m, r, h, h')
 
 end Fe.Sonatina.Stage3.Place.S13

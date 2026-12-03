@@ -1,0 +1,77 @@
+import Fe.Sonatina.Stage3.Steps.EarlyFront
+import Fe.Sonatina.Stage3.Steps.Slice3d
+
+/-!
+# Slice 3e: the passes `constref_specialize` to `obj_lower` (`s3/early5`)
+
+`slice3e_sound` takes the bytes to the object `d.before (e.before (m.before (r.before h)))` just before `expand_abi`.
+The sidecar's record of the eight passes before it (`Early.Front.Rec`, `EarlyFront.lean`: `constref_specialize`,
+`const_data`, `object_combine`, `obj_out_param`, `obj_byval_abi`, `obj_abi_elide`, `obj_load_store`, `obj_lower`) gives
+the object `f.before (d.before (…))` just before `constref_specialize`: its functions are the sidecar's `lowered`
+texts, the functions of the section right after its selection, and its declarations are `start_decls` (the reader
+checks it when every step is read: `S13.checkFrontEnd`).  `Early.Front.check f (d.before (…)) = true` accepts the eight
+when each step's checker does; today every checker is the empty one (`obj_lower`'s plugs in as `EarlyFront.lean`
+says), so no real contract reaches this boundary but the ones whose passes list no function.  `slice3e_sound` is
+`slice3e_sound` with that hypothesis; `slice3c_*`, `slice3d_*` and their capstones are unchanged.
+-/
+
+namespace Fe.Sonatina.Stage3.Place
+
+open Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Ethereum Ethereum.EVM
+
+/-- Slice 3e: the bytes refine the handover object `f.before (d.before (e.before (m.before (r.before h))))` just before
+    the compiler's `constref_specialize`, the functions right after the section's selection, when `slice3d_sound`'s
+    hypotheses hold and each of the eight passes before them is accepted
+    (`Early.Front.check f (d.before (e.before (m.before (r.before h))))`). -/
+theorem slice3e_sound {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec} {e : Early.Rec}
+    {d : Early.Head.Rec} {f : Early.Front.Rec} {rr ri : Record}
+    (hv : s.validate = true) (hc : Fe.Sonatina.Check.checkSpills s = true)
+    (hp : s.placeCheck h' rr ri = true) (he : S13.check h h' = true)
+    (hpre : Pre.check r h = true) (hmem : Mem.check m (r.before h) = true)
+    (hearly : Early.check e (m.before (r.before h)) = true)
+    (hhead : Early.Head.check d (e.before (m.before (r.before h))) = true)
+    (hfront : Early.Front.check f (d.before (e.before (m.before (r.before h)))) = true) :
+    RefinesOnH .P1 (s.code "runtime") (f.before (d.before (e.before (m.before (r.before h))))) CalldataFits ∧
+      RefinesDeployH .P1 (s.code "init") (f.before (d.before (e.before (m.before (r.before h)))))
+        (fun _ => True) CalldataFits := by
+  obtain ⟨hR, hD⟩ := slice3d_sound hv hc hp he hpre hmem hearly hhead
+  have hm := Early.Front.check_sound hfront
+  exact ⟨hR.of_refines hm, hD.of_refines hm⟩
+
+/-- `slice3d_deploy_code` for the object `f.before (d.before (e.before (m.before (r.before h))))` just before
+    `constref_specialize`: a deployment by the init bytes that succeeds returns the runtime bytes as the code,
+    unless, under the call's real feed, that object's init section has a run that is `ub` or `exhausted`. -/
+theorem slice3e_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec} {e : Early.Rec}
+    {d : Early.Head.Rec} {f : Early.Front.Rec} {rr ri : Record}
+    (hv : s.validate = true) (hc : Fe.Sonatina.Check.checkSpills s = true)
+    (hp : s.placeCheck h' rr ri = true) (hd : s.deployCheck h' = true)
+    (he : S13.check h h' = true) (hpre : Pre.check r h = true)
+    (hmem : Mem.check m (r.before h) = true) (hearly : Early.check e (m.before (r.before h)) = true)
+    (hhead : Early.Head.check d (e.before (m.before (r.before h))) = true)
+    (hfront : Early.Front.check f (d.before (e.before (m.before (r.before h)))) = true)
+    {σ σ₀ : AccountMap} {g : UInt256} {A : Substate} {I : ExecutionEnv} {args : ByteArray}
+    (hI : I.code = s.code "init" ++ args) (ho : OwnerExists σ I) (hperm : I.perm = true)
+    (hcf : CalldataFits I) {accounts : AccountMap} {g' : UInt256} {A' : Substate}
+    {code : ByteArray} (hx : Ξ σ σ₀ g A I = .ok (.success (accounts, g', A') code)) :
+    code = s.code "runtime" ∨ ∃ feed, RealFeed σ σ₀ g A I feed ∧
+      ((f.before (d.before (e.before (m.before (r.before h))))).Deploy args I (World.init σ A feed) .ub ∨
+        (f.before (d.before (e.before (m.before (r.before h))))).Deploy args I (World.init σ A feed) .exhausted) := by
+  rcases slice3d_deploy_code hv hc hp hd he hpre hmem hearly hhead hI ho hperm hcf hx with hcode | ⟨feed, hreal, hex⟩
+  · exact .inl hcode
+  · exact .inr ⟨feed, hreal, (Early.Front.check_sound hfront).deploy_excuse hex⟩
+
+/-- The code reads each global of `h'`'s sections at its symbol, so it does those of the object just before
+    `constref_specialize`: through `slice3d_globalsRead`, then the eight steps (`Early.Front.globalsRead_before`: the
+    declarations before `const_data` and `obj_lower` agree with the section's on the globals, which their checkers
+    assert). -/
+theorem slice3e_globalsRead {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec} {e : Early.Rec}
+    {d : Early.Head.Rec} {f : Early.Front.Rec} {rc ic : ByteArray} (he : S13.check h h' = true)
+    (hhead : Early.Head.check d (e.before (m.before (r.before h))) = true)
+    (hfront : Early.Front.check f (d.before (e.before (m.before (r.before h)))) = true)
+    (hr : h'.runtime.GlobalsRead rc ∧ h'.init.GlobalsRead ic) :
+    (f.before (d.before (e.before (m.before (r.before h))))).runtime.GlobalsRead rc ∧
+      (f.before (d.before (e.before (m.before (r.before h))))).init.GlobalsRead ic :=
+  Early.Front.globalsRead_before hfront
+    (slice3d_globalsRead (m := m) (r := r) (e := e) (d := d) he hhead hr)
+
+end Fe.Sonatina.Stage3.Place

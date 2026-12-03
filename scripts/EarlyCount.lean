@@ -1,5 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.S13Read
 import Fe.Sonatina.Stage3.Steps.Early
+import Fe.Sonatina.Stage3.Steps.EarlyFront
 import Fe.Sonatina.Stage3.Steps.EarlyHead
 
 /-!
@@ -38,6 +39,23 @@ def headCounts (d : Early.Head.Rec) : List Nat :=
    | .step c => (if c.declsInit.isSome then 1 else 0) + (if c.declsRuntime.isSome then 1 else 0)
    | .unread _ => 0]
 
+/-- The functions each of the eight front passes listed, and the sections whose declarations `const_data` and
+    `obj_lower` changed (nothing for a step the reader could not read). -/
+def frontCounts (f : Early.Front.Rec) : List Nat :=
+  let lp (x : Early.Head.Slot Pre.Changed) : Nat := match x with | .step c => c.init.length + c.runtime.length | .unread _ => 0
+  let ld (x : Early.Head.Slot Early.Head.DChanged) : Nat :=
+    match x with | .step c => c.changed.init.length + c.changed.runtime.length | .unread _ => 0
+  let dd (x : Early.Head.Slot Early.Head.DChanged) : Nat :=
+    match x with
+    | .step c => (if c.declsInit.isSome then 1 else 0) + (if c.declsRuntime.isSome then 1 else 0)
+    | .unread _ => 0
+  [lp f.constrefSpecialize, ld f.constData, lp f.objectCombine, lp f.objOutParam, lp f.objByvalAbi, lp f.objAbiElide,
+    lp f.objLoadStore, ld f.objLower, dd f.constData, dd f.objLower]
+
+def frontNames : List String :=
+  ["constref_specialize", "const_data", "object_combine", "obj_out_param", "obj_byval_abi", "obj_abi_elide",
+   "obj_load_store", "obj_lower"]
+
 def passNames : List String :=
   ["evm_legalize_adce", "evm_legalize_cfg_cleanup", "post_evm_legalize_cfg_cleanup", "aggregate_cleanup",
    "post_validate_prune"]
@@ -55,12 +73,17 @@ structure Row where
   headInfo : List String
   head : List (Option (String × String × String))
   headCounts : List Nat
+  frontVerdict : String
+  frontInfo : List String
+  front : List (Option (String × String × String))
+  frontCounts : List Nat
 
 def rowOf (text : String) : Row :=
   match objectsOf text with
   | .error e => { verdict := "reader error", info := [e, "", ""], early := [], counts := [],
-                  headVerdict := "reader error", headInfo := [e, "", ""], head := [], headCounts := [] }
-  | .ok (d, e, m, r, h, _) =>
+                  headVerdict := "reader error", headInfo := [e, "", ""], head := [], headCounts := [],
+                  frontVerdict := "reader error", frontInfo := [e, "", ""], front := [], frontCounts := [] }
+  | .ok (f, d, e, m, r, h, _) =>
     let h₀ := m.before (r.before h)
     let vs := Early.verdicts e h₀
     let h₁ := e.before h₀
@@ -73,8 +96,14 @@ def rowOf (text : String) : Row :=
       | none, true => ("accepted", ["", "", ""])
       | some (pass, sec, d), false => ("rejected", [pass, sec, d])
       | _, _ => ("DISAGREES", ["", "", ""])
+    let h₂ := d.before h₁
+    let (fv, fi) := match Early.Front.why f h₂, Early.Front.check f h₂ with
+      | none, true => ("accepted", ["", "", ""])
+      | some (pass, sec, d), false => ("rejected", [pass, sec, d])
+      | _, _ => ("DISAGREES", ["", "", ""])
     { verdict := v, info := i, early := vs, counts := counts e,
-      headVerdict := hvv, headInfo := hi, head := hv, headCounts := headCounts d }
+      headVerdict := hvv, headInfo := hi, head := hv, headCounts := headCounts d,
+      frontVerdict := fv, frontInfo := fi, front := Early.Front.verdicts f h₂, frontCounts := frontCounts f }
 
 def sidecarsUnder (root : String) : IO (Array System.FilePath) := do
   let fs ← System.FilePath.walkDir root
@@ -103,7 +132,7 @@ def main (roots : List String) : IO Unit := do
     let paths ← sidecarsUnder root
     for p in paths do
       let row := rowOf (← IO.FS.readFile p)
-      IO.println s!"{p}\t{row.verdict}\t{"\t".intercalate row.info}\t{row.counts}\t{row.headVerdict}\t{"\t".intercalate row.headInfo}\t{row.headCounts}"
+      IO.println s!"{p}\t{row.verdict}\t{"\t".intercalate row.info}\t{row.counts}\t{row.headVerdict}\t{"\t".intercalate row.headInfo}\t{row.headCounts}\t{row.frontVerdict}\t{"\t".intercalate row.frontInfo}\t{row.frontCounts}"
       rows := rows ++ [row]
     let readable := rows.filter (·.verdict != "reader error")
     IO.println s!"# {root}: {paths.size} sidecars, {readable.length} read, \
@@ -130,6 +159,22 @@ def main (roots : List String) : IO Unit := do
       for (d, n) in countBy ((refused.filter fun r => ((r.head.getD i none).map (·.2.1) |>.getD "") != "").map fun r =>
           generic ((r.head.getD i none).map (·.2.2) |>.getD "")) do
         IO.println s!"#     refused x{n}: {d.take 100}"
+    for (name, i) in frontNames.zip (List.range 8) do
+      let refused := readable.filter fun r => (r.front.getD i none).isSome
+      let unread := refused.filter fun r => ((r.front.getD i none).map (·.2.1) |>.getD "x") == ""
+      let listed := readable.filter fun r => r.frontCounts.getD i 0 > 0
+      IO.println s!"#   {name}: empty step in {readable.length - refused.length}, lists a function in {listed.length}, \
+        unreadable step in {unread.length}"
+      for (d, n) in countBy (unread.map fun r => unreadClass ((r.front.getD i none).map (·.2.2) |>.getD "")) do
+        IO.println s!"#     unreadable x{n}: {d}"
+    -- `checkFrontEnd` ran (the reader asks it of a sidecar whose first eleven steps are all read)
+    let unreadOf (v : Option (String × String × String)) : Bool := v.any (·.2.1 == "")
+    let boundary := readable.filter fun r => !(r.front.any unreadOf || r.head.any unreadOf)
+    IO.println s!"#   the front record's start checked (`checkFrontEnd`: every step of passes 1 to 11 read): {boundary.length} sidecars"
+    let early7 := readable.filter fun r => (r.front.take 7).all (·.isNone)
+    IO.println s!"#   passes 1 to 7 all empty: {early7.length} sidecars; passes 1 to 8 accepted (Early.Front.check): \
+      {(rows.filter (·.frontVerdict == "accepted")).length}; all three records accepted: \
+      {(rows.filter fun r => r.verdict == "accepted" && r.headVerdict == "accepted" && r.frontVerdict == "accepted").length}"
     let declChanged := readable.filter fun r => r.headCounts.getD 3 0 > 0
     IO.println s!"#   evm_legalize changed the declarations in {declChanged.length} sidecars \
       ({(readable.map fun r => r.headCounts.getD 3 0).foldl (· + ·) 0} sections)"
