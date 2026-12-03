@@ -91,21 +91,16 @@ theorem term_sim {c : H.Ctx} {I : ExecutionEnv} {D : List (Nat × Ty)} {ρ : Nat
     | some vals' =>
       obtain ⟨vals, hvals, rfl⟩ := mapM_wide hE vs
         (fun o ho => hv o (by simp [HTerm.ops, Term.args, ho])) vals' hm
-      have hall : (vals.map norm).all H.Val.isScalar = vals.all H.Val.isScalar := by
-        simp [List.all_map, Function.comp_def, norm_isScalar]
       rw [hm] at h
-      simp only [hall] at h
       rw [hvals]
-      by_cases hsc : vals.all H.Val.isScalar = true
-      · simp only [hsc, if_true, hTRes, Option.some.injEq] at h ⊢
-        subst h
-        refine ⟨_, rfl, rfl, ?_⟩
-        exact ret_F3 hE vs f.rets vals hvals hlen hty
-          (fun o ho => by
-            have := hv o (by simp [HTerm.ops, Term.args, ho])
-            simp only [valOp, Bool.and_eq_true] at this
-            exact this.1)
-      · simp [hsc, hTRes] at h
+      simp only [hTRes, Option.some.injEq] at h ⊢
+      subst h
+      refine ⟨_, rfl, rfl, ?_⟩
+      exact ret_F3 hE vs f.rets vals hvals hlen hty
+        (fun o ho => by
+          have := hv o (by simp [HTerm.ops, Term.args, ho])
+          simp only [valOp, Bool.and_eq_true] at this
+          exact this.1)
   · have hnr : ∀ vs, t ≠ .base (.ret vs) := fun vs h => hr ⟨vs, h⟩
     rw [stepTerm_norm I st (wop ρ) t hnr hops] at h
     refine ⟨r', h, ?_⟩

@@ -29,7 +29,7 @@ theorem normM_eq_norm {T : List (String × List Ty)} {v : H.Val} {t : Ty}
       · simp [h8]
       · have h8' : narrow bits = false := by simpa using h8
         simp [h8', hn]
-    | ptr p =>
+    | ptr _ | objRef _ =>
       simp only [H.Val.fitsIn, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
       obtain ⟨rfl, -⟩ := h
       simp [normM, norm, wmem, wbits, narrow]

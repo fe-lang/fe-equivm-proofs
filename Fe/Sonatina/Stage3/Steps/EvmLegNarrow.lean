@@ -753,6 +753,23 @@ theorem ovfN_arith {op : OvfOp} (hop : op = .uaddo ∨ op = .umulo) {k x y : Nat
     · simp only [ovfBin, BinOp.eval, ← Nat.cast_mul, wrap_natCast]
     · simp only [OvfOp.eval, ← Nat.cast_mul, wrap_natCast, ge_iff_le]
 
+/-- The input's `uaddo`, `usubo`, `umulo` of two narrow words. -/
+theorem stepInst_ovfN_src {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.State} {op : OvfOp}
+    {a b : Operand} {k x y S : Nat} {F : Bool}
+    (hop : op = .uaddo ∨ op = .usubo ∨ op = .umulo)
+    (hxa : evalOp e a = some (.int k x)) (hxb : evalOp e b = some (.int k y))
+    (hov : op.eval k x y = (S, F)) :
+    H.stepInst c I e st (.base (.ovf op a b)) = .ok [.int k S, .int 1 (if F then 1 else 0)] st := by
+  have h1 := congrArg Prod.fst hov
+  rcases hop with rfl | rfl | rfl
+  · simp [H.stepInst, hxa, hxb, H.Val.isScalar, H.Val.bits, H.State.word, H.Val.word, hov,
+      H.binVal, BinOp.generic]
+    simpa [OvfOp.eval, BinOp.eval] using h1
+  · simp [H.stepInst, hxa, hxb, H.Val.isScalar, H.Val.bits, H.State.word, H.Val.word, hov,
+      H.binVal, BinOp.generic]
+    simpa [OvfOp.eval, BinOp.eval] using h1
+  · simp [H.stepInst, hxa, hxb, H.Val.isScalar, H.Val.bits, H.State.word, H.Val.word, hov]
+
 /-- `d.iK, f.i1 = uaddo, usubo, umulo a b` at a narrow width, and its window of three statements. -/
 theorem ovfN_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
     {C : CallRel (HLang c I)} {D : List (Nat × Ty)} {ρ : Nat → Nat} (hinj : RInj D ρ) {s : HStmt}
@@ -843,8 +860,7 @@ theorem ovfN_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
         rw [hv₂]
         have hfit : (H.Val.int k S).fitsIn c.structs (.int k) = true := by simp [H.Val.fitsIn, hSlt]
         refine ⟨.int k S, .int 1 (if F then 1 else 0), ?_, hfit, fits_flag _, ?_⟩
-        · rw [hsi]
-          simp [H.stepInst, hxa, hxb, H.Val.isScalar, H.Val.bits, H.State.word, H.Val.word, hov]
+        · rw [hsi]; exact stepInst_ovfN_src hop hxa hxb hov
         · exact ((hE.insert_tmp hr _).insert_eq hinj hdl₁ hfit hρ₁ hdk₁
             (by simp [norm, narrow_wbits hk])).insert_eq hinj hdl₂ (fits_flag _) hρ₂ hdk₂
             (norm_flag _).symm

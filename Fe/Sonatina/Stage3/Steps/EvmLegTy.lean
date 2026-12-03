@@ -74,6 +74,7 @@ theorem tyIn_mono : ∀ (f : Nat) (t : Ty), tyIn T' T f t = true → tyIn T' T (
       | none => rfl
       | some fs => exact List.all_eq_true.mpr fun t ht => tyIn_mono f t (hf fs hl t ht)
     | array e n => simpa [tyIn] using tyIn_mono f e (tyIn_array h)
+    | objRef e => simp [tyIn] at h
     | _ => simp [tyIn]
 
 theorem tyIn_le {f g : Nat} (hfg : f ≤ g) {t : Ty} (h : tyIn T' T f t = true) :
@@ -316,7 +317,7 @@ theorem zeroOf_widen :
   intro fuel
   induction fuel with
   | zero =>
-    intro t _
+    intro t ht
     cases t with
     | int n =>
       rw [legalMem_int]
@@ -325,7 +326,7 @@ theorem zeroOf_widen :
       · simp [Val.zeroOf, h]
     | ptr e => simp [legalMem, legalTy, Val.zeroOf, normM, wmem_256]
     | array e n => rw [legalMem_array]; simp [Val.zeroOf]
-    | _ => simp [legalMem, legalTy, Val.zeroOf]
+    | _ => first | (simp [legalMem, legalTy, Val.zeroOf]; done) | simp [tyIn] at ht
   | succ fuel ih =>
     intro t ht
     cases t with
@@ -350,7 +351,7 @@ theorem zeroOf_widen :
         simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some,
           foldlM_zeroOf_widen fuel ih fs (hf fs hl)]
         cases fs.mapM (Val.zeroOf T fuel) <;> simp [normM, normMs_eq_map]
-    | _ => simp [legalMem, legalTy, Val.zeroOf]
+    | _ => first | (simp [legalMem, legalTy, Val.zeroOf]; done) | simp [tyIn] at ht
 
 /-! ## Values -/
 
@@ -384,7 +385,7 @@ mutual
 theorem fitsIn_normM :
     ∀ (v : H.Val) (t : Ty) (fuel : Nat), tyIn T' T fuel t = true → v.fitsIn T t = true →
       (normM v).fitsIn T' (legalMem t) = true
-  | .int bits x, t, fuel, _, h => by
+  | .int bits x, t, fuel, ht, h => by
     cases t with
     | int n =>
       simp only [H.Val.fitsIn, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
@@ -396,15 +397,15 @@ theorem fitsIn_normM :
       simp only [H.Val.fitsIn, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
       obtain ⟨rfl, hx⟩ := h
       simpa [normM, legalMem, legalTy, H.Val.fitsIn, wmem_256] using hx
-    | _ => simp [H.Val.fitsIn] at h
-  | .ptr b o, t, fuel, _, h => by
+    | _ => first | (simp [H.Val.fitsIn] at h; done) | simp [tyIn] at ht
+  | .ptr b o, t, fuel, ht, h => by
     cases t with
     | int n =>
       simp only [H.Val.fitsIn, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
       obtain ⟨rfl, hx⟩ := h
       simpa [normM, legalMem_int, H.Val.fitsIn, wmem_256] using hx
     | ptr p => simpa [normM, legalMem, legalTy, H.Val.fitsIn] using h
-    | _ => simp [H.Val.fitsIn] at h
+    | _ => first | (simp [H.Val.fitsIn] at h; done) | simp [tyIn] at ht
   | .agg fs, t, fuel, ht, h => by
     simp only [H.Val.fitsIn] at h
     cases hf : Ty.fieldTys T t with
@@ -466,7 +467,7 @@ theorem fitsIn_norm {v : H.Val} {τ : Ty} {fuel : Nat} (ht : tyIn T' T fuel τ =
       simp only [H.Val.fitsIn, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
       obtain ⟨rfl, hx⟩ := h
       simpa [norm, legalTy, H.Val.fitsIn, wbits, narrow] using hx
-    | _ => simp [H.Val.fitsIn] at h
+    | _ => first | (simp [H.Val.fitsIn] at h; done) | simp [tyIn] at ht
   | ptr b o =>
     cases τ with
     | int n =>
@@ -474,7 +475,7 @@ theorem fitsIn_norm {v : H.Val} {τ : Ty} {fuel : Nat} (ht : tyIn T' T fuel τ =
       obtain ⟨rfl, ho⟩ := h
       simpa [norm, legalTy, H.Val.fitsIn, wbits, narrow] using ho
     | ptr p => simpa [norm, legalTy, H.Val.fitsIn] using h
-    | _ => simp [H.Val.fitsIn] at h
+    | _ => first | (simp [H.Val.fitsIn] at h; done) | simp [tyIn] at ht
   | agg fs =>
     have := fitsIn_normM (T' := T') (T := T) (.agg fs) τ fuel ht h
     cases τ with
@@ -509,7 +510,7 @@ theorem normM_stable :
       simp only [H.Val.fitsIn, Bool.and_eq_true, beq_iff_eq] at h
       obtain ⟨rfl, -⟩ := h
       simp [normM, wmem_256]
-    | _ => simp [H.Val.fitsIn] at h
+    | _ => first | (simp [H.Val.fitsIn] at h; done) | (cases fuel <;> simp [stableTy] at hs)
   | .ptr _ _, _, _, _, _ => rfl
   | .agg fs, t, fuel, hs, h => by
     simp only [H.Val.fitsIn] at h
@@ -561,7 +562,7 @@ theorem norm_stable {v : H.Val} {t : Ty} {fuel : Nat}
       simp only [H.Val.fitsIn, Bool.and_eq_true, beq_iff_eq] at h
       obtain ⟨rfl, -⟩ := h
       simp [norm, wbits, narrow]
-    | _ => simp [H.Val.fitsIn] at h
+    | _ => first | (simp [H.Val.fitsIn] at h; done) | (cases fuel <;> simp [stableTy] at hs)
   | ptr _ _ => rfl
   | agg fs =>
     have := normM_stable (.agg fs) t fuel hs h

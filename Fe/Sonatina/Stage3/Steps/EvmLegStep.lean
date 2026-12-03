@@ -94,6 +94,14 @@ theorem stepInst_tbl {c' c : H.Ctx} (hsym : c'.symbol = c.symbol) {I : Execution
   | mloadBytes _ _ => simp [H.stepInst]
   | truncNuw _ _ => simp [H.stepInst]
   | extractConst _ _ => simp [H.stepInst]
+  | divOvf _ _ _ => simp [H.stepInst]
+  | bswap _ => simp [H.stepInst]
+  | objAlloc _ => simp [tblFree] at h
+  | objProj _ _ _ => simp [tblFree] at h
+  | objIndex _ _ _ => simp [tblFree] at h
+  | objLoad _ _ => simp [tblFree] at h
+  | objStore _ _ _ => simp [tblFree] at h
+  | objMaterializeStack _ _ => simp [tblFree] at h
 
 theorem stepInst_legalize (c : H.Ctx) (I : ExecutionEnv) (e : HEnv) (st : H.State)
     (g : Operand → Operand) (i : HInst) (hemb : embOk i = true) (hcf : tblFree i = true) :
@@ -185,11 +193,18 @@ theorem evalOp_wide_ty {structs D ρ} {e' e : HEnv} (hE : EnvT structs D ρ e' e
     simp [wop, H.evalOp, h1]
   | imm n c => simp [wop, H.evalOp, norm]
 
+theorem legalize_eq_objAlloc {g : Operand → Operand} {i : HInst} {ty : Ty}
+    (h : i.legalize g = .objAlloc ty) : ∃ ty', i = .objAlloc ty' := by
+  cases i with
+  | base j => cases j <;> simp [HInst.legalize, HInst.mapOps, Inst.mapOps] at h
+  | objAlloc ty' => exact ⟨ty', rfl⟩
+  | _ => simp [HInst.legalize, HInst.mapOps] at h
+
 /-- A statement the pass leaves in place runs in the output as in the input, given that `stepInst`
     agrees and a `malloc`'s size does. -/
 theorem hstep_inplace {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv} {e' e : HEnv}
     {st : H.State} {ρ : Nat → Nat} {s : HStmt} {r : SRes H.Val H.State H.Outcome}
-    (hEq : H.stepInst c' I e' st (legalStmt ρ s).inst = H.stepInst c I e st s.inst)
+    (hno : ∀ ty, s.inst ≠ .objAlloc ty) (hEq : H.stepInst c' I e' st (legalStmt ρ s).inst = H.stepInst c I e st s.inst)
     (hmal : ∀ a, s.inst = .base (.malloc a) → evalOp e' (wop ρ a) = evalOp e a)
     (hal : ∀ ty, s.inst = .base (.alloca ty) → tyIn c'.structs c.structs sizeFuel ty = true)
     (h : HStep c' I e' st (legalStmt ρ s) r) : HStep c I e st s r := by
@@ -208,6 +223,9 @@ theorem hstep_inplace {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv} {e' 
   | exhausted hs hv hsc hbud =>
     obtain ⟨a, hsi, rfl⟩ := legalize_eq_malloc (hi ▸ hs)
     exact HStep.exhausted hsi ((hmal a hsi) ▸ hv) hsc hbud
+  | objAlloc hs =>
+    obtain ⟨ty', hsi⟩ := legalize_eq_objAlloc (hi ▸ hs)
+    exact absurd hsi (hno ty')
 
 /-- The agreement of `stepInst` for a statement whose operands the output has as the input's, and
     that reads nothing of the context. -/

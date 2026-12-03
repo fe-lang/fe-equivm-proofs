@@ -91,6 +91,7 @@ def tyIn (T' T : List (String × List Ty)) : Nat → Ty → Bool
   | f + 1, .struct n =>
     nameOk T' T n && match T.lookup n with | some fs => fs.all (tyIn T' T f) | none => true
   | f + 1, .array e _ => tyIn T' T f e
+  | _, .objRef _ => false
   | _, _ => true
 
 /-- The struct types a `gep`'s path visits are touched: through a pointer or an array, and through
@@ -305,6 +306,10 @@ def inPlaceWhy (structs : List (String × List Ty)) (M : HModule) (D : List (Nat
   | .truncNuw .. => some "trunc_nuw (undecided)"
   | .aggMake .. => some "an agg.make is a window"
   | .extractConst .. => some "an extract_value is a window"
+  | .divOvf .. => some "an overflow-reporting division (evm_udivo, evm_sdivo)"
+  | .bswap _ => some "bswap (the pass lowers it to a network of shifts and masks)"
+  | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objMaterializeStack .. =>
+    some "an obj instruction (after the pass)"
 
 /-! ## The statements the pass rewrites -/
 
@@ -613,6 +618,7 @@ def plainOp (structs : List (String × List Ty)) (D : List (Nat × Ty)) : Operan
 def tblFree : HInst → Bool
   | .base (.mload _ ty) | .base (.mstore _ _ ty) => Ty.value ty
   | .aggMake .. | .gep .. => false
+  | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objMaterializeStack .. => false
   | _ => true
 
 /-- A load of a stable aggregate: the output's is the input's over the widened table. -/

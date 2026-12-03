@@ -153,6 +153,8 @@ theorem inplace_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
       obtain ⟨y, rfl, hy⟩ := operand_narrow hE hbx hn256 hx
       simp [H.Val.fits, hy]
     · exact stepInst_eq_plain hcc hemb hcf (fun o ho => evalOp_plain hE (hops o ho))
+  have hno : ∀ ty, s.inst ≠ .objAlloc ty := fun ty h => by
+    simp [plainShape, plainGen, narrowStore, tblFree, stabLoad, h] at hp
   have hmal : ∀ a, s.inst = .base (.malloc a) → evalOp e' (wop ρ a) = evalOp e a := by
     intro a ha
     rcases hcase with ⟨ty, b, idxs, hi, _⟩ | ⟨a', y, ty, hi, _⟩ | ⟨a', ty, hi, _⟩ |
@@ -168,11 +170,11 @@ theorem inplace_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
     hDN d (Steps.mem_of_lookup (hdst d hd).1)
   rcases ExecBodyO.cons_inv h with ⟨vs, st₁, e'₁, hst, hb, hr⟩ | ⟨x, hst, rfl⟩ |
       ⟨g', as', vs', rs', st', e'', hs, _⟩ | ⟨g', as', vs', x, hs, _⟩
-  · have hst' := hstep_inplace hcc hEq hmal hal hst
+  · have hst' := hstep_inplace hcc hno hEq hmal hal hst
     obtain ⟨e₁, hbind, hE₁⟩ := bindVals_plain hinj hE hnn hti hdst hb
     exact .inr (.inr ⟨e'₁, e₁, st₁, hE₁, hBnew vs st₁ e₁ hst' hbind,
       fun rest b hr' => ExecBodyO.step hst' hbind hr', hr⟩)
-  · exact .inr (.inl ⟨x, rfl, fun rest => ExecBodyO.halt (hstep_inplace hcc hEq hmal hal hst)⟩)
+  · exact .inr (.inl ⟨x, rfl, fun rest => ExecBodyO.halt (hstep_inplace hcc hno hEq hmal hal hst)⟩)
   · obtain ⟨as, hsi, _⟩ := legalize_eq_call (hSyn_call.mp hs)
     exact absurd hsi (hnc g' as)
   · obtain ⟨as, hsi, _⟩ := legalize_eq_call (hSyn_call.mp hs)
@@ -194,7 +196,7 @@ theorem not_halt {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.State} {i : H
 theorem win1_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)}
     {D : List (Nat × Ty)} {ρ : Nat → Nat} (hinj : RInj D ρ) {s : HStmt} {d w : Nat} {τ τ' : Ty}
     (hsd : s.dsts = [(d, τ)]) (hdl : D.lookup d = some τ) (hdk : d ∈ D.map (·.1)) (hρ : ρ d = w)
-    {i' : HInst} (hna : ∀ ty, i' ≠ .base (.alloca ty)) (hnm : ∀ a, i' ≠ .base (.malloc a))
+    {i' : HInst} (hna : ∀ ty, i' ≠ .base (.alloca ty) ∧ i' ≠ .objAlloc ty) (hnm : ∀ a, i' ≠ .base (.malloc a))
     (hnc : ∀ g as, i' ≠ .base (.call g as))
     {e' e : HEnv} {st : H.State} {bnd : List (Nat × Nat)}
     (hpure : (∀ x, H.stepInst c' I e' st i' ≠ .exit x) ∧ H.stepInst c' I e' st i' ≠ .ub)
@@ -217,8 +219,9 @@ theorem win1_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {
   · have hok : H.stepInst c' I e' st i' = .ok vs st₁ := by
       cases hst with
       | ok h => exact h
-      | alloca hs => exact absurd hs (hna _)
+      | alloca hs => exact absurd hs (hna _).1
       | malloc hs => exact absurd hs (hnm _)
+      | objAlloc hs => exact absurd hs (hna _).2
     obtain ⟨v, v', rfl, hst₁, hin, hv, hfit, hfit', hB⟩ := hsim _ _ hok
     rw [hst₁] at hr
     have hb' := hb
@@ -243,9 +246,9 @@ theorem win2t_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} 
     {D : List (Nat × Ty)} {ρ : Nat → Nat} (hinj : RInj D ρ) {s : HStmt} {d w₁ w₂ : Nat} {τ τ₁ τ₂ : Ty}
     (hsd : s.dsts = [(d, τ)]) (hdl : D.lookup d = some τ) (hdk : d ∈ D.map (·.1)) (hρ : ρ d = w₂)
     (hw₁ : ∀ x ∈ D.map (·.1), ρ x ≠ w₁) {i₁ i₂ : HInst}
-    (hna₁ : ∀ ty, i₁ ≠ .base (.alloca ty)) (hnm₁ : ∀ a, i₁ ≠ .base (.malloc a))
+    (hna₁ : ∀ ty, i₁ ≠ .base (.alloca ty) ∧ i₁ ≠ .objAlloc ty) (hnm₁ : ∀ a, i₁ ≠ .base (.malloc a))
     (hnc₁ : ∀ g as, i₁ ≠ .base (.call g as))
-    (hna₂ : ∀ ty, i₂ ≠ .base (.alloca ty)) (hnm₂ : ∀ a, i₂ ≠ .base (.malloc a))
+    (hna₂ : ∀ ty, i₂ ≠ .base (.alloca ty) ∧ i₂ ≠ .objAlloc ty) (hnm₂ : ∀ a, i₂ ≠ .base (.malloc a))
     (hnc₂ : ∀ g as, i₂ ≠ .base (.call g as))
     {e' e : HEnv} {st : H.State} {bnd : List (Nat × Nat)}
     (hpure₁ : (∀ x, H.stepInst c' I e' st i₁ ≠ .exit x) ∧ H.stepInst c' I e' st i₁ ≠ .ub)
@@ -265,8 +268,9 @@ theorem win2t_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} 
   · have hok₁ : H.stepInst c' I e' st i₁ = .ok vs₁ st₁ := by
       cases hst₁ with
       | ok h => exact h
-      | alloca hs => exact absurd hs (hna₁ _)
+      | alloca hs => exact absurd hs (hna₁ _).1
       | malloc hs => exact absurd hs (hnm₁ _)
+      | objAlloc hs => exact absurd hs (hna₁ _).2
     obtain ⟨v₁, rfl, hst₁', hfit₁, hrest⟩ := hsim _ _ hok₁
     have hb₁' := hb₁
     simp only [Lang.bindV, hSyn, HLang] at hb₁'
@@ -280,8 +284,9 @@ theorem win2t_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} 
     · have hok₂ : H.stepInst c' I (e'.insert w₁ v₁) st i₂ = .ok vs₂ st₂ := by
         cases hst₂ with
         | ok h => exact h
-        | alloca hs => exact absurd hs (hna₂ _)
+        | alloca hs => exact absurd hs (hna₂ _).1
         | malloc hs => exact absurd hs (hnm₂ _)
+        | objAlloc hs => exact absurd hs (hna₂ _).2
       obtain ⟨v, v', rfl, hst₂', hin, hv, hfit, hfit', hB⟩ := hrest _ _ hok₂
       rw [hst₂'] at hr₂
       have hb₂' := hb₂
@@ -312,9 +317,9 @@ theorem win2d_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} 
     (hdl₁ : D.lookup d₁ = some τ₁) (hdl₂ : D.lookup d₂ = some τ₂) (hdk₁ : d₁ ∈ D.map (·.1))
     (hdk₂ : d₂ ∈ D.map (·.1)) (hρ₁ : ρ d₁ = w₁) (hρ₂ : ρ d₂ = w₂) (hnb : newBound D s = none)
     {i₁ i₂ : HInst}
-    (hna₁ : ∀ ty, i₁ ≠ .base (.alloca ty)) (hnm₁ : ∀ a, i₁ ≠ .base (.malloc a))
+    (hna₁ : ∀ ty, i₁ ≠ .base (.alloca ty) ∧ i₁ ≠ .objAlloc ty) (hnm₁ : ∀ a, i₁ ≠ .base (.malloc a))
     (hnc₁ : ∀ g as, i₁ ≠ .base (.call g as))
-    (hna₂ : ∀ ty, i₂ ≠ .base (.alloca ty)) (hnm₂ : ∀ a, i₂ ≠ .base (.malloc a))
+    (hna₂ : ∀ ty, i₂ ≠ .base (.alloca ty) ∧ i₂ ≠ .objAlloc ty) (hnm₂ : ∀ a, i₂ ≠ .base (.malloc a))
     (hnc₂ : ∀ g as, i₂ ≠ .base (.call g as))
     {e' e : HEnv} {st : H.State} {bnd : List (Nat × Nat)}
     (hpure₁ : (∀ x, H.stepInst c' I e' st i₁ ≠ .exit x) ∧ H.stepInst c' I e' st i₁ ≠ .ub)
@@ -336,8 +341,9 @@ theorem win2d_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} 
   · have hok₁ : H.stepInst c' I e' st i₁ = .ok vs₁ st₁ := by
       cases hst₁ with
       | ok h => exact h
-      | alloca hs => exact absurd hs (hna₁ _)
+      | alloca hs => exact absurd hs (hna₁ _).1
       | malloc hs => exact absurd hs (hnm₁ _)
+      | objAlloc hs => exact absurd hs (hna₁ _).2
     obtain ⟨v₁', rfl, hst₁', hrest⟩ := hsim _ _ hok₁
     have hb₁' := hb₁
     simp only [Lang.bindV, hSyn, HLang] at hb₁'
@@ -351,8 +357,9 @@ theorem win2d_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} 
     · have hok₂ : H.stepInst c' I (e'.insert w₁ v₁') st i₂ = .ok vs₂ st₂ := by
         cases hst₂ with
         | ok h => exact h
-        | alloca hs => exact absurd hs (hna₂ _)
+        | alloca hs => exact absurd hs (hna₂ _).1
         | malloc hs => exact absurd hs (hnm₂ _)
+        | objAlloc hs => exact absurd hs (hna₂ _).2
       obtain ⟨v₁, v₂, v₂', rfl, hst₂', hin, h1, h2, hf1, hf2, hf1', hf2'⟩ := hrest _ _ hok₂
       rw [hst₂'] at hr₂
       have hb₂' := hb₂

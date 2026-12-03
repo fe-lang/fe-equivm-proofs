@@ -393,6 +393,8 @@ theorem classify_mkAgg {structs : List (String × List Ty)} {D : List (Nat × Ty
   | gep _ _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | mloadBytes _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | truncNuw _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
+  | divOvf _ _ _ | bswap _ | objAlloc _ | objProj _ _ _ | objIndex _ _ _ | objLoad _ _ | objStore _ _ _ | objMaterializeStack _ _ =>
+    rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | extractConst a k =>
     rcases ds with _ | ⟨⟨d₀, F₀⟩, _ | ⟨_, _⟩⟩
     · simp [classify] at h
@@ -435,6 +437,8 @@ theorem classify_ext {structs : List (String × List Ty)} {D : List (Nat × Ty)}
   | gep _ _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | mloadBytes _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | truncNuw _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
+  | divOvf _ _ _ | bswap _ | objAlloc _ | objProj _ _ _ | objIndex _ _ _ | objLoad _ _ | objStore _ _ _ | objMaterializeStack _ _ =>
+    rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | aggMake ty₀ args₀ =>
     rcases ds with _ | ⟨⟨d₀, dty⟩, _ | ⟨_, _⟩⟩
     · simp [classify] at h
@@ -486,6 +490,8 @@ theorem classify_extB {structs : List (String × List Ty)} {D : List (Nat × Ty)
   | gep _ _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | mloadBytes _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | truncNuw _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
+  | divOvf _ _ _ | bswap _ | objAlloc _ | objProj _ _ _ | objIndex _ _ _ | objLoad _ _ | objStore _ _ _ | objMaterializeStack _ _ =>
+    rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | aggMake ty₀ args₀ =>
     rcases ds with _ | ⟨⟨d₀, dty⟩, _ | ⟨_, _⟩⟩
     · simp [classify] at h

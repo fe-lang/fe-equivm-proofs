@@ -14,7 +14,7 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
 /-- A statement of a window: one result, no allocation or call, never halting, the state kept. -/
 def WinStmt (c : H.Ctx) (I : ExecutionEnv) (w : HStmt) : Prop :=
-  ∃ x τ i, w = ⟨[(x, τ)], i⟩ ∧ (∀ ty, i ≠ .base (.alloca ty)) ∧ (∀ a, i ≠ .base (.malloc a)) ∧
+  ∃ x τ i, w = ⟨[(x, τ)], i⟩ ∧ (∀ ty, i ≠ .base (.alloca ty) ∧ i ≠ .objAlloc ty) ∧ (∀ a, i ≠ .base (.malloc a)) ∧
     (∀ g as, i ≠ .base (.call g as)) ∧
     (∀ e st, (∀ y, H.stepInst c I e st i ≠ .exit y) ∧ H.stepInst c I e st i ≠ .ub) ∧
     ∀ e st vs st', H.stepInst c I e st i = .ok vs st' → st' = st
@@ -69,8 +69,9 @@ theorem exec_win {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} :
     · have hok : H.stepInst c I e' st i = .ok vs st₁ := by
         cases hst with
         | ok h => exact h
-        | alloca hs => exact absurd hs (hna _)
+        | alloca hs => exact absurd hs (hna _).1
         | malloc hs => exact absurd hs (hnm _)
+        | objAlloc hs => exact absurd hs (hna _).2
       have hst1 : st₁ = st := hs _ _ _ _ hok
       subst hst1
       have hb' := hb
