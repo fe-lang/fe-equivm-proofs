@@ -1946,9 +1946,15 @@ func private %f(v0.*@S) -> i256 {
 }
 " ++ mainFn))).any
   (has ·.2 "differs")
--- a global whose bytes depend on a widened struct: the Lean encoder packs `i8` members
+-- a global whose bytes depend on a widened struct, and that the section's symbol table emits: the Lean encoder
+-- packs `i8` members
+#guard (secWhy ⟨{ modOf sTypes [mainFn] with globals := [⟨"$g", .struct "S", .struct [.int 1, .int 8]⟩] }, "main",
+      [("$g", 0, 9)]⟩
+    ⟨{ modOf sTypesPost [mainFn] with globals := [⟨"$g", .struct "S", .struct [.int 1, .int 8]⟩] }, "main",
+      [("$g", 0, 9)]⟩).any (has ·.2 "global")
+-- the same global with no symbol is a dead declaration (`const_data` leaves them): nothing is emitted for it and
+-- no code can name it, so its bytes may change with the struct table
 #guard (secWhy ⟨{ modOf sTypes [mainFn] with globals := [⟨"$g", .struct "S", .struct [.int 1, .int 8]⟩] }, "main", []⟩
-    ⟨{ modOf sTypesPost [mainFn] with globals := [⟨"$g", .struct "S", .struct [.int 1, .int 8]⟩] }, "main", []⟩).any
-  (has ·.2 "global")
+    ⟨{ modOf sTypesPost [mainFn] with globals := [⟨"$g", .struct "S", .struct [.int 1, .int 8]⟩] }, "main", []⟩).isNone
 
 end Fe.Sonatina.Stage3.Place.EvmLeg.Tests

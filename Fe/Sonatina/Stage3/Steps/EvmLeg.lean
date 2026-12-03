@@ -1170,6 +1170,7 @@ def secWhy (S S' : HSection) : Option (String × String) :=
   else if S'.symbols ≠ S.symbols then some ("section", "symbols")
   else if S'.module.globals ≠ S.module.globals then some ("section", "globals")
   else if !(S.module.globals.all fun g =>
+      (S.symbols.lookup g.name).isNone ||
       (encodeGlobal S'.module.structs g.ty g.init).map (·.data.toList) ==
         (encodeGlobal S.module.structs g.ty g.init).map (·.data.toList)) then
     some ("section", "a global's bytes depend on a widened struct field")

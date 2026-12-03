@@ -16,19 +16,28 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
 theorem secWhy_none {S S' : HSection} (h : secWhy S S' = none) :
     S'.entry = S.entry ∧ S'.symbols = S.symbols ∧ S'.module.globals = S.module.globals ∧
-    (∀ g ∈ S.module.globals, (encodeGlobal S'.module.structs g.ty g.init).map (·.data.toList) =
-      (encodeGlobal S.module.structs g.ty g.init).map (·.data.toList)) ∧
+    (∀ g ∈ S.module.globals, (S.symbols.lookup g.name).isSome →
+      (encodeGlobal S'.module.structs g.ty g.init).map (·.data.toList) =
+        (encodeGlobal S.module.structs g.ty g.init).map (·.data.toList)) ∧
     (∃ f, S.module.func? S.entry = some f ∧ f.params = []) ∧
     ∀ f' ∈ S'.module.funcs, ∃ f, S.module.func? f'.name = some f ∧
       FnTyIn S'.module.structs S.module.structs f ∧ whyFunc S.module f f' = none := by
   unfold secWhy at h
   split_ifs at h with h1 h2 h3 h4 h5 h6
   refine ⟨not_not.mp h1, not_not.mp h2, not_not.mp h3, ?_, ?_, ?_⟩
-  · intro g hg
+  · intro g hg hsome
     have : (S.module.globals.all fun g =>
+      (S.symbols.lookup g.name).isNone ||
       (encodeGlobal S'.module.structs g.ty g.init).map (·.data.toList) ==
-        (encodeGlobal S.module.structs g.ty g.init).map (·.data.toList)) = true := by simpa using h4
-    exact beq_iff_eq.mp (List.all_eq_true.mp this g hg)
+        (encodeGlobal S.module.structs g.ty g.init).map (·.data.toList)) = true := by
+      generalize (S.module.globals.all fun g =>
+        (S.symbols.lookup g.name).isNone ||
+        (encodeGlobal S'.module.structs g.ty g.init).map (·.data.toList) ==
+          (encodeGlobal S.module.structs g.ty g.init).map (·.data.toList)) = X at h4 ⊢
+      cases X <;> simp at h4 ⊢
+    have hgi := List.all_eq_true.mp this g hg
+    simp only [Bool.or_eq_true, beq_iff_eq] at hgi
+    exact hgi.resolve_left (by cases hlu : S.symbols.lookup g.name <;> simp [hlu] at hsome ⊢)
   · have h6' : (S.module.func? S.entry).any (fun f => f.params.isEmpty) = true := by simpa using h6
     cases hf : S.module.func? S.entry with
     | none => simp [hf] at h6'
@@ -79,8 +88,9 @@ theorem check_sound {h h' : H.Object} (hc : check h h' = true) :
   exact ObjRefines.of_secs (secCheck_sound hc.1) (secCheck_sound hc.2)
 
 /-- The code reads each global of the section after the pass, so it does those of the section
-    before it: the pass keeps the globals and symbols, and the bytes of each global are the same
-    under the widened struct table (`secWhy` checks it). -/
+    before it: the pass keeps the globals and symbols, and the bytes of each global the symbol table
+    has are the same under the widened struct table (`secWhy` checks it; a global with no symbol
+    is not emitted and nothing reads it). -/
 theorem secCheck_globalsRead {S S' : HSection} (h : secCheck S S' = true) {code : ByteArray}
     (hr : S'.GlobalsRead code) : S.GlobalsRead code := by
   have hw : secWhy S S' = none := by simpa [secCheck] using h
@@ -90,7 +100,10 @@ theorem secCheck_globalsRead {S S' : HSection} (h : secCheck S S' = true) {code 
     simpa only [H.HSection.ctx, hsym] using hs
   obtain ⟨hlt, bs, hbs, hsz, hrd⟩ := hr g (hglob ▸ hg) off size hs'
   refine ⟨hlt, bs, ?_, hsz, hrd⟩
-  have := hbytes g hg
+  have hsome : (S.symbols.lookup g.name).isSome := by
+    have hlu : S.symbols.lookup g.name = some (off, size) := hs
+    simp [hlu]
+  have := hbytes g hg hsome
   rw [hbs] at this
   cases hE : encodeGlobal S.module.structs g.ty g.init with
   | none => simp [hE] at this
