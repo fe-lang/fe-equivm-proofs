@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.ExpandAbiBind
+import Fe.Sonatina.Stage3.Steps.MemLegFunc
 
 /-!
 # The simulation of the aggregate ABI expansion (`s3/s5`)
@@ -322,5 +323,61 @@ theorem body_sim {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPla
         | halt y =>
           obtain rfl : x' = y := hpost
           exact .inr ⟨x', .callHalt hcs hvs hco, .inl rfl⟩
+
+/-- The operands a phi takes from the predecessor are keys. -/
+theorem phi_keys {f : HFunc} (hP : hPre f = true) {structs : List (String × List Ty)} {env : HEnv}
+    {p b : Nat} (hi : BlockInv f structs env (some p) b) {blk : HBlock} (hb : f.block? b = some blk) :
+    ∀ φ ∈ blk.phis, ∀ op ∈ φ.incoming, op.2 = p → ∀ x, op.1 = .var x → x ∈ keysOf f := by
+  obtain ⟨hpar, hr, hpr, _, hdefs⟩ := hi
+  have hmem : blk.skel ∈ f.skel.blocks := List.mem_map_of_mem (List.mem_of_find?_eq_some hb)
+  have hid : blk.id = b := by simpa using List.find?_some hb
+  have hr' : (f.dom.reach.find? blk.skel.id).isSome = true := by
+    simpa [H.HBlock.skel, hid] using hr
+  obtain ⟨hphis, _, _⟩ := Steps.ssa_block (hPre_ssa hP) hmem hr'
+  intro φ hφ op hop hp x hx
+  subst hp
+  have hu := hphis φ hφ op hop hpr
+  rw [hx] at hu
+  rcases Steps.phiUseOk_sound (hPre_ids hP) hu with hv | ⟨d, ha, hdef⟩
+  · exact domAt_key (T := f.dom) (b := 0) (k := 0) (Or.inl hv)
+  · exact definedIn_key hdef
+
+/-- Entering the output's block and the input's from the same predecessor: the environments stay
+    related. -/
+theorem enter_renv {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPlan)}
+    {f f' : HFunc} {ren : List (Nat × Nat)} {C' C : CallRel (HLang c I)}
+    (G : Good c I sigMap f f' ren C' C) {p b : Nat} {bb ob : HBlock} {e env : HEnv}
+    (hbb : f.block? b = some bb) (hi : BlockInv f c.structs e (some p) b)
+    (hphis : ob.phis = bb.phis.map (mapPhi (renOp (S11a.renId ren))))
+    (hnone : ∀ φ ∈ bb.phis, (ren.lookup φ.dst).isNone = true)
+    (hre : REnv (keysOf f) (S11a.renId ren) env e) {env₁ : HEnv}
+    (h : H.enter c.structs env (some p) ob = some env₁) :
+    ∃ e₁, H.enter c.structs e (some p) bb = some e₁ ∧
+      REnv (keysOf f) (S11a.renId ren) env₁ e₁ := by
+  rw [enter_phiVals] at h ⊢
+  rcases hv : phiVals env (some p) ob.phis with _ | vs
+  · rw [hv] at h; simp at h
+  rw [hv] at h
+  simp only [Option.bind_some] at h
+  have hagree : ∀ φ ∈ bb.phis, ∀ q ∈ φ.incoming, some p = some q.2 →
+      H.evalOp env (renOp (S11a.renId ren) q.1) = H.evalOp e q.1 := by
+    intro φ hφ q hq hpq
+    have hq2 : q.2 = p := (Option.some.inj hpq).symm
+    obtain ⟨v, hv, -⟩ := phi_uses G.hP hi hbb φ hφ q hq hq2
+    rw [hv]
+    exact evalOp_renOp hre (fun x hx => phi_keys G.hP hi hbb φ hφ q hq hq2 x hx) hv
+  rw [hphis, MemLeg.phiVals_mapOps' (some p) bb.phis hagree] at hv
+  rw [hv]
+  simp only [Option.bind_some]
+  rw [hphis] at h
+  have hds : (bb.phis.map (mapPhi (renOp (S11a.renId ren)))).map (fun phi => (phi.dst, phi.ty)) =
+      bb.phis.map fun phi => (phi.dst, phi.ty) := by
+    simp [List.map_map, Function.comp_def, mapPhi]
+  rw [hds] at h
+  refine hre.bindVals G.inj c.structs (fun d hd => ?_) h
+  obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hd
+  refine ⟨?_, S11a.renId_none (Option.isNone_iff_eq_none.mp (hnone φ hφ))⟩
+  have hmem : bb ∈ f.blocks := List.mem_of_find?_eq_some hbb
+  exact key_of_block bb.skel (List.mem_map_of_mem hmem) (.inl ⟨φ, hφ, rfl⟩)
 
 end Fe.Sonatina.Stage3.Place.ExpandAbi

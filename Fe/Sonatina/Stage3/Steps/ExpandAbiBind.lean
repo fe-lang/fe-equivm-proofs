@@ -132,43 +132,54 @@ theorem mapM_forall₂_fits {structs : List (String × List Ty)} {f : HFunc} {e 
     exact .cons (opFits_fits h₁ (hok o (List.mem_cons_self ..)) hv)
       (mapM_forall₂_fits hs (fun o' ho' => hok o' (List.mem_cons_of_mem _ ho')) hvs)
 
+theorem key_of_block {F : Func} {v : Nat} (blk : Block) (hblk : blk ∈ F.blocks)
+    (hv : (∃ phi ∈ blk.phis, phi.dst = v) ∨
+      (∃ (j : Nat) (s : Stmt), blk.body[j]? = some s ∧ v ∈ s.dsts.map (·.1))) :
+    v ∈ (Steps.defList F).map (·.1) := by
+  rcases hv with ⟨phi, hphi, rfl⟩ | ⟨j, s, hs, hv⟩
+  · refine List.mem_map.mpr ⟨(phi.dst, .phi blk.id), ?_, rfl⟩
+    simp only [Steps.defList, List.mem_append]
+    right
+    exact List.mem_flatMap.mpr ⟨blk, hblk, List.mem_append.mpr
+      (.inl (List.mem_map.mpr ⟨phi, hphi, rfl⟩))⟩
+  · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hv
+    refine List.mem_map.mpr ⟨(d.1, .stmt blk.id j), ?_, rfl⟩
+    simp only [Steps.defList, List.mem_append]
+    right
+    exact List.mem_flatMap.mpr ⟨blk, hblk, List.mem_append.mpr (.inr (List.mem_flatMap.mpr
+      ⟨(s, j), List.mem_zipIdx_iff_getElem?.mpr hs, List.mem_map.mpr ⟨d, hd, rfl⟩⟩))⟩
+
+theorem definedIn_key {F : Func} {d v : Nat} (h : Steps.DefinedIn F d v) :
+    v ∈ (Steps.defList F).map (·.1) := by
+  obtain ⟨blk, hblk, hdef⟩ := h
+  refine key_of_block blk (List.mem_of_find?_eq_some hblk) ?_
+  rcases hdef with hphi | ⟨s, hs, hv⟩
+  · obtain ⟨phi, hphi', rfl⟩ := List.mem_map.mp hphi
+    exact .inl ⟨phi, hphi', rfl⟩
+  · obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hs
+    exact .inr ⟨i, s, hi, hv⟩
+
 theorem domAt_key {F : Func} {T : Steps.DomTree} {b k v : Nat} (h : Steps.DomAt F T b k v) :
     v ∈ (Steps.defList F).map (·.1) := by
-  have key : ∀ (blk : Block), blk ∈ F.blocks → ((∃ phi ∈ blk.phis, phi.dst = v) ∨
-      (∃ (j : Nat) (s : Stmt), blk.body[j]? = some s ∧ v ∈ s.dsts.map (·.1))) →
-      v ∈ (Steps.defList F).map (·.1) := by
-    intro blk hblk hv
-    rcases hv with ⟨phi, hphi, rfl⟩ | ⟨j, s, hs, hv⟩
-    · refine List.mem_map.mpr ⟨(phi.dst, .phi blk.id), ?_, rfl⟩
-      simp only [Steps.defList, List.mem_append]
-      right
-      exact List.mem_flatMap.mpr ⟨blk, hblk, List.mem_append.mpr
-        (.inl (List.mem_map.mpr ⟨phi, hphi, rfl⟩))⟩
-    · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hv
-      refine List.mem_map.mpr ⟨(d.1, .stmt blk.id j), ?_, rfl⟩
-      simp only [Steps.defList, List.mem_append]
-      right
-      exact List.mem_flatMap.mpr ⟨blk, hblk, List.mem_append.mpr (.inr (List.mem_flatMap.mpr
-        ⟨(s, j), List.mem_zipIdx_iff_getElem?.mpr hs, List.mem_map.mpr ⟨d, hd, rfl⟩⟩))⟩
-  rcases h with hp | ⟨blk, hb, hphi | ⟨j, hj, s, hs, hv⟩⟩ | ⟨d, hne, hanc, blk, hblk, hdef⟩
+  rcases h with hp | ⟨blk, hb, hphi | ⟨j, hj, s, hs, hv⟩⟩ | ⟨d, hne, hanc, hdef⟩
   · obtain ⟨p, hp', rfl⟩ := List.mem_map.mp hp
     refine List.mem_map.mpr ⟨(p.1, .param), ?_, rfl⟩
     simp only [Steps.defList, List.mem_append]
     left
     exact List.mem_map.mpr ⟨p, hp', rfl⟩
   · obtain ⟨phi, hphi', rfl⟩ := List.mem_map.mp hphi
-    exact key blk (List.mem_of_find?_eq_some hb) (.inl ⟨phi, hphi', rfl⟩)
-  · exact key blk (List.mem_of_find?_eq_some hb) (.inr ⟨j, s, hs, hv⟩)
-  · refine key blk (List.mem_of_find?_eq_some hblk) ?_
-    rcases hdef with hphi | ⟨s, hs, hv⟩
-    · obtain ⟨phi, hphi', rfl⟩ := List.mem_map.mp hphi
-      exact .inl ⟨phi, hphi', rfl⟩
-    · obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hs
-      exact .inr ⟨i, s, hi, hv⟩
+    exact key_of_block blk (List.mem_of_find?_eq_some hb) (.inl ⟨phi, hphi', rfl⟩)
+  · exact key_of_block blk (List.mem_of_find?_eq_some hb) (.inr ⟨j, s, hs, hv⟩)
+  · exact definedIn_key hdef
 
 theorem forall₂_swap {α β : Type} {R : α → β → Prop} :
     ∀ {l : List α} {r : List β}, List.Forall₂ R l r → List.Forall₂ (fun b a => R a b) r l
   | _, _, .nil => .nil
   | _, _, .cons h hs => .cons h (forall₂_swap hs)
+
+theorem params_nodup {F : Func} (hU : Steps.UniqueDefs F) : (F.params.map (·.1)).Nodup := by
+  unfold Steps.UniqueDefs Steps.defList at hU
+  rw [List.map_append, List.nodup_append] at hU
+  simpa [List.map_map, Function.comp_def] using hU.1
 
 end Fe.Sonatina.Stage3.Place.ExpandAbi
