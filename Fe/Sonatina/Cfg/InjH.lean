@@ -2084,7 +2084,9 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
     rw [(ValRel.agg' hvr).fitsIn_eq c.structs ty]
     split
     · exact IResRel.ok (.cons (ValRel.agg' hvr) .nil) hs
-    · exact True.intro
+    · split
+      · exact IResRel.ok (.cons (ValRel.agg' hvr) .nil) hs
+      · exact True.intro
   | enumMake name variant args =>
     simp only [H.stepInst]
     psplit mapM_evalAggArg_rel c he args with hvr
