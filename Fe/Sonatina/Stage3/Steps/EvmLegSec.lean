@@ -1,4 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.EvmLegFunc
+import Fe.Sonatina.Stage3.Steps.FoldConst
+import Fe.Sonatina.Stage3.Steps.CodeLoad
 import Fe.Sonatina.Stage3.Place.Globals
 
 /-!
@@ -14,7 +16,7 @@ namespace Fe.Sonatina.Stage3.Place.EvmLeg
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
-theorem secWhy_none {S S' : HSection} (h : secWhy S S' = none) :
+theorem legSecWhy_none {S S' : HSection} (h : legSecWhy S S' = none) :
     S'.entry = S.entry ∧ S'.symbols = S.symbols ∧ S'.module.globals = S.module.globals ∧
     (∀ g ∈ S.module.globals, (S.symbols.lookup g.name).isSome →
       (encodeGlobal S'.module.structs g.ty g.init).map (·.data.toList) =
@@ -22,7 +24,7 @@ theorem secWhy_none {S S' : HSection} (h : secWhy S S' = none) :
     (∃ f, S.module.func? S.entry = some f ∧ f.params = []) ∧
     ∀ f' ∈ S'.module.funcs, ∃ f, S.module.func? f'.name = some f ∧
       FnTyIn S'.module.structs S.module.structs f ∧ whyFunc S.module f f' = none := by
-  unfold secWhy at h
+  unfold legSecWhy at h
   split_ifs at h with h1 h2 h3 h4 h5 h6
   refine ⟨not_not.mp h1, not_not.mp h2, not_not.mp h3, ?_, ?_, ?_⟩
   · intro g hg hsome
@@ -58,11 +60,11 @@ theorem secWhy_none {S S' : HSection} (h : secWhy S S' = none) :
         simp only [Bool.and_eq_true] at hc'
         exact ⟨f, rfl, fnTyIn_of_check hc'.1 hc'.2, by simpa using this⟩
 
-/-- The section after the pass refines the section before it. -/
-theorem secCheck_sound {S S' : HSection} (h : secCheck S S' = true) :
+/-- The section after the pass refines the section before it, by the relation of `EvmLeg` alone. -/
+theorem legSecCheck_sound {S S' : HSection} (h : legSecCheck S S' = true) :
     H.SecRefines S S' := by
-  have hw : secWhy S S' = none := by simpa [secCheck] using h
-  obtain ⟨hent, hsym, hglob, -, ⟨f₀, hf₀, hp₀⟩, hfs⟩ := secWhy_none hw
+  have hw : legSecWhy S S' = none := by simpa [legSecCheck] using h
+  obtain ⟨hent, hsym, hglob, -, ⟨f₀, hf₀, hp₀⟩, hfs⟩ := legSecWhy_none hw
   have hcc : CtxRel S'.ctx S.ctx := ⟨by simp only [H.HSection.ctx, hsym]⟩
   refine secRefinesH_of_conv (c' := S'.ctx) (c := S.ctx) rfl rfl
     (R := fun I => R S'.ctx S.ctx I) (fun I => K S'.ctx S.ctx I S.module) (fun _ _ => ())
@@ -81,20 +83,14 @@ theorem secCheck_sound {S S' : HSection} (h : secCheck S S' = true) :
     obtain ⟨T, hspec⟩ := spec_of_whyWith (by simpa [whyFunc] using hwhy)
     exact ⟨f, hfS, fun I => func_sim hcc hspec rfl hty g (by simp [K, hfS])⟩
 
-/-- The object after the pass refines the object before it. -/
-theorem check_sound {h h' : H.Object} (hc : check h h' = true) :
-    ObjRefines h h' := by
-  simp only [check, Bool.and_eq_true] at hc
-  exact ObjRefines.of_secs (secCheck_sound hc.1) (secCheck_sound hc.2)
-
 /-- The code reads each global of the section after the pass, so it does those of the section
     before it: the pass keeps the globals and symbols, and the bytes of each global the symbol table
-    has are the same under the widened struct table (`secWhy` checks it; a global with no symbol
+    has are the same under the widened struct table (`legSecWhy` checks it; a global with no symbol
     is not emitted and nothing reads it). -/
-theorem secCheck_globalsRead {S S' : HSection} (h : secCheck S S' = true) {code : ByteArray}
+theorem legSecCheck_globalsRead {S S' : HSection} (h : legSecCheck S S' = true) {code : ByteArray}
     (hr : S'.GlobalsRead code) : S.GlobalsRead code := by
-  have hw : secWhy S S' = none := by simpa [secCheck] using h
-  obtain ⟨-, hsym, hglob, hbytes, -⟩ := secWhy_none hw
+  have hw : legSecWhy S S' = none := by simpa [legSecCheck] using h
+  obtain ⟨-, hsym, hglob, hbytes, -⟩ := legSecWhy_none hw
   intro g hg off size hs
   have hs' : S'.ctx.symbol g.name = some (off, size) := by
     simpa only [H.HSection.ctx, hsym] using hs
@@ -116,11 +112,89 @@ theorem secCheck_globalsRead {S S' : HSection} (h : secCheck S S' = true) {code 
       exact Array.toList_inj.mp this
     rw [this]
 
+/-! ## The three hops
+
+`evm_legalize` is checked as the relation of `EvmLeg` (`legSecWhy`), from the input to an inferred
+section `S₁` that names the folded overflow flags (`foldSec`), then `FoldConst` from `S₁` to a second
+inferred section `S₂`, the output with each `evm_code_load` window collapsed (`CodeLoad.unfoldSec`), then
+`CodeLoad` from `S₂` to the output.  `S₂` is the output with each window `alloca`, `evm_code_copy`, `mload`
+collapsed to the `evm_code_load` it expands; `S₁` is `S₂` with the statements `z = ne 0 0` put back where a
+product by a power of two lost its flag and the branch on it restored.  Both are functions of the input and
+the output, and nothing is assumed of them: all three hops are checked. -/
+
+/-- The output section `S'` as `EvmLeg` reads it against `S`: with the statements of the folded flags put
+    back in each function (`foldFunc`). -/
+def foldSec (S S' : HSection) : HSection :=
+  ⟨{ S'.module with funcs := S'.module.funcs.map fun g =>
+      (S.module.func? g.name).elim g fun f => foldFunc S.module.structs f g }, S'.entry, S'.symbols⟩
+
+/-- Why `S'` is not `S` legalized: the first hop that refuses, with the function and the reason. -/
+def secWhy (S S' : HSection) : Option (String × String) :=
+  legSecWhy S (foldSec S (CodeLoad.unfoldSec S S')) <|>
+    FoldConst.secWhy (foldSec S (CodeLoad.unfoldSec S S')) (CodeLoad.unfoldSec S S') <|>
+    CodeLoad.secWhy (CodeLoad.unfoldSec S S') S'
+
+/-- `S'` is `S` legalized. -/
+def secCheck (S S' : HSection) : Bool := (secWhy S S').isNone
+
+/-- Both sections of `h'` are the legalization of those of `h`. -/
+def check (h h' : H.Object) : Bool := secCheck h.init h'.init && secCheck h.runtime h'.runtime
+
+theorem secWhy_none {S S' : HSection} (h : secWhy S S' = none) :
+    legSecWhy S (foldSec S (CodeLoad.unfoldSec S S')) = none ∧
+      FoldConst.secWhy (foldSec S (CodeLoad.unfoldSec S S')) (CodeLoad.unfoldSec S S') = none ∧
+      CodeLoad.secWhy (CodeLoad.unfoldSec S S') S' = none := by
+  unfold secWhy at h
+  cases h1 : legSecWhy S (foldSec S (CodeLoad.unfoldSec S S')) with
+  | some r => simp [h1] at h
+  | none =>
+    rw [h1] at h
+    cases h2 : FoldConst.secWhy (foldSec S (CodeLoad.unfoldSec S S')) (CodeLoad.unfoldSec S S') with
+    | some r => simp [h2] at h
+    | none =>
+      rw [h2] at h
+      exact ⟨rfl, rfl, by simpa using h⟩
+
+/-- The section after the pass refines the section before it. -/
+theorem secCheck_sound {S S' : HSection} (h : secCheck S S' = true) :
+    H.SecRefines S S' := by
+  obtain ⟨h1, h2, h3⟩ := secWhy_none (by simpa [secCheck] using h)
+  exact (legSecCheck_sound (by simpa [legSecCheck] using h1)).trans
+    ((FoldConst.secWhy_sound h2 rfl rfl rfl).trans (CodeLoad.secWhy_sound h3 rfl rfl rfl))
+
+/-- The object after the pass refines the object before it. -/
+theorem check_sound {h h' : H.Object} (hc : check h h' = true) :
+    ObjRefines h h' := by
+  simp only [check, Bool.and_eq_true] at hc
+  exact ObjRefines.of_secs (secCheck_sound hc.1) (secCheck_sound hc.2)
+
+/-- The code reads each global of the section after the pass, so it does those of the section before it:
+    the hops keep the globals, struct types and symbols, and the bytes of each global the symbol table has
+    are the same under the widened struct table. -/
+theorem secCheck_globalsRead {S S' : HSection} (h : secCheck S S' = true) {code : ByteArray}
+    (hr : S'.GlobalsRead code) : S.GlobalsRead code := by
+  obtain ⟨h1, -⟩ := secWhy_none (by simpa [secCheck] using h)
+  exact legSecCheck_globalsRead (S' := foldSec S (CodeLoad.unfoldSec S S'))
+    (by simpa [legSecCheck] using h1) hr
+
 theorem check_globalsRead {h h' : H.Object} (hc : check h h' = true) {rc ic : ByteArray}
     (hr : h'.runtime.GlobalsRead rc ∧ h'.init.GlobalsRead ic) :
     h.runtime.GlobalsRead rc ∧ h.init.GlobalsRead ic := by
   simp only [check, Bool.and_eq_true] at hc
   exact ⟨secCheck_globalsRead hc.2 hr.1, secCheck_globalsRead hc.1 hr.2⟩
+
+/-- Why the function `f'` is not `f` legalized by the hops, in the module `M` of the input, the output's
+    struct types `structs'` read by the second hop's dead code check (for the tests and the corpus counts). -/
+def whyFuncFull (M : HModule) (structs' : List (String × List Ty)) (f f' : HFunc) : Option String :=
+  let g := CodeLoad.unfoldFunc f f'
+  whyFunc M f (foldFunc M.structs f g) <|>
+    (if decide (foldFunc M.structs f g = g) || FoldConst.checkFunc structs' (foldFunc M.structs f g) g
+      then none else some "a folded flag differs") <|>
+    (if decide (f' = g) then none else CodeLoad.whyFunc g f')
+
+/-- `f'` is `f` legalized by the hops. -/
+def checkFuncFull (M : HModule) (structs' : List (String × List Ty)) (f f' : HFunc) : Bool :=
+  (whyFuncFull M structs' f f').isNone
 
 /-! ## The chain's wrapper -/
 

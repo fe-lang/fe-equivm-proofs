@@ -569,6 +569,12 @@ theorem classify_mulp {structs : List (String × List Ty)} {D : List (Nat × Ty)
   obtain ⟨ha, hb, had, hbd⟩ := classifyOvf_facts hc
   exact ⟨a₀, b₀, h1, h2, ha, hb, had, hbd, hx⟩
 
+/-- `classify` never gives `mulpZ`: the fold of `bodyOk` does. -/
+theorem classify_ne_mulpZ {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
+    {d f k : Nat} {x : Operand} (h : classify structs D s = .ok (.mulpZ d f x k)) : False := by
+  unfold classify at h
+  split at h <;> first | cls_close | (simp at h; done)
+
 theorem classify_udivo {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
     {d f k : Nat} {a b : Operand} (h : classify structs D s = .ok (.udivo d f k a b)) :
     s.dsts = [(d, .int k), (f, .int 1)] ∧ s.inst = .divOvf .udivo a b ∧ (k = 256 ∨ narrow k = true) ∧
@@ -811,6 +817,22 @@ theorem classify_scmpN {structs : List (String × List Ty)} {D : List (Nat × Ty
     | (obtain ⟨h1, h2, h3, h4, h5⟩ := classifyScmp_ok (Except.ok.inj h)
        subst h1 h2 h3 h4
        simp_all)
+    | (simp at h; done)
+
+theorem classify_codeLoad {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
+    {d : Nat} {off : Operand} (h : classify structs D s = .ok (.codeLoad d off)) :
+    s.dsts = [(d, .int 256)] ∧ s.inst = .base (.evm .codeLoad [off]) ∧ opBits D off = some 256 := by
+  unfold classify at h
+  split at h <;> first
+    | cls_close
+    | (rename_i d₀ off₀ h1 h2
+       split at h
+       · next hc =>
+         simp only [Except.ok.injEq, RK.codeLoad.injEq] at h
+         obtain ⟨rfl, rfl⟩ := h
+         simp only [beq_iff_eq] at hc
+         exact ⟨h1, h2, hc⟩
+       · simp at h)
     | (simp at h; done)
 
 theorem classify_ctzW {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}

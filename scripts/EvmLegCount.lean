@@ -1,6 +1,6 @@
 import Lean.Data.Json
 import Fe.Sonatina.H.Parse
-import Fe.Sonatina.Stage3.Steps.EvmLeg
+import Fe.Sonatina.Stage3.Steps.EvmLegSec
 
 /-!
 # `EvmLeg.whyFunc` on the `evm_legalize` pass of a corpus
@@ -171,7 +171,7 @@ def main (args : List String) : IO Unit := do
               | .ok f, some f' =>
                 match (if !((fnTypes f).all (tyIn ma.structs mb.structs sizeFuel) &&
                     gepsIn ma.structs mb.structs f) then some "a struct type the pass left as it was"
-                  else whyFunc M f f') with
+                  else whyFuncFull M ma.structs f f') with
                 | none =>
                   if isChanged then
                     acc := acc + 1

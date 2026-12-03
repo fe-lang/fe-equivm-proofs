@@ -77,21 +77,11 @@ def acceptsHead (n : String) (d : Early.Head.Rec) (h₀ : H.Object) : IO Unit :=
       ("NestedMsgReceiver", placeTest "NestedMsgReceiver", [53, 0, 18, 0]),
       ("Identity", placeTest "Identity", [15, 0, 23, 1]),
       ("Store", placeTest "Store", [42, 0, 28, 1]),
-      ("WETH9", wethPath, [182, 0, 70, 1])] do
+      ("WETH9", wethPath, [182, 0, 70, 1]),
+      ("FeCodeScalar", placeTest "FeCodeScalar", [31, 0, 25, 0])] do
     let (d, _, h₀) ← loadHead file
     unless listed d == counts do fail s!"{n}: the functions the passes list: {listed d}"
     acceptsHead n d h₀
-  -- refused by `evm_legalize` alone, with the checker's reason: the function and why (the corpus' reason: a window)
-  for (n, file, counts, sec, fn, why) in [
-      ("FeCodeScalar", placeTest "FeCodeScalar", [31, 0, 25, 0], "init", "contract_init_abi_FeCodeScalar",
-        "a rewritten statement's window differs")] do
-    let (d, _, h₀) ← loadHead file
-    unless listed d == counts do fail s!"{n}: the functions the passes list: {listed d}"
-    unless refusals d h₀ == ["evm_legalize"] do fail s!"{n}: refused by {refusals d h₀}"
-    match Early.Head.why d h₀ with
-    | some ("evm_legalize", s, r) =>
-      unless s == sec && (r.splitOn s!"{fn}: ").length > 1 && (r.splitOn why).length > 1 do fail s!"{n}: {s}: {r}"
-    | w => fail s!"{n}: why {repr w}"
   -- mutants: the first function a pass lists, with its first statement dropped, is refused by that pass alone
   -- (`ExpandAbi.whySec`, `EvmLeg.secWhy`: the function and the reason)
   let (d, _, h₀) ← loadHead (path "FeConstant")

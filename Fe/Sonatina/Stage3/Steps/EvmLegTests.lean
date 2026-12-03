@@ -1,4 +1,4 @@
-import Fe.Sonatina.Stage3.Steps.EvmLeg
+import Fe.Sonatina.Stage3.Steps.EvmLegSec
 import Fe.Sonatina.H.Parse
 
 /-!
@@ -48,14 +48,14 @@ def outOf (types : List String) (post : String) : HFunc :=
 /-- Why the first function of the input, `fns`, legalizes to `post` is rejected, if it is. -/
 def why (types : List String) (fns : List String) (post : String) : Option String :=
   let M := modOf types fns
-  whyFunc M (M.funcs.head?.getD default) (outOf types post)
+  whyFuncFull M M.structs (M.funcs.head?.getD default) (outOf types post)
 
 def has (s sub : String) : Bool := (s.splitOn sub).length > 1
 
 /-- The pair is accepted by `checkFunc` and `whyFunc`. -/
 def accepts (types : List String) (fns : List String) (post : String) : Bool :=
   let M := modOf types fns
-  (checkFunc M (M.funcs.head?.getD default) (outOf types post) &&
+  (checkFuncFull M M.structs (M.funcs.head?.getD default) (outOf types post) &&
       (why types fns post).isNone) ||
     dbgTrace s!"rejected: {repr (why types fns post)}" fun _ => false
 
@@ -63,7 +63,7 @@ def accepts (types : List String) (fns : List String) (post : String) : Bool :=
 def rejects (r : String) (types : List String) (fns : List String) (post : String) : Bool :=
   let M := modOf types fns
   let w := why types fns post
-  (!checkFunc M (M.funcs.head?.getD default) (outOf types post) && w.any (has · r)) ||
+  (!checkFuncFull M M.structs (M.funcs.head?.getD default) (outOf types post) && w.any (has · r)) ||
     dbgTrace s!"expected {repr r}, got {repr w}" fun _ => false
 
 def noTypes : List String := []
@@ -1233,7 +1233,126 @@ func private %f(v0.i256) -> i256 {
         return v2;
 }
 "
-#guard rejects "evm_code_load" noTypes [codeLoadPre] codeLoadPre
+-- left alone, the `evm_code_load` keeps the id of a result the input has: the pass renames it
+#guard rejects "new id" noTypes [codeLoadPre] codeLoadPre
+
+/-! ## `evm_code_load`: `alloca`, `evm_code_copy`, `mload` (corpus v18, `-O0`) -/
+
+def codeLoadPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v3.*i256 = alloca i256;
+        evm_code_copy v3 v0 32.i256;
+        v5.i256 = mload v3 i256;
+        return v5;
+}
+"
+#guard accepts noTypes [codeLoadPre] codeLoadPost
+-- an immediate offset, the result used afterwards
+#guard accepts noTypes ["
+func private %f(v0.i256) -> i256 {
+    block0:
+        v2.i256 = evm_code_load 64.i256;
+        v3.i256 = add v2 v0;
+        return v3;
+}
+"] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v4.*i256 = alloca i256;
+        evm_code_copy v4 64.i256 32.i256;
+        v5.i256 = mload v4 i256;
+        v3.i256 = add v5 v0;
+        return v3;
+}
+"
+-- two loads, in two blocks
+#guard accepts noTypes ["
+func private %f(v0.i256) -> i256 {
+    block0:
+        v2.i256 = evm_code_load v0;
+        jump block1;
+
+    block1:
+        v3.i256 = evm_code_load v2;
+        v4.i256 = add v3 v2;
+        return v4;
+}
+"] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v5.*i256 = alloca i256;
+        evm_code_copy v5 v0 32.i256;
+        v6.i256 = mload v5 i256;
+        jump block1;
+
+    block1:
+        v7.*i256 = alloca i256;
+        evm_code_copy v7 v6 32.i256;
+        v8.i256 = mload v7 i256;
+        v4.i256 = add v8 v6;
+        return v4;
+}
+"
+-- the scratch pointer is used after the window: hop 1 sees a statement the input lacks, and the third
+-- hop alone refuses a scratch id that the input names
+#guard rejects "statements differ" noTypes [codeLoadPre] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v3.*i256 = alloca i256;
+        evm_code_copy v3 v0 32.i256;
+        v5.i256 = mload v3 i256;
+        mstore v3 v5 i256;
+        return v5;
+}
+"
+def scratchIn : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i256 = add v0 v0;
+        v2.i256 = evm_code_load v0;
+        v4.i256 = add v1 v2;
+        return v4;
+}
+"
+def scratchOut : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i256 = add v0 v0;
+        v1.*i256 = alloca i256;
+        evm_code_copy v1 v0 32.i256;
+        v2.i256 = mload v1 i256;
+        v4.i256 = add v1 v2;
+        return v4;
+}
+"
+#guard (CodeLoad.whyFunc (outOf noTypes scratchIn) (outOf noTypes scratchOut)).any (has · "scratch id")
+#guard (CodeLoad.whyFunc (outOf noTypes scratchIn) (outOf noTypes (scratchOut.replace "v1.*i256 = alloca" "v7.*i256 = alloca"
+  |>.replace "copy v1 v0" "copy v7 v0" |>.replace "mload v1" "mload v7" |>.replace "add v1 v2" "add v1 v2"))).isNone
+-- the copy reads another offset, copies another length, or the load another type
+#guard rejects "differs" noTypes [codeLoadPre] (codeLoadPost.replace "evm_code_copy v3 v0 32.i256" "evm_code_copy v3 5.i256 32.i256")
+#guard rejects "differs" noTypes [codeLoadPre] (codeLoadPost.replace "evm_code_copy v3 v0 32.i256" "evm_code_copy v3 v0 31.i256")
+#guard rejects "differs" noTypes [codeLoadPre] (codeLoadPost.replace "alloca i256" "alloca i128")
+-- the load reads another block than the copy wrote
+#guard rejects "differs" noTypes [codeLoadPre] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v3.*i256 = alloca i256;
+        v4.*i256 = alloca i256;
+        evm_code_copy v3 v0 32.i256;
+        v5.i256 = mload v4 i256;
+        return v5;
+}
+"
+-- an offset that is not below `2^256`, and a declaration of more than 256 bits, which the reader does
+-- not parse: the check refuses them
+#guard !CodeLoad.immOk (.imm 256 (2 ^ 256))
+#guard CodeLoad.immOk (.imm 256 (2 ^ 256 - 1))
+#guard (CodeLoad.bodyOk [CodeLoad.cl 1 (.imm 256 (2 ^ 256))]
+    (CodeLoad.win 9 (.imm 256 (2 ^ 256)) 1)).toOption.isNone
+#guard (CodeLoad.bodyOk [CodeLoad.cl 1 (.imm 256 5)] (CodeLoad.win 9 (.imm 256 5) 1)).toOption == some [9]
+#guard !CodeLoad.declsWB ⟨"f", [(0, .int 257)], [], []⟩
+#guard CodeLoad.declsWB ⟨"f", [(0, .int 256), (1, .ptr (.int 8))], [], []⟩
 
 
 /-! ## Tier C: narrow operations, `sext`, narrow overflow operations -/
@@ -1748,6 +1867,102 @@ def sumOf (i : HInst) : Option H.Val :=
   ⟨[(3, .int 256), (4, .int 1)], .base (.ovf .uaddo (.var 3) (.var 1))⟩).toOption.isNone
 #guard (classify noStructs [(1, .int 256), (3, .int 256), (4, .int 1)]
   ⟨[(3, .int 256), (4, .int 1)], .base (.ovf .uaddo (.var 1) (.var 1))⟩).toOption.isSome
+
+/-! ## `umulo` of a small operand by a power of two: the flag folded to `0.i1` (corpus v18, `-O0`) -/
+
+-- an immediate below `2^(256 - k)`: the code-backed contracts' `init`
+def foldImmPre : String := "
+func private %f() {
+    block0:
+        (v1.i256, v2.i1) = umulo 0.i256 32.i256;
+        br v2 block1 block2;
+
+    block1:
+        evm_revert 0.i256 0.i256;
+
+    block2:
+        evm_stop;
+}
+"
+def foldImmPost : String := "
+func private %f() {
+    block0:
+        v5.i256 = shl 5.i256 0.i256;
+        br 0.i1 block1 block2;
+
+    block1:
+        evm_revert 0.i256 0.i256;
+
+    block2:
+        evm_stop;
+}
+"
+#guard accepts noTypes [foldImmPre] foldImmPost
+-- the flag branch kept as it is, the product as the pass would write it without the fold
+#guard rejects "differs" noTypes [foldImmPre] (foldImmPost.replace "br 0.i1 block1" "br 1.i1 block1")
+-- an immediate that is not below `2^(256 - k)` is not folded: the flag is not `0`
+#guard rejects "differs" noTypes [foldImmPre.replace "umulo 0.i256 32.i256" "umulo 3618502788666131106986593281521497120414687020801267626233049500247285301248.i256 32.i256"] foldImmPost
+-- a branch on another constant than the flag's
+#guard rejects "differs" noTypes [foldImmPre] (foldImmPost.replace "shl 5.i256 0.i256" "shl 6.i256 0.i256")
+
+-- an operand known below `2^64` by its `zext`: `Lanes`, `Packed`, `C`
+def foldZextPre : String := "
+func private %f(v0.i64) {
+    block0:
+        v1.i256 = zext v0 i256;
+        (v2.i256, v3.i1) = umulo v1 65536.i256;
+        br v3 block1 block2;
+
+    block1:
+        evm_revert 0.i256 0.i256;
+
+    block2:
+        evm_stop;
+}
+"
+def foldZextPost : String := "
+func private %f(v0.i256) {
+    block0:
+        v5.i256 = or v0 0.i256;
+        v6.i256 = shl 16.i256 v5;
+        br 0.i1 block1 block2;
+
+    block1:
+        evm_revert 0.i256 0.i256;
+
+    block2:
+        evm_stop;
+}
+"
+#guard accepts noTypes [foldZextPre] foldZextPost
+-- the operand is an unbounded word (a load): the pass keeps the check, and the folded flag would be wrong
+#guard rejects "differs" noTypes ["
+func private %f() {
+    block0:
+        v1.i256 = evm_calldata_load 0.i256;
+        (v2.i256, v3.i1) = umulo v1 65536.i256;
+        br v3 block1 block2;
+
+    block1:
+        evm_revert 0.i256 0.i256;
+
+    block2:
+        evm_stop;
+}
+"] "
+func private %f() {
+    block0:
+        v1.i256 = evm_calldata_load 0.i256;
+        v6.i256 = shl 16.i256 v1;
+        br 0.i1 block1 block2;
+
+    block1:
+        evm_revert 0.i256 0.i256;
+
+    block2:
+        evm_stop;
+}
+"
 
 /-! ## `umulo` at 256 bits (corpus v18, `-O0`: the pass's two windows) -/
 
