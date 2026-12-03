@@ -325,8 +325,8 @@ def inPlaceWhy (structs : List (String × List Ty)) (M : HModule) (D : List (Nat
   | .enumGetTag .. | .enumAssertVariantRef .. | .enumProj .. => some "an enum instruction (before obj_lower)"
   | .divOvf .. => some "an overflow-reporting division (evm_udivo, evm_sdivo)"
   | .bswap _ => some "bswap (the pass lowers it to a network of shifts and masks)"
-  | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objMaterializeStack .. =>
-    some "an obj instruction (after the pass)"
+  | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objStoreV ..
+  | .objMaterializeStack .. => some "an obj instruction (after the pass)"
   | .constRef .. | .constProj .. | .constIndex .. | .constLoad .. =>
     some "a const instruction (after the pass)"
 
@@ -854,7 +854,8 @@ def plainOp (structs : List (String × List Ty)) (D : List (Nat × Ty)) : Operan
 def tblFree : HInst → Bool
   | .base (.mload _ ty) | .base (.mstore _ _ ty) => Ty.value ty
   | .aggMake .. | .gep .. | .enumMake .. | .enumGetTag .. | .enumAssertVariantRef .. | .enumProj .. => false
-  | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objMaterializeStack .. => false
+  | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objStoreV ..
+  | .objMaterializeStack .. => false
   | .constRef .. | .constProj .. | .constIndex .. | .constLoad .. => false
   | _ => true
 

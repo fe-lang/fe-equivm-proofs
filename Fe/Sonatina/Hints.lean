@@ -57,7 +57,7 @@ def place (low : Lowering) : Nat → CodeLabel → Option Nat
     let redirected := (low.redirects.lookup label).bind (place low depth)
     match label with
     | .block func block => do
-      let f ← low.funcs.find? (·.name == func)
+      let f ← low.funcs.find? (nameEq ·.name func)
       let b ← f.blocks.find? (·.block == block)
       b.offset <|> (b.aliasOf.bind fun a => place low depth (.block func a)) <|> redirected <|>
         -- A function merged into another has the other's code, block for block.

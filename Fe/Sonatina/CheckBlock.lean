@@ -118,17 +118,18 @@ theorem mem_instrs_D_J {c : ByteArray} {pc : Nat} {a : Option Nat} {n : Nat} :
         exact mem_D_J_aux_of_mem c.size _ _ (by omega) (Array.mem_push_self ..)
       · exact mem_instrs_D_J f _ _ _ (by rw [hrest, List.drop_drop]; rfl) h
 
-theorem jumpdests_D_J {code : ByteArray} {t : Nat} (h : (jumpdests code).contains t = true) :
+/-- A `JUMPDEST` the code's search tree finds is a jump destination of the code. -/
+theorem codeTree_D_J {code : ByteArray} {t : Nat}
+    (h : ((codeTree code).find t).any (fun (op, _, _) => op == .JUMPDEST) = true) :
     (D_J code 0).contains (UInt256.ofNat t) = true := by
   simp only [Array.contains_iff_mem]
-  simp only [jumpdests, List.contains_iff_mem, List.mem_filterMap] at h
-  obtain ⟨⟨pc, op, a, n⟩, hmem, he⟩ := h
-  by_cases hj : op = .JUMPDEST
-  · subst hj
-    simp at he
-    subst he
-    exact mem_instrs_D_J _ 0 _ #[] (by simp) hmem
-  · simp [hj] at he
+  cases hf : (codeTree code).find t with
+  | none => simp [hf] at h
+  | some v =>
+    obtain ⟨op, a, n⟩ := v
+    simp only [hf, Option.any_some, beq_iff_eq] at h
+    subst h
+    exact mem_instrs_D_J _ 0 _ #[] (by simp) (PcTree.mem_of_find rfl hf)
 
 /-- A jump destination of the code is one of the code followed by other bytes. -/
 theorem mem_D_J_aux_append {code tail : ByteArray} {x : UInt256} :
@@ -447,8 +448,8 @@ def Ends (K : Bool) (M : List Made) (code : ByteArray) (I : ExecutionEnv) (ρ : 
        Steps K (D_J I.code 0) s (.ok (s', none)) n ∧ s'.machineState.pc.toNat = ce.offset ∧
        cs.args.mapM (·.eval I ρ) = some ws ∧ restE.mapM (·.eval I ρ) = some restW ∧
        s'.machineState.stack = ws ++ UInt256.ofNat k :: restW ++ B ∧
-       validJump code (jumpdests code) k = true ∧
-       run code (codeTree code) (jumpdests code) c hints place b fuel'
+       validJump code (codeTree code) k = true ∧
+       run code (codeTree code) c hints place b fuel'
          ⟨k, cs.dsts.map .atom ++ restE, cs.events, ex', more, keepHeld cs.keep hs⟩ = true ∧
        HeldRel I ρ hs s'.machineState.memory ∧ ex'.Valid I ρ ∧ ExitRel I ρ e0 ex' ∧
        s'.executionEnv = I ∧ Agree M s' w) ∨
@@ -832,7 +833,7 @@ theorem run_ends {code tail : ByteArray} {I : ExecutionEnv} {ρ : Nat → UInt25
     (hretj : c.frame.returns = true → (D_J I.code 0).contains (ρ c.frame.retId) = true)
     (hval : c.canon.Valid I ρ) :
     ∀ fuel p s w r B, (∀ ev ∈ p.events, messageOps.contains ev.op = true → K = true) →
-      run code (codeTree code) (jumpdests code) c hints place b fuel p = true →
+      run code (codeTree code) c hints place b fuel p = true →
       PathRel code tail I ρ B e0 p s → Agree M s w → Trace I ρ p.events w r → Ends K M code I ρ c hints place b B e0 p.exit p.calls s r
   | 0, p, s, w, r, B, _, h, _, _, _ => by simp [run] at h
   | fuel + 1, p, s, w, r, B, hK, h, hp, hw, htr => by
@@ -875,7 +876,7 @@ theorem run_ends {code tail : ByteArray} {I : ExecutionEnv} {ρ : Nat → UInt25
     -- A step to `next` with the stack `es`, the events unchanged.
     have cont : ∀ (pc' : UInt256) (stk : List UInt256) (es : List Expr), Calm s → op ≠ .GAS →
         Moves s pc' stk → pc'.toNat = next → StackRel I ρ es B stk →
-        run code (codeTree code) (jumpdests code) c hints place b fuel
+        run code (codeTree code) c hints place b fuel
           { p with pc := next, stack := es } = true →
         Ends K M code I ρ c hints place b B e0 p.exit p.calls s r :=
       fun pc' stk es hc hg hm hn hst hrun =>
@@ -1115,11 +1116,11 @@ theorem run_ends {code tail : ByteArray} {I : ExecutionEnv} {ρ : Nat → UInt25
           hw
       · cases h
     rw [ite_eq_right h5] at h
-    have hjump : ∀ {t : Nat}, validJump code (jumpdests code) t = true →
+    have hjump : ∀ {t : Nat}, validJump code (codeTree code) t = true →
         (D_J s.executionEnv.code 0).contains (UInt256.ofNat t) = true ∧
           (UInt256.ofNat t).toNat = t := fun hj => by
       simp only [validJump, Bool.and_eq_true, decide_eq_true_eq] at hj
-      exact ⟨by rw [hp.env, hp.code]; exact D_J_append (jumpdests_D_J hj.2),
+      exact ⟨by rw [hp.env, hp.code]; exact D_J_append (codeTree_D_J hj.2),
         by rw [toNat_ofNat, Nat.mod_eq_of_lt (by omega)]⟩
     by_cases h6 : (op == .JUMP) = true
     · rw [ite_eq_left h6] at h

@@ -346,8 +346,8 @@ def whyInst (s : HStmt) : String :=
   | .enumGetTag .. | .enumAssertVariantRef .. | .enumProj .. =>
     "an enum instruction: not proved removable here"
   | .divOvf .. | .bswap _ => "an overflowing division or bswap: not proved removable here"
-  | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objMaterializeStack .. =>
-    "an object instruction: not proved removable here"
+  | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objStoreV ..
+  | .objMaterializeStack .. => "an object instruction: not proved removable here"
   | .constRef .. | .constProj .. | .constIndex .. | .constLoad .. =>
     "a constant reference instruction: not proved removable here"
 

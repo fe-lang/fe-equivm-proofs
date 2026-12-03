@@ -196,7 +196,10 @@ theorem checkObjByvalAbi_sound {h : H.Object} {c : Head.Slot Pre.Changed} (hc : 
   rcases hc with hc | hc
   · exact emptyP_sound hc
   · cases c with
-    | step c => exact ObjByval.checkUpdate_sound hc
+    | step c =>
+      show ObjRefines (Pre.Changed.before c h) h
+      rw [Pre.Changed.before_eq]
+      exact ObjByval.checkUpdate_sound hc
     | unread _ => simp at hc
 
 theorem checkObjByvalAbi_globalsRead {h : H.Object} {c : Head.Slot Pre.Changed} {rc ic : ByteArray}
@@ -206,7 +209,10 @@ theorem checkObjByvalAbi_globalsRead {h : H.Object} {c : Head.Slot Pre.Changed} 
   rcases hc with hc | hc
   · exact emptyP_globalsRead hc hr
   · cases c with
-    | step c => exact ObjByval.checkUpdate_globalsRead hr
+    | step c =>
+      show GlobalsReadBoth (Pre.Changed.before c h) rc ic
+      rw [Pre.Changed.before_eq]
+      exact ObjByval.checkUpdate_globalsRead hr
     | unread _ => simp at hc
 
 /-- `obj_lower` is accepted if it changed no function and no declaration (nothing to check), or if its checker `ck`
@@ -230,7 +236,7 @@ theorem checkObjLowerOf_sound {ck : H.Object → List HFunc → List HFunc → B
     | step c =>
       simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at hc
       obtain ⟨⟨hi, hr⟩, hk⟩ := hc
-      simpa [Head.Slot.apply, DChanged.before, hi, hr] using hck hk
+      simpa [Head.Slot.apply, DChanged.before_eq, hi, hr] using hck hk
     | unread _ => simp at hc
 
 theorem checkObjLowerOf_globalsRead {ck : H.Object → List HFunc → List HFunc → Bool} {h : H.Object}
@@ -244,7 +250,7 @@ theorem checkObjLowerOf_globalsRead {ck : H.Object → List HFunc → List HFunc
       simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at hc
       obtain ⟨⟨hi, hd⟩, -⟩ := hc
       have e : c.before h = ⟨h.init.update c.changed.init, h.runtime.update c.changed.runtime⟩ := by
-        simp [DChanged.before, hi, hd]
+        simp [DChanged.before_eq, hi, hd]
       show GlobalsReadBoth (c.before h) rc ic
       rw [e]
       exact hr

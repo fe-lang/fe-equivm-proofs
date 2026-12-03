@@ -84,6 +84,7 @@ open Fe.Sonatina.Cfg
 def Plain (s : H.HStmt) : Prop :=
   (∀ ty, s.inst ≠ .base (.alloca ty)) ∧ (∀ a, s.inst ≠ .base (.malloc a)) ∧
   (∀ g as, s.inst ≠ .base (.call g as)) ∧ (∀ ty, s.inst ≠ .objAlloc ty) ∧
+  (∀ ty o v, s.inst ≠ .objStoreV ty o v) ∧
   ∀ (c : H.Ctx) I env st, (∀ e, H.stepInst c I env st s.inst ≠ .exit e) ∧
     H.stepInst c I env st s.inst ≠ .ub
 
@@ -94,10 +95,11 @@ theorem hstep_plain {c : H.Ctx} {I : ExecutionEnv} {env : H.HEnv} {st : H.State}
   · intro h
     cases h with
     | ok hi => exact ⟨_, _, hi, rfl⟩
-    | exit hi => exact absurd hi ((hs.2.2.2.2 c I env st).1 _)
-    | ub hi => exact absurd hi (hs.2.2.2.2 c I env st).2
+    | exit hi => exact absurd hi ((hs.2.2.2.2.2 c I env st).1 _)
+    | ub hi => exact absurd hi (hs.2.2.2.2.2 c I env st).2
     | alloca hs' => exact absurd hs' (hs.1 _)
     | objAlloc hs' => exact absurd hs' (hs.2.2.2.1 _)
+    | objStoreEnum hs' => exact absurd hs' (hs.2.2.2.2.1 _ _ _)
     | malloc hs' => exact absurd hs' (hs.2.1 _)
     | exhausted hs' => exact absurd hs' (hs.2.1 _)
   · rintro ⟨vs, st₁, hi, rfl⟩
@@ -134,6 +136,7 @@ theorem hstep_call_none {c : H.Ctx} {I : ExecutionEnv} {env : H.HEnv} {st : H.St
   | ub hi => simp [H.stepInst] at hi
   | alloca hs => cases hs
   | objAlloc hs => cases hs
+  | objStoreEnum hs => cases hs
   | malloc hs => cases hs
   | exhausted hs => cases hs
 
@@ -178,11 +181,12 @@ theorem execBodyO_nil {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)}
 
 theorem plain_extract (d : List (Nat × Ty)) (a : Operand) (k : Nat) :
     Plain ⟨d, .extractConst a k⟩ := by
-  refine ⟨?_, ?_, ?_, ?_, fun c I env st => ⟨fun e h => ?_, fun h => ?_⟩⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, fun c I env st => ⟨fun e h => ?_, fun h => ?_⟩⟩
   · intro ty h; cases h
   · intro a h; cases h
   · intro g as h; cases h
   · intro ty h; cases h
+  · intro ty o v h; cases h
   · simp only [H.stepInst] at h
     (repeat' split at h) <;> simp at h
   · simp only [H.stepInst] at h
@@ -190,11 +194,12 @@ theorem plain_extract (d : List (Nat × Ty)) (a : Operand) (k : Nat) :
 
 theorem plain_aggMake (d : List (Nat × Ty)) (ty : Ty) (args : List H.AggArg) :
     Plain ⟨d, .aggMake ty args⟩ := by
-  refine ⟨?_, ?_, ?_, ?_, fun c I env st => ⟨fun e h => ?_, fun h => ?_⟩⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, fun c I env st => ⟨fun e h => ?_, fun h => ?_⟩⟩
   · intro ty h; cases h
   · intro a h; cases h
   · intro g as h; cases h
   · intro ty h; cases h
+  · intro ty o v h; cases h
   · simp only [H.stepInst] at h
     (repeat' split at h) <;> simp at h
   · simp only [H.stepInst] at h
@@ -202,11 +207,12 @@ theorem plain_aggMake (d : List (Nat × Ty)) (ty : Ty) (args : List H.AggArg) :
 
 theorem plain_add (d : List (Nat × Ty)) (a b : Operand) :
     Plain ⟨d, .base (.bin .add a b)⟩ := by
-  refine ⟨?_, ?_, ?_, ?_, fun c I env st => ⟨fun e h => ?_, fun h => ?_⟩⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, fun c I env st => ⟨fun e h => ?_, fun h => ?_⟩⟩
   · intro ty h; cases h
   · intro a h; cases h
   · intro g as h; cases h
   · intro ty h; cases h
+  · intro ty o v h; cases h
   · simp only [H.stepInst] at h
     (repeat' split at h) <;> simp at h
   · simp only [H.stepInst] at h

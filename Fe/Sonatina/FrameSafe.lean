@@ -51,7 +51,7 @@ def WalkBlock.gap (k : WalkBlock) (p : Path) : Nat :=
     `acc`.  `slots` holds the words the path knows, each with its expression and the spilled
     value it holds, if known. -/
 def walkBlock (code : ByteArray) (tree : PcTree (Operation × Option Nat × Nat))
-    (dests : List Nat) (k : WalkBlock) :
+    (k : WalkBlock) :
     Nat → Path → List (Nat × Expr × Option Nat) → List (Nat × Nat) → List (Nat × Nat)
   | 0, _, _, acc => acc
   | fuel + 1, p, slots, acc =>
@@ -61,7 +61,7 @@ def walkBlock (code : ByteArray) (tree : PcTree (Operation × Option Nat × Nat)
     | none => acc
     | some (op, arg, next) =>
       let go (stack : List Expr) (events : List Event) (slots' := slots) (acc' := acc) :=
-        walkBlock code tree dests k fuel { p with pc := next, stack, events } slots' acc'
+        walkBlock code tree k fuel { p with pc := next, stack, events } slots' acc'
       if op == .JUMPDEST then go p.stack p.events
       else if let some v := arg then go (.const v :: p.stack) p.events
       else if op == .PUSH0 then go (.const 0 :: p.stack) p.events
@@ -115,7 +115,7 @@ def walkBlock (code : ByteArray) (tree : PcTree (Operation × Option Nat × Nat)
       else if op == .JUMP then
         match p.stack with
         | .const t :: rest =>
-          if !validJump code dests t then acc else
+          if !validJump code tree t then acc else
           match p.events, p.calls with
           | [], cs :: more =>
             match k.c.frame.callee cs.callee with
@@ -123,7 +123,7 @@ def walkBlock (code : ByteArray) (tree : PcTree (Operation × Option Nat × Nat)
               if ce.offset == t && ce.returns && cs.args.length ≤ rest.length then
                 match rest.drop cs.args.length with
                 | .const r :: rest' =>
-                  walkBlock code tree dests k fuel
+                  walkBlock code tree k fuel
                     ⟨r, cs.dsts.map .atom ++ rest', cs.events, p.exit, more, []⟩ slots acc
                 | _ => acc
               else acc
@@ -132,17 +132,17 @@ def walkBlock (code : ByteArray) (tree : PcTree (Operation × Option Nat × Nat)
             if p.events.isEmpty && p.calls.isEmpty && (p.exit.selected.bind k.place) == some t
             then acc
             else if k.hints.any (k.place ·.block == some t) then acc
-            else walkBlock code tree dests k fuel { p with pc := t, stack := rest } slots acc
+            else walkBlock code tree k fuel { p with pc := t, stack := rest } slots acc
         | _ => acc
       else if op == .JUMPI then
         match p.stack with
         | .const _ :: cond :: rest =>
           match p.exit.way cond false with
           | some (.succ s) =>
-            walkBlock code tree dests k fuel { p with pc := next, stack := rest, exit := .goto s }
+            walkBlock code tree k fuel { p with pc := next, stack := rest, exit := .goto s }
               slots acc
           | some (.exit e) =>
-            walkBlock code tree dests k fuel { p with pc := next, stack := rest, exit := e }
+            walkBlock code tree k fuel { p with pc := next, stack := rest, exit := e }
               slots acc
           | _ => acc
         | _ => acc
@@ -180,7 +180,6 @@ def walkFunc (code : CodeSection) (low : Lowering) (entry : String) (hint : Func
   let place := placeIn low hint.name
   let live := irLiveIn fi
   let tree := codeTree code.bytecode
-  let dests := jumpdests code.bytecode
   let isRoot := hint.name == entry
   let entryId := (fi.blocks.head?.map (·.id)).getD 0
   fi.blocks.flatMap fun b =>
@@ -197,7 +196,7 @@ def walkFunc (code : CodeSection) (low : Lowering) (entry : String) (hint : Func
         let liveIn := ((live.lookup b.id).getD []).filter (words.lookup · |>.isSome)
         let slots := (liveIn ++ b.phis.map (·.dst)).filterMap fun v =>
           (words.lookup v).bind fun w => (c.expand v).map fun e => (w, e, some v)
-        (walkBlock code.bytecode tree dests wb (2 * low.codeSize + 2)
+        (walkBlock code.bytecode tree wb (2 * low.codeSize + 2)
           ⟨pc, stack, events, exit, calls, []⟩ slots []).map fun (v, k) => (v, b.id, k)
       | _, _, _ => []
     | _, _ => []

@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.EvmLegFunc
+import Fe.Sonatina.Stage3.Steps.UpdateF
 import Fe.Sonatina.Stage3.Steps.FoldConst
 import Fe.Sonatina.Stage3.Steps.CodeLoad
 import Fe.Sonatina.Stage3.Place.Globals
@@ -200,7 +201,7 @@ def checkFuncFull (M : HModule) (structs' : List (String × List Ty)) (f f' : HF
 
 /-- The section `S'`, with the functions `pre` put back (the section before the step), is checked
     against `S'`. -/
-def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool := secCheck (S'.update pre) S'
+def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool := secCheck (S'.updateF pre) S'
 
 /-- Both sections of `h'`, with the functions `init` and `runtime` put back, are checked by
     `secCheckUpdate`. -/
@@ -208,8 +209,9 @@ def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=
   secCheckUpdate h'.init init && secCheckUpdate h'.runtime runtime
 
 theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc}
-    (h : secCheckUpdate S' pre = true) : H.SecRefines (S'.update pre) S' :=
-  secCheck_sound h
+    (h : secCheckUpdate S' pre = true) : H.SecRefines (S'.update pre) S' := by
+  rw [secCheckUpdate, HSection.updateF_eq] at h
+  exact secCheck_sound h
 
 /-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined by
     `h'`, when `checkUpdate` accepts them. -/

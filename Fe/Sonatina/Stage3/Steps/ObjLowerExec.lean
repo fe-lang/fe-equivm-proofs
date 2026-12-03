@@ -116,6 +116,7 @@ theorem stepSim_alloc {c : H.Ctx} {I : ExecutionEnv} {env' env : HEnv} {st : H.S
     simp only [State.erase_blocks_size]
   | objAlloc hs => cases hs
   | malloc hs => cases hs
+  | objStoreEnum hs => cases hs
   | exhausted hs => cases hs
 
 theorem gepOffset_head {structs : List (String × List Ty)} {w : H.Val → Nat} (T : Ty) {i i' : H.Val}
@@ -191,6 +192,7 @@ theorem stepSim_proj {c : H.Ctx} {I : ExecutionEnv} {env' env : HEnv} {st : H.St
   | alloca hs => cases hs
   | objAlloc hs => cases hs
   | malloc hs => cases hs
+  | objStoreEnum hs => cases hs
   | exhausted hs => cases hs
 
 theorem gepOffset_index {structs : List (String × List Ty)} {w : H.Val → Nat} (e : Ty) (len : Nat)
@@ -268,6 +270,7 @@ theorem stepSim_index {c : H.Ctx} {I : ExecutionEnv} {env' env : HEnv} {st : H.S
   | alloca hs => cases hs
   | objAlloc hs => cases hs
   | malloc hs => cases hs
+  | objStoreEnum hs => cases hs
   | exhausted hs => cases hs
 
 theorem VTs_refl : ∀ (ds : List (Nat × Ty)) (vs : List H.Val), ds.length = vs.length → VTs ds vs vs
@@ -315,6 +318,7 @@ theorem stepSim_load {c : H.Ctx} {I : ExecutionEnv} {env' env : HEnv} {st : H.St
     | alloca hs => cases hs
     | objAlloc hs => cases hs
     | malloc hs => cases hs
+    | objStoreEnum hs => cases hs
     | exhausted hs => cases hs
   · by_cases hT : Ty.hType c.structs sizeFuel ty = true
     · exact .inl ⟨.ub, Or.inl rfl, .ub (stepInst_objLoad_int hvo hT hsz hn)⟩
@@ -327,6 +331,7 @@ theorem stepSim_load {c : H.Ctx} {I : ExecutionEnv} {env' env : HEnv} {st : H.St
       | alloca hs => cases hs
       | objAlloc hs => cases hs
       | malloc hs => cases hs
+      | objStoreEnum hs => cases hs
       | exhausted hs => cases hs
 
 theorem objStore_mixed {c : H.Ctx} {I : ExecutionEnv} {env' env : HEnv} {st : H.State} {ty : Ty}
@@ -390,6 +395,7 @@ theorem stepSim_store {c : H.Ctx} {I : ExecutionEnv} {env' env : HEnv} {st : H.S
     | alloca hs => cases hs
     | objAlloc hs => cases hs
     | malloc hs => cases hs
+    | objStoreEnum hs => cases hs
     | exhausted hs => cases hs
   · rcases objStore_mixed (st := st) (I := I) hsz hn hvo hvv hvo' hvv' with hub | hstuck
     · exact .inl ⟨.ub, Or.inl rfl, .ub hub⟩
@@ -401,6 +407,7 @@ theorem stepSim_store {c : H.Ctx} {I : ExecutionEnv} {env' env : HEnv} {st : H.S
       | alloca hs => cases hs
       | objAlloc hs => cases hs
       | malloc hs => cases hs
+      | objStoreEnum hs => cases hs
       | exhausted hs => cases hs
 
 /-! ## The narrow index -/
@@ -428,6 +435,7 @@ theorem hstep_cast_zext {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : H.Stat
   | alloca hs => cases hs
   | objAlloc hs => cases hs
   | malloc hs => cases hs
+  | objStoreEnum hs => cases hs
   | exhausted hs => cases hs
 
 /-- A narrow `obj.index`: the output casts the index and then indexes. -/
@@ -555,7 +563,8 @@ theorem HInst.mapTy_ne_call {g : Ty → Ty} {i : HInst}
 theorem hstep_erase {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : H.State} {s : HStmt}
     {r' : SRes H.Val H.State H.Outcome} (hna : ∀ ty, s.inst ≠ .objAlloc ty)
     (hnl : ∀ ty o, s.inst ≠ .objLoad ty o) (hnt : ∀ n o, s.inst ≠ .enumGetTag n o)
-    (hnv : ∀ n o v, s.inst ≠ .enumAssertVariantRef n o v) (h : HStep c I env st.erase s r') :
+    (hnv : ∀ n o v, s.inst ≠ .enumAssertVariantRef n o v) (hns : ∀ ty o v, s.inst ≠ .objStoreV ty o v)
+    (h : HStep c I env st.erase s r') :
     ∃ r, HStep c I env st s r ∧ (match r', r with
       | .ok vs' st', .ok vs st₁ => vs' = vs ∧ st' = st₁.erase
       | .halt x', .halt x => x' = x
@@ -575,6 +584,7 @@ theorem hstep_erase {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : H.State} {
   | alloca hs hn ha hf =>
     exact ⟨_, .alloca hs hn ha hf, by rw [State.erase_blocks_size], State.erase_alloc st .alloca _ _ _⟩
   | objAlloc hs hn ha hf => exact absurd hs (hna _)
+  | objStoreEnum hs => exact absurd hs (hns _ _ _)
   | malloc hs hv hsc hbud ha hf =>
     rw [State.erase_word] at hbud ha hf
     refine ⟨_, .malloc hs hv hsc hbud ha hf, by rw [State.erase_blocks_size], ?_⟩
@@ -586,7 +596,8 @@ theorem hstep_erase {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : H.State} {
 
 theorem isObj_false {i : HInst} (h : HInst.isObj i = false) :
     (∀ ty, i ≠ .objAlloc ty) ∧ (∀ ty o, i ≠ .objLoad ty o) ∧ (∀ ty o, i ≠ .objMaterializeStack ty o) ∧
-      (∀ n o, i ≠ .enumGetTag n o) ∧ (∀ n o v, i ≠ .enumAssertVariantRef n o v) := by
+      (∀ n o, i ≠ .enumGetTag n o) ∧ (∀ n o v, i ≠ .enumAssertVariantRef n o v) ∧
+      (∀ ty o v, i ≠ .objStoreV ty o v) := by
   cases i <;> simp_all [HInst.isObj]
 
 /-- A statement the pass leaves (no reference in it, no object instruction, no call): the output's is the
@@ -602,7 +613,7 @@ theorem win_plain {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} {f :
     {bo : (HLang c I).BO}
     (hrun : ExecBodyO (HLang c I) C' env' (lowerStmt (inferRen f) s :: rest) st.erase bo) :
     WinRes c I C' f b k s rest env st bo := by
-  obtain ⟨hna, hnl, hnm, hnt, hnv⟩ := isObj_false hno
+  obtain ⟨hna, hnl, hnm, hnt, hnv, hns⟩ := isObj_false hno
   have hlow : lowerStmt (inferRen f) s = s.mapOps (renOp (S11a.renId (inferRen f))) := by
     simp only [lowerStmt, HStmt.mapOps, HInst.mapTy_mapOps, hty, hdd]
   rw [hlow] at hrun
@@ -610,7 +621,7 @@ theorem win_plain {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} {f :
   · exact HInst.mapOps_ne_call hnc
   · intro r' h
     have h1 := hstep_mapOps hag h
-    obtain ⟨r, hst, hrel⟩ := hstep_erase hna hnl hnt hnv h1
+    obtain ⟨r, hst, hrel⟩ := hstep_erase hna hnl hnt hnv hns h1
     refine .inr ⟨r, hst, ?_⟩
     cases r' <;> cases r <;> simp only [ResRel] at hrel ⊢
     · obtain ⟨rfl, rfl⟩ := hrel
@@ -672,6 +683,7 @@ theorem stepSim_select {c : H.Ctx} {I : ExecutionEnv} {env' env : HEnv} {st : H.
   | alloca hs => cases hs
   | objAlloc hs => cases hs
   | malloc hs => cases hs
+  | objStoreEnum hs => cases hs
   | exhausted hs => cases hs
 
 end Fe.Sonatina.Stage3.Place.ObjLower

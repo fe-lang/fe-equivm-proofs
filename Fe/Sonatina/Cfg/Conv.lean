@@ -663,7 +663,7 @@ def _root_.Fe.Sonatina.H.HInst.ctxFree : H.HInst → Bool
   | .base _ => true
   | .gep _ _ _ | .aggMake _ _ | .enumMake _ _ _ | .enumGetTag _ _ | .enumAssertVariantRef _ _ _
   | .enumProj _ _ _ _ => false
-  | .objAlloc _ | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. => false
+  | .objAlloc _ | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objStoreV .. => false
   | .constRef .. | .constProj .. | .constIndex .. | .constLoad .. => false
   | _ => true
 
@@ -698,6 +698,7 @@ theorem stepInst_ctxFree {c' c : H.Ctx} (I : ExecutionEnv) (env : H.HEnv) (st : 
   | objIndex _ _ _ => cases h
   | objLoad _ _ => cases h
   | objStore _ _ _ => cases h
+  | objStoreV _ _ _ => cases h
   | constRef _ _ => cases h
   | constProj _ _ _ => cases h
   | constIndex _ _ _ => cases h
@@ -719,6 +720,7 @@ theorem hstep_ctxFree {c' c : H.Ctx} {I : ExecutionEnv} {env : H.HEnv} {st : H.S
     rw [hs] at h
     exact .alloca hs (by rw [sizeOf_value h] at hn ⊢; exact hn) ha hf
   | objAlloc hs _ _ _ => rw [hs] at h; cases h
+  | objStoreEnum hs _ _ _ _ _ _ _ => rw [hs] at h; cases h
   | malloc hs hv hsc hbud ha hf => exact .malloc hs hv hsc hbud ha hf
   | exhausted hs hv hsc hbud => exact .exhausted hs hv hsc hbud
 

@@ -20,7 +20,7 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cf
     tag as `obj.load` reads its cells: the tier has no window for them yet). -/
 def HInst.isObj : HInst → Bool
   | .objAlloc _ | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objMaterializeStack ..
-  | .enumGetTag .. | .enumAssertVariantRef .. => true
+  | .enumGetTag .. | .enumAssertVariantRef .. | .objStoreV .. => true
   | _ => false
 
 /-- The head of the output once the window of the input statement `s` has been matched: `rest` is what
@@ -214,6 +214,7 @@ theorem win_spec {cx : Cx} {fresh : Nat → Prop} {s : HStmt} {out rest : List H
     | imm _ _ => simp [Cx.win] at h
   | enumGetTag n o => simp [Cx.win] at h
   | enumAssertVariantRef n o v => simp [Cx.win] at h
+  | objStoreV t o v => simp [Cx.win] at h
   | _ =>
     simp only [Cx.win] at h
     rcases out with _ | ⟨s', rest'⟩

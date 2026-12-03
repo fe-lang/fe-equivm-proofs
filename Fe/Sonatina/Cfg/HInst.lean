@@ -71,6 +71,15 @@ inductive HStep (c : H.Ctx) (I : ExecutionEnv) :
       (hn : H.sizeOf c.structs H.sizeFuel ty = some n) (ha : H.AddrOk addr n)
       (hf : fresh.length = n) :
       HStep c I env st s (.ok [.ptr st.blocks.size 0] (st.allocObj n addr fresh))
+  | objStoreEnum {env : H.HEnv} {st : H.State} {s : H.HStmt} {ty : Ty} {obj val : Operand}
+      {x y : H.Val} {n : Nat} {r : H.Range} {pad : List UInt8} {cs : List H.MByte}
+      (hs : s.inst = .objStoreV ty obj val) (hx : H.evalOp env obj = some x)
+      (hxs : x.isScalar = true) (hy : H.evalOp env val = some y)
+      (hty : (!H.Ty.hType c.structs H.sizeFuel ty && H.Ty.vType c.structs H.sizeFuel ty &&
+        y.fitsIn c.structs ty) = true)
+      (hn : H.sizeOf c.structs H.sizeFuel ty = some n) (hr : st.range x n = some r)
+      (hc : H.Val.cellsOf c.structs H.sizeFuel ty y pad = some (cs, [])) :
+      HStep c I env st s (.ok [] (st.write r cs))
   | malloc {env : H.HEnv} {st : H.State} {s : H.HStmt} {a : Operand} {v : H.Val} {addr : Nat}
       {fresh : List UInt8} (hs : s.inst = .base (.malloc a)) (hv : H.evalOp env a = some v)
       (hsc : v.isScalar = true)
@@ -260,6 +269,8 @@ theorem hstep_mono {c : H.Ctx} {I : ExecutionEnv} {st : H.State} {s : H.HStmt}
   | ub hi => exact .ub ((stepInst_mono hle c I st _ (by rw [hi]; rfl)).trans hi)
   | alloca hs hn ha hf => exact .alloca hs hn ha hf
   | objAlloc hs hn ha hf => exact .objAlloc hs hn ha hf
+  | objStoreEnum hs hx hxs hy hty hn hr hc =>
+    exact .objStoreEnum hs (evalOp_mono hle hx) hxs (evalOp_mono hle hy) hty hn hr hc
   | malloc hs hv hsc hbud ha hf => exact .malloc hs (evalOp_mono hle hv) hsc hbud ha hf
   | exhausted hs hv hsc hbud => exact .exhausted hs (evalOp_mono hle hv) hsc hbud
 
@@ -374,6 +385,8 @@ theorem execFunc_gen {g : String} {args : List H.Val} {st : H.State} {o : H.FOut
     (ub := fun hi => .halt (HStep.ub hi))
     (alloca := fun hs hn ha hf hb _ ih => .step (HStep.alloca hs hn ha hf) hb ih)
     (objAlloc := fun hs hn ha hf hb _ ih => .step (HStep.objAlloc hs hn ha hf) hb ih)
+    (objStoreEnum := fun hs hx hxs hy hty hn hr hc hb _ ih =>
+      .step (HStep.objStoreEnum hs hx hxs hy hty hn hr hc) hb ih)
     (malloc := fun hs hv hsc hbud ha hf hb _ ih => .step (HStep.malloc hs hv hsc hbud ha hf) hb ih)
     (exhausted := fun hs hv hsc hbud => .halt (HStep.exhausted hs hv hsc hbud))
     (call := fun hs ha _ hb _ ihc ihr => .call (hSyn_call.mpr hs) ha ihc hb ihr)
@@ -397,6 +410,7 @@ theorem HStep.body {c : H.Ctx} (hc : P.ctx = c) {env env' : H.HEnv} {st st' : H.
   | ok hi => exact .step hi hb hr
   | alloca hs hn ha hf => exact .alloca hs hn ha hf hb hr
   | objAlloc hs hn ha hf => exact .objAlloc hs hn ha hf hb hr
+  | objStoreEnum hs hx hxs hy hty hn hr' hc => exact .objStoreEnum hs hx hxs hy hty hn hr' hc hb hr
   | malloc hs hv hsc hbud ha hf => exact .malloc hs hv hsc hbud ha hf hb hr
 
 theorem HStep.halt {c : H.Ctx} (hc : P.ctx = c) {env : H.HEnv} {st : H.State}

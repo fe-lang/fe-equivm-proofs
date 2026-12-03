@@ -494,6 +494,7 @@ theorem ctzW_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
         | ok hh => exact (stepInst_clz_nonOsaka hf).1 _ _ hh
         | alloca hs => simp at hs
         | objAlloc hs => simp at hs
+        | objStoreEnum hs => simp at hs
         | malloc hs => simp at hs
       · refine .inr (.inl ⟨y, rfl, fun rest => ?_⟩)
         have hst' : HStep c' I _ st ⟨[(i₄, .int 256)], .base (.clz (.var i₃))⟩ (.halt y) := hst

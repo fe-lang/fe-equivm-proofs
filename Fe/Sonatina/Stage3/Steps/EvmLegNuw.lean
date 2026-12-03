@@ -98,6 +98,7 @@ theorem loadB_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
       | alloca hs => exact absurd hs (by simp)
       | malloc hs => exact absurd hs (by simp)
       | objAlloc hs => exact absurd hs (by simp)
+      | objStoreEnum hs => exact absurd hs (by simp)
     rcases hrel _ rfl (.inl ⟨vs₁, st₁, hok₁⟩) with hubi | ⟨w₀, hw₀, hin, hout⟩
     · exact .inl ⟨.ub, Or.inl rfl, fun rest => ExecBodyO.halt (HStep.ub (by rw [hsi]; exact hubi))⟩
     rw [hok₁] at hout
@@ -135,6 +136,7 @@ theorem loadB_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
         | alloca hs => exact absurd hs (by simp)
         | malloc hs => exact absurd hs (by simp)
         | objAlloc hs => exact absurd hs (by simp)
+        | objStoreEnum hs => exact absurd hs (by simp)
       rw [hstep₂] at hok₂
       simp only [IRes.ok.injEq] at hok₂
       obtain ⟨hvs₂, hst2⟩ := hok₂

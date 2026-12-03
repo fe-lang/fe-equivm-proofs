@@ -16,10 +16,11 @@ mutants of them.
   reason: an unsupported instruction (a fixture's `const.ref`), a section the object does not declare, an entry that is not a
   function of the module, a function of the same name twice, an `embed` symbol that is not a symbol of the section, a
   sidecar whose `object` is not declared.
-- The checker rejects, with a reason: a section function whose body differs from the module's, a callee missing from
-  the section, a wrong entry (a function that is not the section's, and a name that is none), a changed global, a changed
-  struct table, a changed fixed memory limit, a section function the module lacks.  It accepts the same
-  objects with the function lists reversed (conditions go through names, not the order).
+- The checker rejects, with a reason: a section function whose body differs from the module's, a wrong entry (a
+  function that is not the section's, and a name that is none), a changed global, a changed struct table, a changed
+  fixed memory limit, a section function the module lacks.  It accepts the same objects with the function lists
+  reversed (conditions go through names, not the order).  `Select.lint` refuses, with a reason, what the checker
+  accepts: a callee missing from the section, the entry dropped from the section.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.Select.Tests
@@ -52,6 +53,14 @@ def reverseFuncs (B : H.Object) : H.Object :=
   { init := { B.init with module := { B.init.module with funcs := B.init.module.funcs.reverse } },
     runtime := { B.runtime with module := { B.runtime.module with funcs := B.runtime.module.funcs.reverse } } }
 
+/-- A lint refusal: `Select.check` accepts, `Select.lint` is false and `Select.lintWhy` names `sec` and a reason with `sub`. -/
+def lintRefused (what : String) (M : HModule) (ei er : String) (B : H.Object) (sec sub : String) : IO Unit := do
+  unless Select.check M ei er B do fail s!"{what}: refused by check"
+  if Select.lint ei er B then fail s!"{what}: lint accepted"
+  match Select.lintWhy ei er B with
+  | some (s, r) => unless s == sec && (r.splitOn sub).length > 1 do fail s!"{what}: lint refused in {s} as `{r}`, expected {sec} with `{sub}`"
+  | none => fail s!"{what}: lint refused but `lintWhy` is none"
+
 /-- A refusal: `Select.check` is false and `Select.why` names `sec` and a reason with `sub`. -/
 def refused (what : String) (M : HModule) (ei er : String) (B : H.Object) (sec sub : String) : IO Unit := do
   if Select.check M ei er B then fail s!"{what}: accepted"
@@ -70,6 +79,8 @@ def refused (what : String) (M : HModule) (ei er : String) (B : H.Object) (sec s
     let (hov, B) ← load file
     unless Select.check hov.module hov.initEntry hov.runtimeEntry B do fail s!"{n}: refused"
     unless (Select.why hov.module hov.initEntry hov.runtimeEntry B).isNone do fail s!"{n}: why"
+    unless Select.lint hov.initEntry hov.runtimeEntry B do fail s!"{n}: lint refused"
+    unless (Select.lintWhy hov.initEntry hov.runtimeEntry B).isNone do fail s!"{n}: lintWhy"
   -- FeConstant: the module has 54 functions, the sections keep 2 and 52 of them, from the entries of the object declaration
   let (hov, B) ← load (path "FeConstant")
   unless hov.initEntry == "contract_init_root_FeConstant" && hov.runtimeEntry == "contract_runtime_root_FeConstant" do
@@ -132,12 +143,12 @@ def refused (what : String) (M : HModule) (ei er : String) (B : H.Object) (sec s
   -- a callee missing from the section: the first function the entry calls
   let some entryFn := B.runtime.module.func? er | fail "FeConstant: no entry"
   let some callee := (Select.callees entryFn).head? | fail "FeConstant: the entry calls nothing"
-  refused "a callee missing" M ei er { B with runtime := dropFunc B.runtime callee } "runtime" "calls a function the section lacks"
+  lintRefused "a callee missing" M ei er { B with runtime := dropFunc B.runtime callee } "runtime" "calls a function the section lacks"
   -- a wrong entry: a function of the module that is not the section's, and a name that is none
   refused "an entry that is another function" M er er B "init" "the section's entry"
   refused "an entry that is no function" M ei "nothing" B "runtime" "the section's entry"
   -- an entry the section lacks: the section without it
-  refused "the entry dropped from the section" M ei er { B with runtime := dropFunc B.runtime er } "runtime"
+  lintRefused "the entry dropped from the section" M ei er { B with runtime := dropFunc B.runtime er } "runtime"
     s!"the entry {er} is not a function of the section"
   -- a section function the module lacks
   refused "a function the module lacks" { M with funcs := M.funcs.filter (·.name != g.name) } ei er B

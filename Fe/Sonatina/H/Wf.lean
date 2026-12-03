@@ -112,6 +112,7 @@ def HInst.skel : HInst → Inst
   | .objIndex _ b i => .keccakWords [b, i]
   | .objLoad _ o => .blackBox o
   | .objStore ty o v => .mstore o v ty
+  | .objStoreV ty o v => .mstore o v ty
   | .objMaterializeStack _ o => .blackBox o
   | .constRef _ g => .symAddr g
   | .constProj _ b idxs => .keccakWords (b :: idxs)
@@ -204,8 +205,8 @@ def resultWidths (M : HModule) (syms : List (String × Nat × Nat)) (tyOf : Oper
   | .enumGetTag .. | .enumAssertVariantRef .. | .enumProj .. => .error "enum"
   | .divOvf .. => .error "divOvf"
   | .bswap .. => .error "bswap"
-  | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objMaterializeStack .. =>
-    .error "object"
+  | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objStoreV ..
+  | .objMaterializeStack .. => .error "object"
   | .constRef .. | .constProj .. | .constIndex .. | .constLoad .. => .error "const"
 
 /-- §3.7's rejections of an instruction H defines: `select` until #625. -/

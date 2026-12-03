@@ -709,6 +709,14 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
               | none => .stuck "a load of a type with no value"
             | none => .ub
           | none => .stuck "a load of a type with no size"
+        else if Ty.vType c.structs sizeFuel ty then match sizeOf c.structs sizeFuel ty with
+          | some n => match st.range x n with
+            | some (.at b o) => match st.loadV c.structs b sizeFuel o ty with
+              | some (v, _) => .ok [v] st
+              | none => .ub
+            | some .empty => .stuck "a load of a type that holds an enum and spans no cell"
+            | none => .ub
+          | none => .stuck "a load of a type with no size"
         else .stuck "a load of a type that is not a value"
       else .stuck "an aggregate operand of a scalar instruction"
     | none => .stuck "an operand with no value"
@@ -730,6 +738,23 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
               | none => .ub
             | none => .stuck "a store of a type with no size"
           else .stuck "a store of a type that is not a value, or of a value not of its type"
+        | none => .stuck "an operand with no value"
+      else .stuck "an aggregate operand of a scalar instruction"
+    | none => .stuck "an operand with no value"
+
+  | .objStoreV ty obj val =>
+    match evalOp env obj with
+    | some x =>
+      if x.isScalar then match evalOp env val with
+        | some y =>
+          if !Ty.hType c.structs sizeFuel ty && Ty.vType c.structs sizeFuel ty &&
+              y.fitsIn c.structs ty then
+            match sizeOf c.structs sizeFuel ty with
+            | some n => match st.range x n with
+              | some _ => .stuck "obj.store at a type that holds an enum: the relation runs it"
+              | none => .ub
+            | none => .stuck "a store of a type with no size"
+          else .stuck "a store at a type that holds no enum, or of a value not of its type"
         | none => .stuck "an operand with no value"
       else .stuck "an aggregate operand of a scalar instruction"
     | none => .stuck "an operand with no value"

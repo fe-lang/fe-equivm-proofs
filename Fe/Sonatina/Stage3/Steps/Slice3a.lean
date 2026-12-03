@@ -28,7 +28,7 @@ namespace Pre
 theorem Changed.before_of_isEmpty {c : Changed} (hc : c.isEmpty = true) (h : H.Object) :
     c.before h = h := by
   simp only [Changed.isEmpty, Bool.and_eq_true, List.isEmpty_iff] at hc
-  simp [Changed.before, hc.1, hc.2]
+  simp [Changed.before_eq, hc.1, hc.2]
 
 theorem checkFoldFresh_sound {h : H.Object} {c : Changed} (hc : checkFoldFresh h c = true) :
     ObjRefines (c.before h) h := by
@@ -37,6 +37,7 @@ theorem checkFoldFresh_sound {h : H.Object} {c : Changed} (hc : checkFoldFresh h
 
 theorem checkKeccakWords_sound {h : H.Object} {c : Changed} (hc : checkKeccakWords h c = true) :
     ObjRefines (c.before h) h := by
+  rw [Changed.before_eq]
   exact S11a.checkUpdate_sound hc
 
 theorem checkPromoteMallocs_sound {h : H.Object} {c : Changed}
