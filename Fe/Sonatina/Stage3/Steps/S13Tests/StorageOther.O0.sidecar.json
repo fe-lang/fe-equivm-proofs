@@ -1,5 +1,5 @@
 {
-  "version": 9,
+  "version": 11,
   "object": "Other",
   "ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\nfunc inline(always) private %contract_init_abi_Other() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        return;\n}\n\nfunc private %contract_init_root_Other() {\n    block0:\n        jump block1;\n\n    block1:\n        call %contract_init_abi_Other;\n        v1.i256 = sym_addr &Other_runtime;\n        v2.i256 = sym_size &Other_runtime;\n        evm_return_code v1 v2;\n}\n\nfunc private %contract_runtime_root_Other() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        v7.i32 = trunc v6 i32;\n        br_table v7 block3;\n\n    block3:\n        evm_revert 0.i256 0.i256;\n}\n\n\nobject @Other {\n    section init {\n        entry %contract_init_root_Other;\n        embed .runtime as &Other_runtime;\n    }\n    section runtime {\n        entry %contract_runtime_root_Other;\n    }\n}\n",
   "sections": [
@@ -206,25 +206,16 @@
         },
         "pre_machine_steps": {
           "profile": "off",
+          "start_decls": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\n",
           "lowered": [
-            {
-              "func": "contract_init_root_Other",
-              "func_ref": 1,
-              "text": "func private %contract_init_root_Other() {\n    block0:\n        call %contract_init_abi_Other;\n        v1.i256 = sym_addr &Other_runtime;\n        v2.i256 = sym_size &Other_runtime;\n        evm_return_code v1 v2;\n}\n",
-              "insts": [
-                [
-                  1,
-                  2,
-                  3,
-                  4
-                ]
-              ]
-            },
             {
               "func": "contract_init_abi_Other",
               "func_ref": 0,
-              "text": "func inline(always) private %contract_init_abi_Other() {\n    block0:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        return;\n}\n",
+              "text": "func inline(always) private %contract_init_abi_Other() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        return;\n}\n",
               "insts": [
+                [
+                  0
+                ],
                 [
                   1,
                   2,
@@ -238,52 +229,315 @@
                   6
                 ]
               ]
+            },
+            {
+              "func": "contract_init_root_Other",
+              "func_ref": 1,
+              "text": "func private %contract_init_root_Other() {\n    block0:\n        jump block1;\n\n    block1:\n        call %contract_init_abi_Other;\n        v1.i256 = sym_addr &Other_runtime;\n        v2.i256 = sym_size &Other_runtime;\n        evm_return_code v1 v2;\n}\n",
+              "insts": [
+                [
+                  0
+                ],
+                [
+                  1,
+                  2,
+                  3,
+                  4
+                ]
+              ]
             }
           ],
           "passes": [
             {
+              "kind": "constref_specialize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "const_data",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "object_combine",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_out_param",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_byval_abi",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_abi_elide",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_lower",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "expand_abi",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "evm_legalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "evm_legalize_adce",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "evm_legalize_cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_abi_Other",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                },
+                {
+                  "func": "contract_init_root_Other",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": [
+                {
+                  "kind": "evm_legalize_cfg_cleanup",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_init_root_Other",
+                        "func_ref": 1,
+                        "text": "func private %contract_init_root_Other() {\n    block0:\n        call %contract_init_abi_Other;\n        v1.i256 = sym_addr &Other_runtime;\n        v2.i256 = sym_size &Other_runtime;\n        evm_return_code v1 v2;\n}\n",
+                        "insts": [
+                          [
+                            1,
+                            2,
+                            3,
+                            4
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    },
+                    {
+                      "out": {
+                        "func": "contract_init_abi_Other",
+                        "func_ref": 0,
+                        "text": "func inline(always) private %contract_init_abi_Other() {\n    block0:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        return;\n}\n",
+                        "insts": [
+                          [
+                            1,
+                            2,
+                            3,
+                            4
+                          ],
+                          [
+                            5
+                          ],
+                          [
+                            6
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "post_evm_legalize_cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_abi_Other",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "contract_init_root_Other",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "post_validate_prune",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
               "kind": "legalize_edge_split",
               "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
               "steps": []
             },
             {
               "kind": "mem_legalize",
               "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
               "steps": []
             },
             {
               "kind": "mem_cleanup",
               "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
               "steps": []
             },
             {
               "kind": "raw_memory_cleanup",
               "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
               "steps": []
             },
             {
               "kind": "fold_fresh",
               "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
               "steps": []
             },
             {
               "kind": "keccak_words",
               "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
               "steps": []
             },
             {
               "kind": "promote_mallocs",
               "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
               "steps": []
             },
             {
               "kind": "unit_erasure",
               "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
               "steps": []
             },
             {
               "kind": "edge_split",
               "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
               "steps": []
             }
           ]
@@ -387,12 +641,27 @@
         },
         "pre_machine_steps": {
           "profile": "off",
+          "start_decls": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\n",
           "lowered": [
             {
               "func": "contract_runtime_root_Other",
               "func_ref": 2,
-              "text": "func private %contract_runtime_root_Other() {\n    block0:\n        evm_revert 0.i256 0.i256;\n}\n",
+              "text": "func private %contract_runtime_root_Other() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        v7.i32 = trunc v6 i32;\n        br_table v7 block3;\n\n    block3:\n        evm_revert 0.i256 0.i256;\n}\n",
               "insts": [
+                [
+                  0
+                ],
+                [
+                  1,
+                  2,
+                  3
+                ],
+                [
+                  4,
+                  5,
+                  6,
+                  7
+                ],
                 [
                   8
                 ]
@@ -401,48 +670,316 @@
           ],
           "passes": [
             {
+              "kind": "constref_specialize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "const_data",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "object_combine",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_out_param",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_byval_abi",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_abi_elide",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_lower",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "expand_abi",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "evm_legalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": [
+                {
+                  "kind": "evm_legalize",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_Other",
+                        "func_ref": 2,
+                        "text": "func private %contract_runtime_root_Other() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        v8.i256 = or v6 0.i256;\n        br_table v8 block3;\n\n    block3:\n        evm_revert 0.i256 0.i256;\n}\n",
+                        "insts": [
+                          [
+                            0
+                          ],
+                          [
+                            1,
+                            2,
+                            3
+                          ],
+                          [
+                            4,
+                            5,
+                            9,
+                            7
+                          ],
+                          [
+                            8
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "evm_legalize_adce",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": [
+                {
+                  "kind": "evm_legalize_adce",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_Other",
+                        "func_ref": 2,
+                        "text": "func private %contract_runtime_root_Other() {\n    block0:\n        jump block3;\n\n    block3:\n        evm_revert 0.i256 0.i256;\n}\n",
+                        "insts": [
+                          [
+                            0
+                          ],
+                          [
+                            8
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "evm_legalize_cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_Other",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": [
+                {
+                  "kind": "evm_legalize_cfg_cleanup",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_Other",
+                        "func_ref": 2,
+                        "text": "func private %contract_runtime_root_Other() {\n    block0:\n        evm_revert 0.i256 0.i256;\n}\n",
+                        "insts": [
+                          [
+                            8
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "post_evm_legalize_cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_Other",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "post_validate_prune",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
               "kind": "legalize_edge_split",
               "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
               "steps": []
             },
             {
               "kind": "mem_legalize",
               "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
               "steps": []
             },
             {
               "kind": "mem_cleanup",
               "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
               "steps": []
             },
             {
               "kind": "raw_memory_cleanup",
               "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
               "steps": []
             },
             {
               "kind": "fold_fresh",
               "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
               "steps": []
             },
             {
               "kind": "keccak_words",
               "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
               "steps": []
             },
             {
               "kind": "promote_mallocs",
               "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
               "steps": []
             },
             {
               "kind": "unit_erasure",
               "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
               "steps": []
             },
             {
               "kind": "edge_split",
               "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
               "steps": []
             }
           ]

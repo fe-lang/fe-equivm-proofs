@@ -26,7 +26,9 @@ whose entry stacks are then the whole of its frame (`Frame.exact`); its entry bl
 with its arguments on top of it.  A call is a `JUMP` to the callee's entry block with its
 arguments on top, and, if the callee returns, below them the address of a `JUMPDEST` where the
 block's bytes go on with the callee's results on top; a call to a function that does not
-return ends the block, whose terminator is `unreachable`, which the bytes never reach.
+return ends the block, whose terminator is `unreachable`, which the bytes never reach: the IR
+may name results of such a call (`v = call %callee` where `%callee` is declared to return a
+value), which no run of the IR gives a word.
 `unreachable` elsewhere is the bytes' `INVALID`, as `evm_invalid` is.  A `ret` is a `JUMP` to the return
 address with exactly the values below it.  The section's entry takes no arguments, returns
 nowhere, and no block calls it.
@@ -51,7 +53,10 @@ For each machine block `B`, it runs two symbolic executions into one language of
   successor the IR's terminator selects, with that successor's entry stack on top (its phis
   replaced by their operands from `B`), or continues in other code (an outlined unit).
 A conditional jump splits the run: its condition must be the IR's branch condition, its
-negation, or the comparison of a `br_table` scrutinee with a case.
+negation, or the comparison of a `br_table` scrutinee with a case, or a constant where the IR's
+exit has selected its successor: a `br` on a constant, a `br_table` on a constant scrutinee, whose
+comparisons the bytes fold to constants, and a `goto` after either.  Such a jump goes to the
+successor, or never.
 
 The section entry's code stores the initial free pointer before the machine IR's first
 instruction; the checker expects it as the entry block's first event, as the interpreter does
@@ -460,8 +465,10 @@ structure CallSeg where
 
 /-- The events of statements up to the first call, and each call with the events after it up to
     the next, or `none` if a statement is outside the class.  A call names a function of the
-    section with as many arguments as it takes, and defines as many values as it returns, none
-    if it does not return. -/
+    section with as many arguments as it takes, and, if the function returns, defines as many
+    values as it returns.  A call to a function that does not return defines whatever values the
+    machine IR names: the callee never gives them words, and the block must end at the call
+    (`run`). -/
 def Ctx.segments (c : Ctx) :
     List (List Nat) → Nat → List Stmt → Option (List Event × List CallSeg)
   | _, _, [] => some ([], [])
@@ -471,7 +478,7 @@ def Ctx.segments (c : Ctx) :
     | .call g args =>
       let ce ← c.frame.callee g
       let es ← args.mapM (c.operand)
-      if es.length == ce.params && s.dsts.length == (if ce.returns then ce.rets else 0) then
+      if es.length == ce.params && (!ce.returns || s.dsts.length == ce.rets) then
         return ([], ⟨g, es, s.dsts.map (·.1), evs, ps.headD [], k⟩ :: calls)
       else none
     | _ =>
@@ -639,6 +646,12 @@ inductive Way where
   | exit (e : Exit)
   | never
 
+/-- Where a jump on the constant word `k` goes, for an exit that has selected `s` whatever else
+    the path knows: to `s` if it is taken, which it is just when `k` is not zero, and never the
+    other way. -/
+def Way.constant (s k : Nat) (taken : Bool) : Way :=
+  if (k % UInt256.size != 0) == taken then .succ s else .never
+
 /-- The case a condition compares the scrutinee `s` with: `ISZERO` of it is case zero. -/
 def Expr.caseOf (s : Expr) : Expr → Option Nat
   | .op2 .EQ (.const k) s' | .op2 .EQ s' (.const k) => if s' == s then some k else none
@@ -656,24 +669,26 @@ def Expr.peel : Expr → Expr × Bool
     the successor it selects, the `br_table` with more cases ruled out, or that the jump never
     goes that way. -/
 def Exit.way (e : Exit) (cond : Expr) (taken : Bool) : Option Way :=
-  match e with
-  | .br c nz z =>
-    match c, cond with
-    | .const kc, .const k =>
-      if (k % UInt256.size != 0) == taken then
-        some (.succ (if kc % UInt256.size != 0 then nz else z))
-      else some .never
-    | _, _ =>
-      if cond.peel.1 == c.peel.1 then
-        some (.succ (if taken != (cond.peel.2 != c.peel.2) then nz else z))
-      else none
-  | .table s default cases ruled =>
+  match e, cond with
+  -- A constant condition, where the exit has selected its successor: a `goto`, a `br` on a
+  -- constant, or a `br_table` on a constant scrutinee, whose comparisons with the cases are
+  -- constants too.
+  | .goto s, .const k => some (Way.constant s k taken)
+  | .br (.const kc) nz z, .const k =>
+    some (Way.constant (if kc % UInt256.size != 0 then nz else z) k taken)
+  | .table (.const sv) default cases _, .const k =>
+    some (Way.constant ((cases.lookup (sv % UInt256.size)).getD default) k taken)
+  | .br c nz z, _ =>
+    if cond.peel.1 == c.peel.1 then
+      some (.succ (if taken != (cond.peel.2 != c.peel.2) then nz else z))
+    else none
+  | .table s default cases ruled, _ =>
     match s.caseOf cond with
     | some k =>
       if taken then ((cases.lookup k).filter fun _ => !ruled.contains k).map .succ
       else some (.exit (.table s default cases (k :: ruled)))
     | none => none
-  | _ => none
+  | _, _ => none
 
 /-- The successor an exit has selected, if it has: a `goto`, or a `br_table` whose cases are
     all ruled out. -/

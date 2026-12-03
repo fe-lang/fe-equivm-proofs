@@ -207,11 +207,13 @@ theorem fpOk_get {P : List (Nat × HFunc × FuncRec)} {ranges : NatMap (NatMap R
     (h : fpOk (fpInput P ranges) fp = true) {k : Nat} {f : HFunc} {fr : FuncRec}
     (hm : (k, f, fr) ∈ P) :
     (∀ x ∈ ownRanges ((ranges.find? k).getD .empty) f, x ∈ fpOf fp k) ∧
+    (∀ x ∈ heapRanges ((ranges.find? k).getD .empty) f, x ∈ fpOf fp k) ∧
     ∀ kg ∈ callees fr f, ∀ x ∈ fpOf fp kg, x ∈ fpOf fp k := by
   unfold fpOk fpInput at h
   simp only [List.all_eq_true, List.mem_map, Bool.and_eq_true, List.contains_iff_mem] at h
   have := h _ ⟨(k, f, fr), hm, rfl⟩
-  exact ⟨this.1, this.2⟩
+  exact ⟨fun x hx => this.1 x (List.mem_append_left _ hx),
+    fun x hx => this.1 x (List.mem_append_right _ hx), this.2⟩
 
 theorem ruleS7_call {R : NatMap Range} {fr : FuncRec} {P : FP} {O : Orig}
     {pts : NatMap (List (List Nat))} {f : HFunc} (h : ruleS7 R fr P O pts f = true) {b : HBlock}
@@ -243,6 +245,30 @@ theorem ruleS7_alloca {R : NatMap Range} {fr : FuncRec} {P : FP} {O : Orig}
     (hw : (withCallees fr f)[j]? = some ss) {i : Nat} {s : HStmt} {c : Option Nat}
     (hsi : ss[i]? = some (s, c)) {t : Ty} {x : Nat} {tx : Ty} (hi : s.inst = .base (.alloca t))
     (hd : s.dsts = [(x, tx)]) :
+    ∀ r, R.find? x = some r → ∀ y ∈ ptsAt pts b.id (i + 1), y ≠ x → ∀ o ∈ origOf O (.var y),
+      o ≠ 0 → ∀ r', R.find? (o - 1) = some r' → Disj r r' := by
+  unfold ruleS7 at h
+  simp only [List.all_eq_true] at h
+  have h1 := h (b, ss) (mem_zip_of hj hw) ((s, c), i) (mem_zipIdx_of_getElem? hsi)
+  intro r hr y hy hyx o ho ho0 r' hr'
+  simp only [hi, hd, hr] at h1
+  simp only [Bool.or_eq_true, beq_iff_eq, List.all_eq_true] at h1
+  rcases h1 with h1 | h1
+  · exact Or.inl h1
+  · rcases h1 y hy with h2 | h2
+    · exact absurd h2 hyx
+    · simp only [List.all_eq_true, Bool.or_eq_true, beq_iff_eq, Option.any_eq_true] at h2
+      rcases h2 o ho with h3 | ⟨r'', hr'', hd⟩
+      · exact absurd h3 ho0
+      · rw [hr'] at hr''; cases hr''
+        exact (disjoint_iff _ _).mp hd
+
+theorem ruleS7_malloc {R : NatMap Range} {fr : FuncRec} {P : FP} {O : Orig}
+    {pts : NatMap (List (List Nat))} {f : HFunc} (h : ruleS7 R fr P O pts f = true) {b : HBlock}
+    {j : Nat} (hj : f.blocks[j]? = some b) {ss : List (HStmt × Option Nat)}
+    (hw : (withCallees fr f)[j]? = some ss) {i : Nat} {s : HStmt} {c : Option Nat}
+    (hsi : ss[i]? = some (s, c)) {a : Operand} {x : Nat} {tx : Ty}
+    (hi : s.inst = .base (.malloc a)) (hd : s.dsts = [(x, tx)]) :
     ∀ r, R.find? x = some r → ∀ y ∈ ptsAt pts b.id (i + 1), y ≠ x → ∀ o ∈ origOf O (.var y),
       o ≠ 0 → ∀ r', R.find? (o - 1) = some r' → Disj r r' := by
   unfold ruleS7 at h
@@ -401,25 +427,19 @@ theorem defs_split {l : List HStmt} (hnd : (l.flatMap HStmt.defs).Nodup) {s : HS
   have h2 := (List.nodup_append.mp hnd).2.1
   exact (List.nodup_append.mp h2).2.2 x hx x (List.mem_flatMap.mpr ⟨s', hs', hx'⟩) rfl
 
-/-- The range of an `alloca` site, from `rangesOf` (distinct definitions). -/
-theorem rangesOf_find {prec : Record} {fr : FuncRec} {structs : List (String × List Ty)} {f : HFunc}
-    (hnd : f.defs.Nodup) {b : HBlock} (hb : b ∈ f.blocks) {s : HStmt} (hs : s ∈ b.body) {t : Ty}
-    {x : Nat} {tx : Ty} (hi : s.inst = .base (.alloca t)) (hd : s.dsts = [(x, tx)]) {loc : Loc}
-    {n : Nat} (hl : fr.allocas.lookup x = some loc) (hn : sizeOf structs sizeFuel t = some n) :
-    (rangesOf prec fr structs f).find? x =
-      some (prec.wordAddr loc.word, prec.wordAddr loc.word + n) := by
-  let upd : NatMap Range → HStmt → NatMap Range := fun R s => match s.inst, s.dsts with
-    | .base (.alloca t), [(x, _)] => match fr.allocas.lookup x, sizeOf structs sizeFuel t with
-      | some loc, some n => R.insert x (prec.wordAddr loc.word, prec.wordAddr loc.word + n)
-      | _, _ => R
-    | _, _ => R
-  have e : rangesOf prec fr structs f = (stmtsOf f).foldl upd .empty := by
+/-- The entry of `rangesOf` of a site, from the step of its statement (distinct definitions). -/
+theorem rangesOf_find_of {prec : Record} {fr : FuncRec} {structs : List (String × List Ty)}
+    {f : HFunc} (hnd : f.defs.Nodup) {b : HBlock} (hb : b ∈ f.blocks) {s : HStmt}
+    (hs : s ∈ b.body) {x : Nat} (hx : x ∈ s.defs) {rg : Range}
+    (hstep : ∀ R, (rangeStep prec fr structs R s).find? x = some rg) :
+    (rangesOf prec fr structs f).find? x = some rg := by
+  have e : rangesOf prec fr structs f = (stmtsOf f).foldl (rangeStep prec fr structs) .empty := by
     unfold rangesOf stmtsOf
     rw [List.foldl_flatMap]
-    rfl
-  have away : ∀ (R : NatMap Range) (s' : HStmt), x ∉ s'.defs → (upd R s').find? x = R.find? x := by
+  have away : ∀ (R : NatMap Range) (s' : HStmt), x ∉ s'.defs →
+      (rangeStep prec fr structs R s').find? x = R.find? x := by
     intro R s' hx
-    simp only [upd]
+    unfold rangeStep
     split
     · next t' y ty' hi' hd' =>
       split
@@ -427,9 +447,15 @@ theorem rangesOf_find {prec : Record} {fr : FuncRec} {structs : List (String × 
         have : y ≠ x := fun e => hx (by simp [HStmt.defs, hd', e])
         rw [if_neg (Ne.symm this)]
       · rfl
+    · next a' y ty' hi' hd' =>
+      split
+      · rw [NatMap.find?_insert]
+        have : y ≠ x := fun e => hx (by simp [HStmt.defs, hd', e])
+        rw [if_neg (Ne.symm this)]
+      · rfl
     · rfl
   have aways : ∀ (l : List HStmt) (R : NatMap Range), (∀ s' ∈ l, x ∉ s'.defs) →
-      (l.foldl upd R).find? x = R.find? x := by
+      (l.foldl (rangeStep prec fr structs) R).find? x = R.find? x := by
     intro l
     induction l with
     | nil => intro R _; rfl
@@ -437,11 +463,31 @@ theorem rangesOf_find {prec : Record} {fr : FuncRec} {structs : List (String × 
       intro R h
       rw [List.foldl_cons, ih _ (fun s' hs' => h s' (List.mem_cons_of_mem _ hs')),
         away R a (h a (List.mem_cons_self ..))]
-  have hx : x ∈ s.defs := by simp [HStmt.defs, hd]
   obtain ⟨l₁, l₂, hl₁, hl₂⟩ := defs_split (stmtsOf_nodup hnd) (stmtsOf_mem hb hs) hx
   rw [e, hl₁, List.foldl_append, List.foldl_cons, aways l₂ _ hl₂]
-  simp only [upd, hi, hd, hl, hn, NatMap.find?_insert]
-  simp
+  exact hstep _
+
+/-- The range of an `alloca` site, from `rangesOf` (distinct definitions). -/
+theorem rangesOf_find {prec : Record} {fr : FuncRec} {structs : List (String × List Ty)} {f : HFunc}
+    (hnd : f.defs.Nodup) {b : HBlock} (hb : b ∈ f.blocks) {s : HStmt} (hs : s ∈ b.body) {t : Ty}
+    {x : Nat} {tx : Ty} (hi : s.inst = .base (.alloca t)) (hd : s.dsts = [(x, tx)]) {loc : Loc}
+    {n : Nat} (hl : fr.allocas.lookup x = some loc) (hn : sizeOf structs sizeFuel t = some n) :
+    (rangesOf prec fr structs f).find? x =
+      some (prec.wordAddr loc.word, prec.wordAddr loc.word + n) :=
+  rangesOf_find_of hnd hb hs (by simp [HStmt.defs, hd]) fun R => by
+    simp only [rangeStep, hi, hd, hl, hn, NatMap.find?_insert]
+    simp
+
+/-- The range of a heap `evm_malloc` site, from `rangesOf`: the heap region. -/
+theorem rangesOf_find_malloc {prec : Record} {fr : FuncRec} {structs : List (String × List Ty)}
+    {f : HFunc} (hnd : f.defs.Nodup) {b : HBlock} (hb : b ∈ f.blocks) {s : HStmt}
+    (hs : s ∈ b.body) {a : Operand} {x : Nat} {tx : Ty} (hi : s.inst = .base (.malloc a))
+    (hd : s.dsts = [(x, tx)]) {m : Nat} {u : Option Nat} {v : Bool}
+    (hl : fr.mallocs.lookup x = some (.heap m u v)) :
+    (rangesOf prec fr structs f).find? x = some (prec.heapLo, 2 ^ 256) :=
+  rangesOf_find_of hnd hb hs (by simp [HStmt.defs, hd]) fun R => by
+    simp only [rangeStep, hi, hd, hl, NatMap.find?_insert]
+    simp
 
 /-! ## One function's sites -/
 
@@ -533,6 +579,41 @@ theorem FnUnp.heapFacts {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
   rw [U.frec] at hl
   exact ⟨hasHeap_of U.memP hl hb hs hd, hS.F0_lt, minBase_le U.memP (lookup_mem hl)⟩
 
+/-- A heap `evm_malloc`'s range, the heap region from the entry free pointer, that range in the
+    function's footprint, and rule A1 at it: the origins of every other value live after it are
+    ranges disjoint from the heap region. -/
+theorem FnUnp.mallocFacts {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
+    (hS : SecChecked src low efp r) {b : HBlock} (hb : b ∈ fn.f.blocks) {i : Nat} {s : HStmt}
+    (hs : b.body[i]? = some s) {mb : Nat} {ms : List Stmt} {cs : List Nat}
+    (hp : fn.pos b i = some (mb, ms, cs)) {a : Operand} {x : Nat} {tx : Ty}
+    (hi : s.inst = .base (.malloc a)) (hd : s.dsts = [(x, tx)]) {minBase : Nat}
+    {eb : Option Nat} {u : Bool} (hl : fn.c.frec.mallocs.lookup x = some (.heap minBase eb u)) :
+    fn.F.R.find? x = some ((secS src r efp).e, 2 ^ 256) ∧
+    ((secS src r efp).e, 2 ^ 256) ∈ fn.F.fpf ∧
+    ∀ y ∈ fn.live b (i + 1), y ≠ x → ∀ o ∈ origOf fn.F.O (.var y), o ≠ 0 →
+      ∀ r', fn.F.R.find? (o - 1) = some r' → Disj ((secS src r efp).e, 2 ^ 256) r' := by
+  have hsm : s ∈ b.body := List.mem_of_getElem? hs
+  have hnd := U.shape'.2.2.2.2.2.2.2.2.1
+  have he : (secS src r efp).e = r.heapLo := hS.hlo.symm
+  have hR : fn.F.R.find? x = some (r.heapLo, 2 ^ 256) := by
+    rw [U.hR, rangesAt_eq U.memP]
+    rw [U.frec] at hl
+    exact rangesOf_find_malloc hnd hb hsm hi hd hl
+  refine ⟨by rw [he]; exact hR, ?_, ?_⟩
+  · have hxs : x ∈ mallocSites fn.f :=
+      List.mem_flatMap.mpr ⟨b, hb, List.mem_filterMap.mpr ⟨s, hsm, by simp [hi, hd]⟩⟩
+    have hown : (r.heapLo, 2 ^ 256) ∈ heapRanges ((secX src r).rangesAt fn.k) fn.f :=
+      List.mem_filterMap.mpr ⟨x, hxs, by rw [← U.hR]; exact hR⟩
+    rw [he, U.hfpf]
+    exact (fpOk_get hS.fp U.memP).2.1 _ hown
+  · obtain ⟨mb₀, mblk₀, j, -, hj, hwalk⟩ := U.posWalk hb hp
+    have h7 := ruleS7_malloc U.rules.s7 hj (withCallees_get hj) (go_get hwalk hs) hi hd
+    rw [U.ptsLive] at h7
+    rw [U.hR] at hR ⊢
+    rw [U.hO, he]
+    intro y hy hyx o ho ho0 r' hr'
+    exact h7 _ hR y hy hyx o ho ho0 r' hr'
+
 /-- A call's callee: its `Fn`, its parameters' derived flags and origins from the arguments
     (S8, S3), its footprint within the caller's, and rule A2 at the call. -/
 theorem FnUnp.callFacts {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
@@ -596,7 +677,7 @@ theorem FnUnp.callFacts {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
     rw [hfk] at this
     exact origOk_param this hp' hfl
   · rw [U.hfpf]; rw [Ug.hfpf, hfk] at hx
-    exact (fpOk_get hS.fp U.memP).2 kg hkc x hx
+    exact (fpOk_get hS.fp U.memP).2.2 kg hkc x hx
   · have h7 := ruleS7_call U.rules.s7 hj hw hsi hi
     rw [U.ptsLive] at h7
     rw [U.hR, U.hO, Ug.hfpf, hfk]

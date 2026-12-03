@@ -115,12 +115,14 @@ theorem origOk_arg {g : Ghost} {hst : H.State} {R R' : NatMap Range} {fpf fpf' :
   | ptr b o =>
     rcases h with h | ⟨hl, ⟨s, hs1, hs2⟩ | ⟨hp0, hd⟩⟩
     · exact Or.inl h
-    · rcases hA2 (s + 1) hs1 with h | ⟨rr, hrr, hdis⟩
+    · obtain ⟨rr0, hrr0, hsub⟩ := hs2
+      rcases hA2 (s + 1) hs1 with h | ⟨rr, hrr, hdis⟩
       · cases h
       · simp only [Nat.add_sub_cancel] at hrr
-        rw [hs2] at hrr
-        cases hrr
-        exact Or.inr ⟨hl, Or.inr ⟨h0 (List.ne_nil_of_mem hs1), fun r hr => (hdis r hr).symm⟩⟩
+        have hrr' : rr0 = rr := Option.some.inj (hrr0.symm.trans hrr)
+        rw [← hrr'] at hdis
+        exact Or.inr ⟨hl, Or.inr ⟨h0 (List.ne_nil_of_mem hs1),
+          fun r hr => ((hdis r hr).symm).of_sub hsub⟩⟩
     · exact Or.inr ⟨hl, Or.inr ⟨h0 (List.ne_nil_of_mem hp0), fun r hr => hd r (hfp r hr)⟩⟩
 
 /-- A value live across a call keeps its origins' consequence after it: its block stays live
@@ -137,12 +139,14 @@ theorem origOk_after {g g' : Ghost} {hst hst' : H.State} {R : NatMap Range} {fpf
     have hrg := hle.rg hv.1
     rcases h with h | ⟨hl, ⟨s, hs1, hs2⟩ | ⟨hp0, hd⟩⟩
     · exact Or.inl (hle.heap b h)
-    · rcases hA2 (s + 1) hs1 with h | ⟨rr, hrr, hdis⟩
+    · obtain ⟨rr0, hrr0, hsub⟩ := hs2
+      rcases hA2 (s + 1) hs1 with h | ⟨rr, hrr, hdis⟩
       · cases h
       · simp only [Nat.add_sub_cancel] at hrr
-        rw [hs2] at hrr
-        cases hrr
-        exact Or.inr ⟨hle.live b hl fun r hr => (hdis r hr).symm, Or.inl ⟨s, hs1, by rw [hrg]; exact hs2⟩⟩
+        have hrr' : rr0 = rr := Option.some.inj (hrr0.symm.trans hrr)
+        rw [← hrr'] at hdis
+        exact Or.inr ⟨hle.live b hl fun r hr => ((hdis r hr).symm).of_sub hsub,
+          Or.inl ⟨s, hs1, rr0, hrr0, by rw [hrg]; exact hsub⟩⟩
     · exact Or.inr ⟨hle.live b hl fun r hr => hd r (hfp r hr), Or.inr ⟨hp0, by rw [hrg]; exact hd⟩⟩
 
 theorem GhostLe.mono_fp {fp fp' : List Range} {g g' : Ghost} {hst hst' : H.State}

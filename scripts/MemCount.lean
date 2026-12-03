@@ -6,18 +6,18 @@ import Fe.Sonatina.Cfg.DefinedH
 # `Mem.check` on a corpus
 
 `lake lean scripts/MemCount.lean -- --run scripts/MemCount.lean ROOT…`: for each sidecar
-(`*.sidecar.json`, version 9) under each `ROOT`, read the record of the memory legalization
+(`*.sidecar.json`, version 11) under each `ROOT`, read the record of the memory legalization
 (`S13.objectsOf`) and run `Mem.check` on it, on the object before `fold_fresh` (`Pre.Rec.before`).
 Prints one line per sidecar,
 `path<TAB>verdict<TAB>step<TAB>section<TAB>function<TAB>functions per step<TAB>lowered<TAB>hPre`, where
 the verdict is `accepted`, `rejected` (`step`, `section` and `function` are the first the checks
 refuse, `Mem.why`), `reader error` (the sidecar or its record cannot be read; the error follows) or
 `DISAGREES` (`Mem.why` and `Mem.check` differ: a bug of the diagnostic); `functions per step` is the
-number of functions each of `legalize_edge_split`, `mem_legalize` (the composite step) and
-`raw_memory_cleanup` lists, in both sections; `lowered` is `same` if `Mem.Rec.before` of the record
+number of functions each of `legalize_edge_split`, `mem_legalize` (the composite step),
+`mem_cfg_cleanup` and `raw_memory_cleanup` lists, in both sections; `lowered` is `same` if `Mem.Rec.before` of the record
 and the object before `fold_fresh` is the object of every `lowered` text of the sidecar (read by
 `RawSnap.read`, put into the sections by name), `DIFFERS` or an error otherwise; `hPre` is the number of
-functions of the three steps, as they were before their step, that `Cfg.hPre` accepts, and the number
+functions of the four steps, as they were before their step, that `Cfg.hPre` accepts, and the number
 it rejects.  Then, per `ROOT` and, with more than one `ROOT`, in total: the sidecars, the readable
 ones, those `Mem.check` accepts and those it rejects by step, the functions and the sidecars with a
 step, the `lowered` and the `hPre` verdicts.
@@ -25,12 +25,12 @@ step, the `lowered` and the `hPre` verdicts.
 
 open Lean Fe.Sonatina Fe.Sonatina.Stage3.Place Fe.Sonatina.Stage3.Place.S13
 
-/-- The three steps, as `Mem.why` names them. -/
-def stepNames : List String := ["legalize_edge_split", "mem_legalize", "raw_memory_cleanup"]
+/-- The four steps, as `Mem.why` names them. -/
+def stepNames : List String := ["legalize_edge_split", "mem_legalize", "mem_cfg_cleanup", "raw_memory_cleanup"]
 
-/-- The functions of each of the three steps, in both sections. -/
+/-- The functions of each of the four steps, in both sections. -/
 def stepsOf (m : Mem.Rec) : List (List H.HFunc) :=
-  [m.legalizeEdgeSplit, m.memLegalize, m.rawMemoryCleanup].map fun c => c.init ++ c.runtime
+  [m.legalizeEdgeSplit, m.memLegalize, m.memCfgCleanup, m.rawMemoryCleanup].map fun c => c.init ++ c.runtime
 
 /-- The object of every `lowered` text of the sidecar: the sections of `h₀` with each function replaced,
     by name, by the reading of its `lowered` text (the sections have the functions of `lowered`, in the
@@ -81,10 +81,10 @@ structure Tally where
   sidecars : Nat := 0
   read : Nat := 0
   accepted : Nat := 0
-  rejectedBy : List Nat := [0, 0, 0]
+  rejectedBy : List Nat := [0, 0, 0, 0]
   disagrees : Nat := 0
-  funcs : List Nat := [0, 0, 0]
-  withStep : List Nat := [0, 0, 0]
+  funcs : List Nat := [0, 0, 0, 0]
+  withStep : List Nat := [0, 0, 0, 0]
   loweredSame : Nat := 0
   loweredOther : Nat := 0
   hAcc : Nat := 0
@@ -130,7 +130,7 @@ def Tally.print (t : Tally) (what : String) : IO Unit := do
     IO.println s!"#   {k}: {n} functions in {s} sidecars"
   IO.println s!"#   the object before the memory legalization is the lowered texts': {t.loweredSame} same, \
     {t.loweredOther} not"
-  IO.println s!"#   hPre on the functions of the three steps: {t.hAcc} accepted, {t.hRej} rejected"
+  IO.println s!"#   hPre on the functions of the four steps: {t.hAcc} accepted, {t.hRej} rejected"
 
 def main (roots : List String) : IO Unit := do
   let mut all : Tally := {}

@@ -31,8 +31,9 @@ width equals the machine's at 256 bits on the values of that width (PLAN F9): at
 `or`, `xor`, `is_zero`, `eq`, `ne` and the unsigned comparisons.
 
 **Patterns** (`lower.rs`): see `stmt`.  Not accepted, each a rejection: `select`, generic
-division, `get_function_ptr`, `evm_msize`, aggregates, `evm_keccak256_words`, a transient or
-exact-base heap malloc (rule S2's first-stage switch), a default-less `br_table` (H has no rule
+division, `get_function_ptr`, `evm_msize`, aggregates, `evm_keccak256_words`, an exact-base
+heap malloc (rule S2's first-stage switch), a transient heap malloc whose lowering kept the
+clamp of its base (no `-O0` case has one), a default-less `br_table` (H has no rule
 for a miss on a word), narrow operations other than those above.
 -/
 
@@ -355,6 +356,12 @@ def stmt (c : FCtx) (chk : Bool) (vm : VM) (s : HStmt) (mb : Nat) (ms : List Stm
       let ms ← take0 (.evm .mstore [imm 64, .var nf]) ms
       let vm ← bindV chk vm x base
       some (vm, mb, ms, [b0] ++ dc ++ ds ++ [nf])
+    -- A transient block (S10a): the machine reads the free pointer and leaves it, and does not
+    -- compute the size.
+    | .heap _ none false => do
+      let (b0, ms) ← take1 (.evm .mload [imm 64]) ms
+      let vm ← bindV chk vm x (.var b0)
+      some (vm, mb, ms, [b0])
     | _ => none
   | .base (.call g args), dsts => do
     let callee ← c.src.funcs[← callee?]?
