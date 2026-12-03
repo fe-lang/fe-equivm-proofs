@@ -58,6 +58,22 @@ def rejects (r : String) (types : List String) (pre post : String) : Bool :=
     dbgTrace s!"expected {repr r}, got {repr w}" fun _ => false
 
 def l1 : List String := ["type @layout_1 = {i256};"]
+
+def aggReadPre : String := "
+func private %f(v0.@layout_1) -> i256 {
+    block0:
+        v2.i256 = evm_calldata_load v0;
+        v3.i256 = call %g;
+        return v3;
+}
+"
+def aggReadPost : String := "
+func private %f(v0.@layout_1) -> i256 {
+    block0:
+        v3.i256 = call %g;
+        return v3;
+}
+"
 def l2 : List String := ["type @layout_2 = {i256, i256};"]
 
 /-! ## A real pair: FeConstant's `input` (corpus v17, `mem_adce`) -/
@@ -244,6 +260,41 @@ func private %f(v0.i256, v1.i256, v8.i8) -> i256 {
 #guard rejects "a unary operation" [] (scalarPre "v2.i8 = not v0;") scalarPost
 #guard rejects "a cast of an operand" [] (scalarPre "v2.i8 = zext v8 i256;") scalarPost
 
+/-! ## EVM reads (`s3/adce2`)
+
+Every operation whose run reads the context or the world, or computes a word, is removable when its
+result is unused: the model leaves the world as it was, does not exit and never diverges.  The
+dispatcher preamble of a contract with no selectors, as the corpus has it, goes with the comparison on
+the size. -/
+
+def evmReads : List String := [
+  "v2.i256 = evm_address;", "v2.i256 = evm_balance v0;", "v2.i256 = evm_origin;",
+  "v2.i256 = evm_caller;", "v2.i256 = evm_call_value;", "v2.i256 = evm_calldata_load v0;",
+  "v2.i256 = evm_calldata_size;", "v2.i256 = evm_code_size;", "v2.i256 = evm_gas_price;",
+  "v2.i256 = evm_ext_code_size v0;", "v2.i256 = evm_ext_code_hash v0;",
+  "v2.i256 = evm_return_data_size;", "v2.i256 = evm_block_hash v0;", "v2.i256 = evm_coin_base;",
+  "v2.i256 = evm_timestamp;", "v2.i256 = evm_number;", "v2.i256 = evm_prev_randao;",
+  "v2.i256 = evm_gas_limit;", "v2.i256 = evm_chain_id;", "v2.i256 = evm_self_balance;",
+  "v2.i256 = evm_base_fee;", "v2.i256 = evm_blob_hash v0;", "v2.i256 = evm_blob_base_fee;",
+  "v2.i256 = evm_code_load v0;", "v2.i256 = evm_sload v0;", "v2.i256 = evm_tload v0;",
+  "v2.i256 = evm_add_mod v0 v1 v0;", "v2.i256 = evm_mul_mod v0 v1 v0;",
+  "v2.i256 = evm_mload v0;", "v2.i256 = evm_keccak256 v0 v1;",
+  "v2.i256 = evm_keccak256_words v0 v1;"]
+
+#guard evmReads.all fun stmt => accepts [] (scalarPre stmt) scalarPost
+
+#guard accepts [] (scalarPre "v2.i256 = evm_calldata_size;\n        v3.i1 = lt v2 4.i256;") scalarPost
+#guard accepts [] (scalarPre "v2.i256 = evm_calldata_load 0.i256;\n        v3.i256 = shr 224.i256 v2;") scalarPost
+
+/- Refused: the result at another width (the word does not fit), a store, a copy, a log, a call, `gas`
+   (it takes the next entry of the feed), an aggregate operand. -/
+#guard rejects "an EVM operation that is not a read" [] (scalarPre "v2.i8 = evm_calldata_size;") scalarPost
+#guard rejects "an EVM operation that is not a read" [] (scalarPre "evm_calldata_copy v0 v1 v0;") scalarPost
+#guard rejects "an EVM operation that is not a read" [] (scalarPre "evm_log0 v0 v1;") scalarPost
+#guard rejects "an EVM operation that is not a read" [] (scalarPre "evm_tstore v0 v1;") scalarPost
+#guard rejects "an EVM operation that is not a read"
+  l1 aggReadPre aggReadPost
+
 /-! ## Phis -/
 
 /-- A diamond joining two `agg.make`s by a phi nothing uses: the phi and the `agg.make`s go. -/
@@ -414,7 +465,9 @@ func private %f(v0.*i256, v9.i256) -> i256 {
 #guard rejects "a store writes memory" [] (effPre "mstore v0 v9 i256;") effPost
 #guard rejects "an alloca adds a memory block" [] (effPre "v1.*i256 = alloca i256;") effPost
 #guard rejects "clz exits" [] (effPre "v1.i256 = clz v9;") effPost
-#guard rejects "an EVM operation" [] (effPre "v1.i256 = evm_caller;") effPost
+#guard rejects "an EVM operation that is not a read" [] (effPre "v1.i256 = evm_gas;") effPost
+#guard rejects "an EVM operation that is not a read" [] (effPre "evm_sstore v9 v9;") effPost
+#guard rejects "an EVM operation that is not a read" [] (effPre "v1.i256 = evm_msize;") effPost
 
 /-! ## Rejected: not a removal -/
 
