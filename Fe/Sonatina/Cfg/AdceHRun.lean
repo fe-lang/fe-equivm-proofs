@@ -275,7 +275,6 @@ theorem rmInst_dead {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {s : HStmt}
   · next d τ a hd hinst => exact dead_isZero hd hinst h hx
   · next d τ a hd hinst => exact dead_not hd hinst h hx
   · next d τ a hd hinst => exact dead_neg hd hinst h hx
-  · next d τ a hd hinst => exact dead_ctz hd hinst h hx
   · next d τ cop a ty hd hinst => exact dead_cast hd hinst h hx
   · next d τ cnd a b hd hinst => exact dead_select hd hinst h hx
   · next d τ a hd hinst => exact dead_blackBox hd hinst h hx

@@ -25,8 +25,8 @@ def same : Oracle := { addr := fun _ => 0x80, fresh := fun _ _ => 0 }
 
 /-- The outcome in a few words, of a run in a call that may change state (`perm`) or not: the
     return data's first byte, or the kind of halt. -/
-def outcomeOf (perm : Bool) (o : Oracle) (h : Object) : String :=
-  let I : ExecutionEnv := { (default : ExecutionEnv) with header.fork := .Osaka, perm }
+def outcomeIn (fork : Fork) (perm : Bool) (o : Oracle) (h : Object) : String :=
+  let I : ExecutionEnv := { (default : ExecutionEnv) with header.fork := fork, perm }
   match runRuntime 100000 o h I
       (World.init ((∅ : AccountMap).insert I.codeOwner default) default) with
   | .halt (.ends (.error (.stop d _))) _ => s!"return {d.toList}"
@@ -42,6 +42,12 @@ def outcomeOf (perm : Bool) (o : Oracle) (h : Object) : String :=
   | .fuel => "fuel"
   | .badOracle w => s!"badOracle {w}"
   | .ok _ => "returns"
+
+/-- The same, on the fork Osaka. -/
+def outcomeOf (perm : Bool) (o : Oracle) (h : Object) : String := outcomeIn .Osaka perm o h
+
+/-- The outcome of a program on a fork. -/
+def outcomeFork (fork : Fork) (o : Oracle) (text : String) : String := outcomeIn fork true o (obj text)
 
 def outcome (o : Oracle) (text : String) : String := outcomeOf true o (obj text)
 
@@ -120,6 +126,18 @@ def prog (body : String) : String := s!"func private %main() \{\n    block0:\n{b
 -- ... but an integer, or a word with its origin dropped (masked, `bitcast` to a narrow type), is as before.
 #guard outcome same (prog ("        v1.i64 = trunc_nuw 5.i256 i64;\n        v2.i256 = zext v1 i256;\n" ++ ret1 "v2")) == "return [5]"
 #guard outcome same (prog ("        v1.*i256 = alloca i256;\n        v2.i256 = ptr_to_int v1 i256;\n        v3.i256 = and v2 255.i256;\n        v4.i64 = trunc_nuw v3 i64;\n        v5.i256 = zext v4 i256;\n" ++ ret1 "v5")) == "return [128]"
+-- `ctz` is the count on Osaka and the EVM's invalid instruction before it, as `clz` is (EVM legalization
+-- expands it through `CLZ`); `wfH` has no lowering for it.
+#guard outcome apart (prog ("        v1.i256 = ctz 8.i256;\n" ++ ret1 "v1")) == "return [3]"
+#guard outcome apart (prog ("        v1.i256 = ctz 0.i256;\n" ++ ret1 "v1")) == "return [0]"
+#guard outcome apart (prog ("        v1.i64 = ctz 8.i64;\n        v2.i256 = zext v1 i256;\n" ++ ret1 "v2")) == "return [3]"
+#guard outcomeFork .Cancun apart (prog ("        v1.i256 = ctz 8.i256;\n" ++ ret1 "v1")) == "trap"
+#guard outcomeFork .Cancun apart (prog ("        v1.i64 = ctz 8.i64;\n        v2.i256 = zext v1 i256;\n" ++ ret1 "v2")) == "trap"
+#guard outcomeFork .Cancun apart (prog ("        v1.i256 = clz 8.i256;\n" ++ ret1 "v1")) == "trap"
+#guard outcomeFork .Osaka apart (prog ("        v1.i256 = clz 8.i256;\n" ++ ret1 "v1")) == "return [252]"
+-- A program that does not run the `ctz` does not trap.
+#guard outcomeFork .Cancun apart (prog "        br 0.i1 block1 block2;\n    block1:\n        v1.i256 = ctz 8.i256;\n        evm_stop;\n    block2:\n        evm_stop;\n") == "return []"
+
 -- The heap budget: a request of `2 ^ 255` bytes exhausts it (§3.3).
 #guard outcome apart (prog "        v1.*i256 = evm_malloc -57896044618658097711785492504343953926634992332820282019728792003956564819968.i256;\n        evm_stop;\n") == "exhausted"
 
@@ -137,6 +155,9 @@ def reasons (text : String) : List String := (wfReasons (obj text).runtime).map 
 #guard reasons (prog "        v1.i256 = evm_msize;\n        evm_stop;\n") == ["msize"]
 #guard reasons (prog "        v1.i256 = udiv 1.i256 0.i256;\n        evm_stop;\n") == ["genericDiv"]
 #guard reasons (prog "        v1.i256 = select 1.i1 1.i256 0.i256;\n        evm_stop;\n") == ["select"]
+-- `ctz` has no lowering (H traps on it before Osaka, the machine IR's does not); `clz` has one.
+#guard reasons (prog "        v1.i256 = ctz 8.i256;\n        evm_stop;\n") == ["ctz"]
+#guard reasons (prog "        v1.i256 = clz 8.i256;\n        evm_stop;\n") == []
 #guard reasons (prog "        return;\n") == ["entryReturns"]
 #guard reasons (prog "        call %nowhere;\n        evm_stop;\n") == ["callSig"]
 #guard reasons (prog "        br_table 0.i256 (0.i256 block0);\n") == ["cfg", "brTable"]

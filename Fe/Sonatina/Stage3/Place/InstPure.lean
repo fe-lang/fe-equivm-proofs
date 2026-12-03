@@ -5,7 +5,7 @@ import Fe.Sonatina.Stage3.Place.Inst
 
 The simulation lemmas (`TemplOk`) of the patterns of `stmt` whose H step changes no state:
 comparisons (`inst_cmp`, with the inverted forms machine lowering emits for `le`, `ge`, `sle`,
-`sge`, `ne`), `is_zero`, `not`, `neg`, `clz`, `ctz`, the saturating and overflowing operations,
+`sge`, `ne`), `is_zero`, `not`, `neg`, `clz`, the saturating and overflowing operations,
 casts (`inst_cast`: an alias or a mask), `black_box`, `sym_addr`, `sym_size` and `trunc_nuw`.
 
 Each reads its operands' words where it observes them (`opnd_word`): outside address-0 mode
@@ -237,22 +237,22 @@ theorem inst_isZero {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F
     (by simp [runInst, mval_evalInt hma, Fe.Sonatina.bool]) (ite_lt _) hstep
     (by simp only [H.Val.fits]; split <;> decide) rfl trivial trivial⟩
 
-/-- `not`, `neg`, `clz` (on Osaka), `ctz` of a word: H's step and the machine's agree on the
-    operand's word. -/
+/-- `not`, `neg`, `clz` (on Osaka) of a word: H's step and the machine's agree on the operand's
+    word.  (`ctz` has no lowering: H traps on it before Osaka, the machine's does not.) -/
 theorem inst_unary {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F : Frame}
     {g : Ghost} {hst : H.State} {w : World} {envH : HEnv} {envM : Env} {L L' : List Nat}
     {c : FCtx} {Dr : Derived} {k : Nat} {s : HStmt} {mb mb' : Nat} {ms ms' : List Stmt}
     {callee? : Option Nat} {vm' : VM} {ds : List Nat} {a : Operand} {x : Nat} {tx : Ty}
-    {mk : Operand → Inst} (hmk : mk = .not ∨ mk = .neg ∨ mk = .clz ∨ mk = .ctz)
+    {mk : Operand → Inst} (hmk : mk = .not ∨ mk = .neg ∨ mk = .clz)
     (hI : Inv S hst w g) (hE : EnvRel S.z F g hst envH envM L)
     (hA : At S F c Dr k s callee? L L' ds)
     (hi : s.inst = .base (mk a)) (hd : s.dsts = [(x, tx)])
     (h : stmt c true F.vm s mb ms callee? = some (vm', mb', ms', ds)) :
     ∃ pre, ms = pre ++ ms' ∧ mb' = mb ∧ TemplOk P I cM S F g hst w envH envM s L' pre := by
   have hargs : s.inst.args = [a] := by
-    rcases hmk with rfl | rfl | rfl | rfl <;> simp [hi, HInst.args, HInst.skel, Inst.args]
+    rcases hmk with rfl | rfl | rfl <;> simp [hi, HInst.args, HInst.skel, Inst.args]
   have hno : 0 ∉ nonObserving Dr k s := by
-    rcases hmk with rfl | rfl | rfl | rfl <;> simp [nonObserving, hi]
+    rcases hmk with rfl | rfl | rfl <;> simp [nonObserving, hi]
   have hst' : ∀ {f : Operand → Inst}, f = mk →
       stmt c true F.vm s mb ms callee? = (do
         let a' ← mop F.vm a
@@ -262,7 +262,7 @@ theorem inst_unary {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F 
         let vm ← bindV true F.vm x (.var r)
         some (vm, mb, ms, [r])) := by
     intro f hf; subst hf
-    rcases hmk with rfl | rfl | rfl | rfl <;> simp only [stmt, hi, hd] <;> rfl
+    rcases hmk with rfl | rfl | rfl <;> simp only [stmt, hi, hd] <;> rfl
   rw [hst' rfl] at h
   simp only [bindV, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.bind_none,
     Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq, beq_iff_eq, reduceCtorEq,
@@ -280,7 +280,7 @@ theorem inst_unary {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F 
   have hfit : ∀ n, n < W → (H.Val.int 256 n).fits tx = true := fun n hn => by
     rw [fits_iff hwx'.1]; exact ⟨hwx'.2.symm, by rw [hwx'.2]; exact hn⟩
   refine ⟨[_], take1_some ht, rfl, ?_⟩
-  rcases hmk with rfl | rfl | rfl | rfl
+  rcases hmk with rfl | rfl | rfl
   · exact templ_one (bits := 256) (M := 2 ^ 256 - 1 - ma) hI hE hA hd hx (by simp)
       (by simp [runInst, mval_evalInt hma]) (by unfold W; omega)
       (by simp only [stepInst, hi, hva, hbv, hwa, H.Val.isScalar_of_fits hfa, if_true]) (hfit _ (by unfold W; omega)) rfl trivial trivial
@@ -296,15 +296,6 @@ theorem inst_unary {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F 
     · refine templ_exit (e := .trap) (by simp only [stepInst, hi, hva, hos, if_false, H.Val.isScalar_of_fits hfa, if_true]) fun O => ?_
       rw [runBodyO_plain O cM envM _ (by simp)]
       simp [runPlain, runInst, mval_evalInt hma, hos, trap]
-  · have hlt : ((List.range 256).find? ma.testBit).getD 256 < W := by
-      cases h : (List.range 256).find? ma.testBit with
-      | none => unfold W; simp
-      | some n =>
-        have := List.mem_range.mp (List.mem_of_find?_eq_some h)
-        simp only [Option.getD_some]; unfold W; omega
-    exact templ_one (bits := 256) (M := ((List.range 256).find? ma.testBit).getD 256) hI hE hA hd hx
-      (by simp) (by simp [runInst, mval_evalInt hma]) hlt
-      (by simp only [stepInst, hi, hva, hbv, hwa, H.Val.isScalar_of_fits hfa, if_true]) (hfit _ hlt) rfl trivial trivial
 
 /-! ## Saturating and overflowing operations, `black_box`, symbols -/
 

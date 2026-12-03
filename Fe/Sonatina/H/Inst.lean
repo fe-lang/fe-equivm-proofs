@@ -386,7 +386,9 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
         .ok [.int x.bits (if w x = 0 then x.bits else x.bits - 1 - (w x).log2)] st
       else .exit .trap
     | .ctz a => op a fun x =>
-      .ok [.int x.bits (((List.range x.bits).find? (w x).testBit).getD x.bits)] st
+      if I.header.fork = .Osaka then
+        .ok [.int x.bits (((List.range x.bits).find? (w x).testBit).getD x.bits)] st
+      else .exit .trap
     | .ovf oop a b => op a fun x => op b fun y =>
       if x.bits == y.bits then
         let (r, f) := oop.eval x.bits (w x) (w y)

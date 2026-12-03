@@ -1445,7 +1445,9 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
       simp only [H.stepInst]
       osplit hxr
       rw [hxr.bits_eq, hxr.word_eq hs]
-      exact IResRel.ok (.cons .int .nil) hs
+      split
+      · exact IResRel.ok (.cons .int .nil) hs
+      · rfl
     | ovf oop a b =>
       simp only [H.stepInst]
       osplit hxr

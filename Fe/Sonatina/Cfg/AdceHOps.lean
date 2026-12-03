@@ -8,7 +8,7 @@ import Fe.Sonatina.Cfg.AggFacts
 the same state, or halts `ub` or `exhausted` (which excuse any output).  This file proves it of the
 scalar statements `rmInst` accepts, at operands that evaluate to values that fit their declared
 types (`DefinedH.OperandOk`, which `DefinedH.stmt_uses` gives at a point of the input): a binary
-operation, a comparison, `iszero`, `not`, `neg`, `ctz`, a cast, `trunc_nuw`, `select`, `black_box`
+operation, a comparison, `iszero`, `not`, `neg`, a cast, `trunc_nuw`, `select`, `black_box`
 and an overflow operation.  What each needs is that H's run is not stuck: its operands have a value
 type and agree in width (`Val.fits_bits`), and its result fits the declared type (the results are
 `wrap`ped to the width, `wrap_lt`, or an `i1`, or an operand's own value).  `Cfg/AdceHRun.lean` has
@@ -292,13 +292,6 @@ theorem castVal_fits (st : H.State) (cop : CastOp) {x : H.Val} {ta ty : Ty}
 
 /-! ## The classes -/
 
-theorem ctz_lt (n : Nat) (p : Nat → Bool) : ((List.range n).find? p).getD n < 2 ^ n := by
-  cases h : (List.range n).find? p with
-  | none => exact Nat.lt_two_pow_self
-  | some k =>
-    have := List.mem_range.mp (List.mem_of_find?_eq_some h)
-    exact lt_trans this Nat.lt_two_pow_self
-
 section dead
 
 variable {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {env : HEnv} {st : H.State} {s : HStmt}
@@ -387,17 +380,6 @@ theorem dead_neg {a : Operand} (hd : s.dsts = [(d, τ)]) (hinst : s.inst = .base
     (by rw [hinst]; simp [H.stepInst, hxa, hsc]) (fitsIn_dstInt hdst (by
       rw [hn]
       exact fits_int_self (wrap_lt _ _)))
-
-theorem dead_ctz {a : Operand} (hd : s.dsts = [(d, τ)]) (hinst : s.inst = .base (.ctz a))
-    (h : unOk f.decls τ a = true) (hx : ∀ o ∈ s.inst.args, OperandOk f c.structs env o) :
-    DeadAt c I env st s := by
-  obtain ⟨xa, n, hxa, hsc, hn, hdst⟩ :=
-    unOk_eval h (hx a (by simp [hinst, H.HInst.args, H.HInst.skel, Inst.args]))
-  exact DeadAt.ok1
-    (v := H.Val.int xa.bits (((List.range xa.bits).find? (st.word xa).testBit).getD xa.bits)) hd
-    (by rw [hinst]; simp [H.stepInst, hxa, hsc]) (fitsIn_dstInt hdst (by
-      rw [hn]
-      exact fits_int_self (ctz_lt _ _)))
 
 theorem dead_cast {cop : CastOp} {a : Operand} {ty : Ty} (hd : s.dsts = [(d, τ)])
     (hinst : s.inst = .base (.cast cop a ty)) (h : castOk f.decls τ a ty = true)
