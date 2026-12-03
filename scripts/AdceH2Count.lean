@@ -150,6 +150,7 @@ def main (args : List String) : IO Unit := do
                 if collapsed f f' then coll2 := coll2 + 1
                 if bodiesOk structs f f' then bodies2 := bodies2 + 1
                 IO.println s!"{p}\t{sec}\t{name}\t{w}"
+                if dump == some "refused" then IO.println s!"=== {p} {sec} {name}\n--- before\n{before}\n--- after\n{after}"
                 reasons2 := bump reasons2 (bucket w) s!"{p} {sec} {name}"
             | _, _ =>
               rej := rej + 1
