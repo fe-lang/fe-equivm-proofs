@@ -74,7 +74,8 @@ def refused (what : String) (M : HModule) (ei er : String) (B : H.Object) (sec s
   for (n, file) in [("FeConstant", path "FeConstant"), ("FeERC20", path "FeERC20"), ("Aborter", path "Aborter"),
       ("FeScalarStore", path "FeScalarStore"), ("StorageOther", path "StorageOther"), ("WETH9", wethPath),
       ("MultiToken", "Fe/Sonatina/Stage3/Place/Tests/MultiToken.O0.sidecar.json"),
-      ("Store", "Fe/Sonatina/Stage3/Place/Tests/Store.O0.sidecar.json")] do
+      ("Store", "Fe/Sonatina/Stage3/Place/Tests/Store.O0.sidecar.json"),
+      ("Probe", "Fe/Sonatina/Stage3/Place/Tests/Probe.O0.sidecar.json")] do
     let (hov, B) ← load file
     unless Select.check hov.module hov.initEntry hov.runtimeEntry B do fail s!"{n}: refused"
     unless (Select.why hov.module hov.initEntry hov.runtimeEntry B).isNone do fail s!"{n}: why"
@@ -100,12 +101,13 @@ def refused (what : String) (M : HModule) (ei er : String) (B : H.Object) (sec s
   match moduleOf (← withIr file (·.replace "\ntype @layout_5 = {i256, i256, i256};\n" enumDecl)) with
   | .error e => fail s!"an unused enum type: {e}"
   | .ok h => unless (H.enumEntry h.module.structs "layout_9").isSome do fail "an unused enum type: no entry"
-  -- fixtures with enum instructions (`enum.make`, `enum.tag`) are read; the constant references are not
+  -- fixtures with enum instructions (`enum.make`, `enum.tag`) and with constant references (`const.ref`) are read
   match moduleOf (← IO.FS.readFile (path "Response")) with
   | .error e => fail s!"enum.make: {e}"
   | .ok _ => pure ()
-  errorsWith "const.ref" "unsupported instruction const.ref"
-    (moduleOf (← IO.FS.readFile "Fe/Sonatina/Stage3/Place/Tests/Probe.O0.sidecar.json"))
+  match moduleOf (← IO.FS.readFile "Fe/Sonatina/Stage3/Place/Tests/Probe.O0.sidecar.json") with
+  | .error e => fail s!"const.ref: {e}"
+  | .ok _ => pure ()
   match moduleOf (← IO.FS.readFile "Fe/Sonatina/Stage3/Place/Tests/Identity.O0.sidecar.json") with
   | .error e => fail s!"enumtag: {e}"
   | .ok _ => pure ()

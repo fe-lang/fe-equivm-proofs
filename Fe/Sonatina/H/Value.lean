@@ -45,6 +45,15 @@ inductive Val where
   | ptr (b off : Nat)
   /-- A struct or array: all its fields or elements, in order (V3). -/
   | agg (fields : List Val)
+  /-- A constant reference `constref<ty>`: the global `global` and the path `path` of
+      struct-field and array-element indices into it (`const.ref`, `const.proj`, `const.index`),
+      to data of type `ty`.  It has no address word and no cells: it is not a scalar, and no
+      instruction that computes on words or memory takes it; only `const.proj`, `const.index` and
+      `const.load` do, each at the type the reference carries.  It fits `constref<ty>` and no other
+      type (Sonatina's verifier types every `constref`), and no aggregate holds one: no
+      instruction builds an aggregate with a field of type `constref<_>` (`Ty.hType` is false for
+      it), so `Val.fitsIn` of an aggregate is vacuous there. -/
+  | cref (ty : Ty) (global : String) (path : List Nat)
   deriving Repr, Inhabited
 
 -- `deriving DecidableEq` does not handle a nested inductive type, and a derived `BEq` on one is
@@ -62,8 +71,13 @@ def Val.decEq : (a b : Val) → Decidable (a = b)
     match Val.decEqList as bs with
     | isTrue h => isTrue (h ▸ rfl)
     | isFalse h => isFalse (fun e => h (Val.agg.inj e))
+  | .cref t₁ g₁ p₁, .cref t₂ g₂ p₂ =>
+    if h : t₁ = t₂ ∧ g₁ = g₂ ∧ p₁ = p₂ then isTrue (by obtain ⟨rfl, rfl, rfl⟩ := h; rfl)
+    else isFalse (fun e => h (by cases e; exact ⟨rfl, rfl, rfl⟩))
   | .int .., .ptr .. | .int .., .agg _ | .ptr .., .int .. | .ptr .., .agg _
-  | .agg _, .int .. | .agg _, .ptr .. => isFalse (fun e => Val.noConfusion e)
+  | .agg _, .int .. | .agg _, .ptr .. | .int .., .cref .. | .ptr .., .cref ..
+  | .agg _, .cref .. | .cref .., .int .. | .cref .., .ptr .. | .cref .., .agg _ =>
+    isFalse (fun e => Val.noConfusion e)
 
 def Val.decEqList : (as bs : List Val) → Decidable (as = bs)
   | [], [] => isTrue rfl
@@ -80,11 +94,12 @@ end
 
 instance : DecidableEq Val := Val.decEq
 
-/-- The value is an integer or a pointer, not an aggregate.  Every instruction that computes on
-    words (the scalar instructions and the terminators that read an operand's word) is stuck on
-    an aggregate operand: this is its guard, not `Val.bits`, which an aggregate has no use for. -/
+/-- The value is an integer or a pointer, not an aggregate or a constant reference.  Every
+    instruction that computes on words (the scalar instructions and the terminators that read an
+    operand's word) is stuck on an aggregate or a constant reference operand: this is its guard, not
+    `Val.bits`, which neither has any use for. -/
 def Val.isScalar : Val → Bool
-  | .agg _ => false
+  | .agg _ | .cref .. => false
   | _ => true
 
 /-- The value is a pointer: an address word with an allocation origin (`trunc_nuw` of one to a
@@ -98,14 +113,14 @@ def Val.isPtr : Val → Bool
 def Val.word (addr : Nat → Nat) : Val → Nat
   | .int _ v => v
   | .ptr b o => (addr b + o) % 2 ^ 256
-  | .agg _ => 0
+  | .agg _ | .cref .. => 0
 
 /-- The bits a value has as an operand: an integer's width; a pointer is a word (§3.2).  An
     aggregate has none. -/
 def Val.bits : Val → Nat
   | .int bits _ => bits
   | .ptr _ _ => 256
-  | .agg _ => 0
+  | .agg _ | .cref .. => 0
 
 /-- The integer widths of Sonatina's types. -/
 def widths : List Nat := [1, 8, 16, 32, 64, 128, 256]
@@ -262,6 +277,7 @@ def Val.fitsIn (structs : List (String × List Ty)) : Val → Ty → Bool
   | .agg fs, ty => match ty.fieldTys structs with
     | some tys => Val.fitsEach structs fs tys
     | none => false
+  | .cref ty _ _, .constRef ty' => ty == ty'
   | _, _ => false
 
 /-- Each value is of the type at its place; as many values as types. -/
@@ -322,6 +338,21 @@ def Ty.hType (structs : List (String × List Ty)) : Nat → Ty → Bool
     | some tys => tys.all fun t => Ty.hType structs fuel t
     | none => false
   | fuel + 1, .array elem _ => Ty.hType structs fuel elem
+  | _ + 1, _ => false
+
+/-- The types of constant data, which `const.ref` and `const.load` take (Sonatina's
+    `validate_const_data_ty`, `crates/verifier/src/verify/function/type_rules/dispatch.rs`): an
+    integer of a width of the IR (`i1` too), an array of constant data (of any length: `[E; 0]` is
+    one only if `E` is), or a struct of `structs` whose fields are constant data; no pointer,
+    reference, `unit`, enum or undeclared struct.  It is not `Ty.encodable` (`Global.lean`), which
+    has no `i1`: the data section has no encoding of an `i1` leaf, `const.load` has one (a word). -/
+def Ty.constData (structs : List (String × List Ty)) : Nat → Ty → Bool
+  | _, .int n => widths.contains n
+  | 0, _ => false
+  | fuel + 1, .struct name => match structs.lookup name with
+    | some tys => tys.all fun t => Ty.constData structs fuel t
+    | none => false
+  | fuel + 1, .array elem _ => Ty.constData structs fuel elem
   | _ + 1, _ => false
 
 /-- The types of the values of H before `obj_lower`: `Ty.hType`, and an enum: its variants' fields
@@ -403,6 +434,7 @@ def Val.cells : Val → List MByte
   | .int _ x => (wordBytes x).toList.map .byte
   | .ptr b o => (List.finRange 32).map (.frag b o)
   | .agg fs => Val.cellsAll fs
+  | .cref .. => []
 
 /-- The cells of values, one after the other. -/
 def Val.cellsAll : List Val → List MByte

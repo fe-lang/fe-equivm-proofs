@@ -441,6 +441,7 @@ theorem FnUnp.phiOne {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs
     hor.mono (U.origPhi hdb hpm hom)⟩
   cases vH with
   | agg _ => agg_absurd
+  | cref _ _ _ => agg_absurd
   | int => exact hvr
   | ptr b' o' =>
     refine ⟨hvr.1, fun hz => ?_⟩

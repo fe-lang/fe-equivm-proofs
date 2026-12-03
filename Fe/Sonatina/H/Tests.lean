@@ -1399,7 +1399,7 @@ private def se : Ty := .struct "e"
 -- has no value, as `zero.*T` has none; at an aggregate it has one, also when a field is a pointer or an
 -- object reference.
 private def zeroCtx : Ctx :=
-  ⟨fun _ => none, [("pp", [.ptr (.int 256), .int 256]), ("po", [.objRef (.int 256), .int 256])]⟩
+  ⟨fun _ => none, [("pp", [.ptr (.int 256), .int 256]), ("po", [.objRef (.int 256), .int 256])], []⟩
 #guard (evalAggArg zeroCtx {} (.zero (.objRef (.int 256)))).isNone
 #guard (evalAggArg zeroCtx {} (.zero (.ptr (.int 256)))).isNone
 #guard (evalAggArg zeroCtx {} (.zero (.int 256))).isNone
@@ -1653,7 +1653,7 @@ def wrapSt : State :=
   { world := World.init ((∅ : AccountMap).insert I.codeOwner default) default
     blocks := #[⟨2 ^ 256 + 64, Array.replicate 64 (.byte 0), 1, .malloc⟩] }
 
-def wrapCtx : Ctx := ⟨fun _ => none, [("p", [.int 256, .int 256])]⟩
+def wrapCtx : Ctx := ⟨fun _ => none, [("p", [.int 256, .int 256])], []⟩
 
 /-- The environment: `v9` a pointer `ptr 0 o` into the block, `v3` a `@p`. -/
 def wrapEnv (o : Nat) : HEnv :=
@@ -2380,6 +2380,245 @@ private def objE (tag body : String) : String :=
 #guard enumErr (objE "" "        v3.objref<i256> = enum.proj v1 #y 0.i256;\n        evm_stop;\n")
 #guard enumErr "        v1.objref<@p> = obj.alloc @p;\n        v3.objref<i256> = enum.proj v1 #a 0.i256;\n        evm_stop;\n"
 #guard enumErr "        v1.i256 = add 1.i256 1.i256;\n        v3.objref<i256> = enum.proj v1 #a 0.i256;\n        evm_stop;\n"
+
+/-! ## Constant references (`const.ref`, `const.proj`, `const.index`, `const.load`; review 91 §1.1)
+
+A `constref<T>` is a path into a global's initializer: it has no address and no storage, so no
+scalar instruction takes it (they are stuck on it, as on an aggregate).  `const.ref` names a global of
+the module at its declared type; `const.proj` and `const.index` extend the path (`const.index` does
+not look at the length: Sonatina's verifier checks only an immediate index, and the instruction
+may be hoisted above a bounds check); `const.load` follows it and is `ub` at the first array index
+at or past the length (Sonatina's `may_fault` has `const.load` fault out of bounds). -/
+
+/-- A module with constant globals and one function that runs `body`, and the other functions. -/
+def cModF (body : String) (fs : List String) : String :=
+  modText [tgt, "type @p = {i64, i256};", "type @q = {@p, i8};", "type @e = {};",
+    "global private const [i64; 3] $a = [10, 20, 30];",
+    "global private const [[i256; 2]; 2] $m = [[1, 2], [3, 4]];",
+    "global private const @p $s = {7, 8};",
+    "global private const @q $t = {{9, 10}, -2};",
+    "global private const [i8; 2] $sg = [-1, 127];",
+    "global private const [i1; 2] $b = [1, 0];",
+    "global private const [i256; 1] $n = [-1];",
+    "global private const [@p; 2] $ps = [{1, 2}, {3, 4}];"]
+    (prog body :: fs)
+
+def cMod (body : String) : String := cModF body []
+
+def cOut (o : Oracle) (body : String) : String := outcomeOf true o (hobj (cMod body))
+
+def cErr (body : String) : Option String := errOf (Parse.parseModule (cMod body))
+
+/-- The section reader's error, which checks the globals `const.ref` names. -/
+def cSecErr (body : String) : Option String := errOf (Parse.parseSectionModule (cMod body))
+
+-- Reading: the type of each reference operand is its declared pointee.
+#guard (cErr "        v1.constref<[i64; 3]> = const.ref $a;\n        evm_stop;\n").isNone
+#guard (cErr "        v1.constref<[i64; 3]> = const.ref $a;\n        v2.constref<i64> = const.index v1 1.i256;\n        v3.i64 = const.load v2;\n        evm_stop;\n").isNone
+#guard (cErr "        v1.constref<@p> = const.ref $s;\n        v2.constref<i256> = const.proj v1 1.i256;\n        evm_stop;\n").isNone
+-- A load of a leaf, by `const.index` and by `const.proj`.
+#guard cOut apart ("        v1.constref<[i64; 3]> = const.ref $a;\n        v2.constref<i64> = const.index v1 1.i256;\n        v3.i64 = const.load v2;\n        v4.i256 = zext v3 i256;\n" ++ ret1 "v4") == "return [20]"
+#guard cOut same ("        v1.constref<[i64; 3]> = const.ref $a;\n        v2.constref<i64> = const.index v1 1.i256;\n        v3.i64 = const.load v2;\n        v4.i256 = zext v3 i256;\n" ++ ret1 "v4") == "return [20]"
+#guard cOut apart ("        v1.constref<@p> = const.ref $s;\n        v2.constref<i256> = const.proj v1 1.i256;\n        v3.i256 = const.load v2;\n" ++ ret1 "v3") == "return [8]"
+#guard cOut apart ("        v1.constref<@p> = const.ref $s;\n        v2.constref<i64> = const.proj v1 0.i256;\n        v3.i64 = const.load v2;\n        v4.i256 = zext v3 i256;\n" ++ ret1 "v4") == "return [7]"
+-- A path of two fields in one step or in two; an array of arrays by two indices.
+#guard cOut apart ("        v1.constref<@q> = const.ref $t;\n        v2.constref<i256> = const.proj v1 0.i256 1.i256;\n        v3.i256 = const.load v2;\n" ++ ret1 "v3") == "return [10]"
+#guard cOut apart ("        v1.constref<@q> = const.ref $t;\n        v2.constref<@p> = const.proj v1 0.i256;\n        v3.constref<i256> = const.proj v2 1.i256;\n        v4.i256 = const.load v3;\n" ++ ret1 "v4") == "return [10]"
+#guard cOut apart ("        v1.constref<[[i256; 2]; 2]> = const.ref $m;\n        v2.constref<[i256; 2]> = const.index v1 1.i256;\n        v3.constref<i256> = const.index v2 0.i256;\n        v4.i256 = const.load v3;\n" ++ ret1 "v4") == "return [3]"
+-- A load of an aggregate leaf is the aggregate of its leaves.
+#guard cOut apart ("        v1.constref<[[i256; 2]; 2]> = const.ref $m;\n        v2.constref<[i256; 2]> = const.index v1 1.i256;\n        v3.[i256; 2] = const.load v2;\n        v4.i256 = extract_value v3 1.i256;\n" ++ ret1 "v4") == "return [4]"
+#guard cOut apart ("        v1.constref<@p> = const.ref $s;\n        v2.@p = const.load v1;\n        v3.i256 = extract_value v2 1.i256;\n" ++ ret1 "v3") == "return [8]"
+#guard cOut apart ("        v1.constref<[@p; 2]> = const.ref $ps;\n        v2.[@p; 2] = const.load v1;\n        v3.@p = extract_value v2 1.i256;\n        v4.i256 = extract_value v3 1.i256;\n" ++ ret1 "v4") == "return [4]"
+-- A signed leaf is its two's complement at its width; `i1` leaves are `i1`.
+#guard cOut apart ("        v1.constref<[i8; 2]> = const.ref $sg;\n        v2.constref<i8> = const.index v1 0.i256;\n        v3.i8 = const.load v2;\n        v4.i256 = zext v3 i256;\n" ++ ret1 "v4") == "return [255]"
+#guard cOut apart ("        v1.constref<[i8; 2]> = const.ref $sg;\n        v2.constref<i8> = const.index v1 0.i256;\n        v3.i8 = const.load v2;\n        v4.i256 = sext v3 i256;\n        v5.i256 = and v4 255.i256;\n" ++ ret1 "v5") == "return [255]"
+#guard cOut apart ("        v1.constref<[i8; 2]> = const.ref $sg;\n        v2.constref<i8> = const.index v1 1.i256;\n        v3.i8 = const.load v2;\n        v4.i256 = zext v3 i256;\n" ++ ret1 "v4") == "return [127]"
+#guard cOut apart ("        v1.constref<@q> = const.ref $t;\n        v2.constref<i8> = const.proj v1 1.i256;\n        v3.i8 = const.load v2;\n        v4.i256 = zext v3 i256;\n" ++ ret1 "v4") == "return [254]"
+#guard cOut apart ("        v1.constref<[i256; 1]> = const.ref $n;\n        v2.constref<i256> = const.index v1 0.i256;\n        v3.i256 = const.load v2;\n        v4.i256 = and v3 255.i256;\n" ++ ret1 "v4") == "return [255]"
+#guard cOut apart ("        v1.constref<[i1; 2]> = const.ref $b;\n        v2.constref<i1> = const.index v1 0.i256;\n        v3.i1 = const.load v2;\n        v4.i256 = zext v3 i256;\n" ++ ret1 "v4") == "return [1]"
+#guard cOut apart ("        v1.constref<[i1; 2]> = const.ref $b;\n        v2.constref<i1> = const.index v1 1.i256;\n        v3.i1 = const.load v2;\n        v4.i256 = zext v3 i256;\n" ++ ret1 "v4") == "return [0]"
+-- `const.index` past the end is lazy: forming the reference, and projecting it, is not `ub`; `const.load`
+-- of it, or of a reference projected from it, is (an index at or past the length, a negative one, a
+-- huge one, a variable one, in an inner array).
+#guard cOut apart "        v1.constref<[i64; 3]> = const.ref $a;\n        v2.constref<i64> = const.index v1 3.i256;\n        evm_stop;\n" == "return []"
+#guard cOut apart "        v1.constref<[i64; 3]> = const.ref $a;\n        v2.constref<i64> = const.index v1 3.i256;\n        v3.i64 = const.load v2;\n        evm_stop;\n" == "ub"
+#guard cOut apart "        v1.constref<[i64; 3]> = const.ref $a;\n        v2.constref<i64> = const.index v1 -1.i256;\n        v3.i64 = const.load v2;\n        evm_stop;\n" == "ub"
+#guard cOut apart "        v1.constref<[i64; 3]> = const.ref $a;\n        v2.constref<i64> = const.index v1 18446744073709551616.i256;\n        v3.i64 = const.load v2;\n        evm_stop;\n" == "ub"
+#guard cOut apart ("        v1.constref<[i64; 3]> = const.ref $a;\n        v2.constref<i64> = const.index v1 2.i256;\n        v3.i64 = const.load v2;\n        v4.i256 = zext v3 i256;\n" ++ ret1 "v4") == "return [30]"
+#guard cOut apart "        v1.constref<[i64; 3]> = const.ref $a;\n        v0.i64 = add 1.i64 2.i64;\n        v2.constref<i64> = const.index v1 v0;\n        v3.i64 = const.load v2;\n        evm_stop;\n" == "ub"
+#guard cOut apart ("        v1.constref<[i64; 3]> = const.ref $a;\n        v0.i64 = add 1.i64 1.i64;\n        v2.constref<i64> = const.index v1 v0;\n        v3.i64 = const.load v2;\n        v4.i256 = zext v3 i256;\n" ++ ret1 "v4") == "return [30]"
+#guard cOut apart "        v1.constref<[@p; 2]> = const.ref $ps;\n        v2.constref<@p> = const.index v1 2.i256;\n        v3.constref<i256> = const.proj v2 1.i256;\n        evm_stop;\n" == "return []"
+#guard cOut apart "        v1.constref<[@p; 2]> = const.ref $ps;\n        v2.constref<@p> = const.index v1 2.i256;\n        v3.constref<i256> = const.proj v2 1.i256;\n        v4.i256 = const.load v3;\n        evm_stop;\n" == "ub"
+#guard cOut apart "        v1.constref<[@p; 2]> = const.ref $ps;\n        v2.constref<@p> = const.index v1 2.i256;\n        v3.@p = const.load v2;\n        evm_stop;\n" == "ub"
+#guard cOut apart "        v1.constref<[[i256; 2]; 2]> = const.ref $m;\n        v2.constref<[i256; 2]> = const.index v1 1.i256;\n        v3.constref<i256> = const.index v2 2.i256;\n        evm_stop;\n" == "return []"
+#guard cOut apart "        v1.constref<[[i256; 2]; 2]> = const.ref $m;\n        v2.constref<[i256; 2]> = const.index v1 1.i256;\n        v3.constref<i256> = const.index v2 2.i256;\n        v4.i256 = const.load v3;\n        evm_stop;\n" == "ub"
+#guard cOut apart "        v1.constref<[[i256; 2]; 2]> = const.ref $m;\n        v2.constref<[i256; 2]> = const.index v1 2.i256;\n        v3.constref<i256> = const.index v2 0.i256;\n        v4.i256 = const.load v3;\n        evm_stop;\n" == "ub"
+-- A reference is a value like another: a parameter, an argument, a result, a `phi`; one global can be
+-- named twice.
+def cCallee : String :=
+  "func private %f(v0.constref<[i64; 3]>) -> i64 {\n    block0:\n        v2.constref<i64> = const.index v0 2.i256;\n        v3.i64 = const.load v2;\n        return v3;\n}\n"
+#guard outcomeOf true apart (hobj (cModF ("        v1.constref<[i64; 3]> = const.ref $a;\n        v2.i64 = call %f v1;\n        v3.i256 = zext v2 i256;\n" ++ ret1 "v3") [cCallee])) == "return [30]"
+def cRet : String :=
+  "func private %g() -> constref<[i64; 3]> {\n    block0:\n        v1.constref<[i64; 3]> = const.ref $a;\n        return v1;\n}\n"
+#guard outcomeOf true apart (hobj (cModF ("        v1.constref<[i64; 3]> = call %g;\n        v2.constref<i64> = const.index v1 0.i256;\n        v3.i64 = const.load v2;\n        v4.i256 = zext v3 i256;\n" ++ ret1 "v4") [cRet])) == "return [10]"
+#guard outcomeOf true apart (hobj (cModF ("        v1.constref<[i64; 3]> = const.ref $a;\n        jump block1;\n    block1:\n        v2.constref<[i64; 3]> = phi (v1 block0);\n        v3.constref<i64> = const.index v2 1.i256;\n        v4.i64 = const.load v3;\n        v5.i256 = zext v4 i256;\n" ++ ret1 "v5") [])) == "return [20]"
+-- A reference passed where an integer is declared is stuck where it is bound: an integer parameter, a
+-- result declared at an integer.
+#guard isStuck (outcomeOf true apart (hobj (cModF "        v1.constref<[i64; 3]> = const.ref $a;\n        v2.i64 = call %h v1;\n        evm_stop;\n"
+  ["func private %h(v0.i256) -> i64 {\n    block0:\n        return 0.i64;\n}\n"])))
+#guard isStuck (outcomeOf true apart (hobj (cModF "        v1.constref<[i64; 3]> = const.ref $a;\n        v2.i256 = call %g;\n        evm_stop;\n" [cRet])))
+-- A reference has the type it was made at and fits no other `constref<_>` (Sonatina's verifier types
+-- every one): a result, an argument, a `phi` or a declared result of an instruction at another pointee is
+-- stuck where it is bound.
+#guard isStuck (outcomeOf true apart (hobj (cModF "        v1.constref<[i64; 3]> = const.ref $a;\n        v2.constref<@p> = call %g;\n        evm_stop;\n" [cRet])))
+#guard isStuck (outcomeOf true apart (hobj (cModF "        v1.constref<[i64; 3]> = const.ref $a;\n        v2.i64 = call %k v1;\n        evm_stop;\n"
+  ["func private %k(v0.constref<i8>) -> i64 {\n    block0:\n        return 0.i64;\n}\n"])))
+#guard isStuck (outcomeOf true apart (hobj (cModF "        v1.constref<[i64; 3]> = const.ref $a;\n        jump block1;\n    block1:\n        v2.constref<i8> = phi (v1 block0);\n        evm_stop;\n" [])))
+#guard isStuck (cOut apart "        v1.constref<@p> = const.ref $s;\n        v2.constref<i64> = const.proj v1 1.i256;\n        evm_stop;\n")
+#guard isStuck (cOut apart "        v1.constref<[@p; 2]> = const.ref $ps;\n        v2.constref<@q> = const.index v1 0.i256;\n        evm_stop;\n")
+#guard isStuck (cOut apart "        v1.constref<[@p; 2]> = const.ref $ps;\n        v2.constref<@p> = const.index v1 5.i256;\n        v3.constref<@q> = const.proj v2 0.i256;\n        evm_stop;\n")
+-- A projection at a type other than the reference's is stuck, and so is a declared result that is not
+-- the field's.
+#guard isStuck (cOut apart "        v1.constref<@p> = const.ref $s;\n        v2.constref<@q> = const.proj v1 0.i256;\n        evm_stop;\n")
+-- A load of a reference at a type that is not the leaf's is stuck (the leaf is an array, bound to `i64`).
+#guard isStuck (cOut apart "        v1.constref<[i64; 3]> = const.ref $a;\n        v2.i64 = const.load v1;\n        evm_stop;\n")
+-- `const.proj` of an array and `const.index` of a struct are stuck, as is a field that is not there, and
+-- a reference or an aggregate as an index.
+#guard isStuck (cOut apart "        v1.constref<[i64; 3]> = const.ref $a;\n        v2.constref<i64> = const.proj v1 0.i256;\n        evm_stop;\n")
+#guard isStuck (cOut apart "        v1.constref<@p> = const.ref $s;\n        v2.constref<i64> = const.index v1 0.i256;\n        evm_stop;\n")
+#guard isStuck (cOut apart "        v1.constref<@p> = const.ref $s;\n        v2.constref<i64> = const.proj v1 2.i256;\n        evm_stop;\n")
+#guard isStuck (cOut apart "        v1.constref<@p> = const.ref $s;\n        v2.constref<i64> = const.proj v1 v1;\n        evm_stop;\n")
+#guard isStuck (cOut apart "        v1.constref<[i64; 3]> = const.ref $a;\n        v2.constref<i64> = const.index v1 v1;\n        evm_stop;\n")
+-- Every instruction other than the four is stuck on a reference: a scalar one (as on an aggregate), a
+-- memory access, a conversion, an aggregate, a terminator.
+def cStuck (inst : String) : Bool :=
+  (cErr s!"        v1.constref<[i64; 3]> = const.ref $a;\n        {inst}\n        evm_stop;\n").isNone &&
+    isStuck (cOut apart s!"        v1.constref<[i64; 3]> = const.ref $a;\n        {inst}\n        evm_stop;\n")
+#guard cStuck "v2.i256 = add v1 1.i256;"
+#guard cStuck "v2.i256 = add 1.i256 v1;"
+#guard cStuck "v2.i256 = and v1 v1;"
+#guard cStuck "v2.i1 = eq v1 v1;"
+#guard cStuck "v2.i1 = is_zero v1;"
+#guard cStuck "v2.i256 = not v1;"
+#guard cStuck "v2.i256 = zext v1 i256;"
+#guard cStuck "v2.i256 = sext v1 i256;"
+#guard cStuck "v2.i64 = trunc v1 i64;"
+#guard cStuck "v2.i256 = bitcast v1 i256;"
+#guard cStuck "v2.i256 = ptr_to_int v1 i256;"
+#guard cStuck "v2.*i256 = int_to_ptr v1 *i256;"
+#guard cStuck "v2.i256 = select 1.i1 v1 v1;"
+#guard cStuck "v2.i256 = mload v1 i256;"
+#guard cStuck "mstore v1 1.i256 i256;"
+#guard cStuck "v2.*i256 = alloca i256;\n        mstore v2 v1 i256;"
+#guard cStuck "v2.*i256 = gep v1 0.i256;"
+#guard cStuck "v2.i256 = evm_sload v1;"
+#guard cStuck "evm_sstore 0.i256 v1;"
+#guard cStuck "v2.i256 = evm_keccak256_words v1;"
+#guard cStuck "v2.i256 = black_box v1;"
+#guard cStuck "v2.i256 = extract_value v1 0.i256;"
+#guard cStuck "v2.@p = agg.make @p v1 2.i256;"
+#guard cStuck "v2.*i256 = evm_malloc v1;"
+#guard cStuck "(v2.i256, v3.i1) = uaddo v1 1.i256;"
+-- The terminators too (a reference stored nowhere, returned as data, or tested).
+#guard isStuck (cOut apart "        v1.constref<[i64; 3]> = const.ref $a;\n        evm_return v1 1.i256;\n")
+#guard isStuck (cOut apart "        v1.constref<[i64; 3]> = const.ref $a;\n        evm_revert 0.i256 v1;\n")
+#guard isStuck (cOut apart "        v1.constref<[i64; 3]> = const.ref $a;\n        br v1 block0 block0;\n")
+-- Reading: a global the module does not declare, one at another type, a result of another type, an
+-- operand that is not a reference (an immediate, a value of another type, an undeclared one), an arity the
+-- instruction does not have.
+#guard hasSub (cSecErr "        v1.constref<[i64; 3]> = const.ref $nope;\n        evm_stop;\n") "is not a global of the module"
+#guard hasSub (cSecErr "        v1.constref<i64> = const.ref $a;\n        evm_stop;\n") "declared at a type other than the global's"
+#guard hasSub (cSecErr "        v1.i256 = const.ref $a;\n        evm_stop;\n") "must define one value of type constref<T>"
+#guard hasSub (cErr "        v1.i256 = const.ref $a;\n        evm_stop;\n") "must define one value of type constref<T>"
+#guard hasSub (cErr "        v2.i64 = const.load 1.i256;\n        evm_stop;\n") "immediate"
+#guard hasSub (cErr "        v2.i64 = const.load v9;\n        evm_stop;\n") "undeclared"
+#guard hasSub (cErr "        v1.objref<i256> = obj.alloc i256;\n        v2.i256 = const.load v1;\n        evm_stop;\n") "not declared as a constant reference"
+#guard hasSub (cErr "        v1.constref<i256> = const.ref $n;\n        v2.i256 = obj.load v1;\n        evm_stop;\n") "not declared as an object reference"
+#guard (cErr "        v1.constref<[i64; 3]> = const.ref $a $a;\n        evm_stop;\n").isSome
+#guard (cErr "        v1.constref<[i64; 3]> = const.ref;\n        evm_stop;\n").isSome
+#guard (cErr "        v1.constref<[i64; 3]> = const.ref $a;\n        v2.constref<i64> = const.index v1;\n        evm_stop;\n").isSome
+#guard (cErr "        v1.constref<[i64; 3]> = const.ref $a;\n        v2.constref<i64> = const.index v1 1.i256 2.i256;\n        evm_stop;\n").isSome
+#guard (cErr "        v1.constref<@p> = const.ref $s;\n        v2.constref<i64> = const.proj v1;\n        evm_stop;\n").isSome
+#guard (cErr "        v1.constref<[i64; 3]> = const.ref $a;\n        v2.i64 = const.load v1 v1;\n        evm_stop;\n").isSome
+-- The machine IR's reader reads none of the four.
+#guard (errOf (Fe.Sonatina.Parse.parseModule (cMod "        v1.constref<[i64; 3]> = const.ref $a;\n        evm_stop;\n"))).isSome
+-- A `const.ref` of an unknown global, or of one at another type, is stuck where the semantics meets it
+-- (a module the section reader would not read).
+#guard isStuck (cOut apart "        v1.constref<[i64; 3]> = const.ref $nope;\n        evm_stop;\n")
+#guard isStuck (cOut apart "        v1.constref<i64> = const.ref $a;\n        evm_stop;\n")
+-- `wfH` leaves the instruction to the later passes, as it does an object one.
+#guard (wfReasons (hobj (cMod "        v1.constref<[i64; 3]> = const.ref $a;\n        evm_stop;\n")).runtime).map (·.1) == ["aggregateValue", "const"]
+
+-- `const.ref` names its global with the `$` sigil, as `sym_addr` does (review 92 H1).
+#guard hasSub (cErr "        v1.constref<[i64; 3]> = const.ref a;\n        evm_stop;\n") "expected $name"
+#guard hasSub (cErr "        v1.constref<[i64; 3]> = const.ref %a;\n        evm_stop;\n") "expected $name"
+#guard hasSub (cErr "        v1.constref<[i64; 3]> = const.ref &a;\n        evm_stop;\n") "expected $name"
+#guard hasSub (cErr "        v1.constref<[i64; 3]> = const.ref $;\n        evm_stop;\n") "expected $name"
+#guard hasSub (cErr "        v1.constref<[i64; 3]> = const.ref $a-b;\n        evm_stop;\n") "expected $name"
+-- `const.proj` takes non-negative integer indices (review 92 H2): a negative one and `1.i1` (all ones:
+-- negative in Sonatina's verifier) are stuck, `0.i1` and a wide positive one are not; no index at all is
+-- stuck (the reader does not read it, so the instruction is built).  The verifier asks for immediates;
+-- H reads the value (below).
+-- (a variable index is read by its value, not stuck as the verifier has it, so that a renaming of
+-- operands keeps the meaning: `stepInst_mapOps`.)
+#guard cOut apart ("        v1.constref<@p> = const.ref $s;\n        v0.i256 = add 0.i256 1.i256;\n        v2.constref<i256> = const.proj v1 v0;\n        v3.i256 = const.load v2;\n" ++ ret1 "v3") == "return [8]"
+#guard isStuck (cOut apart "        v1.constref<@p> = const.ref $s;\n        v0.i1 = lt 1.i256 2.i256;\n        v2.constref<i256> = const.proj v1 v0;\n        evm_stop;\n")
+#guard isStuck (cOut apart "        v1.constref<@p> = const.ref $s;\n        v0.i8 = add 255.i8 0.i8;\n        v2.constref<i256> = const.proj v1 v0;\n        evm_stop;\n")
+#guard isStuck (cOut apart "        v1.constref<@p> = const.ref $s;\n        v2.constref<i256> = const.proj v1 1.i1;\n        evm_stop;\n")
+#guard isStuck (cOut apart "        v1.constref<@p> = const.ref $s;\n        v2.constref<i64> = const.proj v1 -1.i8;\n        evm_stop;\n")
+#guard isStuck (cOut apart "        v1.constref<@p> = const.ref $s;\n        v2.constref<i64> = const.proj v1 -1.i256;\n        evm_stop;\n")
+#guard cOut apart ("        v1.constref<@p> = const.ref $s;\n        v2.constref<i64> = const.proj v1 0.i1;\n        v3.i64 = const.load v2;\n        v4.i256 = zext v3 i256;\n" ++ ret1 "v4") == "return [7]"
+#guard cOut apart ("        v1.constref<@p> = const.ref $s;\n        v2.constref<i256> = const.proj v1 1.i8;\n        v3.i256 = const.load v2;\n" ++ ret1 "v3") == "return [8]"
+/-- The module `cMod body` with `f` applied to every instruction. -/
+def cObjWith (f : HInst → HInst) (body : String) : Object :=
+  let m := (Parse.parseModule (cMod body)).toOption.getD default
+  let m := { m with funcs := m.funcs.map fun fn => { fn with blocks := fn.blocks.map fun b =>
+    { b with body := b.body.map fun s => { s with inst := f s.inst } } } }
+  let s : HSection := ⟨m, "main", [(".", 0, 0)]⟩
+  ⟨s, s⟩
+def noIdx : HInst → HInst
+  | .constProj ty b _ => .constProj ty b []
+  | i => i
+#guard isStuck (outcomeOf true apart (cObjWith noIdx "        v1.constref<@p> = const.ref $s;\n        v2.constref<@p> = const.proj v1 1.i256;\n        evm_stop;\n"))
+#guard outcomeOf true apart (cObjWith id "        v1.constref<@p> = const.ref $s;\n        v2.constref<i256> = const.proj v1 1.i256;\n        evm_stop;\n") == "return []"
+-- Constant data is an integer, an array or a struct of constant data, and only `const.ref` of a type of
+-- constant data is a reference: a zero-length array of pointers, of `unit`, of `constref`, of an
+-- undeclared struct is none, as in Sonatina's verifier (review 92 H3).
+def cZMod (body : String) : String :=
+  modText [tgt, "type @p = {i64, i256};",
+    "global private const [*i8; 0] $z0 = [];", "global private const [unit; 0] $z1 = [];",
+    "global private const [constref<i256>; 0] $z2 = [];", "global private const [@missing; 0] $z3 = [];",
+    "global private const [i64; 0] $z4 = [];", "global private const [@p; 0] $z5 = [];",
+    "global private const [[objref<i8>; 0]; 2] $z6 = [[], []];"]
+    [prog body]
+def cZOut (body : String) : String := outcomeOf true apart (hobj (cZMod body))
+#guard (errOf (Parse.parseModule (cZMod "        evm_stop;\n"))).isNone
+#guard cZOut "        v1.constref<[i64; 0]> = const.ref $z4;\n        v2.[i64; 0] = const.load v1;\n        evm_stop;\n" == "return []"
+#guard cZOut "        v1.constref<[@p; 0]> = const.ref $z5;\n        v2.[@p; 0] = const.load v1;\n        evm_stop;\n" == "return []"
+#guard isStuck (cZOut "        v1.constref<[*i8; 0]> = const.ref $z0;\n        evm_stop;\n")
+#guard isStuck (cZOut "        v1.constref<[unit; 0]> = const.ref $z1;\n        evm_stop;\n")
+#guard isStuck (cZOut "        v1.constref<[constref<i256>; 0]> = const.ref $z2;\n        evm_stop;\n")
+#guard isStuck (cZOut "        v1.constref<[@missing; 0]> = const.ref $z3;\n        evm_stop;\n")
+#guard isStuck (cZOut "        v1.constref<[[objref<i8>; 0]; 2]> = const.ref $z6;\n        evm_stop;\n")
+-- `Ty.constData` is `Ty.encodable` (`Global.lean`) but for `i1`, which the data section has no encoding of.
+def cStructs : List (String × List Ty) := [("p", [.int 64, .int 256]), ("q", [.struct "p", .int 8]),
+  ("r", [.ptr (.int 8)]), ("i", [.int 1])]
+#guard [Ty.int 8, .int 256, .int 7, .array (.int 64) 3, .array (.int 64) 0, .array (.ptr (.int 8)) 0,
+    .array (.array (.int 8) 2) 3, .array .unit 0, .array (.struct "missing") 0, .struct "p",
+    .struct "q", .struct "r", .struct "missing", .array (.struct "q") 2, .ptr (.int 8), .unit,
+    .constRef (.int 8), .array (.constRef (.int 8)) 0, .objRef (.int 8)].all fun t =>
+  Ty.constData cStructs 64 t == Ty.encodable cStructs 64 t
+#guard Ty.constData cStructs 64 (.int 1) && !Ty.encodable cStructs 64 (.int 1)
+#guard Ty.constData cStructs 64 (.struct "i") && !Ty.encodable cStructs 64 (.struct "i")
+-- A `constref` has no storage in H, so nothing allocates one or a type that holds one (review 92 H5):
+-- `alloca`, `obj.alloc` and `agg.make` at such a type are stuck.
+def cHMod (body : String) : String :=
+  modText [tgt, "type @h = {constref<i256>};", "global private const i256 $g = 42;"] [prog body]
+def cHOut (body : String) : String := outcomeOf true apart (hobj (cHMod body))
+#guard isStuck (cHOut "        v1.*@h = alloca @h;\n        evm_stop;\n")
+#guard isStuck (cHOut "        v1.objref<@h> = obj.alloc @h;\n        evm_stop;\n")
+#guard isStuck (cHOut "        v1.*constref<i256> = alloca constref<i256>;\n        evm_stop;\n")
+#guard isStuck (cHOut "        v1.constref<i256> = const.ref $g;\n        v2.@h = agg.make @h v1;\n        evm_stop;\n")
 
 
 /-! ### Enum values in objects (E3b): `obj.store` and `obj.load` at types that hold an enum

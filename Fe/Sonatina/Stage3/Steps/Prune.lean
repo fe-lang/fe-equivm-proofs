@@ -57,7 +57,7 @@ def checkUpdate (h : H.Object) (d : Dropped) : Bool :=
     section's, by name. -/
 theorem addFuncs_refines (S' : HSection) (fs : List HFunc) : H.SecRefines (addFuncs S' fs) S' := by
   refine secRefinesH_of_funcSim (R := fun I => Rel.eq (HLang (addFuncs S' fs).ctx I))
-    (fun _ _ => ()) (fun _ _ => rfl) (fun _ out out₀ hh => ?_) rfl rfl rfl fun g f' hg => ?_
+    (fun _ _ => ()) (fun _ _ => rfl) (fun _ out out₀ hh => ?_) rfl rfl rfl rfl fun g f' hg => ?_
   · obtain rfl : out = out₀ := hh
     exact OutRefines.refl out
   refine ⟨f', ?_, fun I => FuncSim.refl (Rel.eq_fund _) f' _⟩

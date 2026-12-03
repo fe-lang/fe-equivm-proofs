@@ -1391,6 +1391,7 @@ theorem stepInst_gep_shape (c : H.Ctx) (I : ExecutionEnv) (e : HEnv) (st : H.Sta
             exact ⟨[.int 256 ((n + off) % 2 ^ 256)], st, .int bits n,
               by simp [H.stepInst, hb, hi, hs, hg], rfl⟩
           | agg vs => simp [H.Val.isScalar] at hs
+          | cref _ g p => simp [H.Val.isScalar] at hs
       · right
         simp [H.stepInst, hb, hi, hs]
 

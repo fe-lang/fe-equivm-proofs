@@ -162,6 +162,7 @@ theorem range_is_ptr {st : H.State} {x : H.Val} {len : Nat} {r : H.Range} (hl : 
   | ptr b o => exact ⟨b, o, rfl⟩
   | int _ _ => simp [H.State.range, hl] at h
   | agg _ => simp [H.State.range, hl] at h
+  | cref _ _ _ => simp [H.State.range, hl] at h
 
 
 

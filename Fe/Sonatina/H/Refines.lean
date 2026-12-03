@@ -245,4 +245,96 @@ theorem ObjRefines.deploy_excuse {h h' : Object} (r : ObjRefines h h') {args : B
   · exact key (.inl rfl) hx
   · exact key (.inr rfl) hx
 
+/-! ## Refinement from code that satisfies a condition
+
+The `const_data` step (S3) replaces a `const.load` by a read of the running code, which it knows only
+where the code holds the globals' data (`GlobalsRead`).  So its refinement holds for the runs whose
+running code satisfies a condition `P` on `ExecutionEnv.code`: `SecRefinesOn P`, `ObjRefinesOn Pr Pi`
+(`Pr` of the runtime's code, `Pi` of the constructor's).  `SecRefines` and `ObjRefines` are the
+unconditional ones (`SecRefines.toOn`, `ObjRefines.toOn`); the bytes' theorem transfers along the
+conditional ones where the code is the bytes' own (`RefinesOnH.of_refinesOn`,
+`RefinesDeployH.of_refinesOn`). -/
+
+/-- Every halting run of `S'`'s entry from the initial state of a world, in a call whose code
+    satisfies `P`, is matched by a run of `S`'s entry from the same state whose outcome refines it. -/
+def SecRefinesOn (P : ByteArray → Prop) (S S' : HSection) : Prop :=
+  ∀ I w out, P I.code → ExecFunc S' I S'.entry [] (State.init w) (.halt out) →
+    ∃ out₀, ExecFunc S I S.entry [] (State.init w) (.halt out₀) ∧ OutRefines out₀ out
+
+theorem SecRefines.toOn {P : ByteArray → Prop} {S S' : HSection} (r : SecRefines S S') :
+    SecRefinesOn P S S' :=
+  fun I w out _ h => r I w out h
+
+theorem SecRefinesOn.trans {P : ByteArray → Prop} {S₁ S₂ S₃ : HSection}
+    (r₁ : SecRefinesOn P S₁ S₂) (r₂ : SecRefinesOn P S₂ S₃) : SecRefinesOn P S₁ S₃ := by
+  intro I w out hP h
+  obtain ⟨o₂, h₂, e₂⟩ := r₂ I w out hP h
+  obtain ⟨o₁, h₁, e₁⟩ := r₁ I w o₂ hP h₂
+  exact ⟨o₁, h₁, e₁.trans e₂⟩
+
+/-- `ObjRefines` for the calls whose code satisfies `Pr` (the runtime's) and `Pi` (the
+    constructor's, the creation code followed by the arguments). -/
+def ObjRefinesOn (Pr Pi : ByteArray → Prop) (h h' : Object) : Prop :=
+  SecRefinesOn Pr h.runtime h'.runtime ∧
+    ∀ args I w out, Pi I.code → h'.Deploy args I w out →
+      ∃ out₀, h.Deploy args I w out₀ ∧ OutRefines out₀ out
+
+theorem ObjRefines.toOn {Pr Pi : ByteArray → Prop} {h h' : Object} (r : ObjRefines h h') :
+    ObjRefinesOn Pr Pi h h' :=
+  ⟨fun _ _ _ _ hr => r.runtime hr, fun _ _ _ _ _ hd => r.deploy hd⟩
+
+theorem ObjRefinesOn.trans {Pr Pi : ByteArray → Prop} {h₁ h₂ h₃ : Object}
+    (r₁ : ObjRefinesOn Pr Pi h₁ h₂) (r₂ : ObjRefinesOn Pr Pi h₂ h₃) :
+    ObjRefinesOn Pr Pi h₁ h₃ := by
+  refine ⟨r₁.1.trans r₂.1, fun args I w out hP hd => ?_⟩
+  obtain ⟨o₂, h₂, e₂⟩ := r₂.2 args I w out hP hd
+  obtain ⟨o₁, h₁, e₁⟩ := r₁.2 args I w o₂ hP h₂
+  exact ⟨o₁, h₁, e₁.trans e₂⟩
+
+/-- The bytes refine `h'` on calls of `code` (§7.4), and `h` refines `h'` on those calls: the bytes
+    refine `h`.  A call of `RefinesOnH` has no immutable tail, so its code is `code`. -/
+theorem RefinesOnH.of_refinesOn {p : Profile} {code : ByteArray} {h h' : Object}
+    {admits : ExecutionEnv → Prop} {Pi : ByteArray → Prop}
+    (hb : RefinesOnH p code h' admits) (r : ObjRefinesOn (· = code) Pi h h') :
+    RefinesOnH p code h admits := by
+  intro σ σ₀ g A I tail hc ht ho ha
+  have hcode : I.code = code := by
+    obtain rfl : tail = ByteArray.empty := ByteArray.ext (Array.eq_empty_of_size_eq_zero ht)
+    rw [hc, ByteArray.append_empty]
+  rcases hb σ σ₀ g A I tail hc ht ho ha with hx | ⟨feed, hreal, out, hout, hcase⟩
+  · exact .inl hx
+  · obtain ⟨out₀, h₀, e⟩ := r.1 I _ out hcode hout
+    exact .inr ⟨feed, hreal, out₀, h₀, e.agrees hcase⟩
+
+/-- The creation bytes refine `h'` on deployments (§7.4), and `h` refines `h'` on the calls whose code
+    is the creation code followed by arguments `validArgs` holds of: the bytes refine `h`. -/
+theorem RefinesDeployH.of_refinesOn {p : Profile} {creation : ByteArray} {h h' : Object}
+    {validArgs : ByteArray → Prop} {admits : ExecutionEnv → Prop} {Pr : ByteArray → Prop}
+    (hb : RefinesDeployH p creation h' validArgs admits)
+    (r : ObjRefinesOn Pr (fun c => ∃ args, validArgs args ∧ c = creation ++ args) h h') :
+    RefinesDeployH p creation h validArgs admits := by
+  intro σ σ₀ g A I args hv hc ho hp ha
+  rcases hb σ σ₀ g A I args hv hc ho hp ha with hx | ⟨feed, hreal, out, hout, hcase⟩
+  · exact .inl hx
+  · obtain ⟨out₀, h₀, e⟩ := r.2 args I _ out ⟨args, hv, hc⟩ hout
+    exact .inr ⟨feed, hreal, out₀, h₀, e.agrees hcase⟩
+
+/-- The excuse of `ObjRefines.deploy_excuse` along a conditional step: where `h'`'s constructor has a
+    `ub` or `exhausted` run in a call whose code satisfies `Pi`, so has `h`'s. -/
+theorem ObjRefinesOn.deploy_excuse {Pr Pi : ByteArray → Prop} {h h' : Object}
+    (r : ObjRefinesOn Pr Pi h h') {args : ByteArray} {I : ExecutionEnv} {w : World}
+    (hP : Pi I.code) (hx : h'.Deploy args I w .ub ∨ h'.Deploy args I w .exhausted) :
+    h.Deploy args I w .ub ∨ h.Deploy args I w .exhausted := by
+  have key : ∀ {o : Outcome}, (o = .ub ∨ o = .exhausted) → h'.Deploy args I w o →
+      h.Deploy args I w .ub ∨ h.Deploy args I w .exhausted := by
+    intro o ho hd
+    obtain ⟨o₀, h₀, e⟩ := r.2 args I w o hP hd
+    rcases e with rfl | rfl | ⟨r₀, r', rfl, rfl, -⟩
+    · exact .inl h₀
+    · exact .inr h₀
+    · rcases ho with ho | ho <;> cases ho
+  rcases hx with hx | hx
+  · exact key (.inl rfl) hx
+  · exact key (.inr rfl) hx
+
 end Fe.Sonatina.H

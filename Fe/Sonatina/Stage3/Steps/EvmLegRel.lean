@@ -44,6 +44,7 @@ theorem norm_eq_of_plain {structs : List (String × List Ty)} {v : H.Val} {τ : 
     obtain ⟨hn, -⟩ := hp
     cases τ <;> simp_all [H.Val.fitsIn, norm, wbits, narrowTy, narrow]
   | ptr b o => rfl
+  | cref _ _ _ => rfl
   | agg fs =>
     obtain ⟨-, hs⟩ := hp
     have hv : Ty.value τ = false := by

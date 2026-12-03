@@ -79,8 +79,8 @@ def check (h h' : H.Object) : Bool :=
 
 theorem secCheck_sound {S S' : HSection} (h : secCheck S S' = true) : StepRefines S S' := by
   simp only [secCheck, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨hentry, hsym⟩, hstr⟩, -⟩, -⟩, hf⟩ := h
-  refine Cfg.edgeSplitH_stepRefines hentry hsym hstr fun g f' hg => ?_
+  obtain ⟨⟨⟨⟨⟨hentry, hsym⟩, hstr⟩, -⟩, hglob⟩, hf⟩ := h
+  refine Cfg.edgeSplitH_stepRefines hentry hsym hstr hglob fun g f' hg => ?_
   have hname : f'.name = g := by simpa using List.find?_some hg
   have hc := hf f' (List.mem_of_find?_eq_some hg)
   subst hname
@@ -151,7 +151,7 @@ def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=
 
 theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc}
     (h : secCheckUpdate S' pre = true) : StepRefines (S'.update pre) S' := by
-  refine Cfg.edgeSplitH_stepRefines rfl rfl rfl fun g f' hg => ?_
+  refine Cfg.edgeSplitH_stepRefines rfl rfl rfl rfl fun g f' hg => ?_
   have hname : f'.name = g := by simpa using List.find?_some hg
   have hup : (S'.update pre).module.func? g = some ((pre.find? (·.name == g)).getD f') := by
     simp only [HSection.update, HModule.update_func?, hg, Option.map_some, hname]

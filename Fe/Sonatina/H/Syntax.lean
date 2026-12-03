@@ -30,6 +30,13 @@ instructions of this dialect it has no constructor for.
   `State.loadTy` treat the two alike); `obj.proj`, `obj.index`, `obj.load` and `obj.store` carry the pointee type of their
   object operand, which the reader fills in from the function's declarations first
   (`H/Parse.lean`).  `wfH` rejects the instructions.
+- `const.ref`, `const.proj`, `const.index` and `const.load` (`HInst.constRef` … `HInst.constLoad`):
+  the constant references of the IR before `const_data` (S3).  A `constref<T>` is a `Val.cref`: a
+  global and a path into its initializer, with no address; `const.load` reads the initializer
+  (`H/Inst.lean`: `evalConstPath`, `ginitToVal`), so no memory or code is read until `const_data`
+  turns them into code reads.  `const.proj`, `const.index` and `const.load` carry the pointee type
+  of their operand, which the reader fills in from the function's declarations first
+  (`H/Parse.lean`).  `wfH` rejects the instructions.
 - `evm_return_code off len`, a terminal (E5, §3.6).
 - `evm_revert_word sel word`, a terminal (decision 9.2, §3.6): the panic and error payload as
   operands.
@@ -136,6 +143,19 @@ inductive HInst where
       because a pass may hoist it) has no storage: `ub`.  Sonatina gives the instruction a write
       effect, so no pass hoists or speculates it above the bounds check that guards the index. -/
   | objMaterializeStack (ty : Ty) (obj : Operand)
+  /-- `const.ref $g` declared at `constref<ty>`, with `$g` a global of the module of type `ty`
+      (the reader fills `ty` in from the declared result type). -/
+  | constRef (ty : Ty) (global : String)
+  /-- `const.proj base i₁ … iₙ` with `base : constref<baseTy>`: the reference to the field the
+      immediate indices name, through structs (the reader fills `baseTy` in). -/
+  | constProj (baseTy : Ty) (base : Operand) (idxs : List Operand)
+  /-- `const.index base i` with `base : constref<baseTy>`, `baseTy` an array type: the reference
+      to element `i`.  An index not below the array's length is not a fault here, only at the
+      `const.load` that reaches it (Sonatina's `dfg.rs`, `may_fault`). -/
+  | constIndex (baseTy : Ty) (base idx : Operand)
+  /-- `const.load p` with `p : constref<ty>`: the value of type `ty` the global's initializer has
+      at the reference. -/
+  | constLoad (ty : Ty) (ref : Operand)
   deriving Repr, BEq, Inhabited
 
 /-- A terminator of the dialect. -/

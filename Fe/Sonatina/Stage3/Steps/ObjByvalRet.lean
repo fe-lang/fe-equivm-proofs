@@ -119,6 +119,7 @@ theorem load_inv {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st st₁ : H.State
       rw [hx] at hi
       cases x with
       | agg fs => simp [H.Val.isScalar] at hi
+      | cref t g p => simp [H.Val.isScalar] at hi
       | int bits v =>
         simp only [H.Val.isScalar, if_true] at hi
         split at hi

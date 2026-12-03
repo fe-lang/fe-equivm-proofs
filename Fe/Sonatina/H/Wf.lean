@@ -114,6 +114,10 @@ def HInst.skel : HInst → Inst
   | .objStore ty o v => .mstore o v ty
   | .objStoreV ty o v => .mstore o v ty
   | .objMaterializeStack _ o => .blackBox o
+  | .constRef _ g => .symAddr g
+  | .constProj _ b idxs => .keccakWords (b :: idxs)
+  | .constIndex _ b i => .keccakWords [b, i]
+  | .constLoad _ r => .blackBox r
 
 /-- A terminator as one of the machine IR's syntax with the same successors and operands. -/
 def HTerm.skel : HTerm → Term
@@ -203,6 +207,7 @@ def resultWidths (M : HModule) (syms : List (String × Nat × Nat)) (tyOf : Oper
   | .bswap .. => .error "bswap"
   | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objStoreV ..
   | .objMaterializeStack .. => .error "object"
+  | .constRef .. | .constProj .. | .constIndex .. | .constLoad .. => .error "const"
 
 /-- §3.7's rejections of an instruction H defines: `select` until #625. -/
 def HInst.excluded : HInst → Option String

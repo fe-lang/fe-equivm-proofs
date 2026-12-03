@@ -15,8 +15,8 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cf
 /-- An accepted pair of sections is a refinement. -/
 theorem secRefines_of_whySec {S S' : HSection} (h : whySec S S' = none) :
     H.SecRefines S S' := by
-  obtain ⟨hent, hsym, hstr, hlow, hnames, hnd, hentryP, hpairs⟩ := whySec_spec h
-  have hctx : S'.ctx = S.ctx := by unfold HSection.ctx; rw [hsym, hstr]
+  obtain ⟨hent, hsym, hstr, hglob, hlow, hnames, hnd, hentryP, hpairs⟩ := whySec_spec h
+  have hctx : S'.ctx = S.ctx := by unfold HSection.ctx; rw [hsym, hstr, hglob]
   refine secRefinesH_of_conv (c' := S.ctx) (c := S.ctx) hctx rfl (R := fun I => objR S.ctx I)
     (fun I => objK S S.ctx I) (fun _ _ => ()) (fun I w => ?_) (fun I out out₀ hh => ?_) hent
     fun g f' hg => ?_

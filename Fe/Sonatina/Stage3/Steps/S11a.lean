@@ -921,9 +921,9 @@ theorem func?_aligned {P : HFunc → HFunc → Prop} :
 
 theorem secCheck_sound {S S' : HSection} (h : secCheck S S' = true) : H.SecRefines S S' := by
   simp only [secCheck, Bool.and_eq_true, beq_iff_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨hentry, hsym⟩, hstr⟩, -⟩, -⟩, hnames⟩, hall⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨hentry, hsym⟩, hstr⟩, -⟩, hglob⟩, hnames⟩, hall⟩ := h
   refine secRefinesH_of_funcSim (R := fun I => Rel.injSub S.ctx I) (fun _ _ => Inj.empty)
-    (fun _ w => StRel.init w) (fun I _ _ hh => Rel.injSub_halt S.ctx I hh) hentry hsym hstr
+    (fun _ w => StRel.init w) (fun I _ _ hh => Rel.injSub_halt S.ctx I hh) hentry hsym hstr hglob
     fun g f' hg => ?_
   obtain ⟨f, hf, hor⟩ := func?_aligned (P := fun f f' => f' = f ∨ checkFunc f f' = true) hnames
     (fun p hp => by
@@ -988,7 +988,7 @@ theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc}
     (h : secCheckUpdate S' pre = true) : H.SecRefines (S'.update pre) S' := by
   refine secRefinesH_of_funcSim (R := fun I => Rel.injSub (S'.update pre).ctx I)
     (fun _ _ => Inj.empty) (fun _ w => StRel.init w)
-    (fun I _ _ hh => Rel.injSub_halt (S'.update pre).ctx I hh) rfl rfl rfl fun g f' hg => ?_
+    (fun I _ _ hh => Rel.injSub_halt (S'.update pre).ctx I hh) rfl rfl rfl rfl fun g f' hg => ?_
   have hname : f'.name = g := by
     have := List.find?_some hg
     simpa using this

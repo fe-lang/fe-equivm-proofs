@@ -30,7 +30,7 @@ theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc}
     (h : secCheckUpdate S' pre = true) : H.SecRefines (S'.update pre) S' := by
   refine secRefinesH_of_funcSim (R := fun I => Rel.injSub (S'.update pre).ctx I)
     (fun _ _ => Inj.empty) (fun _ w => StRel.init w)
-    (fun I _ _ hh => Rel.injSub_halt (S'.update pre).ctx I hh) rfl rfl rfl fun g f' hg => ?_
+    (fun I _ _ hh => Rel.injSub_halt (S'.update pre).ctx I hh) rfl rfl rfl rfl fun g f' hg => ?_
   have hname : f'.name = g := by
     have := List.find?_some hg
     simpa using this
