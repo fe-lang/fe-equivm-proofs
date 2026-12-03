@@ -477,8 +477,11 @@ theorem refinesDeployH_spilled {s : Sidecar} {h : H.Object} (hc : Check.checkSpi
         obtain ⟨out, hout, hmat⟩ := hi I σ A feed args r hv hI ho hperm ha hrun
         exact .inr ⟨feed, hr, out, hout, hmat.agrees hag'⟩
 
-/-- **The top theorem**: `slice1_sound` with `Check.checkSpills`, no other new hypothesis. -/
-theorem slice1_sound_spills {s : Sidecar} {h : H.Object}
+/-- **Slice 1 (PLAN §0)**: when the machine records validate, the byte checker accepts the
+    sidecar (`Check.checkSpills`, which a sidecar without memory spills passes as `Check.check`
+    does) and S14 with the spill link accepts both sections against the handover object, the
+    bytes refine the handover object on every call and deployment. -/
+theorem slice1_sound {s : Sidecar} {h : H.Object}
     {rr ri : Record} (hv : s.validate = true) (hc : Check.checkSpills s = true)
     (hp : s.placeCheck h rr ri = true) :
     RefinesOnH .P1 (s.code "runtime") h CalldataFits ∧

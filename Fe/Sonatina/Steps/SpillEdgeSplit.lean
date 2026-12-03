@@ -51,7 +51,7 @@ theorem edgeSplit_facts (hc : checkEdgeSplit mSyn mPre f f' = true) :
 
 /-- `edge_split` is a simulation on `ExecSp`. -/
 theorem es_sim_sp (hwf : f.wf sig syms = true) (hc : checkEdgeSplit mSyn mPre f f' = true)
-    {E : SpEnv} {Cl' Cl : CallRel} (hcall : CallLift Cl' Cl) (hname : f'.name = f.name) :
+    {E : SpEnv} {Cl' Cl : SpCallRel} (hcall : CallLift Cl' Cl) (hname : f'.name = f.name) :
     SimSp E Cl' Cl f' f (ESQ f (ESCtx.of mSyn f f')) := by
   obtain ⟨hparams, hentry, hvalid, hssa, hblocks⟩ := edgeSplit_facts hc
   rintro ⟨env', prev', b'⟩ ⟨env, prev, b⟩ ⟨hee, hinv, hpos⟩ inh w' w hw r'

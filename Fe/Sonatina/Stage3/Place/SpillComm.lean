@@ -132,7 +132,7 @@ theorem runBodyO_lowRO (o : Oracle) (c : Ctx) (I : ExecutionEnv) :
 
 /-- A derivation over `LowRO` statements and then more is a havoc, the statements' run from
     the world it ends in, and a derivation over the rest from there. -/
-theorem ExecSpBody.low_prefix {E : SpEnv} {Cl : CallRel} (o : Oracle) {f : String}
+theorem ExecSpBody.low_prefix {E : SpEnv} {Cl : SpCallRel} (o : Oracle) {f : String}
     {inh : List Nat} (hR : ∀ r ∈ E.Res f, 0x60 ≤ r.1) :
     ∀ (ks os : List Stmt) (env : Env) (w : World) (out : Except (Exit World) (Env × World)),
       (∀ s ∈ ks, LowRO s) → ExecSpBody E Cl f inh env (ks ++ os) w out →
@@ -215,7 +215,7 @@ def TemplShape (c : Ctx) (I : ExecutionEnv) (pre : List Stmt) : Prop :=
     and the statements after it: a havoc, the template's run at the world it ends in, and a
     havoc and the derivation over the rest; or the run ends in an exit; or a statement changes the
     reserve. -/
-theorem ExecSpBody.sandwich {E : SpEnv} {Cl : CallRel} (o : Oracle) {f : String} {inh : List Nat}
+theorem ExecSpBody.sandwich {E : SpEnv} {Cl : SpCallRel} (o : Oracle) {f : String} {inh : List Nat}
     (hR : ∀ r ∈ E.Res f, 0x60 ≤ r.1) {pre rest : List Stmt} {env : Env} {w : World}
     {out : Except (Exit World) (Env × World)} (hsh : TemplShape E.c E.I pre)
     (D : ExecSpBody E Cl f inh env (pre ++ rest) w out) :
@@ -394,7 +394,7 @@ theorem runBodyO_low_comm (o : Oracle) (c : Ctx) (I : ExecutionEnv) {Rs : List (
     exact ha₂
 
 /-- The run of such statements from a world is the derivation's, with a havoc after. -/
-theorem ExecSpBody.low_run {E : SpEnv} {Cl : CallRel} (o : Oracle) {f : String} {inh : List Nat}
+theorem ExecSpBody.low_run {E : SpEnv} {Cl : SpCallRel} (o : Oracle) {f : String} {inh : List Nat}
     (hR : ∀ r ∈ E.Res f, 0x60 ≤ r.1) (hinh : ∀ x ∈ inh, 0x60 ≤ x) :
     ∀ (ks : List Stmt) (env : Env) (w : World) (env₂ : Env) (w₂ : World),
       (∀ s ∈ ks, LowStmt s) → ExecSpBody E Cl f inh env ks w (.ok (env₂, w₂)) →

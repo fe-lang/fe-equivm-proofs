@@ -59,7 +59,7 @@ theorem runBodyO_wkeep (o : Oracle) (c : Ctx) (I : ExecutionEnv) :
 /-- The statements `pre` of a block, in the shape `sandwich` takes, then the rest: the block's
     statements from `pre` on are a run of the rest from the world the havocs of `pre` end in, or the
     run ends in an exit, or a statement of `pre` changes the reserve. -/
-theorem btail_sandwich {E : SpEnv} {Cl : CallRel} {f : Func} {inh : List Nat} (o : Oracle)
+theorem btail_sandwich {E : SpEnv} {Cl : SpCallRel} {f : Func} {inh : List Nat} (o : Oracle)
     (hR : ∀ r ∈ E.Res f.name, 0x60 ≤ r.1) {mb : Nat} {mblk : Block} {pre rest : List Stmt}
     {env : Env} {w : World} {out : Except (Exit World) (List Val × World)} {n : Nat}
     (hsh : TemplShape E.c E.I pre) (hT : BTail E Cl f inh mb mblk (pre ++ rest) env w out n) :
@@ -86,7 +86,7 @@ theorem btail_sandwich {E : SpEnv} {Cl : CallRel} {f : Func} {inh : List Nat} (o
 
 /-- `btail_sandwich` for a template whose statements keep the memory: no statement changes the
     reserve. -/
-theorem btail_sandwichK {E : SpEnv} {Cl : CallRel} {f : Func} {inh : List Nat} (o : Oracle)
+theorem btail_sandwichK {E : SpEnv} {Cl : SpCallRel} {f : Func} {inh : List Nat} (o : Oracle)
     (hR : ∀ r ∈ E.Res f.name, 0x60 ≤ r.1) {mb : Nat} {mblk : Block} {pre rest : List Stmt}
     {env : Env} {w : World} {out : Except (Exit World) (List Val × World)} {n : Nat}
     (hsh : KeepShape E.c E.I pre) (hnc : ∀ s ∈ pre, ∀ g args, s.inst ≠ .call g args)
@@ -277,7 +277,7 @@ theorem diaRun_arm_error {cM : Ctx} {O : Oracle} {mf : Func} {mb : Nat} {ms : Li
   simp only [bind_assoc]
   exact exec_bind_error harm
 
-theorem BTail.mono {E : SpEnv} {Cl : CallRel} {f : Func} {inh : List Nat} {mb : Nat} {mblk : Block}
+theorem BTail.mono {E : SpEnv} {Cl : SpCallRel} {f : Func} {inh : List Nat} {mb : Nat} {mblk : Block}
     {ms : List Stmt} {env : Env} {w : World} {out : Except (Exit World) (List Val × World)}
     {n n' : Nat} (h : BTail E Cl f inh mb mblk ms env w out n) (hn : n ≤ n') :
     BTail E Cl f inh mb mblk ms env w out n' := by
@@ -292,7 +292,7 @@ theorem BTail.mono {E : SpEnv} {Cl : CallRel} {f : Func} {inh : List Nat} {mb : 
 /-- The first part of a diamond: the first block's statements, the branch, and the arm (if the
     branch takes one) end in the join's block, entered from the world they start in; the join's body
     from there is still to be run. -/
-theorem dia_front {E : SpEnv} {Cl : CallRel} {mf : Func} {inh : List Nat} (o : Oracle)
+theorem dia_front {E : SpEnv} {Cl : SpCallRel} {mf : Func} {inh : List Nat} (o : Oracle)
     (hR : ∀ r ∈ E.Res mf.name, 0x60 ≤ r.1)
     {mb : Nat} {mblk : Block} {ms : List Stmt} {cv : Operand} {t₁ t₂ jn : Nat} {jb : Block}
     {pre₂ ms' : List Stmt} {env : Env} {w : World} {out : Except (Exit World) (List Val × World)}
@@ -408,7 +408,7 @@ theorem dia_front {E : SpEnv} {Cl : CallRel} {mf : Func} {inh : List Nat} (o : O
 /-- A diamond's template: the havocs inside it move to its ends.  Its machine run (`diaRun`), at
     a world a havoc from the first block's, ends in the statement's result and the join's rest,
     after a havoc; or ends in an exit, or a statement of it changes the reserve. -/
-theorem dia_sp {E : SpEnv} {Cl : CallRel} {mf : Func} {inh : List Nat} (o : Oracle)
+theorem dia_sp {E : SpEnv} {Cl : SpCallRel} {mf : Func} {inh : List Nat} (o : Oracle)
     (hR : ∀ r ∈ E.Res mf.name, 0x60 ≤ r.1)
     {mb : Nat} {mblk : Block} {ms : List Stmt} {cv : Operand} {t₁ t₂ jn : Nat} {jb : Block}
     {pre₂ ms' : List Stmt} {env : Env} {w : World} {out : Except (Exit World) (List Val × World)}
@@ -461,7 +461,7 @@ theorem dia_sp {E : SpEnv} {Cl : CallRel} {mf : Func} {inh : List Nat} (o : Orac
 /-! ## A call, and statements below `0x60` -/
 
 /-- A derivation whose first statement is a call: after a havoc, the callee's run, and the rest. -/
-theorem btail_call {E : SpEnv} {Cl : CallRel} {f : Func} {inh : List Nat} {mb : Nat}
+theorem btail_call {E : SpEnv} {Cl : SpCallRel} {f : Func} {inh : List Nat} {mb : Nat}
     {mblk : Block} {s : Stmt} {ms' : List Stmt} {g : String} {args : List Operand} {env : Env}
     {w : World} {out : Except (Exit World) (List Val × World)} {n : Nat}
     (hi : s.inst = .call g args) (hT : BTail E Cl f inh mb mblk (s :: ms') env w out n) :
@@ -491,7 +491,7 @@ theorem btail_call {E : SpEnv} {Cl : CallRel} {f : Func} {inh : List Nat} {mb : 
     · cases he'
 
 /-- Statements below `0x60` do not end in an exit. -/
-theorem ExecSpBody.low_noErr {E : SpEnv} {Cl : CallRel} {f : String} {inh : List Nat}
+theorem ExecSpBody.low_noErr {E : SpEnv} {Cl : SpCallRel} {f : String} {inh : List Nat}
     (hR : ∀ r ∈ E.Res f, 0x60 ≤ r.1) (hinh : ∀ x ∈ inh, 0x60 ≤ x) :
     ∀ (ks : List Stmt) (env : Env) (w : World) (e : Exit World), (∀ s ∈ ks, LowStmt s) →
       ExecSpBody E Cl f inh env ks w (.error e) → False

@@ -1,4 +1,4 @@
-import Fe.Sonatina.Stage3.Place.Sidecar
+import Fe.Sonatina.Stage3.Place.SpillJoin
 import Fe.Sonatina.Stage3.Place.FixQ
 
 /-!
@@ -446,7 +446,7 @@ theorem deploy_runtime {s : Sidecar} {h : H.Object} {rr ri : Record}
     section is `ub` or `exhausted` or ends as the bytes do, and returns or stops, if it does, with
     the runtime bytes. -/
 theorem slice1_deploy_runtime {s : Sidecar} {h : H.Object} {rr ri : Record}
-    (hv : s.validate = true) (hc : Fe.Sonatina.Check.check s = true)
+    (hv : s.validate = true) (hc : Fe.Sonatina.Check.checkSpills s = true)
     (hp : s.placeCheck h rr ri = true) (hd : s.deployCheck h = true) :
     RefinesOnH .P1 (s.code "runtime") h CalldataFits ∧
       ∀ σ σ₀ g A I args, I.code = s.code "init" ++ args → OwnerExists σ I → I.perm = true →
@@ -465,7 +465,7 @@ theorem slice1_deploy_runtime {s : Sidecar} {h : H.Object} {rr ri : Record}
 /-- A deployment by the init bytes that succeeds returns the runtime bytes as the code, unless,
     under the call's real feed, H's init section has a run that is `ub` or `exhausted`. -/
 theorem slice1_deploy_code {s : Sidecar} {h : H.Object} {rr ri : Record}
-    (hv : s.validate = true) (hc : Fe.Sonatina.Check.check s = true)
+    (hv : s.validate = true) (hc : Fe.Sonatina.Check.checkSpills s = true)
     (hp : s.placeCheck h rr ri = true) (hd : s.deployCheck h = true)
     {σ σ₀ : AccountMap} {g : UInt256} {A : Substate} {I : ExecutionEnv} {args : ByteArray}
     (hI : I.code = s.code "init" ++ args) (ho : OwnerExists σ I) (hperm : I.perm = true)

@@ -43,7 +43,7 @@ theorem WETH9.validate_init : Steps.validate (WETH9.s.symbolsOf "init")
 theorem WETH9.validate : WETH9.s.validate = true := by
   rw [Sidecar.validate, WETH9.validate_runtime, WETH9.validate_init, Bool.and_self]
 
-theorem WETH9.check : Check.check WETH9.s = true := by decide +kernel
+theorem WETH9.check : Check.checkSpills WETH9.s = true := by decide +kernel
 
 theorem WETH9.place_runtime :
     placeSec WETH9.s.asLowered WETH9.h.runtime "runtime" WETH9.rr = true := by

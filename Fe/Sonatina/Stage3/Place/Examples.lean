@@ -46,7 +46,7 @@ theorem FeConstant.validate_init : Steps.validate (FeConstant.s.symbolsOf "init"
 theorem FeConstant.validate : FeConstant.s.validate = true := by
   rw [Sidecar.validate, FeConstant.validate_runtime, FeConstant.validate_init, Bool.and_self]
 
-theorem FeConstant.check : Check.check FeConstant.s = true := by decide +kernel
+theorem FeConstant.check : Check.checkSpills FeConstant.s = true := by decide +kernel
 
 theorem FeConstant.place_runtime :
     placeSec FeConstant.s.asLowered FeConstant.h.runtime "runtime" FeConstant.rr = true := by
@@ -109,7 +109,7 @@ theorem FeERC20.validate_init : Steps.validate (FeERC20.s.symbolsOf "init")
 theorem FeERC20.validate : FeERC20.s.validate = true := by
   rw [Sidecar.validate, FeERC20.validate_runtime, FeERC20.validate_init, Bool.and_self]
 
-theorem FeERC20.check : Check.check FeERC20.s = true := by decide +kernel
+theorem FeERC20.check : Check.checkSpills FeERC20.s = true := by decide +kernel
 
 theorem FeERC20.place_runtime :
     placeSec FeERC20.s.asLowered FeERC20.h.runtime "runtime" FeERC20.rr = true := by

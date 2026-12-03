@@ -64,7 +64,7 @@ theorem Kept.wrel_not {P : Nat → Prop} {w₁' w₂' w₁ w₂ : World} (h₁ :
 
 /-! ## Havocs at the ends of a derivation -/
 
-theorem ExecSpBody.havoc_end {E : SpEnv} {Cl : CallRel} {f : String} {inh : List Nat} {env : Env}
+theorem ExecSpBody.havoc_end {E : SpEnv} {Cl : SpCallRel} {f : String} {inh : List Nat} {env : Env}
     {ss : List Stmt} {w : World} {out : Except (Exit World) (Env × World)}
     (h : ExecSpBody E Cl f inh env ss w out) :
     ∀ env' w₁ w₂, out = .ok (env', w₁) → Havoc (E.Res f) inh w₁ w₂ →
@@ -95,7 +95,7 @@ theorem enter_world {env : Env} {prev : Option Nat} {b : Block} {I : ExecutionEn
     simp only [lift, Fe.M.exec_pure, h]
 
 /-- A derivation from a world is one from a world it may be havocked to. -/
-theorem ExecSpBlocks.havoc_front {E : SpEnv} {Cl : CallRel} {f : Func} {inh : List Nat}
+theorem ExecSpBlocks.havoc_front {E : SpEnv} {Cl : SpCallRel} {f : Func} {inh : List Nat}
     {env : Env} {prev : Option Nat} {id : Nat} {w w₁ : World}
     {out : Except (Exit World) (List Val × World)} (hv : Havoc (E.Res f.name) inh w w₁)
     (h : ExecSpBlocks E Cl f inh env prev id w₁ out) : ExecSpBlocks E Cl f inh env prev id w out :=
@@ -160,7 +160,7 @@ theorem bind_world {env : Env} {dsts : List (Nat × Ty)} {vals : List Val} {I : 
     exact ⟨rfl, fun _ => ⟨rfl, trivial⟩⟩
   · simp [stuck] at h
 
-theorem ExecSpBody.nil_inv' {E : SpEnv} {Cl : CallRel} {f : String} {inh : List Nat} {env : Env}
+theorem ExecSpBody.nil_inv' {E : SpEnv} {Cl : SpCallRel} {f : String} {inh : List Nat} {env : Env}
     {ss : List Stmt} {w : World} {out : Except (Exit World) (Env × World)}
     (D : ExecSpBody E Cl f inh env ss w out) :
     ss = [] → ∃ w1, Havoc (E.Res f) inh w w1 ∧ out = .ok (env, w1) :=
@@ -173,7 +173,7 @@ theorem ExecSpBody.nil_inv' {E : SpEnv} {Cl : CallRel} {f : String} {inh : List 
   | .call .. => fun hss => by cases hss
   | .callExit .. => fun hss => by cases hss
 
-theorem ExecSpBody.nil_inv {E : SpEnv} {Cl : CallRel} {f : String} {inh : List Nat} {env : Env}
+theorem ExecSpBody.nil_inv {E : SpEnv} {Cl : SpCallRel} {f : String} {inh : List Nat} {env : Env}
     {w : World} {out : Except (Exit World) (Env × World)}
     (D : ExecSpBody E Cl f inh env [] w out) :
     ∃ w1, Havoc (E.Res f) inh w w1 ∧ out = .ok (env, w1) :=
@@ -181,7 +181,7 @@ theorem ExecSpBody.nil_inv {E : SpEnv} {Cl : CallRel} {f : String} {inh : List N
 
 /-- The first statement of a derivation that is no call: after some havocs, it steps, exits, or
     clobbers. -/
-theorem ExecSpBody.cons_nc' {E : SpEnv} {Cl : CallRel} {f : String} {inh : List Nat} {env : Env}
+theorem ExecSpBody.cons_nc' {E : SpEnv} {Cl : SpCallRel} {f : String} {inh : List Nat} {env : Env}
     {ss0 : List Stmt} {w : World} {out : Except (Exit World) (Env × World)}
     (D : ExecSpBody E Cl f inh env ss0 w out) {s : Stmt} {ss : List Stmt}
     (hss : ss0 = s :: ss) (hnc : ∀ g args, s.inst ≠ .call g args) :
@@ -211,7 +211,7 @@ theorem ExecSpBody.cons_nc' {E : SpEnv} {Cl : CallRel} {f : String} {inh : List 
   | .call hi .. => by cases hss; exact absurd hi (hnc _ _)
   | .callExit hi .. => by cases hss; exact absurd hi (hnc _ _)
 
-theorem ExecSpBody.cons_nc {E : SpEnv} {Cl : CallRel} {f : String} {inh : List Nat} {env : Env}
+theorem ExecSpBody.cons_nc {E : SpEnv} {Cl : SpCallRel} {f : String} {inh : List Nat} {env : Env}
     {s : Stmt} {ss : List Stmt} {w : World} {out : Except (Exit World) (Env × World)}
     (D : ExecSpBody E Cl f inh env (s :: ss) w out) (hnc : ∀ g args, s.inst ≠ .call g args) :
     ∃ w1, Havoc (E.Res f) inh w w1 ∧
@@ -226,7 +226,7 @@ theorem ExecSpBody.cons_nc {E : SpEnv} {Cl : CallRel} {f : String} {inh : List N
   ExecSpBody.cons_nc' D rfl hnc
 
 /-- The first statement of a derivation that is a call: after some havocs, the callee runs. -/
-theorem ExecSpBody.cons_call' {E : SpEnv} {Cl : CallRel} {f : String} {inh : List Nat}
+theorem ExecSpBody.cons_call' {E : SpEnv} {Cl : SpCallRel} {f : String} {inh : List Nat}
     {env : Env} {ss0 : List Stmt} {w : World}
     {out : Except (Exit World) (Env × World)}
     (D : ExecSpBody E Cl f inh env ss0 w out) {s : Stmt} {ss : List Stmt} {g : String}
@@ -261,7 +261,7 @@ theorem ExecSpBody.cons_call' {E : SpEnv} {Cl : CallRel} {f : String} {inh : Lis
     cases hi'
     exact ⟨w, Havoc.refl _ _ _, Or.inr ⟨_, _, _, ha, hws, hdis, hg, rfl⟩⟩
 
-theorem ExecSpBody.cons_call {E : SpEnv} {Cl : CallRel} {f : String} {inh : List Nat}
+theorem ExecSpBody.cons_call {E : SpEnv} {Cl : SpCallRel} {f : String} {inh : List Nat}
     {env : Env} {s : Stmt} {ss : List Stmt} {w : World}
     {out : Except (Exit World) (Env × World)} {g : String} {args : List Operand}
     (D : ExecSpBody E Cl f inh env (s :: ss) w out) (hi : s.inst = .call g args) :
@@ -280,7 +280,7 @@ theorem ExecSpBody.cons_call {E : SpEnv} {Cl : CallRel} {f : String} {inh : List
 
 /-- Statements without calls, run alone, have a derivation: it ends as the run does, with the
     protected bytes and the reserve kept, or in the panic when a statement changes one. -/
-theorem ExecSpBody.of_exec {E : SpEnv} (Cl : CallRel) (o : Oracle) {f : String} {inh : List Nat} :
+theorem ExecSpBody.of_exec {E : SpEnv} (Cl : SpCallRel) (o : Oracle) {f : String} {inh : List Nat} :
     ∀ (is : List Stmt) (e : Env) (w : World) (e₂ : Env) (w₂ : World),
       (∀ s ∈ is, ∀ g args, s.inst ≠ .call g args) →
       (runBodyO o E.c e is).exec E.I w = some (.ok (e₂, w₂)) →
@@ -314,7 +314,7 @@ theorem ExecSpBody.of_exec {E : SpEnv} (Cl : CallRel) (o : Oracle) {f : String} 
     · exact ⟨_, .clobber hnc' hx hk, Or.inr rfl⟩
 
 /-- A derivation that ends in `ok` followed by one from there. -/
-theorem ExecSpBody.append_ok {E : SpEnv} {Cl : CallRel} {f : String} {inh : List Nat}
+theorem ExecSpBody.append_ok {E : SpEnv} {Cl : SpCallRel} {f : String} {inh : List Nat}
     {env : Env} {ss₁ : List Stmt} {w : World} {out₁ : Except (Exit World) (Env × World)}
     (D₁ : ExecSpBody E Cl f inh env ss₁ w out₁) :
     ∀ (e₂ : Env) (w₂ : World) (ss₂ : List Stmt) (out : Except (Exit World) (Env × World)),
@@ -332,7 +332,7 @@ theorem ExecSpBody.append_ok {E : SpEnv} {Cl : CallRel} {f : String} {inh : List
   | .callExit .. => fun _ _ _ _ h => by cases h
 
 /-- A derivation that ends in an exit ends the run of more statements. -/
-theorem ExecSpBody.append_err {E : SpEnv} {Cl : CallRel} {f : String} {inh : List Nat}
+theorem ExecSpBody.append_err {E : SpEnv} {Cl : SpCallRel} {f : String} {inh : List Nat}
     {env : Env} {ss₁ : List Stmt} {w : World} {out₁ : Except (Exit World) (Env × World)}
     (D₁ : ExecSpBody E Cl f inh env ss₁ w out₁) :
     ∀ (ex : Exit World) (ss₂ : List Stmt), out₁ = .error ex →
@@ -349,7 +349,7 @@ theorem ExecSpBody.append_err {E : SpEnv} {Cl : CallRel} {f : String} {inh : Lis
 
 /-- A derivation over pure statements and then more is some havocs, the pure statements' run
     (which reads no world), and a derivation over the rest. -/
-theorem ExecSpBody.pure_prefix {E : SpEnv} {Cl : CallRel} (o : Oracle) {f : String}
+theorem ExecSpBody.pure_prefix {E : SpEnv} {Cl : SpCallRel} (o : Oracle) {f : String}
     {inh : List Nat} :
     ∀ (ks os : List Stmt) (env : Env) (w : World) (out : Except (Exit World) (Env × World)),
       (∀ s ∈ ks, s.inst.pure = true) → ExecSpBody E Cl f inh env (ks ++ os) w out →
@@ -393,14 +393,14 @@ theorem ExecSpBody.pure_prefix {E : SpEnv} {Cl : CallRel} (o : Oracle) {f : Stri
 /-! ## The schema -/
 
 /-- The input's run from block state `s` at `w`. -/
-abbrev SpFrom (E : SpEnv) (Cl : CallRel) (f : Func) (inh : List Nat) (s : BState) (w : World) :
+abbrev SpFrom (E : SpEnv) (Cl : SpCallRel) (f : Func) (inh : List Nat) (s : BState) (w : World) :
     Except (Exit World) (List Val × World) → Prop :=
   ExecSpBlocks E Cl f inh s.1 s.2.1 s.2.2 w
 
 /-- What one output block's outcome must be against the input's run from `s` at `w`: the input
     panics, or ends as the block does, or reaches a state related to the block's next one, from
     which any derivation is one from `s`. -/
-def SimStepSp (E : SpEnv) (Cl : CallRel) (f : Func) (R : BState → BState → Prop) (id' : Nat)
+def SimStepSp (E : SpEnv) (Cl : SpCallRel) (f : Func) (R : BState → BState → Prop) (id' : Nat)
     (inh : List Nat) (s : BState) (w : World) (r' : Except (Exit World) (Next × World)) : Prop :=
   SpFrom E Cl f inh s w (.error (.panic spillClobbered)) ∨
     match r' with
@@ -411,7 +411,7 @@ def SimStepSp (E : SpEnv) (Cl : CallRel) (f : Func) (R : BState → BState → P
           R (env, some id', d) t ∧ WRel w₁' w₁
 
 /-- One block of `f` from `s` at `w` ends in `r`: its phis, its statements, its terminator. -/
-def BlockStep (E : SpEnv) (Cl : CallRel) (f : Func) (inh : List Nat) (s : BState) (w : World)
+def BlockStep (E : SpEnv) (Cl : SpCallRel) (f : Func) (inh : List Nat) (s : BState) (w : World)
     (r : Except (Exit World) (Next × World)) : Prop :=
   ∃ b env₁, f.block? s.2.2 = some b ∧ (enter s.1 s.2.1 b).exec E.I w = some (.ok (env₁, w)) ∧
     ∃ out, ExecSpBody E Cl f.name inh env₁ b.body w out ∧
@@ -421,13 +421,13 @@ def BlockStep (E : SpEnv) (Cl : CallRel) (f : Func) (inh : List Nat) (s : BState
 
 /-- `R` is a simulation of `f` by `f'`: from related states, one block of `f'` ends as the input's
     run does, or reaches a state related to one the input's run reaches. -/
-def SimSp (E : SpEnv) (Cl' Cl : CallRel) (f' f : Func) (R : BState → BState → Prop) : Prop :=
+def SimSp (E : SpEnv) (Cl' Cl : SpCallRel) (f' f : Func) (R : BState → BState → Prop) : Prop :=
   ∀ s' s, R s' s → ∀ inh w' w, WRel w' w → ∀ r', BlockStep E Cl' f' inh s' w' r' →
     SimStepSp E Cl f R s'.2.2 inh s w r'
 
 /-- A run of the output from related states is matched by a run of the input, which returns
     integers if it returns. -/
-theorem SimSp.lift {E : SpEnv} {Cl' Cl : CallRel} {f' f : Func} {R : BState → BState → Prop}
+theorem SimSp.lift {E : SpEnv} {Cl' Cl : SpCallRel} {f' f : Func} {R : BState → BState → Prop}
     (hs : SimSp E Cl' Cl f' f R) {inh : List Nat} {e' : Env} {prev' : Option Nat} {id' : Nat}
     {w' : World} {out' : Except (Exit World) (List Val × World)}
     (D : ExecSpBlocks E Cl' f' inh e' prev' id' w' out') :
@@ -457,7 +457,7 @@ theorem SimSp.lift {E : SpEnv} {Cl' Cl : CallRel} {f' f : Func} {R : BState → 
 
 /-- What a call of the output gives the input's: the same arguments, an input call ending as the
     output's does, or in the panic. -/
-def CallLift (Cl' Cl : CallRel) : Prop :=
+def CallLift (Cl' Cl : SpCallRel) : Prop :=
   ∀ inh g vs w' r', Cl' inh g vs w' r' → ∀ w, WRel w' w → IntVals vs →
     ∃ r, Cl inh g vs w r ∧ SpResV Eq r' r ∧ ∀ vals w₁, r = .ok (vals, w₁) → IntVals vals
 
@@ -475,7 +475,7 @@ theorem bind_ok_spec {env : Env} {dsts : List (Nat × Ty)} {vals : List Val} {I 
 
 /-- Statements the step leaves alone, run from related worlds in environments satisfying an
     invariant that each statement keeps. -/
-theorem ExecSpBody.refl_inv {E : SpEnv} {Cl' Cl : CallRel} (hcall : CallLift Cl' Cl)
+theorem ExecSpBody.refl_inv {E : SpEnv} {Cl' Cl : SpCallRel} (hcall : CallLift Cl' Cl)
     (Inv : List Stmt → Env → Prop) (hIE : ∀ ss env, Inv ss env → EnvInt env)
     (hstep : ∀ s ss env vals, Inv (s :: ss) env → IntVals vals → s.dsts.length = vals.length →
       Inv ss ((s.dsts.zip vals).foldl bindStep env)) {f : String}
@@ -569,7 +569,7 @@ theorem ExecSpBody.refl_inv {E : SpEnv} {Cl' Cl : CallRel} (hcall : CallLift Cl'
     · exact hres.elim
 
 /-- Statements the step leaves alone, run from related worlds in an environment of integers. -/
-theorem ExecSpBody.refl {E : SpEnv} {Cl' Cl : CallRel} (hcall : CallLift Cl' Cl) {f : String}
+theorem ExecSpBody.refl {E : SpEnv} {Cl' Cl : SpCallRel} (hcall : CallLift Cl' Cl) {f : String}
     {inh : List Nat} {env : Env} {ss : List Stmt} {w' : World}
     {out' : Except (Exit World) (Env × World)} (D : ExecSpBody E Cl' f inh env ss w' out')
     (hm : ∀ s ∈ ss, s.inst.machine = true) :
@@ -580,7 +580,7 @@ theorem ExecSpBody.refl {E : SpEnv} {Cl' Cl : CallRel} (hcall : CallLift Cl' Cl)
     D hm
 
 /-- A function a step leaves alone is simulated by itself. -/
-theorem SimSp.refl {E : SpEnv} {Cl' Cl : CallRel} (hcall : CallLift Cl' Cl) {f : Func}
+theorem SimSp.refl {E : SpEnv} {Cl' Cl : SpCallRel} (hcall : CallLift Cl' Cl) {f : Func}
     (hf : f.machine = true) : SimSp E Cl' Cl f f (fun s' s => s' = s ∧ EnvInt s.1) := by
   rintro ⟨env, prev, id⟩ s ⟨rfl, hint⟩ inh w' w hw r' ⟨b, env₁, hb, he, out, hbody, hterm⟩
   have he_in := enter_world (w₂ := w) he
@@ -629,7 +629,7 @@ theorem SimSp.refl {E : SpEnv} {Cl' Cl : CallRel} (hcall : CallLift Cl' Cl) {f :
 
 mutual
 
-theorem ExecSpBody.withM {E : SpEnv} {M : Module} {Cl : CallRel} {f : String} {inh : List Nat}
+theorem ExecSpBody.withM {E : SpEnv} {M : Module} {Cl : SpCallRel} {f : String} {inh : List Nat}
     {env : Env} {ss : List Stmt} {w : World} {out : Except (Exit World) (Env × World)}
     (h : ExecSpBody { E with m := M } Cl f inh env ss w out) : ExecSpBody E Cl f inh env ss w out :=
   match h with
@@ -641,7 +641,7 @@ theorem ExecSpBody.withM {E : SpEnv} {M : Module} {Cl : CallRel} {f : String} {i
   | .call hi ha hws hdis hg hb h => .call hi ha hws hdis hg hb (ExecSpBody.withM h)
   | .callExit hi ha hws hdis hg => .callExit hi ha hws hdis hg
 
-theorem ExecSpBlocks.withM {E : SpEnv} {M : Module} {Cl : CallRel} {f : Func} {inh : List Nat}
+theorem ExecSpBlocks.withM {E : SpEnv} {M : Module} {Cl : SpCallRel} {f : Func} {inh : List Nat}
     {env : Env} {prev : Option Nat} {id : Nat} {w : World}
     {out : Except (Exit World) (List Val × World)}
     (h : ExecSpBlocks { E with m := M } Cl f inh env prev id w out) :
@@ -656,7 +656,7 @@ end
 
 mutual
 
-theorem ExecSpBody.ofM {E : SpEnv} {M : Module} {Cl : CallRel} {f : String} {inh : List Nat}
+theorem ExecSpBody.ofM {E : SpEnv} {M : Module} {Cl : SpCallRel} {f : String} {inh : List Nat}
     {env : Env} {ss : List Stmt} {w : World} {out : Except (Exit World) (Env × World)}
     (h : ExecSpBody E Cl f inh env ss w out) : ExecSpBody { E with m := M } Cl f inh env ss w out :=
   match h with
@@ -668,7 +668,7 @@ theorem ExecSpBody.ofM {E : SpEnv} {M : Module} {Cl : CallRel} {f : String} {inh
   | .call hi ha hws hdis hg hb h => .call hi ha hws hdis hg hb (ExecSpBody.ofM h)
   | .callExit hi ha hws hdis hg => .callExit hi ha hws hdis hg
 
-theorem ExecSpBlocks.ofM {E : SpEnv} {M : Module} {Cl : CallRel} {f : Func} {inh : List Nat}
+theorem ExecSpBlocks.ofM {E : SpEnv} {M : Module} {Cl : SpCallRel} {f : Func} {inh : List Nat}
     {env : Env} {prev : Option Nat} {id : Nat} {w : World}
     {out : Except (Exit World) (List Val × World)}
     (h : ExecSpBlocks E Cl f inh env prev id w out) :
@@ -696,21 +696,21 @@ theorem ExecSp.congr_m {E : SpEnv} {M₁ M₂ : Module} (h : ∀ n, M₁.func? n
 
 /-- `R` simulates `f` by `f'` from the entry: the same parameters, the blocks simulated, and the
     entry blocks related when the parameters are bound to integers. -/
-def FuncSimSp (E : SpEnv) (Cl' Cl : CallRel) (f' f : Func) (R : BState → BState → Prop) : Prop :=
+def FuncSimSp (E : SpEnv) (Cl' Cl : SpCallRel) (f' f : Func) (R : BState → BState → Prop) : Prop :=
   f'.params = f.params ∧ SimSp E Cl' Cl f' f R ∧
     ∀ entry', f'.blocks.head? = some entry' → ∃ entry, f.blocks.head? = some entry ∧
       ∀ args, IntVals args → ∀ I w w₁ env, (bind {} f.params args).exec I w = some (.ok (env, w₁)) →
         R (env, none, entry'.id) (env, none, entry.id)
 
 /-- A function a step leaves alone. -/
-theorem FuncSimSp.refl {E : SpEnv} {Cl' Cl : CallRel} (hcall : CallLift Cl' Cl) {f : Func}
+theorem FuncSimSp.refl {E : SpEnv} {Cl' Cl : SpCallRel} (hcall : CallLift Cl' Cl) {f : Func}
     (hf : f.machine = true) : FuncSimSp E Cl' Cl f f (fun s' s => s' = s ∧ EnvInt s.1) :=
   ⟨rfl, SimSp.refl hcall hf, fun entry' he => ⟨entry', he, fun args hargs I w w₁ env hb =>
     ⟨rfl, returns_bind_int EnvInt.empty hargs I w env w₁ hb⟩⟩⟩
 
 /-- The run of a function of the output module is matched, from a related world, by the run of
     the input's. -/
-theorem FuncSimSp.run {E : SpEnv} {M' : Module} {Cl' Cl : CallRel} {f' f : Func}
+theorem FuncSimSp.run {E : SpEnv} {M' : Module} {Cl' Cl : SpCallRel} {f' f : Func}
     {R : BState → BState → Prop} (hF : FuncSimSp E Cl' Cl f' f R) {name : String}
     (hf : E.m.func? name = some f) (hf' : M'.func? name = some f') {inh : List Nat}
     {args : List Val} {w' : World} {r' : Except (Exit World) (List Val × World)}
@@ -927,7 +927,7 @@ theorem runInst_ctx {c' c : Ctx} (hc : c'.symbol = c.symbol) (env : Env) (i : In
 
 mutual
 
-theorem ExecSpBody.ctx {E : SpEnv} {c' : Ctx} (hc : c'.symbol = E.c.symbol) {Cl : CallRel}
+theorem ExecSpBody.ctx {E : SpEnv} {c' : Ctx} (hc : c'.symbol = E.c.symbol) {Cl : SpCallRel}
     {f : String} {inh : List Nat} {env : Env} {ss : List Stmt} {w : World}
     {out : Except (Exit World) (Env × World)} (h : ExecSpBody E Cl f inh env ss w out)
     (hm : ∀ s ∈ ss, s.inst.machine = true) : ExecSpBody { E with c := c' } Cl f inh env ss w out :=
@@ -945,7 +945,7 @@ theorem ExecSpBody.ctx {E : SpEnv} {c' : Ctx} (hc : c'.symbol = E.c.symbol) {Cl 
     .call hi ha hws hdis hg hb (ExecSpBody.ctx hc h fun s hs => hm s (List.mem_cons_of_mem _ hs))
   | .callExit hi ha hws hdis hg => .callExit hi ha hws hdis hg
 
-theorem ExecSpBlocks.ctx {E : SpEnv} {c' : Ctx} (hc : c'.symbol = E.c.symbol) {Cl : CallRel}
+theorem ExecSpBlocks.ctx {E : SpEnv} {c' : Ctx} (hc : c'.symbol = E.c.symbol) {Cl : SpCallRel}
     {f : Func} (hf : f.machine = true) {inh : List Nat} {env : Env} {prev : Option Nat}
     {id : Nat} {w : World} {out : Except (Exit World) (List Val × World)}
     (h : ExecSpBlocks E Cl f inh env prev id w out) :

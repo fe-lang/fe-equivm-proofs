@@ -14,8 +14,8 @@ that its module declares the fixed memory limit 0 (`evm_fixed_memory_limit = 0x0
 fixed region, every access of nonzero length through an integer address is `ub`, which is
 Sonatina's E2 for that limit and for no other, so a module that declares another limit or none
 is rejected.
-`place_sidecar_sound`: the lowered model then implements `h` under H; `slice1_sound` composes
-it with links 4 and 5 (`machine_sound_sidecar_fut`): the bytes refine `h`.
+`place_sidecar_sound`: the lowered model then implements `h` under H; `slice1_sound`
+(`SpillJoin.lean`) composes it with the spill links and the byte checker: the bytes refine `h`.
 -/
 
 namespace Fe.Sonatina.Stage3.Place
@@ -111,16 +111,6 @@ theorem place_sidecar_sound_of (hL : PlaceLowerSound) {s : Sidecar} {h : H.Objec
       exact absurd h1 (Fe.Sonatina.Check.runSectionWith_not_ok s.asLowered "init" .machine
         (fun m => (m, .none)) I _ v w')
 
-/-- Slice 1, given S14 for one section: the bytes refine the handover object. -/
-theorem slice1_sound_of (hL : PlaceLowerSound) {s : Sidecar} {h : H.Object} {rr ri : Record}
-    (hv : s.validate = true) (hc : Fe.Sonatina.Check.check s = true)
-    (hp : s.placeCheck h rr ri = true) :
-    RefinesOnH .P1 (s.code "runtime") h CalldataFits ∧
-      RefinesDeployH .P1 (s.code "init") h (fun _ => True) CalldataFits := by
-  obtain ⟨hR, hD⟩ := machine_sound_sidecar_fut hv hc
-  obtain ⟨hIR, hID⟩ := place_sidecar_sound_of hL hp
-  exact ⟨RefinesOnFut.toH hR hIR rfl, RefinesDeployFut.toH hD hID⟩
-
 /-- The lowered model of a sidecar `placeCheck` accepts implements the handover object under H
     (PLAN §0). -/
 theorem place_sidecar_sound {s : Sidecar} {h : H.Object} {rr ri : Record}
@@ -129,14 +119,5 @@ theorem place_sidecar_sound {s : Sidecar} {h : H.Object} {rr ri : Record}
       ImplementsDeployH h (s.asLowered.model .machine) (s.code "init") .empty (fun _ => True)
         CalldataFits :=
   place_sidecar_sound_of (fun hc hsym hentry => place_lower_sound hc hsym hentry) hp
-
-/-- Slice 1 (PLAN §0): when the machine records validate, the byte checker accepts the sidecar
-    and S14 accepts both sections against the handover object, the bytes refine the handover
-    object on every call and deployment. -/
-theorem slice1_sound {s : Sidecar} {h : H.Object} {rr ri : Record} (hv : s.validate = true)
-    (hc : Fe.Sonatina.Check.check s = true) (hp : s.placeCheck h rr ri = true) :
-    RefinesOnH .P1 (s.code "runtime") h CalldataFits ∧
-      RefinesDeployH .P1 (s.code "init") h (fun _ => True) CalldataFits :=
-  slice1_sound_of (fun hc hsym hentry => place_lower_sound hc hsym hentry) hv hc hp
 
 end Fe.Sonatina.Stage3.Place

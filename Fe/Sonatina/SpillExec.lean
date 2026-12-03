@@ -71,13 +71,13 @@ structure SpEnv where
 
 /-- How a call ends: the words its caller protects, the function, its arguments and the world
     it starts from, and its result.  `ExecSp E` is the call relation the runs of a module satisfy. -/
-abbrev CallRel := List Nat → String → List Val → World → Except (Exit World) (List Val × World) → Prop
+abbrev SpCallRel := List Nat → String → List Val → World → Except (Exit World) (List Val × World) → Prop
 
 mutual
 
 /-- The run of statements `ss` of function `f` from environment `env` and world `w`, ending in
     `out`, with the words `inh` its callers protect; its calls end as `Cl` says. -/
-inductive ExecSpBody (E : SpEnv) (Cl : CallRel) :
+inductive ExecSpBody (E : SpEnv) (Cl : SpCallRel) :
     String → List Nat → Env → List Stmt → World → Except (Exit World) (Env × World) → Prop
   | nil {f : String} {inh : List Nat} {env : Env} {w : World} :
       ExecSpBody E Cl f inh env [] w (.ok (env, w))
@@ -123,7 +123,7 @@ inductive ExecSpBody (E : SpEnv) (Cl : CallRel) :
       ExecSpBody E Cl f inh env (s :: ss) w (.error e)
 
 /-- The run of function `f`'s blocks from block `id`, entered from `prev`. -/
-inductive ExecSpBlocks (E : SpEnv) (Cl : CallRel) :
+inductive ExecSpBlocks (E : SpEnv) (Cl : SpCallRel) :
     Func → List Nat → Env → Option Nat → Nat → World → Except (Exit World) (List Val × World) → Prop
   | goto {f : Func} {inh : List Nat} {env env₁ env₂ : Env} {prev : Option Nat} {id dest : Nat}
       {w w₂ : World} {b : Block} {out : Except (Exit World) (List Val × World)}
@@ -154,20 +154,20 @@ end
 
 /-- The run of function `name` of `E.m` on `args` with the words `inh` protected, its calls ending as
     `Cl` says. -/
-def SpRun (E : SpEnv) (Cl : CallRel) : CallRel := fun inh name args w r =>
+def SpRun (E : SpEnv) (Cl : SpCallRel) : SpCallRel := fun inh name args w r =>
   ∃ f entry env, E.m.func? name = some f ∧ f.blocks.head? = some entry ∧
     (bind {} f.params args).exec E.I w = some (.ok (env, w)) ∧
     ExecSpBlocks E Cl f inh env none entry.id w r
 
 /-- The run of function `name` on `args` with the words `inh` protected: the least call relation
     closed under `SpRun`. -/
-def ExecSp (E : SpEnv) : CallRel := fun inh name args w r =>
-  ∀ Cl : CallRel, (∀ inh name args w r, SpRun E Cl inh name args w r → Cl inh name args w r) →
+def ExecSp (E : SpEnv) : SpCallRel := fun inh name args w r =>
+  ∀ Cl : SpCallRel, (∀ inh name args w r, SpRun E Cl inh name args w r → Cl inh name args w r) →
     Cl inh name args w r
 
 mutual
 
-theorem ExecSpBody.mono {E : SpEnv} {Cl Cl' : CallRel} (hCl : ∀ i g a w r, Cl i g a w r → Cl' i g a w r)
+theorem ExecSpBody.mono {E : SpEnv} {Cl Cl' : SpCallRel} (hCl : ∀ i g a w r, Cl i g a w r → Cl' i g a w r)
     {f : String} {inh : List Nat} {env : Env} {ss : List Stmt} {w : World}
     {out : Except (Exit World) (Env × World)}
     (h : ExecSpBody E Cl f inh env ss w out) : ExecSpBody E Cl' f inh env ss w out :=
@@ -180,7 +180,7 @@ theorem ExecSpBody.mono {E : SpEnv} {Cl Cl' : CallRel} (hCl : ∀ i g a w r, Cl 
   | .call hi ha hws hdis hg hb h => .call hi ha hws hdis (hCl _ _ _ _ _ hg) hb (ExecSpBody.mono hCl h)
   | .callExit hi ha hws hdis hg => .callExit hi ha hws hdis (hCl _ _ _ _ _ hg)
 
-theorem ExecSpBlocks.mono {E : SpEnv} {Cl Cl' : CallRel}
+theorem ExecSpBlocks.mono {E : SpEnv} {Cl Cl' : SpCallRel}
     (hCl : ∀ i g a w r, Cl i g a w r → Cl' i g a w r)
     {f : Func} {inh : List Nat} {env : Env} {prev : Option Nat} {id : Nat} {w : World}
     {out : Except (Exit World) (List Val × World)}
@@ -193,7 +193,7 @@ theorem ExecSpBlocks.mono {E : SpEnv} {Cl Cl' : CallRel}
 
 end
 
-theorem SpRun.mono {E : SpEnv} {Cl Cl' : CallRel} (hCl : ∀ i g a w r, Cl i g a w r → Cl' i g a w r)
+theorem SpRun.mono {E : SpEnv} {Cl Cl' : SpCallRel} (hCl : ∀ i g a w r, Cl i g a w r → Cl' i g a w r)
     {inh : List Nat} {name : String} {args : List Val} {w : World}
     {r : Except (Exit World) (List Val × World)} (h : SpRun E Cl inh name args w r) :
     SpRun E Cl' inh name args w r :=
@@ -207,7 +207,7 @@ theorem ExecSp.run {E : SpEnv} {inh : List Nat} {name : String} {args : List Val
   fun Cl hCl => hCl _ _ _ _ _ (SpRun.mono (fun _ _ _ _ _ hg => hg Cl hCl) h)
 
 /-- Induction on `ExecSp`: a call relation closed under `SpRun` holds of every run. -/
-theorem ExecSp.induction {E : SpEnv} {P : CallRel}
+theorem ExecSp.induction {E : SpEnv} {P : SpCallRel}
     (hP : ∀ inh name args w r, SpRun E P inh name args w r → P inh name args w r)
     {inh : List Nat} {name : String} {args : List Val} {w : World}
     {r : Except (Exit World) (List Val × World)} (h : ExecSp E inh name args w r) :
@@ -223,7 +223,7 @@ theorem ExecSp.unfold {E : SpEnv} {inh : List Nat} {name : String} {args : List 
 
 mutual
 
-theorem ExecSpBody.kept {E : SpEnv} {Cl : CallRel}
+theorem ExecSpBody.kept {E : SpEnv} {Cl : SpCallRel}
     (hCl : ∀ inh g vs w vals w', Cl inh g vs w (.ok (vals, w')) → Kept (InWords inh) w w')
     {f : String} {inh : List Nat} {env : Env} {ss : List Stmt}
     {w : World} {out : Except (Exit World) (Env × World)}
@@ -241,7 +241,7 @@ theorem ExecSpBody.kept {E : SpEnv} {Cl : CallRel}
       ⟨x, List.mem_append_left _ hx, h1, h2⟩).trans (ExecSpBody.kept hCl h _ _ ho)
   | .callExit _ _ _ _ _ => fun _ _ h => by cases h
 
-theorem ExecSpBlocks.kept {E : SpEnv} {Cl : CallRel}
+theorem ExecSpBlocks.kept {E : SpEnv} {Cl : SpCallRel}
     (hCl : ∀ inh g vs w vals w', Cl inh g vs w (.ok (vals, w')) → Kept (InWords inh) w w')
     {f : Func} {inh : List Nat} {env : Env} {prev : Option Nat}
     {id : Nat} {w : World} {out : Except (Exit World) (List Val × World)}

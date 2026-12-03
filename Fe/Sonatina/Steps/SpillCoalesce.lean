@@ -127,7 +127,7 @@ theorem win_noncall {X : KCtx} {win : List Stmt} {mc : Stmt} {bs bd : Option Nat
     rw [hi] at hcall; cases hcall
 
 /-- An output block's statements against the input block's, from point `k`. -/
-theorem kc_stmts_sp (hwf : f.wf sig syms = true) (F : KFacts f f') {E : SpEnv} {Cl' Cl : CallRel}
+theorem kc_stmts_sp (hwf : f.wf sig syms = true) (F : KFacts f f') {E : SpEnv} {Cl' Cl : SpCallRel}
     (hcall : CallLift Cl' Cl) {fn : String} {inh : List Nat} {b : Nat} {blk : Block}
     (hb : f.block? b = some blk) {ob : Block} (hob : ob ∈ f'.blocks) :
     ∀ (n : Nat) (is os : List Stmt) (k : Nat) (e' e : Env), blk.body.drop k = is →
@@ -372,7 +372,7 @@ theorem enter_sim (hwf : f.wf sig syms = true) (F : KFacts f f') {b : Nat} {ob i
     · exact hds k h
 
 /-- `BR` is a simulation of the input by the output of a `coalesce_copies` check. -/
-theorem kc_sim_sp (hwf : f.wf sig syms = true) (F : KFacts f f') {E : SpEnv} {Cl' Cl : CallRel}
+theorem kc_sim_sp (hwf : f.wf sig syms = true) (F : KFacts f f') {E : SpEnv} {Cl' Cl : SpCallRel}
     (hcall : CallLift Cl' Cl) (hname : f'.name = f.name) : SimSp E Cl' Cl f' f (BR f f') := by
   rintro ⟨env', prev', b⟩ ⟨env, prev, b₀⟩ hR inh w' w hw r' ⟨ob, env₁', hob, he', out, hbody', hterm'⟩
   obtain ⟨hbb, hes, hds, hbi, hbp⟩ := hR

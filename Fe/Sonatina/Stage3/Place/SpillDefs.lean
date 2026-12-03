@@ -28,7 +28,7 @@ def Ostuck : Oracle := fun _ _ => stuck
 
 /-- A run of function `f`'s blocks from block `id`, as `ExecSpBlocks`, that goes on through `n`
     further blocks. -/
-inductive SzB (E : SpEnv) (Cl : CallRel) (f : Func) (inh : List Nat) :
+inductive SzB (E : SpEnv) (Cl : SpCallRel) (f : Func) (inh : List Nat) :
     Env → Option Nat → Nat → World → Except (Exit World) (List Val × World) → Nat → Prop
   | goto {env env₁ env₂ : Env} {prev : Option Nat} {id dest : Nat} {w w₂ : World} {b : Block}
       {out : Except (Exit World) (List Val × World)} {n : Nat}
@@ -55,7 +55,7 @@ inductive SzB (E : SpEnv) (Cl : CallRel) (f : Func) (inh : List Nat) :
       SzB E Cl f inh env prev id w (.error e) 0
 
 /-- Every run of the blocks has a length. -/
-theorem ExecSpBlocks.toSz {E : SpEnv} {Cl : CallRel} {f : Func} {inh : List Nat} {env : Env}
+theorem ExecSpBlocks.toSz {E : SpEnv} {Cl : SpCallRel} {f : Func} {inh : List Nat} {env : Env}
     {prev : Option Nat} {id : Nat} {w : World} {out : Except (Exit World) (List Val × World)} :
     ExecSpBlocks E Cl f inh env prev id w out → ∃ n, SzB E Cl f inh env prev id w out n
   | .goto hb he hbody ht h =>
@@ -68,7 +68,7 @@ theorem ExecSpBlocks.toSz {E : SpEnv} {Cl : CallRel} {f : Func} {inh : List Nat}
 /-- The rest of machine block `mb` (block `mblk`) from its statements `ms`, run from `env` in
     world `w`: the statements end in an exit, or end, and the terminator ends the function or
     goes on to blocks with at most `n - 1` more blocks. -/
-def BTail (E : SpEnv) (Cl : CallRel) (f : Func) (inh : List Nat) (mb : Nat) (mblk : Block)
+def BTail (E : SpEnv) (Cl : SpCallRel) (f : Func) (inh : List Nat) (mb : Nat) (mblk : Block)
     (ms : List Stmt) (env : Env) (w : World) (out : Except (Exit World) (List Val × World))
     (n : Nat) : Prop :=
   (∃ e, ExecSpBody E Cl f.name inh env ms w (.error e) ∧ out = .error e) ∨
@@ -80,7 +80,7 @@ def BTail (E : SpEnv) (Cl : CallRel) (f : Func) (inh : List Nat) (mb : Nat) (mbl
         SzB E Cl f inh env₂ (some mb) dest w₂ out m ∧ m < n))
 
 /-- A run from the start of a block is a run of its statements. -/
-theorem SzB.btail {E : SpEnv} {Cl : CallRel} {f : Func} {inh : List Nat} {env : Env}
+theorem SzB.btail {E : SpEnv} {Cl : SpCallRel} {f : Func} {inh : List Nat} {env : Env}
     {prev : Option Nat} {id : Nat} {w : World} {out : Except (Exit World) (List Val × World)}
     {n : Nat} (h : SzB E Cl f inh env prev id w out n) :
     ∃ b env₁, f.block? id = some b ∧ (enter env prev b).exec E.I w = some (.ok (env₁, w)) ∧
@@ -116,7 +116,7 @@ def ArgRelSp (fn : Fn) (g : Ghost) (hst : H.State) (vs : List H.Val) (args : Lis
 
 /-- The call contract against `ExecSp` runs: from related arguments and states, the callee's run
     that ends, with the words `inh` its callers protect, is matched by a run of H's. -/
-def CallPSp (fns : Nat → Option Fn) : CallRel :=
+def CallPSp (fns : Nat → Option Fn) : SpCallRel :=
   fun inh name args w r => ∀ kg fg, fns kg = some fg → fg.f.name = name →
     ∀ vs g hst, Inv S hst w g → InhOk S fg.F.fpf inh g hst → ArgRelSp S fg g hst vs args →
       ∃ fo, ExecFunc P I name vs hst fo ∧ FRelSp S Dr fg g hst fo r
