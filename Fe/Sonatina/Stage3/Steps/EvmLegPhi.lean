@@ -34,16 +34,6 @@ theorem phisWhy_facts {structs : List (String × List Ty)} {D : List (Nat × Ty)
         simpa [Option.any_eq_true] using hX q hq
       · exact ih2 φ₀ hφ₀ q hq
 
-/-- The output's operand is the input's widened, for an operand that has a type. -/
-theorem evalOp_wide_ty {structs D ρ} {e' e : HEnv} (hE : EnvT structs D ρ e' e) {o : Operand}
-    (hty : (opTy D o).isSome = true) : evalOp e' (wop ρ o) = (evalOp e o).map norm := by
-  cases o with
-  | var x =>
-    obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hty
-    obtain ⟨h1, -⟩ := hE x (mem_decls_of_lookup hτ)
-    simp [wop, H.evalOp, h1]
-  | imm n c => simp [wop, H.evalOp, norm]
-
 theorem inc_map (g : Operand → Operand) (φ : Phi) (p : Nat) :
     Steps.inc { mapPhi g φ with ty := legalTy φ.ty } p = (Steps.inc φ p).map g := by
   simp only [Steps.inc, mapPhi, find_mapPhi, Option.map_map]
@@ -162,24 +152,24 @@ theorem mapM_phis_wide {structs D ρ} {e' e : HEnv} (hE : EnvT structs D ρ e' e
   exact hF (φ, v) hz'
 
 /-- Entering a block: the input binds the values the output binds, widened. -/
-theorem enter_wide {c : H.Ctx} {I : ExecutionEnv} {D : List (Nat × Ty)} {ρ : Nat → Nat}
+theorem enter_wide {c' c : H.Ctx} {I : ExecutionEnv} {D : List (Nat × Ty)} {ρ : Nat → Nat}
     (hinj : RInj D ρ) {e' e : HEnv} (hE : EnvT c.structs D ρ e' e) {prev : Option Nat}
     {b b' : HBlock}
     (hphis : b'.phis = b.phis.map fun φ => { mapPhi (wop ρ) φ with ty := legalTy φ.ty })
     (hq : ∀ φ ∈ b.phis, ∀ q ∈ φ.incoming, immOk q.1 = true ∧
       ∃ t, opTy D q.1 = some t ∧ compat c.structs t φ.ty = true)
     (hd : ∀ φ ∈ b.phis, D.lookup φ.dst = some φ.ty ∧ ρ φ.dst = φ.dst ∧ φ.dst ∈ D.map (·.1))
-    {e₁' : HEnv} (h : (HLang c I).enter e' prev b' = some e₁') :
+    {e₁' : HEnv} (h : (HLang c' I).enter e' prev b' = some e₁') :
     ∃ e₁, (HLang c I).enter e prev b = some e₁ ∧ EnvT c.structs D ρ e₁' e₁ := by
   have h₀ : ((b'.phis.mapM fun φ => prev >>= Steps.inc φ >>= H.evalOp e') >>= fun vals =>
-      H.bindVals c.structs e' (b'.phis.map fun φ => (φ.dst, φ.ty)) vals) = some e₁' := h
+      H.bindVals c'.structs e' (b'.phis.map fun φ => (φ.dst, φ.ty)) vals) = some e₁' := h
   rw [hphis] at h₀
   cases hm : ((b.phis.map fun φ => { mapPhi (wop ρ) φ with ty := legalTy φ.ty }).mapM fun φ' =>
       prev >>= Steps.inc φ' >>= H.evalOp e') with
   | none => rw [hm] at h₀; simp at h₀
   | some vals' =>
     rw [hm] at h₀
-    have h₁ : H.bindVals c.structs e'
+    have h₁ : H.bindVals c'.structs e'
         ((b.phis.map fun φ => { mapPhi (wop ρ) φ with ty := legalTy φ.ty }).map
           fun φ => (φ.dst, φ.ty)) vals' = some e₁' := h₀
     obtain ⟨vals, hvals, rfl, hfit⟩ := mapM_phis_wide hE prev b.phis hq vals' hm

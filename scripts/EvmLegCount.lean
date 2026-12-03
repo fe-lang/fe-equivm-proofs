@@ -77,6 +77,15 @@ def readStub (text : String) : Except String HFunc := do
     return ⟨name, params, rets, []⟩
   | none => throw "no header"
 
+/-- The first reason a statement of some block is refused (before the phis and terminators of
+    earlier blocks, which a later block's rewrites can make differ): for counting only. -/
+def bodyWhy (M : HModule) (f f' : HFunc) : Option String :=
+  let m := infer M.structs f f'
+  (f.blocks.zip f'.blocks).findSome? fun (b, b') =>
+    match bodyOk M.structs M f.decls (renId m) [] b.body b'.body with
+    | .error e => some e
+    | .ok _ => none
+
 def usesOvf (f : HFunc) : Bool :=
   f.blocks.any fun b => b.body.any fun s => match s.inst with | .base (.ovf ..) => true | _ => false
 
@@ -108,6 +117,7 @@ def main (args : List String) : IO Unit := do
     let mut uRej := 0
     let mut secs := 0
     let mut secsStructs := 0
+    let mut secsBadGlobals := 0
     let mut sidecarsChanged := 0
     let mut sidecarsAll := 0
     let mut sidecarsNoOvf := 0
@@ -135,8 +145,12 @@ def main (args : List String) : IO Unit := do
           match H.Parse.parseModule dBefore, H.Parse.parseModule dAfter with
           | .ok mb, .ok ma =>
             let structsChanged := mb.structs != ma.structs
-            if structsChanged then
-              secsStructs := secsStructs + 1
+            let globalsOk := mb.globals.all fun g =>
+              (encodeGlobal ma.structs g.ty g.init).map (·.data.toList) ==
+                (encodeGlobal mb.structs g.ty g.init).map (·.data.toList)
+            if structsChanged then secsStructs := secsStructs + 1
+            if !globalsOk then
+              secsBadGlobals := secsBadGlobals + 1
               okChanged := false
               okAll := false
             -- the module of the input: its struct types and the functions the reader reads
@@ -150,7 +164,9 @@ def main (args : List String) : IO Unit := do
               let key := s!"{p} {sec} {name}"
               match r, (fs'.lookup name).bind (·.toOption) with
               | .ok f, some f' =>
-                match whyFunc M f f' with
+                match (if !((fnTypes f).all (tyIn ma.structs mb.structs sizeFuel) &&
+                    gepsIn ma.structs mb.structs f) then some "a struct type the pass left as it was"
+                  else whyFunc M f f') with
                 | none =>
                   if isChanged then
                     acc := acc + 1
@@ -160,11 +176,12 @@ def main (args : List String) : IO Unit := do
                       accOvf := accOvf + 1
                       anyOvf := true
                   else uAcc := uAcc + 1
-                | some w =>
+                | some w₀ =>
+                  let w := (bodyWhy M f f').getD w₀
                   if isChanged then
                     rej := rej + 1
                     if structsChanged then rejC := rejC + 1 else rejU := rejU + 1
-                    if (typesWhy M.structs f).isSome && (whyRest M f f' (infer f f')).isNone then
+                    if (typesWhy M.structs f).isSome && (whyRest M f f' (infer M.structs f f')).isNone then
                       if structsChanged then typeOnlyC := typeOnlyC + 1 else typeOnlyU := typeOnlyU + 1
                     okChanged := false
                     okAll := false
@@ -195,7 +212,7 @@ def main (args : List String) : IO Unit := do
         if okAll then sidecarsAll := sidecarsAll + 1
         if okChanged && !anyOvf then sidecarsNoOvf := sidecarsNoOvf + 1
     IO.println s!"# {root}: {paths.size} sidecars ({unreadable} unreadable), {secs} sections, {pairs} functions read; {unread} not read"
-    IO.println s!"#   sections whose struct table changes: {secsStructs}"
+    IO.println s!"#   sections whose struct table changes: {secsStructs}; a global's bytes change: {secsBadGlobals}"
     IO.println s!"#   changed functions: accepted {acc} (using uaddo or usubo: {accOvf}; using an aggregate: {accAgg}), refused {rej}"
     IO.println s!"#     in sections whose struct table is unchanged: accepted {accU}, refused {rejU} ({typeOnlyU} only for a declared type)"
     IO.println s!"#     in sections whose struct table changes: accepted {accC}, refused {rejC} ({typeOnlyC} only for a declared type)"
@@ -204,4 +221,4 @@ def main (args : List String) : IO Unit := do
     IO.println s!"#   unchanged functions: accepted {uAcc}, refused {uRej}"
     for (k, n, x) in uReasons do
       IO.println s!"#   unchanged refused: {n}\t{k}\t(e.g. {x})"
-    IO.println s!"#   sidecars with every changed function accepted and the struct tables unchanged: {sidecarsChanged}; with every function accepted too: {sidecarsAll}; of the first, without a uaddo or usubo: {sidecarsNoOvf}"
+    IO.println s!"#   sidecars with every changed function and the section accepted: {sidecarsChanged}; with every function accepted too: {sidecarsAll}; of the first, without a uaddo or usubo: {sidecarsNoOvf}"

@@ -202,4 +202,21 @@ theorem spec_of_whyWith {M : HModule} {f f' : HFunc} {m : List (Nat × Nat)}
       obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hk
       exact hrepl p hp hx
 
+/-- The struct types a function declares and names are touched (`secWhy` checks it). -/
+def FnTyIn (T' T : List (String × List Ty)) (f : HFunc) : Prop :=
+  (∀ p ∈ f.decls, tyIn T' T sizeFuel p.2 = true) ∧
+    ∀ b ∈ f.blocks, ∀ s ∈ b.body, (∀ t ∈ s.inst.namedTys, tyIn T' T sizeFuel t = true) ∧
+      ∀ ty bb idxs, s.inst = .gep ty bb idxs → gepIn T' T ty idxs = true
+
+theorem fnTyIn_of_check {T' T : List (String × List Ty)} {f : HFunc}
+    (h : (fnTypes f).all (tyIn T' T sizeFuel) = true) (hg : gepsIn T' T f = true) :
+    FnTyIn T' T f := by
+  refine ⟨fun p hp => ?_, fun b hb s hs => ⟨fun t ht => ?_, fun ty bb idxs hi => ?_⟩⟩
+  · exact List.all_eq_true.mp h p.2 (List.mem_append_left _ (List.mem_map_of_mem hp))
+  · exact List.all_eq_true.mp h t (List.mem_append_right _
+      (List.mem_flatMap.mpr ⟨b, hb, List.mem_flatMap.mpr ⟨s, hs, ht⟩⟩))
+  · have := List.all_eq_true.mp (List.all_eq_true.mp hg b hb) s hs
+    rw [hi] at this
+    exact this
+
 end Fe.Sonatina.Stage3.Place.EvmLeg

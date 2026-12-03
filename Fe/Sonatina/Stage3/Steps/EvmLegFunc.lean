@@ -45,10 +45,12 @@ theorem forall₂_head {P : HBlock → HBlock → Prop} (hid : ∀ a b, P a b �
     exact ⟨_, rfl, hid _ _ hr⟩
 
 /-- An accepted pair of functions: the output's run is the input's, at the input's convention. -/
-theorem func_sim (hovf : OvfStep) {c : H.Ctx} {I : ExecutionEnv} {M : HModule} {f f' : HFunc}
+theorem func_sim (hovf : OvfStep) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
+    {M : HModule} {f f' : HFunc}
     {m : List (Nat × Nat)} {T : List Nat} (hS : LegSpec M f f' m T) (hc : c.structs = M.structs)
-    (g : String) (hK : K c I M g = kConv c I f) :
-    FuncSimConv (K c I M) g (ExecFunc (HLang c I) M.func?) f' f := by
+    (hTy : FnTyIn c'.structs c.structs f)
+    (g : String) (hK : K c' c I M g = kConv c' c I f) :
+    FuncSimConv (K c' c I M) g (ExecFunc (HLang c I) M.func?) f' f := by
   intro C' hC w cl o' hpre ⟨e₀', env', he₀', hp', hr'⟩
   rw [hK] at hpre ⊢
   obtain ⟨hF3, hst⟩ := hpre
@@ -61,10 +63,10 @@ theorem func_sim (hovf : OvfStep) {c : H.Ctx} {I : ExecutionEnv} {M : HModule} {
     intro b hb s hs d hd
     have hdec := decl_dst hb hs hd
     exact ⟨lookup_decl hU hdec, List.mem_map_of_mem (f := (·.1)) (show (d.1, d.2) ∈ f.decls from hdec)⟩
-  let Q : (HLang c I).BState → (HLang c I).BState → Prop := fun ⟨e', p', b', st'⟩ ⟨e, p, b, st⟩ =>
+  let Q : (HLang c' I).BState → (HLang c I).BState → Prop := fun ⟨e', p', b', st'⟩ ⟨e, p, b, st⟩ =>
     p' = p ∧ b' = b ∧ EnvT c.structs f.decls (renId m) e' e ∧ st' = st
-  have sim : Sim (HLang c I) C' (ExecFunc (HLang c I) M.func?) f' f Q
-      (fun o' o => (kConv c I f).post () cl o' o) := by
+  have sim : Sim2 (HLang c' I) (HLang c I) C' (ExecFunc (HLang c I) M.func?) f' f Q
+      (fun o' o => (kConv c' c I f).post () cl o' o) := by
     rintro ⟨e', p, id, st₁'⟩ ⟨e, p₀, id₀, st₁⟩ n' ⟨hp, hid, hE, hstt⟩ h₁
     subst hp
     subst hid
@@ -93,14 +95,14 @@ theorem func_sim (hovf : OvfStep) {c : H.Ctx} {I : ExecutionEnv} {M : HModule} {
       fun w hw d hd => hS.fix d.1 (ids_dst hb'm hw hd)
     have hDb := hD b hbm
     rcases hrest with ⟨x, hbody', rfl⟩ | ⟨e₂', st₂', r', hbody', hterm', rfl⟩
-    · rcases body_sim hovf hC hS.ren b.body b'.body [] r e₁' e₁ st₁' (.halt x) hbody hr ht hndr hout hDb
-        hE₁ (by intro p hp; simp at hp) hbody' with ⟨x', hx', hbi⟩ | ⟨x', hxx, hbi⟩ | ⟨_, _, _, hh, _⟩
+    · rcases body_sim hovf hcc hC hS.ren hTy.1 b.body b'.body [] r e₁' e₁ st₁' (.halt x) hbody hr ht hndr hout hDb
+        (fun s hs => hTy.2 b hbm s hs) hE₁ (by intro p hp; simp at hp) hbody' with ⟨x', hx', hbi⟩ | ⟨x', hxx, hbi⟩ | ⟨_, _, _, hh, _⟩
       · exact .inl ⟨x', hx', .done (.bodyHalt hbS he₁ hbi)⟩
       · cases hxx
         exact .inr ⟨.halt x, .done (.bodyHalt hbS he₁ hbi), rfl⟩
       · cases hh
-    · rcases body_sim hovf hC hS.ren b.body b'.body [] r e₁' e₁ st₁' (.cont e₂' st₂') hbody hr ht hndr hout
-        hDb hE₁ (by intro p hp; simp at hp) hbody' with
+    · rcases body_sim hovf hcc hC hS.ren hTy.1 b.body b'.body [] r e₁' e₁ st₁' (.cont e₂' st₂') hbody hr ht hndr hout
+        hDb (fun s hs => hTy.2 b hbm s hs) hE₁ (by intro p hp; simp at hp) hbody' with
         ⟨x', hx', hbi⟩ | ⟨x', hxx, _⟩ | ⟨e'₁, e₂, st₂, hcont, hE₂, hbi⟩
       · exact .inl ⟨x', hx', .done (.bodyHalt hbS he₁ hbi)⟩
       · cases hxx
@@ -131,7 +133,7 @@ theorem func_sim (hovf : OvfStep) {c : H.Ctx} {I : ExecutionEnv} {M : HModule} {
           | goto _ _ => exact hrel.elim
           | ret _ _ => exact hrel.elim
   have hpar := F3_params hF3
-  have hp'' : H.bindVals c.structs {} f'.params cl.args' = some env' := hp'
+  have hp'' : H.bindVals c'.structs {} f'.params cl.args' = some env' := hp'
   rw [hS.params] at hp''
   have hE₀ : EnvT c.structs f.decls (renId m) ({} : HEnv) {} :=
     fun x _ => ⟨by simp, fun v hv => by simp at hv⟩
@@ -143,7 +145,7 @@ theorem func_sim (hovf : OvfStep) {c : H.Ctx} {I : ExecutionEnv} {M : HModule} {
       exact ⟨lookup_decl hU hdec, renId_fix (hS.fix _ (ids_param (p := (d.1, legalTy d.2)) hmem)),
         List.mem_map_of_mem (f := (·.1)) (show (d.1, d.2) ∈ f.decls from hdec)⟩) hp''
   obtain ⟨e₀, he₀, hid₀⟩ := forall₂_head (fun a b h => h.1) hblocks he₀'
-  obtain ⟨o, ho, hor⟩ := sim.run hr' (env, none, hSyn.bid e₀, cl.st) ⟨rfl, hid₀, hEnv, hst⟩
+  obtain ⟨o, ho, hor⟩ := Sim2.run sim hr' (env, none, hSyn.bid e₀, cl.st) ⟨rfl, hid₀, hEnv, hst⟩
   exact ⟨o, ⟨e₀, env, he₀, hbind, ho⟩, hor⟩
 
 end Fe.Sonatina.Stage3.Place.EvmLeg

@@ -17,12 +17,20 @@ namespace Fe.Sonatina.Stage3.Place.EvmLeg
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
 theorem secWhy_none {S S' : HSection} (h : secWhy S S' = none) :
-    S'.entry = S.entry ∧ S'.symbols = S.symbols ∧ S'.module.structs = S.module.structs ∧
-    S'.module.globals = S.module.globals ∧ (∃ f, S.module.func? S.entry = some f ∧ f.params = []) ∧
-    ∀ f' ∈ S'.module.funcs, ∃ f, S.module.func? f'.name = some f ∧ whyFunc S.module f f' = none := by
+    S'.entry = S.entry ∧ S'.symbols = S.symbols ∧ S'.module.globals = S.module.globals ∧
+    (∀ g ∈ S.module.globals, (encodeGlobal S'.module.structs g.ty g.init).map (·.data.toList) =
+      (encodeGlobal S.module.structs g.ty g.init).map (·.data.toList)) ∧
+    (∃ f, S.module.func? S.entry = some f ∧ f.params = []) ∧
+    ∀ f' ∈ S'.module.funcs, ∃ f, S.module.func? f'.name = some f ∧
+      FnTyIn S'.module.structs S.module.structs f ∧ whyFunc S.module f f' = none := by
   unfold secWhy at h
   split_ifs at h with h1 h2 h3 h4 h5 h6
-  refine ⟨not_not.mp h1, not_not.mp h2, not_not.mp h3, not_not.mp h4, ?_, ?_⟩
+  refine ⟨not_not.mp h1, not_not.mp h2, not_not.mp h3, ?_, ?_, ?_⟩
+  · intro g hg
+    have : (S.module.globals.all fun g =>
+      (encodeGlobal S'.module.structs g.ty g.init).map (·.data.toList) ==
+        (encodeGlobal S.module.structs g.ty g.init).map (·.data.toList)) = true := by simpa using h4
+    exact beq_iff_eq.mp (List.all_eq_true.mp this g hg)
   · have h6' : (S.module.func? S.entry).any (fun f => f.params.isEmpty) = true := by simpa using h6
     cases hf : S.module.func? S.entry with
     | none => simp [hf] at h6'
@@ -34,19 +42,25 @@ theorem secWhy_none {S S' : HSection} (h : secWhy S S' = none) :
     cases hf : S.module.func? f'.name with
     | none => simp [hf] at this
     | some f =>
-      simp only [hf, Option.map_eq_none_iff] at this
-      exact ⟨f, rfl, this⟩
+      simp only [hf] at this
+      split at this
+      · simp at this
+      · next hc =>
+        have hc' : ((fnTypes f).all (tyIn S'.module.structs S.module.structs sizeFuel) &&
+            gepsIn S'.module.structs S.module.structs f) = true := by simpa using hc
+        simp only [Bool.and_eq_true] at hc'
+        exact ⟨f, rfl, fnTyIn_of_check hc'.1 hc'.2, by simpa using this⟩
 
 /-- The section after the pass refines the section before it, given H's overflow operations. -/
 theorem secCheck_sound (hovf : OvfStep) {S S' : HSection} (h : secCheck S S' = true) :
     H.SecRefines S S' := by
   have hw : secWhy S S' = none := by simpa [secCheck] using h
-  obtain ⟨hent, hsym, hstr, hglob, ⟨f₀, hf₀, hp₀⟩, hfs⟩ := secWhy_none hw
-  have hctx : S'.ctx = S.ctx := by simp only [H.HSection.ctx, hsym, hstr]
-  refine secRefinesH_of_conv (c' := S.ctx) (c := S.ctx) hctx rfl
-    (R := fun I => R S.ctx I) (fun I => K S.ctx I S.module) (fun _ _ => ()) (fun I w => ?_)
-    (fun I out out₀ hh => ?_) hent fun g f' hg => ?_
-  · show (K S.ctx I S.module S.entry).pre () ⟨[], H.State.init w, [], H.State.init w⟩
+  obtain ⟨hent, hsym, hglob, -, ⟨f₀, hf₀, hp₀⟩, hfs⟩ := secWhy_none hw
+  have hcc : CtxRel S'.ctx S.ctx := ⟨by simp only [H.HSection.ctx, hsym]⟩
+  refine secRefinesH_of_conv (c' := S'.ctx) (c := S.ctx) rfl rfl
+    (R := fun I => R S'.ctx S.ctx I) (fun I => K S'.ctx S.ctx I S.module) (fun _ _ => ())
+    (fun I w => ?_) (fun I out out₀ hh => ?_) hent fun g f' hg => ?_
+  · show (K S'.ctx S.ctx I S.module S.entry).pre () ⟨[], H.State.init w, [], H.State.init w⟩
     simp only [K, hf₀, kConv]
     rw [hp₀]
     exact ⟨.nil, trivial⟩
@@ -55,10 +69,10 @@ theorem secCheck_sound (hovf : OvfStep) {S S' : HSection} (h : secCheck S S' = t
   · right
     have hmem : f' ∈ S'.module.funcs := List.mem_of_find?_eq_some hg
     have hname : f'.name = g := by simpa using List.find?_some hg
-    obtain ⟨f, hfS, hwhy⟩ := hfs f' hmem
+    obtain ⟨f, hfS, hty, hwhy⟩ := hfs f' hmem
     rw [hname] at hfS
     obtain ⟨T, hspec⟩ := spec_of_whyWith (by simpa [whyFunc] using hwhy)
-    exact ⟨f, hfS, fun I => func_sim hovf hspec rfl g (by simp [K, hfS])⟩
+    exact ⟨f, hfS, fun I => func_sim hovf hcc hspec rfl hty g (by simp [K, hfS])⟩
 
 /-- The object after the pass refines the object before it. -/
 theorem check_sound (hovf : OvfStep) {h h' : H.Object} (hc : check h h' = true) :
@@ -67,15 +81,29 @@ theorem check_sound (hovf : OvfStep) {h h' : H.Object} (hc : check h h' = true) 
   exact ObjRefines.of_secs (secCheck_sound hovf hc.1) (secCheck_sound hovf hc.2)
 
 /-- The code reads each global of the section after the pass, so it does those of the section
-    before it: the pass keeps the globals, struct types and symbols. -/
+    before it: the pass keeps the globals and symbols, and the bytes of each global are the same
+    under the widened struct table (`secWhy` checks it). -/
 theorem secCheck_globalsRead {S S' : HSection} (h : secCheck S S' = true) {code : ByteArray}
     (hr : S'.GlobalsRead code) : S.GlobalsRead code := by
   have hw : secWhy S S' = none := by simpa [secCheck] using h
-  obtain ⟨-, hsym, hstr, hglob, -⟩ := secWhy_none hw
-  have hctx : S'.ctx = S.ctx := by simp only [H.HSection.ctx, hsym, hstr]
+  obtain ⟨-, hsym, hglob, hbytes, -⟩ := secWhy_none hw
   intro g hg off size hs
-  have := hr g (hglob ▸ hg) off size (hctx ▸ hs)
-  simpa [hstr] using this
+  have hs' : S'.ctx.symbol g.name = some (off, size) := by
+    simpa only [H.HSection.ctx, hsym] using hs
+  obtain ⟨hlt, bs, hbs, hsz, hrd⟩ := hr g (hglob ▸ hg) off size hs'
+  refine ⟨hlt, bs, ?_, hsz, hrd⟩
+  have := hbytes g hg
+  rw [hbs] at this
+  cases hE : encodeGlobal S.module.structs g.ty g.init with
+  | none => simp [hE] at this
+  | some bs₀ =>
+    rw [hE] at this
+    simp only [Option.map_some, Option.some.injEq] at this
+    have : bs = bs₀ := by
+      cases bs; cases bs₀
+      simp only [ByteArray.mk.injEq]
+      exact Array.toList_inj.mp this
+    rw [this]
 
 theorem check_globalsRead {h h' : H.Object} (hc : check h h' = true) {rc ic : ByteArray}
     (hr : h'.runtime.GlobalsRead rc ∧ h'.init.GlobalsRead ic) :

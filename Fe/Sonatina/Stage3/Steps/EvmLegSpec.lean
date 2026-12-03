@@ -1,4 +1,4 @@
-import Fe.Sonatina.Stage3.Steps.EvmLegStep
+import Fe.Sonatina.Stage3.Steps.EvmLegAgg
 
 /-!
 # EVM legalization, core tier: what an accepted body says (`s3/s7a`)
@@ -12,9 +12,9 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
 theorem bodyOk_inplace {structs : List (String × List Ty)} {M : HModule} {D : List (Nat × Ty)}
     {ρ : Nat → Nat} {bnd : List (Nat × Nat)} {s : HStmt} {rest body' : List HStmt} {r : Found}
-    (h : bodyOk structs M D ρ bnd (s :: rest) body' = .ok r) (hc : classify D s = .ok .inPlace) :
+    (h : bodyOk structs M D ρ bnd (s :: rest) body' = .ok r) (hc : classify structs D s = .ok .inPlace) :
     ∃ rest', body' = legalStmt ρ s :: rest' ∧ inPlaceWhy structs M D s = none ∧
-      plainShape D s = true ∧ bodyOk structs M D ρ (updBounds D bnd s) rest rest' = .ok r := by
+      plainShape structs D s = true ∧ bodyOk structs M D ρ (updBounds D bnd s) rest rest' = .ok r := by
   simp only [bodyOk, hc] at h
   cases body' with
   | nil => simp at h
@@ -23,7 +23,7 @@ theorem bodyOk_inplace {structs : List (String × List Ty)} {M : HModule} {D : L
     split at h
     · simp at h
     · next hw =>
-      by_cases hp : plainShape D s = true
+      by_cases hp : plainShape structs D s = true
       · simp only [hp, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
         by_cases hs : s' = legalStmt ρ s
         · subst hs
@@ -34,7 +34,7 @@ theorem bodyOk_inplace {structs : List (String × List Ty)} {M : HModule} {D : L
 
 theorem bodyOk_win {structs : List (String × List Ty)} {M : HModule} {D : List (Nat × Ty)}
     {ρ : Nat → Nat} {bnd : List (Nat × Nat)} {s : HStmt} {rest body' : List HStmt} {r : Found}
-    {k : RK} (h : bodyOk structs M D ρ bnd (s :: rest) body' = .ok r) (hc : classify D s = .ok k)
+    {k : RK} (h : bodyOk structs M D ρ bnd (s :: rest) body' = .ok r) (hc : classify structs D s = .ok k)
     (hk : ∀ _ : k = .inPlace, False) :
     ∃ ids, winIds (body'.take k.winLen) = some ids ∧ (body'.take k.winLen).length = k.winLen ∧
       (body'.take k.winLen) ∈ expectWins bnd ρ k ids ∧

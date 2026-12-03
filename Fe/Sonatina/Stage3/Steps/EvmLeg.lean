@@ -48,11 +48,52 @@ def narrow (n : Nat) : Bool := n == 8 || n == 16 || n == 32 || n == 64 || n == 1
 /-- The width an `iN` has after the pass. -/
 def wbits (n : Nat) : Nat := if narrow n then 256 else n
 
-/-- A value's type after the pass. -/
+/-- The width an `iN` has as a member of an aggregate after the pass: an `i1` member is a word too. -/
+def wmem (n : Nat) : Nat := if narrow n || n == 1 then 256 else n
+
+/-- A value's type after the pass: the members of an array (and of a struct, in the struct table) are
+    words, `i1` included. -/
 def legalTy : Ty → Ty
   | .int n => .int (wbits n)
   | .ptr t => .ptr (legalTy t)
+  | .array e n => .array (match e with | .int k => .int (wmem k) | e => legalTy e) n
   | t => t
+
+/-- A member's type after the pass. -/
+def legalMem : Ty → Ty
+  | .int n => .int (wmem n)
+  | t => legalTy t
+
+/-- The struct `n` of `T'` has the fields of `T`'s widened: the pass has touched it.  (The pass
+    widens a struct type only if a value of the module reaches it, so an unused one keeps its
+    narrow members.) -/
+def nameOk (T' T : List (String × List Ty)) (n : String) : Bool :=
+  decide (T'.lookup n = (T.lookup n).map (·.map legalMem))
+
+/-- The struct types `t` reaches through arrays and fields, within `fuel` levels, are touched.  A
+    pointer's pointee is not looked into (`gepIn` does for a `gep`). -/
+def tyIn (T' T : List (String × List Ty)) : Nat → Ty → Bool
+  | _, .int _ => true
+  | _, .ptr _ => true
+  | 0, .struct _ => false
+  | 0, .array .. => false
+  | f + 1, .struct n =>
+    nameOk T' T n && match T.lookup n with | some fs => fs.all (tyIn T' T f) | none => true
+  | f + 1, .array e _ => tyIn T' T f e
+  | _, _ => true
+
+/-- The struct types a `gep`'s path visits are touched: through a pointer or an array, and through
+    a struct by an immediate index. -/
+def gepIn (T' T : List (String × List Ty)) : Ty → List Operand → Bool
+  | _, [] => true
+  | .ptr e, _ :: rest | .array e _, _ :: rest => tyIn T' T sizeFuel e && gepIn T' T e rest
+  | .struct n, .imm _ k :: rest =>
+    nameOk T' T n && match T.lookup n with
+      | some fs => fs.all (tyIn T' T sizeFuel) &&
+          match fs[k]? with | some f => gepIn T' T f rest | none => true
+      | none => true
+  | .struct _, _ :: _ => false
+  | _, _ :: _ => true
 
 /-- A type the pass leaves alone and H can hold in memory: `i256`, a pointer (whatever it points
     to), a struct or array of such, within `fuel` levels. -/
@@ -66,17 +107,17 @@ def stableTy (structs : List (String × List Ty)) : Nat → Ty → Bool
   | fuel + 1, .array elem _ => stableTy structs fuel elem
   | _ + 1, _ => false
 
-/-- A type a variable of the tier has: an integer of a Sonatina width, a pointer to such a type, or a
-    `stableTy` aggregate. -/
+/-- A type a variable of the tier has: an integer of a Sonatina width, a pointer to such a type, or
+    a struct or array of H's types (`Ty.hType`, whose members may be narrow or `i1`). -/
 def coreTy (structs : List (String × List Ty)) : Ty → Bool
   | .int n => widths.contains n
   | .ptr t => coreTy structs t
-  | t => stableTy structs sizeFuel t
+  | t => Ty.hType structs sizeFuel t
 
 /-- A value of type `a` is accepted where `b` is declared: two scalars of one width (a pointer is a
     word: `Val.fitsIn`), or one aggregate type. -/
 def compat (structs : List (String × List Ty)) (a b : Ty) : Bool :=
-  if Ty.value a then Ty.value b && a.bits == b.bits else decide (a = b) && stableTy structs sizeFuel a
+  if Ty.value a then Ty.value b && a.bits == b.bits else decide (a = b) && Ty.hType structs sizeFuel a
 
 /-! ## Operands -/
 
@@ -150,7 +191,8 @@ def inPlaceWhy (structs : List (String × List Ty)) (M : HModule) (D : List (Nat
   let cv (o : Operand) : Bool := v o && (bits o == some 256 || bits o == some 1)
   let word (t : Ty) : Bool := Ty.value t && t.bits == 256
   let one (p : Ty → Bool) : Bool := match s.dsts with | [d] => p d.2 | _ => false
-  let agg (t : Ty) : Bool := !Ty.value t && stableTy structs sizeFuel t
+  let agg (t : Ty) : Bool := !Ty.value t && Ty.hType structs sizeFuel t
+  let stab (t : Ty) : Bool := !Ty.value t && stableTy structs sizeFuel t
   match s.inst with
   | .base (.bin op a b) =>
     if op.generic then some "a generic division (stuck in H)"
@@ -195,14 +237,15 @@ def inPlaceWhy (structs : List (String × List Ty)) (M : HModule) (D : List (Nat
     if !(bits a == some 256) then some "an mload address that is not a word"
     else if Ty.value ty then
       if ty.bits == 256 && one (fun t => compat structs t ty) then none
-      else some "an mload at a narrow type (tier 2)"
-    else if agg ty then (if one (· == ty) then none else some "an aggregate mload of another type")
+      else some "a narrow typed load (undecided)"
+    else if stab ty then (if one (· == ty) then none else some "an aggregate mload of another type")
+    else if agg ty then some "a narrow typed load (undecided)"
     else some "an mload at a type outside the tier"
   | .base (.mstore a x ty) =>
     if !(bits a == some 256) || !s.dsts.isEmpty then some "an mstore address that is not a word"
     else if Ty.value ty then
       if ty.bits == 256 && bits x == some 256 then none
-      else some "an mstore at a narrow type or of a value of another width (tier 2)"
+      else some "an mstore at a narrow type or of a value of another width (tier C)"
     else if agg ty then
       match x with
       | .var y => if D.lookup y == some ty then none else some "an aggregate mstore of another type"
@@ -248,32 +291,9 @@ def inPlaceWhy (structs : List (String × List Ty)) (M : HModule) (D : List (Nat
     else some "a gep outside the tier"
   | .mloadBytes a l =>
     if cv a && cv l && one word then none else some "an evm_mload_bytes with ill-typed operands"
-  | .truncNuw .. => some "trunc_nuw (tier 2)"
-  | .aggMake ty args =>
-    match ty.fieldTys structs with
-    | none => some "an agg.make of a type with no fields"
-    | some fs =>
-      if agg ty && args.length == fs.length && s.dsts.map (·.2) == [ty] &&
-          (args.zip fs).all (fun (a, F) => match a with
-            | .op o => if Ty.value F then v o && bits o == some F.bits else
-                (match o with | .var y => D.lookup y == some F | .imm .. => false)
-            | .zero zT => zT == F && !Ty.value zT) then none
-      else some "an agg.make outside the tier"
-  | .extractConst agg k =>
-    match agg with
-    | .imm .. => some "an extract_value of an immediate"
-    | .var a =>
-      match D.lookup a with
-      | none => some "an extract_value of an undeclared value"
-      | some A =>
-        match A.fieldTys structs with
-        | none => some "an extract_value of a scalar"
-        | some fs =>
-          if !(stableTy structs sizeFuel A) || Ty.value A then some "an extract_value outside the tier"
-          else match fs[k]? with
-            | none => some "an extract_value past the fields"
-            | some F => if one (fun t => compat structs t F) then none
-                else some "an extract_value result of another type"
+  | .truncNuw .. => some "trunc_nuw (undecided)"
+  | .aggMake .. => some "an agg.make is a window"
+  | .extractConst .. => some "an extract_value is a window"
 
 /-! ## The statements the pass rewrites -/
 
@@ -291,6 +311,40 @@ inductive RK where
   | mulo (d f : Nat) (a b : Operand)
   /-- `(d.i256, f.i1) = umulo x 2^k` (or `umulo 2^k x`): `shl k x`, `shr (256 - k) x`, `ne _ 0`. -/
   | mulp (d f : Nat) (x : Operand) (k : Nat)
+  /-- `d = agg.make ty args`, `fs` the field types: the output's `agg.make` of the widened type, an
+      `i1` operand widened through a `bitcast` to a temporary before it; the result keeps its id. -/
+  | mkAgg (d : Nat) (ty : Ty) (args : List AggArg) (fs : List Ty)
+  /-- `d = extract_value a k` of a field that is not an `i1`: in place, with its type widened. -/
+  | ext (d : Nat) (F : Ty) (a : Operand) (k : Nat)
+  /-- `d.i1 = extract_value a k` of an `i1` field (a word after the pass): the word, then a `bitcast`
+      to `i1`. -/
+  | extB (d : Nat) (a : Operand) (k : Nat)
+
+/-- The temporaries of an `agg.make`: one for each operand of an `i1` field. -/
+def tmpCount : List AggArg → List Ty → Nat
+  | .op _ :: as, F :: Fs => (if decide (F = .int 1) then 1 else 0) + tmpCount as Fs
+  | _ :: as, _ :: Fs => tmpCount as Fs
+  | _, _ => 0
+
+/-- The temporaries (`bitcast` to `i256`, with the ids `ts` in turn) and the fields of the output's
+    `agg.make`: an `i1` field's operand is the temporary, another operand is widened, a zero has
+    the widened type. -/
+def mkParts (ρ : Nat → Nat) : List AggArg → List Ty → List Nat → List HStmt × List AggArg
+  | .op o :: as, F :: Fs, ts =>
+    if decide (F = .int 1) then
+      match ts with
+      | t :: ts' =>
+        let r := mkParts ρ as Fs ts'
+        (⟨[(t, .int 256)], .base (.cast .bitcast (wop ρ o) (.int 256))⟩ :: r.1, .op (.var t) :: r.2)
+      | [] => ([], [])
+    else
+      let r := mkParts ρ as Fs ts
+      (r.1, .op (wop ρ o) :: r.2)
+  | .zero zT :: as, _ :: Fs, ts =>
+    let r := mkParts ρ as Fs ts
+    (r.1, .zero (legalTy zT) :: r.2)
+  | [], [], _ => ([], [])
+  | _, _, _ => ([], [])
 
 /-- The exponent of a power-of-two constant above one (the pass rewrites a full-width product by
     one specially). -/
@@ -322,9 +376,39 @@ def classifyOvf (D : List (Nat × Ty)) (d f : Nat) (op : OvfOp) (a b : Operand) 
     | .saddo | .ssubo | .smulo => .error "an overflow operation outside uaddo, usubo and umulo at 256 bits"
   else .error "an overflow operation of operands that are not words, or reading its result"
 
+/-- An `agg.make` of a type of H, one field for each operand, of the type the field has. -/
+def classifyMk (structs : List (String × List Ty)) (D : List (Nat × Ty)) (d : Nat) (dty ty : Ty)
+    (args : List AggArg) : Except String RK :=
+  match ty.fieldTys structs with
+  | none => .error "an agg.make of a type with no fields"
+  | some fs =>
+    if decide (dty = ty) && !Ty.value ty && Ty.hType structs sizeFuel ty && args.length == fs.length &&
+        (args.zip fs).all (fun (a, F) => match a with
+          | .op o => if Ty.value F then valOp D o && opBits D o == some F.bits else
+              (match o with | .var y => decide (D.lookup y = some F) | .imm .. => false)
+          | .zero zT => decide (zT = F) && !Ty.value zT) then .ok (.mkAgg d ty args fs)
+    else .error "an agg.make outside the tier"
+
+/-- An `extract_value` of a field of an aggregate variable, to a type the field's is accepted at. -/
+def classifyExt (structs : List (String × List Ty)) (D : List (Nat × Ty)) (d : Nat) (F : Ty)
+    (a k : Nat) : Except String RK :=
+  match D.lookup a with
+  | none => .error "an extract_value of an undeclared value"
+  | some A =>
+    match A.fieldTys structs with
+    | none => .error "an extract_value of a scalar"
+    | some fs =>
+      if Ty.value A || !Ty.hType structs sizeFuel A then .error "an extract_value outside the tier"
+      else match fs[k]? with
+        | none => .error "an extract_value past the fields"
+        | some F' =>
+          if !compat structs F F' then .error "an extract_value result of another type"
+          else if decide (F' = .int 1) then .ok (.extB d (.var a) k) else .ok (.ext d F (.var a) k)
+
 /-- How the tier reads an input statement: a rewritten one with its operands, or in place; `error`
     for a rewritable kind outside the tier. -/
-def classify (D : List (Nat × Ty)) (s : HStmt) : Except String RK :=
+def classify (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HStmt) :
+    Except String RK :=
   match s.dsts, s.inst with
   | [(d, .int m)], .base (.cast .zext x (.int m')) =>
     match opBits D x with
@@ -342,6 +426,10 @@ def classify (D : List (Nat × Ty)) (s : HStmt) : Except String RK :=
   | _, .base (.cast .zext ..) => .error "a zext outside the tier"
   | _, .base (.cast .trunc ..) => .error "a trunc outside the tier"
   | _, .base (.ovf ..) => .error "an overflow operation outside uaddo, usubo and umulo at 256 bits"
+  | [(d, dty)], .aggMake ty args => classifyMk structs D d dty ty args
+  | _, .aggMake .. => .error "an agg.make outside the tier"
+  | [(d, F)], .extractConst (.var a) k => classifyExt structs D d F a k
+  | _, .extractConst .. => .error "an extract_value outside the tier"
   | _, _ => .ok .inPlace
 
 /-- The number of statements the output has for an input statement. -/
@@ -351,6 +439,9 @@ def RK.winLen : RK → Nat
   | .ovf .. => 2
   | .mulo .. => 5
   | .mulp .. => 3
+  | .mkAgg _ _ args fs => tmpCount args fs + 1
+  | .ext .. => 1
+  | .extB .. => 2
 
 /-- The ids an input statement's results are replaced by, given those of its window, and the replaced
     ones. -/
@@ -360,6 +451,8 @@ def RK.renPairs : RK → List Nat → List (Nat × Nat)
   | .ovf _ d f .., ids => match ids with | [i, j] => [(d, i), (f, j)] | _ => []
   | .mulo d f .., ids => match ids with | [i, _, _, _, j] => [(d, i), (f, j)] | _ => []
   | .mulp d f .., ids => match ids with | [i, _, j] => [(d, i), (f, j)] | _ => []
+  | .mkAgg .., _ | .ext .., _ => []
+  | .extB d .., ids => match ids with | [_, j] => [(d, j)] | _ => []
 
 /-- The ids of a window that are no result of the input's: the `or` before the `and` of a `trunc` of a
     narrow value. -/
@@ -367,6 +460,7 @@ def RK.tmpIds : RK → List Nat → List Nat
   | .trunc _ _ k _, ids => if k == 256 then [] else ids.dropLast
   | .mulo .., ids => match ids with | [_, x, y, z, _] => [x, y, z] | _ => []
   | .mulp .., ids => match ids with | [_, x, _] => [x] | _ => []
+  | .mkAgg .., ids | .extB .., ids => ids.dropLast
   | _, _ => []
 
 /-- The operand `x` is below `2 ^ t` by an earlier statement of its block, or is an immediate that is. -/
@@ -403,23 +497,47 @@ def narrowTy : Ty → Bool
   | .int n => narrow n
   | _ => false
 
+/-- A type whose values the pass keeps: not a narrow integer, and an aggregate only if it is stable. -/
+def plainTyB (structs : List (String × List Ty)) (t : Ty) : Bool :=
+  !narrowTy t && (Ty.value t || stableTy structs sizeFuel t)
+
 /-- An operand whose value the output has as the input's: an immediate of a width the pass keeps, a
-    variable declared at a type it keeps. -/
-def plainOp (D : List (Nat × Ty)) : Operand → Bool
-  | .var x => (D.lookup x).any fun t => !narrowTy t
+    variable declared at a type it keeps the values of. -/
+def plainOp (structs : List (String × List Ty)) (D : List (Nat × Ty)) : Operand → Bool
+  | .var x => (D.lookup x).any (plainTyB structs)
   | .imm n _ => !narrow n
 
-/-- An in-place statement whose operands and results the output has as the input's, but a call's and
-    a `gep`'s indices (read by their words): no narrow operand or result, and no narrow integer a
-    memory access or a cast names. -/
-def plainShape (D : List (Nat × Ty)) (s : HStmt) : Bool :=
-  match s.inst with
-  | .base (.call ..) => true
-  | .gep _ b idxs => plainOp D b && idxs.all (valOp D) && s.dsts.all fun d => !narrowTy d.2
-  | i => i.ops.all (plainOp D) && s.dsts.all (fun d => !narrowTy d.2) &&
-    match i with
+/-- The instructions whose `stepInst` reads nothing of the struct table: not an access at an
+    aggregate type, an `agg.make` or a `gep`. -/
+def tblFree : HInst → Bool
+  | .base (.mload _ ty) | .base (.mstore _ _ ty) => Ty.value ty
+  | .aggMake .. | .gep .. => false
+  | _ => true
+
+/-- A load of a stable aggregate: the output's is the input's over the widened table. -/
+def stabLoad (structs : List (String × List Ty)) : HInst → Bool
+  | .base (.mload _ ty) => !Ty.value ty && stableTy structs sizeFuel ty
+  | _ => false
+
+/-- An in-place statement of the tier whose operands and results the output has as the input's:
+    no narrow operand or result, and no narrow integer a memory access or a cast names. -/
+def plainGen (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HStmt) : Bool :=
+  (tblFree s.inst || stabLoad structs s.inst) && s.inst.ops.all (plainOp structs D) &&
+    s.dsts.all (fun d => plainTyB structs d.2) &&
+    match s.inst with
     | .base (.mload _ ty) | .base (.mstore _ _ ty) | .base (.cast _ _ ty) => !narrowTy ty
     | _ => true
+
+/-- An in-place statement: a call, a `gep` (its indices read by their words), a store of an
+    aggregate variable (which the output has widened), or a statement as `plainGen` says. -/
+def plainShape (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HStmt) : Bool :=
+  match s.inst with
+  | .base (.call ..) => true
+  | .gep _ b idxs => plainOp structs D b && idxs.all (valOp D) && s.dsts.all fun d => plainTyB structs d.2
+  | .base (.mstore a (.var y) ty) =>
+    if Ty.value ty then plainGen structs D s
+    else plainOp structs D a && decide (D.lookup y = some ty) && Ty.hType structs sizeFuel ty && s.dsts.isEmpty
+  | _ => plainGen structs D s
 
 /-- The window of `umulo a b` with no power-of-two constant: `r = mul a b`, `nz = ne b 0`,
     `q = evm_udiv r b`, `c = ne q a`, `f = and nz c`. -/
@@ -459,6 +577,15 @@ def expectWins (bnd : List (Nat × Nat)) (ρ : Nat → Nat) : RK → List Nat �
       ⟨[(f', .int 1)], .base (.cmp .lt (if add then .var s' else wop ρ a) (if add then wop ρ a else wop ρ b))⟩]]
   | .mulo _ _ a b, [r, nz, q, c, f'] => [mulWin ρ r nz q c f' a b]
   | .mulp _ _ x k, [r, hi, f'] => [mulpWin ρ r hi f' x k]
+  | .mkAgg d ty args fs, ids =>
+    if ids.getLast? == some d then
+      let r := mkParts ρ args fs ids.dropLast
+      [r.1 ++ [⟨[(d, legalTy ty)], .aggMake (legalTy ty) r.2⟩]]
+    else []
+  | .ext d F a k, [d'] =>
+    if d' == d then [[⟨[(d, legalTy F)], .extractConst (wop ρ a) k⟩]] else []
+  | .extB _ a k, [t, d'] =>
+    [[⟨[(t, .int 256)], .extractConst (wop ρ a) k⟩, ⟨[(d', .int 1)], .base (.cast .bitcast (.var t) (.int 1))⟩]]
   | _, _ => []
 
 /-- The id each statement of a window defines, if each defines one. -/
@@ -482,7 +609,7 @@ def bodyOk (structs : List (String × List Ty)) (M : HModule) (D : List (Nat × 
   | _, [], [] => .ok ⟨[], []⟩
   | _, [], _ :: _ => .error "statements differ"
   | bnd, s :: rest, body' =>
-    match classify D s with
+    match classify structs D s with
     | .error e => .error e
     | .ok .inPlace =>
       match body' with
@@ -491,7 +618,7 @@ def bodyOk (structs : List (String × List Ty)) (M : HModule) (D : List (Nat × 
         match inPlaceWhy structs M D s with
         | some e => .error e
         | none =>
-          if !plainShape D s then .error "an operand or a result of a narrow type"
+          if !plainShape structs D s then .error "an operand or a result of a narrow type"
           else if s' ≠ legalStmt ρ s then .error "a statement differs"
           else bodyOk structs M D ρ (updBounds D bnd s) rest rest'
     | .ok k =>
@@ -631,36 +758,60 @@ def whyWith (M : HModule) (f f' : HFunc) (m : List (Nat × Nat)) : Option String
 
 /-- The renaming of a block's windows, read off the output without looking at their operands: the ids
     the window of each rewritten statement defines.  A guess: `bodyOk` checks it. -/
-def inferBody (D : List (Nat × Ty)) : List HStmt → List HStmt → List (Nat × Nat)
+def inferBody (structs : List (String × List Ty)) (D : List (Nat × Ty)) :
+    List HStmt → List HStmt → List (Nat × Nat)
   | [], _ => []
   | s :: rest, body' =>
-    match classify D s with
-    | .ok .inPlace | .error _ => inferBody D rest (body'.drop 1)
+    match classify structs D s with
+    | .ok .inPlace | .error _ => inferBody structs D rest (body'.drop 1)
     | .ok k =>
       let ids := (body'.take k.winLen).filterMap fun w => (w.dsts.head?).map (·.1)
-      k.renPairs ids ++ inferBody D rest (body'.drop k.winLen)
+      k.renPairs ids ++ inferBody structs D rest (body'.drop k.winLen)
 
 /-- The renaming of a pair, read off the output.  A guess. -/
-def infer (f f' : HFunc) : List (Nat × Nat) :=
-  (f.blocks.zip f'.blocks).flatMap fun (b, b') => inferBody f.decls b.body b'.body
+def infer (structs : List (String × List Ty)) (f f' : HFunc) : List (Nat × Nat) :=
+  (f.blocks.zip f'.blocks).flatMap fun (b, b') => inferBody structs f.decls b.body b'.body
 
 /-- Why `checkFunc` rejects the pair, if it does. -/
-def whyFunc (M : HModule) (f f' : HFunc) : Option String := whyWith M f f' (infer f f')
+def whyFunc (M : HModule) (f f' : HFunc) : Option String := whyWith M f f' (infer M.structs f f')
 
 /-- `f'` is `f` legalized (core tier), in the module `M` of the input. -/
 def checkFunc (M : HModule) (f f' : HFunc) : Bool := (whyFunc M f f').isNone
 
 /-! ## Sections and objects -/
 
-/-- Why `S'` is not `S` legalized: the entry, symbols, struct table, globals and fixed memory limit
-    are the same, the entry has no parameters, and every function of `S'` is the legalization of
-    the function of its name in `S` (`checkFunc`); the function and the reason of the first that is
-    not. -/
+/-- The types an instruction names besides the types of its operands and results, other than a
+    `gep`'s: an allocation's, an access's, an `agg.make`'s and its zero fields'. -/
+def _root_.Fe.Sonatina.H.HInst.namedTys : HInst → List Ty
+  | .base (.alloca ty) | .base (.mload _ ty) | .base (.mstore _ _ ty) | .base (.cast _ _ ty) => [ty]
+  | .aggMake ty args => ty :: args.filterMap fun a => match a with | .zero t => some t | _ => none
+  | .truncNuw _ ty => [ty]
+  | _ => []
+
+/-- The types a function declares or names. -/
+def fnTypes (f : HFunc) : List Ty :=
+  f.decls.map (·.2) ++ f.blocks.flatMap fun b => b.body.flatMap fun s => s.inst.namedTys
+
+/-- Every `gep` of the function walks touched struct types. -/
+def gepsIn (T' T : List (String × List Ty)) (f : HFunc) : Bool :=
+  f.blocks.all fun b => b.body.all fun s => match s.inst with
+    | .gep ty _ idxs => gepIn T' T ty idxs
+    | _ => true
+
+/-- Why `S'` is not `S` legalized: the entry, symbols, globals and fixed memory limit are the
+    same, the bytes of each global are the same under the output's struct table, the entry has no
+    parameters, every function of `S'` is the legalization of the function of its name in `S`
+    (`checkFunc`), and the struct types that function names are the input's with their fields
+    widened (the pass leaves a struct type that no value reaches as it was); the function and the
+    reason of the first that is not. -/
 def secWhy (S S' : HSection) : Option (String × String) :=
   if S'.entry ≠ S.entry then some ("section", "entry")
   else if S'.symbols ≠ S.symbols then some ("section", "symbols")
-  else if S'.module.structs ≠ S.module.structs then some ("section", "the struct table changes (tier 2)")
   else if S'.module.globals ≠ S.module.globals then some ("section", "globals")
+  else if !(S.module.globals.all fun g =>
+      (encodeGlobal S'.module.structs g.ty g.init).map (·.data.toList) ==
+        (encodeGlobal S.module.structs g.ty g.init).map (·.data.toList)) then
+    some ("section", "a global's bytes depend on a widened struct field")
   else if S'.module.fixedLimit ≠ S.module.fixedLimit then some ("section", "fixed memory limit")
   else if !((S.module.func? S.entry).any fun f => f.params.isEmpty) then
     some ("section", "the entry takes parameters")
@@ -668,7 +819,11 @@ def secWhy (S S' : HSection) : Option (String × String) :=
     S'.module.funcs.findSome? fun f' =>
       match S.module.func? f'.name with
       | none => some (f'.name, "a function the input does not have")
-      | some f => (whyFunc S.module f f').map fun r => (f'.name, r)
+      | some f =>
+        if !((fnTypes f).all (tyIn S'.module.structs S.module.structs sizeFuel) &&
+            gepsIn S'.module.structs S.module.structs f) then
+          some (f'.name, "a struct type the pass left as it was")
+        else (whyFunc S.module f f').map fun r => (f'.name, r)
 
 /-- `S'` is `S` legalized. -/
 def secCheck (S S' : HSection) : Bool := (secWhy S S').isNone

@@ -1,4 +1,4 @@
-import Fe.Sonatina.Stage3.Steps.EvmLeg
+import Fe.Sonatina.Stage3.Steps.EvmLegTy
 import Fe.Sonatina.Cfg.AdceHSim
 import Fe.Sonatina.Cfg.Conv
 
@@ -16,32 +16,42 @@ namespace Fe.Sonatina.Stage3.Place.EvmLeg
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
-/-- The output's value for an input's: a narrow integer is the 256-bit integer of the same value. -/
-def norm : H.Val → H.Val
-  | .int n x => .int (wbits n) x
-  | v => v
-
-theorem norm_word (addr : Nat → Nat) (v : H.Val) : (norm v).word addr = v.word addr := by
-  cases v <;> simp [norm, H.Val.word]
-
-theorem norm_isScalar (v : H.Val) : (norm v).isScalar = v.isScalar := by cases v <;> rfl
-
-theorem norm_cells (v : H.Val) : (norm v).cells = v.cells := by
-  cases v <;> simp [norm, H.Val.cells]
+theorem norm_cells (v : H.Val) : (norm v).cells = v.cells := cells_norm v
 
 theorem norm_stWord (st : H.State) (v : H.Val) : st.word (norm v) = st.word v := norm_word _ v
 
 theorem norm_range (st : H.State) (v : H.Val) (len : Nat) : st.range (norm v) len = st.range v len := by
   cases v <;> simp [norm, H.State.range]
 
-/-- A value that fits a type the pass does not widen is its own `norm`. -/
-theorem norm_eq_of_fits {structs : List (String × List Ty)} {v : H.Val} {τ : Ty}
-    (h : v.fitsIn structs τ = true) (hn : narrowTy τ = false) : norm v = v := by
+/-- A type the pass keeps the values of: not a narrow integer, and an aggregate only if it is stable
+    (its leaves are words and pointers). -/
+def plainTy (structs : List (String × List Ty)) (τ : Ty) : Prop :=
+  narrowTy τ = false ∧ (Ty.value τ = false → stableTy structs sizeFuel τ = true)
+
+theorem plainTy_of_B {structs : List (String × List Ty)} {t : Ty} (h : plainTyB structs t = true) :
+    plainTy structs t := by
+  simp only [plainTyB, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
+  refine ⟨h.1, fun hv => ?_⟩
+  rcases h.2 with h2 | h2
+  · simp [h2] at hv
+  · exact h2
+
+/-- A value that fits a type the pass keeps the values of is its own `norm`. -/
+theorem norm_eq_of_plain {structs : List (String × List Ty)} {v : H.Val} {τ : Ty}
+    (h : v.fitsIn structs τ = true) (hp : plainTy structs τ) : norm v = v := by
   cases v with
   | int n x =>
+    obtain ⟨hn, -⟩ := hp
     cases τ <;> simp_all [H.Val.fitsIn, norm, wbits, narrowTy, narrow]
   | ptr b o => rfl
-  | agg fs => rfl
+  | agg fs =>
+    obtain ⟨-, hs⟩ := hp
+    have hv : Ty.value τ = false := by
+      cases τ with
+      | int n => simp [H.Val.fitsIn, Ty.fieldTys] at h
+      | ptr p => simp [H.Val.fitsIn, Ty.fieldTys] at h
+      | _ => rfl
+    exact norm_stable (hs hv) h
 
 /-- A narrow value that fits an `iN` is an `iN`, below `2 ^ N`, and its `norm` is the `i256` of it. -/
 theorem norm_of_fits_narrow {structs : List (String × List Ty)} {v : H.Val} {N : Nat}
@@ -55,25 +65,22 @@ theorem fitsIn_of_bits {structs : List (String × List Ty)} {v : H.Val} {a b : T
   cases a <;> cases b <;> cases v <;>
     simp_all [H.Val.fitsIn, Ty.value, Ty.bits, Ty.fieldTys]
 
-/-- The value fits `legalTy τ` as it fits `τ`, for a type the pass keeps the width of. -/
-theorem fitsIn_legal {structs : List (String × List Ty)} {v : H.Val} {τ : Ty}
-    (hn : narrowTy τ = false) : v.fitsIn structs (legalTy τ) = v.fitsIn structs τ := by
-  cases τ <;> cases v <;> simp_all [H.Val.fitsIn, legalTy, narrowTy, wbits, Ty.fieldTys]
-
-/-- The widening of a value of type `τ` fits `legalTy τ`. -/
-theorem fitsIn_norm_legal {structs : List (String × List Ty)} {v : H.Val} {τ : Ty}
-    (h : v.fitsIn structs τ = true) : (norm v).fitsIn structs (legalTy τ) = true := by
-  by_cases hn : narrowTy τ = true
-  · cases τ <;> simp [narrowTy] at hn
-    next N =>
-      obtain ⟨x, rfl, hx, hv⟩ := norm_of_fits_narrow hn h
-      have h256 : x < 2 ^ 256 :=
-        Nat.lt_of_lt_of_le hx (Nat.pow_le_pow_right (by decide) (by
-          simp only [narrow, Bool.or_eq_true, beq_iff_eq] at hn; omega))
-      simp_all [H.Val.fitsIn, legalTy, norm, wbits]
-  · have hn' : narrowTy τ = false := by simpa using hn
-    rw [norm_eq_of_fits h hn', fitsIn_legal hn']
-    exact h
+/-- The value fits `legalTy τ` as it fits `τ`, for a type the pass keeps the values of. -/
+theorem fitsIn_legal {T' T : List (String × List Ty)} {v : H.Val} {τ : Ty}
+    (hp : plainTy T τ) (hi : tyIn T' T sizeFuel τ = true) :
+    v.fitsIn T' (legalTy τ) = v.fitsIn T τ := by
+  obtain ⟨hn, hs⟩ := hp
+  cases v with
+  | agg fs =>
+    cases τ with
+    | int n => simp [legalTy, H.Val.fitsIn, Ty.fieldTys]
+    | ptr p => simp [legalTy, H.Val.fitsIn, Ty.fieldTys]
+    | _ =>
+      have := fitsIn_stable (T' := T') (.agg fs) _ sizeFuel (hs (by simp [Ty.value])) hi
+      rw [← this]
+      simp [legalMem, legalTy, legalTy_array]
+  | _ =>
+    cases τ <;> simp_all [H.Val.fitsIn, legalTy, legalTy_array, narrowTy, wbits, Ty.fieldTys]
 
 /-! ## The environments -/
 
@@ -133,11 +140,11 @@ theorem EnvT.bind {structs D ρ} (hinj : RInj D ρ) (g : (Nat × Ty) × H.Val �
 
 /-- The input's binding, from the output's: the output's values are the input's widened, the input's
     fit their declared types, and the declared values are bound where the output binds them. -/
-theorem bindVals_input {structs D ρ} (hinj : RInj D ρ) {e' e e₁' : HEnv} {ds : List (Nat × Ty)}
-    {vs vs' : List H.Val} (h : EnvT structs D ρ e' e) (hvs : vs' = vs.map norm)
+theorem bindVals_input {structs D ρ} {T' : List (String × List Ty)} (hinj : RInj D ρ)
+    {e' e e₁' : HEnv} {ds : List (Nat × Ty)} {vs vs' : List H.Val} (h : EnvT structs D ρ e' e) (hvs : vs' = vs.map norm)
     (hfit : ∀ z ∈ ds.zip vs, z.2.fitsIn structs z.1.2 = true) (hlen : ds.length = vs.length)
     (hd : ∀ d ∈ ds, D.lookup d.1 = some d.2 ∧ ρ d.1 = d.1 ∧ d.1 ∈ D.map (·.1))
-    (hb : H.bindVals structs e' (ds.map fun d => (d.1, legalTy d.2)) vs' = some e₁') :
+    (hb : H.bindVals T' e' (ds.map fun d => (d.1, legalTy d.2)) vs' = some e₁') :
     ∃ e₁, H.bindVals structs e ds vs = some e₁ ∧ EnvT structs D ρ e₁' e₁ := by
   subst hvs
   rw [AdceH.bindVals_iff] at hb
@@ -152,10 +159,12 @@ theorem bindVals_input {structs D ρ} (hinj : RInj D ρ) {e' e e₁' : HEnv} {ds
     exact ⟨rfl, h1, hfit z hz, h2, h3⟩)
 
 /-- Binding values that fit declared types the pass keeps: the output binds the same values. -/
-theorem bindVals_plain {structs D ρ} (hinj : RInj D ρ) {e' e e₁' : HEnv} {ds : List (Nat × Ty)}
-    {vs : List H.Val} (h : EnvT structs D ρ e' e) (hnn : ∀ d ∈ ds, narrowTy d.2 = false)
+theorem bindVals_plain {structs D ρ} {T' : List (String × List Ty)} (hinj : RInj D ρ)
+    {e' e e₁' : HEnv} {ds : List (Nat × Ty)}
+    {vs : List H.Val} (h : EnvT structs D ρ e' e) (hnn : ∀ d ∈ ds, plainTy structs d.2)
+    (hti : ∀ d ∈ ds, tyIn T' structs sizeFuel d.2 = true)
     (hd : ∀ d ∈ ds, D.lookup d.1 = some d.2 ∧ ρ d.1 = d.1 ∧ d.1 ∈ D.map (·.1))
-    (hb : H.bindVals structs e' (ds.map fun d => (d.1, legalTy d.2)) vs = some e₁') :
+    (hb : H.bindVals T' e' (ds.map fun d => (d.1, legalTy d.2)) vs = some e₁') :
     ∃ e₁, H.bindVals structs e ds vs = some e₁ ∧ EnvT structs D ρ e₁' e₁ := by
   have hb' := hb
   rw [AdceH.bindVals_iff] at hb'
@@ -167,13 +176,13 @@ theorem bindVals_plain {structs D ρ} (hinj : RInj D ρ) {e' e e₁' : HEnv} {ds
   have hfit : ∀ z ∈ ds.zip vs, z.2.fitsIn structs z.1.2 = true := by
     intro z hz
     have := hf ((z.1.1, legalTy z.1.2), z.2) (by rw [hzz]; exact List.mem_map_of_mem hz)
-    have hn := hnn z.1 (List.of_mem_zip (show (z.1, z.2) ∈ ds.zip vs from hz)).1
-    simpa [fitsIn_legal hn] using this
+    have hm := List.of_mem_zip (show (z.1, z.2) ∈ ds.zip vs from hz)
+    simpa [fitsIn_legal (hnn z.1 hm.1) (hti z.1 hm.1)] using this
   refine ⟨_, (AdceH.bindVals_iff).mpr ⟨hlen, hfit, rfl⟩, ?_⟩
   rw [hzz, List.foldl_map]
   exact EnvT.bind hinj (fun z => z.2) (ds.zip vs) h (fun z hz => by
     have hm := List.of_mem_zip (show (z.1, z.2) ∈ ds.zip vs from hz)
     obtain ⟨h1, h2, h3⟩ := hd z.1 hm.1
-    exact ⟨(norm_eq_of_fits (hfit z hz) (hnn z.1 hm.1)).symm, h1, hfit z hz, h2, h3⟩)
+    exact ⟨(norm_eq_of_plain (hfit z hz) (hnn z.1 hm.1)).symm, h1, hfit z hz, h2, h3⟩)
 
 end Fe.Sonatina.Stage3.Place.EvmLeg

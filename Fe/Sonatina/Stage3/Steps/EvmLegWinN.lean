@@ -89,16 +89,16 @@ theorem exec_win {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} :
     · exact absurd (hSyn_call.mp hs') (fun h' => hnc _ _ h')
 
 /-- A window of any length for an input statement of two results. -/
-theorem winN_sim2 {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
+theorem winN_sim2 {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)}
     {D : List (Nat × Ty)} {ρ : Nat → Nat} (hinj : RInj D ρ) {s : HStmt} {d₁ d₂ : Nat} {τ₁ τ₂ : Ty}
     (hsd : s.dsts = [(d₁, τ₁), (d₂, τ₂)]) (hnb : newBound D s = none) {ws : List HStmt}
-    (hws : ∀ w ∈ ws, WinStmt c I w) {e' e : HEnv} {st : H.State} {bnd : List (Nat × Nat)}
+    (hws : ∀ w ∈ ws, WinStmt c' I w) {e' e : HEnv} {st : H.State} {bnd : List (Nat × Nat)}
     (hE : EnvT c.structs D ρ e' e) (hB : BoundsOk D e bnd)
-    (hsim : ∀ e'₁, WinRun c I ws e' st e'₁ → ∃ v₁ v₂, H.stepInst c I e st s.inst = .ok [v₁, v₂] st ∧
+    (hsim : ∀ e'₁, WinRun c' I ws e' st e'₁ → ∃ v₁ v₂, H.stepInst c I e st s.inst = .ok [v₁, v₂] st ∧
       v₁.fitsIn c.structs τ₁ = true ∧ v₂.fitsIn c.structs τ₂ = true ∧
       EnvT c.structs D ρ e'₁ ((e.insert d₁ v₁).insert d₂ v₂))
-    {rest' : List HStmt} {b' : (HLang c I).BO}
-    (h : ExecBodyO (HLang c I) C' e' (ws ++ rest') st b') :
+    {rest' : List HStmt} {b' : (HLang c' I).BO}
+    (h : ExecBodyO (HLang c' I) C' e' (ws ++ rest') st b') :
     StmtSim C' C c.structs D ρ bnd s e st rest' b' := by
   obtain ⟨e'₁, hrun, hrest⟩ := exec_win ws rest' e' st b' hws h
   obtain ⟨v₁, v₂, hin, hf₁, hf₂, hE₁⟩ := hsim e'₁ hrun

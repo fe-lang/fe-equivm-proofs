@@ -200,18 +200,18 @@ theorem ExecBodyO.cons_inv {F B S T : Type} {Y : Syn F B S T} {L : Lang Y} {C : 
   | callHalt hs ha hc => exact .inr (.inr (.inr ⟨_, _, _, _, hs, ha, hc, rfl⟩))
 
 /-- The output's call arguments are the input's widened, and the callee's convention takes them. -/
-theorem call_args {c : H.Ctx} {I : ExecutionEnv} {M : HModule} {D : List (Nat × Ty)} {ρ : Nat → Nat}
+theorem call_args {c' c : H.Ctx} {I : ExecutionEnv} {M : HModule} {D : List (Nat × Ty)} {ρ : Nat → Nat}
     {s : HStmt} {g : String} {as : List Operand} (hsi : s.inst = .base (.call g as))
     (hw : callWhy c.structs M D s g as = none) {e' e : HEnv} {st : H.State}
     (hE : EnvT c.structs D ρ e' e) {g' : String} {as' : List Operand}
     (hs : hSyn.call? (legalStmt ρ s) = some (g', as')) {vs'' : List H.Val}
     (ha : as'.mapM (evalOp e') = some vs'') :
     g' = g ∧ ∃ vs, as.mapM (evalOp e) = some vs ∧ vs'' = vs.map norm ∧
-      (K c I M g).pre () ⟨vs'', st, vs, st⟩ := by
+      (K c' c I M g).pre () ⟨vs'', st, vs, st⟩ := by
   have hcall : (legalStmt ρ s).inst = .base (.call g (as.map (wop ρ))) := by
     simp [legalStmt, hsi, HInst.legalize, HInst.mapOps, Inst.mapOps]
   obtain ⟨callee, hcf, hpv, hrv, hlenA, hvo, hargs, hlenD, hdsts⟩ := callWhy_facts hw
-  have hKg : K c I M g = kConv c I callee := by simp [K, hcf]
+  have hKg : K c' c I M g = kConv c' c I callee := by simp [K, hcf]
   have hsi' := hSyn_call.mp hs
   rw [hcall] at hsi'
   simp only [HInst.base.injEq, Inst.call.injEq] at hsi'
@@ -262,19 +262,20 @@ theorem newBound_call {D : List (Nat × Ty)} {s : HStmt} {g : String} {as : List
   rw [hsi]
   split <;> simp_all
 
-theorem call_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)} {M : HModule}
-    {D : List (Nat × Ty)} {ρ : Nat → Nat} (hC : CallLeConv (K c I M) C' C) (hinj : RInj D ρ)
+theorem call_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
+    {C : CallRel (HLang c I)} {M : HModule}
+    {D : List (Nat × Ty)} {ρ : Nat → Nat} (hC : CallLeConv (K c' c I M) C' C) (hinj : RInj D ρ)
     {s : HStmt} {g : String} {as : List Operand} (hsi : s.inst = .base (.call g as))
     (hw : callWhy c.structs M D s g as = none)
     (hdst : ∀ d ∈ s.dsts, D.lookup d.1 = some d.2 ∧ ρ d.1 = d.1 ∧ d.1 ∈ D.map (·.1))
-    {e' e : HEnv} {st : H.State} {rest' : List HStmt} {b' : (HLang c I).BO} {bnd : List (Nat × Nat)}
+    {e' e : HEnv} {st : H.State} {rest' : List HStmt} {b' : (HLang c' I).BO} {bnd : List (Nat × Nat)}
     (hE : EnvT c.structs D ρ e' e) (hB : BoundsOk D e bnd)
-    (h : ExecBodyO (HLang c I) C' e' (legalStmt ρ s :: rest') st b') :
+    (h : ExecBodyO (HLang c' I) C' e' (legalStmt ρ s :: rest') st b') :
     StmtSim C' C c.structs D ρ bnd s e st rest' b' := by
   have hcall : (legalStmt ρ s).inst = .base (.call g (as.map (wop ρ))) := by
     simp [legalStmt, hsi, HInst.legalize, HInst.mapOps, Inst.mapOps]
   obtain ⟨callee, hcf, hpv, hrv, hlenA, hvo, hargs, hlenD, hdsts⟩ := callWhy_facts hw
-  have hKg : K c I M g = kConv c I callee := by simp [K, hcf]
+  have hKg : K c' c I M g = kConv c' c I callee := by simp [K, hcf]
   rcases ExecBodyO.cons_inv h with ⟨vs₀, st₀, e₀, hst, -, -⟩ | ⟨x, hst, -⟩ |
       ⟨g', as', vs', rs', st₁', e'₁, hs, ha, hc, hb, hr⟩ | ⟨g', as', vs', x, hs, ha, hc, rfl⟩
   · cases hst <;> simp_all [H.stepInst]
@@ -296,7 +297,7 @@ theorem call_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)} {M 
         have hlr' : rs.length = callee.rets.length := by simpa using hlr
         have hl : s.dsts.length = rs.length := by omega
         have hrs' : rs' = rs.map norm := hrs
-        have hb' : H.bindVals c.structs e' ((s.dsts).map fun d => (d.1, legalTy d.2)) (rs.map norm)
+        have hb' : H.bindVals c'.structs e' ((s.dsts).map fun d => (d.1, legalTy d.2)) (rs.map norm)
             = some e'₁ := by rw [← hrs']; exact hb
         obtain ⟨e₁, hbind, hE₁⟩ := bindVals_input hinj hE rfl hfit hl hdst hb'
         have hcs : updBounds D bnd s = bnd.filter fun p => !(s.dsts.any (·.1 == p.1)) := by

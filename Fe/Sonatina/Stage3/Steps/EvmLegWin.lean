@@ -93,14 +93,14 @@ theorem newBound_zext {D : List (Nat × Ty)} {s : HStmt} {d m : Nat} {x : Operan
   by_cases hm : m = 256 <;> simp [hm]
 
 /-- The value of a narrow operand: below `2 ^ k`, so also the widening that `trunc` reads. -/
-theorem zext_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
+theorem zext_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)}
     {D : List (Nat × Ty)} {ρ : Nat → Nat} (hinj : RInj D ρ) {s : HStmt} {d w : Nat} {x : Operand}
     {m k : Nat} (hsd : s.dsts = [(d, .int m)]) (hsi : s.inst = .base (.cast .zext x (.int m)))
     (hk : opBits D x = some k) (hk1 : k = 1 ∨ narrow k = true) (hkm : k < m)
     (hm : narrow m = true ∨ m = 256) (hdl : D.lookup d = some (.int m)) (hdk : d ∈ D.map (·.1))
-    (hρ : ρ d = w) {e' e : HEnv} {st : H.State} {rest' : List HStmt} {b' : (HLang c I).BO}
+    (hρ : ρ d = w) {e' e : HEnv} {st : H.State} {rest' : List HStmt} {b' : (HLang c' I).BO}
     {bnd : List (Nat × Nat)} (hE : EnvT c.structs D ρ e' e) (hB : BoundsOk D e bnd)
-    (h : ExecBodyO (HLang c I) C' e'
+    (h : ExecBodyO (HLang c' I) C' e'
       (⟨[(w, .int 256)], .base (if k == 1 then .cast .bitcast (wop ρ x) (.int 256)
         else .bin .or (wop ρ x) (.imm 256 0))⟩ :: rest') st b') :
     StmtSim C' C c.structs D ρ bnd s e st rest' b' := by
@@ -121,8 +121,8 @@ theorem zext_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
   · intro a; split <;> simp
   · intro g as; split <;> simp
   · split
-    · exact stepInst_cast_pure c I e' st _ _ _
-    · exact stepInst_bin_pure c I e' st _ _ _
+    · exact stepInst_cast_pure c' I e' st _ _ _
+    · exact stepInst_bin_pure c' I e' st _ _ _
   · intro vs st₁ hok
     cases hx : evalOp e x with
     | none =>
@@ -232,19 +232,19 @@ theorem newBound_trunc {D : List (Nat × Ty)} {s : HStmt} {x : Operand} {ty : Ty
   split <;> simp_all
 
 /-- `trunc` of a 256-bit value to a narrow type, masked. -/
-theorem trunc256_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
+theorem trunc256_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)}
     {D : List (Nat × Ty)} {ρ : Nat → Nat} (hinj : RInj D ρ) {s : HStmt} {d w : Nat} {x : Operand}
     {n : Nat} (hsd : s.dsts = [(d, .int n)]) (hsi : s.inst = .base (.cast .trunc x (.int n)))
     (hk : opBits D x = some 256) (hn : narrow n = true) (hdl : D.lookup d = some (.int n))
     (hdk : d ∈ D.map (·.1)) (hρ : ρ d = w) {e' e : HEnv} {st : H.State} {rest' : List HStmt}
-    {b' : (HLang c I).BO} {bnd : List (Nat × Nat)} (hE : EnvT c.structs D ρ e' e)
+    {b' : (HLang c' I).BO} {bnd : List (Nat × Nat)} (hE : EnvT c.structs D ρ e' e)
     (hB : BoundsOk D e bnd)
-    (h : ExecBodyO (HLang c I) C' e'
+    (h : ExecBodyO (HLang c' I) C' e'
       (⟨[(w, .int 256)], .base (.bin .and (wop ρ x) (.imm 256 (2 ^ n - 1)))⟩ :: rest') st b') :
     StmtSim C' C c.structs D ρ bnd s e st rest' b' := by
   obtain ⟨t, ht, hval, hbits, hvo⟩ := opBits_value hk
   refine win1_sim hinj hsd hdl hdk hρ (i' := .base (.bin .and (wop ρ x) (.imm 256 (2 ^ n - 1))))
-    (by simp) (by simp) (by simp) (stepInst_bin_pure c I e' st _ _ _) ?_ hE h
+    (by simp) (by simp) (by simp) (stepInst_bin_pure c' I e' st _ _ _) ?_ hE h
   intro vs st₁ hok
   cases hx : evalOp e x with
   | none =>
@@ -279,19 +279,19 @@ theorem trunc256_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
       exact .inl (filter_ext hsd p hp)
 
 /-- `trunc` with the mask omitted: the operand is bounded below `2 ^ n` by the block. -/
-theorem trunc_omit_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
+theorem trunc_omit_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)}
     {D : List (Nat × Ty)} {ρ : Nat → Nat} (hinj : RInj D ρ) {s : HStmt} {d w : Nat} {x : Operand}
     {n : Nat} (hsd : s.dsts = [(d, .int n)]) (hsi : s.inst = .base (.cast .trunc x (.int n)))
     (hk : opBits D x = some 256) (hn : narrow n = true) (hdl : D.lookup d = some (.int n))
     (hdk : d ∈ D.map (·.1)) (hρ : ρ d = w) {e' e : HEnv} {st : H.State} {rest' : List HStmt}
-    {b' : (HLang c I).BO} {bnd : List (Nat × Nat)} (hE : EnvT c.structs D ρ e' e)
+    {b' : (HLang c' I).BO} {bnd : List (Nat × Nat)} (hE : EnvT c.structs D ρ e' e)
     (hB : BoundsOk D e bnd) (hfit : fitsLocally bnd x n = true)
-    (h : ExecBodyO (HLang c I) C' e'
+    (h : ExecBodyO (HLang c' I) C' e'
       (⟨[(w, .int 256)], .base (.bin .or (wop ρ x) (.imm 256 0))⟩ :: rest') st b') :
     StmtSim C' C c.structs D ρ bnd s e st rest' b' := by
   obtain ⟨t, ht, hval, hbits, hvo⟩ := opBits_value hk
   refine win1_sim hinj hsd hdl hdk hρ (i' := .base (.bin .or (wop ρ x) (.imm 256 0)))
-    (by simp) (by simp) (by simp) (stepInst_bin_pure c I e' st _ _ _) ?_ hE h
+    (by simp) (by simp) (by simp) (stepInst_bin_pure c' I e' st _ _ _) ?_ hE h
   intro vs st₁ hok
   -- the operand is an integer below `2 ^ n`
   obtain ⟨y, hx, hy⟩ : ∃ y, evalOp e x = some (.int 256 y) ∧ y < 2 ^ n := by
@@ -329,15 +329,15 @@ theorem trunc_omit_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I
     exact .inl (filter_ext hsd p hp)
 
 /-- `trunc` of a narrow value: `or` into a temporary, then the mask. -/
-theorem trunc_narrow_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
+theorem trunc_narrow_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)}
     {D : List (Nat × Ty)} {ρ : Nat → Nat} (hinj : RInj D ρ) {s : HStmt} {d w₁ w₂ : Nat} {x : Operand}
     {n k : Nat} (hsd : s.dsts = [(d, .int n)]) (hsi : s.inst = .base (.cast .trunc x (.int n)))
     (hk : opBits D x = some k) (hkn : narrow k = true) (hn : narrow n = true)
     (hdl : D.lookup d = some (.int n)) (hdk : d ∈ D.map (·.1)) (hρ : ρ d = w₂)
     (hw₁ : ∀ x ∈ D.map (·.1), ρ x ≠ w₁) {e' e : HEnv} {st : H.State} {rest' : List HStmt}
-    {b' : (HLang c I).BO} {bnd : List (Nat × Nat)} (hE : EnvT c.structs D ρ e' e)
+    {b' : (HLang c' I).BO} {bnd : List (Nat × Nat)} (hE : EnvT c.structs D ρ e' e)
     (hB : BoundsOk D e bnd)
-    (h : ExecBodyO (HLang c I) C' e'
+    (h : ExecBodyO (HLang c' I) C' e'
       (⟨[(w₁, .int 256)], .base (.bin .or (wop ρ x) (.imm 256 0))⟩ ::
         ⟨[(w₂, .int 256)], .base (.bin .and (.var w₁) (.imm 256 (2 ^ n - 1)))⟩ :: rest') st b') :
     StmtSim C' C c.structs D ρ bnd s e st rest' b' := by
@@ -347,7 +347,7 @@ theorem trunc_narrow_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c
   refine win2t_sim hinj hsd hdl hdk hρ hw₁ (i₁ := .base (.bin .or (wop ρ x) (.imm 256 0)))
     (i₂ := .base (.bin .and (.var w₁) (.imm 256 (2 ^ n - 1))))
     (by simp) (by simp) (by simp) (by simp) (by simp) (by simp)
-    (stepInst_bin_pure c I e' st _ _ _) (fun _ => stepInst_bin_pure c I _ st _ _ _) ?_ hE h
+    (stepInst_bin_pure c' I e' st _ _ _) (fun _ => stepInst_bin_pure c' I _ st _ _ _) ?_ hE h
   intro vs₁ st₁ hok₁
   cases hx : evalOp e x with
   | none =>
@@ -366,7 +366,7 @@ theorem trunc_narrow_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c
     intro vs₂ st₂ hok₂
     have hw : evalOp (e'.insert w₁ (.int 256 y)) (.var w₁) = some (.int 256 y) := by
       simp [H.evalOp, Cfg.insert_get]
-    rw [and_out (c := c) (I := I) (st := st) hn hw (Or.inl ⟨y, rfl⟩)] at hok₂
+    rw [and_out (c := c') (I := I) (st := st) hn hw (Or.inl ⟨y, rfl⟩)] at hok₂
     simp only [IRes.ok.injEq] at hok₂
     obtain ⟨rfl, hst₂⟩ := hok₂
     have hlt : y % 2 ^ n < 2 ^ n := Nat.mod_lt _ (Nat.two_pow_pos n)

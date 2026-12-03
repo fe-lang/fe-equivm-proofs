@@ -65,6 +65,7 @@ def rejects (r : String) (types : List String) (fns : List String) (post : Strin
     dbgTrace s!"expected {repr r}, got {repr w}" fun _ => false
 
 def noTypes : List String := []
+def noStructs : List (String × List Ty) := []
 def ts : List String := ["type @S = {i256, i256};"]
 
 /-! ## Real pairs: FeConstant, corpus v18 `-O0` -/
@@ -773,7 +774,7 @@ func private %f(v0.*i64) -> i64 {
         return v1;
 }
 "
-#guard rejects "tier 2" noTypes [narrowLoadPre] "
+#guard rejects "narrow typed load" noTypes [narrowLoadPre] "
 func private %f(v0.*i256) -> i256 {
     block0:
         v1.i256 = mload v0 i256;
@@ -1049,9 +1050,8 @@ func private %extra() {
         evm_stop;
 }
 "))).any (·.2 == "a function the input does not have")
-/- A changed struct table. -/
-#guard (secWhy (secOf ["type @S = {i1};"] mainPre) (secOf ["type @S = {i256};"] mainPost)).any
-  (has ·.2 "struct table")
+/- A struct table that no function of the section reaches is left as it was, or widened. -/
+#guard (secWhy (secOf ["type @S = {i1};"] mainPre) (secOf ["type @S = {i256};"] mainPost)).isNone
 #guard (secWhy (secOf ["type @S = {i1};"] mainPre) (secOf ["type @S = {i1};"] mainPost)).isNone
 #guard check ⟨secOf noTypes mainPre, secOf noTypes mainPre⟩ ⟨secOf noTypes mainPost, secOf noTypes mainPost⟩
 
@@ -1126,9 +1126,9 @@ def sumOf (i : HInst) : Option H.Val :=
 
 -- an overflow operation that reads its own result is not a window (the second statement would read
 -- the first's value), one that does not is
-#guard (classify [(1, .int 256), (3, .int 256), (4, .int 1)]
+#guard (classify noStructs [(1, .int 256), (3, .int 256), (4, .int 1)]
   ⟨[(3, .int 256), (4, .int 1)], .base (.ovf .uaddo (.var 3) (.var 1))⟩).toOption.isNone
-#guard (classify [(1, .int 256), (3, .int 256), (4, .int 1)]
+#guard (classify noStructs [(1, .int 256), (3, .int 256), (4, .int 1)]
   ⟨[(3, .int 256), (4, .int 1)], .base (.ovf .uaddo (.var 1) (.var 1))⟩).toOption.isSome
 
 /-! ## `umulo` at 256 bits (corpus v18, `-O0`: the pass's two windows) -/
@@ -1237,5 +1237,81 @@ func private %f(v0.i256) -> i256 {
         return v1;
 }
 "
+
+/-! ## Aggregates with narrow and `i1` members (tier A)
+
+The pass widens the members of a struct type that a value reaches, `i1` ones too (`i256`), and
+rewrites an `agg.make` with an `i1` operand to widen it through a `bitcast` first, and an
+`extract_value` of an `i1` member to read the word and `bitcast` it to `i1`. -/
+
+def sPre : String := "
+func private %f(v0.i1, v1.i8, v2.*@S) -> i1 {
+    block0:
+        v3.@S = agg.make @S v0 v1;
+        mstore v2 v3 @S;
+        v4.i1 = extract_value v3 0.i256;
+        v5.i8 = extract_value v3 1.i256;
+        v6.i256 = zext v5 i256;
+        return v4;
+}
+"
+def sPost : String := "
+func private %f(v0.i1, v1.i256, v2.*@S) -> i1 {
+    block0:
+        v10.i256 = bitcast v0 i256;
+        v3.@S = agg.make @S v10 v1;
+        mstore v2 v3 @S;
+        v11.i256 = extract_value v3 0.i256;
+        v12.i1 = bitcast v11 i1;
+        v5.i256 = extract_value v3 1.i256;
+        v13.i256 = or v5 0.i256;
+        return v12;
+}
+"
+def sTypes : List String := ["type @S = {i1, i8};"]
+def sTypesPost : List String := ["type @S = {i256, i256};"]
+def mainFn : String := "
+func private %main() {
+    block0:
+        evm_stop;
+}
+"
+#guard (secWhy (secOf sTypes (sPre ++ mainFn)) (secOf sTypesPost (sPost ++ mainFn))).isNone
+#guard check ⟨secOf sTypes (sPre ++ mainFn), secOf sTypes (sPre ++ mainFn)⟩
+  ⟨secOf sTypesPost (sPost ++ mainFn), secOf sTypesPost (sPost ++ mainFn)⟩
+-- the struct table not widened where the function reaches it
+#guard (secWhy (secOf sTypes (sPre ++ mainFn)) (secOf sTypes (sPost ++ mainFn))).any
+  (has ·.2 "left as it was")
+#guard (secWhy (secOf sTypes (sPre ++ mainFn)) (secOf ["type @S = {i1, i256};"] (sPost ++ mainFn))).any
+  (has ·.2 "left as it was")
+-- the `i1` operand of the `agg.make` not widened, the `i1` member read without the `bitcast`
+#guard (secWhy (secOf sTypes (sPre ++ mainFn))
+    (secOf sTypesPost (sPost.replace "agg.make @S v10 v1" "agg.make @S v0 v1" ++ mainFn))).any
+  (has ·.2 "differs")
+#guard (secWhy (secOf sTypes (sPre ++ mainFn))
+    (secOf sTypesPost (sPost.replace "v12.i1 = bitcast v11 i1" "v12.i1 = and v11 1.i256" ++ mainFn))).any
+  (has ·.2 "differs")
+-- a load of an aggregate with narrow members is a narrow typed load
+#guard (secWhy (secOf sTypes ("
+func private %f(v0.*@S) -> i256 {
+    block0:
+        v1.@S = mload v0 @S;
+        v2.i8 = extract_value v1 1.i256;
+        v3.i256 = zext v2 i256;
+        return v3;
+}
+" ++ mainFn)) (secOf sTypesPost ("
+func private %f(v0.*@S) -> i256 {
+    block0:
+        v1.@S = mload v0 @S;
+        v2.i256 = extract_value v1 1.i256;
+        v4.i256 = or v2 0.i256;
+        return v4;
+}
+" ++ mainFn))).any (has ·.2 "narrow typed load")
+-- a global whose bytes depend on a widened struct: the Lean encoder packs `i8` members
+#guard (secWhy ⟨{ modOf sTypes [mainFn] with globals := [⟨"$g", .struct "S", .struct [.int 1, .int 8]⟩] }, "main", []⟩
+    ⟨{ modOf sTypesPost [mainFn] with globals := [⟨"$g", .struct "S", .struct [.int 1, .int 8]⟩] }, "main", []⟩).any
+  (has ·.2 "global")
 
 end Fe.Sonatina.Stage3.Place.EvmLeg.Tests

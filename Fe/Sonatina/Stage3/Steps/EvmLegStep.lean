@@ -13,21 +13,10 @@ namespace Fe.Sonatina.Stage3.Place.EvmLeg
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
-theorem sizeOf_legalTy (structs : List (String × List Ty)) (fuel : Nat) (t : Ty) :
-    H.sizeOf structs fuel (legalTy t) = H.sizeOf structs fuel t := by
-  cases t <;> simp [legalTy, H.sizeOf]
-
-theorem gepOffset_legalTy (structs : List (String × List Ty)) (w : H.Val → Nat) (idxs : List H.Val) :
-    ∀ t : Ty, H.gepOffset structs w (legalTy t) idxs = H.gepOffset structs w t idxs := by
-  induction idxs with
-  | nil => intro t; simp [H.gepOffset]
-  | cons i rest ih =>
-    intro t
-    cases t with
-    | ptr e =>
-      simp only [legalTy, H.gepOffset, sizeOf_legalTy, ih]
-    | _ => simp [legalTy, H.gepOffset, wbits]
-          <;> (try cases ‹Nat›) <;> simp [H.gepOffset]
+/-- The output's context against the input's: the same symbols (the struct tables are related by
+    `tyIn` and `gepIn` where the function's types are). -/
+structure CtxRel (c' c : H.Ctx) : Prop where
+  symbol : c'.symbol = c.symbol
 
 /-- The instructions whose types the pass widens. -/
 def special : HInst → Prop
@@ -78,14 +67,36 @@ theorem fits_ptr (v : H.Val) (t t' : Ty) : v.fits (.ptr t) = v.fits (.ptr t') :=
   cases v <;> rfl
 
 theorem legalTy_cases {ty : Ty} (h : narrowTy ty = false) :
-    legalTy ty = ty ∨ ∃ t, ty = .ptr t ∧ legalTy ty = .ptr (legalTy t) := by
+    legalTy ty = ty ∨ (∃ t, ty = .ptr t ∧ legalTy ty = .ptr (legalTy t)) ∨ ∃ e n, ty = .array e n := by
   cases ty with
   | int n => left; simp only [narrowTy] at h; simp [legalTy, wbits, h]
-  | ptr t => right; exact ⟨t, rfl, rfl⟩
+  | ptr t => right; left; exact ⟨t, rfl, rfl⟩
+  | array e n => right; right; exact ⟨e, n, rfl⟩
   | _ => left; rfl
 
+theorem stepInst_tbl {c' c : H.Ctx} (hsym : c'.symbol = c.symbol) {I : ExecutionEnv} {e : HEnv}
+    {st : H.State} {i : HInst} (h : tblFree i = true) :
+    H.stepInst c' I e st i = H.stepInst c I e st i := by
+  cases i with
+  | base j =>
+    cases j with
+    | mload a ty =>
+      simp only [tblFree] at h
+      simp [H.stepInst, h]
+    | mstore a v ty =>
+      simp only [tblFree] at h
+      simp [H.stepInst, h]
+    | symAddr s => simp [H.stepInst, hsym]
+    | symSize s => simp [H.stepInst, hsym]
+    | _ => simp [H.stepInst]
+  | gep _ _ _ => simp [tblFree] at h
+  | aggMake _ _ => simp [tblFree] at h
+  | mloadBytes _ _ => simp [H.stepInst]
+  | truncNuw _ _ => simp [H.stepInst]
+  | extractConst _ _ => simp [H.stepInst]
+
 theorem stepInst_legalize (c : H.Ctx) (I : ExecutionEnv) (e : HEnv) (st : H.State)
-    (g : Operand → Operand) (i : HInst) (hemb : embOk i = true) :
+    (g : Operand → Operand) (i : HInst) (hemb : embOk i = true) (hcf : tblFree i = true) :
     H.stepInst c I e st (i.legalize g) = H.stepInst c I e st (i.mapOps g) := by
   cases i with
   | base j =>
@@ -93,32 +104,34 @@ theorem stepInst_legalize (c : H.Ctx) (I : ExecutionEnv) (e : HEnv) (st : H.Stat
     | alloca ty => simp [HInst.legalize, HInst.mapOps, Inst.mapOps, H.stepInst]
     | mload a ty =>
       simp only [embOk, Bool.not_eq_true'] at hemb
-      rcases legalTy_cases hemb with h | ⟨t, rfl, h⟩
+      simp only [tblFree] at hcf
+      rcases legalTy_cases hemb with h | ⟨t, rfl, h⟩ | ⟨e, n, rfl⟩
       · simp [HInst.legalize, HInst.mapOps, Inst.mapOps, h]
       · simp only [HInst.legalize, HInst.mapOps, Inst.mapOps, h]
         simp [H.stepInst, Ty.value, load_ptr _ _ _ (legalTy t) t]
+      · simp [Ty.value] at hcf
     | mstore a v ty =>
       simp only [embOk, Bool.not_eq_true'] at hemb
-      rcases legalTy_cases hemb with h | ⟨t, rfl, h⟩
+      simp only [tblFree] at hcf
+      rcases legalTy_cases hemb with h | ⟨t, rfl, h⟩ | ⟨e, n, rfl⟩
       · simp [HInst.legalize, HInst.mapOps, Inst.mapOps, h]
       · simp only [HInst.legalize, HInst.mapOps, Inst.mapOps, h]
         simp [H.stepInst, Ty.value, fits_ptr _ (legalTy t) t]
+      · simp [Ty.value] at hcf
     | cast op a ty =>
       simp only [embOk, Bool.not_eq_true'] at hemb
-      rcases legalTy_cases hemb with h | ⟨t, rfl, h⟩
+      rcases legalTy_cases hemb with h | ⟨t, rfl, h⟩ | ⟨e, n, rfl⟩
       · simp [HInst.legalize, HInst.mapOps, Inst.mapOps, h]
       · simp only [HInst.legalize, HInst.mapOps, Inst.mapOps, h]
         simp [H.stepInst, castVal_ptr _ _ _ (legalTy t) t]
+      · simp [HInst.legalize, HInst.mapOps, Inst.mapOps, legalTy_array, H.stepInst, H.castVal, Ty.value]
     | _ => simp [HInst.legalize]
-  | gep ty b idxs =>
-    simp only [HInst.legalize, HInst.mapOps, H.stepInst, gepOffset_legalTy]
-    cases ty <;> simp [legalTy]
-    repeat' split
-    all_goals simp_all
+  | gep ty b idxs => simp [tblFree] at hcf
   | _ => simp [HInst.legalize]
 
 theorem narrowTy_legalTy (τ : Ty) : narrowTy (legalTy τ) = false := by
   cases τ with
+  | array e n => simp [legalTy_array, narrowTy]
   | int n =>
     by_cases h : narrow n = true
     · simp only [legalTy, narrowTy, wbits, h, ite_true]; decide
@@ -129,13 +142,15 @@ theorem narrowTy_legalTy (τ : Ty) : narrowTy (legalTy τ) = false := by
 theorem mem_decls_of_lookup {D : List (Nat × Ty)} {x : Nat} {τ : Ty} (h : D.lookup x = some τ) :
     x ∈ D.map (·.1) := List.mem_map.mpr ⟨(x, τ), Steps.mem_of_lookup h, rfl⟩
 
-/-- An operand whose declared type the pass keeps evaluates, in the output, as in the input. -/
+/-- An operand whose declared type the pass keeps the values of evaluates, in the output, as in
+    the input. -/
 theorem evalOp_plain {structs D ρ} {e' e : HEnv} (hE : EnvT structs D ρ e' e) {o : Operand}
-    (hp : plainOp D o = true) : evalOp e' (wop ρ o) = evalOp e o := by
+    (hp : plainOp structs D o = true) : evalOp e' (wop ρ o) = evalOp e o := by
   cases o with
   | var x =>
-    simp only [plainOp, Option.any_eq_true] at hp
-    obtain ⟨τ, hτ, hn⟩ := hp
+    simp only [plainOp, Option.any_eq_true, plainTyB, Bool.and_eq_true, Bool.or_eq_true,
+      Bool.not_eq_true'] at hp
+    obtain ⟨τ, hτ, hn, hs⟩ := hp
     obtain ⟨h1, h2⟩ := hE x (mem_decls_of_lookup hτ)
     simp only [wop, H.evalOp, h1]
     cases hx : e[x]? with
@@ -144,7 +159,7 @@ theorem evalOp_plain {structs D ρ} {e' e : HEnv} (hE : EnvT structs D ρ e' e) 
       obtain ⟨τ', hτ', hf⟩ := h2 v hx
       rw [hτ] at hτ'
       obtain rfl := Option.some.inj hτ'
-      simp [norm_eq_of_fits hf (by simpa using hn)]
+      simp [norm_eq_of_plain hf ⟨hn, fun hv => by simpa [hv] using hs⟩]
   | imm n c =>
     simp only [plainOp, Bool.not_eq_true'] at hp
     simp [wop, H.evalOp, wbits, hp]
@@ -160,13 +175,24 @@ theorem evalOp_wide {structs D ρ} {e' e : HEnv} (hE : EnvT structs D ρ e' e) {
     simp [wop, H.evalOp, h1]
   | imm n c => simp [wop, H.evalOp, norm]
 
+/-- The output's operand is the input's widened, for an operand that has a type. -/
+theorem evalOp_wide_ty {structs D ρ} {e' e : HEnv} (hE : EnvT structs D ρ e' e) {o : Operand}
+    (hty : (opTy D o).isSome = true) : evalOp e' (wop ρ o) = (evalOp e o).map norm := by
+  cases o with
+  | var x =>
+    obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hty
+    obtain ⟨h1, -⟩ := hE x (mem_decls_of_lookup hτ)
+    simp [wop, H.evalOp, h1]
+  | imm n c => simp [wop, H.evalOp, norm]
+
 /-- A statement the pass leaves in place runs in the output as in the input, given that `stepInst`
     agrees and a `malloc`'s size does. -/
-theorem hstep_inplace {c : H.Ctx} {I : ExecutionEnv} {e' e : HEnv} {st : H.State} {ρ : Nat → Nat}
-    {s : HStmt} {r : SRes H.Val H.State H.Outcome}
-    (hEq : H.stepInst c I e' st (legalStmt ρ s).inst = H.stepInst c I e st s.inst)
+theorem hstep_inplace {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv} {e' e : HEnv}
+    {st : H.State} {ρ : Nat → Nat} {s : HStmt} {r : SRes H.Val H.State H.Outcome}
+    (hEq : H.stepInst c' I e' st (legalStmt ρ s).inst = H.stepInst c I e st s.inst)
     (hmal : ∀ a, s.inst = .base (.malloc a) → evalOp e' (wop ρ a) = evalOp e a)
-    (h : HStep c I e' st (legalStmt ρ s) r) : HStep c I e st s r := by
+    (hal : ∀ ty, s.inst = .base (.alloca ty) → tyIn c'.structs c.structs sizeFuel ty = true)
+    (h : HStep c' I e' st (legalStmt ρ s) r) : HStep c I e st s r := by
   have hi : (legalStmt ρ s).inst = s.inst.legalize (wop ρ) := rfl
   cases h with
   | ok h => rw [hEq] at h; exact HStep.ok h
@@ -174,7 +200,7 @@ theorem hstep_inplace {c : H.Ctx} {I : ExecutionEnv} {e' e : HEnv} {st : H.State
   | ub h => rw [hEq] at h; exact HStep.ub h
   | alloca hs hn ha hf =>
     obtain ⟨ty, hsi, rfl⟩ := legalize_eq_alloca (hi ▸ hs)
-    rw [sizeOf_legalTy] at hn
+    rw [(sizeOf_widen sizeFuel ty (hal ty hsi)).1] at hn
     exact HStep.alloca hsi hn ha hf
   | malloc hs hv hsc hbud ha hf =>
     obtain ⟨a, hsi, rfl⟩ := legalize_eq_malloc (hi ▸ hs)
@@ -183,13 +209,15 @@ theorem hstep_inplace {c : H.Ctx} {I : ExecutionEnv} {e' e : HEnv} {st : H.State
     obtain ⟨a, hsi, rfl⟩ := legalize_eq_malloc (hi ▸ hs)
     exact HStep.exhausted hsi ((hmal a hsi) ▸ hv) hsc hbud
 
-/-- The agreement of `stepInst` for a statement whose operands the output has as the input's. -/
-theorem stepInst_eq_plain {c : H.Ctx} {I : ExecutionEnv} {e' e : HEnv} {st : H.State} {ρ : Nat → Nat}
-    {s : HStmt} (hemb : embOk s.inst = true)
-    (hag : ∀ o ∈ s.inst.ops, evalOp e' (wop ρ o) = evalOp e o) :
-    H.stepInst c I e' st (legalStmt ρ s).inst = H.stepInst c I e st s.inst := by
-  show H.stepInst c I e' st (s.inst.legalize (wop ρ)) = _
-  rw [stepInst_legalize _ _ _ _ _ _ hemb, stepInst_mapOps c I st (wop ρ) s.inst hag]
+/-- The agreement of `stepInst` for a statement whose operands the output has as the input's, and
+    that reads nothing of the context. -/
+theorem stepInst_eq_plain {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv} {e' e : HEnv}
+    {st : H.State} {ρ : Nat → Nat} {s : HStmt} (hemb : embOk s.inst = true)
+    (hcf : tblFree s.inst = true) (hag : ∀ o ∈ s.inst.ops, evalOp e' (wop ρ o) = evalOp e o) :
+    H.stepInst c' I e' st (legalStmt ρ s).inst = H.stepInst c I e st s.inst := by
+  show H.stepInst c' I e' st (s.inst.legalize (wop ρ)) = _
+  rw [stepInst_legalize _ _ _ _ _ _ hemb hcf, stepInst_mapOps c' I st (wop ρ) s.inst hag,
+    stepInst_tbl hcc.symbol hcf]
 
 theorem mapM_map_norm {g : Operand → Operand} {e' e : HEnv} :
     ∀ (idxs : List Operand), (∀ o ∈ idxs, evalOp e' (g o) = (evalOp e o).map norm) →
@@ -209,10 +237,12 @@ theorem gepOffset_norm (structs : List (String × List Ty)) (w : H.Val → Nat) 
     cases t <;> simp [H.gepOffset, hw, ih]
 
 /-- A `gep` with narrow indices: they are read by their words. -/
-theorem stepInst_gep_wide {c : H.Ctx} {I : ExecutionEnv} {e' e : HEnv} {st : H.State} {ρ : Nat → Nat}
-    {ty : Ty} {b : Operand} {idxs : List Operand} (hb : evalOp e' (wop ρ b) = evalOp e b)
-    (hi : ∀ o ∈ idxs, evalOp e' (wop ρ o) = (evalOp e o).map norm) :
-    H.stepInst c I e' st (.gep (legalTy ty) (wop ρ b) (idxs.map (wop ρ))) =
+theorem stepInst_gep_wide {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv} {e' e : HEnv}
+    {st : H.State} {ρ : Nat → Nat} {ty : Ty} {b : Operand} {idxs : List Operand}
+    (hb : evalOp e' (wop ρ b) = evalOp e b)
+    (hi : ∀ o ∈ idxs, evalOp e' (wop ρ o) = (evalOp e o).map norm)
+    (hgi : gepIn c'.structs c.structs ty idxs = true) :
+    H.stepInst c' I e' st (.gep (legalTy ty) (wop ρ b) (idxs.map (wop ρ))) =
       H.stepInst c I e st (.gep ty b idxs) := by
   have hm := mapM_map_norm idxs hi
   simp only [H.stepInst, hb, hm]
@@ -223,8 +253,9 @@ theorem stepInst_gep_wide {c : H.Ctx} {I : ExecutionEnv} {e' e : HEnv} {st : H.S
     | none => simp
     | some is =>
       simp only [Option.map_some, List.all_map, Function.comp_def, norm_isScalar,
-        gepOffset_norm c.structs st.word (norm_stWord st) is, gepOffset_legalTy]
-      cases ty <;> simp [legalTy]
+        gepOffset_norm c'.structs st.word (norm_stWord st) is,
+        gepOffset_widen st.word (fun _ _ => rfl) e idxs ty is hiv hgi]
+      cases ty <;> simp [legalTy, legalTy_array]
       repeat' split
       all_goals simp_all
 

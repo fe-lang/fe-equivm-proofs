@@ -197,7 +197,7 @@ theorem ev_eq {e₀ : HEnv} {w : Nat} {v : H.Val} : evalOp (e₀.insert w v) (.v
   simp [H.evalOp, Cfg.insert_get]
 
 /-- `umulo a b` with no power-of-two constant, and its five-statement window. -/
-theorem mulo_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
+theorem mulo_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)}
     {D : List (Nat × Ty)} {ρ : Nat → Nat} (hinj : RInj D ρ) {s : HStmt} {d f r nz q cc f' : Nat}
     {a b : Operand} (hsd : s.dsts = [(d, .int 256), (f, .int 1)])
     (hsi : s.inst = .base (.ovf .umulo a b)) (ha : opBits D a = some 256)
@@ -206,8 +206,8 @@ theorem mulo_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
     (hdk₁ : d ∈ D.map (·.1)) (hdk₂ : f ∈ D.map (·.1)) (hρ₁ : ρ d = r) (hρ₂ : ρ f = f')
     (hT : ∀ w ∈ [nz, q, cc], ∀ x ∈ D.map (·.1), ρ x ≠ w) (hnd : [nz, q, cc].Nodup)
     {e' e : HEnv} {st : H.State} {bnd : List (Nat × Nat)} (hE : EnvT c.structs D ρ e' e)
-    (hB : BoundsOk D e bnd) {rest' : List HStmt} {b' : (HLang c I).BO}
-    (h : ExecBodyO (HLang c I) C' e' (mulWin ρ r nz q cc f' a b ++ rest') st b') :
+    (hB : BoundsOk D e bnd) {rest' : List HStmt} {b' : (HLang c' I).BO}
+    (h : ExecBodyO (HLang c' I) C' e' (mulWin ρ r nz q cc f' a b ++ rest') st b') :
     StmtSim C' C c.structs D ρ bnd s e st rest' b' := by
   obtain ⟨t, ht, hval, hbits, hva⟩ := opBits_value ha
   obtain ⟨t₂, ht₂, hval₂, hbits₂, hvb⟩ := opBits_value hb
@@ -219,15 +219,15 @@ theorem mulo_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
   simp only [List.nodup_cons, List.mem_cons, List.not_mem_nil, or_false, not_or, List.nodup_nil,
     and_true] at hnd
   obtain ⟨⟨hnq, hncc⟩, hqcc⟩ := hnd
-  have hws : ∀ w ∈ mulWin ρ r nz q cc f' a b, WinStmt c I w := by
+  have hws : ∀ w ∈ mulWin ρ r nz q cc f' a b, WinStmt c' I w := by
     intro w hw
     simp only [mulWin, List.mem_cons, List.not_mem_nil, or_false] at hw
     rcases hw with rfl | rfl | rfl | rfl | rfl
-    · exact winStmt_bin c I _ _ _ _ _
-    · exact winStmt_cmp c I _ _ _ _ _
-    · exact winStmt_bin c I _ _ _ _ _
-    · exact winStmt_cmp c I _ _ _ _ _
-    · exact winStmt_bin c I _ _ _ _ _
+    · exact winStmt_bin c' I _ _ _ _ _
+    · exact winStmt_cmp c' I _ _ _ _ _
+    · exact winStmt_bin c' I _ _ _ _ _
+    · exact winStmt_cmp c' I _ _ _ _ _
+    · exact winStmt_bin c' I _ _ _ _ _
   refine winN_sim2 hinj hsd (newBound_two hsd) hws hE hB ?_ h
   intro e'₁ hrun
   simp only [mulWin] at hrun
@@ -308,7 +308,7 @@ theorem mulo_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
     exact hv5
 
 /-- `umulo x 2^k` (or `umulo 2^k x`), and its window of three statements. -/
-theorem mulp_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
+theorem mulp_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)}
     {D : List (Nat × Ty)} {ρ : Nat → Nat} (hinj : RInj D ρ) {s : HStmt} {d f r hi f' : Nat}
     {a b x : Operand} {k : Nat} (hsd : s.dsts = [(d, .int 256), (f, .int 1)])
     (hsi : s.inst = .base (.ovf .umulo a b)) (hx : opBits D x = some 256) (hxd : x ≠ .var d)
@@ -317,8 +317,8 @@ theorem mulp_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
     (hdl₂ : D.lookup f = some (.int 1)) (hdk₁ : d ∈ D.map (·.1)) (hdk₂ : f ∈ D.map (·.1))
     (hρ₁ : ρ d = r) (hρ₂ : ρ f = f') (hT : ∀ w ∈ [hi], ∀ x ∈ D.map (·.1), ρ x ≠ w)
     {e' e : HEnv} {st : H.State} {bnd : List (Nat × Nat)} (hE : EnvT c.structs D ρ e' e)
-    (hB : BoundsOk D e bnd) {rest' : List HStmt} {b' : (HLang c I).BO}
-    (h : ExecBodyO (HLang c I) C' e' (mulpWin ρ r hi f' x k ++ rest') st b') :
+    (hB : BoundsOk D e bnd) {rest' : List HStmt} {b' : (HLang c' I).BO}
+    (h : ExecBodyO (HLang c' I) C' e' (mulpWin ρ r hi f' x k ++ rest') st b') :
     StmtSim C' C c.structs D ρ bnd s e st rest' b' := by
   obtain ⟨t, ht, hval, hbits, hvx⟩ := opBits_value hx
   have hThi := hT hi (by simp)
@@ -327,13 +327,13 @@ theorem mulp_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
     · simp at hk1
     · exact h0
   have hk256 : k < 2 ^ 256 := lt_trans hk (Nat.lt_two_pow_self (n := 256))
-  have hws : ∀ w ∈ mulpWin ρ r hi f' x k, WinStmt c I w := by
+  have hws : ∀ w ∈ mulpWin ρ r hi f' x k, WinStmt c' I w := by
     intro w hw
     simp only [mulpWin, List.mem_cons, List.not_mem_nil, or_false] at hw
     rcases hw with rfl | rfl | rfl
-    · exact winStmt_bin c I _ _ _ _ _
-    · exact winStmt_bin c I _ _ _ _ _
-    · exact winStmt_cmp c I _ _ _ _ _
+    · exact winStmt_bin c' I _ _ _ _ _
+    · exact winStmt_bin c' I _ _ _ _ _
+    · exact winStmt_cmp c' I _ _ _ _ _
   refine winN_sim2 hinj hsd (newBound_two hsd) hws hE hB ?_ h
   intro e'₁ hrun
   simp only [mulpWin] at hrun

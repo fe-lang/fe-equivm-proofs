@@ -123,10 +123,10 @@ theorem binVal_sum {st : H.State} {op : BinOp} {x y s : H.Val}
     simp only [BinOp.eval, H.State.word, H.Val.word, wrap_add_nat]
 
 /-- The output's `bin` over two 256-bit operands: the operands' values and the result. -/
-theorem bin_out {c : H.Ctx} {I : ExecutionEnv} {D : List (Nat × Ty)} {ρ : Nat → Nat} {e' e : HEnv}
+theorem bin_out {c' c : H.Ctx} {I : ExecutionEnv} {D : List (Nat × Ty)} {ρ : Nat → Nat} {e' e : HEnv}
     {st : H.State} {op : BinOp} {a b : Operand} (hE : EnvT c.structs D ρ e' e)
     (ha : opBits D a = some 256) (hb : opBits D b = some 256) {vs : List H.Val} {st₁ : H.State}
-    (h : H.stepInst c I e' st (.base (.bin op (wop ρ a) (wop ρ b))) = .ok vs st₁) :
+    (h : H.stepInst c' I e' st (.base (.bin op (wop ρ a) (wop ρ b))) = .ok vs st₁) :
     ∃ x y s, evalOp e a = some x ∧ evalOp e b = some y ∧ W256 x ∧ W256 y ∧
       evalOp e' (wop ρ a) = some x ∧ evalOp e' (wop ρ b) = some y ∧
       H.binVal st op x y = some s ∧ vs = [s] ∧ st₁ = st := by
@@ -191,7 +191,7 @@ theorem newBound_two {D : List (Nat × Ty)} {s : HStmt} {x y : Nat × Ty} (hsd :
   split <;> simp_all
 
 /-- `d, f = uaddo a b` or `usubo a b`, and its window: two statements. -/
-theorem ovf_sim (hovf : OvfStep) {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
+theorem ovf_sim (hovf : OvfStep) {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)}
     {D : List (Nat × Ty)} {ρ : Nat → Nat} (hinj : RInj D ρ) {s : HStmt} {add : Bool}
     {d f w₁ w₂ : Nat} {a b : Operand} {op : OvfOp} (hsd : s.dsts = [(d, .int 256), (f, .int 1)])
     (hsi : s.inst = .base (.ovf op a b))
@@ -200,8 +200,8 @@ theorem ovf_sim (hovf : OvfStep) {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel 
     (hdl₁ : D.lookup d = some (.int 256)) (hdl₂ : D.lookup f = some (.int 1))
     (hdk₁ : d ∈ D.map (·.1)) (hdk₂ : f ∈ D.map (·.1)) (hρ₁ : ρ d = w₁) (hρ₂ : ρ f = w₂)
     {e' e : HEnv} {st : H.State} {bnd : List (Nat × Nat)} (hE : EnvT c.structs D ρ e' e)
-    (hB : BoundsOk D e bnd) {rest' : List HStmt} {b' : (HLang c I).BO}
-    (h : ExecBodyO (HLang c I) C' e'
+    (hB : BoundsOk D e bnd) {rest' : List HStmt} {b' : (HLang c' I).BO}
+    (h : ExecBodyO (HLang c' I) C' e'
       (⟨[(w₁, .int 256)], .base (.bin (if add then .add else .sub) (wop ρ a) (wop ρ b))⟩ ::
         ⟨[(w₂, .int 1)], .base (.cmp .lt (if add then .var w₁ else wop ρ a)
           (if add then wop ρ a else wop ρ b))⟩ :: rest') st b') :
@@ -213,7 +213,7 @@ theorem ovf_sim (hovf : OvfStep) {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel 
   · refine win2d_sim hinj hsd hdl₁ hdl₂ hdk₁ hdk₂ hρ₁ hρ₂ hnb
       (i₁ := .base (.bin .add (wop ρ a) (wop ρ b)))
       (i₂ := .base (.cmp .lt (.var w₁) (wop ρ a))) (by simp) (by simp) (by simp) (by simp) (by simp)
-      (by simp) (stepInst_bin_pure c I e' st _ _ _) (fun _ => stepInst_cmp_pure c I _ st _ _ _) ?_
+      (by simp) (stepInst_bin_pure c' I e' st _ _ _) (fun _ => stepInst_cmp_pure c' I _ st _ _ _) ?_
       hE hB (by simpa using h)
     intro vs₁ st₁ hok₁
     obtain ⟨x, y, sv, hxe, hye, hx, hy, hxo, hyo, hbin, hv₁, hst₁⟩ := bin_out hE ha hb hok₁
@@ -247,7 +247,7 @@ theorem ovf_sim (hovf : OvfStep) {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel 
   · refine win2d_sim hinj hsd hdl₁ hdl₂ hdk₁ hdk₂ hρ₁ hρ₂ hnb
       (i₁ := .base (.bin .sub (wop ρ a) (wop ρ b)))
       (i₂ := .base (.cmp .lt (wop ρ a) (wop ρ b))) (by simp) (by simp) (by simp) (by simp) (by simp)
-      (by simp) (stepInst_bin_pure c I e' st _ _ _) (fun _ => stepInst_cmp_pure c I _ st _ _ _) ?_
+      (by simp) (stepInst_bin_pure c' I e' st _ _ _) (fun _ => stepInst_cmp_pure c' I _ st _ _ _) ?_
       hE hB (by simpa using h)
     intro vs₁ st₁ hok₁
     obtain ⟨x, y, sv, hxe, hye, hx, hy, hxo, hyo, hbin, hv₁, hst₁⟩ := bin_out hE ha hb hok₁
