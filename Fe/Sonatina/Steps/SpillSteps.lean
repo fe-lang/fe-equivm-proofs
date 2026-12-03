@@ -142,6 +142,11 @@ theorem SpResV.trans {α : Type} {R : α → α → Prop} (hR : ∀ a b c, R a b
 theorem Havoc.refl (Rs : List (Nat × Nat)) (inh : List Nat) (w : World) : Havoc Rs inh w w :=
   ⟨rfl, fun _ hb => absurd rfl hb⟩
 
+theorem bind_exec_of {env : Env} {dsts : List (Nat × Ty)} {vals : List Val} {I : ExecutionEnv}
+    {w : World} (hl : dsts.length = vals.length) :
+    (bind env dsts vals).exec I w = some (.ok ((dsts.zip vals).foldl bindStep env, w)) := by
+  rw [bind_ok hl]; simp [Fe.M.exec_pure]
+
 /-- Binding values does not read the world. -/
 theorem bind_world {env : Env} {dsts : List (Nat × Ty)} {vals : List Val} {I : ExecutionEnv}
     {w₁ w₁' : World} {e : Env} (h : (bind env dsts vals).exec I w₁ = some (.ok (e, w₁'))) :
@@ -456,20 +461,38 @@ def CallLift (Cl' Cl : CallRel) : Prop :=
   ∀ inh g vs w' r', Cl' inh g vs w' r' → ∀ w, WRel w' w → IntVals vs →
     ∃ r, Cl inh g vs w r ∧ SpResV Eq r' r ∧ ∀ vals w₁, r = .ok (vals, w₁) → IntVals vals
 
-/-- Statements the step leaves alone, run from related worlds in an environment of integers. -/
-theorem ExecSpBody.refl {E : SpEnv} {Cl' Cl : CallRel} (hcall : CallLift Cl' Cl) {f : String}
+/-- Binding values: the lengths agree, the environment is the fold, the world is as it was. -/
+theorem bind_ok_spec {env : Env} {dsts : List (Nat × Ty)} {vals : List Val} {I : ExecutionEnv}
+    {w w' : World} {e : Env} (h : (bind env dsts vals).exec I w = some (.ok (e, w'))) :
+    dsts.length = vals.length ∧ e = (dsts.zip vals).foldl bindStep env ∧ w' = w := by
+  by_cases hl : dsts.length = vals.length
+  · rw [bind_ok hl] at h
+    simp only [Fe.M.exec_pure, Option.some.injEq, Except.ok.injEq, Prod.mk.injEq] at h
+    exact ⟨hl, h.1.symm, h.2.symm⟩
+  · unfold bind at h
+    simp only [beq_iff_eq, hl, ↓reduceIte, stuck, Fe.M.exec_diverge] at h
+    cases h
+
+/-- Statements the step leaves alone, run from related worlds in environments satisfying an
+    invariant that each statement keeps. -/
+theorem ExecSpBody.refl_inv {E : SpEnv} {Cl' Cl : CallRel} (hcall : CallLift Cl' Cl)
+    (Inv : List Stmt → Env → Prop) (hIE : ∀ ss env, Inv ss env → EnvInt env)
+    (hstep : ∀ s ss env vals, Inv (s :: ss) env → IntVals vals → s.dsts.length = vals.length →
+      Inv ss ((s.dsts.zip vals).foldl bindStep env)) {f : String}
     {inh : List Nat} {env : Env} {ss : List Stmt} {w' : World}
     {out' : Except (Exit World) (Env × World)} (D : ExecSpBody E Cl' f inh env ss w' out')
     (hm : ∀ s ∈ ss, s.inst.machine = true) :
-    ∀ w, WRel w' w → EnvInt env →
-      ∃ out, ExecSpBody E Cl f inh env ss w out ∧ SpResV (fun a' a => a' = a ∧ EnvInt a) out' out :=
+    ∀ w, WRel w' w → Inv ss env →
+      ∃ out, ExecSpBody E Cl f inh env ss w out ∧
+        SpResV (fun a' a => a' = a ∧ Inv [] a) out' out :=
   match D with
-  | .nil => fun w hw he => ⟨.ok (env, w), .nil, Or.inr ⟨⟨rfl, he⟩, hw⟩⟩
-  | .havoc hv h => fun w hw he => by
+  | .nil => fun w hw hI => ⟨.ok (env, w), .nil, Or.inr ⟨⟨rfl, hI⟩, hw⟩⟩
+  | .havoc hv h => fun w hw hI => by
     obtain ⟨w1, hv1, hw1⟩ := WRel.havoc hw hv
-    obtain ⟨out, hout, hres⟩ := ExecSpBody.refl hcall h hm w1 hw1 he
+    obtain ⟨out, hout, hres⟩ := ExecSpBody.refl_inv hcall Inv hIE hstep h hm w1 hw1 hI
     exact ⟨out, .havoc hv1 hout, hres⟩
-  | .step (s := s) (vals := vals) hc hr hk hb h => fun w hw he => by
+  | .step (s := s) (vals := vals) hc hr hk hb h => fun w hw hI => by
+    have he := hIE _ _ hI
     have hmach := hm s (List.mem_cons_self ..)
     have h1 := (Approx.runInst (EnvSub.refl env) (c' := E.c) (c := E.c) rfl s.inst hmach) E.I _ w hw
     rw [hr] at h1
@@ -479,19 +502,13 @@ theorem ExecSpBody.refl {E : SpEnv} {Cl' Cl : CallRel} (hcall : CallLift Cl' Cl)
     rw [hx] at h1
     obtain ⟨rfl, hw₂⟩ := h1
     have hvi := returns_runInst he E.c s.inst hmach E.I w vals w₂ hx
-    have h2 := (Approx.bindVals env s.dsts vals) E.I _ w₂ hw₂
-    rw [hb] at h2
-    rcases hy : (bind env s.dsts vals).exec E.I w₂ with _ | (_ | ⟨env₃, w₃⟩)
-    · rw [hy] at h2; exact h2.elim
-    · rw [hy] at h2; exact h2.elim
-    rw [hy] at h2
-    obtain ⟨rfl, hw₃⟩ := h2
-    have hei := returns_bind_int he hvi E.I _ _ _ hb
-    obtain rfl := QuietM.world (QuietM.bindEnv env s.dsts vals) hy
-    obtain ⟨out, hout, hres⟩ := ExecSpBody.refl hcall h
-      (fun s' hs' => hm s' (List.mem_cons_of_mem _ hs')) _ hw₃ hei
-    exact ⟨out, .step hc hx (Kept.wrel hw hw₂ hk) hy hout, hres⟩
-  | .exit hc hr => fun w hw he => by
+    obtain ⟨hl, hfold, -⟩ := bind_ok_spec hb
+    have hy := bind_exec_of (env := env) (I := E.I) (w := w₂) hl
+    have hIn := hstep s _ env vals hI hvi hl
+    obtain ⟨out, hout, hres⟩ := ExecSpBody.refl_inv hcall Inv hIE hstep h
+      (fun s' hs' => hm s' (List.mem_cons_of_mem _ hs')) _ hw₂ (by rw [hfold]; exact hIn)
+    exact ⟨out, .step hc hx (Kept.wrel hw hw₂ hk) (by rw [hfold]; exact hy) hout, hres⟩
+  | .exit hc hr => fun w hw hI => by
     have hmach := hm _ (List.mem_cons_self ..)
     have h1 := (Approx.runInst (EnvSub.refl env) (c' := E.c) (c := E.c) rfl _ hmach) E.I _ w hw
     rw [hr] at h1
@@ -500,7 +517,7 @@ theorem ExecSpBody.refl {E : SpEnv} {Cl' Cl : CallRel} (hcall : CallLift Cl' Cl)
     · rw [hx] at h1
       exact ⟨_, .exit hc hx, Or.inr h1⟩
     · rw [hx] at h1; exact h1.elim
-  | .clobber hc hr hk => fun w hw he => by
+  | .clobber hc hr hk => fun w hw hI => by
     have hmach := hm _ (List.mem_cons_self ..)
     have h1 := (Approx.runInst (EnvSub.refl env) (c' := E.c) (c := E.c) rfl _ hmach) E.I _ w hw
     rw [hr] at h1
@@ -510,7 +527,8 @@ theorem ExecSpBody.refl {E : SpEnv} {Cl' Cl : CallRel} (hcall : CallLift Cl' Cl)
     rw [hx] at h1
     exact ⟨_, .clobber hc hx (Kept.wrel_not hw h1.2 hk), SpResV.panic _⟩
   | .call (args := args) (vs := vs) (vals := vals) (s := s) hi ha hws hdis hg hb h =>
-    fun w hw he => by
+    fun w hw hI => by
+    have he := hIE _ _ hI
     have h1 := (Approx.mapM' (Approx.evalOperand (EnvSub.refl env)) args) E.I _ w hw
     rw [ha] at h1
     rcases hx : (args.mapM (evalOperand env)).exec E.I w with _ | (_ | ⟨vs₂, w₂⟩)
@@ -526,19 +544,14 @@ theorem ExecSpBody.refl {E : SpEnv} {Cl' Cl : CallRel} (hcall : CallLift Cl' Cl)
     rcases r with e | ⟨vals₂, w₃⟩
     · exact hres.elim
     obtain ⟨rfl, hw₃⟩ := hres
-    have h2 := (Approx.bindVals env s.dsts vals) E.I _ w₃ hw₃
-    rw [hb] at h2
-    rcases hy : (bind env s.dsts vals).exec E.I w₃ with _ | (_ | ⟨env₃, w₄⟩)
-    · rw [hy] at h2; exact h2.elim
-    · rw [hy] at h2; exact h2.elim
-    rw [hy] at h2
-    obtain ⟨rfl, hw₄⟩ := h2
-    obtain rfl := QuietM.world (QuietM.bindEnv env s.dsts vals) hy
-    have hei := returns_bind_int he (hint _ _ rfl) E.I _ _ _ hb
-    obtain ⟨out, hout, hres⟩ := ExecSpBody.refl hcall h
-      (fun s' hs' => hm s' (List.mem_cons_of_mem _ hs')) _ hw₄ hei
-    exact ⟨out, .call hi hx hws hdis hr hy hout, hres⟩
-  | .callExit (args := args) hi ha hws hdis hg => fun w hw he => by
+    obtain ⟨hl, hfold, -⟩ := bind_ok_spec hb
+    have hy := bind_exec_of (env := env) (I := E.I) (w := w₃) hl
+    have hIn := hstep s _ env _ hI (hint _ _ rfl) hl
+    obtain ⟨out, hout, hres⟩ := ExecSpBody.refl_inv hcall Inv hIE hstep h
+      (fun s' hs' => hm s' (List.mem_cons_of_mem _ hs')) _ hw₃ (by rw [hfold]; exact hIn)
+    exact ⟨out, .call hi hx hws hdis hr (by rw [hfold]; exact hy) hout, hres⟩
+  | .callExit (args := args) hi ha hws hdis hg => fun w hw hI => by
+    have he := hIE _ _ hI
     have h1 := (Approx.mapM' (Approx.evalOperand (EnvSub.refl env)) args) E.I _ w hw
     rw [ha] at h1
     rcases hx : (args.mapM (evalOperand env)).exec E.I w with _ | (_ | ⟨vs₂, w₂⟩)
@@ -554,6 +567,17 @@ theorem ExecSpBody.refl {E : SpEnv} {Cl' Cl : CallRel} (hcall : CallLift Cl' Cl)
     rcases r with e | ⟨vals₂, w₃⟩
     · exact ⟨_, .callExit hi hx hws hdis hr, Or.inr hres⟩
     · exact hres.elim
+
+/-- Statements the step leaves alone, run from related worlds in an environment of integers. -/
+theorem ExecSpBody.refl {E : SpEnv} {Cl' Cl : CallRel} (hcall : CallLift Cl' Cl) {f : String}
+    {inh : List Nat} {env : Env} {ss : List Stmt} {w' : World}
+    {out' : Except (Exit World) (Env × World)} (D : ExecSpBody E Cl' f inh env ss w' out')
+    (hm : ∀ s ∈ ss, s.inst.machine = true) :
+    ∀ w, WRel w' w → EnvInt env →
+      ∃ out, ExecSpBody E Cl f inh env ss w out ∧ SpResV (fun a' a => a' = a ∧ EnvInt a) out' out :=
+  ExecSpBody.refl_inv hcall (fun _ env => EnvInt env) (fun _ _ h => h)
+    (fun _ _ _ vals he hv _ => fold_int _ _ he fun x hx => intVals_iff.mp hv _ (List.of_mem_zip hx).2)
+    D hm
 
 /-- A function a step leaves alone is simulated by itself. -/
 theorem SimSp.refl {E : SpEnv} {Cl' Cl : CallRel} (hcall : CallLift Cl' Cl) {f : Func}
