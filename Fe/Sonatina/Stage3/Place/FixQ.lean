@@ -60,6 +60,8 @@ theorem intStmt_int {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State}
       cases op with
       | uaddo => simp at hi
       | usubo => simp at hi
+      | saddo => simp at hi
+      | ssubo => simp at hi
       | _ =>
         simp only [stepInst] at h
         (repeat' split at h)

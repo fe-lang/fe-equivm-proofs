@@ -2024,11 +2024,20 @@ def ovfUse : String :=
 -- Subtracting a larger integer borrows: the flag is `lt`, on the words.
 #guard outcome low (prog (ovfPre ++ "        (v5.i256, v6.i1) = usubo v3 2.i256;\n        v7.i256 = zext v6 i256;\n" ++ ret1 "v7")) == "return [1]"
 #guard outcome low (prog (ovfPre ++ "        (v5.i256, v6.i1) = usubo v3 1.i256;\n        v7.i256 = zext v6 i256;\n" ++ ret1 "v7")) == "return [0]"
--- An integer minus a pointer, and the other operations, give integers (`umulo`, `saddo`, `ssubo`
--- stay so: reading through them is `ub`).
+-- An integer minus a pointer, and `umulo` and `smulo`, give integers (reading through them is `ub`).
 #guard outcome low (prog (ovfPre ++ "        (v5.i256, v6.i1) = usubo 5.i256 v3;\n        v8.*i256 = int_to_ptr v5 *i256;\n        v9.i256 = mload v8 i256;\n        evm_stop;\n")) == "ub"
 #guard outcome low (prog (ovfPre ++ "        (v5.i256, v6.i1) = umulo v3 1.i256;\n        v8.*i256 = int_to_ptr v5 *i256;\n        v9.i256 = mload v8 i256;\n        evm_stop;\n")) == "ub"
-#guard outcome low (prog (ovfPre ++ "        (v5.i256, v6.i1) = saddo v3 0.i256;\n        v8.*i256 = int_to_ptr v5 *i256;\n        v9.i256 = mload v8 i256;\n        evm_stop;\n")) == "ub"
+#guard outcome low (prog (ovfPre ++ "        (v5.i256, v6.i1) = smulo v3 1.i256;\n        v8.*i256 = int_to_ptr v5 *i256;\n        v9.i256 = mload v8 i256;\n        evm_stop;\n")) == "ub"
+-- `saddo` and `ssubo` are `add` and `sub` too (the signed legalization writes them so): the pointer is
+-- kept, the flag is the signed overflow of the words.
+#guard outcome low (prog (ovfPre ++ "        (v5.i256, v6.i1) = saddo v3 0.i256;\n        v8.*i256 = int_to_ptr v5 *i256;\n        v9.i256 = mload v8 i256;\n        v10.i256 = and v9 255.i256;\n" ++ ret1 "v10")) == "return [171]"
+#guard outcome low (prog (ovfPre ++ "        (v5.i256, v6.i1) = ssubo v3 0.i256;\n        v8.*i256 = int_to_ptr v5 *i256;\n        v9.i256 = mload v8 i256;\n        v10.i256 = and v9 255.i256;\n" ++ ret1 "v10")) == "return [171]"
+#guard outcome low (prog (ovfPre ++ "        (v5.i256, v6.i1) = saddo v3 0.i256;\n" ++ ovfUse ++ ret1 "v10")) == "ub"
+#guard outcome apart (prog ("        (v5.i256, v6.i1) = saddo 57896044618658097711785492504343953926634992332820282019728792003956564819967.i256 1.i256;\n        v7.i256 = zext v6 i256;\n" ++ ret1 "v7")) == "return [1]"
+#guard outcome apart (prog ("        (v5.i256, v6.i1) = saddo -1.i256 1.i256;\n        v7.i256 = zext v6 i256;\n" ++ ret1 "v7")) == "return [0]"
+#guard outcome apart (prog ("        (v5.i256, v6.i1) = saddo -1.i256 1.i256;\n" ++ ret1 "v5")) == "return [0]"
+#guard outcome apart (prog ("        (v5.i8, v6.i1) = ssubo -128.i8 1.i8;\n        v7.i256 = zext v6 i256;\n" ++ ret1 "v7")) == "return [1]"
+#guard outcome apart (prog ("        (v5.i8, v6.i1) = ssubo -128.i8 1.i8;\n        v7.i256 = zext v5 i256;\n" ++ ret1 "v7")) == "return [127]"
 -- Two integers: the sum and the flag as before.
 #guard outcome apart (prog ("        (v5.i256, v6.i1) = uaddo 255.i256 1.i256;\n" ++ ret1 "v5")) == "return [0]"
 #guard outcome apart (prog ("        (v5.i8, v6.i1) = uaddo -1.i8 1.i8;\n        v7.i256 = zext v5 i256;\n" ++ ret1 "v7")) == "return [0]"

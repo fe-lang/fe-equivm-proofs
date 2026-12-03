@@ -430,7 +430,24 @@ theorem stepOk_pure2 {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} 
       hv1, ho1, hg1⟩
   · exact ⟨v2, m2, by simp, ⟨ty, hdt2, hf2⟩, hm2, hv2, ho2, hg2⟩
 
-/-- The first result of `uaddo` or `usubo` (`bop` is `add`, resp. `sub`) of two word operands, which
+/-- The two's complement integer of a value of `bits` bits is congruent to it modulo `2 ^ bits`. -/
+theorem signed_emod (bits x : Nat) : (signed bits x) % (2 ^ bits : Int) = (x : Int) % (2 ^ bits : Int) := by
+  unfold signed
+  split
+  · rfl
+  · simp [Int.sub_emod, Int.emod_self]
+
+theorem wrap_signed_add (bits x y : Nat) :
+    wrap bits (signed bits x + signed bits y) = wrap bits ((x : Int) + (y : Int)) := by
+  unfold wrap
+  rw [Int.add_emod, signed_emod, signed_emod, ← Int.add_emod]
+
+theorem wrap_signed_sub (bits x y : Nat) :
+    wrap bits (signed bits x - signed bits y) = wrap bits ((x : Int) - (y : Int)) := by
+  unfold wrap
+  rw [Int.sub_emod, signed_emod, signed_emod, ← Int.sub_emod]
+
+/-- The first result of `uaddo`, `saddo` or `usubo`, `ssubo` (`bop` is `add`, resp. `sub`) of two word operands, which
     is what `binVal` gives for `bop`, is related to the machine's wrapped result.  A pointer
     operand makes no difference to the machine, whose operands are words: outside address-0 mode
     the operands' H words are their machine words, and in it (`S.z`) no operand of such a statement
@@ -563,9 +580,10 @@ theorem inst_ovf {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F : 
   subst hres
   have hR := ovf_lt op ma mb0
   -- The first result `v1`, with what a template needs of it.
-  have hfirst : ∃ v1, ((op = .uaddo ∧ binVal hst .add va vb = some v1) ∨
-        (op = .usubo ∧ binVal hst .sub va vb = some v1) ∨
-        (op ≠ .uaddo ∧ op ≠ .usubo ∧ v1 = .int 256 (op.eval 256 ma mb0).1)) ∧
+  have hfirst : ∃ v1, (((op = .uaddo ∨ op = .saddo) ∧ binVal hst .add va vb = some v1) ∨
+        ((op = .usubo ∨ op = .ssubo) ∧ binVal hst .sub va vb = some v1) ∨
+        (op ≠ .uaddo ∧ op ≠ .saddo ∧ op ≠ .usubo ∧ op ≠ .ssubo ∧
+          v1 = .int 256 (op.eval 256 ma mb0).1)) ∧
       v1.fits tx = true ∧ VRel g S.z (F.D x) v1 (op.eval 256 ma mb0).1 ∧ ValOk hst v1 ∧
       OrigOk g hst F.R F.fpf (origOf F.O (.var x)) v1 := by
     have hsw : sameW tx ta = true := by
@@ -608,47 +626,61 @@ theorem inst_ovf {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F : 
         · exact Or.inl ⟨o', rfl⟩
         · refine Or.inr ⟨o', rfl, ?_⟩
           rcases hop with rfl | rfl | rfl | rfl <;> first | rfl | (rcases hb with h | h <;> simp_all)
-    by_cases hu : op = .uaddo
-    · subst hu
-      obtain ⟨v1, hv1, hf1, hr1, hok1, hsh⟩ := hmain .add (Or.inl rfl) (fun _ _ => rfl) hbits
-      refine ⟨v1, Or.inl ⟨rfl, hv1⟩, hf1, hr1, hok1, ?_⟩
+    by_cases hadd : op = .uaddo ∨ op = .saddo
+    · have hge : ∀ n m, (op.eval 256 n m).1 = BinOp.eval .add 256 n m := by
+        intro n m
+        rcases hadd with rfl | rfl
+        · rfl
+        · simp only [OvfOp.eval, BinOp.eval]; exact wrap_signed_add 256 n m
+      obtain ⟨v1, hv1, hf1, hr1, hok1, hsh⟩ := hmain .add (Or.inl rfl) hge hbits
+      refine ⟨v1, Or.inl ⟨hadd, hv1⟩, hf1, hr1, hok1, ?_⟩
       cases v1 with
       | agg _ => agg_absurd
       | int => trivial
       | ptr bv ov =>
         refine OrigOk.mono (os := nset (origOf F.O a ++ origOf F.O b)) ?_ fun o ho =>
-          hA.orig2 x tx y (.int 1) hd o (by simp [stmtOrig, hi, ho])
+          hA.orig2 x tx y (.int 1) hd o (by rcases hadd with rfl | rfl <;> simp [stmtOrig, hi, ho])
         rcases hsh bv ov rfl with ⟨o1, rfl⟩ | ⟨o1, rfl, _⟩
         · exact OrigOk.mono hga fun o ho => by simp [mem_nset, ho]
         · exact OrigOk.mono hgb fun o ho => by simp [mem_nset, ho]
-    by_cases hs : op = .usubo
-    · subst hs
-      obtain ⟨v1, hv1, hf1, hr1, hok1, hsh⟩ := hmain .sub (Or.inr rfl) (fun _ _ => rfl) hbits'
-      refine ⟨v1, Or.inr (Or.inl ⟨rfl, hv1⟩), hf1, hr1, hok1, ?_⟩
+    by_cases hsub : op = .usubo ∨ op = .ssubo
+    · have hge : ∀ n m, (op.eval 256 n m).1 = BinOp.eval .sub 256 n m := by
+        intro n m
+        rcases hsub with rfl | rfl
+        · rfl
+        · simp only [OvfOp.eval, BinOp.eval]; exact wrap_signed_sub 256 n m
+      obtain ⟨v1, hv1, hf1, hr1, hok1, hsh⟩ := hmain .sub (Or.inr rfl) hge hbits'
+      refine ⟨v1, Or.inr (Or.inl ⟨hsub, hv1⟩), hf1, hr1, hok1, ?_⟩
       cases v1 with
       | agg _ => agg_absurd
       | int => trivial
       | ptr bv ov =>
         refine OrigOk.mono (os := origOf F.O a) ?_ fun o ho =>
-          hA.orig2 x tx y (.int 1) hd o (by simp [stmtOrig, hi, ho])
+          hA.orig2 x tx y (.int 1) hd o (by rcases hsub with rfl | rfl <;> simp [stmtOrig, hi, ho])
         rcases hsh bv ov rfl with ⟨o1, rfl⟩ | ⟨o1, rfl, h2⟩
         · exact hga
         · cases h2
-    exact ⟨.int 256 (op.eval 256 ma mb0).1, Or.inr (Or.inr ⟨hu, hs, rfl⟩), fits_word hwx hR, rfl,
-      trivial, trivial⟩
+    exact ⟨.int 256 (op.eval 256 ma mb0).1,
+      Or.inr (Or.inr ⟨fun h => hadd (Or.inl h), fun h => hadd (Or.inr h),
+        fun h => hsub (Or.inl h), fun h => hsub (Or.inr h), rfl⟩),
+      fits_word hwx hR, rfl, trivial, trivial⟩
   obtain ⟨v1, hsum, hf1, hr1, hok1, hg1⟩ := hfirst
   refine stepOk_pure2 (m1 := (op.eval 256 ma mb0).1)
     (m2 := if (op.eval 256 ma mb0).2 then 1 else 0) (v1 := v1)
     (v2 := .int 1 (if (op.eval 256 ma mb0).2 then 1 else 0)) hI hE hA hd
     (by
-      rcases hsum with ⟨rfl, hv1⟩ | ⟨rfl, hv1⟩ | ⟨hu, hs, rfl⟩
-      · simp [stepInst, hi, hva, hvb, hba, hbb, hwa, hwb, hv1, H.Val.isScalar_of_fits hfa,
-          H.Val.isScalar_of_fits hfb]
-      · simp [stepInst, hi, hva, hvb, hba, hbb, hwa, hwb, hv1, H.Val.isScalar_of_fits hfa,
-          H.Val.isScalar_of_fits hfb]
+      rcases hsum with ⟨hop, hv1⟩ | ⟨hop, hv1⟩ | ⟨h1, h2, h3, h4, rfl⟩
+      · rcases hop with rfl | rfl <;>
+          simp [stepInst, hi, hva, hvb, hba, hbb, hwa, hwb, hv1, H.Val.isScalar_of_fits hfa,
+            H.Val.isScalar_of_fits hfb]
+      · rcases hop with rfl | rfl <;>
+          simp [stepInst, hi, hva, hvb, hba, hbb, hwa, hwb, hv1, H.Val.isScalar_of_fits hfa,
+            H.Val.isScalar_of_fits hfb]
       · cases op <;> first
-          | exact absurd rfl hu
-          | exact absurd rfl hs
+          | exact absurd rfl h1
+          | exact absurd rfl h2
+          | exact absurd rfl h3
+          | exact absurd rfl h4
           | simp [stepInst, hi, hva, hvb, hba, hbb, hwa, hwb, H.Val.isScalar_of_fits hfa,
               H.Val.isScalar_of_fits hfb]) hf1
     (by simp only [H.Val.fits]; split <;> decide) (fun r' hr' => ?_) ?_ ?_ hr1 rfl hok1 trivial

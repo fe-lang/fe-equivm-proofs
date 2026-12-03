@@ -1460,7 +1460,15 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
           dsimp only
           psplit binVal_rel hs .add hxr hyr with hvr
           split <;> exact IResRel.ok (.cons hvr (.cons .int .nil)) hs
+        | saddo =>
+          dsimp only
+          psplit binVal_rel hs .add hxr hyr with hvr
+          split <;> exact IResRel.ok (.cons hvr (.cons .int .nil)) hs
         | usubo =>
+          dsimp only
+          psplit binVal_rel hs .sub hxr hyr with hvr
+          split <;> exact IResRel.ok (.cons hvr (.cons .int .nil)) hs
+        | ssubo =>
           dsimp only
           psplit binVal_rel hs .sub hxr hyr with hvr
           split <;> exact IResRel.ok (.cons hvr (.cons .int .nil)) hs

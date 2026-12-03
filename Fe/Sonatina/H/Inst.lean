@@ -18,9 +18,9 @@ the differential tests count it apart (review 24, L4).
 **Pointers** (§3.2, decision 2): `gep`; `add` of a pointer and an integer in either order;
 `sub (ptr b o) (int k)`; `or p 0`, `xor p 0`, `and p (2 ^ 256 - 1)` in either order;
 `ptr_to_int` to `i256`; `int_to_ptr` from `i256`; `bitcast` to a pointer type or to `i256`
-(review 24, H1); `select` and `phi` keep the origin; the first result of `uaddo` and `usubo`,
-which is that of `add` and `sub` on the same operands (Sonatina's EVM legalization rewrites them
-to `add`, `sub` and a comparison).  Every other operation with a pointer
+(review 24, H1); `select` and `phi` keep the origin; the first result of `uaddo` and `saddo`, and of
+`usubo` and `ssubo`, which is that of `add` and `sub` on the same operands (Sonatina's EVM
+legalization and its `-O1` passes rewrite them to `add`, `sub` and a comparison).  Every other operation with a pointer
 operand computes on the operand's word (`State.word`) and gives an integer (`binVal`,
 `castVal`).  Comparisons of pointers are on their words, so those of different blocks depend
 on the address words chosen.
@@ -377,8 +377,8 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
       if x.bits == y.bits then
         let (r, f) := oop.eval x.bits (w x) (w y)
         let sum : Option Val := match oop with
-          | .uaddo => binVal st .add x y
-          | .usubo => binVal st .sub x y
+          | .uaddo | .saddo => binVal st .add x y
+          | .usubo | .ssubo => binVal st .sub x y
           | _ => some (.int x.bits r)
         match sum with
         | some s => .ok [s, .int 1 (if f then 1 else 0)] st
