@@ -86,10 +86,18 @@ structure Out where
       A value the windows define besides is none of these (`aux`). -/
   imgs : NatMap Unit
 
-/-- The `agg.make`s of a function: the result, the type and the fields. -/
-def makesOf (f : HFunc) : NatMap (Ty × List AggArg) :=
-  .ofList (f.blocks.flatMap fun b => b.body.filterMap fun s => match s.dsts, s.inst with
-    | [(d, _)], .aggMake ty args => some (d, (ty, args))
+/-- The variables of the fields are in scope at statement `k` of block `b`. -/
+def argsInScope (D : NatMap Steps.Def) (T : DomTree) (b k : Nat) (args : List AggArg) : Bool :=
+  args.all fun a => match a with
+    | .op o => useOk D T b k o
+    | .zero _ => true
+
+/-- The `agg.make`s of a function whose operands are all in scope where it is defined: the result, the
+    type and the fields. -/
+def makesOf (D : NatMap Steps.Def) (T : DomTree) (f : HFunc) : NatMap (Ty × List AggArg) :=
+  .ofList (f.blocks.flatMap fun b => b.body.zipIdx.filterMap fun (s, k) => match s.dsts, s.inst with
+    | [(d, _)], .aggMake ty args =>
+      if argsInScope D T b.id k args then some (d, (ty, args)) else none
     | _, _ => none)
 
 /-- The fields `tys` of an aggregate to rebuild from the statement `k` and the leaves `ids`: the
@@ -331,7 +339,9 @@ def checkFuncE (structs : List (String × List Ty)) (sigMap : List (String × Si
   unless f'.name == f.name do throw "function name"
   let some e' := f'.blocks.head? | throw "the output has no blocks"
   let keys := (Steps.defList f.skel).map (·.1)
-  let X : Out := ⟨structs, Steps.defsOf f'.skel, Steps.domTree f'.skel, makesOf f',
+  let D' := Steps.defsOf f'.skel
+  let T' := Steps.domTree f'.skel
+  let X : Out := ⟨structs, D', T', makesOf D' T' f',
     NatMap.ofList (keys.map fun k => (S11a.renId ren k, ()))⟩
   unless Steps.distinct (keys.map (S11a.renId ren)) do throw "the renaming is not one-to-one"
   let decls := f.decls
