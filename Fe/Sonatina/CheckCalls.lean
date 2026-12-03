@@ -716,10 +716,10 @@ theorem FinalW.of_callee {D : Array UInt256} {st : State}
 
 theorem validJump_D_J {code tail : ByteArray} {I : ExecutionEnv} {t : Nat}
     (hsize : code.size < UInt256.size) (hI : I.code = code ++ tail)
-    (hj : validJump code (jumpdests code) t = true) :
+    (hj : validJump code (codeTree code) t = true) :
     (D_J I.code 0).contains (UInt256.ofNat t) = true ∧ (UInt256.ofNat t).toNat = t := by
   simp only [validJump, Bool.and_eq_true, decide_eq_true_eq] at hj
-  refine ⟨by rw [hI]; exact D_J_append (jumpdests_D_J hj.2), ?_⟩
+  refine ⟨by rw [hI]; exact D_J_append (codeTree_D_J hj.2), ?_⟩
   rw [toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
 
 /-- The calls of a block's segments name callees, with as many arguments as they take and as
@@ -762,7 +762,7 @@ theorem segs_ends {code tail : ByteArray} {I : ExecutionEnv} {ρ : Nat → UInt2
       (∀ ev ∈ p.events ++ calls.flatMap (·.events), messageOps.contains ev.op = true → K = true) →
       (∀ cs ∈ calls, ∃ ce, c.frame.callee cs.callee = some ce ∧ cs.args.length = ce.params ∧
         (ce.returns = true → cs.dsts.length = ce.rets)) →
-      run code (codeTree code) (jumpdests code) c hints place b fuel p = true →
+      run code (codeTree code) c hints place b fuel p = true →
       PathRel code tail I ρ B e0 p s → Agree M s w →
       Segs I g m ic inh ρ p.events calls w r → s.machineState.gasAvailable.toNat ≤ G →
       FinalW K M (D_J I.code 0) s r ∨
@@ -784,10 +784,10 @@ theorem segs_ends {code tail : ByteArray} {I : ExecutionEnv} {ρ : Nat → UInt2
           (runFuncG g m ic (inh ++ cs.keep) cs.callee (ws.map Fe.Sonatina.word)).exec I w₁ =
             some (.ok (ws₂.map Fe.Sonatina.word, w₂)) ∧ ws₂.length = cs.dsts.length ∧
           Steps K (D_J I.code 0) s (.ok (s₂, none)) n ∧ s₂.machineState.pc = UInt256.ofNat k ∧
-          validJump code (jumpdests code) k = true ∧
+          validJump code (codeTree code) k = true ∧
           s₂.machineState.stack = ws₂ ++ restW ++ B ∧
           restE.mapM (·.eval I ρ) = some restW ∧
-          run code (codeTree code) (jumpdests code) c hints place b fuel'
+          run code (codeTree code) c hints place b fuel'
             ⟨k, cs.dsts.map .atom ++ restE, cs.events, ex', more, keepHeld cs.keep hs⟩ = true ∧
           HeldRel I ρ hs w₁.memory ∧ ex'.Valid I ρ ∧ ExitRel I ρ e0 ex' ∧
           s₂.executionEnv = I ∧ Agree M s₂ w₂ := by

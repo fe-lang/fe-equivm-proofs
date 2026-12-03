@@ -615,10 +615,10 @@ def opAt (code : ByteArray) (tree : PcTree (Operation × Option Nat × Nat)) (pc
     Option (Operation × Option Nat × Nat) :=
   (tree.find pc).filter fun (_, _, next) => next ≤ code.size
 
-/-- `true` if `t` is a valid jump destination of the code: one `D_J` finds.  `dests` is the
-    code's `jumpdests code`, found once for a block. -/
-def validJump (code : ByteArray) (dests : List Nat) (t : Nat) : Bool :=
-  t < code.size && dests.contains t
+/-- `true` if `t` is a valid jump destination of the code: one `D_J` finds.  The code's search
+    tree `tree`, `codeTree code`, finds a `JUMPDEST` at `t`. -/
+def validJump (code : ByteArray) (tree : PcTree (Operation × Option Nat × Nat)) (t : Nat) : Bool :=
+  t < code.size && (tree.find t).any fun (op, _, _) => op == .JUMPDEST
 
 /-- The number of the `DUP` or `SWAP`: `DUPn` copies the `n`-th item, `SWAPn` swaps the first
     with the `n + 1`-th. -/
@@ -699,8 +699,7 @@ def Exit.selected : Exit → Option Nat
 
 /-- Run the bytes of block `b` from `p` for at most `fuel` steps; `true` if every path matches
     the IR.  `place` gives where the code of a block starts. -/
-def run (code : ByteArray) (tree : PcTree (Operation × Option Nat × Nat)) (dests : List Nat)
-    (c : Ctx) (hints : List BlockHint) (place : Nat → Option Nat)
+def run (code : ByteArray) (tree : PcTree (Operation × Option Nat × Nat)) (c : Ctx) (hints : List BlockHint) (place : Nat → Option Nat)
     (b : Nat) : Nat → Path → Bool
   | 0, _ => false
   | fuel + 1, p =>
@@ -714,7 +713,7 @@ def run (code : ByteArray) (tree : PcTree (Operation × Option Nat × Nat)) (des
     | none => false
     | some (op, arg, next) =>
       let go (stack : List Expr) (events : List Event) :=
-        run code tree dests c hints place b fuel { p with pc := next, stack, events }
+        run code tree c hints place b fuel { p with pc := next, stack, events }
       if op == .JUMPDEST then go p.stack p.events
       else if let some v := arg then
         go (.const v :: p.stack) p.events
@@ -754,10 +753,10 @@ def run (code : ByteArray) (tree : PcTree (Operation × Option Nat × Nat)) (des
           if ev.op == op && p.stack.length ≥ k && p.stack.take k == ev.args then
             match ev.result, readOps.contains op with
             | some id, true =>
-              run code tree dests c hints place b fuel
+              run code tree c hints place b fuel
                 ⟨next, .atom id :: p.stack.drop k, events, p.exit, p.calls, ev.held p.held⟩
             | none, false =>
-              run code tree dests c hints place b fuel
+              run code tree c hints place b fuel
                 ⟨next, p.stack.drop k, events, p.exit, p.calls, ev.held p.held⟩
             | _, _ => false
           else false
@@ -772,7 +771,7 @@ def run (code : ByteArray) (tree : PcTree (Operation × Option Nat × Nat)) (des
       else if op == .JUMP then
         match p.stack with
         | .const t :: rest =>
-          validJump code dests t &&
+          validJump code tree t &&
           match p.events, p.calls with
           -- The next call: the callee's arguments on top, then, if it returns, the address of
           -- the code the run goes on at with its results on top.
@@ -783,8 +782,8 @@ def run (code : ByteArray) (tree : PcTree (Operation × Option Nat × Nat)) (des
               rest.take cs.args.length == cs.args &&
               if ce.returns then
                 (match rest.drop cs.args.length with
-                  | .const k :: rest' => validJump code dests k &&
-                    run code tree dests c hints place b fuel
+                  | .const k :: rest' => validJump code tree k &&
+                    run code tree c hints place b fuel
                       ⟨k, cs.dsts.map .atom ++ rest', cs.events, p.exit, more,
                         keepHeld cs.keep p.held⟩
                   | _ => false)
@@ -797,7 +796,7 @@ def run (code : ByteArray) (tree : PcTree (Operation × Option Nat × Nat)) (des
               | none => false
             -- Into code that is no block's: an outlined unit, which the run continues in.
             else if (hints.any (place ·.block == some t)) then false
-            else run code tree dests c hints place b fuel { p with pc := t, stack := rest }
+            else run code tree c hints place b fuel { p with pc := t, stack := rest }
         -- A return: the return address on top of exactly the values.
         | .atom r :: rest =>
           p.events.isEmpty && p.calls.isEmpty && c.frame.returns && r == c.frame.retId &&
@@ -808,7 +807,7 @@ def run (code : ByteArray) (tree : PcTree (Operation × Option Nat × Nat)) (des
       else if op == .JUMPI then
         match p.stack with
         | .const t :: cond :: rest =>
-          p.events.isEmpty && p.calls.isEmpty && validJump code dests t &&
+          p.events.isEmpty && p.calls.isEmpty && validJump code tree t &&
           (match p.exit.way cond true with
             | some (.succ s) => place s == some t && arrives c hints b s rest &&
               arrivesHeld c b s p.held
@@ -816,11 +815,11 @@ def run (code : ByteArray) (tree : PcTree (Operation × Option Nat × Nat)) (des
             | _ => false) &&
           (match p.exit.way cond false with
             | some (.succ s) =>
-              run code tree dests c hints place b fuel
+              run code tree c hints place b fuel
                 { p with pc := next, stack := rest, exit := .goto s }
             | some .never => true
             | some (.exit e) =>
-              run code tree dests c hints place b fuel
+              run code tree c hints place b fuel
                 { p with pc := next, stack := rest, exit := e }
             | none => false)
         | _ => false
@@ -974,7 +973,7 @@ def checkBlock (code : CodeSection) (low : Lowering) (hint : FuncHint) (f : Func
     | some ptr, true => { op := .MSTORE, args := [.const 0x40, .const ptr], result := none } :: events
     | _, _ => events
   let held := (sp.spillIn b.id).map fun (v, a) => ⟨a, .atom v, some v⟩
-  unless run code.bytecode (codeTree code.bytecode) (jumpdests code.bytecode) c hint.blocks place
+  unless run code.bytecode (codeTree code.bytecode) c hint.blocks place
       b.id (2 * low.codeSize + 2)
       ⟨pc, stack, events, exit, calls, held⟩ do
     throw s!"block{b.id} at {pc} does not match its bytes"

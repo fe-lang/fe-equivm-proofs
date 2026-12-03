@@ -180,11 +180,8 @@ def codeInstrs (code : ByteArray) : List (Nat × Operation × Option Nat × Nat)
 /-- The code's instructions by offset: the kernel reads one in a few comparisons, where
     `decode` reads the byte at the offset by walking the code to it. -/
 def codeTree (code : ByteArray) : PcTree (Operation × Option Nat × Nat) :=
-  .build 16 (codeInstrs code) (codeInstrs code).length
-
-/-- The offsets of the code's `JUMPDEST`s. -/
-def jumpdests (code : ByteArray) : List Nat :=
-  (codeInstrs code).filterMap fun (pc, op, _) => if op == .JUMPDEST then some pc else none
+  let xs := codeInstrs code
+  .build 18 xs xs.length
 
 /-! ## The tree finds what `decodeAt` decodes -/
 
