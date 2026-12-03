@@ -601,6 +601,56 @@ theorem enter_common {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × Si
   exact ⟨bb, n₁, e₁, hbb, hck, he₁', point_zero G.hP hbi hbb he₁', hre₁,
     aggOk_enter G.hP' hpb' hob hpr' hedge' hok hbind⟩
 
+/-- Where one block of the output goes, against the input's from `s`: to related states the input's
+    reaches too, or out with related results. -/
+def StepPost (c : H.Ctx) (I : ExecutionEnv) (f f' : HFunc) (ren : List (Nat × Nat))
+    (C : CallRel (HLang c I)) (E : (HLang c I).FO → (HLang c I).FO → Prop)
+    (s : (HLang c I).BState) : Next (HLang c I) → Prop
+  | .next t' => ∃ t, QRel c I f f' ren t' t ∧
+      ∀ o, ExecBlocksO (HLang c I) C f t o → ExecBlocksO (HLang c I) C f s o
+  | .done o' => ∃ o, ExecBlocksO (HLang c I) C f s o ∧ E o' o
+
+/-- What a block of the output does after its entry and any window, against the input's block. -/
+theorem step_tail (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPlan)}
+    {f f' : HFunc} {ren : List (Nat × Nat)} {C' C : CallRel (HLang c I)}
+    (G : Good c I sigMap f f' ren C' C) {plan? : Option SigPlan}
+    {E : (HLang c I).FO → (HLang c I).FO → Prop}
+    (hE : ∀ vs' vs st, RetRel c.structs plan? vs' vs → E (.ret vs' st) (.ret vs st))
+    (hEh : ∀ x, E (.halt x) (.halt x)) {b : Nat} {bb ob : HBlock} {prev : Option Nat}
+    {k₀ n₁ : Nat} (hbb : f.block? b = some bb) (hob : f'.block? b = some ob)
+    (hr : (f.dom.reach.find? b).isSome = true) (hr' : (f'.dom.reach.find? b).isSome = true)
+    (hck : checkBlock (outOf c.structs ren f f') f.decls ren sigMap plan? bb ob k₀ = .ok n₁)
+    {e e₁ env env₁ : HEnv} {st : H.State} (he₁ : (HLang c I).enter e prev bb = some e₁)
+    (hpi : PointInv f c.structs b 0 e₁) (hre₁ : REnv (keysOf f) (S11a.renId ren) env₁ e₁)
+    (hok₁ : AggOk c f' b k₀ env₁) (hbi : BlockInv f c.structs e prev b)
+    (hbi' : BlockInv f' c.structs env prev b) {n' : Next (HLang c I)}
+    (h₁ : OneBlock (HLang c I) C' f' (env, prev, b, st) n')
+    (hrest' : (∃ x, ExecBodyO (HLang c I) C' env₁ (ob.body.drop k₀) st (.halt x) ∧
+          n' = .done (.halt x)) ∨
+      ∃ env₂' st₂' r', ExecBodyO (HLang c I) C' env₁ (ob.body.drop k₀) st (.cont env₂' st₂') ∧
+        (HLang c I).term env₂' st₂' ob.term r' ∧ n' = Next.ofT b env₂' r') :
+    (∃ x, (HLang c I).Excuse x ∧ ExecBlocksO (HLang c I) C f (e, prev, b, st) (.halt x)) ∨
+      StepPost c I f f' ren C E (e, prev, b, st) n' := by
+  rcases hrest' with ⟨x, hbody, rfl⟩ | ⟨env₂', st₂', r', hbody, ht, rfl⟩
+  · rcases block_body G hbb hob hr hr' hck hpi hre₁ hok₁ hbody with
+      ⟨x', hexec, hx⟩ | ⟨e₂, env₂, st₂, hbo, -⟩
+    · rcases hx with hx | hx
+      · obtain rfl : x = x' := BOut.halt.inj hx
+        exact .inr ⟨.halt x, .done (.bodyHalt hbb he₁ hexec), hEh x⟩
+      · exact .inl ⟨x', hx, .done (.bodyHalt hbb he₁ hexec)⟩
+    · cases hbo
+  · rcases block_term RA G hbb hob hr hr' hck hpi hre₁ hok₁ hbody ht with
+      ⟨x, hexec, hx⟩ | ⟨e₂, hexec, hcase⟩
+    · exact .inl ⟨x, hx, .done (.bodyHalt hbb he₁ hexec)⟩
+    · rcases hcase with ⟨d, rfl, hterm, hre₂, hok₂, hpi₂⟩ | ⟨vs', vs, rfl, hterm, hrel⟩ |
+        ⟨x, rfl, hterm⟩
+      · have hin : OneBlock (HLang c I) C f (e, prev, b, st) (.next (e₂, some b, d, st₂')) :=
+          .goto hbb he₁ hexec hterm
+        exact .inr ⟨(e₂, some b, d, st₂'), ⟨rfl, rfl, rfl, oneBlock_inv G.hP hbi hin,
+          oneBlock_inv G.hP' hbi' h₁, hre₂, b, ob, rfl, hob, hok₂⟩, fun o ho => .next hin ho⟩
+      · exact .inr ⟨.ret vs st₂', .done (.ret hbb he₁ hexec hterm), hE vs' vs st₂' hrel⟩
+      · exact .inr ⟨.halt x, .done (.halt hbb he₁ hexec hterm), hEh x⟩
+
 /-- A block of the output from a state related to the input's: the input's block runs to the
     corresponding state, or halts with an excuse. -/
 theorem sim_step (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPlan)}
@@ -621,26 +671,10 @@ theorem sim_step (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (St
   obtain ⟨ob, env₁', hob, he, hrest'⟩ := h₁.parts
   obtain ⟨bb, n₁, e₁, hbb, hck, he₁, hpi, hre₁, hok₁⟩ :=
     enter_common G hf hf' hid₀ hrest hbi hbi' hre hpb' hok hob he
-  rcases hrest' with ⟨x, hbody, rfl⟩ | ⟨env₂', st₂', r', hbody, ht, rfl⟩
-  · rcases block_body G hbb hob hr hr' hck hpi hre₁ hok₁ (show ExecBodyO (HLang c I) C' env₁' (ob.body.drop 0) st' _ from hbody) with
-      ⟨x', hexec, hx⟩ | ⟨e₂, env₂, st₂, hbo, -⟩
-    · rcases hx with hx | hx
-      · obtain rfl : x = x' := BOut.halt.inj hx
-        exact .inr ⟨.halt x, .done (.bodyHalt hbb he₁ hexec), hEh x⟩
-      · exact .inl ⟨x', hx, .done (.bodyHalt hbb he₁ hexec)⟩
-    · cases hbo
-  · rcases block_term RA G hbb hob hr hr' hck hpi hre₁ hok₁ (show ExecBodyO (HLang c I) C' env₁' (ob.body.drop 0) st' _ from hbody) ht with
-      ⟨x, hexec, hx⟩ | ⟨e₂, hexec, hcase⟩
-    · exact .inl ⟨x, hx, .done (.bodyHalt hbb he₁ hexec)⟩
-    · rcases hcase with ⟨d, rfl, hterm, hre₂, hok₂, hpi₂⟩ | ⟨vs', vs, rfl, hterm, hrel⟩ |
-        ⟨x, rfl, hterm⟩
-      · have hin : OneBlock (HLang c I) C f (e, some p, id', st') (.next (e₂, some id', d, st₂')) :=
-          .goto hbb he₁ hexec hterm
-        have hout : OneBlock (HLang c I) C' f' (env', some p, id', st') (.next (env₂', some id', d, st₂')) :=
-          .goto hob he hbody ht
-        exact .inr ⟨(e₂, some id', d, st₂'), ⟨rfl, rfl, rfl, oneBlock_inv G.hP hbi hin,
-          oneBlock_inv G.hP' hbi' hout, hre₂, id', ob, rfl, hob, hok₂⟩, fun o ho => .next hin ho⟩
-      · exact .inr ⟨.ret vs st₂', .done (.ret hbb he₁ hexec hterm), hE vs' vs st₂' hrel⟩
-      · exact .inr ⟨.halt x, .done (.halt hbb he₁ hexec hterm), hEh x⟩
+  rcases step_tail RA G hE hEh hbb hob hr hr' (k₀ := 0) hck he₁ hpi hre₁ hok₁ hbi hbi' h₁
+    hrest' with h | h
+  · exact .inl h
+  · refine .inr ?_
+    cases n' <;> exact h
 
 end Fe.Sonatina.Stage3.Place.ExpandAbi
