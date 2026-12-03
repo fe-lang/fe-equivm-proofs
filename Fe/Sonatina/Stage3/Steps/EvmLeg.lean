@@ -335,21 +335,25 @@ def fitsLocally (bnd : List (Nat × Nat)) : Operand → Nat → Bool
   | .imm _ c, t => decide (c < 2 ^ t)
   | .var x, t => (bnd.lookup x).any (· ≤ t)
 
-/-- What an input statement tells the later `trunc`s of its block: its result is an integer below `2 ^ k`
-    (`and _ m` with `m` all ones keeps a pointer, so it tells nothing). -/
-def updBounds (D : List (Nat × Ty)) (bnd₀ : List (Nat × Nat)) (s : HStmt) : List (Nat × Nat) :=
-  let bnd := bnd₀.filter fun p => !(s.dsts.any (·.1 == p.1))
+/-- What an input statement tells the later `trunc`s of its block: its result is an integer below
+    `2 ^ k` (`and _ m` with `m` all ones keeps a pointer, so it tells nothing). -/
+def newBound (D : List (Nat × Ty)) (s : HStmt) : Option (Nat × Nat) :=
   match s.dsts, s.inst with
-  | [(v, .int 256)], .base (.bin .shr (.imm _ c) _) => if c ≤ 256 then (v, 256 - c) :: bnd else bnd
+  | [(v, .int 256)], .base (.bin .shr (.imm _ c) y) =>
+    if c ≤ 256 && opBits D y == some 256 then some (v, 256 - c) else none
   | [(v, .int 256)], .base (.bin .and a b) =>
     let m (o : Operand) : Option Nat := match o with | .imm _ c => maskBits c | .var _ => none
     match m a <|> m b with
-    | some k => if k < 256 then (v, k) :: bnd else bnd
-    | none => bnd
+    | some k => if k < 256 && opBits D a == some 256 && opBits D b == some 256 then some (v, k) else none
+    | none => none
   | [(v, .int 256)], .base (.cast .bitcast x (.int 256)) =>
-    if opBits D x == some 1 then (v, 1) :: bnd else bnd
-  | [(v, .int 256)], .base (.cast .zext x _) => if opBits D x == some 1 then (v, 1) :: bnd else bnd
-  | _, _ => bnd
+    if opBits D x == some 1 then some (v, 1) else none
+  | [(v, .int 256)], .base (.cast .zext x _) => if opBits D x == some 1 then some (v, 1) else none
+  | _, _ => none
+
+/-- The bounds after a statement: its own, and the earlier ones of the values it does not define. -/
+def updBounds (D : List (Nat × Ty)) (bnd : List (Nat × Nat)) (s : HStmt) : List (Nat × Nat) :=
+  (newBound D s).toList ++ bnd.filter fun p => !(s.dsts.any (·.1 == p.1))
 
 /-- The type is a narrow integer. -/
 def narrowTy : Ty → Bool

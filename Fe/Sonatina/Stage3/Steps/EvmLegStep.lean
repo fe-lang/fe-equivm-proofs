@@ -160,33 +160,72 @@ theorem evalOp_wide {structs D ρ} {e' e : HEnv} (hE : EnvT structs D ρ e' e) {
     simp [wop, H.evalOp, h1]
   | imm n c => simp [wop, H.evalOp, norm]
 
-/-- A statement the pass leaves in place runs in the output as in the input. -/
+/-- A statement the pass leaves in place runs in the output as in the input, given that `stepInst`
+    agrees and a `malloc`'s size does. -/
 theorem hstep_inplace {c : H.Ctx} {I : ExecutionEnv} {e' e : HEnv} {st : H.State} {ρ : Nat → Nat}
-    {s : HStmt} {r : SRes H.Val H.State H.Outcome} (hemb : embOk s.inst = true)
-    (hag : ∀ o ∈ s.inst.ops, evalOp e' (wop ρ o) = evalOp e o)
+    {s : HStmt} {r : SRes H.Val H.State H.Outcome}
+    (hEq : H.stepInst c I e' st (legalStmt ρ s).inst = H.stepInst c I e st s.inst)
+    (hmal : ∀ a, s.inst = .base (.malloc a) → evalOp e' (wop ρ a) = evalOp e a)
     (h : HStep c I e' st (legalStmt ρ s) r) : HStep c I e st s r := by
   have hi : (legalStmt ρ s).inst = s.inst.legalize (wop ρ) := rfl
   cases h with
-  | ok h =>
-    rw [hi, stepInst_legalize _ _ _ _ _ _ hemb, stepInst_mapOps c I st (wop ρ) s.inst hag] at h
-    exact HStep.ok h
-  | exit h =>
-    rw [hi, stepInst_legalize _ _ _ _ _ _ hemb, stepInst_mapOps c I st (wop ρ) s.inst hag] at h
-    exact HStep.exit h
-  | ub h =>
-    rw [hi, stepInst_legalize _ _ _ _ _ _ hemb, stepInst_mapOps c I st (wop ρ) s.inst hag] at h
-    exact HStep.ub h
+  | ok h => rw [hEq] at h; exact HStep.ok h
+  | exit h => rw [hEq] at h; exact HStep.exit h
+  | ub h => rw [hEq] at h; exact HStep.ub h
   | alloca hs hn ha hf =>
     obtain ⟨ty, hsi, rfl⟩ := legalize_eq_alloca (hi ▸ hs)
     rw [sizeOf_legalTy] at hn
     exact HStep.alloca hsi hn ha hf
   | malloc hs hv hsc hbud ha hf =>
     obtain ⟨a, hsi, rfl⟩ := legalize_eq_malloc (hi ▸ hs)
-    have := hag a (by simp [hsi, HInst.ops, Inst.args])
-    exact HStep.malloc hsi (this ▸ hv) hsc hbud ha hf
+    exact HStep.malloc hsi ((hmal a hsi) ▸ hv) hsc hbud ha hf
   | exhausted hs hv hsc hbud =>
     obtain ⟨a, hsi, rfl⟩ := legalize_eq_malloc (hi ▸ hs)
-    have := hag a (by simp [hsi, HInst.ops, Inst.args])
-    exact HStep.exhausted hsi (this ▸ hv) hsc hbud
+    exact HStep.exhausted hsi ((hmal a hsi) ▸ hv) hsc hbud
+
+/-- The agreement of `stepInst` for a statement whose operands the output has as the input's. -/
+theorem stepInst_eq_plain {c : H.Ctx} {I : ExecutionEnv} {e' e : HEnv} {st : H.State} {ρ : Nat → Nat}
+    {s : HStmt} (hemb : embOk s.inst = true)
+    (hag : ∀ o ∈ s.inst.ops, evalOp e' (wop ρ o) = evalOp e o) :
+    H.stepInst c I e' st (legalStmt ρ s).inst = H.stepInst c I e st s.inst := by
+  show H.stepInst c I e' st (s.inst.legalize (wop ρ)) = _
+  rw [stepInst_legalize _ _ _ _ _ _ hemb, stepInst_mapOps c I st (wop ρ) s.inst hag]
+
+theorem mapM_map_norm {g : Operand → Operand} {e' e : HEnv} :
+    ∀ (idxs : List Operand), (∀ o ∈ idxs, evalOp e' (g o) = (evalOp e o).map norm) →
+      (idxs.map g).mapM (evalOp e') = (idxs.mapM (evalOp e)).map (List.map norm)
+  | [], _ => rfl
+  | o :: idxs, h => by
+    simp only [List.map_cons, List.mapM_cons, h o (List.mem_cons_self ..)]
+    rw [mapM_map_norm idxs (fun o' ho' => h o' (List.mem_cons_of_mem _ ho'))]
+    cases evalOp e o <;> cases idxs.mapM (evalOp e) <;> rfl
+
+theorem gepOffset_norm (structs : List (String × List Ty)) (w : H.Val → Nat) (hw : ∀ v, w (norm v) = w v)
+    (idxs : List H.Val) : ∀ t : Ty, H.gepOffset structs w t (idxs.map norm) = H.gepOffset structs w t idxs := by
+  induction idxs with
+  | nil => intro t; simp [H.gepOffset]
+  | cons i rest ih =>
+    intro t
+    cases t <;> simp [H.gepOffset, hw, ih]
+
+/-- A `gep` with narrow indices: they are read by their words. -/
+theorem stepInst_gep_wide {c : H.Ctx} {I : ExecutionEnv} {e' e : HEnv} {st : H.State} {ρ : Nat → Nat}
+    {ty : Ty} {b : Operand} {idxs : List Operand} (hb : evalOp e' (wop ρ b) = evalOp e b)
+    (hi : ∀ o ∈ idxs, evalOp e' (wop ρ o) = (evalOp e o).map norm) :
+    H.stepInst c I e' st (.gep (legalTy ty) (wop ρ b) (idxs.map (wop ρ))) =
+      H.stepInst c I e st (.gep ty b idxs) := by
+  have hm := mapM_map_norm idxs hi
+  simp only [H.stepInst, hb, hm]
+  cases evalOp e b with
+  | none => simp
+  | some bv =>
+    cases hiv : idxs.mapM (evalOp e) with
+    | none => simp
+    | some is =>
+      simp only [Option.map_some, List.all_map, Function.comp_def, norm_isScalar,
+        gepOffset_norm c.structs st.word (norm_stWord st) is, gepOffset_legalTy]
+      cases ty <;> simp [legalTy]
+      repeat' split
+      all_goals simp_all
 
 end Fe.Sonatina.Stage3.Place.EvmLeg

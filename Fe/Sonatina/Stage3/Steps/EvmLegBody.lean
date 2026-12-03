@@ -1,0 +1,116 @@
+import Fe.Sonatina.Stage3.Steps.EvmLegCall
+
+/-!
+# EVM legalization, core tier: statements in place (`s3/s7a`)
+-/
+
+namespace Fe.Sonatina.Stage3.Place.EvmLeg
+
+open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
+
+theorem plainShape_cases {D : List (Nat × Ty)} {s : HStmt} (h : plainShape D s = true)
+    (hnc : ∀ g as, s.inst ≠ .base (.call g as)) :
+    (∀ d ∈ s.dsts, narrowTy d.2 = false) ∧ embOk s.inst = true ∧
+    ((∃ ty b idxs, s.inst = .gep ty b idxs ∧ plainOp D b = true ∧ ∀ o ∈ idxs, valOp D o = true) ∨
+     ((∀ ty b idxs, s.inst ≠ .gep ty b idxs) ∧ ∀ o ∈ s.inst.ops, plainOp D o = true)) := by
+  unfold plainShape at h
+  split at h
+  · next g as hi => exact absurd hi (hnc g as)
+  · next ty b idxs hi =>
+    simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at h
+    refine ⟨h.2, by simp [hi, embOk], .inl ⟨ty, b, idxs, hi, h.1.1, h.1.2⟩⟩
+  · next hn1 hn2 =>
+    simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at h
+    refine ⟨h.1.2, ?_, .inr ⟨fun ty b idxs hi => hn2 ty b idxs hi, h.1.1⟩⟩
+    unfold embOk
+    split
+    · next ty => simp_all
+    · next ty => simp_all
+    · next ty => simp_all
+    · rfl
+
+theorem inplace_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
+    {D : List (Nat × Ty)} {ρ : Nat → Nat} (hinj : RInj D ρ) {s : HStmt}
+    (hnc : ∀ g as, s.inst ≠ .base (.call g as)) (hp : plainShape D s = true)
+    (hdst : ∀ d ∈ s.dsts, D.lookup d.1 = some d.2 ∧ ρ d.1 = d.1 ∧ d.1 ∈ D.map (·.1))
+    {e' e : HEnv} {st : H.State} {rest' : List HStmt} {b' : (HLang c I).BO} {bnd : List (Nat × Nat)}
+    (hE : EnvT c.structs D ρ e' e)
+    (hBnew : ∀ vs st' e₁, HStep c I e st s (.ok vs st') →
+      H.bindVals c.structs e s.dsts vs = some e₁ → BoundsOk D e₁ (updBounds D bnd s))
+    (h : ExecBodyO (HLang c I) C' e' (legalStmt ρ s :: rest') st b') :
+    StmtSim C' C c.structs D ρ bnd s e st rest' b' := by
+  obtain ⟨hnn, hemb, hcase⟩ := plainShape_cases hp hnc
+  have hEq : H.stepInst c I e' st (legalStmt ρ s).inst = H.stepInst c I e st s.inst := by
+    rcases hcase with ⟨ty, b, idxs, hi, hb, hix⟩ | ⟨hng, hops⟩
+    · rw [show (legalStmt ρ s).inst = .gep (legalTy ty) (wop ρ b) (idxs.map (wop ρ)) by
+        simp [legalStmt, hi, HInst.legalize], hi]
+      exact stepInst_gep_wide (evalOp_plain hE hb) (fun o ho => evalOp_wide hE (hix o ho))
+    · exact stepInst_eq_plain hemb (fun o ho => evalOp_plain hE (hops o ho))
+  have hmal : ∀ a, s.inst = .base (.malloc a) → evalOp e' (wop ρ a) = evalOp e a := by
+    intro a ha
+    rcases hcase with ⟨ty, b, idxs, hi, _⟩ | ⟨_, hops⟩
+    · rw [hi] at ha; cases ha
+    · exact evalOp_plain hE (hops a (by simp [ha, HInst.ops, Inst.args]))
+  rcases ExecBodyO.cons_inv h with ⟨vs, st₁, e'₁, hst, hb, hr⟩ | ⟨x, hst, rfl⟩ |
+      ⟨g', as', vs', rs', st', e'', hs, _⟩ | ⟨g', as', vs', x, hs, _⟩
+  · have hst' := hstep_inplace hEq hmal hst
+    obtain ⟨e₁, hbind, hE₁⟩ := bindVals_plain hinj hE hnn hdst hb
+    exact .inr (.inr ⟨e'₁, e₁, st₁, hE₁, hBnew vs st₁ e₁ hst' hbind,
+      fun rest b hr' => ExecBodyO.step hst' hbind hr', hr⟩)
+  · exact .inr (.inl ⟨x, rfl, fun rest => ExecBodyO.halt (hstep_inplace hEq hmal hst)⟩)
+  · obtain ⟨as, hsi, _⟩ := legalize_eq_call (hSyn_call.mp hs)
+    exact absurd hsi (hnc g' as)
+  · obtain ⟨as, hsi, _⟩ := legalize_eq_call (hSyn_call.mp hs)
+    exact absurd hsi (hnc g' as)
+
+/-- One output statement that computes a value (never exits, halts, allocates or calls) for one input
+    statement that gives the value it widens: whenever the output's instruction gives a value, the
+    input's gives the value it widens. -/
+theorem win1_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
+    {D : List (Nat × Ty)} {ρ : Nat → Nat} (hinj : RInj D ρ) {s : HStmt} {d w : Nat} {τ τ' : Ty}
+    (hsd : s.dsts = [(d, τ)]) (hdl : D.lookup d = some τ) (hdk : d ∈ D.map (·.1)) (hρ : ρ d = w)
+    {i' : HInst} (hna : ∀ ty, i' ≠ .base (.alloca ty)) (hnm : ∀ a, i' ≠ .base (.malloc a))
+    (hnc : ∀ g as, i' ≠ .base (.call g as))
+    {e' e : HEnv} {st : H.State} {bnd : List (Nat × Nat)}
+    (hpure : (∀ x, H.stepInst c I e' st i' ≠ .exit x) ∧ H.stepInst c I e' st i' ≠ .ub)
+    (hsim : ∀ vs st₁, H.stepInst c I e' st i' = .ok vs st₁ →
+      ∃ v v', vs = [v'] ∧ st₁ = st ∧ H.stepInst c I e st s.inst = .ok [v] st ∧ v' = norm v ∧
+        v.fitsIn c.structs τ = true ∧ v'.fitsIn c.structs τ' = true ∧
+        BoundsOk D (e.insert d v) (updBounds D bnd s))
+    {rest' : List HStmt} {b' : (HLang c I).BO}
+    (hE : EnvT c.structs D ρ e' e)
+    (h : ExecBodyO (HLang c I) C' e' (⟨[(w, τ')], i'⟩ :: rest') st b') :
+    StmtSim C' C c.structs D ρ bnd s e st rest' b' := by
+  have hnh : ∀ x, ¬ HStep c I e' st ⟨[(w, τ')], i'⟩ (.halt x) := by
+    intro x hst
+    cases hst with
+    | exit h => exact hpure.1 _ h
+    | ub h => exact hpure.2 h
+    | exhausted hs => exact absurd hs (hnm _)
+  rcases ExecBodyO.cons_inv h with ⟨vs, st₁, e'₁, hst, hb, hr⟩ | ⟨x, hst, rfl⟩ |
+      ⟨g', as', vs', rs', st', e'', hs, _⟩ | ⟨g', as', vs', x, hs, _⟩
+  · have hok : H.stepInst c I e' st i' = .ok vs st₁ := by
+      cases hst with
+      | ok h => exact h
+      | alloca hs => exact absurd hs (hna _)
+      | malloc hs => exact absurd hs (hnm _)
+    obtain ⟨v, v', rfl, hst₁, hin, hv, hfit, hfit', hB⟩ := hsim _ _ hok
+    rw [hst₁] at hr
+    have hb' := hb
+    simp only [Lang.bindV, hSyn, HLang] at hb'
+    rw [AdceH.bindVals_iff] at hb'
+    obtain ⟨-, -, rfl⟩ := hb'
+    have hstep : HStep c I e st s (.ok [v] st) := HStep.ok hin
+    have hbind : H.bindVals c.structs e s.dsts [v] = some (e.insert d v) := by
+      rw [AdceH.bindVals_iff]
+      refine ⟨by simp [hsd], ?_, by simp [hsd]⟩
+      intro z hz; simp [hsd] at hz; subst hz; exact hfit
+    refine .inr (.inr ⟨e'.insert w v', e.insert d v, st, ?_, hB, fun rest b hr' => ExecBodyO.step hstep hbind hr', ?_⟩)
+    · have := hE.insert hinj hdl hfit hρ hdk
+      simpa [hv, List.zip, List.foldl] using this
+    · simpa [List.zip, List.foldl] using hr
+  · exact absurd hst (hnh x)
+  · exact absurd (hSyn_call.mp hs) (fun h' => hnc _ _ h')
+  · exact absurd (hSyn_call.mp hs) (fun h' => hnc _ _ h')
+
+end Fe.Sonatina.Stage3.Place.EvmLeg

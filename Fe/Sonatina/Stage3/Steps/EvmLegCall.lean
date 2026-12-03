@@ -256,6 +256,12 @@ theorem call_args {c : H.Ctx} {I : ExecutionEnv} {M : HModule} {D : List (Nat ×
           exact fits_of_compat (hp p (List.mem_cons_self ..)) hct
             (operand_fits hE (hv o (List.mem_cons_self ..)) ht hx)
 
+theorem newBound_call {D : List (Nat × Ty)} {s : HStmt} {g : String} {as : List Operand}
+    (hsi : s.inst = .base (.call g as)) : newBound D s = none := by
+  unfold newBound
+  rw [hsi]
+  split <;> simp_all
+
 theorem call_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)} {M : HModule}
     {D : List (Nat × Ty)} {ρ : Nat → Nat} (hC : CallLeConv (K c I M) C' C) (hinj : RInj D ρ)
     {s : HStmt} {g : String} {as : List Operand} (hsi : s.inst = .base (.call g as))
@@ -294,7 +300,7 @@ theorem call_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)} {M 
             = some e'₁ := by rw [← hrs']; exact hb
         obtain ⟨e₁, hbind, hE₁⟩ := bindVals_input hinj hE rfl hfit hl hdst hb'
         have hcs : updBounds D bnd s = bnd.filter fun p => !(s.dsts.any (·.1 == p.1)) := by
-          simp [updBounds, hsi]
+          simp [updBounds, newBound_call hsi]
         exact .inr (.inr ⟨_, e₁, st₁', hE₁, hcs ▸ BoundsOk.bind hB hbind,
           fun rest b hrest => ExecBodyO.call (hSyn_call.mpr hsi) hvs hco hbind hrest, hr⟩)
   · obtain ⟨rfl, vs, hvs, rfl, hpre⟩ := call_args (I := I) hsi hw hE hs ha
