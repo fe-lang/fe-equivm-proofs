@@ -56,6 +56,7 @@ theorem StorageOther.place_init :
 theorem StorageOther.placeCheck :
     StorageOther.s.placeCheck StorageOther.h StorageOther.rr StorageOther.ri = true := by
   exact Sidecar.placeCheck_intro StorageOther.place_runtime StorageOther.place_init (by decide +kernel) (by decide +kernel)
+    (by decide +kernel)
 
 theorem StorageOther.deployCheck : StorageOther.s.deployCheck StorageOther.h = true := by decide +kernel
 
@@ -141,16 +142,14 @@ theorem StorageOther.deploy_code_bin_ir {σ σ₀ : AccountMap} {g : UInt256} {A
     StorageOther.pre_check StorageOther.mem_check StorageOther.early_check StorageOther.head_check StorageOther.front_check
     StorageOther.select_check hI ho hperm hcf hx
 
-/-- The bytes embed the sections' globals, so the code reads each global of the object the module denotes at its symbol
-(`slice3f_globalsRead`). -/
-theorem StorageOther.embedsGlobals : _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.s.embedsGlobals _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.h = true := by decide +kernel
-
+/-- The bytes embed the sections' globals (`placeCheck` has `embedsGlobals`), so the code reads each global of the object
+the module denotes at its symbol (`slice3f_globalsRead`). -/
 theorem StorageOther.globalsRead_ir :
     (Object.ofModule StorageOther.ir.module StorageOther.ir.initEntry StorageOther.ir.runtimeEntry (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).init.symbols (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).runtime.symbols).runtime.GlobalsRead _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.runtimeBin ∧
       (Object.ofModule StorageOther.ir.module StorageOther.ir.initEntry StorageOther.ir.runtimeEntry (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).init.symbols (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).runtime.symbols).init.GlobalsRead _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.initBin := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.code_init]
   exact slice3f_globalsRead (r := StorageOther.pre) (m := StorageOther.mem) (e := StorageOther.early) (d := StorageOther.head)
-    (f := StorageOther.front) StorageOther.s13_check_h StorageOther.head_check StorageOther.front_check
-    StorageOther.select_check (embedsGlobals_read StorageOther.embedsGlobals)
+    (f := StorageOther.front) _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.placeCheck StorageOther.s13_check_h
+    StorageOther.head_check StorageOther.front_check StorageOther.select_check
 
 end Fe.Sonatina.Stage3.Place.S13.Examples

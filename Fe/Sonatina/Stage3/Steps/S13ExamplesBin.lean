@@ -13,7 +13,7 @@ FeConstant's runtime and 75 functions of FeERC20's, by `MemLeg.checkUpdate`).  T
 wrote (the `.bin` files) refine the object `FeConstant.mem.before (FeConstant.pre.before
 FeConstant.before)`, the IR as `lowered` records it, before `legalize_edge_split`, `mem_legalize` and
 `mem_cleanup` (and likewise for FeERC20).  The deployment and globals links of Slice 3b are
-instantiated at the same objects, with `deployCheck` and `embedsGlobals` decided by the kernel
+instantiated at the same objects, with `deployCheck` decided by the kernel (`embedsGlobals` is part of `placeCheck`)
 (`slice3b_deploy_code`, `slice3b_globalsRead`).
 -/
 
@@ -77,13 +77,8 @@ theorem FeConstant.deploy_code_bin {σ σ₀ : AccountMap} {g : UInt256} {A : Su
     _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.deployCheck FeConstant.s13_check_h
     FeConstant.pre_check FeConstant.mem_check hI ho hperm hcf hx
 
-/-- The bytes embed the sections' globals, so the code reads each global of the object before the
-memory legalization at its symbol (`slice3b_globalsRead`; `embedsGlobals` decided by the kernel). -/
-theorem FeConstant.embedsGlobals :
-    _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.s.embedsGlobals
-      _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.h = true := by
-  decide +kernel
-
+/-- The bytes embed the sections' globals (`placeCheck` has `embedsGlobals`), so the code reads each global
+of the object before the memory legalization at its symbol (`slice3b_globalsRead`). -/
 theorem FeConstant.globalsRead_mem :
     (FeConstant.mem.before (FeConstant.pre.before FeConstant.before)).runtime.GlobalsRead
         _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.runtimeBin ∧
@@ -91,8 +86,7 @@ theorem FeConstant.globalsRead_mem :
         _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.initBin := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.code_runtime,
     ← _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.code_init]
-  exact slice3b_globalsRead (r := FeConstant.pre) (m := FeConstant.mem) FeConstant.s13_check_h
-    (embedsGlobals_read FeConstant.embedsGlobals)
+  exact slice3b_globalsRead (r := FeConstant.pre) (m := FeConstant.mem) _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.placeCheck FeConstant.s13_check_h
 
 /-! ## FeERC20 -/
 
@@ -145,11 +139,6 @@ theorem FeERC20.deploy_code_bin {σ σ₀ : AccountMap} {g : UInt256} {A : Subst
     _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.deployCheck FeERC20.s13_check_h
     FeERC20.pre_check FeERC20.mem_check hI ho hperm hcf hx
 
-theorem FeERC20.embedsGlobals :
-    _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.s.embedsGlobals
-      _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.h = true := by
-  decide +kernel
-
 theorem FeERC20.globalsRead_mem :
     (FeERC20.mem.before (FeERC20.pre.before FeERC20.before)).runtime.GlobalsRead
         _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.runtimeBin ∧
@@ -157,7 +146,6 @@ theorem FeERC20.globalsRead_mem :
         _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.initBin := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.code_runtime,
     ← _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.code_init]
-  exact slice3b_globalsRead (r := FeERC20.pre) (m := FeERC20.mem) FeERC20.s13_check_h
-    (embedsGlobals_read FeERC20.embedsGlobals)
+  exact slice3b_globalsRead (r := FeERC20.pre) (m := FeERC20.mem) _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.placeCheck FeERC20.s13_check_h
 
 end Fe.Sonatina.Stage3.Place.S13.Examples

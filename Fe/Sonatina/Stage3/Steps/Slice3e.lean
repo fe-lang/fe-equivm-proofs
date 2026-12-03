@@ -64,14 +64,14 @@ theorem slice3e_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : M
     `constref_specialize`: through `slice3d_globalsRead`, then the eight steps (`Early.Front.globalsRead_before`: the
     declarations before `const_data` and `obj_lower` agree with the section's on the globals, which their checkers
     assert). -/
-theorem slice3e_globalsRead {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec} {e : Early.Rec}
-    {d : Early.Head.Rec} {f : Early.Front.Rec} {rc ic : ByteArray} (he : S13.check h h' = true)
+theorem slice3e_globalsRead {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec} {e : Early.Rec}
+    {d : Early.Head.Rec} {f : Early.Front.Rec} {rr ri : Record} (hp : s.placeCheck h' rr ri = true)
+    (he : S13.check h h' = true)
     (hhead : Early.Head.check d (e.before (m.before (r.before h))) = true)
-    (hfront : Early.Front.check f (d.before (e.before (m.before (r.before h)))) = true)
-    (hr : h'.runtime.GlobalsRead rc ∧ h'.init.GlobalsRead ic) :
-    (f.before (d.before (e.before (m.before (r.before h))))).runtime.GlobalsRead rc ∧
-      (f.before (d.before (e.before (m.before (r.before h))))).init.GlobalsRead ic :=
+    (hfront : Early.Front.check f (d.before (e.before (m.before (r.before h)))) = true) :
+    (f.before (d.before (e.before (m.before (r.before h))))).runtime.GlobalsRead (s.code "runtime") ∧
+      (f.before (d.before (e.before (m.before (r.before h))))).init.GlobalsRead (s.code "init") :=
   Early.Front.globalsRead_before hfront
-    (slice3d_globalsRead (m := m) (r := r) (e := e) (d := d) he hhead hr)
+    (slice3d_globalsRead (m := m) (r := r) (e := e) (d := d) hp he hhead)
 
 end Fe.Sonatina.Stage3.Place

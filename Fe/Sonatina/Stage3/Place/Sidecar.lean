@@ -1,6 +1,7 @@
 import Fe.Sonatina.Stage3.Place.Sound
 import Fe.Sonatina.H.Compose
 import Fe.Sonatina.Steps.Machine
+import Fe.Sonatina.Global
 
 /-!
 # Slice 1 for a sidecar (PLAN §0)
@@ -14,6 +15,9 @@ that its module declares the fixed memory limit 0 (`evm_fixed_memory_limit = 0x0
 fixed region, every access of nonzero length through an integer address is `ub`, which is
 Sonatina's E2 for that limit and for no other, so a module that declares another limit or none
 is rejected.
+And that both sections' bytes hold each global's initializer where the section's symbol table puts it
+(`Sidecar.embedsGlobals`, `Globals.lean`), so that `placeCheck` alone gives the code reads of H's
+`evm_code_copy` and `evm_code_load` of a global (`globalsRead_of_placeCheck`).
 `place_sidecar_sound`: the lowered model then implements `h` under H; `slice1_sound`
 (`SpillJoin.lean`) composes it with the spill links and the byte checker: the bytes refine `h`.
 -/
@@ -37,6 +41,42 @@ def placeSec (t : Sidecar) (hs : HSection) (name : String) (rec : Record) : Bool
         | some l => check hs l.machine l.entryFreePtr rec && hs.symbols == code.symbols &&
             hs.entry == sec.entry && hs.module.fixedLimit == some 0
 
+/-- The code's bytes at `[off, off + size)` are the encoding of the global's initializer, `size`
+    is its length, and the range starts at `codeSize` (the lowering record's code size, a sanity
+    check that mirrors Sonatina's own and bounds nothing the proofs use, see the header) or after,
+    and ends inside the code.  The bytes are compared as lists, which the kernel evaluates (it does
+    not get through `ByteArray.extract` in reasonable time). -/
+def _root_.Fe.Sonatina.H.HGlobal.embedded (g : HGlobal) (structs : List (String × List Ty))
+    (code : ByteArray) (codeSize off size : Nat) : Bool :=
+  match encodeGlobal structs g.ty g.init with
+  | some bs => bs.size == size && decide (codeSize ≤ off) && decide (off + size ≤ code.size) &&
+      ((code.data.toList.drop off).take size == bs.data.toList)
+  | none => false
+
+/-- Each `$` symbol of the section's table is a global its module declares, and the code embeds each
+    declared global at each entry of the table for it (`HGlobal.embedded`), with `codeSize` the
+    size of the section's code proper as the lowering record gives it: that number is the record's,
+    a sanity check mirroring Sonatina's `check_record`; nothing in the byte checker bounds function
+    code by it, and `GlobalsRead` does not depend on it. -/
+def _root_.Fe.Sonatina.H.HSection.embedsGlobals (hs : HSection) (code : ByteArray)
+    (codeSize : Nat) : Bool :=
+  hs.symbols.all (fun (sym, _) => !sym.startsWith "$" || hs.module.globals.any (·.name == sym)) &&
+    hs.module.globals.all fun g => hs.symbols.all fun (sym, off, size) =>
+      sym != g.name || g.embedded hs.module.structs code codeSize off size
+
+/-- Section `name` of the sidecar against H's section `hs`: its bytes and its lowering's code
+    size (`Lowering.codeSize`, the record's number: see `HSection.embedsGlobals`).  A section with
+    no lowering has no code size, and is not accepted. -/
+def _root_.Fe.Sonatina.Sidecar.embedsGlobalsAt (s : Sidecar) (name : String) (hs : HSection) :
+    Bool :=
+  match (s.section? name).bind (·.lowering) with
+  | some l => hs.embedsGlobals (s.code name) l.codeSize
+  | none => false
+
+/-- Both sections of the handover object embed their globals in the sidecar's bytes. -/
+def _root_.Fe.Sonatina.Sidecar.embedsGlobals (s : Sidecar) (h : H.Object) : Bool :=
+  s.embedsGlobalsAt "runtime" h.runtime && s.embedsGlobalsAt "init" h.init
+
 /-- The link between section `name`'s spill plan and its placement record `rec` against `hs`: a
     section without memory spills has none to link; else the machine pipeline's steps are the two
     the spill route handles (`spillKindsOk`) and the spill plan, over the machine IR the plan is
@@ -48,19 +88,28 @@ def spillLinkSec (s : Sidecar) (hs : HSection) (name : String) (rec : Record) : 
       spillPlanOk ((s.plans.lookup name).getD []) (s.machineOf name) (resTable hs rec) (fpTable hs rec))
 
 /-- Slice 1's check of a sidecar against the handover object `h`, with the placement records
-    of its runtime and init sections: S14 of each section against its lowered machine IR, and the
-    link between its spill plan and its record. -/
+    of its runtime and init sections: S14 of each section against its lowered machine IR, the
+    link between its spill plan and its record, and the sections' bytes holding each global's
+    initializer (`embedsGlobals`). -/
 def _root_.Fe.Sonatina.Sidecar.placeCheck (s : Sidecar) (h : H.Object) (rr ri : Record) : Bool :=
   (placeSec s.asLowered h.runtime "runtime" rr && placeSec s.asLowered h.init "init" ri) &&
-    (spillLinkSec s h.runtime "runtime" rr && spillLinkSec s h.init "init" ri)
+    (spillLinkSec s h.runtime "runtime" rr && spillLinkSec s h.init "init" ri && s.embedsGlobals h)
 
-/-- A sidecar whose sections have no memory spills passes `placeCheck` when both pass S14. -/
+/-- A sidecar whose sections have no memory spills passes `placeCheck` when both pass S14 and the
+    bytes embed the globals. -/
 theorem _root_.Fe.Sonatina.Sidecar.placeCheck_intro {s : Sidecar} {h : H.Object} {rr ri : Record}
     (hr : placeSec s.asLowered h.runtime "runtime" rr = true)
     (hi : placeSec s.asLowered h.init "init" ri = true)
-    (hlr : s.secNoSpills "runtime" = true) (hli : s.secNoSpills "init" = true) :
+    (hlr : s.secNoSpills "runtime" = true) (hli : s.secNoSpills "init" = true)
+    (hg : s.embedsGlobals h = true) :
     s.placeCheck h rr ri = true := by
-  simp only [Sidecar.placeCheck, spillLinkSec, hlr, hli, hr, hi, Bool.true_or, Bool.and_self]
+  simp only [Sidecar.placeCheck, spillLinkSec, hlr, hli, hr, hi, hg, Bool.true_or, Bool.and_self]
+
+/-- `placeCheck` has `embedsGlobals`. -/
+theorem _root_.Fe.Sonatina.Sidecar.embedsGlobals_of_placeCheck {s : Sidecar} {h : H.Object}
+    {rr ri : Record} (hp : s.placeCheck h rr ri = true) : s.embedsGlobals h = true := by
+  simp only [Sidecar.placeCheck, Bool.and_eq_true] at hp
+  exact hp.2.2
 
 /-- A section `placeSec` accepts runs as `runLowered` of a module S14 accepts. -/
 theorem placeSec_run {t : Sidecar} {hs : HSection} {name : String} {rec : Record}

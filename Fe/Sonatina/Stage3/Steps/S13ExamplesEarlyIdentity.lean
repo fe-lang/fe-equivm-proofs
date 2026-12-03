@@ -79,7 +79,6 @@ theorem Identity.globalsRead_early :
       (Identity.early.before (Identity.mem.before (Identity.pre.before Identity.before))).init.GlobalsRead
         _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.initBin := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.code_init]
-  exact slice3c_globalsRead (r := Identity.pre) (m := Identity.mem) (e := Identity.early) Identity.s13_check_h
-    (embedsGlobals_read Identity.embedsGlobals)
+  exact slice3c_globalsRead (r := Identity.pre) (m := Identity.mem) (e := Identity.early) _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.placeCheck Identity.s13_check_h
 
 end Fe.Sonatina.Stage3.Place.S13.Examples

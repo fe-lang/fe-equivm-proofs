@@ -9,9 +9,10 @@ In H, `sym_addr $g` and `sym_size $g` give the offset and size the section's sym
 Nothing in `slice1_sound` ties those bytes to the global's declared initializer (the vault note
 "The proof chain does not cover constant global data"): a fault in the data section would pass every
 check, because H and the EVM read the same bytes.  This file adds the check and the lemma, without
-changing a definition or statement of the chain:
+changing a definition or statement of the chain, but for `placeCheck`, which now includes it (see
+`Sidecar.lean`, where the definitions below up to `Sidecar.embedsGlobals` are):
 
-- `HSection.embedsGlobals hs code codeSize`: every symbol of the section's table that is a global
+- `HSection.embedsGlobals hs code codeSize` (`Sidecar.lean`): every symbol of the section's table that is a global
   (`$name`) is declared by the section's module, and for each declared global `g` and each entry of
   the table for it (the table is read by its first entry, so every entry is checked), `encodeGlobal`
   of its type and initializer (`Global.lean`, Sonatina's data-section encoder) is some `bs`, the
@@ -38,48 +39,13 @@ changing a definition or statement of the chain:
   `embedsGlobals_read`: from `embedsGlobals`.  `globalsRead_window`: the same for a window of the
   global's bytes, which is what a `evm_code_load` of 32 bytes inside a larger global reads.
 
-`embedsGlobals` is not part of `placeCheck`, and `slice1_sound` is as it was.
+`embedsGlobals` is part of `placeCheck` (`Sidecar.lean`), so `slice1_sound` and every theorem that takes `placeCheck`
+has it, and `globalsRead_of_placeCheck` gives the reads from `placeCheck` alone.
 -/
 
 namespace Fe.Sonatina.Stage3.Place
 
 open Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Steps Ethereum Ethereum.EVM
-
-/-- The code's bytes at `[off, off + size)` are the encoding of the global's initializer, `size`
-    is its length, and the range starts at `codeSize` (the lowering record's code size, a sanity
-    check that mirrors Sonatina's own and bounds nothing the proofs use, see the header) or after,
-    and ends inside the code.  The bytes are compared as lists, which the kernel evaluates (it does
-    not get through `ByteArray.extract` in reasonable time). -/
-def _root_.Fe.Sonatina.H.HGlobal.embedded (g : HGlobal) (structs : List (String × List Ty))
-    (code : ByteArray) (codeSize off size : Nat) : Bool :=
-  match encodeGlobal structs g.ty g.init with
-  | some bs => bs.size == size && decide (codeSize ≤ off) && decide (off + size ≤ code.size) &&
-      ((code.data.toList.drop off).take size == bs.data.toList)
-  | none => false
-
-/-- Each `$` symbol of the section's table is a global its module declares, and the code embeds each
-    declared global at each entry of the table for it (`HGlobal.embedded`), with `codeSize` the
-    size of the section's code proper as the lowering record gives it: that number is the record's,
-    a sanity check mirroring Sonatina's `check_record`; nothing in the byte checker bounds function
-    code by it, and `GlobalsRead` does not depend on it. -/
-def _root_.Fe.Sonatina.H.HSection.embedsGlobals (hs : HSection) (code : ByteArray)
-    (codeSize : Nat) : Bool :=
-  hs.symbols.all (fun (sym, _) => !sym.startsWith "$" || hs.module.globals.any (·.name == sym)) &&
-    hs.module.globals.all fun g => hs.symbols.all fun (sym, off, size) =>
-      sym != g.name || g.embedded hs.module.structs code codeSize off size
-
-/-- Section `name` of the sidecar against H's section `hs`: its bytes and its lowering's code
-    size (`Lowering.codeSize`, the record's number: see `HSection.embedsGlobals`).  A section with
-    no lowering has no code size, and is not accepted. -/
-def _root_.Fe.Sonatina.Sidecar.embedsGlobalsAt (s : Sidecar) (name : String) (hs : HSection) :
-    Bool :=
-  match (s.section? name).bind (·.lowering) with
-  | some l => hs.embedsGlobals (s.code name) l.codeSize
-  | none => false
-
-/-- Both sections of the handover object embed their globals in the sidecar's bytes. -/
-def _root_.Fe.Sonatina.Sidecar.embedsGlobals (s : Sidecar) (h : H.Object) : Bool :=
-  s.embedsGlobalsAt "runtime" h.runtime && s.embedsGlobalsAt "init" h.init
 
 /-- Code that starts with `code` reads, at the symbol of each global of the section's module (the
     lookup `sym_addr` and `sym_size` use, `HSection.ctx`), the bytes of its initializer, which
@@ -162,5 +128,13 @@ theorem embedsGlobals_read {s : Sidecar} {h : H.Object} (he : s.embedsGlobals h 
     h.runtime.GlobalsRead (s.code "runtime") ∧ h.init.GlobalsRead (s.code "init") := by
   simp only [Sidecar.embedsGlobals, Bool.and_eq_true] at he
   exact ⟨embedsGlobalsAt_read he.1, embedsGlobalsAt_read he.2⟩
+
+/-- A sidecar `placeCheck` accepts reads each global at its symbol, in both sections: code that
+    starts with each section's bytes reads, at the symbol of each global of the section, the bytes
+    `encodeGlobal` gives for its initializer. -/
+theorem globalsRead_of_placeCheck {s : Sidecar} {h : H.Object} {rr ri : Record}
+    (hp : s.placeCheck h rr ri = true) :
+    h.runtime.GlobalsRead (s.code "runtime") ∧ h.init.GlobalsRead (s.code "init") :=
+  embedsGlobals_read (Sidecar.embedsGlobals_of_placeCheck hp)
 
 end Fe.Sonatina.Stage3.Place
