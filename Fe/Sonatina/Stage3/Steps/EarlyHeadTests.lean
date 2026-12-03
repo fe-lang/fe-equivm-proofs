@@ -110,6 +110,18 @@ def acceptsHead (n : String) (d : Early.Head.Rec) (h₀ : H.Object) : IO Unit :=
   | some ("evm_legalize", "runtime", r) => unless (r.splitOn s!"{f₂.name}: ").length > 1 do fail s!"evm_legalize mutant: {r}"
   | w => fail s!"evm_legalize mutant: {repr w}"
   if Early.Head.check dV h₀ then fail "evm_legalize mutant: accepted"
+  -- a changed table: `Response`'s table before with the last member of its first struct dropped is not the table
+  -- the pass widened, and `EvmLeg` refuses the section
+  let (dR, _, h₀R) ← loadHead (path "Response")
+  let .step cR := dR.evmLegalize | fail "Response: evm_legalize unread"
+  let dropMember (db : Early.Head.Decls) : Early.Head.Decls :=
+    { db with structs := db.structs.map fun (n, fs) => (n, fs.dropLast) }
+  let cR' : Early.Head.DChanged :=
+    { cR with declsInit := cR.declsInit.map dropMember, declsRuntime := cR.declsRuntime.map dropMember }
+  let dR' : Early.Head.Rec := { dR with evmLegalize := .step cR' }
+  -- (`expand_abi`'s object before it has the same declarations, so it may refuse that object too)
+  unless refusals dR h₀R == [] && (refusals dR' h₀R).contains "evm_legalize" do
+    fail s!"Response, a table that is not the widened one: {refusals dR' h₀R}"
   -- the object before `expand_abi` of the real record is not the object after `evm_legalize`
   if decide (d.before h₀ = h₀) then fail "the object before expand_abi is the one after evm_legalize"
   -- the three passes that change nothing, in one record, on an object they accept
