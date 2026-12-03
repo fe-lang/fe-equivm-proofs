@@ -165,6 +165,15 @@ structure RFold where
   ia : Nat
   deriving Repr, DecidableEq
 
+/-- The ids of a call's window: the blocks of the hidden outputs, of the by-value copies, the new call's
+    results and the loads of the used hidden outputs. -/
+structure CallHint where
+  os : List Nat
+  cs : List Nat
+  ds' : List Nat
+  ls : List Nat
+  deriving Repr, DecidableEq
+
 /-- What `infer` reads off the output (untrusted). -/
 structure Hints where
   /-- The by-value parameters loaded at the start of the entry block: the parameter, the output's, and
@@ -172,15 +181,17 @@ structure Hints where
   loads : List (Nat × Nat × Nat)
   folds : List Fold
   rfolds : List RFold
+  /-- The windows of the calls of planned functions: block, statement, ids. -/
+  calls : List (Nat × Nat × CallHint)
   /-- The call results and what replaces them. -/
-  calls : List (Nat × Nat)
+  callRen : List (Nat × Nat)
   deriving Repr, DecidableEq
 
 /-- The aliases the hints name: the input's value, the output's, and from which statement of the entry
     block the alias holds (`0`, but for a fold: after its store). -/
 def Hints.ren (h : Hints) : List (Nat × Nat × Nat) :=
   h.loads.map (fun (p, _, v) => (p, v, 0)) ++ h.folds.map (fun F => (F.r, F.q, F.is + 1)) ++
-    h.rfolds.map (fun R => (R.r, R.h, 0)) ++ h.calls.map (fun (d, d') => (d, d', 0))
+    h.rfolds.map (fun R => (R.r, R.h, 0)) ++ h.callRen.map (fun (d, d') => (d, d', 0))
 
 /-- What the matching reads of the input function. -/
 structure Cx where
@@ -202,119 +213,119 @@ namespace Cx
 /-- The operand renamed by the aliases. -/
 def rn (cx : Cx) (o : Operand) : Operand := renOp (S11a.renId cx.ren) o
 
-/-- `obj.alloc` of each type in turn at the head of `out`: the rest and the results. -/
-def takeAllocs : List Ty → List HStmt → Except String (List HStmt × List Nat)
-  | [], out => .ok (out, [])
-  | T :: Ts, ⟨[(o, .objRef T')], .objAlloc T''⟩ :: out =>
-    if T' == T && T'' == T then
-      match takeAllocs Ts out with
-      | .ok (rest, os) => .ok (rest, o :: os)
-      | .error e => .error e
-    else .error "a hidden output's block is allocated at another type"
-  | _, _ => .error "a call lacks the allocation of a hidden output"
+end Cx
 
-/-- The by-value copies and the arguments of a call: the rest of the output, the new arguments and
-    the blocks of the copies. -/
-def copies (cx : Cx) : List (Operand × ArgMode) → List HStmt →
-    Except String (List HStmt × List Operand × List Nat)
-  | [], out => .ok (out, [], [])
-  | (a, .direct _) :: rest, out =>
-    match copies cx rest out with
-    | .ok (out', as, cs) => .ok (out', cx.rn a :: as, cs)
-    | .error e => .error e
-  | (a, .byval T) :: rest, ⟨[(c, .objRef T₁)], .objAlloc T₂⟩ :: ⟨[], .objStore T₃ (.var c') v⟩ :: out =>
-    if T₁ == T && T₂ == T && T₃ == T && c' == c && v == cx.rn a then
-      match copies cx rest out with
-      | .ok (out', as, cs) => .ok (out', .var c :: as, c :: cs)
-      | .error e => .error e
-    else .error "a by-value argument is not copied into a block of its type"
-  | (_, .byval _) :: _, _ => .error "a call lacks the copy of a by-value argument"
+/-- The allocation of a block of type `T` named `o`. -/
+def allocStmt (o : Nat) (T : Ty) : HStmt := ⟨[(o, .objRef T)], .objAlloc T⟩
 
-/-- The results of a call: each direct result is the new call's (`ds'` are its results), each used hidden
-    output is loaded after it, an unused one is not.  The rest of the output, the aliases consumed and
-    the new ids. -/
-def results (cx : Cx) : List ((Nat × Ty) × RetMode) → List (Nat × Ty) → List Nat → List HStmt →
-    Except String (List HStmt × Nat × List Nat)
-  | [], _, _, out => .ok (out, 0, [])
-  | ((d, _), .direct _) :: rest, d' :: ds', os, out =>
-    if cx.ren.lookup d == some d'.1 then
-      match results cx rest ds' os out with
-      | .ok (out', a, zs) => .ok (out', a + 1, d'.1 :: zs)
-      | .error e => .error e
-    else .error "a direct result is not replaced by the new call's"
-  | ((d, _), .out T) :: rest, ds', o :: os, out =>
+/-- The store of `v` in the block `c` of type `T`. -/
+def storeStmt (c : Nat) (T : Ty) (v : Operand) : HStmt := ⟨[], .objStore T (.var c) v⟩
+
+/-- The load, as `l`, of the block `o` at type `T`. -/
+def loadStmt (l : Nat) (T : Ty) (o : Nat) : HStmt := ⟨[(l, T)], .objLoad T (.var o)⟩
+
+/-- The by-value copies of a call and its new arguments, from the blocks `cs` of the copies. -/
+def copyStmts (rn : Operand → Operand) : List (Operand × ArgMode) → List Nat →
+    Option (List HStmt × List Operand)
+  | [], [] => some ([], [])
+  | (a, .direct _) :: l, cs =>
+    (copyStmts rn l cs).map fun (ss, as) => (ss, rn a :: as)
+  | (a, .byval T) :: l, c :: cs =>
+    (copyStmts rn l cs).map fun (ss, as) =>
+      (allocStmt c T :: storeStmt c T (rn a) :: ss, Operand.var c :: as)
+  | _, _ => none
+
+namespace Cx
+
+/-- The loads after a call: for each used hidden output the load into the alias of the result, each
+    direct result the alias of the new call's.  The loads, the aliases consumed and the results of the
+    hidden outputs that are not used. -/
+def resultStmts (cx : Cx) : List ((Nat × Ty) × RetMode) → List Nat → List Nat → List Nat →
+    Option (List HStmt × Nat × List Nat)
+  | [], [], [], [] => some ([], 0, [])
+  | ((d, _), .direct _) :: rest, d' :: ds', os, ls =>
+    if cx.ren.lookup d == some d' then
+      (resultStmts cx rest ds' os ls).map fun (ss, a, us) => (ss, a + 1, us)
+    else none
+  | ((d, _), .out T) :: rest, ds', o :: os, ls =>
     if cx.used.contains d then
-      match out with
-      | ⟨[(v, Tl)], .objLoad Tl' (.var o')⟩ :: out' =>
-        if Tl == T && Tl' == T && o' == o && cx.ren.lookup d == some v then
-          match results cx rest ds' os out' with
-          | .ok (out'', a, zs) => .ok (out'', a + 1, v :: zs)
-          | .error e => .error e
-        else .error "a hidden output is not loaded into the result's alias"
-      | _ => .error "a call lacks the load of a used hidden output"
-    else if (cx.ren.lookup d).isNone then results cx rest ds' os out
-    else .error "an unused result has an alias"
-  | _, _, _, _ => .error "a call's results do not match the plan"
+      match ls with
+      | l :: ls' =>
+        if cx.ren.lookup d == some l then
+          (resultStmts cx rest ds' os ls').map fun (ss, a, us) => (loadStmt l T o :: ss, a + 1, us)
+        else none
+      | [] => none
+    else if (cx.ren.lookup d).isNone then
+      (resultStmts cx rest ds' os ls).map fun (ss, a, us) => (ss, a, d :: us)
+    else none
+  | _, _, _, _ => none
 
 /-- The window of a call of a planned function `g`: the allocations of the hidden outputs, the copies
-    of the by-value arguments, the new call and the loads of the used hidden outputs. -/
-def callWin (cx : Cx) (s : HStmt) (g : String) (args : List Operand) (gp : SigPlan) (out : List HStmt) :
-    Except String (List HStmt × Nat × List Nat) :=
+    of the by-value arguments, the new call and the loads of the used hidden outputs.  The rest of the
+    output, the aliases consumed, the new ids and the results nobody uses. -/
+def callWin (cx : Cx) (s : HStmt) (g : String) (args : List Operand) (gp : SigPlan) (h : CallHint)
+    (out : List HStmt) : Except String (List HStmt × Nat × List Nat × List Nat) :=
   if s.dsts.map (·.2) != gp.inRets then .error "a call's results differ in type from the callee's"
-  else if args.length != gp.args.length then .error "a call's arguments differ in number from the callee's"
+  else if args.length != gp.args.length || h.os.length != gp.outTys.length ||
+      h.ds'.length != gp.outRetTys.length then
+    .error "a call's arguments differ in number from the callee's"
   else
-    match takeAllocs gp.outTys out with
-    | .error e => .error e
-    | .ok (out₁, os) =>
-      match cx.copies (args.zip gp.args) out₁ with
-      | .error e => .error e
-      | .ok (out₂, newArgs, cs) =>
-        match out₂ with
-        | ⟨dsts', .base (.call g' args')⟩ :: out₃ =>
-          if g' == g && args' == os.map Operand.var ++ newArgs && dsts'.map (·.2) == gp.outRetTys then
-            match cx.results (s.dsts.zip gp.rets) dsts' os out₃ with
-            | .error e => .error e
-            | .ok (out₄, a, zs) => .ok (out₄, a, os ++ cs ++ zs)
-          else .error "the new call differs from the callee's plan"
-        | _ => .error "a call lacks the new call"
+    match copyStmts cx.rn (args.zip gp.args) h.cs, cx.resultStmts (s.dsts.zip gp.rets) h.ds' h.os h.ls with
+    | some (cps, newArgs), some (lds, a, us) =>
+      let stmts := (h.os.zip gp.outTys).map (fun p => allocStmt p.1 p.2) ++ cps ++
+        [⟨h.ds'.zip gp.outRetTys, .base (.call g (h.os.map Operand.var ++ newArgs))⟩] ++ lds
+      if decide (out.take stmts.length = stmts) then
+        .ok (out.drop stmts.length, a, h.os ++ h.cs ++ h.ds' ++ h.ls, us)
+      else .error "the window of a call is not the plan's"
+    | _, _ => .error "the window of a call is not the plan's"
 
 /-- The window of one statement of the input at the head of the output, at statement `k` of block `b`:
-    the rest of the output, the aliases consumed and the new ids. -/
+    the rest of the output, the aliases consumed, the new ids and the results nobody uses. -/
 def win (cx : Cx) (b k : Nat) (s : HStmt) (out : List HStmt) :
-    Except String (List HStmt × Nat × List Nat) :=
+    Except String (List HStmt × Nat × List Nat × List Nat) :=
   match cx.hints.folds.find? (fun F => b == cx.entry && (k == F.ia || k == F.is)) with
   | some F =>
     if k == F.ia then
-      if decide (s = ⟨[(F.r, .objRef F.T)], .objAlloc F.T⟩) then .ok (out, 0, [])
+      if decide (s = allocStmt F.r F.T) then .ok (out, 0, [], [])
       else .error "an entry fold does not delete the allocation of its root"
-    else if decide (s = ⟨[], .objStore F.T (.var F.r) (.var F.p)⟩) then .ok (out, 1, [])
+    else if decide (s = storeStmt F.r F.T (.var F.p)) then .ok (out, 1, [], [])
     else .error "an entry fold does not delete the store of its parameter"
   | none =>
     match cx.hints.rfolds.find? (fun R => b == R.b && k == R.ia) with
     | some R =>
-      if decide (s = ⟨[(R.r, .objRef R.T)], .objAlloc R.T⟩) then .ok (out, 1, [])
+      if decide (s = allocStmt R.r R.T) then .ok (out, 1, [], [])
       else .error "a return fold does not delete the allocation of its root"
     | none =>
-      match s.inst, cx.sigMap.lookup (match s.inst with | .base (.call g _) => g | _ => "") with
-      | .base (.call g args), some gp => cx.callWin s g args gp out
-      | _, _ =>
+      match s.inst with
+      | .base (.call g args) =>
+        match cx.sigMap.lookup g with
+        | some gp =>
+          match cx.hints.calls.find? (fun (b', k', _) => b' == b && k' == k) with
+          | some (_, _, h) => cx.callWin s g args gp h out
+          | none => .error "a call of a planned function has no window"
+        | none =>
+          match out with
+          | s' :: rest =>
+            if decide (s' = s.mapOps cx.rn) then .ok (rest, 0, [], []) else .error "a statement differs"
+          | [] => .error "the output lacks a statement"
+      | _ =>
         match out with
         | s' :: rest =>
-          if decide (s' = s.mapOps cx.rn) then .ok (rest, 0, []) else .error "a statement differs"
+          if decide (s' = s.mapOps cx.rn) then .ok (rest, 0, [], []) else .error "a statement differs"
         | [] => .error "the output lacks a statement"
 
 /-- The statements of a block from statement `k` against the output's: the rest of the output, the
-    aliases consumed and the new ids. -/
+    aliases consumed, the new ids and the results nobody uses. -/
 def body (cx : Cx) (b : Nat) : Nat → List HStmt → List HStmt →
-    Except String (List HStmt × Nat × List Nat)
-  | _, [], out => .ok (out, 0, [])
+    Except String (List HStmt × Nat × List Nat × List Nat)
+  | _, [], out => .ok (out, 0, [], [])
   | k, s :: ss, out =>
     match cx.win b k s out with
     | .error e => .error e
-    | .ok (rest, a, z) =>
+    | .ok (rest, a, z, u) =>
       match body cx b (k + 1) ss rest with
       | .error e => .error e
-      | .ok (rest', a', z') => .ok (rest', a + a', z ++ z')
+      | .ok (rest', a', z', u') => .ok (rest', a + a', z ++ z', u ++ u')
 
 /-- The returns of a function with a plan: the stores for the hidden outputs that are stored, the
     loads (as the last statements of the block) of those that are folded, and the operands returned. -/
@@ -362,8 +373,9 @@ def entryPrefix (cx : Cx) : Except String (List HStmt) :=
     | some (_, q', T) => if q' == q then .ok ⟨[(v, T)], .objLoad T (.var q)⟩ else .error "a load of another block"
     | none => .error "a load of a parameter that is not by value"
 
-/-- A block against the output's: its phis, statements and terminator. -/
-def block (cx : Cx) (first : Bool) (b b' : HBlock) : Except String (Nat × List Nat) :=
+/-- A block against the output's: its phis, statements and terminator.  The aliases consumed, the new ids
+    and the results nobody uses. -/
+def block (cx : Cx) (first : Bool) (b b' : HBlock) : Except String (Nat × List Nat × List Nat) :=
   if b.id != b'.id then .error "block ids differ"
   else if b'.phis != b.phis.map (mapPhi cx.rn) then .error "phis differ"
   else
@@ -381,7 +393,7 @@ def block (cx : Cx) (first : Bool) (b b' : HBlock) : Except String (Nat × List 
     | .ok (out₀, a₀, z₀) =>
       match cx.body b.id 0 b.body out₀ with
       | .error e => .error e
-      | .ok (rest, a, z) =>
+      | .ok (rest, a, z, u) =>
         let tm : Except String Unit :=
           match cx.plan?, b.term with
           | some p, .base (.ret ops) => cx.retWin p b ops rest b'.term
@@ -390,17 +402,17 @@ def block (cx : Cx) (first : Bool) (b b' : HBlock) : Except String (Nat × List 
             else .error "a terminator differs"
         match tm with
         | .error e => .error e
-        | .ok () => .ok (a₀ + a, z₀ ++ z)
+        | .ok () => .ok (a₀ + a, z₀ ++ z, u)
 
-def blocks (cx : Cx) : Bool → List HBlock → List HBlock → Except String (Nat × List Nat)
-  | _, [], [] => .ok (0, [])
+def blocks (cx : Cx) : Bool → List HBlock → List HBlock → Except String (Nat × List Nat × List Nat)
+  | _, [], [] => .ok (0, [], [])
   | first, b :: bs, b' :: bs' =>
     match cx.block first b b' with
     | .error e => .error e
-    | .ok (a, z) =>
+    | .ok (a, z, u) =>
       match blocks cx false bs bs' with
       | .error e => .error e
-      | .ok (a', z') => .ok (a + a', z ++ z')
+      | .ok (a', z', u') => .ok (a + a', z ++ z', u ++ u')
   | _, _, _ => .error "blocks differ"
 
 end Cx
@@ -413,38 +425,31 @@ def opIds (f : HFunc) : List Nat :=
     b.phis.flatMap (fun φ => φ.incoming.flatMap fun q => q.1.ids) ++
       b.body.flatMap (fun s => s.inst.ops.flatMap Operand.ids) ++ b.term.ops.flatMap Operand.ids
 
+/-- The value ids a function defines: parameters, phis and statements. -/
+def defIds (f : HFunc) : List Nat :=
+  f.params.map (·.1) ++ f.blocks.flatMap fun b => b.phis.map (·.dst) ++ b.body.flatMap fun s => s.dsts.map (·.1)
+
 def useCount (f : HFunc) (x : Nat) : Nat := ((opIds f).filter (· == x)).length
 
-def succsOf (f : HFunc) (b : Nat) : List Nat :=
-  match f.block? b with
-  | some blk => blk.term.succs
-  | none => []
-
-/-- The blocks reached from `frontier` in at most `fuel` more steps, with those already `seen`. -/
-def reachFrom (f : HFunc) : Nat → List Nat → List Nat → List Nat
-  | 0, seen, _ => seen
-  | fuel + 1, seen, frontier =>
-    let next := (frontier.flatMap (succsOf f)).eraseDups.filter (fun x => !seen.contains x)
-    if next.isEmpty then seen else reachFrom f fuel (seen ++ next) next
-
-/-- The blocks a block can reach by one step or more. -/
-def reach (f : HFunc) (b : Nat) : List Nat :=
-  let s := (succsOf f b).eraseDups
-  reachFrom f (f.blocks.length + 1) s s
+/-- The blocks that end by going to block `b`. -/
+def predsOf (f : HFunc) (b : Nat) : List Nat :=
+  (f.blocks.filter fun c => c.term.succs.contains b).map (·.id)
 
 /-- The statement is a call. -/
 def isCallStmt : HStmt → Bool
   | ⟨_, .base (.call ..)⟩ => true
   | _ => false
 
-/-- A return-root fold at statement `ia` of block `b` is at a block no path goes through twice, with no
-    call on any path before it: the folded block is paired with a fresh block of the input once. -/
-def foldSiteOk (f : HFunc) (b ia : Nat) : Bool :=
-  !(reach f b).contains b &&
-    (match f.block? b with
-      | some blk => !((blk.body.take ia).any isCallStmt)
-      | none => false) &&
-    f.blocks.all fun c => c.id == b || !(reach f c.id).contains b || !(c.body.any isCallStmt)
+/-- A return-root fold at statement `ia` of block `b` is at the entry block, or at a block that only the
+    entry block goes to; no call is made before it (the whole entry block and the statements of `b` before
+    the fold), so that the function has made none when the allocation is reached, and the block is on no
+    cycle, so that the allocation is reached once. -/
+def siteOk (f : HFunc) (b ia : Nat) : Bool :=
+  match f.blocks.head?, f.block? b with
+  | some e, some blk =>
+    if b == e.id then !((blk.body.take ia).any isCallStmt)
+    else decide (predsOf f b = [e.id]) && !(e.body.any isCallStmt) && !((blk.body.take ia).any isCallStmt)
+  | _, _ => false
 
 /-! ## Reading the hints off the output (untrusted) -/
 
@@ -512,26 +517,30 @@ def inferRFolds (f f' : HFunc) (p : SigPlan) (hid : List Nat) : List RFold :=
 def deletedAt (entry : Nat) (folds : List Fold) (rfolds : List RFold) (b k : Nat) : Bool :=
   folds.any (fun F => b == entry && (k == F.ia || k == F.is)) || rfolds.any (fun R => b == R.b && k == R.ia)
 
-/-- The aliases of a call's results read off the output's window. -/
-def inferResults : List ((Nat × Ty) × RetMode) → List (Nat × Ty) → List Nat → List HStmt →
-    List (Nat × Nat) × List HStmt
-  | [], _, _, out => ([], out)
-  | ((d, _), .direct _) :: rest, d' :: ds', used, out =>
-    let (r, out') := inferResults rest ds' used out
-    ((d, d'.1) :: r, out')
-  | ((d, _), .out _) :: rest, ds', used, out =>
-    if used.contains d then
-      match out with
-      | ⟨[(v, _)], _⟩ :: out' =>
-        let (r, out'') := inferResults rest ds' used out'
-        ((d, v) :: r, out'')
-      | _ => ([], [])
-    else inferResults rest ds' used out
-  | _, _, _, out => ([], out)
+/-- The ids of a call's window at the head of `out`, read off it: the hint, the aliases of the results and
+    the number of statements. -/
+def inferCall (gp : SigPlan) (s : HStmt) (used : List Nat) (out : List HStmt) :
+    Option (CallHint × List (Nat × Nat) × Nat) :=
+  let nO := gp.outTys.length
+  let nB := (gp.args.filter ArgMode.isByval).length
+  let os := (out.take nO).filterMap fun t => t.dsts.head?.map (·.1)
+  let cps := (out.drop nO).take (2 * nB)
+  let cs := (cps.zipIdx.filter fun (_, i) => i % 2 == 0).filterMap fun (t, _) => t.dsts.head?.map (·.1)
+  match out.drop (nO + 2 * nB) with
+  | ⟨dsts', _⟩ :: after =>
+    let ds' := dsts'.map (·.1)
+    let usedOuts := (s.dsts.zip gp.rets).filter fun ((d, _), r) =>
+      (match r with | .out _ => true | .direct _ => false) && used.contains d
+    let loads := after.take usedOuts.length
+    let ls := loads.filterMap fun t => t.dsts.head?.map (·.1)
+    let directs := (s.dsts.zip gp.rets).filter fun ((_, _), r) => match r with | .direct _ => true | .out _ => false
+    let ren := (directs.map fun ((d, _), _) => d).zip ds' ++ (usedOuts.map fun ((d, _), _) => d).zip ls
+    some (⟨os, cs, ds', ls⟩, ren, nO + 2 * nB + 1 + usedOuts.length)
+  | [] => none
 
 def inferWalk (sigMap : List (String × SigPlan)) (del : Nat → Bool) (used : List Nat) (b : Nat) :
-    Nat → List HStmt → List HStmt → List (Nat × Nat)
-  | _, [], _ => []
+    Nat → List HStmt → List HStmt → List (Nat × Nat × CallHint) × List (Nat × Nat)
+  | _, [], _ => ([], [])
   | k, s :: ss, out =>
     if del k then inferWalk sigMap del used b (k + 1) ss out
     else
@@ -539,22 +548,23 @@ def inferWalk (sigMap : List (String × SigPlan)) (del : Nat → Bool) (used : L
       | .base (.call g _) =>
         match sigMap.lookup g with
         | some gp =>
-          match out.drop (gp.outTys.length + 2 * (gp.args.filter ArgMode.isByval).length) with
-          | ⟨dsts', _⟩ :: out₃ =>
-            let (r, out₄) := inferResults (s.dsts.zip gp.rets) dsts' used out₃
-            r ++ inferWalk sigMap del used b (k + 1) ss out₄
-          | _ => []
+          match inferCall gp s used out with
+          | some (h, r, n) =>
+            let (cs, rs) := inferWalk sigMap del used b (k + 1) ss (out.drop n)
+            ((b, k, h) :: cs, r ++ rs)
+          | none => ([], [])
         | none => inferWalk sigMap del used b (k + 1) ss (out.drop 1)
       | _ => inferWalk sigMap del used b (k + 1) ss (out.drop 1)
 
 def inferBlocks (sigMap : List (String × SigPlan)) (entry : Nat) (folds : List Fold)
     (rfolds : List RFold) (used : List Nat) (nloads : Nat) :
-    Bool → List HBlock → List HBlock → List (Nat × Nat)
+    Bool → List HBlock → List HBlock → List (Nat × Nat × CallHint) × List (Nat × Nat)
   | first, b :: bs, b' :: bs' =>
-    inferWalk sigMap (fun k => deletedAt entry folds rfolds b.id k) used b.id 0 b.body
-        (if first then b'.body.drop nloads else b'.body) ++
-      inferBlocks sigMap entry folds rfolds used nloads false bs bs'
-  | _, _, _ => []
+    let (c1, r1) := inferWalk sigMap (fun k => deletedAt entry folds rfolds b.id k) used b.id 0 b.body
+      (if first then b'.body.drop nloads else b'.body)
+    let (c2, r2) := inferBlocks sigMap entry folds rfolds used nloads false bs bs'
+    (c1 ++ c2, r1 ++ r2)
+  | _, _, _ => ([], [])
 
 /-- The hints `whyFn` is run with: untrusted, read off the output. -/
 def infer (sigMap : List (String × SigPlan)) (byvals : List (Nat × Nat × Ty)) (hid : List Nat)
@@ -567,9 +577,9 @@ def infer (sigMap : List (String × SigPlan)) (byvals : List (Nat × Nat × Ty))
     let rfolds := match sigMap.lookup f.name with
       | some p => inferRFolds f f' p hid
       | none => []
-    let calls := inferBlocks sigMap e.id folds rfolds used loads.length true f.blocks f'.blocks
-    ⟨loads, folds, rfolds, calls⟩
-  | _, _ => ⟨[], [], [], []⟩
+    let (calls, callRen) := inferBlocks sigMap e.id folds rfolds used loads.length true f.blocks f'.blocks
+    ⟨loads, folds, rfolds, calls, callRen⟩
+  | _, _ => ⟨[], [], [], [], []⟩
 
 /-! ## Functions and sections -/
 
@@ -621,13 +631,13 @@ def foldOk (f : HFunc) (F : Fold) : Bool :=
       !((e.body.take F.is).any isCallStmt) &&
       !(((e.body.take F.is).drop (F.ia + 1)).any fun s => (s.inst.ops.flatMap Operand.ids).contains F.r)
 
-/-- A return fold: the allocation, a block no path goes through twice, no call before it. -/
+/-- A return fold: the allocation, at a site (`siteOk`). -/
 def rfoldOk (f : HFunc) (outs : List Ty) (hid : List Nat) (R : RFold) : Bool :=
   (hid.zip outs).any (fun (h, T) => h == R.h && T == R.T) &&
     (match f.block? R.b with
       | some blk => decide (blk.body[R.ia]? = some ⟨[(R.r, .objRef R.T)], .objAlloc R.T⟩)
       | none => false) &&
-    foldSiteOk f R.b R.ia
+    siteOk f R.b R.ia
 
 /-- Why the pair `(f, f')` is not the pass's rewrite of `f`: `structs` is the section's table and `sigMap`
     the plans of its functions. -/
@@ -653,8 +663,9 @@ def whyFn (structs : List (String × List Ty)) (sigMap : List (String × SigPlan
         let cx : Cx := ⟨structs, sigMap, hints, ren.map (fun (x, y, _) => (x, y)), opIds f, plan?, e.id, hid, byvals⟩
         match cx.blocks true f.blocks f'.blocks with
         | .error err => .error err
-        | .ok (a, zs) =>
+        | .ok (a, zs, us) =>
           let extra := hid ++ byvals.map (·.2.1) ++ zs
+          let gone := cx.ren.map (·.1) ++ byvals.map (·.1) ++ us
           let outs := match plan? with | some p => p.outTys | none => []
           if !byvalsOk f hints byvals then .error "a by-value parameter is neither loaded, folded nor unused"
           else if !(hints.folds.all (foldOk f)) then .error "an entry fold is not of the shape the pass folds"
@@ -665,6 +676,8 @@ def whyFn (structs : List (String × List Ty)) (sigMap : List (String × SigPlan
             .error "a new id is not fresh"
           else if !(cx.ren.all fun p => extra.contains p.2) then .error "an alias of an id that is not new"
           else if !(hints.folds.map (·.is) ++ hints.folds.map (·.ia)).Nodup then .error "two folds delete one statement"
+          else if !((opIds f').all fun x => !gone.contains x) then .error "the output names a value the pass removed"
+          else if !((defIds f').all fun x => !gone.contains x) then .error "the output defines a value the pass removed"
           else if !hPre f then .error "the input is not in strict SSA form"
           else .ok ()
 

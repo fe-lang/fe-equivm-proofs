@@ -108,23 +108,23 @@ func private %main() {
 -- the call allocates the hidden output at another type, does not copy the argument, copies another value,
 -- passes the blocks the other way round, passes another direct argument, loads at another type, does
 -- not load a used result
-#guard rejects "main" "a hidden output's block is allocated at another type" pTypes preA
+#guard rejects "main" "the window of a call is not the plan's" pTypes preA
   (replaceOnce postA "v13.objref<@P> = obj.alloc @P;" "v13.objref<@Q> = obj.alloc @Q;")
-#guard rejects "main" "a call lacks the copy of a by-value argument" pTypes preA
+#guard rejects "main" "a call's arguments differ in number from the callee's" pTypes preA
   (replaceOnce postA "        obj.store v14 v0;\n" "")
-#guard rejects "main" "a by-value argument is not copied into a block of its type" pTypes preA
+#guard rejects "main" "the window of a call is not the plan's" pTypes preA
   (replaceOnce postA "obj.store v14 v0;" "obj.store v14 v13;")
-#guard rejects "main" "the new call differs from the callee's plan" pTypes preA
+#guard rejects "main" "the window of a call is not the plan's" pTypes preA
   (replaceOnce postA "call %callee v13 v14 7.i256;" "call %callee v14 v13 7.i256;")
-#guard rejects "main" "the new call differs from the callee's plan" pTypes preA
+#guard rejects "main" "the window of a call is not the plan's" pTypes preA
   (replaceOnce postA "call %callee v13 v14 7.i256;" "call %callee v13 v14 8.i256;")
-#guard rejects "main" "a hidden output is not loaded into the result's alias" pTypes preA
+#guard rejects "main" "the window of a call is not the plan's" pTypes preA
   (replaceOnce postA "v15.@P = obj.load v13;" "v15.@Q = obj.load v13;")
-#guard rejects "main" "a call lacks the load of a used hidden output" pTypes preA
+#guard rejects "main" "the window of a call is not the plan's" pTypes preA
   (replaceOnce postA "        v15.@P = obj.load v13;\n        v2.i256 = extract_value v15 1.i256;\n"
     "        v2.i256 = extract_value v0 1.i256;\n")
 -- the load of the other block
-#guard rejects "main" "a hidden output is not loaded into the result's alias" pTypes preA
+#guard rejects "main" "the window of a call is not the plan's" pTypes preA
   (replaceOnce postA "v15.@P = obj.load v13;" "v15.@P = obj.load v14;")
 -- the result is used under the old name
 #guard rejects "main" "a statement differs" pTypes preA
@@ -232,7 +232,7 @@ func private %main() {
 
 #guard accepts pTypes preC postC
 -- M2: one block passed for two by-value parameters
-#guard rejects "main" "the new call differs from the callee's plan" pTypes preC
+#guard rejects "main" "the window of a call is not the plan's" pTypes preC
   (replaceOnce postC "call %f v30 v31 v32;" "call %f v30 v30 v32;")
 -- M6: the folded root is used before the parameter is stored in it
 #guard rejects "f" "an entry fold is not of the shape the pass folds" pTypes
