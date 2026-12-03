@@ -180,7 +180,7 @@ def needsCheck (cx : Cx) (s : HStmt) : Bool := cx.involved s || isCall s
 /-- A call of a function of the section has as many arguments as the callee has parameters; one with a
     reference in its arguments, results or the callee's signature has exactly the callee's types. -/
 def callOk (cx : Cx) (s : HStmt) (g : String) (args : List Operand) : Except String Unit :=
-  match cx.sigs.lookup g with
+  match lookupN g cx.sigs with
   | none =>
     if args.any cx.refOp || s.dsts.any (cx.refTy ·.2) then
       .error "a reference passed to or returned by a function that is not in the section"
@@ -378,7 +378,7 @@ def whyHead (S S' : HSection) : Option String :=
   else if S'.module.funcs.map (·.name) != S.module.funcs.map (·.name) then some "the functions differ"
   else if S.module.funcs.any (fun f => f.name == S.entry && !f.params.isEmpty) then
     some "the entry takes parameters"
-  else if !(S.module.funcs.map (·.name)).Nodup then some "two functions have one name"
+  else if !nodupN (S.module.funcs.map (·.name)) then some "two functions have one name"
   else none
 
 /-- Why `S'` is not the pass's rewrite of `S`: the head, and every pair of functions accepted. -/

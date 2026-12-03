@@ -33,7 +33,7 @@ theorem whySec_spec {S S' : HSection} (h : whySec S S' = none) :
   · simp [h1, h2, h3, h4, h5] at h
   by_cases h6 : (S'.module.funcs.map (·.name) != S.module.funcs.map (·.name)) = true
   · simp [h1, h2, h3, h4, h5, h6] at h
-  by_cases h7 : (!(S.module.funcs.map (·.name)).Nodup) = true
+  by_cases h7 : (!nodupN (S.module.funcs.map (·.name))) = true
   · simp [h1, h2, h3, h4, h5, h6, h7] at h
   simp only [h1, h2, h3, h4, h5, h6, h7] at h
   rcases hs : sigMapOf S.module.structs (S.module.funcs.zip S'.module.funcs) with e | sigMap

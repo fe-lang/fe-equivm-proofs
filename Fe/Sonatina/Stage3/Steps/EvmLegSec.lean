@@ -26,6 +26,7 @@ theorem legSecWhy_none {S S' : HSection} (h : legSecWhy S S' = none) :
     ∀ f' ∈ S'.module.funcs, ∃ f, S.module.func? f'.name = some f ∧
       FnTyIn S'.module.structs S.module.structs f ∧ whyFunc S.module f f' = none := by
   unfold legSecWhy at h
+  simp only [HModule.funcN_eq] at h
   split_ifs at h with h1 h2 h3 h4 h5 h6
   refine ⟨not_not.mp h1, not_not.mp h2, not_not.mp h3, ?_, ?_, ?_⟩
   · intro g hg hsome
@@ -127,7 +128,7 @@ the output, and nothing is assumed of them: all three hops are checked. -/
     back in each function (`foldFunc`). -/
 def foldSec (S S' : HSection) : HSection :=
   ⟨{ S'.module with funcs := S'.module.funcs.map fun g =>
-      (S.module.func? g.name).elim g fun f => foldFunc S.module.structs f g }, S'.entry, S'.symbols⟩
+      (S.module.funcN g.name).elim g fun f => foldFunc S.module.structs f g }, S'.entry, S'.symbols⟩
 
 /-- Why `S'` is not `S` legalized: the first hop that refuses, with the function and the reason. -/
 def secWhy (S S' : HSection) : Option (String × String) :=

@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.CodeLoadWin
+import Fe.Sonatina.Stage3.Steps.UpdateF
 import Fe.Sonatina.Stage3.Place.Globals
 
 /-!
@@ -527,7 +528,7 @@ end sim
     neither the input's of its name nor accepted by `checkFunc`, and the reason. -/
 def secWhy (S S' : HSection) : Option (String × String) :=
   S'.module.funcs.findSome? fun f' =>
-    match S.module.func? f'.name with
+    match S.module.funcN f'.name with
     | none => some (f'.name, "a function the input does not have")
     | some f => if decide (f' = f) then none else (whyFunc f f').map (f'.name, ·)
 
@@ -541,6 +542,7 @@ theorem secWhy_sound {S S' : HSection} (h : secWhy S S' = none) (hent : S'.entry
   have hmem := List.mem_of_find?_eq_some hg
   have hname : f'.name = g := by simpa using List.find?_some hg
   have := List.findSome?_eq_none_iff.mp h f' hmem
+  simp only [HModule.funcN_eq] at this
   rcases hf : S.module.func? f'.name with _ | f
   · simp [hf] at this
   · rw [hf] at this
@@ -577,6 +579,6 @@ def unfoldFunc (f f' : HFunc) : HFunc :=
 /-- The section `S'` with each function's windows that are not the input's collapsed. -/
 def unfoldSec (S S' : HSection) : HSection :=
   ⟨{ S'.module with funcs := S'.module.funcs.map fun g =>
-      (S.module.func? g.name).elim g fun f => unfoldFunc f g }, S'.entry, S'.symbols⟩
+      (S.module.funcN g.name).elim g fun f => unfoldFunc f g }, S'.entry, S'.symbols⟩
 
 end Fe.Sonatina.Stage3.Place.CodeLoad

@@ -1,6 +1,7 @@
 import Fe.Sonatina.Cfg.DefinedH
 import Fe.Sonatina.Cfg.Rename
 import Fe.Sonatina.H.StepSyntax
+import Fe.Sonatina.Stage3.Steps.UpdateF
 
 /-!
 # EVM legalization, the core tier (`s3/s7a`, pass `evm_legalize`)
@@ -189,7 +190,7 @@ def maskBits (c : Nat) : Option Nat := [1, 8, 16, 32, 64, 128, 256].find? fun b 
     parameters and results, and the arguments and results have the callee's widths. -/
 def callWhy (structs : List (String × List Ty)) (M : HModule) (D : List (Nat × Ty)) (s : HStmt)
     (g : String) (args : List Operand) : Option String :=
-  match M.func? g with
+  match M.funcN g with
   | none => some "a call to an unknown function"
   | some callee =>
     if !(callee.params.all (fun p => Ty.value p.2)) || !(callee.rets.all Ty.value) then
@@ -1341,11 +1342,11 @@ def legSecWhy (S S' : HSection) : Option (String × String) :=
         (encodeGlobal S.module.structs g.ty g.init).map (·.data.toList)) then
     some ("section", "a global's bytes depend on a widened struct field")
   else if S'.module.fixedLimit ≠ S.module.fixedLimit then some ("section", "fixed memory limit")
-  else if !((S.module.func? S.entry).any fun f => f.params.isEmpty) then
+  else if !((S.module.funcN S.entry).any fun f => f.params.isEmpty) then
     some ("section", "the entry takes parameters")
   else
     S'.module.funcs.findSome? fun f' =>
-      match S.module.func? f'.name with
+      match S.module.funcN f'.name with
       | none => some (f'.name, "a function the input does not have")
       | some f =>
         if !((fnTypes f).all (tyIn S'.module.structs S.module.structs sizeFuel) &&

@@ -10,6 +10,42 @@ sizes first, which are numbers; these are the same functions with it, equal to t
 `updateF_eq`), for the checkers and examples the kernel decides.
 -/
 
+namespace Fe.Sonatina
+
+/-- `List.lookup` on string keys, with the names compared by `nameEq`. -/
+def lookupN {α : Type} (a : String) : List (String × α) → Option α
+  | [] => none
+  | (k, b) :: es => if nameEq a k then some b else lookupN a es
+
+theorem lookupN_eq {α : Type} (a : String) : ∀ l : List (String × α), lookupN a l = l.lookup a
+  | [] => rfl
+  | (k, b) :: es => by
+    simp only [lookupN, List.lookup, nameEq_eq]
+    cases a == k <;> simp [lookupN_eq a es]
+
+/-- `decide l.Nodup` for names, with the names compared by `nameEq`. -/
+def nodupN : List String → Bool
+  | [] => true
+  | x :: xs => !(xs.any (nameEq x)) && nodupN xs
+
+theorem any_nameEq (x : String) : ∀ xs : List String, xs.any (nameEq x) = true ↔ x ∈ xs
+  | [] => ⟨(fun h => nomatch h), (fun h => nomatch h)⟩
+  | y :: ys => by
+    simp only [List.any_cons, Bool.or_eq_true, nameEq_eq, List.mem_cons, any_nameEq x ys, beq_iff_eq]
+
+theorem nodupN_iff : ∀ l : List String, nodupN l = true ↔ l.Nodup
+  | [] => ⟨fun _ => List.nodup_nil, fun _ => rfl⟩
+  | x :: xs => by
+    rw [List.nodup_cons, ← nodupN_iff xs, nodupN, Bool.and_eq_true, ← any_nameEq x xs]
+    simp only [Bool.not_eq_true, Bool.not_eq_true']
+
+theorem nodupN_eq (l : List String) : nodupN l = decide l.Nodup := by
+  cases h : nodupN l
+  · exact (decide_eq_false (fun hn => by have := (nodupN_iff l).mpr hn; rw [h] at this; cases this)).symm
+  · exact (decide_eq_true ((nodupN_iff l).mp h)).symm
+
+end Fe.Sonatina
+
 namespace Fe.Sonatina.H
 
 open Fe.Sonatina

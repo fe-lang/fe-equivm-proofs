@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.S11a
+import Fe.Sonatina.Stage3.Steps.UpdateF
 import Fe.Sonatina.Cfg.AdceHSim
 import Fe.Sonatina.Cfg.Compose
 
@@ -275,7 +276,7 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {f₁ f₂ : HFunc}
     function of its name, or the substitution and the removal of the dead statements (`checkFunc`). -/
 def secWhy (S₁ S₂ : HSection) : Option (String × String) :=
   S₂.module.funcs.findSome? fun f₂ =>
-    match S₁.module.func? f₂.name with
+    match S₁.module.funcN f₂.name with
     | none => some (f₂.name, "a function the input does not have")
     | some f₁ =>
       if decide (f₁ = f₂) || checkFunc S₂.module.structs f₁ f₂ then none
@@ -291,6 +292,7 @@ theorem secWhy_sound {S₁ S₂ : HSection} (h : secWhy S₁ S₂ = none) (hent 
   have hmem := List.mem_of_find?_eq_some hg
   have hname : f₂.name = g := by simpa using List.find?_some hg
   have := List.findSome?_eq_none_iff.mp h f₂ hmem
+  simp only [HModule.funcN_eq] at this
   rcases hf : S₁.module.func? f₂.name with _ | f₁
   · simp [hf] at this
   · rw [hf] at this
