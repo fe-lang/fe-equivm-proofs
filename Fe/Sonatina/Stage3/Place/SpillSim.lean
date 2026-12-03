@@ -310,6 +310,146 @@ theorem walk_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn
         · exact tail_halt hall (Excuses.of_error hx)
         · cases heq
 
+/-- The arguments the callee is given are still related when it gets the live blocks that miss its
+    footprint: the blocks the arguments point into do. -/
+theorem argRel_shrink {fn : Fn} {g : Ghost} {hst : H.State} {vs : List H.Val} {args : List Val}
+    (h : ArgRelSp S fn g hst vs args) : ArgRel S fn (gCall fn.F.fpf g hst) hst vs args := by
+  obtain ⟨⟨hl1, hl2, hper⟩, hdisj⟩ := h
+  refine ⟨hl1, hl2, fun j p v a hp hv ha => ?_⟩
+  obtain ⟨m, rfl, hf, hr, ho, hor⟩ := hper j p v a hp hv ha
+  refine ⟨m, rfl, hf, ?_, ho, ?_⟩
+  · cases v with
+    | agg _ => agg_absurd
+    | int => exact hr
+    | ptr b o => exact hr
+  · cases v with
+    | agg _ => agg_absurd
+    | int => trivial
+    | ptr b o =>
+      have hd := hdisj _ (List.mem_of_getElem? hv) b o rfl
+      rcases hor with hh | ⟨hl, hsite⟩
+      · exact Or.inl hh
+      · rcases hd with hh | ⟨-, hdis⟩
+        · exact Or.inl hh
+        · exact Or.inr ⟨⟨hl, Or.inr hdis⟩, hsite⟩
+
+/-- A function's run, matched by H's, is matched with the ghost the caller gets back. -/
+theorem frel_shrink {fn : Fn} {g : Ghost} {hst : H.State} {fo : FOut}
+    {r : Except (Exit World) (List Val × World)} (hlt : ∀ b, g.live b → b < hst.blocks.size)
+    (h : FRel S Dr fn (gCall fn.F.fpf g hst) hst fo r) : FRelSp S Dr fn g hst fo r := by
+  rcases h with h | ⟨vals, w', valsH, hst', g', hr, hfo, hI', hle, hrr⟩
+  · exact Or.inl h
+  · exact Or.inr ⟨vals, w', valsH, hst', gRet g g' hst, hr, hfo, gRet_inv hI', gRet_le hlt hle, hrr,
+      fun b hb => hb.2⟩
+
+/-- The blocks of a function, by induction on the number of blocks a run goes through. -/
+theorem blocks_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn)
+    (hFP : ∀ kg fg, fns kg = some fg → E.FP fg.f.name = fg.F.fpf) {inh : List Nat} :
+    ∀ n env prev id w r, SzB E (CallPSp P E.I S Dr fns) fn.c.mf inh env prev id w r n →
+      RS P S Dr Q E fn inh env prev id w r := by
+  intro n
+  induction n using Nat.strong_induction_on with
+  | _ n ih =>
+    intro env prev id w r hD b hb mblk pH envH g g₀ hst hst₀ hstart hprev hedge hI hP hgl hlt hQe
+    have hblk := start_block hstart
+    obtain ⟨b', env₁, hb', hen, hbt⟩ := hD.btail
+    have hbm : b' = mblk := Option.some.inj (hb'.symm.trans hblk)
+    rw [hbm] at hbt hen
+    obtain ⟨envH₁, he, hE⟩ := hfn.phi b hb id mblk hstart pH prev g hst envH env w env₁ hedge hprev hen
+    refine tail_blocks (hfn.blk b hb) he ?_
+    have := walk_sim_sp hfn hFP (n := n) (fun m hm env prev id w r hD' => ih m hm env prev id w r hD')
+      hb b.body.length 0 (by omega) id mblk.body (fn.cs b.id) (pos_zero hstart) mblk hblk g₀ hst₀ g hst
+      w envH₁ env₁ hI hP hE hgl hlt (hQe envH₁ he) r hbt
+    simpa only [List.drop_zero] using this
+
+/-- A function run `ExecSp` allows, with calls as `ExecSp` allows, satisfies the call contract. -/
+theorem func_sim_sp {low : Module} (hEm : E.m = low)
+    (hall : ∀ kg fg, fns kg = some fg → FnOkSp P S Dr Q low E fns fg)
+    (hFP : ∀ kg fg, fns kg = some fg → E.FP fg.f.name = fg.F.fpf) :
+    ∀ inh name args w r, SpRun E (CallPSp P E.I S Dr fns) inh name args w r →
+      CallPSp P E.I S Dr fns inh name args w r := by
+  rintro inh name args w r ⟨f, entry, env, hf, he, hbind, hD⟩ kg fg hfg hname vs g hst hI hInh hArg
+  have hfn := hall kg fg hfg
+  subst hname
+  rw [hEm, hfn.hname] at hf
+  obtain rfl := Option.some.inj hf.symm
+  obtain ⟨e, me, be, ebl, hhe, hme, hstart, hent, hbind'⟩ := hfn.entry
+  rw [hme] at he
+  obtain rfl := Option.some.inj he.symm
+  -- What the callee is given.
+  have hI₁ : Inv S hst w (gCall fg.F.fpf g hst) := gCall_inv _ hI
+  have hP₁ : ProtOk S fg.F.fpf (E.Res fg.c.mf.name) inh (gCall fg.F.fpf g hst) hst :=
+    protOk_gCall hI hInh hfn.hRfp hfn.hRs
+  have hArg₁ := argRel_shrink hArg
+  obtain ⟨envH, hbv, hedge⟩ := hbind' args vs _ hst env w hArg₁ hbind
+  obtain ⟨n, hn⟩ := ExecSpBlocks.toSz hD
+  refine ?_
+  have hR : ∀ (prev : Option Nat) (id : Nat) (n : Nat) (env' : Env) (w' : World),
+      id = be → Inv S hst w' (gCall fg.F.fpf g hst) →
+      SzB E (CallPSp P E.I S Dr fns) fg.c.mf inh env' prev id w' r n →
+      (∀ p, (none : Option Nat) = some p → ∃ tp, fg.tb.find? p = some tp ∧ prev = some tp) →
+      EdgeRel S fg (gCall fg.F.fpf g hst) hst none e envH env' →
+      ∃ fo, ExecFunc P E.I fg.f.name vs hst fo ∧ FRelSp S Dr fg g hst fo r := by
+    intro prev id n' env' w' hid hI' hD' hprev hedge'
+    subst hid
+    obtain ⟨fo, hex, hfr⟩ := blocks_sim_sp hfn hFP n' env' prev id w' r hD' e (mem_of_head hhe) ebl
+      none envH _ _ hst hst hstart hprev hedge' hI' hP₁ (GhostLe.refl _ _ _) hI₁.live_lt
+      (fun envH₁ hen => hfn.qEntry e hhe vs envH hbv envH₁ hen)
+    exact ⟨fo, ExecFunc.mk hfn.hsrc hhe hbv hex, frel_shrink hI.live_lt hfr⟩
+  rcases hent with hid | ⟨hph, hmb0, hterm0⟩
+  · rw [hid] at hn
+    exact hR none be n env w rfl hI₁ hn (fun p hp => by cases hp) hedge
+  · -- The entry block only jumps to the first block of the region.
+    have hmeb : fg.c.mf.block? entry.id = some entry := head_block hme
+    cases hn with
+    | goto hb he' hbody ht h' =>
+      rw [hmeb] at hb
+      obtain rfl := Option.some.inj hb
+      rw [enter_nil hph] at he'
+      simp only [Fe.M.exec_pure, Option.some.injEq, Except.ok.injEq, Prod.mk.injEq] at he'
+      obtain ⟨rfl, -⟩ := he'
+      rw [hmb0] at hbody
+      obtain ⟨w₂, hv₂, ho⟩ := ExecSpBody.nil_inv hbody
+      simp only [Except.ok.injEq, Prod.mk.injEq] at ho
+      obtain ⟨henv, hw₂⟩ := ho
+      rw [hterm0] at ht
+      have hj := runTerm_jump_inv ht
+      simp only [Except.ok.injEq, Prod.mk.injEq, Next.goto.injEq] at hj
+      obtain ⟨⟨-, hdest⟩, -⟩ := hj
+      rw [hdest] at h'
+      have hI₂ : Inv S hst w₂ (gCall fg.F.fpf g hst) :=
+        inv_havoc hI₁ hP₁ (fun r hr => (hfn.hRs r hr).1) hv₂
+      rw [← hw₂] at hI₂
+      rw [henv] at h'
+      exact hR (some entry.id) be _ _ _ rfl hI₂ h' (fun p hp => by cases hp) hedge
+    | done hb he' hbody ht =>
+      rw [hmeb] at hb
+      obtain rfl := Option.some.inj hb
+      rw [hterm0] at ht
+      have hj := runTerm_jump_inv ht
+      cases hj
+    | termExit hb he' hbody ht =>
+      rw [hmeb] at hb
+      obtain rfl := Option.some.inj hb
+      rw [hterm0] at ht
+      have hj := runTerm_jump_inv ht
+      cases hj
+    | bodyExit hb he' hbody =>
+      rw [hmeb] at hb
+      obtain rfl := Option.some.inj hb
+      rw [hmb0] at hbody
+      obtain ⟨w₂, hv₂, ho⟩ := ExecSpBody.nil_inv hbody
+      cases ho
+
+/-- Every run `ExecSp` allows of a function of the section satisfies the call contract. -/
+theorem callPSp_execSp {low : Module} (hEm : E.m = low)
+    (hall : ∀ kg fg, fns kg = some fg → FnOkSp P S Dr Q low E fns fg)
+    (hFP : ∀ kg fg, fns kg = some fg → E.FP fg.f.name = fg.F.fpf) {inh : List Nat} {name : String}
+    {args : List Val} {w : World} {r : Except (Exit World) (List Val × World)}
+    (h : ExecSp E inh name args w r) : CallPSp P E.I S Dr fns inh name args w r :=
+  ExecSp.induction (E := E) (P := CallPSp P E.I S Dr fns)
+    (fun inh name args w r hrun => func_sim_sp hEm hall hFP inh name args w r hrun) h
+
 end sim
 
 end Fe.Sonatina.Stage3.Place
