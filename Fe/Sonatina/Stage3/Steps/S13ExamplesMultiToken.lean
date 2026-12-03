@@ -23,7 +23,7 @@ set_option maxRecDepth 1000000
 
 s13_fixture MultiToken "Fe/Sonatina/Stage3/Place/Tests/MultiToken.O0.sidecar.json"
 select_fixture MultiToken.ir "Fe/Sonatina/Stage3/Place/Tests/MultiToken.O0.sidecar.json"
-select_unoptimized MultiToken.irU "Fe/Sonatina/Stage3/Place/Tests/MultiToken.O0.sidecar.json"
+select_unoptimized MultiToken.irU "Fe/Sonatina/Stage3/Place/Tests/MultiToken.O0.sidecar.json" like MultiToken.ir
 
 /-- `ir` and `ir_unoptimized` of MultiToken are the same text (`S13.irIsUnoptimized` holds: `select_unoptimized` checks it), so the module read from
 either is the same (`Select.moduleOfUnoptimized_eq`). -/

@@ -26,7 +26,7 @@ theorem WETH9.head_check :
 /-! ## WETH9 -/
 
 select_fixture WETH9.ir "Fe/Sonatina/Stage3/Place/Tests/WETH9.O0.sidecar.json"
-select_unoptimized WETH9.irU "Fe/Sonatina/Stage3/Place/Tests/WETH9.O0.sidecar.json"
+select_unoptimized WETH9.irU "Fe/Sonatina/Stage3/Place/Tests/WETH9.O0.sidecar.json" like WETH9.ir
 
 /-- `ir` and `ir_unoptimized` of WETH9 are the same text (`S13.irIsUnoptimized` holds: `select_unoptimized` checks it), so the module read from
 either is the same (`Select.moduleOfUnoptimized_eq`). -/

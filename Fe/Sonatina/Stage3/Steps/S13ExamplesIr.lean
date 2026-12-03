@@ -24,7 +24,7 @@ set_option maxRecDepth 1000000
 /-! ## FeConstant -/
 
 select_fixture FeConstant.ir "Fe/Sonatina/Stage3/Steps/S13Tests/FeConstant.O0.sidecar.json"
-select_unoptimized FeConstant.irU "Fe/Sonatina/Stage3/Steps/S13Tests/FeConstant.O0.sidecar.json"
+select_unoptimized FeConstant.irU "Fe/Sonatina/Stage3/Steps/S13Tests/FeConstant.O0.sidecar.json" like FeConstant.ir
 
 /-- `ir` and `ir_unoptimized` of FeConstant are the same text (`S13.irIsUnoptimized` holds: `select_unoptimized` checks it), so the module read from
 either is the same (`Select.moduleOfUnoptimized_eq`). -/
@@ -93,7 +93,7 @@ theorem FeConstant.globalsRead_ir :
 /-! ## FeERC20 -/
 
 select_fixture FeERC20.ir "Fe/Sonatina/Stage3/Steps/S13Tests/FeERC20.O0.sidecar.json"
-select_unoptimized FeERC20.irU "Fe/Sonatina/Stage3/Steps/S13Tests/FeERC20.O0.sidecar.json"
+select_unoptimized FeERC20.irU "Fe/Sonatina/Stage3/Steps/S13Tests/FeERC20.O0.sidecar.json" like FeERC20.ir
 
 /-- `ir` and `ir_unoptimized` of FeERC20 are the same text (`S13.irIsUnoptimized` holds: `select_unoptimized` checks it), so the module read from
 either is the same (`Select.moduleOfUnoptimized_eq`). -/

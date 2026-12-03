@@ -70,7 +70,7 @@ open Ethereum Ethereum.EVM Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
 set_option maxRecDepth 1000000
 
 select_fixture StorageOther.ir "Fe/Sonatina/Stage3/Steps/S13Tests/StorageOther.O0.sidecar.json"
-select_unoptimized StorageOther.irU "Fe/Sonatina/Stage3/Steps/S13Tests/StorageOther.O0.sidecar.json"
+select_unoptimized StorageOther.irU "Fe/Sonatina/Stage3/Steps/S13Tests/StorageOther.O0.sidecar.json" like StorageOther.ir
 
 /-- `ir` and `ir_unoptimized` of StorageOther are the same text (`S13.irIsUnoptimized` holds: `select_unoptimized` checks it), so the module read from
 either is the same (`Select.moduleOfUnoptimized_eq`). -/
