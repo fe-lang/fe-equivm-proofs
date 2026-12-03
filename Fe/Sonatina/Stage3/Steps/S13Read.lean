@@ -509,6 +509,8 @@ def parsePreSteps (j : Json) : P PreSteps := do
       unless p.removed.isEmpty do throw s!"the pass {p.kind} drops a function"
       unless p.kind == "const_data" || p.kind == "obj_lower" || p.decls.isNone do
         throw s!"the pass {p.kind} changes the declarations"
+      if let some t := p.decls then
+        discard <| (parseDeclsText t).mapError (s!"the declarations after {p.kind}: " ++ ·)
       (cur.filter (listed.contains ·.1.name)).mapM fun (s, w) => s.read s!"the text before {p.kind}, from {w}"]
     frontCur := next
   let c₈ := frontCur
@@ -533,6 +535,8 @@ def parsePreSteps (j : Json) : P PreSteps := do
       unless p.added.isEmpty do throw s!"the pass {p.kind} adds a function"
       unless p.kind == "prune_funcs" || p.removed.isEmpty do throw s!"the pass {p.kind} drops a function"
       unless p.kind == "evm_legalize" || p.decls.isNone do throw s!"the pass {p.kind} changes the declarations"
+      if let some t := p.decls then
+        discard <| (parseDeclsText t).mapError (s!"the declarations after {p.kind}: " ++ ·)
       (cur.filter (listed.contains ·.1.name)).mapM fun (s, w) => s.read s!"the text before {p.kind}, from {w}"]
     headCur := next
   let declsBefore11 := ((early.passes.take (earlyKinds.length - earlyObjectKinds.length - 1)).filterMap (·.decls)).getLast?.getD startDecls
@@ -617,20 +621,21 @@ def PreSteps.before (p : PreSteps) (S' : HSection) : P (List (List HFunc) × HSe
     throw "a function of the section is not in the record's `lowered`"
   return (before, S'.update (before.getD 4 []))
 
-/-- The object the early record ends at is `Mem.Rec.before`'s: the section has exactly the functions of the
-    texts the early record composes to (`MemRec.lowered`), each the function its text reads as. -/
-def checkEarlyEnd (name : String) (S : HSection) (texts : List RawSnap) : P Unit := do
+/-- The section has exactly the functions of `texts`, each the function its text reads as (and no text is there twice): the
+    object `object` against the record `record` they come from, as the errors say it. -/
+def checkFuncsOf (name object record : String) (S : HSection) (texts : List RawSnap) : P Unit := do
+  distinctNames s!"{name}: {record}" (texts.map (·.name))
   unless S.module.funcs.length == texts.length do
-    throw s!"{name}: the object before the memory legalization has {S.module.funcs.length} functions, the early record {texts.length}"
+    throw s!"{name}: {object} has {S.module.funcs.length} functions, {record} {texts.length}"
   for t in texts do
-    unless S.module.func? t.name == some (← t.read s!"{name}, the early record's last text") do
-      throw s!"{name}: {t.name}: the early record's last text is not the object's function before the memory legalization"
+    unless S.module.func? t.name == some (← t.read s!"{name}, the text in {record}") do
+      throw s!"{name}: {t.name}: its text in {record} is not the function {object} has"
 
 /-- The object the front record ends at, the object just before `constref_specialize`, is what the record starts from: the
     section has exactly the functions of `lowered`, each the function its text reads as, and the declarations of
     `start_decls`.  Only asked when every step of the first eleven passes is read (an unread step is no object). -/
 def checkFrontEnd (name : String) (S : HSection) (lowered : List RawSnap) (startDecls : String) : P Unit := do
-  checkEarlyEnd s!"{name} (the record's start)" S lowered
+  checkFuncsOf name "the object the front record starts from" "`lowered`" S lowered
   let d ← (parseDeclsText startDecls).mapError (s!"{name}: start_decls: " ++ ·)
   unless d == Early.Head.Decls.ofModule S.module do
     throw s!"{name}: the declarations of start_decls are not the declarations of the object the record starts from"
@@ -645,7 +650,7 @@ def checkFrontEnd (name : String) (S : HSection) (lowered : List RawSnap) (start
     (`PreSteps.headChanged`: `Early.Head.Rec`, whose steps may be unread).  The raw texts of the sixteen early passes
     and of the first four of the later ones (`PreSteps.early`, `PreSteps.mem`) are read and checked for their
     shape, and not returned; the object `Mem.Rec.before m (r.before h)` is checked to be the one the early
-    record composes to (`checkEarlyEnd`). -/
+    record composes to (`checkFuncsOf`). -/
 def objectsOf (text : String) :
     P (Early.Front.Rec × Early.Head.Rec × Early.Rec × Mem.Rec × Pre.Rec × H.Object × H.Object) := do
   let json ← Json.parse text
@@ -660,7 +665,8 @@ def objectsOf (text : String) :
       | throw s!"no compiled section {name}"
     let pre ← parsePreSteps (← (← s.getObjVal? "lowering").getObjVal? "pre_machine_steps")
     let (ins, S) ← (pre.before S').mapError (s!"{name}: " ++ ·)
-    -- the declarations after `evm_legalize` are the section's (a text the reader cannot read is no error here)
+    -- the declarations after `evm_legalize` are the section's.  A `decls` text the reader cannot read makes the step that
+    -- wrote it unread (`parsePreSteps`), so none is skipped here but `start_decls`, which `checkFrontEnd` reads
     if let .ok d := pre.headChanged.declsAfter then
       unless d == Early.Head.Decls.ofModule S'.module do
         throw s!"{name}: the declarations after evm_legalize are not the section's"
@@ -714,8 +720,8 @@ def objectsOf (text : String) :
     { foldFresh := pass 0, keccakWords := pass 1, promoteMallocs := pass 2, unitErasure := pass 3 }
   let h : H.Object := ⟨init, runtime⟩
   let hEnd := m.before (r.before h)
-  checkEarlyEnd "init" hEnd.init endInit
-  checkEarlyEnd "runtime" hEnd.runtime endRuntime
+  checkFuncsOf "init" "the object before the memory legalization" "the early record" hEnd.init endInit
+  checkFuncsOf "runtime" "the object before the memory legalization" "the early record" hEnd.runtime endRuntime
   -- the front record ends at what the sidecar starts from, when it is an object
   let allRead {α : Type} (x : Early.Head.Slot α) : Bool := match x with | .step _ => true | .unread _ => false
   if allRead fr.constrefSpecialize && allRead fr.constData && allRead fr.objectCombine && allRead fr.objOutParam &&

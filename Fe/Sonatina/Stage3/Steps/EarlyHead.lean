@@ -27,9 +27,11 @@ functions' texts before it and the declarations (`Decls`: struct table, fixed me
 declarations before it, when the section's `declsInit`/`declsRuntime` is `some`.  What the frame needs of
 the declarations, besides the refinement the pass's checker proves, is that the code reads each global as
 before: `HSection.GlobalsRead` (the bytes of each global's initializer, at its symbol) depends on the struct
-table, through `encodeGlobal`.  The frame asks for exactly that, from the checker of the pass: `globalsAgree S d`
-(each global before is one of the section's, and encodes the same under the table before
-and under the one after: no emitted global names a widened struct), `globalsRead_withDecls`, and
+table, through `encodeGlobal`, and only for a global with a symbol (`GlobalsRead` says nothing of another).  The frame
+asks for exactly that, from the checker of the pass: `globalsAgree S d` (each global before that the section emits,
+that is, has a symbol, is one of the section's and encodes the same under the table before and under the one after:
+no emitted global names a widened struct; a declared global with no symbol, such as the `$const_region_K` that
+`const_data` leaves behind, has no bytes and no reference, and is not asked), `globalsRead_withDecls`, and
 `checkEvmLegalize` includes it (`EvmLeg.secWhy` asks the same of the globals; the frame's own fact is kept, so that a
 checker that does not ask it plugs in the same way).
 
@@ -101,14 +103,19 @@ def DChanged.before (c : DChanged) (h : H.Object) : H.Object :=
 
 /-! ## Globals across a change of declarations -/
 
-/-- The declarations `d` before a pass agree with the section `S` after it on the globals: each global before is
-    one the section has (a pass may add globals: `const_data`), and encodes to the same bytes under the struct
-    table before as under the one after (a global whose type names a widened struct would not).  Nothing is asked
-    of a pass that changed no declarations. -/
+/-- The declarations `d` before a pass agree with the section `S` after it on the globals the section emits (`S.symbols`
+    has the global's name): each such global before is one the section has (a pass may add globals: `const_data`),
+    and encodes to the same bytes under the struct table before as under the one after (a global whose type names a
+    widened struct would not).  Nothing is asked of a pass that changed no declarations, nor of a declared global with
+    no symbol: `HSection.GlobalsRead` quantifies over the globals that have one, and `sym_addr` and `sym_size` of a name
+    with none are stuck in H.  Such a global is a dead declaration (`const_data` leaves its `$const_region_K` behind: no
+    symbol, no bytes, no reference after it; 22 `-O0` sidecars first refused at `evm_legalize` for one whose struct type
+    is widened). -/
 def globalsAgree (S : HSection) : Option Decls → Bool
   | none => true
-  | some d => d.globals.all fun g => decide (g ∈ S.module.globals) &&
-      decide (g.init.encode d.structs g.ty = g.init.encode S.module.structs g.ty)
+  | some d => d.globals.all fun g => (S.symbols.lookup g.name).isNone ||
+      (decide (g ∈ S.module.globals) &&
+        decide (g.init.encode d.structs g.ty = g.init.encode S.module.structs g.ty))
 
 /-- Both sections of `h` agree with the declarations before the pass on their globals. -/
 def DChanged.globalsOk (c : DChanged) (h : H.Object) : Bool :=
@@ -119,16 +126,19 @@ theorem globalsAgree_update (S : HSection) (fs : List HFunc) (d : Option Decls) 
   cases d <;> rfl
 
 /-- The code that reads each global of `S` at its symbol reads each global of the section with the declarations
-    before the pass: the symbols are `S`'s, the globals before are among `S`'s, and each encodes as it did. -/
+    before the pass: the symbols are `S`'s, and each global before that has a symbol is among `S`'s and encodes as it did. -/
 theorem globalsRead_withDecls {S : HSection} {d : Option Decls} (h : globalsAgree S d = true)
     {code : ByteArray} (hr : S.GlobalsRead code) : (withDecls S d).GlobalsRead code := by
   cases d with
   | none => exact hr
   | some d =>
-    simp only [globalsAgree, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
+    simp only [globalsAgree, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
     intro g hgm off size hsym
     simp only [withDecls] at hgm
-    obtain ⟨hgS, he⟩ := h g hgm
+    have hns : (S.symbols.lookup g.name).isNone = false := by
+      have hlu : S.symbols.lookup g.name = some (off, size) := hsym
+      simp [hlu]
+    obtain ⟨hgS, he⟩ := (h g hgm).resolve_left (by simp [hns])
     obtain ⟨hlt, bs, hbs, hsz, hread⟩ := hr g hgS off size hsym
     refine ⟨hlt, bs, ?_, hsz, hread⟩
     have := he
@@ -290,9 +300,9 @@ def whyEvmLegalize (h : H.Object) : Slot DChanged → Option (String × String �
     ((EvmLeg.secWhy (c.before h).init h.init).map fun (f, r) => ("evm_legalize", "init", s!"{f}: {r}")) <|>
       ((EvmLeg.secWhy (c.before h).runtime h.runtime).map fun (f, r) => ("evm_legalize", "runtime", s!"{f}: {r}")) <|>
       (if globalsAgree h.init c.declsInit then none
-       else some ("evm_legalize", "init", "a global does not encode as before under the declarations before the pass")) <|>
+       else some ("evm_legalize", "init", "an emitted global (one with a symbol) does not encode as before under the declarations before the pass")) <|>
       (if globalsAgree h.runtime c.declsRuntime then none
-       else some ("evm_legalize", "runtime", "a global does not encode as before under the declarations before the pass"))
+       else some ("evm_legalize", "runtime", "an emitted global (one with a symbol) does not encode as before under the declarations before the pass"))
   | .unread r => some ("evm_legalize", "", r)
 
 /-- Why each of the three steps is refused, in the order the compiler runs them, `h` being the object just after

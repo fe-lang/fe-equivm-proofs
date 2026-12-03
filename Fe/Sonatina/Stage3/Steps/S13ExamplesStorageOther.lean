@@ -1,6 +1,6 @@
 import Fe.Sonatina.Stage3.Place.Examples
 import Fe.Sonatina.Stage3.Steps.S13Examples
-import Fe.Sonatina.Stage3.Steps.SelectRead
+import Fe.Sonatina.Stage3.Steps.SelectExamples
 import Fe.Sonatina.Stage3.Steps.Slice3f
 
 /-!
@@ -63,21 +63,7 @@ end Fe.Sonatina.Stage3.Place.Examples
 
 namespace Fe.Sonatina.Stage3.Place.S13.Examples
 
-open Lean Elab Command Ethereum Ethereum.EVM Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
-
-private def defConst (name : Name) (ty val : Expr) : CommandElabM Unit :=
-  liftCoreM <| addAndCompile <| .defnDecl
-    { name, levelParams := [], type := ty, value := val, hints := .abbrev, safety := .safe }
-
-deriving instance Lean.ToExpr for Select.Handover
-
-/-- `select_fixture name "sidecar"` defines `name : Select.Handover`, the module `ir` of the sidecar and the entries of its
-    object (`Select.moduleOf`). -/
-elab "select_fixture " name:ident path:str : command => do
-  let text ← IO.FS.readFile path.getString
-  match Select.moduleOf text with
-  | .error e => throwError "{path.getString}: {e}"
-  | .ok hov => defConst ((← getCurrNamespace) ++ name.getId) (mkConst ``Select.Handover) (toExpr hov)
+open Ethereum Ethereum.EVM Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
 
 -- The kernel checks the fixtures' terms, deep lists, by recursion.
 set_option maxRecDepth 1000000
