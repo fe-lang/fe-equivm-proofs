@@ -328,4 +328,61 @@ theorem trunc_omit_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I
     simp only [updBounds, newBound_trunc hsi, Option.toList_none, List.nil_append] at hp
     exact .inl (filter_ext hsd p hp)
 
+/-- `trunc` of a narrow value: `or` into a temporary, then the mask. -/
+theorem trunc_narrow_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
+    {D : List (Nat × Ty)} {ρ : Nat → Nat} (hinj : RInj D ρ) {s : HStmt} {d w₁ w₂ : Nat} {x : Operand}
+    {n k : Nat} (hsd : s.dsts = [(d, .int n)]) (hsi : s.inst = .base (.cast .trunc x (.int n)))
+    (hk : opBits D x = some k) (hkn : narrow k = true) (hn : narrow n = true)
+    (hdl : D.lookup d = some (.int n)) (hdk : d ∈ D.map (·.1)) (hρ : ρ d = w₂)
+    (hw₁ : ∀ x ∈ D.map (·.1), ρ x ≠ w₁) {e' e : HEnv} {st : H.State} {rest' : List HStmt}
+    {b' : (HLang c I).BO} {bnd : List (Nat × Nat)} (hE : EnvT c.structs D ρ e' e)
+    (hB : BoundsOk D e bnd)
+    (h : ExecBodyO (HLang c I) C' e'
+      (⟨[(w₁, .int 256)], .base (.bin .or (wop ρ x) (.imm 256 0))⟩ ::
+        ⟨[(w₂, .int 256)], .base (.bin .and (.var w₁) (.imm 256 (2 ^ n - 1)))⟩ :: rest') st b') :
+    StmtSim C' C c.structs D ρ bnd s e st rest' b' := by
+  obtain ⟨t, ht, hval, hbits, hvo⟩ := opBits_value hk
+  have hk256 : k < 256 := by simp [narrow] at hkn; omega
+  have hn256 : n < 256 := by simp [narrow] at hn; omega
+  refine win2t_sim hinj hsd hdl hdk hρ hw₁ (i₁ := .base (.bin .or (wop ρ x) (.imm 256 0)))
+    (i₂ := .base (.bin .and (.var w₁) (.imm 256 (2 ^ n - 1))))
+    (by simp) (by simp) (by simp) (by simp) (by simp) (by simp)
+    (stepInst_bin_pure c I e' st _ _ _) (fun _ => stepInst_bin_pure c I _ st _ _ _) ?_ hE h
+  intro vs₁ st₁ hok₁
+  cases hx : evalOp e x with
+  | none =>
+    exfalso
+    have hn' : evalOp e' (wop ρ x) = none := by rw [evalOp_wide hE hvo, hx]; rfl
+    simp [H.stepInst, hn'] at hok₁
+  | some v =>
+    obtain ⟨y, rfl, hy⟩ := operand_narrow hE hk hk256 hx
+    have hx' : evalOp e' (wop ρ x) = some (.int 256 y) := by
+      rw [evalOp_wide hE hvo, hx]; simp [norm, wbits, hkn]
+    rw [or_out hx'] at hok₁
+    simp only [IRes.ok.injEq] at hok₁
+    obtain ⟨rfl, hst₁⟩ := hok₁
+    have hy3 : y < 2 ^ 256 := Nat.lt_of_lt_of_le hy (Nat.pow_le_pow_right (by decide) hk256.le)
+    refine ⟨.int 256 y, rfl, hst₁.symm, by simpa [H.Val.fitsIn] using hy3, ?_⟩
+    intro vs₂ st₂ hok₂
+    have hw : evalOp (e'.insert w₁ (.int 256 y)) (.var w₁) = some (.int 256 y) := by
+      simp [H.evalOp, Cfg.insert_get]
+    rw [and_out (c := c) (I := I) (st := st) hn hw (Or.inl ⟨y, rfl⟩)] at hok₂
+    simp only [IRes.ok.injEq] at hok₂
+    obtain ⟨rfl, hst₂⟩ := hok₂
+    have hlt : y % 2 ^ n < 2 ^ n := Nat.mod_lt _ (Nat.two_pow_pos n)
+    have hn256' : 2 ^ n ≤ 2 ^ 256 := Nat.pow_le_pow_right (by decide) hn256.le
+    have hsc : (H.Val.int k y).isScalar = true := rfl
+    refine ⟨.int n (y % 2 ^ n), .int 256 (y % 2 ^ n), rfl, hst₂.symm, ?_, ?_, ?_, ?_, ?_⟩
+    · rw [hsi]
+      have := trunc_in (c := c) (I := I) (st := st) hn hx hsc
+      simpa [H.State.word, H.Val.word] using this
+    · simp [norm, wbits, hn]
+    · simp [H.Val.fitsIn, hlt]
+    · simp only [H.Val.fitsIn, beq_self_eq_true, Bool.true_and, decide_eq_true_eq]
+      exact Nat.lt_of_lt_of_le hlt hn256'
+    · refine hB.upd hdk ?_
+      intro p hp
+      simp only [updBounds, newBound_trunc hsi, Option.toList_none, List.nil_append] at hp
+      exact .inl (filter_ext hsd p hp)
+
 end Fe.Sonatina.Stage3.Place.EvmLeg

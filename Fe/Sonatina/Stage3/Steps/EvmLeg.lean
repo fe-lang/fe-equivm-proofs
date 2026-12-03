@@ -335,6 +335,11 @@ def fitsLocally (bnd : List (Nat × Nat)) : Operand → Nat → Bool
   | .imm _ c, t => decide (c < 2 ^ t)
   | .var x, t => (bnd.lookup x).any (· ≤ t)
 
+/-- The width of the low mask an operand is, if it is one. -/
+def maskOf : Operand → Option Nat
+  | .imm _ c => maskBits c
+  | .var _ => none
+
 /-- What an input statement tells the later `trunc`s of its block: its result is an integer below
     `2 ^ k` (`and _ m` with `m` all ones keeps a pointer, so it tells nothing). -/
 def newBound (D : List (Nat × Ty)) (s : HStmt) : Option (Nat × Nat) :=
@@ -342,13 +347,12 @@ def newBound (D : List (Nat × Ty)) (s : HStmt) : Option (Nat × Nat) :=
   | [(v, .int 256)], .base (.bin .shr (.imm _ c) y) =>
     if c ≤ 256 && opBits D y == some 256 then some (v, 256 - c) else none
   | [(v, .int 256)], .base (.bin .and a b) =>
-    let m (o : Operand) : Option Nat := match o with | .imm _ c => maskBits c | .var _ => none
-    match m a <|> m b with
+    match maskOf a <|> maskOf b with
     | some k => if k < 256 && opBits D a == some 256 && opBits D b == some 256 then some (v, k) else none
     | none => none
   | [(v, .int 256)], .base (.cast .bitcast x (.int 256)) =>
     if opBits D x == some 1 then some (v, 1) else none
-  | [(v, .int 256)], .base (.cast .zext x _) => if opBits D x == some 1 then some (v, 1) else none
+  | [(v, .int 256)], .base (.cast .zext x (.int 256)) => if opBits D x == some 1 then some (v, 1) else none
   | _, _ => none
 
 /-- The bounds after a statement: its own, and the earlier ones of the values it does not define. -/
