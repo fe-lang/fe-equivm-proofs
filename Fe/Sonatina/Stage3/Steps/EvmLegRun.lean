@@ -284,7 +284,7 @@ theorem ExecBodyO.nil_inv {F B S T : Type} {Y : Syn F B S T} {L : Lang Y} {C : C
   | nil => rfl
 
 /-- A body the checker accepted, run by the output, is run by the input. -/
-theorem body_sim (hovf : OvfStep) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
+theorem body_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
     {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)}
     {M : HModule} (hC : CallLeConv (K c' c I M) C' C) {D : List (Nat × Ty)} {m : List (Nat × Nat)}
     {T : List Nat} (hR : RenOk D m T)
@@ -336,7 +336,7 @@ theorem body_sim (hovf : OvfStep) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : Execut
             have hw' : callWhy c.structs M D s g as = none := by simpa [inPlaceWhy, hsi] using hw
             exact call_sim hC hR.inj hsi hw' hdst hE hB h
         exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
-          body_sim hovf hcc hC hR hDN rest rest' (updBounds D bnd s) r e'₁ e₁ st₁ b' hrec hr ht hnd
+          body_sim hcc hC hR hDN rest rest' (updBounds D bnd s) r e'₁ e₁ st₁ b' hrec hr ht hnd
             (fun w hw' => hout w (List.mem_cons_of_mem _ hw')) hrestD hrestTy hE₁ hB₁ hr₁
       | zext d k x =>
         obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
@@ -352,7 +352,7 @@ theorem body_sim (hovf : OvfStep) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : Execut
         have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
           zext_sim hR.inj hsd hsi hk hk1 hkm hm hdl hdk hρd hE hB h
         exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
-          body_sim hovf hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+          body_sim hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
             (fun p hp => hr p (by rw [hreq]; simp [hp])) (fun t htt => ht t (by rw [hreq]; simp [htt])) hnd'
             (fun w hw' => hout w (List.mem_cons_of_mem _ hw')) hrestD hrestTy hE₁ hB₁ hr₁
       | trunc d n k x =>
@@ -372,7 +372,7 @@ theorem body_sim (hovf : OvfStep) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : Execut
             have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
               trunc256_sim hR.inj hsd hsi hk hn hdl hdk hρd hE hB h
             exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
-              body_sim hovf hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+              body_sim hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
                 (fun p hp => hr p (by rw [hreq]; simp [hp]))
                 (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
                 (fun w hw' => hout w (List.mem_cons_of_mem _ hw')) hrestD hrestTy hE₁ hB₁ hr₁
@@ -380,7 +380,7 @@ theorem body_sim (hovf : OvfStep) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : Execut
             have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
               trunc_omit_sim hR.inj hsd hsi hk hn hdl hdk hρd hE hB hfit h
             exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
-              body_sim hovf hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+              body_sim hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
                 (fun p hp => hr p (by rw [hreq]; simp [hp]))
                 (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
                 (fun w hw' => hout w (List.mem_cons_of_mem _ hw')) hrestD hrestTy hE₁ hB₁ hr₁
@@ -394,7 +394,7 @@ theorem body_sim (hovf : OvfStep) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : Execut
           have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
             trunc_narrow_sim hR.inj hsd hsi hk hkn hn hdl hdk hρd (hR.tmp e₀ he₀) hE hB h
           exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
-            body_sim hovf hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+            body_sim hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
               (fun p hp => hr p (by rw [hreq]; simp [hp]))
               (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
               (fun w hw' => hout w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw')))
@@ -413,9 +413,9 @@ theorem body_sim (hovf : OvfStep) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : Execut
         obtain ⟨hdl₂, hdk₂⟩ := hsD (f, .int 1) (by simp [hsd])
         simp only [List.drop_succ_cons, List.drop_zero] at hrec
         have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
-          ovf_sim hovf hR.inj hsd hsi hop ha hb had hbd hdl₁ hdl₂ hdk₁ hdk₂ hρd hρf hE hB h
+          ovf_sim hR.inj hsd hsi hop ha hb had hbd hdl₁ hdl₂ hdk₁ hdk₂ hρd hρf hE hB h
         exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
-          body_sim hovf hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+          body_sim hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
             (fun p hp => hr p (by rw [hreq]; simp [hp]))
             (fun t htt => ht t (by rw [hreq]; simp [htt])) hnd'
             (fun w hw' => hout w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw')))
@@ -442,7 +442,7 @@ theorem body_sim (hovf : OvfStep) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : Execut
         have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
           mulo_sim hR.inj hsd hsi ha hb had hbd hdl₁ hdl₂ hdk₁ hdk₂ hρd hρf hT hnd3 hE hB h
         exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
-          body_sim hovf hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+          body_sim hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
             (fun p hp => hr p (by rw [hreq]; simp [hp]))
             (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
             (fun w hw' => hout w (List.mem_append_right _ hw')) hrestD hrestTy hE₁ hB₁ hr₁
@@ -466,7 +466,7 @@ theorem body_sim (hovf : OvfStep) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : Execut
         have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
           mulp_sim hR.inj hsd hsi hxb hxd hroles hk1 hk hdl₁ hdl₂ hdk₁ hdk₂ hρd hρf hT hE hB h
         exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
-          body_sim hovf hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+          body_sim hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
             (fun p hp => hr p (by rw [hreq]; simp [hp]))
             (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
             (fun w hw' => hout w (List.mem_append_right _ hw')) hrestD hrestTy hE₁ hB₁ hr₁
@@ -506,7 +506,7 @@ theorem body_sim (hovf : OvfStep) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : Execut
         have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
           mkAgg_sim hR.inj hsd hsi hfs hh hl hargs hdl hdk hρd hDNty hz hts hnd3 hT hE hB h
         exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
-          body_sim hovf hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+          body_sim hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
             (fun p hp => hr p (by rw [hreq]; simp [RK.renPairs, hp]))
             (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
             (fun w hw' => hout w (List.mem_append_right _ hw')) hrestD hrestTy hE₁ hB₁ hr₁
@@ -526,7 +526,7 @@ theorem body_sim (hovf : OvfStep) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : Execut
           ext_sim hR.inj hsd hsi hla hfs hk hcm hn1 hdl hdk hρd
             (hDN _ (Steps.mem_of_lookup hdl)) hE hB h
         exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
-          body_sim hovf hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+          body_sim hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
             (fun p hp => hr p (by rw [hreq]; simp [RK.renPairs, hp]))
             (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
             (fun w hw' => hout w (List.mem_cons_of_mem _ hw')) hrestD hrestTy hE₁ hB₁ hr₁
@@ -546,7 +546,7 @@ theorem body_sim (hovf : OvfStep) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : Execut
         have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
           extB_sim hR.inj hsd hsi hla hfs hk hdl hdk hρd hT hE hB h
         exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
-          body_sim hovf hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+          body_sim hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
             (fun p hp => hr p (by rw [hreq]; simp [hp]))
             (fun t' htt => ht t' (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
             (fun w hw' => hout w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw')))
@@ -574,7 +574,7 @@ theorem body_sim (hovf : OvfStep) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : Execut
           · exact same_isZero_sim hR.inj hsd hsi ha hk hdl hdk hρd hE hB
               (by simpa [legalTy, wbits, narrow, HInst.legalize, HInst.mapOps, Inst.mapOps] using h)
         exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
-          body_sim hovf hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+          body_sim hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
             (fun p hp => hr p (by rw [hreq]; simp [RK.renPairs, hp]))
             (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
             (fun w hw' => hout w (List.mem_cons_of_mem _ hw')) hrestD hrestTy hE₁ hB₁ hr₁
@@ -593,7 +593,7 @@ theorem body_sim (hovf : OvfStep) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : Execut
         have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
           notN_sim hR.inj hsd hsi ha hk hdl hdk hρd hE hB h
         exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
-          body_sim hovf hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+          body_sim hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
             (fun p hp => hr p (by rw [hreq]; simp [hp]))
             (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
             (fun w hw' => hout w (List.mem_cons_of_mem _ hw')) hrestD hrestTy hE₁ hB₁ hr₁
@@ -615,7 +615,7 @@ theorem body_sim (hovf : OvfStep) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : Execut
         have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
           arithN_sim hR.inj hsd hsi hop ha hb hk hdl hdk hρd hT hE hB h
         exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
-          body_sim hovf hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+          body_sim hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
             (fun p hp => hr p (by rw [hreq]; simp [hp]))
             (fun t' htt => ht t' (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
             (fun w hw' => hout w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw')))
@@ -637,7 +637,7 @@ theorem body_sim (hovf : OvfStep) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : Execut
           have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
             sext256_sim hR.inj hsd hsi ha hk hdl hdk hρd hT hE hB (by simpa using h)
           exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
-            body_sim hovf hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+            body_sim hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
               (fun p hp => hr p (by rw [hreq]; simp [hp]))
               (fun t' htt => ht t' (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
               (fun w hw' => hout w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw')))
@@ -653,7 +653,7 @@ theorem body_sim (hovf : OvfStep) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : Execut
           have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
             sextN_sim hR.inj hsd hsi ha hk hmn hdl hdk hρd hT hU hE hB (by simpa using h)
           exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
-            body_sim hovf hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+            body_sim hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
               (fun p hp => hr p (by rw [hreq]; simp [hp]))
               (fun t' htt => ht t' (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
               (fun w hw' => hout w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
@@ -678,7 +678,7 @@ theorem body_sim (hovf : OvfStep) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : Execut
         have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
           ovfN_sim hR.inj hsd hsi hop ha hb hk had hbd hdl₁ hdl₂ hdk₁ hdk₂ hρd hρf hT hE hB h
         exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
-          body_sim hovf hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+          body_sim hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
             (fun p hp => hr p (by rw [hreq]; simp [hp]))
             (fun t' htt => ht t' (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
             (fun w hw' => hout w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _

@@ -31,6 +31,7 @@ import Fe.Sonatina.Stage3.Steps.Trim
 import Fe.Sonatina.Stage3.Steps.AdceVia
 import Fe.Sonatina.Stage3.Steps.AdceAlloc
 import Fe.Sonatina.Stage3.Steps.AdceNorm
+import Fe.Sonatina.Stage3.Steps.EvmLegSec
 /-! Prints the axioms each capstone theorem depends on, in order of name, counting the
 `native_decide` evaluations instead of listing them.  The capstones are each contract's Stele certificate
 (`fe…ContractCorrect`), the refinement certificates (`fe…Refines…`), the conservation theorems
@@ -115,7 +116,9 @@ compositions `FuncSim.trans_eq_inj` and `FuncSim.trans_inj_eq`, `Via.checkFunc_s
 collapse of a branch whose targets reach one block (`Cfg.Collapse`: `checkFunc_spec`, `body_frame`, `body_get`, `local_scalar`,
 `step_br`, `step_brTable`, `reaches_spec`, `collapse_goes`, `termOk_cases`, `chase_run`, `collapse_exec`, `collapse_funcSim`),
 and the whole check of `evm_legalize_adce` (`Cfg.AdceNorm`: `finish_sound`, `go_sound`, `checkFunc_sound`; the step
-`AdceNorm.secCheckUpdate_sound`, `AdceNorm.checkUpdate_sound` and `AdceNorm.checkUpdate_globalsRead`)).  Run:
+`AdceNorm.secCheckUpdate_sound`, `AdceNorm.checkUpdate_sound` and `AdceNorm.checkUpdate_globalsRead`); and the EVM legalization
+(`s3/s7a`, `Place.EvmLeg`: `secCheck_sound`, `check_sound`, `secCheckUpdate_sound`, `checkUpdate_sound`, `secCheck_globalsRead`,
+`check_globalsRead` and `checkUpdate_globalsRead`)).  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -238,6 +241,13 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.AdceNorm.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.AdceNorm.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.AdceNorm.checkUpdate_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.EvmLeg.secCheck_sound,
+          ``Fe.Sonatina.Stage3.Place.EvmLeg.check_sound,
+          ``Fe.Sonatina.Stage3.Place.EvmLeg.secCheckUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.EvmLeg.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.EvmLeg.secCheck_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.EvmLeg.check_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.EvmLeg.checkUpdate_globalsRead,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.refines_bin,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.deploy_code,
           ``Fe.Sonatina.Stage3.Place.Examples.FeERC20.refines_bin,

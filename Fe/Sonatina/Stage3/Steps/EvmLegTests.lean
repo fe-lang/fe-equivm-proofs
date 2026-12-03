@@ -1270,15 +1270,10 @@ func private %extra() {
 #guard (secWhy (secOf ["type @S = {i1};"] mainPre) (secOf ["type @S = {i1};"] mainPost)).isNone
 #guard check ⟨secOf noTypes mainPre, secOf noTypes mainPre⟩ ⟨secOf noTypes mainPost, secOf noTypes mainPost⟩
 
-/-! ## `uaddo` on a pointer: accepted here, and not a refinement under H as it stands
+/-! ## `uaddo` on a pointer
 
-H's `uaddo` and `usubo` give an integer, from the operands' words; the `add` and `sub` the pass writes
-keep the origin of a pointer operand (`ptrBin`).  With `v1` a pointer, `v2 = uaddo v1 0` is the integer
-`word v1` in the input and the pointer `v1` in the output, and a later `add v0 v2` with `v0` a pointer
-is a pointer in the input (`ptr + int`) and an integer in the output (`ptr + ptr`): an `mload` through
-it is defined in the input, at the address `word v1` chosen for a small `v1`, and `ub` in the output.
-The pair below is accepted by the checker: its soundness needs H's `uaddo`/`usubo` to keep the
-origin as `add`/`sub` do (`s3/s7a/DESIGN.md`). -/
+H's `uaddo` and `usubo` give what `add` and `sub` give as their first result, so a pointer operand
+gives a pointer (`ptrBin`) in the input as in the output, and the window is a refinement. -/
 
 def ptrPre : String := "
 func private %f() {
@@ -1331,12 +1326,13 @@ def sumOf (i : HInst) : Option H.Val :=
   | .ok (v :: _) _ => some v
   | _ => none
 
--- the sums: an integer in the input, a pointer in the output
-#guard sumOf (.base (.ovf .uaddo (.var 1) (.imm 256 0))) == some (H.Val.int 256 8)
+-- the sums: a pointer in the input and in the output
+#guard sumOf (.base (.ovf .uaddo (.var 1) (.imm 256 0))) == some (H.Val.ptr 1 0)
 #guard sumOf (.base (.bin .add (.var 1) (.imm 256 0))) == some (H.Val.ptr 1 0)
--- the input's `add v0 v2` is a pointer into block 0, in range: the load is defined
+-- a pointer and an integer give a pointer into the block: the load is defined
 #guard addLoad (H.Val.ptr 0 0) (H.Val.int 256 8) == "ok"
--- the output's is an integer: the load is `ub`
+-- a pointer and the pointer sum give an integer outside the blocks: the load is `ub`, in the input as
+-- in the output
 #guard addLoad (H.Val.ptr 0 0) (H.Val.ptr 1 0) == "ub"
 
 -- an overflow operation that reads its own result is not a window (the second statement would read

@@ -5,11 +5,10 @@ import Fe.Sonatina.Stage3.Steps.EvmLegBound
 # EVM legalization, core tier: the overflow windows (`s3/s7a`)
 
 `d, f = uaddo a b` is `s = add a b; f = lt s a`, and `usubo` is `s = sub a b; f = lt a b`.  The proof
-takes ONE fact about H's `stepInst` of the overflow operations as a hypothesis (`OvfStep`): its sum
-is `binVal` of the operands (as `add` and `sub` compute it, so that a pointer operand gives a
-pointer), and its flag is as it is today.  H as it stands gives an integer sum for a pointer
-operand, so the window is unprovable for it; `OvfStep` holds once H's change is on the branch, and
-no theorem that carries it is in the audit before then.
+uses one fact about H's `stepInst` of the overflow operations, `ovfStep`: its sum is `binVal` of the
+operands (as `add` and `sub` compute it, so that a pointer operand gives a pointer), and its flag is
+`OvfOp.eval`'s.  It holds by the `ovf` arm of `stepInst` (the first result of `uaddo`, `usubo`,
+`saddo`, `ssubo` is what `add`, `sub` give).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.EvmLeg
@@ -18,13 +17,18 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
 /-- `stepInst` of `uaddo` (`add`) or `usubo` on operands that evaluate to scalars whose sum or
     difference `binVal` gives: that sum, and the flag as the interpreter computes it. -/
-def OvfStep : Prop :=
-  ∀ (c : H.Ctx) (I : ExecutionEnv) (e : HEnv) (st : H.State) (add : Bool) (a b : Operand)
-    (x y s : H.Val), evalOp e a = some x → evalOp e b = some y → x.isScalar = true →
-    y.isScalar = true → H.binVal st (if add then .add else .sub) x y = some s →
+theorem ovfStep (c : H.Ctx) (I : ExecutionEnv) (e : HEnv) (st : H.State) (add : Bool) (a b : Operand)
+    (x y s : H.Val) (hx : evalOp e a = some x) (hy : evalOp e b = some y) (hxs : x.isScalar = true)
+    (hys : y.isScalar = true) (h : H.binVal st (if add then .add else .sub) x y = some s) :
     H.stepInst c I e st (.base (.ovf (if add then .uaddo else .usubo) a b)) =
       .ok [s, .int 1 (if ((if add then OvfOp.uaddo else OvfOp.usubo).eval x.bits (st.word x)
-        (st.word y)).2 then 1 else 0)] st
+        (st.word y)).2 then 1 else 0)] st := by
+  have hb : x.bits = y.bits := by
+    by_contra hne
+    have : (x.bits != y.bits) = true := by simpa using hne
+    simp [H.binVal, this] at h
+  cases add <;>
+    simp_all [H.stepInst]
 
 theorem stepInst_cmp_pure (c : H.Ctx) (I : ExecutionEnv) (e : HEnv) (st : H.State) (op : CmpOp)
     (a b : Operand) :
@@ -191,7 +195,7 @@ theorem newBound_two {D : List (Nat × Ty)} {s : HStmt} {x y : Nat × Ty} (hsd :
   split <;> simp_all
 
 /-- `d, f = uaddo a b` or `usubo a b`, and its window: two statements. -/
-theorem ovf_sim (hovf : OvfStep) {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)}
+theorem ovf_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)}
     {D : List (Nat × Ty)} {ρ : Nat → Nat} (hinj : RInj D ρ) {s : HStmt} {add : Bool}
     {d f w₁ w₂ : Nat} {a b : Operand} {op : OvfOp} (hsd : s.dsts = [(d, .int 256), (f, .int 1)])
     (hsi : s.inst = .base (.ovf op a b))
@@ -229,7 +233,7 @@ theorem ovf_sim (hovf : OvfStep) {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel
     simp only [IRes.ok.injEq] at hok₂
     obtain ⟨hv₂, hst₂⟩ := hok₂
     subst hv₂
-    have hin := hovf c I e st true a b x y sv hxe hye hx.isScalar hy.isScalar (by simpa using hbin)
+    have hin := ovfStep c I e st true a b x y sv hxe hye hx.isScalar hy.isScalar (by simpa using hbin)
     have hlx := hx.lt (st := st)
     have hly := hy.lt (st := st)
     have hsw' := hsw rfl
@@ -264,7 +268,7 @@ theorem ovf_sim (hovf : OvfStep) {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel
     simp only [IRes.ok.injEq] at hok₂
     obtain ⟨hv₂, hst₂⟩ := hok₂
     subst hv₂
-    have hin := hovf c I e st false a b x y sv hxe hye hx.isScalar hy.isScalar (by simpa using hbin)
+    have hin := ovfStep c I e st false a b x y sv hxe hye hx.isScalar hy.isScalar (by simpa using hbin)
     refine ⟨sv, .int 1 (if st.word x < st.word y then 1 else 0),
       .int 1 (if st.word x < st.word y then 1 else 0), rfl, hst₂.symm, ?_, hs.norm.symm,
       (norm_flag _).symm, hs.fits, fits_flag _, hs.fits, fits_flag _⟩
