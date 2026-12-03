@@ -366,4 +366,27 @@ def checkSec (S S' : HSection) : Bool := (whySec S S').isNone
 /-- The step on both sections of an object: the object before and after. -/
 def check (h h' : H.Object) : Bool := checkSec h.init h'.init && checkSec h.runtime h'.runtime
 
+/-! ## The step in the frame's form
+
+The pass changes the struct table (every `objref<T>` field becomes `*T`) and no other declaration, and
+no function is added or dropped: the object before it is the object after it with the functions the
+step lists put back (`HSection.update`, by name) and, in a section whose table changed, the table before
+(`structs`; `none` for a section the pass left its table).  The frame's `DChanged.before` is this with
+`Decls`, which `EarlyHead.lean` defines, so that this file does not import it: the frame passes
+`d.structs` of a `some d`.  What the code reads of the globals is a condition on the declarations
+(`globalsAgree`, `EarlyHead.lean`), which the frame asks of every step that changes them. -/
+
+/-- The section after the pass, with the functions `pre` and the table `structs` as they stood before. -/
+def secBefore (S' : HSection) (pre : List HFunc) : Option (List (String × List Ty)) → HSection
+  | none => S'.update pre
+  | some structs => { S'.update pre with module := { (S'.update pre).module with structs := structs } }
+
+def secCheckUpdate (S' : HSection) (pre : List HFunc) (structs : Option (List (String × List Ty))) :
+    Bool := (whySec (secBefore S' pre structs) S').isNone
+
+/-- The step on both sections of the object after the pass. -/
+def checkUpdate (h' : H.Object) (init runtime : List HFunc)
+    (initStructs runtimeStructs : Option (List (String × List Ty))) : Bool :=
+  secCheckUpdate h'.init init initStructs && secCheckUpdate h'.runtime runtime runtimeStructs
+
 end Fe.Sonatina.Stage3.Place.ObjLower

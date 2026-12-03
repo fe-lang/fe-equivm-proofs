@@ -478,4 +478,93 @@ def mutants (text : String) : List String :=
       IO.println s!"{file}: {count} mutants, none accepted"
       unless count ≥ 20 do throw (IO.userError s!"{file}: {count} mutants")
 
+/-! ## The kernel decides a pair
+
+Two functions as the pass rewrote them: an allocation, projections, a store and loads through a struct of
+two words, and a struct that holds an `objref` (built, projected and loaded through), with the table
+before the pass put back.  The mutants are refused. -/
+
+def kStructsPre : List (String × List Ty) :=
+  [("S", [.int 256, .int 256]), ("R", [.objRef (.int 256), .int 256])]
+
+def kStructsPost : List (String × List Ty) :=
+  [("S", [.int 256, .int 256]), ("R", [.ptr (.int 256), .int 256])]
+
+def kMain : HFunc := ⟨"main", [], [], [⟨0, [], [], .base .evmStop⟩]⟩
+
+def kFPre : HFunc :=
+  ⟨"f", [(0, .objRef (.struct "S")), (1, .int 256)], [.int 256],
+    [⟨0, [],
+      [⟨[(2, .objRef (.struct "S"))], .objAlloc (.struct "S")⟩,
+       ⟨[(3, .objRef (.int 256))], .objProj (.struct "S") (.var 2) [.imm 256 1]⟩,
+       ⟨[], .objStore (.int 256) (.var 3) (.var 1)⟩,
+       ⟨[(4, .objRef (.int 256))], .objProj (.struct "S") (.var 0) [.imm 256 0]⟩,
+       ⟨[(5, .int 256)], .objLoad (.int 256) (.var 4)⟩,
+       ⟨[(6, .int 256)], .objLoad (.int 256) (.var 3)⟩,
+       ⟨[(7, .int 256)], .base (.bin .add (.var 5) (.var 6))⟩],
+      .base (.ret [.var 7])⟩]⟩
+
+def kFPostBody : List HStmt :=
+  [⟨[(2, .ptr (.struct "S"))], .base (.alloca (.struct "S"))⟩,
+   ⟨[(3, .ptr (.int 256))], .gep (.ptr (.struct "S")) (.var 2) [.imm 64 0, .imm 256 1]⟩,
+   ⟨[], .base (.mstore (.var 3) (.var 1) (.int 256))⟩,
+   ⟨[(4, .ptr (.int 256))], .gep (.ptr (.struct "S")) (.var 0) [.imm 64 0, .imm 256 0]⟩,
+   ⟨[(5, .int 256)], .base (.mload (.var 4) (.int 256))⟩,
+   ⟨[(6, .int 256)], .base (.mload (.var 3) (.int 256))⟩,
+   ⟨[(7, .int 256)], .base (.bin .add (.var 5) (.var 6))⟩]
+
+def kFPost : HFunc :=
+  ⟨"f", [(0, .ptr (.struct "S")), (1, .int 256)], [.int 256],
+    [⟨0, [], kFPostBody, .base (.ret [.var 7])⟩]⟩
+
+def kRPre : HFunc :=
+  ⟨"r", [(0, .objRef (.int 256)), (1, .int 256)], [.int 256],
+    [⟨0, [],
+      [⟨[(2, .struct "R")], .aggMake (.struct "R") [.op (.var 0), .op (.var 1)]⟩,
+       ⟨[(3, .objRef (.int 256))], .extractConst (.var 2) 0⟩,
+       ⟨[(4, .int 256)], .objLoad (.int 256) (.var 3)⟩],
+      .base (.ret [.var 4])⟩]⟩
+
+def kRPost : HFunc :=
+  ⟨"r", [(0, .ptr (.int 256)), (1, .int 256)], [.int 256],
+    [⟨0, [],
+      [⟨[(2, .struct "R")], .aggMake (.struct "R") [.op (.var 0), .op (.var 1)]⟩,
+       ⟨[(3, .ptr (.int 256))], .extractConst (.var 2) 0⟩,
+       ⟨[(4, .int 256)], .base (.mload (.var 3) (.int 256))⟩],
+      .base (.ret [.var 4])⟩]⟩
+
+def kSec (f r : HFunc) : HSection := ⟨⟨kStructsPost, [kMain, f, r], none, []⟩, "main", []⟩
+
+theorem kernel_secCheckUpdate : secCheckUpdate (kSec kFPost kRPost) [kFPre, kRPre] (some kStructsPre) = true := by
+  decide +kernel
+
+theorem kernel_checkUpdate : checkUpdate ⟨kSec kFPost kRPost, kSec kFPost kRPost⟩ [kFPre, kRPre] [kFPre, kRPre]
+    (some kStructsPre) (some kStructsPre) = true := by
+  decide +kernel
+
+/-- The table not put back: refused. -/
+example : secCheckUpdate (kSec kFPost kRPost) [kFPre, kRPre] none = false := by decide +kernel
+
+/-- The allocation is of another type: refused. -/
+example : secCheckUpdate (kSec { kFPost with blocks := [⟨0, [],
+    ⟨[(2, .ptr (.int 256))], .base (.alloca (.int 256))⟩ :: kFPostBody.tail, .base (.ret [.var 7])⟩] } kRPost)
+    [kFPre, kRPre] (some kStructsPre) = false := by decide +kernel
+
+/-- The projection takes the other field: refused. -/
+example : secCheckUpdate (kSec { kFPost with blocks := [⟨0, [],
+    kFPostBody.take 1 ++ ⟨[(3, .ptr (.int 256))], .gep (.ptr (.struct "S")) (.var 2) [.imm 64 0, .imm 256 0]⟩ ::
+      kFPostBody.drop 2, .base (.ret [.var 7])⟩] } kRPost) [kFPre, kRPre] (some kStructsPre) = false := by
+  decide +kernel
+
+/-- The load is at another type: refused. -/
+example : secCheckUpdate (kSec kFPost { kRPost with blocks := [⟨0, [],
+    [⟨[(2, .struct "R")], .aggMake (.struct "R") [.op (.var 0), .op (.var 1)]⟩,
+     ⟨[(3, .ptr (.int 256))], .extractConst (.var 2) 0⟩,
+     ⟨[(4, .int 256)], .base (.mload (.var 3) (.int 128))⟩], .base (.ret [.var 4])⟩] })
+    [kFPre, kRPre] (some kStructsPre) = false := by decide +kernel
+
+/-- The signature keeps the `objref` field's pointer as an integer: refused. -/
+example : secCheckUpdate (kSec kFPost { kRPost with params := [(0, .int 256), (1, .int 256)] })
+    [kFPre, kRPre] (some kStructsPre) = false := by decide +kernel
+
 end Fe.Sonatina.Stage3.Place.ObjLower.Tests
