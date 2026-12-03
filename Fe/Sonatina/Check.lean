@@ -936,8 +936,8 @@ def placeIn (low : Lowering) (func : String) (b : Nat) : Option Nat :=
 /-- The functions of the section that blocks may call: every one but the section's entry. -/
 def callees (low : Lowering) (entry : String) (g : String) : Option Callee := do
   if g == entry then none
-  let _ ← low.funcs.find? (·.name == g)
-  let f ← low.machine.func? g
+  let _ ← low.funcs.find? (nameEq ·.name g)
+  let f ← low.machine.funcN g
   let eb ← f.blocks.head?
   return ⟨← placeIn low g eb.id, f.params.length, f.rets.length, returns f⟩
 
@@ -1028,7 +1028,7 @@ def funcSpill (plan : SpillPlan) (G : Guard) (name : String) (f : Func) (eb : Bl
     block. -/
 def checkFunc (code : CodeSection) (low : Lowering) (plan : SpillPlan) (G : Guard)
     (entry : String) (hint : FuncHint) : Except String Unit := do
-  let some f := low.machine.func? hint.name | throw s!"no machine IR of {hint.name}"
+  let some f := low.machine.funcN hint.name | throw s!"no machine IR of {hint.name}"
   let some entryBlock := f.blocks.head? | throw s!"{hint.name} has no entry block"
   let sp := funcSpill plan G hint.name f entryBlock
   (funcChecks low entry hint f entryBlock ((plan.lookup hint.name).getD []) sp.live).forM

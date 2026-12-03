@@ -1754,6 +1754,7 @@ theorem callees_some {low : Lowering} {entry g : String} {ce : Callee}
     simp only [Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
     obtain ⟨hint, hh, f, hf, eb, he, o, ho, hce⟩ := h
     cases hce
+    simp only [nameEq_eq, Module.funcN_eq] at hh hf
     exact ⟨by simpa using hg, hint, f, eb, hh, hf, he, ho, rfl, rfl, rfl⟩
 
 theorem preIf_succ {isRoot : Bool} {low : Lowering} {eb S : Block} (h : S.id ≠ eb.id) {β : Type}

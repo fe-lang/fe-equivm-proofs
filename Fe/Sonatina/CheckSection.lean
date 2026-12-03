@@ -140,6 +140,7 @@ theorem checkFunc_ok {code : CodeSection} {low : Lowering} {plan : SpillPlan} {G
         entryBlock (placeIn low hint.name) (zeroRank f (placeIn low hint.name) f.blocks.length)
           b = .ok () := by
   unfold checkFunc at h
+  simp only [Module.funcN_eq] at h
   cases hf : low.machine.func? hint.name with
   | none => simp [hf] at h
   | some f =>

@@ -200,6 +200,23 @@ structure Module where
 
 def Module.func? (m : Module) (name : String) : Option Func := m.funcs.find? (·.name == name)
 
+/-- `a == b`, the byte sizes first: the kernel compares two strings by their bytes, which costs far more
+    than comparing two numbers, and most names of a scan have another size than the one sought. -/
+def nameEq (a b : String) : Bool := a.utf8ByteSize == b.utf8ByteSize && a == b
+
+theorem nameEq_eq (a b : String) : nameEq a b = (a == b) := by
+  unfold nameEq
+  by_cases h : a = b
+  · subst h; simp
+  · simp [h]
+
+/-- `Module.func?` with the names compared by `nameEq`, for the checkers decided by the kernel. -/
+def Module.funcN (m : Module) (name : String) : Option Func := m.funcs.find? (nameEq ·.name name)
+
+theorem Module.funcN_eq (m : Module) (name : String) : m.funcN name = m.func? name := by
+  unfold Module.funcN Module.func?
+  simp only [nameEq_eq]
+
 def Func.block? (f : Func) (id : Nat) : Option Block := f.blocks.find? (·.id == id)
 
 /-- The block the first `br_table` case of `f` on the value `k` goes to, or block 0 if no case
