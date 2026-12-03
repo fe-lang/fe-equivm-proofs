@@ -3,6 +3,7 @@ import Fe.Sonatina.Stage3.Steps.EvmLegOvf
 import Fe.Sonatina.Stage3.Steps.EvmLegMul
 import Fe.Sonatina.Stage3.Steps.EvmLegAggSim
 import Fe.Sonatina.Stage3.Steps.EvmLegNarrow
+import Fe.Sonatina.Stage3.Steps.EvmLegDiv
 
 /-!
 # EVM legalization, core tier: a body (`s3/s7a`)
@@ -104,6 +105,17 @@ theorem win_trunc_narrow {bnd : List (Nat × Nat)} {ρ : Nat → Nat} {d n k : N
         ⟨[(d', .int 256)], .base (.bin .and (.var e) (.imm 256 (2 ^ n - 1)))⟩ :: rest' := by
   rcases ids with _ | ⟨e, _ | ⟨d', _ | ⟨d'', ids⟩⟩⟩ <;> simp [expectWins, hk] at hmem
   refine ⟨e, d', body'.drop 2, rfl, ?_⟩
+  rcases body' with _ | ⟨w₁, _ | ⟨w₂, rest'⟩⟩ <;> simp at hmem
+  simp [hmem]
+
+theorem win_udivo {bnd : List (Nat × Nat)} {ρ : Nat → Nat} {d f k : Nat} {a b : Operand}
+    {ids : List Nat} {body' : List HStmt}
+    (hmem : body'.take 2 ∈ expectWins bnd ρ (.udivo d f k a b) ids) :
+    ∃ s' f' rest', ids = [s', f'] ∧
+      body' = ⟨[(s', .int 256)], .base (.bin .evmUdiv (wop ρ a) (wop ρ b))⟩ ::
+        ⟨[(f', .int 1)], .base (.cmp .eq (wop ρ b) (.imm 256 0))⟩ :: rest' := by
+  rcases ids with _ | ⟨s', _ | ⟨f', _ | ⟨d'', ids⟩⟩⟩ <;> simp [expectWins] at hmem
+  refine ⟨s', f', body'.drop 2, rfl, ?_⟩
   rcases body' with _ | ⟨w₁, _ | ⟨w₂, rest'⟩⟩ <;> simp at hmem
   simp [hmem]
 
@@ -683,6 +695,28 @@ theorem body_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
             (fun t' htt => ht t' (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
             (fun w hw' => hout w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
               (List.mem_cons_of_mem _ hw'))))
+            hrestD hrestTy hE₁ hB₁ hr₁
+
+      | udivo d f k a b =>
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        have hnd' : r'.tmp.Nodup := by
+          rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
+        obtain ⟨hsd, hsi, hk, ha, hb, had, hbd⟩ := classify_udivo hcl
+        have hwl : (RK.udivo d f k a b).winLen = 2 := rfl
+        rw [hwl] at hids hmem hrec
+        obtain ⟨s', f', rest', rfl, rfl⟩ := win_udivo hmem
+        have hρd : renId m d = s' := hR.ren (d, s') (hr _ (by rw [hreq]; simp [RK.renPairs]))
+        have hρf : renId m f = f' := hR.ren (f, f') (hr _ (by rw [hreq]; simp [RK.renPairs]))
+        obtain ⟨hdl₁, hdk₁⟩ := hsD (d, .int k) (by simp [hsd])
+        obtain ⟨hdl₂, hdk₂⟩ := hsD (f, .int 1) (by simp [hsd])
+        simp only [List.drop_succ_cons, List.drop_zero] at hrec
+        have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
+          udivo_sim hR.inj hsd hsi ha hb hk had hbd hdl₁ hdl₂ hdk₁ hdk₂ hρd hρf hE hB h
+        exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
+          body_sim hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+            (fun p hp => hr p (by rw [hreq]; simp [hp]))
+            (fun t htt => ht t (by rw [hreq]; simp [htt])) hnd'
+            (fun w hw' => hout w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw')))
             hrestD hrestTy hE₁ hB₁ hr₁
 
 end Fe.Sonatina.Stage3.Place.EvmLeg

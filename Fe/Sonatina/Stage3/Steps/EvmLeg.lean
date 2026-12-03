@@ -342,6 +342,9 @@ inductive RK where
       256-bit `add`, `sub` or `mul`, `and` with the mask, and the flag (`ne` of the two for `uaddo`
       and `umulo`, `lt a b` for `usubo`). -/
   | ovfN (op : OvfOp) (d f k : Nat) (a b : Operand)
+  /-- `(d.iK, f.i1) = evm_udivo a b`, `a` and `b` of `K` bits (256 or narrow): `evm_udiv a b` and
+      `eq b 0`. -/
+  | udivo (d f k : Nat) (a b : Operand)
   /-- `d.iM = sext a iM`, `a` of `K` bits: `shl (256 - K) a`, `sar (256 - K) _`, and with the mask
       unless `M = 256`. -/
   | sext (d k m : Nat) (a : Operand)
@@ -497,6 +500,16 @@ def classifyOvfN (D : List (Nat × Ty)) (d f k : Nat) (op : OvfOp) (a b : Operan
     | .saddo | .ssubo | .smulo => .error "an overflow operation outside uaddo, usubo and umulo"
   else .error "an overflow operation of operands that are not words, or reading its result"
 
+/-- An `evm_udivo` of two operands of one width, 256 or narrow; `evm_sdivo` is outside the tier. -/
+def classifyDiv (D : List (Nat × Ty)) (ds : List (Nat × Ty)) (op : DivOvfOp) (a b : Operand) :
+    Except String RK :=
+  match op, ds with
+  | .udivo, [(d, .int k), (f, .int 1)] =>
+    if (k == 256 || narrow k) && opBits D a == some k && opBits D b == some k &&
+        decide (a ≠ .var d ∧ b ≠ .var d) then .ok (.udivo d f k a b)
+    else .error "an evm_udivo of operands that are not words, or reading its result"
+  | _, _ => .error "evm_sdivo, or an evm_udivo outside the tier"
+
 /-- How the tier reads an input statement: a rewritten one with its operands, or in place; `error`
     for a rewritable kind outside the tier. -/
 def classify (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HStmt) :
@@ -519,6 +532,7 @@ def classify (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HS
   | _, .base (.cast .zext ..) => .error "a zext outside the tier"
   | _, .base (.cast .trunc ..) => .error "a trunc outside the tier"
   | _, .base (.ovf ..) => .error "an overflow operation outside uaddo, usubo and umulo at 256 bits"
+  | ds, .divOvf op a b => classifyDiv D ds op a b
   | [(d, dty)], .aggMake ty args => classifyMk structs D d dty ty args
   | _, .aggMake .. => .error "an agg.make outside the tier"
   | [(d, F)], .extractConst (.var a) k => classifyExt structs D d F a k
@@ -548,6 +562,7 @@ def RK.winLen : RK → Nat
   | .same .. | .notN .. => 1
   | .arithN .. => 2
   | .ovfN .. => 3
+  | .udivo .. => 2
   | .sext _ _ m _ => if m == 256 then 2 else 3
 
 /-- The ids an input statement's results are replaced by, given those of its window, and the replaced
@@ -557,6 +572,7 @@ def RK.renPairs : RK → List Nat → List (Nat × Nat)
   | .zext d .., ids | .trunc d .., ids | .arithN d .., ids | .sext d .., ids =>
     match ids.getLast? with | some i => [(d, i)] | none => []
   | .ovf _ d f .., ids => match ids with | [i, j] => [(d, i), (f, j)] | _ => []
+  | .udivo d f .., ids => match ids with | [i, j] => [(d, i), (f, j)] | _ => []
   | .mulo d f .., ids => match ids with | [i, _, _, _, j] => [(d, i), (f, j)] | _ => []
   | .mulp d f .., ids => match ids with | [i, _, j] => [(d, i), (f, j)] | _ => []
   | .notN d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
@@ -714,6 +730,9 @@ def expectWins (bnd : List (Nat × Nat)) (ρ : Nat → Nat) : RK → List Nat �
     if d' == d then [[⟨[(d, legalTy F)], .extractConst (wop ρ a) k⟩]] else []
   | .same d τ i, [d'] => if d' == d then [[⟨[(d, legalTy τ)], i.legalize (wop ρ)⟩]] else []
   | .notN _ n a, [d'] => [[⟨[(d', .int 256)], .base (.bin .xor (wop ρ a) (.imm 256 (2 ^ n - 1)))⟩]]
+  | .udivo _ _ _ a b, [d', f'] =>
+    [[⟨[(d', .int 256)], .base (.bin .evmUdiv (wop ρ a) (wop ρ b))⟩,
+      ⟨[(f', .int 1)], .base (.cmp .eq (wop ρ b) (.imm 256 0))⟩]]
   | .ovfN op _ _ k a b, [r, s', f'] =>
     [[⟨[(r, .int 256)], .base (.bin (ovfBin op) (wop ρ a) (wop ρ b))⟩,
       ⟨[(s', .int 256)], .base (.bin .and (.var r) (.imm 256 (2 ^ k - 1)))⟩,

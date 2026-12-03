@@ -148,6 +148,23 @@ theorem classifyNot_cases {D : List (Nat × Ty)} {d : Nat} {τ : Ty} {a : Operan
   · exact .inr ⟨_, _, _, h.symm⟩
   · exact .inl h.symm
 
+theorem classifyDiv_ok {D : List (Nat × Ty)} {ds : List (Nat × Ty)} {op : DivOvfOp} {a b : Operand}
+    {r : RK} (h : classifyDiv D ds op a b = .ok r) :
+    ∃ d f k, ds = [(d, .int k), (f, .int 1)] ∧ op = .udivo ∧ r = .udivo d f k a b ∧
+      (k = 256 ∨ narrow k = true) ∧ opBits D a = some k ∧ opBits D b = some k ∧
+        a ≠ .var d ∧ b ≠ .var d := by
+  unfold classifyDiv at h
+  split at h
+  · next d k f =>
+    split at h
+    · next hc =>
+      simp only [Except.ok.injEq] at h
+      simp only [Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, decide_eq_true_eq] at hc
+      obtain ⟨⟨⟨hk, ha⟩, hb⟩, hd⟩ := hc
+      exact ⟨d, f, k, rfl, rfl, h.symm, hk, ha, hb, hd.1, hd.2⟩
+    · simp at h
+  · simp at h
+
 theorem classifyOvfN_ok {D : List (Nat × Ty)} {d f k : Nat} {op : OvfOp} {a b : Operand} {r : RK}
     (h : classifyOvfN D d f k op a b = .ok r) :
     r = .ovfN op d f k a b ∧ narrow k = true ∧ opBits D a = some k ∧ opBits D b = some k ∧
@@ -200,7 +217,7 @@ local macro "cls_close" : tactic =>
     (rcases classifyNot_cases (Except.ok.inj h) with hk₁ | ⟨_, _, _, hk₁⟩ <;> simp at hk₁; done) |
     (rcases classifyBin_cases (Except.ok.inj h) with hk₁ | ⟨_, _, _, hk₁⟩ | ⟨_, _, _, _, _, hk₁⟩ <;>
       simp at hk₁; done) |
-    (obtain ⟨hk₂, -⟩ := classifyOvfN_ok h; simp at hk₂; done) | (split at h <;> first | (simp at h; done) | (split at h <;> simp at h)) |
+    (obtain ⟨hk₂, -⟩ := classifyOvfN_ok h; simp at hk₂; done) | (obtain ⟨_, _, _, _, _, hk₃, _⟩ := classifyDiv_ok h; simp at hk₃; done) | (split at h <;> first | (simp at h; done) | (split at h <;> simp at h)) |
     (obtain ⟨fs₀, hk₀, -⟩ := classifyMk_ok h; simp at hk₀; done) |
     (obtain ⟨A₀, fs₀, F₀, -, -, -, -, -, -, hk₀⟩ := classifyExt_ok h
      rcases hk₀ with ⟨-, hk₀⟩ | ⟨-, hk₀⟩ <;> simp at hk₀; done) |
@@ -367,6 +384,49 @@ theorem classify_mulp {structs : List (String × List Ty)} {D : List (Nat × Ty)
   obtain ⟨ha, hb, had, hbd⟩ := classifyOvf_facts hc
   exact ⟨a₀, b₀, h1, h2, ha, hb, had, hbd, hx⟩
 
+theorem classify_udivo {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
+    {d f k : Nat} {a b : Operand} (h : classify structs D s = .ok (.udivo d f k a b)) :
+    s.dsts = [(d, .int k), (f, .int 1)] ∧ s.inst = .divOvf .udivo a b ∧ (k = 256 ∨ narrow k = true) ∧
+      opBits D a = some k ∧ opBits D b = some k ∧ a ≠ .var d ∧ b ≠ .var d := by
+  obtain ⟨ds, inst⟩ := s
+  cases inst with
+  | divOvf op a₀ b₀ =>
+    have : classify structs D ⟨ds, .divOvf op a₀ b₀⟩ = classifyDiv D ds op a₀ b₀ := by simp [classify]
+    rw [this] at h
+    obtain ⟨d₀, f₀, k₀, rfl, rfl, hr, hk, ha, hb, had, hbd⟩ := classifyDiv_ok h
+    simp only [RK.udivo.injEq] at hr
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hr
+    exact ⟨rfl, rfl, hk, ha, hb, had, hbd⟩
+  | base j =>
+    unfold classify at h
+    split at h <;> cls_close
+  | gep _ _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
+  | mloadBytes _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
+  | truncNuw _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
+  | aggMake ty₀ args₀ =>
+    rcases ds with _ | ⟨⟨d₀, dty⟩, _ | ⟨_, _⟩⟩
+    · simp [classify] at h
+    · have : classify structs D ⟨[(d₀, dty)], .aggMake ty₀ args₀⟩ =
+          classifyMk structs D d₀ dty ty₀ args₀ := by simp [classify]
+      rw [this] at h
+      obtain ⟨fs', hk, -⟩ := classifyMk_ok h
+      simp at hk
+    · simp [classify] at h
+  | extractConst a₀ k₀ =>
+    rcases ds with _ | ⟨⟨d₀, F₀⟩, _ | ⟨_, _⟩⟩
+    · simp [classify] at h
+    · cases a₀ with
+      | var x =>
+        have : classify structs D ⟨[(d₀, F₀)], .extractConst (.var x) k₀⟩ =
+            classifyExt structs D d₀ F₀ x k₀ := by simp [classify]
+        rw [this] at h
+        obtain ⟨A₀, fs₀, F₁, -, -, -, -, -, -, hk⟩ := classifyExt_ok h
+        rcases hk with ⟨-, hk⟩ | ⟨-, hk⟩ <;> simp at hk
+      | imm n c => simp [classify] at h
+    · simp [classify] at h
+  | bswap _ | objAlloc _ | objProj _ _ _ | objIndex _ _ _ | objLoad _ _ | objStore _ _ _ | objMaterializeStack _ _ =>
+    rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
+
 theorem classify_mkAgg {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
     {d : Nat} {ty : Ty} {args : List AggArg} {fs : List Ty}
     (h : classify structs D s = .ok (.mkAgg d ty args fs)) :
@@ -393,7 +453,12 @@ theorem classify_mkAgg {structs : List (String × List Ty)} {D : List (Nat × Ty
   | gep _ _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | mloadBytes _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | truncNuw _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
-  | divOvf _ _ _ | bswap _ | objAlloc _ | objProj _ _ _ | objIndex _ _ _ | objLoad _ _ | objStore _ _ _ | objMaterializeStack _ _ =>
+  | divOvf op a b =>
+    have : classify structs D ⟨ds, .divOvf op a b⟩ = classifyDiv D ds op a b := by simp [classify]
+    rw [this] at h
+    obtain ⟨_, _, _, _, _, hr, _⟩ := classifyDiv_ok h
+    simp at hr
+  | bswap _ | objAlloc _ | objProj _ _ _ | objIndex _ _ _ | objLoad _ _ | objStore _ _ _ | objMaterializeStack _ _ =>
     rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | extractConst a k =>
     rcases ds with _ | ⟨⟨d₀, F₀⟩, _ | ⟨_, _⟩⟩
@@ -437,7 +502,12 @@ theorem classify_ext {structs : List (String × List Ty)} {D : List (Nat × Ty)}
   | gep _ _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | mloadBytes _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | truncNuw _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
-  | divOvf _ _ _ | bswap _ | objAlloc _ | objProj _ _ _ | objIndex _ _ _ | objLoad _ _ | objStore _ _ _ | objMaterializeStack _ _ =>
+  | divOvf op a b =>
+    have : classify structs D ⟨ds, .divOvf op a b⟩ = classifyDiv D ds op a b := by simp [classify]
+    rw [this] at h
+    obtain ⟨_, _, _, _, _, hr, _⟩ := classifyDiv_ok h
+    simp at hr
+  | bswap _ | objAlloc _ | objProj _ _ _ | objIndex _ _ _ | objLoad _ _ | objStore _ _ _ | objMaterializeStack _ _ =>
     rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | aggMake ty₀ args₀ =>
     rcases ds with _ | ⟨⟨d₀, dty⟩, _ | ⟨_, _⟩⟩
@@ -490,7 +560,12 @@ theorem classify_extB {structs : List (String × List Ty)} {D : List (Nat × Ty)
   | gep _ _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | mloadBytes _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | truncNuw _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
-  | divOvf _ _ _ | bswap _ | objAlloc _ | objProj _ _ _ | objIndex _ _ _ | objLoad _ _ | objStore _ _ _ | objMaterializeStack _ _ =>
+  | divOvf op a b =>
+    have : classify structs D ⟨ds, .divOvf op a b⟩ = classifyDiv D ds op a b := by simp [classify]
+    rw [this] at h
+    obtain ⟨_, _, _, _, _, hr, _⟩ := classifyDiv_ok h
+    simp at hr
+  | bswap _ | objAlloc _ | objProj _ _ _ | objIndex _ _ _ | objLoad _ _ | objStore _ _ _ | objMaterializeStack _ _ =>
     rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | aggMake ty₀ args₀ =>
     rcases ds with _ | ⟨⟨d₀, dty⟩, _ | ⟨_, _⟩⟩
