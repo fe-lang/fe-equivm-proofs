@@ -5,7 +5,7 @@ import Fe.Sonatina.Stage3.Steps.Unoptimized
 /-!
 # Tests of the sidecar version 12 reader (`s3/v12-reader`)
 
-What version 12 adds to the frame, on FeConstant's record (`S13Tests/FeConstant.O0.sidecar.json`, corpus v19) and on
+What version 12 adds to the frame, on FeConstant's record (`S13Tests/FeConstant.O0.sidecar.json`, corpus v20) and on
 hand-written objects:
 
 - the three split groups (`Group.constrefPasses`, `Group.aggregatePasses`, `Group.rawPasses`): the passes are those of the

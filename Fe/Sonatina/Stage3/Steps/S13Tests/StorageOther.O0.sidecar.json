@@ -394,7 +394,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "contract_init_root_Other",
@@ -402,7 +402,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 }
               ],
               "decls": null,
@@ -1269,7 +1269,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 }
               ],
               "decls": null,

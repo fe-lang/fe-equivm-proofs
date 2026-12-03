@@ -394,7 +394,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "contract_init_root_Probe",
@@ -402,7 +402,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 }
               ],
               "decls": null,
@@ -21786,7 +21786,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "__Probe_recv_0_1",
@@ -21794,7 +21794,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "__Probe_recv_0_2",
@@ -21802,7 +21802,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "__Probe_recv_0_3",
@@ -21810,7 +21810,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "__Probe_recv_0_4",
@@ -21818,7 +21818,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "abi_field_size",
@@ -21826,7 +21826,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "abi_payload_size__ge513",
@@ -21834,7 +21834,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "abi_payload_size__gbe0b",
@@ -21842,7 +21842,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "abi_payload_size__g5f0f",
@@ -21850,7 +21850,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "abi_payload_size__gdcca",
@@ -21858,7 +21858,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "abi_payload_size__g5e20",
@@ -21866,7 +21866,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "abi_single_root_size",
@@ -21874,7 +21874,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "alloc_bytes",
@@ -21882,7 +21882,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "alloc__g03ed",
@@ -21890,7 +21890,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "alloc__g1d2b",
@@ -21898,7 +21898,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "alloc_uninit__g1d2b",
@@ -21906,7 +21906,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "alloc_uninit__g03ed",
@@ -21914,7 +21914,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "allocation_len",
@@ -21922,7 +21922,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "as_topic",
@@ -21930,7 +21930,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "cast",
@@ -21938,7 +21938,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "contract_recv_abi_Probe_2832788365",
@@ -21946,7 +21946,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "contract_recv_abi_Probe_2845151427",
@@ -21954,7 +21954,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "contract_recv_abi_Probe_3182118503",
@@ -21962,7 +21962,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "contract_recv_abi_Probe_3792669414",
@@ -21970,7 +21970,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "contract_recv_abi_Probe_438536203",
@@ -21978,7 +21978,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "contract_runtime_root_Probe",
@@ -21986,7 +21986,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "impl_trait_EmitE7Data__decode_from__g8f43",
@@ -21994,7 +21994,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "impl_trait_EmitE7NoIdx__decode_from__g8f43",
@@ -22002,7 +22002,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "impl_trait_EmitE6Data__decode_from__g8f43",
@@ -22010,7 +22010,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "impl_trait_EmitE8Data__decode_from__g8f43",
@@ -22018,7 +22018,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "impl_trait_EmitE16Data__decode_from__g8f43",
@@ -22026,7 +22026,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "decode_from_prechecked_head__g1884",
@@ -22034,7 +22034,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "decode_from_prechecked_head__g05de",
@@ -22042,7 +22042,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "decode_from_prechecked_head__gecdf",
@@ -22050,7 +22050,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "decode_from_prechecked_head__gddba",
@@ -22058,7 +22058,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "decode_from_prechecked_head__g547a",
@@ -22066,7 +22066,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "decode_runtime_args__g216e",
@@ -22074,7 +22074,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "decode_runtime_args__gb019",
@@ -22082,7 +22082,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "decode_runtime_args__g56f2",
@@ -22090,7 +22090,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "decode_runtime_args__g9363",
@@ -22098,7 +22098,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "decode_runtime_args__gc028",
@@ -22106,7 +22106,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "downcast_truncate",
@@ -22114,7 +22114,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "dynamic_payload_size",
@@ -22122,7 +22122,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "emit__g67a1",
@@ -22130,7 +22130,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "impl_trait_E7NoIdx__emit__gcd5c",
@@ -22138,7 +22138,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "impl_trait_E6Data__emit__gcd5c",
@@ -22146,7 +22146,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "emit__g0ea5",
@@ -22154,7 +22154,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "impl_trait_E16Data__emit__gcd5c",
@@ -22162,7 +22162,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "emit__g9137",
@@ -22170,7 +22170,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "emit__ge983",
@@ -22178,7 +22178,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "emit__g63a9",
@@ -22186,7 +22186,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "impl_trait_E7Data__emit__gcd5c",
@@ -22194,7 +22194,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "impl_trait_E8Data__emit__gcd5c",
@@ -22202,7 +22202,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode__gc98e",
@@ -22210,7 +22210,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode__g2401",
@@ -22218,7 +22218,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode__g6000",
@@ -22226,7 +22226,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode__gf13e",
@@ -22234,7 +22234,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode__g6587",
@@ -22242,7 +22242,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode_abi_payload__g5e20",
@@ -22250,7 +22250,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode_abi_payload__g5f0f",
@@ -22258,7 +22258,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode_abi_payload__gbe0b",
@@ -22266,7 +22266,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode_abi_payload__gdcca",
@@ -22274,7 +22274,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode_alloc__gac80",
@@ -22282,7 +22282,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode_alloc__g3705",
@@ -22290,7 +22290,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode_alloc__gf641",
@@ -22298,7 +22298,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode_alloc__ga982",
@@ -22306,7 +22306,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode_alloc__g7821",
@@ -22314,7 +22314,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode_field",
@@ -22322,7 +22322,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode_return_alloc",
@@ -22330,7 +22330,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode_single_root_alloc",
@@ -22338,7 +22338,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "from_raw_parts",
@@ -22346,7 +22346,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "impl_trait_u64__from_word",
@@ -22354,7 +22354,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "impl_trait_i256__from_word",
@@ -22362,7 +22362,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "index_out_of_bounds",
@@ -22370,7 +22370,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "input",
@@ -22378,7 +22378,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "len__g8f43",
@@ -22386,7 +22386,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "impl_AbiFrame__len",
@@ -22394,7 +22394,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "len__g79ff",
@@ -22402,7 +22402,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "log1",
@@ -22410,7 +22410,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "log2",
@@ -22418,7 +22418,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "impl_CallData__new",
@@ -22426,7 +22426,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "impl_MemBuffer__new",
@@ -22434,7 +22434,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "new_uninit",
@@ -22442,7 +22442,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "payload_size__g03ae",
@@ -22450,7 +22450,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "payload_size__gdac3",
@@ -22458,7 +22458,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "payload_size__ge758",
@@ -22466,7 +22466,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "payload_size__gc9ac",
@@ -22474,7 +22474,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "payload_size__ge513",
@@ -22482,7 +22482,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "ptr__g03ed",
@@ -22490,7 +22490,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "ptr__g79ff",
@@ -22498,7 +22498,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "impl_MemBuffer__ptr",
@@ -22506,7 +22506,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "ptr__g1d2b",
@@ -22514,7 +22514,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "ptr_offset",
@@ -22522,7 +22522,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "return_bytes",
@@ -22530,7 +22530,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "return_data",
@@ -22538,7 +22538,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "return_value",
@@ -22546,7 +22546,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "sign_extend",
@@ -22554,7 +22554,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "size",
@@ -22562,7 +22562,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "slice",
@@ -22570,7 +22570,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "lib__abi__store_word",
@@ -22578,7 +22578,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "impl_AbiFrame__store_word",
@@ -22586,7 +22586,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "tail",
@@ -22594,7 +22594,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "to_word",
@@ -22602,7 +22602,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "validate_runtime_head",
@@ -22610,7 +22610,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "word_to_usize",
@@ -22618,7 +22618,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "zero",
@@ -22626,7 +22626,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "zero_bytes",
@@ -22634,7 +22634,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 }
               ],
               "decls": null,
@@ -26152,7 +26152,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode__g2401",
@@ -26160,7 +26160,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode__g6000",
@@ -26168,7 +26168,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode__gf13e",
@@ -26176,7 +26176,7 @@
                   "will_return": false,
                   "reads": false,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode__g6587",
@@ -26184,7 +26184,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode_abi_payload__g5e20",
@@ -26264,7 +26264,7 @@
                   "will_return": false,
                   "reads": false,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode_return_alloc",
@@ -26520,7 +26520,7 @@
                   "will_return": true,
                   "reads": false,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "impl_AbiFrame__store_word",
@@ -26528,7 +26528,7 @@
                   "will_return": false,
                   "reads": false,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "tail",
@@ -26576,7 +26576,7 @@
                   "will_return": true,
                   "reads": false,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 }
               ],
               "decls": null,
@@ -29559,7 +29559,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode__g2401",
@@ -29567,7 +29567,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode__g6000",
@@ -29575,7 +29575,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode__gf13e",
@@ -29583,7 +29583,7 @@
                   "will_return": false,
                   "reads": false,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode__g6587",
@@ -29591,7 +29591,7 @@
                   "will_return": false,
                   "reads": true,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode_abi_payload__g5e20",
@@ -29671,7 +29671,7 @@
                   "will_return": false,
                   "reads": false,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "encode_return_alloc",
@@ -29927,7 +29927,7 @@
                   "will_return": true,
                   "reads": false,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "impl_AbiFrame__store_word",
@@ -29935,7 +29935,7 @@
                   "will_return": false,
                   "reads": false,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 },
                 {
                   "func": "tail",
@@ -29983,7 +29983,7 @@
                   "will_return": true,
                   "reads": false,
                   "writes": true,
-                  "mutates": false
+                  "mutates": true
                 }
               ],
               "decls": null,
