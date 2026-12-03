@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.MemLegSound
+import Fe.Sonatina.Stage3.Steps.MemLegTunnel
 import Fe.Sonatina.Stage3.Steps.Pre
 import Fe.Sonatina.Stage3.Steps.S13
 import Fe.Sonatina.Stage3.Steps.Tunnel
@@ -87,7 +88,8 @@ def checkLegalizeEdgeSplit (h : H.Object) (c : Pre.Changed) : Bool := S13.checkU
     `mem_cleanup`) is accepted if each function it lists, as it was after `legalize_edge_split`, is the
     function of its name in the object after the last of those steps (the first argument) or that
     function is its legalization (`MemLeg.checkFunc`, tier 2b). -/
-def checkMemLegalize (h : H.Object) (c : Pre.Changed) : Bool := MemLeg.checkUpdate h c.init c.runtime
+def checkMemLegalize (h : H.Object) (c : Pre.Changed) : Bool :=
+  MemLegTunnel.checkUpdate h c.init c.runtime
 
 /-- The `mem_cfg_cleanup` steps are accepted if each function they list, as it was before its first
     such step, is the function of its name in the object after them (the first argument) or that

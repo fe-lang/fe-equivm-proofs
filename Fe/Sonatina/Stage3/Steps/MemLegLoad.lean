@@ -1,4 +1,4 @@
-import Fe.Sonatina.Stage3.Steps.MemLegStore
+import Fe.Sonatina.Stage3.Steps.MemLegFill
 
 /-!
 # Aggregate `mload` and the views of it (`s3/memleg2b`)
@@ -60,7 +60,7 @@ theorem view_root_dom (G : Spec c.structs f f' m geps lds) {b k : Nat} {blk : HB
   have hda₀ : DomAt f.skel f.dom blk₁.id kx a :=
     ops_domAt G.hP hb₁ hreach₁ hkx (.var a) (by simp [HInst.args, HInst.skel, Inst.args]) a rfl
   obtain ⟨d, hlkd⟩ := projView_lookup hproj
-  obtain ⟨ba, ka, hSa⟩ := aggDefs_stmtAt G.hP hlkd
+  obtain ⟨ba, ka, hSa⟩ := aggDefs_stmtAt G.hP hlkd (projView_not_phi hproj hlkd)
   have hda : DomAt f.skel f.dom b k a := domAt_trans G.hP hinv.reach hb hSx hSa hda₀ hdom
   obtain ⟨T, addr, -, -, hlr, hdr, -⟩ := view_facts G rfl hb hinv sizeFuel a rt fl cnt hproj hda
   exact ⟨rt, T, addr, pairs, idx, hlr, hdr, hsn, hmem⟩
@@ -165,20 +165,28 @@ theorem loadWin_base {C : CallRel (HLang c I)} {T : Ty} {base : Operand} {ls : L
   rw [hlist] at h
   exact exec_gep_base h
 
-/-- The aggregate `mload` of the tier: the output loads each demanded leaf. -/
-theorem load_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c I)} {b k : Nat}
+/-- The loads of an aggregate `mload` of the tier: the output loads each demanded leaf, in a run
+    that does not halt (the input's step is `ub` otherwise). -/
+theorem load_prefix (G : Spec c.structs f f' m geps lds) {C' : CallRel (HLang c I)} {b k : Nat}
     {blk : HBlock} {r : Nat} {T : Ty} {addr : Operand} {ls : List Leaf}
     {pairs : List (Nat × Nat)} {gs ids : List Nat} {body' body'' : List HStmt}
     (hb : f.block? b = some blk)
     (hs : blk.body[k]? = some ⟨[(r, T)], .base (.mload addr T)⟩) (hvT : Ty.value T = false)
     (hlk : (aggDefs f).lookup r = some (.load T addr)) (hvd : valueOp f.decls addr = true)
-    (hso : m.slotOf.lookup r = none) (hlay : aggLayout c.structs T = some ls)
+    (hlay : aggLayout c.structs T = some ls)
     (hsn : m.snaps.lookup r = some pairs) (hok : snapsOk ls.length 0 pairs = true)
     (hw : loadWin T (renOp m.rn addr) ls pairs body' = some (gs, ids, body''))
     (hgs : ∀ g ∈ gs, g ∈ geps) {w : InjW} {e' e : HEnv} {st' st : H.State}
     (hinv : Inv c f m w b k e' e st' st) {o' : BOut H.Val H.State H.Outcome}
     (h : ExecBodyO (HLang c I) C' e' body' st' o') :
-    StepOut C' C f m b k ⟨[(r, T)], .base (.mload addr T)⟩ w e st body'' o' := by
+    (∃ x, HStep c I e st ⟨[(r, T)], .base (.mload addr T)⟩ (.halt x) ∧
+        ((HLang c I).Excuse x ∨ o' = .halt x)) ∨
+      ∃ (vs : List H.Val) (ea : HEnv), (H.Val.agg vs).fitsIn c.structs T = true ∧
+        HStep c I e st ⟨[(r, T)], .base (.mload addr T)⟩ (.ok [.agg vs] st) ∧
+        H.bindVals c.structs e [(r, T)] [.agg vs] = some (e.insert r (.agg vs)) ∧
+        (∀ y, y ∉ gs ++ ids → ea[y]? = e'[y]?) ∧
+        (∀ p ∈ pairs, ∃ u uv : H.Val, ea[p.2]? = some u ∧ (H.Val.agg vs).leaves[p.1]? = some uv ∧
+          ValRel w.inj u uv) ∧ ExecBodyO (HLang c I) C' ea body'' st' o' := by
   obtain ⟨-, hh, hleaves, hne, hsize, hlk'⟩ := aggLayout_spec hlay
   have hbi := Cfg.HFunc.blockIn (List.mem_of_find?_eq_some hb)
   have hkd : ∀ y ∈ addr.ids, y ∈ f.ids :=
@@ -200,12 +208,12 @@ theorem load_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c 
   have haD : r ∈ (aggDefs f).map (·.1) :=
     List.mem_map_of_mem (f := (·.1)) (Steps.mem_of_lookup hlk)
   rcases hrx : st.range x (32 * ls.length) with _ | r₀
-  · exact .inr (.inr (.inl ⟨.ub, .ub (hm1 hrx), .inl (by exact Or.inl rfl)⟩))
+  · exact .inl ⟨.ub, .ub (hm1 hrx), .inl (by exact Or.inl rfl)⟩
   obtain ⟨b₀, o₁, rfl⟩ := range_is_ptr hn0 hrx
   obtain ⟨blk₀, hbl₀, hle₀, rfl⟩ := range_ptr_inv hn0 hrx
   have hnw : o₁ + 32 * ls.length < 2 ^ 256 := H.State.range_no_wrap hn0 hrx
   rcases hlt : st.loadTy c.structs b₀ sizeFuel o₁ T with _ | ⟨v, n'⟩
-  · exact .inr (.inr (.inl ⟨.ub, .ub (hm2 b₀ o₁ hrx hlt), .inl (by exact Or.inl rfl)⟩))
+  · exact .inl ⟨.ub, .ub (hm2 b₀ o₁ hrx hlt), .inl (by exact Or.inl rfl)⟩
   have hfit : v.fitsIn c.structs T = true :=
     H.State.loadTy_fitsIn c.structs st b₀ sizeFuel T o₁ v n' hlt
   obtain ⟨vs, rfl⟩ := fitsIn_isAgg hleaves hvT hfit
@@ -302,6 +310,228 @@ theorem load_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c 
       rw [hu_eq] at hep
       exact ⟨u, uv, hep, huv, hrel⟩
   obtain ⟨ea, hea, hsnap, hrest⟩ := hrun
+  exact .inr ⟨vs, ea, hfit, hst, hbd, hea, hsnap, hrest⟩
+
+
+/-- The aggregate `mload` of the tier whose aggregate has a slot: the output loads each demanded
+    leaf, then stores the loads into the slot. -/
+theorem load_slot_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c I)}
+    {b k : Nat} {blk : HBlock} {r : Nat} {T : Ty} {addr : Operand} {ls : List Leaf}
+    {pairs : List (Nat × Nat)} {gs ids gs₂ lds₂ : List Nat} {srcs : List LeafSrc} {sl : Nat}
+    {body' body'' body₃ : List HStmt} (hb : f.block? b = some blk)
+    (hs : blk.body[k]? = some ⟨[(r, T)], .base (.mload addr T)⟩) (hvT : Ty.value T = false)
+    (hlk : (aggDefs f).lookup r = some (.load T addr)) (hvd : valueOp f.decls addr = true)
+    (hso : m.slotOf.lookup r = some sl) (hsl : m.slots.lookup sl = some T)
+    (hlay : aggLayout c.structs T = some ls)
+    (hsn : m.snaps.lookup r = some pairs) (hok : snapsOk ls.length 0 pairs = true)
+    (hw : loadWin T (renOp m.rn addr) ls pairs body' = some (gs, ids, body''))
+    (hsrcs : snapSrcs (some pairs) 0 ls.length = .ok srcs)
+    (hw₂ : copyWin T (.var sl) (m.rn) ls srcs body'' = some (gs₂, lds₂, body₃))
+    (hgs : ∀ g ∈ gs, g ∈ geps) (hgs₂ : ∀ g ∈ gs₂, g ∈ geps) (hls₂ : ∀ x ∈ lds₂, x ∈ lds)
+    {w : InjW} {e' e : HEnv} {st' st : H.State} (hinv : Inv c f m w b k e' e st' st)
+    {o' : BOut H.Val H.State H.Outcome} (h : ExecBodyO (HLang c I) C' e' body' st' o') :
+    StepOut C' C f m b k ⟨[(r, T)], .base (.mload addr T)⟩ w e st body₃ o' := by
+  obtain ⟨-, hh, hleaves, hne, hsize, hlk'⟩ := aggLayout_spec hlay
+  rcases load_prefix G hb hs hvT hlk hvd hlay hsn hok hw hgs hinv h with hub |
+    ⟨vs, ea, hfit, hst, hbd, hea, hsnap, hrest⟩
+  · exact .inr (.inr (.inl hub))
+  have hids : ids = pairs.map (·.2) := loadWin_ids pairs body' gs ids body'' hw
+  have hidsnap : ∀ y ∈ ids, y ∈ m.snapIds := by
+    intro y hy
+    rw [hids] at hy
+    obtain ⟨⟨i, y'⟩, hp, rfl⟩ := List.mem_map.mp hy
+    exact LegMap.snap_mem' hsn hp
+  have haD : r ∈ (aggDefs f).map (·.1) :=
+    List.mem_map_of_mem (f := (·.1)) (Steps.mem_of_lookup hlk)
+  have hnotdom : ¬ DomAt f.skel f.dom b k r := fun hd => domAt_not_dst G.hP hb hs hd (by simp)
+  have hgnot : ∀ y ∈ (gs ++ ids) ++ (gs₂ ++ lds₂), y ∉ f.ids := fun y hy => by
+    rcases List.mem_append.mp hy with hy | hy
+    · rcases List.mem_append.mp hy with hy | hy
+      · exact G.gep_notK (hgs y hy)
+      · exact G.snapK y (hidsnap y hy)
+    · rcases List.mem_append.mp hy with hy | hy
+      · exact G.gep_notK (hgs₂ y hy)
+      · exact G.ld_notK (hls₂ y hy)
+  have hsl₁ : ∀ p ∈ m.slots, ea[p.1]? = e'[p.1]? := fun p hp =>
+    hea _ (fun hx' => by
+      have hpm : p.1 ∈ m.slots.map (·.1) := List.mem_map_of_mem (f := (·.1)) hp
+      rcases List.mem_append.mp hx' with hx' | hx'
+      · exact G.gep_ne_slot (hgs _ hx') hpm rfl
+      · exact G.snap_disj (List.mem_append_left _ (List.mem_append_left _
+          (List.mem_append_left _ hpm))) (hidsnap _ hx') rfl)
+  have hslotsea : SlotsOk c.structs m w st' ea :=
+    slots_frame hinv.slots hsl₁ fun _ _ h₂ => ⟨_, h₂, rfl, rfl⟩
+  -- the sources of the slot's window: the loads
+  obtain ⟨ps, hps, hslen, hi⟩ := snapSrcs_inv hsrcs
+  have hpsp : ps = pairs := by simpa using hps.symm
+  subst hpsp
+  have hsnapl : ∀ s ∈ srcs, ∃ l, s = .snap l ∧ l ∈ m.snapIds := by
+    intro s hs'
+    obtain ⟨i, hi'⟩ := List.mem_iff_getElem?.mp hs'
+    obtain ⟨l, rfl, hlk₀⟩ := hi i s hi'
+    exact ⟨l, rfl, LegMap.snap_mem hsn hlk₀⟩
+  have hlenv : (H.Val.agg vs).leaves.length = ls.length := fitsIn_leaves_length hfit hleaves
+  have hrelS : ∀ us, List.Forall₂ (SrcAt (m.rn) ea st') srcs us →
+      ValsRel w.inj us (H.Val.agg vs).leaves := by
+    intro us hus
+    refine valsRel_of_get (by rw [← hus.length_eq, hslen, hlenv]) fun i u v' hu hv => ?_
+    have hiu : i < us.length := (List.getElem?_eq_some_iff.mp hu).1
+    have hic : i < ls.length := by rw [← hslen, hus.length_eq]; exact hiu
+    obtain ⟨s, hs'⟩ : ∃ s, srcs[i]? = some s :=
+      ⟨srcs[i]'(by omega), List.getElem?_eq_getElem (by omega)⟩
+    obtain ⟨l, rfl, hlk₀⟩ := hi i s hs'
+    have hsa := forall₂_getElem? hus hs' hu
+    cases hsa with
+    | snap hel =>
+      obtain ⟨u₁, uv, hu₁, huv, hr⟩ := hsnap (0 + i, l) (S11a.lookup_mem hlk₀)
+      rw [hel] at hu₁
+      have hu₂ : u = u₁ := Option.some.inj hu₁
+      simp only [Nat.zero_add] at huv
+      rw [hv] at huv
+      have hv₂ : v' = uv := Option.some.inj huv
+      rw [hu₂, hv₂]
+      exact hr
+  obtain ⟨b₀, us, ea₂, hep, hrel, hea₂, hrest₂, hstw, hslots₂, hbne, hother, hcells⟩ :=
+    fill_slot (c := c) (I := I) G (C' := C') (v := .agg vs) hsl hlay hw₂ hgs₂ hls₂ hslotsea
+      hinv.stw
+      (fun b₀' _ => SrcsPre.of_forall (fun s hs' => by
+        obtain ⟨l, rfl, -⟩ := hsnapl s hs'
+        exact ⟨trivial, trivial, trivial⟩) 0)
+      (fun x hx s hs' => by
+        obtain ⟨l, rfl, hl⟩ := hsnapl s hs'
+        intro hm
+        have : x = l := by simpa [LeafSrc.ids] using hm
+        exact G.snap_ne_new hx hl this)
+      hfit hrelS hrest
+  have hea' : ∀ y, y ∉ (gs ++ ids) ++ (gs₂ ++ lds₂) → ea₂[y]? = e'[y]? := fun y hy => by
+    rw [hea₂ y (fun hm => hy (List.mem_append_right _ hm)),
+      hea y (fun hm => hy (List.mem_append_left _ hm))]
+  have hsl₂ : ∀ p ∈ m.slots, ea₂[p.1]? = e'[p.1]? := fun p hp =>
+    hea' _ (fun hx' => by
+      have hpm : p.1 ∈ m.slots.map (·.1) := List.mem_map_of_mem (f := (·.1)) hp
+      rcases List.mem_append.mp hx' with hx' | hx'
+      · rcases List.mem_append.mp hx' with hx' | hx'
+        · exact G.gep_ne_slot (hgs _ hx') hpm rfl
+        · exact G.snap_disj (List.mem_append_left _ (List.mem_append_left _
+            (List.mem_append_left _ hpm))) (hidsnap _ hx') rfl
+      · exact G.new_ne_slot (Spec.new_of hgs₂ hls₂ hx') hpm rfl)
+  have hbs : f.skel.block? b = some blk.skel := by rw [skel_block?, hb]; rfl
+  have hss : blk.skel.body[k]? = some ⟨[(r, T)], (HInst.base (.mload addr T)).skel⟩ := by
+    simp [H.HBlock.skel, hs]
+  refine .inl ⟨[.agg vs], e.insert r (.agg vs), ea₂, w, writeLeaves st' b₀ 0 us, st,
+    InjW.le_refl w, hst, hbd, ?_, hrest₂⟩
+  refine inv_next G hb hs hinv (InjW.le_refl w) hstw ?_ (noAgg_frame hgnot hea' hinv.noAgg)
+    (point_succ G.hP hb hs hinv.pt hbd) hslots₂ ?_ hsl₂ ?_ ids ?_ ?_ ?_ ?_ ?_ ?_ ?_
+  · refine envM_insert_in (envM_frame (X := (gs ++ ids) ++ (gs₂ ++ lds₂)) (fun y hy k hk => ?_)
+      hea' hinv.env) ?_
+    · rcases List.mem_append.mp hy with hy | hy
+      · rcases List.mem_append.mp hy with hy | hy
+        · exact G.new_ne_ren (List.mem_append_left _ (hgs y hy)) (mem_keys0.mp hk).1
+        · exact G.rn_keys0_ne_snap hk (hidsnap y hy)
+      · exact G.new_ne_ren (Spec.new_of hgs₂ hls₂ hy) (mem_keys0.mp hk).1
+    · rw [G.rn_agg haD, hea' r (fun hg => hgnot r hg (aggDefs_ids haD))]
+      exact hinv.noAgg r haD
+  · intro y hy
+    have hry : r ≠ y := fun h => hy (by simp [h])
+    rw [insert_get_ne' hry]
+  · intro a₂ d₂ sl₂ b₂' hlk₂ hso₂ hdom₂ hep₂
+    obtain ⟨d₃, -, hsT⟩ := G.slotOf_slots (a₂, sl₂) (Steps.mem_of_lookup hso₂)
+    have hne₂ : sl₂ ≠ sl := by
+      intro hh₂
+      rw [hh₂] at hso₂
+      have haa := lookup_inj G.slotOf_nodup hso₂ hso
+      exact hnotdom (haa ▸ hdom₂)
+    have hsl₃ := hsl₁ (sl₂, d₃.ty) (Steps.mem_of_lookup hsT)
+    simp only at hsl₃
+    exact hbne b₂' (hother (sl₂, d₃.ty) (Steps.mem_of_lookup hsT) hne₂ b₂'
+      (by simp only; rw [hsl₃]; exact hep₂))
+  · intro y hy hnot
+    refine hea' y (fun hm => ?_)
+    rcases List.mem_append.mp hm with hm | hm
+    · rcases List.mem_append.mp hm with hm | hm
+      · exact G.snap_ne_new (List.mem_append_left _ (hgs y hm)) hy rfl
+      · exact hnot hm
+    · exact G.snap_ne_new (Spec.new_of hgs₂ hls₂ hm) hy rfl
+  · intro x₂ l' hl' hl'ids hdom'
+    rcases domAt_succ hbs hss hdom' with hd | hxr
+    · obtain ⟨rt, T₂, ad₂, pairs₂, idx, hlr₂, hdr₂, hsn₂, hmem₂⟩ := view_root_dom G hb hinv hl' hd
+      rw [hids] at hl'ids
+      obtain ⟨⟨i, y'⟩, hp, rfl⟩ := List.mem_map.mp hl'ids
+      have hrt : rt = r := G.snaps_disj hsn₂ hsn hmem₂ hp
+      rw [hrt] at hdr₂
+      exact hnotdom hdr₂
+    · have hx₂ : x₂ = r := by simpa using hxr
+      rw [hx₂] at hl'
+      have := G.views_not_agg hl'
+      rw [hlk] at this
+      cases this
+  · intro r₂ pairs₂ hsn₂ hd₂ p hp hpids
+    obtain ⟨i₂, l₂⟩ := p
+    rw [hids] at hpids
+    obtain ⟨⟨i, y'⟩, hpp, hy'⟩ := List.mem_map.mp hpids
+    have hy'' : y' = l₂ := hy'
+    have hrt : r₂ = r := G.snaps_disj hsn₂ hsn hp (hy'' ▸ hpp)
+    rw [hrt] at hd₂
+    exact hnotdom hd₂
+  · intro a₂ d₂ hlk₂ hdom₂ ha₂
+    have haa : a₂ = r := by simpa using ha₂
+    rw [haa, hlk] at hlk₂
+    cases hlk₂
+    rw [haa]
+    exact ⟨vs, b, k, by simp, hfit, stmtAt_of_hblock hb hs (by simp)⟩
+  · intro a₂ d₂ sl₂ hlk₂ hso₂ hdom₂ ha₂
+    have haa : a₂ = r := by simpa using ha₂
+    rw [haa, hso] at hso₂
+    have hsl₃ : sl = sl₂ := Option.some.inj hso₂
+    rw [haa, ← hsl₃]
+    refine ⟨b₀, us, .agg vs, ?_, by rw [insert_get]; simp, hrel, hcells⟩
+    rw [hea₂ sl (fun hm => G.new_ne_slot (Spec.new_of hgs₂ hls₂ hm)
+      (List.mem_map_of_mem (f := (·.1)) (Steps.mem_of_lookup hsl)) rfl)]
+    exact hep
+  · intro x₂ l' hl' hdom₂ hx₂
+    have hxr : x₂ = r := by simpa using hx₂
+    rw [hxr] at hl'
+    have := G.views_not_agg hl'
+    rw [hlk] at this
+    cases this
+  · intro r₂ T₂ ad₂ pairs₂ hlk₂ hsn₂ hdom₂ hr₂
+    have hrr : r₂ = r := by simpa using hr₂
+    rw [hrr] at hsn₂ ⊢
+    rw [hsn] at hsn₂
+    cases hsn₂
+    refine ⟨.agg vs, by rw [insert_get]; simp, fun idx l hmem => ?_⟩
+    obtain ⟨u, uv, hu, huv, hrel'⟩ := hsnap (idx, l) hmem
+    refine ⟨u, uv, ?_, huv, hrel'⟩
+    rw [hea₂ l (fun hm => G.snap_ne_new (Spec.new_of hgs₂ hls₂ hm) (LegMap.snap_mem' hsn hmem) rfl)]
+    exact hu
+
+/-- The aggregate `mload` of the tier: the output loads each demanded leaf. -/
+theorem load_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c I)} {b k : Nat}
+    {blk : HBlock} {r : Nat} {T : Ty} {addr : Operand} {ls : List Leaf}
+    {pairs : List (Nat × Nat)} {gs ids : List Nat} {body' body'' : List HStmt}
+    (hb : f.block? b = some blk)
+    (hs : blk.body[k]? = some ⟨[(r, T)], .base (.mload addr T)⟩) (hvT : Ty.value T = false)
+    (hlk : (aggDefs f).lookup r = some (.load T addr)) (hvd : valueOp f.decls addr = true)
+    (hso : m.slotOf.lookup r = none) (hlay : aggLayout c.structs T = some ls)
+    (hsn : m.snaps.lookup r = some pairs) (hok : snapsOk ls.length 0 pairs = true)
+    (hw : loadWin T (renOp m.rn addr) ls pairs body' = some (gs, ids, body''))
+    (hgs : ∀ g ∈ gs, g ∈ geps) {w : InjW} {e' e : HEnv} {st' st : H.State}
+    (hinv : Inv c f m w b k e' e st' st) {o' : BOut H.Val H.State H.Outcome}
+    (h : ExecBodyO (HLang c I) C' e' body' st' o') :
+    StepOut C' C f m b k ⟨[(r, T)], .base (.mload addr T)⟩ w e st body'' o' := by
+  obtain ⟨-, hh, hleaves, hne, hsize, hlk'⟩ := aggLayout_spec hlay
+  rcases load_prefix G hb hs hvT hlk hvd hlay hsn hok hw hgs hinv h with hub |
+    ⟨vs, ea, hfit, hst, hbd, hea, hsnap, hrest⟩
+  · exact .inr (.inr (.inl hub))
+  have hids : ids = pairs.map (·.2) := loadWin_ids pairs body' gs ids body'' hw
+  have hidsnap : ∀ y ∈ ids, y ∈ m.snapIds := by
+    intro y hy
+    rw [hids] at hy
+    obtain ⟨⟨i, y'⟩, hp, rfl⟩ := List.mem_map.mp hy
+    exact LegMap.snap_mem' hsn hp
+  have haD : r ∈ (aggDefs f).map (·.1) :=
+    List.mem_map_of_mem (f := (·.1)) (Steps.mem_of_lookup hlk)
+  have hnotdom : ¬ DomAt f.skel f.dom b k r := fun hd => domAt_not_dst G.hP hb hs hd (by simp)
   have hgnot : ∀ y ∈ gs ++ ids, y ∉ f.ids := fun y hy => by
     rcases List.mem_append.mp hy with hy | hy
     · exact G.gep_notK (hgs y hy)
@@ -553,6 +783,147 @@ theorem vagg_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c 
     have haa : a₂ = v := by simpa using ha₂
     rw [haa, hsov] at hso₂
     cases hso₂
+  · intro x l' hl' hdom' hx
+    have hxv : x = v := by simpa using hx
+    rw [hxv, G.views_agg hvD] at hl'
+    cases hl'
+  · intro r₂ T₂ ad₂ pairs₂ hlk₂ hsn₂ hdom₂ hr₂
+    have hrr : r₂ = v := by simpa using hr₂
+    rw [hrr, hlkv] at hlk₂
+    cases hlk₂
+
+/-- An aggregate `extract_value` of a loaded aggregate or a view of one, whose result has a slot:
+    the output stores the loads of the leaves of the view into the slot. -/
+theorem vagg_slot_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c I)}
+    {b k : Nat} {blk : HBlock} {v : Nat} {τ : Ty} {a j rt' fl' cnt' sl : Nat} {d : AggDef}
+    {ls : List Leaf} {srcs : List LeafSrc} {gs lds' : List Nat} {body' body'' : List HStmt}
+    (hb : f.block? b = some blk)
+    (hs : blk.body[k]? = some ⟨[(v, τ)], .extractConst (.var a) j⟩) (hτ : Ty.value τ = false)
+    (hlk : (aggDefs f).lookup a = some d) (hfj : (d.ty.fieldTys c.structs).bind (·[j]?) = some τ)
+    (hlkv : (aggDefs f).lookup v = some (.ext τ a j))
+    (hpv : projView c.structs (aggDefs f) sizeFuel v = some (rt', fl', cnt'))
+    (hlayτ : aggLayout c.structs τ = some ls) (hso : m.slotOf.lookup v = some sl)
+    (hsl : m.slots.lookup sl = some τ)
+    (hsrcs : snapSrcs (m.snaps.lookup rt') fl' ls.length = .ok srcs)
+    (hw : copyWin τ (.var sl) (m.rn) ls srcs body' = some (gs, lds', body''))
+    (hgs : ∀ g ∈ gs, g ∈ geps) (hls : ∀ x ∈ lds', x ∈ lds)
+    {w : InjW} {e' e : HEnv} {st' st : H.State} (hinv : Inv c f m w b k e' e st' st)
+    {o' : BOut H.Val H.State H.Outcome} (h : ExecBodyO (HLang c I) C' e' body' st' o') :
+    StepOut C' C f m b k ⟨[(v, τ)], .extractConst (.var a) j⟩ w e st body'' o' := by
+  have hdom : DomAt f.skel f.dom b k a :=
+    ops_domAt G.hP hb hinv.reach hs (.var a) (by simp [HInst.args, HInst.skel, Inst.args]) a rfl
+  obtain ⟨vs, hea, hfit⟩ := virt_agg (hinv.virt a d hlk hdom)
+  obtain ⟨tys, hft, htj⟩ : ∃ tys, d.ty.fieldTys c.structs = some tys ∧ tys[j]? = some τ := by
+    rcases hx : d.ty.fieldTys c.structs with _ | tys
+    · rw [hx] at hfj; simp at hfj
+    · rw [hx] at hfj
+      exact ⟨tys, rfl, by simpa using hfj⟩
+  have hfe : H.Val.fitsEach c.structs vs tys = true := by
+    simpa only [H.Val.fitsIn, hft] using hfit
+  obtain ⟨vj, hvj, hfitj⟩ := fitsEach_get hfe htj
+  obtain ⟨-, -, hleavesτ, -⟩ := aggLayout_spec hlayτ
+  obtain ⟨vsj, rfl⟩ := fitsIn_isAgg hleavesτ hτ hfitj
+  have hst : HStep c I e st ⟨[(v, τ)], .extractConst (.var a) j⟩ (.ok [.agg vsj] st) :=
+    .ok (stepInst_extractConst c I e st hea hvj)
+  have hbd : H.bindVals c.structs e [(v, τ)] [.agg vsj] = some (e.insert v (.agg vsj)) :=
+    bindVals_one hfitj
+  have hvD : v ∈ (aggDefs f).map (·.1) :=
+    List.mem_map_of_mem (f := (·.1)) (Steps.mem_of_lookup hlkv)
+  have hav : v ≠ a := fun hh => domAt_not_dst G.hP hb hs hdom (by simp [hh])
+  have hnotdom : ¬ DomAt f.skel f.dom b k v := fun hd => domAt_not_dst G.hP hb hs hd (by simp)
+  -- the view's leaves are leaves of the load it reads
+  have hpv' : projView c.structs (aggDefs f) (63 + 1) v = some (rt', fl', cnt') := hpv
+  obtain ⟨T₁, ad₁, vr, hlr, hdr, her, hlenx, hleafx⟩ := view_ext_facts G rfl hinv (fuel := 63)
+    (fun s₀' r₀' fl₀' cnt₀' hp hd => view_facts G rfl hb hinv 63 s₀' r₀' fl₀' cnt₀' hp hd)
+    hlkv hpv' hfitj hea hvj hdom
+  have hlenls : (H.Val.agg vsj).leaves.length = ls.length := fitsIn_leaves_length hfitj hleavesτ
+  have hcnt : cnt' = ls.length := hlenx.symm.trans hlenls
+  obtain ⟨ps, hps, hslen, hi⟩ := snapSrcs_inv hsrcs
+  obtain ⟨vr', her', hsnap⟩ := hinv.snap rt' T₁ ad₁ ps hlr hps hdr
+  rw [her] at her'
+  have hvr : vr = vr' := by simpa using her'
+  subst hvr
+  have hsnapl : ∀ s ∈ srcs, ∃ l, s = .snap l ∧ l ∈ m.snapIds := by
+    intro s hs'
+    obtain ⟨i, hi'⟩ := List.mem_iff_getElem?.mp hs'
+    obtain ⟨l, rfl, hlk₀⟩ := hi i s hi'
+    exact ⟨l, rfl, LegMap.snap_mem hps hlk₀⟩
+  have hrelS : ∀ us, List.Forall₂ (SrcAt (m.rn) e' st') srcs us →
+      ValsRel w.inj us (H.Val.agg vsj).leaves := by
+    intro us hus
+    refine valsRel_of_get (by rw [← hus.length_eq, hslen, hlenls]) fun i u v' hu hv => ?_
+    have hiu : i < us.length := (List.getElem?_eq_some_iff.mp hu).1
+    have hic : i < ls.length := by rw [← hslen, hus.length_eq]; exact hiu
+    obtain ⟨s, hs'⟩ : ∃ s, srcs[i]? = some s :=
+      ⟨srcs[i]'(by omega), List.getElem?_eq_getElem (by omega)⟩
+    obtain ⟨l, rfl, hlk₀⟩ := hi i s hs'
+    have hsa := forall₂_getElem? hus hs' hu
+    cases hsa with
+    | snap hel =>
+      obtain ⟨u₁, vl, hu₁, hvl, hr⟩ := hsnap (fl' + i) l (S11a.lookup_mem hlk₀)
+      rw [hel] at hu₁
+      have hu₂ : u = u₁ := Option.some.inj hu₁
+      have := hleafx i (by omega)
+      rw [hv, hvl] at this
+      have hv₂ : v' = vl := Option.some.inj this
+      rw [hu₂, hv₂]
+      exact hr
+  have hslots₀ : SlotsOk c.structs m w st' e' := hinv.slots
+  obtain ⟨b₀, us, ea, hep, hrel, hea', hrest, hstw, hslots₂, hbne, hother, hcells⟩ :=
+    fill_slot (c := c) (I := I) G (C' := C') (v := .agg vsj) hsl hlayτ hw hgs hls hslots₀
+      hinv.stw
+      (fun b₀' _ => SrcsPre.of_forall (fun s hs' => by
+        obtain ⟨l, rfl, -⟩ := hsnapl s hs'
+        exact ⟨trivial, trivial, trivial⟩) 0)
+      (fun x hx s hs' => by
+        obtain ⟨l, rfl, hl⟩ := hsnapl s hs'
+        intro hm
+        have : x = l := by simpa [LeafSrc.ids] using hm
+        exact G.snap_ne_new hx hl this)
+      hfitj hrelS h
+  have hgnot : ∀ y ∈ gs ++ lds', y ∉ f.ids := fun y hy => by
+    rcases List.mem_append.mp hy with hy | hy
+    · exact G.gep_notK (hgs y hy)
+    · exact G.ld_notK (hls y hy)
+  have hsl₂ : ∀ p ∈ m.slots, ea[p.1]? = e'[p.1]? := fun p hp =>
+    hea' _ (fun hx => G.new_ne_slot (Spec.new_of hgs hls hx)
+      (List.mem_map_of_mem (f := (·.1)) hp) rfl)
+  refine .inl ⟨[.agg vsj], e.insert v (.agg vsj), ea, w, writeLeaves st' b₀ 0 us, st,
+    InjW.le_refl w, hst, hbd, ?_, hrest⟩
+  refine inv_next0 G hb hs hinv (InjW.le_refl w) hstw ?_
+    (noAgg_frame hgnot hea' hinv.noAgg) (point_succ G.hP hb hs hinv.pt hbd) hslots₂ ?_ hsl₂ ?_
+    (fun l hl => hea' l (fun hx => G.snap_ne_new (Spec.new_of hgs hls hx) hl rfl)) ?_ ?_ ?_ ?_
+  · refine envM_insert_in (envM_frame (X := gs ++ lds') (fun g hg k hk =>
+      G.new_ne_ren (Spec.new_of hgs hls hg) (mem_keys0.mp hk).1) hea' hinv.env) ?_
+    rw [G.rn_agg hvD, hea' v (fun hg => hgnot v hg (aggDefs_ids hvD))]
+    exact hinv.noAgg v hvD
+  · intro y hy
+    have hvy : v ≠ y := fun hh => hy (by simp [hh])
+    rw [insert_get_ne' hvy]
+  · intro a₂ d₂ sl₂ b₂' hlk₂ hso₂ hdom₂ hep₂
+    obtain ⟨d₃, -, hsT⟩ := G.slotOf_slots (a₂, sl₂) (Steps.mem_of_lookup hso₂)
+    have hne₂ : sl₂ ≠ sl := by
+      intro hh₂
+      rw [hh₂] at hso₂
+      have haa := lookup_inj G.slotOf_nodup hso₂ hso
+      exact hnotdom (haa ▸ hdom₂)
+    exact hbne b₂' (hother (sl₂, d₃.ty) (Steps.mem_of_lookup hsT) hne₂ b₂' hep₂)
+  · intro a₂ d₂ hlk₂ hdom₂ ha₂
+    have haa : a₂ = v := by simpa using ha₂
+    rw [haa, hlkv] at hlk₂
+    cases hlk₂
+    rw [haa]
+    exact ⟨vsj, b, k, vs, by rw [insert_get]; simp, hfitj, stmtAt_of_hblock hb hs (by simp), hdom,
+      by rw [insert_get_ne' hav]; exact hea, hvj⟩
+  · intro a₂ d₂ sl₂ hlk₂ hso₂ hdom₂ ha₂
+    have haa : a₂ = v := by simpa using ha₂
+    rw [haa, hso] at hso₂
+    have hsl₃ : sl = sl₂ := Option.some.inj hso₂
+    rw [haa, ← hsl₃]
+    refine ⟨b₀, us, .agg vsj, ?_, by rw [insert_get]; simp, hrel, hcells⟩
+    rw [hea' sl (fun hm => G.new_ne_slot (Spec.new_of hgs hls hm)
+      (List.mem_map_of_mem (f := (·.1)) (Steps.mem_of_lookup hsl)) rfl)]
+    exact hep
   · intro x l' hl' hdom' hx
     have hxv : x = v := by simpa using hx
     rw [hxv, G.views_agg hvD] at hl'

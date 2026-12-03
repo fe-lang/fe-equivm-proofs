@@ -1,5 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.MemLegRead
 import Fe.Sonatina.Stage3.Steps.MemLeg
+import Fe.Sonatina.Stage3.Steps.MemLegTunnel
 
 /-!
 # Tests of the memory legalization checker (`s3/memleg`)
@@ -543,8 +544,8 @@ func private %f(v0.i256) -> i256 {
         return v0;
 }
 "
--- a `zero.T` field of a type with a runtime leaf
-#guard rejects "a zero.T field has runtime leaves" nestTypes "
+-- a `zero.T` field of a type with a runtime leaf, unused
+#guard accepts nestTypes "
 func private %f(v0.i256) -> i256 {
     block0:
         v2.@out = agg.make @out zero.@in v0;
@@ -591,8 +592,8 @@ func private %f(v0.i256) -> i256 {
         return v0;
 }
 "
--- an aggregate phi
-#guard rejects "an aggregate phi" l3 "
+-- an aggregate phi the output keeps (and no slot)
+#guard rejects "an aggregate phi has no slot" l3 "
 func private %f(v0.i256) -> i256 {
     block0:
         v1.@layout_3 = agg.make @layout_3 v0;
@@ -959,18 +960,22 @@ other aggregate. -/
 #guard rejects "the stores of an agg.make differ" ex6Types ex6Pre
   (replaceOnce ex6Post "v14.*i256 = gep v11 0.i64 1.i64;\n        mstore v14 v8 i256;"
     "v13.*i256 = gep v11 0.i64 0.i64;\n        mstore v13 0.i256 i256;\n        v14.*i256 = gep v11 0.i64 1.i64;\n        mstore v14 v8 i256;")
--- a `zero.T` with a runtime leaf
-#guard rejects "a zero.T field has runtime leaves" ["type @s = {i256};", "type @t = {@s, i256};"] "
+-- a `zero.T` with a runtime leaf: one `memzero` for it, in its slot
+def zeroLeafPre : String := "
 func private %f(v8.i256) -> i256 {
     block0:
         v10.@t = agg.make @t zero.@s v8;
         v5.i256 = extract_value v10 1.i256;
         return v5;
 }
-" "
+"
+
+def zeroLeafPost : String := "
 func private %f(v8.i256) -> i256 {
     block0:
         v11.*@t = alloca @t;
+        v12.*i256 = gep v11 0.i64 0.i64 0.i64;
+        memzero v12 32.i256;
         v14.*i256 = gep v11 0.i64 1.i64;
         mstore v14 v8 i256;
         v15.*i256 = gep v11 0.i64 1.i64;
@@ -978,6 +983,11 @@ func private %f(v8.i256) -> i256 {
         return v16;
 }
 "
+
+#guard accepts ["type @s = {i256};", "type @t = {@s, i256};"] zeroLeafPre zeroLeafPost
+-- the zero field not written
+#guard rejects "terminator differs" ["type @s = {i256};", "type @t = {@s, i256};"] zeroLeafPre
+  (replaceOnce zeroLeafPost "v12.*i256 = gep v11 0.i64 0.i64 0.i64;\n        memzero v12 32.i256;\n" "")
 
 /-! A nested `agg.make` stored through its leaves; an aggregate `mload`, which tier 2b has. -/
 
@@ -1224,7 +1234,7 @@ func private %f(v0.*@pair, v1.*@pair) -> i256 {
 }
 "
 
--- a loaded aggregate given a slot (with a map `infer` does not make: `whyWith` refuses it)
+-- a loaded aggregate given a slot, with only one of its two leaves loaded (a map `infer` does not make)
 def slotLoadPre : String := "
 func private %f(v0.*@pair) -> i256 {
     block0:
@@ -1248,12 +1258,552 @@ func private %f(v0.*@pair) -> i256 {
   let (s, f) := readFn pairTypes slotLoadPre
   whyWith s f (readFn pairTypes slotLoadPost).2
     ⟨[(9, .struct "pair")], [(1, 9)], [], [(1, [(0, 5)])], [(2, 5)]⟩ ==
-    some "a loaded aggregate has a slot"
+    some "the slot of a loaded aggregate is not filled from all its loads"
 -- the same map without the slot is the one `infer` makes
 #guard
   let (s, f) := readFn pairTypes slotLoadPre
   whyWith s f (readFn pairTypes slotLoadPost).2
     ⟨[(9, .struct "pair")], [], [], [(1, [(0, 5)])], [(2, 5)]⟩ == none
+
+/-! ## Tier 3: aggregate phis, `zero.T` with leaves, the slot of a loaded aggregate -/
+
+def phiPre : String := "
+func private %f(v0.i1, v1.i256) -> i256 {
+    block0:
+        br v0 block1 block2;
+
+    block1:
+        v2.@layout_3 = agg.make @layout_3 0.i256;
+        jump block3;
+
+    block2:
+        v3.@layout_3 = agg.make @layout_3 v1;
+        jump block3;
+
+    block3:
+        v4.@layout_3 = phi (v2 block1) (v3 block2);
+        v5.i256 = extract_value v4 0.i256;
+        return v5;
+}
+"
+
+def phiPost : String := "
+func private %f(v0.i1, v1.i256) -> i256 {
+    block0:
+        v10.*@layout_3 = alloca @layout_3;
+        br v0 block1 block2;
+
+    block1:
+        v11.*i256 = gep v10 0.i64 0.i64;
+        mstore v11 0.i256 i256;
+        jump block3;
+
+    block2:
+        v12.*i256 = gep v10 0.i64 0.i64;
+        mstore v12 v1 i256;
+        jump block3;
+
+    block3:
+        v13.*i256 = gep v10 0.i64 0.i64;
+        v14.i256 = mload v13 i256;
+        return v14;
+}
+"
+
+#guard accepts l3 phiPre phiPost
+-- a copy missing in one predecessor
+#guard rejects "the copies of an aggregate phi differ" l3 phiPre
+  (replaceOnce phiPost "v11.*i256 = gep v10 0.i64 0.i64;\n        mstore v11 0.i256 i256;\n" "")
+-- a wrong value copied
+#guard rejects "the copies of an aggregate phi differ" l3 phiPre
+  (replaceOnce phiPost "mstore v12 v1 i256;" "mstore v12 0.i256 i256;")
+-- the copy after the terminator's operands changed: the terminator differs
+#guard rejects "terminator differs" l3 phiPre (replaceOnce phiPost "br v0 block1 block2;" "br v0 block2 block1;")
+-- the phi is kept by the output
+#guard rejects "phis differ" l3 phiPre
+  (replaceOnce phiPost "v13.*i256 = gep v10 0.i64 0.i64;" "v9.@layout_3 = phi (v10 block1);\n        v13.*i256 = gep v10 0.i64 0.i64;")
+-- no copy in either predecessor: the phi's slot is not to be found
+#guard rejects "an aggregate phi has no slot" l3 phiPre
+  (replaceOnce (replaceOnce phiPost
+    "v11.*i256 = gep v10 0.i64 0.i64;\n        mstore v11 0.i256 i256;\n" "")
+    "v12.*i256 = gep v10 0.i64 0.i64;\n        mstore v12 v1 i256;\n" "")
+
+-- an edge into the phi's block that is not a jump: the copy would run on a path that does not enter it
+def critPre : String := "
+func private %f(v0.i1, v1.i256) -> i256 {
+    block0:
+        v9.@layout_3 = agg.make @layout_3 v1;
+        br v0 block1 block3;
+
+    block1:
+        v2.@layout_3 = agg.make @layout_3 0.i256;
+        jump block3;
+
+    block3:
+        v4.@layout_3 = phi (v2 block1) (v9 block0);
+        v5.i256 = extract_value v4 0.i256;
+        return v5;
+}
+"
+
+def critPost : String := "
+func private %f(v0.i1, v1.i256) -> i256 {
+    block0:
+        v10.*@layout_3 = alloca @layout_3;
+        br v0 block1 block3;
+
+    block1:
+        v11.*i256 = gep v10 0.i64 0.i64;
+        mstore v11 0.i256 i256;
+        jump block3;
+
+    block3:
+        v13.*i256 = gep v10 0.i64 0.i64;
+        v14.i256 = mload v13 i256;
+        return v14;
+}
+"
+
+#guard rejects "an edge into an aggregate phi is not a jump" l3 critPre critPost
+
+-- a loop: the back edge writes the phi's slot before the jump to the header
+def phiLoopPre : String := "
+func private %f(v0.i1, v1.i256) -> i256 {
+    block0:
+        v2.@layout_3 = agg.make @layout_3 v1;
+        jump block1;
+
+    block1:
+        v3.@layout_3 = phi (v2 block0) (v6 block2);
+        v4.i256 = extract_value v3 0.i256;
+        br v0 block2 block3;
+
+    block2:
+        v5.i256 = add v4 1.i256;
+        v6.@layout_3 = agg.make @layout_3 v5;
+        jump block1;
+
+    block3:
+        return v4;
+}
+"
+
+def phiLoopPost : String := "
+func private %f(v0.i1, v1.i256) -> i256 {
+    block0:
+        v10.*@layout_3 = alloca @layout_3;
+        v11.*i256 = gep v10 0.i64 0.i64;
+        mstore v11 v1 i256;
+        jump block1;
+
+    block1:
+        v12.*i256 = gep v10 0.i64 0.i64;
+        v13.i256 = mload v12 i256;
+        br v0 block2 block3;
+
+    block2:
+        v5.i256 = add v13 1.i256;
+        v14.*i256 = gep v10 0.i64 0.i64;
+        mstore v14 v5 i256;
+        jump block1;
+
+    block3:
+        return v13;
+}
+"
+
+#guard accepts l3 phiLoopPre phiLoopPost
+-- the back edge's copy stores the old value
+#guard rejects "the copies of an aggregate phi differ" l3 phiLoopPre
+  (replaceOnce phiLoopPost "mstore v14 v5 i256;" "mstore v14 v13 i256;")
+
+-- a phi that takes itself on the back edge: the slot is copied onto itself
+def selfPre : String := "
+func private %f(v0.i1, v1.i256) -> i256 {
+    block0:
+        v2.@layout_3 = agg.make @layout_3 v1;
+        jump block1;
+
+    block1:
+        v3.@layout_3 = phi (v2 block0) (v3 block2);
+        br v0 block2 block3;
+
+    block2:
+        jump block1;
+
+    block3:
+        v4.i256 = extract_value v3 0.i256;
+        return v4;
+}
+"
+
+def selfPost : String := "
+func private %f(v0.i1, v1.i256) -> i256 {
+    block0:
+        v10.*@layout_3 = alloca @layout_3;
+        v11.*i256 = gep v10 0.i64 0.i64;
+        mstore v11 v1 i256;
+        jump block1;
+
+    block1:
+        br v0 block2 block3;
+
+    block2:
+        v12.*i256 = gep v10 0.i64 0.i64;
+        v13.i256 = mload v12 i256;
+        v14.*i256 = gep v10 0.i64 0.i64;
+        mstore v14 v13 i256;
+        jump block1;
+
+    block3:
+        v15.*i256 = gep v10 0.i64 0.i64;
+        v16.i256 = mload v15 i256;
+        return v16;
+}
+"
+
+#guard accepts l3 selfPre selfPost
+
+-- two phis of a block that swap on the back edge: the second copy reads the slot the first wrote
+def swapPre : String := "
+func private %f(v0.i1, v1.i256, v2.i256) -> i256 {
+    block0:
+        v3.@layout_3 = agg.make @layout_3 v1;
+        v4.@layout_3 = agg.make @layout_3 v2;
+        jump block1;
+
+    block1:
+        v5.@layout_3 = phi (v3 block0) (v6 block2);
+        v6.@layout_3 = phi (v4 block0) (v5 block2);
+        br v0 block2 block3;
+
+    block2:
+        jump block1;
+
+    block3:
+        v7.i256 = extract_value v5 0.i256;
+        return v7;
+}
+"
+
+def swapPost : String := "
+func private %f(v0.i1, v1.i256, v2.i256) -> i256 {
+    block0:
+        v10.*@layout_3 = alloca @layout_3;
+        v11.*@layout_3 = alloca @layout_3;
+        v12.*i256 = gep v10 0.i64 0.i64;
+        mstore v12 v1 i256;
+        v13.*i256 = gep v11 0.i64 0.i64;
+        mstore v13 v2 i256;
+        jump block1;
+
+    block1:
+        br v0 block2 block3;
+
+    block2:
+        v14.*i256 = gep v11 0.i64 0.i64;
+        v15.i256 = mload v14 i256;
+        v16.*i256 = gep v10 0.i64 0.i64;
+        mstore v16 v15 i256;
+        v17.*i256 = gep v10 0.i64 0.i64;
+        v18.i256 = mload v17 i256;
+        v19.*i256 = gep v11 0.i64 0.i64;
+        mstore v19 v18 i256;
+        jump block1;
+
+    block3:
+        v20.*i256 = gep v10 0.i64 0.i64;
+        v21.i256 = mload v20 i256;
+        return v21;
+}
+"
+
+#guard rejects "a copy of an aggregate phi reads the slot of an earlier one" l3 swapPre swapPost
+
+-- three phis of a block; on the back edge the first two take the third (the loop's own): the second
+-- copy reads the slot the entry edge's copy wrote, which no earlier copy of this block did
+def parPre : String := "
+func private %f(v0.i1, v1.i256, v2.i256, v3.i256) -> i256 {
+    block0:
+        v4.@layout_3 = agg.make @layout_3 v1;
+        v5.@layout_3 = agg.make @layout_3 v2;
+        v6.@layout_3 = agg.make @layout_3 v3;
+        jump block1;
+
+    block1:
+        v7.@layout_3 = phi (v4 block0) (v9 block2);
+        v8.@layout_3 = phi (v5 block0) (v9 block2);
+        v9.@layout_3 = phi (v6 block0) (v9 block2);
+        br v0 block2 block3;
+
+    block2:
+        jump block1;
+
+    block3:
+        v10.i256 = extract_value v7 0.i256;
+        return v10;
+}
+"
+
+def parPost : String := "
+func private %f(v0.i1, v1.i256, v2.i256, v3.i256) -> i256 {
+    block0:
+        v20.*@layout_3 = alloca @layout_3;
+        v21.*@layout_3 = alloca @layout_3;
+        v22.*@layout_3 = alloca @layout_3;
+        v23.*i256 = gep v20 0.i64 0.i64;
+        mstore v23 v1 i256;
+        v24.*i256 = gep v21 0.i64 0.i64;
+        mstore v24 v2 i256;
+        v25.*i256 = gep v22 0.i64 0.i64;
+        mstore v25 v3 i256;
+        jump block1;
+
+    block1:
+        br v0 block2 block3;
+
+    block2:
+        v26.*i256 = gep v22 0.i64 0.i64;
+        v27.i256 = mload v26 i256;
+        v28.*i256 = gep v20 0.i64 0.i64;
+        mstore v28 v27 i256;
+        v29.*i256 = gep v22 0.i64 0.i64;
+        v30.i256 = mload v29 i256;
+        v31.*i256 = gep v21 0.i64 0.i64;
+        mstore v31 v30 i256;
+        v32.*i256 = gep v22 0.i64 0.i64;
+        v33.i256 = mload v32 i256;
+        v34.*i256 = gep v22 0.i64 0.i64;
+        mstore v34 v33 i256;
+        jump block1;
+
+    block3:
+        v35.*i256 = gep v20 0.i64 0.i64;
+        v36.i256 = mload v35 i256;
+        return v36;
+}
+"
+
+#guard accepts l3 parPre parPost
+
+-- a `zero.T` field with a leaf: one `memzero` for it
+def zeroTypes : List String := ["type @layout_0 = {i256};", "type @layout_1 = {i256, @layout_0};"]
+
+def zeroPre : String := "
+func private %h(v0.i1, v1.i256) -> i256 {
+    block0:
+        br v0 block1 block2;
+
+    block1:
+        v2.@layout_1 = agg.make @layout_1 v1 zero.@layout_0;
+        jump block3;
+
+    block2:
+        v3.@layout_1 = agg.make @layout_1 7.i256 zero.@layout_0;
+        jump block3;
+
+    block3:
+        v4.@layout_1 = phi (v2 block1) (v3 block2);
+        v5.i256 = extract_value v4 0.i256;
+        return v5;
+}
+"
+
+def zeroPost : String := "
+func private %h(v0.i1, v1.i256) -> i256 {
+    block0:
+        v10.*@layout_1 = alloca @layout_1;
+        br v0 block1 block2;
+
+    block1:
+        v11.*i256 = gep v10 0.i64 0.i64;
+        mstore v11 v1 i256;
+        v12.*i256 = gep v10 0.i64 1.i64 0.i64;
+        memzero v12 32.i256;
+        jump block3;
+
+    block2:
+        v13.*i256 = gep v10 0.i64 0.i64;
+        mstore v13 7.i256 i256;
+        v14.*i256 = gep v10 0.i64 1.i64 0.i64;
+        memzero v14 32.i256;
+        jump block3;
+
+    block3:
+        v15.*i256 = gep v10 0.i64 0.i64;
+        v16.i256 = mload v15 i256;
+        return v16;
+}
+"
+
+#guard accepts zeroTypes zeroPre zeroPost
+-- the `memzero` too long
+#guard rejects "the copies of an aggregate phi differ" zeroTypes zeroPre
+  (replaceOnce zeroPost "memzero v12 32.i256;" "memzero v12 64.i256;")
+-- the `memzero` replaced by a store of a non-zero value
+#guard rejects "the copies of an aggregate phi differ" zeroTypes zeroPre
+  (replaceOnce zeroPost "memzero v14 32.i256;" "mstore v14 1.i256 i256;")
+
+-- a loaded aggregate that a phi takes on a back edge has a slot: its loads are stored into it
+def backPre : String := "
+func private %f(v0.*@pair, v1.i1, v2.i256) -> i256 {
+    block0:
+        v3.@pair = agg.make @pair v2 v2;
+        jump block1;
+
+    block1:
+        v4.@pair = phi (v3 block0) (v5 block2);
+        br v1 block2 block3;
+
+    block2:
+        v5.@pair = mload v0 @pair;
+        jump block1;
+
+    block3:
+        v6.i256 = extract_value v4 0.i256;
+        return v6;
+}
+"
+
+def backPost : String := "
+func private %f(v0.*@pair, v1.i1, v2.i256) -> i256 {
+    block0:
+        v10.*@pair = alloca @pair;
+        v11.*@pair = alloca @pair;
+        v12.*i256 = gep v10 0.i64 0.i64;
+        mstore v12 v2 i256;
+        v13.*i256 = gep v10 0.i64 1.i64;
+        mstore v13 v2 i256;
+        jump block1;
+
+    block1:
+        br v1 block2 block3;
+
+    block2:
+        v14.*i256 = gep v0 0.i64 0.i64;
+        v15.i256 = mload v14 i256;
+        v16.*i256 = gep v0 0.i64 1.i64;
+        v17.i256 = mload v16 i256;
+        v18.*i256 = gep v11 0.i64 0.i64;
+        mstore v18 v15 i256;
+        v19.*i256 = gep v11 0.i64 1.i64;
+        mstore v19 v17 i256;
+        v20.*i256 = gep v11 0.i64 0.i64;
+        v21.i256 = mload v20 i256;
+        v22.*i256 = gep v10 0.i64 0.i64;
+        mstore v22 v21 i256;
+        v23.*i256 = gep v11 0.i64 1.i64;
+        v24.i256 = mload v23 i256;
+        v25.*i256 = gep v10 0.i64 1.i64;
+        mstore v25 v24 i256;
+        jump block1;
+
+    block3:
+        v26.*i256 = gep v10 0.i64 0.i64;
+        v27.i256 = mload v26 i256;
+        return v27;
+}
+"
+
+#guard accepts pairTypes backPre backPost
+-- the slot filled from the wrong load
+#guard rejects "the slot of a loaded aggregate is not filled" pairTypes backPre
+  (replaceOnce backPost "mstore v19 v17 i256;" "mstore v19 v15 i256;")
+
+-- an aggregate with a slot that is also stored after its load: the store reads the loads of its
+-- snapshot, as the compiler's does once it has been past the `mload`
+def backSPre : String := "
+func private %f(v0.*@pair, v1.i1, v2.i256, v7.*@pair) -> i256 {
+    block0:
+        v3.@pair = agg.make @pair v2 v2;
+        jump block1;
+
+    block1:
+        v4.@pair = phi (v3 block0) (v5 block2);
+        br v1 block2 block3;
+
+    block2:
+        v5.@pair = mload v0 @pair;
+        mstore v7 v5 @pair;
+        jump block1;
+
+    block3:
+        v6.i256 = extract_value v4 0.i256;
+        return v6;
+}
+"
+
+def backSPost : String := "
+func private %f(v0.*@pair, v1.i1, v2.i256, v7.*@pair) -> i256 {
+    block0:
+        v10.*@pair = alloca @pair;
+        v11.*@pair = alloca @pair;
+        v12.*i256 = gep v10 0.i64 0.i64;
+        mstore v12 v2 i256;
+        v13.*i256 = gep v10 0.i64 1.i64;
+        mstore v13 v2 i256;
+        jump block1;
+
+    block1:
+        br v1 block2 block3;
+
+    block2:
+        v14.*i256 = gep v0 0.i64 0.i64;
+        v15.i256 = mload v14 i256;
+        v16.*i256 = gep v0 0.i64 1.i64;
+        v17.i256 = mload v16 i256;
+        v18.*i256 = gep v11 0.i64 0.i64;
+        mstore v18 v15 i256;
+        v19.*i256 = gep v11 0.i64 1.i64;
+        mstore v19 v17 i256;
+        v30.*i256 = gep v7 0.i64 0.i64;
+        mstore v30 v15 i256;
+        v31.*i256 = gep v7 0.i64 1.i64;
+        mstore v31 v17 i256;
+        v20.*i256 = gep v11 0.i64 0.i64;
+        v21.i256 = mload v20 i256;
+        v22.*i256 = gep v10 0.i64 0.i64;
+        mstore v22 v21 i256;
+        v23.*i256 = gep v11 0.i64 1.i64;
+        v24.i256 = mload v23 i256;
+        v25.*i256 = gep v10 0.i64 1.i64;
+        mstore v25 v24 i256;
+        jump block1;
+
+    block3:
+        v26.*i256 = gep v10 0.i64 0.i64;
+        v27.i256 = mload v26 i256;
+        return v27;
+}
+"
+
+#guard accepts pairTypes backSPre backSPost
+-- the store's second leaf from the first load
+#guard rejects "the stores of an mstore differ" pairTypes backSPre
+  (replaceOnce backSPost "mstore v31 v17 i256;" "mstore v31 v15 i256;")
+
+/-! ## The legalization with the removal of an empty `jump` block (`MemLegTunnel.checkPair`) -/
+
+def pairOk (types : List String) (pre post : String) : Bool :=
+  let (s, f) := readFn types pre
+  MemLegTunnel.checkPair s f (readFn types post).2
+
+-- `backPre` with an empty block between `block1` and `block3`, which the output has not
+def backTPre : String :=
+  (replaceOnce (replaceOnce backPre "br v1 block2 block3;" "br v1 block2 block4;")
+    "    block3:\n        v6.i256" "    block4:\n        jump block3;\n\n    block3:\n        v6.i256")
+
+#guard (why pairTypes backTPre backPost).isSome
+#guard pairOk pairTypes backTPre backPost
+#guard pairOk pairTypes backPre backPost
+-- a legalization that is wrong
+#guard !pairOk pairTypes backTPre (replaceOnce backPost "mstore v19 v17 i256;" "mstore v19 v15 i256;")
+-- the empty block removed, its predecessor sent somewhere else
+#guard !pairOk pairTypes backTPre (replaceOnce backPost "br v1 block2 block3;" "br v1 block2 block2;")
+-- a block that is not empty removed
+#guard !pairOk pairTypes
+  (replaceOnce backPre "br v1 block2 block3;" "br v1 block2 block4;\n\n    block4:\n        v8.i256 = add v2 v2;\n        jump block3;")
+  backPost
 
 /-! ## WETH9 and FeERC20 (the fixtures): every changed function of both is accepted -/
 

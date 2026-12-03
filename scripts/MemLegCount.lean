@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.MemLegRead
+import Fe.Sonatina.Stage3.Steps.MemLegTunnel
 
 /-!
 # `MemLeg.checkFunc` on the corpus
@@ -17,6 +18,11 @@ least one).
 
 open Fe.Sonatina Fe.Sonatina.Stage3.Place.MemLeg
 
+def tunnelPair (structs : List (String × List Ty)) (p : RawPair) : Bool :=
+  match readFunc p.before, readFunc p.after with
+  | .ok f, .ok f' => Fe.Sonatina.Stage3.Place.MemLegTunnel.checkPair structs f f'
+  | _, _ => false
+
 def sidecarsUnder (root : String) : IO (Array System.FilePath) := do
   let fs ← System.FilePath.walkDir root
   return (fs.filter fun p => p.toString.endsWith ".sidecar.json").qsort (·.toString < ·.toString)
@@ -30,6 +36,7 @@ def main (roots : List String) : IO Unit := do
   for root in roots do
     let paths ← sidecarsUnder root
     let mut acc := 0
+    let mut viaTunnel := 0
     let mut rej := 0
     let mut unreadable := 0
     let mut allAcc := 0
@@ -46,6 +53,9 @@ def main (roots : List String) : IO Unit := do
             match whyRaw sec.structs pr with
             | none => acc := acc + 1; sideAcc := sideAcc + 1
             | some why =>
+              if tunnelPair sec.structs pr then
+                viaTunnel := viaTunnel + 1; acc := acc + 1; sideAcc := sideAcc + 1
+              else
               rej := rej + 1; sideRej := sideRej + 1
               IO.println s!"{p}\t{sec.name}\t{pr.name}\t{why}"
               reasons := bump reasons (why.take 100).toString s!"{p} {sec.name} {pr.name}"
@@ -55,7 +65,7 @@ def main (roots : List String) : IO Unit := do
         if sideRej == 0 && sideAcc == 0 then
           noPairs := noPairs + 1
           IO.println s!"no changed function\t{p}"
-    IO.println s!"# {root}: {paths.size} sidecars ({unreadable} unreadable), {acc} functions accepted, {rej} rejected"
+    IO.println s!"# {root}: {paths.size} sidecars ({unreadable} unreadable), {acc} functions accepted ({viaTunnel} through empty-block removal), {rej} rejected"
     IO.println s!"# {root}: sidecars all of whose changed functions are accepted: {allAcc}; with no changed function: {noPairs}"
     for (k, n, x) in reasons do
       IO.println s!"# {root}: {n}\t{k}\t(e.g. {x})"

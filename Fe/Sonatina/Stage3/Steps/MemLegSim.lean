@@ -142,10 +142,45 @@ section sim
 
 variable {c : H.Ctx} {I : ExecutionEnv}
 
-/-- How a run of statements of the output ends, against the input's. -/
-def BodyOut (f : HFunc) (m : LegMap) (b k : Nat) (w : InjW) :
+/-- The slots of the aggregate phis `cp` copies. -/
+def cpSlots (m : LegMap) (cp : List (Nat × Ty × Operand)) : List Nat :=
+  cp.filterMap fun p => m.slotOf.lookup p.1
+
+/-- A copy at the end of a block is done: the slot of its phi holds the leaves of the aggregate
+    `x` it takes, as the input has it at the end of the block (before the phis are bound). -/
+def CopyDone (c : H.Ctx) (w : InjW) (m : LegMap) (e₀' : HEnv) (st' : H.State) (e : HEnv)
+    (cpi : Nat × Ty × Operand) : Prop :=
+  ∃ x sl b' us' v, cpi.2.2 = .var x ∧ m.slotOf.lookup cpi.1 = some sl ∧
+    e₀'[sl]? = some (.ptr b' 0) ∧ e[x]? = some v ∧ v.fitsIn c.structs cpi.2.1 = true ∧
+    ValsRel w.inj us' v.leaves ∧
+    ∀ k (hk : k < us'.length), st'.cellsAt b' (32 * k) 32 = us'[k].cells
+
+/-- The output after the copies `pre` of the copies `cp` at the end of a block, from the state
+    `(e₀', st₀')` where the invariant held: the states are related, the environment differs at ids
+    the invariant does not read only, the slots are as they were, the blocks of the slots no copy
+    wrote are as they were, and each copy done filled its slot with the leaves of what it took. -/
+def PostCp (c : H.Ctx) (f : HFunc) (m : LegMap) (w : InjW) (pre : List (Nat × Ty × Operand))
+    (e₀' : HEnv) (st₀' : H.State) (e' : HEnv) (st' : H.State) (e : HEnv) (st : H.State) :
+    Prop :=
+  StRelW w st' st ∧
+  (∀ x, (x ∈ f.ids ∨ x ∈ m.snapIds ∨ x ∈ m.slots.map (·.1) ∨ x ∈ m.ren.map (·.2)) →
+    e'[x]? = e₀'[x]?) ∧
+  SlotsOk c.structs m w st' e' ∧
+  (∀ sl ∈ m.slots.map (·.1), sl ∉ cpSlots m pre → ∀ b', e₀'[sl]? = some (.ptr b' 0) →
+    st'.blocks[b']? = st₀'.blocks[b']?) ∧
+  ∀ cpi ∈ pre, CopyDone c w m e₀' st' e cpi
+
+theorem PostCp.nil {c : H.Ctx} {f : HFunc} {m : LegMap} {w : InjW} {e' e : HEnv}
+    {st' st : H.State} (hs : StRelW w st' st) (hsl : SlotsOk c.structs m w st' e') :
+    PostCp c f m w [] e' st' e' st' e st :=
+  ⟨hs, fun _ _ => rfl, hsl, fun _ _ _ _ _ => rfl, fun _ h => by simp at h⟩
+
+/-- How a run of statements of the output ends, against the input's: the invariant at the end, then
+    the copies `cp` that follow the statements. -/
+def BodyOut (f : HFunc) (m : LegMap) (cp : List (Nat × Ty × Operand)) (b k : Nat) (w : InjW) :
     BOut H.Val H.State H.Outcome → BOut H.Val H.State H.Outcome → Prop
-  | .cont e₂' st₂', .cont e₂ st₂ => ∃ w₂, InjW.le w w₂ ∧ Inv c f m w₂ b k e₂' e₂ st₂' st₂
+  | .cont e₂' st₂', .cont e₂ st₂ => ∃ w₂ e₁' st₁', InjW.le w w₂ ∧
+      Inv c f m w₂ b k e₁' e₂ st₁' st₂ ∧ PostCp c f m w₂ cp e₁' st₁' e₂' st₂' e₂ st₂
   | .halt x', .halt x => x' = x
   | _, _ => False
 
@@ -164,15 +199,18 @@ def StepOut (C' C : CallRel (HLang c I)) (f : HFunc) (m : LegMap) (b k : Nat) (s
   (∃ g as vs x, hSyn.call? s = some (g, as) ∧ as.mapM (H.evalOp e) = some vs ∧
       C g vs st (.halt x) ∧ ((HLang c I).Excuse x ∨ o' = .halt x))
 
-theorem BodyOut.weaken {f : HFunc} {m : LegMap} {b k : Nat} {w w₁ : InjW} (hle : InjW.le w w₁) :
-    ∀ {o' o : BOut H.Val H.State H.Outcome}, BodyOut (c := c) f m b k w₁ o' o →
-      BodyOut (c := c) f m b k w o' o
-  | .cont _ _, .cont _ _, ⟨w₂, hle₂, hinv⟩ => ⟨w₂, InjW.le_trans hle hle₂, hinv⟩
+theorem BodyOut.weaken {f : HFunc} {m : LegMap} {cp : List (Nat × Ty × Operand)} {b k : Nat}
+    {w w₁ : InjW} (hle : InjW.le w w₁) :
+    ∀ {o' o : BOut H.Val H.State H.Outcome}, BodyOut (c := c) f m cp b k w₁ o' o →
+      BodyOut (c := c) f m cp b k w o' o
+  | .cont _ _, .cont _ _, ⟨w₂, e₁', st₁', hle₂, hinv, hpost⟩ =>
+    ⟨w₂, e₁', st₁', InjW.le_trans hle hle₂, hinv, hpost⟩
   | .halt _, .halt _, h => h
   | .cont _ _, .halt _, h => h.elim
   | .halt _, .cont _ _, h => h.elim
 
-theorem assemble {C' C : CallRel (HLang c I)} {f : HFunc} {m : LegMap} {b k : Nat} {s : HStmt}
+theorem assemble {C' C : CallRel (HLang c I)} {f : HFunc} {m : LegMap}
+    {cp : List (Nat × Ty × Operand)} {b k : Nat} {s : HStmt}
     {rest : List HStmt} {w : InjW} {e : HEnv} {st : H.State} {REST : List HStmt}
     {o' : BOut H.Val H.State H.Outcome}
     (hs : StepOut C' C f m b k s w e st REST o')
@@ -180,10 +218,10 @@ theorem assemble {C' C : CallRel (HLang c I)} {f : HFunc} {m : LegMap} {b k : Na
       ExecBodyO (HLang c I) C' e₁' REST st₁' o' →
       ∃ b₀, ExecBodyO (HLang c I) C e₁ rest st₁ b₀ ∧
         ((∃ x, b₀ = .halt x ∧ (HLang c I).Excuse x) ∨
-          BodyOut (c := c) f m b (k + 1 + rest.length) w₁ o' b₀)) :
+          BodyOut (c := c) f m cp b (k + 1 + rest.length) w₁ o' b₀)) :
     ∃ b₀, ExecBodyO (HLang c I) C e (s :: rest) st b₀ ∧
       ((∃ x, b₀ = .halt x ∧ (HLang c I).Excuse x) ∨
-        BodyOut (c := c) f m b (k + (s :: rest).length) w o' b₀) := by
+        BodyOut (c := c) f m cp b (k + (s :: rest).length) w o' b₀) := by
   have hlen : k + 1 + rest.length = k + (s :: rest).length := by simp; omega
   rcases hs with ⟨vs, e₁, e₁', w₁, st₁', st₁, hle, hst, hbd, hinv, hr⟩ |
       ⟨g, as, vs, rs, e₁, e₁', w₁, st₁', st₁, hle, hcs, ha, hc, hbd, hinv, hr⟩ |

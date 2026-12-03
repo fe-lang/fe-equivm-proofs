@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.MemLegSpec
+import Fe.Sonatina.Cfg.DomPhi
 
 /-!
 # The simulation invariant of the memory legalization (`s3/memleg2a`)
@@ -128,6 +129,7 @@ def AggDef.ops : AggDef → List Operand
   | .make _ args => args.filterMap AggArg.operand?
   | .ext _ src _ => [.var src]
   | .load .. => []
+  | .phi _ => []
 
 /-- An aggregate `a` in scope: bound to an aggregate that fits its type.  An `agg.make`'s is its
     operands' values now (an aggregate operand is another such result, `zero.T` is the zero value),
@@ -142,6 +144,8 @@ def VirtAt (c : H.Ctx) (f : HFunc) (e : HEnv) (a : Nat) : AggDef → Prop
       DomAt f.skel f.dom ba ka src ∧ e[src]? = some (.agg fs) ∧ fs[j]? = some (.agg vs)
   | .load T _ => ∃ vs ba ka, e[a]? = some (.agg vs) ∧
       (H.Val.agg vs).fitsIn c.structs T = true ∧ StmtAt f.skel ba ka a
+  | .phi T => ∃ vs ba, e[a]? = some (.agg vs) ∧ (H.Val.agg vs).fitsIn c.structs T = true ∧
+      PhiAt f.skel ba a
 
 /-- Its slot holds the cells of the leaves of values related to its leaves. -/
 abbrev ContAt (w : InjW) (e' e : HEnv) (st' : H.State) (a sl : Nat) : Prop :=
@@ -253,14 +257,40 @@ theorem find?_of_nodup_mem {α : Type} (g : α → Nat) :
       exact find?_of_nodup_mem g hl hx
 
 theorem aggDefs_stmtAt {f : HFunc} (hP : hPre f = true) {a : Nat} {d : AggDef}
-    (h : (aggDefs f).lookup a = some d) : ∃ ba ka, StmtAt f.skel ba ka a := by
-  obtain ⟨blk, hblk, k, s, hk, hd⟩ := aggDefs_mem (Steps.mem_of_lookup h)
+    (h : (aggDefs f).lookup a = some d) (hnp : ∀ T, d ≠ .phi T) :
+    ∃ ba ka, StmtAt f.skel ba ka a := by
+  obtain ⟨blk, hblk, k, s, hk, hd⟩ := aggDefs_mem (Steps.mem_of_lookup h) hnp
   have hdsts : a ∈ s.dsts.map (·.1) := by
     rcases hd with ⟨T, args, -, rfl⟩ | ⟨τ, src, j, -, rfl, -⟩ | ⟨T, addr, -, rfl, -⟩ <;> simp
   refine ⟨blk.id, k, blk.skel, ⟨s.dsts, s.inst.skel⟩, ?_, ?_, by simpa using hdsts⟩
   · exact find?_of_nodup_mem (fun b : Block => b.id) (hPre_ids hP)
       (x := blk.skel) (List.mem_map_of_mem hblk)
   · simp [H.HBlock.skel, hk]
+
+/-- An aggregate phi of the table is a phi of a block of the function. -/
+theorem aggDefs_phiAt {f : HFunc} (hP : hPre f = true) {a : Nat} {T : Ty}
+    (h : (aggDefs f).lookup a = some (.phi T)) : ∃ ba, PhiAt f.skel ba a := by
+  obtain ⟨blk, hblk, φ, hφ, hd, -, -⟩ := aggDefs_phi (Steps.mem_of_lookup h)
+  refine ⟨blk.id, blk.skel, ?_, ?_⟩
+  · exact find?_of_nodup_mem (fun b : Block => b.id) (hPre_ids hP)
+      (x := blk.skel) (List.mem_map_of_mem hblk)
+  · exact List.mem_map.mpr ⟨φ, by simpa [H.HBlock.skel] using hφ, hd⟩
+
+/-- No aggregate of the table is in scope at the first point of the entry block. -/
+theorem aggDefs_not_domAt_entry {f : HFunc} (hP : hPre f = true) {e : Nat} {eb : HBlock}
+    (hroot : f.dom.idom.find? e = none) (hb : f.block? e = some eb) (hnp : eb.phis = [])
+    {a : Nat} {d : AggDef} (h : (aggDefs f).lookup a = some d) :
+    ¬ DomAt f.skel f.dom e 0 a := by
+  by_cases hd : ∀ T, d ≠ .phi T
+  · obtain ⟨ba, ka, hSa⟩ := aggDefs_stmtAt hP h hd
+    exact no_domAt_entry (uniqueDefs_of hP) hroot hSa
+  · obtain ⟨T, rfl⟩ : ∃ T, d = .phi T := by
+      by_contra hh
+      exact hd fun T hT => hh ⟨T, hT⟩
+    obtain ⟨ba, hPh⟩ := aggDefs_phiAt hP h
+    refine no_domAt_entry_phi (uniqueDefs_of hP) hroot hPh (blke := eb.skel) ?_ ?_
+    · rw [skel_block?, hb]; rfl
+    · simp [H.HBlock.skel, hnp]
 
 /-- What is in scope where an aggregate is defined is in scope wherever the aggregate is. -/
 theorem domAt_trans {f : HFunc} (hP : hPre f = true) {b k ba ka by' ky a y : Nat}
@@ -346,6 +376,9 @@ theorem virt_agg {c : H.Ctx} {f : HFunc} {e : HEnv} {a : Nat} {d : AggDef}
     exact ⟨vs, hea, hfit⟩
   | load T addr =>
     obtain ⟨vs, -, -, hea, hfit, -⟩ := h
+    exact ⟨vs, hea, hfit⟩
+  | phi T =>
+    obtain ⟨vs, -, hea, hfit, -⟩ := h
     exact ⟨vs, hea, hfit⟩
 
 theorem Operand.eq_var_of_mem_ids {o : Operand} {y : Nat} (h : y ∈ o.ids) : o = .var y := by
@@ -486,6 +519,7 @@ theorem inv_next {structs : List (String × List Ty)} {c : H.Ctx} {f f' : HFunc}
     refine ⟨fun haB => Before.irrefl ((domAt_stmt hU (stmtAt_of_hblock hb hs haB)).mp hdom), ?_⟩
     cases d with
     | load T addr => intro o ho; simp [AggDef.ops] at ho
+    | phi T => intro o ho; simp [AggDef.ops] at ho
     | ext T src j =>
       obtain ⟨vs, ba, ka, fs, -, -, hSa, hdsrc, -, -⟩ := hinv.virt a (.ext T src j) hlk hdom
       intro o ho x hx hxB
@@ -533,6 +567,9 @@ theorem inv_next {structs : List (String × List Ty)} {c : H.Ctx} {f f' : HFunc}
       | load T addr =>
         obtain ⟨vs, ba, ka, hea, hfit, hSa⟩ := hv
         exact ⟨vs, ba, ka, by rw [hB a haB]; exact hea, hfit, hSa⟩
+      | phi T =>
+        obtain ⟨vs, ba, hea, hfit, hPa⟩ := hv
+        exact ⟨vs, ba, by rw [hB a haB]; exact hea, hfit, hPa⟩
     · exact hnewv a d hlk hdom hn
   · intro a d sl hlk hso hdom
     rcases domAt_succ hbs hss hdom with hd | hn
