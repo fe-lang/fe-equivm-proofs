@@ -86,11 +86,8 @@ theorem FnUnp.stmtOblSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
   next a x tx hi hd =>
     exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_clz hi hd hst)
       fun _ _ _ _ _ hI hE =>
-        inst_unary (mk := Inst.clz) (Or.inr (Or.inr (Or.inl rfl))) hI hE hA hi hd hst)
-  next a x tx hi hd =>
-    exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_ctz hi hd hst)
-      fun _ _ _ _ _ hI hE =>
-        inst_unary (mk := Inst.ctz) (Or.inr (Or.inr (Or.inr rfl))) hI hE hA hi hd hst)
+        inst_unary (mk := Inst.clz) (Or.inr (Or.inr rfl)) hI hE hA hi hd hst)
+  next => simp at h0
   next op a b' x tx y ty hi hd =>
     exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_ovf hi hd hst)
       fun _ _ _ _ _ hI hE => inst_ovf hI hE hA hnd hi hd hst)

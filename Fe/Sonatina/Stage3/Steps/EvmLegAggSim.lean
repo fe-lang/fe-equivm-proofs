@@ -469,14 +469,17 @@ theorem mkParts_run {c' c : H.Ctx} {I : ExecutionEnv} {D : List (Nat × Ty)} {ρ
         obtain ⟨vt, hvt, hus', hfe, hk'⟩ := mkParts_run as Fs ts e'₀ e'₁ us hE hnd hf hl' hts' ha' hz'
           hw hus
         obtain ⟨hvl, hleg⟩ := legalTy_not_value hzv
-        simp only [H.evalAggArg, hvl, Bool.false_eq_true, ite_false] at hu
+        have hzo : Ty.isObjRef (legalTy zT) = false := (H.evalAggArg_zero_some hu).2.1
+        have hzo' : Ty.isObjRef zT = false := by
+          cases zT <;> first | rfl | simp [legalTy, Ty.isObjRef] at hzo
+        simp only [H.evalAggArg, hvl, hzo, Bool.or_false, Bool.false_eq_true, ite_false] at hu
         rw [hleg, zeroOf_widen sizeFuel zT (hz zT (List.mem_cons_self ..))] at hu
         cases hzz : Val.zeroOf c.structs sizeFuel zT with
         | none => simp [hzz] at hu
         | some z =>
           simp only [hzz, Option.map_some, Option.some.injEq] at hu
           subst hu
-          refine ⟨z :: vt, mapM_cons_of (by simp [H.evalAggArg, hzv, hzz]) hvt, ?_, ?_, hk'⟩
+          refine ⟨z :: vt, mapM_cons_of (by simp [H.evalAggArg, hzv, hzo', hzz]) hvt, ?_, ?_, hk'⟩
           · simp [hus']
           · simp only [H.Val.fitsEach, Bool.and_eq_true]
             exact ⟨Val.zeroOf_fitsIn c.structs sizeFuel zT z hzz, hfe⟩
