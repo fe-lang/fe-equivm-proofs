@@ -429,4 +429,214 @@ theorem rebuildExec_all (O : OutCtx c f' X b B') (C : CallRel (HLang c I)) :
 
 end rebuild
 
+/-! ## Operands that outlive the windows -/
+
+/-- What the windows leave alone: an image of the renaming, or a value in scope at the point. -/
+def Stable (X : Out) (f' : HFunc) (b k : Nat) (o : Operand) : Prop :=
+  ∀ x, o = .var x → (X.imgs.find? x).isSome = true ∨ DomAt f'.skel f'.dom b k x
+
+theorem Won.eval {c : H.Ctx} {f' : HFunc} {X : Out} {b : Nat} {env env₁ : HEnv} {k k₁ : Nat}
+    (h : Won c f' X b [] env k env₁ k₁) {o : Operand} (hs : Stable X f' b k o) :
+    H.evalOp env₁ o = H.evalOp env o := by
+  cases o with
+  | imm bits v => rfl
+  | var x =>
+    rcases hs x rfl with h1 | h1
+    · exact h.frameImg x h1 (by simp)
+    · exact h.frame x h1
+
+theorem Won.stable {c : H.Ctx} {f' : HFunc} {X : Out} {b : Nat} {excl : List Nat} {env env₁ : HEnv}
+    {k k₁ : Nat} (h : Won c f' X b excl env k env₁ k₁) {o : Operand} (hs : Stable X f' b k o) :
+    Stable X f' b k₁ o :=
+  fun x hx => (hs x hx).imp id (h.scope x)
+
+theorem Won.mapM_eval {c : H.Ctx} {f' : HFunc} {X : Out} {b : Nat} {env env₁ : HEnv} {k k₁ : Nat}
+    (h : Won c f' X b [] env k env₁ k₁) {l : List Operand} (hs : ∀ o ∈ l, Stable X f' b k o) :
+    l.mapM (H.evalOp env₁) = l.mapM (H.evalOp env) :=
+  mapM_congr_some fun o ho => h.eval (hs o ho)
+
+/-- The images are those of the keys. -/
+theorem imgs_isSome {keys : List Nat} {g : Nat → Nat} {k : Nat} (hk : k ∈ keys) :
+    ((Steps.NatMap.ofList (keys.map fun k => (g k, ()))).find? (g k)).isSome = true := by
+  rw [Steps.NatMap.find?_ofList]
+  induction keys with
+  | nil => cases hk
+  | cons a l ih =>
+    by_cases h : g a = g k
+    · simp [List.lookup, h]
+    · have hk' : k ∈ l := by
+        rcases List.mem_cons.mp hk with rfl | hk'
+        · exact absurd rfl h
+        · exact hk'
+      have h' : (g k == g a) = false := by simpa using Ne.symm h
+      simp only [List.map_cons, List.lookup, h']
+      exact ih hk'
+
+/-- The leaves of an aggregate operand, from the statement `k`. -/
+theorem leafOps_exec {c : H.Ctx} {I : ExecutionEnv} {f' : HFunc} {X : Out} {b : Nat} {B' : HBlock}
+    (O : OutCtx c f' X b B') (C : CallRel (HLang c I)) (src : Operand) (T : Ty) :
+    ∀ (ls : List MemLeg.Leaf) (k : Nat) (acc : List Operand) (k₁ : Nat) (ops : List Operand)
+      (env : HEnv) (st : H.State) (bo : (HLang c I).BO) (val : H.Val) (ws₀ : List H.Val),
+      ls.foldlM (leafStep X b B'.body src T) (k, acc) = some (k₁, ops) →
+      (∀ l ∈ ls, l.path ≠ []) → H.evalOp env src = some val → Stable X f' b k src →
+      acc.mapM (H.evalOp env) = some ws₀ → (∀ o ∈ acc, Stable X f' b k o) → AggOk c f' b k env →
+      ExecBodyO (HLang c I) C env (B'.body.drop k) st bo →
+      ∃ (env₁ : HEnv) (ws : List H.Val), Won c f' X b [] env k env₁ k₁ ∧
+        ExecBodyO (HLang c I) C env₁ (B'.body.drop k₁) st bo ∧
+        ls.mapM (fun l => valAtPath val l.path) = some ws ∧
+        ops.mapM (H.evalOp env₁) = some (ws₀ ++ ws) ∧ (∀ o ∈ ops, Stable X f' b k₁ o)
+  | [], k, acc, k₁, ops, env, st, bo, val, ws₀, h, hne, hv, hsrc, hacc, hst, hok, hrun => by
+    simp only [List.foldlM, pure, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨env, [], Won.refl hok, hrun, rfl, by simpa using hacc, hst⟩
+  | l :: ls, k, acc, k₁, ops, env, st, bo, val, ws₀, h, hne, hv, hsrc, hacc, hst, hok, hrun => by
+    simp only [List.foldlM_cons] at h
+    obtain ⟨⟨k₂, acc₂⟩, hstep, hrest⟩ := Option.bind_eq_some_iff.mp h
+    simp only [leafStep] at hstep
+    obtain ⟨⟨k₂', o⟩, hleaf, hstep⟩ := Option.bind_eq_some_iff.mp hstep
+    simp only [Option.some.injEq, Prod.mk.injEq] at hstep
+    obtain ⟨rfl, rfl⟩ := hstep
+    obtain ⟨env₁, w, hwon, hrun₁, hev, hva, hdom⟩ := matchLeaf_exec O C l.path k (.op src) T k₂' o
+      env st bo val hleaf hv (fun _ h => by cases h) (fun hp => (hne l (List.mem_cons_self ..) hp).elim)
+      hok hrun
+    have hacc₁ : acc.mapM (H.evalOp env₁) = some ws₀ := by rw [hwon.mapM_eval hst]; exact hacc
+    have hsrc₁ : H.evalOp env₁ src = some val := by rw [hwon.eval hsrc]; exact hv
+    obtain ⟨env₂, ws, hwon₂, hrun₂, hmap, hops, hstab⟩ := leafOps_exec O C src T ls k₂' (acc ++ [o])
+      k₁ ops env₁ st bo val (ws₀ ++ [w]) hrest (fun l' hl' => hne l' (List.mem_cons_of_mem _ hl'))
+      hsrc₁ (hwon.stable hsrc) (by
+        exact mapM_append_some _ _ _ hacc₁ (by simp [hev]))
+      (fun o' ho' => by
+        rcases List.mem_append.mp ho' with h' | h'
+        · exact hwon.stable (hst o' h')
+        · simp only [List.mem_singleton] at h'
+          subst h'
+          exact fun x hx => Or.inr (hdom x hx))
+      hwon.agg hrun₁
+    refine ⟨env₂, w :: ws, hwon.trans hwon₂, hrun₂, ?_, ?_, hstab⟩
+    · simp [hva, hmap]
+    · simpa [List.append_assoc] using hops
+
+/-- The images of the keys are unchanged by a window: the output still reads the input's values. -/
+theorem Won.renv {c : H.Ctx} {f' : HFunc} {X : Out} {b : Nat} {excl : List Nat} {env env₁ e : HEnv}
+    {k k₁ : Nat} {keys : List Nat} {ren : List (Nat × Nat)}
+    (hR : X.imgs = Steps.NatMap.ofList (keys.map fun k => (S11a.renId ren k, ())))
+    (h : Won c f' X b excl env k env₁ k₁) (hre : REnv keys (S11a.renId ren) env e)
+    (hx : ∀ k ∈ keys, S11a.renId ren k ∉ excl) : REnv keys (S11a.renId ren) env₁ e := fun x hxk =>
+  (h.frameImg _ (by rw [hR]; exact imgs_isSome hxk) (hx x hxk)).trans (hre x hxk)
+
+theorem evalOp_renOp {keys : List Nat} {r : Nat → Nat} {env e : HEnv} (hre : REnv keys r env e)
+    {o : Operand} (hk : ∀ x, o = .var x → x ∈ keys) :
+    H.evalOp env (renOp r o) = H.evalOp e o := by
+  cases o with
+  | imm bits v => rfl
+  | var x => exact hre x (hk x rfl)
+
+theorem stable_renOp {X : Out} {f' : HFunc} {b k : Nat} {keys : List Nat} {ren : List (Nat × Nat)}
+    (hR : X.imgs = Steps.NatMap.ofList (keys.map fun k => (S11a.renId ren k, ()))) {o : Operand}
+    (hk : ∀ x, o = .var x → x ∈ keys) : Stable X f' b k (renOp (S11a.renId ren) o) := by
+  intro x hx
+  cases o with
+  | imm bits v => cases hx
+  | var y =>
+    simp only [renOp, Operand.var.injEq] at hx
+    subst hx
+    left
+    rw [hR]
+    exact imgs_isSome (hk y rfl)
+
+/-- The operands of a call or a `return`, expanded: scalars renamed, aggregates as their leaves. -/
+theorem expandOps_exec {c : H.Ctx} {I : ExecutionEnv} {f' : HFunc} {X : Out} {b : Nat} {B' : HBlock}
+    (O : OutCtx c f' X b B') (C : CallRel (HLang c I)) (decls : List (Nat × Ty))
+    (ren : List (Nat × Nat)) (keys : List Nat)
+    (hR : X.imgs = Steps.NatMap.ofList (keys.map fun k => (S11a.renId ren k, ()))) (e : HEnv) :
+    ∀ (os : List Operand) (Ts : List Ty) (k : Nat) (acc : List Operand) (k₁ : Nat)
+      (ops : List Operand) (env : HEnv) (st : H.State) (bo : (HLang c I).BO) (vs ws₀ : List H.Val),
+      expandOps X decls ren b B'.body os Ts (k, acc) = .ok (k₁, ops) →
+      os.mapM (H.evalOp e) = some vs → List.Forall₂ (fun v T => v.fitsIn c.structs T = true) vs Ts →
+      (∀ o ∈ os, ∀ x, o = .var x → x ∈ keys) → REnv keys (S11a.renId ren) env e →
+      acc.mapM (H.evalOp env) = some ws₀ → (∀ o ∈ acc, Stable X f' b k o) → AggOk c f' b k env →
+      ExecBodyO (HLang c I) C env (B'.body.drop k) st bo →
+      ∃ (env₁ : HEnv), Won c f' X b [] env k env₁ k₁ ∧
+        ExecBodyO (HLang c I) C env₁ (B'.body.drop k₁) st bo ∧
+        ops.mapM (H.evalOp env₁) = some (ws₀ ++ H.Val.leavesAll vs) ∧
+        (∀ o ∈ ops, Stable X f' b k₁ o)
+  | [], [], k, acc, k₁, ops, env, st, bo, vs, ws₀, h, hos, hfit, hkeys, hre, hacc, hst, hok, hrun => by
+    simp only [expandOps, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    simp only [List.mapM_nil, pure, Option.some.injEq] at hos
+    subst hos
+    exact ⟨env, Won.refl hok, hrun, by simpa [H.Val.leavesAll] using hacc, hst⟩
+  | [], _ :: _, k, acc, k₁, ops, env, st, bo, vs, ws₀, h, _, _, _, _, _, _, _, _ => by
+    simp [expandOps] at h
+  | _ :: _, [], k, acc, k₁, ops, env, st, bo, vs, ws₀, h, _, _, _, _, _, _, _, _ => by
+    simp [expandOps] at h
+  | o :: os, T :: Ts, k, acc, k₁, ops, env, st, bo, vs, ws₀, h, hos, hfit, hkeys, hre, hacc, hst, hok,
+      hrun => by
+    obtain ⟨v, vs', hov, hos', rfl⟩ := (MemLeg.mapM_cons_some _ o os vs).mp hos
+    cases hfit with
+    | cons hv hfit' =>
+    have hkeys' : ∀ o' ∈ os, ∀ x, o' = .var x → x ∈ keys := fun o' ho' => hkeys o' (List.mem_cons_of_mem _ ho')
+    have hko : ∀ x, o = .var x → x ∈ keys := hkeys o (List.mem_cons_self ..)
+    simp only [expandOps] at h
+    by_cases hop : (!opFits X.structs decls T o) = true
+    · rw [if_pos hop] at h; cases h
+    simp only [hop, ↓reduceIte] at h
+    by_cases hval : Ty.value T = true
+    · rw [if_pos hval] at h
+      have hsc : v.isScalar = true := ConvTests.isScalar_of_fitsIn hval hv
+      have hev : H.evalOp env (renOp (S11a.renId ren) o) = some v := by
+        rw [evalOp_renOp hre hko]; exact hov
+      obtain ⟨env₁, hwon, hrun₁, hops, hstab⟩ := expandOps_exec O C decls ren keys hR e os Ts k
+        (acc ++ [renOp (S11a.renId ren) o]) k₁ ops env st bo vs' (ws₀ ++ [v]) h hos' hfit' hkeys' hre
+        (mapM_append_some _ _ _ hacc (by simp [hev]))
+        (fun o' ho' => by
+          rcases List.mem_append.mp ho' with h' | h'
+          · exact hst o' h'
+          · simp only [List.mem_singleton] at h'
+            subst h'
+            exact stable_renOp hR hko)
+        hok hrun
+      refine ⟨env₁, hwon, hrun₁, ?_, hstab⟩
+      simpa [H.Val.leavesAll, H.Val.leaves_scalar hsc] using hops
+    · simp only [hval, ↓reduceIte] at h
+      have hvf : Ty.value T = false := by simpa using hval
+      cases o with
+      | imm bits n => simp at h
+      | var x =>
+        cases hls : expandTy X.structs T with
+        | none => simp [hls] at h
+        | some ls =>
+          simp only [hls] at h
+          rcases hl : leafOps X b B'.body (.var (S11a.renId ren x)) T ls k with _ | ⟨k', ops'⟩
+          · rw [hl] at h; cases h
+          rw [hl] at h
+          simp only at h
+          have hlf0 : aggLeaves X.structs sizeFuel T = some ls := expandTy_agg hls hvf
+          have hlf : aggLeaves c.structs sizeFuel T = some ls := by rw [← O.structs]; exact hlf0
+          have hsrc : H.evalOp env (.var (S11a.renId ren x)) = some v := by
+            rw [show H.evalOp env (.var (S11a.renId ren x)) = env[S11a.renId ren x]? from rfl,
+              hre x (hko x rfl)]
+            exact hov
+          have hstabsrc : Stable X f' b k (.var (S11a.renId ren x)) :=
+            stable_renOp (o := .var x) hR (fun y hy => by cases hy; exact hko x rfl)
+          obtain ⟨env₁, ws, hwon, hrun₁, hmap, hops', hstab'⟩ := leafOps_exec O C (.var (S11a.renId ren x)) T
+            ls k [] k' ops' env st bo v [] hl
+            (aggLeaves_path_ne hvf hlf0) hsrc hstabsrc rfl (fun _ h => by cases h) hok hrun
+          have hws : ws = v.leaves := by
+            have := leaves_valAtPath c.structs sizeFuel T v ls hv hlf
+            rw [hmap] at this
+            exact Option.some.inj this
+          subst hws
+          have hre₁ := hwon.renv hR hre (fun _ _ => by simp)
+          obtain ⟨env₂, hwon₂, hrun₂, hops₂, hstab₂⟩ := expandOps_exec O C decls ren keys hR e os Ts k'
+            (acc ++ ops') k₁ ops env₁ st bo vs' (ws₀ ++ v.leaves) h hos' hfit' hkeys' hre₁
+            (mapM_append_some _ _ _ (by rw [hwon.mapM_eval hst]; exact hacc) (by simpa using hops'))
+            (fun o' ho' => by
+              rcases List.mem_append.mp ho' with h' | h'
+              · exact hwon.stable (hst o' h')
+              · exact hstab' o' h')
+            hwon.agg hrun₁
+          refine ⟨env₂, hwon.trans hwon₂, hrun₂, ?_, hstab₂⟩
+          simpa [H.Val.leavesAll, List.append_assoc] using hops₂
+
 end Fe.Sonatina.Stage3.Place.ExpandAbi

@@ -192,12 +192,16 @@ def matchLeaf (X : Out) (blk : Nat) (body' : List HStmt) :
           else none
         | .imm .. => none)
 
+/-- One leaf from the statement `k`: its operand, after those so far. -/
+def leafStep (X : Out) (blk : Nat) (body' : List HStmt) (src : Operand) (ty : Ty)
+    (st : Nat × List Operand) (l : Leaf) : Option (Nat × List Operand) := do
+  let (k', o) ← matchLeaf X blk body' st.1 (.op src) ty l.path
+  some (k', st.2 ++ [o])
+
 /-- The leaves `ls` of the aggregate `src` of type `ty`, from the statement `k`. -/
 def leafOps (X : Out) (blk : Nat) (body' : List HStmt) (src : Operand) (ty : Ty) (ls : List Leaf)
     (k : Nat) : Option (Nat × List Operand) :=
-  ls.foldlM (init := (k, ([] : List Operand))) fun (k, acc) l => do
-    let (k', o) ← matchLeaf X blk body' k (.op src) ty l.path
-    some (k', acc ++ [o])
+  ls.foldlM (leafStep X blk body' src ty) (k, [])
 
 /-- The operand is declared at the type `T` (a variable), or fits it (an immediate). -/
 def opFits (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (T : Ty) : Operand → Bool

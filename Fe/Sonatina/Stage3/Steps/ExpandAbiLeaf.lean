@@ -98,6 +98,54 @@ theorem mapM_take {α β : Type} {f : α → Option β} :
     simp only [List.take_succ_cons]
     exact (MemLeg.mapM_cons_some f a (l.take n) _).mpr ⟨b, bs.take n, hb, mapM_take n hl, rfl⟩
 
+theorem mapM_mem {α β : Type} {f : α → Option β} :
+    ∀ {l : List α} {r : List β}, l.mapM f = some r → ∀ y ∈ r, ∃ a ∈ l, f a = some y
+  | [], r, h, y, hy => by
+    simp only [List.mapM_nil, pure, Option.some.injEq] at h
+    subst h
+    simp at hy
+  | a :: l, r, h, y, hy => by
+    obtain ⟨b, bs, hb, hl, rfl⟩ := (MemLeg.mapM_cons_some f a l r).mp h
+    rcases List.mem_cons.mp hy with rfl | hy
+    · exact ⟨a, List.mem_cons_self .., hb⟩
+    · obtain ⟨a', ha', hf⟩ := mapM_mem hl y hy
+      exact ⟨a', List.mem_cons_of_mem _ ha', hf⟩
+
+/-- An aggregate type's leaves are at nonempty paths. -/
+theorem aggLeaves_path_ne {structs : List (String × List Ty)} {fuel : Nat} {T : Ty}
+    {ls : List MemLeg.Leaf} (hv : Ty.value T = false) (h : aggLeaves structs fuel T = some ls) :
+    ∀ l ∈ ls, l.path ≠ [] := by
+  intro l hl
+  unfold aggLeaves at h
+  simp only [hv, Bool.false_eq_true, ↓reduceIte] at h
+  cases fuel with
+  | zero => simp at h
+  | succ fuel =>
+    simp only at h
+    cases hf : T.fieldTys structs with
+    | none => simp [hf] at h
+    | some fs =>
+      simp only [hf] at h
+      obtain ⟨lss, hm, rfl⟩ := Option.map_eq_some_iff.mp h
+      obtain ⟨L, hL, hlL⟩ := List.mem_flatten.mp hl
+      obtain ⟨⟨F, i⟩, -, hFi⟩ := mapM_mem hm L hL
+      obtain ⟨ls', -, rfl⟩ := Option.map_eq_some_iff.mp hFi
+      obtain ⟨l', -, rfl⟩ := List.mem_map.mp hlL
+      simp
+
+theorem expandTy_agg {structs : List (String × List Ty)} {T : Ty} {ls : List MemLeg.Leaf}
+    (h : ExpandAbi.expandTy structs T = some ls) (hv : Ty.value T = false) :
+    aggLeaves structs sizeFuel T = some ls := by
+  unfold ExpandAbi.expandTy at h
+  simp only [hv, Bool.false_eq_true, ↓reduceIte] at h
+  split at h
+  · cases hl : aggLeaves structs sizeFuel T with
+    | none => simp [hl] at h
+    | some ls' =>
+      simp only [hl] at h
+      split at h <;> simp_all
+  · cases h
+
 mutual
 theorem Val.leaves_scalar_all : ∀ (v : H.Val), ∀ w ∈ v.leaves, w.isScalar = true
   | .int b x, w, hw => by simp [H.Val.leaves] at hw; subst hw; rfl
