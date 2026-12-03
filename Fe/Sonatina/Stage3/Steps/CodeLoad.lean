@@ -553,25 +553,28 @@ theorem secWhy_sound {S S' : HSection} (h : secWhy S S' = none) (hent : S'.entry
 
 /-! ## Inferring the input of the check
 
-The check's input is read off the output (not trusted: `secWhy` checks the pair): each window of a
-function that is not the input's own is collapsed to its `evm_code_load`.  A function that is the
-input's own is left as it is, so a window the input has stays. -/
+The check's input is read off the output (not trusted: `secWhy` checks the pair): each window whose
+ids the input does not name is collapsed to its `evm_code_load`.  A window the input has (`const_data`
+emits the same three statements for a constant read, before this pass) names ids the input names, and
+stays. -/
 
-/-- The statements with each window collapsed to the `evm_code_load` it expands. -/
-def unfoldBody : List HStmt → List HStmt
+/-- The statements with each window of ids outside `K` collapsed to the `evm_code_load` it expands. -/
+def unfoldBody (K : List Nat) : List HStmt → List HStmt
   | s₀ :: s₁ :: s₂ :: rest =>
     match s₁.inst with
     | .base (.evm .codeCopy [_, off, _]) =>
-      if [s₀, s₁, s₂] = win (dstOf s₀) off (dstOf s₂) then cl (dstOf s₂) off :: unfoldBody rest
-      else s₀ :: unfoldBody (s₁ :: s₂ :: rest)
-    | _ => s₀ :: unfoldBody (s₁ :: s₂ :: rest)
+      if [s₀, s₁, s₂] = win (dstOf s₀) off (dstOf s₂) && !K.contains (dstOf s₀) &&
+          !K.contains (dstOf s₂) then
+        cl (dstOf s₂) off :: unfoldBody K rest
+      else s₀ :: unfoldBody K (s₁ :: s₂ :: rest)
+    | _ => s₀ :: unfoldBody K (s₁ :: s₂ :: rest)
   | body => body
 
-/-- The function `f'` with its windows collapsed, unless it is the input `f`. -/
+/-- The function `f'` with the windows that are not the input `f`'s collapsed. -/
 def unfoldFunc (f f' : HFunc) : HFunc :=
-  if f' = f then f' else { f' with blocks := f'.blocks.map fun b => { b with body := unfoldBody b.body } }
+  { f' with blocks := f'.blocks.map fun b => { b with body := unfoldBody f.ids b.body } }
 
-/-- The section `S'` with each function that is not the input's own unfolded. -/
+/-- The section `S'` with each function's windows that are not the input's collapsed. -/
 def unfoldSec (S S' : HSection) : HSection :=
   ⟨{ S'.module with funcs := S'.module.funcs.map fun g =>
       (S.module.func? g.name).elim g fun f => unfoldFunc f g }, S'.entry, S'.symbols⟩
