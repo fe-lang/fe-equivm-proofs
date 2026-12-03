@@ -249,7 +249,7 @@ def inPlaceWhy (structs : List (String × List Ty)) (M : HModule) (D : List (Nat
     if !(bits a == some 256) then some "an mload address that is not a word"
     else if Ty.value ty then
       if ty.bits == 256 && one (fun t => compat structs t ty) then none
-      else if ty.bits == 1 then some "an i1 typed load (needs trunc_nuw)"
+      else if ty.bits == 1 then some "an i1 typed load of a result of another type"
       else some "a narrow typed load of a result of another type"
     else if stab ty then (if one (· == ty) then none else some "an aggregate mload of another type")
     else if agg ty then some "an aggregate load with narrow or i1 members"
@@ -304,7 +304,9 @@ def inPlaceWhy (structs : List (String × List Ty)) (M : HModule) (D : List (Nat
     else some "a gep outside the tier"
   | .mloadBytes a l =>
     if cv a && cv l && one word then none else some "an evm_mload_bytes with ill-typed operands"
-  | .truncNuw .. => some "trunc_nuw (undecided)"
+  | .truncNuw a ty =>
+    if ty == .int 1 && bits a == some 256 && one (· == .int 1) then none
+    else some "a trunc_nuw outside the tier"
   | .aggMake .. => some "an agg.make is a window"
   | .extractConst .. => some "an extract_value is a window"
   | .divOvf .. => some "an overflow-reporting division (evm_udivo, evm_sdivo)"
@@ -349,6 +351,10 @@ inductive RK where
   /-- `d.iM = sext a iM`, `a` of `K` bits: `shl (256 - K) a`, `sar (256 - K) _`, and with the mask
       unless `M = 256`. -/
   | sext (d k m : Nat) (a : Operand)
+  /-- `d.i1 = mload a i1`: an `i256` load into a temporary, then `trunc_nuw` of it to `i1`. -/
+  | loadB (d : Nat) (a : Operand)
+  /-- `d.iN = trunc_nuw x iN` with `x` a word and `N` narrow: `or x 0` (the check is dropped). -/
+  | truncNuw (d n : Nat) (x : Operand)
   /-- `d = mload a ty` of an aggregate type with narrow or `i1` members: in place, its types widened;
       its value is the input's with the members widened. -/
   | loadAgg (d : Nat) (ty : Ty) (a : Operand)
@@ -515,11 +521,19 @@ def classifyDiv (D : List (Nat × Ty)) (ds : List (Nat × Ty)) (op : DivOvfOp) (
     else .error "an evm_udivo of operands that are not words, or reading its result"
   | _, _ => .error "evm_sdivo, or an evm_udivo outside the tier"
 
+/-- A `trunc_nuw` of a word to a narrow integer is a window; to `i1` it is left in place. -/
+def classifyTN (D : List (Nat × Ty)) (d : Nat) (τ : Ty) (x : Operand) (ty : Ty) : RK :=
+  match τ, ty with
+  | .int n, .int n' =>
+    if n == n' && narrow n && opBits D x == some 256 then .truncNuw d n x else .inPlace
+  | _, _ => .inPlace
+
 /-- A load: of a narrow integer (`same`), or of an aggregate with narrow or `i1` members, a type
     of H that is not stable, through an address word; else in place. -/
 def classifyLoad (structs : List (String × List Ty)) (D : List (Nat × Ty)) (d : Nat) (τ : Ty)
     (a : Operand) (ty : Ty) : RK :=
   if sameOk D τ (.base (.mload a ty)) then .same d τ (.base (.mload a ty))
+  else if decide (ty = .int 1) && decide (τ = .int 1) && opBits D a == some 256 then .loadB d a
   else if !Ty.value ty && decide (τ = ty) && opBits D a == some 256 &&
       Ty.hType structs sizeFuel ty && !stableTy structs sizeFuel ty then .loadAgg d ty a
   else .inPlace
@@ -561,6 +575,7 @@ def classify (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HS
   | [(d, τ)], .base (.not a) => .ok (classifyNot D d τ a)
   | [(d, τ)], .base (.bin op a b) => .ok (classifyBin D d τ op a b)
   | [(d, τ)], .base (.mload a ty) => .ok (classifyLoad structs D d τ a ty)
+  | [(d, τ)], .truncNuw x ty => .ok (classifyTN D d τ x ty)
   | [(d, τ)], i => .ok (classifySame D d τ i)
   | _, _ => .ok .inPlace
 
@@ -579,6 +594,8 @@ def RK.winLen : RK → Nat
   | .ovfN .. => 3
   | .udivo .. => 2
   | .loadAgg .. => 1
+  | .truncNuw .. => 1
+  | .loadB .. => 2
   | .sext _ _ m _ => if m == 256 then 2 else 3
 
 /-- The ids an input statement's results are replaced by, given those of its window, and the replaced
@@ -592,6 +609,8 @@ def RK.renPairs : RK → List Nat → List (Nat × Nat)
   | .mulo d f .., ids => match ids with | [i, _, _, _, j] => [(d, i), (f, j)] | _ => []
   | .mulp d f .., ids => match ids with | [i, _, j] => [(d, i), (f, j)] | _ => []
   | .notN d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
+  | .truncNuw d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
+  | .loadB d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
   | .ovfN _ d f .., ids => match ids with | [_, i, j] => [(d, i), (f, j)] | _ => []
   | .mkAgg .., _ | .ext .., _ | .same .., _ | .loadAgg .., _ => []
   | .extB d .., ids => match ids with | [_, j] => [(d, j)] | _ => []
@@ -604,6 +623,7 @@ def RK.tmpIds : RK → List Nat → List Nat
   | .mulp .., ids => match ids with | [_, x, _] => [x] | _ => []
   | .mkAgg .., ids | .extB .., ids | .arithN .., ids | .sext .., ids => ids.dropLast
   | .ovfN .., ids => ids.take 1
+  | .loadB .., ids => ids.take 1
   | _, _ => []
 
 /-- The operand `x` is below `2 ^ t` by an earlier statement of its block, or is an immediate that is. -/
@@ -745,6 +765,10 @@ def expectWins (bnd : List (Nat × Nat)) (ρ : Nat → Nat) : RK → List Nat �
   | .ext d F a k, [d'] =>
     if d' == d then [[⟨[(d, legalTy F)], .extractConst (wop ρ a) k⟩]] else []
   | .same d τ i, [d'] => if d' == d then [[⟨[(d, legalTy τ)], i.legalize (wop ρ)⟩]] else []
+  | .loadB _ a, [t, d'] =>
+    [[⟨[(t, .int 256)], .base (.mload (wop ρ a) (.int 256))⟩,
+      ⟨[(d', .int 1)], .truncNuw (.var t) (.int 1)⟩]]
+  | .truncNuw _ _ x, [d'] => [[⟨[(d', .int 256)], .base (.bin .or (wop ρ x) (.imm 256 0))⟩]]
   | .loadAgg d ty a, [d'] =>
     if d' == d then [[⟨[(d, legalTy ty)], .base (.mload (wop ρ a) (legalTy ty))⟩]] else []
   | .notN _ n a, [d'] => [[⟨[(d', .int 256)], .base (.bin .xor (wop ρ a) (.imm 256 (2 ^ n - 1)))⟩]]

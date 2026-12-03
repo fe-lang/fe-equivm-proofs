@@ -5,6 +5,7 @@ import Fe.Sonatina.Stage3.Steps.EvmLegAggSim
 import Fe.Sonatina.Stage3.Steps.EvmLegNarrow
 import Fe.Sonatina.Stage3.Steps.EvmLegDiv
 import Fe.Sonatina.Stage3.Steps.EvmLegLoad
+import Fe.Sonatina.Stage3.Steps.EvmLegNuw
 
 /-!
 # EVM legalization, core tier: a body (`s3/s7a`)
@@ -226,6 +227,29 @@ theorem win_loadAgg {bnd : List (Nat × Nat)} {ρ : Nat → Nat} {d : Nat} {ty :
   | cons w rest' =>
     simp only [List.take_succ_cons, List.take_zero, List.cons.injEq, and_true] at hmem
     exact ⟨rest', rfl, by simp [hmem]⟩
+
+theorem win_truncNuw {bnd : List (Nat × Nat)} {ρ : Nat → Nat} {d n : Nat} {x : Operand}
+    {ids : List Nat} {body' : List HStmt} (hid : winIds (body'.take 1) = some ids)
+    (hmem : body'.take 1 ∈ expectWins bnd ρ (.truncNuw d n x) ids) :
+    ∃ d' rest', ids = [d'] ∧
+      body' = ⟨[(d', .int 256)], .base (.bin .or (wop ρ x) (.imm 256 0))⟩ :: rest' := by
+  rcases ids with _ | ⟨d', _ | ⟨d'', ids⟩⟩ <;> simp [expectWins] at hmem
+  cases body' with
+  | nil => simp at hmem
+  | cons w rest' =>
+    simp only [List.take_succ_cons, List.take_zero, List.cons.injEq, and_true] at hmem
+    exact ⟨d', rest', rfl, by simp [hmem]⟩
+
+theorem win_loadB {bnd : List (Nat × Nat)} {ρ : Nat → Nat} {d : Nat} {a : Operand}
+    {ids : List Nat} {body' : List HStmt}
+    (hmem : body'.take 2 ∈ expectWins bnd ρ (.loadB d a) ids) :
+    ∃ t d' rest', ids = [t, d'] ∧
+      body' = ⟨[(t, .int 256)], .base (.mload (wop ρ a) (.int 256))⟩ ::
+        ⟨[(d', .int 1)], .truncNuw (.var t) (.int 1)⟩ :: rest' := by
+  rcases ids with _ | ⟨t, _ | ⟨d', _ | ⟨x, ids⟩⟩⟩ <;> simp [expectWins] at hmem
+  refine ⟨t, d', body'.drop 2, rfl, ?_⟩
+  rcases body' with _ | ⟨w₁, _ | ⟨w₂, rest'⟩⟩ <;> simp at hmem
+  simp [hmem]
 
 theorem win_notN {bnd : List (Nat × Nat)} {ρ : Nat → Nat} {d n : Nat} {a : Operand}
     {ids : List Nat} {body' : List HStmt} (hid : winIds (body'.take 1) = some ids)
@@ -756,5 +780,46 @@ theorem body_sim (hrl : Rules) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : Execution
             (fun p hp => hr p (by rw [hreq]; simp [RK.renPairs, hp]))
             (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
             (fun w hw' => hout w (List.mem_cons_of_mem _ hw')) hrestD hrestTy hE₁ hB₁ hr₁
+
+      | truncNuw d n x =>
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        have hnd' : r'.tmp.Nodup := by
+          rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
+        obtain ⟨hsd, hsi, hn, hx⟩ := classify_truncNuw hcl
+        have hwl : (RK.truncNuw d n x).winLen = 1 := rfl
+        rw [hwl] at hids hmem hrec
+        obtain ⟨d', rest', rfl, rfl⟩ := win_truncNuw hids hmem
+        simp only [List.drop_succ_cons, List.drop_zero] at hrec
+        have hρd : renId m d = d' := hR.ren (d, d') (hr _ (by rw [hreq]; simp [RK.renPairs]))
+        obtain ⟨hdl, hdk⟩ := hsD (d, .int n) (by simp [hsd])
+        have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
+          truncNuw_sim hrl.truncNuwPtr hR.inj hsd hsi hx hn hdl hdk hρd hE hB h
+        exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
+          body_sim hrl hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+            (fun p hp => hr p (by rw [hreq]; simp [hp]))
+            (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
+            (fun w hw' => hout w (List.mem_cons_of_mem _ hw')) hrestD hrestTy hE₁ hB₁ hr₁
+
+      | loadB d a =>
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        have hnd' : r'.tmp.Nodup := by
+          rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
+        obtain ⟨hsd, hsi, ha⟩ := classify_loadB hcl
+        have hwl : (RK.loadB d a).winLen = 2 := rfl
+        rw [hwl] at hids hmem hrec
+        obtain ⟨t, d', rest', rfl, rfl⟩ := win_loadB hmem
+        simp only [List.drop_succ_cons, List.drop_zero] at hrec
+        have hρd : renId m d = d' := hR.ren (d, d') (hr _ (by rw [hreq]; simp [RK.renPairs]))
+        have hT : ∀ y ∈ D.map (·.1), renId m y ≠ t := fun y hy =>
+          hR.tmp t (ht t (by rw [hreq]; simp [RK.tmpIds])) y hy
+        obtain ⟨hdl, hdk⟩ := hsD (d, .int 1) (by simp [hsd])
+        have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
+          loadB_sim hrl.narrowLoad hR.inj hsd hsi ha hdl hdk hρd hT hE hB h
+        exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
+          body_sim hrl hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+            (fun p hp => hr p (by rw [hreq]; simp [hp]))
+            (fun t' htt => ht t' (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
+            (fun w hw' => hout w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw')))
+            hrestD hrestTy hE₁ hB₁ hr₁
 
 end Fe.Sonatina.Stage3.Place.EvmLeg

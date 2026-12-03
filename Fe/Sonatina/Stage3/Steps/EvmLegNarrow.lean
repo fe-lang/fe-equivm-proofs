@@ -937,8 +937,8 @@ theorem load1_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
 
 /-- A narrow `mload` and the output's `i256` one: the input is `ub`, or both give the word. -/
 theorem mload_narrow_rel {c' c : H.Ctx} {I : ExecutionEnv} {D : List (Nat × Ty)} {ρ : Nat → Nat}
-    (hnl : NarrowLoad) {a : Operand} {k : Nat} (ha : opBits D a = some 256) (hk : narrow k = true)
-    {e' e : HEnv} (hE : EnvT c.structs D ρ e' e) (st : H.State) :
+    (hnl : NarrowLoad) {a : Operand} {k : Nat} (ha : opBits D a = some 256)
+    (hk : narrow k = true ∨ k = 1) {e' e : HEnv} (hE : EnvT c.structs D ρ e' e) (st : H.State) :
     ∀ r, H.stepInst c' I e' st (.base (.mload (wop ρ a) (.int 256))) = r →
       ((∃ vs st₁, r = .ok vs st₁) ∨ r = .ub) →
       H.stepInst c I e st (.base (.mload a (.int k))) = .ub ∨
@@ -957,7 +957,10 @@ theorem mload_narrow_rel {c' c : H.Ctx} {I : ExecutionEnv} {D : List (Nat × Ty)
     have hW := W256_of_fits hval (by rw [hbits]) (operand_fits hE hvo ht hxa)
     rw [hxa] at hev
     simp only [Option.map_some] at hev
-    have hk' : Ty.value (.int k) = true := by simp [Ty.value, widths_narrow hk]
+    have hk' : Ty.value (.int k) = true := by
+      rcases hk with hk | rfl
+      · simp [Ty.value, widths_narrow hk]
+      · decide
     have h256 : Ty.value (.int 256) = true := by decide
     have hxs := hW.isScalar
     simp only [H.stepInst, hev, hxa, norm_isScalar, hxs, ite_true, hk', h256, norm_range] at hr ⊢
@@ -967,7 +970,7 @@ theorem mload_narrow_rel {c' c : H.Ctx} {I : ExecutionEnv} {D : List (Nat × Ty)
       cases rg with
       | empty => left; simp [hrng]
       | «at» b o =>
-        rcases hnl st b o k (.inl hk) with hn | ⟨w, hw, hl, hl256⟩
+        rcases hnl st b o k hk with hn | ⟨w, hw, hl, hl256⟩
         · left; simp [hrng, hn]
         · right
           refine ⟨w, hw, by simp [hrng, hl], ?_⟩
@@ -985,7 +988,7 @@ theorem same_mload_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c'
     (h : ExecBodyO (HLang c' I) C' e'
       (⟨[(d, .int 256)], .base (.mload (wop ρ a) (.int 256))⟩ :: rest') st b') :
     StmtSim C' C c.structs D ρ bnd s e st rest' b' := by
-  have hrel := mload_narrow_rel (c' := c') (c := c) (I := I) hnl ha hk hE st
+  have hrel := mload_narrow_rel (c' := c') (c := c) (I := I) hnl ha (.inl hk) hE st
   have hk256 := narrow_lt hk
   have hnorm : H.Val.int 256 = H.Val.int 256 := rfl
   refine load1_sim hinj hsd hdl hdk hρ (i' := .base (.mload (wop ρ a) (.int 256)))

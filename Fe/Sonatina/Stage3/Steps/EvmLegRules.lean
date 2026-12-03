@@ -8,6 +8,8 @@ have yet.  Each is one hypothesis here, stated as the definitions of H compute i
 by unfolding; the theorems that need one carry `Rules`.  When the branch is on `chain` the fields are
 proved, `Rules` becomes a theorem, and the parameter goes.
 
+* `truncNuwPtr`: `trunc_nuw` of a pointer to a narrow integer is `ub`; on integers it is as it was.  So
+  the pass's `or x 0` for `trunc_nuw x iN` (the check dropped) is a refinement.
 * `narrowLoad`: a typed load at a narrow integer type (or `i1`) of the 32 cells that are exactly the
   fragments of one pointer is `ub` (`none`); any other load of the cells gives the integer of their bytes
   if it fits the type, as the 256-bit load of the same cells gives that integer.  So the pass's rewrite
@@ -25,8 +27,15 @@ def NarrowLoad : Prop :=
       ∃ w, w < 2 ^ n ∧ st.load b o (.int n) = some (.int n w) ∧
         st.load b o (.int 256) = some (.int 256 w)
 
+/-- A `trunc_nuw` of a pointer to a narrow integer type (or `i1`) is `ub`. -/
+def TruncNuwPtr : Prop :=
+  ∀ (c : H.Ctx) (I : ExecutionEnv) (e : HEnv) (st : H.State) (a : Operand) (n b o : Nat),
+    (narrow n = true ∨ n = 1) → H.evalOp e a = some (.ptr b o) →
+      H.stepInst c I e st (.truncNuw a (.int n)) = .ub
+
 /-- The rules of H that `chain-h-narrow` adds. -/
 structure Rules : Prop where
   narrowLoad : NarrowLoad
+  truncNuwPtr : TruncNuwPtr
 
 end Fe.Sonatina.Stage3.Place.EvmLeg

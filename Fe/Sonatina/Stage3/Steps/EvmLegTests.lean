@@ -813,18 +813,89 @@ func private %f(v0.*i256) -> i256 {
         return v2;
 }
 "
--- an `i1` typed load is not in this tier
-#guard rejects "i1 typed load" noTypes ["
+-- an `i1` typed load is an `i256` load, then `trunc_nuw` to `i1`
+def i1LoadPre : String := "
 func private %f(v0.*i1) -> i1 {
     block0:
         v1.i1 = mload v0 i1;
         return v1;
 }
-"] "
+"
+#guard accepts noTypes [i1LoadPre] "
 func private %f(v0.*i1) -> i1 {
     block0:
-        v1.i1 = mload v0 i1;
+        v5.i256 = mload v0 i256;
+        v6.i1 = trunc_nuw v5 i1;
+        return v6;
+}
+"
+-- the `trunc_nuw` missing, or to another type
+#guard rejects "window differs" noTypes [i1LoadPre] "
+func private %f(v0.*i1) -> i1 {
+    block0:
+        v5.i256 = mload v0 i256;
+        v6.i1 = bitcast v5 i1;
+        return v6;
+}
+"
+
+def truncNuwPre : String := "
+func private %f(v0.i256) -> i64 {
+    block0:
+        v1.i64 = trunc_nuw v0 i64;
         return v1;
+}
+"
+-- `trunc_nuw` of a word to a narrow integer drops the check: `or x 0` (the input is `ub` where a bit is
+-- lost, and where `x` is a pointer)
+#guard accepts noTypes [truncNuwPre] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v5.i256 = or v0 0.i256;
+        return v5;
+}
+"
+-- a mask where the check was, the result id kept, the instruction left narrow
+#guard rejects "window differs" noTypes [truncNuwPre] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v5.i256 = and v0 18446744073709551615.i256;
+        return v5;
+}
+"
+#guard rejects "new id" noTypes [truncNuwPre] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i256 = or v0 0.i256;
+        return v1;
+}
+"
+-- to `i1` it stays, on a word
+#guard accepts noTypes ["
+func private %f(v0.i256) -> i1 {
+    block0:
+        v1.i1 = trunc_nuw v0 i1;
+        return v1;
+}
+"] "
+func private %f(v0.i256) -> i1 {
+    block0:
+        v1.i1 = trunc_nuw v0 i1;
+        return v1;
+}
+"
+-- of a narrow operand it is outside the tier
+#guard rejects "trunc_nuw" noTypes ["
+func private %f(v0.i64) -> i8 {
+    block0:
+        v1.i8 = trunc_nuw v0 i8;
+        return v1;
+}
+"] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v5.i256 = or v0 0.i256;
+        return v5;
 }
 "
 

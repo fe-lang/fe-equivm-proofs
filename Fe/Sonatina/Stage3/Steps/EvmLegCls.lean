@@ -143,13 +143,16 @@ theorem classifySame_cases {D : List (Nat × Ty)} {d : Nat} {τ : Ty} {i : HInst
 
 theorem classifyLoad_cases {structs : List (String × List Ty)} {D : List (Nat × Ty)} {d : Nat} {τ : Ty}
     {a : Operand} {ty : Ty} {k : RK} (h : classifyLoad structs D d τ a ty = k) :
-    k = .inPlace ∨ (∃ d' τ' i', k = .same d' τ' i') ∨ ∃ d' ty' a', k = .loadAgg d' ty' a' := by
+    k = .inPlace ∨ (∃ d' τ' i', k = .same d' τ' i') ∨ (∃ d' a', k = .loadB d' a') ∨
+      ∃ d' ty' a', k = .loadAgg d' ty' a' := by
   unfold classifyLoad at h
   split at h
   · exact .inr (.inl ⟨_, _, _, h.symm⟩)
   · split at h
-    · exact .inr (.inr ⟨_, _, _, h.symm⟩)
-    · exact .inl h.symm
+    · exact .inr (.inr (.inl ⟨_, _, h.symm⟩))
+    · split at h
+      · exact .inr (.inr (.inr ⟨_, _, _, h.symm⟩))
+      · exact .inl h.symm
 
 theorem classifyLoad_same {structs : List (String × List Ty)} {D : List (Nat × Ty)} {d d' : Nat}
     {τ τ' : Ty} {a : Operand} {ty : Ty} {i' : HInst}
@@ -161,7 +164,9 @@ theorem classifyLoad_same {structs : List (String × List Ty)} {D : List (Nat ×
     simp only [RK.same.injEq] at h
     obtain ⟨rfl, rfl, rfl⟩ := h
     exact ⟨hc, rfl, rfl, rfl⟩
-  · split at h <;> simp at h
+  · split at h
+    · simp at h
+    · split at h <;> simp at h
 
 theorem classifyLoad_agg {structs : List (String × List Ty)} {D : List (Nat × Ty)} {d d' : Nat}
     {τ ty' : Ty} {a a' : Operand} {ty : Ty}
@@ -172,12 +177,53 @@ theorem classifyLoad_agg {structs : List (String × List Ty)} {D : List (Nat × 
   split at h
   · simp at h
   · split at h
-    · next hc =>
-      simp only [RK.loadAgg.injEq] at h
-      obtain ⟨rfl, rfl, rfl⟩ := h
-      simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at hc
-      exact ⟨rfl, rfl, rfl, hc.1.1.1.2, hc.1.1.1.1, hc.1.1.2, hc.1.2⟩
     · simp at h
+    · split at h
+      · next hc =>
+        simp only [RK.loadAgg.injEq] at h
+        obtain ⟨rfl, rfl, rfl⟩ := h
+        simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at hc
+        exact ⟨rfl, rfl, rfl, hc.1.1.1.2, hc.1.1.1.1, hc.1.1.2, hc.1.2⟩
+      · simp at h
+
+theorem classifyLoad_loadB {structs : List (String × List Ty)} {D : List (Nat × Ty)} {d d' : Nat}
+    {τ : Ty} {a a' : Operand} {ty : Ty} (h : classifyLoad structs D d τ a ty = .loadB d' a') :
+    d' = d ∧ a' = a ∧ ty = .int 1 ∧ τ = .int 1 ∧ opBits D a = some 256 := by
+  unfold classifyLoad at h
+  split at h
+  · simp at h
+  · split at h
+    · next hc =>
+      simp only [RK.loadB.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
+      exact ⟨rfl, rfl, hc.1.1, hc.1.2, hc.2⟩
+    · split at h <;> simp at h
+
+theorem classifyTN_cases {D : List (Nat × Ty)} {d : Nat} {τ ty : Ty} {x : Operand} {k : RK}
+    (h : classifyTN D d τ x ty = k) : k = .inPlace ∨ ∃ d' n x', k = .truncNuw d' n x' := by
+  unfold classifyTN at h
+  split at h
+  · split at h
+    · exact .inr ⟨_, _, _, h.symm⟩
+    · exact .inl h.symm
+  · exact .inl h.symm
+
+theorem classifyTN_ok {D : List (Nat × Ty)} {d d' n'' : Nat} {τ ty : Ty} {x x' : Operand}
+    (h : classifyTN D d τ x ty = .truncNuw d' n'' x') :
+    d' = d ∧ x' = x ∧ τ = .int n'' ∧ ty = .int n'' ∧ narrow n'' = true ∧ opBits D x = some 256 := by
+  unfold classifyTN at h
+  split at h
+  · next n n' =>
+    split at h
+    · next hc =>
+      simp only [RK.truncNuw.injEq] at h
+      obtain ⟨rfl, rfl, rfl⟩ := h
+      simp only [Bool.and_eq_true, beq_iff_eq] at hc
+      obtain ⟨⟨rfl, hn⟩, hx⟩ := hc
+      exact ⟨rfl, rfl, rfl, rfl, hn, hx⟩
+    · simp at h
+  · simp at h
 
 theorem classifyNot_cases {D : List (Nat × Ty)} {d : Nat} {τ : Ty} {a : Operand} {k : RK}
     (h : classifyNot D d τ a = k) : k = .inPlace ∨ ∃ d' n a', k = .notN d' n a' := by
@@ -255,7 +301,7 @@ local macro "cls_close" : tactic =>
     (rcases classifyNot_cases (Except.ok.inj h) with hk₁ | ⟨_, _, _, hk₁⟩ <;> simp at hk₁; done) |
     (rcases classifyBin_cases (Except.ok.inj h) with hk₁ | ⟨_, _, _, hk₁⟩ | ⟨_, _, _, _, _, hk₁⟩ <;>
       simp at hk₁; done) |
-    (obtain ⟨hk₂, -⟩ := classifyOvfN_ok h; simp at hk₂; done) | (rcases classifyLoad_cases (Except.ok.inj h) with hk₄ | ⟨_, _, _, hk₄⟩ | ⟨_, _, _, hk₄⟩ <;> simp at hk₄; done) | (obtain ⟨_, _, _, _, _, hk₃, _⟩ := classifyDiv_ok h; simp at hk₃; done) | (split at h <;> first | (simp at h; done) | (split at h <;> simp at h)) |
+    (obtain ⟨hk₂, -⟩ := classifyOvfN_ok h; simp at hk₂; done) | (rcases classifyLoad_cases (Except.ok.inj h) with hk₄ | ⟨_, _, _, hk₄⟩ | ⟨_, _, hk₄⟩ | ⟨_, _, _, hk₄⟩ <;> simp at hk₄; done) | (rcases classifyTN_cases (Except.ok.inj h) with hk₅ | ⟨_, _, _, hk₅⟩ <;> simp at hk₅; done) | (obtain ⟨_, _, _, _, _, hk₃, _⟩ := classifyDiv_ok h; simp at hk₃; done) | (split at h <;> first | (simp at h; done) | (split at h <;> simp at h)) |
     (obtain ⟨fs₀, hk₀, -⟩ := classifyMk_ok h; simp at hk₀; done) |
     (obtain ⟨A₀, fs₀, F₀, -, -, -, -, -, -, hk₀⟩ := classifyExt_ok h
      rcases hk₀ with ⟨-, hk₀⟩ | ⟨-, hk₀⟩ <;> simp at hk₀; done) |
@@ -440,7 +486,9 @@ theorem classify_udivo {structs : List (String × List Ty)} {D : List (Nat × Ty
     split at h <;> cls_close
   | gep _ _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | mloadBytes _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
-  | truncNuw _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
+  | truncNuw x₀ ty₀ =>
+    rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
+    rcases classifyTN_cases h with h' | ⟨_, _, _, h'⟩ <;> simp at h'
   | aggMake ty₀ args₀ =>
     rcases ds with _ | ⟨⟨d₀, dty⟩, _ | ⟨_, _⟩⟩
     · simp [classify] at h
@@ -490,7 +538,9 @@ theorem classify_mkAgg {structs : List (String × List Ty)} {D : List (Nat × Ty
     split at h <;> cls_close
   | gep _ _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | mloadBytes _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
-  | truncNuw _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
+  | truncNuw x₀ ty₀ =>
+    rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
+    rcases classifyTN_cases h with h' | ⟨_, _, _, h'⟩ <;> simp at h'
   | divOvf op a b =>
     have : classify structs D ⟨ds, .divOvf op a b⟩ = classifyDiv D ds op a b := by simp [classify]
     rw [this] at h
@@ -539,7 +589,9 @@ theorem classify_ext {structs : List (String × List Ty)} {D : List (Nat × Ty)}
     split at h <;> cls_close
   | gep _ _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | mloadBytes _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
-  | truncNuw _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
+  | truncNuw x₀ ty₀ =>
+    rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
+    rcases classifyTN_cases h with h' | ⟨_, _, _, h'⟩ <;> simp at h'
   | divOvf op a b =>
     have : classify structs D ⟨ds, .divOvf op a b⟩ = classifyDiv D ds op a b := by simp [classify]
     rw [this] at h
@@ -597,7 +649,9 @@ theorem classify_extB {structs : List (String × List Ty)} {D : List (Nat × Ty)
     split at h <;> cls_close
   | gep _ _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | mloadBytes _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
-  | truncNuw _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
+  | truncNuw x₀ ty₀ =>
+    rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
+    rcases classifyTN_cases h with h' | ⟨_, _, _, h'⟩ <;> simp at h'
   | divOvf op a b =>
     have : classify structs D ⟨ds, .divOvf op a b⟩ = classifyDiv D ds op a b := by simp [classify]
     rw [this] at h
@@ -632,6 +686,17 @@ theorem classify_same {structs : List (String × List Ty)} {D : List (Nat × Ty)
        simp_all)
     | (simp at h; done)
 
+theorem classify_loadB {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
+    {d : Nat} {a : Operand} (h : classify structs D s = .ok (.loadB d a)) :
+    s.dsts = [(d, .int 1)] ∧ s.inst = .base (.mload a (.int 1)) ∧ opBits D a = some 256 := by
+  unfold classify at h
+  split at h <;> first
+    | cls_close
+    | (obtain ⟨h1, h2, h3, h4, h5⟩ := classifyLoad_loadB (Except.ok.inj h)
+       subst h1 h2 h3 h4
+       simp_all)
+    | (simp at h; done)
+
 theorem classify_loadAgg {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
     {d : Nat} {ty : Ty} {a : Operand} (h : classify structs D s = .ok (.loadAgg d ty a)) :
     s.dsts = [(d, ty)] ∧ s.inst = .base (.mload a ty) ∧ Ty.value ty = false ∧
@@ -640,6 +705,18 @@ theorem classify_loadAgg {structs : List (String × List Ty)} {D : List (Nat × 
   split at h <;> first
     | cls_close
     | (obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := classifyLoad_agg (Except.ok.inj h)
+       subst h1 h2 h3 h4
+       simp_all)
+    | (simp at h; done)
+
+theorem classify_truncNuw {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
+    {d n : Nat} {x : Operand} (h : classify structs D s = .ok (.truncNuw d n x)) :
+    s.dsts = [(d, .int n)] ∧ s.inst = .truncNuw x (.int n) ∧ narrow n = true ∧
+      opBits D x = some 256 := by
+  unfold classify at h
+  split at h <;> first
+    | cls_close
+    | (obtain ⟨h1, h2, h3, h4, h5, h6⟩ := classifyTN_ok (Except.ok.inj h)
        subst h1 h2 h3 h4
        simp_all)
     | (simp at h; done)
