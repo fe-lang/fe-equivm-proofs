@@ -44,7 +44,7 @@ theorem memleg_funcSimAt (G : Spec structs f f' m geps lds) (hc : c.structs = st
   intro C' hC ρ args' args st' st o' hargs hst ⟨e₀', env', he₀', hp', hr'⟩
   let Q : (HLang c I).BState → (HLang c I).BState → Prop :=
     fun ⟨e', p', b', st'⟩ ⟨e, p, b, st⟩ => p' = p ∧ b' = b ∧ ∃ w, InjW.le ρ w ∧ StRelW w st' st ∧
-      ((p = none ∧ EnvM f.ids (S11a.renId m.ren) w.inj e' e ∧
+      ((p = none ∧ EnvM (keys0 f m) (m.rn) w.inj e' e ∧
           NoAgg ((aggDefs f).map (·.1)) e' ∧ BlockInv f c.structs e none b ∧
           ∃ e₀ : HBlock, f'.blocks.head? = some e₀ ∧ e₀.id = b) ∨
         ∃ pb pblk, p = some pb ∧ f.block? pb = some pblk ∧ b ∈ pblk.term.succs ∧
@@ -123,16 +123,18 @@ theorem memleg_funcSimAt (G : Spec structs f f' m geps lds) (hc : c.structs = st
       | cont e₂ st₂ =>
         obtain ⟨w₂, hle₂, hinv₃⟩ := hbr
         have hinv₃' : Inv c f m w₂ id bb.body.length e₂' e₂ st₂' st₂ := by simpa using hinv₃
-        have hk := hkb.term
+        have hk : KeysOps (bb.term.ops.flatMap Operand.ids) bb.term.ops :=
+          fun o ho x hx => List.mem_flatMap.mpr ⟨o, ho, hx⟩
+        have henvT := Inv.envTerm G hbb' hinv₃'
         have ht'' : hTRes st₂' (H.stepTerm I e₂' st₂'
-            (bb.term.mapOps (renOp (S11a.renId m.ren)))) = some r' := by
+            (bb.term.mapOps (renOp (m.rn)))) = some r' := by
           rw [← hspec.term]
           exact ht'
-        rw [stepTerm_mapOps I st₂' (renOp (S11a.renId m.ren)) bb.term
+        rw [stepTerm_mapOps I st₂' (renOp (m.rn)) bb.term
           (fun o ho => (evalOp_pull (hk o ho)).symm)] at ht''
         obtain ⟨r₀, hr, hrr⟩ := hterm_relW
           (env := Rel.envSub (L := HLang c I) fun w => ValRel w.inj) hinv₃'.stw
-          hinv₃'.env.pull ht''
+          henvT.pull ht''
         cases r' with
         | goto d' st₃' =>
           cases r₀ with
@@ -161,13 +163,13 @@ theorem memleg_funcSimAt (G : Spec structs f f' m geps lds) (hc : c.structs = st
           | goto _ _ => exact hrr.elim
           | ret _ _ => exact hrr.elim
   -- the entry
-  have hplain : ∀ d ∈ f.params, Plain f.ids (S11a.renId m.ren) d.1 := fun d hd =>
+  have hplain : ∀ d ∈ f.params, Plain (keys0 f m) (m.rn) d.1 := fun d hd =>
     G.plain (HFunc.param_mem hd) (HFunc.param_mem (G.params ▸ hd))
   have hp'' : H.bindVals c.structs {} f.params args' = some env' := by
     rw [← G.params]
     exact hp'
   obtain ⟨env, hpe, henv⟩ :=
-    (EnvM.empty f.ids (S11a.renId m.ren) ρ.inj).bindVals c.structs hargs hplain hp''
+    (EnvM.empty (keys0 f m) (m.rn) ρ.inj).bindVals c.structs hargs hplain hp''
   obtain ⟨e₀, hh, hbs₀, hid⟩ := blks_head hF he₀'
   have hna : NoAgg ((aggDefs f).map (·.1)) env' := by
     intro a ha

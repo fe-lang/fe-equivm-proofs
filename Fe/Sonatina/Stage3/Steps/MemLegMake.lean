@@ -100,15 +100,18 @@ theorem makeSrcs_sound (G : Spec c.structs f f' m geps lds) {b k : Nat} {blk : H
     {e' e : HEnv} {st' st : H.State} (hinv : Inv c f m w b k e' e st' st)
     (hvs : args.mapM (H.evalAggArg c e) = some vs)
     (hf : (H.Val.agg vs).fitsIn c.structs T = true) :
-    (∀ s ∈ srcs, SrcPre (S11a.renId m.ren) e' st' s) ∧
-      ∀ us, List.Forall₂ (SrcAt (S11a.renId m.ren) e' st') srcs us →
+    (∀ s ∈ srcs, SrcPre (m.rn) e' st' s) ∧
+      ∀ us, List.Forall₂ (SrcAt (m.rn) e' st') srcs us →
         ValsRel w.inj us (H.Val.agg vs).leaves := by
   have h63 : aggSrcs c.structs f.decls (aggDefs f) m (63 + 1) a T = .ok srcs := hsrc
   obtain ⟨-, -, fs, ss, hft, hlen, hm, rfl⟩ := aggSrcs_make_inv h63 hD
   have hfe : H.Val.fitsEach c.structs vs fs = true := by simpa only [H.Val.fitsIn, hft] using hf
   obtain ⟨hpre, hrel⟩ := fields_sound G rfl hinv
     (fun y F' srcs' h' hd' => aggSrcs_sound G rfl hb hinv 63 y F' srcs' h' hd')
-    args fs vs ss hvs hfe hm (aggDefs_keys hD) (fun y dd hy hlk => by
+    args fs vs ss hvs hfe hm (aggDefs_keys hD)
+    (fun o ho y hy _ => ops_domAt G.hP hb hinv.reach hs o
+      (by rw [args_aggMake]; exact ho) y (Operand.eq_var_of_mem_ids hy))
+    (fun y dd hy hlk => by
       exact ops_domAt G.hP hb hinv.reach hs (.var y)
         (by rw [args_aggMake]; exact List.mem_filterMap.mpr ⟨.op (.var y), hy, rfl⟩) y rfl)
   exact ⟨hpre, fun us hus => by rw [H.Val.leaves_agg]; exact hrel us hus⟩
@@ -174,7 +177,7 @@ theorem Spec.new_ne_slot (G : Spec structs f f' m geps lds) {x sl : Nat} (hx : x
   · exact G.ld_ne_slot h hs
 
 theorem Spec.new_ne_ren (G : Spec structs f f' m geps lds) {x y : Nat} (hx : x ∈ geps ++ lds)
-    (hy : y ∈ f.ids) : S11a.renId m.ren y ≠ x := by
+    (hy : y ∈ f.ids) : m.rn y ≠ x := by
   rcases List.mem_append.mp hx with h | h
   · exact G.ren_ne_gep hy h
   · exact G.ren_ne_ld hy h
@@ -182,24 +185,30 @@ theorem Spec.new_ne_ren (G : Spec structs f f' m geps lds) {x y : Nat} (hx : x �
 /-- A new id is not read by a source of a window. -/
 theorem Spec.src_fresh (G : Spec structs f f' m geps lds) {srcs : List LeafSrc}
     (hok : ∀ s ∈ srcs, s.Ok structs ∧ (∀ o, s = .op o → ∀ y ∈ o.ids, y ∈ f.ids) ∧
-      ∀ sl sT k leaf, s = .slot sl sT k leaf → ∃ y s' j, (aggDefs f).lookup y = some (.ext sT s' j) ∧
-        m.slotOf.lookup y = some sl ∧ m.slots.lookup sl = some sT)
+      (∀ sl sT k leaf, s = .slot sl sT k leaf → ∃ y s' j,
+        (aggDefs f).lookup y = some (.ext sT s' j) ∧
+        m.slotOf.lookup y = some sl ∧ m.slots.lookup sl = some sT) ∧
+      ∀ l, s = .snap l → l ∈ m.snapIds)
     {x : Nat} (hx : x ∈ geps ++ lds) {s : LeafSrc} (hs : s ∈ srcs) :
-    x ∉ s.ids (S11a.renId m.ren) := by
+    x ∉ s.ids (m.rn) := by
   cases s with
   | op o =>
     cases o with
     | var y =>
       intro hm
       have hy : y ∈ f.ids := (hok _ hs).2.1 (.var y) rfl y (by simp [Operand.ids])
-      have : x = S11a.renId m.ren y := by simpa [LeafSrc.ids, renOp, Operand.ids] using hm
+      have : x = m.rn y := by simpa [LeafSrc.ids, renOp, Operand.ids] using hm
       exact G.new_ne_ren hx hy this.symm
     | imm b n => simp [LeafSrc.ids, renOp, Operand.ids]
   | slot sl sT k leaf =>
     intro hm
     have : x = sl := by simpa [LeafSrc.ids] using hm
-    obtain ⟨y, s', j, -, -, hsl⟩ := (hok _ hs).2.2 sl sT k leaf rfl
+    obtain ⟨y, s', j, -, -, hsl⟩ := (hok _ hs).2.2.1 sl sT k leaf rfl
     exact G.new_ne_slot hx (List.mem_map_of_mem (f := (·.1)) (Steps.mem_of_lookup hsl)) this
+  | snap l =>
+    intro hm
+    have : x = l := by simpa [LeafSrc.ids] using hm
+    exact G.snap_ne_new hx ((hok _ hs).2.2.2 l rfl) this
 
 end ids
 
@@ -221,11 +230,11 @@ theorem make_virt (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c 
   obtain ⟨vs, hvs, hf, hst, hbd⟩ := make_input (I := I) G hb hs hD hsrc hinv
   have haD : a ∈ (aggDefs f).map (·.1) := List.mem_map_of_mem (f := (·.1)) (Steps.mem_of_lookup hD)
   refine .inl ⟨[.agg vs], e.insert a (.agg vs), e', w, st', st, InjW.le_refl w, hst, hbd, ?_, h⟩
-  refine inv_next G hb hs hinv (InjW.le_refl w) hinv.stw ?_ hinv.noAgg
+  refine inv_next0 G hb hs hinv (InjW.le_refl w) hinv.stw ?_ hinv.noAgg
     (point_succ G.hP hb hs hinv.pt hbd) hinv.slots ?_ (fun _ _ => rfl)
-    (fun _ _ _ _ _ _ _ _ => rfl) ?_ ?_
+    (fun _ _ _ _ _ _ _ _ => rfl) (fun _ _ => rfl) ?_ ?_ ?_ ?_
   · refine envM_insert_in hinv.env ?_
-    rw [S11a.renId_none (G.ren_agg haD)]
+    rw [G.rn_agg haD]
     exact hinv.noAgg a haD
   · intro x hx
     have hax : a ≠ x := fun h => hx (by simp [h])
@@ -241,6 +250,14 @@ theorem make_virt (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c 
     have haa : a' = a := by simpa using ha'
     rw [haa, hso] at hso'
     cases hso'
+  · intro x l hl hdom hx
+    have hxa : x = a := by simpa using hx
+    rw [hxa, G.views_agg haD] at hl
+    cases hl
+  · intro r T' addr pairs hlk' hsn hdom hr
+    have hra : r = a := by simpa using hr
+    rw [hra, hD] at hlk'
+    cases hlk'
 
 /-- `agg.make` of the tier with a slot: the output runs the window of its leaves into it. -/
 theorem make_slot (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c I)} {b k : Nat}
@@ -251,7 +268,7 @@ theorem make_slot (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c 
     (hsrc : aggSrcs c.structs f.decls (aggDefs f) m sizeFuel a T = .ok srcs)
     (hso : m.slotOf.lookup a = some sl) (hsl : m.slots.lookup sl = some T)
     (hlay : aggLayout c.structs T = some ls)
-    (hw : copyWin T (.var sl) (S11a.renId m.ren) ls srcs body' = some (gs, lds', body''))
+    (hw : copyWin T (.var sl) (m.rn) ls srcs body' = some (gs, lds', body''))
     (hgs : ∀ g ∈ gs, g ∈ geps) (hls : ∀ x ∈ lds', x ∈ lds) {w : InjW} {e' e : HEnv}
     {st' st : H.State} (hinv : Inv c f m w b k e' e st' st) {o' : BOut H.Val H.State H.Outcome}
     (h : ExecBodyO (HLang c I) C' e' body' st' o') :
@@ -274,10 +291,11 @@ theorem make_slot (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c 
     intro s hs'
     cases s with
     | op o => trivial
+    | snap l => trivial
     | slot sl' sT k' leaf =>
       intro b' hb' hbb
       rw [hbb] at hb'
-      obtain ⟨y, s'', j, hyD, hyso, hysl⟩ := (hok _ hs').2.2 sl' sT k' leaf rfl
+      obtain ⟨y, s'', j, hyD, hyso, hysl⟩ := (hok _ hs').2.2.1 sl' sT k' leaf rfl
       obtain ⟨b₁, -, -, hep₁, -, -, -, -, -, -, -, hdist₁⟩ :=
         hinv.slots (sl', sT) (Steps.mem_of_lookup hysl)
       have hep₁' : e'[sl']? = some (.ptr b₁ 0) := hep₁
@@ -291,14 +309,14 @@ theorem make_slot (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c 
       cases hyD
   have hdis : ∀ g ∈ gs, g ∉ lds' := fun g hg hm => G.ld_ne_gep (hls _ hm) (hgs g hg) rfl
   have hfr : ∀ x ∈ gs ++ lds', x ∉ (Operand.var sl).ids ∧
-      ∀ s ∈ srcs, x ∉ s.ids (S11a.renId m.ren) := by
+      ∀ s ∈ srcs, x ∉ s.ids (m.rn) := by
     intro x hx
     have hxn := Spec.new_of hgs hls hx
     refine ⟨fun hm => ?_, fun s hs' => G.src_fresh hok hxn hs'⟩
     have : x = sl := by simpa [Operand.ids] using hm
     exact G.new_ne_slot hxn hslid this
   obtain ⟨us, ea, hfit'', hsrc'', hea, hrest⟩ := copyWin_run (c := c) (I := I) (C := C')
-    (T := T) (dst := .var sl) (ren := S11a.renId m.ren) (d := b₀) (off := 0) ls srcs 0 body' gs
+    (T := T) (dst := .var sl) (ren := m.rn) (d := b₀) (off := 0) ls srcs 0 body' gs
     lds' body'' e' st' blk₀ o' hw (by simpa [H.evalOp] using hep)
     (fun i l hl => by rw [Nat.zero_add]; exact hlk i l hl)
     (fun s hs' => ⟨(hok s hs').1, hpre s hs', hdisj s hs'⟩) hbl (by omega) (by omega) hfr hdis h
@@ -332,12 +350,13 @@ theorem make_slot (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c 
     fun _ _ h₂ => writeLeaves_size_get (b := b₀) st' 0 hsc h₂
   have hinv₁ : Inv c f m w b (k + 1) ea (e.insert a (.agg vs)) (writeLeaves st' b₀ 0 (v₀ :: vs₀))
       st := by
-    refine inv_next G hb hs hinv (InjW.le_refl w) hstw ?_
+    refine inv_next0 G hb hs hinv (InjW.le_refl w) hstw ?_
       (noAgg_frame hgnot hea hinv.noAgg) (point_succ G.hP hb hs hinv.pt hbd)
-      (slots_frame hinv.slots hsl' hblk) ?_ hsl' ?_ ?_ ?_
-    · refine envM_insert_in (envM_frame (X := gs ++ lds') (fun g hg k hk => G.new_ne_ren (Spec.new_of hgs hls hg) hk) hea
+      (slots_frame hinv.slots hsl' hblk) ?_ hsl' ?_
+      (fun l hl => hea l (fun hx => G.snap_ne_new (Spec.new_of hgs hls hx) hl rfl)) ?_ ?_ ?_ ?_
+    · refine envM_insert_in (envM_frame (X := gs ++ lds') (fun g hg k hk => G.new_ne_ren (Spec.new_of hgs hls hg) (mem_keys0.mp hk).1) hea
         hinv.env) ?_
-      rw [S11a.renId_none (G.ren_agg haD), hea a (fun hg => hgnot a hg (aggDefs_ids haD))]
+      rw [G.rn_agg haD, hea a (fun hg => hgnot a hg (aggDefs_ids haD))]
       exact hinv.noAgg a haD
     · intro x hx
       have hax : a ≠ x := fun h => hx (by simp [h])
@@ -374,6 +393,14 @@ theorem make_slot (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c 
           omega
         have := cellsAt_writeLeaves st' hb₀ v₀ vs₀ hsc hsz₂ hj
         rwa [Nat.zero_add] at this
+    · intro x l hl hdom hx
+      have hxa : x = a := by simpa using hx
+      rw [hxa, G.views_agg haD] at hl
+      cases hl
+    · intro r T' addr pairs hlk' hsn hdom hr
+      have hra : r = a := by simpa using hr
+      rw [hra, hD] at hlk'
+      cases hlk'
   exact .inl ⟨[.agg vs], e.insert a (.agg vs), ea, w, writeLeaves st' b₀ 0 (v₀ :: vs₀), st,
     InjW.le_refl w, hst, hbd, hinv₁, hrest⟩
 

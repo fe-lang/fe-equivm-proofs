@@ -258,4 +258,194 @@ theorem zeroOf_leaves {structs : List (String × List Ty)} {zT : Ty} {z : H.Val}
   have := fitsIn_leaves_length hf hl
   simpa using this
 
+/-! ## A typed load, leaf by leaf -/
+
+section loadTy
+
+variable {structs : List (String × List Ty)} (st : H.State) (b : Nat)
+
+/-- The load of a value type, at any fuel: the value, 32 bytes. -/
+theorem loadTy_leaf_value {fuel o : Nat} {T : Ty} {ls : List Leaf} {v : H.Val} {n : Nat}
+    (hv : Ty.value T = true) (hl : aggLeaves structs fuel T = some ls)
+    (hld : st.loadTy structs b fuel o T = some (v, n)) :
+    n = 32 * ls.length ∧ v.leaves.length = ls.length ∧
+      ∀ (i : Nat) (l : Leaf) (u : H.Val), ls[i]? = some l → v.leaves[i]? = some u →
+        st.load b (o + 32 * i) l.ty = some u := by
+  rw [aggLeaves_value hv] at hl
+  cases hl
+  have hty : (∃ k, T = .int k) ∨ ∃ p, T = .ptr p := by
+    cases T <;> simp_all [Ty.value]
+  have hld' : st.load b o T = some v ∧ n = 32 := by
+    rcases hty with ⟨k, rfl⟩ | ⟨p, rfl⟩
+    · have := hld
+      simp only [H.State.loadTy, Option.map_eq_some_iff, Prod.mk.injEq] at this
+      obtain ⟨v₀, h₀, rfl, rfl⟩ := this
+      exact ⟨h₀, rfl⟩
+    · have := hld
+      simp only [H.State.loadTy, Option.map_eq_some_iff, Prod.mk.injEq] at this
+      obtain ⟨v₀, h₀, rfl, rfl⟩ := this
+      exact ⟨h₀, rfl⟩
+  obtain ⟨hld₁, rfl⟩ := hld'
+  have hsc : v.isScalar = true := H.Val.isScalar_of_fits (H.State.load_fits st hty hld₁)
+  have hl1 : v.leaves = [v] := H.Val.leaves_scalar hsc
+  refine ⟨by simp, by simp [hl1], fun i l u hi hu => ?_⟩
+  rw [hl1] at hu
+  cases i with
+  | zero =>
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at hi hu
+    subst hi; subst hu
+    simpa using hld₁
+  | succ i => simp at hi
+
+/-- The loads of the fields one after the other, from the offset where the previous ended: leaf `i`
+    of the aggregate is a load of the leaf's type at `o + 32 i`. -/
+theorem loadTy_foldl {fuel : Nat}
+    (ih : ∀ (o : Nat) (T : Ty) (ls : List Leaf) (v : H.Val) (n : Nat),
+      aggLeaves structs fuel T = some ls → st.loadTy structs b fuel o T = some (v, n) →
+      n = 32 * ls.length ∧ v.leaves.length = ls.length ∧
+        ∀ (i : Nat) (l : Leaf) (u : H.Val), ls[i]? = some l → v.leaves[i]? = some u →
+          st.load b (o + 32 * i) l.ty = some u) (o : Nat) :
+    ∀ (fs : List Ty) (n0 : Nat) (lss : List (List Leaf)) (accVs : List H.Val) (accN : Nat)
+      (lsAcc : List Leaf) (vs : List H.Val) (n : Nat),
+      ((fs.zipIdx n0).mapM fun (F, i) =>
+        (aggLeaves structs fuel F).map fun (ls : List Leaf) =>
+          ls.map (fun (l : Leaf) => Leaf.mk (i :: l.path) l.ty)) = some lss →
+      accN = 32 * lsAcc.length → (H.Val.leavesAll accVs).length = lsAcc.length →
+      (∀ (i : Nat) (l : Leaf) (u : H.Val), lsAcc[i]? = some l →
+        (H.Val.leavesAll accVs)[i]? = some u → st.load b (o + 32 * i) l.ty = some u) →
+      fs.foldlM (fun (acc : List H.Val × Nat) t => do
+          let (v, m) ← st.loadTy structs b fuel (o + acc.2) t
+          return (acc.1 ++ [v], acc.2 + m)) (accVs, accN) = some (vs, n) →
+      n = 32 * (lsAcc ++ lss.flatten).length ∧
+        (H.Val.leavesAll vs).length = (lsAcc ++ lss.flatten).length ∧
+        ∀ (i : Nat) (l : Leaf) (u : H.Val), (lsAcc ++ lss.flatten)[i]? = some l →
+          (H.Val.leavesAll vs)[i]? = some u → st.load b (o + 32 * i) l.ty = some u
+  | [], n0, lss, accVs, accN, lsAcc, vs, n, hm, h1, h2, h3, hf => by
+    simp only [List.zipIdx_nil, List.mapM_nil, Option.pure_def, Option.some.injEq] at hm
+    subst hm
+    simp only [List.foldlM_nil, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at hf
+    obtain ⟨rfl, rfl⟩ := hf
+    exact ⟨by simpa using h1, by simpa using h2, by simpa using h3⟩
+  | F :: fs, n0, lss, accVs, accN, lsAcc, vs, n, hm, h1, h2, h3, hf => by
+    rw [List.zipIdx_cons] at hm
+    obtain ⟨l₁, lss', hl, hr, rfl⟩ := (mapM_cons_some _ _ _ _).mp hm
+    obtain ⟨lsF, hlsF, rfl⟩ := Option.map_eq_some_iff.mp hl
+    simp only [List.foldlM_cons] at hf
+    obtain ⟨⟨v₁, m₁⟩, hv₁, hrest⟩ : ∃ r : H.Val × Nat,
+        st.loadTy structs b fuel (o + accN) F = some r ∧
+        fs.foldlM (fun (acc : List H.Val × Nat) t => do
+          let (v, m) ← st.loadTy structs b fuel (o + acc.2) t
+          return (acc.1 ++ [v], acc.2 + m)) (accVs ++ [r.1], accN + r.2) = some (vs, n) := by
+      cases hlt : st.loadTy structs b fuel (o + accN) F with
+      | none => simp [hlt] at hf
+      | some r => exact ⟨r, rfl, by simpa [hlt] using hf⟩
+    obtain ⟨hm₁, hlen₁, hleaf₁⟩ := ih (o + accN) F lsF v₁ m₁ hlsF hv₁
+    have hlen : (lsF.map fun (l : Leaf) => Leaf.mk (n0 :: l.path) l.ty).length = lsF.length := by
+      simp
+    have := loadTy_foldl ih o fs (n0 + 1) lss' (accVs ++ [v₁]) (accN + m₁)
+      (lsAcc ++ lsF.map fun (l : Leaf) => Leaf.mk (n0 :: l.path) l.ty) vs n hr
+      (by rw [List.length_append, hlen, hm₁, h1]; omega)
+      (by
+        simp only [H.Val.leavesAll_append, H.Val.leavesAll, List.append_nil, List.length_append,
+          hlen, h2, hlen₁])
+      (by
+        intro i l u hi hu
+        simp only [H.Val.leavesAll_append, H.Val.leavesAll, List.append_nil] at hu
+        by_cases hlt : i < lsAcc.length
+        · rw [List.getElem?_append_left hlt] at hi
+          rw [List.getElem?_append_left (by omega)] at hu
+          exact h3 i l u hi hu
+        · rw [List.getElem?_append_right (by omega)] at hi
+          rw [List.getElem?_append_right (by omega)] at hu
+          obtain ⟨lF, hlF, hty⟩ : ∃ lF, lsF[i - lsAcc.length]? = some lF ∧ l.ty = lF.ty := by
+            simp only [List.getElem?_map, Option.map_eq_some_iff] at hi
+            obtain ⟨lF, hlF, rfl⟩ := hi
+            exact ⟨lF, hlF, rfl⟩
+          have := hleaf₁ (i - lsAcc.length) lF u hlF (by rw [← h2]; exact hu)
+          rw [hty]
+          have hi' : o + accN + 32 * (i - lsAcc.length) = o + 32 * i := by
+            rw [h1]; omega
+          rw [← hi']
+          exact this)
+      (by simpa using hrest)
+    obtain ⟨hn, hvl, hld⟩ := this
+    refine ⟨by simpa [List.append_assoc] using hn, by simpa [List.append_assoc] using hvl, ?_⟩
+    intro i l u hi hu
+    exact hld i l u (by simpa [List.append_assoc] using hi) hu
+
+/-- A typed load of a struct or array is the loads of its fields one after the other. -/
+theorem loadTy_fields {fuel o : Nat} {T : Ty} {fs : List Ty} {v : H.Val} {n : Nat}
+    (hft : T.fieldTys structs = some fs) (hi : ∀ k, T ≠ .int k) (hp : ∀ p, T ≠ .ptr p)
+    (hld : st.loadTy structs b (fuel + 1) o T = some (v, n)) :
+    ∃ vs, fs.foldlM (fun (acc : List H.Val × Nat) t => do
+        let (v, m) ← st.loadTy structs b fuel (o + acc.2) t
+        return (acc.1 ++ [v], acc.2 + m)) ([], 0) = some (vs, n) ∧ v = .agg vs := by
+  have key : ∀ (hh : ∃ r : List H.Val × Nat, fs.foldlM (fun (acc : List H.Val × Nat) t => do
+        let (v, m) ← st.loadTy structs b fuel (o + acc.2) t
+        return (acc.1 ++ [v], acc.2 + m)) ([], 0) = some r) , True := fun _ => trivial
+  have hgen : ∀ (r : Option (List H.Val × Nat)),
+      (fs.foldlM (fun (acc : List H.Val × Nat) t => do
+        let (v, m) ← st.loadTy structs b fuel (o + acc.2) t
+        return (acc.1 ++ [v], acc.2 + m)) ([], 0) = r) →
+      ((r.bind fun x => some (H.Val.agg x.1, x.2)) = some (v, n)) →
+      ∃ vs, fs.foldlM (fun (acc : List H.Val × Nat) t => do
+        let (v, m) ← st.loadTy structs b fuel (o + acc.2) t
+        return (acc.1 ++ [v], acc.2 + m)) ([], 0) = some (vs, n) ∧ v = .agg vs := by
+    intro r hr hb
+    cases r with
+    | none => simp at hb
+    | some x =>
+      obtain ⟨vs, n'⟩ := x
+      simp only [Option.bind_some, Option.some.injEq, Prod.mk.injEq] at hb
+      obtain ⟨hv, hn⟩ := hb
+      subst hv; subst hn
+      exact ⟨vs, hr, rfl⟩
+  cases T with
+  | int k => exact absurd rfl (hi k)
+  | ptr p => exact absurd rfl (hp p)
+  | unit => simp [Ty.fieldTys] at hft
+  | objRef x => simp [Ty.fieldTys] at hft
+  | constRef x => simp [Ty.fieldTys] at hft
+  | struct nm =>
+    simp only [H.State.loadTy, hft] at hld
+    exact hgen _ rfl hld
+  | array e k =>
+    simp only [H.State.loadTy, hft] at hld
+    exact hgen _ rfl hld
+
+/-- The leaves of a typed load: each is the load of the leaf's type at `o + 32 i`. -/
+theorem loadTy_leaf : ∀ (fuel o : Nat) (T : Ty) (ls : List Leaf) (v : H.Val) (n : Nat),
+    aggLeaves structs fuel T = some ls → st.loadTy structs b fuel o T = some (v, n) →
+    n = 32 * ls.length ∧ v.leaves.length = ls.length ∧
+      ∀ (i : Nat) (l : Leaf) (u : H.Val), ls[i]? = some l → v.leaves[i]? = some u →
+        st.load b (o + 32 * i) l.ty = some u := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro o T ls v n hl hld
+    by_cases hv : Ty.value T = true
+    · exact loadTy_leaf_value st b hv hl hld
+    · have hv' : Ty.value T = false := by simpa using hv
+      obtain ⟨fuel', fs, lss, hf, -⟩ := aggLeaves_agg hl hv'
+      omega
+  | succ fuel ih =>
+    intro o T ls v n hl hld
+    by_cases hv : Ty.value T = true
+    · exact loadTy_leaf_value st b hv hl hld
+    · have hv' : Ty.value T = false := by simpa using hv
+      obtain ⟨fuel', fs, lss, hf, hft, hm, rfl⟩ := aggLeaves_agg hl hv'
+      have hfu : fuel' = fuel := by omega
+      subst hfu
+      have hnot : (∀ k, T ≠ .int k) ∧ (∀ p, T ≠ .ptr p) := by
+        refine ⟨fun k hk => ?_, fun p hp => ?_⟩
+        · rw [hk] at hft; simp [Ty.fieldTys] at hft
+        · rw [hp] at hft; simp [Ty.fieldTys] at hft
+      obtain ⟨vs, hfold, rfl⟩ := loadTy_fields st b hft hnot.1 hnot.2 hld
+      obtain ⟨hn, hvl, hld'⟩ := loadTy_foldl st b ih o fs 0 lss [] 0 [] vs n hm rfl (by simp [H.Val.leavesAll])
+        (fun i l u hi => by simp at hi) hfold
+      refine ⟨by simpa using hn, by simpa [H.Val.leaves_agg] using hvl, fun i l u hi hu => ?_⟩
+      exact hld' i l u (by simpa using hi) (by simpa [H.Val.leaves_agg] using hu)
+
+end loadTy
+
 end Fe.Sonatina.Stage3.Place.MemLeg

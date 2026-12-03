@@ -4,7 +4,7 @@ import Fe.Sonatina.Stage3.Steps.S13Examples
 /-!
 # FeConstant's and FeERC20's bytes to the IR before the memory legalization
 
-`slice3b_sound` for FeConstant and FeERC20 as corpus v16 builds them at `-O0`, with every hypothesis
+`slice3b_sound` for FeConstant and FeERC20 as corpus v18 builds them at `-O0`, with every hypothesis
 decided by the kernel: the three of `Place.Examples` (`validate`, `check`, `placeCheck`, for the Slice-1 fixture
 `Place.Examples.FeConstant`), the split (`S13.check` from `S13.Examples.FeConstant.before` to the
 Slice-1 fixture's object: the two fixtures are the same sidecar file), the four early passes

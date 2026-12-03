@@ -58,11 +58,11 @@ variable {c : H.Ctx} {I : ExecutionEnv} {structs : List (String × List Ty)} {f 
 
 /-- A new id is not read by a renamed operand of the input. -/
 theorem Spec.new_ne_renOp (G : Spec structs f f' m geps lds) {x : Nat} (hx : x ∈ geps ++ lds)
-    {o : Operand} (ho : ∀ y ∈ o.ids, y ∈ f.ids) : x ∉ (renOp (S11a.renId m.ren) o).ids := by
+    {o : Operand} (ho : ∀ y ∈ o.ids, y ∈ f.ids) : x ∉ (renOp (m.rn) o).ids := by
   cases o with
   | var y =>
     intro hm
-    have : x = S11a.renId m.ren y := by simpa [renOp, Operand.ids] using hm
+    have : x = m.rn y := by simpa [renOp, Operand.ids] using hm
     exact G.new_ne_ren hx (ho y (by simp [Operand.ids])) this.symm
   | imm bb nn => simp [renOp, Operand.ids]
 
@@ -76,7 +76,7 @@ theorem store_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c
     (hlk : (aggDefs f).lookup a = some d) (hdT : d.ty = T) (hvd : valueOp f.decls dst = true)
     (hlay : aggLayout c.structs T = some ls)
     (hsrc : aggSrcs c.structs f.decls (aggDefs f) m sizeFuel a T = .ok srcs)
-    (hw : copyWin T (renOp (S11a.renId m.ren) dst) (S11a.renId m.ren) ls srcs body' =
+    (hw : copyWin T (renOp (m.rn) dst) (m.rn) ls srcs body' =
       some (gs, lds', body''))
     (hgs : ∀ g ∈ gs, g ∈ geps) (hls : ∀ x ∈ lds', x ∈ lds) {w : InjW} {e' e : HEnv}
     {st' st : H.State} (hinv : Inv c f m w b k e' e st' st) {o' : BOut H.Val H.State H.Outcome}
@@ -104,18 +104,20 @@ theorem store_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c
     omega
   have hok := aggSrcs_ok (ids := f.ids) (fun a' T' args' hD' => aggDefs_keys hD') sizeFuel a T
     srcs hsrc
-  have hfr : ∀ y ∈ gs ++ lds', y ∉ (renOp (S11a.renId m.ren) dst).ids ∧
-      ∀ s ∈ srcs, y ∉ s.ids (S11a.renId m.ren) := fun y hy =>
+  have hfr : ∀ y ∈ gs ++ lds', y ∉ (renOp (m.rn) dst).ids ∧
+      ∀ s ∈ srcs, y ∉ s.ids (m.rn) := fun y hy =>
     ⟨G.new_ne_renOp (Spec.new_of hgs hls hy) hkd, fun s hs' => G.src_fresh hok (Spec.new_of hgs hls hy) hs'⟩
   rcases hrx : st.range x (32 * ls.length) with _ | r
   · exact .inr (.inr (.inl ⟨.ub, .ub (hmst1 hrx), .inl (by exact Or.inl rfl)⟩))
-  obtain ⟨x', hx'⟩ : ∃ x', H.evalOp e' (renOp (S11a.renId m.ren) dst) = some x' := by
+  obtain ⟨x', hx'⟩ : ∃ x', H.evalOp e' (renOp (m.rn) dst) = some x' := by
     cases ls with
     | nil => exact absurd rfl hne
     | cons l ls₁ =>
       exact copyWin_base (c := c) (I := I) (C := C') hw
         (fun s hs' => ⟨(hok s hs').1, hpre s hs'⟩) hfr h
-  have hrelx : ValRel w.inj x' x := window_val hkd hinv.env hx' hx
+  have hrelx : ValRel w.inj x' x := window_val (keys := dst.ids) (fun y hy => hy)
+    (hinv.envOps G fun y hy => ⟨hkd y hy, fun _ => ops_domAt G.hP hb hinv.reach hs dst
+      (by simp [HInst.args, HInst.skel, Inst.args]) y (Operand.eq_var_of_mem_ids hy)⟩) hx' hx
   have hor := hinv.stw.base.range_rel hrelx (32 * ls.length)
   rw [hrx] at hor
   obtain ⟨r', hr', hrr⟩ : ∃ r', st'.range x' (32 * ls.length) = some r' ∧ RangeRel w.inj r' r := by
@@ -133,9 +135,10 @@ theorem store_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c
     intro s hs'
     cases s with
     | op o => trivial
+    | snap l => trivial
     | slot sl' sT k' leaf =>
       intro b' hb' hbb
-      obtain ⟨y, s'', j, hyD, hyso, hysl⟩ := (hok _ hs').2.2 sl' sT k' leaf rfl
+      obtain ⟨y, s'', j, hyD, hyso, hysl⟩ := (hok _ hs').2.2.1 sl' sT k' leaf rfl
       obtain ⟨b₁, -, -, hep₁, -, -, -, -, -, hum₁, -, -⟩ :=
         hinv.slots (sl', sT) (Steps.mem_of_lookup hysl)
       have hep₁' : e'[sl']? = some (.ptr b₁ 0) := hep₁
@@ -144,7 +147,7 @@ theorem store_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c
       rw [← hb1, hbb, hm] at hum₁
       cases hum₁
   obtain ⟨us, ea, hfit'', hsrc'', hea', hrest⟩ := copyWin_run (c := c) (I := I) (C := C')
-    (T := T) (dst := renOp (S11a.renId m.ren) dst) (ren := S11a.renId m.ren) (d := d')
+    (T := T) (dst := renOp (m.rn) dst) (ren := m.rn) (d := d')
     (off := o₁) ls srcs 0 body' gs lds' body'' e' st' blk' o' hw hx'
     (fun i l hl => by rw [Nat.zero_add]; exact hlk' i l hl)
     (fun s hs' => ⟨(hok s hs').1, hpre s hs', hdisj s hs'⟩) hbl' (by omega) (by omega) hfr
@@ -172,12 +175,14 @@ theorem store_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c
     hea' _ (fun hg => G.new_ne_slot (Spec.new_of hgs hls hg)
       (List.mem_map_of_mem (f := (·.1)) hp) rfl)
   refine .inl ⟨[], e, ea, w, _, _, InjW.le_refl w, hst, hbd, ?_, hrest⟩
-  refine inv_next G hb hs hinv (InjW.le_refl w) hstw
-    (envM_frame (X := gs ++ lds') (fun g hg k hk => G.new_ne_ren (Spec.new_of hgs hls hg) hk)
+  refine inv_next0 G hb hs hinv (InjW.le_refl w) hstw
+    (envM_frame (X := gs ++ lds')
+      (fun g hg k hk => G.new_ne_ren (Spec.new_of hgs hls hg) (mem_keys0.mp hk).1)
       hea' hinv.env)
     (noAgg_frame hgnot hea' hinv.noAgg) (point_succ G.hP hb hs hinv.pt hbd)
     (slots_frame hinv.slots hsl' fun _ _ h₂ => writeLeaves_size_get (b := d') st' o₁ hsc h₂)
-    (fun _ _ => rfl) hsl' ?_ ?_ ?_
+    (fun _ _ => rfl) hsl' ?_
+    (fun l hl => hea' l (fun hx => G.snap_ne_new (Spec.new_of hgs hls hx) hl rfl)) ?_ ?_ ?_ ?_
   · intro a₂ d₂ sl₂ b₂' hlk₂ hso₂ hdom₂ hep₂
     have hne₂ : b₂' ≠ d' := by
       intro hbb
@@ -195,6 +200,10 @@ theorem store_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c
     simp at ha₂
   · intro a₂ d₂ sl₂ hlk₂ hso₂ hdom₂ ha₂
     simp at ha₂
+  · intro x l hl hdom hx
+    simp at hx
+  · intro r T' addr pairs hlk hsn hdom hr
+    simp at hr
 
 end store
 
