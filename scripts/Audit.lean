@@ -20,6 +20,7 @@ import Fe.Sonatina.Cfg.MiniAdceD
 import Fe.Sonatina.Cfg.AggFacts
 import Fe.Sonatina.Cfg.DomFacts
 import Fe.Sonatina.Stage3.Steps.MemLegSound
+import Fe.Sonatina.Stage3.Steps.ExpandAbiTests
 import Fe.Sonatina.Stage3.Steps.AdceHUpdate
 import Fe.Sonatina.Stage3.Steps.S13ExamplesBin
 import Fe.Sonatina.Stage3.Steps.S13ExamplesBinWETH9
@@ -115,7 +116,11 @@ compositions `FuncSim.trans_eq_inj` and `FuncSim.trans_inj_eq`, `Via.checkFunc_s
 collapse of a branch whose targets reach one block (`Cfg.Collapse`: `checkFunc_spec`, `body_frame`, `body_get`, `local_scalar`,
 `step_br`, `step_brTable`, `reaches_spec`, `collapse_goes`, `termOk_cases`, `chase_run`, `collapse_exec`, `collapse_funcSim`),
 and the whole check of `evm_legalize_adce` (`Cfg.AdceNorm`: `finish_sound`, `go_sound`, `checkFunc_sound`; the step
-`AdceNorm.secCheckUpdate_sound`, `AdceNorm.checkUpdate_sound` and `AdceNorm.checkUpdate_globalsRead`)).  Run:
+`AdceNorm.secCheckUpdate_sound`, `AdceNorm.checkUpdate_sound` and `AdceNorm.checkUpdate_globalsRead`)); the
+aggregate ABI expansion (`ExpandAbi`, `s3/s5`): a changed function is a `FuncSimConv` at the conventions of the
+plans (`func_sim`), a section is refined (`secRefines_of_whySec`), the step on an object
+(`check_sound`, `checkUpdate_sound`, `checkUpdate_globalsRead`) and the kernel's decision of a real FeConstant pair
+(`kernel_secCheckUpdate`, `kernel_checkUpdate`, `kernel_refines`).  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -207,6 +212,14 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.MemLeg.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.MemLeg.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.MemLeg.checkUpdate_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.ExpandAbi.func_sim,
+          ``Fe.Sonatina.Stage3.Place.ExpandAbi.secRefines_of_whySec,
+          ``Fe.Sonatina.Stage3.Place.ExpandAbi.check_sound,
+          ``Fe.Sonatina.Stage3.Place.ExpandAbi.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.ExpandAbi.checkUpdate_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.ExpandAbi.Tests.kernel_secCheckUpdate,
+          ``Fe.Sonatina.Stage3.Place.ExpandAbi.Tests.kernel_checkUpdate,
+          ``Fe.Sonatina.Stage3.Place.ExpandAbi.Tests.kernel_refines,
           ``Fe.Sonatina.Cfg.DefinedH.no_clobber_stmt, ``Fe.Sonatina.Cfg.DefinedH.no_clobber_phi,
           ``Fe.Sonatina.Cfg.DefinedH.domAt_succ, ``Fe.Sonatina.Cfg.DefinedH.domAt_edge,
           ``Fe.Sonatina.Cfg.DefinedH.no_domAt_entry,
