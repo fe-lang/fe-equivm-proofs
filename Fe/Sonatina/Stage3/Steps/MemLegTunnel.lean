@@ -121,7 +121,7 @@ theorem gOf_cases {structs : List (String × List Ty)} {f f' : HFunc}
         checkTunnelH g f' = true := by
   by_cases hc : (decide (f' = f) || checkFunc structs f f') = true
   · left
-    refine ⟨by unfold gOf; rw [if_pos hc], ?_⟩
+    refine ⟨by unfold gOf; rw [ite_eq_left hc], ?_⟩
     simpa using hc
   · right
     have hc' : decide (f' = f) = false ∧ checkFunc structs f f' = false := by
@@ -136,7 +136,7 @@ theorem gOf_cases {structs : List (String × List Ty)} {f f' : HFunc}
     | some g =>
       rw [hm] at hp
       simp only [Bool.and_eq_true] at hp
-      exact ⟨g, rfl, by unfold gOf; rw [if_neg hc, hm]; rfl, hp.1, hp.2⟩
+      exact ⟨g, rfl, by unfold gOf; rw [ite_eq_right hc, hm]; rfl, hp.1, hp.2⟩
 
 theorem secCheckT_sound {S' : HSection} {pre : List HFunc} (h : secCheckT S' pre = true) :
     H.SecRefines (S'.update pre) S' := by
