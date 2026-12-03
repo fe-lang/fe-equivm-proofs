@@ -1,0 +1,274 @@
+import Fe.Sonatina.Stage3.Steps.ExpandAbiInv
+
+/-!
+# Running the windows of the aggregate ABI expansion (`s3/s5`)
+
+The statements a changed function's output has besides the input's are in windows: the
+`agg.make`s that rebuild a parameter or a call's result from its leaves (`matchRebuild`), the
+`extract_value`s that take a leaf out of an aggregate (`matchLeaf`).  Each lemma here takes the run of
+the output's block from the window's first statement and gives the run from the one after it, with
+what the window did to the environment: the aggregate it built, as the leaves it was built from
+(`leaves_inj` then says it is the input's), and that it touched only what is not in scope at its
+start (`frame`) and no image of the renaming but the result (`frameImg`).
+-/
+
+namespace Fe.Sonatina.Stage3.Place.ExpandAbi
+
+open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.DefinedH
+open Fe.Sonatina.Steps (DomAt UniqueDefs)
+open Fe.Sonatina.Stage3.Place.MemLeg (aggLeaves aggLeaves_value stmtAt_of_hblock)
+
+/-- The output function, one of its reachable blocks, and the tables the checker matched with. -/
+structure OutCtx (c : H.Ctx) (f' : HFunc) (X : Out) (b : Nat) (B' : HBlock) : Prop where
+  hP : hPre f' = true
+  structs : X.structs = c.structs
+  D : X.D = Steps.defsOf f'.skel
+  T : X.T = Steps.domTree f'.skel
+  makes : X.makes = makesOf X.D X.T f'
+  hb : f'.block? b = some B'
+  reach : (f'.dom.reach.find? b).isSome = true
+
+/-- What a window did, from the point `k` with the environment `env` to the point `k₁` with `env₁`. -/
+structure Won (c : H.Ctx) (f' : HFunc) (X : Out) (b : Nat) (excl : List Nat) (env : HEnv) (k : Nat)
+    (env₁ : HEnv) (k₁ : Nat) : Prop where
+  agg : AggOk c f' b k₁ env₁
+  mono : k ≤ k₁
+  frame : ∀ x, DomAt f'.skel f'.dom b k x → env₁[x]? = env[x]?
+  frameImg : ∀ x, (X.imgs.find? x).isSome = true → x ∉ excl → env₁[x]? = env[x]?
+  scope : ∀ x, DomAt f'.skel f'.dom b k x → DomAt f'.skel f'.dom b k₁ x
+
+theorem Won.refl {c : H.Ctx} {f' : HFunc} {X : Out} {b : Nat} {excl : List Nat} {env : HEnv} {k : Nat}
+    (h : AggOk c f' b k env) : Won c f' X b excl env k env k :=
+  ⟨h, Nat.le_refl _, fun _ _ => rfl, fun _ _ _ => rfl, fun _ h => h⟩
+
+theorem Won.trans {c : H.Ctx} {f' : HFunc} {X : Out} {b : Nat} {excl : List Nat} {env env₁ env₂ : HEnv}
+    {k k₁ k₂ : Nat} (h₁ : Won c f' X b excl env k env₁ k₁) (h₂ : Won c f' X b excl env₁ k₁ env₂ k₂) :
+    Won c f' X b excl env k env₂ k₂ :=
+  ⟨h₂.agg, Nat.le_trans h₁.mono h₂.mono,
+    fun x hx => (h₂.frame x (h₁.scope x hx)).trans (h₁.frame x hx),
+    fun x hx hn => (h₂.frameImg x hx hn).trans (h₁.frameImg x hx hn),
+    fun x hx => h₂.scope x (h₁.scope x hx)⟩
+
+theorem Won.excl {c : H.Ctx} {f' : HFunc} {X : Out} {b : Nat} {excl excl' : List Nat} {env env₁ : HEnv}
+    {k k₁ : Nat} (h : Won c f' X b excl env k env₁ k₁) (hs : ∀ x ∈ excl, x ∈ excl') :
+    Won c f' X b excl' env k env₁ k₁ :=
+  ⟨h.agg, h.mono, h.frame, fun x hx hn => h.frameImg x hx (fun hm => hn (hs x hm)), h.scope⟩
+
+theorem drop_cons_of_getElem? {α : Type} {l : List α} {k : Nat} {s : α} (h : l[k]? = some s) :
+    l.drop k = s :: l.drop (k + 1) := by
+  obtain ⟨hk, hs⟩ := List.getElem?_eq_some_iff.mp h
+  rw [List.drop_eq_getElem_cons hk, hs]
+
+theorem mapM_frame (e e₁ : HEnv) (ids : List Nat) (h : ∀ x ∈ ids, e₁[x]? = e[x]?) :
+    ids.mapM (fun x => e₁[x]?) = ids.mapM (fun x => e[x]?) :=
+  mapM_congr_some h
+
+theorem Won.drop_root {c : H.Ctx} {f' : HFunc} {X : Out} {b : Nat} {r : Nat} {env env₁ : HEnv}
+    {k k₁ : Nat} (h : Won c f' X b [r] env k env₁ k₁) (hr : (X.imgs.find? r).isNone = true) :
+    Won c f' X b [] env k env₁ k₁ :=
+  ⟨h.agg, h.mono, h.frame, fun x hx _ => h.frameImg x hx (fun hm => by
+    simp only [List.mem_singleton] at hm
+    subst hm
+    simp [Option.isNone_iff_eq_none.mp hr] at hx), h.scope⟩
+
+section rebuild
+
+variable {c : H.Ctx} {I : ExecutionEnv} {f' : HFunc} {X : Out} {b : Nat} {B' : HBlock}
+
+/-- What `matchRebuild` with this fuel says of a run. -/
+def RebuildExec (O : OutCtx c f' X b B') (C : CallRel (HLang c I)) (fuel : Nat) : Prop :=
+  ∀ (T : Ty) (k : Nat) (ids : List Nat) (k₁ : Nat) (ids₁ : List Nat) (r : Nat) (env : HEnv)
+    (st : H.State) (o : (HLang c I).BO) (ws : List H.Val),
+    matchRebuild c.structs X.imgs B'.body fuel T (k, ids) = some (k₁, ids₁, r) →
+    (∀ x ∈ ids, DomAt f'.skel f'.dom b k x) → ids.mapM (fun x => env[x]?) = some ws →
+    (∀ w ∈ ws, w.isScalar = true) → AggOk c f' b k env →
+    ExecBodyO (HLang c I) C env (B'.body.drop k) st o →
+    ∃ (env₁ : HEnv) (v : H.Val) (m : Nat), ids₁ = ids.drop m ∧ ExecBodyO (HLang c I) C env₁ (B'.body.drop k₁) st o ∧
+      Won c f' X b [r] env k env₁ k₁ ∧ env₁[r]? = some v ∧ v.fitsIn c.structs T = true ∧
+      v.leaves = ws.take m ∧ DomAt f'.skel f'.dom b k₁ r
+
+theorem rebuildFields_exec (O : OutCtx c f' X b B') (C : CallRel (HLang c I)) (fuel : Nat)
+    (ih : RebuildExec O C fuel) :
+    ∀ (Fs : List Ty) (k : Nat) (ids : List Nat) (args : List AggArg) (k₁ : Nat) (ids₁ : List Nat)
+      (args₁ : List AggArg) (env : HEnv) (st : H.State) (o : (HLang c I).BO) (ws L₀ : List H.Val),
+      rebuildFields c.structs X.imgs (fun st F => matchRebuild c.structs X.imgs B'.body fuel F st)
+        Fs (k, ids, args) = some (k₁, ids₁, args₁) →
+      (∀ x ∈ ids, DomAt f'.skel f'.dom b k x) →
+      (∀ x, AggArg.op (.var x) ∈ args → DomAt f'.skel f'.dom b k x) →
+      ids.mapM (fun x => env[x]?) = some ws → (∀ w ∈ ws, w.isScalar = true) → AggOk c f' b k env →
+      ExecBodyO (HLang c I) C env (B'.body.drop k) st o →
+      (∀ vals, args.mapM (H.evalAggArg c env) = some vals → H.Val.leavesAll vals = L₀) →
+      ∃ (env₁ : HEnv) (m : Nat), ids₁ = ids.drop m ∧ ExecBodyO (HLang c I) C env₁ (B'.body.drop k₁) st o ∧
+        Won c f' X b [] env k env₁ k₁ ∧
+        (∀ x, AggArg.op (.var x) ∈ args₁ → DomAt f'.skel f'.dom b k₁ x) ∧
+        (∀ vals, args₁.mapM (H.evalAggArg c env₁) = some vals →
+          H.Val.leavesAll vals = L₀ ++ ws.take m)
+  | [], k, ids, args, k₁, ids₁, args₁, env, st, o, ws, L₀, h, hin, hargs, hws, hsc, hok, hrun, hacc => by
+    simp only [rebuildFields, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl, rfl⟩ := h
+    exact ⟨env, 0, rfl, hrun, Won.refl hok, hargs, by simpa using hacc⟩
+  | F :: Fs, k, ids, args, k₁, ids₁, args₁, env, st, o, ws, L₀, h, hin, hargs, hws, hsc, hok, hrun,
+      hacc => by
+    simp only [rebuildFields] at h
+    obtain ⟨st', hst, hrest⟩ := Option.bind_eq_some_iff.mp h
+    unfold rebuildField at hst
+    rcases hal : aggLeaves c.structs sizeFuel F with _ | _ | ⟨l, ls⟩
+    · rw [hal] at hst; cases hst
+    · -- no leaf: `zero.F`
+      rw [hal] at hst
+      simp only at hst
+      split at hst
+      · rename_i hT
+        simp only [Option.some.injEq] at hst
+        subst hst
+        have hnv : Ty.value F = false := by
+          by_contra hv
+          rw [aggLeaves_value (by simpa using hv)] at hal
+          cases hal
+        obtain ⟨env₁, m, hids, hrun₁, hw, hargs₁, hacc₁⟩ := rebuildFields_exec O C fuel ih Fs k ids
+          (args ++ [.zero F]) k₁ ids₁ args₁ env st o ws L₀ hrest hin
+          (fun x hx => by
+            rcases List.mem_append.mp hx with hx | hx
+            · exact hargs x hx
+            · simp at hx)
+          hws hsc hok hrun (fun vals hv => by
+            obtain ⟨vals₀, r₂, h₁, h₂, rfl⟩ := mapM_append_inv hv
+            obtain ⟨z, bs, hz, hbs, rfl⟩ := (MemLeg.mapM_cons_some _ _ _ _).mp h₂
+            have hz' : H.Val.zeroOf c.structs sizeFuel F = some z := by
+              simpa [H.evalAggArg, hnv] using hz
+            have hzl : z.leaves = [] := MemLeg.zeroOf_leaves hz' hal
+            have hbs' : bs = [] := by simpa using hbs
+            subst hbs'
+            rw [H.Val.leavesAll_append, hacc vals₀ h₁]
+            simp [H.Val.leavesAll, hzl])
+        exact ⟨env₁, m, hids, hrun₁, hw, hargs₁, hacc₁⟩
+      · cases hst
+    · -- a leaf of a value type, or a child aggregate
+      rw [hal] at hst
+      simp only at hst
+      split at hst
+      · rename_i hv
+        cases ids with
+        | nil => simp at hst
+        | cons x ids' =>
+          simp only [Option.some.injEq] at hst
+          subst hst
+          obtain ⟨w, ws', hxw, hws', rfl⟩ := (MemLeg.mapM_cons_some _ x ids' ws).mp hws
+          have hws_sc : w.isScalar = true := hsc w (List.mem_cons_self ..)
+          have hxin := hin x (List.mem_cons_self ..)
+          obtain ⟨env₁, m, hids, hrun₁, hw, hargs₁, hacc₁⟩ := rebuildFields_exec O C fuel ih Fs k ids'
+            (args ++ [.op (.var x)]) k₁ ids₁ args₁ env st o ws' (L₀ ++ [w]) hrest
+            (fun y hy => hin y (List.mem_cons_of_mem _ hy))
+            (fun y hy => by
+              rcases List.mem_append.mp hy with hy | hy
+              · exact hargs y hy
+              · simp only [List.mem_singleton, AggArg.op.injEq, Operand.var.injEq] at hy
+                rw [hy]
+                exact hxin)
+            hws' (fun w' hw' => hsc w' (List.mem_cons_of_mem _ hw')) hok hrun
+            (fun vals hv => by
+              obtain ⟨vals₀, r₂, h₁, h₂, rfl⟩ := mapM_append_inv hv
+              obtain ⟨z, bs, hz, hbs, rfl⟩ := (MemLeg.mapM_cons_some _ _ _ _).mp h₂
+              have hbs' : bs = [] := by simpa using hbs
+              subst hbs'
+              have hzw : z = w := by simpa [H.evalAggArg, H.evalOp, hxw] using hz.symm
+              subst hzw
+              rw [H.Val.leavesAll_append, hacc vals₀ h₁]
+              simp [H.Val.leavesAll, H.Val.leaves_scalar hws_sc])
+          refine ⟨env₁, m + 1, by simpa using hids, hrun₁, hw, hargs₁, fun vals hv => ?_⟩
+          rw [hacc₁ vals hv]
+          simp [List.append_assoc, List.take_succ_cons]
+      · -- a child
+        rename_i hnv
+        have hnv' : Ty.value F = false := by simpa using hnv
+        rcases hch : matchRebuild c.structs X.imgs B'.body fuel F (k, ids) with _ | ⟨k₂, ids₂, rc⟩
+        · rw [hch] at hst; cases hst
+        · rw [hch] at hst
+          simp only at hst
+          split at hst
+          · rename_i himg
+            simp only [Option.some.injEq] at hst
+            subst hst
+            obtain ⟨env₂, vc, mc, hids₂, hrun₂, hwon, hvc, hfit, hleaf, hdomrc⟩ :=
+              ih F k ids k₂ ids₂ rc env st o ws hch hin hws hsc hok hrun
+            have hwon' := hwon.drop_root himg
+            have hin₂ : ∀ y ∈ ids₂, DomAt f'.skel f'.dom b k₂ y := fun y hy => by
+              rw [hids₂] at hy
+              exact hwon.scope y (hin y (List.mem_of_mem_drop hy))
+            have hargs₂ : ∀ y, AggArg.op (.var y) ∈ args ++ [.op (.var rc)] →
+                DomAt f'.skel f'.dom b k₂ y := fun y hy => by
+              rcases List.mem_append.mp hy with hy | hy
+              · exact hwon.scope y (hargs y hy)
+              · simp only [List.mem_singleton, AggArg.op.injEq, Operand.var.injEq] at hy
+                rw [hy]; exact hdomrc
+            have hws₂ : ids₂.mapM (fun x => env₂[x]?) = some (ws.drop mc) := by
+              rw [hids₂, mapM_frame env env₂ _ (fun y hy => hwon.frame y
+                (hin y (List.mem_of_mem_drop hy)))]
+              exact mapM_drop mc hws
+            obtain ⟨env₁, m, hids, hrun₁, hw, hargs₁, hacc₁⟩ := rebuildFields_exec O C fuel ih Fs k₂ ids₂
+              (args ++ [.op (.var rc)]) k₁ ids₁ args₁ env₂ st o (ws.drop mc) (L₀ ++ ws.take mc) hrest
+              hin₂ hargs₂ hws₂ (fun w hw => hsc w (List.mem_of_mem_drop hw)) hwon.agg hrun₂
+              (fun vals hv => by
+                obtain ⟨vals₀, r₂, h₁, h₂, rfl⟩ := mapM_append_inv hv
+                obtain ⟨z, bs, hz, hbs, rfl⟩ := (MemLeg.mapM_cons_some _ _ _ _).mp h₂
+                have hbs' : bs = [] := by simpa using hbs
+                subst hbs'
+                have hzv : z = vc := by simpa [H.evalAggArg, H.evalOp, hvc] using hz.symm
+                subst hzv
+                rw [evalAggArg_frame (e := env) (fun y hy => hwon.frame y (hargs y hy))] at h₁
+                rw [H.Val.leavesAll_append, hacc vals₀ h₁]
+                simp [H.Val.leavesAll, hleaf])
+            refine ⟨env₁, mc + m, by rw [hids, hids₂, List.drop_drop], hrun₁, hwon'.trans hw, hargs₁,
+              fun vals hv => ?_⟩
+            rw [hacc₁ vals hv, List.take_add, List.append_assoc]
+          · cases hst
+
+theorem rebuildExec_all (O : OutCtx c f' X b B') (C : CallRel (HLang c I)) :
+    ∀ fuel, RebuildExec O C fuel
+  | 0 => by
+    intro T k ids k₁ ids₁ r env st o ws h
+    simp [matchRebuild] at h
+  | fuel + 1 => by
+    intro T k ids k₁ ids₁ r env st o ws h hin hws hsc hok hrun
+    simp only [matchRebuild] at h
+    obtain ⟨fs, hfs, h2⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨⟨k₃, ids₃, args⟩, hloop, h3⟩ := Option.bind_eq_some_iff.mp h2
+    simp only at h3
+    rcases hs : B'.body[k₃]? with _ | s
+    · rw [hs] at h3; cases h3
+    rw [hs] at h3
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h3
+    obtain ⟨r', hr', rfl, rfl, rfl⟩ := h3
+    have hsr := makeRoot_spec hr'
+    obtain ⟨env₃, m, hids, hrun₃, hw, hargs₃, hacc₃⟩ := rebuildFields_exec O C fuel (rebuildExec_all O C fuel)
+      fs k ids [] k₃ ids₃ args env st o ws [] hloop hin (fun x hx => by simp at hx) hws hsc hok hrun
+      (fun vals hv => by simp at hv; subst hv; rfl)
+    rw [drop_cons_of_getElem? hs, hsr] at hrun₃
+    obtain ⟨vals, env₄, hvals, hT, hfit, hbind, hrun₄⟩ := exec_aggMake hrun₃
+    have hs' : B'.body[k₃]? = some ⟨[(r', T)], .aggMake T args⟩ := hsr ▸ hs
+    have hSt : StmtAt f'.skel b k₃ r' := stmtAt_of_hblock O.hb hs' (by simp)
+    have hmake : ∀ ty' args', (⟨[(r', T)], .aggMake T args⟩ : HStmt).inst = .aggMake ty' args' →
+        ∃ vals', args'.mapM (H.evalAggArg c env₃) = some vals' ∧ [H.Val.agg vals] = [.agg vals'] := by
+      intro ty' args' h
+      cases h
+      exact ⟨vals, hvals, rfl⟩
+    have hok4 : AggOk c f' b (k₃ + 1) env₄ := aggOk_step O.hP O.hb O.reach hs' hw.agg hbind hmake
+    have hfr : ∀ x, x ≠ r' → env₄[x]? = env₃[x]? := fun x hx =>
+      (bindVals_get hbind).1 x (by simpa using hx)
+    have hsc3 : ∀ x, DomAt f'.skel f'.dom b k x → x ≠ r' := fun x hx =>
+      scope_ne O.hP hx hSt hw.mono
+    have hr4 : env₄[r']? = some (.agg vals) := by
+      have := bindVals_nth (ds := [(r', T)]) (vs := [H.Val.agg vals]) (by simp) hbind
+        (i := 0) (d := (r', T)) (v := .agg vals) rfl rfl
+      exact this
+    refine ⟨env₄, .agg vals, m, hids, hrun₄, ⟨hok4, Nat.le_succ_of_le hw.mono, fun x hx => ?_,
+      fun x hx hn => ?_, fun x hx => domAt_mono (hw.scope x hx)⟩, hr4, hfit, ?_, domAt_result O.hP hSt⟩
+    · rw [hfr x (hsc3 x hx)]; exact hw.frame x hx
+    · have hne : x ≠ r' := fun h => hn (by simp [h])
+      rw [hfr x hne]; exact hw.frameImg x hx (by simp)
+    · have := hacc₃ vals hvals
+      simpa [H.Val.leaves] using this
+
+end rebuild
+
+end Fe.Sonatina.Stage3.Place.ExpandAbi

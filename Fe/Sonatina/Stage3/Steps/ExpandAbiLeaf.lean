@@ -67,6 +67,54 @@ theorem mapM_some_getElem {α β : Type} {f : α → Option β} :
       obtain ⟨b', hb', hf⟩ := hget ha'
       exact ⟨b', by simpa using hb', hf⟩
 
+theorem mapM_append_inv {α β : Type} {f : α → Option β} {l₁ l₂ : List α} {r : List β}
+    (h : (l₁ ++ l₂).mapM f = some r) :
+    ∃ r₁ r₂, l₁.mapM f = some r₁ ∧ l₂.mapM f = some r₂ ∧ r = r₁ ++ r₂ := by
+  induction l₁ generalizing r with
+  | nil => exact ⟨[], r, rfl, by simpa using h, rfl⟩
+  | cons a l ih =>
+    obtain ⟨b, bs, hb, hl, rfl⟩ := (MemLeg.mapM_cons_some f a (l ++ l₂) r).mp h
+    obtain ⟨r₁, r₂, h₁, h₂, rfl⟩ := ih hl
+    exact ⟨b :: r₁, r₂, (MemLeg.mapM_cons_some f a l _).mpr ⟨b, r₁, hb, h₁, rfl⟩, h₂, rfl⟩
+
+theorem mapM_drop {α β : Type} {f : α → Option β} :
+    ∀ {l : List α} {r : List β} (n : Nat), l.mapM f = some r → (l.drop n).mapM f = some (r.drop n)
+  | [], r, n, h => by
+    simp only [List.mapM_nil, pure, Option.some.injEq] at h
+    subst h; simp
+  | a :: l, r, 0, h => by simpa using h
+  | a :: l, r, n + 1, h => by
+    obtain ⟨b, bs, hb, hl, rfl⟩ := (MemLeg.mapM_cons_some f a l r).mp h
+    simpa using mapM_drop n hl
+
+theorem mapM_take {α β : Type} {f : α → Option β} :
+    ∀ {l : List α} {r : List β} (n : Nat), l.mapM f = some r → (l.take n).mapM f = some (r.take n)
+  | [], r, n, h => by
+    simp only [List.mapM_nil, pure, Option.some.injEq] at h
+    subst h; simp
+  | a :: l, r, 0, h => by simp
+  | a :: l, r, n + 1, h => by
+    obtain ⟨b, bs, hb, hl, rfl⟩ := (MemLeg.mapM_cons_some f a l r).mp h
+    simp only [List.take_succ_cons]
+    exact (MemLeg.mapM_cons_some f a (l.take n) _).mpr ⟨b, bs.take n, hb, mapM_take n hl, rfl⟩
+
+mutual
+theorem Val.leaves_scalar_all : ∀ (v : H.Val), ∀ w ∈ v.leaves, w.isScalar = true
+  | .int b x, w, hw => by simp [H.Val.leaves] at hw; subst hw; rfl
+  | .ptr b o, w, hw => by simp [H.Val.leaves] at hw; subst hw; rfl
+  | .agg fs, w, hw => by
+    simp only [H.Val.leaves] at hw
+    exact Val.leavesAll_scalar_all fs w hw
+
+theorem Val.leavesAll_scalar_all : ∀ (vs : List H.Val), ∀ w ∈ H.Val.leavesAll vs, w.isScalar = true
+  | [], w, hw => by simp [H.Val.leavesAll] at hw
+  | v :: vs, w, hw => by
+    simp only [H.Val.leavesAll, List.mem_append] at hw
+    rcases hw with h | h
+    · exact Val.leaves_scalar_all v w h
+    · exact Val.leavesAll_scalar_all vs w h
+end
+
 /-! ## Leaves by path -/
 
 theorem fitsEach_getElem {structs : List (String × List Ty)} :

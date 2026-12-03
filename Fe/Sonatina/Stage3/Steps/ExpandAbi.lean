@@ -100,26 +100,44 @@ def makesOf (D : NatMap Steps.Def) (T : DomTree) (f : HFunc) : NatMap (Ty × Lis
       if argsInScope D T b.id k args then some (d, (ty, args)) else none
     | _, _ => none)
 
-/-- The fields `tys` of an aggregate to rebuild from the statement `k` and the leaves `ids`: the
-    arguments of its `agg.make` (a leaf's variable, the rebuilt child, `zero.F` for an `F` with no
+/-- One field `F` of an aggregate to rebuild from the statement `k` and the leaves `ids`: its
+    argument for the `agg.make` (a leaf's variable, the rebuilt child, `zero.F` for an `F` with no
     leaf), the next statement and the leaves left.  `rec` rebuilds a child. -/
+def rebuildField (structs : List (String × List Ty)) (imgs : NatMap Unit)
+    (rec : Nat × List Nat → Ty → Option (Nat × List Nat × Nat)) (F : Ty) :
+    Nat × List Nat × List AggArg → Option (Nat × List Nat × List AggArg)
+  | (k, ids, args) =>
+    match aggLeaves structs sizeFuel F with
+    | some [] => if Ty.hType structs sizeFuel F then some (k, ids, args ++ [.zero F]) else none
+    | some _ =>
+      if Ty.value F then
+        match ids with
+        | x :: ids' => some (k, ids', args ++ [.op (.var x)])
+        | [] => none
+      else
+        match rec (k, ids) F with
+        | some (k₂, ids₂, r) =>
+          if (imgs.find? r).isNone then some (k₂, ids₂, args ++ [.op (.var r)]) else none
+        | none => none
+    | none => none
+
+/-- The fields `tys` of an aggregate to rebuild, one after the other. -/
 def rebuildFields (structs : List (String × List Ty)) (imgs : NatMap Unit)
     (rec : Nat × List Nat → Ty → Option (Nat × List Nat × Nat)) :
     List Ty → Nat × List Nat × List AggArg → Option (Nat × List Nat × List AggArg)
   | [], st => some st
-  | F :: Fs, (k, ids, args) => do
-    let st' ← match aggLeaves structs sizeFuel F with
-      | some [] => if Ty.hType structs sizeFuel F then some (k, ids, args ++ [.zero F]) else none
-      | some _ =>
-        if Ty.value F then
-          match ids with
-          | x :: ids' => some (k, ids', args ++ [.op (.var x)])
-          | [] => none
-        else do
-          let (k₂, ids₂, r) ← rec (k, ids) F
-          if (imgs.find? r).isNone then some (k₂, ids₂, args ++ [.op (.var r)]) else none
-      | none => none
-    rebuildFields structs imgs rec Fs st'
+  | F :: Fs, st => (rebuildField structs imgs rec F st).bind (rebuildFields structs imgs rec Fs)
+
+/-- The statement is the `agg.make T args` of one result, of type `T`: the result. -/
+def makeRoot (T : Ty) (args : List AggArg) : HStmt → Option Nat
+  | ⟨[(r, ty)], .aggMake ty' args'⟩ => if ty == T && ty' == T && args' == args then some r else none
+  | _ => none
+
+theorem makeRoot_spec {T : Ty} {args : List AggArg} {s : HStmt} {r : Nat}
+    (h : makeRoot T args s = some r) : s = ⟨[(r, T)], .aggMake T args⟩ := by
+  obtain ⟨dsts, inst⟩ := s
+  rcases dsts with _ | ⟨⟨r', ty⟩, _ | ⟨q, qs⟩⟩ <;> cases inst <;> simp only [makeRoot] at h <;>
+    first | (split at h <;> simp_all) | simp_all
 
 /-- The post-order `agg.make`s from the statement `k` of `body'` that rebuild an aggregate of type `T`
     from the leaves `ids` (the first `n` of them for its `n` leaves): the next statement, the leaves
@@ -133,9 +151,8 @@ def matchRebuild (structs : List (String × List Ty)) (imgs : NatMap Unit) (body
     let (k₁, ids₁, args) ←
       rebuildFields structs imgs (fun st F => matchRebuild structs imgs body' fuel F st) fs (k, ids, [])
     match body'[k₁]? with
-    | some ⟨[(r, ty)], .aggMake ty' args'⟩ =>
-      if ty == T && ty' == T && args' == args then some (k₁ + 1, ids₁, r) else none
-    | _ => none
+    | some s => (makeRoot T args s).map fun r => (k₁ + 1, ids₁, r)
+    | none => none
 
 /-- The leaf at `path` of the aggregate `cur`, of type `curTy`, used at the statement `k` of block `blk`
     of the output: the operand, and the next statement.  Either an `extract_value` of `cur` at the
