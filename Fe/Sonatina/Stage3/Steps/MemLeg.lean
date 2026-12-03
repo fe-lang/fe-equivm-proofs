@@ -393,6 +393,12 @@ def snapSrcs (pairs : Option (List (Nat × Nat))) (fl cnt : Nat) : Except String
       | some l => .ok (.snap l)
       | none => .error "a leaf of a loaded aggregate is not loaded"
 
+/-- The slot a use of the aggregate `x` reads its leaves from: its own, unless the use is to read
+    the loads of the snapshot (`snap`) and `x` is a view of a loaded aggregate. -/
+def readSlot (structs : List (String × List Ty)) (D : List (Nat × AggDef)) (m : LegMap)
+    (snap : Bool) (x : Nat) : Option Nat :=
+  if snap && (projView structs D sizeFuel x).isSome then none else m.slotOf.lookup x
+
 /-- The sources of the leaves of an aggregate that has a slot: the leaves of the slot. -/
 def slotSrcs (structs : List (String × List Ty)) (m : LegMap) (x : Nat) (T : Ty) :
     Except String (List LeafSrc) :=
@@ -409,8 +415,10 @@ def slotSrcs (structs : List (String × List Ty)) (m : LegMap) (x : Nat) (T : Ty
     expanded, whether or not it has a slot, or an `extract_value` in its slot; nothing for the
     `zero.T` of a type with no runtime leaf); for an `extract_value`, its own slot.  Also checks
     that every operand fits its field's type.  A loaded aggregate, or a view of one, with a slot is
-    read from its slot, or, with `snap`, from the loads of its snapshot (a use after the `mload`
-    reads those even if a phi gave the aggregate a slot). -/
+    read from its slot, or, with `snap`, from the loads of its snapshot: the copy of a phi's incoming
+    value reads the slot (the phi's block precedes the `mload` in the pass's walk, which gave the
+    aggregate the slot to be copied from), any other use the snapshot (the walk has been past the
+    `mload`). -/
 def aggSrcs (structs : List (String × List Ty)) (decls : List (Nat × Ty))
     (D : List (Nat × AggDef)) (m : LegMap) (snap : Bool) :
     Nat → Nat → Ty → Except String (List LeafSrc)
@@ -431,7 +439,7 @@ def aggSrcs (structs : List (String × List Ty)) (decls : List (Nat × Ty))
               List.flatten
     | some (.ext T _ _) =>
       if T ≠ F then .error "an aggregate field has another type"
-      else match (if snap then none else m.slotOf.lookup x) with
+      else match readSlot structs D m snap x with
         | some _ => slotSrcs structs m x T
         | none =>
           match projView structs D sizeFuel x with
@@ -439,7 +447,7 @@ def aggSrcs (structs : List (String × List Ty)) (decls : List (Nat × Ty))
           | none => .error "extract_value of an aggregate that is not in a slot"
     | some (.load T _) =>
       if T ≠ F then .error "an aggregate field has another type"
-      else match (if snap then none else m.slotOf.lookup x) with
+      else match readSlot structs D m snap x with
         | some _ => slotSrcs structs m x T
         | none =>
           match projView structs D sizeFuel x with
@@ -531,26 +539,6 @@ def phiSlots (structs : List (String × List Ty)) (decls : List (Nat × Ty))
       else .error "an aggregate phi is not of the tier"
     | _, _ => .error "an aggregate phi has no slot"
 
-/-- The window of an aggregate mstore of `x`, of type `T`, at `dst`: it reads the slots of the loaded
-    aggregates it names, or, if the output's does not, the loads of their snapshots.  The sources
-    read, with whether they are the snapshots', and the window's pointers, loads and rest. -/
-def storeWin (structs : List (String × List Ty)) (decls : List (Nat × Ty))
-    (D : List (Nat × AggDef)) (m : LegMap) (x : Nat) (T : Ty) (dst : Operand) (ls : List Leaf)
-    (body' : List HStmt) :
-    Except String (Bool × List LeafSrc × List Nat × List Nat × List HStmt) :=
-  match aggSrcs structs decls D m false sizeFuel x T with
-  | .error e => .error e
-  | .ok srcs =>
-    match copyWin T dst m.rn ls srcs body' with
-    | some (gs, lds, body'') => .ok (false, srcs, gs, lds, body'')
-    | none =>
-      match aggSrcs structs decls D m true sizeFuel x T with
-      | .error _ => .error "the stores of an mstore differ"
-      | .ok srcs' =>
-        match copyWin T dst m.rn ls srcs' body' with
-        | none => .error "the stores of an mstore differ"
-        | some (gs, lds, body'') => .ok (true, srcs', gs, lds, body'')
-
 /-- The copy windows at the end of a block: the output has, in order, the window of each copy `(phi,
     type, operand)` that fills the phi's slot from the operand's leaves, and nothing else.  `written`
     are the slots the earlier copies of the block filled: the input binds all the phis at once, so a
@@ -591,7 +579,7 @@ def bodyOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
       match D.lookup a with
       | some (.make T₀ args₀) =>
         if T₀ ≠ T ∨ args₀ ≠ args then .error "agg.make is not in the table"
-        else match aggSrcs structs decls D m false sizeFuel a T with
+        else match aggSrcs structs decls D m true sizeFuel a T with
           | .error e => .error e
           | .ok srcs =>
             match m.slotOf.lookup a with
@@ -716,10 +704,13 @@ def bodyOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
         else match aggLayout structs T with
           | none => .error "agg.make is not of the tier"
           | some ls =>
-            match storeWin structs decls D m a T (renOp (m.rn) dst) ls body' with
+            match aggSrcs structs decls D m true sizeFuel a T with
             | .error e => .error e
-            | .ok (_, _, gs, lds, body'') =>
-              (bodyOk structs decls D m cp rest body'').map fun r => Found.cons gs lds [] [] r
+            | .ok srcs =>
+              match copyWin T (renOp (m.rn) dst) (m.rn) ls srcs body' with
+              | none => .error "the stores of an mstore differ"
+              | some (gs, lds, body'') =>
+                (bodyOk structs decls D m cp rest body'').map fun r => Found.cons gs lds [] [] r
     | .plain =>
       match body' with
       | [] => .error "statements differ"
@@ -812,8 +803,9 @@ def slotPrefix (fids : List Nat) : List HStmt → List (Nat × Ty)
 /-- The number of statements of the window of the aggregate `x`, from the shapes of the definitions
     only: two a scalar operand or a leaf of a loaded aggregate, two a `zero.T` with leaves (none
     without), four a leaf copied from a slot (the slot of an `extract_value`, of a phi, of an
-    aggregate the map `m` gives a slot). -/
-def aggWin (structs : List (String × List Ty)) (m : LegMap) (D : List (Nat × AggDef)) :
+    aggregate the map `m` gives a slot, unless `snap` asks for the loads of the snapshot of a loaded
+    aggregate or a view of one: as `aggSrcs`). -/
+def aggWin (structs : List (String × List Ty)) (m : LegMap) (D : List (Nat × AggDef)) (snap : Bool) :
     Nat → Nat → Option Nat
   | 0, _ => none
   | fuel + 1, x =>
@@ -829,19 +821,19 @@ def aggWin (structs : List (String × List Ty)) (m : LegMap) (D : List (Nat × A
               | some [] => some 0
               | some _ => some 2
               | none => none
-            | .op (.var y) => if Ty.value G then some 2 else aggWin structs m D fuel y
+            | .op (.var y) => if Ty.value G then some 2 else aggWin structs m D snap fuel y
             | .op (.imm ..) => some 2).map List.sum
         else none
       | none => none
     | some (.ext T _ _) =>
-      match m.slotOf.lookup x with
+      match readSlot structs D m snap x with
       | some _ => (aggLayout structs T).map fun ls => 4 * ls.length
       | none =>
         match projView structs D sizeFuel x with
         | some (_, _, cnt) => some (2 * cnt)
         | none => (aggLayout structs T).map fun ls => 4 * ls.length
     | some (.load T _) =>
-      match m.slotOf.lookup x with
+      match readSlot structs D m snap x with
       | some _ => (aggLayout structs T).map fun ls => 4 * ls.length
       | none => (projView structs D sizeFuel x).map fun (_, _, cnt) => 2 * cnt
     | some (.phi T) => (aggLayout structs T).map fun ls => 4 * ls.length
@@ -877,7 +869,7 @@ def peekLoads (T : Ty) (ls : List Leaf) (base : Option Operand) :
 def tailSize (structs : List (String × List Ty)) (m : LegMap) (D : List (Nat × AggDef))
     (cp : List (Nat × Ty × Operand)) : Option Nat :=
   (cp.mapM fun (c : Nat × Ty × Operand) => match c.2.2 with
-    | .var x => aggWin structs m D sizeFuel x
+    | .var x => aggWin structs m D false sizeFuel x
     | .imm .. => none).map List.sum
 
 /-- The slots of the aggregate phis a block's copies fill, read off the output's statements that
@@ -888,7 +880,7 @@ def walkTail (structs : List (String × List Ty)) (slots : List (Nat × Ty)) (m 
   | (φ, T, o) :: cs, tail =>
     match o, peekSlot slots T tail with
     | .var x, some sl =>
-      (φ, sl) :: walkTail structs slots m D cs (tail.drop ((aggWin structs m D sizeFuel x).getD 0))
+      (φ, sl) :: walkTail structs slots m D cs (tail.drop ((aggWin structs m D false sizeFuel x).getD 0))
     | _, _ => []
   | [], _ => []
 
@@ -939,7 +931,7 @@ def walkBody (structs : List (String × List Ty)) (decls : List (Nat × Ty))
         | some sl =>
           if phiSet.contains sl then none
           else if strict then
-            match aggLayout structs T, aggSrcs structs decls D m false sizeFuel a T with
+            match aggLayout structs T, aggSrcs structs decls D m true sizeFuel a T with
             | some ls, .ok srcs =>
               if (copyWin T (.var sl) m.rn ls srcs body').isSome then some sl else none
             | _, _ => none
@@ -948,7 +940,7 @@ def walkBody (structs : List (String × List Ty)) (decls : List (Nat × Ty))
       match slotted with
       | some sl =>
         let r := walkBody structs decls slots D strict m phiSet phiIncs rest
-          (body'.drop ((aggWin structs m D sizeFuel a).getD 0))
+          (body'.drop ((aggWin structs m D true sizeFuel a).getD 0))
         { r with slotOf := (a, sl) :: r.slotOf }
       | none => walkBody structs decls slots D strict m phiSet phiIncs rest body'
     | .load r T addr =>
@@ -1018,7 +1010,7 @@ def walkBody (structs : List (String × List Ty)) (decls : List (Nat × Ty))
           | _, _ => walkBody structs decls slots D strict m phiSet phiIncs rest body'
     | .store _ a _ =>
       walkBody structs decls slots D strict m phiSet phiIncs rest
-        (body'.drop ((aggWin structs m D sizeFuel a).getD 0))
+        (body'.drop ((aggWin structs m D true sizeFuel a).getD 0))
     | .plain => walkBody structs decls slots D strict m phiSet phiIncs rest (body'.drop 1)
 
 /-- The blocks' pairs: each block's phi slots (from `phiTab`), then what its statements give; the

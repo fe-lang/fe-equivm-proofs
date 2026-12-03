@@ -173,7 +173,7 @@ theorem body_sim (G : Spec c.structs f f' m geps lds)
                   w₁ e₁' e₁ st₁' st₁ o' hinv₁ hr
     | store dst a T =>
       obtain ⟨rfl, hvT⟩ := classify_store hcl
-      obtain ⟨d, ls, snap, srcs, gs, lds', body'', r', hlk, hdT, hvd, hlay, hsrc, hw, hbo',
+      obtain ⟨d, ls, srcs, gs, lds', body'', r', hlk, hdT, hvd, hlay, hsrc, hw, hbo',
         rfl⟩ := bodyOk_store hbo hcl
       exact assemble
         (store_step G hb hs hvT hlk hdT hvd hlay hsrc hw

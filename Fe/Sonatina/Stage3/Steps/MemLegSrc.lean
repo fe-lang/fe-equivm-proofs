@@ -379,7 +379,7 @@ theorem aggSrcs_view_inv {fuel x : Nat} {F T : Ty} {srcs : List LeafSrc}
     · rw [ite_eq_left h1] at h; cases h
     rw [ite_eq_right h1] at h
     refine ⟨by simpa using h1, ?_⟩
-    obtain ⟨z, hso⟩ : ∃ z, (if snap = true then none else m.slotOf.lookup x) = z := ⟨_, rfl⟩
+    obtain ⟨z, hso⟩ : ∃ z, readSlot structs D m snap x = z := ⟨_, rfl⟩
     rw [hso] at h
     rcases z with _ | sl
     · right
@@ -389,10 +389,6 @@ theorem aggSrcs_view_inv {fuel x : Nat} {F T : Ty} {srcs : List LeafSrc}
       · simp at h
       · exact ⟨r, fl, cnt, hpv, h⟩
     · left
-      have hso' : m.slotOf.lookup x = some sl := by
-        cases snap
-        · simpa using hso
-        · simp at hso
       simp only at h
       exact slotSrcs_inv h
 
