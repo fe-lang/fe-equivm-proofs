@@ -21,6 +21,9 @@ namespace Fe.Sonatina.Stage3.Place
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Steps
 
+/-- The oracle with no run: a template without a call runs the same under every oracle. -/
+def Ostuck : Oracle := fun _ _ => stuck
+
 /-! ## Block runs with their lengths -/
 
 /-- A run of function `f`'s blocks from block `id`, as `ExecSpBlocks`, that goes on through `n`
@@ -81,7 +84,7 @@ theorem SzB.btail {E : SpEnv} {Cl : CallRel} {f : Func} {inh : List Nat} {env : 
     {prev : Option Nat} {id : Nat} {w : World} {out : Except (Exit World) (List Val × World)}
     {n : Nat} (h : SzB E Cl f inh env prev id w out n) :
     ∃ b env₁, f.block? id = some b ∧ (enter env prev b).exec E.I w = some (.ok (env₁, w)) ∧
-      BTail E Cl f inh id b b.body env₁ w out (n + 1) := by
+      BTail E Cl f inh id b b.body env₁ w out n := by
   cases h with
   | goto hb he hbody ht h =>
     exact ⟨_, _, hb, he, Or.inr ⟨_, _, hbody, Or.inr (Or.inr ⟨_, _, ht, h, by omega⟩)⟩⟩
@@ -105,13 +108,6 @@ def FRelSp (fn : Fn) (g : Ghost) (hst : H.State) (fo : FOut)
     GhostLe fn.F.fpf g g' hst hst' ∧ RetRel S g' hst' (fn.dret Dr) fn.f.rets valsH vals ∧
     ∀ b, g'.live b → g'.heap b ∨ (b < hst.blocks.size ∧ g.live b)
 
-/-- `Tail`, against `FRelSp`. -/
-def TailSp (fn : Fn) (g₀ : Ghost) (hst₀ : H.State) (b : HBlock) (rest : List HStmt) (envH : HEnv)
-    (hst : H.State) (r : Except (Exit World) (List Val × World)) : Prop :=
-  ∃ ob, ExecBody P I envH rest hst ob ∧ match ob with
-    | .halt o => Excuses o r
-    | .cont env₂ st₂ => ∃ fo, TermRun P I fn.f b env₂ st₂ fo ∧ FRelSp S Dr fn g₀ hst₀ fo r
-
 /-- `ArgRel`, and the pointers among the arguments are into heap blocks or blocks that miss the
     callee's footprint (rule S7). -/
 def ArgRelSp (fn : Fn) (g : Ghost) (hst : H.State) (vs : List H.Val) (args : List Val) : Prop :=
@@ -126,36 +122,5 @@ def CallPSp (fns : Nat → Option Fn) : CallRel :=
       ∃ fo, ExecFunc P I name vs hst fo ∧ FRelSp S Dr fg g hst fo r
 
 end contract
-
-theorem tail_blocks_sp {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {Dr : Derived} {fn : Fn}
-    {g₀ : Ghost} {hst₀ : H.State} {b : HBlock} {envH envH₁ : HEnv} {pH : Option Nat}
-    {hst : H.State} {r : Except (Exit World) (List Val × World)}
-    (hb : fn.f.block? b.id = some b) (he : H.enter P.module.structs envH pH b = some envH₁)
-    (ht : TailSp P I S Dr fn g₀ hst₀ b b.body envH₁ hst r) :
-    ∃ fo, ExecBlocks P I fn.f envH pH b.id hst fo ∧ FRelSp S Dr fn g₀ hst₀ fo r := by
-  obtain ⟨ob, hbody, hk⟩ := ht
-  cases ob with
-  | halt o => exact ⟨.halt o, .bodyHalt hb he hbody, Or.inl ⟨o, rfl, hk⟩⟩
-  | cont env₂ st₂ =>
-    obtain ⟨fo, hrun, hfr⟩ := hk
-    rcases hrun with ⟨d, hd, hr⟩ | ⟨vals, hv, rfl⟩ | ⟨o, ho, rfl⟩
-    · exact ⟨fo, .goto hb he hbody hd hr, hfr⟩
-    · exact ⟨_, .ret hb he hbody hv, hfr⟩
-    · exact ⟨_, .halt hb he hbody ho, hfr⟩
-
-theorem tail_halt_sp {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {Dr : Derived} {fn : Fn}
-    {g₀ : Ghost} {hst₀ : H.State} {b : HBlock} {envH : HEnv} {hst : H.State} {s : HStmt}
-    {rest : List HStmt} {o : Outcome} {r : Except (Exit World) (List Val × World)}
-    (hall : ∀ rest, ExecBody P I envH (s :: rest) hst (.halt o)) (hx : Excuses o r) :
-    TailSp P I S Dr fn g₀ hst₀ b (s :: rest) envH hst r := ⟨.halt o, hall rest, hx⟩
-
-theorem tail_step_sp {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {Dr : Derived} {fn : Fn}
-    {g₀ : Ghost} {hst₀ : H.State} {b : HBlock} {envH envH' : HEnv} {hst hst' : H.State}
-    {s : HStmt} {rest : List HStmt} {r : Except (Exit World) (List Val × World)}
-    (hc : ∀ rest o, ExecBody P I envH' rest hst' o → ExecBody P I envH (s :: rest) hst o)
-    (ht : TailSp P I S Dr fn g₀ hst₀ b rest envH' hst' r) :
-    TailSp P I S Dr fn g₀ hst₀ b (s :: rest) envH hst r := by
-  obtain ⟨ob, hbody, hk⟩ := ht
-  exact ⟨ob, hc rest ob hbody, hk⟩
 
 end Fe.Sonatina.Stage3.Place

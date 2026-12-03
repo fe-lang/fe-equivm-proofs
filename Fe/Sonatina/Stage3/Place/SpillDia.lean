@@ -357,7 +357,7 @@ theorem dia_front {E : SpEnv} {Cl : CallRel} {mf : Func} {inh : List Nat} (o : O
     rw [hbj, hjbody] at hbt
     rw [hbj] at hen
     have hen' := fun W' => enter_world (w₂ := W') hen
-    refine Or.inl ⟨Wa, env₃, w5, m + 1, hva, ?_, ?_, hch, hbt, by omega⟩
+    refine Or.inl ⟨Wa, env₃, w5, m, hva, ?_, ?_, hch, hbt, by omega⟩
     · exact diaPre_join (hmsEnv Wa (LowEq.refl _)) (hevAll Wa) hdj (hen' Wa)
     · exact fun _ W' hle => diaPre_join (hmsEnv W' hle) (hevAll W') hdj (hen' W')
   · -- To an arm.
@@ -369,7 +369,7 @@ theorem dia_front {E : SpEnv} {Cl : CallRel} {mf : Func} {inh : List Nat} (o : O
     simp only [Fe.M.exec_pure, Option.some.injEq, Except.ok.injEq, Prod.mk.injEq] at hen
     obtain ⟨rfl, -⟩ := hen
     have hK := harmsK _ hdest hdj ab hab
-    have hbt' : BTail E Cl mf inh (if p.2 != 0 then t₁ else t₂) ab (ab.body ++ []) env₁ w5 out (m + 1) := by
+    have hbt' : BTail E Cl mf inh (if p.2 != 0 then t₁ else t₂) ab (ab.body ++ []) env₁ w5 out m := by
       rw [List.append_nil]; exact hbt
     obtain ⟨wA, hvA, hcA⟩ := btail_sandwichK o hR hK (TemplShape.noCall hK.1) hbt'
     have hchA : Havoc (E.Res mf.name) inh Wa wA := hch.trans hvA
@@ -396,7 +396,7 @@ theorem dia_front {E : SpEnv} {Cl : CallRel} {mf : Func} {inh : List Nat} (o : O
       have hbj : b'' = jb := Option.some.inj (hb''.symm.trans hjb)
       rw [hbj, hjbody] at hbt2
       rw [hbj] at hen2
-      refine Or.inl ⟨wA, env₆, w₉, m' + 1, hva.trans hchA, ?_, ?_, hv7.trans hv9, hbt2, by omega⟩
+      refine Or.inl ⟨wA, env₆, w₉, m', hva.trans hchA, ?_, ?_, hv7.trans hv9, hbt2, by omega⟩
       · exact diaPre_arm (hmsEnv wA hleA) (hevAll wA) hdj hab hrunA (enter_world hen2)
       · intro harmLow W' hle
         have harmW : (runBodyO o E.c env₁ ab.body).exec E.I W' = some (.ok (env₄, W')) :=
@@ -457,5 +457,59 @@ theorem dia_sp {E : SpEnv} {Cl : CallRel} {mf : Func} {inh : List Nat} (o : Orac
     · exact absurd hrun (runBodyO_lowRO_noErr o E.c E.I pre₂ env₃ Wj e hLow)
     · rw [runBodyO_lowRO_world o E.c E.I pre₂ env₃ env₄ Wj w₂ hLow hrun] at hnk
       exact absurd (Kept.refl _ _) hnk
+
+/-! ## A call, and statements below `0x60` -/
+
+/-- A derivation whose first statement is a call: after a havoc, the callee's run, and the rest. -/
+theorem btail_call {E : SpEnv} {Cl : CallRel} {f : Func} {inh : List Nat} {mb : Nat}
+    {mblk : Block} {s : Stmt} {ms' : List Stmt} {g : String} {args : List Operand} {env : Env}
+    {w : World} {out : Except (Exit World) (List Val × World)} {n : Nat}
+    (hi : s.inst = .call g args) (hT : BTail E Cl f inh mb mblk (s :: ms') env w out n) :
+    ∃ w₁, Havoc (E.Res f.name) inh w w₁ ∧
+      ((∃ vs vals ws w' env', (args.mapM (evalOperand env)).exec E.I w₁ = some (.ok (vs, w₁)) ∧
+          (∀ x ∈ ws, ∃ r ∈ E.Res f.name, r.1 ≤ x ∧ x + 32 ≤ r.2) ∧
+          (∀ x ∈ ws, ∀ r ∈ E.FP g, r.2 ≤ x ∨ x + 32 ≤ r.1) ∧
+          Cl (inh ++ ws) g vs w₁ (.ok (vals, w')) ∧
+          (bind env s.dsts vals).exec E.I w' = some (.ok (env', w')) ∧
+          BTail E Cl f inh mb mblk ms' env' w' out n) ∨
+        (∃ vs ws e, (args.mapM (evalOperand env)).exec E.I w₁ = some (.ok (vs, w₁)) ∧
+          (∀ x ∈ ws, ∃ r ∈ E.Res f.name, r.1 ≤ x ∧ x + 32 ≤ r.2) ∧
+          (∀ x ∈ ws, ∀ r ∈ E.FP g, r.2 ≤ x ∨ x + 32 ≤ r.1) ∧
+          Cl (inh ++ ws) g vs w₁ (.error e) ∧ out = .error e)) := by
+  rcases hT with ⟨e, D, rfl⟩ | ⟨env₂, w₂, D, hterm⟩
+  · obtain ⟨w₁, hv, hcase⟩ := ExecSpBody.cons_call D hi
+    refine ⟨w₁, hv, ?_⟩
+    rcases hcase with ⟨vs, vals, ws, w', env', ha, hws, hdis, hg, hb, D'⟩ |
+      ⟨vs, ws, e', ha, hws, hdis, hg, he'⟩
+    · exact Or.inl ⟨vs, vals, ws, w', env', ha, hws, hdis, hg, hb, Or.inl ⟨e, D', rfl⟩⟩
+    · exact Or.inr ⟨vs, ws, e', ha, hws, hdis, hg, by rw [Except.error.inj he']⟩
+  · obtain ⟨w₁, hv, hcase⟩ := ExecSpBody.cons_call D hi
+    refine ⟨w₁, hv, ?_⟩
+    rcases hcase with ⟨vs, vals, ws, w', env', ha, hws, hdis, hg, hb, D'⟩ |
+      ⟨vs, ws, e', ha, hws, hdis, hg, he'⟩
+    · exact Or.inl ⟨vs, vals, ws, w', env', ha, hws, hdis, hg, hb, Or.inr ⟨env₂, w₂, D', hterm⟩⟩
+    · cases he'
+
+/-- Statements below `0x60` do not end in an exit. -/
+theorem ExecSpBody.low_noErr {E : SpEnv} {Cl : CallRel} {f : String} {inh : List Nat}
+    (hR : ∀ r ∈ E.Res f, 0x60 ≤ r.1) (hinh : ∀ x ∈ inh, 0x60 ≤ x) :
+    ∀ (ks : List Stmt) (env : Env) (w : World) (e : Exit World), (∀ s ∈ ks, LowStmt s) →
+      ExecSpBody E Cl f inh env ks w (.error e) → False
+  | [], env, w, e, _, D => by
+    obtain ⟨w1, hv, ho⟩ := ExecSpBody.nil_inv D
+    cases ho
+  | s :: ks, env, w, e, hp, D => by
+    have hs := hp s (List.mem_cons_self ..)
+    obtain ⟨w1, hv, hcase⟩ := ExecSpBody.cons_nc D hs.noCall
+    rcases hcase with ⟨vals, w', env', hr, hk, hb, D'⟩ | ⟨e', hr, he⟩ | ⟨vals, w', hr, hnk, he⟩
+    · exact ExecSpBody.low_noErr hR hinh ks env' w' e (fun s' hs' => hp s' (List.mem_cons_of_mem _ hs')) D'
+    · exact hs.noErr env w1 e' hr
+    · apply hnk
+      intro b hb
+      have hb60 : 0x60 ≤ b := by
+        rcases hb with ⟨y, hy, h1, h2⟩ | ⟨r, hr', h1, h2⟩
+        · have := hinh y hy; omega
+        · have := hR r hr'; omega
+      exact hs.kept env hr b hb60 |>.symm ▸ rfl
 
 end Fe.Sonatina.Stage3.Place

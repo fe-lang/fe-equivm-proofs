@@ -424,4 +424,24 @@ theorem ExecSpBody.low_run {E : SpEnv} {Cl : CallRel} (o : Oracle) {f : String} 
     · exact absurd hr (hs.noErr env w1 e)
     · cases he
 
+/-- The run of the terminator `evm_revert 0 36`. -/
+theorem exec_revert036 (env : Env) (I : ExecutionEnv) (w : World) :
+    (runTerm env (.evmRevert (imm 0) (imm 36))).exec I w =
+      some (.error (.revert (w.memory.readWithPadding 0 36))) := by
+  have hi : ∀ n, evalWord env (imm n) = pure (UInt256.ofNat n) :=
+    fun n => mval_evalWord (by simp [imm, mval])
+  have h0' : (UInt256.ofNat 0).toNat = 0 := toNat_ofNat_lt (by unfold W; norm_num)
+  have h36' : (UInt256.ofNat 36).toNat = 36 := toNat_ofNat_lt (by unfold W; norm_num)
+  simp [runTerm, hi, revertData, Fe.M.revert, h0', h36', -Nat.reducePow]
+
+/-- The revert reads only below `0x60`. -/
+theorem revert036_lowEq {env : Env} {I : ExecutionEnv} {W w' : World} (h : LowEq W w')
+    {X : Except (Exit World) (Next × World)}
+    (hx : (runTerm env (.evmRevert (imm 0) (imm 36))).exec I w' = some X) :
+    (runTerm env (.evmRevert (imm 0) (imm 36))).exec I W = some X := by
+  rw [exec_revert036] at hx ⊢
+  have : w'.memory.readWithPadding 0 36 = W.memory.readWithPadding 0 36 :=
+    Check.readWithPadding_congr (fun i hi => h.2 (0 + i) (by omega))
+  rw [← this]; exact hx
+
 end Fe.Sonatina.Stage3.Place
