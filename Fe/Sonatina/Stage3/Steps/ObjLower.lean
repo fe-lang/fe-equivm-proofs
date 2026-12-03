@@ -152,8 +152,8 @@ def rn (cx : Cx) (o : Operand) : Operand := renOp (S11a.renId cx.ren) o
 def involved (cx : Cx) (s : HStmt) : Bool :=
   s.dsts.any (cx.refTy ·.2) || s.inst.ops.any cx.refOp || s.inst.tys.any cx.refTy
 
-/-- A call with a reference in its arguments, results or the callee's signature: the arguments and
-    the results have exactly the callee's types. -/
+/-- A call of a function of the section has as many arguments as the callee has parameters; one with a
+    reference in its arguments, results or the callee's signature has exactly the callee's types. -/
 def callOk (cx : Cx) (s : HStmt) (g : String) (args : List Operand) : Except String Unit :=
   match cx.sigs.lookup g with
   | none =>
@@ -165,7 +165,8 @@ def callOk (cx : Cx) (s : HStmt) (g : String) (args : List Operand) : Except Str
       if args.length == ps.length && (args.zip ps).all (fun (a, p) => cx.opTy' a == some p) &&
           s.dsts.map (·.2) == rs then .ok ()
       else .error "a call's arguments or results differ in type from the callee's"
-    else .ok ()
+    else if args.length == ps.length then .ok ()
+    else .error "a call's argument count is not the callee's parameter count"
 
 /-- A statement of the input that is not an object instruction, with a reference in it: a call or a
     `select`, with the types its declarations give. -/
@@ -263,6 +264,16 @@ def body (cx : Cx) : List HStmt → List HStmt → Except String (Nat × List Na
       | .error e => .error e
       | .ok (a', z') => .ok (a + a', z ++ z')
 
+/-- A terminator names no reference, but a `ret`, which returns as many values as the function has results
+    and, if a value or a result is or holds a reference, has the declared types. -/
+def termOk (cx : Cx) : HTerm → Bool
+  | .base (.ret ops) =>
+    ops.length == cx.rets.length &&
+      (if ops.any cx.refOp || cx.rets.any cx.refTy then
+        (ops.zip cx.rets).all fun (o, r) => cx.opTy' o == some r
+      else true)
+  | t => !(t.ops.any cx.refOp)
+
 /-- A block against the output's: its phis, statements and terminator. -/
 def block (cx : Cx) (b b' : HBlock) : Except String (Nat × List Nat) :=
   if b.id != b'.id then .error "block ids differ"
@@ -273,13 +284,7 @@ def block (cx : Cx) (b b' : HBlock) : Except String (Nat × List Nat) :=
     .error "a phi takes a value of another reference type than its own"
   else if !decide (b'.term = b.term.mapOps (renOp (S11a.renId cx.ren))) then .error "a terminator differs"
   else
-    let termOk : Bool := match b.term with
-      | .base (.ret ops) =>
-        if ops.any cx.refOp || cx.rets.any cx.refTy then
-          ops.length == cx.rets.length && (ops.zip cx.rets).all fun (o, r) => cx.opTy' o == some r
-        else true
-      | t => !(t.ops.any cx.refOp)
-    if !termOk then .error "a reference in a terminator, or a return of the wrong type"
+    if !cx.termOk b.term then .error "a reference in a terminator, or a return of the wrong type"
     else body cx b.body b'.body
 
 def blocks (cx : Cx) : List HBlock → List HBlock → Except String (Nat × List Nat)
@@ -295,9 +300,12 @@ def blocks (cx : Cx) : List HBlock → List HBlock → Except String (Nat × Lis
 
 end Cx
 
-/-- The aliases of a function: each `obj.materialize.stack`'s result and its operand. -/
+/-- The aliases of a function: each `obj.materialize.stack`'s result and its operand, in the blocks the
+    entry reaches (one in a block it does not reach has no alias, so that the function is refused). -/
 def inferRen (f : HFunc) : List (Nat × Nat) :=
-  f.blocks.flatMap fun b => b.body.filterMap fun s => match s.dsts, s.inst with
+  let reach := f.dom.reach
+  (f.blocks.filter fun b => (reach.find? b.id).isSome).flatMap fun b => b.body.filterMap fun s =>
+    match s.dsts, s.inst with
     | [(vR, _)], .objMaterializeStack _ (.var vO) => some (vR, vO)
     | _, _ => none
 
