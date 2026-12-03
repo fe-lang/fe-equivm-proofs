@@ -4,8 +4,8 @@ import Fe.Sonatina.Stage3.Place.Fixture
 /-!
 # The hypotheses of `slice1_sound` on corpus sidecars, with and without spills
 
-`lake env lean --run scripts/SpillCount.lean DIR...`: for each `*.sidecar.json` under each `DIR`
-(recursively), one line `SIDECAR<TAB>spilled<TAB>before<TAB>after<TAB>why`:
+`lake lean scripts/SpillCount.lean -- --run scripts/SpillCount.lean PATH...`: for each `*.sidecar.json`
+under each `PATH` (a directory, searched recursively, or a sidecar), one line `SIDECAR<TAB>spilled<TAB>before<TAB>after<TAB>why`:
 
 - `spilled`: a section of the sidecar has a function with a memory spill record;
 - `before`: what the theorem took before the spill route: `validate`, `Check.check` (a sidecar
@@ -18,6 +18,7 @@ import Fe.Sonatina.Stage3.Place.Fixture
 open Fe.Sonatina Fe.Sonatina.Stage3.Place
 
 partial def sidecars (dir : System.FilePath) : IO (Array System.FilePath) := do
+  if !(← dir.isDir) then return #[dir]
   let mut out := #[]
   for e in (← dir.readDir).qsort (·.fileName < ·.fileName) do
     if ← e.path.isDir then out := out ++ (← sidecars e.path)
