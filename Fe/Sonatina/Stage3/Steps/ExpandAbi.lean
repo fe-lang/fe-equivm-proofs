@@ -154,6 +154,11 @@ def matchRebuild (structs : List (String × List Ty)) (imgs : NatMap Unit) (body
     | some s => (makeRoot T args s).map fun r => (k₁ + 1, ids₁, r)
     | none => none
 
+/-- A `zero.F` field of an `agg.make` is the zero of the type the field has. -/
+def zeroFits (childTy : Ty) : AggArg → Bool
+  | .zero F => F == childTy
+  | .op _ => true
+
 /-- The leaf at `path` of the aggregate `cur`, of type `curTy`, used at the statement `k` of block `blk`
     of the output: the operand, and the next statement.  Either an `extract_value` of `cur` at the
     next index is the statement `k` (whose result is the aggregate at that index, or the leaf), or
@@ -181,7 +186,9 @@ def matchLeaf (X : Out) (blk : Nat) (body' : List HStmt) :
           let (mTy, mArgs) ← X.makes.find? v
           if mTy == curTy && useOk X.D X.T blk k (.var v) then
             let next ← mArgs[i]?
-            matchLeaf X blk body' k next childTy rest
+            if zeroFits childTy next then
+              matchLeaf X blk body' k next childTy rest
+            else none
           else none
         | .imm .. => none)
 

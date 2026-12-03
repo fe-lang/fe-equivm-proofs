@@ -16,7 +16,8 @@ namespace Fe.Sonatina.Stage3.Place.ExpandAbi
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.DefinedH
 open Fe.Sonatina.Steps (DomAt UniqueDefs)
-open Fe.Sonatina.Stage3.Place.MemLeg (aggLeaves aggLeaves_value stmtAt_of_hblock)
+open Fe.Sonatina.Stage3.Place.MemLeg
+  (aggLeaves aggLeaves_value stmtAt_of_hblock uniqueDefs_of root_anc)
 
 /-- The output function, one of its reachable blocks, and the tables the checker matched with. -/
 structure OutCtx (c : H.Ctx) (f' : HFunc) (X : Out) (b : Nat) (B' : HBlock) : Prop where
@@ -70,6 +71,163 @@ theorem Won.drop_root {c : H.Ctx} {f' : HFunc} {X : Out} {b : Nat} {r : Nat} {en
     simp only [List.mem_singleton] at hm
     subst hm
     simp [Option.isNone_iff_eq_none.mp hr] at hx), h.scope⟩
+
+/-- The value of a field in an environment: an operand's, or some zero. -/
+def ArgVal (c : H.Ctx) (env : HEnv) : AggArg → H.Val → Prop
+  | .op o, v => H.evalOp env o = some v
+  | .zero T, v => ∃ fuel, H.Val.zeroOf c.structs fuel T = some v
+
+theorem ArgVal.of_eval {c : H.Ctx} {env : HEnv} {a : AggArg} {v : H.Val}
+    (h : H.evalAggArg c env a = some v) : ArgVal c env a v := by
+  cases a with
+  | op o => exact h
+  | zero T =>
+    simp only [H.evalAggArg] at h
+    split at h
+    · cases h
+    · exact ⟨sizeFuel, h⟩
+
+theorem MakeAt.args_dom {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock}
+    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) {d : Nat} {ty : Ty}
+    {args : List AggArg} (hm : MakeAt f d ty args) (hd : DomAt f.skel f.dom b k d) :
+    ∀ x, AggArg.op (.var x) ∈ args → DomAt f.skel f.dom b k x := by
+  obtain ⟨bd, kd, blkd, sd, hbd, hsd, hdsts, hinst, hops⟩ := hm
+  have hU := uniqueDefs_of hP
+  have hSd : StmtAt f.skel bd kd d := stmtAt_of_hblock hbd hsd (by simp [hdsts])
+  obtain ⟨e₀, hroot, hre⟩ := root_anc hP hb hr
+  have hbef : Steps.Before f.dom bd kd b k := by
+    rcases (domAt_stmt hU hSd).mp hd with ⟨h1, h2⟩ | ⟨h1, h2⟩
+    · exact .inr ⟨h1, h2⟩
+    · exact .inl ⟨h1, h2⟩
+  intro x hx
+  exact Steps.Schemas.domAt_trans hroot hre (hops x hx) hbef
+
+theorem orElse_some_cases {α : Type} {a b : Option α} {r : α} (h : (a <|> b) = some r) :
+    a = some r ∨ b = some r := by
+  cases a <;> simp_all
+
+/-- One statement of the output, run: the invariant, the scope and the images are kept, except for the
+    results it defines, none of which is an image but those in `excl`. -/
+theorem Won.of_step {c : H.Ctx} {f' : HFunc} {X : Out} {b : Nat} {B' : HBlock} {excl : List Nat}
+    (O : OutCtx c f' X b B') {env env₁ : HEnv} {k : Nat} {s : HStmt} {vs : List H.Val}
+    (hs : B'.body[k]? = some s) (hbind : H.bindVals c.structs env s.dsts vs = some env₁)
+    (hok : AggOk c f' b k env)
+    (hmake : ∀ ty args, s.inst = .aggMake ty args →
+      ∃ vals, args.mapM (H.evalAggArg c env) = some vals ∧ vs = [.agg vals])
+    (himg : ∀ d ∈ s.dsts.map (·.1), d ∈ excl ∨ (X.imgs.find? d).isNone = true) :
+    Won c f' X b excl env k env₁ (k + 1) := by
+  have hfr : ∀ x, x ∉ s.dsts.map (·.1) → env₁[x]? = env[x]? := fun x hx => (bindVals_get hbind).1 x hx
+  refine ⟨aggOk_step O.hP O.hb O.reach hs hok hbind hmake, Nat.le_succ _, fun x hx => ?_,
+    fun x hx hn => ?_, fun x hx => domAt_mono hx⟩
+  · exact hfr x fun hm => scope_ne O.hP hx (stmtAt_of_hblock O.hb hs hm) (Nat.le_refl _) rfl
+  · refine hfr x fun hm => ?_
+    rcases himg x hm with h | h
+    · exact hn h
+    · simp [Option.isNone_iff_eq_none.mp h] at hx
+
+/-- The leaf at `path` of the value `val` of `cur`, from statement `k`: `matchLeaf` reads the output's
+    `extract_value`s, or an `agg.make` that dominates the use. -/
+theorem matchLeaf_exec {c : H.Ctx} {I : ExecutionEnv} {f' : HFunc} {X : Out} {b : Nat} {B' : HBlock}
+    (O : OutCtx c f' X b B') (C : CallRel (HLang c I)) :
+    ∀ (path : List Nat) (k : Nat) (cur : AggArg) (curTy : Ty) (k₁ : Nat) (o : Operand) (env : HEnv)
+      (st : H.State) (bo : (HLang c I).BO) (val : H.Val),
+      matchLeaf X b B'.body k cur curTy path = some (k₁, o) → ArgVal c env cur val →
+      (∀ T, cur = .zero T → T = curTy) → (path = [] → ∀ x, cur = .op (.var x) → DomAt f'.skel f'.dom b k x) → AggOk c f' b k env →
+      ExecBodyO (HLang c I) C env (B'.body.drop k) st bo →
+      ∃ (env₁ : HEnv) (w : H.Val), Won c f' X b [] env k env₁ k₁ ∧
+        ExecBodyO (HLang c I) C env₁ (B'.body.drop k₁) st bo ∧ H.evalOp env₁ o = some w ∧
+        valAtPath val path = some w ∧ (∀ x, o = .var x → DomAt f'.skel f'.dom b k₁ x)
+  | [], k, cur, curTy, k₁, o, env, st, bo, val, h, hv, hzt, hin, hok, hrun => by
+    cases cur with
+    | op o' =>
+      simp only [matchLeaf, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨env, val, Won.refl hok, hrun, hv, valAtPath_nil val, fun x hx => hin rfl x (by rw [hx])⟩
+    | zero T =>
+      cases T with
+      | int bits =>
+        simp only [matchLeaf, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        obtain ⟨fuel, hz⟩ := hv
+        have hz' : val = .int bits 0 := by
+          simp only [H.Val.zeroOf] at hz
+          split at hz
+          · exact (Option.some.inj hz).symm
+          · cases hz
+        subst hz'
+        exact ⟨env, .int bits 0, Won.refl hok, hrun, rfl, valAtPath_nil _, fun x hx => by cases hx⟩
+      | _ => simp [matchLeaf] at h
+  | i :: rest, k, cur, curTy, k₁, o, env, st, bo, val, h, hv, hzt, hin, hok, hrun => by
+    simp only [matchLeaf] at h
+    obtain ⟨fs, hfs, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨childTy, hct, h⟩ := Option.bind_eq_some_iff.mp h
+    cases cur with
+    | zero T =>
+      obtain ⟨fuel, hz⟩ := hv
+      obtain rfl := hzt T rfl
+      rw [O.structs] at hfs
+      obtain ⟨fuel', fs', w, -, rfl, hw, hz'⟩ := zeroOf_field hz hfs hct
+      obtain ⟨env₁, w₁, hwon, hrun₁, hev, hva, hdom⟩ := matchLeaf_exec O C rest k (.zero childTy)
+        childTy k₁ o env st bo w h ⟨fuel', hz'⟩ (fun _ h => (by cases h; rfl)) (fun _ x hx => by cases hx) hok hrun
+      refine ⟨env₁, w₁, hwon, hrun₁, hev, ?_, hdom⟩
+      simpa [valAtPath_agg_cons, hw] using hva
+    | op o₀ =>
+      rcases orElse_some_cases h with hA | hB
+      · split at hA
+        · rename_i e eTy o' i' hbk
+          split at hA
+          · rename_i hc
+            simp only [Bool.and_eq_true, beq_iff_eq] at hc
+            obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, himg⟩ := hc
+            rw [drop_cons_of_getElem? hbk] at hrun
+            obtain ⟨fs₂, w, env₁, hev, hfi, hbind, hrun₁⟩ := exec_extract hrun
+            obtain rfl : val = .agg fs₂ := Option.some.inj (hv.symm.trans hev)
+            have hwon : Won c f' X b [] env k env₁ (k + 1) :=
+              Won.of_step O hbk hbind hok (fun ty args h => by simp at h) (fun d hd => by
+                simp only [List.map_cons, List.map_nil, List.mem_singleton] at hd
+                subst hd; exact Or.inr himg)
+            have hew : env₁[e]? = some w :=
+              bindVals_nth (ds := [(e, eTy)]) (vs := [w]) (by simp) hbind (i := 0) rfl rfl
+            obtain ⟨env₂, w₂, hwon₂, hrun₂, hev₂, hva₂, hdom₂⟩ := matchLeaf_exec O C rest (k + 1)
+              (.op (.var e)) eTy k₁ o env₁ st bo w hA hew (fun _ h => by cases h) (fun _ x hx => by
+                simp only [AggArg.op.injEq, Operand.var.injEq] at hx
+                subst hx
+                exact domAt_result O.hP (stmtAt_of_hblock O.hb hbk (by simp))) hwon.agg hrun₁
+            refine ⟨env₂, w₂, hwon.trans hwon₂, hrun₂, hev₂, ?_, hdom₂⟩
+            simpa [valAtPath_agg_cons, hfi] using hva₂
+          · cases hA
+        · cases hA
+      · cases o₀ with
+        | imm bits v => cases hB
+        | var v =>
+          simp only at hB
+          obtain ⟨⟨mTy, mArgs⟩, hmk, hB⟩ := Option.bind_eq_some_iff.mp hB
+          split at hB
+          · rename_i hc
+            simp only [Bool.and_eq_true, beq_iff_eq] at hc
+            obtain ⟨-, hu⟩ := hc
+            obtain ⟨next, hnext, hB⟩ := Option.bind_eq_some_iff.mp hB
+            have hnz : zeroFits childTy next = true := by
+              by_contra hn
+              rw [if_neg hn] at hB
+              cases hB
+            rw [if_pos hnz] at hB
+            have hmk' := hmk
+            rw [O.makes, O.D, O.T] at hmk'
+            have hMake := makesOf_make O.hP hmk'
+            rw [O.D, O.T] at hu
+            have hDom : DomAt f'.skel f'.dom b k v := Steps.useOk_sound (hPre_ids O.hP) hu
+            obtain ⟨vs, hvs, hmapM⟩ := hok v mTy mArgs hMake hDom
+            obtain rfl : val = .agg vs := Option.some.inj (hv.symm.trans hvs)
+            obtain ⟨w, hw, hevw⟩ := (mapM_some_getElem hmapM).2 hnext
+            obtain ⟨env₁, w₁, hwon, hrun₁, hev, hva, hdom⟩ := matchLeaf_exec O C rest k next childTy
+              k₁ o env st bo w hB (ArgVal.of_eval hevw) (fun F hF => by
+                subst hF; simpa [zeroFits] using hnz) (fun _ x hx =>
+                hMake.args_dom O.hP O.hb O.reach hDom x (by rw [← hx]; exact List.mem_of_getElem? hnext))
+              hok hrun
+            refine ⟨env₁, w₁, hwon, hrun₁, hev, ?_, hdom⟩
+            simpa [valAtPath_agg_cons, hw] using hva
+          · cases hB
 
 section rebuild
 
