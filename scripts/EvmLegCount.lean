@@ -80,6 +80,14 @@ def readStub (text : String) : Except String HFunc := do
 def usesOvf (f : HFunc) : Bool :=
   f.blocks.any fun b => b.body.any fun s => match s.inst with | .base (.ovf ..) => true | _ => false
 
+/-- The function has an aggregate statement: `agg.make`, `extract_value`, an aggregate `mload` or `mstore`
+    or an aggregate phi. -/
+def usesAgg (f : HFunc) : Bool :=
+  f.blocks.any fun b => b.phis.any (fun φ => !Ty.value φ.ty) || b.body.any fun s => match s.inst with
+    | .aggMake .. | .extractConst .. => true
+    | .base (.mload _ t) | .base (.mstore _ _ t) => !Ty.value t
+    | _ => false
+
 def main (args : List String) : IO Unit := do
   for root in args do
     let paths ← sidecarsUnder root
@@ -89,6 +97,7 @@ def main (args : List String) : IO Unit := do
     let mut acc := 0
     let mut rej := 0
     let mut accOvf := 0
+    let mut accAgg := 0
     let mut accU := 0
     let mut accC := 0
     let mut rejU := 0
@@ -146,6 +155,7 @@ def main (args : List String) : IO Unit := do
                   if isChanged then
                     acc := acc + 1
                     if structsChanged then accC := accC + 1 else accU := accU + 1
+                    if usesAgg f then accAgg := accAgg + 1
                     if usesOvf f then
                       accOvf := accOvf + 1
                       anyOvf := true
@@ -186,7 +196,7 @@ def main (args : List String) : IO Unit := do
         if okChanged && !anyOvf then sidecarsNoOvf := sidecarsNoOvf + 1
     IO.println s!"# {root}: {paths.size} sidecars ({unreadable} unreadable), {secs} sections, {pairs} functions read; {unread} not read"
     IO.println s!"#   sections whose struct table changes: {secsStructs}"
-    IO.println s!"#   changed functions: accepted {acc} (using uaddo or usubo: {accOvf}), refused {rej}"
+    IO.println s!"#   changed functions: accepted {acc} (using uaddo or usubo: {accOvf}; using an aggregate: {accAgg}), refused {rej}"
     IO.println s!"#     in sections whose struct table is unchanged: accepted {accU}, refused {rejU} ({typeOnlyU} only for a declared type)"
     IO.println s!"#     in sections whose struct table changes: accepted {accC}, refused {rejC} ({typeOnlyC} only for a declared type)"
     for (k, n, x) in reasons do

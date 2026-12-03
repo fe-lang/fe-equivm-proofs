@@ -432,6 +432,64 @@ def l4 : List String := ["type @layout_4 = {i256, i256};"]
 #guard rejects "statement differs" l4 [gepPre] (gepPost.replace "0.i256 1.i256" "1.i256 1.i256")
 #guard rejects "statement differs" l4 [gepPre] (gepPost.replace "0.i256 1.i256" "0.i64 1.i256")
 
+/-! ## Real pairs: `zext` of an `i64` (Blake2F) and of an `i1` (DepositContract), corpus v18 `-O0` -/
+
+def toWordPre : String := "
+func private %impl_trait_u64__to_word(v0.i64) -> i256 {
+    block0:
+        jump block1;
+
+    block1:
+        v2.i256 = zext v0 i256;
+        return v2;
+}
+"
+def toWordPost : String := "
+func private %impl_trait_u64__to_word(v0.i256) -> i256 {
+    block0:
+        jump block1;
+
+    block1:
+        v4.i256 = or v0 0.i256;
+        return v4;
+}
+"
+#guard accepts noTypes [toWordPre] toWordPost
+
+def encodePre : String := "
+func inline(always) private %impl_trait_bool__encode__gf13e(v0.i1, v7.i256, v8.i256) {
+    block0:
+        v9.@layout_6 = agg.make @layout_6 v7 v8;
+        jump block1;
+
+    block1:
+        v4.i256 = zext v0 i256;
+        call %impl_AbiFrame__store_word v7 v8 0.i256 v4;
+        return;
+}
+"
+def encodePost : String := "
+func inline(always) private %impl_trait_bool__encode__gf13e(v0.i1, v7.i256, v8.i256) {
+    block0:
+        v9.@layout_6 = agg.make @layout_6 v7 v8;
+        jump block1;
+
+    block1:
+        v10.i256 = bitcast v0 i256;
+        call %impl_AbiFrame__store_word v7 v8 0.i256 v10;
+        return;
+}
+"
+def storeWord : String := "
+func private %impl_AbiFrame__store_word(v0.i256, v1.i256, v2.i256, v3.i256) {
+    block0:
+        return;
+}
+"
+def l6 : List String := ["type @layout_6 = {i256, i256};"]
+#guard accepts l6 [encodePre, storeWord] encodePost
+#guard rejects "window differs" l6 [encodePre, storeWord] (encodePost.replace "bitcast v0 i256" "or v0 0.i256")
+
 /-! ## The rules, hand-written -/
 
 def zextPre : String := "
