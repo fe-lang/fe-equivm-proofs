@@ -732,13 +732,13 @@ def kSec : HSection := ⟨⟨kStructs, [kMain, kCalleePost, kCallerPost], none, 
 
 example : secCheckUpdate kSec [kCalleePre, kCallerPre] = true := by decide +kernel
 
-/-- The same step on both sections of an object, and what it gives with `RetAgg`. -/
+/-- The same step on both sections of an object, and what it gives. -/
 example : checkUpdate ⟨kSec, kSec⟩ [kCalleePre, kCallerPre] [kCalleePre, kCallerPre] = true := by
   decide +kernel
 
-example (RA : RetAgg) : ObjRefines ⟨kSec.update [kCalleePre, kCallerPre],
+example : ObjRefines ⟨kSec.update [kCalleePre, kCallerPre],
     kSec.update [kCalleePre, kCallerPre]⟩ ⟨kSec, kSec⟩ :=
-  checkUpdate_sound RA (by decide +kernel)
+  checkUpdate_sound (by decide +kernel)
 
 /-- The call passes the leaf in the other order: refused. -/
 example : secCheckUpdate

@@ -330,6 +330,13 @@ theorem fields_inj (structs : List (String × List Ty)) (fuel : Nat)
           (fun t' ht' => hT t' (List.mem_cons_of_mem _ ht')) h₁.2 h₂.2 hr
         exact ⟨by rw [ha, hg], hr'⟩
 
+theorem fitsIn_objRef_isScalar {structs : List (String × List Ty)} {v : H.Val} {p : Ty}
+    (h : v.fitsIn structs (.objRef p) = true) : v.isScalar = true := by
+  cases v with
+  | int b x => rfl
+  | ptr b o => rfl
+  | agg fs => simp [H.Val.fitsIn, Ty.fieldTys] at h
+
 /-- Two values that fit a type of H's values and have the same leaves, followed by any rest, are
     equal, and so are the rests. -/
 theorem leaves_inj (structs : List (String × List Ty)) :
@@ -356,10 +363,18 @@ theorem leaves_inj (structs : List (String × List Ty)) :
     | struct _ => simp [Ty.hType] at hT
     | array _ _ => simp [Ty.hType] at hT
     | unit => simp [Ty.hType] at hT
-    | objRef _ => simp [Ty.hType] at hT
+    | objRef _ =>
+      rw [H.Val.leaves_scalar (fitsIn_objRef_isScalar h₁),
+        H.Val.leaves_scalar (fitsIn_objRef_isScalar h₂)] at h
+      simpa using h
     | constRef _ => simp [Ty.hType] at hT
   | succ n ih =>
     intro T v₁ v₂ r₁ r₂ hT h₁ h₂ h
+    by_cases hobj : ∃ p, T = .objRef p
+    · obtain ⟨p, rfl⟩ := hobj
+      rw [H.Val.leaves_scalar (fitsIn_objRef_isScalar h₁),
+        H.Val.leaves_scalar (fitsIn_objRef_isScalar h₂)] at h
+      simpa using h
     by_cases hv : Ty.value T = true
     · have f₁ : v₁.fits T = true := by rw [← H.Val.fitsIn_eq_fits_of_value hv v₁]; exact h₁
       have f₂ : v₂.fits T = true := by rw [← H.Val.fitsIn_eq_fits_of_value hv v₂]; exact h₂
@@ -376,7 +391,7 @@ theorem leaves_inj (structs : List (String × List Ty)) :
         | int _ => simp_all [Ty.value, Ty.hType]
         | ptr _ => simp_all [Ty.value]
         | unit => simp [Ty.hType] at hT
-        | objRef _ => simp [Ty.hType] at hT
+        | objRef p => exact (hobj ⟨p, rfl⟩).elim
         | constRef _ => simp [Ty.hType] at hT
       cases v₁ with
       | int b x => rw [fitsIn_scalar_fieldTys (by rfl) hft] at h₁; cases h₁

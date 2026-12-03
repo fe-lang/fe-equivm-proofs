@@ -248,6 +248,7 @@ theorem body_sim {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPla
             obtain ⟨vals, hv, -, -, rfl, -⟩ := stepInst_aggMake_ok hi
             exact ⟨vals, hv, rfl⟩
           | alloca hs' _ _ _ => rw [h] at hs'; cases hs'
+          | objAlloc hs' _ _ _ => rw [h] at hs'; cases hs'
           | malloc hs' _ _ _ _ _ => rw [h] at hs'; cases hs'
         have hok₁ := aggOk_step G.hP' hb' hr' hbk hok hbind hmake
         have hpi₁ := point_succ G.hP hb hs hpi hbind₁
@@ -381,12 +382,13 @@ theorem enter_renv {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigP
   have hmem : bb ∈ f.blocks := List.mem_of_find?_eq_some hbb
   exact key_of_block bb.skel (List.mem_map_of_mem hmem) (.inl ⟨φ, hφ, rfl⟩)
 
-/-- What `chain-h1` has and `chain` lacks (R1): a `ret` of aggregate values steps to `.ret`, whatever
-    the values.  The one fact about H the proof reads that `chain` does not provide; theorems that
-    take it stay out of the audit until it is discharged. -/
-def RetAgg : Prop :=
-  ∀ (I : ExecutionEnv) (env : H.HEnv) (st : H.State) (os : List Operand) (vals : List H.Val),
-    os.mapM (H.evalOp env) = some vals → H.stepTerm I env st (.base (.ret os)) = .ret vals
+/-- A `ret` of aggregate values steps to `.ret`, whatever the values: the one fact about H the
+    proof reads that is not about the instructions it rewrites (an input function returns an
+    aggregate, its output the leaves). -/
+theorem retAgg (I : ExecutionEnv) (env : H.HEnv) (st : H.State) (os : List Operand)
+    (vals : List H.Val) (h : os.mapM (H.evalOp env) = some vals) :
+    H.stepTerm I env st (.base (.ret os)) = .ret vals := by
+  simp only [H.stepTerm, h]
 
 /-- The body of a block of the input and of the output, with the windows at its end: the output's run
     of its statements is the input's, up to the windows, and the terminator's operands, in the output,
@@ -459,7 +461,7 @@ def RetRel (structs : List (String × List Ty)) (plan? : Option SigPlan) (vs' vs
 /-- A block of the input and of the output, from related environments at the start of its statements
     (or, for the entry block, after the window of its parameters): the input's run of the block ends
     where the output's does, and the results of the terminators are related. -/
-theorem block_term (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPlan)}
+theorem block_term {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPlan)}
     {f f' : HFunc} {ren : List (Nat × Nat)} {C' C : CallRel (HLang c I)}
     (G : Good c I sigMap f f' ren C' C) {b : Nat} {bb ob : HBlock} {plan? : Option SigPlan}
     (hb : f.block? b = some bb) (hb' : f'.block? b = some ob)
@@ -494,7 +496,7 @@ theorem block_term (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (
       obtain rfl : vs'' = H.Val.leavesAll vs := Option.some.inj (hv''.symm.trans hops)
       refine .inr (.inl ⟨_, vs, rfl, ?_, ?_⟩)
       · show hTRes st₂' (H.stepTerm I e₂ st₂' bb.term) = _
-        rw [hbt, RA I e₂ st₂' args vs hvs]
+        rw [hbt, retAgg I e₂ st₂' args vs hvs]
         rfl
       · subst hpl
         exact ⟨hfit, rfl⟩
@@ -611,7 +613,7 @@ def StepPost (c : H.Ctx) (I : ExecutionEnv) (f f' : HFunc) (ren : List (Nat × N
   | .done o' => ∃ o, ExecBlocksO (HLang c I) C f s o ∧ E o' o
 
 /-- What a block of the output does after its entry and any window, against the input's block. -/
-theorem step_tail (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPlan)}
+theorem step_tail {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPlan)}
     {f f' : HFunc} {ren : List (Nat × Nat)} {C' C : CallRel (HLang c I)}
     (G : Good c I sigMap f f' ren C' C) {plan? : Option SigPlan}
     {E : (HLang c I).FO → (HLang c I).FO → Prop}
@@ -639,7 +641,7 @@ theorem step_tail (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (S
         exact .inr ⟨.halt x, .done (.bodyHalt hbb he₁ hexec), hEh x⟩
       · exact .inl ⟨x', hx, .done (.bodyHalt hbb he₁ hexec)⟩
     · cases hbo
-  · rcases block_term RA G hbb hob hr hr' hck hpi hre₁ hok₁ hbody ht with
+  · rcases block_term G hbb hob hr hr' hck hpi hre₁ hok₁ hbody ht with
       ⟨x, hexec, hx⟩ | ⟨e₂, hexec, hcase⟩
     · exact .inl ⟨x, hx, .done (.bodyHalt hbb he₁ hexec)⟩
     · rcases hcase with ⟨d, rfl, hterm, hre₂, hok₂, hpi₂⟩ | ⟨vs', vs, rfl, hterm, hrel⟩ |
@@ -653,7 +655,7 @@ theorem step_tail (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (S
 
 /-- A block of the output from a state related to the input's: the input's block runs to the
     corresponding state, or halts with an excuse. -/
-theorem sim_step (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPlan)}
+theorem sim_step {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPlan)}
     {f f' : HFunc} {ren : List (Nat × Nat)} {C' C : CallRel (HLang c I)}
     (G : Good c I sigMap f f' ren C' C) {plan? : Option SigPlan} {k₀ : Nat}
     {E : (HLang c I).FO → (HLang c I).FO → Prop}
@@ -671,7 +673,7 @@ theorem sim_step (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (St
   obtain ⟨ob, env₁', hob, he, hrest'⟩ := h₁.parts
   obtain ⟨bb, n₁, e₁, hbb, hck, he₁, hpi, hre₁, hok₁⟩ :=
     enter_common G hf hf' hid₀ hrest hbi hbi' hre hpb' hok hob he
-  rcases step_tail RA G hE hEh hbb hob hr hr' (k₀ := 0) hck he₁ hpi hre₁ hok₁ hbi hbi' h₁
+  rcases step_tail G hE hEh hbb hob hr hr' (k₀ := 0) hck he₁ hpi hre₁ hok₁ hbi hbi' h₁
     hrest' with h | h
   · exact .inl h
   · refine .inr ?_
@@ -759,7 +761,7 @@ theorem entry_win_none {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × 
 
 /-- The entry block of the output against the input's: the same step as another block's, from the
     environments after the window. -/
-theorem entry_step (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPlan)}
+theorem entry_step {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPlan)}
     {f f' : HFunc} {ren : List (Nat × Nat)} {C' C : CallRel (HLang c I)}
     (G : Good c I sigMap f f' ren C' C) {plan? : Option SigPlan} {k₀ n₀ : Nat}
     {E : (HLang c I).FO → (HLang c I).FO → Prop}
@@ -792,11 +794,11 @@ theorem entry_step (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (
   rcases hrest' with ⟨x, hbody, rfl⟩ | ⟨env₂', st₂', r', hbody, ht, rfl⟩
   · obtain ⟨env₁, hrun₁, hre₁, hok₁⟩ := hwin _ hbody
     rw [← hid₀] at hok₁
-    exact step_tail RA G hE hEh hbb hob hr hr' hck he₁ hpi hre₁ hok₁ hbi hbi' h₁
+    exact step_tail G hE hEh hbb hob hr hr' hck he₁ hpi hre₁ hok₁ hbi hbi' h₁
       (.inl ⟨x, hrun₁, rfl⟩)
   · obtain ⟨env₁, hrun₁, hre₁, hok₁⟩ := hwin _ hbody
     rw [← hid₀] at hok₁
-    exact step_tail RA G hE hEh hbb hob hr hr' hck he₁ hpi hre₁ hok₁ hbi hbi' h₁
+    exact step_tail G hE hEh hbb hob hr hr' hck he₁ hpi hre₁ hok₁ hbi hbi' h₁
       (.inr ⟨env₂', st₂', r', hrun₁, ht, by rw [hid₀]⟩)
 
 theorem inj1_of_distinct {f : HFunc} {ren : List (Nat × Nat)}
@@ -825,7 +827,7 @@ theorem blocks_split {X : Out} {decls : List (Nat × Ty)} {ren : List (Nat × Na
 
 /-- A call of the function, from the environments after the entry window: the output's run is the
     input's, up to the conventions. -/
-theorem func_tail (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPlan)}
+theorem func_tail {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPlan)}
     {f f' : HFunc} {ren : List (Nat × Nat)} {C' C : CallRel (HLang c I)}
     (G : Good c I sigMap f f' ren C' C) {plan? : Option SigPlan} {k₀ n₀ m : Nat}
     {E : (HLang c I).FO → (HLang c I).FO → Prop}
@@ -847,23 +849,22 @@ theorem func_tail (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (S
   have hid₀ : e₀.id = e'.id := checkBlock_id hck
   have hbi := entry_inv G.hP hhead hp_in
   have hbi' := entry_inv G.hP' hhead' hp'
-  have hsim := sim_step RA G hE hEh hf hf' hid₀ hrest
+  have hsim := sim_step G hE hEh hf hf' hid₀ hrest
   cases hr' with
   | next h₁ hr₁ =>
-    rcases entry_step RA G hE hEh hhead hhead' hid₀ hck hbi hbi' hwin h₁ with ⟨x, hx, hexec⟩ | hpost
+    rcases entry_step G hE hEh hhead hhead' hid₀ hck hbi hbi' hwin h₁ with ⟨x, hx, hexec⟩ | hpost
     · exact ⟨.halt x, ⟨e₀, e_start, hhead, hp_in, hexec⟩, .inl ⟨x, rfl, hx⟩⟩
     · obtain ⟨t, hQ, hfol⟩ := hpost
       obtain ⟨o, ho, hor⟩ := hsim.run hr₁ t hQ
       exact ⟨o, ⟨e₀, e_start, hhead, hp_in, hfol o ho⟩, hor⟩
   | done h₁ =>
-    rcases entry_step RA G hE hEh hhead hhead' hid₀ hck hbi hbi' hwin h₁ with ⟨x, hx, hexec⟩ | hpost
+    rcases entry_step G hE hEh hhead hhead' hid₀ hck hbi hbi' hwin h₁ with ⟨x, hx, hexec⟩ | hpost
     · exact ⟨.halt x, ⟨e₀, e_start, hhead, hp_in, hexec⟩, .inl ⟨x, rfl, hx⟩⟩
     · obtain ⟨o, ho, hEo⟩ := hpost
       exact ⟨o, ⟨e₀, e_start, hhead, hp_in, ho⟩, .inr hEo⟩
 
-/-- An accepted pair of functions is a `FuncSimConv` at the conventions of the plans.  Takes
-    `RetAgg` (R1 of `chain-h1`). -/
-theorem func_sim (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPlan)}
+/-- An accepted pair of functions is a `FuncSimConv` at the conventions of the plans. -/
+theorem func_sim {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPlan)}
     {f f' : HFunc} {ren : List (Nat × Nat)} (C : CallRel (HLang c I))
     (hcheck : checkFuncE c.structs sigMap f f' ren = .ok ()) :
     FuncSimConv (kOf c I sigMap) f.name C f' f := by
@@ -883,7 +884,7 @@ theorem func_sim (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (St
       rw [← hin] at hfit
       exact forall₂_swap (List.forall₂_map_right_iff.mp hfit)
     obtain ⟨e_start, hp_in⟩ := bindVals_exists (env := {}) hfit₂
-    refine func_tail RA G (E := fun o' o => (planConv c I plan).post ()
+    refine func_tail G (E := fun o' o => (planConv c I plan).post ()
         ⟨H.Val.leavesAll args, st', args, st'⟩ o' o) (plan? := some plan) ?_ (fun x => rfl) hf hf' hck
       hrest hp_in hp' (entry_win_plan G hin hparams hhead' hfit hp_in hp') hr'
     intro vs' vs st'' hrel
@@ -897,7 +898,7 @@ theorem func_sim (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (St
     have hfit₂ : (∃ e_start, H.bindVals c.structs {} f.params args' = some e_start) := by
       rw [← hpar]; exact ⟨env₀', hp'⟩
     obtain ⟨e_start, hp_in⟩ := hfit₂
-    refine func_tail RA G (E := fun o' o => (Conv.id (Rel2.eqH c c I)).post ()
+    refine func_tail G (E := fun o' o => (Conv.id (Rel2.eqH c c I)).post ()
         ⟨args', st', args', st'⟩ o' o) (plan? := none) ?_ (fun x => rfl) hf hf' hck hrest hp_in hp'
       (entry_win_none G hpar hpnone hhead' hp_in hp') hr'
     intro vs' vs st'' hrel

@@ -3,8 +3,7 @@ import Fe.Sonatina.Stage3.Steps.ExpandAbiSim
 /-!
 # The aggregate ABI expansion, soundly (`s3/s5`)
 
-`whySec S S' = none` gives `H.SecRefines S S'` (`secRefines_of_whySec`, which takes `RetAgg`: a
-`ret` of aggregate values steps to `.ret`, true on `chain-h1`), by `secRefinesH_of_conv` at the
+`whySec S S' = none` gives `H.SecRefines S S'` (`secRefines_of_whySec`), by `secRefinesH_of_conv` at the
 conventions of the plans (`kOf`): a function the pass changes is a `FuncSimConv` (`func_sim`); one it
 does not is its own simulation (`funcSimConv_refl`).  The object-level wrapper has the shape of every
 `checkUpdate`: the functions before the pass are put back in the sections after it.
@@ -89,8 +88,8 @@ theorem callsIn_of_not_callsFunc {f : HFunc} {G : String → Bool} (h : callsFun
   have := h b hb s hs
   simpa [hI] using this
 
-/-- An accepted pair of sections is a refinement.  Takes `RetAgg` (R1 of `chain-h1`). -/
-theorem secRefines_of_whySec (RA : RetAgg) {S S' : HSection} (h : whySec S S' = none) :
+/-- An accepted pair of sections is a refinement. -/
+theorem secRefines_of_whySec {S S' : HSection} (h : whySec S S' = none) :
     H.SecRefines S S' := by
   obtain ⟨hent, hsym, hstr, hnames, sigMap, hsm, hentry, hpairs⟩ := whySec_spec h
   have hctx : S'.ctx = S.ctx := by unfold HSection.ctx; rw [hsym, hstr]
@@ -121,19 +120,19 @@ theorem secRefines_of_whySec (RA : RetAgg) {S S' : HSection} (h : whySec S S' = 
         rw [kOf_none this]; exact Conv.Serves.refl _
     · obtain ⟨-, -, hnm, -⟩ := checkFuncE_spec hcheck
       rw [← hname, hnm]
-      exact func_sim RA _ hcheck
+      exact func_sim _ hcheck
 
 /-- An accepted pair of objects is a refinement. -/
-theorem check_sound (RA : RetAgg) {h h' : H.Object} (he : check h h' = true) : ObjRefines h h' := by
+theorem check_sound {h h' : H.Object} (he : check h h' = true) : ObjRefines h h' := by
   simp only [check, checkSec, Bool.and_eq_true, Option.isNone_iff_eq_none] at he
-  exact ObjRefines.of_secs (secRefines_of_whySec RA he.1) (secRefines_of_whySec RA he.2)
+  exact ObjRefines.of_secs (secRefines_of_whySec he.1) (secRefines_of_whySec he.2)
 
 /-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined
     by `h'`, when `checkUpdate` accepts them. -/
-theorem checkUpdate_sound (RA : RetAgg) {h' : H.Object} {init runtime : List HFunc}
+theorem checkUpdate_sound {h' : H.Object} {init runtime : List HFunc}
     (he : checkUpdate h' init runtime = true) :
     ObjRefines ⟨h'.init.update init, h'.runtime.update runtime⟩ h' := by
   simp only [checkUpdate, secCheckUpdate, Bool.and_eq_true, Option.isNone_iff_eq_none] at he
-  exact ObjRefines.of_secs (secRefines_of_whySec RA he.1) (secRefines_of_whySec RA he.2)
+  exact ObjRefines.of_secs (secRefines_of_whySec he.1) (secRefines_of_whySec he.2)
 
 end Fe.Sonatina.Stage3.Place.ExpandAbi

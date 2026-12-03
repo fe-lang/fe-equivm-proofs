@@ -46,7 +46,6 @@ def main (args : List String) : IO Unit := do
     let mut callerOnly := 0
     let mut planned := 0
     let mut uAcc := 0
-    let mut standIn := 0
     let mut rej := 0
     let mut notReadChanged := 0
     let mut notRead := 0
@@ -72,7 +71,6 @@ def main (args : List String) : IO Unit := do
           callerOnly := callerOnly + r.callerOnly
           planned := planned + r.planned
           uAcc := uAcc + r.uAccepted
-          standIn := standIn + r.standInAccepted
           if let some e := r.declsErr then
             IO.println s!"{p}\t{st.name}\tdecls\t{e}"
             otherReasons := bump otherReasons (e.take 80).toString s!"{p} {st.name}"
@@ -99,7 +97,7 @@ def main (args : List String) : IO Unit := do
       IO.println s!"#   refused: {n}\t{k}\t(e.g. {x})"
     for (k, n, x) in otherReasons do
       IO.println s!"#   section refused: {n}\t{k}\t(e.g. {x})"
-    IO.println s!"#   functions the reader cannot read (before or after, changed or not): {notRead}; accepted read through a stand-in for bswap, evm_udivo or evm_sdivo: {standIn}"
+    IO.println s!"#   functions the reader cannot read (before or after, changed or not): {notRead}"
     for (k, n, x) in readReasons do
       IO.println s!"#   not read: {n}\t{k}\t(e.g. {x})"
     IO.println s!"#   unchanged functions of active sections: accepted {uAcc}, refused {uReasons.foldl (fun a (_, n, _) => a + n) 0}"
