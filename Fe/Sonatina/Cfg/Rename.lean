@@ -30,6 +30,8 @@ def HInst.ops : HInst → List Operand
   | .truncNuw a _ => [a]
   | .aggMake _ args => args.filterMap AggArg.operand?
   | .extractConst agg _ => [agg]
+  | .enumMake _ _ args => args.filterMap AggArg.operand?
+  | .enumTag a | .enumIsVariant a _ | .enumAssertVariant a _ | .enumExtract a _ _ => [a]
   | .divOvf _ a b => [a, b]
   | .bswap a => [a]
   | .objAlloc _ => []
@@ -52,6 +54,11 @@ def HInst.mapOps (g : Operand → Operand) : HInst → HInst
   | .truncNuw a ty => .truncNuw (g a) ty
   | .aggMake ty args => .aggMake ty (args.map (AggArg.mapOp g))
   | .extractConst agg k => .extractConst (g agg) k
+  | .enumMake name variant args => .enumMake name variant (args.map (AggArg.mapOp g))
+  | .enumTag a => .enumTag (g a)
+  | .enumIsVariant a variant => .enumIsVariant (g a) variant
+  | .enumAssertVariant a variant => .enumAssertVariant (g a) variant
+  | .enumExtract a variant idx => .enumExtract (g a) variant idx
   | .divOvf op a b => .divOvf op (g a) (g b)
   | .bswap a => .bswap (g a)
   | .objAlloc ty => .objAlloc ty
@@ -153,6 +160,25 @@ theorem stepInst_mapOps (c : H.Ctx) (I : ExecutionEnv) (st : H.State) (g : Opera
     simp only [HInst.mapOps, H.stepInst, hm]
   | extractConst agg k =>
     have ha := h agg (by simp [HInst.ops])
+    simp only [HInst.mapOps, H.stepInst, ha]
+  | enumMake name variant args =>
+    have hm : (args.map (AggArg.mapOp g)).mapM (H.evalAggArg c e₁) = args.mapM (H.evalAggArg c e₂) :=
+      mapM_map_agree _ _ _ args fun a ha => by
+        cases a with
+        | op o => exact h o (List.mem_filterMap.mpr ⟨.op o, ha, rfl⟩)
+        | zero t => rfl
+    simp only [HInst.mapOps, H.stepInst, hm]
+  | enumTag a =>
+    have ha := h a (by simp [HInst.ops])
+    simp only [HInst.mapOps, H.stepInst, ha]
+  | enumIsVariant a variant =>
+    have ha := h a (by simp [HInst.ops])
+    simp only [HInst.mapOps, H.stepInst, ha]
+  | enumAssertVariant a variant =>
+    have ha := h a (by simp [HInst.ops])
+    simp only [HInst.mapOps, H.stepInst, ha]
+  | enumExtract a variant idx =>
+    have ha := h a (by simp [HInst.ops])
     simp only [HInst.mapOps, H.stepInst, ha]
   | divOvf op a b =>
     have ha := h a (by simp [HInst.ops])

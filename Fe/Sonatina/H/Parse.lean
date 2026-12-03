@@ -112,13 +112,40 @@ def parseAggArg (w : String) : P AggArg := do
     return .zero ty
   return .op (← parseOperand w)
 
+/-- The name of a variant in the text: `#name`. -/
+def variantTok (w : String) : P String := do
+  let some n := w.dropPrefix? "#" | throw s!"bad enum variant: {w}"
+  unless isIdent n.toString do throw s!"bad enum variant: {w}"
+  return n.toString
+
+/-- A variant named without its enum (`enum.extract v #some k`) is read to its place among the
+    names of the variants of all the enums (`allVariantNames`) until `annotate` gives the enum of
+    its operand and makes it the variant's index there. -/
+def variantId (structs : List (String × List Ty)) (w : String) : P Nat := do
+  let n ← variantTok w
+  let some i := (allVariantNames structs).idxOf? n | throw s!"no enum has the variant {w}"
+  return i
+
 /-- An instruction from its name and the words after it: one of this dialect's own, else the
     machine IR reader's.  A `gep`'s base type is filled in later (`annotate`).  An
     `extract_value` with an immediate index is `HInst.extractConst`; one with a value index stays
     the machine IR's. -/
-def parseInst (name : String) (args : List String) : P HInst := do
+def parseInst (structs : List (String × List Ty)) (name : String) (args : List String) : P HInst := do
   match name, args with
   | "agg.make", ty :: fields => return .aggMake (← parseTy ty) (← fields.mapM parseAggArg)
+  | "enum.make", ty :: v :: fields =>
+    let .enum e ← parseTy ty | throw s!"enum.make of {ty}, which is no enum"
+    let some i := enumVariantIndex structs e (← variantTok v)
+      | throw s!"enum.make: the enum {e} has no variant {v}"
+    return .enumMake e i (← fields.mapM parseAggArg)
+  | "enum.tag", [a] => return .enumTag (← parseOperand a)
+  | "enum.is_variant", [a, v] => return .enumIsVariant (← parseOperand a) (← variantId structs v)
+  | "enum.assert_variant", [a, v] =>
+    return .enumAssertVariant (← parseOperand a) (← variantId structs v)
+  | "enum.extract", [a, v, k] =>
+    match ← parseOperand k with
+    | .imm _ k => return .enumExtract (← parseOperand a) (← variantId structs v) k
+    | _ => throw s!"enum.extract with an index that is no immediate: {k}"
   | "extract_value", [agg, idx] =>
     match ← parseOperand idx with
     | .imm _ k => return .extractConst (← parseOperand agg) k
@@ -153,7 +180,8 @@ structure OpenBlock where
   body : List HStmt := []
 
 /-- Add a statement line to the block; a terminator closes it. -/
-def statement (b : OpenBlock) (line : String) : P (OpenBlock ⊕ HBlock) := do
+def statement (structs : List (String × List Ty)) (b : OpenBlock) (line : String) :
+    P (OpenBlock ⊕ HBlock) := do
   let (dsts, rest) ← splitStatement line
   let name :: args := rest | throw s!"empty statement: {line}"
   if name == "phi" then
@@ -163,7 +191,7 @@ def statement (b : OpenBlock) (line : String) : P (OpenBlock ⊕ HBlock) := do
   if dsts.isEmpty then
     if let some term ← parseTerm? name args then
       return .inr ⟨b.id, b.phis.reverse, b.body.reverse, term⟩
-  return .inl { b with body := ⟨dsts, ← parseInst name args⟩ :: b.body }
+  return .inl { b with body := ⟨dsts, ← parseInst structs name args⟩ :: b.body }
 
 /-- The declared type of each value of the function: parameters, phis, statement results. -/
 def declTypes (params : List (Nat × Ty)) (blocks : List HBlock) : List (Nat × Ty) :=
@@ -183,10 +211,29 @@ def objPointee (decls : List (Nat × Ty)) (name : String) : Operand → P Ty
 /-- Give each `gep` the type its base is declared with; an immediate base has its integer
     type, which no `gep` accepts.  Each `obj.proj`, `obj.index`, `obj.load` and `obj.store` is given
     the type its object operand points to (`objPointee`). -/
-def annotate (params : List (Nat × Ty)) (blocks : List HBlock) : P (List HBlock) := do
+def annotate (structs : List (String × List Ty)) (params : List (Nat × Ty)) (blocks : List HBlock) :
+    P (List HBlock) := do
   let decls := declTypes params blocks
+  -- The index, among the variants of the enum `a` is declared with, of the variant read to `g`.
+  let variantOf (what : String) (a : Operand) (g : Nat) : P Nat := do
+    match a with
+    | .var id => match decls.lookup id with
+      | some (.enum e) =>
+        let some v := (allVariantNames structs)[g]? | throw s!"{what}: no variant {g}"
+        let some i := enumVariantIndex structs e v
+          | throw s!"{what} of v{id}: the enum {e} has no variant {v}"
+        pure i
+      | some _ => throw s!"{what} of v{id}, which is not declared as an enum"
+      | none => throw s!"{what} of the undeclared value v{id}"
+    | .imm bits n => throw s!"{what} of the immediate {n}.i{bits}"
   blocks.mapM fun b => do
     let body ← b.body.mapM fun s => match s.inst with
+      | .enumIsVariant a g => do
+        return { s with inst := .enumIsVariant a (← variantOf "enum.is_variant" a g) }
+      | .enumAssertVariant a g => do
+        return { s with inst := .enumAssertVariant a (← variantOf "enum.assert_variant" a g) }
+      | .enumExtract a g k => do
+        return { s with inst := .enumExtract a (← variantOf "enum.extract" a g) k }
       | .objProj _ base idxs => do
         return { s with inst := .objProj (← objPointee decls "obj.proj" base) base idxs }
       | .objIndex _ base idx => do
@@ -215,7 +262,10 @@ def annotate (params : List (Nat × Ty)) (blocks : List HBlock) : P (List HBlock
     kept in no other way; globals are kept (`HModule.globals`); see `Fe.Sonatina.Parse.parseDecls`,
     whose rules for a name twice (here also a block of a function) and for a `snapshot` this
     reader keeps. -/
-def parseDecls (lines : List String) (snapshot := false) : P (HModule × Names) := do
+def parseDecls (lines : List String) (table : Option (List (String × List Ty)) := none) :
+    P (HModule × Names) := do
+  let snapshot := table.isSome
+  let known := table.getD []
   let (fixedLimit, lines) ← if snapshot then pure (none, lines) else Fe.Sonatina.Parse.header lines
   let mut structs : List (String × List Ty) := []
   let mut funcs : List HFunc := []
@@ -227,7 +277,7 @@ def parseDecls (lines : List String) (snapshot := false) : P (HModule × Names) 
   let mut func : Option (String × List (Nat × Ty) × List Ty × List HBlock) := none
   let mut block : Option OpenBlock := none
   let mut openEnum : Option (String × List (String × List Ty)) := none
-  let enumNames := enumNamesOf lines
+  let enumNames := enumNamesOf lines ++ known.filterMap fun (n, _) => (enumEntry known n).map fun _ => n
   for rawLine in lines do
     -- The name a `type` line declares is not a use of it.
     let line := if rawLine.startsWith "type " then
@@ -242,7 +292,7 @@ def parseDecls (lines : List String) (snapshot := false) : P (HModule × Names) 
         distinctNames s!"enum {ename}" (variants.map (·.1)) "a variant"
         let vs := variants.reverse
         -- The enum and its variants are entries of the struct table (`H/Value.lean`, `enumDecl`).
-        structs := (enumDecl ename (vs.map (·.2))).reverse ++ structs
+        structs := (enumDecl ename vs).reverse ++ structs
         openEnum := none
       else
         let (variant, tys) ← enumVariantTys line
@@ -250,11 +300,11 @@ def parseDecls (lines : List String) (snapshot := false) : P (HModule × Names) 
         openEnum := some (ename, (variant, tys) :: variants)
     else if let some (name, params, rets, blocks) := func then
       used := used ++ typeNames rawLine
-      let (line, tags) ← normTags (enumTagBits structs) line
+      let (line, tags) ← normTags (enumTagBits (structs ++ known)) line
       if line == "}" then
         if block.isSome then throw s!"block of {name} has no terminator"
         distinctNames s!"function {name}" (blocks.map fun b => toString b.id) "a block"
-        funcs := ⟨name, params, rets, ← annotate params blocks.reverse⟩ :: funcs
+        funcs := ⟨name, params, rets, ← annotate (structs ++ known) params blocks.reverse⟩ :: funcs
         func := none
       else if line.endsWith ":" then
         if block.isSome then throw s!"block of {name} has no terminator"
@@ -265,11 +315,11 @@ def parseDecls (lines : List String) (snapshot := false) : P (HModule × Names) 
         if let some (e, _) := tags.head? then
           if (tokens line).head? == some "br_table" then
             unless ((tokens line).getD 2 "").startsWith "block" do
-              let n := (enumEntry structs e).map (·.2.length)
+              let n := (enumEntry (structs ++ known) e).map (·.2.length)
               let sorted := (tags.map (·.2)).mergeSort fun a b => decide (a ≤ b)
               unless n.isSome && tags.all (·.1 == e) && sorted == List.range (n.getD 0) do
                 throw s!"a br_table over enumtag(@{e}) without a default must have one arm for each variant: {line}"
-        match ← statement b line with
+        match ← statement (structs ++ known) b line with
         | .inl b => block := some b
         | .inr done =>
           func := some (name, params, rets, done :: blocks)
@@ -292,7 +342,7 @@ def parseDecls (lines : List String) (snapshot := false) : P (HModule × Names) 
       structs := (name, fields) :: structs
       types := name :: types
     else if line.startsWith "func " then
-      let (line, _) ← normTags (enumTagBits structs) line
+      let (line, _) ← normTags (enumTagBits (structs ++ known)) line
       let (name, params, rets) ← funcHeader line
       used := used ++ typeNames rawLine
       func := some (name, params, rets, [])
@@ -314,9 +364,11 @@ def parseLines (lines : List String) : P HModule := (·.1) <$> parseDecls lines
 def parseModule (text : String) : P HModule := parseLines (Fe.Sonatina.Parse.lines text)
 
 /-- The module of the text of a snapshot, one function: functions only
-    (`Fe.Sonatina.Parse.parseSnapshot`). -/
-def parseSnapshot (text : String) : P HModule := do
-  let (m, _) ← parseDecls (Fe.Sonatina.Parse.lines text) (snapshot := true)
+    (`Fe.Sonatina.Parse.parseSnapshot`).  `table` is the struct table of the text it was taken from
+    (`HModule.structs`), whose enums the function's text names: their tag widths and the names of their
+    variants; `[]` for a text that names none. -/
+def parseSnapshot (text : String) (table : List (String × List Ty) := []) : P HModule := do
+  let (m, _) ← parseDecls (Fe.Sonatina.Parse.lines text) (table := some table)
   return m
 
 /-- The types of a section's text are the text's own: a field of a struct is a struct or an enum

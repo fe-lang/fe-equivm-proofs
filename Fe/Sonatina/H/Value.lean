@@ -143,22 +143,28 @@ def tagBits (n : Nat) : Nat :=
   if n ≤ 2 then 1 else if n ≤ 2 ^ 8 then 8 else if n ≤ 2 ^ 16 then 16 else if n ≤ 2 ^ 32 then 32
   else if n ≤ 2 ^ 64 then 64 else 256
 
-/-- The struct table entries that declare the enum `name` whose variants have the fields `vs`: the
-    enum, and one entry for each variant.  **This and `enumEntry` are the only places that know how
-    an enum sits in the table** (the struct table's type is what 415 statements of the proofs
-    mention, so an enum is carried in it): the enum is the entry
-    `(name, [.int tagBits, .struct "name#0", .struct "name#1", …])` and its variant `i` the entry
-    `("name#i", fields)`.  `#` is no character of a name of the text, so no struct of the text is
+/-- The entry that lists the names of the variants of the enum `name`, as `.struct` types of those
+    names: the text names a variant (`#some`), which the instructions of H index. -/
+def namesEntry (name : String) : String := s!"{name}#names"
+
+/-- The struct table entries that declare the enum `name` whose variants are named and have the
+    fields `vs`: the enum, the names of its variants, and one entry for each variant.  **This and
+    `enumEntry` are the only places that know how an enum sits in the table** (the struct table's
+    type is what 415 statements of the proofs mention, so an enum is carried in it): the enum is the
+    entry `(name, [.int tagBits, .struct "name#0", .struct "name#1", …])`, its names the entry
+    `("name#names", [.struct "first", …])` and its variant `i` the entry `("name#i", fields)`.  `#` is no character of a name of the text, so no struct of the text is
     named like a variant.  `Ty.enum name` is the type of its values, and an enum tag is the integer
     `enumtag(@name)` reads as (`H/Parse.lean`, `normTags`), as it is after Sonatina's
     `EnumTagLower`. -/
-def enumDecl (name : String) (vs : List (List Ty)) : List (String × List Ty) :=
+def enumDecl (name : String) (vs : List (String × List Ty)) : List (String × List Ty) :=
   (name, .int (tagBits vs.length) :: (List.range vs.length).map fun i => .struct (variantName name i)) ::
-    vs.zipIdx.map fun (tys, i) => (variantName name i, tys)
+    (namesEntry name, vs.map fun (v, _) => .struct v) ::
+    vs.zipIdx.map fun ((_, tys), i) => (variantName name i, tys)
 
 /-- The bits of the tags of the enum `name` and its variants (each as the struct type of its
     fields), if the table declares it as `enumDecl` does: at least one variant, the tag as wide as
-    `tagBits` says, the variants `name#0`, `name#1`, … in order, each an entry of the table.  Any
+    `tagBits` says, the variants `name#0`, `name#1`, … in order, each an entry of the table, and one
+    name for each in `name#names`.  Any
     other entry is no enum, whatever its name (a hand-built table: `Ty.enum name` is then a type
     with no value, no size and no fields, so every use of it is stuck). -/
 def enumEntry (structs : List (String × List Ty)) (name : String) : Option (Nat × List Ty) :=
@@ -166,7 +172,8 @@ def enumEntry (structs : List (String × List Ty)) (name : String) : Option (Nat
   | some (.int tb :: vs) =>
     if !vs.isEmpty && tb == tagBits vs.length &&
         vs == (List.range vs.length).map (fun i => Ty.struct (variantName name i)) &&
-        (List.range vs.length).all (fun i => (structs.lookup (variantName name i)).isSome)
+        (List.range vs.length).all (fun i => (structs.lookup (variantName name i)).isSome) &&
+        ((structs.lookup (namesEntry name)).map (·.length)) == some vs.length
     then some (tb, vs) else none
   | _ => none
 
@@ -179,6 +186,28 @@ def enumVariants (structs : List (String × List Ty)) (name : String) : Option (
 /-- The bits of the tags of the enum `name`. -/
 def enumTagBits (structs : List (String × List Ty)) (name : String) : Option Nat :=
   (enumEntry structs name).map (·.1)
+
+/-- The names of the variants of the enum `name`, in order. -/
+def enumVariantNames (structs : List (String × List Ty)) (name : String) : Option (List String) :=
+  (enumEntry structs name).bind fun _ => (structs.lookup (namesEntry name)).bind (·.mapM fun
+    | .struct v => some v
+    | _ => none)
+
+/-- The index of the variant `v` of the enum `name`. -/
+def enumVariantIndex (structs : List (String × List Ty)) (name v : String) : Option Nat :=
+  (enumVariantNames structs name).bind (·.idxOf? v)
+
+/-- The names of the variants of all the enums of the table, each once, in order of first
+    appearance: a text that names a variant without its enum (`enum.extract v #some k`) is read to
+    an index here, and `Parse.annotate` makes it the variant's index in the enum of `v`. -/
+def allVariantNames (structs : List (String × List Ty)) : List String :=
+  (structs.filterMap fun (n, _) => enumVariantNames structs n).flatten.eraseDups
+
+/-- The tag's width, the tag and the fields of the active variant of an enum value (V3: `agg [tag, agg
+    fields]`); `none` for a value of another shape. -/
+def Val.enumParts : Val → Option (Nat × Nat × List Val)
+  | .agg [.int bits t, .agg fs] => some (bits, t, fs)
+  | _ => none
 
 /-- The field types a value `agg fs` of the enum type `ty` should have: its tag, then the struct of
     the variant the tag names.  `none` if `ty` is no enum, `fs` has no tag or the tag names no

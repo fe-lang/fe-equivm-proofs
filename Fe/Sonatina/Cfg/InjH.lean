@@ -1412,6 +1412,30 @@ local macro "psplit " pf:term " with " n:ident : tactic =>
              rw [hv]
              dsimp only))
 
+/-- Related enum values have the same tag and related fields of the active variant. -/
+theorem ValRel.enumParts_rel {ρ : Inj} {v' v : H.Val} (h : ValRel ρ v' v) {bits t : Nat}
+    {fs' : List H.Val} (hp : v'.enumParts = some (bits, t, fs')) :
+    ∃ fs, v.enumParts = some (bits, t, fs) ∧ ValsRel ρ fs' fs := by
+  cases h with
+  | int => simp [H.Val.enumParts] at hp
+  | ptr _ => simp [H.Val.enumParts] at hp
+  | agg hs =>
+    rcases hs with _ | ⟨h1, hs⟩
+    · simp [H.Val.enumParts] at hp
+    rcases hs with _ | ⟨h2, hs⟩
+    · simp [H.Val.enumParts] at hp
+    rcases hs with _ | ⟨h3, hs⟩
+    · cases h1 with
+      | int =>
+        cases h2 with
+        | agg hf =>
+          simp [H.Val.enumParts] at hp
+          obtain ⟨rfl, rfl, rfl⟩ := hp
+          exact ⟨_, rfl, hf⟩
+        | _ => simp [H.Val.enumParts] at hp
+      | _ => simp [H.Val.enumParts] at hp
+    · simp [H.Val.enumParts] at hp
+
 /-- Every instruction other than `alloca`, `evm_malloc` and `call` (which the relation runs) of
     related environments and states ends related, at the same world: the output's result is
     stuck (it has no run), or the input's is the same exit or `ub`, or gives related values in
@@ -1699,6 +1723,87 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
     rw [(ValRel.agg' hvr).fitsIn_eq c.structs ty]
     split
     · exact IResRel.ok (.cons (ValRel.agg' hvr) .nil) hs
+    · exact True.intro
+  | enumMake name variant args =>
+    simp only [H.stepInst]
+    psplit mapM_evalAggArg_rel c he args with hvr
+    split
+    · rename_i tb _
+      have hr : ValRel ρ (.agg [.int tb variant, .agg v']) (.agg [.int tb variant, .agg v]) :=
+        .agg (.cons .int (.cons (ValRel.agg' hvr) .nil))
+      rw [hr.fitsIn_eq c.structs (.enum name)]
+      split
+      · exact IResRel.ok (.cons hr .nil) hs
+      · exact True.intro
+    · exact True.intro
+  | enumTag a =>
+    simp only [H.stepInst]
+    split
+    · rename_i x' hx'
+      obtain ⟨x, hx, hxr⟩ := evalOp_rel he hx'
+      rw [hx]
+      dsimp only
+      split
+      · rename_i bits t fs' hp'
+        obtain ⟨fs, hp, -⟩ := hxr.enumParts_rel hp'
+        rw [hp]
+        exact IResRel.ok (.cons .int .nil) hs
+      · exact True.intro
+    · exact True.intro
+  | enumIsVariant a variant =>
+    simp only [H.stepInst]
+    split
+    · rename_i x' hx'
+      obtain ⟨x, hx, hxr⟩ := evalOp_rel he hx'
+      rw [hx]
+      dsimp only
+      split
+      · rename_i bits t fs' hp'
+        obtain ⟨fs, hp, -⟩ := hxr.enumParts_rel hp'
+        rw [hp]
+        exact IResRel.ok (.cons .int .nil) hs
+      · exact True.intro
+    · exact True.intro
+  | enumAssertVariant a variant =>
+    simp only [H.stepInst]
+    split
+    · rename_i x' hx'
+      obtain ⟨x, hx, hxr⟩ := evalOp_rel he hx'
+      rw [hx]
+      dsimp only
+      split
+      · rename_i bits t fs' hp'
+        obtain ⟨fs, hp, -⟩ := hxr.enumParts_rel hp'
+        rw [hp]
+        dsimp only
+        split
+        · exact IResRel.ok .nil hs
+        · exact True.intro
+      · exact True.intro
+    · exact True.intro
+  | enumExtract a variant idx =>
+    simp only [H.stepInst]
+    split
+    · rename_i x' hx'
+      obtain ⟨x, hx, hxr⟩ := evalOp_rel he hx'
+      rw [hx]
+      dsimp only
+      split
+      · rename_i bits t fs' hp'
+        obtain ⟨fs, hp, hfs⟩ := hxr.enumParts_rel hp'
+        rw [hp]
+        dsimp only
+        split
+        · have hk := ValsRel.getElem?_rel hfs idx
+          revert hk
+          generalize fs'[idx]? = a1
+          generalize fs[idx]? = a2
+          intro hk
+          cases hk with
+          | none => exact True.intro
+          | some hv => exact IResRel.ok (.cons hv .nil) hs
+        · exact True.intro
+      · exact True.intro
     · exact True.intro
   | divOvf dop a b =>
     simp only [H.stepInst]

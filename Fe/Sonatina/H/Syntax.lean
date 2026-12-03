@@ -81,6 +81,18 @@ inductive HInst where
   | aggMake (ty : Ty) (args : List AggArg)
   /-- `extract_value v k`: field or element `k` of the aggregate `v`, a constant index. -/
   | extractConst (agg : Operand) (idx : Nat)
+  /-- `enum.make @E #V a₀ …`: the value of the enum `E` in its variant `V` (an index), one field
+      for each argument: the tag and the fields, `agg [tag V, agg fields]` (V3). -/
+  | enumMake (name : String) (variant : Nat) (args : List AggArg)
+  /-- `enum.tag v`: the tag of the enum value `v`, an integer of the tag's width. -/
+  | enumTag (arg : Operand)
+  /-- `enum.is_variant v #V`: whether the tag of `v` is `V`, an `i1`. -/
+  | enumIsVariant (arg : Operand) (variant : Nat)
+  /-- `enum.assert_variant v #V`: no value; undefined if the tag of `v` is not `V` (U4c). -/
+  | enumAssertVariant (arg : Operand) (variant : Nat)
+  /-- `enum.extract v #V k`: field `k` of the payload of `v`, undefined if the tag is not `V`
+      (U4c). -/
+  | enumExtract (arg : Operand) (variant idx : Nat)
   /-- `evm_udivo a b`, `evm_sdivo a b`: the quotient and the `i1` flag (`DivOvfOp`). -/
   | divOvf (op : DivOvfOp) (lhs rhs : Operand)
   /-- `bswap a`: the bytes of an integer of at least 16 bits in reverse order. -/

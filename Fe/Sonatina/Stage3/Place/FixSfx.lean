@@ -62,6 +62,11 @@ theorem step_congr {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State} 
   | mloadBytes => simp [sfxPure] at hp
   | aggMake => simp [sfxPure] at hp
   | extractConst => simp [sfxPure] at hp
+  | enumMake => simp [sfxPure] at hp
+  | enumTag => simp [sfxPure] at hp
+  | enumIsVariant => simp [sfxPure] at hp
+  | enumAssertVariant => simp [sfxPure] at hp
+  | enumExtract => simp [sfxPure] at hp
   | divOvf => simp [sfxPure] at hp
   | bswap => simp [sfxPure] at hp
   | objAlloc => simp [sfxPure] at hp

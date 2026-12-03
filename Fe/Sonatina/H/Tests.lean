@@ -2245,23 +2245,27 @@ private def structsOf (m : String) : List (String × List Ty) :=
 
 -- The table of a hand-built module: only `enumDecl` writes an enum, and what is no enum is no enum, whatever its
 -- name or fields: `Ty.enum n` is then a type with no value, no size and no fields, every use of it stuck.
-private def tabOf (vs : List (List Ty)) : List (String × List Ty) := enumDecl "E" vs
+private def tabOf (vs : List (List Ty)) : List (String × List Ty) :=
+  enumDecl "E" (vs.zipIdx.map fun (tys, i) => (s!"v{i}", tys))
 private def noEnum (tab : List (String × List Ty)) : Bool :=
   (enumEntry tab "E").isNone && sizeOf tab sizeFuel (.enum "E") == none &&
     (Ty.enum "E").fieldTys tab == none && !Ty.vType tab sizeFuel (.enum "E") &&
     !(Val.agg [.int 1 0, .agg []]).fitsIn tab (.enum "E") && !(Val.agg []).fitsIn tab (.enum "E")
-#guard tabOf [[], [.int 256]] ==
-  [("E", [.int 1, .struct "E#0", .struct "E#1"]), ("E#0", []), ("E#1", [.int 256])]
+#guard tabOf [[], [.int 256]] == [("E", [.int 1, .struct "E#0", .struct "E#1"]),
+  ("E#names", [.struct "v0", .struct "v1"]), ("E#0", []), ("E#1", [.int 256])]
 #guard enumEntry (tabOf [[], [.int 256]]) "E" == some (1, [.struct "E#0", .struct "E#1"])
 #guard !noEnum (tabOf [[], [.int 256]]) && (Val.agg [.int 1 1, .agg [.int 256 7]]).fitsIn (tabOf [[], [.int 256]]) (.enum "E")
 -- a plain struct, a name nothing declares, no variant, a variant with no entry, a stray field, the wrong tag
 -- width, the variants out of order
 #guard noEnum [("E", [.int 256])] && noEnum [] && noEnum [("E", [.int 1])]
 #guard noEnum [("E", [.int 1, .struct "E#0"])]
-#guard noEnum [("E", [.int 1, .struct "E#0", .int 5]), ("E#0", [])]
-#guard noEnum [("E", [.int 8, .struct "E#0"]), ("E#0", [])]
-#guard noEnum [("E", [.int 1, .struct "E#1", .struct "E#0"]), ("E#0", []), ("E#1", [])]
-#guard noEnum [("E", [.int 1, .struct "F#0"]), ("F#0", [])]
+#guard noEnum [("E", [.int 1, .struct "E#0"]), ("E#0", [])]
+#guard noEnum [("E", [.int 1, .struct "E#0"]), ("E#names", []), ("E#0", [])]
+#guard noEnum [("E", [.int 1, .struct "E#0", .int 5]), ("E#names", [.struct "a", .struct "b"]), ("E#0", [])]
+#guard noEnum [("E", [.int 8, .struct "E#0"]), ("E#names", [.struct "a"]), ("E#0", [])]
+#guard noEnum [("E", [.int 1, .struct "E#1", .struct "E#0"]), ("E#names", [.struct "a", .struct "b"]),
+  ("E#0", []), ("E#1", [])]
+#guard noEnum [("E", [.int 1, .struct "F#0"]), ("E#names", [.struct "a"]), ("F#0", [])]
 -- A struct named like the enum, or a variant (`E#0`), is a plain struct: the fields the entry lists, and the
 -- size of a struct (the sum, where the enum's is the largest variant's).  No text names one (`#` is no character
 -- of a name), and the reader reads `@E` of an enum as `Ty.enum`, in each place a type is written.
@@ -2277,5 +2281,72 @@ private def paramTys (hdr : String) : Option (List Ty) :=
 #guard (paramTys "v0.@e3#1").isNone
 #guard (paramTys "v0.*@e3#0").isNone
 #guard (paramTys "v0.@e3x").isNone
+
+
+/-! ### The value instructions of enums (E2)
+
+`enum.make`, `enum.tag`, `enum.is_variant`, `enum.assert_variant` and `enum.extract` on a value
+`[tag, fields of the variant]`: `assert_variant` and `extract` of another variant are `ub` (U4c), a
+default-less `br_table` that matches no arm is `ub`, and `wfH` rejects each instruction (`enum`). -/
+
+def enumMod (body : String) : String := modText enumDecls [prog body]
+def enumOut (o : Oracle) (body : String) : String := outcome o (enumMod body)
+def enumStuck (body : String) : Bool := (errOf (Parse.parseModule (enumMod body))).isNone && isStuck (enumOut apart body)
+
+#guard enumOut apart ("        v1.@e2 = enum.make @e2 #b 7.i256;\n        v2.i256 = enum.extract v1 #b 0.i256;\n" ++ ret1 "v2") == "return [7]"
+-- fields of a variant: a narrow integer and a struct, the struct as `zero.@p`
+#guard enumOut apart ("        v1.@e3 = enum.make @e3 #y 5.i8 zero.@p;\n        v2.i8 = enum.extract v1 #y 0.i256;\n        v3.i256 = zext v2 i256;\n" ++ ret1 "v3") == "return [5]"
+#guard enumOut apart ("        v1.@e3 = enum.make @e3 #y 5.i8 zero.@p;\n        v2.@p = enum.extract v1 #y 1.i256;\n        v3.i256 = extract_value v2 1.i256;\n" ++ ret1 "v3") == "return [0]"
+-- the tag: an integer of the tag's width, `i1` for two variants and `i8` for three
+#guard enumOut apart ("        v1.@e3 = enum.make @e3 #z;\n        v2.enumtag(@e3) = enum.tag v1;\n        v3.i256 = zext v2 i256;\n" ++ ret1 "v3") == "return [2]"
+#guard enumOut apart ("        v1.@e2 = enum.make @e2 #b 7.i256;\n        v2.enumtag(@e2) = enum.tag v1;\n        v3.i256 = zext v2 i256;\n" ++ ret1 "v3") == "return [1]"
+#guard enumOut apart ("        v1.@e3 = enum.make @e3 #y 5.i8 zero.@p;\n        v2.i1 = enum.is_variant v1 #y;\n        v3.i256 = zext v2 i256;\n" ++ ret1 "v3") == "return [1]"
+#guard enumOut apart ("        v1.@e3 = enum.make @e3 #y 5.i8 zero.@p;\n        v2.i1 = enum.is_variant v1 #x;\n        v3.i256 = zext v2 i256;\n" ++ ret1 "v3") == "return [0]"
+#guard enumOut apart ("        v1.@e2 = enum.make @e2 #a;\n        v2.i1 = enum.is_variant v1 #a;\n        v3.i256 = zext v2 i256;\n" ++ ret1 "v3") == "return [1]"
+-- a variant that is not the active one: `ub` (U4c), at an assertion and at an extraction
+#guard enumOut apart "        v1.@e3 = enum.make @e3 #x;\n        enum.assert_variant v1 #x;\n        evm_stop;\n" == "return []"
+#guard enumOut apart "        v1.@e3 = enum.make @e3 #x;\n        enum.assert_variant v1 #y;\n        evm_stop;\n" == "ub"
+#guard enumOut apart "        v1.@e2 = enum.make @e2 #a;\n        v2.i256 = enum.extract v1 #b 0.i256;\n        evm_stop;\n" == "ub"
+-- an index past the active variant's fields, a make of fields that do not fit, a value that is no enum
+#guard enumStuck "        v1.@e2 = enum.make @e2 #b 7.i256;\n        v2.i256 = enum.extract v1 #b 1.i256;\n        evm_stop;\n"
+#guard enumStuck "        v1.@e2 = enum.make @e2 #b 7.i8;\n        evm_stop;\n"
+#guard enumStuck "        v1.@e2 = enum.make @e2 #b;\n        evm_stop;\n"
+#guard enumStuck "        v1.@e2 = enum.make @e2 #a 7.i256;\n        evm_stop;\n"
+-- the reader: a variant the enum does not have, a variant of another enum, an operand that is no enum, a type
+-- that is no enum, a bad index
+private def enumErr (body : String) : Bool := (errOf (Parse.parseModule (enumMod body))).isSome
+#guard enumErr "        v1.@e2 = enum.make @e2 #nope;\n        evm_stop;\n"
+#guard enumErr "        v1.@e2 = enum.make @e2 #x;\n        evm_stop;\n"
+#guard enumErr "        v1.@p = enum.make @p #x;\n        evm_stop;\n"
+#guard enumErr "        v1.@e2 = enum.make @e2 #b 7.i256;\n        v2.i256 = enum.extract v1 #y 0.i256;\n        evm_stop;\n"
+#guard enumErr "        v1.@e2 = enum.make @e2 #b 7.i256;\n        v2.i256 = enum.extract v1 #b v1;\n        evm_stop;\n"
+#guard enumErr "        v1.*i256 = alloca i256;\n        enum.assert_variant v1 #a;\n        evm_stop;\n"
+#guard enumErr "        v1.@e2 = enum.make @e2 #b 7.i256;\n        enum.assert_variant 1.i256 #b;\n        evm_stop;\n"
+-- `wfH` rejects each of them (`enum`), and a value of an enum is no value type
+#guard reasons (enumMod "        v1.@e2 = enum.make @e2 #b 7.i256;\n        evm_stop;\n") == ["aggregateValue", "enum"]
+#guard reasons (enumMod "        v1.@e2 = enum.make @e2 #b 7.i256;\n        v2.i256 = enum.extract v1 #b 0.i256;\n        v3.enumtag(@e2) = enum.tag v1;\n        v4.i1 = enum.is_variant v1 #a;\n        enum.assert_variant v1 #b;\n        evm_stop;\n") ==
+  ["aggregateValue", "enum", "enum", "enum", "enum", "enum"]
+-- A default-less `br_table` that matches no arm is `ub` (Sonatina: control_flow.rs), where it was stuck: the
+-- lowering promotes the last arm to the default.  A table that matches an arm goes there.
+private def tableMod (scrut : String) : String :=
+  enumMod s!"        br_table {scrut} (0.i8 block1) (1.i8 block2);\n    block1:\n        evm_stop;\n    block2:\n        evm_revert 0.i256 0.i256;\n"
+#guard outcome apart (tableMod "0.i8") == "return []"
+#guard outcome apart (tableMod "1.i8") == "revert []"
+#guard outcome apart (tableMod "2.i8") == "ub"
+-- A snapshot of a function that names an enum is read with the table of its text (`parseSnapshot`): the tag's
+-- width, `@E` and the names of the variants.
+private def snapFn (body : String) : String := s!"func private %g(v0.@e3) \{\n    block0:\n{body}}\n"
+private def snapTab : List (String × List Ty) :=
+  (Parse.parseModule (modText enumDecls [fn "f"])).toOption.map (·.structs) |>.getD []
+#guard (Parse.parseSnapshot (snapFn "        v1.enumtag(@e3) = enum.tag v0;\n        v2.i256 = enum.extract v0 #y 0.i256;\n        evm_stop;\n") snapTab).toOption.isSome
+#guard (Parse.parseSnapshot (snapFn "        v1.enumtag(@e3) = enum.tag v0;\n        evm_stop;\n")).toOption.isNone
+#guard (Parse.parseSnapshot (snapFn "        v1.i1 = enum.is_variant v0 #nope;\n        evm_stop;\n") snapTab).toOption.isNone
+-- Dead declarations (review 86, item 7): an enum whose payload has an `objref` or a narrow integer, and a
+-- struct that names an enum, are read, kept in the table, and rejected by nothing while no function names them.
+private def deadMod : String :=
+  modText [tgt, "type @d = enum {", "    #a(objref<i8>),", "    #b(i8, i1),", "};", "type @s = {@d, @d};"] [fn "main"]
+#guard (Parse.parseSectionModule deadMod).toOption.isSome
+#guard (Parse.parseSectionModule deadMod).toOption.map (fun m => (enumEntry m.structs "d").isSome) == some true
+#guard reasons deadMod == []
 
 end Fe.Sonatina.H.Tests
