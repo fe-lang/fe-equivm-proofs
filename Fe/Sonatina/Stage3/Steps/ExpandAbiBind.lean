@@ -74,4 +74,101 @@ theorem bindVals_mapM {structs : List (String × List Ty)} :
     rw [hfold, (bindVals_get hb').1 d.1 hnm]
     simp [insert_get]
 
+theorem mapM_exists_of_forall {α β : Type} {f : α → Option β} :
+    ∀ {l : List α}, (∀ a ∈ l, ∃ b, f a = some b) → ∃ bs, l.mapM f = some bs
+  | [], _ => ⟨[], rfl⟩
+  | a :: l, h => by
+    obtain ⟨b, hb⟩ := h a (List.mem_cons_self ..)
+    obtain ⟨bs, hbs⟩ := mapM_exists_of_forall (fun a' ha' => h a' (List.mem_cons_of_mem _ ha'))
+    exact ⟨b :: bs, (MemLeg.mapM_cons_some f a l _).mpr ⟨b, bs, hb, hbs, rfl⟩⟩
+
+theorem forall₂_of_mapM {α β : Type} {f : α → Option β} :
+    ∀ {l : List α} {r : List β}, l.mapM f = some r → List.Forall₂ (fun a b => f a = some b) l r
+  | [], r, h => by
+    simp only [List.mapM_nil, pure, Option.some.injEq] at h
+    subst h; exact .nil
+  | a :: l, r, h => by
+    obtain ⟨b, bs, hb, hl, rfl⟩ := (MemLeg.mapM_cons_some f a l r).mp h
+    exact .cons hb (forall₂_of_mapM hl)
+
+theorem forall₂_two {α β : Type} {R S : α → β → Prop} :
+    ∀ {l : List α} {r : List β}, List.Forall₂ R l r → List.Forall₂ S l r →
+      ∀ a ∈ l, ∃ b, R a b ∧ S a b
+  | _, _, .nil, _, a, ha => by simp at ha
+  | _, _, .cons h₁ hs₁, .cons h₂ hs₂, a, ha => by
+    rcases List.mem_cons.mp ha with rfl | ha
+    · exact ⟨_, h₁, h₂⟩
+    · exact forall₂_two hs₁ hs₂ a ha
+
+theorem forall₂_map_left {α β γ : Type} {R : γ → β → Prop} {g : α → γ} :
+    ∀ {l : List α} {r : List β}, List.Forall₂ R (l.map g) r ↔ List.Forall₂ (fun a b => R (g a) b) l r := by
+  intro l r
+  exact List.forall₂_map_left_iff
+
+theorem opFits_fits {structs : List (String × List Ty)} {f : HFunc} {e : HEnv} {o : Operand} {T : Ty}
+    {v : H.Val} (h : opFits structs f.decls T o = true) (hok : OperandOk f structs e o)
+    (hv : H.evalOp e o = some v) : v.fitsIn structs T = true := by
+  cases o with
+  | imm bits n =>
+    have hv' : v = .int bits n := (Option.some.inj hv).symm
+    subst hv'
+    simpa [opFits] using h
+  | var x =>
+    obtain ⟨val, hval, hfit⟩ := hok
+    obtain rfl : val = v := Option.some.inj (hval.symm.trans hv)
+    have hl : f.decls.lookup x = some T := by simpa [opFits] using h
+    exact hfit x T rfl (decl_of_lookup hl)
+
+theorem mapM_forall₂_fits {structs : List (String × List Ty)} {f : HFunc} {e : HEnv} :
+    ∀ {os : List Operand} {Ts : List Ty} {vs : List H.Val},
+      List.Forall₂ (fun o T => opFits structs f.decls T o = true) os Ts →
+      (∀ o ∈ os, OperandOk f structs e o) → os.mapM (H.evalOp e) = some vs →
+      List.Forall₂ (fun v T => v.fitsIn structs T = true) vs Ts
+  | _, _, _, .nil, _, h => by
+    simp only [List.mapM_nil, pure, Option.some.injEq] at h
+    subst h; exact .nil
+  | o :: os, T :: Ts, vs, .cons h₁ hs, hok, h => by
+    obtain ⟨v, vs', hv, hvs, rfl⟩ := (MemLeg.mapM_cons_some _ o os vs).mp h
+    exact .cons (opFits_fits h₁ (hok o (List.mem_cons_self ..)) hv)
+      (mapM_forall₂_fits hs (fun o' ho' => hok o' (List.mem_cons_of_mem _ ho')) hvs)
+
+theorem domAt_key {F : Func} {T : Steps.DomTree} {b k v : Nat} (h : Steps.DomAt F T b k v) :
+    v ∈ (Steps.defList F).map (·.1) := by
+  have key : ∀ (blk : Block), blk ∈ F.blocks → ((∃ phi ∈ blk.phis, phi.dst = v) ∨
+      (∃ (j : Nat) (s : Stmt), blk.body[j]? = some s ∧ v ∈ s.dsts.map (·.1))) →
+      v ∈ (Steps.defList F).map (·.1) := by
+    intro blk hblk hv
+    rcases hv with ⟨phi, hphi, rfl⟩ | ⟨j, s, hs, hv⟩
+    · refine List.mem_map.mpr ⟨(phi.dst, .phi blk.id), ?_, rfl⟩
+      simp only [Steps.defList, List.mem_append]
+      right
+      exact List.mem_flatMap.mpr ⟨blk, hblk, List.mem_append.mpr
+        (.inl (List.mem_map.mpr ⟨phi, hphi, rfl⟩))⟩
+    · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hv
+      refine List.mem_map.mpr ⟨(d.1, .stmt blk.id j), ?_, rfl⟩
+      simp only [Steps.defList, List.mem_append]
+      right
+      exact List.mem_flatMap.mpr ⟨blk, hblk, List.mem_append.mpr (.inr (List.mem_flatMap.mpr
+        ⟨(s, j), List.mem_zipIdx_iff_getElem?.mpr hs, List.mem_map.mpr ⟨d, hd, rfl⟩⟩))⟩
+  rcases h with hp | ⟨blk, hb, hphi | ⟨j, hj, s, hs, hv⟩⟩ | ⟨d, hne, hanc, blk, hblk, hdef⟩
+  · obtain ⟨p, hp', rfl⟩ := List.mem_map.mp hp
+    refine List.mem_map.mpr ⟨(p.1, .param), ?_, rfl⟩
+    simp only [Steps.defList, List.mem_append]
+    left
+    exact List.mem_map.mpr ⟨p, hp', rfl⟩
+  · obtain ⟨phi, hphi', rfl⟩ := List.mem_map.mp hphi
+    exact key blk (List.mem_of_find?_eq_some hb) (.inl ⟨phi, hphi', rfl⟩)
+  · exact key blk (List.mem_of_find?_eq_some hb) (.inr ⟨j, s, hs, hv⟩)
+  · refine key blk (List.mem_of_find?_eq_some hblk) ?_
+    rcases hdef with hphi | ⟨s, hs, hv⟩
+    · obtain ⟨phi, hphi', rfl⟩ := List.mem_map.mp hphi
+      exact .inl ⟨phi, hphi', rfl⟩
+    · obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hs
+      exact .inr ⟨i, s, hi, hv⟩
+
+theorem forall₂_swap {α β : Type} {R : α → β → Prop} :
+    ∀ {l : List α} {r : List β}, List.Forall₂ R l r → List.Forall₂ (fun b a => R a b) r l
+  | _, _, .nil => .nil
+  | _, _, .cons h hs => .cons h (forall₂_swap hs)
+
 end Fe.Sonatina.Stage3.Place.ExpandAbi
