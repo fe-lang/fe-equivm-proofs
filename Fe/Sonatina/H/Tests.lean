@@ -1453,6 +1453,29 @@ def retAggUse : String := modText [tgt, "type @p = {i256, i256};"] [
 #guard (errOf (Parse.parseModule (retAgg "v2.i256"))).isNone && isStuck (outcome apart (retAgg "v2.i256"))
 #guard (errOf (Parse.parseModule (retAgg "(v2.@p, v3.i256)"))).isNone &&
   isStuck (outcome apart (retAgg "(v2.@p, v3.i256)"))
+-- An aggregate with a narrow leaf returns with the leaf in range, and a caller that declares the
+-- same struct binds it; one that declares a struct with a wider leaf cannot (the type is the check).
+def retAggNarrow (decl : String) : String :=
+  modText [tgt, "type @n = {i8, i256};", "type @m = {i16, i256};"] [
+  "func private %f() -> @n {\n    block0:\n        v1.@n = agg.make @n -56.i8 77.i256;\n        return v1;\n}\n",
+  s!"func private %main() \{\n    block0:\n        {decl} = call %f;\n        v3.i8 = extract_value v2 0.i256;\n        v4.i256 = zext v3 i256;\n" ++ ret1 "v4" ++ "}\n"]
+#guard outcome apart (retAggNarrow "v2.@n") == "return [200]"
+#guard isStuck (outcome apart (retAggNarrow "v2.@m"))
+-- The values a `return` gives are not checked against the function's declared result types: there is
+-- no rule for it, and one would only make the input of a refinement stuck where its output (an ABI
+-- expansion that reads the declared types) is defined, which no refinement allows.  A function whose
+-- `return` does not fit its signature is typed by its caller's declaration alone; a pass that
+-- changes the signature must check statically that each `return` operand is declared at the
+-- signature's types (`s3/h1/HANDOFF.md`, review 73 F2).
+def retWrong (decl : String) : String :=
+  modText [tgt, "type @p = {i256, i256};", "type @q = {i256, i256, i256};", "type @e = {};"] [
+  "func private %f() -> @p {\n    block0:\n        v1.@q = agg.make @q 1.i256 2.i256 3.i256;\n        return v1;\n}\n",
+  "func private %g() -> @e {\n    block0:\n        return 1.i256;\n}\n",
+  s!"func private %main() \{\n    block0:\n        {decl}\n        evm_stop;\n}\n"]
+#guard isStuck (outcome apart (retWrong "v2.@p = call %f;"))
+#guard outcome apart (retWrong "v2.@q = call %f;") == "return []"
+#guard isStuck (outcome apart (retWrong "v2.@e = call %g;"))
+#guard outcome apart (retWrong "v2.i256 = call %g;") == "return []"
 -- An aggregate and a scalar are returned together; a pointer field keeps its origin through the return
 -- (the callee's block is the caller's afterwards, blocks never die).
 def retAgg2 : String := modText [tgt, "type @pp = {*i256, i256};"] [
