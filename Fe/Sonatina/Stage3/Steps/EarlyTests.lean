@@ -9,7 +9,8 @@ import Fe.Sonatina.Stage3.Steps.Early
 - the real records of corpus v18 at `-O0` (FeConstant, FeScalarStore, FeERC20, Aborter, Response, ZeroOptionC
   and WETH9: every function of a section in `evm_legalize_cfg_cleanup`, about half in `evm_legalize_adce`,
   the pruned functions of Aborter and Response); the number of functions each pass lists is pinned;
-  `StorageOther`, whose entry function has an `evm_calldatasize` removed, is refused by the dead code check;
+  `StorageOther` and Identity, whose entry functions have `evm_calldata_size` removed and their branch on it
+  collapsed, are accepted by `AdceNorm` (the older dead code checks refused them);
 - a hand-written object in the IR text syntax with a record of the five passes (a dead statement removed, two
   blocks merged, a block cut after a call that never returns, nothing for `aggregate_cleanup`, a function
   dropped), and for each pass a mutant that only that pass refuses, with the reason the checker gives;
@@ -83,32 +84,24 @@ def refusesRec (what : String) (ps : List String) (sub : String) (e : Early.Rec)
 
 /- `StorageOther`'s runtime has the entry function's `evm_calldata_size` and the comparison on it removed by
    `evm_legalize_adce`, and the `br` on the comparison collapsed to a `jump` (both targets the same block).
-   `AdceH` removes the two statements (a read of the context is removable), but the output's `jump` does not
-   name the comparison and the input's `br` does: the dead code check refuses the pair, which only the
-   collapse of the branch explains. -/
+   `AdceNorm` takes the collapse as a hop of its own (a round: collapse the branch, drop the two statements), so
+   the pass is accepted.  (Before `AdceNorm` the pair was refused: the output's `jump` does not name the comparison
+   and the input's `br` does.) -/
 #eval show IO Unit from do
   let (e, h₀) ← loadE (path "StorageOther")
-  refusesRec "StorageOther" ["evm_legalize_adce"] "a result of a removed statement is named in the output" e h₀
-  match Early.why e h₀ with
-  | some (_, sec, d) => unless sec == "runtime" && d.startsWith "contract_runtime_root_Other: " do fail s!"{sec}: {d}"
-  | none => fail "no reason"
+  acceptsRec "StorageOther" e h₀
 
 /- `Identity` (`Place/Tests/Identity.O0.sidecar.json`, the precompile `top265-O0/Precompiles/Identity`: tier 3's
-   aggregate `phi` in `try_alloc_bytes`) is refused by `evm_legalize_adce` alone, for the entry function: it
-   removes `evm_calldata_size` and `evm_calldata_load` (a block of the dispatcher preamble; removable reads)
-   and collapses the `br` on them to a `jump`, which the dead code check does not accept (the reason is the
-   input's `br` naming a removed result).  Without that function in the pass's list, the pass is accepted:
-   `try_alloc_bytes` and its aggregate `phi` are a pair of `AdceH`, which accepts it. -/
+   aggregate `phi` in `try_alloc_bytes`): the entry function removes `evm_calldata_size` and `evm_calldata_load` (a
+   block of the dispatcher preamble; removable reads) and collapses the `br` on them to a `jump`; it takes two
+   rounds of `AdceNorm`, and the pass is accepted with the other functions it lists, `try_alloc_bytes` and its
+   aggregate `phi` among them. -/
 #eval show IO Unit from do
   let (e, h₀) ← loadE "Fe/Sonatina/Stage3/Place/Tests/Identity.O0.sidecar.json"
-  refusesRec "Identity" ["evm_legalize_adce"] "a result of a removed statement is named in the output" e h₀
-  let entry := "contract_runtime_root_Identity"
-  match Early.why e h₀ with
-  | some (_, sec, d) => unless sec == "runtime" && d.startsWith s!"{entry}: " do fail s!"Identity: {sec}: {d}"
-  | none => fail "Identity: no reason"
-  unless e.evmLegalizeAdce.runtime.any (·.name == "try_alloc_bytes") do fail "Identity: pass 12 does not list try_alloc_bytes"
-  let e' := { e with evmLegalizeAdce := ⟨e.evmLegalizeAdce.init, e.evmLegalizeAdce.runtime.filter (·.name != entry)⟩ }
-  acceptsRec "Identity without its entry function in pass 12" e' h₀
+  acceptsRec "Identity" e h₀
+  unless e.evmLegalizeAdce.runtime.any (·.name == "try_alloc_bytes") &&
+      e.evmLegalizeAdce.runtime.any (·.name == "contract_runtime_root_Identity") do
+    fail "Identity: pass 12 does not list try_alloc_bytes and the entry function"
 
 /-! ## A hand-written object with a record -/
 
@@ -212,11 +205,18 @@ def recOf (t0 t1 t2 : String) (agg : List HFunc := []) (d : List HFunc := [readF
   acceptsRec "the passes leave main alone" (recOf m3 m3 m3 [] []) h₀
   -- each pass is refused alone, with the checker's reason
   -- `evm_legalize_adce`: a dead call (never removed), a dead `evm_gas` (it takes the feed's next entry); a dead `evm_sload` is accepted
-  refusesRec "a dead call removed" ["evm_legalize_adce"] "a call is never removed"
+  refusesRec "a dead call removed" ["evm_legalize_adce"] "statements differ"
     (recOf (withDead m1 "call %h v0;") m1 m2) h₀
   refusesRec "a dead gas read removed" ["evm_legalize_adce"] "an EVM operation that is not a read of the context or the world"
     (recOf (withDead m1 "v9.i256 = evm_gas;") m1 m2) h₀
   acceptsRec "a dead storage read removed" (recOf (withDead m1 "v9.i256 = evm_sload 0.i256;") m1 m2) h₀
+  -- a branch whose targets are one block, on a comparison the block defines, becomes a `jump` and the comparison
+  -- goes (`AdceNorm`'s collapse hop, then its dead code hop); one on a parameter is refused: the input might be
+  -- stuck where the output goes on
+  let collapsed (c : String) := m1.replace "jump block1;" c
+  acceptsRec "a collapsed branch on a local comparison" (recOf (collapsed "v5.i1 = lt v1 7.i256;\n        br v5 block1 block1;") m1 m2) h₀
+  refusesRec "a collapsed branch on a parameter" ["evm_legalize_adce"] "not immediates or values the block defines once"
+    (recOf (collapsed "br v0 block1 block1;") m1 m2) h₀
   -- `evm_legalize_cfg_cleanup`: a statement of the merged block differs; a block that does not jump is not merged
   let m1a := m1.replace "add v1 v1" "add v1 v0"
   refusesRec "a merge that changes a statement" ["evm_legalize_cfg_cleanup"] "main: "

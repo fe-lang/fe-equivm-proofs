@@ -2,7 +2,7 @@ import Fe.Sonatina.Stage3.Steps.Mem
 import Fe.Sonatina.Stage3.Steps.Slice3a
 import Fe.Sonatina.Stage3.Steps.S13Why
 import Fe.Sonatina.Stage3.Steps.Prune
-import Fe.Sonatina.Stage3.Steps.AdceVia
+import Fe.Sonatina.Stage3.Steps.AdceNorm
 import Fe.Sonatina.Stage3.Steps.Merge
 import Fe.Sonatina.Stage3.Steps.Trim
 import Fe.Sonatina.Stage3.Steps.AdceHUpdate
@@ -15,7 +15,7 @@ A sidecar of version 11 records sixteen passes of the EVM pipeline before the me
 
 | # | pass | checker |
 |---|---|---|
-| 12 | `evm_legalize_adce` | `Cfg.AdceH` (blocks kept) or `Cfg.AdceVia` (dead statements removed, then the empty `jump` blocks) |
+| 12 | `evm_legalize_adce` | `Cfg.AdceNorm` (dead statements, phis and `alloca`s, collapsed branches, empty blocks) |
 | 13 | `evm_legalize_cfg_cleanup` | `Cfg.checkMerge` (`Merge.checkUpdate`) |
 | 14 | `post_evm_legalize_cfg_cleanup` | `Cfg.checkTrimH` (`Trim.checkUpdate`) |
 | 15 | `aggregate_cleanup` | nothing: accepted only if it changed no function |
@@ -61,17 +61,11 @@ def Rec.before (e : Rec) (h₀ : H.Object) : H.Object :=
   e.evmLegalizeAdce.before (e.evmLegalizeCfgCleanup.before (e.postEvmLegalizeCfgCleanup.before
     (e.aggregateCleanup.before (e.postValidatePrune.before h₀))))
 
-/-- A function pair of `evm_legalize_adce`: the dead code check where the blocks are the same in
-    number, and with the removal of the empty blocks it leaves where they are not. -/
-def adcePair (S : HSection) (f f' : HFunc) : Bool :=
-  if f'.blocks.length == f.blocks.length then Cfg.AdceH.checkFunc S.module.structs f f'
-  else Cfg.AdceVia.checkFunc S.module.structs f f'
-
 /-- `evm_legalize_adce` is accepted if each function it lists, as it was before the pass, is the
-    function of its name in the object after it (the first argument) or that function is its dead code
-    elimination, perhaps with the empty blocks removed. -/
-def checkAdce (h : H.Object) (c : Pre.Changed) : Bool :=
-  PairStep.checkUpdateWith adcePair h c.init c.runtime
+    function of its name in the object after it (the first argument) or that function is the pass's
+    output for it: dead statements, phis and `alloca`s removed, the blocks they empty removed, the
+    branches that lead to one block made jumps (`AdceNorm.checkUpdate`). -/
+def checkAdce (h : H.Object) (c : Pre.Changed) : Bool := AdceNorm.checkUpdate h c.init c.runtime
 
 /-- `evm_legalize_cfg_cleanup` is accepted if each function it lists is the function of its name in
     the object after it or that function has blocks merged and forwarding blocks removed
@@ -107,17 +101,9 @@ theorem check_empty (h₀ : H.Object) :
 
 /-! ## Soundness -/
 
-theorem adcePair_sound {S : HSection} {f f' : HFunc} (hc : adcePair S f f' = true) (I : Ethereum.ExecutionEnv) :
-    FuncSim (HLang S.ctx I) (Rel.eqSub (HLang S.ctx I)) f' f := by
-  unfold adcePair at hc
-  split at hc
-  · exact Cfg.AdceH.checkFunc_sound hc S.ctx I rfl
-  · exact Cfg.AdceVia.checkFunc_sound hc S.ctx I rfl
-
 theorem checkAdce_sound {h : H.Object} {c : Pre.Changed} (hc : checkAdce h c = true) :
     ObjRefines (c.before h) h :=
-  PairStep.checkUpdateWith_sound (E := fun c I => Rel.subEnv (HLang c I)) (fun c I => fundH c I)
-    (fun _ _ _ hc I => adcePair_sound hc I) hc
+  AdceNorm.checkUpdate_sound hc
 
 theorem checkCfgCleanup_sound {h : H.Object} {c : Pre.Changed} (hc : checkCfgCleanup h c = true) :
     ObjRefines (c.before h) h :=
@@ -162,15 +148,13 @@ theorem globalsRead_before (e : Rec) {h₀ : H.Object} {rc ic : ByteArray}
 
 /-! ## Why a record is refused (a diagnostic) -/
 
-/-- Why `adcePair` refuses a pair, by which checker. -/
+/-- Why `AdceNorm.checkFunc` refuses a pair. -/
 def whyAdceSec (S' : HSection) (pre : List HFunc) : Option String :=
   pre.findSome? fun f => match S'.module.func? f.name with
     | none => some s!"{f.name}: not in the object after the pass"
     | some f' =>
       if decide (f' = f) then none
-      else if f'.blocks.length == f.blocks.length then
-        (Cfg.AdceH.whyFunc S'.module.structs f f').map fun d => s!"{f.name}: {d}"
-      else (AdceVia.whyFunc S'.module.structs f f').map fun d => s!"{f.name}: {d}"
+      else (AdceNorm.whyFunc S'.module.structs f f').map fun d => s!"{f.name}: {d}"
 
 /-- Why `checkAdce h c` fails: the section and the reason of the first pair refused. -/
 def whyAdce (h : H.Object) (c : Pre.Changed) : Option (String × String) :=
