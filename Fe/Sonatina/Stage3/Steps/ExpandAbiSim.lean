@@ -533,4 +533,114 @@ theorem block_term (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (
       | halt x =>
         exact .inr (.inr ⟨x, rfl, hterm⟩)
 
+/-- The block states related: the same block entered from the same block with the same state; the
+    input's and the output's environments at the end of the predecessor, related by the renaming; the
+    output's `agg.make`s of the predecessor bound. -/
+def QRel (c : H.Ctx) (I : ExecutionEnv) (f f' : HFunc) (ren : List (Nat × Nat)) :
+    (HLang c I).BState → (HLang c I).BState → Prop
+  | (env', prev', id', st'), (e, prev, id, st) =>
+    prev' = prev ∧ id' = id ∧ st' = st ∧ BlockInv f c.structs e prev id ∧
+      BlockInv f' c.structs env' prev id ∧ REnv (keysOf f) (S11a.renId ren) env' e ∧
+      ∃ (p : Nat) (pb' : HBlock), prev = some p ∧ f'.block? p = some pb' ∧
+        AggOk c f' p pb'.body.length env'
+
+theorem aligned_block {X : Out} {decls : List (Nat × Ty)} {ren : List (Nat × Nat)}
+    {sigMap : List (String × SigPlan)} {plan? : Option SigPlan} {k₀ : Nat} {f f' : HFunc}
+    {e₀ e' : HBlock} {bs bs' : List HBlock} (hf : f.blocks = e₀ :: bs) (hf' : f'.blocks = e' :: bs')
+    (hid₀ : e₀.id = e'.id) {m : Nat}
+    (hrest : checkBlocks X decls ren sigMap plan? k₀ false bs bs' = .ok m) {id : Nat} {ob : HBlock}
+    (hne : id ≠ e'.id) (hob : f'.block? id = some ob) :
+    ∃ (bb : HBlock) (n₁ : Nat), f.block? id = some bb ∧
+      checkBlock X decls ren sigMap plan? bb ob 0 = .ok n₁ := by
+  have hne' : (e'.id == id) = false := by simpa using Ne.symm hne
+  have hne₀ : (e₀.id == id) = false := by rw [hid₀]; exact hne'
+  simp only [HFunc.block?, hf', List.find?_cons, hne'] at hob
+  obtain ⟨bb, n₁, hbb, hck⟩ := checkBlocks_rest hrest hob
+  refine ⟨bb, n₁, ?_, hck⟩
+  simp only [HFunc.block?, hf, List.find?_cons, hne₀]
+  exact hbb
+
+theorem enter_bind {structs : List (String × List Ty)} {env : HEnv} {prev : Option Nat}
+    {b : HBlock} {env₁ : HEnv} (h : H.enter structs env prev b = some env₁) :
+    ∃ vals, H.bindVals structs env (b.phis.map fun φ => (φ.dst, φ.ty)) vals = some env₁ := by
+  rw [enter_phiVals] at h
+  obtain ⟨vals, -, hbind⟩ := Option.bind_eq_some_iff.mp h
+  exact ⟨vals, hbind⟩
+
+/-- Entering a block other than the entry from a block both states are in: the input's block is the
+    one the output's is checked against, and the environments after the phis are related. -/
+theorem enter_common {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPlan)}
+    {f f' : HFunc} {ren : List (Nat × Nat)} {C' C : CallRel (HLang c I)}
+    (G : Good c I sigMap f f' ren C' C) {plan? : Option SigPlan} {k₀ : Nat}
+    {e₀ e' : HBlock} {bs bs' : List HBlock} (hf : f.blocks = e₀ :: bs) (hf' : f'.blocks = e' :: bs')
+    (hid₀ : e₀.id = e'.id) {m : Nat}
+    (hrest : checkBlocks (outOf c.structs ren f f') f.decls ren sigMap plan? k₀ false bs bs' = .ok m)
+    {p id : Nat} {e env : HEnv} (hbi : BlockInv f c.structs e (some p) id)
+    (hbi' : BlockInv f' c.structs env (some p) id) (hre : REnv (keysOf f) (S11a.renId ren) env e)
+    {pb' : HBlock} (hpb' : f'.block? p = some pb') (hok : AggOk c f' p pb'.body.length env)
+    {ob : HBlock} (hob : f'.block? id = some ob) {env₁ : HEnv}
+    (he : (HLang c I).enter env (some p) ob = some env₁) :
+    ∃ (bb : HBlock) (n₁ : Nat) (e₁ : HEnv), f.block? id = some bb ∧
+      checkBlock (outOf c.structs ren f f') f.decls ren sigMap plan? bb ob 0 = .ok n₁ ∧
+      (HLang c I).enter e (some p) bb = some e₁ ∧ PointInv f c.structs id 0 e₁ ∧
+      REnv (keysOf f) (S11a.renId ren) env₁ e₁ ∧ AggOk c f' id 0 env₁ := by
+  have hhead : f.blocks.head? = some e₀ := by rw [hf]; rfl
+  obtain ⟨hpr, hedge, hdefs⟩ := hbi.2.2
+  obtain ⟨hpr', hedge', hdefs'⟩ := hbi'.2.2
+  have hne : id ≠ e'.id := by
+    obtain ⟨pblk, hpblk, hsucc⟩ := edge_skel.mp hedge
+    have := MemLeg.no_entry_edge G.hP hhead (List.mem_of_find?_eq_some hpblk) hsucc
+    rwa [hid₀] at this
+  obtain ⟨bb, n₁, hbb, hck⟩ := aligned_block hf hf' hid₀ hrest hne hob
+  obtain ⟨-, hphis, hnone, -⟩ := checkBlock_spec hck
+  have he' : H.enter c.structs env (some p) ob = some env₁ := (enter_eq c I env (some p) ob).trans he
+  obtain ⟨e₁, he₁, hre₁⟩ := enter_renv G hbb hbi hphis hnone hre he'
+  have he₁' : (HLang c I).enter e (some p) bb = some e₁ := (enter_eq c I e (some p) bb).symm.trans he₁
+  obtain ⟨vals, hbind⟩ := enter_bind he'
+  have hpbs : f'.block? p = some pb' := hpb'
+  exact ⟨bb, n₁, e₁, hbb, hck, he₁', point_zero G.hP hbi hbb he₁', hre₁,
+    aggOk_enter G.hP' hpb' hob hpr' hedge' hok hbind⟩
+
+/-- A block of the output from a state related to the input's: the input's block runs to the
+    corresponding state, or halts with an excuse. -/
+theorem sim_step (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPlan)}
+    {f f' : HFunc} {ren : List (Nat × Nat)} {C' C : CallRel (HLang c I)}
+    (G : Good c I sigMap f f' ren C' C) {plan? : Option SigPlan} {k₀ : Nat}
+    {E : (HLang c I).FO → (HLang c I).FO → Prop}
+    (hE : ∀ vs' vs st, RetRel c.structs plan? vs' vs → E (.ret vs' st) (.ret vs st))
+    (hEh : ∀ x, E (.halt x) (.halt x))
+    {e₀ e' : HBlock} {bs bs' : List HBlock} (hf : f.blocks = e₀ :: bs) (hf' : f'.blocks = e' :: bs')
+    (hid₀ : e₀.id = e'.id) {m : Nat}
+    (hrest : checkBlocks (outOf c.structs ren f f') f.decls ren sigMap plan? k₀ false bs bs' = .ok m) :
+    Sim2 (HLang c I) (HLang c I) C' C f' f (QRel c I f f' ren) E := by
+  rintro ⟨env', prev', id', st'⟩ ⟨e, prev, id, st⟩ n'
+    ⟨hprev, hid, hst, hbi, hbi', hre, p, pb', hp, hpb', hok⟩ h₁
+  subst hprev hid hst hp
+  have hr := hbi.reach
+  have hr' := hbi'.reach
+  obtain ⟨ob, env₁', hob, he, hrest'⟩ := h₁.parts
+  obtain ⟨bb, n₁, e₁, hbb, hck, he₁, hpi, hre₁, hok₁⟩ :=
+    enter_common G hf hf' hid₀ hrest hbi hbi' hre hpb' hok hob he
+  rcases hrest' with ⟨x, hbody, rfl⟩ | ⟨env₂', st₂', r', hbody, ht, rfl⟩
+  · rcases block_body G hbb hob hr hr' hck hpi hre₁ hok₁ (show ExecBodyO (HLang c I) C' env₁' (ob.body.drop 0) st' _ from hbody) with
+      ⟨x', hexec, hx⟩ | ⟨e₂, env₂, st₂, hbo, -⟩
+    · rcases hx with hx | hx
+      · obtain rfl : x = x' := BOut.halt.inj hx
+        exact .inr ⟨.halt x, .done (.bodyHalt hbb he₁ hexec), hEh x⟩
+      · exact .inl ⟨x', hx, .done (.bodyHalt hbb he₁ hexec)⟩
+    · cases hbo
+  · rcases block_term RA G hbb hob hr hr' hck hpi hre₁ hok₁ (show ExecBodyO (HLang c I) C' env₁' (ob.body.drop 0) st' _ from hbody) ht with
+      ⟨x, hexec, hx⟩ | ⟨e₂, hexec, hcase⟩
+    · exact .inl ⟨x, hx, .done (.bodyHalt hbb he₁ hexec)⟩
+    · rcases hcase with ⟨d, rfl, hterm, hre₂, hok₂, hpi₂⟩ | ⟨vs', vs, rfl, hterm, hrel⟩ |
+        ⟨x, rfl, hterm⟩
+      · have hin : OneBlock (HLang c I) C f (e, some p, id', st') (.next (e₂, some id', d, st₂')) :=
+          .goto hbb he₁ hexec hterm
+        have hout : OneBlock (HLang c I) C' f' (env', some p, id', st') (.next (env₂', some id', d, st₂')) :=
+          .goto hob he hbody ht
+        exact .inr ⟨(e₂, some id', d, st₂'), ⟨rfl, rfl, rfl, oneBlock_inv G.hP hbi hin,
+          oneBlock_inv G.hP' hbi' hout, hre₂, id', ob, rfl, hob, hok₂⟩, fun o ho => .next hin ho⟩
+      · exact .inr ⟨.ret vs st₂', .done (.ret hbb he₁ hexec hterm), hE vs' vs st₂' hrel⟩
+      · exact .inr ⟨.halt x, .done (.halt hbb he₁ hexec hterm), hEh x⟩
+
 end Fe.Sonatina.Stage3.Place.ExpandAbi
