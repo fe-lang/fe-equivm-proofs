@@ -864,7 +864,8 @@ func private %f(v0.i256) -> i256 {
 }
 "
 
-#guard rejects "overflow operation" noTypes ["
+-- `umulo` with only its product kept, and the flag's window missing
+#guard rejects "window differs" noTypes ["
 func private %f(v0.i256, v1.i256) -> i256 {
     block0:
         (v2.i256, v3.i1) = umulo v0 v1;
@@ -1129,5 +1130,112 @@ def sumOf (i : HInst) : Option H.Val :=
   ⟨[(3, .int 256), (4, .int 1)], .base (.ovf .uaddo (.var 3) (.var 1))⟩).toOption.isNone
 #guard (classify [(1, .int 256), (3, .int 256), (4, .int 1)]
   ⟨[(3, .int 256), (4, .int 1)], .base (.ovf .uaddo (.var 1) (.var 1))⟩).toOption.isSome
+
+/-! ## `umulo` at 256 bits (corpus v18, `-O0`: the pass's two windows) -/
+
+def mulPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        (v1.i256, v2.i1) = umulo v0 100.i256;
+        v3.i256 = zext v2 i256;
+        v4.i256 = add v1 v3;
+        return v4;
+}
+"
+-- `mul`, `ne rhs 0`, `evm_udiv`, `ne`, `and`: the product's flag from a division
+def mulPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v11.i256 = mul v0 100.i256;
+        v13.i1 = ne 100.i256 0.i256;
+        v14.i256 = evm_udiv v11 100.i256;
+        v15.i1 = ne v14 v0;
+        v16.i1 = and v13 v15;
+        v17.i256 = bitcast v16 i256;
+        v4.i256 = add v11 v17;
+        return v4;
+}
+"
+#guard accepts noTypes [mulPre] mulPost
+-- the division by the left operand, the flag from `eq`, a dropped `ne b 0`
+#guard rejects "differs" noTypes [mulPre] (mulPost.replace "evm_udiv v11 100.i256" "evm_udiv v11 v0")
+#guard rejects "differs" noTypes [mulPre] (mulPost.replace "ne v14 v0" "eq v14 v0")
+#guard rejects "differs" noTypes [mulPre] (mulPost.replace "v16.i1 = and v13 v15" "v16.i1 = and v15 v15")
+
+def mulVarPre : String := "
+func private %f(v0.i256, v1.i256) -> i256 {
+    block0:
+        (v2.i256, v3.i1) = umulo v0 v1;
+        v4.i256 = zext v3 i256;
+        v5.i256 = add v2 v4;
+        return v5;
+}
+"
+#guard accepts noTypes [mulVarPre] "
+func private %f(v0.i256, v1.i256) -> i256 {
+    block0:
+        v12.i256 = mul v0 v1;
+        v13.i1 = ne v1 0.i256;
+        v14.i256 = evm_udiv v12 v1;
+        v15.i1 = ne v14 v0;
+        v16.i1 = and v13 v15;
+        v17.i256 = bitcast v16 i256;
+        v5.i256 = add v12 v17;
+        return v5;
+}
+"
+
+def mulpPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        (v1.i256, v2.i1) = umulo v0 8.i256;
+        v3.i256 = zext v2 i256;
+        v4.i256 = add v1 v3;
+        return v4;
+}
+"
+-- `shl k x`, `shr (256 - k) x`, `ne _ 0`: the constant a power of two
+def mulpPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v11.i256 = shl 3.i256 v0;
+        v12.i256 = shr 253.i256 v0;
+        v13.i1 = ne v12 0.i256;
+        v17.i256 = bitcast v13 i256;
+        v4.i256 = add v11 v17;
+        return v4;
+}
+"
+#guard accepts noTypes [mulpPre] mulpPost
+-- the constant on the left: the same window
+#guard accepts noTypes [mulpPre.replace "umulo v0 8.i256" "umulo 8.i256 v0"] mulpPost
+-- the shifts by the wrong amounts, the general window where the pass writes the power of two's
+#guard rejects "differs" noTypes [mulpPre] (mulpPost.replace "shl 3.i256 v0" "shl 4.i256 v0")
+#guard rejects "differs" noTypes [mulpPre] (mulpPost.replace "shr 253.i256 v0" "shr 252.i256 v0")
+#guard rejects "differs" noTypes [mulpPre] mulPost
+-- a flag the pass folds to the constant `0` is not read yet (it needs the input's dominance)
+#guard rejects "differs" noTypes [mulpPre] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v11.i256 = shl 3.i256 v0;
+        v17.i256 = bitcast 0.i1 i256;
+        v4.i256 = add v11 v17;
+        return v4;
+}
+"
+-- an overflow operation that reads its own result, and `smulo`
+#guard rejects "overflow operation" noTypes ["
+func private %f(v0.i256) -> i256 {
+    block0:
+        (v1.i256, v2.i1) = smulo v0 v0;
+        return v1;
+}
+"] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        (v1.i256, v2.i1) = smulo v0 v0;
+        return v1;
+}
+"
 
 end Fe.Sonatina.Stage3.Place.EvmLeg.Tests

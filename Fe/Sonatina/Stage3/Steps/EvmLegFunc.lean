@@ -73,7 +73,7 @@ theorem func_sim (hovf : OvfStep) {c : H.Ctx} {I : ExecutionEnv} {M : HModule} {
     obtain ⟨b', e₁', hb', he₁', hrest⟩ := h₁.parts
     obtain ⟨b, hb, hpair⟩ := forall₂_find (fun a b h => h.1) hblocks
       (show f'.blocks.find? (·.id == id) = some b' from hb')
-    obtain ⟨hid', ⟨r, hbody, hr, ht⟩, hphis, hterm⟩ := hpair
+    obtain ⟨hid', ⟨r, hbody, hr, ht, hndr⟩, hphis, hterm⟩ := hpair
     have hbm : b ∈ f.blocks := List.mem_of_find?_eq_some hb
     have hbS : hSyn.block? f id = some b := hb
     have hb'm : b' ∈ f'.blocks := List.mem_of_find?_eq_some hb'
@@ -93,13 +93,13 @@ theorem func_sim (hovf : OvfStep) {c : H.Ctx} {I : ExecutionEnv} {M : HModule} {
       fun w hw d hd => hS.fix d.1 (ids_dst hb'm hw hd)
     have hDb := hD b hbm
     rcases hrest with ⟨x, hbody', rfl⟩ | ⟨e₂', st₂', r', hbody', hterm', rfl⟩
-    · rcases body_sim hovf hC hS.ren b.body b'.body [] r e₁' e₁ st₁' (.halt x) hbody hr ht hout hDb
+    · rcases body_sim hovf hC hS.ren b.body b'.body [] r e₁' e₁ st₁' (.halt x) hbody hr ht hndr hout hDb
         hE₁ (by intro p hp; simp at hp) hbody' with ⟨x', hx', hbi⟩ | ⟨x', hxx, hbi⟩ | ⟨_, _, _, hh, _⟩
       · exact .inl ⟨x', hx', .done (.bodyHalt hbS he₁ hbi)⟩
       · cases hxx
         exact .inr ⟨.halt x, .done (.bodyHalt hbS he₁ hbi), rfl⟩
       · cases hh
-    · rcases body_sim hovf hC hS.ren b.body b'.body [] r e₁' e₁ st₁' (.cont e₂' st₂') hbody hr ht hout
+    · rcases body_sim hovf hC hS.ren b.body b'.body [] r e₁' e₁ st₁' (.cont e₂' st₂') hbody hr ht hndr hout
         hDb hE₁ (by intro p hp; simp at hp) hbody' with
         ⟨x', hx', hbi⟩ | ⟨x', hxx, _⟩ | ⟨e'₁, e₂, st₂, hcont, hE₂, hbi⟩
       · exact .inl ⟨x', hx', .done (.bodyHalt hbS he₁ hbi)⟩

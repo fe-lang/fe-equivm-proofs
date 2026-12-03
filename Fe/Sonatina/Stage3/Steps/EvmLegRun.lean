@@ -1,5 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.EvmLegCls
 import Fe.Sonatina.Stage3.Steps.EvmLegOvf
+import Fe.Sonatina.Stage3.Steps.EvmLegMul
 
 /-!
 # EVM legalization, core tier: a body (`s3/s7a`)
@@ -115,6 +116,51 @@ theorem win_ovf {bnd : List (Nat × Nat)} {ρ : Nat → Nat} {add : Bool} {d f :
   rcases body' with _ | ⟨w₁, _ | ⟨w₂, rest'⟩⟩ <;> simp at hmem
   simp [hmem]
 
+theorem win_mulo {bnd : List (Nat × Nat)} {ρ : Nat → Nat} {d f : Nat} {a b : Operand}
+    {ids : List Nat} {body' : List HStmt} (hid : winIds (body'.take 5) = some ids)
+    (hmem : body'.take 5 ∈ expectWins bnd ρ (.mulo d f a b) ids) :
+    ∃ r nz q c f' rest', ids = [r, nz, q, c, f'] ∧ body' = mulWin ρ r nz q c f' a b ++ rest' ∧
+      body'.drop 5 = rest' := by
+  rcases ids with _ | ⟨r, _ | ⟨nz, _ | ⟨q, _ | ⟨c, _ | ⟨f', _ | ⟨z, ids⟩⟩⟩⟩⟩⟩ <;>
+    simp [expectWins] at hmem
+  refine ⟨r, nz, q, c, f', body'.drop 5, rfl, ?_, rfl⟩
+  rw [← hmem]; exact (List.take_append_drop 5 body').symm
+
+theorem win_mulp {bnd : List (Nat × Nat)} {ρ : Nat → Nat} {d f : Nat} {x : Operand} {k : Nat}
+    {ids : List Nat} {body' : List HStmt} (hid : winIds (body'.take 3) = some ids)
+    (hmem : body'.take 3 ∈ expectWins bnd ρ (.mulp d f x k) ids) :
+    ∃ r hi f' rest', ids = [r, hi, f'] ∧ body' = mulpWin ρ r hi f' x k ++ rest' ∧
+      body'.drop 3 = rest' := by
+  rcases ids with _ | ⟨r, _ | ⟨hi, _ | ⟨f', _ | ⟨z, ids⟩⟩⟩⟩ <;> simp [expectWins] at hmem
+  refine ⟨r, hi, f', body'.drop 3, rfl, ?_, rfl⟩
+  rw [← hmem]; exact (List.take_append_drop 3 body').symm
+
+theorem imm_lt {D : List (Nat × Ty)} {c : Nat} (h : opBits D (.imm 256 c) = some 256) : c < 2 ^ 256 := by
+  obtain ⟨t, ht, hv, hb, hvo⟩ := opBits_value h
+  unfold valOp at hvo
+  simp only [Bool.and_eq_true] at hvo
+  have h2 := hvo.1
+  unfold immOk at h2
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h2
+  exact h2.2
+
+theorem mulp_roles {D : List (Nat × Ty)} {a b x : Operand} {k d : Nat} (ha : opBits D a = some 256)
+    (hb : opBits D b = some 256) (had : a ≠ .var d) (hbd : b ≠ .var d)
+    (hx : (pow2Imm b = some k ∧ x = a) ∨ (pow2Imm b = none ∧ pow2Imm a = some k ∧ x = b)) :
+    ((b = .imm 256 (2 ^ k) ∧ x = a) ∨ (a = .imm 256 (2 ^ k) ∧ x = b)) ∧ 1 < 2 ^ k ∧ k < 256 ∧
+      opBits D x = some 256 ∧ x ≠ .var d := by
+  have hlt : ∀ {o : Operand}, o = .imm 256 (2 ^ k) → opBits D o = some 256 → k < 256 := by
+    intro o ho hbo
+    rw [ho] at hbo
+    have := imm_lt hbo
+    by_contra hk
+    exact absurd (Nat.pow_le_pow_right (by decide : 0 < 2) (not_lt.mp hk)) (not_le.mpr this)
+  rcases hx with ⟨hp, rfl⟩ | ⟨-, hp, rfl⟩
+  · obtain ⟨hbe, h1⟩ := pow2Imm_spec hp
+    exact ⟨.inl ⟨hbe, rfl⟩, h1, hlt hbe hb, ha, had⟩
+  · obtain ⟨hae, h1⟩ := pow2Imm_spec hp
+    exact ⟨.inr ⟨hae, rfl⟩, h1, hlt hae ha, hb, hbd⟩
+
 /-- No statements: the run continues at once. -/
 theorem ExecBodyO.nil_inv {F B S T : Type} {Y : Syn F B S T} {L : Lang Y} {C : CallRel L}
     {e : L.Env} {st : L.St} {b : L.BO} (h : ExecBodyO L C e ([] : List S) st b) :
@@ -129,18 +175,18 @@ theorem body_sim (hovf : OvfStep) {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel
     ∀ (ss body' : List HStmt) (bnd : List (Nat × Nat)) (r : Found) (e' e : HEnv) (st : H.State)
       (b' : (HLang c I).BO),
       bodyOk c.structs M D (renId m) bnd ss body' = .ok r →
-      (∀ p ∈ r.ren, p ∈ m) → (∀ t ∈ r.tmp, t ∈ T) →
+      (∀ p ∈ r.ren, p ∈ m) → (∀ t ∈ r.tmp, t ∈ T) → r.tmp.Nodup →
       (∀ w ∈ body', ∀ d ∈ w.dsts, d.1 ∉ m.map (·.1)) →
       (∀ s ∈ ss, ∀ d ∈ s.dsts, D.lookup d.1 = some d.2 ∧ d.1 ∈ D.map (·.1)) →
       EnvT c.structs D (renId m) e' e → BoundsOk D e bnd →
       ExecBodyO (HLang c I) C' e' body' st b' → BodySim C c.structs D (renId m) ss e st b'
-  | [], body', bnd, r, e', e, st, b', hok, _, _, _, _, hE, _, h => by
+  | [], body', bnd, r, e', e, st, b', hok, _, _, _, _, _, hE, _, h => by
     cases body' with
     | nil =>
       rw [ExecBodyO.nil_inv h]
       exact .inr (.inr ⟨e', e, st, rfl, hE, .nil⟩)
     | cons _ _ => simp [bodyOk] at hok
-  | s :: rest, body', bnd, r, e', e, st, b', hok, hr, ht, hout, hD, hE, hB, h => by
+  | s :: rest, body', bnd, r, e', e, st, b', hok, hr, ht, hnd, hout, hD, hE, hB, h => by
     have hsD := hD s (List.mem_cons_self ..)
     have hrestD : ∀ s' ∈ rest, ∀ d ∈ s'.dsts, D.lookup d.1 = some d.2 ∧ d.1 ∈ D.map (·.1) :=
       fun s' hs' => hD s' (List.mem_cons_of_mem _ hs')
@@ -167,10 +213,12 @@ theorem body_sim (hovf : OvfStep) {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel
             have hw' : callWhy c.structs M D s g as = none := by simpa [inPlaceWhy, hsi] using hw
             exact call_sim hC hR.inj hsi hw' hdst hE hB h
         exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
-          body_sim hovf hC hR rest rest' (updBounds D bnd s) r e'₁ e₁ st₁ b' hrec hr ht
+          body_sim hovf hC hR rest rest' (updBounds D bnd s) r e'₁ e₁ st₁ b' hrec hr ht hnd
             (fun w hw' => hout w (List.mem_cons_of_mem _ hw')) hrestD hE₁ hB₁ hr₁
       | zext d k x =>
         obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        have hnd' : r'.tmp.Nodup := by
+          rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
         obtain ⟨m₀, hsd, hsi, hk, hk1, hkm, hm⟩ := classify_zext hcl
         have hwl : (RK.zext d k x).winLen = 1 := rfl
         rw [hwl] at hids hmem hrec
@@ -182,10 +230,12 @@ theorem body_sim (hovf : OvfStep) {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel
           zext_sim hR.inj hsd hsi hk hk1 hkm hm hdl hdk hρd hE hB h
         exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
           body_sim hovf hC hR rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
-            (fun p hp => hr p (by rw [hreq]; simp [hp])) (fun t htt => ht t (by rw [hreq]; simp [htt]))
+            (fun p hp => hr p (by rw [hreq]; simp [hp])) (fun t htt => ht t (by rw [hreq]; simp [htt])) hnd'
             (fun w hw' => hout w (List.mem_cons_of_mem _ hw')) hrestD hE₁ hB₁ hr₁
       | trunc d n k x =>
         obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        have hnd' : r'.tmp.Nodup := by
+          rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
         obtain ⟨hsd, hsi, hk, hn, hk', hnk⟩ := classify_trunc hcl
         obtain ⟨hdl, hdk⟩ := hsD (d, .int n) (by simp [hsd])
         by_cases hk256 : k = 256
@@ -201,7 +251,7 @@ theorem body_sim (hovf : OvfStep) {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel
             exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
               body_sim hovf hC hR rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
                 (fun p hp => hr p (by rw [hreq]; simp [hp]))
-                (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt]))
+                (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
                 (fun w hw' => hout w (List.mem_cons_of_mem _ hw')) hrestD hE₁ hB₁ hr₁
           · simp only [List.drop_succ_cons, List.drop_zero] at hrec
             have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
@@ -209,7 +259,7 @@ theorem body_sim (hovf : OvfStep) {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel
             exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
               body_sim hovf hC hR rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
                 (fun p hp => hr p (by rw [hreq]; simp [hp]))
-                (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt]))
+                (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
                 (fun w hw' => hout w (List.mem_cons_of_mem _ hw')) hrestD hE₁ hB₁ hr₁
         · have hkn : narrow k = true := hk'.resolve_right hk256
           have hwl : (RK.trunc d n k x).winLen = 2 := by simp [RK.winLen, hk256]
@@ -223,11 +273,13 @@ theorem body_sim (hovf : OvfStep) {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel
           exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
             body_sim hovf hC hR rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
               (fun p hp => hr p (by rw [hreq]; simp [hp]))
-              (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt]))
+              (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
               (fun w hw' => hout w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw')))
               hrestD hE₁ hB₁ hr₁
       | ovf add d f a b =>
         obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        have hnd' : r'.tmp.Nodup := by
+          rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
         obtain ⟨op, hsd, hsi, hop, ha, hb, had, hbd⟩ := classify_ovf hcl
         have hwl : (RK.ovf add d f a b).winLen = 2 := rfl
         rw [hwl] at hids hmem hrec
@@ -242,8 +294,58 @@ theorem body_sim (hovf : OvfStep) {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel
         exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
           body_sim hovf hC hR rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
             (fun p hp => hr p (by rw [hreq]; simp [hp]))
-            (fun t htt => ht t (by rw [hreq]; simp [htt]))
+            (fun t htt => ht t (by rw [hreq]; simp [htt])) hnd'
             (fun w hw' => hout w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw')))
             hrestD hE₁ hB₁ hr₁
+
+      | mulo d f a b =>
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        have hnd' : r'.tmp.Nodup := by
+          rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
+        obtain ⟨hsd, hsi, ha, hb, had, hbd⟩ := classify_mulo hcl
+        have hwl : (RK.mulo d f a b).winLen = 5 := rfl
+        rw [hwl] at hids hmem hrec
+        obtain ⟨r₀, nz, q, cc, f', rest', rfl, hbody, hdrop⟩ := win_mulo hids hmem
+        rw [hdrop] at hrec
+        subst hbody
+        have hρd : renId m d = r₀ := hR.ren (d, r₀) (hr _ (by rw [hreq]; simp [RK.renPairs]))
+        have hρf : renId m f = f' := hR.ren (f, f') (hr _ (by rw [hreq]; simp [RK.renPairs]))
+        have hT : ∀ w ∈ [nz, q, cc], ∀ x ∈ D.map (·.1), renId m x ≠ w := fun w hw =>
+          hR.tmp w (ht w (by rw [hreq]; simp only [RK.tmpIds, List.mem_append]; exact .inl hw))
+        have hnd3 : [nz, q, cc].Nodup := by
+          rw [hreq] at hnd; exact (List.nodup_append.mp hnd).1
+        obtain ⟨hdl₁, hdk₁⟩ := hsD (d, .int 256) (by simp [hsd])
+        obtain ⟨hdl₂, hdk₂⟩ := hsD (f, .int 1) (by simp [hsd])
+        have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
+          mulo_sim hR.inj hsd hsi ha hb had hbd hdl₁ hdl₂ hdk₁ hdk₂ hρd hρf hT hnd3 hE hB h
+        exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
+          body_sim hovf hC hR rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+            (fun p hp => hr p (by rw [hreq]; simp [hp]))
+            (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
+            (fun w hw' => hout w (List.mem_append_right _ hw')) hrestD hE₁ hB₁ hr₁
+      | mulp d f x k =>
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        have hnd' : r'.tmp.Nodup := by
+          rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
+        obtain ⟨a, b, hsd, hsi, ha, hb, had, hbd, hx⟩ := classify_mulp hcl
+        obtain ⟨hroles, hk1, hk, hxb, hxd⟩ := mulp_roles ha hb had hbd hx
+        have hwl : (RK.mulp d f x k).winLen = 3 := rfl
+        rw [hwl] at hids hmem hrec
+        obtain ⟨r₀, hi, f', rest', rfl, hbody, hdrop⟩ := win_mulp hids hmem
+        rw [hdrop] at hrec
+        subst hbody
+        have hρd : renId m d = r₀ := hR.ren (d, r₀) (hr _ (by rw [hreq]; simp [RK.renPairs]))
+        have hρf : renId m f = f' := hR.ren (f, f') (hr _ (by rw [hreq]; simp [RK.renPairs]))
+        have hT : ∀ w ∈ [hi], ∀ x ∈ D.map (·.1), renId m x ≠ w := fun w hw =>
+          hR.tmp w (ht w (by rw [hreq]; simp only [RK.tmpIds, List.mem_append]; exact .inl hw))
+        obtain ⟨hdl₁, hdk₁⟩ := hsD (d, .int 256) (by simp [hsd])
+        obtain ⟨hdl₂, hdk₂⟩ := hsD (f, .int 1) (by simp [hsd])
+        have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
+          mulp_sim hR.inj hsd hsi hxb hxd hroles hk1 hk hdl₁ hdl₂ hdk₁ hdk₂ hρd hρf hT hE hB h
+        exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
+          body_sim hovf hC hR rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+            (fun p hp => hr p (by rw [hreq]; simp [hp]))
+            (fun t htt => ht t (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
+            (fun w hw' => hout w (List.mem_append_right _ hw')) hrestD hE₁ hB₁ hr₁
 
 end Fe.Sonatina.Stage3.Place.EvmLeg

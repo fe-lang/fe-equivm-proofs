@@ -287,6 +287,40 @@ inductive RK where
   | trunc (d n k : Nat) (x : Operand)
   /-- `(d.i256, f.i1) = uaddo a b` (`add`) or `usubo a b`. -/
   | ovf (add : Bool) (d f : Nat) (a b : Operand)
+  /-- `(d.i256, f.i1) = umulo a b`, neither a power of two: `mul`, `ne b 0`, `evm_udiv`, `ne`, `and`. -/
+  | mulo (d f : Nat) (a b : Operand)
+  /-- `(d.i256, f.i1) = umulo x 2^k` (or `umulo 2^k x`): `shl k x`, `shr (256 - k) x`, `ne _ 0`. -/
+  | mulp (d f : Nat) (x : Operand) (k : Nat)
+
+/-- The exponent of a power-of-two constant above one (the pass rewrites a full-width product by
+    one specially). -/
+def pow2Imm : Operand → Option Nat
+  | .imm 256 c => if 1 < c && c == 2 ^ c.log2 then some c.log2 else none
+  | _ => none
+
+/-- The operands of an overflow operation `(d, f) = op a b` are words, and are not its result. -/
+def ovfOk (D : List (Nat × Ty)) (d : Nat) (a b : Operand) : Bool :=
+  opBits D a == some 256 && opBits D b == some 256 && decide (a ≠ .var d ∧ b ≠ .var d)
+
+/-- The window `umulo a b` has: with a power-of-two constant (the pass looks at the right operand
+    first) or without. -/
+def mulRK (d f : Nat) (a b : Operand) : RK :=
+  match pow2Imm b with
+  | some k => .mulp d f a k
+  | none =>
+    match pow2Imm a with
+    | some k => .mulp d f b k
+    | none => .mulo d f a b
+
+/-- An overflow operation `(d.i256, f.i1) = op a b`: `uaddo`, `usubo` and `umulo`. -/
+def classifyOvf (D : List (Nat × Ty)) (d f : Nat) (op : OvfOp) (a b : Operand) : Except String RK :=
+  if ovfOk D d a b then
+    match op with
+    | .uaddo => .ok (.ovf true d f a b)
+    | .usubo => .ok (.ovf false d f a b)
+    | .umulo => .ok (mulRK d f a b)
+    | .saddo | .ssubo | .smulo => .error "an overflow operation outside uaddo, usubo and umulo at 256 bits"
+  else .error "an overflow operation of operands that are not words, or reading its result"
 
 /-- How the tier reads an input statement: a rewritten one with its operands, or in place; `error`
     for a rewritable kind outside the tier. -/
@@ -304,14 +338,10 @@ def classify (D : List (Nat × Ty)) (s : HStmt) : Except String RK :=
       if n == n' && narrow n && (narrow k || k == 256) && n < k then .ok (.trunc d n k x)
       else .error "a trunc outside the tier"
     | none => .error "a trunc of an ill-typed operand"
-  | [(d, .int 256), (f, .int 1)], .base (.ovf op a b) =>
-    if (op == .uaddo || op == .usubo) && opBits D a == some 256 && opBits D b == some 256 &&
-        decide (a ≠ .var d ∧ b ≠ .var d) then
-      .ok (.ovf (op == .uaddo) d f a b)
-    else .error "an overflow operation outside uaddo and usubo at 256 bits, or reading its result"
+  | [(d, .int 256), (f, .int 1)], .base (.ovf op a b) => classifyOvf D d f op a b
   | _, .base (.cast .zext ..) => .error "a zext outside the tier"
   | _, .base (.cast .trunc ..) => .error "a trunc outside the tier"
-  | _, .base (.ovf ..) => .error "an overflow operation outside uaddo and usubo at 256 bits"
+  | _, .base (.ovf ..) => .error "an overflow operation outside uaddo, usubo and umulo at 256 bits"
   | _, _ => .ok .inPlace
 
 /-- The number of statements the output has for an input statement. -/
@@ -319,6 +349,8 @@ def RK.winLen : RK → Nat
   | .inPlace | .zext .. => 1
   | .trunc _ _ k _ => if k == 256 then 1 else 2
   | .ovf .. => 2
+  | .mulo .. => 5
+  | .mulp .. => 3
 
 /-- The ids an input statement's results are replaced by, given those of its window, and the replaced
     ones. -/
@@ -326,11 +358,15 @@ def RK.renPairs : RK → List Nat → List (Nat × Nat)
   | .inPlace, _ => []
   | .zext d .., ids | .trunc d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
   | .ovf _ d f .., ids => match ids with | [i, j] => [(d, i), (f, j)] | _ => []
+  | .mulo d f .., ids => match ids with | [i, _, _, _, j] => [(d, i), (f, j)] | _ => []
+  | .mulp d f .., ids => match ids with | [i, _, j] => [(d, i), (f, j)] | _ => []
 
 /-- The ids of a window that are no result of the input's: the `or` before the `and` of a `trunc` of a
     narrow value. -/
 def RK.tmpIds : RK → List Nat → List Nat
   | .trunc _ _ k _, ids => if k == 256 then [] else ids.dropLast
+  | .mulo .., ids => match ids with | [_, x, y, z, _] => [x, y, z] | _ => []
+  | .mulp .., ids => match ids with | [_, x, _] => [x] | _ => []
   | _, _ => []
 
 /-- The operand `x` is below `2 ^ t` by an earlier statement of its block, or is an immediate that is. -/
@@ -385,6 +421,21 @@ def plainShape (D : List (Nat × Ty)) (s : HStmt) : Bool :=
     | .base (.mload _ ty) | .base (.mstore _ _ ty) | .base (.cast _ _ ty) => !narrowTy ty
     | _ => true
 
+/-- The window of `umulo a b` with no power-of-two constant: `r = mul a b`, `nz = ne b 0`,
+    `q = evm_udiv r b`, `c = ne q a`, `f = and nz c`. -/
+def mulWin (ρ : Nat → Nat) (r nz q c f : Nat) (a b : Operand) : List HStmt :=
+  [⟨[(r, .int 256)], .base (.bin .mul (wop ρ a) (wop ρ b))⟩,
+   ⟨[(nz, .int 1)], .base (.cmp .ne (wop ρ b) (.imm 256 0))⟩,
+   ⟨[(q, .int 256)], .base (.bin .evmUdiv (.var r) (wop ρ b))⟩,
+   ⟨[(c, .int 1)], .base (.cmp .ne (.var q) (wop ρ a))⟩,
+   ⟨[(f, .int 1)], .base (.bin .and (.var nz) (.var c))⟩]
+
+/-- The window of `umulo x 2^k`: `r = shl k x`, `hi = shr (256 - k) x`, `f = ne hi 0`. -/
+def mulpWin (ρ : Nat → Nat) (r hi f : Nat) (x : Operand) (k : Nat) : List HStmt :=
+  [⟨[(r, .int 256)], .base (.bin .shl (.imm 256 k) (wop ρ x))⟩,
+   ⟨[(hi, .int 256)], .base (.bin .shr (.imm 256 (256 - k)) (wop ρ x))⟩,
+   ⟨[(f, .int 1)], .base (.cmp .ne (.var hi) (.imm 256 0))⟩]
+
 /-- The windows the pass may write for a rewritten statement whose results have the ids `ids` (one per
     statement of the window): none if there are not as many.  A `trunc` of a 256-bit value that fits
     below `2 ^ n` may be `or x 0` as well as the masked `and`. -/
@@ -406,6 +457,8 @@ def expectWins (bnd : List (Nat × Nat)) (ρ : Nat → Nat) : RK → List Nat �
   | .ovf add _ _ a b, [s', f'] =>
     [[⟨[(s', .int 256)], .base (.bin (if add then .add else .sub) (wop ρ a) (wop ρ b))⟩,
       ⟨[(f', .int 1)], .base (.cmp .lt (if add then .var s' else wop ρ a) (if add then wop ρ a else wop ρ b))⟩]]
+  | .mulo _ _ a b, [r, nz, q, c, f'] => [mulWin ρ r nz q c f' a b]
+  | .mulp _ _ x k, [r, hi, f'] => [mulpWin ρ r hi f' x k]
   | _, _ => []
 
 /-- The id each statement of a window defines, if each defines one. -/

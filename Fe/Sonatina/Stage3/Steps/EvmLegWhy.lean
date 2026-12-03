@@ -86,20 +86,20 @@ def BlockPair (structs : List (String × List Ty)) (M : HModule) (D : List (Nat 
     (ρ : Nat → Nat) (R : List (Nat × Nat)) (T : List Nat) (b' b : HBlock) : Prop :=
   b'.id = b.id ∧
   (∃ r, bodyOk structs M D ρ [] b.body b'.body = .ok r ∧ (∀ p ∈ r.ren, p ∈ R) ∧
-    (∀ t ∈ r.tmp, t ∈ T)) ∧
+    (∀ t ∈ r.tmp, t ∈ T) ∧ r.tmp.Nodup) ∧
   phisWhy structs D ρ b.phis b'.phis = none ∧ termWhy structs D f ρ b.term b'.term = none
 
 theorem blocksOk_forall₂ {structs : List (String × List Ty)} {M : HModule} {D : List (Nat × Ty)}
     {f : HFunc} {ρ : Nat → Nat} :
-    ∀ (bs bs' : List HBlock) (r : Found), blocksOk structs M D f ρ bs bs' = .ok r →
+    ∀ (bs bs' : List HBlock) (r : Found), blocksOk structs M D f ρ bs bs' = .ok r → r.tmp.Nodup →
       List.Forall₂ (BlockPair structs M D f ρ r.ren r.tmp) bs' bs
-  | [], [], r, h => by
+  | [], [], r, h, _ => by
     simp only [blocksOk, Except.ok.injEq] at h
     subst h
     exact .nil
-  | [], _ :: _, r, h => by simp [blocksOk] at h
-  | _ :: _, [], r, h => by simp [blocksOk] at h
-  | b :: bs, b' :: bs', r, h => by
+  | [], _ :: _, r, h, _ => by simp [blocksOk] at h
+  | _ :: _, [], r, h, _ => by simp [blocksOk] at h
+  | b :: bs, b' :: bs', r, h, hn => by
     unfold blocksOk at h
     split_ifs at h with hid
     split at h
@@ -116,14 +116,14 @@ theorem blocksOk_forall₂ {structs : List (String × List Ty)} {M : HModule} {D
           · next r' hr' =>
             simp only [Except.ok.injEq] at h
             subst h
-            refine .cons ⟨not_not.mp hid, ⟨rb, hb, fun p hp => ?_, fun t ht => ?_⟩, hph, htm⟩ ?_
+            refine .cons ⟨not_not.mp hid, ⟨rb, hb, fun p hp => ?_, fun t ht => ?_, (List.nodup_append.mp hn).1⟩, hph, htm⟩ ?_
             · exact List.mem_append_left _ hp
             · exact List.mem_append_left _ ht
-            · exact (blocksOk_forall₂ bs bs' r' hr').imp fun a b hab =>
+            · exact (blocksOk_forall₂ bs bs' r' hr' (List.nodup_append.mp hn).2.1).imp fun a b hab =>
                 ⟨hab.1, by
-                  obtain ⟨rr, hrr, h1, h2⟩ := hab.2.1
+                  obtain ⟨rr, hrr, h1, h2, h3⟩ := hab.2.1
                   exact ⟨rr, hrr, fun p hp => List.mem_append_right _ (h1 p hp),
-                    fun t ht => List.mem_append_right _ (h2 t ht)⟩, hab.2.2⟩
+                    fun t ht => List.mem_append_right _ (h2 t ht), h3⟩, hab.2.2⟩
 
 /-- What an accepted function says. -/
 structure LegSpec (M : HModule) (f f' : HFunc) (m : List (Nat × Nat)) (T : List Nat) : Prop where
@@ -173,7 +173,7 @@ theorem spec_of_whyWith {M : HModule} {f f' : HFunc} {m : List (Nat × Nat)}
     refine ⟨r.tmp, ⟨hP, not_not.mp h2, ?_, ?_, ?_, ⟨?_, hrenId, ?_⟩, ?_⟩⟩
     · simpa using h4
     · simpa using h5
-    · have hf₂ := blocksOk_forall₂ _ _ r hr
+    · have hf₂ := blocksOk_forall₂ _ _ r hr (List.nodup_append.mp hd2).2.1
       rw [hren] at hf₂
       exact hf₂
     · intro x hx y hy hxy
