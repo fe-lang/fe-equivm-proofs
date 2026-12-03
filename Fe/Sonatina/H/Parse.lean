@@ -241,11 +241,8 @@ def parseDecls (lines : List String) (snapshot := false) : P (HModule × Names) 
         if variants.isEmpty then throw s!"enum {ename} has no variant"
         distinctNames s!"enum {ename}" (variants.map (·.1)) "a variant"
         let vs := variants.reverse
-        -- The enum and its variants are entries of the struct table (`H/Value.lean`, `enumEntry`).
-        structs := (ename, .int (tagBits vs.length) :: (List.range vs.length).map fun i =>
-          .struct (variantName ename i)) :: structs
-        for (i, (_, tys)) in vs.zipIdx.map fun (v, i) => (i, v) do
-          structs := (variantName ename i, tys) :: structs
+        -- The enum and its variants are entries of the struct table (`H/Value.lean`, `enumDecl`).
+        structs := (enumDecl ename (vs.map (·.2))).reverse ++ structs
         openEnum := none
       else
         let (variant, tys) ← enumVariantTys line

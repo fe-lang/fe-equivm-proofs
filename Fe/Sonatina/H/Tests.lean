@@ -2243,4 +2243,39 @@ private def structsOf (m : String) : List (String × List Ty) :=
 -- No zero value: an enum is no type of raw memory, as `zero.T` of a type of memory needs.
 #guard (Val.zeroOf (structsOf "f") sizeFuel (.enum "e3")).isNone
 
+-- The table of a hand-built module: only `enumDecl` writes an enum, and what is no enum is no enum, whatever its
+-- name or fields: `Ty.enum n` is then a type with no value, no size and no fields, every use of it stuck.
+private def tabOf (vs : List (List Ty)) : List (String × List Ty) := enumDecl "E" vs
+private def noEnum (tab : List (String × List Ty)) : Bool :=
+  (enumEntry tab "E").isNone && sizeOf tab sizeFuel (.enum "E") == none &&
+    (Ty.enum "E").fieldTys tab == none && !Ty.vType tab sizeFuel (.enum "E") &&
+    !(Val.agg [.int 1 0, .agg []]).fitsIn tab (.enum "E") && !(Val.agg []).fitsIn tab (.enum "E")
+#guard tabOf [[], [.int 256]] ==
+  [("E", [.int 1, .struct "E#0", .struct "E#1"]), ("E#0", []), ("E#1", [.int 256])]
+#guard enumEntry (tabOf [[], [.int 256]]) "E" == some (1, [.struct "E#0", .struct "E#1"])
+#guard !noEnum (tabOf [[], [.int 256]]) && (Val.agg [.int 1 1, .agg [.int 256 7]]).fitsIn (tabOf [[], [.int 256]]) (.enum "E")
+-- a plain struct, a name nothing declares, no variant, a variant with no entry, a stray field, the wrong tag
+-- width, the variants out of order
+#guard noEnum [("E", [.int 256])] && noEnum [] && noEnum [("E", [.int 1])]
+#guard noEnum [("E", [.int 1, .struct "E#0"])]
+#guard noEnum [("E", [.int 1, .struct "E#0", .int 5]), ("E#0", [])]
+#guard noEnum [("E", [.int 8, .struct "E#0"]), ("E#0", [])]
+#guard noEnum [("E", [.int 1, .struct "E#1", .struct "E#0"]), ("E#0", []), ("E#1", [])]
+#guard noEnum [("E", [.int 1, .struct "F#0"]), ("F#0", [])]
+-- A struct named like the enum, or a variant (`E#0`), is a plain struct: the fields the entry lists, and the
+-- size of a struct (the sum, where the enum's is the largest variant's).  No text names one (`#` is no character
+-- of a name), and the reader reads `@E` of an enum as `Ty.enum`, in each place a type is written.
+#guard (Ty.struct "E").fieldTys (tabOf [[.int 256], [.int 256]]) == some [.int 1, .struct "E#0", .struct "E#1"]
+#guard sizeOf (tabOf [[.int 256], [.int 256]]) sizeFuel (.struct "E") == some 96 &&
+  sizeOf (tabOf [[.int 256], [.int 256]]) sizeFuel (.enum "E") == some 64
+#guard (Ty.struct "E#0").fieldTys (tabOf [[.int 256], [.int 256]]) == some [.int 256]
+private def paramTys (hdr : String) : Option (List Ty) :=
+  ((Parse.parseSectionModule (modText enumDecls [enumFn hdr "        evm_stop;\n"])).toOption.bind (·.funcs.head?)).map
+    (·.params.map (·.2))
+#guard paramTys "v0.@e3, v1.*@e3, v2.[@e3; 2], v3.objref<@e3>, v4.@w, v5.*@p" ==
+  some [.enum "e3", .ptr (.enum "e3"), .array (.enum "e3") 2, .objRef (.enum "e3"), .struct "w", .ptr (.struct "p")]
+#guard (paramTys "v0.@e3#1").isNone
+#guard (paramTys "v0.*@e3#0").isNone
+#guard (paramTys "v0.@e3x").isNone
+
 end Fe.Sonatina.H.Tests
