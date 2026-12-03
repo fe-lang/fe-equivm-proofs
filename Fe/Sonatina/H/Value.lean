@@ -87,6 +87,12 @@ def Val.isScalar : Val → Bool
   | .agg _ => false
   | _ => true
 
+/-- The value is a pointer: an address word with an allocation origin (`trunc_nuw` of one to a
+    narrow type is `ub`). -/
+def Val.isPtr : Val → Bool
+  | .ptr _ _ => true
+  | _ => false
+
 /-- The word a value denotes, given each block's address word: an integer's value, and a
     pointer's `(addr b + o) mod 2 ^ 256` (§3.2).  An aggregate has none (no instruction asks). -/
 def Val.word (addr : Nat → Nat) : Val → Nat
@@ -111,6 +117,11 @@ def widths : List Nat := [1, 8, 16, 32, 64, 128, 256]
 def Ty.value : Ty → Bool
   | .int n => widths.contains n
   | .ptr _ => true
+  | _ => false
+
+/-- An object reference type (`objref<T>`). -/
+def Ty.isObjRef : Ty → Bool
+  | .objRef _ => true
   | _ => false
 
 /-- The value is one of type `ty`: an `iN` of width `N`, in range; at a pointer or object reference

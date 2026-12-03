@@ -292,8 +292,8 @@ theorem rebuildFields_exec (O : OutCtx c f' X b B') (C : CallRel (HLang c I)) (f
           hws hsc hok hrun (fun vals hv => by
             obtain ⟨vals₀, r₂, h₁, h₂, rfl⟩ := mapM_append_inv hv
             obtain ⟨z, bs, hz, hbs, rfl⟩ := (MemLeg.mapM_cons_some _ _ _ _).mp h₂
-            have hz' : H.Val.zeroOf c.structs sizeFuel F = some z := by
-              simpa [H.evalAggArg, hnv] using hz
+            have hz' : H.Val.zeroOf c.structs sizeFuel F = some z :=
+              (H.evalAggArg_zero_some hz).2.2
             have hzl : z.leaves = [] := MemLeg.zeroOf_leaves hz' hal
             have hbs' : bs = [] := by simpa using hbs
             subst hbs'

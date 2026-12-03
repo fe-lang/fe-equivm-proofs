@@ -1,8 +1,10 @@
 import Fe.Sonatina.Stage3.Steps.Early
+import Fe.Sonatina.Stage3.Steps.EvmLegSec
+import Fe.Sonatina.Stage3.Steps.ExpandAbiSound
 import Fe.Sonatina.Stage3.Steps.Prune
 
 /-!
-# The early passes 9 to 11 as steps (`s3/early2`)
+# The early passes 9 to 11 as steps (`s3/early2`, `s3/early4`)
 
 `Early.lean` has the last five early passes, after `evm_legalize`, as objects (`Early.Rec`), and
 `slice3c_sound` takes the bytes to the object just after `evm_legalize`.  This file has the three before
@@ -12,11 +14,11 @@ and `evm_legalize`) as `Early.Head.Rec`, one step each, and `Head.before d h` th
 the two boundaries are two theorems (`slice3c_sound`, `slice3d_sound`), so the capstones of the first stay
 whatever the checkers of the second are.
 
-| # | pass | step | checker today | checker to come |
-|---|---|---|---|---|
-| 9 | `expand_abi` | `Pre.Changed`: the functions it lists, as before it | accepted if empty | `ExpandAbi.whySec` of the section before (`S.update pre`) and after: signatures and call sites of many functions together, no declarations, no function added or dropped |
-| 10 | `prune_funcs` | `Prune.Dropped`: the functions it dropped | `Prune.checkUpdate` | the same |
-| 11 | `evm_legalize` | `DChanged`: the functions it lists, as before it, and the declarations before it if it changed them | accepted if empty | `EvmLeg.secCheck` of the section before and after (the `checkUpdate` wrapper while the struct table is unchanged; a tier for a changed table: the two sections differ in `structs`) |
+| # | pass | step | checker |
+|---|---|---|---|
+| 9 | `expand_abi` | `Pre.Changed`: the functions it lists, as before it | `ExpandAbi.checkUpdate` (`whySec` of the section before, `S.update pre`, and after: signatures and call sites of many functions together, no declarations, no function added or dropped) |
+| 10 | `prune_funcs` | `Prune.Dropped`: the functions it dropped | `Prune.checkUpdate` |
+| 11 | `evm_legalize` | `DChanged`: the functions it lists, as before it, and the declarations before it if it changed them | `EvmLeg.check` of the object before and the object after (`check_sound`: both tiers, the struct table unchanged or widened), and the frame's `globalsOk` |
 
 **A step that changes the declarations (`DChanged`).**  `evm_legalize` widens the narrow and `i1` members of the
 struct types in place (103 `-O0` sections), so the object before it has the same function names, the
@@ -26,20 +28,21 @@ declarations before it, when the section's `declsInit`/`declsRuntime` is `some`.
 the declarations, besides the refinement the pass's checker proves, is that the code reads each global as
 before: `HSection.GlobalsRead` (the bytes of each global's initializer, at its symbol) depends on the struct
 table, through `encodeGlobal`.  The frame asks for exactly that, from the checker of the pass: `globalsAgree S d`
-(the declarations before have the section's globals, and each global encodes the same under the table before
+(each global before is one of the section's, and encodes the same under the table before
 and under the one after: no emitted global names a widened struct), `globalsRead_withDecls`, and
-`checkEvmLegalize` includes it.
+`checkEvmLegalize` includes it (`EvmLeg.secWhy` asks the same of the globals; the frame's own fact is kept, so that a
+checker that does not ask it plugs in the same way).
 
 **A step the reader could not make an object (`Slot.unread`).**  A function H cannot read (today
 `evm_udivo`, `evm_sdivo`, `bswap`) makes its step unreadable, with the reason (`RawSnap.read`'s message).
 `Slot.apply` of an unread step is the identity, every `check` refuses it, and `why` says so: a sidecar
 keeps its result for the passes after, which is why this record is separate from `Early.Rec`.
 
-**Plugging a checker.**  `checkWith ce cp cv` is `check` for any three checkers, `checkWith_sound` and
+**The checkers.**  `checkWith ce cp cv` is `check` for any three checkers, `checkWith_sound` and
 `checkWith_globalsRead` its soundness for any three that satisfy the statements `checkExpandAbi_sound`,
-`checkPruneFuncs_sound`, `checkEvmLegalize_sound` (and the `_globalsRead` ones) have.  The real checkers
-replace the body of one definition each and prove one lemma each; `HeadTests.lean` instantiates the frame with
-stand-in checkers of the same types to check the shapes.
+`checkPruneFuncs_sound`, `checkEvmLegalize_sound` (and the `_globalsRead` ones) have.  `check` is `checkWith` of the
+three real ones; `EarlyHeadTests.lean` instantiates the frame with stand-in checkers of the same types to check
+the shapes, and with the real ones on the corpus' records.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.Early.Head
@@ -91,33 +94,21 @@ structure DChanged where
   declsRuntime : Option Decls
   deriving Repr
 
-/-- The pass changed no function and no declarations. -/
-def DChanged.isEmpty (c : DChanged) : Bool := c.changed.isEmpty && c.declsInit.isNone && c.declsRuntime.isNone
-
 /-- The object before the pass, from the object `h` after it: the listed functions put back (by name), and the
     declarations before the pass where it changed them. -/
 def DChanged.before (c : DChanged) (h : H.Object) : H.Object :=
   ⟨withDecls (h.init.update c.changed.init) c.declsInit, withDecls (h.runtime.update c.changed.runtime) c.declsRuntime⟩
 
-/-- A pass that changed nothing leaves the object as it was. -/
-theorem DChanged.before_of_isEmpty {c : DChanged} (hc : c.isEmpty = true) (h : H.Object) :
-    c.before h = h := by
-  simp only [DChanged.isEmpty, Bool.and_eq_true, Option.isNone_iff_eq_none] at hc
-  obtain ⟨⟨hc, hi⟩, hr⟩ := hc
-  have := Pre.Changed.before_of_isEmpty hc h
-  simp only [Pre.Changed.before] at this
-  simp only [DChanged.before, hi, hr, withDecls_none]
-  exact this
-
 /-! ## Globals across a change of declarations -/
 
-/-- The declarations `d` before a pass agree with the section `S` after it on the globals: the same globals, and
-    each encodes to the same bytes under the struct table before as under the one after (a global whose type
-    names a widened struct would not).  Nothing is asked of a pass that changed no declarations. -/
+/-- The declarations `d` before a pass agree with the section `S` after it on the globals: each global before is
+    one the section has (a pass may add globals: `const_data`), and encodes to the same bytes under the struct
+    table before as under the one after (a global whose type names a widened struct would not).  Nothing is asked
+    of a pass that changed no declarations. -/
 def globalsAgree (S : HSection) : Option Decls → Bool
   | none => true
-  | some d => decide (d.globals = S.module.globals) &&
-      S.module.globals.all fun g => decide (g.init.encode d.structs g.ty = g.init.encode S.module.structs g.ty)
+  | some d => d.globals.all fun g => decide (g ∈ S.module.globals) &&
+      decide (g.init.encode d.structs g.ty = g.init.encode S.module.structs g.ty)
 
 /-- Both sections of `h` agree with the declarations before the pass on their globals. -/
 def DChanged.globalsOk (c : DChanged) (h : H.Object) : Bool :=
@@ -128,21 +119,19 @@ theorem globalsAgree_update (S : HSection) (fs : List HFunc) (d : Option Decls) 
   cases d <;> rfl
 
 /-- The code that reads each global of `S` at its symbol reads each global of the section with the declarations
-    before the pass: the symbols are `S`'s, the globals are `S`'s, and each encodes as it did. -/
+    before the pass: the symbols are `S`'s, the globals before are among `S`'s, and each encodes as it did. -/
 theorem globalsRead_withDecls {S : HSection} {d : Option Decls} (h : globalsAgree S d = true)
     {code : ByteArray} (hr : S.GlobalsRead code) : (withDecls S d).GlobalsRead code := by
   cases d with
   | none => exact hr
   | some d =>
     simp only [globalsAgree, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
-    obtain ⟨hg, he⟩ := h
     intro g hgm off size hsym
-    have hgS : g ∈ S.module.globals := by
-      simp only [withDecls] at hgm
-      rwa [hg] at hgm
+    simp only [withDecls] at hgm
+    obtain ⟨hgS, he⟩ := h g hgm
     obtain ⟨hlt, bs, hbs, hsz, hread⟩ := hr g hgS off size hsym
     refine ⟨hlt, bs, ?_, hsz, hread⟩
-    have := he g hgS
+    have := he
     simp only [encodeGlobal, withDecls] at hbs ⊢
     rw [this]
     exact hbs
@@ -171,10 +160,10 @@ structure Rec where
 def Rec.before (d : Rec) (h : H.Object) : H.Object :=
   d.expandAbi.apply Pre.Changed.before (d.pruneFuncs.apply Prune.Dropped.before (d.evmLegalize.apply DChanged.before h))
 
-/-- `expand_abi` is accepted if it changed no function.  The first argument is the object after the pass.
-    The checker to come: `ExpandAbi.whySec` of `S.update pre` and `S` in each section. -/
-def checkExpandAbi (_h : H.Object) : Slot Pre.Changed → Bool
-  | .step c => c.isEmpty
+/-- `expand_abi` is accepted if, in each section of the object after the pass (the first argument), the functions
+    it lists as they were before it, put back, are the section before the pass (`ExpandAbi.checkUpdate`). -/
+def checkExpandAbi (h : H.Object) : Slot Pre.Changed → Bool
+  | .step c => ExpandAbi.checkUpdate h c.init c.runtime
   | .unread _ => false
 
 /-- `prune_funcs` is accepted if no function it dropped has the name of one the object after it has
@@ -183,21 +172,17 @@ def checkPruneFuncs (h : H.Object) : Slot Prune.Dropped → Bool
   | .step d => Prune.checkUpdate h d
   | .unread _ => false
 
-/-- `evm_legalize` is accepted if it changed no function and no declarations, and (what a changed table
-    needs) the globals encode as before.  The checker to come: `EvmLeg.secCheck` of the section before and the
-    section after, for the unchanged table `EvmLeg.checkUpdate`. -/
+/-- `evm_legalize` is accepted if the object after the pass is the legalization of the object before it
+    (`EvmLeg.check` of `c.before h` and `h`, for an unchanged and for a widened struct table), and (what a
+    changed table needs) the globals encode as before. -/
 def checkEvmLegalize (h : H.Object) : Slot DChanged → Bool
-  | .step c => c.isEmpty && c.globalsOk h
+  | .step c => EvmLeg.check (c.before h) h && c.globalsOk h
   | .unread _ => false
 
 theorem checkExpandAbi_sound {h : H.Object} {c : Slot Pre.Changed} (hc : checkExpandAbi h c = true) :
     ObjRefines (c.apply Pre.Changed.before h) h := by
   cases c with
-  | step c =>
-    simp only [checkExpandAbi] at hc
-    simp only [Slot.apply]
-    rw [Pre.Changed.before_of_isEmpty hc]
-    exact ObjRefines.refl h
+  | step c => exact ExpandAbi.checkUpdate_sound hc
   | unread _ => simp [checkExpandAbi] at hc
 
 theorem checkPruneFuncs_sound {h : H.Object} {c : Slot Prune.Dropped} (hc : checkPruneFuncs h c = true) :
@@ -211,9 +196,7 @@ theorem checkEvmLegalize_sound {h : H.Object} {c : Slot DChanged} (hc : checkEvm
   cases c with
   | step c =>
     simp only [checkEvmLegalize, Bool.and_eq_true] at hc
-    simp only [Slot.apply]
-    rw [DChanged.before_of_isEmpty hc.1]
-    exact ObjRefines.refl h
+    exact EvmLeg.check_sound hc.1
   | unread _ => simp [checkEvmLegalize] at hc
 
 /-- The globals the code reads, read through a step (`GlobalsRead` of both sections of `h`). -/
@@ -223,7 +206,9 @@ def GlobalsReadBoth (h : H.Object) (rc ic : ByteArray) : Prop :=
 theorem checkExpandAbi_globalsRead {h : H.Object} {c : Slot Pre.Changed} {rc ic : ByteArray}
     (_hc : checkExpandAbi h c = true) (hr : GlobalsReadBoth h rc ic) :
     GlobalsReadBoth (c.apply Pre.Changed.before h) rc ic := by
-  cases c <;> exact hr
+  cases c with
+  | step c => exact ExpandAbi.checkUpdate_globalsRead hr
+  | unread _ => exact hr
 
 theorem checkPruneFuncs_globalsRead {h : H.Object} {c : Slot Prune.Dropped} {rc ic : ByteArray}
     (_hc : checkPruneFuncs h c = true) (hr : GlobalsReadBoth h rc ic) :
@@ -285,14 +270,12 @@ theorem globalsRead_before {d : Rec} {h : H.Object} {rc ic : ByteArray} (hc : ch
 
 /-! ## Why a record is refused (a diagnostic) -/
 
-/-- Why a step's functions are refused when it must be empty: the section and the first function it lists. -/
-def whyNotEmpty (pass : String) (c : Pre.Changed) : Option (String × String × String) :=
-  (c.init.head?.map fun f => (pass, "init", s!"{f.name}: a function the pass changed (the step is accepted only if empty)")) <|>
-    (c.runtime.head?.map fun f => (pass, "runtime", s!"{f.name}: a function the pass changed (the step is accepted only if empty)"))
-
-/-- Why `checkExpandAbi h c` fails: the pass, the section and the reason. -/
-def whyExpandAbi (_h : H.Object) : Slot Pre.Changed → Option (String × String × String)
-  | .step c => whyNotEmpty "expand_abi" c
+/-- Why `checkExpandAbi h c` fails: the pass, the section and the reason (`ExpandAbi.whySec`: the first function
+    refused and why). -/
+def whyExpandAbi (h : H.Object) : Slot Pre.Changed → Option (String × String × String)
+  | .step c =>
+    ((ExpandAbi.whySec (h.init.update c.init) h.init).map fun r => ("expand_abi", "init", r)) <|>
+      ((ExpandAbi.whySec (h.runtime.update c.runtime) h.runtime).map fun r => ("expand_abi", "runtime", r))
   | .unread r => some ("expand_abi", "", r)
 
 /-- Why `checkPruneFuncs h c` fails. -/
@@ -300,15 +283,12 @@ def whyPruneFuncs (h : H.Object) : Slot Prune.Dropped → Option (String × Stri
   | .step d => (Prune.whyUpdate h d).map fun (sec, r) => ("prune_funcs", sec, r)
   | .unread r => some ("prune_funcs", "", r)
 
-/-- Why `checkEvmLegalize h c` fails: a pass that lists a function or changes a section's declarations, or whose
-    declarations before do not agree on the globals. -/
+/-- Why `checkEvmLegalize h c` fails: the pass, the section and the reason (`EvmLeg.secWhy`: the function refused,
+    or `section`, and why), or the declarations before the pass disagree with the section's on the globals. -/
 def whyEvmLegalize (h : H.Object) : Slot DChanged → Option (String × String × String)
   | .step c =>
-    whyNotEmpty "evm_legalize" c.changed <|>
-      (if c.declsInit.isSome then some ("evm_legalize", "init", "the pass changed the declarations (the step is accepted only if empty)")
-       else none) <|>
-      (if c.declsRuntime.isSome then some ("evm_legalize", "runtime", "the pass changed the declarations (the step is accepted only if empty)")
-       else none) <|>
+    ((EvmLeg.secWhy (c.before h).init h.init).map fun (f, r) => ("evm_legalize", "init", s!"{f}: {r}")) <|>
+      ((EvmLeg.secWhy (c.before h).runtime h.runtime).map fun (f, r) => ("evm_legalize", "runtime", s!"{f}: {r}")) <|>
       (if globalsAgree h.init c.declsInit then none
        else some ("evm_legalize", "init", "a global does not encode as before under the declarations before the pass")) <|>
       (if globalsAgree h.runtime c.declsRuntime then none

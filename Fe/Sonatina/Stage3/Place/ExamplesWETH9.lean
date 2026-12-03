@@ -43,7 +43,7 @@ theorem WETH9.validate_init : Steps.validate (WETH9.s.symbolsOf "init")
 theorem WETH9.validate : WETH9.s.validate = true := by
   rw [Sidecar.validate, WETH9.validate_runtime, WETH9.validate_init, Bool.and_self]
 
-theorem WETH9.check : Check.check WETH9.s = true := by decide +kernel
+theorem WETH9.check : Check.checkSpills WETH9.s = true := by decide +kernel
 
 theorem WETH9.place_runtime :
     placeSec WETH9.s.asLowered WETH9.h.runtime "runtime" WETH9.rr = true := by
@@ -54,7 +54,7 @@ theorem WETH9.place_init :
   decide +kernel
 
 theorem WETH9.placeCheck : WETH9.s.placeCheck WETH9.h WETH9.rr WETH9.ri = true := by
-  rw [Sidecar.placeCheck, WETH9.place_runtime, WETH9.place_init, Bool.and_self]
+  exact Sidecar.placeCheck_intro WETH9.place_runtime WETH9.place_init (by decide +kernel) (by decide +kernel)
 
 /-- WETH9's bytes refine its handover object on every call and deployment. -/
 theorem WETH9.refines : RefinesOnH .P1 (WETH9.s.code "runtime") WETH9.h CalldataFits ∧

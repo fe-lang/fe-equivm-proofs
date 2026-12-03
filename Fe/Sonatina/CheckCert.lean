@@ -484,7 +484,7 @@ theorem section_sound_machine {s : Sidecar} (h : checkWith (fun _ => []) s = tru
     whose calldata fits and the constructor on every deployment, at profile `P1`. -/
 theorem checkSpills_sound {s : Sidecar} (h : checkSpills s = true) (hf : FrameSafe s) :
     Sound s := by
-  replace h := ((Bool.and_eq_true _ _).mp h).1
+  replace h := Check.checkSpills_checkWith h
   obtain ⟨-, hinit, hrt⟩ := checkWith_ok h
   refine ⟨fun σ σ₀ g A I tail hI _ hown hcf => ?_, fun σ σ₀ g A I args _ hI hown hperm => ?_⟩
   · rcases (section_sound h hrt hI (FrameSafe.runtime_noPanic hf hown hcf)).1 with hx | ⟨feed, hx⟩
@@ -540,7 +540,7 @@ theorem checkSpills_sound_at {s : Sidecar} (h : checkSpills s = true) {σ σ₀ 
     (hI : I.code = s.code "runtime" ++ tail)
     (hf : ∀ feed, RealFeed σ σ₀ g A I feed → FrameSafeAt s I σ A feed) :
     RefinesForFut .P1 (s.model .machine) σ σ₀ g A I := by
-  replace h := ((Bool.and_eq_true _ _).mp h).1
+  replace h := Check.checkSpills_checkWith h
   obtain ⟨-, -, hrt⟩ := checkWith_ok h
   rcases (section_sound_fut h hrt hI fun feed hr => FrameSafeAt.noPanic (hf feed hr)).1 with
     hx | ⟨feed, hr, hx⟩
@@ -554,7 +554,7 @@ theorem checkSpills_deploy_at {s : Sidecar} (h : checkSpills s = true) {σ σ₀
     (hI : I.code = s.code "init" ++ args)
     (hf : ∀ feed, RealFeed σ σ₀ g A I feed → FrameSafeDeployAt s args I σ A feed) :
     RefinesDeployForFut .P1 .empty (s.model .machine) args σ σ₀ g A I := by
-  replace h := ((Bool.and_eq_true _ _).mp h).1
+  replace h := Check.checkSpills_checkWith h
   obtain ⟨-, hinit, -⟩ := checkWith_ok h
   rcases (section_sound_fut h hinit hI fun feed hr => FrameSafeDeployAt.noPanic (hf feed hr)).1 with
     hx | ⟨feed, hr, hx⟩
@@ -601,7 +601,7 @@ theorem checkSpills_xiOk {s : Sidecar} (h : checkSpills s = true) (hf : FrameSaf
       OwnerExists σ I → CalldataFits I → Invariant.XiOk Q σ σ₀ g A I) ∧
     ∀ Q σ σ₀ g A (I : ExecutionEnv) args, I.code = s.code "init" ++ args → OwnerExists σ I →
       I.perm = true → Invariant.XiOk Q σ σ₀ g A I := by
-  replace h := ((Bool.and_eq_true _ _).mp h).1
+  replace h := Check.checkSpills_checkWith h
   obtain ⟨-, hinit, hrt⟩ := checkWith_ok h
   exact ⟨fun Q _ _ _ _ _ _ hI hown hcf =>
       (section_sound h hrt hI (FrameSafe.runtime_noPanic hf hown hcf)).2.1 hrc Q,
@@ -657,7 +657,7 @@ theorem checkSpills_xiOk_callsAt {s : Sidecar} (h : checkSpills s = true) (hf : 
       (∀ feed out w, Succeeds (((s.model .machine).init args).exec I (World.init σ A feed)) out w →
         ∀ c ∈ w.calls, c.Ok Q) → (∃ r o, Ξ σ σ₀ g A I = .ok (.success r o)) →
       Invariant.XiOk Q σ σ₀ g A I := by
-  replace h := ((Bool.and_eq_true _ _).mp h).1
+  replace h := Check.checkSpills_checkWith h
   obtain ⟨-, hinit, hrt⟩ := checkWith_ok h
   refine ⟨fun Q σ σ₀ g A I tail hI hown hcf hc hx =>
       (section_sound h hrt hI (FrameSafe.runtime_noPanic hf hown hcf)).2.2 Q (fun feed out w hs => ?_) hx,

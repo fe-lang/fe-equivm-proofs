@@ -43,15 +43,16 @@ theorem deadHD_run {c : H.Ctx} {I : ExecutionEnv} {s : H.HStmt} {e : H.HEnv} {st
       ∃ x, HStep c I e st s (.halt x) ∧ (x = .ub ∨ x = .exhausted) := by
   obtain ⟨a, n, d, hi, hv, hds⟩ := hd
   obtain ⟨x, hx, hsc⟩ := hx a (by simp [hi, H.HInst.args, H.HInst.skel, Inst.args])
+  by_cases hpn : x.isPtr = true ∧ n < 256
+  · refine .inr ⟨.ub, .ub ?_, .inl rfl⟩
+    rw [hi, H.stepInst_truncNuw hx hsc hv, if_pos hpn]
   by_cases hlt : st.word x < 2 ^ n
   · refine .inl ⟨[.int n (st.word x)], e.insert d (.int n (st.word x)), .ok ?_, ?_⟩
-    · rw [hi]
-      simp [H.stepInst, hx, hsc, hv, hlt, Ty.bits]
+    · rw [hi, H.stepInst_truncNuw hx hsc hv, if_neg hpn, if_pos hlt]
     · rw [hds]
       simp [H.bindVals, H.Val.fitsIn, hlt]
   · refine .inr ⟨.ub, .ub ?_, .inl rfl⟩
-    rw [hi]
-    simp [H.stepInst, hx, hsc, hv, hlt, Ty.bits]
+    rw [hi, H.stepInst_truncNuw hx hsc hv, if_neg hpn, if_neg hlt]
 
 /-- A block's statements with one removed, from related environments and states: the input's run
     relates or excuses.  As `rm_body`, with the input's operand bound by the invariant at the

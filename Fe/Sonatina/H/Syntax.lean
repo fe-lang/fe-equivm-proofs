@@ -102,7 +102,10 @@ inductive HInst where
   /-- `obj.store p v` with `p : objref<ty>`. -/
   | objStore (ty : Ty) (obj val : Operand)
   /-- `obj.materialize.stack p` with `p : objref<ty>`: the raw pointer `*ty` to the object's
-      storage, the pointer itself (`ObjectLowerToMemory` aliases the result to `p`). -/
+      storage, the pointer itself (`ObjectLowerToMemory` aliases the result to `p`).  A reference
+      that is a word with no origin (an `obj.index` out of bounds, which H forms without a fault
+      because a pass may hoist it) has no storage: `ub`.  Sonatina gives the instruction a write
+      effect, so no pass hoists or speculates it above the bounds check that guards the index. -/
   | objMaterializeStack (ty : Ty) (obj : Operand)
   deriving Repr, BEq, Inhabited
 

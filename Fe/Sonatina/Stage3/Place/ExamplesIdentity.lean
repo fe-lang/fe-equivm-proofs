@@ -40,7 +40,7 @@ theorem Identity.validate_init : Steps.validate (Identity.s.symbolsOf "init")
 theorem Identity.validate : Identity.s.validate = true := by
   rw [Sidecar.validate, Identity.validate_runtime, Identity.validate_init, Bool.and_self]
 
-theorem Identity.check : Check.check Identity.s = true := by decide +kernel
+theorem Identity.check : Check.checkSpills Identity.s = true := by decide +kernel
 
 theorem Identity.place_runtime :
     placeSec Identity.s.asLowered Identity.h.runtime "runtime" Identity.rr = true := by
@@ -51,7 +51,8 @@ theorem Identity.place_init :
   decide +kernel
 
 theorem Identity.placeCheck : Identity.s.placeCheck Identity.h Identity.rr Identity.ri = true := by
-  rw [Sidecar.placeCheck, Identity.place_runtime, Identity.place_init, Bool.and_self]
+  exact Sidecar.placeCheck_intro Identity.place_runtime Identity.place_init (by decide +kernel)
+    (by decide +kernel)
 
 /-- Identity's bytes refine its handover object on every call and deployment. -/
 theorem Identity.refines : RefinesOnH .P1 (Identity.s.code "runtime") Identity.h CalldataFits ∧

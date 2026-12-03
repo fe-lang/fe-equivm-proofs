@@ -500,6 +500,27 @@ structure GhostLe (fp : List Range) (g g' : Ghost) (hst hst' : H.State) : Prop w
   heap : ∀ b, g.heap b → g'.heap b
   live : ∀ b, g.live b → (∀ r ∈ fp, Disj r (g.rg hst b)) → g'.live b
 
+/-- The blocks a step of the running function makes live lie in a range of its frame: heap blocks,
+    or blocks within the range of one of its sites (an `alloca`'s own, the heap region). -/
+def NewLive (F : Frame) (g g' : Ghost) (hst' : H.State) : Prop :=
+  ∀ b, g'.live b → ¬ g.live b → g'.heap b ∨ ∃ s rr, F.R.find? s = some rr ∧ Within (g'.rg hst' b) rr
+
+theorem NewLive.refl (F : Frame) (g : Ghost) (hst' : H.State) : NewLive F g g hst' :=
+  fun _ h hn => absurd h hn
+
+/-- The block an allocation adds is the one new live block, if it is a heap block or within the
+    range of a site. -/
+theorem NewLive.add {F : Frame} {g : Ghost} {hst' : H.State} {k A : Nat} {keep : Nat → Prop}
+    {isHeap : Prop} (hk : ∀ b, keep b → g.live b)
+    (h : isHeap ∨ ∃ s rr, F.R.find? s = some rr ∧ Within ((g.add k A keep isHeap).rg hst' k) rr) :
+    NewLive F g (g.add k A keep isHeap) hst' := by
+  intro b hb hn
+  rcases hb with rfl | ⟨-, hk'⟩
+  · rcases h with h | h
+    · exact Or.inl (Or.inl ⟨rfl, h⟩)
+    · exact Or.inr h
+  · exact absurd (hk b hk') hn
+
 theorem GhostLe.refl (fp : List Range) (g : Ghost) (hst : H.State) : GhostLe fp g g hst hst :=
   ⟨le_refl _, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ h => h, fun _ h _ => h⟩
 
@@ -518,22 +539,27 @@ theorem GhostLe.trans {fp : List Range} {g g' g'' : Ghost} {hst hst' hst'' : H.S
   heap b hb := h₂.heap b (h₁.heap b hb)
   live b hb hd := h₂.live b (h₁.live b hb hd) (by rw [h₁.rg (hlt b hb)]; exact hd)
 
-/-- What H does at statement `s`, against the machine's result `r` of its template: it halts in
-    an outcome that excuses `r`, or the machine goes on and H steps to a state related to the
-    machine's at the point after `s`, whose live values are `L'`. -/
+/-- What H does at statement `s`, against the machine's result `r` of its template run from world
+    `w`: it halts in an outcome that excuses `r`, or the machine goes on and H steps to a state
+    related to the machine's at the point after `s`, whose live values are `L'`.  Unless `s` is a
+    call, the machine's step changes no byte outside the covered ones (`WriteLocal`): a write
+    elsewhere is one H does not resolve, so H halts in `ub`, which excuses it. -/
 def StepOk (P : HSection) (I : Fe.EVM.Env) (S : SecFacts) (F : Frame) (g : Ghost) (hst : H.State)
-    (envH : HEnv) (s : HStmt) (L' : List Nat) (r : Except (Exit World) (Env × World)) : Prop :=
+    (w : World) (envH : HEnv) (s : HStmt) (L' : List Nat)
+    (r : Except (Exit World) (Env × World)) : Prop :=
   (∃ o, (∀ rest, ExecBody P I envH (s :: rest) hst (.halt o)) ∧ Excuses o r) ∨
   ∃ envM' w', r = .ok (envM', w') ∧ ∃ envH' hst' g', Inv S hst' w' g' ∧
     EnvRel S.z F g' hst' envH' envM' L' ∧ GhostLe F.fpf g g' hst hst' ∧
-    ∀ rest o, ExecBody P I envH' rest hst' o → ExecBody P I envH (s :: rest) hst o
+    (∀ rest o, ExecBody P I envH' rest hst' o → ExecBody P I envH (s :: rest) hst o) ∧
+    ((∀ callee args, s.inst ≠ .base (.call callee args)) →
+      WriteLocal g hst w w' ∧ NewLive F g g' hst')
 
 /-- The machine statements `pre` of `s`'s template, run from `envM` and `w` with calls by any
     oracle, end in a result H's step at `s` matches. -/
 def TemplOk (P : HSection) (I : Fe.EVM.Env) (cM : Ctx) (S : SecFacts) (F : Frame) (g : Ghost)
     (hst : H.State) (w : World) (envH : HEnv) (envM : Env) (s : HStmt) (L' : List Nat)
     (pre : List Stmt) : Prop :=
-  ∀ (O : Oracle) r, (runBodyO O cM envM pre).exec I w = some r → StepOk P I S F g hst envH s L' r
+  ∀ (O : Oracle) r, (runBodyO O cM envM pre).exec I w = some r → StepOk P I S F g hst w envH s L' r
 
 /-- The facts the simulation has at source statement `s` of a function walked under `c`: the
     values live before it (`L`) and after it (`L'`), the machine values its template defines
@@ -588,12 +614,13 @@ theorem stepOk_pure1 {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} 
     (hkeep : ∀ r, r ∉ ds → envM'[r]? = envM[r]?) {m : Nat}
     (hm : (F.vm.find? x).bind (mval envM') = some m) (hv : VRel g S.z (F.D x) v m)
     (hok : ValOk hst v) (horig : OrigOk g hst F.R F.fpf (origOf F.O (.var x)) v) :
-    StepOk P I S F g hst envH s L' (.ok (envM', w)) := by
+    StepOk P I S F g hst w envH s L' (.ok (envM', w)) := by
   have hb : bindVals P.module.structs envH s.dsts [v] = some (envH.insert x v) := by
     simp [bindVals, hd, H.Val.fitsIn_of_fits hfit]
   have hdefs : s.defs = [x] := by simp [HStmt.defs, hd]
   refine Or.inr ⟨envM', w, rfl, envH.insert x v, hst, g, hI, ?_, GhostLe.refl _ _ _,
-    fun rest o hr => ExecBody.step hstep hb hr⟩
+    fun rest o hr => ExecBody.step hstep hb hr,
+    fun _ => ⟨WriteLocal.refl _ _ _, NewLive.refl _ _ _⟩⟩
   refine envRel_step hE (fun y hy hn => hA.keep y hy (by rw [hdefs]; rwa [hd] at hn)) hb hkeep
     (fun y hy hn => hA.clob y (Or.inr hy) (by rw [hdefs]; rwa [hd] at hn)) (fun _ h => h) (fun _ _ h => h) ?_
   have hdt : F.decls.find? x = some tx := hA.dsts (x, tx) (by simp [hd])

@@ -43,8 +43,8 @@ theorem FnUnp.pureTempl (U : FnUnp src low r fn fr fl e me be rs) {cM : Ctx}
   next a x tx hi hd => exact inst_isZero hI hE hA hi hd hst
   next a x tx hi hd => exact inst_unary (Or.inl rfl) hI hE hA hi hd hst
   next a x tx hi hd => exact inst_unary (Or.inr (Or.inl rfl)) hI hE hA hi hd hst
-  next a x tx hi hd => exact inst_unary (Or.inr (Or.inr (Or.inl rfl))) hI hE hA hi hd hst
-  next a x tx hi hd => exact inst_unary (Or.inr (Or.inr (Or.inr rfl))) hI hE hA hi hd hst
+  next a x tx hi hd => exact inst_unary (Or.inr (Or.inr rfl)) hI hE hA hi hd hst
+  next => simp at h0
   next op a b' x tx y ty hi hd => exact inst_ovf hI hE hA hnd hi hd hst
   next op a b' t x tx hi hd => exact inst_sat hI hE hA hi hd hst
   next op a t x tx hi hd => exact inst_cast hI hE hA hi hd hst
@@ -87,7 +87,7 @@ theorem FnUnp.sfxPureStep {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
   obtain ⟨pre, h1, h2, hT⟩ := U.pureTempl (I := I) hcM hb hp hstm hpure hI hE hA
   refine ⟨pre, h1, h2, fun res hres => ?_⟩
   have hw : (vSt hst w kt n base).word = hst.word := vSt_word
-  rcases hT O res hres with ⟨o, hall, hx⟩ | ⟨envM', w', rfl, envH', hst', g', hI', hE', hgl, hc⟩
+  rcases hT O res hres with ⟨o, hall, hx⟩ | ⟨envM', w', rfl, envH', hst', g', hI', hE', hgl, hc, -⟩
   · refine Or.inl ⟨o, fun rest => ?_, hx⟩
     rcases execBody_halt_one (hall []) with ⟨ee, he, rfl⟩ | ⟨he, rfl⟩ | ⟨a, ha⟩ | ⟨gn, args, ha⟩
     · have := step_congr (c := src.ctx) (I := I) (env := envH) (st' := hst) hpure hw

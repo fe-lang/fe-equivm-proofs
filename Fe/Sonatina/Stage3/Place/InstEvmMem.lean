@@ -78,17 +78,21 @@ theorem inv_write_at {S : SecFacts} {st : H.State} {w : World} {g : Ghost} (hI :
     (hm : ∀ i, mem m' i = if ma ≤ i ∧ i < ma + len then
         ((cs[i - ma]?).getD (.byte 0)).val st.addrOf else mem w.memory i)
     (hfr : ∀ c ∈ cs, ∀ b' o' k, c = .frag b' o' k → g.heap b' ∧ o' < W ∧ S.z = false) :
-    Inv S (st.write r cs) { w with memory := m' } g := by
+    Inv S (st.write r cs) { w with memory := m' } g ∧ WriteLocal g st w { w with memory := m' } := by
   rcases h with ⟨rfl, rfl⟩ | ⟨b, o, rfl, hb, ho, rfl⟩
-  · exact hI.mem_congr fun i => by rw [hm, if_neg (by omega)]
-  · exact inv_write hI hb (by omega) (by rw [hcs]; exact hm) hfr
+  · have hm' : ∀ i, mem m' i = mem w.memory i := fun i => by rw [hm, if_neg (by omega)]
+    exact ⟨hI.mem_congr hm', WriteLocal.of_mem hm'⟩
+  · exact ⟨inv_write hI hb (by omega) (by rw [hcs]; exact hm) hfr,
+      WriteLocal.window (lo := g.j b + o) (n := len) (Or.inl ⟨b, hb, by omega, by omega⟩)
+        (fun i hi => by rw [hm, if_neg hi])⟩
 
 /-- A write of plain bytes at a range H resolves keeps the invariant. -/
 theorem inv_writeBytes_at {S : SecFacts} {st : H.State} {w : World} {g : Ghost} (hI : Inv S st w g)
     {r : H.Range} {ma len : Nat} (h : RangeAt g st r ma len) {bs : ByteArray}
     (hbs : bs.size = len) {m' : ByteArray}
     (hm : ∀ i, mem m' i = if ma ≤ i ∧ i < ma + len then bs.data.getD (i - ma) 0 else mem w.memory i) :
-    Inv S (st.writeBytes r bs) { w with memory := m' } g := by
+    Inv S (st.writeBytes r bs) { w with memory := m' } g ∧
+      WriteLocal g st w { w with memory := m' } := by
   refine inv_write_at hI h (by rw [List.length_map, toList_length, hbs]) (fun i => ?_) ?_
   · rw [hm]
     split
@@ -117,16 +121,17 @@ theorem mem_copy (src : ByteArray) (sa : Nat) (m : ByteArray) (da len i : Nat) :
 
 /-- H exits as the machine does. -/
 theorem stepOk_exit {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} {g : Ghost}
-    {hst : H.State} {envH : HEnv} {s : HStmt} {L' : List Nat} {e : Exit World}
+    {hst : H.State} {w : World} {envH : HEnv} {s : HStmt} {L' : List Nat} {e : Exit World}
     (hstep : stepInst P.ctx I envH hst s.inst = .exit e) :
-    StepOk P I S F g hst envH s L' (.error e) :=
+    StepOk P I S F g hst w envH s L' (.error e) :=
   Or.inl ⟨_, fun _ => ExecBody.exit hstep, Or.inr (Or.inr ⟨e, rfl, Or.inr (Or.inr
     ⟨.error e, rfl, EndsAs.exit e⟩)⟩)⟩
 
 /-- H is undefined, whatever the machine does. -/
 theorem stepOk_ub {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} {g : Ghost}
-    {hst : H.State} {envH : HEnv} {s : HStmt} {L' : List Nat} {r : Except (Exit World) (Env × World)}
-    (hstep : stepInst P.ctx I envH hst s.inst = .ub) : StepOk P I S F g hst envH s L' r :=
+    {hst : H.State} {w : World} {envH : HEnv} {s : HStmt} {L' : List Nat}
+    {r : Except (Exit World) (Env × World)}
+    (hstep : stepInst P.ctx I envH hst s.inst = .ub) : StepOk P I S F g hst w envH s L' r :=
   Or.inl ⟨.ub, fun _ => ExecBody.ub hstep, Or.inl rfl⟩
 
 /-- `stepOk_st1` for a change of H's state that keeps the blocks' number, sizes and address
@@ -137,20 +142,20 @@ theorem stepOk_st1' {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} {
     (hI : Inv S hst w g) (hE : EnvRel S.z F g hst envH envM L)
     (hA : At S F c Dr k s callee? L L' ds) {x : Nat} {tx : Ty} (hd : s.dsts = [(x, tx)])
     {v : H.Val} (hstep : stepInst P.ctx I envH hst s.inst = .ok [v] hst')
-    (hI' : Inv S hst' w' g) (hsz : hst'.blocks.size = hst.blocks.size)
+    (hI' : Inv S hst' w' g) (hloc : WriteLocal g hst w w') (hsz : hst'.blocks.size = hst.blocks.size)
     (hbs : ∀ b, hst'.bsize b = hst.bsize b) (had : ∀ b, hst'.addrOf b = hst.addrOf b)
     (hfit : v.fits tx = true)
     (hkeep : ∀ r, r ∉ ds → envM'[r]? = envM[r]?) {m : Nat}
     (hm : (F.vm.find? x).bind (mval envM') = some m) (hv : VRel g S.z (F.D x) v m)
     (hok : ValOk hst' v) (horig : OrigOk g hst' F.R F.fpf (origOf F.O (.var x)) v) :
-    StepOk P I S F g hst envH s L' (.ok (envM', w')) := by
+    StepOk P I S F g hst w envH s L' (.ok (envM', w')) := by
   have hb : bindVals P.module.structs envH s.dsts [v] = some (envH.insert x v) := by
     simp [bindVals, hd, H.Val.fitsIn_of_fits hfit]
   have hdefs : s.defs = [x] := by simp [HStmt.defs, hd]
   have hdt : F.decls.find? x = some tx := hA.dsts (x, tx) (by simp [hd])
   refine Or.inr ⟨envM', w', rfl, envH.insert x v, hst', g, hI', ?_,
     ⟨le_of_eq hsz.symm, fun _ _ => rfl, fun b _ => hbs b, fun b _ => had b, fun _ h => h,
-      fun _ h _ => h⟩, fun rest o hr => ExecBody.step hstep hb hr⟩
+      fun _ h _ => h⟩, fun rest o hr => ExecBody.step hstep hb hr, fun _ => ⟨hloc, NewLive.refl _ _ _⟩⟩
   refine envRel_step hE (fun y hy hn => hA.keep y hy (by rw [hdefs]; rwa [hd] at hn)) hb hkeep
     (fun y hy hn => hA.clob y (Or.inr hy) (by rw [hdefs]; rwa [hd] at hn))
     (fun v h => h.state (le_of_eq hsz.symm)) (fun _ _ h => h.state hI.live_lt fun b _ => hbs b) ?_
@@ -183,14 +188,15 @@ theorem stepOk_lift0 {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} 
     (hA : At S F c Dr k s callee? L L' []) (hd : s.dsts = []) {α : Type} {x : FeM α}
     (hx : IgnoresMemory x) (hstep : stepInst P.ctx I envH hst s.inst = liftFe I hst x fun _ st => .ok [] st)
     {res : Except (Exit World) (Env × World)} (hres : (x >>= fun _ => pure envM).exec I w = some res) :
-    StepOk P I S F g hst envH s L' res := by
+    StepOk P I S F g hst w envH s L' res := by
   have hon := IgnoresMemory.onH hx hI I
   rcases exec_bind_some hres with ⟨e, h1, rfl⟩ | ⟨a, w', h1, h2⟩
   · exact stepOk_exit (by rw [hstep]; simp [liftFe, hon, h1])
   · simp only [Fe.M.exec_pure, Option.some.injEq] at h2
     subst h2
     have hI' := inv_world hI (IgnoresMemory.keeps hx h1)
-    exact stepOk_st0 hI hE hA hd (by rw [hstep]; simp [liftFe, hon, h1]) hI' rfl (fun _ _ => rfl)
+    exact stepOk_st0 hI hE hA hd (by rw [hstep]; simp [liftFe, hon, h1]) hI'
+      (WriteLocal.of_mem fun i => by rw [IgnoresMemory.keeps hx h1]) rfl (fun _ _ => rfl)
       (fun _ _ => rfl) (fun _ _ => rfl)
 
 /-- An operation with one word result whose world part `x` ignores memory. -/
@@ -204,7 +210,7 @@ theorem stepOk_lift1 {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} 
     (hstep : stepInst P.ctx I envH hst s.inst = liftFe I hst m fun a st => .ok [.int 256 a.toNat] st)
     {res : Except (Exit World) (Env × World)}
     (hres : (m >>= fun u => pure (envM.insert r (.int 256 u.toNat))).exec I w = some res) :
-    StepOk P I S F g hst envH s L' res := by
+    StepOk P I S F g hst w envH s L' res := by
   have hon := IgnoresMemory.onH hx hI I
   rcases exec_bind_some hres with ⟨e, h1, rfl⟩ | ⟨u, w', h1, h2⟩
   · exact stepOk_exit (by rw [hstep]; simp [liftFe, hon, h1])
@@ -212,7 +218,8 @@ theorem stepOk_lift1 {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} 
     subst h2
     have hI' := inv_world hI (IgnoresMemory.keeps hx h1)
     have hu : u.toNat < W := toNat_lt' u
-    exact stepOk_st1' hI hE hA hd (by rw [hstep]; simp [liftFe, hon, h1]) hI' rfl (fun _ => rfl)
+    exact stepOk_st1' hI hE hA hd (by rw [hstep]; simp [liftFe, hon, h1]) hI'
+      (WriteLocal.of_mem fun i => by rw [IgnoresMemory.keeps hx h1]) rfl (fun _ => rfl)
       (fun _ => rfl) (fits_word hwx hu) insert_keep (mval_one hvx) rfl trivial trivial
 
 /-- The bytes of the return data a call writes: as many as `retCount` says, of the data. -/
@@ -255,7 +262,7 @@ theorem stepOk_call {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} {
     (hres : (fe (w.memory.readWithPadding mia mil) >>= fun p =>
       modify (fun w : World => { w with memory := p.2.write 0 w.memory mra (retCount rl p.2) }) >>=
         fun _ => pure (envM.insert r (.int 256 p.1.toNat))).exec I w = some res) :
-    StepOk P I S F g hst envH s L' res := by
+    StepOk P I S F g hst w envH s L' res := by
   rw [har.bytes hI] at hres
   have hon := IgnoresMemory.onH (hfe (hst.bytes ar mil)) hI I
   rcases exec_bind_some hres with ⟨e, h1, rfl⟩ | ⟨⟨z, o⟩, w', h1, h2⟩
@@ -279,7 +286,8 @@ theorem stepOk_call {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} {
     have had : ∀ b, ({ hst with world := { w' with memory := hst.world.memory } }.writeBytes rr
         (o.extract 0 (retCount rl o))).addrOf b = hst.addrOf b := fun b => by
       simp only [State.writeBytes]; rw [addrOf_write]; rfl
-    exact stepOk_st1' hI hE hA hd (by rw [hstep]; simp [callH, liftFe, hon, h1]) hI2
+    exact stepOk_st1' hI hE hA hd (by rw [hstep]; simp [callH, liftFe, hon, h1]) hI2.1
+      (WriteLocal.trans (WriteLocal.of_mem fun i => by rw [hkm]) (WriteLocal.state (fun _ => rfl) hI2.2))
       (by simp only [State.writeBytes]; rw [write_size]) hbs had (fits_word hwx hu) insert_keep
       (mval_one hvx) rfl trivial trivial
 

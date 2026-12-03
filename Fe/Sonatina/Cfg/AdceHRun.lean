@@ -101,10 +101,10 @@ theorem aggArgs_eval {c : H.Ctx} {f : HFunc} {env : HEnv} :
         | imm b n => exact ⟨.int b n, rfl, hall.1⟩
       | zero z =>
         simp only [argOk, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at hall
-        obtain ⟨⟨⟨hzt, hzv⟩, hsome⟩, -⟩ := hall
+        obtain ⟨⟨⟨⟨hzt, hzv⟩, hzo⟩, hsome⟩, -⟩ := hall
         subst hzt
         obtain ⟨zv, hzv'⟩ := Option.isSome_iff_exists.mp hsome
-        exact ⟨zv, by simp [evalAggArg, hzv, hzv'], Val.zeroOf_fitsIn _ _ _ _ hzv'⟩
+        exact ⟨zv, evalAggArg_zero_of hzv hzo hzv', Val.zeroOf_fitsIn _ _ _ _ hzv'⟩
     refine ⟨v :: vals, ?_, ?_⟩
     · rw [List.mapM_cons, hva, hv]; rfl
     · simp [Val.fitsEach, hvf, hfit]
@@ -275,7 +275,6 @@ theorem rmInst_dead {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {s : HStmt}
   · next d τ a hd hinst => exact dead_isZero hd hinst h hx
   · next d τ a hd hinst => exact dead_not hd hinst h hx
   · next d τ a hd hinst => exact dead_neg hd hinst h hx
-  · next d τ a hd hinst => exact dead_ctz hd hinst h hx
   · next d τ cop a ty hd hinst => exact dead_cast hd hinst h hx
   · next d τ cnd a b hd hinst => exact dead_select hd hinst h hx
   · next d τ a hd hinst => exact dead_blackBox hd hinst h hx

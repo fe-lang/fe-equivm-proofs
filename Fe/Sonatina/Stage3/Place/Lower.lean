@@ -225,8 +225,7 @@ def stmt (c : FCtx) (chk : Bool) (vm : VM) (s : HStmt) (mb : Nat) (ms : List Stm
     one x tx (.neg (← mop vm a)) (isWord (← ty a) && isWord tx)
   | .base (.clz a), [(x, tx)] => do
     one x tx (.clz (← mop vm a)) (isWord (← ty a) && isWord tx)
-  | .base (.ctz a), [(x, tx)] => do
-    one x tx (.ctz (← mop vm a)) (isWord (← ty a) && isWord tx)
+  | .base (.ctz _), _ => none
   | .base (.ovf op a b), [(x, tx), (y, tyy)] => do
     unless isWord (← ty a) && isWord (← ty b) && isWord tx && tyy == .int 1 do none
     let (rs, ms) ← takeN (.ovf op (← mop vm a) (← mop vm b)) 2 ms

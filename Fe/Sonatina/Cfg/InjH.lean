@@ -275,6 +275,9 @@ theorem ValRel.bits_eq {v' v : H.Val} (h : ValRel ρ v' v) : v'.bits = v.bits :=
 theorem ValRel.isScalar_eq {v' v : H.Val} (h : ValRel ρ v' v) : v'.isScalar = v.isScalar := by
   cases h <;> rfl
 
+theorem ValRel.isPtr_eq {v' v : H.Val} (h : ValRel ρ v' v) : v'.isPtr = v.isPtr := by
+  cases h <;> rfl
+
 theorem ValRel.fits_eq {v' v : H.Val} (h : ValRel ρ v' v) (ty : Ty) : v'.fits ty = v.fits ty := by
   cases h with
   | int => rfl
@@ -502,6 +505,7 @@ def loadAux (f : Option (Nat × Nat)) (w : Nat) (ty : Ty) : Option H.Val :=
   match f, ty with
   | some (b', o'), .ptr _ | some (b', o'), .objRef _ | some (b', o'), .int 256 =>
     if o' < 2 ^ 256 then some (.ptr b' o') else none
+  | some _, .int _ => none
   | _, .int n => if w < 2 ^ n then some (.int n w) else none
   | _, _ => some (.int 256 w)
 
@@ -538,11 +542,8 @@ theorem loadAux_rel {f' f : Option (Nat × Nat)} (h : ORel (PtrRel ρ) f' f) (w 
           exact .some (.ptr hpm)
         · simp only [ho, ↓reduceIte]
           exact .none
-      · by_cases hlt : w < 2 ^ n
-        · simp [loadAux, hn, hlt]
-          exact .some .int
-        · simp [loadAux, hn, hlt]
-          exact .none
+      · simp [loadAux, hn]
+        exact .none
     | ptr _ | objRef _ =>
       simp only [loadAux]
       by_cases ho : o₁' < 2 ^ 256
@@ -1282,12 +1283,8 @@ theorem evalAggArg_rel (c : H.Ctx) {e' e : H.HEnv} (he : EnvRel ρ e' e) {a : H.
   cases a with
   | op o => exact evalOp_rel he h
   | zero ty =>
-    simp only [H.evalAggArg] at h ⊢
-    by_cases hv : H.Ty.value ty = true
-    · simp only [hv, ↓reduceIte] at h
-      cases h
-    · simp only [hv, ↓reduceIte] at h ⊢
-      exact ⟨v', h, zeroOf_rel c.structs _ _ h⟩
+    obtain ⟨hv, ho, hz⟩ := H.evalAggArg_zero_some h
+    exact ⟨v', H.evalAggArg_zero_of hv ho hz, zeroOf_rel c.structs _ _ hz⟩
 
 theorem mapM_evalAggArg_rel (c : H.Ctx) {e' e : H.HEnv} (he : EnvRel ρ e' e) :
     ∀ (as : List H.AggArg) {vs' : List H.Val}, as.mapM (H.evalAggArg c e') = some vs' →
@@ -1448,7 +1445,9 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
       simp only [H.stepInst]
       osplit hxr
       rw [hxr.bits_eq, hxr.word_eq hs]
-      exact IResRel.ok (.cons .int .nil) hs
+      split
+      · exact IResRel.ok (.cons .int .nil) hs
+      · rfl
     | ovf oop a b =>
       simp only [H.stepInst]
       osplit hxr
@@ -1666,12 +1665,16 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
       by_cases hv : (!(true && H.Ty.value (Ty.int n))) = true
       · rw [ite_eq_left hv, ite_eq_left hv]
         exact True.intro
-      · rw [ite_eq_right hv, ite_eq_right hv]
-        by_cases hlt : st.word x < 2 ^ (Ty.int n).bits
-        · rw [ite_eq_left hlt, ite_eq_left hlt]
-          exact IResRel.ok (.cons .int .nil) hs
-        · rw [ite_eq_right hlt, ite_eq_right hlt]
+      · rw [ite_eq_right hv, ite_eq_right hv, hxr.isPtr_eq]
+        by_cases hp : x.isPtr = true ∧ (Ty.int n).bits < 256
+        · rw [ite_eq_left hp, ite_eq_left hp]
           exact True.intro
+        · rw [ite_eq_right hp, ite_eq_right hp]
+          by_cases hlt : st.word x < 2 ^ (Ty.int n).bits
+          · rw [ite_eq_left hlt, ite_eq_left hlt]
+            exact IResRel.ok (.cons .int .nil) hs
+          · rw [ite_eq_right hlt, ite_eq_right hlt]
+            exact True.intro
     | _ => exact True.intro
   | aggMake ty args =>
     simp only [H.stepInst]
@@ -1802,9 +1805,15 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
       · exact True.intro
     · exact True.intro
   | objMaterializeStack ty obj =>
-    simp only [H.stepInst]
-    osplit hxr
-    exact IResRel.ok (.cons hxr .nil) hs
+    rcases hx : H.evalOp e' obj with _ | x'
+    · simp only [H.stepInst, hx]
+      exact True.intro
+    obtain ⟨x, hx2, hxr⟩ := evalOp_rel he hx
+    simp only [H.stepInst, hx, hx2]
+    cases hxr with
+    | int => exact True.intro
+    | ptr hm => exact IResRel.ok (.cons (.ptr hm) .nil) hs
+    | agg _ => exact True.intro
   | extractConst agg k =>
     simp only [H.stepInst]
     split

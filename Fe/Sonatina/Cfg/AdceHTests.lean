@@ -239,7 +239,7 @@ func private %f(v0.i256, v1.i256, v8.i8) -> i256 {
 #guard accepts [] (scalarPre "v2.i1 = is_zero v0;") scalarPost
 #guard accepts [] (scalarPre "v2.i256 = not v0;") scalarPost
 #guard accepts [] (scalarPre "v2.i256 = neg v0;") scalarPost
-#guard accepts [] (scalarPre "v2.i256 = ctz v0;") scalarPost
+#guard rejects "ctz exits" [] (scalarPre "v2.i256 = ctz v0;") scalarPost
 #guard accepts [] (scalarPre "v2.i256 = bitcast 0.i1 i256;") scalarPost
 #guard accepts [] (scalarPre "v2.i8 = trunc_nuw v0 i8;") scalarPost
 #guard accepts [] (scalarPre "v2.i256 = zext v8 i256;") scalarPost

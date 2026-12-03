@@ -26,7 +26,7 @@ def DiaOk (P : HSection) (I : Fe.EVM.Env) (cM : Ctx) (S : SecFacts) (F : Frame) 
       ∃ ab, c.mf.block? a = some ab ∧ ab.phis = [] ∧ ab.term = .jump mb') ∧
     ∀ O g hst w envH envM, Inv S hst w g → EnvRel S.z F g hst envH envM L →
       ∀ r, (diaRun cM O c.mf mb ms cv t₁ t₂ mb' jb pre₂ envM).exec I w = some r →
-        StepOk P I S F g hst envH s L' r
+        StepOk P I S F g hst w envH s L' r
 
 theorem DiaOk.diaK {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts}
     {CP : Oracle → Prop} {fn : Fn} {b : HBlock} {i : Nat} {s : HStmt} {mb : Nat}

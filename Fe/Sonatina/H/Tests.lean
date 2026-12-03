@@ -25,8 +25,8 @@ def same : Oracle := { addr := fun _ => 0x80, fresh := fun _ _ => 0 }
 
 /-- The outcome in a few words, of a run in a call that may change state (`perm`) or not: the
     return data's first byte, or the kind of halt. -/
-def outcomeOf (perm : Bool) (o : Oracle) (h : Object) : String :=
-  let I : ExecutionEnv := { (default : ExecutionEnv) with header.fork := .Osaka, perm }
+def outcomeIn (fork : Fork) (perm : Bool) (o : Oracle) (h : Object) : String :=
+  let I : ExecutionEnv := { (default : ExecutionEnv) with header.fork := fork, perm }
   match runRuntime 100000 o h I
       (World.init ((∅ : AccountMap).insert I.codeOwner default) default) with
   | .halt (.ends (.error (.stop d _))) _ => s!"return {d.toList}"
@@ -42,6 +42,12 @@ def outcomeOf (perm : Bool) (o : Oracle) (h : Object) : String :=
   | .fuel => "fuel"
   | .badOracle w => s!"badOracle {w}"
   | .ok _ => "returns"
+
+/-- The same, on the fork Osaka. -/
+def outcomeOf (perm : Bool) (o : Oracle) (h : Object) : String := outcomeIn .Osaka perm o h
+
+/-- The outcome of a program on a fork. -/
+def outcomeFork (fork : Fork) (o : Oracle) (text : String) : String := outcomeIn fork true o (obj text)
 
 def outcome (o : Oracle) (text : String) : String := outcomeOf true o (obj text)
 
@@ -95,6 +101,43 @@ def prog (body : String) : String := s!"func private %main() \{\n    block0:\n{b
 #guard outcome apart (prog ("        v2.i256 = evm_mload_bytes 0.i256 0.i256;\n" ++ ret1 "v2")) == "return [0]"
 #guard outcome apart (prog ("        v1.*i256 = alloca i256;\n        mstore v1 258.i256 i256;\n        v4.i256 = ptr_to_int v1 i256;\n        v5.i256 = add v4 30.i256;\n        v2.i256 = evm_mload_bytes v5 1.i256;\n" ++ ret1 "v2")) == "return [1]"
 
+-- A narrow typed load of the bytes of a pointer is `ub` (U2b): a pointer is no narrow integer, whatever
+-- address its block has (under `same` the word is `0x80`, which fits the width).
+#guard outcome same (prog "        v1.*i256 = alloca i256;\n        v2.**i256 = alloca *i256;\n        mstore v2 v1 *i256;\n        v3.i64 = mload v2 i64;\n        evm_stop;\n") == "ub"
+#guard outcome apart (prog "        v1.*i256 = alloca i256;\n        v2.**i256 = alloca *i256;\n        mstore v2 v1 *i256;\n        v3.i64 = mload v2 i64;\n        evm_stop;\n") == "ub"
+#guard outcome same (prog "        v1.*i256 = alloca i256;\n        v2.**i256 = alloca *i256;\n        mstore v2 v1 *i256;\n        v3.i8 = mload v2 i8;\n        evm_stop;\n") == "ub"
+#guard outcome same (prog "        v1.*i256 = alloca i256;\n        v2.**i256 = alloca *i256;\n        mstore v2 v1 *i256;\n        v3.i1 = mload v2 i1;\n        evm_stop;\n") == "ub"
+#guard outcome same (prog "        v1.*i256 = alloca i256;\n        v2.**i256 = alloca *i256;\n        mstore v2 v1 *i256;\n        v3.i128 = mload v2 i128;\n        evm_stop;\n") == "ub"
+-- ... a full-width load of them is the pointer, also at `i256`, with its origin ...
+#guard outcome same (prog ("        v1.*i256 = alloca i256;\n        mstore v1 7.i256 i256;\n        v2.**i256 = alloca *i256;\n        mstore v2 v1 *i256;\n        v3.i256 = mload v2 i256;\n        v4.i256 = mload v3 i256;\n" ++ ret1 "v4")) == "return [7]"
+#guard outcome apart (prog ("        v1.*i256 = alloca i256;\n        mstore v1 7.i256 i256;\n        v2.**i256 = alloca *i256;\n        mstore v2 v1 *i256;\n        v3.i256 = mload v2 i256;\n        v4.i256 = mload v3 i256;\n" ++ ret1 "v4")) == "return [7]"
+-- ... a copy of the bytes (`evm_mcopy`) is defined and is still a pointer, so a narrow load of the copy is `ub` ...
+#guard outcome same (prog ("        v1.*i256 = alloca i256;\n        mstore v1 7.i256 i256;\n        v2.**i256 = alloca *i256;\n        v5.**i256 = alloca *i256;\n        mstore v2 v1 *i256;\n        evm_mcopy v5 v2 32.i256;\n        v3.i256 = mload v5 i256;\n        v4.i256 = mload v3 i256;\n" ++ ret1 "v4")) == "return [7]"
+#guard outcome same (prog "        v1.*i256 = alloca i256;\n        v2.**i256 = alloca *i256;\n        v5.**i256 = alloca *i256;\n        mstore v2 v1 *i256;\n        evm_mcopy v5 v2 32.i256;\n        v3.i64 = mload v5 i64;\n        evm_stop;\n") == "ub"
+-- ... and so is a read of them as bytes (`evm_mload_bytes`): the bytes of the address word.
+#guard outcome same (prog ("        v1.*i256 = alloca i256;\n        v2.**i256 = alloca *i256;\n        mstore v2 v1 *i256;\n        v3.i256 = evm_mload_bytes v2 32.i256;\n" ++ ret1 "v3")) == "return [128]"
+#guard outcome same (prog ("        v1.*i256 = alloca i256;\n        v2.**i256 = alloca *i256;\n        mstore v2 v1 *i256;\n        v4.i256 = ptr_to_int v2 i256;\n        v5.i256 = add v4 31.i256;\n        v3.i256 = evm_mload_bytes v5 1.i256;\n" ++ ret1 "v3")) == "return [128]"
+#guard outcome same (prog ("        v1.*i256 = alloca i256;\n        v2.**i256 = alloca *i256;\n        mstore v2 v1 *i256;\n        v3.i256 = evm_mload_bytes v2 8.i256;\n" ++ ret1 "v3")) == "return [0]"
+-- `trunc_nuw` of a pointer to a narrow type is `ub` (U2c), whatever its word is, also after a cast ...
+#guard outcome same (prog "        v1.*i256 = alloca i256;\n        v3.i64 = trunc_nuw v1 i64;\n        evm_stop;\n") == "ub"
+#guard outcome apart (prog "        v1.*i256 = alloca i256;\n        v3.i64 = trunc_nuw v1 i64;\n        evm_stop;\n") == "ub"
+#guard outcome same (prog "        v1.*i256 = alloca i256;\n        v2.i256 = ptr_to_int v1 i256;\n        v3.i8 = trunc_nuw v2 i8;\n        evm_stop;\n") == "ub"
+#guard outcome same (prog "        v1.*i256 = alloca i256;\n        v2.i256 = ptr_to_int v1 i256;\n        v3.i256 = add v2 1.i256;\n        v4.i1 = trunc_nuw v3 i1;\n        evm_stop;\n") == "ub"
+-- ... but an integer, or a word with its origin dropped (masked, `bitcast` to a narrow type), is as before.
+#guard outcome same (prog ("        v1.i64 = trunc_nuw 5.i256 i64;\n        v2.i256 = zext v1 i256;\n" ++ ret1 "v2")) == "return [5]"
+#guard outcome same (prog ("        v1.*i256 = alloca i256;\n        v2.i256 = ptr_to_int v1 i256;\n        v3.i256 = and v2 255.i256;\n        v4.i64 = trunc_nuw v3 i64;\n        v5.i256 = zext v4 i256;\n" ++ ret1 "v5")) == "return [128]"
+-- `ctz` is the count on Osaka and the EVM's invalid instruction before it, as `clz` is (EVM legalization
+-- expands it through `CLZ`); `wfH` has no lowering for it.
+#guard outcome apart (prog ("        v1.i256 = ctz 8.i256;\n" ++ ret1 "v1")) == "return [3]"
+#guard outcome apart (prog ("        v1.i256 = ctz 0.i256;\n" ++ ret1 "v1")) == "return [0]"
+#guard outcome apart (prog ("        v1.i64 = ctz 8.i64;\n        v2.i256 = zext v1 i256;\n" ++ ret1 "v2")) == "return [3]"
+#guard outcomeFork .Cancun apart (prog ("        v1.i256 = ctz 8.i256;\n" ++ ret1 "v1")) == "trap"
+#guard outcomeFork .Cancun apart (prog ("        v1.i64 = ctz 8.i64;\n        v2.i256 = zext v1 i256;\n" ++ ret1 "v2")) == "trap"
+#guard outcomeFork .Cancun apart (prog ("        v1.i256 = clz 8.i256;\n" ++ ret1 "v1")) == "trap"
+#guard outcomeFork .Osaka apart (prog ("        v1.i256 = clz 8.i256;\n" ++ ret1 "v1")) == "return [252]"
+-- A program that does not run the `ctz` does not trap.
+#guard outcomeFork .Cancun apart (prog "        br 0.i1 block1 block2;\n    block1:\n        v1.i256 = ctz 8.i256;\n        evm_stop;\n    block2:\n        evm_stop;\n") == "return []"
+
 -- The heap budget: a request of `2 ^ 255` bytes exhausts it (§3.3).
 #guard outcome apart (prog "        v1.*i256 = evm_malloc -57896044618658097711785492504343953926634992332820282019728792003956564819968.i256;\n        evm_stop;\n") == "exhausted"
 
@@ -112,6 +155,9 @@ def reasons (text : String) : List String := (wfReasons (obj text).runtime).map 
 #guard reasons (prog "        v1.i256 = evm_msize;\n        evm_stop;\n") == ["msize"]
 #guard reasons (prog "        v1.i256 = udiv 1.i256 0.i256;\n        evm_stop;\n") == ["genericDiv"]
 #guard reasons (prog "        v1.i256 = select 1.i1 1.i256 0.i256;\n        evm_stop;\n") == ["select"]
+-- `ctz` has no lowering (H traps on it before Osaka, the machine IR's does not); `clz` has one.
+#guard reasons (prog "        v1.i256 = ctz 8.i256;\n        evm_stop;\n") == ["ctz"]
+#guard reasons (prog "        v1.i256 = clz 8.i256;\n        evm_stop;\n") == []
 #guard reasons (prog "        return;\n") == ["entryReturns"]
 #guard reasons (prog "        call %nowhere;\n        evm_stop;\n") == ["callSig"]
 #guard reasons (prog "        br_table 0.i256 (0.i256 block0);\n") == ["cfg", "brTable"]
@@ -1337,6 +1383,19 @@ private def se : Ty := .struct "e"
   "zero. of a type that is not a struct or an array"
 #guard hasSub (aggErr "        v1.@q = agg.make @q zero.*i256 3.i256;\n        evm_stop;\n")
   "zero. of a type that is not a struct or an array"
+#guard hasSub (aggErr "        v1.@q = agg.make @q zero.objref<i256> 3.i256;\n        evm_stop;\n")
+  "zero. of a type that is not a struct or an array"
+-- The semantics agree with the reader (review 78): `zero.T` at a scalar, a pointer or an object reference
+-- has no value, as `zero.*T` has none; at an aggregate it has one, also when a field is a pointer or an
+-- object reference.
+private def zeroCtx : Ctx :=
+  ⟨fun _ => none, [("pp", [.ptr (.int 256), .int 256]), ("po", [.objRef (.int 256), .int 256])]⟩
+#guard (evalAggArg zeroCtx {} (.zero (.objRef (.int 256)))).isNone
+#guard (evalAggArg zeroCtx {} (.zero (.ptr (.int 256)))).isNone
+#guard (evalAggArg zeroCtx {} (.zero (.int 256))).isNone
+#guard (evalAggArg zeroCtx {} (.zero (.struct "po"))).isSome
+#guard (evalAggArg zeroCtx {} (.zero (.struct "pp"))).isSome
+#guard (evalAggArg zeroCtx {} (.zero (.array (.objRef (.int 256)) 2))).isSome
 -- (`zero.@p` for the one field of two is a count the reader does not check.)
 #guard (aggErr "        v1.@q = agg.make @q zero.@p;\n        evm_stop;\n").isNone
 #guard hasSub (aggErr "        v1.i256 = add zero.i256 1.i256;\n        evm_stop;\n") "expected an operand"
@@ -1631,7 +1690,8 @@ example : isUb (wrapStep (2 ^ 256 - 64) (.base (.mload (.var 9) (.struct "p"))))
 A typed 32-byte load of the 32 fragments of `ptr b o` gives the pointer at pointer and `i256` types
 only if `o < 2 ^ 256` (no run stores a pointer that does not fit: every value a variable holds fits
 its type), so a successful load always fits its type.  Otherwise it is `ub`, as a narrow word with
-high bits is; at a narrow type the cells are read as bytes whatever they are. -/
+high bits is; at a narrow type it is `ub` whatever the offset is, a pointer being no narrow integer
+(U2b). -/
 
 /-- One block of the 32 cells of `ptr 0 o`. -/
 def fragSt (o : Nat) : State :=
@@ -1649,13 +1709,17 @@ example : isOk (fragStep (2 ^ 256 - 1) (.base (.mload (.var 9) (.ptr (.int 256))
 example : isUb (fragStep (2 ^ 256) (.base (.mload (.var 9) (.ptr (.int 256))))) = true := by
   decide +kernel
 example : isUb (fragStep (2 ^ 256 + 5) (.base (.evm .mload [.var 9]))) = true := by decide +kernel
--- At a narrow type the word of the bytes is read (here 1), whatever the fragments are.
-example : isOk (fragStep (2 ^ 256) (.base (.mload (.var 9) (.int 64)))) = true := by decide +kernel
+-- At a narrow type it is `ub`, whatever the offset is.
+example : isUb (fragStep (2 ^ 256) (.base (.mload (.var 9) (.int 64)))) = true := by decide +kernel
+example : isUb (fragStep 0 (.base (.mload (.var 9) (.int 64)))) = true := by decide +kernel
+example : isUb (fragStep 0 (.base (.mload (.var 9) (.int 8)))) = true := by decide +kernel
+example : isUb (fragStep 0 (.base (.mload (.var 9) (.int 1)))) = true := by decide +kernel
 -- An aggregate `mload` has the same leaf rule.
 example : isOk (fragStep (2 ^ 256 - 1) (.base (.mload (.var 9) (.array (.ptr (.int 256)) 1)))) = true := by
   decide +kernel
 example : isUb (fragStep (2 ^ 256) (.base (.mload (.var 9) (.array (.ptr (.int 256)) 1)))) = true := by
   decide +kernel
+example : isUb (fragStep 0 (.base (.mload (.var 9) (.array (.int 64) 1)))) = true := by decide +kernel
 
 /-! ## `evm_udivo`, `evm_sdivo`, `bswap`
 
@@ -1845,10 +1909,33 @@ private def oref (t : Ty) : Ty := .objRef t
 #guard objOut apart ("        v1.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v2.objref<i256> = obj.index v1 0.i256;\n        obj.store v2 7.i256;\n        v3.objref<i256> = obj.index v1 3618502788666131106986593281521497120414687020801267626233049500247285301248.i256;\n        v4.i256 = obj.load v3;\n" ++ ret1 "v4") == "ub"
 #guard objOut same "        v1.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v2.objref<i256> = obj.index v1 0.i256;\n        obj.store v2 7.i256;\n        v3.objref<i256> = obj.index v1 3618502788666131106986593281521497120414687020801267626233049500247285301248.i256;\n        v4.i256 = obj.load v3;\n        evm_stop;\n" == "ub"
 -- The word is the one `gep` gives: the address of the block plus the index times the element size,
--- also for an index out of bounds, and the same through further `obj.index` and `obj.proj`.
-#guard objOut apart ("        v1.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v2.objref<i256> = obj.index v1 2.i256;\n        v3.*i256 = obj.materialize.stack v2;\n        v4.i256 = ptr_to_int v3 i256;\n        v5.*[i256; 2] = obj.materialize.stack v1;\n        v6.i256 = ptr_to_int v5 i256;\n        v7.i256 = add v6 64.i256;\n        v8.i1 = eq v4 v7;\n        v9.i256 = zext v8 i256;\n" ++ ret1 "v9") == "return [1]"
-#guard objOut same ("        v1.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v2.objref<i256> = obj.index v1 2.i256;\n        v3.*i256 = obj.materialize.stack v2;\n        v4.i256 = ptr_to_int v3 i256;\n        v5.*[i256; 2] = obj.materialize.stack v1;\n        v6.i256 = ptr_to_int v5 i256;\n        v7.i256 = add v6 64.i256;\n        v8.i1 = eq v4 v7;\n        v9.i256 = zext v8 i256;\n" ++ ret1 "v9") == "return [1]"
-#guard objOut apart ("        v1.objref<[@p; 2]> = obj.alloc [@p; 2];\n        v2.objref<@p> = obj.index v1 2.i256;\n        v3.objref<i256> = obj.proj v2 1.i256;\n        v4.*i256 = obj.materialize.stack v3;\n        v5.i256 = ptr_to_int v4 i256;\n        v6.*[@p; 2] = obj.materialize.stack v1;\n        v7.i256 = ptr_to_int v6 i256;\n        v8.i256 = add v7 160.i256;\n        v9.i1 = eq v5 v8;\n        v10.i256 = zext v9 i256;\n" ++ ret1 "v10") == "return [1]"
+-- and the same through further `obj.index` and `obj.proj`.  A reference out of bounds has the word
+-- too, but no storage: materializing it is `ub` (the one way to observe the word; Sonatina gives
+-- `obj.materialize.stack` a write effect, so no pass hoists it above the bounds check).
+#guard objOut apart ("        v1.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v2.objref<i256> = obj.index v1 1.i256;\n        v3.*i256 = obj.materialize.stack v2;\n        v4.i256 = ptr_to_int v3 i256;\n        v5.*[i256; 2] = obj.materialize.stack v1;\n        v6.i256 = ptr_to_int v5 i256;\n        v7.i256 = add v6 32.i256;\n        v8.i1 = eq v4 v7;\n        v9.i256 = zext v8 i256;\n" ++ ret1 "v9") == "return [1]"
+#guard objOut same ("        v1.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v2.objref<i256> = obj.index v1 1.i256;\n        v3.*i256 = obj.materialize.stack v2;\n        v4.i256 = ptr_to_int v3 i256;\n        v5.*[i256; 2] = obj.materialize.stack v1;\n        v6.i256 = ptr_to_int v5 i256;\n        v7.i256 = add v6 32.i256;\n        v8.i1 = eq v4 v7;\n        v9.i256 = zext v8 i256;\n" ++ ret1 "v9") == "return [1]"
+#guard objOut apart ("        v1.objref<[@p; 2]> = obj.alloc [@p; 2];\n        v2.objref<@p> = obj.index v1 1.i256;\n        v3.objref<i256> = obj.proj v2 1.i256;\n        v4.*i256 = obj.materialize.stack v3;\n        v5.i256 = ptr_to_int v4 i256;\n        v6.*[@p; 2] = obj.materialize.stack v1;\n        v7.i256 = ptr_to_int v6 i256;\n        v8.i256 = add v7 96.i256;\n        v9.i1 = eq v5 v8;\n        v10.i256 = zext v9 i256;\n" ++ ret1 "v10") == "return [1]"
+#guard objOut apart ("        v1.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v2.objref<i256> = obj.index v1 2.i256;\n        v3.*i256 = obj.materialize.stack v2;\n        v4.i256 = ptr_to_int v3 i256;\n        v5.*[i256; 2] = obj.materialize.stack v1;\n        v6.i256 = ptr_to_int v5 i256;\n        v7.i256 = add v6 64.i256;\n        v8.i1 = eq v4 v7;\n        v9.i256 = zext v8 i256;\n" ++ ret1 "v9") == "ub"
+#guard objOut same ("        v1.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v2.objref<i256> = obj.index v1 2.i256;\n        v3.*i256 = obj.materialize.stack v2;\n        v4.i256 = ptr_to_int v3 i256;\n        v5.*[i256; 2] = obj.materialize.stack v1;\n        v6.i256 = ptr_to_int v5 i256;\n        v7.i256 = add v6 64.i256;\n        v8.i1 = eq v4 v7;\n        v9.i256 = zext v8 i256;\n" ++ ret1 "v9") == "ub"
+#guard objOut apart ("        v1.objref<[@p; 2]> = obj.alloc [@p; 2];\n        v2.objref<@p> = obj.index v1 2.i256;\n        v3.objref<i256> = obj.proj v2 1.i256;\n        v4.*i256 = obj.materialize.stack v3;\n        v5.i256 = ptr_to_int v4 i256;\n        v6.*[@p; 2] = obj.materialize.stack v1;\n        v7.i256 = ptr_to_int v6 i256;\n        v8.i256 = add v7 160.i256;\n        v9.i1 = eq v5 v8;\n        v10.i256 = zext v9 i256;\n" ++ ret1 "v10") == "ub"
+-- Review 78: the `uaddo` counterexample through the materialization.  A reference out of bounds at
+-- `2 ^ 251` (word 8 when the array is at 8), materialized, cast to a word and added to a live pointer would
+-- keep the live pointer's origin in a text where the reference is a word and lose it in the text where it
+-- is a pointer: it is `ub` at the materialization, with every oracle, and the reference alone is not.
+#guard objOut apart ("        v0.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v1.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v2.objref<i256> = obj.index v1 3618502788666131106986593281521497120414687020801267626233049500247285301248.i256;\n        v3.*i256 = obj.materialize.stack v2;\n        v4.*[i256; 2] = obj.materialize.stack v0;\n        v5.i256 = ptr_to_int v3 i256;\n        v6.i256 = add v4 v5;\n        v7.i256 = mload v6 i256;\n" ++ ret1 "v7") == "ub"
+#guard objOut same ("        v0.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v1.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v2.objref<i256> = obj.index v1 3618502788666131106986593281521497120414687020801267626233049500247285301248.i256;\n        v3.*i256 = obj.materialize.stack v2;\n        v4.*[i256; 2] = obj.materialize.stack v0;\n        v5.i256 = ptr_to_int v3 i256;\n        v6.i256 = add v4 v5;\n        v7.i256 = mload v6 i256;\n" ++ ret1 "v7") == "ub"
+#guard objOut apart "        v1.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v2.objref<i256> = obj.index v1 2.i256;\n        v3.*i256 = obj.materialize.stack v2;\n        evm_stop;\n" == "ub"
+#guard objOut apart "        v1.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v2.objref<i256> = obj.index v1 2.i256;\n        evm_stop;\n" == "return []"
+-- ... through `obj.proj` of it, and when the word lies inside the object (an index past an inner array).
+#guard objOut apart "        v1.objref<[@p; 2]> = obj.alloc [@p; 2];\n        v2.objref<@p> = obj.index v1 2.i256;\n        v3.objref<i256> = obj.proj v2 1.i256;\n        v4.*i256 = obj.materialize.stack v3;\n        evm_stop;\n" == "ub"
+#guard objOut same "        v0.objref<@sa> = obj.alloc @sa;\n        v1.objref<[i256; 2]> = obj.proj v0 0.i256;\n        v3.objref<i256> = obj.index v1 2.i256;\n        v4.*i256 = obj.materialize.stack v3;\n        evm_stop;\n" == "ub"
+-- The reference hoisted above its bounds check and materialized in the branch taken only in bounds is
+-- defined; materialized in the branch taken out of bounds it is `ub`.
+#guard objOut apart "        v1.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v2.i64 = add 1.i64 1.i64;\n        v3.objref<i256> = obj.index v1 v2;\n        v4.i1 = lt v2 2.i64;\n        br v4 block1 block2;\n    block1:\n        v5.*i256 = obj.materialize.stack v3;\n        evm_stop;\n    block2:\n        evm_stop;\n" == "return []"
+#guard objOut apart "        v1.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v2.i64 = add 1.i64 1.i64;\n        v3.objref<i256> = obj.index v1 v2;\n        v4.i1 = lt v2 3.i64;\n        br v4 block1 block2;\n    block1:\n        v5.*i256 = obj.materialize.stack v3;\n        evm_stop;\n    block2:\n        evm_stop;\n" == "ub"
+-- The last element is in bounds: materialized and written through the raw pointer, the object reads it.
+#guard objOut apart ("        v1.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v2.objref<i256> = obj.index v1 1.i256;\n        v3.*i256 = obj.materialize.stack v2;\n        mstore v3 6.i256 i256;\n        v4.i256 = obj.load v2;\n" ++ ret1 "v4") == "return [6]"
+
 -- A reference outside the array that the program does not follow does not change the run: it is
 -- formed before the bounds check that guards the access (a pass may hoist `obj.index`), and the
 -- access is in the branch that is taken only in bounds.
@@ -1935,10 +2022,14 @@ def objCall (body : String) : String := modText [tgt] [
   "obj.materialize.stack must define one value of type *"
 #guard (objReadErr "        v1.objref<i256> = obj.alloc i256;\n        v2.*i256 = obj.materialize.stack;\n        evm_stop;\n").isSome
 #guard (objReadErr "        v1.objref<i256> = obj.alloc i256;\n        v2.*i256 = obj.materialize.stack v1 v1;\n        evm_stop;\n").isSome
--- The null reference (`zero.objref<T>`, the word `0`) materializes to the word `0`, through which
--- every access is `ub`.
+-- The null reference (`zero.objref<T>`, the word `0`) is a word with no origin as an out-of-bounds one
+-- is, and H cannot tell them apart, so its materialization is `ub` too (review 78).  Sonatina does not list
+-- the materialization of a null reference as undefined (U1 is the access): H over-approximates there.
+-- Forming and passing the null reference is not `ub`; every access through it is.
+#guard objOut apart "        v1.@qo = agg.make @qo zero.@po 1.i256;\n        v2.@po = extract_value v1 0.i256;\n        v3.objref<i256> = extract_value v2 0.i256;\n        evm_stop;\n" == "return []"
+#guard objOut apart "        v1.@qo = agg.make @qo zero.@po 1.i256;\n        v2.@po = extract_value v1 0.i256;\n        v3.objref<i256> = extract_value v2 0.i256;\n        v4.i256 = obj.load v3;\n        evm_stop;\n" == "ub"
 #guard objOut apart "        v1.@qo = agg.make @qo zero.@po 1.i256;\n        v2.@po = extract_value v1 0.i256;\n        v3.objref<i256> = extract_value v2 0.i256;\n        v4.*i256 = obj.materialize.stack v3;\n        v5.i256 = mload v4 i256;\n        evm_stop;\n" == "ub"
-#guard objOut apart ("        v1.@qo = agg.make @qo zero.@po 1.i256;\n        v2.@po = extract_value v1 0.i256;\n        v3.objref<i256> = extract_value v2 0.i256;\n        v4.*i256 = obj.materialize.stack v3;\n        v5.i256 = ptr_to_int v4 i256;\n" ++ ret1 "v5") == "return [0]"
+#guard objOut apart ("        v1.@qo = agg.make @qo zero.@po 1.i256;\n        v2.@po = extract_value v1 0.i256;\n        v3.objref<i256> = extract_value v2 0.i256;\n        v4.*i256 = obj.materialize.stack v3;\n        v5.i256 = ptr_to_int v4 i256;\n" ++ ret1 "v5") == "ub"
 -- A copy inside memory copies the cells (fragments included) and writes them: an unwritten object
 -- byte is copied as a written byte of the same value (a write of a cell sets its init bit, §3.5,
 -- and a block that is not an object has no unwritten cell, R1).  So copying an unwritten object
