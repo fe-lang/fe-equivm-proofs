@@ -52,4 +52,41 @@ theorem whySec_spec {S S' : HSection} (h : whySec S S' = none) :
     have := List.findSome?_eq_none_iff.mp h p hp
     simpa using this
 
+theorem whyPair_spec {structs : List (String × List Ty)} {sigMap : List (String × SigPlan)}
+    {f f' : HFunc} (h : whyPair structs sigMap f f' = none) :
+    (f' = f ∧ sigMap.lookup f.name = none ∧
+        callsFunc (fun g => (sigMap.lookup g).isSome) f = false) ∨
+      checkFuncE structs sigMap f f' (infer structs sigMap f f') = .ok () := by
+  unfold whyPair at h
+  by_cases hd : f' = f
+  · left
+    refine ⟨hd, ?_, ?_⟩
+    · by_cases h1 : (sigMap.lookup f.name).isSome = true
+      · simp [hd, h1] at h
+      · cases hl : sigMap.lookup f.name with
+        | none => rfl
+        | some x => exact (h1 (by simp [hl])).elim
+    · by_cases h1 : (sigMap.lookup f.name).isSome = true
+      · simp [hd, h1] at h
+      by_cases h2 : callsFunc (fun g => (sigMap.lookup g).isSome) f = true
+      · simp [hd, h1, h2] at h
+      simpa using h2
+  · right
+    simp only [hd, decide_false, Bool.false_eq_true, ↓reduceIte] at h
+    by_cases h1 : refsFunc (fun g => (sigMap.lookup g).isSome) f = true
+    · simp [h1] at h
+    simp only [h1, ↓reduceIte] at h
+    rcases hc : checkFuncE structs sigMap f f' (infer structs sigMap f f') with e | u
+    · rw [hc] at h; cases h
+    · cases u; rfl
+
+theorem callsIn_of_not_callsFunc {f : HFunc} {G : String → Bool} (h : callsFunc G f = false) :
+    CallsIn hSyn (fun g => G g = false) f := by
+  intro b hb s hs g as hcall
+  have hI : s.inst = .base (.call g as) := hSyn_call.mp hcall
+  unfold callsFunc at h
+  simp only [List.any_eq_false, Bool.not_eq_true] at h
+  have := h b hb s hs
+  simpa [hI] using this
+
 end Fe.Sonatina.Stage3.Place.ExpandAbi
