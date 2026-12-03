@@ -330,7 +330,7 @@ theorem EnvT.fresh {b k : Nat} {env' env : HEnv} (hE : EnvT f (inferRen f) b k e
     exact hE.e2 p hp hdom⟩
 
 /-- A deleted `obj.materialize.stack`: the input binds `vR` to the pointer in `vO`, which the output has. -/
-theorem EnvT.mat {structs : List (String × List Ty)} (hP : hPre f = true) {b k : Nat} {blk : HBlock} {s : HStmt}
+theorem EnvT.mat (hP : hPre f = true) {b k : Nat} {blk : HBlock} {s : HStmt}
     (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) {vR vO : Nat} {ty : Ty}
     (hsd : s.dsts = [(vR, .ptr ty)]) (hmem : (vR, vO) ∈ inferRen f)
     (hnd : ((inferRen f).map (·.1)).Nodup) {env' env : HEnv} (hE : EnvT f (inferRen f) b k env' env)

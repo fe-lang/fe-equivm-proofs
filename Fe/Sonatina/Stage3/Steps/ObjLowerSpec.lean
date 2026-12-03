@@ -58,7 +58,7 @@ inductive Win (cx : Cx) (fresh : Nat → Prop) : HStmt → List HStmt → List H
       (hr : cx.ren.lookup vR = some vO) :
       Win cx fresh ⟨[(vR, .ptr ty)], .objMaterializeStack ty (.var vO)⟩ out out
   | plain {s : HStmt} {rest : List HStmt} (hn : HInst.isObj s.inst = false)
-      (hinv : cx.involved s = true → cx.refStmtOk s = .ok ()) :
+      (hinv : cx.needsCheck s = true → cx.refStmtOk s = .ok ()) :
       Win cx fresh s (lowerStmt cx.ren s :: rest) rest
 
 theorem win_spec {cx : Cx} {fresh : Nat → Prop} {s : HStmt} {out rest : List HStmt} {a : Nat}
@@ -442,7 +442,7 @@ theorem whyHead_spec {S S' : HSection} (h : whyHead S S' = none) :
     S'.entry = S.entry ∧ S'.symbols = S.symbols ∧ S'.module.structs = S.module.structs ∧
       lowerTable S.module.structs = S.module.structs ∧
       S'.module.funcs.map (·.name) = S.module.funcs.map (·.name) ∧
-      (S.module.funcs.map (·.name)).Nodup := by
+      (S.module.funcs.map (·.name)).Nodup ∧ (∀ f ∈ S.module.funcs, f.name = S.entry → f.params = []) := by
   unfold whyHead at h
   repeat' split at h
   all_goals first | (simp at h; done) | skip
@@ -452,14 +452,14 @@ theorem whySec_spec {S S' : HSection} (h : whySec S S' = none) :
     S'.entry = S.entry ∧ S'.symbols = S.symbols ∧ S'.module.structs = S.module.structs ∧
       lowerTable S.module.structs = S.module.structs ∧
       S'.module.funcs.map (·.name) = S.module.funcs.map (·.name) ∧
-      (S.module.funcs.map (·.name)).Nodup ∧
+      (S.module.funcs.map (·.name)).Nodup ∧ (∀ f ∈ S.module.funcs, f.name = S.entry → f.params = []) ∧
       ∀ p ∈ S.module.funcs.zip S'.module.funcs, whyFn S.module.structs (sigsOf S) p.1 p.2 = .ok () := by
   unfold whySec at h
   rcases hh : whyHead S S' with _ | e
   · rw [hh] at h
     simp only [] at h
-    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := whyHead_spec hh
-    refine ⟨h1, h2, h3, h4, h5, h6, fun p hp => ?_⟩
+    obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := whyHead_spec hh
+    refine ⟨h1, h2, h3, h4, h5, h6, h7, fun p hp => ?_⟩
     have := List.findSome?_eq_none_iff.mp h p hp
     rcases hw : whyFn S.module.structs (sigsOf S) p.1 p.2 with e | u
     · rw [hw] at this; simp at this

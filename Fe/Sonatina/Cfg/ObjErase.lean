@@ -184,6 +184,12 @@ theorem State.erase_alloc (st : State) (k : BlockKind) (n a : Nat) (fresh : List
   simp only [State.alloc, State.erase, Array.map_push, MemBlock.erase, List.map_toArray, List.map_map]
   rfl
 
+theorem State.erase_alloc_heapReq (st : State) (k : BlockKind) (n a : Nat) (fresh : List UInt8) (h : Nat) :
+    { st.erase.alloc k.erase n a fresh with heapReq := h } =
+      ({ st.alloc k n a fresh with heapReq := h } : State).erase := by
+  simp only [State.alloc, State.erase, Array.map_push, MemBlock.erase, List.map_toArray, List.map_map]
+  rfl
+
 theorem State.erase_allocObj (st : State) (n a : Nat) (fresh : List UInt8) :
     st.erase.alloc .alloca n a fresh = (st.allocObj n a fresh).erase := by
   simp only [State.alloc, State.allocObj, State.erase, Array.map_push, MemBlock.erase, List.map_toArray,
@@ -246,6 +252,16 @@ def IRes.erase : IRes → IRes
 @[simp] theorem IRes.erase_stuck (w : String) : (IRes.stuck w).erase = .stuck w := rfl
 
 @[simp] theorem IRes.erase_diverge : IRes.diverge.erase = .diverge := rfl
+
+theorem IRes.erase_eq_ok {r : IRes} {vs : List Val} {st' : State} (h : r.erase = .ok vs st') :
+    ∃ st₁, r = .ok vs st₁ ∧ st' = st₁.erase := by
+  cases r <;> simp_all [IRes.erase]
+
+theorem IRes.erase_eq_exit {r : IRes} {e : Exit World} (h : r.erase = .exit e) : r = .exit e := by
+  cases r <;> simp_all [IRes.erase]
+
+theorem IRes.erase_eq_ub {r : IRes} (h : r.erase = .ub) : r = .ub := by
+  cases r <;> simp_all [IRes.erase]
 
 theorem liftFe_erase_arg {α : Type} (I : ExecutionEnv) (st : State) (m : FeM α) (k : α → State → IRes) :
     liftFe I st.erase m k = liftFe I st m (fun a s => k a s.erase) := by

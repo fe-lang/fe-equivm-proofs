@@ -164,6 +164,15 @@ def rn (cx : Cx) (o : Operand) : Operand := renOp (S11a.renId cx.ren) o
 def involved (cx : Cx) (s : HStmt) : Bool :=
   s.dsts.any (cx.refTy ·.2) || s.inst.ops.any cx.refOp || s.inst.tys.any cx.refTy
 
+/-- The statement is a call. -/
+def isCall : HStmt → Bool
+  | ⟨_, .base (.call ..)⟩ => true
+  | _ => false
+
+/-- The statement is checked by `refStmtOk`: one that names a reference, and every call (its arity and
+    the callee's signature). -/
+def needsCheck (cx : Cx) (s : HStmt) : Bool := cx.involved s || isCall s
+
 /-- A call of a function of the section has as many arguments as the callee has parameters; one with a
     reference in its arguments, results or the callee's signature has exactly the callee's types. -/
 def callOk (cx : Cx) (s : HStmt) (g : String) (args : List Operand) : Except String Unit :=
@@ -257,7 +266,7 @@ def win (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt × 
     match out with
     | s' :: rest =>
       if decide (s' = lowerStmt cx.ren s) then
-        if cx.involved s then
+        if cx.needsCheck s then
           match cx.refStmtOk s with
           | .ok () => .ok (rest, 0, [])
           | .error e => .error e
@@ -362,6 +371,8 @@ def whyHead (S S' : HSection) : Option String :=
   else if lowerTable S.module.structs != S.module.structs then
     some "the struct table holds an objref the pass leaves"
   else if S'.module.funcs.map (·.name) != S.module.funcs.map (·.name) then some "the functions differ"
+  else if S.module.funcs.any (fun f => f.name == S.entry && !f.params.isEmpty) then
+    some "the entry takes parameters"
   else if !(S.module.funcs.map (·.name)).Nodup then some "two functions have one name"
   else none
 
