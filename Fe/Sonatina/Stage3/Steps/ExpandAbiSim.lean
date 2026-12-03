@@ -380,4 +380,68 @@ theorem enter_renv {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigP
   have hmem : bb ∈ f.blocks := List.mem_of_find?_eq_some hbb
   exact key_of_block bb.skel (List.mem_map_of_mem hmem) (.inl ⟨φ, hφ, rfl⟩)
 
+/-- What `chain-h1` has and `chain` lacks (R1): a `ret` of aggregate values steps to `.ret`, whatever
+    the values.  The one fact about H the proof reads that `chain` does not provide; theorems that
+    take it stay out of the audit until it is discharged. -/
+def RetAgg : Prop :=
+  ∀ (I : ExecutionEnv) (env : H.HEnv) (st : H.State) (os : List Operand) (vals : List H.Val),
+    os.mapM (H.evalOp env) = some vals → H.stepTerm I env st (.base (.ret os)) = .ret vals
+
+/-- The body of a block of the input and of the output, with the windows at its end: the output's run
+    of its statements is the input's, up to the windows, and the terminator's operands, in the output,
+    are the leaves of the input's. -/
+theorem block_body {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPlan)}
+    {f f' : HFunc} {ren : List (Nat × Nat)} {C' C : CallRel (HLang c I)}
+    (G : Good c I sigMap f f' ren C' C) {b : Nat} {bb ob : HBlock} {plan? : Option SigPlan}
+    (hb : f.block? b = some bb) (hb' : f'.block? b = some ob)
+    (hr : (f.dom.reach.find? b).isSome = true) (hr' : (f'.dom.reach.find? b).isSome = true)
+    {k₀ n : Nat}
+    (hspec : checkBlock (outOf c.structs ren f f') f.decls ren sigMap plan? bb ob k₀ = .ok n)
+    {e env : HEnv} {st : H.State} {bo : (HLang c I).BO}
+    (hpi : PointInv f c.structs b 0 e) (hre : REnv (keysOf f) (S11a.renId ren) env e)
+    (hok : AggOk c f' b k₀ env)
+    (hrun : ExecBodyO (HLang c I) C' env (ob.body.drop k₀) st bo) :
+    (∃ x, ExecBodyO (HLang c I) C e bb.body st (.halt x) ∧ (bo = .halt x ∨ (HLang c I).Excuse x)) ∨
+    (∃ (e₂ env₂ : HEnv) (st₂ : H.State), bo = .cont env₂ st₂ ∧
+      ExecBodyO (HLang c I) C e bb.body st (.cont e₂ st₂) ∧
+      PointInv f c.structs b bb.body.length e₂ ∧
+      ((∃ (plan : SigPlan) (args ops : List Operand) (vs : List H.Val), plan? = some plan ∧
+          bb.term = .base (.ret args) ∧ ob.term = .base (.ret ops) ∧
+          args.mapM (H.evalOp e₂) = some vs ∧
+          ops.mapM (H.evalOp env₂) = some (H.Val.leavesAll vs) ∧
+          List.Forall₂ (fun v T => v.fitsIn c.structs T = true) vs plan.inRets) ∨
+        (ob.term = bb.term.mapOps (renOp (S11a.renId ren)) ∧
+          REnv (keysOf f) (S11a.renId ren) env₂ e₂ ∧ AggOk c f' b ob.body.length env₂))) := by
+  obtain ⟨-, -, -, k, n₁, hck, hterm⟩ := checkBlock_spec hspec
+  obtain rfl : bb.id = b := by simpa using List.find?_some hb
+  have O := G.out hb' hr'
+  have hR : (outOf c.structs ren f f').imgs = Steps.NatMap.ofList
+      ((keysOf f).map fun k => (S11a.renId ren k, ())) := rfl
+  rcases body_sim G hb hb' hr hr' bb.body 0 k₀ k 0 n₁ e env st bo (fun i s' h => by simpa using h)
+    hck hpi hre hok hrun with ⟨e₂, env₂, st₂, hexec, hrun₂, hre₂, hok₂⟩ | ⟨x, hexec, hx⟩
+  · have hpi₂ := body_inv G.hP hb hexec hpi
+    rcases hterm with ⟨plan, args, k', ops, hpl, hbt, hE, hk', hot⟩ | ⟨hnr, hk, hot⟩
+    · have huses := term_uses G.hP hb hr hpi₂
+      have hargs : bb.term.args = args := by rw [hbt]; rfl
+      obtain ⟨vs, hvs⟩ := mapM_exists_of_forall (f := H.evalOp e₂) (l := args) (fun o ho => by
+        obtain ⟨v, hv, -⟩ := huses o (by rw [hargs]; exact ho)
+        exact ⟨v, hv⟩)
+      have hfit : List.Forall₂ (fun v T => v.fitsIn c.structs T = true) vs plan.inRets :=
+        mapM_forall₂_fits (expandOps_opFits hE) (fun o ho => huses o (by rw [hargs]; exact ho)) hvs
+      have hkeys : ∀ o ∈ args, ∀ x, o = .var x → x ∈ keysOf f := fun o ho x hx =>
+        domAt_key (MemLeg.term_ops_domAt G.hP hb hr o (by
+          rw [MemLeg.HTerm.ops_eq_args, hargs]; exact ho) x hx)
+      obtain ⟨env₃, hwon, hrun₃, hops, -⟩ := expandOps_exec O C' f.decls ren (keysOf f) hR e₂ args
+        plan.inRets k [] k' ops env₂ st₂ bo vs [] hE hvs hfit hkeys hre₂ rfl
+        (fun o ho => by simp at ho) hok₂ hrun₂
+      rw [hk', List.drop_length] at hrun₃
+      have hbo := S11a.execBody_nil hrun₃
+      exact .inr ⟨e₂, env₃, st₂, hbo, hexec, hpi₂,
+        .inl ⟨plan, args, ops, vs, hpl, hbt, hot, hvs, by simpa using hops, hfit⟩⟩
+    · rw [hk, List.drop_length] at hrun₂
+      have hbo := S11a.execBody_nil hrun₂
+      rw [hk] at hok₂
+      exact .inr ⟨e₂, env₂, st₂, hbo, hexec, hpi₂, .inr ⟨hot, hre₂, hok₂⟩⟩
+  · exact .inl ⟨x, hexec, hx⟩
+
 end Fe.Sonatina.Stage3.Place.ExpandAbi
