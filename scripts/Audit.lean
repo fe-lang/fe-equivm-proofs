@@ -25,6 +25,7 @@ import Fe.Sonatina.Stage3.Steps.Merge
 import Fe.Sonatina.Stage3.Steps.Trim
 import Fe.Sonatina.Stage3.Steps.AdceVia
 import Fe.Sonatina.Stage3.Steps.AdceAlloc
+import Fe.Sonatina.Stage3.Steps.AdceNorm
 /-! Prints the axioms each capstone theorem depends on, in order of name, counting the
 `native_decide` evaluations instead of listing them.  The capstones are each contract's Stele certificate
 (`fe…ContractCorrect`), the refinement certificates (`fe…Refines…`), the conservation theorems
@@ -99,7 +100,11 @@ check (`Cfg.AdceH`): its pieces `checkFunc_spec`, `rmInst_dead`, `drops_run`, `b
 `dead_evm` and `dead_keccakWords`, and the check that also removes dead `alloca`s through the block injection
 (`Cfg.AdceAlloc`): `checkFunc_spec`, `alloca_run`, `drops_run`, `body_sim`, `alloc_sim`, `checkFunc_sound`, the two
 compositions `FuncSim.trans_eq_inj` and `FuncSim.trans_inj_eq`, `Via.checkFunc_sound`, and the step
-`AdceAlloc.secCheckUpdate_sound`, `AdceAlloc.checkUpdate_sound` and `AdceAlloc.checkUpdate_globalsRead`)).  Run:
+`AdceAlloc.secCheckUpdate_sound`, `AdceAlloc.checkUpdate_sound` and `AdceAlloc.checkUpdate_globalsRead`; `s3/adce3`: the
+collapse of a branch whose targets reach one block (`Cfg.Collapse`: `checkFunc_spec`, `body_frame`, `body_get`, `local_scalar`,
+`step_br`, `step_brTable`, `reaches_spec`, `collapse_goes`, `termOk_cases`, `chase_run`, `collapse_exec`, `collapse_funcSim`),
+and the whole check of `evm_legalize_adce` (`Cfg.AdceNorm`: `finish_sound`, `go_sound`, `checkFunc_sound`; the step
+`AdceNorm.secCheckUpdate_sound`, `AdceNorm.checkUpdate_sound` and `AdceNorm.checkUpdate_globalsRead`)).  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -210,6 +215,17 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.AdceAlloc.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.AdceAlloc.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.AdceAlloc.checkUpdate_globalsRead,
+          ``Fe.Sonatina.Cfg.Collapse.checkFunc_spec, ``Fe.Sonatina.Cfg.Collapse.body_frame,
+          ``Fe.Sonatina.Cfg.Collapse.body_get, ``Fe.Sonatina.Cfg.Collapse.local_scalar,
+          ``Fe.Sonatina.Cfg.Collapse.step_br, ``Fe.Sonatina.Cfg.Collapse.step_brTable,
+          ``Fe.Sonatina.Cfg.Collapse.reaches_spec, ``Fe.Sonatina.Cfg.Collapse.collapse_goes,
+          ``Fe.Sonatina.Cfg.Collapse.termOk_cases, ``Fe.Sonatina.Cfg.Collapse.chase_run,
+          ``Fe.Sonatina.Cfg.Collapse.collapse_exec, ``Fe.Sonatina.Cfg.Collapse.collapse_funcSim,
+          ``Fe.Sonatina.Cfg.AdceNorm.finish_sound, ``Fe.Sonatina.Cfg.AdceNorm.go_sound,
+          ``Fe.Sonatina.Cfg.AdceNorm.checkFunc_sound,
+          ``Fe.Sonatina.Stage3.Place.AdceNorm.secCheckUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.AdceNorm.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.AdceNorm.checkUpdate_globalsRead,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.refines_bin,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.deploy_code,
           ``Fe.Sonatina.Stage3.Place.Examples.FeERC20.refines_bin,
