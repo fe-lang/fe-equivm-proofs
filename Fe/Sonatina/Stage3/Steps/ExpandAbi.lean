@@ -82,6 +82,9 @@ structure Out where
   D : NatMap Steps.Def
   T : DomTree
   makes : NatMap (Ty × List AggArg)
+  /-- The ids the renaming leaves the input's values at: the ids of what the output defines for them.
+      A value the windows define besides is none of these (`aux`). -/
+  imgs : NatMap Unit
 
 /-- The `agg.make`s of a function: the result, the type and the fields. -/
 def makesOf (f : HFunc) : NatMap (Ty × List AggArg) :=
@@ -89,17 +92,15 @@ def makesOf (f : HFunc) : NatMap (Ty × List AggArg) :=
     | [(d, _)], .aggMake ty args => some (d, (ty, args))
     | _, _ => none)
 
-/-- The post-order `agg.make`s from the statement `k` of `body'` that rebuild an aggregate of type `T`
-    from the leaves `ids` (the first `n` of them for its `n` leaves): the next statement, the leaves
-    left, and the outermost `agg.make`'s result.  A field is a leaf's variable, the rebuilt aggregate
-    before the one that has it, or `zero.F` for an `F` with no leaf. -/
-def matchRebuild (structs : List (String × List Ty)) (body' : List HStmt) :
-    Nat → Ty → Nat × List Nat → Option (Nat × List Nat × Nat)
-  | 0, _, _ => none
-  | fuel + 1, T, (k, ids) => do
-    let fs ← T.fieldTys structs
-    let (k₁, ids₁, args) ← fs.foldlM (init := (k, ids, ([] : List AggArg))) fun (k, ids, args) F => do
-      match aggLeaves structs sizeFuel F with
+/-- The fields `tys` of an aggregate to rebuild from the statement `k` and the leaves `ids`: the
+    arguments of its `agg.make` (a leaf's variable, the rebuilt child, `zero.F` for an `F` with no
+    leaf), the next statement and the leaves left.  `rec` rebuilds a child. -/
+def rebuildFields (structs : List (String × List Ty)) (imgs : NatMap Unit)
+    (rec : Nat × List Nat → Ty → Option (Nat × List Nat × Nat)) :
+    List Ty → Nat × List Nat × List AggArg → Option (Nat × List Nat × List AggArg)
+  | [], st => some st
+  | F :: Fs, (k, ids, args) => do
+    let st' ← match aggLeaves structs sizeFuel F with
       | some [] => if Ty.hType structs sizeFuel F then some (k, ids, args ++ [.zero F]) else none
       | some _ =>
         if Ty.value F then
@@ -107,9 +108,22 @@ def matchRebuild (structs : List (String × List Ty)) (body' : List HStmt) :
           | x :: ids' => some (k, ids', args ++ [.op (.var x)])
           | [] => none
         else do
-          let (k₂, ids₂, r) ← matchRebuild structs body' fuel F (k, ids)
-          some (k₂, ids₂, args ++ [.op (.var r)])
+          let (k₂, ids₂, r) ← rec (k, ids) F
+          if (imgs.find? r).isNone then some (k₂, ids₂, args ++ [.op (.var r)]) else none
       | none => none
+    rebuildFields structs imgs rec Fs st'
+
+/-- The post-order `agg.make`s from the statement `k` of `body'` that rebuild an aggregate of type `T`
+    from the leaves `ids` (the first `n` of them for its `n` leaves): the next statement, the leaves
+    left, and the outermost `agg.make`'s result.  The results of the inner ones are not images of the
+    renaming. -/
+def matchRebuild (structs : List (String × List Ty)) (imgs : NatMap Unit) (body' : List HStmt) :
+    Nat → Ty → Nat × List Nat → Option (Nat × List Nat × Nat)
+  | 0, _, _ => none
+  | fuel + 1, T, (k, ids) => do
+    let fs ← T.fieldTys structs
+    let (k₁, ids₁, args) ←
+      rebuildFields structs imgs (fun st F => matchRebuild structs imgs body' fuel F st) fs (k, ids, [])
     match body'[k₁]? with
     | some ⟨[(r, ty)], .aggMake ty' args'⟩ =>
       if ty == T && ty' == T && args' == args then some (k₁ + 1, ids₁, r) else none
@@ -133,7 +147,7 @@ def matchLeaf (X : Out) (blk : Nat) (body' : List HStmt) :
     | .op o =>
       (match body'[k]? with
         | some ⟨[(e, eTy)], .extractConst o' i'⟩ =>
-          if o' == o && i' == i && eTy == childTy then
+          if o' == o && i' == i && eTy == childTy && (X.imgs.find? e).isNone then
             matchLeaf X blk body' (k + 1) (.op (.var e)) childTy rest
           else none
         | _ => none) <|>
@@ -194,8 +208,9 @@ def resultWin (X : Out) (ren : List (Nat × Nat)) (body' : List HStmt) :
     else match expandTy X.structs T with
       | some ls =>
         let leaves := dsts'.take ls.length
-        if leaves.length == ls.length && leaves.map (·.2) == ls.map (·.ty) then
-          match matchRebuild X.structs body' sizeFuel T (k, leaves.map (·.1)) with
+        if leaves.length == ls.length && leaves.map (·.2) == ls.map (·.ty) &&
+            leaves.all (fun p => (X.imgs.find? p.1).isNone) then
+          match matchRebuild X.structs X.imgs body' sizeFuel T (k, leaves.map (·.1)) with
           | some (k', [], root) =>
             if ren.lookup d == some root then do
               let (k'', n) ← resultWin X ren body' k' ds (dsts'.drop ls.length)
@@ -265,8 +280,9 @@ def checkParams (X : Out) (ren : List (Nat × Nat)) (body' : List HStmt) :
     else match expandTy X.structs T with
       | some ls =>
         let leaves := ps'.take ls.length
-        if leaves.length == ls.length && leaves.map (·.2) == ls.map (·.ty) then
-          match matchRebuild X.structs body' sizeFuel T (k, leaves.map (·.1)) with
+        if leaves.length == ls.length && leaves.map (·.2) == ls.map (·.ty) &&
+            leaves.all (fun q => (X.imgs.find? q.1).isNone) then
+          match matchRebuild X.structs X.imgs body' sizeFuel T (k, leaves.map (·.1)) with
           | some (k', [], root) =>
             if ren.lookup p == some root then do
               let (k'', n) ← checkParams X ren body' k' ps (ps'.drop ls.length)
@@ -314,7 +330,10 @@ def checkFuncE (structs : List (String × List Ty)) (sigMap : List (String × Si
   unless hPre f' do throw "the output is not in strict SSA form"
   unless f'.name == f.name do throw "function name"
   let some e' := f'.blocks.head? | throw "the output has no blocks"
-  let X : Out := ⟨structs, Steps.defsOf f'.skel, Steps.domTree f'.skel, makesOf f'⟩
+  let keys := (Steps.defList f.skel).map (·.1)
+  let X : Out := ⟨structs, Steps.defsOf f'.skel, Steps.domTree f'.skel, makesOf f',
+    NatMap.ofList (keys.map fun k => (S11a.renId ren k, ()))⟩
+  unless Steps.distinct (keys.map (S11a.renId ren)) do throw "the renaming is not one-to-one"
   let decls := f.decls
   let plan? := sigMap.lookup f.name
   let (k₀, n₀) ← match plan? with
@@ -350,7 +369,7 @@ def inferResults (structs : List (String × List Ty)) (body' : List HStmt) :
       | [] => (k, acc)
     else match expandTy structs T with
       | some ls =>
-        match matchRebuild structs body' sizeFuel T (k, (dsts'.take ls.length).map (·.1)) with
+        match matchRebuild structs .empty body' sizeFuel T (k, (dsts'.take ls.length).map (·.1)) with
         | some (k', _, root) => inferResults structs body' k' ds (dsts'.drop ls.length) (acc ++ [(d, root)])
         | none => (k, acc)
       | none => (k, acc)
@@ -383,7 +402,7 @@ def inferParams (structs : List (String × List Ty)) (body' : List HStmt) :
     if Ty.value T then inferParams structs body' k ps (ps'.drop 1) acc
     else match expandTy structs T with
       | some ls =>
-        match matchRebuild structs body' sizeFuel T (k, (ps'.take ls.length).map (·.1)) with
+        match matchRebuild structs .empty body' sizeFuel T (k, (ps'.take ls.length).map (·.1)) with
         | some (k', _, root) => inferParams structs body' k' ps (ps'.drop ls.length) (acc ++ [(p, root)])
         | none => (k, acc)
       | none => (k, acc)
