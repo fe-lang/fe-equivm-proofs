@@ -238,25 +238,26 @@ def copyStmts (rn : Operand → Operand) : List (Operand × ArgMode) → List Na
 namespace Cx
 
 /-- The loads after a call: for each used hidden output the load into the alias of the result, each
-    direct result the alias of the new call's.  The loads, the aliases consumed and the results of the
-    hidden outputs that are not used. -/
+    direct result the alias of the new call's.  The loads, the aliases (the result's id and the output's)
+    and the results of the hidden outputs that are not used. -/
 def resultStmts (cx : Cx) : List ((Nat × Ty) × RetMode) → List Nat → List Nat → List Nat →
-    Option (List HStmt × Nat × List Nat)
-  | [], [], [], [] => some ([], 0, [])
+    Option (List HStmt × List (Nat × Nat) × List Nat)
+  | [], [], [], [] => some ([], [], [])
   | ((d, _), .direct _) :: rest, d' :: ds', os, ls =>
     if cx.ren.lookup d == some d' then
-      (resultStmts cx rest ds' os ls).map fun (ss, a, us) => (ss, a + 1, us)
+      (resultStmts cx rest ds' os ls).map fun (ss, al, us) => (ss, (d, d') :: al, us)
     else none
   | ((d, _), .out T) :: rest, ds', o :: os, ls =>
     if cx.used.contains d then
       match ls with
       | l :: ls' =>
         if cx.ren.lookup d == some l then
-          (resultStmts cx rest ds' os ls').map fun (ss, a, us) => (loadStmt l T o :: ss, a + 1, us)
+          (resultStmts cx rest ds' os ls').map fun (ss, al, us) =>
+            (loadStmt l T o :: ss, (d, l) :: al, us)
         else none
       | [] => none
     else if (cx.ren.lookup d).isNone then
-      (resultStmts cx rest ds' os ls).map fun (ss, a, us) => (ss, a, d :: us)
+      (resultStmts cx rest ds' os ls).map fun (ss, al, us) => (ss, al, d :: us)
     else none
   | _, _, _, _ => none
 
@@ -267,17 +268,17 @@ def callWin (cx : Cx) (s : HStmt) (g : String) (args : List Operand) (gp : SigPl
     (out : List HStmt) : Except String (List HStmt × Nat × List Nat × List Nat) :=
   if s.dsts.map (·.2) != gp.inRets then .error "a call's results differ in type from the callee's"
   else if args.length != gp.args.length || h.os.length != gp.outTys.length ||
-      h.ds'.length != gp.outRetTys.length then
+      h.ds'.length != gp.outRetTys.length || !decide (s.dsts.map (·.1)).Nodup then
     .error "a call's arguments differ in number from the callee's"
   else
     match copyStmts cx.rn (args.zip gp.args) h.cs, cx.resultStmts (s.dsts.zip gp.rets) h.ds' h.os h.ls with
-    | some (cps, newArgs), some (lds, a, us) =>
+    | some (cps, newArgs), some (lds, al, us) =>
       let stmts := (h.os.zip gp.outTys).map (fun p => allocStmt p.1 p.2) ++ cps ++
         [⟨h.ds'.zip gp.outRetTys, .base (.call g (h.os.map Operand.var ++ newArgs))⟩] ++ lds
       if !((h.os ++ h.cs).all fun x => !(cx.ren.any fun p => p.2 == x)) then
         .error "a block of a call's window is the alias of a value"
       else if decide (out.take stmts.length = stmts) then
-        .ok (out.drop stmts.length, a, h.os ++ h.cs ++ h.ds' ++ h.ls, us)
+        .ok (out.drop stmts.length, al.length, h.os ++ h.cs ++ h.ds' ++ h.ls, us)
       else .error "the window of a call is not the plan's"
     | _, _ => .error "the window of a call is not the plan's"
 

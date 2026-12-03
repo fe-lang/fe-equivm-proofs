@@ -228,7 +228,8 @@ theorem forall₂_imp_mem {α β : Type} {R S : α → β → Prop} :
 theorem exec_copies {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (rn : Operand → Operand) :
     ∀ (l : List (Operand × ArgMode)) (cs : List Nat) (ss : List HStmt) (as : List Operand)
       (ys vs : List H.Val) (rest : List HStmt) (env' : HEnv) (st' : H.State) (bo : (HLang c I).BO)
-      (w : InjW) (st : H.State),
+      (w ρ : InjW) (st : H.State), ρ.inj = w.inj → ρ.nL ≤ st'.blocks.size →
+      (∀ b, st'.blocks.size ≤ b → ρ.inj.map b = none ∧ ρ.priv b = none) →
       copyStmts rn l cs = some (ss, as) → cs.Nodup → (∀ p ∈ l, ∀ x ∈ (rn p.1).ids, x ∉ cs) →
       (∀ p ∈ l, ∀ T, p.2 = .byval T → ∃ n, H.sizeOf c.structs sizeFuel T = some n ∧ 0 < n ∧
         Ty.hType c.structs sizeFuel T = true) →
@@ -239,10 +240,10 @@ theorem exec_copies {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (r
         st'.blocks.size ≤ st₁'.blocks.size ∧ (∀ b, b < st'.blocks.size → st₁'.blocks[b]? = st'.blocks[b]?) ∧
         st₁'.world = st'.world ∧ st₁'.heapReq = st'.heapReq ∧ (∀ x, x ∉ cs → env₁'[x]? = env'[x]?) ∧
         StRelW w st₁' st ∧ as.mapM (H.evalOp env₁') = some vs' ∧
-        ArgsRel c.structs w st₁' (l.map (·.2)) vs' vs bs ∧
+        ArgsRel c.structs ρ st₁' (l.map (·.2)) vs' vs bs ∧
         (∀ b ∈ bs, st'.blocks.size ≤ b ∧ b < st₁'.blocks.size) ∧ bs.Nodup ∧
         ExecBodyO (HLang c I) C' env₁' rest st₁' bo
-  | [], cs, ss, as, ys, vs, rest, env', st', bo, w, st, hcp, hcs, hfr, hpos, hys, hvs, hs, h => by
+  | [], cs, ss, as, ys, vs, rest, env', st', bo, w, ρ, st, hρ, hnL, hρ', hcp, hcs, hfr, hpos, hys, hvs, hs, h => by
     cases cs with
     | cons _ _ => simp [copyStmts] at hcp
     | nil =>
@@ -251,7 +252,7 @@ theorem exec_copies {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (r
       cases hys; cases hvs
       exact ⟨env', st', [], [], Nat.le_refl _, fun _ _ => rfl, rfl, rfl, fun _ _ => rfl, hs,
         by simp, .nil, by simp, List.nodup_nil, by simpa using h⟩
-  | (a, .direct T) :: l, cs, ss, as, ys, vs, rest, env', st', bo, w, st, hcp, hcs, hfr, hpos, hys, hvs, hs, h => by
+  | (a, .direct T) :: l, cs, ss, as, ys, vs, rest, env', st', bo, w, ρ, st, hρ, hnL, hρ', hcp, hcs, hfr, hpos, hys, hvs, hs, h => by
     simp only [copyStmts, Option.map_eq_some_iff, Prod.exists] at hcp
     obtain ⟨ss', as', hcp', hss⟩ := hcp
     simp only [Prod.mk.injEq] at hss
@@ -265,7 +266,7 @@ theorem exec_copies {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (r
     obtain ⟨hy, hys'⟩ := List.forall₂_cons.mp hys
     obtain ⟨hv, hvs'⟩ := List.forall₂_cons.mp hvs
     obtain ⟨env₁, st₁, vs'', bs, hsz, hold, hw, hh, henv, hrel, hmap, hargs, hbs, hnd, hexec⟩ :=
-      exec_copies rn l cs ss' as' ys' vs₀ rest env' st' bo w st hcp' hcs
+      exec_copies rn l cs ss' as' ys' vs₀ rest env' st' bo w ρ st hρ hnL hρ' hcp' hcs
         (fun p hp => hfr p (List.mem_cons_of_mem _ hp))
         (fun p hp T hT => hpos p (List.mem_cons_of_mem _ hp) T hT) hys' hvs' hs h
     refine ⟨env₁, st₁, y :: vs'', bs, hsz, hold, hw, hh, henv, hrel, ?_, ?_, hbs, hnd, hexec⟩
@@ -276,8 +277,8 @@ theorem exec_copies {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (r
       simp only [List.map_cons] at hy
       rw [hy]
       rfl
-    · exact .direct hv hargs
-  | (a, .byval T) :: l, cs, ss, as, ys, vs, rest, env', st', bo, w, st, hcp, hcs, hfr, hpos, hys, hvs, hs, h => by
+    · exact .direct (hρ ▸ hv) hargs
+  | (a, .byval T) :: l, cs, ss, as, ys, vs, rest, env', st', bo, w, ρ, st, hρ, hnL, hρ', hcp, hcs, hfr, hpos, hys, hvs, hs, h => by
     cases cs with
     | nil => simp [copyStmts] at hcp
     | cons c₀ cs₀ =>
@@ -325,10 +326,10 @@ theorem exec_copies {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (r
         obtain ⟨-, rfl⟩ := hSt
         obtain ⟨-, -, rfl⟩ := Cfg.AdceH.bindVals_iff.mp hbindS
         simp only [storeStmt, List.zip_nil_left, List.foldl_nil] at hrestS
-        obtain ⟨hAL, hnL, hdom, hpriv⟩ := StRelW.allocObj_left hs n addr fresh
+        obtain ⟨hAL, -, hdom, hpriv⟩ := StRelW.allocObj_left hs n addr fresh
         have hs₃ := hAL.write_unmapped_left (b' := st'.blocks.size) hdom hpriv 0 y.cells
-        obtain ⟨blk₁, hblk₁, hHold⟩ := holds_of_write (inj := w.inj) (v := v) hNew
-          (FreshBlk.of_alloc hn ha hf) hht hfitY hv
+        obtain ⟨blk₁, hblk₁, hHold⟩ := holds_of_write (inj := ρ.inj) (v := v) hNew
+          (FreshBlk.of_alloc hn ha hf) hht hfitY (hρ ▸ hv)
         have hsz₂ : (st'.allocObj n addr fresh).blocks.size = st'.blocks.size + 1 := H.allocObj_size _ _ _ _
         have hsz₃ : ((st'.allocObj n addr fresh).write (.at st'.blocks.size 0) y.cells).blocks.size =
             st'.blocks.size + 1 := by rw [H.write_blocks_size, hsz₂]
@@ -337,7 +338,8 @@ theorem exec_copies {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (r
           rw [insert_get, if_neg (fun e => hx e.symm)]
         obtain ⟨env₄, st₄, vs'', bs, hsz, hold, hw, hh, henv, hrel, hmap, hargs, hbs, hnd, hexec⟩ :=
           exec_copies rn l cs₀ ss' as' ys' vs₀ rest (env'.insert c₀ (H.Val.ptr st'.blocks.size 0))
-          ((st'.allocObj n addr fresh).write (.at st'.blocks.size 0) y.cells) bo w st hcp'
+          ((st'.allocObj n addr fresh).write (.at st'.blocks.size 0) y.cells) bo w ρ st hρ (by rw [hsz₃]; omega)
+          (fun b hb => hρ' b (by rw [hsz₃] at hb; omega)) hcp'
           (List.nodup_cons.mp hcs).2
           (fun p hp x hx hm => hfr p (List.mem_cons_of_mem _ hp) x hx (List.mem_cons_of_mem _ hm))
           (fun p hp T' hT' => hpos p (List.mem_cons_of_mem _ hp) T' hT')
@@ -370,7 +372,7 @@ theorem exec_copies {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (r
           simp only [this, hmap]
           rfl
         · simp only [List.map_cons]
-          refine .byval (blk := blk₁) hnL hdom hpriv ?_ ?_ hargs
+          refine .byval (blk := blk₁) hnL (hρ' _ (Nat.le_refl _)).1 (hρ' _ (Nat.le_refl _)).2 ?_ ?_ hargs
           · rw [hold _ (by rw [hsz₃]; omega)]
             exact hbN
           · exact hHold
@@ -393,5 +395,181 @@ theorem exec_copies {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (r
     · exfalso
       obtain ⟨n, addr, fresh, -, -, -, h⟩ := hstep_alloc hstA
       cases h
+
+
+/-- The load of a block `obj.load` can read, and the value it reads. -/
+theorem hstep_load {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : H.State} {l o : Nat} {T : Ty}
+    {r : SRes H.Val H.State H.Outcome} {b : Nat} {inj : Inj} {v : H.Val}
+    (hc : env[o]? = some (.ptr b 0)) (hl : ObjLoadable c.structs inj st b T v)
+    (h : HStep c I env st (loadStmt l T o) r) :
+    ∃ v', ValRel inj v' v ∧ r = .ok [v'] st := by
+  obtain ⟨n, blk, v', hn, hn0, hht, hblk, hsz, hlt, hw, hload, hrel⟩ := hl
+  have hc' : H.evalOp env (.var o) = some (.ptr b 0) := hc
+  have hrange := range_ptr_zero hblk hsz hlt (by omega)
+  have key : H.stepInst c I env st (loadStmt l T o).inst = .ok [v'] st := by
+    simp [loadStmt, H.stepInst, hc', hht, hn, hrange, hw, hload, H.Val.isScalar]
+  have := HStep.of_ok (s := loadStmt l T o) (by simp [loadStmt]) (by simp [loadStmt]) (by simp [loadStmt]) key h
+  exact ⟨v', hrel, this⟩
+
+
+
+theorem nodup_mid_ds {os ds ls : List Nat} {d : Nat} (h : (os ++ d :: ds ++ ls).Nodup) :
+    d ∉ os ++ ds ++ ls ∧ (os ++ ds ++ ls).Nodup := by
+  have hp : (os ++ d :: ds ++ ls).Perm (d :: (os ++ ds ++ ls)) := by
+    have := (List.perm_middle (l₁ := os) (l₂ := ds) (a := d)).append_right ls
+    simpa using this
+  exact List.nodup_cons.mp (hp.nodup_iff.mp h)
+
+theorem nodup_mid_ls {os ds ls : List Nat} {l : Nat} (h : (os ++ ds ++ l :: ls).Nodup) :
+    l ∉ os ++ ds ++ ls ∧ (os ++ ds ++ ls).Nodup := by
+  have hp : (os ++ ds ++ l :: ls).Perm (l :: (os ++ ds ++ ls)) := List.perm_middle
+  exact List.nodup_cons.mp (hp.nodup_iff.mp h)
+
+theorem nodup_head_os {os ds ls : List Nat} {o : Nat} (h : (o :: os ++ ds ++ ls).Nodup) :
+    o ∉ os ++ ds ++ ls ∧ (os ++ ds ++ ls).Nodup := by
+  simpa using List.nodup_cons.mp (by simpa using h : (o :: (os ++ ds ++ ls)).Nodup)
+
+
+/-- The loads after a call and the aliases of the results they bind. -/
+theorem exec_results {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (cx : Cx) (inj : Inj)
+    (st₁' : H.State) :
+    ∀ (dm : List ((Nat × Ty) × RetMode)) (ds' os ls : List Nat) (lds : List HStmt) (al : List (Nat × Nat))
+      (us outBs : List Nat) (vs' vs : List H.Val) (rest : List HStmt) (env'' : HEnv)
+      (bo : (HLang c I).BO),
+      (dm.map (·.1.1)).Nodup → cx.resultStmts dm ds' os ls = some (lds, al, us) →
+      RetsRel c.structs inj st₁' (dm.map (·.2)) outBs vs' vs →
+      List.Forall₂ (fun o b => env''[o]? = some (.ptr b 0)) os outBs →
+      List.Forall₂ (fun d' v' => env''[d']? = some v') ds' vs' → (os ++ ds' ++ ls).Nodup →
+      ExecBodyO (HLang c I) C' env'' (lds ++ rest) st₁' bo →
+      ∃ env₃ : HEnv, ExecBodyO (HLang c I) C' env₃ rest st₁' bo ∧ (∀ x, x ∉ ls → env₃[x]? = env''[x]?) ∧
+        (∀ p ∈ al, p.1 ∈ dm.map (·.1.1)) ∧
+        ∀ p ∈ al, ∀ v, ((dm.map (·.1.1)).zip vs).lookup p.1 = some v →
+          ∃ v', env₃[p.2]? = some v' ∧ ValRel inj v' v := by
+  intro dm
+  induction dm with
+  | nil =>
+    intro ds' os ls lds al us outBs vs' vs rest env'' bo hdn hres hrel hos hds hnd hrun
+    cases ds' <;> cases os <;> cases ls <;> simp [Cx.resultStmts] at hres
+    obtain ⟨rfl, rfl, rfl⟩ := hres
+    exact ⟨env'', by simpa using hrun, fun _ _ => rfl, by simp, by simp⟩
+  | cons dmh dmt ih =>
+    obtain ⟨⟨d, Td⟩, md⟩ := dmh
+    intro ds' os ls lds al us outBs vs' vs rest env'' bo hdn hres hrel hos hds hnd hrun
+    simp only [List.map_cons, List.nodup_cons] at hdn
+    cases md with
+    | direct T =>
+      cases ds' with
+      | nil => simp [Cx.resultStmts] at hres
+      | cons d' ds'' =>
+        simp only [Cx.resultStmts] at hres
+        split at hres
+        · obtain ⟨⟨ss₀, al₀, us₀⟩, h₀, hres⟩ := Option.map_eq_some_iff.mp hres
+          simp only [Prod.mk.injEq] at hres
+          obtain ⟨rfl, rfl, rfl⟩ := hres
+          simp only [List.map_cons] at hrel
+          cases hrel with
+          | direct hv hrel' =>
+          rename_i v' v vs'₀ vs₀
+          obtain ⟨hd', hds'⟩ := List.forall₂_cons.mp hds
+          obtain ⟨hdn1, hnd'⟩ := nodup_mid_ds hnd
+          obtain ⟨env₃, hexec, henv, hdom, halias⟩ := ih ds'' os ls _ al₀ us₀ outBs vs'₀ vs₀ rest env'' bo hdn.2
+            h₀ hrel' hos hds' hnd' hrun
+          refine ⟨env₃, hexec, henv, ?_, ?_⟩
+          · intro p hp
+            simp only [List.mem_cons] at hp
+            rcases hp with rfl | hp
+            · simp
+            · exact List.mem_cons_of_mem _ (hdom p hp)
+          · intro p hp v₁ hv₁
+            simp only [List.mem_cons] at hp
+            rcases hp with rfl | hp
+            · simp only [List.map_cons, List.zip_cons_cons, List.lookup, beq_self_eq_true, ↓reduceIte,
+                Option.some.injEq] at hv₁
+              subst hv₁
+              refine ⟨v', ?_, hv⟩
+              rw [henv d' (fun hm => hdn1 (by simp [hm]))]
+              exact hd'
+            · refine halias p hp v₁ ?_
+              have hne : p.1 ≠ d := fun e => hdn.1 (e ▸ hdom p hp)
+              simpa [List.lookup, beq_eq_false_iff_ne.mpr hne] using hv₁
+        · simp at hres
+    | out T =>
+      cases os with
+      | nil => simp [Cx.resultStmts] at hres
+      | cons o os' =>
+        simp only [Cx.resultStmts] at hres
+        simp only [List.map_cons] at hrel
+        cases hrel with
+        | out hl hrel' =>
+        rename_i b bs v vs₀
+        obtain ⟨ho, hos'⟩ := List.forall₂_cons.mp hos
+        by_cases hu : cx.used.contains d = true
+        · rw [if_pos hu] at hres
+          cases ls with
+          | nil => simp at hres
+          | cons l ls' =>
+            simp only at hres
+            split at hres
+            · obtain ⟨⟨ss₀, al₀, us₀⟩, h₀, hres⟩ := Option.map_eq_some_iff.mp hres
+              simp only [Prod.mk.injEq] at hres
+              obtain ⟨rfl, rfl, rfl⟩ := hres
+              obtain ⟨hl1, hnd1⟩ := nodup_mid_ls hnd
+              obtain ⟨ho1, hnd2⟩ := nodup_head_os hnd1
+              simp only [List.cons_append] at hrun
+              rcases exec_cons_nocall (loadStmt_nocall l T o) hrun with
+                ⟨vs₂, st₂, env₂, hst, hbind, hrest⟩ | ⟨x, hst, rfl⟩
+              · obtain ⟨v'', hv'', he⟩ := hstep_load ho hl hst
+                simp only [SRes.ok.injEq] at he
+                obtain ⟨rfl, rfl⟩ := he
+                obtain ⟨-, -, rfl⟩ := Cfg.AdceH.bindVals_iff.mp hbind
+                simp only [loadStmt, List.zip_cons_cons, List.zip_nil_left, List.foldl_cons,
+                  List.foldl_nil] at hrest
+                simp only [List.mem_append, List.mem_cons, not_or] at hl1
+                obtain ⟨⟨⟨hlo, hlos⟩, hlds⟩, hlls⟩ := hl1
+                obtain ⟨env₃, hexec, henv, hdom, halias⟩ := ih ds' os' ls' _ al₀ us₀ bs vs' vs₀ rest
+                  (env''.insert l v'') bo hdn.2 h₀ hrel'
+                  (forall₂_imp_mem hos' fun o' ho' b' h => by
+                    rw [insert_get, if_neg (fun e => hlos (by rw [e]; exact ho'))]; exact h)
+                  (forall₂_imp_mem hds fun d' hd' v' h => by
+                    rw [insert_get, if_neg (fun e => hlds (by rw [e]; exact hd'))]; exact h) hnd2 hrest
+                refine ⟨env₃, hexec, ?_, ?_, ?_⟩
+                · intro x hx
+                  simp only [List.mem_cons, not_or] at hx
+                  rw [henv x hx.2, insert_get, if_neg (fun e => hx.1 e.symm)]
+                · intro p hp
+                  simp only [List.mem_cons] at hp
+                  rcases hp with rfl | hp
+                  · simp
+                  · exact List.mem_cons_of_mem _ (hdom p hp)
+                · intro p hp v₁ hv₁
+                  simp only [List.mem_cons] at hp
+                  rcases hp with rfl | hp
+                  · simp only [List.map_cons, List.zip_cons_cons, List.lookup, beq_self_eq_true, ↓reduceIte,
+                      Option.some.injEq] at hv₁
+                    subst hv₁
+                    refine ⟨v'', ?_, hv''⟩
+                    rw [henv l hlls, insert_get, if_pos rfl]
+                  · refine halias p hp v₁ ?_
+                    have hne : p.1 ≠ d := fun e => hdn.1 (e ▸ hdom p hp)
+                    simpa [List.lookup, beq_eq_false_iff_ne.mpr hne] using hv₁
+              · exfalso
+                obtain ⟨v'', -, he⟩ := hstep_load ho hl hst
+                cases he
+            · simp at hres
+        · rw [if_neg hu] at hres
+          split at hres
+          · obtain ⟨⟨ss₀, al₀, us₀⟩, h₀, hres⟩ := Option.map_eq_some_iff.mp hres
+            simp only [Prod.mk.injEq] at hres
+            obtain ⟨rfl, rfl, rfl⟩ := hres
+            obtain ⟨-, hnd'⟩ := nodup_head_os hnd
+            obtain ⟨env₃, hexec, henv, hdom, halias⟩ := ih ds' os' ls _ al₀ us₀ bs vs' vs₀ rest env'' bo hdn.2
+              h₀ hrel' hos' hds hnd' hrun
+            refine ⟨env₃, hexec, henv, fun p hp => List.mem_cons_of_mem _ (hdom p hp), ?_⟩
+            intro p hp v₁ hv₁
+            refine halias p hp v₁ ?_
+            have hne : p.1 ≠ d := fun e => hdn.1 (e ▸ hdom p hp)
+            simpa [List.lookup, beq_eq_false_iff_ne.mpr hne] using hv₁
+          · simp at hres
+
 
 end Fe.Sonatina.Stage3.Place.ObjByval
