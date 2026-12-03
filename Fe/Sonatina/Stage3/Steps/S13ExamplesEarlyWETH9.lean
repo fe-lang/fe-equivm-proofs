@@ -79,7 +79,6 @@ theorem WETH9.globalsRead_early :
       (WETH9.early.before (WETH9.mem.before (WETH9.pre.before WETH9.before))).init.GlobalsRead
         _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.initBin := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.code_init]
-  exact slice3c_globalsRead (r := WETH9.pre) (m := WETH9.mem) (e := WETH9.early) WETH9.s13_check_h
-    (embedsGlobals_read WETH9.embedsGlobals)
+  exact slice3c_globalsRead (r := WETH9.pre) (m := WETH9.mem) (e := WETH9.early) _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.placeCheck WETH9.s13_check_h
 
 end Fe.Sonatina.Stage3.Place.S13.Examples

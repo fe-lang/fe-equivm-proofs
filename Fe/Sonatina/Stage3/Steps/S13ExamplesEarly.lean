@@ -82,8 +82,7 @@ theorem FeConstant.globalsRead_early :
       (FeConstant.early.before (FeConstant.mem.before (FeConstant.pre.before FeConstant.before))).init.GlobalsRead
         _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.initBin := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.code_init]
-  exact slice3c_globalsRead (r := FeConstant.pre) (m := FeConstant.mem) (e := FeConstant.early) FeConstant.s13_check_h
-    (embedsGlobals_read FeConstant.embedsGlobals)
+  exact slice3c_globalsRead (r := FeConstant.pre) (m := FeConstant.mem) (e := FeConstant.early) _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.placeCheck FeConstant.s13_check_h
 
 /-! ## FeERC20 -/
 
@@ -144,7 +143,6 @@ theorem FeERC20.globalsRead_early :
       (FeERC20.early.before (FeERC20.mem.before (FeERC20.pre.before FeERC20.before))).init.GlobalsRead
         _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.initBin := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.code_init]
-  exact slice3c_globalsRead (r := FeERC20.pre) (m := FeERC20.mem) (e := FeERC20.early) FeERC20.s13_check_h
-    (embedsGlobals_read FeERC20.embedsGlobals)
+  exact slice3c_globalsRead (r := FeERC20.pre) (m := FeERC20.mem) (e := FeERC20.early) _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.placeCheck FeERC20.s13_check_h
 
 end Fe.Sonatina.Stage3.Place.S13.Examples

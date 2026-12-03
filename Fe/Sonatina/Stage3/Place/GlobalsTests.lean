@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Place.Globals
+import Fe.Sonatina.Stage3.Place.Fixture
 
 /-!
 # Tests of `Sidecar.embedsGlobals`
@@ -50,13 +51,13 @@ def modText (decls : List String) : String :=
   "\n".intercalate (["target = \"evm-ethereum-osaka\""] ++ decls ++
     ["func private %main() {\n    block0:\n        evm_stop;\n}\n"])
 
-/-- What `embedsGlobals` says of the fixture with the declarations `decls` in section `sec`'s
+/-- What `k` says of the fixture with the declarations `decls` in section `sec`'s
     module, `data` after the section's bytecode, and these entries `(symbol, offset past the
     bytecode, size)` in both symbol tables.  `tweak n` edits the sidecar, `n` being the length of
     the bytecode. -/
-def verdict (sec : String) (decls : List String) (data : List UInt8)
-    (syms : List (String × Nat × Nat)) (tweak : Nat → Sidecar → Sidecar := fun _ s => s) :
-    IO Bool := do
+def verdictWith (k : Sidecar → H.Object → Bool) (sec : String) (decls : List String)
+    (data : List UInt8) (syms : List (String × Nat × Nat))
+    (tweak : Nat → Sidecar → Sidecar := fun _ s => s) : IO Bool := do
   let (s, h) ← load
   let some c := s.section? sec | fail s!"no section {sec}"
   let n := c.bytecode.size
@@ -72,7 +73,13 @@ def verdict (sec : String) (decls : List String) (data : List UInt8)
     { hs with module := { hs.module with structs := hs.module.structs ++ m.structs,
                                          globals := m.globals },
               symbols := hs.symbols ++ tbl }
-  return s'.embedsGlobals h'
+  return k s' h'
+
+/-- What `embedsGlobals` says of the same. -/
+def verdict (sec : String) (decls : List String) (data : List UInt8)
+    (syms : List (String × Nat × Nat)) (tweak : Nat → Sidecar → Sidecar := fun _ s => s) :
+    IO Bool :=
+  verdictWith (fun s h => s.embedsGlobals h) sec decls data syms tweak
 
 def expect (what : String) (want : Bool) (got : IO Bool) : IO Unit := do
   if (← got) != want then fail s!"{what}: {if want then "rejected" else "accepted"}"
@@ -255,5 +262,26 @@ example {hs : HSection} {code : ByteArray} {codeSize : Nat}
   have hlt : off + k < 2 ^ 256 := by omega
   rw [Nat.mod_eq_of_lt hlt]
   exact ⟨bs, hbs, hread⟩
+
+-- `embedsGlobals` is part of `placeCheck`: with the fixture's records, a global that passes keeps
+-- `placeCheck` true, and one whose data byte is flipped makes it false, though S14 of each section
+-- and the spill links still accept (`embedsGlobals` is the one conjunct that fails).
+#eval show IO Unit from do
+  let (_, _, rr, ri) ← IO.ofExcept (slice1FixtureOf (← IO.FS.readFile fixture))
+  let place : Sidecar → H.Object → Bool := fun s h => s.placeCheck h rr ri
+  let rest : Sidecar → H.Object → Bool := fun s h =>
+    placeSec s.asLowered h.runtime "runtime" rr && placeSec s.asLowered h.init "init" ri &&
+      spillLinkSec s h.runtime "runtime" rr && spillLinkSec s h.init "init" ri
+  let (s, h) ← load
+  unless place s h do fail "the fixture's placeCheck"
+  for sec in ["runtime", "init"] do
+    expect s!"placeCheck with a global ({sec})" true (verdictWith place sec [g16] d16 [("$g", 0, 6)])
+    expect s!"placeCheck, byte flipped ({sec})" false
+      (verdictWith place sec [g16] (d16.set 0 (d16[0]! ^^^ 1)) [("$g", 0, 6)])
+    expect s!"the rest of placeCheck, byte flipped ({sec})" true
+      (verdictWith rest sec [g16] (d16.set 0 (d16[0]! ^^^ 1)) [("$g", 0, 6)])
+    expect s!"placeCheck, offset moved ({sec})" false (verdictWith place sec [g16] d16 [("$g", 1, 6)])
+    expect s!"placeCheck, undeclared symbol ({sec})" false
+      (verdictWith place sec [g16] d16 [("$g", 0, 6), ("$h", 0, 6)])
 
 end Fe.Sonatina.Stage3.Place.GlobalsTests
