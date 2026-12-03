@@ -55,7 +55,7 @@ theorem chain_run (hL : TunLang L) (hB : ∀ id, X.B.find? id = Y.block? f id) :
     exact ⟨p, e, st, e₁, hb, he, hbody, fun r ht o ho => (OneBlock.of_term hb he hbody ht).exec ho⟩
   | @step b mb m ss l hs hj hk hf hph hrest ih =>
     intro hb e p st e₁ he e₂ st₂ hbody
-    rcases ExecBodyO.append_inv hbody with ⟨x, hx, _⟩ | ⟨e₃, st₃, h₁, h₂⟩
+    rcases ExecBodyO.split hbody with ⟨x, hx, _⟩ | ⟨e₃, st₃, h₁, h₂⟩
     · cases hx
     obtain ⟨d, hd, hterm⟩ := hL.jump hj
     obtain rfl : d = m := by simpa using hd
@@ -84,7 +84,7 @@ theorem chain_halt (hL : TunLang L) (hB : ∀ id, X.B.find? id = Y.block? f id) 
     exact .done (.bodyHalt hb he hbody)
   | @step b mb m ss l hs hj hk hf hph hrest ih =>
     intro hb e p st e₁ he x hbody
-    rcases ExecBodyO.append_inv hbody with ⟨x', hx, hh⟩ | ⟨e₃, st₃, h₁, h₂⟩
+    rcases ExecBodyO.split hbody with ⟨x', hx, hh⟩ | ⟨e₃, st₃, h₁, h₂⟩
     · cases hx
       exact .done (.bodyHalt hb he hh)
     obtain ⟨d, hd, hterm⟩ := hL.jump hj

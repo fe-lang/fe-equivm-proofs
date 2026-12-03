@@ -1,4 +1,5 @@
 import Fe.Sonatina.Cfg.MergeCheck
+import Fe.Sonatina.Cfg.MiniAdce
 
 /-!
 # The runs the merging check matches (`s3/merge`)
@@ -165,44 +166,11 @@ theorem phisAgreeR_forall₂ {hops : List (B × Nat)} {q last : Nat} :
     exact .cons h.1 (phisAgreeR_forall₂ h.2)
   | [], _ :: _, h | _ :: _, [], h => by simp [phisAgreeR] at h
 
-/-! ## Statements run in sequence, and an environment of the output's definitions -/
+/-! ## An environment of the output's definitions (`ExecBodyO.split` and `append_halt` are `MiniAdce`'s) -/
 
 section body
 
 variable {L : Lang Y} {C : CallRel L}
-
-/-- A run of statements one after the other: either the first part halts, or it goes on and the second
-    ends the run. -/
-theorem ExecBodyO.append_inv : ∀ {xs ys : List S} {env : L.Env} {st : L.St} {o : L.BO},
-    ExecBodyO L C env (xs ++ ys) st o →
-    (∃ x, o = .halt x ∧ ExecBodyO L C env xs st (.halt x)) ∨
-      ∃ e₂ st₂, ExecBodyO L C env xs st (.cont e₂ st₂) ∧ ExecBodyO L C e₂ ys st₂ o
-  | [], ys, env, st, o, h => .inr ⟨env, st, .nil, h⟩
-  | s :: xs, ys, env, st, o, h => by
-    rw [List.cons_append] at h
-    cases h with
-    | step hs hb hr =>
-      rcases ExecBodyO.append_inv hr with ⟨x, rfl, hx⟩ | ⟨e₂, st₂, h₁, h₂⟩
-      · exact .inl ⟨x, rfl, .step hs hb hx⟩
-      · exact .inr ⟨e₂, st₂, .step hs hb h₁, h₂⟩
-    | halt hs => exact .inl ⟨_, rfl, .halt hs⟩
-    | call hs ha hc hb hr =>
-      rcases ExecBodyO.append_inv hr with ⟨x, rfl, hx⟩ | ⟨e₂, st₂, h₁, h₂⟩
-      · exact .inl ⟨x, rfl, .call hs ha hc hb hx⟩
-      · exact .inr ⟨e₂, st₂, .call hs ha hc hb h₁, h₂⟩
-    | callHalt hs ha hc => exact .inl ⟨_, rfl, .callHalt hs ha hc⟩
-
-/-- A run of statements that halts in a prefix halts. -/
-theorem ExecBodyO.append_halt : ∀ {xs ys : List S} {env : L.Env} {st : L.St} {x : L.H},
-    ExecBodyO L C env xs st (.halt x) → ExecBodyO L C env (xs ++ ys) st (.halt x)
-  | _, ys, env, st, x, h => by
-    generalize ho : BOut.halt x = o at h
-    induction h with
-    | nil => cases ho
-    | step hs hb hr ih => exact .step hs hb (ih ho)
-    | halt hs => cases ho; exact .halt hs
-    | call hs ha hc hb hr ih => exact .call hs ha hc hb (ih ho)
-    | callHalt hs ha hc => cases ho; exact .callHalt hs ha hc
 
 /-- The environment of a run of statements binds only identifiers the statements define, if it starts
     with such. -/
