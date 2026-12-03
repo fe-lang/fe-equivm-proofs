@@ -484,6 +484,7 @@ theorem dead_ovf {oop : OvfOp} {a b : Operand} {d₁ d₂ : Nat} {τ₁ τ₂ : 
     simp only [opBits, hta, htb, Option.map_some, Option.some.injEq] at hna hbits
     have hbx : xa.bits = xb.bits := by rw [fits_bits hfa, fits_bits hfb]; exact hna.trans hbits
     have hn : xa.bits = n := (fits_bits hfa).trans hna
+    have hbits' : ta.bits = tb.bits := hna.trans hbits
     rcases hp : OvfOp.eval oop xa.bits (st.word xa) (st.word xb) with ⟨r, fl⟩
     have hr : r < 2 ^ xa.bits := by
       have := ovfEval_lt oop xa.bits (st.word xa) (st.word xb)
@@ -491,12 +492,41 @@ theorem dead_ovf {oop : OvfOp} {a b : Operand} {d₁ d₂ : Nat} {τ₁ τ₂ : 
       exact this
     subst hτ₂ hτ₁
     have hp' : OvfOp.eval oop xb.bits (st.word xa) (st.word xb) = (r, fl) := by rw [← hbx]; exact hp
-    refine DeadAt.ok2 (v₁ := H.Val.int xa.bits r) (v₂ := H.Val.int 1 (if fl then 1 else 0)) hd (by
-      rw [hinst]
-      simp [H.stepInst, hxa, hxb, Val.isScalar_of_fits hfa, Val.isScalar_of_fits hfb, hbx, hp']) ?_ ?_
-    · rw [hn] at hr ⊢
-      exact Val.fitsIn_of_fits (fits_int_self hr)
-    · exact fits_i1 _ _
+    -- The first result is `add`'s or `sub`'s for `uaddo`, `saddo` and `usubo`, `ssubo` (a pointer
+    -- operand keeps its origin), the wrapped integer for the others; it fits the width in each
+    -- case.
+    have hok : ∀ v₁ : H.Val, v₁.fits (.int n) = true →
+        H.stepInst c I env st (.base (.ovf oop a b)) =
+          .ok [v₁, H.Val.int 1 (if fl then 1 else 0)] st → DeadAt c I env st s :=
+      fun v₁ hfit hstep => DeadAt.ok2 (v₁ := v₁) (v₂ := H.Val.int 1 (if fl then 1 else 0)) hd
+        (by rw [hinst]; exact hstep) (Val.fitsIn_of_fits hfit) (fits_i1 _ _)
+    cases oop with
+    | uaddo =>
+      obtain ⟨v, hv, hfv⟩ := binVal_fits st (op := .add) rfl hfa hfb hbits' (Or.inr rfl)
+      rw [hna] at hfv
+      exact hok v hfv (by
+        simp [H.stepInst, hxa, hxb, Val.isScalar_of_fits hfa, Val.isScalar_of_fits hfb, hbx, hp', hv])
+    | saddo =>
+      obtain ⟨v, hv, hfv⟩ := binVal_fits st (op := .add) rfl hfa hfb hbits' (Or.inr rfl)
+      rw [hna] at hfv
+      exact hok v hfv (by
+        simp [H.stepInst, hxa, hxb, Val.isScalar_of_fits hfa, Val.isScalar_of_fits hfb, hbx, hp', hv])
+    | usubo =>
+      obtain ⟨v, hv, hfv⟩ := binVal_fits st (op := .sub) rfl hfa hfb hbits' (Or.inr rfl)
+      rw [hna] at hfv
+      exact hok v hfv (by
+        simp [H.stepInst, hxa, hxb, Val.isScalar_of_fits hfa, Val.isScalar_of_fits hfb, hbx, hp', hv])
+    | ssubo =>
+      obtain ⟨v, hv, hfv⟩ := binVal_fits st (op := .sub) rfl hfa hfb hbits' (Or.inr rfl)
+      rw [hna] at hfv
+      exact hok v hfv (by
+        simp [H.stepInst, hxa, hxb, Val.isScalar_of_fits hfa, Val.isScalar_of_fits hfb, hbx, hp', hv])
+    | _ =>
+      refine hok (H.Val.int xb.bits r) ?_ (by
+        simp [H.stepInst, hxa, hxb, Val.isScalar_of_fits hfa, Val.isScalar_of_fits hfb, hbx, hp'])
+      rw [← hbx, hn]
+      rw [hn] at hr
+      exact fits_int_self hr
 
 end dead
 

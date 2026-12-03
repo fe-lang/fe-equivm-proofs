@@ -1,4 +1,4 @@
-import Fe.Sonatina.Cfg.AdceHOps
+import Fe.Sonatina.Cfg.AdceHEvm
 
 /-!
 # A removable statement runs to values that bind, or to `ub` (`s3/adceh`)
@@ -280,6 +280,8 @@ theorem rmInst_dead {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {s : HStmt}
   · next d τ cnd a b hd hinst => exact dead_select hd hinst h hx
   · next d τ a hd hinst => exact dead_blackBox hd hinst h hx
   · next d₁ τ₁ d₂ τ₂ oop a b hd hinst => exact dead_ovf hd hinst h hx
+  · next d τ eop args hd hinst => exact dead_evm hd hinst h hx
+  · next d τ ws hd hinst => exact dead_keccakWords hd hinst h hx
   · cases h
 
 end Fe.Sonatina.Cfg.AdceH

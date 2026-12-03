@@ -61,12 +61,14 @@ def RRes.bind {α β : Type} : RRes α → (α → RRes β) → RRes β
 /-- The instructions the relation runs itself. -/
 inductive Special where
   | alloca (ty : Ty)
+  | objAlloc (ty : Ty)
   | malloc (size : Operand)
   | call (callee : String) (args : List Operand)
   | none
 
 def HInst.special : HInst → Special
   | .base (.alloca ty) => .alloca ty
+  | .objAlloc ty => .objAlloc ty
   | .base (.malloc a) => .malloc a
   | .base (.call c args) => .call c args
   | _ => .none
@@ -76,6 +78,12 @@ theorem HInst.special_alloca {i : HInst} {ty : Ty} (h : i.special = .alloca ty) 
   cases i with
   | base i => cases i <;> simp_all [HInst.special]
   | _ => simp [HInst.special] at h
+
+theorem HInst.special_objAlloc {i : HInst} {ty : Ty} (h : i.special = .objAlloc ty) :
+    i = .objAlloc ty := by
+  cases i with
+  | base i => cases i <;> simp_all [HInst.special]
+  | _ => simp_all [HInst.special]
 
 theorem HInst.special_malloc {i : HInst} {a : Operand} (h : i.special = .malloc a) :
     i = .base (.malloc a) := by
@@ -111,6 +119,17 @@ def runBody (P : HSection) (O : Oracle) (I : ExecutionEnv) (f : HFunc) (bid : Na
           match bindVals P.module.structs env s.dsts [.ptr st.blocks.size 0] with
           | some env' => runBody P O I f bid fuel (k + 1) env' rest
               (st.alloc .alloca n addr ((List.range n).map (O.fresh info)))
+          | none => .stuck s!"ill-typed result at {at_}"
+        else .badOracle s!"address word {addr} for {n} bytes at {at_}"
+    | .objAlloc ty => match sizeOf P.module.structs sizeFuel ty with
+      | none => .stuck s!"an obj.alloc of a type with no size at {at_}"
+      | some n =>
+        let info : AllocInfo := ⟨f.name, s.site, .obj, n, st.blocks.size, st.heapReq⟩
+        let addr := O.addr info
+        if AddrOk addr n ∧ n ≤ O.maxSize then
+          match bindVals P.module.structs env s.dsts [.ptr st.blocks.size 0] with
+          | some env' => runBody P O I f bid fuel (k + 1) env' rest
+              (st.allocObj n addr ((List.range n).map (O.fresh info)))
           | none => .stuck s!"ill-typed result at {at_}"
         else .badOracle s!"address word {addr} for {n} bytes at {at_}"
     | .malloc a => match evalOp env a with
@@ -236,6 +255,25 @@ theorem runH_sound (P : HSection) (O : Oracle) (I : ExecutionEnv) :
                 exact (ihBody f bid (k + 1) env' rest _).mono
                   (fun _ h => ExecBody.alloca hs hn ha.1 (by simp) hb h)
                   (fun _ h => ExecBody.alloca hs hn ha.1 (by simp) hb h)
+            · rw [if_neg ha]; simp [RRes.Sound]
+        | objAlloc ty =>
+          have hs := HInst.special_objAlloc hsp
+          dsimp only
+          cases hn : sizeOf P.module.structs sizeFuel ty with
+          | none => simp [RRes.Sound]
+          | some n =>
+            dsimp only
+            generalize hi : (⟨f.name, s.site, .obj, n, st.blocks.size, st.heapReq⟩ : AllocInfo)
+              = info
+            by_cases ha : AddrOk (O.addr info) n ∧ n ≤ O.maxSize
+            · rw [if_pos ha]
+              cases hb : bindVals P.module.structs env s.dsts [.ptr st.blocks.size 0] with
+              | none => simp [RRes.Sound]
+              | some env' =>
+                dsimp only
+                exact (ihBody f bid (k + 1) env' rest _).mono
+                  (fun _ h => ExecBody.objAlloc hs hn ha.1 (by simp) hb h)
+                  (fun _ h => ExecBody.objAlloc hs hn ha.1 (by simp) hb h)
             · rw [if_neg ha]; simp [RRes.Sound]
         | malloc a =>
           have hs := HInst.special_malloc hsp

@@ -13,7 +13,8 @@ injection `Cfg/InjH.lean` and the `keccak_words` window use, and which the place
   cells, address words and sizes (`cell_write`, `addrOf_write`, `bsize_write`), with the set-loop
   `State.write` runs (`foldl_set_getD`, `foldl_set_size`);
 - the blocks, cells, address words and sizes after an allocation (`alloc_get?`, `cell_alloc`,
-  `addrOf_alloc`, `bsize_alloc`);
+  `addrOf_alloc`, `bsize_alloc`), and after an object allocation (`allocObj_get?`, `allocObj_size`,
+  `addrOf_allocObj`);
 - the cells of a value (`cells_val`, `cells_length`) and the fragments of a pointer
   (`fragsOf_some`).
 
@@ -178,6 +179,22 @@ theorem cell_alloc (st : H.State) (k : BlockKind) (n a : Nat) (fresh : List UInt
 theorem bsize_alloc (st : H.State) (k : BlockKind) (n a : Nat) (fresh : List UInt8) (b : Nat) :
     (st.alloc k n a fresh).bsize b = if b = st.blocks.size then n else st.bsize b := by
   simp only [State.bsize, alloc_get?]
+  split <;> simp
+
+/-- The blocks after an object allocation: the new one, its cells all unwritten. -/
+theorem allocObj_get? (st : H.State) (n a : Nat) (fresh : List UInt8) (b : Nat) :
+    (st.allocObj n a fresh).blocks[b]? =
+      if b = st.blocks.size then some ⟨n, (fresh.map MByte.unw).toArray, a, .obj⟩
+      else st.blocks[b]? := by
+  simp only [State.allocObj, Array.getElem?_push]
+
+theorem allocObj_size (st : H.State) (n a : Nat) (fresh : List UInt8) :
+    (st.allocObj n a fresh).blocks.size = st.blocks.size + 1 := by
+  simp [State.allocObj]
+
+theorem addrOf_allocObj (st : H.State) (n a : Nat) (fresh : List UInt8) (b : Nat) :
+    (st.allocObj n a fresh).addrOf b = if b = st.blocks.size then a else st.addrOf b := by
+  simp only [State.addrOf, allocObj_get?]
   split <;> simp
 
 /-! ## Words in cells -/

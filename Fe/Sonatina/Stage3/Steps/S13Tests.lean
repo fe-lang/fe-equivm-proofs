@@ -25,8 +25,8 @@ and what it accepts (a function that two passes changed, texts of the first four
 object needs and that the handover reader cannot read, a step of `raw_memory_cleanup` at another
 profile, any number of steps in `mem_cleanup`).  The record of the memory legalization (`Mem.Rec`)
 is tested against the JSON, and `Mem.check` accepts three empty steps, accepts FeConstant's,
-FeScalarStore's and FeERC20's composite step (`MemLeg.checkUpdate`), refuses WETH9's with the reason
-`MemLeg.whyFunc` gives, refuses the composite step's functions in either other step, and refuses
+FeScalarStore's, FeERC20's and WETH9's composite step (`MemLeg.checkUpdate`), refuses the composite
+step's functions in either other step, and refuses
 mutants of FeConstant's composite step.  WETH9 (`Place/Tests/WETH9.O0.sidecar.json`) has a
 `keccak_words` step in each section: the reader reads it, `S13.check` accepts the split as before,
 and `Pre.check` accepts the step (S11a, `S11a.checkUpdate`, which agrees with `S11a.check` of the
@@ -51,7 +51,7 @@ def wethPath : String := "Fe/Sonatina/Stage3/Place/Tests/WETH9.O0.sidecar.json"
 def loadFile (file : String) : IO (String × Mem.Rec × Pre.Rec × H.Object × H.Object) := do
   let text ← IO.FS.readFile file
   match objectsOf text with
-  | .ok (m, r, h, h') => pure (text, m, r, h, h')
+  | .ok (_, _, m, r, h, h') => pure (text, m, r, h, h')
   | .error e => fail s!"{file}: {e}"
 
 /-- A fixture's text, the records of its memory legalization and of its four early passes and the
@@ -622,7 +622,7 @@ def modAt {α : Type} (i : Nat) (f : α → α) (l : List α) : List α :=
     editPass 2 (modObj "steps" fun | .arr ss => .arr (ss.push (stepOf k outs)) | j => j)
   let inputLast := foldSnap record0 "input"
   match read (pushStep "mem_cfg_cleanup" [inputLast]) with
-  | .ok (m, _, _, _) =>
+  | .ok (_, _, m, _, _, _) =>
     unless m.memCfgCleanup.runtime.map (·.name) == ["input"] && m.memCfgCleanup.init.isEmpty &&
         m.memLegalize.runtime.length == 17 do fail "a mem_cfg_cleanup step: the record"
   | .error e => fail s!"a mem_cfg_cleanup step: not read: {e}"
@@ -634,7 +634,7 @@ def modAt {α : Type} (i : Nat) (f : α → α) (l : List α) : List α :=
       fail s!"a {k} step of another function after a mem_cfg_cleanup step: not read"
   -- two `mem_cfg_cleanup` steps for one function are read, the function is listed once
   match read (fun j => pushStep "mem_cfg_cleanup" [inputLast] (pushStep "mem_cfg_cleanup" [inputLast] j)) with
-  | .ok (m, _, _, _) => unless m.memCfgCleanup.runtime.length == 1 do fail "two mem_cfg_cleanup steps: the record"
+  | .ok (_, _, m, _, _, _) => unless m.memCfgCleanup.runtime.length == 1 do fail "two mem_cfg_cleanup steps: the record"
   | .error e => fail s!"two mem_cfg_cleanup steps: not read: {e}"
   errorsWith "an empty mem_cfg_cleanup step" "a step of the pass mem_cleanup lists no function"
     (read (pushStep "mem_cfg_cleanup" []))
@@ -699,7 +699,7 @@ def modAt {α : Type} (i : Nat) (f : α → α) (l : List α) : List α :=
   let low := loweredSnap record fname
   let withKeccak (out : Json) :=
     read (editPass 5 (modObj "steps" fun _ => .arr #[stepOf "keccak_words" [out]]))
-  let .ok (_, r, h, h') := withKeccak low | fail "a function two passes changed: not read"
+  let .ok (_, _, _, r, h, h') := withKeccak low | fail "a function two passes changed: not read"
   unless r.keccakWords.runtime.map (·.name) == [fname] && r.keccakWords.init.isEmpty &&
       r.foldFresh.isEmpty && r.promoteMallocs.isEmpty && r.unitErasure.isEmpty do
     fail "a function two passes changed: the record of the early passes"
@@ -707,7 +707,7 @@ def modAt {α : Type} (i : Nat) (f : α → α) (l : List α) : List α :=
   accepts "a function two passes changed, the first leaving its text" h h'
   -- the first pass leaves another text: that is the split's input, which the split's check refuses
   let lowX := modObj "text" (modStr (·.replace "lt v1 4.i256" "lt v1 5.i256")) low
-  let .ok (_, r₂, h₂, h'₂) := withKeccak lowX | fail "a function two passes changed: not read"
+  let .ok (_, _, _, r₂, h₂, h'₂) := withKeccak lowX | fail "a function two passes changed: not read"
   unless h'₂.runtime.module.func? fname == h'.runtime.module.func? fname &&
       h₂.runtime.module.func? fname != h.runtime.module.func? fname do
     fail "a function two passes changed: the object before the split"
@@ -740,7 +740,7 @@ def otherDecls (types : List String) : List (String × String) :=
 #eval show IO Unit from do
   let text ← IO.FS.readFile (path "FeConstant")
   let .ok json := Json.parse text | fail "FeConstant: not JSON"
-  let read (f : Json → Json) : Except String (Mem.Rec × Pre.Rec × H.Object × H.Object) :=
+  let read (f : Json → Json) : Except String (Early.Head.Rec × Early.Rec × Mem.Rec × Pre.Rec × H.Object × H.Object) :=
     objectsOf (editRecord "runtime" f json).compress
   -- the record reads unedited, and with the profile of either optimized build
   unless (read id).isOk do fail "FeConstant: the unedited record is not read"
@@ -863,7 +863,7 @@ before; the early check accepts the pass (S11a) and refuses its mutants, giving 
         ("the output names the digest as the input's result", outMut (·.replace "v15" "v4"), "a new id is in the input"),
         ("the output names the digest as an input id", outMut (·.replace "v15" "v7"), "a new id is in the input"),
         ("the output names the digest as its own scratch id", outMut (·.replace "v15" "v14"), "a new id is defined twice")] do
-      let .ok (_, r', h₀, h₀') := objectsOf j'.compress | fail s!"WETH9 {sec}: {what}: not read"
+      let .ok (_, _, _, r', h₀, h₀') := objectsOf j'.compress | fail s!"WETH9 {sec}: {what}: not read"
       accepts s!"WETH9 {sec}: {what}: the split" h₀ h₀'
       let h₂' := r'.promoteMallocs.before (r'.unitErasure.before h₀)
       if Pre.check r' h₀ || Pre.checkKeccakWords h₂' r'.keccakWords ||
@@ -1537,19 +1537,17 @@ order of `source_ir`, which is not the order of `lowered`: `HSection.update` put
 
 /-! ## `Mem.check`
 
-The composite step (`mem_legalize` with its cleanup) is checked by `MemLeg.checkUpdate` (tier 2a);
+The composite step (`mem_legalize` with its cleanup) is checked by `MemLeg.checkUpdate` (tier 2b);
 the other two steps accept only an empty step.  At `-O0` the composite step is the only step with
-functions in every fixture.  FeConstant, FeScalarStore, FeERC20 and Aborter (`never_returning_recv_returns`:
-`input` and `size`, review 53's examples) are accepted (as is StorageOther, which has no step).  WETH9 is
-refused at `mem_legalize`, at the first function its record lists whose pair `MemLeg.whyFunc` refuses, with the
-reason it gives: its `init` function `encode_calldata` is not the tier's windows (`terminator differs`: an
-aggregate `phi` or `mload` feeds it, which tier 2a rejects). -/
+functions in every fixture.  FeConstant, FeScalarStore, FeERC20, WETH9 and Aborter (`never_returning_recv_returns`:
+`input` and `size`, review 53's examples) are accepted (as is StorageOther, which has no step): WETH9's
+`init` function `encode_calldata` loads an aggregate, which tier 2a refused (`terminator differs`). -/
 
 /-- What `Mem.why` says of each fixture's record: `none` for an accepted one. -/
 def memVerdicts : List (String × Option (String × String × String)) :=
   [("FeConstant", none), ("FeScalarStore", none),
    ("FeERC20", none),
-   ("WETH9", some ("mem_legalize", "init", "encode_calldata: terminator differs")),
+   ("WETH9", none),
    ("StorageOther", none), ("Aborter", none)]
 
 #eval show IO Unit from do
@@ -1746,8 +1744,8 @@ two functions of its runtime, `__C_recv_0_0` and `__C_recv_0_1`, go through ever
 their critical edges, the rewrite and its statement cleanup, and a `mem_cfg_cleanup` step that removes
 the empty blocks left (`__C_recv_0_1`: `block16` and `block17`, with the `phi` of `block2` and a
 `br_table` retargeted).  `Mem.checkMemCfgCleanup` accepts the step on the object after it, which is
-the object before `raw_memory_cleanup`; `Mem.check` refuses the whole record at `mem_legalize`, which
-cannot read these functions, and not at `mem_cfg_cleanup`.  Mutants of the object after the step are
+the object before `raw_memory_cleanup`; `Mem.check` accepts the whole record (the composite step reads
+these functions' aggregate `phi`s, tier 3).  Mutants of the object after the step are
 refused with `Tunnel.whyFunc`'s reason. -/
 
 #eval show IO Unit from do
@@ -1765,11 +1763,9 @@ refused with `Tunnel.whyFunc`'s reason. -/
   unless Mem.checkMemCfgCleanup h₃ m.memCfgCleanup do
     fail s!"ZeroOptionC: mem_cfg_cleanup rejected: {repr (Mem.whyMemCfgCleanup h₃ m.memCfgCleanup)}"
   unless (Mem.whyMemCfgCleanup h₃ m.memCfgCleanup).isNone do fail "ZeroOptionC: why disagrees"
-  -- the record is refused at the composite step, which `Mem.why` names
-  if Mem.check m h₀ then fail "ZeroOptionC: Mem.check accepts"
-  match Mem.why m h₀ with
-  | some ("mem_legalize", "runtime", d) => unless d.startsWith "__C_recv_0_" do fail s!"ZeroOptionC: refused at {d}"
-  | w => fail s!"ZeroOptionC: Mem.why {repr w}"
+  -- the whole record is accepted: the composite step reads these functions (their aggregate `phi`s)
+  unless Mem.check m h₀ do fail "ZeroOptionC: Mem.check refuses"
+  unless (Mem.why m h₀).isNone do fail "ZeroOptionC: why disagrees"
   -- the object after `mem_cfg_cleanup` has fewer blocks in each listed function, the one before it the
   -- composite step's output
   for f in m.memCfgCleanup.runtime do
@@ -2213,8 +2209,8 @@ def splitRejects (what cat detail preText postText : String) : IO Unit := do
 
 /-! Response's own record at `-O0` (`S13Tests/Response.O0.sidecar.json`, `typed_call_returns/Response`):
     `legalize_edge_split` lists `downcast` of the runtime section and nothing else, with the pair above.
-    The step is accepted; the whole record is refused at `mem_legalize`, which cannot read `downcast`'s
-    aggregate `phi`, and no longer at `legalize_edge_split`. -/
+    The step is accepted, and the whole record is, now that `mem_legalize` reads `downcast`'s
+    aggregate `phi` (tier 3). -/
 #eval show IO Unit from do
   let (_, m, r, h, _) ← load "Response"
   let h₀ := r.before h
@@ -2230,11 +2226,8 @@ def splitRejects (what cat detail preText postText : String) : IO Unit := do
   unless Mem.checkLegalizeEdgeSplit h₁ m.legalizeEdgeSplit do
     fail s!"Response: legalize_edge_split rejected: {repr (Mem.why m h₀)}"
   unless (Mem.whyLegalizeEdgeSplit h₁ m.legalizeEdgeSplit).isNone do fail "Response: why disagrees"
-  if Mem.check m h₀ then fail "Response: Mem.check accepts"
-  match Mem.why m h₀ with
-  | some ("mem_legalize", "runtime", d) =>
-    unless (d.splitOn ": ").head! == "downcast" do fail s!"Response: refused at the wrong function: {d}"
-  | w => fail s!"Response: Mem.why {repr w}"
+  unless Mem.check m h₀ do fail "Response: Mem.check refuses"
+  unless (Mem.why m h₀).isNone do fail "Response: why disagrees"
   -- the step alone, on an object whose `downcast` is not the split: refused
   let h₃ : H.Object := ⟨h₁.init, replaceFunc h₁.runtime "downcast" (m.legalizeEdgeSplit.runtime.head!)⟩
   unless Mem.checkLegalizeEdgeSplit h₃ m.legalizeEdgeSplit do fail "Response: the function unsplit is refused"

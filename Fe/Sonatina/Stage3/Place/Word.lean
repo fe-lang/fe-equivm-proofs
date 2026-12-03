@@ -162,7 +162,7 @@ theorem fits_lt {x : H.Val} {t : Ty} (h : x.fits t = true) (st : H.State) :
     | int n =>
       simp only [H.Val.fits, Bool.and_eq_true, beq_iff_eq] at h
       rw [← h.1] at hw; exact hw
-    | ptr _ => exact hw
+    | ptr _ | objRef _ => exact hw
     | _ => simp [H.Val.fits] at h
   | agg fs => simp [H.Val.fits] at h
 

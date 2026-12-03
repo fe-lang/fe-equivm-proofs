@@ -651,8 +651,9 @@ theorem fundEqH (c : H.Ctx) (I : ExecutionEnv) : (Rel2.eqH c c I).Fund :=
 
 A pass that changes the struct table or the symbols leaves most statements alone.  The ones that
 read the context are `gep` (struct offsets), `agg.make`, aggregate `mload`/`mstore`, `alloca` of an
-aggregate (sizes) and `sym_addr`/`sym_size`; every other statement runs the same in any
-context. -/
+aggregate (sizes), `sym_addr`/`sym_size` and the object instructions that read sizes or offsets
+(`obj.alloc`, `obj.proj`, `obj.index`, `obj.load`, `obj.store`); every other statement runs the same
+in any context. -/
 
 /-- The statement does not read the context's struct table or symbols. -/
 def _root_.Fe.Sonatina.H.HInst.ctxFree : H.HInst → Bool
@@ -660,6 +661,7 @@ def _root_.Fe.Sonatina.H.HInst.ctxFree : H.HInst → Bool
   | .base (.symAddr _) | .base (.symSize _) => false
   | .base _ => true
   | .gep _ _ _ | .aggMake _ _ => false
+  | .objAlloc _ | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. => false
   | _ => true
 
 theorem stepInst_ctxFree {c' c : H.Ctx} (I : ExecutionEnv) (env : H.HEnv) (st : H.State)
@@ -677,6 +679,14 @@ theorem stepInst_ctxFree {c' c : H.Ctx} (I : ExecutionEnv) (env : H.HEnv) (st : 
   | mloadBytes _ _ => rfl
   | truncNuw _ _ => rfl
   | extractConst _ _ => rfl
+  | divOvf _ _ _ => rfl
+  | bswap _ => rfl
+  | objMaterializeStack _ _ => rfl
+  | objAlloc _ => cases h
+  | objProj _ _ _ => cases h
+  | objIndex _ _ _ => cases h
+  | objLoad _ _ => cases h
+  | objStore _ _ _ => cases h
 
 theorem sizeOf_value {structs : List (String × List Ty)} {ty : Ty} (h : H.Ty.value ty = true)
     (fuel : Nat) : H.sizeOf structs fuel ty = some 32 := by
@@ -693,6 +703,7 @@ theorem hstep_ctxFree {c' c : H.Ctx} {I : ExecutionEnv} {env : H.HEnv} {st : H.S
   | alloca hs hn ha hf =>
     rw [hs] at h
     exact .alloca hs (by rw [sizeOf_value h] at hn ⊢; exact hn) ha hf
+  | objAlloc hs _ _ _ => rw [hs] at h; cases h
   | malloc hs hv hsc hbud ha hf => exact .malloc hs hv hsc hbud ha hf
   | exhausted hs hv hsc hbud => exact .exhausted hs hv hsc hbud
 
