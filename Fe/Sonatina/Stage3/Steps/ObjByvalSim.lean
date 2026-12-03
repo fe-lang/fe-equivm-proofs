@@ -69,7 +69,7 @@ theorem step_kept (F : FnFacts c.structs sigMap f f' cx a zs us) {outBs : List N
     fun G hG h => hnofold G hG ⟨h.1, Or.inr h.2⟩
   have hops := stmt_ops_rel F hb hr hs hpi hE hnf (F.hact_stmt hb hs hnofold')
   rw [hout] at hrun
-  rcases win_kept (S11a.renId cx.ren) hnc hs₀ hops hrun with
+  rcases win_kept (S11a.renId cx.ren) hnc (F.not_storeV hb hs) hs₀ hops hrun with
     ⟨x, rfl, hst⟩ | ⟨vs, vs', st₁, st₁', env₁', w₁, hst, hle, hpr, hnL, hnR, hv, hs₁, hfr, hfi, hbind', hrest⟩
   · exact .inl ⟨x, rfl, hst⟩
   · have hbind := bindVals_rel_in (env := env) hv hbind'

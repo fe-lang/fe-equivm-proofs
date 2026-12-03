@@ -414,6 +414,28 @@ func private %main() {
 
 #guard rejects "mkk" "a return fold is not of the shape the pass folds" pTypes preK postK
 
+/-! ## An `obj.store` at a type that holds an enum
+
+The reader gives such a store the instruction `objStoreV` (the pointee's type holds an enum); the enum tier is not built,
+so a pair with one, in the input or in the output, is refused with its own reason. -/
+
+def withStoreV (S : HSection) (fn : String) : HSection :=
+  { S with module := { S.module with funcs := S.module.funcs.map fun f =>
+    if f.name == fn then
+      { f with blocks := f.blocks.map fun b => { b with body := b.body.map fun s =>
+        match s.inst with
+        | .objStore ty o v => { s with inst := .objStoreV ty o v }
+        | _ => s } }
+    else f } }
+
+def storeVReason : String := "an obj.store at a type that holds an enum (the enum tier is not built)"
+
+#guard whySec (withStoreV (sec pTypes preD) "mkr") (sec pTypes postD) == some s!"mkr: {storeVReason}"
+#guard whySec (sec pTypes preD) (withStoreV (sec pTypes postD) "mkr") == some s!"mkr: {storeVReason}"
+-- the call window's copies are `obj.store`s too: one at such a type is no window of the plan
+#guard whySec (sec pTypes preA) (withStoreV (sec pTypes postA) "main") ==
+  some s!"main: {storeVReason}"
+
 /-! ## Review 85: recursion, an out-of-range index on a folded root -/
 
 -- 1.3: a function with a folded hidden output calls itself after the allocation of the root
@@ -736,13 +758,14 @@ def fixtureDir : String := "Fe/Sonatina/Stage3/Place/Tests/"
       unless (c, l, f, s) == (changed, nl, nf, ns) do
         throw (IO.userError s!"{file}: {(c, l, f, s)}")
       IO.println s!"{file}: {c} changed functions accepted: {l} loads, {f} folds, {s} stored outputs"
-  -- an enum: the functions that use one are unread, the others are accepted
+  -- an enum: the functions that use one are read at the section's struct table, and the three changed ones are accepted
+  -- (none of them stores an object at a type that holds an enum)
   let enum ← IO.FS.readFile s!"{fixtureDir}Identity.O0.sidecar.json"
   match sectionsOf enum with
   | .error e => throw (IO.userError e)
   | .ok secs =>
     let rs := secs.map reportSec
-    unless rs.any (fun r => r.accepted == 2 && r.notRead.length == 3 && r.refused.isEmpty) do
+    unless rs.any (fun r => r.changed == 3 && r.accepted == 3 && r.notRead.isEmpty && r.refused.isEmpty) do
       throw (IO.userError "Identity")
 
 /-! ### Mutants of the real pairs

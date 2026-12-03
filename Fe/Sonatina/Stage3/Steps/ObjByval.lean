@@ -708,11 +708,17 @@ def whyBody (structs : List (String × List Ty)) (sigMap : List (String × SigPl
     | .error err => .error err
     | .ok (a, zs, us) => whyChecks f f' cx a zs us
 
+/-- Whether a statement of the function is an `obj.store` at a type that holds an enum (`HInst.objStoreV`). -/
+def hasStoreV (f : HFunc) : Bool :=
+  f.blocks.any fun b => b.body.any fun s => match s.inst with | .objStoreV .. => true | _ => false
+
 /-- Why the pair `(f, f')` is not the pass's rewrite of `f`: `structs` is the section's table and `sigMap`
     the plans of its functions. -/
 def whyFn (structs : List (String × List Ty)) (sigMap : List (String × SigPlan)) (f f' : HFunc) :
     Except String Unit :=
   if f'.name != f.name then .error "function name"
+  else if hasStoreV f || hasStoreV f' then
+    .error "an obj.store at a type that holds an enum (the enum tier is not built)"
   else
     let hdr : Except String (List Nat × List (Nat × Nat × Ty)) :=
       match sigMap.lookup f.name with

@@ -83,12 +83,14 @@ theorem rfold_typed (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan
   obtain rfl := Option.some.inj hp
   exact ⟨i, hi, hT⟩
 
-theorem rfold_pos (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan} (hgp : cx.plan? = some gp)
+theorem rfold_ok (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan} (hgp : cx.plan? = some gp)
     (hplan : PlanOk c.structs gp) :
-    ∀ R ∈ cx.hints.rfolds, ∀ n, H.sizeOf c.structs sizeFuel R.T = some n → 0 < n := by
-  intro R hR n hn
+    ∀ R ∈ cx.hints.rfolds, (∀ n, H.sizeOf c.structs sizeFuel R.T = some n → 0 < n) ∧
+      Ty.hType c.structs sizeFuel R.T = true := by
+  intro R hR
   obtain ⟨i, -, hT⟩ := rfold_typed F hgp R hR
-  obtain ⟨n', h1, h2, -⟩ := hplan.1 R.T (List.mem_of_getElem? hT)
+  obtain ⟨n', h1, h2, h3⟩ := hplan.1 R.T (List.mem_of_getElem? hT)
+  refine ⟨fun n hn => ?_, h3⟩
   rw [h1] at hn
   cases hn
   exact h2
@@ -143,7 +145,7 @@ theorem term_ret (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan} (
     exact (ConvTests.term_ret I ops env st _).mpr ⟨vs, hvs, rfl⟩
   · have hvsF : List.Forall₂ (fun mo val => H.evalOp env mo.2 = some val) (gp.rets.zip ops) vs :=
       forall₂_zip_snd (l₁ := gp.rets) (P := fun a y => H.evalOp env a = some y) hlen_ops.symm (mapM_forall₂ hvs)
-    have htail := tail_facts F hb (retSplit_loads cx _ _ _ _ _ hsplit) hdrop (rfold_pos F hgp hplan) hbody
+    have htail := tail_facts F hb (retSplit_loads cx _ _ _ _ _ hsplit) hdrop (rfold_ok F hgp hplan) hbody
     have hload := outsLoad_rf cx hs₁ hFA.2.2.1 (gp.rets.zip ops) cx.hid stores loads ds outBs vs hsplit hvsF hhid
       htail
     rw [hmap] at hout hload ⊢
@@ -746,7 +748,7 @@ theorem entry_win (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan}
     obtain ⟨T', hT', hnL, hum, hpr, blk, hblk, hF⟩ := forall₂_getElem? hout i b hbi
     rw [hT] at hT'
     obtain rfl := Option.some.inj hT'
-    exact ⟨b, blk, hb, hblk, hF, hum, hpr, hnL, List.mem_of_getElem? hbi, rfold_pos F hcp hplan R hR⟩
+    exact ⟨b, blk, hb, hblk, hF, hum, hpr, hnL, List.mem_of_getElem? hbi, (rfold_ok F hcp hplan R hR).1⟩
   refine ⟨env₁', hexec, ⟨?_, ?_⟩, hHE₁, ?_⟩
   · intro x v ⟨T, hT⟩ hxg hv
     rw [hstart] at hv

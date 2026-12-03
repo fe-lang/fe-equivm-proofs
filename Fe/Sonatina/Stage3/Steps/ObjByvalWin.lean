@@ -22,7 +22,8 @@ theorem mapOps_ne_call' {g : Operand → Operand} {i : HInst}
 
 /-- A statement the pass leaves, with its operands renamed: the output's run is the input's. -/
 theorem win_kept {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} {s : HStmt} (rid : Nat → Nat)
-    (hnc : ∀ g as, s.inst ≠ .base (.call g as)) {rest : List HStmt} {bo : (HLang c I).BO}
+    (hnc : ∀ g as, s.inst ≠ .base (.call g as)) (hnv : ∀ ty o v, s.inst ≠ .objStoreV ty o v)
+    {rest : List HStmt} {bo : (HLang c I).BO}
     {env' env : HEnv} {st' st : H.State} {w : InjW} (hs : StRelW w st' st)
     (hops : ∀ o ∈ s.inst.ops, ∃ v v', H.evalOp env o = some v ∧ H.evalOp env' (renOp rid o) = some v' ∧
       ValRel w.inj v' v)
@@ -61,13 +62,13 @@ theorem win_kept {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} {s : 
     obtain rfl := Option.some.inj ha
     exact ⟨v₂, by rw [← hag o ho]; exact hv₂, hrel⟩
   rcases exec_cons_nocall (mapOps_ne_call' hnc) hrun with ⟨vs', st₁', env₁', hst', hbind', hrest⟩ | ⟨x, hst', rfl⟩
-  · obtain ⟨r, hr, hfr⟩ := hstep_relW_frame2 hs hE.pull heR (hstep_mapOps (fun o ho => hag o ho) hst')
+  · obtain ⟨r, hr, hfr⟩ := hstep_relW_frame2 hs hE.pull heR hnv (hstep_mapOps (fun o ho => hag o ho) hst')
     cases r with
     | halt x => exact hfr.elim
     | ok vs st₁ =>
       obtain ⟨w₁, hle, hpr, hnL, hnR, hv, hs₁, hfr₁, hfr₂⟩ := hfr
       exact Or.inr ⟨vs, vs', st₁, st₁', env₁', w₁, hr, hle, hpr, hnL, hnR, hv, hs₁, hfr₁, hfr₂, hbind', hrest⟩
-  · obtain ⟨r, hr, hfr⟩ := hstep_relW_frame2 hs hE.pull heR (hstep_mapOps (fun o ho => hag o ho) hst')
+  · obtain ⟨r, hr, hfr⟩ := hstep_relW_frame2 hs hE.pull heR hnv (hstep_mapOps (fun o ho => hag o ho) hst')
     cases r with
     | halt x₂ =>
       have : x = x₂ := hfr

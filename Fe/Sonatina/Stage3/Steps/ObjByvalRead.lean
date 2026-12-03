@@ -56,6 +56,13 @@ def SecReport.ok (r : SecReport) : Bool :=
 
 def mentionsEnum (text : String) : Bool := (text.splitOn "enum").length > 1
 
+/-- The function of a snapshot's text, read at the section's struct table (the enums its text names). -/
+def readFuncIn (structs : List (String × List Ty)) (text : String) : Except String HFunc := do
+  let m ← H.Parse.parseSnapshot text structs
+  match m.funcs with
+  | [f] => return f
+  | _ => throw "a snapshot of one function"
+
 /-- The report on the section: every function of it is a pair. -/
 def reportSec (st : SecTexts) : SecReport :=
   match H.Parse.parseModule st.declsBefore, H.Parse.parseModule st.declsAfter with
@@ -63,9 +70,9 @@ def reportSec (st : SecTexts) : SecReport :=
     let structs := mb.structs
     let r₀ : SecReport := if mb.structs != ma.structs then { declsErr := some "the struct types differ" } else {}
     let fs : List (String × String × Except String HFunc × Except String HFunc) :=
-      st.before.map fun (n, t) => (n, t, readFunc t, readStub t)
+      st.before.map fun (n, t) => (n, t, readFuncIn structs t, readStub t)
     let fs' : List (String × (String × Except String HFunc × Except String HFunc)) :=
-      st.after.map fun (n, t) => (n, (t, readFunc t, readStub t))
+      st.after.map fun (n, t) => (n, (t, readFuncIn structs t, readStub t))
     let pick (r : Except String HFunc) (s : Except String HFunc) : Option HFunc :=
       match r with | .ok f => some f | .error _ => s.toOption
     let pairs := fs.map fun (n, tb, r, s) =>

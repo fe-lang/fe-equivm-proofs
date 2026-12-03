@@ -104,6 +104,7 @@ theorem StRelW.safe_in {w : InjW} {st' st : H.State} (hs : StRelW w st' st) {a' 
 theorem hstep_relW_frame2 {c : H.Ctx} {I : ExecutionEnv} {w : InjW} {st' st : H.State}
     (hs : StRelW w st' st) {e' e : H.HEnv} (he : EnvRel w.inj e' e) {s : H.HStmt}
     (heR : ∀ o ∈ s.inst.ops, ∀ a, H.evalOp e o = some a → ∃ a', H.evalOp e' o = some a' ∧ ValRel w.inj a' a)
+    (hnv : ∀ ty o v, s.inst ≠ .objStoreV ty o v)
     {r' : SRes H.Val H.State H.Outcome} (h : HStep c I e' st' s r') :
     ∃ r, HStep c I e st s r ∧ SResFrame2 w st' st r' r := by
   have hsafe : ∀ o ∈ s.inst.ops, ∀ a, H.evalOp e o = some a → Safe (fun b => ∀ x', w.inj.map x' ≠ some b) st a := by
@@ -145,6 +146,7 @@ theorem hstep_relW_frame2 {c : H.Ctx} {I : ExecutionEnv} {w : InjW} {st' st : H.
     exact ⟨_, .objAlloc hsi hn ha hf, w.extend hs, hle, rfl, rfl, rfl, .cons hptr .nil, hst,
       fun b' hb hn => ⟨allocObj_get?_lt _ _ _ _ hb, hs.extend_unmapped_left hb hn⟩,
       fun b hb hn => ⟨allocObj_get?_lt _ _ _ _ hb, hs.extend_unmapped_right hb hn⟩⟩
+  | objStoreEnum hsi _ _ _ _ _ _ _ => exact absurd hsi (hnv _ _ _)
   | malloc hsi hv hsc hbud ha hf =>
     rename_i a₀ v₀ addr fresh
     obtain ⟨v, hv2, hvr⟩ := evalOp_rel he hv

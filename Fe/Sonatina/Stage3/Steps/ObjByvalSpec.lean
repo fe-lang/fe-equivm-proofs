@@ -118,6 +118,16 @@ structure FnFacts (structs : List (String × List Ty)) (sigMap : List (String ×
   folds : ∀ F ∈ cx.hints.folds, FoldFacts f cx F
   foldPos : (cx.hints.folds.map (·.is) ++ cx.hints.folds.map (·.ia)).Nodup
   rfolds : ∀ R ∈ cx.hints.rfolds, RFoldFacts f cx R
+  noStoreV : hasStoreV f = false
+
+/-- No statement of the input is an `obj.store` at a type that holds an enum. -/
+theorem FnFacts.not_storeV (F : FnFacts structs sigMap f f' cx a zs us) {b k : Nat} {blk : HBlock} {s : HStmt}
+    (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) : ∀ ty o v, s.inst ≠ .objStoreV ty o v := by
+  intro ty o v h
+  have hmem : blk ∈ f.blocks := List.mem_of_find?_eq_some hb
+  have h0 : f.blocks.any (fun b => b.body.any fun s => match s.inst with | .objStoreV .. => true | _ => false) =
+      false := F.noStoreV
+  exact List.any_eq_false.mp h0 blk hmem (List.any_eq_true.mpr ⟨s, List.mem_of_getElem? hs, by simp [h]⟩)
 
 theorem not_bnot_all {α : Type} {l : List α} {g : α → Bool} (h : ¬(!l.all g) = true) :
     ∀ x ∈ l, g x = true := by simpa using h
@@ -213,6 +223,12 @@ theorem whyFn_good {structs : List (String × List Ty)} {sigMap : List (String �
   split at h
   · cases h
   rename_i hn
+  split at h
+  · cases h
+  rename_i hsv
+  have hsv₁ : hasStoreV f = false := by
+    simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at hsv
+    exact hsv.1
   dsimp only at h
   split at h
   · cases h
@@ -230,7 +246,7 @@ theorem whyFn_good {structs : List (String × List Ty)} {sigMap : List (String �
     sigMap.lookup f.name, e₀.id, hid, byvals⟩, a, zs, us, ?_⟩
   refine ⟨by simpa using hn, hc.hP, ?hdr, rfl, hbl, hc.byvals, hc.paramsNd, hc.domNd, hc.imgNd, hc.extraNd,
     hc.extraFresh, hc.imgExtra, hc.callRenParams, hc.goneUsed, ⟨e₀, he₀, rfl⟩, fun F hF => ?fold, hc.foldPos,
-    fun R hR => ?rfold⟩
+    fun R hR => ?rfold, hsv₁⟩
   case fold =>
     obtain ⟨hlt, hsh⟩ := foldOk_shape (hc.foldsOk F hF)
     refine ⟨hlt, fun e he => (hsh e he).1, fun e he => (hsh e he).2.1, fun e he => (hsh e he).2.2.1,

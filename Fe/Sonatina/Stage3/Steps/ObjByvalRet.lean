@@ -104,13 +104,15 @@ def Loadable (structs : List (String × List Ty)) (st : H.State) (b : Nat) (T : 
 /-- A load that gives values: the one value read, at the pointer the operand holds; if the pointer is to the start
     of a block, the block is loadable with that value; and the state is as it was. -/
 theorem load_inv {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st st₁ : H.State} {l o : Nat} {T : Ty}
-    {vs : List H.Val} (hn0 : ∀ n, H.sizeOf c.structs sizeFuel T = some n → 0 < n)
+    {vs : List H.Val}
+    (hn0 : (∀ n, H.sizeOf c.structs sizeFuel T = some n → 0 < n) ∧ Ty.hType c.structs sizeFuel T = true)
     (h : HStep c I env st (loadStmt l T o) (.ok vs st₁)) :
     ∃ (val : H.Val) (b₀ o₀ : Nat), vs = [val] ∧ env[o]? = some (.ptr b₀ o₀) ∧ st₁ = st ∧
       (o₀ = 0 → Loadable c.structs st b₀ T val) := by
+  obtain ⟨hpos₀, hht⟩ := hn0
   cases h with
   | ok hi =>
-    simp only [loadStmt, H.stepInst, H.evalOp] at hi
+    simp only [loadStmt, H.stepInst, H.evalOp, hht, if_true] at hi
     cases hx : env[o]? with
     | none => rw [hx] at hi; cases hi
     | some x =>
@@ -120,64 +122,60 @@ theorem load_inv {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st st₁ : H.State
       | int bits v =>
         simp only [H.Val.isScalar, if_true] at hi
         split at hi
-        · split at hi
-          · rename_i n hn
-            have hpos := hn0 n hn
-            simp [H.State.range, show n ≠ 0 by omega] at hi
-          · cases hi
+        · rename_i n hn
+          have hpos := hpos₀ n hn
+          simp [H.State.range, show n ≠ 0 by omega] at hi
         · cases hi
       | ptr b₀ o₀ =>
         simp only [H.Val.isScalar, if_true] at hi
         split at hi
-        · rename_i hht
+        · rename_i n hn
           split at hi
-          · rename_i n hn
+          · rename_i b₂ o₂ hrange
             split at hi
-            · rename_i b₂ o₂ hrange
+            · rename_i hw
               split at hi
-              · rename_i hw
-                split at hi
-                · rename_i v₂ n₂ hload
-                  simp only [H.IRes.ok.injEq] at hi
-                  obtain ⟨rfl, rfl⟩ := hi
-                  have hpos := hn0 n hn
-                  unfold H.State.range at hrange
-                  rw [if_neg (by omega)] at hrange
-                  simp only at hrange
-                  cases hbl : st.blocks[b₀]? with
-                  | none => rw [hbl] at hrange; cases hrange
-                  | some blk =>
-                    rw [hbl] at hrange
-                    simp only at hrange
-                    split at hrange
-                    · rename_i hlim
-                      simp only [Option.some.injEq, H.Range.at.injEq] at hrange
-                      obtain ⟨rfl, rfl⟩ := hrange
-                      refine ⟨v₂, b₀, o₀, rfl, rfl, rfl, fun ho0 => ?_⟩
-                      subst ho0
-                      have hfst : n₂ = n := H.State.loadTy_size c.structs st b₀ sizeFuel T 0 v₂ n₂ n hload hn
-                      subst hfst
-                      exact ⟨n₂, blk, hn, hpos, hht, hbl, by omega, by omega, hw, hload⟩
-                    · cases hrange
-                · cases hi
-              · cases hi
-            · rename_i hrange
-              exfalso
-              have hpos := hn0 n hn
-              unfold H.State.range at hrange
-              rw [if_neg (by omega)] at hrange
-              simp only at hrange
-              cases hbl : st.blocks[b₀]? with
-              | none => rw [hbl] at hrange; cases hrange
-              | some blk =>
-                rw [hbl] at hrange
+              · rename_i v₂ n₂ hload
+                simp only [H.IRes.ok.injEq] at hi
+                obtain ⟨rfl, rfl⟩ := hi
+                have hpos := hpos₀ n hn
+                unfold H.State.range at hrange
+                rw [if_neg (by omega)] at hrange
                 simp only at hrange
-                split at hrange <;> cases hrange
+                cases hbl : st.blocks[b₀]? with
+                | none => rw [hbl] at hrange; cases hrange
+                | some blk =>
+                  rw [hbl] at hrange
+                  simp only at hrange
+                  split at hrange
+                  · rename_i hlim
+                    simp only [Option.some.injEq, H.Range.at.injEq] at hrange
+                    obtain ⟨rfl, rfl⟩ := hrange
+                    refine ⟨v₂, b₀, o₀, rfl, rfl, rfl, fun ho0 => ?_⟩
+                    subst ho0
+                    have hfst : n₂ = n := H.State.loadTy_size c.structs st b₀ sizeFuel T 0 v₂ n₂ n hload hn
+                    subst hfst
+                    exact ⟨n₂, blk, hn, hpos, hht, hbl, by omega, by omega, hw, hload⟩
+                  · cases hrange
+              · cases hi
             · cases hi
+          · rename_i hrange
+            exfalso
+            have hpos := hpos₀ n hn
+            unfold H.State.range at hrange
+            rw [if_neg (by omega)] at hrange
+            simp only at hrange
+            cases hbl : st.blocks[b₀]? with
+            | none => rw [hbl] at hrange; cases hrange
+            | some blk =>
+              rw [hbl] at hrange
+              simp only at hrange
+              split at hrange <;> cases hrange
           · cases hi
         · cases hi
   | alloca hs => simp [loadStmt] at hs
   | objAlloc hs => simp [loadStmt] at hs
+  | objStoreEnum hs => simp [loadStmt] at hs
   | malloc hs => simp [loadStmt] at hs
 
 /-- The output's block paired with a loadable input block is loadable, with a related value. -/
@@ -240,7 +238,8 @@ theorem ExecBodyO.split_cont :
     block its root points to. -/
 theorem exec_rloads :
     ∀ (lds : List (Nat × Ty × Nat)) {env env₂ : HEnv} {st st₂ : H.State},
-      (∀ l ∈ lds, ∀ n, H.sizeOf c.structs sizeFuel l.2.1 = some n → 0 < n) → (lds.map (·.1)).Nodup →
+      (∀ l ∈ lds, (∀ n, H.sizeOf c.structs sizeFuel l.2.1 = some n → 0 < n) ∧
+        Ty.hType c.structs sizeFuel l.2.1 = true) → (lds.map (·.1)).Nodup →
       (∀ l ∈ lds, ∀ l' ∈ lds, l.1 ≠ l'.2.2) →
       ExecBodyO (HLang c I) C env (lds.map fun l => loadStmt l.1 l.2.1 l.2.2) st (.cont env₂ st₂) →
       st₂ = st ∧ (∀ x, x ∉ lds.map (·.1) → env₂[x]? = env[x]?) ∧
@@ -378,7 +377,8 @@ theorem tail_facts (F : FnFacts c.structs sigMap f f' cx a zs us) {b : Nat} {blk
     (hb : f.block? b = some blk) {loads : List HStmt}
     (hsl : ∀ s ∈ loads, ∃ R ∈ cx.hints.rfolds, ∃ v, s = loadStmt v R.T R.r)
     (hdrop : blk.body.drop (blk.body.length - loads.length) = loads)
-    (hpos : ∀ R ∈ cx.hints.rfolds, ∀ n, H.sizeOf c.structs sizeFuel R.T = some n → 0 < n)
+    (hpos : ∀ R ∈ cx.hints.rfolds, (∀ n, H.sizeOf c.structs sizeFuel R.T = some n → 0 < n) ∧
+      Ty.hType c.structs sizeFuel R.T = true)
     {env₁ env₂ : HEnv} {st st₂ : H.State}
     (hex : ExecBodyO (HLang c I) C env₁ blk.body st (.cont env₂ st₂)) :
     TailFacts c env₂ st₂ loads := by
@@ -390,9 +390,11 @@ theorem tail_facts (F : FnFacts c.structs sigMap f f' cx a zs us) {b : Nat} {blk
   rw [hsplit] at hex
   obtain ⟨envm, stm, hpre, htail⟩ := ExecBodyO.split_cont _ _ hex
   rw [hlds] at htail
-  have hn0 : ∀ l ∈ lds, ∀ n, H.sizeOf c.structs sizeFuel l.2.1 = some n → 0 < n := fun l hl n hn => by
+  have hn0 : ∀ l ∈ lds, (∀ n, H.sizeOf c.structs sizeFuel l.2.1 = some n → 0 < n) ∧
+      Ty.hType c.structs sizeFuel l.2.1 = true := fun l hl => by
     obtain ⟨R, hR, h1, -⟩ := hlr l hl
-    exact hpos R hR n (h1 ▸ hn)
+    rw [h1]
+    exact hpos R hR
   have hnd : (lds.map (·.1)).Nodup := by
     have h1 := body_dsts_nodup F.hP hb
     have h2 : List.Sublist ((blk.body.drop (blk.body.length - loads.length)).flatMap (fun s => s.dsts.map (·.1)))
