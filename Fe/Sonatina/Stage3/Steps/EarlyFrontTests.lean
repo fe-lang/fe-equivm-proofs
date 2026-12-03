@@ -11,8 +11,8 @@ import Fe.Sonatina.Stage3.Steps.Slice3e
   reason where it does not (`NestedMsgReceiver`: an object allocated in the heap; `Store`: the pass changed the
   declarations, which the checker asks unchanged); `obj_byval_abi` is accepted where `ObjByval.checkUpdate` accepts the
   functions it lists (`MultiToken`: 8 functions) and refused with its reason where it does not (`Probe`: a fold of an entry
-  copy-root or of a return root, which the checker refuses); `const_data` lists functions in no readable step and has the empty
-  check only; a function whose text before a pass H cannot read (`const.*`) makes that pass's step unread, with the reason;
+  copy-root or of a return root, which the checker refuses); `const_data` lists functions (its constant references are read) and has the empty
+  check only; a function whose text before a pass H cannot read makes that pass's step unread, with the reason;
   `StorageOther` has no step at all and is accepted;
 - mutants of FeConstant's accepted `obj_lower` step: a listed function that differs from the one before the pass, and a
   step with declarations before it, are refused with the checker's reason; mutants of MultiToken's accepted `obj_byval_abi`
@@ -84,15 +84,29 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
     match Early.Front.why f h with
     | some ("obj_lower", s, r) => unless s == sec && (r.splitOn sub).length > 1 do fail s!"{n}: {s}: {r}"
     | w => fail s!"{n}: why {repr w}"
-  -- `obj_byval_abi` lists 23 functions in `Probe` (Place/Tests): four fold a by-value parameter or a return root, which
-  -- `ObjByval.checkUpdate` refuses with the function and why; `const_data` lists one function (it is read: `const.ref`)
+  -- `obj_byval_abi` lists 23 functions in `Probe` (Place/Tests): four fold a by-value parameter or a return root, and
+  -- `ObjByval.checkUpdate` accepts them all; `const_data` lists one function (it is read: `const.ref`) and is refused there by its empty checker
   let (f, h) ← loadFront "Fe/Sonatina/Stage3/Place/Tests/Probe.O0.sidecar.json"
   unless listed f == [0, 1, 0, 0, 23, 0, 0, 52, 0, 0] do fail s!"Probe: {listed f}"
-  match (Early.Front.verdicts f h)[4]? with
-  | some (some ("obj_byval_abi", "runtime", r)) =>
-    unless (r.splitOn "a statement differs").length > 1 || (r.splitOn "the output lacks a statement").length > 1 do
-      fail s!"Probe: the reason `{r}`"
-  | w => fail s!"Probe: obj_byval_abi: {repr w}"
+  unless (Early.Front.verdicts f h)[4]? == some none do
+    fail s!"Probe: obj_byval_abi: {repr (Early.Front.verdicts f h)[4]?}"
+  -- the step with the first `obj.store` of a listed function deleted from its text before the pass (for a fold, the
+  -- store the pass deletes): refused, with the function in the reason; none of the listed functions with a store passes
+  let .step c := f.objByvalAbi | fail "Probe: obj_byval_abi unread"
+  let isStore (s : HStmt) : Bool := match s.inst with | .objStore .. => true | _ => false
+  let mut mutated := 0
+  for g in c.runtime do
+    unless g.blocks.any (·.body.any isStore) do continue
+    let k := g.blocks.findIdx (·.body.any isStore)
+    let g' : HFunc := { g with blocks := g.blocks.zipIdx.map fun (b, i) =>
+      if i == k then { b with body := b.body.eraseIdx (b.body.findIdx isStore) } else b }
+    let f' : Early.Front.Rec := { f with objByvalAbi := .step { c with runtime := c.runtime.map fun x => if x.name == g.name then g' else x } }
+    match (Early.Front.verdicts f' h)[4]? with
+    | some (some ("obj_byval_abi", "runtime", r)) =>
+      unless (r.splitOn g.name).length > 1 do fail s!"Probe: {g.name}: the reason `{r}`"
+    | w => fail s!"Probe: {g.name} without its first store: {repr w}"
+    mutated := mutated + 1
+  unless mutated ≥ 4 do fail s!"Probe: {mutated} mutants"
   -- a text with enum instructions is read, and its pass is refused by the checker with its reason (`obj_lower`: the pass
   -- adds the lowered enum's struct, which the checker asks unchanged; Identity's `obj_byval_abi` step, which lists functions
   -- with enums, is accepted by `ObjByval.checkUpdate`, so `obj_lower` is the first refusal)
