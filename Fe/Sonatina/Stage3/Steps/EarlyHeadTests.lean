@@ -325,13 +325,16 @@ def fnText : String := "func private %main() {
   let hb := c.before h
   unless hb.init.module.structs == before.structs && hb.runtime.module.structs == withoutK.structs &&
       hb.init.module.funcs == after.funcs && hb.init.entry == "main" do fail "DChanged.before"
-  -- the check of the pass: the table before widened to the table after, but a global names the struct: `EvmLeg` refuses
-  -- (and `globalsOk` too)
-  if Early.Head.checkEvmLegalize h (.step c) then fail "the step that changes the declarations: accepted"
-  match Early.Head.whyEvmLegalize h (.step c) with
+  -- the check of the pass: the table before widened to the table after, but a global that the symbol table emits names
+  -- the struct: `EvmLeg` refuses (and `globalsOk` too)
+  let hS : H.Object := ⟨{ sectionOf after with symbols := [("$k", 0, 64)] }, sectionOf withoutK⟩
+  if Early.Head.checkEvmLegalize hS (.step c) then fail "the step that changes the declarations: accepted"
+  match Early.Head.whyEvmLegalize hS (.step c) with
   | some ("evm_legalize", "init", r) =>
     unless (r.splitOn "a global's bytes depend on a widened struct field").length > 1 do fail r
   | w => fail s!"why: {repr w}"
+  -- a global with no symbol is a dead declaration (`const_data` leaves them), so `EvmLeg` accepts the change of table
+  unless EvmLeg.check (c.before h) h do fail "a dead global that names the widened struct: refused by EvmLeg"
   -- without that global the same change of table is accepted, in each section: `EvmLeg.check` and the frame's `globalsOk`
   let h₂ : H.Object := ⟨sectionOf withoutK, sectionOf withoutK⟩
   let c₂ : Early.Head.DChanged := ⟨⟨[], []⟩, db withoutKBefore, db withoutKBefore⟩
