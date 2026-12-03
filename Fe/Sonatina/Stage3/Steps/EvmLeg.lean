@@ -132,6 +132,7 @@ def inPlaceWhy (structs : List (String × List Ty)) (M : HModule) (D : List (Nat
     Option String :=
   let v := valOp D
   let bits := opBits D
+  let cv (o : Operand) : Bool := v o && (bits o == some 256 || bits o == some 1)
   let word (t : Ty) : Bool := Ty.value t && t.bits == 256
   let one (p : Ty → Bool) : Bool := match s.dsts with | [d] => p d.2 | _ => false
   let agg (t : Ty) : Bool := !Ty.value t && stableTy structs sizeFuel t
@@ -170,7 +171,7 @@ def inPlaceWhy (structs : List (String × List Ty)) (M : HModule) (D : List (Nat
     else match op.arity with
       | none => some "an EVM operation H does not define"
       | some (n, r) =>
-        if args.length == n && args.all v && s.dsts.length == r && s.dsts.all (fun d => word d.2) then
+        if args.length == n && args.all cv && s.dsts.length == r && s.dsts.all (fun d => word d.2) then
           none
         else some "an evm operation with the wrong operands or results"
   | .base (.mload a ty) =>
@@ -191,9 +192,9 @@ def inPlaceWhy (structs : List (String × List Ty)) (M : HModule) (D : List (Nat
       | .imm .. => some "an aggregate mstore of an immediate"
     else some "an mstore at a type outside the tier"
   | .base (.memzero d l) =>
-    if v d && v l && s.dsts.isEmpty then none else some "a memzero with ill-typed operands"
+    if cv d && cv l && s.dsts.isEmpty then none else some "a memzero with ill-typed operands"
   | .base (.malloc a) =>
-    if v a && one word then none else some "an evm_malloc with an ill-typed operand"
+    if cv a && one word then none else some "an evm_malloc with an ill-typed operand"
   | .base (.alloca ty) =>
     if coreTy structs ty && (sizeOf structs sizeFuel ty).isSome && one word then none
     else some "an alloca of a type outside the tier"
@@ -204,7 +205,7 @@ def inPlaceWhy (structs : List (String × List Ty)) (M : HModule) (D : List (Nat
   | .base (.insertValue ..) => some "insert_value"
   | .base (.extractValue ..) => some "extract_value with a value index"
   | .base (.keccakWords ws) =>
-    if ws.all v && one word then none else some "a keccak of ill-typed operands"
+    if ws.all cv && one word then none else some "a keccak of ill-typed operands"
   | .base (.cast op x ty) =>
     match op with
     | .ptrToInt =>
@@ -239,7 +240,7 @@ def inPlaceWhy (structs : List (String × List Ty)) (M : HModule) (D : List (Nat
         one word then none
     else some "a gep outside the tier"
   | .mloadBytes a l =>
-    if v a && v l && one word then none else some "an evm_mload_bytes with ill-typed operands"
+    if cv a && cv l && one word then none else some "an evm_mload_bytes with ill-typed operands"
   | .truncNuw .. => some "trunc_nuw (tier 2)"
   | .aggMake ty args =>
     match ty.fieldTys structs with
@@ -318,10 +319,11 @@ def RK.renPairs : RK → List Nat → List (Nat × Nat)
   | .zext d .., ids | .trunc d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
   | .ovf _ d f .., ids => match ids with | [i, j] => [(d, i), (f, j)] | _ => []
 
-def RK.repl : RK → List Nat
-  | .inPlace => []
-  | .zext d .. | .trunc d .. => [d]
-  | .ovf _ d f .. => [d, f]
+/-- The ids of a window that are no result of the input's: the `or` before the `and` of a `trunc` of a
+    narrow value. -/
+def RK.tmpIds : RK → List Nat → List Nat
+  | .trunc _ _ k _, ids => if k == 256 then [] else ids.dropLast
+  | _, _ => []
 
 /-- The operand `x` is below `2 ^ t` by an earlier statement of its block, or is an immediate that is. -/
 def fitsLocally (bnd : List (Nat × Nat)) : Operand → Nat → Bool
@@ -330,19 +332,42 @@ def fitsLocally (bnd : List (Nat × Nat)) : Operand → Nat → Bool
 
 /-- What an input statement tells the later `trunc`s of its block: its result is an integer below `2 ^ k`
     (`and _ m` with `m` all ones keeps a pointer, so it tells nothing). -/
-def updBounds (D : List (Nat × Ty)) (bnd : List (Nat × Nat)) (s : HStmt) : List (Nat × Nat) :=
+def updBounds (D : List (Nat × Ty)) (bnd₀ : List (Nat × Nat)) (s : HStmt) : List (Nat × Nat) :=
+  let bnd := bnd₀.filter fun p => !(s.dsts.any (·.1 == p.1))
   match s.dsts, s.inst with
-  | [(v, _)], .base (.bin .shr (.imm _ c) _) => if c ≤ 256 then (v, 256 - c) :: bnd else bnd
-  | [(v, _)], .base (.bin .and a b) =>
+  | [(v, .int 256)], .base (.bin .shr (.imm _ c) _) => if c ≤ 256 then (v, 256 - c) :: bnd else bnd
+  | [(v, .int 256)], .base (.bin .and a b) =>
     let m (o : Operand) : Option Nat := match o with | .imm _ c => maskBits c | .var _ => none
     match m a <|> m b with
     | some k => if k < 256 then (v, k) :: bnd else bnd
     | none => bnd
-  | [(v, _)], .base (.cast .bitcast x (.int 256)) =>
+  | [(v, .int 256)], .base (.cast .bitcast x (.int 256)) =>
     if opBits D x == some 1 then (v, 1) :: bnd else bnd
-  | [(v, _)], .base (.cast .zext x _) => if opBits D x == some 1 then (v, 1) :: bnd else bnd
+  | [(v, .int 256)], .base (.cast .zext x _) => if opBits D x == some 1 then (v, 1) :: bnd else bnd
   | _, _ => bnd
 
+/-- The type is a narrow integer. -/
+def narrowTy : Ty → Bool
+  | .int n => narrow n
+  | _ => false
+
+/-- An operand whose value the output has as the input's: an immediate of a width the pass keeps, a
+    variable declared at a type it keeps. -/
+def plainOp (D : List (Nat × Ty)) : Operand → Bool
+  | .var x => (D.lookup x).any fun t => !narrowTy t
+  | .imm n _ => !narrow n
+
+/-- An in-place statement whose operands and results the output has as the input's, but a call's and
+    a `gep`'s indices (read by their words): no narrow operand or result, and no narrow integer a
+    memory access or a cast names. -/
+def plainShape (D : List (Nat × Ty)) (s : HStmt) : Bool :=
+  match s.inst with
+  | .base (.call ..) => true
+  | .gep _ b _ => plainOp D b && s.dsts.all fun d => !narrowTy d.2
+  | i => i.ops.all (plainOp D) && s.dsts.all (fun d => !narrowTy d.2) &&
+    match i with
+    | .base (.mload _ ty) | .base (.mstore _ _ ty) | .base (.cast _ _ ty) => !narrowTy ty
+    | _ => true
 
 /-- The windows the pass may write for a rewritten statement whose results have the ids `ids` (one per
     statement of the window): none if there are not as many.  A `trunc` of a 256-bit value that fits
@@ -373,12 +398,11 @@ def winIds (win : List HStmt) : Option (List Nat) :=
 
 /-! ## The check -/
 
-/-- What the check of the statements finds: the renaming of the rewritten windows, every id they
-    define, and the ids they replace, in the order of the blocks. -/
+/-- What the check of the statements finds: the renaming of the rewritten windows (replaced id, the id
+    that stands for it) and the ids of the windows that stand for nothing, in the order of the blocks. -/
 structure Found where
   ren : List (Nat × Nat)
-  new : List Nat
-  repl : List Nat
+  tmp : List Nat
   deriving Repr
 
 /-- A block's statements against the output's: each input statement is, in the output, its widened
@@ -386,7 +410,7 @@ structure Found where
     bound.  What the windows define. -/
 def bodyOk (structs : List (String × List Ty)) (M : HModule) (D : List (Nat × Ty))
     (ρ : Nat → Nat) : List (Nat × Nat) → List HStmt → List HStmt → Except String Found
-  | _, [], [] => .ok ⟨[], [], []⟩
+  | _, [], [] => .ok ⟨[], []⟩
   | _, [], _ :: _ => .error "statements differ"
   | bnd, s :: rest, body' =>
     match classify D s with
@@ -398,7 +422,8 @@ def bodyOk (structs : List (String × List Ty)) (M : HModule) (D : List (Nat × 
         match inPlaceWhy structs M D s with
         | some e => .error e
         | none =>
-          if s' ≠ legalStmt ρ s then .error "a statement differs"
+          if !plainShape D s then .error "an operand or a result of a narrow type"
+          else if s' ≠ legalStmt ρ s then .error "a statement differs"
           else bodyOk structs M D ρ (updBounds D bnd s) rest rest'
     | .ok k =>
       let win := body'.take k.winLen
@@ -410,7 +435,7 @@ def bodyOk (structs : List (String × List Ty)) (M : HModule) (D : List (Nat × 
         else
           match bodyOk structs M D ρ (updBounds D bnd s) rest (body'.drop k.winLen) with
           | .error e => .error e
-          | .ok r => .ok ⟨k.renPairs ids ++ r.ren, ids ++ r.new, k.repl ++ r.repl⟩
+          | .ok r => .ok ⟨k.renPairs ids ++ r.ren, k.tmpIds ids ++ r.tmp⟩
 
 /-- Why a block's phis are not the input's widened, if they are not. -/
 def phisWhy (structs : List (String × List Ty)) (D : List (Nat × Ty)) (ρ : Nat → Nat) :
@@ -428,7 +453,10 @@ def phisWhy (structs : List (String × List Ty)) (D : List (Nat × Ty)) (ρ : Na
     returns the function's result types. -/
 def termWhy (structs : List (String × List Ty)) (D : List (Nat × Ty)) (f : HFunc) (ρ : Nat → Nat)
     (t t' : HTerm) : Option String :=
-  if !(t.ops.all (valOp D)) then some "a terminator operand that is not a scalar"
+  let core (o : Operand) : Bool := valOp D o && (opBits D o == some 256 || opBits D o == some 1)
+  let wide : Bool := match t with | .base (.brTable ..) | .base (.ret _) | .revertWord .. => true | _ => false
+  if !(t.ops.all fun o => if wide then valOp D o else core o) then
+    some "a terminator operand that is not a scalar of the tier"
   else
     match t with
     | .base (.ret vs) =>
@@ -442,7 +470,7 @@ def termWhy (structs : List (String × List Ty)) (D : List (Nat × Ty)) (f : HFu
 /-- The blocks, one by one: the same id; the phis, terminator and statements as above. -/
 def blocksOk (structs : List (String × List Ty)) (M : HModule) (D : List (Nat × Ty)) (f : HFunc)
     (ρ : Nat → Nat) : List HBlock → List HBlock → Except String Found
-  | [], [] => .ok ⟨[], [], []⟩
+  | [], [] => .ok ⟨[], []⟩
   | b :: bs, b' :: bs' =>
     if b'.id ≠ b.id then .error "block ids differ"
     else match bodyOk structs M D ρ [] b.body b'.body with
@@ -456,7 +484,7 @@ def blocksOk (structs : List (String × List Ty)) (M : HModule) (D : List (Nat �
           | none =>
             match blocksOk structs M D f ρ bs bs' with
             | .error e => .error e
-            | .ok r' => .ok ⟨r.ren ++ r'.ren, r.new ++ r'.new, r.repl ++ r'.repl⟩
+            | .ok r' => .ok ⟨r.ren ++ r'.ren, r.tmp ++ r'.tmp⟩
   | _, _ => .error "blocks differ"
 
 /-- An integer leaf satisfying `p` is in the type (through pointers and aggregates): for the reason
@@ -504,9 +532,11 @@ def whyRest (M : HModule) (f f' : HFunc) (m : List (Nat × Nat)) : Option String
       let K := idSet f
       let K' := idSet f'
       if r.ren ≠ m then some "the renaming is not that of the windows"
-      else if !Steps.distinct r.new then some "a new id is defined twice"
-      else if !(r.new.all fun x => (K.find? x).isNone) then some "a new id is in the input"
-      else if !(r.repl.all fun x => (K'.find? x).isNone) then some "a replaced id is named in the output"
+      else if !Steps.distinct (r.ren.map (·.2) ++ r.tmp) then some "a new id is defined twice"
+      else if !((r.ren.map (·.2) ++ r.tmp).all fun x => (K.find? x).isNone) then
+        some "a new id is in the input"
+      else if !(r.ren.all fun p => (K'.find? p.1).isNone) then
+        some "a replaced id is named in the output"
       else none
 
 /-- Why the pair `(f, f')` is rejected with the renaming `m`, if it is: `none` is acceptance. -/

@@ -666,7 +666,7 @@ func private %f() -> i256 \{
 def wordPost : String := "
 func private %f(v0.i256, v1.i1) -> i256 {
     block0:
-        evm_sstore 0.i256 v0;
+        evm_sstore 0.i256 v1;
         v2.i256 = call %g 5.i256;
         br v1 block1 block2;
 
@@ -687,7 +687,7 @@ func private %f(v0.i256, v1.i1) -> i256 {
 def wordPrefix : String := "
 func private %f(v0.i8, v1.i1) -> i8 {
     block0:
-        evm_sstore 0.i256 v0;
+        evm_sstore 0.i256 v1;
         v2.i8 = call %g 5.i8;
         br v1 block1 block2;
 
