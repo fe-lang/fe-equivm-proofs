@@ -2,17 +2,17 @@ import Fe.Sonatina.Stage3.Steps.EarlyFront
 import Fe.Sonatina.Stage3.Steps.Slice3d
 
 /-!
-# Slice 3e: the passes `constref_specialize` to `obj_lower` (`s3/early5`)
+# Slice 3e: the passes `constref_specialize` to `obj_lower` (`s3/early5`, `s3/front1`)
 
-`slice3e_sound` takes the bytes to the object `d.before (e.before (m.before (r.before h)))` just before `expand_abi`.
+`slice3d_sound` takes the bytes to the object `d.before (e.before (m.before (r.before h)))` just before `expand_abi`.
 The sidecar's record of the eight passes before it (`Early.Front.Rec`, `EarlyFront.lean`: `constref_specialize`,
 `const_data`, `object_combine`, `obj_out_param`, `obj_byval_abi`, `obj_abi_elide`, `obj_load_store`, `obj_lower`) gives
 the object `f.before (d.before (…))` just before `constref_specialize`: its functions are the sidecar's `lowered`
 texts, the functions of the section right after its selection, and its declarations are `start_decls` (the reader
-checks it when every step is read: `S13.checkFrontEnd`).  `Early.Front.check f (d.before (…)) = true` accepts the eight
-when each step's checker does; today every checker is the empty one (`obj_lower`'s plugs in as `EarlyFront.lean`
-says), so no real contract reaches this boundary but the ones whose passes list no function.  `slice3e_sound` is
-`slice3e_sound` with that hypothesis; `slice3c_*`, `slice3d_*` and their capstones are unchanged.
+checks it when every step is read: `S13.checkFuncsOf`, `S13.checkFrontEnd`).  `Early.Front.check f (d.before (…)) = true`
+accepts the eight when each step's checker does: today the empty one for the first seven passes (a pass that listed a
+function is refused) and `ObjLower.checkUpdate` for `obj_lower`.  `slice3e_sound` is `slice3d_sound` with that
+hypothesis; `slice3c_*`, `slice3d_*` and their capstones are unchanged.
 -/
 
 namespace Fe.Sonatina.Stage3.Place

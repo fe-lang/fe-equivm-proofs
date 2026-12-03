@@ -2,20 +2,22 @@ import Fe.Sonatina.Stage3.Steps.S13Tests
 import Fe.Sonatina.Stage3.Steps.Slice3e
 
 /-!
-# Tests of the early passes 1 to 8 as objects (`s3/early5`)
+# Tests of the early passes 1 to 8 as objects (`s3/early5`, `s3/front1`)
 
 `Early.Front.check` (through `Early.Front.verdicts`, one verdict per pass) on
 
-- the real records of corpus v18 at `-O0`: `const_data`, `obj_byval_abi` and `obj_lower` list functions (and
-  `const_data` and `obj_lower` change declarations in some sections), the other five passes list none; the number of
-  functions each lists is pinned; `StorageOther` has no step at all and is accepted; a function whose text before a
-  pass H cannot read (`enum.*`, `const.*`, `enumtag`) makes that pass's step unread, with the reason;
-- the reader on the record: a text H cannot read, a pass that adds a function or changes the declarations where its
-  step type has none, unreadable `start_decls`, and the boundary check (`S13.checkFrontEnd`): the object the front
-  record ends at has the functions of `lowered` and the declarations of `start_decls`;
-- the plug-in point for `obj_lower`: `Early.Front.checkObjLowerOf` with a stand-in of exactly the shape of
-  `ObjLower.checkUpdate` and its soundness theorem (with a hypothesis, as `ObjLower.checkUpdate_sound (hMat : MatInt)` has
-  one), through the frame's `checkWith_sound` and `checkWith_globalsRead`.
+- the real records of corpus v18 at `-O0`: `obj_lower` is accepted where `ObjLower.checkUpdate` accepts the functions it lists
+  (FeCodeScalar, FeConstant, FeScalarStore, FeERC20, Aborter, WETH9: 22, 7, 23, 49, 13 and 62 functions) and refused with its
+  reason where it does not (`NestedMsgReceiver`: an object allocated in the heap; `Store`: the pass changed the
+  declarations, which the checker asks unchanged); `obj_byval_abi` and `const_data` list functions in some sidecars and
+  have the empty check only (`MultiToken`); a function whose text before a pass H cannot read (`enum.*`, `const.*`,
+  `enumtag`) makes that pass's step unread, with the reason; `StorageOther` has no step at all and is accepted;
+- mutants of FeConstant's accepted `obj_lower` step: a listed function that differs from the one before the pass, and a
+  step with declarations before it, are refused with the checker's reason;
+- the reader on the record: a text H cannot read, a pass that adds a function or changes the declarations where its step
+  type has none, an unreadable `decls` text of `const_data`, `obj_lower` or `evm_legalize` (the step is unread, with the
+  parse error: it is never skipped), unreadable `start_decls`, and the boundary check (`S13.checkFrontEnd`): the object the
+  front record ends at has the functions of `lowered` and the declarations of `start_decls`.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.Early.Front.Tests
@@ -52,28 +54,36 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
 /-! ## The real records -/
 
 #eval show IO Unit from do
-  -- readable steps: `obj_lower` is the only pass that lists functions (the empty check refuses it with the function)
+  -- accepted: `obj_lower` is the only pass that lists functions, and `ObjLower.checkUpdate` accepts them
   for (n, file, counts) in [
       ("FeCodeScalar", "Fe/Sonatina/Stage3/Place/Tests/FeCodeScalar.O0.sidecar.json", [0, 0, 0, 0, 0, 0, 0, 22, 0, 0]),
       ("FeConstant", path "FeConstant", [0, 0, 0, 0, 0, 0, 0, 7, 0, 0]),
       ("FeScalarStore", path "FeScalarStore", [0, 0, 0, 0, 0, 0, 0, 23, 0, 0]),
       ("FeERC20", path "FeERC20", [0, 0, 0, 0, 0, 0, 0, 49, 0, 0]),
       ("Aborter", path "Aborter", [0, 0, 0, 0, 0, 0, 0, 13, 0, 0]),
-      ("NestedMsgReceiver", "Fe/Sonatina/Stage3/Place/Tests/NestedMsgReceiver.O0.sidecar.json", [0, 0, 0, 0, 0, 0, 0, 9, 0, 0]),
-      ("Store", "Fe/Sonatina/Stage3/Place/Tests/Store.O0.sidecar.json", [0, 0, 0, 0, 0, 0, 0, 22, 0, 1]),
       ("WETH9", wethPath, [0, 0, 0, 0, 0, 0, 0, 62, 0, 0])] do
+    let (f, h) ← loadFront file
+    unless listed f == counts do fail s!"{n}: the functions the passes list: {listed f}"
+    unless Early.Front.check f h && (Early.Front.why f h).isNone && refusals f h == [] do
+      fail s!"{n}: refused by {refusals f h}: {repr (Early.Front.why f h)}"
+  -- refused by `obj_lower` alone, with the checker's reason: an object allocated in the heap; a step that changed the
+  -- declarations (the checker asks the struct table unchanged)
+  for (n, file, counts, sec, sub) in [
+      ("NestedMsgReceiver", "Fe/Sonatina/Stage3/Place/Tests/NestedMsgReceiver.O0.sidecar.json", [0, 0, 0, 0, 0, 0, 0, 9, 0, 0],
+        "runtime", "an object allocated in the heap"),
+      ("Store", "Fe/Sonatina/Stage3/Place/Tests/Store.O0.sidecar.json", [0, 0, 0, 0, 0, 0, 0, 22, 0, 1], "runtime",
+        "the pass changed the declarations (the checker asks the struct table unchanged)")] do
     let (f, h) ← loadFront file
     unless listed f == counts do fail s!"{n}: the functions the passes list: {listed f}"
     unless refusals f h == ["obj_lower"] do fail s!"{n}: refused by {refusals f h}"
     if Early.Front.check f h then fail s!"{n}: accepted"
     match Early.Front.why f h with
-    | some ("obj_lower", s, r) =>
-      unless (s == "init" || s == "runtime") && (r.splitOn "a function the pass changed").length > 1 do fail s!"{n}: {s}: {r}"
+    | some ("obj_lower", s, r) => unless s == sec && (r.splitOn sub).length > 1 do fail s!"{n}: {s}: {r}"
     | w => fail s!"{n}: why {repr w}"
-  -- `const_data` and `obj_byval_abi` list functions in `MultiToken` (Place/Tests): `obj_byval_abi` first
+  -- `obj_byval_abi` lists functions in `MultiToken` (Place/Tests), and has only the empty check
   let (f, h) ← loadFront "Fe/Sonatina/Stage3/Place/Tests/MultiToken.O0.sidecar.json"
   unless listed f == [0, 0, 0, 0, 8, 0, 0, 23, 0, 0] do fail s!"MultiToken: {listed f}"
-  unless refusals f h == ["obj_byval_abi", "obj_lower"] do fail s!"MultiToken: {refusals f h}"
+  unless refusals f h == ["obj_byval_abi"] do fail s!"MultiToken: {refusals f h}"
   -- a text H cannot read: an enum, a constant region: that pass's step is unread, with the reason; the others are
   -- as they are
   for (n, file, pass, sub) in [
@@ -97,6 +107,34 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
   for g in c.changed.runtime do
     unless hb.runtime.module.func? g.name == some g do fail s!"FeConstant: {g.name} is not the function before the pass"
   if decide (hb = h) then fail "FeConstant: the object before the front passes is the object after"
+
+/-! ## Mutants of an accepted `obj_lower` step -/
+
+#eval show IO Unit from do
+  let (f, h) ← loadFront (path "FeConstant")
+  let .step c := f.objLower | fail "FeConstant: obj_lower unread"
+  unless Early.Front.check f h do fail "FeConstant: refused"
+  let some g := c.changed.runtime.head? | fail "FeConstant: no function listed"
+  -- a listed function that differs from the one before the pass (no block): `ObjLower.checkUpdate` refuses it, with the
+  -- function in the reason
+  let g' : HFunc := { g with blocks := [] }
+  let f₁ : Early.Front.Rec := { f with objLower := .step { c with changed := { c.changed with runtime := g' :: c.changed.runtime.drop 1 } } }
+  if Early.Front.check f₁ h then fail "a function that differs: accepted"
+  match Early.Front.why f₁ h with
+  | some ("obj_lower", "runtime", r) => unless (r.splitOn g.name).length > 1 do fail s!"a function that differs: {r}"
+  | w => fail s!"a function that differs: why {repr w}"
+  -- a step with declarations before it: refused, since the checker asks the table unchanged
+  let f₂ : Early.Front.Rec := { f with objLower := .step { c with declsRuntime := some (Early.Head.Decls.ofModule h.runtime.module) } }
+  if Early.Front.check f₂ h then fail "a step with declarations: accepted"
+  match Early.Front.why f₂ h with
+  | some ("obj_lower", "runtime", r) => unless (r.splitOn "the pass changed the declarations").length > 1 do fail s!"{r}"
+  | w => fail s!"a step with declarations: why {repr w}"
+  -- an unread step is refused with its reason
+  let f₃ : Early.Front.Rec := { f with objLower := .unread "x" }
+  if Early.Front.check f₃ h || (Early.Front.why f₃ h) != some ("obj_lower", "", "x") then fail "an unread step"
+  -- the step that lists nothing is accepted (nothing to check), even on a section the checker refuses
+  let f₄ : Early.Front.Rec := { f with objLower := .step ⟨⟨[], []⟩, none, none⟩ }
+  unless Early.Front.check f₄ h do fail "an empty step: refused"
 
 /-! ## The reader -/
 
@@ -155,6 +193,17 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
   | .error err => fail s!"unreadable start_decls: not read: {err}"
   | .ok (f, _, _, _, _, _, _) =>
     unless ((slotReason f.constData).splitOn "runtime: ").length > 1 do fail s!"unreadable start_decls: `{slotReason f.constData}`"
+  -- the `decls` of `const_data` or `obj_lower` unreadable: the step is unread, with the parse error (not skipped)
+  for (i, pass, slotOf) in [(1, "const_data", fun (f : Early.Front.Rec) => slotReason f.constData),
+      (7, "obj_lower", fun (f : Early.Front.Rec) => slotReason f.objLower)] do
+    match read (editEarly i (modObj "decls" fun _ => .str "garbage")) with
+    | .error err => fail s!"unreadable declarations after {pass}: not read: {err}"
+    | .ok (f, d, _, _, _, _, _) =>
+      unless ((slotOf f).splitOn s!"the declarations after {pass}").length > 1 do
+        fail s!"unreadable declarations after {pass}: `{slotOf f}`"
+      -- the sidecar's other steps are read, and the record is no object that the frame accepts
+      unless (slotReason f.objectCombine).isEmpty && (match d.expandAbi with | .step _ => true | .unread _ => false) do
+        fail s!"unreadable declarations after {pass}: the other steps"
   -- the boundary: `start_decls` that are not the declarations the record ends at (no pass changes them in FeConstant's
   -- runtime) are a reader error, found by the check of the declarations after `evm_legalize` first; `checkFrontEnd`
   -- itself is tested below
@@ -171,52 +220,21 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
   let some pre := (preOf text "runtime").toOption.map (·.1) | fail "FeConstant: no record"
   let _ := S'
   unless (checkFrontEnd "runtime" S pre.early.lowered pre.early.startDecls).isOk do fail "the front record's end: refused"
-  errorsWith "a function fewer" "the early record" (checkFrontEnd "runtime" S pre.early.lowered.tail pre.early.startDecls)
+  errorsWith "a function fewer" "the object the front record starts from has"
+    (checkFrontEnd "runtime" S pre.early.lowered.tail pre.early.startDecls)
+  -- a text twice, the length the same
+  errorsWith "a text twice" "`lowered`: a function twice"
+    (checkFrontEnd "runtime" S (pre.early.lowered.dropLast ++ pre.early.lowered.take 1) pre.early.startDecls)
   match pre.early.lowered.findIdx? (·.text.contains "0.i256") with
   | some k =>
-    errorsWith "another text" "is not the object's function before the memory legalization"
+    errorsWith "another text" "its text in `lowered` is not the function the object the front record starts from has"
       (checkFrontEnd "runtime" S (modAt k (fun t => { t with text := t.text.replace "0.i256" "7.i256" }) pre.early.lowered)
         pre.early.startDecls)
   | none => fail "no text with a constant"
   errorsWith "other declarations" "the declarations of start_decls are not"
     (checkFrontEnd "runtime" S pre.early.lowered (pre.early.startDecls ++ "\nglobal private const [i64; 1] $zz = [1];"))
 
-/-! ## Plug-in point: `obj_lower` with a stand-in of `ObjLower.checkUpdate`'s shape -/
-
-/-- A stand-in of the shape of `ObjLower.checkUpdate`: the object after the pass and the functions the step lists as
-    before it, a `Bool`; accepts when putting the functions back changes nothing.  Its soundness has a hypothesis
-    `MatInt` in `ObjLower.checkUpdate_sound`'s place (`hMat : MatInt`, the one fact about `obj.materialize.stack`). -/
-def standIn (h' : H.Object) (init runtime : List HFunc) : Bool :=
-  decide (h'.init.update init = h'.init) && decide (h'.runtime.update runtime = h'.runtime)
-
-theorem standIn_sound {MatInt : Prop} (_hMat : MatInt) {h' : H.Object} {init runtime : List HFunc}
-    (he : standIn h' init runtime = true) :
-    ObjRefines ⟨h'.init.update init, h'.runtime.update runtime⟩ h' := by
-  simp only [standIn, Bool.and_eq_true, decide_eq_true_eq] at he
-  obtain ⟨hi, hr⟩ := he
-  rw [hi, hr]
-  exact ObjRefines.refl _
-
-/-- The frame's soundness with that checker in place of the empty one, the hypothesis passed through. -/
-theorem standIn_front_sound {MatInt : Prop} (hMat : MatInt) {f : Early.Front.Rec} {h : H.Object}
-    (hc : Early.Front.checkWith Early.Front.checkConstrefSpecialize Early.Front.checkConstData
-      Early.Front.checkObjectCombine Early.Front.checkObjOutParam Early.Front.checkObjByvalAbi
-      Early.Front.checkObjAbiElide Early.Front.checkObjLoadStore (Early.Front.checkObjLowerOf standIn) f h = true) :
-    ObjRefines (f.before h) h :=
-  Early.Front.checkWith_sound Early.Front.checkConstrefSpecialize_sound Early.Front.checkConstData_sound
-    Early.Front.checkObjectCombine_sound Early.Front.checkObjOutParam_sound Early.Front.checkObjByvalAbi_sound
-    Early.Front.checkObjAbiElide_sound Early.Front.checkObjLoadStore_sound
-    (fun hc => Early.Front.checkObjLowerOf_sound (fun he => standIn_sound hMat he) hc) hc
-
-theorem standIn_front_globalsRead {f : Early.Front.Rec} {h : H.Object} {rc ic : ByteArray}
-    (hc : Early.Front.checkWith Early.Front.checkConstrefSpecialize Early.Front.checkConstData
-      Early.Front.checkObjectCombine Early.Front.checkObjOutParam Early.Front.checkObjByvalAbi
-      Early.Front.checkObjAbiElide Early.Front.checkObjLoadStore (Early.Front.checkObjLowerOf standIn) f h = true)
-    (hr : Early.Head.GlobalsReadBoth h rc ic) : Early.Head.GlobalsReadBoth (f.before h) rc ic :=
-  Early.Front.checkWith_globalsRead Early.Front.checkConstrefSpecialize_globalsRead Early.Front.checkConstData_globalsRead
-    Early.Front.checkObjectCombine_globalsRead Early.Front.checkObjOutParam_globalsRead
-    Early.Front.checkObjByvalAbi_globalsRead Early.Front.checkObjAbiElide_globalsRead
-    Early.Front.checkObjLoadStore_globalsRead (fun hc hr => Early.Front.checkObjLowerOf_globalsRead hc hr) hc hr
+/-! ## Hand-written records -/
 
 def modOf (items : List String) : HModule :=
   match H.Parse.parseModule ("target = \"evm-ethereum-osaka\"\n" ++ "\n".intercalate items) with
@@ -229,32 +247,24 @@ def fnText : String := "func private %main() {
 }"
 
 #eval show IO Unit from do
-  -- a step that lists a function the object has, unchanged: the empty check refuses it, the stand-in accepts it
+  -- a step that lists a function the object has, unchanged: the empty check of a pass refuses it, `obj_lower`'s
+  -- checker accepts it (the lowering of a function with no object is the function)
   let m := modOf [fnText]
   let S : HSection := { module := m, entry := "main", symbols := [] }
   let h : H.Object := ⟨S, S⟩
   let g := m.funcs.head!
   let empty : Early.Head.Slot Pre.Changed := .step ⟨[], []⟩
   let emptyD : Early.Head.Slot Early.Head.DChanged := .step ⟨⟨[], []⟩, none, none⟩
-  let f : Early.Front.Rec := ⟨empty, emptyD, empty, empty, empty, empty, empty, .step ⟨⟨[], [g]⟩, none, none⟩⟩
-  if Early.Front.check f h then fail "the empty check accepts a step that lists a function"
-  unless refusals f h == ["obj_lower"] do fail s!"{refusals f h}"
-  let ck := Early.Front.checkWith Early.Front.checkConstrefSpecialize Early.Front.checkConstData
-      Early.Front.checkObjectCombine Early.Front.checkObjOutParam Early.Front.checkObjByvalAbi
-      Early.Front.checkObjAbiElide Early.Front.checkObjLoadStore (Early.Front.checkObjLowerOf standIn)
-  unless ck f h do fail "the stand-in refuses"
-  -- the stand-in refuses a function that differs from the one the object has, and a step that changed declarations
-  let g' : HFunc := { g with blocks := [] }
-  let f' : Early.Front.Rec := { f with objLower := .step ⟨⟨[], [g']⟩, none, none⟩ }
-  if ck f' h then fail "the stand-in accepts a function that differs"
-  let db := some (Early.Head.Decls.ofModule m)
-  let f'' : Early.Front.Rec := { f with objLower := .step ⟨⟨[], [g]⟩, db, none⟩ }
-  if ck f'' h then fail "the stand-in accepts a step that changed declarations"
-  -- an all-empty record is accepted by the real definitions on any object
+  let lists : Early.Head.Slot Pre.Changed := .step ⟨[], [g]⟩
+  let f : Early.Front.Rec := ⟨empty, emptyD, empty, empty, empty, lists, empty, emptyD⟩
+  unless refusals f h == ["obj_abi_elide"] do fail s!"{refusals f h}"
+  let f' : Early.Front.Rec := ⟨empty, emptyD, empty, empty, empty, empty, empty, .step ⟨⟨[], [g]⟩, none, none⟩⟩
+  unless Early.Front.check f' h && (Early.Front.why f' h).isNone do fail "obj_lower: a function listed unchanged"
+  -- an all-empty record is accepted on any object
   let none' : Early.Front.Rec := ⟨empty, emptyD, empty, empty, empty, empty, empty, emptyD⟩
   unless Early.Front.check none' h && (Early.Front.why none' h).isNone && decide (none'.before h = h) do fail "the empty record"
-  -- the declarations: `const_data` adds a global, so the declarations before lack it; the check asks only that the
-  -- globals before are among the section's
+  -- the declarations: `const_data` adds a global, so the declarations before lack it; its empty check refuses the step,
+  -- and `globalsAgree` (what the checker will ask besides the refinement) accepts it
   let before := modOf ["global private const [i64; 2] $g = [1, 2];", fnText]
   let after := modOf ["global private const [i64; 2] $g = [1, 2];", "global private const [i64; 1] $k = [3];", fnText]
   let hA : H.Object := ⟨{ S with module := after }, { S with module := after }⟩
@@ -262,7 +272,7 @@ def fnText : String := "func private %main() {
   let cD : Early.Head.DChanged := ⟨⟨[], []⟩, dbB, dbB⟩
   unless cD.globalsOk hA do fail "a global added by the pass: refused"
   if Early.Front.checkConstData hA (.step cD) then fail "the step changes the declarations: the empty check accepts"
-  unless (Early.Front.whyEmptyD "const_data" hA (.step cD)).map (·.1) == some "const_data" do fail "why"
+  unless (Early.Front.whyEmptyD "const_data" (.step cD)).map (·.1) == some "const_data" do fail "why"
   unless (cD.before hA).init.module.globals.length == 1 do fail "DChanged.before"
 
 end Fe.Sonatina.Stage3.Place.Early.Front.Tests

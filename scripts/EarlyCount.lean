@@ -163,10 +163,14 @@ def main (roots : List String) : IO Unit := do
       let refused := readable.filter fun r => (r.front.getD i none).isSome
       let unread := refused.filter fun r => ((r.front.getD i none).map (·.2.1) |>.getD "x") == ""
       let listed := readable.filter fun r => r.frontCounts.getD i 0 > 0
-      IO.println s!"#   {name}: empty step in {readable.length - refused.length}, lists a function in {listed.length}, \
-        unreadable step in {unread.length}"
+      let acceptedListing := listed.filter fun r => (r.front.getD i none).isNone
+      IO.println s!"#   {name}: accepted in {readable.length - refused.length} (lists a function in {acceptedListing.length}), \
+        refused in {refused.length - unread.length}, unreadable step in {unread.length}; lists a function in {listed.length}"
       for (d, n) in countBy (unread.map fun r => unreadClass ((r.front.getD i none).map (·.2.2) |>.getD "")) do
         IO.println s!"#     unreadable x{n}: {d}"
+      for (d, n) in countBy ((refused.filter fun r => ((r.front.getD i none).map (·.2.1) |>.getD "") != "").map fun r =>
+          generic ((r.front.getD i none).map (·.2.2) |>.getD "")) do
+        IO.println s!"#     refused x{n}: {(d.take 100).toString}"
     -- `checkFrontEnd` ran (the reader asks it of a sidecar whose first eleven steps are all read)
     let unreadOf (v : Option (String × String × String)) : Bool := v.any (·.2.1 == "")
     let boundary := readable.filter fun r => !(r.front.any unreadOf || r.head.any unreadOf)

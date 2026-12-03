@@ -280,12 +280,14 @@ def acceptsHead (n : String) (d : Early.Head.Rec) (h₀ : H.Object) : IO Unit :=
   -- the declarations after the pass that are not the section's: a reader error
   errorsWith "the declarations after evm_legalize are another's" "the declarations after evm_legalize are not the section's"
     (read (editEarly 10 (modObj "decls" fun _ => .str startDecls)))
-  -- the declarations after it unreadable: the step is read (they are not compared), the declarations before are
-  -- what they were
+  -- the declarations after it unreadable: the sidecar is read and the step is unread, with the parse error (they are
+  -- not skipped, as the record would then read as if it had changed nothing)
   match read (editEarly 10 (modObj "decls" fun _ => .str "garbage")) with
   | .error err => fail s!"unreadable declarations after evm_legalize: not read: {err}"
-  | .ok (_, d', _, _, _, _, _) => unless (match d'.evmLegalize with | .step _ => true | .unread _ => false) do
-      fail "unreadable declarations after evm_legalize: unread"
+  | .ok (_, d', _, _, _, _, _) =>
+    match d'.evmLegalize with
+    | .unread r => unless (r.splitOn "the declarations after evm_legalize").length > 1 do fail s!"the reason `{r}`"
+    | .step _ => fail "unreadable declarations after evm_legalize: read"
 
 /-! ## `globalsAgree`: a global that names a widened struct -/
 
@@ -295,6 +297,9 @@ def modOf (items : List String) : HModule :=
   | .error e => panic! e
 
 def sectionOf (m : HModule) : HSection := { module := m, entry := "main", symbols := [] }
+
+/-- The section whose symbol table emits `$k`. -/
+def emitted (m : HModule) : HSection := { sectionOf m with symbols := [("$k", 0, 64)] }
 
 def fnText : String := "func private %main() {
     block0:
@@ -310,15 +315,18 @@ def fnText : String := "func private %main() {
   let withoutK := modOf ["type @s = {i256, i256};", g, fnText]
   let withoutKBefore := modOf ["type @s = {i8, i1};", g, fnText]
   let db (m : HModule) := some (Early.Head.Decls.ofModule m)
-  -- `$k` encodes differently under the two tables: refused; without it, accepted
-  if Early.Head.globalsAgree (sectionOf after) (db before) then fail "a global that names a widened struct: agrees"
+  -- `$k` encodes differently under the two tables: refused when the section emits it (it has a symbol), and not asked
+  -- when it has none (a dead declaration: `const_data` leaves its `$const_region_K` behind); without it, accepted
+  if Early.Head.globalsAgree (emitted after) (db before) then fail "an emitted global that names a widened struct: agrees"
+  unless Early.Head.globalsAgree (sectionOf after) (db before) do fail "a dead global that names a widened struct: refused"
   unless Early.Head.globalsAgree (sectionOf withoutK) (db withoutKBefore) do fail "no global names it: refused"
   -- the same table: accepted; no declarations before: accepted
   unless Early.Head.globalsAgree (sectionOf after) (db after) && Early.Head.globalsAgree (sectionOf after) none do
     fail "the same declarations: refused"
   -- globals before that the section has (a pass may add globals, as `const_data` does) agree; one it lacks does not
   unless Early.Head.globalsAgree (sectionOf after) (db withoutKBefore) do fail "a global the pass added: refused"
-  if Early.Head.globalsAgree (sectionOf withoutK) (db before) then fail "a global the section lacks: agrees"
+  if Early.Head.globalsAgree (emitted withoutK) (db before) then fail "an emitted global the section lacks: agrees"
+  unless Early.Head.globalsAgree (sectionOf withoutK) (db before) do fail "a dead global the section lacks: refused"
   -- `DChanged.before`: the table before in that section, the functions put back, the other section as it is
   let h : H.Object := ⟨sectionOf after, sectionOf withoutK⟩
   let c : Early.Head.DChanged := ⟨⟨[], []⟩, db before, none⟩
@@ -342,7 +350,8 @@ def fnText : String := "func private %main() {
     fail s!"a widened table no global names: refused: {repr (Early.Head.whyEvmLegalize h₂ (.step c₂))}"
   unless (c₂.before h₂).init.module.structs == withoutKBefore.structs do fail "DChanged.before: the table before"
   -- the globals part alone: the section whose global names the widened struct
-  unless !(c.globalsOk h) do fail "globalsOk"
+  unless !(c.globalsOk hS) do fail "globalsOk, an emitted global names it"
+  unless c.globalsOk h do fail "globalsOk, a dead global names it"
   unless (Early.Head.DChanged.globalsOk ⟨⟨[], []⟩, db withoutKBefore, none⟩ ⟨sectionOf withoutK, sectionOf withoutK⟩) do
     fail "globalsOk, no global names it"
 
