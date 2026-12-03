@@ -1802,9 +1802,15 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
       · exact True.intro
     · exact True.intro
   | objMaterializeStack ty obj =>
-    simp only [H.stepInst]
-    osplit hxr
-    exact IResRel.ok (.cons hxr .nil) hs
+    rcases hx : H.evalOp e' obj with _ | x'
+    · simp only [H.stepInst, hx]
+      exact True.intro
+    obtain ⟨x, hx2, hxr⟩ := evalOp_rel he hx
+    simp only [H.stepInst, hx, hx2]
+    cases hxr with
+    | int => exact True.intro
+    | ptr hm => exact IResRel.ok (.cons (.ptr hm) .nil) hs
+    | agg _ => exact True.intro
   | extractConst agg k =>
     simp only [H.stepInst]
     split
