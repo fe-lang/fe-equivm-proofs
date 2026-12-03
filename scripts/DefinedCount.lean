@@ -54,7 +54,7 @@ def main (roots : List String) : IO Unit := do
     for p in paths do
       match objectsOf (← IO.FS.readFile p) with
       | .error e => IO.println s!"{p}\treader error\t{e}"
-      | .ok (_, r, h, _) =>
+      | .ok (_, _, _, r, h, _) =>
         readable := readable + 1
         let vs := verdicts (r.before h)
         let rej := vs.filterMap fun (sec, name, w) => w.map fun (k, wh) => (sec, name, k, wh)

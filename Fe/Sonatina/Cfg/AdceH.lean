@@ -246,6 +246,29 @@ def ovfOk (decls : List (Nat × Ty)) (τ₁ τ₂ : Ty) (a b : Operand) : Bool :
     | some n => decide (τ₁ = .int n)
     | none => false
 
+/-- The EVM operations whose run reads the execution environment or the world, or computes a word
+    from its operands, and gives one word: `Fe.EVM`'s definition of each is a `read` or a `get` and a
+    `return`, so the run leaves the world as it is, does not exit and ends (the model counts no gas and
+    keeps no access list or substate: nothing warms).  Not `gas` (it takes the next entry of the feed:
+    the world changes, and an empty feed diverges), nor a store, a copy, a log, a call or a creation. -/
+def evmReadOp : EvmOp → Bool
+  | .address | .origin | .caller | .callValue | .calldataSize | .codeSize | .gasPrice
+  | .returnDataSize | .coinbase | .timestamp | .number | .prevRandao | .gasLimit | .chainId
+  | .selfBalance | .baseFee | .blobBaseFee | .balance | .calldataLoad | .extCodeSize | .extCodeHash
+  | .blockHash | .blobHash | .codeLoad | .sload | .tload | .addMod | .mulMod => true
+  | _ => false
+
+/-- A removable EVM operation: a read of the context or the world, a computation, or a read of
+    memory (`mload`, `keccak256`: `ub` out of a block, which excuses); scalar operands, as many as
+    the operation takes, one result declared at a word. -/
+def evmOk (decls : List (Nat × Ty)) (τ : Ty) (eop : EvmOp) (args : List Operand) : Bool :=
+  (evmReadOp eop || decide (eop = .mload) || decide (eop = .keccak256)) &&
+    eop.arity.map (·.1) == some args.length && args.all (valOp decls) && dstInt τ 256
+
+/-- The hash of the words of scalar operands: one word, no state change. -/
+def keccakWordsOk (decls : List (Nat × Ty)) (τ : Ty) (ws : List Operand) : Bool :=
+  ws.all (valOp decls) && dstInt τ 256
+
 /-- The statement is removable: it is never stuck at operands that evaluate to values of their
     declared types, never exits, diverges or changes the state, and its values fit their declared
     types.  It may be `ub` (excused). -/
@@ -265,6 +288,8 @@ def rmInst (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (s : 
   | [(_, τ)], .base (.select c a b) => selectOk structs decls τ c a b
   | [(_, τ)], .base (.blackBox a) => blackBoxOk structs decls τ a
   | [(_, τ₁), (_, τ₂)], .base (.ovf _ a b) => ovfOk decls τ₁ τ₂ a b
+  | [(_, τ)], .base (.evm eop args) => evmOk decls τ eop args
+  | [(_, τ)], .base (.keccakWords ws) => keccakWordsOk decls τ ws
   | _, _ => false
 
 /-- A phi is removable: each operand it takes fits its type, so that entering the block binds it. -/
@@ -304,11 +329,12 @@ def whyInst (s : HStmt) : String :=
   | .base (.alloca _) => "an alloca adds a memory block: removing it changes the state (needs an injection world)"
   | .base (.malloc _) => "an evm_malloc adds a memory block and counts the heap: removing it changes the state"
   | .base (.mstore ..) | .base (.memzero ..) => "a store writes memory"
-  | .base (.evm ..) => "an EVM operation may exit, diverge or change the world (no fact about its run is proved)"
+  | .base (.evm ..) => "an EVM operation that is not a read of the context or the world (it writes, copies, logs, calls, creates, reads the gas feed) or whose operands are not scalars of the right number (evmOk)"
   | .base (.clz _) => "clz exits (trap) before Osaka"
   | .base (.insertValue ..) | .base (.extractValue ..) | .base (.funcPtr _) => "H does not define it: it is stuck"
   | .base (.symAddr _) | .base (.symSize _) => "a symbol lookup is stuck if the section has no such symbol (not known to the check)"
-  | .base (.keccakWords _) | .mloadBytes .. => "a memory or hash read: not proved removable here"
+  | .base (.keccakWords _) => "a keccak of words whose operands are not scalars"
+  | .mloadBytes .. => "a memory read not proved removable here"
   | .base (.bin ..) => "a binary operation that may be stuck (a generic division, operands of different widths or not of a value type) or whose result type is not its width"
   | .base (.cmp ..) | .base (.isZero _) => "a comparison whose operands are not scalars of one width, or whose result is not an i1"
   | .base (.not _) | .base (.neg _) | .base (.ctz _) => "a unary operation whose operand is not a scalar, or whose result is not of its width"
