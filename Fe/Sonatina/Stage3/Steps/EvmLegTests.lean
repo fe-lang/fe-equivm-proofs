@@ -800,6 +800,37 @@ func private %f(v0.i256) -> i256 {
 }
 "
 
+-- an unchanged full-width `clz` is in place (the pass leaves it; H traps on both sides before Osaka)
+def clzPre : String := "
+func private %f(v0.i256) -> i64 {
+    block0:
+        v1.i256 = clz v0;
+        v2.i64 = trunc v1 i64;
+        return v2;
+}
+"
+#guard accepts noTypes [clzPre] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i256 = clz v0;
+        v4.i256 = and v1 18446744073709551615.i256;
+        return v4;
+}
+"
+#guard rejects "clz of a narrow" noTypes ["
+func private %f(v0.i64) -> i64 {
+    block0:
+        v1.i64 = clz v0;
+        return v1;
+}
+"] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i256 = clz v0;
+        return v1;
+}
+"
+
 def selectPre : String := "
 func private %f(v0.i1, v1.i256, v2.i256) -> i256 {
     block0:

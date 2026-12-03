@@ -176,7 +176,9 @@ def inPlaceWhy (structs : List (String × List Ty)) (M : HModule) (D : List (Nat
   | .base (.not a) =>
     if bits a == some 256 && one word then none else some "not of a narrow or ill-typed operand (tier 3)"
   | .base (.neg _) => some "neg (the pass rewrites it to sub)"
-  | .base (.clz _) => some "clz"
+  | .base (.clz a) =>
+    if bits a == some 256 && one word then none
+    else some "a clz of a narrow or ill-typed operand (tier 3)"
   | .base (.ctz _) => some "ctz (lowered through clz, which H traps on before Osaka)"
   | .base (.ovf _ _ _) => some "an overflow operation outside uaddo and usubo at 256 bits"
   | .base (.sat ..) => some "a saturating operation"
