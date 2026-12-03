@@ -281,4 +281,93 @@ theorem matchCall_spec {X : Out} {decls : List (Nat × Ty)} {ren : List (Nat × 
     | _ => simp [throw, throwThe, MonadExceptOf.throw] at h
   | _ => simp [throw, throwThe, MonadExceptOf.throw] at h
 
+theorem expandOps_opFits {X : Out} {decls : List (Nat × Ty)} {ren : List (Nat × Nat)} {blk : Nat}
+    {body' : List HStmt} :
+    ∀ {os : List Operand} {Ts : List Ty} {k : Nat} {acc : List Operand} {r : Nat × List Operand},
+      expandOps X decls ren blk body' os Ts (k, acc) = .ok r →
+      List.Forall₂ (fun o T => opFits X.structs decls T o = true) os Ts
+  | [], [], k, acc, r, h => .nil
+  | [], _ :: _, k, acc, r, h => by simp [expandOps] at h
+  | _ :: _, [], k, acc, r, h => by simp [expandOps] at h
+  | o :: os, T :: Ts, k, acc, r, h => by
+    simp only [expandOps] at h
+    by_cases hop : (!opFits X.structs decls T o) = true
+    · simp only [hop, ↓reduceIte] at h; cases h
+    simp only [hop, ↓reduceIte] at h
+    refine .cons (by simpa using hop) ?_
+    by_cases hval : Ty.value T = true
+    · simp only [hval, ↓reduceIte] at h
+      exact expandOps_opFits h
+    · simp only [hval, ↓reduceIte] at h
+      cases o with
+      | imm bits n => simp at h
+      | var x =>
+        cases hls : expandTy X.structs T with
+        | none => simp [hls] at h
+        | some ls =>
+          simp only [hls] at h
+          rcases hl : leafOps X blk body' (.var (S11a.renId ren x)) T ls k with _ | ⟨k', ops'⟩
+          · rw [hl] at h; cases h
+          rw [hl] at h
+          exact expandOps_opFits h
+
+theorem resultWin_dsts {X : Out} {ren : List (Nat × Nat)} {body' : List HStmt} :
+    ∀ (ds dsts' : List (Nat × Ty)) (k : Nat) (r : Nat × Nat),
+      resultWin X ren body' k ds dsts' = .ok r →
+      ∀ p ∈ dsts', p.1 ∈ ds.map (fun q => S11a.renId ren q.1) ∨ (X.imgs.find? p.1).isNone = true
+  | [], dsts', k, r, h, p, hp => by
+    cases dsts' with
+    | nil => simp at hp
+    | cons q qs => simp [resultWin] at h
+  | (d, T) :: ds, dsts', k, r, h, p, hp => by
+    by_cases hval : Ty.value T = true
+    · cases dsts' with
+      | nil => simp [resultWin, hval] at h
+      | cons q qs =>
+        obtain ⟨d', T'⟩ := q
+        simp only [resultWin, hval, ↓reduceIte] at h
+        by_cases hc : (T' == T && ren.lookup d == some d') = true
+        · simp only [hc, ↓reduceIte] at h
+          simp only [Bool.and_eq_true, beq_iff_eq] at hc
+          rcases hr : resultWin X ren body' k ds qs with e | ⟨k', n'⟩
+          · simp [hr, except_error_bind] at h
+          rcases List.mem_cons.mp hp with rfl | hp
+          · exact .inl (List.mem_cons.mpr (.inl (by
+              simp [S11a.renId_some (by simpa using hc.2)])))
+          · rcases resultWin_dsts ds qs k _ hr p hp with h1 | h1
+            · exact .inl (List.mem_cons_of_mem _ h1)
+            · exact .inr h1
+        · simp only [hc, ↓reduceIte] at h; cases h
+    · simp only [resultWin, hval, ↓reduceIte] at h
+      cases hls : expandTy X.structs T with
+      | none => simp [hls] at h
+      | some ls =>
+        simp only [hls] at h
+        by_cases hc : (((dsts'.take ls.length).length == ls.length &&
+              (dsts'.take ls.length).map (·.2) == ls.map (·.ty) &&
+              (dsts'.take ls.length).all fun p => (X.imgs.find? p.1).isNone) = true)
+        swap
+        · simp only [hc, ↓reduceIte] at h; cases h
+        simp only [hc, ↓reduceIte] at h
+        simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hc
+        rcases hrb : matchRebuild X.structs X.imgs body' sizeFuel T
+            (k, (dsts'.take ls.length).map (·.1)) with _ | ⟨k', _ | ⟨i, is⟩, root⟩
+        · rw [hrb] at h; first | cases h | simp at h
+        swap
+        · rw [hrb] at h; first | cases h | simp at h
+        rw [hrb] at h
+        by_cases hl : (List.lookup d ren == some root) = true
+        swap
+        · simp only [hl, ↓reduceIte] at h; cases h
+        simp only [hl, ↓reduceIte] at h
+        rcases hr : resultWin X ren body' k' ds (dsts'.drop ls.length) with e | ⟨k'', n'⟩
+        · simp [hr] at h
+        have hpp : p ∈ dsts'.take ls.length ∨ p ∈ dsts'.drop ls.length := by
+          rw [← List.mem_append, List.take_append_drop]; exact hp
+        rcases hpp with hp1 | hp1
+        · exact .inr (by simpa using hc.2 p hp1)
+        · rcases resultWin_dsts ds _ k' _ hr p hp1 with h1 | h1
+          · exact .inl (List.mem_cons_of_mem _ h1)
+          · exact .inr h1
+
 end Fe.Sonatina.Stage3.Place.ExpandAbi
