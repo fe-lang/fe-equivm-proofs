@@ -37,6 +37,7 @@ def HInst.ops : HInst → List Operand
   | .objIndex _ b i => [b, i]
   | .objLoad _ o => [o]
   | .objStore _ o v => [o, v]
+  | .objMaterializeStack _ o => [o]
 
 /-- The field with `g` applied to its operand, if it has one. -/
 def AggArg.mapOp (g : Operand → Operand) : AggArg → AggArg
@@ -58,6 +59,7 @@ def HInst.mapOps (g : Operand → Operand) : HInst → HInst
   | .objIndex ty b i => .objIndex ty (g b) (g i)
   | .objLoad ty o => .objLoad ty (g o)
   | .objStore ty o v => .objStore ty (g o) (g v)
+  | .objMaterializeStack ty o => .objMaterializeStack ty (g o)
 
 /-- The statement with `g` applied to each operand. -/
 def HStmt.mapOps (g : Operand → Operand) (s : HStmt) : HStmt := ⟨s.dsts, s.inst.mapOps g⟩
@@ -175,6 +177,9 @@ theorem stepInst_mapOps (c : H.Ctx) (I : ExecutionEnv) (st : H.State) (g : Opera
     have ho := h o (by simp [HInst.ops])
     have hv := h v (by simp [HInst.ops])
     simp only [HInst.mapOps, H.stepInst, ho, hv]
+  | objMaterializeStack ty o =>
+    have ho := h o (by simp [HInst.ops])
+    simp only [HInst.mapOps, H.stepInst, ho]
 
 /-- A terminator with renamed operands, in an environment, is the original in one that agrees on
     its operands. -/

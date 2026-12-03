@@ -1867,23 +1867,54 @@ def objCall (body : String) : String := modText [tgt] [
 #guard outcomeOf true apart (hobj (objCall ("        v1.objref<i256> = obj.alloc i256;\n        call %set v1;\n        v2.i256 = obj.load v1;\n" ++ ret1 "v2"))) == "return [5]"
 -- ... and an argument not written is `ub` where the callee loads it.
 #guard outcomeOf true apart (hobj (objCall "        v1.objref<i256> = obj.alloc i256;\n        v2.i256 = call %get v1;\n        evm_stop;\n")) == "ub"
--- A raw read of an unwritten cell is the fresh byte (R2, R3), a raw write writes it: the object
--- instructions then read what the raw ones wrote (the design's raw access, O2 only constrains
--- `obj.load`).
-#guard objOut apart ("        v1.objref<@p> = obj.alloc @p;\n        v2.i256 = ptr_to_int v1 i256;\n        v3.*i256 = int_to_ptr v2 *i256;\n        v4.i256 = mload v3 i256;\n        v5.i256 = and v4 255.i256;\n" ++ ret1 "v5") == "return [171]"
+-- `obj.materialize.stack p` is the raw pointer to the object (`*T` for `p : objref<T>`; S4d aliases
+-- it to `p`).  A raw read of an unwritten cell through it is the fresh byte (R2, R3), a raw write
+-- writes it: the object instructions then read what the raw ones wrote (the design's raw access, O2
+-- only constrains `obj.load`).
+#guard objStmts "        v1.objref<@p> = obj.alloc @p;\n        v2.*@p = obj.materialize.stack v1;\n        evm_stop;\n" ==
+  some [⟨[(1, oref sps)], .objAlloc sps⟩, ⟨[(2, .ptr sps)], .objMaterializeStack sps (v 1)⟩]
+#guard objOut apart ("        v1.objref<@p> = obj.alloc @p;\n        v2.*@p = obj.materialize.stack v1;\n        v4.i256 = mload v2 i256;\n        v5.i256 = and v4 255.i256;\n" ++ ret1 "v5") == "return [171]"
 #guard objOut apart "        v1.objref<@p> = obj.alloc @p;\n        v3.objref<i256> = obj.proj v1 0.i256;\n        v4.i256 = obj.load v3;\n        evm_stop;\n" == "ub"
-#guard objOut apart ("        v1.objref<@p> = obj.alloc @p;\n        v2.i256 = ptr_to_int v1 i256;\n        v3.*i256 = int_to_ptr v2 *i256;\n        mstore v3 5.i256 i256;\n        v4.objref<i256> = obj.proj v1 0.i256;\n        v5.i256 = obj.load v4;\n" ++ ret1 "v5") == "return [5]"
-#guard objOut apart "        v1.objref<@p> = obj.alloc @p;\n        v2.i256 = ptr_to_int v1 i256;\n        v3.*i256 = int_to_ptr v2 *i256;\n        mstore v3 5.i256 i256;\n        v4.objref<i256> = obj.proj v1 1.i256;\n        v5.i256 = obj.load v4;\n        evm_stop;\n" == "ub"
+#guard objOut apart ("        v1.objref<@p> = obj.alloc @p;\n        v2.*@p = obj.materialize.stack v1;\n        mstore v2 5.i256 i256;\n        v4.objref<i256> = obj.proj v1 0.i256;\n        v5.i256 = obj.load v4;\n" ++ ret1 "v5") == "return [5]"
+#guard objOut apart "        v1.objref<@p> = obj.alloc @p;\n        v2.*@p = obj.materialize.stack v1;\n        mstore v2 5.i256 i256;\n        v4.objref<i256> = obj.proj v1 1.i256;\n        v5.i256 = obj.load v4;\n        evm_stop;\n" == "ub"
+-- The pointer is the object's own: the same word, and the same origin when stored and loaded back.
+#guard objOut apart ("        v1.objref<@p> = obj.alloc @p;\n        v2.*@p = obj.materialize.stack v1;\n        v3.i256 = ptr_to_int v2 i256;\n        v4.*@p = int_to_ptr v3 *@p;\n        v5.i256 = mload v4 i256;\n        v6.i256 = and v5 255.i256;\n" ++ ret1 "v6") == "return [171]"
+#guard objOut same ("        v1.objref<i256> = obj.alloc i256;\n        v2.*i256 = obj.materialize.stack v1;\n        v3.i256 = ptr_to_int v2 i256;\n        v4.i1 = eq v3 v3;\n        v5.i256 = zext v4 i256;\n" ++ ret1 "v5") == "return [1]"
 -- A raw write of fewer bytes than a cell does not write the cell (`evm_mstore8` writes one byte).
-#guard objOut apart "        v1.objref<i256> = obj.alloc i256;\n        v2.i256 = ptr_to_int v1 i256;\n        evm_mstore8 v2 5.i256;\n        v4.i256 = obj.load v1;\n        evm_stop;\n" == "ub"
+#guard objOut apart "        v1.objref<i256> = obj.alloc i256;\n        v2.*i256 = obj.materialize.stack v1;\n        v3.i256 = ptr_to_int v2 i256;\n        evm_mstore8 v3 5.i256;\n        v4.i256 = obj.load v1;\n        evm_stop;\n" == "ub"
 -- A raw write puts the word's bytes in the cell, so `obj.load` at a narrow type of a word with upper
 -- bits is U2b: `ub`, as the raw narrow load of it is.
-#guard objOut apart "        v1.objref<i8> = obj.alloc i8;\n        v2.i256 = ptr_to_int v1 i256;\n        v3.*i256 = int_to_ptr v2 *i256;\n        mstore v3 256.i256 i256;\n        v4.i8 = obj.load v1;\n        evm_stop;\n" == "ub"
-#guard objOut apart ("        v1.objref<i8> = obj.alloc i8;\n        v2.i256 = ptr_to_int v1 i256;\n        v3.*i256 = int_to_ptr v2 *i256;\n        mstore v3 255.i256 i256;\n        v4.i8 = obj.load v1;\n        v5.i256 = zext v4 i256;\n" ++ ret1 "v5") == "return [255]"
+#guard objOut apart "        v1.objref<i8> = obj.alloc i8;\n        v2.*i8 = obj.materialize.stack v1;\n        mstore v2 256.i256 i256;\n        v4.i8 = obj.load v1;\n        evm_stop;\n" == "ub"
+#guard objOut apart ("        v1.objref<i8> = obj.alloc i8;\n        v2.*i8 = obj.materialize.stack v1;\n        mstore v2 255.i256 i256;\n        v4.i8 = obj.load v1;\n        v5.i256 = zext v4 i256;\n" ++ ret1 "v5") == "return [255]"
+-- The copy of code into an object (S3's `const_data`: `evm_code_copy` of `obj.materialize.stack`)
+-- writes the cells it covers: the whole object, then `obj.load` succeeds; a prefix of cells, then
+-- the next is unwritten; fewer bytes than a cell, and the cell is not written.
+#guard objOut apart ("        v1.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v2.*[i256; 2] = obj.materialize.stack v1;\n        v3.i256 = evm_code_size;\n        evm_code_copy v2 v3 64.i256;\n        v4.objref<i256> = obj.index v1 1.i256;\n        v5.i256 = obj.load v4;\n" ++ ret1 "v5") == "return [0]"
+#guard objOut apart ("        v1.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v2.*[i256; 2] = obj.materialize.stack v1;\n        v3.i256 = evm_code_size;\n        evm_code_copy v2 v3 32.i256;\n        v4.objref<i256> = obj.index v1 0.i256;\n        v5.i256 = obj.load v4;\n" ++ ret1 "v5") == "return [0]"
+#guard objOut apart "        v1.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v2.*[i256; 2] = obj.materialize.stack v1;\n        v3.i256 = evm_code_size;\n        evm_code_copy v2 v3 32.i256;\n        v4.objref<i256> = obj.index v1 1.i256;\n        v5.i256 = obj.load v4;\n        evm_stop;\n" == "ub"
+#guard objOut apart "        v1.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v2.*[i256; 2] = obj.materialize.stack v1;\n        v3.i256 = evm_code_size;\n        evm_code_copy v2 v3 16.i256;\n        v4.i256 = obj.load v1;\n        evm_stop;\n" == "ub"
+-- The reader rejects an operand that is no object reference, one that is undeclared or an immediate,
+-- a result that is not `*T` for the operand's `objref<T>`, and the wrong operand counts.
+#guard hasSub (objReadErr "        v1.*i256 = alloca i256;\n        v2.*i256 = obj.materialize.stack v1;\n        evm_stop;\n")
+  "obj.materialize.stack of v1, which is not declared as an object reference"
+#guard hasSub (objReadErr "        v2.*i256 = obj.materialize.stack v1;\n        evm_stop;\n") "obj.materialize.stack of the undeclared value v1"
+#guard hasSub (objReadErr "        v2.*i256 = obj.materialize.stack 0.i256;\n        evm_stop;\n") "obj.materialize.stack of the immediate 0.i256"
+#guard hasSub (objReadErr "        v1.objref<i256> = obj.alloc i256;\n        v2.i256 = obj.materialize.stack v1;\n        evm_stop;\n")
+  "obj.materialize.stack must define one value of type *"
+#guard hasSub (objReadErr "        v1.objref<@p> = obj.alloc @p;\n        v2.*i256 = obj.materialize.stack v1;\n        evm_stop;\n")
+  "obj.materialize.stack must define one value of type *"
+#guard hasSub (objReadErr "        v1.objref<i256> = obj.alloc i256;\n        obj.materialize.stack v1;\n        evm_stop;\n")
+  "obj.materialize.stack must define one value of type *"
+#guard (objReadErr "        v1.objref<i256> = obj.alloc i256;\n        v2.*i256 = obj.materialize.stack;\n        evm_stop;\n").isSome
+#guard (objReadErr "        v1.objref<i256> = obj.alloc i256;\n        v2.*i256 = obj.materialize.stack v1 v1;\n        evm_stop;\n").isSome
+-- The null reference (`zero.objref<T>`, the word `0`) materializes to the word `0`, through which
+-- every access is `ub`.
+#guard objOut apart "        v1.@qo = agg.make @qo zero.@po 1.i256;\n        v2.@po = extract_value v1 0.i256;\n        v3.objref<i256> = extract_value v2 0.i256;\n        v4.*i256 = obj.materialize.stack v3;\n        v5.i256 = mload v4 i256;\n        evm_stop;\n" == "ub"
+#guard objOut apart ("        v1.@qo = agg.make @qo zero.@po 1.i256;\n        v2.@po = extract_value v1 0.i256;\n        v3.objref<i256> = extract_value v2 0.i256;\n        v4.*i256 = obj.materialize.stack v3;\n        v5.i256 = ptr_to_int v4 i256;\n" ++ ret1 "v5") == "return [0]"
 -- A copy inside memory keeps the state of each cell (`evm_mcopy` copies cells as they are): copying
 -- an unwritten object over another leaves it unwritten, copying a written one writes it.
-#guard objOut apart "        v1.objref<i256> = obj.alloc i256;\n        v2.objref<i256> = obj.alloc i256;\n        v3.i256 = ptr_to_int v1 i256;\n        v4.i256 = ptr_to_int v2 i256;\n        obj.store v2 5.i256;\n        evm_mcopy v4 v3 32.i256;\n        v5.i256 = obj.load v2;\n        evm_stop;\n" == "ub"
-#guard objOut apart ("        v1.objref<i256> = obj.alloc i256;\n        v2.objref<i256> = obj.alloc i256;\n        v3.i256 = ptr_to_int v1 i256;\n        v4.i256 = ptr_to_int v2 i256;\n        obj.store v1 6.i256;\n        evm_mcopy v4 v3 32.i256;\n        v5.i256 = obj.load v2;\n" ++ ret1 "v5") == "return [6]"
+#guard objOut apart "        v1.objref<i256> = obj.alloc i256;\n        v2.objref<i256> = obj.alloc i256;\n        v3.*i256 = obj.materialize.stack v1;\n        v4.*i256 = obj.materialize.stack v2;\n        v6.i256 = ptr_to_int v3 i256;\n        v7.i256 = ptr_to_int v4 i256;\n        obj.store v2 5.i256;\n        evm_mcopy v7 v6 32.i256;\n        v5.i256 = obj.load v2;\n        evm_stop;\n" == "ub"
+#guard objOut apart ("        v1.objref<i256> = obj.alloc i256;\n        v2.objref<i256> = obj.alloc i256;\n        v3.*i256 = obj.materialize.stack v1;\n        v4.*i256 = obj.materialize.stack v2;\n        v6.i256 = ptr_to_int v3 i256;\n        v7.i256 = ptr_to_int v4 i256;\n        obj.store v1 6.i256;\n        evm_mcopy v7 v6 32.i256;\n        v5.i256 = obj.load v2;\n" ++ ret1 "v5") == "return [6]"
 -- `wfH` rejects each (no object instruction is in the dialect S4d's output has), and each
 -- declaration of an `objref<T>` (it is no `Ty.value`).
 #guard objReasons "        v1.objref<@p> = obj.alloc @p;\n        evm_stop;\n" == ["aggregateValue", "object"]
@@ -1891,6 +1922,8 @@ def objCall (body : String) : String := modText [tgt] [
   ["aggregateValue", "aggregateValue", "object", "object", "object", "object"]
 #guard objReasons "        v1.objref<[i256; 3]> = obj.alloc [i256; 3];\n        v2.objref<i256> = obj.index v1 1.i256;\n        evm_stop;\n" ==
   ["aggregateValue", "aggregateValue", "object", "object"]
+#guard objReasons "        v1.objref<i256> = obj.alloc i256;\n        v2.*i256 = obj.materialize.stack v1;\n        evm_stop;\n" ==
+  ["aggregateValue", "object", "object"]
 
 /-! ### `obj.alloc` is not in the heap budget
 

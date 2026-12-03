@@ -544,6 +544,10 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
         else .stuck "a load of a type that is not a value"
       else .stuck "an aggregate operand of a scalar instruction"
     | none => .stuck "an operand with no value"
+  | .objMaterializeStack _ obj =>
+    match evalOp env obj with
+    | some x => if x.isScalar then .ok [x] st else .stuck "an aggregate operand of a scalar instruction"
+    | none => .stuck "an operand with no value"
   | .objStore ty obj val =>
     match evalOp env obj with
     | some x =>

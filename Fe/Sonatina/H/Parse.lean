@@ -71,6 +71,7 @@ def parseInst (name : String) (args : List String) : P HInst := do
   | "obj.index", [base, idx] => return .objIndex .unit (← parseOperand base) (← parseOperand idx)
   | "obj.load", [o] => return .objLoad .unit (← parseOperand o)
   | "obj.store", [o, v] => return .objStore .unit (← parseOperand o) (← parseOperand v)
+  | "obj.materialize.stack", [o] => return .objMaterializeStack .unit (← parseOperand o)
   | _, _ => return .base (← Fe.Sonatina.Parse.parseInst name args)
 
 /-- A terminator from its name and the words after it, or `none` if the name is not one. -/
@@ -129,6 +130,11 @@ def annotate (params : List (Nat × Ty)) (blocks : List HBlock) : P (List HBlock
         return { s with inst := .objLoad (← objPointee decls "obj.load" o) o }
       | .objStore _ o val => do
         return { s with inst := .objStore (← objPointee decls "obj.store" o) o val }
+      | .objMaterializeStack _ o => do
+        let ty ← objPointee decls "obj.materialize.stack" o
+        unless s.dsts.map (·.2) == [.ptr ty] do
+          throw s!"obj.materialize.stack must define one value of type *{repr ty}"
+        return { s with inst := .objMaterializeStack ty o }
       | .gep _ base idxs => do
         let ty ← match base with
           | .var id => match decls.lookup id with

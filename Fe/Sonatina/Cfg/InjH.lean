@@ -1765,6 +1765,10 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
         · exact True.intro
       · exact True.intro
     · exact True.intro
+  | objMaterializeStack ty obj =>
+    simp only [H.stepInst]
+    osplit hxr
+    exact IResRel.ok (.cons hxr .nil) hs
   | extractConst agg k =>
     simp only [H.stepInst]
     split

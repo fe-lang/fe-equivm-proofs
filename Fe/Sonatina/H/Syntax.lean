@@ -24,8 +24,8 @@ instructions of this dialect it has no constructor for.
   `extract_value` (a value index) and `insert_value` stay as `HInst.base`, stuck.
 - `evm_udivo`, `evm_sdivo` (`HInst.divOvf`) and `bswap` (`HInst.bswap`): the instructions EVM
   legalization (S7a) expands, which `wfH` rejects (the machine IR has none, so Slice 1 lowers none).
-- `obj.alloc`, `obj.proj`, `obj.index`, `obj.load` and `obj.store` (`HInst.objAlloc` …
-  `HInst.objStore`): the objects of the IR before `ObjectLowerToMemory` (S4d).  An `objref<T>` is a
+- `obj.alloc`, `obj.proj`, `obj.index`, `obj.load`, `obj.store` and `obj.materialize.stack`
+  (`HInst.objAlloc` … `HInst.objMaterializeStack`): the objects of the IR before `ObjectLowerToMemory` (S4d).  An `objref<T>` is a
   `Val.ptr` into an object block, of the type `Ty.objRef T` (a word, as `*T` is: `Val.fits`, `Ty.hType`,
   `State.loadTy` treat the two alike); `obj.proj`, `obj.index`, `obj.load` and `obj.store` carry the pointee type of their
   object operand, which the reader fills in from the function's declarations first
@@ -100,6 +100,9 @@ inductive HInst where
   | objLoad (ty : Ty) (obj : Operand)
   /-- `obj.store p v` with `p : objref<ty>`. -/
   | objStore (ty : Ty) (obj val : Operand)
+  /-- `obj.materialize.stack p` with `p : objref<ty>`: the raw pointer `*ty` to the object's
+      storage, the pointer itself (`ObjectLowerToMemory` aliases the result to `p`). -/
+  | objMaterializeStack (ty : Ty) (obj : Operand)
   deriving Repr, BEq, Inhabited
 
 /-- A terminator of the dialect. -/
