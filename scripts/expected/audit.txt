@@ -139,16 +139,16 @@ Fe.Sonatina.Stage3.Place.AdceVia.checkUpdate_globalsRead: [propext] + 0 native_d
 Fe.Sonatina.Stage3.Place.AdceVia.checkUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.AdceVia.secCheckUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Early.Head.DChanged.globalsRead_before: [Quot.sound, propext] + 0 native_decide
-Fe.Sonatina.Stage3.Place.Early.Head.checkEvmLegalize_globalsRead: [Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.Early.Head.checkEvmLegalize_globalsRead: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Early.Head.checkEvmLegalize_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
-Fe.Sonatina.Stage3.Place.Early.Head.checkExpandAbi_globalsRead: [propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.Early.Head.checkExpandAbi_globalsRead: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Early.Head.checkExpandAbi_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Early.Head.checkPruneFuncs_globalsRead: [propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Early.Head.checkPruneFuncs_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Early.Head.checkWith_globalsRead: [propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Early.Head.checkWith_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Early.Head.check_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
-Fe.Sonatina.Stage3.Place.Early.Head.globalsRead_before: [Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.Early.Head.globalsRead_before: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Early.Head.globalsRead_withDecls: [Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Early.checkAdce_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Early.checkAggregateCleanup_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -212,16 +212,22 @@ Fe.Sonatina.Stage3.Place.S11a.secCheck_globalsRead: [Classical.choice, Quot.soun
 Fe.Sonatina.Stage3.Place.S11a.secCheck_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.deploy_code_bin: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.deploy_code_bin_early: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.deploy_code_bin_head: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.globalsRead_early: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.globalsRead_head: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.globalsRead_mem: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.refines_bin_early: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.refines_bin_h00: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.refines_bin_head: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.S13.Examples.FeERC20.deploy_code_bin: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.S13.Examples.FeERC20.deploy_code_bin_early: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.S13.Examples.FeERC20.deploy_code_bin_head: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.S13.Examples.FeERC20.globalsRead_early: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.S13.Examples.FeERC20.globalsRead_head: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.S13.Examples.FeERC20.globalsRead_mem: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.S13.Examples.FeERC20.refines_bin_early: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.S13.Examples.FeERC20.refines_bin_h00: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.S13.Examples.FeERC20.refines_bin_head: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.S13.Examples.Identity.deploy_code_bin: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.S13.Examples.Identity.deploy_code_bin_early: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.S13.Examples.Identity.globalsRead_early: [Classical.choice, Quot.sound, propext] + 0 native_decide

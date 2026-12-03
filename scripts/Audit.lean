@@ -9,6 +9,7 @@ import Fe.Sonatina.Stage3.Steps.Slice3d
 import Fe.Sonatina.Stage3.Steps.S13ExamplesEarly
 import Fe.Sonatina.Stage3.Steps.S13ExamplesEarlyWETH9
 import Fe.Sonatina.Stage3.Steps.S13ExamplesEarlyIdentity
+import Fe.Sonatina.Stage3.Steps.S13ExamplesHead
 import Fe.Sonatina.Stage3.Steps.S11a
 import Fe.Sonatina.Cfg.InjH
 import Fe.Sonatina.Cfg.InjW
@@ -57,7 +58,8 @@ the deployment and globals links of Slice 3b instantiated at the same objects (`
 (with the soundness of each of its five steps), `slice3c_sound`, `slice3c_deploy_code`, `Early.globalsRead_before` and
 `slice3c_globalsRead`, and Slice 3d's `Early.Head.check_sound` (with the soundness of each of its three steps and
 of any three checkers, `Early.Head.checkWith_sound`), `slice3d_sound`, `slice3d_deploy_code`, `Early.Head.globalsRead_before` and
-`slice3d_globalsRead`, and the pruning step's `Prune.checkUpdate_sound` (with `Prune.addFuncs_refines`), and the
+`slice3d_globalsRead` (instantiated for FeConstant and FeERC20: `refines_bin_head`, `deploy_code_bin_head`, `globalsRead_head`, the bytes
+to the IR just before `expand_abi`), and the pruning step's `Prune.checkUpdate_sound` (with `Prune.addFuncs_refines`), and the
 instances `refines_bin_early`, `deploy_code_bin_early` and `globalsRead_early` for FeConstant, FeERC20, WETH9
 and Identity (the bytes to the IR just after `evm_legalize`); Stage 3's `embedsGlobals_read` and its parts `globalsRead_of_embeds`,
 `embedsGlobalsAt_read` and `globalsRead_window`, and `S13.globalsRead_of_check` with its section form
@@ -302,6 +304,12 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.S13.Examples.Identity.refines_bin_early,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.Identity.deploy_code_bin_early,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.Identity.globalsRead_early,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.refines_bin_head,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.deploy_code_bin_head,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.globalsRead_head,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.FeERC20.refines_bin_head,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.FeERC20.deploy_code_bin_head,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.FeERC20.globalsRead_head,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.Identity.refines_bin_h00,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.Identity.deploy_code_bin,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.Identity.globalsRead_mem].contains n then
