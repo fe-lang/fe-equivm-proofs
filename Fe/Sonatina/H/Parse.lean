@@ -139,6 +139,13 @@ def parseInst (structs : List (String × List Ty)) (name : String) (args : List 
       | throw s!"enum.make: the enum {e} has no variant {v}"
     return .enumMake e i (← fields.mapM parseAggArg)
   | "enum.tag", [a] => return .enumTag (← parseOperand a)
+  | "enum.get_tag", [o] => return .enumGetTag "" (← parseOperand o)
+  | "enum.assert_variant_ref", [o, v] =>
+    return .enumAssertVariantRef "" (← parseOperand o) (← variantId structs v)
+  | "enum.proj", [o, v, k] =>
+    match ← parseOperand k with
+    | .imm _ k => return .enumProj "" (← parseOperand o) (← variantId structs v) k
+    | _ => throw s!"enum.proj with an index that is no immediate: {k}"
   | "enum.is_variant", [a, v] => return .enumIsVariant (← parseOperand a) (← variantId structs v)
   | "enum.assert_variant", [a, v] =>
     return .enumAssertVariant (← parseOperand a) (← variantId structs v)
@@ -214,20 +221,34 @@ def objPointee (decls : List (Nat × Ty)) (name : String) : Operand → P Ty
 def annotate (structs : List (String × List Ty)) (params : List (Nat × Ty)) (blocks : List HBlock) :
     P (List HBlock) := do
   let decls := declTypes params blocks
-  -- The index, among the variants of the enum `a` is declared with, of the variant read to `g`.
+  -- The index, among the variants of the enum `e`, of the variant read to `g`.
+  let variantIn (what : String) (e : String) (g : Nat) : P Nat := do
+    let some v := (allVariantNames structs)[g]? | throw s!"{what}: no variant {g}"
+    let some i := enumVariantIndex structs e v | throw s!"{what}: the enum {e} has no variant {v}"
+    return i
+  -- The same, for the enum the value `a` is declared with.
   let variantOf (what : String) (a : Operand) (g : Nat) : P Nat := do
     match a with
     | .var id => match decls.lookup id with
-      | some (.enum e) =>
-        let some v := (allVariantNames structs)[g]? | throw s!"{what}: no variant {g}"
-        let some i := enumVariantIndex structs e v
-          | throw s!"{what} of v{id}: the enum {e} has no variant {v}"
-        pure i
+      | some (.enum e) => variantIn what e g
       | some _ => throw s!"{what} of v{id}, which is not declared as an enum"
       | none => throw s!"{what} of the undeclared value v{id}"
     | .imm bits n => throw s!"{what} of the immediate {n}.i{bits}"
+  -- The enum an object operand points to, and the index of the variant read to `g` in it.
+  let enumOf (what : String) (o : Operand) (g : Nat) : P (String × Nat) := do
+    let .enum e ← objPointee decls what o | throw s!"{what} of an object that is not an enum's"
+    return (e, ← variantIn what e g)
   blocks.mapM fun b => do
     let body ← b.body.mapM fun s => match s.inst with
+      | .enumGetTag _ o => do
+        let .enum e ← objPointee decls "enum.get_tag" o | throw "enum.get_tag of an object that is not an enum's"
+        return { s with inst := .enumGetTag e o }
+      | .enumAssertVariantRef _ o g => do
+        let (e, i) ← enumOf "enum.assert_variant_ref" o g
+        return { s with inst := .enumAssertVariantRef e o i }
+      | .enumProj _ o g k => do
+        let (e, i) ← enumOf "enum.proj" o g
+        return { s with inst := .enumProj e o i k }
       | .enumIsVariant a g => do
         return { s with inst := .enumIsVariant a (← variantOf "enum.is_variant" a g) }
       | .enumAssertVariant a g => do

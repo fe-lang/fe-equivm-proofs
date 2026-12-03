@@ -67,6 +67,9 @@ theorem step_congr {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State} 
   | enumIsVariant => simp [sfxPure] at hp
   | enumAssertVariant => simp [sfxPure] at hp
   | enumExtract => simp [sfxPure] at hp
+  | enumGetTag => simp [sfxPure] at hp
+  | enumAssertVariantRef => simp [sfxPure] at hp
+  | enumProj => simp [sfxPure] at hp
   | divOvf => simp [sfxPure] at hp
   | bswap => simp [sfxPure] at hp
   | objAlloc => simp [sfxPure] at hp

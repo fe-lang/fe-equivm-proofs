@@ -367,6 +367,7 @@ theorem stepSim_store {c : H.Ctx} {I : ExecutionEnv} {env' env : HEnv} {st : H.S
   · have hop : H.evalOp env' obj' = H.evalOp env obj := by rw [hvo, hvo']
     have hv : H.evalOp env' val' = H.evalOp env val := by rw [hvv, hvv']
     have hE := stepInst_erase c I env' st (.base (.mstore obj' val' ty)) (by intro t o h; cases h)
+      (by intro n o h; cases h) (by intro n o v h; cases h)
     have hS := stepInst_objStore' c I st ty hop hv
     cases h with
     | ok hi =>
@@ -550,12 +551,13 @@ theorem HInst.mapTy_ne_call {g : Ty → Ty} {i : HInst}
 /-- A step on the erased state is the step on the state, with the state erased. -/
 theorem hstep_erase {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : H.State} {s : HStmt}
     {r' : SRes H.Val H.State H.Outcome} (hna : ∀ ty, s.inst ≠ .objAlloc ty)
-    (hnl : ∀ ty o, s.inst ≠ .objLoad ty o) (h : HStep c I env st.erase s r') :
+    (hnl : ∀ ty o, s.inst ≠ .objLoad ty o) (hnt : ∀ n o, s.inst ≠ .enumGetTag n o)
+    (hnv : ∀ n o v, s.inst ≠ .enumAssertVariantRef n o v) (h : HStep c I env st.erase s r') :
     ∃ r, HStep c I env st s r ∧ (match r', r with
       | .ok vs' st', .ok vs st₁ => vs' = vs ∧ st' = st₁.erase
       | .halt x', .halt x => x' = x
       | _, _ => False) := by
-  have hE := stepInst_erase c I env st s.inst hnl
+  have hE := stepInst_erase c I env st s.inst hnl hnt hnv
   cases h with
   | ok hi =>
     rw [hE] at hi
@@ -580,7 +582,8 @@ theorem hstep_erase {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : H.State} {
     exact ⟨.halt _, .exhausted hs hv hsc hbud, rfl⟩
 
 theorem isObj_false {i : HInst} (h : HInst.isObj i = false) :
-    (∀ ty, i ≠ .objAlloc ty) ∧ (∀ ty o, i ≠ .objLoad ty o) ∧ (∀ ty o, i ≠ .objMaterializeStack ty o) := by
+    (∀ ty, i ≠ .objAlloc ty) ∧ (∀ ty o, i ≠ .objLoad ty o) ∧ (∀ ty o, i ≠ .objMaterializeStack ty o) ∧
+      (∀ n o, i ≠ .enumGetTag n o) ∧ (∀ n o v, i ≠ .enumAssertVariantRef n o v) := by
   cases i <;> simp_all [HInst.isObj]
 
 /-- A statement the pass leaves (no reference in it, no object instruction, no call): the output's is the
@@ -596,7 +599,7 @@ theorem win_plain {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} {f :
     {bo : (HLang c I).BO}
     (hrun : ExecBodyO (HLang c I) C' env' (lowerStmt (inferRen f) s :: rest) st.erase bo) :
     WinRes c I C' f b k s rest env st bo := by
-  obtain ⟨hna, hnl, hnm⟩ := isObj_false hno
+  obtain ⟨hna, hnl, hnm, hnt, hnv⟩ := isObj_false hno
   have hlow : lowerStmt (inferRen f) s = s.mapOps (renOp (S11a.renId (inferRen f))) := by
     simp only [lowerStmt, HStmt.mapOps, HInst.mapTy_mapOps, hty, hdd]
   rw [hlow] at hrun
@@ -604,7 +607,7 @@ theorem win_plain {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} {f :
   · exact HInst.mapOps_ne_call hnc
   · intro r' h
     have h1 := hstep_mapOps hag h
-    obtain ⟨r, hst, hrel⟩ := hstep_erase hna hnl h1
+    obtain ⟨r, hst, hrel⟩ := hstep_erase hna hnl hnt hnv h1
     refine .inr ⟨r, hst, ?_⟩
     cases r' <;> cases r <;> simp only [ResRel] at hrel ⊢
     · obtain ⟨rfl, rfl⟩ := hrel

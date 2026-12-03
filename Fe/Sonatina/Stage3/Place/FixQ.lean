@@ -110,6 +110,9 @@ theorem intStmt_int {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State}
   | enumIsVariant a variant => simp [intStmt] at hi
   | enumAssertVariant a variant => simp [intStmt] at hi
   | enumExtract a variant idx => simp [intStmt] at hi
+  | enumGetTag name o => simp [intStmt] at hi
+  | enumAssertVariantRef name o variant => simp [intStmt] at hi
+  | enumProj name o variant idx => simp [intStmt] at hi
   | divOvf op a b => simp [intStmt] at hi
   | bswap a => simp [intStmt] at hi
   | objAlloc ty => simp [intStmt] at hi

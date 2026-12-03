@@ -32,6 +32,7 @@ def HInst.ops : HInst → List Operand
   | .extractConst agg _ => [agg]
   | .enumMake _ _ args => args.filterMap AggArg.operand?
   | .enumTag a | .enumIsVariant a _ | .enumAssertVariant a _ | .enumExtract a _ _ => [a]
+  | .enumGetTag _ o | .enumAssertVariantRef _ o _ | .enumProj _ o _ _ => [o]
   | .divOvf _ a b => [a, b]
   | .bswap a => [a]
   | .objAlloc _ => []
@@ -59,6 +60,9 @@ def HInst.mapOps (g : Operand → Operand) : HInst → HInst
   | .enumIsVariant a variant => .enumIsVariant (g a) variant
   | .enumAssertVariant a variant => .enumAssertVariant (g a) variant
   | .enumExtract a variant idx => .enumExtract (g a) variant idx
+  | .enumGetTag name o => .enumGetTag name (g o)
+  | .enumAssertVariantRef name o variant => .enumAssertVariantRef name (g o) variant
+  | .enumProj name o variant idx => .enumProj name (g o) variant idx
   | .divOvf op a b => .divOvf op (g a) (g b)
   | .bswap a => .bswap (g a)
   | .objAlloc ty => .objAlloc ty
@@ -180,6 +184,15 @@ theorem stepInst_mapOps (c : H.Ctx) (I : ExecutionEnv) (st : H.State) (g : Opera
   | enumExtract a variant idx =>
     have ha := h a (by simp [HInst.ops])
     simp only [HInst.mapOps, H.stepInst, ha]
+  | enumGetTag name o =>
+    have ho := h o (by simp [HInst.ops])
+    simp only [HInst.mapOps, H.stepInst, ho]
+  | enumAssertVariantRef name o variant =>
+    have ho := h o (by simp [HInst.ops])
+    simp only [HInst.mapOps, H.stepInst, ho]
+  | enumProj name o variant idx =>
+    have ho := h o (by simp [HInst.ops])
+    simp only [HInst.mapOps, H.stepInst, ho]
   | divOvf op a b =>
     have ha := h a (by simp [HInst.ops])
     have hb := h b (by simp [HInst.ops])

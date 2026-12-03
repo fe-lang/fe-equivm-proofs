@@ -236,6 +236,19 @@ theorem stepInst_np_enumAssertVariant (c : Ctx) (I : ExecutionEnv) (env : HEnv) 
     (variant : Nat) : (stepInst c I env st (.enumAssertVariant a variant)).NP := by
   np_inst
 
+theorem stepInst_np_enumGetTag (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (name : String)
+    (obj : Operand) : (stepInst c I env st (.enumGetTag name obj)).NP := by
+  np_inst
+
+theorem stepInst_np_enumAssertVariantRef (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State)
+    (name : String) (obj : Operand) (variant : Nat) :
+    (stepInst c I env st (.enumAssertVariantRef name obj variant)).NP := by
+  np_inst
+
+theorem stepInst_np_enumProj (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (name : String)
+    (obj : Operand) (variant idx : Nat) : (stepInst c I env st (.enumProj name obj variant idx)).NP := by
+  np_inst
+
 theorem stepInst_np_enumExtract (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (a : Operand)
     (variant idx : Nat) : (stepInst c I env st (.enumExtract a variant idx)).NP := by
   np_inst
@@ -312,6 +325,9 @@ theorem stepInst_np (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (i : 
   | .enumIsVariant .. => exact stepInst_np_enumIsVariant c I env st _ _
   | .enumAssertVariant .. => exact stepInst_np_enumAssertVariant c I env st _ _
   | .enumExtract .. => exact stepInst_np_enumExtract c I env st _ _ _
+  | .enumGetTag .. => exact stepInst_np_enumGetTag c I env st _ _
+  | .enumAssertVariantRef .. => exact stepInst_np_enumAssertVariantRef c I env st _ _ _
+  | .enumProj .. => exact stepInst_np_enumProj c I env st _ _ _ _
   | .divOvf .. => exact stepInst_np_divOvf c I env st _ _ _
   | .bswap .. => exact stepInst_np_bswap c I env st _
   | .objAlloc .. => exact stepInst_np_objAlloc c I env st _

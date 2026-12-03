@@ -2349,4 +2349,36 @@ private def deadMod : String :=
 #guard (Parse.parseSectionModule deadMod).toOption.map (fun m => (enumEntry m.structs "d").isSome) == some true
 #guard reasons deadMod == []
 
+
+/-! ### Enums in objects (E3a): `enum.get_tag`, `enum.assert_variant_ref`, `enum.proj`
+
+The object `v1 : objref<@e2>` and a raw store through its storage `v2` write the tag word.  `get_tag` and
+`assert_variant_ref` are `ub` for an unwritten tag, a tag that is no variant and (`assert_variant_ref`) another
+variant; `proj` is the offset of the field in the object (`32` for the first field of `#b`), with no check of the
+tag, as `obj.proj`. -/
+
+private def objE (tag body : String) : String :=
+  "        v1.objref<@e2> = obj.alloc @e2;\n        v2.*@e2 = obj.materialize.stack v1;\n" ++
+    (if tag == "" then "" else s!"        mstore v2 {tag} i256;\n") ++ body
+
+#guard enumOut apart (objE "1.i256" ("        v3.enumtag(@e2) = enum.get_tag v1;\n        v4.i256 = zext v3 i256;\n" ++ ret1 "v4")) == "return [1]"
+#guard enumOut apart (objE "0.i256" ("        v3.enumtag(@e2) = enum.get_tag v1;\n        v4.i256 = zext v3 i256;\n" ++ ret1 "v4")) == "return [0]"
+-- an unwritten tag, a tag word that is no variant, a tag word with a bit above the tag's width
+#guard enumOut apart (objE "" "        v3.enumtag(@e2) = enum.get_tag v1;\n        evm_stop;\n") == "ub"
+#guard enumOut apart (objE "2.i256" "        v3.enumtag(@e2) = enum.get_tag v1;\n        evm_stop;\n") == "ub"
+#guard enumOut apart (objE "256.i256" "        v3.enumtag(@e2) = enum.get_tag v1;\n        evm_stop;\n") == "ub"
+-- the same reference back when the tag is the variant's; `ub` for another variant, an unwritten tag
+#guard enumOut apart (objE "1.i256" ("        v3.objref<@e2> = enum.assert_variant_ref v1 #b;\n        v4.*@e2 = obj.materialize.stack v3;\n        v5.i1 = eq v4 v2;\n        v6.i256 = zext v5 i256;\n" ++ ret1 "v6")) == "return [1]"
+#guard enumOut apart (objE "1.i256" "        v3.objref<@e2> = enum.assert_variant_ref v1 #a;\n        evm_stop;\n") == "ub"
+#guard enumOut apart (objE "" "        v3.objref<@e2> = enum.assert_variant_ref v1 #a;\n        evm_stop;\n") == "ub"
+#guard enumErr "        v1.objref<@p> = obj.alloc @p;\n        v3.enumtag(@e2) = enum.get_tag v1;\n        evm_stop;\n"
+#guard enumErr "        v1.i256 = add 1.i256 1.i256;\n        v3.enumtag(@e2) = enum.get_tag v1;\n        evm_stop;\n"
+#guard enumOut apart (objE "" ("        v3.objref<i256> = enum.proj v1 #b 0.i256;\n        v4.*i256 = obj.materialize.stack v3;\n        v5.i256 = ptr_to_int v4 i256;\n        v6.i256 = ptr_to_int v2 i256;\n        v7.i256 = sub v5 v6;\n" ++ ret1 "v7")) == "return [32]"
+#guard enumOut apart (objE "1.i256" ("        v3.objref<i256> = enum.proj v1 #b 0.i256;\n        v4.*i256 = obj.materialize.stack v3;\n        mstore v4 7.i256 i256;\n        v5.i256 = ptr_to_int v2 i256;\n        v6.i256 = add v5 32.i256;\n        v7.*i256 = int_to_ptr v6 *i256;\n        v8.i256 = mload v7 i256;\n" ++ ret1 "v8")) == "return [7]"
+-- a field that does not exist, a variant that does not exist, an object that is no enum's, an operand that is no object
+#guard enumStuck (objE "" "        v3.objref<i256> = enum.proj v1 #a 0.i256;\n        evm_stop;\n")
+#guard enumErr (objE "" "        v3.objref<i256> = enum.proj v1 #y 0.i256;\n        evm_stop;\n")
+#guard enumErr "        v1.objref<@p> = obj.alloc @p;\n        v3.objref<i256> = enum.proj v1 #a 0.i256;\n        evm_stop;\n"
+#guard enumErr "        v1.i256 = add 1.i256 1.i256;\n        v3.objref<i256> = enum.proj v1 #a 0.i256;\n        evm_stop;\n"
+
 end Fe.Sonatina.H.Tests

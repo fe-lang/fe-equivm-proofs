@@ -1412,6 +1412,35 @@ local macro "psplit " pf:term " with " n:ident : tactic =>
              rw [hv]
              dsimp only))
 
+/-- The tag of an enum object is read the same from related states and references. -/
+theorem StRel.enumTagAt_rel (hs : StRel ρ st' st) (tb n : Nat) {x' x : H.Val} (hx : ValRel ρ x' x) :
+    st'.enumTagAt tb n x' = st.enumTagAt tb n x := by
+  unfold H.State.enumTagAt
+  have hr := hs.range_rel hx 32
+  revert hr
+  generalize st'.range x' 32 = r1
+  generalize st.range x 32 = r2
+  intro hr
+  cases hr with
+  | none => rfl
+  | some hrr =>
+    cases hrr with
+    | empty => rfl
+    | «at» hm =>
+      rename_i b' b o
+      dsimp only
+      rw [forall₂_all_written (hs.cellsAt_rel hm o 32)]
+      split
+      · have hl := hs.load_rel hm o (.int tb)
+        revert hl
+        generalize st'.load b' o (.int tb) = l1
+        generalize st.load b o (.int tb) = l2
+        intro hl
+        cases hl with
+        | none => rfl
+        | some hv => cases hv <;> rfl
+      · rfl
+
 /-- Related enum values have the same tag and related fields of the active variant. -/
 theorem ValRel.enumParts_rel {ρ : Inj} {v' v : H.Val} (h : ValRel ρ v' v) {bits t : Nat}
     {fs' : List H.Val} (hp : v'.enumParts = some (bits, t, fs')) :
@@ -1805,6 +1834,41 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
         · exact True.intro
       · exact True.intro
     · exact True.intro
+  | enumGetTag name obj =>
+    rcases hE : H.enumEntry c.structs name with _ | ⟨tb, vs⟩
+    · simp only [H.stepInst, hE]
+      exact True.intro
+    · simp only [H.stepInst, hE]
+      osplit hxr
+      rw [hs.enumTagAt_rel tb vs.length hxr]
+      split
+      · exact IResRel.ok (.cons .int .nil) hs
+      · exact True.intro
+  | enumAssertVariantRef name obj variant =>
+    rcases hE : H.enumEntry c.structs name with _ | ⟨tb, vs⟩
+    · simp only [H.stepInst, hE]
+      exact True.intro
+    · simp only [H.stepInst, hE]
+      osplit hxr
+      rw [hs.enumTagAt_rel tb vs.length hxr]
+      split
+      · split
+        · exact IResRel.ok (.cons hxr .nil) hs
+        · exact True.intro
+      · exact True.intro
+  | enumProj name obj variant idx =>
+    rcases hoff : H.enumFieldOffset c.structs (H.sizeOf c.structs H.sizeFuel) name variant idx with _ | off
+    · simp only [H.stepInst, hoff]
+      exact True.intro
+    rcases hx : H.evalOp e' obj with _ | x'
+    · simp only [H.stepInst, hoff, hx]
+      exact True.intro
+    obtain ⟨x, hx2, hxr⟩ := evalOp_rel he hx
+    simp only [H.stepInst, hoff, hx, hx2]
+    cases hxr with
+    | int => exact IResRel.ok (.cons .int .nil) hs
+    | ptr hm => exact IResRel.ok (.cons (.ptr hm) .nil) hs
+    | agg _ => exact True.intro
   | divOvf dop a b =>
     simp only [H.stepInst]
     osplit hxr

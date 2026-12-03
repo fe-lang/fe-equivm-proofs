@@ -545,6 +545,34 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
         else .ub
       | none => .stuck "enum.extract of a value that is no enum"
     | none => .stuck "an operand with no value"
+  | .enumGetTag name obj =>
+    match enumEntry c.structs name with
+    | some (tb, vs) => match evalOp env obj with
+      | some x =>
+        if x.isScalar then match st.enumTagAt tb vs.length x with
+          | some t => .ok [.int tb t] st
+          | none => .ub
+        else .stuck "an aggregate operand of a scalar instruction"
+      | none => .stuck "an operand with no value"
+    | none => .stuck "enum.get_tag of a type that is no enum"
+  | .enumAssertVariantRef name obj variant =>
+    match enumEntry c.structs name with
+    | some (tb, vs) => match evalOp env obj with
+      | some x =>
+        if x.isScalar then match st.enumTagAt tb vs.length x with
+          | some t => if t == variant then .ok [x] st else .ub
+          | none => .ub
+        else .stuck "an aggregate operand of a scalar instruction"
+      | none => .stuck "an operand with no value"
+    | none => .stuck "enum.assert_variant_ref of a type that is no enum"
+  | .enumProj name obj variant idx =>
+    match enumFieldOffset c.structs (sizeOf c.structs sizeFuel) name variant idx with
+    | some off => match evalOp env obj with
+      | some (.ptr blk o) => .ok [.ptr blk ((o + off) % 2 ^ 256)] st
+      | some (.int _ n) => .ok [.int 256 ((n + off) % 2 ^ 256)] st
+      | some (.agg _) => .stuck "an aggregate operand of a scalar instruction"
+      | none => .stuck "an operand with no value"
+    | none => .stuck "an enum.proj H does not define"
   | .divOvf dop a b =>
     match evalOp env a with
     | some x =>

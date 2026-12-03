@@ -660,7 +660,8 @@ def _root_.Fe.Sonatina.H.HInst.ctxFree : H.HInst → Bool
   | .base (.mload _ ty) | .base (.mstore _ _ ty) | .base (.alloca ty) => H.Ty.value ty
   | .base (.symAddr _) | .base (.symSize _) => false
   | .base _ => true
-  | .gep _ _ _ | .aggMake _ _ | .enumMake _ _ _ => false
+  | .gep _ _ _ | .aggMake _ _ | .enumMake _ _ _ | .enumGetTag _ _ | .enumAssertVariantRef _ _ _
+  | .enumProj _ _ _ _ => false
   | .objAlloc _ | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. => false
   | _ => true
 
@@ -677,6 +678,9 @@ theorem stepInst_ctxFree {c' c : H.Ctx} (I : ExecutionEnv) (env : H.HEnv) (st : 
   | gep _ _ _ => cases h
   | aggMake _ _ => cases h
   | enumMake _ _ _ => cases h
+  | enumGetTag _ _ => cases h
+  | enumAssertVariantRef _ _ _ => cases h
+  | enumProj _ _ _ _ => cases h
   | enumTag _ => rfl
   | enumIsVariant _ _ => rfl
   | enumAssertVariant _ _ => rfl

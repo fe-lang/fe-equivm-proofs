@@ -104,6 +104,7 @@ def HInst.skel : HInst → Inst
   | .extractConst agg _ => .blackBox agg
   | .enumMake _ _ args => .keccakWords (args.filterMap AggArg.operand?)
   | .enumTag a | .enumIsVariant a _ | .enumAssertVariant a _ | .enumExtract a _ _ => .blackBox a
+  | .enumGetTag _ o | .enumAssertVariantRef _ o _ | .enumProj _ o _ _ => .blackBox o
   | .divOvf _ a b => .ovf .uaddo a b
   | .bswap a => .blackBox a
   | .objAlloc ty => .alloca ty
@@ -195,8 +196,8 @@ def resultWidths (M : HModule) (syms : List (String × Nat × Nat)) (tyOf : Oper
   | .mloadBytes .. => .ok [256]
   | .truncNuw _ ty => if ty matches .int _ && Ty.value ty then .ok [ty.bits] else .error "truncNuw"
   | .aggMake .. | .extractConst .. => .error "aggregate"
-  | .enumMake .. | .enumTag .. | .enumIsVariant .. | .enumAssertVariant .. | .enumExtract .. =>
-    .error "enum"
+  | .enumMake .. | .enumTag .. | .enumIsVariant .. | .enumAssertVariant .. | .enumExtract ..
+  | .enumGetTag .. | .enumAssertVariantRef .. | .enumProj .. => .error "enum"
   | .divOvf .. => .error "divOvf"
   | .bswap .. => .error "bswap"
   | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objMaterializeStack .. =>

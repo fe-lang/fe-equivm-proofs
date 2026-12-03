@@ -203,6 +203,19 @@ def enumVariantIndex (structs : List (String × List Ty)) (name v : String) : Op
 def allVariantNames (structs : List (String × List Ty)) : List String :=
   (structs.filterMap fun (n, _) => enumVariantNames structs n).flatten.eraseDups
 
+/-- The offset of field `idx` of variant `variant` of the enum `name` in an object of it: after the
+    tag's word and the fields before it (the layout of `enum_lowering.rs`: the payload words are
+    shared by the variants, each variant's fields start at the payload's first). -/
+def enumFieldOffset (structs : List (String × List Ty)) (sz : Ty → Option Nat) (name : String)
+    (variant idx : Nat) : Option Nat := do
+  let (_, vs) ← enumEntry structs name
+  if variant < vs.length then
+    let tys ← structs.lookup (variantName name variant)
+    let _ ← tys[idx]?
+    let sizes ← (tys.take idx).mapM sz
+    return 32 + sizes.foldl (· + ·) 0
+  else none
+
 /-- The tag's width, the tag and the fields of the active variant of an enum value (V3: `agg [tag, agg
     fields]`); `none` for a value of another shape. -/
 def Val.enumParts : Val → Option (Nat × Nat × List Val)

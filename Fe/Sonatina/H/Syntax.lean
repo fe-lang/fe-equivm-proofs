@@ -93,6 +93,17 @@ inductive HInst where
   /-- `enum.extract v #V k`: field `k` of the payload of `v`, undefined if the tag is not `V`
       (U4c). -/
   | enumExtract (arg : Operand) (variant idx : Nat)
+  /-- `enum.get_tag o` with `o : objref<E>`: the tag in the object, an integer of the tag's width
+      (`State.enumTagAt`: `ub` for a reference out of its block, an unwritten tag, a tag that is no
+      variant).  The text names the object by its value only; the reader gives `name`. -/
+  | enumGetTag (name : String) (obj : Operand)
+  /-- `enum.assert_variant_ref o #V` with `o : objref<E>`: the same reference, `ub` unless the tag in
+      the object is `V` (U1, U2a, U2b, U4c); the payload's cells are not looked at. -/
+  | enumAssertVariantRef (name : String) (obj : Operand) (variant : Nat)
+  /-- `enum.proj o #V k` with `o : objref<E>`: the reference to field `k` of the payload as variant
+      `V` has it: pure offset arithmetic, no tag check, as `obj.proj` (an integer base stays an
+      integer). -/
+  | enumProj (name : String) (obj : Operand) (variant idx : Nat)
   /-- `evm_udivo a b`, `evm_sdivo a b`: the quotient and the `i1` flag (`DivOvfOp`). -/
   | divOvf (op : DivOvfOp) (lhs rhs : Operand)
   /-- `bswap a`: the bytes of an integer of at least 16 bits in reverse order. -/

@@ -321,8 +321,8 @@ def inPlaceWhy (structs : List (String × List Ty)) (M : HModule) (D : List (Nat
     else some "a trunc_nuw outside the tier"
   | .aggMake .. => some "an agg.make is a window"
   | .extractConst .. => some "an extract_value is a window"
-  | .enumMake .. | .enumTag .. | .enumIsVariant .. | .enumAssertVariant .. | .enumExtract .. =>
-    some "an enum instruction (before obj_lower)"
+  | .enumMake .. | .enumTag .. | .enumIsVariant .. | .enumAssertVariant .. | .enumExtract ..
+  | .enumGetTag .. | .enumAssertVariantRef .. | .enumProj .. => some "an enum instruction (before obj_lower)"
   | .divOvf .. => some "an overflow-reporting division (evm_udivo, evm_sdivo)"
   | .bswap _ => some "bswap (the pass lowers it to a network of shifts and masks)"
   | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objMaterializeStack .. =>
@@ -851,7 +851,7 @@ def plainOp (structs : List (String × List Ty)) (D : List (Nat × Ty)) : Operan
     aggregate type, an `agg.make`, an `enum.make` or a `gep`. -/
 def tblFree : HInst → Bool
   | .base (.mload _ ty) | .base (.mstore _ _ ty) => Ty.value ty
-  | .aggMake .. | .gep .. | .enumMake .. => false
+  | .aggMake .. | .gep .. | .enumMake .. | .enumGetTag .. | .enumAssertVariantRef .. | .enumProj .. => false
   | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objMaterializeStack .. => false
   | _ => true
 
