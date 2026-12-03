@@ -1,0 +1,119 @@
+import Fe.Sonatina.Stage3.Steps.EvmLegFunc
+import Fe.Sonatina.Stage3.Place.Globals
+
+/-!
+# EVM legalization, core tier: sections and objects (`s3/s7a`)
+
+`secCheck_sound`: the section after the pass refines the section before it, from `secWhy` accepted:
+the entry, symbols, struct table and globals are the input's, and each function of the output is the
+legalization of the function of its name (`func_sim`), by `secRefinesH_of_conv` at the table of
+conventions of the input's functions.  `OvfStep` is the one fact about H's `uaddo`/`usubo` the
+proof takes as a hypothesis; the theorems that carry it are not in the audit before it is
+discharged.
+-/
+
+namespace Fe.Sonatina.Stage3.Place.EvmLeg
+
+open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
+
+theorem secWhy_none {S S' : HSection} (h : secWhy S S' = none) :
+    S'.entry = S.entry ∧ S'.symbols = S.symbols ∧ S'.module.structs = S.module.structs ∧
+    S'.module.globals = S.module.globals ∧ (∃ f, S.module.func? S.entry = some f ∧ f.params = []) ∧
+    ∀ f' ∈ S'.module.funcs, ∃ f, S.module.func? f'.name = some f ∧ whyFunc S.module f f' = none := by
+  unfold secWhy at h
+  split_ifs at h with h1 h2 h3 h4 h5 h6
+  refine ⟨not_not.mp h1, not_not.mp h2, not_not.mp h3, not_not.mp h4, ?_, ?_⟩
+  · have h6' : (S.module.func? S.entry).any (fun f => f.params.isEmpty) = true := by simpa using h6
+    cases hf : S.module.func? S.entry with
+    | none => simp [hf] at h6'
+    | some f =>
+      simp only [hf, Option.any_some] at h6'
+      exact ⟨f, rfl, List.isEmpty_iff.mp h6'⟩
+  · intro f' hf'
+    have := List.findSome?_eq_none_iff.mp h f' hf'
+    cases hf : S.module.func? f'.name with
+    | none => simp [hf] at this
+    | some f =>
+      simp only [hf, Option.map_eq_none_iff] at this
+      exact ⟨f, rfl, this⟩
+
+/-- The section after the pass refines the section before it, given H's overflow operations. -/
+theorem secCheck_sound (hovf : OvfStep) {S S' : HSection} (h : secCheck S S' = true) :
+    H.SecRefines S S' := by
+  have hw : secWhy S S' = none := by simpa [secCheck] using h
+  obtain ⟨hent, hsym, hstr, hglob, ⟨f₀, hf₀, hp₀⟩, hfs⟩ := secWhy_none hw
+  have hctx : S'.ctx = S.ctx := by simp only [H.HSection.ctx, hsym, hstr]
+  refine secRefinesH_of_conv (c' := S.ctx) (c := S.ctx) hctx rfl
+    (R := fun I => R S.ctx I) (fun I => K S.ctx I S.module) (fun _ _ => ()) (fun I w => ?_)
+    (fun I out out₀ hh => ?_) hent fun g f' hg => ?_
+  · show (K S.ctx I S.module S.entry).pre () ⟨[], H.State.init w, [], H.State.init w⟩
+    simp only [K, hf₀, kConv]
+    rw [hp₀]
+    exact ⟨.nil, trivial⟩
+  · obtain rfl : out = out₀ := hh
+    exact H.OutRefines.refl _
+  · right
+    have hmem : f' ∈ S'.module.funcs := List.mem_of_find?_eq_some hg
+    have hname : f'.name = g := by simpa using List.find?_some hg
+    obtain ⟨f, hfS, hwhy⟩ := hfs f' hmem
+    rw [hname] at hfS
+    obtain ⟨T, hspec⟩ := spec_of_whyWith (by simpa [whyFunc] using hwhy)
+    exact ⟨f, hfS, fun I => func_sim hovf hspec rfl g (by simp [K, hfS])⟩
+
+/-- The object after the pass refines the object before it. -/
+theorem check_sound (hovf : OvfStep) {h h' : H.Object} (hc : check h h' = true) :
+    ObjRefines h h' := by
+  simp only [check, Bool.and_eq_true] at hc
+  exact ObjRefines.of_secs (secCheck_sound hovf hc.1) (secCheck_sound hovf hc.2)
+
+/-- The code reads each global of the section after the pass, so it does those of the section
+    before it: the pass keeps the globals, struct types and symbols. -/
+theorem secCheck_globalsRead {S S' : HSection} (h : secCheck S S' = true) {code : ByteArray}
+    (hr : S'.GlobalsRead code) : S.GlobalsRead code := by
+  have hw : secWhy S S' = none := by simpa [secCheck] using h
+  obtain ⟨-, hsym, hstr, hglob, -⟩ := secWhy_none hw
+  have hctx : S'.ctx = S.ctx := by simp only [H.HSection.ctx, hsym, hstr]
+  intro g hg off size hs
+  have := hr g (hglob ▸ hg) off size (hctx ▸ hs)
+  simpa [hstr] using this
+
+theorem check_globalsRead {h h' : H.Object} (hc : check h h' = true) {rc ic : ByteArray}
+    (hr : h'.runtime.GlobalsRead rc ∧ h'.init.GlobalsRead ic) :
+    h.runtime.GlobalsRead rc ∧ h.init.GlobalsRead ic := by
+  simp only [check, Bool.and_eq_true] at hc
+  exact ⟨secCheck_globalsRead hc.2 hr.1, secCheck_globalsRead hc.1 hr.2⟩
+
+/-! ## The chain's wrapper -/
+
+/-- The section `S'`, with the functions `pre` put back (the section before the step), is checked
+    against `S'`. -/
+def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool := secCheck (S'.update pre) S'
+
+/-- Both sections of `h'`, with the functions `init` and `runtime` put back, are checked by
+    `secCheckUpdate`. -/
+def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=
+  secCheckUpdate h'.init init && secCheckUpdate h'.runtime runtime
+
+theorem secCheckUpdate_sound (hovf : OvfStep) {S' : HSection} {pre : List HFunc}
+    (h : secCheckUpdate S' pre = true) : H.SecRefines (S'.update pre) S' :=
+  secCheck_sound hovf h
+
+/-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined by
+    `h'`, when `checkUpdate` accepts them. -/
+theorem checkUpdate_sound (hovf : OvfStep) {h' : H.Object} {init runtime : List HFunc}
+    (he : checkUpdate h' init runtime = true) :
+    ObjRefines ⟨h'.init.update init, h'.runtime.update runtime⟩ h' := by
+  simp only [checkUpdate, Bool.and_eq_true] at he
+  exact ObjRefines.of_secs (secCheckUpdate_sound hovf he.1) (secCheckUpdate_sound hovf he.2)
+
+/-- The code reads each global of the sections of `h'`, so it does those of the object with the
+    functions put back. -/
+theorem checkUpdate_globalsRead {h' : H.Object} {init runtime : List HFunc} {rc ic : ByteArray}
+    (he : checkUpdate h' init runtime = true)
+    (hr : h'.runtime.GlobalsRead rc ∧ h'.init.GlobalsRead ic) :
+    (⟨h'.init.update init, h'.runtime.update runtime⟩ : H.Object).runtime.GlobalsRead rc ∧
+      (⟨h'.init.update init, h'.runtime.update runtime⟩ : H.Object).init.GlobalsRead ic := by
+  simp only [checkUpdate, Bool.and_eq_true] at he
+  exact ⟨secCheck_globalsRead he.2 hr.1, secCheck_globalsRead he.1 hr.2⟩
+
+end Fe.Sonatina.Stage3.Place.EvmLeg
