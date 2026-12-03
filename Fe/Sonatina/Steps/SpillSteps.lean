@@ -1,6 +1,7 @@
 import Fe.Sonatina.SpillExec
 import Fe.Sonatina.Steps.Run
 import Fe.Sonatina.Quiet
+import Fe.Sonatina.Steps.CoalesceSound
 
 /-!
 # Link 4 on `ExecSp`: the machine pipeline's steps preserve runs with spills
@@ -135,6 +136,216 @@ theorem SpResV.trans {α : Type} {R : α → α → Prop} (hR : ∀ a b c, R a b
       rcases r with e | ⟨a, w⟩ <;> simp only at h₁ h₂ ⊢
     · exact ExitRel.trans h₁ h₂
     · exact ⟨hR _ _ _ h₁.1 h₂.1, h₁.2.trans h₂.2⟩
+
+/-! ## Inverting a derivation -/
+
+theorem Havoc.refl (Rs : List (Nat × Nat)) (inh : List Nat) (w : World) : Havoc Rs inh w w :=
+  ⟨rfl, fun _ hb => absurd rfl hb⟩
+
+/-- Binding values does not read the world. -/
+theorem bind_world {env : Env} {dsts : List (Nat × Ty)} {vals : List Val} {I : ExecutionEnv}
+    {w₁ w₁' : World} {e : Env} (h : (bind env dsts vals).exec I w₁ = some (.ok (e, w₁'))) :
+    w₁' = w₁ ∧ ∀ w₂, (bind env dsts vals).exec I w₂ = some (.ok (e, w₂)) := by
+  unfold bind at h ⊢
+  split at h
+  · next hl =>
+    simp only [hl, ↓reduceIte, Fe.M.exec_pure, Option.some.injEq, Except.ok.injEq,
+      Prod.mk.injEq] at h ⊢
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨rfl, fun _ => ⟨rfl, trivial⟩⟩
+  · simp [stuck] at h
+
+theorem ExecSpBody.nil_inv' {E : SpEnv} {Cl : CallRel} {f : String} {inh : List Nat} {env : Env}
+    {ss : List Stmt} {w : World} {out : Except (Exit World) (Env × World)}
+    (D : ExecSpBody E Cl f inh env ss w out) :
+    ss = [] → ∃ w1, Havoc (E.Res f) inh w w1 ∧ out = .ok (env, w1) :=
+  match D with
+  | .nil => fun _ => ⟨w, Havoc.refl _ _ _, rfl⟩
+  | .havoc hv h => fun hss => let ⟨w1, hv1, ho⟩ := ExecSpBody.nil_inv' h hss; ⟨w1, hv.trans hv1, ho⟩
+  | .step .. => fun hss => by cases hss
+  | .exit .. => fun hss => by cases hss
+  | .clobber .. => fun hss => by cases hss
+  | .call .. => fun hss => by cases hss
+  | .callExit .. => fun hss => by cases hss
+
+theorem ExecSpBody.nil_inv {E : SpEnv} {Cl : CallRel} {f : String} {inh : List Nat} {env : Env}
+    {w : World} {out : Except (Exit World) (Env × World)}
+    (D : ExecSpBody E Cl f inh env [] w out) :
+    ∃ w1, Havoc (E.Res f) inh w w1 ∧ out = .ok (env, w1) :=
+  ExecSpBody.nil_inv' D rfl
+
+/-- The first statement of a derivation that is no call: after some havocs, it steps, exits, or
+    clobbers. -/
+theorem ExecSpBody.cons_nc' {E : SpEnv} {Cl : CallRel} {f : String} {inh : List Nat} {env : Env}
+    {ss0 : List Stmt} {w : World} {out : Except (Exit World) (Env × World)}
+    (D : ExecSpBody E Cl f inh env ss0 w out) {s : Stmt} {ss : List Stmt}
+    (hss : ss0 = s :: ss) (hnc : ∀ g args, s.inst ≠ .call g args) :
+    ∃ w1, Havoc (E.Res f) inh w w1 ∧
+      ((∃ vals w' env', (runInst E.c env s.inst).exec E.I w1 = some (.ok (vals, w')) ∧
+          Kept (fun b => InWords inh b ∨ InRanges (E.Res f) b) w1 w' ∧
+          (bind env s.dsts vals).exec E.I w' = some (.ok (env', w')) ∧
+          ExecSpBody E Cl f inh env' ss w' out) ∨
+        (∃ e, (runInst E.c env s.inst).exec E.I w1 = some (.error e) ∧ out = .error e) ∨
+        (∃ vals w', (runInst E.c env s.inst).exec E.I w1 = some (.ok (vals, w')) ∧
+          ¬ Kept (fun b => InWords inh b ∨ InRanges (E.Res f) b) w1 w' ∧
+          out = .error (.panic spillClobbered))) :=
+  match D with
+  | .nil => by cases hss
+  | .havoc hv h =>
+    let ⟨w1, hv1, hr⟩ := ExecSpBody.cons_nc' h hss hnc
+    ⟨w1, hv.trans hv1, hr⟩
+  | .step _ hr hk hb h => by
+    cases hss
+    exact ⟨w, Havoc.refl _ _ _, Or.inl ⟨_, _, _, hr, hk, hb, h⟩⟩
+  | .exit _ hr => by
+    cases hss
+    exact ⟨w, Havoc.refl _ _ _, Or.inr (Or.inl ⟨_, hr, rfl⟩)⟩
+  | .clobber _ hr hk => by
+    cases hss
+    exact ⟨w, Havoc.refl _ _ _, Or.inr (Or.inr ⟨_, _, hr, hk, rfl⟩)⟩
+  | .call hi .. => by cases hss; exact absurd hi (hnc _ _)
+  | .callExit hi .. => by cases hss; exact absurd hi (hnc _ _)
+
+theorem ExecSpBody.cons_nc {E : SpEnv} {Cl : CallRel} {f : String} {inh : List Nat} {env : Env}
+    {s : Stmt} {ss : List Stmt} {w : World} {out : Except (Exit World) (Env × World)}
+    (D : ExecSpBody E Cl f inh env (s :: ss) w out) (hnc : ∀ g args, s.inst ≠ .call g args) :
+    ∃ w1, Havoc (E.Res f) inh w w1 ∧
+      ((∃ vals w' env', (runInst E.c env s.inst).exec E.I w1 = some (.ok (vals, w')) ∧
+          Kept (fun b => InWords inh b ∨ InRanges (E.Res f) b) w1 w' ∧
+          (bind env s.dsts vals).exec E.I w' = some (.ok (env', w')) ∧
+          ExecSpBody E Cl f inh env' ss w' out) ∨
+        (∃ e, (runInst E.c env s.inst).exec E.I w1 = some (.error e) ∧ out = .error e) ∨
+        (∃ vals w', (runInst E.c env s.inst).exec E.I w1 = some (.ok (vals, w')) ∧
+          ¬ Kept (fun b => InWords inh b ∨ InRanges (E.Res f) b) w1 w' ∧
+          out = .error (.panic spillClobbered))) :=
+  ExecSpBody.cons_nc' D rfl hnc
+
+/-- The first statement of a derivation that is a call: after some havocs, the callee runs. -/
+theorem ExecSpBody.cons_call' {E : SpEnv} {Cl : CallRel} {f : String} {inh : List Nat}
+    {env : Env} {ss0 : List Stmt} {w : World}
+    {out : Except (Exit World) (Env × World)}
+    (D : ExecSpBody E Cl f inh env ss0 w out) {s : Stmt} {ss : List Stmt} {g : String}
+    {args : List Operand} (hss : ss0 = s :: ss) (hi : s.inst = .call g args) :
+    ∃ w1, Havoc (E.Res f) inh w w1 ∧
+      ((∃ vs vals ws w' env', (args.mapM (evalOperand env)).exec E.I w1 = some (.ok (vs, w1)) ∧
+          (∀ x ∈ ws, ∃ r ∈ E.Res f, r.1 ≤ x ∧ x + 32 ≤ r.2) ∧
+          (∀ x ∈ ws, ∀ r ∈ E.FP g, r.2 ≤ x ∨ x + 32 ≤ r.1) ∧
+          Cl (inh ++ ws) g vs w1 (.ok (vals, w')) ∧
+          (bind env s.dsts vals).exec E.I w' = some (.ok (env', w')) ∧
+          ExecSpBody E Cl f inh env' ss w' out) ∨
+        (∃ vs ws e, (args.mapM (evalOperand env)).exec E.I w1 = some (.ok (vs, w1)) ∧
+          (∀ x ∈ ws, ∃ r ∈ E.Res f, r.1 ≤ x ∧ x + 32 ≤ r.2) ∧
+          (∀ x ∈ ws, ∀ r ∈ E.FP g, r.2 ≤ x ∨ x + 32 ≤ r.1) ∧
+          Cl (inh ++ ws) g vs w1 (.error e) ∧ out = .error e)) :=
+  match D with
+  | .nil => by cases hss
+  | .havoc hv h =>
+    let ⟨w1, hv1, hr⟩ := ExecSpBody.cons_call' h hss hi
+    ⟨w1, hv.trans hv1, hr⟩
+  | .step hc .. => by cases hss; exact absurd hi (hc _ _)
+  | .exit hc .. => by cases hss; exact absurd hi (hc _ _)
+  | .clobber hc .. => by cases hss; exact absurd hi (hc _ _)
+  | .call hi' ha hws hdis hg hb h => by
+    cases hss
+    rw [hi] at hi'
+    cases hi'
+    exact ⟨w, Havoc.refl _ _ _, Or.inl ⟨_, _, _, _, _, ha, hws, hdis, hg, hb, h⟩⟩
+  | .callExit hi' ha hws hdis hg => by
+    cases hss
+    rw [hi] at hi'
+    cases hi'
+    exact ⟨w, Havoc.refl _ _ _, Or.inr ⟨_, _, _, ha, hws, hdis, hg, rfl⟩⟩
+
+theorem ExecSpBody.cons_call {E : SpEnv} {Cl : CallRel} {f : String} {inh : List Nat}
+    {env : Env} {s : Stmt} {ss : List Stmt} {w : World}
+    {out : Except (Exit World) (Env × World)} {g : String} {args : List Operand}
+    (D : ExecSpBody E Cl f inh env (s :: ss) w out) (hi : s.inst = .call g args) :
+    ∃ w1, Havoc (E.Res f) inh w w1 ∧
+      ((∃ vs vals ws w' env', (args.mapM (evalOperand env)).exec E.I w1 = some (.ok (vs, w1)) ∧
+          (∀ x ∈ ws, ∃ r ∈ E.Res f, r.1 ≤ x ∧ x + 32 ≤ r.2) ∧
+          (∀ x ∈ ws, ∀ r ∈ E.FP g, r.2 ≤ x ∨ x + 32 ≤ r.1) ∧
+          Cl (inh ++ ws) g vs w1 (.ok (vals, w')) ∧
+          (bind env s.dsts vals).exec E.I w' = some (.ok (env', w')) ∧
+          ExecSpBody E Cl f inh env' ss w' out) ∨
+        (∃ vs ws e, (args.mapM (evalOperand env)).exec E.I w1 = some (.ok (vs, w1)) ∧
+          (∀ x ∈ ws, ∃ r ∈ E.Res f, r.1 ≤ x ∧ x + 32 ≤ r.2) ∧
+          (∀ x ∈ ws, ∀ r ∈ E.FP g, r.2 ≤ x ∨ x + 32 ≤ r.1) ∧
+          Cl (inh ++ ws) g vs w1 (.error e) ∧ out = .error e)) :=
+  ExecSpBody.cons_call' D rfl hi
+
+/-- Statements without calls, run alone, have a derivation: it ends as the run does, or in the
+    panic when a statement changes a protected byte. -/
+theorem ExecSpBody.of_exec {E : SpEnv} (Cl : CallRel) (o : Oracle) {f : String} {inh : List Nat} :
+    ∀ (is : List Stmt) (e : Env) (w : World) (e₂ : Env) (w₂ : World),
+      (∀ s ∈ is, ∀ g args, s.inst ≠ .call g args) →
+      (runBodyO o E.c e is).exec E.I w = some (.ok (e₂, w₂)) →
+      ∃ out, ExecSpBody E Cl f inh e is w out ∧
+        (out = .ok (e₂, w₂) ∨ out = .error (.panic spillClobbered))
+  | [], e, w, e₂, w₂, _, h => by
+    simp only [runBodyO, Fe.M.exec_pure, Option.some.injEq, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨_, .nil, Or.inl rfl⟩
+  | s :: is, e, w, e₂, w₂, hnc, h => by
+    have hnc' := hnc s (List.mem_cons_self ..)
+    simp only [runBodyO, runStmtO_inst hnc', Fe.M.exec_bind] at h
+    rcases hx : (runInst E.c e s.inst).exec E.I w with _ | (_ | ⟨vals, w₁⟩)
+    · rw [hx] at h; cases h
+    · rw [hx] at h; cases h
+    rw [hx] at h
+    dsimp only at h
+    rcases hy : (bind e s.dsts vals).exec E.I w₁ with _ | (_ | ⟨e₁, w₃⟩)
+    · rw [hy] at h; cases h
+    · rw [hy] at h; cases h
+    rw [hy] at h
+    obtain ⟨rfl, -⟩ := bind_world hy
+    by_cases hk : Kept (fun b => InWords inh b ∨ InRanges (E.Res f) b) w w₃
+    · obtain ⟨out, hout, hres⟩ := ExecSpBody.of_exec Cl o is e₁ _ e₂ w₂
+        (fun s' hs' => hnc s' (List.mem_cons_of_mem _ hs')) h
+      exact ⟨out, .step hnc' hx hk hy hout, hres⟩
+    · exact ⟨_, .clobber hnc' hx hk, Or.inr rfl⟩
+
+/-- A derivation over pure statements and then more is some havocs, the pure statements' run
+    (which reads no world), and a derivation over the rest. -/
+theorem ExecSpBody.pure_prefix {E : SpEnv} {Cl : CallRel} (o : Oracle) {f : String}
+    {inh : List Nat} :
+    ∀ (ks os : List Stmt) (env : Env) (w : World) (out : Except (Exit World) (Env × World)),
+      (∀ s ∈ ks, s.inst.pure = true) → ExecSpBody E Cl f inh env (ks ++ os) w out →
+      ∃ w1 env1, Havoc (E.Res f) inh w w1 ∧
+        (∀ w₂, (runBodyO o E.c env ks).exec E.I w₂ = some (.ok (env1, w₂))) ∧
+        ExecSpBody E Cl f inh env1 os w1 out
+  | [], os, env, w, out, _, D =>
+    ⟨w, env, Havoc.refl _ _ _, fun w₂ => by simp [runBodyO, Fe.M.exec_pure], D⟩
+  | s :: ks, os, env, w, out, hp, D => by
+    have hpure := hp s (List.mem_cons_self ..)
+    have hnc : ∀ g args, s.inst ≠ .call g args := fun g args h => by
+      rw [h] at hpure; simp [Inst.pure] at hpure
+    obtain ⟨w1, hv, hcase⟩ := ExecSpBody.cons_nc D hnc
+    have hrun : runInst E.c env s.inst = lift (pureVals env s.inst) := runInst_pure _ _ _ hpure
+    rcases hcase with ⟨vals, w', env', hr, hk, hb, D'⟩ | ⟨e, hr, -⟩ | ⟨vals, w', hr, hnk, -⟩
+    · rw [hrun] at hr
+      cases hp' : pureVals env s.inst with
+      | none => simp [hp', lift, stuck] at hr
+      | some v =>
+        simp only [hp', lift, Fe.M.exec_pure, Option.some.injEq, Except.ok.injEq,
+          Prod.mk.injEq] at hr
+        obtain ⟨rfl, rfl⟩ := hr
+        obtain ⟨-, hbw⟩ := bind_world hb
+        obtain ⟨w3, env3, hv', hrun', D''⟩ := ExecSpBody.pure_prefix o ks os env' _ out
+          (fun s' hs' => hp s' (List.mem_cons_of_mem _ hs')) D'
+        refine ⟨w3, env3, hv.trans hv', fun w₂ => ?_, D''⟩
+        simp only [runBodyO, runStmtO_pure hpure, hp', lift, pure_bind, Fe.M.exec_bind,
+          Fe.M.exec_pure, hbw w₂]
+        exact hrun' w₂
+    · rw [hrun] at hr
+      cases hp' : pureVals env s.inst <;> simp [hp', lift, stuck] at hr
+    · rw [hrun] at hr
+      cases hp' : pureVals env s.inst with
+      | none => simp [hp', lift, stuck] at hr
+      | some v =>
+        simp only [hp', lift, Fe.M.exec_pure, Option.some.injEq, Except.ok.injEq,
+          Prod.mk.injEq] at hr
+        obtain ⟨rfl, rfl⟩ := hr
+        exact absurd (Kept.refl _ _) hnk
 
 /-! ## The schema -/
 
