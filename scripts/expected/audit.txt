@@ -132,6 +132,7 @@ Fe.Sonatina.H.runH_sound: [Classical.choice, Quot.sound, propext] + 0 native_dec
 Fe.Sonatina.H.runRuntime_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.write_append: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.zeroOf_write_eq_memzero: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Sidecar.embedsGlobals_of_placeCheck: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.SpillCex.not_frameSafeAt: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.AdceAlloc.checkUpdate_globalsRead: [propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.AdceAlloc.checkUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -192,6 +193,11 @@ Fe.Sonatina.Stage3.Place.Examples.FeConstant.deploy_code: [Classical.choice, Quo
 Fe.Sonatina.Stage3.Place.Examples.FeConstant.refines_bin: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Examples.FeERC20.deploy_code: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Examples.FeERC20.refines_bin: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.ExamplesGlobals.Blake2F.embeds: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.ExamplesGlobals.Lottery.deploy_code: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.ExamplesGlobals.Lottery.globalsRead: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.ExamplesGlobals.Lottery.refines: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.ExamplesGlobals.Lottery.refines_bin: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.deploy_code: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.refines: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.refines_bin: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -307,6 +313,7 @@ Fe.Sonatina.Stage3.Place.callPSp_execSp: [Classical.choice, Quot.sound, propext]
 Fe.Sonatina.Stage3.Place.embedsGlobalsAt_read: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.embedsGlobals_read: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.fnOkSp_of: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.globalsRead_of_placeCheck: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.globalsRead_window: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.implementsDeployH_init: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.implementsH_runtime: [Classical.choice, Quot.sound, propext] + 0 native_decide
