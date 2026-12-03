@@ -799,4 +799,66 @@ theorem entry_step (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (
     exact step_tail RA G hE hEh hbb hob hr hr' hck he₁ hpi hre₁ hok₁ hbi hbi' h₁
       (.inr ⟨env₂', st₂', r', hrun₁, ht, by rw [hid₀]⟩)
 
+theorem inj1_of_distinct {f : HFunc} {ren : List (Nat × Nat)}
+    (h : Steps.distinct (((Steps.defList f.skel).map (·.1)).map (S11a.renId ren)) = true) :
+    Inj1 (keysOf f) (S11a.renId ren) := fun k₁ h₁ k₂ h₂ he =>
+  List.inj_on_of_nodup_map (Steps.distinct_nodup h) h₁ h₂ he
+
+theorem blocks_split {X : Out} {decls : List (Nat × Ty)} {ren : List (Nat × Nat)}
+    {sigMap : List (String × SigPlan)} {plan? : Option SigPlan} {k₀ n : Nat} {f f' : HFunc}
+    {e' : HBlock} (hhead' : f'.blocks.head? = some e')
+    (h : checkBlocks X decls ren sigMap plan? k₀ true f.blocks f'.blocks = .ok n) :
+    ∃ (e₀ : HBlock) (bs bs' : List HBlock) (n₁ m : Nat), f.blocks = e₀ :: bs ∧
+      f'.blocks = e' :: bs' ∧ checkBlock X decls ren sigMap plan? e₀ e' k₀ = .ok n₁ ∧
+      checkBlocks X decls ren sigMap plan? k₀ false bs bs' = .ok m := by
+  cases hb : f'.blocks with
+  | nil => simp [hb] at hhead'
+  | cons x bs' =>
+    simp only [hb, List.head?_cons, Option.some.injEq] at hhead'
+    subst hhead'
+    cases hbf : f.blocks with
+    | nil => rw [hbf, hb] at h; simp [checkBlocks] at h
+    | cons e₀ bs =>
+      rw [hbf, hb] at h
+      obtain ⟨⟨n₁, hc⟩, m, hr⟩ := checkBlocks_head h
+      exact ⟨e₀, bs, bs', n₁, m, rfl, rfl, hc, hr⟩
+
+/-- A call of the function, from the environments after the entry window: the output's run is the
+    input's, up to the conventions. -/
+theorem func_tail (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPlan)}
+    {f f' : HFunc} {ren : List (Nat × Nat)} {C' C : CallRel (HLang c I)}
+    (G : Good c I sigMap f f' ren C' C) {plan? : Option SigPlan} {k₀ n₀ m : Nat}
+    {E : (HLang c I).FO → (HLang c I).FO → Prop}
+    (hE : ∀ vs' vs st, RetRel c.structs plan? vs' vs → E (.ret vs' st) (.ret vs st))
+    (hEh : ∀ x, E (.halt x) (.halt x)) {e₀ e' : HBlock} {bs bs' : List HBlock}
+    (hf : f.blocks = e₀ :: bs) (hf' : f'.blocks = e' :: bs')
+    (hck : checkBlock (outOf c.structs ren f f') f.decls ren sigMap plan? e₀ e' k₀ = .ok n₀)
+    (hrest : checkBlocks (outOf c.structs ren f f') f.decls ren sigMap plan? k₀ false bs bs' = .ok m)
+    {args args' : List H.Val} {e_start env₀' : HEnv} {st : H.State}
+    (hp_in : H.bindVals c.structs {} f.params args = some e_start)
+    (hp' : H.bindVals c.structs {} f'.params args' = some env₀')
+    (hwin : ∀ bo : (HLang c I).BO, ExecBodyO (HLang c I) C' env₀' (e'.body.drop 0) st bo →
+      ∃ env₁ : HEnv, ExecBodyO (HLang c I) C' env₁ (e'.body.drop k₀) st bo ∧
+        REnv (keysOf f) (S11a.renId ren) env₁ e_start ∧ AggOk c f' e'.id k₀ env₁)
+    {o' : (HLang c I).FO} (hr' : ExecBlocksO (HLang c I) C' f' (env₀', none, e'.id, st) o') :
+    ∃ o, ExecFuncO (HLang c I) C f args st o ∧ ((∃ x, o = .halt x ∧ (HLang c I).Excuse x) ∨ E o' o) := by
+  have hhead : f.blocks.head? = some e₀ := by rw [hf]; rfl
+  have hhead' : f'.blocks.head? = some e' := by rw [hf']; rfl
+  have hid₀ : e₀.id = e'.id := checkBlock_id hck
+  have hbi := entry_inv G.hP hhead hp_in
+  have hbi' := entry_inv G.hP' hhead' hp'
+  have hsim := sim_step RA G hE hEh hf hf' hid₀ hrest
+  cases hr' with
+  | next h₁ hr₁ =>
+    rcases entry_step RA G hE hEh hhead hhead' hid₀ hck hbi hbi' hwin h₁ with ⟨x, hx, hexec⟩ | hpost
+    · exact ⟨.halt x, ⟨e₀, e_start, hhead, hp_in, hexec⟩, .inl ⟨x, rfl, hx⟩⟩
+    · obtain ⟨t, hQ, hfol⟩ := hpost
+      obtain ⟨o, ho, hor⟩ := hsim.run hr₁ t hQ
+      exact ⟨o, ⟨e₀, e_start, hhead, hp_in, hfol o ho⟩, hor⟩
+  | done h₁ =>
+    rcases entry_step RA G hE hEh hhead hhead' hid₀ hck hbi hbi' hwin h₁ with ⟨x, hx, hexec⟩ | hpost
+    · exact ⟨.halt x, ⟨e₀, e_start, hhead, hp_in, hexec⟩, .inl ⟨x, rfl, hx⟩⟩
+    · obtain ⟨o, ho, hEo⟩ := hpost
+      exact ⟨o, ⟨e₀, e_start, hhead, hp_in, ho⟩, .inr hEo⟩
+
 end Fe.Sonatina.Stage3.Place.ExpandAbi
