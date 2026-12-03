@@ -42,7 +42,7 @@ def words (structs : List (String × List Ty)) : Nat → Ty → Option Nat
     two's complement at its width), in row-major order.  The blob of the pass holds exactly these. -/
 def encodeConstWords (structs : List (String × List Ty)) : Nat → Ty → GInit → Option (List UInt8)
   | _, .int bits, .int n =>
-    if widths.contains bits && intFits bits n then some (intBytes 32 (wrap bits n : Nat)) else none
+    if widths.contains bits && intFits bits n then some (wordBytes (wrap bits n)).toList else none
   | 0, _, _ => none
   | f + 1, .array e len, .array items =>
     if items.length == len then ((items.mapM (encodeConstWords structs f e)).map List.flatten) else none
