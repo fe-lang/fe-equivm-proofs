@@ -53,6 +53,7 @@ theorem mentionsRef_of_hasRef (structs : List (String × List Ty)) :
   | _, .unit, _ => rfl
   | _, .objRef _, h => by simp [hasRef] at h
   | _, .constRef _, h => by simp [hasRef] at h
+  | _, .enum _, h => by simp [hasRef] at h
   | _, .ptr U, h => by simpa [hasRef, mentionsRef] using h
   | 0, .array _ _, h => by simp [hasRef] at h
   | 0, .struct _, h => by simp [hasRef] at h
@@ -67,6 +68,7 @@ theorem lowerTy_of_mentionsRef {T : Ty} (h : mentionsRef T = false) : lowerTy T 
   | unit => rfl
   | objRef _ => simp [mentionsRef] at h
   | constRef _ => simp [mentionsRef] at h
+  | enum _ => simp [mentionsRef] at h
   | ptr U ih => simp only [mentionsRef] at h; simp [lowerTy, ih h]
   | array e n ih => simp only [mentionsRef] at h; simp [lowerTy, ih h]
   | struct _ => rfl

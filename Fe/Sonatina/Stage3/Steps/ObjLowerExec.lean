@@ -89,6 +89,7 @@ theorem sizeOf_lowerTy (structs : List (String × List Ty)) :
   | _, .objRef _ => by simp [lowerTy, H.sizeOf]
   | _, .constRef _ => by simp [lowerTy, H.sizeOf]
   | _, .unit => by simp [lowerTy, H.sizeOf]
+  | _, .enum _ => rfl
   | 0, .array _ _ => by simp [lowerTy, H.sizeOf]
   | 0, .struct _ => by simp [lowerTy, H.sizeOf]
   | fuel + 1, .array e n => by simp [lowerTy, H.sizeOf, sizeOf_lowerTy structs fuel e]
