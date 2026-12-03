@@ -19,13 +19,14 @@ open Fe.Sonatina.H (HInst AggArg)
 theorem aggArg_mapOp_id (a : AggArg) : a.mapOp (fun o => o) = a := by
   cases a <;> rfl
 
+theorem aggArgs_mapOp_id (args : List AggArg) : args.map (AggArg.mapOp fun o => o) = args :=
+  (List.map_congr_left (fun a _ => aggArg_mapOp_id a)).trans (List.map_id _)
+
 theorem hinst_mapOps_id (i : HInst) : i.mapOps (fun o => o) = i := by
   cases i with
   | base i => cases i <;> simp [HInst.mapOps, Inst.mapOps]
-  | aggMake ty args =>
-    have : args.map (AggArg.mapOp fun o => o) = args :=
-      (List.map_congr_left (fun a _ => aggArg_mapOp_id a)).trans (List.map_id _)
-    simp [HInst.mapOps, this]
+  | aggMake ty args => simp [HInst.mapOps, aggArgs_mapOp_id]
+  | enumMake name variant args => simp [HInst.mapOps, aggArgs_mapOp_id]
   | _ => simp [HInst.mapOps]
 
 theorem Safe.int (U : Nat → Prop) (st : H.State) (n x : Nat) : Safe U st (.int n x) := by

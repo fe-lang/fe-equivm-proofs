@@ -53,7 +53,7 @@ theorem State.loadTy_size (structs : List (String × List Ty)) (st : H.State) (b
       obtain ⟨v', hv', -, rfl⟩ := h
       simp only [sizeOf, Option.some.injEq] at hs
       omega
-    | unit | constRef _ =>
+    | unit | constRef _ | enum _ =>
       cases fuel <;> simp [State.loadTy, Ty.fieldTys] at h
     | struct name =>
       cases fuel with
