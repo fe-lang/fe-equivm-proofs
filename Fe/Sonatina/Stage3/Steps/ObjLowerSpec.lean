@@ -350,7 +350,8 @@ def mkCx (structs : List (String × List Ty)) (sigs : List (String × (List Ty �
   ⟨structs, sigs, f.decls, inferRen f, f.rets⟩
 
 /-- An id the output defines that the input does not: no declaration, no alias. -/
-def Fresh (f : HFunc) (z : Nat) : Prop := f.decls.lookup z = none ∧ (inferRen f).lookup z = none
+def Fresh (f : HFunc) (z : Nat) : Prop :=
+  f.decls.lookup z = none ∧ (inferRen f).lookup z = none ∧ ∀ p ∈ inferRen f, p.2 ≠ z
 
 /-- What `whyFn` accepting `(f, f')` says. -/
 structure Good (structs : List (String × List Ty)) (sigs : List (String × (List Ty × List Ty)))
@@ -398,7 +399,9 @@ theorem whyFn_good {structs : List (String × List Ty)} {sigs : List (String × 
     have hz : ∀ z ∈ zs, Fresh f z := by
       intro z hz
       have := List.all_eq_true.mp h6.2 z hz
-      simpa [Fresh] using this
+      simp only [Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none, List.all_eq_true,
+        bne_iff_ne, ne_eq] at this
+      exact ⟨this.1.1, this.1.2, fun p hp hpz => this.2 p hp hpz⟩
     refine ⟨by simpa using h2, by simpa using h3, fun T hT => List.all_eq_true.mp h4' T hT, by simpa using h7,
       blocks_spec hz hb, by simpa using h5.1.2, fun p hp => ?_⟩
     simpa using List.all_eq_true.mp h5.2 p hp

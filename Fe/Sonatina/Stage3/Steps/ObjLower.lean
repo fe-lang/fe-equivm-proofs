@@ -326,7 +326,7 @@ def whyFn (structs : List (String × List Ty)) (sigs : List (String × (List Ty 
     | .ok (a, zs) =>
       if ren.length != a || !(ren.map (·.1)).Nodup || !(ren.all fun p => (ren.lookup p.2).isNone) then
         .error "the aliases are not those of the deleted statements"
-      else if !zs.Nodup || !(zs.all fun z => f.decls.lookup z == none && (ren.lookup z).isNone) then
+      else if !zs.Nodup || !(zs.all fun z => f.decls.lookup z == none && (ren.lookup z).isNone && ren.all (·.2 != z)) then
         .error "a zext result is not fresh"
       else if !hPre f then .error "the input is not in strict SSA form"
       else .ok ()
