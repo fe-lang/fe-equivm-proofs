@@ -917,4 +917,58 @@ theorem validate_execLift {allowed : List StepKind} {syms : List String} {r : Ma
     obtain ⟨hm', hr'⟩ := ih (fun q hq => hks q (List.mem_cons_of_mem _ hq)) N₁ N' hm₁ h
     exact ⟨hm', hr'.trans hr₁⟩
 
+/-! ## The context -/
+
+/-- Machine instructions read only the symbols of the context. -/
+theorem runInst_ctx {c' c : Ctx} (hc : c'.symbol = c.symbol) (env : Env) (i : Inst)
+    (hi : i.machine = true) : runInst c' env i = runInst c env i := by
+  cases i <;> simp only [Inst.machine, Bool.false_eq_true] at hi <;>
+    simp only [Fe.Sonatina.runInst, hc]
+
+mutual
+
+theorem ExecSpBody.ctx {E : SpEnv} {c' : Ctx} (hc : c'.symbol = E.c.symbol) {Cl : CallRel}
+    {f : String} {inh : List Nat} {env : Env} {ss : List Stmt} {w : World}
+    {out : Except (Exit World) (Env × World)} (h : ExecSpBody E Cl f inh env ss w out)
+    (hm : ∀ s ∈ ss, s.inst.machine = true) : ExecSpBody { E with c := c' } Cl f inh env ss w out :=
+  match h with
+  | .nil => .nil
+  | .havoc hv h => .havoc hv (ExecSpBody.ctx hc h hm)
+  | .step hc' hr hk hb h =>
+    .step hc' (by rw [runInst_ctx hc env _ (hm _ (List.mem_cons_self ..))]; exact hr) hk hb
+      (ExecSpBody.ctx hc h fun s hs => hm s (List.mem_cons_of_mem _ hs))
+  | .exit hc' hr =>
+    .exit hc' (by rw [runInst_ctx hc env _ (hm _ (List.mem_cons_self ..))]; exact hr)
+  | .clobber hc' hr hk =>
+    .clobber hc' (by rw [runInst_ctx hc env _ (hm _ (List.mem_cons_self ..))]; exact hr) hk
+  | .call hi ha hws hdis hg hb h =>
+    .call hi ha hws hdis hg hb (ExecSpBody.ctx hc h fun s hs => hm s (List.mem_cons_of_mem _ hs))
+  | .callExit hi ha hws hdis hg => .callExit hi ha hws hdis hg
+
+theorem ExecSpBlocks.ctx {E : SpEnv} {c' : Ctx} (hc : c'.symbol = E.c.symbol) {Cl : CallRel}
+    {f : Func} (hf : f.machine = true) {inh : List Nat} {env : Env} {prev : Option Nat}
+    {id : Nat} {w : World} {out : Except (Exit World) (List Val × World)}
+    (h : ExecSpBlocks E Cl f inh env prev id w out) :
+    ExecSpBlocks { E with c := c' } Cl f inh env prev id w out :=
+  match h with
+  | .goto hb he hbody ht h =>
+    .goto hb he (ExecSpBody.ctx hc hbody (Func.machine_block hf hb)) ht
+      (ExecSpBlocks.ctx hc hf h)
+  | .done hb he hbody ht => .done hb he (ExecSpBody.ctx hc hbody (Func.machine_block hf hb)) ht
+  | .termExit hb he hbody ht =>
+    .termExit hb he (ExecSpBody.ctx hc hbody (Func.machine_block hf hb)) ht
+  | .bodyExit hb he hbody => .bodyExit hb he (ExecSpBody.ctx hc hbody (Func.machine_block hf hb))
+
+end
+
+/-- A run of a machine module depends on its context only through its symbols. -/
+theorem ExecSp.ctx {E : SpEnv} {c' : Ctx} (hc : c'.symbol = E.c.symbol)
+    (hM : E.m.machine = true) {inh : List Nat} {name : String} {args : List Val} {w : World}
+    {r : Except (Exit World) (List Val × World)} (h : ExecSp E inh name args w r) :
+    ExecSp { E with c := c' } inh name args w r :=
+  ExecSp.induction (E := E) (P := ExecSp { E with c := c' })
+    (fun _ _ _ _ _ ⟨f, entry, env, hf, he, hp, hr⟩ =>
+      ExecSp.run ⟨f, entry, env, hf, he, hp,
+        ExecSpBlocks.ctx hc (Module.machine_func hM hf) hr⟩) h
+
 end Fe.Sonatina
