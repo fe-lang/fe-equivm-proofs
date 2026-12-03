@@ -18,7 +18,7 @@ open Fe.Sonatina.Steps (DomAt UniqueDefs)
 theorem agg_fitsIn {structs : List (String × List Ty)} {T : Ty} {fs : List Ty} {vs : List H.Val}
     (hf : T.fieldTys structs = some fs) (h : H.Val.fitsEach structs vs fs = true) :
     (H.Val.agg vs).fitsIn structs T = true := by
-  simp only [H.Val.fitsIn, hf]
+  rw [H.Val.fitsIn_agg_of_fieldTys hf]
   exact h
 
 theorem bindVals_one {structs : List (String × List Ty)} {e : HEnv} {d : Nat} {ty : Ty}

@@ -2,6 +2,7 @@ import FeProofs
 import FeModel
 import Fe.Sonatina.Stage3.Place.Globals
 import Fe.Sonatina.Stage3.Place.ExamplesSpill
+import Fe.Sonatina.Stage3.Place.ExamplesGlobals
 import Fe.Sonatina.SpillCex
 import Fe.Sonatina.Stage3.Steps.S13
 import Fe.Sonatina.Stage3.Steps.Slice3a
@@ -13,6 +14,7 @@ import Fe.Sonatina.Stage3.Steps.Slice3f
 import Fe.Sonatina.Stage3.Steps.S13ExamplesStorageOther
 import Fe.Sonatina.Stage3.Steps.S13ExamplesIr
 import Fe.Sonatina.Stage3.Steps.S13ExamplesIrWETH9
+import Fe.Sonatina.Stage3.Steps.S13ExamplesMultiToken
 import Fe.Sonatina.Stage3.Steps.S13ExamplesEarly
 import Fe.Sonatina.Stage3.Steps.S13ExamplesEarlyWETH9
 import Fe.Sonatina.Stage3.Steps.S13ExamplesEarlyIdentity
@@ -82,12 +84,14 @@ steps, the plug-in shape of `obj_lower`'s checker `checkObjLowerOf_sound`, and o
 (a section whose functions are, by name, the module's refines the module's), `Select.check_sound` and `Select.globalsRead_of_check`
 (each section of the object is a selection from the module `ir`, so the object `Object.ofModule` the module denotes is refined by
 it), `slice3f_sound`, `slice3f_deploy_code` and `slice3f_globalsRead` (instantiated for StorageOther, the one `-O0` sidecar whose
-every pass is empty, and, with `obj_lower` checked by `ObjLower.checkUpdate` in the frame, FeConstant, FeERC20 and WETH9:
+every pass is empty, and, with `obj_lower` checked by `ObjLower.checkUpdate` in the frame, FeConstant, FeERC20 and WETH9, and, with `obj_byval_abi` checked by `ObjByval.checkUpdate`, MultiToken:
 `refines_bin_ir`, `deploy_code_bin_ir`, `globalsRead_ir`, the bytes the compiler wrote to the object the module of its `ir`
 denotes; `Early.Front.checkObjLower_sound` is `checkObjLowerOf_sound` at `ObjLower.checkUpdate_sound`), and the pruning step's `Prune.checkUpdate_sound` (with `Prune.addFuncs_refines`), and the
 instances `refines_bin_early`, `deploy_code_bin_early` and `globalsRead_early` for FeConstant, FeERC20, WETH9
 and Identity (the bytes to the IR just after `evm_legalize`); Stage 3's `embedsGlobals_read` and its parts `globalsRead_of_embeds`,
-`embedsGlobalsAt_read` and `globalsRead_window`, and `S13.globalsRead_of_check` with its section form
+`embedsGlobalsAt_read` and `globalsRead_window` (and, from `placeCheck`, which has `embedsGlobals`,
+`embedsGlobals_of_placeCheck` and `globalsRead_of_placeCheck`, with their instances `refines`, `refines_bin`,
+`deploy_code` and `globalsRead` for `ExamplesGlobals.Lottery`, a contract with a global, and `ExamplesGlobals.Blake2F.embeds`), and `S13.globalsRead_of_check` with its section form
 `S13.secCheck_globalsRead`, which carry the sections' read globals across the edge split;
 the entry-level step lemma `secRefinesH_of_funcSim`, the fundamental law `fundInjSub` of the memory
 injection `Rel.injSub` and its identity instance `secRefinesH_refl_inj`, and the same for the injection
@@ -175,6 +179,7 @@ open Lean
     "kb_reaches", "kb_point", "place_lower_sound", "place_sidecar_sound", "slice1_sound",
     "slice1_deploy_runtime", "slice1_deploy_code", "slice2_sound", "slice2_deploy_code",
     "globalsRead_of_embeds", "embedsGlobalsAt_read", "embedsGlobals_read", "globalsRead_window",
+    "embedsGlobals_of_placeCheck", "globalsRead_of_placeCheck",
     "globalsRead_of_check", "secCheck_globalsRead", "slice3a_sound", "slice3a_deploy_code",
     "globalsRead_before", "slice3a_globalsRead", "slice3b_sound", "slice3b_deploy_code",
     "slice3b_globalsRead", "slice3c_sound", "slice3c_deploy_code", "slice3c_globalsRead", "slice3d_sound", "slice3d_deploy_code",
@@ -324,6 +329,11 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.AdceNorm.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.AdceNorm.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.AdceNorm.checkUpdate_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.ExamplesGlobals.Lottery.refines,
+          ``Fe.Sonatina.Stage3.Place.ExamplesGlobals.Lottery.refines_bin,
+          ``Fe.Sonatina.Stage3.Place.ExamplesGlobals.Lottery.deploy_code,
+          ``Fe.Sonatina.Stage3.Place.ExamplesGlobals.Lottery.globalsRead,
+          ``Fe.Sonatina.Stage3.Place.ExamplesGlobals.Blake2F.embeds,
           ``Fe.Sonatina.Stage3.Place.ExamplesSpill.Probe.refines,
           ``Fe.Sonatina.Stage3.Place.ExamplesSpill.Probe.refines_bin,
           ``Fe.Sonatina.Stage3.Place.ExamplesSpill.Probe.deploy_code,
@@ -403,6 +413,9 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.S13.Examples.WETH9.refines_bin_ir,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.WETH9.deploy_code_bin_ir,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.WETH9.globalsRead_ir,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.MultiToken.refines_bin_ir,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.MultiToken.deploy_code_bin_ir,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.MultiToken.globalsRead_ir,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.refines_bin_early,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.deploy_code_bin_early,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.globalsRead_early,

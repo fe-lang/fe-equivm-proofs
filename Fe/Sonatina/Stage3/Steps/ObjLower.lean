@@ -43,13 +43,15 @@ def lowerTy : Ty → Ty
   | .int n => .int n
   | .struct n => .struct n
   | .unit => .unit
+  | .enum n => .enum n
 
-/-- The type names an `objref` or a `constref`. -/
+/-- The type names an `objref` or a `constref` (an enum is out of the tier: it may hold one). -/
 def mentionsRef : Ty → Bool
   | .objRef _ | .constRef _ => true
   | .ptr T => mentionsRef T
   | .array e _ => mentionsRef e
   | .int _ | .struct _ | .unit => false
+  | .enum _ => true
 
 /-- A value of the type is or holds an object reference, through the struct table (by value, not
     through pointers); `fuel` bounds the nesting, and a type out of fuel has one. -/
@@ -58,6 +60,7 @@ def hasRef (structs : List (String × List Ty)) : Nat → Ty → Bool
   | _, .unit => false
   | _, .objRef _ => true
   | _, .constRef _ => true
+  | _, .enum _ => true
   | _, .ptr T => mentionsRef T
   | 0, _ => true
   | fuel + 1, .array e _ => hasRef structs fuel e
@@ -262,6 +265,7 @@ def win (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt × 
     else .error "an obj.materialize.stack that is not an alias of a reference to a type with no reference"
   | .objAlloc _, _ | .objProj .., _ | .objIndex .., _ | .objLoad .., _ | .objStore .., _
   | .objMaterializeStack .., _ => .error "an object instruction of a shape the pass does not give"
+  | .enumGetTag .., _ | .enumAssertVariantRef .., _ => .error "an enum instruction the tier has no window for"
   | _, _ =>
     match out with
     | s' :: rest =>

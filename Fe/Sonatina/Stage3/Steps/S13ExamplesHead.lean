@@ -65,8 +65,8 @@ theorem FeConstant.globalsRead_head :
     (FeConstant.head.before (FeConstant.early.before (FeConstant.mem.before (FeConstant.pre.before FeConstant.before)))).runtime.GlobalsRead _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.runtimeBin ∧
       (FeConstant.head.before (FeConstant.early.before (FeConstant.mem.before (FeConstant.pre.before FeConstant.before)))).init.GlobalsRead _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.initBin := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.code_init]
-  exact slice3d_globalsRead (r := FeConstant.pre) (m := FeConstant.mem) (e := FeConstant.early) (d := FeConstant.head) FeConstant.s13_check_h
-    FeConstant.head_check (embedsGlobals_read FeConstant.embedsGlobals)
+  exact slice3d_globalsRead (r := FeConstant.pre) (m := FeConstant.mem) (e := FeConstant.early) (d := FeConstant.head) _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.placeCheck FeConstant.s13_check_h
+    FeConstant.head_check
 
 /-! ## FeERC20 -/
 
@@ -113,7 +113,7 @@ theorem FeERC20.globalsRead_head :
     (FeERC20.head.before (FeERC20.early.before (FeERC20.mem.before (FeERC20.pre.before FeERC20.before)))).runtime.GlobalsRead _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.runtimeBin ∧
       (FeERC20.head.before (FeERC20.early.before (FeERC20.mem.before (FeERC20.pre.before FeERC20.before)))).init.GlobalsRead _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.initBin := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.code_init]
-  exact slice3d_globalsRead (r := FeERC20.pre) (m := FeERC20.mem) (e := FeERC20.early) (d := FeERC20.head) FeERC20.s13_check_h
-    FeERC20.head_check (embedsGlobals_read FeERC20.embedsGlobals)
+  exact slice3d_globalsRead (r := FeERC20.pre) (m := FeERC20.mem) (e := FeERC20.early) (d := FeERC20.head) _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.placeCheck FeERC20.s13_check_h
+    FeERC20.head_check
 
 end Fe.Sonatina.Stage3.Place.S13.Examples

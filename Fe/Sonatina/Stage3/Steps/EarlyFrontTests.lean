@@ -9,11 +9,14 @@ import Fe.Sonatina.Stage3.Steps.Slice3e
 - the real records of corpus v18 at `-O0`: `obj_lower` is accepted where `ObjLower.checkUpdate` accepts the functions it lists
   (FeCodeScalar, FeConstant, FeScalarStore, FeERC20, Aborter, WETH9: 22, 7, 23, 49, 13 and 62 functions) and refused with its
   reason where it does not (`NestedMsgReceiver`: an object allocated in the heap; `Store`: the pass changed the
-  declarations, which the checker asks unchanged); `obj_byval_abi` and `const_data` list functions in some sidecars and
-  have the empty check only (`MultiToken`); a function whose text before a pass H cannot read (`enum.*`, `const.*`,
-  `enumtag`) makes that pass's step unread, with the reason; `StorageOther` has no step at all and is accepted;
+  declarations, which the checker asks unchanged); `obj_byval_abi` is accepted where `ObjByval.checkUpdate` accepts the
+  functions it lists (`MultiToken`: 8 functions) and refused with its reason where it does not (`Probe`: a fold of an entry
+  copy-root or of a return root, which the checker refuses); `const_data` lists functions in no readable step and has the empty
+  check only; a function whose text before a pass H cannot read (`const.*`) makes that pass's step unread, with the reason;
+  `StorageOther` has no step at all and is accepted;
 - mutants of FeConstant's accepted `obj_lower` step: a listed function that differs from the one before the pass, and a
-  step with declarations before it, are refused with the checker's reason;
+  step with declarations before it, are refused with the checker's reason; mutants of MultiToken's accepted `obj_byval_abi`
+  step: a listed function that differs, a function whose rewritten call site is lost;
 - the reader on the record: a text H cannot read, a pass that adds a function or changes the declarations where its step
   type has none, an unreadable `decls` text of `const_data`, `obj_lower` or `evm_legalize` (the step is unread, with the
   parse error: it is never skipped), unreadable `start_decls`, and the boundary check (`S13.checkFrontEnd`): the object the
@@ -61,6 +64,7 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
       ("FeScalarStore", path "FeScalarStore", [0, 0, 0, 0, 0, 0, 0, 23, 0, 0]),
       ("FeERC20", path "FeERC20", [0, 0, 0, 0, 0, 0, 0, 49, 0, 0]),
       ("Aborter", path "Aborter", [0, 0, 0, 0, 0, 0, 0, 13, 0, 0]),
+      ("MultiToken", "Fe/Sonatina/Stage3/Place/Tests/MultiToken.O0.sidecar.json", [0, 0, 0, 0, 8, 0, 0, 23, 0, 0]),
       ("WETH9", wethPath, [0, 0, 0, 0, 0, 0, 0, 62, 0, 0])] do
     let (f, h) ← loadFront file
     unless listed f == counts do fail s!"{n}: the functions the passes list: {listed f}"
@@ -80,16 +84,29 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
     match Early.Front.why f h with
     | some ("obj_lower", s, r) => unless s == sec && (r.splitOn sub).length > 1 do fail s!"{n}: {s}: {r}"
     | w => fail s!"{n}: why {repr w}"
-  -- `obj_byval_abi` lists functions in `MultiToken` (Place/Tests), and has only the empty check
-  let (f, h) ← loadFront "Fe/Sonatina/Stage3/Place/Tests/MultiToken.O0.sidecar.json"
-  unless listed f == [0, 0, 0, 0, 8, 0, 0, 23, 0, 0] do fail s!"MultiToken: {listed f}"
-  unless refusals f h == ["obj_byval_abi"] do fail s!"MultiToken: {refusals f h}"
-  -- a text H cannot read: an enum, a constant region: that pass's step is unread, with the reason; the others are
-  -- as they are
+  -- `obj_byval_abi` lists 23 functions in `Probe` (Place/Tests): four fold a by-value parameter or a return root, which
+  -- `ObjByval.checkUpdate` refuses with the function and why; `const_data` is unread first (`const.ref`)
+  let (f, h) ← loadFront "Fe/Sonatina/Stage3/Place/Tests/Probe.O0.sidecar.json"
+  unless listed f == [0, 0, 0, 0, 23, 0, 0, 52, 0, 0] do fail s!"Probe: {listed f}"
+  match (Early.Front.verdicts f h)[4]? with
+  | some (some ("obj_byval_abi", "runtime", r)) =>
+    unless (r.splitOn "a statement differs").length > 1 || (r.splitOn "the output lacks a statement").length > 1 do
+      fail s!"Probe: the reason `{r}`"
+  | w => fail s!"Probe: obj_byval_abi: {repr w}"
+  -- a text with enum instructions is read, and its pass is refused by the checker with its reason (`obj_lower`: the pass
+  -- adds the lowered enum's struct, which the checker asks unchanged; Identity's `obj_byval_abi` step, which lists functions
+  -- with enums, is accepted by `ObjByval.checkUpdate`, so `obj_lower` is the first refusal)
+  for (n, file, pass, sec, sub) in [
+      ("Response", path "Response", "obj_lower", "runtime", "the pass changed the declarations"),
+      ("ZeroOptionC", path "ZeroOptionC", "obj_lower", "runtime", "the pass changed the declarations"),
+      ("Identity", "Fe/Sonatina/Stage3/Place/Tests/Identity.O0.sidecar.json", "obj_lower", "runtime",
+        "the pass changed the declarations")] do
+    let (f, h) ← loadFront file
+    match (Early.Front.verdicts f h).findSome? id with
+    | some (p, s, r) => unless p == pass && s == sec && (r.splitOn sub).length > 1 do fail s!"{n}: {p}: {s}: {r}"
+    | w => fail s!"{n}: why {repr w}"
+  -- a text H cannot read: a constant region: that pass's step is unread, with the reason; the others are as they are
   for (n, file, pass, sub) in [
-      ("Response", path "Response", "obj_lower", "unsupported instruction enum.make"),
-      ("ZeroOptionC", path "ZeroOptionC", "obj_lower", "unsupported instruction enum.assert_variant"),
-      ("Identity", "Fe/Sonatina/Stage3/Place/Tests/Identity.O0.sidecar.json", "obj_byval_abi", "unsupported type enumtag"),
       ("Probe", "Fe/Sonatina/Stage3/Place/Tests/Probe.O0.sidecar.json", "const_data", "unsupported instruction const.ref")] do
     let (f, h) ← loadFront file
     match (Early.Front.verdicts f h).findSome? id with
@@ -135,6 +152,31 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
   -- the step that lists nothing is accepted (nothing to check), even on a section the checker refuses
   let f₄ : Early.Front.Rec := { f with objLower := .step ⟨⟨[], []⟩, none, none⟩ }
   unless Early.Front.check f₄ h do fail "an empty step: refused"
+
+/-! ## Mutants of an accepted `obj_byval_abi` step -/
+
+#eval show IO Unit from do
+  let (f, h) ← loadFront "Fe/Sonatina/Stage3/Place/Tests/MultiToken.O0.sidecar.json"
+  let .step c := f.objByvalAbi | fail "MultiToken: obj_byval_abi unread"
+  unless Early.Front.check f h do fail "MultiToken: refused"
+  let some g := c.runtime.head? | fail "MultiToken: no function listed"
+  -- a listed function that differs from the one before the pass (no block): refused, with the function in the reason
+  let g' : HFunc := { g with blocks := [] }
+  let f₁ : Early.Front.Rec := { f with objByvalAbi := .step { c with runtime := g' :: c.runtime.drop 1 } }
+  if Early.Front.check f₁ h then fail "a function that differs: accepted"
+  match (Early.Front.verdicts f₁ h)[4]? with
+  | some (some ("obj_byval_abi", "runtime", r)) => unless (r.splitOn g.name).length > 1 do fail s!"a function that differs: {r}"
+  | w => fail s!"a function that differs: {repr w}"
+  -- a listed function the step lost (so the object before has the function after the pass): the calls of the caller that
+  -- the pass rewrote are not matched: refused
+  let some g₂ := c.runtime.getLast? | fail "MultiToken: no function listed"
+  let f₂ : Early.Front.Rec := { f with objByvalAbi := .step { c with runtime := c.runtime.filter (·.name != g₂.name) } }
+  unless (Early.Front.verdicts f₂ h)[4]?.isSome do fail "a function lost: no verdict"
+  -- an unread step is refused with its reason; an empty step is accepted
+  let f₃ : Early.Front.Rec := { f with objByvalAbi := .unread "x" }
+  if Early.Front.check f₃ h || (Early.Front.verdicts f₃ h)[4]? != some (some ("obj_byval_abi", "", "x")) then fail "an unread step"
+  let f₄ : Early.Front.Rec := { f with objByvalAbi := .step ⟨[], []⟩ }
+  unless (Early.Front.verdicts f₄ h)[4]? == some none do fail "an empty step: refused"
 
 /-! ## The reader -/
 

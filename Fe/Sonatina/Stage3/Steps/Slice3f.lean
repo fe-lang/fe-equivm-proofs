@@ -63,15 +63,14 @@ theorem slice3f_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : M
 /-- The code reads each global of `h'`'s sections at its symbol, so it does those of the object the module denotes:
     through `slice3e_globalsRead`, then `Select.globalsRead_of_check` (the module's globals, struct types and the
     symbols are those of the selection). -/
-theorem slice3f_globalsRead {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec} {e : Early.Rec}
-    {d : Early.Head.Rec} {f : Early.Front.Rec} {M : HModule} {ei er : String} {rc ic : ByteArray}
-    (he : S13.check h h' = true)
+theorem slice3f_globalsRead {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec} {e : Early.Rec}
+    {d : Early.Head.Rec} {f : Early.Front.Rec} {M : HModule} {ei er : String} {rr ri : Record}
+    (hp : s.placeCheck h' rr ri = true) (he : S13.check h h' = true)
     (hhead : Early.Head.check d (e.before (m.before (r.before h))) = true)
     (hfront : Early.Front.check f (d.before (e.before (m.before (r.before h)))) = true)
-    (hsel : Select.check M ei er (f.before (d.before (e.before (m.before (r.before h))))) = true)
-    (hr : h'.runtime.GlobalsRead rc ∧ h'.init.GlobalsRead ic) :
-    (Object.ofModule M ei er (f.before (d.before (e.before (m.before (r.before h))))).init.symbols (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols).runtime.GlobalsRead rc ∧
-      (Object.ofModule M ei er (f.before (d.before (e.before (m.before (r.before h))))).init.symbols (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols).init.GlobalsRead ic :=
-  Select.globalsRead_of_check hsel (slice3e_globalsRead he hhead hfront hr)
+    (hsel : Select.check M ei er (f.before (d.before (e.before (m.before (r.before h))))) = true) :
+    (Object.ofModule M ei er (f.before (d.before (e.before (m.before (r.before h))))).init.symbols (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols).runtime.GlobalsRead (s.code "runtime") ∧
+      (Object.ofModule M ei er (f.before (d.before (e.before (m.before (r.before h))))).init.symbols (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols).init.GlobalsRead (s.code "init") :=
+  Select.globalsRead_of_check hsel (slice3e_globalsRead hp he hhead hfront)
 
 end Fe.Sonatina.Stage3.Place

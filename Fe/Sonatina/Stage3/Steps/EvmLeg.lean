@@ -99,6 +99,7 @@ def tyIn (T' T : List (String × List Ty)) : Nat → Ty → Bool
     nameOk T' T n && match T.lookup n with | some fs => fs.all (tyIn T' T f) | none => true
   | f + 1, .array e _ => tyIn T' T f e
   | _, .objRef _ => false
+  | _, .enum _ => false
   | _, _ => true
 
 /-- The struct types a `gep`'s path visits are touched: through a pointer or an array, and through
@@ -320,6 +321,8 @@ def inPlaceWhy (structs : List (String × List Ty)) (M : HModule) (D : List (Nat
     else some "a trunc_nuw outside the tier"
   | .aggMake .. => some "an agg.make is a window"
   | .extractConst .. => some "an extract_value is a window"
+  | .enumMake .. | .enumTag .. | .enumIsVariant .. | .enumAssertVariant .. | .enumExtract ..
+  | .enumGetTag .. | .enumAssertVariantRef .. | .enumProj .. => some "an enum instruction (before obj_lower)"
   | .divOvf .. => some "an overflow-reporting division (evm_udivo, evm_sdivo)"
   | .bswap _ => some "bswap (the pass lowers it to a network of shifts and masks)"
   | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objMaterializeStack .. =>
@@ -845,10 +848,10 @@ def plainOp (structs : List (String × List Ty)) (D : List (Nat × Ty)) : Operan
   | .imm n _ => !narrow n
 
 /-- The instructions whose `stepInst` reads nothing of the struct table: not an access at an
-    aggregate type, an `agg.make` or a `gep`. -/
+    aggregate type, an `agg.make`, an `enum.make` or a `gep`. -/
 def tblFree : HInst → Bool
   | .base (.mload _ ty) | .base (.mstore _ _ ty) => Ty.value ty
-  | .aggMake .. | .gep .. => false
+  | .aggMake .. | .gep .. | .enumMake .. | .enumGetTag .. | .enumAssertVariantRef .. | .enumProj .. => false
   | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objMaterializeStack .. => false
   | _ => true
 

@@ -86,7 +86,7 @@ functions of `MemRec.lowered`, the texts the early record composes to, read, eac
 `evm_legalize` the functions the step lists, each as it stood before the pass, for `prune_funcs` the functions it
 dropped, and for `evm_legalize` the declarations (struct table, fixed memory limit, globals) before it where it
 changed them: the last `decls` of the passes before it, else `start_decls`, read with `H.Parse.parseModule`
-(its enum declarations are discarded as the section's are, and no enum is used after `obj_lower`).  What H
+(its enum declarations are kept in the struct table as the section's are, and no enum is used after `obj_lower`).  What H
 cannot read does not make the record an error: a function whose text before the pass H cannot read (today `evm_udivo`,
 `evm_sdivo`, `bswap`), a pass that adds a function, drops one (but `prune_funcs`) or changes the declarations
 (but `evm_legalize`), or declarations the reader cannot read make that pass's step `Slot.unread`, with the reason
@@ -149,10 +149,12 @@ def parseRawSnap (what : String) (j : Json) : P RawSnap :=
 
 /-- The function of a snapshot's text, which declares nothing else (`H.Parse.parseSnapshot`) and is
     the function of its name, with as many instruction ids as lines in each block (as
-    `parseFuncSnap` checks).  An error says what the snapshot is and which function. -/
-def RawSnap.read (what : String) (s : RawSnap) : P HFunc :=
+    `parseFuncSnap` checks).  An error says what the snapshot is and which function.  `table` is the struct
+    table of the declarations the text goes with (`Decls.structs`), whose enums it names: the early passes
+    before `obj_lower` have them, no later text does. -/
+def RawSnap.read (what : String) (s : RawSnap) (table : List (String × List Ty) := []) : P HFunc :=
   (do
-    let m ← H.Parse.parseSnapshot s.text
+    let m ← H.Parse.parseSnapshot s.text table
     let [f] := m.funcs | throw s!"snapshot of {s.name}: not one function"
     unless f.name == s.name do throw s!"snapshot of {s.name} holds {f.name}"
     unless s.insts.length == f.blocks.length &&
@@ -269,13 +271,10 @@ def headObjectKinds : List String := ["expand_abi", "prune_funcs", "evm_legalize
 
 /-- The declarations of a text (`start_decls` or the `decls` of a pass): the module header, no function.
 
-    **Enum type declarations are dropped** (`H.Parse.parseDecls` reads an enum for its form and name and keeps no trace;
-    `HModule` and `Decls` have no field for it), and consistently: the object the declarations are compared with is
-    read by the same parser.  That is harmless inside the frame: before `obj_lower` a function that uses an enum is not
-    read (its step is `Slot.unread`), and after it the enum types are dead declarations, which every later `decls` text
-    still lists (66 of the 285 `-O0` sidecars); refusing them here would remove 27 of the 193 sidecars of the Slice 3d
-    boundary for no change in meaning.  The module the theorem ends at is read by `Select.moduleOf`, where an enum type
-    declaration is an error (`s3/select/DESIGN.md`). -/
+    **Enum type declarations are in the struct table** (`H.Parse.parseDecls` keeps each as the entry of `H.Value.enumEntry`,
+    so `Decls.structs` has them), as in the module the declarations are compared with, which the same parser reads.
+    After `obj_lower` they are dead declarations, which every later `decls` text still lists (66 of the 285 `-O0`
+    sidecars), and `wfH` accepts them.  The module the theorem ends at is read by `Select.moduleOf`, which carries them too. -/
 def parseDeclsText (text : String) : Except String Early.Head.Decls := do
   let m ← H.Parse.parseModule text
   unless m.funcs.isEmpty do throw "the declarations declare a function"
@@ -474,6 +473,8 @@ def parsePreSteps (j : Json) : P PreSteps := do
   Schemas.exactKeys "pre_machine_steps" ["profile", "start_decls", "lowered", "passes"] j
   let profile ← parseProfile "pre_machine_steps" j
   let startDecls ← j.getObjValAs? String "start_decls"
+  -- the enums the texts before `obj_lower` name are those of `start_decls` (no pass adds one)
+  let table := ((parseDeclsText startDecls).toOption.map (·.structs)).getD []
   let lowered ← (← j.getObjValAs? (Array Json) "lowered").toList.mapM (parseRawSnap "lowered")
   distinctNames "lowered" (lowered.map (·.name))
   let passes := (← j.getObjValAs? (Array Json) "passes").toList
@@ -514,7 +515,7 @@ def parsePreSteps (j : Json) : P PreSteps := do
         throw s!"the pass {p.kind} changes the declarations"
       if let some t := p.decls then
         discard <| (parseDeclsText t).mapError (s!"the declarations after {p.kind}: " ++ ·)
-      (cur.filter (listed.contains ·.1.name)).mapM fun (s, w) => s.read s!"the text before {p.kind}, from {w}"]
+      (cur.filter (listed.contains ·.1.name)).mapM fun (s, w) => s.read s!"the text before {p.kind}, from {w}" table]
     frontCur := next
   let c₈ := frontCur
   let declsBefore (k : Nat) : Except String (Option Early.Head.Decls) :=
@@ -626,20 +627,21 @@ def PreSteps.before (p : PreSteps) (S' : HSection) : P (List (List HFunc) × HSe
 
 /-- The section has exactly the functions of `texts`, each the function its text reads as (and no text is there twice): the
     object `object` against the record `record` they come from, as the errors say it. -/
-def checkFuncsOf (name object record : String) (S : HSection) (texts : List RawSnap) : P Unit := do
+def checkFuncsOf (name object record : String) (S : HSection) (texts : List RawSnap)
+    (table : List (String × List Ty) := []) : P Unit := do
   distinctNames s!"{name}: {record}" (texts.map (·.name))
   unless S.module.funcs.length == texts.length do
     throw s!"{name}: {object} has {S.module.funcs.length} functions, {record} {texts.length}"
   for t in texts do
-    unless S.module.func? t.name == some (← t.read s!"{name}, the text in {record}") do
+    unless S.module.func? t.name == some (← t.read s!"{name}, the text in {record}" table) do
       throw s!"{name}: {t.name}: its text in {record} is not the function {object} has"
 
 /-- The object the front record ends at, the object just before `constref_specialize`, is what the record starts from: the
     section has exactly the functions of `lowered`, each the function its text reads as, and the declarations of
     `start_decls`.  Only asked when every step of the first eleven passes is read (an unread step is no object). -/
 def checkFrontEnd (name : String) (S : HSection) (lowered : List RawSnap) (startDecls : String) : P Unit := do
-  checkFuncsOf name "the object the front record starts from" "`lowered`" S lowered
   let d ← (parseDeclsText startDecls).mapError (s!"{name}: start_decls: " ++ ·)
+  checkFuncsOf name "the object the front record starts from" "`lowered`" S lowered d.structs
   unless d == Early.Head.Decls.ofModule S.module do
     throw s!"{name}: the declarations of start_decls are not the declarations of the object the record starts from"
 
