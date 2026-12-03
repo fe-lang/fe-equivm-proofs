@@ -132,7 +132,8 @@ theorem exec_stmt_ok {e : HEnv} {st : H.State} {s : HStmt} {rest : List HStmt}
     (hna : ∀ ty, s.inst ≠ .base (.alloca ty)) (hnm : ∀ a, s.inst ≠ .base (.malloc a))
     (hcl : (∃ vals st₁, H.stepInst c I e st s.inst = .ok vals st₁) ∨
       stuckI (H.stepInst c I e st s.inst) = true)
-    (h : ExecBodyO (HLang c I) C e (s :: rest) st o) :
+    (h : ExecBodyO (HLang c I) C e (s :: rest) st o)
+    (hno : ∀ ty, s.inst ≠ .objAlloc ty := by simp) :
     ∃ vals st₁ e₁, H.stepInst c I e st s.inst = .ok vals st₁ ∧
       H.bindVals c.structs e s.dsts vals = some e₁ ∧ ExecBodyO (HLang c I) C e₁ rest st₁ o := by
   have key : ∀ r, HStep c I e st s r →
@@ -149,6 +150,7 @@ theorem exec_stmt_ok {e : HEnv} {st : H.State} {s : HStmt} {rest : List HStmt}
       · cases h
       · simp [stuckI] at h
     | alloca hs => exact absurd hs (hna _)
+    | objAlloc hs => exact absurd hs (hno _)
     | malloc hs => exact absurd hs (hnm _)
     | exhausted hs => exact absurd hs (hnm _)
   rcases execBody_cons hnc h with ⟨vs, st₁, e₁, hs, hb, hr⟩ | ⟨x, hs, rfl⟩
@@ -175,6 +177,7 @@ theorem exec_alloca {e : HEnv} {vP : Nat} {ty q : Ty} {rest : List HStmt} {st : 
       rw [bindVals_single _ _ _ _ _ (by simp [H.Val.fits])] at hb'
       cases hb'
       exact ⟨_, _, _, hn, ha, hf, hr⟩
+    | objAlloc hs' => simp at hs'
     | malloc hs' => simp at hs'
   · cases hs with
     | exit hi => simp [H.stepInst] at hi

@@ -83,7 +83,7 @@ open Fe.Sonatina.Cfg
     `stepInst` never ends the run on it. -/
 def Plain (s : H.HStmt) : Prop :=
   (∀ ty, s.inst ≠ .base (.alloca ty)) ∧ (∀ a, s.inst ≠ .base (.malloc a)) ∧
-  (∀ g as, s.inst ≠ .base (.call g as)) ∧
+  (∀ g as, s.inst ≠ .base (.call g as)) ∧ (∀ ty, s.inst ≠ .objAlloc ty) ∧
   ∀ (c : H.Ctx) I env st, (∀ e, H.stepInst c I env st s.inst ≠ .exit e) ∧
     H.stepInst c I env st s.inst ≠ .ub
 
@@ -94,9 +94,10 @@ theorem hstep_plain {c : H.Ctx} {I : ExecutionEnv} {env : H.HEnv} {st : H.State}
   · intro h
     cases h with
     | ok hi => exact ⟨_, _, hi, rfl⟩
-    | exit hi => exact absurd hi ((hs.2.2.2 c I env st).1 _)
-    | ub hi => exact absurd hi (hs.2.2.2 c I env st).2
+    | exit hi => exact absurd hi ((hs.2.2.2.2 c I env st).1 _)
+    | ub hi => exact absurd hi (hs.2.2.2.2 c I env st).2
     | alloca hs' => exact absurd hs' (hs.1 _)
+    | objAlloc hs' => exact absurd hs' (hs.2.2.2.1 _)
     | malloc hs' => exact absurd hs' (hs.2.1 _)
     | exhausted hs' => exact absurd hs' (hs.2.1 _)
   · rintro ⟨vs, st₁, hi, rfl⟩
@@ -132,6 +133,7 @@ theorem hstep_call_none {c : H.Ctx} {I : ExecutionEnv} {env : H.HEnv} {st : H.St
   | exit hi => simp [H.stepInst] at hi
   | ub hi => simp [H.stepInst] at hi
   | alloca hs => cases hs
+  | objAlloc hs => cases hs
   | malloc hs => cases hs
   | exhausted hs => cases hs
 
@@ -176,10 +178,11 @@ theorem execBodyO_nil {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)}
 
 theorem plain_extract (d : List (Nat × Ty)) (a : Operand) (k : Nat) :
     Plain ⟨d, .extractConst a k⟩ := by
-  refine ⟨?_, ?_, ?_, fun c I env st => ⟨fun e h => ?_, fun h => ?_⟩⟩
+  refine ⟨?_, ?_, ?_, ?_, fun c I env st => ⟨fun e h => ?_, fun h => ?_⟩⟩
   · intro ty h; cases h
   · intro a h; cases h
   · intro g as h; cases h
+  · intro ty h; cases h
   · simp only [H.stepInst] at h
     (repeat' split at h) <;> simp at h
   · simp only [H.stepInst] at h
@@ -187,10 +190,11 @@ theorem plain_extract (d : List (Nat × Ty)) (a : Operand) (k : Nat) :
 
 theorem plain_aggMake (d : List (Nat × Ty)) (ty : Ty) (args : List H.AggArg) :
     Plain ⟨d, .aggMake ty args⟩ := by
-  refine ⟨?_, ?_, ?_, fun c I env st => ⟨fun e h => ?_, fun h => ?_⟩⟩
+  refine ⟨?_, ?_, ?_, ?_, fun c I env st => ⟨fun e h => ?_, fun h => ?_⟩⟩
   · intro ty h; cases h
   · intro a h; cases h
   · intro g as h; cases h
+  · intro ty h; cases h
   · simp only [H.stepInst] at h
     (repeat' split at h) <;> simp at h
   · simp only [H.stepInst] at h
@@ -198,10 +202,11 @@ theorem plain_aggMake (d : List (Nat × Ty)) (ty : Ty) (args : List H.AggArg) :
 
 theorem plain_add (d : List (Nat × Ty)) (a b : Operand) :
     Plain ⟨d, .base (.bin .add a b)⟩ := by
-  refine ⟨?_, ?_, ?_, fun c I env st => ⟨fun e h => ?_, fun h => ?_⟩⟩
+  refine ⟨?_, ?_, ?_, ?_, fun c I env st => ⟨fun e h => ?_, fun h => ?_⟩⟩
   · intro ty h; cases h
   · intro a h; cases h
   · intro g as h; cases h
+  · intro ty h; cases h
   · simp only [H.stepInst] at h
     (repeat' split at h) <;> simp at h
   · simp only [H.stepInst] at h
@@ -247,20 +252,17 @@ theorem term_ret_nogoto (c : H.Ctx) (I : ExecutionEnv) (os : List Operand)
 theorem term_ret (I : ExecutionEnv) (os : List Operand) (env : H.HEnv) (st : H.State)
     (r : TRes H.Val H.State H.Outcome) :
     hTRes st (H.stepTerm I env st (.base (.ret os))) = some r ↔
-      ∃ vs, os.mapM (H.evalOp env) = some vs ∧ vs.all H.Val.isScalar = true ∧ r = .ret vs st := by
+      ∃ vs, os.mapM (H.evalOp env) = some vs ∧ r = .ret vs st := by
   simp only [H.stepTerm]
   constructor
   · intro h
     split at h
     · next vs hvs =>
-      split at h
-      · next hall =>
-        simp only [hTRes, Option.some.injEq] at h
-        exact ⟨vs, hvs, hall, h.symm⟩
-      · simp [hTRes] at h
+      simp only [hTRes, Option.some.injEq] at h
+      exact ⟨vs, hvs, h.symm⟩
     · simp [hTRes] at h
-  · rintro ⟨vs, hvs, hall, rfl⟩
-    simp [hvs, hall, hTRes]
+  · rintro ⟨vs, hvs, rfl⟩
+    simp [hvs, hTRes]
 
 theorem step_extract_iff {c : H.Ctx} {I : ExecutionEnv} {env : H.HEnv} {st : H.State} {a k : Nat}
     {vs : List H.Val} {st₁ : H.State} :
@@ -480,9 +482,9 @@ theorem sumIn_run (I : ExecutionEnv) (C : CallRel (HLang cA I)) (x y : H.Val) (s
     execBodyO_add, execBodyO_nil, term_ret, step_extract_iff, step_add_iff, bindVals_one_iff]
   simp [cA_structs, insert_get, fitsIn_pair, H.evalOp, -getElem?_pos, List.getElem?_cons_zero]
   intro hx hy
-  refine ⟨fun ⟨r, ⟨_, _, ⟨_, _, hb⟩, hr⟩, _, ho⟩ => ⟨r, hb, hr, ho⟩,
+  refine ⟨fun ⟨r, ⟨_, _, ⟨_, _, hb⟩, hr⟩, ho⟩ => ⟨r, hb, hr, ho⟩,
     fun ⟨r, hb, hr, ho⟩ => ⟨r, ⟨hx, hy, ⟨isScalar_of_fitsIn (by decide) hx, isScalar_of_fitsIn (by decide) hy, hb⟩, hr⟩,
-      isScalar_of_fitsIn (by decide) hr, ho⟩⟩
+      ho⟩⟩
 
 theorem hType_P : H.Ty.hType structsP H.sizeFuel tyP = true := by decide
 
@@ -500,9 +502,9 @@ theorem sumOut_run (I : ExecutionEnv) (C : CallRel (HLang cA I)) (x y : H.Val) (
   simp [cA_structs, insert_get, fitsIn_pair, H.evalOp, -getElem?_pos, List.getElem?_cons_zero,
     hType_P]
   intro hx hy
-  exact ⟨fun ⟨r, ⟨_, _, _, ⟨_, _, hb⟩, hr⟩, _, ho⟩ => ⟨r, hb, hr, ho⟩,
+  exact ⟨fun ⟨r, ⟨_, _, _, ⟨_, _, hb⟩, hr⟩, ho⟩ => ⟨r, hb, hr, ho⟩,
     fun ⟨r, hb, hr, ho⟩ => ⟨r, ⟨⟨hx, hy⟩, hx, hy, ⟨isScalar_of_fitsIn (by decide) hx, isScalar_of_fitsIn (by decide) hy, hb⟩,
-      hr⟩, isScalar_of_fitsIn (by decide) hr, ho⟩⟩
+      hr⟩, ho⟩⟩
 
 def pairV : H.Val := .agg [.int 256 3, .int 256 4]
 
@@ -805,8 +807,8 @@ theorem hIn_run (I : ExecutionEnv) (C : CallRel (HLang c8 I)) (args : List H.Val
     bindVals_one_iff]
   simp [c8_structs, fitsIn_S8, H.evalOp, -getElem?_pos, List.getElem?_cons_zero,
     hType_S8]
-  exact ⟨fun ⟨v, ⟨h₁, h₂⟩, _, _, h₃⟩ => ⟨v, h₁, h₂, h₃⟩,
-    fun ⟨v, h₁, h₂, h₃⟩ => ⟨v, ⟨h₁, h₂⟩, h₂, isScalar_of_fitsIn (by decide) h₂, h₃⟩⟩
+  exact ⟨fun ⟨v, ⟨h₁, h₂⟩, _, h₃⟩ => ⟨v, h₁, h₂, h₃⟩,
+    fun ⟨v, h₁, h₂, h₃⟩ => ⟨v, ⟨h₁, h₂⟩, h₂, h₃⟩⟩
 
 theorem hOut_run (I : ExecutionEnv) (C : CallRel (HLang c256 I)) (args : List H.Val)
     (st : H.State) (o : (HLang c256 I).FO) :
@@ -819,8 +821,8 @@ theorem hOut_run (I : ExecutionEnv) (C : CallRel (HLang c256 I)) (args : List H.
     bindVals_one_iff]
   simp [c256_structs, fitsIn_S256, H.evalOp, -getElem?_pos, List.getElem?_cons_zero,
     hType_S256]
-  exact ⟨fun ⟨v, ⟨h₁, h₂⟩, _, _, h₃⟩ => ⟨v, h₁, h₂, h₃⟩,
-    fun ⟨v, h₁, h₂, h₃⟩ => ⟨v, ⟨h₁, h₂⟩, h₂, isScalar_of_fitsIn (by decide) h₂, h₃⟩⟩
+  exact ⟨fun ⟨v, ⟨h₁, h₂⟩, _, h₃⟩ => ⟨v, h₁, h₂, h₃⟩,
+    fun ⟨v, h₁, h₂, h₃⟩ => ⟨v, ⟨h₁, h₂⟩, h₂, h₃⟩⟩
 
 theorem mainIn_run (I : ExecutionEnv) (C : CallRel (HLang c8 I)) (args : List H.Val)
     (st : H.State) (o : (HLang c8 I).FO) :

@@ -552,6 +552,7 @@ structure At (S : SecFacts) (F : Frame) (c : FCtx) (Dr : Derived) (k : Nat) (s :
   s3 : ∀ a v, ((∃ t, s.inst = .base (.mstore a v t)) ∨ s.inst = .base (.evm .mstore [a, v])) →
     origOf F.O v = []
   orig : ∀ x t, s.dsts = [(x, t)] → ∀ o ∈ stmtOrig c.frec F.O s, o ∈ origOf F.O (.var x)
+  orig2 : ∀ x t y u, s.dsts = [(x, t), (y, u)] → ∀ o ∈ stmtOrig c.frec F.O s, o ∈ origOf F.O (.var x)
   D : F.D = Dr.has k
   obs : S.z = true → ∀ i a, s.inst.args[i]? = some a → Dr.op k a = true → i ∈ nonObserving Dr k s
   der : S.z = true → stmtDerived Dr k s callee? = true → ∀ x ∈ s.defs, Dr.has k x = true

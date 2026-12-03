@@ -344,6 +344,36 @@ theorem StRelW.alloc_both {w : InjW} {st' st : H.State} (hs : StRelW w st' st)
     rw [H.alloc_get?, ite_eq_right (by omega)]
     exact hbl
 
+/-- Both runs allocate an object of the same size, address word and bytes: the world grows by the
+    pair of the new ids, at or above both watermarks (`w.extend hs`). -/
+theorem StRelW.allocObj_both {w : InjW} {st' st : H.State} (hs : StRelW w st' st)
+    (n addr : Nat) (fresh : List UInt8) :
+    InjW.le w (w.extend hs) ∧
+      StRelW (w.extend hs) (st'.allocObj n addr fresh) (st.allocObj n addr fresh) ∧
+      ValRel (w.extend hs).inj (.ptr st'.blocks.size 0) (.ptr st.blocks.size 0) := by
+  obtain ⟨hle, hst, hptr⟩ := hs.base.allocObj_both n addr fresh
+  have hL : (st'.allocObj n addr fresh).blocks.size = st'.blocks.size + 1 := H.allocObj_size _ _ _ _
+  have hR : (st.allocObj n addr fresh).blocks.size = st.blocks.size + 1 := H.allocObj_size _ _ _ _
+  have hL' := hs.nL_le
+  have hR' := hs.nR_le
+  refine ⟨⟨Nat.le_refl _, Nat.le_refl _, hle, fun {b' b} h h0 => ?_, fun h => h⟩,
+    ⟨hst, by show w.nL ≤ _; omega, by show w.nR ≤ _; omega, fun {b' blk'} h => ?_⟩, hptr⟩
+  · have h' : (w.inj.extend st'.blocks.size st.blocks.size hs.dom_fresh hs.rng_fresh).map b' =
+        some b := h
+    rw [Inj.extend_map] at h'
+    by_cases hb : b' = st'.blocks.size
+    · rw [ite_eq_left hb] at h'
+      obtain rfl := Option.some.inj h'
+      subst hb
+      exact ⟨hs.nL_le, hs.nR_le⟩
+    · rw [ite_eq_right hb, h0] at h'
+      cases h'
+  · obtain ⟨hn, hbl⟩ := hs.priv_ok h
+    have hlt : b' < st'.blocks.size := (Array.getElem?_eq_some_iff.mp hbl).1
+    refine ⟨hs.extend_unmapped_left hlt hn, ?_⟩
+    rw [H.allocObj_get?, ite_eq_right (by omega)]
+    exact hbl
+
 /-- Allocations that change only the heap request count, equally, keep the states related. -/
 theorem StRelW.setHeapReq {w : InjW} {st' st : H.State} (hs : StRelW w st' st) {h' h : Nat}
     (hh : h' = h) : StRelW w { st' with heapReq := h' } { st with heapReq := h } where
@@ -599,8 +629,8 @@ theorem mapM_evalOp_safe {U : Nat → Prop} {st : H.State} {env : H.HEnv}
     · exact hsafe o a ha
     · exact mapM_evalOp_safe hsafe os hl a hm
 
-/-- An instruction other than `alloca`, `evm_malloc` and `call` keeps the blocks of `U` when its
-    operands' values are safe. -/
+/-- An instruction other than `alloca`, `obj.alloc`, `evm_malloc` and `call` keeps the blocks of
+    `U` when its operands' values are safe. -/
 theorem stepInst_frame (c : H.Ctx) (I : ExecutionEnv) {U : Nat → Prop} {env : H.HEnv}
     {st : H.State}
     (hsafe : ∀ (o : Operand) (a : H.Val), H.evalOp env o = some a → Safe U st a) (i : H.HInst) :
@@ -715,6 +745,10 @@ theorem alloc_get?_lt (st : H.State) (k : H.BlockKind) (n a : Nat) (fresh : List
     (st.alloc k n a fresh).blocks[b]? = st.blocks[b]? := by
   rw [H.alloc_get?, ite_eq_right (by omega)]
 
+theorem allocObj_get?_lt (st : H.State) (n a : Nat) (fresh : List UInt8) {b : Nat}
+    (hb : b < st.blocks.size) : (st.allocObj n a fresh).blocks[b]? = st.blocks[b]? := by
+  rw [H.allocObj_get?, ite_eq_right (by omega)]
+
 /-- The result of a statement of the output against the input's, at an extension `w'` of `w` that
     keeps the frozen blocks: the output's blocks that were below its block count and unmapped are
     unchanged and still unmapped, and the input's blocks that were below its block count and out of
@@ -780,6 +814,12 @@ theorem hstep_relW_frame {c : H.Ctx} {I : ExecutionEnv} {w : InjW} {st' st : H.S
     obtain ⟨hle, hst, hptr⟩ := hs.alloc_both .alloca .alloca n addr fresh
     exact ⟨_, .alloca hsi hn ha hf, w.extend hs, hle, rfl, .cons hptr .nil, hst,
       fun b' hb hn => ⟨alloc_get?_lt _ _ _ _ _ hb, hs.extend_unmapped_left hb hn⟩,
+      fun b hb hn => hs.extend_unmapped_right hb hn⟩
+  | objAlloc hsi hn ha hf =>
+    rename_i n addr fresh
+    obtain ⟨hle, hst, hptr⟩ := hs.allocObj_both n addr fresh
+    exact ⟨_, .objAlloc hsi hn ha hf, w.extend hs, hle, rfl, .cons hptr .nil, hst,
+      fun b' hb hn => ⟨allocObj_get?_lt _ _ _ _ hb, hs.extend_unmapped_left hb hn⟩,
       fun b hb hn => hs.extend_unmapped_right hb hn⟩
   | malloc hsi hv hsc hbud ha hf =>
     rename_i a₀ v₀ addr fresh
@@ -973,10 +1013,10 @@ theorem word_le_of_value {n : Nat} (h : Ty.value (.int n) = true) : n ≤ 256 :=
   omega
 
 /-- A typed load of 32 cells that are the cells of a value, at a type the value fits, gives the
-    value. -/
-theorem load_of_cells {st : H.State} {b o : Nat} {v : H.Val} {ty : Ty}
-    (hc : st.cellsAt b o 32 = v.cells) (hv : v.fits ty = true) (hty : Ty.value ty = true) :
-    st.load b o ty = some v := by
+    value: at a value type or an object reference type. -/
+theorem load_of_cells_leaf {st : H.State} {b o : Nat} {v : H.Val} {ty : Ty}
+    (hc : st.cellsAt b o 32 = v.cells) (hv : v.fits ty = true)
+    (hty : Ty.value ty = true ∨ ∃ t, ty = .objRef t) : st.load b o ty = some v := by
   have hw : (uInt256OfByteArray ⟨(v.cells.map (·.val st.addrOf)).toArray⟩).toNat =
       st.word v % 2 ^ 256 := by
     rw [cells_val _ _ (Val.isScalar_of_fits hv)]
@@ -1000,6 +1040,9 @@ theorem load_of_cells {st : H.State} {b o : Nat} {v : H.Val} {ty : Ty}
     | ptr _ =>
       simp only [Val.fits, decide_eq_true_eq] at hv
       simp only [Cfg.loadAux, hv, ↓reduceIte]
+    | objRef _ =>
+      simp only [Val.fits, decide_eq_true_eq] at hv
+      simp only [Cfg.loadAux, hv, ↓reduceIte]
     | _ => simp [Ty.value] at hty
   | int bits x =>
     obtain ⟨l, hl⟩ : ∃ l : List UInt8, (Val.int bits x).cells = l.map MByte.byte :=
@@ -1009,7 +1052,7 @@ theorem load_of_cells {st : H.State} {b o : Nat} {v : H.Val} {ty : Ty}
     | int n =>
       simp only [Val.fits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hv
       obtain ⟨rfl, hx⟩ := hv
-      have := word_le_of_value hty
+      have := word_le_of_value (hty.resolve_right fun ⟨t, h⟩ => by cases h)
       have hx' : x < 2 ^ 256 := Nat.lt_of_lt_of_le hx (Nat.pow_le_pow_right (by omega) this)
       have : st.word (.int bits x) % 2 ^ 256 = x := Nat.mod_eq_of_lt hx'
       simp only [Cfg.loadAux, this, hx, ↓reduceIte]
@@ -1018,7 +1061,19 @@ theorem load_of_cells {st : H.State} {b o : Nat} {v : H.Val} {ty : Ty}
       obtain ⟨rfl, hx⟩ := hv
       have : st.word (.int 256 x) % 2 ^ 256 = x := Nat.mod_eq_of_lt hx
       simp only [Cfg.loadAux, this]
+    | objRef _ =>
+      simp only [Val.fits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hv
+      obtain ⟨rfl, hx⟩ := hv
+      have : st.word (.int 256 x) % 2 ^ 256 = x := Nat.mod_eq_of_lt hx
+      simp only [Cfg.loadAux, this]
     | _ => simp [Ty.value] at hty
+
+/-- A typed load of 32 cells that are the cells of a value, at a value type the value fits, gives
+    the value. -/
+theorem load_of_cells {st : H.State} {b o : Nat} {v : H.Val} {ty : Ty}
+    (hc : st.cellsAt b o 32 = v.cells) (hv : v.fits ty = true) (hty : Ty.value ty = true) :
+    st.load b o ty = some v :=
+  load_of_cells_leaf hc hv (Or.inl hty)
 
 /-- After a typed store of a value within a block, the 32 cells there are the value's. -/
 theorem cellsAt_write_val (st : H.State) {b o : Nat} (hb : b < st.blocks.size)

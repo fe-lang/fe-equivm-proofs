@@ -59,6 +59,13 @@ theorem Val.fitsIn_cells_length (structs : List (String × List Ty)) :
     ∀ (fuel : Nat) (ty : Ty) (v : Val) (n : Nat), Ty.hType structs fuel ty = true →
       sizeOf structs fuel ty = some n → v.fitsIn structs ty = true → v.cells.length = n
   | fuel, ty, v, n, hh, hs, hf => by
+    by_cases ho : ∃ t, ty = .objRef t
+    · obtain ⟨t, rfl⟩ := ho
+      have hn : n = 32 := by simp [sizeOf] at hs; omega
+      have hsc : v.isScalar = true := by
+        cases v <;> simp_all [Val.fitsIn, Val.isScalar, Ty.fieldTys]
+      rw [hn]
+      exact cells_length v hsc
     by_cases hty : Ty.value ty = true
     · have hs' : sizeOf structs fuel ty = some 32 := by
         cases ty <;> simp_all [Ty.value, sizeOf]
@@ -73,7 +80,8 @@ theorem Val.fitsIn_cells_length (structs : List (String × List Ty)) :
         cases ty with
         | int k => simp_all [Ty.hType, Ty.value]
         | ptr _ => simp_all [Ty.value]
-        | unit | objRef _ | constRef _ => simp [Ty.hType] at hh
+        | objRef t => exact absurd ⟨t, rfl⟩ ho
+        | unit | constRef _ => simp [Ty.hType] at hh
         | struct name =>
           cases v with
           | int _ _ | ptr _ _ => simp [Val.fitsIn] at hf
@@ -161,6 +169,12 @@ theorem Val.zeroOf_cells (structs : List (String × List Ty)) :
     ∀ (fuel : Nat) (ty : Ty) (z : Val) (n : Nat), Val.zeroOf structs fuel ty = some z →
       sizeOf structs fuel ty = some n → z.cells = List.replicate n (MByte.byte 0)
   | fuel, ty, z, n, hz, hs => by
+    by_cases ho : ∃ t, ty = .objRef t
+    · obtain ⟨t, rfl⟩ := ho
+      simp only [Val.zeroOf, Option.some.injEq] at hz
+      simp only [sizeOf, Option.some.injEq] at hs
+      subst hz hs
+      exact cells_int_zero 256
     by_cases hty : Ty.value ty = true
     · cases ty with
       | int k =>
@@ -182,7 +196,8 @@ theorem Val.zeroOf_cells (structs : List (String × List Ty)) :
         cases ty with
         | int k => simp_all [Val.zeroOf, Ty.value]
         | ptr _ => simp_all [Ty.value]
-        | unit | objRef _ | constRef _ => simp [Val.zeroOf] at hz
+        | objRef t => exact absurd ⟨t, rfl⟩ ho
+        | unit | constRef _ => simp [Val.zeroOf] at hz
         | struct name =>
           simp only [Val.zeroOf] at hz
           cases hl : structs.lookup name with
@@ -250,8 +265,8 @@ theorem Ty.hType_sizeOf (structs : List (String × List Ty)) :
       have ih := fun ty h => Ty.hType_sizeOf structs fuel ty h
       cases ty with
       | int k => exact ⟨32, by simp [sizeOf]⟩
-      | ptr _ => exact ⟨32, by simp [sizeOf]⟩
-      | unit | objRef _ | constRef _ => simp [Ty.hType] at hh
+      | ptr _ | objRef _ => exact ⟨32, by simp [sizeOf]⟩
+      | unit | constRef _ => simp [Ty.hType] at hh
       | struct name =>
         simp only [Ty.hType] at hh
         cases hl : structs.lookup name with
@@ -288,8 +303,8 @@ theorem Ty.hType_zeroOf (structs : List (String × List Ty)) :
       have ih := fun ty h => Ty.hType_zeroOf structs fuel ty h
       cases ty with
       | int k => simp_all [Ty.hType, Val.zeroOf]
-      | ptr _ => exact ⟨.int 256 0, by simp [Val.zeroOf]⟩
-      | unit | objRef _ | constRef _ => simp [Ty.hType] at hh
+      | ptr _ | objRef _ => exact ⟨.int 256 0, by simp [Val.zeroOf]⟩
+      | unit | constRef _ => simp [Ty.hType] at hh
       | struct name =>
         simp only [Ty.hType] at hh
         cases hl : structs.lookup name with
@@ -334,10 +349,10 @@ theorem Val.zeroOf_fitsIn (structs : List (String × List Ty)) :
       · simp only [Option.some.injEq] at hz
         subst hz; simp [Val.fitsIn]
       · cases hz
-    | ptr _ =>
+    | ptr _ | objRef _ =>
       simp only [Val.zeroOf, Option.some.injEq] at hz
       subst hz; simp [Val.fitsIn]
-    | unit | objRef _ | constRef _ => cases fuel <;> simp [Val.zeroOf] at hz
+    | unit | constRef _ => cases fuel <;> simp [Val.zeroOf] at hz
     | struct name =>
       cases fuel with
       | zero => simp [Val.zeroOf] at hz
@@ -481,6 +496,16 @@ theorem State.loadTy_of_cells (structs : List (String × List Ty)) (st : H.State
       sizeOf structs fuel ty = some n → v.fitsIn structs ty = true → st.cellsAt b o n = v.cells →
       st.loadTy structs b fuel o ty = some (v, n)
   | fuel, ty, v, n, o, hh, hs, hf, hc => by
+    by_cases ho : ∃ t, ty = .objRef t
+    · obtain ⟨t, rfl⟩ := ho
+      have hn : n = 32 := by simp [sizeOf] at hs; omega
+      have hsc : v.isScalar = true := by
+        cases v <;> simp_all [Val.fitsIn, Val.isScalar, Ty.fieldTys]
+      subst hn
+      have hfit : v.fits (.objRef t) = true := by
+        rw [← Val.fitsIn_eq_fits_of_scalar hsc (structs := structs)]; exact hf
+      have hl := load_of_cells_leaf hc hfit (Or.inr ⟨t, rfl⟩)
+      simp [State.loadTy, hl]
     by_cases hty : Ty.value ty = true
     · have hs' : sizeOf structs fuel ty = some 32 := by
         cases ty <;> simp_all [Ty.value, sizeOf]
@@ -497,7 +522,8 @@ theorem State.loadTy_of_cells (structs : List (String × List Ty)) (st : H.State
         cases ty with
         | int k => simp_all [Ty.hType, Ty.value]
         | ptr _ => simp_all [Ty.value]
-        | unit | objRef _ | constRef _ => simp [Ty.hType] at hh
+        | objRef t => exact absurd ⟨t, rfl⟩ ho
+        | unit | constRef _ => simp [Ty.hType] at hh
         | struct name =>
           cases v with
           | int _ _ | ptr _ _ => simp [Val.fitsIn] at hf
@@ -565,9 +591,9 @@ theorem uInt256OfByteArray_toNat_lt (arr : ByteArray) : (uInt256OfByteArray arr)
 /-- `State.load`'s result from the pointer found in the cells and the word of their bytes fits the
     type, if the word is in range. -/
 theorem loadAux_fits {f : Option (Nat × Nat)} {w : Nat} {ty : Ty} {v : Val}
-    (hw : w < 2 ^ 256) (hty : (∃ n, ty = .int n) ∨ ∃ p, ty = .ptr p)
+    (hw : w < 2 ^ 256) (hty : (∃ n, ty = .int n) ∨ (∃ p, ty = .ptr p) ∨ ∃ p, ty = .objRef p)
     (h : Cfg.loadAux f w ty = some v) : v.fits ty = true := by
-  rcases hty with ⟨n, rfl⟩ | ⟨p, rfl⟩
+  rcases hty with ⟨n, rfl⟩ | ⟨p, rfl⟩ | ⟨p, rfl⟩
   · rcases f with _ | ⟨b', o'⟩
     · simp only [Cfg.loadAux] at h
       by_cases hlt : w < 2 ^ n
@@ -591,7 +617,8 @@ theorem loadAux_fits {f : Option (Nat × Nat)} {w : Nat} {ty : Ty} {v : Val}
           subst h
           simp [Val.fits, hlt]
         · simp [Cfg.loadAux, hn, hlt] at h
-  · rcases f with _ | ⟨b', o'⟩
+  all_goals
+    rcases f with _ | ⟨b', o'⟩
     · simp only [Cfg.loadAux, Option.some.injEq] at h
       subst h
       simp only [Val.fits, beq_self_eq_true, Bool.true_and, decide_eq_true_eq]
@@ -605,12 +632,19 @@ theorem loadAux_fits {f : Option (Nat × Nat)} {w : Nat} {ty : Ty} {v : Val}
       · simp only [ho, ↓reduceIte] at h
         cases h
 
-/-- A scalar load gives a value that fits the type. -/
-theorem State.load_fits (st : H.State) {b o : Nat} {ty : Ty} {v : Val}
-    (hty : (∃ n, ty = .int n) ∨ ∃ p, ty = .ptr p)
+/-- A scalar load gives a value that fits the type: an integer, a pointer or an object
+    reference. -/
+theorem State.load_fits_leaf (st : H.State) {b o : Nat} {ty : Ty} {v : Val}
+    (hty : (∃ n, ty = .int n) ∨ (∃ p, ty = .ptr p) ∨ ∃ p, ty = .objRef p)
     (h : st.load b o ty = some v) : v.fits ty = true := by
   have hw := uInt256OfByteArray_toNat_lt ⟨((st.cellsAt b o 32).map (·.val st.addrOf)).toArray⟩
   exact loadAux_fits hw hty h
+
+/-- A scalar load at an integer or pointer type gives a value that fits the type. -/
+theorem State.load_fits (st : H.State) {b o : Nat} {ty : Ty} {v : Val}
+    (hty : (∃ n, ty = .int n) ∨ ∃ p, ty = .ptr p)
+    (h : st.load b o ty = some v) : v.fits ty = true :=
+  State.load_fits_leaf st (hty.elim Or.inl fun h => Or.inr (Or.inl h)) h
 
 /-- The fields loaded one after the other fit their types. -/
 theorem foldl_loadTy_fitsEach (structs : List (String × List Ty)) (fuel : Nat) (st : H.State)
@@ -651,7 +685,11 @@ theorem State.loadTy_fitsIn (structs : List (String × List Ty)) (st : H.State) 
       simp only [State.loadTy, Option.map_eq_some_iff, Prod.mk.injEq] at h
       obtain ⟨v', hv', rfl, -⟩ := h
       exact Val.fitsIn_of_fits (State.load_fits st (Or.inr ⟨p, rfl⟩) hv')
-    | unit | objRef _ | constRef _ =>
+    | objRef p =>
+      simp only [State.loadTy, Option.map_eq_some_iff, Prod.mk.injEq] at h
+      obtain ⟨v', hv', rfl, -⟩ := h
+      exact Val.fitsIn_of_fits (State.load_fits_leaf st (Or.inr (Or.inr ⟨p, rfl⟩)) hv')
+    | unit | constRef _ =>
       cases fuel <;> simp [State.loadTy, Ty.fieldTys] at h
     | struct name =>
       cases fuel with

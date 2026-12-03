@@ -430,8 +430,98 @@ theorem stepOk_pure2 {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} 
       hv1, ho1, hg1⟩
   · exact ⟨v2, m2, by simp, ⟨ty, hdt2, hf2⟩, hm2, hv2, ho2, hg2⟩
 
+/-- The two's complement integer of a value of `bits` bits is congruent to it modulo `2 ^ bits`. -/
+theorem signed_emod (bits x : Nat) : (signed bits x) % (2 ^ bits : Int) = (x : Int) % (2 ^ bits : Int) := by
+  unfold signed
+  split
+  · rfl
+  · simp [Int.sub_emod, Int.emod_self]
+
+theorem wrap_signed_add (bits x y : Nat) :
+    wrap bits (signed bits x + signed bits y) = wrap bits ((x : Int) + (y : Int)) := by
+  unfold wrap
+  rw [Int.add_emod, signed_emod, signed_emod, ← Int.add_emod]
+
+theorem wrap_signed_sub (bits x y : Nat) :
+    wrap bits (signed bits x - signed bits y) = wrap bits ((x : Int) - (y : Int)) := by
+  unfold wrap
+  rw [Int.sub_emod, signed_emod, signed_emod, ← Int.sub_emod]
+
+/-- The first result of `uaddo`, `saddo` or `usubo`, `ssubo` (`bop` is `add`, resp. `sub`) of two word operands, which
+    is what `binVal` gives for `bop`, is related to the machine's wrapped result.  A pointer
+    operand makes no difference to the machine, whose operands are words: outside address-0 mode
+    the operands' H words are their machine words, and in it (`S.z`) no operand of such a statement
+    is derived (`nonObserving`), so none is a pointer. -/
+theorem ovf_sum_rel {S : SecFacts} {g : Ghost} {hst : H.State} {w : World}
+    (hI : Inv S hst w g) {bop : BinOp} (hb : bop = .add ∨ bop = .sub) {va vb : H.Val}
+    {ma mb : Nat} {da db dx : Bool} (hra : VRel g S.z da va ma) (hrb : VRel g S.z db vb mb)
+    (hoa : ValOk hst va) (hob : ValOk hst vb) (hda : S.z = true → da = false)
+    (hdb : S.z = true → db = false) (hba : va.bits = 256) (hbb : vb.bits = 256) {v : H.Val}
+    (hv : binVal hst bop va vb = some v) : VRel g S.z dx v (bop.eval 256 ma mb) := by
+  have hgen : bop.generic = false := by rcases hb with rfl | rfl <;> rfl
+  unfold binVal at hv
+  rw [if_neg (by rw [hgen]; simp [hba, hbb])] at hv
+  match va, vb, hv, hra, hrb, hoa, hob, hba with
+  | .int bits na, .int _ nb, hv, hra, hrb, _, _, hba =>
+    simp only [Option.some.injEq] at hv
+    subst hv
+    have e1 : na = ma := hra
+    have e2 : nb = mb := hrb
+    subst e1 e2
+    have hbits : bits = 256 := hba
+    subst hbits
+    exact rfl
+  | .ptr ba oa, .int _ kb, hv, hra, hrb, hoa, _, _ =>
+    have e2 : kb = mb := hrb
+    subst e2
+    dsimp only at hv
+    cases hp : ptrBin bop ba oa kb true with
+    | some v' =>
+      rw [hp] at hv
+      simp only [Option.getD_some, Option.some.injEq] at hv
+      subst hv
+      obtain ⟨o', rfl, _⟩ := ptrBin_some hp
+      obtain ⟨-, he⟩ := ptrBin_off (g.j ba) hp
+      exact ⟨by rw [he, hra.1], fun hz => absurd (hra.2 hz) (by rw [hda hz]; simp)⟩
+    | none =>
+      rw [hp] at hv
+      simp only [Option.getD_none, Option.some.injEq] at hv
+      subst hv
+      cases hz : S.z
+      · show bop.eval 256 (hst.word (.ptr ba oa)) kb = _
+        rw [vrel_exact hI hra hoa (by simp [hz])]
+      · exact absurd (hra.2 hz) (by rw [hda hz]; simp)
+  | .int _ ka, .ptr bb ob, hv, hra, hrb, _, hob, _ =>
+    have e1 : ka = ma := hra
+    subst e1
+    dsimp only at hv
+    cases hp : ptrBin bop bb ob ka false with
+    | some v' =>
+      rw [hp] at hv
+      simp only [Option.getD_some, Option.some.injEq] at hv
+      subst hv
+      obtain ⟨o', rfl, _⟩ := ptrBin_some hp
+      obtain ⟨-, he⟩ := ptrBin_off2 (g.j bb) hp
+      exact ⟨by rw [he, hrb.1], fun hz => absurd (hrb.2 hz) (by rw [hdb hz]; simp)⟩
+    | none =>
+      rw [hp] at hv
+      simp only [Option.getD_none, Option.some.injEq] at hv
+      subst hv
+      cases hz : S.z
+      · show bop.eval 256 ka (hst.word (.ptr bb ob)) = _
+        rw [vrel_exact hI hrb hob (by simp [hz])]
+      · exact absurd (hrb.2 hz) (by rw [hdb hz]; simp)
+  | .ptr ba oa, .ptr bb ob, hv, hra, hrb, hoa, hob, _ =>
+    simp only [Option.some.injEq] at hv
+    subst hv
+    cases hz : S.z
+    · show bop.eval 256 (hst.word (.ptr ba oa)) (hst.word (.ptr bb ob)) = _
+      rw [vrel_exact hI hra hoa (by simp [hz]), vrel_exact hI hrb hob (by simp [hz])]
+    · exact absurd (hra.2 hz) (by rw [hda hz]; simp)
+
 /-- An overflowing operation on words: the wrapped result and the flag, on the operands'
-    words. -/
+    words.  The first result of `uaddo` and `usubo` is `add`'s and `sub`'s (`stepInst`), a
+    pointer when they keep one. -/
 theorem inst_ovf {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F : Frame}
     {g : Ghost} {hst : H.State} {w : World} {envH : HEnv} {envM : Env} {L L' : List Nat}
     {c : FCtx} {Dr : Derived} {k : Nat} {s : HStmt} {mb mb' : Nat} {ms ms' : List Stmt}
@@ -463,10 +553,22 @@ theorem inst_ovf {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F : 
   have hargs : s.inst.args = [a, b] := by simp [hi, HInst.args, HInst.skel, Inst.args]
   have hva' : Ty.value ta = true := by simp only [isWord, Bool.and_eq_true] at hwa'; exact hwa'.1
   have hvb' : Ty.value tb = true := by simp only [isWord, Bool.and_eq_true] at hwb'; exact hwb'.1
-  obtain ⟨va, ma, hva, hfa, hma, hwa, hla⟩ := opnd_word hI hE hA (i := 0) (by rw [hargs]; rfl)
-    (by simp [nonObserving, hi]) hta ha' hva'
-  obtain ⟨vb, mb0, hvb, hfb, hmb, hwb, hlb⟩ := opnd_word hI hE hA (i := 1) (by rw [hargs]; rfl)
-    (by simp [nonObserving, hi]) htb hb' hvb'
+  obtain ⟨va, ma, hva, hfa, hma, hra, hoa, hga⟩ := opnd_rel hE hA.decls rfl
+    (fun y hy => hA.uses y (by rw [hargs, ← hy]; simp)) hta ha'
+  obtain ⟨vb, mb0, hvb, hfb, hmb, hrb, hob, hgb⟩ := opnd_rel hE hA.decls rfl
+    (fun y hy => hA.uses y (by rw [hargs, ← hy]; simp)) htb hb'
+  have hdz : ∀ (o : Operand) (i : Nat), s.inst.args[i]? = some o → S.z = true → F.dOp o = false := by
+    intro o i hoi hz
+    rw [hA.dOp]
+    cases hd' : Dr.op k o
+    · rfl
+    · exact absurd (hA.obs hz i o hoi hd') (by simp [nonObserving, hi])
+  have hda := hdz a 0 (by rw [hargs]; rfl)
+  have hdb := hdz b 1 (by rw [hargs]; rfl)
+  have hwa : hst.word va = ma := vrel_exact hI hra hoa hda
+  have hwb : hst.word vb = mb0 := vrel_exact hI hrb hob hdb
+  have hla : ma < W := vrel_lt hra hfa hva'
+  have hlb : mb0 < W := vrel_lt hrb hfb hvb'
   have hba : va.bits = 256 := by
     rw [fits_bits hfa hva']; simp only [isWord, Bool.and_eq_true, beq_iff_eq] at hwa'; exact hwa'.2
   have hbb : vb.bits = 256 := by
@@ -477,12 +579,112 @@ theorem inst_ovf {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F : 
     Fe.Sonatina.bool, Val.as, Ty.bits] at hres
   subst hres
   have hR := ovf_lt op ma mb0
+  -- The first result `v1`, with what a template needs of it.
+  have hfirst : ∃ v1, (((op = .uaddo ∨ op = .saddo) ∧ binVal hst .add va vb = some v1) ∨
+        ((op = .usubo ∨ op = .ssubo) ∧ binVal hst .sub va vb = some v1) ∨
+        (op ≠ .uaddo ∧ op ≠ .saddo ∧ op ≠ .usubo ∧ op ≠ .ssubo ∧
+          v1 = .int 256 (op.eval 256 ma mb0).1)) ∧
+      v1.fits tx = true ∧ VRel g S.z (F.D x) v1 (op.eval 256 ma mb0).1 ∧ ValOk hst v1 ∧
+      OrigOk g hst F.R F.fpf (origOf F.O (.var x)) v1 := by
+    have hsw : sameW tx ta = true := by
+      simp only [isWord, sameW, Bool.and_eq_true, beq_iff_eq] at hwx hwa' ⊢
+      exact ⟨⟨hwx.1, hwa'.1⟩, by rw [hwx.2, hwa'.2]⟩
+    have hsw' : sameW ta tb = true := by
+      simp only [isWord, sameW, Bool.and_eq_true, beq_iff_eq] at hwa' hwb' ⊢
+      exact ⟨⟨hwa'.1, hwb'.1⟩, by rw [hwa'.2, hwb'.2]⟩
+    have hfb' : vb.fits ta = true := fits_sameW hsw' hfb
+    have hbits : ta.bits = 256 ∨ (ta.bits = 1 ∧ BinOp.okI1 .add = true) :=
+      Or.inl (by simp only [isWord, Bool.and_eq_true, beq_iff_eq] at hwa'; exact hwa'.2)
+    have hbits' : ta.bits = 256 ∨ (ta.bits = 1 ∧ BinOp.okI1 .sub = true) :=
+      Or.inl (by simp only [isWord, Bool.and_eq_true, beq_iff_eq] at hwa'; exact hwa'.2)
+    have hmain : ∀ bop : BinOp, (bop = .add ∨ bop = .sub) →
+        (∀ n m, (op.eval 256 n m).1 = bop.eval 256 n m) →
+        (ta.bits = 256 ∨ (ta.bits = 1 ∧ bop.okI1 = true)) →
+        ∃ v1, binVal hst bop va vb = some v1 ∧ v1.fits tx = true ∧
+          VRel g S.z (F.D x) v1 (op.eval 256 ma mb0).1 ∧ ValOk hst v1 ∧
+          (∀ b' o', v1 = .ptr b' o' → (∃ o1, va = .ptr b' o1) ∨ (∃ o1, vb = .ptr b' o1 ∧ bop = .add)) := by
+      intro bop hb hge hbt
+      have hgen : bop.generic = false := by rcases hb with rfl | rfl <;> rfl
+      obtain ⟨v1, hv1⟩ := binVal_some (st := hst) hgen (by rw [hba, hbb]) (H.Val.isScalar_of_fits hfa)
+        (H.Val.isScalar_of_fits hfb')
+      have hfv : v1.fits ta = true := binVal_fits hv1 hfa hfb' hva' hbt hoa hob
+      refine ⟨v1, hv1, fits_sameW hsw hfv, ?_, ?_, ?_⟩
+      · rw [hge]
+        exact ovf_sum_rel hI hb hra hrb hoa hob hda hdb hba hbb hv1
+      · cases v1 with
+        | agg _ => agg_absurd
+        | int => trivial
+        | ptr bv ov =>
+          obtain ⟨holt, hc⟩ := binVal_ptr hv1 hoa hob
+          rcases hc with ⟨⟨o', rfl⟩, _⟩ | ⟨⟨o', rfl⟩, _⟩
+          · exact ⟨hoa.1, holt⟩
+          · exact ⟨hob.1, holt⟩
+      · intro b' o' he
+        subst he
+        obtain ⟨_, hc⟩ := binVal_ptr hv1 hoa hob
+        rcases hc with ⟨⟨o', rfl⟩, _⟩ | ⟨⟨o', rfl⟩, hop⟩
+        · exact Or.inl ⟨o', rfl⟩
+        · refine Or.inr ⟨o', rfl, ?_⟩
+          rcases hop with rfl | rfl | rfl | rfl <;> first | rfl | (rcases hb with h | h <;> simp_all)
+    by_cases hadd : op = .uaddo ∨ op = .saddo
+    · have hge : ∀ n m, (op.eval 256 n m).1 = BinOp.eval .add 256 n m := by
+        intro n m
+        rcases hadd with rfl | rfl
+        · rfl
+        · simp only [OvfOp.eval, BinOp.eval]; exact wrap_signed_add 256 n m
+      obtain ⟨v1, hv1, hf1, hr1, hok1, hsh⟩ := hmain .add (Or.inl rfl) hge hbits
+      refine ⟨v1, Or.inl ⟨hadd, hv1⟩, hf1, hr1, hok1, ?_⟩
+      cases v1 with
+      | agg _ => agg_absurd
+      | int => trivial
+      | ptr bv ov =>
+        refine OrigOk.mono (os := nset (origOf F.O a ++ origOf F.O b)) ?_ fun o ho =>
+          hA.orig2 x tx y (.int 1) hd o (by rcases hadd with rfl | rfl <;> simp [stmtOrig, hi, ho])
+        rcases hsh bv ov rfl with ⟨o1, rfl⟩ | ⟨o1, rfl, _⟩
+        · exact OrigOk.mono hga fun o ho => by simp [mem_nset, ho]
+        · exact OrigOk.mono hgb fun o ho => by simp [mem_nset, ho]
+    by_cases hsub : op = .usubo ∨ op = .ssubo
+    · have hge : ∀ n m, (op.eval 256 n m).1 = BinOp.eval .sub 256 n m := by
+        intro n m
+        rcases hsub with rfl | rfl
+        · rfl
+        · simp only [OvfOp.eval, BinOp.eval]; exact wrap_signed_sub 256 n m
+      obtain ⟨v1, hv1, hf1, hr1, hok1, hsh⟩ := hmain .sub (Or.inr rfl) hge hbits'
+      refine ⟨v1, Or.inr (Or.inl ⟨hsub, hv1⟩), hf1, hr1, hok1, ?_⟩
+      cases v1 with
+      | agg _ => agg_absurd
+      | int => trivial
+      | ptr bv ov =>
+        refine OrigOk.mono (os := origOf F.O a) ?_ fun o ho =>
+          hA.orig2 x tx y (.int 1) hd o (by rcases hsub with rfl | rfl <;> simp [stmtOrig, hi, ho])
+        rcases hsh bv ov rfl with ⟨o1, rfl⟩ | ⟨o1, rfl, h2⟩
+        · exact hga
+        · cases h2
+    exact ⟨.int 256 (op.eval 256 ma mb0).1,
+      Or.inr (Or.inr ⟨fun h => hadd (Or.inl h), fun h => hadd (Or.inr h),
+        fun h => hsub (Or.inl h), fun h => hsub (Or.inr h), rfl⟩),
+      fits_word hwx hR, rfl, trivial, trivial⟩
+  obtain ⟨v1, hsum, hf1, hr1, hok1, hg1⟩ := hfirst
   refine stepOk_pure2 (m1 := (op.eval 256 ma mb0).1)
-    (m2 := if (op.eval 256 ma mb0).2 then 1 else 0) (v1 := .int 256 (op.eval 256 ma mb0).1)
+    (m2 := if (op.eval 256 ma mb0).2 then 1 else 0) (v1 := v1)
     (v2 := .int 1 (if (op.eval 256 ma mb0).2 then 1 else 0)) hI hE hA hd
-    (by simp [stepInst, hi, hva, hvb, hba, hbb, hwa, hwb, H.Val.isScalar_of_fits hfa, H.Val.isScalar_of_fits hfb]) (fits_word hwx hR)
-    (by simp only [H.Val.fits]; split <;> decide) (fun r' hr' => ?_) ?_ ?_ rfl rfl trivial trivial
-    trivial trivial
+    (by
+      rcases hsum with ⟨hop, hv1⟩ | ⟨hop, hv1⟩ | ⟨h1, h2, h3, h4, rfl⟩
+      · rcases hop with rfl | rfl <;>
+          simp [stepInst, hi, hva, hvb, hba, hbb, hwa, hwb, hv1, H.Val.isScalar_of_fits hfa,
+            H.Val.isScalar_of_fits hfb]
+      · rcases hop with rfl | rfl <;>
+          simp [stepInst, hi, hva, hvb, hba, hbb, hwa, hwb, hv1, H.Val.isScalar_of_fits hfa,
+            H.Val.isScalar_of_fits hfb]
+      · cases op <;> first
+          | exact absurd rfl h1
+          | exact absurd rfl h2
+          | exact absurd rfl h3
+          | exact absurd rfl h4
+          | simp [stepInst, hi, hva, hvb, hba, hbb, hwa, hwb, H.Val.isScalar_of_fits hfa,
+              H.Val.isScalar_of_fits hfb]) hf1
+    (by simp only [H.Val.fits]; split <;> decide) (fun r' hr' => ?_) ?_ ?_ hr1 rfl hok1 trivial
+    hg1 trivial
   · simp only [List.mem_cons, List.mem_singleton, not_or, List.not_mem_nil, or_false] at hr'
     rw [insert_other (Ne.symm hr'.2), insert_other (Ne.symm hr'.1)]
   · have hR' : (op.eval 256 ma mb0).1 %

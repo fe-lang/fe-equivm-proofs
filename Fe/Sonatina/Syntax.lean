@@ -36,11 +36,12 @@ inductive Ty where
   | constRef (pointee : Ty)
   deriving Repr, BEq, Inhabited, Lean.ToExpr
 
-/-- The bits a scalar of the type takes; a struct takes none of its own. -/
+/-- The bits a scalar of the type takes; a struct takes none of its own.  An object reference is a
+    word as a pointer is (`sizeOf`, `H/Memory.lean`). -/
 def Ty.bits : Ty → Nat
   | .int bits => bits
-  | .ptr _ => 256
-  | .struct _ | .array _ _ | .unit | .objRef _ | .constRef _ => 0
+  | .ptr _ | .objRef _ => 256
+  | .struct _ | .array _ _ | .unit | .constRef _ => 0
 
 /-- An operand: a value the function defines, or an immediate. -/
 inductive Operand where

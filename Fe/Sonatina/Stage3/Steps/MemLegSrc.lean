@@ -121,9 +121,11 @@ theorem replicate_mapM_zero {structs : List (String × List Ty)} {fuel : Nat} {e
     rw [List.replicate_succ, List.mapM_cons, hq, replicate_mapM_zero hq k]
     rfl
 
-/-- The zero of an aggregate type is the aggregate of the zeros of its fields. -/
+/-- The zero of an aggregate type is the aggregate of the zeros of its fields (an object reference
+    is no aggregate: its zero is the word `0`). -/
 theorem zeroOf_agg {structs : List (String × List Ty)} {fuel : Nat} {T : Ty} {z : H.Val}
-    (hv : Ty.value T = false) (hz : H.Val.zeroOf structs (fuel + 1) T = some z) :
+    (hv : Ty.value T = false) (hT : ∀ t, T ≠ .objRef t)
+    (hz : H.Val.zeroOf structs (fuel + 1) T = some z) :
     ∃ fs zs, T.fieldTys structs = some fs ∧ fs.mapM (H.Val.zeroOf structs fuel) = some zs ∧
       z = .agg zs := by
   cases T with
@@ -155,6 +157,7 @@ theorem zeroOf_agg {structs : List (String × List Ty)} {fuel : Nat} {T : Ty} {z
     simp at hz
     exact ⟨List.replicate len elem, List.replicate len ze, rfl, replicate_mapM_zero hq len,
       hz.symm⟩
+  | objRef t => exact absurd rfl (hT t)
   | _ => simp [H.Val.zeroOf] at hz
 
 /-- The leaves of the zeros of the fields are the zeros of the fields' leaves. -/
@@ -212,7 +215,8 @@ theorem zeroOf_leaves_eq (structs : List (String × List Ty)) :
       obtain ⟨fuel', fs, lss, hfuel, hft, hm, rfl⟩ := aggLeaves_agg hl hv'
       have hn : fuel' = n := by omega
       subst hn
-      obtain ⟨fs₂, zs, hft₂, hzs, rfl⟩ := zeroOf_agg hv' hz
+      obtain ⟨fs₂, zs, hft₂, hzs, rfl⟩ :=
+        zeroOf_agg hv' (fun t h => by rw [h] at hft; simp [Ty.fieldTys] at hft) hz
       rw [hft] at hft₂
       cases hft₂
       rw [H.Val.leaves_agg]
