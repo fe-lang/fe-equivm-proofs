@@ -1603,8 +1603,8 @@ func private %f(v0.i256, v1.i256) -> i256 {
 -- `evm_sdivo` is outside the tier
 #guard rejects "evm_sdivo" noTypes [(udivoPre "i256" "v1").replace "evm_udivo" "evm_sdivo"]
   (udivoPost "i256" "v1" "eq v1 0.i256")
--- the signed overflow operations are outside the tier
-#guard rejects "overflow operation" noTypes [ovfNPre "saddo"] (ovfNPost "add" "ne v4 v5")
+-- the signed overflow operation's window is not the unsigned one
+#guard rejects "window differs" noTypes [ovfNPre "saddo"] (ovfNPost "add" "ne v4 v5")
 
 -- `umulo` with only its product kept, and the flag's window missing
 #guard rejects "window differs" noTypes ["
@@ -2070,6 +2070,183 @@ func private %f(v0.i256) -> i256 {
         return v1;
 }
 "
+
+/-! ## Signed overflow and `evm_sdivo` (corpus v18, `-O0`) -/
+
+-- `negate` of `storage_packing/Edges`: `ssubo 0 x` at `i8`
+def negPre : String := "
+func private %negate(noalias v0.*i8) {
+    block0:
+        jump block1;
+
+    block1:
+        v2.i8 = mload v0 i8;
+        (v4.i8, v5.i1) = ssubo 0.i8 v2;
+        br v5 block2 block3;
+
+    block2:
+        evm_revert_word 1313373041.i32 17.i256;
+
+    block3:
+        mstore v0 v4 i8;
+        return;
+}
+"
+def negPost : String := "
+func private %negate(noalias v0.*i256) {
+    block0:
+        jump block1;
+
+    block1:
+        v2.i256 = mload v0 i256;
+        v10.i256 = shl 248.i256 0.i256;
+        v11.i256 = sar 248.i256 v10;
+        v12.i256 = shl 248.i256 v2;
+        v13.i256 = sar 248.i256 v12;
+        v14.i256 = sub v11 v13;
+        v16.i256 = and v14 255.i256;
+        v17.i256 = shl 248.i256 v16;
+        v18.i256 = sar 248.i256 v17;
+        v19.i1 = ne v18 v14;
+        br v19 block2 block3;
+
+    block2:
+        evm_revert_word 1313373041.i256 17.i256;
+
+    block3:
+        mstore v0 v16 i256;
+        return;
+}
+"
+#guard accepts noTypes [negPre] negPost
+-- `saddo` is the same window with `add`
+#guard accepts noTypes [negPre.replace "ssubo" "saddo"] (negPost.replace "sub v11 v13" "add v11 v13")
+-- the wrong operation, the flag against the raw sum, the mask, the second extension, the first operand
+#guard rejects "window differs" noTypes [negPre] (negPost.replace "sub v11 v13" "add v11 v13")
+#guard rejects "window differs" noTypes [negPre] (negPost.replace "ne v18 v14" "eq v18 v14")
+#guard rejects "window differs" noTypes [negPre] (negPost.replace "ne v18 v14" "ne v18 v16")
+#guard rejects "window differs" noTypes [negPre] (negPost.replace "and v14 255.i256" "and v14 127.i256")
+#guard rejects "window differs" noTypes [negPre] (negPost.replace "v18.i256 = sar 248.i256 v17" "v18.i256 = shr 248.i256 v17")
+#guard rejects "window differs" noTypes [negPre] (negPost.replace "v11.i256 = sar 248.i256 v10" "v11.i256 = shr 248.i256 v10")
+#guard rejects "window differs" noTypes [negPre] (negPost.replace "shl 248.i256 0.i256" "shl 248.i256 1.i256")
+
+-- a 256-bit `saddo` and `ssubo`
+def sov256Pre : String := "
+func private %f(v0.i256, v1.i256) -> i256 {
+    block0:
+        (v2.i256, v3.i1) = saddo v0 v1;
+        br v3 block1 block2;
+
+    block1:
+        evm_stop;
+
+    block2:
+        return v2;
+}
+"
+def sov256Post : String := "
+func private %f(v0.i256, v1.i256) -> i256 {
+    block0:
+        v4.i256 = add v0 v1;
+        v5.i1 = slt v0 0.i256;
+        v6.i1 = slt v1 0.i256;
+        v7.i1 = slt v4 0.i256;
+        v8.i1 = eq v5 v6;
+        v9.i1 = ne v7 v5;
+        v10.i1 = and v8 v9;
+        br v10 block1 block2;
+
+    block1:
+        evm_stop;
+
+    block2:
+        return v4;
+}
+"
+#guard accepts noTypes [sov256Pre] sov256Post
+#guard accepts noTypes [sov256Pre.replace "saddo" "ssubo"]
+  (sov256Post.replace "add v0 v1" "sub v0 v1" |>.replace "eq v5 v6" "ne v5 v6")
+#guard rejects "window differs" noTypes [sov256Pre] (sov256Post.replace "eq v5 v6" "ne v5 v6")
+#guard rejects "window differs" noTypes [sov256Pre.replace "saddo" "ssubo"]
+  (sov256Post.replace "add v0 v1" "sub v0 v1")
+#guard rejects "window differs" noTypes [sov256Pre] (sov256Post.replace "ne v7 v5" "ne v7 v6")
+#guard rejects "window differs" noTypes [sov256Pre] (sov256Post.replace "slt v4 0.i256" "slt v0 0.i256")
+#guard rejects "window differs" noTypes [sov256Pre] (sov256Post.replace "and v8 v9" "or v8 v9")
+#guard rejects "window differs" noTypes [sov256Pre] (sov256Post.replace "slt v1 0.i256" "slt v1 1.i256")
+
+-- `halve` of `storage_packing/Layouts`: `evm_sdivo` at `i16`
+def halvePre : String := "
+func private %halve(noalias v0.*i16) {
+    block0:
+        jump block1;
+
+    block1:
+        v2.i16 = mload v0 i16;
+        v5.i1 = eq 2.i16 0.i16;
+        br v5 block2 block3;
+
+    block2:
+        evm_revert_word 1313373041.i32 18.i256;
+
+    block3:
+        (v8.i16, v9.i1) = evm_sdivo v2 2.i16;
+        br v9 block4 block5;
+
+    block4:
+        evm_revert_word 1313373041.i32 17.i256;
+
+    block5:
+        mstore v0 v8 i16;
+        return;
+}
+"
+def halvePost : String := "
+func private %halve(noalias v0.*i256) {
+    block0:
+        jump block1;
+
+    block1:
+        v2.i256 = mload v0 i256;
+        v5.i1 = eq 2.i256 0.i256;
+        br v5 block2 block3;
+
+    block2:
+        evm_revert_word 1313373041.i256 18.i256;
+
+    block3:
+        v13.i256 = shl 240.i256 v2;
+        v14.i256 = sar 240.i256 v13;
+        v15.i256 = shl 240.i256 2.i256;
+        v16.i256 = sar 240.i256 v15;
+        v17.i256 = evm_sdiv v14 v16;
+        v19.i256 = and v17 65535.i256;
+        v21.i1 = eq 2.i256 0.i256;
+        v22.i1 = eq v2 32768.i256;
+        v23.i1 = eq 2.i256 65535.i256;
+        v24.i1 = and v22 v23;
+        v25.i1 = or v21 v24;
+        br v25 block4 block5;
+
+    block4:
+        evm_revert_word 1313373041.i256 17.i256;
+
+    block5:
+        mstore v0 v19 i256;
+        return;
+}
+"
+#guard accepts noTypes [halvePre] halvePost
+-- the minimum, the all-ones divisor, the combination of the two tests, the zero test, the signed division
+#guard rejects "window differs" noTypes [halvePre] (halvePost.replace "32768.i256" "32767.i256")
+#guard rejects "window differs" noTypes [halvePre] (halvePost.replace "65535.i256;\n        v24" "65534.i256;\n        v24")
+#guard rejects "window differs" noTypes [halvePre] (halvePost.replace "and v22 v23" "or v22 v23")
+#guard rejects "window differs" noTypes [halvePre] (halvePost.replace "or v21 v24" "and v21 v24")
+#guard rejects "window differs" noTypes [halvePre] (halvePost.replace "v21.i1 = eq 2.i256 0.i256" "v21.i1 = eq 2.i256 1.i256")
+#guard rejects "window differs" noTypes [halvePre] (halvePost.replace "evm_sdiv v14 v16" "evm_udiv v14 v16")
+#guard rejects "window differs" noTypes [halvePre] (halvePost.replace "v14.i256 = sar 240.i256 v13" "v14.i256 = shr 240.i256 v13")
+-- a 256-bit `evm_sdivo` is outside the tier
+#guard rejects "evm_sdivo" noTypes [(udivoPre "i256" "v1").replace "evm_udivo" "evm_sdivo"]
+  (udivoPost "i256" "v1" "eq v1 0.i256")
 
 /-! ## Aggregates with narrow and `i1` members (tier A)
 
