@@ -562,19 +562,21 @@ theorem mkAgg_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
     | none => simp [hm] at hs'
     | some vals' =>
       simp only [hm] at hs'
-      split at hs'
-      · next hc =>
-        have hv : H.Val.agg vals' = v' := by simpa using hs'
-        subst hv
-        obtain ⟨vals, hvals, hv', hfe, hk⟩ :=
-          mkParts_run args fs ts e' e'₁ vals' hE hnd hfresh hlen hts hargs hz hr1 hm
-        have hfit : (H.Val.agg vals).fitsIn c.structs ty = true := by
-          simp only [H.Val.fitsIn_agg_of_fieldTys hfs, hfe]
-        refine ⟨.agg vals, ?_, hfit, ⟨_, rfl, ?_⟩⟩
-        · rw [hsi]
-          simp only [H.stepInst, hvals, hh, hfit, Bool.and_self, ite_true]
-        · have hE₁ : EnvT c.structs D ρ e'₁ e := EnvT.of_get hE hk hfresh
-          exact hE₁.insert_eq hinj hdl hfit hρ hdk (by rw [hv']; simp [norm, normMs_eq_map])
-      · simp at hs'
+      have hv : H.Val.agg vals' = v' := by
+        split at hs'
+        · simpa using hs'
+        · split at hs'
+          · simpa using hs'
+          · simp at hs'
+      subst hv
+      obtain ⟨vals, hvals, hv', hfe, hk⟩ :=
+        mkParts_run args fs ts e' e'₁ vals' hE hnd hfresh hlen hts hargs hz hr1 hm
+      have hfit : (H.Val.agg vals).fitsIn c.structs ty = true := by
+        simp only [H.Val.fitsIn_agg_of_fieldTys hfs, hfe]
+      refine ⟨.agg vals, ?_, hfit, ⟨_, rfl, ?_⟩⟩
+      · rw [hsi]
+        simp only [H.stepInst, hvals, hh, hfit, Bool.and_self, ite_true]
+      · have hE₁ : EnvT c.structs D ρ e'₁ e := EnvT.of_get hE hk hfresh
+        exact hE₁.insert_eq hinj hdl hfit hρ hdk (by rw [hv']; simp [norm, normMs_eq_map])
 
 end Fe.Sonatina.Stage3.Place.EvmLeg

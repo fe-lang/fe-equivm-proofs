@@ -317,7 +317,7 @@ theorem stepInst_extractConst_ok {env : HEnv} {st st₁ : H.State} {a : Operand}
 
 theorem stepInst_aggMake_ok {env : HEnv} {st st₁ : H.State} {ty : Ty} {args : List AggArg}
     {vs : List H.Val} (h : H.stepInst c I env st (.aggMake ty args) = .ok vs st₁) :
-    ∃ vals, args.mapM (H.evalAggArg c env) = some vals ∧ Ty.hType c.structs sizeFuel ty = true ∧
+    ∃ vals, args.mapM (H.evalAggArg c env) = some vals ∧ Ty.vType c.structs sizeFuel ty = true ∧
       (H.Val.agg vals).fitsIn c.structs ty = true ∧ vs = [.agg vals] ∧ st₁ = st := by
   simp only [H.stepInst] at h
   split at h
@@ -326,8 +326,13 @@ theorem stepInst_aggMake_ok {env : HEnv} {st st₁ : H.State} {ty : Ty} {args : 
     · next hc =>
       cases h
       simp only [Bool.and_eq_true] at hc
-      exact ⟨vals, hvals, hc.1, hc.2, rfl, rfl⟩
-    · cases h
+      exact ⟨vals, hvals, Ty.vType_of_hType _ _ _ hc.1, hc.2, rfl, rfl⟩
+    · split at h
+      · next hc =>
+        cases h
+        simp only [Bool.and_eq_true] at hc
+        exact ⟨vals, hvals, hc.1.2, hc.2, rfl, rfl⟩
+      · cases h
   · cases h
 
 /-- A run of `extract_value`: the aggregate, the field, the binding, the rest. -/
@@ -344,7 +349,7 @@ theorem exec_extract {env : HEnv} {st : H.State} {rest : List HStmt} {o : (HLang
 theorem exec_aggMake {env : HEnv} {st : H.State} {rest : List HStmt} {o : (HLang c I).BO}
     {d : List (Nat × Ty)} {ty : Ty} {args : List AggArg}
     (h : ExecBodyO (HLang c I) C env (⟨d, .aggMake ty args⟩ :: rest) st o) :
-    ∃ vals env₁, args.mapM (H.evalAggArg c env) = some vals ∧ Ty.hType c.structs sizeFuel ty = true ∧
+    ∃ vals env₁, args.mapM (H.evalAggArg c env) = some vals ∧ Ty.vType c.structs sizeFuel ty = true ∧
       (H.Val.agg vals).fitsIn c.structs ty = true ∧ H.bindVals c.structs env d [.agg vals] = some env₁ ∧
       ExecBodyO (HLang c I) C env₁ rest st o := by
   obtain ⟨vs, st₁, env₁, hi, hb, hr⟩ := ConvTests.execBodyO_aggMake.mp h

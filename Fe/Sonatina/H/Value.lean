@@ -340,6 +340,26 @@ def Ty.vType (structs : List (String × List Ty)) : Nat → Ty → Bool
     | none => false
   | _ + 1, _ => false
 
+/-- A type of raw memory is a type of H's values. -/
+theorem Ty.vType_of_hType (structs : List (String × List Ty)) :
+    ∀ (fuel : Nat) (ty : Ty), Ty.hType structs fuel ty = true → Ty.vType structs fuel ty = true
+  | 0, ty, h => by cases ty <;> simp_all [Ty.hType, Ty.vType]
+  | fuel + 1, ty, h => by
+    cases ty with
+    | int _ => simpa [Ty.hType, Ty.vType] using h
+    | ptr _ | objRef _ => simp [Ty.vType]
+    | struct name =>
+      simp only [Ty.hType, Ty.vType] at h ⊢
+      cases hl : structs.lookup name with
+      | none => simp [hl] at h
+      | some tys =>
+        simp only [hl, List.all_eq_true] at h ⊢
+        exact fun t ht => Ty.vType_of_hType structs fuel t (h t ht)
+    | array e n =>
+      simp only [Ty.hType, Ty.vType] at h ⊢
+      exact Ty.vType_of_hType structs fuel e h
+    | _ => simp [Ty.hType] at h
+
 /-- The zero of a type of H's values (`zero.T`): an integer's `0`, the zero word at a pointer or
     object reference type (`zero.*T` and `zero.objref<T>` are `int 256 0`, so an access through it
     is `ub`, `memzero`'s bytes), and an
