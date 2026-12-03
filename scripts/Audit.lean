@@ -45,6 +45,7 @@ import Fe.Sonatina.Stage3.Steps.AdceNorm
 import Fe.Sonatina.Stage3.Steps.EvmLegSec
 import Fe.Sonatina.Stage3.Steps.ObjLowerTests
 import Fe.Sonatina.Stage3.Steps.ObjByvalKernel
+import Fe.Sonatina.Stage3.Steps.Unoptimized
 /-! Prints the axioms each capstone theorem depends on, in order of name, counting the
 `native_decide` evaluations instead of listing them.  The capstones are each contract's Stele certificate
 (`fe…ContractCorrect`), the refinement certificates (`fe…Refines…`), the conservation theorems
