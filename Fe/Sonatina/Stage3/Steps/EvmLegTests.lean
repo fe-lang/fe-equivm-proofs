@@ -1092,4 +1092,11 @@ def sumOf (i : HInst) : Option H.Val :=
 -- the output's is an integer: the load is `ub`
 #guard addLoad (H.Val.ptr 0 0) (H.Val.ptr 1 0) == "ub"
 
+-- an overflow operation that reads its own result is not a window (the second statement would read
+-- the first's value), one that does not is
+#guard (classify [(1, .int 256), (3, .int 256), (4, .int 1)]
+  ⟨[(3, .int 256), (4, .int 1)], .base (.ovf .uaddo (.var 3) (.var 1))⟩).toOption.isNone
+#guard (classify [(1, .int 256), (3, .int 256), (4, .int 1)]
+  ⟨[(3, .int 256), (4, .int 1)], .base (.ovf .uaddo (.var 1) (.var 1))⟩).toOption.isSome
+
 end Fe.Sonatina.Stage3.Place.EvmLeg.Tests
