@@ -1,0 +1,968 @@
+import Fe.Sonatina.Stage3.Steps.EvmLeg
+import Fe.Sonatina.H.Parse
+
+/-!
+# Tests of the EVM legalization check, core tier (`Stage3/Steps/EvmLeg.lean`, `s3/s7a`)
+
+`EvmLeg.whyFunc` on pairs in the IR text syntax, read by the handover reader: real functions of corpus
+v18 (`FeConstant`, `-O0`: the selector dispatch with the mask omitted after a `shr`, a `br_table` key,
+the `usubo`/`phi`/`agg.make` of `size`, a `gep` index, an `evm_malloc` of `*i8`, `uaddo` of `payload_end`)
+and hand-written pairs for each rule.  Each accepted pair is accepted by `checkFunc` and `whyFunc`;
+each rejected one is rejected for the reason `whyFunc` names.
+
+Accepted: a signature, phi, immediate and pointer-type widening; `zext` of `iN` and `i1`; `trunc` masked
+from a 256-bit and from a narrow value, and with the mask omitted after a `shr`, an `and` and a
+`zext` of an `i1` in its own block; `uaddo`, `usubo`; a call with a widened immediate; an `evm_*`
+operation on a narrow value; stable aggregates in place; a `br_table` and an `evm_revert_word`.
+
+Rejected: a mask dropped where nothing bounds the value; a mask omitted after a `shr` in another block
+or after a bound that is too wide; a sign-extending `zext`; an immediate widened with another value;
+a narrow `trunc` result used with no mask; a `uaddo`/`usubo` with a wrong flag; narrow arithmetic,
+narrow `mload`, `ctz`, `select`, `evm_code_load`, `sext`, `umulo`; an ill-typed input (a comparison of
+two widths, a call argument of another width, an `mstore` of another width); a new id that is an input
+id; a replaced id named in the output; statements, terminators and phi operands changed; a parameter
+not widened; an input that is not in strict SSA form; a struct table that changes.
+-/
+
+namespace Fe.Sonatina.Stage3.Place.EvmLeg.Tests
+
+open Fe.Sonatina Fe.Sonatina.H
+
+def hdr (types : List String) : String :=
+  "\n".intercalate (["target = \"evm-ethereum-osaka\"", "evm_fixed_memory_limit = 0x0"] ++ types) ++ "\n"
+
+/-- The module of the input: its functions, with the struct types. -/
+def modOf (types : List String) (fns : List String) : HModule :=
+  match H.Parse.parseModule (hdr types ++ "\n".intercalate fns) with
+  | .ok m => m
+  | .error e => panic! e
+
+/-- The first function of the module text `post` (the output). -/
+def outOf (types : List String) (post : String) : HFunc :=
+  match H.Parse.parseModule (hdr types ++ post) with
+  | .ok m => m.funcs.head?.getD default
+  | .error e => panic! e
+
+/-- Why the first function of the input, `fns`, legalizes to `post` is rejected, if it is. -/
+def why (types : List String) (fns : List String) (post : String) : Option String :=
+  let M := modOf types fns
+  whyFunc M (M.funcs.head?.getD default) (outOf types post)
+
+def has (s sub : String) : Bool := (s.splitOn sub).length > 1
+
+/-- The pair is accepted by `checkFunc` and `whyFunc`. -/
+def accepts (types : List String) (fns : List String) (post : String) : Bool :=
+  let M := modOf types fns
+  (checkFunc M (M.funcs.head?.getD default) (outOf types post) &&
+      (why types fns post).isNone) ||
+    dbgTrace s!"rejected: {repr (why types fns post)}" fun _ => false
+
+/-- The pair is rejected, with a reason that contains `r`. -/
+def rejects (r : String) (types : List String) (fns : List String) (post : String) : Bool :=
+  let M := modOf types fns
+  let w := why types fns post
+  (!checkFunc M (M.funcs.head?.getD default) (outOf types post) && w.any (has · r)) ||
+    dbgTrace s!"expected {repr r}, got {repr w}" fun _ => false
+
+def noTypes : List String := []
+def ts : List String := ["type @S = {i256, i256};"]
+
+/-! ## Real pairs: FeConstant, corpus v18 `-O0` -/
+
+def dispatchPre : String := "
+func private %contract_runtime_root_FeConstant() {
+    block0:
+        jump block1;
+
+    block1:
+        v1.i256 = evm_calldata_size;
+        v2.i1 = lt v1 4.i256;
+        br v2 block3 block2;
+
+    block2:
+        v4.i256 = evm_calldata_load 0.i256;
+        v6.i256 = shr 224.i256 v4;
+        v7.i32 = trunc v6 i32;
+        br_table v7 block3 (-2051310231.i32 block4);
+
+    block3:
+        evm_revert 0.i256 0.i256;
+
+    block4:
+        call %contract_recv_abi_FeConstant_2243657065;
+        unreachable;
+}
+"
+
+def recv : String := "
+func private %contract_recv_abi_FeConstant_2243657065() {
+    block0:
+        evm_stop;
+}
+"
+
+def dispatchPost : String := "
+func private %contract_runtime_root_FeConstant() {
+    block0:
+        jump block1;
+
+    block1:
+        v1.i256 = evm_calldata_size;
+        v2.i1 = lt v1 4.i256;
+        br v2 block3 block2;
+
+    block2:
+        v4.i256 = evm_calldata_load 0.i256;
+        v6.i256 = shr 224.i256 v4;
+        v9.i256 = or v6 0.i256;
+        br_table v9 block3 (2243657065.i256 block4);
+
+    block3:
+        evm_revert 0.i256 0.i256;
+
+    block4:
+        call %contract_recv_abi_FeConstant_2243657065;
+        unreachable;
+}
+"
+
+/- The mask is omitted after the `shr` of the same block, and the key is widened. -/
+#guard accepts noTypes [dispatchPre, recv] dispatchPost
+
+/-- The same selector with the mask kept is accepted too. -/
+def dispatchMasked : String := (dispatchPost.replace "v9.i256 = or v6 0.i256;"
+  "v9.i256 = and v6 4294967295.i256;")
+
+#guard accepts noTypes [dispatchPre, recv] dispatchMasked
+
+/- A mask omitted after a bound that is too wide (`shr 192` leaves 64 bits). -/
+#guard rejects "window differs" noTypes [dispatchPre.replace "shr 224.i256" "shr 192.i256", recv]
+  (dispatchPost.replace "shr 224.i256" "shr 192.i256")
+
+/- The widened key with another value. -/
+#guard rejects "terminator differs" noTypes [dispatchPre, recv]
+  (dispatchPost.replace "2243657065.i256 block4" "2243657066.i256 block4")
+
+def fromWordPre : String := "
+func private %impl_trait_u64__from_word(v0.i256) -> i64 {
+    block0:
+        jump block1;
+
+    block1:
+        v2.i64 = trunc v0 i64;
+        return v2;
+}
+"
+
+def fromWordPost : String := "
+func private %impl_trait_u64__from_word(v0.i256) -> i256 {
+    block0:
+        jump block1;
+
+    block1:
+        v4.i256 = and v0 18446744073709551615.i256;
+        return v4;
+}
+"
+
+#guard accepts noTypes [fromWordPre] fromWordPost
+/- A mask dropped where nothing bounds the value (`v0` is a parameter). -/
+#guard rejects "window differs" noTypes [fromWordPre] (fromWordPost.replace
+  "and v0 18446744073709551615.i256" "or v0 0.i256")
+/- The mask of another width. -/
+#guard rejects "window differs" noTypes [fromWordPre] (fromWordPost.replace
+  "18446744073709551615.i256" "4294967295.i256")
+/- The return type left narrow. -/
+#guard rejects "return types differ" noTypes [fromWordPre] (fromWordPost.replace "-> i256" "-> i64")
+
+def sizePre : String := "
+func inline(always) private %size(v16.i256) -> i64 {
+    block0:
+        v17.@layout_1 = agg.make @layout_1 v16;
+        jump block1;
+
+    block1:
+        v1.i256 = evm_calldata_size;
+        v4.i256 = extract_value v17 0.i256;
+        v5.i1 = gt v4 v1;
+        br v5 block2 block3;
+
+    block2:
+        jump block4;
+
+    block3:
+        v8.i256 = extract_value v17 0.i256;
+        (v10.i256, v11.i1) = usubo v1 v8;
+        br v11 block5 block6;
+
+    block4:
+        v15.i64 = phi (0.i64 block2) (v14 block6);
+        return v15;
+
+    block5:
+        evm_revert_word 1313373041.i32 17.i256;
+
+    block6:
+        v14.i64 = call %downcast_truncate v10;
+        jump block4;
+}
+"
+
+def downcastPre : String := "
+func private %downcast_truncate(v0.i256) -> i64 {
+    block0:
+        v2.i64 = trunc v0 i64;
+        return v2;
+}
+"
+
+def sizePost : String := "
+func inline(always) private %size(v16.i256) -> i256 {
+    block0:
+        v17.@layout_1 = agg.make @layout_1 v16;
+        jump block1;
+
+    block1:
+        v1.i256 = evm_calldata_size;
+        v4.i256 = extract_value v17 0.i256;
+        v5.i1 = gt v4 v1;
+        br v5 block2 block3;
+
+    block2:
+        jump block4;
+
+    block3:
+        v8.i256 = extract_value v17 0.i256;
+        v18.i256 = sub v1 v8;
+        v19.i1 = lt v1 v8;
+        br v19 block5 block6;
+
+    block4:
+        v15.i256 = phi (0.i256 block2) (v14 block6);
+        return v15;
+
+    block5:
+        evm_revert_word 1313373041.i256 17.i256;
+
+    block6:
+        v14.i256 = call %downcast_truncate v18;
+        jump block4;
+}
+"
+
+def l1 : List String := ["type @layout_1 = {i256};"]
+
+/- `usubo`, a phi with an immediate widened, an `agg.make` and `extract_value` in place, a call
+    whose result is widened. -/
+#guard accepts l1 [sizePre, downcastPre] sizePost
+/- The flag compares the other way. -/
+#guard rejects "window differs" l1 [sizePre, downcastPre] (sizePost.replace "lt v1 v8" "lt v8 v1")
+/- The flag is the difference's comparison. -/
+#guard rejects "window differs" l1 [sizePre, downcastPre] (sizePost.replace "lt v1 v8" "lt v18 v1")
+/- An `add` where a `sub` was. -/
+#guard rejects "window differs" l1 [sizePre, downcastPre] (sizePost.replace "sub v1 v8" "add v1 v8")
+/- The phi's immediate not widened. -/
+#guard rejects "phis differ" l1 [sizePre, downcastPre] (sizePost.replace "(0.i256 block2)" "(0.i64 block2)")
+/- The call's result not widened. -/
+#guard rejects "statement differs" l1 [sizePre, downcastPre]
+  (sizePost.replace "v14.i256 = call" "v14.i64 = call")
+/- A use of the replaced result `v10`. -/
+#guard rejects "statement differs" l1 [sizePre, downcastPre] (sizePost.replace "downcast_truncate v18" "downcast_truncate v10")
+/- The terminator not widened. -/
+#guard rejects "terminator differs" l1 [sizePre, downcastPre] (sizePost.replace "1313373041.i256" "1313373041.i32")
+/- A statement dropped. -/
+#guard rejects "differ" l1 [sizePre, downcastPre] (sizePost.replace "        v5.i1 = gt v4 v1;\n" "")
+/- The block's id changed. -/
+#guard rejects "differs" l1 [sizePre, downcastPre] (sizePost.replace "v14.i256 = call %downcast_truncate v18;\n        jump block4;"
+  "v14.i256 = call %downcast_truncate v18;\n        jump block5;")
+
+def payloadEndPre : String := "
+func private %payload_end(v1.i256, v2.i256) -> i256 {
+    block0:
+        jump block1;
+
+    block1:
+        (v5.i256, v6.i1) = uaddo v2 32.i256;
+        br v6 block2 block3;
+
+    block2:
+        evm_revert_word 1313373041.i32 17.i256;
+
+    block3:
+        return v5;
+}
+"
+
+def payloadEndPost : String := "
+func private %payload_end(v1.i256, v2.i256) -> i256 {
+    block0:
+        jump block1;
+
+    block1:
+        v9.i256 = add v2 32.i256;
+        v10.i1 = lt v9 v2;
+        br v10 block2 block3;
+
+    block2:
+        evm_revert_word 1313373041.i256 17.i256;
+
+    block3:
+        return v9;
+}
+"
+
+/- `uaddo` at 256 bits. -/
+#guard accepts noTypes [payloadEndPre] payloadEndPost
+/- The flag compares with the other operand. -/
+#guard rejects "window differs" noTypes [payloadEndPre] (payloadEndPost.replace "lt v9 v2" "lt v9 32.i256")
+/- The sum is `sub`. -/
+#guard rejects "window differs" noTypes [payloadEndPre] (payloadEndPost.replace "add v2 32.i256" "sub v2 32.i256")
+/- A new id that is an input id (`v1`). -/
+#guard rejects "a new id is in the input" noTypes [payloadEndPre]
+  ((payloadEndPost.replace "v9" "v1").replace "v10" "v11")
+/- The replaced result `v5` as the id of the window. -/
+#guard rejects "a new id is in the input" noTypes [payloadEndPre]
+  (payloadEndPost.replace "v9" "v5")
+/-- Two windows give the same new id. -/
+def twoPre : String := "
+func private %two(v1.i256, v2.i256) -> i256 {
+    block0:
+        (v5.i256, v6.i1) = uaddo v2 32.i256;
+        (v7.i256, v8.i1) = uaddo v5 32.i256;
+        v9.i1 = or v6 v8;
+        br v9 block1 block2;
+
+    block1:
+        evm_revert 0.i256 0.i256;
+
+    block2:
+        return v7;
+}
+"
+def twoPost : String := "
+func private %two(v1.i256, v2.i256) -> i256 {
+    block0:
+        v20.i256 = add v2 32.i256;
+        v21.i1 = lt v20 v2;
+        v22.i256 = add v20 32.i256;
+        v23.i1 = lt v22 v20;
+        v9.i1 = or v21 v23;
+        br v9 block1 block2;
+
+    block1:
+        evm_revert 0.i256 0.i256;
+
+    block2:
+        return v22;
+}
+"
+#guard accepts noTypes [twoPre] twoPost
+#guard rejects "a new id is defined twice" noTypes [twoPre] (twoPost.replace "v22" "v20")
+
+def usuboPre : String := "
+func private %f(v0.i256, v1.i256) -> i256 {
+    block0:
+        (v2.i256, v3.i1) = usubo v0 v1;
+        br v3 block1 block2;
+
+    block1:
+        evm_revert 0.i256 0.i256;
+
+    block2:
+        return v2;
+}
+"
+def usuboPost : String := "
+func private %f(v0.i256, v1.i256) -> i256 {
+    block0:
+        v5.i256 = sub v0 v1;
+        v6.i1 = lt v0 v1;
+        br v6 block1 block2;
+
+    block1:
+        evm_revert 0.i256 0.i256;
+
+    block2:
+        return v5;
+}
+"
+#guard accepts noTypes [usuboPre] usuboPost
+#guard rejects "window differs" noTypes [usuboPre] (usuboPost.replace "lt v0 v1" "lt v1 v0")
+#guard rejects "window differs" noTypes [usuboPre] (usuboPost.replace "lt v0 v1" "lt v5 v0")
+
+def allocPre : String := "
+func private %alloc_bytes(v0.i256) -> i256 {
+    block0:
+        v7.*i8 = evm_malloc v0;
+        v8.i256 = ptr_to_int v7 i256;
+        return v8;
+}
+"
+def allocPost : String := "
+func private %alloc_bytes(v0.i256) -> i256 {
+    block0:
+        v7.*i256 = evm_malloc v0;
+        v8.i256 = ptr_to_int v7 i256;
+        return v8;
+}
+"
+/- `*i8` becomes `*i256`. -/
+#guard accepts noTypes [allocPre] allocPost
+#guard rejects "statement differs" noTypes [allocPre] (allocPost.replace "*i256" "*i8")
+
+def gepPre : String := "
+func private %ptr(noalias v0.*@layout_4) -> i256 {
+    block0:
+        v3.*i256 = gep v0 0.i64 1.i256;
+        v4.i256 = mload v3 i256;
+        return v4;
+}
+"
+def gepPost : String := "
+func private %ptr(noalias v0.*@layout_4) -> i256 {
+    block0:
+        v3.*i256 = gep v0 0.i256 1.i256;
+        v4.i256 = mload v3 i256;
+        return v4;
+}
+"
+def l4 : List String := ["type @layout_4 = {i256, i256};"]
+#guard accepts l4 [gepPre] gepPost
+/- An immediate widened with another value. -/
+#guard rejects "statement differs" l4 [gepPre] (gepPost.replace "0.i256 1.i256" "1.i256 1.i256")
+#guard rejects "statement differs" l4 [gepPre] (gepPost.replace "0.i256 1.i256" "0.i64 1.i256")
+
+/-! ## The rules, hand-written -/
+
+def zextPre : String := "
+func private %f(v0.i8) -> i256 {
+    block0:
+        v1.i256 = zext v0 i256;
+        return v1;
+}
+"
+def zextPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v5.i256 = or v0 0.i256;
+        return v5;
+}
+"
+#guard accepts noTypes [zextPre] zextPost
+/- A sign-extending rewrite of a `zext`. -/
+#guard rejects "window differs" noTypes [zextPre] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v4.i256 = shl 248.i256 v0;
+        v5.i256 = sar 248.i256 v4;
+        return v5;
+}
+"
+#guard rejects "parameters differ" noTypes [zextPre] (zextPost.replace "(v0.i256)" "(v0.i8)")
+#guard rejects "window differs" noTypes [zextPre] (zextPost.replace "or v0 0.i256" "or v0 1.i256")
+/- The `zext` kept. -/
+#guard rejects "differs" noTypes [zextPre] (zextPost.replace "or v0 0.i256" "zext v0 i256")
+
+def zext1Pre : String := "
+func private %f(v0.i1) -> i256 {
+    block0:
+        v1.i256 = zext v0 i256;
+        return v1;
+}
+"
+def zext1Post : String := "
+func private %f(v0.i1) -> i256 {
+    block0:
+        v5.i256 = bitcast v0 i256;
+        return v5;
+}
+"
+#guard accepts noTypes [zext1Pre] zext1Post
+#guard rejects "window differs" noTypes [zext1Pre] (zext1Post.replace "bitcast v0 i256" "or v0 0.i256")
+
+def truncNarrowPre : String := "
+func private %f(v0.i64) -> i32 {
+    block0:
+        v1.i32 = trunc v0 i32;
+        return v1;
+}
+"
+def truncNarrowPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v5.i256 = or v0 0.i256;
+        v6.i256 = and v5 4294967295.i256;
+        return v6;
+}
+"
+/- From a narrow value: the `or` first, then the mask. -/
+#guard accepts noTypes [truncNarrowPre] truncNarrowPost
+/- No mask. -/
+#guard rejects "window differs" noTypes [truncNarrowPre] (truncNarrowPost.replace
+  "v6.i256 = and v5 4294967295.i256;" "v6.i256 = or v5 0.i256;")
+/- Without the `or`. -/
+#guard rejects "window differs" noTypes [truncNarrowPre] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v6.i256 = and v0 4294967295.i256;
+        return v6;
+}
+"
+
+def boundPre (stmt : String) : String := s!"
+func private %f(v0.i256) -> i256 \{
+    block0:
+        {stmt}
+        v2.i32 = trunc v1 i32;
+        v3.i256 = zext v2 i256;
+        return v3;
+}
+"
+def boundPost (stmt out : String) : String := s!"
+func private %f(v0.i256) -> i256 \{
+    block0:
+        {stmt}
+        {out}
+        v9.i256 = or v8 0.i256;
+        return v9;
+}
+"
+
+/- The mask omitted after a `shr`, an `and` with a low mask or a `zext` of an `i1`, each in the block
+    of the `trunc`. -/
+#guard accepts noTypes [boundPre "v1.i256 = shr 224.i256 v0;"]
+  (boundPost "v1.i256 = shr 224.i256 v0;" "v8.i256 = or v1 0.i256;")
+#guard accepts noTypes [boundPre "v1.i256 = and v0 4294967295.i256;"]
+  (boundPost "v1.i256 = and v0 4294967295.i256;" "v8.i256 = or v1 0.i256;")
+#guard accepts noTypes [boundPre "v1.i256 = and 255.i256 v0;"]
+  (boundPost "v1.i256 = and 255.i256 v0;" "v8.i256 = or v1 0.i256;")
+#guard accepts noTypes [boundPre "v1.i256 = and v0 4294967295.i256;"]
+  (boundPost "v1.i256 = and v0 4294967295.i256;" "v8.i256 = and v1 4294967295.i256;")
+/- A bound that is too wide: `and` with a 64-bit mask, `shr 192`. -/
+#guard rejects "window differs" noTypes [boundPre "v1.i256 = and v0 18446744073709551615.i256;"]
+  (boundPost "v1.i256 = and v0 18446744073709551615.i256;" "v8.i256 = or v1 0.i256;")
+#guard rejects "window differs" noTypes [boundPre "v1.i256 = shr 192.i256 v0;"]
+  (boundPost "v1.i256 = shr 192.i256 v0;" "v8.i256 = or v1 0.i256;")
+/- A mask that is not a low mask. -/
+#guard rejects "window differs" noTypes [boundPre "v1.i256 = and v0 4294967294.i256;"]
+  (boundPost "v1.i256 = and v0 4294967294.i256;" "v8.i256 = or v1 0.i256;")
+/- A shift by a variable amount. -/
+#guard rejects "window differs" noTypes [boundPre "v1.i256 = shr v0 v0;"]
+  (boundPost "v1.i256 = shr v0 v0;" "v8.i256 = or v1 0.i256;")
+/- An `or` is no bound. -/
+#guard rejects "window differs" noTypes [boundPre "v1.i256 = or v0 255.i256;"]
+  (boundPost "v1.i256 = or v0 255.i256;" "v8.i256 = or v1 0.i256;")
+/- The narrow `trunc` result used with no mask, whatever the bound. -/
+#guard rejects "window differs" noTypes [boundPre "v1.i256 = add v0 1.i256;"]
+  (boundPost "v1.i256 = add v0 1.i256;" "v8.i256 = or v1 0.i256;")
+
+/-- A bound in another block does not count. -/
+def otherBlockPre : String := "
+func private %f(v0.i256) -> i32 {
+    block0:
+        v1.i256 = shr 224.i256 v0;
+        jump block1;
+
+    block1:
+        v2.i32 = trunc v1 i32;
+        return v2;
+}
+"
+def otherBlockPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i256 = shr 224.i256 v0;
+        jump block1;
+
+    block1:
+        v8.i256 = and v1 4294967295.i256;
+        return v8;
+}
+"
+#guard accepts noTypes [otherBlockPre] otherBlockPost
+#guard rejects "window differs" noTypes [otherBlockPre] (otherBlockPost.replace "and v1 4294967295.i256" "or v1 0.i256")
+
+/-- A mask of an immediate: `or` when the immediate fits, `and` when it does not. -/
+def immTruncPre (c : String) : String := s!"
+func private %f() -> i256 \{
+    block0:
+        v1.i8 = trunc {c}.i256 i8;
+        v2.i256 = zext v1 i256;
+        return v2;
+}
+"
+def immTruncPost (out : String) : String := s!"
+func private %f() -> i256 \{
+    block0:
+        {out}
+        v9.i256 = or v8 0.i256;
+        return v9;
+}
+"
+#guard accepts noTypes [immTruncPre "200"] (immTruncPost "v8.i256 = or 200.i256 0.i256;")
+#guard accepts noTypes [immTruncPre "300"] (immTruncPost "v8.i256 = and 300.i256 255.i256;")
+#guard rejects "window differs" noTypes [immTruncPre "300"] (immTruncPost "v8.i256 = or 300.i256 0.i256;")
+
+/-- A narrow value to an operation that reads only its word, a call with an immediate, an `evm_*`
+    operation, a `br_table`, and a phi. -/
+def wordPost : String := "
+func private %f(v0.i256, v1.i1) -> i256 {
+    block0:
+        evm_sstore 0.i256 v0;
+        v2.i256 = call %g 5.i256;
+        br v1 block1 block2;
+
+    block1:
+        jump block3;
+
+    block2:
+        jump block3;
+
+    block3:
+        v3.i256 = phi (v0 block1) (v2 block2);
+        br_table v3 block4 (7.i256 block1) (9.i256 block2);
+
+    block4:
+        return v3;
+}
+"
+def wordPrefix : String := "
+func private %f(v0.i8, v1.i1) -> i8 {
+    block0:
+        evm_sstore 0.i256 v0;
+        v2.i8 = call %g 5.i8;
+        br v1 block1 block2;
+
+    block1:
+        jump block3;
+
+    block2:
+        jump block3;
+
+    block3:
+        v3.i8 = phi (v0 block1) (v2 block2);
+        br_table v3 block4 (7.i8 block1) (9.i8 block2);
+
+    block4:
+        return v3;
+}
+"
+def gStub : String := "
+func private %g(v0.i8) -> i8 {
+    block0:
+        return v0;
+}
+"
+#guard accepts noTypes [wordPrefix, gStub] wordPost
+#guard rejects "statement differs" noTypes [wordPrefix, gStub] (wordPost.replace "call %g 5.i256" "call %g 6.i256")
+#guard rejects "terminator differs" noTypes [wordPrefix, gStub] (wordPost.replace "(9.i256 block2)" "(9.i64 block2)")
+#guard rejects "terminator differs" noTypes [wordPrefix, gStub] (wordPost.replace "(7.i256 block1)" "(7.i256 block2)")
+#guard rejects "phis differ" noTypes [wordPrefix, gStub] (wordPost.replace "phi (v0 block1) (v2 block2)" "phi (v0 block1) (v0 block2)")
+#guard rejects "phis differ" noTypes [wordPrefix, gStub] (wordPost.replace "v3.i256 = phi" "v3.i8 = phi")
+
+/-! ## Aggregates that the pass leaves alone -/
+
+def aggPre : String := "
+func private %f(v0.i256, v1.*i8) -> i256 {
+    block0:
+        v2.*@S = alloca @S;
+        v3.@S = agg.make @S v0 v0;
+        mstore v2 v3 @S;
+        v4.@S = mload v2 @S;
+        v5.i256 = extract_value v4 1.i256;
+        v6.*i8 = gep v1 3.i64;
+        return v5;
+}
+"
+def aggPost : String := "
+func private %f(v0.i256, v1.*i256) -> i256 {
+    block0:
+        v2.*@S = alloca @S;
+        v3.@S = agg.make @S v0 v0;
+        mstore v2 v3 @S;
+        v4.@S = mload v2 @S;
+        v5.i256 = extract_value v4 1.i256;
+        v6.*i256 = gep v1 3.i256;
+        return v5;
+}
+"
+#guard accepts ts [aggPre] aggPost
+#guard rejects "statement differs" ts [aggPre] (aggPost.replace "gep v1 3.i256" "gep v1 3.i64")
+
+/-! ## What the tier rejects -/
+
+def narrowAddPre : String := "
+func private %f(v0.i64, v1.i64) -> i64 {
+    block0:
+        v2.i64 = add v0 v1;
+        return v2;
+}
+"
+def narrowAddPost : String := "
+func private %f(v0.i256, v1.i256) -> i256 {
+    block0:
+        v5.i256 = add v0 v1;
+        v6.i256 = and v5 18446744073709551615.i256;
+        return v6;
+}
+"
+#guard rejects "tier 3" noTypes [narrowAddPre] narrowAddPost
+
+def narrowLoadPre : String := "
+func private %f(v0.*i64) -> i64 {
+    block0:
+        v1.i64 = mload v0 i64;
+        return v1;
+}
+"
+#guard rejects "tier 2" noTypes [narrowLoadPre] "
+func private %f(v0.*i256) -> i256 {
+    block0:
+        v1.i256 = mload v0 i256;
+        return v1;
+}
+"
+
+def ctzPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i256 = ctz v0;
+        return v1;
+}
+"
+#guard rejects "clz" noTypes [ctzPre] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v3.i256 = not v0;
+        v5.i256 = sub v0 1.i256;
+        v6.i256 = and v5 v3;
+        v7.i256 = clz v6;
+        v9.i256 = sub 256.i256 v7;
+        return v9;
+}
+"
+
+def selectPre : String := "
+func private %f(v0.i1, v1.i256, v2.i256) -> i256 {
+    block0:
+        v3.i256 = select v0 v1 v2;
+        return v3;
+}
+"
+#guard rejects "select" noTypes [selectPre] selectPre
+
+def codeLoadPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v2.i256 = evm_code_load v0;
+        return v2;
+}
+"
+#guard rejects "evm_code_load" noTypes [codeLoadPre] codeLoadPre
+
+#guard rejects "sext" noTypes ["
+func private %f(v0.i8) -> i256 {
+    block0:
+        v1.i256 = sext v0 i256;
+        return v1;
+}
+"] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v4.i256 = shl 248.i256 v0;
+        v5.i256 = sar 248.i256 v4;
+        return v5;
+}
+"
+
+#guard rejects "overflow operation" noTypes ["
+func private %f(v0.i256, v1.i256) -> i256 {
+    block0:
+        (v2.i256, v3.i1) = umulo v0 v1;
+        return v2;
+}
+"] "
+func private %f(v0.i256, v1.i256) -> i256 {
+    block0:
+        v5.i256 = mul v0 v1;
+        return v5;
+}
+"
+
+/-! ## The input must be well typed: it is stuck in H otherwise, and the widened output is not -/
+
+/- A comparison of an `i8` with an `i16`. -/
+#guard rejects "comparison" noTypes ["
+func private %f(v0.i8, v1.i16) -> i1 {
+    block0:
+        v2.i1 = eq v0 v1;
+        return v2;
+}
+"] "
+func private %f(v0.i256, v1.i256) -> i1 {
+    block0:
+        v2.i1 = eq v0 v1;
+        return v2;
+}
+"
+
+/- An `i64` argument to an `i8` parameter. -/
+#guard rejects "call's arguments" noTypes ["
+func private %f(v0.i64) -> i8 {
+    block0:
+        v1.i8 = call %g v0;
+        return v1;
+}
+", gStub] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i256 = call %g v0;
+        return v1;
+}
+"
+
+/- A result of the wrong width at a call. -/
+#guard rejects "call's arguments" noTypes ["
+func private %f(v0.i8) -> i64 {
+    block0:
+        v1.i64 = call %g v0;
+        return v1;
+}
+", gStub] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i256 = call %g v0;
+        return v1;
+}
+"
+
+/- An `mstore` of an `i64` at `i256`. -/
+#guard rejects "mstore" noTypes ["
+func private %f(v0.*i256, v1.i64) {
+    block0:
+        mstore v0 v1 i256;
+        evm_stop;
+}
+"] "
+func private %f(v0.*i256, v1.i256) {
+    block0:
+        mstore v0 v1 i256;
+        evm_stop;
+}
+"
+
+/- A phi of an operand of another width. -/
+#guard rejects "phi operand" noTypes ["
+func private %f(v0.i1, v1.i8, v2.i16) -> i8 {
+    block0:
+        br v0 block1 block2;
+
+    block1:
+        jump block3;
+
+    block2:
+        jump block3;
+
+    block3:
+        v3.i8 = phi (v1 block1) (v2 block2);
+        return v3;
+}
+"] "
+func private %f(v0.i1, v1.i256, v2.i256) -> i256 {
+    block0:
+        br v0 block1 block2;
+
+    block1:
+        jump block3;
+
+    block2:
+        jump block3;
+
+    block3:
+        v3.i256 = phi (v1 block1) (v2 block2);
+        return v3;
+}
+"
+
+/- A return of the wrong width. -/
+#guard rejects "returned values" noTypes ["
+func private %f(v0.i64) -> i8 {
+    block0:
+        return v0;
+}
+"] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        return v0;
+}
+"
+
+/- A use before its definition. -/
+#guard rejects "strict SSA" noTypes ["
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i256 = add v2 v0;
+        v2.i256 = add v0 v0;
+        return v1;
+}
+"] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i256 = add v2 v0;
+        v2.i256 = add v0 v0;
+        return v1;
+}
+"
+
+/-! ## Sections -/
+
+def secOf (types : List String) (text : String) : HSection :=
+  match H.Parse.parseModule (hdr types ++ text) with
+  | .ok m => ⟨m, "main", []⟩
+  | .error e => panic! e
+
+def mainPre : String := "
+func private %main() {
+    block0:
+        v0.i64 = call %g 7.i64;
+        v1.i256 = zext v0 i256;
+        evm_sstore 0.i256 v1;
+        evm_stop;
+}
+
+func private %g(v0.i64) -> i64 {
+    block0:
+        return v0;
+}
+"
+def mainPost : String := "
+func private %main() {
+    block0:
+        v0.i256 = call %g 7.i256;
+        v4.i256 = or v0 0.i256;
+        evm_sstore 0.i256 v4;
+        evm_stop;
+}
+
+func private %g(v0.i256) -> i256 {
+    block0:
+        return v0;
+}
+"
+#guard secWhy (secOf noTypes mainPre) (secOf noTypes mainPost) == none
+#guard (secWhy (secOf noTypes mainPre) (secOf noTypes (mainPost.replace "call %g 7.i256" "call %g 8.i256"))).any
+  (·.2 == "a statement differs")
+/- A function the input does not have. -/
+#guard (secWhy (secOf noTypes mainPre) (secOf noTypes (mainPost ++ "
+func private %extra() {
+    block0:
+        evm_stop;
+}
+"))).any (·.2 == "a function the input does not have")
+/- A changed struct table. -/
+#guard (secWhy (secOf ["type @S = {i1};"] mainPre) (secOf ["type @S = {i256};"] mainPost)).any
+  (has ·.2 "struct table")
+#guard (secWhy (secOf ["type @S = {i1};"] mainPre) (secOf ["type @S = {i1};"] mainPost)).isNone
+#guard check ⟨secOf noTypes mainPre, secOf noTypes mainPre⟩ ⟨secOf noTypes mainPost, secOf noTypes mainPost⟩
+
+end Fe.Sonatina.Stage3.Place.EvmLeg.Tests
