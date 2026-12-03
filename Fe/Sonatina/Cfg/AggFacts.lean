@@ -81,7 +81,7 @@ theorem Val.fitsIn_cells_length (structs : List (String × List Ty)) :
         | int k => simp_all [Ty.hType, Ty.value]
         | ptr _ => simp_all [Ty.value]
         | objRef t => exact absurd ⟨t, rfl⟩ ho
-        | unit | constRef _ => simp [Ty.hType] at hh
+        | unit | constRef _ | enum _ => simp [Ty.hType] at hh
         | struct name =>
           cases v with
           | int _ _ | ptr _ _ | cref _ _ => simp [Val.fitsIn] at hf
@@ -197,7 +197,7 @@ theorem Val.zeroOf_cells (structs : List (String × List Ty)) :
         | int k => simp_all [Val.zeroOf, Ty.value]
         | ptr _ => simp_all [Ty.value]
         | objRef t => exact absurd ⟨t, rfl⟩ ho
-        | unit | constRef _ => simp [Val.zeroOf] at hz
+        | unit | constRef _ | enum _ => simp [Val.zeroOf] at hz
         | struct name =>
           simp only [Val.zeroOf] at hz
           cases hl : structs.lookup name with
@@ -266,7 +266,7 @@ theorem Ty.hType_sizeOf (structs : List (String × List Ty)) :
       cases ty with
       | int k => exact ⟨32, by simp [sizeOf]⟩
       | ptr _ | objRef _ => exact ⟨32, by simp [sizeOf]⟩
-      | unit | constRef _ => simp [Ty.hType] at hh
+      | unit | constRef _ | enum _ => simp [Ty.hType] at hh
       | struct name =>
         simp only [Ty.hType] at hh
         cases hl : structs.lookup name with
@@ -304,7 +304,7 @@ theorem Ty.hType_zeroOf (structs : List (String × List Ty)) :
       cases ty with
       | int k => simp_all [Ty.hType, Val.zeroOf]
       | ptr _ | objRef _ => exact ⟨.int 256 0, by simp [Val.zeroOf]⟩
-      | unit | constRef _ => simp [Ty.hType] at hh
+      | unit | constRef _ | enum _ => simp [Ty.hType] at hh
       | struct name =>
         simp only [Ty.hType] at hh
         cases hl : structs.lookup name with
@@ -352,7 +352,7 @@ theorem Val.zeroOf_fitsIn (structs : List (String × List Ty)) :
     | ptr _ | objRef _ =>
       simp only [Val.zeroOf, Option.some.injEq] at hz
       subst hz; simp [Val.fitsIn]
-    | unit | constRef _ => cases fuel <;> simp [Val.zeroOf] at hz
+    | unit | constRef _ | enum _ => cases fuel <;> simp [Val.zeroOf] at hz
     | struct name =>
       cases fuel with
       | zero => simp [Val.zeroOf] at hz
@@ -523,7 +523,7 @@ theorem State.loadTy_of_cells (structs : List (String × List Ty)) (st : H.State
         | int k => simp_all [Ty.hType, Ty.value]
         | ptr _ => simp_all [Ty.value]
         | objRef t => exact absurd ⟨t, rfl⟩ ho
-        | unit | constRef _ => simp [Ty.hType] at hh
+        | unit | constRef _ | enum _ => simp [Ty.hType] at hh
         | struct name =>
           cases v with
           | int _ _ | ptr _ _ | cref _ _ => simp [Val.fitsIn] at hf
@@ -685,7 +685,7 @@ theorem State.loadTy_fitsIn (structs : List (String × List Ty)) (st : H.State) 
       simp only [State.loadTy, Option.map_eq_some_iff, Prod.mk.injEq] at h
       obtain ⟨v', hv', rfl, -⟩ := h
       exact Val.fitsIn_of_fits (State.load_fits_leaf st (Or.inr (Or.inr ⟨p, rfl⟩)) hv')
-    | unit | constRef _ =>
+    | unit | constRef _ | enum _ =>
       cases fuel <;> simp [State.loadTy, Ty.fieldTys] at h
     | struct name =>
       cases fuel with

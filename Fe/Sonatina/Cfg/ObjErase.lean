@@ -319,13 +319,16 @@ theorem castVal_erase (st : State) (op : CastOp) (x : Val) (ty : Ty) :
     castVal st.erase op x ty = castVal st op x ty := by
   simp [castVal, State.erase_word]
 
-/-- Every instruction but `obj.load` (which reads whether a cell is written) runs on the erased state as
-    it runs on the state, with the state erased. -/
+/-- Every instruction but `obj.load`, `enum.get_tag` and `enum.assert_variant_ref` (which read whether a
+    cell is written) runs on the erased state as it runs on the state, with the state erased. -/
 theorem stepInst_erase (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (inst : HInst)
-    (h : ∀ ty o, inst ≠ .objLoad ty o) :
+    (h : ∀ ty o, inst ≠ .objLoad ty o) (h₂ : ∀ n o, inst ≠ .enumGetTag n o)
+    (h₃ : ∀ n o v, inst ≠ .enumAssertVariantRef n o v) :
     stepInst c I env st.erase inst = (stepInst c I env st inst).erase := by
   cases inst with
   | objLoad ty o => exact absurd rfl (h ty o)
+  | enumGetTag n o => exact absurd rfl (h₂ n o)
+  | enumAssertVariantRef n o v => exact absurd rfl (h₃ n o v)
   | _ =>
     simp only [stepInst, State.erase_word', State.erase_word, State.erase_uword', State.erase_uword,
       binVal_erase, castVal_erase, evmH_erase, State.erase_range, State.erase_load,

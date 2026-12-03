@@ -342,6 +342,9 @@ def whyInst (s : HStmt) : String :=
   | .base (.select ..) | .base (.blackBox _) => "a select or black_box whose operands are not of the result's value type"
   | .base (.ovf ..) => "an overflow operation whose operands are not scalars of one width, or whose results are not an iN and an i1"
   | .base (.sat ..) => "a saturating operation: not proved removable here"
+  | .enumMake .. | .enumTag .. | .enumIsVariant .. | .enumAssertVariant .. | .enumExtract ..
+  | .enumGetTag .. | .enumAssertVariantRef .. | .enumProj .. =>
+    "an enum instruction: not proved removable here"
   | .divOvf .. | .bswap _ => "an overflowing division or bswap: not proved removable here"
   | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objMaterializeStack .. =>
     "an object instruction: not proved removable here"

@@ -219,6 +219,40 @@ theorem stepInst_np_extractConst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st :
     (stepInst c I env st (.extractConst a idx)).NP := by
   np_inst
 
+theorem stepInst_np_enumMake (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (name : String)
+    (variant : Nat) (args : List AggArg) :
+    (stepInst c I env st (.enumMake name variant args)).NP := by
+  np_inst
+
+theorem stepInst_np_enumTag (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (a : Operand) :
+    (stepInst c I env st (.enumTag a)).NP := by
+  np_inst
+
+theorem stepInst_np_enumIsVariant (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (a : Operand)
+    (variant : Nat) : (stepInst c I env st (.enumIsVariant a variant)).NP := by
+  np_inst
+
+theorem stepInst_np_enumAssertVariant (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (a : Operand)
+    (variant : Nat) : (stepInst c I env st (.enumAssertVariant a variant)).NP := by
+  np_inst
+
+theorem stepInst_np_enumGetTag (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (name : String)
+    (obj : Operand) : (stepInst c I env st (.enumGetTag name obj)).NP := by
+  np_inst
+
+theorem stepInst_np_enumAssertVariantRef (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State)
+    (name : String) (obj : Operand) (variant : Nat) :
+    (stepInst c I env st (.enumAssertVariantRef name obj variant)).NP := by
+  np_inst
+
+theorem stepInst_np_enumProj (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (name : String)
+    (obj : Operand) (variant idx : Nat) : (stepInst c I env st (.enumProj name obj variant idx)).NP := by
+  np_inst
+
+theorem stepInst_np_enumExtract (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (a : Operand)
+    (variant idx : Nat) : (stepInst c I env st (.enumExtract a variant idx)).NP := by
+  np_inst
+
 theorem stepInst_np_divOvf (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (dop : DivOvfOp) (a b : Operand) :
     (stepInst c I env st (.divOvf dop a b)).NP := by
   np_inst
@@ -302,6 +336,14 @@ theorem stepInst_np (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (i : 
   | .truncNuw .. => exact stepInst_np_truncNuw c I env st _ _
   | .aggMake .. => exact stepInst_np_aggMake c I env st _ _
   | .extractConst .. => exact stepInst_np_extractConst c I env st _ _
+  | .enumMake .. => exact stepInst_np_enumMake c I env st _ _ _
+  | .enumTag .. => exact stepInst_np_enumTag c I env st _
+  | .enumIsVariant .. => exact stepInst_np_enumIsVariant c I env st _ _
+  | .enumAssertVariant .. => exact stepInst_np_enumAssertVariant c I env st _ _
+  | .enumExtract .. => exact stepInst_np_enumExtract c I env st _ _ _
+  | .enumGetTag .. => exact stepInst_np_enumGetTag c I env st _ _
+  | .enumAssertVariantRef .. => exact stepInst_np_enumAssertVariantRef c I env st _ _ _
+  | .enumProj .. => exact stepInst_np_enumProj c I env st _ _ _ _
   | .divOvf .. => exact stepInst_np_divOvf c I env st _ _ _
   | .bswap .. => exact stepInst_np_bswap c I env st _
   | .objAlloc .. => exact stepInst_np_objAlloc c I env st _

@@ -172,6 +172,7 @@ theorem loadTy_widen (st : H.State) (b : Nat) :
         simp [normM, normMs_eq_map]
     | unit => simp [H.State.loadTy, Ty.fieldTys] at h
     | constRef p => simp [H.State.loadTy, Ty.fieldTys] at h
+    | enum p => simp [tyIn] at ht
 
 /-- A type of H that is not a value and is touched by the pass is a struct or an array (or `unit`). -/
 theorem agg_ty_cases {ty : Ty} (hv : Ty.value ty = false) (hh : Ty.hType T sizeFuel ty = true)
@@ -186,6 +187,7 @@ theorem agg_ty_cases {ty : Ty} (hv : Ty.value ty = false) (hh : Ty.hType T sizeF
   | struct n => exact ⟨by simp, by simp, rfl, by simp [Ty.value, legalTy], by simp⟩
   | unit => exact ⟨by simp, by simp, rfl, by simp [Ty.value, legalTy], by simp⟩
   | constRef p => exact ⟨by simp, by simp, rfl, by simp [Ty.value, legalTy], by simp⟩
+  | enum p => simp [tyIn] at hi
 
 theorem fitsIn_agg {T : List (String × List Ty)} {v : H.Val} {ty : Ty} (hf : v.fitsIn T ty = true)
     (hni : ∀ n, ty ≠ .int n) (hnp : ∀ p, ty ≠ .ptr p) (ho : ∀ p, ty ≠ .objRef p)

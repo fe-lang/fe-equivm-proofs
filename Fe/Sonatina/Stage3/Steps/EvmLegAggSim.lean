@@ -165,7 +165,7 @@ theorem ext_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
         obtain ⟨τ, hτ, hfit⟩ := h2 _ hxe
         rw [hla] at hτ
         obtain rfl := Option.some.inj hτ
-        simp only [H.Val.fitsIn, hfs] at hfit
+        rw [H.Val.fitsIn_agg_of_fieldTys hfs] at hfit
         have hv₀ := fitsEach_get k hfit hk' hk
         have hvF : v₀.fitsIn c.structs F = true := fits_of_compat_any (compat_symm hcm) hv₀
         have hnm := normM_eq_norm hv₀ hn1
@@ -217,7 +217,7 @@ theorem extB_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
         obtain ⟨τ, hτ, hfit⟩ := h2 _ hxe
         rw [hla] at hτ
         obtain rfl := Option.some.inj hτ
-        simp only [H.Val.fitsIn, hfs] at hfit
+        rw [H.Val.fitsIn_agg_of_fieldTys hfs] at hfit
         have hv₀ := fitsEach_get k hfit hk' hk
         cases v₀ with
         | int bits y =>
@@ -573,7 +573,7 @@ theorem mkAgg_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
         obtain ⟨vals, hvals, hv', hfe, hk⟩ :=
           mkParts_run args fs ts e' e'₁ vals' hE hnd hfresh hlen hts hargs hz hr1 hm
         have hfit : (H.Val.agg vals).fitsIn c.structs ty = true := by
-          simp only [H.Val.fitsIn, hfs, hfe]
+          simp only [H.Val.fitsIn_agg_of_fieldTys hfs, hfe]
         refine ⟨.agg vals, ?_, hfit, ⟨_, rfl, ?_⟩⟩
         · rw [hsi]
           simp only [H.stepInst, hvals, hh, hfit, Bool.and_self, ite_true]

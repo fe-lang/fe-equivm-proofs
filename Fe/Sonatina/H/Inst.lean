@@ -569,6 +569,72 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
       | none => .stuck "an extract_value index out of bounds"
     | some _ => .stuck "extract_value of a scalar"
     | none => .stuck "an operand with no value"
+  | .enumMake name variant args =>
+    match args.mapM (evalAggArg c env) with
+    | some vals =>
+      match enumTagBits c.structs name with
+      | some tb =>
+        let v := Val.agg [.int tb variant, .agg vals]
+        if v.fitsIn c.structs (.enum name) then .ok [v] st
+        else .stuck "enum.make of a variant the enum does not have, or of fields that do not fit it"
+      | none => .stuck "enum.make of a type that is no enum"
+    | none => .stuck "an operand with no value"
+  | .enumTag a =>
+    match evalOp env a with
+    | some v => match v.enumParts with
+      | some (bits, t, _) => .ok [.int bits t] st
+      | none => .stuck "enum.tag of a value that is no enum"
+    | none => .stuck "an operand with no value"
+  | .enumIsVariant a variant =>
+    match evalOp env a with
+    | some v => match v.enumParts with
+      | some (_, t, _) => .ok [.int 1 (if t == variant then 1 else 0)] st
+      | none => .stuck "enum.is_variant of a value that is no enum"
+    | none => .stuck "an operand with no value"
+  | .enumAssertVariant a variant =>
+    match evalOp env a with
+    | some v => match v.enumParts with
+      | some (_, t, _) => if t == variant then .ok [] st else .ub
+      | none => .stuck "enum.assert_variant of a value that is no enum"
+    | none => .stuck "an operand with no value"
+  | .enumExtract a variant idx =>
+    match evalOp env a with
+    | some v => match v.enumParts with
+      | some (_, t, fs) =>
+        if t == variant then match fs[idx]? with
+          | some x => .ok [x] st
+          | none => .stuck "an enum.extract index out of bounds"
+        else .ub
+      | none => .stuck "enum.extract of a value that is no enum"
+    | none => .stuck "an operand with no value"
+  | .enumGetTag name obj =>
+    match enumEntry c.structs name with
+    | some (tb, vs) => match evalOp env obj with
+      | some x =>
+        if x.isScalar then match st.enumTagAt tb vs.length x with
+          | some t => .ok [.int tb t] st
+          | none => .ub
+        else .stuck "an aggregate operand of a scalar instruction"
+      | none => .stuck "an operand with no value"
+    | none => .stuck "enum.get_tag of a type that is no enum"
+  | .enumAssertVariantRef name obj variant =>
+    match enumEntry c.structs name with
+    | some (tb, vs) => match evalOp env obj with
+      | some x =>
+        if x.isScalar then match st.enumTagAt tb vs.length x with
+          | some t => if t == variant then .ok [x] st else .ub
+          | none => .ub
+        else .stuck "an aggregate operand of a scalar instruction"
+      | none => .stuck "an operand with no value"
+    | none => .stuck "enum.assert_variant_ref of a type that is no enum"
+  | .enumProj name obj variant idx =>
+    match enumFieldOffset c.structs (sizeOf c.structs sizeFuel) name variant idx with
+    | some off => match evalOp env obj with
+      | some (.ptr blk o) => .ok [.ptr blk ((o + off) % 2 ^ 256)] st
+      | some (.int _ n) => .ok [.int 256 ((n + off) % 2 ^ 256)] st
+      | some (.agg _) => .stuck "an aggregate operand of a scalar instruction"
+      | none => .stuck "an operand with no value"
+    | none => .stuck "an enum.proj H does not define"
   | .divOvf dop a b =>
     match evalOp env a with
     | some x =>
@@ -765,7 +831,7 @@ def stepTerm (I : ExecutionEnv) (env : HEnv) (st : State) : HTerm → TRes
       | some x, some vals =>
         if x.isScalar then match (vals.find? (·.1 == w x)).map (·.2) <|> d with
           | some dest => .goto dest
-          | none => .stuck "a br_table with no case for its scrutinee and no default"
+          | none => .halt .ub
         else .stuck "an aggregate operand of a scalar instruction"
       | _, _ => .stuck "an operand with no value"
     | .ret vs => match vs.mapM (evalOp env) with

@@ -64,6 +64,18 @@ theorem tyIn_array {f : Nat} {e : Ty} {n : Nat} (h : tyIn T' T (f + 1) (.array e
     tyIn T' T f e = true := by
   simpa [tyIn] using h
 
+/-- A type the pass touches is no enum (the enums are lowered before it, as the objects). -/
+theorem tyIn_ne_enum {f : Nat} {t : Ty} (h : tyIn T' T f t = true) : ∀ n, t ≠ .enum n := by
+  intro n he; subst he; simp [tyIn] at h
+
+theorem legalMem_ne_enum {t : Ty} (h : ∀ n, t ≠ .enum n) : ∀ n, legalMem t ≠ .enum n := by
+  intro n he
+  cases t with
+  | enum m => exact h m rfl
+  | array e k => rw [legalMem_array] at he; cases he
+  | int _ => rw [legalMem_int] at he; cases he
+  | ptr _ | struct _ | unit | objRef _ | constRef _ => simp [legalMem, legalTy] at he
+
 theorem tyIn_mono : ∀ (f : Nat) (t : Ty), tyIn T' T f t = true → tyIn T' T (f + 1) t = true
   | 0, t, h => by cases t <;> simp [tyIn] at h ⊢
   | f + 1, t, h => by
@@ -77,6 +89,7 @@ theorem tyIn_mono : ∀ (f : Nat) (t : Ty), tyIn T' T f t = true → tyIn T' T (
       | some fs => exact List.all_eq_true.mpr fun t ht => tyIn_mono f t (hf fs hl t ht)
     | array e n => simpa [tyIn] using tyIn_mono f e (tyIn_array h)
     | objRef e => simp [tyIn] at h
+    | enum e => simp [tyIn] at h
     | _ => simp [tyIn]
 
 theorem tyIn_le {f g : Nat} (hfg : f ≤ g) {t : Ty} (h : tyIn T' T f t = true) :
@@ -162,6 +175,7 @@ theorem sizeOf_widen :
           simp only [Option.map_some]
           show List.foldlM _ 0 (fs.map legalMem) = List.foldlM _ 0 fs
           exact foldlM_sizeOf_widen fuel (fun t' h' => (ih t' h').2) fs (hf fs hl) 0
+      | enum _ => simp [tyIn] at ht
       | _ => simp [legalTy, H.sizeOf]
     refine ⟨key, ?_⟩
     cases t with
@@ -412,7 +426,7 @@ theorem fitsIn_normM :
   | .cref g p, t, fuel, ht, h => by
     cases t <;> first | (simp [H.Val.fitsIn] at h; done) | simp [normM, H.Val.fitsIn, legalMem, legalTy]
   | .agg fs, t, fuel, ht, h => by
-    simp only [H.Val.fitsIn] at h
+    rw [H.Val.fitsIn_agg_of_ne_enum (tyIn_ne_enum ht)] at h
     cases hf : Ty.fieldTys T t with
     | none => simp [hf] at h
     | some tys =>
@@ -435,7 +449,8 @@ theorem fitsIn_normM :
             rw [(List.mem_replicate.mp ht').2]
             exact tyIn_array ht
           | _ => simp [Ty.fieldTys] at hf
-        simp only [normM, H.Val.fitsIn, hf']
+        simp only [normM]
+        rw [H.Val.fitsIn_agg_of_ne_enum (legalMem_ne_enum (tyIn_ne_enum ht)), hf']
         exact fitsEach_normMs fs tys fuel hts h
 
 theorem fitsEach_normMs :
@@ -521,7 +536,11 @@ theorem normM_stable :
   | .ptr _ _, _, _, _, _ => rfl
   | .cref _ _, _, _, _, _ => rfl
   | .agg fs, t, fuel, hs, h => by
-    simp only [H.Val.fitsIn] at h
+    by_cases hen : ∃ n, t = .enum n
+    · obtain ⟨n, rfl⟩ := hen
+      cases fuel <;> simp [stableTy] at hs
+    have hne : ∀ n, t ≠ .enum n := fun n h => hen ⟨n, h⟩
+    rw [H.Val.fitsIn_agg_of_ne_enum hne] at h
     cases fuel with
     | zero => cases t <;> simp [stableTy] at hs <;> simp [H.Val.fitsIn, Ty.fieldTys] at h
     | succ fuel =>
@@ -625,6 +644,7 @@ theorem fitsIn_stable :
           rw [(List.mem_replicate.mp ht).2]; exact hs)
           (fun t ht' => by rw [(List.mem_replicate.mp ht').2]; exact tyIn_array ht)
         simpa [List.map_replicate] using this
+      | enum _ => simp [tyIn] at ht
       | _ => simp [legalMem, legalTy, legalTy_array, H.Val.fitsIn, Ty.fieldTys]
 
 theorem fitsEach_stable :

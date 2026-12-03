@@ -10,8 +10,8 @@ import Fe.Sonatina.Stage3.Steps.Slice3e
   (FeCodeScalar, FeConstant, FeScalarStore, FeERC20, Aborter, WETH9: 22, 7, 23, 49, 13 and 62 functions) and refused with its
   reason where it does not (`NestedMsgReceiver`: an object allocated in the heap; `Store`: the pass changed the
   declarations, which the checker asks unchanged); `obj_byval_abi` and `const_data` list functions in some sidecars and
-  have the empty check only (`MultiToken`); a function whose text before a pass H cannot read (`enum.*`, `const.*`,
-  `enumtag`) makes that pass's step unread, with the reason; `StorageOther` has no step at all and is accepted;
+  have the empty check only (`MultiToken`); a function whose text before a pass H cannot read (`const.*`)
+  makes that pass's step unread, with the reason; `StorageOther` has no step at all and is accepted;
 - mutants of FeConstant's accepted `obj_lower` step: a listed function that differs from the one before the pass, and a
   step with declarations before it, are refused with the checker's reason;
 - the reader on the record: a text H cannot read, a pass that adds a function or changes the declarations where its step
@@ -84,12 +84,19 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
   let (f, h) ← loadFront "Fe/Sonatina/Stage3/Place/Tests/MultiToken.O0.sidecar.json"
   unless listed f == [0, 0, 0, 0, 8, 0, 0, 23, 0, 0] do fail s!"MultiToken: {listed f}"
   unless refusals f h == ["obj_byval_abi"] do fail s!"MultiToken: {refusals f h}"
-  -- a text H cannot read: an enum, a constant region: that pass's step is unread, with the reason; the others are
-  -- as they are
+  -- a text with enum instructions is read, and its pass is refused by the checker with its reason (`obj_lower`: the pass
+  -- adds the lowered enum's struct, which the checker asks unchanged; `obj_byval_abi`: it lists functions)
+  for (n, file, pass, sec, sub) in [
+      ("Response", path "Response", "obj_lower", "runtime", "the pass changed the declarations"),
+      ("ZeroOptionC", path "ZeroOptionC", "obj_lower", "runtime", "the pass changed the declarations"),
+      ("Identity", "Fe/Sonatina/Stage3/Place/Tests/Identity.O0.sidecar.json", "obj_byval_abi", "runtime",
+        "a function the pass changed")] do
+    let (f, h) ← loadFront file
+    match (Early.Front.verdicts f h).findSome? id with
+    | some (p, s, r) => unless p == pass && s == sec && (r.splitOn sub).length > 1 do fail s!"{n}: {p}: {s}: {r}"
+    | w => fail s!"{n}: why {repr w}"
+  -- a text H cannot read: a constant region: that pass's step is unread, with the reason; the others are as they are
   for (n, file, pass, sub) in [
-      ("Response", path "Response", "obj_lower", "unsupported instruction enum.make"),
-      ("ZeroOptionC", path "ZeroOptionC", "obj_lower", "unsupported instruction enum.assert_variant"),
-      ("Identity", "Fe/Sonatina/Stage3/Place/Tests/Identity.O0.sidecar.json", "obj_byval_abi", "unsupported type enumtag"),
       ("Probe", "Fe/Sonatina/Stage3/Place/Tests/Probe.O0.sidecar.json", "const_data", "unsupported instruction const.ref")] do
     let (f, h) ← loadFront file
     match (Early.Front.verdicts f h).findSome? id with

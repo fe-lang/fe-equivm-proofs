@@ -287,6 +287,14 @@ theorem ValRel.fits_eq {v' v : H.Val} (h : ValRel ρ v' v) (ty : Ty) : v'.fits t
   | agg hs => rfl
   | cref => rfl
 
+/-- Related aggregates have the same enum shape: the tag is an integer, equal on both sides. -/
+theorem ValsRel.enumShape_eq (structs : List (String × List Ty)) (ty : Ty) :
+    ∀ {vs' vs : List H.Val}, ValsRel ρ vs' vs → H.enumShape structs ty vs' = H.enumShape structs ty vs
+  | _, _, .nil => rfl
+  | _, _, .cons (.int) _ => by cases ty <;> rfl
+  | _, _, .cons (.ptr _) _ => by cases ty <;> rfl
+  | _, _, .cons (.agg _) _ => by cases ty <;> rfl
+
 mutual
 /-- Related values are of the same types: the fits of an aggregate are those of its fields. -/
 theorem ValRel.fitsIn_eq (structs : List (String × List Ty)) :
@@ -295,10 +303,18 @@ theorem ValRel.fitsIn_eq (structs : List (String × List Ty)) :
   | _, _, .ptr _, ty => by cases ty <;> rfl
   | _, _, .cref, _ => rfl
   | _, _, .agg hs, ty => by
-    simp only [H.Val.fitsIn]
-    cases ty.fieldTys structs with
-    | none => rfl
-    | some tys => exact ValsRel.fitsEach_eq structs hs tys
+    by_cases hen : ∃ name, ty = .enum name
+    · obtain ⟨name, rfl⟩ := hen
+      simp only [H.Val.fitsIn]
+      rw [ValsRel.enumShape_eq structs (.enum name) hs]
+      cases H.enumShape structs (.enum name) _ with
+      | none => rfl
+      | some tys => exact ValsRel.fitsEach_eq structs hs tys
+    · have hne : ∀ n, ty ≠ .enum n := fun n h => hen ⟨n, h⟩
+      rw [H.Val.fitsIn_agg_of_ne_enum hne, H.Val.fitsIn_agg_of_ne_enum hne]
+      cases ty.fieldTys structs with
+      | none => rfl
+      | some tys => exact ValsRel.fitsEach_eq structs hs tys
 
 theorem ValsRel.fitsEach_eq (structs : List (String × List Ty)) :
     ∀ {vs' vs : List H.Val}, ValsRel ρ vs' vs → ∀ tys, H.Val.fitsEach structs vs' tys = H.Val.fitsEach structs vs tys
@@ -1360,6 +1376,7 @@ theorem zeroOf_rel (structs : List (String × List Ty)) :
       · cases h; exact .int
       · cases h
     | ptr t | objRef t => simp only [H.Val.zeroOf, Option.some.injEq] at h; subst h; exact .int
+    | enum name => simp [H.Val.zeroOf] at h
     | struct name =>
       rcases hl : structs.lookup name with _ | tys
       · simp [H.Val.zeroOf, hl] at h
@@ -1497,6 +1514,59 @@ local macro "psplit " pf:term " with " n:ident : tactic =>
              obtain ⟨v, hv, $n⟩ := $pf hv'
              rw [hv]
              dsimp only))
+
+/-- The tag of an enum object is read the same from related states and references. -/
+theorem StRel.enumTagAt_rel (hs : StRel ρ st' st) (tb n : Nat) {x' x : H.Val} (hx : ValRel ρ x' x) :
+    st'.enumTagAt tb n x' = st.enumTagAt tb n x := by
+  unfold H.State.enumTagAt
+  have hr := hs.range_rel hx 32
+  revert hr
+  generalize st'.range x' 32 = r1
+  generalize st.range x 32 = r2
+  intro hr
+  cases hr with
+  | none => rfl
+  | some hrr =>
+    cases hrr with
+    | empty => rfl
+    | «at» hm =>
+      rename_i b' b o
+      dsimp only
+      rw [forall₂_all_written (hs.cellsAt_rel hm o 32)]
+      split
+      · have hl := hs.load_rel hm o (.int tb)
+        revert hl
+        generalize st'.load b' o (.int tb) = l1
+        generalize st.load b o (.int tb) = l2
+        intro hl
+        cases hl with
+        | none => rfl
+        | some hv => cases hv <;> rfl
+      · rfl
+
+/-- Related enum values have the same tag and related fields of the active variant. -/
+theorem ValRel.enumParts_rel {ρ : Inj} {v' v : H.Val} (h : ValRel ρ v' v) {bits t : Nat}
+    {fs' : List H.Val} (hp : v'.enumParts = some (bits, t, fs')) :
+    ∃ fs, v.enumParts = some (bits, t, fs) ∧ ValsRel ρ fs' fs := by
+  cases h with
+  | int => simp [H.Val.enumParts] at hp
+  | ptr _ => simp [H.Val.enumParts] at hp
+  | agg hs =>
+    rcases hs with _ | ⟨h1, hs⟩
+    · simp [H.Val.enumParts] at hp
+    rcases hs with _ | ⟨h2, hs⟩
+    · simp [H.Val.enumParts] at hp
+    rcases hs with _ | ⟨h3, hs⟩
+    · cases h1 with
+      | int =>
+        cases h2 with
+        | agg hf =>
+          simp [H.Val.enumParts] at hp
+          obtain ⟨rfl, rfl, rfl⟩ := hp
+          exact ⟨_, rfl, hf⟩
+        | _ => simp [H.Val.enumParts] at hp
+      | _ => simp [H.Val.enumParts] at hp
+    · simp [H.Val.enumParts] at hp
 
 /-- Every instruction other than `alloca`, `evm_malloc` and `call` (which the relation runs) of
     related environments and states ends related, at the same world: the output's result is
@@ -1787,6 +1857,122 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
     split
     · exact IResRel.ok (.cons (ValRel.agg' hvr) .nil) hs
     · exact True.intro
+  | enumMake name variant args =>
+    simp only [H.stepInst]
+    psplit mapM_evalAggArg_rel c he args with hvr
+    split
+    · rename_i tb _
+      have hr : ValRel ρ (.agg [.int tb variant, .agg v']) (.agg [.int tb variant, .agg v]) :=
+        .agg (.cons .int (.cons (ValRel.agg' hvr) .nil))
+      rw [hr.fitsIn_eq c.structs (.enum name)]
+      split
+      · exact IResRel.ok (.cons hr .nil) hs
+      · exact True.intro
+    · exact True.intro
+  | enumTag a =>
+    simp only [H.stepInst]
+    split
+    · rename_i x' hx'
+      obtain ⟨x, hx, hxr⟩ := evalOp_rel he hx'
+      rw [hx]
+      dsimp only
+      split
+      · rename_i bits t fs' hp'
+        obtain ⟨fs, hp, -⟩ := hxr.enumParts_rel hp'
+        rw [hp]
+        exact IResRel.ok (.cons .int .nil) hs
+      · exact True.intro
+    · exact True.intro
+  | enumIsVariant a variant =>
+    simp only [H.stepInst]
+    split
+    · rename_i x' hx'
+      obtain ⟨x, hx, hxr⟩ := evalOp_rel he hx'
+      rw [hx]
+      dsimp only
+      split
+      · rename_i bits t fs' hp'
+        obtain ⟨fs, hp, -⟩ := hxr.enumParts_rel hp'
+        rw [hp]
+        exact IResRel.ok (.cons .int .nil) hs
+      · exact True.intro
+    · exact True.intro
+  | enumAssertVariant a variant =>
+    simp only [H.stepInst]
+    split
+    · rename_i x' hx'
+      obtain ⟨x, hx, hxr⟩ := evalOp_rel he hx'
+      rw [hx]
+      dsimp only
+      split
+      · rename_i bits t fs' hp'
+        obtain ⟨fs, hp, -⟩ := hxr.enumParts_rel hp'
+        rw [hp]
+        dsimp only
+        split
+        · exact IResRel.ok .nil hs
+        · exact True.intro
+      · exact True.intro
+    · exact True.intro
+  | enumExtract a variant idx =>
+    simp only [H.stepInst]
+    split
+    · rename_i x' hx'
+      obtain ⟨x, hx, hxr⟩ := evalOp_rel he hx'
+      rw [hx]
+      dsimp only
+      split
+      · rename_i bits t fs' hp'
+        obtain ⟨fs, hp, hfs⟩ := hxr.enumParts_rel hp'
+        rw [hp]
+        dsimp only
+        split
+        · have hk := ValsRel.getElem?_rel hfs idx
+          revert hk
+          generalize fs'[idx]? = a1
+          generalize fs[idx]? = a2
+          intro hk
+          cases hk with
+          | none => exact True.intro
+          | some hv => exact IResRel.ok (.cons hv .nil) hs
+        · exact True.intro
+      · exact True.intro
+    · exact True.intro
+  | enumGetTag name obj =>
+    rcases hE : H.enumEntry c.structs name with _ | ⟨tb, vs⟩
+    · simp only [H.stepInst, hE]
+      exact True.intro
+    · simp only [H.stepInst, hE]
+      osplit hxr
+      rw [hs.enumTagAt_rel tb vs.length hxr]
+      split
+      · exact IResRel.ok (.cons .int .nil) hs
+      · exact True.intro
+  | enumAssertVariantRef name obj variant =>
+    rcases hE : H.enumEntry c.structs name with _ | ⟨tb, vs⟩
+    · simp only [H.stepInst, hE]
+      exact True.intro
+    · simp only [H.stepInst, hE]
+      osplit hxr
+      rw [hs.enumTagAt_rel tb vs.length hxr]
+      split
+      · split
+        · exact IResRel.ok (.cons hxr .nil) hs
+        · exact True.intro
+      · exact True.intro
+  | enumProj name obj variant idx =>
+    rcases hoff : H.enumFieldOffset c.structs (H.sizeOf c.structs H.sizeFuel) name variant idx with _ | off
+    · simp only [H.stepInst, hoff]
+      exact True.intro
+    rcases hx : H.evalOp e' obj with _ | x'
+    · simp only [H.stepInst, hoff, hx]
+      exact True.intro
+    obtain ⟨x, hx2, hxr⟩ := evalOp_rel he hx
+    simp only [H.stepInst, hoff, hx, hx2]
+    cases hxr with
+    | int => exact IResRel.ok (.cons .int .nil) hs
+    | ptr hm => exact IResRel.ok (.cons (.ptr hm) .nil) hs
+    | agg _ => exact True.intro
   | divOvf dop a b =>
     simp only [H.stepInst]
     osplit hxr

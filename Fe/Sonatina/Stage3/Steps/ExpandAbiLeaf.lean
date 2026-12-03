@@ -281,7 +281,8 @@ theorem leaves_valAtPath (structs : List (String × List Ty)) :
       | ptr b o => rw [fitsIn_scalar_fieldTys (by rfl) hft] at hf; cases hf
       | cref g p => rw [fitsIn_cref_fieldTys hft] at hf; cases hf
       | agg fs =>
-        simp only [H.Val.fitsIn, hft] at hf
+        rw [H.Val.fitsIn_agg_of_ne_enum (Ty.ne_enum_of_fieldTys hft)] at hf
+        simp only [hft] at hf
         have := fields_valAtPath structs fuel' ih tys fs fs 0 lss (by simp) hf hm
         simpa [H.Val.leaves_agg] using this
 
@@ -307,6 +308,7 @@ theorem hType_fields {structs : List (String × List Ty)} {fuel : Nat} {T : Ty} 
   | unit => simp [Ty.fieldTys] at hft
   | objRef p => simp [Ty.fieldTys] at hft
   | constRef p => simp [Ty.fieldTys] at hft
+  | enum p => simp [Ty.fieldTys] at hft
 
 theorem fields_inj (structs : List (String × List Ty)) (fuel : Nat)
     (ih : ∀ (T : Ty) (v₁ v₂ : H.Val) (r₁ r₂ : List H.Val), Ty.hType structs fuel T = true →
@@ -376,6 +378,7 @@ theorem leaves_inj (structs : List (String × List Ty)) :
         H.Val.leaves_scalar (fitsIn_objRef_isScalar h₂)] at h
       simpa using h
     | constRef _ => simp [Ty.hType] at hT
+    | enum _ => simp [Ty.hType] at hT
   | succ n ih =>
     intro T v₁ v₂ r₁ r₂ hT h₁ h₂ h
     by_cases hobj : ∃ p, T = .objRef p
@@ -401,6 +404,7 @@ theorem leaves_inj (structs : List (String × List Ty)) :
         | unit => simp [Ty.hType] at hT
         | objRef p => exact (hobj ⟨p, rfl⟩).elim
         | constRef _ => simp [Ty.hType] at hT
+        | enum _ => simp [Ty.hType] at hT
       cases v₁ with
       | int b x => rw [fitsIn_scalar_fieldTys (by rfl) hft] at h₁; cases h₁
       | ptr b o => rw [fitsIn_scalar_fieldTys (by rfl) hft] at h₁; cases h₁
@@ -411,7 +415,8 @@ theorem leaves_inj (structs : List (String × List Ty)) :
         | ptr b o => rw [fitsIn_scalar_fieldTys (by rfl) hft] at h₂; cases h₂
         | cref g p => rw [fitsIn_cref_fieldTys hft] at h₂; cases h₂
         | agg fs₂ =>
-          simp only [H.Val.fitsIn, hft] at h₁ h₂
+          rw [H.Val.fitsIn_agg_of_ne_enum (Ty.ne_enum_of_fieldTys hft)] at h₁ h₂
+          simp only [hft] at h₁ h₂
           simp only [H.Val.leaves_agg] at h
           obtain ⟨hfs, hr⟩ := fields_inj structs n (fun T v₁ v₂ r₁ r₂ => ih T v₁ v₂ r₁ r₂) tys fs₁ fs₂ r₁ r₂
             (hType_fields hT hft) h₁ h₂ h

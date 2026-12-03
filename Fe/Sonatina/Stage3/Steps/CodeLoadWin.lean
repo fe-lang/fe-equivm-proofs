@@ -311,6 +311,7 @@ theorem fitsIn_wordLt {structs : List (String × List Ty)} {ty : Ty} {v : H.Val}
   | array _ _ => simp [H.Val.fitsIn] at hf
   | unit => simp [H.Val.fitsIn] at hf
   | constRef _ => simp [H.Val.fitsIn] at hf
+  | enum _ => simp [H.Val.fitsIn] at hf
 
 theorem WB.foldl {structs : List (String × List Ty)} :
     ∀ (l : List ((Nat × Ty) × H.Val)) {e : HEnv}, WB e →

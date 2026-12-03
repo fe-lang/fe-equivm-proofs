@@ -54,6 +54,7 @@ theorem gepWalk_shape {c : FCtx} {vm : VM} :
     | unit => simp [gepWalk] at h
     | objRef _ => simp [gepWalk] at h
     | constRef _ => simp [gepWalk] at h
+    | enum _ => simp [gepWalk] at h
     | ptr elem => ?_
     | array elem n => ?_
     all_goals
@@ -168,6 +169,7 @@ theorem gepWalk_run {c : FCtx} {vm : VM} (cM : Ctx) (word : H.Val → Nat) :
     | unit => simp [gepWalk] at h
     | objRef _ => simp [gepWalk] at h
     | constRef _ => simp [gepWalk] at h
+    | enum _ => simp [gepWalk] at h
     | ptr elem => ?_
     | array elem n => ?_
     all_goals
