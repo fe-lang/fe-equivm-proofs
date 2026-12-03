@@ -29,11 +29,19 @@ stay in place, widened; narrow `not` is `xor` with the mask; `sext` is `shl (256
 (then the mask for a narrow result); a narrow `mstore` stores the widened value at `i256`; narrow `uaddo`,
 `usubo`, `umulo` are the 256-bit operation, the mask and the flag (`ne` raw masked, or `lt a b`).
 
-What this tier rejects, with the reason: signed comparisons, `sar`, `neg`, division and `clz` on narrow
-values, `mload` at a narrow type and `trunc_nuw` (both undecided), `mstore` at `i1`, a changed struct
-table (tier 2), the signed overflow operations, `evm_sdiv`/`evm_smod` (the pass copies them to a new
-id), `evm_code_load` (an added `alloca`), `select` (the pass lowers it to `xor`/`and`/`xor`, which
-drops a pointer's origin: **not provable as H stands**), generic division (stuck in H), `sat`.
+Tier S7b adds, on top of tier C: the overflow divisions (`evm_udivo` is `evm_udiv` and `eq b 0`), narrow
+and aggregate `mload`, `trunc_nuw` (`or x 0`), narrow `sar` (the sign extension, the shift, the mask),
+`mstore` at `i1` (a `bitcast`, then an `i256` store), `evm_mstore8`/`evm_udiv`/`evm_umod` of narrow
+operands in place, `bswap` (a halving step per half: `shr`, mask, mask, `shl`, `or`), `ctz`
+(`not`/`xor`, `sub 1`, `and`, `clz`, `sub 256`) and the signed comparisons of narrow operands (both
+sign-extended, then `slt`/`sgt`; `sle`/`sge` add `is_zero`).  The proofs of the narrow `mload`,
+`trunc_nuw` and `ctz` take the rules of H that `chain-h-narrow` adds as hypotheses (`Rules`).
+
+What the checker still rejects, with the reason: `neg`, division and `clz` on narrow values, a changed
+struct table (tier 2), the signed overflow operations, `evm_sdiv`/`evm_smod` (the pass copies them to a
+new id), `evm_sdivo`, `evm_code_load` (an added `alloca`), `select` (the pass lowers it to
+`xor`/`and`/`xor`, which drops a pointer's origin: **not provable as H stands**), generic division
+(stuck in H), `sat`, and the `umulo` whose flag the pass folds into a later statement.
 
 The input must be well typed for H (`inPlaceWhy` and the windows): an ill-typed narrow program is
 stuck in the input while the widened output runs, which no refinement excuses.  `infer` reads the
@@ -358,6 +366,9 @@ inductive RK where
   | storeB (a x : Operand)
   /-- `d.iK = bswap a`, `K` one of 16, 32, 64, 128: the network of halving steps (`bsWin`). -/
   | bswapN (d k : Nat) (a : Operand)
+  /-- `d.i1 = slt/sgt/sle/sge a b` of two `K`-bit operands: both sign-extended to 256 bits (`sextWin`), then
+      `slt`/`sgt` of the extensions; `sle`/`sge` is the `is_zero` of the opposite one. -/
+  | scmpN (d k : Nat) (op : CmpOp) (a b : Operand)
   /-- `d.iK = ctz a`, `K` narrow or 256: `f = xor a (2^K-1)` (`not a` at 256 bits), `b = sub a 1`, `l = and b f`,
       `c = clz l` and `d' = sub 256 c` (`ctzWin`). -/
   | ctzW (d k : Nat) (a : Operand)
@@ -558,6 +569,11 @@ def bsWin (k : Nat) : List Nat → Operand → List Nat → List HStmt
     bsBlock k h word i₁ i₂ i₃ i₄ i₅ ++ bsWin k hs (.var i₅) ids
   | _, _, _ => []
 
+/-- The sign extension of a narrow word to 256 bits: `shl (256 - k)` then `sar (256 - k)`. -/
+def sextWin (k : Nat) (a : Operand) (t u : Nat) : List HStmt :=
+  [⟨[(t, .int 256)], .base (.bin .shl (.imm 256 (256 - k)) a)⟩,
+   ⟨[(u, .int 256)], .base (.bin .sar (.imm 256 (256 - k)) (.var t))⟩]
+
 /-- The five statements of a `ctz`: the bits below the lowest set bit of the word, `clz` of them, and the
     difference from 256. -/
 def ctzWin (k : Nat) (word : Operand) (i₁ i₂ i₃ i₄ i₅ : Nat) : List HStmt :=
@@ -566,6 +582,20 @@ def ctzWin (k : Nat) (word : Operand) (i₁ i₂ i₃ i₄ i₅ : Nat) : List HS
    ⟨[(i₃, .int 256)], .base (.bin .and (.var i₂) (.var i₁))⟩,
    ⟨[(i₄, .int 256)], .base (.clz (.var i₃))⟩,
    ⟨[(i₅, .int 256)], .base (.bin .sub (.imm 256 256) (.var i₄))⟩]
+
+/-- A signed comparison of two operands of one narrow width, the result `i1`. -/
+def scmpOk (D : List (Nat × Ty)) (τ : Ty) (op : CmpOp) (a b : Operand) : Option Nat :=
+  if (match op with | .slt | .sgt | .sle | .sge => true | _ => false) then
+    match opBits D a with
+    | some k => if narrow k && opBits D b == some k && decide (τ = .int 1) then some k else none
+    | none => none
+  else none
+
+/-- A signed comparison of two narrow operands is a window; any other comparison is as `classifySame`. -/
+def classifyScmp (D : List (Nat × Ty)) (d : Nat) (τ : Ty) (op : CmpOp) (a b : Operand) : RK :=
+  match scmpOk D τ op a b with
+  | some k => .scmpN d k op a b
+  | none => classifySame D d τ (.base (.cmp op a b))
 
 /-- A `ctz` of a narrow or 256-bit word is a window. -/
 def classifyCtz (D : List (Nat × Ty)) (d : Nat) (τ : Ty) (a : Operand) : RK :=
@@ -638,6 +668,7 @@ def classify (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HS
     | none => .error "a sext of an ill-typed operand"
   | _, .base (.cast .sext ..) => .error "a sext outside the tier"
   | [(d, τ)], .base (.not a) => .ok (classifyNot D d τ a)
+  | [(d, τ)], .base (.cmp op a b) => .ok (classifyScmp D d τ op a b)
   | [(d, τ)], .base (.bin op a b) => .ok (classifyBin D d τ op a b)
   | [(d, τ)], .base (.mload a ty) => .ok (classifyLoad structs D d τ a ty)
   | [(d, τ)], .truncNuw x ty => .ok (classifyTN D d τ x ty)
@@ -668,6 +699,8 @@ def RK.winLen : RK → Nat
   | .storeB .. => 2
   | .bswapN _ k _ => 5 * (bsHalves k).length
   | .ctzW .. => 5
+  | .scmpN _ _ .slt .. | .scmpN _ _ .sgt .. => 5
+  | .scmpN .. => 6
   | .sext _ _ m _ => if m == 256 then 2 else 3
 
 /-- The ids an input statement's results are replaced by, given those of its window, and the replaced
@@ -685,6 +718,7 @@ def RK.renPairs : RK → List Nat → List (Nat × Nat)
   | .loadB d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
   | .bswapN d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
   | .ctzW d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
+  | .scmpN d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
   | .ovfN _ d f .., ids => match ids with | [_, i, j] => [(d, i), (f, j)] | _ => []
   | .mkAgg .., _ | .ext .., _ | .same .., _ | .loadAgg .., _ | .storeB .., _ => []
   | .extB d .., ids => match ids with | [_, j] => [(d, j)] | _ => []
@@ -701,6 +735,7 @@ def RK.tmpIds : RK → List Nat → List Nat
   | .storeB .., ids => ids.take 1
   | .bswapN .., ids => ids.dropLast
   | .ctzW .., ids => ids.dropLast
+  | .scmpN .., ids => ids.dropLast
   | _, _ => []
 
 /-- The operand `x` is below `2 ^ t` by an earlier statement of its block, or is an immediate that is. -/
@@ -846,6 +881,26 @@ def expectWins (bnd : List (Nat × Nat)) (ρ : Nat → Nat) : RK → List Nat �
   | .ext d F a k, [d'] =>
     if d' == d then [[⟨[(d, legalTy F)], .extractConst (wop ρ a) k⟩]] else []
   | .same d τ i, [d'] => if d' == d then [[⟨[(d, legalTy τ)], i.legalize (wop ρ)⟩]] else []
+  | .scmpN _ k .slt a b, [t₁, u₁, t₂, u₂, d'] =>
+    if decide [t₁, u₁, t₂, u₂, d'].Nodup then
+      [sextWin k (wop ρ a) t₁ u₁ ++ sextWin k (wop ρ b) t₂ u₂ ++
+        [⟨[(d', .int 1)], .base (.cmp .slt (.var u₁) (.var u₂))⟩]]
+    else []
+  | .scmpN _ k .sgt a b, [t₁, u₁, t₂, u₂, d'] =>
+    if decide [t₁, u₁, t₂, u₂, d'].Nodup then
+      [sextWin k (wop ρ a) t₁ u₁ ++ sextWin k (wop ρ b) t₂ u₂ ++
+        [⟨[(d', .int 1)], .base (.cmp .sgt (.var u₁) (.var u₂))⟩]]
+    else []
+  | .scmpN _ k .sge a b, [t₁, u₁, t₂, u₂, z, d'] =>
+    if decide [t₁, u₁, t₂, u₂, z, d'].Nodup then
+      [sextWin k (wop ρ a) t₁ u₁ ++ sextWin k (wop ρ b) t₂ u₂ ++
+        [⟨[(z, .int 1)], .base (.cmp .slt (.var u₁) (.var u₂))⟩, ⟨[(d', .int 1)], .base (.isZero (.var z))⟩]]
+    else []
+  | .scmpN _ k .sle a b, [t₁, u₁, t₂, u₂, z, d'] =>
+    if decide [t₁, u₁, t₂, u₂, z, d'].Nodup then
+      [sextWin k (wop ρ a) t₁ u₁ ++ sextWin k (wop ρ b) t₂ u₂ ++
+        [⟨[(z, .int 1)], .base (.cmp .sgt (.var u₁) (.var u₂))⟩, ⟨[(d', .int 1)], .base (.isZero (.var z))⟩]]
+    else []
   | .ctzW _ k a, [i₁, i₂, i₃, i₄, i₅] =>
     if decide [i₁, i₂, i₃, i₄, i₅].Nodup then [ctzWin k (wop ρ a) i₁ i₂ i₃ i₄ i₅] else []
   | .bswapN _ k a, ids =>

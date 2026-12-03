@@ -976,6 +976,91 @@ func private %f(v0.i256) -> i256 {
 #guard rejects "window differs" noTypes [bswap64Pre] (bswap64Post.replace "shr 16.i256" "shr 8.i256")
 #guard rejects "window differs" noTypes [bswap64Pre] (bswap64Post.replace "or v13 v15" "or v15 v13")
 
+-- narrow signed comparisons: both operands sign-extended, then `slt`/`sgt`; `sge`/`sle` add `is_zero`
+def scmpSltPre : String := "
+func private %f(v0.i64, v1.i64) -> i1 {
+    block0:
+        v2.i1 = slt v0 v1;
+        return v2;
+}
+"
+def scmpSltPost : String := "
+func private %f(v0.i256, v1.i256) -> i1 {
+    block0:
+        v3.i256 = shl 192.i256 v0;
+        v4.i256 = sar 192.i256 v3;
+        v5.i256 = shl 192.i256 v1;
+        v6.i256 = sar 192.i256 v5;
+        v7.i1 = slt v4 v6;
+        return v7;
+}
+"
+def scmpSgtPre : String := "
+func private %f(v0.i64, v1.i64) -> i1 {
+    block0:
+        v2.i1 = sgt v0 v1;
+        return v2;
+}
+"
+def scmpSgtPost : String := "
+func private %f(v0.i256, v1.i256) -> i1 {
+    block0:
+        v3.i256 = shl 192.i256 v0;
+        v4.i256 = sar 192.i256 v3;
+        v5.i256 = shl 192.i256 v1;
+        v6.i256 = sar 192.i256 v5;
+        v7.i1 = sgt v4 v6;
+        return v7;
+}
+"
+def scmpSgePre : String := "
+func private %f(v0.i32, v1.i32) -> i1 {
+    block0:
+        v2.i1 = sge v0 v1;
+        return v2;
+}
+"
+def scmpSgePost : String := "
+func private %f(v0.i256, v1.i256) -> i1 {
+    block0:
+        v3.i256 = shl 224.i256 v0;
+        v4.i256 = sar 224.i256 v3;
+        v5.i256 = shl 224.i256 v1;
+        v6.i256 = sar 224.i256 v5;
+        v7.i1 = slt v4 v6;
+        v8.i1 = is_zero v7;
+        return v8;
+}
+"
+def scmpSlePre : String := "
+func private %f(v0.i32, v1.i32) -> i1 {
+    block0:
+        v2.i1 = sle v0 v1;
+        return v2;
+}
+"
+def scmpSlePost : String := "
+func private %f(v0.i256, v1.i256) -> i1 {
+    block0:
+        v3.i256 = shl 224.i256 v0;
+        v4.i256 = sar 224.i256 v3;
+        v5.i256 = shl 224.i256 v1;
+        v6.i256 = sar 224.i256 v5;
+        v7.i1 = sgt v4 v6;
+        v8.i1 = is_zero v7;
+        return v8;
+}
+"
+#guard accepts noTypes [scmpSltPre] scmpSltPost
+#guard accepts noTypes [scmpSgtPre] scmpSgtPost
+#guard accepts noTypes [scmpSgePre] scmpSgePost
+#guard accepts noTypes [scmpSlePre] scmpSlePost
+#guard rejects "window differs" noTypes [scmpSltPre] (scmpSltPost.replace "slt v4 v6" "slt v6 v4")
+#guard rejects "window differs" noTypes [scmpSltPre] (scmpSltPost.replace "slt v4 v6" "lt v4 v6")
+#guard rejects "window differs" noTypes [scmpSltPre] (scmpSltPost.replace "sar 192.i256 v5" "shr 192.i256 v5")
+#guard rejects "window differs" noTypes [scmpSgePre] (scmpSgePost.replace "slt v4 v6" "sgt v4 v6")
+#guard rejects "window differs" noTypes [scmpSlePre] (scmpSlePost.replace "is_zero v7" "is_zero v4")
+
 -- `evm_mstore8` of a narrow value and narrow `evm_umod` are in place, widened
 #guard accepts noTypes ["
 func private %f(v0.i256, v1.i8) {
@@ -1226,8 +1311,8 @@ func private %f(v0.i256, v1.i256) -> i1 {
         return v4;
 }
 "
--- a signed comparison of narrow operands is outside the tier
-#guard rejects "comparison" noTypes ["
+-- a signed comparison of narrow operands needs the sign extensions, not the same compare on the widened words
+#guard rejects "window differs" noTypes ["
 func private %f(v0.i32, v1.i32) -> i1 {
     block0:
         v2.i1 = slt v0 v1;
