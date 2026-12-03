@@ -761,6 +761,12 @@ def ItemOk (fi : Func) (p : FuncPlan) (b : Block) (b0 : Block) : Item → Prop
   | .orig s => s ∈ b0.body
   | .store st => IsStore fi p b st
 
+theorem ItemOk.of_store {fi : Func} {p : FuncPlan} {b b0 : Block} {st : Stmt}
+    (h : IsStore fi p b st) : ItemOk fi p b b0 (.store st) := h
+
+theorem ItemOk.of_orig {fi : Func} {p : FuncPlan} {b b0 : Block} {s : Stmt} (h : s ∈ b0.body) :
+    ItemOk fi p b b0 (.orig s) := h
+
 /-- The block `b0` of function `name` with the instrumented body `L` as the items `Q`. -/
 structure BodyK {plan : SpillPlan} {m : Module} {E : SpEnv} {res fp : RangeTable}
     (H : BridgeHyp plan m E res fp) (inh : List Nat) (ps : List (List Nat)) (L : List Stmt) where
@@ -784,6 +790,71 @@ def BodyConcl {plan : SpillPlan} {m : Module} {E : SpEnv} {res fp : RangeTable}
     (K : BodyK H inh ps L) (env : Env) (w : World) (r : Except (Exit World) (Env × World)) : Prop :=
   ∃ out, ExecSpBody E K.name inh env (origs K.Q) w out ∧
     (out = r ∨ out = .error (.panic spillClobbered))
+
+theorem operand_beq_self (o : Operand) : (o == o) = true := by
+  cases o <;> simp [BEq.beq, instBEqOperand.beq]
+
+/-- The edge store of a phi is recognised by `storedValue`. -/
+theorem storedValue_edge {f : Func} {words : List (Nat × Nat)} {b0 sb : Block} {d : Nat}
+    {phi : Phi} {w : Nat} {o : Operand} {k : Nat}
+    (hterm : b0.term = .jump d) (hsb : f.block? d = some sb) (hphi : phi ∈ sb.phis)
+    (hl : words.lookup phi.dst = some w) (hinc : phi.incoming.find? (·.2 == b0.id) = some (o, k)) :
+    ∃ v, storedValue (f.instrument words) words (instrBlock f words b0) (spillStore w o) =
+      some (w, v) := by
+  have hc : words.contains (phi.dst, w) = true := List.contains_iff_mem.mpr (mem_of_lookup hl)
+  have hphiAt : ∃ v, storedValue.phiAt (f.instrument words) words (instrBlock f words b0) w o =
+      some v := by
+    unfold storedValue.phiAt
+    have hterm' : (instrBlock f words b0).term = .jump d := hterm
+    rw [hterm']
+    dsimp only
+    rw [instrument_block?, hsb]
+    simp only [Option.map_some, Option.bind_some, instrBlock]
+    have : (sb.phis.find? fun phi' => words.contains (phi'.dst, w) &&
+        (phi'.incoming.find? (·.2 == b0.id)).any (·.1 == o)).isSome = true := by
+      rw [List.find?_isSome]
+      exact ⟨phi, hphi, by simp [mem_of_lookup hl, hinc, operand_beq_self]⟩
+    cases hfind : (sb.phis.find? fun phi' => words.contains (phi'.dst, w) &&
+        (phi'.incoming.find? (·.2 == b0.id)).any (·.1 == o)) with
+    | none => rw [hfind] at this; cases this
+    | some phi' => exact ⟨phi'.dst, rfl⟩
+  obtain ⟨v, hv⟩ := hphiAt
+  cases o with
+  | var x =>
+    by_cases hx : words.contains (x, w) = true
+    · exact ⟨x, by simp [storedValue, spillStore, List.contains_iff_mem.mp hx]⟩
+    · have hx' : (x, w) ∉ words := fun h => hx (List.contains_iff_mem.mpr h)
+      exact ⟨v, by simp [storedValue, spillStore, hx', hv]⟩
+  | imm bits n => exact ⟨v, by simp [storedValue, spillStore, hv]⟩
+
+/-- The stores of the spilled phis at the end of a block are inserted stores. -/
+theorem edgeStores_isStore {f : Func} {p : FuncPlan} {b0 : Block} {st : Stmt}
+    (hst : st ∈ edgeStores f p.words b0) :
+    IsStore (f.instrument p.words) p (instrBlock f p.words b0) st := by
+  unfold edgeStores at hst
+  split at hst
+  · next d hd =>
+    split at hst
+    · next sb hsb =>
+      obtain ⟨phi, hphi, hst⟩ := List.mem_filterMap.mp hst
+      split at hst
+      · next w v k hl hinc =>
+        split at hst
+        · cases hst
+        · simp only [Option.some.injEq] at hst
+          subst hst
+          obtain ⟨v', hv'⟩ := storedValue_edge (f := f) hd hsb hphi hl hinc
+          obtain ⟨sp, hsp, hsw⟩ := mem_words (mem_of_lookup hl)
+          exact ⟨w, .var v, v', rfl, ⟨sp, hsp, hsw⟩, hv'⟩
+      · next w bits n k hl hinc =>
+        simp only [Option.some.injEq] at hst
+        subst hst
+        obtain ⟨v', hv'⟩ := storedValue_edge (f := f) hd hsb hphi hl hinc
+        obtain ⟨sp, hsp, hsw⟩ := mem_words (mem_of_lookup hl)
+        exact ⟨w, .imm bits n, v', rfl, ⟨sp, hsp, hsw⟩, hv'⟩
+      · cases hst
+    · cases hst
+  · cases hst
 
 /-- A spilled word of the plan is a whole word of the function's reserve, which no protected word
     meets. -/
@@ -818,7 +889,7 @@ theorem flatten_store_map (words : List (Nat × Nat)) (X : List Stmt) (Q : List 
   simp [flatten, Item.stmts, List.flatMap_append, List.flatMap_map]
 
 theorem origs_store_map (X : List Stmt) (Q : List Item) : origs (X.map Item.store ++ Q) = origs Q := by
-  simp [origs, List.filterMap_append, List.filterMap_map, Function.comp_def]
+  simp [origs, List.filterMap_append, List.filterMap_map]
 
 theorem admissible_execIn {α : Type} (I₀ : ExecutionEnv)
     (Q : World → Except (Exit World) (α × World) → Prop) :
@@ -828,6 +899,136 @@ theorem admissible_execIn {α : Type} (I₀ : ExecutionEnv)
     (Lean.Order.admissible_pi_apply (β := fun _ => ExceptT (Exit World) Option (α × World))
       (fun w z => ∀ r, z = some r → Q w r) fun w =>
       Lean.Order.admissible_pi _ fun r => Lean.Order.admissible_flatOrder _ (fun h => by cases h))
+
+/-! ## Terminators -/
+
+/-- A block's terminator, continuing with `K` at the block it jumps to: the match of `runBlocksG`. -/
+def blockTail (K : Env → Nat → FeM (List Val)) (env : Env) : Term → FeM (List Val)
+  | .jump dest => K env dest
+  | .br cond nz z => do
+    let (_, v) ← evalInt env cond
+    K env (if v != 0 then nz else z)
+  | .brTable s default cases => do
+    let (_, v) ← evalInt env s
+    let vals ← cases.mapM fun (o, dest) => return ((← evalInt env o).2, dest)
+    match (vals.find? (·.1 == v)).map (·.2) <|> default with
+    | some dest => K env dest
+    | none => stuck
+  | .ret values => values.mapM (evalOperand env)
+  | .evmReturn a l => do
+    let e ← returnData (← evalWord env a) (← evalWord env l)
+    nomatch e
+  | .evmRevert a l => do
+    let e ← revertData (← evalWord env a) (← evalWord env l)
+    nomatch e
+  | .evmStop => do
+    let e ← stopCall
+    nomatch e
+  | .evmInvalid => do
+    let e ← trap
+    nomatch e
+  | .evmSelfDestruct a => do
+    let e ← Fe.EVM.selfdestruct (← evalWord env a)
+    nomatch e
+  | .unreachable => do
+    let e ← trap
+    nomatch e
+
+theorem blockTail_iter (K : Env → Nat → FeM (List Val)) (env : Env) (t : Term) :
+    blockTail K env t = (runTerm env t >>= fun
+      | .goto env' dest => K env' dest
+      | .done vals => pure vals) := by
+  cases t <;> simp only [blockTail, runTerm, bind_assoc, pure_bind]
+  all_goals first
+    | rfl
+    | (congr 1; funext x; rcases x; simp only [pure_bind]; done)
+    | (simp only [bind_pure]; done)
+    | (congr 1; funext x; congr 1; funext vals
+       split <;> rename_i h <;> simp only [h, pure_bind] <;> rfl)
+
+/-- A run whose result is `ok` leaves the world as it was, and the result satisfies `P`. -/
+def OkQ {α : Type} (x : FeM α) (P : α → Prop) : Prop :=
+  ∀ I w a w', x.exec I w = some (.ok (a, w')) → w' = w ∧ P a
+
+theorem OkQ.pure {α : Type} {P : α → Prop} {a : α} (h : P a) : OkQ (Pure.pure a : FeM α) P := by
+  intro I w a' w' hx
+  simp only [Fe.M.exec_pure, Option.some.injEq, Except.ok.injEq, Prod.mk.injEq] at hx
+  exact ⟨hx.2.symm, hx.1 ▸ h⟩
+
+theorem OkQ.stuck {α : Type} (P : α → Prop) : OkQ (stuck : FeM α) P := fun _ _ _ _ h => by
+  cases h
+
+theorem OkQ.empty (x : FeM Empty) (P : Empty → Prop) : OkQ x P := fun _ _ a _ _ => nomatch a
+
+theorem OkQ.quiet {α : Type} {x : FeM α} (hx : QuietM x) : OkQ x fun _ => True := by
+  intro I w a w' h
+  obtain ⟨a', h'⟩ := hx I w _ h
+  simp only [Except.ok.injEq, Prod.mk.injEq] at h'
+  exact ⟨h'.2, trivial⟩
+
+theorem OkQ.bind {α β : Type} {P : α → Prop} {Q : β → Prop} {x : FeM α} {k : α → FeM β}
+    (hx : OkQ x P) (hk : ∀ a, P a → OkQ (k a) Q) : OkQ (x >>= k) Q := by
+  intro I w b w' h
+  rw [Fe.M.exec_bind] at h
+  rcases hx' : x.exec I w with _ | (e | ⟨a, w₁⟩) <;> rw [hx'] at h
+  · simp at h
+  · simp at h
+  · obtain ⟨rfl, ha⟩ := hx I w a w₁ hx'
+    exact hk a ha I w₁ b w' h
+
+theorem runTerm_okQ (env : Env) (t : Term) :
+    OkQ (runTerm env t) fun n => ∀ env' d, n = .goto env' d → env' = env := by
+  have hq := fun o => OkQ.quiet (QuietM.evalWord env o)
+  cases t with
+  | jump d => exact OkQ.pure fun _ _ h => by cases h; rfl
+  | br c nz z =>
+    exact OkQ.bind (OkQ.quiet (QuietM.evalInt env c)) fun x _ =>
+      OkQ.pure fun _ _ h => by cases h; rfl
+  | brTable s d cs =>
+    exact OkQ.bind (OkQ.quiet (QuietM.evalInt env s)) fun x _ =>
+      OkQ.bind (OkQ.quiet (QuietM.mapM (fun p => QuietM.bind (QuietM.evalInt env p.1)
+        fun _ => QuietM.pure _) cs)) fun vals _ => by
+        split
+        · exact OkQ.pure fun _ _ h => by cases h; rfl
+        · exact OkQ.stuck _
+  | ret vs =>
+    exact OkQ.bind (OkQ.quiet (QuietM.mapM (QuietM.evalOperand env) vs)) fun vals _ =>
+      OkQ.pure fun _ _ h => by cases h
+  | evmReturn a l =>
+    exact OkQ.bind (hq a) fun _ _ => OkQ.bind (hq l) fun _ _ =>
+      OkQ.bind (OkQ.empty _ fun _ => True) fun e _ => nomatch e
+  | evmRevert a l =>
+    exact OkQ.bind (hq a) fun _ _ => OkQ.bind (hq l) fun _ _ =>
+      OkQ.bind (OkQ.empty _ fun _ => True) fun e _ => nomatch e
+  | evmStop => exact OkQ.bind (OkQ.empty _ fun _ => True) fun e _ => nomatch e
+  | evmInvalid => exact OkQ.bind (OkQ.empty _ fun _ => True) fun e _ => nomatch e
+  | evmSelfDestruct a =>
+    exact OkQ.bind (hq a) fun _ _ => OkQ.bind (OkQ.empty _ fun _ => True) fun e _ => nomatch e
+  | unreachable => exact OkQ.bind (OkQ.empty _ fun _ => True) fun e _ => nomatch e
+
+/-- A terminator that ends in `r` either fails, returns, or goes to a block whose run ends in `r`,
+    with the world and environment unchanged. -/
+theorem blockTail_spec (K : Env → Nat → FeM (List Val)) (env : Env) (t : Term) {I : ExecutionEnv}
+    {w : World} {r : Except (Exit World) (List Val × World)}
+    (h : (blockTail K env t).exec I w = some r) :
+    (∃ e, (runTerm env t).exec I w = some (.error e) ∧ r = .error e) ∨
+    (∃ vals, (runTerm env t).exec I w = some (.ok (.done vals, w)) ∧ r = .ok (vals, w)) ∨
+    (∃ dest, (runTerm env t).exec I w = some (.ok (.goto env dest, w)) ∧
+      (K env dest).exec I w = some r) := by
+  rw [blockTail_iter, Fe.M.exec_bind] at h
+  rcases hx : (runTerm env t).exec I w with _ | (e | ⟨n, w₁⟩) <;> rw [hx] at h
+  · simp at h
+  · simp only [Option.some.injEq] at h
+    exact Or.inl ⟨e, rfl, h.symm⟩
+  · obtain ⟨rfl, hn⟩ := runTerm_okQ env t I w n w₁ hx
+    cases n with
+    | goto env' d =>
+      have := hn env' d rfl
+      subst this
+      exact Or.inr (Or.inr ⟨d, rfl, h⟩)
+    | done vals =>
+      simp only [Fe.M.exec_pure, Option.some.injEq] at h
+      exact Or.inr (Or.inl ⟨vals, rfl, h.symm⟩)
 
 section motives
 
@@ -1021,6 +1222,180 @@ theorem body_step (F : List Nat → List (List Nat) → Env → List Stmt → Fe
           (fun env' w1 _ r' hr' => hrest env' w1 r' hr') hr
         exact this
 
+include H in
+theorem func_step (F3 : List Nat → Func → Env → Option Nat → Nat → FeM (List Val))
+    (hB : BlocksMotive (plan := plan) (m := m) (E := E) F3) :
+    FuncMotive (E := E) (fun inh name args =>
+      guarded inh
+        (match (m.instrument plan).func? name with
+        | some f =>
+          match f.blocks.head? with
+          | some entry => do
+            let env ← Fe.Sonatina.bind ∅ f.params args
+            F3 inh f env none entry.id
+          | x => stuck
+        | x => stuck)) := by
+  intro inh name args hinh w r hr
+  have core : ∀ r0, (match (m.instrument plan).func? name with
+        | some f =>
+          match f.blocks.head? with
+          | some entry => do
+            let env ← Fe.Sonatina.bind ∅ f.params args
+            F3 inh f env none entry.id
+          | x => stuck
+        | x => stuck).exec E.I w = some r0 →
+      ∃ r', ExecSp E inh name args w r' ∧ (r' = r0 ∨ r' = .error (.panic spillClobbered)) := by
+    intro r0 hx
+    rcases hfi : (m.instrument plan).func? name with _ | fi
+    · simp [hfi, stuck] at hx
+    · rw [hfi] at hx
+      simp only at hx
+      rw [instrument_func?] at hfi
+      obtain ⟨f, hf, rfl⟩ := Option.map_eq_some_iff.mp hfi
+      rcases hh : (Func.instrument ((plan.lookup name).getD []).words f).blocks.head? with _ | entry
+      · simp [hh, stuck] at hx
+      · rw [hh] at hx
+        simp only at hx
+        rw [Fe.M.exec_bind] at hx
+        rcases hb : (Fe.Sonatina.bind ∅ (Func.instrument ((plan.lookup name).getD []).words f).params
+          args).exec E.I w with _ | rb
+        · rw [hb] at hx; cases hx
+        · rw [hb] at hx
+          obtain ⟨env₀, rfl⟩ := (QuietM.bindEnv _ _ _) E.I w rb hb
+          obtain ⟨out, hblocks, hrel⟩ := hB inh _ env₀ none entry.id
+            ⟨name, f, hf, rfl, hinh⟩ w r0 hx
+          have hh' : f.blocks.head?.map (instrBlock f ((plan.lookup name).getD []).words) =
+              some entry := by
+            rw [instrument_eq] at hh
+            simpa [List.head?_map] using hh
+          obtain ⟨e0, he0, rfl⟩ := Option.map_eq_some_iff.mp hh'
+          exact ⟨out, ExecSp.run (by rw [H.hm]; exact hf) he0 hb hblocks, hrel⟩
+  rcases guarded_exec hr with ⟨vals, w', hx, hkept, rfl⟩ | ⟨e, hx, rfl⟩ | ⟨vals, w', hx, hne, rfl⟩
+  · exact core _ hx
+  · exact core _ hx
+  · obtain ⟨r', hr', hrel⟩ := core _ hx
+    rcases hrel with rfl | rfl
+    · obtain ⟨p, hp, hne⟩ := hne
+      exact absurd ((words_eq_iff (m := w.memory) (m' := w'.memory)).mpr
+        (ExecSp.kept hr' _ _ rfl) p hp) hne
+    · exact ⟨_, hr', Or.inr rfl⟩
+
+theorem flatten_blockQ (words : List (Nat × Nat)) (T E' ss : List Stmt) :
+    flatten words (T.map Item.store ++ (ss.map Item.orig ++ E'.map Item.store)) =
+      T ++ expandBody words ss ++ E' := by
+  simp [flatten, Item.stmts, expandBody, List.flatMap_append, List.flatMap_map, Function.comp_def]
+
+theorem origs_blockQ (T E' ss : List Stmt) :
+    origs (T.map Item.store ++ (ss.map Item.orig ++ E'.map Item.store)) = ss := by
+  simp [origs, List.filterMap_append, List.filterMap_map, Function.comp_def]
+
+include H in
+theorem blocks_step (F : List Nat → List (List Nat) → Env → List Stmt → FeM Env)
+    (F3 : List Nat → Func → Env → Option Nat → Nat → FeM (List Val))
+    (hF : BodyMotive H F) (hB : BlocksMotive (plan := plan) (m := m) (E := E) F3) :
+    BlocksMotive (plan := plan) (m := m) (E := E) (fun inh f env prev id =>
+      match f.block? id with
+      | some b => do
+        let env ← enter env prev b
+        let env ← F inh (Guard.at (plan.guard (m.instrument plan)) f.name id) env b.body
+        blockTail (fun env' d => F3 inh f env' (some id) d) env b.term
+      | none => stuck) := by
+  intro inh fi env prev id K w r hr
+  obtain ⟨name, f, hf, hfi, hinh⟩ := K
+  subst hfi
+  have hn : f.name = name := by simpa using List.find?_some hf
+  show ∃ out, ExecSpBlocks E f inh env prev id w out ∧ _
+  beta_reduce at hr
+  rw [instrument_block?] at hr
+  rcases hbl : f.block? id with _ | b0
+  · rw [hbl] at hr
+    simp [stuck] at hr
+  · rw [hbl] at hr
+    simp only [Option.map_some] at hr
+    have hb0 : b0 ∈ f.blocks := List.mem_of_find?_eq_some hbl
+    have hid : b0.id = id := by simpa using List.find?_some hbl
+    have hnm : (Func.instrument (planOf plan name).words f).name = name := hn
+    rw [hnm] at hr
+    rw [Fe.M.exec_bind] at hr
+    rcases hen : (enter env prev b0).exec E.I w with _ | rb
+    · rw [show enter env prev (instrBlock f (planOf plan name).words b0) = enter env prev b0 from
+        rfl, hen] at hr
+      cases hr
+    · rw [show enter env prev (instrBlock f (planOf plan name).words b0) = enter env prev b0 from
+        rfl, hen] at hr
+      obtain ⟨env₁, rfl⟩ := (QuietM.enter env prev b0) E.I w rb hen
+      dsimp only at hr
+      rw [Fe.M.exec_bind] at hr
+      have hsafe := (fn_facts H.hok hf).2.1 (instrBlock f (planOf plan name).words b0)
+        (by rw [instrument_eq]; exact List.mem_map_of_mem hb0)
+      rw [show (instrBlock f (planOf plan name).words b0).id = id from hid] at hsafe
+      have hpsw := (fn_facts H.hok hf).2.2 id
+      rcases hbody : (F inh (Guard.at (plan.guard (m.instrument plan)) name id) env₁
+          (instrBlock f (planOf plan name).words b0).body).exec E.I w with _ | rb₂
+      · rw [hbody] at hr; cases hr
+      · rw [hbody] at hr
+        obtain ⟨out, hout, hrel⟩ := hF inh (Guard.at (plan.guard (m.instrument plan)) name id)
+          env₁ _ ⟨name, f, b0, (paramStores f (planOf plan name).words b0).map Item.store ++
+            (b0.body.map Item.orig ++ (edgeStores f (planOf plan name).words b0).map Item.store),
+            hf, hb0, fun it hit => by
+              rcases List.mem_append.mp hit with hit | hit
+              · obtain ⟨st, hst, rfl⟩ := List.mem_map.mp hit
+                exact ItemOk.of_store (paramStores_isStore hst)
+              · rcases List.mem_append.mp hit with hit | hit
+                · obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hit
+                  exact ItemOk.of_orig hs
+                · obtain ⟨st, hst, rfl⟩ := List.mem_map.mp hit
+                  exact ItemOk.of_store (edgeStores_isStore hst),
+            (flatten_blockQ _ _ _ _).symm.trans rfl, hsafe, hpsw, hinh⟩ w rb₂ hbody
+        have hout : ExecSpBody E name inh env₁ b0.body w out := by simpa [origs_blockQ] using hout
+        have hout : ExecSpBody E f.name inh env₁ b0.body w out := by rw [hn]; exact hout
+        have hen' : (enter env prev b0).exec E.I w = some (.ok (env₁, w)) := hen
+        rcases rb₂ with e | ⟨env₂, w₂⟩
+        · simp only [Option.some.injEq] at hr
+          subst hr
+          rcases hrel with rfl | rfl
+          · exact ⟨_, ExecSpBlocks.bodyExit hbl hen' hout, Or.inl rfl⟩
+          · exact ⟨_, ExecSpBlocks.bodyExit hbl hen' hout, Or.inr rfl⟩
+        · rcases hrel with rfl | rfl
+          swap
+          · exact ⟨_, ExecSpBlocks.bodyExit hbl hen' hout, Or.inr rfl⟩
+          · rcases blockTail_spec _ _ _ hr with ⟨e, ht, rfl⟩ | ⟨vals, ht, rfl⟩ | ⟨dest, ht, hk⟩
+            · exact ⟨_, ExecSpBlocks.termExit hbl hen' hout ht, Or.inl rfl⟩
+            · exact ⟨_, ExecSpBlocks.done hbl hen' hout ht, Or.inl rfl⟩
+            · obtain ⟨out', hout', hrel'⟩ :=
+                hB inh _ env₂ (some id) dest ⟨name, f, hf, rfl, hinh⟩ w₂ r hk
+              exact ⟨out', ExecSpBlocks.goto hbl hen' hout ht hout', hrel'⟩
+
 end motives
+
+theorem BlocksMotive.congr {plan : SpillPlan} {m : Module} {E : SpEnv}
+    {F F' : List Nat → Func → Env → Option Nat → Nat → FeM (List Val)}
+    (h : ∀ inh f env prev id, F inh f env prev id = F' inh f env prev id)
+    (hF : BlocksMotive (plan := plan) (m := m) (E := E) F) :
+    BlocksMotive (plan := plan) (m := m) (E := E) F' := by
+  have : F = F' := by funext inh f env prev id; exact h inh f env prev id
+  exact this ▸ hF
+
+/-- A run of the instrumented module under its plan's guard that ends is a run of `ExecSp`, or
+    `ExecSp` has a run that ends in the panic `spillClobbered`. -/
+theorem spilled_run_execSp {plan : SpillPlan} {m : Module} {E : SpEnv} {res fp : RangeTable}
+    (H : BridgeHyp plan m E res fp) {inh : List Nat} {name : String} {args : List Val}
+    (hinh : ∀ x ∈ inh, ∀ q ∈ E.FP name, q.2 ≤ x ∨ x + 32 ≤ q.1) {w : World}
+    {r : Except (Exit World) (List Val × World)}
+    (hr : (runFuncG (plan.guard (m.instrument plan)) (m.instrument plan) E.c inh name args).exec
+      E.I w = some r) :
+    ∃ r', ExecSp E inh name args w r' ∧ (r' = r ∨ r' = .error (.panic spillClobbered)) :=
+  runFuncG.fixpoint_induct (plan.guard (m.instrument plan)) (m.instrument plan) E.c
+    (BodyMotive H) (FuncMotive (E := E)) (BlocksMotive (plan := plan) (m := m) (E := E))
+    (body_adm H) func_adm blocks_adm
+    (fun F G hF hG => body_step H F G hF hG)
+    (fun F3 hB => func_step H F3 hB)
+    (fun F F3 hF hB => BlocksMotive.congr (fun inh f env prev id => by
+      beta_reduce
+      rcases f.block? id with _ | ⟨bid, phis, body, term⟩
+      · rfl
+      · simp only [bind_assoc]
+        congr 1) (blocks_step H F F3 hF hB))
+      inh name args hinh w r hr
 
 end Fe.Sonatina
