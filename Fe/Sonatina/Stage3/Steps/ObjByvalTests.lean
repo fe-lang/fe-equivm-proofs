@@ -4,8 +4,8 @@ import Fe.Sonatina.Stage3.Steps.ObjByvalRead
 # Tests of the by-value object ABI checker (`s3/s4b`)
 
 `ObjByval.whySec` on hand-written sections (in the IR text syntax, read by the handover reader), one
-for each mode of the pass (a by-value parameter loaded or unused; a hidden output stored; a call with
-copies and loads; the folded modes, which are refused), and a rejected mutant of each condition, each for the reason it
+for each mode of the pass (a by-value parameter loaded, folded or unused; a hidden output stored or
+folded; a call with copies and loads), and a rejected mutant of each condition, each for the reason it
 should be; and on the real sections of the fixtures (`MultiToken` and `Probe`: modes S, L and F), with
 mutants of their pairs.
 -/
@@ -25,7 +25,7 @@ def readMod (types : List String) (fns : String) : HModule :=
 def sec (types : List String) (fns : String) : HSection := ⟨readMod types fns, "main", []⟩
 
 def why (types : List String) (pre post : String) : Option String :=
-  whySec (sec types pre) (sec types post)
+  whySec (sec types pre) (sec types post) (true, true)
 
 def accepts (types : List String) (pre post : String) : Bool :=
   let w := why types pre post
@@ -177,69 +177,9 @@ func private %main() {
 #guard rejects "mk2" "a return differs" pTypes preB
   (replaceOnce postB "return v0;" "return v1;")
 
-/-! ## By-value parameters loaded and unused; three copies at the call -/
+/-! ## A by-value parameter folded, one loaded, one unused; three copies at the call -/
 
 def preC : String := "
-func private %f(v0.@P, v1.@P, v2.@P) -> i256 {
-    block0:
-        v4.objref<i256> = obj.alloc i256;
-        v5.objref<i256> = obj.proj v4 0.i256;
-        obj.store v5 99.i256;
-        v7.i256 = extract_value v0 0.i256;
-        v8.i256 = extract_value v1 1.i256;
-        v9.i256 = add v7 v8;
-        return v9;
-}
-
-func private %main() {
-    block0:
-        v0.@P = agg.make @P 1.i256 2.i256;
-        v1.i256 = call %f v0 v0 v0;
-        evm_stop;
-}
-"
-
-def postC : String := "
-func private %f(v20.objref<@P>, v21.objref<@P>, v22.objref<@P>) -> i256 {
-    block0:
-        v24.@P = obj.load v20;
-        v23.@P = obj.load v21;
-        v4.objref<i256> = obj.alloc i256;
-        v5.objref<i256> = obj.proj v4 0.i256;
-        obj.store v5 99.i256;
-        v7.i256 = extract_value v24 0.i256;
-        v8.i256 = extract_value v23 1.i256;
-        v9.i256 = add v7 v8;
-        return v9;
-}
-
-func private %main() {
-    block0:
-        v0.@P = agg.make @P 1.i256 2.i256;
-        v30.objref<@P> = obj.alloc @P;
-        obj.store v30 v0;
-        v31.objref<@P> = obj.alloc @P;
-        obj.store v31 v0;
-        v32.objref<@P> = obj.alloc @P;
-        obj.store v32 v0;
-        v33.i256 = call %f v30 v31 v32;
-        evm_stop;
-}
-"
-
-#guard accepts pTypes preC postC
--- M2: one block passed for two by-value parameters
-#guard rejects "main" "the window of a call is not the plan's" pTypes preC
-  (replaceOnce postC "call %f v30 v31 v32;" "call %f v30 v30 v32;")
--- the parameter said unused is used: its use names nothing in the output
-#guard rejects "f" "a statement differs" pTypes
-  (replaceOnce preC "v8.i256 = extract_value v1 1.i256;" "v8.i256 = extract_value v2 1.i256;")
-  postC
--- a loaded parameter that is loaded from the wrong block
-#guard rejects "f" "a statement differs" pTypes preC
-  (replaceOnce postC "v24.@P = obj.load v20;" "v24.@P = obj.load v22;")
--- the section that folds the copy of a parameter into a root (mode F of the pass) is refused
-def preCF : String := "
 func private %f(v0.@P, v1.@P, v2.@P) -> i256 {
     block0:
         v3.objref<@P> = obj.alloc @P;
@@ -262,7 +202,7 @@ func private %main() {
 }
 "
 
-def postCF : String := "
+def postC : String := "
 func private %f(v20.objref<@P>, v21.objref<@P>, v22.objref<@P>) -> i256 {
     block0:
         v23.@P = obj.load v21;
@@ -290,7 +230,26 @@ func private %main() {
 }
 "
 
-#guard rejects "f" "a statement differs" pTypes preCF postCF
+#guard accepts pTypes preC postC
+-- M2: one block passed for two by-value parameters
+#guard rejects "main" "the window of a call is not the plan's" pTypes preC
+  (replaceOnce postC "call %f v30 v31 v32;" "call %f v30 v30 v32;")
+-- M6: the folded root is used before the parameter is stored in it
+#guard rejects "f" "an entry fold is not of the shape the pass folds" pTypes
+  (replaceOnce preC "        obj.store v3 v0;\n        v5.objref<i256> = obj.proj v3 0.i256;\n"
+    "        v5.objref<i256> = obj.proj v3 0.i256;\n        obj.store v3 v0;\n")
+  (replaceOnce postC "        v5.objref<i256> = obj.proj v20 0.i256;\n" "        v5.objref<i256> = obj.proj v20 0.i256;\n")
+-- the parameter is used besides its store
+#guard rejects "f" "a statement uses a parameter an entry fold deleted" pTypes
+  (replaceOnce preC "v9.i256 = add v7 v8;" "v9.i256 = add v7 v8;\n        v10.@P = agg.make @P v9 v9;\n        v11.i256 = extract_value v0 0.i256;")
+  (replaceOnce postC "v9.i256 = add v7 v8;" "v9.i256 = add v7 v8;\n        v10.@P = agg.make @P v9 v9;\n        v11.i256 = extract_value v0 0.i256;")
+-- the fold deletes the store but keeps its root's allocation, or the reverse
+#guard rejects "f" "a statement differs" pTypes preC
+  (replaceOnce postC "        v4.objref<i256> = obj.alloc i256;\n" "        v3.objref<@P> = obj.alloc @P;\n        v4.objref<i256> = obj.alloc i256;\n")
+-- the parameter said unused is used: its use names nothing in the output
+#guard rejects "f" "a statement differs" pTypes
+  (replaceOnce preC "v8.i256 = extract_value v1 1.i256;" "v8.i256 = extract_value v2 1.i256;")
+  postC
 
 /-! ## A hidden output folded -/
 
@@ -335,15 +294,132 @@ func private %main() {
 }
 "
 
--- the pass folds a root into the hidden output (mode R): refused
-#guard rejects "mkr" "a statement differs" pTypes preD postD
+#guard accepts pTypes preD postD
+-- M5: a store after the load, before the return
+#guard rejects "mkr" "a folded hidden output is not loaded by the last statements of the block" pTypes
+  (replaceOnce preD "        v4.@P = obj.load v1;\n        return v4;" "        v4.@P = obj.load v1;\n        obj.store v2 v0;\n        return v4;")
+  (replaceOnce postD "        v4.@P = obj.load v10;\n        return;" "        v4.@P = obj.load v10;\n        obj.store v2 v0;\n        return;")
+-- the folded output is also stored
+#guard rejects "mkr" "a statement differs" pTypes preD
+  (replaceOnce postD "        v4.@P = obj.load v10;\n        return;" "        v4.@P = obj.load v10;\n        obj.store v10 v4;\n        return;")
+-- the allocation of the root is kept
+#guard rejects "mkr" "a statement differs" pTypes preD
+  (replaceOnce postD "        v2.objref<i256> = obj.proj v10 0.i256;" "        v1.objref<@P> = obj.alloc @P;\n        v2.objref<i256> = obj.proj v10 0.i256;")
+-- the root is projected, not the hidden output
+#guard rejects "mkr" "a statement differs" pTypes preD
+  (replaceOnce postD "obj.proj v10 1.i256" "obj.proj v10 0.i256")
+
+-- M3: the root is allocated in a loop
+def preL : String := "
+func private %mkl(v0.i256) -> @P {
+    block0:
+        jump block1;
+
+    block1:
+        v1.objref<@P> = obj.alloc @P;
+        v2.objref<i256> = obj.proj v1 0.i256;
+        obj.store v2 v0;
+        v3.i1 = lt v0 5.i256;
+        br v3 block1 block2;
+
+    block2:
+        v4.@P = obj.load v1;
+        return v4;
+}
+
+func private %main() {
+    block0:
+        v1.@P = call %mkl 3.i256;
+        v2.i256 = extract_value v1 0.i256;
+        evm_stop;
+}
+"
+
+def postL : String := "
+func private %mkl(v10.objref<@P>, v0.i256) {
+    block0:
+        jump block1;
+
+    block1:
+        v2.objref<i256> = obj.proj v10 0.i256;
+        obj.store v2 v0;
+        v3.i1 = lt v0 5.i256;
+        br v3 block1 block2;
+
+    block2:
+        v4.@P = obj.load v10;
+        return;
+}
+
+func private %main() {
+    block0:
+        v11.objref<@P> = obj.alloc @P;
+        call %mkl v11 3.i256;
+        v12.@P = obj.load v11;
+        v2.i256 = extract_value v12 0.i256;
+        evm_stop;
+}
+"
+
+#guard rejects "mkl" "a return fold is not of the shape the pass folds" pTypes preL postL
+-- M4: a call before the allocation
+def preK : String := "
+func private %mkk(v0.i256) -> @P {
+    block0:
+        v5.i256 = call %other v0;
+        v1.objref<@P> = obj.alloc @P;
+        v2.objref<i256> = obj.proj v1 0.i256;
+        obj.store v2 v5;
+        v4.@P = obj.load v1;
+        return v4;
+}
+
+func private %other(v0.i256) -> i256 {
+    block0:
+        return v0;
+}
+
+func private %main() {
+    block0:
+        v1.@P = call %mkk 3.i256;
+        v2.i256 = extract_value v1 0.i256;
+        evm_stop;
+}
+"
+
+def postK : String := "
+func private %mkk(v10.objref<@P>, v0.i256) {
+    block0:
+        v5.i256 = call %other v0;
+        v2.objref<i256> = obj.proj v10 0.i256;
+        obj.store v2 v5;
+        v4.@P = obj.load v10;
+        return;
+}
+
+func private %other(v0.i256) -> i256 {
+    block0:
+        return v0;
+}
+
+func private %main() {
+    block0:
+        v11.objref<@P> = obj.alloc @P;
+        call %mkk v11 3.i256;
+        v12.@P = obj.load v11;
+        v2.i256 = extract_value v12 0.i256;
+        evm_stop;
+}
+"
+
+#guard rejects "mkk" "a return fold is not of the shape the pass folds" pTypes preK postK
 
 /-! ## Unchanged functions, the entry, the types -/
 
 -- M7: a caller of a planned function that the pass left as it was
-#guard rejects "main" "an unchanged function calls a planned one" pTypes preB
-  (replaceOnce postB "        v11.objref<@P> = obj.alloc @P;\n        v12.i256 = call %mk2 v11 5.i256;\n        v3.i256 = add v12 v12;\n"
-    "        (v1.i256, v2.@P) = call %mk2 5.i256;\n        v3.i256 = add v1 v1;\n")
+#guard rejects "main" "an unchanged function calls a planned one" pTypes preD
+  (replaceOnce postD "        v11.objref<@P> = obj.alloc @P;\n        call %mkr v11 3.i256;\n        v12.@P = obj.load v11;\n        v2.i256 = extract_value v12 0.i256;\n"
+    "        v1.@P = call %mkr 3.i256;\n        v2.i256 = extract_value v1 0.i256;\n")
 -- M8: the entry takes a by-value parameter
 def preE : String := "
 func private %main(v0.@P) {
@@ -380,7 +456,15 @@ def eTypes : List String := ["type @E = {};", "type @P = {i256, i256};", "type @
   "func private %f(v1.objref<@E>) -> i256 {\n    block0:\n        return 1.i256;\n}\n\nfunc private %main() {\n    block0:\n        evm_stop;\n}\n"
   == some "f: a type passed by object is not an aggregate of H's types that spans a cell"
 
--- C6: a value used in a block its definition does not dominate: refused by the input's SSA check
+-- C2: the root of an entry fold allocated at another type than the stored parameter's, or declared as
+-- another reference: the deleted statements are not those of the fold
+#guard rejects "f" "an entry fold does not delete the allocation of its root" pTypes
+  (replaceOnce preC "v3.objref<@P> = obj.alloc @P;" "v3.objref<@P> = obj.alloc @Q;") postC
+#guard rejects "f" "an entry fold does not delete the allocation of its root" pTypes
+  (replaceOnce (replaceOnce preC "v3.objref<@P> = obj.alloc @P;" "v3.objref<@Q> = obj.alloc @Q;")
+    "v6.@P = obj.load v3;" "v6.@Q = obj.load v3;") postC
+
+-- C6: a root allocated in a block that does not dominate the return block: refused by the input's SSA check
 def preN : String := "
 func private %mkn(v0.i256) -> @P {
     block0:
@@ -416,8 +500,7 @@ func private %mkn(v10.objref<@P>, v0.i256) {
         br v9 block1 block2;
 
     block1:
-        v1.objref<@P> = obj.alloc @P;
-        v2.objref<i256> = obj.proj v1 0.i256;
+        v2.objref<i256> = obj.proj v10 0.i256;
         obj.store v2 v0;
         jump block3;
 
@@ -425,8 +508,7 @@ func private %mkn(v10.objref<@P>, v0.i256) {
         jump block3;
 
     block3:
-        v4.@P = obj.load v1;
-        obj.store v10 v4;
+        v4.@P = obj.load v10;
         return;
 }
 
@@ -497,33 +579,33 @@ func private %main() {
 def fixtureDir : String := "Fe/Sonatina/Stage3/Place/Tests/"
 
 #eval show IO Unit from do
-  -- (file, changed pairs accepted, loaded, stored, refused: the pairs that use a fold)
-  for (file, changed, nl, ns, nr) in [("MultiToken", 8, 0, 6, 0), ("Probe", 19, 14, 0, 4)] do
+  -- (file, changed pairs, loaded, folded, stored)
+  for (file, changed, nl, nf, ns) in [("MultiToken", 8, 0, 0, 6), ("Probe", 23, 14, 4, 0)] do
     let text ← IO.FS.readFile s!"{fixtureDir}{file}.O0.sidecar.json"
     match sectionsOf text with
     | .error e => throw (IO.userError s!"{file}: {e}")
     | .ok secs =>
       let mut c := 0
       let mut l := 0
+      let mut f := 0
       let mut s := 0
-      let mut ref := 0
       for st in secs do
-        let r := reportSec st
-        unless r.declsErr.isNone && r.planErr.isNone && r.uRefused.isEmpty && r.notRead.isEmpty do
-          throw (IO.userError s!"{file} {st.name}: {r.declsErr} {r.planErr} {r.uRefused} {r.notRead}")
+        let r := reportSec st (true, true)
+        unless r.ok do
+          throw (IO.userError s!"{file} {st.name}: {r.declsErr} {r.planErr} {r.refused} {r.uRefused} {r.notRead}")
         c := c + r.accepted
         l := l + r.nLoad
+        f := f + r.nFold
         s := s + r.nStore
-        ref := ref + r.refused.length
-      unless (c, l, s, ref) == (changed, nl, ns, nr) do
-        throw (IO.userError s!"{file}: {(c, l, s, ref)}")
-      IO.println s!"{file}: {c} changed functions accepted: {l} loads, {s} stored outputs; {ref} refused"
+      unless (c, l, f, s) == (changed, nl, nf, ns) do
+        throw (IO.userError s!"{file}: {(c, l, f, s)}")
+      IO.println s!"{file}: {c} changed functions accepted: {l} loads, {f} folds, {s} stored outputs"
   -- an enum: the functions that use one are unread, the others are accepted
   let enum ← IO.FS.readFile s!"{fixtureDir}Identity.O0.sidecar.json"
   match sectionsOf enum with
   | .error e => throw (IO.userError e)
   | .ok secs =>
-    let rs := secs.map reportSec
+    let rs := secs.map (reportSec · (true, true))
     unless rs.any (fun r => r.accepted == 2 && r.notRead.length == 3 && r.refused.isEmpty) do
       throw (IO.userError "Identity")
 
@@ -580,7 +662,7 @@ def mutants (text : String) : List String :=
           for t' in mutants t do
             if t' == t then continue
             let st' := { st with after := st.after.map fun (m, u) => if m == n then (m, t') else (m, u) }
-            let r := reportSec st'
+            let r := reportSec st' (true, true)
             count := count + 1
             if !(r.refused.any (·.1 == n)) && !(r.notRead.any (·.1 == n)) && r.planErr.isNone then
               throw (IO.userError s!"{file} {st.name} {n}: a mutant is accepted:\n{t'}")

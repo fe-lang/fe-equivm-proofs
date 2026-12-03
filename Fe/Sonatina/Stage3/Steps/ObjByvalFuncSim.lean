@@ -78,7 +78,7 @@ theorem block_tail (hC : CallLeConv (kOf sigMap c I) C' C) (F : FnFacts c.struct
     {out₀ rest : List HStmt} {a₁ : Nat} {z₁ u₁ : List Nat}
     (hbody : cx.body bb.id 0 bb.body out₀ = .ok (rest, a₁, z₁, u₁)) (hid : bb.id = b)
     (hz₁ : z₁.Nodup) (hzsub : ∀ x ∈ z₁, x ∈ zs) (hu₁ : ∀ x ∈ u₁, x ∈ goneOf cx us)
-    (hterm : (∃ p ops, cx.plan? = some p ∧ bb.term = .base (.ret ops) ∧ cx.retWin p ops rest ob.term = .ok ()) ∨
+    (hterm : (∃ p ops, cx.plan? = some p ∧ bb.term = .base (.ret ops) ∧ cx.retWin p bb ops rest ob.term = .ok ()) ∨
       ((∀ p ops, cx.plan? = some p → bb.term ≠ .base (.ret ops)) ∧ rest = [] ∧
         ob.term = bb.term.mapOps cx.rn))
     {env env₁ env₁' : HEnv} {prev : Option Nat} {st' st : H.State} {w : InjW}

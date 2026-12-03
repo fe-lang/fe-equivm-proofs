@@ -39,10 +39,12 @@ structure SecReport where
   /-- Of the accepted, those that keep their signature. -/
   callerOnly : Nat := 0
   planned : Nat := 0
-  /-- Of the accepted planned functions: by-value parameters loaded; hidden outputs stored; rewritten
-      calls. -/
+  /-- Of the accepted planned functions: by-value parameters loaded, folded; hidden outputs stored, folded;
+      rewritten calls. -/
   nLoad : Nat := 0
+  nFold : Nat := 0
   nStore : Nat := 0
+  nRFold : Nat := 0
   nCalls : Nat := 0
   refused : List (String × String) := []
   uAccepted : Nat := 0
@@ -55,7 +57,7 @@ def SecReport.ok (r : SecReport) : Bool :=
 def mentionsEnum (text : String) : Bool := (text.splitOn "enum").length > 1
 
 /-- The report on the section: every function of it is a pair. -/
-def reportSec (st : SecTexts) : SecReport :=
+def reportSec (st : SecTexts) (modes : Bool × Bool := foldModes) : SecReport :=
   match H.Parse.parseModule st.declsBefore, H.Parse.parseModule st.declsAfter with
   | .ok mb, .ok ma =>
     let structs := mb.structs
@@ -82,7 +84,7 @@ def reportSec (st : SecTexts) : SecReport :=
         let r := if isCh then { r with changed := r.changed + 1 } else r
         match a, b with
         | .ok f, .ok f' =>
-          match whyPair structs sigMap f f' with
+          match whyPair structs sigMap f f' modes with
           | none =>
             if isCh then
               let r := { r with accepted := r.accepted + 1 }
@@ -90,8 +92,13 @@ def reportSec (st : SecTexts) : SecReport :=
               | none => { r with callerOnly := r.callerOnly + 1 }
               | some p =>
                 let bv := match paramsOk p f.params f'.params with | .ok (_, bv) => bv | .error _ => []
-                let hints := infer sigMap bv f f'
-                { r with nLoad := r.nLoad + hints.loads.length, nStore := r.nStore + p.outTys.length }
+                let hid := match paramsOk p f.params f'.params with | .ok (h, _) => h | .error _ => []
+                let hints := infer sigMap bv hid f f'
+                let nl := hints.loads.length
+                let nf := hints.folds.length
+                let nr := hints.rfolds.length
+                let r := { r with nLoad := r.nLoad + nl, nFold := r.nFold + nf }
+                { r with nRFold := r.nRFold + nr, nStore := r.nStore + p.outTys.length - nr }
             else { r with uAccepted := r.uAccepted + 1 }
           | some w =>
             if isCh then { r with refused := r.refused ++ [(n, w)] }

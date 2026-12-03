@@ -298,11 +298,12 @@ def outTysOf : List RetMode → List Ty
   | .direct _ :: ms => outTysOf ms
 
 /-- The stores of a return's hidden outputs. -/
-theorem exec_stores {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (cx : Cx) (w : InjW) (st : H.State) :
-    ∀ (l : List (RetMode × Operand)) (hs : List Nat) (stores : List HStmt) (ds : List Operand)
+theorem exec_stores {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (cx : Cx)
+    (hnf : cx.hints.rfolds = []) (w : InjW) (st : H.State) :
+    ∀ (l : List (RetMode × Operand)) (hs : List Nat) (stores loads : List HStmt) (ds : List Operand)
       (outBs : List Nat) (vs' vs : List H.Val) (rest : List HStmt) (env' : HEnv) (st' : H.State)
       (bo : (HLang c I).BO),
-      cx.retSplit l hs = .ok (stores, ds) → outBs.Nodup →
+      cx.retSplit l hs = .ok (stores, loads, ds) → outBs.Nodup →
       List.Forall₂ (fun mo v' => H.evalOp env' (cx.rn mo.2) = some v') l vs' →
       List.Forall₂ (ValRel w.inj) vs' vs →
       List.Forall₂ (fun h b => env'[h]? = some (H.Val.ptr b 0)) hs outBs →
@@ -316,20 +317,20 @@ theorem exec_stores {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (c
         OutsHold c.structs w.inj st₁' (l.map (·.1)) outBs vs ∧
         ds.mapM (H.evalOp env') = some (directsOf (l.map (·.1)) vs') ∧
         ExecBodyO (HLang c I) C' env' rest st₁' bo
-  | [], hs, stores, ds, outBs, vs', vs, rest, env', st', bo, hsp, hnd, hv', hrel, hh, hb, hpos, hs0, hbl, hrun => by
+  | [], hs, stores, loads, ds, outBs, vs', vs, rest, env', st', bo, hsp, hnd, hv', hrel, hh, hb, hpos, hs0, hbl, hrun => by
     simp only [Cx.retSplit, Except.ok.injEq, Prod.mk.injEq] at hsp
-    obtain ⟨rfl, rfl⟩ := hsp
+    obtain ⟨rfl, rfl, rfl⟩ := hsp
     cases hv'
     refine ⟨st', hs0, fun _ _ => rfl, by simp [OutsHold], by simp [directsOf], by simpa using hrun⟩
-  | (.direct T, o) :: l, hs, stores, ds, outBs, vs', vs, rest, env', st', bo, hsp, hnd, hv', hrel, hh, hb, hpos, hs0, hbl, hrun => by
+  | (.direct T, o) :: l, hs, stores, loads, ds, outBs, vs', vs, rest, env', st', bo, hsp, hnd, hv', hrel, hh, hb, hpos, hs0, hbl, hrun => by
     simp only [Cx.retSplit] at hsp
     cases hrs : cx.retSplit l hs with
     | error e => rw [hrs] at hsp; cases hsp
     | ok r =>
-      obtain ⟨st₀, ds₀⟩ := r
+      obtain ⟨st₀, ld₀, ds₀⟩ := r
       rw [hrs] at hsp
       simp only [Except.ok.injEq, Prod.mk.injEq] at hsp
-      obtain ⟨rfl, rfl⟩ := hsp
+      obtain ⟨rfl, rfl, rfl⟩ := hsp
       cases vs' with
       | nil => cases hv'
       | cons y vs'' =>
@@ -338,7 +339,7 @@ theorem exec_stores {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (c
       | cons v vs₀ =>
       obtain ⟨hy, hv''⟩ := List.forall₂_cons.mp hv'
       obtain ⟨hyv, hrel'⟩ := List.forall₂_cons.mp hrel
-      obtain ⟨st₁, h1, h2, h3, h4, h5⟩ := exec_stores cx w st l hs st₀ ds₀ outBs vs'' vs₀ rest env' st' bo hrs hnd
+      obtain ⟨st₁, h1, h2, h3, h4, h5⟩ := exec_stores cx hnf w st l hs st₀ ld₀ ds₀ outBs vs'' vs₀ rest env' st' bo hrs hnd
         hv'' hrel' hh hb (fun T' hT' => hpos T' (by simp [hT'])) hs0 hbl hrun
       refine ⟨st₁, h1, h2, ?_, ?_, h5⟩
       · simpa [OutsHold] using h3
@@ -346,7 +347,7 @@ theorem exec_stores {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (c
         simp only [List.map_cons] at hy
         rw [hy]
         rfl
-  | (.out T, o) :: l, hs, stores, ds, outBs, vs', vs, rest, env', st', bo, hsp, hnd, hv', hrel, hh, hb, hpos, hs0, hbl, hrun => by
+  | (.out T, o) :: l, hs, stores, loads, ds, outBs, vs', vs, rest, env', st', bo, hsp, hnd, hv', hrel, hh, hb, hpos, hs0, hbl, hrun => by
     cases hs with
     | nil => simp [Cx.retSplit] at hsp
     | cons h hs₀ =>
@@ -354,10 +355,10 @@ theorem exec_stores {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (c
     cases hrs : cx.retSplit l hs₀ with
     | error e => rw [hrs] at hsp; cases hsp
     | ok r =>
-      obtain ⟨st₀, ds₀⟩ := r
+      obtain ⟨st₀, ld₀, ds₀⟩ := r
       rw [hrs] at hsp
-      simp only [Except.ok.injEq, Prod.mk.injEq] at hsp
-      obtain ⟨rfl, rfl⟩ := hsp
+      simp only [hnf, List.find?_nil, Except.ok.injEq, Prod.mk.injEq] at hsp
+      obtain ⟨rfl, rfl, rfl⟩ := hsp
       cases vs' with
       | nil => cases hv'
       | cons y vs'' =>
@@ -391,7 +392,7 @@ theorem exec_stores {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (c
           (hbl b (List.mem_cons_self ..)).2 0 y.cells
         obtain ⟨blk₁, hblk₁, hHold⟩ := holds_of_write (inj := w.inj) (v := v) hblk
           ⟨n, hn, hsz, hbs, hk, hA, hunw⟩ hht hfit hyv
-        obtain ⟨st₁, h1, h2, h3, h4, h5⟩ := exec_stores cx w st l hs₀ st₀ ds₀ outBs₀ vs'' vs₀ rest _
+        obtain ⟨st₁, h1, h2, h3, h4, h5⟩ := exec_stores cx hnf w st l hs₀ st₀ ld₀ ds₀ outBs₀ vs'' vs₀ rest _
           (st'.write (.at b 0) y.cells) bo hrs hnd' hv'' hrel' hh₀
           (forall₂_imp_mem hb₀ fun b' hb' T' hT' => by
             obtain ⟨blk', hblk', hF'⟩ := hT'

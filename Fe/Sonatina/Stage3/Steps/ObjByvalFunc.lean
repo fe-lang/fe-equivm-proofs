@@ -78,7 +78,7 @@ theorem forall₂_zip_snd {α β γ : Type} {P : β → γ → Prop} :
 theorem term_ret (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan} (hplan : PlanOk c.structs gp)
     {outBs : List Nat} {b : Nat} {blk : HBlock} (hb : f.block? b = some blk)
     (hr : (f.dom.reach.find? b).isSome = true) {ops : List Operand} (hbt : blk.term = .base (.ret ops))
-    {rest : List HStmt} {t' : HTerm} (hret : cx.retWin gp ops rest t' = .ok ())
+    {rest : List HStmt} {t' : HTerm} (hret : cx.retWin gp blk ops rest t' = .ok ())
     {env' env : HEnv} {st' st : H.State} {w : InjW} (hs : StRelW w st' st)
     (hid : HidInv c.structs outBs gp.outTys w st') (hE : EnvB f (goneOf cx us) cx.ren w env' env)
     (hhid : List.Forall₂ (fun h b => env'[h]? = some (H.Val.ptr b 0)) cx.hid outBs) (hnd : outBs.Nodup)
@@ -87,7 +87,7 @@ theorem term_ret (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan} (
     {r' : TRes H.Val H.State H.Outcome} (ht : (HLang c I).term env₃' st₃' t' r') :
     ∃ (vs vs' : List H.Val) (st₁' : H.State), (HLang c I).term env st blk.term (.ret vs st) ∧
       r' = .ret vs' st₁' ∧ StRelW w st₁' st ∧ RetsRel c.structs w.inj st₁' gp.rets outBs vs' vs := by
-  obtain ⟨hlen_ops, stores, ds, hsplit, hrest, hterm'⟩ := retWin_spec hret
+  obtain ⟨hlen_ops, stores, loads, ds, hsplit, hrest, -, -, hterm'⟩ := retWin_spec hret
   subst hterm'
   have hrel := term_ops_rel F hb hr hpi hE
   have hops' : ∀ o ∈ ops, ∃ v v', H.evalOp env o = some v ∧ H.evalOp env' (cx.rn o) = some v' ∧
@@ -104,7 +104,7 @@ theorem term_ret (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan} (
     intro T hT
     rw [hmap] at hT
     exact hplan.1 T (by simp only [SigPlan.outTys, List.mem_filterMap]; exact ⟨_, hT, rfl⟩)
-  obtain ⟨st₁', hs₁, hfr, hout, hds, hex'⟩ := exec_stores cx w st (gp.rets.zip ops) cx.hid stores ds outBs ys vs []
+  obtain ⟨st₁', hs₁, hfr, hout, hds, hex'⟩ := exec_stores cx F.nofolds.2 w st (gp.rets.zip ops) cx.hid stores loads ds outBs ys vs []
     env' st' (.cont env₃' st₃') hsplit hnd hl hrel_ys hhid hfresh hpos hs hid.unm (by rw [hrest] at hexec; simpa using hexec)
   have h3 := ConvTests.execBodyO_nil.mp hex'
   injection h3 with e1 e2
@@ -126,13 +126,13 @@ theorem term_ret (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan} (
 theorem stores_nohalt (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan} (hplan : PlanOk c.structs gp)
     {outBs : List Nat} {b : Nat} {blk : HBlock} (hb : f.block? b = some blk)
     (hr : (f.dom.reach.find? b).isSome = true) {ops : List Operand} (hbt : blk.term = .base (.ret ops))
-    {rest : List HStmt} {t' : HTerm} (hret : cx.retWin gp ops rest t' = .ok ())
+    {rest : List HStmt} {t' : HTerm} (hret : cx.retWin gp blk ops rest t' = .ok ())
     {env' env : HEnv} {st' st : H.State} {w : InjW} (hs : StRelW w st' st)
     (hid : HidInv c.structs outBs gp.outTys w st') (hE : EnvB f (goneOf cx us) cx.ren w env' env)
     (hhid : List.Forall₂ (fun h b => env'[h]? = some (H.Val.ptr b 0)) cx.hid outBs) (hnd : outBs.Nodup)
     (hpi : PointInv f c.structs b blk.body.length env) {x : Outcome}
     (hexec : ExecBodyO (HLang c I) C' env' rest st' (.halt x)) : False := by
-  obtain ⟨hlen_ops, stores, ds, hsplit, hrest, hterm'⟩ := retWin_spec hret
+  obtain ⟨hlen_ops, stores, loads, ds, hsplit, hrest, -, -, hterm'⟩ := retWin_spec hret
   have hrel := term_ops_rel F hb hr hpi hE
   have hops' : ∀ o ∈ ops, ∃ v v', H.evalOp env o = some v ∧ H.evalOp env' (cx.rn o) = some v' ∧
       ValRel w.inj v' v := fun o ho => hrel o (by rw [hbt]; simpa [HTerm.ops, Term.args] using ho)
@@ -148,7 +148,7 @@ theorem stores_nohalt (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPl
     intro T hT
     rw [hmap] at hT
     exact hplan.1 T (by simp only [SigPlan.outTys, List.mem_filterMap]; exact ⟨_, hT, rfl⟩)
-  obtain ⟨st₁', -, -, -, -, hex'⟩ := exec_stores cx w st (gp.rets.zip ops) cx.hid stores ds outBs ys vs []
+  obtain ⟨st₁', -, -, -, -, hex'⟩ := exec_stores cx F.nofolds.2 w st (gp.rets.zip ops) cx.hid stores loads ds outBs ys vs []
     env' st' (.halt x) hsplit hnd hl hrel_ys hhid hfresh hpos hs hid.unm (by rw [hrest] at hexec; simpa using hexec)
   have h3 := ConvTests.execBodyO_nil.mp hex'
   cases h3
@@ -644,7 +644,7 @@ theorem entry_win (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan}
       rw [congrArg Cx.hints F.cxdef]
       exact congrArg Cx.ren F.cxdef
     rw [hren] at hp
-    simp only [Hints.ren, List.mem_append, List.mem_map] at hp
+    simp only [Hints.ren, F.nofolds.1, F.nofolds.2, List.map_nil, List.append_nil, List.mem_append, List.mem_map] at hp
     rcases hp with ⟨x, hx, rfl⟩ | hp
     · have hmapped : (x.1, x.2.2) ∈ ls.map (fun l => (l.1, l.2.2.1)) := by
         rw [hls_map]; exact List.mem_map.mpr ⟨x, hx, rfl⟩
@@ -717,7 +717,7 @@ theorem entry_win_none (F : FnFacts c.structs sigMap f f' cx a zs us) (hnone : s
       rw [congrArg Cx.hints F.cxdef]
       exact congrArg Cx.ren F.cxdef
     rw [hren] at hp
-    simp only [Hints.ren, hloads, List.map_nil, List.nil_append] at hp
+    simp only [Hints.ren, hloads, F.nofolds.1, F.nofolds.2, List.map_nil, List.nil_append, List.append_nil] at hp
     exfalso
     rw [env_of_fold f.params args p.1 (params_nodup F.hP)] at hv₀
     have hmem := List.of_mem_zip (Steps.mem_of_lookup hv₀)

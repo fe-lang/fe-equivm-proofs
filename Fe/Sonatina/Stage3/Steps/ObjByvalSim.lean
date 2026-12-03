@@ -265,7 +265,7 @@ theorem body_sim (hC : CallLeConv (kOf sigMap c I) C' C) (F : FnFacts c.structs 
     have hzex' : ∀ x ∈ z', x ∈ zs := fun x hx => hzex x (List.mem_append.mpr (Or.inr hx))
     have hug₁ : ∀ x ∈ u₁, x ∈ goneOf cx us := fun x hx => hug x (List.mem_append.mpr (Or.inl hx))
     have hug' : ∀ x ∈ u', x ∈ goneOf cx us := fun x hx => hug x (List.mem_append.mpr (Or.inr hx))
-    rcases win_cases hw with ⟨g, args, gp, hh, hsi, hl, hwin⟩ | ⟨hkw, hcall⟩
+    rcases win_cases F.nofolds.1 F.nofolds.2 hw with ⟨g, args, gp, hh, hsi, hl, hwin⟩ | ⟨hkw, hcall⟩
     · -- a call of a function with a plan
       have hg : sigMap.lookup g = some gp := by rw [← hsm]; exact hl
       have hcs : hSyn.call? s = some (g, args) := hSyn_call.mpr hsi
@@ -281,7 +281,7 @@ theorem body_sim (hC : CallLeConv (kOf sigMap c I) C' C) (F : FnFacts c.structs 
         · exact .inr (.inl ⟨x, rfl, .call hcs hvs hCo hbind hex⟩)
         · exact .inr (.inr ⟨e₂', e₂, st₂, st₂', w₂, InjW.le_trans hle hle₂, hs₂, hid₂, hE₂, fun x hx => (hkeep₂ x hx).trans (hkeep x hx),
             .call hcs hvs hCo hbind hex, hrest₂⟩)
-    · obtain ⟨hout, -, -, -, hnone⟩ := keptWin_spec hkw
+    · obtain ⟨hout, -, -, -, hnone, -⟩ := keptWin_spec hkw
       by_cases hcl : ∃ g args, s.inst = .base (.call g args)
       · obtain ⟨g, args, hsi⟩ := hcl
         have hg : sigMap.lookup g = none := by rw [← hsm]; exact hcall g args hsi
