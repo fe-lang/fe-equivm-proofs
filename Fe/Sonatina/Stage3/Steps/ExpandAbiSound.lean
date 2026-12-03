@@ -135,4 +135,11 @@ theorem checkUpdate_sound {h' : H.Object} {init runtime : List HFunc}
   simp only [checkUpdate, secCheckUpdate, Bool.and_eq_true, Option.isNone_iff_eq_none] at he
   exact ObjRefines.of_secs (secRefines_of_whySec he.1) (secRefines_of_whySec he.2)
 
+/-- The code reads each global of the sections of `h'` at its symbol, so it does those of the
+    object with the functions put back: that keeps the globals, struct types and symbols. -/
+theorem checkUpdate_globalsRead {h' : H.Object} {init runtime : List HFunc} {rc ic : ByteArray}
+    (hr : h'.runtime.GlobalsRead rc ∧ h'.init.GlobalsRead ic) :
+    (⟨h'.init.update init, h'.runtime.update runtime⟩ : H.Object).runtime.GlobalsRead rc ∧
+      (⟨h'.init.update init, h'.runtime.update runtime⟩ : H.Object).init.GlobalsRead ic := hr
+
 end Fe.Sonatina.Stage3.Place.ExpandAbi

@@ -161,6 +161,14 @@ Fe.Sonatina.Stage3.Place.Examples.FeConstant.deploy_code: [Classical.choice, Quo
 Fe.Sonatina.Stage3.Place.Examples.FeConstant.refines_bin: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Examples.FeERC20.deploy_code: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Examples.FeERC20.refines_bin: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.ExpandAbi.Tests.kernel_checkUpdate: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.ExpandAbi.Tests.kernel_refines: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.ExpandAbi.Tests.kernel_secCheckUpdate: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.ExpandAbi.checkUpdate_globalsRead: [propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.ExpandAbi.checkUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.ExpandAbi.check_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.ExpandAbi.func_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.ExpandAbi.secRefines_of_whySec: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Mem.check_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Mem.globalsRead_before: [propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.MemLeg.aggSrcs_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide

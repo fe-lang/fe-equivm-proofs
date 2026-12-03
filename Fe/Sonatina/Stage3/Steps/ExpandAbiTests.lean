@@ -730,15 +730,17 @@ def kCallerPost : HFunc :=
 
 def kSec : HSection := ⟨⟨kStructs, [kMain, kCalleePost, kCallerPost], none, []⟩, "main", []⟩
 
-example : secCheckUpdate kSec [kCalleePre, kCallerPre] = true := by decide +kernel
-
-/-- The same step on both sections of an object, and what it gives. -/
-example : checkUpdate ⟨kSec, kSec⟩ [kCalleePre, kCallerPre] [kCalleePre, kCallerPre] = true := by
+theorem kernel_secCheckUpdate : secCheckUpdate kSec [kCalleePre, kCallerPre] = true := by
   decide +kernel
 
-example : ObjRefines ⟨kSec.update [kCalleePre, kCallerPre],
+/-- The same step on both sections of an object, and what it gives. -/
+theorem kernel_checkUpdate :
+    checkUpdate ⟨kSec, kSec⟩ [kCalleePre, kCallerPre] [kCalleePre, kCallerPre] = true := by
+  decide +kernel
+
+theorem kernel_refines : ObjRefines ⟨kSec.update [kCalleePre, kCallerPre],
     kSec.update [kCalleePre, kCallerPre]⟩ ⟨kSec, kSec⟩ :=
-  checkUpdate_sound (by decide +kernel)
+  checkUpdate_sound kernel_checkUpdate
 
 /-- The call passes the leaf in the other order: refused. -/
 example : secCheckUpdate
