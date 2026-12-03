@@ -444,7 +444,7 @@ theorem ren_spec {f : HFunc} (hP : hPre f = true) {vR vO : Nat} (h : (vR, vO) �
 
 theorem whyHead_spec {S S' : HSection} (h : whyHead S S' = none) :
     S'.entry = S.entry ∧ S'.symbols = S.symbols ∧ S'.module.structs = S.module.structs ∧
-      lowerTable S.module.structs = S.module.structs ∧
+      S'.module.globals = S.module.globals ∧ lowerTable S.module.structs = S.module.structs ∧
       S'.module.funcs.map (·.name) = S.module.funcs.map (·.name) ∧
       (S.module.funcs.map (·.name)).Nodup ∧ (∀ f ∈ S.module.funcs, f.name = S.entry → f.params = []) := by
   unfold whyHead at h
@@ -454,7 +454,7 @@ theorem whyHead_spec {S S' : HSection} (h : whyHead S S' = none) :
 
 theorem whySec_spec {S S' : HSection} (h : whySec S S' = none) :
     S'.entry = S.entry ∧ S'.symbols = S.symbols ∧ S'.module.structs = S.module.structs ∧
-      lowerTable S.module.structs = S.module.structs ∧
+      S'.module.globals = S.module.globals ∧ lowerTable S.module.structs = S.module.structs ∧
       S'.module.funcs.map (·.name) = S.module.funcs.map (·.name) ∧
       (S.module.funcs.map (·.name)).Nodup ∧ (∀ f ∈ S.module.funcs, f.name = S.entry → f.params = []) ∧
       ∀ p ∈ S.module.funcs.zip S'.module.funcs, whyFn S.module.structs (sigsOf S) p.1 p.2 = .ok () := by
@@ -462,8 +462,8 @@ theorem whySec_spec {S S' : HSection} (h : whySec S S' = none) :
   rcases hh : whyHead S S' with _ | e
   · rw [hh] at h
     simp only [] at h
-    obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := whyHead_spec hh
-    refine ⟨h1, h2, h3, h4, h5, h6, h7, fun p hp => ?_⟩
+    obtain ⟨h1, h2, h3, h3', h4, h5, h6, h7⟩ := whyHead_spec hh
+    refine ⟨h1, h2, h3, h3', h4, h5, h6, h7, fun p hp => ?_⟩
     have := List.findSome?_eq_none_iff.mp h p hp
     rcases hw : whyFn S.module.structs (sigsOf S) p.1 p.2 with e | u
     · rw [hw] at this; simp at this

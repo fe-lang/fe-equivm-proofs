@@ -85,9 +85,9 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
     | some ("obj_lower", s, r) => unless s == sec && (r.splitOn sub).length > 1 do fail s!"{n}: {s}: {r}"
     | w => fail s!"{n}: why {repr w}"
   -- `obj_byval_abi` lists 23 functions in `Probe` (Place/Tests): four fold a by-value parameter or a return root, which
-  -- `ObjByval.checkUpdate` refuses with the function and why; `const_data` is unread first (`const.ref`)
+  -- `ObjByval.checkUpdate` refuses with the function and why; `const_data` lists one function (it is read: `const.ref`)
   let (f, h) ← loadFront "Fe/Sonatina/Stage3/Place/Tests/Probe.O0.sidecar.json"
-  unless listed f == [0, 0, 0, 0, 23, 0, 0, 52, 0, 0] do fail s!"Probe: {listed f}"
+  unless listed f == [0, 1, 0, 0, 23, 0, 0, 52, 0, 0] do fail s!"Probe: {listed f}"
   match (Early.Front.verdicts f h)[4]? with
   | some (some ("obj_byval_abi", "runtime", r)) =>
     unless (r.splitOn "a statement differs").length > 1 || (r.splitOn "the output lacks a statement").length > 1 do
@@ -105,12 +105,12 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
     match (Early.Front.verdicts f h).findSome? id with
     | some (p, s, r) => unless p == pass && s == sec && (r.splitOn sub).length > 1 do fail s!"{n}: {p}: {s}: {r}"
     | w => fail s!"{n}: why {repr w}"
-  -- a text H cannot read: a constant region: that pass's step is unread, with the reason; the others are as they are
+  -- a constant region: `const_data` is read, and refused while its checker is the empty one, with the function it lists
   for (n, file, pass, sub) in [
-      ("Probe", "Fe/Sonatina/Stage3/Place/Tests/Probe.O0.sidecar.json", "const_data", "unsupported instruction const.ref")] do
+      ("Probe", "Fe/Sonatina/Stage3/Place/Tests/Probe.O0.sidecar.json", "const_data", "a function the pass changed")] do
     let (f, h) ← loadFront file
     match (Early.Front.verdicts f h).findSome? id with
-    | some (p, "", r) => unless p == pass && (r.splitOn sub).length > 1 do fail s!"{n}: {p}: {r}"
+    | some (p, _, r) => unless p == pass && (r.splitOn sub).length > 1 do fail s!"{n}: {p}: {r}"
     | w => fail s!"{n}: why {repr w}"
   -- no step at all: accepted
   let (f, h) ← loadFront (path "StorageOther")

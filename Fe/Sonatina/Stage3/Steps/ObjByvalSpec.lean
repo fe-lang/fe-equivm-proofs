@@ -410,7 +410,7 @@ theorem sigMapOf_planOk {structs : List (String × List Ty)} :
 
 theorem whyHead_spec {S S' : HSection} (h : whyHead S S' = none) :
     S'.entry = S.entry ∧ S'.symbols = S.symbols ∧ S'.module.structs = S.module.structs ∧
-      S'.module.funcs.map (·.name) = S.module.funcs.map (·.name) := by
+      S'.module.globals = S.module.globals ∧ S'.module.funcs.map (·.name) = S.module.funcs.map (·.name) := by
   unfold whyHead at h
   repeat' split at h
   all_goals first | (simp at h; done) | skip
@@ -418,7 +418,7 @@ theorem whyHead_spec {S S' : HSection} (h : whyHead S S' = none) :
 
 theorem whySec_spec {S S' : HSection} (h : whySec S S' = none) :
     S'.entry = S.entry ∧ S'.symbols = S.symbols ∧ S'.module.structs = S.module.structs ∧
-      S'.module.funcs.map (·.name) = S.module.funcs.map (·.name) ∧
+      S'.module.globals = S.module.globals ∧ S'.module.funcs.map (·.name) = S.module.funcs.map (·.name) ∧
       ∃ sigMap : List (String × SigPlan),
         sigMapOf S.module.structs (S.module.funcs.zip S'.module.funcs) = .ok sigMap ∧
         sigMap.lookup S.entry = none ∧
@@ -427,7 +427,7 @@ theorem whySec_spec {S S' : HSection} (h : whySec S S' = none) :
   rcases hh : whyHead S S' with _ | e
   · rw [hh] at h
     simp only [] at h
-    obtain ⟨h1, h2, h3, h4⟩ := whyHead_spec hh
+    obtain ⟨h1, h2, h3, hg, h4⟩ := whyHead_spec hh
     rcases hs : sigMapOf S.module.structs (S.module.funcs.zip S'.module.funcs) with e | sigMap
     · rw [hs] at h; cases h
     rw [hs] at h
@@ -435,7 +435,7 @@ theorem whySec_spec {S S' : HSection} (h : whySec S S' = none) :
     by_cases h8 : (sigMap.lookup S.entry).isSome = true
     · simp [h8] at h
     simp only [h8] at h
-    refine ⟨h1, h2, h3, h4, sigMap, rfl, ?_, ?_⟩
+    refine ⟨h1, h2, h3, hg, h4, sigMap, rfl, ?_, ?_⟩
     · cases hl : sigMap.lookup S.entry with
       | none => rfl
       | some x => exact (h8 (by simp [hl])).elim

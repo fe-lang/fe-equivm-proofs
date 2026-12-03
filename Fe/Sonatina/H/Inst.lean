@@ -368,12 +368,15 @@ def evmH (I : ExecutionEnv) (st : State) (op : EvmOp) (args : List Val) : IRes :
   | .msize, _ => .stuck "evm_msize is not in H (E4)"
   | _, _ => .stuck "an EVM operation with the wrong operands"
 
-/-- The index of an operand that is a non-negative immediate: `const.proj` takes no other (Sonatina's
-    verifier: `const.proj index must be an immediate value`, `must be a non-negative immediate
-    value`, where `1.i1` is negative, `true` being all ones). -/
-def Operand.nonnegImm : Operand → Option Nat
-  | .imm bits n => if n < 2 ^ (bits - 1) then some n else none
-  | .var _ => none
+/-- The index a value is, if it is an integer that is not negative as a signed one of its width:
+    `const.proj` takes no other (Sonatina's verifier: `const.proj index must be a non-negative
+    immediate value`, where `1.i1` is negative, `true` being all ones).  The verifier asks for an
+    immediate; H asks for the value only, so that the meaning of an instruction stays that of its
+    operands' values, which every renaming of operands (`stepInst_mapOps`, SCCP, GVN) keeps: an
+    instruction stuck on a variable and defined on the immediate it is folded to would not refine. -/
+def Val.nonnegIdx : Val → Option Nat
+  | .int bits n => if n < 2 ^ (bits - 1) then some n else none
+  | _ => none
 
 /-- Where a constant reference's path ends in its global's initializer. -/
 inductive CPathRes where
@@ -738,14 +741,16 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
       else .stuck "const.ref of a type that is not constant data"
     | none => .stuck "const.ref of an unknown global"
   | .constProj baseTy base idxs =>
-    match evalOp env base, idxs.mapM Operand.nonnegImm with
-    | some (.cref vty g path), some ks =>
-      if ks.isEmpty then .stuck "const.proj with no index"
-      else if vty != baseTy then .stuck "const.proj of a reference to another type"
-      else match constProjTy c.structs baseTy ks with
-        | some fty => .ok [.cref fty g (path ++ ks)] st
-        | none => .stuck "const.proj out of the fields of a struct"
-    | some (.cref ..), none => .stuck "const.proj with an index that is not a non-negative immediate"
+    match evalOp env base, idxs.mapM (evalOp env) with
+    | some (.cref vty g path), some is =>
+      match is.mapM Val.nonnegIdx with
+      | none => .stuck "const.proj with an index that is not a non-negative integer"
+      | some ks =>
+        if ks.isEmpty then .stuck "const.proj with no index"
+        else if vty != baseTy then .stuck "const.proj of a reference to another type"
+        else match constProjTy c.structs baseTy ks with
+          | some fty => .ok [.cref fty g (path ++ ks)] st
+          | none => .stuck "const.proj out of the fields of a struct"
     | _, _ => .stuck "const.proj on a non-constant-reference or an operand with no value"
   | .constIndex baseTy base idx =>
     match evalOp env base, evalOp env idx with

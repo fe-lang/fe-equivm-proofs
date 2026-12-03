@@ -42,10 +42,10 @@ def callees (f : HFunc) : List String :=
     has, refines `S`: every run of `S'` is a run of `S` (`FuncSim.refl` at equality for each function of `S'`; a call to a
     function `S'` lacks has no run in `S'`). -/
 theorem secRefines_of_funcs {S S' : HSection} (hentry : S'.entry = S.entry) (hsym : S'.symbols = S.symbols)
-    (hstr : S'.module.structs = S.module.structs)
+    (hstr : S'.module.structs = S.module.structs) (hglob : S'.module.globals = S.module.globals)
     (hf : ∀ f ∈ S'.module.funcs, S.module.func? f.name = some f) : H.SecRefines S S' := by
   refine secRefinesH_of_funcSim (R := fun I => Rel.eq (HLang S.ctx I))
-    (fun _ _ => ()) (fun _ _ => rfl) (fun _ out out₀ hh => ?_) hentry hsym hstr fun g f' hg => ?_
+    (fun _ _ => ()) (fun _ _ => rfl) (fun _ out out₀ hh => ?_) hentry hsym hstr hglob fun g f' hg => ?_
   · obtain rfl : out = out₀ := hh
     exact OutRefines.refl out
   · unfold HModule.func? at hg
@@ -91,8 +91,8 @@ theorem secCheck_spec {M : HModule} {ent : String} {S : HSection} (hc : secCheck
 /-- A section `secCheck` accepts is refined by the module's, with the entry and symbols of the section. -/
 theorem secCheck_refines {M : HModule} {ent : String} {S : HSection} (hc : secCheck M ent S = true) :
     H.SecRefines ⟨M, ent, S.symbols⟩ S := by
-  obtain ⟨hent, hstr, _, hf⟩ := secCheck_spec hc
-  exact secRefines_of_funcs hent rfl hstr hf
+  obtain ⟨hent, hstr, hglob, hf⟩ := secCheck_spec hc
+  exact secRefines_of_funcs hent rfl hstr hglob hf
 
 /-- The selection from the module is refined by the object the module denotes: the bytes that refine `h` refine
     `Object.ofModule`. -/

@@ -102,6 +102,9 @@ theorem fitsIn_isAgg {structs : List (String × List Ty)} {fuel : Nat} {T : Ty} 
   | ptr b o =>
     exfalso
     cases T <;> simp_all [Ty.fieldTys, H.Val.fitsIn]
+  | cref t g p =>
+    exfalso
+    cases T <;> simp_all [Ty.fieldTys, H.Val.fitsIn]
 
 section leaf
 

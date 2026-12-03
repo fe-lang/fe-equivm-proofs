@@ -1220,6 +1220,16 @@ theorem forall₂_all_isScalar {vs' vs : List H.Val} (h : List.Forall₂ (ValRel
   | nil => rfl
   | cons hv _ ih => simp only [List.all_cons, hv.isScalar_eq, ih]
 
+/-- Related values are indices together, and the same one. -/
+theorem ValRel.nonnegIdx_eq {v' v : H.Val} (h : ValRel ρ v' v) : v'.nonnegIdx = v.nonnegIdx := by
+  cases h <;> rfl
+
+theorem forall₂_nonnegIdx {vs' vs : List H.Val} (h : List.Forall₂ (ValRel ρ) vs' vs) :
+    vs'.mapM H.Val.nonnegIdx = vs.mapM H.Val.nonnegIdx := by
+  induction h with
+  | nil => rfl
+  | cons hv _ ih => simp only [List.mapM_cons, hv.nonnegIdx_eq, ih]
+
 /-! ## Constant data -/
 
 /-- A list of values each of which is related to itself, from a function that gives such values. -/
@@ -2145,10 +2155,16 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
     · simp only [H.stepInst, hb]
       exact True.intro
     obtain ⟨b, hb2, hbr⟩ := evalOp_rel he hb
-    simp only [H.stepInst, hb, hb2]
+    rcases hi : idxs.mapM (H.evalOp e') with _ | is'
+    · simp only [H.stepInst, hb, hi]
+      exact True.intro
+    obtain ⟨is, hi2, hir⟩ := mapM_evalOp_rel he idxs hi
+    simp only [H.stepInst, hb, hb2, hi, hi2]
     cases hbr with
     | cref =>
-      cases hk : idxs.mapM H.Operand.nonnegImm with
+      dsimp only
+      rw [forall₂_nonnegIdx hir]
+      cases hk : is.mapM H.Val.nonnegIdx with
       | none => exact True.intro
       | some ks =>
         dsimp only
@@ -2196,7 +2212,7 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
     obtain ⟨r, hr2, hrr⟩ := evalOp_rel he hr
     simp only [H.stepInst, hr, hr2]
     cases hrr with
-    | @cref _ _ g p =>
+    | @cref _ g p =>
       dsimp only
       split
       · exact True.intro

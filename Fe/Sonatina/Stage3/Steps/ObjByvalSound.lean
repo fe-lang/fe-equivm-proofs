@@ -30,8 +30,8 @@ theorem kOf_none {sigMap : List (String × SigPlan)} {c : H.Ctx} {I : ExecutionE
 /-- An accepted pair of sections is a refinement. -/
 theorem secRefines_of_whySec {S S' : HSection} (h : whySec S S' = none) :
     H.SecRefines S S' := by
-  obtain ⟨hent, hsym, hstr, hnames, sigMap, hsm, hentry, hpairs⟩ := whySec_spec h
-  have hctx : S'.ctx = S.ctx := by unfold HSection.ctx; rw [hsym, hstr]
+  obtain ⟨hent, hsym, hstr, hglob, hnames, sigMap, hsm, hentry, hpairs⟩ := whySec_spec h
+  have hctx : S'.ctx = S.ctx := by unfold HSection.ctx; rw [hsym, hstr, hglob]
   have hPlans : ∀ g gp, sigMap.lookup g = some gp → PlanOk S.ctx.structs gp := fun g gp hl =>
     sigMapOf_planOk hsm g gp hl
   refine secRefinesH_of_conv (c' := S.ctx) (c := S.ctx) hctx rfl

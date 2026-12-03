@@ -173,6 +173,7 @@ theorem stepSim_proj {c : H.Ctx} {I : ExecutionEnv} {env' env : HEnv} {st : H.St
             · simp only [H.stepInst, hvb, hvi, hvbs, hall, Bool.and_self, if_true, hoff', Bool.and_true]
             · exact ⟨fun _ => .cons (Or.inl rfl) .nil, rfl⟩
           | agg fs => simp [H.Val.isScalar] at hvbs
+          | cref t g p => simp [H.Val.isScalar] at hvbs
         · simp only [IRes.ok.injEq] at hi
           obtain ⟨rfl, rfl⟩ := hi
           refine .inr ⟨.ok [H.Val.int 256 ((w0 + off) % 2 ^ 256)] st, .ok ?_, ?_⟩
@@ -249,6 +250,7 @@ theorem stepSim_index {c : H.Ctx} {I : ExecutionEnv} {env' env : HEnv} {st : H.S
             · simp [H.stepInst, hvb, hvi, hvbs, hvis, hoff']
             · exact ⟨fun _ => .cons (Or.inl rfl) .nil, rfl⟩
           | agg fs => simp [H.Val.isScalar] at hvbs
+          | cref t g p => simp [H.Val.isScalar] at hvbs
         · simp only [IRes.ok.injEq] at hi
           obtain ⟨rfl, rfl⟩ := hi
           refine .inr ⟨.ok [H.Val.int 256 ((w0 + off) % 2 ^ 256)] st, .ok ?_, ?_⟩
@@ -483,6 +485,7 @@ theorem win_mat {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} {f : H
   cases val with
   | int bb w => exact .inl ⟨.ub, Or.inl rfl, .ub (by simp [H.stepInst, hval])⟩
   | agg fs => simp [H.Val.fitsIn, Ty.fieldTys] at hfit'
+  | cref t g p => simp [H.Val.fitsIn] at hfit'
   | ptr bb o =>
     have ho : o < 2 ^ 256 := by simpa [H.Val.fitsIn] using hfit'
     have hx : env[vO]? = some (.ptr bb o) := hval

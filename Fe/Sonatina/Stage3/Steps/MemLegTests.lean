@@ -772,7 +772,7 @@ def bigEnv : HEnv :=
 /-- The input's `mstore v9 v3 @p` at that state is `ub`. -/
 def bigIsUb : Bool :=
   let I : ExecutionEnv := default
-  let c : H.Ctx := ⟨fun _ => none, [("p", [.int 256, .int 256])]⟩
+  let c : H.Ctx := ⟨fun _ => none, [("p", [.int 256, .int 256])], []⟩
   match H.stepInst c I (bigEnv.insert 3 (.agg [.int 256 5, .int 256 6])) bigSt
       (.base (.mstore (.var 9) (.var 3) (.struct "p"))) with
   | .ub => true

@@ -2555,10 +2555,15 @@ def cStuck (inst : String) : Bool :=
 #guard hasSub (cErr "        v1.constref<[i64; 3]> = const.ref &a;\n        evm_stop;\n") "expected $name"
 #guard hasSub (cErr "        v1.constref<[i64; 3]> = const.ref $;\n        evm_stop;\n") "expected $name"
 #guard hasSub (cErr "        v1.constref<[i64; 3]> = const.ref $a-b;\n        evm_stop;\n") "expected $name"
--- `const.proj` takes non-negative immediate indices, as Sonatina's verifier has it (review 92 H2): a
--- variable index, a negative one and `1.i1` (all ones: negative there) are stuck, `0.i1` and a wide
--- immediate are not; no index at all is stuck (the reader does not read it, so the instruction is built).
-#guard isStuck (cOut apart "        v1.constref<@p> = const.ref $s;\n        v0.i256 = add 0.i256 1.i256;\n        v2.constref<i256> = const.proj v1 v0;\n        evm_stop;\n")
+-- `const.proj` takes non-negative integer indices (review 92 H2): a negative one and `1.i1` (all ones:
+-- negative in Sonatina's verifier) are stuck, `0.i1` and a wide positive one are not; no index at all is
+-- stuck (the reader does not read it, so the instruction is built).  The verifier asks for immediates;
+-- H reads the value (below).
+-- (a variable index is read by its value, not stuck as the verifier has it, so that a renaming of
+-- operands keeps the meaning: `stepInst_mapOps`.)
+#guard cOut apart ("        v1.constref<@p> = const.ref $s;\n        v0.i256 = add 0.i256 1.i256;\n        v2.constref<i256> = const.proj v1 v0;\n        v3.i256 = const.load v2;\n" ++ ret1 "v3") == "return [8]"
+#guard isStuck (cOut apart "        v1.constref<@p> = const.ref $s;\n        v0.i1 = lt 1.i256 2.i256;\n        v2.constref<i256> = const.proj v1 v0;\n        evm_stop;\n")
+#guard isStuck (cOut apart "        v1.constref<@p> = const.ref $s;\n        v0.i8 = add 255.i8 0.i8;\n        v2.constref<i256> = const.proj v1 v0;\n        evm_stop;\n")
 #guard isStuck (cOut apart "        v1.constref<@p> = const.ref $s;\n        v2.constref<i256> = const.proj v1 1.i1;\n        evm_stop;\n")
 #guard isStuck (cOut apart "        v1.constref<@p> = const.ref $s;\n        v2.constref<i64> = const.proj v1 -1.i8;\n        evm_stop;\n")
 #guard isStuck (cOut apart "        v1.constref<@p> = const.ref $s;\n        v2.constref<i64> = const.proj v1 -1.i256;\n        evm_stop;\n")

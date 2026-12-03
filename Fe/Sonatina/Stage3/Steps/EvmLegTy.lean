@@ -20,7 +20,7 @@ mutual
 def normM : H.Val → H.Val
   | .int n x => .int (wmem n) x
   | .ptr b o => .ptr b o
-  | .cref _ g p => .cref g p
+  | .cref t g p => .cref t g p
   | .agg fs => .agg (normMs fs)
 
 def normMs : List H.Val → List H.Val
@@ -32,7 +32,7 @@ end
 def norm : H.Val → H.Val
   | .int n x => .int (wbits n) x
   | .ptr b o => .ptr b o
-  | .cref _ g p => .cref g p
+  | .cref t g p => .cref t g p
   | .agg fs => .agg (normMs fs)
 
 theorem normMs_eq_map : ∀ fs : List H.Val, normMs fs = fs.map normM
@@ -424,7 +424,9 @@ theorem fitsIn_normM :
     | ptr p => simpa [normM, legalMem, legalTy, H.Val.fitsIn] using h
     | _ => first | (simp [H.Val.fitsIn] at h; done) | simp [tyIn] at ht
   | .cref _ g p, t, fuel, ht, h => by
-    cases t <;> first | (simp [H.Val.fitsIn] at h; done) | simp [normM, H.Val.fitsIn, legalMem, legalTy]
+    cases t with
+    | constRef q => simpa [normM, H.Val.fitsIn, legalMem, legalTy] using h
+    | _ => simp [H.Val.fitsIn] at h
   | .agg fs, t, fuel, ht, h => by
     rw [H.Val.fitsIn_agg_of_ne_enum (tyIn_ne_enum ht)] at h
     cases hf : Ty.fieldTys T t with
@@ -497,7 +499,9 @@ theorem fitsIn_norm {v : H.Val} {τ : Ty} {fuel : Nat} (ht : tyIn T' T fuel τ =
     | ptr p => simpa [norm, legalTy, H.Val.fitsIn] using h
     | _ => first | (simp [H.Val.fitsIn] at h; done) | simp [tyIn] at ht
   | cref _ g p =>
-    cases τ <;> first | (simp [H.Val.fitsIn] at h; done) | simp [norm, H.Val.fitsIn, legalTy]
+    cases τ with
+    | constRef q => simpa [norm, H.Val.fitsIn, legalTy] using h
+    | _ => simp [H.Val.fitsIn] at h
   | agg fs =>
     have := fitsIn_normM (T' := T') (T := T) (.agg fs) τ fuel ht h
     cases τ with
