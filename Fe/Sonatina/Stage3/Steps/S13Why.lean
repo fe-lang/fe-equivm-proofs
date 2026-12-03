@@ -136,13 +136,14 @@ def whyLegalizeEdgeSplit (h : H.Object) (c : Pre.Changed) : Option (String × St
   ((whyLegalizeEdgeSplitSec h.init c.init).map fun d => ("init", d)) <|>
     ((whyLegalizeEdgeSplitSec h.runtime c.runtime).map fun d => ("runtime", d))
 
-/-- Why `MemLeg.secCheckUpdate S' pre` fails, following it: the first function of `pre` that `S'` does
-    not have, or whose pair `MemLeg.whyFunc` refuses, as the function's name and its reason. -/
+/-- Why `MemLegTunnel.secCheckUpdate S' pre` fails, following it: the first function of `pre` that `S'`
+    does not have, or whose pair neither `MemLegTunnel.checkPair` accepts, as the function's name and
+    the reason `MemLeg.whyFunc` gives. -/
 def whyMemLegalizeSec (S' : HSection) (pre : List HFunc) : Option String :=
   pre.findSome? fun f => match S'.module.func? f.name with
     | none => some s!"{f.name}: not in the object after the pass"
     | some f' =>
-      if decide (f' = f) then none
+      if decide (f' = f) || MemLegTunnel.checkPair S'.module.structs f f' then none
       else (MemLeg.whyFunc S'.module.structs f f').map fun d => s!"{f.name}: {d}"
 
 /-- Why `checkMemLegalize h c` fails: the section and the reason `MemLeg` gives. -/

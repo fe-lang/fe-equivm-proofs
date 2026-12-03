@@ -91,6 +91,22 @@ def refusesRec (what : String) (ps : List String) (sub : String) (e : Early.Rec)
   | some (_, sec, d) => unless sec == "runtime" && d.startsWith "contract_runtime_root_Other: " do fail s!"{sec}: {d}"
   | none => fail "no reason"
 
+/- `Identity` (`Place/Tests/Identity.O0.sidecar.json`, the precompile `top265-O0/Precompiles/Identity`: tier 3's
+   aggregate `phi` in `try_alloc_bytes`) is refused by `evm_legalize_adce` alone, for the entry function's
+   `evm_calldata_size` and `evm_calldata_load` it removes (a block of the dispatcher preamble).  Without that
+   function in the pass's list, the pass is accepted: `try_alloc_bytes` and its aggregate `phi` are a pair of
+   `AdceH`, which accepts it. -/
+#eval show IO Unit from do
+  let (e, h₀) ← loadE "Fe/Sonatina/Stage3/Place/Tests/Identity.O0.sidecar.json"
+  refusesRec "Identity" ["evm_legalize_adce"] "an EVM operation may exit, diverge or change the world" e h₀
+  let entry := "contract_runtime_root_Identity"
+  match Early.why e h₀ with
+  | some (_, sec, d) => unless sec == "runtime" && d.startsWith s!"{entry}: " do fail s!"Identity: {sec}: {d}"
+  | none => fail "Identity: no reason"
+  unless e.evmLegalizeAdce.runtime.any (·.name == "try_alloc_bytes") do fail "Identity: pass 12 does not list try_alloc_bytes"
+  let e' := { e with evmLegalizeAdce := ⟨e.evmLegalizeAdce.init, e.evmLegalizeAdce.runtime.filter (·.name != entry)⟩ }
+  acceptsRec "Identity without its entry function in pass 12" e' h₀
+
 /-! ## A hand-written object with a record -/
 
 def readFn (text : String) : HFunc :=

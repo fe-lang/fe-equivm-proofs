@@ -53,6 +53,8 @@ theorem writeLeaves_mapped' {w : InjW} {st' st : H.State} (hs : StRelW w st' st)
 
 section store
 
+variable {snap : Bool}
+
 variable {c : H.Ctx} {I : ExecutionEnv} {structs : List (String × List Ty)} {f f' : HFunc}
   {m : LegMap} {geps lds : List Nat}
 
@@ -75,7 +77,7 @@ theorem store_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c
     (hs : blk.body[k]? = some ⟨[], .base (.mstore dst (.var a) T)⟩) (hvT : Ty.value T = false)
     (hlk : (aggDefs f).lookup a = some d) (hdT : d.ty = T) (hvd : valueOp f.decls dst = true)
     (hlay : aggLayout c.structs T = some ls)
-    (hsrc : aggSrcs c.structs f.decls (aggDefs f) m sizeFuel a T = .ok srcs)
+    (hsrc : aggSrcs c.structs f.decls (aggDefs f) m snap sizeFuel a T = .ok srcs)
     (hw : copyWin T (renOp (m.rn) dst) (m.rn) ls srcs body' =
       some (gs, lds', body''))
     (hgs : ∀ g ∈ gs, g ∈ geps) (hls : ∀ x ∈ lds', x ∈ lds) {w : InjW} {e' e : HEnv}
@@ -136,9 +138,11 @@ theorem store_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c
     cases s with
     | op o => trivial
     | snap l => trivial
+    | zeroHead n ty => trivial
+    | zeroTail ty => trivial
     | slot sl' sT k' leaf =>
       intro b' hb' hbb
-      obtain ⟨y, s'', j, hyD, hyso, hysl⟩ := (hok _ hs').2.2.1 sl' sT k' leaf rfl
+      obtain ⟨y, d₀, hyD, hnm, hyso, hysl⟩ := (hok _ hs').2.2.1 sl' sT k' leaf rfl
       obtain ⟨b₁, -, -, hep₁, -, -, -, -, -, hum₁, -, -⟩ :=
         hinv.slots (sl', sT) (Steps.mem_of_lookup hysl)
       have hep₁' : e'[sl']? = some (.ptr b₁ 0) := hep₁
@@ -150,7 +154,8 @@ theorem store_step (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c
     (T := T) (dst := renOp (m.rn) dst) (ren := m.rn) (d := d')
     (off := o₁) ls srcs 0 body' gs lds' body'' e' st' blk' o' hw hx'
     (fun i l hl => by rw [Nat.zero_add]; exact hlk' i l hl)
-    (fun s hs' => ⟨(hok s hs').1, hpre s hs', hdisj s hs'⟩) hbl' (by omega) (by omega) hfr
+    (SrcsPre.of_forall (d := d') (off := o₁) (fun s hs' => ⟨(hok s hs').1, hpre s hs', hdisj s hs'⟩) 0)
+    hbl' (by omega) (by omega) hfr
     (fun g hg hm' => G.ld_ne_gep (hls _ hm') (hgs g hg) rfl) h
   have hrelu := hrel us hsrc''
   have hlenus : us.length = ls.length := hfit''.length_eq

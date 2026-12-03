@@ -21,6 +21,7 @@ import Fe.Sonatina.Stage3.Steps.MemLegSound
 import Fe.Sonatina.Stage3.Steps.AdceHUpdate
 import Fe.Sonatina.Stage3.Steps.S13ExamplesBin
 import Fe.Sonatina.Stage3.Steps.S13ExamplesBinWETH9
+import Fe.Sonatina.Stage3.Steps.S13ExamplesBinIdentity
 import Fe.Sonatina.Stage3.Steps.S13ExamplesSplit
 import Fe.Sonatina.Stage3.Steps.Tunnel
 import Fe.Sonatina.Stage3.Steps.Merge
@@ -40,7 +41,7 @@ refinement, `Fe.EVM.RefinesOnFut.toH`, `Fe.EVM.RefinesDeployFut.toH`; Stage 3 Sl
 `place_lower_sound`, `place_sidecar_sound` and `slice1_sound`, with the deployed code
 `slice1_deploy_runtime` and `slice1_deploy_code`, and its instances' `refines_bin` and
 `deploy_code` for FeConstant and FeERC20, and `S13.Examples.FeConstant.refines_bin_h00`,
-`S13.Examples.FeERC20.refines_bin_h00` and `S13.Examples.WETH9.refines_bin_h00` (the bytes to the IR
+`S13.Examples.FeERC20.refines_bin_h00`, `S13.Examples.WETH9.refines_bin_h00` and `S13.Examples.Identity.refines_bin_h00` (the bytes to the IR
 before the memory legalization), with
 the deployment and globals links of Slice 3b instantiated at the same objects (`deploy_code_bin`,
 `globalsRead_mem`); Slice 2a's `S13.check_sound`, `slice2_sound` and
@@ -228,7 +229,10 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.S13.Examples.FeERC20.globalsRead_early,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.WETH9.refines_bin_early,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.WETH9.deploy_code_bin_early,
-          ``Fe.Sonatina.Stage3.Place.S13.Examples.WETH9.globalsRead_early].contains n then
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.WETH9.globalsRead_early,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.Identity.refines_bin_h00,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.Identity.deploy_code_bin,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.Identity.globalsRead_mem].contains n then
       some n
     else none
   for n in capstones.toArray.qsort (fun a b => a.toString < b.toString) do
