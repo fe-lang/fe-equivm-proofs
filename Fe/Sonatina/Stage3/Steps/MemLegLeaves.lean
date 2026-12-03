@@ -154,7 +154,7 @@ theorem fitsIn_leaves (structs : List (String × List Ty)) :
       | ptr b o =>
         exfalso
         cases T <;> simp_all [Ty.fieldTys, H.Val.fitsIn]
-      | cref g p =>
+      | cref _ g p =>
         exfalso
         cases T <;> simp_all [Ty.fieldTys, H.Val.fitsIn]
       | agg vs =>

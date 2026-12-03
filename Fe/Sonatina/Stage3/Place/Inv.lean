@@ -148,7 +148,7 @@ theorem vrel_word {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : I
     (hnz : S.z = false ∨ ∀ b o, v ≠ .ptr b o) : hst.word v = m := by
   cases v with
   | agg _ => exact hv.elim
-  | cref _ _ => exact hv.elim
+  | cref _ _ _ => exact hv.elim
   | int bits n => exact hv
   | ptr b o =>
     rcases hnz with hz | hp

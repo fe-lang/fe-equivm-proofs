@@ -77,7 +77,7 @@ theorem SR.write (hR : SR S fn kt base n t b j L g hst w envH envM) {o : Nat} {c
     refine ⟨v, m, e1, e2, e3, e4, ?_, e6⟩
     cases v with
     | agg _ => agg_absurd
-    | cref _ _ => agg_absurd
+    | cref _ _ _ => agg_absurd
     | int => trivial
     | ptr => exact ⟨by rw [hsz]; exact e5.1, e5.2⟩
   · have hk0 : hst.blocks[kt]'hR.hkt = blk0 := by

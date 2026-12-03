@@ -195,10 +195,14 @@ def State.loadTy (structs : List (String × List Ty)) (st : State) (b : Nat) :
 
 /-- The bytes of a size, in Sonatina's EVM layout (`crates/ir/src/isa/evm.rs`): every scalar and
     pointer a word, a struct the sum of its fields, an array its length times its element's.
-    `none` past `fuel` levels of nesting, or for a struct the module does not declare. -/
+    `none` past `fuel` levels of nesting, for a struct the module does not declare, and for a
+    `constref<_>`, which has no storage in H (Sonatina's layout gives it a word; no H value of a
+    type that holds one is stored: `alloca`, `obj.alloc` and `evm_malloc` of one are stuck, as
+    `mload`, `mstore` and `agg.make` are, `Ty.hType`). -/
 def sizeOf (structs : List (String × List Ty)) : Nat → Ty → Option Nat
-  | _, .int _ | _, .ptr _ | _, .objRef _ | _, .constRef _ => some 32
+  | _, .int _ | _, .ptr _ | _, .objRef _ => some 32
   | _, .unit => some 0
+  | _, .constRef _ => none
   | 0, _ => none
   | fuel + 1, .array elem len => (sizeOf structs fuel elem).map (len * ·)
   | fuel + 1, .enum name => do

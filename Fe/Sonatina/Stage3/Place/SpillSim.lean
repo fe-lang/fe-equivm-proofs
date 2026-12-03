@@ -320,12 +320,12 @@ theorem argRel_shrink {fn : Fn} {g : Ghost} {hst : H.State} {vs : List H.Val} {a
   refine ⟨m, rfl, hf, ?_, ho, ?_⟩
   · cases v with
     | agg _ => agg_absurd
-    | cref _ _ => agg_absurd
+    | cref _ _ _ => agg_absurd
     | int => exact hr
     | ptr b o => exact hr
   · cases v with
     | agg _ => agg_absurd
-    | cref _ _ => agg_absurd
+    | cref _ _ _ => agg_absurd
     | int => trivial
     | ptr b o =>
       have hd := hdisj _ (List.mem_of_getElem? hv) b o rfl

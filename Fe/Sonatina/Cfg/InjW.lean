@@ -1030,7 +1030,7 @@ theorem load_of_cells_leaf {st : H.State} {b o : Nat} {v : H.Val} {ty : Ty}
   rw [hc, hw]
   cases v with
   | agg _ => simp [Val.fits] at hv
-  | cref _ _ => simp [Val.fits] at hv
+  | cref _ _ _ => simp [Val.fits] at hv
   | ptr b₁ o₁ =>
     rw [Cfg.fragsOf_of_eq (cs := (Val.ptr b₁ o₁).cells) (b := b₁) (o := o₁) rfl]
     cases ty with

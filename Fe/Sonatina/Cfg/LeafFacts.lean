@@ -51,7 +51,7 @@ mutual
 theorem Val.cells_eq_cellsAll_leaves : ∀ v : Val, v.cells = Val.cellsAll v.leaves
   | .int b x => by simp [Val.leaves, Val.cellsAll, Val.cells]
   | .ptr b o => by simp [Val.leaves, Val.cellsAll, Val.cells]
-  | .cref g p => by simp [Val.leaves, Val.cellsAll, Val.cells]
+  | .cref _ g p => by simp [Val.leaves, Val.cellsAll, Val.cells]
   | .agg fs => by
     simp only [Val.cells, Val.leaves]
     exact Val.cellsAll_eq_leavesAll fs

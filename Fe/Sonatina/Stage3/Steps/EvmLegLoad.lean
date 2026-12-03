@@ -32,7 +32,7 @@ theorem normM_load {st : H.State} {b o : Nat} {ty : Ty} {v : H.Val}
       simp [normM, hw]
     | ptr _ _ => rfl
     | agg _ => simp [H.Val.fits] at hf
-    | cref _ _ => simp [H.Val.fits] at hf
+    | cref _ _ _ => simp [H.Val.fits] at hf
   | ptr p =>
     cases v with
     | int bits x =>
@@ -41,7 +41,7 @@ theorem normM_load {st : H.State} {b o : Nat} {ty : Ty} {v : H.Val}
       simp [normM, wmem_256]
     | ptr _ _ => rfl
     | agg _ => simp [H.Val.fits] at hf
-    | cref _ _ => simp [H.Val.fits] at hf
+    | cref _ _ _ => simp [H.Val.fits] at hf
   | _ => simp at hp
 
 /-- A scalar load, widened: the same cells at the widened type give the widened value. -/
@@ -194,7 +194,7 @@ theorem fitsIn_agg {T : List (String × List Ty)} {v : H.Val} {ty : Ty} (hf : v.
     (hh : Ty.hType T sizeFuel ty = true) : ∃ vs, v = .agg vs := by
   cases v with
   | agg vs => exact ⟨vs, rfl⟩
-  | cref g p => cases ty <;> simp_all [H.Val.fitsIn, Ty.hType, sizeFuel]
+  | cref _ g p => cases ty <;> simp_all [H.Val.fitsIn, Ty.hType, sizeFuel]
   | int bits x => cases ty <;> simp_all [H.Val.fitsIn]
   | ptr b o => cases ty <;> simp_all [H.Val.fitsIn]
 

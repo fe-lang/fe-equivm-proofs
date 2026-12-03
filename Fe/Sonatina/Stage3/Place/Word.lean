@@ -165,7 +165,7 @@ theorem fits_lt {x : H.Val} {t : Ty} (h : x.fits t = true) (st : H.State) :
     | ptr _ | objRef _ => exact hw
     | _ => simp [H.Val.fits] at h
   | agg fs => simp [H.Val.fits] at h
-  | cref g p => simp [H.Val.fits] at h
+  | cref _ g p => simp [H.Val.fits] at h
 
 theorem word_lt (st : H.State) (x : H.Val) (h : x.fits t = true) (ht : t.bits ≤ 256) :
     st.word x < W := lt_of_lt_of_le (fits_lt h st) (Nat.pow_le_pow_right (by norm_num) ht)

@@ -66,7 +66,7 @@ theorem State.erase_range (st : State) (a : Val) (len : Nat) : st.erase.range a 
       cases st.blocks[b]? <;> rfl
     | int _ _ => rfl
     | agg _ => rfl
-    | cref _ _ => rfl
+    | cref _ _ _ => rfl
 
 theorem State.erase_cellsAt (st : State) (b o len : Nat) :
     st.erase.cellsAt b o len = (st.cellsAt b o len).map MByte.init := by
@@ -216,7 +216,7 @@ theorem Val.cells_init : ∀ (v : Val), ∀ c ∈ v.cells, c.init = c
   | .agg fs => by
     intro c hc
     exact Val.cellsAll_init fs c hc
-  | .cref _ _ => by
+  | .cref _ _ _ => by
     intro c hc
     simp [Val.cells] at hc
 
@@ -359,7 +359,7 @@ theorem State.range_ne_empty {st : State} {a : Val} {len : Nat} (hl : len ≠ 0)
     | some blk => split <;> simp
   | int _ _ => simp
   | agg _ => simp
-  | cref _ _ => simp
+  | cref _ _ _ => simp
 
 theorem Ty.value_cases {ty : Ty} (h : Ty.value ty = true) :
     (∃ n, ty = .int n ∧ widths.contains n = true) ∨ ∃ U, ty = .ptr U := by

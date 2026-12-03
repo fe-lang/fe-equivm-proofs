@@ -271,7 +271,7 @@ theorem WordLt.word_lt {v : H.Val} (h : WordLt v) (addr : Nat → Nat) : v.word 
   | int bits n => exact h bits n rfl
   | ptr b o => exact Nat.mod_lt _ (by positivity)
   | agg fs => exact by positivity
-  | cref g p => exact by positivity
+  | cref _ g p => exact by positivity
 
 theorem WordLt.ptr (b o : Nat) : WordLt (.ptr b o) := fun _ _ h => by cases h
 

@@ -171,7 +171,9 @@ def parseInst (structs : List (String × List Ty)) (name : String) (args : List 
   | "obj.load", [o] => return .objLoad .unit (← parseOperand o)
   | "obj.store", [o, v] => return .objStore .unit (← parseOperand o) (← parseOperand v)
   | "obj.materialize.stack", [o] => return .objMaterializeStack .unit (← parseOperand o)
-  | "const.ref", [g] => return .constRef .unit g
+  | "const.ref", [g] => do
+    let _ ← Fe.Sonatina.Parse.sigilName "$" g
+    return .constRef .unit g
   | "const.proj", base :: idxs@(_ :: _) =>
     return .constProj .unit (← parseOperand base) (← operands idxs)
   | "const.index", [base, idx] =>

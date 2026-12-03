@@ -24,7 +24,7 @@ theorem vrel_exact {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : 
     (hd : S.z = true → dx = false) : hst.word v = m := by
   cases v with
   | agg _ => agg_absurd
-  | cref _ _ => agg_absurd
+  | cref _ _ _ => agg_absurd
   | int => exact hv
   | ptr b o =>
     cases hz : S.z
@@ -36,7 +36,7 @@ theorem fits_bits {v : H.Val} {t : Ty} (h : v.fits t = true) (ht : Ty.value t = 
   rw [fits_iff ht] at h
   cases v with
   | agg _ => agg_absurd
-  | cref _ _ => agg_absurd
+  | cref _ _ _ => agg_absurd
   | int bits n => exact h.1
   | ptr _ _ => exact h.1.symm
 
@@ -313,7 +313,7 @@ theorem VRel.mono {g : Ghost} {z da db : Bool} {v : H.Val} {m : Nat} (h : VRel g
     (hd : z = true → da = true → db = true) : VRel g z db v m := by
   cases v with
   | agg _ => agg_absurd
-  | cref _ _ => agg_absurd
+  | cref _ _ _ => agg_absurd
   | int => exact h
   | ptr b o => exact ⟨h.1, fun hz => hd hz (h.2 hz)⟩
 
@@ -608,7 +608,7 @@ theorem inst_ovf {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F : 
         exact ovf_sum_rel hI hb hra hrb hoa hob hda hdb hba hbb hv1
       · cases v1 with
         | agg _ => agg_absurd
-        | cref _ _ => agg_absurd
+        | cref _ _ _ => agg_absurd
         | int => trivial
         | ptr bv ov =>
           obtain ⟨holt, hc⟩ := binVal_ptr hv1 hoa hob
@@ -632,7 +632,7 @@ theorem inst_ovf {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F : 
       refine ⟨v1, Or.inl ⟨hadd, hv1⟩, hf1, hr1, hok1, ?_⟩
       cases v1 with
       | agg _ => agg_absurd
-      | cref _ _ => agg_absurd
+      | cref _ _ _ => agg_absurd
       | int => trivial
       | ptr bv ov =>
         refine OrigOk.mono (os := nset (origOf F.O a ++ origOf F.O b)) ?_ fun o ho =>
@@ -650,7 +650,7 @@ theorem inst_ovf {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F : 
       refine ⟨v1, Or.inr (Or.inl ⟨hsub, hv1⟩), hf1, hr1, hok1, ?_⟩
       cases v1 with
       | agg _ => agg_absurd
-      | cref _ _ => agg_absurd
+      | cref _ _ _ => agg_absurd
       | int => trivial
       | ptr bv ov =>
         refine OrigOk.mono (os := origOf F.O a) ?_ fun o ho =>
@@ -879,7 +879,7 @@ theorem inst_cast {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F :
   have hrel : VRel g S.z (F.D x) v (ma % 2 ^ kk) := by
     cases v with
     | agg _ => agg_absurd
-    | cref _ _ => agg_absurd
+    | cref _ _ _ => agg_absurd
     | int bits n =>
       show n = ma % 2 ^ kk
       rw [word_int] at hwv
@@ -887,7 +887,7 @@ theorem inst_cast {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F :
       congr 1
       cases va with
       | agg _ => agg_absurd
-      | cref _ _ => agg_absurd
+      | cref _ _ _ => agg_absurd
       | int => exact hra
       | ptr b o =>
         cases hz : S.z
@@ -912,13 +912,13 @@ theorem inst_cast {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F :
   have hok : ValOk hst v := by
     cases v with
     | agg _ => agg_absurd
-    | cref _ _ => agg_absurd
+    | cref _ _ _ => agg_absurd
     | int => trivial
     | ptr b' o' => obtain ⟨rfl, _⟩ := castVal_ptr hcv; exact hoa
   have horig : OrigOk g hst F.R F.fpf (origOf F.O (.var x)) v := by
     cases v with
     | agg _ => agg_absurd
-    | cref _ _ => agg_absurd
+    | cref _ _ _ => agg_absurd
     | int => trivial
     | ptr b' o' =>
       obtain ⟨rfl, hkp⟩ := castVal_ptr hcv

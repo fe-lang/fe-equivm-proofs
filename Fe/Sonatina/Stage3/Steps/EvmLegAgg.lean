@@ -215,6 +215,6 @@ theorem stepInst_mstore_narrow {c' c : H.Ctx} {I : ExecutionEnv} {e' e : HEnv} {
       simp only [narrow, Bool.or_eq_true, beq_iff_eq] at hn
       omega
     | agg fs => simp [H.Val.fits] at hf
-    | cref g p => simp [H.Val.fits] at hf
+    | cref _ g p => simp [H.Val.fits] at hf
 
 end Fe.Sonatina.Stage3.Place.EvmLeg

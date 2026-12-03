@@ -644,7 +644,7 @@ theorem FnUnp.termBase {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be 
           refine ⟨v, m, hev.1, hmv, hfit, ?_, hvo, ?_⟩
           · cases v with
             | agg _ => agg_absurd
-            | cref _ _ => agg_absurd
+            | cref _ _ _ => agg_absurd
             | int => exact hvr
             | ptr b' o' =>
               exact ⟨hvr.1, fun hz => U.derRet hS hz hb ht ha (by rw [← U.dOp]; exact hvr.2 hz)⟩

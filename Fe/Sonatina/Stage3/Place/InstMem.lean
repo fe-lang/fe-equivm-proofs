@@ -25,7 +25,7 @@ theorem range_ptr {st : H.State} {v : H.Val} {len : Nat} {r : H.Range}
   rw [if_neg hl] at h
   cases v with
   | agg _ => agg_absurd
-  | cref _ _ => agg_absurd
+  | cref _ _ _ => agg_absurd
   | int => cases h
   | ptr b o =>
     dsimp only at h
@@ -63,7 +63,7 @@ theorem OrigOk.state {g : Ghost} {hst hst' : H.State} {R : NatMap Range} {fpf : 
     (hbs : ∀ b, b < hst.blocks.size → hst'.bsize b = hst.bsize b) : OrigOk g hst' R fpf os v := by
   cases v with
   | agg _ => agg_absurd
-  | cref _ _ => agg_absurd
+  | cref _ _ _ => agg_absurd
   | int => trivial
   | ptr b o =>
     rcases h with h | ⟨hl, h⟩
@@ -77,7 +77,7 @@ theorem ValOk.state {hst hst' : H.State} {v : H.Val} (h : ValOk hst v)
     (hsz : hst.blocks.size ≤ hst'.blocks.size) : ValOk hst' v := by
   cases v with
   | agg _ => agg_absurd
-  | cref _ _ => agg_absurd
+  | cref _ _ _ => agg_absurd
   | int => trivial
   | ptr b o => exact ⟨lt_of_lt_of_le h.1 hsz, h.2⟩
 
@@ -230,7 +230,7 @@ theorem inst_mload {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F 
       · rw [run_mload cM I w hma (by omega), hmaddr, hw]
       · cases v with
         | agg _ => agg_absurd
-        | cref _ _ => agg_absurd
+        | cref _ _ _ => agg_absurd
         | int => trivial
         | ptr b' o' => exact Or.inl (hheap b' o' rfl)
 
@@ -293,7 +293,7 @@ theorem inst_mstore {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F
       · rfl
     · cases vv with
       | agg _ => agg_absurd
-      | cref _ _ => agg_absurd
+      | cref _ _ _ => agg_absurd
       | int => simp [H.Val.cells] at hc; obtain ⟨_, _, rfl⟩ := hc; cases he
       | ptr bp op' =>
         simp only [H.Val.cells, List.mem_map, List.mem_finRange, true_and] at hc

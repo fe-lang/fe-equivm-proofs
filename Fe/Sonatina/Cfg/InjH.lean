@@ -118,7 +118,7 @@ inductive ValRel (ρ : Inj) : H.Val → H.Val → Prop
   | int {bits v : Nat} : ValRel ρ (.int bits v) (.int bits v)
   | ptr {b' b o : Nat} (h : ρ.map b' = some b) : ValRel ρ (.ptr b' o) (.ptr b o)
   | agg {fs' fs : List H.Val} (h : ValsRel ρ fs' fs) : ValRel ρ (.agg fs') (.agg fs)
-  | cref {g : String} {p : List Nat} : ValRel ρ (.cref g p) (.cref g p)
+  | cref {t : Ty} {g : String} {p : List Nat} : ValRel ρ (.cref t g p) (.cref t g p)
 
 /-- Related lists of values: pointwise `ValRel` (`ValsRel.toForall₂`; the list is a separate
     inductive because `ValRel`, nested through `List.Forall₂`, would have no induction principle). -/
@@ -294,6 +294,7 @@ theorem ValsRel.enumShape_eq (structs : List (String × List Ty)) (ty : Ty) :
   | _, _, .cons (.int) _ => by cases ty <;> rfl
   | _, _, .cons (.ptr _) _ => by cases ty <;> rfl
   | _, _, .cons (.agg _) _ => by cases ty <;> rfl
+  | _, _, .cons (.cref) _ => by cases ty <;> rfl
 
 mutual
 /-- Related values are of the same types: the fits of an aggregate are those of its fields. -/
@@ -1551,6 +1552,7 @@ theorem ValRel.enumParts_rel {ρ : Inj} {v' v : H.Val} (h : ValRel ρ v' v) {bit
   cases h with
   | int => simp [H.Val.enumParts] at hp
   | ptr _ => simp [H.Val.enumParts] at hp
+  | cref => simp [H.Val.enumParts] at hp
   | agg hs =>
     rcases hs with _ | ⟨h1, hs⟩
     · simp [H.Val.enumParts] at hp
@@ -1973,6 +1975,7 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
     | int => exact IResRel.ok (.cons .int .nil) hs
     | ptr hm => exact IResRel.ok (.cons (.ptr hm) .nil) hs
     | agg _ => exact True.intro
+    | cref => exact True.intro
   | divOvf dop a b =>
     simp only [H.stepInst]
     osplit hxr
@@ -2133,27 +2136,29 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
     | some gl =>
       dsimp only
       split
-      · exact IResRel.ok (.cons .cref .nil) hs
       · exact True.intro
+      · split
+        · exact IResRel.ok (.cons .cref .nil) hs
+        · exact True.intro
   | constProj baseTy base idxs =>
     rcases hb : H.evalOp e' base with _ | b'
     · simp only [H.stepInst, hb]
       exact True.intro
     obtain ⟨b, hb2, hbr⟩ := evalOp_rel he hb
-    rcases hi : idxs.mapM (H.evalOp e') with _ | is'
-    · simp only [H.stepInst, hb, hi]
-      exact True.intro
-    obtain ⟨is, hi2, hir⟩ := mapM_evalOp_rel he idxs hi
-    simp only [H.stepInst, hb, hb2, hi, hi2]
+    simp only [H.stepInst, hb, hb2]
     cases hbr with
     | cref =>
-      dsimp only
-      rw [forall₂_all_isScalar hir, forall₂_word_eq hs hir]
-      split
-      · split
-        · exact IResRel.ok (.cons .cref .nil) hs
+      cases hk : idxs.mapM H.Operand.nonnegImm with
+      | none => exact True.intro
+      | some ks =>
+        dsimp only
+        split
         · exact True.intro
-      · exact True.intro
+        · split
+          · exact True.intro
+          · cases hf : H.constProjTy c.structs baseTy ks with
+            | none => exact True.intro
+            | some fty => exact IResRel.ok (.cons .cref .nil) hs
     | int => exact True.intro
     | ptr _ => exact True.intro
     | agg _ => exact True.intro
@@ -2172,13 +2177,15 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
       dsimp only
       rw [hir.isScalar_eq]
       split
-      · cases baseTy with
-        | array elem len =>
-          dsimp only
-          rw [hir.word_eq hs]
-          exact IResRel.ok (.cons .cref .nil) hs
-        | _ => exact True.intro
       · exact True.intro
+      · split
+        · exact True.intro
+        · cases baseTy with
+          | array elem len =>
+            dsimp only
+            rw [hir.word_eq hs]
+            exact IResRel.ok (.cons .cref .nil) hs
+          | _ => exact True.intro
     | int => exact True.intro
     | ptr _ => exact True.intro
     | agg _ => exact True.intro
@@ -2189,26 +2196,29 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
     obtain ⟨r, hr2, hrr⟩ := evalOp_rel he hr
     simp only [H.stepInst, hr, hr2]
     cases hrr with
-    | @cref g p =>
+    | @cref _ _ g p =>
       dsimp only
-      cases hg : c.global? g with
-      | none => exact True.intro
-      | some gl =>
-        dsimp only
-        cases hp : H.evalConstPath c.structs gl.ty gl.init p with
-        | oob => exact True.intro
-        | invalid => exact True.intro
-        | ok leafTy leafInit =>
-          dsimp only
-          split
-          · cases hv : H.ginitToVal c.structs H.sizeFuel leafTy leafInit with
-            | none => exact True.intro
-            | some v => exact IResRel.ok (.cons (ginitToVal_valRel _ _ _ _ _ hv) .nil) hs
-          · exact True.intro
+      split
+      · exact True.intro
+      · split
+        · exact True.intro
+        · cases hg : c.global? g with
+          | none => exact True.intro
+          | some gl =>
+            dsimp only
+            cases hp : H.evalConstPath c.structs gl.ty gl.init p with
+            | oob => exact True.intro
+            | invalid => exact True.intro
+            | ok leafTy leafInit =>
+              dsimp only
+              split
+              · cases hv : H.ginitToVal c.structs H.sizeFuel leafTy leafInit with
+                | none => exact True.intro
+                | some v => exact IResRel.ok (.cons (ginitToVal_valRel _ _ _ _ _ hv) .nil) hs
+              · exact True.intro
     | int => exact True.intro
     | ptr _ => exact True.intro
     | agg _ => exact True.intro
-
 
 /-! ## Terminators -/
 

@@ -159,7 +159,7 @@ mutual
 theorem Val.leaves_scalar_all : ∀ (v : H.Val), ∀ w ∈ v.leaves, w.isScalar = true
   | .int b x, w, hw => by simp [H.Val.leaves] at hw; subst hw; rfl
   | .ptr b o, w, hw => by simp [H.Val.leaves] at hw; subst hw; rfl
-  | .cref g p, w, hw => by simp [H.Val.leaves] at hw
+  | .cref _ g p, w, hw => by simp [H.Val.leaves] at hw
   | .agg fs, w, hw => by
     simp only [H.Val.leaves] at hw
     exact Val.leavesAll_scalar_all fs w hw
@@ -242,9 +242,9 @@ theorem fitsIn_scalar_fieldTys {structs : List (String × List Ty)} {v : H.Val} 
     v.fitsIn structs T = false := by
   cases v <;> cases T <;> simp_all [H.Val.fitsIn, Ty.fieldTys, H.Val.isScalar]
 
-theorem fitsIn_cref_fieldTys {structs : List (String × List Ty)} {g : String} {p : List Nat}
+theorem fitsIn_cref_fieldTys {structs : List (String × List Ty)} {t : Ty} {g : String} {p : List Nat}
     {T : Ty} {tys : List Ty} (hft : T.fieldTys structs = some tys) :
-    (H.Val.cref g p).fitsIn structs T = false := by
+    (H.Val.cref t g p).fitsIn structs T = false := by
   cases T <;> simp_all [H.Val.fitsIn, Ty.fieldTys]
 
 /-- A value that fits an aggregate type: following the path of each leaf of the type gives the
@@ -279,7 +279,7 @@ theorem leaves_valAtPath (structs : List (String × List Ty)) :
       cases v with
       | int b x => rw [fitsIn_scalar_fieldTys (by rfl) hft] at hf; cases hf
       | ptr b o => rw [fitsIn_scalar_fieldTys (by rfl) hft] at hf; cases hf
-      | cref g p => rw [fitsIn_cref_fieldTys hft] at hf; cases hf
+      | cref _ g p => rw [fitsIn_cref_fieldTys hft] at hf; cases hf
       | agg fs =>
         rw [H.Val.fitsIn_agg_of_ne_enum (Ty.ne_enum_of_fieldTys hft)] at hf
         simp only [hft] at hf
@@ -344,7 +344,7 @@ theorem fitsIn_objRef_isScalar {structs : List (String × List Ty)} {v : H.Val} 
   cases v with
   | int b x => rfl
   | ptr b o => rfl
-  | cref g p => simp [H.Val.fitsIn] at h
+  | cref _ g p => simp [H.Val.fitsIn] at h
   | agg fs => simp [H.Val.fitsIn, Ty.fieldTys] at h
 
 /-- Two values that fit a type of H's values and have the same leaves, followed by any rest, are
@@ -408,12 +408,12 @@ theorem leaves_inj (structs : List (String × List Ty)) :
       cases v₁ with
       | int b x => rw [fitsIn_scalar_fieldTys (by rfl) hft] at h₁; cases h₁
       | ptr b o => rw [fitsIn_scalar_fieldTys (by rfl) hft] at h₁; cases h₁
-      | cref g p => rw [fitsIn_cref_fieldTys hft] at h₁; cases h₁
+      | cref _ g p => rw [fitsIn_cref_fieldTys hft] at h₁; cases h₁
       | agg fs₁ =>
         cases v₂ with
         | int b x => rw [fitsIn_scalar_fieldTys (by rfl) hft] at h₂; cases h₂
         | ptr b o => rw [fitsIn_scalar_fieldTys (by rfl) hft] at h₂; cases h₂
-        | cref g p => rw [fitsIn_cref_fieldTys hft] at h₂; cases h₂
+        | cref _ g p => rw [fitsIn_cref_fieldTys hft] at h₂; cases h₂
         | agg fs₂ =>
           rw [H.Val.fitsIn_agg_of_ne_enum (Ty.ne_enum_of_fieldTys hft)] at h₁ h₂
           simp only [hft] at h₁ h₂

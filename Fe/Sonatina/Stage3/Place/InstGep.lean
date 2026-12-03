@@ -399,12 +399,12 @@ theorem inst_gep {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F : 
   refine stepOk_pure1 (m := (mbs + 0 + off) % W) hI hE hA hd hstep ?_ hag (by rw [hx]; exact hres) ?_ ?_ ?_
   · cases vb with
     | agg _ => agg_absurd
-    | cref _ _ => agg_absurd
+    | cref _ _ _ => agg_absurd
     | ptr blk o => rw [fits_iff hwx'.1]; exact ⟨hwx'.2, Nat.mod_lt _ (by positivity)⟩
     | int bits n => exact fits_word hwx (Nat.mod_lt _ (by positivity))
   · cases vb with
     | agg _ => agg_absurd
-    | cref _ _ => agg_absurd
+    | cref _ _ _ => agg_absurd
     | ptr blk o =>
       refine ⟨by rw [← hrb.1]; exact gep_mod2 _ _ _, fun hz => ?_⟩
       rw [hA.D]
@@ -418,12 +418,12 @@ theorem inst_gep {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F : 
       rw [Nat.add_zero]
   · cases vb with
     | agg _ => agg_absurd
-    | cref _ _ => agg_absurd
+    | cref _ _ _ => agg_absurd
     | ptr blk o => exact ⟨hob.1, Nat.mod_lt _ (by positivity)⟩
     | int => trivial
   · cases vb with
     | agg _ => agg_absurd
-    | cref _ _ => agg_absurd
+    | cref _ _ _ => agg_absurd
     | ptr blk o =>
       exact OrigOk.mono (hgb.ptr_off _) fun o' ho => hA.orig x tx hd o' (by simp [stmtOrig, hi, ho])
     | int => trivial

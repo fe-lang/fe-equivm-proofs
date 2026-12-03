@@ -368,6 +368,13 @@ def evmH (I : ExecutionEnv) (st : State) (op : EvmOp) (args : List Val) : IRes :
   | .msize, _ => .stuck "evm_msize is not in H (E4)"
   | _, _ => .stuck "an EVM operation with the wrong operands"
 
+/-- The index of an operand that is a non-negative immediate: `const.proj` takes no other (Sonatina's
+    verifier: `const.proj index must be an immediate value`, `must be a non-negative immediate
+    value`, where `1.i1` is negative, `true` being all ones). -/
+def Operand.nonnegImm : Operand → Option Nat
+  | .imm bits n => if n < 2 ^ (bits - 1) then some n else none
+  | .var _ => none
+
 /-- Where a constant reference's path ends in its global's initializer. -/
 inductive CPathRes where
   /-- The type and initializer at the path. -/
@@ -632,7 +639,7 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
     | some off => match evalOp env obj with
       | some (.ptr blk o) => .ok [.ptr blk ((o + off) % 2 ^ 256)] st
       | some (.int _ n) => .ok [.int 256 ((n + off) % 2 ^ 256)] st
-      | some (.agg _) => .stuck "an aggregate operand of a scalar instruction"
+      | some (.agg _) | some (.cref ..) => .stuck "an aggregate operand of a scalar instruction"
       | none => .stuck "an operand with no value"
     | none => .stuck "an enum.proj H does not define"
   | .divOvf dop a b =>
@@ -726,42 +733,46 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
   | .constRef ty g =>
     match c.global? g with
     | some gl =>
-      if gl.ty == ty then .ok [.cref g []] st
-      else .stuck "const.ref declared at a type other than the global's"
+      if gl.ty != ty then .stuck "const.ref declared at a type other than the global's"
+      else if Ty.constData c.structs sizeFuel ty then .ok [.cref ty g []] st
+      else .stuck "const.ref of a type that is not constant data"
     | none => .stuck "const.ref of an unknown global"
   | .constProj baseTy base idxs =>
-    match evalOp env base, idxs.mapM (evalOp env) with
-    | some (.cref g path), some is =>
-      if is.all Val.isScalar then
-        let ks := is.map st.word
-        if (constProjTy c.structs baseTy ks).isSome then .ok [.cref g (path ++ ks)] st
-        else .stuck "const.proj out of the fields of a struct"
-      else .stuck "an aggregate or constant reference index of const.proj"
+    match evalOp env base, idxs.mapM Operand.nonnegImm with
+    | some (.cref vty g path), some ks =>
+      if ks.isEmpty then .stuck "const.proj with no index"
+      else if vty != baseTy then .stuck "const.proj of a reference to another type"
+      else match constProjTy c.structs baseTy ks with
+        | some fty => .ok [.cref fty g (path ++ ks)] st
+        | none => .stuck "const.proj out of the fields of a struct"
+    | some (.cref ..), none => .stuck "const.proj with an index that is not a non-negative immediate"
     | _, _ => .stuck "const.proj on a non-constant-reference or an operand with no value"
   | .constIndex baseTy base idx =>
     match evalOp env base, evalOp env idx with
-    | some (.cref g path), some i =>
-      if i.isScalar then
-        match baseTy with
-        | .array _ _ => .ok [.cref g (path ++ [st.word i])] st
+    | some (.cref vty g path), some i =>
+      if !i.isScalar then .stuck "an aggregate or constant reference index of const.index"
+      else if vty != baseTy then .stuck "const.index of a reference to another type"
+      else match baseTy with
+        | .array elem _ => .ok [.cref elem g (path ++ [st.word i])] st
         | _ => .stuck "const.index of a type that is not an array"
-      else .stuck "an aggregate or constant reference index of const.index"
     | _, _ => .stuck "const.index on a non-constant-reference or an operand with no value"
   | .constLoad ty ref =>
     match evalOp env ref with
-    | some (.cref g path) =>
-      match c.global? g with
-      | some gl =>
-        match evalConstPath c.structs gl.ty gl.init path with
-        | .oob => .ub
-        | .invalid => .stuck "const.load where the path and the initializer disagree"
-        | .ok leafTy leafInit =>
-          if leafTy == ty then
-            match ginitToVal c.structs sizeFuel leafTy leafInit with
-            | some v => .ok [v] st
-            | none => .stuck "const.load of an initializer that does not fit its type"
-          else .stuck "const.load at a type other than the one the reference reaches"
-      | none => .stuck "const.load of an unknown global"
+    | some (.cref vty g path) =>
+      if vty != ty then .stuck "const.load at a type other than the reference's"
+      else if !Ty.constData c.structs sizeFuel ty then .stuck "const.load of a type that is not constant data"
+      else match c.global? g with
+        | some gl =>
+          match evalConstPath c.structs gl.ty gl.init path with
+          | .oob => .ub
+          | .invalid => .stuck "const.load where the path and the initializer disagree"
+          | .ok leafTy leafInit =>
+            if leafTy == ty then
+              match ginitToVal c.structs sizeFuel leafTy leafInit with
+              | some v => .ok [v] st
+              | none => .stuck "const.load of an initializer that does not fit its type"
+            else .stuck "const.load at a type other than the one the reference reaches"
+        | none => .stuck "const.load of an unknown global"
     | _ => .stuck "const.load on a non-constant-reference or an operand with no value"
 
 /-- `trunc_nuw` of a scalar to an integer value type: `ub` for a pointer at a narrow type (U2c; a
