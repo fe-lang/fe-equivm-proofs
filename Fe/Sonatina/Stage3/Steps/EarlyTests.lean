@@ -16,7 +16,7 @@ import Fe.Sonatina.Stage3.Steps.Early
   dropped), and for each pass a mutant that only that pass refuses, with the reason the checker gives;
 - the reader (`S13.objectsOf`) on the records: a pass among the five that changes the declarations, adds a
   function or drops one (but the prune), a dropped function or a function a pass lists whose text H cannot
-  read, and `checkEarlyEnd`, which compares the texts the early record composes to with the object.
+  read, and `checkFuncsOf`, which compares the texts the early record composes to with the object.
 
 The counts over the whole corpus are `scripts/EarlyCount.lean`.
 -/
@@ -307,18 +307,21 @@ def recOf (t0 t1 t2 : String) (agg : List HFunc := []) (d : List HFunc := [readF
       fail "Aborter: the dropped functions"
   | .error err => fail s!"Aborter: {err}"
 
-/- `checkEarlyEnd` compares the texts the early record composes to with the object. -/
+/- `checkFuncsOf` compares the texts the early record composes to with the object. -/
 #eval show IO Unit from do
   let text ← IO.FS.readFile (path "FeConstant")
   let .ok (pre, _) := preOf text "runtime" | fail "FeConstant: no record"
   let .ok (_, _, _, m, r, h, _) := objectsOf text | fail "FeConstant: not read"
   let S := (m.before (r.before h)).runtime
   let texts := pre.mem.lowered
-  unless (checkEarlyEnd "runtime" S texts).isOk do fail "the end of the early record: refused"
-  errorsWith "a function fewer" "the early record" (checkEarlyEnd "runtime" S texts.tail)
+  let ck := checkFuncsOf "runtime" "the object before the memory legalization" "the early record"
+  unless (ck S texts).isOk do fail "the end of the early record: refused"
+  errorsWith "a function fewer" "the object before the memory legalization has" (ck S texts.tail)
+  -- a text twice, the length the same: the first text in place of the last (the object has a function the texts lack)
+  errorsWith "a text twice" "the early record: a function twice" (ck S (texts.dropLast ++ texts.take 1))
   let some k := texts.findIdx? (·.text.contains "0.i256") | fail "no text with a constant"
   let edit (t : RawSnap) : RawSnap := { t with text := t.text.replace "0.i256" "7.i256" }
-  errorsWith "another text" "is not the object's function before the memory legalization"
-    (checkEarlyEnd "runtime" S (modAt k edit texts))
+  errorsWith "another text" "its text in the early record is not the function the object before the memory legalization has"
+    (ck S (modAt k edit texts))
 
 end Fe.Sonatina.Stage3.Place.Early.Tests
