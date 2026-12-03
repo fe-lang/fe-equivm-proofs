@@ -503,12 +503,18 @@ def phiOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (D : L
       | .var _ => argOk structs decls φ.ty q.1
       | .imm .. => false
 
-/-- The sources of a copy into the slot `sl` read none of the slots `written` by the earlier copies
-    of the block, and the slot `sl` itself only leaf for leaf (a phi that takes itself). -/
+/-- The sources of a copy into the slot `sl`, the first for the leaf `q`, read none of the slots
+    `written` by the earlier copies of the block, and the slot `sl` itself only leaf for leaf (a phi
+    that takes itself). -/
+def copySrcsOkAt (written : List Nat) (sl : Nat) : Nat → List LeafSrc → Bool
+  | _, [] => true
+  | q, s :: ss =>
+    (match s with
+      | .slot sl' _ k _ => !written.contains sl' && (sl' != sl || k == q)
+      | _ => true) && copySrcsOkAt written sl (q + 1) ss
+
 def copySrcsOk (written : List Nat) (sl : Nat) (srcs : List LeafSrc) : Bool :=
-  srcs.zipIdx.all fun (s, q) => match s with
-    | .slot sl' _ k _ => !written.contains sl' && (sl' != sl || k == q)
-    | _ => true
+  copySrcsOkAt written sl 0 srcs
 
 /-- The aggregate phis of a block each are in the table, have a slot of their type, and take only
     variables of it: the `(phi, slot)` pairs. -/

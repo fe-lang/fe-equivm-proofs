@@ -909,7 +909,7 @@ theorem copiesOf_jump {all : List HBlock} {pb tb : HBlock} {cp : List (Nat × Ty
     (htb : all.find? (·.id == t) = some tb) :
     cp.map (·.1) = (tb.phis.filter fun φ => !Ty.value φ.ty).map (·.dst) ∧
     ∀ c ∈ cp, ∃ φ ∈ tb.phis, Ty.value φ.ty = false ∧ c.1 = φ.dst ∧ c.2.1 = φ.ty ∧
-      (c.2.2, pb.id) ∈ φ.incoming := by
+      φ.incoming.find? (·.2 == pb.id) = some (c.2.2, pb.id) := by
   simp only [copiesOf, ht, htb] at h
   have hf := mapM_except_ok _ _ _ h
   have key : ∀ (ps : List Phi) (cp' : List (Nat × Ty × Operand)),
@@ -917,7 +917,7 @@ theorem copiesOf_jump {all : List HBlock} {pb tb : HBlock} {cp : List (Nat × Ty
         | some (o, _) => (Except.ok (φ.dst, φ.ty, o) : Except String (Nat × Ty × Operand))
         | none => .error "an aggregate phi takes nothing from a predecessor") = .ok c) ps cp' →
       cp'.map (·.1) = ps.map (·.dst) ∧ ∀ c ∈ cp', ∃ φ ∈ ps, c.1 = φ.dst ∧ c.2.1 = φ.ty ∧
-        (c.2.2, pb.id) ∈ φ.incoming := by
+        φ.incoming.find? (·.2 == pb.id) = some (c.2.2, pb.id) := by
     intro ps cp' hf
     induction hf with
     | nil => exact ⟨rfl, fun c hc => by simp at hc⟩
@@ -929,11 +929,10 @@ theorem copiesOf_jump {all : List HBlock} {pb tb : HBlock} {cp : List (Nat × Ty
       · simp at hfx
       simp only [Except.ok.injEq] at hfx
       subst hfx
-      have hmem := List.mem_of_find?_eq_some hy
       have hn : n = pb.id := by simpa using List.find?_some hy
       refine ⟨by simp [ih1], fun c' hc' => ?_⟩
       rcases List.mem_cons.mp hc' with rfl | hc'
-      · exact ⟨φ, List.mem_cons_self .., rfl, rfl, by rw [← hn]; exact hmem⟩
+      · exact ⟨φ, List.mem_cons_self .., rfl, rfl, by rw [hy, hn]⟩
       · obtain ⟨φ', hφ', rest⟩ := ih2 c' hc'
         exact ⟨φ', List.mem_cons_of_mem _ hφ', rest⟩
   obtain ⟨k1, k2⟩ := key _ cp hf
