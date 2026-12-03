@@ -99,7 +99,7 @@ def State.range (st : State) (a : Val) (len : Nat) : Option Range :=
     | .ptr b o => match st.blocks[b]? with
       | some blk => if o + len ≤ blk.size ∧ o + len < 2 ^ 256 then some (.at b o) else none
       | none => none
-    | .int _ _ | .agg _ => none
+    | .int _ _ | .agg _ | .cref .. => none
 
 /-- An access of `len > 0` bytes at a pointer that resolves ends below `2 ^ 256`: it does not wrap
     the address space. -/

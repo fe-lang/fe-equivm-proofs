@@ -166,10 +166,12 @@ theorem FnUnp.fixSiteStep {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
         e2, e3, ?_, ?_, ?_⟩
       · cases v' with
         | agg _ => agg_absurd
+        | cref _ _ => agg_absurd
         | int => exact e4
         | ptr bb o => exact ⟨by rw [hgj bb e5.1]; exact e4.1, e4.2⟩
       · cases v' with
         | agg _ => agg_absurd
+        | cref _ _ => agg_absurd
         | int => trivial
         | ptr bb o => exact ⟨by show bb < (hst.alloc _ _ _ _).blocks.size; rw [alloc_size]; have := e5.1; omega, e5.2⟩
       · intro bb o hvo

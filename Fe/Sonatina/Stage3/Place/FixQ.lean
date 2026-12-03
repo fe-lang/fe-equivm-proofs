@@ -113,6 +113,10 @@ theorem intStmt_int {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State}
   | objLoad ty o => simp [intStmt] at hi
   | objStore ty o v => simp [intStmt] at hi
   | objMaterializeStack ty o => simp [intStmt] at hi
+  | constRef ty g => simp [intStmt] at hi
+  | constProj ty b idxs => simp [intStmt] at hi
+  | constIndex ty b i => simp [intStmt] at hi
+  | constLoad ty r => simp [intStmt] at hi
 
 /-- A value of a type narrower than a word is an integer. -/
 theorem fits_narrow {structs : List (String × List Ty)} {v : H.Val} {t : Ty}

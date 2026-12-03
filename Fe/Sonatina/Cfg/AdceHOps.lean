@@ -207,11 +207,13 @@ theorem binVal_fits (st : H.State) {op : BinOp} (hg : op.generic = false) {x y :
   simp only [Bool.false_eq_true, ↓reduceIte]
   cases x with
   | agg fs => simp [Val.fits] at hx
+  | cref g pth => simp [Val.fits] at hx
   | int bx vx =>
     have hvx := int_lt hx
     simp only [Val.bits] at hxb
     cases y with
     | agg fs => simp [Val.fits] at hy
+    | cref g pth => simp [Val.fits] at hy
     | int bY vy =>
       have hvy := int_lt hy
       simp only [Val.bits] at hyb
@@ -234,6 +236,7 @@ theorem binVal_fits (st : H.State) {op : BinOp} (hg : op.generic = false) {x y :
     have hwx' : st.word (.ptr b o) < 2 ^ 256 := by rw [h256'] at hwx; exact hwx
     cases y with
     | agg fs => simp [Val.fits] at hy
+    | cref g pth => simp [Val.fits] at hy
     | int bY vy =>
       have hvy := int_lt hy
       simp only [Val.bits] at hyb
@@ -267,6 +270,7 @@ theorem castVal_fits (st : H.State) (cop : CastOp) {x : H.Val} {ta ty : Ty}
   have hev := castEval_lt cop x.bits (st.word x)
   cases x with
   | agg fs => simp [Val.fits] at hx
+  | cref g pth => simp [Val.fits] at hx
   | int bx vx =>
     have hvx : vx < 2 ^ 256 := by simpa [State.word, Val.word] using h256
     cases ty with

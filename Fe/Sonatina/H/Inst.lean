@@ -104,6 +104,12 @@ abbrev HEnv := Std.TreeMap Nat Val
 structure Ctx where
   symbol : String → Option (Nat × Nat)
   structs : List (String × List Ty)
+  /-- The module's constant globals, which `const.ref` names and `const.load` reads. -/
+  globals : List HGlobal := []
+
+/-- The global of the module named `name`: the one lookup `const.ref` and `const.load` make. -/
+def Ctx.global? (c : Ctx) (name : String) : Option HGlobal :=
+  c.globals.find? (·.name == name)
 
 /-- How an instruction ends. -/
 inductive IRes where
@@ -202,7 +208,7 @@ def castVal (st : State) (op : CastOp) (x : Val) (ty : Ty) : Option Val :=
     | .intToPtr, .ptr .., .ptr _ => some x
     | .bitcast, .ptr .., .ptr _ | .bitcast, .ptr .., .int 256 => some x
     | .intToPtr, .int _ v, .ptr _ | .bitcast, .int _ v, .ptr _ => some (.int 256 v)
-    | _, .agg _, _ => none
+    | _, .agg _, _ | _, .cref .., _ => none
     | op, x, _ => some (.int bits (op.eval x.bits (st.word x) bits))
 
 /-- The offset a `gep` adds, from the type `ty` it steps through and its indices (§3.2):
@@ -362,6 +368,62 @@ def evmH (I : ExecutionEnv) (st : State) (op : EvmOp) (args : List Val) : IRes :
   | .msize, _ => .stuck "evm_msize is not in H (E4)"
   | _, _ => .stuck "an EVM operation with the wrong operands"
 
+/-- Where a constant reference's path ends in its global's initializer. -/
+inductive CPathRes where
+  /-- The type and initializer at the path. -/
+  | ok (ty : Ty) (init : GInit)
+  /-- An array index at or past the array's length: `const.load` there is `ub`. -/
+  | oob
+  /-- The path or the initializer is not of the type: `const.load` there is stuck. -/
+  | invalid
+  deriving Repr, DecidableEq
+
+/-- The type and initializer a path of struct-field and array-element indices leads to in an
+    initializer `init` of type `ty` (Sonatina's `const.proj` and `const.index`).  An array index
+    past the length is `oob`, whatever follows it. -/
+def evalConstPath (structs : List (String × List Ty)) : Ty → GInit → List Nat → CPathRes
+  | ty, init, [] => .ok ty init
+  | .struct name, .struct fields, k :: rest =>
+    match structs.lookup name with
+    | some ftys =>
+      match ftys[k]?, fields[k]? with
+      | some fty, some finit => evalConstPath structs fty finit rest
+      | _, _ => .invalid
+    | none => .invalid
+  | .array elem len, .array items, k :: rest =>
+    if items.length != len then .invalid
+    else if h : k < items.length then evalConstPath structs elem items[k] rest
+    else .oob
+  | _, _, _ :: _ => .invalid
+
+/-- The value of an initializer of type `ty` (`const.load`): an integer leaf in the range of its
+    type (`i1`: 0 or 1) as the integer of that width (a negative leaf wrapped to its two's
+    complement), an array of exactly its length and a struct with one initializer per field, as the
+    aggregates of their values; `none` for an initializer that is not of its type, within `fuel`
+    levels of nesting. -/
+def ginitToVal (structs : List (String × List Ty)) : Nat → Ty → GInit → Option Val
+  | _, .int bits, .int n =>
+    if widths.contains bits && intFits bits n then some (.int bits (wrap bits n)) else none
+  | 0, _, _ => none
+  | fuel + 1, .array elem len, .array items =>
+    if items.length == len then .agg <$> items.mapM (ginitToVal structs fuel elem) else none
+  | fuel + 1, .struct name, .struct fields => do
+    let ftys ← structs.lookup name
+    if ftys.length == fields.length then
+      .agg <$> (ftys.zip fields).mapM fun (t, g) => ginitToVal structs fuel t g
+    else none
+  | _ + 1, _, _ => none
+
+/-- The type `const.proj` reaches through the struct-field indices `ks` from `ty`: structs only
+    (an array is indexed by `const.index`). -/
+def constProjTy (structs : List (String × List Ty)) : Ty → List Nat → Option Ty
+  | ty, [] => some ty
+  | .struct name, k :: rest => do
+    let ftys ← structs.lookup name
+    let fty ← ftys[k]?
+    constProjTy structs fty rest
+  | _, _ :: _ => none
+
 /-- Run an instruction other than `alloca`, `evm_malloc` and `call` (which the relation runs):
     the values it gives and the state after it, or how the run ends. -/
 def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → IRes
@@ -468,7 +530,7 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
         | some off, .ptr _ => match b with
           | .ptr blk o => .ok [.ptr blk ((o + off) % 2 ^ 256)] st
           | .int _ n => .ok [.int 256 ((n + off) % 2 ^ 256)] st
-          | .agg _ => .stuck "an aggregate operand of a scalar instruction"
+          | .agg _ | .cref .. => .stuck "an aggregate operand of a scalar instruction"
         | _, _ => .stuck "a gep H does not define"
       else .stuck "an aggregate operand of a scalar instruction"
     | _, _ => .stuck "an operand with no value"
@@ -536,7 +598,7 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
         | some off => match b with
           | .ptr blk o => .ok [.ptr blk ((o + off) % 2 ^ 256)] st
           | .int _ n => .ok [.int 256 ((n + off) % 2 ^ 256)] st
-          | .agg _ => .stuck "an aggregate operand of a scalar instruction"
+          | .agg _ | .cref .. => .stuck "an aggregate operand of a scalar instruction"
         | none => .stuck "an obj.proj H does not define"
       else .stuck "an aggregate operand of a scalar instruction"
     | _, _ => .stuck "an operand with no value"
@@ -550,7 +612,7 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
             if st.word i < len then .ok [.ptr blk ((o + off) % 2 ^ 256)] st
             else .ok [.int 256 ((st.word b + off) % 2 ^ 256)] st
           | .int _ n => .ok [.int 256 ((n + off) % 2 ^ 256)] st
-          | .agg _ => .stuck "an aggregate operand of a scalar instruction"
+          | .agg _ | .cref .. => .stuck "an aggregate operand of a scalar instruction"
         | _, _ => .stuck "an obj.index H does not define"
       else .stuck "an aggregate operand of a scalar instruction"
     | _, _ => .stuck "an operand with no value"
@@ -578,7 +640,7 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
     match evalOp env obj with
     | some (.ptr b o) => .ok [.ptr b o] st
     | some (.int _ _) => .ub
-    | some (.agg _) => .stuck "an aggregate operand of a scalar instruction"
+    | some (.agg _) | some (.cref ..) => .stuck "an aggregate operand of a scalar instruction"
     | none => .stuck "an operand with no value"
   | .objStore ty obj val =>
     match evalOp env obj with
@@ -595,6 +657,46 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
         | none => .stuck "an operand with no value"
       else .stuck "an aggregate operand of a scalar instruction"
     | none => .stuck "an operand with no value"
+  | .constRef ty g =>
+    match c.global? g with
+    | some gl =>
+      if gl.ty == ty then .ok [.cref g []] st
+      else .stuck "const.ref declared at a type other than the global's"
+    | none => .stuck "const.ref of an unknown global"
+  | .constProj baseTy base idxs =>
+    match evalOp env base, idxs.mapM (evalOp env) with
+    | some (.cref g path), some is =>
+      if is.all Val.isScalar then
+        let ks := is.map st.word
+        if (constProjTy c.structs baseTy ks).isSome then .ok [.cref g (path ++ ks)] st
+        else .stuck "const.proj out of the fields of a struct"
+      else .stuck "an aggregate or constant reference index of const.proj"
+    | _, _ => .stuck "const.proj on a non-constant-reference or an operand with no value"
+  | .constIndex baseTy base idx =>
+    match evalOp env base, evalOp env idx with
+    | some (.cref g path), some i =>
+      if i.isScalar then
+        match baseTy with
+        | .array _ _ => .ok [.cref g (path ++ [st.word i])] st
+        | _ => .stuck "const.index of a type that is not an array"
+      else .stuck "an aggregate or constant reference index of const.index"
+    | _, _ => .stuck "const.index on a non-constant-reference or an operand with no value"
+  | .constLoad ty ref =>
+    match evalOp env ref with
+    | some (.cref g path) =>
+      match c.global? g with
+      | some gl =>
+        match evalConstPath c.structs gl.ty gl.init path with
+        | .oob => .ub
+        | .invalid => .stuck "const.load where the path and the initializer disagree"
+        | .ok leafTy leafInit =>
+          if leafTy == ty then
+            match ginitToVal c.structs sizeFuel leafTy leafInit with
+            | some v => .ok [v] st
+            | none => .stuck "const.load of an initializer that does not fit its type"
+          else .stuck "const.load at a type other than the one the reference reaches"
+      | none => .stuck "const.load of an unknown global"
+    | _ => .stuck "const.load on a non-constant-reference or an operand with no value"
 
 /-- `trunc_nuw` of a scalar to an integer value type: `ub` for a pointer at a narrow type (U2c; a
     pointer is no narrow integer, whatever address its block has), else the word at the type if it

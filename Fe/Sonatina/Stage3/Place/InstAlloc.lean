@@ -58,6 +58,7 @@ theorem vrel_add {g : Ghost} {z dx : Bool} {hst : H.State} {k A : Nat} {keep : N
     (hok : ValOk hst v) : VRel (g.add k A keep p) z dx v m := by
   cases v with
   | agg _ => agg_absurd
+  | cref _ _ => agg_absurd
   | int => exact hv
   | ptr b o =>
     have hb : b ≠ k := by have := hok.1; omega
@@ -126,6 +127,7 @@ theorem inst_alloca {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F
       refine ⟨vrel_add hkb hv hok, hok.state (by rw [hhst', alloc_size]; omega), ?_⟩
       cases v with
       | agg _ => agg_absurd
+      | cref _ _ => agg_absurd
       | int => trivial
       | ptr b o =>
         have hbk : b < kb := hok.1
@@ -448,6 +450,7 @@ theorem heap_tail {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F :
         hok.state (by show _ ≤ (hst.alloc _ _ _ _).blocks.size; rw [alloc_size]; omega), ?_⟩
       cases v with
       | agg _ => agg_absurd
+      | cref _ _ => agg_absurd
       | int => trivial
       | ptr b o =>
         have hbk : b < kb := hok.1
@@ -655,6 +658,7 @@ theorem inst_trans {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F 
         hok.state (by show _ ≤ (hst.alloc _ _ _ _).blocks.size; rw [alloc_size]; omega), ?_⟩
       cases v with
       | agg _ => agg_absurd
+      | cref _ _ => agg_absurd
       | int => trivial
       | ptr b o =>
         have hbk : b < kb := hok.1

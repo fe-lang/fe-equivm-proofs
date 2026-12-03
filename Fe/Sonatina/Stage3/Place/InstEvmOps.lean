@@ -125,6 +125,7 @@ theorem evm_mload {a : Operand} {args' : List Operand} {r x : Nat} {tx : Ty}
         (fits_sameW (sameW_symm (isWord_sameW hwx)) hfit) insert_keep (mval_ins hvx) hrel hok ?_
       cases v with
       | agg _ => agg_absurd
+      | cref _ _ => agg_absurd
       | int => trivial
       | ptr b' o' => exact Or.inl (hheap b' o' rfl)
 
@@ -175,6 +176,7 @@ theorem evm_mstore {a v : Operand} {args' : List Operand}
         (fun _ _ => rfl)
     · cases vv with
       | agg _ => agg_absurd
+      | cref _ _ => agg_absurd
       | int => simp [H.Val.cells] at hc; obtain ⟨_, _, rfl⟩ := hc; cases he
       | ptr bp op' =>
         simp only [H.Val.cells, List.mem_map, List.mem_finRange, true_and] at hc

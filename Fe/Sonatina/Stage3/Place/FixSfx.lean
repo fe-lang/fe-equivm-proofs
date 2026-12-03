@@ -70,6 +70,10 @@ theorem step_congr {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State} 
   | objLoad => simp [sfxPure] at hp
   | objStore => simp [sfxPure] at hp
   | objMaterializeStack => simp [sfxPure] at hp
+  | constRef => simp [sfxPure] at hp
+  | constProj => simp [sfxPure] at hp
+  | constIndex => simp [sfxPure] at hp
+  | constLoad => simp [sfxPure] at hp
 
 theorem step_keep {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st₁ : H.State} {i : HInst}
     {vals : List H.Val} (hp : sfxPure i = true) (h : stepInst c I env st i = .ok vals st₁) :
@@ -283,10 +287,12 @@ theorem SR.envRel (hR : SR S fn kt base n t b j L g hst w envH envM) {l : List N
   refine ⟨v, m, h1, h2, h3, h4, ?_, ?_⟩
   · cases v with
     | agg _ => agg_absurd
+    | cref _ _ => agg_absurd
     | int => trivial
     | ptr bb o => exact ⟨by rw [vSt_size]; exact h5.1, h5.2⟩
   · cases v with
     | agg _ => agg_absurd
+    | cref _ _ => agg_absurd
     | int => trivial
     | ptr bb o =>
       exact Or.inr ⟨⟨h5.1, h6 bb o rfl⟩, Or.inr ⟨origOf_vO_mem (hl x hx), fun _ h => by cases h⟩⟩
@@ -388,6 +394,7 @@ theorem mustStep_ptr {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State
             have hy := ki b' h2 y eb
             cases y with
             | agg _ => agg_absurd
+            | cref _ _ => agg_absurd
             | ptr => exact absurd rfl (hy _ _)
             | int bits k =>
               unfold binVal at hv
@@ -399,6 +406,7 @@ theorem mustStep_ptr {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State
             have hx := ki a h2 x ea
             cases x with
             | agg _ => agg_absurd
+            | cref _ _ => agg_absurd
             | ptr => exact absurd rfl (hx _ _)
             | int bits k =>
               unfold binVal at hv
@@ -434,6 +442,7 @@ theorem mustStep_ptr {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State
           have hy := ki b' hm.2 y eb
           cases y with
           | agg _ => agg_absurd
+          | cref _ _ => agg_absurd
           | ptr => exact absurd rfl (hy _ _)
           | int bits k =>
             unfold binVal at hv

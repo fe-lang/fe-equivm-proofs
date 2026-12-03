@@ -533,10 +533,10 @@ def secWhy (S S' : HSection) : Option (String × String) :=
 
 /-- A section whose functions each are the input's or accepted by `checkFunc` is a refinement. -/
 theorem secWhy_sound {S S' : HSection} (h : secWhy S S' = none) (hent : S'.entry = S.entry)
-    (hsym : S'.symbols = S.symbols) (hstr : S'.module.structs = S.module.structs) :
-    H.SecRefines S S' := by
+    (hsym : S'.symbols = S.symbols) (hstr : S'.module.structs = S.module.structs)
+    (hglob : S'.module.globals = S.module.globals) : H.SecRefines S S' := by
   refine secRefinesH_of_funcSim (R := fun I => Rel.injSub S.ctx I) (fun _ _ => Inj.empty)
-    (fun _ w => StRel.init w) (fun I _ _ hh => Rel.injSub_halt S.ctx I hh) hent hsym hstr
+    (fun _ w => StRel.init w) (fun I _ _ hh => Rel.injSub_halt S.ctx I hh) hent hsym hstr hglob
     fun g f' hg => ?_
   have hmem := List.mem_of_find?_eq_some hg
   have hname : f'.name = g := by simpa using List.find?_some hg

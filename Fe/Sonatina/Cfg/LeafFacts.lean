@@ -16,9 +16,11 @@ open Ethereum Fe Fe.Sonatina
 
 mutual
 /-- The scalar leaves of a value, left to right: a scalar is its own leaf, an aggregate has those of
-    its fields, so an empty aggregate has none. -/
+    its fields, so an empty aggregate has none, and a constant reference, which has no cells, has
+    none. -/
 def Val.leaves : Val → List Val
   | .agg fs => Val.leavesAll fs
+  | .cref .. => []
   | v => [v]
 
 /-- The leaves of values, one after the other. -/
@@ -49,6 +51,7 @@ mutual
 theorem Val.cells_eq_cellsAll_leaves : ∀ v : Val, v.cells = Val.cellsAll v.leaves
   | .int b x => by simp [Val.leaves, Val.cellsAll, Val.cells]
   | .ptr b o => by simp [Val.leaves, Val.cellsAll, Val.cells]
+  | .cref g p => by simp [Val.leaves, Val.cellsAll, Val.cells]
   | .agg fs => by
     simp only [Val.cells, Val.leaves]
     exact Val.cellsAll_eq_leavesAll fs
@@ -94,6 +97,7 @@ theorem ValRel.leaves {ρ : Inj} : ∀ {v' v : H.Val}, ValRel ρ v' v → ValsRe
   | _, _, .int => by simpa [Val.leaves] using ValsRel.cons ValRel.int ValsRel.nil
   | _, _, .ptr h => by simpa [Val.leaves] using ValsRel.cons (ValRel.ptr h) ValsRel.nil
   | _, _, .agg h => ValsRel.leavesAll h
+  | _, _, .cref => by simpa [Val.leaves] using ValsRel.nil
 
 theorem ValsRel.leavesAll {ρ : Inj} :
     ∀ {vs' vs : List H.Val}, ValsRel ρ vs' vs → ValsRel ρ (H.Val.leavesAll vs') (H.Val.leavesAll vs)

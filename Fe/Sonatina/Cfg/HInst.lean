@@ -493,10 +493,11 @@ theorem stepRefinesH_of_funcSim {S S' : H.HSection} {R : ∀ I, Rel (HLang S.ctx
       (R I).fres (ρ₀ I) (fOut o) o₀ → fIn o₀ = o)
     (hentry : S'.entry = S.entry)
     (hsym : S'.symbols = S.symbols) (hstr : S'.module.structs = S.module.structs)
+    (hglob : S'.module.globals = S.module.globals)
     (hf : ∀ g f', S'.module.func? g = some f' → ∃ f, S.module.func? g = some f ∧
       ∀ I, FuncSimAt (HLang S.ctx I) (R I) (ExecFunc (HLang S.ctx I) S.module.func?) f' f) :
     H.StepRefines S S' := by
-  have hctx : S'.ctx = S.ctx := by simp only [H.HSection.ctx, hsym, hstr]
+  have hctx : S'.ctx = S.ctx := by simp only [H.HSection.ctx, hsym, hstr, hglob]
   refine ⟨hentry, fun I name args st o h => ?_⟩
   have h' := execFunc_gen h
   rw [hctx] at h'
@@ -527,10 +528,11 @@ theorem secRefinesH_of_funcSim {S S' : H.HSection} {R : ∀ I, Rel (HLang S.ctx 
     (hres : ∀ I (out out₀ : H.Outcome), (R I).halt out out₀ → H.OutRefines out₀ out)
     (hentry : S'.entry = S.entry)
     (hsym : S'.symbols = S.symbols) (hstr : S'.module.structs = S.module.structs)
+    (hglob : S'.module.globals = S.module.globals)
     (hf : ∀ g f', S'.module.func? g = some f' → ∃ f, S.module.func? g = some f ∧
       ∀ I, FuncSimAt (HLang S.ctx I) (R I) (ExecFunc (HLang S.ctx I) S.module.func?) f' f) :
     H.SecRefines S S' := by
-  have hctx : S'.ctx = S.ctx := by simp only [H.HSection.ctx, hsym, hstr]
+  have hctx : S'.ctx = S.ctx := by simp only [H.HSection.ctx, hsym, hstr, hglob]
   intro I w out h
   have h' := execFunc_gen h
   rw [hctx, hentry] at h'
@@ -553,12 +555,13 @@ theorem secRefinesH_of_funcSim {S S' : H.HSection} {R : ∀ I, Rel (HLang S.ctx 
     name or an edge split of it the check accepts, refines. -/
 theorem edgeSplitH_stepRefines {S S' : H.HSection} (hentry : S'.entry = S.entry)
     (hsym : S'.symbols = S.symbols) (hstr : S'.module.structs = S.module.structs)
+    (hglob : S'.module.globals = S.module.globals)
     (hf : ∀ g f', S'.module.func? g = some f' →
       ∃ f, S.module.func? g = some f ∧ (f' = f ∨ checkEdgeSplitH f f' = true)) :
     H.StepRefines S S' := by
   refine stepRefinesH_of_funcSim (R := fun _ => Rel.eq _) (fun _ => ())
     (fun _ args _ => ⟨Rel.forall₂_eq args, rfl⟩)
-    (fun _ _ _ h => by rw [← Rel.eqWith_fres h, fIn_fOut]) hentry hsym hstr fun g f' hg => ?_
+    (fun _ _ _ h => by rw [← Rel.eqWith_fres h, fIn_fOut]) hentry hsym hstr hglob fun g f' hg => ?_
   obtain ⟨f, hfS, hor⟩ := hf g f' hg
   refine ⟨f, hfS, fun I => ?_⟩
   rcases hor with rfl | hc

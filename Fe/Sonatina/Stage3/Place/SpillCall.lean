@@ -131,6 +131,7 @@ theorem inst_call_sp {P : HSection} {S : SecFacts} {Dr : Derived} {fns : Nat →
       refine ⟨m, rfl, fits_sameW (sameW_symm hsw) hf, ?_, ho, ?_⟩
       · cases v with
         | agg _ => agg_absurd
+        | cref _ _ => agg_absurd
         | int => exact hr
         | ptr b o => exact ⟨hr.1, fun hz => hd hz (by rw [← hA.dOp aj]; exact hr.2 hz)⟩
       · refine origOk_arg hor h0 hfp fun o ho' => ?_
@@ -245,6 +246,7 @@ theorem inst_call_sp {P : HSection} {S : SecFacts} {Dr : Derived} {fns : Nat →
           simpa [Val.as, Ty.bits] using hmW
         · cases v with
           | agg _ => agg_absurd
+          | cref _ _ => agg_absurd
           | int => exact hvr
           | ptr b o =>
             refine ⟨hvr.1, fun hz => ?_⟩
@@ -256,6 +258,7 @@ theorem inst_call_sp {P : HSection} {S : SecFacts} {Dr : Derived} {fns : Nat →
             exact hA.der hz hs d.1 (by rw [hdefs]; exact hx)
         · cases v with
           | agg _ => agg_absurd
+          | cref _ _ => agg_absurd
           | int => trivial
           | ptr b o => exact Or.inl (hheap b o rfl)
 

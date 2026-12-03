@@ -324,6 +324,8 @@ def inPlaceWhy (structs : List (String × List Ty)) (M : HModule) (D : List (Nat
   | .bswap _ => some "bswap (the pass lowers it to a network of shifts and masks)"
   | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objMaterializeStack .. =>
     some "an obj instruction (after the pass)"
+  | .constRef .. | .constProj .. | .constIndex .. | .constLoad .. =>
+    some "a const instruction (after the pass)"
 
 /-! ## The statements the pass rewrites -/
 
@@ -850,6 +852,7 @@ def tblFree : HInst → Bool
   | .base (.mload _ ty) | .base (.mstore _ _ ty) => Ty.value ty
   | .aggMake .. | .gep .. => false
   | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objMaterializeStack .. => false
+  | .constRef .. | .constProj .. | .constIndex .. | .constLoad .. => false
   | _ => true
 
 /-- A load of a stable aggregate: the output's is the input's over the widened table. -/

@@ -251,6 +251,22 @@ theorem stepInst_np_objMaterializeStack (c : Ctx) (I : ExecutionEnv) (env : HEnv
     (stepInst c I env st (.objMaterializeStack ty obj)).NP := by
   np_inst
 
+theorem stepInst_np_constRef (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (ty : Ty) (g : String) :
+    (stepInst c I env st (.constRef ty g)).NP := by
+  np_inst
+
+theorem stepInst_np_constProj (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (baseTy : Ty) (base : Operand) (idxs : List Operand) :
+    (stepInst c I env st (.constProj baseTy base idxs)).NP := by
+  np_inst
+
+theorem stepInst_np_constIndex (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (baseTy : Ty) (base idx : Operand) :
+    (stepInst c I env st (.constIndex baseTy base idx)).NP := by
+  np_inst
+
+theorem stepInst_np_constLoad (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (ty : Ty) (ref : Operand) :
+    (stepInst c I env st (.constLoad ty ref)).NP := by
+  np_inst
+
 theorem stepInst_np (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (i : HInst) :
     (stepInst c I env st i).NP := by
   match i with
@@ -294,6 +310,10 @@ theorem stepInst_np (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (i : 
   | .objLoad .. => exact stepInst_np_objLoad c I env st _ _
   | .objStore .. => exact stepInst_np_objStore c I env st _ _ _
   | .objMaterializeStack .. => exact stepInst_np_objMaterializeStack c I env st _ _
+  | .constRef .. => exact stepInst_np_constRef c I env st _ _
+  | .constProj .. => exact stepInst_np_constProj c I env st _ _ _
+  | .constIndex .. => exact stepInst_np_constIndex c I env st _ _ _
+  | .constLoad .. => exact stepInst_np_constLoad c I env st _ _
 
 theorem stepTerm_np (I : ExecutionEnv) (env : HEnv) (st : State) (t : HTerm) :
     (stepTerm I env st t).NP := by

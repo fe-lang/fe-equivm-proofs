@@ -9,8 +9,8 @@ with the machine IR's reader (`Fe/Sonatina/Parse.lean`) for every line that read
 the instructions of `H/Syntax.lean` it does not.  An instruction outside both is an error.
 Global declarations (constant data, which `sym_addr $g` locates in the code by the section's
 symbol table) are read in full, the type and the initializer, checked to be of its type, and kept
-in `HModule.globals`; H's semantics does not read them (`Sidecar.embedsGlobals` ties them to the
-code).  Enum type declarations (lowered before this dialect) are read for their form and names, as
+in `HModule.globals`; H's semantics reads them only through `const.ref` and `const.load`
+(`Sidecar.embedsGlobals` ties them to the code).  Enum type declarations (lowered before this dialect) are read for their form and names, as
 the machine IR's reader reads them, and kept in no other way.  A `declare` is an error.  The header
 is the machine IR's (`Fe.Sonatina.Parse.header`): the `target` line, if there is one, is the
 corpus's, and the fixed memory limit is kept (`HModule.fixedLimit`).  A function, type or global
@@ -72,6 +72,12 @@ def parseInst (name : String) (args : List String) : P HInst := do
   | "obj.load", [o] => return .objLoad .unit (← parseOperand o)
   | "obj.store", [o, v] => return .objStore .unit (← parseOperand o) (← parseOperand v)
   | "obj.materialize.stack", [o] => return .objMaterializeStack .unit (← parseOperand o)
+  | "const.ref", [g] => return .constRef .unit g
+  | "const.proj", base :: idxs@(_ :: _) =>
+    return .constProj .unit (← parseOperand base) (← operands idxs)
+  | "const.index", [base, idx] =>
+    return .constIndex .unit (← parseOperand base) (← parseOperand idx)
+  | "const.load", [r] => return .constLoad .unit (← parseOperand r)
   | _, _ => return .base (← Fe.Sonatina.Parse.parseInst name args)
 
 /-- A terminator from its name and the words after it, or `none` if the name is not one. -/
@@ -115,9 +121,20 @@ def objPointee (decls : List (Nat × Ty)) (name : String) : Operand → P Ty
     | none => throw s!"{name} of the undeclared value v{id}"
   | .imm bits n => throw s!"{name} of the immediate {n}.i{bits}"
 
+/-- The type a constant reference operand points to: the `T` of its declared type `constref<T>`
+    (the twin of `objPointee`). -/
+def constPointee (decls : List (Nat × Ty)) (name : String) : Operand → P Ty
+  | .var id => match decls.lookup id with
+    | some (.constRef t) => pure t
+    | some _ => throw s!"{name} of v{id}, which is not declared as a constant reference"
+    | none => throw s!"{name} of the undeclared value v{id}"
+  | .imm bits n => throw s!"{name} of the immediate {n}.i{bits}"
+
 /-- Give each `gep` the type its base is declared with; an immediate base has its integer
     type, which no `gep` accepts.  Each `obj.proj`, `obj.index`, `obj.load` and `obj.store` is given
-    the type its object operand points to (`objPointee`). -/
+    the type its object operand points to (`objPointee`), and each `const.ref` the type of the
+    `constref<T>` it defines, each `const.proj`, `const.index` and `const.load` the type its
+    reference operand points to (`constPointee`). -/
 def annotate (params : List (Nat × Ty)) (blocks : List HBlock) : P (List HBlock) := do
   let decls := declTypes params blocks
   blocks.mapM fun b => do
@@ -135,6 +152,16 @@ def annotate (params : List (Nat × Ty)) (blocks : List HBlock) : P (List HBlock
         unless s.dsts.map (·.2) == [.ptr ty] do
           throw s!"obj.materialize.stack must define one value of type *{repr ty}"
         return { s with inst := .objMaterializeStack ty o }
+      | .constRef _ g => do
+        let [(_, .constRef ty)] := s.dsts
+          | throw s!"const.ref {g} must define one value of type constref<T>"
+        return { s with inst := .constRef ty g }
+      | .constProj _ base idxs => do
+        return { s with inst := .constProj (← constPointee decls "const.proj" base) base idxs }
+      | .constIndex _ base idx => do
+        return { s with inst := .constIndex (← constPointee decls "const.index" base) base idx }
+      | .constLoad _ r => do
+        return { s with inst := .constLoad (← constPointee decls "const.load" r) r }
       | .gep _ base idxs => do
         let ty ← match base with
           | .var id => match decls.lookup id with
@@ -248,6 +275,11 @@ def parseSectionModule (text : String) : P HModule := do
         | .base (.symAddr n) | .base (.symSize n) =>
           if n.startsWith "$" && !names.globals.contains n then
             throw s!"{f.name}: {n} is not a global of the module"
+        | .constRef ty g =>
+          match m.globals.find? (·.name == g) with
+          | some gl => unless gl.ty == ty do
+              throw s!"{f.name}: const.ref {g} is declared at a type other than the global's"
+          | none => throw s!"{f.name}: const.ref {g} is not a global of the module"
         | _ => pure ()
   return m
 

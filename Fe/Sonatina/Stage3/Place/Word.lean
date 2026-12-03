@@ -165,6 +165,7 @@ theorem fits_lt {x : H.Val} {t : Ty} (h : x.fits t = true) (st : H.State) :
     | ptr _ | objRef _ => exact hw
     | _ => simp [H.Val.fits] at h
   | agg fs => simp [H.Val.fits] at h
+  | cref g p => simp [H.Val.fits] at h
 
 theorem word_lt (st : H.State) (x : H.Val) (h : x.fits t = true) (ht : t.bits ≤ 256) :
     st.word x < W := lt_of_lt_of_le (fits_lt h st) (Nat.pow_le_pow_right (by norm_num) ht)
@@ -208,6 +209,7 @@ theorem castVal_cases {st : H.State} {op : CastOp} {x v : H.Val} {ta ty : Ty}
   · exact ⟨by simpa [H.Val.fits, W] using (fits_ptr hx).1, Or.inl ⟨rfl, rfl⟩⟩
   · exact ⟨by simpa [H.Val.fits, W, word_int] using hlt, Or.inl ⟨rfl, rfl⟩⟩
   · exact ⟨by simpa [H.Val.fits, W, word_int] using hlt, Or.inl ⟨rfl, rfl⟩⟩
+  · exact absurd hx (by simp [H.Val.fits])
   · exact absurd hx (by simp [H.Val.fits])
   · have hb := value_bits hty
     have hev : op.eval x.bits (st.word x) ty.bits = st.word x % 2 ^ ty.bits := by

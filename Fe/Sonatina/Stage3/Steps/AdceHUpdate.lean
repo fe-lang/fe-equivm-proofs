@@ -36,7 +36,7 @@ theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc}
     (fun I out out₀ hh => by
       have : out = out₀ := hh
       subst this
-      exact H.OutRefines.refl _) rfl rfl rfl fun g f' hg => ?_
+      exact H.OutRefines.refl _) rfl rfl rfl rfl fun g f' hg => ?_
   have hname : f'.name = g := by
     have := List.find?_some hg
     simpa using this

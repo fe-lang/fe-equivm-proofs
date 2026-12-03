@@ -96,7 +96,7 @@ namespace Fe.Sonatina.H
 open Ethereum Ethereum.EVM Fe Fe.EVM Fe.Sonatina
 
 /-- The context of a section's instructions. -/
-def HSection.ctx (s : HSection) : Ctx := ⟨(s.symbols.lookup ·), s.module.structs⟩
+def HSection.ctx (s : HSection) : Ctx := ⟨(s.symbols.lookup ·), s.module.structs, s.module.globals⟩
 
 /-- Bind each value to its id, if each is of the id's declared type (I10), in the module whose
     struct types are `structs` (`Val.fitsIn`). -/

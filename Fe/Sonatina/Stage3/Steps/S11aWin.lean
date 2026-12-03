@@ -443,6 +443,7 @@ theorem winSt_word_eq {ρ : Inj} {st' st : H.State} (hs : StRel ρ st' st) {v' v
   cases hv with
   | int => rfl
   | agg _ => rfl
+  | cref => rfl
   | ptr hm =>
     simp only [H.State.word, H.Val.word]
     unfold winSt

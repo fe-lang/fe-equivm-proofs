@@ -1389,7 +1389,7 @@ private def se : Ty := .struct "e"
 -- has no value, as `zero.*T` has none; at an aggregate it has one, also when a field is a pointer or an
 -- object reference.
 private def zeroCtx : Ctx :=
-  ⟨fun _ => none, [("pp", [.ptr (.int 256), .int 256]), ("po", [.objRef (.int 256), .int 256])]⟩
+  ⟨fun _ => none, [("pp", [.ptr (.int 256), .int 256]), ("po", [.objRef (.int 256), .int 256])], []⟩
 #guard (evalAggArg zeroCtx {} (.zero (.objRef (.int 256)))).isNone
 #guard (evalAggArg zeroCtx {} (.zero (.ptr (.int 256)))).isNone
 #guard (evalAggArg zeroCtx {} (.zero (.int 256))).isNone
@@ -1643,7 +1643,7 @@ def wrapSt : State :=
   { world := World.init ((∅ : AccountMap).insert I.codeOwner default) default
     blocks := #[⟨2 ^ 256 + 64, Array.replicate 64 (.byte 0), 1, .malloc⟩] }
 
-def wrapCtx : Ctx := ⟨fun _ => none, [("p", [.int 256, .int 256])]⟩
+def wrapCtx : Ctx := ⟨fun _ => none, [("p", [.int 256, .int 256])], []⟩
 
 /-- The environment: `v9` a pointer `ptr 0 o` into the block, `v3` a `@p`. -/
 def wrapEnv (o : Nat) : HEnv :=

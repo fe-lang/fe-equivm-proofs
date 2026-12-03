@@ -903,7 +903,7 @@ theorem Rel.injW_halt (c : H.Ctx) (I : ExecutionEnv) {out out₀ : H.Outcome}
     the `FuncSim.refl` of the functions it changes by its own `FuncSimAt`. -/
 theorem secRefinesH_refl_injW (S : H.HSection) : H.SecRefines S S :=
   secRefinesH_of_funcSim (R := fun I => Rel.injW S.ctx I) (fun _ _ => InjW.empty)
-    (fun _ w => StRelW.init w) (fun I _ _ h => Rel.injW_halt S.ctx I h) rfl rfl rfl
+    (fun _ w => StRelW.init w) (fun I _ _ h => Rel.injW_halt S.ctx I h) rfl rfl rfl rfl
     fun _ f' hg => ⟨f', hg, fun I => FuncSim.refl (fundInjW S.ctx I) f' _⟩
 
 /-! ## A call
@@ -1030,6 +1030,7 @@ theorem load_of_cells_leaf {st : H.State} {b o : Nat} {v : H.Val} {ty : Ty}
   rw [hc, hw]
   cases v with
   | agg _ => simp [Val.fits] at hv
+  | cref _ _ => simp [Val.fits] at hv
   | ptr b₁ o₁ =>
     rw [Cfg.fragsOf_of_eq (cs := (Val.ptr b₁ o₁).cells) (b := b₁) (o := o₁) rfl]
     cases ty with

@@ -690,7 +690,8 @@ theorem classify_udivo {structs : List (String × List Ty)} {D : List (Nat × Ty
   | bswap a₀ =>
     rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
     rcases classifyBswap_cases h with h' | ⟨_, _, _, h'⟩ <;> simp at h'
-  | objAlloc _ | objProj _ _ _ | objIndex _ _ _ | objLoad _ _ | objStore _ _ _ | objMaterializeStack _ _ =>
+  | objAlloc _ | objProj _ _ _ | objIndex _ _ _ | objLoad _ _ | objStore _ _ _ | objMaterializeStack _ _
+  | constRef _ _ | constProj _ _ _ | constIndex _ _ _ | constLoad _ _ =>
     rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
 
 theorem classify_mkAgg {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
@@ -726,7 +727,8 @@ theorem classify_mkAgg {structs : List (String × List Ty)} {D : List (Nat × Ty
   | bswap a₀ =>
     rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
     rcases classifyBswap_cases h with h' | ⟨_, _, _, h'⟩ <;> simp at h'
-  | objAlloc _ | objProj _ _ _ | objIndex _ _ _ | objLoad _ _ | objStore _ _ _ | objMaterializeStack _ _ =>
+  | objAlloc _ | objProj _ _ _ | objIndex _ _ _ | objLoad _ _ | objStore _ _ _ | objMaterializeStack _ _
+  | constRef _ _ | constProj _ _ _ | constIndex _ _ _ | constLoad _ _ =>
     rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | extractConst a k =>
     rcases ds with _ | ⟨⟨d₀, F₀⟩, _ | ⟨_, _⟩⟩
@@ -777,7 +779,8 @@ theorem classify_ext {structs : List (String × List Ty)} {D : List (Nat × Ty)}
   | bswap a₀ =>
     rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
     rcases classifyBswap_cases h with h' | ⟨_, _, _, h'⟩ <;> simp at h'
-  | objAlloc _ | objProj _ _ _ | objIndex _ _ _ | objLoad _ _ | objStore _ _ _ | objMaterializeStack _ _ =>
+  | objAlloc _ | objProj _ _ _ | objIndex _ _ _ | objLoad _ _ | objStore _ _ _ | objMaterializeStack _ _
+  | constRef _ _ | constProj _ _ _ | constIndex _ _ _ | constLoad _ _ =>
     rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | aggMake ty₀ args₀ =>
     rcases ds with _ | ⟨⟨d₀, dty⟩, _ | ⟨_, _⟩⟩
@@ -837,7 +840,8 @@ theorem classify_extB {structs : List (String × List Ty)} {D : List (Nat × Ty)
   | bswap a₀ =>
     rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
     rcases classifyBswap_cases h with h' | ⟨_, _, _, h'⟩ <;> simp at h'
-  | objAlloc _ | objProj _ _ _ | objIndex _ _ _ | objLoad _ _ | objStore _ _ _ | objMaterializeStack _ _ =>
+  | objAlloc _ | objProj _ _ _ | objIndex _ _ _ | objLoad _ _ | objStore _ _ _ | objMaterializeStack _ _
+  | constRef _ _ | constProj _ _ _ | constIndex _ _ _ | constLoad _ _ =>
     rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | aggMake ty₀ args₀ =>
     rcases ds with _ | ⟨⟨d₀, dty⟩, _ | ⟨_, _⟩⟩

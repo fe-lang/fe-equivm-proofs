@@ -43,7 +43,7 @@ theorem secCheckUpdateWith_sound
     (h : secCheckUpdateWith chk S' pre = true) : H.SecRefines (S'.update pre) S' := by
   refine secRefinesH_of_funcSim (R := fun I => Rel.eqWith (HLang (S'.update pre).ctx I)
       (E (S'.update pre).ctx I)) (fun _ _ => ()) (fun _ _ => rfl) (fun _ out out₀ hh => ?_)
-    rfl rfl rfl fun g f' hg => ?_
+    rfl rfl rfl rfl fun g f' hg => ?_
   · obtain rfl : out = out₀ := hh
     exact OutRefines.refl out
   have hname : f'.name = g := by simpa using List.find?_some hg

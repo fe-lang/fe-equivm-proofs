@@ -45,6 +45,11 @@ inductive Val where
   | ptr (b off : Nat)
   /-- A struct or array: all its fields or elements, in order (V3). -/
   | agg (fields : List Val)
+  /-- A constant reference (`constref<T>`): the global `global` and the path `path` of
+      struct-field and array-element indices into it (`const.ref`, `const.proj`, `const.index`).
+      It has no address word and no cells: it is not a scalar, and no instruction that computes on
+      words or memory takes it; only `const.proj`, `const.index` and `const.load` do. -/
+  | cref (global : String) (path : List Nat)
   deriving Repr, Inhabited
 
 -- `deriving DecidableEq` does not handle a nested inductive type, and a derived `BEq` on one is
@@ -62,8 +67,13 @@ def Val.decEq : (a b : Val) → Decidable (a = b)
     match Val.decEqList as bs with
     | isTrue h => isTrue (h ▸ rfl)
     | isFalse h => isFalse (fun e => h (Val.agg.inj e))
+  | .cref g₁ p₁, .cref g₂ p₂ =>
+    if h : g₁ = g₂ ∧ p₁ = p₂ then isTrue (by obtain ⟨rfl, rfl⟩ := h; rfl)
+    else isFalse (fun e => h (by cases e; exact ⟨rfl, rfl⟩))
   | .int .., .ptr .. | .int .., .agg _ | .ptr .., .int .. | .ptr .., .agg _
-  | .agg _, .int .. | .agg _, .ptr .. => isFalse (fun e => Val.noConfusion e)
+  | .agg _, .int .. | .agg _, .ptr .. | .int .., .cref .. | .ptr .., .cref ..
+  | .agg _, .cref .. | .cref .., .int .. | .cref .., .ptr .. | .cref .., .agg _ =>
+    isFalse (fun e => Val.noConfusion e)
 
 def Val.decEqList : (as bs : List Val) → Decidable (as = bs)
   | [], [] => isTrue rfl
@@ -80,11 +90,12 @@ end
 
 instance : DecidableEq Val := Val.decEq
 
-/-- The value is an integer or a pointer, not an aggregate.  Every instruction that computes on
-    words (the scalar instructions and the terminators that read an operand's word) is stuck on
-    an aggregate operand: this is its guard, not `Val.bits`, which an aggregate has no use for. -/
+/-- The value is an integer or a pointer, not an aggregate or a constant reference.  Every
+    instruction that computes on words (the scalar instructions and the terminators that read an
+    operand's word) is stuck on an aggregate or a constant reference operand: this is its guard, not
+    `Val.bits`, which neither has any use for. -/
 def Val.isScalar : Val → Bool
-  | .agg _ => false
+  | .agg _ | .cref _ _ => false
   | _ => true
 
 /-- The value is a pointer: an address word with an allocation origin (`trunc_nuw` of one to a
@@ -98,14 +109,14 @@ def Val.isPtr : Val → Bool
 def Val.word (addr : Nat → Nat) : Val → Nat
   | .int _ v => v
   | .ptr b o => (addr b + o) % 2 ^ 256
-  | .agg _ => 0
+  | .agg _ | .cref _ _ => 0
 
 /-- The bits a value has as an operand: an integer's width; a pointer is a word (§3.2).  An
     aggregate has none. -/
 def Val.bits : Val → Nat
   | .int bits _ => bits
   | .ptr _ _ => 256
-  | .agg _ => 0
+  | .agg _ | .cref _ _ => 0
 
 /-- The integer widths of Sonatina's types. -/
 def widths : List Nat := [1, 8, 16, 32, 64, 128, 256]
@@ -161,6 +172,7 @@ def Val.fitsIn (structs : List (String × List Ty)) : Val → Ty → Bool
   | .agg fs, ty => match ty.fieldTys structs with
     | some tys => Val.fitsEach structs fs tys
     | none => false
+  | .cref _ _, .constRef _ => true
   | _, _ => false
 
 /-- Each value is of the type at its place; as many values as types. -/
@@ -267,6 +279,7 @@ def Val.cells : Val → List MByte
   | .int _ x => (wordBytes x).toList.map .byte
   | .ptr b o => (List.finRange 32).map (.frag b o)
   | .agg fs => Val.cellsAll fs
+  | .cref _ _ => []
 
 /-- The cells of values, one after the other. -/
 def Val.cellsAll : List Val → List MByte

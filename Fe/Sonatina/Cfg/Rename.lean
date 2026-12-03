@@ -38,6 +38,10 @@ def HInst.ops : HInst → List Operand
   | .objLoad _ o => [o]
   | .objStore _ o v => [o, v]
   | .objMaterializeStack _ o => [o]
+  | .constRef _ _ => []
+  | .constProj _ b idxs => b :: idxs
+  | .constIndex _ b i => [b, i]
+  | .constLoad _ r => [r]
 
 /-- The field with `g` applied to its operand, if it has one. -/
 def AggArg.mapOp (g : Operand → Operand) : AggArg → AggArg
@@ -60,6 +64,10 @@ def HInst.mapOps (g : Operand → Operand) : HInst → HInst
   | .objLoad ty o => .objLoad ty (g o)
   | .objStore ty o v => .objStore ty (g o) (g v)
   | .objMaterializeStack ty o => .objMaterializeStack ty (g o)
+  | .constRef ty n => .constRef ty n
+  | .constProj ty b idxs => .constProj ty (g b) (idxs.map g)
+  | .constIndex ty b i => .constIndex ty (g b) (g i)
+  | .constLoad ty r => .constLoad ty (g r)
 
 /-- The statement with `g` applied to each operand. -/
 def HStmt.mapOps (g : Operand → Operand) (s : HStmt) : HStmt := ⟨s.dsts, s.inst.mapOps g⟩
@@ -180,6 +188,18 @@ theorem stepInst_mapOps (c : H.Ctx) (I : ExecutionEnv) (st : H.State) (g : Opera
   | objMaterializeStack ty o =>
     have ho := h o (by simp [HInst.ops])
     simp only [HInst.mapOps, H.stepInst, ho]
+  | constRef ty n => simp [HInst.mapOps, H.stepInst]
+  | constProj ty b idxs =>
+    have hb := h b (by simp [HInst.ops])
+    have hm := mapM_agree _ _ g idxs (fun o ho => h o (by simp [HInst.ops, ho]))
+    simp only [HInst.mapOps, H.stepInst, hb, hm]
+  | constIndex ty b i =>
+    have hb := h b (by simp [HInst.ops])
+    have hi := h i (by simp [HInst.ops])
+    simp only [HInst.mapOps, H.stepInst, hb, hi]
+  | constLoad ty r =>
+    have hr := h r (by simp [HInst.ops])
+    simp only [HInst.mapOps, H.stepInst, hr]
 
 /-- A terminator with renamed operands, in an environment, is the original in one that agrees on
     its operands. -/

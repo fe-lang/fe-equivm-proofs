@@ -35,6 +35,7 @@ theorem normM_eq_norm {T : List (String × List Ty)} {v : H.Val} {t : Ty}
       simp [normM, norm, wmem, wbits, narrow]
     | _ => simp [H.Val.fitsIn] at h
   | ptr _ _ => rfl
+  | cref _ _ => rfl
   | agg _ => rfl
 
 /-- The field of an aggregate that fits a list of types fits the type at its place. -/
@@ -151,6 +152,7 @@ theorem ext_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
     cases w with
     | int bits x => simp [H.stepInst, hav, hx, norm] at hok
     | ptr b o => simp [H.stepInst, hav, hx, norm] at hok
+    | cref g p => simp [H.stepInst, hav, hx, norm] at hok
     | agg fs₀ =>
       simp only [H.stepInst, hav, hx, Option.map_some, norm, normMs_eq_map, List.getElem?_map] at hok
       cases hk' : fs₀[k]? with
@@ -202,6 +204,7 @@ theorem extB_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
     cases w with
     | int bits x => simp [H.stepInst, hav, hx, norm] at hok₁
     | ptr b o => simp [H.stepInst, hav, hx, norm] at hok₁
+    | cref g p => simp [H.stepInst, hav, hx, norm] at hok₁
     | agg fs₀ =>
       simp only [H.stepInst, hav, hx, Option.map_some, norm, normMs_eq_map, List.getElem?_map] at hok₁
       cases hk' : fs₀[k]? with
@@ -243,6 +246,7 @@ theorem extB_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
               simp only [updBounds, newBound_extract hsi, Option.toList_none, List.nil_append] at hp
               exact .inl (filter_ext hsd p hp)
         | ptr b o => simp [H.Val.fitsIn] at hv₀
+        | cref g p => simp [H.Val.fitsIn] at hv₀
         | agg fs₁ => simp [H.Val.fitsIn, Ty.fieldTys] at hv₀
 
 theorem EnvT.of_get {structs D ρ} {e' e'₁ e : HEnv} {ts : List Nat} (h : EnvT structs D ρ e' e)

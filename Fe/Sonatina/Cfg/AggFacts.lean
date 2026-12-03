@@ -84,7 +84,7 @@ theorem Val.fitsIn_cells_length (structs : List (String × List Ty)) :
         | unit | constRef _ => simp [Ty.hType] at hh
         | struct name =>
           cases v with
-          | int _ _ | ptr _ _ => simp [Val.fitsIn] at hf
+          | int _ _ | ptr _ _ | cref _ _ => simp [Val.fitsIn] at hf
           | agg fs =>
             simp only [Ty.hType] at hh
             simp only [Val.fitsIn, Ty.fieldTys] at hf
@@ -97,7 +97,7 @@ theorem Val.fitsIn_cells_length (structs : List (String × List Ty)) :
               simpa [Val.cells] using this
         | array elem len =>
           cases v with
-          | int _ _ | ptr _ _ => simp [Val.fitsIn] at hf
+          | int _ _ | ptr _ _ | cref _ _ => simp [Val.fitsIn] at hf
           | agg fs =>
             simp only [Ty.hType] at hh
             simp only [Val.fitsIn, Ty.fieldTys] at hf
@@ -526,7 +526,7 @@ theorem State.loadTy_of_cells (structs : List (String × List Ty)) (st : H.State
         | unit | constRef _ => simp [Ty.hType] at hh
         | struct name =>
           cases v with
-          | int _ _ | ptr _ _ => simp [Val.fitsIn] at hf
+          | int _ _ | ptr _ _ | cref _ _ => simp [Val.fitsIn] at hf
           | agg fs =>
             simp only [Ty.hType] at hh
             simp only [Val.fitsIn, Ty.fieldTys] at hf
@@ -544,7 +544,7 @@ theorem State.loadTy_of_cells (structs : List (String × List Ty)) (st : H.State
               rw [this]; rfl
         | array elem len =>
           cases v with
-          | int _ _ | ptr _ _ => simp [Val.fitsIn] at hf
+          | int _ _ | ptr _ _ | cref _ _ => simp [Val.fitsIn] at hf
           | agg fs =>
             simp only [Ty.hType] at hh
             simp only [Val.fitsIn, Ty.fieldTys] at hf
