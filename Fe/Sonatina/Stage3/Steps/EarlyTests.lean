@@ -38,9 +38,14 @@ def refusals (e : Early.Rec) (h₀ : H.Object) : List String :=
 
 /-- The number of functions each pass lists, in both sections: `(adce, cfg_cleanup, post, aggregate, prune)`. -/
 def listed (e : Early.Rec) : List Nat :=
-  [e.evmLegalizeAdce, e.evmLegalizeCfgCleanup, e.postEvmLegalizeCfgCleanup, e.aggregateCleanup].map
-      (fun c => c.init.length + c.runtime.length) ++
-    [e.postValidatePrune.init.length + e.postValidatePrune.runtime.length]
+  let lc (c : Pre.Changed) : Nat := c.init.length + c.runtime.length
+  let lg (cs : List Group.Step) : Nat :=
+    (cs.map fun | .step c => lc c.changed | .unread _ => 0).foldl (· + ·) 0
+  [(e.evmLegalizeAdce.map lc).foldl (· + ·) 0, lc e.evmLegalizeCfgCleanup, lc e.postEvmLegalizeCfgCleanup,
+    lg e.aggregateCleanup, e.postValidatePrune.init.length + e.postValidatePrune.runtime.length]
+
+/-- The functions of the runtime section that the rounds of `evm_legalize_adce` list. -/
+def adceRuntime (e : Early.Rec) : List HFunc := e.evmLegalizeAdce.flatMap (·.runtime)
 
 /-- The record is accepted by `check`, every verdict and `why` agree. -/
 def acceptsRec (what : String) (e : Early.Rec) (h₀ : H.Object) : IO Unit := do
@@ -72,7 +77,7 @@ def refusesRec (what : String) (ps : List String) (sub : String) (e : Early.Rec)
     unless listed e == counts do fail s!"{n}: the functions the passes list: {listed e}"
     -- `before` puts the listed functions back and the dropped ones last
     let h := e.before h₀
-    for f in e.evmLegalizeAdce.runtime do
+    for f in adceRuntime e do
       unless h.runtime.module.func? f.name == some f do fail s!"{n}: {f.name} is not the function before the pass"
     unless h.runtime.module.funcs.length == h₀.runtime.module.funcs.length + e.postValidatePrune.runtime.length do
       fail s!"{n}: the dropped functions are not added"
@@ -99,8 +104,8 @@ def refusesRec (what : String) (ps : List String) (sub : String) (e : Early.Rec)
 #eval show IO Unit from do
   let (e, h₀) ← loadE "Fe/Sonatina/Stage3/Place/Tests/Identity.O0.sidecar.json"
   acceptsRec "Identity" e h₀
-  unless e.evmLegalizeAdce.runtime.any (·.name == "try_alloc_bytes") &&
-      e.evmLegalizeAdce.runtime.any (·.name == "contract_runtime_root_Identity") do
+  unless (adceRuntime e).any (·.name == "try_alloc_bytes") &&
+      (adceRuntime e).any (·.name == "contract_runtime_root_Identity") do
     fail "Identity: pass 12 does not list try_alloc_bytes and the entry function"
 
 /-! ## A hand-written object with a record -/
@@ -178,11 +183,15 @@ def withDead (t : String) (s : String := "v9.i256 = add v0 7.i256;") : String :=
 /-- The object after the five passes, `main` as `t3` and the other functions `os`, in both sections. -/
 def objOf (t3 : String) (os : String := others) : H.Object := ⟨secOf (t3 ++ os), secOf (t3 ++ os)⟩
 
-/-- The record: `adce` lists `main` as `t0`, `cfg` as `t1`, `post` as `t2`, `aggregate_cleanup` the functions
+/-- The aggregate cleanup's steps: `agg` listed by its second pass, `aggregate_combine`, no function by the others. -/
+def aggOf (agg : List HFunc) : List Group.Step :=
+  (Group.empty Group.aggregatePasses).set 1 (.step ⟨⟨agg, agg⟩, ⟨[], []⟩⟩)
+
+/-- The record: `adce` (one round) lists `main` as `t0`, `cfg` as `t1`, `post` as `t2`, `aggregate_combine` the functions
     `agg`; the prune drops `d` (the functions in both sections). -/
 def recOf (t0 t1 t2 : String) (agg : List HFunc := []) (d : List HFunc := [readFn dead]) : Early.Rec :=
   let l (t : String) : Pre.Changed := ⟨[readFn t], [readFn t]⟩
-  ⟨l t0, l t1, l t2, ⟨agg, agg⟩, ⟨d, d⟩⟩
+  ⟨[l t0], l t1, l t2, aggOf agg, ⟨d, d⟩⟩
 
 #eval show IO Unit from do
   let h₀ := objOf m3
@@ -195,12 +204,12 @@ def recOf (t0 t1 t2 : String) (agg : List HFunc := []) (d : List HFunc := [readF
       h.init.module.func? "main" == some (readFn (withDead m1)) do
     fail "the object before the passes"
   -- no function listed or dropped: the object is as it was
-  let none' : Early.Rec := ⟨⟨[], []⟩, ⟨[], []⟩, ⟨[], []⟩, ⟨[], []⟩, ⟨[], []⟩⟩
+  let none' : Early.Rec := ⟨[], ⟨[], []⟩, ⟨[], []⟩, Group.empty Group.aggregatePasses, ⟨[], []⟩⟩
   unless none'.isEmpty && decide (none'.before h₀ = h₀) && Early.check none' h₀ do fail "the empty record"
   -- the record of one pass only, in either section only
-  acceptsRec "a record of the prune alone" ⟨⟨[], []⟩, ⟨[], []⟩, ⟨[], []⟩, ⟨[], []⟩, ⟨[], [readFn dead]⟩⟩ h₀
+  acceptsRec "a record of the prune alone" ⟨[], ⟨[], []⟩, ⟨[], []⟩, Group.empty Group.aggregatePasses, ⟨[], [readFn dead]⟩⟩ h₀
   acceptsRec "only the runtime's passes"
-    ⟨⟨[], [readFn (withDead m1)]⟩, ⟨[], [readFn m1]⟩, ⟨[], [readFn m2]⟩, ⟨[], []⟩, ⟨[], []⟩⟩ h₀
+    ⟨[⟨[], [readFn (withDead m1)]⟩], ⟨[], [readFn m1]⟩, ⟨[], [readFn m2]⟩, Group.empty Group.aggregatePasses, ⟨[], []⟩⟩ h₀
   -- a function a pass lists and leaves as it is
   acceptsRec "the passes leave main alone" (recOf m3 m3 m3 [] []) h₀
   -- each pass is refused alone, with the checker's reason
@@ -228,8 +237,8 @@ def recOf (t0 t1 t2 : String) (agg : List HFunc := []) (d : List HFunc := [readF
   let toH (t : String) := t.replace "call %g v1" "call %h v1"
   refusesRec "a cut after a call that returns" ["post_evm_legalize_cfg_cleanup"] "main: "
     (recOf (withDead (toH m1)) (toH m1) (toH m2)) (objOf (toH m3))
-  -- `aggregate_cleanup`: no function is accepted
-  refusesRec "aggregate_cleanup changed main" ["aggregate_cleanup"] "main: a function the pass changed"
+  -- the aggregate cleanup (here `aggregate_combine`): no function is accepted
+  refusesRec "aggregate_combine changed main" ["aggregate_combine"] "main: a function the pass changed"
     (recOf (withDead m1) m1 m2 [readFn m2]) h₀
   -- `post_validate_prune`: a dropped function the object still has
   refusesRec "a dropped function the object has" ["post_validate_prune"] "g: still in the object after the pass"
@@ -237,7 +246,8 @@ def recOf (t0 t1 t2 : String) (agg : List HFunc := []) (d : List HFunc := [readF
   -- a function a pass lists that the object after it lacks
   let ghost := { readFn m1 with name := "ghost" }
   refusesRec "a function the object lacks" ["evm_legalize_cfg_cleanup"] "ghost: not in the object after the pass"
-    ⟨⟨[], [readFn (withDead m1)]⟩, ⟨[], [readFn m1, ghost]⟩, ⟨[], [readFn m2]⟩, ⟨[], []⟩, ⟨[], [readFn dead]⟩⟩ h₀
+    ⟨[⟨[], [readFn (withDead m1)]⟩], ⟨[], [readFn m1, ghost]⟩, ⟨[], [readFn m2]⟩, Group.empty Group.aggregatePasses,
+      ⟨[], [readFn dead]⟩⟩ h₀
   -- the records are checked in order: the object after a pass is the one before the next
   refusesRec "the records of two passes exchanged"
     ["evm_legalize_adce", "evm_legalize_cfg_cleanup", "post_evm_legalize_cfg_cleanup"] "main: "
@@ -250,8 +260,8 @@ def recOf (t0 t1 t2 : String) (agg : List HFunc := []) (d : List HFunc := [readF
   let .ok json := Json.parse text | fail "FeConstant: not JSON"
   let read (f : Json → Json) := objectsOf (editRecord "runtime" f json).compress
   let record := recordOf json "runtime"
-  let passKinds := [(11, "evm_legalize_adce"), (12, "evm_legalize_cfg_cleanup"), (13, "post_evm_legalize_cfg_cleanup"),
-    (14, "aggregate_cleanup"), (15, "post_validate_prune")]
+  let passKinds := [(plAdce, "evm_legalize_adce"), (plAdce + 1, "evm_legalize_cfg_cleanup"),
+    (plAdce + 2, "post_evm_legalize_cfg_cleanup"), (plPostPrune, "post_validate_prune")]
   unless (read id).isOk do fail "FeConstant: not read"
   let snap := loweredSnap record "contract_runtime_root_FeConstant"
   -- the passes after `evm_legalize` leave the declarations as they are
@@ -264,7 +274,7 @@ def recOf (t0 t1 t2 : String) (agg : List HFunc := []) (d : List HFunc := [readF
   let addEffects (i : Nat) : Json → Json :=
     editEarly i (modObj "func_behavior" fun | .arr rs => .arr (rs.push (rs[0]!.setObjVal! "func" (.str "other"))) | x => x)
   for (i, k) in passKinds do
-    let withBehavior : Json → Json := if i == 12 || i == 13 then addEffects i else id
+    let withBehavior : Json → Json := if i == plAdce + 1 || i == plAdce + 2 then addEffects i else id
     errorsWith s!"added in {k}" s!"the pass {k} adds a function"
       (read (withBehavior ∘ editEarly i (modObj "added" fun _ => .arr #[other])))
   -- ... drop none (a function no step of the pass lists, so that the record reads up to there)
@@ -275,7 +285,7 @@ def recOf (t0 t1 t2 : String) (agg : List HFunc := []) (d : List HFunc := [readF
   let lowNames := ((record.getObjValD "lowered").getArr?.toOption.getD #[]).toList.filterMap fun s =>
     s.getObjValAs? String "func" |>.toOption
   let passes := (record.getObjValD "passes").getArr?.toOption.getD #[]
-  for (i, k) in [(11, "evm_legalize_adce"), (14, "aggregate_cleanup")] do
+  for (i, k) in [(plAdce, "evm_legalize_adce")] do
     let some n := lowNames.find? fun n => !(namesOf passes[i]!).contains n | fail s!"every function is listed by {k}"
     errorsWith s!"removed in {k}" s!"the pass {k} drops a function"
       (read (editEarly i (modObj "removed" fun _ => .arr #[.str n])))
@@ -285,14 +295,14 @@ def recOf (t0 t1 t2 : String) (agg : List HFunc := []) (d : List HFunc := [readF
   let bad := entry ++ "        v9999.i256 = frobnicate 1.i256;\n"
   errorsWith "an unreadable text before evm_legalize_cfg_cleanup"
     "the text before evm_legalize_cfg_cleanup, from "
-    (read (editEarly 11 (modObj "steps" (modIdx 0 (modObj "funcs" (modIdx 0 (modObj "out"
+    (read (editEarly plAdce (modObj "steps" (modIdx 0 (modObj "funcs" (modIdx 0 (modObj "out"
       (modObj "text" (modStr (·.replace entry bad))))))))))
   -- a function the prune drops is read as it was before it
   let abText ← IO.FS.readFile (path "Aborter")
   let .ok abJson := Json.parse abText | fail "Aborter: not JSON"
   let abRecord := recordOf abJson "runtime"
   let abPasses := (abRecord.getObjValD "passes").getArr?.toOption.getD #[]
-  let removed := ((abPasses[15]!.getObjValD "removed").getArr?.toOption.getD #[]).toList.filterMap (·.getStr?.toOption)
+  let removed := ((abPasses[plPostPrune]!.getObjValD "removed").getArr?.toOption.getD #[]).toList.filterMap (·.getStr?.toOption)
   let some dropped := removed.head? | fail "Aborter: the prune drops nothing"
   let abRead (f : Json → Json) := objectsOf (editRecord "runtime" f abJson).compress
   errorsWith "an unreadable text of a function the prune drops" "the text before post_validate_prune, from "

@@ -48,10 +48,10 @@ namespace Fe.Sonatina.Stage3.Place.Early.Front
 
 open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place.Early.Head
 
-/-- Passes 1 to 8, in the order the compiler runs them: what each changed, as it stood before the pass, or why the
-    reader could not say. -/
+/-- Passes 1 to 13, in the order the compiler runs them: what each changed, as it stood before the pass, or why the
+    reader could not say.  The first six are the constref group (`Group.constrefPasses`), one step each. -/
 structure Rec where
-  constrefSpecialize : Head.Slot Pre.Changed
+  constref : List Group.Step
   constData : Head.Slot DChanged
   objectCombine : Head.Slot Pre.Changed
   objOutParam : Head.Slot Pre.Changed
@@ -61,9 +61,9 @@ structure Rec where
   objLower : Head.Slot DChanged
   deriving Repr
 
-/-- The object just before `constref_specialize`, from the object `h` just before `expand_abi`. -/
+/-- The object just before the first pass, from the object `h` just before `expand_abi`. -/
 def Rec.before (f : Rec) (h : H.Object) : H.Object :=
-  f.constrefSpecialize.apply Pre.Changed.before (f.constData.apply DChanged.before (f.objectCombine.apply Pre.Changed.before (f.objOutParam.apply Pre.Changed.before (f.objByvalAbi.apply Pre.Changed.before (f.objAbiElide.apply Pre.Changed.before (f.objLoadStore.apply Pre.Changed.before (f.objLower.apply DChanged.before h)))))))
+  Group.before f.constref (f.constData.apply DChanged.before (f.objectCombine.apply Pre.Changed.before (f.objOutParam.apply Pre.Changed.before (f.objByvalAbi.apply Pre.Changed.before (f.objAbiElide.apply Pre.Changed.before (f.objLoadStore.apply Pre.Changed.before (f.objLower.apply DChanged.before h)))))))
 
 /-- A step that lists no function. -/
 def emptyP : Head.Slot Pre.Changed → Bool
@@ -125,15 +125,6 @@ theorem emptyD_globalsRead {h : H.Object} {c : Head.Slot DChanged} {rc ic : Byte
     rw [emptyD_before (h := h) ⟨hc.1.1, hc.1.2, hc.2⟩]
     exact hr
   | unread _ => simp [emptyD] at hc
-
-/-- `constref_specialize` is accepted if it changed no function (until its checker lands). -/
-def checkConstrefSpecialize (_h : H.Object) (c : Head.Slot Pre.Changed) : Bool := emptyP c
-
-theorem checkConstrefSpecialize_sound {h : H.Object} {c : Head.Slot Pre.Changed} (hc : checkConstrefSpecialize h c = true) :
-    ObjRefines (c.apply Pre.Changed.before h) h := emptyP_sound hc
-
-theorem checkConstrefSpecialize_globalsRead {h : H.Object} {c : Head.Slot Pre.Changed} {rc ic : ByteArray} (hc : checkConstrefSpecialize h c = true)
-    (hr : GlobalsReadBoth h rc ic) : GlobalsReadBoth (c.apply Pre.Changed.before h) rc ic := emptyP_globalsRead hc hr
 
 /-- `const_data` is accepted if it changed no function and no declaration (until its checker lands).  A step that changed the
     declarations is refused, so `globalsAgree` (the globals before the pass agree with the section's) is not asked yet: the
@@ -269,9 +260,10 @@ theorem checkObjLower_globalsRead {h : H.Object} {c : Head.Slot DChanged} {rc ic
     GlobalsReadBoth (c.apply DChanged.before h) rc ic :=
   checkObjLowerOf_globalsRead hc hr
 
-/-- Each of the eight steps is accepted by its checker, `h` being the object just before `expand_abi`: the object after a
-    step is the object before the next.  `check` is `checkWith` of the eight checkers above. -/
-def checkWith (c1 : H.Object → Head.Slot Pre.Changed → Bool) (c2 : H.Object → Head.Slot DChanged → Bool) (c3 : H.Object → Head.Slot Pre.Changed → Bool) (c4 : H.Object → Head.Slot Pre.Changed → Bool) (c5 : H.Object → Head.Slot Pre.Changed → Bool) (c6 : H.Object → Head.Slot Pre.Changed → Bool) (c7 : H.Object → Head.Slot Pre.Changed → Bool) (c8 : H.Object → Head.Slot DChanged → Bool) (f : Rec) (h : H.Object) : Bool :=
+/-- Each step is accepted by its checker, `h` being the object just before `expand_abi`: the object after a step is the
+    object before the next.  `g` is the checkers of the constref group, one per pass (`Group.check`), `c2` to `c8` those of
+    `const_data` to `obj_lower`.  `check` is `checkWith` of the checkers above. -/
+def checkWith (g : List Group.PassCheck) (c2 : H.Object → Head.Slot DChanged → Bool) (c3 : H.Object → Head.Slot Pre.Changed → Bool) (c4 : H.Object → Head.Slot Pre.Changed → Bool) (c5 : H.Object → Head.Slot Pre.Changed → Bool) (c6 : H.Object → Head.Slot Pre.Changed → Bool) (c7 : H.Object → Head.Slot Pre.Changed → Bool) (c8 : H.Object → Head.Slot DChanged → Bool) (f : Rec) (h : H.Object) : Bool :=
   let h7 := f.objLower.apply DChanged.before h
   let h6 := f.objLoadStore.apply Pre.Changed.before h7
   let h5 := f.objAbiElide.apply Pre.Changed.before h6
@@ -279,15 +271,14 @@ def checkWith (c1 : H.Object → Head.Slot Pre.Changed → Bool) (c2 : H.Object 
   let h3 := f.objOutParam.apply Pre.Changed.before h4
   let h2 := f.objectCombine.apply Pre.Changed.before h3
   let h1 := f.constData.apply DChanged.before h2
-  c8 h f.objLower && c7 h7 f.objLoadStore && c6 h6 f.objAbiElide && c5 h5 f.objByvalAbi && c4 h4 f.objOutParam && c3 h3 f.objectCombine && c2 h2 f.constData && c1 h1 f.constrefSpecialize
+  c8 h f.objLower && c7 h7 f.objLoadStore && c6 h6 f.objAbiElide && c5 h5 f.objByvalAbi && c4 h4 f.objOutParam && c3 h3 f.objectCombine && c2 h2 f.constData && Group.check g f.constref h1
 
 def check (f : Rec) (h : H.Object) : Bool :=
-  checkWith checkConstrefSpecialize checkConstData checkObjectCombine checkObjOutParam checkObjByvalAbi checkObjAbiElide checkObjLoadStore checkObjLower f h
+  checkWith Group.constrefPasses checkConstData checkObjectCombine checkObjOutParam checkObjByvalAbi checkObjAbiElide checkObjLoadStore checkObjLower f h
 
-/-- Any eight checkers with the statements of the `check…_sound` lemmas give a step. -/
+/-- Any checkers with the statements of the `check…_sound` lemmas give a step. -/
 theorem checkWith_sound
-    {c1 : H.Object → Head.Slot Pre.Changed → Bool} {c2 : H.Object → Head.Slot DChanged → Bool} {c3 : H.Object → Head.Slot Pre.Changed → Bool} {c4 : H.Object → Head.Slot Pre.Changed → Bool} {c5 : H.Object → Head.Slot Pre.Changed → Bool} {c6 : H.Object → Head.Slot Pre.Changed → Bool} {c7 : H.Object → Head.Slot Pre.Changed → Bool} {c8 : H.Object → Head.Slot DChanged → Bool}
-    (hc1 : ∀ {h c}, c1 h c = true → ObjRefines (c.apply Pre.Changed.before h) h)
+    {g : List Group.PassCheck} {c2 : H.Object → Head.Slot DChanged → Bool} {c3 : H.Object → Head.Slot Pre.Changed → Bool} {c4 : H.Object → Head.Slot Pre.Changed → Bool} {c5 : H.Object → Head.Slot Pre.Changed → Bool} {c6 : H.Object → Head.Slot Pre.Changed → Bool} {c7 : H.Object → Head.Slot Pre.Changed → Bool} {c8 : H.Object → Head.Slot DChanged → Bool}
     (hc2 : ∀ {h c}, c2 h c = true → ObjRefines (c.apply DChanged.before h) h)
     (hc3 : ∀ {h c}, c3 h c = true → ObjRefines (c.apply Pre.Changed.before h) h)
     (hc4 : ∀ {h c}, c4 h c = true → ObjRefines (c.apply Pre.Changed.before h) h)
@@ -295,17 +286,16 @@ theorem checkWith_sound
     (hc6 : ∀ {h c}, c6 h c = true → ObjRefines (c.apply Pre.Changed.before h) h)
     (hc7 : ∀ {h c}, c7 h c = true → ObjRefines (c.apply Pre.Changed.before h) h)
     (hc8 : ∀ {h c}, c8 h c = true → ObjRefines (c.apply DChanged.before h) h)
-    {f : Rec} {h : H.Object} (hc : checkWith c1 c2 c3 c4 c5 c6 c7 c8 f h = true) :
+    {f : Rec} {h : H.Object} (hc : checkWith g c2 c3 c4 c5 c6 c7 c8 f h = true) :
     ObjRefines (f.before h) h := by
   simp only [checkWith, Bool.and_eq_true] at hc
   obtain ⟨⟨⟨⟨⟨⟨⟨h8, h7⟩, h6⟩, h5⟩, h4⟩, h3⟩, h2⟩, h1⟩ := hc
-  exact (hc1 h1).trans ((hc2 h2).trans ((hc3 h3).trans ((hc4 h4).trans ((hc5 h5).trans
+  exact (Group.check_sound h1).trans ((hc2 h2).trans ((hc3 h3).trans ((hc4 h4).trans ((hc5 h5).trans
     ((hc6 h6).trans ((hc7 h7).trans (hc8 h8)))))))
 
 /-- The same for the globals the code reads. -/
 theorem checkWith_globalsRead
-    {c1 : H.Object → Head.Slot Pre.Changed → Bool} {c2 : H.Object → Head.Slot DChanged → Bool} {c3 : H.Object → Head.Slot Pre.Changed → Bool} {c4 : H.Object → Head.Slot Pre.Changed → Bool} {c5 : H.Object → Head.Slot Pre.Changed → Bool} {c6 : H.Object → Head.Slot Pre.Changed → Bool} {c7 : H.Object → Head.Slot Pre.Changed → Bool} {c8 : H.Object → Head.Slot DChanged → Bool}
-    (hg1 : ∀ {h c rc ic}, c1 h c = true → GlobalsReadBoth h rc ic → GlobalsReadBoth (c.apply Pre.Changed.before h) rc ic)
+    {g : List Group.PassCheck} {c2 : H.Object → Head.Slot DChanged → Bool} {c3 : H.Object → Head.Slot Pre.Changed → Bool} {c4 : H.Object → Head.Slot Pre.Changed → Bool} {c5 : H.Object → Head.Slot Pre.Changed → Bool} {c6 : H.Object → Head.Slot Pre.Changed → Bool} {c7 : H.Object → Head.Slot Pre.Changed → Bool} {c8 : H.Object → Head.Slot DChanged → Bool}
     (hg2 : ∀ {h c rc ic}, c2 h c = true → GlobalsReadBoth h rc ic → GlobalsReadBoth (c.apply DChanged.before h) rc ic)
     (hg3 : ∀ {h c rc ic}, c3 h c = true → GlobalsReadBoth h rc ic → GlobalsReadBoth (c.apply Pre.Changed.before h) rc ic)
     (hg4 : ∀ {h c rc ic}, c4 h c = true → GlobalsReadBoth h rc ic → GlobalsReadBoth (c.apply Pre.Changed.before h) rc ic)
@@ -314,18 +304,18 @@ theorem checkWith_globalsRead
     (hg7 : ∀ {h c rc ic}, c7 h c = true → GlobalsReadBoth h rc ic → GlobalsReadBoth (c.apply Pre.Changed.before h) rc ic)
     (hg8 : ∀ {h c rc ic}, c8 h c = true → GlobalsReadBoth h rc ic → GlobalsReadBoth (c.apply DChanged.before h) rc ic)
     {f : Rec} {h : H.Object} {rc ic : ByteArray}
-    (hc : checkWith c1 c2 c3 c4 c5 c6 c7 c8 f h = true) (hr : GlobalsReadBoth h rc ic) :
+    (hc : checkWith g c2 c3 c4 c5 c6 c7 c8 f h = true) (hr : GlobalsReadBoth h rc ic) :
     GlobalsReadBoth (f.before h) rc ic := by
   simp only [checkWith, Bool.and_eq_true] at hc
   obtain ⟨⟨⟨⟨⟨⟨⟨h8, h7⟩, h6⟩, h5⟩, h4⟩, h3⟩, h2⟩, h1⟩ := hc
-  exact hg1 h1 (hg2 h2 (hg3 h3 (hg4 h4 (hg5 h5 (hg6 h6 (hg7 h7 (hg8 h8 hr)))))))
+  exact Group.check_globalsRead h1 (hg2 h2 (hg3 h3 (hg4 h4 (hg5 h5 (hg6 h6 (hg7 h7 (hg8 h8 hr)))))))
 
 theorem check_sound {f : Rec} {h : H.Object} (hc : check f h = true) : ObjRefines (f.before h) h :=
-  checkWith_sound checkConstrefSpecialize_sound checkConstData_sound checkObjectCombine_sound checkObjOutParam_sound checkObjByvalAbi_sound checkObjAbiElide_sound checkObjLoadStore_sound checkObjLower_sound hc
+  checkWith_sound checkConstData_sound checkObjectCombine_sound checkObjOutParam_sound checkObjByvalAbi_sound checkObjAbiElide_sound checkObjLoadStore_sound checkObjLower_sound hc
 
 theorem globalsRead_before {f : Rec} {h : H.Object} {rc ic : ByteArray} (hc : check f h = true)
     (hr : GlobalsReadBoth h rc ic) : GlobalsReadBoth (f.before h) rc ic :=
-  checkWith_globalsRead checkConstrefSpecialize_globalsRead checkConstData_globalsRead checkObjectCombine_globalsRead checkObjOutParam_globalsRead checkObjByvalAbi_globalsRead checkObjAbiElide_globalsRead checkObjLoadStore_globalsRead checkObjLower_globalsRead hc hr
+  checkWith_globalsRead checkConstData_globalsRead checkObjectCombine_globalsRead checkObjOutParam_globalsRead checkObjByvalAbi_globalsRead checkObjAbiElide_globalsRead checkObjLoadStore_globalsRead checkObjLower_globalsRead hc hr
 
 /-! ## Why a record is refused (a diagnostic) -/
 
@@ -369,20 +359,23 @@ def whyObjLower (h : H.Object) : Head.Slot DChanged → Option (String × String
       ((ObjLower.whySec (h.runtime.update c.changed.runtime) h.runtime).map ("obj_lower", "runtime", ·))
   | .unread r => some ("obj_lower", "", r)
 
-/-- Why each of the eight steps is refused, in the order the compiler runs them, `h` being the object just before
-    `expand_abi`: for a refused step its name, the section and the reason, `none` for an accepted one. -/
+/-- Why each step is refused, in the order the compiler runs them, `h` being the object just before
+    `expand_abi`: for a refused step its name, the section and the reason, `none` for an accepted one.  The constref
+    group has an entry per pass (`Group.verdicts`). -/
 def verdicts (f : Rec) (h : H.Object) : List (Option (String × String × String)) :=
   let h7 := f.objLower.apply DChanged.before h
   let h6 := f.objLoadStore.apply Pre.Changed.before h7
   let h5 := f.objAbiElide.apply Pre.Changed.before h6
-  [whyEmptyP "constref_specialize" f.constrefSpecialize,
-    whyEmptyD "const_data" f.constData,
-    whyEmptyP "object_combine" f.objectCombine,
-    whyEmptyP "obj_out_param" f.objOutParam,
-    whyObjByvalAbi h5 f.objByvalAbi,
-    whyEmptyP "obj_abi_elide" f.objAbiElide,
-    whyEmptyP "obj_load_store" f.objLoadStore,
-    whyObjLower h f.objLower]
+  let h1 := f.constData.apply DChanged.before (f.objectCombine.apply Pre.Changed.before
+    (f.objOutParam.apply Pre.Changed.before (f.objByvalAbi.apply Pre.Changed.before h5)))
+  Group.verdicts Group.constrefPasses f.constref h1 ++
+    [whyEmptyD "const_data" f.constData,
+      whyEmptyP "object_combine" f.objectCombine,
+      whyEmptyP "obj_out_param" f.objOutParam,
+      whyObjByvalAbi h5 f.objByvalAbi,
+      whyEmptyP "obj_abi_elide" f.objAbiElide,
+      whyEmptyP "obj_load_store" f.objLoadStore,
+      whyObjLower h f.objLower]
 
 /-- Why `check f h` fails: the first step whose checker refuses (`verdicts`), the first in the order of the passes. -/
 def why (f : Rec) (h : H.Object) : Option (String × String × String) := (verdicts f h).findSome? id

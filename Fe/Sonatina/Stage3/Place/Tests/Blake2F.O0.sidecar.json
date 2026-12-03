@@ -1,7 +1,8 @@
 {
-  "version": 11,
+  "version": 12,
   "object": "Blake2F",
   "ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256, i256, i256};\ntype @layout_1 = {i256, i256};\n\nglobal private const [i64; 8] $const_region_0 = [0, 0, 0, 0, 0, 0, 0, 0];\nglobal private const [i64; 16] $const_region_1 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];\nglobal private const [i8; 160] $const_region_2 = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3, 11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4, 7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8, 9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13, 2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9, 12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11, 13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10, 6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5, 10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0];\nglobal private const [i64; 8] $const_region_3 = [7640891576956012808, -4942790177534073029, 4354685564936845355, -6534734903238641935, 5840696475078001361, -7276294671716946913, 2270897969802886507, 6620516959819538809];\n\nfunc private %__Blake2F_recv_0_0() {\n    block0:\n        v0.objref<@layout_0> = obj.alloc @layout_0;\n        v1.objref<@layout_1> = obj.alloc @layout_1;\n        v2.objref<i256> = obj.alloc i256;\n        v3.objref<@layout_1> = obj.alloc @layout_1;\n        jump block1;\n\n    block1:\n        v4.@layout_0 = call %input;\n        v5.i256 = call %core__lib__ptr__impl_MemBuffer_2cdf__len_50a9 v4;\n        v7.i1 = eq v5 213.i256;\n        v8.i1 = is_zero v7;\n        br v8 block2 block5;\n\n    block2:\n        jump block11;\n\n    block3:\n        jump block4;\n\n    block4:\n        v10.[i64; 8] = call %compress v4;\n        v11.objref<[i64; 8]> = obj.alloc [i64; 8];\n        obj.store v11 v10;\n        v13.@layout_0 = call %new 64.i256;\n        obj.store v0 v13;\n        v16.i256 = call %start__g65c1;\n        jump block6;\n\n    block5:\n        jump block15;\n\n    block6:\n        v19.i256 = phi (v16 block4) (v23 block8);\n        v20.i1 = call %has__g65c1 v19;\n        br v20 block7 block9;\n\n    block7:\n        obj.store v2 v19;\n        jump block22;\n\n    block8:\n        v23.i256 = call %next__g65c1 v19;\n        jump block6;\n\n    block9:\n        jump block26;\n\n    block10:\n        call %revert v1;\n        unreachable;\n\n    block11:\n        v25.i256 = call %alloc_bytes 0.i256;\n        v26.i256 = call %cast__gf0ab v25;\n        jump block13;\n\n    block12:\n        jump block10;\n\n    block13:\n        v30.@layout_1 = agg.make @layout_1 v26 0.i256;\n        obj.store v1 v30;\n        jump block12;\n\n    block14:\n        v33.i256 = evm_mload_bytes v43 1.i256;\n        v34.i8 = trunc v33 i8;\n        jump block20;\n\n    block15:\n        v36.i256 = extract_value v4 1.i256;\n        v38.i1 = lt 212.i256 v36;\n        v39.i1 = is_zero v38;\n        br v39 block16 block17;\n\n    block16:\n        call %index_out_of_bounds;\n        unreachable;\n\n    block17:\n        jump block18;\n\n    block18:\n        v41.i256 = extract_value v4 0.i256;\n        v43.i256 = add v41 212.i256;\n        jump block14;\n\n    block19:\n        v46.i1 = gt v34 1.i8;\n        br v46 block2 block3;\n\n    block20:\n        jump block19;\n\n    block21:\n        v48.i256 = obj.load v2;\n        jump block24;\n\n    block22:\n        jump block21;\n\n    block23:\n        (v50.i256, v51.i1) = umulo v48 8.i256;\n        br v51 block29 block30;\n\n    block24:\n        jump block23;\n\n    block25:\n        call %return_data v3;\n        unreachable;\n\n    block26:\n        v65.objref<i256> = obj.proj v0 0.i256;\n        v66.i256 = obj.load v65;\n        v67.objref<i256> = obj.proj v0 1.i256;\n        v68.i256 = obj.load v67;\n        jump block28;\n\n    block27:\n        jump block25;\n\n    block28:\n        v72.@layout_1 = agg.make @layout_1 v66 v68;\n        obj.store v3 v72;\n        jump block27;\n\n    block29:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block30:\n        v55.i1 = lt v48 8.i256;\n        v56.i1 = is_zero v55;\n        br v56 block31 block32;\n\n    block31:\n        evm_revert_word 1313373041.i32 50.i256;\n\n    block32:\n        v59.objref<i64> = obj.index v11 v48;\n        v60.i64 = obj.load v59;\n        call %write_le v0 v50 v60;\n        jump block8;\n}\n\nfunc inline(always) private %alloc_bytes(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i1 = gt v0 18446744073709551615.i256;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert_word 1313373041.i32 65.i256;\n\n    block3:\n        jump block4;\n\n    block4:\n        v7.*i8 = evm_malloc v0;\n        v8.i256 = ptr_to_int v7 i256;\n        return v8;\n}\n\nfunc private %assert(v0.i1) {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i1 = is_zero v0;\n        br v2 block2 block3;\n\n    block2:\n        evm_invalid;\n\n    block3:\n        jump block4;\n\n    block4:\n        return;\n}\n\nfunc private %byte_at(v0.@layout_0, v1.i256) -> i8 {\n    block0:\n        jump block1;\n\n    block1:\n        jump block3;\n\n    block2:\n        v6.i256 = evm_mload_bytes v17 1.i256;\n        v7.i8 = trunc v6 i8;\n        jump block8;\n\n    block3:\n        v9.i256 = extract_value v0 1.i256;\n        v11.i1 = lt v1 v9;\n        v12.i1 = is_zero v11;\n        br v12 block4 block5;\n\n    block4:\n        call %index_out_of_bounds;\n        unreachable;\n\n    block5:\n        jump block6;\n\n    block6:\n        v15.i256 = extract_value v0 0.i256;\n        v17.i256 = add v15 v1;\n        jump block2;\n\n    block7:\n        return v7;\n\n    block8:\n        jump block7;\n}\n\nfunc private %calldatacopy(noalias nocapture v0.objref<@layout_0>, v1.i256, v2.i256, v3.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v7.i256 = call %prepare_copy_destination v0 v1 v3;\n        v9.i1 = eq v3 0.i256;\n        br v9 block2 block3;\n\n    block2:\n        return;\n\n    block3:\n        jump block4;\n\n    block4:\n        evm_calldata_copy v7 v2 v3;\n        (v15.i256, v16.i1) = uaddo v1 v3;\n        br v16 block8 block9;\n\n    block5:\n        call %set_len v0 v19;\n        jump block7;\n\n    block6:\n        jump block7;\n\n    block7:\n        return;\n\n    block8:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block9:\n        v19.i256 = call %downcast_unchecked v15;\n        v21.i256 = call %core__lib__ptr__impl_MemBuffer_2cdf__len_bc58 v0;\n        v22.i1 = gt v19 v21;\n        br v22 block5 block6;\n}\n\nfunc private %calldatasize() -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.i256 = evm_calldata_size;\n        return v0;\n}\n\nfunc private %capacity(noalias nocapture readonly v0.objref<@layout_0>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 2.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc private %cast__g0630(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc private %cast__gf0ab(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc private %compress(v0.@layout_0) -> [i64; 8] {\n    block0:\n        v1.objref<[i64; 8]> = obj.alloc [i64; 8];\n        v2.objref<[i64; 16]> = obj.alloc [i64; 16];\n        v3.objref<[i64; 16]> = obj.alloc [i64; 16];\n        v4.objref<[i64; 16]> = obj.alloc [i64; 16];\n        v5.objref<i256> = obj.alloc i256;\n        v6.objref<i256> = obj.alloc i256;\n        v7.objref<i256> = obj.alloc i256;\n        v8.objref<i256> = obj.alloc i256;\n        jump block1;\n\n    block1:\n        v10.i256 = call %impl_trait_MemBuffer__len v0;\n        v12.i1 = eq v10 213.i256;\n        br v12 block5 block3;\n\n    block2:\n        jump block4;\n\n    block3:\n        jump block4;\n\n    block4:\n        v15.i1 = phi (1.i1 block2) (0.i1 block3);\n        call %assert v15;\n        v18.constref<[i64; 8]> = const.ref $const_region_0;\n        v19.constref<[i64; 8]> = const.ref $const_region_0;\n        v20.[i64; 8] = const.load v19;\n        obj.store v1 v20;\n        v21.constref<[i64; 16]> = const.ref $const_region_1;\n        v22.constref<[i64; 16]> = const.ref $const_region_1;\n        v23.[i64; 16] = const.load v22;\n        obj.store v2 v23;\n        v26.i256 = call %start__g65c1;\n        jump block6;\n\n    block5:\n        v29.i8 = call %byte_at v0 212.i256;\n        v31.i1 = gt v29 1.i8;\n        v32.i1 = is_zero v31;\n        br v32 block2 block3;\n\n    block6:\n        v33.i256 = phi (v26 block4) (v37 block8);\n        v34.i1 = call %has__g65c1 v33;\n        br v34 block7 block9;\n\n    block7:\n        obj.store v5 v33;\n        jump block32;\n\n    block8:\n        v37.i256 = call %next__g65c1 v33;\n        jump block6;\n\n    block9:\n        v39.i256 = call %start__g59e3;\n        jump block10;\n\n    block10:\n        v40.i256 = phi (v39 block9) (v44 block12);\n        v41.i1 = call %has__g59e3 v40;\n        br v41 block11 block13;\n\n    block11:\n        obj.store v6 v40;\n        jump block36;\n\n    block12:\n        v44.i256 = call %next__g59e3 v40;\n        jump block10;\n\n    block13:\n        v45.constref<[i64; 16]> = const.ref $const_region_1;\n        v46.constref<[i64; 16]> = const.ref $const_region_1;\n        v47.[i64; 16] = const.load v46;\n        obj.store v3 v47;\n        v48.i256 = call %start__g65c1;\n        jump block14;\n\n    block14:\n        v49.i256 = phi (v48 block13) (v53 block16);\n        v50.i1 = call %has__g65c1 v49;\n        br v50 block15 block17;\n\n    block15:\n        obj.store v7 v49;\n        jump block40;\n\n    block16:\n        v53.i256 = call %next__g65c1 v49;\n        jump block14;\n\n    block17:\n        v56.i64 = call %lane_at v0 196.i256;\n        v58.objref<i64> = obj.index v3 12.i256;\n        v59.i64 = obj.load v58;\n        v60.i64 = xor v59 v56;\n        v61.objref<i64> = obj.index v3 12.i256;\n        obj.store v61 v60;\n        v63.i64 = call %lane_at v0 204.i256;\n        v65.objref<i64> = obj.index v3 13.i256;\n        v66.i64 = obj.load v65;\n        v67.i64 = xor v66 v63;\n        v68.objref<i64> = obj.index v3 13.i256;\n        obj.store v68 v67;\n        v69.i8 = call %byte_at v0 212.i256;\n        v70.i1 = eq v69 1.i8;\n        br v70 block18 block19;\n\n    block18:\n        v72.objref<i64> = obj.index v3 14.i256;\n        v73.i64 = obj.load v72;\n        v74.i64 = not v73;\n        v75.objref<i64> = obj.index v3 14.i256;\n        obj.store v75 v74;\n        jump block20;\n\n    block19:\n        jump block20;\n\n    block20:\n        v77.i64 = call %rounds v0;\n        jump block21;\n\n    block21:\n        v78.i64 = phi (0.i64 block20) (v89 block49);\n        (v80.i64, v81.i1) = usubo v77 v78;\n        br v81 block47 block48;\n\n    block22:\n        v87.[i64; 16] = obj.load v2;\n        obj.store v4 v87;\n        call %ten_rounds v3 v4;\n        (v89.i64, v90.i1) = uaddo v78 10.i64;\n        br v90 block47 block49;\n\n    block23:\n        jump block24;\n\n    block24:\n        v91.i64 = phi (v78 block23) (v386 block101);\n        v93.i1 = lt v91 v77;\n        br v93 block25 block26;\n\n    block25:\n        v95.i1 = eq 10.i64 0.i64;\n        br v95 block50 block51;\n\n    block26:\n        v388.i256 = call %start__g65c1;\n        jump block27;\n\n    block27:\n        v389.i256 = phi (v388 block26) (v393 block29);\n        v390.i1 = call %has__g65c1 v389;\n        br v390 block28 block30;\n\n    block28:\n        obj.store v8 v389;\n        jump block44;\n\n    block29:\n        v393.i256 = call %next__g65c1 v389;\n        jump block27;\n\n    block30:\n        v394.[i64; 8] = obj.load v1;\n        return v394;\n\n    block31:\n        v396.i256 = obj.load v5;\n        jump block34;\n\n    block32:\n        jump block31;\n\n    block33:\n        (v398.i256, v399.i1) = umulo v396 8.i256;\n        br v399 block47 block102;\n\n    block34:\n        jump block33;\n\n    block35:\n        v411.i256 = obj.load v6;\n        jump block38;\n\n    block36:\n        jump block35;\n\n    block37:\n        (v414.i256, v415.i1) = umulo v411 8.i256;\n        br v415 block47 block105;\n\n    block38:\n        jump block37;\n\n    block39:\n        v427.i256 = obj.load v7;\n        jump block42;\n\n    block40:\n        jump block39;\n\n    block41:\n        v429.i1 = lt v427 8.i256;\n        v430.i1 = is_zero v429;\n        br v430 block53 block108;\n\n    block42:\n        jump block41;\n\n    block43:\n        v453.i256 = obj.load v8;\n        jump block46;\n\n    block44:\n        jump block43;\n\n    block45:\n        v455.i1 = lt v453 16.i256;\n        v456.i1 = is_zero v455;\n        br v456 block53 block113;\n\n    block46:\n        jump block45;\n\n    block47:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block48:\n        v85.i1 = lt v80 10.i64;\n        v86.i1 = is_zero v85;\n        br v86 block22 block23;\n\n    block49:\n        jump block21;\n\n    block50:\n        evm_revert_word 1313373041.i32 18.i256;\n\n    block51:\n        v97.i64 = evm_umod v91 10.i64;\n        (v99.i64, v100.i1) = umulo v97 16.i64;\n        br v100 block47 block52;\n\n    block52:\n        v101.i256 = call %downcast_truncate v99;\n        v103.constref<[i8; 160]> = const.ref $const_region_2;\n        v105.i1 = lt v101 160.i256;\n        v106.i1 = is_zero v105;\n        br v106 block53 block54;\n\n    block53:\n        evm_revert_word 1313373041.i32 50.i256;\n\n    block54:\n        v109.constref<i8> = const.index v103 v101;\n        v110.i8 = const.load v109;\n        v111.i256 = zext v110 i256;\n        v112.i1 = lt v111 16.i256;\n        v113.i1 = is_zero v112;\n        br v113 block53 block55;\n\n    block55:\n        v114.objref<i64> = obj.index v2 v111;\n        v115.i64 = obj.load v114;\n        v116.constref<[i8; 160]> = const.ref $const_region_2;\n        (v119.i256, v120.i1) = uaddo v101 1.i256;\n        br v120 block47 block56;\n\n    block56:\n        v121.i1 = lt v119 160.i256;\n        v122.i1 = is_zero v121;\n        br v122 block53 block57;\n\n    block57:\n        v124.constref<i8> = const.index v116 v119;\n        v125.i8 = const.load v124;\n        v126.i256 = zext v125 i256;\n        v127.i1 = lt v126 16.i256;\n        v128.i1 = is_zero v127;\n        br v128 block53 block58;\n\n    block58:\n        v129.objref<i64> = obj.index v2 v126;\n        v130.i64 = obj.load v129;\n        call %mix v3 0.i256 4.i256 8.i256 12.i256 v115 v130;\n        v139.constref<[i8; 160]> = const.ref $const_region_2;\n        (v142.i256, v143.i1) = uaddo v101 2.i256;\n        br v143 block47 block59;\n\n    block59:\n        v144.i1 = lt v142 160.i256;\n        v145.i1 = is_zero v144;\n        br v145 block53 block60;\n\n    block60:\n        v147.constref<i8> = const.index v139 v142;\n        v148.i8 = const.load v147;\n        v149.i256 = zext v148 i256;\n        v150.i1 = lt v149 16.i256;\n        v151.i1 = is_zero v150;\n        br v151 block53 block61;\n\n    block61:\n        v152.objref<i64> = obj.index v2 v149;\n        v153.i64 = obj.load v152;\n        v154.constref<[i8; 160]> = const.ref $const_region_2;\n        (v157.i256, v158.i1) = uaddo v101 3.i256;\n        br v158 block47 block62;\n\n    block62:\n        v159.i1 = lt v157 160.i256;\n        v160.i1 = is_zero v159;\n        br v160 block53 block63;\n\n    block63:\n        v162.constref<i8> = const.index v154 v157;\n        v163.i8 = const.load v162;\n        v164.i256 = zext v163 i256;\n        v165.i1 = lt v164 16.i256;\n        v166.i1 = is_zero v165;\n        br v166 block53 block64;\n\n    block64:\n        v167.objref<i64> = obj.index v2 v164;\n        v168.i64 = obj.load v167;\n        call %mix v3 1.i256 5.i256 9.i256 13.i256 v153 v168;\n        v177.constref<[i8; 160]> = const.ref $const_region_2;\n        (v179.i256, v180.i1) = uaddo v101 4.i256;\n        br v180 block47 block65;\n\n    block65:\n        v181.i1 = lt v179 160.i256;\n        v182.i1 = is_zero v181;\n        br v182 block53 block66;\n\n    block66:\n        v184.constref<i8> = const.index v177 v179;\n        v185.i8 = const.load v184;\n        v186.i256 = zext v185 i256;\n        v187.i1 = lt v186 16.i256;\n        v188.i1 = is_zero v187;\n        br v188 block53 block67;\n\n    block67:\n        v189.objref<i64> = obj.index v2 v186;\n        v190.i64 = obj.load v189;\n        v191.constref<[i8; 160]> = const.ref $const_region_2;\n        (v193.i256, v194.i1) = uaddo v101 5.i256;\n        br v194 block47 block68;\n\n    block68:\n        v195.i1 = lt v193 160.i256;\n        v196.i1 = is_zero v195;\n        br v196 block53 block69;\n\n    block69:\n        v198.constref<i8> = const.index v191 v193;\n        v199.i8 = const.load v198;\n        v200.i256 = zext v199 i256;\n        v201.i1 = lt v200 16.i256;\n        v202.i1 = is_zero v201;\n        br v202 block53 block70;\n\n    block70:\n        v203.objref<i64> = obj.index v2 v200;\n        v204.i64 = obj.load v203;\n        call %mix v3 2.i256 6.i256 10.i256 14.i256 v190 v204;\n        v214.constref<[i8; 160]> = const.ref $const_region_2;\n        (v216.i256, v217.i1) = uaddo v101 6.i256;\n        br v217 block47 block71;\n\n    block71:\n        v218.i1 = lt v216 160.i256;\n        v219.i1 = is_zero v218;\n        br v219 block53 block72;\n\n    block72:\n        v221.constref<i8> = const.index v214 v216;\n        v222.i8 = const.load v221;\n        v223.i256 = zext v222 i256;\n        v224.i1 = lt v223 16.i256;\n        v225.i1 = is_zero v224;\n        br v225 block53 block73;\n\n    block73:\n        v226.objref<i64> = obj.index v2 v223;\n        v227.i64 = obj.load v226;\n        v228.constref<[i8; 160]> = const.ref $const_region_2;\n        (v230.i256, v231.i1) = uaddo v101 7.i256;\n        br v231 block47 block74;\n\n    block74:\n        v232.i1 = lt v230 160.i256;\n        v233.i1 = is_zero v232;\n        br v233 block53 block75;\n\n    block75:\n        v235.constref<i8> = const.index v228 v230;\n        v236.i8 = const.load v235;\n        v237.i256 = zext v236 i256;\n        v238.i1 = lt v237 16.i256;\n        v239.i1 = is_zero v238;\n        br v239 block53 block76;\n\n    block76:\n        v240.objref<i64> = obj.index v2 v237;\n        v241.i64 = obj.load v240;\n        call %mix v3 3.i256 7.i256 11.i256 15.i256 v227 v241;\n        v248.constref<[i8; 160]> = const.ref $const_region_2;\n        (v250.i256, v251.i1) = uaddo v101 8.i256;\n        br v251 block47 block77;\n\n    block77:\n        v252.i1 = lt v250 160.i256;\n        v253.i1 = is_zero v252;\n        br v253 block53 block78;\n\n    block78:\n        v255.constref<i8> = const.index v248 v250;\n        v256.i8 = const.load v255;\n        v257.i256 = zext v256 i256;\n        v258.i1 = lt v257 16.i256;\n        v259.i1 = is_zero v258;\n        br v259 block53 block79;\n\n    block79:\n        v260.objref<i64> = obj.index v2 v257;\n        v261.i64 = obj.load v260;\n        v262.constref<[i8; 160]> = const.ref $const_region_2;\n        (v264.i256, v265.i1) = uaddo v101 9.i256;\n        br v265 block47 block80;\n\n    block80:\n        v266.i1 = lt v264 160.i256;\n        v267.i1 = is_zero v266;\n        br v267 block53 block81;\n\n    block81:\n        v269.constref<i8> = const.index v262 v264;\n        v270.i8 = const.load v269;\n        v271.i256 = zext v270 i256;\n        v272.i1 = lt v271 16.i256;\n        v273.i1 = is_zero v272;\n        br v273 block53 block82;\n\n    block82:\n        v274.objref<i64> = obj.index v2 v271;\n        v275.i64 = obj.load v274;\n        call %mix v3 0.i256 5.i256 10.i256 15.i256 v261 v275;\n        v282.constref<[i8; 160]> = const.ref $const_region_2;\n        (v284.i256, v285.i1) = uaddo v101 10.i256;\n        br v285 block47 block83;\n\n    block83:\n        v286.i1 = lt v284 160.i256;\n        v287.i1 = is_zero v286;\n        br v287 block53 block84;\n\n    block84:\n        v289.constref<i8> = const.index v282 v284;\n        v290.i8 = const.load v289;\n        v291.i256 = zext v290 i256;\n        v292.i1 = lt v291 16.i256;\n        v293.i1 = is_zero v292;\n        br v293 block53 block85;\n\n    block85:\n        v294.objref<i64> = obj.index v2 v291;\n        v295.i64 = obj.load v294;\n        v296.constref<[i8; 160]> = const.ref $const_region_2;\n        (v298.i256, v299.i1) = uaddo v101 11.i256;\n        br v299 block47 block86;\n\n    block86:\n        v300.i1 = lt v298 160.i256;\n        v301.i1 = is_zero v300;\n        br v301 block53 block87;\n\n    block87:\n        v303.constref<i8> = const.index v296 v298;\n        v304.i8 = const.load v303;\n        v305.i256 = zext v304 i256;\n        v306.i1 = lt v305 16.i256;\n        v307.i1 = is_zero v306;\n        br v307 block53 block88;\n\n    block88:\n        v308.objref<i64> = obj.index v2 v305;\n        v309.i64 = obj.load v308;\n        call %mix v3 1.i256 6.i256 11.i256 12.i256 v295 v309;\n        v316.constref<[i8; 160]> = const.ref $const_region_2;\n        (v318.i256, v319.i1) = uaddo v101 12.i256;\n        br v319 block47 block89;\n\n    block89:\n        v320.i1 = lt v318 160.i256;\n        v321.i1 = is_zero v320;\n        br v321 block53 block90;\n\n    block90:\n        v323.constref<i8> = const.index v316 v318;\n        v324.i8 = const.load v323;\n        v325.i256 = zext v324 i256;\n        v326.i1 = lt v325 16.i256;\n        v327.i1 = is_zero v326;\n        br v327 block53 block91;\n\n    block91:\n        v328.objref<i64> = obj.index v2 v325;\n        v329.i64 = obj.load v328;\n        v330.constref<[i8; 160]> = const.ref $const_region_2;\n        (v332.i256, v333.i1) = uaddo v101 13.i256;\n        br v333 block47 block92;\n\n    block92:\n        v334.i1 = lt v332 160.i256;\n        v335.i1 = is_zero v334;\n        br v335 block53 block93;\n\n    block93:\n        v337.constref<i8> = const.index v330 v332;\n        v338.i8 = const.load v337;\n        v339.i256 = zext v338 i256;\n        v340.i1 = lt v339 16.i256;\n        v341.i1 = is_zero v340;\n        br v341 block53 block94;\n\n    block94:\n        v342.objref<i64> = obj.index v2 v339;\n        v343.i64 = obj.load v342;\n        call %mix v3 2.i256 7.i256 8.i256 13.i256 v329 v343;\n        v350.constref<[i8; 160]> = const.ref $const_region_2;\n        (v352.i256, v353.i1) = uaddo v101 14.i256;\n        br v353 block47 block95;\n\n    block95:\n        v354.i1 = lt v352 160.i256;\n        v355.i1 = is_zero v354;\n        br v355 block53 block96;\n\n    block96:\n        v357.constref<i8> = const.index v350 v352;\n        v358.i8 = const.load v357;\n        v359.i256 = zext v358 i256;\n        v360.i1 = lt v359 16.i256;\n        v361.i1 = is_zero v360;\n        br v361 block53 block97;\n\n    block97:\n        v362.objref<i64> = obj.index v2 v359;\n        v363.i64 = obj.load v362;\n        v364.constref<[i8; 160]> = const.ref $const_region_2;\n        (v366.i256, v367.i1) = uaddo v101 15.i256;\n        br v367 block47 block98;\n\n    block98:\n        v368.i1 = lt v366 160.i256;\n        v369.i1 = is_zero v368;\n        br v369 block53 block99;\n\n    block99:\n        v371.constref<i8> = const.index v364 v366;\n        v372.i8 = const.load v371;\n        v373.i256 = zext v372 i256;\n        v374.i1 = lt v373 16.i256;\n        v375.i1 = is_zero v374;\n        br v375 block53 block100;\n\n    block100:\n        v376.objref<i64> = obj.index v2 v373;\n        v377.i64 = obj.load v376;\n        call %mix v3 3.i256 4.i256 9.i256 14.i256 v363 v377;\n        (v386.i64, v387.i1) = uaddo v91 1.i64;\n        br v387 block47 block101;\n\n    block101:\n        jump block24;\n\n    block102:\n        (v401.i256, v402.i1) = uaddo 4.i256 v398;\n        br v402 block47 block103;\n\n    block103:\n        v404.i64 = call %lane_at v0 v401;\n        v406.i1 = lt v396 8.i256;\n        v407.i1 = is_zero v406;\n        br v407 block53 block104;\n\n    block104:\n        v409.objref<i64> = obj.index v1 v396;\n        obj.store v409 v404;\n        jump block8;\n\n    block105:\n        (v417.i256, v418.i1) = uaddo 68.i256 v414;\n        br v418 block47 block106;\n\n    block106:\n        v420.i64 = call %lane_at v0 v417;\n        v422.i1 = lt v411 16.i256;\n        v423.i1 = is_zero v422;\n        br v423 block53 block107;\n\n    block107:\n        v425.objref<i64> = obj.index v2 v411;\n        obj.store v425 v420;\n        jump block12;\n\n    block108:\n        v431.objref<i64> = obj.index v1 v427;\n        v432.i64 = obj.load v431;\n        v434.i1 = lt v427 16.i256;\n        v435.i1 = is_zero v434;\n        br v435 block53 block109;\n\n    block109:\n        v437.objref<i64> = obj.index v3 v427;\n        obj.store v437 v432;\n        v438.constref<[i64; 8]> = const.ref $const_region_3;\n        v440.i1 = lt v427 8.i256;\n        v441.i1 = is_zero v440;\n        br v441 block53 block110;\n\n    block110:\n        v443.constref<i64> = const.index v438 v427;\n        v444.i64 = const.load v443;\n        (v446.i256, v447.i1) = uaddo v427 8.i256;\n        br v447 block47 block111;\n\n    block111:\n        v448.i1 = lt v446 16.i256;\n        v449.i1 = is_zero v448;\n        br v449 block53 block112;\n\n    block112:\n        v451.objref<i64> = obj.index v3 v446;\n        obj.store v451 v444;\n        jump block16;\n\n    block113:\n        v457.objref<i64> = obj.index v3 v453;\n        v458.i64 = obj.load v457;\n        (v460.i256, v461.i1) = uaddo v453 8.i256;\n        br v461 block47 block114;\n\n    block114:\n        v462.i1 = lt v460 16.i256;\n        v463.i1 = is_zero v462;\n        br v463 block53 block115;\n\n    block115:\n        v464.objref<i64> = obj.index v3 v460;\n        v465.i64 = obj.load v464;\n        v467.i64 = xor v458 v465;\n        v469.i1 = lt v453 8.i256;\n        v470.i1 = is_zero v469;\n        br v470 block53 block116;\n\n    block116:\n        v471.objref<i64> = obj.index v1 v453;\n        v472.i64 = obj.load v471;\n        v474.i64 = xor v472 v467;\n        v475.objref<i64> = obj.index v1 v453;\n        obj.store v475 v474;\n        jump block29;\n}\n\nfunc inline(always) private %contract_init_abi_Blake2F() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        return;\n}\n\nfunc private %contract_init_root_Blake2F() {\n    block0:\n        jump block1;\n\n    block1:\n        call %contract_init_abi_Blake2F;\n        v1.i256 = sym_addr &Blake2F_runtime;\n        v2.i256 = sym_size &Blake2F_runtime;\n        evm_return_code v1 v2;\n}\n\nfunc private %contract_recv_abi_Blake2F_fallback() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        call %__Blake2F_recv_0_0;\n        evm_return 0.i256 0.i256;\n}\n\nfunc private %contract_runtime_root_Blake2F() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        v7.i32 = trunc v6 i32;\n        br_table v7 block3;\n\n    block3:\n        call %contract_recv_abi_Blake2F_fallback;\n        unreachable;\n}\n\nfunc private %downcast_truncate(v0.i64) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %impl_trait_u64__to_word v0;\n        br 0.i1 block2 block3;\n\n    block2:\n        v7.i256 = call %sign_extend v2 -1.i256 0.i256;\n        v8.i256 = call %from_word v7;\n        jump block4;\n\n    block3:\n        v10.i256 = and v2 -1.i256;\n        v11.i256 = call %from_word v10;\n        jump block4;\n\n    block4:\n        v12.i256 = phi (v8 block2) (v11 block3);\n        return v12;\n}\n\nfunc private %downcast_unchecked(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %impl_trait_u256__to_word v0;\n        v3.i256 = call %from_word v2;\n        return v3;\n}\n\nfunc inline(always) private %extend_over(noalias nocapture v0.objref<@layout_0>, v1.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v6.objref<i256> = obj.proj v0 2.i256;\n        v7.i256 = obj.load v6;\n        v8.i1 = gt v1 v7;\n        br v8 block2 block5;\n\n    block2:\n        call %index_out_of_bounds;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v12.objref<i256> = obj.proj v0 1.i256;\n        v13.i256 = obj.load v12;\n        v14.i1 = gt v1 v13;\n        br v14 block6 block7;\n\n    block5:\n        v16.objref<i256> = obj.proj v0 2.i256;\n        v17.i256 = obj.load v16;\n        v19.i256 = sub v17 v1;\n        v21.i1 = gt 8.i256 v19;\n        br v21 block2 block3;\n\n    block6:\n        v24.objref<i256> = obj.proj v0 0.i256;\n        v25.i256 = obj.load v24;\n        v26.objref<i256> = obj.proj v0 1.i256;\n        v27.i256 = obj.load v26;\n        v28.i256 = add v25 v27;\n        v30.objref<i256> = obj.proj v0 1.i256;\n        v31.i256 = obj.load v30;\n        v32.i256 = sub v1 v31;\n        call %zero_bytes v28 v32;\n        jump block8;\n\n    block7:\n        jump block8;\n\n    block8:\n        v36.i256 = add v1 8.i256;\n        v38.objref<i256> = obj.proj v0 1.i256;\n        v39.i256 = obj.load v38;\n        v40.i1 = gt v36 v39;\n        br v40 block9 block10;\n\n    block9:\n        v43.i256 = add v1 8.i256;\n        v45.objref<i256> = obj.proj v0 1.i256;\n        obj.store v45 v43;\n        jump block11;\n\n    block10:\n        jump block11;\n\n    block11:\n        v47.objref<i256> = obj.proj v0 0.i256;\n        v48.i256 = obj.load v47;\n        v50.i256 = add v48 v1;\n        return v50;\n}\n\nfunc private %from_word(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc inline(always) private %has__g65c1(v0.i256) -> i1 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i1 = call %range_has v0 0.i256 8.i256;\n        return v4;\n}\n\nfunc inline(always) private %has__g59e3(v0.i256) -> i1 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i1 = call %range_has v0 0.i256 16.i256;\n        return v4;\n}\n\nfunc private %index_out_of_bounds() {\n    block0:\n        jump block1;\n\n    block1:\n        evm_revert_word 1313373041.i32 50.i256;\n}\n\nfunc private %input() -> @layout_0 {\n    block0:\n        v0.objref<@layout_0> = obj.alloc @layout_0;\n        jump block1;\n\n    block1:\n        v1.i256 = call %calldatasize;\n        v2.i256 = call %downcast_unchecked v1;\n        v3.@layout_0 = call %new v2;\n        obj.store v0 v3;\n        call %calldatacopy v0 0.i256 0.i256 v1;\n        v6.@layout_0 = obj.load v0;\n        return v6;\n}\n\nfunc private %lane_at(v0.@layout_0, v1.i256) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i64 = call %impl_MemBuffer__read_le__g6342 v0 v1;\n        return v4;\n}\n\nfunc private %core__lib__ptr__impl_MemBuffer_2cdf__len_50a9(v0.@layout_0) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 1.i256;\n        return v3;\n}\n\nfunc private %impl_trait_MemBuffer__len(v0.@layout_0) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %core__lib__ptr__impl_MemBuffer_2cdf__len_50a9 v0;\n        return v2;\n}\n\nfunc private %core__lib__ptr__impl_MemBuffer_2cdf__len_bc58(noalias nocapture readonly v0.objref<@layout_0>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 1.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc private %len__g79ff(noalias nocapture readonly v0.objref<@layout_1>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 1.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc inline(always) private %mix(noalias nocapture v0.objref<[i64; 16]>, v1.i256, v2.i256, v3.i256, v4.i256, v5.i64, v6.i64) {\n    block0:\n        jump block1;\n\n    block1:\n        v9.i1 = lt v2 16.i256;\n        v10.i1 = is_zero v9;\n        br v10 block2 block3;\n\n    block2:\n        evm_revert_word 1313373041.i32 50.i256;\n\n    block3:\n        v14.objref<i64> = obj.index v0 v2;\n        v15.i64 = obj.load v14;\n        v17.i1 = lt v1 16.i256;\n        v18.i1 = is_zero v17;\n        br v18 block2 block4;\n\n    block4:\n        v20.objref<i64> = obj.index v0 v1;\n        v21.i64 = obj.load v20;\n        v23.i64 = call %impl_trait_u64__wrapping_add v21 v15;\n        v25.i64 = call %impl_trait_u64__wrapping_add v23 v5;\n        v27.i1 = lt v1 16.i256;\n        v28.i1 = is_zero v27;\n        br v28 block2 block5;\n\n    block5:\n        v31.objref<i64> = obj.index v0 v1;\n        obj.store v31 v25;\n        v33.i1 = lt v4 16.i256;\n        v34.i1 = is_zero v33;\n        br v34 block2 block6;\n\n    block6:\n        v36.objref<i64> = obj.index v0 v4;\n        v37.i64 = obj.load v36;\n        v39.i1 = lt v1 16.i256;\n        v40.i1 = is_zero v39;\n        br v40 block2 block7;\n\n    block7:\n        v42.objref<i64> = obj.index v0 v1;\n        v43.i64 = obj.load v42;\n        v45.i64 = xor v37 v43;\n        v47.i64 = call %rotate_right v45 32.i64;\n        v49.i1 = lt v4 16.i256;\n        v50.i1 = is_zero v49;\n        br v50 block2 block8;\n\n    block8:\n        v53.objref<i64> = obj.index v0 v4;\n        obj.store v53 v47;\n        v55.i1 = lt v4 16.i256;\n        v56.i1 = is_zero v55;\n        br v56 block2 block9;\n\n    block9:\n        v58.objref<i64> = obj.index v0 v4;\n        v59.i64 = obj.load v58;\n        v61.i1 = lt v3 16.i256;\n        v62.i1 = is_zero v61;\n        br v62 block2 block10;\n\n    block10:\n        v64.objref<i64> = obj.index v0 v3;\n        v65.i64 = obj.load v64;\n        v67.i64 = call %impl_trait_u64__wrapping_add v65 v59;\n        v69.i1 = lt v3 16.i256;\n        v70.i1 = is_zero v69;\n        br v70 block2 block11;\n\n    block11:\n        v73.objref<i64> = obj.index v0 v3;\n        obj.store v73 v67;\n        v75.i1 = lt v2 16.i256;\n        v76.i1 = is_zero v75;\n        br v76 block2 block12;\n\n    block12:\n        v78.objref<i64> = obj.index v0 v2;\n        v79.i64 = obj.load v78;\n        v81.i1 = lt v3 16.i256;\n        v82.i1 = is_zero v81;\n        br v82 block2 block13;\n\n    block13:\n        v84.objref<i64> = obj.index v0 v3;\n        v85.i64 = obj.load v84;\n        v87.i64 = xor v79 v85;\n        v89.i64 = call %rotate_right v87 24.i64;\n        v91.i1 = lt v2 16.i256;\n        v92.i1 = is_zero v91;\n        br v92 block2 block14;\n\n    block14:\n        v95.objref<i64> = obj.index v0 v2;\n        obj.store v95 v89;\n        v97.i1 = lt v2 16.i256;\n        v98.i1 = is_zero v97;\n        br v98 block2 block15;\n\n    block15:\n        v100.objref<i64> = obj.index v0 v2;\n        v101.i64 = obj.load v100;\n        v103.i1 = lt v1 16.i256;\n        v104.i1 = is_zero v103;\n        br v104 block2 block16;\n\n    block16:\n        v106.objref<i64> = obj.index v0 v1;\n        v107.i64 = obj.load v106;\n        v109.i64 = call %impl_trait_u64__wrapping_add v107 v101;\n        v111.i64 = call %impl_trait_u64__wrapping_add v109 v6;\n        v113.i1 = lt v1 16.i256;\n        v114.i1 = is_zero v113;\n        br v114 block2 block17;\n\n    block17:\n        v117.objref<i64> = obj.index v0 v1;\n        obj.store v117 v111;\n        v119.i1 = lt v4 16.i256;\n        v120.i1 = is_zero v119;\n        br v120 block2 block18;\n\n    block18:\n        v122.objref<i64> = obj.index v0 v4;\n        v123.i64 = obj.load v122;\n        v125.i1 = lt v1 16.i256;\n        v126.i1 = is_zero v125;\n        br v126 block2 block19;\n\n    block19:\n        v128.objref<i64> = obj.index v0 v1;\n        v129.i64 = obj.load v128;\n        v131.i64 = xor v123 v129;\n        v133.i64 = call %rotate_right v131 16.i64;\n        v135.i1 = lt v4 16.i256;\n        v136.i1 = is_zero v135;\n        br v136 block2 block20;\n\n    block20:\n        v139.objref<i64> = obj.index v0 v4;\n        obj.store v139 v133;\n        v141.i1 = lt v4 16.i256;\n        v142.i1 = is_zero v141;\n        br v142 block2 block21;\n\n    block21:\n        v144.objref<i64> = obj.index v0 v4;\n        v145.i64 = obj.load v144;\n        v147.i1 = lt v3 16.i256;\n        v148.i1 = is_zero v147;\n        br v148 block2 block22;\n\n    block22:\n        v150.objref<i64> = obj.index v0 v3;\n        v151.i64 = obj.load v150;\n        v153.i64 = call %impl_trait_u64__wrapping_add v151 v145;\n        v155.i1 = lt v3 16.i256;\n        v156.i1 = is_zero v155;\n        br v156 block2 block23;\n\n    block23:\n        v159.objref<i64> = obj.index v0 v3;\n        obj.store v159 v153;\n        v161.i1 = lt v2 16.i256;\n        v162.i1 = is_zero v161;\n        br v162 block2 block24;\n\n    block24:\n        v164.objref<i64> = obj.index v0 v2;\n        v165.i64 = obj.load v164;\n        v167.i1 = lt v3 16.i256;\n        v168.i1 = is_zero v167;\n        br v168 block2 block25;\n\n    block25:\n        v170.objref<i64> = obj.index v0 v3;\n        v171.i64 = obj.load v170;\n        v173.i64 = xor v165 v171;\n        v175.i64 = call %rotate_right v173 63.i64;\n        v177.i1 = lt v2 16.i256;\n        v178.i1 = is_zero v177;\n        br v178 block2 block26;\n\n    block26:\n        v181.objref<i64> = obj.index v0 v2;\n        obj.store v181 v175;\n        return;\n}\n\nfunc private %new(v0.i256) -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.@layout_0 = call %new_uninit v0;\n        v4.i256 = extract_value v2 0.i256;\n        call %zero_bytes v4 v0;\n        return v2;\n}\n\nfunc private %new_uninit(v0.i256) -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %alloc_bytes v0;\n        v3.@layout_0 = agg.make @layout_0 v2 v0 v0;\n        return v3;\n}\n\nfunc inline(always) private %next__g59e3(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = call %impl_trait_usize__wrapping_add v0 1.i256;\n        return v3;\n}\n\nfunc inline(always) private %next__g65c1(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = call %impl_trait_usize__wrapping_add v0 1.i256;\n        return v3;\n}\n\nfunc private %prepare_copy_destination(noalias nocapture v0.objref<@layout_0>, v1.i256, v2.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i256 = call %capacity v0;\n        v6.i1 = gt v1 v5;\n        br v6 block2 block5;\n\n    block2:\n        evm_invalid;\n\n    block3:\n        jump block4;\n\n    block4:\n        v9.i1 = eq v2 0.i256;\n        v10.i1 = is_zero v9;\n        br v10 block9 block7;\n\n    block5:\n        v13.i256 = call %capacity v0;\n        (v15.i256, v16.i1) = usubo v13 v1;\n        br v16 block10 block11;\n\n    block6:\n        v22.i256 = call %impl_MemBuffer__ptr v0;\n        v23.i256 = call %core__lib__ptr__impl_MemBuffer_2cdf__len_bc58 v0;\n        v24.i256 = add v22 v23;\n        v26.i256 = call %core__lib__ptr__impl_MemBuffer_2cdf__len_bc58 v0;\n        (v27.i256, v28.i1) = usubo v1 v26;\n        br v28 block10 block12;\n\n    block7:\n        jump block8;\n\n    block8:\n        v33.i256 = call %impl_MemBuffer__ptr v0;\n        v35.i256 = call %downcast_unchecked v1;\n        v36.i256 = add v33 v35;\n        return v36;\n\n    block9:\n        v39.i256 = call %core__lib__ptr__impl_MemBuffer_2cdf__len_bc58 v0;\n        v40.i1 = gt v1 v39;\n        br v40 block6 block7;\n\n    block10:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block11:\n        v20.i1 = gt v2 v15;\n        br v20 block2 block3;\n\n    block12:\n        v29.i256 = call %downcast_unchecked v27;\n        call %zero_bytes v24 v29;\n        jump block8;\n}\n\nfunc private %ptr__g79ff(noalias nocapture readonly v0.objref<@layout_1>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 0.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc private %impl_MemBuffer__ptr(noalias nocapture readonly v0.objref<@layout_0>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 0.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc inline(always) private %range_has(v0.i256, v1.i256, v2.i256) -> i1 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i1 = gt v1 v0;\n        v6.i1 = is_zero v5;\n        br v6 block5 block3;\n\n    block2:\n        jump block4;\n\n    block3:\n        jump block4;\n\n    block4:\n        v9.i1 = phi (1.i1 block2) (0.i1 block3);\n        return v9;\n\n    block5:\n        v12.i1 = lt v0 v2;\n        br v12 block2 block3;\n}\n\nfunc private %impl_MemSlice__read_le__g6342(noalias nocapture readonly v0.objref<@layout_1>, v1.i256) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i256 = call %value_ptr v0 v1;\n        v5.i256 = call %cast__g0630 v4;\n        v7.i256 = evm_mload_bytes v5 8.i256;\n        v8.i64 = trunc v7 i64;\n        v9.i64 = bswap v8;\n        return v9;\n}\n\nfunc private %impl_MemBuffer__read_le__g6342(v0.@layout_0, v1.i256) -> i64 {\n    block0:\n        v2.objref<@layout_1> = obj.alloc @layout_1;\n        jump block1;\n\n    block1:\n        jump block3;\n\n    block2:\n        v6.i64 = call %impl_MemSlice__read_le__g6342 v2 v1;\n        jump block7;\n\n    block3:\n        v9.i256 = extract_value v0 0.i256;\n        v11.i256 = extract_value v0 1.i256;\n        jump block5;\n\n    block4:\n        jump block2;\n\n    block5:\n        v15.@layout_1 = agg.make @layout_1 v9 v11;\n        obj.store v2 v15;\n        jump block4;\n\n    block6:\n        return v6;\n\n    block7:\n        jump block9;\n\n    block8:\n        jump block6;\n\n    block9:\n        jump block8;\n}\n\nfunc private %return_data(noalias nocapture readonly v0.objref<@layout_1>) {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %ptr__g79ff v0;\n        v3.i256 = call %len__g79ff v0;\n        evm_return v2 v3;\n}\n\nfunc private %revert(noalias nocapture readonly v0.objref<@layout_1>) {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %ptr__g79ff v0;\n        v3.i256 = call %len__g79ff v0;\n        evm_revert v2 v3;\n}\n\nfunc private %rotate_right(v0.i64, v1.i64) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i64 = shr v1 v0;\n        (v6.i64, v7.i1) = usubo 64.i64 v1;\n        br v7 block2 block3;\n\n    block2:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block3:\n        v11.i64 = shl v6 v0;\n        v13.i64 = or v4 v11;\n        return v13;\n}\n\nfunc private %rounds(v0.@layout_0) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %impl_trait_MemBuffer__len v0;\n        v4.i1 = eq v2 213.i256;\n        call %assert v4;\n        v7.i8 = call %byte_at v0 0.i256;\n        v8.i64 = zext v7 i64;\n        v10.i64 = shl 24.i64 v8;\n        v12.i8 = call %byte_at v0 1.i256;\n        v13.i64 = zext v12 i64;\n        v15.i64 = shl 16.i64 v13;\n        v16.i64 = or v10 v15;\n        v18.i8 = call %byte_at v0 2.i256;\n        v19.i64 = zext v18 i64;\n        v21.i64 = shl 8.i64 v19;\n        v22.i64 = or v16 v21;\n        v24.i8 = call %byte_at v0 3.i256;\n        v25.i64 = zext v24 i64;\n        v26.i64 = or v22 v25;\n        return v26;\n}\n\nfunc private %set_len(noalias nocapture v0.objref<@layout_0>, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v5.objref<i256> = obj.proj v0 2.i256;\n        v6.i256 = obj.load v5;\n        v7.i1 = gt v1 v6;\n        br v7 block2 block3;\n\n    block2:\n        call %index_out_of_bounds;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v11.objref<i256> = obj.proj v0 1.i256;\n        obj.store v11 v1;\n        return;\n}\n\nfunc private %sign_extend(v0.i256, v1.i256, v2.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i256 = and v0 v1;\n        v7.i256 = and v5 v2;\n        v9.i1 = eq v7 0.i256;\n        v10.i1 = is_zero v9;\n        br v10 block2 block3;\n\n    block2:\n        v13.i256 = xor -1.i256 v1;\n        v15.i256 = or v5 v13;\n        jump block4;\n\n    block3:\n        jump block4;\n\n    block4:\n        v17.i256 = phi (v15 block2) (v5 block3);\n        return v17;\n}\n\nfunc inline(always) private %start__g59e3() -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return 0.i256;\n}\n\nfunc inline(always) private %start__g65c1() -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return 0.i256;\n}\n\nfunc inline(always) private %ten_rounds(noalias nocapture v0.objref<[i64; 16]>, noalias nocapture readonly v1.objref<[i64; 16]>) {\n    block0:\n        jump block1;\n\n    block1:\n        v8.objref<i64> = obj.index v1 0.i256;\n        v9.i64 = obj.load v8;\n        v11.objref<i64> = obj.index v1 1.i256;\n        v12.i64 = obj.load v11;\n        call %mix v0 0.i256 4.i256 8.i256 12.i256 v9 v12;\n        v18.objref<i64> = obj.index v1 2.i256;\n        v19.i64 = obj.load v18;\n        v21.objref<i64> = obj.index v1 3.i256;\n        v22.i64 = obj.load v21;\n        call %mix v0 1.i256 5.i256 9.i256 13.i256 v19 v22;\n        v26.objref<i64> = obj.index v1 4.i256;\n        v27.i64 = obj.load v26;\n        v28.objref<i64> = obj.index v1 5.i256;\n        v29.i64 = obj.load v28;\n        call %mix v0 2.i256 6.i256 10.i256 14.i256 v27 v29;\n        v33.objref<i64> = obj.index v1 6.i256;\n        v34.i64 = obj.load v33;\n        v35.objref<i64> = obj.index v1 7.i256;\n        v36.i64 = obj.load v35;\n        call %mix v0 3.i256 7.i256 11.i256 15.i256 v34 v36;\n        v37.objref<i64> = obj.index v1 8.i256;\n        v38.i64 = obj.load v37;\n        v39.objref<i64> = obj.index v1 9.i256;\n        v40.i64 = obj.load v39;\n        call %mix v0 0.i256 5.i256 10.i256 15.i256 v38 v40;\n        v41.objref<i64> = obj.index v1 10.i256;\n        v42.i64 = obj.load v41;\n        v43.objref<i64> = obj.index v1 11.i256;\n        v44.i64 = obj.load v43;\n        call %mix v0 1.i256 6.i256 11.i256 12.i256 v42 v44;\n        v45.objref<i64> = obj.index v1 12.i256;\n        v46.i64 = obj.load v45;\n        v47.objref<i64> = obj.index v1 13.i256;\n        v48.i64 = obj.load v47;\n        call %mix v0 2.i256 7.i256 8.i256 13.i256 v46 v48;\n        v49.objref<i64> = obj.index v1 14.i256;\n        v50.i64 = obj.load v49;\n        v51.objref<i64> = obj.index v1 15.i256;\n        v52.i64 = obj.load v51;\n        call %mix v0 3.i256 4.i256 9.i256 14.i256 v50 v52;\n        v53.objref<i64> = obj.index v1 14.i256;\n        v54.i64 = obj.load v53;\n        v55.objref<i64> = obj.index v1 10.i256;\n        v56.i64 = obj.load v55;\n        call %mix v0 0.i256 4.i256 8.i256 12.i256 v54 v56;\n        v57.objref<i64> = obj.index v1 4.i256;\n        v58.i64 = obj.load v57;\n        v59.objref<i64> = obj.index v1 8.i256;\n        v60.i64 = obj.load v59;\n        call %mix v0 1.i256 5.i256 9.i256 13.i256 v58 v60;\n        v61.objref<i64> = obj.index v1 9.i256;\n        v62.i64 = obj.load v61;\n        v63.objref<i64> = obj.index v1 15.i256;\n        v64.i64 = obj.load v63;\n        call %mix v0 2.i256 6.i256 10.i256 14.i256 v62 v64;\n        v65.objref<i64> = obj.index v1 13.i256;\n        v66.i64 = obj.load v65;\n        v67.objref<i64> = obj.index v1 6.i256;\n        v68.i64 = obj.load v67;\n        call %mix v0 3.i256 7.i256 11.i256 15.i256 v66 v68;\n        v69.objref<i64> = obj.index v1 1.i256;\n        v70.i64 = obj.load v69;\n        v71.objref<i64> = obj.index v1 12.i256;\n        v72.i64 = obj.load v71;\n        call %mix v0 0.i256 5.i256 10.i256 15.i256 v70 v72;\n        v73.objref<i64> = obj.index v1 0.i256;\n        v74.i64 = obj.load v73;\n        v75.objref<i64> = obj.index v1 2.i256;\n        v76.i64 = obj.load v75;\n        call %mix v0 1.i256 6.i256 11.i256 12.i256 v74 v76;\n        v77.objref<i64> = obj.index v1 11.i256;\n        v78.i64 = obj.load v77;\n        v79.objref<i64> = obj.index v1 7.i256;\n        v80.i64 = obj.load v79;\n        call %mix v0 2.i256 7.i256 8.i256 13.i256 v78 v80;\n        v81.objref<i64> = obj.index v1 5.i256;\n        v82.i64 = obj.load v81;\n        v83.objref<i64> = obj.index v1 3.i256;\n        v84.i64 = obj.load v83;\n        call %mix v0 3.i256 4.i256 9.i256 14.i256 v82 v84;\n        v85.objref<i64> = obj.index v1 11.i256;\n        v86.i64 = obj.load v85;\n        v87.objref<i64> = obj.index v1 8.i256;\n        v88.i64 = obj.load v87;\n        call %mix v0 0.i256 4.i256 8.i256 12.i256 v86 v88;\n        v89.objref<i64> = obj.index v1 12.i256;\n        v90.i64 = obj.load v89;\n        v91.objref<i64> = obj.index v1 0.i256;\n        v92.i64 = obj.load v91;\n        call %mix v0 1.i256 5.i256 9.i256 13.i256 v90 v92;\n        v93.objref<i64> = obj.index v1 5.i256;\n        v94.i64 = obj.load v93;\n        v95.objref<i64> = obj.index v1 2.i256;\n        v96.i64 = obj.load v95;\n        call %mix v0 2.i256 6.i256 10.i256 14.i256 v94 v96;\n        v97.objref<i64> = obj.index v1 15.i256;\n        v98.i64 = obj.load v97;\n        v99.objref<i64> = obj.index v1 13.i256;\n        v100.i64 = obj.load v99;\n        call %mix v0 3.i256 7.i256 11.i256 15.i256 v98 v100;\n        v101.objref<i64> = obj.index v1 10.i256;\n        v102.i64 = obj.load v101;\n        v103.objref<i64> = obj.index v1 14.i256;\n        v104.i64 = obj.load v103;\n        call %mix v0 0.i256 5.i256 10.i256 15.i256 v102 v104;\n        v105.objref<i64> = obj.index v1 3.i256;\n        v106.i64 = obj.load v105;\n        v107.objref<i64> = obj.index v1 6.i256;\n        v108.i64 = obj.load v107;\n        call %mix v0 1.i256 6.i256 11.i256 12.i256 v106 v108;\n        v109.objref<i64> = obj.index v1 7.i256;\n        v110.i64 = obj.load v109;\n        v111.objref<i64> = obj.index v1 1.i256;\n        v112.i64 = obj.load v111;\n        call %mix v0 2.i256 7.i256 8.i256 13.i256 v110 v112;\n        v113.objref<i64> = obj.index v1 9.i256;\n        v114.i64 = obj.load v113;\n        v115.objref<i64> = obj.index v1 4.i256;\n        v116.i64 = obj.load v115;\n        call %mix v0 3.i256 4.i256 9.i256 14.i256 v114 v116;\n        v117.objref<i64> = obj.index v1 7.i256;\n        v118.i64 = obj.load v117;\n        v119.objref<i64> = obj.index v1 9.i256;\n        v120.i64 = obj.load v119;\n        call %mix v0 0.i256 4.i256 8.i256 12.i256 v118 v120;\n        v121.objref<i64> = obj.index v1 3.i256;\n        v122.i64 = obj.load v121;\n        v123.objref<i64> = obj.index v1 1.i256;\n        v124.i64 = obj.load v123;\n        call %mix v0 1.i256 5.i256 9.i256 13.i256 v122 v124;\n        v125.objref<i64> = obj.index v1 13.i256;\n        v126.i64 = obj.load v125;\n        v127.objref<i64> = obj.index v1 12.i256;\n        v128.i64 = obj.load v127;\n        call %mix v0 2.i256 6.i256 10.i256 14.i256 v126 v128;\n        v129.objref<i64> = obj.index v1 11.i256;\n        v130.i64 = obj.load v129;\n        v131.objref<i64> = obj.index v1 14.i256;\n        v132.i64 = obj.load v131;\n        call %mix v0 3.i256 7.i256 11.i256 15.i256 v130 v132;\n        v133.objref<i64> = obj.index v1 2.i256;\n        v134.i64 = obj.load v133;\n        v135.objref<i64> = obj.index v1 6.i256;\n        v136.i64 = obj.load v135;\n        call %mix v0 0.i256 5.i256 10.i256 15.i256 v134 v136;\n        v137.objref<i64> = obj.index v1 5.i256;\n        v138.i64 = obj.load v137;\n        v139.objref<i64> = obj.index v1 10.i256;\n        v140.i64 = obj.load v139;\n        call %mix v0 1.i256 6.i256 11.i256 12.i256 v138 v140;\n        v141.objref<i64> = obj.index v1 4.i256;\n        v142.i64 = obj.load v141;\n        v143.objref<i64> = obj.index v1 0.i256;\n        v144.i64 = obj.load v143;\n        call %mix v0 2.i256 7.i256 8.i256 13.i256 v142 v144;\n        v145.objref<i64> = obj.index v1 15.i256;\n        v146.i64 = obj.load v145;\n        v147.objref<i64> = obj.index v1 8.i256;\n        v148.i64 = obj.load v147;\n        call %mix v0 3.i256 4.i256 9.i256 14.i256 v146 v148;\n        v149.objref<i64> = obj.index v1 9.i256;\n        v150.i64 = obj.load v149;\n        v151.objref<i64> = obj.index v1 0.i256;\n        v152.i64 = obj.load v151;\n        call %mix v0 0.i256 4.i256 8.i256 12.i256 v150 v152;\n        v153.objref<i64> = obj.index v1 5.i256;\n        v154.i64 = obj.load v153;\n        v155.objref<i64> = obj.index v1 7.i256;\n        v156.i64 = obj.load v155;\n        call %mix v0 1.i256 5.i256 9.i256 13.i256 v154 v156;\n        v157.objref<i64> = obj.index v1 2.i256;\n        v158.i64 = obj.load v157;\n        v159.objref<i64> = obj.index v1 4.i256;\n        v160.i64 = obj.load v159;\n        call %mix v0 2.i256 6.i256 10.i256 14.i256 v158 v160;\n        v161.objref<i64> = obj.index v1 10.i256;\n        v162.i64 = obj.load v161;\n        v163.objref<i64> = obj.index v1 15.i256;\n        v164.i64 = obj.load v163;\n        call %mix v0 3.i256 7.i256 11.i256 15.i256 v162 v164;\n        v165.objref<i64> = obj.index v1 14.i256;\n        v166.i64 = obj.load v165;\n        v167.objref<i64> = obj.index v1 1.i256;\n        v168.i64 = obj.load v167;\n        call %mix v0 0.i256 5.i256 10.i256 15.i256 v166 v168;\n        v169.objref<i64> = obj.index v1 11.i256;\n        v170.i64 = obj.load v169;\n        v171.objref<i64> = obj.index v1 12.i256;\n        v172.i64 = obj.load v171;\n        call %mix v0 1.i256 6.i256 11.i256 12.i256 v170 v172;\n        v173.objref<i64> = obj.index v1 6.i256;\n        v174.i64 = obj.load v173;\n        v175.objref<i64> = obj.index v1 8.i256;\n        v176.i64 = obj.load v175;\n        call %mix v0 2.i256 7.i256 8.i256 13.i256 v174 v176;\n        v177.objref<i64> = obj.index v1 3.i256;\n        v178.i64 = obj.load v177;\n        v179.objref<i64> = obj.index v1 13.i256;\n        v180.i64 = obj.load v179;\n        call %mix v0 3.i256 4.i256 9.i256 14.i256 v178 v180;\n        v181.objref<i64> = obj.index v1 2.i256;\n        v182.i64 = obj.load v181;\n        v183.objref<i64> = obj.index v1 12.i256;\n        v184.i64 = obj.load v183;\n        call %mix v0 0.i256 4.i256 8.i256 12.i256 v182 v184;\n        v185.objref<i64> = obj.index v1 6.i256;\n        v186.i64 = obj.load v185;\n        v187.objref<i64> = obj.index v1 10.i256;\n        v188.i64 = obj.load v187;\n        call %mix v0 1.i256 5.i256 9.i256 13.i256 v186 v188;\n        v189.objref<i64> = obj.index v1 0.i256;\n        v190.i64 = obj.load v189;\n        v191.objref<i64> = obj.index v1 11.i256;\n        v192.i64 = obj.load v191;\n        call %mix v0 2.i256 6.i256 10.i256 14.i256 v190 v192;\n        v193.objref<i64> = obj.index v1 8.i256;\n        v194.i64 = obj.load v193;\n        v195.objref<i64> = obj.index v1 3.i256;\n        v196.i64 = obj.load v195;\n        call %mix v0 3.i256 7.i256 11.i256 15.i256 v194 v196;\n        v197.objref<i64> = obj.index v1 4.i256;\n        v198.i64 = obj.load v197;\n        v199.objref<i64> = obj.index v1 13.i256;\n        v200.i64 = obj.load v199;\n        call %mix v0 0.i256 5.i256 10.i256 15.i256 v198 v200;\n        v201.objref<i64> = obj.index v1 7.i256;\n        v202.i64 = obj.load v201;\n        v203.objref<i64> = obj.index v1 5.i256;\n        v204.i64 = obj.load v203;\n        call %mix v0 1.i256 6.i256 11.i256 12.i256 v202 v204;\n        v205.objref<i64> = obj.index v1 15.i256;\n        v206.i64 = obj.load v205;\n        v207.objref<i64> = obj.index v1 14.i256;\n        v208.i64 = obj.load v207;\n        call %mix v0 2.i256 7.i256 8.i256 13.i256 v206 v208;\n        v209.objref<i64> = obj.index v1 1.i256;\n        v210.i64 = obj.load v209;\n        v211.objref<i64> = obj.index v1 9.i256;\n        v212.i64 = obj.load v211;\n        call %mix v0 3.i256 4.i256 9.i256 14.i256 v210 v212;\n        v213.objref<i64> = obj.index v1 12.i256;\n        v214.i64 = obj.load v213;\n        v215.objref<i64> = obj.index v1 5.i256;\n        v216.i64 = obj.load v215;\n        call %mix v0 0.i256 4.i256 8.i256 12.i256 v214 v216;\n        v217.objref<i64> = obj.index v1 1.i256;\n        v218.i64 = obj.load v217;\n        v219.objref<i64> = obj.index v1 15.i256;\n        v220.i64 = obj.load v219;\n        call %mix v0 1.i256 5.i256 9.i256 13.i256 v218 v220;\n        v221.objref<i64> = obj.index v1 14.i256;\n        v222.i64 = obj.load v221;\n        v223.objref<i64> = obj.index v1 13.i256;\n        v224.i64 = obj.load v223;\n        call %mix v0 2.i256 6.i256 10.i256 14.i256 v222 v224;\n        v225.objref<i64> = obj.index v1 4.i256;\n        v226.i64 = obj.load v225;\n        v227.objref<i64> = obj.index v1 10.i256;\n        v228.i64 = obj.load v227;\n        call %mix v0 3.i256 7.i256 11.i256 15.i256 v226 v228;\n        v229.objref<i64> = obj.index v1 0.i256;\n        v230.i64 = obj.load v229;\n        v231.objref<i64> = obj.index v1 7.i256;\n        v232.i64 = obj.load v231;\n        call %mix v0 0.i256 5.i256 10.i256 15.i256 v230 v232;\n        v233.objref<i64> = obj.index v1 6.i256;\n        v234.i64 = obj.load v233;\n        v235.objref<i64> = obj.index v1 3.i256;\n        v236.i64 = obj.load v235;\n        call %mix v0 1.i256 6.i256 11.i256 12.i256 v234 v236;\n        v237.objref<i64> = obj.index v1 9.i256;\n        v238.i64 = obj.load v237;\n        v239.objref<i64> = obj.index v1 2.i256;\n        v240.i64 = obj.load v239;\n        call %mix v0 2.i256 7.i256 8.i256 13.i256 v238 v240;\n        v241.objref<i64> = obj.index v1 8.i256;\n        v242.i64 = obj.load v241;\n        v243.objref<i64> = obj.index v1 11.i256;\n        v244.i64 = obj.load v243;\n        call %mix v0 3.i256 4.i256 9.i256 14.i256 v242 v244;\n        v245.objref<i64> = obj.index v1 13.i256;\n        v246.i64 = obj.load v245;\n        v247.objref<i64> = obj.index v1 11.i256;\n        v248.i64 = obj.load v247;\n        call %mix v0 0.i256 4.i256 8.i256 12.i256 v246 v248;\n        v249.objref<i64> = obj.index v1 7.i256;\n        v250.i64 = obj.load v249;\n        v251.objref<i64> = obj.index v1 14.i256;\n        v252.i64 = obj.load v251;\n        call %mix v0 1.i256 5.i256 9.i256 13.i256 v250 v252;\n        v253.objref<i64> = obj.index v1 12.i256;\n        v254.i64 = obj.load v253;\n        v255.objref<i64> = obj.index v1 1.i256;\n        v256.i64 = obj.load v255;\n        call %mix v0 2.i256 6.i256 10.i256 14.i256 v254 v256;\n        v257.objref<i64> = obj.index v1 3.i256;\n        v258.i64 = obj.load v257;\n        v259.objref<i64> = obj.index v1 9.i256;\n        v260.i64 = obj.load v259;\n        call %mix v0 3.i256 7.i256 11.i256 15.i256 v258 v260;\n        v261.objref<i64> = obj.index v1 5.i256;\n        v262.i64 = obj.load v261;\n        v263.objref<i64> = obj.index v1 0.i256;\n        v264.i64 = obj.load v263;\n        call %mix v0 0.i256 5.i256 10.i256 15.i256 v262 v264;\n        v265.objref<i64> = obj.index v1 15.i256;\n        v266.i64 = obj.load v265;\n        v267.objref<i64> = obj.index v1 4.i256;\n        v268.i64 = obj.load v267;\n        call %mix v0 1.i256 6.i256 11.i256 12.i256 v266 v268;\n        v269.objref<i64> = obj.index v1 8.i256;\n        v270.i64 = obj.load v269;\n        v271.objref<i64> = obj.index v1 6.i256;\n        v272.i64 = obj.load v271;\n        call %mix v0 2.i256 7.i256 8.i256 13.i256 v270 v272;\n        v273.objref<i64> = obj.index v1 2.i256;\n        v274.i64 = obj.load v273;\n        v275.objref<i64> = obj.index v1 10.i256;\n        v276.i64 = obj.load v275;\n        call %mix v0 3.i256 4.i256 9.i256 14.i256 v274 v276;\n        v277.objref<i64> = obj.index v1 6.i256;\n        v278.i64 = obj.load v277;\n        v279.objref<i64> = obj.index v1 15.i256;\n        v280.i64 = obj.load v279;\n        call %mix v0 0.i256 4.i256 8.i256 12.i256 v278 v280;\n        v281.objref<i64> = obj.index v1 14.i256;\n        v282.i64 = obj.load v281;\n        v283.objref<i64> = obj.index v1 9.i256;\n        v284.i64 = obj.load v283;\n        call %mix v0 1.i256 5.i256 9.i256 13.i256 v282 v284;\n        v285.objref<i64> = obj.index v1 11.i256;\n        v286.i64 = obj.load v285;\n        v287.objref<i64> = obj.index v1 3.i256;\n        v288.i64 = obj.load v287;\n        call %mix v0 2.i256 6.i256 10.i256 14.i256 v286 v288;\n        v289.objref<i64> = obj.index v1 0.i256;\n        v290.i64 = obj.load v289;\n        v291.objref<i64> = obj.index v1 8.i256;\n        v292.i64 = obj.load v291;\n        call %mix v0 3.i256 7.i256 11.i256 15.i256 v290 v292;\n        v293.objref<i64> = obj.index v1 12.i256;\n        v294.i64 = obj.load v293;\n        v295.objref<i64> = obj.index v1 2.i256;\n        v296.i64 = obj.load v295;\n        call %mix v0 0.i256 5.i256 10.i256 15.i256 v294 v296;\n        v297.objref<i64> = obj.index v1 13.i256;\n        v298.i64 = obj.load v297;\n        v299.objref<i64> = obj.index v1 7.i256;\n        v300.i64 = obj.load v299;\n        call %mix v0 1.i256 6.i256 11.i256 12.i256 v298 v300;\n        v301.objref<i64> = obj.index v1 1.i256;\n        v302.i64 = obj.load v301;\n        v303.objref<i64> = obj.index v1 4.i256;\n        v304.i64 = obj.load v303;\n        call %mix v0 2.i256 7.i256 8.i256 13.i256 v302 v304;\n        v305.objref<i64> = obj.index v1 10.i256;\n        v306.i64 = obj.load v305;\n        v307.objref<i64> = obj.index v1 5.i256;\n        v308.i64 = obj.load v307;\n        call %mix v0 3.i256 4.i256 9.i256 14.i256 v306 v308;\n        v309.objref<i64> = obj.index v1 10.i256;\n        v310.i64 = obj.load v309;\n        v311.objref<i64> = obj.index v1 2.i256;\n        v312.i64 = obj.load v311;\n        call %mix v0 0.i256 4.i256 8.i256 12.i256 v310 v312;\n        v313.objref<i64> = obj.index v1 8.i256;\n        v314.i64 = obj.load v313;\n        v315.objref<i64> = obj.index v1 4.i256;\n        v316.i64 = obj.load v315;\n        call %mix v0 1.i256 5.i256 9.i256 13.i256 v314 v316;\n        v317.objref<i64> = obj.index v1 7.i256;\n        v318.i64 = obj.load v317;\n        v319.objref<i64> = obj.index v1 6.i256;\n        v320.i64 = obj.load v319;\n        call %mix v0 2.i256 6.i256 10.i256 14.i256 v318 v320;\n        v321.objref<i64> = obj.index v1 1.i256;\n        v322.i64 = obj.load v321;\n        v323.objref<i64> = obj.index v1 5.i256;\n        v324.i64 = obj.load v323;\n        call %mix v0 3.i256 7.i256 11.i256 15.i256 v322 v324;\n        v325.objref<i64> = obj.index v1 15.i256;\n        v326.i64 = obj.load v325;\n        v327.objref<i64> = obj.index v1 11.i256;\n        v328.i64 = obj.load v327;\n        call %mix v0 0.i256 5.i256 10.i256 15.i256 v326 v328;\n        v329.objref<i64> = obj.index v1 9.i256;\n        v330.i64 = obj.load v329;\n        v331.objref<i64> = obj.index v1 14.i256;\n        v332.i64 = obj.load v331;\n        call %mix v0 1.i256 6.i256 11.i256 12.i256 v330 v332;\n        v333.objref<i64> = obj.index v1 3.i256;\n        v334.i64 = obj.load v333;\n        v335.objref<i64> = obj.index v1 12.i256;\n        v336.i64 = obj.load v335;\n        call %mix v0 2.i256 7.i256 8.i256 13.i256 v334 v336;\n        v337.objref<i64> = obj.index v1 13.i256;\n        v338.i64 = obj.load v337;\n        v339.objref<i64> = obj.index v1 0.i256;\n        v340.i64 = obj.load v339;\n        call %mix v0 3.i256 4.i256 9.i256 14.i256 v338 v340;\n        return;\n}\n\nfunc private %impl_trait_u256__to_word(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc private %impl_trait_u64__to_word(v0.i64) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = zext v0 i256;\n        return v2;\n}\n\nfunc inline(always) private %value_ptr(noalias nocapture readonly v0.objref<@layout_1>, v1.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.objref<i256> = obj.proj v0 1.i256;\n        v6.i256 = obj.load v5;\n        v7.i1 = gt v1 v6;\n        br v7 block2 block5;\n\n    block2:\n        call %index_out_of_bounds;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v10.objref<i256> = obj.proj v0 0.i256;\n        v11.i256 = obj.load v10;\n        v13.i256 = add v11 v1;\n        return v13;\n\n    block5:\n        v16.objref<i256> = obj.proj v0 1.i256;\n        v17.i256 = obj.load v16;\n        (v19.i256, v20.i1) = usubo v17 v1;\n        br v20 block6 block7;\n\n    block6:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block7:\n        v24.i1 = gt 8.i256 v19;\n        br v24 block2 block3;\n}\n\nfunc private %impl_trait_u64__wrapping_add(v0.i64, v1.i64) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i64 = add v0 v1;\n        return v4;\n}\n\nfunc private %impl_trait_usize__wrapping_add(v0.i256, v1.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i256 = add v0 v1;\n        return v4;\n}\n\nfunc inline(always) private %write_le(noalias nocapture v0.objref<@layout_0>, v1.i256, v2.i64) {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i64 = bswap v2;\n        v7.i256 = call %extend_over v0 v1;\n        v8.i256 = call %cast__g0630 v7;\n        v9.i256 = zext v4 i256;\n        v11.i256 = shr 56.i256 v9;\n        v12.i8 = trunc v11 i8;\n        evm_mstore8 v8 v12;\n        v14.i256 = shr 48.i256 v9;\n        v15.i8 = trunc v14 i8;\n        v17.i256 = add v8 1.i256;\n        evm_mstore8 v17 v15;\n        v19.i256 = shr 40.i256 v9;\n        v20.i8 = trunc v19 i8;\n        v22.i256 = add v8 2.i256;\n        evm_mstore8 v22 v20;\n        v24.i256 = shr 32.i256 v9;\n        v25.i8 = trunc v24 i8;\n        v27.i256 = add v8 3.i256;\n        evm_mstore8 v27 v25;\n        v29.i256 = shr 24.i256 v9;\n        v30.i8 = trunc v29 i8;\n        v32.i256 = add v8 4.i256;\n        evm_mstore8 v32 v30;\n        v34.i256 = shr 16.i256 v9;\n        v35.i8 = trunc v34 i8;\n        v37.i256 = add v8 5.i256;\n        evm_mstore8 v37 v35;\n        v39.i256 = shr 8.i256 v9;\n        v40.i8 = trunc v39 i8;\n        v42.i256 = add v8 6.i256;\n        evm_mstore8 v42 v40;\n        v43.i8 = trunc v9 i8;\n        v45.i256 = add v8 7.i256;\n        evm_mstore8 v45 v43;\n        return;\n}\n\nfunc private %zero_bytes(v0.i256, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        memzero v0 v1;\n        return;\n}\n\n\nobject @Blake2F {\n    section init {\n        entry %contract_init_root_Blake2F;\n        embed .runtime as &Blake2F_runtime;\n    }\n    section runtime {\n        entry %contract_runtime_root_Blake2F;\n    }\n}\n",
+  "ir_unoptimized": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256, i256, i256};\ntype @layout_1 = {i256, i256};\n\nglobal private const [i64; 8] $const_region_0 = [0, 0, 0, 0, 0, 0, 0, 0];\nglobal private const [i64; 16] $const_region_1 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];\nglobal private const [i8; 160] $const_region_2 = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3, 11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4, 7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8, 9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13, 2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9, 12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11, 13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10, 6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5, 10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0];\nglobal private const [i64; 8] $const_region_3 = [7640891576956012808, -4942790177534073029, 4354685564936845355, -6534734903238641935, 5840696475078001361, -7276294671716946913, 2270897969802886507, 6620516959819538809];\n\nfunc private %__Blake2F_recv_0_0() {\n    block0:\n        v0.objref<@layout_0> = obj.alloc @layout_0;\n        v1.objref<@layout_1> = obj.alloc @layout_1;\n        v2.objref<i256> = obj.alloc i256;\n        v3.objref<@layout_1> = obj.alloc @layout_1;\n        jump block1;\n\n    block1:\n        v4.@layout_0 = call %input;\n        v5.i256 = call %core__lib__ptr__impl_MemBuffer_2cdf__len_50a9 v4;\n        v7.i1 = eq v5 213.i256;\n        v8.i1 = is_zero v7;\n        br v8 block2 block5;\n\n    block2:\n        jump block11;\n\n    block3:\n        jump block4;\n\n    block4:\n        v10.[i64; 8] = call %compress v4;\n        v11.objref<[i64; 8]> = obj.alloc [i64; 8];\n        obj.store v11 v10;\n        v13.@layout_0 = call %new 64.i256;\n        obj.store v0 v13;\n        v16.i256 = call %start__g65c1;\n        jump block6;\n\n    block5:\n        jump block15;\n\n    block6:\n        v19.i256 = phi (v16 block4) (v23 block8);\n        v20.i1 = call %has__g65c1 v19;\n        br v20 block7 block9;\n\n    block7:\n        obj.store v2 v19;\n        jump block22;\n\n    block8:\n        v23.i256 = call %next__g65c1 v19;\n        jump block6;\n\n    block9:\n        jump block26;\n\n    block10:\n        call %revert v1;\n        unreachable;\n\n    block11:\n        v25.i256 = call %alloc_bytes 0.i256;\n        v26.i256 = call %cast__gf0ab v25;\n        jump block13;\n\n    block12:\n        jump block10;\n\n    block13:\n        v30.@layout_1 = agg.make @layout_1 v26 0.i256;\n        obj.store v1 v30;\n        jump block12;\n\n    block14:\n        v33.i256 = evm_mload_bytes v43 1.i256;\n        v34.i8 = trunc v33 i8;\n        jump block20;\n\n    block15:\n        v36.i256 = extract_value v4 1.i256;\n        v38.i1 = lt 212.i256 v36;\n        v39.i1 = is_zero v38;\n        br v39 block16 block17;\n\n    block16:\n        call %index_out_of_bounds;\n        unreachable;\n\n    block17:\n        jump block18;\n\n    block18:\n        v41.i256 = extract_value v4 0.i256;\n        v43.i256 = add v41 212.i256;\n        jump block14;\n\n    block19:\n        v46.i1 = gt v34 1.i8;\n        br v46 block2 block3;\n\n    block20:\n        jump block19;\n\n    block21:\n        v48.i256 = obj.load v2;\n        jump block24;\n\n    block22:\n        jump block21;\n\n    block23:\n        (v50.i256, v51.i1) = umulo v48 8.i256;\n        br v51 block29 block30;\n\n    block24:\n        jump block23;\n\n    block25:\n        call %return_data v3;\n        unreachable;\n\n    block26:\n        v65.objref<i256> = obj.proj v0 0.i256;\n        v66.i256 = obj.load v65;\n        v67.objref<i256> = obj.proj v0 1.i256;\n        v68.i256 = obj.load v67;\n        jump block28;\n\n    block27:\n        jump block25;\n\n    block28:\n        v72.@layout_1 = agg.make @layout_1 v66 v68;\n        obj.store v3 v72;\n        jump block27;\n\n    block29:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block30:\n        v55.i1 = lt v48 8.i256;\n        v56.i1 = is_zero v55;\n        br v56 block31 block32;\n\n    block31:\n        evm_revert_word 1313373041.i32 50.i256;\n\n    block32:\n        v59.objref<i64> = obj.index v11 v48;\n        v60.i64 = obj.load v59;\n        call %write_le v0 v50 v60;\n        jump block8;\n}\n\nfunc inline(always) private %alloc_bytes(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i1 = gt v0 18446744073709551615.i256;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert_word 1313373041.i32 65.i256;\n\n    block3:\n        jump block4;\n\n    block4:\n        v7.*i8 = evm_malloc v0;\n        v8.i256 = ptr_to_int v7 i256;\n        return v8;\n}\n\nfunc private %assert(v0.i1) {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i1 = is_zero v0;\n        br v2 block2 block3;\n\n    block2:\n        evm_invalid;\n\n    block3:\n        jump block4;\n\n    block4:\n        return;\n}\n\nfunc private %byte_at(v0.@layout_0, v1.i256) -> i8 {\n    block0:\n        jump block1;\n\n    block1:\n        jump block3;\n\n    block2:\n        v6.i256 = evm_mload_bytes v17 1.i256;\n        v7.i8 = trunc v6 i8;\n        jump block8;\n\n    block3:\n        v9.i256 = extract_value v0 1.i256;\n        v11.i1 = lt v1 v9;\n        v12.i1 = is_zero v11;\n        br v12 block4 block5;\n\n    block4:\n        call %index_out_of_bounds;\n        unreachable;\n\n    block5:\n        jump block6;\n\n    block6:\n        v15.i256 = extract_value v0 0.i256;\n        v17.i256 = add v15 v1;\n        jump block2;\n\n    block7:\n        return v7;\n\n    block8:\n        jump block7;\n}\n\nfunc private %calldatacopy(noalias nocapture v0.objref<@layout_0>, v1.i256, v2.i256, v3.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v7.i256 = call %prepare_copy_destination v0 v1 v3;\n        v9.i1 = eq v3 0.i256;\n        br v9 block2 block3;\n\n    block2:\n        return;\n\n    block3:\n        jump block4;\n\n    block4:\n        evm_calldata_copy v7 v2 v3;\n        (v15.i256, v16.i1) = uaddo v1 v3;\n        br v16 block8 block9;\n\n    block5:\n        call %set_len v0 v19;\n        jump block7;\n\n    block6:\n        jump block7;\n\n    block7:\n        return;\n\n    block8:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block9:\n        v19.i256 = call %downcast_unchecked v15;\n        v21.i256 = call %core__lib__ptr__impl_MemBuffer_2cdf__len_bc58 v0;\n        v22.i1 = gt v19 v21;\n        br v22 block5 block6;\n}\n\nfunc private %calldatasize() -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.i256 = evm_calldata_size;\n        return v0;\n}\n\nfunc private %capacity(noalias nocapture readonly v0.objref<@layout_0>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 2.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc private %cast__g0630(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc private %cast__gf0ab(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc private %compress(v0.@layout_0) -> [i64; 8] {\n    block0:\n        v1.objref<[i64; 8]> = obj.alloc [i64; 8];\n        v2.objref<[i64; 16]> = obj.alloc [i64; 16];\n        v3.objref<[i64; 16]> = obj.alloc [i64; 16];\n        v4.objref<[i64; 16]> = obj.alloc [i64; 16];\n        v5.objref<i256> = obj.alloc i256;\n        v6.objref<i256> = obj.alloc i256;\n        v7.objref<i256> = obj.alloc i256;\n        v8.objref<i256> = obj.alloc i256;\n        jump block1;\n\n    block1:\n        v10.i256 = call %impl_trait_MemBuffer__len v0;\n        v12.i1 = eq v10 213.i256;\n        br v12 block5 block3;\n\n    block2:\n        jump block4;\n\n    block3:\n        jump block4;\n\n    block4:\n        v15.i1 = phi (1.i1 block2) (0.i1 block3);\n        call %assert v15;\n        v18.constref<[i64; 8]> = const.ref $const_region_0;\n        v19.constref<[i64; 8]> = const.ref $const_region_0;\n        v20.[i64; 8] = const.load v19;\n        obj.store v1 v20;\n        v21.constref<[i64; 16]> = const.ref $const_region_1;\n        v22.constref<[i64; 16]> = const.ref $const_region_1;\n        v23.[i64; 16] = const.load v22;\n        obj.store v2 v23;\n        v26.i256 = call %start__g65c1;\n        jump block6;\n\n    block5:\n        v29.i8 = call %byte_at v0 212.i256;\n        v31.i1 = gt v29 1.i8;\n        v32.i1 = is_zero v31;\n        br v32 block2 block3;\n\n    block6:\n        v33.i256 = phi (v26 block4) (v37 block8);\n        v34.i1 = call %has__g65c1 v33;\n        br v34 block7 block9;\n\n    block7:\n        obj.store v5 v33;\n        jump block32;\n\n    block8:\n        v37.i256 = call %next__g65c1 v33;\n        jump block6;\n\n    block9:\n        v39.i256 = call %start__g59e3;\n        jump block10;\n\n    block10:\n        v40.i256 = phi (v39 block9) (v44 block12);\n        v41.i1 = call %has__g59e3 v40;\n        br v41 block11 block13;\n\n    block11:\n        obj.store v6 v40;\n        jump block36;\n\n    block12:\n        v44.i256 = call %next__g59e3 v40;\n        jump block10;\n\n    block13:\n        v45.constref<[i64; 16]> = const.ref $const_region_1;\n        v46.constref<[i64; 16]> = const.ref $const_region_1;\n        v47.[i64; 16] = const.load v46;\n        obj.store v3 v47;\n        v48.i256 = call %start__g65c1;\n        jump block14;\n\n    block14:\n        v49.i256 = phi (v48 block13) (v53 block16);\n        v50.i1 = call %has__g65c1 v49;\n        br v50 block15 block17;\n\n    block15:\n        obj.store v7 v49;\n        jump block40;\n\n    block16:\n        v53.i256 = call %next__g65c1 v49;\n        jump block14;\n\n    block17:\n        v56.i64 = call %lane_at v0 196.i256;\n        v58.objref<i64> = obj.index v3 12.i256;\n        v59.i64 = obj.load v58;\n        v60.i64 = xor v59 v56;\n        v61.objref<i64> = obj.index v3 12.i256;\n        obj.store v61 v60;\n        v63.i64 = call %lane_at v0 204.i256;\n        v65.objref<i64> = obj.index v3 13.i256;\n        v66.i64 = obj.load v65;\n        v67.i64 = xor v66 v63;\n        v68.objref<i64> = obj.index v3 13.i256;\n        obj.store v68 v67;\n        v69.i8 = call %byte_at v0 212.i256;\n        v70.i1 = eq v69 1.i8;\n        br v70 block18 block19;\n\n    block18:\n        v72.objref<i64> = obj.index v3 14.i256;\n        v73.i64 = obj.load v72;\n        v74.i64 = not v73;\n        v75.objref<i64> = obj.index v3 14.i256;\n        obj.store v75 v74;\n        jump block20;\n\n    block19:\n        jump block20;\n\n    block20:\n        v77.i64 = call %rounds v0;\n        jump block21;\n\n    block21:\n        v78.i64 = phi (0.i64 block20) (v89 block49);\n        (v80.i64, v81.i1) = usubo v77 v78;\n        br v81 block47 block48;\n\n    block22:\n        v87.[i64; 16] = obj.load v2;\n        obj.store v4 v87;\n        call %ten_rounds v3 v4;\n        (v89.i64, v90.i1) = uaddo v78 10.i64;\n        br v90 block47 block49;\n\n    block23:\n        jump block24;\n\n    block24:\n        v91.i64 = phi (v78 block23) (v386 block101);\n        v93.i1 = lt v91 v77;\n        br v93 block25 block26;\n\n    block25:\n        v95.i1 = eq 10.i64 0.i64;\n        br v95 block50 block51;\n\n    block26:\n        v388.i256 = call %start__g65c1;\n        jump block27;\n\n    block27:\n        v389.i256 = phi (v388 block26) (v393 block29);\n        v390.i1 = call %has__g65c1 v389;\n        br v390 block28 block30;\n\n    block28:\n        obj.store v8 v389;\n        jump block44;\n\n    block29:\n        v393.i256 = call %next__g65c1 v389;\n        jump block27;\n\n    block30:\n        v394.[i64; 8] = obj.load v1;\n        return v394;\n\n    block31:\n        v396.i256 = obj.load v5;\n        jump block34;\n\n    block32:\n        jump block31;\n\n    block33:\n        (v398.i256, v399.i1) = umulo v396 8.i256;\n        br v399 block47 block102;\n\n    block34:\n        jump block33;\n\n    block35:\n        v411.i256 = obj.load v6;\n        jump block38;\n\n    block36:\n        jump block35;\n\n    block37:\n        (v414.i256, v415.i1) = umulo v411 8.i256;\n        br v415 block47 block105;\n\n    block38:\n        jump block37;\n\n    block39:\n        v427.i256 = obj.load v7;\n        jump block42;\n\n    block40:\n        jump block39;\n\n    block41:\n        v429.i1 = lt v427 8.i256;\n        v430.i1 = is_zero v429;\n        br v430 block53 block108;\n\n    block42:\n        jump block41;\n\n    block43:\n        v453.i256 = obj.load v8;\n        jump block46;\n\n    block44:\n        jump block43;\n\n    block45:\n        v455.i1 = lt v453 16.i256;\n        v456.i1 = is_zero v455;\n        br v456 block53 block113;\n\n    block46:\n        jump block45;\n\n    block47:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block48:\n        v85.i1 = lt v80 10.i64;\n        v86.i1 = is_zero v85;\n        br v86 block22 block23;\n\n    block49:\n        jump block21;\n\n    block50:\n        evm_revert_word 1313373041.i32 18.i256;\n\n    block51:\n        v97.i64 = evm_umod v91 10.i64;\n        (v99.i64, v100.i1) = umulo v97 16.i64;\n        br v100 block47 block52;\n\n    block52:\n        v101.i256 = call %downcast_truncate v99;\n        v103.constref<[i8; 160]> = const.ref $const_region_2;\n        v105.i1 = lt v101 160.i256;\n        v106.i1 = is_zero v105;\n        br v106 block53 block54;\n\n    block53:\n        evm_revert_word 1313373041.i32 50.i256;\n\n    block54:\n        v109.constref<i8> = const.index v103 v101;\n        v110.i8 = const.load v109;\n        v111.i256 = zext v110 i256;\n        v112.i1 = lt v111 16.i256;\n        v113.i1 = is_zero v112;\n        br v113 block53 block55;\n\n    block55:\n        v114.objref<i64> = obj.index v2 v111;\n        v115.i64 = obj.load v114;\n        v116.constref<[i8; 160]> = const.ref $const_region_2;\n        (v119.i256, v120.i1) = uaddo v101 1.i256;\n        br v120 block47 block56;\n\n    block56:\n        v121.i1 = lt v119 160.i256;\n        v122.i1 = is_zero v121;\n        br v122 block53 block57;\n\n    block57:\n        v124.constref<i8> = const.index v116 v119;\n        v125.i8 = const.load v124;\n        v126.i256 = zext v125 i256;\n        v127.i1 = lt v126 16.i256;\n        v128.i1 = is_zero v127;\n        br v128 block53 block58;\n\n    block58:\n        v129.objref<i64> = obj.index v2 v126;\n        v130.i64 = obj.load v129;\n        call %mix v3 0.i256 4.i256 8.i256 12.i256 v115 v130;\n        v139.constref<[i8; 160]> = const.ref $const_region_2;\n        (v142.i256, v143.i1) = uaddo v101 2.i256;\n        br v143 block47 block59;\n\n    block59:\n        v144.i1 = lt v142 160.i256;\n        v145.i1 = is_zero v144;\n        br v145 block53 block60;\n\n    block60:\n        v147.constref<i8> = const.index v139 v142;\n        v148.i8 = const.load v147;\n        v149.i256 = zext v148 i256;\n        v150.i1 = lt v149 16.i256;\n        v151.i1 = is_zero v150;\n        br v151 block53 block61;\n\n    block61:\n        v152.objref<i64> = obj.index v2 v149;\n        v153.i64 = obj.load v152;\n        v154.constref<[i8; 160]> = const.ref $const_region_2;\n        (v157.i256, v158.i1) = uaddo v101 3.i256;\n        br v158 block47 block62;\n\n    block62:\n        v159.i1 = lt v157 160.i256;\n        v160.i1 = is_zero v159;\n        br v160 block53 block63;\n\n    block63:\n        v162.constref<i8> = const.index v154 v157;\n        v163.i8 = const.load v162;\n        v164.i256 = zext v163 i256;\n        v165.i1 = lt v164 16.i256;\n        v166.i1 = is_zero v165;\n        br v166 block53 block64;\n\n    block64:\n        v167.objref<i64> = obj.index v2 v164;\n        v168.i64 = obj.load v167;\n        call %mix v3 1.i256 5.i256 9.i256 13.i256 v153 v168;\n        v177.constref<[i8; 160]> = const.ref $const_region_2;\n        (v179.i256, v180.i1) = uaddo v101 4.i256;\n        br v180 block47 block65;\n\n    block65:\n        v181.i1 = lt v179 160.i256;\n        v182.i1 = is_zero v181;\n        br v182 block53 block66;\n\n    block66:\n        v184.constref<i8> = const.index v177 v179;\n        v185.i8 = const.load v184;\n        v186.i256 = zext v185 i256;\n        v187.i1 = lt v186 16.i256;\n        v188.i1 = is_zero v187;\n        br v188 block53 block67;\n\n    block67:\n        v189.objref<i64> = obj.index v2 v186;\n        v190.i64 = obj.load v189;\n        v191.constref<[i8; 160]> = const.ref $const_region_2;\n        (v193.i256, v194.i1) = uaddo v101 5.i256;\n        br v194 block47 block68;\n\n    block68:\n        v195.i1 = lt v193 160.i256;\n        v196.i1 = is_zero v195;\n        br v196 block53 block69;\n\n    block69:\n        v198.constref<i8> = const.index v191 v193;\n        v199.i8 = const.load v198;\n        v200.i256 = zext v199 i256;\n        v201.i1 = lt v200 16.i256;\n        v202.i1 = is_zero v201;\n        br v202 block53 block70;\n\n    block70:\n        v203.objref<i64> = obj.index v2 v200;\n        v204.i64 = obj.load v203;\n        call %mix v3 2.i256 6.i256 10.i256 14.i256 v190 v204;\n        v214.constref<[i8; 160]> = const.ref $const_region_2;\n        (v216.i256, v217.i1) = uaddo v101 6.i256;\n        br v217 block47 block71;\n\n    block71:\n        v218.i1 = lt v216 160.i256;\n        v219.i1 = is_zero v218;\n        br v219 block53 block72;\n\n    block72:\n        v221.constref<i8> = const.index v214 v216;\n        v222.i8 = const.load v221;\n        v223.i256 = zext v222 i256;\n        v224.i1 = lt v223 16.i256;\n        v225.i1 = is_zero v224;\n        br v225 block53 block73;\n\n    block73:\n        v226.objref<i64> = obj.index v2 v223;\n        v227.i64 = obj.load v226;\n        v228.constref<[i8; 160]> = const.ref $const_region_2;\n        (v230.i256, v231.i1) = uaddo v101 7.i256;\n        br v231 block47 block74;\n\n    block74:\n        v232.i1 = lt v230 160.i256;\n        v233.i1 = is_zero v232;\n        br v233 block53 block75;\n\n    block75:\n        v235.constref<i8> = const.index v228 v230;\n        v236.i8 = const.load v235;\n        v237.i256 = zext v236 i256;\n        v238.i1 = lt v237 16.i256;\n        v239.i1 = is_zero v238;\n        br v239 block53 block76;\n\n    block76:\n        v240.objref<i64> = obj.index v2 v237;\n        v241.i64 = obj.load v240;\n        call %mix v3 3.i256 7.i256 11.i256 15.i256 v227 v241;\n        v248.constref<[i8; 160]> = const.ref $const_region_2;\n        (v250.i256, v251.i1) = uaddo v101 8.i256;\n        br v251 block47 block77;\n\n    block77:\n        v252.i1 = lt v250 160.i256;\n        v253.i1 = is_zero v252;\n        br v253 block53 block78;\n\n    block78:\n        v255.constref<i8> = const.index v248 v250;\n        v256.i8 = const.load v255;\n        v257.i256 = zext v256 i256;\n        v258.i1 = lt v257 16.i256;\n        v259.i1 = is_zero v258;\n        br v259 block53 block79;\n\n    block79:\n        v260.objref<i64> = obj.index v2 v257;\n        v261.i64 = obj.load v260;\n        v262.constref<[i8; 160]> = const.ref $const_region_2;\n        (v264.i256, v265.i1) = uaddo v101 9.i256;\n        br v265 block47 block80;\n\n    block80:\n        v266.i1 = lt v264 160.i256;\n        v267.i1 = is_zero v266;\n        br v267 block53 block81;\n\n    block81:\n        v269.constref<i8> = const.index v262 v264;\n        v270.i8 = const.load v269;\n        v271.i256 = zext v270 i256;\n        v272.i1 = lt v271 16.i256;\n        v273.i1 = is_zero v272;\n        br v273 block53 block82;\n\n    block82:\n        v274.objref<i64> = obj.index v2 v271;\n        v275.i64 = obj.load v274;\n        call %mix v3 0.i256 5.i256 10.i256 15.i256 v261 v275;\n        v282.constref<[i8; 160]> = const.ref $const_region_2;\n        (v284.i256, v285.i1) = uaddo v101 10.i256;\n        br v285 block47 block83;\n\n    block83:\n        v286.i1 = lt v284 160.i256;\n        v287.i1 = is_zero v286;\n        br v287 block53 block84;\n\n    block84:\n        v289.constref<i8> = const.index v282 v284;\n        v290.i8 = const.load v289;\n        v291.i256 = zext v290 i256;\n        v292.i1 = lt v291 16.i256;\n        v293.i1 = is_zero v292;\n        br v293 block53 block85;\n\n    block85:\n        v294.objref<i64> = obj.index v2 v291;\n        v295.i64 = obj.load v294;\n        v296.constref<[i8; 160]> = const.ref $const_region_2;\n        (v298.i256, v299.i1) = uaddo v101 11.i256;\n        br v299 block47 block86;\n\n    block86:\n        v300.i1 = lt v298 160.i256;\n        v301.i1 = is_zero v300;\n        br v301 block53 block87;\n\n    block87:\n        v303.constref<i8> = const.index v296 v298;\n        v304.i8 = const.load v303;\n        v305.i256 = zext v304 i256;\n        v306.i1 = lt v305 16.i256;\n        v307.i1 = is_zero v306;\n        br v307 block53 block88;\n\n    block88:\n        v308.objref<i64> = obj.index v2 v305;\n        v309.i64 = obj.load v308;\n        call %mix v3 1.i256 6.i256 11.i256 12.i256 v295 v309;\n        v316.constref<[i8; 160]> = const.ref $const_region_2;\n        (v318.i256, v319.i1) = uaddo v101 12.i256;\n        br v319 block47 block89;\n\n    block89:\n        v320.i1 = lt v318 160.i256;\n        v321.i1 = is_zero v320;\n        br v321 block53 block90;\n\n    block90:\n        v323.constref<i8> = const.index v316 v318;\n        v324.i8 = const.load v323;\n        v325.i256 = zext v324 i256;\n        v326.i1 = lt v325 16.i256;\n        v327.i1 = is_zero v326;\n        br v327 block53 block91;\n\n    block91:\n        v328.objref<i64> = obj.index v2 v325;\n        v329.i64 = obj.load v328;\n        v330.constref<[i8; 160]> = const.ref $const_region_2;\n        (v332.i256, v333.i1) = uaddo v101 13.i256;\n        br v333 block47 block92;\n\n    block92:\n        v334.i1 = lt v332 160.i256;\n        v335.i1 = is_zero v334;\n        br v335 block53 block93;\n\n    block93:\n        v337.constref<i8> = const.index v330 v332;\n        v338.i8 = const.load v337;\n        v339.i256 = zext v338 i256;\n        v340.i1 = lt v339 16.i256;\n        v341.i1 = is_zero v340;\n        br v341 block53 block94;\n\n    block94:\n        v342.objref<i64> = obj.index v2 v339;\n        v343.i64 = obj.load v342;\n        call %mix v3 2.i256 7.i256 8.i256 13.i256 v329 v343;\n        v350.constref<[i8; 160]> = const.ref $const_region_2;\n        (v352.i256, v353.i1) = uaddo v101 14.i256;\n        br v353 block47 block95;\n\n    block95:\n        v354.i1 = lt v352 160.i256;\n        v355.i1 = is_zero v354;\n        br v355 block53 block96;\n\n    block96:\n        v357.constref<i8> = const.index v350 v352;\n        v358.i8 = const.load v357;\n        v359.i256 = zext v358 i256;\n        v360.i1 = lt v359 16.i256;\n        v361.i1 = is_zero v360;\n        br v361 block53 block97;\n\n    block97:\n        v362.objref<i64> = obj.index v2 v359;\n        v363.i64 = obj.load v362;\n        v364.constref<[i8; 160]> = const.ref $const_region_2;\n        (v366.i256, v367.i1) = uaddo v101 15.i256;\n        br v367 block47 block98;\n\n    block98:\n        v368.i1 = lt v366 160.i256;\n        v369.i1 = is_zero v368;\n        br v369 block53 block99;\n\n    block99:\n        v371.constref<i8> = const.index v364 v366;\n        v372.i8 = const.load v371;\n        v373.i256 = zext v372 i256;\n        v374.i1 = lt v373 16.i256;\n        v375.i1 = is_zero v374;\n        br v375 block53 block100;\n\n    block100:\n        v376.objref<i64> = obj.index v2 v373;\n        v377.i64 = obj.load v376;\n        call %mix v3 3.i256 4.i256 9.i256 14.i256 v363 v377;\n        (v386.i64, v387.i1) = uaddo v91 1.i64;\n        br v387 block47 block101;\n\n    block101:\n        jump block24;\n\n    block102:\n        (v401.i256, v402.i1) = uaddo 4.i256 v398;\n        br v402 block47 block103;\n\n    block103:\n        v404.i64 = call %lane_at v0 v401;\n        v406.i1 = lt v396 8.i256;\n        v407.i1 = is_zero v406;\n        br v407 block53 block104;\n\n    block104:\n        v409.objref<i64> = obj.index v1 v396;\n        obj.store v409 v404;\n        jump block8;\n\n    block105:\n        (v417.i256, v418.i1) = uaddo 68.i256 v414;\n        br v418 block47 block106;\n\n    block106:\n        v420.i64 = call %lane_at v0 v417;\n        v422.i1 = lt v411 16.i256;\n        v423.i1 = is_zero v422;\n        br v423 block53 block107;\n\n    block107:\n        v425.objref<i64> = obj.index v2 v411;\n        obj.store v425 v420;\n        jump block12;\n\n    block108:\n        v431.objref<i64> = obj.index v1 v427;\n        v432.i64 = obj.load v431;\n        v434.i1 = lt v427 16.i256;\n        v435.i1 = is_zero v434;\n        br v435 block53 block109;\n\n    block109:\n        v437.objref<i64> = obj.index v3 v427;\n        obj.store v437 v432;\n        v438.constref<[i64; 8]> = const.ref $const_region_3;\n        v440.i1 = lt v427 8.i256;\n        v441.i1 = is_zero v440;\n        br v441 block53 block110;\n\n    block110:\n        v443.constref<i64> = const.index v438 v427;\n        v444.i64 = const.load v443;\n        (v446.i256, v447.i1) = uaddo v427 8.i256;\n        br v447 block47 block111;\n\n    block111:\n        v448.i1 = lt v446 16.i256;\n        v449.i1 = is_zero v448;\n        br v449 block53 block112;\n\n    block112:\n        v451.objref<i64> = obj.index v3 v446;\n        obj.store v451 v444;\n        jump block16;\n\n    block113:\n        v457.objref<i64> = obj.index v3 v453;\n        v458.i64 = obj.load v457;\n        (v460.i256, v461.i1) = uaddo v453 8.i256;\n        br v461 block47 block114;\n\n    block114:\n        v462.i1 = lt v460 16.i256;\n        v463.i1 = is_zero v462;\n        br v463 block53 block115;\n\n    block115:\n        v464.objref<i64> = obj.index v3 v460;\n        v465.i64 = obj.load v464;\n        v467.i64 = xor v458 v465;\n        v469.i1 = lt v453 8.i256;\n        v470.i1 = is_zero v469;\n        br v470 block53 block116;\n\n    block116:\n        v471.objref<i64> = obj.index v1 v453;\n        v472.i64 = obj.load v471;\n        v474.i64 = xor v472 v467;\n        v475.objref<i64> = obj.index v1 v453;\n        obj.store v475 v474;\n        jump block29;\n}\n\nfunc inline(always) private %contract_init_abi_Blake2F() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        return;\n}\n\nfunc private %contract_init_root_Blake2F() {\n    block0:\n        jump block1;\n\n    block1:\n        call %contract_init_abi_Blake2F;\n        v1.i256 = sym_addr &Blake2F_runtime;\n        v2.i256 = sym_size &Blake2F_runtime;\n        evm_return_code v1 v2;\n}\n\nfunc private %contract_recv_abi_Blake2F_fallback() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        call %__Blake2F_recv_0_0;\n        evm_return 0.i256 0.i256;\n}\n\nfunc private %contract_runtime_root_Blake2F() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        v7.i32 = trunc v6 i32;\n        br_table v7 block3;\n\n    block3:\n        call %contract_recv_abi_Blake2F_fallback;\n        unreachable;\n}\n\nfunc private %downcast_truncate(v0.i64) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %impl_trait_u64__to_word v0;\n        br 0.i1 block2 block3;\n\n    block2:\n        v7.i256 = call %sign_extend v2 -1.i256 0.i256;\n        v8.i256 = call %from_word v7;\n        jump block4;\n\n    block3:\n        v10.i256 = and v2 -1.i256;\n        v11.i256 = call %from_word v10;\n        jump block4;\n\n    block4:\n        v12.i256 = phi (v8 block2) (v11 block3);\n        return v12;\n}\n\nfunc private %downcast_unchecked(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %impl_trait_u256__to_word v0;\n        v3.i256 = call %from_word v2;\n        return v3;\n}\n\nfunc inline(always) private %extend_over(noalias nocapture v0.objref<@layout_0>, v1.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v6.objref<i256> = obj.proj v0 2.i256;\n        v7.i256 = obj.load v6;\n        v8.i1 = gt v1 v7;\n        br v8 block2 block5;\n\n    block2:\n        call %index_out_of_bounds;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v12.objref<i256> = obj.proj v0 1.i256;\n        v13.i256 = obj.load v12;\n        v14.i1 = gt v1 v13;\n        br v14 block6 block7;\n\n    block5:\n        v16.objref<i256> = obj.proj v0 2.i256;\n        v17.i256 = obj.load v16;\n        v19.i256 = sub v17 v1;\n        v21.i1 = gt 8.i256 v19;\n        br v21 block2 block3;\n\n    block6:\n        v24.objref<i256> = obj.proj v0 0.i256;\n        v25.i256 = obj.load v24;\n        v26.objref<i256> = obj.proj v0 1.i256;\n        v27.i256 = obj.load v26;\n        v28.i256 = add v25 v27;\n        v30.objref<i256> = obj.proj v0 1.i256;\n        v31.i256 = obj.load v30;\n        v32.i256 = sub v1 v31;\n        call %zero_bytes v28 v32;\n        jump block8;\n\n    block7:\n        jump block8;\n\n    block8:\n        v36.i256 = add v1 8.i256;\n        v38.objref<i256> = obj.proj v0 1.i256;\n        v39.i256 = obj.load v38;\n        v40.i1 = gt v36 v39;\n        br v40 block9 block10;\n\n    block9:\n        v43.i256 = add v1 8.i256;\n        v45.objref<i256> = obj.proj v0 1.i256;\n        obj.store v45 v43;\n        jump block11;\n\n    block10:\n        jump block11;\n\n    block11:\n        v47.objref<i256> = obj.proj v0 0.i256;\n        v48.i256 = obj.load v47;\n        v50.i256 = add v48 v1;\n        return v50;\n}\n\nfunc private %from_word(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc inline(always) private %has__g65c1(v0.i256) -> i1 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i1 = call %range_has v0 0.i256 8.i256;\n        return v4;\n}\n\nfunc inline(always) private %has__g59e3(v0.i256) -> i1 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i1 = call %range_has v0 0.i256 16.i256;\n        return v4;\n}\n\nfunc private %index_out_of_bounds() {\n    block0:\n        jump block1;\n\n    block1:\n        evm_revert_word 1313373041.i32 50.i256;\n}\n\nfunc private %input() -> @layout_0 {\n    block0:\n        v0.objref<@layout_0> = obj.alloc @layout_0;\n        jump block1;\n\n    block1:\n        v1.i256 = call %calldatasize;\n        v2.i256 = call %downcast_unchecked v1;\n        v3.@layout_0 = call %new v2;\n        obj.store v0 v3;\n        call %calldatacopy v0 0.i256 0.i256 v1;\n        v6.@layout_0 = obj.load v0;\n        return v6;\n}\n\nfunc private %lane_at(v0.@layout_0, v1.i256) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i64 = call %impl_MemBuffer__read_le__g6342 v0 v1;\n        return v4;\n}\n\nfunc private %core__lib__ptr__impl_MemBuffer_2cdf__len_50a9(v0.@layout_0) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 1.i256;\n        return v3;\n}\n\nfunc private %impl_trait_MemBuffer__len(v0.@layout_0) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %core__lib__ptr__impl_MemBuffer_2cdf__len_50a9 v0;\n        return v2;\n}\n\nfunc private %core__lib__ptr__impl_MemBuffer_2cdf__len_bc58(noalias nocapture readonly v0.objref<@layout_0>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 1.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc private %len__g79ff(noalias nocapture readonly v0.objref<@layout_1>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 1.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc inline(always) private %mix(noalias nocapture v0.objref<[i64; 16]>, v1.i256, v2.i256, v3.i256, v4.i256, v5.i64, v6.i64) {\n    block0:\n        jump block1;\n\n    block1:\n        v9.i1 = lt v2 16.i256;\n        v10.i1 = is_zero v9;\n        br v10 block2 block3;\n\n    block2:\n        evm_revert_word 1313373041.i32 50.i256;\n\n    block3:\n        v14.objref<i64> = obj.index v0 v2;\n        v15.i64 = obj.load v14;\n        v17.i1 = lt v1 16.i256;\n        v18.i1 = is_zero v17;\n        br v18 block2 block4;\n\n    block4:\n        v20.objref<i64> = obj.index v0 v1;\n        v21.i64 = obj.load v20;\n        v23.i64 = call %impl_trait_u64__wrapping_add v21 v15;\n        v25.i64 = call %impl_trait_u64__wrapping_add v23 v5;\n        v27.i1 = lt v1 16.i256;\n        v28.i1 = is_zero v27;\n        br v28 block2 block5;\n\n    block5:\n        v31.objref<i64> = obj.index v0 v1;\n        obj.store v31 v25;\n        v33.i1 = lt v4 16.i256;\n        v34.i1 = is_zero v33;\n        br v34 block2 block6;\n\n    block6:\n        v36.objref<i64> = obj.index v0 v4;\n        v37.i64 = obj.load v36;\n        v39.i1 = lt v1 16.i256;\n        v40.i1 = is_zero v39;\n        br v40 block2 block7;\n\n    block7:\n        v42.objref<i64> = obj.index v0 v1;\n        v43.i64 = obj.load v42;\n        v45.i64 = xor v37 v43;\n        v47.i64 = call %rotate_right v45 32.i64;\n        v49.i1 = lt v4 16.i256;\n        v50.i1 = is_zero v49;\n        br v50 block2 block8;\n\n    block8:\n        v53.objref<i64> = obj.index v0 v4;\n        obj.store v53 v47;\n        v55.i1 = lt v4 16.i256;\n        v56.i1 = is_zero v55;\n        br v56 block2 block9;\n\n    block9:\n        v58.objref<i64> = obj.index v0 v4;\n        v59.i64 = obj.load v58;\n        v61.i1 = lt v3 16.i256;\n        v62.i1 = is_zero v61;\n        br v62 block2 block10;\n\n    block10:\n        v64.objref<i64> = obj.index v0 v3;\n        v65.i64 = obj.load v64;\n        v67.i64 = call %impl_trait_u64__wrapping_add v65 v59;\n        v69.i1 = lt v3 16.i256;\n        v70.i1 = is_zero v69;\n        br v70 block2 block11;\n\n    block11:\n        v73.objref<i64> = obj.index v0 v3;\n        obj.store v73 v67;\n        v75.i1 = lt v2 16.i256;\n        v76.i1 = is_zero v75;\n        br v76 block2 block12;\n\n    block12:\n        v78.objref<i64> = obj.index v0 v2;\n        v79.i64 = obj.load v78;\n        v81.i1 = lt v3 16.i256;\n        v82.i1 = is_zero v81;\n        br v82 block2 block13;\n\n    block13:\n        v84.objref<i64> = obj.index v0 v3;\n        v85.i64 = obj.load v84;\n        v87.i64 = xor v79 v85;\n        v89.i64 = call %rotate_right v87 24.i64;\n        v91.i1 = lt v2 16.i256;\n        v92.i1 = is_zero v91;\n        br v92 block2 block14;\n\n    block14:\n        v95.objref<i64> = obj.index v0 v2;\n        obj.store v95 v89;\n        v97.i1 = lt v2 16.i256;\n        v98.i1 = is_zero v97;\n        br v98 block2 block15;\n\n    block15:\n        v100.objref<i64> = obj.index v0 v2;\n        v101.i64 = obj.load v100;\n        v103.i1 = lt v1 16.i256;\n        v104.i1 = is_zero v103;\n        br v104 block2 block16;\n\n    block16:\n        v106.objref<i64> = obj.index v0 v1;\n        v107.i64 = obj.load v106;\n        v109.i64 = call %impl_trait_u64__wrapping_add v107 v101;\n        v111.i64 = call %impl_trait_u64__wrapping_add v109 v6;\n        v113.i1 = lt v1 16.i256;\n        v114.i1 = is_zero v113;\n        br v114 block2 block17;\n\n    block17:\n        v117.objref<i64> = obj.index v0 v1;\n        obj.store v117 v111;\n        v119.i1 = lt v4 16.i256;\n        v120.i1 = is_zero v119;\n        br v120 block2 block18;\n\n    block18:\n        v122.objref<i64> = obj.index v0 v4;\n        v123.i64 = obj.load v122;\n        v125.i1 = lt v1 16.i256;\n        v126.i1 = is_zero v125;\n        br v126 block2 block19;\n\n    block19:\n        v128.objref<i64> = obj.index v0 v1;\n        v129.i64 = obj.load v128;\n        v131.i64 = xor v123 v129;\n        v133.i64 = call %rotate_right v131 16.i64;\n        v135.i1 = lt v4 16.i256;\n        v136.i1 = is_zero v135;\n        br v136 block2 block20;\n\n    block20:\n        v139.objref<i64> = obj.index v0 v4;\n        obj.store v139 v133;\n        v141.i1 = lt v4 16.i256;\n        v142.i1 = is_zero v141;\n        br v142 block2 block21;\n\n    block21:\n        v144.objref<i64> = obj.index v0 v4;\n        v145.i64 = obj.load v144;\n        v147.i1 = lt v3 16.i256;\n        v148.i1 = is_zero v147;\n        br v148 block2 block22;\n\n    block22:\n        v150.objref<i64> = obj.index v0 v3;\n        v151.i64 = obj.load v150;\n        v153.i64 = call %impl_trait_u64__wrapping_add v151 v145;\n        v155.i1 = lt v3 16.i256;\n        v156.i1 = is_zero v155;\n        br v156 block2 block23;\n\n    block23:\n        v159.objref<i64> = obj.index v0 v3;\n        obj.store v159 v153;\n        v161.i1 = lt v2 16.i256;\n        v162.i1 = is_zero v161;\n        br v162 block2 block24;\n\n    block24:\n        v164.objref<i64> = obj.index v0 v2;\n        v165.i64 = obj.load v164;\n        v167.i1 = lt v3 16.i256;\n        v168.i1 = is_zero v167;\n        br v168 block2 block25;\n\n    block25:\n        v170.objref<i64> = obj.index v0 v3;\n        v171.i64 = obj.load v170;\n        v173.i64 = xor v165 v171;\n        v175.i64 = call %rotate_right v173 63.i64;\n        v177.i1 = lt v2 16.i256;\n        v178.i1 = is_zero v177;\n        br v178 block2 block26;\n\n    block26:\n        v181.objref<i64> = obj.index v0 v2;\n        obj.store v181 v175;\n        return;\n}\n\nfunc private %new(v0.i256) -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.@layout_0 = call %new_uninit v0;\n        v4.i256 = extract_value v2 0.i256;\n        call %zero_bytes v4 v0;\n        return v2;\n}\n\nfunc private %new_uninit(v0.i256) -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %alloc_bytes v0;\n        v3.@layout_0 = agg.make @layout_0 v2 v0 v0;\n        return v3;\n}\n\nfunc inline(always) private %next__g59e3(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = call %impl_trait_usize__wrapping_add v0 1.i256;\n        return v3;\n}\n\nfunc inline(always) private %next__g65c1(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = call %impl_trait_usize__wrapping_add v0 1.i256;\n        return v3;\n}\n\nfunc private %prepare_copy_destination(noalias nocapture v0.objref<@layout_0>, v1.i256, v2.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i256 = call %capacity v0;\n        v6.i1 = gt v1 v5;\n        br v6 block2 block5;\n\n    block2:\n        evm_invalid;\n\n    block3:\n        jump block4;\n\n    block4:\n        v9.i1 = eq v2 0.i256;\n        v10.i1 = is_zero v9;\n        br v10 block9 block7;\n\n    block5:\n        v13.i256 = call %capacity v0;\n        (v15.i256, v16.i1) = usubo v13 v1;\n        br v16 block10 block11;\n\n    block6:\n        v22.i256 = call %impl_MemBuffer__ptr v0;\n        v23.i256 = call %core__lib__ptr__impl_MemBuffer_2cdf__len_bc58 v0;\n        v24.i256 = add v22 v23;\n        v26.i256 = call %core__lib__ptr__impl_MemBuffer_2cdf__len_bc58 v0;\n        (v27.i256, v28.i1) = usubo v1 v26;\n        br v28 block10 block12;\n\n    block7:\n        jump block8;\n\n    block8:\n        v33.i256 = call %impl_MemBuffer__ptr v0;\n        v35.i256 = call %downcast_unchecked v1;\n        v36.i256 = add v33 v35;\n        return v36;\n\n    block9:\n        v39.i256 = call %core__lib__ptr__impl_MemBuffer_2cdf__len_bc58 v0;\n        v40.i1 = gt v1 v39;\n        br v40 block6 block7;\n\n    block10:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block11:\n        v20.i1 = gt v2 v15;\n        br v20 block2 block3;\n\n    block12:\n        v29.i256 = call %downcast_unchecked v27;\n        call %zero_bytes v24 v29;\n        jump block8;\n}\n\nfunc private %ptr__g79ff(noalias nocapture readonly v0.objref<@layout_1>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 0.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc private %impl_MemBuffer__ptr(noalias nocapture readonly v0.objref<@layout_0>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 0.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc inline(always) private %range_has(v0.i256, v1.i256, v2.i256) -> i1 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i1 = gt v1 v0;\n        v6.i1 = is_zero v5;\n        br v6 block5 block3;\n\n    block2:\n        jump block4;\n\n    block3:\n        jump block4;\n\n    block4:\n        v9.i1 = phi (1.i1 block2) (0.i1 block3);\n        return v9;\n\n    block5:\n        v12.i1 = lt v0 v2;\n        br v12 block2 block3;\n}\n\nfunc private %impl_MemSlice__read_le__g6342(noalias nocapture readonly v0.objref<@layout_1>, v1.i256) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i256 = call %value_ptr v0 v1;\n        v5.i256 = call %cast__g0630 v4;\n        v7.i256 = evm_mload_bytes v5 8.i256;\n        v8.i64 = trunc v7 i64;\n        v9.i64 = bswap v8;\n        return v9;\n}\n\nfunc private %impl_MemBuffer__read_le__g6342(v0.@layout_0, v1.i256) -> i64 {\n    block0:\n        v2.objref<@layout_1> = obj.alloc @layout_1;\n        jump block1;\n\n    block1:\n        jump block3;\n\n    block2:\n        v6.i64 = call %impl_MemSlice__read_le__g6342 v2 v1;\n        jump block7;\n\n    block3:\n        v9.i256 = extract_value v0 0.i256;\n        v11.i256 = extract_value v0 1.i256;\n        jump block5;\n\n    block4:\n        jump block2;\n\n    block5:\n        v15.@layout_1 = agg.make @layout_1 v9 v11;\n        obj.store v2 v15;\n        jump block4;\n\n    block6:\n        return v6;\n\n    block7:\n        jump block9;\n\n    block8:\n        jump block6;\n\n    block9:\n        jump block8;\n}\n\nfunc private %return_data(noalias nocapture readonly v0.objref<@layout_1>) {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %ptr__g79ff v0;\n        v3.i256 = call %len__g79ff v0;\n        evm_return v2 v3;\n}\n\nfunc private %revert(noalias nocapture readonly v0.objref<@layout_1>) {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %ptr__g79ff v0;\n        v3.i256 = call %len__g79ff v0;\n        evm_revert v2 v3;\n}\n\nfunc private %rotate_right(v0.i64, v1.i64) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i64 = shr v1 v0;\n        (v6.i64, v7.i1) = usubo 64.i64 v1;\n        br v7 block2 block3;\n\n    block2:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block3:\n        v11.i64 = shl v6 v0;\n        v13.i64 = or v4 v11;\n        return v13;\n}\n\nfunc private %rounds(v0.@layout_0) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %impl_trait_MemBuffer__len v0;\n        v4.i1 = eq v2 213.i256;\n        call %assert v4;\n        v7.i8 = call %byte_at v0 0.i256;\n        v8.i64 = zext v7 i64;\n        v10.i64 = shl 24.i64 v8;\n        v12.i8 = call %byte_at v0 1.i256;\n        v13.i64 = zext v12 i64;\n        v15.i64 = shl 16.i64 v13;\n        v16.i64 = or v10 v15;\n        v18.i8 = call %byte_at v0 2.i256;\n        v19.i64 = zext v18 i64;\n        v21.i64 = shl 8.i64 v19;\n        v22.i64 = or v16 v21;\n        v24.i8 = call %byte_at v0 3.i256;\n        v25.i64 = zext v24 i64;\n        v26.i64 = or v22 v25;\n        return v26;\n}\n\nfunc private %set_len(noalias nocapture v0.objref<@layout_0>, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v5.objref<i256> = obj.proj v0 2.i256;\n        v6.i256 = obj.load v5;\n        v7.i1 = gt v1 v6;\n        br v7 block2 block3;\n\n    block2:\n        call %index_out_of_bounds;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v11.objref<i256> = obj.proj v0 1.i256;\n        obj.store v11 v1;\n        return;\n}\n\nfunc private %sign_extend(v0.i256, v1.i256, v2.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i256 = and v0 v1;\n        v7.i256 = and v5 v2;\n        v9.i1 = eq v7 0.i256;\n        v10.i1 = is_zero v9;\n        br v10 block2 block3;\n\n    block2:\n        v13.i256 = xor -1.i256 v1;\n        v15.i256 = or v5 v13;\n        jump block4;\n\n    block3:\n        jump block4;\n\n    block4:\n        v17.i256 = phi (v15 block2) (v5 block3);\n        return v17;\n}\n\nfunc inline(always) private %start__g59e3() -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return 0.i256;\n}\n\nfunc inline(always) private %start__g65c1() -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return 0.i256;\n}\n\nfunc inline(always) private %ten_rounds(noalias nocapture v0.objref<[i64; 16]>, noalias nocapture readonly v1.objref<[i64; 16]>) {\n    block0:\n        jump block1;\n\n    block1:\n        v8.objref<i64> = obj.index v1 0.i256;\n        v9.i64 = obj.load v8;\n        v11.objref<i64> = obj.index v1 1.i256;\n        v12.i64 = obj.load v11;\n        call %mix v0 0.i256 4.i256 8.i256 12.i256 v9 v12;\n        v18.objref<i64> = obj.index v1 2.i256;\n        v19.i64 = obj.load v18;\n        v21.objref<i64> = obj.index v1 3.i256;\n        v22.i64 = obj.load v21;\n        call %mix v0 1.i256 5.i256 9.i256 13.i256 v19 v22;\n        v26.objref<i64> = obj.index v1 4.i256;\n        v27.i64 = obj.load v26;\n        v28.objref<i64> = obj.index v1 5.i256;\n        v29.i64 = obj.load v28;\n        call %mix v0 2.i256 6.i256 10.i256 14.i256 v27 v29;\n        v33.objref<i64> = obj.index v1 6.i256;\n        v34.i64 = obj.load v33;\n        v35.objref<i64> = obj.index v1 7.i256;\n        v36.i64 = obj.load v35;\n        call %mix v0 3.i256 7.i256 11.i256 15.i256 v34 v36;\n        v37.objref<i64> = obj.index v1 8.i256;\n        v38.i64 = obj.load v37;\n        v39.objref<i64> = obj.index v1 9.i256;\n        v40.i64 = obj.load v39;\n        call %mix v0 0.i256 5.i256 10.i256 15.i256 v38 v40;\n        v41.objref<i64> = obj.index v1 10.i256;\n        v42.i64 = obj.load v41;\n        v43.objref<i64> = obj.index v1 11.i256;\n        v44.i64 = obj.load v43;\n        call %mix v0 1.i256 6.i256 11.i256 12.i256 v42 v44;\n        v45.objref<i64> = obj.index v1 12.i256;\n        v46.i64 = obj.load v45;\n        v47.objref<i64> = obj.index v1 13.i256;\n        v48.i64 = obj.load v47;\n        call %mix v0 2.i256 7.i256 8.i256 13.i256 v46 v48;\n        v49.objref<i64> = obj.index v1 14.i256;\n        v50.i64 = obj.load v49;\n        v51.objref<i64> = obj.index v1 15.i256;\n        v52.i64 = obj.load v51;\n        call %mix v0 3.i256 4.i256 9.i256 14.i256 v50 v52;\n        v53.objref<i64> = obj.index v1 14.i256;\n        v54.i64 = obj.load v53;\n        v55.objref<i64> = obj.index v1 10.i256;\n        v56.i64 = obj.load v55;\n        call %mix v0 0.i256 4.i256 8.i256 12.i256 v54 v56;\n        v57.objref<i64> = obj.index v1 4.i256;\n        v58.i64 = obj.load v57;\n        v59.objref<i64> = obj.index v1 8.i256;\n        v60.i64 = obj.load v59;\n        call %mix v0 1.i256 5.i256 9.i256 13.i256 v58 v60;\n        v61.objref<i64> = obj.index v1 9.i256;\n        v62.i64 = obj.load v61;\n        v63.objref<i64> = obj.index v1 15.i256;\n        v64.i64 = obj.load v63;\n        call %mix v0 2.i256 6.i256 10.i256 14.i256 v62 v64;\n        v65.objref<i64> = obj.index v1 13.i256;\n        v66.i64 = obj.load v65;\n        v67.objref<i64> = obj.index v1 6.i256;\n        v68.i64 = obj.load v67;\n        call %mix v0 3.i256 7.i256 11.i256 15.i256 v66 v68;\n        v69.objref<i64> = obj.index v1 1.i256;\n        v70.i64 = obj.load v69;\n        v71.objref<i64> = obj.index v1 12.i256;\n        v72.i64 = obj.load v71;\n        call %mix v0 0.i256 5.i256 10.i256 15.i256 v70 v72;\n        v73.objref<i64> = obj.index v1 0.i256;\n        v74.i64 = obj.load v73;\n        v75.objref<i64> = obj.index v1 2.i256;\n        v76.i64 = obj.load v75;\n        call %mix v0 1.i256 6.i256 11.i256 12.i256 v74 v76;\n        v77.objref<i64> = obj.index v1 11.i256;\n        v78.i64 = obj.load v77;\n        v79.objref<i64> = obj.index v1 7.i256;\n        v80.i64 = obj.load v79;\n        call %mix v0 2.i256 7.i256 8.i256 13.i256 v78 v80;\n        v81.objref<i64> = obj.index v1 5.i256;\n        v82.i64 = obj.load v81;\n        v83.objref<i64> = obj.index v1 3.i256;\n        v84.i64 = obj.load v83;\n        call %mix v0 3.i256 4.i256 9.i256 14.i256 v82 v84;\n        v85.objref<i64> = obj.index v1 11.i256;\n        v86.i64 = obj.load v85;\n        v87.objref<i64> = obj.index v1 8.i256;\n        v88.i64 = obj.load v87;\n        call %mix v0 0.i256 4.i256 8.i256 12.i256 v86 v88;\n        v89.objref<i64> = obj.index v1 12.i256;\n        v90.i64 = obj.load v89;\n        v91.objref<i64> = obj.index v1 0.i256;\n        v92.i64 = obj.load v91;\n        call %mix v0 1.i256 5.i256 9.i256 13.i256 v90 v92;\n        v93.objref<i64> = obj.index v1 5.i256;\n        v94.i64 = obj.load v93;\n        v95.objref<i64> = obj.index v1 2.i256;\n        v96.i64 = obj.load v95;\n        call %mix v0 2.i256 6.i256 10.i256 14.i256 v94 v96;\n        v97.objref<i64> = obj.index v1 15.i256;\n        v98.i64 = obj.load v97;\n        v99.objref<i64> = obj.index v1 13.i256;\n        v100.i64 = obj.load v99;\n        call %mix v0 3.i256 7.i256 11.i256 15.i256 v98 v100;\n        v101.objref<i64> = obj.index v1 10.i256;\n        v102.i64 = obj.load v101;\n        v103.objref<i64> = obj.index v1 14.i256;\n        v104.i64 = obj.load v103;\n        call %mix v0 0.i256 5.i256 10.i256 15.i256 v102 v104;\n        v105.objref<i64> = obj.index v1 3.i256;\n        v106.i64 = obj.load v105;\n        v107.objref<i64> = obj.index v1 6.i256;\n        v108.i64 = obj.load v107;\n        call %mix v0 1.i256 6.i256 11.i256 12.i256 v106 v108;\n        v109.objref<i64> = obj.index v1 7.i256;\n        v110.i64 = obj.load v109;\n        v111.objref<i64> = obj.index v1 1.i256;\n        v112.i64 = obj.load v111;\n        call %mix v0 2.i256 7.i256 8.i256 13.i256 v110 v112;\n        v113.objref<i64> = obj.index v1 9.i256;\n        v114.i64 = obj.load v113;\n        v115.objref<i64> = obj.index v1 4.i256;\n        v116.i64 = obj.load v115;\n        call %mix v0 3.i256 4.i256 9.i256 14.i256 v114 v116;\n        v117.objref<i64> = obj.index v1 7.i256;\n        v118.i64 = obj.load v117;\n        v119.objref<i64> = obj.index v1 9.i256;\n        v120.i64 = obj.load v119;\n        call %mix v0 0.i256 4.i256 8.i256 12.i256 v118 v120;\n        v121.objref<i64> = obj.index v1 3.i256;\n        v122.i64 = obj.load v121;\n        v123.objref<i64> = obj.index v1 1.i256;\n        v124.i64 = obj.load v123;\n        call %mix v0 1.i256 5.i256 9.i256 13.i256 v122 v124;\n        v125.objref<i64> = obj.index v1 13.i256;\n        v126.i64 = obj.load v125;\n        v127.objref<i64> = obj.index v1 12.i256;\n        v128.i64 = obj.load v127;\n        call %mix v0 2.i256 6.i256 10.i256 14.i256 v126 v128;\n        v129.objref<i64> = obj.index v1 11.i256;\n        v130.i64 = obj.load v129;\n        v131.objref<i64> = obj.index v1 14.i256;\n        v132.i64 = obj.load v131;\n        call %mix v0 3.i256 7.i256 11.i256 15.i256 v130 v132;\n        v133.objref<i64> = obj.index v1 2.i256;\n        v134.i64 = obj.load v133;\n        v135.objref<i64> = obj.index v1 6.i256;\n        v136.i64 = obj.load v135;\n        call %mix v0 0.i256 5.i256 10.i256 15.i256 v134 v136;\n        v137.objref<i64> = obj.index v1 5.i256;\n        v138.i64 = obj.load v137;\n        v139.objref<i64> = obj.index v1 10.i256;\n        v140.i64 = obj.load v139;\n        call %mix v0 1.i256 6.i256 11.i256 12.i256 v138 v140;\n        v141.objref<i64> = obj.index v1 4.i256;\n        v142.i64 = obj.load v141;\n        v143.objref<i64> = obj.index v1 0.i256;\n        v144.i64 = obj.load v143;\n        call %mix v0 2.i256 7.i256 8.i256 13.i256 v142 v144;\n        v145.objref<i64> = obj.index v1 15.i256;\n        v146.i64 = obj.load v145;\n        v147.objref<i64> = obj.index v1 8.i256;\n        v148.i64 = obj.load v147;\n        call %mix v0 3.i256 4.i256 9.i256 14.i256 v146 v148;\n        v149.objref<i64> = obj.index v1 9.i256;\n        v150.i64 = obj.load v149;\n        v151.objref<i64> = obj.index v1 0.i256;\n        v152.i64 = obj.load v151;\n        call %mix v0 0.i256 4.i256 8.i256 12.i256 v150 v152;\n        v153.objref<i64> = obj.index v1 5.i256;\n        v154.i64 = obj.load v153;\n        v155.objref<i64> = obj.index v1 7.i256;\n        v156.i64 = obj.load v155;\n        call %mix v0 1.i256 5.i256 9.i256 13.i256 v154 v156;\n        v157.objref<i64> = obj.index v1 2.i256;\n        v158.i64 = obj.load v157;\n        v159.objref<i64> = obj.index v1 4.i256;\n        v160.i64 = obj.load v159;\n        call %mix v0 2.i256 6.i256 10.i256 14.i256 v158 v160;\n        v161.objref<i64> = obj.index v1 10.i256;\n        v162.i64 = obj.load v161;\n        v163.objref<i64> = obj.index v1 15.i256;\n        v164.i64 = obj.load v163;\n        call %mix v0 3.i256 7.i256 11.i256 15.i256 v162 v164;\n        v165.objref<i64> = obj.index v1 14.i256;\n        v166.i64 = obj.load v165;\n        v167.objref<i64> = obj.index v1 1.i256;\n        v168.i64 = obj.load v167;\n        call %mix v0 0.i256 5.i256 10.i256 15.i256 v166 v168;\n        v169.objref<i64> = obj.index v1 11.i256;\n        v170.i64 = obj.load v169;\n        v171.objref<i64> = obj.index v1 12.i256;\n        v172.i64 = obj.load v171;\n        call %mix v0 1.i256 6.i256 11.i256 12.i256 v170 v172;\n        v173.objref<i64> = obj.index v1 6.i256;\n        v174.i64 = obj.load v173;\n        v175.objref<i64> = obj.index v1 8.i256;\n        v176.i64 = obj.load v175;\n        call %mix v0 2.i256 7.i256 8.i256 13.i256 v174 v176;\n        v177.objref<i64> = obj.index v1 3.i256;\n        v178.i64 = obj.load v177;\n        v179.objref<i64> = obj.index v1 13.i256;\n        v180.i64 = obj.load v179;\n        call %mix v0 3.i256 4.i256 9.i256 14.i256 v178 v180;\n        v181.objref<i64> = obj.index v1 2.i256;\n        v182.i64 = obj.load v181;\n        v183.objref<i64> = obj.index v1 12.i256;\n        v184.i64 = obj.load v183;\n        call %mix v0 0.i256 4.i256 8.i256 12.i256 v182 v184;\n        v185.objref<i64> = obj.index v1 6.i256;\n        v186.i64 = obj.load v185;\n        v187.objref<i64> = obj.index v1 10.i256;\n        v188.i64 = obj.load v187;\n        call %mix v0 1.i256 5.i256 9.i256 13.i256 v186 v188;\n        v189.objref<i64> = obj.index v1 0.i256;\n        v190.i64 = obj.load v189;\n        v191.objref<i64> = obj.index v1 11.i256;\n        v192.i64 = obj.load v191;\n        call %mix v0 2.i256 6.i256 10.i256 14.i256 v190 v192;\n        v193.objref<i64> = obj.index v1 8.i256;\n        v194.i64 = obj.load v193;\n        v195.objref<i64> = obj.index v1 3.i256;\n        v196.i64 = obj.load v195;\n        call %mix v0 3.i256 7.i256 11.i256 15.i256 v194 v196;\n        v197.objref<i64> = obj.index v1 4.i256;\n        v198.i64 = obj.load v197;\n        v199.objref<i64> = obj.index v1 13.i256;\n        v200.i64 = obj.load v199;\n        call %mix v0 0.i256 5.i256 10.i256 15.i256 v198 v200;\n        v201.objref<i64> = obj.index v1 7.i256;\n        v202.i64 = obj.load v201;\n        v203.objref<i64> = obj.index v1 5.i256;\n        v204.i64 = obj.load v203;\n        call %mix v0 1.i256 6.i256 11.i256 12.i256 v202 v204;\n        v205.objref<i64> = obj.index v1 15.i256;\n        v206.i64 = obj.load v205;\n        v207.objref<i64> = obj.index v1 14.i256;\n        v208.i64 = obj.load v207;\n        call %mix v0 2.i256 7.i256 8.i256 13.i256 v206 v208;\n        v209.objref<i64> = obj.index v1 1.i256;\n        v210.i64 = obj.load v209;\n        v211.objref<i64> = obj.index v1 9.i256;\n        v212.i64 = obj.load v211;\n        call %mix v0 3.i256 4.i256 9.i256 14.i256 v210 v212;\n        v213.objref<i64> = obj.index v1 12.i256;\n        v214.i64 = obj.load v213;\n        v215.objref<i64> = obj.index v1 5.i256;\n        v216.i64 = obj.load v215;\n        call %mix v0 0.i256 4.i256 8.i256 12.i256 v214 v216;\n        v217.objref<i64> = obj.index v1 1.i256;\n        v218.i64 = obj.load v217;\n        v219.objref<i64> = obj.index v1 15.i256;\n        v220.i64 = obj.load v219;\n        call %mix v0 1.i256 5.i256 9.i256 13.i256 v218 v220;\n        v221.objref<i64> = obj.index v1 14.i256;\n        v222.i64 = obj.load v221;\n        v223.objref<i64> = obj.index v1 13.i256;\n        v224.i64 = obj.load v223;\n        call %mix v0 2.i256 6.i256 10.i256 14.i256 v222 v224;\n        v225.objref<i64> = obj.index v1 4.i256;\n        v226.i64 = obj.load v225;\n        v227.objref<i64> = obj.index v1 10.i256;\n        v228.i64 = obj.load v227;\n        call %mix v0 3.i256 7.i256 11.i256 15.i256 v226 v228;\n        v229.objref<i64> = obj.index v1 0.i256;\n        v230.i64 = obj.load v229;\n        v231.objref<i64> = obj.index v1 7.i256;\n        v232.i64 = obj.load v231;\n        call %mix v0 0.i256 5.i256 10.i256 15.i256 v230 v232;\n        v233.objref<i64> = obj.index v1 6.i256;\n        v234.i64 = obj.load v233;\n        v235.objref<i64> = obj.index v1 3.i256;\n        v236.i64 = obj.load v235;\n        call %mix v0 1.i256 6.i256 11.i256 12.i256 v234 v236;\n        v237.objref<i64> = obj.index v1 9.i256;\n        v238.i64 = obj.load v237;\n        v239.objref<i64> = obj.index v1 2.i256;\n        v240.i64 = obj.load v239;\n        call %mix v0 2.i256 7.i256 8.i256 13.i256 v238 v240;\n        v241.objref<i64> = obj.index v1 8.i256;\n        v242.i64 = obj.load v241;\n        v243.objref<i64> = obj.index v1 11.i256;\n        v244.i64 = obj.load v243;\n        call %mix v0 3.i256 4.i256 9.i256 14.i256 v242 v244;\n        v245.objref<i64> = obj.index v1 13.i256;\n        v246.i64 = obj.load v245;\n        v247.objref<i64> = obj.index v1 11.i256;\n        v248.i64 = obj.load v247;\n        call %mix v0 0.i256 4.i256 8.i256 12.i256 v246 v248;\n        v249.objref<i64> = obj.index v1 7.i256;\n        v250.i64 = obj.load v249;\n        v251.objref<i64> = obj.index v1 14.i256;\n        v252.i64 = obj.load v251;\n        call %mix v0 1.i256 5.i256 9.i256 13.i256 v250 v252;\n        v253.objref<i64> = obj.index v1 12.i256;\n        v254.i64 = obj.load v253;\n        v255.objref<i64> = obj.index v1 1.i256;\n        v256.i64 = obj.load v255;\n        call %mix v0 2.i256 6.i256 10.i256 14.i256 v254 v256;\n        v257.objref<i64> = obj.index v1 3.i256;\n        v258.i64 = obj.load v257;\n        v259.objref<i64> = obj.index v1 9.i256;\n        v260.i64 = obj.load v259;\n        call %mix v0 3.i256 7.i256 11.i256 15.i256 v258 v260;\n        v261.objref<i64> = obj.index v1 5.i256;\n        v262.i64 = obj.load v261;\n        v263.objref<i64> = obj.index v1 0.i256;\n        v264.i64 = obj.load v263;\n        call %mix v0 0.i256 5.i256 10.i256 15.i256 v262 v264;\n        v265.objref<i64> = obj.index v1 15.i256;\n        v266.i64 = obj.load v265;\n        v267.objref<i64> = obj.index v1 4.i256;\n        v268.i64 = obj.load v267;\n        call %mix v0 1.i256 6.i256 11.i256 12.i256 v266 v268;\n        v269.objref<i64> = obj.index v1 8.i256;\n        v270.i64 = obj.load v269;\n        v271.objref<i64> = obj.index v1 6.i256;\n        v272.i64 = obj.load v271;\n        call %mix v0 2.i256 7.i256 8.i256 13.i256 v270 v272;\n        v273.objref<i64> = obj.index v1 2.i256;\n        v274.i64 = obj.load v273;\n        v275.objref<i64> = obj.index v1 10.i256;\n        v276.i64 = obj.load v275;\n        call %mix v0 3.i256 4.i256 9.i256 14.i256 v274 v276;\n        v277.objref<i64> = obj.index v1 6.i256;\n        v278.i64 = obj.load v277;\n        v279.objref<i64> = obj.index v1 15.i256;\n        v280.i64 = obj.load v279;\n        call %mix v0 0.i256 4.i256 8.i256 12.i256 v278 v280;\n        v281.objref<i64> = obj.index v1 14.i256;\n        v282.i64 = obj.load v281;\n        v283.objref<i64> = obj.index v1 9.i256;\n        v284.i64 = obj.load v283;\n        call %mix v0 1.i256 5.i256 9.i256 13.i256 v282 v284;\n        v285.objref<i64> = obj.index v1 11.i256;\n        v286.i64 = obj.load v285;\n        v287.objref<i64> = obj.index v1 3.i256;\n        v288.i64 = obj.load v287;\n        call %mix v0 2.i256 6.i256 10.i256 14.i256 v286 v288;\n        v289.objref<i64> = obj.index v1 0.i256;\n        v290.i64 = obj.load v289;\n        v291.objref<i64> = obj.index v1 8.i256;\n        v292.i64 = obj.load v291;\n        call %mix v0 3.i256 7.i256 11.i256 15.i256 v290 v292;\n        v293.objref<i64> = obj.index v1 12.i256;\n        v294.i64 = obj.load v293;\n        v295.objref<i64> = obj.index v1 2.i256;\n        v296.i64 = obj.load v295;\n        call %mix v0 0.i256 5.i256 10.i256 15.i256 v294 v296;\n        v297.objref<i64> = obj.index v1 13.i256;\n        v298.i64 = obj.load v297;\n        v299.objref<i64> = obj.index v1 7.i256;\n        v300.i64 = obj.load v299;\n        call %mix v0 1.i256 6.i256 11.i256 12.i256 v298 v300;\n        v301.objref<i64> = obj.index v1 1.i256;\n        v302.i64 = obj.load v301;\n        v303.objref<i64> = obj.index v1 4.i256;\n        v304.i64 = obj.load v303;\n        call %mix v0 2.i256 7.i256 8.i256 13.i256 v302 v304;\n        v305.objref<i64> = obj.index v1 10.i256;\n        v306.i64 = obj.load v305;\n        v307.objref<i64> = obj.index v1 5.i256;\n        v308.i64 = obj.load v307;\n        call %mix v0 3.i256 4.i256 9.i256 14.i256 v306 v308;\n        v309.objref<i64> = obj.index v1 10.i256;\n        v310.i64 = obj.load v309;\n        v311.objref<i64> = obj.index v1 2.i256;\n        v312.i64 = obj.load v311;\n        call %mix v0 0.i256 4.i256 8.i256 12.i256 v310 v312;\n        v313.objref<i64> = obj.index v1 8.i256;\n        v314.i64 = obj.load v313;\n        v315.objref<i64> = obj.index v1 4.i256;\n        v316.i64 = obj.load v315;\n        call %mix v0 1.i256 5.i256 9.i256 13.i256 v314 v316;\n        v317.objref<i64> = obj.index v1 7.i256;\n        v318.i64 = obj.load v317;\n        v319.objref<i64> = obj.index v1 6.i256;\n        v320.i64 = obj.load v319;\n        call %mix v0 2.i256 6.i256 10.i256 14.i256 v318 v320;\n        v321.objref<i64> = obj.index v1 1.i256;\n        v322.i64 = obj.load v321;\n        v323.objref<i64> = obj.index v1 5.i256;\n        v324.i64 = obj.load v323;\n        call %mix v0 3.i256 7.i256 11.i256 15.i256 v322 v324;\n        v325.objref<i64> = obj.index v1 15.i256;\n        v326.i64 = obj.load v325;\n        v327.objref<i64> = obj.index v1 11.i256;\n        v328.i64 = obj.load v327;\n        call %mix v0 0.i256 5.i256 10.i256 15.i256 v326 v328;\n        v329.objref<i64> = obj.index v1 9.i256;\n        v330.i64 = obj.load v329;\n        v331.objref<i64> = obj.index v1 14.i256;\n        v332.i64 = obj.load v331;\n        call %mix v0 1.i256 6.i256 11.i256 12.i256 v330 v332;\n        v333.objref<i64> = obj.index v1 3.i256;\n        v334.i64 = obj.load v333;\n        v335.objref<i64> = obj.index v1 12.i256;\n        v336.i64 = obj.load v335;\n        call %mix v0 2.i256 7.i256 8.i256 13.i256 v334 v336;\n        v337.objref<i64> = obj.index v1 13.i256;\n        v338.i64 = obj.load v337;\n        v339.objref<i64> = obj.index v1 0.i256;\n        v340.i64 = obj.load v339;\n        call %mix v0 3.i256 4.i256 9.i256 14.i256 v338 v340;\n        return;\n}\n\nfunc private %impl_trait_u256__to_word(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc private %impl_trait_u64__to_word(v0.i64) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = zext v0 i256;\n        return v2;\n}\n\nfunc inline(always) private %value_ptr(noalias nocapture readonly v0.objref<@layout_1>, v1.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.objref<i256> = obj.proj v0 1.i256;\n        v6.i256 = obj.load v5;\n        v7.i1 = gt v1 v6;\n        br v7 block2 block5;\n\n    block2:\n        call %index_out_of_bounds;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v10.objref<i256> = obj.proj v0 0.i256;\n        v11.i256 = obj.load v10;\n        v13.i256 = add v11 v1;\n        return v13;\n\n    block5:\n        v16.objref<i256> = obj.proj v0 1.i256;\n        v17.i256 = obj.load v16;\n        (v19.i256, v20.i1) = usubo v17 v1;\n        br v20 block6 block7;\n\n    block6:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block7:\n        v24.i1 = gt 8.i256 v19;\n        br v24 block2 block3;\n}\n\nfunc private %impl_trait_u64__wrapping_add(v0.i64, v1.i64) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i64 = add v0 v1;\n        return v4;\n}\n\nfunc private %impl_trait_usize__wrapping_add(v0.i256, v1.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i256 = add v0 v1;\n        return v4;\n}\n\nfunc inline(always) private %write_le(noalias nocapture v0.objref<@layout_0>, v1.i256, v2.i64) {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i64 = bswap v2;\n        v7.i256 = call %extend_over v0 v1;\n        v8.i256 = call %cast__g0630 v7;\n        v9.i256 = zext v4 i256;\n        v11.i256 = shr 56.i256 v9;\n        v12.i8 = trunc v11 i8;\n        evm_mstore8 v8 v12;\n        v14.i256 = shr 48.i256 v9;\n        v15.i8 = trunc v14 i8;\n        v17.i256 = add v8 1.i256;\n        evm_mstore8 v17 v15;\n        v19.i256 = shr 40.i256 v9;\n        v20.i8 = trunc v19 i8;\n        v22.i256 = add v8 2.i256;\n        evm_mstore8 v22 v20;\n        v24.i256 = shr 32.i256 v9;\n        v25.i8 = trunc v24 i8;\n        v27.i256 = add v8 3.i256;\n        evm_mstore8 v27 v25;\n        v29.i256 = shr 24.i256 v9;\n        v30.i8 = trunc v29 i8;\n        v32.i256 = add v8 4.i256;\n        evm_mstore8 v32 v30;\n        v34.i256 = shr 16.i256 v9;\n        v35.i8 = trunc v34 i8;\n        v37.i256 = add v8 5.i256;\n        evm_mstore8 v37 v35;\n        v39.i256 = shr 8.i256 v9;\n        v40.i8 = trunc v39 i8;\n        v42.i256 = add v8 6.i256;\n        evm_mstore8 v42 v40;\n        v43.i8 = trunc v9 i8;\n        v45.i256 = add v8 7.i256;\n        evm_mstore8 v45 v43;\n        return;\n}\n\nfunc private %zero_bytes(v0.i256, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        memzero v0 v1;\n        return;\n}\n\n\nobject @Blake2F {\n    section init {\n        entry %contract_init_root_Blake2F;\n        embed .runtime as &Blake2F_runtime;\n    }\n    section runtime {\n        entry %contract_runtime_root_Blake2F;\n    }\n}\n",
   "sections": [
     {
       "name": "init",
@@ -257,6 +258,46 @@
               "steps": []
             },
             {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
               "kind": "const_data",
               "func_behavior": null,
               "decls": null,
@@ -453,7 +494,167 @@
               "steps": []
             },
             {
-              "kind": "aggregate_cleanup",
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_combine",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_scalarize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "uniform_const_arg",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "forwarded_ret_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_ret_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
               "func_behavior": null,
               "decls": null,
               "added": [],
@@ -486,6 +687,31 @@
             },
             {
               "kind": "mem_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_abi_Blake2F",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "contract_init_root_Blake2F",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
               "func_behavior": null,
               "decls": null,
               "added": [],
@@ -493,7 +719,167 @@
               "steps": []
             },
             {
-              "kind": "raw_memory_cleanup",
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "gvn",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "licm",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "checked_arith_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "merge_index_checks",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "range_branch_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "loop_strength_reduce",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_alloca_trees",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "reuse_terminal_word_buffers",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
               "func_behavior": null,
               "decls": null,
               "added": [],
@@ -16488,6 +16874,46 @@
               "steps": []
             },
             {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
               "kind": "const_data",
               "func_behavior": null,
               "decls": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256, i256, i256};\ntype @layout_1 = {i256, i256};\n\nglobal private const [i64; 8] $const_region_0 = [0, 0, 0, 0, 0, 0, 0, 0];\nglobal private const [i64; 16] $const_region_1 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];\nglobal private const [i8; 160] $const_region_2 = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3, 11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4, 7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8, 9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13, 2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9, 12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11, 13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10, 6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5, 10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0];\nglobal private const [i64; 8] $const_region_3 = [7640891576956012808, -4942790177534073029, 4354685564936845355, -6534734903238641935, 5840696475078001361, -7276294671716946913, 2270897969802886507, 6620516959819538809];\nglobal private const [i8; 5120] $__sonatina_const_words_const_region_2_2 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];\nglobal private const [i8; 256] $__sonatina_const_words_const_region_3_3 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 106, 9, -26, 103, -13, -68, -55, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -69, 103, -82, -123, -124, -54, -89, 59, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 60, 110, -13, 114, -2, -108, -8, 43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -91, 79, -11, 58, 95, 29, 54, -15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 81, 14, 82, 127, -83, -26, -126, -47, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -101, 5, 104, -116, 43, 62, 108, 31, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 31, -125, -39, -85, -5, 65, -67, 107, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 91, -32, -51, 25, 19, 126, 33, 121];\n\n",
@@ -29234,7 +29660,167 @@
               ]
             },
             {
-              "kind": "aggregate_cleanup",
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_combine",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_scalarize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "uniform_const_arg",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "forwarded_ret_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_ret_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
               "func_behavior": null,
               "decls": null,
               "added": [],
@@ -30396,7 +30982,424 @@
             },
             {
               "kind": "mem_cleanup",
-              "func_behavior": null,
+              "func_behavior": [
+                {
+                  "func": "__Blake2F_recv_0_0",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "alloc_bytes",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "assert",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "byte_at",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "calldatacopy",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                },
+                {
+                  "func": "calldatasize",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "capacity",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "cast__g0630",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "cast__gf0ab",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "compress",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_recv_abi_Blake2F_fallback",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Blake2F",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "downcast_truncate",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "downcast_unchecked",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "extend_over",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                },
+                {
+                  "func": "from_word",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "has__g65c1",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "has__g59e3",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "index_out_of_bounds",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "input",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "lane_at",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "core__lib__ptr__impl_MemBuffer_2cdf__len_50a9",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "impl_trait_MemBuffer__len",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "core__lib__ptr__impl_MemBuffer_2cdf__len_bc58",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "len__g79ff",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "mix",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                },
+                {
+                  "func": "new",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "new_uninit",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "next__g59e3",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "next__g65c1",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "prepare_copy_destination",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                },
+                {
+                  "func": "ptr__g79ff",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "impl_MemBuffer__ptr",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "range_has",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "impl_MemSlice__read_le__g6342",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "impl_MemBuffer__read_le__g6342",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "return_data",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "revert",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "rotate_right",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "rounds",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "set_len",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                },
+                {
+                  "func": "sign_extend",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "start__g59e3",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "start__g65c1",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "ten_rounds",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                },
+                {
+                  "func": "impl_trait_u256__to_word",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "impl_trait_u64__to_word",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "value_ptr",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "impl_trait_u64__wrapping_add",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "impl_trait_usize__wrapping_add",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "write_le",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                },
+                {
+                  "func": "zero_bytes",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": true,
+                  "mutates": false
+                }
+              ],
               "decls": null,
               "added": [],
               "removed": [],
@@ -31732,7 +32735,175 @@
               ]
             },
             {
-              "kind": "raw_memory_cleanup",
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "gvn",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "licm",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "checked_arith_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "merge_index_checks",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "range_branch_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "loop_strength_reduce",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_alloca_trees",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "reuse_terminal_word_buffers",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
               "func_behavior": null,
               "decls": null,
               "added": [],

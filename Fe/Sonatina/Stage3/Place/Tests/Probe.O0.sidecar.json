@@ -1,7 +1,8 @@
 {
-  "version": 11,
+  "version": 12,
   "object": "Probe",
   "ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256, i256, i256, i256, i256, i256, i256};\ntype @layout_1 = {i256, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256};\ntype @layout_2 = {i256, i256, i256, i256, i256, i256};\ntype @layout_3 = {i256, i256, i256, i256, i256, i256, i256, i256};\ntype @layout_4 = {i256};\ntype @layout_5 = {i256};\ntype @layout_6 = {i256};\ntype @layout_7 = {};\ntype @layout_8 = {@layout_7};\ntype @layout_9 = {@layout_5, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256};\ntype @layout_10 = {@layout_5, i256, i256, i256, i256, i256, i256};\ntype @layout_11 = {@layout_5, i256, i256, i256, i256, i256, i256, i256, i256};\ntype @layout_12 = {@layout_5, i256, i256, i256, i256, i256, i256, i256};\ntype @layout_13 = {i256, i256};\ntype @layout_14 = {i256, i256, i256};\n\nglobal private const @layout_0 $const_region_0 = {0, 1, 2, 3, 4, 5, 6};\n\nfunc private %__Probe_recv_0_0() -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_5 = call %zero;\n        v7.@layout_10 = agg.make @layout_10 v0 0.i256 1.i256 2.i256 3.i256 4.i256 5.i256;\n        call %emit__g0ea5 v7;\n        return 1.i256;\n}\n\nfunc private %__Probe_recv_0_1() -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_5 = call %zero;\n        v8.@layout_12 = agg.make @layout_12 v0 0.i256 1.i256 2.i256 3.i256 4.i256 5.i256 6.i256;\n        call %emit__g63a9 v8;\n        return 2.i256;\n}\n\nfunc private %__Probe_recv_0_2() -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_5 = call %zero;\n        v9.@layout_11 = agg.make @layout_11 v0 0.i256 1.i256 2.i256 3.i256 4.i256 5.i256 6.i256 7.i256;\n        call %emit__g9137 v9;\n        return 3.i256;\n}\n\nfunc private %__Probe_recv_0_3() -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_5 = call %zero;\n        v17.@layout_9 = agg.make @layout_9 v0 0.i256 1.i256 2.i256 3.i256 4.i256 5.i256 6.i256 7.i256 8.i256 9.i256 10.i256 11.i256 12.i256 13.i256 14.i256 15.i256;\n        call %emit__g67a1 v17;\n        return 4.i256;\n}\n\nfunc private %__Probe_recv_0_4() -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v7.constref<@layout_0> = const.ref $const_region_0;\n        v8.@layout_0 = const.load v7;\n        call %emit__ge983 v8;\n        return 5.i256;\n}\n\nfunc private %abi_field_size(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %payload_size__ge513 v0;\n        br 0.i1 block2 block3;\n\n    block2:\n        (v6.i256, v7.i1) = uaddo 32.i256 v2;\n        br v7 block5 block6;\n\n    block3:\n        jump block4;\n\n    block4:\n        return v2;\n\n    block5:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block6:\n        return v6;\n}\n\nfunc private %abi_payload_size__ge513(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %payload_size__ge513 v0;\n        return v2;\n}\n\nfunc private %abi_payload_size__gbe0b(noalias nocapture readonly v0.objref<@layout_0>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %payload_size__g03ae v0;\n        return v2;\n}\n\nfunc private %abi_payload_size__g5f0f(noalias nocapture readonly v0.objref<@layout_1>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %payload_size__ge758 v0;\n        return v2;\n}\n\nfunc private %abi_payload_size__gdcca(noalias nocapture readonly v0.objref<@layout_2>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %payload_size__gdac3 v0;\n        return v2;\n}\n\nfunc private %abi_payload_size__g5e20(noalias nocapture readonly v0.objref<@layout_3>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %payload_size__gc9ac v0;\n        return v2;\n}\n\nfunc private %abi_single_root_size(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %abi_field_size v0;\n        return v2;\n}\n\nfunc inline(always) private %alloc_bytes(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i1 = gt v0 18446744073709551615.i256;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert_word 1313373041.i32 65.i256;\n\n    block3:\n        jump block4;\n\n    block4:\n        v7.*i8 = evm_malloc v0;\n        v8.i256 = ptr_to_int v7 i256;\n        return v8;\n}\n\nfunc inline(always) private %alloc__g03ed() -> @layout_4 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_4 = call %alloc_uninit__g03ed;\n        v2.i256 = extract_value v0 0.i256;\n        call %zero_bytes v2 64.i256;\n        return v0;\n}\n\nfunc inline(always) private %alloc__g1d2b() -> @layout_4 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_4 = call %alloc_uninit__g1d2b;\n        v2.i256 = extract_value v0 0.i256;\n        call %zero_bytes v2 32.i256;\n        return v0;\n}\n\nfunc inline(always) private %alloc_uninit__g1d2b() -> @layout_4 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = call %alloc_bytes 32.i256;\n        v2.@layout_4 = agg.make @layout_4 v1;\n        return v2;\n}\n\nfunc inline(always) private %alloc_uninit__g03ed() -> @layout_4 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = call %alloc_bytes 64.i256;\n        v2.@layout_4 = agg.make @layout_4 v1;\n        return v2;\n}\n\nfunc inline(always) private %allocation_len(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i1 = gt v0 -1.i256;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert_word 1313373041.i32 65.i256;\n\n    block3:\n        jump block4;\n\n    block4:\n        v7.i256 = call %word_to_usize v0;\n        return v7;\n}\n\nfunc private %as_topic(v0.@layout_5) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 0.i256;\n        return v3;\n}\n\nfunc private %cast(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc inline(always) private %contract_init_abi_Probe() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        return;\n}\n\nfunc private %contract_init_root_Probe() {\n    block0:\n        jump block1;\n\n    block1:\n        call %contract_init_abi_Probe;\n        v1.i256 = sym_addr &Probe_runtime;\n        v2.i256 = sym_size &Probe_runtime;\n        evm_return_code v1 v2;\n}\n\nfunc private %contract_recv_abi_Probe_2832788365() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v4.objref<@layout_8> = obj.alloc @layout_8;\n        call %decode_runtime_args__gb019 v4;\n        v6.i256 = call %__Probe_recv_0_4;\n        call %return_value v6;\n        unreachable;\n}\n\nfunc private %contract_recv_abi_Probe_2845151427() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v4.objref<@layout_8> = obj.alloc @layout_8;\n        call %decode_runtime_args__g9363 v4;\n        v6.i256 = call %__Probe_recv_0_1;\n        call %return_value v6;\n        unreachable;\n}\n\nfunc private %contract_recv_abi_Probe_3182118503() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v4.objref<@layout_8> = obj.alloc @layout_8;\n        call %decode_runtime_args__g216e v4;\n        v6.i256 = call %__Probe_recv_0_3;\n        call %return_value v6;\n        unreachable;\n}\n\nfunc private %contract_recv_abi_Probe_3792669414() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v4.objref<@layout_8> = obj.alloc @layout_8;\n        call %decode_runtime_args__gc028 v4;\n        v6.i256 = call %__Probe_recv_0_0;\n        call %return_value v6;\n        unreachable;\n}\n\nfunc private %contract_recv_abi_Probe_438536203() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v4.objref<@layout_8> = obj.alloc @layout_8;\n        call %decode_runtime_args__g56f2 v4;\n        v6.i256 = call %__Probe_recv_0_2;\n        call %return_value v6;\n        unreachable;\n}\n\nfunc private %contract_runtime_root_Probe() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        v7.i32 = trunc v6 i32;\n        br_table v7 block3 (438536203.i32 block4) (-1462178931.i32 block5) (-1449815869.i32 block6) (-1112848793.i32 block7) (-502297882.i32 block8);\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block4:\n        call %contract_recv_abi_Probe_438536203;\n        unreachable;\n\n    block5:\n        call %contract_recv_abi_Probe_2832788365;\n        unreachable;\n\n    block6:\n        call %contract_recv_abi_Probe_2845151427;\n        unreachable;\n\n    block7:\n        call %contract_recv_abi_Probe_3182118503;\n        unreachable;\n\n    block8:\n        call %contract_recv_abi_Probe_3792669414;\n        unreachable;\n}\n\nfunc inline(always) private %impl_trait_EmitE7Data__decode_from__g8f43(v0.@layout_6, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        return;\n}\n\nfunc inline(always) private %impl_trait_EmitE7NoIdx__decode_from__g8f43(v0.@layout_6, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        return;\n}\n\nfunc inline(always) private %impl_trait_EmitE6Data__decode_from__g8f43(v0.@layout_6, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        return;\n}\n\nfunc inline(always) private %impl_trait_EmitE8Data__decode_from__g8f43(v0.@layout_6, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        return;\n}\n\nfunc inline(always) private %impl_trait_EmitE16Data__decode_from__g8f43(v0.@layout_6, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        return;\n}\n\nfunc inline(always) private %decode_from_prechecked_head__g1884(v0.@layout_6, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_trait_EmitE7NoIdx__decode_from__g8f43 v0 v1;\n        return;\n}\n\nfunc inline(always) private %decode_from_prechecked_head__g05de(v0.@layout_6, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_trait_EmitE8Data__decode_from__g8f43 v0 v1;\n        return;\n}\n\nfunc inline(always) private %decode_from_prechecked_head__gecdf(v0.@layout_6, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_trait_EmitE6Data__decode_from__g8f43 v0 v1;\n        return;\n}\n\nfunc inline(always) private %decode_from_prechecked_head__gddba(v0.@layout_6, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_trait_EmitE7Data__decode_from__g8f43 v0 v1;\n        return;\n}\n\nfunc inline(always) private %decode_from_prechecked_head__g547a(v0.@layout_6, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_trait_EmitE16Data__decode_from__g8f43 v0 v1;\n        return;\n}\n\nfunc inline(always) private %decode_runtime_args__g216e(noalias nocapture v0.objref<@layout_8>) {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_6 = call %input;\n        v3.i256 = call %len__g8f43 v1;\n        call %validate_runtime_head v3 4.i256 0.i256;\n        call %decode_from_prechecked_head__g547a v1 4.i256 v3;\n        return;\n}\n\nfunc inline(always) private %decode_runtime_args__gb019(noalias nocapture v0.objref<@layout_8>) {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_6 = call %input;\n        v3.i256 = call %len__g8f43 v1;\n        call %validate_runtime_head v3 4.i256 0.i256;\n        call %decode_from_prechecked_head__g1884 v1 4.i256 v3;\n        return;\n}\n\nfunc inline(always) private %decode_runtime_args__g56f2(noalias nocapture v0.objref<@layout_8>) {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_6 = call %input;\n        v3.i256 = call %len__g8f43 v1;\n        call %validate_runtime_head v3 4.i256 0.i256;\n        call %decode_from_prechecked_head__g05de v1 4.i256 v3;\n        return;\n}\n\nfunc inline(always) private %decode_runtime_args__g9363(noalias nocapture v0.objref<@layout_8>) {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_6 = call %input;\n        v3.i256 = call %len__g8f43 v1;\n        call %validate_runtime_head v3 4.i256 0.i256;\n        call %decode_from_prechecked_head__gddba v1 4.i256 v3;\n        return;\n}\n\nfunc inline(always) private %decode_runtime_args__gc028(noalias nocapture v0.objref<@layout_8>) {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_6 = call %input;\n        v3.i256 = call %len__g8f43 v1;\n        call %validate_runtime_head v3 4.i256 0.i256;\n        call %decode_from_prechecked_head__gecdf v1 4.i256 v3;\n        return;\n}\n\nfunc private %downcast_truncate(v0.i256) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %to_word v0;\n        br 0.i1 block2 block3;\n\n    block2:\n        v7.i256 = call %sign_extend v2 18446744073709551615.i256 0.i256;\n        v8.i64 = call %impl_trait_u64__from_word v7;\n        jump block4;\n\n    block3:\n        v10.i256 = and v2 18446744073709551615.i256;\n        v11.i64 = call %impl_trait_u64__from_word v10;\n        jump block4;\n\n    block4:\n        v12.i64 = phi (v8 block2) (v11 block3);\n        return v12;\n}\n\nfunc private %dynamic_payload_size(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v3.i256 = call %payload_size__ge513 v0;\n        return v3;\n\n    block3:\n        jump block4;\n\n    block4:\n        return 0.i256;\n}\n\nfunc inline(always) private %emit__g67a1(v0.@layout_9) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_trait_E16Data__emit__gcd5c v0;\n        return;\n}\n\nfunc inline(always) private %impl_trait_E7NoIdx__emit__gcd5c(v0.@layout_0) {\n    block0:\n        v1.objref<@layout_13> = obj.alloc @layout_13;\n        jump block1;\n\n    block1:\n        v4.i256 = extract_value v0 0.i256;\n        v6.i256 = extract_value v0 1.i256;\n        v8.i256 = extract_value v0 2.i256;\n        v10.i256 = extract_value v0 3.i256;\n        v12.i256 = extract_value v0 4.i256;\n        v14.i256 = extract_value v0 5.i256;\n        v16.i256 = extract_value v0 6.i256;\n        v17.@layout_0 = agg.make @layout_0 v4 v6 v8 v10 v12 v14 v16;\n        v18.@layout_14 = call %encode_abi_payload__gbe0b v17;\n        jump block3;\n\n    block2:\n        call %log1 v1 23911181597602640142382854228459705379546026769522919081884233800645931762626.i256;\n        jump block7;\n\n    block3:\n        v23.i256 = extract_value v18 0.i256;\n        v24.i256 = extract_value v18 1.i256;\n        jump block5;\n\n    block4:\n        jump block2;\n\n    block5:\n        v28.@layout_13 = agg.make @layout_13 v23 v24;\n        obj.store v1 v28;\n        jump block4;\n\n    block6:\n        return;\n\n    block7:\n        jump block9;\n\n    block8:\n        jump block6;\n\n    block9:\n        jump block8;\n}\n\nfunc inline(always) private %impl_trait_E6Data__emit__gcd5c(v0.@layout_10) {\n    block0:\n        v1.objref<@layout_13> = obj.alloc @layout_13;\n        jump block1;\n\n    block1:\n        v4.i256 = extract_value v0 1.i256;\n        v6.i256 = extract_value v0 2.i256;\n        v8.i256 = extract_value v0 3.i256;\n        v10.i256 = extract_value v0 4.i256;\n        v12.i256 = extract_value v0 5.i256;\n        v14.i256 = extract_value v0 6.i256;\n        v15.@layout_2 = agg.make @layout_2 v4 v6 v8 v10 v12 v14;\n        v16.@layout_14 = call %encode_abi_payload__gdcca v15;\n        jump block3;\n\n    block2:\n        v21.@layout_5 = extract_value v0 0.i256;\n        v22.i256 = call %as_topic v21;\n        call %log2 v1 52644212911083150201706626343000156125382936360601961401802817265402677021857.i256 v22;\n        jump block7;\n\n    block3:\n        v25.i256 = extract_value v16 0.i256;\n        v26.i256 = extract_value v16 1.i256;\n        jump block5;\n\n    block4:\n        jump block2;\n\n    block5:\n        v30.@layout_13 = agg.make @layout_13 v25 v26;\n        obj.store v1 v30;\n        jump block4;\n\n    block6:\n        return;\n\n    block7:\n        jump block9;\n\n    block8:\n        jump block6;\n\n    block9:\n        jump block8;\n}\n\nfunc inline(always) private %emit__g0ea5(v0.@layout_10) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_trait_E6Data__emit__gcd5c v0;\n        return;\n}\n\nfunc inline(always) private %impl_trait_E16Data__emit__gcd5c(v0.@layout_9) {\n    block0:\n        v1.objref<@layout_13> = obj.alloc @layout_13;\n        jump block1;\n\n    block1:\n        v4.i256 = extract_value v0 1.i256;\n        v6.i256 = extract_value v0 2.i256;\n        v8.i256 = extract_value v0 3.i256;\n        v10.i256 = extract_value v0 4.i256;\n        v12.i256 = extract_value v0 5.i256;\n        v14.i256 = extract_value v0 6.i256;\n        v16.i256 = extract_value v0 7.i256;\n        v18.i256 = extract_value v0 8.i256;\n        v20.i256 = extract_value v0 9.i256;\n        v22.i256 = extract_value v0 10.i256;\n        v24.i256 = extract_value v0 11.i256;\n        v26.i256 = extract_value v0 12.i256;\n        v28.i256 = extract_value v0 13.i256;\n        v30.i256 = extract_value v0 14.i256;\n        v32.i256 = extract_value v0 15.i256;\n        v34.i256 = extract_value v0 16.i256;\n        v35.@layout_1 = agg.make @layout_1 v4 v6 v8 v10 v12 v14 v16 v18 v20 v22 v24 v26 v28 v30 v32 v34;\n        v36.@layout_14 = call %encode_abi_payload__g5f0f v35;\n        jump block3;\n\n    block2:\n        v41.@layout_5 = extract_value v0 0.i256;\n        v42.i256 = call %as_topic v41;\n        call %log2 v1 55888848696498993512390119778849262881521088707738103728891630188619088351258.i256 v42;\n        jump block7;\n\n    block3:\n        v45.i256 = extract_value v36 0.i256;\n        v46.i256 = extract_value v36 1.i256;\n        jump block5;\n\n    block4:\n        jump block2;\n\n    block5:\n        v50.@layout_13 = agg.make @layout_13 v45 v46;\n        obj.store v1 v50;\n        jump block4;\n\n    block6:\n        return;\n\n    block7:\n        jump block9;\n\n    block8:\n        jump block6;\n\n    block9:\n        jump block8;\n}\n\nfunc inline(always) private %emit__g9137(v0.@layout_11) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_trait_E8Data__emit__gcd5c v0;\n        return;\n}\n\nfunc inline(always) private %emit__ge983(v0.@layout_0) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_trait_E7NoIdx__emit__gcd5c v0;\n        return;\n}\n\nfunc inline(always) private %emit__g63a9(v0.@layout_12) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_trait_E7Data__emit__gcd5c v0;\n        return;\n}\n\nfunc inline(always) private %impl_trait_E7Data__emit__gcd5c(v0.@layout_12) {\n    block0:\n        v1.objref<@layout_13> = obj.alloc @layout_13;\n        jump block1;\n\n    block1:\n        v4.i256 = extract_value v0 1.i256;\n        v6.i256 = extract_value v0 2.i256;\n        v8.i256 = extract_value v0 3.i256;\n        v10.i256 = extract_value v0 4.i256;\n        v12.i256 = extract_value v0 5.i256;\n        v14.i256 = extract_value v0 6.i256;\n        v16.i256 = extract_value v0 7.i256;\n        v17.@layout_0 = agg.make @layout_0 v4 v6 v8 v10 v12 v14 v16;\n        v18.@layout_14 = call %encode_abi_payload__gbe0b v17;\n        jump block3;\n\n    block2:\n        v23.@layout_5 = extract_value v0 0.i256;\n        v24.i256 = call %as_topic v23;\n        call %log2 v1 33094542258422408837181916175372807581707039120689516795636907471547823961167.i256 v24;\n        jump block7;\n\n    block3:\n        v27.i256 = extract_value v18 0.i256;\n        v28.i256 = extract_value v18 1.i256;\n        jump block5;\n\n    block4:\n        jump block2;\n\n    block5:\n        v32.@layout_13 = agg.make @layout_13 v27 v28;\n        obj.store v1 v32;\n        jump block4;\n\n    block6:\n        return;\n\n    block7:\n        jump block9;\n\n    block8:\n        jump block6;\n\n    block9:\n        jump block8;\n}\n\nfunc inline(always) private %impl_trait_E8Data__emit__gcd5c(v0.@layout_11) {\n    block0:\n        v1.objref<@layout_13> = obj.alloc @layout_13;\n        jump block1;\n\n    block1:\n        v4.i256 = extract_value v0 1.i256;\n        v6.i256 = extract_value v0 2.i256;\n        v8.i256 = extract_value v0 3.i256;\n        v10.i256 = extract_value v0 4.i256;\n        v12.i256 = extract_value v0 5.i256;\n        v14.i256 = extract_value v0 6.i256;\n        v16.i256 = extract_value v0 7.i256;\n        v18.i256 = extract_value v0 8.i256;\n        v19.@layout_3 = agg.make @layout_3 v4 v6 v8 v10 v12 v14 v16 v18;\n        v20.@layout_14 = call %encode_abi_payload__g5e20 v19;\n        jump block3;\n\n    block2:\n        v25.@layout_5 = extract_value v0 0.i256;\n        v26.i256 = call %as_topic v25;\n        call %log2 v1 32471446122358156854650546941541261334864020693493560026516720250056896836600.i256 v26;\n        jump block7;\n\n    block3:\n        v29.i256 = extract_value v20 0.i256;\n        v30.i256 = extract_value v20 1.i256;\n        jump block5;\n\n    block4:\n        jump block2;\n\n    block5:\n        v34.@layout_13 = agg.make @layout_13 v29 v30;\n        obj.store v1 v34;\n        jump block4;\n\n    block6:\n        return;\n\n    block7:\n        jump block9;\n\n    block8:\n        jump block6;\n\n    block9:\n        jump block8;\n}\n\nfunc inline(always) private %encode__gc98e(noalias nocapture readonly v0.objref<@layout_1>, v1.@layout_13) {\n    block0:\n        jump block1;\n\n    block1:\n        v4.objref<i256> = obj.proj v0 0.i256;\n        v6.objref<i256> = obj.proj v0 1.i256;\n        v8.objref<i256> = obj.proj v0 2.i256;\n        v10.objref<i256> = obj.proj v0 3.i256;\n        v12.objref<i256> = obj.proj v0 4.i256;\n        v14.objref<i256> = obj.proj v0 5.i256;\n        v16.objref<i256> = obj.proj v0 6.i256;\n        v18.objref<i256> = obj.proj v0 7.i256;\n        v20.objref<i256> = obj.proj v0 8.i256;\n        v22.objref<i256> = obj.proj v0 9.i256;\n        v24.objref<i256> = obj.proj v0 10.i256;\n        v26.objref<i256> = obj.proj v0 11.i256;\n        v28.objref<i256> = obj.proj v0 12.i256;\n        v30.objref<i256> = obj.proj v0 13.i256;\n        v32.objref<i256> = obj.proj v0 14.i256;\n        v34.objref<i256> = obj.proj v0 15.i256;\n        v37.@layout_13 = call %tail v1 512.i256;\n        v53.i256 = obj.load v4;\n        v54.@layout_13 = call %encode_field v53 v1 0.i256 v37;\n        v55.i256 = obj.load v6;\n        v56.@layout_13 = call %encode_field v55 v1 32.i256 v54;\n        v57.i256 = obj.load v8;\n        v58.@layout_13 = call %encode_field v57 v1 64.i256 v56;\n        v59.i256 = obj.load v10;\n        v60.@layout_13 = call %encode_field v59 v1 96.i256 v58;\n        v61.i256 = obj.load v12;\n        v62.@layout_13 = call %encode_field v61 v1 128.i256 v60;\n        v63.i256 = obj.load v14;\n        v64.@layout_13 = call %encode_field v63 v1 160.i256 v62;\n        v65.i256 = obj.load v16;\n        v66.@layout_13 = call %encode_field v65 v1 192.i256 v64;\n        v67.i256 = obj.load v18;\n        v68.@layout_13 = call %encode_field v67 v1 224.i256 v66;\n        v69.i256 = obj.load v20;\n        v70.@layout_13 = call %encode_field v69 v1 256.i256 v68;\n        v71.i256 = obj.load v22;\n        v72.@layout_13 = call %encode_field v71 v1 288.i256 v70;\n        v73.i256 = obj.load v24;\n        v74.@layout_13 = call %encode_field v73 v1 320.i256 v72;\n        v75.i256 = obj.load v26;\n        v76.@layout_13 = call %encode_field v75 v1 352.i256 v74;\n        v77.i256 = obj.load v28;\n        v78.@layout_13 = call %encode_field v77 v1 384.i256 v76;\n        v79.i256 = obj.load v30;\n        v80.@layout_13 = call %encode_field v79 v1 416.i256 v78;\n        v81.i256 = obj.load v32;\n        v82.@layout_13 = call %encode_field v81 v1 448.i256 v80;\n        v83.i256 = obj.load v34;\n        v84.@layout_13 = call %encode_field v83 v1 480.i256 v82;\n        return;\n}\n\nfunc inline(always) private %encode__g2401(noalias nocapture readonly v0.objref<@layout_3>, v1.@layout_13) {\n    block0:\n        jump block1;\n\n    block1:\n        v4.objref<i256> = obj.proj v0 0.i256;\n        v6.objref<i256> = obj.proj v0 1.i256;\n        v8.objref<i256> = obj.proj v0 2.i256;\n        v10.objref<i256> = obj.proj v0 3.i256;\n        v12.objref<i256> = obj.proj v0 4.i256;\n        v14.objref<i256> = obj.proj v0 5.i256;\n        v16.objref<i256> = obj.proj v0 6.i256;\n        v18.objref<i256> = obj.proj v0 7.i256;\n        v21.@layout_13 = call %tail v1 256.i256;\n        v29.i256 = obj.load v4;\n        v30.@layout_13 = call %encode_field v29 v1 0.i256 v21;\n        v31.i256 = obj.load v6;\n        v32.@layout_13 = call %encode_field v31 v1 32.i256 v30;\n        v33.i256 = obj.load v8;\n        v34.@layout_13 = call %encode_field v33 v1 64.i256 v32;\n        v35.i256 = obj.load v10;\n        v36.@layout_13 = call %encode_field v35 v1 96.i256 v34;\n        v37.i256 = obj.load v12;\n        v38.@layout_13 = call %encode_field v37 v1 128.i256 v36;\n        v39.i256 = obj.load v14;\n        v40.@layout_13 = call %encode_field v39 v1 160.i256 v38;\n        v41.i256 = obj.load v16;\n        v42.@layout_13 = call %encode_field v41 v1 192.i256 v40;\n        v43.i256 = obj.load v18;\n        v44.@layout_13 = call %encode_field v43 v1 224.i256 v42;\n        return;\n}\n\nfunc inline(always) private %encode__g6000(noalias nocapture readonly v0.objref<@layout_0>, v1.@layout_13) {\n    block0:\n        jump block1;\n\n    block1:\n        v4.objref<i256> = obj.proj v0 0.i256;\n        v6.objref<i256> = obj.proj v0 1.i256;\n        v8.objref<i256> = obj.proj v0 2.i256;\n        v10.objref<i256> = obj.proj v0 3.i256;\n        v12.objref<i256> = obj.proj v0 4.i256;\n        v14.objref<i256> = obj.proj v0 5.i256;\n        v16.objref<i256> = obj.proj v0 6.i256;\n        v19.@layout_13 = call %tail v1 224.i256;\n        v26.i256 = obj.load v4;\n        v27.@layout_13 = call %encode_field v26 v1 0.i256 v19;\n        v28.i256 = obj.load v6;\n        v29.@layout_13 = call %encode_field v28 v1 32.i256 v27;\n        v30.i256 = obj.load v8;\n        v31.@layout_13 = call %encode_field v30 v1 64.i256 v29;\n        v32.i256 = obj.load v10;\n        v33.@layout_13 = call %encode_field v32 v1 96.i256 v31;\n        v34.i256 = obj.load v12;\n        v35.@layout_13 = call %encode_field v34 v1 128.i256 v33;\n        v36.i256 = obj.load v14;\n        v37.@layout_13 = call %encode_field v36 v1 160.i256 v35;\n        v38.i256 = obj.load v16;\n        v39.@layout_13 = call %encode_field v38 v1 192.i256 v37;\n        return;\n}\n\nfunc inline(always) private %encode__gf13e(v0.i256, v1.@layout_13) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_AbiFrame__store_word v1 0.i256 v0;\n        return;\n}\n\nfunc inline(always) private %encode__g6587(noalias nocapture readonly v0.objref<@layout_2>, v1.@layout_13) {\n    block0:\n        jump block1;\n\n    block1:\n        v4.objref<i256> = obj.proj v0 0.i256;\n        v6.objref<i256> = obj.proj v0 1.i256;\n        v8.objref<i256> = obj.proj v0 2.i256;\n        v10.objref<i256> = obj.proj v0 3.i256;\n        v12.objref<i256> = obj.proj v0 4.i256;\n        v14.objref<i256> = obj.proj v0 5.i256;\n        v17.@layout_13 = call %tail v1 192.i256;\n        v23.i256 = obj.load v4;\n        v24.@layout_13 = call %encode_field v23 v1 0.i256 v17;\n        v25.i256 = obj.load v6;\n        v26.@layout_13 = call %encode_field v25 v1 32.i256 v24;\n        v27.i256 = obj.load v8;\n        v28.@layout_13 = call %encode_field v27 v1 64.i256 v26;\n        v29.i256 = obj.load v10;\n        v30.@layout_13 = call %encode_field v29 v1 96.i256 v28;\n        v31.i256 = obj.load v12;\n        v32.@layout_13 = call %encode_field v31 v1 128.i256 v30;\n        v33.i256 = obj.load v14;\n        v34.@layout_13 = call %encode_field v33 v1 160.i256 v32;\n        return;\n}\n\nfunc inline(always) private %encode_abi_payload__g5e20(v0.@layout_3) -> @layout_14 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.@layout_14 = call %encode_alloc__g3705 v0;\n        return v2;\n}\n\nfunc inline(always) private %encode_abi_payload__g5f0f(v0.@layout_1) -> @layout_14 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.@layout_14 = call %encode_alloc__g7821 v0;\n        return v2;\n}\n\nfunc inline(always) private %encode_abi_payload__gbe0b(v0.@layout_0) -> @layout_14 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.@layout_14 = call %encode_alloc__ga982 v0;\n        return v2;\n}\n\nfunc inline(always) private %encode_abi_payload__gdcca(v0.@layout_2) -> @layout_14 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.@layout_14 = call %encode_alloc__gf641 v0;\n        return v2;\n}\n\nfunc inline(always) private %encode_alloc__gac80(v0.i256) -> @layout_14 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %abi_payload_size__ge513 v0;\n        v3.i256 = call %allocation_len v2;\n        v4.@layout_14 = call %impl_MemBuffer__new v3;\n        v5.i256 = call %impl_MemBuffer__ptr v4;\n        v6.@layout_13 = call %from_raw_parts v5 v2;\n        call %encode__gf13e v0 v6;\n        return v4;\n}\n\nfunc inline(always) private %encode_alloc__g3705(v0.@layout_3) -> @layout_14 {\n    block0:\n        v1.objref<@layout_3> = obj.alloc @layout_3;\n        obj.store v1 v0;\n        jump block1;\n\n    block1:\n        v2.i256 = call %abi_payload_size__g5e20 v1;\n        v3.i256 = call %allocation_len v2;\n        v4.@layout_14 = call %impl_MemBuffer__new v3;\n        v5.i256 = call %impl_MemBuffer__ptr v4;\n        v6.@layout_13 = call %from_raw_parts v5 v2;\n        call %encode__g2401 v1 v6;\n        return v4;\n}\n\nfunc inline(always) private %encode_alloc__gf641(v0.@layout_2) -> @layout_14 {\n    block0:\n        v1.objref<@layout_2> = obj.alloc @layout_2;\n        obj.store v1 v0;\n        jump block1;\n\n    block1:\n        v2.i256 = call %abi_payload_size__gdcca v1;\n        v3.i256 = call %allocation_len v2;\n        v4.@layout_14 = call %impl_MemBuffer__new v3;\n        v5.i256 = call %impl_MemBuffer__ptr v4;\n        v6.@layout_13 = call %from_raw_parts v5 v2;\n        call %encode__g6587 v1 v6;\n        return v4;\n}\n\nfunc inline(always) private %encode_alloc__ga982(v0.@layout_0) -> @layout_14 {\n    block0:\n        v1.objref<@layout_0> = obj.alloc @layout_0;\n        obj.store v1 v0;\n        jump block1;\n\n    block1:\n        v2.i256 = call %abi_payload_size__gbe0b v1;\n        v3.i256 = call %allocation_len v2;\n        v4.@layout_14 = call %impl_MemBuffer__new v3;\n        v5.i256 = call %impl_MemBuffer__ptr v4;\n        v6.@layout_13 = call %from_raw_parts v5 v2;\n        call %encode__g6000 v1 v6;\n        return v4;\n}\n\nfunc inline(always) private %encode_alloc__g7821(v0.@layout_1) -> @layout_14 {\n    block0:\n        v1.objref<@layout_1> = obj.alloc @layout_1;\n        obj.store v1 v0;\n        jump block1;\n\n    block1:\n        v2.i256 = call %abi_payload_size__g5f0f v1;\n        v3.i256 = call %allocation_len v2;\n        v4.@layout_14 = call %impl_MemBuffer__new v3;\n        v5.i256 = call %impl_MemBuffer__ptr v4;\n        v6.@layout_13 = call %from_raw_parts v5 v2;\n        call %encode__gc98e v1 v6;\n        return v4;\n}\n\nfunc inline(always) private %encode_field(v0.i256, v1.@layout_13, v2.i256, v3.@layout_13) -> @layout_13 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v6.i256 = call %payload_size__ge513 v0;\n        v8.i256 = call %impl_AbiFrame__len v1;\n        v10.i256 = call %impl_AbiFrame__len v3;\n        v11.i256 = sub v8 v10;\n        call %impl_AbiFrame__store_word v1 v2 v11;\n        v15.@layout_13 = call %slice v3 0.i256 v6;\n        call %encode__gf13e v0 v15;\n        v16.@layout_13 = call %tail v3 v6;\n        return v16;\n\n    block3:\n        jump block4;\n\n    block4:\n        v20.@layout_13 = call %slice v1 v2 32.i256;\n        call %encode__gf13e v0 v20;\n        return v3;\n}\n\nfunc inline(always) private %encode_return_alloc(v0.i256) -> @layout_14 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v3.@layout_14 = call %encode_alloc__gac80 v0;\n        return v3;\n\n    block3:\n        jump block4;\n\n    block4:\n        v5.@layout_14 = call %encode_single_root_alloc v0;\n        return v5;\n}\n\nfunc inline(always) private %encode_single_root_alloc(v0.i256) -> @layout_14 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %abi_single_root_size v0;\n        v3.i256 = call %allocation_len v2;\n        v4.@layout_14 = call %impl_MemBuffer__new v3;\n        v5.i256 = call %impl_MemBuffer__ptr v4;\n        v6.@layout_13 = call %from_raw_parts v5 v2;\n        v9.@layout_13 = call %tail v6 32.i256;\n        v10.@layout_13 = call %encode_field v0 v6 0.i256 v9;\n        return v4;\n}\n\nfunc inline(always) private %from_raw_parts(v0.i256, v1.i256) -> @layout_13 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.@layout_13 = agg.make @layout_13 v0 v1;\n        return v4;\n}\n\nfunc private %impl_trait_u64__from_word(v0.i256) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i64 = trunc v0 i64;\n        return v2;\n}\n\nfunc private %impl_trait_i256__from_word(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc private %index_out_of_bounds() {\n    block0:\n        jump block1;\n\n    block1:\n        evm_revert_word 1313373041.i32 50.i256;\n}\n\nfunc private %input() -> @layout_6 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_6 = call %impl_CallData__new;\n        return v0;\n}\n\nfunc inline(always) private %len__g8f43(v0.@layout_6) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i64 = call %size v0;\n        v3.i256 = zext v2 i256;\n        return v3;\n}\n\nfunc inline(always) private %impl_AbiFrame__len(v0.@layout_13) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 1.i256;\n        return v3;\n}\n\nfunc private %len__g79ff(noalias nocapture readonly v0.objref<@layout_13>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 1.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc private %log1(noalias nocapture readonly v0.objref<@layout_13>, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = call %ptr__g79ff v0;\n        v4.i256 = call %len__g79ff v0;\n        evm_log1 v3 v4 v1;\n        return;\n}\n\nfunc private %log2(noalias nocapture readonly v0.objref<@layout_13>, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i256 = call %ptr__g79ff v0;\n        v5.i256 = call %len__g79ff v0;\n        evm_log2 v4 v5 v1 v2;\n        return;\n}\n\nfunc inline(always) private %impl_CallData__new() -> @layout_6 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_6 = agg.make @layout_6 0.i256;\n        return v1;\n}\n\nfunc private %impl_MemBuffer__new(v0.i256) -> @layout_14 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.@layout_14 = call %new_uninit v0;\n        v4.i256 = extract_value v2 0.i256;\n        call %zero_bytes v4 v0;\n        return v2;\n}\n\nfunc private %new_uninit(v0.i256) -> @layout_14 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %alloc_bytes v0;\n        v3.@layout_14 = agg.make @layout_14 v2 v0 v0;\n        return v3;\n}\n\nfunc inline(always) private %payload_size__g03ae(noalias nocapture readonly v0.objref<@layout_0>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.objref<i256> = obj.proj v0 0.i256;\n        v5.i256 = obj.load v4;\n        v6.i256 = call %dynamic_payload_size v5;\n        v7.i256 = add 224.i256 v6;\n        v9.objref<i256> = obj.proj v0 1.i256;\n        v10.i256 = obj.load v9;\n        v11.i256 = call %dynamic_payload_size v10;\n        v12.i256 = add v7 v11;\n        v14.objref<i256> = obj.proj v0 2.i256;\n        v15.i256 = obj.load v14;\n        v16.i256 = call %dynamic_payload_size v15;\n        v17.i256 = add v12 v16;\n        v19.objref<i256> = obj.proj v0 3.i256;\n        v20.i256 = obj.load v19;\n        v21.i256 = call %dynamic_payload_size v20;\n        v22.i256 = add v17 v21;\n        v24.objref<i256> = obj.proj v0 4.i256;\n        v25.i256 = obj.load v24;\n        v26.i256 = call %dynamic_payload_size v25;\n        v27.i256 = add v22 v26;\n        v29.objref<i256> = obj.proj v0 5.i256;\n        v30.i256 = obj.load v29;\n        v31.i256 = call %dynamic_payload_size v30;\n        v32.i256 = add v27 v31;\n        v34.objref<i256> = obj.proj v0 6.i256;\n        v35.i256 = obj.load v34;\n        v36.i256 = call %dynamic_payload_size v35;\n        v37.i256 = add v32 v36;\n        return v37;\n}\n\nfunc inline(always) private %payload_size__gdac3(noalias nocapture readonly v0.objref<@layout_2>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.objref<i256> = obj.proj v0 0.i256;\n        v5.i256 = obj.load v4;\n        v6.i256 = call %dynamic_payload_size v5;\n        v7.i256 = add 192.i256 v6;\n        v9.objref<i256> = obj.proj v0 1.i256;\n        v10.i256 = obj.load v9;\n        v11.i256 = call %dynamic_payload_size v10;\n        v12.i256 = add v7 v11;\n        v14.objref<i256> = obj.proj v0 2.i256;\n        v15.i256 = obj.load v14;\n        v16.i256 = call %dynamic_payload_size v15;\n        v17.i256 = add v12 v16;\n        v19.objref<i256> = obj.proj v0 3.i256;\n        v20.i256 = obj.load v19;\n        v21.i256 = call %dynamic_payload_size v20;\n        v22.i256 = add v17 v21;\n        v24.objref<i256> = obj.proj v0 4.i256;\n        v25.i256 = obj.load v24;\n        v26.i256 = call %dynamic_payload_size v25;\n        v27.i256 = add v22 v26;\n        v29.objref<i256> = obj.proj v0 5.i256;\n        v30.i256 = obj.load v29;\n        v31.i256 = call %dynamic_payload_size v30;\n        v32.i256 = add v27 v31;\n        return v32;\n}\n\nfunc inline(always) private %payload_size__ge758(noalias nocapture readonly v0.objref<@layout_1>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.objref<i256> = obj.proj v0 0.i256;\n        v5.i256 = obj.load v4;\n        v6.i256 = call %dynamic_payload_size v5;\n        v7.i256 = add 512.i256 v6;\n        v9.objref<i256> = obj.proj v0 1.i256;\n        v10.i256 = obj.load v9;\n        v11.i256 = call %dynamic_payload_size v10;\n        v12.i256 = add v7 v11;\n        v14.objref<i256> = obj.proj v0 2.i256;\n        v15.i256 = obj.load v14;\n        v16.i256 = call %dynamic_payload_size v15;\n        v17.i256 = add v12 v16;\n        v19.objref<i256> = obj.proj v0 3.i256;\n        v20.i256 = obj.load v19;\n        v21.i256 = call %dynamic_payload_size v20;\n        v22.i256 = add v17 v21;\n        v24.objref<i256> = obj.proj v0 4.i256;\n        v25.i256 = obj.load v24;\n        v26.i256 = call %dynamic_payload_size v25;\n        v27.i256 = add v22 v26;\n        v29.objref<i256> = obj.proj v0 5.i256;\n        v30.i256 = obj.load v29;\n        v31.i256 = call %dynamic_payload_size v30;\n        v32.i256 = add v27 v31;\n        v34.objref<i256> = obj.proj v0 6.i256;\n        v35.i256 = obj.load v34;\n        v36.i256 = call %dynamic_payload_size v35;\n        v37.i256 = add v32 v36;\n        v39.objref<i256> = obj.proj v0 7.i256;\n        v40.i256 = obj.load v39;\n        v41.i256 = call %dynamic_payload_size v40;\n        v42.i256 = add v37 v41;\n        v44.objref<i256> = obj.proj v0 8.i256;\n        v45.i256 = obj.load v44;\n        v46.i256 = call %dynamic_payload_size v45;\n        v47.i256 = add v42 v46;\n        v49.objref<i256> = obj.proj v0 9.i256;\n        v50.i256 = obj.load v49;\n        v51.i256 = call %dynamic_payload_size v50;\n        v52.i256 = add v47 v51;\n        v54.objref<i256> = obj.proj v0 10.i256;\n        v55.i256 = obj.load v54;\n        v56.i256 = call %dynamic_payload_size v55;\n        v57.i256 = add v52 v56;\n        v59.objref<i256> = obj.proj v0 11.i256;\n        v60.i256 = obj.load v59;\n        v61.i256 = call %dynamic_payload_size v60;\n        v62.i256 = add v57 v61;\n        v64.objref<i256> = obj.proj v0 12.i256;\n        v65.i256 = obj.load v64;\n        v66.i256 = call %dynamic_payload_size v65;\n        v67.i256 = add v62 v66;\n        v69.objref<i256> = obj.proj v0 13.i256;\n        v70.i256 = obj.load v69;\n        v71.i256 = call %dynamic_payload_size v70;\n        v72.i256 = add v67 v71;\n        v74.objref<i256> = obj.proj v0 14.i256;\n        v75.i256 = obj.load v74;\n        v76.i256 = call %dynamic_payload_size v75;\n        v77.i256 = add v72 v76;\n        v79.objref<i256> = obj.proj v0 15.i256;\n        v80.i256 = obj.load v79;\n        v81.i256 = call %dynamic_payload_size v80;\n        v82.i256 = add v77 v81;\n        return v82;\n}\n\nfunc inline(always) private %payload_size__gc9ac(noalias nocapture readonly v0.objref<@layout_3>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.objref<i256> = obj.proj v0 0.i256;\n        v5.i256 = obj.load v4;\n        v6.i256 = call %dynamic_payload_size v5;\n        v7.i256 = add 256.i256 v6;\n        v9.objref<i256> = obj.proj v0 1.i256;\n        v10.i256 = obj.load v9;\n        v11.i256 = call %dynamic_payload_size v10;\n        v12.i256 = add v7 v11;\n        v14.objref<i256> = obj.proj v0 2.i256;\n        v15.i256 = obj.load v14;\n        v16.i256 = call %dynamic_payload_size v15;\n        v17.i256 = add v12 v16;\n        v19.objref<i256> = obj.proj v0 3.i256;\n        v20.i256 = obj.load v19;\n        v21.i256 = call %dynamic_payload_size v20;\n        v22.i256 = add v17 v21;\n        v24.objref<i256> = obj.proj v0 4.i256;\n        v25.i256 = obj.load v24;\n        v26.i256 = call %dynamic_payload_size v25;\n        v27.i256 = add v22 v26;\n        v29.objref<i256> = obj.proj v0 5.i256;\n        v30.i256 = obj.load v29;\n        v31.i256 = call %dynamic_payload_size v30;\n        v32.i256 = add v27 v31;\n        v34.objref<i256> = obj.proj v0 6.i256;\n        v35.i256 = obj.load v34;\n        v36.i256 = call %dynamic_payload_size v35;\n        v37.i256 = add v32 v36;\n        v39.objref<i256> = obj.proj v0 7.i256;\n        v40.i256 = obj.load v39;\n        v41.i256 = call %dynamic_payload_size v40;\n        v42.i256 = add v37 v41;\n        return v42;\n}\n\nfunc private %payload_size__ge513(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return 32.i256;\n}\n\nfunc inline(always) private %ptr__g03ed(v0.@layout_4) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 0.i256;\n        return v3;\n}\n\nfunc private %ptr__g79ff(noalias nocapture readonly v0.objref<@layout_13>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 0.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc private %impl_MemBuffer__ptr(v0.@layout_14) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 0.i256;\n        return v3;\n}\n\nfunc inline(always) private %ptr__g1d2b(v0.@layout_4) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 0.i256;\n        return v3;\n}\n\nfunc inline(always) private %ptr_offset(v0.i256, v1.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = call %word_to_usize v1;\n        v5.i256 = add v0 v3;\n        return v5;\n}\n\nfunc private %return_bytes(noalias nocapture readonly v0.objref<@layout_13>) {\n    block0:\n        jump block1;\n\n    block1:\n        call %return_data v0;\n        unreachable;\n}\n\nfunc private %return_data(noalias nocapture readonly v0.objref<@layout_13>) {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %ptr__g79ff v0;\n        v3.i256 = call %len__g79ff v0;\n        evm_return v2 v3;\n}\n\nfunc private %return_value(v0.i256) {\n    block0:\n        v1.objref<@layout_13> = obj.alloc @layout_13;\n        v2.objref<@layout_13> = obj.alloc @layout_13;\n        v3.objref<@layout_13> = obj.alloc @layout_13;\n        v4.objref<@layout_13> = obj.alloc @layout_13;\n        jump block1;\n\n    block1:\n        br 1.i1 block2 block3;\n\n    block2:\n        br 1.i1 block4 block5;\n\n    block3:\n        v9.@layout_14 = call %encode_return_alloc v0;\n        jump block9;\n\n    block4:\n        v10.@layout_4 = call %alloc__g1d2b;\n        v11.i256 = call %ptr__g1d2b v10;\n        v12.@layout_13 = call %from_raw_parts v11 32.i256;\n        call %encode__gf13e v0 v12;\n        v15.i256 = call %ptr__g1d2b v10;\n        jump block13;\n\n    block5:\n        br 1.i1 block6 block7;\n\n    block6:\n        v17.@layout_4 = call %alloc__g03ed;\n        v18.i256 = call %ptr__g03ed v17;\n        v19.@layout_13 = call %from_raw_parts v18 32.i256;\n        call %encode__gf13e v0 v19;\n        v21.i256 = call %ptr__g03ed v17;\n        jump block15;\n\n    block7:\n        v22.@layout_14 = call %impl_MemBuffer__new 32.i256;\n        v23.i256 = call %impl_MemBuffer__ptr v22;\n        v24.@layout_13 = call %from_raw_parts v23 32.i256;\n        call %encode__gf13e v0 v24;\n        jump block17;\n\n    block8:\n        call %return_bytes v1;\n        unreachable;\n\n    block9:\n        v29.i256 = extract_value v9 0.i256;\n        v31.i256 = extract_value v9 1.i256;\n        jump block11;\n\n    block10:\n        jump block8;\n\n    block11:\n        v35.@layout_13 = agg.make @layout_13 v29 v31;\n        obj.store v1 v35;\n        jump block10;\n\n    block12:\n        call %return_data v2;\n        unreachable;\n\n    block13:\n        v39.@layout_13 = agg.make @layout_13 v15 32.i256;\n        obj.store v2 v39;\n        jump block12;\n\n    block14:\n        call %return_data v3;\n        unreachable;\n\n    block15:\n        v43.@layout_13 = agg.make @layout_13 v21 32.i256;\n        obj.store v3 v43;\n        jump block14;\n\n    block16:\n        call %return_data v4;\n        unreachable;\n\n    block17:\n        v46.i256 = extract_value v22 0.i256;\n        v47.i256 = extract_value v22 1.i256;\n        jump block19;\n\n    block18:\n        jump block16;\n\n    block19:\n        v51.@layout_13 = agg.make @layout_13 v46 v47;\n        obj.store v4 v51;\n        jump block18;\n}\n\nfunc private %sign_extend(v0.i256, v1.i256, v2.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i256 = and v0 v1;\n        v7.i256 = and v5 v2;\n        v9.i1 = eq v7 0.i256;\n        v10.i1 = is_zero v9;\n        br v10 block2 block3;\n\n    block2:\n        v13.i256 = xor -1.i256 v1;\n        v15.i256 = or v5 v13;\n        jump block4;\n\n    block3:\n        jump block4;\n\n    block4:\n        v17.i256 = phi (v15 block2) (v5 block3);\n        return v17;\n}\n\nfunc inline(always) private %size(v0.@layout_6) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_calldata_size;\n        v4.i256 = extract_value v0 0.i256;\n        v5.i1 = gt v4 v1;\n        br v5 block2 block3;\n\n    block2:\n        jump block4;\n\n    block3:\n        v8.i256 = extract_value v0 0.i256;\n        (v10.i256, v11.i1) = usubo v1 v8;\n        br v11 block5 block6;\n\n    block4:\n        v15.i64 = phi (0.i64 block2) (v14 block6);\n        return v15;\n\n    block5:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block6:\n        v14.i64 = call %downcast_truncate v10;\n        jump block4;\n}\n\nfunc inline(always) private %slice(v0.@layout_13, v1.i256, v2.i256) -> @layout_13 {\n    block0:\n        jump block1;\n\n    block1:\n        v6.i256 = extract_value v0 1.i256;\n        v7.i1 = gt v1 v6;\n        br v7 block2 block5;\n\n    block2:\n        call %index_out_of_bounds;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v10.i256 = extract_value v0 0.i256;\n        v12.i256 = call %ptr_offset v10 v1;\n        v14.@layout_13 = agg.make @layout_13 v12 v2;\n        return v14;\n\n    block5:\n        v17.i256 = extract_value v0 1.i256;\n        v19.i256 = sub v17 v1;\n        v20.i1 = gt v2 v19;\n        br v20 block2 block3;\n}\n\nfunc private %lib__abi__store_word(v0.i256, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i256 = call %cast v0;\n        mstore v4 v1 i256;\n        return;\n}\n\nfunc inline(always) private %impl_AbiFrame__store_word(v0.@layout_13, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v6.@layout_13 = call %slice v0 v1 32.i256;\n        v8.i256 = extract_value v6 0.i256;\n        call %lib__abi__store_word v8 v2;\n        return;\n}\n\nfunc inline(always) private %tail(v0.@layout_13, v1.i256) -> @layout_13 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i256 = extract_value v0 1.i256;\n        v6.i1 = gt v1 v5;\n        br v6 block2 block3;\n\n    block2:\n        call %index_out_of_bounds;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v9.i256 = extract_value v0 0.i256;\n        v11.i256 = call %ptr_offset v9 v1;\n        v12.i256 = extract_value v0 1.i256;\n        v13.i256 = sub v12 v1;\n        v14.@layout_13 = agg.make @layout_13 v11 v13;\n        return v14;\n}\n\nfunc private %to_word(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc inline(always) private %validate_runtime_head(v0.i256, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i1 = eq v2 0.i256;\n        v6.i1 = is_zero v5;\n        br v6 block2 block3;\n\n    block2:\n        v9.i256 = sub v0 v1;\n        v10.i256 = call %impl_trait_i256__from_word v9;\n        v12.i256 = call %impl_trait_i256__from_word v2;\n        v13.i1 = slt v10 v12;\n        br v13 block5 block6;\n\n    block3:\n        jump block4;\n\n    block4:\n        return;\n\n    block5:\n        evm_revert 0.i256 0.i256;\n\n    block6:\n        jump block7;\n\n    block7:\n        jump block4;\n}\n\nfunc inline(always) private %word_to_usize(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc private %zero() -> @layout_5 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_5 = agg.make @layout_5 0.i256;\n        return v1;\n}\n\nfunc private %zero_bytes(v0.i256, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        memzero v0 v1;\n        return;\n}\n\n\nobject @Probe {\n    section init {\n        entry %contract_init_root_Probe;\n        embed .runtime as &Probe_runtime;\n    }\n    section runtime {\n        entry %contract_runtime_root_Probe;\n    }\n}\n",
+  "ir_unoptimized": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256, i256, i256, i256, i256, i256, i256};\ntype @layout_1 = {i256, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256};\ntype @layout_2 = {i256, i256, i256, i256, i256, i256};\ntype @layout_3 = {i256, i256, i256, i256, i256, i256, i256, i256};\ntype @layout_4 = {i256};\ntype @layout_5 = {i256};\ntype @layout_6 = {i256};\ntype @layout_7 = {};\ntype @layout_8 = {@layout_7};\ntype @layout_9 = {@layout_5, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256, i256};\ntype @layout_10 = {@layout_5, i256, i256, i256, i256, i256, i256};\ntype @layout_11 = {@layout_5, i256, i256, i256, i256, i256, i256, i256, i256};\ntype @layout_12 = {@layout_5, i256, i256, i256, i256, i256, i256, i256};\ntype @layout_13 = {i256, i256};\ntype @layout_14 = {i256, i256, i256};\n\nglobal private const @layout_0 $const_region_0 = {0, 1, 2, 3, 4, 5, 6};\n\nfunc private %__Probe_recv_0_0() -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_5 = call %zero;\n        v7.@layout_10 = agg.make @layout_10 v0 0.i256 1.i256 2.i256 3.i256 4.i256 5.i256;\n        call %emit__g0ea5 v7;\n        return 1.i256;\n}\n\nfunc private %__Probe_recv_0_1() -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_5 = call %zero;\n        v8.@layout_12 = agg.make @layout_12 v0 0.i256 1.i256 2.i256 3.i256 4.i256 5.i256 6.i256;\n        call %emit__g63a9 v8;\n        return 2.i256;\n}\n\nfunc private %__Probe_recv_0_2() -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_5 = call %zero;\n        v9.@layout_11 = agg.make @layout_11 v0 0.i256 1.i256 2.i256 3.i256 4.i256 5.i256 6.i256 7.i256;\n        call %emit__g9137 v9;\n        return 3.i256;\n}\n\nfunc private %__Probe_recv_0_3() -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_5 = call %zero;\n        v17.@layout_9 = agg.make @layout_9 v0 0.i256 1.i256 2.i256 3.i256 4.i256 5.i256 6.i256 7.i256 8.i256 9.i256 10.i256 11.i256 12.i256 13.i256 14.i256 15.i256;\n        call %emit__g67a1 v17;\n        return 4.i256;\n}\n\nfunc private %__Probe_recv_0_4() -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v7.constref<@layout_0> = const.ref $const_region_0;\n        v8.@layout_0 = const.load v7;\n        call %emit__ge983 v8;\n        return 5.i256;\n}\n\nfunc private %abi_field_size(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %payload_size__ge513 v0;\n        br 0.i1 block2 block3;\n\n    block2:\n        (v6.i256, v7.i1) = uaddo 32.i256 v2;\n        br v7 block5 block6;\n\n    block3:\n        jump block4;\n\n    block4:\n        return v2;\n\n    block5:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block6:\n        return v6;\n}\n\nfunc private %abi_payload_size__ge513(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %payload_size__ge513 v0;\n        return v2;\n}\n\nfunc private %abi_payload_size__gbe0b(noalias nocapture readonly v0.objref<@layout_0>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %payload_size__g03ae v0;\n        return v2;\n}\n\nfunc private %abi_payload_size__g5f0f(noalias nocapture readonly v0.objref<@layout_1>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %payload_size__ge758 v0;\n        return v2;\n}\n\nfunc private %abi_payload_size__gdcca(noalias nocapture readonly v0.objref<@layout_2>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %payload_size__gdac3 v0;\n        return v2;\n}\n\nfunc private %abi_payload_size__g5e20(noalias nocapture readonly v0.objref<@layout_3>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %payload_size__gc9ac v0;\n        return v2;\n}\n\nfunc private %abi_single_root_size(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %abi_field_size v0;\n        return v2;\n}\n\nfunc inline(always) private %alloc_bytes(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i1 = gt v0 18446744073709551615.i256;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert_word 1313373041.i32 65.i256;\n\n    block3:\n        jump block4;\n\n    block4:\n        v7.*i8 = evm_malloc v0;\n        v8.i256 = ptr_to_int v7 i256;\n        return v8;\n}\n\nfunc inline(always) private %alloc__g03ed() -> @layout_4 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_4 = call %alloc_uninit__g03ed;\n        v2.i256 = extract_value v0 0.i256;\n        call %zero_bytes v2 64.i256;\n        return v0;\n}\n\nfunc inline(always) private %alloc__g1d2b() -> @layout_4 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_4 = call %alloc_uninit__g1d2b;\n        v2.i256 = extract_value v0 0.i256;\n        call %zero_bytes v2 32.i256;\n        return v0;\n}\n\nfunc inline(always) private %alloc_uninit__g1d2b() -> @layout_4 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = call %alloc_bytes 32.i256;\n        v2.@layout_4 = agg.make @layout_4 v1;\n        return v2;\n}\n\nfunc inline(always) private %alloc_uninit__g03ed() -> @layout_4 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = call %alloc_bytes 64.i256;\n        v2.@layout_4 = agg.make @layout_4 v1;\n        return v2;\n}\n\nfunc inline(always) private %allocation_len(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i1 = gt v0 -1.i256;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert_word 1313373041.i32 65.i256;\n\n    block3:\n        jump block4;\n\n    block4:\n        v7.i256 = call %word_to_usize v0;\n        return v7;\n}\n\nfunc private %as_topic(v0.@layout_5) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 0.i256;\n        return v3;\n}\n\nfunc private %cast(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc inline(always) private %contract_init_abi_Probe() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        return;\n}\n\nfunc private %contract_init_root_Probe() {\n    block0:\n        jump block1;\n\n    block1:\n        call %contract_init_abi_Probe;\n        v1.i256 = sym_addr &Probe_runtime;\n        v2.i256 = sym_size &Probe_runtime;\n        evm_return_code v1 v2;\n}\n\nfunc private %contract_recv_abi_Probe_2832788365() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v4.objref<@layout_8> = obj.alloc @layout_8;\n        call %decode_runtime_args__gb019 v4;\n        v6.i256 = call %__Probe_recv_0_4;\n        call %return_value v6;\n        unreachable;\n}\n\nfunc private %contract_recv_abi_Probe_2845151427() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v4.objref<@layout_8> = obj.alloc @layout_8;\n        call %decode_runtime_args__g9363 v4;\n        v6.i256 = call %__Probe_recv_0_1;\n        call %return_value v6;\n        unreachable;\n}\n\nfunc private %contract_recv_abi_Probe_3182118503() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v4.objref<@layout_8> = obj.alloc @layout_8;\n        call %decode_runtime_args__g216e v4;\n        v6.i256 = call %__Probe_recv_0_3;\n        call %return_value v6;\n        unreachable;\n}\n\nfunc private %contract_recv_abi_Probe_3792669414() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v4.objref<@layout_8> = obj.alloc @layout_8;\n        call %decode_runtime_args__gc028 v4;\n        v6.i256 = call %__Probe_recv_0_0;\n        call %return_value v6;\n        unreachable;\n}\n\nfunc private %contract_recv_abi_Probe_438536203() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v4.objref<@layout_8> = obj.alloc @layout_8;\n        call %decode_runtime_args__g56f2 v4;\n        v6.i256 = call %__Probe_recv_0_2;\n        call %return_value v6;\n        unreachable;\n}\n\nfunc private %contract_runtime_root_Probe() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        v7.i32 = trunc v6 i32;\n        br_table v7 block3 (438536203.i32 block4) (-1462178931.i32 block5) (-1449815869.i32 block6) (-1112848793.i32 block7) (-502297882.i32 block8);\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block4:\n        call %contract_recv_abi_Probe_438536203;\n        unreachable;\n\n    block5:\n        call %contract_recv_abi_Probe_2832788365;\n        unreachable;\n\n    block6:\n        call %contract_recv_abi_Probe_2845151427;\n        unreachable;\n\n    block7:\n        call %contract_recv_abi_Probe_3182118503;\n        unreachable;\n\n    block8:\n        call %contract_recv_abi_Probe_3792669414;\n        unreachable;\n}\n\nfunc inline(always) private %impl_trait_EmitE7Data__decode_from__g8f43(v0.@layout_6, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        return;\n}\n\nfunc inline(always) private %impl_trait_EmitE7NoIdx__decode_from__g8f43(v0.@layout_6, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        return;\n}\n\nfunc inline(always) private %impl_trait_EmitE6Data__decode_from__g8f43(v0.@layout_6, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        return;\n}\n\nfunc inline(always) private %impl_trait_EmitE8Data__decode_from__g8f43(v0.@layout_6, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        return;\n}\n\nfunc inline(always) private %impl_trait_EmitE16Data__decode_from__g8f43(v0.@layout_6, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        return;\n}\n\nfunc inline(always) private %decode_from_prechecked_head__g1884(v0.@layout_6, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_trait_EmitE7NoIdx__decode_from__g8f43 v0 v1;\n        return;\n}\n\nfunc inline(always) private %decode_from_prechecked_head__g05de(v0.@layout_6, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_trait_EmitE8Data__decode_from__g8f43 v0 v1;\n        return;\n}\n\nfunc inline(always) private %decode_from_prechecked_head__gecdf(v0.@layout_6, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_trait_EmitE6Data__decode_from__g8f43 v0 v1;\n        return;\n}\n\nfunc inline(always) private %decode_from_prechecked_head__gddba(v0.@layout_6, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_trait_EmitE7Data__decode_from__g8f43 v0 v1;\n        return;\n}\n\nfunc inline(always) private %decode_from_prechecked_head__g547a(v0.@layout_6, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_trait_EmitE16Data__decode_from__g8f43 v0 v1;\n        return;\n}\n\nfunc inline(always) private %decode_runtime_args__g216e(noalias nocapture v0.objref<@layout_8>) {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_6 = call %input;\n        v3.i256 = call %len__g8f43 v1;\n        call %validate_runtime_head v3 4.i256 0.i256;\n        call %decode_from_prechecked_head__g547a v1 4.i256 v3;\n        return;\n}\n\nfunc inline(always) private %decode_runtime_args__gb019(noalias nocapture v0.objref<@layout_8>) {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_6 = call %input;\n        v3.i256 = call %len__g8f43 v1;\n        call %validate_runtime_head v3 4.i256 0.i256;\n        call %decode_from_prechecked_head__g1884 v1 4.i256 v3;\n        return;\n}\n\nfunc inline(always) private %decode_runtime_args__g56f2(noalias nocapture v0.objref<@layout_8>) {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_6 = call %input;\n        v3.i256 = call %len__g8f43 v1;\n        call %validate_runtime_head v3 4.i256 0.i256;\n        call %decode_from_prechecked_head__g05de v1 4.i256 v3;\n        return;\n}\n\nfunc inline(always) private %decode_runtime_args__g9363(noalias nocapture v0.objref<@layout_8>) {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_6 = call %input;\n        v3.i256 = call %len__g8f43 v1;\n        call %validate_runtime_head v3 4.i256 0.i256;\n        call %decode_from_prechecked_head__gddba v1 4.i256 v3;\n        return;\n}\n\nfunc inline(always) private %decode_runtime_args__gc028(noalias nocapture v0.objref<@layout_8>) {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_6 = call %input;\n        v3.i256 = call %len__g8f43 v1;\n        call %validate_runtime_head v3 4.i256 0.i256;\n        call %decode_from_prechecked_head__gecdf v1 4.i256 v3;\n        return;\n}\n\nfunc private %downcast_truncate(v0.i256) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %to_word v0;\n        br 0.i1 block2 block3;\n\n    block2:\n        v7.i256 = call %sign_extend v2 18446744073709551615.i256 0.i256;\n        v8.i64 = call %impl_trait_u64__from_word v7;\n        jump block4;\n\n    block3:\n        v10.i256 = and v2 18446744073709551615.i256;\n        v11.i64 = call %impl_trait_u64__from_word v10;\n        jump block4;\n\n    block4:\n        v12.i64 = phi (v8 block2) (v11 block3);\n        return v12;\n}\n\nfunc private %dynamic_payload_size(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v3.i256 = call %payload_size__ge513 v0;\n        return v3;\n\n    block3:\n        jump block4;\n\n    block4:\n        return 0.i256;\n}\n\nfunc inline(always) private %emit__g67a1(v0.@layout_9) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_trait_E16Data__emit__gcd5c v0;\n        return;\n}\n\nfunc inline(always) private %impl_trait_E7NoIdx__emit__gcd5c(v0.@layout_0) {\n    block0:\n        v1.objref<@layout_13> = obj.alloc @layout_13;\n        jump block1;\n\n    block1:\n        v4.i256 = extract_value v0 0.i256;\n        v6.i256 = extract_value v0 1.i256;\n        v8.i256 = extract_value v0 2.i256;\n        v10.i256 = extract_value v0 3.i256;\n        v12.i256 = extract_value v0 4.i256;\n        v14.i256 = extract_value v0 5.i256;\n        v16.i256 = extract_value v0 6.i256;\n        v17.@layout_0 = agg.make @layout_0 v4 v6 v8 v10 v12 v14 v16;\n        v18.@layout_14 = call %encode_abi_payload__gbe0b v17;\n        jump block3;\n\n    block2:\n        call %log1 v1 23911181597602640142382854228459705379546026769522919081884233800645931762626.i256;\n        jump block7;\n\n    block3:\n        v23.i256 = extract_value v18 0.i256;\n        v24.i256 = extract_value v18 1.i256;\n        jump block5;\n\n    block4:\n        jump block2;\n\n    block5:\n        v28.@layout_13 = agg.make @layout_13 v23 v24;\n        obj.store v1 v28;\n        jump block4;\n\n    block6:\n        return;\n\n    block7:\n        jump block9;\n\n    block8:\n        jump block6;\n\n    block9:\n        jump block8;\n}\n\nfunc inline(always) private %impl_trait_E6Data__emit__gcd5c(v0.@layout_10) {\n    block0:\n        v1.objref<@layout_13> = obj.alloc @layout_13;\n        jump block1;\n\n    block1:\n        v4.i256 = extract_value v0 1.i256;\n        v6.i256 = extract_value v0 2.i256;\n        v8.i256 = extract_value v0 3.i256;\n        v10.i256 = extract_value v0 4.i256;\n        v12.i256 = extract_value v0 5.i256;\n        v14.i256 = extract_value v0 6.i256;\n        v15.@layout_2 = agg.make @layout_2 v4 v6 v8 v10 v12 v14;\n        v16.@layout_14 = call %encode_abi_payload__gdcca v15;\n        jump block3;\n\n    block2:\n        v21.@layout_5 = extract_value v0 0.i256;\n        v22.i256 = call %as_topic v21;\n        call %log2 v1 52644212911083150201706626343000156125382936360601961401802817265402677021857.i256 v22;\n        jump block7;\n\n    block3:\n        v25.i256 = extract_value v16 0.i256;\n        v26.i256 = extract_value v16 1.i256;\n        jump block5;\n\n    block4:\n        jump block2;\n\n    block5:\n        v30.@layout_13 = agg.make @layout_13 v25 v26;\n        obj.store v1 v30;\n        jump block4;\n\n    block6:\n        return;\n\n    block7:\n        jump block9;\n\n    block8:\n        jump block6;\n\n    block9:\n        jump block8;\n}\n\nfunc inline(always) private %emit__g0ea5(v0.@layout_10) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_trait_E6Data__emit__gcd5c v0;\n        return;\n}\n\nfunc inline(always) private %impl_trait_E16Data__emit__gcd5c(v0.@layout_9) {\n    block0:\n        v1.objref<@layout_13> = obj.alloc @layout_13;\n        jump block1;\n\n    block1:\n        v4.i256 = extract_value v0 1.i256;\n        v6.i256 = extract_value v0 2.i256;\n        v8.i256 = extract_value v0 3.i256;\n        v10.i256 = extract_value v0 4.i256;\n        v12.i256 = extract_value v0 5.i256;\n        v14.i256 = extract_value v0 6.i256;\n        v16.i256 = extract_value v0 7.i256;\n        v18.i256 = extract_value v0 8.i256;\n        v20.i256 = extract_value v0 9.i256;\n        v22.i256 = extract_value v0 10.i256;\n        v24.i256 = extract_value v0 11.i256;\n        v26.i256 = extract_value v0 12.i256;\n        v28.i256 = extract_value v0 13.i256;\n        v30.i256 = extract_value v0 14.i256;\n        v32.i256 = extract_value v0 15.i256;\n        v34.i256 = extract_value v0 16.i256;\n        v35.@layout_1 = agg.make @layout_1 v4 v6 v8 v10 v12 v14 v16 v18 v20 v22 v24 v26 v28 v30 v32 v34;\n        v36.@layout_14 = call %encode_abi_payload__g5f0f v35;\n        jump block3;\n\n    block2:\n        v41.@layout_5 = extract_value v0 0.i256;\n        v42.i256 = call %as_topic v41;\n        call %log2 v1 55888848696498993512390119778849262881521088707738103728891630188619088351258.i256 v42;\n        jump block7;\n\n    block3:\n        v45.i256 = extract_value v36 0.i256;\n        v46.i256 = extract_value v36 1.i256;\n        jump block5;\n\n    block4:\n        jump block2;\n\n    block5:\n        v50.@layout_13 = agg.make @layout_13 v45 v46;\n        obj.store v1 v50;\n        jump block4;\n\n    block6:\n        return;\n\n    block7:\n        jump block9;\n\n    block8:\n        jump block6;\n\n    block9:\n        jump block8;\n}\n\nfunc inline(always) private %emit__g9137(v0.@layout_11) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_trait_E8Data__emit__gcd5c v0;\n        return;\n}\n\nfunc inline(always) private %emit__ge983(v0.@layout_0) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_trait_E7NoIdx__emit__gcd5c v0;\n        return;\n}\n\nfunc inline(always) private %emit__g63a9(v0.@layout_12) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_trait_E7Data__emit__gcd5c v0;\n        return;\n}\n\nfunc inline(always) private %impl_trait_E7Data__emit__gcd5c(v0.@layout_12) {\n    block0:\n        v1.objref<@layout_13> = obj.alloc @layout_13;\n        jump block1;\n\n    block1:\n        v4.i256 = extract_value v0 1.i256;\n        v6.i256 = extract_value v0 2.i256;\n        v8.i256 = extract_value v0 3.i256;\n        v10.i256 = extract_value v0 4.i256;\n        v12.i256 = extract_value v0 5.i256;\n        v14.i256 = extract_value v0 6.i256;\n        v16.i256 = extract_value v0 7.i256;\n        v17.@layout_0 = agg.make @layout_0 v4 v6 v8 v10 v12 v14 v16;\n        v18.@layout_14 = call %encode_abi_payload__gbe0b v17;\n        jump block3;\n\n    block2:\n        v23.@layout_5 = extract_value v0 0.i256;\n        v24.i256 = call %as_topic v23;\n        call %log2 v1 33094542258422408837181916175372807581707039120689516795636907471547823961167.i256 v24;\n        jump block7;\n\n    block3:\n        v27.i256 = extract_value v18 0.i256;\n        v28.i256 = extract_value v18 1.i256;\n        jump block5;\n\n    block4:\n        jump block2;\n\n    block5:\n        v32.@layout_13 = agg.make @layout_13 v27 v28;\n        obj.store v1 v32;\n        jump block4;\n\n    block6:\n        return;\n\n    block7:\n        jump block9;\n\n    block8:\n        jump block6;\n\n    block9:\n        jump block8;\n}\n\nfunc inline(always) private %impl_trait_E8Data__emit__gcd5c(v0.@layout_11) {\n    block0:\n        v1.objref<@layout_13> = obj.alloc @layout_13;\n        jump block1;\n\n    block1:\n        v4.i256 = extract_value v0 1.i256;\n        v6.i256 = extract_value v0 2.i256;\n        v8.i256 = extract_value v0 3.i256;\n        v10.i256 = extract_value v0 4.i256;\n        v12.i256 = extract_value v0 5.i256;\n        v14.i256 = extract_value v0 6.i256;\n        v16.i256 = extract_value v0 7.i256;\n        v18.i256 = extract_value v0 8.i256;\n        v19.@layout_3 = agg.make @layout_3 v4 v6 v8 v10 v12 v14 v16 v18;\n        v20.@layout_14 = call %encode_abi_payload__g5e20 v19;\n        jump block3;\n\n    block2:\n        v25.@layout_5 = extract_value v0 0.i256;\n        v26.i256 = call %as_topic v25;\n        call %log2 v1 32471446122358156854650546941541261334864020693493560026516720250056896836600.i256 v26;\n        jump block7;\n\n    block3:\n        v29.i256 = extract_value v20 0.i256;\n        v30.i256 = extract_value v20 1.i256;\n        jump block5;\n\n    block4:\n        jump block2;\n\n    block5:\n        v34.@layout_13 = agg.make @layout_13 v29 v30;\n        obj.store v1 v34;\n        jump block4;\n\n    block6:\n        return;\n\n    block7:\n        jump block9;\n\n    block8:\n        jump block6;\n\n    block9:\n        jump block8;\n}\n\nfunc inline(always) private %encode__gc98e(noalias nocapture readonly v0.objref<@layout_1>, v1.@layout_13) {\n    block0:\n        jump block1;\n\n    block1:\n        v4.objref<i256> = obj.proj v0 0.i256;\n        v6.objref<i256> = obj.proj v0 1.i256;\n        v8.objref<i256> = obj.proj v0 2.i256;\n        v10.objref<i256> = obj.proj v0 3.i256;\n        v12.objref<i256> = obj.proj v0 4.i256;\n        v14.objref<i256> = obj.proj v0 5.i256;\n        v16.objref<i256> = obj.proj v0 6.i256;\n        v18.objref<i256> = obj.proj v0 7.i256;\n        v20.objref<i256> = obj.proj v0 8.i256;\n        v22.objref<i256> = obj.proj v0 9.i256;\n        v24.objref<i256> = obj.proj v0 10.i256;\n        v26.objref<i256> = obj.proj v0 11.i256;\n        v28.objref<i256> = obj.proj v0 12.i256;\n        v30.objref<i256> = obj.proj v0 13.i256;\n        v32.objref<i256> = obj.proj v0 14.i256;\n        v34.objref<i256> = obj.proj v0 15.i256;\n        v37.@layout_13 = call %tail v1 512.i256;\n        v53.i256 = obj.load v4;\n        v54.@layout_13 = call %encode_field v53 v1 0.i256 v37;\n        v55.i256 = obj.load v6;\n        v56.@layout_13 = call %encode_field v55 v1 32.i256 v54;\n        v57.i256 = obj.load v8;\n        v58.@layout_13 = call %encode_field v57 v1 64.i256 v56;\n        v59.i256 = obj.load v10;\n        v60.@layout_13 = call %encode_field v59 v1 96.i256 v58;\n        v61.i256 = obj.load v12;\n        v62.@layout_13 = call %encode_field v61 v1 128.i256 v60;\n        v63.i256 = obj.load v14;\n        v64.@layout_13 = call %encode_field v63 v1 160.i256 v62;\n        v65.i256 = obj.load v16;\n        v66.@layout_13 = call %encode_field v65 v1 192.i256 v64;\n        v67.i256 = obj.load v18;\n        v68.@layout_13 = call %encode_field v67 v1 224.i256 v66;\n        v69.i256 = obj.load v20;\n        v70.@layout_13 = call %encode_field v69 v1 256.i256 v68;\n        v71.i256 = obj.load v22;\n        v72.@layout_13 = call %encode_field v71 v1 288.i256 v70;\n        v73.i256 = obj.load v24;\n        v74.@layout_13 = call %encode_field v73 v1 320.i256 v72;\n        v75.i256 = obj.load v26;\n        v76.@layout_13 = call %encode_field v75 v1 352.i256 v74;\n        v77.i256 = obj.load v28;\n        v78.@layout_13 = call %encode_field v77 v1 384.i256 v76;\n        v79.i256 = obj.load v30;\n        v80.@layout_13 = call %encode_field v79 v1 416.i256 v78;\n        v81.i256 = obj.load v32;\n        v82.@layout_13 = call %encode_field v81 v1 448.i256 v80;\n        v83.i256 = obj.load v34;\n        v84.@layout_13 = call %encode_field v83 v1 480.i256 v82;\n        return;\n}\n\nfunc inline(always) private %encode__g2401(noalias nocapture readonly v0.objref<@layout_3>, v1.@layout_13) {\n    block0:\n        jump block1;\n\n    block1:\n        v4.objref<i256> = obj.proj v0 0.i256;\n        v6.objref<i256> = obj.proj v0 1.i256;\n        v8.objref<i256> = obj.proj v0 2.i256;\n        v10.objref<i256> = obj.proj v0 3.i256;\n        v12.objref<i256> = obj.proj v0 4.i256;\n        v14.objref<i256> = obj.proj v0 5.i256;\n        v16.objref<i256> = obj.proj v0 6.i256;\n        v18.objref<i256> = obj.proj v0 7.i256;\n        v21.@layout_13 = call %tail v1 256.i256;\n        v29.i256 = obj.load v4;\n        v30.@layout_13 = call %encode_field v29 v1 0.i256 v21;\n        v31.i256 = obj.load v6;\n        v32.@layout_13 = call %encode_field v31 v1 32.i256 v30;\n        v33.i256 = obj.load v8;\n        v34.@layout_13 = call %encode_field v33 v1 64.i256 v32;\n        v35.i256 = obj.load v10;\n        v36.@layout_13 = call %encode_field v35 v1 96.i256 v34;\n        v37.i256 = obj.load v12;\n        v38.@layout_13 = call %encode_field v37 v1 128.i256 v36;\n        v39.i256 = obj.load v14;\n        v40.@layout_13 = call %encode_field v39 v1 160.i256 v38;\n        v41.i256 = obj.load v16;\n        v42.@layout_13 = call %encode_field v41 v1 192.i256 v40;\n        v43.i256 = obj.load v18;\n        v44.@layout_13 = call %encode_field v43 v1 224.i256 v42;\n        return;\n}\n\nfunc inline(always) private %encode__g6000(noalias nocapture readonly v0.objref<@layout_0>, v1.@layout_13) {\n    block0:\n        jump block1;\n\n    block1:\n        v4.objref<i256> = obj.proj v0 0.i256;\n        v6.objref<i256> = obj.proj v0 1.i256;\n        v8.objref<i256> = obj.proj v0 2.i256;\n        v10.objref<i256> = obj.proj v0 3.i256;\n        v12.objref<i256> = obj.proj v0 4.i256;\n        v14.objref<i256> = obj.proj v0 5.i256;\n        v16.objref<i256> = obj.proj v0 6.i256;\n        v19.@layout_13 = call %tail v1 224.i256;\n        v26.i256 = obj.load v4;\n        v27.@layout_13 = call %encode_field v26 v1 0.i256 v19;\n        v28.i256 = obj.load v6;\n        v29.@layout_13 = call %encode_field v28 v1 32.i256 v27;\n        v30.i256 = obj.load v8;\n        v31.@layout_13 = call %encode_field v30 v1 64.i256 v29;\n        v32.i256 = obj.load v10;\n        v33.@layout_13 = call %encode_field v32 v1 96.i256 v31;\n        v34.i256 = obj.load v12;\n        v35.@layout_13 = call %encode_field v34 v1 128.i256 v33;\n        v36.i256 = obj.load v14;\n        v37.@layout_13 = call %encode_field v36 v1 160.i256 v35;\n        v38.i256 = obj.load v16;\n        v39.@layout_13 = call %encode_field v38 v1 192.i256 v37;\n        return;\n}\n\nfunc inline(always) private %encode__gf13e(v0.i256, v1.@layout_13) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_AbiFrame__store_word v1 0.i256 v0;\n        return;\n}\n\nfunc inline(always) private %encode__g6587(noalias nocapture readonly v0.objref<@layout_2>, v1.@layout_13) {\n    block0:\n        jump block1;\n\n    block1:\n        v4.objref<i256> = obj.proj v0 0.i256;\n        v6.objref<i256> = obj.proj v0 1.i256;\n        v8.objref<i256> = obj.proj v0 2.i256;\n        v10.objref<i256> = obj.proj v0 3.i256;\n        v12.objref<i256> = obj.proj v0 4.i256;\n        v14.objref<i256> = obj.proj v0 5.i256;\n        v17.@layout_13 = call %tail v1 192.i256;\n        v23.i256 = obj.load v4;\n        v24.@layout_13 = call %encode_field v23 v1 0.i256 v17;\n        v25.i256 = obj.load v6;\n        v26.@layout_13 = call %encode_field v25 v1 32.i256 v24;\n        v27.i256 = obj.load v8;\n        v28.@layout_13 = call %encode_field v27 v1 64.i256 v26;\n        v29.i256 = obj.load v10;\n        v30.@layout_13 = call %encode_field v29 v1 96.i256 v28;\n        v31.i256 = obj.load v12;\n        v32.@layout_13 = call %encode_field v31 v1 128.i256 v30;\n        v33.i256 = obj.load v14;\n        v34.@layout_13 = call %encode_field v33 v1 160.i256 v32;\n        return;\n}\n\nfunc inline(always) private %encode_abi_payload__g5e20(v0.@layout_3) -> @layout_14 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.@layout_14 = call %encode_alloc__g3705 v0;\n        return v2;\n}\n\nfunc inline(always) private %encode_abi_payload__g5f0f(v0.@layout_1) -> @layout_14 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.@layout_14 = call %encode_alloc__g7821 v0;\n        return v2;\n}\n\nfunc inline(always) private %encode_abi_payload__gbe0b(v0.@layout_0) -> @layout_14 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.@layout_14 = call %encode_alloc__ga982 v0;\n        return v2;\n}\n\nfunc inline(always) private %encode_abi_payload__gdcca(v0.@layout_2) -> @layout_14 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.@layout_14 = call %encode_alloc__gf641 v0;\n        return v2;\n}\n\nfunc inline(always) private %encode_alloc__gac80(v0.i256) -> @layout_14 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %abi_payload_size__ge513 v0;\n        v3.i256 = call %allocation_len v2;\n        v4.@layout_14 = call %impl_MemBuffer__new v3;\n        v5.i256 = call %impl_MemBuffer__ptr v4;\n        v6.@layout_13 = call %from_raw_parts v5 v2;\n        call %encode__gf13e v0 v6;\n        return v4;\n}\n\nfunc inline(always) private %encode_alloc__g3705(v0.@layout_3) -> @layout_14 {\n    block0:\n        v1.objref<@layout_3> = obj.alloc @layout_3;\n        obj.store v1 v0;\n        jump block1;\n\n    block1:\n        v2.i256 = call %abi_payload_size__g5e20 v1;\n        v3.i256 = call %allocation_len v2;\n        v4.@layout_14 = call %impl_MemBuffer__new v3;\n        v5.i256 = call %impl_MemBuffer__ptr v4;\n        v6.@layout_13 = call %from_raw_parts v5 v2;\n        call %encode__g2401 v1 v6;\n        return v4;\n}\n\nfunc inline(always) private %encode_alloc__gf641(v0.@layout_2) -> @layout_14 {\n    block0:\n        v1.objref<@layout_2> = obj.alloc @layout_2;\n        obj.store v1 v0;\n        jump block1;\n\n    block1:\n        v2.i256 = call %abi_payload_size__gdcca v1;\n        v3.i256 = call %allocation_len v2;\n        v4.@layout_14 = call %impl_MemBuffer__new v3;\n        v5.i256 = call %impl_MemBuffer__ptr v4;\n        v6.@layout_13 = call %from_raw_parts v5 v2;\n        call %encode__g6587 v1 v6;\n        return v4;\n}\n\nfunc inline(always) private %encode_alloc__ga982(v0.@layout_0) -> @layout_14 {\n    block0:\n        v1.objref<@layout_0> = obj.alloc @layout_0;\n        obj.store v1 v0;\n        jump block1;\n\n    block1:\n        v2.i256 = call %abi_payload_size__gbe0b v1;\n        v3.i256 = call %allocation_len v2;\n        v4.@layout_14 = call %impl_MemBuffer__new v3;\n        v5.i256 = call %impl_MemBuffer__ptr v4;\n        v6.@layout_13 = call %from_raw_parts v5 v2;\n        call %encode__g6000 v1 v6;\n        return v4;\n}\n\nfunc inline(always) private %encode_alloc__g7821(v0.@layout_1) -> @layout_14 {\n    block0:\n        v1.objref<@layout_1> = obj.alloc @layout_1;\n        obj.store v1 v0;\n        jump block1;\n\n    block1:\n        v2.i256 = call %abi_payload_size__g5f0f v1;\n        v3.i256 = call %allocation_len v2;\n        v4.@layout_14 = call %impl_MemBuffer__new v3;\n        v5.i256 = call %impl_MemBuffer__ptr v4;\n        v6.@layout_13 = call %from_raw_parts v5 v2;\n        call %encode__gc98e v1 v6;\n        return v4;\n}\n\nfunc inline(always) private %encode_field(v0.i256, v1.@layout_13, v2.i256, v3.@layout_13) -> @layout_13 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v6.i256 = call %payload_size__ge513 v0;\n        v8.i256 = call %impl_AbiFrame__len v1;\n        v10.i256 = call %impl_AbiFrame__len v3;\n        v11.i256 = sub v8 v10;\n        call %impl_AbiFrame__store_word v1 v2 v11;\n        v15.@layout_13 = call %slice v3 0.i256 v6;\n        call %encode__gf13e v0 v15;\n        v16.@layout_13 = call %tail v3 v6;\n        return v16;\n\n    block3:\n        jump block4;\n\n    block4:\n        v20.@layout_13 = call %slice v1 v2 32.i256;\n        call %encode__gf13e v0 v20;\n        return v3;\n}\n\nfunc inline(always) private %encode_return_alloc(v0.i256) -> @layout_14 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v3.@layout_14 = call %encode_alloc__gac80 v0;\n        return v3;\n\n    block3:\n        jump block4;\n\n    block4:\n        v5.@layout_14 = call %encode_single_root_alloc v0;\n        return v5;\n}\n\nfunc inline(always) private %encode_single_root_alloc(v0.i256) -> @layout_14 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %abi_single_root_size v0;\n        v3.i256 = call %allocation_len v2;\n        v4.@layout_14 = call %impl_MemBuffer__new v3;\n        v5.i256 = call %impl_MemBuffer__ptr v4;\n        v6.@layout_13 = call %from_raw_parts v5 v2;\n        v9.@layout_13 = call %tail v6 32.i256;\n        v10.@layout_13 = call %encode_field v0 v6 0.i256 v9;\n        return v4;\n}\n\nfunc inline(always) private %from_raw_parts(v0.i256, v1.i256) -> @layout_13 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.@layout_13 = agg.make @layout_13 v0 v1;\n        return v4;\n}\n\nfunc private %impl_trait_u64__from_word(v0.i256) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i64 = trunc v0 i64;\n        return v2;\n}\n\nfunc private %impl_trait_i256__from_word(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc private %index_out_of_bounds() {\n    block0:\n        jump block1;\n\n    block1:\n        evm_revert_word 1313373041.i32 50.i256;\n}\n\nfunc private %input() -> @layout_6 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_6 = call %impl_CallData__new;\n        return v0;\n}\n\nfunc inline(always) private %len__g8f43(v0.@layout_6) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i64 = call %size v0;\n        v3.i256 = zext v2 i256;\n        return v3;\n}\n\nfunc inline(always) private %impl_AbiFrame__len(v0.@layout_13) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 1.i256;\n        return v3;\n}\n\nfunc private %len__g79ff(noalias nocapture readonly v0.objref<@layout_13>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 1.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc private %log1(noalias nocapture readonly v0.objref<@layout_13>, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = call %ptr__g79ff v0;\n        v4.i256 = call %len__g79ff v0;\n        evm_log1 v3 v4 v1;\n        return;\n}\n\nfunc private %log2(noalias nocapture readonly v0.objref<@layout_13>, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i256 = call %ptr__g79ff v0;\n        v5.i256 = call %len__g79ff v0;\n        evm_log2 v4 v5 v1 v2;\n        return;\n}\n\nfunc inline(always) private %impl_CallData__new() -> @layout_6 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_6 = agg.make @layout_6 0.i256;\n        return v1;\n}\n\nfunc private %impl_MemBuffer__new(v0.i256) -> @layout_14 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.@layout_14 = call %new_uninit v0;\n        v4.i256 = extract_value v2 0.i256;\n        call %zero_bytes v4 v0;\n        return v2;\n}\n\nfunc private %new_uninit(v0.i256) -> @layout_14 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %alloc_bytes v0;\n        v3.@layout_14 = agg.make @layout_14 v2 v0 v0;\n        return v3;\n}\n\nfunc inline(always) private %payload_size__g03ae(noalias nocapture readonly v0.objref<@layout_0>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.objref<i256> = obj.proj v0 0.i256;\n        v5.i256 = obj.load v4;\n        v6.i256 = call %dynamic_payload_size v5;\n        v7.i256 = add 224.i256 v6;\n        v9.objref<i256> = obj.proj v0 1.i256;\n        v10.i256 = obj.load v9;\n        v11.i256 = call %dynamic_payload_size v10;\n        v12.i256 = add v7 v11;\n        v14.objref<i256> = obj.proj v0 2.i256;\n        v15.i256 = obj.load v14;\n        v16.i256 = call %dynamic_payload_size v15;\n        v17.i256 = add v12 v16;\n        v19.objref<i256> = obj.proj v0 3.i256;\n        v20.i256 = obj.load v19;\n        v21.i256 = call %dynamic_payload_size v20;\n        v22.i256 = add v17 v21;\n        v24.objref<i256> = obj.proj v0 4.i256;\n        v25.i256 = obj.load v24;\n        v26.i256 = call %dynamic_payload_size v25;\n        v27.i256 = add v22 v26;\n        v29.objref<i256> = obj.proj v0 5.i256;\n        v30.i256 = obj.load v29;\n        v31.i256 = call %dynamic_payload_size v30;\n        v32.i256 = add v27 v31;\n        v34.objref<i256> = obj.proj v0 6.i256;\n        v35.i256 = obj.load v34;\n        v36.i256 = call %dynamic_payload_size v35;\n        v37.i256 = add v32 v36;\n        return v37;\n}\n\nfunc inline(always) private %payload_size__gdac3(noalias nocapture readonly v0.objref<@layout_2>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.objref<i256> = obj.proj v0 0.i256;\n        v5.i256 = obj.load v4;\n        v6.i256 = call %dynamic_payload_size v5;\n        v7.i256 = add 192.i256 v6;\n        v9.objref<i256> = obj.proj v0 1.i256;\n        v10.i256 = obj.load v9;\n        v11.i256 = call %dynamic_payload_size v10;\n        v12.i256 = add v7 v11;\n        v14.objref<i256> = obj.proj v0 2.i256;\n        v15.i256 = obj.load v14;\n        v16.i256 = call %dynamic_payload_size v15;\n        v17.i256 = add v12 v16;\n        v19.objref<i256> = obj.proj v0 3.i256;\n        v20.i256 = obj.load v19;\n        v21.i256 = call %dynamic_payload_size v20;\n        v22.i256 = add v17 v21;\n        v24.objref<i256> = obj.proj v0 4.i256;\n        v25.i256 = obj.load v24;\n        v26.i256 = call %dynamic_payload_size v25;\n        v27.i256 = add v22 v26;\n        v29.objref<i256> = obj.proj v0 5.i256;\n        v30.i256 = obj.load v29;\n        v31.i256 = call %dynamic_payload_size v30;\n        v32.i256 = add v27 v31;\n        return v32;\n}\n\nfunc inline(always) private %payload_size__ge758(noalias nocapture readonly v0.objref<@layout_1>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.objref<i256> = obj.proj v0 0.i256;\n        v5.i256 = obj.load v4;\n        v6.i256 = call %dynamic_payload_size v5;\n        v7.i256 = add 512.i256 v6;\n        v9.objref<i256> = obj.proj v0 1.i256;\n        v10.i256 = obj.load v9;\n        v11.i256 = call %dynamic_payload_size v10;\n        v12.i256 = add v7 v11;\n        v14.objref<i256> = obj.proj v0 2.i256;\n        v15.i256 = obj.load v14;\n        v16.i256 = call %dynamic_payload_size v15;\n        v17.i256 = add v12 v16;\n        v19.objref<i256> = obj.proj v0 3.i256;\n        v20.i256 = obj.load v19;\n        v21.i256 = call %dynamic_payload_size v20;\n        v22.i256 = add v17 v21;\n        v24.objref<i256> = obj.proj v0 4.i256;\n        v25.i256 = obj.load v24;\n        v26.i256 = call %dynamic_payload_size v25;\n        v27.i256 = add v22 v26;\n        v29.objref<i256> = obj.proj v0 5.i256;\n        v30.i256 = obj.load v29;\n        v31.i256 = call %dynamic_payload_size v30;\n        v32.i256 = add v27 v31;\n        v34.objref<i256> = obj.proj v0 6.i256;\n        v35.i256 = obj.load v34;\n        v36.i256 = call %dynamic_payload_size v35;\n        v37.i256 = add v32 v36;\n        v39.objref<i256> = obj.proj v0 7.i256;\n        v40.i256 = obj.load v39;\n        v41.i256 = call %dynamic_payload_size v40;\n        v42.i256 = add v37 v41;\n        v44.objref<i256> = obj.proj v0 8.i256;\n        v45.i256 = obj.load v44;\n        v46.i256 = call %dynamic_payload_size v45;\n        v47.i256 = add v42 v46;\n        v49.objref<i256> = obj.proj v0 9.i256;\n        v50.i256 = obj.load v49;\n        v51.i256 = call %dynamic_payload_size v50;\n        v52.i256 = add v47 v51;\n        v54.objref<i256> = obj.proj v0 10.i256;\n        v55.i256 = obj.load v54;\n        v56.i256 = call %dynamic_payload_size v55;\n        v57.i256 = add v52 v56;\n        v59.objref<i256> = obj.proj v0 11.i256;\n        v60.i256 = obj.load v59;\n        v61.i256 = call %dynamic_payload_size v60;\n        v62.i256 = add v57 v61;\n        v64.objref<i256> = obj.proj v0 12.i256;\n        v65.i256 = obj.load v64;\n        v66.i256 = call %dynamic_payload_size v65;\n        v67.i256 = add v62 v66;\n        v69.objref<i256> = obj.proj v0 13.i256;\n        v70.i256 = obj.load v69;\n        v71.i256 = call %dynamic_payload_size v70;\n        v72.i256 = add v67 v71;\n        v74.objref<i256> = obj.proj v0 14.i256;\n        v75.i256 = obj.load v74;\n        v76.i256 = call %dynamic_payload_size v75;\n        v77.i256 = add v72 v76;\n        v79.objref<i256> = obj.proj v0 15.i256;\n        v80.i256 = obj.load v79;\n        v81.i256 = call %dynamic_payload_size v80;\n        v82.i256 = add v77 v81;\n        return v82;\n}\n\nfunc inline(always) private %payload_size__gc9ac(noalias nocapture readonly v0.objref<@layout_3>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.objref<i256> = obj.proj v0 0.i256;\n        v5.i256 = obj.load v4;\n        v6.i256 = call %dynamic_payload_size v5;\n        v7.i256 = add 256.i256 v6;\n        v9.objref<i256> = obj.proj v0 1.i256;\n        v10.i256 = obj.load v9;\n        v11.i256 = call %dynamic_payload_size v10;\n        v12.i256 = add v7 v11;\n        v14.objref<i256> = obj.proj v0 2.i256;\n        v15.i256 = obj.load v14;\n        v16.i256 = call %dynamic_payload_size v15;\n        v17.i256 = add v12 v16;\n        v19.objref<i256> = obj.proj v0 3.i256;\n        v20.i256 = obj.load v19;\n        v21.i256 = call %dynamic_payload_size v20;\n        v22.i256 = add v17 v21;\n        v24.objref<i256> = obj.proj v0 4.i256;\n        v25.i256 = obj.load v24;\n        v26.i256 = call %dynamic_payload_size v25;\n        v27.i256 = add v22 v26;\n        v29.objref<i256> = obj.proj v0 5.i256;\n        v30.i256 = obj.load v29;\n        v31.i256 = call %dynamic_payload_size v30;\n        v32.i256 = add v27 v31;\n        v34.objref<i256> = obj.proj v0 6.i256;\n        v35.i256 = obj.load v34;\n        v36.i256 = call %dynamic_payload_size v35;\n        v37.i256 = add v32 v36;\n        v39.objref<i256> = obj.proj v0 7.i256;\n        v40.i256 = obj.load v39;\n        v41.i256 = call %dynamic_payload_size v40;\n        v42.i256 = add v37 v41;\n        return v42;\n}\n\nfunc private %payload_size__ge513(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return 32.i256;\n}\n\nfunc inline(always) private %ptr__g03ed(v0.@layout_4) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 0.i256;\n        return v3;\n}\n\nfunc private %ptr__g79ff(noalias nocapture readonly v0.objref<@layout_13>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 0.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc private %impl_MemBuffer__ptr(v0.@layout_14) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 0.i256;\n        return v3;\n}\n\nfunc inline(always) private %ptr__g1d2b(v0.@layout_4) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 0.i256;\n        return v3;\n}\n\nfunc inline(always) private %ptr_offset(v0.i256, v1.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = call %word_to_usize v1;\n        v5.i256 = add v0 v3;\n        return v5;\n}\n\nfunc private %return_bytes(noalias nocapture readonly v0.objref<@layout_13>) {\n    block0:\n        jump block1;\n\n    block1:\n        call %return_data v0;\n        unreachable;\n}\n\nfunc private %return_data(noalias nocapture readonly v0.objref<@layout_13>) {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %ptr__g79ff v0;\n        v3.i256 = call %len__g79ff v0;\n        evm_return v2 v3;\n}\n\nfunc private %return_value(v0.i256) {\n    block0:\n        v1.objref<@layout_13> = obj.alloc @layout_13;\n        v2.objref<@layout_13> = obj.alloc @layout_13;\n        v3.objref<@layout_13> = obj.alloc @layout_13;\n        v4.objref<@layout_13> = obj.alloc @layout_13;\n        jump block1;\n\n    block1:\n        br 1.i1 block2 block3;\n\n    block2:\n        br 1.i1 block4 block5;\n\n    block3:\n        v9.@layout_14 = call %encode_return_alloc v0;\n        jump block9;\n\n    block4:\n        v10.@layout_4 = call %alloc__g1d2b;\n        v11.i256 = call %ptr__g1d2b v10;\n        v12.@layout_13 = call %from_raw_parts v11 32.i256;\n        call %encode__gf13e v0 v12;\n        v15.i256 = call %ptr__g1d2b v10;\n        jump block13;\n\n    block5:\n        br 1.i1 block6 block7;\n\n    block6:\n        v17.@layout_4 = call %alloc__g03ed;\n        v18.i256 = call %ptr__g03ed v17;\n        v19.@layout_13 = call %from_raw_parts v18 32.i256;\n        call %encode__gf13e v0 v19;\n        v21.i256 = call %ptr__g03ed v17;\n        jump block15;\n\n    block7:\n        v22.@layout_14 = call %impl_MemBuffer__new 32.i256;\n        v23.i256 = call %impl_MemBuffer__ptr v22;\n        v24.@layout_13 = call %from_raw_parts v23 32.i256;\n        call %encode__gf13e v0 v24;\n        jump block17;\n\n    block8:\n        call %return_bytes v1;\n        unreachable;\n\n    block9:\n        v29.i256 = extract_value v9 0.i256;\n        v31.i256 = extract_value v9 1.i256;\n        jump block11;\n\n    block10:\n        jump block8;\n\n    block11:\n        v35.@layout_13 = agg.make @layout_13 v29 v31;\n        obj.store v1 v35;\n        jump block10;\n\n    block12:\n        call %return_data v2;\n        unreachable;\n\n    block13:\n        v39.@layout_13 = agg.make @layout_13 v15 32.i256;\n        obj.store v2 v39;\n        jump block12;\n\n    block14:\n        call %return_data v3;\n        unreachable;\n\n    block15:\n        v43.@layout_13 = agg.make @layout_13 v21 32.i256;\n        obj.store v3 v43;\n        jump block14;\n\n    block16:\n        call %return_data v4;\n        unreachable;\n\n    block17:\n        v46.i256 = extract_value v22 0.i256;\n        v47.i256 = extract_value v22 1.i256;\n        jump block19;\n\n    block18:\n        jump block16;\n\n    block19:\n        v51.@layout_13 = agg.make @layout_13 v46 v47;\n        obj.store v4 v51;\n        jump block18;\n}\n\nfunc private %sign_extend(v0.i256, v1.i256, v2.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i256 = and v0 v1;\n        v7.i256 = and v5 v2;\n        v9.i1 = eq v7 0.i256;\n        v10.i1 = is_zero v9;\n        br v10 block2 block3;\n\n    block2:\n        v13.i256 = xor -1.i256 v1;\n        v15.i256 = or v5 v13;\n        jump block4;\n\n    block3:\n        jump block4;\n\n    block4:\n        v17.i256 = phi (v15 block2) (v5 block3);\n        return v17;\n}\n\nfunc inline(always) private %size(v0.@layout_6) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_calldata_size;\n        v4.i256 = extract_value v0 0.i256;\n        v5.i1 = gt v4 v1;\n        br v5 block2 block3;\n\n    block2:\n        jump block4;\n\n    block3:\n        v8.i256 = extract_value v0 0.i256;\n        (v10.i256, v11.i1) = usubo v1 v8;\n        br v11 block5 block6;\n\n    block4:\n        v15.i64 = phi (0.i64 block2) (v14 block6);\n        return v15;\n\n    block5:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block6:\n        v14.i64 = call %downcast_truncate v10;\n        jump block4;\n}\n\nfunc inline(always) private %slice(v0.@layout_13, v1.i256, v2.i256) -> @layout_13 {\n    block0:\n        jump block1;\n\n    block1:\n        v6.i256 = extract_value v0 1.i256;\n        v7.i1 = gt v1 v6;\n        br v7 block2 block5;\n\n    block2:\n        call %index_out_of_bounds;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v10.i256 = extract_value v0 0.i256;\n        v12.i256 = call %ptr_offset v10 v1;\n        v14.@layout_13 = agg.make @layout_13 v12 v2;\n        return v14;\n\n    block5:\n        v17.i256 = extract_value v0 1.i256;\n        v19.i256 = sub v17 v1;\n        v20.i1 = gt v2 v19;\n        br v20 block2 block3;\n}\n\nfunc private %lib__abi__store_word(v0.i256, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i256 = call %cast v0;\n        mstore v4 v1 i256;\n        return;\n}\n\nfunc inline(always) private %impl_AbiFrame__store_word(v0.@layout_13, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v6.@layout_13 = call %slice v0 v1 32.i256;\n        v8.i256 = extract_value v6 0.i256;\n        call %lib__abi__store_word v8 v2;\n        return;\n}\n\nfunc inline(always) private %tail(v0.@layout_13, v1.i256) -> @layout_13 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i256 = extract_value v0 1.i256;\n        v6.i1 = gt v1 v5;\n        br v6 block2 block3;\n\n    block2:\n        call %index_out_of_bounds;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v9.i256 = extract_value v0 0.i256;\n        v11.i256 = call %ptr_offset v9 v1;\n        v12.i256 = extract_value v0 1.i256;\n        v13.i256 = sub v12 v1;\n        v14.@layout_13 = agg.make @layout_13 v11 v13;\n        return v14;\n}\n\nfunc private %to_word(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc inline(always) private %validate_runtime_head(v0.i256, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i1 = eq v2 0.i256;\n        v6.i1 = is_zero v5;\n        br v6 block2 block3;\n\n    block2:\n        v9.i256 = sub v0 v1;\n        v10.i256 = call %impl_trait_i256__from_word v9;\n        v12.i256 = call %impl_trait_i256__from_word v2;\n        v13.i1 = slt v10 v12;\n        br v13 block5 block6;\n\n    block3:\n        jump block4;\n\n    block4:\n        return;\n\n    block5:\n        evm_revert 0.i256 0.i256;\n\n    block6:\n        jump block7;\n\n    block7:\n        jump block4;\n}\n\nfunc inline(always) private %word_to_usize(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc private %zero() -> @layout_5 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_5 = agg.make @layout_5 0.i256;\n        return v1;\n}\n\nfunc private %zero_bytes(v0.i256, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        memzero v0 v1;\n        return;\n}\n\n\nobject @Probe {\n    section init {\n        entry %contract_init_root_Probe;\n        embed .runtime as &Probe_runtime;\n    }\n    section runtime {\n        entry %contract_runtime_root_Probe;\n    }\n}\n",
   "sections": [
     {
       "name": "init",
@@ -257,6 +258,46 @@
               "steps": []
             },
             {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
               "kind": "const_data",
               "func_behavior": null,
               "decls": null,
@@ -453,7 +494,167 @@
               "steps": []
             },
             {
-              "kind": "aggregate_cleanup",
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_combine",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_scalarize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "uniform_const_arg",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "forwarded_ret_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_ret_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
               "func_behavior": null,
               "decls": null,
               "added": [],
@@ -486,6 +687,31 @@
             },
             {
               "kind": "mem_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_abi_Probe",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
               "func_behavior": null,
               "decls": null,
               "added": [],
@@ -493,7 +719,167 @@
               "steps": []
             },
             {
-              "kind": "raw_memory_cleanup",
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "gvn",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "licm",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "checked_arith_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "merge_index_checks",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "range_branch_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "loop_strength_reduce",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_alloca_trees",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "reuse_terminal_word_buffers",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
               "func_behavior": null,
               "decls": null,
               "added": [],
@@ -13578,6 +13964,46 @@
               "steps": []
             },
             {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
               "kind": "const_data",
               "func_behavior": null,
               "decls": null,
@@ -26159,7 +26585,167 @@
               "steps": []
             },
             {
-              "kind": "aggregate_cleanup",
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_combine",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_scalarize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "uniform_const_arg",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "forwarded_ret_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_ret_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
               "func_behavior": null,
               "decls": null,
               "added": [],
@@ -28542,7 +29128,864 @@
             },
             {
               "kind": "mem_cleanup",
-              "func_behavior": null,
+              "func_behavior": [
+                {
+                  "func": "__Probe_recv_0_0",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "__Probe_recv_0_1",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "__Probe_recv_0_2",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "__Probe_recv_0_3",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "__Probe_recv_0_4",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "abi_field_size",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "abi_payload_size__ge513",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "abi_payload_size__gbe0b",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "abi_payload_size__g5f0f",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "abi_payload_size__gdcca",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "abi_payload_size__g5e20",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "abi_single_root_size",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "alloc_bytes",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "alloc__g03ed",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "alloc__g1d2b",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "alloc_uninit__g1d2b",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "alloc_uninit__g03ed",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "allocation_len",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "as_topic",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "cast",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "contract_recv_abi_Probe_2832788365",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_recv_abi_Probe_2845151427",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_recv_abi_Probe_3182118503",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_recv_abi_Probe_3792669414",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_recv_abi_Probe_438536203",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "impl_trait_EmitE7Data__decode_from__g8f43",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "impl_trait_EmitE7NoIdx__decode_from__g8f43",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "impl_trait_EmitE6Data__decode_from__g8f43",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "impl_trait_EmitE8Data__decode_from__g8f43",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "impl_trait_EmitE16Data__decode_from__g8f43",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "decode_from_prechecked_head__g1884",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "decode_from_prechecked_head__g05de",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "decode_from_prechecked_head__gecdf",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "decode_from_prechecked_head__gddba",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "decode_from_prechecked_head__g547a",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "decode_runtime_args__g216e",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "decode_runtime_args__gb019",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "decode_runtime_args__g56f2",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "decode_runtime_args__g9363",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "decode_runtime_args__gc028",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "downcast_truncate",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "dynamic_payload_size",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "emit__g67a1",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "impl_trait_E7NoIdx__emit__gcd5c",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "impl_trait_E6Data__emit__gcd5c",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "emit__g0ea5",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "impl_trait_E16Data__emit__gcd5c",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "emit__g9137",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "emit__ge983",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "emit__g63a9",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "impl_trait_E7Data__emit__gcd5c",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "impl_trait_E8Data__emit__gcd5c",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "encode__gc98e",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                },
+                {
+                  "func": "encode__g2401",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                },
+                {
+                  "func": "encode__g6000",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                },
+                {
+                  "func": "encode__gf13e",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": false,
+                  "writes": true,
+                  "mutates": false
+                },
+                {
+                  "func": "encode__g6587",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                },
+                {
+                  "func": "encode_abi_payload__g5e20",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "encode_abi_payload__g5f0f",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "encode_abi_payload__gbe0b",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "encode_abi_payload__gdcca",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "encode_alloc__gac80",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "encode_alloc__g3705",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "encode_alloc__gf641",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "encode_alloc__ga982",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "encode_alloc__g7821",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "encode_field",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": false,
+                  "writes": true,
+                  "mutates": false
+                },
+                {
+                  "func": "encode_return_alloc",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "encode_single_root_alloc",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "from_raw_parts",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "impl_trait_u64__from_word",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "impl_trait_i256__from_word",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "index_out_of_bounds",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "input",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "len__g8f43",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "impl_AbiFrame__len",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "len__g79ff",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "log1",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": true
+                },
+                {
+                  "func": "log2",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": true
+                },
+                {
+                  "func": "impl_CallData__new",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "impl_MemBuffer__new",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "new_uninit",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "payload_size__g03ae",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "payload_size__gdac3",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "payload_size__ge758",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "payload_size__gc9ac",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "payload_size__ge513",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "ptr__g03ed",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "ptr__g79ff",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "impl_MemBuffer__ptr",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "ptr__g1d2b",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "ptr_offset",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "return_bytes",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "return_data",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "return_value",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "sign_extend",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "size",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "slice",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "lib__abi__store_word",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": true,
+                  "mutates": false
+                },
+                {
+                  "func": "impl_AbiFrame__store_word",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": false,
+                  "writes": true,
+                  "mutates": false
+                },
+                {
+                  "func": "tail",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "to_word",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "validate_runtime_head",
+                  "noreturn": false,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "word_to_usize",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "zero",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": false,
+                  "mutates": false
+                },
+                {
+                  "func": "zero_bytes",
+                  "noreturn": false,
+                  "will_return": true,
+                  "reads": false,
+                  "writes": true,
+                  "mutates": false
+                }
+              ],
               "decls": null,
               "added": [],
               "removed": [],
@@ -31310,7 +32753,175 @@
               ]
             },
             {
-              "kind": "raw_memory_cleanup",
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "gvn",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "licm",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "checked_arith_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "merge_index_checks",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "range_branch_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "loop_strength_reduce",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_alloca_trees",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "reuse_terminal_word_buffers",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
               "func_behavior": null,
               "decls": null,
               "added": [],

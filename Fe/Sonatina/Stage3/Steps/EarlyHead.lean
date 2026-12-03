@@ -8,7 +8,7 @@ import Fe.Sonatina.Stage3.Steps.Prune
 
 `Early.lean` has the last five early passes, after `evm_legalize`, as objects (`Early.Rec`), and
 `slice3c_sound` takes the bytes to the object just after `evm_legalize`.  This file has the three before
-them (the sixteen early passes of a sidecar of version 11 are, from the ninth, `expand_abi`, `prune_funcs`
+them (the passes of a sidecar of version 12 are, from the fourteenth, `expand_abi`, `prune_funcs`
 and `evm_legalize`) as `Early.Head.Rec`, one step each, and `Head.before d h` the object just before
 `expand_abi` from the object `h` after `evm_legalize`.  `Early.Rec` and `slice3c_*` are as they were:
 the two boundaries are two theorems (`slice3c_sound`, `slice3d_sound`), so the capstones of the first stay
@@ -35,7 +35,7 @@ no emitted global names a widened struct; a declared global with no symbol, such
 `checkEvmLegalize` includes it (`EvmLeg.secWhy` asks the same of the globals; the frame's own fact is kept, so that a
 checker that does not ask it plugs in the same way).
 
-**A step the reader could not make an object (`Slot.unread`).**  A function H cannot read (today
+**A step the reader could not make an object (`Slot.unread`; `Slot` is defined in `Group.lean`).**  A function H cannot read (today
 `evm_udivo`, `evm_sdivo`, `bswap`) makes its step unreadable, with the reason (`RawSnap.read`'s message).
 `Slot.apply` of an unread step is the identity, every `check` refuses it, and `why` says so: a sidecar
 keeps its result for the passes after, which is why this record is separate from `Early.Rec`.
@@ -50,18 +50,6 @@ the shapes, and with the real ones on the corpus' records.
 namespace Fe.Sonatina.Stage3.Place.Early.Head
 
 open Fe.Sonatina Fe.Sonatina.H
-
-/-- A step of a pass: what the reader read, or why it could not make an object of it. -/
-inductive Slot (α : Type) where
-  | step (a : α)
-  | unread (reason : String)
-  deriving Repr
-
-/-- The object before a step, from the object after it: the step's `before`, or the object itself if the step
-    is unread (every checker refuses an unread step, so the object is then not claimed to be anything). -/
-def Slot.apply {α : Type} (b : α → H.Object → H.Object) : Slot α → H.Object → H.Object
-  | .step a, h => b a h
-  | .unread _, h => h
 
 /-- The declarations of a section's module besides its functions: what a pass that changes the declarations
     changes (`decls` of the record).  The section's entry and symbols are its own. -/
@@ -217,10 +205,6 @@ theorem checkEvmLegalize_sound {h : H.Object} {c : Slot DChanged} (hc : checkEvm
     simp only [checkEvmLegalize, Bool.and_eq_true] at hc
     exact EvmLeg.check_sound hc.1
   | unread _ => simp [checkEvmLegalize] at hc
-
-/-- The globals the code reads, read through a step (`GlobalsRead` of both sections of `h`). -/
-def GlobalsReadBoth (h : H.Object) (rc ic : ByteArray) : Prop :=
-  h.runtime.GlobalsRead rc ∧ h.init.GlobalsRead ic
 
 theorem checkExpandAbi_globalsRead {h : H.Object} {c : Slot Pre.Changed} {rc ic : ByteArray}
     (_hc : checkExpandAbi h c = true) (hr : GlobalsReadBoth h rc ic) :

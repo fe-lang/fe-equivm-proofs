@@ -32,7 +32,7 @@ s13_fixture Response "Fe/Sonatina/Stage3/Steps/S13Tests/Response.O0.sidecar.json
 later steps list put back as they were after it. -/
 def Response.afterSplit : H.Object :=
   Response.mem.memLegalize.before (Response.mem.memCfgCleanup.before
-    (Response.mem.rawMemoryCleanup.before (Response.pre.before Response.before)))
+    (Group.before Response.mem.rawMemoryCleanup (Response.pre.before Response.before)))
 
 /-- `legalize_edge_split` of Response: `downcast`, with its aggregate `phi`, is an edge split of the
 function `lowered` has. -/
@@ -49,7 +49,7 @@ s13_fixture ZeroOptionC "Fe/Sonatina/Stage3/Steps/S13Tests/ZeroOptionC.O0.sideca
 
 /-- The object after `mem_cfg_cleanup`: the one before `raw_memory_cleanup`. -/
 def ZeroOptionC.afterCfg : H.Object :=
-  ZeroOptionC.mem.rawMemoryCleanup.before (ZeroOptionC.pre.before ZeroOptionC.before)
+  Group.before ZeroOptionC.mem.rawMemoryCleanup (ZeroOptionC.pre.before ZeroOptionC.before)
 
 /-- The object after `legalize_edge_split`. -/
 def ZeroOptionC.afterSplit : H.Object :=

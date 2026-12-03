@@ -158,14 +158,15 @@ def whyMemCfgCleanup (h : H.Object) (c : Pre.Changed) : Option (String × String
 /-- Why `check m h₀` fails: the first step whose checker refuses, as its name (`mem_legalize` is the
     composite step), then the section and the name of the first function it lists (for
     `legalize_edge_split`, `mem_legalize` and `mem_cfg_cleanup`, the first function whose pair
-    `S13.whyFunc`, `MemLeg.whyFunc` or `Tunnel.whyFunc` refuses and its reason). -/
+    `S13.whyFunc`, `MemLeg.whyFunc` or `Tunnel.whyFunc` refuses and its reason); for the raw cleanup the first pass of
+    `Group.rawPasses` whose step is refused (`Group.why`). -/
 def why (m : Rec) (h₀ : H.Object) : Option (String × String × String) :=
-  let h₃ := m.rawMemoryCleanup.before h₀
+  let h₃ := Group.before m.rawMemoryCleanup h₀
   let h₂ := m.memCfgCleanup.before h₃
   let h₁ := m.memLegalize.before h₂
   ((whyLegalizeEdgeSplit h₁ m.legalizeEdgeSplit).map fun (sec, d) => ("legalize_edge_split", sec, d)) <|>
     ((whyMemLegalize h₂ m.memLegalize).map fun (sec, d) => ("mem_legalize", sec, d)) <|>
     ((whyMemCfgCleanup h₃ m.memCfgCleanup).map fun (sec, d) => ("mem_cfg_cleanup", sec, d)) <|>
-    Pre.whyChanged "raw_memory_cleanup" (checkRawMemoryCleanup h₀ m.rawMemoryCleanup) m.rawMemoryCleanup
+    Group.why Group.rawPasses m.rawMemoryCleanup h₀
 
 end Fe.Sonatina.Stage3.Place.Mem
