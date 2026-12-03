@@ -1,5 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.S11a
-import Fe.Sonatina.H.StepSyntax
+import Fe.Sonatina.Stage3.Steps.UpdateF
 
 /-!
 # The four passes before the edge split (sidecar version 11)
@@ -64,9 +64,14 @@ structure Changed where
 /-- The pass changed no function. -/
 def Changed.isEmpty (c : Changed) : Bool := c.init.isEmpty && c.runtime.isEmpty
 
-/-- The object before the pass, from the object `h` after it: the changed functions as they stood. -/
+/-- The object before the pass, from the object `h` after it: the changed functions as they stood
+    (`HSection.updateF`: `update` with the names compared by size first, for the kernel). -/
 def Changed.before (c : Changed) (h : H.Object) : H.Object :=
-  ⟨h.init.update c.init, h.runtime.update c.runtime⟩
+  ⟨h.init.updateF c.init, h.runtime.updateF c.runtime⟩
+
+theorem Changed.before_eq (c : Changed) (h : H.Object) :
+    c.before h = ⟨h.init.update c.init, h.runtime.update c.runtime⟩ := by
+  simp only [Changed.before, HSection.updateF_eq]
 
 /-- The four passes before the edge split, in the order the compiler runs them. -/
 structure Rec where

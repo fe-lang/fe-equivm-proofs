@@ -28,16 +28,19 @@ open Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Ethereum Ethereum.EVM
 namespace Mem
 
 theorem checkLegalizeEdgeSplit_sound {h : H.Object} {c : Pre.Changed}
-    (hc : checkLegalizeEdgeSplit h c = true) : ObjRefines (c.before h) h :=
-  S13.checkUpdate_sound hc
+    (hc : checkLegalizeEdgeSplit h c = true) : ObjRefines (c.before h) h := by
+  rw [Pre.Changed.before_eq]
+  exact S13.checkUpdate_sound hc
 
 theorem checkMemLegalize_sound {h : H.Object} {c : Pre.Changed}
-    (hc : checkMemLegalize h c = true) : ObjRefines (c.before h) h :=
-  MemLegTunnel.checkUpdate_sound hc
+    (hc : checkMemLegalize h c = true) : ObjRefines (c.before h) h := by
+  rw [Pre.Changed.before_eq]
+  exact MemLegTunnel.checkUpdate_sound hc
 
 theorem checkMemCfgCleanup_sound {h : H.Object} {c : Pre.Changed}
-    (hc : checkMemCfgCleanup h c = true) : ObjRefines (c.before h) h :=
-  Tunnel.checkUpdate_sound hc
+    (hc : checkMemCfgCleanup h c = true) : ObjRefines (c.before h) h := by
+  rw [Pre.Changed.before_eq]
+  exact Tunnel.checkUpdate_sound hc
 
 theorem checkRawMemoryCleanup_sound {h : H.Object} {c : Pre.Changed}
     (hc : checkRawMemoryCleanup h c = true) : ObjRefines (c.before h) h := by

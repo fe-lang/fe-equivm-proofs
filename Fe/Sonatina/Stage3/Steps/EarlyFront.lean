@@ -205,7 +205,7 @@ theorem checkObjLowerOf_sound {ck : H.Object → List HFunc → List HFunc → B
     | step c =>
       simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at hc
       obtain ⟨⟨hi, hr⟩, hk⟩ := hc
-      simpa [Head.Slot.apply, DChanged.before, hi, hr] using hck hk
+      simpa [Head.Slot.apply, DChanged.before_eq, hi, hr] using hck hk
     | unread _ => simp at hc
 
 theorem checkObjLowerOf_globalsRead {ck : H.Object → List HFunc → List HFunc → Bool} {h : H.Object}
@@ -219,7 +219,7 @@ theorem checkObjLowerOf_globalsRead {ck : H.Object → List HFunc → List HFunc
       simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at hc
       obtain ⟨⟨hi, hd⟩, -⟩ := hc
       have e : c.before h = ⟨h.init.update c.changed.init, h.runtime.update c.changed.runtime⟩ := by
-        simp [DChanged.before, hi, hd]
+        simp [DChanged.before_eq, hi, hd]
       show GlobalsReadBoth (c.before h) rc ic
       rw [e]
       exact hr

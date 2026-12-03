@@ -102,16 +102,19 @@ theorem check_empty (h₀ : H.Object) :
 /-! ## Soundness -/
 
 theorem checkAdce_sound {h : H.Object} {c : Pre.Changed} (hc : checkAdce h c = true) :
-    ObjRefines (c.before h) h :=
-  AdceNorm.checkUpdate_sound hc
+    ObjRefines (c.before h) h := by
+  rw [Pre.Changed.before_eq]
+  exact AdceNorm.checkUpdate_sound hc
 
 theorem checkCfgCleanup_sound {h : H.Object} {c : Pre.Changed} (hc : checkCfgCleanup h c = true) :
-    ObjRefines (c.before h) h :=
-  Merge.checkUpdate_sound hc
+    ObjRefines (c.before h) h := by
+  rw [Pre.Changed.before_eq]
+  exact Merge.checkUpdate_sound hc
 
 theorem checkPostCfgCleanup_sound {h : H.Object} {c : Pre.Changed}
-    (hc : checkPostCfgCleanup h c = true) : ObjRefines (c.before h) h :=
-  Trim.checkUpdate_sound hc
+    (hc : checkPostCfgCleanup h c = true) : ObjRefines (c.before h) h := by
+  rw [Pre.Changed.before_eq]
+  exact Trim.checkUpdate_sound hc
 
 theorem checkAggregateCleanup_sound {h : H.Object} {c : Pre.Changed}
     (hc : checkAggregateCleanup h c = true) : ObjRefines (c.before h) h := by

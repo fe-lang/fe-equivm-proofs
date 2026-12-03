@@ -206,9 +206,11 @@ def nameEq (a b : String) : Bool := a.utf8ByteSize == b.utf8ByteSize && a == b
 
 theorem nameEq_eq (a b : String) : nameEq a b = (a == b) := by
   unfold nameEq
-  by_cases h : a = b
-  · subst h; simp
-  · simp [h]
+  cases h : (a == b) with
+  | false => exact Bool.and_false _
+  | true =>
+    obtain rfl : a = b := eq_of_beq h
+    exact (Bool.and_true _).trans (Nat.beq_refl _)
 
 /-- `Module.func?` with the names compared by `nameEq`, for the checkers decided by the kernel. -/
 def Module.funcN (m : Module) (name : String) : Option Func := m.funcs.find? (nameEq ·.name name)
