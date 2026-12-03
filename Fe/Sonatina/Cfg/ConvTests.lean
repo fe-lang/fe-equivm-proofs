@@ -344,7 +344,9 @@ theorem step_aggMake2_iff {c : H.Ctx} {I : ExecutionEnv} {env : H.HEnv} {st : H.
     {ty : Ty} {a b : Operand} {vs : List H.Val} {st₁ : H.State} :
     H.stepInst c I env st (.aggMake ty [.op a, .op b]) = .ok vs st₁ ↔
       ∃ x y, H.evalOp env a = some x ∧ H.evalOp env b = some y ∧
-        (H.Ty.hType c.structs H.sizeFuel ty && H.Val.fitsIn c.structs (.agg [x, y]) ty) = true ∧
+        ((H.Ty.hType c.structs H.sizeFuel ty && H.Val.fitsIn c.structs (.agg [x, y]) ty) ||
+          (!H.Ty.hType c.structs H.sizeFuel ty && H.Ty.vType c.structs H.sizeFuel ty &&
+            H.Val.fitsIn c.structs (.agg [x, y]) ty)) = true ∧
         vs = [.agg [x, y]] ∧ st₁ = st := by
   simp only [H.stepInst, List.mapM_cons, List.mapM_nil, H.evalAggArg]
   rcases hx : H.evalOp env a with _ | x
@@ -356,14 +358,22 @@ theorem step_aggMake2_iff {c : H.Ctx} {I : ExecutionEnv} {env : H.HEnv} {st : H.
     simp only [Bool.and_eq_true] at hf'
     simp [hf']
     exact ⟨fun ⟨h₁, h₂⟩ => ⟨h₁.symm, h₂.symm⟩, fun ⟨h₁, h₂⟩ => ⟨h₁.symm, h₂.symm⟩⟩
-  · simp only [Bool.and_eq_true] at hf
-    simp [hf]
+  · by_cases hg : (!H.Ty.hType c.structs H.sizeFuel ty && H.Ty.vType c.structs H.sizeFuel ty &&
+        H.Val.fitsIn c.structs (.agg [x, y]) ty) = true
+    · have hg' := hg
+      simp only [Bool.and_eq_true, Bool.not_eq_true'] at hg' hf
+      simp [hg'.1.1, hg'.1.2, hg'.2]
+      exact ⟨fun ⟨h₁, h₂⟩ => ⟨h₁.symm, h₂.symm⟩, fun ⟨h₁, h₂⟩ => ⟨h₁.symm, h₂.symm⟩⟩
+    · simp only [Bool.and_eq_true, Bool.not_eq_true'] at hf hg
+      simp [hf, hg]
 
 theorem step_aggMake1_iff {c : H.Ctx} {I : ExecutionEnv} {env : H.HEnv} {st : H.State}
     {ty : Ty} {a : Operand} {vs : List H.Val} {st₁ : H.State} :
     H.stepInst c I env st (.aggMake ty [.op a]) = .ok vs st₁ ↔
       ∃ x, H.evalOp env a = some x ∧
-        (H.Ty.hType c.structs H.sizeFuel ty && H.Val.fitsIn c.structs (.agg [x]) ty) = true ∧
+        ((H.Ty.hType c.structs H.sizeFuel ty && H.Val.fitsIn c.structs (.agg [x]) ty) ||
+          (!H.Ty.hType c.structs H.sizeFuel ty && H.Ty.vType c.structs H.sizeFuel ty &&
+            H.Val.fitsIn c.structs (.agg [x]) ty)) = true ∧
         vs = [.agg [x]] ∧ st₁ = st := by
   simp only [H.stepInst, List.mapM_cons, List.mapM_nil, H.evalAggArg]
   rcases hx : H.evalOp env a with _ | x
@@ -373,8 +383,14 @@ theorem step_aggMake1_iff {c : H.Ctx} {I : ExecutionEnv} {env : H.HEnv} {st : H.
     simp only [Bool.and_eq_true] at hf'
     simp [hf']
     exact ⟨fun ⟨h₁, h₂⟩ => ⟨h₁.symm, h₂.symm⟩, fun ⟨h₁, h₂⟩ => ⟨h₁.symm, h₂.symm⟩⟩
-  · simp only [Bool.and_eq_true] at hf
-    simp [hf]
+  · by_cases hg : (!H.Ty.hType c.structs H.sizeFuel ty && H.Ty.vType c.structs H.sizeFuel ty &&
+        H.Val.fitsIn c.structs (.agg [x]) ty) = true
+    · have hg' := hg
+      simp only [Bool.and_eq_true, Bool.not_eq_true'] at hg' hf
+      simp [hg'.1.1, hg'.1.2, hg'.2]
+      exact ⟨fun ⟨h₁, h₂⟩ => ⟨h₁.symm, h₂.symm⟩, fun ⟨h₁, h₂⟩ => ⟨h₁.symm, h₂.symm⟩⟩
+    · simp only [Bool.and_eq_true, Bool.not_eq_true'] at hf hg
+      simp [hf, hg]
 
 theorem bindVals_nil_iff {structs : List (String × List Ty)} {env env₁ : H.HEnv}
     {vs : List H.Val} :

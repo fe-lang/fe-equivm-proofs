@@ -2668,4 +2668,27 @@ private def ce3 : String :=
 #guard isStuck (enumOutP 1 "        v1.*@e2 = alloca @e2;\n        v2.@e2 = enum.make @e2 #a;\n        mstore v1 v2 @e2;\n        evm_stop;\n")
 #guard isStuck (enumOutP 1 "        v1.*@e2 = alloca @e2;\n        v2.@e2 = mload v1 @e2;\n        evm_stop;\n")
 
+
+/-! ### `agg.make` at a type that holds an enum
+
+An aggregate with an enum field is ordinary IR; the corpus has three: `Bn254Add`'s `add__g2cdf` (`agg.make
+@layout_13` of two enums) and `msg_enum_field/Paymaster`'s `decode_error` (`agg.make @layout_5` of two enums and
+two integers).  The value is the fields' values; its type is a type of H's values (`vType`), not of raw memory. -/
+
+def aggEnumMod (body : String) : String :=
+  modText (enumDecls ++ ["type @ee = {@e2, @e2};", "type @pe = {@e3, @e2, i256, i256};"]) [prog body]
+def aggEnumOut (p : UInt8) (body : String) : String := outcome (padO p) (aggEnumMod body)
+
+-- `Bn254Add`'s shape: two enums
+#guard aggEnumOut 0 ("        v1.@e2 = enum.make @e2 #a;\n        v2.@e2 = enum.make @e2 #b 5.i256;\n        v3.@ee = agg.make @ee v1 v2;\n        v4.@e2 = extract_value v3 1.i256;\n        v5.i256 = enum.extract v4 #b 0.i256;\n" ++ ret1 "v5") == "return [5]"
+-- `Paymaster`'s shape: two enums and two integers
+#guard aggEnumOut 0 ("        v1.@e3 = enum.make @e3 #z;\n        v2.@e2 = enum.make @e2 #a;\n        v3.@pe = agg.make @pe v1 v2 7.i256 8.i256;\n        v4.i256 = extract_value v3 3.i256;\n" ++ ret1 "v4") == "return [8]"
+#guard aggEnumOut 0 ("        v1.@e3 = enum.make @e3 #z;\n        v2.@e2 = enum.make @e2 #a;\n        v3.@pe = agg.make @pe v1 v2 7.i256 8.i256;\n        v4.@e3 = extract_value v3 0.i256;\n        v5.enumtag(@e3) = enum.tag v4;\n        v6.i256 = zext v5 i256;\n" ++ ret1 "v6") == "return [2]"
+-- stored into an object and loaded back, whatever the padding bytes
+#guard [0, 9].all fun p => aggEnumOut p ("        v1.@e2 = enum.make @e2 #a;\n        v2.@e2 = enum.make @e2 #b 5.i256;\n        v3.@ee = agg.make @ee v1 v2;\n        v4.objref<@ee> = obj.alloc @ee;\n        obj.store v4 v3;\n        v5.@ee = obj.load v4;\n        v6.@e2 = extract_value v5 1.i256;\n        v7.i256 = enum.extract v6 #b 0.i256;\n" ++ ret1 "v7") == "return [5]"
+#guard [0, 9].all fun p => aggEnumOut p ("        v1.@e3 = enum.make @e3 #z;\n        v2.@e2 = enum.make @e2 #a;\n        v3.@pe = agg.make @pe v1 v2 7.i256 8.i256;\n        v4.objref<@pe> = obj.alloc @pe;\n        obj.store v4 v3;\n        v5.@pe = obj.load v4;\n        v6.i256 = extract_value v5 2.i256;\n" ++ ret1 "v6") == "return [7]"
+-- fields that do not fit, a type that holds no enum and a struct of another shape: still stuck
+#guard isStuck (aggEnumOut 0 "        v1.@e2 = enum.make @e2 #a;\n        v3.@ee = agg.make @ee v1 7.i256;\n        evm_stop;\n")
+#guard isStuck (aggEnumOut 0 "        v1.@e2 = enum.make @e2 #a;\n        v3.@ee = agg.make @ee v1;\n        evm_stop;\n")
+
 end Fe.Sonatina.H.Tests
