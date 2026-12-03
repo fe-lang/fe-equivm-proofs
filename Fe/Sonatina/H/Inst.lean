@@ -18,7 +18,9 @@ the differential tests count it apart (review 24, L4).
 **Pointers** (§3.2, decision 2): `gep`; `add` of a pointer and an integer in either order;
 `sub (ptr b o) (int k)`; `or p 0`, `xor p 0`, `and p (2 ^ 256 - 1)` in either order;
 `ptr_to_int` to `i256`; `int_to_ptr` from `i256`; `bitcast` to a pointer type or to `i256`
-(review 24, H1); `select` and `phi` keep the origin.  Every other operation with a pointer
+(review 24, H1); `select` and `phi` keep the origin; the first result of `uaddo` and `saddo`, and of
+`usubo` and `ssubo`, which is that of `add` and `sub` on the same operands (Sonatina's EVM
+legalization and its `-O1` passes rewrite them to `add`, `sub` and a comparison).  Every other operation with a pointer
 operand computes on the operand's word (`State.word`) and gives an integer (`binVal`,
 `castVal`).  Comparisons of pointers are on their words, so those of different blocks depend
 on the address words chosen.
@@ -28,13 +30,15 @@ outside a block, through an integer, or reaching `2 ^ 256` (it would wrap the ad
 besides memory first, in the order the model library (`Fe/EVM/World.lean`,
 `Fe/EVM/Calls.lean`) and the EVM decide them, and resolves its ranges after (review 24, M2;
 `I3` in `H/Sem.lean` lists the order of each instruction).  `evm_mcopy` copies cells,
-fragments included, reading the whole source first (§3.4, review 22 H2); copies from calldata,
+fragments included, reading the whole source first (§3.4, review 22 H2), and writes them: an
+unwritten object byte is copied as a written one (`MByte.init`); copies from calldata,
 code, return data and external code and a call's output write plain bytes; world operations
 read byte values (E3).
 
-**`ub`** (§3.7) in this dialect: U1a/U1b (`State.range`), U2b (`State.load`), U2c
-(`trunc_nuw`), U5a (`evm_mload_bytes` with `len > 32`).  U2a, U4a–U4c are about objects, enums
-and annotations, which this dialect does not have or H does not read (U4a).
+**`ub`** (§3.7) in this dialect: U1a/U1b (`State.range`), U2a (`obj.load` of an unwritten cell), U2b
+(`State.load`), U2c (`trunc_nuw`), U5a (`evm_mload_bytes` with `len > 32`).  U4b is the access
+through an `obj.index` out of bounds, which has no origin, U1b.  U4a and U4c are about
+annotations and enums, which H does not read or does not have (U4a).
 
 **Memory-free terminals** (§3.6): `evm_return_code` returns code, `evm_revert_word` reverts
 with the 36 bytes of its operands (`revertWordData`); neither touches memory.
@@ -45,8 +49,33 @@ aggregate `phi` binds one (`enter`, `bindVals` check it with `Val.fitsIn`), and 
 and `mstore` read and write it leaf by leaf at the layout of `sizeOf` and `gep`.  The types are
 those of `Ty.hType`, which have a size and a zero (`Ty.hType_sizeOf`, `Ty.hType_zeroOf`): an array's
 element type counts whatever the length.  An aggregate operand of any other instruction (`evm_malloc`,
-which the relation runs, included) or of a terminator is `stuck` (`Val.isScalar`), as is an
-aggregate returned or passed to a callee's parameter of a scalar type.
+which the relation runs, included) or of a terminator other than `ret` is `stuck`
+(`Val.isScalar`), as is an aggregate passed to a callee's parameter of a scalar type or returned to
+a call whose result is declared at a scalar type.  `ret` returns its operands' values as they are,
+aggregates included: a function's results are typed where they are bound, by the caller's `bindVals`
+(`Val.fitsIn` against the call statement's declared result types, in `ExecBody.call`), as its
+arguments are typed by the callee's (`ExecFunc.mk`), so no check is made at the `ret`.
+
+**Overflow-reporting divisions and `bswap`** (the input of EVM legalization, S7a): `evm_udivo` and
+`evm_sdivo` give the EVM quotient (`BinOp.eval`: zero for a zero divisor, the signed minimum divided
+by `-1` wraps to itself) and an `i1` flag set for a zero divisor and, signed, for that overflow
+(`DivOvfOp.eval`); `bswap` reverses the bytes of an integer of 16 to 256 bits and leaves an `i1` or
+`i8` as it is (`bswapNat`).  Both compute on the operand's word and width, as `ovf` and the other
+integer instructions do (a pointer operand: its word, at 256 bits).  `wfH` rejects them: the machine
+IR has no such instruction, so Slice 1 lowers none.
+
+**Objects** (§3.5; before `ObjectLowerToMemory`, S4d): an object is a block (`State.allocObj`, kind
+`.obj`) laid out by the target layout, each of whose cells is written or not (O1: `MByte.unw`).  An
+`objref<T>` is a `Val.ptr` into it, or the word `0`.  `obj.alloc` (run by the relation, `H/Sem.lean`,
+as `alloca` is, and not counted in the budget) starts every cell unwritten; `obj.proj` and
+`obj.index` are `gep 0 …` on the pointer (`obj.index` of an array only).  An index not below the
+array's length (U4b) gives a word with no origin (`int 256`, the word `gep` gives), so every access
+through it, a projection's included, is `ub` where it is made, and the instruction itself never is
+(Sonatina may hoist it above its bounds check, `dfg.rs` `can_speculate`);
+`obj.load` is `mload` of the pointee type, `ub` if a cell it spans is unwritten (O2, U2a), and
+`obj.store` is `mstore`, which writes the cells.  So S4d, which turns each into the raw instruction,
+loses only the `ub` of O2.  An access through the word `0` is `ub` (U1b), as through every integer.
+Raw accesses read an unwritten cell's byte and a raw write replaces it, as for any block.
 
 **Not in H** (§3.6): `evm_msize`, `get_function_ptr`, generic `udiv`/`sdiv`/`umod`/`smod`
 (outside the subset on EVM), `insert_value`, `extract_value` with a value index: each is `stuck`.  `unreachable` and `evm_invalid`
@@ -103,6 +132,22 @@ def evalAggArg (c : Ctx) (env : HEnv) : AggArg → Option Val
 def _root_.Fe.Sonatina.BinOp.generic : BinOp → Bool
   | .udiv | .sdiv | .umod | .smod => true
   | _ => false
+
+/-- The quotient and flag of `evm_udivo` and `evm_sdivo` at width `bits` on the words `x` and `y`, as
+    Sonatina's interpreter computes them (`interpret/evm/mod.rs`, `EvmUdivo`, `EvmSdivo`): the
+    quotient is the EVM's (`BinOp.eval`: zero for a zero divisor, the signed minimum divided by `-1`
+    wraps to itself) and the flag is set for a zero divisor and, signed, for the minimum
+    (`2 ^ (bits - 1)`) divided by `-1` (`2 ^ bits - 1`). -/
+def DivOvfOp.eval : DivOvfOp → (bits x y : Nat) → Nat × Bool
+  | .udivo, bits, x, y => (BinOp.eval .evmUdiv bits x y, y == 0)
+  | .sdivo, bits, x, y =>
+    (BinOp.eval .evmSdiv bits x y, y == 0 || (x == 2 ^ (bits - 1) && y == 2 ^ bits - 1))
+
+/-- The integer of `bits` bits whose bytes are those of `x` in reverse order, as Sonatina's
+    `Immediate::bswap` computes it (`value.rs`): an integer of at most one byte (`i1`, `i8`) is
+    unchanged. -/
+def bswapNat (bits x : Nat) : Nat :=
+  if bits ≤ 8 then x else (List.range (bits / 8)).foldl (fun acc i => acc * 256 + x / 256 ^ i % 256) 0
 
 /-- A binary operation with a pointer `ptr b o` and an integer `k`, the pointer first if
     `ptrFirst`, that keeps the pointer's origin (§3.2), if it is one. -/
@@ -246,7 +291,7 @@ def evmH (I : ExecutionEnv) (st : State) (op : EvmOp) (args : List Val) : IRes :
   | .keccak256, [p, l] => some' (st.range p (w l)) fun r =>
       .ok [.int 256 (fromByteArrayBigEndian (KEC (st.bytes r (w l))) % 2 ^ 256)] st
   | .mcopy, [d, s, l] => some' (st.range d (w l)) fun rd => some' (st.range s (w l)) fun rs =>
-      .ok [] (st.write rd (st.cells rs (w l)))
+      .ok [] (st.write rd ((st.cells rs (w l)).map MByte.init))
   | .log _, p :: l :: topics =>
       if I.perm = false then .exit .static
       else some' (st.range p (w l)) fun r =>
@@ -331,7 +376,13 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
     | .ovf oop a b => op a fun x => op b fun y =>
       if x.bits == y.bits then
         let (r, f) := oop.eval x.bits (w x) (w y)
-        .ok [.int x.bits r, .int 1 (if f then 1 else 0)] st
+        let sum : Option Val := match oop with
+          | .uaddo | .saddo => binVal st .add x y
+          | .usubo | .ssubo => binVal st .sub x y
+          | _ => some (.int x.bits r)
+        match sum with
+        | some s => .ok [s, .int 1 (if f then 1 else 0)] st
+        | none => .stuck "ill-typed operands"
       else .stuck "ill-typed operands"
     | .sat sop a b ty => op a fun x => op b fun y =>
       if ty matches .int _ && Ty.value ty then
@@ -439,6 +490,92 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
       | none => .stuck "an extract_value index out of bounds"
     | some _ => .stuck "extract_value of a scalar"
     | none => .stuck "an operand with no value"
+  | .divOvf dop a b =>
+    match evalOp env a with
+    | some x =>
+      if x.isScalar then match evalOp env b with
+        | some y =>
+          if y.isScalar then
+            if x.bits == y.bits then
+              let (r, f) := dop.eval x.bits (st.word x) (st.word y)
+              .ok [.int x.bits r, .int 1 (if f then 1 else 0)] st
+            else .stuck "ill-typed operands"
+          else .stuck "an aggregate operand of a scalar instruction"
+        | none => .stuck "an operand with no value"
+      else .stuck "an aggregate operand of a scalar instruction"
+    | none => .stuck "an operand with no value"
+  | .bswap a =>
+    match evalOp env a with
+    | some x =>
+      if x.isScalar then .ok [.int x.bits (bswapNat x.bits (st.word x))] st
+      else .stuck "an aggregate operand of a scalar instruction"
+    | none => .stuck "an operand with no value"
+  | .objAlloc _ => .stuck "an allocation outside the relation"
+  | .objProj baseTy base idxs =>
+    match evalOp env base, idxs.mapM (evalOp env) with
+    | some b, some is =>
+      if b.isScalar && is.all Val.isScalar then
+        match gepOffset c.structs st.word (.ptr baseTy) (.int 256 0 :: is) with
+        | some off => match b with
+          | .ptr blk o => .ok [.ptr blk ((o + off) % 2 ^ 256)] st
+          | .int _ n => .ok [.int 256 ((n + off) % 2 ^ 256)] st
+          | .agg _ => .stuck "an aggregate operand of a scalar instruction"
+        | none => .stuck "an obj.proj H does not define"
+      else .stuck "an aggregate operand of a scalar instruction"
+    | _, _ => .stuck "an operand with no value"
+  | .objIndex baseTy base idx =>
+    match evalOp env base, evalOp env idx with
+    | some b, some i =>
+      if b.isScalar && i.isScalar then
+        match baseTy, gepOffset c.structs st.word (.ptr baseTy) [.int 256 0, i] with
+        | .array _ len, some off => match b with
+          | .ptr blk o =>
+            if st.word i < len then .ok [.ptr blk ((o + off) % 2 ^ 256)] st
+            else .ok [.int 256 ((st.word b + off) % 2 ^ 256)] st
+          | .int _ n => .ok [.int 256 ((n + off) % 2 ^ 256)] st
+          | .agg _ => .stuck "an aggregate operand of a scalar instruction"
+        | _, _ => .stuck "an obj.index H does not define"
+      else .stuck "an aggregate operand of a scalar instruction"
+    | _, _ => .stuck "an operand with no value"
+  | .objLoad ty obj =>
+    match evalOp env obj with
+    | some x =>
+      if x.isScalar then
+        if Ty.hType c.structs sizeFuel ty then match sizeOf c.structs sizeFuel ty with
+          | some n => match st.range x n with
+            | some (.at b o) =>
+              if (st.cellsAt b o n).all MByte.written then
+                match st.loadTy c.structs b sizeFuel o ty with
+                | some (v, _) => .ok [v] st
+                | none => .ub
+              else .ub
+            | some .empty => match Val.zeroOf c.structs sizeFuel ty with
+              | some z => .ok [z] st
+              | none => .stuck "a load of a type with no value"
+            | none => .ub
+          | none => .stuck "a load of a type with no size"
+        else .stuck "a load of a type that is not a value"
+      else .stuck "an aggregate operand of a scalar instruction"
+    | none => .stuck "an operand with no value"
+  | .objMaterializeStack _ obj =>
+    match evalOp env obj with
+    | some x => if x.isScalar then .ok [x] st else .stuck "an aggregate operand of a scalar instruction"
+    | none => .stuck "an operand with no value"
+  | .objStore ty obj val =>
+    match evalOp env obj with
+    | some x =>
+      if x.isScalar then match evalOp env val with
+        | some y =>
+          if Ty.hType c.structs sizeFuel ty && y.fitsIn c.structs ty then
+            match sizeOf c.structs sizeFuel ty with
+            | some n => match st.range x n with
+              | some r => .ok [] (st.write r y.cells)
+              | none => .ub
+            | none => .stuck "a store of a type with no size"
+          else .stuck "a store of a type that is not a value, or of a value not of its type"
+        | none => .stuck "an operand with no value"
+      else .stuck "an aggregate operand of a scalar instruction"
+    | none => .stuck "an operand with no value"
 
 /-- How a terminator ends a block. -/
 inductive TRes where
@@ -469,8 +606,9 @@ def scalarWord (w : Val → Nat) (v : Val) : Option Nat := if v.isScalar then so
 def caseEval (w : Val → Nat) (env : HEnv) : Operand × Nat → Option (Nat × Nat)
   | (o, b) => ((evalOp env o).bind (scalarWord w)).map (·, b)
 
-/-- Run a terminator (§3.6).  A terminator is stuck on an aggregate operand: a branch condition or
-    scrutinee, a memory range, a selector, a returned value (aggregates are not returned). -/
+/-- Run a terminator (§3.6).  A terminator other than `ret` is stuck on an aggregate operand: a branch
+    condition or scrutinee, a memory range, a selector.  `ret` returns aggregates as it returns
+    scalars; the caller types what it gets (`bindVals`, see the header). -/
 def stepTerm (I : ExecutionEnv) (env : HEnv) (st : State) : HTerm → TRes
   | .base t =>
     let w := st.word
@@ -498,8 +636,7 @@ def stepTerm (I : ExecutionEnv) (env : HEnv) (st : State) : HTerm → TRes
         else .stuck "an aggregate operand of a scalar instruction"
       | _, _ => .stuck "an operand with no value"
     | .ret vs => match vs.mapM (evalOp env) with
-      | some vals =>
-        if vals.all Val.isScalar then .ret vals else .stuck "an aggregate operand of a terminator"
+      | some vals => .ret vals
       | none => .stuck "an operand with no value"
     | .evmReturn a l => data a l fun d => .halt (.ends (.error (.stop d st.world)))
     | .evmRevert a l => data a l fun d => .halt (.ends (.error (.revert d)))

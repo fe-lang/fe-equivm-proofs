@@ -22,7 +22,9 @@ type the text does not declare (`Fe.Sonatina.Parse.checkStructUses`).  Statement
 numbers, names and an enum's variants are read as the machine IR's reader reads them.
 
 Each `gep` is given the type its base operand is declared with, from the function's parameters,
-phis and statement results.
+phis and statement results; each `obj.proj`, `obj.index`, `obj.load` and `obj.store` the type its
+object operand points to (an operand not declared `objref<T>` is an error).  `objref<T>` is read as
+`Ty.objRef T` everywhere, by every reader: one text has one meaning.
 
 `objectOfSidecar` reads the handover object of a sidecar's JSON: each section's `source_ir`, its
 entry function from the object declarations, and its symbol table.  The machine IR's reader
@@ -60,6 +62,16 @@ def parseInst (name : String) (args : List String) : P HInst := do
     return .gep .unit (← parseOperand base) (← operands idxs)
   | "evm_mload_bytes", [a, l] => return .mloadBytes (← parseOperand a) (← parseOperand l)
   | "trunc_nuw", [a, ty] => return .truncNuw (← parseOperand a) (← parseTy ty)
+  | "evm_udivo", [a, b] => return .divOvf .udivo (← parseOperand a) (← parseOperand b)
+  | "evm_sdivo", [a, b] => return .divOvf .sdivo (← parseOperand a) (← parseOperand b)
+  | "bswap", [a] => return .bswap (← parseOperand a)
+  | "obj.alloc", [ty] => return .objAlloc (← parseTy ty)
+  | "obj.proj", base :: idxs@(_ :: _) =>
+    return .objProj .unit (← parseOperand base) (← operands idxs)
+  | "obj.index", [base, idx] => return .objIndex .unit (← parseOperand base) (← parseOperand idx)
+  | "obj.load", [o] => return .objLoad .unit (← parseOperand o)
+  | "obj.store", [o, v] => return .objStore .unit (← parseOperand o) (← parseOperand v)
+  | "obj.materialize.stack", [o] => return .objMaterializeStack .unit (← parseOperand o)
   | _, _ => return .base (← Fe.Sonatina.Parse.parseInst name args)
 
 /-- A terminator from its name and the words after it, or `none` if the name is not one. -/
@@ -93,12 +105,36 @@ def declTypes (params : List (Nat × Ty)) (blocks : List HBlock) : List (Nat × 
   params ++ blocks.flatMap fun b =>
     b.phis.map (fun p => (p.dst, p.ty)) ++ b.body.flatMap (·.dsts)
 
+/-- The type an object operand points to: the `T` of its declared type `objref<T>`.  The text names
+    the operand by its value only, and an operand that is not declared as an object reference is not
+    what Sonatina's verifier admits. -/
+def objPointee (decls : List (Nat × Ty)) (name : String) : Operand → P Ty
+  | .var id => match decls.lookup id with
+    | some (.objRef t) => pure t
+    | some _ => throw s!"{name} of v{id}, which is not declared as an object reference"
+    | none => throw s!"{name} of the undeclared value v{id}"
+  | .imm bits n => throw s!"{name} of the immediate {n}.i{bits}"
+
 /-- Give each `gep` the type its base is declared with; an immediate base has its integer
-    type, which no `gep` accepts. -/
+    type, which no `gep` accepts.  Each `obj.proj`, `obj.index`, `obj.load` and `obj.store` is given
+    the type its object operand points to (`objPointee`). -/
 def annotate (params : List (Nat × Ty)) (blocks : List HBlock) : P (List HBlock) := do
   let decls := declTypes params blocks
   blocks.mapM fun b => do
     let body ← b.body.mapM fun s => match s.inst with
+      | .objProj _ base idxs => do
+        return { s with inst := .objProj (← objPointee decls "obj.proj" base) base idxs }
+      | .objIndex _ base idx => do
+        return { s with inst := .objIndex (← objPointee decls "obj.index" base) base idx }
+      | .objLoad _ o => do
+        return { s with inst := .objLoad (← objPointee decls "obj.load" o) o }
+      | .objStore _ o val => do
+        return { s with inst := .objStore (← objPointee decls "obj.store" o) o val }
+      | .objMaterializeStack _ o => do
+        let ty ← objPointee decls "obj.materialize.stack" o
+        unless s.dsts.map (·.2) == [.ptr ty] do
+          throw s!"obj.materialize.stack must define one value of type *{repr ty}"
+        return { s with inst := .objMaterializeStack ty o }
       | .gep _ base idxs => do
         let ty ← match base with
           | .var id => match decls.lookup id with

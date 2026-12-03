@@ -52,7 +52,7 @@ def hSyn : Syn H.HFunc H.HBlock H.HStmt H.HTerm where
   termRel := H.termRelH
 
 /-- A statement of H that is not a call: `stepInst`'s results, and the rules of `H.ExecBody`
-    for `alloca` and `evm_malloc`. -/
+    for `alloca`, `obj.alloc` and `evm_malloc`. -/
 inductive HStep (c : H.Ctx) (I : ExecutionEnv) :
     H.HEnv → H.State → H.HStmt → SRes H.Val H.State H.Outcome → Prop
   | ok {env : H.HEnv} {st st' : H.State} {s : H.HStmt} {vals : List H.Val}
@@ -66,6 +66,11 @@ inductive HStep (c : H.Ctx) (I : ExecutionEnv) :
       (hn : H.sizeOf c.structs H.sizeFuel ty = some n) (ha : H.AddrOk addr n)
       (hf : fresh.length = n) :
       HStep c I env st s (.ok [.ptr st.blocks.size 0] (st.alloc .alloca n addr fresh))
+  | objAlloc {env : H.HEnv} {st : H.State} {s : H.HStmt} {ty : Ty} {n addr : Nat}
+      {fresh : List UInt8} (hs : s.inst = .objAlloc ty)
+      (hn : H.sizeOf c.structs H.sizeFuel ty = some n) (ha : H.AddrOk addr n)
+      (hf : fresh.length = n) :
+      HStep c I env st s (.ok [.ptr st.blocks.size 0] (st.allocObj n addr fresh))
   | malloc {env : H.HEnv} {st : H.State} {s : H.HStmt} {a : Operand} {v : H.Val} {addr : Nat}
       {fresh : List UInt8} (hs : s.inst = .base (.malloc a)) (hv : H.evalOp env a = some v)
       (hsc : v.isScalar = true)
@@ -254,6 +259,7 @@ theorem hstep_mono {c : H.Ctx} {I : ExecutionEnv} {st : H.State} {s : H.HStmt}
   | exit hi => exact .exit ((stepInst_mono hle c I st _ (by rw [hi]; rfl)).trans hi)
   | ub hi => exact .ub ((stepInst_mono hle c I st _ (by rw [hi]; rfl)).trans hi)
   | alloca hs hn ha hf => exact .alloca hs hn ha hf
+  | objAlloc hs hn ha hf => exact .objAlloc hs hn ha hf
   | malloc hs hv hsc hbud ha hf => exact .malloc hs (evalOp_mono hle hv) hsc hbud ha hf
   | exhausted hs hv hsc hbud => exact .exhausted hs (evalOp_mono hle hv) hsc hbud
 
@@ -367,6 +373,7 @@ theorem execFunc_gen {g : String} {args : List H.Val} {st : H.State} {o : H.FOut
     (exit := fun hi => .halt (HStep.exit hi))
     (ub := fun hi => .halt (HStep.ub hi))
     (alloca := fun hs hn ha hf hb _ ih => .step (HStep.alloca hs hn ha hf) hb ih)
+    (objAlloc := fun hs hn ha hf hb _ ih => .step (HStep.objAlloc hs hn ha hf) hb ih)
     (malloc := fun hs hv hsc hbud ha hf hb _ ih => .step (HStep.malloc hs hv hsc hbud ha hf) hb ih)
     (exhausted := fun hs hv hsc hbud => .halt (HStep.exhausted hs hv hsc hbud))
     (call := fun hs ha _ hb _ ihc ihr => .call (hSyn_call.mpr hs) ha ihc hb ihr)
@@ -389,6 +396,7 @@ theorem HStep.body {c : H.Ctx} (hc : P.ctx = c) {env env' : H.HEnv} {st st' : H.
   cases h with
   | ok hi => exact .step hi hb hr
   | alloca hs hn ha hf => exact .alloca hs hn ha hf hb hr
+  | objAlloc hs hn ha hf => exact .objAlloc hs hn ha hf hb hr
   | malloc hs hv hsc hbud ha hf => exact .malloc hs hv hsc hbud ha hf hb hr
 
 theorem HStep.halt {c : H.Ctx} (hc : P.ctx = c) {env : H.HEnv} {st : H.State}

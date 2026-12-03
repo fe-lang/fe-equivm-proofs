@@ -191,7 +191,14 @@ theorem evm_mstore {a v : Operand} {args' : List Operand}
           · rfl
           · exact absurd (hrv.2 hz) (by rw [hnd hz]; simp)
 
-/-- `evm_mcopy d s l`: H copies the cells of one range to the other, the machine their bytes. -/
+/-- The byte value of a cell of a copy is the source cell's. -/
+theorem getD_init_val (cs : List MByte) (j : Nat) (a : Nat → Nat) :
+    ((((cs.map MByte.init)[j]?).getD (.byte 0)).val a) = (((cs[j]?).getD (.byte 0)).val a) := by
+  rw [List.getElem?_map]
+  cases cs[j]? <;> simp [MByte.val_init]
+
+/-- `evm_mcopy d s l`: H copies the cells of one range to the other (an unwritten object byte
+    written), the machine their bytes. -/
 theorem evm_mcopy {d sr l : Operand} {args' : List Operand}
     (hI : Inv S hst w g) (hE : EnvRel S.z F g hst envH envM L)
     (hA : At S F c Dr k s callee? L L' []) (hd : s.dsts = [])
@@ -231,12 +238,18 @@ theorem evm_mcopy {d sr l : Operand} {args' : List Operand}
     simp only [Fe.EVM.mcopy, Fe.M.exec_bind, Fe.M.exec_modify, Fe.M.exec_pure, Option.some.injEq,
       toNat_ofNat_lt hld, toNat_ofNat_lt hls, toNat_ofNat_lt hll] at hres
     subst hres
-    have hI' := inv_write_at hI hRd (cs := hst.cells rs ml) hcl
+    have hI' := inv_write_at hI hRd (cs := (hst.cells rs ml).map MByte.init)
+      (by rw [List.length_map]; exact hcl)
       (m' := w.memory.write ms w.memory md ml) (fun i => by
         rw [mem_write]
         split
-        · next hin => rw [hcv _ (by omega)]; rfl
-        · rfl) hcf
+        · next hin => rw [getD_init_val, hcv _ (by omega)]; rfl
+        · rfl) (fun c hc b' o' k he => by
+          obtain ⟨c0, hc0, rfl⟩ := List.mem_map.mp hc
+          cases c0 with
+          | byte x => simp [MByte.init] at he
+          | unw x => simp [MByte.init] at he
+          | frag b₀ o₀ i₀ => exact hcf _ hc0 b' o' k he)
     exact stepOk_st0 hI hE hA hd (by rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hr, hr2, hwl])
       hI' (write_size ..) (fun _ _ => bsize_write ..) (fun _ _ => by rw [addrOf_write])
       (fun _ _ => rfl)

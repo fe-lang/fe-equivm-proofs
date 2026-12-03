@@ -51,7 +51,7 @@ def wethPath : String := "Fe/Sonatina/Stage3/Place/Tests/WETH9.O0.sidecar.json"
 def loadFile (file : String) : IO (String × Mem.Rec × Pre.Rec × H.Object × H.Object) := do
   let text ← IO.FS.readFile file
   match objectsOf text with
-  | .ok (m, r, h, h') => pure (text, m, r, h, h')
+  | .ok (_, _, m, r, h, h') => pure (text, m, r, h, h')
   | .error e => fail s!"{file}: {e}"
 
 /-- A fixture's text, the records of its memory legalization and of its four early passes and the
@@ -622,7 +622,7 @@ def modAt {α : Type} (i : Nat) (f : α → α) (l : List α) : List α :=
     editPass 2 (modObj "steps" fun | .arr ss => .arr (ss.push (stepOf k outs)) | j => j)
   let inputLast := foldSnap record0 "input"
   match read (pushStep "mem_cfg_cleanup" [inputLast]) with
-  | .ok (m, _, _, _) =>
+  | .ok (_, _, m, _, _, _) =>
     unless m.memCfgCleanup.runtime.map (·.name) == ["input"] && m.memCfgCleanup.init.isEmpty &&
         m.memLegalize.runtime.length == 17 do fail "a mem_cfg_cleanup step: the record"
   | .error e => fail s!"a mem_cfg_cleanup step: not read: {e}"
@@ -634,7 +634,7 @@ def modAt {α : Type} (i : Nat) (f : α → α) (l : List α) : List α :=
       fail s!"a {k} step of another function after a mem_cfg_cleanup step: not read"
   -- two `mem_cfg_cleanup` steps for one function are read, the function is listed once
   match read (fun j => pushStep "mem_cfg_cleanup" [inputLast] (pushStep "mem_cfg_cleanup" [inputLast] j)) with
-  | .ok (m, _, _, _) => unless m.memCfgCleanup.runtime.length == 1 do fail "two mem_cfg_cleanup steps: the record"
+  | .ok (_, _, m, _, _, _) => unless m.memCfgCleanup.runtime.length == 1 do fail "two mem_cfg_cleanup steps: the record"
   | .error e => fail s!"two mem_cfg_cleanup steps: not read: {e}"
   errorsWith "an empty mem_cfg_cleanup step" "a step of the pass mem_cleanup lists no function"
     (read (pushStep "mem_cfg_cleanup" []))
@@ -699,7 +699,7 @@ def modAt {α : Type} (i : Nat) (f : α → α) (l : List α) : List α :=
   let low := loweredSnap record fname
   let withKeccak (out : Json) :=
     read (editPass 5 (modObj "steps" fun _ => .arr #[stepOf "keccak_words" [out]]))
-  let .ok (_, r, h, h') := withKeccak low | fail "a function two passes changed: not read"
+  let .ok (_, _, _, r, h, h') := withKeccak low | fail "a function two passes changed: not read"
   unless r.keccakWords.runtime.map (·.name) == [fname] && r.keccakWords.init.isEmpty &&
       r.foldFresh.isEmpty && r.promoteMallocs.isEmpty && r.unitErasure.isEmpty do
     fail "a function two passes changed: the record of the early passes"
@@ -707,7 +707,7 @@ def modAt {α : Type} (i : Nat) (f : α → α) (l : List α) : List α :=
   accepts "a function two passes changed, the first leaving its text" h h'
   -- the first pass leaves another text: that is the split's input, which the split's check refuses
   let lowX := modObj "text" (modStr (·.replace "lt v1 4.i256" "lt v1 5.i256")) low
-  let .ok (_, r₂, h₂, h'₂) := withKeccak lowX | fail "a function two passes changed: not read"
+  let .ok (_, _, _, r₂, h₂, h'₂) := withKeccak lowX | fail "a function two passes changed: not read"
   unless h'₂.runtime.module.func? fname == h'.runtime.module.func? fname &&
       h₂.runtime.module.func? fname != h.runtime.module.func? fname do
     fail "a function two passes changed: the object before the split"
@@ -740,7 +740,7 @@ def otherDecls (types : List String) : List (String × String) :=
 #eval show IO Unit from do
   let text ← IO.FS.readFile (path "FeConstant")
   let .ok json := Json.parse text | fail "FeConstant: not JSON"
-  let read (f : Json → Json) : Except String (Mem.Rec × Pre.Rec × H.Object × H.Object) :=
+  let read (f : Json → Json) : Except String (Early.Head.Rec × Early.Rec × Mem.Rec × Pre.Rec × H.Object × H.Object) :=
     objectsOf (editRecord "runtime" f json).compress
   -- the record reads unedited, and with the profile of either optimized build
   unless (read id).isOk do fail "FeConstant: the unedited record is not read"
@@ -863,7 +863,7 @@ before; the early check accepts the pass (S11a) and refuses its mutants, giving 
         ("the output names the digest as the input's result", outMut (·.replace "v15" "v4"), "a new id is in the input"),
         ("the output names the digest as an input id", outMut (·.replace "v15" "v7"), "a new id is in the input"),
         ("the output names the digest as its own scratch id", outMut (·.replace "v15" "v14"), "a new id is defined twice")] do
-      let .ok (_, r', h₀, h₀') := objectsOf j'.compress | fail s!"WETH9 {sec}: {what}: not read"
+      let .ok (_, _, _, r', h₀, h₀') := objectsOf j'.compress | fail s!"WETH9 {sec}: {what}: not read"
       accepts s!"WETH9 {sec}: {what}: the split" h₀ h₀'
       let h₂' := r'.promoteMallocs.before (r'.unitErasure.before h₀)
       if Pre.check r' h₀ || Pre.checkKeccakWords h₂' r'.keccakWords ||

@@ -7,18 +7,26 @@ import Fe.Sonatina.Interp
 - `Val` (§3.2, the design's `HVal`): an integer `int bits value` with `value < 2 ^ bits` (V2) and
   no origin, a pointer `ptr b off` with origin block `b` and offset `off < 2 ^ 256`, or an
   aggregate `agg fields` (a struct or array, V3).  A pointer stands at pointer, `objref` and
-  `i256` types.  The design's `enum`, `tag` and `cref` values belong to the dialects before S4d
-  and S3 (§4.2); this dialect has none.  The aggregates are those of the IR before the memory
+  `i256` types.  An `objref<T>` is a pointer into an object block (`obj.alloc`, `H/Inst.lean`) or the
+  word `0` (`zero.objref<T>`, through which every access is `ub`): `Ty.objRef` is a type of H, a word
+  as a pointer is (`Ty.bits`), that `Val.fits`, `Val.fitsIn`, `Ty.hType`, `Val.zeroOf` and
+  `State.loadTy` treat as `*T` is treated.  It is not one of `Ty.value`'s types, so `wfH` rejects it,
+  and `bitcast` or `int_to_ptr` to it is stuck, as Sonatina's verifier rejects them.
+  The design's `enum`, `tag` and `cref` values belong to the dialects before S4d and S3 (§4.2);
+  this dialect has none.  The aggregates are those of the IR before the memory
   legalization (`s3/agg`): `agg.make`, constant-index `extract_value`, aggregate `phi`, `mload`
   and `mstore`.  The well-formedness predicate (`H/Wf.lean`), which Slice 1 requires, still
   rejects every aggregate type and instruction.
 - `Val.fitsIn` types a value against the module's struct table, `Val.zeroOf` is `zero.T`,
   `Val.cells` the cells a typed store writes, `Val.isScalar` the guard of every scalar
   instruction.
-- `MByte` (§3.4): a memory cell, a byte or byte `i` of a stored pointer.
+- `MByte` (§3.4): a memory cell, a byte, byte `i` of a stored pointer, or a byte of an object that
+  was never written (`unw`).
 - `MemBlock` (§3.3, the design's `HBlock`): an allocation, with its size, its cells (always
-  concrete, R1), its address word and its kind.  The `init` ghost of §3.3 is for `.obj` blocks,
-  which this dialect does not have.
+  concrete, R1), its address word and its kind.  The `init` ghost of §3.3 (O1: each cell of an
+  object is written or not) is in the cells of an `.obj` block: a fresh `obj.alloc` holds `unw`
+  cells, any write replaces the cells it covers by written ones, and `obj.load` is `ub` (U2a)
+  on an `unw` cell (`MByte.written`).  A raw read takes an `unw` cell's byte as it is.
 
 **The word of a pointer** (§3.2): `ptr b o` denotes `(addr b + o) mod 2 ^ 256`, where `addr b`
 is block `b`'s address word; `Val.word` takes the address words as a function.
@@ -96,22 +104,23 @@ def Val.bits : Val → Nat
 /-- The integer widths of Sonatina's types. -/
 def widths : List Nat := [1, 8, 16, 32, 64, 128, 256]
 
-/-- An integer of a Sonatina width, or a pointer: the value types of this dialect.  Whether a
-    value is of such a type depends on its width only (`Ty.bits`): an `iN` has width `N`, a
-    pointer 256 (`Val.fits`). -/
+/-- An integer of a Sonatina width, or a pointer: the value types of the machine IR (the scalar
+    types `wfH` admits).  Whether a value is of such a type depends on its width only
+    (`Ty.bits`): an `iN` has width `N`, a pointer 256 (`Val.fits`).  An `objref<T>` is not one
+    (`Ty.hType` has it). -/
 def Ty.value : Ty → Bool
   | .int n => widths.contains n
   | .ptr _ => true
   | _ => false
 
-/-- The value is one of type `ty`: an `iN` of width `N`, in range; at a pointer type a pointer
-    or a 256-bit integer; at `i256` a pointer too (§3.2: a pointer stands at pointer and `i256`
-    types).  No value of this dialect has another type. -/
+/-- The value is one of type `ty`: an `iN` of width `N`, in range; at a pointer or object reference
+    type a pointer or a 256-bit integer; at `i256` a pointer too (§3.2: a pointer stands at pointer,
+    `objref` and `i256` types).  No value of this dialect has another type. -/
 def Val.fits : Val → Ty → Bool
   | .int bits v, .int n => bits == n && decide (v < 2 ^ n)
-  | .int bits v, .ptr _ => bits == 256 && decide (v < 2 ^ 256)
+  | .int bits v, .ptr _ | .int bits v, .objRef _ => bits == 256 && decide (v < 2 ^ 256)
   | .ptr _ o, .int n => n == 256 && decide (o < 2 ^ 256)
-  | .ptr _ o, .ptr _ => decide (o < 2 ^ 256)
+  | .ptr _ o, .ptr _ | .ptr _ o, .objRef _ => decide (o < 2 ^ 256)
   | _, _ => false
 
 /-- The types of the fields of an aggregate type: a struct's, from the module's struct table, or
@@ -135,9 +144,9 @@ mutual
     legalization checker checks `Ty.hType` of the types it handles. -/
 def Val.fitsIn (structs : List (String × List Ty)) : Val → Ty → Bool
   | .int bits v, .int n => bits == n && decide (v < 2 ^ n)
-  | .int bits v, .ptr _ => bits == 256 && decide (v < 2 ^ 256)
+  | .int bits v, .ptr _ | .int bits v, .objRef _ => bits == 256 && decide (v < 2 ^ 256)
   | .ptr _ o, .int n => n == 256 && decide (o < 2 ^ 256)
-  | .ptr _ o, .ptr _ => decide (o < 2 ^ 256)
+  | .ptr _ o, .ptr _ | .ptr _ o, .objRef _ => decide (o < 2 ^ 256)
   | .agg fs, ty => match ty.fieldTys structs with
     | some tys => Val.fitsEach structs fs tys
     | none => false
@@ -169,13 +178,14 @@ theorem Val.fitsIn_eq_fits_of_value {structs : List (String × List Ty)} {ty : T
 theorem Val.isScalar_of_fits {v : Val} {ty : Ty} (h : v.fits ty = true) : v.isScalar = true := by
   cases v <;> simp_all [Val.fits, Val.isScalar]
 
-/-- The types a value of H may have (§3.2): a scalar, or a struct or array all of whose leaves
-    are scalars (no `unit`, reference or undeclared struct), within `fuel` levels of nesting.  An
+/-- The types a value of H may have (§3.2): a scalar (an integer, a pointer or an object reference),
+    or a struct or array all of whose leaves are scalars (no `unit`, `constref` or undeclared
+    struct), within `fuel` levels of nesting.  An
     array's element type is one of them whatever the length, as `sizeOf` has it: `[E; 0]` is one
     only if `E` is (`Ty.hType_sizeOf`, `Ty.hType_zeroOf`, `Cfg/AggFacts.lean`). -/
 def Ty.hType (structs : List (String × List Ty)) : Nat → Ty → Bool
   | _, .int n => widths.contains n
-  | _, .ptr _ => true
+  | _, .ptr _ | _, .objRef _ => true
   | 0, _ => false
   | fuel + 1, .struct name => match structs.lookup name with
     | some tys => tys.all fun t => Ty.hType structs fuel t
@@ -183,13 +193,14 @@ def Ty.hType (structs : List (String × List Ty)) : Nat → Ty → Bool
   | fuel + 1, .array elem _ => Ty.hType structs fuel elem
   | _ + 1, _ => false
 
-/-- The zero of a type of H's values (`zero.T`): an integer's `0`, the zero word at a pointer type
-    (`zero.*T` is `int 256 0`, so an access through it is `ub`, `memzero`'s bytes), and an
+/-- The zero of a type of H's values (`zero.T`): an integer's `0`, the zero word at a pointer or
+    object reference type (`zero.*T` and `zero.objref<T>` are `int 256 0`, so an access through it
+    is `ub`, `memzero`'s bytes), and an
     aggregate of the zeros of its fields.  `none` for a type that is not one of H's values; an
     array has the zero of its element type whatever the length, as `Ty.hType` has it. -/
 def Val.zeroOf (structs : List (String × List Ty)) : Nat → Ty → Option Val
   | _, .int n => if widths.contains n then some (.int n 0) else none
-  | _, .ptr _ => some (.int 256 0)
+  | _, .ptr _ | _, .objRef _ => some (.int 256 0)
   | 0, _ => none
   | fuel + 1, .struct name => do
     let tys ← structs.lookup name
@@ -204,6 +215,9 @@ def Val.zeroOf (structs : List (String × List Ty)) : Nat → Ty → Option Val
 inductive MByte where
   | byte (x : UInt8)
   | frag (b o : Nat) (i : Fin 32)
+  /-- A byte of an object that no write has reached (O1).  Its byte `x` is arbitrary and stable
+      (R2): a raw read gives it, `obj.load` of it is `ub`. -/
+  | unw (x : UInt8)
   deriving Repr, DecidableEq, Inhabited
 
 /-- The 32 big-endian bytes of a word, as the machine IR's `mstore` writes them. -/
@@ -213,6 +227,25 @@ def wordBytes (w : Nat) : ByteArray := (UInt256.ofNat w).toByteArray
 def MByte.val (addr : Nat → Nat) : MByte → UInt8
   | .byte x => x
   | .frag b o i => (wordBytes ((addr b + o) % 2 ^ 256)).get! i
+  | .unw x => x
+
+/-- The cell has been written (O1): `obj.load` of an unwritten one is `ub` (U2a). -/
+def MByte.written : MByte → Bool
+  | .unw _ => false
+  | _ => true
+
+/-- The cell as a copy of it leaves it: an unwritten object byte is written, with the same value.
+    A write of a cell sets its init bit (§3.5), and a block that is not an object has no unwritten
+    cell (R1), so `evm_mcopy` writes `MByte.init` of the cells it copies. -/
+def MByte.init : MByte → MByte
+  | .unw x => .byte x
+  | c => c
+
+theorem MByte.val_init (addr : Nat → Nat) (c : MByte) : c.init.val addr = c.val addr := by
+  cases c <;> rfl
+
+theorem MByte.written_init (c : MByte) : c.init.written = true := by
+  cases c <;> rfl
 
 mutual
 /-- The cells a typed store of `v` writes (§3.4): the 32 fragments of a pointer, in order, or
@@ -240,6 +273,8 @@ def fragsOf (cs : List MByte) : Option (Nat × Nat) :=
 inductive BlockKind where
   | alloca
   | malloc
+  /-- An object, from `obj.alloc`: its cells start `unw` (O1). -/
+  | obj
   deriving Repr, DecidableEq, Inhabited
 
 /-- An allocation (§3.3): `size` bytes, its cells (`bytes.size = size`), its address word,

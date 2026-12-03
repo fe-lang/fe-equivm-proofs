@@ -62,6 +62,14 @@ theorem step_congr {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State} 
   | mloadBytes => simp [sfxPure] at hp
   | aggMake => simp [sfxPure] at hp
   | extractConst => simp [sfxPure] at hp
+  | divOvf => simp [sfxPure] at hp
+  | bswap => simp [sfxPure] at hp
+  | objAlloc => simp [sfxPure] at hp
+  | objProj => simp [sfxPure] at hp
+  | objIndex => simp [sfxPure] at hp
+  | objLoad => simp [sfxPure] at hp
+  | objStore => simp [sfxPure] at hp
+  | objMaterializeStack => simp [sfxPure] at hp
 
 theorem step_keep {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st₁ : H.State} {i : HInst}
     {vals : List H.Val} (hp : sfxPure i = true) (h : stepInst c I env st i = .ok vals st₁) :
@@ -210,6 +218,11 @@ theorem stmtOrig_zero {fr : FuncRec} {O : Orig} (hO : ∀ a, ∀ o ∈ origOf O 
       | exact hO _ o ho
       | cases ho
   · split at ho
+    all_goals first
+      | (simp only [mem_nset, List.mem_append] at ho; rcases ho with ho | ho <;> exact hO _ o ho)
+      | exact hO _ o ho
+      | cases ho
+  · split at ho
     all_goals first | exact hO _ o ho | cases ho
   · exact hO _ o ho
   · simp only [mem_nset, List.mem_append] at ho; rcases ho with ho | ho <;> exact hO _ o ho
@@ -294,6 +307,12 @@ theorem At.virt {S : SecFacts} {F : Frame} {c : FCtx} {Dr : Derived} {k : Nat} {
   s3 a v h := by
     rcases h with ⟨t, ht⟩ | ht <;> rw [ht] at hp <;> simp [sfxPure] at hp
   orig x t hd o ho := by
+    have h0 := stmtOrig_zero (fr := c.frec) (origOf_vO (l := l)) (s := s)
+      (fun t ht => by rw [ht] at hp; simp [sfxPure] at hp)
+      (fun a ht => by rw [ht] at hp; simp [sfxPure] at hp) o ho
+    subst h0
+    exact origOf_vO_mem (hl x (by simp [HStmt.defs, hd]))
+  orig2 x t y u hd o ho := by
     have h0 := stmtOrig_zero (fr := c.frec) (origOf_vO (l := l)) (s := s)
       (fun t ht => by rw [ht] at hp; simp [sfxPure] at hp)
       (fun a ht => by rw [ht] at hp; simp [sfxPure] at hp) o ho
@@ -474,6 +493,7 @@ theorem execBody_halt_one {P : HSection} {I : Fe.EVM.Env} {envH : HEnv} {s : HSt
   | exit hi => exact Or.inl ⟨_, hi, rfl⟩
   | ub hi => exact Or.inr (Or.inl ⟨hi, rfl⟩)
   | alloca _ _ _ _ _ hr => cases hr
+  | objAlloc _ _ _ _ _ hr => cases hr
   | malloc _ _ _ _ _ _ _ hr => cases hr
   | exhausted hs _ _ _ => exact Or.inr (Or.inr (Or.inl ⟨_, hs⟩))
   | call _ _ _ _ hr => cases hr

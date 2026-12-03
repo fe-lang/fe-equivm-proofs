@@ -82,10 +82,12 @@ def word (v : UInt256) : Val := .int 256 v.toNat
 def bool (b : Bool) : Val := .int 1 (if b then 1 else 0)
 
 /-- The value as one of the type its definition declares: an integer of another width is
-    reduced to it, as the machine IR's `i256` comparison results are. -/
+    reduced to it, as the machine IR's `i256` comparison results are.  An object reference is a
+    word, as a pointer is (`Ty.bits`); no machine instruction defines one. -/
 def Val.as (v : Val) (ty : Ty) : Val :=
   match v, ty with
-  | .int _ value, .int _ | .int _ value, .ptr _ => .int ty.bits (value % 2 ^ ty.bits)
+  | .int _ value, .int _ | .int _ value, .ptr _ | .int _ value, .objRef _ =>
+    .int ty.bits (value % 2 ^ ty.bits)
   | v, _ => v
 
 def Val.zero : Ty → Val
