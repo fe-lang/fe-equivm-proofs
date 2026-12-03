@@ -569,6 +569,35 @@ func private %main() {
   some "the struct types differ"
 #guard (whySec (sec pTypes pre1) ⟨{ readMod pTypes post1 with funcs := (readMod pTypes post1).funcs.reverse },
   "main", []⟩) == some "the functions differ"
+#guard
+  let dup (S : HSection) : HSection := ⟨{ S.module with funcs := S.module.funcs ++ [S.module.funcs.head!] }, S.entry, S.symbols⟩
+  whySec (dup (sec pTypes pre1)) (dup (sec pTypes post1)) == some "two functions have one name"
+-- an unchanged function whose parameter is an aggregate is accepted (its type escapes: no plan)
+#guard accepts pTypes "
+func private %esc(v0.@P) {
+    block0:
+        evm_stop;
+}
+
+func private %main() {
+    block0:
+        v0.@P = agg.make @P 1.i256 2.i256;
+        call %esc v0;
+        evm_stop;
+}
+" "
+func private %esc(v0.@P) {
+    block0:
+        evm_stop;
+}
+
+func private %main() {
+    block0:
+        v0.@P = agg.make @P 1.i256 2.i256;
+        call %esc v0;
+        evm_stop;
+}
+"
 -- the entry may not be expanded
 #guard (why pTypes "
 func private %main(v0.@P) {
