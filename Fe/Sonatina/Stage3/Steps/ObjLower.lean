@@ -21,8 +21,11 @@ types and the annotations change by `lowerTy`; nothing else does.
   type the declarations say (`Cx.win`), and no `obj.load`, `obj.store` or `obj.materialize.stack` is at such a type.
 * **Not accepted**: the 14 sites where the pass chooses the heap (`evm_malloc`), anything touching an
   enum (a function H cannot read, a struct table with other structs than the input's lowered),
-  `constref`, a call of a function that is not in the section with a reference in its signature, and
-  an `obj.index` of an index that is neither `i256` nor narrower.
+  a struct table the pass changes (a struct with an `objref` field: the two-context tier, which comes
+  back with the enums), an aggregate that holds a reference, `constref`, a call of a function that is not
+  in the section with a reference in its signature, and an `obj.index` of an index that is neither
+  `i256` nor narrower.  The accepted tier has one context: the struct table is the same on both sides
+  and holds no reference, so a value of a type that holds a reference is an `objref<T>` or a plain pointer.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.ObjLower
@@ -61,6 +64,13 @@ def hasRef (structs : List (String × List Ty)) : Nat → Ty → Bool
   | fuel + 1, .struct n => match structs.lookup n with
     | some fs => fs.any (hasRef structs fuel)
     | none => false
+
+/-- The declared types the one-context tier takes: one that holds a reference is an `objref<_>` or a
+    plain pointer (an aggregate by value that holds one is out). -/
+def tierTy (structs : List (String × List Ty)) (T : Ty) : Bool :=
+  match T with
+  | .objRef _ | .ptr _ => true
+  | _ => !hasRef structs sizeFuel T
 
 def lowerDst (d : Nat × Ty) : Nat × Ty := (d.1, lowerTy d.2)
 
@@ -157,31 +167,11 @@ def callOk (cx : Cx) (s : HStmt) (g : String) (args : List Operand) : Except Str
       else .error "a call's arguments or results differ in type from the callee's"
     else .ok ()
 
-/-- A statement of the input that is not an object instruction, with a reference in it: one of the
-    instructions a reference may be an operand of, with the types its declarations give. -/
+/-- A statement of the input that is not an object instruction, with a reference in it: a call or a
+    `select`, with the types its declarations give. -/
 def refStmtOk (cx : Cx) (s : HStmt) : Except String Unit :=
   match s.inst with
   | .base (.call g args) => cx.callOk s g args
-  | .aggMake ty args =>
-    match ty.fieldTys cx.structs with
-    | some fs =>
-      if s.dsts.map (·.2) == [ty] && args.length == fs.length &&
-          (args.zip fs).all (fun (a, F) => match a with
-            | .op o => cx.opTy' o == some F
-            | .zero T => T == F && !cx.refTy T) then .ok ()
-      else .error "an agg.make with a reference whose fields differ in type from the struct's"
-    | none => .error "an agg.make of a type with no fields"
-  | .extractConst a k =>
-    match cx.opTy' a with
-    | some A =>
-      match A.fieldTys cx.structs with
-      | some fs =>
-        match fs[k]? with
-        | some F =>
-          if s.dsts.map (·.2) == [F] then .ok () else .error "an extract_value of another type than the field's"
-        | none => .error "an extract_value past the fields"
-      | none => .error "an extract_value of a type with no fields"
-    | none => .error "an extract_value of an undeclared value"
   | .base (.select c a b) =>
     match cx.opTy' a with
     | some D =>
@@ -318,6 +308,8 @@ def whyFn (structs : List (String × List Ty)) (sigs : List (String × (List Ty 
   if f'.name != f.name then .error "function name"
   else if f'.params != f.params.map lowerDst then .error "the parameters are not the input's lowered"
   else if f'.rets != f.rets.map lowerTy then .error "the results are not the input's lowered"
+  else if !((f.params.map (·.2) ++ f.rets ++ f.decls.map (·.2)).all (tierTy structs)) then
+    .error "an aggregate holds a reference"
   else
     let ren := inferRen f
     let cx : Cx := ⟨structs, sigs, f.decls, ren, f.rets⟩
@@ -328,7 +320,7 @@ def whyFn (structs : List (String × List Ty)) (sigs : List (String × (List Ty 
         .error "the aliases are not those of the deleted statements"
       else if !zs.Nodup || !(zs.all fun z => f.decls.lookup z == none && (ren.lookup z).isNone) then
         .error "a zext result is not fresh"
-      else if !decide (f' = f) && !hPre f then .error "the input is not in strict SSA form"
+      else if !hPre f then .error "the input is not in strict SSA form"
       else .ok ()
 
 /-- The signatures of a section's functions. -/
@@ -336,7 +328,7 @@ def sigsOf (S : HSection) : List (String × (List Ty × List Ty)) :=
   S.module.funcs.map fun f => (f.name, (f.params.map (·.2), f.rets))
 
 /-- Why `S'` is not the pass's rewrite of `S` before looking at the functions: the same entry,
-    symbols, fixed limit, globals and function names, and the struct table lowered. -/
+    symbols, fixed limit, globals, function names and struct table, which holds no reference. -/
 def whyHead (S S' : HSection) : Option String :=
   if S'.entry != S.entry then some "the entry differs"
   else if S'.symbols != S.symbols then some "the symbols differ"
@@ -344,8 +336,10 @@ def whyHead (S S' : HSection) : Option String :=
   else if S'.module.globals != S.module.globals then some "the globals differ"
   else if S'.module.structs.map (·.1) != S.module.structs.map (·.1) then
     some "the struct table gains or loses a struct (enum lowering)"
-  else if S'.module.structs != lowerTable S.module.structs then
-    some "the struct table is not the input's lowered"
+  else if S'.module.structs != S.module.structs then
+    some "the struct table changes (a struct holds an objref: the two-context tier)"
+  else if lowerTable S.module.structs != S.module.structs then
+    some "the struct table holds an objref the pass leaves"
   else if S'.module.funcs.map (·.name) != S.module.funcs.map (·.name) then some "the functions differ"
   else if !(S.module.funcs.map (·.name)).Nodup then some "two functions have one name"
   else none
@@ -368,25 +362,14 @@ def check (h h' : H.Object) : Bool := checkSec h.init h'.init && checkSec h.runt
 
 /-! ## The step in the frame's form
 
-The pass changes the struct table (every `objref<T>` field becomes `*T`) and no other declaration, and
-no function is added or dropped: the object before it is the object after it with the functions the
-step lists put back (`HSection.update`, by name) and, in a section whose table changed, the table before
-(`structs`; `none` for a section the pass left its table).  The frame's `DChanged.before` is this with
-`Decls`, which `EarlyHead.lean` defines, so that this file does not import it: the frame passes
-`d.structs` of a `some d`.  What the code reads of the globals is a condition on the declarations
-(`globalsAgree`, `EarlyHead.lean`), which the frame asks of every step that changes them. -/
+The accepted tier changes no declaration (the table is the same, the globals and the limit are the
+input's), and no function is added or dropped: the object before the pass is the object after it with
+the functions the step lists put back (`HSection.update`, by name), as for the ABI expansion. -/
 
-/-- The section after the pass, with the functions `pre` and the table `structs` as they stood before. -/
-def secBefore (S' : HSection) (pre : List HFunc) : Option (List (String × List Ty)) → HSection
-  | none => S'.update pre
-  | some structs => { S'.update pre with module := { (S'.update pre).module with structs := structs } }
-
-def secCheckUpdate (S' : HSection) (pre : List HFunc) (structs : Option (List (String × List Ty))) :
-    Bool := (whySec (secBefore S' pre structs) S').isNone
+def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool := (whySec (S'.update pre) S').isNone
 
 /-- The step on both sections of the object after the pass. -/
-def checkUpdate (h' : H.Object) (init runtime : List HFunc)
-    (initStructs runtimeStructs : Option (List (String × List Ty))) : Bool :=
-  secCheckUpdate h'.init init initStructs && secCheckUpdate h'.runtime runtime runtimeStructs
+def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=
+  secCheckUpdate h'.init init && secCheckUpdate h'.runtime runtime
 
 end Fe.Sonatina.Stage3.Place.ObjLower

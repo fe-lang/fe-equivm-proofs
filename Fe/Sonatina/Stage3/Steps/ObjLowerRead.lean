@@ -71,8 +71,6 @@ structure SecReport where
   notRead : List (String × Bool × String) := []
   /-- The changed functions with an object instruction in them (accepted or not). -/
   withObjects : Nat := 0
-  /-- The pass lowered the struct table (a struct has an `objref` field) and nothing else changed in it. -/
-  tableLowered : Bool := false
 
 def SecReport.ok (r : SecReport) : Bool :=
   r.declsErr.isNone && r.refused.isEmpty && r.uRefused.isEmpty && r.notRead.isEmpty
@@ -93,11 +91,13 @@ def reportSec (st : SecTexts) : SecReport :=
     let r₀ : SecReport :=
       if ma.structs.map (·.1) != mb.structs.map (·.1) then
         { declsErr := some "the struct table gains or loses a struct (enum lowering)" }
-      else if ma.structs != lowerTable mb.structs then
-        { declsErr := some "the struct table is not the input's lowered" }
+      else if ma.structs != mb.structs then
+        { declsErr := some "the struct table changes (a struct holds an objref: the two-context tier)" }
+      else if lowerTable mb.structs != mb.structs then
+        { declsErr := some "the struct table holds an objref the pass leaves" }
       else if ma.globals != mb.globals || ma.fixedLimit != mb.fixedLimit then
         { declsErr := some "the globals or the fixed memory limit differ" }
-      else { tableLowered := decide (ma.structs ≠ mb.structs) }
+      else {}
     let structs := mb.structs
     let fs := st.before.map fun (n, t) => (n, t, readFunc t, readStub t)
     let fs' := st.after.map fun (n, t) => (n, t, readFunc t, readStub t)

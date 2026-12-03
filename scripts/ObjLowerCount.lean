@@ -36,8 +36,6 @@ def main (args : List String) : IO Unit := do
     let mut sidecarsOk := 0
     let mut changedFns := 0
     let mut withObj := 0
-    let mut lowered := 0
-    let mut loweredOk := 0
     let mut acc := 0
     let mut uAcc := 0
     let mut rej := 0
@@ -62,10 +60,6 @@ def main (args : List String) : IO Unit := do
           let r := reportSec st
           changedFns := changedFns + r.changed
           withObj := withObj + r.withObjects
-          if r.tableLowered then
-            lowered := lowered + 1
-            IO.println s!"{p}\t{st.name}\ttable lowered\t{if r.ok then "accepted" else "refused"}"
-            if r.ok then loweredOk := loweredOk + 1
           acc := acc + r.accepted
           uAcc := uAcc + r.uAccepted
           if let some e := r.declsErr then
@@ -91,7 +85,6 @@ def main (args : List String) : IO Unit := do
       IO.println s!"#   refused: {n}\t{k}\t(e.g. {x})"
     for (k, n, x) in otherReasons do
       IO.println s!"#   section refused: {n}\t{k}\t(e.g. {x})"
-    IO.println s!"#   sections whose struct table the pass lowers (an objref field, no enum): {lowered}, fully accepted {loweredOk}"
     IO.println s!"#   functions the reader cannot read (before or after, changed or not): {notRead}"
     for (k, n, x) in readReasons do
       IO.println s!"#   not read: {n}\t{k}\t(e.g. {x})"

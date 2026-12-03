@@ -122,7 +122,8 @@ func private %f(v0.*@S, v1.i256) -> i256 {
 /-! ## The struct table -/
 
 -- a field the table does not justify
-#guard why sTypes ["type @S = {i256, i128};"] pre1 post1 == some "the struct table is not the input's lowered"
+#guard why sTypes ["type @S = {i256, i128};"] pre1 post1 ==
+  some "the struct table changes (a struct holds an objref: the two-context tier)"
 -- a struct gained (enum lowering)
 #guard why sTypes (sTypes ++ ["type @__enum_lowered_1 = {i256};"]) pre1 post1 ==
   some "the struct table gains or loses a struct (enum lowering)"
@@ -130,16 +131,14 @@ func private %f(v0.*@S, v1.i256) -> i256 {
 #guard why (sTypes ++ ["type @T = {i256};"]) sTypes pre1 post1 ==
   some "the struct table gains or loses a struct (enum lowering)"
 
--- an `objref` field of a struct becomes a pointer
+-- an `objref` field of a struct becomes a pointer: the two-context tier, refused
 def rTypes : List String := ["type @R = {objref<i256>, i256};"]
 def rTypes' : List String := ["type @R = {*i256, i256};"]
 
 def pre2 : String := "
 func private %r(v0.objref<i256>, v1.i256) -> i256 {
     block0:
-        v2.@R = agg.make @R v0 v1;
-        v3.objref<i256> = extract_value v2 0.i256;
-        v4.i256 = obj.load v3;
+        v4.i256 = obj.load v0;
         return v4;
 }
 "
@@ -147,26 +146,26 @@ func private %r(v0.objref<i256>, v1.i256) -> i256 {
 def post2 : String := "
 func private %r(v0.*i256, v1.i256) -> i256 {
     block0:
-        v2.@R = agg.make @R v0 v1;
-        v3.*i256 = extract_value v2 0.i256;
-        v4.i256 = mload v3 i256;
+        v4.i256 = mload v0 i256;
         return v4;
 }
 "
 
-#guard accepts rTypes rTypes' pre2 post2
-#guard rejects "r" "the parameters are not the input's lowered" rTypes rTypes' pre2
-  (replaceOnce post2 "v0.*i256" "v0.i256")
--- the table not lowered
-#guard why rTypes rTypes pre2 post2 == some "the struct table is not the input's lowered"
--- the field of the `agg.make` is a plain integer
-#guard rejects "r" "an agg.make with a reference whose fields differ in type from the struct's" rTypes rTypes'
-  (replaceOnce pre2 "agg.make @R v0 v1" "agg.make @R v1 v1")
-  (replaceOnce post2 "agg.make @R v0 v1" "agg.make @R v1 v1")
--- an `extract_value` of the other field, typed as the first
-#guard rejects "r" "an extract_value of another type than the field's" rTypes rTypes'
-  (replaceOnce pre2 "extract_value v2 0.i256" "extract_value v2 1.i256")
-  (replaceOnce post2 "extract_value v2 0.i256" "extract_value v2 1.i256")
+#guard why rTypes rTypes' pre2 post2 ==
+  some "the struct table changes (a struct holds an objref: the two-context tier)"
+-- the table keeps the field
+#guard why rTypes rTypes pre2 post2 == some "the struct table holds an objref the pass leaves"
+-- the same function over a table with no reference is accepted
+#guard accepts sTypes sTypes pre2 post2
+
+-- an aggregate that holds a reference
+#guard rejects "r" "an aggregate holds a reference" sTypes sTypes
+  "func private %r(v0.[objref<i256>; 2]) {\n    block0:\n        return;\n}\n"
+  "func private %r(v0.[*i256; 2]) {\n    block0:\n        return;\n}\n"
+-- an `agg.make` with a reference operand
+#guard rejects "r" "a reference in an instruction the pass does not lower" ["type @R = {i256};"] ["type @R = {i256};"]
+  "func private %r(v0.objref<i256>) {\n    block0:\n        v2.@R = agg.make @R v0;\n        return;\n}\n"
+  "func private %r(v0.*i256) {\n    block0:\n        v2.@R = agg.make @R v0;\n        return;\n}\n"
 
 /-! ## Indexing: `obj.index` is a `gep`, with a `zext` of a narrow index first -/
 
@@ -257,12 +256,6 @@ func private %h(v0.*[i64; 4]) {
 #guard accepts aTypes aTypes pre4 post4
 -- the use of the result not renamed
 #guard rejects "h" "a statement differs" aTypes aTypes pre4 (replaceOnce post4 "evm_code_copy v0" "evm_code_copy v1")
--- a struct that holds a reference is not materialized
-#guard rejects "h" "an obj.materialize.stack that is not an alias of a reference to a type with no reference"
-  rTypes rTypes'
-  "func private %h(v0.objref<@R>) {\n    block0:\n        v1.*@R = obj.materialize.stack v0;\n        return;\n}\n"
-  "func private %h(v0.*@R) {\n    block0:\n        return;\n}\n"
-
 /-! ## References through phis, calls and returns -/
 
 def pre5 : String := "
@@ -480,15 +473,10 @@ def mutants (text : String) : List String :=
 
 /-! ## The kernel decides a pair
 
-Two functions as the pass rewrote them: an allocation, projections, a store and loads through a struct of
-two words, and a struct that holds an `objref` (built, projected and loaded through), with the table
-before the pass put back.  The mutants are refused. -/
+A function as the pass rewrote it: an allocation, projections, a store and loads through a struct of
+two words, with the functions before the pass put back.  The mutants are refused. -/
 
-def kStructsPre : List (String × List Ty) :=
-  [("S", [.int 256, .int 256]), ("R", [.objRef (.int 256), .int 256])]
-
-def kStructsPost : List (String × List Ty) :=
-  [("S", [.int 256, .int 256]), ("R", [.ptr (.int 256), .int 256])]
+def kStructs : List (String × List Ty) := [("S", [.int 256, .int 256])]
 
 def kMain : HFunc := ⟨"main", [], [], [⟨0, [], [], .base .evmStop⟩]⟩
 
@@ -517,54 +505,32 @@ def kFPost : HFunc :=
   ⟨"f", [(0, .ptr (.struct "S")), (1, .int 256)], [.int 256],
     [⟨0, [], kFPostBody, .base (.ret [.var 7])⟩]⟩
 
-def kRPre : HFunc :=
-  ⟨"r", [(0, .objRef (.int 256)), (1, .int 256)], [.int 256],
-    [⟨0, [],
-      [⟨[(2, .struct "R")], .aggMake (.struct "R") [.op (.var 0), .op (.var 1)]⟩,
-       ⟨[(3, .objRef (.int 256))], .extractConst (.var 2) 0⟩,
-       ⟨[(4, .int 256)], .objLoad (.int 256) (.var 3)⟩],
-      .base (.ret [.var 4])⟩]⟩
+def kSec (f : HFunc) : HSection := ⟨⟨kStructs, [kMain, f], none, []⟩, "main", []⟩
 
-def kRPost : HFunc :=
-  ⟨"r", [(0, .ptr (.int 256)), (1, .int 256)], [.int 256],
-    [⟨0, [],
-      [⟨[(2, .struct "R")], .aggMake (.struct "R") [.op (.var 0), .op (.var 1)]⟩,
-       ⟨[(3, .ptr (.int 256))], .extractConst (.var 2) 0⟩,
-       ⟨[(4, .int 256)], .base (.mload (.var 3) (.int 256))⟩],
-      .base (.ret [.var 4])⟩]⟩
-
-def kSec (f r : HFunc) : HSection := ⟨⟨kStructsPost, [kMain, f, r], none, []⟩, "main", []⟩
-
-theorem kernel_secCheckUpdate : secCheckUpdate (kSec kFPost kRPost) [kFPre, kRPre] (some kStructsPre) = true := by
+theorem kernel_secCheckUpdate : secCheckUpdate (kSec kFPost) [kFPre] = true := by
   decide +kernel
 
-theorem kernel_checkUpdate : checkUpdate ⟨kSec kFPost kRPost, kSec kFPost kRPost⟩ [kFPre, kRPre] [kFPre, kRPre]
-    (some kStructsPre) (some kStructsPre) = true := by
+theorem kernel_checkUpdate : checkUpdate ⟨kSec kFPost, kSec kFPost⟩ [kFPre] [kFPre] = true := by
   decide +kernel
-
-/-- The table not put back: refused. -/
-example : secCheckUpdate (kSec kFPost kRPost) [kFPre, kRPre] none = false := by decide +kernel
 
 /-- The allocation is of another type: refused. -/
 example : secCheckUpdate (kSec { kFPost with blocks := [⟨0, [],
-    ⟨[(2, .ptr (.int 256))], .base (.alloca (.int 256))⟩ :: kFPostBody.tail, .base (.ret [.var 7])⟩] } kRPost)
-    [kFPre, kRPre] (some kStructsPre) = false := by decide +kernel
+    ⟨[(2, .ptr (.int 256))], .base (.alloca (.int 256))⟩ :: kFPostBody.tail, .base (.ret [.var 7])⟩] })
+    [kFPre] = false := by decide +kernel
 
 /-- The projection takes the other field: refused. -/
 example : secCheckUpdate (kSec { kFPost with blocks := [⟨0, [],
     kFPostBody.take 1 ++ ⟨[(3, .ptr (.int 256))], .gep (.ptr (.struct "S")) (.var 2) [.imm 64 0, .imm 256 0]⟩ ::
-      kFPostBody.drop 2, .base (.ret [.var 7])⟩] } kRPost) [kFPre, kRPre] (some kStructsPre) = false := by
+      kFPostBody.drop 2, .base (.ret [.var 7])⟩] }) [kFPre] = false := by
   decide +kernel
 
 /-- The load is at another type: refused. -/
-example : secCheckUpdate (kSec kFPost { kRPost with blocks := [⟨0, [],
-    [⟨[(2, .struct "R")], .aggMake (.struct "R") [.op (.var 0), .op (.var 1)]⟩,
-     ⟨[(3, .ptr (.int 256))], .extractConst (.var 2) 0⟩,
-     ⟨[(4, .int 256)], .base (.mload (.var 3) (.int 128))⟩], .base (.ret [.var 4])⟩] })
-    [kFPre, kRPre] (some kStructsPre) = false := by decide +kernel
+example : secCheckUpdate (kSec { kFPost with blocks := [⟨0, [],
+    kFPostBody.take 4 ++ ⟨[(5, .int 256)], .base (.mload (.var 4) (.int 128))⟩ :: kFPostBody.drop 5,
+    .base (.ret [.var 7])⟩] }) [kFPre] = false := by decide +kernel
 
-/-- The signature keeps the `objref` field's pointer as an integer: refused. -/
-example : secCheckUpdate (kSec kFPost { kRPost with params := [(0, .int 256), (1, .int 256)] })
-    [kFPre, kRPre] (some kStructsPre) = false := by decide +kernel
+/-- The signature keeps the `objref`: refused. -/
+example : secCheckUpdate (kSec { kFPost with params := [(0, .objRef (.struct "S")), (1, .int 256)] })
+    [kFPre] = false := by decide +kernel
 
 end Fe.Sonatina.Stage3.Place.ObjLower.Tests
