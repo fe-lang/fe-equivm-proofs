@@ -94,12 +94,13 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
       fail s!"Probe: the reason `{r}`"
   | w => fail s!"Probe: obj_byval_abi: {repr w}"
   -- a text with enum instructions is read, and its pass is refused by the checker with its reason (`obj_lower`: the pass
-  -- adds the lowered enum's struct, which the checker asks unchanged; `obj_byval_abi`: it lists functions)
+  -- adds the lowered enum's struct, which the checker asks unchanged; Identity's `obj_byval_abi` step, which lists functions
+  -- with enums, is accepted by `ObjByval.checkUpdate`, so `obj_lower` is the first refusal)
   for (n, file, pass, sec, sub) in [
       ("Response", path "Response", "obj_lower", "runtime", "the pass changed the declarations"),
       ("ZeroOptionC", path "ZeroOptionC", "obj_lower", "runtime", "the pass changed the declarations"),
-      ("Identity", "Fe/Sonatina/Stage3/Place/Tests/Identity.O0.sidecar.json", "obj_byval_abi", "runtime",
-        "a function the pass changed")] do
+      ("Identity", "Fe/Sonatina/Stage3/Place/Tests/Identity.O0.sidecar.json", "obj_lower", "runtime",
+        "the pass changed the declarations")] do
     let (f, h) ← loadFront file
     match (Early.Front.verdicts f h).findSome? id with
     | some (p, s, r) => unless p == pass && s == sec && (r.splitOn sub).length > 1 do fail s!"{n}: {p}: {s}: {r}"
