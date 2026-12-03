@@ -9,8 +9,8 @@ import Fe.Sonatina.Cfg.ConvTests
 
 What the simulation of a changed function by its output carries, and the lemmas that keep it:
 
-* `REnv keys ren e' e`: the output's environment read through the renaming is the input's, on the
-  definitions of the input (as options: unbound is unbound).  The renaming is one-to-one on the
+* `REnv keys ren e' e`: the output's environment read through the renaming has the input's values, on
+  the definitions of the input that are bound.  The renaming is one-to-one on the
   keys (`checkFuncE`), so a definition of the output that is the image of a key, and of nothing else,
   leaves the others alone, and a definition that is no image (`aux`) leaves all of them alone.
 * `MakeAt f' d ty args`, `AggOk`: an `agg.make` of the output that is in scope is bound to the
@@ -27,11 +27,12 @@ open Fe.Sonatina.Stage3.Place.MemLeg (uniqueDefs_of root_anc ops_domAt domAt_tra
 
 /-! ## The environment relation -/
 
-/-- The output's environment, read through `ren` at the keys, is the input's. -/
+/-- The output's environment, read through `ren` at the keys, has the input's values. -/
 def REnv (keys : List Nat) (ren : Nat → Nat) (e' e : HEnv) : Prop :=
-  ∀ k ∈ keys, e'[ren k]? = e[k]?
+  ∀ k ∈ keys, ∀ v, e[k]? = some v → e'[ren k]? = some v
 
-theorem REnv.empty (keys : List Nat) (ren : Nat → Nat) : REnv keys ren {} {} := fun _ _ => by simp
+theorem REnv.empty (keys : List Nat) (ren : Nat → Nat) : REnv keys ren {} {} :=
+  fun _ _ v h => by simp at h
 
 /-- `ren` is one-to-one on the keys. -/
 def Inj1 (keys : List Nat) (ren : Nat → Nat) : Prop :=
@@ -41,25 +42,29 @@ def Inj1 (keys : List Nat) (ren : Nat → Nat) : Prop :=
 theorem REnv.insert_img {keys : List Nat} {ren : Nat → Nat} {e' e : HEnv} (he : REnv keys ren e' e)
     (hinj : Inj1 keys ren) {d : Nat} (hd : d ∈ keys) (v : H.Val) :
     REnv keys ren (e'.insert (ren d) v) (e.insert d v) := by
-  intro k hk
-  rw [insert_get, insert_get]
-  by_cases h : ren d = ren k
-  · have hkd : d = k := hinj d hd k hk h
-    rw [ite_eq_left h, ite_eq_left hkd]
-  · have hkd : d ≠ k := fun hh => h (by rw [hh])
-    rw [ite_eq_right h, ite_eq_right hkd]
-    exact he k hk
+  intro k hk w hw
+  rw [insert_get] at hw
+  rw [insert_get]
+  by_cases h : d = k
+  · subst h
+    rw [ite_eq_left rfl] at hw
+    rw [ite_eq_left rfl]
+    exact hw
+  · have h' : ren d ≠ ren k := fun hh => h (hinj d hd k hk hh)
+    rw [ite_eq_right h] at hw
+    rw [ite_eq_right h']
+    exact he k hk w hw
 
 /-- A definition of the output that is no image: the input is as it was. -/
 theorem REnv.insert_aux {keys : List Nat} {ren : Nat → Nat} {e' e : HEnv} (he : REnv keys ren e' e)
     {x : Nat} (hx : ∀ k ∈ keys, ren k ≠ x) (v : H.Val) : REnv keys ren (e'.insert x v) e := by
-  intro k hk
+  intro k hk w hw
   rw [insert_get, ite_eq_right (fun h => hx k hk h.symm)]
-  exact he k hk
+  exact he k hk w hw
 
 theorem REnv.of_frame {keys : List Nat} {ren : Nat → Nat} {e' e e₁' : HEnv} (he : REnv keys ren e' e)
-    (hf : ∀ k ∈ keys, e₁'[ren k]? = e'[ren k]?) : REnv keys ren e₁' e :=
-  fun k hk => (hf k hk).trans (he k hk)
+    (hf : ∀ k ∈ keys, ∀ v, e[k]? = some v → e₁'[ren k]? = e'[ren k]?) : REnv keys ren e₁' e :=
+  fun k hk v hv => (hf k hk v hv).trans (he k hk v hv)
 
 /-! ## Binding -/
 

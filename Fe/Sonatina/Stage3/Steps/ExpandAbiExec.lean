@@ -521,15 +521,16 @@ theorem Won.renv {c : H.Ctx} {f' : HFunc} {X : Out} {b : Nat} {excl : List Nat} 
     {k k₁ : Nat} {keys : List Nat} {ren : List (Nat × Nat)}
     (hR : X.imgs = Steps.NatMap.ofList (keys.map fun k => (S11a.renId ren k, ())))
     (h : Won c f' X b excl env k env₁ k₁) (hre : REnv keys (S11a.renId ren) env e)
-    (hx : ∀ k ∈ keys, S11a.renId ren k ∉ excl) : REnv keys (S11a.renId ren) env₁ e := fun x hxk =>
-  (h.frameImg _ (by rw [hR]; exact imgs_isSome hxk) (hx x hxk)).trans (hre x hxk)
+    (hx : ∀ k ∈ keys, S11a.renId ren k ∉ excl) : REnv keys (S11a.renId ren) env₁ e :=
+  fun x hxk v hv =>
+    (h.frameImg _ (by rw [hR]; exact imgs_isSome hxk) (hx x hxk)).trans (hre x hxk v hv)
 
 theorem evalOp_renOp {keys : List Nat} {r : Nat → Nat} {env e : HEnv} (hre : REnv keys r env e)
-    {o : Operand} (hk : ∀ x, o = .var x → x ∈ keys) :
-    H.evalOp env (renOp r o) = H.evalOp e o := by
+    {o : Operand} (hk : ∀ x, o = .var x → x ∈ keys) {v : H.Val} (hv : H.evalOp e o = some v) :
+    H.evalOp env (renOp r o) = some v := by
   cases o with
-  | imm bits v => rfl
-  | var x => exact hre x (hk x rfl)
+  | imm bits n => exact hv
+  | var x => exact hre x (hk x rfl) v hv
 
 theorem stable_renOp {X : Out} {f' : HFunc} {b k : Nat} {keys : List Nat} {ren : List (Nat × Nat)}
     (hR : X.imgs = Steps.NatMap.ofList (keys.map fun k => (S11a.renId ren k, ()))) {o : Operand}
@@ -584,8 +585,7 @@ theorem expandOps_exec {c : H.Ctx} {I : ExecutionEnv} {f' : HFunc} {X : Out} {b 
     by_cases hval : Ty.value T = true
     · rw [if_pos hval] at h
       have hsc : v.isScalar = true := ConvTests.isScalar_of_fitsIn hval hv
-      have hev : H.evalOp env (renOp (S11a.renId ren) o) = some v := by
-        rw [evalOp_renOp hre hko]; exact hov
+      have hev : H.evalOp env (renOp (S11a.renId ren) o) = some v := evalOp_renOp hre hko hov
       obtain ⟨env₁, hwon, hrun₁, hops, hstab⟩ := expandOps_exec O C decls ren keys hR e os Ts k
         (acc ++ [renOp (S11a.renId ren) o]) k₁ ops env st bo vs' (ws₀ ++ [v]) h hos' hfit' hkeys' hre
         (mapM_append_some _ _ _ hacc (by simp [hev]))
@@ -613,10 +613,7 @@ theorem expandOps_exec {c : H.Ctx} {I : ExecutionEnv} {f' : HFunc} {X : Out} {b 
           simp only at h
           have hlf0 : aggLeaves X.structs sizeFuel T = some ls := expandTy_agg hls hvf
           have hlf : aggLeaves c.structs sizeFuel T = some ls := by rw [← O.structs]; exact hlf0
-          have hsrc : H.evalOp env (.var (S11a.renId ren x)) = some v := by
-            rw [show H.evalOp env (.var (S11a.renId ren x)) = env[S11a.renId ren x]? from rfl,
-              hre x (hko x rfl)]
-            exact hov
+          have hsrc : H.evalOp env (.var (S11a.renId ren x)) = some v := hre x (hko x rfl) v hov
           have hstabsrc : Stable X f' b k (.var (S11a.renId ren x)) :=
             stable_renOp (o := .var x) hR (fun y hy => by cases hy; exact hko x rfl)
           obtain ⟨env₁, ws, hwon, hrun₁, hmap, hops', hstab'⟩ := leafOps_exec O C (.var (S11a.renId ren x)) T

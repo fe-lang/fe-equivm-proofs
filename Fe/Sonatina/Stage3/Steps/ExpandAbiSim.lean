@@ -145,19 +145,20 @@ theorem matchCall_exec {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × 
         env₂ st₁' bo rs hRW hfit₂ hleaf hdom hwon₂.agg hrun₂
       have hw := (hwon₁.trans hwon₂).trans hwon₃
       refine .inl ⟨e₁, env₃, st₁', vs, rs, hvs, hco, hbind, hrun₃, ?_, hwon₃.agg⟩
-      intro x hx
+      intro x hx v hv
       by_cases hxd : x ∈ s.dsts.map (·.1)
       · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hxd
         have h1 : List.Forall₂ (fun p v => e₁[p.1]? = some v) s.dsts rs :=
           forall₂_of_mapM (bindVals_mapM hbind hndS)
-        obtain ⟨v, hv1, hv2⟩ := forall₂_two h1 hrel d hd
-        rw [hv2, hv1]
+        obtain ⟨v', hv1, hv2⟩ := forall₂_two h1 hrel d hd
+        obtain rfl : v = v' := Option.some.inj (hv.symm.trans hv1)
+        exact hv2
       · have hne : S11a.renId ren x ∉ s.dsts.map (fun p => S11a.renId ren p.1) := by
           intro hm
           obtain ⟨d, hd, hdx⟩ := List.mem_map.mp hm
           exact hxd (List.mem_map.mpr ⟨d, hd, G.inj d.1 (stmt_dst_key G.hP hb hs hd) x hx hdx⟩)
-        rw [hw.frameImg _ (by rw [hR]; exact imgs_isSome hx) hne, hre x hx,
-          (bindVals_get hbind).1 x hxd]
+        rw [hw.frameImg _ (by rw [hR]; exact imgs_isSome hx) hne]
+        exact hre x hx v (by rw [← (bindVals_get hbind).1 x hxd]; exact hv)
   · obtain ⟨o, hco, href⟩ := G.hC g () ⟨H.Val.leavesAll vs, st, vs, st⟩ _ hpre hc'
     rw [kOf_some hpl] at href
     rcases href with ⟨y, rfl, hy⟩ | hpost
@@ -219,15 +220,17 @@ theorem body_sim {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPla
       subst hs'
       rw [drop_cons_of_getElem? hbk] at hrun
       have hkeys : ∀ o ∈ s.inst.ops, ∀ x, o = .var x → x ∈ keysOf f := fun o ho x hx =>
-        domAt_key (ops_domAt G.hP hb hr hs o (by rw [← HInst.ops_eq_args]; exact ho) x hx)
+        domAt_key (ops_domAt G.hP hb hr hs o (by rw [← MemLeg.HInst.ops_eq_args]; exact ho) x hx)
+      have huses := stmt_uses G.hP hb hr hs hpi
       have hagree : ∀ o ∈ s.inst.ops,
-          H.evalOp env (renOp (S11a.renId ren) o) = H.evalOp e o := fun o ho =>
-        evalOp_renOp hre (hkeys o ho)
+          H.evalOp env (renOp (S11a.renId ren) o) = H.evalOp e o := fun o ho => by
+        have ho' : o ∈ s.inst.args := by rw [← MemLeg.HInst.ops_eq_args]; exact ho
+        obtain ⟨v, hv, -⟩ := huses o ho'
+        rw [hv]
+        exact evalOp_renOp hre (hkeys o ho) hv
       have hds : ∀ d ∈ s.dsts, d.1 ∈ keysOf f ∧ S11a.renId ren d.1 = d.1 := fun d hd =>
         ⟨stmt_dst_key G.hP hb hs hd,
           S11a.renId_none (Option.isNone_iff_eq_none.mp (hnone d hd))⟩
-      have hnomake : ∀ ty args', (s.mapOps (renOp (S11a.renId ren))).inst ≠ .aggMake ty args' ∨
-          True := fun _ _ => .inr trivial
       rcases S11a.execBody_full hrun with ⟨vs', st₁', env₁, hstep, hbind, hr₁⟩ | ⟨x', hstep, rfl⟩ |
           ⟨g', as', vs', rs', st₁', env₁, hcall, ha, hc, hbind, hr₁⟩ |
           ⟨g', as', vs', x', hcall, ha, hc, rfl⟩
@@ -258,7 +261,6 @@ theorem body_sim {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPla
           | none => rfl
           | some plan => exact (hnc g' as plan hsi hl).elim
         have hargs : s.inst.args = as := by rw [hsi]; rfl
-        have huses := stmt_uses G.hP hb hr hs hpi
         obtain ⟨vs, hvs⟩ := mapM_exists_of_forall (f := H.evalOp e) (l := as) (fun o ho => by
           obtain ⟨v, hv, -⟩ := huses o (by rw [hargs]; exact ho)
           exact ⟨v, hv⟩)
@@ -298,7 +300,6 @@ theorem body_sim {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPla
           | none => rfl
           | some plan => exact (hnc g' as plan hsi hl).elim
         have hargs : s.inst.args = as := by rw [hsi]; rfl
-        have huses := stmt_uses G.hP hb hr hs hpi
         obtain ⟨vs, hvs⟩ := mapM_exists_of_forall (f := H.evalOp e) (l := as) (fun o ho => by
           obtain ⟨v, hv, -⟩ := huses o (by rw [hargs]; exact ho)
           exact ⟨v, hv⟩)
