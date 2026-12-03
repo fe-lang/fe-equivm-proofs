@@ -1,5 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.ExpandAbiBind
 import Fe.Sonatina.Stage3.Steps.MemLegFunc
+import Fe.Sonatina.Cfg.Trim
 
 /-!
 # The simulation of the aggregate ABI expansion (`s3/s5`)
@@ -410,7 +411,9 @@ theorem block_body {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigP
           args.mapM (H.evalOp e₂) = some vs ∧
           ops.mapM (H.evalOp env₂) = some (H.Val.leavesAll vs) ∧
           List.Forall₂ (fun v T => v.fitsIn c.structs T = true) vs plan.inRets) ∨
-        (ob.term = bb.term.mapOps (renOp (S11a.renId ren)) ∧
+        ((∀ (plan : SigPlan) (args : List Operand), plan? = some plan →
+            bb.term = .base (.ret args) → False) ∧
+          ob.term = bb.term.mapOps (renOp (S11a.renId ren)) ∧
           REnv (keysOf f) (S11a.renId ren) env₂ e₂ ∧ AggOk c f' b ob.body.length env₂))) := by
   obtain ⟨-, -, -, k, n₁, hck, hterm⟩ := checkBlock_spec hspec
   obtain rfl : bb.id = b := by simpa using List.find?_some hb
@@ -441,7 +444,93 @@ theorem block_body {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigP
     · rw [hk, List.drop_length] at hrun₂
       have hbo := S11a.execBody_nil hrun₂
       rw [hk] at hok₂
-      exact .inr ⟨e₂, env₂, st₂, hbo, hexec, hpi₂, .inr ⟨hot, hre₂, hok₂⟩⟩
+      exact .inr ⟨e₂, env₂, st₂, hbo, hexec, hpi₂, .inr ⟨hnr, hot, hre₂, hok₂⟩⟩
   · exact .inl ⟨x, hexec, hx⟩
+
+/-- The returned values of the input and of the output: the output's are the leaves of the input's when
+    the function has a plan, and equal otherwise. -/
+def RetRel (structs : List (String × List Ty)) (plan? : Option SigPlan) (vs' vs : List H.Val) :
+    Prop :=
+  match plan? with
+  | some plan => List.Forall₂ (fun v T => v.fitsIn structs T = true) vs plan.inRets ∧
+      vs' = H.Val.leavesAll vs
+  | none => vs' = vs
+
+/-- A block of the input and of the output, from related environments at the start of its statements
+    (or, for the entry block, after the window of its parameters): the input's run of the block ends
+    where the output's does, and the results of the terminators are related. -/
+theorem block_term (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPlan)}
+    {f f' : HFunc} {ren : List (Nat × Nat)} {C' C : CallRel (HLang c I)}
+    (G : Good c I sigMap f f' ren C' C) {b : Nat} {bb ob : HBlock} {plan? : Option SigPlan}
+    (hb : f.block? b = some bb) (hb' : f'.block? b = some ob)
+    (hr : (f.dom.reach.find? b).isSome = true) (hr' : (f'.dom.reach.find? b).isSome = true)
+    {k₀ n : Nat}
+    (hspec : checkBlock (outOf c.structs ren f f') f.decls ren sigMap plan? bb ob k₀ = .ok n)
+    {e env : HEnv} {st : H.State} {env₂' : HEnv} {st₂' : H.State}
+    {r' : TRes H.Val H.State H.Outcome}
+    (hpi : PointInv f c.structs b 0 e) (hre : REnv (keysOf f) (S11a.renId ren) env e)
+    (hok : AggOk c f' b k₀ env)
+    (hrun : ExecBodyO (HLang c I) C' env (ob.body.drop k₀) st (.cont env₂' st₂'))
+    (ht' : (HLang c I).term env₂' st₂' ob.term r') :
+    (∃ x, ExecBodyO (HLang c I) C e bb.body st (.halt x) ∧ (HLang c I).Excuse x) ∨
+    (∃ e₂ : HEnv, ExecBodyO (HLang c I) C e bb.body st (.cont e₂ st₂') ∧
+      ((∃ d, r' = .goto d st₂' ∧ (HLang c I).term e₂ st₂' bb.term (.goto d st₂') ∧
+          REnv (keysOf f) (S11a.renId ren) env₂' e₂ ∧ AggOk c f' b ob.body.length env₂' ∧
+          PointInv f c.structs b bb.body.length e₂) ∨
+        (∃ vs' vs, r' = .ret vs' st₂' ∧ (HLang c I).term e₂ st₂' bb.term (.ret vs st₂') ∧
+          RetRel c.structs plan? vs' vs) ∨
+        (∃ x, r' = .halt x ∧ (HLang c I).term e₂ st₂' bb.term (.halt x)))) := by
+  rcases block_body G hb hb' hr hr' hspec hpi hre hok hrun with ⟨x, hexec, hx⟩ | ⟨e₂, env₂, st₂, hbo, hexec, hpi₂, hcase⟩
+  · rcases hx with hx | hx
+    · cases hx
+    · exact .inl ⟨x, hexec, hx⟩
+  · obtain ⟨rfl, rfl⟩ : env₂' = env₂ ∧ st₂' = st₂ := by injection hbo with h1 h2; exact ⟨h1, h2⟩
+    refine .inr ⟨e₂, hexec, ?_⟩
+    rcases hcase with ⟨plan, args, ops, vs, hpl, hbt, hot, hvs, hops, hfit⟩ |
+      ⟨hnr, hot, hre₂, hok₂⟩
+    · have ht'' : hTRes st₂' (H.stepTerm I env₂' st₂' (.base (.ret ops))) = some r' := by
+        rw [← hot]; exact ht'
+      obtain ⟨vs'', hv'', -, rfl⟩ := (ConvTests.term_ret I ops env₂' st₂' r').mp ht''
+      obtain rfl : vs'' = H.Val.leavesAll vs := Option.some.inj (hv''.symm.trans hops)
+      refine .inr (.inl ⟨_, vs, rfl, ?_, ?_⟩)
+      · show hTRes st₂' (H.stepTerm I e₂ st₂' bb.term) = _
+        rw [hbt, RA I e₂ st₂' args vs hvs]
+        rfl
+      · subst hpl
+        exact ⟨hfit, rfl⟩
+    · have hpi₂' := hpi₂
+      have huses := term_uses G.hP hb hr hpi₂
+      have hagree : ∀ o ∈ bb.term.ops,
+          H.evalOp env₂' (renOp (S11a.renId ren) o) = H.evalOp e₂ o := fun o ho => by
+        have ho' : o ∈ bb.term.args := by rw [← MemLeg.HTerm.ops_eq_args]; exact ho
+        obtain ⟨v, hv, -⟩ := huses o ho'
+        rw [hv]
+        exact evalOp_renOp hre₂ (fun x hx => domAt_key
+          (MemLeg.term_ops_domAt G.hP hb hr o ho x hx)) hv
+      have hstep : H.stepTerm I env₂' st₂' ob.term = H.stepTerm I e₂ st₂' bb.term := by
+        rw [hot]; exact stepTerm_mapOps I st₂' _ bb.term hagree
+      have hterm : (HLang c I).term e₂ st₂' bb.term r' := by
+        show hTRes st₂' (H.stepTerm I e₂ st₂' bb.term) = some r'
+        rw [← hstep]; exact ht'
+      cases r' with
+      | goto d st₃ =>
+        obtain ⟨-, rfl⟩ := hTRes_goto (show hTRes st₂' (H.stepTerm I env₂' st₂' ob.term) = _ from ht')
+        exact .inl ⟨d, rfl, hterm, hre₂, hok₂, hpi₂'⟩
+      | ret vs st₃ =>
+        obtain ⟨hret, rfl⟩ := hTRes_ret (show hTRes st₂' (H.stepTerm I env₂' st₂' ob.term) = _ from ht')
+        refine .inr (.inl ⟨vs, vs, rfl, hterm, ?_⟩)
+        cases plan? with
+        | none => rfl
+        | some plan =>
+          exfalso
+          have hnr' := stepTerm_ret_noRet (hstep ▸ hret)
+          cases hT : bb.term with
+          | base t =>
+            cases t with
+            | ret os => exact hnr plan os rfl (by rw [hT])
+            | _ => rw [hT] at hnr'; simp [noRet] at hnr'
+          | _ => rw [hT] at hnr'; simp [noRet] at hnr'
+      | halt x =>
+        exact .inr (.inr ⟨x, rfl, hterm⟩)
 
 end Fe.Sonatina.Stage3.Place.ExpandAbi
