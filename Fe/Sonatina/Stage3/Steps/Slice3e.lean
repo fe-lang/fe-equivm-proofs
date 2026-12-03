@@ -5,12 +5,12 @@ import Fe.Sonatina.Stage3.Steps.Slice3d
 # Slice 3e: the passes `constref_specialize` to `obj_lower` (`s3/early5`, `s3/front1`)
 
 `slice3d_sound` takes the bytes to the object `d.before (e.before (m.before (r.before h)))` just before `expand_abi`.
-The sidecar's record of the eight passes before it (`Early.Front.Rec`, `EarlyFront.lean`: `constref_specialize`,
+The sidecar's record of the thirteen passes before it (`Early.Front.Rec`, `EarlyFront.lean`: the six of the constref group,
 `const_data`, `object_combine`, `obj_out_param`, `obj_byval_abi`, `obj_abi_elide`, `obj_load_store`, `obj_lower`) gives
 the object `f.before (d.before (…))` just before `constref_specialize`: its functions are the sidecar's `lowered`
 texts, the functions of the section right after its selection, and its declarations are `start_decls` (the reader
 checks it when every step is read: `S13.checkFuncsOf`, `S13.checkFrontEnd`).  `Early.Front.check f (d.before (…)) = true`
-accepts the eight when each step's checker does: today the empty one for the first seven passes (a pass that listed a
+accepts the thirteen when each step's checker does: today the empty one for the first twelve passes (a pass that listed a
 function is refused) and `ObjLower.checkUpdate` for `obj_lower`.  `slice3e_sound` is `slice3d_sound` with that
 hypothesis; `slice3c_*`, `slice3d_*` and their capstones are unchanged.
 -/
@@ -21,7 +21,7 @@ open Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Ethereum Ethereum.EVM
 
 /-- Slice 3e: the bytes refine the handover object `f.before (d.before (e.before (m.before (r.before h))))` just before
     the compiler's `constref_specialize`, the functions right after the section's selection, when `slice3d_sound`'s
-    hypotheses hold and each of the eight passes before them is accepted
+    hypotheses hold and each of the thirteen passes before them is accepted
     (`Early.Front.check f (d.before (e.before (m.before (r.before h))))`). -/
 theorem slice3e_sound {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec} {e : Early.Rec}
     {d : Early.Head.Rec} {f : Early.Front.Rec} {rr ri : Record}

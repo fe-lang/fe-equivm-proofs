@@ -4,8 +4,8 @@ import Fe.Sonatina.Stage3.Steps.Prune
 /-!
 # The split groups of passes (sidecar version 12)
 
-Version 12 of the sidecar records seventy-one passes, in three places where version 11 had one pass each the compiler's
-pipeline is split into the passes it runs:
+Version 12 of the sidecar records seventy-one passes, where version 11 recorded twenty-five: three of those, which are
+each a group of the compiler's passes, are split into the passes they run:
 
 | group | places | version 11 | passes |
 |---|---|---|---|

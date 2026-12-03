@@ -7,7 +7,7 @@ import Fe.Sonatina.Stage3.Steps.ExpandAbiRead
 # `obj_lower` on a sidecar (`s3/s4d`)
 
 The function texts of a section just before and just after the pass `obj_lower`, read from a sidecar
-of version 11 as `ExpandAbi`'s are (`ExpandAbiRead.lean`), with the struct types before and after.
+of version 12 as `ExpandAbi`'s are (`ExpandAbiRead.lean`), with the struct types before and after.
 `reportSec` runs `ObjLower.whyFn` on every function of the section (a pair, the same text twice for a
 function the step does not list) and the table check, and says why each is refused.  A function the H
 reader cannot read is a header only, enough for its signature; if its text mentions an enum it is

@@ -3,31 +3,34 @@ import Fe.Sonatina.Stage3.Steps.ObjByvalSound
 import Fe.Sonatina.Stage3.Steps.ObjLowerSound
 
 /-!
-# The early passes 1 to 8 as steps (`s3/early5`, `s3/front1`, `s3/front2`)
+# The early passes 1 to 13 as steps (`s3/early5`, `s3/front1`, `s3/front2`, `s3/v12-reader`)
 
 `EarlyHead.lean` has `expand_abi`, `prune_funcs` and `evm_legalize` as `Early.Head.Rec`, and `slice3d_sound` ends at
-the object just before `expand_abi`.  This file has the eight passes before them, from `constref_specialize` to
-`obj_lower`, as `Early.Front.Rec`, one step each, and `Front.before f h` the object just before `constref_specialize`
+the object just before `expand_abi`.  This file has the thirteen passes before them, from `constref_specialize` to
+`obj_lower`, as `Early.Front.Rec`, one step each, and `Front.before f h` the object just before the first of them
 from the object `h` just before `expand_abi`: its functions are the sidecar's `lowered` texts, the functions of the
 section right after its selection, and its declarations are `start_decls` (the reader checks it:
 `S13.checkFrontEnd`).  `slice3c_*`, `slice3d_*` and their capstones are as they were; `slice3e_*` (`Slice3e.lean`)
 is the theorem for this boundary.
 
-| # | pass | step | checker today |
+| places | pass | step | checker today |
 |---|---|---|---|
-| 1 | `constref_specialize` | `Pre.Changed` | empty |
-| 2 | `const_data` | `DChanged` (adds globals: the declarations before lack them) | empty |
-| 3 | `object_combine` | `Pre.Changed` | empty |
-| 4 | `obj_out_param` | `Pre.Changed` | empty |
-| 5 | `obj_byval_abi` | `Pre.Changed` | empty, or `ObjByval.checkUpdate` |
-| 6 | `obj_abi_elide` | `Pre.Changed` | empty |
-| 7 | `obj_load_store` | `Pre.Changed` | empty |
-| 8 | `obj_lower` | `DChanged` (enums become structs, `objref` types change) | empty, or `ObjLower.checkUpdate` |
+| 0 to 5 | the constref group (`Group.constrefPasses`: `constref_specialize`, `dead_arg_elim`, `prune_funcs`, `sccp`, `cfg_cleanup`, `prune_funcs`) | one `Group.Step` per pass | empty, per pass |
+| 6 | `const_data` | `DChanged` (adds globals: the declarations before lack them) | empty |
+| 7 | `object_combine` | `Pre.Changed` | empty |
+| 8 | `obj_out_param` | `Pre.Changed` | empty |
+| 9 | `obj_byval_abi` | `Pre.Changed` | `ObjByval.checkUpdate` |
+| 10 | `obj_abi_elide` | `Pre.Changed` | empty |
+| 11 | `obj_load_store` | `Pre.Changed` | empty |
+| 12 | `obj_lower` | `DChanged` (enums become structs, `objref` types change) | `ObjLower.checkUpdate` |
 
-At `-O0` the first, third, fourth, sixth and seventh never have a step, so for them the empty check is the whole
-check; `const_data` (43 sidecars), `obj_byval_abi` (49) and `obj_lower` (284) have steps.  Each is a `Slot`: a step the
-reader could not make an object of (a text H cannot read: `enum.*`, `const.*` today; a pass that adds or drops a
-function, or changes declarations where its step type has none) is `Slot.unread reason` and every check refuses it.
+The constref group runs at `-O1` and `-Os` only (`constref_specialize` clones a function; the five passes after it
+only if it did): at `-O0` all six have no step, so for them the empty check is the whole check.  Each pass of the group is
+a plug-in point (`Group.lean`).  At `-O0` the passes of places 7, 8, 10 and 11 never have a step; `const_data` (43
+sidecars), `obj_byval_abi` (49) and `obj_lower` (284) have steps.  Each is a `Slot`: a step the reader could not make an
+object of (a text H cannot read: `enum.*`, `const.*` today; a pass that adds or drops a function (`constref_specialize`
+adds the clone), or changes declarations where its step type has none) is `Slot.unread reason` and every check refuses
+it.  `checkWith g c2 … c8` is `check` for any group checkers `g` and any seven checkers of the other passes.
 
 **`obj_lower`.**  `ObjLower` has `checkUpdate h' init runtime` (the object after the pass and the functions it lists as
 before it; the shape of `ExpandAbi.checkUpdate`), with `checkUpdate_sound : checkUpdate h' init runtime = true →
