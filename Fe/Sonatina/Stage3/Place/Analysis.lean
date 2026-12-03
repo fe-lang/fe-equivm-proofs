@@ -96,7 +96,8 @@ def FuncRec.isFixed (fr : FuncRec) (x : Nat) : Bool :=
   fr.mallocs.any fun (y, m) => y == x && m matches .fixed ..
 
 /-- The origins a statement's result may carry, from its operands': exactly H's origin-keeping
-    rules (`ptrBin`, `castVal`, `gep`, `black_box`, `select`), over-approximated by operand
+    rules (`ptrBin`, `castVal`, `gep`, `black_box`, `select`, the sum of `uaddo` and the
+    difference of `usubo`, which are `add`'s and `sub`'s), over-approximated by operand
     (an `or`, `xor`, `and`, `add` of anything takes the union).  A load or a call gives none: no
     memory byte holds a fragment of an `alloca` or a fixed buffer, and no function returns
     one. -/
@@ -109,6 +110,10 @@ def stmtOrig (fr : FuncRec) (O : Orig) (s : HStmt) : List Nat :=
   | .base (.bin op a b) => match op with
     | .add | .or | .xor | .and => nset (origOf O a ++ origOf O b)
     | .sub => origOf O a
+    | _ => []
+  | .base (.ovf op a b) => match op with
+    | .uaddo => nset (origOf O a ++ origOf O b)
+    | .usubo => origOf O a
     | _ => []
   | .base (.cast op a _) => match op with
     | .ptrToInt | .intToPtr | .bitcast => origOf O a

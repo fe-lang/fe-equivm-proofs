@@ -441,7 +441,8 @@ theorem FnUnp.at {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
     rw [U.live hb, U.live hb]; exact livePoints_get hs
   have hFv : fn.F.vm = fl.vm := U.vm
   have hFO : fn.F.O = (secX src r).origAt fn.k := by rw [U.hF]; rfl
-  refine ⟨?decls, ?dsts, ?uses, ?keep, ?clob, U.dsts_nodup hb hsm, ?self, ?s3, ?orig, ?D, ?obs, ?der⟩
+  refine ⟨?decls, ?dsts, ?uses, ?keep, ?clob, U.dsts_nodup hb hsm, ?self, ?s3, ?orig, ?orig2,
+    ?D, ?obs, ?der⟩
   case decls => rw [U.hF, U.hc]; rfl
   case dsts => intro d hd; rw [U.hF]; exact U.decl hb hsm hd
   case uses =>
@@ -499,6 +500,16 @@ theorem FnUnp.at {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
     rw [U.frec, hFO] at ho
     rw [hFO]
     exact h1 o ho
+  case orig2 =>
+    intro x t y u hd o ho
+    have h := hR.orig
+    simp only [origOk, List.all_eq_true, Bool.and_eq_true] at h
+    have h1 := ((h.2 b hb).2 s hsm)
+    rw [hd] at h1
+    rw [U.frec, hFO] at ho
+    simp only [beq_iff_eq] at h1
+    rw [h1] at ho
+    cases ho
   case D => rw [U.hF]; rfl
   case obs =>
     intro hz i a ha hd

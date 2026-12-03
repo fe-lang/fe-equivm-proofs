@@ -218,6 +218,11 @@ theorem stmtOrig_zero {fr : FuncRec} {O : Orig} (hO : ∀ a, ∀ o ∈ origOf O 
       | exact hO _ o ho
       | cases ho
   · split at ho
+    all_goals first
+      | (simp only [mem_nset, List.mem_append] at ho; rcases ho with ho | ho <;> exact hO _ o ho)
+      | exact hO _ o ho
+      | cases ho
+  · split at ho
     all_goals first | exact hO _ o ho | cases ho
   · exact hO _ o ho
   · simp only [mem_nset, List.mem_append] at ho; rcases ho with ho | ho <;> exact hO _ o ho
@@ -302,6 +307,12 @@ theorem At.virt {S : SecFacts} {F : Frame} {c : FCtx} {Dr : Derived} {k : Nat} {
   s3 a v h := by
     rcases h with ⟨t, ht⟩ | ht <;> rw [ht] at hp <;> simp [sfxPure] at hp
   orig x t hd o ho := by
+    have h0 := stmtOrig_zero (fr := c.frec) (origOf_vO (l := l)) (s := s)
+      (fun t ht => by rw [ht] at hp; simp [sfxPure] at hp)
+      (fun a ht => by rw [ht] at hp; simp [sfxPure] at hp) o ho
+    subst h0
+    exact origOf_vO_mem (hl x (by simp [HStmt.defs, hd]))
+  orig2 x t y u hd o ho := by
     have h0 := stmtOrig_zero (fr := c.frec) (origOf_vO (l := l)) (s := s)
       (fun t ht => by rw [ht] at hp; simp [sfxPure] at hp)
       (fun a ht => by rw [ht] at hp; simp [sfxPure] at hp) o ho

@@ -55,7 +55,19 @@ theorem intStmt_int {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State}
   simp only [intStmt] at hi h
   cases inst with
   | base i =>
+    by_cases hov : ∃ op a b, i = .ovf op a b
+    · obtain ⟨op, a, b, rfl⟩ := hov
+      cases op with
+      | uaddo => simp at hi
+      | usubo => simp at hi
+      | _ =>
+        simp only [stepInst] at h
+        (repeat' split at h)
+        all_goals (try simp only [IRes.ok.injEq, reduceCtorEq] at h)
+        all_goals (try (obtain ⟨rfl, -⟩ := h))
+        all_goals (try (intro v hv; simp only [List.mem_cons, List.not_mem_nil, or_false] at hv; rcases hv with rfl | rfl <;> intro b o hh <;> cases hh))
     cases i <;> simp only [stepInst] at hi h
+    all_goals (try exact absurd ⟨_, _, _, rfl⟩ hov)
     all_goals (repeat' split at h)
     all_goals (try simp only [IRes.ok.injEq, reduceCtorEq] at h)
     all_goals (try (obtain ⟨rfl, -⟩ := h))

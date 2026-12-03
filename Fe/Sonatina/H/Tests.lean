@@ -1992,4 +1992,47 @@ def budgetRun (body : List HStmt) : String :=
 -- The objects left `heapReq` where it was, so an `evm_malloc` of the last 64 bytes still exhausts it.
 #guard budgetRun [⟨[(1, oref sps)], .objAlloc sps⟩, ⟨[(2, .ptr i256)], .base (.malloc (k 64))⟩] == "exhausted"
 
+/-! ## `uaddo` and `usubo` keep a pointer's origin, as `add` and `sub` do
+
+The first result of `uaddo` and `usubo` is what `add` and `sub` give for the same operands (a
+pointer plus an integer is a pointer), and the flag is on the words, as before: Sonatina's EVM
+legalization rewrites them to `add`/`sub` and a comparison, and the rewrite is a refinement. -/
+
+/-- A word of which block `0` is at address `1`, so that a sum with it lands inside block `1`. -/
+def low : Oracle := { addr := fun i => if i.id == 0 then 1 else 2 ^ 200 * (i.id + 1), fresh := fun _ _ => 0xab }
+
+/-- Block `0` (`v1`, a word) and block `1` (`v2`, two words), as integers `v3`, `v4`. -/
+def ovfPre : String :=
+  "        v1.*i256 = alloca i256;\n        v2.*[i256; 2] = alloca [i256; 2];\n        v3.i256 = ptr_to_int v1 i256;\n        v4.i256 = ptr_to_int v2 i256;\n"
+
+/-- Add `v4` to the sum `v5`, and read through it. -/
+def ovfUse : String :=
+  "        v7.i256 = add v4 v5;\n        v8.*i256 = int_to_ptr v7 *i256;\n        v9.i256 = mload v8 i256;\n        v10.i256 = and v9 255.i256;\n"
+
+-- The pointer plus the pointer is an integer: reading through it is `ub`, whether the sum is
+-- `uaddo`'s or `add`'s.  (It was defined with `uaddo`, as an integer plus a pointer.)
+#guard outcome low (prog (ovfPre ++ "        (v5.i256, v6.i1) = uaddo v3 0.i256;\n" ++ ovfUse ++ ret1 "v10")) == "ub"
+#guard outcome low (prog (ovfPre ++ "        v5.i256 = add v3 0.i256;\n        v6.i1 = lt v5 v3;\n" ++ ovfUse ++ ret1 "v10")) == "ub"
+-- The same two runs agree where the sum is a pointer: `usubo`/`sub` of an integer from a pointer.
+#guard outcome low (prog (ovfPre ++ "        (v5.i256, v6.i1) = usubo v3 0.i256;\n        v8.*i256 = int_to_ptr v5 *i256;\n        v9.i256 = mload v8 i256;\n        v10.i256 = and v9 255.i256;\n" ++ ret1 "v10")) == "return [171]"
+#guard outcome low (prog (ovfPre ++ "        v5.i256 = sub v3 0.i256;\n        v6.i1 = lt v3 0.i256;\n        v8.*i256 = int_to_ptr v5 *i256;\n        v9.i256 = mload v8 i256;\n        v10.i256 = and v9 255.i256;\n" ++ ret1 "v10")) == "return [171]"
+-- A sum that wraps keeps the pointer: `p + (2^256 - 1)` then `+ 1` is `p` again, and the flag is the
+-- carry of the words (block `0` is at address `1`, so it carries).
+#guard outcome low (prog (ovfPre ++ "        (v5.i256, v6.i1) = uaddo v3 -1.i256;\n        v7.i256 = add v5 1.i256;\n        v8.*i256 = int_to_ptr v7 *i256;\n        v9.i256 = mload v8 i256;\n        v10.i256 = and v9 255.i256;\n" ++ ret1 "v10")) == "return [171]"
+#guard outcome low (prog (ovfPre ++ "        (v5.i256, v6.i1) = uaddo v3 -1.i256;\n        v7.i256 = zext v6 i256;\n" ++ ret1 "v7")) == "return [1]"
+#guard outcome apart (prog (ovfPre ++ "        (v5.i256, v6.i1) = uaddo v3 1.i256;\n        v7.i256 = zext v6 i256;\n" ++ ret1 "v7")) == "return [0]"
+-- Subtracting a larger integer borrows: the flag is `lt`, on the words.
+#guard outcome low (prog (ovfPre ++ "        (v5.i256, v6.i1) = usubo v3 2.i256;\n        v7.i256 = zext v6 i256;\n" ++ ret1 "v7")) == "return [1]"
+#guard outcome low (prog (ovfPre ++ "        (v5.i256, v6.i1) = usubo v3 1.i256;\n        v7.i256 = zext v6 i256;\n" ++ ret1 "v7")) == "return [0]"
+-- An integer minus a pointer, and the other operations, give integers (`umulo`, `saddo`, `ssubo`
+-- stay so: reading through them is `ub`).
+#guard outcome low (prog (ovfPre ++ "        (v5.i256, v6.i1) = usubo 5.i256 v3;\n        v8.*i256 = int_to_ptr v5 *i256;\n        v9.i256 = mload v8 i256;\n        evm_stop;\n")) == "ub"
+#guard outcome low (prog (ovfPre ++ "        (v5.i256, v6.i1) = umulo v3 1.i256;\n        v8.*i256 = int_to_ptr v5 *i256;\n        v9.i256 = mload v8 i256;\n        evm_stop;\n")) == "ub"
+#guard outcome low (prog (ovfPre ++ "        (v5.i256, v6.i1) = saddo v3 0.i256;\n        v8.*i256 = int_to_ptr v5 *i256;\n        v9.i256 = mload v8 i256;\n        evm_stop;\n")) == "ub"
+-- Two integers: the sum and the flag as before.
+#guard outcome apart (prog ("        (v5.i256, v6.i1) = uaddo 255.i256 1.i256;\n" ++ ret1 "v5")) == "return [0]"
+#guard outcome apart (prog ("        (v5.i8, v6.i1) = uaddo -1.i8 1.i8;\n        v7.i256 = zext v5 i256;\n" ++ ret1 "v7")) == "return [0]"
+#guard outcome apart (prog ("        (v5.i8, v6.i1) = uaddo -1.i8 1.i8;\n        v7.i256 = zext v6 i256;\n" ++ ret1 "v7")) == "return [1]"
+#guard outcome apart (prog ("        (v5.i256, v6.i1) = usubo 0.i256 1.i256;\n" ++ ret1 "v5")) == "return [255]"
+
 end Fe.Sonatina.H.Tests

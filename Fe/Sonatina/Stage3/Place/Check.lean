@@ -185,14 +185,16 @@ def reachIter (f : HFunc) : Nat → List Nat → List Nat
     if R'.length == R.length then R else reachIter f n R'
 
 /-- The statement's results are integers in every run of H: a comparison, `is_zero`, an
-    operation on words other than the five that may keep a pointer (`ptrBin`), a cast that does
-    not keep one, `evm_mload_bytes`, `trunc_nuw`, a symbol's offset or size, a memory-free EVM
+    operation on words other than the five that may keep a pointer (`ptrBin`), an overflow
+    operation other than `uaddo` and `usubo` (whose sums are `add`'s and `sub`'s), a cast that
+    does not keep one, `evm_mload_bytes`, `trunc_nuw`, a symbol's offset or size, a memory-free EVM
     operation (`evmH`, `ofSonatina`). -/
 def intStmt (s : HStmt) : Bool :=
   match s.inst with
   | .base (.cmp ..) | .base (.isZero _) | .base (.not _) | .base (.neg _) | .base (.clz _)
-  | .base (.ctz _) | .base (.ovf ..) | .base (.sat ..) | .base (.symAddr _) | .base (.symSize _)
+  | .base (.ctz _) | .base (.sat ..) | .base (.symAddr _) | .base (.symSize _)
   | .mloadBytes .. | .truncNuw .. => true
+  | .base (.ovf op ..) => !(op == .uaddo || op == .usubo)
   | .base (.bin op _ _) => !(op == .add || op == .sub || op == .or || op == .xor || op == .and)
   | .base (.cast op _ t) => !keepsPtr op t
   | .base (.evm op _) => op.memFree
