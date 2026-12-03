@@ -8,8 +8,9 @@ import Fe.Sonatina.Stage3.Steps.Slice3b
 
 `s13_fixture name "sidecar"` defines `name.before` and `name.after : H.Object`, the object before
 the last edge split (`S13.objectsOf`) and the handover object `source_ir` gives, `name.pre :
-Pre.Rec`, the record of the four earlier passes, and `name.mem : Mem.Rec`, the record of the four
-steps of the memory legalization, from a sidecar file of version 11 (path from the project root).  `FeConstant.s13_runtime`: the kernel decides `S13.secCheck` of FeConstant's runtime
+Pre.Rec`, the record of the four earlier passes, `name.mem : Mem.Rec`, the record of the four
+steps of the memory legalization, and `name.early : Early.Rec`, the record of the five early passes
+after `evm_legalize`, and `name.head : Early.Head.Rec`, the record of `expand_abi`, `prune_funcs` and `evm_legalize`, from a sidecar file of version 11 (path from the project root).  `FeConstant.s13_runtime`: the kernel decides `S13.secCheck` of FeConstant's runtime
 section (corpus v18, `-O0`; 52 functions, 5 of them split), and `FeERC20.s13_runtime` of FeERC20's
 (125 functions, 11 of them split): the kernel's type checking takes about 0.6 s and 2.4 s
 (`s3/slice2/HANDOFF.md`, "Review 38 follow-ups", has the measurements).
@@ -45,14 +46,22 @@ private def defConst (name : Name) (ty val : Expr) : CommandElabM Unit :=
 deriving instance Lean.ToExpr for Pre.Changed
 deriving instance Lean.ToExpr for Pre.Rec
 deriving instance Lean.ToExpr for Mem.Rec
+deriving instance Lean.ToExpr for Prune.Dropped
+deriving instance Lean.ToExpr for Early.Rec
+deriving instance Lean.ToExpr for Early.Head.Slot
+deriving instance Lean.ToExpr for Early.Head.Decls
+deriving instance Lean.ToExpr for Early.Head.DChanged
+deriving instance Lean.ToExpr for Early.Head.Rec
 
 /-- `s13_fixture name "sidecar"`. -/
 elab "s13_fixture " name:ident path:str : command => do
   let text ← IO.FS.readFile path.getString
   match objectsOf text with
   | .error e => throwError "{path.getString}: {e}"
-  | .ok (m, r, h, h') =>
+  | .ok (d, e, m, r, h, h') =>
     let n := (← getCurrNamespace) ++ name.getId
+    defConst (n ++ `head) (mkConst ``Early.Head.Rec) (toExpr d)
+    defConst (n ++ `early) (mkConst ``Early.Rec) (toExpr e)
     defConst (n ++ `mem) (mkConst ``Mem.Rec) (toExpr m)
     defConst (n ++ `pre) (mkConst ``Pre.Rec) (toExpr r)
     defConst (n ++ `before) (mkConst ``H.Object) (toExpr h)

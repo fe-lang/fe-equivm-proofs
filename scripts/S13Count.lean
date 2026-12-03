@@ -25,7 +25,7 @@ structure Row where
 def rowsOf (path text : String) : List Row :=
   match objectsOf text with
   | .error e => [⟨path, "init", "reader error", e, 0⟩, ⟨path, "runtime", "reader error", e, 0⟩]
-  | .ok (_, _, h, h') =>
+  | .ok (_, _, _, _, h, h') =>
     [("init", h.init, h'.init), ("runtime", h.runtime, h'.runtime)].map fun (sec, S, S') =>
       let ch := (S'.module.funcs.filter fun f' => S.module.func? f'.name != some f').length
       match secWhy S S', secCheck S S' with

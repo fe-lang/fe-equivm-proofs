@@ -4,6 +4,10 @@ import Fe.Sonatina.Stage3.Place.Globals
 import Fe.Sonatina.Stage3.Steps.S13
 import Fe.Sonatina.Stage3.Steps.Slice3a
 import Fe.Sonatina.Stage3.Steps.Slice3b
+import Fe.Sonatina.Stage3.Steps.Slice3c
+import Fe.Sonatina.Stage3.Steps.Slice3d
+import Fe.Sonatina.Stage3.Steps.S13ExamplesEarly
+import Fe.Sonatina.Stage3.Steps.S13ExamplesEarlyWETH9
 import Fe.Sonatina.Stage3.Steps.S11a
 import Fe.Sonatina.Cfg.InjH
 import Fe.Sonatina.Cfg.InjW
@@ -46,7 +50,13 @@ the deployment and globals links of Slice 3b instantiated at the same objects (`
 `globalsRead_mem`); Slice 2a's `S13.check_sound`, `slice2_sound` and
 `slice2_deploy_code`, and Slice 3a's `Pre.check_sound`, `slice3a_sound`, `slice3a_deploy_code`,
 `Pre.globalsRead_before` and `slice3a_globalsRead`, and Slice 3b's `Mem.check_sound`, `slice3b_sound`,
-`slice3b_deploy_code`, `Mem.globalsRead_before` and `slice3b_globalsRead`; Stage 3's `embedsGlobals_read` and its parts `globalsRead_of_embeds`,
+`slice3b_deploy_code`, `Mem.globalsRead_before` and `slice3b_globalsRead`, and Slice 3c's `Early.check_sound`
+(with the soundness of each of its five steps), `slice3c_sound`, `slice3c_deploy_code`, `Early.globalsRead_before` and
+`slice3c_globalsRead`, and Slice 3d's `Early.Head.check_sound` (with the soundness of each of its three steps and
+of any three checkers, `Early.Head.checkWith_sound`), `slice3d_sound`, `slice3d_deploy_code`, `Early.Head.globalsRead_before` and
+`slice3d_globalsRead`, and the pruning step's `Prune.checkUpdate_sound` (with `Prune.addFuncs_refines`), and the
+instances `refines_bin_early`, `deploy_code_bin_early` and `globalsRead_early` for FeConstant, FeERC20 and WETH9
+(the bytes to the IR just after `evm_legalize`); Stage 3's `embedsGlobals_read` and its parts `globalsRead_of_embeds`,
 `embedsGlobalsAt_read` and `globalsRead_window`, and `S13.globalsRead_of_check` with its section form
 `S13.secCheck_globalsRead`, which carry the sections' read globals across the edge split;
 the entry-level step lemma `secRefinesH_of_funcSim`, the fundamental law `fundInjSub` of the memory
@@ -122,7 +132,8 @@ open Lean
     "globalsRead_of_embeds", "embedsGlobalsAt_read", "embedsGlobals_read", "globalsRead_window",
     "globalsRead_of_check", "secCheck_globalsRead", "slice3a_sound", "slice3a_deploy_code",
     "globalsRead_before", "slice3a_globalsRead", "slice3b_sound", "slice3b_deploy_code",
-    "slice3b_globalsRead", "secRefinesH_of_funcSim", "fundInjSub", "secRefinesH_refl_inj", "fundInjW", "injW_call", "hstep_relW_frame", "secRefinesH_refl_injW",
+    "slice3b_globalsRead", "slice3c_sound", "slice3c_deploy_code", "slice3c_globalsRead", "slice3d_sound", "slice3d_deploy_code",
+    "slice3d_globalsRead", "secRefinesH_of_funcSim", "fundInjSub", "secRefinesH_refl_inj", "fundInjW", "injW_call", "hstep_relW_frame", "secRefinesH_refl_injW",
     "of_funcs_conv", "fund2", "fund_of_fund2", "funcSimConv_refl", "secRefinesH_of_conv", "secRefinesH_of_funcSim_conv",
     "callLe_iff", "funcSimAt_iff", "injW_call_conv", "injW_call_of_conv", "fundEqH", "fundInjW2",
     "stepInst_ctxFree", "hstep_ctxFree", "exA_secRefines", "exA_variants", "exB_secRefines",
@@ -239,6 +250,32 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.S13.Examples.WETH9.refines_bin_h00,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.WETH9.deploy_code_bin,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.WETH9.globalsRead_mem,
+          ``Fe.Sonatina.Stage3.Place.Prune.addFuncs_refines,
+          ``Fe.Sonatina.Stage3.Place.Prune.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.Early.adcePair_sound,
+          ``Fe.Sonatina.Stage3.Place.Early.checkAdce_sound,
+          ``Fe.Sonatina.Stage3.Place.Early.checkCfgCleanup_sound,
+          ``Fe.Sonatina.Stage3.Place.Early.checkPostCfgCleanup_sound,
+          ``Fe.Sonatina.Stage3.Place.Early.checkAggregateCleanup_sound,
+          ``Fe.Sonatina.Stage3.Place.Early.checkPrune_sound,
+          ``Fe.Sonatina.Stage3.Place.Early.Head.checkExpandAbi_sound,
+          ``Fe.Sonatina.Stage3.Place.Early.Head.checkPruneFuncs_sound,
+          ``Fe.Sonatina.Stage3.Place.Early.Head.checkEvmLegalize_sound,
+          ``Fe.Sonatina.Stage3.Place.Early.Head.checkExpandAbi_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.Early.Head.checkPruneFuncs_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.Early.Head.checkEvmLegalize_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.Early.Head.checkWith_sound,
+          ``Fe.Sonatina.Stage3.Place.Early.Head.checkWith_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.Early.Head.globalsRead_withDecls,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.refines_bin_early,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.deploy_code_bin_early,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.globalsRead_early,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.FeERC20.refines_bin_early,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.FeERC20.deploy_code_bin_early,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.FeERC20.globalsRead_early,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.WETH9.refines_bin_early,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.WETH9.deploy_code_bin_early,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.WETH9.globalsRead_early,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.Identity.refines_bin_h00,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.Identity.deploy_code_bin,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.Identity.globalsRead_mem].contains n then

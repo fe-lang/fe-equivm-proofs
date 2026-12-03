@@ -1,0 +1,324 @@
+import Fe.Sonatina.Stage3.Steps.S13Tests
+import Fe.Sonatina.Stage3.Steps.Early
+
+/-!
+# Tests of the last five early passes (`s3/slice3c`)
+
+`Early.check` and `Early.why` (through `Early.verdicts`, one verdict per pass) on
+
+- the real records of corpus v18 at `-O0` (FeConstant, FeScalarStore, FeERC20, Aborter, Response, ZeroOptionC
+  and WETH9: every function of a section in `evm_legalize_cfg_cleanup`, about half in `evm_legalize_adce`,
+  the pruned functions of Aborter and Response); the number of functions each pass lists is pinned;
+  `StorageOther`, whose entry function has an `evm_calldatasize` removed, is refused by the dead code check;
+- a hand-written object in the IR text syntax with a record of the five passes (a dead statement removed, two
+  blocks merged, a block cut after a call that never returns, nothing for `aggregate_cleanup`, a function
+  dropped), and for each pass a mutant that only that pass refuses, with the reason the checker gives;
+- the reader (`S13.objectsOf`) on the records: a pass among the five that changes the declarations, adds a
+  function or drops one (but the prune), a dropped function or a function a pass lists whose text H cannot
+  read, and `checkEarlyEnd`, which compares the texts the early record composes to with the object.
+
+The counts over the whole corpus are `scripts/EarlyCount.lean`.
+-/
+
+namespace Fe.Sonatina.Stage3.Place.Early.Tests
+
+open Lean Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place.S13 Fe.Sonatina.Stage3.Place.S13.Tests
+
+/-- The record of the five passes and the object before the memory legalization, of a sidecar file. -/
+def loadE (file : String) : IO (Early.Rec × H.Object) := do
+  let text ← IO.FS.readFile file
+  match objectsOf text with
+  | .ok (_, e, m, r, h, _) => pure (e, m.before (r.before h))
+  | .error err => fail s!"{file}: {err}"
+
+/-- The names of the passes whose checker refuses. -/
+def refusals (e : Early.Rec) (h₀ : H.Object) : List String :=
+  (Early.verdicts e h₀).filterMap (·.map (·.1))
+
+/-- The number of functions each pass lists, in both sections: `(adce, cfg_cleanup, post, aggregate, prune)`. -/
+def listed (e : Early.Rec) : List Nat :=
+  [e.evmLegalizeAdce, e.evmLegalizeCfgCleanup, e.postEvmLegalizeCfgCleanup, e.aggregateCleanup].map
+      (fun c => c.init.length + c.runtime.length) ++
+    [e.postValidatePrune.init.length + e.postValidatePrune.runtime.length]
+
+/-- The record is accepted by `check`, every verdict and `why` agree. -/
+def acceptsRec (what : String) (e : Early.Rec) (h₀ : H.Object) : IO Unit := do
+  unless Early.check e h₀ do fail s!"{what}: rejected: {repr (Early.why e h₀)}"
+  unless (Early.why e h₀).isNone && refusals e h₀ == [] do
+    fail s!"{what}: accepted, but the verdicts are {repr (Early.verdicts e h₀)}"
+
+/-- The record is refused by exactly the passes `ps`, and the first of them has the reason `sub` in it. -/
+def refusesRec (what : String) (ps : List String) (sub : String) (e : Early.Rec) (h₀ : H.Object) : IO Unit := do
+  if Early.check e h₀ then fail s!"{what}: accepted"
+  unless refusals e h₀ == ps do fail s!"{what}: refused by {refusals e h₀}, not {ps}"
+  match Early.why e h₀ with
+  | some (p, _, d) =>
+    unless ps.head? == some p && (d.splitOn sub).length > 1 do fail s!"{what}: `{p}`: `{d}` lacks `{sub}`"
+  | none => fail s!"{what}: refused, but `why` gives nothing"
+
+/-! ## The real records -/
+
+#eval show IO Unit from do
+  for (n, file, counts) in [
+      ("FeConstant", path "FeConstant", [22, 54, 0, 0, 0]),
+      ("FeScalarStore", path "FeScalarStore", [38, 91, 0, 0, 0]),
+      ("FeERC20", path "FeERC20", [102, 190, 0, 0, 0]),
+      ("Aborter", path "Aborter", [37, 74, 2, 0, 50]),
+      ("Response", path "Response", [38, 75, 1, 0, 26]),
+      ("ZeroOptionC", path "ZeroOptionC", [30, 68, 0, 0, 0])] do
+    let (e, h₀) ← loadE file
+    acceptsRec n e h₀
+    unless listed e == counts do fail s!"{n}: the functions the passes list: {listed e}"
+    -- `before` puts the listed functions back and the dropped ones last
+    let h := e.before h₀
+    for f in e.evmLegalizeAdce.runtime do
+      unless h.runtime.module.func? f.name == some f do fail s!"{n}: {f.name} is not the function before the pass"
+    unless h.runtime.module.funcs.length == h₀.runtime.module.funcs.length + e.postValidatePrune.runtime.length do
+      fail s!"{n}: the dropped functions are not added"
+    unless h.init.module.funcs.length == h₀.init.module.funcs.length + e.postValidatePrune.init.length do
+      fail s!"{n}: the dropped functions of the constructor are not added"
+  -- WETH9 is the other fixture, with 111 functions in the memory legalization
+  let (e, h₀) ← loadE wethPath
+  acceptsRec "WETH9" e h₀
+
+/- `StorageOther`'s runtime has the entry function's `evm_calldata_size` and the comparison on it removed by
+   `evm_legalize_adce`, and the `br` on the comparison collapsed to a `jump` (both targets the same block).
+   `AdceH` removes the two statements (a read of the context is removable), but the output's `jump` does not
+   name the comparison and the input's `br` does: the dead code check refuses the pair, which only the
+   collapse of the branch explains. -/
+#eval show IO Unit from do
+  let (e, h₀) ← loadE (path "StorageOther")
+  refusesRec "StorageOther" ["evm_legalize_adce"] "a result of a removed statement is named in the output" e h₀
+  match Early.why e h₀ with
+  | some (_, sec, d) => unless sec == "runtime" && d.startsWith "contract_runtime_root_Other: " do fail s!"{sec}: {d}"
+  | none => fail "no reason"
+
+/- `Identity` (`Place/Tests/Identity.O0.sidecar.json`, the precompile `top265-O0/Precompiles/Identity`: tier 3's
+   aggregate `phi` in `try_alloc_bytes`) is refused by `evm_legalize_adce` alone, for the entry function: it
+   removes `evm_calldata_size` and `evm_calldata_load` (a block of the dispatcher preamble; removable reads)
+   and collapses the `br` on them to a `jump`, which the dead code check does not accept (the reason is the
+   input's `br` naming a removed result).  Without that function in the pass's list, the pass is accepted:
+   `try_alloc_bytes` and its aggregate `phi` are a pair of `AdceH`, which accepts it. -/
+#eval show IO Unit from do
+  let (e, h₀) ← loadE "Fe/Sonatina/Stage3/Place/Tests/Identity.O0.sidecar.json"
+  refusesRec "Identity" ["evm_legalize_adce"] "a result of a removed statement is named in the output" e h₀
+  let entry := "contract_runtime_root_Identity"
+  match Early.why e h₀ with
+  | some (_, sec, d) => unless sec == "runtime" && d.startsWith s!"{entry}: " do fail s!"Identity: {sec}: {d}"
+  | none => fail "Identity: no reason"
+  unless e.evmLegalizeAdce.runtime.any (·.name == "try_alloc_bytes") do fail "Identity: pass 12 does not list try_alloc_bytes"
+  let e' := { e with evmLegalizeAdce := ⟨e.evmLegalizeAdce.init, e.evmLegalizeAdce.runtime.filter (·.name != entry)⟩ }
+  acceptsRec "Identity without its entry function in pass 12" e' h₀
+
+/-! ## A hand-written object with a record -/
+
+def readFn (text : String) : HFunc :=
+  match H.Parse.parseModule text with
+  | .ok m => m.funcs.head?.getD default
+  | .error e => panic! e
+
+def secOf (text : String) : HSection :=
+  match H.Parse.parseModule text with
+  | .ok m => { module := m, entry := "main", symbols := [] }
+  | .error e => panic! e
+
+/-- `%g` never returns; `%h` does. -/
+def others : String := "
+func private %g(v0.i256) {
+    block0:
+        evm_revert 0.i256 0.i256;
+}
+
+func private %h(v0.i256) {
+    block0:
+        return;
+}
+"
+
+/-- `%dead`, which the prune drops. -/
+def dead : String := "
+func private %dead(v0.i256) -> i256 {
+    block0:
+        return v0;
+}
+"
+
+/-- `main` after the five passes: cut after the call to `%g`. -/
+def m3 : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        v1.i256 = add v0 1.i256;
+        call %g v1;
+        unreachable;
+}
+"
+
+/-- `main` before `post_evm_legalize_cfg_cleanup`. -/
+def m2 : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        v1.i256 = add v0 1.i256;
+        call %g v1;
+        v2.i256 = add v1 v1;
+        return v2;
+}
+"
+
+/-- `main` before `evm_legalize_cfg_cleanup`: two blocks, which it merges. -/
+def m1 : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        v1.i256 = add v0 1.i256;
+        jump block1;
+
+    block1:
+        call %g v1;
+        v2.i256 = add v1 v1;
+        return v2;
+}
+"
+
+/-- `main` before `evm_legalize_adce`: `t` with a dead statement `s`. -/
+def withDead (t : String) (s : String := "v9.i256 = add v0 7.i256;") : String :=
+  t.replace "jump block1;" (s ++ "\n        jump block1;")
+
+/-- The object after the five passes, `main` as `t3` and the other functions `os`, in both sections. -/
+def objOf (t3 : String) (os : String := others) : H.Object := ⟨secOf (t3 ++ os), secOf (t3 ++ os)⟩
+
+/-- The record: `adce` lists `main` as `t0`, `cfg` as `t1`, `post` as `t2`, `aggregate_cleanup` the functions
+    `agg`; the prune drops `d` (the functions in both sections). -/
+def recOf (t0 t1 t2 : String) (agg : List HFunc := []) (d : List HFunc := [readFn dead]) : Early.Rec :=
+  let l (t : String) : Pre.Changed := ⟨[readFn t], [readFn t]⟩
+  ⟨l t0, l t1, l t2, ⟨agg, agg⟩, ⟨d, d⟩⟩
+
+#eval show IO Unit from do
+  let h₀ := objOf m3
+  let e := recOf (withDead m1) m1 m2
+  acceptsRec "the five passes" e h₀
+  -- the object before them
+  let h := e.before h₀
+  unless h.runtime.module.func? "main" == some (readFn (withDead m1)) &&
+      h.runtime.module.func? "dead" == some (readFn dead) &&
+      h.init.module.func? "main" == some (readFn (withDead m1)) do
+    fail "the object before the passes"
+  -- no function listed or dropped: the object is as it was
+  let none' : Early.Rec := ⟨⟨[], []⟩, ⟨[], []⟩, ⟨[], []⟩, ⟨[], []⟩, ⟨[], []⟩⟩
+  unless none'.isEmpty && decide (none'.before h₀ = h₀) && Early.check none' h₀ do fail "the empty record"
+  -- the record of one pass only, in either section only
+  acceptsRec "a record of the prune alone" ⟨⟨[], []⟩, ⟨[], []⟩, ⟨[], []⟩, ⟨[], []⟩, ⟨[], [readFn dead]⟩⟩ h₀
+  acceptsRec "only the runtime's passes"
+    ⟨⟨[], [readFn (withDead m1)]⟩, ⟨[], [readFn m1]⟩, ⟨[], [readFn m2]⟩, ⟨[], []⟩, ⟨[], []⟩⟩ h₀
+  -- a function a pass lists and leaves as it is
+  acceptsRec "the passes leave main alone" (recOf m3 m3 m3 [] []) h₀
+  -- each pass is refused alone, with the checker's reason
+  -- `evm_legalize_adce`: a dead call (never removed), a dead `evm_gas` (it takes the feed's next entry); a dead `evm_sload` is accepted
+  refusesRec "a dead call removed" ["evm_legalize_adce"] "a call is never removed"
+    (recOf (withDead m1 "call %h v0;") m1 m2) h₀
+  refusesRec "a dead gas read removed" ["evm_legalize_adce"] "an EVM operation that is not a read of the context or the world"
+    (recOf (withDead m1 "v9.i256 = evm_gas;") m1 m2) h₀
+  acceptsRec "a dead storage read removed" (recOf (withDead m1 "v9.i256 = evm_sload 0.i256;") m1 m2) h₀
+  -- `evm_legalize_cfg_cleanup`: a statement of the merged block differs; a block that does not jump is not merged
+  let m1a := m1.replace "add v1 v1" "add v1 v0"
+  refusesRec "a merge that changes a statement" ["evm_legalize_cfg_cleanup"] "main: "
+    (recOf (withDead m1a) m1a m2) h₀
+  let m1b := m1.replace "jump block1;" "return v0;"
+  refusesRec "a block that returns merged" ["evm_legalize_cfg_cleanup"] "main: "
+    (recOf (withDead m1b) m1b m2) h₀
+  -- `post_evm_legalize_cfg_cleanup`: the call is to a function that returns
+  let toH (t : String) := t.replace "call %g v1" "call %h v1"
+  refusesRec "a cut after a call that returns" ["post_evm_legalize_cfg_cleanup"] "main: "
+    (recOf (withDead (toH m1)) (toH m1) (toH m2)) (objOf (toH m3))
+  -- `aggregate_cleanup`: no function is accepted
+  refusesRec "aggregate_cleanup changed main" ["aggregate_cleanup"] "main: a function the pass changed"
+    (recOf (withDead m1) m1 m2 [readFn m2]) h₀
+  -- `post_validate_prune`: a dropped function the object still has
+  refusesRec "a dropped function the object has" ["post_validate_prune"] "g: still in the object after the pass"
+    (recOf (withDead m1) m1 m2 [] [readFn dead, readFn (others)]) h₀
+  -- a function a pass lists that the object after it lacks
+  let ghost := { readFn m1 with name := "ghost" }
+  refusesRec "a function the object lacks" ["evm_legalize_cfg_cleanup"] "ghost: not in the object after the pass"
+    ⟨⟨[], [readFn (withDead m1)]⟩, ⟨[], [readFn m1, ghost]⟩, ⟨[], [readFn m2]⟩, ⟨[], []⟩, ⟨[], [readFn dead]⟩⟩ h₀
+  -- the records are checked in order: the object after a pass is the one before the next
+  refusesRec "the records of two passes exchanged"
+    ["evm_legalize_adce", "evm_legalize_cfg_cleanup", "post_evm_legalize_cfg_cleanup"] "main: "
+    (recOf m2 m1 (withDead m1)) h₀
+
+/-! ## The reader -/
+
+#eval show IO Unit from do
+  let text ← IO.FS.readFile (path "FeConstant")
+  let .ok json := Json.parse text | fail "FeConstant: not JSON"
+  let read (f : Json → Json) := objectsOf (editRecord "runtime" f json).compress
+  let record := recordOf json "runtime"
+  let passKinds := [(11, "evm_legalize_adce"), (12, "evm_legalize_cfg_cleanup"), (13, "post_evm_legalize_cfg_cleanup"),
+    (14, "aggregate_cleanup"), (15, "post_validate_prune")]
+  unless (read id).isOk do fail "FeConstant: not read"
+  let snap := loweredSnap record "contract_runtime_root_FeConstant"
+  -- the passes after `evm_legalize` leave the declarations as they are
+  for (i, k) in passKinds do
+    errorsWith s!"decls in {k}" s!"the pass {k} changes the declarations"
+      (read (editEarly i (modObj "decls" fun _ => .str "x")))
+  -- ... add no function
+  let other := snap.setObjVal! "func" (.str "other") |> modObj "text"
+    (modStr (·.replace "%contract_runtime_root_FeConstant(" "%other("))
+  let addEffects (i : Nat) : Json → Json :=
+    editEarly i (modObj "func_behavior" fun | .arr rs => .arr (rs.push (rs[0]!.setObjVal! "func" (.str "other"))) | x => x)
+  for (i, k) in passKinds do
+    let withBehavior : Json → Json := if i == 12 || i == 13 then addEffects i else id
+    errorsWith s!"added in {k}" s!"the pass {k} adds a function"
+      (read (withBehavior ∘ editEarly i (modObj "added" fun _ => .arr #[other])))
+  -- ... drop none (a function no step of the pass lists, so that the record reads up to there)
+  let namesOf (p : Json) : List String :=
+    ((p.getObjValD "steps").getArr?.toOption.getD #[]).toList.flatMap fun st =>
+      ((st.getObjValD "funcs").getArr?.toOption.getD #[]).toList.filterMap fun e =>
+        (e.getObjValD "out").getObjValAs? String "func" |>.toOption
+  let lowNames := ((record.getObjValD "lowered").getArr?.toOption.getD #[]).toList.filterMap fun s =>
+    s.getObjValAs? String "func" |>.toOption
+  let passes := (record.getObjValD "passes").getArr?.toOption.getD #[]
+  for (i, k) in [(11, "evm_legalize_adce"), (14, "aggregate_cleanup")] do
+    let some n := lowNames.find? fun n => !(namesOf passes[i]!).contains n | fail s!"every function is listed by {k}"
+    errorsWith s!"removed in {k}" s!"the pass {k} drops a function"
+      (read (editEarly i (modObj "removed" fun _ => .arr #[.str n])))
+  -- the text a function has before a pass whose step lists it is read (at `-O0`, `evm_legalize_cfg_cleanup`
+  -- lists every function: its text is `evm_legalize_adce`'s output, or an earlier one)
+  let entry := "block0:\n"
+  let bad := entry ++ "        v9999.i256 = frobnicate 1.i256;\n"
+  errorsWith "an unreadable text before evm_legalize_cfg_cleanup"
+    "the text before evm_legalize_cfg_cleanup, from "
+    (read (editEarly 11 (modObj "steps" (modIdx 0 (modObj "funcs" (modIdx 0 (modObj "out"
+      (modObj "text" (modStr (·.replace entry bad))))))))))
+  -- a function the prune drops is read as it was before it
+  let abText ← IO.FS.readFile (path "Aborter")
+  let .ok abJson := Json.parse abText | fail "Aborter: not JSON"
+  let abRecord := recordOf abJson "runtime"
+  let abPasses := (abRecord.getObjValD "passes").getArr?.toOption.getD #[]
+  let removed := ((abPasses[15]!.getObjValD "removed").getArr?.toOption.getD #[]).toList.filterMap (·.getStr?.toOption)
+  let some dropped := removed.head? | fail "Aborter: the prune drops nothing"
+  let abRead (f : Json → Json) := objectsOf (editRecord "runtime" f abJson).compress
+  errorsWith "an unreadable text of a function the prune drops" "the text before post_validate_prune, from "
+    (abRead (editLoweredOf dropped (·.replace entry bad)))
+  -- the dropped functions of the record are the pass's, and the object before the memory legalization lacks them
+  match abRead id with
+  | .ok (_, e, m, r, h, _) =>
+    let h₀ := m.before (r.before h)
+    let names := e.postValidatePrune.runtime.map (·.name)
+    unless names.length == removed.length && removed.all names.contains &&
+        e.postValidatePrune.runtime.all (fun f => h₀.runtime.module.func? f.name == none) do
+      fail "Aborter: the dropped functions"
+  | .error err => fail s!"Aborter: {err}"
+
+/- `checkEarlyEnd` compares the texts the early record composes to with the object. -/
+#eval show IO Unit from do
+  let text ← IO.FS.readFile (path "FeConstant")
+  let .ok (pre, _) := preOf text "runtime" | fail "FeConstant: no record"
+  let .ok (_, _, m, r, h, _) := objectsOf text | fail "FeConstant: not read"
+  let S := (m.before (r.before h)).runtime
+  let texts := pre.mem.lowered
+  unless (checkEarlyEnd "runtime" S texts).isOk do fail "the end of the early record: refused"
+  errorsWith "a function fewer" "the early record" (checkEarlyEnd "runtime" S texts.tail)
+  let some k := texts.findIdx? (·.text.contains "0.i256") | fail "no text with a constant"
+  let edit (t : RawSnap) : RawSnap := { t with text := t.text.replace "0.i256" "7.i256" }
+  errorsWith "another text" "is not the object's function before the memory legalization"
+    (checkEarlyEnd "runtime" S (modAt k edit texts))
+
+end Fe.Sonatina.Stage3.Place.Early.Tests

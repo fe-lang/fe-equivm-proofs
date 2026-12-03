@@ -1,4 +1,6 @@
 import Fe.Sonatina.H.Parse
+import Fe.Sonatina.Stage3.Steps.Early
+import Fe.Sonatina.Stage3.Steps.EarlyHead
 import Fe.Sonatina.Stage3.Steps.Mem
 import Fe.Sonatina.Stage3.Steps.Pre
 
@@ -66,6 +68,31 @@ the keys of a snapshot, a string `func` and `text`, a number `func_ref`, `insts`
 numbers) and kept as strings in `S13.MemRec` (`PreSteps.mem`).  `Pre.Rec`, `Mem.Rec`, `H.Object` and
 the kernel examples do not carry the strings.
 
+**The last five early passes as objects (`Early.Rec`).**  The five that run after `evm_legalize`
+(`evm_legalize_adce`, `evm_legalize_cfg_cleanup`, `post_evm_legalize_cfg_cleanup`, `aggregate_cleanup`,
+`post_validate_prune`: `earlyObjectKinds`) work on IR that H reads, so the reader reads what each changed
+(`EarlyChanged`): for the first four, the functions its step lists, each as it stood before the pass (the
+text the early passes before it left, read with `RawSnap.read`: an error names the pass and where the
+text comes from); for the prune, the functions it dropped, each as it stood before it.  The first
+eight passes stay strings (the three before the five are `Early.Head.Rec`, below).  The record is read strictly: none of the five changes the declarations
+(`decls` null), adds a function, or (but the prune) drops one.  `objectsOf` builds `Early.Rec` from the
+two sections and checks that the object the early record ends at is `Mem.Rec.before`'s: the section's
+functions after the memory legalization's steps are put back (`Mem.Rec.before m (r.before h)`) are the
+functions of `MemRec.lowered`, the texts the early record composes to, read, each by name.
+
+**The three before them as objects (`Early.Head.Rec`).**  `expand_abi`, `prune_funcs` and `evm_legalize`
+(`headObjectKinds`) are read the same way, into `Early.Head.Rec` (`EarlyHead.lean`): for `expand_abi` and
+`evm_legalize` the functions the step lists, each as it stood before the pass, for `prune_funcs` the functions it
+dropped, and for `evm_legalize` the declarations (struct table, fixed memory limit, globals) before it where it
+changed them: the last `decls` of the passes before it, else `start_decls`, read with `H.Parse.parseModule`
+(its enum declarations are discarded as the section's are, and no enum is used after `obj_lower`).  What H
+cannot read does not make the record an error: a function whose text before the pass H cannot read (today `evm_udivo`,
+`evm_sdivo`, `bswap`), a pass that adds a function, drops one (but `prune_funcs`) or changes the declarations
+(but `evm_legalize`), or declarations the reader cannot read make that pass's step `Slot.unread`, with the reason
+(`HeadChanged`; `PreSteps.headChanged`), and the checkers refuse it.  The record's shape (JSON) is checked as
+for every pass, and the declarations after `evm_legalize` must be the section's own (`objectsOf`: a reader
+error otherwise).
+
 `S13.PreSteps`: the raw texts of the first four passes, the functions each of the four steps of the
 memory legalization changed (`memChanged`), the functions as they were just before `fold_fresh`
 (`beforeFold`) and, per pass of the last five, the functions its step lists.
@@ -79,7 +106,8 @@ that changed it left, or its `lowered` text if none did, must be `S'`'s function
 functions of `lowered` are those of `S'`.  Nothing here is proved: `S13.check`, `Pre.check` and
 `Mem.check` are what make the objects steps.
 
-`S13.objectsOf text`: the record of the four steps of the memory legalization (`Mem.Rec`: for each
+`S13.objectsOf text`: the record of the three passes before the last five (`Early.Head.Rec`), the record of the last
+five (`Early.Rec`), the record of the four steps of the memory legalization (`Mem.Rec`: for each
 step and section the functions it changed, as they were), the record of the four passes `fold_fresh`
 to `unit_erasure` (`Pre.Rec`, likewise), the handover object `h` before the last edge split, and the
 handover object `h'` of a sidecar `text`; `h` and `h'` are, section by section, `S13.check`'s
@@ -189,6 +217,45 @@ structure MemChanged where
   rawMemoryCleanup : List HFunc
   deriving Repr
 
+/-- The last five early passes, after `evm_legalize`, whose steps are read into objects: the functions each
+    changed in a section, as they stood before it, in the order of `lowered`; for the prune, the functions
+    it dropped. -/
+structure EarlyChanged where
+  adce : List HFunc
+  cfgCleanup : List HFunc
+  postCfgCleanup : List HFunc
+  aggregateCleanup : List HFunc
+  dropped : List HFunc
+  deriving Repr
+
+/-- The last five of the sixteen early passes, which run after `evm_legalize` and whose steps are read into
+    objects (`Early.Rec`). -/
+def earlyObjectKinds : List String :=
+  ["evm_legalize_adce", "evm_legalize_cfg_cleanup", "post_evm_legalize_cfg_cleanup", "aggregate_cleanup",
+   "post_validate_prune"]
+
+/-- The three early passes before the last five, `expand_abi`, `prune_funcs` and `evm_legalize`: the functions a
+    section's step lists (the dropped ones for the prune), each as it stood before the pass, and the declarations
+    before `evm_legalize` where it changed them (`declsBefore`, `some` only then) and after it (`declsAfter`), or the
+    reason the reader could not say.  Each is a result, not a reader error: a text H cannot read makes that
+    pass's step unreadable and no more. -/
+structure HeadChanged where
+  expandAbi : Except String (List HFunc)
+  pruneDropped : Except String (List HFunc)
+  evmLegalize : Except String (List HFunc)
+  declsBefore : Except String (Option Early.Head.Decls)
+  declsAfter : Except String Early.Head.Decls
+  deriving Repr
+
+/-- The three early passes whose steps are read into `Early.Head.Rec`, in the order the compiler runs them. -/
+def headObjectKinds : List String := ["expand_abi", "prune_funcs", "evm_legalize"]
+
+/-- The declarations of a text (`start_decls` or the `decls` of a pass): the module header, no function. -/
+def parseDeclsText (text : String) : Except String Early.Head.Decls := do
+  let m ← H.Parse.parseModule text
+  unless m.funcs.isEmpty do throw "the declarations declare a function"
+  return Early.Head.Decls.ofModule m
+
 /-- The effects of a function (`FuncSummary`), as a pass that reads them records them. -/
 structure FuncBehavior where
   func : String
@@ -232,6 +299,8 @@ structure PreSteps where
   early : EarlyRec
   mem : MemRec
   memChanged : MemChanged
+  earlyChanged : EarlyChanged
+  headChanged : HeadChanged
   beforeFold : List HFunc
   changed : List (List HFunc)
   deriving Repr
@@ -402,7 +471,47 @@ def parsePreSteps (j : Json) : P PreSteps := do
     let steps ← parsePass parseSnap (·.name) kind pass
     return steps.flatMap (·.2)
   -- the functions just before `legalize_edge_split`: the early passes composed over `lowered`
-  let s₀ ← composeEarly early
+  let (firstEight, rest) := early.passes.splitAt (earlyKinds.length - earlyObjectKinds.length - headObjectKinds.length)
+  let (headPasses, lastFive) := rest.splitAt headObjectKinds.length
+  let c₈ ← firstEight.foldlM (fun cur p => applyEarly p cur) (early.lowered.map (·, "lowered"))
+  -- `expand_abi`, `prune_funcs`, `evm_legalize`: the functions each lists as before it, or why not
+  let mut headCur := c₈
+  let mut headLists : List (Except String (List HFunc)) := []
+  for p in headPasses do
+    let next ← applyEarly p headCur
+    let listed := if earlyNoStep.contains p.kind then p.removed else p.steps.flatMap (·.2.map (·.name))
+    let cur := headCur
+    headLists := headLists ++ [do
+      unless p.added.isEmpty do throw s!"the pass {p.kind} adds a function"
+      unless p.kind == "prune_funcs" || p.removed.isEmpty do throw s!"the pass {p.kind} drops a function"
+      unless p.kind == "evm_legalize" || p.decls.isNone do throw s!"the pass {p.kind} changes the declarations"
+      (cur.filter (listed.contains ·.1.name)).mapM fun (s, w) => s.read s!"the text before {p.kind}, from {w}"]
+    headCur := next
+  let declsBefore11 := ((early.passes.take (earlyKinds.length - earlyObjectKinds.length - 1)).filterMap (·.decls)).getLast?.getD startDecls
+  let declsChanged11 := (headPasses.getLast?.bind (·.decls)).isSome
+  let declsAfter11 := (headPasses.getLast?.bind (·.decls)).getD declsBefore11
+  let headChanged : HeadChanged :=
+    { expandAbi := headLists.getD 0 (.ok []), pruneDropped := headLists.getD 1 (.ok []),
+      evmLegalize := headLists.getD 2 (.ok [])
+      declsBefore := if declsChanged11 then some <$> parseDeclsText declsBefore11 else .ok none
+      declsAfter := parseDeclsText declsAfter11 }
+  -- the last five early passes: nothing but their steps and the prune's dropped functions
+  let mut earlyCur := headCur
+  let mut earlyLists : List (List HFunc) := []
+  for p in lastFive do
+    let next ← applyEarly p earlyCur
+    if p.decls.isSome then throw s!"pre_machine_steps: the pass {p.kind} changes the declarations"
+    unless p.added.isEmpty do throw s!"pre_machine_steps: the pass {p.kind} adds a function"
+    unless p.kind == "post_validate_prune" || p.removed.isEmpty do
+      throw s!"pre_machine_steps: the pass {p.kind} drops a function"
+    let listed := if p.kind == "post_validate_prune" then p.removed else p.steps.flatMap (·.2.map (·.name))
+    earlyLists := earlyLists ++ [← (earlyCur.filter (listed.contains ·.1.name)).mapM fun (s, w) =>
+      s.read s!"the text before {p.kind}, from {w}"]
+    earlyCur := next
+  let s₀ := earlyCur
+  let earlyChanged : EarlyChanged :=
+    { adce := earlyLists.getD 0 [], cfgCleanup := earlyLists.getD 1 [], postCfgCleanup := earlyLists.getD 2 [],
+      aggregateCleanup := earlyLists.getD 3 [], dropped := earlyLists.getD 4 [] }
   -- no function has a statement step after a `mem_cfg_cleanup` step, so that the statement steps
   -- (the composite step) are the ones before the `mem_cfg_cleanup` steps for every function
   let mut cfgSeen : List String := []
@@ -428,7 +537,7 @@ def parsePreSteps (j : Json) : P PreSteps := do
       rawMemoryCleanup := ← readListed "raw_memory_cleanup" s₄ (names rawSteps) }
   let beforeFold ← s₅.mapM fun (s, w) => s.read s!"the text before fold_fresh, from {w}"
   return { early, mem := ⟨s₀.map (·.1), les.flatMap (·.2), ml.flatMap (·.2), mc, rawSteps.flatMap (·.2)⟩,
-           memChanged, beforeFold, changed }
+           memChanged, earlyChanged, headChanged, beforeFold, changed }
 
 /-- The functions each of the last five passes changed, as they stood before it, and the section
     before the last pass, from the section `S'` after the nine.  Each function is followed through
@@ -460,14 +569,28 @@ def PreSteps.before (p : PreSteps) (S' : HSection) : P (List (List HFunc) × HSe
     throw "a function of the section is not in the record's `lowered`"
   return (before, S'.update (before.getD 4 []))
 
-/-- The records of the memory legalization and of the passes before the last edge split, the handover
-    object `h` before it, and the handover object `h'` of a sidecar of version 11
-    (`H.Parse.objectOfSidecar`), as `(m, r, h, h')`: `h` is `h'` with, in each section, the functions
+/-- The object the early record ends at is `Mem.Rec.before`'s: the section has exactly the functions of the
+    texts the early record composes to (`MemRec.lowered`), each the function its text reads as. -/
+def checkEarlyEnd (name : String) (S : HSection) (texts : List RawSnap) : P Unit := do
+  unless S.module.funcs.length == texts.length do
+    throw s!"{name}: the object before the memory legalization has {S.module.funcs.length} functions, the early record {texts.length}"
+  for t in texts do
+    unless S.module.func? t.name == some (← t.read s!"{name}, the early record's last text") do
+      throw s!"{name}: {t.name}: the early record's last text is not the object's function before the memory legalization"
+
+/-- The records of the early passes 9 to 11, of the last five early passes, of the memory legalization and of the
+    passes before the last edge split, the handover object `h` before it, and the handover object `h'` of a
+    sidecar of version 11 (`H.Parse.objectOfSidecar`), as `(d, e, m, r, h, h')`: `h` is `h'` with, in each section, the functions
     the split changed as they were (`PreSteps.before`), `r` has the other four passes' functions as
-    they were, and `m` the functions of the four steps of the memory legalization as they were
-    (`PreSteps.memChanged`).  The raw texts of the first four passes (`PreSteps.mem`) are read and
-    checked for their shape, and not returned. -/
-def objectsOf (text : String) : P (Mem.Rec × Pre.Rec × H.Object × H.Object) := do
+    they were, `m` the functions of the four steps of the memory legalization as they were
+    (`PreSteps.memChanged`), `e` the functions of the five early passes after `evm_legalize` as they
+    were (`PreSteps.earlyChanged`; the dropped ones for the prune) and `d` the three passes before them
+    (`PreSteps.headChanged`: `Early.Head.Rec`, whose steps may be unread).  The raw texts of the sixteen early passes
+    and of the first four of the later ones (`PreSteps.early`, `PreSteps.mem`) are read and checked for their
+    shape, and not returned; the object `Mem.Rec.before m (r.before h)` is checked to be the one the early
+    record composes to (`checkEarlyEnd`). -/
+def objectsOf (text : String) :
+    P (Early.Head.Rec × Early.Rec × Mem.Rec × Pre.Rec × H.Object × H.Object) := do
   let json ← Json.parse text
   let version ← json.getObjValAs? Nat "version"
   unless version == 11 do
@@ -475,19 +598,47 @@ def objectsOf (text : String) : P (Mem.Rec × Pre.Rec × H.Object × H.Object) :
   let h' ← H.Parse.objectOfSidecar text
   let sections ← json.getObjValAs? (Array Json) "sections"
   let before (name : String) (S' : HSection) :
-      P (MemChanged × List (List HFunc) × HSection) := do
+      P (HeadChanged × EarlyChanged × MemChanged × List (List HFunc) × HSection × List RawSnap) := do
     let some s := sections.find? (·.getObjValAs? String "name" == .ok name)
       | throw s!"no compiled section {name}"
     let pre ← parsePreSteps (← (← s.getObjVal? "lowering").getObjVal? "pre_machine_steps")
     let (ins, S) ← (pre.before S').mapError (s!"{name}: " ++ ·)
-    return (pre.memChanged, ins, S)
-  let (memInit, insInit, init) ← before "init" h'.init
-  let (memRuntime, insRuntime, runtime) ← before "runtime" h'.runtime
+    -- the declarations after `evm_legalize` are the section's (a text the reader cannot read is no error here)
+    if let .ok d := pre.headChanged.declsAfter then
+      unless d == Early.Head.Decls.ofModule S'.module do
+        throw s!"{name}: the declarations after evm_legalize are not the section's"
+    return (pre.headChanged, pre.earlyChanged, pre.memChanged, ins, S, pre.mem.lowered)
+  let (headInit, earlyInit, memInit, insInit, init, endInit) ← before "init" h'.init
+  let (headRuntime, earlyRuntime, memRuntime, insRuntime, runtime, endRuntime) ← before "runtime" h'.runtime
   let pass (i : Nat) : Pre.Changed := ⟨insInit.getD i [], insRuntime.getD i []⟩
   let step (f : MemChanged → List HFunc) : Pre.Changed := ⟨f memInit, f memRuntime⟩
-  return (⟨step (·.legalizeEdgeSplit), step (·.memLegalize), step (·.memCfgCleanup),
-            step (·.rawMemoryCleanup)⟩,
-          { foldFresh := pass 0, keccakWords := pass 1, promoteMallocs := pass 2, unitErasure := pass 3 },
-          ⟨init, runtime⟩, h')
+  let early (f : EarlyChanged → List HFunc) : Pre.Changed := ⟨f earlyInit, f earlyRuntime⟩
+  let slot {α : Type} (x : Except String α) : Early.Head.Slot α :=
+    match x with
+    | .ok a => .step a
+    | .error e => .unread e
+  let both {α : Type} (f : HeadChanged → Except String α) : Except String (α × α) := do
+    let i ← (f headInit).mapError ("init: " ++ ·)
+    let r ← (f headRuntime).mapError ("runtime: " ++ ·)
+    return (i, r)
+  let d : Early.Head.Rec :=
+    ⟨slot ((both (·.expandAbi)).map fun (i, r) => ⟨i, r⟩),
+      slot ((both (·.pruneDropped)).map fun (i, r) => ⟨i, r⟩),
+      slot (do
+        let (i, r) ← both (·.evmLegalize)
+        let (di, dr) ← both (·.declsBefore)
+        return ⟨⟨i, r⟩, di, dr⟩)⟩
+  let e : Early.Rec :=
+    ⟨early (·.adce), early (·.cfgCleanup), early (·.postCfgCleanup), early (·.aggregateCleanup),
+      ⟨earlyInit.dropped, earlyRuntime.dropped⟩⟩
+  let m : Mem.Rec := ⟨step (·.legalizeEdgeSplit), step (·.memLegalize), step (·.memCfgCleanup),
+    step (·.rawMemoryCleanup)⟩
+  let r : Pre.Rec :=
+    { foldFresh := pass 0, keccakWords := pass 1, promoteMallocs := pass 2, unitErasure := pass 3 }
+  let h : H.Object := ⟨init, runtime⟩
+  let hEnd := m.before (r.before h)
+  checkEarlyEnd "init" hEnd.init endInit
+  checkEarlyEnd "runtime" hEnd.runtime endRuntime
+  return (d, e, m, r, h, h')
 
 end Fe.Sonatina.Stage3.Place.S13
