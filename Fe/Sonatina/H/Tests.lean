@@ -1337,6 +1337,19 @@ private def se : Ty := .struct "e"
   "zero. of a type that is not a struct or an array"
 #guard hasSub (aggErr "        v1.@q = agg.make @q zero.*i256 3.i256;\n        evm_stop;\n")
   "zero. of a type that is not a struct or an array"
+#guard hasSub (aggErr "        v1.@q = agg.make @q zero.objref<i256> 3.i256;\n        evm_stop;\n")
+  "zero. of a type that is not a struct or an array"
+-- The semantics agree with the reader (review 78): `zero.T` at a scalar, a pointer or an object reference
+-- has no value, as `zero.*T` has none; at an aggregate it has one, also when a field is a pointer or an
+-- object reference.
+private def zeroCtx : Ctx :=
+  ⟨fun _ => none, [("pp", [.ptr (.int 256), .int 256]), ("po", [.objRef (.int 256), .int 256])]⟩
+#guard (evalAggArg zeroCtx {} (.zero (.objRef (.int 256)))).isNone
+#guard (evalAggArg zeroCtx {} (.zero (.ptr (.int 256)))).isNone
+#guard (evalAggArg zeroCtx {} (.zero (.int 256))).isNone
+#guard (evalAggArg zeroCtx {} (.zero (.struct "po"))).isSome
+#guard (evalAggArg zeroCtx {} (.zero (.struct "pp"))).isSome
+#guard (evalAggArg zeroCtx {} (.zero (.array (.objRef (.int 256)) 2))).isSome
 -- (`zero.@p` for the one field of two is a count the reader does not check.)
 #guard (aggErr "        v1.@q = agg.make @q zero.@p;\n        evm_stop;\n").isNone
 #guard hasSub (aggErr "        v1.i256 = add zero.i256 1.i256;\n        evm_stop;\n") "expected an operand"

@@ -113,6 +113,11 @@ def Ty.value : Ty → Bool
   | .ptr _ => true
   | _ => false
 
+/-- An object reference type (`objref<T>`). -/
+def Ty.isObjRef : Ty → Bool
+  | .objRef _ => true
+  | _ => false
+
 /-- The value is one of type `ty`: an `iN` of width `N`, in range; at a pointer or object reference
     type a pointer or a 256-bit integer; at `i256` a pointer too (§3.2: a pointer stands at pointer,
     `objref` and `i256` types).  No value of this dialect has another type. -/

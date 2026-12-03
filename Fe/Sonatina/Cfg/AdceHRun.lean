@@ -101,10 +101,10 @@ theorem aggArgs_eval {c : H.Ctx} {f : HFunc} {env : HEnv} :
         | imm b n => exact ⟨.int b n, rfl, hall.1⟩
       | zero z =>
         simp only [argOk, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at hall
-        obtain ⟨⟨⟨hzt, hzv⟩, hsome⟩, -⟩ := hall
+        obtain ⟨⟨⟨⟨hzt, hzv⟩, hzo⟩, hsome⟩, -⟩ := hall
         subst hzt
         obtain ⟨zv, hzv'⟩ := Option.isSome_iff_exists.mp hsome
-        exact ⟨zv, by simp [evalAggArg, hzv, hzv'], Val.zeroOf_fitsIn _ _ _ _ hzv'⟩
+        exact ⟨zv, evalAggArg_zero_of hzv hzo hzv', Val.zeroOf_fitsIn _ _ _ _ hzv'⟩
     refine ⟨v :: vals, ?_, ?_⟩
     · rw [List.mapM_cons, hva, hv]; rfl
     · simp [Val.fitsEach, hvf, hfit]

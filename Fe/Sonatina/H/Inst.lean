@@ -123,10 +123,24 @@ def evalOp (env : HEnv) : Operand → Option Val
   | .imm bits value => some (.int bits value)
 
 /-- A field of `agg.make`: an operand's value, or the zero of an aggregate type (`zero.T`; at a
-    scalar or a type that is not one of H's values it has none, so the instruction is stuck). -/
+    scalar, an object reference (`zero.objref<T>`, as `zero.*T`) or a type that is not one of H's
+    values it has none, so the instruction is stuck). -/
 def evalAggArg (c : Ctx) (env : HEnv) : AggArg → Option Val
   | .op o => evalOp env o
-  | .zero ty => if Ty.value ty then none else Val.zeroOf c.structs sizeFuel ty
+  | .zero ty =>
+    if Ty.value ty || Ty.isObjRef ty then none else Val.zeroOf c.structs sizeFuel ty
+
+/-- A `zero.T` field has a value only at a type that is no word and no object reference: the
+    zero of the type. -/
+theorem evalAggArg_zero_some {c : Ctx} {env : HEnv} {ty : Ty} {v : Val}
+    (h : evalAggArg c env (.zero ty) = some v) :
+    Ty.value ty = false ∧ Ty.isObjRef ty = false ∧ Val.zeroOf c.structs sizeFuel ty = some v := by
+  cases ty <;> simp_all [evalAggArg, Ty.value, Ty.isObjRef]
+
+theorem evalAggArg_zero_of {c : Ctx} {env : HEnv} {ty : Ty} {v : Val}
+    (hv : Ty.value ty = false) (ho : Ty.isObjRef ty = false)
+    (hz : Val.zeroOf c.structs sizeFuel ty = some v) : evalAggArg c env (.zero ty) = some v := by
+  cases ty <;> simp_all [evalAggArg, Ty.value, Ty.isObjRef]
 
 /-- The generic divisions, outside the certified subset on EVM (§3.6). -/
 def _root_.Fe.Sonatina.BinOp.generic : BinOp → Bool

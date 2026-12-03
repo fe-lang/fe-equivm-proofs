@@ -1282,12 +1282,8 @@ theorem evalAggArg_rel (c : H.Ctx) {e' e : H.HEnv} (he : EnvRel ρ e' e) {a : H.
   cases a with
   | op o => exact evalOp_rel he h
   | zero ty =>
-    simp only [H.evalAggArg] at h ⊢
-    by_cases hv : H.Ty.value ty = true
-    · simp only [hv, ↓reduceIte] at h
-      cases h
-    · simp only [hv, ↓reduceIte] at h ⊢
-      exact ⟨v', h, zeroOf_rel c.structs _ _ h⟩
+    obtain ⟨hv, ho, hz⟩ := H.evalAggArg_zero_some h
+    exact ⟨v', H.evalAggArg_zero_of hv ho hz, zeroOf_rel c.structs _ _ hz⟩
 
 theorem mapM_evalAggArg_rel (c : H.Ctx) {e' e : H.HEnv} (he : EnvRel ρ e' e) :
     ∀ (as : List H.AggArg) {vs' : List H.Val}, as.mapM (H.evalAggArg c e') = some vs' →

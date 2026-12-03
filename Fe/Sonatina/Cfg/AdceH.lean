@@ -127,11 +127,11 @@ def opTy (decls : List (Nat × Ty)) : Operand → Option Ty
 def scalarOp (decls : List (Nat × Ty)) (o : Operand) : Bool := (opTy decls o).any Ty.value
 
 /-- An `agg.make` field, or a phi's operand, fits the type `τ`: a variable is declared at `τ`, an
-    immediate fits it, and `zero.F` is `F = τ`, an aggregate type with a zero. -/
+    immediate fits it, and `zero.F` is `F = τ`, an aggregate type (no word, no object reference) with a zero. -/
 def argOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty) : AggArg → Bool
   | .op (.var x) => decide (decls.lookup x = some τ)
   | .op (.imm b v) => (H.Val.int b v).fitsIn structs τ
-  | .zero t => decide (t = τ) && !Ty.value t && (H.Val.zeroOf structs sizeFuel t).isSome
+  | .zero t => decide (t = τ) && !Ty.value t && !Ty.isObjRef t && (H.Val.zeroOf structs sizeFuel t).isSome
 
 /-- The value of an immediate. -/
 def immVal : Operand → Option H.Val

@@ -21,6 +21,11 @@ variable {snap : Bool}
 variable {c : H.Ctx} {I : ExecutionEnv} {structs : List (String × List Ty)} {f f' : HFunc}
   {m : LegMap} {geps lds : List Nat}
 
+/-- A type with leaves is no object reference (an aggregate or a value type). -/
+theorem aggLeaves_isObjRef {structs : List (String × List Ty)} {fuel : Nat} {T : Ty}
+    {ls : List Leaf} (h : aggLeaves structs fuel T = some ls) : Ty.isObjRef T = false := by
+  cases T <;> cases fuel <;> simp_all [aggLeaves, Ty.value, Ty.isObjRef, Ty.fieldTys]
+
 theorem args_aggMake (T : Ty) (args : List AggArg) :
     (HInst.aggMake T args).args = args.filterMap AggArg.operand? := by
   simp [HInst.args, HInst.skel, Inst.args]
@@ -50,11 +55,12 @@ theorem args_eval {e : HEnv} {rec : Nat → Ty → Except String (List LeafSrc)}
           obtain ⟨x, hx, hxo⟩ := List.mem_filterMap.mp ho
           exact List.mem_filterMap.mpr ⟨x, List.mem_cons_of_mem _ hx, hxo⟩))
       have hhead : ∃ v₀, H.evalAggArg c e a = some v₀ ∧ v₀.fitsIn c.structs G = true := by
-        rcases fieldSrcs_inv hs₀ with ⟨zT, rfl, rfl, hvz, hht, -⟩ | ⟨o, rfl, hvG, hao, -⟩ |
+        rcases fieldSrcs_inv hs₀ with ⟨zT, rfl, rfl, hvz, hht, hzc⟩ | ⟨o, rfl, hvG, hao, -⟩ |
             ⟨y, rfl, hvG, hdl, -⟩
         · obtain ⟨z, hz⟩ := Ty.hType_zeroOf c.structs sizeFuel zT hht
-          exact ⟨z, by simp [H.evalAggArg, hvz, hz],
-            H.Val.zeroOf_fitsIn c.structs sizeFuel zT z hz⟩
+          have hobj : Ty.isObjRef zT = false := by
+            rcases hzc with ⟨hl, -⟩ | ⟨l, ls, hl, -⟩ <;> exact aggLeaves_isObjRef hl
+          exact ⟨z, H.evalAggArg_zero_of hvz hobj hz, H.Val.zeroOf_fitsIn c.structs sizeFuel zT z hz⟩
         · obtain ⟨val, hval, hty⟩ := hok o (List.mem_filterMap.mpr
             ⟨.op o, List.mem_cons_self .., rfl⟩)
           refine ⟨val, hval, ?_⟩
