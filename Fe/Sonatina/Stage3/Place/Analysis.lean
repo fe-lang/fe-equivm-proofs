@@ -12,7 +12,7 @@ post-fixpoint (the standing ruling: what a checker computes with fuel is a certi
   The certificate: each block's set contains what its body and terminator need, given its
   successors' sets, and the entry's set holds only parameters.  The simulation relates only
   live values; with the entry condition every use is defined in H, with no dominance argument.
-- **Origins** (S3, `Orig`, `origOk`): the `alloca` and fixed-buffer sites, and the marker
+- **Origins** (S3, `Orig`, `origOk`): the `alloca`, fixed-buffer and transient heap sites, and the marker
   `param`, a value may carry a pointer into, through exactly H's origin-keeping operations
   (PLAN §3, with `black_box`, H's I7).  Encoded as naturals: `0` is `param`, `x + 1` is site
   `vx`.
@@ -95,6 +95,10 @@ def origOf (O : Orig) : Operand → List Nat
 def FuncRec.isFixed (fr : FuncRec) (x : Nat) : Bool :=
   fr.mallocs.any fun (y, m) => y == x && m matches .fixed ..
 
+/-- The transient heap sites (S10a) of a function: `evm_malloc`s that do not bump the free pointer. -/
+def FuncRec.isTransient (fr : FuncRec) (x : Nat) : Bool :=
+  fr.mallocs.any fun (y, m) => y == x && m matches .heap _ none false
+
 /-- The origins a statement's result may carry, from its operands': exactly H's origin-keeping
     rules (`ptrBin`, `castVal`, `gep`, `black_box`, `select`, the sum of `uaddo` and the
     difference of `usubo`, which are `add`'s and `sub`'s), over-approximated by operand
@@ -105,7 +109,7 @@ def stmtOrig (fr : FuncRec) (O : Orig) (s : HStmt) : List Nat :=
   let x := (s.dsts.head?.map (·.1)).getD 0
   match s.inst with
   | .base (.alloca _) => [x + 1]
-  | .base (.malloc _) => if fr.isFixed x then [x + 1] else []
+  | .base (.malloc _) => if fr.isFixed x || fr.isTransient x then [x + 1] else []
   | .gep _ b _ => origOf O b
   | .base (.bin op a b) => match op with
     | .add | .or | .xor | .and => nset (origOf O a ++ origOf O b)
@@ -189,15 +193,26 @@ abbrev Range := Nat × Nat
 /-- Two ranges are disjoint; an empty one is disjoint from every range. -/
 def disjoint (r s : Range) : Bool := r.1 == r.2 || s.1 == s.2 || r.2 ≤ s.1 || s.2 ≤ r.1
 
-/-- The byte range of each `alloca` site of `f` with a record location: its word's address and
-    its type's size. -/
+/-- One statement's entry of `rangesOf`: an `alloca` with a record location has its word's
+    address and its type's size; a heap `evm_malloc` has the heap region from the record's floor
+    (S10a: a transient block lies in it, and a function that allocates in the heap may write
+    it). -/
+def rangeStep (prec : Record) (fr : FuncRec) (structs : List (String × List Ty))
+    (R : NatMap Range) (s : HStmt) : NatMap Range :=
+  match s.inst, s.dsts with
+  | .base (.alloca t), [(x, _)] => match fr.allocas.lookup x, sizeOf structs sizeFuel t with
+    | some loc, some n => R.insert x (prec.wordAddr loc.word, prec.wordAddr loc.word + n)
+    | _, _ => R
+  | .base (.malloc _), [(x, _)] => match fr.mallocs.lookup x with
+    | some (.heap ..) => R.insert x (prec.heapLo, 2 ^ 256)
+    | _ => R
+  | _, _ => R
+
+/-- The byte range of each `alloca` site of `f` with a record location, and of each heap
+    `evm_malloc` (`rangeStep`). -/
 def rangesOf (prec : Record) (fr : FuncRec) (structs : List (String × List Ty)) (f : HFunc) :
     NatMap Range :=
-  f.blocks.foldl (fun R b => b.body.foldl (fun R s => match s.inst, s.dsts with
-    | .base (.alloca t), [(x, _)] => match fr.allocas.lookup x, sizeOf structs sizeFuel t with
-      | some loc, some n => R.insert x (prec.wordAddr loc.word, prec.wordAddr loc.word + n)
-      | _, _ => R
-    | _, _ => R) R) .empty
+  f.blocks.foldl (fun R b => b.body.foldl (rangeStep prec fr structs) R) .empty
 
 /-- The `alloca` sites of `f`. -/
 def allocaSites (f : HFunc) : List Nat :=
@@ -205,9 +220,21 @@ def allocaSites (f : HFunc) : List Nat :=
     | .base (.alloca _), [(x, _)] => some x
     | _, _ => none
 
+/-- The `evm_malloc` sites of `f`. -/
+def mallocSites (f : HFunc) : List Nat :=
+  f.blocks.flatMap fun b => b.body.filterMap fun s => match s.inst, s.dsts with
+    | .base (.malloc _), [(x, _)] => some x
+    | _, _ => none
+
 /-- The ranges of a function's own `alloca`s. -/
 def ownRanges (R : NatMap Range) (f : HFunc) : List Range :=
   (allocaSites f).filterMap R.find?
+
+/-- The heap region, once for each heap `evm_malloc` of `f`: a function that allocates in the heap
+    has it in its footprint, so a block in the heap region that it does not receive is not
+    kept across it. -/
+def heapRanges (R : NatMap Range) (f : HFunc) : List Range :=
+  (mallocSites f).filterMap R.find?
 
 /-- Function place ↦ the ranges its frame and its callees' may write. -/
 abbrev FP := NatMap (List Range)
@@ -300,6 +327,16 @@ def Derived.size (D : Derived) (ks : List Nat) : Nat :=
   (ks.map fun k => ((D.vals.find? k).getD []).length + ((D.params.find? k).getD []).length).sum +
     D.rets.length
 
+/-- Rounds enough for `derivedIter` to reach its fixpoint.  A round that continues makes `Derived`
+    larger (`Derived.size`; the round only adds), and the size is at most the number of
+    parameters, definitions and call arguments of the section plus one per function (the values
+    of a function, the parameter positions of its callees, the functions that return one), so
+    this many rounds, one more than that bound, end in the fixpoint.  The result is checked
+    (`derivedOk`) whatever the fuel: it only decides whether the checker finds the fixpoint. -/
+def derivedFuel (fs : List (Nat × HFunc × List (List (HStmt × Option Nat)))) : Nat :=
+  fs.foldl (fun n (_, f, _) => n + 2 + 2 * f.params.length + f.blocks.foldl (fun m b =>
+    m + b.phis.length + b.body.foldl (fun m s => m + s.dsts.length + s.inst.args.length) 0) 0) 2
+
 def derivedIter (fs : List (Nat × HFunc × List (List (HStmt × Option Nat)))) : Nat → Derived → Derived
   | 0, D => D
   | n + 1, D =>
@@ -372,8 +409,7 @@ def notObserved (D : Derived) (k : Nat) (f : HFunc) : Bool :=
       s.inst.args.zipIdx.all fun (a, i) => !D.op k a || ok.contains i) &&
     match b.term with
     | .base (.ret _) => true
-    | .base (.evmReturn a l) | .base (.evmRevert a l) =>
-      !D.op k l && (!D.op k a || !isZeroImm l)
+    | .base (.evmReturn a l) | .base (.evmRevert a l) => !D.op k l
     | t => !t.skel.args.any (D.op k)
 
 end Fe.Sonatina.Stage3.Place

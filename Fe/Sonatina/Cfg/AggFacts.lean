@@ -632,12 +632,19 @@ theorem loadAux_fits {f : Option (Nat × Nat)} {w : Nat} {ty : Ty} {v : Val}
       · simp only [ho, ↓reduceIte] at h
         cases h
 
-/-- A scalar load gives a value that fits the type. -/
-theorem State.load_fits (st : H.State) {b o : Nat} {ty : Ty} {v : Val}
+/-- A scalar load gives a value that fits the type: an integer, a pointer or an object
+    reference. -/
+theorem State.load_fits_leaf (st : H.State) {b o : Nat} {ty : Ty} {v : Val}
     (hty : (∃ n, ty = .int n) ∨ (∃ p, ty = .ptr p) ∨ ∃ p, ty = .objRef p)
     (h : st.load b o ty = some v) : v.fits ty = true := by
   have hw := uInt256OfByteArray_toNat_lt ⟨((st.cellsAt b o 32).map (·.val st.addrOf)).toArray⟩
   exact loadAux_fits hw hty h
+
+/-- A scalar load at an integer or pointer type gives a value that fits the type. -/
+theorem State.load_fits (st : H.State) {b o : Nat} {ty : Ty} {v : Val}
+    (hty : (∃ n, ty = .int n) ∨ ∃ p, ty = .ptr p)
+    (h : st.load b o ty = some v) : v.fits ty = true :=
+  State.load_fits_leaf st (hty.elim Or.inl fun h => Or.inr (Or.inl h)) h
 
 /-- The fields loaded one after the other fit their types. -/
 theorem foldl_loadTy_fitsEach (structs : List (String × List Ty)) (fuel : Nat) (st : H.State)
@@ -677,11 +684,11 @@ theorem State.loadTy_fitsIn (structs : List (String × List Ty)) (st : H.State) 
     | ptr p =>
       simp only [State.loadTy, Option.map_eq_some_iff, Prod.mk.injEq] at h
       obtain ⟨v', hv', rfl, -⟩ := h
-      exact Val.fitsIn_of_fits (State.load_fits st (Or.inr (Or.inl ⟨p, rfl⟩)) hv')
+      exact Val.fitsIn_of_fits (State.load_fits st (Or.inr ⟨p, rfl⟩) hv')
     | objRef p =>
       simp only [State.loadTy, Option.map_eq_some_iff, Prod.mk.injEq] at h
       obtain ⟨v', hv', rfl, -⟩ := h
-      exact Val.fitsIn_of_fits (State.load_fits st (Or.inr (Or.inr ⟨p, rfl⟩)) hv')
+      exact Val.fitsIn_of_fits (State.load_fits_leaf st (Or.inr (Or.inr ⟨p, rfl⟩)) hv')
     | unit | constRef _ =>
       cases fuel <;> simp [State.loadTy, Ty.fieldTys] at h
     | struct name =>

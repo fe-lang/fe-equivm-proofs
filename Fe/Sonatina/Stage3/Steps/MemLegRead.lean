@@ -1,13 +1,15 @@
 import Lean.Data.Json
 import Fe.Sonatina.H.Parse
 import Fe.Sonatina.Stage3.Steps.MemLeg
+import Fe.Sonatina.Stage3.Steps.PreJson
 
 /-!
 # The pairs of functions the memory legalization changed, from a sidecar (`s3/memleg`)
 
-For the tests and the corpus script (`scripts/MemLegCount.lean`): the JSON of a sidecar (version 9)
-has, per section, `lowering.pre_machine_steps` with `lowered` (each function's text before the
-four memory passes) and the passes `legalize_edge_split`, `mem_legalize`, `mem_cleanup`,
+For the tests and the corpus script (`scripts/MemLegCount.lean`): the JSON of a sidecar (version 11)
+has, per section, `lowering.pre_machine_steps` with `lowered` (each function's text after its
+selection), sixteen early passes that `PreJson.startTexts` composes with it (each function's text
+before the four memory passes) and the passes `legalize_edge_split`, `mem_legalize`, `mem_cleanup`,
 `raw_memory_cleanup`, each with steps listing the functions they changed and each one's new text
 (`out`).  The memory legalization is checked as one composite step: its input is the function
 after `legalize_edge_split` (its last `out` there, else its `lowered` text), its output the
@@ -34,11 +36,8 @@ structure SecPairs where
 /-- The text of each function after the passes `kinds` (the last `out` among their steps) in the
     record `pre`, else its `lowered` text. -/
 def textsAfter (pre : Json) (kinds : List String) : Except String (List (String × String)) := do
-  let lowered ← pre.getObjValAs? (Array Json) "lowered"
-  let mut texts : List (String × String) := []
-  for f in lowered do
-    texts := texts ++ [(← f.getObjValAs? String "func", ← f.getObjValAs? String "text")]
-  for p in ← pre.getObjValAs? (Array Json) "passes" do
+  let mut texts ← PreJson.startTexts pre
+  for p in ← PreJson.laterPasses pre do
     if kinds.contains (← p.getObjValAs? String "kind") then
       for st in ← p.getObjValAs? (Array Json) "steps" do
         for fn in ← st.getObjValAs? (Array Json) "funcs" do

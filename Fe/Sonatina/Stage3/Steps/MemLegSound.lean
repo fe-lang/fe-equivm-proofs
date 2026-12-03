@@ -1,7 +1,7 @@
 import Fe.Sonatina.Stage3.Steps.MemLegFunc
 
 /-!
-# Soundness of the memory legalization check (`s3/memleg`)
+# Soundness of the memory legalization check (`s3/memleg2a`)
 
 `checkFunc_sound`: an accepted pair of functions is a refinement at every call relation, through
 the injection with private blocks (`Rel.injW`).  `secCheckUpdate_sound` and `checkUpdate_sound`:
@@ -17,7 +17,7 @@ namespace Fe.Sonatina.Stage3.Place.MemLeg
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.DefinedH
 
 theorem checkFunc_spec {structs : List (String × List Ty)} {f f' : HFunc}
-    (h : checkFunc structs f f' = true) : ∃ m geps, Spec structs f f' m geps := by
+    (h : checkFunc structs f f' = true) : ∃ m geps lds, Spec structs f f' m geps lds := by
   simp only [checkFunc, Option.isNone_iff_eq_none] at h
   unfold whyFunc at h
   rcases hi : infer structs f f' true with _ | m
@@ -26,8 +26,8 @@ theorem checkFunc_spec {structs : List (String × List Ty)} {f f' : HFunc}
   · rw [hi] at h
     simp only at h
     rcases hw : whyWith structs f f' m with _ | r
-    · obtain ⟨geps, hs⟩ := whyWith_spec hw
-      exact ⟨m, geps, hs⟩
+    · obtain ⟨geps, lds, hs⟩ := whyWith_spec hw
+      exact ⟨m, geps, lds, hs⟩
     · rw [hw] at h
       simp only at h
       rcases hi' : infer structs f f' false with _ | m'
@@ -36,8 +36,8 @@ theorem checkFunc_spec {structs : List (String × List Ty)} {f f' : HFunc}
       · rw [hi'] at h
         simp only at h
         rcases hw' : whyWith structs f f' m' with _ | r'
-        · obtain ⟨geps, hs⟩ := whyWith_spec hw'
-          exact ⟨m', geps, hs⟩
+        · obtain ⟨geps, lds, hs⟩ := whyWith_spec hw'
+          exact ⟨m', geps, lds, hs⟩
         · rw [hw'] at h
           simp at h
 
@@ -45,7 +45,7 @@ theorem checkFunc_spec {structs : List (String × List Ty)} {f f' : HFunc}
 theorem checkFunc_sound {structs : List (String × List Ty)} {f f' : HFunc}
     (h : checkFunc structs f f' = true) (c : H.Ctx) (I : ExecutionEnv)
     (hc : c.structs = structs) : FuncSim (HLang c I) (Rel.injW c I) f' f := by
-  obtain ⟨m, geps, G⟩ := checkFunc_spec h
+  obtain ⟨m, geps, lds, G⟩ := checkFunc_spec h
   exact fun C => memleg_funcSimAt G hc C
 
 theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc}
@@ -69,7 +69,13 @@ theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc}
     have hmem := List.mem_of_find?_eq_some hf
     have hfn : f.name = g := by simpa using List.find?_some hf
     have hok := List.all_eq_true.mp h f hmem
-    simp only [hfn, hg] at hok
+    have hok' : (match S'.module.func? g with
+        | none => false
+        | some f' => decide (f' = f) || checkFunc S'.module.structs f f') = true := by
+      simp only [hfn, S13.lookupName_nameMap] at hok
+      exact hok
+    simp only [hg] at hok'
+    replace hok := hok'
     rcases Bool.or_eq_true_iff.1 hok with hd | hc
     · have := of_decide_eq_true hd
       subst this

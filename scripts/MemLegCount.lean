@@ -4,7 +4,7 @@ import Fe.Sonatina.Stage3.Steps.MemLegRead
 # `MemLeg.checkFunc` on the corpus
 
 `lake lean scripts/MemLegCount.lean -- --run scripts/MemLegCount.lean ROOT…`: for each sidecar
-(`*.sidecar.json`, version 9) under each `ROOT`, and each section, every function the memory
+(`*.sidecar.json`, version 11) under each `ROOT`, and each section, every function the memory
 legalization changed (`pairsOfSidecar`: its text after `legalize_edge_split` against its text after
 `mem_cleanup`) is run through `MemLeg.whyFunc` with the section's struct types.  Prints one line
 per rejected function, `path<TAB>section<TAB>function<TAB>reason`, a line per sidecar that could

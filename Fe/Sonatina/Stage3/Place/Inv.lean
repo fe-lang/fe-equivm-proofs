@@ -15,17 +15,20 @@ is the relation, one structure whose fields the simulation lemmas use directly:
 - a cell of a live block is a byte or a fragment of a heap pointer (rule S3), never one in
   address-0 mode (rule S8: no derived value is stored);
 - with a heap: the free-pointer word at `0x40` bounds every heap block's end and is bounded by
-  `F0 + heapReq` (S5), heap blocks start at the heap floor `e`, frame blocks end below it and
-  miss `[0x40, 0x60)` (S1, S4).
+  `F0 + heapReq` (S5), heap blocks start at the heap floor `e`, other live blocks miss
+  `[0x40, 0x60)` (S1) and end below `e` (frame blocks, S4) or start at or above it (a transient
+  block, S10a: not a heap block, since it does not move the free pointer, so the next heap
+  allocation drops it, `Keep`).
 
 Values (`VRel`): an integer is its machine word; a pointer `ptr b o` is `(j b + o) mod 2 ^ 256`,
 and in address-0 mode only a derived value (S8) is one.  `OrigOk` is rule S3's consequence: a
-pointer is into a heap block, or into a live block whose range is that of one of the value's
-`alloca` sites or misses the function's footprint when the value may come from a parameter.
+pointer is into a heap block, or into a live block whose range lies within that of one of the
+value's sites (an `alloca`'s own range; a transient block's, the heap region) or misses the
+function's footprint when the value may come from a parameter.
 
 The preservation lemmas: `inv_write` (a write of cells into a live block, the machine writing
-their byte values), `inv_alloca`, `inv_heap` (an allocation: H's block where the machine puts
-it, its fresh bytes the machine's), `inv_load` (a typed load's value is related), `inv_world`
+their byte values), `inv_alloca`, `inv_heap` and `inv_trans` (an allocation: H's block where the machine puts
+it, its fresh bytes the machine's; the transient one leaves the free pointer), `inv_load` (a typed load's value is related), `inv_world`
 (an operation on the world other than memory).
 -/
 
@@ -89,7 +92,7 @@ structure Inv (S : SecFacts) (hst : H.State) (w : World) (g : Ghost) : Prop wher
   fp : S.hasHeap = true → S.e ≤ fpWord w.memory ∧ fpWord w.memory ≤ S.F0 + hst.heapReq ∧
     ∀ b, g.heap b → g.j b + hst.bsize b ≤ fpWord w.memory
   frame : S.hasHeap = true → ∀ b, g.live b → ¬ g.heap b →
-    g.j b + hst.bsize b ≤ S.e ∧ Disj (g.rg hst b) (0x40, 0x60)
+    (g.j b + hst.bsize b ≤ S.e ∨ S.e ≤ g.j b) ∧ Disj (g.rg hst b) (0x40, 0x60)
 
 /-- A value is related to the machine word `m`: an integer is it; a pointer is its block's base
     plus its offset, and in address-0 mode only a derived value (`dx`) is a pointer. -/
@@ -104,15 +107,18 @@ def ValOk (st : H.State) : H.Val → Prop
   | .ptr b o => b < st.blocks.size ∧ o < W
   | .agg _ => False
 
+/-- Range `r` lies within range `rr`. -/
+def Within (r rr : Nat × Nat) : Prop := rr.1 ≤ r.1 ∧ r.2 ≤ rr.2
+
 /-- Rule S3's consequence for a value with origins `os` (`0` a parameter, `s + 1` site `vs`) in
-    a function whose `alloca` ranges are `R` and footprint `fpf`: a pointer is into a heap
-    block, or into a live block whose range is one of its sites', or that misses the footprint
-    when it may come from a parameter. -/
+    a function whose site ranges are `R` (`alloca`s' own, heap mallocs' the heap region) and
+    footprint `fpf`: a pointer is into a heap block, or into a live block whose range lies
+    within one of its sites', or that misses the footprint when it may come from a parameter. -/
 def OrigOk (g : Ghost) (st : H.State) (R : NatMap Range) (fpf : List Range) (os : List Nat) :
     H.Val → Prop
   | .int .. => True
   | .ptr b _ => g.heap b ∨ (g.live b ∧
-      ((∃ s, s + 1 ∈ os ∧ R.find? s = some (g.rg st b)) ∨
+      ((∃ s, s + 1 ∈ os ∧ ∃ rr, R.find? s = some rr ∧ Within (g.rg st b) rr) ∨
         (0 ∈ os ∧ ∀ r ∈ fpf, Disj r (g.rg st b))))
   | .agg _ => False
 
@@ -244,6 +250,19 @@ theorem inv_write {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : I
 theorem Disj.symm {r s : Nat × Nat} (h : Disj r s) : Disj s r := by
   unfold Disj at *; omega
 
+theorem Within.refl (r : Nat × Nat) : Within r r := And.intro le_rfl le_rfl
+
+/-- A range disjoint from a range is disjoint from the blocks within it. -/
+theorem Disj.of_sub {r rr : Nat × Nat} {g : Ghost} {st : H.State} {b : Nat} (h : Disj r rr)
+    (hs : Within (g.rg st b) rr) : Disj r (g.rg st b) := by
+  unfold Disj Within Ghost.rg at *; simp only at *; omega
+
+/-- The blocks a heap allocation keeps live: the heap blocks, and the live blocks that miss the
+    heap region from the floor `S.e`.  A transient block (S10a) lies in it, and is dropped;
+    the frame blocks end at or below `S.e`. -/
+def Keep (S : SecFacts) (g : Ghost) (hst : H.State) (b : Nat) : Prop :=
+  g.live b ∧ (g.heap b ∨ Disj (g.rg hst b) (S.e, 2 ^ 256))
+
 theorem val_congr {c : MByte} {a a' : Nat → Nat} (h : ∀ b o k, c = .frag b o k → a b = a' b) :
     c.val a = c.val a' := by
   cases c with
@@ -281,7 +300,8 @@ theorem inv_add {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : Inv
     (hkeep : ∀ b, keep b → g.live b ∧ Disj (g.rg hst b) (A, A + n))
     (hheap : ∀ b, g.heap b → keep b)
     (hih : isHeap → S.hasHeap = true ∧ S.e ≤ A)
-    (hframe : S.hasHeap = true → ¬ isHeap → A + n ≤ S.e ∧ Disj (A, A + n) (0x40, 0x60))
+    (hframe : S.hasHeap = true → ¬ isHeap →
+      (A + n ≤ S.e ∨ S.e ≤ A) ∧ Disj (A, A + n) (0x40, 0x60))
     (hm : ∀ i, mem m' i ≠ mem w.memory i → S.hasHeap = true ∧ 64 ≤ i ∧ i < 96)
     (hfp : S.hasHeap = true → S.e ≤ fpWord m' ∧ fpWord m' ≤ S.F0 + R ∧
       (isHeap → A + n ≤ fpWord m') ∧ ∀ b, g.heap b → g.j b + hst.bsize b ≤ fpWord m') :
@@ -420,11 +440,11 @@ theorem inv_add {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : Inv
     rcases hb with rfl | ⟨hbk, hb⟩
     · have hni : ¬ isHeap := fun h => hnh (Or.inl ⟨rfl, h⟩)
       rw [hrgk]
-      change g'.j _ + (hst.alloc kind n a (freshAt w.memory A n)).bsize _ ≤ S.e ∧ _
+      change (g'.j _ + (hst.alloc kind n a (freshAt w.memory A n)).bsize _ ≤ S.e ∨ S.e ≤ g'.j _) ∧ _
       rw [hjk, hszk]; exact hframe hh hni
     · have hng : ¬ g.heap b := fun h => hnh (Or.inr ⟨hbk, h⟩)
       rw [hrg b hbk]
-      change g'.j b + (hst.alloc kind n a (freshAt w.memory A n)).bsize b ≤ S.e ∧ _
+      change (g'.j b + (hst.alloc kind n a (freshAt w.memory A n)).bsize b ≤ S.e ∨ S.e ≤ g'.j b) ∧ _
       rw [hj b hbk, hsz b hbk]
       exact hI.frame hh b (hkeep b hb).1 hng
 
@@ -441,7 +461,7 @@ theorem inv_alloca {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : 
   refine ⟨⟨by split <;> omega, by split <;> omega⟩, ?_⟩
   refine inv_add (R := hst.heapReq) (m' := w.memory) hI (fun h => if_neg h) hz (by omega)
     (fun b h => h) (fun b hb => ⟨hI.heap_live b hb, ?_⟩) (fun h => h.elim)
-    (fun hh' _ => hh hh') (fun i h => absurd rfl h) (fun hh' => ?_)
+    (fun hh' _ => ⟨Or.inl (hh hh').1, (hh hh').2⟩) (fun i h => absurd rfl h) (fun hh' => ?_)
   · have hhs := hI.heap_has b hb
     have := (hh hhs).1; have := hI.heap_floor b hb
     unfold Disj Ghost.rg; simp only; omega
@@ -471,7 +491,7 @@ theorem fpWord_mstore (m : ByteArray) (x : Nat) :
 /-- A heap `evm_malloc` of `n` bytes within the budget at machine base `base`, at or above the
     free pointer and at most `F0 + heapReq`, the machine then bumping the free pointer to
     `base + align32 n`: H's block where the machine has it, holding the machine's bytes there;
-    every live block stays live. -/
+    the live blocks `Keep` holds of stay live. -/
 theorem inv_heap {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : Inv S hst w g)
     (hh : S.hasHeap = true) {base n : Nat} (hbase : fpWord w.memory ≤ base)
     (hbF : base ≤ S.F0 + hst.heapReq) (hbud : hst.heapReq + align32 n < heapBudget)
@@ -480,7 +500,7 @@ theorem inv_heap {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : In
     Inv S { hst.alloc .malloc n base (freshAt w.memory base n) with
         heapReq := hst.heapReq + align32 n }
       { w with memory := (Ethereum.UInt256.ofNat (base + align32 n)).toByteArray.write 0 w.memory 64 32 }
-      (g.add hst.blocks.size base g.live True) := by
+      (g.add hst.blocks.size base (Keep S g hst) True) := by
   have hb' : hst.heapReq + align32 n < 2 ^ 255 := hbud
   have han := align32_ge n
   obtain ⟨hf1, hf2, hf3⟩ := hI.fp hh
@@ -490,18 +510,48 @@ theorem inv_heap {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : In
   refine inv_add (R := hst.heapReq + align32 n)
     (m' := (Ethereum.UInt256.ofNat (base + align32 n)).toByteArray.write 0 w.memory 64 32) hI (fun _ => rfl) (fun h => by omega)
     (lt_of_le_of_lt (by omega : base + n ≤ base + align32 n) hend)
-    (fun b hb => ⟨hb, ?_⟩) (fun b hb => hI.heap_live b hb) (fun _ => ⟨hh, by omega⟩)
+    (fun b hb => ⟨hb.1, ?_⟩) (fun b hb => ⟨hI.heap_live b hb, Or.inl hb⟩) (fun _ => ⟨hh, by omega⟩)
     (fun _ h => (h trivial).elim) (fun i hi => ?_) (fun _ => ?_)
-  · unfold Disj Ghost.rg; simp only
-    by_cases hhb : g.heap b
-    · have := hf3 b hhb; omega
-    · have := (hI.frame hh b hb hhb).1; omega
+  · rcases hb.2 with hhb | hd
+    · have := hf3 b hhb
+      unfold Disj Ghost.rg; simp only; omega
+    · have hbd : g.j b + hst.bsize b < 2 ^ 256 := hI.bound b hb.1
+      unfold Disj Ghost.rg at hd ⊢; simp only at hd ⊢; omega
   · rw [mem_write] at hi
     split at hi
     · exact ⟨hh, by omega⟩
     · exact absurd rfl hi
   · rw [fpWord_mstore, Nat.mod_eq_of_lt hend]
     exact ⟨by omega, by omega, fun _ => by omega, fun b hb => by have := hf3 b hb; omega⟩
+
+/-- A transient heap `evm_malloc` of `n` bytes within the budget (S10a): H's block at the free
+    pointer the machine reads, which stays where it is; the live blocks `Keep` holds of stay
+    live.  The block is live but not a heap block: it ends above the free pointer, so the next
+    heap allocation, which `Keep` does not keep it for, may take its place. -/
+theorem inv_trans {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : Inv S hst w g)
+    (hh : S.hasHeap = true) {n : Nat} (hbud : hst.heapReq + align32 n < heapBudget)
+    (hF0 : S.F0 < 2 ^ 32) :
+    AddrOk (fpWord w.memory) n ∧
+    Inv S { hst.alloc .malloc n (fpWord w.memory) (freshAt w.memory (fpWord w.memory) n) with
+        heapReq := hst.heapReq + align32 n } w
+      (g.add hst.blocks.size (fpWord w.memory) (Keep S g hst) False) := by
+  have hb' : hst.heapReq + align32 n < 2 ^ 255 := hbud
+  have han := align32_ge n
+  obtain ⟨hf1, hf2, hf3⟩ := hI.fp hh
+  have he := hI.e96 hh
+  have hend : fpWord w.memory + align32 n < 2 ^ 256 := by omega
+  have hnb : fpWord w.memory + n ≤ fpWord w.memory + align32 n := by omega
+  refine ⟨⟨by omega, lt_of_le_of_lt hnb hend⟩, ?_⟩
+  refine inv_add (R := hst.heapReq + align32 n) (m' := w.memory) hI (fun _ => rfl)
+    (fun h => by omega) (lt_of_le_of_lt hnb hend) (fun b hb => ⟨hb.1, ?_⟩)
+    (fun b hb => ⟨hI.heap_live b hb, Or.inl hb⟩) (fun h => h.elim)
+    (fun _ _ => ⟨Or.inr hf1, by unfold Disj; simp only; omega⟩) (fun i h => absurd rfl h)
+    (fun _ => ⟨hf1, by omega, fun h => h.elim, hf3⟩)
+  rcases hb.2 with hhb | hd
+  · have := hf3 b hhb
+    unfold Disj Ghost.rg; simp only; omega
+  · have hbd : g.j b + hst.bsize b < 2 ^ 256 := hI.bound b hb.1
+    unfold Disj Ghost.rg at hd ⊢; simp only at hd ⊢; omega
 
 /-! ## Reads -/
 

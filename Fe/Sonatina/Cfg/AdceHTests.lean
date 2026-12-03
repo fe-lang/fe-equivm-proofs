@@ -1,0 +1,691 @@
+import Fe.Sonatina.Cfg.AdceH
+import Fe.Sonatina.H.Parse
+
+/-!
+# Tests of the dead code elimination check (`Cfg/AdceH.lean`, `s3/adceh`)
+
+`AdceH.checkFunc` on hand-written pairs in the IR text syntax (read by the handover reader) and on a
+real pair of corpus v17 (the `input` function of FeConstant: `mem_adce` removes the `agg.make`
+of a legalized aggregate).  Each accepted pair is accepted by `checkFunc` and by `whyFunc`; each
+rejected one is rejected by both, for the reason `whyFunc` names.
+
+Accepted: a dead `agg.make`; a dead `extract_value` and the `agg.make` it reads; dead scalar and
+aggregate `mload`s; a dead `gep`; a dead phi and the `agg.make`s it joins; a dead phi over a back
+edge together with the `gep` that feeds it; a removed statement in the other block of its operand.
+
+Rejected: a removed call, store, `alloca`, `clz`; a removed statement whose result a kept statement,
+phi (on a back edge) or terminator names; the statements reordered or changed; a block removed; the
+terminator changed; an extra statement; an `extract_value` or `mload` whose result type is not the
+one it gives (the input would be stuck at the binding); an `agg.make` with a field of the wrong
+type; a `gep` with a variable index; a phi with an operand of another type; an input that fails
+`hPre`.
+-/
+
+namespace Fe.Sonatina.Cfg.AdceH.Tests
+
+open Fe.Sonatina Fe.Sonatina.H
+
+def hdr (types : List String) : String :=
+  "\n".intercalate (["target = \"evm-ethereum-osaka\"", "evm_fixed_memory_limit = 0x0"] ++ types) ++ "\n"
+
+/-- The struct table and the first function of a module text with these type declarations. -/
+def readFn (types : List String) (fn : String) : List (String × List Ty) × HFunc :=
+  match H.Parse.parseModule (hdr types ++ fn) with
+  | .ok m => (m.structs, m.funcs.head?.getD default)
+  | .error e => panic! e
+
+def why (types : List String) (pre post : String) : Option String :=
+  let (s, f) := readFn types pre
+  whyFunc s f (readFn types post).2
+
+/-- `checkFunc` and `whyFunc` agree. -/
+def agree (types : List String) (pre post : String) : Bool :=
+  let (s, f) := readFn types pre
+  checkFunc s f (readFn types post).2 == (why types pre post).isNone
+
+def has (s sub : String) : Bool := (s.splitOn sub).length > 1
+
+def accepts (types : List String) (pre post : String) : Bool :=
+  let (s, f) := readFn types pre
+  (checkFunc s f (readFn types post).2 && agree types pre post) ||
+    dbgTrace s!"rejected: {repr (why types pre post)}" fun _ => false
+
+/-- The pair is rejected, with a reason that contains `r`. -/
+def rejects (r : String) (types : List String) (pre post : String) : Bool :=
+  let (s, f) := readFn types pre
+  let w := why types pre post
+  (!checkFunc s f (readFn types post).2 && agree types pre post && w.any (has · r)) ||
+    dbgTrace s!"expected {repr r}, got {repr w}" fun _ => false
+
+def l1 : List String := ["type @layout_1 = {i256};"]
+def l2 : List String := ["type @layout_2 = {i256, i256};"]
+
+/-! ## A real pair: FeConstant's `input` (corpus v17, `mem_adce`) -/
+
+def inputPre : String := "
+func private %input() -> i256 {
+    block0:
+        v5.*@layout_1 = alloca @layout_1;
+        v3.i256 = call %impl_CallData__new;
+        v7.*i256 = gep v5 0.i64 0.i64;
+        mstore v7 v3 i256;
+        v4.@layout_1 = agg.make @layout_1 v3;
+        v8.*i256 = gep v5 0.i64 0.i64;
+        v9.i256 = mload v8 i256;
+        return v9;
+}
+"
+
+def inputPost : String := "
+func private %input() -> i256 {
+    block0:
+        v5.*@layout_1 = alloca @layout_1;
+        v3.i256 = call %impl_CallData__new;
+        v7.*i256 = gep v5 0.i64 0.i64;
+        mstore v7 v3 i256;
+        v8.*i256 = gep v5 0.i64 0.i64;
+        v9.i256 = mload v8 i256;
+        return v9;
+}
+"
+
+#guard accepts l1 inputPre inputPost
+
+/- Nothing removed. -/
+#guard accepts l1 inputPre inputPre
+
+/-! ## The statements, one class each -/
+
+def chainPre : String := "
+func private %f() -> i256 {
+    block0:
+        v1.i256 = call %g;
+        v2.@layout_1 = agg.make @layout_1 v1;
+        v3.i256 = extract_value v2 0.i256;
+        return v1;
+}
+"
+
+def chainPost : String := "
+func private %f() -> i256 {
+    block0:
+        v1.i256 = call %g;
+        return v1;
+}
+"
+
+/- A dead `extract_value` and the `agg.make` it reads. -/
+#guard accepts l1 chainPre chainPost
+
+/-- The `agg.make` alone: the kept `extract_value` names it. -/
+def chainPostMake : String := "
+func private %f() -> i256 {
+    block0:
+        v1.i256 = call %g;
+        v3.i256 = extract_value v2 0.i256;
+        return v1;
+}
+"
+#guard rejects "named in the output" l1 chainPre chainPostMake
+
+/-- Only the `extract_value`. -/
+def chainPostExtract : String := "
+func private %f() -> i256 {
+    block0:
+        v1.i256 = call %g;
+        v2.@layout_1 = agg.make @layout_1 v1;
+        return v1;
+}
+"
+#guard accepts l1 chainPre chainPostExtract
+
+/-- Two fields, an immediate field. -/
+def twoPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v2.@layout_2 = agg.make @layout_2 v0 7.i256;
+        v3.i256 = extract_value v2 1.i256;
+        return v0;
+}
+"
+def twoPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        return v0;
+}
+"
+#guard accepts l2 twoPre twoPost
+
+/-- Dead loads, of a scalar and of an aggregate (either can be `ub`: the input's `ub` excuses the
+    output). -/
+def loadPre : String := "
+func private %f(v0.*i256, v1.*[i256; 2]) -> i256 {
+    block0:
+        v2.i256 = mload v0 i256;
+        v3.[i256; 2] = mload v1 [i256; 2];
+        v4.i256 = call %g;
+        return v4;
+}
+"
+def loadPost : String := "
+func private %f(v0.*i256, v1.*[i256; 2]) -> i256 {
+    block0:
+        v4.i256 = call %g;
+        return v4;
+}
+"
+#guard accepts [] loadPre loadPost
+
+/-- A dead `gep` through a struct field. -/
+def gepPre : String := "
+func private %f(v0.*@layout_2) -> i256 {
+    block0:
+        v1.*i256 = gep v0 0.i64 1.i64;
+        v2.i256 = call %g;
+        return v2;
+}
+"
+def gepPost : String := "
+func private %f(v0.*@layout_2) -> i256 {
+    block0:
+        v2.i256 = call %g;
+        return v2;
+}
+"
+#guard accepts l2 gepPre gepPost
+
+/-! ## Scalar statements -/
+
+def scalarPre (stmts : String) : String := "
+func private %f(v0.i256, v1.i256, v8.i8) -> i256 {
+    block0:
+        @STMTS@
+        v15.i256 = call %g;
+        return v15;
+}
+".replace "@STMTS@" stmts
+def scalarPost : String := "
+func private %f(v0.i256, v1.i256, v8.i8) -> i256 {
+    block0:
+        v15.i256 = call %g;
+        return v15;
+}
+"
+
+/- Dead pure scalar statements: arithmetic, an EVM division, a comparison, `is_zero`, `not`, `neg`,
+   `ctz`, a `bitcast` of an immediate (the corpus's `bitcast 0.i1 i256`), a `trunc_nuw` (which can be
+   `ub`: the input's `ub` excuses the output), `select`, `black_box`, an overflow operation. -/
+#guard accepts [] (scalarPre "v2.i256 = add v0 v1;") scalarPost
+#guard accepts [] (scalarPre "v2.i256 = evm_udiv v0 1.i256;") scalarPost
+#guard accepts [] (scalarPre "v2.i256 = shl v0 v1;") scalarPost
+#guard accepts [] (scalarPre "v2.i256 = evm_exp v0 v1;") scalarPost
+#guard accepts [] (scalarPre "v2.i1 = lt v0 v1;") scalarPost
+#guard accepts [] (scalarPre "v2.i1 = is_zero v0;") scalarPost
+#guard accepts [] (scalarPre "v2.i256 = not v0;") scalarPost
+#guard accepts [] (scalarPre "v2.i256 = neg v0;") scalarPost
+#guard accepts [] (scalarPre "v2.i256 = ctz v0;") scalarPost
+#guard accepts [] (scalarPre "v2.i256 = bitcast 0.i1 i256;") scalarPost
+#guard accepts [] (scalarPre "v2.i8 = trunc_nuw v0 i8;") scalarPost
+#guard accepts [] (scalarPre "v2.i256 = zext v8 i256;") scalarPost
+#guard accepts [] (scalarPre "v2.i1 = lt v0 v1;\n        v3.i256 = select v2 v0 v1;") scalarPost
+#guard accepts [] (scalarPre "v2.i256 = black_box v0;") scalarPost
+#guard accepts [] (scalarPre "v2.i256, v3.i1 = uaddo v0 v1;") scalarPost
+#guard accepts [] (scalarPre "v2.i8 = add v8 v8;") scalarPost
+
+/- Rejected: a generic division is stuck in H; operands of two widths, or a result declared at
+   another width, are stuck at the binding; `evm_exp` computes a word, which does not fit an `i8`;
+   `clz` exits before Osaka; a cast to a type that is no value type. -/
+#guard rejects "a binary operation that may be stuck" [] (scalarPre "v2.i256 = udiv v0 v1;") scalarPost
+#guard rejects "a binary operation that may be stuck" [] (scalarPre "v2.i256 = add v0 v8;") scalarPost
+#guard rejects "a binary operation that may be stuck" [] (scalarPre "v2.i8 = add v0 v1;") scalarPost
+#guard rejects "a binary operation that may be stuck" [] (scalarPre "v2.i8 = evm_exp v8 v8;") scalarPost
+#guard rejects "a comparison whose operands" [] (scalarPre "v2.i1 = lt v0 v8;") scalarPost
+#guard rejects "a comparison whose operands" [] (scalarPre "v2.i256 = lt v0 v1;") scalarPost
+#guard rejects "a unary operation" [] (scalarPre "v2.i8 = not v0;") scalarPost
+#guard rejects "a cast of an operand" [] (scalarPre "v2.i8 = zext v8 i256;") scalarPost
+
+/-! ## Phis -/
+
+/-- A diamond joining two `agg.make`s by a phi nothing uses: the phi and the `agg.make`s go. -/
+def diamondPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        br v0 block1 block2;
+
+    block1:
+        v2.@layout_1 = agg.make @layout_1 v0;
+        jump block3;
+
+    block2:
+        v3.@layout_1 = agg.make @layout_1 v0;
+        jump block3;
+
+    block3:
+        v4.@layout_1 = phi (v2 block1) (v3 block2);
+        return v0;
+}
+"
+def diamondPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        br v0 block1 block2;
+
+    block1:
+        jump block3;
+
+    block2:
+        jump block3;
+
+    block3:
+        return v0;
+}
+"
+#guard accepts l1 diamondPre diamondPost
+
+/-- The phi is removed, an `agg.make` it joins is kept (its value is named by nobody else). -/
+def diamondPostKeep : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        br v0 block1 block2;
+
+    block1:
+        v2.@layout_1 = agg.make @layout_1 v0;
+        jump block3;
+
+    block2:
+        jump block3;
+
+    block3:
+        return v0;
+}
+"
+#guard accepts l1 diamondPre diamondPostKeep
+
+/-- The phi is kept and an `agg.make` it takes is removed: the phi names it. -/
+def diamondPostPhi : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        br v0 block1 block2;
+
+    block1:
+        jump block3;
+
+    block2:
+        v3.@layout_1 = agg.make @layout_1 v0;
+        jump block3;
+
+    block3:
+        v4.@layout_1 = phi (v2 block1) (v3 block2);
+        return v0;
+}
+"
+#guard rejects "named in the output" l1 diamondPre diamondPostPhi
+
+/-- A loop whose phi takes the pointer `v2 = gep v1 1` over the back edge, and nothing else uses
+    either: both go. -/
+def loopPre : String := "
+func private %f(v0.*i256) -> i256 {
+    block0:
+        jump block1;
+
+    block1:
+        v1.*i256 = phi (v0 block0) (v2 block1);
+        v2.*i256 = gep v1 1.i64;
+        v3.i256 = call %g;
+        br v3 block1 block2;
+
+    block2:
+        return v3;
+}
+"
+def loopPost : String := "
+func private %f(v0.*i256) -> i256 {
+    block0:
+        jump block1;
+
+    block1:
+        v3.i256 = call %g;
+        br v3 block1 block2;
+
+    block2:
+        return v3;
+}
+"
+#guard accepts [] loopPre loopPost
+
+/-- The `gep` goes but the phi stays: the phi's back edge operand names it. -/
+def loopPostPhi : String := "
+func private %f(v0.*i256) -> i256 {
+    block0:
+        jump block1;
+
+    block1:
+        v1.*i256 = phi (v0 block0) (v2 block1);
+        v3.i256 = call %g;
+        br v3 block1 block2;
+
+    block2:
+        return v3;
+}
+"
+#guard rejects "named in the output" [] loopPre loopPostPhi
+
+/-- A removed statement whose operand is defined in another block (`Cfg/MiniAdce.lean` cannot). -/
+def crossPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.@layout_1 = agg.make @layout_1 v0;
+        jump block1;
+
+    block1:
+        v2.i256 = extract_value v1 0.i256;
+        return v0;
+}
+"
+def crossPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        jump block1;
+
+    block1:
+        return v0;
+}
+"
+#guard accepts l1 crossPre crossPost
+
+/-! ## Rejected: what is never removed -/
+
+def effPre (stmt : String) : String := "
+func private %f(v0.*i256, v9.i256) -> i256 {
+    block0:
+        @STMT@
+        v4.i256 = call %g;
+        return v4;
+}
+".replace "@STMT@" stmt
+def effPost : String := "
+func private %f(v0.*i256, v9.i256) -> i256 {
+    block0:
+        v4.i256 = call %g;
+        return v4;
+}
+"
+#guard rejects "a call is never removed" [] (effPre "v1.i256 = call %h v9;") effPost
+#guard rejects "a store writes memory" [] (effPre "mstore v0 v9 i256;") effPost
+#guard rejects "an alloca adds a memory block" [] (effPre "v1.*i256 = alloca i256;") effPost
+#guard rejects "clz exits" [] (effPre "v1.i256 = clz v9;") effPost
+#guard rejects "an EVM operation" [] (effPre "v1.i256 = evm_caller;") effPost
+
+/-! ## Rejected: not a removal -/
+
+def twoCalls (a b : String) : String := "
+func private %f() -> i256 {
+    block0:
+        v1.i256 = call %@A@;
+        v2.i256 = call %@B@;
+        return v2;
+}
+".replace "@A@" a |>.replace "@B@" b
+/- The statements swapped. -/
+#guard rejects "a call is never removed" [] (twoCalls "a" "b") (twoCalls "b" "a")
+/- A statement changed. -/
+#guard rejects "a call is never removed" [] (twoCalls "a" "b") (twoCalls "a" "c")
+/- A statement added. -/
+#guard rejects "the output has an element the input lacks" [] chainPost chainPre
+
+/-- The terminator changed. -/
+def termPost : String := "
+func private %f() -> i256 {
+    block0:
+        v1.i256 = call %g;
+        return 0.i256;
+}
+"
+#guard rejects "the terminator differs" l1 chainPre termPost
+
+/-- A block removed. -/
+def blockPre : String := "
+func private %f() -> i256 {
+    block0:
+        jump block1;
+
+    block1:
+        return 0.i256;
+}
+"
+def blockPost : String := "
+func private %f() -> i256 {
+    block0:
+        return 0.i256;
+}
+"
+#guard rejects "block lists differ" [] blockPre blockPost
+
+/-- The blocks in another order. -/
+def blockSwap : String := "
+func private %f() -> i256 {
+    block1:
+        return 0.i256;
+
+    block0:
+        jump block1;
+}
+"
+#guard rejects "the ids differ" [] blockPre blockSwap
+
+def namePost : String := (chainPost.replace "%f" "%h")
+#guard rejects "the name differs" l1 chainPre namePost
+
+/-- The input is not in strict SSA form (`hPre`): `v2` is used before it is defined. -/
+def badPre : String := "
+func private %f() -> i256 {
+    block0:
+        v3.i256 = extract_value v2 0.i256;
+        v2.@layout_1 = agg.make @layout_1 5.i256;
+        return 0.i256;
+}
+"
+def badPost : String := "
+func private %f() -> i256 {
+    block0:
+        return 0.i256;
+}
+"
+#guard rejects "the input fails hPre" l1 badPre badPost
+
+/-! ## Rejected: the input would be stuck at the removed statement -/
+
+/-- The result is declared `i1`, the field is `i256`: binding it fails. -/
+def extractBadPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v2.@layout_1 = agg.make @layout_1 v0;
+        v3.i1 = extract_value v2 0.i256;
+        return v0;
+}
+"
+def extractBadPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v2.@layout_1 = agg.make @layout_1 v0;
+        return v0;
+}
+"
+#guard rejects "an extract_value of a value not declared" l1 extractBadPre extractBadPost
+
+/-- An `extract_value` of a field the type does not have. -/
+def extractOobPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v2.@layout_1 = agg.make @layout_1 v0;
+        v3.i256 = extract_value v2 1.i256;
+        return v0;
+}
+"
+#guard rejects "an extract_value of a value not declared" l1 extractOobPre extractBadPost
+
+/-- An `agg.make` whose field is declared `i1`, not `i256`. -/
+def makeBadPre : String := "
+func private %f(v0.i1) -> i256 {
+    block0:
+        v2.@layout_1 = agg.make @layout_1 v0;
+        return 0.i256;
+}
+"
+def makeBadPost : String := "
+func private %f(v0.i1) -> i256 {
+    block0:
+        return 0.i256;
+}
+"
+#guard rejects "an agg.make whose type" l1 makeBadPre makeBadPost
+
+/-- An `agg.make` with too few fields. -/
+def makeShortPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v2.@layout_2 = agg.make @layout_2 v0;
+        return 0.i256;
+}
+"
+def makeShortPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        return 0.i256;
+}
+"
+#guard rejects "an agg.make whose type" l2 makeShortPre makeShortPost
+
+/-- An `mload` whose result is declared `i1`: its value does not fit. -/
+def loadBadPre : String := "
+func private %f(v0.*i256) -> i256 {
+    block0:
+        v2.i1 = mload v0 i256;
+        v4.i256 = call %g;
+        return v4;
+}
+"
+def loadBadPost : String := "
+func private %f(v0.*i256) -> i256 {
+    block0:
+        v4.i256 = call %g;
+        return v4;
+}
+"
+#guard rejects "an mload of an operand" [] loadBadPre loadBadPost
+
+/-- A `gep` with a variable index through a struct: the index may be out of range, and the input
+    would be stuck. -/
+def gepVarPre : String := "
+func private %f(v0.*@layout_2, v9.i256) -> i256 {
+    block0:
+        v1.*i256 = gep v0 0.i64 v9;
+        v2.i256 = call %g;
+        return v2;
+}
+"
+def gepVarPost : String := "
+func private %f(v0.*@layout_2, v9.i256) -> i256 {
+    block0:
+        v2.i256 = call %g;
+        return v2;
+}
+"
+#guard rejects "a gep with a variable index" l2 gepVarPre gepVarPost
+
+/-- A `gep` with a struct index past the fields. -/
+def gepOobPre : String := "
+func private %f(v0.*@layout_2) -> i256 {
+    block0:
+        v1.*i256 = gep v0 0.i64 2.i64;
+        v2.i256 = call %g;
+        return v2;
+}
+"
+#guard rejects "a gep with a variable index" l2 gepOobPre gepPost
+
+/-- A phi whose operand `v1` is an `i1`, not the phi's `i256`: entering the block would be stuck. -/
+def phiBadPre : String := "
+func private %f(v0.i1) -> i256 {
+    block0:
+        br v0 block1 block2;
+
+    block1:
+        jump block3;
+
+    block2:
+        jump block3;
+
+    block3:
+        v4.i256 = phi (v0 block1) (v0 block2);
+        return 0.i256;
+}
+"
+def phiBadPost : String := "
+func private %f(v0.i1) -> i256 {
+    block0:
+        br v0 block1 block2;
+
+    block1:
+        jump block3;
+
+    block2:
+        jump block3;
+
+    block3:
+        return 0.i256;
+}
+"
+#guard rejects "an incoming operand's type" [] phiBadPre phiBadPost
+
+/-- A terminator names a removed value. -/
+def termNamePre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v2.@layout_1 = agg.make @layout_1 v0;
+        v3.i256 = extract_value v2 0.i256;
+        return v3;
+}
+"
+def termNamePost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        return v3;
+}
+"
+#guard rejects "named in the output" l1 termNamePre termNamePost
+
+/-! ## The kernel decides the real pair
+
+FeConstant's `input` before and after `mem_adce`, as terms: `decide +kernel` evaluates `hPre`, the
+dominator tree and every condition of the check. -/
+
+def kBody (extra : List HStmt) : HFunc :=
+  ⟨"input", [], [.int 256],
+    [⟨0, [],
+      [⟨[(5, .ptr (.struct "layout_1"))], .base (.alloca (.struct "layout_1"))⟩,
+       ⟨[(3, .int 256)], .base (.call "impl_CallData__new" [])⟩,
+       ⟨[(7, .ptr (.int 256))], .gep (.ptr (.struct "layout_1")) (.var 5) [.imm 64 0, .imm 64 0]⟩,
+       ⟨[], .base (.mstore (.var 7) (.var 3) (.int 256))⟩] ++ extra ++
+      [⟨[(8, .ptr (.int 256))], .gep (.ptr (.struct "layout_1")) (.var 5) [.imm 64 0, .imm 64 0]⟩,
+       ⟨[(9, .int 256)], .base (.mload (.var 8) (.int 256))⟩],
+      .base (.ret [.var 9])⟩]⟩
+
+def kPre : HFunc :=
+  kBody [⟨[(4, .struct "layout_1")], .aggMake (.struct "layout_1") [.op (.var 3)]⟩]
+
+def kPost : HFunc := kBody []
+
+example : checkFunc [("layout_1", [.int 256])] kPre kPost = true := by decide +kernel
+
+/-- The struct table gives the type another field: the `agg.make` has the wrong number of
+    operands. -/
+example : checkFunc [("layout_1", [.int 256, .int 256])] kPre kPost = false := by decide +kernel
+
+/-- No struct table: the type has no fields. -/
+example : checkFunc [] kPre kPost = false := by decide +kernel
+
+/-- The other way round (a statement added). -/
+example : checkFunc [("layout_1", [.int 256])] kPost kPre = false := by decide +kernel
+
+end Fe.Sonatina.Cfg.AdceH.Tests

@@ -67,8 +67,8 @@ theorem OrigOk.state {g : Ghost} {hst hst' : H.State} {R : NatMap Range} {fpf : 
     rcases h with h | ⟨hl, h⟩
     · exact Or.inl h
     · have hr : g.rg hst' b = g.rg hst b := by simp only [Ghost.rg, hbs b (hlt b hl)]
-      show g.heap b ∨ (g.live b ∧ ((∃ s, s + 1 ∈ os ∧ R.find? s = some (g.rg hst' b)) ∨
-        (0 ∈ os ∧ ∀ r ∈ fpf, Disj r (g.rg hst' b))))
+      show g.heap b ∨ (g.live b ∧ ((∃ s, s + 1 ∈ os ∧ ∃ rr, R.find? s = some rr ∧
+        Within (g.rg hst' b) rr) ∨ (0 ∈ os ∧ ∀ r ∈ fpf, Disj r (g.rg hst' b))))
       rw [hr]; exact Or.inr ⟨hl, h⟩
 
 theorem ValOk.state {hst hst' : H.State} {v : H.Val} (h : ValOk hst v)

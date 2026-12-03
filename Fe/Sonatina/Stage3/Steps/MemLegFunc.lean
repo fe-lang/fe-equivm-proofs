@@ -1,7 +1,7 @@
 import Fe.Sonatina.Stage3.Steps.MemLegBlock
 
 /-!
-# An accepted pair of functions (`s3/memleg`)
+# An accepted pair of functions (`s3/memleg2a`)
 
 `memleg_funcSimAt`: every run of the output from related arguments and states is matched by a run
 of the input, whose result relates (or which is `ub`).  The simulation of blocks (`Sim`) carries,
@@ -33,18 +33,19 @@ theorem no_entry_edge {f : HFunc} (hP : hPre f = true) {e : HBlock} (he : f.bloc
 section func
 
 variable {c : H.Ctx} {I : ExecutionEnv} {structs : List (String × List Ty)} {f f' : HFunc}
-  {m : LegMap} {geps : List Nat}
+  {m : LegMap} {geps lds : List Nat}
 
 /-- An accepted pair of functions is a refinement: every run of `f'`, from related arguments and
     states, is matched by a run of `f` from them, whose result relates (or which is `ub`). -/
-theorem memleg_funcSimAt (G : Spec structs f f' m geps) (hc : c.structs = structs)
+theorem memleg_funcSimAt (G : Spec structs f f' m geps lds) (hc : c.structs = structs)
     (C : CallRel (HLang c I)) : FuncSimAt (HLang c I) (Rel.injW c I) C f' f := by
+  subst hc
   have hF := G.blocks
   intro C' hC ρ args' args st' st o' hargs hst ⟨e₀', env', he₀', hp', hr'⟩
   let Q : (HLang c I).BState → (HLang c I).BState → Prop :=
     fun ⟨e', p', b', st'⟩ ⟨e, p, b, st⟩ => p' = p ∧ b' = b ∧ ∃ w, InjW.le ρ w ∧ StRelW w st' st ∧
-      ((p = none ∧ EnvM f.ids (S11a.renId m.ren) w.inj e' e ∧
-          NoAgg ((aggTable f).map (·.1)) e' ∧ BlockInv f c.structs e none b ∧
+      ((p = none ∧ EnvM (keys0 f m) (m.rn) w.inj e' e ∧
+          NoAgg ((aggDefs f).map (·.1)) e' ∧ BlockInv f c.structs e none b ∧
           ∃ e₀ : HBlock, f'.blocks.head? = some e₀ ∧ e₀.id = b) ∨
         ∃ pb pblk, p = some pb ∧ f.block? pb = some pblk ∧ b ∈ pblk.term.succs ∧
           Inv c f m w pb pblk.body.length e' e st' st)
@@ -61,11 +62,12 @@ theorem memleg_funcSimAt (G : Spec structs f f' m geps) (hc : c.structs = struct
     have hdst' : ∀ φ ∈ ob.phis, φ.dst ∈ f'.ids := hkb'.phiDst
     have hob' : f'.blocks.find? (·.id == id) = some ob := hob
     have hobid : ob.id = id := by simpa using List.find?_some hob'
-    obtain ⟨e₁, hen₁, rest', r, hbo, hgeps, hsubr, hstart⟩ : ∃ e₁,
+    obtain ⟨e₁, hen₁, rest', r, hbo, hgeps, hldss, hsubr, hstart⟩ : ∃ e₁,
         (HLang c I).enter e p bb = some e₁ ∧
         ∃ (rest' : List HStmt) (r : Found),
-          bodyOk structs f.decls (aggTable f) m bb.body rest' = .ok r ∧
-          (∀ g ∈ r.geps, g ∈ geps) ∧ (∀ s' ∈ rest', ∀ d ∈ s'.dsts, d.1 ∈ f'.ids) ∧
+          bodyOk c.structs f.decls (aggDefs f) m bb.body rest' = .ok r ∧
+          (∀ g ∈ r.geps, g ∈ geps) ∧ (∀ x ∈ r.lds, x ∈ lds) ∧
+            (∀ s' ∈ rest', ∀ d ∈ s'.dsts, d.1 ∈ f'.ids) ∧
           ∀ o₂ : BOut H.Val H.State H.Outcome,
             ExecBodyO (HLang c I) C' e₁' ob.body st₁' o₂ →
             ∃ e₂' st₂', ExecBodyO (HLang c I) C' e₂' rest' st₂' o₂ ∧
@@ -75,9 +77,9 @@ theorem memleg_funcSimAt (G : Spec structs f f' m geps) (hc : c.structs = struct
         have hfl' : fl = true := hflh e₀ hhead hid'
         subst hfl'
         obtain ⟨e₁, hen₁, hrun⟩ := inv_entry G hbb' hspec.phis hdst' henv hna hbinv hstw he₁'
-        obtain ⟨r, hbo, hg⟩ := hspec.body
+        obtain ⟨r, hbo, hg, hlg⟩ := hspec.body
         rw [ite_eq_left rfl] at hbo
-        refine ⟨e₁, hen₁, ob.body.drop m.slots.length, r, hbo, hg,
+        refine ⟨e₁, hen₁, ob.body.drop m.slots.length, r, hbo, hg, hlg,
           fun s' hs' d hd => hkb'.dsts s' (List.mem_of_mem_drop hs') d hd, fun o₂ hh => ?_⟩
         have hpre := hspec.pre rfl
         have hsplit : ob.body = slotStmts m.slots ++ ob.body.drop m.slots.length := by
@@ -97,14 +99,14 @@ theorem memleg_funcSimAt (G : Spec structs f f' m geps) (hc : c.structs = struct
               (hobid.symm.trans hide)
         subst hfl'
         obtain ⟨e₁, hen₁, hinv₁⟩ := inv_enter G hpb hbb' hd hspec.phis hdst' hinv he₁'
-        obtain ⟨r, hbo, hg⟩ := hspec.body
+        obtain ⟨r, hbo, hg, hlg⟩ := hspec.body
         rw [ite_eq_right (by simp)] at hbo
-        exact ⟨e₁, hen₁, ob.body, r, hbo, hg, fun s' hs' d hd' => hkb'.dsts s' hs' d hd',
+        exact ⟨e₁, hen₁, ob.body, r, hbo, hg, hlg, fun s' hs' d hd' => hkb'.dsts s' hs' d hd',
           fun o₂ hh => ⟨e₁', st₁', hh, hinv₁⟩⟩
     have hbody := fun (o₂ : BOut H.Val H.State H.Outcome)
         (hh : ExecBodyO (HLang c I) C' e₁' ob.body st₁' o₂) =>
       let ⟨e₂', st₂', hrun, hinv₂⟩ := hstart o₂ hh
-      body_sim G hc hC hbb' bb.body 0 List.drop_zero rest' r hbo hgeps hsubr w e₂' e₁
+      body_sim G hC hbb' bb.body 0 List.drop_zero rest' r hbo hgeps hldss hsubr w e₂' e₁
         st₂' st₁ o₂ hinv₂ hrun
     rcases hrest with ⟨x', hb', rfl⟩ | ⟨e₂', st₂', r', hb', ht', rfl⟩
     · obtain ⟨b₀, hbo₀, hbr⟩ := hbody (.halt x') hb'
@@ -121,16 +123,18 @@ theorem memleg_funcSimAt (G : Spec structs f f' m geps) (hc : c.structs = struct
       | cont e₂ st₂ =>
         obtain ⟨w₂, hle₂, hinv₃⟩ := hbr
         have hinv₃' : Inv c f m w₂ id bb.body.length e₂' e₂ st₂' st₂ := by simpa using hinv₃
-        have hk := hkb.term
+        have hk : KeysOps (bb.term.ops.flatMap Operand.ids) bb.term.ops :=
+          fun o ho x hx => List.mem_flatMap.mpr ⟨o, ho, hx⟩
+        have henvT := Inv.envTerm G hbb' hinv₃'
         have ht'' : hTRes st₂' (H.stepTerm I e₂' st₂'
-            (bb.term.mapOps (renOp (S11a.renId m.ren)))) = some r' := by
+            (bb.term.mapOps (renOp (m.rn)))) = some r' := by
           rw [← hspec.term]
           exact ht'
-        rw [stepTerm_mapOps I st₂' (renOp (S11a.renId m.ren)) bb.term
+        rw [stepTerm_mapOps I st₂' (renOp (m.rn)) bb.term
           (fun o ho => (evalOp_pull (hk o ho)).symm)] at ht''
         obtain ⟨r₀, hr, hrr⟩ := hterm_relW
           (env := Rel.envSub (L := HLang c I) fun w => ValRel w.inj) hinv₃'.stw
-          hinv₃'.env.pull ht''
+          henvT.pull ht''
         cases r' with
         | goto d' st₃' =>
           cases r₀ with
@@ -159,15 +163,15 @@ theorem memleg_funcSimAt (G : Spec structs f f' m geps) (hc : c.structs = struct
           | goto _ _ => exact hrr.elim
           | ret _ _ => exact hrr.elim
   -- the entry
-  have hplain : ∀ d ∈ f.params, Plain f.ids (S11a.renId m.ren) d.1 := fun d hd =>
+  have hplain : ∀ d ∈ f.params, Plain (keys0 f m) (m.rn) d.1 := fun d hd =>
     G.plain (HFunc.param_mem hd) (HFunc.param_mem (G.params ▸ hd))
   have hp'' : H.bindVals c.structs {} f.params args' = some env' := by
     rw [← G.params]
     exact hp'
   obtain ⟨env, hpe, henv⟩ :=
-    (EnvM.empty f.ids (S11a.renId m.ren) ρ.inj).bindVals c.structs hargs hplain hp''
+    (EnvM.empty (keys0 f m) (m.rn) ρ.inj).bindVals c.structs hargs hplain hp''
   obtain ⟨e₀, hh, hbs₀, hid⟩ := blks_head hF he₀'
-  have hna : NoAgg ((aggTable f).map (·.1)) env' := by
+  have hna : NoAgg ((aggDefs f).map (·.1)) env' := by
     intro a ha
     rw [(bindVals_get hp').1 a (fun hm => by
       obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hm

@@ -117,13 +117,23 @@ theorem FnUnp.stmtObl {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be r
     rcases hl : fn.c.frec.mallocs.lookup x with _ | m
     · simp [hl] at h0
     rcases m with ⟨minBase, _ | eb, _ | _⟩ | ⟨base, rule⟩
-    · simp [hl] at h0
+    · obtain ⟨hheap, hF0, -⟩ := U.heapFacts hS hb hsm hd hl
+      obtain ⟨hRx, hfpH, hA1⟩ := U.mallocFacts hS hb hs hp hi hd hl
+      obtain ⟨hwx, hta, -, b0, hms, hx, hmb, hds⟩ := stmt_trans hi hd hl hst
+      have hT : fn.c.frec.isTransient x = true := by
+        unfold FuncRec.isTransient
+        exact List.any_eq_true.mpr ⟨(x, .heap minBase none false), lookup_mem hl, by simp⟩
+      exact Or.inl (stdK_of fun _ _ _ _ _ hI hE => by
+        obtain ⟨pre, h1, h2⟩ := inst_trans hheap hF0 hRx hfpH hA1 hI hE hA hi hd hwx hta hT hms hx
+          hds
+        exact ⟨pre, h1, hmb, h2⟩)
     · obtain ⟨hheap, hF0, hmin⟩ := U.heapFacts hS hb hsm hd hl
+      obtain ⟨-, hfpH, hA1⟩ := U.mallocFacts hS hb hs hp hi hd hl
       obtain ⟨hwx, hta, -, b0, rest1, base, mb1, ms1, dc, szo, ms2, dsz, nf, ms3, hms, hcl, hsz,
         hms2, hms3, hx, hmb, hds⟩ := stmt_heap hi hd hl hst
       rcases hcl with hcl | ⟨rfl, rfl, rfl, rfl⟩
-      · exact Or.inr (Or.inl (DiaOk.diaK (inst_clamp hheap hF0 hmin hA hmd hnd hi hd hwx hta hms hcl
-          hsz hms2 hms3 hx hmb hds)))
+      · exact Or.inr (Or.inl (DiaOk.diaK (inst_clamp hheap hF0 hmin hfpH hA1 hA hmd hnd hi hd hwx
+          hta hms hcl hsz hms2 hms3 hx hmb hds)))
       · have hds' : ds.Nodup := by
           obtain ⟨pre2, hpre2, hdsz⟩ := mallocSize_defs hsz
           have : defsOf ms = ds ++ defsOf ms' := by
@@ -132,8 +142,8 @@ theorem FnUnp.stmtObl {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be r
           rw [this] at hnd
           exact (List.nodup_append.mp hnd).1
         exact Or.inl (stdK_of fun _ _ _ _ _ hI hE => by
-          obtain ⟨pre, h1, h2⟩ := inst_heap hheap hF0 hI hE hA hds' hi hd hwx hta hms hsz hms2 hms3
-            hx hds
+          obtain ⟨pre, h1, h2⟩ := inst_heap hheap hF0 hfpH hA1 hI hE hA hds' hi hd hwx hta hms hsz
+            hms2 hms3 hx hds
           exact ⟨pre, h1, hmb, h2⟩)
     · simp [hl] at h0
     · simp [hl] at h0
