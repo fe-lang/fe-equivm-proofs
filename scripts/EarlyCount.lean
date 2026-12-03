@@ -167,6 +167,10 @@ def main (roots : List String) : IO Unit := do
         unreadable step in {unread.length}"
       for (d, n) in countBy (unread.map fun r => unreadClass ((r.front.getD i none).map (·.2.2) |>.getD "")) do
         IO.println s!"#     unreadable x{n}: {d}"
+    -- `checkFrontEnd` ran (the reader asks it of a sidecar whose first eleven steps are all read)
+    let unreadOf (v : Option (String × String × String)) : Bool := v.any (·.2.1 == "")
+    let boundary := readable.filter fun r => !(r.front.any unreadOf || r.head.any unreadOf)
+    IO.println s!"#   the front record's start checked (`checkFrontEnd`: every step of passes 1 to 11 read): {boundary.length} sidecars"
     let early7 := readable.filter fun r => (r.front.take 7).all (·.isNone)
     IO.println s!"#   passes 1 to 7 all empty: {early7.length} sidecars; passes 1 to 8 accepted (Early.Front.check): \
       {(rows.filter (·.frontVerdict == "accepted")).length}; all three records accepted: \
