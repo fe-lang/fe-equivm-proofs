@@ -743,7 +743,7 @@ def whyHead (S S' : HSection) : Option String :=
   else if S'.module.fixedLimit != S.module.fixedLimit then some "the fixed memory limit differs"
   else if S'.module.globals != S.module.globals then some "the globals differ"
   else if S'.module.funcs.map (·.name) != S.module.funcs.map (·.name) then some "the functions differ"
-  else if !(S.module.funcs.map (·.name)).Nodup then some "two functions have one name"
+  else if !nodupN (S.module.funcs.map (·.name)) then some "two functions have one name"
   else none
 
 /-- Why the pair is not the pass's rewrite: an unchanged function has no plan, calls and names no function

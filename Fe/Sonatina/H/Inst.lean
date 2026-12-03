@@ -570,6 +570,8 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
     | some vals =>
       if Ty.hType c.structs sizeFuel ty && Val.fitsIn c.structs (.agg vals) ty then
         .ok [.agg vals] st
+      else if !Ty.hType c.structs sizeFuel ty && Ty.vType c.structs sizeFuel ty &&
+          Val.fitsIn c.structs (.agg vals) ty then .ok [.agg vals] st
       else .stuck "agg.make of a type that is not an aggregate type of H, or of fields that do not fit it"
     | none => .stuck "an operand with no value"
   | .extractConst agg k =>
