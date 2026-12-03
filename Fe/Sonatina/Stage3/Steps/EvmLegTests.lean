@@ -13,12 +13,14 @@ each rejected one is rejected for the reason `whyFunc` names.
 Accepted: a signature, phi, immediate and pointer-type widening; `zext` of `iN` and `i1`; `trunc` masked
 from a 256-bit and from a narrow value, and with the mask omitted after a `shr`, an `and` and a
 `zext` of an `i1` in its own block; `uaddo`, `usubo`; a call with a widened immediate; an `evm_*`
-operation on a narrow value; stable aggregates in place; a `br_table` and an `evm_revert_word`.
+operation on a narrow value; stable aggregates in place; narrow arithmetic, bitwise operations,
+shifts, unsigned comparisons, `not`, `mstore`, `sext` and `uaddo`/`usubo`/`umulo` (tier C); a `br_table` and an `evm_revert_word`.
 
 Rejected: a mask dropped where nothing bounds the value; a mask omitted after a `shr` in another block
 or after a bound that is too wide; a sign-extending `zext`; an immediate widened with another value;
-a narrow `trunc` result used with no mask; a `uaddo`/`usubo` with a wrong flag; narrow arithmetic,
-narrow `mload`, `ctz`, `select`, `evm_code_load`, `sext`, `umulo`; an ill-typed input (a comparison of
+a narrow `trunc` result used with no mask; a `uaddo`/`usubo` with a wrong flag; narrow signed
+comparisons, narrow `mload`, `ctz`, `select`, `evm_code_load`, `sext` from an `i1`, the signed overflow
+operations; an ill-typed input (a comparison of
 two widths, a call argument of another width, an `mstore` of another width); a new id that is an input
 id; a replaced id named in the output; statements, terminators and phi operands changed; a parameter
 not widened; an input that is not in strict SSA form; a struct table that changes.
@@ -765,7 +767,20 @@ func private %f(v0.i256, v1.i256) -> i256 {
         return v6;
 }
 "
-#guard rejects "tier 3" noTypes [narrowAddPre] narrowAddPost
+-- tier C: narrow arithmetic is the 256-bit operation, then the mask
+#guard accepts noTypes [narrowAddPre] narrowAddPost
+-- a mask of another width, the operation another, the mask missing, the result id kept as the
+-- unmasked word
+#guard rejects "window differs" noTypes [narrowAddPre] (narrowAddPost.replace "18446744073709551615" "4294967295")
+#guard rejects "window differs" noTypes [narrowAddPre] (narrowAddPost.replace "= add" "= sub")
+#guard rejects "window differs" noTypes [narrowAddPre] "
+func private %f(v0.i256, v1.i256) -> i256 {
+    block0:
+        v5.i256 = add v0 v1;
+        return v5;
+}
+"
+#guard rejects "window differs" noTypes [narrowAddPre] (narrowAddPost.replace "and v5" "and v0")
 
 def narrowLoadPre : String := "
 func private %f(v0.*i64) -> i64 {
@@ -850,10 +865,48 @@ func private %f(v0.i256) -> i256 {
 "
 #guard rejects "evm_code_load" noTypes [codeLoadPre] codeLoadPre
 
-#guard rejects "sext" noTypes ["
+
+/-! ## Tier C: narrow operations, `sext`, narrow overflow operations -/
+
+def sextPre : String := "
 func private %f(v0.i8) -> i256 {
     block0:
         v1.i256 = sext v0 i256;
+        return v1;
+}
+"
+def sextPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v4.i256 = shl 248.i256 v0;
+        v5.i256 = sar 248.i256 v4;
+        return v5;
+}
+"
+#guard accepts noTypes [sextPre] sextPost
+#guard rejects "window differs" noTypes [sextPre] (sextPost.replace "248.i256 v0" "240.i256 v0")
+#guard rejects "window differs" noTypes [sextPre] (sextPost.replace "sar 248" "shr 248")
+
+-- a `sext` to a narrow type masks the result
+#guard accepts noTypes ["
+func private %f(v0.i8) -> i32 {
+    block0:
+        v1.i32 = sext v0 i32;
+        return v1;
+}
+"] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v4.i256 = shl 248.i256 v0;
+        v5.i256 = sar 248.i256 v4;
+        v6.i256 = and v5 4294967295.i256;
+        return v6;
+}
+"
+#guard rejects "window differs" noTypes ["
+func private %f(v0.i8) -> i32 {
+    block0:
+        v1.i32 = sext v0 i32;
         return v1;
 }
 "] "
@@ -864,6 +917,168 @@ func private %f(v0.i256) -> i256 {
         return v5;
 }
 "
+-- a `sext` from an `i1` or a `sext` of a value that is not narrower is outside the tier
+#guard rejects "sext" noTypes ["
+func private %f(v0.i1) -> i256 {
+    block0:
+        v1.i256 = sext v0 i256;
+        return v1;
+}
+"] "
+func private %f(v0.i1) -> i256 {
+    block0:
+        v1.i256 = sext v0 i256;
+        return v1;
+}
+"
+
+-- narrow bitwise operations, `shr`, unsigned comparisons and `is_zero` stay in place, widened
+#guard accepts noTypes ["
+func private %f(v0.i64, v1.i64) -> i64 {
+    block0:
+        v2.i64 = and v0 v1;
+        v3.i64 = or v2 v1;
+        v4.i64 = xor v3 v0;
+        v5.i64 = shr v0 v4;
+        return v5;
+}
+"] "
+func private %f(v0.i256, v1.i256) -> i256 {
+    block0:
+        v2.i256 = and v0 v1;
+        v3.i256 = or v2 v1;
+        v4.i256 = xor v3 v0;
+        v5.i256 = shr v0 v4;
+        return v5;
+}
+"
+#guard accepts noTypes ["
+func private %f(v0.i32, v1.i32) -> i1 {
+    block0:
+        v2.i1 = lt v0 v1;
+        v3.i1 = is_zero v0;
+        v4.i1 = or v2 v3;
+        return v4;
+}
+"] "
+func private %f(v0.i256, v1.i256) -> i1 {
+    block0:
+        v2.i1 = lt v0 v1;
+        v3.i1 = is_zero v0;
+        v4.i1 = or v2 v3;
+        return v4;
+}
+"
+-- a signed comparison of narrow operands is outside the tier
+#guard rejects "comparison" noTypes ["
+func private %f(v0.i32, v1.i32) -> i1 {
+    block0:
+        v2.i1 = slt v0 v1;
+        return v2;
+}
+"] "
+func private %f(v0.i256, v1.i256) -> i1 {
+    block0:
+        v2.i1 = slt v0 v1;
+        return v2;
+}
+"
+-- the operands' types must be the same width
+#guard rejects "comparison" noTypes ["
+func private %f(v0.i32, v1.i64) -> i1 {
+    block0:
+        v2.i1 = lt v0 v1;
+        return v2;
+}
+"] "
+func private %f(v0.i256, v1.i256) -> i1 {
+    block0:
+        v2.i1 = lt v0 v1;
+        return v2;
+}
+"
+
+-- `not` of a narrow value is `xor` with the mask
+#guard accepts noTypes ["
+func private %f(v0.i8) -> i8 {
+    block0:
+        v1.i8 = not v0;
+        return v1;
+}
+"] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v3.i256 = xor v0 255.i256;
+        return v3;
+}
+"
+#guard rejects "window differs" noTypes ["
+func private %f(v0.i8) -> i8 {
+    block0:
+        v1.i8 = not v0;
+        return v1;
+}
+"] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v3.i256 = not v0;
+        return v3;
+}
+"
+
+-- a narrow `mstore` stores the widened value at `i256`
+#guard accepts noTypes ["
+func private %f(v0.*i64, v1.i64) {
+    block0:
+        mstore v0 v1 i64;
+        evm_stop;
+}
+"] "
+func private %f(v0.*i256, v1.i256) {
+    block0:
+        mstore v0 v1 i256;
+        evm_stop;
+}
+"
+
+-- narrow `uaddo`, `usubo`, `umulo`
+def ovfNPre (op : String) : String := "
+func private %f(v0.i64, v1.i64) -> i64 {
+    block0:
+        (v2.i64, v3.i1) = OP v0 v1;
+        br v3 block1 block2;
+
+    block1:
+        evm_stop;
+
+    block2:
+        return v2;
+}
+".replace "OP" op
+def ovfNPost (op flag : String) : String := "
+func private %f(v0.i256, v1.i256) -> i256 {
+    block0:
+        v4.i256 = OP v0 v1;
+        v5.i256 = and v4 18446744073709551615.i256;
+        v6.i1 = FLAG;
+        br v6 block1 block2;
+
+    block1:
+        evm_stop;
+
+    block2:
+        return v5;
+}
+".replace "OP" op |>.replace "FLAG" flag
+#guard accepts noTypes [ovfNPre "uaddo"] (ovfNPost "add" "ne v4 v5")
+#guard accepts noTypes [ovfNPre "usubo"] (ovfNPost "sub" "lt v0 v1")
+#guard accepts noTypes [ovfNPre "umulo"] (ovfNPost "mul" "ne v4 v5")
+#guard rejects "window differs" noTypes [ovfNPre "uaddo"] (ovfNPost "add" "lt v4 v0")
+#guard rejects "window differs" noTypes [ovfNPre "uaddo"] (ovfNPost "add" "ne v5 v4")
+#guard rejects "window differs" noTypes [ovfNPre "usubo"] (ovfNPost "sub" "lt v1 v0")
+#guard rejects "window differs" noTypes [ovfNPre "umulo"] (ovfNPost "add" "ne v4 v5")
+-- the signed overflow operations are outside the tier
+#guard rejects "overflow operation" noTypes [ovfNPre "saddo"] (ovfNPost "add" "ne v4 v5")
 
 -- `umulo` with only its product kept, and the flag's window missing
 #guard rejects "window differs" noTypes ["

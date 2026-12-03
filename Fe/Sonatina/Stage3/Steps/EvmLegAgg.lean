@@ -185,4 +185,35 @@ theorem stepInst_mstore_agg {c' c : H.Ctx} {I : ExecutionEnv} {e' e : HEnv} {st 
     simp only [H.stepInst, ha, hy, hy', Option.map_some, hv, hv', hty, hh, hf, hf', hsz, cells_norm,
       Bool.false_and, Bool.false_eq_true, ite_false, Bool.not_false, Bool.and_self, ite_true]
 
+/-- A store of a narrow integer: the output stores the widened word at `i256`, the same cells. -/
+theorem stepInst_mstore_narrow {c' c : H.Ctx} {I : ExecutionEnv} {e' e : HEnv} {st : H.State}
+    {a' a y' y : Operand} {n : Nat} (hn : narrow n = true)
+    (ha : evalOp e' a' = evalOp e a) (hy : evalOp e' y' = (evalOp e y).map norm)
+    (hfit : ∀ v, evalOp e y = some v → v.fits (.int n) = true) :
+    H.stepInst c' I e' st (.base (.mstore a' y' (legalTy (.int n)))) =
+      H.stepInst c I e st (.base (.mstore a y (.int n))) := by
+  have h1 : Ty.value (.int n) = true := by
+    have := widths_narrow hn
+    simp [Ty.value, this]
+  have hw : wbits n = 256 := by simp [wbits, hn]
+  have h256 : Ty.value (.int 256) = true := by decide
+  cases hy' : evalOp e y with
+  | none => simp [H.stepInst, ha, hy, hy']
+  | some v =>
+    have hf := hfit v hy'
+    cases v with
+    | int bits x =>
+      simp only [H.Val.fits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hf
+      obtain ⟨rfl, hx⟩ := hf
+      have hx256 : x < 2 ^ 256 := lt_of_lt_of_le hx (Nat.pow_le_pow_right (by decide)
+        (by simp only [narrow, Bool.or_eq_true, beq_iff_eq] at hn; omega))
+      simp only [H.stepInst, ha, hy, hy', Option.map_some, legalTy, hw, h1, h256, norm,
+        H.Val.fits, hx, hx256, beq_self_eq_true, decide_true, Bool.and_self, ite_true,
+        H.Val.cells]
+    | ptr b o =>
+      simp only [H.Val.fits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hf
+      simp only [narrow, Bool.or_eq_true, beq_iff_eq] at hn
+      omega
+    | agg fs => simp [H.Val.fits] at hf
+
 end Fe.Sonatina.Stage3.Place.EvmLeg

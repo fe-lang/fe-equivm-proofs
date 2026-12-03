@@ -24,54 +24,92 @@ theorem plainGen_cases {structs : List (String × List Ty)} {D : List (Nat × Ty
   · next ty => simpa [*] using h2
   · rfl
 
+theorem narrowStore_cases {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
+    (h : narrowStore structs D s = true) :
+    ∃ a x n, s.inst = .base (.mstore a x (.int n)) ∧ narrow n = true ∧
+      plainOp structs D a = true ∧ valOp D x = true ∧ opBits D x = some n ∧ s.dsts = [] := by
+  unfold narrowStore at h
+  split at h
+  · next a x ty hi =>
+    simp only [Bool.and_eq_true, List.isEmpty_iff] at h
+    obtain ⟨⟨⟨⟨hn, hpa⟩, hvx⟩, hb⟩, hd⟩ := h
+    cases ty with
+    | int n =>
+      refine ⟨a, x, n, hi, by simpa [narrowTy] using hn, hpa, hvx, by simpa [Ty.bits] using hb, hd⟩
+    | _ => simp [narrowTy] at hn
+  · simp at h
+
+/-- The cases of an in-place statement: a `gep`, a store of an aggregate variable, a load of a
+    stable aggregate, a store of a narrow integer, or a statement that reads nothing of the
+    table and whose operands the output has as the input's. -/
 theorem plainShape_cases {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
     (h : plainShape structs D s = true) (hnc : ∀ g as, s.inst ≠ .base (.call g as)) :
-    (∀ d ∈ s.dsts, plainTy structs d.2) ∧ embOk s.inst = true ∧
+    (∀ d ∈ s.dsts, plainTy structs d.2) ∧
     ((∃ ty b idxs, s.inst = .gep ty b idxs ∧ plainOp structs D b = true ∧
         ∀ o ∈ idxs, valOp D o = true) ∨
      (∃ a y ty, s.inst = .base (.mstore a (.var y) ty) ∧ Ty.value ty = false ∧
         plainOp structs D a = true ∧ D.lookup y = some ty ∧ Ty.hType structs sizeFuel ty = true) ∨
      (∃ a ty, s.inst = .base (.mload a ty) ∧ Ty.value ty = false ∧
         stableTy structs sizeFuel ty = true ∧ plainOp structs D a = true) ∨
-     ((∀ ty b idxs, s.inst ≠ .gep ty b idxs) ∧ tblFree s.inst = true ∧
+     (∃ a x n, s.inst = .base (.mstore a x (.int n)) ∧ narrow n = true ∧
+        plainOp structs D a = true ∧ valOp D x = true ∧ opBits D x = some n ∧ s.dsts = []) ∨
+     ((∀ ty b idxs, s.inst ≠ .gep ty b idxs) ∧ tblFree s.inst = true ∧ embOk s.inst = true ∧
         ∀ o ∈ s.inst.ops, plainOp structs D o = true)) := by
+  -- the statements `plainGen` or `narrowStore` accepts
+  have gen : (plainGen structs D s || narrowStore structs D s) = true →
+      (∀ d ∈ s.dsts, plainTy structs d.2) ∧
+      ((∃ a ty, s.inst = .base (.mload a ty) ∧ Ty.value ty = false ∧
+          stableTy structs sizeFuel ty = true ∧ plainOp structs D a = true) ∨
+       (∃ a x n, s.inst = .base (.mstore a x (.int n)) ∧ narrow n = true ∧
+          plainOp structs D a = true ∧ valOp D x = true ∧ opBits D x = some n ∧ s.dsts = []) ∨
+       (tblFree s.inst = true ∧ embOk s.inst = true ∧
+          ∀ o ∈ s.inst.ops, plainOp structs D o = true)) := by
+    intro hg
+    rcases Bool.or_eq_true_iff.mp hg with hg | hg
+    · obtain ⟨hd, he, hc, hops⟩ := plainGen_cases hg
+      refine ⟨hd, ?_⟩
+      rcases hc with hc | hc
+      · exact .inr (.inr ⟨hc, he, hops⟩)
+      · cases hi : s.inst with
+        | base j =>
+          cases j with
+          | mload a ty =>
+            simp only [stabLoad, hi, Bool.and_eq_true, Bool.not_eq_true'] at hc
+            exact .inl ⟨a, ty, rfl, hc.1, hc.2, hops a (by simp [hi, HInst.ops, Inst.args])⟩
+          | _ => simp [stabLoad, hi] at hc
+        | _ => simp [stabLoad, hi] at hc
+    · obtain ⟨a, x, n, hi, hn, hpa, hvx, hb, hd⟩ := narrowStore_cases hg
+      exact ⟨fun d hd' => by simp [hd] at hd', .inr (.inl ⟨a, x, n, hi, hn, hpa, hvx, hb, hd⟩)⟩
   unfold plainShape at h
   split at h
   · next g as hi => exact absurd hi (hnc g as)
   · next ty b idxs hi =>
     simp only [Bool.and_eq_true, List.all_eq_true] at h
-    refine ⟨fun d hd => plainTy_of_B (h.2 d hd), by simp [hi, embOk], .inl ⟨ty, b, idxs, hi, h.1.1, h.1.2⟩⟩
+    exact ⟨fun d hd => plainTy_of_B (h.2 d hd), .inl ⟨ty, b, idxs, hi, h.1.1, h.1.2⟩⟩
   · next a y ty hi =>
     by_cases hv : Ty.value ty = true
     · rw [if_pos hv] at h
-      obtain ⟨hd, he, hc, hops⟩ := plainGen_cases h
-      refine ⟨hd, he, .inr (.inr (.inr ⟨(fun ty' b idxs hi' => by rw [hi] at hi'; cases hi'), ?_, hops⟩))⟩
-      rcases hc with hc | hc
-      · exact hc
-      · simp [stabLoad, hi] at hc
+      obtain ⟨hd, hc⟩ := gen h
+      refine ⟨hd, ?_⟩
+      rcases hc with hc | hc | hc
+      · exact .inr (.inr (.inl hc))
+      · exact .inr (.inr (.inr (.inl hc)))
+      · obtain ⟨ht, he, hops⟩ := hc
+        exact .inr (.inr (.inr (.inr ⟨(fun ty' b idxs hi' => by rw [hi] at hi'; cases hi'), ht, he, hops⟩)))
     · have hv' : Ty.value ty = false := by simpa using hv
       rw [if_neg hv] at h
       simp only [Bool.and_eq_true, List.isEmpty_iff] at h
       obtain ⟨⟨⟨hpa, hl⟩, hh⟩, hdE⟩ := h
       have hl' : D.lookup y = some ty := of_decide_eq_true hl
-      refine ⟨fun d hd => by simp [hdE] at hd, ?_, .inr (.inl ⟨a, y, ty, hi, hv', hpa, hl', hh⟩)⟩
-      have : narrowTy ty = false := by
-        cases ty <;> simp_all [Ty.value, narrowTy, Ty.hType]
-      simp [hi, embOk, this]
+      exact ⟨fun d hd => by simp [hdE] at hd, .inr (.inl ⟨a, y, ty, hi, hv', hpa, hl', hh⟩)⟩
   · next hn1 hn2 hn3 =>
-    obtain ⟨hd, he, hc, hops⟩ := plainGen_cases h
-    refine ⟨hd, he, ?_⟩
-    rcases hc with hc | hc
-    · exact .inr (.inr (.inr ⟨fun ty b idxs hi => hn2 ty b idxs hi, hc, hops⟩))
-    · cases hi : s.inst with
-      | base j =>
-        cases j with
-        | mload a ty =>
-          simp only [stabLoad, hi, Bool.and_eq_true, Bool.not_eq_true'] at hc
-          have hops' : plainOp structs D a = true := hops a (by simp [hi, HInst.ops, Inst.args])
-          exact .inr (.inr (.inl ⟨a, ty, rfl, hc.1, hc.2, hops'⟩))
-        | _ => simp [stabLoad, hi] at hc
-      | _ => simp [stabLoad, hi] at hc
+    obtain ⟨hd, hc⟩ := gen h
+    refine ⟨hd, ?_⟩
+    rcases hc with hc | hc | hc
+    · exact .inr (.inr (.inl hc))
+    · exact .inr (.inr (.inr (.inl hc)))
+    · obtain ⟨ht, he, hops⟩ := hc
+      exact .inr (.inr (.inr (.inr ⟨fun ty b idxs hi => hn2 ty b idxs hi, ht, he, hops⟩)))
 
 theorem inplace_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
     {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)}
@@ -87,10 +125,10 @@ theorem inplace_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
       H.bindVals c.structs e s.dsts vs = some e₁ → BoundsOk D e₁ (updBounds D bnd s))
     (h : ExecBodyO (HLang c' I) C' e' (legalStmt ρ s :: rest') st b') :
     StmtSim C' C c.structs D ρ bnd s e st rest' b' := by
-  obtain ⟨hnn, hemb, hcase⟩ := plainShape_cases hp hnc
+  obtain ⟨hnn, hcase⟩ := plainShape_cases hp hnc
   have hEq : H.stepInst c' I e' st (legalStmt ρ s).inst = H.stepInst c I e st s.inst := by
     rcases hcase with ⟨ty, b, idxs, hi, hb, hix⟩ | ⟨a, y, ty, hi, hv, hpa, hly, hh⟩ |
-      ⟨a, ty, hi, hv, hs, hpa⟩ | ⟨hng, hcf, hops⟩
+      ⟨a, ty, hi, hv, hs, hpa⟩ | ⟨a, x, n, hi, hn, hpa, hvx, hbx, hdE⟩ | ⟨hng, hcf, hemb, hops⟩
     · rw [show (legalStmt ρ s).inst = .gep (legalTy ty) (wop ρ b) (idxs.map (wop ρ)) by
         simp [legalStmt, hi, HInst.legalize], hi]
       exact stepInst_gep_wide hcc (evalOp_plain hE hb) (fun o ho => evalOp_wide hE (hix o ho))
@@ -107,10 +145,19 @@ theorem inplace_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
     · rw [show (legalStmt ρ s).inst = .base (.mload (wop ρ a) (legalTy ty)) by
         simp [legalStmt, hi, HInst.legalize], hi]
       exact stepInst_mload_agg hv hs (hnamed ty (by simp [hi, HInst.namedTys])) (evalOp_plain hE hpa)
+    · rw [show (legalStmt ρ s).inst = .base (.mstore (wop ρ a) (wop ρ x) (legalTy (.int n))) by
+        simp [legalStmt, hi, HInst.legalize], hi]
+      refine stepInst_mstore_narrow hn (evalOp_plain hE hpa) (evalOp_wide hE hvx) (fun v hx => ?_)
+      have hn256 : n < 256 := by
+        simp only [narrow, Bool.or_eq_true, beq_iff_eq] at hn; omega
+      obtain ⟨y, rfl, hy⟩ := operand_narrow hE hbx hn256 hx
+      simp [H.Val.fits, hy]
     · exact stepInst_eq_plain hcc hemb hcf (fun o ho => evalOp_plain hE (hops o ho))
   have hmal : ∀ a, s.inst = .base (.malloc a) → evalOp e' (wop ρ a) = evalOp e a := by
     intro a ha
-    rcases hcase with ⟨ty, b, idxs, hi, _⟩ | ⟨a', y, ty, hi, _⟩ | ⟨a', ty, hi, _⟩ | ⟨_, _, hops⟩
+    rcases hcase with ⟨ty, b, idxs, hi, _⟩ | ⟨a', y, ty, hi, _⟩ | ⟨a', ty, hi, _⟩ |
+      ⟨a', x, n, hi, _⟩ | ⟨_, _, _, hops⟩
+    · rw [hi] at ha; cases ha
     · rw [hi] at ha; cases ha
     · rw [hi] at ha; cases ha
     · rw [hi] at ha; cases ha

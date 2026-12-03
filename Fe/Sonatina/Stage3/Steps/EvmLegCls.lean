@@ -112,10 +112,95 @@ theorem classifyExt_ok {structs : List (String × List Ty)} {D : List (Nat × Ty
               simp only [Except.ok.injEq] at h
               exact ⟨A, fs, F', rfl, hf, by simpa using hc.1, by simpa using hc.2, hj, hcm', .inr ⟨by simpa using h1, h.symm⟩⟩
 
+theorem classifySame_ok {D : List (Nat × Ty)} {d d' : Nat} {τ τ' : Ty} {i i' : HInst}
+    (h : classifySame D d τ i = .same d' τ' i') :
+    sameOk D τ i = true ∧ d' = d ∧ τ' = τ ∧ i' = i := by
+  unfold classifySame at h
+  split at h
+  · next hc =>
+    simp only [RK.same.injEq] at h
+    obtain ⟨rfl, rfl, rfl⟩ := h
+    exact ⟨hc, rfl, rfl, rfl⟩
+  · simp at h
+
+theorem classifyNot_ok {D : List (Nat × Ty)} {d d' n : Nat} {τ : Ty} {a a' : Operand}
+    (h : classifyNot D d τ a = .notN d' n a') :
+    d' = d ∧ a' = a ∧ notOk D τ a = some n := by
+  unfold classifyNot at h
+  split at h
+  · next m hm =>
+    simp only [RK.notN.injEq] at h
+    obtain ⟨rfl, rfl, rfl⟩ := h
+    exact ⟨rfl, rfl, hm⟩
+  · simp at h
+
+theorem classifySame_cases {D : List (Nat × Ty)} {d : Nat} {τ : Ty} {i : HInst} {k : RK}
+    (h : classifySame D d τ i = k) : k = .inPlace ∨ ∃ d' τ' i', k = .same d' τ' i' := by
+  unfold classifySame at h
+  split at h
+  · exact .inr ⟨_, _, _, h.symm⟩
+  · exact .inl h.symm
+
+theorem classifyNot_cases {D : List (Nat × Ty)} {d : Nat} {τ : Ty} {a : Operand} {k : RK}
+    (h : classifyNot D d τ a = k) : k = .inPlace ∨ ∃ d' n a', k = .notN d' n a' := by
+  unfold classifyNot at h
+  split at h
+  · exact .inr ⟨_, _, _, h.symm⟩
+  · exact .inl h.symm
+
+theorem classifyOvfN_ok {D : List (Nat × Ty)} {d f k : Nat} {op : OvfOp} {a b : Operand} {r : RK}
+    (h : classifyOvfN D d f k op a b = .ok r) :
+    r = .ovfN op d f k a b ∧ narrow k = true ∧ opBits D a = some k ∧ opBits D b = some k ∧
+      a ≠ .var d ∧ b ≠ .var d ∧ (op = .uaddo ∨ op = .usubo ∨ op = .umulo) := by
+  unfold classifyOvfN at h
+  split at h
+  · next hc =>
+    simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
+    cases op <;> simp at h
+    · exact ⟨h.symm, hc.1.1.1, hc.1.1.2, hc.1.2, hc.2.1, hc.2.2, by simp⟩
+    · exact ⟨h.symm, hc.1.1.1, hc.1.1.2, hc.1.2, hc.2.1, hc.2.2, by simp⟩
+    · exact ⟨h.symm, hc.1.1.1, hc.1.1.2, hc.1.2, hc.2.1, hc.2.2, by simp⟩
+  · simp at h
+
+theorem classifyBin_cases {D : List (Nat × Ty)} {d : Nat} {τ : Ty} {op : BinOp} {a b : Operand}
+    {k : RK} (h : classifyBin D d τ op a b = k) :
+    k = .inPlace ∨ (∃ d' τ' i', k = .same d' τ' i') ∨ ∃ d' k' op' a' b', k = .arithN d' k' op' a' b' := by
+  unfold classifyBin at h
+  split at h
+  · exact .inr (.inr ⟨_, _, _, _, _, h.symm⟩)
+  · rcases classifySame_cases h with h1 | ⟨d', τ', i', h1⟩
+    · exact .inl h1
+    · exact .inr (.inl ⟨d', τ', i', h1⟩)
+
+theorem classifyBin_same {D : List (Nat × Ty)} {d d' : Nat} {τ τ' : Ty} {op : BinOp} {a b : Operand}
+    {i' : HInst} (h : classifyBin D d τ op a b = .same d' τ' i') :
+    sameOk D τ (.base (.bin op a b)) = true ∧ d' = d ∧ τ' = τ ∧ i' = .base (.bin op a b) := by
+  unfold classifyBin at h
+  split at h
+  · simp at h
+  · exact classifySame_ok h
+
+theorem classifyBin_arithN {D : List (Nat × Ty)} {d d' k : Nat} {τ : Ty} {op op' : BinOp}
+    {a b a' b' : Operand} (h : classifyBin D d τ op a b = .arithN d' k op' a' b') :
+    d' = d ∧ op' = op ∧ a' = a ∧ b' = b ∧ arithOk D τ op a b = some k := by
+  unfold classifyBin at h
+  split at h
+  · next m hm =>
+    simp only [RK.arithN.injEq] at h
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := h
+    exact ⟨rfl, rfl, rfl, rfl, hm⟩
+  · unfold classifySame at h
+    split at h <;> simp at h
+
 set_option hygiene false in
 /-- Closes a `classify` equation that names another arm. -/
 local macro "cls_close" : tactic =>
-  `(tactic| first | contradiction | (simp at h; done) | (split at h <;> first | (simp at h; done) | (split at h <;> simp at h)) |
+  `(tactic| first | contradiction | (simp at h; done) |
+    (rcases classifySame_cases (Except.ok.inj h) with hk₁ | ⟨_, _, _, hk₁⟩ <;> simp at hk₁; done) |
+    (rcases classifyNot_cases (Except.ok.inj h) with hk₁ | ⟨_, _, _, hk₁⟩ <;> simp at hk₁; done) |
+    (rcases classifyBin_cases (Except.ok.inj h) with hk₁ | ⟨_, _, _, hk₁⟩ | ⟨_, _, _, _, _, hk₁⟩ <;>
+      simp at hk₁; done) |
+    (obtain ⟨hk₂, -⟩ := classifyOvfN_ok h; simp at hk₂; done) | (split at h <;> first | (simp at h; done) | (split at h <;> simp at h)) |
     (obtain ⟨fs₀, hk₀, -⟩ := classifyMk_ok h; simp at hk₀; done) |
     (obtain ⟨A₀, fs₀, F₀, -, -, -, -, -, -, hk₀⟩ := classifyExt_ok h
      rcases hk₀ with ⟨-, hk₀⟩ | ⟨-, hk₀⟩ <;> simp at hk₀; done) |
@@ -305,9 +390,9 @@ theorem classify_mkAgg {structs : List (String × List Ty)} {D : List (Nat × Ty
   | base j =>
     unfold classify at h
     split at h <;> cls_close
-  | gep _ _ _ => simp [classify] at h
-  | mloadBytes _ _ => simp [classify] at h
-  | truncNuw _ _ => simp [classify] at h
+  | gep _ _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
+  | mloadBytes _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
+  | truncNuw _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | extractConst a k =>
     rcases ds with _ | ⟨⟨d₀, F₀⟩, _ | ⟨_, _⟩⟩
     · simp [classify] at h
@@ -347,9 +432,9 @@ theorem classify_ext {structs : List (String × List Ty)} {D : List (Nat × Ty)}
   | base j =>
     unfold classify at h
     split at h <;> cls_close
-  | gep _ _ _ => simp [classify] at h
-  | mloadBytes _ _ => simp [classify] at h
-  | truncNuw _ _ => simp [classify] at h
+  | gep _ _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
+  | mloadBytes _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
+  | truncNuw _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | aggMake ty₀ args₀ =>
     rcases ds with _ | ⟨⟨d₀, dty⟩, _ | ⟨_, _⟩⟩
     · simp [classify] at h
@@ -398,9 +483,9 @@ theorem classify_extB {structs : List (String × List Ty)} {D : List (Nat × Ty)
   | base j =>
     unfold classify at h
     split at h <;> cls_close
-  | gep _ _ _ => simp [classify] at h
-  | mloadBytes _ _ => simp [classify] at h
-  | truncNuw _ _ => simp [classify] at h
+  | gep _ _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
+  | mloadBytes _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
+  | truncNuw _ _ => rcases ds with _ | ⟨⟨d₀, τ₀⟩, _ | ⟨_, _⟩⟩ <;> simp [classify, classifySame, sameOk] at h
   | aggMake ty₀ args₀ =>
     rcases ds with _ | ⟨⟨d₀, dty⟩, _ | ⟨_, _⟩⟩
     · simp [classify] at h
@@ -410,5 +495,76 @@ theorem classify_extB {structs : List (String × List Ty)} {D : List (Nat × Ty)
       obtain ⟨fs', hk, -⟩ := classifyMk_ok h
       simp at hk
     · simp [classify] at h
+
+theorem classify_same {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
+    {d : Nat} {τ : Ty} {i : HInst} (h : classify structs D s = .ok (.same d τ i)) :
+    s.dsts = [(d, τ)] ∧ s.inst = i ∧ sameOk D τ i = true := by
+  unfold classify at h
+  split at h <;> first
+    | cls_close
+    | (obtain ⟨hs, h1, h2, h3⟩ := classifySame_ok (Except.ok.inj h)
+       subst h1 h2 h3
+       simp_all)
+    | (obtain ⟨hs, h1, h2, h3⟩ := classifyBin_same (Except.ok.inj h)
+       subst h1 h2 h3
+       simp_all)
+    | (simp at h; done)
+
+theorem classify_notN {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
+    {d n : Nat} {a : Operand} (h : classify structs D s = .ok (.notN d n a)) :
+    ∃ τ, s.dsts = [(d, τ)] ∧ s.inst = .base (.not a) ∧ notOk D τ a = some n := by
+  unfold classify at h
+  split at h <;> first
+    | cls_close
+    | (obtain ⟨h1, h2, h3⟩ := classifyNot_ok (Except.ok.inj h)
+       subst h1 h2
+       simp_all)
+    | (simp at h; done)
+
+theorem classify_arithN {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
+    {d k : Nat} {op : BinOp} {a b : Operand} (h : classify structs D s = .ok (.arithN d k op a b)) :
+    ∃ τ, s.dsts = [(d, τ)] ∧ s.inst = .base (.bin op a b) ∧ arithOk D τ op a b = some k := by
+  unfold classify at h
+  split at h <;> first
+    | cls_close
+    | (obtain ⟨h1, h2, h3, h4, h5⟩ := classifyBin_arithN (Except.ok.inj h)
+       subst h1 h2 h3 h4
+       simp_all)
+    | (simp at h; done)
+
+theorem classify_sext {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
+    {d k m : Nat} {a : Operand} (h : classify structs D s = .ok (.sext d k m a)) :
+    s.dsts = [(d, .int m)] ∧ s.inst = .base (.cast .sext a (.int m)) ∧ opBits D a = some k ∧
+      narrow k = true ∧ (narrow m = true ∨ m = 256) ∧ k < m := by
+  unfold classify at h
+  split at h
+  all_goals (first | (cls_close; done) | skip)
+  next d₀ m₀ x₀ m' h1 h2 =>
+    split at h
+    · next k₀ hk =>
+      split at h
+      · next hc =>
+        simp only [Except.ok.injEq, RK.sext.injEq] at h
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := h
+        simp only [Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, decide_eq_true_eq] at hc
+        obtain ⟨⟨⟨hm, hkn⟩, hm2⟩, hkm⟩ := hc
+        subst hm
+        exact ⟨h1, h2, hk, hkn, hm2, hkm⟩
+      · simp at h
+    · simp at h
+
+theorem classify_ovfN {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
+    {op : OvfOp} {d f k : Nat} {a b : Operand} (h : classify structs D s = .ok (.ovfN op d f k a b)) :
+    s.dsts = [(d, .int k), (f, .int 1)] ∧ s.inst = .base (.ovf op a b) ∧ narrow k = true ∧
+      opBits D a = some k ∧ opBits D b = some k ∧ a ≠ .var d ∧ b ≠ .var d ∧
+      (op = .uaddo ∨ op = .usubo ∨ op = .umulo) := by
+  unfold classify at h
+  split at h
+  all_goals (first | (cls_close; done) | skip)
+  rename_i h1 h2
+  · obtain ⟨hr, rest⟩ := classifyOvfN_ok h
+    simp only [RK.ovfN.injEq] at hr
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hr
+    exact ⟨h1, h2, rest⟩
 
 end Fe.Sonatina.Stage3.Place.EvmLeg

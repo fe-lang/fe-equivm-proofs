@@ -23,12 +23,18 @@ rewrites that every contract needs:
 * every other statement is the input's with its types and immediates widened (`inPlaceWhy`: the
   instruction kinds the pass leaves alone at 256 bits, `i1` and pointers).
 
-What this tier rejects, with the reason: narrow arithmetic, shifts, comparisons and logic on narrow
-values (tier 3), `mload`/`mstore` at a narrow or `i1` type and `trunc_nuw` (tier 2), a changed struct
-table (tier 2), other overflow operations, `neg`, `evm_sdiv`/`evm_smod` (the pass copies them to a new
+Tier C adds the narrow operations (`Narrow.lean`): `add`, `sub`, `mul`, `shl` of narrow operands are the
+256-bit operation then `and` with the mask; `and`, `or`, `xor`, `shr`, unsigned comparisons and `is_zero`
+stay in place, widened; narrow `not` is `xor` with the mask; `sext` is `shl (256 - K)`, `sar (256 - K)`
+(then the mask for a narrow result); a narrow `mstore` stores the widened value at `i256`; narrow `uaddo`,
+`usubo`, `umulo` are the 256-bit operation, the mask and the flag (`ne` raw masked, or `lt a b`).
+
+What this tier rejects, with the reason: signed comparisons, `sar`, `neg`, division and `clz` on narrow
+values, `mload` at a narrow type and `trunc_nuw` (both undecided), `mstore` at `i1`, a changed struct
+table (tier 2), the signed overflow operations, `evm_sdiv`/`evm_smod` (the pass copies them to a new
 id), `bswap`, `evm_code_load` (an added `alloca`), `ctz` (the pass lowers it through `clz`, which H traps
 on before Osaka: **not provable as H stands**), `select` (the pass lowers it to `xor`/`and`/`xor`, which
-drops a pointer's origin: **not provable as H stands**), generic division (stuck in H), `sext`, `sat`.
+drops a pointer's origin: **not provable as H stands**), generic division (stuck in H), `sat`.
 
 The input must be well typed for H (`inPlaceWhy` and the windows): an ill-typed narrow program is
 stuck in the input while the widened output runs, which no refinement excuses.  `infer` reads the
@@ -44,6 +50,11 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
 /-- The integer widths the pass widens to 256 bits. -/
 def narrow (n : Nat) : Bool := n == 8 || n == 16 || n == 32 || n == 64 || n == 128
+
+/-- The type is a narrow integer. -/
+def narrowTy : Ty → Bool
+  | .int n => narrow n
+  | _ => false
 
 /-- The width an `iN` has after the pass. -/
 def wbits (n : Nat) : Nat := if narrow n then 256 else n
@@ -244,8 +255,8 @@ def inPlaceWhy (structs : List (String × List Ty)) (M : HModule) (D : List (Nat
   | .base (.mstore a x ty) =>
     if !(bits a == some 256) || !s.dsts.isEmpty then some "an mstore address that is not a word"
     else if Ty.value ty then
-      if ty.bits == 256 && bits x == some 256 then none
-      else some "an mstore at a narrow type or of a value of another width (tier C)"
+      if (ty.bits == 256 || narrowTy ty) && bits x == some ty.bits then none
+      else some "an mstore at an i1 or of a value of another width (tier C)"
     else if agg ty then
       match x with
       | .var y => if D.lookup y == some ty then none else some "an aggregate mstore of another type"
@@ -314,6 +325,21 @@ inductive RK where
   /-- `d = agg.make ty args`, `fs` the field types: the output's `agg.make` of the widened type, an
       `i1` operand widened through a `bitcast` to a temporary before it; the result keeps its id. -/
   | mkAgg (d : Nat) (ty : Ty) (args : List AggArg) (fs : List Ty)
+  /-- A statement with narrow operands that the pass leaves in place, its types widened: `and`, `or`,
+      `xor`, `shr`, an unsigned comparison, `is_zero`. -/
+  | same (d : Nat) (τ : Ty) (i : HInst)
+  /-- `d.iN = not a`, `a` of `N` bits: `xor a (2^N - 1)`. -/
+  | notN (d n : Nat) (a : Operand)
+  /-- `d.iN = op a b` for `op` one of `add`, `sub`, `mul`, `shl`: the 256-bit `op`, then `and` with
+      the mask. -/
+  | arithN (d k : Nat) (op : BinOp) (a b : Operand)
+  /-- `(d.iK, f.i1) = op a b` for `op` one of `uaddo`, `usubo`, `umulo` at a narrow width `K`: the
+      256-bit `add`, `sub` or `mul`, `and` with the mask, and the flag (`ne` of the two for `uaddo`
+      and `umulo`, `lt a b` for `usubo`). -/
+  | ovfN (op : OvfOp) (d f k : Nat) (a b : Operand)
+  /-- `d.iM = sext a iM`, `a` of `K` bits: `shl (256 - K) a`, `sar (256 - K) _`, and with the mask
+      unless `M = 256`. -/
+  | sext (d k m : Nat) (a : Operand)
   /-- `d = extract_value a k` of a field that is not an `i1`: in place, with its type widened. -/
   | ext (d : Nat) (F : Ty) (a : Operand) (k : Nat)
   /-- `d.i1 = extract_value a k` of an `i1` field (a word after the pass): the word, then a `bitcast`
@@ -376,6 +402,32 @@ def classifyOvf (D : List (Nat × Ty)) (d f : Nat) (op : OvfOp) (a b : Operand) 
     | .saddo | .ssubo | .smulo => .error "an overflow operation outside uaddo, usubo and umulo at 256 bits"
   else .error "an overflow operation of operands that are not words, or reading its result"
 
+/-- A statement with narrow operands the pass leaves in place with its types widened: `and`, `or`,
+    `xor` and `shr` of two operands of one narrow width, an unsigned comparison of two, `is_zero`
+    of one. -/
+def sameOk (D : List (Nat × Ty)) (τ : Ty) : HInst → Bool
+  | .base (.bin op a b) =>
+    (match op with | .and | .or | .xor | .shr => true | _ => false) &&
+      match opBits D a with
+      | some k => narrow k && opBits D b == some k && decide (τ = .int k)
+      | none => false
+  | .base (.cmp cop a b) =>
+    (match cop with | .lt | .gt | .le | .ge | .eq | .ne => true | _ => false) &&
+      match opBits D a with
+      | some k => narrow k && opBits D b == some k && decide (τ = .int 1)
+      | none => false
+  | .base (.isZero a) =>
+    match opBits D a with
+    | some k => narrow k && decide (τ = .int 1)
+    | none => false
+  | _ => false
+
+/-- `not` of a narrow operand. -/
+def notOk (D : List (Nat × Ty)) (τ : Ty) (a : Operand) : Option Nat :=
+  match opBits D a with
+  | some k => if narrow k && decide (τ = .int k) then some k else none
+  | none => none
+
 /-- An `agg.make` of a type of H, one field for each operand, of the type the field has. -/
 def classifyMk (structs : List (String × List Ty)) (D : List (Nat × Ty)) (d : Nat) (dty ty : Ty)
     (args : List AggArg) : Except String RK :=
@@ -405,6 +457,41 @@ def classifyExt (structs : List (String × List Ty)) (D : List (Nat × Ty)) (d :
           if !compat structs F F' then .error "an extract_value result of another type"
           else if decide (F' = .int 1) then .ok (.extB d (.var a) k) else .ok (.ext d F (.var a) k)
 
+/-- `not` of a narrow operand is a window, another `not` is in place. -/
+def classifyNot (D : List (Nat × Ty)) (d : Nat) (τ : Ty) (a : Operand) : RK :=
+  match notOk D τ a with
+  | some n => .notN d n a
+  | none => .inPlace
+
+/-- A statement with narrow operands the pass leaves in place with its types widened, or another
+    statement in place. -/
+def classifySame (D : List (Nat × Ty)) (d : Nat) (τ : Ty) (i : HInst) : RK :=
+  if sameOk D τ i then .same d τ i else .inPlace
+
+/-- `add`, `sub`, `mul`, `shl` of two operands of one narrow width, the result of that width. -/
+def arithOk (D : List (Nat × Ty)) (τ : Ty) (op : BinOp) (a b : Operand) : Option Nat :=
+  if (match op with | .add | .sub | .mul | .shl => true | _ => false) then
+    match opBits D a with
+    | some k => if narrow k && opBits D b == some k && decide (τ = .int k) then some k else none
+    | none => none
+  else none
+
+/-- A binary operation of narrow operands: a window for the arithmetic ones, in place for the
+    bitwise ones and `shr`, or another statement in place. -/
+def classifyBin (D : List (Nat × Ty)) (d : Nat) (τ : Ty) (op : BinOp) (a b : Operand) : RK :=
+  match arithOk D τ op a b with
+  | some k => .arithN d k op a b
+  | none => classifySame D d τ (.base (.bin op a b))
+
+/-- An overflow operation `(d.iK, f.i1) = op a b` at a narrow width: `uaddo`, `usubo`, `umulo`. -/
+def classifyOvfN (D : List (Nat × Ty)) (d f k : Nat) (op : OvfOp) (a b : Operand) :
+    Except String RK :=
+  if narrow k && opBits D a == some k && opBits D b == some k && decide (a ≠ .var d ∧ b ≠ .var d) then
+    match op with
+    | .uaddo | .usubo | .umulo => .ok (.ovfN op d f k a b)
+    | .saddo | .ssubo | .smulo => .error "an overflow operation outside uaddo, usubo and umulo"
+  else .error "an overflow operation of operands that are not words, or reading its result"
+
 /-- How the tier reads an input statement: a rewritten one with its operands, or in place; `error`
     for a rewritable kind outside the tier. -/
 def classify (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HStmt) :
@@ -423,6 +510,7 @@ def classify (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HS
       else .error "a trunc outside the tier"
     | none => .error "a trunc of an ill-typed operand"
   | [(d, .int 256), (f, .int 1)], .base (.ovf op a b) => classifyOvf D d f op a b
+  | [(d, .int k), (f, .int 1)], .base (.ovf op a b) => classifyOvfN D d f k op a b
   | _, .base (.cast .zext ..) => .error "a zext outside the tier"
   | _, .base (.cast .trunc ..) => .error "a trunc outside the tier"
   | _, .base (.ovf ..) => .error "an overflow operation outside uaddo, usubo and umulo at 256 bits"
@@ -430,6 +518,16 @@ def classify (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HS
   | _, .aggMake .. => .error "an agg.make outside the tier"
   | [(d, F)], .extractConst (.var a) k => classifyExt structs D d F a k
   | _, .extractConst .. => .error "an extract_value outside the tier"
+  | [(d, .int m)], .base (.cast .sext x (.int m')) =>
+    match opBits D x with
+    | some k =>
+      if m == m' && narrow k && (narrow m || m == 256) && k < m then .ok (.sext d k m x)
+      else .error "a sext outside the tier"
+    | none => .error "a sext of an ill-typed operand"
+  | _, .base (.cast .sext ..) => .error "a sext outside the tier"
+  | [(d, τ)], .base (.not a) => .ok (classifyNot D d τ a)
+  | [(d, τ)], .base (.bin op a b) => .ok (classifyBin D d τ op a b)
+  | [(d, τ)], i => .ok (classifySame D d τ i)
   | _, _ => .ok .inPlace
 
 /-- The number of statements the output has for an input statement. -/
@@ -442,16 +540,23 @@ def RK.winLen : RK → Nat
   | .mkAgg _ _ args fs => tmpCount args fs + 1
   | .ext .. => 1
   | .extB .. => 2
+  | .same .. | .notN .. => 1
+  | .arithN .. => 2
+  | .ovfN .. => 3
+  | .sext _ _ m _ => if m == 256 then 2 else 3
 
 /-- The ids an input statement's results are replaced by, given those of its window, and the replaced
     ones. -/
 def RK.renPairs : RK → List Nat → List (Nat × Nat)
   | .inPlace, _ => []
-  | .zext d .., ids | .trunc d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
+  | .zext d .., ids | .trunc d .., ids | .arithN d .., ids | .sext d .., ids =>
+    match ids.getLast? with | some i => [(d, i)] | none => []
   | .ovf _ d f .., ids => match ids with | [i, j] => [(d, i), (f, j)] | _ => []
   | .mulo d f .., ids => match ids with | [i, _, _, _, j] => [(d, i), (f, j)] | _ => []
   | .mulp d f .., ids => match ids with | [i, _, j] => [(d, i), (f, j)] | _ => []
-  | .mkAgg .., _ | .ext .., _ => []
+  | .notN d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
+  | .ovfN _ d f .., ids => match ids with | [_, i, j] => [(d, i), (f, j)] | _ => []
+  | .mkAgg .., _ | .ext .., _ | .same .., _ => []
   | .extB d .., ids => match ids with | [_, j] => [(d, j)] | _ => []
 
 /-- The ids of a window that are no result of the input's: the `or` before the `and` of a `trunc` of a
@@ -460,7 +565,8 @@ def RK.tmpIds : RK → List Nat → List Nat
   | .trunc _ _ k _, ids => if k == 256 then [] else ids.dropLast
   | .mulo .., ids => match ids with | [_, x, y, z, _] => [x, y, z] | _ => []
   | .mulp .., ids => match ids with | [_, x, _] => [x] | _ => []
-  | .mkAgg .., ids | .extB .., ids => ids.dropLast
+  | .mkAgg .., ids | .extB .., ids | .arithN .., ids | .sext .., ids => ids.dropLast
+  | .ovfN .., ids => ids.take 1
   | _, _ => []
 
 /-- The operand `x` is below `2 ^ t` by an earlier statement of its block, or is an immediate that is. -/
@@ -491,11 +597,6 @@ def newBound (D : List (Nat × Ty)) (s : HStmt) : Option (Nat × Nat) :=
 /-- The bounds after a statement: its own, and the earlier ones of the values it does not define. -/
 def updBounds (D : List (Nat × Ty)) (bnd : List (Nat × Nat)) (s : HStmt) : List (Nat × Nat) :=
   (newBound D s).toList ++ bnd.filter fun p => !(s.dsts.any (·.1 == p.1))
-
-/-- The type is a narrow integer. -/
-def narrowTy : Ty → Bool
-  | .int n => narrow n
-  | _ => false
 
 /-- A type whose values the pass keeps: not a narrow integer, and an aggregate only if it is stable. -/
 def plainTyB (structs : List (String × List Ty)) (t : Ty) : Bool :=
@@ -528,16 +629,24 @@ def plainGen (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HS
     | .base (.mload _ ty) | .base (.mstore _ _ ty) | .base (.cast _ _ ty) => !narrowTy ty
     | _ => true
 
+/-- A store of a narrow integer: the output stores the widened value at `i256`. -/
+def narrowStore (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HStmt) : Bool :=
+  match s.inst with
+  | .base (.mstore a x ty) =>
+    narrowTy ty && plainOp structs D a && valOp D x && opBits D x == some ty.bits && s.dsts.isEmpty
+  | _ => false
+
 /-- An in-place statement: a call, a `gep` (its indices read by their words), a store of an
-    aggregate variable (which the output has widened), or a statement as `plainGen` says. -/
+    aggregate variable or of a narrow integer (which the output has widened), or a statement as
+    `plainGen` says. -/
 def plainShape (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HStmt) : Bool :=
   match s.inst with
   | .base (.call ..) => true
   | .gep _ b idxs => plainOp structs D b && idxs.all (valOp D) && s.dsts.all fun d => plainTyB structs d.2
   | .base (.mstore a (.var y) ty) =>
-    if Ty.value ty then plainGen structs D s
+    if Ty.value ty then plainGen structs D s || narrowStore structs D s
     else plainOp structs D a && decide (D.lookup y = some ty) && Ty.hType structs sizeFuel ty && s.dsts.isEmpty
-  | _ => plainGen structs D s
+  | _ => plainGen structs D s || narrowStore structs D s
 
 /-- The window of `umulo a b` with no power-of-two constant: `r = mul a b`, `nz = ne b 0`,
     `q = evm_udiv r b`, `c = ne q a`, `f = and nz c`. -/
@@ -553,6 +662,19 @@ def mulpWin (ρ : Nat → Nat) (r hi f : Nat) (x : Operand) (k : Nat) : List HSt
   [⟨[(r, .int 256)], .base (.bin .shl (.imm 256 k) (wop ρ x))⟩,
    ⟨[(hi, .int 256)], .base (.bin .shr (.imm 256 (256 - k)) (wop ρ x))⟩,
    ⟨[(f, .int 1)], .base (.cmp .ne (.var hi) (.imm 256 0))⟩]
+
+/-- The 256-bit operation a narrow `uaddo`, `usubo` or `umulo` is lowered to. -/
+def ovfBin : OvfOp → BinOp
+  | .uaddo => .add
+  | .usubo => .sub
+  | _ => .mul
+
+/-- The flag of a narrow `uaddo`, `usubo` or `umulo` at its window: `lt a b` for `usubo`, else the
+    raw result `r` differs from the masked one `s`. -/
+def ovfFlag (op : OvfOp) (a b : Operand) (r s : Nat) : Inst :=
+  match op with
+  | .usubo => .cmp .lt a b
+  | _ => .cmp .ne (.var r) (.var s)
 
 /-- The windows the pass may write for a rewritten statement whose results have the ids `ids` (one per
     statement of the window): none if there are not as many.  A `trunc` of a 256-bit value that fits
@@ -584,6 +706,26 @@ def expectWins (bnd : List (Nat × Nat)) (ρ : Nat → Nat) : RK → List Nat �
     else []
   | .ext d F a k, [d'] =>
     if d' == d then [[⟨[(d, legalTy F)], .extractConst (wop ρ a) k⟩]] else []
+  | .same d τ i, [d'] => if d' == d then [[⟨[(d, legalTy τ)], i.legalize (wop ρ)⟩]] else []
+  | .notN _ n a, [d'] => [[⟨[(d', .int 256)], .base (.bin .xor (wop ρ a) (.imm 256 (2 ^ n - 1)))⟩]]
+  | .ovfN op _ _ k a b, [r, s', f'] =>
+    [[⟨[(r, .int 256)], .base (.bin (ovfBin op) (wop ρ a) (wop ρ b))⟩,
+      ⟨[(s', .int 256)], .base (.bin .and (.var r) (.imm 256 (2 ^ k - 1)))⟩,
+      ⟨[(f', .int 1)], .base (ovfFlag op (wop ρ a) (wop ρ b) r s')⟩]]
+  | .sext _ k m a, [t, d'] =>
+    if m == 256 then
+      [[⟨[(t, .int 256)], .base (.bin .shl (.imm 256 (256 - k)) (wop ρ a))⟩,
+        ⟨[(d', .int 256)], .base (.bin .sar (.imm 256 (256 - k)) (.var t))⟩]]
+    else []
+  | .sext _ k m a, [t, u, d'] =>
+    if m == 256 then []
+    else
+      [[⟨[(t, .int 256)], .base (.bin .shl (.imm 256 (256 - k)) (wop ρ a))⟩,
+        ⟨[(u, .int 256)], .base (.bin .sar (.imm 256 (256 - k)) (.var t))⟩,
+        ⟨[(d', .int 256)], .base (.bin .and (.var u) (.imm 256 (2 ^ m - 1)))⟩]]
+  | .arithN _ k op a b, [r, d'] =>
+    [[⟨[(r, .int 256)], .base (.bin op (wop ρ a) (wop ρ b))⟩,
+      ⟨[(d', .int 256)], .base (.bin .and (.var r) (.imm 256 (2 ^ k - 1)))⟩]]
   | .extB _ a k, [t, d'] =>
     [[⟨[(t, .int 256)], .extractConst (wop ρ a) k⟩, ⟨[(d', .int 1)], .base (.cast .bitcast (.var t) (.int 1))⟩]]
   | _, _ => []

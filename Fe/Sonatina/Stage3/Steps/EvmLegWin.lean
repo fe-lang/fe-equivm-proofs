@@ -17,35 +17,6 @@ theorem wrap_natCast (bits W : Nat) : wrap bits (W : Int) = W % 2 ^ bits := by
   rw [h] at h2
   exact h2
 
-theorem opBits_value {D : List (Nat × Ty)} {x : Operand} {k : Nat} (h : opBits D x = some k) :
-    ∃ t, opTy D x = some t ∧ Ty.value t = true ∧ t.bits = k ∧ valOp D x = true := by
-  unfold opBits at h
-  split at h
-  · next hv =>
-    simp only [Option.map_eq_some_iff] at h
-    obtain ⟨t, ht, rfl⟩ := h
-    refine ⟨t, ht, ?_, rfl, hv⟩
-    have := hv
-    simp only [valOp, ht, Bool.and_eq_true, Option.any_eq_true] at this
-    obtain ⟨-, t', ht', hv'⟩ := this
-    obtain rfl := Option.some.inj ht'
-    exact hv'
-  · simp at h
-
-/-- A scalar operand of a narrow width has a value of that width. -/
-theorem operand_narrow {structs D ρ} {e' e : HEnv} (hE : EnvT structs D ρ e' e) {x : Operand}
-    {k : Nat} (hk : opBits D x = some k) (hk256 : k < 256) {v : H.Val} (hx : evalOp e x = some v) :
-    ∃ y, v = .int k y ∧ y < 2 ^ k := by
-  obtain ⟨t, ht, hval, hbits, hvo⟩ := opBits_value hk
-  have hf := operand_fits hE hvo ht hx
-  cases t with
-  | int n =>
-    simp only [Ty.bits] at hbits
-    subst hbits
-    cases v <;> simp_all [H.Val.fitsIn, Ty.fieldTys]
-  | ptr _ => simp [Ty.bits] at hbits; omega
-  | _ => simp [Ty.value] at hval
-
 theorem BoundsOk.upd {D : List (Nat × Ty)} {bnd bnd' : List (Nat × Nat)} {e : HEnv} {d : Nat}
     {v : H.Val} (hB : BoundsOk D e bnd) (hd : d ∈ D.map (·.1))
     (hext : ∀ p ∈ bnd', (p ∈ bnd ∧ p.1 ≠ d) ∨ (p.1 = d ∧ ∃ y, v = .int 256 y ∧ y < 2 ^ p.2)) :
