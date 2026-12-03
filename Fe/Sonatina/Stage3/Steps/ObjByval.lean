@@ -316,12 +316,15 @@ def retWin (cx : Cx) (p : SigPlan) (ops : List Operand) (rest : List HStmt) (t' 
       else if !decide (t' = .base (.ret ds)) then .error "a return differs"
       else .ok ()
 
-/-- The expected loads at the start of the entry block, and the aliases they name. -/
-def entryPrefix (cx : Cx) : Except String (List HStmt) :=
-  cx.hints.loads.mapM fun (p, q, v) =>
-    match cx.byvals.find? (·.1 == p) with
-    | some (_, q', T) => if q' == q then .ok ⟨[(v, T)], .objLoad T (.var q)⟩ else .error "a load of another block"
+/-- The load of a by-value parameter `p`'s block `q` into `v`. -/
+def loadOf (byvals : List (Nat × Nat × Ty)) : Nat × Nat × Nat → Except String HStmt
+  | (p, q, v) =>
+    match byvals.find? (·.1 == p) with
+    | some (_, q', T) => if q' == q then .ok (loadStmt v T q) else .error "a load of another block"
     | none => .error "a load of a parameter that is not by value"
+
+/-- The expected loads at the start of the entry block, and the aliases they name. -/
+def entryPrefix (cx : Cx) : Except String (List HStmt) := cx.hints.loads.mapM (loadOf cx.byvals)
 
 /-- A block against the output's: its phis, statements and terminator.  The aliases consumed, the new ids
     and the results nobody uses. -/
@@ -518,6 +521,7 @@ def whyFn (structs : List (String × List Ty)) (sigMap : List (String × SigPlan
           let extra := hid ++ byvals.map (·.2.1) ++ zs
           let gone := cx.ren.map (·.1) ++ byvals.map (·.1) ++ us
           if !byvalsOk f hints byvals then .error "a by-value parameter is neither loaded nor unused"
+          else if !decide (f'.params.map (·.1)).Nodup then .error "two parameters have one id"
           else if cx.ren.length != a || !(cx.ren.map (·.1)).Nodup || !(cx.ren.map (·.2)).Nodup then
             .error "the aliases are not those of the deleted and replaced statements"
           else if !decide extra.Nodup || !(extra.all fun z => f.decls.lookup z == none) then

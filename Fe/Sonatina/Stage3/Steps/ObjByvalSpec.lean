@@ -30,6 +30,7 @@ structure FnFacts (structs : List (String × List Ty)) (sigMap : List (String ×
     sigMap.lookup f.name, cx.hid, cx.byvals⟩
   blocks : cx.blocks true f.blocks f'.blocks = .ok (a, zs, us)
   byvals : byvalsOk f cx.hints cx.byvals = true
+  paramsNd : (f'.params.map (·.1)).Nodup
   domNd : (cx.ren.map (·.1)).Nodup
   imgNd : (cx.ren.map (·.2)).Nodup
   extraNd : (extraOf cx zs).Nodup
@@ -64,6 +65,9 @@ theorem whyFn_good {structs : List (String × List Ty)} {sigMap : List (String �
   rename_i k1
   split at h
   · cases h
+  rename_i k1b
+  split at h
+  · cases h
   rename_i k2
   split at h
   · cases h
@@ -88,7 +92,7 @@ theorem whyFn_good {structs : List (String × List Ty)} {sigMap : List (String �
   rename_i k9
   refine ⟨⟨structs, sigMap, infer sigMap byvals f f', (infer sigMap byvals f f').ren, opIds f,
     sigMap.lookup f.name, hid, byvals⟩, a, zs, us, ?_⟩
-  refine ⟨by simpa using hn, by simpa using k9, ?_, rfl, hbl, by simpa using k1, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨by simpa using hn, by simpa using k9, ?_, rfl, hbl, by simpa using k1, not_bnot_decide k1b, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · show match sigMap.lookup f.name with
       | none => f'.params = f.params ∧ f'.rets = f.rets ∧ hid = [] ∧ byvals = []
       | some plan => f'.rets = plan.outRetTys ∧ paramsOk plan f.params f'.params = .ok (hid, byvals)
