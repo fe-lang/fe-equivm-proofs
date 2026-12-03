@@ -346,8 +346,8 @@ def whyInst (s : HStmt) : String :=
   | .enumGetTag .. | .enumAssertVariantRef .. | .enumProj .. =>
     "an enum instruction: not proved removable here"
   | .divOvf .. | .bswap _ => "an overflowing division or bswap: not proved removable here"
-  | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objMaterializeStack .. =>
-    "an object instruction: not proved removable here"
+  | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objStoreV ..
+  | .objMaterializeStack .. => "an object instruction: not proved removable here"
 
 /-- Why a removed phi is rejected. -/
 def whyPhi (φ : Phi) : String := s!"v{φ.dst}: an incoming operand's type is not the phi's (rmPhi)"

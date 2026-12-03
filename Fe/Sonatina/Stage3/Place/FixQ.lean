@@ -120,6 +120,7 @@ theorem intStmt_int {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State}
   | objIndex ty b i => simp [intStmt] at hi
   | objLoad ty o => simp [intStmt] at hi
   | objStore ty o v => simp [intStmt] at hi
+  | objStoreV ty o v => simp [intStmt] at hi
   | objMaterializeStack ty o => simp [intStmt] at hi
 
 /-- A value of a type narrower than a word is an integer. -/
@@ -137,13 +138,15 @@ theorem execBody_one {P : HSection} {I : Fe.EVM.Env} {envH envH' : HEnv} {s : HS
     ∃ vals, bindVals P.module.structs envH s.dsts vals = some envH' ∧
       (stepInst P.ctx I envH hst s.inst = .ok vals hst' ∨ (∃ ty, s.inst = .base (.alloca ty)) ∨
        (∃ a, s.inst = .base (.malloc a)) ∨ (∃ g args, s.inst = .base (.call g args)) ∨
-       ∃ ty, s.inst = .objAlloc ty) := by
+       (∃ ty, s.inst = .objAlloc ty) ∨ ∃ ty o v, s.inst = .objStoreV ty o v) := by
   cases h with
   | step hi hb hr => cases hr; exact ⟨_, hb, Or.inl hi⟩
   | alloca hs _ _ _ hb hr => cases hr; exact ⟨_, hb, Or.inr (Or.inl ⟨_, hs⟩)⟩
   | malloc hs _ _ _ _ _ hb hr => cases hr; exact ⟨_, hb, Or.inr (Or.inr (Or.inl ⟨_, hs⟩))⟩
   | call hs _ _ hb hr => cases hr; exact ⟨_, hb, Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, hs⟩)))⟩
-  | objAlloc hs _ _ _ hb hr => cases hr; exact ⟨_, hb, Or.inr (Or.inr (Or.inr (Or.inr ⟨_, hs⟩)))⟩
+  | objAlloc hs _ _ _ hb hr => cases hr; exact ⟨_, hb, Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨_, hs⟩))))⟩
+  | objStoreEnum hs _ _ _ _ _ _ _ hb hr =>
+    cases hr; exact ⟨_, hb, Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨_, _, _, hs⟩))))⟩
 
 theorem foldl_insert_find {y : Nat} {v : H.Val} :
     ∀ (l : List ((Nat × Ty) × H.Val)) (env : HEnv),
@@ -618,7 +621,7 @@ theorem FnUnp.intStep (U : FnUnp src low r fn fr fl e me be rs) {b : HBlock} (hb
     (hbv : bindVals src.module.structs envH s.dsts vals = some envH')
     (hk : (∃ st', stepInst c I envH hst s.inst = .ok vals st') ∨ (∃ ty, s.inst = .base (.alloca ty)) ∨
        (∃ a, s.inst = .base (.malloc a)) ∨ (∃ g args, s.inst = .base (.call g args)) ∨
-       ∃ ty, s.inst = .objAlloc ty) :
+       (∃ ty, s.inst = .objAlloc ty) ∨ ∃ ty o v, s.inst = .objStoreV ty o v) :
     IntEnv fn.f envH' := by
   have hnd := U.defsNodup
   intro y hy v hv
@@ -630,7 +633,7 @@ theorem FnUnp.intStep (U : FnUnp src low r fn fr fl e me be rs) {b : HBlock} (hb
     · exact (phi_stmt hnd hb' hb hp hs (by rw [hpy]; exact hys)).elim
     · obtain ⟨-, rfl⟩ := stmt_unique hnd hb' hb hs' hs hy' hys
       rcases hk' with hint | ⟨d', hd', hdy, hlt⟩
-      · rcases hk with ⟨st', hstep⟩ | ⟨ty, hi⟩ | ⟨a, hi⟩ | ⟨g, args, hi⟩ | ⟨ty, hi⟩
+      · rcases hk with ⟨st', hstep⟩ | ⟨ty, hi⟩ | ⟨a, hi⟩ | ⟨g, args, hi⟩ | ⟨ty, hi⟩ | ⟨ty, o, v', hi⟩
         · exact intStmt_int hint hstep v (by
             rcases List.mem_iff_getElem?.mp hd with ⟨i, hi⟩
             exact (bindVals_find hbv hv).elim (fun ⟨_, _, _, _, hvm⟩ => hvm) (fun ⟨_, hn⟩ =>
@@ -706,7 +709,7 @@ theorem FnUnp.fixStep (U : FnUnp src low r fn fr fl e me be rs) (I : Fe.EVM.Env)
       rcases (U.s6 hF).just y hy with rfl | ⟨b', hb', s', hs', hy', hm⟩
       · exact htd hyd
       · obtain ⟨-, rfl⟩ := stmt_unique hnd hb' hb hs' hsm hy' hyd
-        rcases hk with hstep | ⟨ty, hi⟩ | ⟨a, hi⟩ | ⟨g, args, hi⟩ | ⟨ty, hi⟩
+        rcases hk with hstep | ⟨ty, hi⟩ | ⟨a, hi⟩ | ⟨g, args, hi⟩ | ⟨ty, hi⟩ | ⟨ty, o, v, hi⟩
         · obtain ⟨y', hy'M, hb'⟩ := mustStep_bound hm hstep
           rw [hM y' hy'M] at hb'; cases hb'
         all_goals simp [mustStep, hi] at hm

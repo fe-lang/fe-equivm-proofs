@@ -1465,6 +1465,217 @@ theorem ValRel.enumParts_rel {ρ : Inj} {v' v : H.Val} (h : ValRel ρ v' v) {bit
       | _ => simp [H.Val.enumParts] at hp
     · simp [H.Val.enumParts] at hp
 
+/-! ## Cells and loads of types that hold an enum (E3b) -/
+
+/-- A fold over related lists, for any accumulator. -/
+theorem foldlM_forall₂ {α' α β δ : Type} {R : α' → α → Prop} {S : β → δ → Prop}
+    (f' : β → α' → Option β) (f : δ → α → Option δ)
+    (hf : ∀ a' a x' x, S a' a → R x' x → ORel S (f' a' x') (f a x)) :
+    ∀ {l' : List α'} {l : List α}, List.Forall₂ R l' l → ∀ (a' : β) (a : δ), S a' a →
+      ORel S (l'.foldlM f' a') (l.foldlM f a)
+  | _, _, .nil, a', a, h => by simp only [List.foldlM_nil]; exact .some h
+  | _, _, .cons hx hl, a', a, h => by
+    simp only [List.foldlM_cons]
+    exact (hf a' a _ _ h hx).bind' fun a1' a1 h1 => foldlM_forall₂ f' f hf hl a1' a1 h1
+
+/-- The types and values of fields, paired, are related when the values are. -/
+theorem forall₂_zip_vals {ρ : Inj} (tys : List Ty) :
+    ∀ {fs' fs : List H.Val}, ValsRel ρ fs' fs →
+      List.Forall₂ (fun (p' p : Ty × H.Val) => p'.1 = p.1 ∧ ValRel ρ p'.2 p.2) (tys.zip fs') (tys.zip fs)
+  | _, _, .nil => by cases tys <;> exact .nil
+  | _, _, .cons hv hs => by
+    cases tys with
+    | nil => exact .nil
+    | cons t ts => exact .cons ⟨rfl, hv⟩ (forall₂_zip_vals ts hs)
+
+/-- The result of a fold of cells: related cells, the same bytes left. -/
+def CRel (ρ : Inj) (a' a : List H.MByte × List UInt8) : Prop :=
+  List.Forall₂ (MByteRel ρ) a'.1 a.1 ∧ a'.2 = a.2
+
+theorem cellsFold_rel {ρ : Inj} {f' f : Ty → H.Val → List UInt8 → Option (List H.MByte × List UInt8)}
+    (hf : ∀ t v' v pad, ValRel ρ v' v → ORel (CRel ρ) (f' t v' pad) (f t v pad))
+    (tys : List Ty) {fs' fs : List H.Val} (hfs : ValsRel ρ fs' fs) (pad : List UInt8) :
+    ORel (CRel ρ) (H.cellsFold f' tys fs' pad) (H.cellsFold f tys fs pad) := by
+  have hlen := hfs.toForall₂.length_eq
+  unfold H.cellsFold
+  by_cases h : tys.length = fs.length
+  · have h' : tys.length = fs'.length := by rw [hlen]; exact h
+    rw [if_pos h, if_pos h']
+    refine foldlM_forall₂ _ _ ?_ (forall₂_zip_vals tys hfs) ([], pad) ([], pad) ⟨.nil, rfl⟩
+    intro a' a x' x ha hx
+    obtain ⟨hx1, hx2⟩ := hx
+    rw [hx1, ha.2]
+    have key := hf x.1 x'.2 x.2 a.2 hx2
+    refine key.bind' ?_
+    intro r' r hr
+    obtain ⟨c', rest'⟩ := r'
+    obtain ⟨c, rest⟩ := r
+    exact .some ⟨forall₂_append' ha.1 hr.1, hr.2⟩
+  · have h' : ¬ tys.length = fs'.length := by rw [hlen]; exact h
+    rw [if_neg h, if_neg h']
+    exact .none
+
+theorem ValRel.enumParts_orel {ρ : Inj} {v' v : H.Val} (h : ValRel ρ v' v) :
+    ORel (fun (a' a : Nat × Nat × List H.Val) => a'.1 = a.1 ∧ a'.2.1 = a.2.1 ∧ ValsRel ρ a'.2.2 a.2.2)
+      v'.enumParts v.enumParts := by
+  cases h with
+  | int => simp only [H.Val.enumParts]; exact .none
+  | ptr _ => simp only [H.Val.enumParts]; exact .none
+  | agg hs =>
+    rcases hs with _ | ⟨h1, hs⟩
+    · simp only [H.Val.enumParts]; exact .none
+    rcases hs with _ | ⟨h2, hs⟩
+    · simp only [H.Val.enumParts]; exact .none
+    rcases hs with _ | ⟨h3, hs⟩
+    · cases h1 with
+      | int =>
+        cases h2 with
+        | agg hf => simp only [H.Val.enumParts]; exact .some ⟨rfl, rfl, hf⟩
+        | int => simp only [H.Val.enumParts]; exact .none
+        | ptr _ => simp only [H.Val.enumParts]; exact .none
+      | ptr _ => simp only [H.Val.enumParts]; exact .none
+      | agg _ => simp only [H.Val.enumParts]; exact .none
+    · simp only [H.Val.enumParts]; exact .none
+
+/-- The cells of related values at a type, with the same padding bytes, are related. -/
+theorem ValRel.cellsOf_rel (structs : List (String × List Ty)) :
+    ∀ (fuel : Nat) (ty : Ty) {v' v : H.Val}, ValRel ρ v' v → ∀ pad,
+      ORel (CRel ρ) (H.Val.cellsOf structs fuel ty v' pad) (H.Val.cellsOf structs fuel ty v pad) := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro ty v' v hv pad
+    cases ty <;> first
+      | (simp only [H.Val.cellsOf]; exact .some ⟨hv.cells, rfl⟩)
+      | (simp only [H.Val.cellsOf]; exact .none)
+  | succ fuel ih =>
+    intro ty v' v hv pad
+    cases ty with
+    | int _ | ptr _ | objRef _ => simp only [H.Val.cellsOf]; exact .some ⟨hv.cells, rfl⟩
+    | enum name =>
+      unfold H.Val.cellsOf
+      have ho := hv.enumParts_orel
+      revert ho
+      generalize v'.enumParts = e1
+      generalize v.enumParts = e2
+      intro ho
+      cases ho with
+      | none => exact .none
+      | @some a' a hh =>
+        obtain ⟨b', t', fs'⟩ := a'
+        obtain ⟨b, t, fs⟩ := a
+        obtain ⟨hb, ht', hfs⟩ := hh
+        dsimp only at hb ht' hfs
+        subst hb
+        subst ht'
+        refine ORel.bind_same _ fun p => ?_
+        obtain ⟨tb, vs⟩ := p
+        by_cases ht : t' < vs.length
+        · simp only [ht, if_true]
+          refine ORel.bind_same _ fun tys => ?_
+          refine (cellsFold_rel (fun t v' v pad hv => ih t hv pad) tys hfs pad).bind' ?_
+          rintro ⟨cs', rest'⟩ ⟨cs, rest⟩ ⟨hcs, hrest⟩
+          dsimp only at hcs hrest
+          subst hrest
+          have hl : cs'.length = cs.length := hcs.length_eq
+          refine ORel.bind_same _ fun total => ?_
+          try dsimp only
+          try simp only [hl]
+          split
+          · exact .some ⟨forall₂_append' (forall₂_append' (ValRel.cells (ValRel.int)) hcs)
+              (forall₂_map_rel (MByteRel ρ) (fun x => H.MByte.unw x) (fun x => H.MByte.unw x)
+                (fun _ => .unw) _), rfl⟩
+          · exact .none
+        · simp only [ht, if_false]
+          exact .none
+    | struct _ | array _ _ | unit | constRef _ =>
+      all_goals
+        unfold H.Val.cellsOf
+        cases hv with
+        | int => exact .none
+        | ptr _ => exact .none
+        | agg hs =>
+          try dsimp only
+          cases hF : Ty.fieldTys structs _ with
+          | none => exact .none
+          | some tys =>
+            try dsimp only
+            exact cellsFold_rel (fun t v' v pad hv => ih t hv pad) tys hs pad
+
+/-- A load that demands the cells it reads to be written, from related blocks, is `ub` in the output
+    exactly when it is in the input, and gives related values (and the same size) otherwise. -/
+theorem StRel.loadV_rel (hs : StRel ρ st' st) (structs : List (String × List Ty)) {b' b : Nat}
+    (hm : ρ.map b' = some b) :
+    ∀ (fuel o : Nat) (ty : Ty),
+      ORel (LoadRel ρ) (st'.loadV structs b' fuel o ty) (st.loadV structs b fuel o ty) := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro o ty
+    cases ty with
+    | int n | ptr t | objRef t =>
+      simp only [H.State.loadV]
+      rw [forall₂_all_written (hs.cellsAt_rel hm o 32)]
+      split
+      · exact (hs.load_rel hm o _).map' fun v' v hv => ⟨hv, rfl⟩
+      · exact .none
+    | _ => simp only [H.State.loadV]; exact .none
+  | succ fuel ih =>
+    intro o ty
+    cases ty with
+    | int n | ptr t | objRef t =>
+      simp only [H.State.loadV]
+      rw [forall₂_all_written (hs.cellsAt_rel hm o 32)]
+      split
+      · exact (hs.load_rel hm o _).map' fun v' v hv => ⟨hv, rfl⟩
+      · exact .none
+    | enum name =>
+      unfold H.State.loadV
+      refine ORel.bind_same _ fun p => ?_
+      obtain ⟨tb, vs⟩ := p
+      refine (ih o (.int tb)).bind' ?_
+      rintro ⟨tag', m'⟩ ⟨tag, m⟩ ⟨hv, hmm⟩
+      try dsimp only at hv hmm
+      cases hv with
+      | @int bits t =>
+        by_cases ht : t < vs.length
+        · simp only [ht, if_true]
+          refine ORel.bind_same _ fun tys => ?_
+          refine (foldlM_accRel (ρ := ρ) _ _ (fun acc' acc t hacc => ?_) tys ([], 0) ([], 0)
+            ⟨.nil, rfl⟩).bind' fun r' r hr => ?_
+          · have h1 := ih (o + 32 + acc.2) t
+            rw [hacc.2]
+            refine h1.bind' ?_
+            rintro ⟨v', m'⟩ ⟨v, m⟩ ⟨hv, hmm⟩
+            dsimp only at hv hmm
+            exact .some ⟨ValsRel.append hacc.1 (.cons hv .nil), by simp [hmm]⟩
+          · rcases r' with ⟨vs', n'⟩
+            rcases r with ⟨vs, n⟩
+            obtain ⟨hv, hn⟩ := hr
+            refine ORel.bind_same _ fun total => ?_
+            exact .some ⟨.agg (.cons .int (.cons (.agg hv) .nil)), rfl⟩
+        · simp only [ht, if_false]
+          exact .none
+      | ptr _ => exact .none
+      | agg _ => exact .none
+    | _ =>
+      all_goals
+        simp only [H.State.loadV]
+        refine ORel.bind_same _ fun tys => ?_
+        refine (foldlM_accRel (ρ := ρ) _ _ (fun acc' acc t hacc => ?_) tys ([], 0) ([], 0)
+          ⟨.nil, rfl⟩).bind' fun r' r hr => ?_
+        · try dsimp only
+          have h1 := ih (o + acc.2) t
+          rw [hacc.2]
+          refine h1.bind' ?_
+          rintro ⟨v', m'⟩ ⟨v, m⟩ ⟨hv, hmm⟩
+          dsimp only at hv hmm ⊢
+          exact .some ⟨ValsRel.append hacc.1 (.cons hv .nil), by simp [hmm]⟩
+        · rcases r' with ⟨vs', n'⟩
+          rcases r with ⟨vs, n⟩
+          obtain ⟨hv, hn⟩ := hr
+          exact .some ⟨.agg hv, hn⟩
+
 /-- Every instruction other than `alloca`, `evm_malloc` and `call` (which the relation runs) of
     related environments and states ends related, at the same world: the output's result is
     stuck (it has no run), or the input's is the same exit or `ub`, or gives related values in
@@ -1972,7 +2183,32 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
               | some hp => exact IResRel.ok (.cons hp.1 .nil) hs
             · exact True.intro
       · exact True.intro
-    · exact True.intro
+    · split
+      · split
+        · rename_i n hn
+          have hr := hs.range_rel hxr n
+          revert hr
+          generalize st'.range x' n = r1
+          generalize st.range x n = r2
+          intro hr
+          cases hr with
+          | none => exact True.intro
+          | some hrr =>
+            cases hrr with
+            | empty => exact True.intro
+            | «at» hm =>
+              rename_i b' b o
+              dsimp only
+              have hl := hs.loadV_rel c.structs hm H.sizeFuel o ty
+              revert hl
+              generalize st'.loadV c.structs _ H.sizeFuel _ ty = l1
+              generalize st.loadV c.structs _ H.sizeFuel _ ty = l2
+              intro hl
+              cases hl with
+              | none => exact True.intro
+              | some hp => exact IResRel.ok (.cons hp.1 .nil) hs
+        · exact True.intro
+      · exact True.intro
   | objStore ty obj val =>
     simp only [H.stepInst]
     osplit hxr
@@ -1987,6 +2223,23 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
         · rename_i n hn
           rsplit hxr with hrr
           exact IResRel.ok .nil (hs.write hrr hyr.cells)
+        · exact True.intro
+      · exact True.intro
+    · exact True.intro
+  | objStoreV ty obj val =>
+    simp only [H.stepInst]
+    osplit hxr
+    split
+    · rename_i y' hy'
+      obtain ⟨y, hy, hyr⟩ := evalOp_rel he hy'
+      rw [hy]
+      dsimp only
+      rw [hyr.fitsIn_eq c.structs ty]
+      split
+      · split
+        · rename_i n hn
+          rsplit hxr with hrr
+          exact True.intro
         · exact True.intro
       · exact True.intro
     · exact True.intro
@@ -2246,6 +2499,47 @@ theorem sres_ok {ρ ρ' : Inj} (hle : Inj.le ρ ρ') {vs' vs : List H.Val} {st' 
 theorem sres_halt {ρ : Inj} {o' o : H.Outcome} (h : o' = o) :
     (Rel.injSub c I).sres ρ (.halt o') (.halt o) := h
 
+/-- The store of a value at a type that holds an enum, with its padding bytes, is matched by the same store
+    in the related input (the bytes are the same): its range, and its cells, related. -/
+theorem objStoreEnum_data (hs : StRel ρ st' st) {e' e : H.HEnv} (he : EnvRel ρ e' e) {s : H.HStmt}
+    {ty : Ty} {obj val : Operand} {x' y' : H.Val} {n : Nat} {r' : H.Range} {pad : List UInt8}
+    {cs' : List H.MByte}
+    (hsi : s.inst = .objStoreV ty obj val) (hx : H.evalOp e' obj = some x') (hxs : x'.isScalar = true)
+    (hy : H.evalOp e' val = some y')
+    (hty : (!H.Ty.hType c.structs H.sizeFuel ty && H.Ty.vType c.structs H.sizeFuel ty &&
+      y'.fitsIn c.structs ty) = true)
+    (hn : H.sizeOf c.structs H.sizeFuel ty = some n) (hr : st'.range x' n = some r')
+    (hc : H.Val.cellsOf c.structs H.sizeFuel ty y' pad = some (cs', [])) :
+    ∃ r cs, HStep c I e st s (.ok [] (st.write r cs)) ∧ RangeRel ρ r' r ∧
+      List.Forall₂ (MByteRel ρ) cs' cs := by
+  obtain ⟨x, hx2, hxr⟩ := evalOp_rel he hx
+  obtain ⟨y, hy2, hyr⟩ := evalOp_rel he hy
+  obtain ⟨r, hr2, hrr⟩ := StRel.range_some hs hxr hr
+  rw [hyr.fitsIn_eq c.structs] at hty
+  have hcr := ValRel.cellsOf_rel (ρ := ρ) c.structs H.sizeFuel ty hyr pad
+  rw [hc] at hcr
+  generalize hb : H.Val.cellsOf c.structs H.sizeFuel ty y pad = o2 at hcr
+  cases hcr with
+  | @some a' a hh =>
+    obtain ⟨cs, rest⟩ := a
+    obtain ⟨hcs, hrest⟩ := hh
+    dsimp only at hcs hrest
+    subst hrest
+    exact ⟨r, cs, .objStoreEnum hsi hx2 (by rw [← hxr.isScalar_eq]; exact hxs) hy2 hty hn hr2 hb, hrr, hcs⟩
+
+theorem hstep_objStoreEnum_rel (hs : StRel ρ st' st) {e' e : H.HEnv} (he : EnvRel ρ e' e) {s : H.HStmt}
+    {ty : Ty} {obj val : Operand} {x' y' : H.Val} {n : Nat} {r' : H.Range} {pad : List UInt8}
+    {cs' : List H.MByte}
+    (hsi : s.inst = .objStoreV ty obj val) (hx : H.evalOp e' obj = some x') (hxs : x'.isScalar = true)
+    (hy : H.evalOp e' val = some y')
+    (hty : (!H.Ty.hType c.structs H.sizeFuel ty && H.Ty.vType c.structs H.sizeFuel ty &&
+      y'.fitsIn c.structs ty) = true)
+    (hn : H.sizeOf c.structs H.sizeFuel ty = some n) (hr : st'.range x' n = some r')
+    (hc : H.Val.cellsOf c.structs H.sizeFuel ty y' pad = some (cs', [])) :
+    ∃ r, HStep c I e st s r ∧ (Rel.injSub c I).sres ρ (.ok [] (st'.write r' cs')) r := by
+  obtain ⟨r, cs, hstep, hrr, hcs⟩ := objStoreEnum_data (I := I) hs he hsi hx hxs hy hty hn hr hc
+  exact ⟨_, hstep, sres_ok (Inj.le_refl ρ) .nil (hs.write hrr hcs)⟩
+
 /-- A statement of the output (not a call) is matched by the same statement of the input, at an
     extension of the world: a non-allocating one at the same world, an allocation at the world
     grown by the new pair of ids. -/
@@ -2278,6 +2572,7 @@ theorem hstep_rel (hs : StRel ρ st' st) {e' e : H.HEnv} (he : EnvRel ρ e' e) {
   | objAlloc hsi hn ha hf =>
     obtain ⟨hle, hst, hptr⟩ := hs.allocObj_both _ _ _
     exact ⟨_, .objAlloc hsi hn ha hf, sres_ok hle (.cons hptr .nil) hst⟩
+  | objStoreEnum hsi hx hxs hy hty hn hr hc => exact hstep_objStoreEnum_rel hs he hsi hx hxs hy hty hn hr hc
   | malloc hsi hv hsc hbud ha hf =>
     rename_i a₀ v₀ addr fresh
     obtain ⟨v, hv2, hvr⟩ := evalOp_rel he hv

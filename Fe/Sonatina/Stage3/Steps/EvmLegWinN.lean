@@ -72,6 +72,11 @@ theorem exec_win {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} :
         | alloca hs => exact absurd hs (hna _).1
         | malloc hs => exact absurd hs (hnm _)
         | objAlloc hs => exact absurd hs (hna _).2
+        | objStoreEnum hs' =>
+          simp only [Lang.bindV, hSyn, HLang] at hb
+          rw [AdceH.bindVals_iff] at hb
+          obtain ⟨hl, -⟩ := hb
+          simp at hl
       have hst1 : st₁ = st := hs _ _ _ _ hok
       subst hst1
       have hb' := hb
