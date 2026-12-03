@@ -685,7 +685,7 @@ theorem callWin_spec {cx : Cx} {s : HStmt} {g : String} {args : List Operand} {g
       zs = h.os ++ h.cs ++ h.ds' ++ h.ls ∧ a = al.length ∧ s.dsts.map (·.2) = gp.inRets ∧
       args.length = gp.args.length ∧ h.os.length = gp.outTys.length ∧
       h.ds'.length = gp.outRetTys.length ∧ (s.dsts.map (·.1)).Nodup ∧
-      (∀ x ∈ h.os ++ h.cs, ∀ p ∈ cx.ren, p.2 ≠ x) := by
+      (∀ x ∈ h.os ++ h.cs, ∀ p ∈ cx.ren, p.2 ≠ x) ∧ (∀ o ∈ args, ∀ x ∈ o.ids, x ∉ cx.hints.foldParams) := by
   unfold Cx.callWin at hw
   split at hw
   · cases hw
@@ -694,32 +694,40 @@ theorem callWin_spec {cx : Cx} {s : HStmt} {g : String} {args : List Operand} {g
     · cases hw
     · rename_i h2
       split at hw
-      · rename_i cps newArgs lds al us' hcp hres
-        split at hw
-        · cases hw
-        · rename_i h3
-          dsimp only at hw
-          split at hw
-          · rename_i h4
-            simp only [Except.ok.injEq, Prod.mk.injEq] at hw
-            obtain ⟨hr, ha, hz, hu⟩ := hw
-            subst ha hz hu
-            have h4' := of_decide_eq_true h4
-            simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, bne_iff_ne, ne_eq, beq_iff_eq,
-              decide_eq_true_eq, decide_eq_false_iff_not, not_not, Bool.not_eq_true] at h2 h1
-            refine ⟨cps, newArgs, lds, al, hcp, hres, ?_, rfl, rfl, ?_, h2.1.1.1, h2.1.1.2, h2.1.2, h2.2, ?_⟩
-            · rw [← List.take_append_drop _ out, h4', hr]
-            · simpa using h1
-            · intro x hx p hp
-              have h3' : ((h.os ++ h.cs).all fun x => !(cx.ren.any fun p => p.2 == x)) = true := by
-                generalize ((h.os ++ h.cs).all fun x => !(cx.ren.any fun p => p.2 == x)) = X at h3 ⊢
-                cases X <;> simp_all
-              rw [List.all_eq_true] at h3'
-              have h5 := h3' x hx
-              simp only [Bool.not_eq_true', List.any_eq_false, beq_iff_eq] at h5
-              exact fun e => h5 p hp e
-          · cases hw
       · cases hw
+      · rename_i h2b
+        split at hw
+        · rename_i cps newArgs lds al us' hcp hres
+          split at hw
+          · cases hw
+          · rename_i h3
+            dsimp only at hw
+            split at hw
+            · rename_i h4
+              simp only [Except.ok.injEq, Prod.mk.injEq] at hw
+              obtain ⟨hr, ha, hz, hu⟩ := hw
+              subst ha hz hu
+              have h4' := of_decide_eq_true h4
+              simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, bne_iff_ne, ne_eq, beq_iff_eq,
+                decide_eq_true_eq, decide_eq_false_iff_not, not_not, Bool.not_eq_true] at h2 h1
+              refine ⟨cps, newArgs, lds, al, hcp, hres, ?_, rfl, rfl, ?_, h2.1.1.1, h2.1.1.2, h2.1.2, h2.2, ?_, ?_⟩
+              · rw [← List.take_append_drop _ out, h4', hr]
+              · simpa using h1
+              · intro x hx p hp
+                have h3' : ((h.os ++ h.cs).all fun x => !(cx.ren.any fun p => p.2 == x)) = true := by
+                  generalize ((h.os ++ h.cs).all fun x => !(cx.ren.any fun p => p.2 == x)) = X at h3 ⊢
+                  cases X <;> simp_all
+                rw [List.all_eq_true] at h3'
+                have h5 := h3' x hx
+                simp only [Bool.not_eq_true', List.any_eq_false, beq_iff_eq] at h5
+                exact fun e => h5 p hp e
+              · intro o ho x hx hxp
+                have hall : (args.all fun o => o.ids.all fun x => !cx.hints.foldParams.contains x) = true := by
+                  simpa using h2b
+                have := List.all_eq_true.mp (List.all_eq_true.mp hall o ho) x hx
+                simp [hxp] at this
+            · cases hw
+        · cases hw
 
 
 end Fe.Sonatina.Stage3.Place.ObjByval

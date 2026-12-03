@@ -7,7 +7,8 @@ Three functions of the `MultiToken` fixture's runtime section (corpus v18, `-O0`
 `obj_byval_abi`: `impl_trait_SafeTransferFrom__decode_from__g8f43` returns an aggregate through a hidden
 output, `decode_from_prechecked_head__g010c` calls it and returns the same way, and `decode_runtime_args__g0ca6`
 calls that one.  `kernel_secCheckUpdate` is the check on the section made of them and a `main`, decided by the
-kernel; `kernel_refines` is what `checkUpdate_sound` gives from it, with no hypothesis but that decision.
+kernel; `kernel_refines` is what `checkUpdate_sound` gives from it, with no hypothesis but that decision.  The same
+for a function with a return fold and one with an entry fold (`kernel_rfold_*`, `kernel_ffold_*`).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.ObjByval.Tests
@@ -490,5 +491,222 @@ theorem kernel_refines :
 /-- The parameters of the called function are in another order: refused. -/
 example : secCheckUpdate (kSec kAPost { kBPost with params := kBPost.params.reverse } kCPost)
     [kAPre, kBPre, kCPre] = false := by decide +kernel
+
+/-! ## The folds on real functions
+
+`impl_Keccak256__new` (`EcrecoverPrecompile`, `feproofs/O0`) is a return fold: the output keeps the load of the hidden
+output's block that the input makes of its root, after the code copy into it.  `encode_single_root_alloc__g1fdd`
+(`tuple_return_abi_params/Info`, `top265-O0`) is an entry fold: the input stores its aggregate parameter in an allocated
+root, and the output takes the parameter's block for the root. -/
+
+def kRStructs : List (String × List Ty) :=
+    [("layout_0", [Fe.Sonatina.Ty.int 64, Fe.Sonatina.Ty.int 64]),
+     ("layout_1", [Fe.Sonatina.Ty.int 64, Fe.Sonatina.Ty.int 64, Fe.Sonatina.Ty.int 64, Fe.Sonatina.Ty.int 64]),
+     ("layout_2", [Fe.Sonatina.Ty.struct "layout_1", Fe.Sonatina.Ty.struct "layout_1", Fe.Sonatina.Ty.struct "layout_1"]),
+     ("layout_3", [Fe.Sonatina.Ty.array (Fe.Sonatina.Ty.int 64) 25, Fe.Sonatina.Ty.int 256]),
+     ("layout_4", [Fe.Sonatina.Ty.int 256, Fe.Sonatina.Ty.int 256, Fe.Sonatina.Ty.int 256]),
+     ("layout_5", [Fe.Sonatina.Ty.int 64, Fe.Sonatina.Ty.int 64, Fe.Sonatina.Ty.int 64, Fe.Sonatina.Ty.int 64]),
+     ("layout_6", [Fe.Sonatina.Ty.int 64, Fe.Sonatina.Ty.struct "layout_5"]),
+     ("layout_7", [Fe.Sonatina.Ty.int 8, Fe.Sonatina.Ty.int 64, Fe.Sonatina.Ty.struct "layout_4"]),
+     ("layout_8", [Fe.Sonatina.Ty.struct "layout_1", Fe.Sonatina.Ty.int 64]),
+     ("layout_9", [Fe.Sonatina.Ty.int 256, Fe.Sonatina.Ty.int 256]),
+     ("layout_10", []),
+     ("layout_11", [Fe.Sonatina.Ty.struct "layout_10", Fe.Sonatina.Ty.int 256]),
+     ("layout_12", [Fe.Sonatina.Ty.int 256, Fe.Sonatina.Ty.int 256]),
+     ("layout_15", [Fe.Sonatina.Ty.struct "layout_1", Fe.Sonatina.Ty.struct "layout_1"]),
+     ("layout_18", [Fe.Sonatina.Ty.array (Fe.Sonatina.Ty.int 64) 5, Fe.Sonatina.Ty.array (Fe.Sonatina.Ty.int 64) 5])]
+
+def kRPre : HFunc :=
+    { name := "impl_Keccak256__new",
+      params := [],
+      rets := [Fe.Sonatina.Ty.struct "layout_3"],
+      blocks := [{ id := 0, phis := [], body := [], term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.jump 1) },
+                 { id := 1,
+                   phis := [],
+                   body := [{ dsts := [(5, Fe.Sonatina.Ty.objRef (Fe.Sonatina.Ty.struct "layout_3"))],
+                              inst := Fe.Sonatina.H.HInst.objAlloc (Fe.Sonatina.Ty.struct "layout_3") },
+                            { dsts := [(6, Fe.Sonatina.Ty.ptr (Fe.Sonatina.Ty.struct "layout_3"))],
+                              inst := Fe.Sonatina.H.HInst.objMaterializeStack
+                                        (Fe.Sonatina.Ty.struct "layout_3")
+                                        (Fe.Sonatina.Operand.var 5) },
+                            { dsts := [(7, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.evm (Fe.Sonatina.EvmOp.codeSize) []) },
+                            { dsts := [],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.evm
+                                          (Fe.Sonatina.EvmOp.codeCopy)
+                                          [Fe.Sonatina.Operand.var 6,
+                                           Fe.Sonatina.Operand.var 7,
+                                           Fe.Sonatina.Operand.imm 256 832]) },
+                            { dsts := [(9, Fe.Sonatina.Ty.struct "layout_3")],
+                              inst := Fe.Sonatina.H.HInst.objLoad
+                                        (Fe.Sonatina.Ty.struct "layout_3")
+                                        (Fe.Sonatina.Operand.var 5) }],
+                   term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.ret [Fe.Sonatina.Operand.var 9]) }] }
+
+def kRPost : HFunc :=
+    { name := "impl_Keccak256__new",
+      params := [(10, Fe.Sonatina.Ty.objRef (Fe.Sonatina.Ty.struct "layout_3"))],
+      rets := [],
+      blocks := [{ id := 0, phis := [], body := [], term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.jump 1) },
+                 { id := 1,
+                   phis := [],
+                   body := [{ dsts := [(6, Fe.Sonatina.Ty.ptr (Fe.Sonatina.Ty.struct "layout_3"))],
+                              inst := Fe.Sonatina.H.HInst.objMaterializeStack
+                                        (Fe.Sonatina.Ty.struct "layout_3")
+                                        (Fe.Sonatina.Operand.var 10) },
+                            { dsts := [(7, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.evm (Fe.Sonatina.EvmOp.codeSize) []) },
+                            { dsts := [],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.evm
+                                          (Fe.Sonatina.EvmOp.codeCopy)
+                                          [Fe.Sonatina.Operand.var 6,
+                                           Fe.Sonatina.Operand.var 7,
+                                           Fe.Sonatina.Operand.imm 256 832]) },
+                            { dsts := [(9, Fe.Sonatina.Ty.struct "layout_3")],
+                              inst := Fe.Sonatina.H.HInst.objLoad
+                                        (Fe.Sonatina.Ty.struct "layout_3")
+                                        (Fe.Sonatina.Operand.var 10) }],
+                   term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.ret []) }] }
+
+def kRSec (f : HFunc) : HSection := ⟨⟨kRStructs, [kMain, f], none, []⟩, "main", []⟩
+
+/-- The step on the section of the function: its output's section, with the function before the pass put back. -/
+theorem kernel_rfold_secCheckUpdate : secCheckUpdate (kRSec kRPost) [kRPre] = true := by
+  decide +kernel
+
+theorem kernel_rfold_checkUpdate :
+    checkUpdate ⟨kRSec kRPost, kRSec kRPost⟩ [kRPre] [kRPre] = true := by
+  decide +kernel
+
+theorem kernel_rfold_refines :
+    ObjRefines ⟨(kRSec kRPost).update [kRPre], (kRSec kRPost).update [kRPre]⟩
+      ⟨kRSec kRPost, kRSec kRPost⟩ :=
+  checkUpdate_sound kernel_rfold_checkUpdate
+
+def kFStructs : List (String × List Ty) :=
+    [("layout_0", [Fe.Sonatina.Ty.int 256, Fe.Sonatina.Ty.int 256, Fe.Sonatina.Ty.int 256]),
+     ("layout_1", [Fe.Sonatina.Ty.int 256]),
+     ("layout_2", [Fe.Sonatina.Ty.int 256]),
+     ("layout_3", [Fe.Sonatina.Ty.struct "layout_0", Fe.Sonatina.Ty.struct "layout_1", Fe.Sonatina.Ty.struct "layout_2"]),
+     ("layout_4", [Fe.Sonatina.Ty.struct "layout_0", Fe.Sonatina.Ty.int 1]),
+     ("layout_5", [Fe.Sonatina.Ty.int 256, Fe.Sonatina.Ty.struct "layout_4"]),
+     ("layout_6", [Fe.Sonatina.Ty.int 256]),
+     ("layout_7", [Fe.Sonatina.Ty.int 256, Fe.Sonatina.Ty.int 256]),
+     ("layout_8", []),
+     ("layout_9", [Fe.Sonatina.Ty.struct "layout_8"])]
+
+def kFPre : HFunc :=
+    { name := "encode_single_root_alloc__g1fdd",
+      params := [(0, Fe.Sonatina.Ty.struct "layout_3")],
+      rets := [Fe.Sonatina.Ty.struct "layout_0"],
+      blocks := [{ id := 0,
+                   phis := [],
+                   body := [{ dsts := [(1, Fe.Sonatina.Ty.objRef (Fe.Sonatina.Ty.struct "layout_3"))],
+                              inst := Fe.Sonatina.H.HInst.objAlloc (Fe.Sonatina.Ty.struct "layout_3") },
+                            { dsts := [],
+                              inst := Fe.Sonatina.H.HInst.objStore
+                                        (Fe.Sonatina.Ty.struct "layout_3")
+                                        (Fe.Sonatina.Operand.var 1)
+                                        (Fe.Sonatina.Operand.var 0) }],
+                   term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.jump 1) },
+                 { id := 1,
+                   phis := [],
+                   body := [{ dsts := [(2, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.call "abi_single_root_size__gb13b" [Fe.Sonatina.Operand.var 1]) },
+                            { dsts := [(3, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.call "allocation_len" [Fe.Sonatina.Operand.var 2]) },
+                            { dsts := [(4, Fe.Sonatina.Ty.struct "layout_0")],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.call "impl_MemBuffer__new" [Fe.Sonatina.Operand.var 3]) },
+                            { dsts := [(5, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.call "impl_MemBuffer__ptr" [Fe.Sonatina.Operand.var 4]) },
+                            { dsts := [(6, Fe.Sonatina.Ty.struct "layout_7")],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.call
+                                          "from_raw_parts"
+                                          [Fe.Sonatina.Operand.var 5, Fe.Sonatina.Operand.var 2]) },
+                            { dsts := [(9, Fe.Sonatina.Ty.struct "layout_7")],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.call
+                                          "tail"
+                                          [Fe.Sonatina.Operand.var 6, Fe.Sonatina.Operand.imm 256 32]) },
+                            { dsts := [(10, Fe.Sonatina.Ty.struct "layout_7")],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.call
+                                          "encode_field__g1fdd"
+                                          [Fe.Sonatina.Operand.var 1,
+                                           Fe.Sonatina.Operand.var 6,
+                                           Fe.Sonatina.Operand.imm 256 0,
+                                           Fe.Sonatina.Operand.var 9]) }],
+                   term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.ret [Fe.Sonatina.Operand.var 4]) }] }
+
+def kFPost : HFunc :=
+    { name := "encode_single_root_alloc__g1fdd",
+      params := [(11, Fe.Sonatina.Ty.objRef (Fe.Sonatina.Ty.struct "layout_3"))],
+      rets := [Fe.Sonatina.Ty.struct "layout_0"],
+      blocks := [{ id := 0, phis := [], body := [], term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.jump 1) },
+                 { id := 1,
+                   phis := [],
+                   body := [{ dsts := [(2, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.call
+                                          "abi_single_root_size__gb13b"
+                                          [Fe.Sonatina.Operand.var 11]) },
+                            { dsts := [(3, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.call "allocation_len" [Fe.Sonatina.Operand.var 2]) },
+                            { dsts := [(4, Fe.Sonatina.Ty.struct "layout_0")],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.call "impl_MemBuffer__new" [Fe.Sonatina.Operand.var 3]) },
+                            { dsts := [(5, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.call "impl_MemBuffer__ptr" [Fe.Sonatina.Operand.var 4]) },
+                            { dsts := [(6, Fe.Sonatina.Ty.struct "layout_7")],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.call
+                                          "from_raw_parts"
+                                          [Fe.Sonatina.Operand.var 5, Fe.Sonatina.Operand.var 2]) },
+                            { dsts := [(9, Fe.Sonatina.Ty.struct "layout_7")],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.call
+                                          "tail"
+                                          [Fe.Sonatina.Operand.var 6, Fe.Sonatina.Operand.imm 256 32]) },
+                            { dsts := [(10, Fe.Sonatina.Ty.struct "layout_7")],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.call
+                                          "encode_field__g1fdd"
+                                          [Fe.Sonatina.Operand.var 11,
+                                           Fe.Sonatina.Operand.var 6,
+                                           Fe.Sonatina.Operand.imm 256 0,
+                                           Fe.Sonatina.Operand.var 9]) }],
+                   term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.ret [Fe.Sonatina.Operand.var 4]) }] }
+
+def kFSec (f : HFunc) : HSection := ⟨⟨kFStructs, [kMain, f], none, []⟩, "main", []⟩
+
+/-- The step on the section of the function: its output's section, with the function before the pass put back. -/
+theorem kernel_ffold_secCheckUpdate : secCheckUpdate (kFSec kFPost) [kFPre] = true := by
+  decide +kernel
+
+theorem kernel_ffold_checkUpdate :
+    checkUpdate ⟨kFSec kFPost, kFSec kFPost⟩ [kFPre] [kFPre] = true := by
+  decide +kernel
+
+theorem kernel_ffold_refines :
+    ObjRefines ⟨(kFSec kFPost).update [kFPre], (kFSec kFPost).update [kFPre]⟩
+      ⟨kFSec kFPost, kFSec kFPost⟩ :=
+  checkUpdate_sound kernel_ffold_checkUpdate
+
+/-- The root of the return fold is not loaded at the end of the block: refused. -/
+example : secCheckUpdate (kRSec { kRPost with blocks := kRPost.blocks.map fun b =>
+    if b.id == 1 then { b with body := b.body.dropLast } else b }) [kRPre] = false := by decide +kernel
+
+/-- The entry fold's output takes another type for the parameter's block: refused. -/
+example : secCheckUpdate (kFSec { kFPost with params := [(11, Fe.Sonatina.Ty.objRef (Fe.Sonatina.Ty.struct "layout_2"))] })
+    [kFPre] = false := by decide +kernel
 
 end Fe.Sonatina.Stage3.Place.ObjByval.Tests
