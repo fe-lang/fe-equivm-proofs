@@ -1233,7 +1233,126 @@ func private %f(v0.i256) -> i256 {
         return v2;
 }
 "
-#guard rejects "evm_code_load" noTypes [codeLoadPre] codeLoadPre
+-- left alone, the `evm_code_load` keeps the id of a result the input has: the pass renames it
+#guard rejects "new id" noTypes [codeLoadPre] codeLoadPre
+
+/-! ## `evm_code_load`: `alloca`, `evm_code_copy`, `mload` (corpus v18, `-O0`) -/
+
+def codeLoadPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v3.*i256 = alloca i256;
+        evm_code_copy v3 v0 32.i256;
+        v5.i256 = mload v3 i256;
+        return v5;
+}
+"
+#guard accepts noTypes [codeLoadPre] codeLoadPost
+-- an immediate offset, the result used afterwards
+#guard accepts noTypes ["
+func private %f(v0.i256) -> i256 {
+    block0:
+        v2.i256 = evm_code_load 64.i256;
+        v3.i256 = add v2 v0;
+        return v3;
+}
+"] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v4.*i256 = alloca i256;
+        evm_code_copy v4 64.i256 32.i256;
+        v5.i256 = mload v4 i256;
+        v3.i256 = add v5 v0;
+        return v3;
+}
+"
+-- two loads, in two blocks
+#guard accepts noTypes ["
+func private %f(v0.i256) -> i256 {
+    block0:
+        v2.i256 = evm_code_load v0;
+        jump block1;
+
+    block1:
+        v3.i256 = evm_code_load v2;
+        v4.i256 = add v3 v2;
+        return v4;
+}
+"] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v5.*i256 = alloca i256;
+        evm_code_copy v5 v0 32.i256;
+        v6.i256 = mload v5 i256;
+        jump block1;
+
+    block1:
+        v7.*i256 = alloca i256;
+        evm_code_copy v7 v6 32.i256;
+        v8.i256 = mload v7 i256;
+        v4.i256 = add v8 v6;
+        return v4;
+}
+"
+-- the scratch pointer is used after the window: hop 1 sees a statement the input lacks, and the third
+-- hop alone refuses a scratch id that the input names
+#guard rejects "statements differ" noTypes [codeLoadPre] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v3.*i256 = alloca i256;
+        evm_code_copy v3 v0 32.i256;
+        v5.i256 = mload v3 i256;
+        mstore v3 v5 i256;
+        return v5;
+}
+"
+def scratchIn : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i256 = add v0 v0;
+        v2.i256 = evm_code_load v0;
+        v4.i256 = add v1 v2;
+        return v4;
+}
+"
+def scratchOut : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i256 = add v0 v0;
+        v1.*i256 = alloca i256;
+        evm_code_copy v1 v0 32.i256;
+        v2.i256 = mload v1 i256;
+        v4.i256 = add v1 v2;
+        return v4;
+}
+"
+#guard (CodeLoad.whyFunc (outOf noTypes scratchIn) (outOf noTypes scratchOut)).any (has · "scratch id")
+#guard (CodeLoad.whyFunc (outOf noTypes scratchIn) (outOf noTypes (scratchOut.replace "v1.*i256 = alloca" "v7.*i256 = alloca"
+  |>.replace "copy v1 v0" "copy v7 v0" |>.replace "mload v1" "mload v7" |>.replace "add v1 v2" "add v1 v2"))).isNone
+-- the copy reads another offset, copies another length, or the load another type
+#guard rejects "differs" noTypes [codeLoadPre] (codeLoadPost.replace "evm_code_copy v3 v0 32.i256" "evm_code_copy v3 5.i256 32.i256")
+#guard rejects "differs" noTypes [codeLoadPre] (codeLoadPost.replace "evm_code_copy v3 v0 32.i256" "evm_code_copy v3 v0 31.i256")
+#guard rejects "differs" noTypes [codeLoadPre] (codeLoadPost.replace "alloca i256" "alloca i128")
+-- the load reads another block than the copy wrote
+#guard rejects "differs" noTypes [codeLoadPre] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v3.*i256 = alloca i256;
+        v4.*i256 = alloca i256;
+        evm_code_copy v3 v0 32.i256;
+        v5.i256 = mload v4 i256;
+        return v5;
+}
+"
+-- an offset that is not below `2^256`, and a declaration of more than 256 bits, which the reader does
+-- not parse: the check refuses them
+#guard !CodeLoad.immOk (.imm 256 (2 ^ 256))
+#guard CodeLoad.immOk (.imm 256 (2 ^ 256 - 1))
+#guard (CodeLoad.bodyOk [CodeLoad.cl 1 (.imm 256 (2 ^ 256))]
+    (CodeLoad.win 9 (.imm 256 (2 ^ 256)) 1)).toOption.isNone
+#guard (CodeLoad.bodyOk [CodeLoad.cl 1 (.imm 256 5)] (CodeLoad.win 9 (.imm 256 5) 1)).toOption == some [9]
+#guard !CodeLoad.declsWB ⟨"f", [(0, .int 257)], [], []⟩
+#guard CodeLoad.declsWB ⟨"f", [(0, .int 256), (1, .ptr (.int 8))], [], []⟩
 
 
 /-! ## Tier C: narrow operations, `sext`, narrow overflow operations -/

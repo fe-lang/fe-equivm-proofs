@@ -819,6 +819,22 @@ theorem classify_scmpN {structs : List (String × List Ty)} {D : List (Nat × Ty
        simp_all)
     | (simp at h; done)
 
+theorem classify_codeLoad {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
+    {d : Nat} {off : Operand} (h : classify structs D s = .ok (.codeLoad d off)) :
+    s.dsts = [(d, .int 256)] ∧ s.inst = .base (.evm .codeLoad [off]) ∧ opBits D off = some 256 := by
+  unfold classify at h
+  split at h <;> first
+    | cls_close
+    | (rename_i d₀ off₀ h1 h2
+       split at h
+       · next hc =>
+         simp only [Except.ok.injEq, RK.codeLoad.injEq] at h
+         obtain ⟨rfl, rfl⟩ := h
+         simp only [beq_iff_eq] at hc
+         exact ⟨h1, h2, hc⟩
+       · simp at h)
+    | (simp at h; done)
+
 theorem classify_ctzW {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
     {d k : Nat} {a : Operand} (h : classify structs D s = .ok (.ctzW d k a)) :
     s.dsts = [(d, .int k)] ∧ s.inst = .base (.ctz a) ∧ opBits D a = some k ∧

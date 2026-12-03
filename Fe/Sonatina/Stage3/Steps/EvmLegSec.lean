@@ -1,5 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.EvmLegFunc
 import Fe.Sonatina.Stage3.Steps.FoldConst
+import Fe.Sonatina.Stage3.Steps.CodeLoad
 import Fe.Sonatina.Stage3.Place.Globals
 
 /-!
@@ -114,10 +115,12 @@ theorem legSecCheck_globalsRead {S S' : HSection} (h : legSecCheck S S' = true) 
 /-! ## The three hops
 
 `evm_legalize` is checked as the relation of `EvmLeg` (`legSecWhy`), from the input to an inferred
-section `S₁` that names the folded overflow flags (`foldSec`), then `FoldConst` from `S₁` to the output.
-The inferred section is the output's, with the statements `z = ne 0 0` put back where a product by a power of
-two lost its flag and the branch on it restored; it is a function of the input and the output, and nothing is
-assumed of it: both hops are checked. -/
+section `S₁` that names the folded overflow flags (`foldSec`), then `FoldConst` from `S₁` to a second
+inferred section `S₂`, the output with each `evm_code_load` window collapsed (`CodeLoad.unfoldSec`), then
+`CodeLoad` from `S₂` to the output.  `S₂` is the output with each window `alloca`, `evm_code_copy`, `mload`
+collapsed to the `evm_code_load` it expands; `S₁` is `S₂` with the statements `z = ne 0 0` put back where a
+product by a power of two lost its flag and the branch on it restored.  Both are functions of the input and
+the output, and nothing is assumed of them: all three hops are checked. -/
 
 /-- The output section `S'` as `EvmLeg` reads it against `S`: with the statements of the folded flags put
     back in each function (`foldFunc`). -/
@@ -127,7 +130,9 @@ def foldSec (S S' : HSection) : HSection :=
 
 /-- Why `S'` is not `S` legalized: the first hop that refuses, with the function and the reason. -/
 def secWhy (S S' : HSection) : Option (String × String) :=
-  legSecWhy S (foldSec S S') <|> FoldConst.secWhy (foldSec S S') S'
+  legSecWhy S (foldSec S (CodeLoad.unfoldSec S S')) <|>
+    FoldConst.secWhy (foldSec S (CodeLoad.unfoldSec S S')) (CodeLoad.unfoldSec S S') <|>
+    CodeLoad.secWhy (CodeLoad.unfoldSec S S') S'
 
 /-- `S'` is `S` legalized. -/
 def secCheck (S S' : HSection) : Bool := (secWhy S S').isNone
@@ -136,20 +141,26 @@ def secCheck (S S' : HSection) : Bool := (secWhy S S').isNone
 def check (h h' : H.Object) : Bool := secCheck h.init h'.init && secCheck h.runtime h'.runtime
 
 theorem secWhy_none {S S' : HSection} (h : secWhy S S' = none) :
-    legSecWhy S (foldSec S S') = none ∧ FoldConst.secWhy (foldSec S S') S' = none := by
+    legSecWhy S (foldSec S (CodeLoad.unfoldSec S S')) = none ∧
+      FoldConst.secWhy (foldSec S (CodeLoad.unfoldSec S S')) (CodeLoad.unfoldSec S S') = none ∧
+      CodeLoad.secWhy (CodeLoad.unfoldSec S S') S' = none := by
   unfold secWhy at h
-  cases h1 : legSecWhy S (foldSec S S') with
+  cases h1 : legSecWhy S (foldSec S (CodeLoad.unfoldSec S S')) with
   | some r => simp [h1] at h
   | none =>
     rw [h1] at h
-    exact ⟨rfl, by simpa using h⟩
+    cases h2 : FoldConst.secWhy (foldSec S (CodeLoad.unfoldSec S S')) (CodeLoad.unfoldSec S S') with
+    | some r => simp [h2] at h
+    | none =>
+      rw [h2] at h
+      exact ⟨rfl, rfl, by simpa using h⟩
 
 /-- The section after the pass refines the section before it. -/
 theorem secCheck_sound {S S' : HSection} (h : secCheck S S' = true) :
     H.SecRefines S S' := by
-  obtain ⟨h1, h2⟩ := secWhy_none (by simpa [secCheck] using h)
+  obtain ⟨h1, h2, h3⟩ := secWhy_none (by simpa [secCheck] using h)
   exact (legSecCheck_sound (by simpa [legSecCheck] using h1)).trans
-    (FoldConst.secWhy_sound h2 rfl rfl rfl)
+    ((FoldConst.secWhy_sound h2 rfl rfl rfl).trans (CodeLoad.secWhy_sound h3 rfl rfl rfl))
 
 /-- The object after the pass refines the object before it. -/
 theorem check_sound {h h' : H.Object} (hc : check h h' = true) :
@@ -163,7 +174,8 @@ theorem check_sound {h h' : H.Object} (hc : check h h' = true) :
 theorem secCheck_globalsRead {S S' : HSection} (h : secCheck S S' = true) {code : ByteArray}
     (hr : S'.GlobalsRead code) : S.GlobalsRead code := by
   obtain ⟨h1, -⟩ := secWhy_none (by simpa [secCheck] using h)
-  exact legSecCheck_globalsRead (S' := foldSec S S') (by simpa [legSecCheck] using h1) hr
+  exact legSecCheck_globalsRead (S' := foldSec S (CodeLoad.unfoldSec S S'))
+    (by simpa [legSecCheck] using h1) hr
 
 theorem check_globalsRead {h h' : H.Object} (hc : check h h' = true) {rc ic : ByteArray}
     (hr : h'.runtime.GlobalsRead rc ∧ h'.init.GlobalsRead ic) :
@@ -174,9 +186,11 @@ theorem check_globalsRead {h h' : H.Object} (hc : check h h' = true) {rc ic : By
 /-- Why the function `f'` is not `f` legalized by the hops, in the module `M` of the input, the output's
     struct types `structs'` read by the second hop's dead code check (for the tests and the corpus counts). -/
 def whyFuncFull (M : HModule) (structs' : List (String × List Ty)) (f f' : HFunc) : Option String :=
-  whyFunc M f (foldFunc M.structs f f') <|>
-    (if decide (foldFunc M.structs f f' = f') || FoldConst.checkFunc structs' (foldFunc M.structs f f') f'
-      then none else some "a folded flag differs")
+  let g := CodeLoad.unfoldFunc f f'
+  whyFunc M f (foldFunc M.structs f g) <|>
+    (if decide (foldFunc M.structs f g = g) || FoldConst.checkFunc structs' (foldFunc M.structs f g) g
+      then none else some "a folded flag differs") <|>
+    (if decide (f' = g) then none else CodeLoad.whyFunc g f')
 
 /-- `f'` is `f` legalized by the hops. -/
 def checkFuncFull (M : HModule) (structs' : List (String × List Ty)) (f f' : HFunc) : Bool :=

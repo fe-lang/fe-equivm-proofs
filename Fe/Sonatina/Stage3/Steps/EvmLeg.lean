@@ -39,7 +39,7 @@ sign-extended, then `slt`/`sgt`; `sle`/`sge` add `is_zero`).  The proofs of the 
 
 What the checker still rejects, with the reason: `neg`, division and `clz` on narrow values, a changed
 struct table (tier 2), the signed overflow operations, `evm_sdiv`/`evm_smod` (the pass copies them to a
-new id), `evm_sdivo`, `evm_code_load` (an added `alloca`), `select` (the pass lowers it to
+new id), `evm_sdivo`, `select` (the pass lowers it to
 `xor`/`and`/`xor`, which drops a pointer's origin: **not provable as H stands**), generic division
 (stuck in H), `sat`, and the `umulo` whose flag the pass folds into a later statement.
 
@@ -245,7 +245,7 @@ def inPlaceWhy (structs : List (String × List Ty)) (M : HModule) (D : List (Nat
   | .base (.sat ..) => some "a saturating operation"
   | .base (.select ..) => some "select (lowered to xor/and/xor, which drops a pointer's origin)"
   | .base (.evm op args) =>
-    if op == .codeLoad then some "evm_code_load (the pass allocates a scratch slot)"
+    if op == .codeLoad then some "an evm_code_load that is not one i256 result of a word operand"
     else match op.arity with
       | none => some "an EVM operation H does not define"
       | some (n, r) =>
@@ -376,6 +376,9 @@ inductive RK where
   /-- `d.iK = ctz a`, `K` narrow or 256: `f = xor a (2^K-1)` (`not a` at 256 bits), `b = sub a 1`, `l = and b f`,
       `c = clz l` and `d' = sub 256 c` (`ctzWin`). -/
   | ctzW (d k : Nat) (a : Operand)
+  /-- `d.i256 = evm_code_load off`: one statement with the result renamed (the pass writes `alloca`, `evm_code_copy`,
+      `mload` for it, which the `CodeLoad` hop reads back). -/
+  | codeLoad (d : Nat) (off : Operand)
   /-- `d.i1 = mload a i1`: an `i256` load into a temporary, then `trunc_nuw` of it to `i1`. -/
   | loadB (d : Nat) (a : Operand)
   /-- `d.iN = trunc_nuw x iN` with `x` a word and `N` narrow: `or x 0` (the check is dropped). -/
@@ -679,6 +682,9 @@ def classify (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HS
   | [], .base (.mstore a x (.int 1)) => .ok (classifyStoreB D a x)
   | [(d, τ)], .bswap a => .ok (classifyBswap D d τ a)
   | [(d, τ)], .base (.ctz a) => .ok (classifyCtz D d τ a)
+  | [(d, .int 256)], .base (.evm .codeLoad [off]) =>
+    if opBits D off == some 256 then .ok (.codeLoad d off)
+    else .error "an evm_code_load of an operand that is not a word"
   | [(d, τ)], i => .ok (classifySame D d τ i)
   | _, _ => .ok .inPlace
 
@@ -715,6 +721,7 @@ def RK.winLen : RK → Nat
   | .storeB .. => 2
   | .bswapN _ k _ => 5 * (bsHalves k).length
   | .ctzW .. => 5
+  | .codeLoad .. => 1
   | .scmpN _ _ .slt .. | .scmpN _ _ .sgt .. => 5
   | .scmpN .. => 6
   | .sext _ _ m _ => if m == 256 then 2 else 3
@@ -735,6 +742,7 @@ def RK.renPairs : RK → List Nat → List (Nat × Nat)
   | .loadB d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
   | .bswapN d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
   | .ctzW d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
+  | .codeLoad d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
   | .scmpN d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
   | .ovfN _ d f .., ids => match ids with | [_, i, j] => [(d, i), (f, j)] | _ => []
   | .mkAgg .., _ | .ext .., _ | .same .., _ | .loadAgg .., _ | .storeB .., _ => []
@@ -923,6 +931,7 @@ def expectWins (bnd : List (Nat × Nat)) (ρ : Nat → Nat) : RK → List Nat �
       [sextWin k (wop ρ a) t₁ u₁ ++ sextWin k (wop ρ b) t₂ u₂ ++
         [⟨[(z, .int 1)], .base (.cmp .sgt (.var u₁) (.var u₂))⟩, ⟨[(d', .int 1)], .base (.isZero (.var z))⟩]]
     else []
+  | .codeLoad _ off, [d'] => [[⟨[(d', .int 256)], .base (.evm .codeLoad [wop ρ off])⟩]]
   | .ctzW _ k a, [i₁, i₂, i₃, i₄, i₅] =>
     if decide [i₁, i₂, i₃, i₄, i₅].Nodup then [ctzWin k (wop ρ a) i₁ i₂ i₃ i₄ i₅] else []
   | .bswapN _ k a, ids =>
