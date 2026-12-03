@@ -39,12 +39,10 @@ structure SecReport where
   /-- Of the accepted, those that keep their signature. -/
   callerOnly : Nat := 0
   planned : Nat := 0
-  /-- Of the accepted planned functions: by-value parameters loaded, folded; hidden outputs stored, folded;
-      rewritten calls. -/
+  /-- Of the accepted planned functions: by-value parameters loaded; hidden outputs stored; rewritten
+      calls. -/
   nLoad : Nat := 0
-  nFold : Nat := 0
   nStore : Nat := 0
-  nRFold : Nat := 0
   nCalls : Nat := 0
   refused : List (String × String) := []
   uAccepted : Nat := 0
@@ -92,13 +90,8 @@ def reportSec (st : SecTexts) : SecReport :=
               | none => { r with callerOnly := r.callerOnly + 1 }
               | some p =>
                 let bv := match paramsOk p f.params f'.params with | .ok (_, bv) => bv | .error _ => []
-                let hid := match paramsOk p f.params f'.params with | .ok (h, _) => h | .error _ => []
-                let hints := infer sigMap bv hid f f'
-                let nl := hints.loads.length
-                let nf := hints.folds.length
-                let nr := hints.rfolds.length
-                let r := { r with nLoad := r.nLoad + nl, nFold := r.nFold + nf }
-                { r with nRFold := r.nRFold + nr, nStore := r.nStore + p.outTys.length - nr }
+                let hints := infer sigMap bv f f'
+                { r with nLoad := r.nLoad + hints.loads.length, nStore := r.nStore + p.outTys.length }
             else { r with uAccepted := r.uAccepted + 1 }
           | some w =>
             if isCh then { r with refused := r.refused ++ [(n, w)] }

@@ -572,4 +572,148 @@ theorem exec_results {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (
           · simp at hres
 
 
+
+/-- The block ids `b, b + 1, …`, `n` of them. -/
+def outBlocks : Nat → Nat → List Nat
+  | _, 0 => []
+  | b, n + 1 => b :: outBlocks (b + 1) n
+
+theorem outBlocks_length : ∀ (b n : Nat), (outBlocks b n).length = n
+  | _, 0 => rfl
+  | b, n + 1 => by simp [outBlocks, outBlocks_length (b + 1) n]
+
+theorem mem_outBlocks : ∀ {b n x : Nat}, x ∈ outBlocks b n ↔ b ≤ x ∧ x < b + n
+  | b, 0, x => by simp [outBlocks]
+  | b, n + 1, x => by
+    simp only [outBlocks, List.mem_cons, mem_outBlocks (b := b + 1) (n := n)]
+    omega
+
+theorem outBlocks_nodup : ∀ (b n : Nat), (outBlocks b n).Nodup
+  | _, 0 => List.nodup_nil
+  | b, n + 1 => by
+    simp only [outBlocks, List.nodup_cons]
+    exact ⟨fun h => by have := mem_outBlocks.mp h; omega, outBlocks_nodup (b + 1) n⟩
+
+theorem freshFrom_spec {structs : List (String × List Ty)} {st : H.State} {env : HEnv} :
+    ∀ (l : List (Nat × Ty)) (b : Nat), FreshFrom structs st env b l →
+      List.Forall₂ (fun o bb => env[o]? = some (.ptr bb 0)) (l.map (·.1)) (outBlocks b l.length) ∧
+      List.Forall₂ (fun bb T => ∃ blk, st.blocks[bb]? = some blk ∧ FreshBlk structs T blk)
+        (outBlocks b l.length) (l.map (·.2))
+  | [], _, _ => ⟨.nil, .nil⟩
+  | (o, T) :: l, b, ⟨h1, h2, h3⟩ => by
+    obtain ⟨a1, a2⟩ := freshFrom_spec l (b + 1) h3
+    simp only [List.map_cons, List.length_cons, outBlocks]
+    exact ⟨.cons h1 a1, .cons h2 a2⟩
+
+theorem forall₂_zip_fst {α β γ : Type} {P : α → β → Prop} :
+    ∀ {l₁ : List α} {l₂ : List γ} {ys : List β}, l₂.length = l₁.length → List.Forall₂ P l₁ ys →
+      List.Forall₂ (fun p y => P p.1 y) (l₁.zip l₂) ys
+  | [], [], _, _, .nil => .nil
+  | [], _ :: _, _, h, _ => by simp at h
+  | _ :: _, [], _, h, _ => by simp at h
+  | a :: l₁, c :: l₂, _, h, .cons hp hs => .cons hp (forall₂_zip_fst (by simpa using h) hs)
+
+/-- Binding values is checking each fits its id's type. -/
+theorem bindVals_fitsEach {structs : List (String × List Ty)} {env env₁ : HEnv} {ds : List (Nat × Ty)}
+    {vs : List H.Val} (h : H.bindVals structs env ds vs = some env₁) :
+    vs.length = ds.length ∧ H.Val.fitsEach structs vs (ds.map (·.2)) = true := by
+  obtain ⟨hl, hf, -⟩ := Cfg.AdceH.bindVals_iff.mp h
+  refine ⟨hl.symm, ?_⟩
+  clear h
+  induction ds generalizing vs with
+  | nil => cases vs <;> simp_all [H.Val.fitsEach]
+  | cons d ds ih =>
+    cases vs with
+    | nil => simp at hl
+    | cons v vs =>
+      simp only [List.zip_cons_cons, List.mem_cons, forall_eq_or_imp, List.map_cons, H.Val.fitsEach,
+        Bool.and_eq_true] at hf ⊢
+      exact ⟨hf.1, ih (by simpa using hl) (fun z hz => hf.2 z hz)⟩
+
+theorem bindVals_of_fitsEach {structs : List (String × List Ty)} {env : HEnv} {ds : List (Nat × Ty)}
+    {vs : List H.Val} (hl : vs.length = ds.length) (hf : H.Val.fitsEach structs vs (ds.map (·.2)) = true) :
+    H.bindVals structs env ds vs = some ((ds.zip vs).foldl (fun e x => e.insert x.1.1 x.2) env) := by
+  refine Cfg.AdceH.bindVals_iff.mpr ⟨hl.symm, ?_, rfl⟩
+  clear env
+  induction ds generalizing vs with
+  | nil => intro z hz; simp at hz
+  | cons d ds ih =>
+    cases vs with
+    | nil => simp at hl
+    | cons v vs =>
+      simp only [List.map_cons, H.Val.fitsEach, Bool.and_eq_true] at hf
+      intro z hz
+      simp only [List.zip_cons_cons, List.mem_cons] at hz
+      rcases hz with rfl | hz
+      · exact hf.1
+      · exact ih (by simpa using hl) hf.2 z hz
+
+/-- The results the convention gives, fit the callee's types if the direct ones do. -/
+theorem retsRel_fitsEach {structs : List (String × List Ty)} {inj : Inj} {st' : H.State} :
+    ∀ {ms : List RetMode} {bs : List Nat} {vs' vs : List H.Val}, RetsRel structs inj st' ms bs vs' vs →
+      H.Val.fitsEach structs vs' (ms.filterMap fun | .direct t => some t | .out _ => none) = true →
+      H.Val.fitsEach structs vs (ms.map RetMode.ty) = true
+  | _, _, _, _, .nil, _ => by simp [H.Val.fitsEach]
+  | _, _, _, _, @RetsRel.direct _ _ _ T ms bs v' v vs' vs hv hr, h => by
+    simp only [List.filterMap_cons, H.Val.fitsEach, Bool.and_eq_true] at h
+    simp only [List.map_cons, H.Val.fitsEach, Bool.and_eq_true, RetMode.ty]
+    exact ⟨by rw [← ValRel.fitsIn_eq structs hv]; exact h.1, retsRel_fitsEach hr h.2⟩
+  | _, _, _, _, @RetsRel.out _ _ _ T ms b bs v vs' vs hl hr, h => by
+    simp only [List.filterMap_cons] at h
+    simp only [List.map_cons, H.Val.fitsEach, Bool.and_eq_true, RetMode.ty]
+    refine ⟨?_, retsRel_fitsEach hr h⟩
+    obtain ⟨n, blk, v', hn, hn0, hht, hblk, hsz, hlt, hw, hload, hrel⟩ := hl
+    rw [← ValRel.fitsIn_eq structs hrel]
+    exact State.loadTy_fitsIn structs st' b sizeFuel T 0 v' n hload
+
+
+/-- What the checker says of the window of a call it accepts. -/
+theorem callWin_spec {cx : Cx} {s : HStmt} {g : String} {args : List Operand} {gp : SigPlan} {h : CallHint}
+    {out rest : List HStmt} {a : Nat} {zs us : List Nat}
+    (hw : cx.callWin s g args gp h out = .ok (rest, a, zs, us)) :
+    ∃ (cps : List HStmt) (newArgs : List Operand) (lds : List HStmt) (al : List (Nat × Nat)),
+      copyStmts cx.rn (args.zip gp.args) h.cs = some (cps, newArgs) ∧
+      cx.resultStmts (s.dsts.zip gp.rets) h.ds' h.os h.ls = some (lds, al, us) ∧
+      out = ((h.os.zip gp.outTys).map (fun p => allocStmt p.1 p.2) ++ cps ++
+        [⟨h.ds'.zip gp.outRetTys, .base (.call g (h.os.map Operand.var ++ newArgs))⟩] ++ lds) ++ rest ∧
+      zs = h.os ++ h.cs ++ h.ds' ++ h.ls ∧ a = al.length ∧ s.dsts.map (·.2) = gp.inRets ∧
+      args.length = gp.args.length ∧ h.os.length = gp.outTys.length ∧
+      h.ds'.length = gp.outRetTys.length ∧ (s.dsts.map (·.1)).Nodup ∧
+      (∀ x ∈ h.os ++ h.cs, ∀ p ∈ cx.ren, p.2 ≠ x) := by
+  unfold Cx.callWin at hw
+  split at hw
+  · cases hw
+  · rename_i h1
+    split at hw
+    · cases hw
+    · rename_i h2
+      split at hw
+      · rename_i cps newArgs lds al us' hcp hres
+        split at hw
+        · cases hw
+        · rename_i h3
+          dsimp only at hw
+          split at hw
+          · rename_i h4
+            simp only [Except.ok.injEq, Prod.mk.injEq] at hw
+            obtain ⟨hr, ha, hz, hu⟩ := hw
+            subst ha hz hu
+            have h4' := of_decide_eq_true h4
+            simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, bne_iff_ne, ne_eq, beq_iff_eq,
+              decide_eq_true_eq, decide_eq_false_iff_not, not_not, Bool.not_eq_true] at h2 h1
+            refine ⟨cps, newArgs, lds, al, hcp, hres, ?_, rfl, rfl, ?_, h2.1.1.1, h2.1.1.2, h2.1.2, h2.2, ?_⟩
+            · rw [← List.take_append_drop _ out, h4', hr]
+            · simpa using h1
+            · intro x hx p hp
+              have h3' : ((h.os ++ h.cs).all fun x => !(cx.ren.any fun p => p.2 == x)) = true := by
+                generalize ((h.os ++ h.cs).all fun x => !(cx.ren.any fun p => p.2 == x)) = X at h3 ⊢
+                cases X <;> simp_all
+              rw [List.all_eq_true] at h3'
+              have h5 := h3' x hx
+              simp only [Bool.not_eq_true', List.any_eq_false, beq_iff_eq] at h5
+              exact fun e => h5 p hp e
+          · cases hw
+      · cases hw
+
+
 end Fe.Sonatina.Stage3.Place.ObjByval
