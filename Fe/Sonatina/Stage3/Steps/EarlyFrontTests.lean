@@ -84,15 +84,29 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
     match Early.Front.why f h with
     | some ("obj_lower", s, r) => unless s == sec && (r.splitOn sub).length > 1 do fail s!"{n}: {s}: {r}"
     | w => fail s!"{n}: why {repr w}"
-  -- `obj_byval_abi` lists 23 functions in `Probe` (Place/Tests): four fold a by-value parameter or a return root, which
-  -- `ObjByval.checkUpdate` refuses with the function and why; `const_data` is unread first (`const.ref`)
+  -- `obj_byval_abi` lists 23 functions in `Probe` (Place/Tests): four fold a by-value parameter or a return root, and
+  -- `ObjByval.checkUpdate` accepts them all; `const_data` is unread first (`const.ref`), so the record is refused there
   let (f, h) ← loadFront "Fe/Sonatina/Stage3/Place/Tests/Probe.O0.sidecar.json"
   unless listed f == [0, 0, 0, 0, 23, 0, 0, 52, 0, 0] do fail s!"Probe: {listed f}"
-  match (Early.Front.verdicts f h)[4]? with
-  | some (some ("obj_byval_abi", "runtime", r)) =>
-    unless (r.splitOn "a statement differs").length > 1 || (r.splitOn "the output lacks a statement").length > 1 do
-      fail s!"Probe: the reason `{r}`"
-  | w => fail s!"Probe: obj_byval_abi: {repr w}"
+  unless (Early.Front.verdicts f h)[4]? == some none do
+    fail s!"Probe: obj_byval_abi: {repr (Early.Front.verdicts f h)[4]?}"
+  -- the step with the first `obj.store` of a listed function deleted from its text before the pass (for a fold, the
+  -- store the pass deletes): refused, with the function in the reason; none of the listed functions with a store passes
+  let .step c := f.objByvalAbi | fail "Probe: obj_byval_abi unread"
+  let isStore (s : HStmt) : Bool := match s.inst with | .objStore .. => true | _ => false
+  let mut mutated := 0
+  for g in c.runtime do
+    unless g.blocks.any (·.body.any isStore) do continue
+    let k := g.blocks.findIdx (·.body.any isStore)
+    let g' : HFunc := { g with blocks := g.blocks.zipIdx.map fun (b, i) =>
+      if i == k then { b with body := b.body.eraseIdx (b.body.findIdx isStore) } else b }
+    let f' : Early.Front.Rec := { f with objByvalAbi := .step { c with runtime := c.runtime.map fun x => if x.name == g.name then g' else x } }
+    match (Early.Front.verdicts f' h)[4]? with
+    | some (some ("obj_byval_abi", "runtime", r)) =>
+      unless (r.splitOn g.name).length > 1 do fail s!"Probe: {g.name}: the reason `{r}`"
+    | w => fail s!"Probe: {g.name} without its first store: {repr w}"
+    mutated := mutated + 1
+  unless mutated ≥ 4 do fail s!"Probe: {mutated} mutants"
   -- a text with enum instructions is read, and its pass is refused by the checker with its reason (`obj_lower`: the pass
   -- adds the lowered enum's struct, which the checker asks unchanged; Identity's `obj_byval_abi` step, which lists functions
   -- with enums, is accepted by `ObjByval.checkUpdate`, so `obj_lower` is the first refusal)
