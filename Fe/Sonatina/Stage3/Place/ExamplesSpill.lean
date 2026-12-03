@@ -67,9 +67,11 @@ theorem Probe.link_runtime : spillLinkSec Probe.s Probe.h.runtime "runtime" Prob
 theorem Probe.link_init : spillLinkSec Probe.s Probe.h.init "init" Probe.ri = true := by
   decide +kernel
 
+theorem Probe.embeds : Probe.s.embedsGlobals Probe.h = true := by decide +kernel
+
 theorem Probe.placeCheck : Probe.s.placeCheck Probe.h Probe.rr Probe.ri = true := by
   simp only [Sidecar.placeCheck, Probe.place_runtime, Probe.place_init, Probe.link_runtime,
-    Probe.link_init, Bool.and_self]
+    Probe.link_init, Probe.embeds, Bool.and_self]
 
 /-- Probe's bytes refine its handover object on every call and deployment, with a spill in the
     runtime. -/
@@ -149,9 +151,11 @@ theorem MultiToken.link_runtime : spillLinkSec MultiToken.s MultiToken.h.runtime
 theorem MultiToken.link_init : spillLinkSec MultiToken.s MultiToken.h.init "init" MultiToken.ri = true := by
   decide +kernel
 
+theorem MultiToken.embeds : MultiToken.s.embedsGlobals MultiToken.h = true := by decide +kernel
+
 theorem MultiToken.placeCheck : MultiToken.s.placeCheck MultiToken.h MultiToken.rr MultiToken.ri = true := by
   simp only [Sidecar.placeCheck, MultiToken.place_runtime, MultiToken.place_init, MultiToken.link_runtime,
-    MultiToken.link_init, Bool.and_self]
+    MultiToken.link_init, MultiToken.embeds, Bool.and_self]
 
 /-- MultiToken's bytes refine its handover object on every call and deployment, with a spill in the
     runtime. -/

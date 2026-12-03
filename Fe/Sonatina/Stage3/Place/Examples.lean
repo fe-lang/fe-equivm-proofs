@@ -59,6 +59,7 @@ theorem FeConstant.place_init :
 theorem FeConstant.placeCheck :
     FeConstant.s.placeCheck FeConstant.h FeConstant.rr FeConstant.ri = true := by
   exact Sidecar.placeCheck_intro FeConstant.place_runtime FeConstant.place_init (by decide +kernel) (by decide +kernel)
+    (by decide +kernel)
 
 /-- FeConstant's bytes refine its handover object on every call and deployment. -/
 theorem FeConstant.refines : RefinesOnH .P1 (FeConstant.s.code "runtime") FeConstant.h CalldataFits ∧
@@ -121,6 +122,7 @@ theorem FeERC20.place_init :
 
 theorem FeERC20.placeCheck : FeERC20.s.placeCheck FeERC20.h FeERC20.rr FeERC20.ri = true := by
   exact Sidecar.placeCheck_intro FeERC20.place_runtime FeERC20.place_init (by decide +kernel) (by decide +kernel)
+    (by decide +kernel)
 
 /-- FeERC20's bytes refine its handover object on every call and deployment. -/
 theorem FeERC20.refines : RefinesOnH .P1 (FeERC20.s.code "runtime") FeERC20.h CalldataFits ∧

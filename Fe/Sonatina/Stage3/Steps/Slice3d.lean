@@ -62,12 +62,12 @@ theorem slice3d_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : M
 /-- The code reads each global of `h'`'s sections at its symbol, so it does those of the object just before
     `expand_abi`: through `slice3c_globalsRead`, then the three steps (`Early.Head.globalsRead_before`: the
     declarations before `evm_legalize` agree with the section's on the globals, which its checker asserts). -/
-theorem slice3d_globalsRead {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec} {e : Early.Rec}
-    {d : Early.Head.Rec} {rc ic : ByteArray} (he : S13.check h h' = true)
-    (hhead : Early.Head.check d (e.before (m.before (r.before h))) = true)
-    (hr : h'.runtime.GlobalsRead rc ∧ h'.init.GlobalsRead ic) :
-    (d.before (e.before (m.before (r.before h)))).runtime.GlobalsRead rc ∧
-      (d.before (e.before (m.before (r.before h)))).init.GlobalsRead ic :=
-  Early.Head.globalsRead_before hhead (slice3c_globalsRead (m := m) (r := r) (e := e) he hr)
+theorem slice3d_globalsRead {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec} {e : Early.Rec}
+    {d : Early.Head.Rec} {rr ri : Record} (hp : s.placeCheck h' rr ri = true)
+    (he : S13.check h h' = true)
+    (hhead : Early.Head.check d (e.before (m.before (r.before h))) = true) :
+    (d.before (e.before (m.before (r.before h)))).runtime.GlobalsRead (s.code "runtime") ∧
+      (d.before (e.before (m.before (r.before h)))).init.GlobalsRead (s.code "init") :=
+  Early.Head.globalsRead_before hhead (slice3c_globalsRead (m := m) (r := r) (e := e) hp he)
 
 end Fe.Sonatina.Stage3.Place
