@@ -630,6 +630,44 @@ theorem ExecSpBlocks.withM {E : SpEnv} {M : Module} {Cl : CallRel} {f : Func} {i
 
 end
 
+mutual
+
+theorem ExecSpBody.ofM {E : SpEnv} {M : Module} {Cl : CallRel} {f : String} {inh : List Nat}
+    {env : Env} {ss : List Stmt} {w : World} {out : Except (Exit World) (Env × World)}
+    (h : ExecSpBody E Cl f inh env ss w out) : ExecSpBody { E with m := M } Cl f inh env ss w out :=
+  match h with
+  | .nil => .nil
+  | .havoc hv h => .havoc hv (ExecSpBody.ofM h)
+  | .step hc hr hk hb h => .step hc hr hk hb (ExecSpBody.ofM h)
+  | .exit hc hr => .exit hc hr
+  | .clobber hc hr hk => .clobber hc hr hk
+  | .call hi ha hws hdis hg hb h => .call hi ha hws hdis hg hb (ExecSpBody.ofM h)
+  | .callExit hi ha hws hdis hg => .callExit hi ha hws hdis hg
+
+theorem ExecSpBlocks.ofM {E : SpEnv} {M : Module} {Cl : CallRel} {f : Func} {inh : List Nat}
+    {env : Env} {prev : Option Nat} {id : Nat} {w : World}
+    {out : Except (Exit World) (List Val × World)}
+    (h : ExecSpBlocks E Cl f inh env prev id w out) :
+    ExecSpBlocks { E with m := M } Cl f inh env prev id w out :=
+  match h with
+  | .goto hb he hbody ht h => .goto hb he (ExecSpBody.ofM hbody) ht (ExecSpBlocks.ofM h)
+  | .done hb he hbody ht => .done hb he (ExecSpBody.ofM hbody) ht
+  | .termExit hb he hbody ht => .termExit hb he (ExecSpBody.ofM hbody) ht
+  | .bodyExit hb he hbody => .bodyExit hb he (ExecSpBody.ofM hbody)
+
+end
+
+/-- A run depends on its module only through the functions it finds. -/
+theorem ExecSp.congr_m {E : SpEnv} {M₁ M₂ : Module} (h : ∀ n, M₁.func? n = M₂.func? n)
+    {inh : List Nat} {name : String} {args : List Val} {w : World}
+    {r : Except (Exit World) (List Val × World)}
+    (hr : ExecSp { E with m := M₁ } inh name args w r) :
+    ExecSp { E with m := M₂ } inh name args w r :=
+  ExecSp.induction (E := { E with m := M₁ }) (P := ExecSp { E with m := M₂ })
+    (fun _ name _ _ _ ⟨f, entry, env, hf, he, hp, hr⟩ =>
+      ExecSp.run ⟨f, entry, env, (h name) ▸ hf, he, hp,
+        ExecSpBlocks.ofM (ExecSpBlocks.withM hr)⟩) hr
+
 /-! ## From functions to modules -/
 
 /-- `R` simulates `f` by `f'` from the entry: the same parameters, the blocks simulated, and the
@@ -752,5 +790,107 @@ theorem StepSp.lift {k : StepKind} (hk : StepSp k) {syms : List String}
   ExecSp.lift (fun name f' hf' => by
     obtain ⟨f, R, hf, hF⟩ := hk syms O M I fs hM hc E name f' hf'
     exact ⟨f, R, hE ▸ hf, hF⟩) h
+
+/-! ## A record of steps -/
+
+/-- `M'` is run by `M`: a run of `M'` from a world is matched by one of `M` from it, which is the
+    run's result or the panic. -/
+def ExecLift (M' M : Module) : Prop :=
+  ∀ (E : SpEnv) (inh : List Nat) (name : String) (args : List Val) (w : World)
+    (r' : Except (Exit World) (List Val × World)), IntVals args →
+    ExecSp { E with m := M' } inh name args w r' →
+      ∃ r, ExecSp { E with m := M } inh name args w r ∧ SpResV Eq r' r
+
+theorem SpResV.refl {α : Type} {R : α → α → Prop} (hR : ∀ a, R a a)
+    (r : Except (Exit World) (α × World)) : SpResV R r r :=
+  Or.inr (by
+    rcases r with e | ⟨a, w⟩
+    · exact ExitRel.refl e
+    · exact ⟨hR a, WRel.refl w⟩)
+
+theorem ExecLift.refl (M : Module) : ExecLift M M := fun _ _ _ _ _ r' _ h =>
+  ⟨r', h, SpResV.refl (fun _ => rfl) r'⟩
+
+theorem ExecLift.trans {M'' M' M : Module} (h₁ : ExecLift M'' M') (h₂ : ExecLift M' M) :
+    ExecLift M'' M := fun E inh name args w r'' hargs h => by
+  obtain ⟨r', hr', hres₁⟩ := h₁ E inh name args w r'' hargs h
+  obtain ⟨r, hr, hres₂⟩ := h₂ E inh name args w r' hargs hr'
+  exact ⟨r, hr, SpResV.trans (fun _ _ _ h₁ h₂ => h₁.trans h₂) hres₁ hres₂⟩
+
+/-- An accepted step's output module is run by its input module. -/
+theorem StepSp.execLift {k : StepKind} (hk : StepSp k) {syms : List String}
+    {O : Option (List Summary)} {M : Module} {I : IdTab} {fs : List FuncStep}
+    (hM : M.wf syms = true) (hc : checkStep k syms O M I fs = true) :
+    ExecLift (stepOut M fs) M := fun E inh name args w r' hargs h => by
+  obtain ⟨r, hr, hres, -⟩ := StepSp.lift hk hM hc (E := { E with m := M }) rfl h w
+    (WRel.refl w) hargs
+  exact ⟨r, hr, hres⟩
+
+/-- The steps of a pass, each of a kind with a `StepSp`, run the output by the input. -/
+theorem validatePass_execLift {syms : List String} {p : Pass}
+    (hk : ∀ st ∈ p.steps, StepSp st.kind) {MI MI' : Module × IdTab} (hM : MI.1.wf syms = true)
+    (h : validatePass p syms MI = some MI') :
+    MI'.1.wf syms = true ∧ ExecLift MI'.1 MI.1 := by
+  unfold validatePass at h
+  split at h
+  case isFalse => cases h
+  next hS =>
+  suffices H : ∀ (steps : List Step), (∀ st ∈ steps, StepSp st.kind) → ∀ N N',
+      N.1.wf syms = true → steps.foldlM (validateStep p syms) N = some N' →
+      N'.1.wf syms = true ∧ ExecLift N'.1 N.1 from H p.steps hk MI MI' hM h
+  intro steps
+  induction steps with
+  | nil =>
+    intro _ N N' hN h
+    simp only [List.foldlM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h; exact ⟨hN, ExecLift.refl _⟩
+  | cons st rest ih =>
+    intro hks N N' hN h
+    simp only [List.foldlM_cons] at h
+    unfold validateStep at h
+    split at h
+    · next hc =>
+      simp only [Option.bind_eq_bind, Option.bind_some] at h
+      obtain ⟨hw, hl⟩ := ih (fun s hs => hks s (List.mem_cons_of_mem _ hs)) _ N' (stepOut_wf hN hc) h
+      exact ⟨hw, hl.trans ((hks st (List.mem_cons_self ..)).execLift hN hc)⟩
+    · simp at h
+
+/-- A record that validates: the final machine IR is run by the lowered module, given a `StepSp`
+    for each step kind it uses. -/
+theorem validate_execLift {allowed : List StepKind} {syms : List String} {r : MachineSteps}
+    {final : Module} (hk : ∀ k ∈ allowed, StepSp k)
+    (h : validateWith allowed syms r final = true) :
+    ExecLift final (r.module final.structs) := by
+  simp only [validateWith, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at h
+  obtain ⟨⟨⟨hkinds, hlm⟩, _⟩, hfold⟩ := h
+  have hks : ∀ p ∈ r.passes, ∀ st ∈ p.steps, StepSp st.kind := fun p hp st hst =>
+    hk _ (hkinds _ (List.mem_flatMap.mpr ⟨p, hp, List.mem_map.mpr ⟨st, hst, rfl⟩⟩))
+  suffices H : ∀ (ps : List Pass), (∀ p ∈ ps, ∀ st ∈ p.steps, StepSp st.kind) → ∀ N N',
+      N.1.wf syms = true → ps.foldlM (fun MI p => validatePass p syms MI) N = some N' →
+      N'.1.wf syms = true ∧ ExecLift N'.1 N.1 by
+    split at hfold
+    · next MI hM =>
+      obtain ⟨hm, hl⟩ := H r.passes hks _ MI hlm hM
+      refine ExecLift.trans ?_ hl
+      intro E inh name args w r' _ h
+      exact ⟨r', ExecSp.congr_m (E := E) (fun n => sameFuncs_func? hfold n) h,
+        SpResV.refl (fun _ => rfl) r'⟩
+    · cases hfold
+  intro ps
+  induction ps with
+  | nil =>
+    intro _ N N' hN h
+    simp only [List.foldlM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h; exact ⟨hN, ExecLift.refl _⟩
+  | cons p rest ih =>
+    intro hks N N' hN h
+    simp only [List.foldlM_cons] at h
+    rcases hp : validatePass p syms N with _ | N₁
+    · rw [hp] at h; cases h
+    rw [hp] at h
+    obtain ⟨hm₁, hr₁⟩ := validatePass_execLift (fun st hst => hks p (List.mem_cons_self ..) st hst)
+      hN hp
+    obtain ⟨hm', hr'⟩ := ih (fun q hq => hks q (List.mem_cons_of_mem _ hq)) N₁ N' hm₁ h
+    exact ⟨hm', hr'.trans hr₁⟩
 
 end Fe.Sonatina
