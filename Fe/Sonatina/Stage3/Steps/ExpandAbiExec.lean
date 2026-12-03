@@ -639,4 +639,159 @@ theorem expandOps_exec {c : H.Ctx} {I : ExecutionEnv} {f' : HFunc} {X : Out} {b 
           refine ⟨env₂, hwon.trans hwon₂, hrun₂, ?_, hstab₂⟩
           simpa [H.Val.leavesAll, List.append_assoc] using hops₂
 
+theorem mapM_map_fst {α : Type} (g : Nat → Option α) :
+    ∀ (l : List (Nat × Ty)), (l.map (·.1)).mapM g = l.mapM (fun p => g p.1)
+  | [] => rfl
+  | p :: l => by simp [List.mapM_cons, mapM_map_fst g l]
+
+/-- The entry block of a function starts with no `agg.make` in scope. -/
+theorem aggOk_entry {c : H.Ctx} {f : HFunc} (hP : hPre f = true) {b : Nat}
+    (hroot : f.dom.idom.find? b = none) {env : HEnv} : AggOk c f b 0 env := by
+  intro d ty args hmk hdom
+  obtain ⟨bd, kd, blkd, sd, hbd, hsd, hdsts, hinst, hops⟩ := hmk
+  have hSd : StmtAt f.skel bd kd d := stmtAt_of_hblock hbd hsd (by simp [hdsts])
+  rcases (domAt_stmt (uniqueDefs_of hP) hSd).mp hdom with ⟨-, h2⟩ | ⟨h1, h2⟩
+  · omega
+  · cases h2 with
+    | refl => exact absurd rfl h1
+    | step hs _ => rw [hroot] at hs; cases hs
+
+/-- The results of a call, from the statement `k`: each scalar is the new call's, each aggregate is
+    rebuilt from the leaves that follow. -/
+theorem resultWin_exec {c : H.Ctx} {I : ExecutionEnv} {f' : HFunc} {X : Out} {b : Nat} {B' : HBlock}
+    (O : OutCtx c f' X b B') (C : CallRel (HLang c I)) (ren : List (Nat × Nat)) :
+    ∀ (ds dsts' : List (Nat × Ty)) (k k₁ n : Nat) (env : HEnv) (st : H.State)
+      (bo : (HLang c I).BO) (vals : List H.Val),
+      resultWin X ren B'.body k ds dsts' = .ok (k₁, n) →
+      List.Forall₂ (fun p v => v.fitsIn c.structs p.2 = true) ds vals →
+      dsts'.mapM (fun p => env[p.1]?) = some (H.Val.leavesAll vals) →
+      (∀ p ∈ dsts', DomAt f'.skel f'.dom b k p.1) → AggOk c f' b k env →
+      ExecBodyO (HLang c I) C env (B'.body.drop k) st bo →
+      ∃ (env₁ : HEnv), Won c f' X b (ds.map fun p => S11a.renId ren p.1) env k env₁ k₁ ∧
+        ExecBodyO (HLang c I) C env₁ (B'.body.drop k₁) st bo ∧
+        List.Forall₂ (fun p v => env₁[S11a.renId ren p.1]? = some v) ds vals ∧
+        ∀ p ∈ ds, DomAt f'.skel f'.dom b k₁ (S11a.renId ren p.1)
+  | [], dsts', k, k₁, n, env, st, bo, vals, h, hfit, hleaf, hdom, hok, hrun => by
+    cases hfit
+    cases dsts' with
+    | nil =>
+      simp only [resultWin, Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, -⟩ := h
+      exact ⟨env, Won.refl hok, hrun, .nil, fun p hp => by simp at hp⟩
+    | cons q qs => simp [resultWin] at h
+  | (d, T) :: ds, dsts', k, k₁, n, env, st, bo, vals, h, hfit, hleaf, hdom, hok, hrun => by
+    cases hfit with
+    | cons hv hfit' =>
+    rename_i v vs
+    have hv : v.fitsIn c.structs T = true := hv
+    by_cases hval : Ty.value T = true
+    · -- a scalar result
+      have hsc : v.isScalar = true := ConvTests.isScalar_of_fitsIn hval hv
+      cases dsts' with
+      | nil => simp [resultWin, hval] at h
+      | cons q qs =>
+        obtain ⟨d', T'⟩ := q
+        simp only [resultWin, hval, ↓reduceIte] at h
+        split at h
+        · rename_i hc
+          simp only [Bool.and_eq_true, beq_iff_eq] at hc
+          obtain ⟨-, hl⟩ := hc
+          rcases hr : resultWin X ren B'.body k ds qs with e | ⟨k', n'⟩
+          · simp [hr] at h
+          simp only [hr, Except.bind, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          obtain ⟨w, ws, hw, hqs, hws⟩ := (MemLeg.mapM_cons_some _ _ _ _).mp hleaf
+          rw [show H.Val.leavesAll (v :: vs) = v :: H.Val.leavesAll vs by
+            simp [H.Val.leavesAll, H.Val.leaves_scalar hsc]] at hws
+          obtain ⟨rfl, rfl⟩ := List.cons.inj hws
+          obtain ⟨env₁, hwon, hrun₁, hrel, hdoms⟩ := resultWin_exec O C ren ds qs k k' n' env st bo vs
+            hr hfit' hqs (fun p hp => hdom p (List.mem_cons_of_mem _ hp)) hok hrun
+          have hrd : S11a.renId ren d = d' := S11a.renId_some (by simpa using hl)
+          have hd' : DomAt f'.skel f'.dom b k d' := hdom (d', T') (List.mem_cons_self ..)
+          refine ⟨env₁, hwon.excl (fun x hx => List.mem_cons_of_mem _ hx), hrun₁, .cons ?_ hrel, ?_⟩
+          · rw [hrd, hwon.frame d' hd']; exact hw
+          · intro p hp
+            rcases List.mem_cons.mp hp with rfl | hp
+            · rw [hrd]; exact hwon.scope d' hd'
+            · exact hdoms p hp
+        · cases h
+    · -- an aggregate result, rebuilt from its leaves
+      have hvf : Ty.value T = false := by simpa using hval
+      simp only [resultWin, hval, ↓reduceIte] at h
+      cases hls : expandTy X.structs T with
+      | none => simp [hls] at h
+      | some ls =>
+        simp only [hls] at h
+        have hlf0 : aggLeaves X.structs sizeFuel T = some ls := expandTy_agg hls hvf
+        have hlf : aggLeaves c.structs sizeFuel T = some ls := by rw [← O.structs]; exact hlf0
+        have hT : Ty.hType c.structs sizeFuel T = true := by
+          rw [← O.structs]; exact expandTy_hType hls hvf
+        have hmap := leaves_valAtPath c.structs sizeFuel T v ls hv hlf
+        have hlen : v.leaves.length = ls.length := (mapM_some_getElem hmap).1
+        by_cases hc : (((dsts'.take ls.length).length == ls.length &&
+              (dsts'.take ls.length).map (·.2) == ls.map (·.ty) &&
+              (dsts'.take ls.length).all fun p => (X.imgs.find? p.1).isNone) = true)
+        swap
+        · simp only [hc, ↓reduceIte] at h; cases h
+        simp only [hc, ↓reduceIte] at h
+        simp only [Bool.and_eq_true, beq_iff_eq] at hc
+        obtain ⟨⟨hlenT, -⟩, himg⟩ := hc
+        rcases hrb : matchRebuild X.structs X.imgs B'.body sizeFuel T
+            (k, (dsts'.take ls.length).map (·.1)) with _ | ⟨k', _ | ⟨i, is⟩, root⟩
+        · rw [hrb] at h; first | cases h | simp at h
+        swap
+        · rw [hrb] at h; first | cases h | simp at h
+        rw [hrb] at h
+        by_cases hl : (List.lookup d ren == some root) = true
+        swap
+        · simp only [hl, ↓reduceIte] at h; cases h
+        simp only [hl, ↓reduceIte] at h
+        rcases hr : resultWin X ren B'.body k' ds (dsts'.drop ls.length) with e | ⟨k'', n'⟩
+        · simp [hr] at h
+        simp only [hr, Functor.map, Except.map, Except.ok.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        have hsplit : H.Val.leavesAll (v :: vs) = v.leaves ++ H.Val.leavesAll vs := by
+          simp [H.Val.leavesAll]
+        rw [hsplit] at hleaf
+        have hpre : (dsts'.take ls.length).mapM (fun p => env[p.1]?) = some v.leaves := by
+          have := mapM_take (n := ls.length) hleaf
+          rwa [List.take_left' hlen] at this
+        have hrest : (dsts'.drop ls.length).mapM (fun p => env[p.1]?) = some (H.Val.leavesAll vs) := by
+          have := mapM_drop (n := ls.length) hleaf
+          rwa [List.drop_left' hlen] at this
+        have hws : ((dsts'.take ls.length).map (·.1)).mapM (fun x => env[x]?) = some v.leaves := by
+          rw [mapM_map_fst]; exact hpre
+        have hin : ∀ x ∈ (dsts'.take ls.length).map (·.1), DomAt f'.skel f'.dom b k x := by
+          intro x hx
+          obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hx
+          exact hdom p (List.mem_of_mem_take hp)
+        rw [O.structs] at hrb
+        obtain ⟨env₁, v₁, m', hids, hrun₁, hwon, hvr, hfit₁, hleaf₁, hdomr⟩ :=
+          rebuildExec_all O C sizeFuel T k ((dsts'.take ls.length).map (·.1)) k' [] root env st bo
+            v.leaves hrb hin hws (Val.leaves_scalar_all v) hok hrun
+        have hlen'' : v.leaves.length ≤ m' := by
+          have h1 := congrArg List.length hids
+          simp only [List.length_nil, List.length_drop, List.length_map] at h1
+          omega
+        have hveq : v₁ = v :=
+          leaves_inj' c.structs hT hfit₁ hv (by rw [hleaf₁, List.take_of_length_le hlen''])
+        subst hveq
+        have hrd : S11a.renId ren d = root := S11a.renId_some (by simpa using hl)
+        obtain ⟨env₂, hwon₂, hrun₂, hrel, hdoms⟩ := resultWin_exec O C ren ds
+          (dsts'.drop ls.length) k' k'' n' env₁ st bo vs hr hfit'
+          (by
+            rw [mapM_congr_some (g := fun p => env[p.1]?) (fun p hp =>
+              hwon.frame p.1 (hdom p (List.mem_of_mem_drop hp)))]
+            exact hrest)
+          (fun p hp => hwon.scope p.1 (hdom p (List.mem_of_mem_drop hp))) hwon.agg hrun₁
+        have hw1 := hwon.excl (excl' := ((d, T) :: ds).map fun p => S11a.renId ren p.1) (by
+          intro x hx; simp only [List.mem_singleton] at hx; subst hx; simp [hrd])
+        refine ⟨env₂, hw1.trans (hwon₂.excl (fun x hx => List.mem_cons_of_mem _ hx)), hrun₂,
+          .cons ?_ hrel, ?_⟩
+        · rw [hrd, hwon₂.frame root hdomr]; exact hvr
+        · intro p hp
+          rcases List.mem_cons.mp hp with rfl | hp
+          · rw [hrd]; exact hwon₂.scope root hdomr
+          · exact hdoms p hp
+
 end Fe.Sonatina.Stage3.Place.ExpandAbi

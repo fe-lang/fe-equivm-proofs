@@ -146,6 +146,15 @@ theorem expandTy_agg {structs : List (String × List Ty)} {T : Ty} {ls : List Me
       split at h <;> simp_all
   · cases h
 
+theorem expandTy_hType {structs : List (String × List Ty)} {T : Ty} {ls : List MemLeg.Leaf}
+    (h : ExpandAbi.expandTy structs T = some ls) (hv : Ty.value T = false) :
+    Ty.hType structs sizeFuel T = true := by
+  unfold ExpandAbi.expandTy at h
+  simp only [hv, Bool.false_eq_true, ↓reduceIte] at h
+  by_cases hh : Ty.hType structs sizeFuel T = true
+  · exact hh
+  · simp [hh] at h
+
 mutual
 theorem Val.leaves_scalar_all : ∀ (v : H.Val), ∀ w ∈ v.leaves, w.isScalar = true
   | .int b x, w, hw => by simp [H.Val.leaves] at hw; subst hw; rfl
