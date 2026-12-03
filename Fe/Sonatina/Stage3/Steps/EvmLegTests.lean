@@ -1835,7 +1835,7 @@ def twoBlocks : H.State :=
 
 /-- `v4 = add v0 v2; mload v4 i256`: how it ends. -/
 def addLoad (v0 v2 : H.Val) : String :=
-  let ctx : H.Ctx := ⟨fun _ => none, ([] : List (String × List Ty))⟩
+  let ctx : H.Ctx := ⟨fun _ => none, ([] : List (String × List Ty)), []⟩
   let env : H.HEnv := (({} : H.HEnv).insert 0 v0).insert 2 v2
   match stepInst ctx default env twoBlocks (.base (.bin .add (.var 0) (.var 2))) with
   | .ok [v4] st =>
@@ -1847,7 +1847,7 @@ def addLoad (v0 v2 : H.Val) : String :=
 
 /-- The sum `uaddo`/`add` gives of the pointer `v1` and 0. -/
 def sumOf (i : HInst) : Option H.Val :=
-  let ctx : H.Ctx := ⟨fun _ => none, ([] : List (String × List Ty))⟩
+  let ctx : H.Ctx := ⟨fun _ => none, ([] : List (String × List Ty)), []⟩
   match stepInst ctx default ((({} : H.HEnv).insert 1 (H.Val.ptr 1 0))) twoBlocks i with
   | .ok (v :: _) _ => some v
   | _ => none

@@ -15,6 +15,7 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cf
 
 theorem whySec_spec {S S' : HSection} (h : whySec S S' = none) :
     S'.entry = S.entry ∧ S'.symbols = S.symbols ∧ S'.module.structs = S.module.structs ∧
+      S'.module.globals = S.module.globals ∧
       S'.module.funcs.map (·.name) = S.module.funcs.map (·.name) ∧
       ∃ sigMap : List (String × SigPlan),
         sigMapOf S.module.structs (S.module.funcs.zip S'.module.funcs) = .ok sigMap ∧
@@ -43,7 +44,7 @@ theorem whySec_spec {S S' : HSection} (h : whySec S S' = none) :
   by_cases h8 : (sigMap.lookup S.entry).isSome = true
   · simp [h8] at h
   simp only [h8] at h
-  refine ⟨by simpa using h1, by simpa using h2, by simpa using h3, by simpa using h6, sigMap, rfl, ?_, ?_⟩
+  refine ⟨by simpa using h1, by simpa using h2, by simpa using h3, by simpa using h5, by simpa using h6, sigMap, rfl, ?_, ?_⟩
   · cases hl : sigMap.lookup S.entry with
     | none => rfl
     | some x => exact (h8 (by simp [hl])).elim
@@ -91,8 +92,8 @@ theorem callsIn_of_not_callsFunc {f : HFunc} {G : String → Bool} (h : callsFun
 /-- An accepted pair of sections is a refinement. -/
 theorem secRefines_of_whySec {S S' : HSection} (h : whySec S S' = none) :
     H.SecRefines S S' := by
-  obtain ⟨hent, hsym, hstr, hnames, sigMap, hsm, hentry, hpairs⟩ := whySec_spec h
-  have hctx : S'.ctx = S.ctx := by unfold HSection.ctx; rw [hsym, hstr]
+  obtain ⟨hent, hsym, hstr, hglob, hnames, sigMap, hsm, hentry, hpairs⟩ := whySec_spec h
+  have hctx : S'.ctx = S.ctx := by unfold HSection.ctx; rw [hsym, hstr, hglob]
   have hentry' : sigMap.lookup S.entry = none := by
     cases hl : sigMap.lookup S.entry with
     | none => rfl

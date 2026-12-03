@@ -38,7 +38,7 @@ def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=
 theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc}
     (h : secCheckUpdate S' pre = true) : H.SecRefines (S'.update pre) S' := by
   refine secRefinesH_of_funcSim (R := fun I => Rel.eq (HLang (S'.update pre).ctx I))
-    (fun _ _ => ()) (fun _ _ => rfl) (fun _ out out₀ hh => ?_) rfl rfl rfl fun g f' hg => ?_
+    (fun _ _ => ()) (fun _ _ => rfl) (fun _ out out₀ hh => ?_) rfl rfl rfl rfl fun g f' hg => ?_
   · obtain rfl : out = out₀ := hh
     exact OutRefines.refl out
   have hname : f'.name = g := by simpa using List.find?_some hg

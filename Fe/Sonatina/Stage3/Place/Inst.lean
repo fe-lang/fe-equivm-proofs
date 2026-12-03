@@ -240,6 +240,7 @@ theorem OrigOk.mono {g : Ghost} {hst : H.State} {R : NatMap Range} {fpf : List R
     OrigOk g hst R fpf os' v := by
   cases v with
   | agg _ => agg_absurd
+  | cref _ _ _ => agg_absurd
   | int => trivial
   | ptr b o =>
     rcases h with h | ⟨hl, ⟨s, hs1, hs2⟩ | ⟨h0, hd⟩⟩
@@ -348,7 +349,8 @@ theorem fits_iff {v : H.Val} {t : Ty} (ht : Ty.value t = true) :
     v.fits t = true ↔ match v with
       | .int bits n => bits = t.bits ∧ n < 2 ^ t.bits
       | .ptr _ o => t.bits = 256 ∧ o < W
-      | .agg _ => False := by
+      | .agg _ => False
+      | .cref .. => False := by
   cases v <;> cases t <;> simp_all [H.Val.fits, Ty.value, Ty.bits, W]
 
 theorem fits_sameW {v : H.Val} {t u : Ty} (h : sameW t u = true) (hv : v.fits u = true) :
@@ -386,6 +388,34 @@ theorem binVal_ne_agg {st : H.State} {op : BinOp} {x y : H.Val} {fs : List H.Val
         cases h
     | .ptr _ _, .ptr _ _, h => cases h
 
+/-- `binVal` gives no constant reference. -/
+theorem binVal_ne_cref {st : H.State} {op : BinOp} {x y : H.Val} {t : Ty} {g : String} {p : List Nat}
+    (h : binVal st op x y = some (.cref t g p)) : False := by
+  unfold binVal at h
+  split at h
+  · cases h
+  · match x, y, h with
+    | .int _ _, .int _ _, h => cases h
+    | .ptr b' o', .int _ k, h =>
+      dsimp only at h
+      cases hp : ptrBin op b' o' k true with
+      | none => rw [hp] at h; cases h
+      | some v =>
+        rw [hp] at h
+        obtain ⟨o2, he, -⟩ := ptrBin_some hp
+        subst he
+        cases h
+    | .int _ k, .ptr b' o', h =>
+      dsimp only at h
+      cases hp : ptrBin op b' o' k false with
+      | none => rw [hp] at h; cases h
+      | some v =>
+        rw [hp] at h
+        obtain ⟨o2, he, -⟩ := ptrBin_some hp
+        subst he
+        cases h
+    | .ptr _ _, .ptr _ _, h => cases h
+
 /-- `binVal`'s result has its operands' type, at a word or (an operation of `okI1`) at `i1`. -/
 theorem binVal_fits {st : H.State} {op : BinOp} {x y v : H.Val} {t : Ty}
     (h : binVal st op x y = some v) (hx : x.fits t = true) (hy : y.fits t = true)
@@ -394,6 +424,7 @@ theorem binVal_fits {st : H.State} {op : BinOp} {x y v : H.Val} {t : Ty}
   rw [fits_iff ht]
   cases v with
   | agg _ => exact (binVal_ne_agg h).elim
+  | cref _ _ _ => exact (binVal_ne_cref h).elim
   | ptr b o =>
     obtain ⟨hlt, hc⟩ := binVal_ptr h hox hoy
     rcases hc with ⟨⟨o', rfl⟩, _⟩ | ⟨⟨o', rfl⟩, _⟩
@@ -683,6 +714,7 @@ theorem vrel_lt {g : Ghost} {z dx : Bool} {v : H.Val} {m : Nat} {t : Ty} (hv : V
     (hf : v.fits t = true) (ht : Ty.value t = true) : m < W := by
   cases v with
   | agg _ => agg_absurd
+  | cref _ _ _ => agg_absurd
   | int bits n =>
     have : n = m := hv
     subst this
@@ -718,6 +750,7 @@ theorem inst_bin {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F : 
     rw [fits_iff hval] at hv
     cases v with
     | agg _ => agg_absurd
+    | cref _ _ _ => agg_absurd
     | int bits n => exact hv.1
     | ptr _ _ => exact hv.1.symm
   obtain ⟨v, hv⟩ := binVal_some (st := hst) hgen ((hbw va hfa).trans (hbw vb hfb').symm)
@@ -829,6 +862,7 @@ theorem inst_bin {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F : 
   have hok : ValOk hst v := by
     cases v with
     | agg _ => agg_absurd
+    | cref _ _ _ => agg_absurd
     | int => trivial
     | ptr bv ov =>
       obtain ⟨holt, hc⟩ := binVal_ptr hv hoa hob
@@ -838,6 +872,7 @@ theorem inst_bin {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F : 
   have horig : OrigOk g hst F.R F.fpf (origOf F.O (.var x)) v := by
     cases v with
     | agg _ => agg_absurd
+    | cref _ _ _ => agg_absurd
     | int => trivial
     | ptr bv ov =>
       obtain ⟨_, hc⟩ := binVal_ptr hv hoa hob

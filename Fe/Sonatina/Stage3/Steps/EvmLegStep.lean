@@ -111,6 +111,10 @@ theorem stepInst_tbl {c' c : H.Ctx} (hsym : c'.symbol = c.symbol) {I : Execution
   | objStore _ _ _ => simp [tblFree] at h
   | objStoreV _ _ _ => simp [tblFree] at h
   | objMaterializeStack _ _ => simp [tblFree] at h
+  | constRef _ _ => simp [tblFree] at h
+  | constProj _ _ _ => simp [tblFree] at h
+  | constIndex _ _ _ => simp [tblFree] at h
+  | constLoad _ _ => simp [tblFree] at h
 
 theorem stepInst_legalize (c : H.Ctx) (I : ExecutionEnv) (e : HEnv) (st : H.State)
     (g : Operand → Operand) (i : HInst) (hemb : embOk i = true) (hcf : tblFree i = true) :

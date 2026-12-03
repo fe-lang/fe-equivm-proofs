@@ -153,6 +153,7 @@ theorem fitsIn_fieldTys {structs : List (String × List Ty)} {ta : Ty} {tys : Li
   cases val with
   | int b v => cases ta <;> simp_all [Ty.fieldTys, Val.fitsIn]
   | ptr b o => cases ta <;> simp_all [Ty.fieldTys, Val.fitsIn]
+  | cref _ g p => cases ta <;> simp_all [Ty.fieldTys, Val.fitsIn]
   | agg fs =>
     rw [Val.fitsIn_agg_of_ne_enum (Ty.ne_enum_of_fieldTys hf)] at h
     simp only [hf] at h
@@ -249,6 +250,7 @@ theorem dead_gep {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {env : HEnv} {st : H
         rfl)
     cases bv with
     | agg fs => simp [H.Val.isScalar] at hbsc
+    | cref _ g pth => simp [H.Val.isScalar] at hbsc
     | ptr blk o =>
       have hfit : (H.Val.ptr blk ((o + off) % 2 ^ 256)).fitsIn c.structs τ = true := by
         cases τ <;> simp_all [gepDst, Val.fitsIn, Nat.mod_lt]

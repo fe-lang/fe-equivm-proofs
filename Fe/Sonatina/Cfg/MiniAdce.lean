@@ -530,12 +530,13 @@ end laws
     halts `ub` at the call (`ExecBodyO.fund`'s `callHalt`, through `ExecFunc.of_funcs`). -/
 theorem rmH_stepRefines {S S' : H.HSection} (hentry : S'.entry = S.entry)
     (hsym : S'.symbols = S.symbols) (hstr : S'.module.structs = S.module.structs)
+    (hglob : S'.module.globals = S.module.globals)
     (hf : ∀ g f', S'.module.func? g = some f' →
       ∃ f, S.module.func? g = some f ∧ RmSpec hSyn deadH f' f) :
     H.StepRefines S S' :=
   stepRefinesH_of_funcSim (R := fun _ => Rel.eqSub _) (fun _ => ())
     (fun _ args _ => ⟨Rel.forall₂_eq args, rfl⟩)
-    (fun _ _ _ h => by rw [← Rel.eqWith_fres h, fIn_fOut]) hentry hsym hstr
+    (fun _ _ _ h => by rw [← Rel.eqWith_fres h, fIn_fOut]) hentry hsym hstr hglob
     fun g f' hg => by
     obtain ⟨f, hfS, hs⟩ := hf g f' hg
     exact ⟨f, hfS, fun I => rm_sim hs (rmLawsH S.ctx I) _⟩

@@ -11,8 +11,8 @@ import Fe.Sonatina.Stage3.Steps.Slice3e
   reason where it does not (`NestedMsgReceiver`: an object allocated in the heap; `Store`: the pass changed the
   declarations, which the checker asks unchanged); `obj_byval_abi` is accepted where `ObjByval.checkUpdate` accepts the
   functions it lists (`MultiToken`: 8 functions) and refused with its reason where it does not (`Probe`: a fold of an entry
-  copy-root or of a return root, which the checker refuses); `const_data` lists functions in no readable step and has the empty
-  check only; a function whose text before a pass H cannot read (`const.*`) makes that pass's step unread, with the reason;
+  copy-root or of a return root, which the checker refuses); `const_data` lists functions (its constant references are read) and has the empty
+  check only; a function whose text before a pass H cannot read makes that pass's step unread, with the reason;
   `StorageOther` has no step at all and is accepted;
 - mutants of FeConstant's accepted `obj_lower` step: a listed function that differs from the one before the pass, and a
   step with declarations before it, are refused with the checker's reason; mutants of MultiToken's accepted `obj_byval_abi`
@@ -87,9 +87,9 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
     | some ("obj_lower", s, r) => unless s == sec && (r.splitOn sub).length > 1 do fail s!"{n}: {s}: {r}"
     | w => fail s!"{n}: why {repr w}"
   -- `obj_byval_abi` lists 23 functions in `Probe` (Place/Tests): four fold a by-value parameter or a return root, and
-  -- `ObjByval.checkUpdate` accepts them all; `const_data` is unread first (`const.ref`), so the record is refused there
+  -- `ObjByval.checkUpdate` accepts them all; `const_data` lists one function (it is read: `const.ref`) and is refused there by its empty checker
   let (f, h) ← loadFront "Fe/Sonatina/Stage3/Place/Tests/Probe.O0.sidecar.json"
-  unless listed f == [0, 0, 0, 0, 23, 0, 0, 52, 0, 0] do fail s!"Probe: {listed f}"
+  unless listed f == [0, 1, 0, 0, 23, 0, 0, 52, 0, 0] do fail s!"Probe: {listed f}"
   unless (Early.Front.verdicts f h)[9]? == some none do
     fail s!"Probe: obj_byval_abi: {repr (Early.Front.verdicts f h)[9]?}"
   -- the step with the first `obj.store` of a listed function deleted from its text before the pass (for a fold, the
@@ -121,12 +121,12 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
     match (Early.Front.verdicts f h).findSome? id with
     | some (p, s, r) => unless p == pass && s == sec && (r.splitOn sub).length > 1 do fail s!"{n}: {p}: {s}: {r}"
     | w => fail s!"{n}: why {repr w}"
-  -- a text H cannot read: a constant region: that pass's step is unread, with the reason; the others are as they are
+  -- a constant region: `const_data` is read, and refused while its checker is the empty one, with the function it lists
   for (n, file, pass, sub) in [
-      ("Probe", "Fe/Sonatina/Stage3/Place/Tests/Probe.O0.sidecar.json", "const_data", "unsupported instruction const.ref")] do
+      ("Probe", "Fe/Sonatina/Stage3/Place/Tests/Probe.O0.sidecar.json", "const_data", "a function the pass changed")] do
     let (f, h) ← loadFront file
     match (Early.Front.verdicts f h).findSome? id with
-    | some (p, "", r) => unless p == pass && (r.splitOn sub).length > 1 do fail s!"{n}: {p}: {r}"
+    | some (p, _, r) => unless p == pass && (r.splitOn sub).length > 1 do fail s!"{n}: {p}: {r}"
     | w => fail s!"{n}: why {repr w}"
   -- no step at all: accepted
   let (f, h) ← loadFront (path "StorageOther")

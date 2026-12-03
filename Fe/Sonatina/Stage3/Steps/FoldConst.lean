@@ -283,10 +283,10 @@ def secWhy (S₁ S₂ : HSection) : Option (String × String) :=
       else some (f₂.name, (AdceH.whyFunc S₂.module.structs (mapFunc f₁) f₂).getD "the flags differ")
 
 theorem secWhy_sound {S₁ S₂ : HSection} (h : secWhy S₁ S₂ = none) (hent : S₂.entry = S₁.entry)
-    (hsym : S₂.symbols = S₁.symbols) (hstr : S₂.module.structs = S₁.module.structs) :
-    H.SecRefines S₁ S₂ := by
+    (hsym : S₂.symbols = S₁.symbols) (hstr : S₂.module.structs = S₁.module.structs)
+    (hglob : S₂.module.globals = S₁.module.globals) : H.SecRefines S₁ S₂ := by
   refine secRefinesH_of_funcSim (R := fun I => Rel.eqSub (HLang S₁.ctx I)) (fun _ _ => ())
-    (fun _ _ => rfl) (fun _ out out₀ hh => ?_) hent hsym hstr fun g f₂ hg => ?_
+    (fun _ _ => rfl) (fun _ out out₀ hh => ?_) hent hsym hstr hglob fun g f₂ hg => ?_
   · obtain rfl : out = out₀ := hh
     exact OutRefines.refl out
   have hmem := List.mem_of_find?_eq_some hg

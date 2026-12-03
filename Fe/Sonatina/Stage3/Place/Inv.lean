@@ -105,12 +105,14 @@ def VRel (g : Ghost) (z dx : Bool) : H.Val → Nat → Prop
   | .int _ n, m => n = m
   | .ptr b o, m => (g.j b + o) % W = m ∧ (z = true → dx = true)
   | .agg _, _ => False
+  | .cref .., _ => False
 
 /-- A pointer is into a block that exists, at an offset below `2 ^ 256`. -/
 def ValOk (st : H.State) : H.Val → Prop
   | .int .. => True
   | .ptr b o => b < st.blocks.size ∧ o < W
   | .agg _ => False
+  | .cref .. => False
 
 /-- Range `r` lies within range `rr`. -/
 def Within (r rr : Nat × Nat) : Prop := rr.1 ≤ r.1 ∧ r.2 ≤ rr.2
@@ -126,6 +128,7 @@ def OrigOk (g : Ghost) (st : H.State) (R : NatMap Range) (fpf : List Range) (os 
       ((∃ s, s + 1 ∈ os ∧ ∃ rr, R.find? s = some rr ∧ Within (g.rg st b) rr) ∨
         (0 ∈ os ∧ ∀ r ∈ fpf, Disj r (g.rg st b))))
   | .agg _ => False
+  | .cref .. => False
 
 set_option hygiene false in
 /-- The aggregate case of an analysis of a value: H's Slice 1 values are scalars, and a value the
@@ -145,6 +148,7 @@ theorem vrel_word {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : I
     (hnz : S.z = false ∨ ∀ b o, v ≠ .ptr b o) : hst.word v = m := by
   cases v with
   | agg _ => exact hv.elim
+  | cref _ _ _ => exact hv.elim
   | int bits n => exact hv
   | ptr b o =>
     rcases hnz with hz | hp

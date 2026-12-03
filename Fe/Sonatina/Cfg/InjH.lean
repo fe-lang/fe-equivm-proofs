@@ -113,11 +113,12 @@ theorem forall₂_map_rel {α γ : Type} (R : γ → γ → Prop) (f g : α → 
 
 mutual
 /-- Related H values: identical integers, pointers with the same offset into `ρ`-related blocks,
-    or aggregates with related fields. -/
+    aggregates with related fields, or the same constant reference (it names no block). -/
 inductive ValRel (ρ : Inj) : H.Val → H.Val → Prop
   | int {bits v : Nat} : ValRel ρ (.int bits v) (.int bits v)
   | ptr {b' b o : Nat} (h : ρ.map b' = some b) : ValRel ρ (.ptr b' o) (.ptr b o)
   | agg {fs' fs : List H.Val} (h : ValsRel ρ fs' fs) : ValRel ρ (.agg fs') (.agg fs)
+  | cref {t : Ty} {g : String} {p : List Nat} : ValRel ρ (.cref t g p) (.cref t g p)
 
 /-- Related lists of values: pointwise `ValRel` (`ValsRel.toForall₂`; the list is a separate
     inductive because `ValRel`, nested through `List.Forall₂`, would have no induction principle). -/
@@ -183,6 +184,7 @@ theorem ValRel.mono (h : Inj.le ρ ρ') : ∀ {v' v : H.Val}, ValRel ρ v' v →
   | _, _, .int => .int
   | _, _, .ptr hm => .ptr (h _ _ hm)
   | _, _, .agg hs => .agg (ValsRel.mono h hs)
+  | _, _, .cref => .cref
 
 theorem ValsRel.mono (h : Inj.le ρ ρ') :
     ∀ {vs' vs : List H.Val}, ValsRel ρ vs' vs → ValsRel ρ' vs' vs
@@ -283,6 +285,7 @@ theorem ValRel.fits_eq {v' v : H.Val} (h : ValRel ρ v' v) (ty : Ty) : v'.fits t
   | int => rfl
   | ptr hm => cases ty <;> rfl
   | agg hs => rfl
+  | cref => rfl
 
 /-- Related aggregates have the same enum shape: the tag is an integer, equal on both sides. -/
 theorem ValsRel.enumShape_eq (structs : List (String × List Ty)) (ty : Ty) :
@@ -291,6 +294,7 @@ theorem ValsRel.enumShape_eq (structs : List (String × List Ty)) (ty : Ty) :
   | _, _, .cons (.int) _ => by cases ty <;> rfl
   | _, _, .cons (.ptr _) _ => by cases ty <;> rfl
   | _, _, .cons (.agg _) _ => by cases ty <;> rfl
+  | _, _, .cons (.cref) _ => by cases ty <;> rfl
 
 mutual
 /-- Related values are of the same types: the fits of an aggregate are those of its fields. -/
@@ -298,6 +302,7 @@ theorem ValRel.fitsIn_eq (structs : List (String × List Ty)) :
     ∀ {v' v : H.Val}, ValRel ρ v' v → ∀ ty, v'.fitsIn structs ty = v.fitsIn structs ty
   | _, _, .int, _ => rfl
   | _, _, .ptr _, ty => by cases ty <;> rfl
+  | _, _, .cref, _ => rfl
   | _, _, .agg hs, ty => by
     by_cases hen : ∃ name, ty = .enum name
     · obtain ⟨name, rfl⟩ := hen
@@ -328,6 +333,7 @@ theorem ValRel.word_eq (hs : StRel ρ st' st) {v' v : H.Val} (h : ValRel ρ v' v
   | int => rfl
   | ptr hm => simp only [H.State.word, H.Val.word, hs.addrOf_eq hm]
   | agg _ => rfl
+  | cref => rfl
 
 theorem ValRel.uword_eq (hs : StRel ρ st' st) {v' v : H.Val} (h : ValRel ρ v' v) :
     st'.uword v' = st.uword v := by
@@ -382,6 +388,7 @@ theorem ValRel.cells : ∀ {v' v : H.Val}, ValRel ρ v' v →
   | _, _, .int => by simp only [H.Val.cells]; exact forall₂_map_rel _ _ _ (fun _ => .byte) _
   | _, _, .ptr hm => by simp only [H.Val.cells]; exact forall₂_map_rel _ _ _ (fun _ => .frag hm) _
   | _, _, .agg hs => by simp only [H.Val.cells]; exact ValsRel.cellsAll hs
+  | _, _, .cref => by simp only [H.Val.cells]; exact .nil
 
 theorem ValsRel.cellsAll : ∀ {vs' vs : List H.Val}, ValsRel ρ vs' vs →
     List.Forall₂ (MByteRel ρ) (H.Val.cellsAll vs') (H.Val.cellsAll vs)
@@ -439,6 +446,7 @@ theorem StRel.range_rel (hs : StRel ρ st' st) {a' a : H.Val} (ha : ValRel ρ a'
     cases ha with
     | int => exact .none
     | agg _ => exact .none
+    | cref => exact .none
     | ptr hm =>
       rename_i b' b o
       obtain ⟨blk', blk, h', h, hb⟩ := hs.blocks hm
@@ -820,6 +828,7 @@ theorem binVal_rel (hs : StRel ρ st' st) (op : BinOp) {x' x y' y : H.Val} (hx :
         cases h
         exact ⟨_, rfl, ptrBin_getD_rel hm op _ _ false _⟩
       | agg _ => cases h
+      | cref => cases h
     | ptr hm =>
       cases hy with
       | int =>
@@ -833,7 +842,9 @@ theorem binVal_rel (hs : StRel ρ st' st) (op : BinOp) {x' x y' y : H.Val} (hx :
         cases h
         exact ⟨_, rfl, .int⟩
       | agg _ => cases h
+      | cref => cases h
     | agg _ => cases h
+    | cref => cases h
 
 /-- A cast of a related operand gives a related value. -/
 theorem castVal_rel (hs : StRel ρ st' st) (op : CastOp) {x' x : H.Val} (hx : ValRel ρ x' x)
@@ -867,6 +878,7 @@ theorem castVal_rel (hs : StRel ρ st' st) (op : CastOp) {x' x : H.Val} (hx : Va
           first | (subst h; exact .int) | (subst h; exact .ptr hm)
       | _ => simp [H.Ty.value] at hv
     | agg _ => cases op <;> cases ty <;> simp at h
+    | cref => cases op <;> cases ty <;> simp at h
   · simp [hv] at h
 
 
@@ -1208,6 +1220,108 @@ theorem forall₂_all_isScalar {vs' vs : List H.Val} (h : List.Forall₂ (ValRel
   | nil => rfl
   | cons hv _ ih => simp only [List.all_cons, hv.isScalar_eq, ih]
 
+/-- Related values are indices together, and the same one. -/
+theorem ValRel.nonnegIdx_eq {v' v : H.Val} (h : ValRel ρ v' v) : v'.nonnegIdx = v.nonnegIdx := by
+  cases h <;> rfl
+
+theorem forall₂_nonnegIdx {vs' vs : List H.Val} (h : List.Forall₂ (ValRel ρ) vs' vs) :
+    vs'.mapM H.Val.nonnegIdx = vs.mapM H.Val.nonnegIdx := by
+  induction h with
+  | nil => rfl
+  | cons hv _ ih => simp only [List.mapM_cons, hv.nonnegIdx_eq, ih]
+
+/-! ## Constant data -/
+
+/-- A list of values each of which is related to itself, from a function that gives such values. -/
+theorem mapM_valsRel {α : Type} {f : α → Option H.Val} (hf : ∀ a v, f a = some v → ValRel ρ v v) :
+    ∀ (l : List α) (vs : List H.Val), l.mapM f = some vs → ValsRel ρ vs vs := by
+  intro l
+  induction l with
+  | nil =>
+    intro vs h
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h
+    exact .nil
+  | cons a l ih =>
+    intro vs h
+    rw [List.mapM_cons] at h
+    cases h1 : f a with
+    | none => simp [h1] at h
+    | some v =>
+      cases h2 : l.mapM f with
+      | none => simp [h1, h2] at h
+      | some vs' =>
+        simp [h1, h2] at h
+        subst h
+        exact .cons (hf a v h1) (ih vs' h2)
+
+/-- An integer leaf's value is related to itself. -/
+theorem ginitToVal_int_valRel {structs : List (String × List Ty)} {fuel bits : Nat} {n : Int}
+    {v : H.Val} (h : H.ginitToVal structs fuel (.int bits) (.int n) = some v) : ValRel ρ v v := by
+  have h2 : (if H.widths.contains bits && intFits bits n then some (H.Val.int bits (wrap bits n))
+      else none) = some v := by
+    cases fuel <;> exact h
+  split at h2
+  · cases h2; exact ValRel.int
+  · cases h2
+
+/-- The value of a constant initializer holds no pointer: it is related to itself, under any
+    injection. -/
+theorem ginitToVal_valRel (structs : List (String × List Ty)) :
+    ∀ (fuel : Nat) (ty : Ty) (init : GInit) (v : H.Val), H.ginitToVal structs fuel ty init = some v →
+      ValRel ρ v v := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro ty init v h
+    cases ty <;> cases init <;> first | exact ginitToVal_int_valRel h | (simp [H.ginitToVal] at h)
+  | succ fuel ih =>
+    intro ty init v h
+    cases ty with
+    | int bits =>
+      cases init with
+      | int n => exact ginitToVal_int_valRel h
+      | _ => simp [H.ginitToVal] at h
+    | array elem len =>
+      cases init with
+      | array items =>
+        have h' : (if items.length == len then
+            H.Val.agg <$> items.mapM (H.ginitToVal structs fuel elem) else none) = some v := h
+        split at h'
+        · cases hm : items.mapM (H.ginitToVal structs fuel elem) with
+          | none => simp [hm] at h'
+          | some vs =>
+            simp [hm] at h'
+            subst h'
+            exact ValRel.agg (mapM_valsRel (fun a w hw => ih elem a w hw) items vs hm)
+        · cases h'
+      | _ => simp [H.ginitToVal] at h
+    | struct name =>
+      cases init with
+      | struct fields =>
+        have h' : (do
+            let ftys ← structs.lookup name
+            if ftys.length == fields.length then
+              H.Val.agg <$> (ftys.zip fields).mapM fun (t, g) => H.ginitToVal structs fuel t g
+            else none) = some v := h
+        cases hl : structs.lookup name with
+        | none => simp [hl] at h'
+        | some ftys =>
+          simp only [hl] at h'
+          have h'' : (if (ftys.length == fields.length) = true then
+              H.Val.agg <$> List.mapM (fun x => H.ginitToVal structs fuel x.1 x.2) (ftys.zip fields)
+            else none) = some v := h'
+          split at h''
+          · cases hm : List.mapM (fun x => H.ginitToVal structs fuel x.1 x.2) (ftys.zip fields) with
+            | none => simp [hm] at h''
+            | some vs =>
+              simp [hm] at h''
+              subst h''
+              exact ValRel.agg (mapM_valsRel (fun a w hw => ih a.1 a.2 w hw) _ vs hm)
+          · cases h''
+      | _ => simp [H.ginitToVal] at h
+    | _ => cases init <;> simp [H.ginitToVal] at h
+
 /-! ## Aggregates -/
 
 theorem ORel.bind' {α β γ δ : Type} {R : α → β → Prop} {S : γ → δ → Prop} {a' : Option α}
@@ -1448,6 +1562,7 @@ theorem ValRel.enumParts_rel {ρ : Inj} {v' v : H.Val} (h : ValRel ρ v' v) {bit
   cases h with
   | int => simp [H.Val.enumParts] at hp
   | ptr _ => simp [H.Val.enumParts] at hp
+  | cref => simp [H.Val.enumParts] at hp
   | agg hs =>
     rcases hs with _ | ⟨h1, hs⟩
     · simp [H.Val.enumParts] at hp
@@ -1521,6 +1636,7 @@ theorem ValRel.enumParts_orel {ρ : Inj} {v' v : H.Val} (h : ValRel ρ v' v) :
   cases h with
   | int => simp only [H.Val.enumParts]; exact .none
   | ptr _ => simp only [H.Val.enumParts]; exact .none
+  | cref => simp only [H.Val.enumParts]; exact .none
   | agg hs =>
     rcases hs with _ | ⟨h1, hs⟩
     · simp only [H.Val.enumParts]; exact .none
@@ -1533,8 +1649,10 @@ theorem ValRel.enumParts_orel {ρ : Inj} {v' v : H.Val} (h : ValRel ρ v' v) :
         | agg hf => simp only [H.Val.enumParts]; exact .some ⟨rfl, rfl, hf⟩
         | int => simp only [H.Val.enumParts]; exact .none
         | ptr _ => simp only [H.Val.enumParts]; exact .none
+        | cref => simp only [H.Val.enumParts]; exact .none
       | ptr _ => simp only [H.Val.enumParts]; exact .none
       | agg _ => simp only [H.Val.enumParts]; exact .none
+      | cref => simp only [H.Val.enumParts]; exact .none
     · simp only [H.Val.enumParts]; exact .none
 
 /-- The cells of related values at a type, with the same padding bytes, are related. -/
@@ -1594,6 +1712,7 @@ theorem ValRel.cellsOf_rel (structs : List (String × List Ty)) :
         cases hv with
         | int => exact .none
         | ptr _ => exact .none
+        | cref => exact .none
         | agg hs =>
           try dsimp only
           cases hF : Ty.fieldTys structs _ with
@@ -1658,6 +1777,7 @@ theorem StRel.loadV_rel (hs : StRel ρ st' st) (structs : List (String × List T
           exact .none
       | ptr _ => exact .none
       | agg _ => exact .none
+      | cref => exact .none
     | _ =>
       all_goals
         simp only [H.State.loadV]
@@ -1915,6 +2035,7 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
         · exact IResRel.ok (.cons (.ptr hm) .nil) hs
         · exact True.intro
       | agg _ => simp [H.Val.isScalar] at hsc
+      | cref => simp [H.Val.isScalar] at hsc
     · exact True.intro
   | mloadBytes a l =>
     rcases ha' : H.evalOp e' a with _ | x'
@@ -2080,6 +2201,7 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
     | int => exact IResRel.ok (.cons .int .nil) hs
     | ptr hm => exact IResRel.ok (.cons (.ptr hm) .nil) hs
     | agg _ => exact True.intro
+    | cref => exact True.intro
   | divOvf dop a b =>
     simp only [H.stepInst]
     osplit hxr
@@ -2118,6 +2240,7 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
         · exact IResRel.ok (.cons (.ptr hm) .nil) hs
         · exact True.intro
       | agg _ => simp [H.Val.isScalar] at hsc
+      | cref => simp [H.Val.isScalar] at hsc
     · exact True.intro
   | objIndex baseTy base idx =>
     rcases hb : H.evalOp e' base with _ | b'
@@ -2145,6 +2268,7 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
           · exact IResRel.ok (.cons (.ptr hm) .nil) hs
           · exact IResRel.ok (.cons .int .nil) hs
         | agg _ => simp [H.Val.isScalar] at hsc
+        | cref => simp [H.Val.isScalar] at hsc
       · exact True.intro
     · exact True.intro
   | objLoad ty obj =>
@@ -2253,6 +2377,7 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
     | int => exact True.intro
     | ptr hm => exact IResRel.ok (.cons (.ptr hm) .nil) hs
     | agg _ => exact True.intro
+    | cref => exact True.intro
   | extractConst agg k =>
     simp only [H.stepInst]
     split
@@ -2272,7 +2397,102 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
         | some hv => exact IResRel.ok (.cons hv .nil) hs
     · exact True.intro
     · exact True.intro
-
+  | constRef ty g =>
+    simp only [H.stepInst]
+    cases hg : c.global? g with
+    | none => exact True.intro
+    | some gl =>
+      dsimp only
+      split
+      · exact True.intro
+      · split
+        · exact IResRel.ok (.cons .cref .nil) hs
+        · exact True.intro
+  | constProj baseTy base idxs =>
+    rcases hb : H.evalOp e' base with _ | b'
+    · simp only [H.stepInst, hb]
+      exact True.intro
+    obtain ⟨b, hb2, hbr⟩ := evalOp_rel he hb
+    rcases hi : idxs.mapM (H.evalOp e') with _ | is'
+    · simp only [H.stepInst, hb, hi]
+      exact True.intro
+    obtain ⟨is, hi2, hir⟩ := mapM_evalOp_rel he idxs hi
+    simp only [H.stepInst, hb, hb2, hi, hi2]
+    cases hbr with
+    | cref =>
+      dsimp only
+      rw [forall₂_nonnegIdx hir]
+      cases hk : is.mapM H.Val.nonnegIdx with
+      | none => exact True.intro
+      | some ks =>
+        dsimp only
+        split
+        · exact True.intro
+        · split
+          · exact True.intro
+          · cases hf : H.constProjTy c.structs baseTy ks with
+            | none => exact True.intro
+            | some fty => exact IResRel.ok (.cons .cref .nil) hs
+    | int => exact True.intro
+    | ptr _ => exact True.intro
+    | agg _ => exact True.intro
+  | constIndex baseTy base idx =>
+    rcases hb : H.evalOp e' base with _ | b'
+    · simp only [H.stepInst, hb]
+      exact True.intro
+    obtain ⟨b, hb2, hbr⟩ := evalOp_rel he hb
+    rcases hi : H.evalOp e' idx with _ | i'
+    · simp only [H.stepInst, hb, hi]
+      exact True.intro
+    obtain ⟨i, hi2, hir⟩ := evalOp_rel he hi
+    simp only [H.stepInst, hb, hb2, hi, hi2]
+    cases hbr with
+    | cref =>
+      dsimp only
+      rw [hir.isScalar_eq]
+      split
+      · exact True.intro
+      · split
+        · exact True.intro
+        · cases baseTy with
+          | array elem len =>
+            dsimp only
+            rw [hir.word_eq hs]
+            exact IResRel.ok (.cons .cref .nil) hs
+          | _ => exact True.intro
+    | int => exact True.intro
+    | ptr _ => exact True.intro
+    | agg _ => exact True.intro
+  | constLoad ty ref =>
+    rcases hr : H.evalOp e' ref with _ | r'
+    · simp only [H.stepInst, hr]
+      exact True.intro
+    obtain ⟨r, hr2, hrr⟩ := evalOp_rel he hr
+    simp only [H.stepInst, hr, hr2]
+    cases hrr with
+    | @cref _ g p =>
+      dsimp only
+      split
+      · exact True.intro
+      · split
+        · exact True.intro
+        · cases hg : c.global? g with
+          | none => exact True.intro
+          | some gl =>
+            dsimp only
+            cases hp : H.evalConstPath c.structs gl.ty gl.init p with
+            | oob => exact True.intro
+            | invalid => exact True.intro
+            | ok leafTy leafInit =>
+              dsimp only
+              split
+              · cases hv : H.ginitToVal c.structs H.sizeFuel leafTy leafInit with
+                | none => exact True.intro
+                | some v => exact IResRel.ok (.cons (ginitToVal_valRel _ _ _ _ _ hv) .nil) hs
+              · exact True.intro
+    | int => exact True.intro
+    | ptr _ => exact True.intro
+    | agg _ => exact True.intro
 
 /-! ## Terminators -/
 
@@ -2662,7 +2882,7 @@ theorem Rel.injSub_halt (c : H.Ctx) (I : ExecutionEnv) {out out₀ : H.Outcome}
     blocks replaces the `FuncSim.refl` of the functions it changes by its own `FuncSimAt`. -/
 theorem secRefinesH_refl_inj (S : H.HSection) : H.SecRefines S S :=
   secRefinesH_of_funcSim (R := fun I => Rel.injSub S.ctx I) (fun _ _ => Inj.empty)
-    (fun _ w => StRel.init w) (fun I _ _ h => Rel.injSub_halt S.ctx I h) rfl rfl rfl
+    (fun _ w => StRel.init w) (fun I _ _ h => Rel.injSub_halt S.ctx I h) rfl rfl rfl rfl
     fun _ f' hg => ⟨f', hg, fun I => FuncSim.refl (fundInjSub S.ctx I) f' _⟩
 
 end Fe.Sonatina.Cfg

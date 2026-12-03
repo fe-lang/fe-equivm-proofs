@@ -406,6 +406,7 @@ theorem idx_val {structs : List (String × List Ty)} {f : HFunc} {cx : Cx} {env 
       simp only [H.Val.fitsIn, Bool.and_eq_true, beq_iff_eq] at this
       omega
     | agg fs => simp [H.Val.fitsIn, Ty.fieldTys] at this
+    | cref t g p => simp [H.Val.fitsIn] at this
 
 theorem decl_of_opTy {cx : Cx} {f : HFunc} (hc : cx.decls = f.decls) {o : Operand} {T : Ty}
     (h : cx.opTy' o = some T) : ∀ x, o = .var x → f.Decl x T := by

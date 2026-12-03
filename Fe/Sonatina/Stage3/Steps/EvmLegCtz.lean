@@ -212,6 +212,7 @@ theorem binVal_sub_one {st : H.State} {v : H.Val} (hv : v.bits = 256) (hs : v.is
       · rw [if_pos h0]; omega
       · rw [if_neg h0]; omega
   | agg _ => simp [H.Val.isScalar] at hs
+  | cref _ _ _ => simp [H.Val.isScalar] at hs
 
 /-- `and` of a scalar word with an integer: the word `and`, with the pointer's origin kept if the
     integer is all ones. -/
@@ -237,6 +238,7 @@ theorem binVal_and_word {st : H.State} {v : H.Val} {F : Nat} (hv : v.bits = 256)
       · simp [H.binVal, BinOp.generic, H.Val.bits, H.ptrBin, hF', H.State.word, H.Val.word]
       · simp [H.State.word, H.Val.word, BinOp.eval]
   | agg _ => simp [H.Val.isScalar] at hs
+  | cref _ _ _ => simp [H.Val.isScalar] at hs
 
 /-- The window of a `ctz` on Osaka: its five results are bound, the last the count of the word's
     trailing zeros. -/

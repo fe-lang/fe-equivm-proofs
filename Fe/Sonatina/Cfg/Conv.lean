@@ -652,8 +652,9 @@ theorem fundEqH (c : H.Ctx) (I : ExecutionEnv) : (Rel2.eqH c c I).Fund :=
 A pass that changes the struct table or the symbols leaves most statements alone.  The ones that
 read the context are `gep` (struct offsets), `agg.make`, aggregate `mload`/`mstore`, `alloca` of an
 aggregate (sizes), `sym_addr`/`sym_size` and the object instructions that read sizes or offsets
-(`obj.alloc`, `obj.proj`, `obj.index`, `obj.load`, `obj.store`); every other statement runs the same
-in any context. -/
+(`obj.alloc`, `obj.proj`, `obj.index`, `obj.load`, `obj.store`) and the constant references (`const.ref`
+and `const.load` read the globals, `const.proj` and `const.load` the struct table; `const.index` reads
+neither, but is kept with the others); every other statement runs the same in any context. -/
 
 /-- The statement does not read the context's struct table or symbols. -/
 def _root_.Fe.Sonatina.H.HInst.ctxFree : H.HInst → Bool
@@ -663,6 +664,7 @@ def _root_.Fe.Sonatina.H.HInst.ctxFree : H.HInst → Bool
   | .gep _ _ _ | .aggMake _ _ | .enumMake _ _ _ | .enumGetTag _ _ | .enumAssertVariantRef _ _ _
   | .enumProj _ _ _ _ => false
   | .objAlloc _ | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objStoreV .. => false
+  | .constRef .. | .constProj .. | .constIndex .. | .constLoad .. => false
   | _ => true
 
 theorem stepInst_ctxFree {c' c : H.Ctx} (I : ExecutionEnv) (env : H.HEnv) (st : H.State)
@@ -697,6 +699,10 @@ theorem stepInst_ctxFree {c' c : H.Ctx} (I : ExecutionEnv) (env : H.HEnv) (st : 
   | objLoad _ _ => cases h
   | objStore _ _ _ => cases h
   | objStoreV _ _ _ => cases h
+  | constRef _ _ => cases h
+  | constProj _ _ _ => cases h
+  | constIndex _ _ _ => cases h
+  | constLoad _ _ => cases h
 
 theorem sizeOf_value {structs : List (String × List Ty)} {ty : Ty} (h : H.Ty.value ty = true)
     (fuel : Nat) : H.sizeOf structs fuel ty = some 32 := by
@@ -726,10 +732,11 @@ theorem secRefinesH_of_funcSim_conv {S S' : H.HSection} {R : ∀ I, Rel (HLang S
     (hres : ∀ I (out out₀ : H.Outcome), (R I).halt out out₀ → H.OutRefines out₀ out)
     (hentry : S'.entry = S.entry)
     (hsym : S'.symbols = S.symbols) (hstr : S'.module.structs = S.module.structs)
+    (hglob : S'.module.globals = S.module.globals)
     (hf : ∀ g f', S'.module.func? g = some f' → ∃ f, S.module.func? g = some f ∧
       ∀ I, FuncSimAt (HLang S.ctx I) (R I) (ExecFunc (HLang S.ctx I) S.module.func?) f' f) :
     H.SecRefines S S' := by
-  have hctx : S'.ctx = S.ctx := by simp only [H.HSection.ctx, hsym, hstr]
+  have hctx : S'.ctx = S.ctx := by simp only [H.HSection.ctx, hsym, hstr, hglob]
   refine secRefinesH_of_conv (R := fun I => (R I).toRel2)
     (K := fun I _ => Conv.id (R I).toRel2) hctx rfl ρ₀ (fun I w => ⟨.nil, hρ₀ I w⟩) hres hentry
     fun g f' hg => ?_

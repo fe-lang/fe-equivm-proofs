@@ -240,6 +240,7 @@ theorem FnUnp.sfxBlocks {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
         refine ⟨v, m, e1, e2, e3, e4, e5, ?_⟩
         cases v with
         | agg _ => agg_absurd
+        | cref _ _ _ => agg_absurd
         | int => trivial
         | ptr bb o => exact Or.inl ⟨e5.1, e6 bb o rfl⟩
       obtain ⟨envH₁, he, hE₁⟩ := U.phiObl hS I db hdb id dblk hstart (some pb.id) prev gE hst envH

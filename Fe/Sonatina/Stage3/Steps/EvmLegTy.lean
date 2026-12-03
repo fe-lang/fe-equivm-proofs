@@ -20,6 +20,7 @@ mutual
 def normM : H.Val → H.Val
   | .int n x => .int (wmem n) x
   | .ptr b o => .ptr b o
+  | .cref t g p => .cref t g p
   | .agg fs => .agg (normMs fs)
 
 def normMs : List H.Val → List H.Val
@@ -31,6 +32,7 @@ end
 def norm : H.Val → H.Val
   | .int n x => .int (wbits n) x
   | .ptr b o => .ptr b o
+  | .cref t g p => .cref t g p
   | .agg fs => .agg (normMs fs)
 
 theorem normMs_eq_map : ∀ fs : List H.Val, normMs fs = fs.map normM
@@ -383,6 +385,7 @@ mutual
 theorem cells_normM : ∀ v : H.Val, (normM v).cells = v.cells
   | .int _ _ => rfl
   | .ptr _ _ => rfl
+  | .cref _ _ _ => rfl
   | .agg fs => by simp only [normM, H.Val.cells]; exact cellsAll_normMs fs
 
 theorem cellsAll_normMs : ∀ fs : List H.Val, H.Val.cellsAll (normMs fs) = H.Val.cellsAll fs
@@ -420,6 +423,10 @@ theorem fitsIn_normM :
       simpa [normM, legalMem_int, H.Val.fitsIn, wmem_256] using hx
     | ptr p => simpa [normM, legalMem, legalTy, H.Val.fitsIn] using h
     | _ => first | (simp [H.Val.fitsIn] at h; done) | simp [tyIn] at ht
+  | .cref _ g p, t, fuel, ht, h => by
+    cases t with
+    | constRef q => simpa [normM, H.Val.fitsIn, legalMem, legalTy] using h
+    | _ => simp [H.Val.fitsIn] at h
   | .agg fs, t, fuel, ht, h => by
     rw [H.Val.fitsIn_agg_of_ne_enum (tyIn_ne_enum ht)] at h
     cases hf : Ty.fieldTys T t with
@@ -491,6 +498,10 @@ theorem fitsIn_norm {v : H.Val} {τ : Ty} {fuel : Nat} (ht : tyIn T' T fuel τ =
       simpa [norm, legalTy, H.Val.fitsIn, wbits, narrow] using ho
     | ptr p => simpa [norm, legalTy, H.Val.fitsIn] using h
     | _ => first | (simp [H.Val.fitsIn] at h; done) | simp [tyIn] at ht
+  | cref _ g p =>
+    cases τ with
+    | constRef q => simpa [norm, H.Val.fitsIn, legalTy] using h
+    | _ => simp [H.Val.fitsIn] at h
   | agg fs =>
     have := fitsIn_normM (T' := T') (T := T) (.agg fs) τ fuel ht h
     cases τ with
@@ -527,6 +538,7 @@ theorem normM_stable :
       simp [normM, wmem_256]
     | _ => first | (simp [H.Val.fitsIn] at h; done) | (cases fuel <;> simp [stableTy] at hs)
   | .ptr _ _, _, _, _, _ => rfl
+  | .cref _ _ _, _, _, _, _ => rfl
   | .agg fs, t, fuel, hs, h => by
     by_cases hen : ∃ n, t = .enum n
     · obtain ⟨n, rfl⟩ := hen
@@ -583,6 +595,7 @@ theorem norm_stable {v : H.Val} {t : Ty} {fuel : Nat}
       simp [norm, wbits, narrow]
     | _ => first | (simp [H.Val.fitsIn] at h; done) | (cases fuel <;> simp [stableTy] at hs)
   | ptr _ _ => rfl
+  | cref _ _ _ => rfl
   | agg fs =>
     have := normM_stable (.agg fs) t fuel hs h
     simp only [normM] at this
@@ -609,6 +622,8 @@ theorem fitsIn_stable :
       simp [legalMem_int, H.Val.fitsIn, wmem_256]
     | ptr p => simp [legalMem, legalTy, H.Val.fitsIn]
     | _ => simp [legalMem, legalTy, legalTy_array, H.Val.fitsIn]
+  | .cref _ g p, t, fuel, hs, _ => by
+    cases t <;> simp [legalMem, legalTy, legalTy_array, H.Val.fitsIn]
   | .agg fs, t, fuel, hs, ht => by
     cases fuel with
     | zero =>

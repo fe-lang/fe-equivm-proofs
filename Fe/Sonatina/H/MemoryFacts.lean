@@ -231,12 +231,14 @@ theorem cells_val (st : H.State) (v : H.Val) (hv : v.isScalar = true) :
     simp only [H.Val.cells, List.map_map]
     exact finRange_get! _ (wordBytes_size _)
   | agg fs => simp [H.Val.isScalar] at hv
+  | cref _ g p => simp [H.Val.isScalar] at hv
 
 theorem cells_length (v : H.Val) (hv : v.isScalar = true) : v.cells.length = 32 := by
   cases v with
   | int bits x => simp only [H.Val.cells, List.length_map, toList_length, wordBytes_size]
   | ptr b o => simp [H.Val.cells]
   | agg fs => simp [H.Val.isScalar] at hv
+  | cref _ g p => simp [H.Val.isScalar] at hv
 
 theorem fragsOf_some {cs : List MByte} {b o : Nat} (h : fragsOf cs = some (b, o)) :
     cs = (List.finRange 32).map (.frag b o) := by

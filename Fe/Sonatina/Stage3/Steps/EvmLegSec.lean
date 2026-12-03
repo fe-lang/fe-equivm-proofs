@@ -161,7 +161,7 @@ theorem secCheck_sound {S S' : HSection} (h : secCheck S S' = true) :
     H.SecRefines S S' := by
   obtain ⟨h1, h2, h3⟩ := secWhy_none (by simpa [secCheck] using h)
   exact (legSecCheck_sound (by simpa [legSecCheck] using h1)).trans
-    ((FoldConst.secWhy_sound h2 rfl rfl rfl).trans (CodeLoad.secWhy_sound h3 rfl rfl rfl))
+    ((FoldConst.secWhy_sound h2 rfl rfl rfl rfl).trans (CodeLoad.secWhy_sound h3 rfl rfl rfl rfl))
 
 /-- The object after the pass refines the object before it. -/
 theorem check_sound {h h' : H.Object} (hc : check h h' = true) :
