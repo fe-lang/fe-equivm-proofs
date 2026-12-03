@@ -4,7 +4,7 @@ import Fe.Sonatina.Stage3.Steps.S13ExamplesWETH9
 /-!
 # WETH9's bytes to the IR before the memory legalization
 
-`S13ExamplesBin.lean` for WETH9 as corpus v16 builds it at `-O0`: `slice3b_sound` with every
+`S13ExamplesBin.lean` for WETH9 as corpus v18 builds it at `-O0`: `slice3b_sound` with every
 hypothesis decided by the kernel: the three of `Place.ExamplesWETH9`, the split (`S13.check` from
 `S13.Examples.WETH9.before` to the Slice-1 fixture's object: the two fixtures are the same sidecar
 file), the four early passes (`Pre.check`: `keccak_words` by `S11a`) and the memory legalization
