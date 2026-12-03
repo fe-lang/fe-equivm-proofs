@@ -93,7 +93,8 @@ inductive HInst where
       reader gives `baseTy` from the function's declarations (as for `gep`). -/
   | objProj (baseTy : Ty) (base : Operand) (idxs : List Operand)
   /-- `obj.index base i` with `base : objref<baseTy>`, `baseTy` an array type: the reference to
-      element `i`, which may be out of bounds (U4b: an access through it is `ub`). -/
+      element `i`; for `i` not below the length, the word `gep` gives, with no origin (U4b: an
+      access through it is `ub`; `obj.index` itself is not). -/
   | objIndex (baseTy : Ty) (base idx : Operand)
   /-- `obj.load p` with `p : objref<ty>`: the value of type `ty`, `ub` if a cell it spans is
       unwritten (U2a). -/

@@ -34,7 +34,7 @@ read byte values (E3).
 
 **`ub`** (§3.7) in this dialect: U1a/U1b (`State.range`), U2a (`obj.load` of an unwritten cell), U2b
 (`State.load`), U2c (`trunc_nuw`), U5a (`evm_mload_bytes` with `len > 32`).  U4b is the access
-through an `obj.index` out of bounds, U1a where it leaves the block.  U4a and U4c are about
+through an `obj.index` out of bounds, which has no origin, U1b.  U4a and U4c are about
 annotations and enums, which H does not read or does not have (U4a).
 
 **Memory-free terminals** (§3.6): `evm_return_code` returns code, `evm_revert_word` reverts
@@ -65,8 +65,10 @@ IR has no such instruction, so Slice 1 lowers none.
 `.obj`) laid out by the target layout, each of whose cells is written or not (O1: `MByte.unw`).  An
 `objref<T>` is a `Val.ptr` into it, or the word `0`.  `obj.alloc` (run by the relation, `H/Sem.lean`,
 as `alloca` is, and not counted in the budget) starts every cell unwritten; `obj.proj` and
-`obj.index` are `gep 0 …` on the pointer (`obj.index` of an array only; a dynamic index out of
-bounds gives a pointer outside the object, whose access is `ub` where it leaves the block, U4b);
+`obj.index` are `gep 0 …` on the pointer (`obj.index` of an array only).  An index not below the
+array's length (U4b) gives a word with no origin (`int 256`, the word `gep` gives), so every access
+through it, a projection's included, is `ub` where it is made, and the instruction itself never is
+(Sonatina may hoist it above its bounds check, `dfg.rs` `can_speculate`);
 `obj.load` is `mload` of the pointee type, `ub` if a cell it spans is unwritten (O2, U2a), and
 `obj.store` is `mstore`, which writes the cells.  So S4d, which turns each into the raw instruction,
 loses only the `ub` of O2.  An access through the word `0` is `ub` (U1b), as through every integer.
@@ -517,8 +519,10 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
     | some b, some i =>
       if b.isScalar && i.isScalar then
         match baseTy, gepOffset c.structs st.word (.ptr baseTy) [.int 256 0, i] with
-        | .array _ _, some off => match b with
-          | .ptr blk o => .ok [.ptr blk ((o + off) % 2 ^ 256)] st
+        | .array _ len, some off => match b with
+          | .ptr blk o =>
+            if st.word i < len then .ok [.ptr blk ((o + off) % 2 ^ 256)] st
+            else .ok [.int 256 ((st.word b + off) % 2 ^ 256)] st
           | .int _ n => .ok [.int 256 ((n + off) % 2 ^ 256)] st
           | .agg _ => .stuck "an aggregate operand of a scalar instruction"
         | _, _ => .stuck "an obj.index H does not define"

@@ -1743,7 +1743,8 @@ block is `ub` (U1).  The object instructions are the raw ones on the same pointe
 /-- A module with the struct types the object tests use and one function that runs `body`. -/
 def objMod (body : String) : String :=
   modText [tgt, "type @p = {i256, i256};", "type @e = {};", "type @s = {@p, i256};",
-    "type @po = {objref<i256>, i256};", "type @qo = {@po, i256};", "type @n = {i8, i256};"]
+    "type @po = {objref<i256>, i256};", "type @qo = {@po, i256};", "type @n = {i8, i256};",
+    "type @sa = {[i256; 2], i256};"]
     [prog body]
 
 /-- A runtime section of the module text. -/
@@ -1818,14 +1819,41 @@ private def oref (t : Ty) : Ty := .objRef t
 -- Nested structs: a path of two indices; a struct field is an object of its own.
 #guard objOut apart ("        v1.objref<@s> = obj.alloc @s;\n        v2.objref<i256> = obj.proj v1 0.i256 1.i256;\n        obj.store v2 9.i256;\n        v3.i256 = obj.load v2;\n" ++ ret1 "v3") == "return [9]"
 #guard objOut apart ("        v1.objref<@s> = obj.alloc @s;\n        v2.objref<@p> = obj.proj v1 0.i256;\n        v3.@p = agg.make @p 1.i256 2.i256;\n        obj.store v2 v3;\n        v4.objref<i256> = obj.proj v2 1.i256;\n        v5.i256 = obj.load v4;\n" ++ ret1 "v5") == "return [2]"
--- Arrays: `obj.index` with a constant and a variable index; the element after the last is outside the
--- block, so an access through it is `ub` (U4b, U1a), also `obj.index` itself does not fault.
+-- Arrays: `obj.index` with a constant and a variable index; an index not below the length gives a
+-- word with no origin, so an access through it is `ub` (U4b, U1b), and `obj.index` itself does not
+-- fault.
 #guard objOut apart ("        v1.objref<[i256; 3]> = obj.alloc [i256; 3];\n        v2.objref<i256> = obj.index v1 2.i256;\n        obj.store v2 8.i256;\n        v4.i256 = obj.load v2;\n" ++ ret1 "v4") == "return [8]"
 #guard objOut apart ("        v1.objref<[i256; 3]> = obj.alloc [i256; 3];\n        v0.i64 = add 1.i64 1.i64;\n        v2.objref<i256> = obj.index v1 v0;\n        obj.store v2 8.i256;\n        v3.objref<i256> = obj.index v1 2.i256;\n        v4.i256 = obj.load v3;\n" ++ ret1 "v4") == "return [8]"
 #guard objOut apart "        v1.objref<[i256; 3]> = obj.alloc [i256; 3];\n        v2.objref<i256> = obj.index v1 3.i256;\n        evm_stop;\n" == "return []"
 #guard objOut apart "        v1.objref<[i256; 3]> = obj.alloc [i256; 3];\n        v2.objref<i256> = obj.index v1 3.i256;\n        obj.store v2 1.i256;\n        evm_stop;\n" == "ub"
 #guard objOut apart "        v1.objref<[i256; 3]> = obj.alloc [i256; 3];\n        v2.objref<i256> = obj.index v1 3.i256;\n        v3.i256 = obj.load v2;\n        evm_stop;\n" == "ub"
 #guard isStuck (objOut apart "        v1.objref<[i256; 3]> = obj.alloc [i256; 3];\n        v2.objref<i256> = obj.index v1 3.i256;\n        v3.objref<i256> = obj.proj v2 0.i256;\n        evm_stop;\n")
+-- An index past an array inside a larger object is out of bounds too, though its word lies inside the
+-- object: the element after `[i256; 2]` is the next field, which is not reached through it.
+#guard objOut apart ("        v0.objref<@sa> = obj.alloc @sa;\n        v1.objref<[i256; 2]> = obj.proj v0 0.i256;\n        v2.objref<i256> = obj.proj v0 1.i256;\n        obj.store v2 42.i256;\n        v3.objref<i256> = obj.index v1 1.i256;\n        obj.store v3 7.i256;\n        v4.i256 = obj.load v2;\n" ++ ret1 "v4") == "return [42]"
+#guard objOut apart "        v0.objref<@sa> = obj.alloc @sa;\n        v1.objref<[i256; 2]> = obj.proj v0 0.i256;\n        v2.objref<i256> = obj.proj v0 1.i256;\n        obj.store v2 42.i256;\n        v3.objref<i256> = obj.index v1 2.i256;\n        v4.i256 = obj.load v3;\n        evm_stop;\n" == "ub"
+#guard objOut same "        v0.objref<@sa> = obj.alloc @sa;\n        v1.objref<[i256; 2]> = obj.proj v0 0.i256;\n        v2.objref<i256> = obj.proj v0 1.i256;\n        obj.store v2 42.i256;\n        v3.objref<i256> = obj.index v1 2.i256;\n        v4.i256 = obj.load v3;\n        evm_stop;\n" == "ub"
+#guard objOut apart "        v0.objref<@sa> = obj.alloc @sa;\n        v1.objref<[i256; 2]> = obj.proj v0 0.i256;\n        v2.objref<i256> = obj.proj v0 1.i256;\n        obj.store v2 42.i256;\n        v3.objref<i256> = obj.index v1 2.i256;\n        obj.store v3 99.i256;\n        evm_stop;\n" == "ub"
+-- ... the same through a dynamic index.
+#guard objOut apart "        v0.objref<@sa> = obj.alloc @sa;\n        v1.objref<[i256; 2]> = obj.proj v0 0.i256;\n        v5.i64 = add 1.i64 1.i64;\n        v3.objref<i256> = obj.index v1 v5;\n        v4.i256 = obj.load v3;\n        evm_stop;\n" == "ub"
+-- Forming the reference is not `ub`, and neither is a projection of it, only the access.
+#guard objOut apart "        v0.objref<@sa> = obj.alloc @sa;\n        v1.objref<[i256; 2]> = obj.proj v0 0.i256;\n        v3.objref<i256> = obj.index v1 2.i256;\n        evm_stop;\n" == "return []"
+#guard objOut apart "        v1.objref<[@p; 2]> = obj.alloc [@p; 2];\n        v3.objref<@p> = obj.index v1 2.i256;\n        v4.objref<i256> = obj.proj v3 1.i256;\n        evm_stop;\n" == "return []"
+#guard objOut apart "        v1.objref<[@p; 2]> = obj.alloc [@p; 2];\n        v3.objref<@p> = obj.index v1 2.i256;\n        v4.objref<i256> = obj.proj v3 1.i256;\n        v5.i256 = obj.load v4;\n        evm_stop;\n" == "ub"
+-- The index is read as a word: `2 ^ 251` times 32 wraps to 0 in the address, but the index is not below
+-- the length.
+#guard objOut apart ("        v1.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v2.objref<i256> = obj.index v1 0.i256;\n        obj.store v2 7.i256;\n        v3.objref<i256> = obj.index v1 3618502788666131106986593281521497120414687020801267626233049500247285301248.i256;\n        v4.i256 = obj.load v3;\n" ++ ret1 "v4") == "ub"
+#guard objOut same "        v1.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v2.objref<i256> = obj.index v1 0.i256;\n        obj.store v2 7.i256;\n        v3.objref<i256> = obj.index v1 3618502788666131106986593281521497120414687020801267626233049500247285301248.i256;\n        v4.i256 = obj.load v3;\n        evm_stop;\n" == "ub"
+-- The word is the one `gep` gives: the address of the block plus the index times the element size,
+-- also for an index out of bounds, and the same through further `obj.index` and `obj.proj`.
+#guard objOut apart ("        v1.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v2.objref<i256> = obj.index v1 2.i256;\n        v3.*i256 = obj.materialize.stack v2;\n        v4.i256 = ptr_to_int v3 i256;\n        v5.*[i256; 2] = obj.materialize.stack v1;\n        v6.i256 = ptr_to_int v5 i256;\n        v7.i256 = add v6 64.i256;\n        v8.i1 = eq v4 v7;\n        v9.i256 = zext v8 i256;\n" ++ ret1 "v9") == "return [1]"
+#guard objOut same ("        v1.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v2.objref<i256> = obj.index v1 2.i256;\n        v3.*i256 = obj.materialize.stack v2;\n        v4.i256 = ptr_to_int v3 i256;\n        v5.*[i256; 2] = obj.materialize.stack v1;\n        v6.i256 = ptr_to_int v5 i256;\n        v7.i256 = add v6 64.i256;\n        v8.i1 = eq v4 v7;\n        v9.i256 = zext v8 i256;\n" ++ ret1 "v9") == "return [1]"
+#guard objOut apart ("        v1.objref<[@p; 2]> = obj.alloc [@p; 2];\n        v2.objref<@p> = obj.index v1 2.i256;\n        v3.objref<i256> = obj.proj v2 1.i256;\n        v4.*i256 = obj.materialize.stack v3;\n        v5.i256 = ptr_to_int v4 i256;\n        v6.*[@p; 2] = obj.materialize.stack v1;\n        v7.i256 = ptr_to_int v6 i256;\n        v8.i256 = add v7 160.i256;\n        v9.i1 = eq v5 v8;\n        v10.i256 = zext v9 i256;\n" ++ ret1 "v10") == "return [1]"
+-- A reference outside the array that the program does not follow does not change the run: it is
+-- formed before the bounds check that guards the access (a pass may hoist `obj.index`), and the
+-- access is in the branch that is taken only in bounds.
+#guard objOut apart "        v1.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v2.i64 = add 1.i64 1.i64;\n        v3.objref<i256> = obj.index v1 v2;\n        v4.i1 = lt v2 2.i64;\n        br v4 block1 block2;\n    block1:\n        v5.i256 = obj.load v3;\n        evm_stop;\n    block2:\n        evm_stop;\n" == "return []"
+#guard objOut apart "        v1.objref<[i256; 2]> = obj.alloc [i256; 2];\n        v2.i64 = add 1.i64 1.i64;\n        v3.objref<i256> = obj.index v1 v2;\n        v4.i1 = lt v2 3.i64;\n        br v4 block1 block2;\n    block1:\n        v5.i256 = obj.load v3;\n        evm_stop;\n    block2:\n        evm_stop;\n" == "ub"
 -- An object of an array of arrays: the element is an array; a store of it writes its elements.
 #guard objOut apart ("        v1.objref<[[i256; 2]; 2]> = obj.alloc [[i256; 2]; 2];\n        v2.objref<[i256; 2]> = obj.index v1 1.i256;\n        v3.objref<i256> = obj.index v2 1.i256;\n        obj.store v3 5.i256;\n        v4.i256 = obj.load v3;\n" ++ ret1 "v4") == "return [5]"
 -- A store of a value that does not fit the pointee type is stuck; so is `obj.proj` of a field that

@@ -1704,10 +1704,16 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
     · rename_i hsc
       rw [gepOffset_rel hs c.structs
         (.cons (ValRel.int (bits := 256) (v := 0)) (.cons hir .nil)) (.ptr baseTy)]
+      have wi := hir.word_eq hs
+      have wb := hbr.word_eq hs
       split
       · cases hbr with
         | int => exact IResRel.ok (.cons .int .nil) hs
-        | ptr hm => exact IResRel.ok (.cons (.ptr hm) .nil) hs
+        | ptr hm =>
+          simp only [wi, wb]
+          split
+          · exact IResRel.ok (.cons (.ptr hm) .nil) hs
+          · exact IResRel.ok (.cons .int .nil) hs
         | agg _ => simp [H.Val.isScalar] at hsc
       · exact True.intro
     · exact True.intro
