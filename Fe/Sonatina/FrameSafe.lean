@@ -255,7 +255,7 @@ theorem mem_of_lookup {α β : Type} [BEq α] [LawfulBEq α] {a : α} {b : β} :
       exact List.mem_cons_of_mem _ (mem_of_lookup h)
 
 /-- The plan of a section without memory spills is empty. -/
-theorem spillPlan_eq_nil {s : Sidecar} (h : s.noSpills = true) (name : String) :
+theorem spillPlan_eq_nil_of_sec {s : Sidecar} {name : String} (h : s.secNoSpills name = true) :
     s.spillPlan name = [] := by
   unfold Sidecar.spillPlan
   split
@@ -264,12 +264,24 @@ theorem spillPlan_eq_nil {s : Sidecar} (h : s.noSpills = true) (name : String) :
     split
     · rfl
     · next low hlow =>
-      have hn := List.all_eq_true.mp h (name, entry) (mem_of_lookup hentry)
-      simp only [hcode, hlow, Option.bind_some, Option.all_some, List.all_eq_true,
-        List.isEmpty_iff] at hn
+      simp only [Sidecar.secNoSpills, hcode, hlow, Option.bind_some, Option.all_some,
+        List.all_eq_true, List.isEmpty_iff] at h
       apply List.filterMap_eq_nil_iff.mpr
       intro hint hmem
-      simp [FuncHint.spillWords, hn hint hmem]
+      simp [FuncHint.spillWords, h hint hmem]
+  · rfl
+
+/-- The plan of a sidecar without memory spills is empty. -/
+theorem spillPlan_eq_nil {s : Sidecar} (h : s.noSpills = true) (name : String) :
+    s.spillPlan name = [] := by
+  unfold Sidecar.spillPlan
+  split
+  · next code entry hcode hentry =>
+    have h' := spillPlan_eq_nil_of_sec (s := s) (name := name)
+      (List.all_eq_true.mp h (name, entry) (mem_of_lookup hentry))
+    unfold Sidecar.spillPlan at h'
+    rw [hcode, hentry] at h'
+    exact h'
   · rfl
 
 /-- A sidecar without memory spills is frame-safe: its instrumented model is its machine
@@ -422,12 +434,52 @@ def fixedSlotsSafe (s : Sidecar) (plan : String → SpillPlan) : Bool :=
 
 /-! ## The checkers -/
 
+/-- The spill plan of each section of the sidecar, computed once: a list the checker looks up, so
+    that the kernel evaluates each walk once however often a plan is asked for. -/
+def Sidecar.plans (s : Sidecar) : List (String × SpillPlan) :=
+  (entries s).map fun p =>
+    (p.1, match s.section? p.1 with
+      | some code => code.spillPlan p.2
+      | none => [])
+
+theorem lookup_map_pair {α β γ : Type} [BEq α] [LawfulBEq α] (f : α → β → γ) (n : α) :
+    ∀ l : List (α × β), (l.map fun p => (p.1, f p.1 p.2)).lookup n = (l.lookup n).map (f n)
+  | [] => rfl
+  | (a, b) :: l => by
+    simp only [List.map_cons, List.lookup]
+    by_cases h : n = a
+    · subst h; simp
+    · have h' : (n == a) = false := by simpa using h
+      simp only [h']
+      exact lookup_map_pair f n l
+
+/-- The plan the checker reads is the sidecar's `spillPlan`. -/
+theorem Sidecar.plans_lookup (s : Sidecar) (name : String) :
+    (s.plans.lookup name).getD [] = s.spillPlan name := by
+  unfold Sidecar.plans Sidecar.spillPlan
+  have key := lookup_map_pair (α := String) (β := String) (γ := SpillPlan)
+    (fun n e => match s.section? n with
+      | some code => code.spillPlan e
+      | none => []) name (entries s)
+  rw [key]
+  cases hl : (entries s).lookup name <;> cases hs : s.section? name <;> simp [hl, hs]
+
 /-- The spill-aware checker: each section of the sidecar checked against its machine IR with
     the stores of its spill plan (`Sidecar.spillPlan`), under the guard the instrumented model
-    runs it under, and no fixed-slot spill over IR data (`fixedSlotsSafe`, a convenience).
-    `checkSpills_sound` (`CheckCert.lean`) needs `FrameSafe s` besides. -/
+    runs it under.  A sidecar without memory spills is checked under the empty plan, which reads
+    no walk. -/
 def Check.checkSpills (s : Sidecar) : Bool :=
-  Check.checkWith s.spillPlan s && fixedSlotsSafe s s.spillPlan
+  if s.noSpills then Check.checkWith (fun _ => []) s
+  else Check.checkWith (fun name => (s.plans.lookup name).getD []) s
+
+/-- The plans `checkSpills` reads are the sidecar's. -/
+theorem Check.checkSpills_checkWith {s : Sidecar} (h : Check.checkSpills s = true) :
+    Check.checkWith s.spillPlan s = true := by
+  unfold Check.checkSpills at h
+  split at h
+  · next hn => rwa [show s.spillPlan = fun _ => [] from funext (spillPlan_eq_nil hn)]
+  · rwa [show s.spillPlan = fun name => (s.plans.lookup name).getD [] from
+      funext fun name => (Sidecar.plans_lookup s name).symm]
 
 /-- The checker of sidecars without memory spills, whose spill plans are empty; it reads no
     plan, so the kernel never runs the walk. -/
@@ -436,9 +488,12 @@ def Check.check (s : Sidecar) : Bool := Check.checkWith (fun _ => []) s && s.noS
 /-- `check` is `checkSpills` of a sidecar without memory spills. -/
 theorem Check.check_eq (s : Sidecar) : Check.check s = (Check.checkSpills s && s.noSpills) := by
   unfold Check.check Check.checkSpills
-  cases hn : s.noSpills
-  · simp
-  · rw [show s.spillPlan = fun _ => [] from funext (spillPlan_eq_nil hn)]
-    simp [fixedSlotsSafe]
+  cases hn : s.noSpills <;> simp
+
+/-- A sidecar `check` accepts, `checkSpills` does. -/
+theorem Check.checkSpills_of_check {s : Sidecar} (h : Check.check s = true) :
+    Check.checkSpills s = true := by
+  rw [Check.check_eq] at h
+  exact ((Bool.and_eq_true _ _).mp h).1
 
 end Fe.Sonatina

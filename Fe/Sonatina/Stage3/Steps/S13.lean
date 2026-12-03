@@ -181,7 +181,7 @@ end S13
     the one `h'` after it (`slice1_sound`'s three checks) and `h'` is an edge split of `h`
     (`S13.check`). -/
 theorem slice2_sound {s : Sidecar} {h h' : H.Object} {rr ri : Record}
-    (hv : s.validate = true) (hc : Fe.Sonatina.Check.check s = true)
+    (hv : s.validate = true) (hc : Fe.Sonatina.Check.checkSpills s = true)
     (hp : s.placeCheck h' rr ri = true) (he : S13.check h h' = true) :
     RefinesOnH .P1 (s.code "runtime") h CalldataFits ∧
       RefinesDeployH .P1 (s.code "init") h (fun _ => True) CalldataFits := by
@@ -194,7 +194,7 @@ theorem slice2_sound {s : Sidecar} {h h' : H.Object} {rr ri : Record}
     feed, `h`'s init section has a run that is `ub` or `exhausted`.  `deployCheck` is about `h'`,
     the section `deployReturns` reads. -/
 theorem slice2_deploy_code {s : Sidecar} {h h' : H.Object} {rr ri : Record}
-    (hv : s.validate = true) (hc : Fe.Sonatina.Check.check s = true)
+    (hv : s.validate = true) (hc : Fe.Sonatina.Check.checkSpills s = true)
     (hp : s.placeCheck h' rr ri = true) (hd : s.deployCheck h' = true)
     (he : S13.check h h' = true)
     {σ σ₀ : AccountMap} {g : UInt256} {A : Substate} {I : ExecutionEnv} {args : ByteArray}

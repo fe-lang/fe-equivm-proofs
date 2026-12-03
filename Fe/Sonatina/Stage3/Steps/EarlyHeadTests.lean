@@ -50,34 +50,81 @@ def listed (d : Early.Head.Rec) : List Nat :=
 
 /-! ## The real records -/
 
+def placeTest (n : String) : String := s!"Fe/Sonatina/Stage3/Place/Tests/{n}.O0.sidecar.json"
+
+/-- A record whose three passes are accepted: every verdict and `why` agree; the object before `expand_abi` has
+    each function `expand_abi` lists as it stood before it. -/
+def acceptsHead (n : String) (d : Early.Head.Rec) (h₀ : H.Object) : IO Unit := do
+  unless Early.Head.check d h₀ do fail s!"{n}: refused: {repr (Early.Head.why d h₀)}"
+  unless (Early.Head.why d h₀).isNone && refusals d h₀ == [] do fail s!"{n}: accepted, but the verdicts are {repr (Early.Head.verdicts d h₀)}"
+  let h₁ := d.before h₀
+  if let .step c := d.expandAbi then
+    for f in c.runtime do
+      unless h₁.runtime.module.func? f.name == some f do fail s!"{n}: {f.name} is not the function before the pass"
+
 #eval show IO Unit from do
-  for (n, file, counts, ps) in [
-      ("FeConstant", path "FeConstant", [27, 0, 11, 0], ["expand_abi", "evm_legalize"]),
-      ("FeScalarStore", path "FeScalarStore", [41, 0, 23, 0], ["expand_abi", "evm_legalize"]),
-      ("FeERC20", path "FeERC20", [111, 0, 42, 0], ["expand_abi", "evm_legalize"]),
-      ("Aborter", path "Aborter", [44, 0, 12, 0], ["expand_abi", "evm_legalize"]),
-      ("Response", path "Response", [42, 0, 20, 1], ["expand_abi", "evm_legalize"]),
-      ("ZeroOptionC", path "ZeroOptionC", [35, 0, 15, 1], ["expand_abi", "evm_legalize"]),
-      -- the one sidecar whose `expand_abi` is empty
-      ("StorageOther", path "StorageOther", [0, 0, 1, 0], ["evm_legalize"])] do
+  -- accepted: `expand_abi` by `ExpandAbi.checkUpdate`, `prune_funcs` empty, `evm_legalize` by `EvmLeg.check` (with a changed
+  -- struct table in `Response` and `ZeroOptionC`), and `StorageOther`, whose `expand_abi` is empty
+  for (n, file, counts) in [
+      ("FeConstant", path "FeConstant", [27, 0, 11, 0]),
+      ("FeScalarStore", path "FeScalarStore", [41, 0, 23, 0]),
+      ("FeERC20", path "FeERC20", [111, 0, 42, 0]),
+      ("Aborter", path "Aborter", [44, 0, 12, 0]),
+      ("Response", path "Response", [42, 0, 20, 1]),
+      ("ZeroOptionC", path "ZeroOptionC", [35, 0, 15, 1]),
+      ("StorageOther", path "StorageOther", [0, 0, 1, 0]),
+      ("NestedMsgReceiver", placeTest "NestedMsgReceiver", [53, 0, 18, 0])] do
     let (d, _, h₀) ← loadHead file
     unless listed d == counts do fail s!"{n}: the functions the passes list: {listed d}"
-    unless refusals d h₀ == ps do fail s!"{n}: refused by {refusals d h₀}, not {ps}"
-    if Early.Head.check d h₀ then fail s!"{n}: accepted"
-    unless (Early.Head.why d h₀).isSome do fail s!"{n}: refused, but `why` gives nothing"
-    -- the object before `expand_abi` has each function `expand_abi` lists as it stood before it
-    let h₁ := d.before h₀
-    if let .step c := d.expandAbi then
-      for f in c.runtime do
-        unless h₁.runtime.module.func? f.name == some f do fail s!"{n}: {f.name} is not the function before the pass"
-  -- an expanded signature changes the functions: the first reason names the pass and a function
+    acceptsHead n d h₀
+  -- refused by `evm_legalize` alone, with the checker's reason: the function and why (the corpus' reasons: a narrow
+  -- typed load, an overflow-reporting division, a window)
+  for (n, file, counts, sec, fn, why) in [
+      ("Identity", placeTest "Identity", [15, 0, 23, 1], "runtime", "__Identity_recv_0_0", "a narrow typed load (undecided)"),
+      ("Store", placeTest "Store", [42, 0, 28, 1], "runtime", "__Store_recv_0_3", "a narrow typed load (undecided)"),
+      ("WETH9", wethPath, [182, 0, 70, 1], "runtime", "round_up_words", "an overflow-reporting division"),
+      ("FeCodeScalar", placeTest "FeCodeScalar", [31, 0, 25, 0], "init", "contract_init_abi_FeCodeScalar",
+        "a rewritten statement's window differs")] do
+    let (d, _, h₀) ← loadHead file
+    unless listed d == counts do fail s!"{n}: the functions the passes list: {listed d}"
+    unless refusals d h₀ == ["evm_legalize"] do fail s!"{n}: refused by {refusals d h₀}"
+    match Early.Head.why d h₀ with
+    | some ("evm_legalize", s, r) =>
+      unless s == sec && (r.splitOn s!"{fn}: ").length > 1 && (r.splitOn why).length > 1 do fail s!"{n}: {s}: {r}"
+    | w => fail s!"{n}: why {repr w}"
+  -- mutants: the first function a pass lists, with its first statement dropped, is refused by that pass alone
+  -- (`ExpandAbi.whySec`, `EvmLeg.secWhy`: the function and the reason)
   let (d, _, h₀) ← loadHead (path "FeConstant")
-  match Early.Head.why d h₀ with
-  | some (p, sec, r) =>
-    unless p == "expand_abi" && sec == "runtime" && (r.splitOn "a function the pass changed").length > 1 do
-      fail s!"FeConstant: {p} {sec} {r}"
-  | none => fail "FeConstant: no reason"
-  -- the three passes that change nothing, in one record: accepted, whatever the object
+  let .step ce := d.expandAbi | fail "FeConstant: expand_abi unread"
+  let .step cv := d.evmLegalize | fail "FeConstant: evm_legalize unread"
+  let dropFirst (f : HFunc) : HFunc := (editBlock f dropStmt).getD f
+  let (f₁, f₂) := (ce.runtime.head!, cv.changed.runtime.head!)
+  if dropFirst f₁ == f₁ || dropFirst f₂ == f₂ then fail "no statement to drop"
+  let dE : Early.Head.Rec := { d with expandAbi := .step ⟨ce.init, dropFirst f₁ :: ce.runtime.tail⟩ }
+  unless refusals dE h₀ == ["expand_abi"] do fail s!"expand_abi mutant: refused by {refusals dE h₀}"
+  match Early.Head.why dE h₀ with
+  | some ("expand_abi", "runtime", r) => unless (r.splitOn s!"{f₁.name}: ").length > 1 do fail s!"expand_abi mutant: {r}"
+  | w => fail s!"expand_abi mutant: why {repr w}"
+  let dV : Early.Head.Rec := { d with evmLegalize := .step { cv with changed := ⟨cv.changed.init, dropFirst f₂ :: cv.changed.runtime.tail⟩ } }
+  match (Early.Head.verdicts dV h₀)[2]! with
+  | some ("evm_legalize", "runtime", r) => unless (r.splitOn s!"{f₂.name}: ").length > 1 do fail s!"evm_legalize mutant: {r}"
+  | w => fail s!"evm_legalize mutant: {repr w}"
+  if Early.Head.check dV h₀ then fail "evm_legalize mutant: accepted"
+  -- a changed table: `Response`'s table before with the last member of its first struct dropped is not the table
+  -- the pass widened, and `EvmLeg` refuses the section
+  let (dR, _, h₀R) ← loadHead (path "Response")
+  let .step cR := dR.evmLegalize | fail "Response: evm_legalize unread"
+  let dropMember (db : Early.Head.Decls) : Early.Head.Decls :=
+    { db with structs := db.structs.map fun (n, fs) => (n, fs.dropLast) }
+  let cR' : Early.Head.DChanged :=
+    { cR with declsInit := cR.declsInit.map dropMember, declsRuntime := cR.declsRuntime.map dropMember }
+  let dR' : Early.Head.Rec := { dR with evmLegalize := .step cR' }
+  -- (`expand_abi`'s object before it has the same declarations, so it may refuse that object too)
+  unless refusals dR h₀R == [] && (refusals dR' h₀R).contains "evm_legalize" do
+    fail s!"Response, a table that is not the widened one: {refusals dR' h₀R}"
+  -- the object before `expand_abi` of the real record is not the object after `evm_legalize`
+  if decide (d.before h₀ = h₀) then fail "the object before expand_abi is the one after evm_legalize"
+  -- the three passes that change nothing, in one record, on an object they accept
   let (_, _, h₀) ← loadHead (path "StorageOther")
   let none' : Early.Head.Rec := ⟨.step ⟨[], []⟩, .step ⟨[], []⟩, .step ⟨⟨[], []⟩, none, none⟩⟩
   unless Early.Head.check none' h₀ && (Early.Head.why none' h₀).isNone && decide (none'.before h₀ = h₀) do
@@ -151,7 +198,7 @@ def listed (d : Early.Head.Rec) : List Nat :=
     let h₀ := m.before (r.before h)
     unless Early.check e h₀ do fail "Early.check changed"
     let hh := e.before h₀
-    unless refusals d hh == ["expand_abi", "evm_legalize"] do fail s!"{refusals d hh}"
+    unless refusals d hh == ["expand_abi"] do fail s!"{refusals d hh}"
     match Early.Head.why d hh with
     | some ("expand_abi", "", r2) => unless r2 == r1 do fail "the reason differs"
     | w => fail s!"why: {repr w}"
@@ -276,11 +323,19 @@ def fnText : String := "func private %main() {
   let hb := c.before h
   unless hb.init.module.structs == before.structs && hb.runtime.module.structs == withoutK.structs &&
       hb.init.module.funcs == after.funcs && hb.init.entry == "main" do fail "DChanged.before"
-  -- the check of the stub: not empty (declarations change), so refused with the reason; the globals do not agree
+  -- the check of the pass: the table before widened to the table after, but a global names the struct: `EvmLeg` refuses
+  -- (and `globalsOk` too)
   if Early.Head.checkEvmLegalize h (.step c) then fail "the step that changes the declarations: accepted"
   match Early.Head.whyEvmLegalize h (.step c) with
-  | some ("evm_legalize", "init", r) => unless (r.splitOn "the pass changed the declarations").length > 1 do fail r
+  | some ("evm_legalize", "init", r) =>
+    unless (r.splitOn "a global's bytes depend on a widened struct field").length > 1 do fail r
   | w => fail s!"why: {repr w}"
+  -- without that global the same change of table is accepted, in each section: `EvmLeg.check` and the frame's `globalsOk`
+  let h₂ : H.Object := ⟨sectionOf withoutK, sectionOf withoutK⟩
+  let c₂ : Early.Head.DChanged := ⟨⟨[], []⟩, db withoutKBefore, db withoutKBefore⟩
+  unless Early.Head.checkEvmLegalize h₂ (.step c₂) && (Early.Head.whyEvmLegalize h₂ (.step c₂)).isNone do
+    fail s!"a widened table no global names: refused: {repr (Early.Head.whyEvmLegalize h₂ (.step c₂))}"
+  unless (c₂.before h₂).init.module.structs == withoutKBefore.structs do fail "DChanged.before: the table before"
   -- the globals part alone: the section whose global names the widened struct
   unless !(c.globalsOk h) do fail "globalsOk"
   unless (Early.Head.DChanged.globalsOk ⟨⟨[], []⟩, db withoutKBefore, none⟩ ⟨sectionOf withoutK, sectionOf withoutK⟩) do
@@ -345,22 +400,23 @@ theorem standIn_globalsRead {d : Early.Head.Rec} {h : H.Object} {rc ic : ByteArr
     hc hr
 
 #eval show IO Unit from do
-  -- a step that lists a function the object has, unchanged: the real stubs refuse it, the stand-ins accept
+  -- a step that lists a function the object has, unchanged: the real checkers and the stand-ins accept it
   let m := modOf [fnText]
   let h : H.Object := ⟨sectionOf m, sectionOf m⟩
   let f := m.funcs.head!
   let listedOne : Pre.Changed := ⟨[], [f]⟩
   let d : Early.Head.Rec := ⟨.step listedOne, .step ⟨[], []⟩, .step ⟨listedOne, none, none⟩⟩
-  if Early.Head.check d h then fail "the stubs accept a step that lists a function"
+  acceptsHead "a function listed unchanged" d h
   unless Early.Head.checkWith standInExpand standInPrune standInEvm d h do fail "the stand-ins refuse"
-  unless refusals d h == ["expand_abi", "evm_legalize"] do fail s!"{refusals d h}"
-  -- the stand-in refuses a step that lists a function that differs
+  -- a step that lists a function that differs (no block): refused by the stand-ins and by the real checkers
   let g : HFunc := { f with name := "main", blocks := [] }
   let d' : Early.Head.Rec := ⟨.step ⟨[], [g]⟩, .step ⟨[], []⟩, .step ⟨⟨[], []⟩, none, none⟩⟩
   if Early.Head.checkWith standInExpand standInPrune standInEvm d' h then fail "the stand-in accepts a function that differs"
-  -- `prune_funcs` is the real check: a dropped function the object still has is refused, with the reason
+  unless refusals d' h == ["expand_abi"] do fail s!"the real checker, a function that differs: {refusals d' h}"
+  -- `prune_funcs` is the real check: a dropped function the object still has is refused, with the reason (and `expand_abi`
+  -- refuses the object before the pass, which has two functions of one name)
   let dp : Early.Head.Rec := ⟨.step ⟨[], []⟩, .step ⟨[], [f]⟩, .step ⟨⟨[], []⟩, none, none⟩⟩
-  match Early.Head.why dp h with
+  match (Early.Head.verdicts dp h)[1]! with
   | some ("prune_funcs", "runtime", r) => unless (r.splitOn "main: still in the object after the pass").length > 1 do fail r
   | w => fail s!"prune_funcs: {repr w}"
 

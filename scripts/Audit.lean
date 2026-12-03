@@ -1,6 +1,8 @@
 import FeProofs
 import FeModel
 import Fe.Sonatina.Stage3.Place.Globals
+import Fe.Sonatina.Stage3.Place.ExamplesSpill
+import Fe.Sonatina.SpillCex
 import Fe.Sonatina.Stage3.Steps.S13
 import Fe.Sonatina.Stage3.Steps.Slice3a
 import Fe.Sonatina.Stage3.Steps.Slice3b
@@ -9,6 +11,7 @@ import Fe.Sonatina.Stage3.Steps.Slice3d
 import Fe.Sonatina.Stage3.Steps.S13ExamplesEarly
 import Fe.Sonatina.Stage3.Steps.S13ExamplesEarlyWETH9
 import Fe.Sonatina.Stage3.Steps.S13ExamplesEarlyIdentity
+import Fe.Sonatina.Stage3.Steps.S13ExamplesHead
 import Fe.Sonatina.Stage3.Steps.S11a
 import Fe.Sonatina.Cfg.InjH
 import Fe.Sonatina.Cfg.InjW
@@ -20,6 +23,7 @@ import Fe.Sonatina.Cfg.MiniAdceD
 import Fe.Sonatina.Cfg.AggFacts
 import Fe.Sonatina.Cfg.DomFacts
 import Fe.Sonatina.Stage3.Steps.MemLegSound
+import Fe.Sonatina.Stage3.Steps.ExpandAbiTests
 import Fe.Sonatina.Stage3.Steps.AdceHUpdate
 import Fe.Sonatina.Stage3.Steps.S13ExamplesBin
 import Fe.Sonatina.Stage3.Steps.S13ExamplesBinWETH9
@@ -31,6 +35,7 @@ import Fe.Sonatina.Stage3.Steps.Trim
 import Fe.Sonatina.Stage3.Steps.AdceVia
 import Fe.Sonatina.Stage3.Steps.AdceAlloc
 import Fe.Sonatina.Stage3.Steps.AdceNorm
+import Fe.Sonatina.Stage3.Steps.EvmLegSec
 /-! Prints the axioms each capstone theorem depends on, in order of name, counting the
 `native_decide` evaluations instead of listing them.  The capstones are each contract's Stele certificate
 (`fe…ContractCorrect`), the refinement certificates (`fe…Refines…`), the conservation theorems
@@ -43,7 +48,14 @@ and `kb_point`, and the handover semantics' `runH_sound`, `runRuntime_sound`,
 `runDeploy_sound`, `message_eq_core`, `createWith_eq_core`, and its composition with the real feed's
 refinement, `Fe.EVM.RefinesOnFut.toH`, `Fe.EVM.RefinesDeployFut.toH`; Stage 3 Slice 1's
 `place_lower_sound`, `place_sidecar_sound` and `slice1_sound`, with the deployed code
-`slice1_deploy_runtime` and `slice1_deploy_code`, and its instances' `refines_bin` and
+`slice1_deploy_runtime` and `slice1_deploy_code` (which take `Check.checkSpills`, so cover sidecars with memory
+spills), the spill route's links, S-1 `spilled_run_execSp` (the instrumented run is an `ExecSp` run), S-2 `validate_execSp`
+with `coalesceCopies_stepSp` and `edgeSplit_stepSp` (the two machine steps preserve `ExecSp`), S-3
+`place_lower_sound_spills` (with its core `callPSp_execSp` and `fnOkSp_of`), the join `matches_spill`,
+`spilled_section_implements`, `implementsH_runtime`, `implementsDeployH_init`, `implementsH_spilled`,
+`refinesOnH_spilled` and `refinesDeployH_spilled`, H's `Object.runtime_noPanic` and `Object.deploy_noPanic`, the
+counterexample `not_frameSafeAt` (the route replaces `FrameSafeAt`), and the instances `refines`, `refines_bin` and
+`deploy_code` of `ExamplesSpill.Probe` and `ExamplesSpill.MultiToken` (a memory spill in the runtime), and its instances' `refines_bin` and
 `deploy_code` for FeConstant and FeERC20, and `S13.Examples.FeConstant.refines_bin_h00`,
 `S13.Examples.FeERC20.refines_bin_h00`, `S13.Examples.WETH9.refines_bin_h00` and `S13.Examples.Identity.refines_bin_h00` (the bytes to the IR
 before the memory legalization), with
@@ -55,7 +67,8 @@ the deployment and globals links of Slice 3b instantiated at the same objects (`
 (with the soundness of each of its five steps), `slice3c_sound`, `slice3c_deploy_code`, `Early.globalsRead_before` and
 `slice3c_globalsRead`, and Slice 3d's `Early.Head.check_sound` (with the soundness of each of its three steps and
 of any three checkers, `Early.Head.checkWith_sound`), `slice3d_sound`, `slice3d_deploy_code`, `Early.Head.globalsRead_before` and
-`slice3d_globalsRead`, and the pruning step's `Prune.checkUpdate_sound` (with `Prune.addFuncs_refines`), and the
+`slice3d_globalsRead` (instantiated for FeConstant and FeERC20: `refines_bin_head`, `deploy_code_bin_head`, `globalsRead_head`, the bytes
+to the IR just before `expand_abi`), and the pruning step's `Prune.checkUpdate_sound` (with `Prune.addFuncs_refines`), and the
 instances `refines_bin_early`, `deploy_code_bin_early` and `globalsRead_early` for FeConstant, FeERC20, WETH9
 and Identity (the bytes to the IR just after `evm_legalize`); Stage 3's `embedsGlobals_read` and its parts `globalsRead_of_embeds`,
 `embedsGlobalsAt_read` and `globalsRead_window`, and `S13.globalsRead_of_check` with its section form
@@ -115,7 +128,13 @@ compositions `FuncSim.trans_eq_inj` and `FuncSim.trans_inj_eq`, `Via.checkFunc_s
 collapse of a branch whose targets reach one block (`Cfg.Collapse`: `checkFunc_spec`, `body_frame`, `body_get`, `local_scalar`,
 `step_br`, `step_brTable`, `reaches_spec`, `collapse_goes`, `termOk_cases`, `chase_run`, `collapse_exec`, `collapse_funcSim`),
 and the whole check of `evm_legalize_adce` (`Cfg.AdceNorm`: `finish_sound`, `go_sound`, `checkFunc_sound`; the step
-`AdceNorm.secCheckUpdate_sound`, `AdceNorm.checkUpdate_sound` and `AdceNorm.checkUpdate_globalsRead`)).  Run:
+`AdceNorm.secCheckUpdate_sound`, `AdceNorm.checkUpdate_sound` and `AdceNorm.checkUpdate_globalsRead`)); the
+aggregate ABI expansion (`ExpandAbi`, `s3/s5`): a changed function is a `FuncSimConv` at the conventions of the
+plans (`func_sim`), a section is refined (`secRefines_of_whySec`), the step on an object
+(`check_sound`, `checkUpdate_sound`, `checkUpdate_globalsRead`) and the kernel's decision of a real FeConstant pair
+(`kernel_secCheckUpdate`, `kernel_checkUpdate`, `kernel_refines`); and the EVM legalization
+(`s3/s7a`, `Place.EvmLeg`: `secCheck_sound`, `check_sound`, `secCheckUpdate_sound`, `checkUpdate_sound`, `secCheck_globalsRead`,
+`check_globalsRead` and `checkUpdate_globalsRead`).  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -138,7 +157,12 @@ open Lean
     "of_funcs_conv", "fund2", "fund_of_fund2", "funcSimConv_refl", "secRefinesH_of_conv", "secRefinesH_of_funcSim_conv",
     "callLe_iff", "funcSimAt_iff", "injW_call_conv", "injW_call_of_conv", "fundEqH", "fundInjW2",
     "stepInst_ctxFree", "hstep_ctxFree", "exA_secRefines", "exA_variants", "exB_secRefines",
-    "extract_across_contexts", "outParam_call"]
+    "extract_across_contexts", "outParam_call",
+    "spilled_run_execSp", "validate_execSp", "coalesceCopies_stepSp", "edgeSplit_stepSp",
+    "callPSp_execSp", "fnOkSp_of", "place_lower_sound_spills", "matches_spill",
+    "spilled_section_implements", "implementsH_runtime", "implementsDeployH_init",
+    "implementsH_spilled", "refinesOnH_spilled", "refinesDeployH_spilled",
+    "runtime_noPanic", "deploy_noPanic", "not_frameSafeAt"]
   let capstones := (← getEnv).constants.toList.filterMap fun (n, _) =>
     let last := n.lastComponentAsString
     let has (part : String) := (last.splitOn part).length > 1
@@ -207,6 +231,14 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.MemLeg.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.MemLeg.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.MemLeg.checkUpdate_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.ExpandAbi.func_sim,
+          ``Fe.Sonatina.Stage3.Place.ExpandAbi.secRefines_of_whySec,
+          ``Fe.Sonatina.Stage3.Place.ExpandAbi.check_sound,
+          ``Fe.Sonatina.Stage3.Place.ExpandAbi.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.ExpandAbi.checkUpdate_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.ExpandAbi.Tests.kernel_secCheckUpdate,
+          ``Fe.Sonatina.Stage3.Place.ExpandAbi.Tests.kernel_checkUpdate,
+          ``Fe.Sonatina.Stage3.Place.ExpandAbi.Tests.kernel_refines,
           ``Fe.Sonatina.Cfg.DefinedH.no_clobber_stmt, ``Fe.Sonatina.Cfg.DefinedH.no_clobber_phi,
           ``Fe.Sonatina.Cfg.DefinedH.domAt_succ, ``Fe.Sonatina.Cfg.DefinedH.domAt_edge,
           ``Fe.Sonatina.Cfg.DefinedH.no_domAt_entry,
@@ -238,6 +270,19 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.AdceNorm.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.AdceNorm.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.AdceNorm.checkUpdate_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.ExamplesSpill.Probe.refines,
+          ``Fe.Sonatina.Stage3.Place.ExamplesSpill.Probe.refines_bin,
+          ``Fe.Sonatina.Stage3.Place.ExamplesSpill.Probe.deploy_code,
+          ``Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.refines,
+          ``Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.refines_bin,
+          ``Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.deploy_code,
+          ``Fe.Sonatina.Stage3.Place.EvmLeg.secCheck_sound,
+          ``Fe.Sonatina.Stage3.Place.EvmLeg.check_sound,
+          ``Fe.Sonatina.Stage3.Place.EvmLeg.secCheckUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.EvmLeg.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.EvmLeg.secCheck_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.EvmLeg.check_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.EvmLeg.checkUpdate_globalsRead,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.refines_bin,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.deploy_code,
           ``Fe.Sonatina.Stage3.Place.Examples.FeERC20.refines_bin,
@@ -279,6 +324,12 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.S13.Examples.Identity.refines_bin_early,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.Identity.deploy_code_bin_early,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.Identity.globalsRead_early,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.refines_bin_head,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.deploy_code_bin_head,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.globalsRead_head,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.FeERC20.refines_bin_head,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.FeERC20.deploy_code_bin_head,
+          ``Fe.Sonatina.Stage3.Place.S13.Examples.FeERC20.globalsRead_head,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.Identity.refines_bin_h00,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.Identity.deploy_code_bin,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.Identity.globalsRead_mem].contains n then

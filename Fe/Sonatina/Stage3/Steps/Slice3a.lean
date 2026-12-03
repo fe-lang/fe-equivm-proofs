@@ -81,7 +81,7 @@ end Pre
     is an edge split of `h` (`S13.check`) and each of the four passes between is accepted
     (`Pre.check r h`). -/
 theorem slice3a_sound {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {rr ri : Record}
-    (hv : s.validate = true) (hc : Fe.Sonatina.Check.check s = true)
+    (hv : s.validate = true) (hc : Fe.Sonatina.Check.checkSpills s = true)
     (hp : s.placeCheck h' rr ri = true) (he : S13.check h h' = true)
     (hpre : Pre.check r h = true) :
     RefinesOnH .P1 (s.code "runtime") (r.before h) CalldataFits ∧
@@ -94,7 +94,7 @@ theorem slice3a_sound {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {rr ri : Rec
     bytes that succeeds returns the runtime bytes as the code, unless, under the call's real feed,
     that object's init section has a run that is `ub` or `exhausted`. -/
 theorem slice3a_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {rr ri : Record}
-    (hv : s.validate = true) (hc : Fe.Sonatina.Check.check s = true)
+    (hv : s.validate = true) (hc : Fe.Sonatina.Check.checkSpills s = true)
     (hp : s.placeCheck h' rr ri = true) (hd : s.deployCheck h' = true)
     (he : S13.check h h' = true) (hpre : Pre.check r h = true)
     {σ σ₀ : AccountMap} {g : UInt256} {A : Substate} {I : ExecutionEnv} {args : ByteArray}

@@ -203,16 +203,18 @@ theorem origOk_param {fr : FuncRec} {F : Flags} {k : Nat} {f : HFunc} {O : Orig}
   have := h.1 (p, j) (mem_zipIdx_of_getElem? hp)
   simpa [hfl] using this
 
-theorem fpOk_get {P : List (Nat × HFunc × FuncRec)} {ranges : NatMap (NatMap Range)} {fp : FP}
-    (h : fpOk (fpInput P ranges) fp = true) {k : Nat} {f : HFunc} {fr : FuncRec}
+theorem fpOk_get {r : Record} {P : List (Nat × HFunc × FuncRec)} {ranges : NatMap (NatMap Range)}
+    {fp : FP} (h : fpOk (fpInput r P ranges) fp = true) {k : Nat} {f : HFunc} {fr : FuncRec}
     (hm : (k, f, fr) ∈ P) :
     (∀ x ∈ ownRanges ((ranges.find? k).getD .empty) f, x ∈ fpOf fp k) ∧
     (∀ x ∈ heapRanges ((ranges.find? k).getD .empty) f, x ∈ fpOf fp k) ∧
+    (∀ x ∈ reserveRanges r fr, x ∈ fpOf fp k) ∧
     ∀ kg ∈ callees fr f, ∀ x ∈ fpOf fp kg, x ∈ fpOf fp k := by
   unfold fpOk fpInput at h
   simp only [List.all_eq_true, List.mem_map, Bool.and_eq_true, List.contains_iff_mem] at h
   have := h _ ⟨(k, f, fr), hm, rfl⟩
-  exact ⟨fun x hx => this.1 x (List.mem_append_left _ hx),
+  exact ⟨fun x hx => this.1 x (List.mem_append_left _ (List.mem_append_left _ hx)),
+    fun x hx => this.1 x (List.mem_append_left _ (List.mem_append_right _ hx)),
     fun x hx => this.1 x (List.mem_append_right _ hx), this.2⟩
 
 theorem ruleS7_call {R : NatMap Range} {fr : FuncRec} {P : FP} {O : Orig}
@@ -677,7 +679,7 @@ theorem FnUnp.callFacts {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
     rw [hfk] at this
     exact origOk_param this hp' hfl
   · rw [U.hfpf]; rw [Ug.hfpf, hfk] at hx
-    exact (fpOk_get hS.fp U.memP).2.2 kg hkc x hx
+    exact (fpOk_get hS.fp U.memP).2.2.2 kg hkc x hx
   · have h7 := ruleS7_call U.rules.s7 hj hw hsi hi
     rw [U.ptsLive] at h7
     rw [U.hR, U.hO, Ug.hfpf, hfk]

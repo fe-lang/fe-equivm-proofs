@@ -1,3 +1,4 @@
+import Fe.Sonatina.SpillLink
 import Fe.Sonatina.Stage3.Place.Analysis
 
 /-!
@@ -133,6 +134,31 @@ def ruleS45 (P : List (Nat × HFunc × FuncRec)) (rs : List Range) (efp : Option
   else if !(efp.all (· < 2 ^ 32) && bases.all (· < 2 ^ 32) && rs.all (·.2 < 2 ^ 32)) then
     some "S5: an address of the record is not below 2^32"
   else none
+
+/-- The byte ranges of a function's spill reserves (S9). -/
+def reserveRanges (r : Record) (fr : FuncRec) : List Range :=
+  fr.reserves.map fun (lo, hi) => (r.wordAddr lo, r.wordAddr hi)
+
+/-- Rule S9 (spill reserves): a section whose functions have spill reserves has no fixed spill
+    slots, no fixed buffer and no `evm_return_code` (the machine's `codecopy` to 0 writes the
+    reserves where H is not undefined), and each reserve starts at or above `0x60` and below
+    `2 ^ 32`, ends at or below the heap floor if the section has a heap, and meets none of its
+    function's own ranges or heap region. -/
+def ruleS9 (r : Record) (P : List (Nat × HFunc × FuncRec)) (ranges : NatMap (NatMap Range))
+    (efp : Option Nat) : Option String :=
+  if P.all fun (_, _, fr) => fr.reserves.isEmpty then none
+  else if r.fixedSlots then some "S9: fixed spill slots in a section with spill reserves"
+  else if P.any fun (_, _, fr) => fr.mallocs.any fun (_, m) => m matches .fixed .. then
+    some "S9: a fixed buffer in a section with spill reserves"
+  else if P.any fun (_, f, _) => f.blocks.any fun b => b.term matches .returnCode .. then
+    some "S9: evm_return_code in a section with spill reserves"
+  else
+    match P.find? fun (k, f, fr) => !(reserveRanges r fr).all fun rg =>
+        0x60 ≤ rg.1 && rg.2 < 2 ^ 32 && (!hasHeap P || rg.2 ≤ efp.getD 0) &&
+          (ownRanges ((ranges.find? k).getD .empty) f ++
+            heapRanges ((ranges.find? k).getD .empty) f).all (disjoint rg) with
+    | some (_, f, _) => some s!"S9: a spill reserve of {f.name} is out of place"
+    | none => none
 
 /-- The live sets of every point of every block of `f`. -/
 def pointsOf (f : HFunc) (L : Live) : NatMap (List (List Nat)) :=
@@ -310,11 +336,12 @@ structure Facts where
 def Facts.rangesAt (X : Facts) (k : Nat) : NatMap Range := (X.ranges.find? k).getD .empty
 def Facts.origAt (X : Facts) (k : Nat) : Orig := (X.orig.find? k).getD .empty
 
-/-- The functions with place, own ranges and callees, for footprints. -/
-def fpInput (P : List (Nat × HFunc × FuncRec)) (ranges : NatMap (NatMap Range)) :
+/-- The functions with place, own ranges (the frame's, the heap region, the spill reserves) and
+    callees, for footprints. -/
+def fpInput (r : Record) (P : List (Nat × HFunc × FuncRec)) (ranges : NatMap (NatMap Range)) :
     List (Nat × List Range × List Nat) :=
   P.map fun (k, f, fr) => (k, ownRanges ((ranges.find? k).getD .empty) f ++
-    heapRanges ((ranges.find? k).getD .empty) f, callees fr f)
+    heapRanges ((ranges.find? k).getD .empty) f ++ reserveRanges r fr, callees fr f)
 
 def derivedInput (P : List (Nat × HFunc × FuncRec)) :
     List (Nat × HFunc × List (List (HStmt × Option Nat))) :=
@@ -343,8 +370,18 @@ def facts (src : HSection) (r : Record) (P : List (Nat × HFunc × FuncRec)) : F
           (F'.insert g new, ch || new.length != old.length)) (F', ch)) (F, false)
       if changed then flagIter m F' else F'
   let F := flagIter n .empty
-  { ranges, flags := F, orig := origAll F, fp := fpIter (fpInput P ranges) n .empty
+  { ranges, flags := F, orig := origAll F, fp := fpIter (fpInput r P ranges) n .empty
     derived := derivedIter (derivedInput P) (derivedFuel (derivedInput P)) ⟨.empty, .empty, []⟩ }
+
+/-- The spill reserves of the section's functions by name, as byte ranges. -/
+def resTable (src : HSection) (r : Record) : RangeTable :=
+  (placed src r).map fun (_, f, fr) => (f.name, reserveRanges r fr)
+
+/-- The footprints of the section's functions by name. -/
+def fpTable (src : HSection) (r : Record) : RangeTable :=
+  let P := placed src r
+  let X := facts src r P
+  P.map fun (k, f, _) => (f.name, fpOf X.fp k)
 
 /-- Some `alloca` or fixed buffer of the section is at address 0 (rule S8 applies). -/
 def zeroMode (P : List (Nat × HFunc × FuncRec)) (rs : List Range) : Bool :=
@@ -388,9 +425,9 @@ def diagnose (src : HSection) (low : Module) (efp : Option Nat) (r : Record) : O
   let P := placed src r
   let X := facts src r P
   let rs := P.flatMap fun (k, f, _) => ownRanges (X.rangesAt k) f
-  (ruleS1 P rs efp) <|> (ruleS2 src r P) <|> (ruleS45 P rs efp) <|>
+  (ruleS1 P rs efp) <|> (ruleS2 src r P) <|> (ruleS45 P rs efp) <|> (ruleS9 r P X.ranges efp) <|>
   (let z := zeroMode P rs
-   if !fpOk (fpInput P X.ranges) X.fp then some "S7: footprints"
+   if !fpOk (fpInput r P X.ranges) X.fp then some "S7: footprints"
    else if z && !derivedOk (derivedInput P) X.derived then some "S8: derived values"
    else P.findSome? (funcDiag src low r X z) <|>
      match src.module.funcs.findIdx? (·.name == src.entry) with

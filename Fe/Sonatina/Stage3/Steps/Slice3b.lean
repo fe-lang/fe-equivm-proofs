@@ -76,7 +76,7 @@ end Mem
     memory legalization, when `slice3a_sound`'s hypotheses hold and each of the four steps of the
     legalization is accepted (`Mem.check m (r.before h)`). -/
 theorem slice3b_sound {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec} {rr ri : Record}
-    (hv : s.validate = true) (hc : Fe.Sonatina.Check.check s = true)
+    (hv : s.validate = true) (hc : Fe.Sonatina.Check.checkSpills s = true)
     (hp : s.placeCheck h' rr ri = true) (he : S13.check h h' = true)
     (hpre : Pre.check r h = true) (hmem : Mem.check m (r.before h) = true) :
     RefinesOnH .P1 (s.code "runtime") (m.before (r.before h)) CalldataFits ∧
@@ -90,7 +90,7 @@ theorem slice3b_sound {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec
     the call's real feed, that object's init section has a run that is `ub` or `exhausted`. -/
 theorem slice3b_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec}
     {rr ri : Record}
-    (hv : s.validate = true) (hc : Fe.Sonatina.Check.check s = true)
+    (hv : s.validate = true) (hc : Fe.Sonatina.Check.checkSpills s = true)
     (hp : s.placeCheck h' rr ri = true) (hd : s.deployCheck h' = true)
     (he : S13.check h h' = true) (hpre : Pre.check r h = true)
     (hmem : Mem.check m (r.before h) = true)

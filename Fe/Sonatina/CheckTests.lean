@@ -4,7 +4,8 @@ import Fe.Sonatina.Parse
 /-!
 # Tests of two limits of the byte checker
 
-`Check.check` (the hypothesis `hc` of `slice1_sound`) accepts
+`Check.check` (`Check.checkSpills` of a sidecar without memory spills, the hypothesis `hc` of
+`slice1_sound`) accepts
 
 1. a call to a function that never returns, with result variables: `v = call %callee;` followed
    by `unreachable`, where `%callee` is declared `-> i256` but no path of it reaches `ret`.  The
