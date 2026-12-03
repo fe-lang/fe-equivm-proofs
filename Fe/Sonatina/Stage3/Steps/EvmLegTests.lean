@@ -1188,6 +1188,34 @@ func private %f(v0.i256) -> i256 {
         return v1;
 }
 "
+-- before Osaka H traps at `clz` and `ctz` of every width, but the pass lowers them at `i1` to `is_zero`
+-- (no trap): that shape is not a refinement, and the checker refuses `clz` and `ctz` at `i1`
+#guard rejects "clz of a narrow" noTypes ["
+func private %f(v0.i1) -> i1 {
+    block0:
+        v1.i1 = clz v0;
+        return v1;
+}
+"] "
+func private %f(v0.i1) -> i1 {
+    block0:
+        v1.i1 = is_zero v0;
+        return v1;
+}
+"
+#guard rejects "ctz" noTypes ["
+func private %f(v0.i1) -> i1 {
+    block0:
+        v1.i1 = ctz v0;
+        return v1;
+}
+"] "
+func private %f(v0.i1) -> i1 {
+    block0:
+        v1.i1 = is_zero v0;
+        return v1;
+}
+"
 
 def selectPre : String := "
 func private %f(v0.i1, v1.i256, v2.i256) -> i256 {

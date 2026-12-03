@@ -363,7 +363,7 @@ theorem stepInst_clz_nonOsaka {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.
 theorem ctz_operand {c : H.Ctx} {I : ExecutionEnv} {structs : List (String × List Ty)}
     {D : List (Nat × Ty)} {ρ : Nat → Nat} {e' e : HEnv} {st : H.State} {a : Operand} {k : Nat}
     {va : H.Val} (hE : EnvT structs D ρ e' e) (ha : opBits D a = some k)
-    (hk : narrow k = true ∨ k = 256) (hxa : evalOp e a = some va) :
+    (hk : narrow k = true ∨ k = 256) (hf : I.header.fork = .Osaka) (hxa : evalOp e a = some va) :
     ∃ v, evalOp e' (wop ρ a) = some v ∧ v.bits = 256 ∧ v.isScalar = true ∧ st.word v < 2 ^ k ∧
       (k ≠ 256 → ∃ x, v = .int 256 x) ∧
       H.stepInst c I e st (.base (.ctz a)) = .ok [.int k (ctzNat k (st.word v))] st := by
@@ -375,15 +375,15 @@ theorem ctz_operand {c : H.Ctx} {I : ExecutionEnv} {structs : List (String × Li
       rcases operand_256 hE ha hxa with ⟨b, rfl, _⟩ | ⟨blk, o, rfl⟩ <;> simp [norm, wbits, narrow]
     rcases operand_256 hE ha hxa with ⟨b, rfl, hb⟩ | ⟨blk, o, rfl⟩
     · refine ⟨.int 256 b, hw, rfl, rfl, by simpa [H.State.word, H.Val.word] using hb, fun h => absurd rfl h, ?_⟩
-      simp [H.stepInst, hxa, H.Val.isScalar, H.Val.bits, H.State.word, H.Val.word, ctzNat]
+      simp [H.stepInst, hf, hxa, H.Val.isScalar, H.Val.bits, H.State.word, H.Val.word, ctzNat]
     · refine ⟨.ptr blk o, hw, rfl, rfl, ?_, fun h => absurd rfl h, ?_⟩
       · simp only [H.State.word, H.Val.word]; exact Nat.mod_lt _ (Nat.two_pow_pos _)
-      · simp [H.stepInst, hxa, H.Val.isScalar, H.Val.bits, H.State.word, H.Val.word, ctzNat]
+      · simp [H.stepInst, hf, hxa, H.Val.isScalar, H.Val.bits, H.State.word, H.Val.word, ctzNat]
   · have hkn : narrow k = true := hk.resolve_right hk256
     obtain ⟨x, rfl, hx, hwa⟩ := narrow_wide hE ha hkn hxa
     refine ⟨.int 256 x, hwa, rfl, rfl, by simpa [H.State.word, H.Val.word] using hx,
       fun _ => ⟨x, rfl⟩, ?_⟩
-    simp [H.stepInst, hxa, H.Val.isScalar, H.Val.bits, H.State.word, H.Val.word, ctzNat]
+    simp [H.stepInst, hf, hxa, H.Val.isScalar, H.Val.bits, H.State.word, H.Val.word, ctzNat]
 
 theorem ctzWin_winStmt {c : H.Ctx} {I : ExecutionEnv} (hf : I.header.fork = .Osaka) (k : Nat)
     (word : Operand) (i₁ i₂ i₃ i₄ i₅ : Nat) : ∀ w ∈ ctzWin k word i₁ i₂ i₃ i₄ i₅, WinStmt c I w := by
@@ -399,8 +399,8 @@ theorem ctzWin_winStmt {c : H.Ctx} {I : ExecutionEnv} (hf : I.header.fork = .Osa
   · exact winStmt_bin c I _ _ _ _ _
 
 /-- `d.iK = ctz a`: on Osaka the five results are pure and the last is the count; before it the `clz`
-    of the window exits with the trap that `ctz` exits with (`CtzFork`). -/
-theorem ctzW_sim (hct : CtzFork) {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
+    of the window exits with the trap that `ctz` exits with (`stepInst_ctz_nonOsaka`). -/
+theorem ctzW_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
     {C : CallRel (HLang c I)} {D : List (Nat × Ty)} {ρ : Nat → Nat} (hinj : RInj D ρ) {s : HStmt}
     {d k i₁ i₂ i₃ i₄ i₅ : Nat} {a : Operand} (hsd : s.dsts = [(d, .int k)])
     (hsi : s.inst = .base (.ctz a)) (ha : opBits D a = some k) (hk : narrow k = true ∨ k = 256)
@@ -433,7 +433,7 @@ theorem ctzW_sim (hct : CtzFork) {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel
     cases hxa : evalOp e a with
     | none => rw [evalOp_wide hE hva, hxa] at hwv; simp at hwv
     | some va =>
-      obtain ⟨v, hv, hvb, hvs, hW, hnarrow, hin⟩ := ctz_operand (c := c) (I := I) (st := st) hE ha hk hxa
+      obtain ⟨v, hv, hvb, hvs, hW, hnarrow, hin⟩ := ctz_operand (c := c) (I := I) (st := st) hE ha hk hf hxa
       obtain ⟨v₁, v₂, v₃, v₄, he₂⟩ := ctzWin_run hf hk256 hv hvb hvs hW hnarrow
         (fun E vv => evalOp_wop_insert_tmp hva ht1) n12 hrun
       have hlt : ctzNat k (st.word v) < 2 ^ k :=
@@ -482,7 +482,7 @@ theorem ctzW_sim (hct : CtzFork) {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel
         rw [← hwv, norm_isScalar] at hwvs
         exact hwvs
       have hin : H.stepInst c I e st (.base (.ctz a)) = .exit .trap := by
-        rw [hct c I e st a hf]
+        rw [H.stepInst_ctz_nonOsaka hf]
         simp [H.stepInst, hxa, hvas, hf]
       rcases ExecBodyO.cons_inv hrest with ⟨vs, st₁, e'₁, hst, -, -⟩ | ⟨y, hst, rfl⟩ |
           ⟨g', as', vs', rs', st', e'', hs', _⟩ | ⟨g', as', vs', y, hs', _⟩

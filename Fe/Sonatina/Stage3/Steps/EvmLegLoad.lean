@@ -5,7 +5,7 @@ import Fe.Sonatina.Stage3.Steps.EvmLegNarrow
 
 `d = mload a ty` of a struct or array whose members include narrow or `i1` integers stays in place; the
 output's `ty` is `legalTy ty`, whose members are words, so each member the input loads at `iN` the output
-loads at `i256`.  Under `NarrowLoad` the input's load is `ub`, or gives the members the output's gives,
+loads at `i256`.  By `H.State.load_narrow` the input's load is `ub`, or gives the members the output's gives,
 widened (`loadTy_widen`); the whole load is then `ub` or the output's value is `norm` of the input's.
 -/
 
@@ -43,12 +43,12 @@ theorem normM_load {st : H.State} {b o : Nat} {ty : Ty} {v : H.Val}
   | _ => simp at hp
 
 /-- A scalar load, widened: the same cells at the widened type give the widened value. -/
-theorem load_widen (hnl : NarrowLoad) (st : H.State) (b o : Nat) (t : Ty) (v : H.Val)
+theorem load_widen (st : H.State) (b o : Nat) (t : Ty) (v : H.Val)
     (ht : (∃ n, t = .int n) ∨ ∃ p, t = .ptr p) (h : st.load b o t = some v) :
     st.load b o (legalMem t) = some (normM v) := by
   rcases ht with ⟨n, rfl⟩ | ⟨p, rfl⟩
   · by_cases hn : narrow n = true ∨ n = 1
-    · rcases hnl st b o n hn with hn' | ⟨w, hw, hl, hl256⟩
+    · rcases H.State.load_narrow st b o (narrow_or_one_lt hn) with hn' | ⟨w, hw, hl, hl256⟩
       · rw [hn'] at h; simp at h
       · rw [hl] at h
         obtain rfl := Option.some.inj h
@@ -65,7 +65,7 @@ theorem load_widen (hnl : NarrowLoad) (st : H.State) (b o : Nat) (t : Ty) (v : H
     simp only [legalMem, legalTy]
     rw [load_ptr st b o (legalTy p) p, h, this]
 
-theorem foldlM_loadTy_widen (hnl : NarrowLoad) (st : H.State) (b fuel : Nat)
+theorem foldlM_loadTy_widen (st : H.State) (b fuel : Nat)
     (ih : ∀ t, tyIn T' T fuel t = true → ∀ o (r : H.Val × Nat), st.loadTy T b fuel o t = some r →
       st.loadTy T' b fuel o (legalMem t) = some (normM r.1, r.2)) :
     ∀ (tys : List Ty), (∀ t ∈ tys, tyIn T' T fuel t = true) → ∀ (o : Nat) (acc : List H.Val × Nat)
@@ -88,11 +88,11 @@ theorem foldlM_loadTy_widen (hnl : NarrowLoad) (st : H.State) (b fuel : Nat)
       simp only [hl, Option.bind_eq_bind, Option.bind_some] at h
       simp only [List.map_cons, List.foldlM_cons, ih t (hi t (List.mem_cons_self ..)) _ x hl,
         Option.bind_eq_bind, Option.bind_some]
-      have := foldlM_loadTy_widen hnl st b fuel ih tys
+      have := foldlM_loadTy_widen st b fuel ih tys
         (fun t' ht' => hi t' (List.mem_cons_of_mem _ ht')) o (acc.1 ++ [x.1], acc.2 + x.2) r h
       simpa [List.map_append] using this
 
-theorem loadTy_widen (hnl : NarrowLoad) (st : H.State) (b : Nat) :
+theorem loadTy_widen (st : H.State) (b : Nat) :
     ∀ (fuel : Nat) (t : Ty), tyIn T' T fuel t = true → ∀ o (r : H.Val × Nat),
       st.loadTy T b fuel o t = some r → st.loadTy T' b fuel o (legalMem t) = some (normM r.1, r.2) := by
   intro fuel
@@ -103,13 +103,13 @@ theorem loadTy_widen (hnl : NarrowLoad) (st : H.State) (b : Nat) :
     | int n =>
       simp only [H.State.loadTy, Option.map_eq_some_iff] at h
       obtain ⟨v, hv, rfl⟩ := h
-      have hl := load_widen hnl st b o _ v (.inl ⟨n, rfl⟩) hv
+      have hl := load_widen st b o _ v (.inl ⟨n, rfl⟩) hv
       rw [legalMem_int] at hl
       simp [legalMem_int, H.State.loadTy, hl]
     | ptr p =>
       simp only [H.State.loadTy, Option.map_eq_some_iff] at h
       obtain ⟨v, hv, rfl⟩ := h
-      have := load_widen hnl st b o _ v (.inr ⟨p, rfl⟩) hv
+      have := load_widen st b o _ v (.inr ⟨p, rfl⟩) hv
       simpa [legalMem, legalTy, H.State.loadTy] using this
     | objRef p => simp [tyIn] at ht
     | _ => simp [H.State.loadTy] at h
@@ -119,13 +119,13 @@ theorem loadTy_widen (hnl : NarrowLoad) (st : H.State) (b : Nat) :
     | int n =>
       simp only [H.State.loadTy, Option.map_eq_some_iff] at h
       obtain ⟨v, hv, rfl⟩ := h
-      have hl := load_widen hnl st b o _ v (.inl ⟨n, rfl⟩) hv
+      have hl := load_widen st b o _ v (.inl ⟨n, rfl⟩) hv
       rw [legalMem_int] at hl
       simp [legalMem_int, H.State.loadTy, hl]
     | ptr p =>
       simp only [H.State.loadTy, Option.map_eq_some_iff] at h
       obtain ⟨v, hv, rfl⟩ := h
-      have := load_widen hnl st b o _ v (.inr ⟨p, rfl⟩) hv
+      have := load_widen st b o _ v (.inr ⟨p, rfl⟩) hv
       simpa [legalMem, legalTy, H.State.loadTy] using this
     | objRef p => simp [tyIn] at ht
     | struct name =>
@@ -142,7 +142,7 @@ theorem loadTy_widen (hnl : NarrowLoad) (st : H.State) (b : Nat) :
         | some q =>
           simp only [hf', Option.bind_eq_bind, Option.bind_some, Option.some.injEq] at h
           subst h
-          have key := foldlM_loadTy_widen hnl st b fuel (fun t' ht' o' r' h' => ih t' ht' o' r' h')
+          have key := foldlM_loadTy_widen st b fuel (fun t' ht' o' r' h' => ih t' ht' o' r' h')
             tys (hf tys hl) o ([], 0) q hf'
           simp only [legalMem, legalTy, H.State.loadTy, Ty.fieldTys, hT, hl, Option.map_some,
             Option.bind_eq_bind, Option.bind_some, Option.pure_def]
@@ -159,7 +159,7 @@ theorem loadTy_widen (hnl : NarrowLoad) (st : H.State) (b : Nat) :
       | some q =>
         simp only [hf', Option.bind_eq_bind, Option.bind_some, Option.some.injEq] at h
         subst h
-        have key := foldlM_loadTy_widen hnl st b fuel (fun t' ht' o' r' h' => ih t' ht' o' r' h')
+        have key := foldlM_loadTy_widen st b fuel (fun t' ht' o' r' h' => ih t' ht' o' r' h')
           (List.replicate n e) (fun t ht' => by rw [(List.mem_replicate.mp ht').2]; exact tyIn_array ht)
           o ([], 0) q hf'
         simp only [List.map_nil] at key
@@ -196,7 +196,7 @@ theorem fitsIn_agg {T : List (String × List Ty)} {v : H.Val} {ty : Ty} (hf : v.
 /-- A load of an aggregate with narrow members and the output's, in place: the input is `ub`, or both
     give a value, the output's the input's widened. -/
 theorem mload_agg_rel {c' c : H.Ctx} {I : ExecutionEnv} {D : List (Nat × Ty)} {ρ : Nat → Nat}
-    (hnl : NarrowLoad) {a : Operand} {ty : Ty} (hv : Ty.value ty = false)
+    {a : Operand} {ty : Ty} (hv : Ty.value ty = false)
     (ha : opBits D a = some 256) (hh : Ty.hType c.structs sizeFuel ty = true)
     (hi : tyIn c'.structs c.structs sizeFuel ty = true) {e' e : HEnv}
     (hE : EnvT c.structs D ρ e' e) (st : H.State) :
@@ -258,7 +258,7 @@ theorem mload_agg_rel {c' c : H.Ctx} {I : ExecutionEnv} {D : List (Nat × Ty)} {
           | none => left; simp [hrng, hlt]
           | some q =>
             right
-            have hw := loadTy_widen hnl st b sizeFuel ty hi o q hlt
+            have hw := loadTy_widen st b sizeFuel ty hi o q hlt
             rw [← hl] at hw
             have hfit := H.State.loadTy_fitsIn c.structs st b sizeFuel ty o q.1 q.2 hlt
             have hqagg : ∃ vs, q.1 = .agg vs := fitsIn_agg hfit hni hnp hno
@@ -276,7 +276,7 @@ theorem newBound_nonint {D : List (Nat × Ty)} {s : HStmt} {d : Nat} {τ : Ty} (
 
 /-- A load of an aggregate with narrow members, in place. -/
 theorem loadAgg_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
-    {C : CallRel (HLang c I)} {D : List (Nat × Ty)} {ρ : Nat → Nat} (hnl : NarrowLoad)
+    {C : CallRel (HLang c I)} {D : List (Nat × Ty)} {ρ : Nat → Nat}
     (hinj : RInj D ρ) {s : HStmt} {d : Nat} {a : Operand} {ty : Ty} (hsd : s.dsts = [(d, ty)])
     (hsi : s.inst = .base (.mload a ty)) (hv : Ty.value ty = false) (ha : opBits D a = some 256)
     (hh : Ty.hType c.structs sizeFuel ty = true) (hi : tyIn c'.structs c.structs sizeFuel ty = true)
@@ -286,7 +286,7 @@ theorem loadAgg_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)
     (h : ExecBodyO (HLang c' I) C' e'
       (⟨[(d, legalTy ty)], .base (.mload (wop ρ a) (legalTy ty))⟩ :: rest') st b') :
     StmtSim C' C c.structs D ρ bnd s e st rest' b' := by
-  have hrel := mload_agg_rel (c' := c') (c := c) (I := I) hnl hv ha hh hi hE st
+  have hrel := mload_agg_rel (c' := c') (c := c) (I := I) hv ha hh hi hE st
   obtain ⟨hni, -, -, -, -⟩ := agg_ty_cases hv hh hi
   refine load1_sim hinj hsd hdl hdk hρ (i' := .base (.mload (wop ρ a) (legalTy ty)))
     (by simp) (by simp) (by simp) (stepInst_mload_noexit c' I e' st _ _) ?_ ?_ hE h

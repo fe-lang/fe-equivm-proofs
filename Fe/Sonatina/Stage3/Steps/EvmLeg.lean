@@ -35,7 +35,7 @@ and aggregate `mload`, `trunc_nuw` (`or x 0`), narrow `sar` (the sign extension,
 operands in place, `bswap` (a halving step per half: `shr`, mask, mask, `shl`, `or`), `ctz`
 (`not`/`xor`, `sub 1`, `and`, `clz`, `sub 256`) and the signed comparisons of narrow operands (both
 sign-extended, then `slt`/`sgt`; `sle`/`sge` add `is_zero`).  The proofs of the narrow `mload`,
-`trunc_nuw` and `ctz` take the rules of H that `chain-h-narrow` adds as hypotheses (`Rules`).
+`trunc_nuw` and `ctz` use the rules of H in `H/NarrowFacts.lean`.
 
 What the checker still rejects, with the reason: `neg`, division and `clz` on narrow values, a changed
 struct table (tier 2), the signed overflow operations, `evm_sdiv`/`evm_smod` (the pass copies them to a

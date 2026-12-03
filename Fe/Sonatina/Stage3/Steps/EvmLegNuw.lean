@@ -4,7 +4,7 @@ import Fe.Sonatina.Stage3.Steps.EvmLegNarrow
 # EVM legalization: `trunc_nuw` of a word to a narrow integer (`s3/s7b`)
 
 `d.iN = trunc_nuw x iN` with `x` a word becomes `d' = or x 0`: the check that no bit is lost is dropped.
-The input is `ub` where a bit is lost, and where `x` is a pointer (the rule `TruncNuwPtr`); where it
+The input is `ub` where a bit is lost, and where `x` is a pointer (`H.stepInst_truncNuw_ptr`); where it
 gives a value, the output's word is that integer widened.
 -/
 
@@ -13,7 +13,7 @@ namespace Fe.Sonatina.Stage3.Place.EvmLeg
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
 theorem truncNuw_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
-    {C : CallRel (HLang c I)} {D : List (Nat × Ty)} {ρ : Nat → Nat} (hnp : TruncNuwPtr)
+    {C : CallRel (HLang c I)} {D : List (Nat × Ty)} {ρ : Nat → Nat} 
     (hinj : RInj D ρ) {s : HStmt} {d w n : Nat} {x : Operand} (hsd : s.dsts = [(d, .int n)])
     (hsi : s.inst = .truncNuw x (.int n)) (hx : opBits D x = some 256) (hn : narrow n = true)
     (hdl : D.lookup d = some (.int n)) (hdk : d ∈ D.map (·.1)) (hρ : ρ d = w)
@@ -44,7 +44,7 @@ theorem truncNuw_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I
       · right
         have hin : H.stepInst c I e st s.inst = .ok [.int n y] st := by
           rw [hsi]
-          simp [H.stepInst, hxa, H.Val.isScalar, H.State.word, H.Val.word, Ty.value,
+          simp [H.stepInst, hxa, H.Val.isScalar, H.Val.isPtr, H.State.word, H.Val.word, Ty.value,
             widths_narrow hn, Ty.bits, hlt]
         have hor : BinOp.or.eval 256 y 0 = y := by simp [BinOp.eval]
         refine ⟨.int n y, .int 256 y, by simp [hor], rfl, hin, ?_, ?_, ?_, ?_⟩
@@ -57,17 +57,17 @@ theorem truncNuw_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I
           exact .inl (filter_ext hsd p hp)
       · left
         rw [hsi]
-        simp [H.stepInst, hxa, H.Val.isScalar, H.State.word, H.Val.word, Ty.value,
+        simp [H.stepInst, hxa, H.Val.isScalar, H.Val.isPtr, H.State.word, H.Val.word, Ty.value,
           widths_narrow hn, Ty.bits, hlt]
     · left
       rw [hsi]
-      exact hnp c I e st x n b o (.inl hn) hxa
+      exact H.stepInst_truncNuw_ptr hxa (narrow_lt hn) (by simp [Ty.value, widths_narrow hn])
 
 /-- An `i1` typed load: an `i256` load into a temporary, then `trunc_nuw` of it to `i1`.  The input is
-    `ub` where the load is or the cells are those of a pointer (`NarrowLoad` with `n = 1`); otherwise the
+    `ub` where the load is or the cells are those of a pointer (`H.State.load_narrow` with `n = 1`); otherwise the
     word is below `2` and the `trunc_nuw` gives it as an `i1`. -/
 theorem loadB_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
-    {C : CallRel (HLang c I)} {D : List (Nat × Ty)} {ρ : Nat → Nat} (hnl : NarrowLoad)
+    {C : CallRel (HLang c I)} {D : List (Nat × Ty)} {ρ : Nat → Nat} 
     (hinj : RInj D ρ) {s : HStmt} {d t w : Nat} {a : Operand} (hsd : s.dsts = [(d, .int 1)])
     (hsi : s.inst = .base (.mload a (.int 1))) (ha : opBits D a = some 256)
     (hdl : D.lookup d = some (.int 1)) (hdk : d ∈ D.map (·.1)) (hρ : ρ d = w)
@@ -78,7 +78,7 @@ theorem loadB_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
       (⟨[(t, .int 256)], .base (.mload (wop ρ a) (.int 256))⟩ ::
         ⟨[(w, .int 1)], .truncNuw (.var t) (.int 1)⟩ :: rest') st b') :
     StmtSim C' C c.structs D ρ bnd s e st rest' b' := by
-  have hrel := mload_narrow_rel (c' := c') (c := c) (I := I) hnl ha (.inr rfl) hE st
+  have hrel := mload_narrow_rel (c' := c') (c := c) (I := I) ha (.inr rfl) hE st
   have hhalt : ∀ x, HStep c' I e' st ⟨[(t, .int 256)], .base (.mload (wop ρ a) (.int 256))⟩
       (.halt x) → H.stepInst c I e st s.inst = .ub := by
     intro x hst
@@ -117,7 +117,7 @@ theorem loadB_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
         .ok [.int 1 w₀] st := by
       have h1w : 1 ∈ widths := by decide
       have hw1 : w₀ ≤ 1 := by omega
-      simp [H.stepInst, H.evalOp, Cfg.insert_get, H.Val.isScalar, H.State.word, H.Val.word,
+      simp [H.stepInst, H.evalOp, Cfg.insert_get, H.Val.isScalar, H.Val.isPtr, H.State.word, H.Val.word,
         Ty.value, Ty.bits, h1w, hw1]
     have hnh₂ : ∀ x, ¬ HStep c' I (e'.insert t (.int 256 w₀)) st
         ⟨[(w, .int 1)], .truncNuw (.var t) (.int 1)⟩ (.halt x) := by

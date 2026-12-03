@@ -45,7 +45,7 @@ theorem forall₂_head {P : HBlock → HBlock → Prop} (hid : ∀ a b, P a b �
     exact ⟨_, rfl, hid _ _ hr⟩
 
 /-- An accepted pair of functions: the output's run is the input's, at the input's convention. -/
-theorem func_sim (hrl : Rules) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
+theorem func_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
     {M : HModule} {f f' : HFunc}
     {m : List (Nat × Nat)} {T : List Nat} (hS : LegSpec M f f' m T) (hc : c.structs = M.structs)
     (hTy : FnTyIn c'.structs c.structs f)
@@ -95,13 +95,13 @@ theorem func_sim (hrl : Rules) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : Execution
       fun w hw d hd => hS.fix d.1 (ids_dst hb'm hw hd)
     have hDb := hD b hbm
     rcases hrest with ⟨x, hbody', rfl⟩ | ⟨e₂', st₂', r', hbody', hterm', rfl⟩
-    · rcases body_sim hrl hcc hC hS.ren hTy.1 b.body b'.body [] r e₁' e₁ st₁' (.halt x) hbody hr ht hndr hout hDb
+    · rcases body_sim hcc hC hS.ren hTy.1 b.body b'.body [] r e₁' e₁ st₁' (.halt x) hbody hr ht hndr hout hDb
         (fun s hs => hTy.2 b hbm s hs) hE₁ (by intro p hp; simp at hp) hbody' with ⟨x', hx', hbi⟩ | ⟨x', hxx, hbi⟩ | ⟨_, _, _, hh, _⟩
       · exact .inl ⟨x', hx', .done (.bodyHalt hbS he₁ hbi)⟩
       · cases hxx
         exact .inr ⟨.halt x, .done (.bodyHalt hbS he₁ hbi), rfl⟩
       · cases hh
-    · rcases body_sim hrl hcc hC hS.ren hTy.1 b.body b'.body [] r e₁' e₁ st₁' (.cont e₂' st₂') hbody hr ht hndr hout
+    · rcases body_sim hcc hC hS.ren hTy.1 b.body b'.body [] r e₁' e₁ st₁' (.cont e₂' st₂') hbody hr ht hndr hout
         hDb (fun s hs => hTy.2 b hbm s hs) hE₁ (by intro p hp; simp at hp) hbody' with
         ⟨x', hx', hbi⟩ | ⟨x', hxx, _⟩ | ⟨e'₁, e₂, st₂, hcont, hE₂, hbi⟩
       · exact .inl ⟨x', hx', .done (.bodyHalt hbS he₁ hbi)⟩

@@ -64,7 +64,8 @@ def acceptsHead (n : String) (d : Early.Head.Rec) (h₀ : H.Object) : IO Unit :=
 
 #eval show IO Unit from do
   -- accepted: `expand_abi` by `ExpandAbi.checkUpdate`, `prune_funcs` empty, `evm_legalize` by `EvmLeg.check` (with a changed
-  -- struct table in `Response` and `ZeroOptionC`), and `StorageOther`, whose `expand_abi` is empty
+  -- struct table in `Response` and `ZeroOptionC`; narrow typed loads in `Identity` and `Store`, an overflow-reporting
+  -- division in `WETH9`), and `StorageOther`, whose `expand_abi` is empty
   for (n, file, counts) in [
       ("FeConstant", path "FeConstant", [27, 0, 11, 0]),
       ("FeScalarStore", path "FeScalarStore", [41, 0, 23, 0]),
@@ -73,16 +74,15 @@ def acceptsHead (n : String) (d : Early.Head.Rec) (h₀ : H.Object) : IO Unit :=
       ("Response", path "Response", [42, 0, 20, 1]),
       ("ZeroOptionC", path "ZeroOptionC", [35, 0, 15, 1]),
       ("StorageOther", path "StorageOther", [0, 0, 1, 0]),
-      ("NestedMsgReceiver", placeTest "NestedMsgReceiver", [53, 0, 18, 0])] do
+      ("NestedMsgReceiver", placeTest "NestedMsgReceiver", [53, 0, 18, 0]),
+      ("Identity", placeTest "Identity", [15, 0, 23, 1]),
+      ("Store", placeTest "Store", [42, 0, 28, 1]),
+      ("WETH9", wethPath, [182, 0, 70, 1])] do
     let (d, _, h₀) ← loadHead file
     unless listed d == counts do fail s!"{n}: the functions the passes list: {listed d}"
     acceptsHead n d h₀
-  -- refused by `evm_legalize` alone, with the checker's reason: the function and why (the corpus' reasons: a narrow
-  -- typed load, an overflow-reporting division, a window)
+  -- refused by `evm_legalize` alone, with the checker's reason: the function and why (the corpus' reason: a window)
   for (n, file, counts, sec, fn, why) in [
-      ("Identity", placeTest "Identity", [15, 0, 23, 1], "runtime", "__Identity_recv_0_0", "a narrow typed load (undecided)"),
-      ("Store", placeTest "Store", [42, 0, 28, 1], "runtime", "__Store_recv_0_3", "a narrow typed load (undecided)"),
-      ("WETH9", wethPath, [182, 0, 70, 1], "runtime", "round_up_words", "an overflow-reporting division"),
       ("FeCodeScalar", placeTest "FeCodeScalar", [31, 0, 25, 0], "init", "contract_init_abi_FeCodeScalar",
         "a rewritten statement's window differs")] do
     let (d, _, h₀) ← loadHead file

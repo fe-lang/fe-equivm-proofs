@@ -50,7 +50,7 @@ theorem secWhy_none {S S' : HSection} (h : secWhy S S' = none) :
         exact ⟨f, rfl, fnTyIn_of_check hc'.1 hc'.2, by simpa using this⟩
 
 /-- The section after the pass refines the section before it. -/
-theorem secCheck_sound (hrl : Rules) {S S' : HSection} (h : secCheck S S' = true) :
+theorem secCheck_sound {S S' : HSection} (h : secCheck S S' = true) :
     H.SecRefines S S' := by
   have hw : secWhy S S' = none := by simpa [secCheck] using h
   obtain ⟨hent, hsym, hglob, -, ⟨f₀, hf₀, hp₀⟩, hfs⟩ := secWhy_none hw
@@ -70,13 +70,13 @@ theorem secCheck_sound (hrl : Rules) {S S' : HSection} (h : secCheck S S' = true
     obtain ⟨f, hfS, hty, hwhy⟩ := hfs f' hmem
     rw [hname] at hfS
     obtain ⟨T, hspec⟩ := spec_of_whyWith (by simpa [whyFunc] using hwhy)
-    exact ⟨f, hfS, fun I => func_sim hrl hcc hspec rfl hty g (by simp [K, hfS])⟩
+    exact ⟨f, hfS, fun I => func_sim hcc hspec rfl hty g (by simp [K, hfS])⟩
 
 /-- The object after the pass refines the object before it. -/
-theorem check_sound (hrl : Rules) {h h' : H.Object} (hc : check h h' = true) :
+theorem check_sound {h h' : H.Object} (hc : check h h' = true) :
     ObjRefines h h' := by
   simp only [check, Bool.and_eq_true] at hc
-  exact ObjRefines.of_secs (secCheck_sound hrl hc.1) (secCheck_sound hrl hc.2)
+  exact ObjRefines.of_secs (secCheck_sound hc.1) (secCheck_sound hc.2)
 
 /-- The code reads each global of the section after the pass, so it does those of the section
     before it: the pass keeps the globals and symbols, and the bytes of each global are the same
@@ -120,17 +120,17 @@ def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool := secCheck (S'.upd
 def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=
   secCheckUpdate h'.init init && secCheckUpdate h'.runtime runtime
 
-theorem secCheckUpdate_sound (hrl : Rules) {S' : HSection} {pre : List HFunc}
+theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc}
     (h : secCheckUpdate S' pre = true) : H.SecRefines (S'.update pre) S' :=
-  secCheck_sound hrl h
+  secCheck_sound h
 
 /-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined by
     `h'`, when `checkUpdate` accepts them. -/
-theorem checkUpdate_sound (hrl : Rules) {h' : H.Object} {init runtime : List HFunc}
+theorem checkUpdate_sound {h' : H.Object} {init runtime : List HFunc}
     (he : checkUpdate h' init runtime = true) :
     ObjRefines ⟨h'.init.update init, h'.runtime.update runtime⟩ h' := by
   simp only [checkUpdate, Bool.and_eq_true] at he
-  exact ObjRefines.of_secs (secCheckUpdate_sound hrl he.1) (secCheckUpdate_sound hrl he.2)
+  exact ObjRefines.of_secs (secCheckUpdate_sound he.1) (secCheckUpdate_sound he.2)
 
 /-- The code reads each global of the sections of `h'`, so it does those of the object with the
     functions put back. -/
