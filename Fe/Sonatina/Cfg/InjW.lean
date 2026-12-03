@@ -779,6 +779,28 @@ theorem SResFrame.sres {c : H.Ctx} {I : ExecutionEnv} {env : InjW → H.HEnv →
     | ok vs st₁ => exact h.elim
     | halt x => exact h
 
+/-- The store of a value at a type that holds an enum is matched by the same store of the input, at the same
+    world: it writes into a mapped block. -/
+theorem hstep_objStoreEnum_relW {c : H.Ctx} {I : ExecutionEnv} {w : InjW} {st' st : H.State}
+    (hs : StRelW w st' st) {e' e : H.HEnv} (he : EnvRel w.inj e' e) {s : H.HStmt}
+    {ty : Ty} {obj val : Operand} {x' y' : H.Val} {n : Nat} {r' : H.Range} {pad : List UInt8}
+    {cs' : List H.MByte}
+    (hsi : s.inst = .objStoreV ty obj val) (hx : H.evalOp e' obj = some x') (hxs : x'.isScalar = true)
+    (hy : H.evalOp e' val = some y')
+    (hty : (!H.Ty.hType c.structs H.sizeFuel ty && H.Ty.vType c.structs H.sizeFuel ty &&
+      y'.fitsIn c.structs ty) = true)
+    (hn : H.sizeOf c.structs H.sizeFuel ty = some n) (hr : st'.range x' n = some r')
+    (hc : H.Val.cellsOf c.structs H.sizeFuel ty y' pad = some (cs', [])) :
+    ∃ r, HStep c I e st s r ∧ SResFrame w st' st (.ok [] (st'.write r' cs')) r := by
+  obtain ⟨r, cs, hstep, hrr, hcs⟩ := objStoreEnum_data (I := I) hs.base he hsi hx hxs hy hty hn hr hc
+  have hf' : BlockFrame w.Unm st' (st'.write r' cs') :=
+    BlockFrame.write _ st' _ fun d o h hn => by
+      subst h
+      cases hrr with
+      | «at» hm => rw [InjW.Unm, hm] at hn; cases hn
+  exact ⟨_, hstep, w, InjW.le_refl w, rfl, .nil, hs.write_mapped hrr hcs,
+    fun b' _ hn => ⟨hf'.2 b' hn, hn⟩, fun _ _ h => h⟩
+
 /-- A statement of the output (not a call) is matched by the same statement of the input, at an
     extension of the world that keeps the frozen blocks and the unmapped blocks (`SResFrame`): a
     non-allocating one at the same world, an allocation at the world grown by the new pair of ids
@@ -821,6 +843,7 @@ theorem hstep_relW_frame {c : H.Ctx} {I : ExecutionEnv} {w : InjW} {st' st : H.S
     exact ⟨_, .objAlloc hsi hn ha hf, w.extend hs, hle, rfl, .cons hptr .nil, hst,
       fun b' hb hn => ⟨allocObj_get?_lt _ _ _ _ hb, hs.extend_unmapped_left hb hn⟩,
       fun b hb hn => hs.extend_unmapped_right hb hn⟩
+  | objStoreEnum hsi hx hxs hy hty hn hr hc => exact hstep_objStoreEnum_relW hs he hsi hx hxs hy hty hn hr hc
   | malloc hsi hv hsc hbud ha hf =>
     rename_i a₀ v₀ addr fresh
     obtain ⟨v, hv2, hvr⟩ := evalOp_rel he hv

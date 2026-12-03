@@ -39,10 +39,12 @@ structure SecReport where
   /-- Of the accepted, those that keep their signature. -/
   callerOnly : Nat := 0
   planned : Nat := 0
-  /-- Of the accepted planned functions: by-value parameters loaded; hidden outputs stored; rewritten
-      calls. -/
+  /-- Of the accepted planned functions: by-value parameters loaded, folded; hidden outputs stored, folded;
+      rewritten calls. -/
   nLoad : Nat := 0
+  nFold : Nat := 0
   nStore : Nat := 0
+  nRFold : Nat := 0
   nCalls : Nat := 0
   refused : List (String × String) := []
   uAccepted : Nat := 0
@@ -54,6 +56,13 @@ def SecReport.ok (r : SecReport) : Bool :=
 
 def mentionsEnum (text : String) : Bool := (text.splitOn "enum").length > 1
 
+/-- The function of a snapshot's text, read at the section's struct table (the enums its text names). -/
+def readFuncIn (structs : List (String × List Ty)) (text : String) : Except String HFunc := do
+  let m ← H.Parse.parseSnapshot text structs
+  match m.funcs with
+  | [f] => return f
+  | _ => throw "a snapshot of one function"
+
 /-- The report on the section: every function of it is a pair. -/
 def reportSec (st : SecTexts) : SecReport :=
   match H.Parse.parseModule st.declsBefore, H.Parse.parseModule st.declsAfter with
@@ -61,9 +70,9 @@ def reportSec (st : SecTexts) : SecReport :=
     let structs := mb.structs
     let r₀ : SecReport := if mb.structs != ma.structs then { declsErr := some "the struct types differ" } else {}
     let fs : List (String × String × Except String HFunc × Except String HFunc) :=
-      st.before.map fun (n, t) => (n, t, readFunc t, readStub t)
+      st.before.map fun (n, t) => (n, t, readFuncIn structs t, readStub t)
     let fs' : List (String × (String × Except String HFunc × Except String HFunc)) :=
-      st.after.map fun (n, t) => (n, (t, readFunc t, readStub t))
+      st.after.map fun (n, t) => (n, (t, readFuncIn structs t, readStub t))
     let pick (r : Except String HFunc) (s : Except String HFunc) : Option HFunc :=
       match r with | .ok f => some f | .error _ => s.toOption
     let pairs := fs.map fun (n, tb, r, s) =>
@@ -90,8 +99,13 @@ def reportSec (st : SecTexts) : SecReport :=
               | none => { r with callerOnly := r.callerOnly + 1 }
               | some p =>
                 let bv := match paramsOk p f.params f'.params with | .ok (_, bv) => bv | .error _ => []
-                let hints := infer sigMap bv f f'
-                { r with nLoad := r.nLoad + hints.loads.length, nStore := r.nStore + p.outTys.length }
+                let hid := match paramsOk p f.params f'.params with | .ok (h, _) => h | .error _ => []
+                let hints := infer sigMap bv hid f f'
+                let nl := hints.loads.length
+                let nf := hints.folds.length
+                let nr := hints.rfolds.length
+                let r := { r with nLoad := r.nLoad + nl, nFold := r.nFold + nf }
+                { r with nRFold := r.nRFold + nr, nStore := r.nStore + p.outTys.length - nr }
             else { r with uAccepted := r.uAccepted + 1 }
           | some w =>
             if isCh then { r with refused := r.refused ++ [(n, w)] }

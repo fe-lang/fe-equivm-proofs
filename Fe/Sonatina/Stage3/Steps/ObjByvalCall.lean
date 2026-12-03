@@ -234,7 +234,7 @@ theorem win_pcall {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
       (∀ p ∈ al, ∀ v, ((s.dsts.map (·.1)).zip rs).lookup p.1 = some v →
         ∃ v', env₃[p.2]? = some v' ∧ ValRel w₁.inj v' v) ∧
       ExecBodyO (HLang c I) C' env₃ rest st₁' bo := by
-  obtain ⟨cps, newArgs, lds, al, hcp, hres, hout, hzs, -, hdt, hargl, hosl, hdsl, hdsn, hI2⟩ :=
+  obtain ⟨cps, newArgs, lds, al, hcp, hres, hout, hzs, -, hdt, hargl, hosl, hdsl, hdsn, hI2, -⟩ :=
     callWin_spec hwin
   subst hout hzs
   obtain ⟨hnos, hncs, hnds, hnls, hosc, hosd, hosl', hcsd, hcsl, hdsl'⟩ := nodup4 hzn

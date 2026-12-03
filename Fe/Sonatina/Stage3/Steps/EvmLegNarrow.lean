@@ -932,6 +932,11 @@ theorem load1_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
       | alloca hs => exact absurd hs (hna _).1
       | malloc hs => exact absurd hs (hnm _)
       | objAlloc hs => exact absurd hs (hna _).2
+      | objStoreEnum hs' =>
+        simp only [Lang.bindV, hSyn, HLang] at hb
+        rw [AdceH.bindVals_iff] at hb
+        obtain ⟨hl, -⟩ := hb
+        simp at hl
     rcases hsim _ _ hok with hubi | ⟨v, v', rfl, hst₁, hin, hv, hfit, hfit', hB⟩
     · exact .inl ⟨.ub, Or.inl rfl, fun rest => ExecBodyO.halt (HStep.ub hubi)⟩
     rw [hst₁] at hr

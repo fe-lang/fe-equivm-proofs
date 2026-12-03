@@ -131,6 +131,7 @@ theorem stepZ_inv {Z : List Nat} {s : HStmt} {e e₁ : HEnv} {vs : List H.Val} {
           exact hi'.1.symm
         | alloca hs' _ _ _ => simp [zStmt] at hs'
         | objAlloc hs' _ _ _ => simp [zStmt] at hs'
+        | objStoreEnum hs' => simp [zStmt] at hs'
         | malloc hs' _ _ _ _ _ => simp [zStmt] at hs'
       subst hv
       rw [AdceH.bindVals_iff] at hb

@@ -2381,4 +2381,52 @@ private def objE (tag body : String) : String :=
 #guard enumErr "        v1.objref<@p> = obj.alloc @p;\n        v3.objref<i256> = enum.proj v1 #a 0.i256;\n        evm_stop;\n"
 #guard enumErr "        v1.i256 = add 1.i256 1.i256;\n        v3.objref<i256> = enum.proj v1 #a 0.i256;\n        evm_stop;\n"
 
+
+/-! ### Enum values in objects (E3b): `obj.store` and `obj.load` at types that hold an enum
+
+`obj.store` writes the tag and the active variant's fields (written), and the rest of the enum's size
+(the inactive payload) as unwritten cells holding bytes the run chooses (`enumPad`, the oracle's, as the fresh
+bytes of an allocation): a raw read of them sees the chosen byte, `obj.load` of them is `ub`.  `obj.load` demands
+the tag and the active variant's cells only. -/
+
+/-- An oracle whose choice for the padding of the first store (block count 1) is `p`, and `0xab` for the rest. -/
+def padO (p : UInt8) : Oracle :=
+  { apart with fresh := fun info _ => match info.kind with
+    | .obj => if info.id == 1 then p else 0xab
+    | _ => 0xab }
+
+def enumOutP (p : UInt8) (body : String) : String := outcome (padO p) (enumMod body)
+
+-- review 90's CE-1: store `#b 42`, then `#a`, and read the cell of `#b`'s field through `enum.proj` + `obj.materialize.stack`:
+-- the byte the run chose, not the stale 42
+private def ce1 : String :=
+  "        v1.objref<@e2> = obj.alloc @e2;\n        v2.@e2 = enum.make @e2 #b 42.i256;\n        obj.store v1 v2;\n        v3.@e2 = enum.make @e2 #a;\n        obj.store v1 v3;\n        v4.objref<i256> = enum.proj v1 #b 0.i256;\n        v5.*i256 = obj.materialize.stack v4;\n        v6.i256 = mload v5 i256;\n" ++ ret1 "v6"
+#guard enumOutP 7 ce1 == "return [7]"
+#guard enumOutP 99 ce1 == "return [99]"
+-- the same with the first store `#a` alone (nothing stale): still the chosen byte
+#guard enumOutP 5 ("        v1.objref<@e2> = obj.alloc @e2;\n        v3.@e2 = enum.make @e2 #a;\n        obj.store v1 v3;\n        v4.objref<i256> = enum.proj v1 #b 0.i256;\n        v5.*i256 = obj.materialize.stack v4;\n        v6.i256 = mload v5 i256;\n" ++ ret1 "v6") == "return [5]"
+-- the padding is unwritten: `obj.load` of the whole payload of `#b` after storing `#a` is `ub` (the loaded variant is `#a`: it is fine)
+#guard enumOutP 7 ("        v1.objref<@e2> = obj.alloc @e2;\n        v3.@e2 = enum.make @e2 #a;\n        obj.store v1 v3;\n        v4.@e2 = obj.load v1;\n        v5.i1 = enum.is_variant v4 #a;\n        v6.i256 = zext v5 i256;\n" ++ ret1 "v6") == "return [1]"
+-- review 90's CE-3: the sibling field's pointer minus 96 reaches the padding of the enum field of the struct `@w`
+private def ce3 : String :=
+  "        v1.objref<@w> = obj.alloc @w;\n        v2.objref<@e3> = obj.proj v1 0.i256;\n        v3.@e3 = enum.make @e3 #y 5.i8 zero.@p;\n        obj.store v2 v3;\n        v4.@e3 = enum.make @e3 #x;\n        obj.store v2 v4;\n        v5.objref<i256> = obj.proj v1 1.i256;\n        v6.*i256 = obj.materialize.stack v5;\n        v7.i256 = ptr_to_int v6 i256;\n        v8.i256 = sub v7 96.i256;\n        v9.*i256 = int_to_ptr v8 *i256;\n        v10.i256 = mload v9 i256;\n" ++ ret1 "v10"
+#guard enumOutP 13 ce3 == "return [13]"
+#guard enumOutP 200 ce3 == "return [200]"
+-- store then load round trip, under any choice, of each variant of `@e3`
+#guard [0, 1, 255].all fun p => enumOutP p ("        v1.objref<@e3> = obj.alloc @e3;\n        v2.@e3 = enum.make @e3 #y 5.i8 zero.@p;\n        obj.store v1 v2;\n        v3.@e3 = obj.load v1;\n        v4.i8 = enum.extract v3 #y 0.i256;\n        v5.i256 = zext v4 i256;\n" ++ ret1 "v5") == "return [5]"
+#guard [0, 1, 255].all fun p => enumOutP p ("        v1.objref<@e3> = obj.alloc @e3;\n        v2.@e3 = enum.make @e3 #z;\n        obj.store v1 v2;\n        v3.@e3 = obj.load v1;\n        v4.enumtag(@e3) = enum.tag v3;\n        v5.i256 = zext v4 i256;\n" ++ ret1 "v5") == "return [2]"
+-- a struct with an enum field: the field after the enum is at the enum's size, whatever the variant stored
+#guard [0, 9].all fun p => enumOutP p ("        v1.objref<@w> = obj.alloc @w;\n        v2.objref<@e3> = obj.proj v1 0.i256;\n        v3.@e3 = enum.make @e3 #x;\n        obj.store v2 v3;\n        v4.objref<i256> = obj.proj v1 1.i256;\n        obj.store v4 77.i256;\n        v5.@w = obj.load v1;\n        v6.i256 = extract_value v5 1.i256;\n" ++ ret1 "v6") == "return [77]"
+#guard enumOutP 9 ("        v1.objref<@w> = obj.alloc @w;\n        v2.objref<@e3> = obj.proj v1 0.i256;\n        v3.@e3 = enum.make @e3 #x;\n        obj.store v2 v3;\n        v4.objref<i256> = obj.proj v1 1.i256;\n        obj.store v4 77.i256;\n        v5.*i256 = obj.materialize.stack v4;\n        v6.i256 = mload v5 i256;\n" ++ ret1 "v6") == "return [77]"
+-- an array of enums
+#guard [0, 9].all fun p => enumOutP p ("        v1.objref<[@e2; 2]> = obj.alloc [@e2; 2];\n        v2.objref<@e2> = obj.index v1 0.i256;\n        v3.@e2 = enum.make @e2 #a;\n        obj.store v2 v3;\n        v4.objref<@e2> = obj.index v1 1.i256;\n        v5.@e2 = enum.make @e2 #b 31.i256;\n        obj.store v4 v5;\n        v6.[@e2; 2] = obj.load v1;\n        v7.@e2 = extract_value v6 1.i256;\n        v8.i256 = enum.extract v7 #b 0.i256;\n" ++ ret1 "v8") == "return [31]"
+-- an unwritten tag, a tag word that is no variant (written raw), an unwritten active cell: `obj.load` is `ub`
+#guard enumOutP 1 "        v1.objref<@e3> = obj.alloc @e3;\n        v2.@e3 = obj.load v1;\n        evm_stop;\n" == "ub"
+#guard enumOutP 1 "        v1.objref<@e3> = obj.alloc @e3;\n        v2.*@e3 = obj.materialize.stack v1;\n        mstore v2 5.i256 i256;\n        v3.@e3 = obj.load v1;\n        evm_stop;\n" == "ub"
+#guard enumOutP 1 "        v1.objref<@e3> = obj.alloc @e3;\n        v2.*@e3 = obj.materialize.stack v1;\n        mstore v2 1.i256 i256;\n        v3.@e3 = obj.load v1;\n        evm_stop;\n" == "ub"
+#guard enumOutP 1 "        v1.objref<@e3> = obj.alloc @e3;\n        v2.*@e3 = obj.materialize.stack v1;\n        mstore v2 0.i256 i256;\n        v3.@e3 = obj.load v1;\n        evm_stop;\n" == "return []"
+-- raw `mstore` and `mload` at a type that holds an enum are not defined (stuck), as `alloca` of one is: only the object's access is
+#guard isStuck (enumOutP 1 "        v1.*@e2 = alloca @e2;\n        v2.@e2 = enum.make @e2 #a;\n        mstore v1 v2 @e2;\n        evm_stop;\n")
+#guard isStuck (enumOutP 1 "        v1.*@e2 = alloca @e2;\n        v2.@e2 = mload v1 @e2;\n        evm_stop;\n")
+
 end Fe.Sonatina.H.Tests

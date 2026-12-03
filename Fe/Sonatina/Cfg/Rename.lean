@@ -40,6 +40,7 @@ def HInst.ops : HInst → List Operand
   | .objIndex _ b i => [b, i]
   | .objLoad _ o => [o]
   | .objStore _ o v => [o, v]
+  | .objStoreV _ o v => [o, v]
   | .objMaterializeStack _ o => [o]
 
 /-- The field with `g` applied to its operand, if it has one. -/
@@ -70,6 +71,7 @@ def HInst.mapOps (g : Operand → Operand) : HInst → HInst
   | .objIndex ty b i => .objIndex ty (g b) (g i)
   | .objLoad ty o => .objLoad ty (g o)
   | .objStore ty o v => .objStore ty (g o) (g v)
+  | .objStoreV ty o v => .objStoreV ty (g o) (g v)
   | .objMaterializeStack ty o => .objMaterializeStack ty (g o)
 
 /-- The statement with `g` applied to each operand. -/
@@ -216,6 +218,10 @@ theorem stepInst_mapOps (c : H.Ctx) (I : ExecutionEnv) (st : H.State) (g : Opera
     have ho := h o (by simp [HInst.ops])
     have hv := h v (by simp [HInst.ops])
     simp only [HInst.mapOps, H.stepInst, ho, hv]
+  | objStoreV ty o v =>
+    have ho := h o (by simp [HInst.ops])
+    have hv := h v (by simp [HInst.ops])
+    simp only [HInst.mapOps, H.stepInst, ho, hv]
   | objMaterializeStack ty o =>
     have ho := h o (by simp [HInst.ops])
     simp only [HInst.mapOps, H.stepInst, ho]
@@ -270,6 +276,16 @@ theorem HInst.mapOps_eq_objAlloc {g : Operand → Operand} {i : HInst} {ty : Ty}
   | objAlloc ty' => simpa [HInst.mapOps] using h
   | _ => simp [HInst.mapOps] at h
 
+theorem HInst.mapOps_eq_objStoreV {g : Operand → Operand} {i : HInst} {ty : Ty} {o' v' : Operand}
+    (h : i.mapOps g = .objStoreV ty o' v') : ∃ o v, i = .objStoreV ty o v ∧ o' = g o ∧ v' = g v := by
+  cases i with
+  | base i => cases i <;> simp [HInst.mapOps, Inst.mapOps] at h
+  | objStoreV ty' o v =>
+    simp only [HInst.mapOps, HInst.objStoreV.injEq] at h
+    obtain ⟨rfl, rfl, rfl⟩ := h
+    exact ⟨o, v, rfl, rfl, rfl⟩
+  | _ => simp [HInst.mapOps] at h
+
 /-- A statement (not a call) with renamed operands steps as the original in an environment that
     agrees on its operands. -/
 theorem hstep_mapOps {c : H.Ctx} {I : ExecutionEnv} {st : H.State} {g : Operand → Operand}
@@ -286,6 +302,12 @@ theorem hstep_mapOps {c : H.Ctx} {I : ExecutionEnv} {st : H.State} {g : Operand 
   | objAlloc hs hn ha hf =>
     have hs' : s.inst.mapOps g = .objAlloc _ := hs
     exact .objAlloc (HInst.mapOps_eq_objAlloc hs') hn ha hf
+  | objStoreEnum hs hx hxs hy hty hn hr hc =>
+    have hs' : s.inst.mapOps g = .objStoreV _ _ _ := hs
+    obtain ⟨o, v, hi, rfl, rfl⟩ := HInst.mapOps_eq_objStoreV hs'
+    refine .objStoreEnum hi ?_ hxs ?_ hty hn hr hc
+    · rw [← h o (by simp [hi, HInst.ops])]; exact hx
+    · rw [← h v (by simp [hi, HInst.ops])]; exact hy
   | malloc hs hv hsc hbud ha hf =>
     have hs' : s.inst.mapOps g = .base (.malloc _) := hs
     obtain ⟨a, hi, rfl⟩ := HInst.mapOps_eq_malloc hs'

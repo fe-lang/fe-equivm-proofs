@@ -1412,6 +1412,7 @@ theorem exec_gep_base {C : CallRel (HLang c I)} {T : Ty} {base : Operand} {idxs 
         cases hi'
     | alloca hsx => simp at hsx
     | objAlloc hsx => simp at hsx
+    | objStoreEnum hsx => simp at hsx
     | malloc hsx => simp at hsx
   · cases hs with
     | exit hi =>

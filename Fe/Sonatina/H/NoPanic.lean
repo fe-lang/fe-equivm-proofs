@@ -281,6 +281,10 @@ theorem stepInst_np_objStore (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : Sta
     (stepInst c I env st (.objStore ty obj val)).NP := by
   np_inst
 
+theorem stepInst_np_objStoreV (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (ty : Ty) (obj val : Operand) :
+    (stepInst c I env st (.objStoreV ty obj val)).NP := by
+  np_inst
+
 theorem stepInst_np_objMaterializeStack (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (ty : Ty) (obj : Operand) :
     (stepInst c I env st (.objMaterializeStack ty obj)).NP := by
   np_inst
@@ -335,6 +339,7 @@ theorem stepInst_np (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (i : 
   | .objIndex .. => exact stepInst_np_objIndex c I env st _ _ _
   | .objLoad .. => exact stepInst_np_objLoad c I env st _ _
   | .objStore .. => exact stepInst_np_objStore c I env st _ _ _
+  | .objStoreV .. => exact stepInst_np_objStoreV c I env st _ _ _
   | .objMaterializeStack .. => exact stepInst_np_objMaterializeStack c I env st _ _
 
 theorem stepTerm_np (I : ExecutionEnv) (env : HEnv) (st : State) (t : HTerm) :
@@ -357,6 +362,7 @@ theorem ExecBody.np {P : HSection} {I : ExecutionEnv} {env : HEnv} {ss : List HS
   | .ub _ => trivial
   | .alloca _ _ _ _ _ hr => ExecBody.np hr
   | .objAlloc _ _ _ _ _ hr => ExecBody.np hr
+  | .objStoreEnum _ _ _ _ _ _ _ _ _ hr => ExecBody.np hr
   | .malloc _ _ _ _ _ _ _ hr => ExecBody.np hr
   | .exhausted .. => trivial
   | .call _ _ _ _ hr => ExecBody.np hr

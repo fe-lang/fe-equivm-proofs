@@ -162,6 +162,7 @@ theorem call_not_stmt {e : H.HEnv} {st : H.State} {s : H.HStmt} {g : String} {as
   | ub h => rw [hs] at h; simp [H.stepInst] at h
   | alloca hs₂ => rw [hs] at hs₂; cases hs₂
   | objAlloc hs₂ => rw [hs] at hs₂; cases hs₂
+  | objStoreEnum hs₂ => rw [hs] at hs₂; cases hs₂
   | malloc hs₂ => rw [hs] at hs₂; cases hs₂
   | exhausted hs₂ => rw [hs] at hs₂; cases hs₂
 

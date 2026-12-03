@@ -266,7 +266,8 @@ def win (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt × 
     else .error "an obj.materialize.stack that is not an alias of a reference to a type with no reference"
   | .objAlloc _, _ | .objProj .., _ | .objIndex .., _ | .objLoad .., _ | .objStore .., _
   | .objMaterializeStack .., _ => .error "an object instruction of a shape the pass does not give"
-  | .enumGetTag .., _ | .enumAssertVariantRef .., _ => .error "an enum instruction the tier has no window for"
+  | .enumGetTag .., _ | .enumAssertVariantRef .., _ | .objStoreV .., _ =>
+    .error "an enum instruction the tier has no window for"
   | _, _ =>
     match out with
     | s' :: rest =>

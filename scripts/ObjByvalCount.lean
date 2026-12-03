@@ -46,7 +46,9 @@ def main (args : List String) : IO Unit := do
     let mut notReadChanged := 0
     let mut notRead := 0
     let mut nLoad := 0
+    let mut nFold := 0
     let mut nStore := 0
+    let mut nRFold := 0
     let mut reasons : List (String × Nat × String) := []
     let mut uReasons : List (String × Nat × String) := []
     let mut readReasons : List (String × Nat × String) := []
@@ -74,7 +76,9 @@ def main (args : List String) : IO Unit := do
           callerOnly := callerOnly + r.callerOnly
           uAcc := uAcc + r.uAccepted
           nLoad := nLoad + r.nLoad
+          nFold := nFold + r.nFold
           nStore := nStore + r.nStore
+          nRFold := nRFold + r.nRFold
           for e in [r.declsErr, r.planErr] do
             if let some e := e then
               IO.println s!"{p}\t{st.name}\tsection\t{e}"
@@ -106,7 +110,7 @@ def main (args : List String) : IO Unit := do
             if readableAcc then readableOk := readableOk + 1
     IO.println s!"# {root}: {paths.size} sidecars ({unreadable} unreadable), {secs} sections, {activeSecs} active, {sidecarsActive} active sidecars"
     IO.println s!"#   changed functions: {changedFns}; accepted {acc} (signature kept {callerOnly}), refused {rej}, not read {notReadChanged}"
-    IO.println s!"#   modes of the accepted planned functions: by-value loaded {nLoad}; hidden outputs stored {nStore}"
+    IO.println s!"#   modes of the accepted planned functions: by-value loaded {nLoad}, folded {nFold}; hidden outputs stored {nStore}, folded {nRFold}"
     for (k, n, x) in reasons do
       IO.println s!"#   refused: {n}\t{k}\t(e.g. {x})"
     for (k, n, x) in otherReasons do

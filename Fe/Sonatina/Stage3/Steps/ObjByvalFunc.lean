@@ -1,4 +1,4 @@
-import Fe.Sonatina.Stage3.Steps.ObjByvalSim
+import Fe.Sonatina.Stage3.Steps.ObjByvalRet
 
 /-!
 # Terminators and the entry block (`s3/s4b`)
@@ -22,12 +22,13 @@ variable {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)} {sigMap : L
 /-- A terminator the pass keeps, with its operands renamed. -/
 theorem term_other (F : FnFacts c.structs sigMap f f' cx a zs us) {b : Nat} {blk : HBlock}
     (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) {env' env : HEnv}
-    {st' st : H.State} {w : InjW} (hs : StRelW w st' st) (hE : EnvB f (goneOf cx us) cx.ren w env' env)
+    {st' st : H.State} {w : InjW} (hs : StRelW w st' st) (hE : EnvC f cx us w b blk.body.length env' env)
+    (hnf : ∀ o ∈ blk.term.ops, ∀ x ∈ o.ids, x ∉ cx.hints.foldParams)
     (hpi : PointInv f c.structs b blk.body.length env) {t' : HTerm}
     (hterm : t' = blk.term.mapOps cx.rn) {r' : TRes H.Val H.State H.Outcome}
     (ht : (HLang c I).term env' st' t' r') :
     ∃ r, (HLang c I).term env st blk.term r ∧ (Rel2.injW c c I).tres w r' r := by
-  have hrel := term_ops_rel F hb hr hpi hE
+  have hrel := term_ops_rel F hb hr hpi hE hnf (fun o ho x hx p hp hpx hbe => F.hend hb hbe p hp)
   set keys := blk.term.ops.flatMap Operand.ids with hkeys
   have hEM : EnvM keys (S11a.renId cx.ren) w.inj env' env := by
     intro k hk v' hv'
@@ -73,39 +74,66 @@ theorem forall₂_zip_snd {α β γ : Type} {P : β → γ → Prop} :
   | _ :: _, [], _, h, _ => by simp at h
   | a :: l₁, c :: l₂, _, h, .cons hp hs => .cons hp (forall₂_zip_snd (by simpa using h) hs)
 
+/-- A return fold's hidden output is one of the plan's, with the root's type. -/
+theorem rfold_typed (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan} (hgp : cx.plan? = some gp) :
+    ∀ R ∈ cx.hints.rfolds, ∃ i : Nat, cx.hid[i]? = some R.h ∧ gp.outTys[i]? = some R.T := by
+  intro R hR
+  obtain ⟨p, i, hp, hi, hT⟩ := (F.rfolds R hR).typed
+  rw [hgp] at hp
+  obtain rfl := Option.some.inj hp
+  exact ⟨i, hi, hT⟩
+
+theorem rfold_ok (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan} (hgp : cx.plan? = some gp)
+    (hplan : PlanOk c.structs gp) :
+    ∀ R ∈ cx.hints.rfolds, (∀ n, H.sizeOf c.structs sizeFuel R.T = some n → 0 < n) ∧
+      Ty.hType c.structs sizeFuel R.T = true := by
+  intro R hR
+  obtain ⟨i, -, hT⟩ := rfold_typed F hgp R hR
+  obtain ⟨n', h1, h2, h3⟩ := hplan.1 R.T (List.mem_of_getElem? hT)
+  refine ⟨fun n hn => ?_, h3⟩
+  rw [h1] at hn
+  cases hn
+  exact h2
+
 /-- The `return` of a function with a plan: the stores of the hidden outputs, then the return of the direct
     results.  The input returns the values the output stores and returns, related. -/
-theorem term_ret (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan} (hplan : PlanOk c.structs gp)
-    {outBs : List Nat} {b : Nat} {blk : HBlock} (hb : f.block? b = some blk)
+theorem term_ret (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan} (hgp : cx.plan? = some gp)
+    (hplan : PlanOk c.structs gp) {outBs : List Nat} {b : Nat} {blk : HBlock} (hb : f.block? b = some blk)
     (hr : (f.dom.reach.find? b).isSome = true) {ops : List Operand} (hbt : blk.term = .base (.ret ops))
-    {rest : List HStmt} {t' : HTerm} (hret : cx.retWin gp ops rest t' = .ok ())
+    {rest : List HStmt} {t' : HTerm} (hret : cx.retWin gp blk ops rest t' = .ok ())
     {env' env : HEnv} {st' st : H.State} {w : InjW} (hs : StRelW w st' st)
-    (hid : HidInv c.structs outBs gp.outTys w st') (hE : EnvB f (goneOf cx us) cx.ren w env' env)
+    (hid : HidInv c.structs (rfBlocks cx outBs) outBs gp.outTys w st')
+    (hE : EnvC f cx us w b blk.body.length env' env)
+    (hnf : ∀ o ∈ blk.term.ops, ∀ x ∈ o.ids, x ∉ cx.hints.foldParams)
+    (hFA : FoldsAt c cx outBs w b blk.body.length env' env st' st)
+    {env₀ : HEnv} {st₀ : H.State} (hbody : ExecBodyO (HLang c I) C env₀ blk.body st₀ (.cont env st))
     (hhid : List.Forall₂ (fun h b => env'[h]? = some (H.Val.ptr b 0)) cx.hid outBs) (hnd : outBs.Nodup)
     (hlen : outBs.length = gp.outTys.length) (hpi : PointInv f c.structs b blk.body.length env)
     {env₃' : HEnv} {st₃' : H.State} (hexec : ExecBodyO (HLang c I) C' env' rest st' (.cont env₃' st₃'))
     {r' : TRes H.Val H.State H.Outcome} (ht : (HLang c I).term env₃' st₃' t' r') :
     ∃ (vs vs' : List H.Val) (st₁' : H.State), (HLang c I).term env st blk.term (.ret vs st) ∧
       r' = .ret vs' st₁' ∧ StRelW w st₁' st ∧ RetsRel c.structs w.inj st₁' gp.rets outBs vs' vs := by
-  obtain ⟨hlen_ops, stores, ds, hsplit, hrest, hterm'⟩ := retWin_spec hret
+  obtain ⟨hlen_ops, stores, loads, ds, hsplit, hrest, -, hdrop, hterm'⟩ := retWin_spec hret
   subst hterm'
-  have hrel := term_ops_rel F hb hr hpi hE
+  have hrel := term_ops_rel F hb hr hpi hE hnf (fun o ho x hx p hp hpx hbe => F.hend hb hbe p hp)
   have hops' : ∀ o ∈ ops, ∃ v v', H.evalOp env o = some v ∧ H.evalOp env' (cx.rn o) = some v' ∧
       ValRel w.inj v' v := fun o ho => hrel o (by rw [hbt]; simpa [HTerm.ops, Term.args] using ho)
   obtain ⟨vs, ys, hvs, hys, hrel_ys⟩ := ops_forall₂ cx.rn ops hops'
   have hmap : (gp.rets.zip ops).map (·.1) = gp.rets := List.map_fst_zip hlen_ops.ge
   have hl := forall₂_zip_snd (l₁ := gp.rets) (P := fun a y => H.evalOp env' (cx.rn a) = some y)
     hlen_ops.symm hys
-  have hfresh : List.Forall₂ (fun b T => ∃ blk, st'.blocks[b]? = some blk ∧ FreshBlk c.structs T blk) outBs
+  obtain ⟨hresF, hresU⟩ := ret_hid_facts hid hhid hnd
+  have hfresh : List.Forall₂ (fun (hb : Nat × Nat) T => cx.isRf hb.1 = false →
+      ∃ blk, st'.blocks[hb.2]? = some blk ∧ FreshBlk c.structs T blk) (cx.hid.zip outBs)
       (outTysOf ((gp.rets.zip ops).map (·.1))) := by
-    rw [hmap, outTysOf_rets]; exact hid.fresh
+    rw [hmap, outTysOf_rets]; exact hresF
   have hpos : ∀ T, RetMode.out T ∈ (gp.rets.zip ops).map (·.1) → ∃ n, H.sizeOf c.structs sizeFuel T = some n ∧
       0 < n ∧ Ty.hType c.structs sizeFuel T = true := by
     intro T hT
     rw [hmap] at hT
     exact hplan.1 T (by simp only [SigPlan.outTys, List.mem_filterMap]; exact ⟨_, hT, rfl⟩)
-  obtain ⟨st₁', hs₁, hfr, hout, hds, hex'⟩ := exec_stores cx w st (gp.rets.zip ops) cx.hid stores ds outBs ys vs []
-    env' st' (.cont env₃' st₃') hsplit hnd hl hrel_ys hhid hfresh hpos hs hid.unm (by rw [hrest] at hexec; simpa using hexec)
+  obtain ⟨st₁', hs₁, hfr, hout, hds, hex'⟩ := exec_stores cx w st (gp.rets.zip ops) cx.hid stores loads ds outBs ys vs []
+    env' st' (.cont env₃' st₃') hsplit hnd hl hrel_ys hhid hfresh hpos hs hresU (by rw [hrest] at hexec; simpa using hexec)
   have h3 := ConvTests.execBodyO_nil.mp hex'
   injection h3 with e1 e2
   subst e1 e2
@@ -115,8 +143,13 @@ theorem term_ret (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan} (
   refine ⟨vs, directsOf (gp.rets.zip ops |>.map (·.1)) ys, st₃', ?_, rfl, hs₁, ?_⟩
   · rw [hbt]
     exact (ConvTests.term_ret I ops env st _).mpr ⟨vs, hvs, rfl⟩
-  · rw [hmap] at hout ⊢
-    refine retsRel_of_outsHold hrel_ys (fun T hT => ?_) hout ?_ ?_
+  · have hvsF : List.Forall₂ (fun mo val => H.evalOp env mo.2 = some val) (gp.rets.zip ops) vs :=
+      forall₂_zip_snd (l₁ := gp.rets) (P := fun a y => H.evalOp env a = some y) hlen_ops.symm (mapM_forall₂ hvs)
+    have htail := tail_facts F hb (retSplit_loads cx _ _ _ _ _ hsplit) hdrop (rfold_ok F hgp hplan) hbody
+    have hload := outsLoad_rf cx hs₁ hFA.2.2.1 (gp.rets.zip ops) cx.hid stores loads ds outBs vs hsplit hvsF hhid
+      htail
+    rw [hmap] at hout hload ⊢
+    refine retsRel_of_outs hrel_ys (fun T hT => ?_) hout hload ?_ ?_
     · obtain ⟨n, h1, h2, -⟩ := hpos T (by rw [hmap]; exact hT)
       exact ⟨n, h1, h2⟩
     · rw [outCount_rets]; exact hlen
@@ -126,30 +159,34 @@ theorem term_ret (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan} (
 theorem stores_nohalt (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan} (hplan : PlanOk c.structs gp)
     {outBs : List Nat} {b : Nat} {blk : HBlock} (hb : f.block? b = some blk)
     (hr : (f.dom.reach.find? b).isSome = true) {ops : List Operand} (hbt : blk.term = .base (.ret ops))
-    {rest : List HStmt} {t' : HTerm} (hret : cx.retWin gp ops rest t' = .ok ())
+    {rest : List HStmt} {t' : HTerm} (hret : cx.retWin gp blk ops rest t' = .ok ())
     {env' env : HEnv} {st' st : H.State} {w : InjW} (hs : StRelW w st' st)
-    (hid : HidInv c.structs outBs gp.outTys w st') (hE : EnvB f (goneOf cx us) cx.ren w env' env)
+    (hid : HidInv c.structs (rfBlocks cx outBs) outBs gp.outTys w st')
+    (hE : EnvC f cx us w b blk.body.length env' env)
+    (hnf : ∀ o ∈ blk.term.ops, ∀ x ∈ o.ids, x ∉ cx.hints.foldParams)
     (hhid : List.Forall₂ (fun h b => env'[h]? = some (H.Val.ptr b 0)) cx.hid outBs) (hnd : outBs.Nodup)
     (hpi : PointInv f c.structs b blk.body.length env) {x : Outcome}
     (hexec : ExecBodyO (HLang c I) C' env' rest st' (.halt x)) : False := by
-  obtain ⟨hlen_ops, stores, ds, hsplit, hrest, hterm'⟩ := retWin_spec hret
-  have hrel := term_ops_rel F hb hr hpi hE
+  obtain ⟨hlen_ops, stores, loads, ds, hsplit, hrest, -, -, hterm'⟩ := retWin_spec hret
+  have hrel := term_ops_rel F hb hr hpi hE hnf (fun o ho x hx p hp hpx hbe => F.hend hb hbe p hp)
   have hops' : ∀ o ∈ ops, ∃ v v', H.evalOp env o = some v ∧ H.evalOp env' (cx.rn o) = some v' ∧
       ValRel w.inj v' v := fun o ho => hrel o (by rw [hbt]; simpa [HTerm.ops, Term.args] using ho)
   obtain ⟨vs, ys, hvs, hys, hrel_ys⟩ := ops_forall₂ cx.rn ops hops'
   have hmap : (gp.rets.zip ops).map (·.1) = gp.rets := List.map_fst_zip hlen_ops.ge
   have hl := forall₂_zip_snd (l₁ := gp.rets) (P := fun a y => H.evalOp env' (cx.rn a) = some y)
     hlen_ops.symm hys
-  have hfresh : List.Forall₂ (fun b T => ∃ blk, st'.blocks[b]? = some blk ∧ FreshBlk c.structs T blk) outBs
+  obtain ⟨hresF, hresU⟩ := ret_hid_facts hid hhid hnd
+  have hfresh : List.Forall₂ (fun (hb : Nat × Nat) T => cx.isRf hb.1 = false →
+      ∃ blk, st'.blocks[hb.2]? = some blk ∧ FreshBlk c.structs T blk) (cx.hid.zip outBs)
       (outTysOf ((gp.rets.zip ops).map (·.1))) := by
-    rw [hmap, outTysOf_rets]; exact hid.fresh
+    rw [hmap, outTysOf_rets]; exact hresF
   have hpos : ∀ T, RetMode.out T ∈ (gp.rets.zip ops).map (·.1) → ∃ n, H.sizeOf c.structs sizeFuel T = some n ∧
       0 < n ∧ Ty.hType c.structs sizeFuel T = true := by
     intro T hT
     rw [hmap] at hT
     exact hplan.1 T (by simp only [SigPlan.outTys, List.mem_filterMap]; exact ⟨_, hT, rfl⟩)
-  obtain ⟨st₁', -, -, -, -, hex'⟩ := exec_stores cx w st (gp.rets.zip ops) cx.hid stores ds outBs ys vs []
-    env' st' (.halt x) hsplit hnd hl hrel_ys hhid hfresh hpos hs hid.unm (by rw [hrest] at hexec; simpa using hexec)
+  obtain ⟨st₁', -, -, -, -, hex'⟩ := exec_stores cx w st (gp.rets.zip ops) cx.hid stores loads ds outBs ys vs []
+    env' st' (.halt x) hsplit hnd hl hrel_ys hhid hfresh hpos hs hresU (by rw [hrest] at hexec; simpa using hexec)
   have h3 := ConvTests.execBodyO_nil.mp hex'
   cases h3
 
@@ -216,47 +253,31 @@ theorem entryPrefix_spec (cx : Cx) {pre : List HStmt} (h : cx.entryPrefix = .ok 
 
 /-! ## The parameters -/
 
-theorem paramsOk_spec {plan : SigPlan} {ps ps' : List (Nat × Ty)} {hid : List Nat}
-    {byvals : List (Nat × Nat × Ty)} (h : paramsOk plan ps ps' = .ok (hid, byvals)) :
-    hid = (ps'.take plan.outTys.length).map (·.1) ∧ (ps'.take plan.outTys.length).map (·.2) = plan.hiddenTys ∧
-      ps.map (·.2) = plan.inParams ∧ (ps'.drop plan.outTys.length).length = ps.length ∧
-      paramsOk.go plan.args ps (ps'.drop plan.outTys.length) = .ok byvals := by
-  unfold paramsOk at h
-  simp only at h
-  split at h
-  · cases h
-  rename_i k1
-  split at h
-  · cases h
-  rename_i k2
-  split at h
-  · rename_i bv hgo
-    simp only [Except.ok.injEq, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
-    simp only [Bool.not_eq_true, Bool.or_eq_false_iff, bne_eq_false_iff_eq, bne_iff_ne, ne_eq, not_not] at k1 k2
-    exact ⟨rfl, k1, k2.1, k2.2, hgo⟩
-  · cases h
-
 theorem go_entry {structs : List (String × List Ty)} {ρ : InjW} {st' : H.State}
     {ms : List ArgMode} {rest' args : List H.Val} {bs : List Nat}
     (hA : ArgsRel structs ρ st' ms rest' args bs) :
     ∀ (ps ps' : List (Nat × Ty)) (bv : List (Nat × Nat × Ty)), paramsOk.go ms ps ps' = .ok bv →
-      (ps.map (·.1)).Nodup → (ps'.map (·.1)).Nodup → (∀ p q T, (p, q, T) ∈ bv → q ∉ ps.map (·.1)) →
+      (ps.map (·.1)).Nodup → (ps'.map (·.1)).Nodup → (∀ p q T, (p, q, T) ∈ bv → q ∉ ps.map (·.1)) → bs.Nodup →
       ps.length = args.length ∧ ps'.length = rest'.length ∧
       (∀ p q T, (p, q, T) ∈ bv → p ∈ ps.map (·.1) ∧ q ∈ ps'.map (·.1) ∧ ArgMode.byval T ∈ ms) ∧
       (∀ x v, ((ps.map (·.1)).zip args).lookup x = some v → x ∉ bv.map (·.1) →
         ∃ v', ((ps'.map (·.1)).zip rest').lookup x = some v' ∧ ValRel ρ.inj v' v) ∧
       (∀ p q T, (p, q, T) ∈ bv → ∀ a, ((ps.map (·.1)).zip args).lookup p = some a →
         ∃ b blk, ((ps'.map (·.1)).zip rest').lookup q = some (H.Val.ptr b 0) ∧ st'.blocks[b]? = some blk ∧
-          HoldsBlk structs ρ.inj T a blk ∧ ρ.nL ≤ b ∧ ρ.inj.map b = none ∧ ρ.priv b = none ∧ b ∈ bs) := by
+          HoldsBlk structs ρ.inj T a blk ∧ ρ.nL ≤ b ∧ ρ.inj.map b = none ∧ ρ.priv b = none ∧ b ∈ bs) ∧
+      (∀ p q T, (p, q, T) ∈ bv → ∀ v, ((ps'.map (·.1)).zip rest').lookup q = some v →
+        ∃ b, v = H.Val.ptr b 0 ∧ b ∈ bs) ∧
+      (∀ p q T p₂ q₂ T₂ b, (p, q, T) ∈ bv → (p₂, q₂, T₂) ∈ bv →
+        ((ps'.map (·.1)).zip rest').lookup q = some (H.Val.ptr b 0) →
+        ((ps'.map (·.1)).zip rest').lookup q₂ = some (H.Val.ptr b 0) → q = q₂) := by
   induction hA with
   | nil =>
-    intro ps ps' bv hgo hn hn' hbq
+    intro ps ps' bv hgo hn hn' hbq hbsnd
     cases ps <;> cases ps' <;> simp [paramsOk.go] at hgo
     subst hgo
-    exact ⟨rfl, rfl, by simp, by simp, by simp⟩
+    exact ⟨rfl, rfl, by simp, by simp, by simp, by simp, by simp⟩
   | @direct T ms a' a as' as bs hv hA ih =>
-    intro ps ps' bv hgo hn hn' hbq
+    intro ps ps' bv hgo hn hn' hbq hbsnd
     cases ps with
     | nil => cases ps' <;> simp [paramsOk.go] at hgo
     | cons p ps₀ =>
@@ -269,10 +290,11 @@ theorem go_entry {structs : List (String × List Ty)} {ρ : InjW} {st' : H.State
       have hpp' : p = p' := by simpa using hpp
       subst hpp'
       simp only [List.map_cons, List.nodup_cons] at hn hn'
-      obtain ⟨hl1, hl2, hm, h1, h2⟩ := ih ps₀ ps₀' bv hgo hn.2 hn'.2 (fun p₁ q T₁ hmem hq =>
-        hbq p₁ q T₁ hmem (by simp [hq]))
+      obtain ⟨hl1, hl2, hm, h1, h2, i6, i7⟩ := ih ps₀ ps₀' bv hgo hn.2 hn'.2 (fun p₁ q T₁ hmem hq =>
+        hbq p₁ q T₁ hmem (by simp [hq])) hbsnd
       refine ⟨by simp [hl1], by simp [hl2], fun p₁ q T₁ hmem => ?_, fun x v hx hxb => ?_,
-        fun p₁ q T₁ hmem a₁ ha₁ => ?_⟩
+        fun p₁ q T₁ hmem a₁ ha₁ => ?_, fun p₁ q T₁ hmem v hv => ?_,
+        fun p₁ q₁ T₁ p₂ q₂ T₂ b hm1 hm2 hl1' hl2' => ?_⟩
       · obtain ⟨h3, h4, h5⟩ := hm p₁ q T₁ hmem
         exact ⟨List.mem_cons_of_mem _ (by simpa using h3), List.mem_cons_of_mem _ (by simpa using h4),
           List.mem_cons_of_mem _ h5⟩
@@ -294,9 +316,24 @@ theorem go_entry {structs : List (String × List Ty)} {ρ : InjW} {st' : H.State
         rw [show (q == p.1) = false from beq_eq_false_iff_ne.mpr hq1]
         simp only [Bool.false_eq_true, ↓reduceIte] at ha₁ ⊢
         exact h2 p₁ q T₁ hmem a₁ ha₁
+      · obtain ⟨-, h4', -⟩ := hm p₁ q T₁ hmem
+        have hq1 : q ≠ p.1 := fun e => hn'.1 (by rw [← e]; simpa using h4')
+        simp only [List.map_cons, List.zip_cons_cons, List.lookup] at hv
+        rw [show (q == p.1) = false from beq_eq_false_iff_ne.mpr hq1] at hv
+        simp only [Bool.false_eq_true, ↓reduceIte] at hv
+        exact i6 p₁ q T₁ hmem v hv
+      · obtain ⟨-, h4a, -⟩ := hm p₁ q₁ T₁ hm1
+        obtain ⟨-, h4b, -⟩ := hm p₂ q₂ T₂ hm2
+        have hq1 : q₁ ≠ p.1 := fun e => hn'.1 (by rw [← e]; simpa using h4a)
+        have hq2 : q₂ ≠ p.1 := fun e => hn'.1 (by rw [← e]; simpa using h4b)
+        simp only [List.map_cons, List.zip_cons_cons, List.lookup] at hl1' hl2'
+        rw [show (q₁ == p.1) = false from beq_eq_false_iff_ne.mpr hq1] at hl1'
+        rw [show (q₂ == p.1) = false from beq_eq_false_iff_ne.mpr hq2] at hl2'
+        simp only [Bool.false_eq_true, ↓reduceIte] at hl1' hl2'
+        exact i7 p₁ q₁ T₁ p₂ q₂ T₂ b hm1 hm2 hl1' hl2'
     · cases hgo
   | @byval T ms b' a as' as bs blk hnL hmap hpriv hblk hH hA ih =>
-    intro ps ps' bv hgo hn hn' hbq
+    intro ps ps' bv hgo hn hn' hbq hbsnd
     cases ps with
     | nil => cases ps' <;> simp [paramsOk.go] at hgo
     | cons p ps₀ =>
@@ -311,10 +348,21 @@ theorem go_entry {structs : List (String × List Ty)} {ρ : InjW} {st' : H.State
         simp only [Except.ok.injEq] at hgo
         subst hgo
         simp only [List.map_cons, List.nodup_cons] at hn hn'
-        obtain ⟨hl1, hl2, hm, h1, h2⟩ := ih ps₀ ps₀' r hr hn.2 hn'.2 (fun p₁ q T₁ hmem hq =>
-          hbq p₁ q T₁ (List.mem_cons_of_mem _ hmem) (by simp [hq]))
+        have hbn := List.nodup_cons.mp hbsnd
+        obtain ⟨hl1, hl2, hm, h1, h2, i6, i7⟩ := ih ps₀ ps₀' r hr hn.2 hn'.2 (fun p₁ q T₁ hmem hq =>
+          hbq p₁ q T₁ (List.mem_cons_of_mem _ hmem) (by simp [hq])) hbn.2
+        have tail_lk : ∀ p₁ q T₁, (p₁, q, T₁) ∈ r → ∀ v,
+            (((p' :: ps₀').map (·.1)).zip (H.Val.ptr b' 0 :: as')).lookup q = some v →
+            ((ps₀'.map (·.1)).zip as').lookup q = some v := by
+          intro p₁ q T₁ hmem v hv
+          obtain ⟨-, h4, -⟩ := hm p₁ q T₁ hmem
+          have hq1 : q ≠ p'.1 := fun e => hn'.1 (by rw [← e]; simpa using h4)
+          simp only [List.map_cons, List.zip_cons_cons, List.lookup] at hv
+          rw [show (q == p'.1) = false from beq_eq_false_iff_ne.mpr hq1] at hv
+          simpa using hv
         refine ⟨by simp [hl1], by simp [hl2], fun p₁ q T₁ hmem => ?_, fun x v hx hxb => ?_,
-          fun p₁ q T₁ hmem a₁ ha₁ => ?_⟩
+          fun p₁ q T₁ hmem a₁ ha₁ => ?_, fun p₁ q T₁ hmem v hv => ?_,
+          fun p₁ q₁ T₁ p₂ q₂ T₂ b hm1 hm2 hl1' hl2' => ?_⟩
         · rcases List.mem_cons.mp hmem with h | h
           · simp only [Prod.mk.injEq] at h
             obtain ⟨rfl, rfl, rfl⟩ := h
@@ -353,6 +401,41 @@ theorem go_entry {structs : List (String × List Ty)} {ρ : InjW} {st' : H.State
             simp only [Bool.false_eq_true, ↓reduceIte] at ha₁ ⊢
             obtain ⟨b₂, blk₂, h6, h7, h8, h9, h10, h11, h12⟩ := h2 p₁ q T₁ h a₁ ha₁
             exact ⟨b₂, blk₂, h6, h7, h8, h9, h10, h11, List.mem_cons_of_mem _ h12⟩
+        · rcases List.mem_cons.mp hmem with h | h
+          · simp only [Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl, rfl⟩ := h
+            simp only [List.map_cons, List.zip_cons_cons, List.lookup, beq_self_eq_true, ↓reduceIte,
+              Option.some.injEq] at hv
+            subst hv
+            exact ⟨b', rfl, List.mem_cons_self ..⟩
+          · obtain ⟨b₂, hb₂, hb₂m⟩ := i6 p₁ q T₁ h v (tail_lk p₁ q T₁ h v hv)
+            exact ⟨b₂, hb₂, List.mem_cons_of_mem _ hb₂m⟩
+        · have hhead : ∀ q₃ b₃, q₃ = p'.1 →
+              (((p' :: ps₀').map (·.1)).zip (H.Val.ptr b' 0 :: as')).lookup q₃ = some (H.Val.ptr b₃ 0) →
+              b₃ = b' := by
+            intro q₃ b₃ hq hl
+            subst hq
+            simp only [List.map_cons, List.zip_cons_cons, List.lookup, beq_self_eq_true, ↓reduceIte,
+              Option.some.injEq] at hl
+            exact (ptr_inj hl).symm
+          rcases List.mem_cons.mp hm1 with h1' | h1' <;> rcases List.mem_cons.mp hm2 with h2' | h2'
+          · simp only [Prod.mk.injEq] at h1' h2'
+            rw [h1'.2.1, h2'.2.1]
+          · simp only [Prod.mk.injEq] at h1'
+            obtain ⟨-, rfl, -⟩ := h1'
+            have hb := hhead _ b rfl hl1'
+            obtain ⟨b₂, hb₂, hb₂m⟩ := i6 _ _ _ h2' _ (tail_lk _ _ _ h2' _ hl2')
+            have := ptr_inj hb₂
+            subst hb
+            exact absurd (this ▸ hb₂m) hbn.1
+          · simp only [Prod.mk.injEq] at h2'
+            obtain ⟨-, rfl, -⟩ := h2'
+            have hb := hhead _ b rfl hl2'
+            obtain ⟨b₂, hb₂, hb₂m⟩ := i6 _ _ _ h1' _ (tail_lk _ _ _ h1' _ hl1')
+            have := ptr_inj hb₂
+            subst hb
+            exact absurd (this ▸ hb₂m) hbn.1
+          · exact i7 p₁ q₁ T₁ p₂ q₂ T₂ b h1' h2' (tail_lk _ _ _ h1' _ hl1') (tail_lk _ _ _ h2' _ hl2')
       · cases hgo
     · cases hgo
 
@@ -535,10 +618,12 @@ theorem env_of_fold (ds : List (Nat × Ty)) (vs : List H.Val) (x : Nat) (hnd : (
 /-- The entry block of a function with a plan: the parameters, bound by the arguments the convention
     gives, and the loads of the by-value parameters. -/
 theorem entry_win (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan}
-    (hgp : sigMap.lookup f.name = some gp) (hplan : PlanOk c.structs gp) {ρ : InjW} {st' : H.State}
+    (hgp : sigMap.lookup f.name = some gp) (hplan : PlanOk c.structs gp) {ρ : InjW} {st' st : H.State}
     {args args' rest' : List H.Val} {outBs byvalBs : List Nat}
     (hargs' : args' = outBs.map (fun b => H.Val.ptr b 0) ++ rest') (hm : outBs.length = gp.outTys.length)
     (hA : ArgsRel c.structs ρ st' gp.args rest' args byvalBs) (hnd : (outBs ++ byvalBs).Nodup)
+    (hout : List.Forall₂ (fun b T => ρ.nL ≤ b ∧ ρ.inj.map b = none ∧ ρ.priv b = none ∧
+      ∃ blk, st'.blocks[b]? = some blk ∧ FreshBlk c.structs T blk) outBs gp.outTys)
     {env₀' : HEnv} (hp' : H.bindVals c.structs {} f'.params args' = some env₀')
     {ls : List (Nat × Nat × Nat × Ty)}
     (hls_mem : ∀ l ∈ ls, (l.1, l.2.1, l.2.2.1) ∈ cx.hints.loads ∧ (l.1, l.2.1, l.2.2.2) ∈ cx.byvals)
@@ -548,8 +633,9 @@ theorem entry_win (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan}
       ∀ {out₀ : List HStmt} {bo : (HLang c I).BO},
         ExecBodyO (HLang c I) C' env₀' (ls.map (fun l => loadStmt l.2.2.1 l.2.2.2 l.2.1) ++ out₀) st' bo →
         ∃ env₁' : HEnv, ExecBodyO (HLang c I) C' env₁' out₀ st' bo ∧
-          EnvB f (goneOf cx us) cx.ren ρ env₁' e_start ∧
-          List.Forall₂ (fun h b => env₁'[h]? = some (H.Val.ptr b 0)) cx.hid outBs := by
+          EnvC f cx us ρ cx.entry 0 env₁' e_start ∧
+          List.Forall₂ (fun h b => env₁'[h]? = some (H.Val.ptr b 0)) cx.hid outBs ∧
+          FoldsAt c cx outBs ρ cx.entry 0 env₁' e_start st' st := by
   have hdr := F.hdr
   simp only [hgp] at hdr
   obtain ⟨hrets, hpo⟩ := hdr
@@ -592,8 +678,8 @@ theorem entry_win (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan}
       simp only [extraOf, List.mem_append]
       exact Or.inl (Or.inr (List.mem_map.mpr ⟨(p, q, T), hmem, rfl⟩))
     exact ObjLower.not_decl_of_lookup_none (F.extraFresh q this) x.2 (hxq ▸ hd)
-  obtain ⟨hl1, hl2, hmem5, hN1, hN2⟩ := go_entry hA f.params (f'.params.drop m) cx.byvals hgo
-    (params_nodup F.hP) hnd'.2.1 hbq
+  obtain ⟨hl1, hl2, hmem5, hN1, hN2, hN3, hN4⟩ := go_entry hA f.params (f'.params.drop m) cx.byvals hgo
+    (params_nodup F.hP) hnd'.2.1 hbq (List.nodup_append.mp hnd).2.1
   have hfits : H.Val.fitsEach c.structs args (f.params.map (·.2)) = true := by
     have hty : f'.params.map (·.2) = (f'.params.take m).map (·.2) ++ (f'.params.drop m).map (·.2) := by
       rw [← List.map_append, List.take_append_drop]
@@ -605,29 +691,65 @@ theorem entry_win (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan}
   refine ⟨_, hbind_in, fun {out₀ bo} hrun => ?_⟩
   have hstart : ∀ x, ((f.params.zip args).foldl (fun e p => e.insert p.1.1 p.2) ({} : HEnv))[x]? =
       ((f.params.map (·.1)).zip args).lookup x := fun x => env_of_fold f.params args x (params_nodup F.hP)
+  have henvq : ∀ q, q ∉ cx.hid → env₀'[q]? =
+      ((((f'.params.drop m).map (·.1)).zip rest').lookup q) := by
+    intro q hq₀
+    rw [henv0, hzip, lookup_append_none (lookup_none_of_notin hq₀)]
+  have hbvf : ∀ p q T, (p, q, T) ∈ cx.byvals → ∃ (b : Nat) (blk : H.MemBlock) (a₀ : H.Val),
+      (((f'.params.drop m).map (·.1)).zip rest').lookup q = some (H.Val.ptr b 0) ∧
+      st'.blocks[b]? = some blk ∧ HoldsBlk c.structs ρ.inj T a₀ blk ∧
+      ((f.params.zip args).foldl (fun e p => e.insert p.1.1 p.2) ({} : HEnv))[p]? = some a₀ ∧
+      ρ.nL ≤ b ∧ ρ.inj.map b = none ∧ ρ.priv b = none ∧ b ∈ byvalBs ∧
+      ∀ n, H.sizeOf c.structs sizeFuel T = some n → 0 < n := by
+    intro p q T hbv
+    obtain ⟨h5a, h5b, h5c⟩ := hmem5 p q T hbv
+    obtain ⟨a₀, ha₀⟩ := lookup_exists h5a (by simpa using hl1)
+    obtain ⟨b, blk, hq, hblk, hH, hnL, hmap, hpriv, hbs⟩ := hN2 p q T hbv a₀ ha₀
+    refine ⟨b, blk, a₀, hq, hblk, hH, by rw [hstart]; exact ha₀, hnL, hmap, hpriv, hbs, fun n hn => ?_⟩
+    obtain ⟨n', h1, h2, h3⟩ := hplan.2 _ h5c
+    rw [h1] at hn
+    cases hn
+    exact h2
   have hld : ∀ l ∈ ls, ∃ (b : Nat) (blk : H.MemBlock) (a₀ : H.Val), env₀'[l.2.1]? = some (H.Val.ptr b 0) ∧
       st'.blocks[b]? = some blk ∧ HoldsBlk c.structs ρ.inj l.2.2.2 a₀ blk ∧
       ((f.params.zip args).foldl (fun e p => e.insert p.1.1 p.2) ({} : HEnv))[l.1]? = some a₀ ∧
       ∀ n, H.sizeOf c.structs sizeFuel l.2.2.2 = some n → 0 < n := by
     intro l hl
     obtain ⟨-, hbv⟩ := hls_mem l hl
-    obtain ⟨h5a, h5b, h5c⟩ := hmem5 l.1 l.2.1 l.2.2.2 hbv
-    obtain ⟨a₀, ha₀⟩ := lookup_exists h5a (by simpa using hl1)
-    obtain ⟨b, blk, hq, hblk, hH, -⟩ := hN2 l.1 l.2.1 l.2.2.2 hbv a₀ ha₀
-    refine ⟨b, blk, a₀, ?_, hblk, hH, by rw [hstart]; exact ha₀, fun n hn => ?_⟩
-    · rw [henv0, hzip]
-      have hq₀ : l.2.1 ∉ cx.hid := hq_hid _ (List.mem_map.mpr ⟨_, hbv, rfl⟩)
-      rw [lookup_append_none (lookup_none_of_notin hq₀)]
-      exact hq
-    · obtain ⟨n', h1, h2, h3⟩ := hplan.2 _ h5c
-      rw [h1] at hn
-      cases hn
-      exact h2
+    obtain ⟨b, blk, a₀, hq, hblk, hH, hp, -, -, -, -, hpos⟩ := hbvf l.1 l.2.1 l.2.2.2 hbv
+    refine ⟨b, blk, a₀, ?_, hblk, hH, hp, hpos⟩
+    rw [henvq _ (hq_hid _ (List.mem_map.mpr ⟨_, hbv, rfl⟩))]
+    exact hq
   have hdis : ∀ l ∈ ls, ∀ l' ∈ ls, l.2.2.1 ≠ l'.2.1 := fun l hl l' hl' he =>
     hq_z l'.2.1 (List.mem_map.mpr ⟨_, (hls_mem l' hl').2, rfl⟩) (he ▸ hls_z.2 _ (List.mem_map.mpr ⟨l, hl, rfl⟩))
   obtain ⟨env₁', hexec, hagree, hres⟩ := exec_loads (env := ((f.params.zip args).foldl
     (fun e p => e.insert p.1.1 p.2) ({} : HEnv))) (w := ρ) ls out₀ env₀' st' bo hls_z.1 hdis hld hrun
-  refine ⟨env₁', hexec, ⟨?_, ?_⟩, ?_⟩
+  have hHE₁ : List.Forall₂ (fun h b => env₁'[h]? = some (H.Val.ptr b 0)) cx.hid outBs := by
+    have h1 := forall₂_lookup_zip cx.hid (outBs.map fun b => H.Val.ptr b 0) hnd'.1 (by simp [hhidlen, hm])
+    have h2 := (List.forall₂_map_right_iff).mp h1
+    exact forall₂_imp_mem h2 fun h hh b hb => by
+      have hx_ls : h ∉ ls.map (·.2.2.1) := fun hm => F.hid_not_zs h hh (hls_z.2 h hm)
+      rw [hagree h hx_ls, henv0, hzip, lookup_append_some hb]
+  have hRr : ∀ R ∈ cx.hints.rfolds, ((f.params.zip args).foldl (fun e p => e.insert p.1.1 p.2)
+      ({} : HEnv))[R.r]? = none := by
+    intro R hR
+    rw [hstart]
+    obtain ⟨blkR, hbR, haR⟩ := (F.rfolds R hR).site
+    refine lookup_none_of_notin fun hm => ?_
+    obtain ⟨p, hp, hpr⟩ := List.mem_map.mp hm
+    exact F.dst_ne_param hbR haR (d := (R.r, .objRef R.T)) (by simp [allocStmt]) hp hpr.symm
+  have hcp : cx.plan? = some gp := by
+    rw [congrArg Cx.plan? F.cxdef]
+    exact hgp
+  have hRP : ∀ R ∈ cx.hints.rfolds, RPre c R outBs ρ env₁' st' := by
+    intro R hR
+    obtain ⟨i, hi, hT⟩ := rfold_typed F hcp R hR
+    obtain ⟨b, hbi, hb⟩ := forall₂_getElem? hHE₁ i R.h hi
+    obtain ⟨T', hT', hnL, hum, hpr, blk, hblk, hF⟩ := forall₂_getElem? hout i b hbi
+    rw [hT] at hT'
+    obtain rfl := Option.some.inj hT'
+    exact ⟨b, blk, hb, hblk, hF, hum, hpr, hnL, List.mem_of_getElem? hbi, (rfold_ok F hcp hplan R hR).1⟩
+  refine ⟨env₁', hexec, ⟨?_, ?_⟩, hHE₁, ?_⟩
   · intro x v ⟨T, hT⟩ hxg hv
     rw [hstart] at hv
     have hxb : x ∉ cx.byvals.map (·.1) := fun hm => hxg (by simp [goneOf, hm])
@@ -639,13 +761,18 @@ theorem entry_win (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan}
         simp only [extraOf, List.mem_append]; exact Or.inr (hls_z.2 x hm))) T hT
     rw [hagree x hx_ls, henv0, hzip, lookup_append_none (lookup_none_of_notin hx_hid)]
     exact hv'
-  · intro p hp v hv
+  · intro p hp hg v hv
+    rcases F.act_spec p hp with h0 | ⟨G, hG, rfl, hGa⟩
+    swap
+    · exfalso
+      have := hg rfl
+      omega
     have hren : cx.ren = cx.hints.ren := by
       rw [congrArg Cx.hints F.cxdef]
       exact congrArg Cx.ren F.cxdef
     rw [hren] at hp
     simp only [Hints.ren, List.mem_append, List.mem_map] at hp
-    rcases hp with ⟨x, hx, rfl⟩ | hp
+    rcases hp with ((⟨x, hx, rfl⟩ | ⟨G, hG, rfl⟩) | ⟨R, hR, rfl⟩) | hp
     · have hmapped : (x.1, x.2.2) ∈ ls.map (fun l => (l.1, l.2.2.1)) := by
         rw [hls_map]; exact List.mem_map.mpr ⟨x, hx, rfl⟩
       obtain ⟨l, hl, hlx⟩ := List.mem_map.mp hmapped
@@ -654,15 +781,40 @@ theorem entry_win (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan}
       obtain ⟨v', hv', hrel⟩ := hres l hl v (by rw [hstart]; exact hv)
       exact ⟨v', by rw [← hlx.2]; exact hv', hrel⟩
     · exfalso
+      have h0' : cx.hints.act G.r = 0 := h0
+      have := F.act_fold hG
+      omega
+    · exfalso
+      simp only at hv
+      rw [hRr R hR] at hv
+      cases hv
+    · exfalso
       rw [hstart] at hv
       have hmem := List.of_mem_zip (Steps.mem_of_lookup hv)
       obtain ⟨q, hq, hqp⟩ := List.mem_map.mp hmem.1
       exact F.callRenParams p hp q hq hqp.symm
-  · have h1 := forall₂_lookup_zip cx.hid (outBs.map fun b => H.Val.ptr b 0) hnd'.1 (by simp [hhidlen, hm])
-    have h2 := (List.forall₂_map_right_iff).mp h1
-    exact forall₂_imp_mem h2 fun h hh b hb => by
-      have hx_ls : h ∉ ls.map (·.2.2.1) := fun hm => F.hid_not_zs h hh (hls_z.2 h hm)
-      rw [hagree h hx_ls, henv0, hzip, lookup_append_some hb]
+  · refine ⟨fun hbe => ?_, fun R hR _ => ⟨hRr R hR, hRP R hR⟩, fun R hR v hv => ?_,
+      fun R hR R' hR' bh h1 h2 => hid_inj hHE₁ (List.nodup_append.mp hnd).1 R.h (F.rfoldH_mem hR) R'.h
+        (F.rfoldH_mem hR') bh h1 h2⟩
+    swap
+    · rw [hRr R hR] at hv
+      cases hv
+    have hq_ls : ∀ G ∈ cx.hints.folds, G.q ∉ ls.map (·.2.2.1) := fun G hG hm =>
+      hq_z G.q (List.mem_map.mpr ⟨_, (F.folds G hG).byval, rfl⟩) (hls_z.2 _ hm)
+    have hq_h : ∀ G ∈ cx.hints.folds, G.q ∉ cx.hid := fun G hG =>
+      hq_hid G.q (List.mem_map.mpr ⟨_, (F.folds G hG).byval, rfl⟩)
+    have hqe : ∀ G ∈ cx.hints.folds, env₁'[G.q]? =
+        ((((f'.params.drop m).map (·.1)).zip rest').lookup G.q) := fun G hG => by
+      rw [hagree G.q (hq_ls G hG), henvq G.q (hq_h G hG)]
+    refine ⟨fun G hG G' hG' bq h1 h2 => ?_, fun G hG G' hG' _ _ h => absurd h (by omega),
+      fun G hG => ⟨fun _ => ?_, fun h => absurd h (by omega)⟩⟩
+    · rw [hqe G hG] at h1
+      rw [hqe G' hG'] at h2
+      exact hN4 G.p G.q G.T G'.p G'.q G'.T bq (F.folds G hG).byval (F.folds G' hG').byval h1 h2
+    · obtain ⟨b, blk, a₀, hlk, hblk, hH, hp, hnL, hmap, hpriv, hbs, hpos⟩ :=
+        hbvf G.p G.q G.T (F.folds G hG).byval
+      refine ⟨b, blk, a₀, by rw [hqe G hG]; exact hlk, hblk, hH, hp, hnL, hmap, hpriv, fun hb => ?_, hpos⟩
+      exact (List.nodup_append.mp hnd).2.2 b hb b hbs rfl
 
 theorem lookup_zip_rel {R : H.Val → H.Val → Prop} :
     ∀ {ids : List Nat} {vs' vs : List H.Val}, List.Forall₂ R vs' vs → ∀ {x : Nat} {v : H.Val},
@@ -683,7 +835,7 @@ theorem lookup_zip_rel {R : H.Val → H.Val → Prop} :
 
 /-- The entry block of a function without a plan. -/
 theorem entry_win_none (F : FnFacts c.structs sigMap f f' cx a zs us) (hnone : sigMap.lookup f.name = none)
-    {ρ : InjW} {st' : H.State} {args args' : List H.Val} (hv : List.Forall₂ (ValRel ρ.inj) args' args)
+    {ρ : InjW} {st' st : H.State} {args args' : List H.Val} (hv : List.Forall₂ (ValRel ρ.inj) args' args)
     {env₀' : HEnv} (hp' : H.bindVals c.structs {} f'.params args' = some env₀')
     {ls : List (Nat × Nat × Nat × Ty)}
     (hls_mem : ∀ l ∈ ls, (l.1, l.2.1, l.2.2.1) ∈ cx.hints.loads ∧ (l.1, l.2.1, l.2.2.2) ∈ cx.byvals)
@@ -692,8 +844,9 @@ theorem entry_win_none (F : FnFacts c.structs sigMap f f' cx a zs us) (hnone : s
       ∀ {out₀ : List HStmt} {bo : (HLang c I).BO},
         ExecBodyO (HLang c I) C' env₀' (ls.map (fun l => loadStmt l.2.2.1 l.2.2.2 l.2.1) ++ out₀) st' bo →
         ∃ env₁' : HEnv, ExecBodyO (HLang c I) C' env₁' out₀ st' bo ∧
-          EnvB f (goneOf cx us) cx.ren ρ env₁' e_start ∧
-          List.Forall₂ (fun h b => env₁'[h]? = some (H.Val.ptr b 0)) cx.hid ([] : List Nat) := by
+          EnvC f cx us ρ cx.entry 0 env₁' e_start ∧
+          List.Forall₂ (fun h b => env₁'[h]? = some (H.Val.ptr b 0)) cx.hid ([] : List Nat) ∧
+          FoldsAt c cx ([] : List Nat) ρ cx.entry 0 env₁' e_start st' st := by
   have hdr := F.hdr
   simp only [hnone] at hdr
   obtain ⟨hpar, -, hhid, hbv⟩ := hdr
@@ -706,18 +859,33 @@ theorem entry_win_none (F : FnFacts c.structs sigMap f f' cx a zs us) (hnone : s
     simpa using hls_map.symm
   rw [hpar] at hp'
   have hbind_in := bindVals_rel_in (env := ({} : HEnv)) hv hp'
-  refine ⟨_, hbind_in, fun {out₀ bo} hrun => ⟨env₀', by simpa using hrun, ⟨?_, ?_⟩, by rw [hhid]; exact .nil⟩⟩
+  have hfolds : ∀ G ∈ cx.hints.folds, False := fun G hG => by
+    have := (F.folds G hG).byval
+    rw [hbv] at this
+    simp at this
+  have hrf : cx.hints.rfolds = [] := by
+    cases hl : cx.hints.rfolds with
+    | nil => rfl
+    | cons R Rs =>
+      obtain ⟨p, i, hp, -⟩ := (F.rfolds R (by rw [hl]; exact List.mem_cons_self ..)).typed
+      rw [congrArg Cx.plan? F.cxdef, hnone] at hp
+      cases hp
+  refine ⟨_, hbind_in, fun {out₀ bo} hrun => ⟨env₀', by simpa using hrun, ⟨?_, ?_⟩, by rw [hhid]; exact .nil,
+    ⟨fun _ => ⟨fun G hG => (hfolds G hG).elim, fun G hG => (hfolds G hG).elim, fun G hG => (hfolds G hG).elim⟩,
+      fun R hR => absurd hR (by simp [hrf]), fun R hR => absurd hR (by simp [hrf]),
+      fun R hR => absurd hR (by simp [hrf])⟩⟩⟩
   · intro x v ⟨T, hT⟩ hxg hv₀
     obtain ⟨-, -, henv'⟩ := Cfg.AdceH.bindVals_iff.mp hp'
     rw [henv', env_of_fold f.params args' x (params_nodup F.hP)]
     rw [env_of_fold f.params args x (params_nodup F.hP)] at hv₀
     exact lookup_zip_rel hv hv₀
-  · intro p hp v hv₀
+  · intro p hp hg v hv₀
     have hren : cx.ren = cx.hints.ren := by
       rw [congrArg Cx.hints F.cxdef]
       exact congrArg Cx.ren F.cxdef
+    have hfn : cx.hints.folds = [] := List.eq_nil_iff_forall_not_mem.mpr hfolds
     rw [hren] at hp
-    simp only [Hints.ren, hloads, List.map_nil, List.nil_append] at hp
+    simp only [Hints.ren, hloads, hfn, hrf, List.map_nil, List.nil_append, List.append_nil] at hp
     exfalso
     rw [env_of_fold f.params args p.1 (params_nodup F.hP)] at hv₀
     have hmem := List.of_mem_zip (Steps.mem_of_lookup hv₀)

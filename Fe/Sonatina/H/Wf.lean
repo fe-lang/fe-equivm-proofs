@@ -112,6 +112,7 @@ def HInst.skel : HInst → Inst
   | .objIndex _ b i => .keccakWords [b, i]
   | .objLoad _ o => .blackBox o
   | .objStore ty o v => .mstore o v ty
+  | .objStoreV ty o v => .mstore o v ty
   | .objMaterializeStack _ o => .blackBox o
 
 /-- A terminator as one of the machine IR's syntax with the same successors and operands. -/
@@ -200,8 +201,8 @@ def resultWidths (M : HModule) (syms : List (String × Nat × Nat)) (tyOf : Oper
   | .enumGetTag .. | .enumAssertVariantRef .. | .enumProj .. => .error "enum"
   | .divOvf .. => .error "divOvf"
   | .bswap .. => .error "bswap"
-  | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objMaterializeStack .. =>
-    .error "object"
+  | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objStoreV ..
+  | .objMaterializeStack .. => .error "object"
 
 /-- §3.7's rejections of an instruction H defines: `select` until #625. -/
 def HInst.excluded : HInst → Option String

@@ -77,6 +77,7 @@ theorem step_congr {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State} 
   | objIndex => simp [sfxPure] at hp
   | objLoad => simp [sfxPure] at hp
   | objStore => simp [sfxPure] at hp
+  | objStoreV => simp [sfxPure] at hp
   | objMaterializeStack => simp [sfxPure] at hp
 
 theorem step_keep {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st₁ : H.State} {i : HInst}
@@ -502,6 +503,7 @@ theorem execBody_halt_one {P : HSection} {I : Fe.EVM.Env} {envH : HEnv} {s : HSt
   | ub hi => exact Or.inr (Or.inl ⟨hi, rfl⟩)
   | alloca _ _ _ _ _ hr => cases hr
   | objAlloc _ _ _ _ _ hr => cases hr
+  | objStoreEnum _ _ _ _ _ _ _ _ _ hr => cases hr
   | malloc _ _ _ _ _ _ _ hr => cases hr
   | exhausted hs _ _ _ => exact Or.inr (Or.inr (Or.inl ⟨_, hs⟩))
   | call _ _ _ _ hr => cases hr

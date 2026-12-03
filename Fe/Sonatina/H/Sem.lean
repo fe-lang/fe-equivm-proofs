@@ -163,6 +163,22 @@ inductive ExecBody (P : HSection) (I : ExecutionEnv) :
       (hb : bindVals P.module.structs env s.dsts [.ptr st.blocks.size 0] = some env')
       (hr : ExecBody P I env' rest (st.allocObj n addr fresh) o) :
       ExecBody P I env (s :: rest) st o
+  /-- `obj.store p v` at a type that holds an enum (`Ty.vType` and not `Ty.hType`): the cells of `v`
+      (`Val.cellsOf`), each cell of the inactive payload of an enum in it unwritten and holding a byte
+      the run chose (`enumPad`; the bytes `pad`, as an allocation's fresh bytes are free, R2): the stored
+      cells are deterministic but for those.  `ub` where the range is not in its block is `stepInst`'s. -/
+  | objStoreEnum {env env' : HEnv} {s : HStmt} {rest : List HStmt} {st : State} {ty : Ty}
+      {obj val : Operand} {x y : Val} {n : Nat} {r : Range} {pad : List UInt8} {cs : List MByte}
+      {o : BOut}
+      (hs : s.inst = .objStoreV ty obj val) (hx : evalOp env obj = some x)
+      (hxs : x.isScalar = true) (hy : evalOp env val = some y)
+      (hty : (!Ty.hType P.module.structs sizeFuel ty && Ty.vType P.module.structs sizeFuel ty &&
+        y.fitsIn P.module.structs ty) = true)
+      (hn : sizeOf P.module.structs sizeFuel ty = some n) (hr : st.range x n = some r)
+      (hc : Val.cellsOf P.module.structs sizeFuel ty y pad = some (cs, []))
+      (hb : bindVals P.module.structs env s.dsts [] = some env')
+      (hrest : ExecBody P I env' rest (st.write r cs) o) :
+      ExecBody P I env (s :: rest) st o
   /-- `evm_malloc n` within the budget: a block of `n` bytes, chosen as for `alloca`, and the
       request counted (§3.3).  `n` is a scalar: an aggregate size is stuck, as for every scalar
       instruction. -/
