@@ -267,7 +267,15 @@ structure FrontChanged where
 /-- The three early passes whose steps are read into `Early.Head.Rec`, in the order the compiler runs them. -/
 def headObjectKinds : List String := ["expand_abi", "prune_funcs", "evm_legalize"]
 
-/-- The declarations of a text (`start_decls` or the `decls` of a pass): the module header, no function. -/
+/-- The declarations of a text (`start_decls` or the `decls` of a pass): the module header, no function.
+
+    **Enum type declarations are dropped** (`H.Parse.parseDecls` reads an enum for its form and name and keeps no trace;
+    `HModule` and `Decls` have no field for it), and consistently: the object the declarations are compared with is
+    read by the same parser.  That is harmless inside the frame: before `obj_lower` a function that uses an enum is not
+    read (its step is `Slot.unread`), and after it the enum types are dead declarations, which every later `decls` text
+    still lists (66 of the 285 `-O0` sidecars); refusing them here would remove 27 of the 193 sidecars of the Slice 3d
+    boundary for no change in meaning.  The module the theorem ends at is read by `Select.moduleOf`, where an enum type
+    declaration is an error (`s3/select/DESIGN.md`). -/
 def parseDeclsText (text : String) : Except String Early.Head.Decls := do
   let m ← H.Parse.parseModule text
   unless m.funcs.isEmpty do throw "the declarations declare a function"
