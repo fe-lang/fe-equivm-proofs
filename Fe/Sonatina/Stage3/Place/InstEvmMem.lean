@@ -155,7 +155,7 @@ theorem stepOk_st1' {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} {
   have hdt : F.decls.find? x = some tx := hA.dsts (x, tx) (by simp [hd])
   refine Or.inr ⟨envM', w', rfl, envH.insert x v, hst', g, hI', ?_,
     ⟨le_of_eq hsz.symm, fun _ _ => rfl, fun b _ => hbs b, fun b _ => had b, fun _ h => h,
-      fun _ h _ => h⟩, fun rest o hr => ExecBody.step hstep hb hr, fun _ => hloc⟩
+      fun _ h _ => h⟩, fun rest o hr => ExecBody.step hstep hb hr, fun _ => ⟨hloc, NewLive.refl _ _ _⟩⟩
   refine envRel_step hE (fun y hy hn => hA.keep y hy (by rw [hdefs]; rwa [hd] at hn)) hb hkeep
     (fun y hy hn => hA.clob y (Or.inr hy) (by rw [hdefs]; rwa [hd] at hn))
     (fun v h => h.state (le_of_eq hsz.symm)) (fun _ _ h => h.state hI.live_lt fun b _ => hbs b) ?_

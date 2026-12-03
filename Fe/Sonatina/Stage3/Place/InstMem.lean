@@ -95,7 +95,7 @@ theorem stepOk_st0 {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} {g
   have hdefs : s.defs = [] := by simp [HStmt.defs, hd]
   refine Or.inr ⟨envM', w', rfl, envH, hst', g, hI', ?_, ⟨le_of_eq hsz.symm, fun _ _ => rfl, hbs,
     had, fun _ h => h, fun _ h _ => h⟩, fun rest o hr => ExecBody.step hstep hb hr,
-    fun _ => hloc⟩
+    fun _ => ⟨hloc, NewLive.refl _ _ _⟩⟩
   refine envRel_step hE (fun y hy _ => hA.keep y hy (by rw [hdefs]; simp)) hb hkeep
     (fun y hy _ => hA.clob y (Or.inr hy) (by rw [hdefs]; simp))
     (fun v h => h.state (le_of_eq hsz.symm)) (fun _ _ h => h.state hI.live_lt hbs) ?_

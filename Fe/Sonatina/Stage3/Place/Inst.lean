@@ -500,6 +500,27 @@ structure GhostLe (fp : List Range) (g g' : Ghost) (hst hst' : H.State) : Prop w
   heap : ∀ b, g.heap b → g'.heap b
   live : ∀ b, g.live b → (∀ r ∈ fp, Disj r (g.rg hst b)) → g'.live b
 
+/-- The blocks a step of the running function makes live lie in a range of its frame: heap blocks,
+    or blocks within the range of one of its sites (an `alloca`'s own, the heap region). -/
+def NewLive (F : Frame) (g g' : Ghost) (hst' : H.State) : Prop :=
+  ∀ b, g'.live b → ¬ g.live b → g'.heap b ∨ ∃ s rr, F.R.find? s = some rr ∧ Within (g'.rg hst' b) rr
+
+theorem NewLive.refl (F : Frame) (g : Ghost) (hst' : H.State) : NewLive F g g hst' :=
+  fun _ h hn => absurd h hn
+
+/-- The block an allocation adds is the one new live block, if it is a heap block or within the
+    range of a site. -/
+theorem NewLive.add {F : Frame} {g : Ghost} {hst' : H.State} {k A : Nat} {keep : Nat → Prop}
+    {isHeap : Prop} (hk : ∀ b, keep b → g.live b)
+    (h : isHeap ∨ ∃ s rr, F.R.find? s = some rr ∧ Within ((g.add k A keep isHeap).rg hst' k) rr) :
+    NewLive F g (g.add k A keep isHeap) hst' := by
+  intro b hb hn
+  rcases hb with rfl | ⟨-, hk'⟩
+  · rcases h with h | h
+    · exact Or.inl (Or.inl ⟨rfl, h⟩)
+    · exact Or.inr h
+  · exact absurd (hk b hk') hn
+
 theorem GhostLe.refl (fp : List Range) (g : Ghost) (hst : H.State) : GhostLe fp g g hst hst :=
   ⟨le_refl _, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ h => h, fun _ h _ => h⟩
 
@@ -530,7 +551,8 @@ def StepOk (P : HSection) (I : Fe.EVM.Env) (S : SecFacts) (F : Frame) (g : Ghost
   ∃ envM' w', r = .ok (envM', w') ∧ ∃ envH' hst' g', Inv S hst' w' g' ∧
     EnvRel S.z F g' hst' envH' envM' L' ∧ GhostLe F.fpf g g' hst hst' ∧
     (∀ rest o, ExecBody P I envH' rest hst' o → ExecBody P I envH (s :: rest) hst o) ∧
-    ((∀ callee args, s.inst ≠ .base (.call callee args)) → WriteLocal g hst w w')
+    ((∀ callee args, s.inst ≠ .base (.call callee args)) →
+      WriteLocal g hst w w' ∧ NewLive F g g' hst')
 
 /-- The machine statements `pre` of `s`'s template, run from `envM` and `w` with calls by any
     oracle, end in a result H's step at `s` matches. -/
@@ -596,7 +618,8 @@ theorem stepOk_pure1 {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} 
     simp [bindVals, hd, H.Val.fitsIn_of_fits hfit]
   have hdefs : s.defs = [x] := by simp [HStmt.defs, hd]
   refine Or.inr ⟨envM', w, rfl, envH.insert x v, hst, g, hI, ?_, GhostLe.refl _ _ _,
-    fun rest o hr => ExecBody.step hstep hb hr, fun _ => WriteLocal.refl _ _ _⟩
+    fun rest o hr => ExecBody.step hstep hb hr,
+    fun _ => ⟨WriteLocal.refl _ _ _, NewLive.refl _ _ _⟩⟩
   refine envRel_step hE (fun y hy hn => hA.keep y hy (by rw [hdefs]; rwa [hd] at hn)) hb hkeep
     (fun y hy hn => hA.clob y (Or.inr hy) (by rw [hdefs]; rwa [hd] at hn)) (fun _ h => h) (fun _ _ h => h) ?_
   have hdt : F.decls.find? x = some tx := hA.dsts (x, tx) (by simp [hd])
