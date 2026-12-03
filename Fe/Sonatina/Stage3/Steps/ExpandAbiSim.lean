@@ -677,4 +677,60 @@ theorem sim_step (RA : RetAgg) {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (St
   · refine .inr ?_
     cases n' <;> exact h
 
+theorem enter_nil_phis {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {prev : Option Nat}
+    {b : HBlock} (h : b.phis = []) : (HLang c I).enter env prev b = some env := by
+  rw [← enter_eq c I env prev b, enter_phiVals, h]
+  simp [phiVals, H.bindVals]
+
+theorem block_of_head {f : HFunc} {e : HBlock} (h : f.blocks.head? = some e) :
+    f.block? e.id = some e := by
+  cases hb : f.blocks with
+  | nil => simp [hb] at h
+  | cons x xs =>
+    simp only [hb, List.head?_cons, Option.some.injEq] at h
+    subst h
+    simp [HFunc.block?, hb]
+
+/-- The entry block's window: the output's leaf parameters are bound, and its first statements
+    rebuild each aggregate parameter, so that the output's environment is related to the input's
+    parameters. -/
+theorem entry_win_plan {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPlan)}
+    {f f' : HFunc} {ren : List (Nat × Nat)} {C' C : CallRel (HLang c I)}
+    (G : Good c I sigMap f f' ren C' C) {plan : SigPlan} {e' : HBlock} {k₀ n₀ : Nat}
+    (hin : f.params.map (·.2) = plan.inParams)
+    (hparams : checkParams (outOf c.structs ren f f') ren e'.body 0 f.params f'.params =
+      .ok (k₀, n₀))
+    (hhead' : f'.blocks.head? = some e') {vals : List H.Val}
+    (hfit : List.Forall₂ (fun v T => v.fitsIn c.structs T = true) vals plan.inParams)
+    {e_start env₀' : HEnv} (hp : H.bindVals c.structs {} f.params vals = some e_start)
+    (hp' : H.bindVals c.structs {} f'.params (H.Val.leavesAll vals) = some env₀') {st : H.State} :
+    ∀ bo : (HLang c I).BO, ExecBodyO (HLang c I) C' env₀' (e'.body.drop 0) st bo →
+      ∃ env₁ : HEnv, ExecBodyO (HLang c I) C' env₁ (e'.body.drop k₀) st bo ∧
+        REnv (keysOf f) (S11a.renId ren) env₁ e_start ∧ AggOk c f' e'.id k₀ env₁ := by
+  intro bo hrun
+  have hbi' := entry_inv G.hP' hhead' hp'
+  have O := G.out (block_of_head hhead') hbi'.reach
+  have hfit₂ : List.Forall₂ (fun p v => v.fitsIn c.structs p.2 = true) f.params vals := by
+    rw [← hin] at hfit
+    exact forall₂_swap (List.forall₂_map_right_iff.mp hfit)
+  have hnd' : (f'.params.map (·.1)).Nodup := params_nodup (uniqueDefs_of G.hP')
+  have hnd : (f.params.map (·.1)).Nodup := params_nodup (uniqueDefs_of G.hP)
+  have hleaf : f'.params.mapM (fun p => env₀'[p.1]?) = some (H.Val.leavesAll vals) :=
+    bindVals_mapM hp' hnd'
+  have hdom : ∀ p ∈ f'.params, DomAt f'.skel f'.dom e'.id 0 p.1 := fun p hp =>
+    Or.inl (List.mem_map.mpr ⟨p, hp, rfl⟩)
+  obtain ⟨env₁, hwon, hrun₁, hrel, -⟩ := checkParams_exec O C' ren f.params f'.params 0 k₀ n₀
+    env₀' st bo vals hparams hfit₂ hleaf hdom (aggOk_entry G.hP' hbi'.2.2) hrun
+  refine ⟨env₁, hrun₁, ?_, hwon.agg⟩
+  intro k hk v hv
+  by_cases hkp : k ∈ f.params.map (·.1)
+  · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hkp
+    have h1 : List.Forall₂ (fun p v => e_start[p.1]? = some v) f.params vals :=
+      forall₂_of_mapM (bindVals_mapM hp hnd)
+    obtain ⟨v', hv1, hv2⟩ := forall₂_two h1 hrel d hd
+    obtain rfl : v = v' := Option.some.inj (hv.symm.trans hv1)
+    exact hv2
+  · rw [(bindVals_get hp).1 k hkp] at hv
+    simp at hv
+
 end Fe.Sonatina.Stage3.Place.ExpandAbi
