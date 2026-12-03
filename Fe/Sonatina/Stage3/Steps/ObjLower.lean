@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.MemLeg
+import Fe.Sonatina.Stage3.Steps.UpdateF
 
 /-!
 # The object lowering (`s3/s4d`, pass `obj_lower`), objects tier
@@ -402,7 +403,7 @@ The accepted tier changes no declaration (the table is the same, the globals and
 input's), and no function is added or dropped: the object before the pass is the object after it with
 the functions the step lists put back (`HSection.update`, by name), as for the ABI expansion. -/
 
-def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool := (whySec (S'.update pre) S').isNone
+def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool := (whySec (S'.updateF pre) S').isNone
 
 /-- The step on both sections of the object after the pass. -/
 def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=

@@ -99,7 +99,12 @@ structure DChanged where
 /-- The object before the pass, from the object `h` after it: the listed functions put back (by name), and the
     declarations before the pass where it changed them. -/
 def DChanged.before (c : DChanged) (h : H.Object) : H.Object :=
-  ⟨withDecls (h.init.update c.changed.init) c.declsInit, withDecls (h.runtime.update c.changed.runtime) c.declsRuntime⟩
+  ⟨withDecls (h.init.updateF c.changed.init) c.declsInit, withDecls (h.runtime.updateF c.changed.runtime) c.declsRuntime⟩
+
+theorem DChanged.before_eq (c : DChanged) (h : H.Object) :
+    c.before h = ⟨withDecls (h.init.update c.changed.init) c.declsInit,
+      withDecls (h.runtime.update c.changed.runtime) c.declsRuntime⟩ := by
+  simp only [DChanged.before, HSection.updateF_eq]
 
 /-! ## Globals across a change of declarations -/
 
@@ -151,6 +156,7 @@ theorem DChanged.globalsRead_before (c : DChanged) {h : H.Object} {rc ic : ByteA
     (hg : c.globalsOk h = true) (hr : h.runtime.GlobalsRead rc ∧ h.init.GlobalsRead ic) :
     (c.before h).runtime.GlobalsRead rc ∧ (c.before h).init.GlobalsRead ic := by
   simp only [DChanged.globalsOk, Bool.and_eq_true] at hg
+  rw [DChanged.before_eq]
   exact ⟨globalsRead_withDecls (S := h.runtime.update c.changed.runtime)
       (by rw [globalsAgree_update]; exact hg.2) hr.1,
     globalsRead_withDecls (S := h.init.update c.changed.init)
@@ -192,7 +198,10 @@ def checkEvmLegalize (h : H.Object) : Slot DChanged → Bool
 theorem checkExpandAbi_sound {h : H.Object} {c : Slot Pre.Changed} (hc : checkExpandAbi h c = true) :
     ObjRefines (c.apply Pre.Changed.before h) h := by
   cases c with
-  | step c => exact ExpandAbi.checkUpdate_sound hc
+  | step c =>
+    show ObjRefines (Pre.Changed.before c h) h
+    rw [Pre.Changed.before_eq]
+    exact ExpandAbi.checkUpdate_sound hc
   | unread _ => simp [checkExpandAbi] at hc
 
 theorem checkPruneFuncs_sound {h : H.Object} {c : Slot Prune.Dropped} (hc : checkPruneFuncs h c = true) :
@@ -217,7 +226,10 @@ theorem checkExpandAbi_globalsRead {h : H.Object} {c : Slot Pre.Changed} {rc ic 
     (_hc : checkExpandAbi h c = true) (hr : GlobalsReadBoth h rc ic) :
     GlobalsReadBoth (c.apply Pre.Changed.before h) rc ic := by
   cases c with
-  | step c => exact ExpandAbi.checkUpdate_globalsRead hr
+  | step c =>
+    show GlobalsReadBoth (Pre.Changed.before c h) rc ic
+    rw [Pre.Changed.before_eq]
+    exact ExpandAbi.checkUpdate_globalsRead hr
   | unread _ => exact hr
 
 theorem checkPruneFuncs_globalsRead {h : H.Object} {c : Slot Prune.Dropped} {rc ic : ByteArray}

@@ -69,7 +69,7 @@ theorem check_sound {h h' : H.Object} (he : check h h' = true) : ObjRefines h h'
 theorem checkUpdate_sound {h' : H.Object} {init runtime : List HFunc}
     (he : checkUpdate h' init runtime = true) :
     ObjRefines ⟨h'.init.update init, h'.runtime.update runtime⟩ h' := by
-  simp only [checkUpdate, secCheckUpdate, Bool.and_eq_true, Option.isNone_iff_eq_none] at he
+  simp only [checkUpdate, secCheckUpdate, HSection.updateF_eq, Bool.and_eq_true, Option.isNone_iff_eq_none] at he
   exact ObjRefines.of_secs (secRefines_of_whySec he.1) (secRefines_of_whySec he.2)
 
 /-- The code reads each global of the sections of `h'` at its symbol, so it does those of the object with

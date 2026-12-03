@@ -512,9 +512,8 @@ was the kernel reading the code: `ByteArray.get?` walks the byte list to the off
 14 ms at FeERC20's sizes, and EVMLean's `parseInstr` compares the byte with each pattern, about
 13 ms; `validJump` ran `D_J` over the whole code (13 s), and `decode` ran at every step of every
 path. `Decode.lean` decodes the code once, in one pass over its bytes with a table for the
-opcodes (`instrs`, `parseByte`), into a search tree by offset (`codeTree`), which `opAt` and the
-jump destinations (`jumpdests`) read; `codeTree_find` and `jumpdests_D_J` prove it agrees with
-`decode` and `D_J`. Kernel evaluation needs the expressions non-nested and the checker
+opcodes (`instrs`, `parseByte`), into a search tree by offset (`codeTree`), which `opAt` and
+`validJump` read; `codeTree_find` and `codeTree_D_J` prove it agrees with `decode` and `D_J`. Kernel evaluation needs the expressions non-nested and the checker
 structurally recursive, which is why `Expr` has fixed arities.
 
 What `check s = true` implies is stated in `CheckSound.lean` as `Sound s`, at `P1`, and proved

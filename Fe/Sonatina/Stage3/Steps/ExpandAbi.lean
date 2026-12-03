@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.MemLeg
+import Fe.Sonatina.Stage3.Steps.UpdateF
 
 /-!
 # The aggregate ABI expansion (`s3/s5`, pass `expand_abi`)
@@ -538,7 +539,7 @@ def check (h h' : H.Object) : Bool := checkSec h.init h'.init && checkSec h.runt
 /-- The step on both sections of `h'`, with the functions `init` and `runtime` as they stood before
     the pass put back (`HSection.update`: the pass changes no declarations, adds and drops no
     function). -/
-def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool := (whySec (S'.update pre) S').isNone
+def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool := (whySec (S'.updateF pre) S').isNone
 
 def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=
   secCheckUpdate h'.init init && secCheckUpdate h'.runtime runtime
