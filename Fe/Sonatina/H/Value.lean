@@ -8,9 +8,10 @@ import Fe.Sonatina.Interp
   no origin, a pointer `ptr b off` with origin block `b` and offset `off < 2 ^ 256`, or an
   aggregate `agg fields` (a struct or array, V3).  A pointer stands at pointer, `objref` and
   `i256` types.  An `objref<T>` is a pointer into an object block (`obj.alloc`, `H/Inst.lean`) or the
-  word `0` (`zero.objref<T>`, through which every access is `ub`): H has no type of its own for
-  it, the handover reader reads `objref<T>` as `*T` (`H/Parse.lean`), as `ObjectLowerToMemory`
-  lowers it.
+  word `0` (`zero.objref<T>`, through which every access is `ub`): `Ty.objRef` is a type of H, a word
+  as a pointer is (`Ty.bits`), that `Val.fits`, `Val.fitsIn`, `Ty.hType`, `Val.zeroOf` and
+  `State.loadTy` treat as `*T` is treated.  It is not one of `Ty.value`'s types, so `wfH` rejects it,
+  and `bitcast` or `int_to_ptr` to it is stuck, as Sonatina's verifier rejects them.
   The design's `enum`, `tag` and `cref` values belong to the dialects before S4d and S3 (§4.2);
   this dialect has none.  The aggregates are those of the IR before the memory
   legalization (`s3/agg`): `agg.make`, constant-index `extract_value`, aggregate `phi`, `mload`
@@ -103,22 +104,23 @@ def Val.bits : Val → Nat
 /-- The integer widths of Sonatina's types. -/
 def widths : List Nat := [1, 8, 16, 32, 64, 128, 256]
 
-/-- An integer of a Sonatina width, or a pointer: the value types of this dialect.  Whether a
-    value is of such a type depends on its width only (`Ty.bits`): an `iN` has width `N`, a
-    pointer 256 (`Val.fits`). -/
+/-- An integer of a Sonatina width, or a pointer: the value types of the machine IR (the scalar
+    types `wfH` admits).  Whether a value is of such a type depends on its width only
+    (`Ty.bits`): an `iN` has width `N`, a pointer 256 (`Val.fits`).  An `objref<T>` is not one
+    (`Ty.hType` has it). -/
 def Ty.value : Ty → Bool
   | .int n => widths.contains n
   | .ptr _ => true
   | _ => false
 
-/-- The value is one of type `ty`: an `iN` of width `N`, in range; at a pointer type a pointer
-    or a 256-bit integer; at `i256` a pointer too (§3.2: a pointer stands at pointer and `i256`
-    types).  No value of this dialect has another type. -/
+/-- The value is one of type `ty`: an `iN` of width `N`, in range; at a pointer or object reference
+    type a pointer or a 256-bit integer; at `i256` a pointer too (§3.2: a pointer stands at pointer,
+    `objref` and `i256` types).  No value of this dialect has another type. -/
 def Val.fits : Val → Ty → Bool
   | .int bits v, .int n => bits == n && decide (v < 2 ^ n)
-  | .int bits v, .ptr _ => bits == 256 && decide (v < 2 ^ 256)
+  | .int bits v, .ptr _ | .int bits v, .objRef _ => bits == 256 && decide (v < 2 ^ 256)
   | .ptr _ o, .int n => n == 256 && decide (o < 2 ^ 256)
-  | .ptr _ o, .ptr _ => decide (o < 2 ^ 256)
+  | .ptr _ o, .ptr _ | .ptr _ o, .objRef _ => decide (o < 2 ^ 256)
   | _, _ => false
 
 /-- The types of the fields of an aggregate type: a struct's, from the module's struct table, or
@@ -142,9 +144,9 @@ mutual
     legalization checker checks `Ty.hType` of the types it handles. -/
 def Val.fitsIn (structs : List (String × List Ty)) : Val → Ty → Bool
   | .int bits v, .int n => bits == n && decide (v < 2 ^ n)
-  | .int bits v, .ptr _ => bits == 256 && decide (v < 2 ^ 256)
+  | .int bits v, .ptr _ | .int bits v, .objRef _ => bits == 256 && decide (v < 2 ^ 256)
   | .ptr _ o, .int n => n == 256 && decide (o < 2 ^ 256)
-  | .ptr _ o, .ptr _ => decide (o < 2 ^ 256)
+  | .ptr _ o, .ptr _ | .ptr _ o, .objRef _ => decide (o < 2 ^ 256)
   | .agg fs, ty => match ty.fieldTys structs with
     | some tys => Val.fitsEach structs fs tys
     | none => false
@@ -176,13 +178,14 @@ theorem Val.fitsIn_eq_fits_of_value {structs : List (String × List Ty)} {ty : T
 theorem Val.isScalar_of_fits {v : Val} {ty : Ty} (h : v.fits ty = true) : v.isScalar = true := by
   cases v <;> simp_all [Val.fits, Val.isScalar]
 
-/-- The types a value of H may have (§3.2): a scalar, or a struct or array all of whose leaves
-    are scalars (no `unit`, reference or undeclared struct), within `fuel` levels of nesting.  An
+/-- The types a value of H may have (§3.2): a scalar (an integer, a pointer or an object reference),
+    or a struct or array all of whose leaves are scalars (no `unit`, `constref` or undeclared
+    struct), within `fuel` levels of nesting.  An
     array's element type is one of them whatever the length, as `sizeOf` has it: `[E; 0]` is one
     only if `E` is (`Ty.hType_sizeOf`, `Ty.hType_zeroOf`, `Cfg/AggFacts.lean`). -/
 def Ty.hType (structs : List (String × List Ty)) : Nat → Ty → Bool
   | _, .int n => widths.contains n
-  | _, .ptr _ => true
+  | _, .ptr _ | _, .objRef _ => true
   | 0, _ => false
   | fuel + 1, .struct name => match structs.lookup name with
     | some tys => tys.all fun t => Ty.hType structs fuel t
@@ -190,13 +193,14 @@ def Ty.hType (structs : List (String × List Ty)) : Nat → Ty → Bool
   | fuel + 1, .array elem _ => Ty.hType structs fuel elem
   | _ + 1, _ => false
 
-/-- The zero of a type of H's values (`zero.T`): an integer's `0`, the zero word at a pointer type
-    (`zero.*T` is `int 256 0`, so an access through it is `ub`, `memzero`'s bytes), and an
+/-- The zero of a type of H's values (`zero.T`): an integer's `0`, the zero word at a pointer or
+    object reference type (`zero.*T` and `zero.objref<T>` are `int 256 0`, so an access through it
+    is `ub`, `memzero`'s bytes), and an
     aggregate of the zeros of its fields.  `none` for a type that is not one of H's values; an
     array has the zero of its element type whatever the length, as `Ty.hType` has it. -/
 def Val.zeroOf (structs : List (String × List Ty)) : Nat → Ty → Option Val
   | _, .int n => if widths.contains n then some (.int n 0) else none
-  | _, .ptr _ => some (.int 256 0)
+  | _, .ptr _ | _, .objRef _ => some (.int 256 0)
   | 0, _ => none
   | fuel + 1, .struct name => do
     let tys ← structs.lookup name

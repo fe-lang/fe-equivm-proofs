@@ -1013,10 +1013,10 @@ theorem word_le_of_value {n : Nat} (h : Ty.value (.int n) = true) : n ≤ 256 :=
   omega
 
 /-- A typed load of 32 cells that are the cells of a value, at a type the value fits, gives the
-    value. -/
-theorem load_of_cells {st : H.State} {b o : Nat} {v : H.Val} {ty : Ty}
-    (hc : st.cellsAt b o 32 = v.cells) (hv : v.fits ty = true) (hty : Ty.value ty = true) :
-    st.load b o ty = some v := by
+    value: at a value type or an object reference type. -/
+theorem load_of_cells_leaf {st : H.State} {b o : Nat} {v : H.Val} {ty : Ty}
+    (hc : st.cellsAt b o 32 = v.cells) (hv : v.fits ty = true)
+    (hty : Ty.value ty = true ∨ ∃ t, ty = .objRef t) : st.load b o ty = some v := by
   have hw : (uInt256OfByteArray ⟨(v.cells.map (·.val st.addrOf)).toArray⟩).toNat =
       st.word v % 2 ^ 256 := by
     rw [cells_val _ _ (Val.isScalar_of_fits hv)]
@@ -1040,6 +1040,9 @@ theorem load_of_cells {st : H.State} {b o : Nat} {v : H.Val} {ty : Ty}
     | ptr _ =>
       simp only [Val.fits, decide_eq_true_eq] at hv
       simp only [Cfg.loadAux, hv, ↓reduceIte]
+    | objRef _ =>
+      simp only [Val.fits, decide_eq_true_eq] at hv
+      simp only [Cfg.loadAux, hv, ↓reduceIte]
     | _ => simp [Ty.value] at hty
   | int bits x =>
     obtain ⟨l, hl⟩ : ∃ l : List UInt8, (Val.int bits x).cells = l.map MByte.byte :=
@@ -1049,7 +1052,7 @@ theorem load_of_cells {st : H.State} {b o : Nat} {v : H.Val} {ty : Ty}
     | int n =>
       simp only [Val.fits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hv
       obtain ⟨rfl, hx⟩ := hv
-      have := word_le_of_value hty
+      have := word_le_of_value (hty.resolve_right fun ⟨t, h⟩ => by cases h)
       have hx' : x < 2 ^ 256 := Nat.lt_of_lt_of_le hx (Nat.pow_le_pow_right (by omega) this)
       have : st.word (.int bits x) % 2 ^ 256 = x := Nat.mod_eq_of_lt hx'
       simp only [Cfg.loadAux, this, hx, ↓reduceIte]
@@ -1058,7 +1061,19 @@ theorem load_of_cells {st : H.State} {b o : Nat} {v : H.Val} {ty : Ty}
       obtain ⟨rfl, hx⟩ := hv
       have : st.word (.int 256 x) % 2 ^ 256 = x := Nat.mod_eq_of_lt hx
       simp only [Cfg.loadAux, this]
+    | objRef _ =>
+      simp only [Val.fits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hv
+      obtain ⟨rfl, hx⟩ := hv
+      have : st.word (.int 256 x) % 2 ^ 256 = x := Nat.mod_eq_of_lt hx
+      simp only [Cfg.loadAux, this]
     | _ => simp [Ty.value] at hty
+
+/-- A typed load of 32 cells that are the cells of a value, at a value type the value fits, gives
+    the value. -/
+theorem load_of_cells {st : H.State} {b o : Nat} {v : H.Val} {ty : Ty}
+    (hc : st.cellsAt b o 32 = v.cells) (hv : v.fits ty = true) (hty : Ty.value ty = true) :
+    st.load b o ty = some v :=
+  load_of_cells_leaf hc hv (Or.inl hty)
 
 /-- After a typed store of a value within a block, the 32 cells there are the value's. -/
 theorem cellsAt_write_val (st : H.State) {b o : Nat} (hb : b < st.blocks.size)

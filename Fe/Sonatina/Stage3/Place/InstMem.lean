@@ -146,6 +146,7 @@ theorem load_fits {st : H.State} {b o : Nat} {t : Ty} {v : H.Val} (h : st.load b
   · intro h; split at h
     · cases h; simp only [H.Val.fits, decide_eq_true_eq]; exact hok _ _ rfl
     · cases h
+  · intro _; exact absurd ht (by simp [Ty.value])
   · intro h; split at h
     · cases h
       simp only [H.Val.fits, beq_self_eq_true, Bool.true_and, decide_eq_true_eq]; exact hok _ _ rfl

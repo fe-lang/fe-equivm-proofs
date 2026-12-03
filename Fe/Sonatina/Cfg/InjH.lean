@@ -489,7 +489,7 @@ theorem fragsOf_rel {cs' cs : List H.MByte} (h : List.Forall₂ (MByteRel ρ) cs
     bytes. -/
 def loadAux (f : Option (Nat × Nat)) (w : Nat) (ty : Ty) : Option H.Val :=
   match f, ty with
-  | some (b', o'), .ptr _ | some (b', o'), .int 256 =>
+  | some (b', o'), .ptr _ | some (b', o'), .objRef _ | some (b', o'), .int 256 =>
     if o' < 2 ^ 256 then some (.ptr b' o') else none
   | _, .int n => if w < 2 ^ n then some (.int n w) else none
   | _, _ => some (.int 256 w)
@@ -532,7 +532,7 @@ theorem loadAux_rel {f' f : Option (Nat × Nat)} (h : ORel (PtrRel ρ) f' f) (w 
           exact .some .int
         · simp [loadAux, hn, hlt]
           exact .none
-    | ptr _ =>
+    | ptr _ | objRef _ =>
       simp only [loadAux]
       by_cases ho : o₁' < 2 ^ 256
       · simp only [ho, ↓reduceIte]
@@ -1244,7 +1244,7 @@ theorem zeroOf_rel (structs : List (String × List Ty)) :
       split at h
       · cases h; exact .int
       · cases h
-    | ptr t => simp only [H.Val.zeroOf, Option.some.injEq] at h; subst h; exact .int
+    | ptr t | objRef t => simp only [H.Val.zeroOf, Option.some.injEq] at h; subst h; exact .int
     | struct name =>
       rcases hl : structs.lookup name with _ | tys
       · simp [H.Val.zeroOf, hl] at h
@@ -1264,7 +1264,6 @@ theorem zeroOf_rel (structs : List (String × List Ty)) :
           | succ k ihk => exact .cons (ih elem hz) ihk
         exact .agg (hrep len)
     | unit => simp [H.Val.zeroOf] at h
-    | objRef t => simp [H.Val.zeroOf] at h
     | constRef t => simp [H.Val.zeroOf] at h
 
 theorem evalAggArg_rel (c : H.Ctx) {e' e : H.HEnv} (he : EnvRel ρ e' e) {a : H.AggArg} {v' : H.Val}
@@ -1336,13 +1335,13 @@ theorem StRel.loadTy_rel (hs : StRel ρ st' st) (structs : List (String × List 
     intro o ty
     cases ty with
     | int n => exact (hs.load_rel hm o _).map' fun v' v hv => ⟨hv, rfl⟩
-    | ptr t => exact (hs.load_rel hm o _).map' fun v' v hv => ⟨hv, rfl⟩
+    | ptr t | objRef t => exact (hs.load_rel hm o _).map' fun v' v hv => ⟨hv, rfl⟩
     | _ => exact .none
   | succ fuel ih =>
     intro o ty
     cases ty with
     | int n => exact (hs.load_rel hm o _).map' fun v' v hv => ⟨hv, rfl⟩
-    | ptr t => exact (hs.load_rel hm o _).map' fun v' v hv => ⟨hv, rfl⟩
+    | ptr t | objRef t => exact (hs.load_rel hm o _).map' fun v' v hv => ⟨hv, rfl⟩
     | _ =>
       all_goals
         unfold H.State.loadTy

@@ -5,7 +5,7 @@ import Fe.Sonatina.H.Parse
 
 `lake lean scripts/ObjCount.lean -- --run scripts/ObjCount.lean ROOT…`: for each sidecar
 (`*.sidecar.json`) under each `ROOT`, split the module text of its key `ir` (the module Fe hands over,
-before any Sonatina step) into the texts of its functions, and read each with `H.Parse.parseHandoverSnapshot`.
+before any Sonatina step) into the texts of its functions, and read each with `H.Parse.parseSnapshot`.
 A function the reader rejects is classified: `enum` (an enum instruction or type, wave 2), `const` (a
 `const.*` instruction or `constref`, wave 2), or `other`, which is a finding.  Prints one line per
 rejected function, `path<TAB>class<TAB>function<TAB>reason`, then per `ROOT`: the sidecars, the
@@ -87,7 +87,7 @@ def main (roots : List String) : IO Unit := do
         | IO.println s!"{p}\tno ir"; unreadable := unreadable + 1; continue
       let mut ok := true
       for text in funcTexts ir do
-        match H.Parse.parseHandoverSnapshot text with
+        match H.Parse.parseSnapshot text with
         | .ok m =>
           read := read + 1
           for l in text.splitOn "\n" do

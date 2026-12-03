@@ -146,8 +146,8 @@ def State.writeBytes (st : State) (r : Range) (bs : ByteArray) : State :=
   st.write r (bs.toList.map .byte)
 
 /-- A typed 32-byte load at block `b`, offset `o`, of a scalar type (§3.4): the pointer whose
-    fragments the cells are, at pointer and `i256` types; otherwise the word of the byte values,
-    `ub` (`none`) at a narrow type if a bit above its width is set (U2b), and at a pointer
+    fragments the cells are, at pointer, object reference and `i256` types; otherwise the word of
+    the byte values, `ub` (`none`) at a narrow type if a bit above its width is set (U2b), and at a pointer
     whose offset is not a word (`o' ≥ 2 ^ 256`; a typed store writes only pointers that fit, so
     no state a run reaches holds such fragments, and the load of one is `ub` as a narrow word
     with high bits is, so that a successful load always gives a value that fits: `load_fits`). -/
@@ -155,7 +155,7 @@ def State.load (st : State) (b o : Nat) (ty : Ty) : Option Val :=
   let cs := st.cellsAt b o 32
   let w := (uInt256OfByteArray ⟨(cs.map (·.val st.addrOf)).toArray⟩).toNat
   match fragsOf cs, ty with
-  | some (b', o'), .ptr _ | some (b', o'), .int 256 =>
+  | some (b', o'), .ptr _ | some (b', o'), .objRef _ | some (b', o'), .int 256 =>
     if o' < 2 ^ 256 then some (.ptr b' o') else none
   | _, .int n => if w < 2 ^ n then some (.int n w) else none
   | _, _ => some (.int 256 w)
@@ -168,7 +168,7 @@ def State.load (st : State) (b o : Nat) (ty : Ty) : Option Val :=
     type that is not one of H's values, a type the caller checked (`Ty.hType`) away. -/
 def State.loadTy (structs : List (String × List Ty)) (st : State) (b : Nat) :
     Nat → Nat → Ty → Option (Val × Nat)
-  | _, o, ty@(.int _) | _, o, ty@(.ptr _) => (st.load b o ty).map (·, 32)
+  | _, o, ty@(.int _) | _, o, ty@(.ptr _) | _, o, ty@(.objRef _) => (st.load b o ty).map (·, 32)
   | 0, _, _ => none
   | fuel + 1, o, ty => do
     let tys ← ty.fieldTys structs
