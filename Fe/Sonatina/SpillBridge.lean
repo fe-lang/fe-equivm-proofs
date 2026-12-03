@@ -509,12 +509,12 @@ theorem store_case {E : SpEnv} {name : String} {inh : List Nat} {ps : List (List
     (hinh : ∀ x ∈ inh, x + 32 ≤ a ∨ a + 32 ≤ x) (hps : ∀ q ∈ ps.headD [], q + 32 ≤ a ∨ a + 32 ≤ q)
     (hrest : ∀ w', Havoc (E.Res name) inh w w' → ∀ r',
       (F inh ps.tail env rest).exec E.I w' = some r' →
-        ∃ out, ExecSpBody E name inh env ss w' out ∧
+        ∃ out, ExecSpBody E (ExecSp E) name inh env ss w' out ∧
           (out = r' ∨ out = .error (.panic spillClobbered)))
     (h : ((guarded (inh ++ ps.headD []) (runInst E.c env (spillStore a o).inst)) >>= fun vals =>
         Fe.Sonatina.bind env (spillStore a o).dsts vals >>= fun env' => F inh ps.tail env' rest).exec
           E.I w = some r) :
-    ∃ out, ExecSpBody E name inh env ss w out ∧ (out = r ∨ out = .error (.panic spillClobbered)) := by
+    ∃ out, ExecSpBody E (ExecSp E) name inh env ss w out ∧ (out = r ∨ out = .error (.panic spillClobbered)) := by
   rw [Fe.M.exec_bind] at h
   rcases hx : (guarded (inh ++ ps.headD []) (runInst E.c env (spillStore a o).inst)).exec E.I w
     with _ | r1
@@ -564,12 +564,12 @@ theorem stmt_case {E : SpEnv} {name : String} {inh : List Nat} {ps : List (List 
     (hws : ∀ q ∈ ps.headD [], ∃ r ∈ E.Res name, r.1 ≤ q ∧ q + 32 ≤ r.2)
     (hrest : ∀ env' w1, Kept (fun b => InWords inh b ∨ InRanges (E.Res name) b) w w1 →
       ∀ r', (F inh ps.tail env' rest).exec E.I w1 = some r' →
-        ∃ out, ExecSpBody E name inh env' ss' w1 out ∧
+        ∃ out, ExecSpBody E (ExecSp E) name inh env' ss' w1 out ∧
           (out = r' ∨ out = .error (.panic spillClobbered)))
     (h : ((guarded (inh ++ ps.headD []) (runInst E.c env s.inst)) >>= fun vals =>
         Fe.Sonatina.bind env s.dsts vals >>= fun env' => F inh ps.tail env' rest).exec
           E.I w = some r) :
-    ∃ out, ExecSpBody E name inh env (s :: ss') w out ∧
+    ∃ out, ExecSpBody E (ExecSp E) name inh env (s :: ss') w out ∧
       (out = r ∨ out = .error (.panic spillClobbered)) := by
   rw [Fe.M.exec_bind] at h
   rcases hx : (guarded (inh ++ ps.headD []) (runInst E.c env s.inst)).exec E.I w with _ | r1
@@ -618,14 +618,14 @@ theorem call_case {E : SpEnv} {name : String} {inh : List Nat} {ps : List (List 
         ∃ r', ExecSp E inh' g vs w r' ∧ (r' = r ∨ r' = .error (.panic spillClobbered)))
     (hrest : ∀ vals w1 env', (Fe.Sonatina.bind env s.dsts vals).exec E.I w1 = some (.ok (env', w1)) →
       ∀ r', (F inh ps.tail env' rest).exec E.I w1 = some r' →
-        ∃ out, ExecSpBody E name inh env' ss' w1 out ∧
+        ∃ out, ExecSpBody E (ExecSp E) name inh env' ss' w1 out ∧
           (out = r' ∨ out = .error (.panic spillClobbered)))
     (h : ((guarded (inh ++ ps.headD []) (do
           let vs ← args.mapM (evalOperand env)
           G (inh ++ ps.headD []) g vs)) >>= fun vals =>
         Fe.Sonatina.bind env s.dsts vals >>= fun env' => F inh ps.tail env' rest).exec
           E.I w = some r) :
-    ∃ out, ExecSpBody E name inh env (s :: ss') w out ∧
+    ∃ out, ExecSpBody E (ExecSp E) name inh env (s :: ss') w out ∧
       (out = r ∨ out = .error (.panic spillClobbered)) := by
   have hinh' : ∀ x ∈ inh ++ ps.headD [], ∀ q ∈ E.FP g, q.2 ≤ x ∨ x + 32 ≤ q.1 := fun x hx q hq => by
     rcases List.mem_append.mp hx with hx | hx
@@ -788,7 +788,7 @@ structure BodyK {plan : SpillPlan} {m : Module} {E : SpEnv} {res fp : RangeTable
 def BodyConcl {plan : SpillPlan} {m : Module} {E : SpEnv} {res fp : RangeTable}
     {H : BridgeHyp plan m E res fp} {inh : List Nat} {ps : List (List Nat)} {L : List Stmt}
     (K : BodyK H inh ps L) (env : Env) (w : World) (r : Except (Exit World) (Env × World)) : Prop :=
-  ∃ out, ExecSpBody E K.name inh env (origs K.Q) w out ∧
+  ∃ out, ExecSpBody E (ExecSp E) K.name inh env (origs K.Q) w out ∧
     (out = r ∨ out = .error (.panic spillClobbered))
 
 theorem operand_beq_self (o : Operand) : (o == o) = true := by
@@ -1058,7 +1058,7 @@ structure BlocksK (inh : List Nat) (fi : Func) where
 def BlocksMotive (F : List Nat → Func → Env → Option Nat → Nat → FeM (List Val)) : Prop :=
   ∀ inh fi env prev id (K : BlocksK (plan := plan) (m := m) (E := E) inh fi) w r,
     (F inh fi env prev id).exec E.I w = some r →
-      ∃ out, ExecSpBlocks E K.f inh env prev id w out ∧
+      ∃ out, ExecSpBlocks E (ExecSp E) K.f inh env prev id w out ∧
         (out = r ∨ out = .error (.panic spillClobbered))
 
 theorem body_adm : Lean.Order.admissible (BodyMotive H) := by
@@ -1098,27 +1098,27 @@ theorem blocks_adm : Lean.Order.admissible (BlocksMotive (plan := plan) (m := m)
   exact Lean.Order.admissible_pi_apply (β := fun _ => Func → Env → Option Nat → Nat → FeM (List Val))
     (fun inh G => ∀ fi env prev id (K : BlocksK (plan := plan) (m := m) (E := E) inh fi) w r,
       (G fi env prev id).exec E.I w = some r →
-        ∃ out, ExecSpBlocks E K.f inh env prev id w out ∧
+        ∃ out, ExecSpBlocks E (ExecSp E) K.f inh env prev id w out ∧
           (out = r ∨ out = .error (.panic spillClobbered))) fun inh =>
     Lean.Order.admissible_pi_apply (β := fun _ => Env → Option Nat → Nat → FeM (List Val))
       (fun fi G => ∀ env prev id (K : BlocksK (plan := plan) (m := m) (E := E) inh fi) w r,
         (G env prev id).exec E.I w = some r →
-          ∃ out, ExecSpBlocks E K.f inh env prev id w out ∧
+          ∃ out, ExecSpBlocks E (ExecSp E) K.f inh env prev id w out ∧
             (out = r ∨ out = .error (.panic spillClobbered))) fun fi =>
       Lean.Order.admissible_pi_apply (β := fun _ => Option Nat → Nat → FeM (List Val))
         (fun env G => ∀ prev id (K : BlocksK (plan := plan) (m := m) (E := E) inh fi) w r,
           (G prev id).exec E.I w = some r →
-            ∃ out, ExecSpBlocks E K.f inh env prev id w out ∧
+            ∃ out, ExecSpBlocks E (ExecSp E) K.f inh env prev id w out ∧
               (out = r ∨ out = .error (.panic spillClobbered))) fun env =>
         Lean.Order.admissible_pi_apply (β := fun _ => Nat → FeM (List Val))
           (fun prev G => ∀ id (K : BlocksK (plan := plan) (m := m) (E := E) inh fi) w r,
             (G id).exec E.I w = some r →
-              ∃ out, ExecSpBlocks E K.f inh env prev id w out ∧
+              ∃ out, ExecSpBlocks E (ExecSp E) K.f inh env prev id w out ∧
                 (out = r ∨ out = .error (.panic spillClobbered))) fun prev =>
           Lean.Order.admissible_pi_apply (β := fun _ => FeM (List Val))
             (fun id G => ∀ (K : BlocksK (plan := plan) (m := m) (E := E) inh fi) w r,
               G.exec E.I w = some r →
-                ∃ out, ExecSpBlocks E K.f inh env prev id w out ∧
+                ∃ out, ExecSpBlocks E (ExecSp E) K.f inh env prev id w out ∧
                   (out = r ∨ out = .error (.panic spillClobbered)))
             fun id => Lean.Order.admissible_pi _ fun K => admissible_execIn E.I _
 
@@ -1171,7 +1171,7 @@ theorem body_step (F : List Nat → List (List Nat) → Env → List Stmt → Fe
       have hrest : ∀ env' w1 r', (F inh ps.tail env'
           (stmtStores (planOf plan name).words s0 ++
             List.flatMap (Item.stmts (planOf plan name).words) Q')).exec E.I w1 = some r' →
-          ∃ out, ExecSpBody E name inh env' (origs Q') w1 out ∧
+          ∃ out, ExecSpBody E (ExecSp E) name inh env' (origs Q') w1 out ∧
             (out = r' ∨ out = .error (.panic spillClobbered)) := by
         intro env' w1 r' hr'
         have hsafe' : Block.stmtsOk (Func.instrument (planOf plan name).words f)
@@ -1269,7 +1269,7 @@ theorem func_step (F3 : List Nat → Func → Env → Option Nat → Nat → FeM
             rw [instrument_eq] at hh
             simpa [List.head?_map] using hh
           obtain ⟨e0, he0, rfl⟩ := Option.map_eq_some_iff.mp hh'
-          exact ⟨out, ExecSp.run (by rw [H.hm]; exact hf) he0 hb hblocks, hrel⟩
+          exact ⟨out, ExecSp.run ⟨f, e0, env₀, by rw [H.hm]; exact hf, he0, hb, hblocks⟩, hrel⟩
   rcases guarded_exec hr with ⟨vals, w', hx, hkept, rfl⟩ | ⟨e, hx, rfl⟩ | ⟨vals, w', hx, hne, rfl⟩
   · exact core _ hx
   · exact core _ hx
@@ -1304,7 +1304,7 @@ theorem blocks_step (F : List Nat → List (List Nat) → Env → List Stmt → 
   obtain ⟨name, f, hf, hfi, hinh⟩ := K
   subst hfi
   have hn : f.name = name := by simpa using List.find?_some hf
-  show ∃ out, ExecSpBlocks E f inh env prev id w out ∧ _
+  show ∃ out, ExecSpBlocks E (ExecSp E) f inh env prev id w out ∧ _
   beta_reduce at hr
   rw [instrument_block?] at hr
   rcases hbl : f.block? id with _ | b0
@@ -1347,8 +1347,8 @@ theorem blocks_step (F : List Nat → List (List Nat) → Env → List Stmt → 
                 · obtain ⟨st, hst, rfl⟩ := List.mem_map.mp hit
                   exact ItemOk.of_store (edgeStores_isStore hst),
             (flatten_blockQ _ _ _ _).symm.trans rfl, hsafe, hpsw, hinh⟩ w rb₂ hbody
-        have hout : ExecSpBody E name inh env₁ b0.body w out := by simpa [origs_blockQ] using hout
-        have hout : ExecSpBody E f.name inh env₁ b0.body w out := by rw [hn]; exact hout
+        have hout : ExecSpBody E (ExecSp E) name inh env₁ b0.body w out := by simpa [origs_blockQ] using hout
+        have hout : ExecSpBody E (ExecSp E) f.name inh env₁ b0.body w out := by rw [hn]; exact hout
         have hen' : (enter env prev b0).exec E.I w = some (.ok (env₁, w)) := hen
         rcases rb₂ with e | ⟨env₂, w₂⟩
         · simp only [Option.some.injEq] at hr
