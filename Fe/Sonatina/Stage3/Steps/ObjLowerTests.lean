@@ -356,6 +356,86 @@ func private %c(v0.i1) -> i256 {
   "func private %f(v0.objref<objref<i256>>) {\n    block0:\n        v1.objref<i256> = obj.load v0;\n        return;\n}\n"
   "func private %f(v0.**i256) {\n    block0:\n        v1.*i256 = mload v0 *i256;\n        return;\n}\n"
 
+/-! ## Review 79
+
+F1: a call of a function whose signature holds a reference, from a statement that names none.  The callee
+returns an out-of-bounds `obj.index` (an integer in the input, a pointer in the output) into an `i256` of
+an unchanged caller, which adds it to a pointer, subtracts it, and loads: every run of the input stops, and
+every run of the output is `ub`.  F2: a function with two definitions of one id, which `hPre` rejects
+(the old check skipped it for an unchanged function). -/
+
+def f1Pre : String := "
+func private %g() -> objref<i256> {
+    block0:
+        v0.objref<[i256; 2]> = obj.alloc [i256; 2];
+        v1.objref<i256> = obj.index v0 3618502788666131106986593281521497120414687020801267626233049500247285301248.i256;
+        return v1;
+}
+
+func private %main() {
+    block0:
+        v0.*i256 = alloca i256;
+        mstore v0 42.i256 i256;
+        v1.i256 = call %g;
+        v2.i256 = add v0 v1;
+        v3.i256 = sub v2 v1;
+        v4.i256 = mload v3 i256;
+        return;
+}
+"
+
+def f1Post : String := "
+func private %g() -> *i256 {
+    block0:
+        v0.*[i256; 2] = alloca [i256; 2];
+        v1.*i256 = gep v0 0.i64 3618502788666131106986593281521497120414687020801267626233049500247285301248.i256;
+        return v1;
+}
+
+func private %main() {
+    block0:
+        v0.*i256 = alloca i256;
+        mstore v0 42.i256 i256;
+        v1.i256 = call %g;
+        v2.i256 = add v0 v1;
+        v3.i256 = sub v2 v1;
+        v4.i256 = mload v3 i256;
+        return;
+}
+"
+
+#guard rejects "main" "a call's arguments or results differ in type from the callee's" [] [] f1Pre f1Post
+-- the callee's result declared at its own type, but used at an integer: the variable is a reference, and
+-- `add` of it is refused
+#guard rejects "main" "a reference in an instruction the pass does not lower" [] []
+  (replaceOnce f1Pre "v1.i256 = call %g;" "v1.objref<i256> = call %g;")
+  (replaceOnce f1Post "v1.i256 = call %g;" "v1.*i256 = call %g;")
+-- a call with the wrong number of arguments to a callee with a plain signature
+#guard rejects "main" "a call's argument count is not the callee's parameter count" [] []
+  "func private %h(v0.i256) -> i256 {\n    block0:\n        return v0;\n}\n
+func private %main() {\n    block0:\n        v1.i256 = call %h;\n        return;\n}\n"
+  "func private %h(v0.i256) -> i256 {\n    block0:\n        return v0;\n}\n
+func private %main() {\n    block0:\n        v1.i256 = call %h;\n        return;\n}\n"
+
+def f2 : String := "
+func private %bad(v0.i256, v0.i256) -> i256 {
+    block0:
+        v1.i256 = add v0 v0;
+        return v1;
+}
+"
+
+-- an unchanged function with a duplicate definition
+#guard rejects "bad" "the input is not in strict SSA form" [] [] f2 f2
+#guard rejects "bad" "the input is not in strict SSA form" [] []
+  "func private %bad(v0.i256, v0.objref<i256>) -> i256 {\n    block0:\n        v1.i256 = add v0 v0;\n        return v1;\n}\n"
+  "func private %bad(v0.i256, v0.*i256) -> i256 {\n    block0:\n        v1.i256 = add v0 v0;\n        return v1;\n}\n"
+-- the same over a struct table that holds a reference: refused at the head, whatever the function
+#guard why rTypes rTypes
+  "func private %bad(v0.i256, v0.@R) -> i256 {\n    block0:\n        v1.i256 = extract_value v0 0.i256;\n        return v1;\n}\n"
+  "func private %bad(v0.i256, v0.@R) -> i256 {\n    block0:\n        v1.i256 = extract_value v0 0.i256;\n        return v1;\n}\n"
+  == some "the struct table holds an objref the pass leaves"
+
 /-! ## Real sections (corpus v18, `-O0`)
 
 Every function of the runtime and init sections of the fixtures, around the step: the pairs the step
@@ -532,5 +612,57 @@ example : secCheckUpdate (kSec { kFPost with blocks := [⟨0, [],
 /-- The signature keeps the `objref`: refused. -/
 example : secCheckUpdate (kSec { kFPost with params := [(0, .objRef (.struct "S")), (1, .int 256)] })
     [kFPre] = false := by decide +kernel
+
+/-! ### Review 79, in the kernel
+
+The sections of F1 as terms, and the checker the soundness theorem is about, evaluated by the kernel:
+neither the pair nor its update form is accepted, so `secRefines_of_whySec` is not applied to it. -/
+
+def bigIdx : Nat := 2 ^ 251
+
+def kGPre : HFunc :=
+  ⟨"g", [], [.objRef (.int 256)],
+    [⟨0, [],
+      [⟨[(0, .objRef (.array (.int 256) 2))], .objAlloc (.array (.int 256) 2)⟩,
+       ⟨[(1, .objRef (.int 256))], .objIndex (.array (.int 256) 2) (.var 0) (.imm 256 bigIdx)⟩],
+      .base (.ret [.var 1])⟩]⟩
+
+def kGPost : HFunc :=
+  ⟨"g", [], [.ptr (.int 256)],
+    [⟨0, [],
+      [⟨[(0, .ptr (.array (.int 256) 2))], .base (.alloca (.array (.int 256) 2))⟩,
+       ⟨[(1, .ptr (.int 256))], .gep (.ptr (.array (.int 256) 2)) (.var 0) [.imm 64 0, .imm 256 bigIdx]⟩],
+      .base (.ret [.var 1])⟩]⟩
+
+def kMainF1 : HFunc :=
+  ⟨"main", [], [],
+    [⟨0, [],
+      [⟨[(0, .ptr (.int 256))], .base (.alloca (.int 256))⟩,
+       ⟨[], .base (.mstore (.var 0) (.imm 256 42) (.int 256))⟩,
+       ⟨[(1, .int 256)], .base (.call "g" [])⟩,
+       ⟨[(2, .int 256)], .base (.bin .add (.var 0) (.var 1))⟩,
+       ⟨[(3, .int 256)], .base (.bin .sub (.var 2) (.var 1))⟩,
+       ⟨[(4, .int 256)], .base (.mload (.var 3) (.int 256))⟩],
+      .base .evmStop⟩]⟩
+
+def kSecF1 (g : HFunc) : HSection := ⟨⟨[], [g, kMainF1], none, []⟩, "main", []⟩
+
+/-- F1: the pair is refused, at `main`, as a call that changes a type. -/
+theorem f1_not_accepted : whySec (kSecF1 kGPre) (kSecF1 kGPost) =
+    some "main: a call's arguments or results differ in type from the callee's" := by
+  decide +kernel
+
+theorem f1_not_accepted_update : secCheckUpdate (kSecF1 kGPost) [kGPre] = false := by
+  decide +kernel
+
+/-- F2: a function with two definitions of an id is refused, changed or not. -/
+def kBad : HFunc :=
+  ⟨"bad", [(0, .int 256), (0, .int 256)], [.int 256],
+    [⟨0, [], [⟨[(1, .int 256)], .base (.bin .add (.var 0) (.var 0))⟩], .base (.ret [.var 1])⟩]⟩
+
+theorem f2_not_accepted :
+    whySec ⟨⟨[], [kMain, kBad], none, []⟩, "main", []⟩ ⟨⟨[], [kMain, kBad], none, []⟩, "main", []⟩ =
+      some "bad: the input is not in strict SSA form" := by
+  decide +kernel
 
 end Fe.Sonatina.Stage3.Place.ObjLower.Tests
