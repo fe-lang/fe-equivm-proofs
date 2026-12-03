@@ -10,6 +10,8 @@ proved, `Rules` becomes a theorem, and the parameter goes.
 
 * `truncNuwPtr`: `trunc_nuw` of a pointer to a narrow integer is `ub`; on integers it is as it was.  So
   the pass's `or x 0` for `trunc_nuw x iN` (the check dropped) is a refinement.
+* `ctzFork`: `ctz` on an environment whose fork is not Osaka exits as `clz` does there (with the trap); on
+  Osaka it is as it was.  So the pass's lowering of `ctz` through `clz` is a refinement on both.
 * `narrowLoad`: a typed load at a narrow integer type (or `i1`) of the 32 cells that are exactly the
   fragments of one pointer is `ub` (`none`); any other load of the cells gives the integer of their bytes
   if it fits the type, as the 256-bit load of the same cells gives that integer.  So the pass's rewrite
@@ -33,9 +35,16 @@ def TruncNuwPtr : Prop :=
     (narrow n = true ∨ n = 1) → H.evalOp e a = some (.ptr b o) →
       H.stepInst c I e st (.truncNuw a (.int n)) = .ub
 
+/-- `ctz` before Osaka is what `clz` is there: the trap. -/
+def CtzFork : Prop :=
+  ∀ (c : H.Ctx) (I : ExecutionEnv) (e : HEnv) (st : H.State) (a : Operand),
+    I.header.fork ≠ .Osaka →
+      H.stepInst c I e st (.base (.ctz a)) = H.stepInst c I e st (.base (.clz a))
+
 /-- The rules of H that `chain-h-narrow` adds. -/
 structure Rules : Prop where
   narrowLoad : NarrowLoad
   truncNuwPtr : TruncNuwPtr
+  ctzFork : CtzFork
 
 end Fe.Sonatina.Stage3.Place.EvmLeg

@@ -32,8 +32,7 @@ stay in place, widened; narrow `not` is `xor` with the mask; `sext` is `shl (256
 What this tier rejects, with the reason: signed comparisons, `sar`, `neg`, division and `clz` on narrow
 values, `mload` at a narrow type and `trunc_nuw` (both undecided), `mstore` at `i1`, a changed struct
 table (tier 2), the signed overflow operations, `evm_sdiv`/`evm_smod` (the pass copies them to a new
-id), `bswap`, `evm_code_load` (an added `alloca`), `ctz` (the pass lowers it through `clz`, which H traps
-on before Osaka: **not provable as H stands**), `select` (the pass lowers it to `xor`/`and`/`xor`, which
+id), `evm_code_load` (an added `alloca`), `select` (the pass lowers it to `xor`/`and`/`xor`, which
 drops a pointer's origin: **not provable as H stands**), generic division (stuck in H), `sat`.
 
 The input must be well typed for H (`inPlaceWhy` and the windows): an ill-typed narrow program is
@@ -233,7 +232,7 @@ def inPlaceWhy (structs : List (String × List Ty)) (M : HModule) (D : List (Nat
   | .base (.clz a) =>
     if bits a == some 256 && one word then none
     else some "a clz of a narrow or ill-typed operand (tier 3)"
-  | .base (.ctz _) => some "ctz (lowered through clz, which H traps on before Osaka)"
+  | .base (.ctz _) => some "a ctz outside the tier (an operand that is not narrow or 256 bits, or an i1)"
   | .base (.ovf _ _ _) => some "an overflow operation outside uaddo and usubo at 256 bits"
   | .base (.sat ..) => some "a saturating operation"
   | .base (.select ..) => some "select (lowered to xor/and/xor, which drops a pointer's origin)"
@@ -359,6 +358,9 @@ inductive RK where
   | storeB (a x : Operand)
   /-- `d.iK = bswap a`, `K` one of 16, 32, 64, 128: the network of halving steps (`bsWin`). -/
   | bswapN (d k : Nat) (a : Operand)
+  /-- `d.iK = ctz a`, `K` narrow or 256: `f = xor a (2^K-1)` (`not a` at 256 bits), `b = sub a 1`, `l = and b f`,
+      `c = clz l` and `d' = sub 256 c` (`ctzWin`). -/
+  | ctzW (d k : Nat) (a : Operand)
   /-- `d.i1 = mload a i1`: an `i256` load into a temporary, then `trunc_nuw` of it to `i1`. -/
   | loadB (d : Nat) (a : Operand)
   /-- `d.iN = trunc_nuw x iN` with `x` a word and `N` narrow: `or x 0` (the check is dropped). -/
@@ -556,6 +558,22 @@ def bsWin (k : Nat) : List Nat → Operand → List Nat → List HStmt
     bsBlock k h word i₁ i₂ i₃ i₄ i₅ ++ bsWin k hs (.var i₅) ids
   | _, _, _ => []
 
+/-- The five statements of a `ctz`: the bits below the lowest set bit of the word, `clz` of them, and the
+    difference from 256. -/
+def ctzWin (k : Nat) (word : Operand) (i₁ i₂ i₃ i₄ i₅ : Nat) : List HStmt :=
+  [⟨[(i₁, .int 256)], if k == 256 then .base (.not word) else .base (.bin .xor word (.imm 256 (2 ^ k - 1)))⟩,
+   ⟨[(i₂, .int 256)], .base (.bin .sub word (.imm 256 1))⟩,
+   ⟨[(i₃, .int 256)], .base (.bin .and (.var i₂) (.var i₁))⟩,
+   ⟨[(i₄, .int 256)], .base (.clz (.var i₃))⟩,
+   ⟨[(i₅, .int 256)], .base (.bin .sub (.imm 256 256) (.var i₄))⟩]
+
+/-- A `ctz` of a narrow or 256-bit word is a window. -/
+def classifyCtz (D : List (Nat × Ty)) (d : Nat) (τ : Ty) (a : Operand) : RK :=
+  match opBits D a with
+  | some k =>
+    if (narrow k || k == 256) && decide (τ = .int k) && decide (a ≠ .var d) then .ctzW d k a else .inPlace
+  | none => .inPlace
+
 /-- A `bswap` of a word of a width the network has is a window. -/
 def classifyBswap (D : List (Nat × Ty)) (d : Nat) (τ : Ty) (a : Operand) : RK :=
   match opBits D a with
@@ -625,6 +643,7 @@ def classify (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HS
   | [(d, τ)], .truncNuw x ty => .ok (classifyTN D d τ x ty)
   | [], .base (.mstore a x (.int 1)) => .ok (classifyStoreB D a x)
   | [(d, τ)], .bswap a => .ok (classifyBswap D d τ a)
+  | [(d, τ)], .base (.ctz a) => .ok (classifyCtz D d τ a)
   | [(d, τ)], i => .ok (classifySame D d τ i)
   | _, _ => .ok .inPlace
 
@@ -648,6 +667,7 @@ def RK.winLen : RK → Nat
   | .loadB .. => 2
   | .storeB .. => 2
   | .bswapN _ k _ => 5 * (bsHalves k).length
+  | .ctzW .. => 5
   | .sext _ _ m _ => if m == 256 then 2 else 3
 
 /-- The ids an input statement's results are replaced by, given those of its window, and the replaced
@@ -664,6 +684,7 @@ def RK.renPairs : RK → List Nat → List (Nat × Nat)
   | .truncNuw d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
   | .loadB d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
   | .bswapN d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
+  | .ctzW d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
   | .ovfN _ d f .., ids => match ids with | [_, i, j] => [(d, i), (f, j)] | _ => []
   | .mkAgg .., _ | .ext .., _ | .same .., _ | .loadAgg .., _ | .storeB .., _ => []
   | .extB d .., ids => match ids with | [_, j] => [(d, j)] | _ => []
@@ -679,6 +700,7 @@ def RK.tmpIds : RK → List Nat → List Nat
   | .loadB .., ids => ids.take 1
   | .storeB .., ids => ids.take 1
   | .bswapN .., ids => ids.dropLast
+  | .ctzW .., ids => ids.dropLast
   | _, _ => []
 
 /-- The operand `x` is below `2 ^ t` by an earlier statement of its block, or is an immediate that is. -/
@@ -824,6 +846,8 @@ def expectWins (bnd : List (Nat × Nat)) (ρ : Nat → Nat) : RK → List Nat �
   | .ext d F a k, [d'] =>
     if d' == d then [[⟨[(d, legalTy F)], .extractConst (wop ρ a) k⟩]] else []
   | .same d τ i, [d'] => if d' == d then [[⟨[(d, legalTy τ)], i.legalize (wop ρ)⟩]] else []
+  | .ctzW _ k a, [i₁, i₂, i₃, i₄, i₅] =>
+    if decide [i₁, i₂, i₃, i₄, i₅].Nodup then [ctzWin k (wop ρ a) i₁ i₂ i₃ i₄ i₅] else []
   | .bswapN _ k a, ids =>
     if ids.length == 5 * (bsHalves k).length && decide ids.Nodup then
       [bsWin k (bsHalves k) (wop ρ a) ids]

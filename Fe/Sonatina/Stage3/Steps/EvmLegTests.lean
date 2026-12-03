@@ -19,7 +19,7 @@ shifts, unsigned comparisons, `not`, `mstore`, `sext` and `uaddo`/`usubo`/`umulo
 Rejected: a mask dropped where nothing bounds the value; a mask omitted after a `shr` in another block
 or after a bound that is too wide; a sign-extending `zext`; an immediate widened with another value;
 a narrow `trunc` result used with no mask; a `uaddo`/`usubo` with a wrong flag; narrow signed
-comparisons, `ctz`, `select`, `evm_code_load`, `sext` from an `i1`, the signed overflow
+comparisons, `select`, `evm_code_load`, `sext` from an `i1`, the signed overflow
 operations; an ill-typed input (a comparison of
 two widths, a call argument of another width, an `mstore` of another width); a new id that is an input
 id; a replaced id named in the output; statements, terminators and phi operands changed; a parameter
@@ -1034,7 +1034,7 @@ func private %f(v0.i256) -> i256 {
         return v1;
 }
 "
-#guard rejects "clz" noTypes [ctzPre] "
+def ctzPost : String := "
 func private %f(v0.i256) -> i256 {
     block0:
         v3.i256 = not v0;
@@ -1045,6 +1045,33 @@ func private %f(v0.i256) -> i256 {
         return v9;
 }
 "
+#guard accepts noTypes [ctzPre] ctzPost
+#guard rejects "window differs" noTypes [ctzPre] (ctzPost.replace "and v5 v3" "and v3 v5")
+#guard rejects "window differs" noTypes [ctzPre] (ctzPost.replace "sub v0 1.i256" "add v0 1.i256")
+#guard rejects "window differs" noTypes [ctzPre] (ctzPost.replace "sub 256.i256 v7" "sub 255.i256 v7")
+
+-- narrow `ctz`: the complement within the width is `xor` with the mask
+def ctzNPre : String := "
+func private %f(v0.i64) -> i64 {
+    block0:
+        v1.i64 = ctz v0;
+        return v1;
+}
+"
+def ctzNPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v2.i256 = xor v0 18446744073709551615.i256;
+        v3.i256 = sub v0 1.i256;
+        v4.i256 = and v3 v2;
+        v5.i256 = clz v4;
+        v6.i256 = sub 256.i256 v5;
+        return v6;
+}
+"
+#guard accepts noTypes [ctzNPre] ctzNPost
+#guard rejects "window differs" noTypes [ctzNPre] (ctzNPost.replace "18446744073709551615" "4294967295")
+#guard rejects "window differs" noTypes [ctzNPre] (ctzNPost.replace "xor v0" "xor v3")
 
 -- an unchanged full-width `clz` is in place (the pass leaves it; H traps on both sides before Osaka)
 def clzPre : String := "

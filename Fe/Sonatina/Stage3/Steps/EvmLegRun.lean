@@ -4,6 +4,7 @@ import Fe.Sonatina.Stage3.Steps.EvmLegMul
 import Fe.Sonatina.Stage3.Steps.EvmLegAggSim
 import Fe.Sonatina.Stage3.Steps.EvmLegNarrow
 import Fe.Sonatina.Stage3.Steps.EvmLegBswap
+import Fe.Sonatina.Stage3.Steps.EvmLegCtz
 import Fe.Sonatina.Stage3.Steps.EvmLegDiv
 import Fe.Sonatina.Stage3.Steps.EvmLegLoad
 import Fe.Sonatina.Stage3.Steps.EvmLegNuw
@@ -281,6 +282,17 @@ theorem win_bswapN {bnd : List (Nat × Nat)} {ρ : Nat → Nat} {d k : Nat} {a :
     refine ⟨hc.1, hc.2, body'.drop (5 * (bsHalves k).length), ?_, rfl⟩
     rw [← hmem, List.take_append_drop]
   · simp at hmem
+
+theorem win_ctzW {bnd : List (Nat × Nat)} {ρ : Nat → Nat} {d k : Nat} {a : Operand}
+    {ids : List Nat} {body' : List HStmt}
+    (hmem : body'.take 5 ∈ expectWins bnd ρ (.ctzW d k a) ids) :
+    ∃ i₁ i₂ i₃ i₄ i₅ rest', ids = [i₁, i₂, i₃, i₄, i₅] ∧ [i₁, i₂, i₃, i₄, i₅].Nodup ∧
+      body' = ctzWin k (wop ρ a) i₁ i₂ i₃ i₄ i₅ ++ rest' ∧ body'.drop 5 = rest' := by
+  rcases ids with _ | ⟨i₁, _ | ⟨i₂, _ | ⟨i₃, _ | ⟨i₄, _ | ⟨i₅, _ | ⟨i₆, ids⟩⟩⟩⟩⟩⟩ <;>
+    simp only [expectWins] at hmem <;> try simp at hmem
+  obtain ⟨hc, hmem⟩ := hmem
+  refine ⟨i₁, i₂, i₃, i₄, i₅, body'.drop 5, rfl, by simpa using hc, ?_, rfl⟩
+  rw [← hmem, List.take_append_drop]
 
 theorem win_storeB {bnd : List (Nat × Nat)} {ρ : Nat → Nat} {a x : Operand} {ids : List Nat}
     {body' : List HStmt} (hmem : body'.take 2 ∈ expectWins bnd ρ (.storeB a x) ids) :
@@ -773,6 +785,32 @@ theorem body_sim (hrl : Rules) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : Execution
               (fun t' htt => ht t' (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
               (fun w hw' => hout w (List.mem_append_right _ hw'))
               hrestD hrestTy hE₁ hB₁ hr₁
+
+      | ctzW d k a =>
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        have hnd' : r'.tmp.Nodup := by
+          rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
+        obtain ⟨hsd, hsi, ha, hk, -⟩ := classify_ctzW hcl
+        obtain ⟨hdl, hdk⟩ := hsD (d, .int k) (by simp [hsd])
+        have hwl : (RK.ctzW d k a).winLen = 5 := rfl
+        rw [hwl] at hids hmem hrec
+        obtain ⟨i₁, i₂, i₃, i₄, i₅, rest', rfl, hnodup, hb, hdrop⟩ := win_ctzW hmem
+        rw [hdrop] at hrec
+        subst hb
+        have hρd : renId m d = i₅ := hR.ren (d, i₅) (hr _ (by rw [hreq]; simp [RK.renPairs]))
+        have htmp : ∀ t ∈ [i₁, i₂, i₃, i₄], ∀ y ∈ D.map (·.1), renId m y ≠ t := by
+          intro t htm y hy
+          refine hR.tmp t (ht t ?_) y hy
+          rcases (by simpa using htm : t = i₁ ∨ t = i₂ ∨ t = i₃ ∨ t = i₄) with rfl | rfl | rfl | rfl <;>
+            (rw [hreq]; simp [RK.tmpIds])
+        have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
+          ctzW_sim hrl.ctzFork hR.inj hsd hsi ha hk hdl hdk hρd hnodup htmp hE hB h
+        exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
+          body_sim hrl hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+            (fun p hp => hr p (by rw [hreq]; simp [hp]))
+            (fun t' htt => ht t' (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
+            (fun w hw' => hout w (List.mem_append_right _ hw'))
+            hrestD hrestTy hE₁ hB₁ hr₁
 
       | sext d k mm a =>
         obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
