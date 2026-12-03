@@ -1,4 +1,4 @@
-import Fe.Sonatina.Stage3.Steps.EvmLeg
+import Fe.Sonatina.Stage3.Steps.EvmLegSec
 import Fe.Sonatina.H.Parse
 
 /-!
@@ -14,12 +14,12 @@ Accepted: a signature, phi, immediate and pointer-type widening; `zext` of `iN` 
 from a 256-bit and from a narrow value, and with the mask omitted after a `shr`, an `and` and a
 `zext` of an `i1` in its own block; `uaddo`, `usubo`; a call with a widened immediate; an `evm_*`
 operation on a narrow value; stable aggregates in place; narrow arithmetic, bitwise operations,
-shifts, unsigned comparisons, `not`, `mstore`, `sext` and `uaddo`/`usubo`/`umulo` (tier C); a `br_table` and an `evm_revert_word`.
+shifts, unsigned comparisons, `not`, `mstore`, `sext` and `uaddo`/`usubo`/`umulo` (tier C); `evm_udivo`; a `br_table` and an `evm_revert_word`.
 
 Rejected: a mask dropped where nothing bounds the value; a mask omitted after a `shr` in another block
 or after a bound that is too wide; a sign-extending `zext`; an immediate widened with another value;
 a narrow `trunc` result used with no mask; a `uaddo`/`usubo` with a wrong flag; narrow signed
-comparisons, narrow `mload`, `ctz`, `select`, `evm_code_load`, `sext` from an `i1`, the signed overflow
+comparisons, `select`, `evm_code_load`, `sext` from an `i1`, the signed overflow
 operations; an ill-typed input (a comparison of
 two widths, a call argument of another width, an `mstore` of another width); a new id that is an input
 id; a replaced id named in the output; statements, terminators and phi operands changed; a parameter
@@ -48,14 +48,14 @@ def outOf (types : List String) (post : String) : HFunc :=
 /-- Why the first function of the input, `fns`, legalizes to `post` is rejected, if it is. -/
 def why (types : List String) (fns : List String) (post : String) : Option String :=
   let M := modOf types fns
-  whyFunc M (M.funcs.head?.getD default) (outOf types post)
+  whyFuncFull M M.structs (M.funcs.head?.getD default) (outOf types post)
 
 def has (s sub : String) : Bool := (s.splitOn sub).length > 1
 
 /-- The pair is accepted by `checkFunc` and `whyFunc`. -/
 def accepts (types : List String) (fns : List String) (post : String) : Bool :=
   let M := modOf types fns
-  (checkFunc M (M.funcs.head?.getD default) (outOf types post) &&
+  (checkFuncFull M M.structs (M.funcs.head?.getD default) (outOf types post) &&
       (why types fns post).isNone) ||
     dbgTrace s!"rejected: {repr (why types fns post)}" fun _ => false
 
@@ -63,7 +63,7 @@ def accepts (types : List String) (fns : List String) (post : String) : Bool :=
 def rejects (r : String) (types : List String) (fns : List String) (post : String) : Bool :=
   let M := modOf types fns
   let w := why types fns post
-  (!checkFunc M (M.funcs.head?.getD default) (outOf types post) && w.any (has · r)) ||
+  (!checkFuncFull M M.structs (M.funcs.head?.getD default) (outOf types post) && w.any (has · r)) ||
     dbgTrace s!"expected {repr r}, got {repr w}" fun _ => false
 
 def noTypes : List String := []
@@ -789,13 +789,328 @@ func private %f(v0.*i64) -> i64 {
         return v1;
 }
 "
-#guard rejects "narrow typed load" noTypes [narrowLoadPre] "
+-- a narrow typed load is an `i256` one of the same cells (it differs only where the input is `ub`,
+-- under the rule that a narrow load of the bytes of a pointer is `ub`)
+#guard accepts noTypes [narrowLoadPre] "
 func private %f(v0.*i256) -> i256 {
     block0:
         v1.i256 = mload v0 i256;
         return v1;
 }
 "
+-- the type left narrow, or the result id replaced
+#guard rejects "statement" noTypes [narrowLoadPre] "
+func private %f(v0.*i256) -> i256 {
+    block0:
+        v1.i256 = mload v0 i64;
+        return v1;
+}
+"
+#guard rejects "window differs" noTypes [narrowLoadPre] "
+func private %f(v0.*i256) -> i256 {
+    block0:
+        v2.i256 = mload v0 i256;
+        return v2;
+}
+"
+-- an `i1` typed load is an `i256` load, then `trunc_nuw` to `i1`
+def i1LoadPre : String := "
+func private %f(v0.*i1) -> i1 {
+    block0:
+        v1.i1 = mload v0 i1;
+        return v1;
+}
+"
+#guard accepts noTypes [i1LoadPre] "
+func private %f(v0.*i1) -> i1 {
+    block0:
+        v5.i256 = mload v0 i256;
+        v6.i1 = trunc_nuw v5 i1;
+        return v6;
+}
+"
+-- the `trunc_nuw` missing, or to another type
+#guard rejects "window differs" noTypes [i1LoadPre] "
+func private %f(v0.*i1) -> i1 {
+    block0:
+        v5.i256 = mload v0 i256;
+        v6.i1 = bitcast v5 i1;
+        return v6;
+}
+"
+
+def truncNuwPre : String := "
+func private %f(v0.i256) -> i64 {
+    block0:
+        v1.i64 = trunc_nuw v0 i64;
+        return v1;
+}
+"
+-- `trunc_nuw` of a word to a narrow integer drops the check: `or x 0` (the input is `ub` where a bit is
+-- lost, and where `x` is a pointer)
+#guard accepts noTypes [truncNuwPre] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v5.i256 = or v0 0.i256;
+        return v5;
+}
+"
+-- a mask where the check was, the result id kept, the instruction left narrow
+#guard rejects "window differs" noTypes [truncNuwPre] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v5.i256 = and v0 18446744073709551615.i256;
+        return v5;
+}
+"
+#guard rejects "new id" noTypes [truncNuwPre] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i256 = or v0 0.i256;
+        return v1;
+}
+"
+-- to `i1` it stays, on a word
+#guard accepts noTypes ["
+func private %f(v0.i256) -> i1 {
+    block0:
+        v1.i1 = trunc_nuw v0 i1;
+        return v1;
+}
+"] "
+func private %f(v0.i256) -> i1 {
+    block0:
+        v1.i1 = trunc_nuw v0 i1;
+        return v1;
+}
+"
+-- of a narrow operand it is outside the tier
+#guard rejects "trunc_nuw" noTypes ["
+func private %f(v0.i64) -> i8 {
+    block0:
+        v1.i8 = trunc_nuw v0 i8;
+        return v1;
+}
+"] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v5.i256 = or v0 0.i256;
+        return v5;
+}
+"
+
+-- narrow `sar`: the sign extension shifted, then masked
+def sarPre : String := "
+func private %f(v0.i64, v1.i64) -> i64 {
+    block0:
+        v2.i64 = sar v0 v1;
+        return v2;
+}
+"
+def sarPost : String := "
+func private %f(v0.i256, v1.i256) -> i256 {
+    block0:
+        v3.i256 = shl 192.i256 v1;
+        v4.i256 = sar 192.i256 v3;
+        v5.i256 = sar v0 v4;
+        v6.i256 = and v5 18446744073709551615.i256;
+        return v6;
+}
+"
+#guard accepts noTypes [sarPre] sarPost
+#guard rejects "window differs" noTypes [sarPre] (sarPost.replace "sar 192.i256 v3" "shr 192.i256 v3")
+#guard rejects "window differs" noTypes [sarPre] (sarPost.replace "sar v0 v4" "sar v4 v0")
+#guard rejects "window differs" noTypes [sarPre] (sarPost.replace "shl 192" "shl 191")
+
+-- `bswap`: a halving step per half, five statements each
+def bswap16Pre : String := "
+func private %f(v0.i16) -> i16 {
+    block0:
+        v1.i16 = bswap v0;
+        return v1;
+}
+"
+def bswap16Post : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v2.i256 = shr 8.i256 v0;
+        v3.i256 = and v2 255.i256;
+        v4.i256 = and v0 255.i256;
+        v5.i256 = shl 8.i256 v4;
+        v6.i256 = or v3 v5;
+        return v6;
+}
+"
+def bswap64Pre : String := "
+func private %f(v0.i64) -> i64 {
+    block0:
+        v1.i64 = bswap v0;
+        return v1;
+}
+"
+def bswap64Post : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v2.i256 = shr 32.i256 v0;
+        v3.i256 = and v2 4294967295.i256;
+        v4.i256 = and v0 4294967295.i256;
+        v5.i256 = shl 32.i256 v4;
+        v6.i256 = or v3 v5;
+        v7.i256 = shr 16.i256 v6;
+        v8.i256 = and v7 281470681808895.i256;
+        v9.i256 = and v6 281470681808895.i256;
+        v10.i256 = shl 16.i256 v9;
+        v11.i256 = or v8 v10;
+        v12.i256 = shr 8.i256 v11;
+        v13.i256 = and v12 71777214294589695.i256;
+        v14.i256 = and v11 71777214294589695.i256;
+        v15.i256 = shl 8.i256 v14;
+        v16.i256 = or v13 v15;
+        return v16;
+}
+"
+#guard accepts noTypes [bswap16Pre] bswap16Post
+#guard accepts noTypes [bswap64Pre] bswap64Post
+#guard rejects "window differs" noTypes [bswap16Pre] (bswap16Post.replace "255.i256" "256.i256")
+#guard rejects "window differs" noTypes [bswap16Pre] (bswap16Post.replace "shl 8.i256" "shr 8.i256")
+#guard rejects "window differs" noTypes [bswap64Pre] (bswap64Post.replace "shr 16.i256" "shr 8.i256")
+#guard rejects "window differs" noTypes [bswap64Pre] (bswap64Post.replace "or v13 v15" "or v15 v13")
+
+-- narrow signed comparisons: both operands sign-extended, then `slt`/`sgt`; `sge`/`sle` add `is_zero`
+def scmpSltPre : String := "
+func private %f(v0.i64, v1.i64) -> i1 {
+    block0:
+        v2.i1 = slt v0 v1;
+        return v2;
+}
+"
+def scmpSltPost : String := "
+func private %f(v0.i256, v1.i256) -> i1 {
+    block0:
+        v3.i256 = shl 192.i256 v0;
+        v4.i256 = sar 192.i256 v3;
+        v5.i256 = shl 192.i256 v1;
+        v6.i256 = sar 192.i256 v5;
+        v7.i1 = slt v4 v6;
+        return v7;
+}
+"
+def scmpSgtPre : String := "
+func private %f(v0.i64, v1.i64) -> i1 {
+    block0:
+        v2.i1 = sgt v0 v1;
+        return v2;
+}
+"
+def scmpSgtPost : String := "
+func private %f(v0.i256, v1.i256) -> i1 {
+    block0:
+        v3.i256 = shl 192.i256 v0;
+        v4.i256 = sar 192.i256 v3;
+        v5.i256 = shl 192.i256 v1;
+        v6.i256 = sar 192.i256 v5;
+        v7.i1 = sgt v4 v6;
+        return v7;
+}
+"
+def scmpSgePre : String := "
+func private %f(v0.i32, v1.i32) -> i1 {
+    block0:
+        v2.i1 = sge v0 v1;
+        return v2;
+}
+"
+def scmpSgePost : String := "
+func private %f(v0.i256, v1.i256) -> i1 {
+    block0:
+        v3.i256 = shl 224.i256 v0;
+        v4.i256 = sar 224.i256 v3;
+        v5.i256 = shl 224.i256 v1;
+        v6.i256 = sar 224.i256 v5;
+        v7.i1 = slt v4 v6;
+        v8.i1 = is_zero v7;
+        return v8;
+}
+"
+def scmpSlePre : String := "
+func private %f(v0.i32, v1.i32) -> i1 {
+    block0:
+        v2.i1 = sle v0 v1;
+        return v2;
+}
+"
+def scmpSlePost : String := "
+func private %f(v0.i256, v1.i256) -> i1 {
+    block0:
+        v3.i256 = shl 224.i256 v0;
+        v4.i256 = sar 224.i256 v3;
+        v5.i256 = shl 224.i256 v1;
+        v6.i256 = sar 224.i256 v5;
+        v7.i1 = sgt v4 v6;
+        v8.i1 = is_zero v7;
+        return v8;
+}
+"
+#guard accepts noTypes [scmpSltPre] scmpSltPost
+#guard accepts noTypes [scmpSgtPre] scmpSgtPost
+#guard accepts noTypes [scmpSgePre] scmpSgePost
+#guard accepts noTypes [scmpSlePre] scmpSlePost
+#guard rejects "window differs" noTypes [scmpSltPre] (scmpSltPost.replace "slt v4 v6" "slt v6 v4")
+#guard rejects "window differs" noTypes [scmpSltPre] (scmpSltPost.replace "slt v4 v6" "lt v4 v6")
+#guard rejects "window differs" noTypes [scmpSltPre] (scmpSltPost.replace "sar 192.i256 v5" "shr 192.i256 v5")
+#guard rejects "window differs" noTypes [scmpSgePre] (scmpSgePost.replace "slt v4 v6" "sgt v4 v6")
+#guard rejects "window differs" noTypes [scmpSlePre] (scmpSlePost.replace "is_zero v7" "is_zero v4")
+
+-- `evm_mstore8` of a narrow value and narrow `evm_umod` are in place, widened
+#guard accepts noTypes ["
+func private %f(v0.i256, v1.i8) {
+    block0:
+        evm_mstore8 v0 v1;
+        evm_stop;
+}
+"] "
+func private %f(v0.i256, v1.i256) {
+    block0:
+        evm_mstore8 v0 v1;
+        evm_stop;
+}
+"
+#guard accepts noTypes ["
+func private %f(v0.i64, v1.i64) -> i64 {
+    block0:
+        v2.i64 = evm_umod v0 v1;
+        return v2;
+}
+"] "
+func private %f(v0.i256, v1.i256) -> i256 {
+    block0:
+        v2.i256 = evm_umod v0 v1;
+        return v2;
+}
+"
+
+-- `mstore` at `i1` stores the word the `i1` widens to
+def storeBPre : String := "
+func private %f(v0.*i1, v1.i1) {
+    block0:
+        mstore v0 v1 i1;
+        mstore v0 1.i1 i1;
+        evm_stop;
+}
+"
+def storeBPost : String := "
+func private %f(v0.*i1, v1.i1) {
+    block0:
+        v5.i256 = bitcast v1 i256;
+        mstore v0 v5 i256;
+        v6.i256 = bitcast 1.i1 i256;
+        mstore v0 v6 i256;
+        evm_stop;
+}
+"
+#guard accepts noTypes [storeBPre] storeBPost
+#guard rejects "window differs" noTypes [storeBPre] (storeBPost.replace "mstore v0 v5 i256" "mstore v0 v5 i1")
+#guard rejects "window differs" noTypes [storeBPre] (storeBPost.replace "bitcast v1 i256" "zext v1 i256")
 
 def ctzPre : String := "
 func private %f(v0.i256) -> i256 {
@@ -804,7 +1119,7 @@ func private %f(v0.i256) -> i256 {
         return v1;
 }
 "
-#guard rejects "clz" noTypes [ctzPre] "
+def ctzPost : String := "
 func private %f(v0.i256) -> i256 {
     block0:
         v3.i256 = not v0;
@@ -815,6 +1130,33 @@ func private %f(v0.i256) -> i256 {
         return v9;
 }
 "
+#guard accepts noTypes [ctzPre] ctzPost
+#guard rejects "window differs" noTypes [ctzPre] (ctzPost.replace "and v5 v3" "and v3 v5")
+#guard rejects "window differs" noTypes [ctzPre] (ctzPost.replace "sub v0 1.i256" "add v0 1.i256")
+#guard rejects "window differs" noTypes [ctzPre] (ctzPost.replace "sub 256.i256 v7" "sub 255.i256 v7")
+
+-- narrow `ctz`: the complement within the width is `xor` with the mask
+def ctzNPre : String := "
+func private %f(v0.i64) -> i64 {
+    block0:
+        v1.i64 = ctz v0;
+        return v1;
+}
+"
+def ctzNPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v2.i256 = xor v0 18446744073709551615.i256;
+        v3.i256 = sub v0 1.i256;
+        v4.i256 = and v3 v2;
+        v5.i256 = clz v4;
+        v6.i256 = sub 256.i256 v5;
+        return v6;
+}
+"
+#guard accepts noTypes [ctzNPre] ctzNPost
+#guard rejects "window differs" noTypes [ctzNPre] (ctzNPost.replace "18446744073709551615" "4294967295")
+#guard rejects "window differs" noTypes [ctzNPre] (ctzNPost.replace "xor v0" "xor v3")
 
 -- an unchanged full-width `clz` is in place (the pass leaves it; H traps on both sides before Osaka)
 def clzPre : String := "
@@ -846,6 +1188,34 @@ func private %f(v0.i256) -> i256 {
         return v1;
 }
 "
+-- before Osaka H traps at `clz` and `ctz` of every width, but the pass lowers them at `i1` to `is_zero`
+-- (no trap): that shape is not a refinement, and the checker refuses `clz` and `ctz` at `i1`
+#guard rejects "clz of a narrow" noTypes ["
+func private %f(v0.i1) -> i1 {
+    block0:
+        v1.i1 = clz v0;
+        return v1;
+}
+"] "
+func private %f(v0.i1) -> i1 {
+    block0:
+        v1.i1 = is_zero v0;
+        return v1;
+}
+"
+#guard rejects "ctz" noTypes ["
+func private %f(v0.i1) -> i1 {
+    block0:
+        v1.i1 = ctz v0;
+        return v1;
+}
+"] "
+func private %f(v0.i1) -> i1 {
+    block0:
+        v1.i1 = is_zero v0;
+        return v1;
+}
+"
 
 def selectPre : String := "
 func private %f(v0.i1, v1.i256, v2.i256) -> i256 {
@@ -863,7 +1233,126 @@ func private %f(v0.i256) -> i256 {
         return v2;
 }
 "
-#guard rejects "evm_code_load" noTypes [codeLoadPre] codeLoadPre
+-- left alone, the `evm_code_load` keeps the id of a result the input has: the pass renames it
+#guard rejects "new id" noTypes [codeLoadPre] codeLoadPre
+
+/-! ## `evm_code_load`: `alloca`, `evm_code_copy`, `mload` (corpus v18, `-O0`) -/
+
+def codeLoadPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v3.*i256 = alloca i256;
+        evm_code_copy v3 v0 32.i256;
+        v5.i256 = mload v3 i256;
+        return v5;
+}
+"
+#guard accepts noTypes [codeLoadPre] codeLoadPost
+-- an immediate offset, the result used afterwards
+#guard accepts noTypes ["
+func private %f(v0.i256) -> i256 {
+    block0:
+        v2.i256 = evm_code_load 64.i256;
+        v3.i256 = add v2 v0;
+        return v3;
+}
+"] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v4.*i256 = alloca i256;
+        evm_code_copy v4 64.i256 32.i256;
+        v5.i256 = mload v4 i256;
+        v3.i256 = add v5 v0;
+        return v3;
+}
+"
+-- two loads, in two blocks
+#guard accepts noTypes ["
+func private %f(v0.i256) -> i256 {
+    block0:
+        v2.i256 = evm_code_load v0;
+        jump block1;
+
+    block1:
+        v3.i256 = evm_code_load v2;
+        v4.i256 = add v3 v2;
+        return v4;
+}
+"] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v5.*i256 = alloca i256;
+        evm_code_copy v5 v0 32.i256;
+        v6.i256 = mload v5 i256;
+        jump block1;
+
+    block1:
+        v7.*i256 = alloca i256;
+        evm_code_copy v7 v6 32.i256;
+        v8.i256 = mload v7 i256;
+        v4.i256 = add v8 v6;
+        return v4;
+}
+"
+-- the scratch pointer is used after the window: hop 1 sees a statement the input lacks, and the third
+-- hop alone refuses a scratch id that the input names
+#guard rejects "statements differ" noTypes [codeLoadPre] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v3.*i256 = alloca i256;
+        evm_code_copy v3 v0 32.i256;
+        v5.i256 = mload v3 i256;
+        mstore v3 v5 i256;
+        return v5;
+}
+"
+def scratchIn : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i256 = add v0 v0;
+        v2.i256 = evm_code_load v0;
+        v4.i256 = add v1 v2;
+        return v4;
+}
+"
+def scratchOut : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i256 = add v0 v0;
+        v1.*i256 = alloca i256;
+        evm_code_copy v1 v0 32.i256;
+        v2.i256 = mload v1 i256;
+        v4.i256 = add v1 v2;
+        return v4;
+}
+"
+#guard (CodeLoad.whyFunc (outOf noTypes scratchIn) (outOf noTypes scratchOut)).any (has · "scratch id")
+#guard (CodeLoad.whyFunc (outOf noTypes scratchIn) (outOf noTypes (scratchOut.replace "v1.*i256 = alloca" "v7.*i256 = alloca"
+  |>.replace "copy v1 v0" "copy v7 v0" |>.replace "mload v1" "mload v7" |>.replace "add v1 v2" "add v1 v2"))).isNone
+-- the copy reads another offset, copies another length, or the load another type
+#guard rejects "differs" noTypes [codeLoadPre] (codeLoadPost.replace "evm_code_copy v3 v0 32.i256" "evm_code_copy v3 5.i256 32.i256")
+#guard rejects "differs" noTypes [codeLoadPre] (codeLoadPost.replace "evm_code_copy v3 v0 32.i256" "evm_code_copy v3 v0 31.i256")
+#guard rejects "differs" noTypes [codeLoadPre] (codeLoadPost.replace "alloca i256" "alloca i128")
+-- the load reads another block than the copy wrote
+#guard rejects "differs" noTypes [codeLoadPre] "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v3.*i256 = alloca i256;
+        v4.*i256 = alloca i256;
+        evm_code_copy v3 v0 32.i256;
+        v5.i256 = mload v4 i256;
+        return v5;
+}
+"
+-- an offset that is not below `2^256`, and a declaration of more than 256 bits, which the reader does
+-- not parse: the check refuses them
+#guard !CodeLoad.immOk (.imm 256 (2 ^ 256))
+#guard CodeLoad.immOk (.imm 256 (2 ^ 256 - 1))
+#guard (CodeLoad.bodyOk [CodeLoad.cl 1 (.imm 256 (2 ^ 256))]
+    (CodeLoad.win 9 (.imm 256 (2 ^ 256)) 1)).toOption.isNone
+#guard (CodeLoad.bodyOk [CodeLoad.cl 1 (.imm 256 5)] (CodeLoad.win 9 (.imm 256 5) 1)).toOption == some [9]
+#guard !CodeLoad.declsWB ⟨"f", [(0, .int 257)], [], []⟩
+#guard CodeLoad.declsWB ⟨"f", [(0, .int 256), (1, .ptr (.int 8))], [], []⟩
 
 
 /-! ## Tier C: narrow operations, `sext`, narrow overflow operations -/
@@ -969,8 +1458,8 @@ func private %f(v0.i256, v1.i256) -> i1 {
         return v4;
 }
 "
--- a signed comparison of narrow operands is outside the tier
-#guard rejects "comparison" noTypes ["
+-- a signed comparison of narrow operands needs the sign extensions, not the same compare on the widened words
+#guard rejects "window differs" noTypes ["
 func private %f(v0.i32, v1.i32) -> i1 {
     block0:
         v2.i1 = slt v0 v1;
@@ -1077,6 +1566,43 @@ func private %f(v0.i256, v1.i256) -> i256 {
 #guard rejects "window differs" noTypes [ovfNPre "uaddo"] (ovfNPost "add" "ne v5 v4")
 #guard rejects "window differs" noTypes [ovfNPre "usubo"] (ovfNPost "sub" "lt v1 v0")
 #guard rejects "window differs" noTypes [ovfNPre "umulo"] (ovfNPost "add" "ne v4 v5")
+-- `evm_udivo`: the quotient and `b = 0`
+def udivoPre (ty : String) (b : String) : String := "
+func private %f(v0.TY, v1.TY) -> TY {
+    block0:
+        (v2.TY, v3.i1) = evm_udivo v0 B;
+        br v3 block1 block2;
+
+    block1:
+        evm_stop;
+
+    block2:
+        return v2;
+}
+".replace "TY" ty |>.replace "B" b
+def udivoPost (ty b flag : String) : String := "
+func private %f(v0.i256, v1.i256) -> i256 {
+    block0:
+        v4.i256 = evm_udiv v0 B;
+        v5.i1 = FLAG;
+        br v5 block1 block2;
+
+    block1:
+        evm_stop;
+
+    block2:
+        return v4;
+}
+".replace "B" b |>.replace "FLAG" flag
+#guard accepts noTypes [udivoPre "i256" "v1"] (udivoPost "i256" "v1" "eq v1 0.i256")
+#guard accepts noTypes [udivoPre "i64" "v1"] (udivoPost "i64" "v1" "eq v1 0.i256")
+#guard accepts noTypes [udivoPre "i64" "8.i64"] (udivoPost "i64" "8.i256" "eq 8.i256 0.i256")
+#guard rejects "window differs" noTypes [udivoPre "i256" "v1"] (udivoPost "i256" "v1" "eq v0 0.i256")
+#guard rejects "window differs" noTypes [udivoPre "i256" "v1"] (udivoPost "i256" "v1" "ne v1 0.i256")
+#guard rejects "window differs" noTypes [udivoPre "i64" "v1"] (udivoPost "i64" "v1" "eq v1 0.i64")
+-- `evm_sdivo` is outside the tier
+#guard rejects "evm_sdivo" noTypes [(udivoPre "i256" "v1").replace "evm_udivo" "evm_sdivo"]
+  (udivoPost "i256" "v1" "eq v1 0.i256")
 -- the signed overflow operations are outside the tier
 #guard rejects "overflow operation" noTypes [ovfNPre "saddo"] (ovfNPost "add" "ne v4 v5")
 
@@ -1342,6 +1868,102 @@ def sumOf (i : HInst) : Option H.Val :=
 #guard (classify noStructs [(1, .int 256), (3, .int 256), (4, .int 1)]
   ⟨[(3, .int 256), (4, .int 1)], .base (.ovf .uaddo (.var 1) (.var 1))⟩).toOption.isSome
 
+/-! ## `umulo` of a small operand by a power of two: the flag folded to `0.i1` (corpus v18, `-O0`) -/
+
+-- an immediate below `2^(256 - k)`: the code-backed contracts' `init`
+def foldImmPre : String := "
+func private %f() {
+    block0:
+        (v1.i256, v2.i1) = umulo 0.i256 32.i256;
+        br v2 block1 block2;
+
+    block1:
+        evm_revert 0.i256 0.i256;
+
+    block2:
+        evm_stop;
+}
+"
+def foldImmPost : String := "
+func private %f() {
+    block0:
+        v5.i256 = shl 5.i256 0.i256;
+        br 0.i1 block1 block2;
+
+    block1:
+        evm_revert 0.i256 0.i256;
+
+    block2:
+        evm_stop;
+}
+"
+#guard accepts noTypes [foldImmPre] foldImmPost
+-- the flag branch kept as it is, the product as the pass would write it without the fold
+#guard rejects "differs" noTypes [foldImmPre] (foldImmPost.replace "br 0.i1 block1" "br 1.i1 block1")
+-- an immediate that is not below `2^(256 - k)` is not folded: the flag is not `0`
+#guard rejects "differs" noTypes [foldImmPre.replace "umulo 0.i256 32.i256" "umulo 3618502788666131106986593281521497120414687020801267626233049500247285301248.i256 32.i256"] foldImmPost
+-- a branch on another constant than the flag's
+#guard rejects "differs" noTypes [foldImmPre] (foldImmPost.replace "shl 5.i256 0.i256" "shl 6.i256 0.i256")
+
+-- an operand known below `2^64` by its `zext`: `Lanes`, `Packed`, `C`
+def foldZextPre : String := "
+func private %f(v0.i64) {
+    block0:
+        v1.i256 = zext v0 i256;
+        (v2.i256, v3.i1) = umulo v1 65536.i256;
+        br v3 block1 block2;
+
+    block1:
+        evm_revert 0.i256 0.i256;
+
+    block2:
+        evm_stop;
+}
+"
+def foldZextPost : String := "
+func private %f(v0.i256) {
+    block0:
+        v5.i256 = or v0 0.i256;
+        v6.i256 = shl 16.i256 v5;
+        br 0.i1 block1 block2;
+
+    block1:
+        evm_revert 0.i256 0.i256;
+
+    block2:
+        evm_stop;
+}
+"
+#guard accepts noTypes [foldZextPre] foldZextPost
+-- the operand is an unbounded word (a load): the pass keeps the check, and the folded flag would be wrong
+#guard rejects "differs" noTypes ["
+func private %f() {
+    block0:
+        v1.i256 = evm_calldata_load 0.i256;
+        (v2.i256, v3.i1) = umulo v1 65536.i256;
+        br v3 block1 block2;
+
+    block1:
+        evm_revert 0.i256 0.i256;
+
+    block2:
+        evm_stop;
+}
+"] "
+func private %f() {
+    block0:
+        v1.i256 = evm_calldata_load 0.i256;
+        v6.i256 = shl 16.i256 v1;
+        br 0.i1 block1 block2;
+
+    block1:
+        evm_revert 0.i256 0.i256;
+
+    block2:
+        evm_stop;
+}
+"
+
 /-! ## `umulo` at 256 bits (corpus v18, `-O0`: the pass's two windows) -/
 
 def mulPre : String := "
@@ -1502,7 +2124,7 @@ func private %main() {
 #guard (secWhy (secOf sTypes (sPre ++ mainFn))
     (secOf sTypesPost (sPost.replace "v12.i1 = bitcast v11 i1" "v12.i1 = and v11 1.i256" ++ mainFn))).any
   (has ·.2 "differs")
--- a load of an aggregate with narrow members is a narrow typed load
+-- a load of an aggregate with narrow members is the same load over the widened table
 #guard (secWhy (secOf sTypes ("
 func private %f(v0.*@S) -> i256 {
     block0:
@@ -1519,10 +2141,35 @@ func private %f(v0.*@S) -> i256 {
         v4.i256 = or v2 0.i256;
         return v4;
 }
-" ++ mainFn))).any (has ·.2 "narrow typed load")
--- a global whose bytes depend on a widened struct: the Lean encoder packs `i8` members
+" ++ mainFn))).isNone
+-- its result renamed
+#guard (secWhy (secOf sTypes ("
+func private %f(v0.*@S) -> i256 {
+    block0:
+        v1.@S = mload v0 @S;
+        v2.i8 = extract_value v1 1.i256;
+        v3.i256 = zext v2 i256;
+        return v3;
+}
+" ++ mainFn)) (secOf sTypesPost ("
+func private %f(v0.*@S) -> i256 {
+    block0:
+        v5.@S = mload v0 @S;
+        v2.i256 = extract_value v5 1.i256;
+        v4.i256 = or v2 0.i256;
+        return v4;
+}
+" ++ mainFn))).any
+  (has ·.2 "differs")
+-- a global whose bytes depend on a widened struct, and that the section's symbol table emits: the Lean encoder
+-- packs `i8` members
+#guard (secWhy ⟨{ modOf sTypes [mainFn] with globals := [⟨"$g", .struct "S", .struct [.int 1, .int 8]⟩] }, "main",
+      [("$g", 0, 9)]⟩
+    ⟨{ modOf sTypesPost [mainFn] with globals := [⟨"$g", .struct "S", .struct [.int 1, .int 8]⟩] }, "main",
+      [("$g", 0, 9)]⟩).any (has ·.2 "global")
+-- the same global with no symbol is a dead declaration (`const_data` leaves them): nothing is emitted for it and
+-- no code can name it, so its bytes may change with the struct table
 #guard (secWhy ⟨{ modOf sTypes [mainFn] with globals := [⟨"$g", .struct "S", .struct [.int 1, .int 8]⟩] }, "main", []⟩
-    ⟨{ modOf sTypesPost [mainFn] with globals := [⟨"$g", .struct "S", .struct [.int 1, .int 8]⟩] }, "main", []⟩).any
-  (has ·.2 "global")
+    ⟨{ modOf sTypesPost [mainFn] with globals := [⟨"$g", .struct "S", .struct [.int 1, .int 8]⟩] }, "main", []⟩).isNone
 
 end Fe.Sonatina.Stage3.Place.EvmLeg.Tests

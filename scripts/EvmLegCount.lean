@@ -1,6 +1,6 @@
 import Lean.Data.Json
 import Fe.Sonatina.H.Parse
-import Fe.Sonatina.Stage3.Steps.EvmLeg
+import Fe.Sonatina.Stage3.Steps.EvmLegSec
 
 /-!
 # `EvmLeg.whyFunc` on the `evm_legalize` pass of a corpus
@@ -130,13 +130,16 @@ def main (args : List String) : IO Unit := do
           let sections ← json.getObjValAs? (Array Json) "sections"
           let mut out : List (String × (List (String × String) × List (String × String) × List String ×
             String × String)) := []
+          let mut syms : List (String × List String) := []
           for s in sections do
             let name ← s.getObjValAs? String "name"
             let low ← s.getObjVal? "lowering"
             out := out ++ [(name, ← passTexts (← low.getObjVal? "pre_machine_steps"))]
-          return out : Except String _) with
+            let symbols ← s.getObjValAs? (Array Json) "symbols"
+            syms := syms ++ [(name, ← symbols.toList.mapM fun j => j.getObjValAs? String "symbol")]
+          return (out, syms) : Except String _) with
       | .error e => IO.println s!"{p}\tunreadable\t{e}"; unreadable := unreadable + 1
-      | .ok sections =>
+      | .ok (sections, syms) =>
         let mut okChanged := true
         let mut okAll := true
         let mut anyOvf := false
@@ -145,7 +148,9 @@ def main (args : List String) : IO Unit := do
           match H.Parse.parseModule dBefore, H.Parse.parseModule dAfter with
           | .ok mb, .ok ma =>
             let structsChanged := mb.structs != ma.structs
+            let emitted := (syms.lookup sec).getD []
             let globalsOk := mb.globals.all fun g =>
+              !emitted.contains g.name ||
               (encodeGlobal ma.structs g.ty g.init).map (·.data.toList) ==
                 (encodeGlobal mb.structs g.ty g.init).map (·.data.toList)
             if structsChanged then secsStructs := secsStructs + 1
@@ -166,7 +171,7 @@ def main (args : List String) : IO Unit := do
               | .ok f, some f' =>
                 match (if !((fnTypes f).all (tyIn ma.structs mb.structs sizeFuel) &&
                     gepsIn ma.structs mb.structs f) then some "a struct type the pass left as it was"
-                  else whyFunc M f f') with
+                  else whyFuncFull M ma.structs f f') with
                 | none =>
                   if isChanged then
                     acc := acc + 1

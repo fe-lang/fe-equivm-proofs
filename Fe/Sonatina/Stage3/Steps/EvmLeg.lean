@@ -29,12 +29,19 @@ stay in place, widened; narrow `not` is `xor` with the mask; `sext` is `shl (256
 (then the mask for a narrow result); a narrow `mstore` stores the widened value at `i256`; narrow `uaddo`,
 `usubo`, `umulo` are the 256-bit operation, the mask and the flag (`ne` raw masked, or `lt a b`).
 
-What this tier rejects, with the reason: signed comparisons, `sar`, `neg`, division and `clz` on narrow
-values, `mload` at a narrow type and `trunc_nuw` (both undecided), `mstore` at `i1`, a changed struct
-table (tier 2), the signed overflow operations, `evm_sdiv`/`evm_smod` (the pass copies them to a new
-id), `bswap`, `evm_code_load` (an added `alloca`), `ctz` (the pass lowers it through `clz`, which H traps
-on before Osaka: **not provable as H stands**), `select` (the pass lowers it to `xor`/`and`/`xor`, which
-drops a pointer's origin: **not provable as H stands**), generic division (stuck in H), `sat`.
+Tier S7b adds, on top of tier C: the overflow divisions (`evm_udivo` is `evm_udiv` and `eq b 0`), narrow
+and aggregate `mload`, `trunc_nuw` (`or x 0`), narrow `sar` (the sign extension, the shift, the mask),
+`mstore` at `i1` (a `bitcast`, then an `i256` store), `evm_mstore8`/`evm_udiv`/`evm_umod` of narrow
+operands in place, `bswap` (a halving step per half: `shr`, mask, mask, `shl`, `or`), `ctz`
+(`not`/`xor`, `sub 1`, `and`, `clz`, `sub 256`) and the signed comparisons of narrow operands (both
+sign-extended, then `slt`/`sgt`; `sle`/`sge` add `is_zero`).  The proofs of the narrow `mload`,
+`trunc_nuw` and `ctz` use the rules of H in `H/NarrowFacts.lean`.
+
+What the checker still rejects, with the reason: `neg`, division and `clz` on narrow values, a changed
+struct table (tier 2), the signed overflow operations, `evm_sdiv`/`evm_smod` (the pass copies them to a
+new id), `evm_sdivo`, `select` (the pass lowers it to
+`xor`/`and`/`xor`, which drops a pointer's origin: **not provable as H stands**), generic division
+(stuck in H), `sat`, and the `umulo` whose flag the pass folds into a later statement.
 
 The input must be well typed for H (`inPlaceWhy` and the windows): an ill-typed narrow program is
 stuck in the input while the widened output runs, which no refinement excuses.  `infer` reads the
@@ -234,25 +241,30 @@ def inPlaceWhy (structs : List (String × List Ty)) (M : HModule) (D : List (Nat
   | .base (.clz a) =>
     if bits a == some 256 && one word then none
     else some "a clz of a narrow or ill-typed operand (tier 3)"
-  | .base (.ctz _) => some "ctz (lowered through clz, which H traps on before Osaka)"
+  | .base (.ctz _) => some "a ctz outside the tier (an operand that is not narrow or 256 bits, or an i1)"
   | .base (.ovf _ _ _) => some "an overflow operation outside uaddo and usubo at 256 bits"
   | .base (.sat ..) => some "a saturating operation"
   | .base (.select ..) => some "select (lowered to xor/and/xor, which drops a pointer's origin)"
   | .base (.evm op args) =>
-    if op == .codeLoad then some "evm_code_load (the pass allocates a scratch slot)"
+    if op == .codeLoad then some "an evm_code_load that is not one i256 result of a word operand"
     else match op.arity with
       | none => some "an EVM operation H does not define"
       | some (n, r) =>
         if args.length == n && args.all cv && s.dsts.length == r && s.dsts.all (fun d => word d.2) then
           none
+        else if op == .mstore8 && s.dsts.isEmpty &&
+            (match args with
+              | [a, x] => cv a && v x && (match bits x with | some k => narrow k | none => false)
+              | _ => false) then none
         else some "an evm operation with the wrong operands or results"
   | .base (.mload a ty) =>
     if !(bits a == some 256) then some "an mload address that is not a word"
     else if Ty.value ty then
       if ty.bits == 256 && one (fun t => compat structs t ty) then none
-      else some "a narrow typed load (undecided)"
+      else if ty.bits == 1 then some "an i1 typed load of a result of another type"
+      else some "a narrow typed load of a result of another type"
     else if stab ty then (if one (· == ty) then none else some "an aggregate mload of another type")
-    else if agg ty then some "a narrow typed load (undecided)"
+    else if agg ty then some "an aggregate load with narrow or i1 members"
     else some "an mload at a type outside the tier"
   | .base (.mstore a x ty) =>
     if !(bits a == some 256) || !s.dsts.isEmpty then some "an mstore address that is not a word"
@@ -304,7 +316,9 @@ def inPlaceWhy (structs : List (String × List Ty)) (M : HModule) (D : List (Nat
     else some "a gep outside the tier"
   | .mloadBytes a l =>
     if cv a && cv l && one word then none else some "an evm_mload_bytes with ill-typed operands"
-  | .truncNuw .. => some "trunc_nuw (undecided)"
+  | .truncNuw a ty =>
+    if ty == .int 1 && bits a == some 256 && one (· == .int 1) then none
+    else some "a trunc_nuw outside the tier"
   | .aggMake .. => some "an agg.make is a window"
   | .extractConst .. => some "an extract_value is a window"
   | .divOvf .. => some "an overflow-reporting division (evm_udivo, evm_sdivo)"
@@ -328,6 +342,10 @@ inductive RK where
   | mulo (d f : Nat) (a b : Operand)
   /-- `(d.i256, f.i1) = umulo x 2^k` (or `umulo 2^k x`): `shl k x`, `shr (256 - k) x`, `ne _ 0`. -/
   | mulp (d f : Nat) (x : Operand) (k : Nat)
+  /-- `(d.i256, f.i1) = umulo x 2^k` with `x` below `2^(256-k)` by an earlier statement of the block (`fitsLocally`):
+      the pass has `r = shl k x` and the flag folded to `0.i1`; the checker reads the flag as a variable
+      `z = ne 0 0` after the `shl`, which the next hop (`FoldConst`) substitutes. -/
+  | mulpZ (d f : Nat) (x : Operand) (k : Nat)
   /-- `d = agg.make ty args`, `fs` the field types: the output's `agg.make` of the widened type, an
       `i1` operand widened through a `bitcast` to a temporary before it; the result keeps its id. -/
   | mkAgg (d : Nat) (ty : Ty) (args : List AggArg) (fs : List Ty)
@@ -343,9 +361,32 @@ inductive RK where
       256-bit `add`, `sub` or `mul`, `and` with the mask, and the flag (`ne` of the two for `uaddo`
       and `umulo`, `lt a b` for `usubo`). -/
   | ovfN (op : OvfOp) (d f k : Nat) (a b : Operand)
+  /-- `(d.iK, f.i1) = evm_udivo a b`, `a` and `b` of `K` bits (256 or narrow): `evm_udiv a b` and
+      `eq b 0`. -/
+  | udivo (d f k : Nat) (a b : Operand)
   /-- `d.iM = sext a iM`, `a` of `K` bits: `shl (256 - K) a`, `sar (256 - K) _`, and with the mask
       unless `M = 256`. -/
   | sext (d k m : Nat) (a : Operand)
+  /-- `mstore a x i1`: the `bitcast` of `x` to `i256` into a temporary, then `mstore a t i256`. -/
+  | storeB (a x : Operand)
+  /-- `d.iK = bswap a`, `K` one of 16, 32, 64, 128: the network of halving steps (`bsWin`). -/
+  | bswapN (d k : Nat) (a : Operand)
+  /-- `d.i1 = slt/sgt/sle/sge a b` of two `K`-bit operands: both sign-extended to 256 bits (`sextWin`), then
+      `slt`/`sgt` of the extensions; `sle`/`sge` is the `is_zero` of the opposite one. -/
+  | scmpN (d k : Nat) (op : CmpOp) (a b : Operand)
+  /-- `d.iK = ctz a`, `K` narrow or 256: `f = xor a (2^K-1)` (`not a` at 256 bits), `b = sub a 1`, `l = and b f`,
+      `c = clz l` and `d' = sub 256 c` (`ctzWin`). -/
+  | ctzW (d k : Nat) (a : Operand)
+  /-- `d.i256 = evm_code_load off`: one statement with the result renamed (the pass writes `alloca`, `evm_code_copy`,
+      `mload` for it, which the `CodeLoad` hop reads back). -/
+  | codeLoad (d : Nat) (off : Operand)
+  /-- `d.i1 = mload a i1`: an `i256` load into a temporary, then `trunc_nuw` of it to `i1`. -/
+  | loadB (d : Nat) (a : Operand)
+  /-- `d.iN = trunc_nuw x iN` with `x` a word and `N` narrow: `or x 0` (the check is dropped). -/
+  | truncNuw (d n : Nat) (x : Operand)
+  /-- `d = mload a ty` of an aggregate type with narrow or `i1` members: in place, its types widened;
+      its value is the input's with the members widened. -/
+  | loadAgg (d : Nat) (ty : Ty) (a : Operand)
   /-- `d = extract_value a k` of a field that is not an `i1`: in place, with its type widened. -/
   | ext (d : Nat) (F : Ty) (a : Operand) (k : Nat)
   /-- `d.i1 = extract_value a k` of an `i1` field (a word after the pass): the word, then a `bitcast`
@@ -410,10 +451,10 @@ def classifyOvf (D : List (Nat × Ty)) (d f : Nat) (op : OvfOp) (a b : Operand) 
 
 /-- A statement with narrow operands the pass leaves in place with its types widened: `and`, `or`,
     `xor` and `shr` of two operands of one narrow width, an unsigned comparison of two, `is_zero`
-    of one. -/
+    of one, an `mload` at a narrow integer type (the output loads an `i256`). -/
 def sameOk (D : List (Nat × Ty)) (τ : Ty) : HInst → Bool
   | .base (.bin op a b) =>
-    (match op with | .and | .or | .xor | .shr => true | _ => false) &&
+    (match op with | .and | .or | .xor | .shr | .evmUdiv | .evmUmod => true | _ => false) &&
       match opBits D a with
       | some k => narrow k && opBits D b == some k && decide (τ = .int k)
       | none => false
@@ -426,6 +467,7 @@ def sameOk (D : List (Nat × Ty)) (τ : Ty) : HInst → Bool
     match opBits D a with
     | some k => narrow k && decide (τ = .int 1)
     | none => false
+  | .base (.mload a (.int k)) => opBits D a == some 256 && narrow k && decide (τ = .int k)
   | _ => false
 
 /-- `not` of a narrow operand. -/
@@ -474,9 +516,9 @@ def classifyNot (D : List (Nat × Ty)) (d : Nat) (τ : Ty) (a : Operand) : RK :=
 def classifySame (D : List (Nat × Ty)) (d : Nat) (τ : Ty) (i : HInst) : RK :=
   if sameOk D τ i then .same d τ i else .inPlace
 
-/-- `add`, `sub`, `mul`, `shl` of two operands of one narrow width, the result of that width. -/
+/-- `add`, `sub`, `mul`, `shl`, `sar` of two operands of one narrow width, the result of that width. -/
 def arithOk (D : List (Nat × Ty)) (τ : Ty) (op : BinOp) (a b : Operand) : Option Nat :=
-  if (match op with | .add | .sub | .mul | .shl => true | _ => false) then
+  if (match op with | .add | .sub | .mul | .shl | .sar => true | _ => false) then
     match opBits D a with
     | some k => if narrow k && opBits D b == some k && decide (τ = .int k) then some k else none
     | none => none
@@ -497,6 +539,107 @@ def classifyOvfN (D : List (Nat × Ty)) (d f k : Nat) (op : OvfOp) (a b : Operan
     | .uaddo | .usubo | .umulo => .ok (.ovfN op d f k a b)
     | .saddo | .ssubo | .smulo => .error "an overflow operation outside uaddo, usubo and umulo"
   else .error "an overflow operation of operands that are not words, or reading its result"
+
+/-- An `evm_udivo` of two operands of one width, 256 or narrow; `evm_sdivo` is outside the tier. -/
+def classifyDiv (D : List (Nat × Ty)) (ds : List (Nat × Ty)) (op : DivOvfOp) (a b : Operand) :
+    Except String RK :=
+  match op, ds with
+  | .udivo, [(d, .int k), (f, .int 1)] =>
+    if (k == 256 || narrow k) && opBits D a == some k && opBits D b == some k &&
+        decide (a ≠ .var d ∧ b ≠ .var d) then .ok (.udivo d f k a b)
+    else .error "an evm_udivo of operands that are not words, or reading its result"
+  | _, _ => .error "evm_sdivo, or an evm_udivo outside the tier"
+
+/-- The lane mask of a halving step of `bswap`: the low `h` bits of each `2 h`-bit block of `k` bits. -/
+def bsMask (k h : Nat) : Nat :=
+  (List.range (k / (2 * h))).foldl (fun acc j => acc ||| ((2 ^ h - 1) <<< (2 * h * j))) 0
+
+/-- The halves of the network of a width, in the order the pass takes them. -/
+def bsHalves : Nat → List Nat
+  | 16 => [8]
+  | 32 => [16, 8]
+  | 64 => [32, 16, 8]
+  | 128 => [64, 32, 16, 8]
+  | _ => []
+
+/-- The five statements of a halving step: the high lane shifted down and masked, the low lane masked and
+    shifted up, their `or`. -/
+def bsBlock (k h : Nat) (word : Operand) (i₁ i₂ i₃ i₄ i₅ : Nat) : List HStmt :=
+  [⟨[(i₁, .int 256)], .base (.bin .shr (.imm 256 h) word)⟩,
+   ⟨[(i₂, .int 256)], .base (.bin .and (.var i₁) (.imm 256 (bsMask k h)))⟩,
+   ⟨[(i₃, .int 256)], .base (.bin .and word (.imm 256 (bsMask k h)))⟩,
+   ⟨[(i₄, .int 256)], .base (.bin .shl (.imm 256 h) (.var i₃))⟩,
+   ⟨[(i₅, .int 256)], .base (.bin .or (.var i₂) (.var i₄))⟩]
+
+/-- The statements of the network, a step for each half, the next reading the `or` of the last. -/
+def bsWin (k : Nat) : List Nat → Operand → List Nat → List HStmt
+  | h :: hs, word, i₁ :: i₂ :: i₃ :: i₄ :: i₅ :: ids =>
+    bsBlock k h word i₁ i₂ i₃ i₄ i₅ ++ bsWin k hs (.var i₅) ids
+  | _, _, _ => []
+
+/-- The sign extension of a narrow word to 256 bits: `shl (256 - k)` then `sar (256 - k)`. -/
+def sextWin (k : Nat) (a : Operand) (t u : Nat) : List HStmt :=
+  [⟨[(t, .int 256)], .base (.bin .shl (.imm 256 (256 - k)) a)⟩,
+   ⟨[(u, .int 256)], .base (.bin .sar (.imm 256 (256 - k)) (.var t))⟩]
+
+/-- The five statements of a `ctz`: the bits below the lowest set bit of the word, `clz` of them, and the
+    difference from 256. -/
+def ctzWin (k : Nat) (word : Operand) (i₁ i₂ i₃ i₄ i₅ : Nat) : List HStmt :=
+  [⟨[(i₁, .int 256)], if k == 256 then .base (.not word) else .base (.bin .xor word (.imm 256 (2 ^ k - 1)))⟩,
+   ⟨[(i₂, .int 256)], .base (.bin .sub word (.imm 256 1))⟩,
+   ⟨[(i₃, .int 256)], .base (.bin .and (.var i₂) (.var i₁))⟩,
+   ⟨[(i₄, .int 256)], .base (.clz (.var i₃))⟩,
+   ⟨[(i₅, .int 256)], .base (.bin .sub (.imm 256 256) (.var i₄))⟩]
+
+/-- A signed comparison of two operands of one narrow width, the result `i1`. -/
+def scmpOk (D : List (Nat × Ty)) (τ : Ty) (op : CmpOp) (a b : Operand) : Option Nat :=
+  if (match op with | .slt | .sgt | .sle | .sge => true | _ => false) then
+    match opBits D a with
+    | some k => if narrow k && opBits D b == some k && decide (τ = .int 1) then some k else none
+    | none => none
+  else none
+
+/-- A signed comparison of two narrow operands is a window; any other comparison is as `classifySame`. -/
+def classifyScmp (D : List (Nat × Ty)) (d : Nat) (τ : Ty) (op : CmpOp) (a b : Operand) : RK :=
+  match scmpOk D τ op a b with
+  | some k => .scmpN d k op a b
+  | none => classifySame D d τ (.base (.cmp op a b))
+
+/-- A `ctz` of a narrow or 256-bit word is a window. -/
+def classifyCtz (D : List (Nat × Ty)) (d : Nat) (τ : Ty) (a : Operand) : RK :=
+  match opBits D a with
+  | some k =>
+    if (narrow k || k == 256) && decide (τ = .int k) && decide (a ≠ .var d) then .ctzW d k a else .inPlace
+  | none => .inPlace
+
+/-- A `bswap` of a word of a width the network has is a window. -/
+def classifyBswap (D : List (Nat × Ty)) (d : Nat) (τ : Ty) (a : Operand) : RK :=
+  match opBits D a with
+  | some k =>
+    if (k == 16 || k == 32 || k == 64 || k == 128) && decide (τ = .int k) && decide (a ≠ .var d)
+    then .bswapN d k a else .inPlace
+  | none => .inPlace
+
+/-- An `mstore` of an `i1` through an address word is a window. -/
+def classifyStoreB (D : List (Nat × Ty)) (a x : Operand) : RK :=
+  if opBits D a == some 256 && opBits D x == some 1 then .storeB a x else .inPlace
+
+/-- A `trunc_nuw` of a word to a narrow integer is a window; to `i1` it is left in place. -/
+def classifyTN (D : List (Nat × Ty)) (d : Nat) (τ : Ty) (x : Operand) (ty : Ty) : RK :=
+  match τ, ty with
+  | .int n, .int n' =>
+    if n == n' && narrow n && opBits D x == some 256 then .truncNuw d n x else .inPlace
+  | _, _ => .inPlace
+
+/-- A load: of a narrow integer (`same`), or of an aggregate with narrow or `i1` members, a type
+    of H that is not stable, through an address word; else in place. -/
+def classifyLoad (structs : List (String × List Ty)) (D : List (Nat × Ty)) (d : Nat) (τ : Ty)
+    (a : Operand) (ty : Ty) : RK :=
+  if sameOk D τ (.base (.mload a ty)) then .same d τ (.base (.mload a ty))
+  else if decide (ty = .int 1) && decide (τ = .int 1) && opBits D a == some 256 then .loadB d a
+  else if !Ty.value ty && decide (τ = ty) && opBits D a == some 256 &&
+      Ty.hType structs sizeFuel ty && !stableTy structs sizeFuel ty then .loadAgg d ty a
+  else .inPlace
 
 /-- How the tier reads an input statement: a rewritten one with its operands, or in place; `error`
     for a rewritable kind outside the tier. -/
@@ -520,6 +663,7 @@ def classify (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HS
   | _, .base (.cast .zext ..) => .error "a zext outside the tier"
   | _, .base (.cast .trunc ..) => .error "a trunc outside the tier"
   | _, .base (.ovf ..) => .error "an overflow operation outside uaddo, usubo and umulo at 256 bits"
+  | ds, .divOvf op a b => classifyDiv D ds op a b
   | [(d, dty)], .aggMake ty args => classifyMk structs D d dty ty args
   | _, .aggMake .. => .error "an agg.make outside the tier"
   | [(d, F)], .extractConst (.var a) k => classifyExt structs D d F a k
@@ -532,9 +676,29 @@ def classify (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HS
     | none => .error "a sext of an ill-typed operand"
   | _, .base (.cast .sext ..) => .error "a sext outside the tier"
   | [(d, τ)], .base (.not a) => .ok (classifyNot D d τ a)
+  | [(d, τ)], .base (.cmp op a b) => .ok (classifyScmp D d τ op a b)
   | [(d, τ)], .base (.bin op a b) => .ok (classifyBin D d τ op a b)
+  | [(d, τ)], .base (.mload a ty) => .ok (classifyLoad structs D d τ a ty)
+  | [(d, τ)], .truncNuw x ty => .ok (classifyTN D d τ x ty)
+  | [], .base (.mstore a x (.int 1)) => .ok (classifyStoreB D a x)
+  | [(d, τ)], .bswap a => .ok (classifyBswap D d τ a)
+  | [(d, τ)], .base (.ctz a) => .ok (classifyCtz D d τ a)
+  | [(d, .int 256)], .base (.evm .codeLoad [off]) =>
+    if opBits D off == some 256 then .ok (.codeLoad d off)
+    else .error "an evm_code_load of an operand that is not a word"
   | [(d, τ)], i => .ok (classifySame D d τ i)
   | _, _ => .ok .inPlace
+
+/-- The operand `x` is below `2 ^ t` by an earlier statement of its block, or is an immediate that is. -/
+def fitsLocally (bnd : List (Nat × Nat)) : Operand → Nat → Bool
+  | .imm _ c, t => decide (c < 2 ^ t)
+  | .var x, t => (bnd.lookup x).any (· ≤ t)
+
+/-- The kind of an input statement given what the earlier statements of its block bound: a product by a power
+    of two of an operand known to be small has no overflow check in the output. -/
+def RK.fold (bnd : List (Nat × Nat)) : RK → RK
+  | .mulp d f x k => if fitsLocally bnd x (256 - k) then .mulpZ d f x k else .mulp d f x k
+  | r => r
 
 /-- The number of statements the output has for an input statement. -/
 def RK.winLen : RK → Nat
@@ -543,12 +707,24 @@ def RK.winLen : RK → Nat
   | .ovf .. => 2
   | .mulo .. => 5
   | .mulp .. => 3
+  | .mulpZ .. => 2
   | .mkAgg _ _ args fs => tmpCount args fs + 1
   | .ext .. => 1
   | .extB .. => 2
   | .same .. | .notN .. => 1
+  | .arithN _ _ .sar .. => 4
   | .arithN .. => 2
   | .ovfN .. => 3
+  | .udivo .. => 2
+  | .loadAgg .. => 1
+  | .truncNuw .. => 1
+  | .loadB .. => 2
+  | .storeB .. => 2
+  | .bswapN _ k _ => 5 * (bsHalves k).length
+  | .ctzW .. => 5
+  | .codeLoad .. => 1
+  | .scmpN _ _ .slt .. | .scmpN _ _ .sgt .. => 5
+  | .scmpN .. => 6
   | .sext _ _ m _ => if m == 256 then 2 else 3
 
 /-- The ids an input statement's results are replaced by, given those of its window, and the replaced
@@ -558,11 +734,19 @@ def RK.renPairs : RK → List Nat → List (Nat × Nat)
   | .zext d .., ids | .trunc d .., ids | .arithN d .., ids | .sext d .., ids =>
     match ids.getLast? with | some i => [(d, i)] | none => []
   | .ovf _ d f .., ids => match ids with | [i, j] => [(d, i), (f, j)] | _ => []
+  | .udivo d f .., ids => match ids with | [i, j] => [(d, i), (f, j)] | _ => []
   | .mulo d f .., ids => match ids with | [i, _, _, _, j] => [(d, i), (f, j)] | _ => []
   | .mulp d f .., ids => match ids with | [i, _, j] => [(d, i), (f, j)] | _ => []
+  | .mulpZ d f .., ids => match ids with | [i, j] => [(d, i), (f, j)] | _ => []
   | .notN d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
+  | .truncNuw d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
+  | .loadB d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
+  | .bswapN d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
+  | .ctzW d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
+  | .codeLoad d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
+  | .scmpN d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
   | .ovfN _ d f .., ids => match ids with | [_, i, j] => [(d, i), (f, j)] | _ => []
-  | .mkAgg .., _ | .ext .., _ | .same .., _ => []
+  | .mkAgg .., _ | .ext .., _ | .same .., _ | .loadAgg .., _ | .storeB .., _ => []
   | .extB d .., ids => match ids with | [_, j] => [(d, j)] | _ => []
 
 /-- The ids of a window that are no result of the input's: the `or` before the `and` of a `trunc` of a
@@ -573,12 +757,12 @@ def RK.tmpIds : RK → List Nat → List Nat
   | .mulp .., ids => match ids with | [_, x, _] => [x] | _ => []
   | .mkAgg .., ids | .extB .., ids | .arithN .., ids | .sext .., ids => ids.dropLast
   | .ovfN .., ids => ids.take 1
+  | .loadB .., ids => ids.take 1
+  | .storeB .., ids => ids.take 1
+  | .bswapN .., ids => ids.dropLast
+  | .ctzW .., ids => ids.dropLast
+  | .scmpN .., ids => ids.dropLast
   | _, _ => []
-
-/-- The operand `x` is below `2 ^ t` by an earlier statement of its block, or is an immediate that is. -/
-def fitsLocally (bnd : List (Nat × Nat)) : Operand → Nat → Bool
-  | .imm _ c, t => decide (c < 2 ^ t)
-  | .var x, t => (bnd.lookup x).any (· ≤ t)
 
 /-- The width of the low mask an operand is, if it is one. -/
 def maskOf : Operand → Option Nat
@@ -597,7 +781,10 @@ def newBound (D : List (Nat × Ty)) (s : HStmt) : Option (Nat × Nat) :=
     | none => none
   | [(v, .int 256)], .base (.cast .bitcast x (.int 256)) =>
     if opBits D x == some 1 then some (v, 1) else none
-  | [(v, .int 256)], .base (.cast .zext x (.int 256)) => if opBits D x == some 1 then some (v, 1) else none
+  | [(v, .int 256)], .base (.cast .zext x (.int 256)) =>
+    match opBits D x with
+    | some k => if k == 1 || narrow k then some (v, k) else none
+    | none => none
   | _, _ => none
 
 /-- The bounds after a statement: its own, and the earlier ones of the values it does not define. -/
@@ -636,11 +823,15 @@ def plainGen (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HS
     | .base (.mload _ ty) | .base (.mstore _ _ ty) | .base (.cast _ _ ty) => !narrowTy ty
     | _ => true
 
-/-- A store of a narrow integer: the output stores the widened value at `i256`. -/
+/-- A store of a narrow integer (the output stores the widened value at `i256`), or `evm_mstore8` of a
+    narrow value (the output's word is the same). -/
 def narrowStore (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HStmt) : Bool :=
   match s.inst with
   | .base (.mstore a x ty) =>
     narrowTy ty && plainOp structs D a && valOp D x && opBits D x == some ty.bits && s.dsts.isEmpty
+  | .base (.evm .mstore8 [a, x]) =>
+    plainOp structs D a && valOp D x && (match opBits D x with | some k => narrow k | none => false) &&
+      s.dsts.isEmpty
   | _ => false
 
 /-- An in-place statement: a call, a `gep` (its indices read by their words), a store of an
@@ -669,6 +860,12 @@ def mulpWin (ρ : Nat → Nat) (r hi f : Nat) (x : Operand) (k : Nat) : List HSt
   [⟨[(r, .int 256)], .base (.bin .shl (.imm 256 k) (wop ρ x))⟩,
    ⟨[(hi, .int 256)], .base (.bin .shr (.imm 256 (256 - k)) (wop ρ x))⟩,
    ⟨[(f, .int 1)], .base (.cmp .ne (.var hi) (.imm 256 0))⟩]
+
+/-- The window of `umulo x 2^k` whose flag the pass folds: `r = shl k x` and the flag `z = ne 0 0`
+    (`FoldConst` substitutes the constant). -/
+def mulpZWin (ρ : Nat → Nat) (r z : Nat) (x : Operand) (k : Nat) : List HStmt :=
+  [⟨[(r, .int 256)], .base (.bin .shl (.imm 256 k) (wop ρ x))⟩,
+   ⟨[(z, .int 1)], .base (.cmp .ne (.imm 256 0) (.imm 256 0))⟩]
 
 /-- The 256-bit operation a narrow `uaddo`, `usubo` or `umulo` is lowered to. -/
 def ovfBin : OvfOp → BinOp
@@ -706,6 +903,7 @@ def expectWins (bnd : List (Nat × Nat)) (ρ : Nat → Nat) : RK → List Nat �
       ⟨[(f', .int 1)], .base (.cmp .lt (if add then .var s' else wop ρ a) (if add then wop ρ a else wop ρ b))⟩]]
   | .mulo _ _ a b, [r, nz, q, c, f'] => [mulWin ρ r nz q c f' a b]
   | .mulp _ _ x k, [r, hi, f'] => [mulpWin ρ r hi f' x k]
+  | .mulpZ _ _ x k, [r, z] => [mulpZWin ρ r z x k]
   | .mkAgg d ty args fs, ids =>
     if ids.getLast? == some d then
       let r := mkParts ρ args fs ids.dropLast
@@ -714,7 +912,46 @@ def expectWins (bnd : List (Nat × Nat)) (ρ : Nat → Nat) : RK → List Nat �
   | .ext d F a k, [d'] =>
     if d' == d then [[⟨[(d, legalTy F)], .extractConst (wop ρ a) k⟩]] else []
   | .same d τ i, [d'] => if d' == d then [[⟨[(d, legalTy τ)], i.legalize (wop ρ)⟩]] else []
+  | .scmpN _ k .slt a b, [t₁, u₁, t₂, u₂, d'] =>
+    if decide [t₁, u₁, t₂, u₂, d'].Nodup then
+      [sextWin k (wop ρ a) t₁ u₁ ++ sextWin k (wop ρ b) t₂ u₂ ++
+        [⟨[(d', .int 1)], .base (.cmp .slt (.var u₁) (.var u₂))⟩]]
+    else []
+  | .scmpN _ k .sgt a b, [t₁, u₁, t₂, u₂, d'] =>
+    if decide [t₁, u₁, t₂, u₂, d'].Nodup then
+      [sextWin k (wop ρ a) t₁ u₁ ++ sextWin k (wop ρ b) t₂ u₂ ++
+        [⟨[(d', .int 1)], .base (.cmp .sgt (.var u₁) (.var u₂))⟩]]
+    else []
+  | .scmpN _ k .sge a b, [t₁, u₁, t₂, u₂, z, d'] =>
+    if decide [t₁, u₁, t₂, u₂, z, d'].Nodup then
+      [sextWin k (wop ρ a) t₁ u₁ ++ sextWin k (wop ρ b) t₂ u₂ ++
+        [⟨[(z, .int 1)], .base (.cmp .slt (.var u₁) (.var u₂))⟩, ⟨[(d', .int 1)], .base (.isZero (.var z))⟩]]
+    else []
+  | .scmpN _ k .sle a b, [t₁, u₁, t₂, u₂, z, d'] =>
+    if decide [t₁, u₁, t₂, u₂, z, d'].Nodup then
+      [sextWin k (wop ρ a) t₁ u₁ ++ sextWin k (wop ρ b) t₂ u₂ ++
+        [⟨[(z, .int 1)], .base (.cmp .sgt (.var u₁) (.var u₂))⟩, ⟨[(d', .int 1)], .base (.isZero (.var z))⟩]]
+    else []
+  | .codeLoad _ off, [d'] => [[⟨[(d', .int 256)], .base (.evm .codeLoad [wop ρ off])⟩]]
+  | .ctzW _ k a, [i₁, i₂, i₃, i₄, i₅] =>
+    if decide [i₁, i₂, i₃, i₄, i₅].Nodup then [ctzWin k (wop ρ a) i₁ i₂ i₃ i₄ i₅] else []
+  | .bswapN _ k a, ids =>
+    if ids.length == 5 * (bsHalves k).length && decide ids.Nodup then
+      [bsWin k (bsHalves k) (wop ρ a) ids]
+    else []
+  | .storeB a x, [t, _] =>
+    [[⟨[(t, .int 256)], .base (.cast .bitcast (wop ρ x) (.int 256))⟩,
+      ⟨[], .base (.mstore (wop ρ a) (.var t) (.int 256))⟩]]
+  | .loadB _ a, [t, d'] =>
+    [[⟨[(t, .int 256)], .base (.mload (wop ρ a) (.int 256))⟩,
+      ⟨[(d', .int 1)], .truncNuw (.var t) (.int 1)⟩]]
+  | .truncNuw _ _ x, [d'] => [[⟨[(d', .int 256)], .base (.bin .or (wop ρ x) (.imm 256 0))⟩]]
+  | .loadAgg d ty a, [d'] =>
+    if d' == d then [[⟨[(d, legalTy ty)], .base (.mload (wop ρ a) (legalTy ty))⟩]] else []
   | .notN _ n a, [d'] => [[⟨[(d', .int 256)], .base (.bin .xor (wop ρ a) (.imm 256 (2 ^ n - 1)))⟩]]
+  | .udivo _ _ _ a b, [d', f'] =>
+    [[⟨[(d', .int 256)], .base (.bin .evmUdiv (wop ρ a) (wop ρ b))⟩,
+      ⟨[(f', .int 1)], .base (.cmp .eq (wop ρ b) (.imm 256 0))⟩]]
   | .ovfN op _ _ k a b, [r, s', f'] =>
     [[⟨[(r, .int 256)], .base (.bin (ovfBin op) (wop ρ a) (wop ρ b))⟩,
       ⟨[(s', .int 256)], .base (.bin .and (.var r) (.imm 256 (2 ^ k - 1)))⟩,
@@ -730,6 +967,12 @@ def expectWins (bnd : List (Nat × Nat)) (ρ : Nat → Nat) : RK → List Nat �
       [[⟨[(t, .int 256)], .base (.bin .shl (.imm 256 (256 - k)) (wop ρ a))⟩,
         ⟨[(u, .int 256)], .base (.bin .sar (.imm 256 (256 - k)) (.var t))⟩,
         ⟨[(d', .int 256)], .base (.bin .and (.var u) (.imm 256 (2 ^ m - 1)))⟩]]
+  | .arithN _ k .sar a b, [t, u, r, d'] =>
+    [[⟨[(t, .int 256)], .base (.bin .shl (.imm 256 (256 - k)) (wop ρ b))⟩,
+      ⟨[(u, .int 256)], .base (.bin .sar (.imm 256 (256 - k)) (.var t))⟩,
+      ⟨[(r, .int 256)], .base (.bin .sar (wop ρ a) (.var u))⟩,
+      ⟨[(d', .int 256)], .base (.bin .and (.var r) (.imm 256 (2 ^ k - 1)))⟩]]
+  | .arithN _ _ .sar .., _ => []
   | .arithN _ k op a b, [r, d'] =>
     [[⟨[(r, .int 256)], .base (.bin op (wop ρ a) (wop ρ b))⟩,
       ⟨[(d', .int 256)], .base (.bin .and (.var r) (.imm 256 (2 ^ k - 1)))⟩]]
@@ -737,9 +980,10 @@ def expectWins (bnd : List (Nat × Nat)) (ρ : Nat → Nat) : RK → List Nat �
     [[⟨[(t, .int 256)], .extractConst (wop ρ a) k⟩, ⟨[(d', .int 1)], .base (.cast .bitcast (.var t) (.int 1))⟩]]
   | _, _ => []
 
-/-- The id each statement of a window defines, if each defines one. -/
+/-- The ids the statements of a window define, if each defines one; a store, which defines none, has
+    the id `0` (it is never a result's replacement or a temporary). -/
 def winIds (win : List HStmt) : Option (List Nat) :=
-  win.mapM fun w => match w.dsts with | [(d, _)] => some d | _ => none
+  win.mapM fun (w : HStmt) => match w.dsts with | [(d, _)] => some d | [] => some 0 | _ => none
 
 /-! ## The check -/
 
@@ -760,7 +1004,9 @@ def bodyOk (structs : List (String × List Ty)) (M : HModule) (D : List (Nat × 
   | bnd, s :: rest, body' =>
     match classify structs D s with
     | .error e => .error e
-    | .ok .inPlace =>
+    | .ok k₀ =>
+    match RK.fold bnd k₀ with
+    | .inPlace =>
       match body' with
       | [] => .error "statements differ"
       | s' :: rest' =>
@@ -770,7 +1016,7 @@ def bodyOk (structs : List (String × List Ty)) (M : HModule) (D : List (Nat × 
           if !plainShape structs D s then .error "an operand or a result of a narrow type"
           else if s' ≠ legalStmt ρ s then .error "a statement differs"
           else bodyOk structs M D ρ (updBounds D bnd s) rest rest'
-    | .ok k =>
+    | k =>
       let win := body'.take k.winLen
       match winIds win with
       | none => .error "a window defines something other than one value a statement"
@@ -872,6 +1118,60 @@ def idSet (f : HFunc) : Steps.NatMap Unit := Steps.NatMap.ofList (f.ids.map fun 
 def typesWhy (structs : List (String × List Ty)) (f : HFunc) : Option String :=
   (f.decls.find? fun d => !coreTy structs d.2).map fun d => tyWhy structs d.2
 
+/-! ## The folded flags: the function between `EvmLeg` and `FoldConst` (untrusted) -/
+
+/-- The statement `z.i1 = ne 0.i256 0.i256`: the constant `0.i1` the pass folds a flag to, as a variable. -/
+def zStmt (z : Nat) : HStmt := ⟨[(z, .int 1)], .base (.cmp .ne (.imm 256 0) (.imm 256 0))⟩
+
+/-- A block's statements as `EvmLeg` reads them: the output's, with the statement `zStmt z` put back after the
+    `shl` of each product `umulo x 2^k` the pass left with no overflow check (`RK.mulpZ`), the ids `z` new
+    (`base + the flag's id`); and the flags with their `z`.  The leftover output statements stay at the end. -/
+def foldBody (structs : List (String × List Ty)) (D : List (Nat × Ty)) (base : Nat) :
+    List (Nat × Nat) → List HStmt → List HStmt → List HStmt × List (Nat × Nat)
+  | _, [], rest => (rest, [])
+  | bnd, s :: ss, body' =>
+    match classify structs D s with
+    | .error _ =>
+      let r := foldBody structs D base (updBounds D bnd s) ss (body'.drop 1)
+      (body'.take 1 ++ r.1, r.2)
+    | .ok k₀ =>
+      match RK.fold bnd k₀ with
+      | .inPlace =>
+        let r := foldBody structs D base (updBounds D bnd s) ss (body'.drop 1)
+        (body'.take 1 ++ r.1, r.2)
+      | .mulpZ _ f _ _ =>
+        let r := foldBody structs D base (updBounds D bnd s) ss (body'.drop 1)
+        (body'.take 1 ++ zStmt (base + f) :: r.1, (f, base + f) :: r.2)
+      | k =>
+        let r := foldBody structs D base (updBounds D bnd s) ss (body'.drop k.winLen)
+        (body'.take k.winLen ++ r.1, r.2)
+
+/-- The terminator with a branch on a folded flag put back: `br 0.i1` in the output where the input branches on
+    the flag. -/
+def foldTerm (flags : List (Nat × Nat)) (t t₂ : HTerm) : HTerm :=
+  match t, t₂ with
+  | .base (.br (.var v) _ _), .base (.br (.imm 1 0) a b) =>
+    match flags.lookup v with
+    | some z => .base (.br (.var z) a b)
+    | none => t₂
+  | _, _ => t₂
+
+/-- Some statement is a product by a power of two: the only statement whose flag the pass folds. -/
+def hasPow2Mul (f : HFunc) : Bool :=
+  f.blocks.any fun b => b.body.any fun s => match s.inst with
+    | .base (.ovf .umulo a b) => (pow2Imm a).isSome || (pow2Imm b).isSome
+    | _ => false
+
+/-- The function `f₂` (the output with its code loads put back) as `EvmLeg` reads it against the input
+    `f`: with the folded flags named.  The new ids are above every id of the output. -/
+def foldFunc (structs : List (String × List Ty)) (f f₂ : HFunc) : HFunc :=
+  if !hasPow2Mul f then f₂
+  else
+    let base := f₂.ids.foldl max 0 + 1
+    { f₂ with blocks := (f.blocks.zip f₂.blocks).map fun (b, b₂) =>
+        let r := foldBody structs f.decls base [] b.body b₂.body
+        { b₂ with body := r.1, term := foldTerm r.2 b.term b₂.term } }
+
 /-- Why the pair `(f, f')` is rejected with the renaming `m`, if it is, apart from the types it declares
     (`typesWhy`).  `M` is the module of the input: its struct types and the signatures of the
     callees. -/
@@ -908,18 +1208,21 @@ def whyWith (M : HModule) (f f' : HFunc) (m : List (Nat × Nat)) : Option String
 /-- The renaming of a block's windows, read off the output without looking at their operands: the ids
     the window of each rewritten statement defines.  A guess: `bodyOk` checks it. -/
 def inferBody (structs : List (String × List Ty)) (D : List (Nat × Ty)) :
-    List HStmt → List HStmt → List (Nat × Nat)
-  | [], _ => []
-  | s :: rest, body' =>
+    List (Nat × Nat) → List HStmt → List HStmt → List (Nat × Nat)
+  | _, [], _ => []
+  | bnd, s :: rest, body' =>
     match classify structs D s with
-    | .ok .inPlace | .error _ => inferBody structs D rest (body'.drop 1)
-    | .ok k =>
-      let ids := (body'.take k.winLen).filterMap fun w => (w.dsts.head?).map (·.1)
-      k.renPairs ids ++ inferBody structs D rest (body'.drop k.winLen)
+    | .error _ => inferBody structs D (updBounds D bnd s) rest (body'.drop 1)
+    | .ok k₀ =>
+      match RK.fold bnd k₀ with
+      | .inPlace => inferBody structs D (updBounds D bnd s) rest (body'.drop 1)
+      | k =>
+        let ids := (body'.take k.winLen).filterMap fun w => (w.dsts.head?).map (·.1)
+        k.renPairs ids ++ inferBody structs D (updBounds D bnd s) rest (body'.drop k.winLen)
 
 /-- The renaming of a pair, read off the output.  A guess. -/
 def infer (structs : List (String × List Ty)) (f f' : HFunc) : List (Nat × Nat) :=
-  (f.blocks.zip f'.blocks).flatMap fun (b, b') => inferBody structs f.decls b.body b'.body
+  (f.blocks.zip f'.blocks).flatMap fun (b, b') => inferBody structs f.decls [] b.body b'.body
 
 /-- Why `checkFunc` rejects the pair, if it does. -/
 def whyFunc (M : HModule) (f f' : HFunc) : Option String := whyWith M f f' (infer M.structs f f')
@@ -947,17 +1250,18 @@ def gepsIn (T' T : List (String × List Ty)) (f : HFunc) : Bool :=
     | .gep ty _ idxs => gepIn T' T ty idxs
     | _ => true
 
-/-- Why `S'` is not `S` legalized: the entry, symbols, globals and fixed memory limit are the
+/-- Why `S'` is not `S` legalized by the relation of `EvmLeg` alone, the first hop of `secWhy`: the entry, symbols, globals and fixed memory limit are the
     same, the bytes of each global are the same under the output's struct table, the entry has no
     parameters, every function of `S'` is the legalization of the function of its name in `S`
     (`checkFunc`), and the struct types that function names are the input's with their fields
     widened (the pass leaves a struct type that no value reaches as it was); the function and the
     reason of the first that is not. -/
-def secWhy (S S' : HSection) : Option (String × String) :=
+def legSecWhy (S S' : HSection) : Option (String × String) :=
   if S'.entry ≠ S.entry then some ("section", "entry")
   else if S'.symbols ≠ S.symbols then some ("section", "symbols")
   else if S'.module.globals ≠ S.module.globals then some ("section", "globals")
   else if !(S.module.globals.all fun g =>
+      (S.symbols.lookup g.name).isNone ||
       (encodeGlobal S'.module.structs g.ty g.init).map (·.data.toList) ==
         (encodeGlobal S.module.structs g.ty g.init).map (·.data.toList)) then
     some ("section", "a global's bytes depend on a widened struct field")
@@ -974,10 +1278,7 @@ def secWhy (S S' : HSection) : Option (String × String) :=
           some (f'.name, "a struct type the pass left as it was")
         else (whyFunc S.module f f').map fun r => (f'.name, r)
 
-/-- `S'` is `S` legalized. -/
-def secCheck (S S' : HSection) : Bool := (secWhy S S').isNone
-
-/-- Both sections of `h'` are the legalization of those of `h`. -/
-def check (h h' : H.Object) : Bool := secCheck h.init h'.init && secCheck h.runtime h'.runtime
+/-- `S'` is `S` legalized, by the relation of `EvmLeg` alone (the first hop of `secWhy`). -/
+def legSecCheck (S S' : HSection) : Bool := (legSecWhy S S').isNone
 
 end Fe.Sonatina.Stage3.Place.EvmLeg
