@@ -6,6 +6,8 @@ import Fe.Sonatina.Stage3.Steps.EvmLegNarrow
 import Fe.Sonatina.Stage3.Steps.EvmLegDiv
 import Fe.Sonatina.Stage3.Steps.EvmLegLoad
 import Fe.Sonatina.Stage3.Steps.EvmLegNuw
+import Fe.Sonatina.Stage3.Steps.EvmLegSar
+import Fe.Sonatina.Stage3.Steps.EvmLegStore
 
 /-!
 # EVM legalization, core tier: a body (`s3/s7a`)
@@ -251,6 +253,29 @@ theorem win_loadB {bnd : List (Nat × Nat)} {ρ : Nat → Nat} {d : Nat} {a : Op
   rcases body' with _ | ⟨w₁, _ | ⟨w₂, rest'⟩⟩ <;> simp at hmem
   simp [hmem]
 
+theorem win_sarN {bnd : List (Nat × Nat)} {ρ : Nat → Nat} {d k : Nat} {a b : Operand}
+    {ids : List Nat} {body' : List HStmt}
+    (hmem : body'.take 4 ∈ expectWins bnd ρ (.arithN d k .sar a b) ids) :
+    ∃ t u r d' rest', ids = [t, u, r, d'] ∧
+      body' = ⟨[(t, .int 256)], .base (.bin .shl (.imm 256 (256 - k)) (wop ρ b))⟩ ::
+        ⟨[(u, .int 256)], .base (.bin .sar (.imm 256 (256 - k)) (.var t))⟩ ::
+        ⟨[(r, .int 256)], .base (.bin .sar (wop ρ a) (.var u))⟩ ::
+        ⟨[(d', .int 256)], .base (.bin .and (.var r) (.imm 256 (2 ^ k - 1)))⟩ :: rest' := by
+  rcases ids with _ | ⟨t, _ | ⟨u, _ | ⟨r, _ | ⟨d', _ | ⟨x, ids⟩⟩⟩⟩⟩ <;> simp [expectWins] at hmem
+  refine ⟨t, u, r, d', body'.drop 4, rfl, ?_⟩
+  rcases body' with _ | ⟨w₁, _ | ⟨w₂, _ | ⟨w₃, _ | ⟨w₄, rest'⟩⟩⟩⟩ <;> simp at hmem
+  simp [hmem]
+
+theorem win_storeB {bnd : List (Nat × Nat)} {ρ : Nat → Nat} {a x : Operand} {ids : List Nat}
+    {body' : List HStmt} (hmem : body'.take 2 ∈ expectWins bnd ρ (.storeB a x) ids) :
+    ∃ t z rest', ids = [t, z] ∧
+      body' = ⟨[(t, .int 256)], .base (.cast .bitcast (wop ρ x) (.int 256))⟩ ::
+        ⟨[], .base (.mstore (wop ρ a) (.var t) (.int 256))⟩ :: rest' := by
+  rcases ids with _ | ⟨t, _ | ⟨z, _ | ⟨x', ids⟩⟩⟩ <;> simp [expectWins] at hmem
+  refine ⟨t, z, body'.drop 2, rfl, ?_⟩
+  rcases body' with _ | ⟨w₁, _ | ⟨w₂, rest'⟩⟩ <;> simp at hmem
+  simp [hmem]
+
 theorem win_notN {bnd : List (Nat × Nat)} {ρ : Nat → Nat} {d n : Nat} {a : Operand}
     {ids : List Nat} {body' : List HStmt} (hid : winIds (body'.take 1) = some ids)
     (hmem : body'.take 1 ∈ expectWins bnd ρ (.notN d n a) ids) :
@@ -264,12 +289,13 @@ theorem win_notN {bnd : List (Nat × Nat)} {ρ : Nat → Nat} {d n : Nat} {a : O
     exact ⟨d', rest', rfl, by simp [hmem]⟩
 
 theorem win_arithN {bnd : List (Nat × Nat)} {ρ : Nat → Nat} {d k : Nat} {op : BinOp}
-    {a b : Operand} {ids : List Nat} {body' : List HStmt} (hid : winIds (body'.take 2) = some ids)
+    {a b : Operand} {ids : List Nat} {body' : List HStmt} (hop : op ≠ .sar)
+    (hid : winIds (body'.take 2) = some ids)
     (hmem : body'.take 2 ∈ expectWins bnd ρ (.arithN d k op a b) ids) :
     ∃ r d' rest', ids = [r, d'] ∧
       body' = ⟨[(r, .int 256)], .base (.bin op (wop ρ a) (wop ρ b))⟩ ::
         ⟨[(d', .int 256)], .base (.bin .and (.var r) (.imm 256 (2 ^ k - 1)))⟩ :: rest' := by
-  rcases ids with _ | ⟨r, _ | ⟨d', _ | ⟨d'', ids⟩⟩⟩ <;> simp [expectWins] at hmem
+  rcases ids with _ | ⟨r, _ | ⟨d', _ | ⟨d'', ids⟩⟩⟩ <;> simp [expectWins, hop] at hmem
   refine ⟨r, d', body'.drop 2, rfl, ?_⟩
   rcases body' with _ | ⟨w₁, _ | ⟨w₂, rest'⟩⟩ <;> simp at hmem
   simp [hmem]
@@ -657,22 +683,47 @@ theorem body_sim (hrl : Rules) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : Execution
           rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
         obtain ⟨τ, hsd, hsi, harith⟩ := classify_arithN hcl
         obtain ⟨hop, ha, hb, hk, rfl⟩ := arithOk_cases harith
-        have hwl : (RK.arithN d k op a b).winLen = 2 := rfl
-        rw [hwl] at hids hmem hrec
-        obtain ⟨r₀, d', rest', rfl, rfl⟩ := win_arithN hids hmem
-        simp only [List.drop_succ_cons, List.drop_zero] at hrec
-        have hρd : renId m d = d' := hR.ren (d, d') (hr _ (by rw [hreq]; simp [RK.renPairs]))
-        have hT : ∀ y ∈ D.map (·.1), renId m y ≠ r₀ := fun y hy =>
-          hR.tmp r₀ (ht r₀ (by rw [hreq]; simp [RK.tmpIds])) y hy
         obtain ⟨hdl, hdk⟩ := hsD (d, .int k) (by simp [hsd])
-        have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
-          arithN_sim hR.inj hsd hsi hop ha hb hk hdl hdk hρd hT hE hB h
-        exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
-          body_sim hrl hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
-            (fun p hp => hr p (by rw [hreq]; simp [hp]))
-            (fun t' htt => ht t' (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
-            (fun w hw' => hout w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw')))
-            hrestD hrestTy hE₁ hB₁ hr₁
+        by_cases hsar : op = .sar
+        · subst hsar
+          have hwl : (RK.arithN d k .sar a b).winLen = 4 := rfl
+          rw [hwl] at hids hmem hrec
+          obtain ⟨t₀, u₀, r₀, d', rest', rfl, rfl⟩ := win_sarN hmem
+          simp only [List.drop_succ_cons, List.drop_zero] at hrec
+          have hρd : renId m d = d' := hR.ren (d, d') (hr _ (by rw [hreq]; simp [RK.renPairs]))
+          have hT : ∀ y ∈ D.map (·.1), renId m y ≠ t₀ := fun y hy =>
+            hR.tmp t₀ (ht t₀ (by rw [hreq]; simp [RK.tmpIds])) y hy
+          have hU : ∀ y ∈ D.map (·.1), renId m y ≠ u₀ := fun y hy =>
+            hR.tmp u₀ (ht u₀ (by rw [hreq]; simp [RK.tmpIds])) y hy
+          have hRr : ∀ y ∈ D.map (·.1), renId m y ≠ r₀ := fun y hy =>
+            hR.tmp r₀ (ht r₀ (by rw [hreq]; simp [RK.tmpIds])) y hy
+          have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
+            sarN_sim hR.inj hsd hsi ha hb hk hdl hdk hρd hT hU hRr hE hB (by simpa using h)
+          exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
+            body_sim hrl hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+              (fun p hp => hr p (by rw [hreq]; simp [hp]))
+              (fun t' htt => ht t' (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
+              (fun w hw' => hout w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
+                (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw')))))
+              hrestD hrestTy hE₁ hB₁ hr₁
+        · have hop4 : op = .add ∨ op = .sub ∨ op = .mul ∨ op = .shl := by
+            rcases hop with h | h | h | h | h <;> first | exact absurd h hsar | simp [h]
+          have hwl : (RK.arithN d k op a b).winLen = 2 := by
+            cases op <;> first | exact absurd rfl hsar | rfl
+          rw [hwl] at hids hmem hrec
+          obtain ⟨r₀, d', rest', rfl, rfl⟩ := win_arithN hsar hids hmem
+          simp only [List.drop_succ_cons, List.drop_zero] at hrec
+          have hρd : renId m d = d' := hR.ren (d, d') (hr _ (by rw [hreq]; simp [RK.renPairs]))
+          have hT : ∀ y ∈ D.map (·.1), renId m y ≠ r₀ := fun y hy =>
+            hR.tmp r₀ (ht r₀ (by rw [hreq]; simp [RK.tmpIds])) y hy
+          have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
+            arithN_sim hR.inj hsd hsi hop4 ha hb hk hdl hdk hρd hT hE hB h
+          exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
+            body_sim hrl hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+              (fun p hp => hr p (by rw [hreq]; simp [hp]))
+              (fun t' htt => ht t' (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
+              (fun w hw' => hout w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw')))
+              hrestD hrestTy hE₁ hB₁ hr₁
 
       | sext d k mm a =>
         obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
@@ -818,6 +869,26 @@ theorem body_sim (hrl : Rules) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : Execution
         exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
           body_sim hrl hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
             (fun p hp => hr p (by rw [hreq]; simp [hp]))
+            (fun t' htt => ht t' (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
+            (fun w hw' => hout w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw')))
+            hrestD hrestTy hE₁ hB₁ hr₁
+
+      | storeB a x =>
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        have hnd' : r'.tmp.Nodup := by
+          rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
+        obtain ⟨hsd, hsi, ha, hx⟩ := classify_storeB hcl
+        have hwl : (RK.storeB a x).winLen = 2 := rfl
+        rw [hwl] at hids hmem hrec
+        obtain ⟨t, z, rest', rfl, rfl⟩ := win_storeB hmem
+        simp only [List.drop_succ_cons, List.drop_zero] at hrec
+        have hT : ∀ y ∈ D.map (·.1), renId m y ≠ t := fun y hy =>
+          hR.tmp t (ht t (by rw [hreq]; simp [RK.tmpIds])) y hy
+        have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
+          storeB_sim hsd hsi ha hx hT hE hB h
+        exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
+          body_sim hrl hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+            (fun p hp => hr p (by rw [hreq]; simp [RK.renPairs, hp]))
             (fun t' htt => ht t' (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
             (fun w hw' => hout w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw')))
             hrestD hrestTy hE₁ hB₁ hr₁

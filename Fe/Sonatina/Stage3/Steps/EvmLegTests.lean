@@ -899,6 +899,80 @@ func private %f(v0.i256) -> i256 {
 }
 "
 
+-- narrow `sar`: the sign extension shifted, then masked
+def sarPre : String := "
+func private %f(v0.i64, v1.i64) -> i64 {
+    block0:
+        v2.i64 = sar v0 v1;
+        return v2;
+}
+"
+def sarPost : String := "
+func private %f(v0.i256, v1.i256) -> i256 {
+    block0:
+        v3.i256 = shl 192.i256 v1;
+        v4.i256 = sar 192.i256 v3;
+        v5.i256 = sar v0 v4;
+        v6.i256 = and v5 18446744073709551615.i256;
+        return v6;
+}
+"
+#guard accepts noTypes [sarPre] sarPost
+#guard rejects "window differs" noTypes [sarPre] (sarPost.replace "sar 192.i256 v3" "shr 192.i256 v3")
+#guard rejects "window differs" noTypes [sarPre] (sarPost.replace "sar v0 v4" "sar v4 v0")
+#guard rejects "window differs" noTypes [sarPre] (sarPost.replace "shl 192" "shl 191")
+
+-- `evm_mstore8` of a narrow value and narrow `evm_umod` are in place, widened
+#guard accepts noTypes ["
+func private %f(v0.i256, v1.i8) {
+    block0:
+        evm_mstore8 v0 v1;
+        evm_stop;
+}
+"] "
+func private %f(v0.i256, v1.i256) {
+    block0:
+        evm_mstore8 v0 v1;
+        evm_stop;
+}
+"
+#guard accepts noTypes ["
+func private %f(v0.i64, v1.i64) -> i64 {
+    block0:
+        v2.i64 = evm_umod v0 v1;
+        return v2;
+}
+"] "
+func private %f(v0.i256, v1.i256) -> i256 {
+    block0:
+        v2.i256 = evm_umod v0 v1;
+        return v2;
+}
+"
+
+-- `mstore` at `i1` stores the word the `i1` widens to
+def storeBPre : String := "
+func private %f(v0.*i1, v1.i1) {
+    block0:
+        mstore v0 v1 i1;
+        mstore v0 1.i1 i1;
+        evm_stop;
+}
+"
+def storeBPost : String := "
+func private %f(v0.*i1, v1.i1) {
+    block0:
+        v5.i256 = bitcast v1 i256;
+        mstore v0 v5 i256;
+        v6.i256 = bitcast 1.i1 i256;
+        mstore v0 v6 i256;
+        evm_stop;
+}
+"
+#guard accepts noTypes [storeBPre] storeBPost
+#guard rejects "window differs" noTypes [storeBPre] (storeBPost.replace "mstore v0 v5 i256" "mstore v0 v5 i1")
+#guard rejects "window differs" noTypes [storeBPre] (storeBPost.replace "bitcast v1 i256" "zext v1 i256")
+
 def ctzPre : String := "
 func private %f(v0.i256) -> i256 {
     block0:

@@ -72,37 +72,54 @@ theorem newBound_narrow {D : List (Nat × Ty)} {s : HStmt} {d k : Nat} (hk : nar
     (hsd : s.dsts = [(d, .int k)]) : newBound D s = none :=
   newBound_ne256 (by have := narrow_lt hk; omega) hsd
 
-/-- The narrow result of `and`, `or`, `xor`, `shr` on two narrow words, and the output's on their
-    widened words. -/
-theorem bin_eval_narrow {op : BinOp} (hop : op = .and ∨ op = .or ∨ op = .xor ∨ op = .shr) {x y k : Nat}
+/-- The narrow result of `shr` on two narrow words, and the output's on their widened words. -/
+theorem bin_eval_narrow_shr {x y k : Nat} (hk : narrow k = true) (hx : x < 2 ^ k) (hy : y < 2 ^ k) :
+    BinOp.shr.eval 256 x y = BinOp.shr.eval k x y ∧ BinOp.shr.eval k x y < 2 ^ k := by
+  -- the amount `x` first, then the value `y`
+  simp only [BinOp.eval]
+  have hk256 := narrow_lt hk
+  refine ⟨?_, ?_⟩
+  · by_cases h1 : x ≥ k
+    · rw [if_pos h1]
+      by_cases h2 : x ≥ 256
+      · rw [if_pos h2]
+      · rw [if_neg h2]
+        exact shr_zero hy h1
+    · have h2 : ¬ x ≥ 256 := by omega
+      rw [if_neg h1, if_neg h2]
+  · by_cases h1 : x ≥ k
+    · rw [if_pos h1]; exact Nat.two_pow_pos k
+    · rw [if_neg h1, Nat.shiftRight_eq_div_pow]
+      exact lt_of_le_of_lt (Nat.div_le_self _ _) hy
+
+/-- The narrow result of `and`, `or`, `xor`, `shr`, `evm_udiv`, `evm_umod` on two narrow words, and the
+    output's on their widened words. -/
+theorem bin_eval_narrow {op : BinOp}
+    (hop : op = .and ∨ op = .or ∨ op = .xor ∨ op = .shr ∨ op = .evmUdiv ∨ op = .evmUmod) {x y k : Nat}
     (hk : narrow k = true) (hx : x < 2 ^ k) (hy : y < 2 ^ k) :
     op.eval 256 x y = op.eval k x y ∧ op.eval k x y < 2 ^ k := by
-  rcases hop with rfl | rfl | rfl | rfl
+  rcases hop with rfl | rfl | rfl | rfl | rfl | rfl
   · exact ⟨rfl, Nat.and_lt_two_pow x hy⟩
   · exact ⟨rfl, Nat.or_lt_two_pow hx hy⟩
   · exact ⟨rfl, Nat.xor_lt_two_pow hx hy⟩
-  · -- the amount `x` first, then the value `y`
+  · exact bin_eval_narrow_shr hk hx hy
+  · refine ⟨rfl, ?_⟩
     simp only [BinOp.eval]
-    have hk256 := narrow_lt hk
-    refine ⟨?_, ?_⟩
-    · by_cases h1 : x ≥ k
-      · rw [if_pos h1]
-        by_cases h2 : x ≥ 256
-        · rw [if_pos h2]
-        · rw [if_neg h2]
-          exact shr_zero hy h1
-      · have h2 : ¬ x ≥ 256 := by omega
-        rw [if_neg h1, if_neg h2]
-    · by_cases h1 : x ≥ k
-      · rw [if_pos h1]; exact Nat.two_pow_pos k
-      · rw [if_neg h1, Nat.shiftRight_eq_div_pow]
-        exact lt_of_le_of_lt (Nat.div_le_self _ _) hy
+    split
+    · exact Nat.two_pow_pos k
+    · exact lt_of_le_of_lt (Nat.div_le_self _ _) hx
+  · refine ⟨rfl, ?_⟩
+    simp only [BinOp.eval]
+    split
+    · exact Nat.two_pow_pos k
+    · exact lt_of_le_of_lt (Nat.mod_le _ _) hx
 
-/-- `and`, `or`, `xor`, `shr` of two narrow operands, in place with the types widened. -/
+/-- `and`, `or`, `xor`, `shr`, `evm_udiv`, `evm_umod` of two narrow operands, in place with the types widened. -/
 theorem same_bin_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
     {C : CallRel (HLang c I)} {D : List (Nat × Ty)} {ρ : Nat → Nat} (hinj : RInj D ρ) {s : HStmt}
     {d k : Nat} {op : BinOp} {a b : Operand} (hsd : s.dsts = [(d, .int k)])
-    (hsi : s.inst = .base (.bin op a b)) (hop : op = .and ∨ op = .or ∨ op = .xor ∨ op = .shr)
+    (hsi : s.inst = .base (.bin op a b))
+    (hop : op = .and ∨ op = .or ∨ op = .xor ∨ op = .shr ∨ op = .evmUdiv ∨ op = .evmUmod)
     (ha : opBits D a = some k) (hb : opBits D b = some k) (hk : narrow k = true)
     (hdl : D.lookup d = some (.int k)) (hdk : d ∈ D.map (·.1)) (hρ : ρ d = d)
     {e' e : HEnv} {st : H.State} {bnd : List (Nat × Nat)} (hE : EnvT c.structs D ρ e' e)
@@ -110,7 +127,7 @@ theorem same_bin_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I
     (h : ExecBodyO (HLang c' I) C' e'
       (⟨[(d, .int 256)], .base (.bin op (wop ρ a) (wop ρ b))⟩ :: rest') st b') :
     StmtSim C' C c.structs D ρ bnd s e st rest' b' := by
-  have hgen : op.generic = false := by rcases hop with rfl | rfl | rfl | rfl <;> rfl
+  have hgen : op.generic = false := by rcases hop with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
   refine win1_sim hinj hsd hdl hdk hρ (i' := .base (.bin op (wop ρ a) (wop ρ b))) (by simp) (by simp)
     (by simp) (stepInst_bin_pure c' I e' st _ _ _) ?_ hE h
   intro vs st₁ hok
@@ -286,7 +303,8 @@ theorem notN_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
       exact .inl (filter_ext hsd p hp)
 
 theorem sameOk_cases {D : List (Nat × Ty)} {τ : Ty} {i : HInst} (h : sameOk D τ i = true) :
-    (∃ op a b k, i = .base (.bin op a b) ∧ (op = .and ∨ op = .or ∨ op = .xor ∨ op = .shr) ∧
+    (∃ op a b k, i = .base (.bin op a b) ∧
+      (op = .and ∨ op = .or ∨ op = .xor ∨ op = .shr ∨ op = .evmUdiv ∨ op = .evmUmod) ∧
       opBits D a = some k ∧ opBits D b = some k ∧ narrow k = true ∧ τ = .int k) ∨
     (∃ cop a b k, i = .base (.cmp cop a b) ∧
       (cop = .lt ∨ cop = .gt ∨ cop = .le ∨ cop = .ge ∨ cop = .eq ∨ cop = .ne) ∧
@@ -462,12 +480,12 @@ theorem arithN_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
 
 theorem arithOk_cases {D : List (Nat × Ty)} {τ : Ty} {op : BinOp} {a b : Operand} {k : Nat}
     (h : arithOk D τ op a b = some k) :
-    (op = .add ∨ op = .sub ∨ op = .mul ∨ op = .shl) ∧ opBits D a = some k ∧ opBits D b = some k ∧
-      narrow k = true ∧ τ = .int k := by
-  have hop : op = .add ∨ op = .sub ∨ op = .mul ∨ op = .shl := by
+    (op = .add ∨ op = .sub ∨ op = .mul ∨ op = .shl ∨ op = .sar) ∧ opBits D a = some k ∧
+      opBits D b = some k ∧ narrow k = true ∧ τ = .int k := by
+  have hop : op = .add ∨ op = .sub ∨ op = .mul ∨ op = .shl ∨ op = .sar := by
     cases op <;> simp [arithOk] at h ⊢
   refine ⟨hop, ?_⟩
-  rcases hop with rfl | rfl | rfl | rfl <;>
+  rcases hop with rfl | rfl | rfl | rfl | rfl <;>
   · cases hk : opBits D a with
     | none => simp [arithOk, hk] at h
     | some k' =>

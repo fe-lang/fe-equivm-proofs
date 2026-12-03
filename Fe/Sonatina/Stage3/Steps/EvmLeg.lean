@@ -244,6 +244,10 @@ def inPlaceWhy (structs : List (String × List Ty)) (M : HModule) (D : List (Nat
       | some (n, r) =>
         if args.length == n && args.all cv && s.dsts.length == r && s.dsts.all (fun d => word d.2) then
           none
+        else if op == .mstore8 && s.dsts.isEmpty &&
+            (match args with
+              | [a, x] => cv a && v x && (match bits x with | some k => narrow k | none => false)
+              | _ => false) then none
         else some "an evm operation with the wrong operands or results"
   | .base (.mload a ty) =>
     if !(bits a == some 256) then some "an mload address that is not a word"
@@ -351,6 +355,8 @@ inductive RK where
   /-- `d.iM = sext a iM`, `a` of `K` bits: `shl (256 - K) a`, `sar (256 - K) _`, and with the mask
       unless `M = 256`. -/
   | sext (d k m : Nat) (a : Operand)
+  /-- `mstore a x i1`: the `bitcast` of `x` to `i256` into a temporary, then `mstore a t i256`. -/
+  | storeB (a x : Operand)
   /-- `d.i1 = mload a i1`: an `i256` load into a temporary, then `trunc_nuw` of it to `i1`. -/
   | loadB (d : Nat) (a : Operand)
   /-- `d.iN = trunc_nuw x iN` with `x` a word and `N` narrow: `or x 0` (the check is dropped). -/
@@ -425,7 +431,7 @@ def classifyOvf (D : List (Nat × Ty)) (d f : Nat) (op : OvfOp) (a b : Operand) 
     of one, an `mload` at a narrow integer type (the output loads an `i256`). -/
 def sameOk (D : List (Nat × Ty)) (τ : Ty) : HInst → Bool
   | .base (.bin op a b) =>
-    (match op with | .and | .or | .xor | .shr => true | _ => false) &&
+    (match op with | .and | .or | .xor | .shr | .evmUdiv | .evmUmod => true | _ => false) &&
       match opBits D a with
       | some k => narrow k && opBits D b == some k && decide (τ = .int k)
       | none => false
@@ -487,9 +493,9 @@ def classifyNot (D : List (Nat × Ty)) (d : Nat) (τ : Ty) (a : Operand) : RK :=
 def classifySame (D : List (Nat × Ty)) (d : Nat) (τ : Ty) (i : HInst) : RK :=
   if sameOk D τ i then .same d τ i else .inPlace
 
-/-- `add`, `sub`, `mul`, `shl` of two operands of one narrow width, the result of that width. -/
+/-- `add`, `sub`, `mul`, `shl`, `sar` of two operands of one narrow width, the result of that width. -/
 def arithOk (D : List (Nat × Ty)) (τ : Ty) (op : BinOp) (a b : Operand) : Option Nat :=
-  if (match op with | .add | .sub | .mul | .shl => true | _ => false) then
+  if (match op with | .add | .sub | .mul | .shl | .sar => true | _ => false) then
     match opBits D a with
     | some k => if narrow k && opBits D b == some k && decide (τ = .int k) then some k else none
     | none => none
@@ -520,6 +526,10 @@ def classifyDiv (D : List (Nat × Ty)) (ds : List (Nat × Ty)) (op : DivOvfOp) (
         decide (a ≠ .var d ∧ b ≠ .var d) then .ok (.udivo d f k a b)
     else .error "an evm_udivo of operands that are not words, or reading its result"
   | _, _ => .error "evm_sdivo, or an evm_udivo outside the tier"
+
+/-- An `mstore` of an `i1` through an address word is a window. -/
+def classifyStoreB (D : List (Nat × Ty)) (a x : Operand) : RK :=
+  if opBits D a == some 256 && opBits D x == some 1 then .storeB a x else .inPlace
 
 /-- A `trunc_nuw` of a word to a narrow integer is a window; to `i1` it is left in place. -/
 def classifyTN (D : List (Nat × Ty)) (d : Nat) (τ : Ty) (x : Operand) (ty : Ty) : RK :=
@@ -576,6 +586,7 @@ def classify (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HS
   | [(d, τ)], .base (.bin op a b) => .ok (classifyBin D d τ op a b)
   | [(d, τ)], .base (.mload a ty) => .ok (classifyLoad structs D d τ a ty)
   | [(d, τ)], .truncNuw x ty => .ok (classifyTN D d τ x ty)
+  | [], .base (.mstore a x (.int 1)) => .ok (classifyStoreB D a x)
   | [(d, τ)], i => .ok (classifySame D d τ i)
   | _, _ => .ok .inPlace
 
@@ -590,12 +601,14 @@ def RK.winLen : RK → Nat
   | .ext .. => 1
   | .extB .. => 2
   | .same .. | .notN .. => 1
+  | .arithN _ _ .sar .. => 4
   | .arithN .. => 2
   | .ovfN .. => 3
   | .udivo .. => 2
   | .loadAgg .. => 1
   | .truncNuw .. => 1
   | .loadB .. => 2
+  | .storeB .. => 2
   | .sext _ _ m _ => if m == 256 then 2 else 3
 
 /-- The ids an input statement's results are replaced by, given those of its window, and the replaced
@@ -612,7 +625,7 @@ def RK.renPairs : RK → List Nat → List (Nat × Nat)
   | .truncNuw d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
   | .loadB d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
   | .ovfN _ d f .., ids => match ids with | [_, i, j] => [(d, i), (f, j)] | _ => []
-  | .mkAgg .., _ | .ext .., _ | .same .., _ | .loadAgg .., _ => []
+  | .mkAgg .., _ | .ext .., _ | .same .., _ | .loadAgg .., _ | .storeB .., _ => []
   | .extB d .., ids => match ids with | [_, j] => [(d, j)] | _ => []
 
 /-- The ids of a window that are no result of the input's: the `or` before the `and` of a `trunc` of a
@@ -624,6 +637,7 @@ def RK.tmpIds : RK → List Nat → List Nat
   | .mkAgg .., ids | .extB .., ids | .arithN .., ids | .sext .., ids => ids.dropLast
   | .ovfN .., ids => ids.take 1
   | .loadB .., ids => ids.take 1
+  | .storeB .., ids => ids.take 1
   | _, _ => []
 
 /-- The operand `x` is below `2 ^ t` by an earlier statement of its block, or is an immediate that is. -/
@@ -687,11 +701,15 @@ def plainGen (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HS
     | .base (.mload _ ty) | .base (.mstore _ _ ty) | .base (.cast _ _ ty) => !narrowTy ty
     | _ => true
 
-/-- A store of a narrow integer: the output stores the widened value at `i256`. -/
+/-- A store of a narrow integer (the output stores the widened value at `i256`), or `evm_mstore8` of a
+    narrow value (the output's word is the same). -/
 def narrowStore (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HStmt) : Bool :=
   match s.inst with
   | .base (.mstore a x ty) =>
     narrowTy ty && plainOp structs D a && valOp D x && opBits D x == some ty.bits && s.dsts.isEmpty
+  | .base (.evm .mstore8 [a, x]) =>
+    plainOp structs D a && valOp D x && (match opBits D x with | some k => narrow k | none => false) &&
+      s.dsts.isEmpty
   | _ => false
 
 /-- An in-place statement: a call, a `gep` (its indices read by their words), a store of an
@@ -765,6 +783,9 @@ def expectWins (bnd : List (Nat × Nat)) (ρ : Nat → Nat) : RK → List Nat �
   | .ext d F a k, [d'] =>
     if d' == d then [[⟨[(d, legalTy F)], .extractConst (wop ρ a) k⟩]] else []
   | .same d τ i, [d'] => if d' == d then [[⟨[(d, legalTy τ)], i.legalize (wop ρ)⟩]] else []
+  | .storeB a x, [t, _] =>
+    [[⟨[(t, .int 256)], .base (.cast .bitcast (wop ρ x) (.int 256))⟩,
+      ⟨[], .base (.mstore (wop ρ a) (.var t) (.int 256))⟩]]
   | .loadB _ a, [t, d'] =>
     [[⟨[(t, .int 256)], .base (.mload (wop ρ a) (.int 256))⟩,
       ⟨[(d', .int 1)], .truncNuw (.var t) (.int 1)⟩]]
@@ -790,6 +811,12 @@ def expectWins (bnd : List (Nat × Nat)) (ρ : Nat → Nat) : RK → List Nat �
       [[⟨[(t, .int 256)], .base (.bin .shl (.imm 256 (256 - k)) (wop ρ a))⟩,
         ⟨[(u, .int 256)], .base (.bin .sar (.imm 256 (256 - k)) (.var t))⟩,
         ⟨[(d', .int 256)], .base (.bin .and (.var u) (.imm 256 (2 ^ m - 1)))⟩]]
+  | .arithN _ k .sar a b, [t, u, r, d'] =>
+    [[⟨[(t, .int 256)], .base (.bin .shl (.imm 256 (256 - k)) (wop ρ b))⟩,
+      ⟨[(u, .int 256)], .base (.bin .sar (.imm 256 (256 - k)) (.var t))⟩,
+      ⟨[(r, .int 256)], .base (.bin .sar (wop ρ a) (.var u))⟩,
+      ⟨[(d', .int 256)], .base (.bin .and (.var r) (.imm 256 (2 ^ k - 1)))⟩]]
+  | .arithN _ _ .sar .., _ => []
   | .arithN _ k op a b, [r, d'] =>
     [[⟨[(r, .int 256)], .base (.bin op (wop ρ a) (wop ρ b))⟩,
       ⟨[(d', .int 256)], .base (.bin .and (.var r) (.imm 256 (2 ^ k - 1)))⟩]]
@@ -797,9 +824,10 @@ def expectWins (bnd : List (Nat × Nat)) (ρ : Nat → Nat) : RK → List Nat �
     [[⟨[(t, .int 256)], .extractConst (wop ρ a) k⟩, ⟨[(d', .int 1)], .base (.cast .bitcast (.var t) (.int 1))⟩]]
   | _, _ => []
 
-/-- The id each statement of a window defines, if each defines one. -/
+/-- The ids the statements of a window define, if each defines one; a store, which defines none, has
+    the id `0` (it is never a result's replacement or a temporary). -/
 def winIds (win : List HStmt) : Option (List Nat) :=
-  win.mapM fun w => match w.dsts with | [(d, _)] => some d | _ => none
+  win.mapM fun (w : HStmt) => match w.dsts with | [(d, _)] => some d | [] => some 0 | _ => none
 
 /-! ## The check -/
 

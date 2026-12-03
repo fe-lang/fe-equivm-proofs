@@ -200,6 +200,25 @@ theorem classifyLoad_loadB {structs : List (String × List Ty)} {D : List (Nat �
       exact ⟨rfl, rfl, hc.1.1, hc.1.2, hc.2⟩
     · split at h <;> simp at h
 
+theorem classifyStoreB_cases {D : List (Nat × Ty)} {a x : Operand} {k : RK}
+    (h : classifyStoreB D a x = k) : k = .inPlace ∨ ∃ a' x', k = .storeB a' x' := by
+  unfold classifyStoreB at h
+  split at h
+  · exact .inr ⟨_, _, h.symm⟩
+  · exact .inl h.symm
+
+theorem classifyStoreB_ok {D : List (Nat × Ty)} {a x a' x' : Operand}
+    (h : classifyStoreB D a x = .storeB a' x') :
+    a' = a ∧ x' = x ∧ opBits D a = some 256 ∧ opBits D x = some 1 := by
+  unfold classifyStoreB at h
+  split at h
+  · next hc =>
+    simp only [RK.storeB.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    simp only [Bool.and_eq_true, beq_iff_eq] at hc
+    exact ⟨rfl, rfl, hc.1, hc.2⟩
+  · simp at h
+
 theorem classifyTN_cases {D : List (Nat × Ty)} {d : Nat} {τ ty : Ty} {x : Operand} {k : RK}
     (h : classifyTN D d τ x ty = k) : k = .inPlace ∨ ∃ d' n x', k = .truncNuw d' n x' := by
   unfold classifyTN at h
@@ -301,7 +320,7 @@ local macro "cls_close" : tactic =>
     (rcases classifyNot_cases (Except.ok.inj h) with hk₁ | ⟨_, _, _, hk₁⟩ <;> simp at hk₁; done) |
     (rcases classifyBin_cases (Except.ok.inj h) with hk₁ | ⟨_, _, _, hk₁⟩ | ⟨_, _, _, _, _, hk₁⟩ <;>
       simp at hk₁; done) |
-    (obtain ⟨hk₂, -⟩ := classifyOvfN_ok h; simp at hk₂; done) | (rcases classifyLoad_cases (Except.ok.inj h) with hk₄ | ⟨_, _, _, hk₄⟩ | ⟨_, _, hk₄⟩ | ⟨_, _, _, hk₄⟩ <;> simp at hk₄; done) | (rcases classifyTN_cases (Except.ok.inj h) with hk₅ | ⟨_, _, _, hk₅⟩ <;> simp at hk₅; done) | (obtain ⟨_, _, _, _, _, hk₃, _⟩ := classifyDiv_ok h; simp at hk₃; done) | (split at h <;> first | (simp at h; done) | (split at h <;> simp at h)) |
+    (obtain ⟨hk₂, -⟩ := classifyOvfN_ok h; simp at hk₂; done) | (rcases classifyLoad_cases (Except.ok.inj h) with hk₄ | ⟨_, _, _, hk₄⟩ | ⟨_, _, hk₄⟩ | ⟨_, _, _, hk₄⟩ <;> simp at hk₄; done) | (rcases classifyTN_cases (Except.ok.inj h) with hk₅ | ⟨_, _, _, hk₅⟩ <;> simp at hk₅; done) | (rcases classifyStoreB_cases (Except.ok.inj h) with hk₆ | ⟨_, _, hk₆⟩ <;> simp at hk₆; done) | (obtain ⟨_, _, _, _, _, hk₃, _⟩ := classifyDiv_ok h; simp at hk₃; done) | (split at h <;> first | (simp at h; done) | (split at h <;> simp at h)) |
     (obtain ⟨fs₀, hk₀, -⟩ := classifyMk_ok h; simp at hk₀; done) |
     (obtain ⟨A₀, fs₀, F₀, -, -, -, -, -, -, hk₀⟩ := classifyExt_ok h
      rcases hk₀ with ⟨-, hk₀⟩ | ⟨-, hk₀⟩ <;> simp at hk₀; done) |
@@ -683,6 +702,18 @@ theorem classify_same {structs : List (String × List Ty)} {D : List (Nat × Ty)
        simp_all)
     | (obtain ⟨hs, h1, h2, h3⟩ := classifyLoad_same (Except.ok.inj h)
        subst h1 h2 h3
+       simp_all)
+    | (simp at h; done)
+
+theorem classify_storeB {structs : List (String × List Ty)} {D : List (Nat × Ty)} {s : HStmt}
+    {a x : Operand} (h : classify structs D s = .ok (.storeB a x)) :
+    s.dsts = [] ∧ s.inst = .base (.mstore a x (.int 1)) ∧ opBits D a = some 256 ∧
+      opBits D x = some 1 := by
+  unfold classify at h
+  split at h <;> first
+    | cls_close
+    | (obtain ⟨h1, h2, h3, h4⟩ := classifyStoreB_ok (Except.ok.inj h)
+       subst h1 h2
        simp_all)
     | (simp at h; done)
 
