@@ -43,8 +43,8 @@ theorem FnUnp.pureTempl (U : FnUnp src low r fn fr fl e me be rs) {cM : Ctx}
   next a x tx hi hd => exact inst_isZero hI hE hA hi hd hst
   next a x tx hi hd => exact inst_unary (Or.inl rfl) hI hE hA hi hd hst
   next a x tx hi hd => exact inst_unary (Or.inr (Or.inl rfl)) hI hE hA hi hd hst
-  next a x tx hi hd => exact inst_unary (Or.inr (Or.inr (Or.inl rfl))) hI hE hA hi hd hst
-  next a x tx hi hd => exact inst_unary (Or.inr (Or.inr (Or.inr rfl))) hI hE hA hi hd hst
+  next a x tx hi hd => exact inst_unary (Or.inr (Or.inr rfl)) hI hE hA hi hd hst
+  next => simp at h0
   next op a b' x tx y ty hi hd => exact inst_ovf hI hE hA hnd hi hd hst
   next op a b' t x tx hi hd => exact inst_sat hI hE hA hi hd hst
   next op a t x tx hi hd => exact inst_cast hI hE hA hi hd hst

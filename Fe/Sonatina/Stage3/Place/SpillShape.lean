@@ -281,16 +281,6 @@ theorem shape_neg {a : Operand} {x : Nat} {tx : Ty}
   obtain ⟨a', ha', ta, hta, hok, ⟨r, rest⟩, ht, _, ⟨hx, rfl⟩, rfl, rfl, rfl, rfl⟩ := h
   exact ⟨[_], take1_some ht, shape_pure rfl⟩
 
-theorem shape_ctz {a : Operand} {x : Nat} {tx : Ty}
-    (hi : s.inst = .base (.ctz a)) (hd : s.dsts = [(x, tx)])
-    (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) :
-    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
-  simp only [stmt, hi, hd, bindV, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.bind_none,
-    Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq, beq_iff_eq, reduceCtorEq,
-    false_and, exists_false, and_false, ite_true, ite_false, ↓reduceIte] at h
-  obtain ⟨a', ha', ta, hta, hok, ⟨r, rest⟩, ht, _, ⟨hx, rfl⟩, rfl, rfl, rfl, rfl⟩ := h
-  exact ⟨[_], take1_some ht, shape_pure rfl⟩
-
 theorem shape_clz {a : Operand} {x : Nat} {tx : Ty}
     (hi : s.inst = .base (.clz a)) (hd : s.dsts = [(x, tx)])
     (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) :

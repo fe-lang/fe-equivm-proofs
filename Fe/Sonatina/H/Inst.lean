@@ -123,10 +123,24 @@ def evalOp (env : HEnv) : Operand → Option Val
   | .imm bits value => some (.int bits value)
 
 /-- A field of `agg.make`: an operand's value, or the zero of an aggregate type (`zero.T`; at a
-    scalar or a type that is not one of H's values it has none, so the instruction is stuck). -/
+    scalar, an object reference (`zero.objref<T>`, as `zero.*T`) or a type that is not one of H's
+    values it has none, so the instruction is stuck). -/
 def evalAggArg (c : Ctx) (env : HEnv) : AggArg → Option Val
   | .op o => evalOp env o
-  | .zero ty => if Ty.value ty then none else Val.zeroOf c.structs sizeFuel ty
+  | .zero ty =>
+    if Ty.value ty || Ty.isObjRef ty then none else Val.zeroOf c.structs sizeFuel ty
+
+/-- A `zero.T` field has a value only at a type that is no word and no object reference: the
+    zero of the type. -/
+theorem evalAggArg_zero_some {c : Ctx} {env : HEnv} {ty : Ty} {v : Val}
+    (h : evalAggArg c env (.zero ty) = some v) :
+    Ty.value ty = false ∧ Ty.isObjRef ty = false ∧ Val.zeroOf c.structs sizeFuel ty = some v := by
+  cases ty <;> simp_all [evalAggArg, Ty.value, Ty.isObjRef]
+
+theorem evalAggArg_zero_of {c : Ctx} {env : HEnv} {ty : Ty} {v : Val}
+    (hv : Ty.value ty = false) (ho : Ty.isObjRef ty = false)
+    (hz : Val.zeroOf c.structs sizeFuel ty = some v) : evalAggArg c env (.zero ty) = some v := by
+  cases ty <;> simp_all [evalAggArg, Ty.value, Ty.isObjRef]
 
 /-- The generic divisions, outside the certified subset on EVM (§3.6). -/
 def _root_.Fe.Sonatina.BinOp.generic : BinOp → Bool
@@ -372,7 +386,9 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
         .ok [.int x.bits (if w x = 0 then x.bits else x.bits - 1 - (w x).log2)] st
       else .exit .trap
     | .ctz a => op a fun x =>
-      .ok [.int x.bits (((List.range x.bits).find? (w x).testBit).getD x.bits)] st
+      if I.header.fork = .Osaka then
+        .ok [.int x.bits (((List.range x.bits).find? (w x).testBit).getD x.bits)] st
+      else .exit .trap
     | .ovf oop a b => op a fun x => op b fun y =>
       if x.bits == y.bits then
         let (r, f) := oop.eval x.bits (w x) (w y)
@@ -473,6 +489,7 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
     | some x =>
       if x.isScalar then
         if !(ty matches .int _ && Ty.value ty) then .stuck "trunc_nuw to a type that is not an integer"
+        else if x.isPtr = true ∧ ty.bits < 256 then .ub
         else if st.word x < 2 ^ ty.bits then .ok [.int ty.bits (st.word x)] st else .ub
       else .stuck "an aggregate operand of a scalar instruction"
     | none => .stuck "an operand with no value"
@@ -559,7 +576,9 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
     | none => .stuck "an operand with no value"
   | .objMaterializeStack _ obj =>
     match evalOp env obj with
-    | some x => if x.isScalar then .ok [x] st else .stuck "an aggregate operand of a scalar instruction"
+    | some (.ptr b o) => .ok [.ptr b o] st
+    | some (.int _ _) => .ub
+    | some (.agg _) => .stuck "an aggregate operand of a scalar instruction"
     | none => .stuck "an operand with no value"
   | .objStore ty obj val =>
     match evalOp env obj with
@@ -576,6 +595,18 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
         | none => .stuck "an operand with no value"
       else .stuck "an aggregate operand of a scalar instruction"
     | none => .stuck "an operand with no value"
+
+/-- `trunc_nuw` of a scalar to an integer value type: `ub` for a pointer at a narrow type (U2c; a
+    pointer is no narrow integer, whatever address its block has), else the word at the type if it
+    fits, `ub` if it does not. -/
+theorem stepInst_truncNuw {c : Ctx} {I : ExecutionEnv} {env : HEnv} {st : State} {a : Operand}
+    {n : Nat} {x : Val} (hx : evalOp env a = some x) (hsc : x.isScalar = true)
+    (hv : Ty.value (.int n) = true) :
+    stepInst c I env st (.truncNuw a (.int n)) =
+      if x.isPtr = true ∧ n < 256 then .ub
+      else if st.word x < 2 ^ n then .ok [.int n (st.word x)] st else .ub := by
+  simp [stepInst, hx, hsc, hv, Ty.bits]
+  rfl
 
 /-- How a terminator ends a block. -/
 inductive TRes where

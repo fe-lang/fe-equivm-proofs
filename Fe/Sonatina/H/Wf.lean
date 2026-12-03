@@ -159,7 +159,8 @@ def resultWidths (M : HModule) (syms : List (String × Nat × Nat)) (tyOf : Oper
       else .ok [w a]
     | .cmp _ a b => if w a == w b then .ok [1] else .error "operandType"
     | .isZero _ => .ok [1]
-    | .not a | .neg a | .clz a | .ctz a | .blackBox a => .ok [w a]
+    | .not a | .neg a | .clz a | .blackBox a => .ok [w a]
+    | .ctz _ => .error "ctz"
     | .ovf _ a b => if w a == w b then .ok [w a, 1] else .error "operandType"
     | .sat _ _ _ ty => if ty matches .int _ && Ty.value ty then .ok [256] else .error "satType"
     | .cast _ _ ty => if Ty.value ty then .ok [ty.bits] else .error "castType"

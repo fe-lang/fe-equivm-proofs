@@ -39,7 +39,7 @@ or a change of the state (the output's state must equal the input's).  So per in
   declared at a pointer or `i256`.  Never stuck.
 * the pure scalar instructions (`Cfg/AdceHOps.lean`): a binary operation other than a generic
   division, on two scalars of one width (`exp`, `byte`, `signextend` only at 256 bits), a comparison,
-  `is_zero`, `not`, `neg`, `ctz`, a cast, `trunc_nuw` (which is `ub` past its width), `select`,
+  `is_zero`, `not`, `neg`, a cast, `trunc_nuw` (which is `ub` past its width, and of a pointer to a narrow type), `select`,
   `black_box`, and an overflow operation; each needs its operands to be scalars that fit their
   declared types and its results declared at the width they have.
 * a phi whose every incoming operand has the phi's type.
@@ -127,11 +127,11 @@ def opTy (decls : List (Nat × Ty)) : Operand → Option Ty
 def scalarOp (decls : List (Nat × Ty)) (o : Operand) : Bool := (opTy decls o).any Ty.value
 
 /-- An `agg.make` field, or a phi's operand, fits the type `τ`: a variable is declared at `τ`, an
-    immediate fits it, and `zero.F` is `F = τ`, an aggregate type with a zero. -/
+    immediate fits it, and `zero.F` is `F = τ`, an aggregate type (no word, no object reference) with a zero. -/
 def argOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty) : AggArg → Bool
   | .op (.var x) => decide (decls.lookup x = some τ)
   | .op (.imm b v) => (H.Val.int b v).fitsIn structs τ
-  | .zero t => decide (t = τ) && !Ty.value t && (H.Val.zeroOf structs sizeFuel t).isSome
+  | .zero t => decide (t = τ) && !Ty.value t && !Ty.isObjRef t && (H.Val.zeroOf structs sizeFuel t).isSome
 
 /-- The value of an immediate. -/
 def immVal : Operand → Option H.Val
@@ -216,7 +216,7 @@ def cmpOk (decls : List (Nat × Ty)) (τ : Ty) (a b : Operand) : Bool :=
 def isZeroOk (decls : List (Nat × Ty)) (τ : Ty) (a : Operand) : Bool :=
   valOp decls a && decide (τ = .int 1)
 
-/-- `not`, `neg` and `ctz` of a scalar, to an integer of its width. -/
+/-- `not` and `neg` of a scalar, to an integer of its width. -/
 def unOk (decls : List (Nat × Ty)) (τ : Ty) (a : Operand) : Bool :=
   valOp decls a && match opBits decls a with
     | some n => dstInt τ n
@@ -282,8 +282,7 @@ def rmInst (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (s : 
   | [(_, τ)], .base (.bin op a b) => binOk decls τ op a b
   | [(_, τ)], .base (.cmp _ a b) => cmpOk decls τ a b
   | [(_, τ)], .base (.isZero a) => isZeroOk decls τ a
-  | [(_, τ)], .base (.not a) | [(_, τ)], .base (.neg a) | [(_, τ)], .base (.ctz a) =>
-    unOk decls τ a
+  | [(_, τ)], .base (.not a) | [(_, τ)], .base (.neg a) => unOk decls τ a
   | [(_, τ)], .base (.cast _ a ty) => castOk decls τ a ty
   | [(_, τ)], .base (.select c a b) => selectOk structs decls τ c a b
   | [(_, τ)], .base (.blackBox a) => blackBoxOk structs decls τ a
@@ -331,13 +330,14 @@ def whyInst (s : HStmt) : String :=
   | .base (.mstore ..) | .base (.memzero ..) => "a store writes memory"
   | .base (.evm ..) => "an EVM operation that is not a read of the context or the world (it writes, copies, logs, calls, creates, reads the gas feed) or whose operands are not scalars of the right number (evmOk)"
   | .base (.clz _) => "clz exits (trap) before Osaka"
+  | .base (.ctz _) => "ctz exits (trap) before Osaka (EVM legalization lowers it through clz)"
   | .base (.insertValue ..) | .base (.extractValue ..) | .base (.funcPtr _) => "H does not define it: it is stuck"
   | .base (.symAddr _) | .base (.symSize _) => "a symbol lookup is stuck if the section has no such symbol (not known to the check)"
   | .base (.keccakWords _) => "a keccak of words whose operands are not scalars"
   | .mloadBytes .. => "a memory read not proved removable here"
   | .base (.bin ..) => "a binary operation that may be stuck (a generic division, operands of different widths or not of a value type) or whose result type is not its width"
   | .base (.cmp ..) | .base (.isZero _) => "a comparison whose operands are not scalars of one width, or whose result is not an i1"
-  | .base (.not _) | .base (.neg _) | .base (.ctz _) => "a unary operation whose operand is not a scalar, or whose result is not of its width"
+  | .base (.not _) | .base (.neg _) => "a unary operation whose operand is not a scalar, or whose result is not of its width"
   | .base (.cast ..) | .truncNuw .. => "a cast of an operand that is not a scalar, to a type that is not a value type or is not the result's"
   | .base (.select ..) | .base (.blackBox _) => "a select or black_box whose operands are not of the result's value type"
   | .base (.ovf ..) => "an overflow operation whose operands are not scalars of one width, or whose results are not an iN and an i1"

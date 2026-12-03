@@ -29,7 +29,7 @@ open Lean Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place.S13 Fe.Sonatina.Sta
 def loadE (file : String) : IO (Early.Rec × H.Object) := do
   let text ← IO.FS.readFile file
   match objectsOf text with
-  | .ok (_, e, m, r, h, _) => pure (e, m.before (r.before h))
+  | .ok (_, _, e, m, r, h, _) => pure (e, m.before (r.before h))
   | .error err => fail s!"{file}: {err}"
 
 /-- The names of the passes whose checker refuses. -/
@@ -299,7 +299,7 @@ def recOf (t0 t1 t2 : String) (agg : List HFunc := []) (d : List HFunc := [readF
     (abRead (editLoweredOf dropped (·.replace entry bad)))
   -- the dropped functions of the record are the pass's, and the object before the memory legalization lacks them
   match abRead id with
-  | .ok (_, e, m, r, h, _) =>
+  | .ok (_, _, e, m, r, h, _) =>
     let h₀ := m.before (r.before h)
     let names := e.postValidatePrune.runtime.map (·.name)
     unless names.length == removed.length && removed.all names.contains &&
@@ -311,7 +311,7 @@ def recOf (t0 t1 t2 : String) (agg : List HFunc := []) (d : List HFunc := [readF
 #eval show IO Unit from do
   let text ← IO.FS.readFile (path "FeConstant")
   let .ok (pre, _) := preOf text "runtime" | fail "FeConstant: no record"
-  let .ok (_, _, m, r, h, _) := objectsOf text | fail "FeConstant: not read"
+  let .ok (_, _, _, m, r, h, _) := objectsOf text | fail "FeConstant: not read"
   let S := (m.before (r.before h)).runtime
   let texts := pre.mem.lowered
   unless (checkEarlyEnd "runtime" S texts).isOk do fail "the end of the early record: refused"

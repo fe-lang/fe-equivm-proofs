@@ -886,8 +886,7 @@ theorem fields_sound (Gs : Spec structs f f' m geps lds) (hc : c.structs = struc
         ⟨y, rfl, hvG, hdl, hrec⟩
     · -- a `zero.T` field
       have hz : H.Val.zeroOf structs sizeFuel zT = some v₀ := by
-        have := hv₀
-        simp only [H.evalAggArg, hvz] at this
+        have := (H.evalAggArg_zero_some hv₀).2.2
         simpa [hc] using this
       rcases hzc with ⟨hlz, rfl⟩ | ⟨l, ls, hlz, rfl⟩
       · -- no leaf
