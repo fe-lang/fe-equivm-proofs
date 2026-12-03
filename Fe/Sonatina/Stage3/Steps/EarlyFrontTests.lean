@@ -79,7 +79,7 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
   for (n, file, pass, sub) in [
       ("Response", path "Response", "obj_lower", "unsupported instruction enum.make"),
       ("ZeroOptionC", path "ZeroOptionC", "obj_lower", "unsupported instruction enum.assert_variant"),
-      ("Identity", "Fe/Sonatina/Stage3/Place/Tests/Identity.O0.sidecar.json", "obj_byval_abi", "unsupported type enumtag"),
+      ("Identity", "Fe/Sonatina/Stage3/Place/Tests/Identity.O0.sidecar.json", "obj_byval_abi", "the enum layout_4 is not declared"),
       ("Probe", "Fe/Sonatina/Stage3/Place/Tests/Probe.O0.sidecar.json", "const_data", "unsupported instruction const.ref")] do
     let (f, h) ← loadFront file
     match (Early.Front.verdicts f h).findSome? id with

@@ -113,7 +113,8 @@ theorem makeSrcs_sound (G : Spec c.structs f f' m geps lds) {b k : Nat} {blk : H
         ValsRel w.inj us (H.Val.agg vs).leaves := by
   have h63 : aggSrcs c.structs f.decls (aggDefs f) m snap (63 + 1) a T = .ok srcs := hsrc
   obtain ⟨-, -, fs, ss, hft, hlen, hm, rfl⟩ := aggSrcs_make_inv h63 hD
-  have hfe : H.Val.fitsEach c.structs vs fs = true := by simpa only [H.Val.fitsIn, hft] using hf
+  have hfe : H.Val.fitsEach c.structs vs fs = true := by
+    rwa [H.Val.fitsIn_agg_of_fieldTys hft] at hf
   obtain ⟨hpre, hrel⟩ := fields_sound G rfl hinv
     (fun y F' srcs' h' hd' => aggSrcs_sound G rfl hb hinv 63 y F' srcs' h' hd')
     args fs vs ss hvs hfe hm (aggDefs_keys hD)

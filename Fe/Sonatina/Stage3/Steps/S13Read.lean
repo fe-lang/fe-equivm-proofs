@@ -86,7 +86,7 @@ functions of `MemRec.lowered`, the texts the early record composes to, read, eac
 `evm_legalize` the functions the step lists, each as it stood before the pass, for `prune_funcs` the functions it
 dropped, and for `evm_legalize` the declarations (struct table, fixed memory limit, globals) before it where it
 changed them: the last `decls` of the passes before it, else `start_decls`, read with `H.Parse.parseModule`
-(its enum declarations are discarded as the section's are, and no enum is used after `obj_lower`).  What H
+(its enum declarations are kept in the struct table as the section's are, and no enum is used after `obj_lower`).  What H
 cannot read does not make the record an error: a function whose text before the pass H cannot read (today `evm_udivo`,
 `evm_sdivo`, `bswap`), a pass that adds a function, drops one (but `prune_funcs`) or changes the declarations
 (but `evm_legalize`), or declarations the reader cannot read make that pass's step `Slot.unread`, with the reason
@@ -269,13 +269,10 @@ def headObjectKinds : List String := ["expand_abi", "prune_funcs", "evm_legalize
 
 /-- The declarations of a text (`start_decls` or the `decls` of a pass): the module header, no function.
 
-    **Enum type declarations are dropped** (`H.Parse.parseDecls` reads an enum for its form and name and keeps no trace;
-    `HModule` and `Decls` have no field for it), and consistently: the object the declarations are compared with is
-    read by the same parser.  That is harmless inside the frame: before `obj_lower` a function that uses an enum is not
-    read (its step is `Slot.unread`), and after it the enum types are dead declarations, which every later `decls` text
-    still lists (66 of the 285 `-O0` sidecars); refusing them here would remove 27 of the 193 sidecars of the Slice 3d
-    boundary for no change in meaning.  The module the theorem ends at is read by `Select.moduleOf`, where an enum type
-    declaration is an error (`s3/select/DESIGN.md`). -/
+    **Enum type declarations are in the struct table** (`H.Parse.parseDecls` keeps each as the entry of `H.Value.enumEntry`,
+    so `Decls.structs` has them), as in the module the declarations are compared with, which the same parser reads.
+    After `obj_lower` they are dead declarations, which every later `decls` text still lists (66 of the 285 `-O0`
+    sidecars), and `wfH` accepts them.  The module the theorem ends at is read by `Select.moduleOf`, which carries them too. -/
 def parseDeclsText (text : String) : Except String Early.Head.Decls := do
   let m ← H.Parse.parseModule text
   unless m.funcs.isEmpty do throw "the declarations declare a function"

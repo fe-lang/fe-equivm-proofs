@@ -187,6 +187,10 @@ def sizeOf (structs : List (String × List Ty)) : Nat → Ty → Option Nat
   | _, .unit => some 0
   | 0, _ => none
   | fuel + 1, .array elem len => (sizeOf structs fuel elem).map (len * ·)
+  | fuel + 1, .enum name => do
+    let (_, vs) ← enumEntry structs name
+    let sizes ← vs.mapM fun t => sizeOf structs fuel t
+    return 32 + sizes.foldl max 0
   | fuel + 1, .struct name => do
     let fields ← structs.lookup name
     fields.foldlM (fun acc t => (acc + ·) <$> sizeOf structs fuel t) 0

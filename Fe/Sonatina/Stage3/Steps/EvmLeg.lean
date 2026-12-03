@@ -92,6 +92,7 @@ def tyIn (T' T : List (String × List Ty)) : Nat → Ty → Bool
     nameOk T' T n && match T.lookup n with | some fs => fs.all (tyIn T' T f) | none => true
   | f + 1, .array e _ => tyIn T' T f e
   | _, .objRef _ => false
+  | _, .enum _ => false
   | _, _ => true
 
 /-- The struct types a `gep`'s path visits are touched: through a pointer or an array, and through

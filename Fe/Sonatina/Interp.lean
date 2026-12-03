@@ -93,7 +93,7 @@ def Val.as (v : Val) (ty : Ty) : Val :=
 def Val.zero : Ty → Val
   | .int bits => .int bits 0
   | .ptr _ => .int 256 0
-  | .struct _ | .array _ _ | .unit | .objRef _ | .constRef _ => .agg []
+  | .struct _ | .array _ _ | .unit | .objRef _ | .constRef _ | .enum _ => .agg []
 
 def evalOperand (env : Env) : Operand → FeM Val
   | .var id => match env[id]? with
@@ -325,6 +325,7 @@ where
   go : Nat → Ty → Nat
     | 0, _ => 0
     | _ + 1, .int _ | _ + 1, .ptr _ | _ + 1, .objRef _ | _ + 1, .constRef _ => 32
+    | _ + 1, .enum _ => 0
     | depth + 1, .array elem len => len * go depth elem
     | depth + 1, .struct name => ((structs.lookup name).getD []).foldl (· + go depth ·) 0
     | _ + 1, .unit => 0

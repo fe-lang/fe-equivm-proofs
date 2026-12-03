@@ -71,7 +71,7 @@ theorem gepOffset_congr (structs : List (String × List Ty)) {w₁ w₂ : H.Val 
     | ptr elem => simp only [gepOffset, hi, hr]
     | array elem n => simp only [gepOffset, hi, hr]
     | struct name => simp only [gepOffset, hi, hr]
-    | int _ | unit | objRef _ | constRef _ => rfl
+    | int _ | unit | objRef _ | constRef _ | enum _ => rfl
 
 /-! ## `agg.make` -/
 
@@ -124,7 +124,8 @@ theorem dead_aggMake {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {env : HEnv} {st
       apply hx
       simp only [hinst, H.HInst.args, H.HInst.skel, Inst.args]
       exact ho)
-    have hfi : Val.fitsIn c.structs (.agg vals) τ = true := by simp [Val.fitsIn, hf, hfit]
+    have hfi : Val.fitsIn c.structs (.agg vals) τ = true := by
+      rw [Val.fitsIn_agg_of_ne_enum (Ty.ne_enum_of_fieldTys hf)]; simp [hf, hfit]
     exact DeadAt.ok1 hd (by rw [hinst]; simp [H.stepInst, hv, hh, hfi]) hfi
 
 /-! ## `extract_value` -/
@@ -153,7 +154,8 @@ theorem fitsIn_fieldTys {structs : List (String × List Ty)} {ta : Ty} {tys : Li
   | int b v => cases ta <;> simp_all [Ty.fieldTys, Val.fitsIn]
   | ptr b o => cases ta <;> simp_all [Ty.fieldTys, Val.fitsIn]
   | agg fs =>
-    simp only [Val.fitsIn, hf] at h
+    rw [Val.fitsIn_agg_of_ne_enum (Ty.ne_enum_of_fieldTys hf)] at h
+    simp only [hf] at h
     exact ⟨fs, rfl, h⟩
 
 theorem dead_extract {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {env : HEnv} {st : H.State}

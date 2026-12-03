@@ -1,4 +1,5 @@
 import Fe.Sonatina.H.Syntax
+import Fe.Sonatina.H.Value
 import Fe.Sonatina.Parse
 
 /-!
@@ -35,6 +36,70 @@ never is (it has `gep`), so this reader reads the JSON itself.
 namespace Fe.Sonatina.H.Parse
 
 open Lean Fe.Sonatina Fe.Sonatina.Parse
+
+/-- The enum tag types and immediates of a line, made integers: `enumtag(@E)` is `iW`, `W` the bits
+    of `E`'s tags (`bitsOf`), as it is after Sonatina's `EnumTagLower`; the immediate `0.enumtag(@E)`
+    is `0.iW`.  Also the tags `(E, N)` the line has as immediates, for the check of a `br_table`.
+    The parentheses of the type would be tokens of their own to the machine IR's reader. -/
+def normTags (bitsOf : String → Option Nat) (line : String) : P (String × List (String × Nat)) := do
+  match line.splitOn "enumtag(@" with
+  | [] => pure (line, [])
+  | first :: rest =>
+    let mut out := first
+    let mut found : List (String × Nat) := []
+    for piece in rest do
+      let name := (piece.takeWhile fun c => c.isAlphanum || c == '_').toString
+      let some tail := (piece.drop name.length).dropPrefix? ")"
+        | throw s!"bad enum tag type in {line}"
+      let some bits := bitsOf name | throw s!"the enum {name} is not declared: {line}"
+      -- An immediate has digits before the `.` that no `v` precedes; a type is `v<id>.` or follows
+      -- a space.
+      let (digits, before) := match out.toList.reverse with
+        | '.' :: r => (r.takeWhile Char.isDigit, r.dropWhile Char.isDigit)
+        | _ => ([], [])
+      if !digits.isEmpty && before.head? != some 'v' then
+        let some n := (String.ofList digits.reverse).toNat? | throw s!"bad enum tag in {line}"
+        found := found ++ [(name, n)]
+      out := out ++ s!"i{bits}" ++ tail.toString
+    return (out, found)
+
+/-- The names of the enums a text declares. -/
+def enumNamesOf (lines : List String) : List String :=
+  lines.filterMap fun l =>
+    if l.startsWith "type " && (l.splitOn "= enum {").length == 2 then (enumName l).toOption else none
+
+/-- `@E` of an enum `E` (`names`) is `enum.E`, the form `parseTy` reads as `Ty.enum E`: the type of
+    an enum is its name in the text, which only the declarations tell from a struct's. -/
+def normEnumNames (names : List String) (line : String) : String :=
+  match line.splitOn "@" with
+  | [] => line
+  | first :: rest => rest.foldl (init := first) fun acc piece =>
+    let name := (piece.takeWhile fun c => c.isAlphanum || c == '_').toString
+    -- (A name that goes on with another character, `@e-1`, is not the enum's: the reader says so.)
+    let ends := match (piece.drop name.length).toString.toList.head? with
+      | some c => c == ',' || c == ')' || c == ';' || c == '}' || c == ']' || c == '>' || c == ' '
+      | none => true
+    if names.contains name && ends && !acc.endsWith "enumtag(" then acc ++ "enum." ++ piece
+    else acc ++ "@" ++ piece
+
+/-- The payload types of an enum variant `#name,` or `#name(T, …),`: its name and its fields. -/
+def enumVariantTys (line : String) : P (String × List Ty) := do
+  let some body := (line.dropPrefix? "#").bind (·.toString.dropSuffix? ",")
+    | throw s!"bad enum variant: {line}"
+  let body := body.toString
+  let name := (body.takeWhile (· != '(')).toString
+  unless isIdent name do throw s!"bad enum variant: {line}"
+  let payload := (body.dropWhile (· != '(')).toString
+  if payload.isEmpty then return (name, [])
+  let some inner := (payload.dropPrefix? "(").bind (·.toString.dropSuffix? ")")
+    | throw s!"bad enum variant: {line}"
+  -- The commas of the payload at depth 0 separate its fields.
+  let (fields, last, _) := inner.toString.toList.foldl (init := (([] : List String), "", 0)) fun
+    (fields, cur, depth) c =>
+      if c == ',' && depth == 0 then (fields ++ [cur], "", depth)
+      else (fields, cur.push c, if c == '(' || c == '<' || c == '[' then depth + 1
+        else if c == ')' || c == '>' || c == ']' then depth - 1 else depth)
+  return (name, ← (fields ++ [last]).mapM fun t => parseTy t.trimAscii.toString)
 
 /-- A field of `agg.make`: an operand, or `zero.T` of a struct or array type, as Sonatina's writer
     prints a zero aggregate.  `zero.` of any other type (a scalar, a pointer, `unit`) is an
@@ -161,19 +226,34 @@ def parseDecls (lines : List String) (snapshot := false) : P (HModule × Names) 
   let mut payloads : List String := []
   let mut func : Option (String × List (Nat × Ty) × List Ty × List HBlock) := none
   let mut block : Option OpenBlock := none
-  let mut openEnum : Option (String × List String) := none
-  for line in lines do
+  let mut openEnum : Option (String × List (String × List Ty)) := none
+  let enumNames := enumNamesOf lines
+  for rawLine in lines do
+    -- The name a `type` line declares is not a use of it.
+    let line := if rawLine.startsWith "type " then
+        match rawLine.splitOn " = " with
+        | head :: rest => if rest.isEmpty || (rawLine.splitOn "= enum {").length == 2 then rawLine
+            else head ++ " = " ++ normEnumNames enumNames (" = ".intercalate rest)
+        | [] => rawLine
+      else normEnumNames enumNames rawLine
     if let some (ename, variants) := openEnum then
       if line == "};" then
         if variants.isEmpty then throw s!"enum {ename} has no variant"
-        distinctNames s!"enum {ename}" variants "a variant"
+        distinctNames s!"enum {ename}" (variants.map (·.1)) "a variant"
+        let vs := variants.reverse
+        -- The enum and its variants are entries of the struct table (`H/Value.lean`, `enumEntry`).
+        structs := (ename, .int (tagBits vs.length) :: (List.range vs.length).map fun i =>
+          .struct (variantName ename i)) :: structs
+        for (i, (_, tys)) in vs.zipIdx.map fun (v, i) => (i, v) do
+          structs := (variantName ename i, tys) :: structs
         openEnum := none
       else
-        let (variant, names) ← enumVariant line
-        payloads := payloads ++ names
-        openEnum := some (ename, variant :: variants)
+        let (variant, tys) ← enumVariantTys line
+        payloads := payloads ++ tys.flatMap structNames
+        openEnum := some (ename, (variant, tys) :: variants)
     else if let some (name, params, rets, blocks) := func then
-      used := used ++ typeNames line
+      used := used ++ typeNames rawLine
+      let (line, tags) ← normTags (enumTagBits structs) line
       if line == "}" then
         if block.isSome then throw s!"block of {name} has no terminator"
         distinctNames s!"function {name}" (blocks.map fun b => toString b.id) "a block"
@@ -184,6 +264,14 @@ def parseDecls (lines : List String) (snapshot := false) : P (HModule × Names) 
         block := some { id := ← blockId (line.dropEnd 1).toString }
       else
         let some b := block | throw s!"statement outside a block: {line}"
+        -- A table over enum tags without a default has an arm for every variant (Sonatina's rule).
+        if let some (e, _) := tags.head? then
+          if (tokens line).head? == some "br_table" then
+            unless ((tokens line).getD 2 "").startsWith "block" do
+              let n := (enumEntry structs e).map (·.2.length)
+              let sorted := (tags.map (·.2)).mergeSort fun a b => decide (a ≤ b)
+              unless n.isSome && tags.all (·.1 == e) && sorted == List.range (n.getD 0) do
+                throw s!"a br_table over enumtag(@{e}) without a default must have one arm for each variant: {line}"
         match ← statement b line with
         | .inl b => block := some b
         | .inr done =>
@@ -207,8 +295,9 @@ def parseDecls (lines : List String) (snapshot := false) : P (HModule × Names) 
       structs := (name, fields) :: structs
       types := name :: types
     else if line.startsWith "func " then
+      let (line, _) ← normTags (enumTagBits structs) line
       let (name, params, rets) ← funcHeader line
-      used := used ++ typeNames line
+      used := used ++ typeNames rawLine
       func := some (name, params, rets, [])
     else throw s!"unsupported declaration: {line}"
   if openEnum.isSome then throw "unterminated enum"
@@ -233,14 +322,38 @@ def parseSnapshot (text : String) : P HModule := do
   let (m, _) ← parseDecls (Fe.Sonatina.Parse.lines text) (snapshot := true)
   return m
 
+/-- The types of a section's text are the text's own: a field of a struct is a struct or an enum
+    it declares, a function names a struct or an enum it declares, the type of a global is a struct
+    it declares that holds no enum (`encodeGlobal` has no encoding for one), and a variant's payload
+    names a struct or an enum the text declares.  (`Fe.Sonatina.Parse.checkStructUses` of the
+    machine IR's reader, which has no enum in a function.) -/
+def checkUses (names : Names) (structs : List (String × List Ty)) : P Unit := do
+  let holders := enumHolders names.enums structs
+  let declared := structs.map (·.1)
+  for (s, fields) in structs do
+    -- (The variants of an enum are entries of the table too: `names.payloads` checks their types.)
+    if !s.contains '#' then
+      if let some n := (fields.flatMap structNames).find? (!declared.contains ·) then
+        throw s!"the struct {s} has a field of the type @{n}, which the text does not declare"
+  for n in names.used do
+    unless declared.contains n do
+      throw s!"a function names @{n}, which is not a struct of the text"
+  for n in names.globalTypes do
+    if holders.contains n then throw s!"the type of a global names @{n}, which holds an enum"
+    unless declared.contains n do
+      throw s!"the type of a global names @{n}, which is not a struct of the text"
+  for n in names.payloads do
+    unless declared.contains n do
+      throw s!"an enum variant's payload names @{n}, which the text does not declare"
+
 /-- A section's module from the text of its `source_ir`: the text starts with its target line
-    (`Fe.Sonatina.Parse.hasTarget`), its types are its own (`Fe.Sonatina.Parse.checkStructUses`),
+    (`Fe.Sonatina.Parse.hasTarget`), its types are its own (`checkUses`),
     and each `$name` that a `sym_addr` or `sym_size` names is a global it declares, which the text
     of one function, a snapshot's, cannot be asked (`parseSnapshot`). -/
 def parseSectionModule (text : String) : P HModule := do
   unless hasTarget text do throw "the text does not start with a target line"
   let (m, names) ← parseDecls (Fe.Sonatina.Parse.lines text)
-  checkStructUses names m.structs
+  checkUses names m.structs
   for f in m.funcs do
     for b in f.blocks do
       for s in b.body do

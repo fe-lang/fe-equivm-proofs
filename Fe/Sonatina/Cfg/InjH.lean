@@ -284,6 +284,14 @@ theorem ValRel.fits_eq {v' v : H.Val} (h : ValRel ρ v' v) (ty : Ty) : v'.fits t
   | ptr hm => cases ty <;> rfl
   | agg hs => rfl
 
+/-- Related aggregates have the same enum shape: the tag is an integer, equal on both sides. -/
+theorem ValsRel.enumShape_eq (structs : List (String × List Ty)) (ty : Ty) :
+    ∀ {vs' vs : List H.Val}, ValsRel ρ vs' vs → H.enumShape structs ty vs' = H.enumShape structs ty vs
+  | _, _, .nil => rfl
+  | _, _, .cons (.int) _ => by cases ty <;> rfl
+  | _, _, .cons (.ptr _) _ => by cases ty <;> rfl
+  | _, _, .cons (.agg _) _ => by cases ty <;> rfl
+
 mutual
 /-- Related values are of the same types: the fits of an aggregate are those of its fields. -/
 theorem ValRel.fitsIn_eq (structs : List (String × List Ty)) :
@@ -291,10 +299,18 @@ theorem ValRel.fitsIn_eq (structs : List (String × List Ty)) :
   | _, _, .int, _ => rfl
   | _, _, .ptr _, ty => by cases ty <;> rfl
   | _, _, .agg hs, ty => by
-    simp only [H.Val.fitsIn]
-    cases ty.fieldTys structs with
-    | none => rfl
-    | some tys => exact ValsRel.fitsEach_eq structs hs tys
+    by_cases hen : ∃ name, ty = .enum name
+    · obtain ⟨name, rfl⟩ := hen
+      simp only [H.Val.fitsIn]
+      rw [ValsRel.enumShape_eq structs (.enum name) hs]
+      cases H.enumShape structs (.enum name) _ with
+      | none => rfl
+      | some tys => exact ValsRel.fitsEach_eq structs hs tys
+    · have hne : ∀ n, ty ≠ .enum n := fun n h => hen ⟨n, h⟩
+      rw [H.Val.fitsIn_agg_of_ne_enum hne, H.Val.fitsIn_agg_of_ne_enum hne]
+      cases ty.fieldTys structs with
+      | none => rfl
+      | some tys => exact ValsRel.fitsEach_eq structs hs tys
 
 theorem ValsRel.fitsEach_eq (structs : List (String × List Ty)) :
     ∀ {vs' vs : List H.Val}, ValsRel ρ vs' vs → ∀ tys, H.Val.fitsEach structs vs' tys = H.Val.fitsEach structs vs tys
@@ -1257,6 +1273,7 @@ theorem zeroOf_rel (structs : List (String × List Ty)) :
       · cases h; exact .int
       · cases h
     | ptr t | objRef t => simp only [H.Val.zeroOf, Option.some.injEq] at h; subst h; exact .int
+    | enum name => simp [H.Val.zeroOf] at h
     | struct name =>
       rcases hl : structs.lookup name with _ | tys
       · simp [H.Val.zeroOf, hl] at h
