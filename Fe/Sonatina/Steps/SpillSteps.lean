@@ -273,18 +273,19 @@ theorem ExecSpBody.cons_call {E : SpEnv} {Cl : CallRel} {f : String} {inh : List
           Cl (inh ++ ws) g vs w1 (.error e) ∧ out = .error e)) :=
   ExecSpBody.cons_call' D rfl hi
 
-/-- Statements without calls, run alone, have a derivation: it ends as the run does, or in the
-    panic when a statement changes a protected byte. -/
+/-- Statements without calls, run alone, have a derivation: it ends as the run does, with the
+    protected bytes and the reserve kept, or in the panic when a statement changes one. -/
 theorem ExecSpBody.of_exec {E : SpEnv} (Cl : CallRel) (o : Oracle) {f : String} {inh : List Nat} :
     ∀ (is : List Stmt) (e : Env) (w : World) (e₂ : Env) (w₂ : World),
       (∀ s ∈ is, ∀ g args, s.inst ≠ .call g args) →
       (runBodyO o E.c e is).exec E.I w = some (.ok (e₂, w₂)) →
       ∃ out, ExecSpBody E Cl f inh e is w out ∧
-        (out = .ok (e₂, w₂) ∨ out = .error (.panic spillClobbered))
+        ((out = .ok (e₂, w₂) ∧ Kept (fun b => InWords inh b ∨ InRanges (E.Res f) b) w w₂) ∨
+          out = .error (.panic spillClobbered))
   | [], e, w, e₂, w₂, _, h => by
     simp only [runBodyO, Fe.M.exec_pure, Option.some.injEq, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
-    exact ⟨_, .nil, Or.inl rfl⟩
+    exact ⟨_, .nil, Or.inl ⟨rfl, Kept.refl _ _⟩⟩
   | s :: is, e, w, e₂, w₂, hnc, h => by
     have hnc' := hnc s (List.mem_cons_self ..)
     simp only [runBodyO, runStmtO_inst hnc', Fe.M.exec_bind] at h
@@ -297,12 +298,49 @@ theorem ExecSpBody.of_exec {E : SpEnv} (Cl : CallRel) (o : Oracle) {f : String} 
     · rw [hy] at h; cases h
     · rw [hy] at h; cases h
     rw [hy] at h
-    obtain ⟨rfl, -⟩ := bind_world hy
+    obtain rfl := (bind_world hy).1
     by_cases hk : Kept (fun b => InWords inh b ∨ InRanges (E.Res f) b) w w₃
     · obtain ⟨out, hout, hres⟩ := ExecSpBody.of_exec Cl o is e₁ _ e₂ w₂
         (fun s' hs' => hnc s' (List.mem_cons_of_mem _ hs')) h
-      exact ⟨out, .step hnc' hx hk hy hout, hres⟩
+      refine ⟨out, .step hnc' hx hk hy hout, ?_⟩
+      rcases hres with ⟨ho, hk2⟩ | ho
+      · exact Or.inl ⟨ho, hk.trans hk2⟩
+      · exact Or.inr ho
     · exact ⟨_, .clobber hnc' hx hk, Or.inr rfl⟩
+
+/-- A derivation that ends in `ok` followed by one from there. -/
+theorem ExecSpBody.append_ok {E : SpEnv} {Cl : CallRel} {f : String} {inh : List Nat}
+    {env : Env} {ss₁ : List Stmt} {w : World} {out₁ : Except (Exit World) (Env × World)}
+    (D₁ : ExecSpBody E Cl f inh env ss₁ w out₁) :
+    ∀ (e₂ : Env) (w₂ : World) (ss₂ : List Stmt) (out : Except (Exit World) (Env × World)),
+      out₁ = .ok (e₂, w₂) → ExecSpBody E Cl f inh e₂ ss₂ w₂ out →
+      ExecSpBody E Cl f inh env (ss₁ ++ ss₂) w out :=
+  match D₁ with
+  | .nil => fun _ _ _ _ h D₂ => by cases h; exact D₂
+  | .havoc hv h => fun _ _ _ _ ho D₂ => .havoc hv (ExecSpBody.append_ok h _ _ _ _ ho D₂)
+  | .step hc hr hk hb h => fun _ _ _ _ ho D₂ =>
+    .step hc hr hk hb (ExecSpBody.append_ok h _ _ _ _ ho D₂)
+  | .exit .. => fun _ _ _ _ h => by cases h
+  | .clobber .. => fun _ _ _ _ h => by cases h
+  | .call hi ha hws hdis hg hb h => fun _ _ _ _ ho D₂ =>
+    .call hi ha hws hdis hg hb (ExecSpBody.append_ok h _ _ _ _ ho D₂)
+  | .callExit .. => fun _ _ _ _ h => by cases h
+
+/-- A derivation that ends in an exit ends the run of more statements. -/
+theorem ExecSpBody.append_err {E : SpEnv} {Cl : CallRel} {f : String} {inh : List Nat}
+    {env : Env} {ss₁ : List Stmt} {w : World} {out₁ : Except (Exit World) (Env × World)}
+    (D₁ : ExecSpBody E Cl f inh env ss₁ w out₁) :
+    ∀ (ex : Exit World) (ss₂ : List Stmt), out₁ = .error ex →
+      ExecSpBody E Cl f inh env (ss₁ ++ ss₂) w (.error ex) :=
+  match D₁ with
+  | .nil => fun _ _ h => by cases h
+  | .havoc hv h => fun _ _ ho => .havoc hv (ExecSpBody.append_err h _ _ ho)
+  | .step hc hr hk hb h => fun _ _ ho => .step hc hr hk hb (ExecSpBody.append_err h _ _ ho)
+  | .exit hc hr => fun _ _ ho => by cases ho; exact .exit hc hr
+  | .clobber hc hr hk => fun _ _ ho => by cases ho; exact .clobber hc hr hk
+  | .call hi ha hws hdis hg hb h => fun _ _ ho =>
+    .call hi ha hws hdis hg hb (ExecSpBody.append_err h _ _ ho)
+  | .callExit hi ha hws hdis hg => fun _ _ ho => by cases ho; exact .callExit hi ha hws hdis hg
 
 /-- A derivation over pure statements and then more is some havocs, the pure statements' run
     (which reads no world), and a derivation over the rest. -/
