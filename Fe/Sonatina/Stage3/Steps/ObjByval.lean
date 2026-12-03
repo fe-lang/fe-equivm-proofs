@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.ExpandAbi
+import Fe.Sonatina.Stage3.Steps.UpdateF
 
 /-!
 # The by-value object ABI (`s3/s4b`, pass `obj_byval_abi`)
@@ -588,7 +589,7 @@ def checkSec (S S' : HSection) : Bool := (whySec S S').isNone
 def check (h h' : H.Object) : Bool := checkSec h.init h'.init && checkSec h.runtime h'.runtime
 
 /-- The step on a section of the object after the pass, with the functions it lists as they stood. -/
-def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool := (whySec (S'.update pre) S').isNone
+def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool := (whySec (S'.updateF pre) S').isNone
 
 /-- The step on both sections of the object after the pass. -/
 def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=

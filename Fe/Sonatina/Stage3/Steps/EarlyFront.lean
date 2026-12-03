@@ -196,7 +196,10 @@ theorem checkObjByvalAbi_sound {h : H.Object} {c : Head.Slot Pre.Changed} (hc : 
   rcases hc with hc | hc
   · exact emptyP_sound hc
   · cases c with
-    | step c => exact ObjByval.checkUpdate_sound hc
+    | step c =>
+      show ObjRefines (Pre.Changed.before c h) h
+      rw [Pre.Changed.before_eq]
+      exact ObjByval.checkUpdate_sound hc
     | unread _ => simp at hc
 
 theorem checkObjByvalAbi_globalsRead {h : H.Object} {c : Head.Slot Pre.Changed} {rc ic : ByteArray}
@@ -206,7 +209,10 @@ theorem checkObjByvalAbi_globalsRead {h : H.Object} {c : Head.Slot Pre.Changed} 
   rcases hc with hc | hc
   · exact emptyP_globalsRead hc hr
   · cases c with
-    | step c => exact ObjByval.checkUpdate_globalsRead hr
+    | step c =>
+      show GlobalsReadBoth (Pre.Changed.before c h) rc ic
+      rw [Pre.Changed.before_eq]
+      exact ObjByval.checkUpdate_globalsRead hr
     | unread _ => simp at hc
 
 /-- `obj_lower` is accepted if it changed no function and no declaration (nothing to check), or if its checker `ck`
