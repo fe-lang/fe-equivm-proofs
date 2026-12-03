@@ -949,7 +949,7 @@ theorem in_step (hwf : f.wf sig syms = true) (F : KFacts f f') (o : Oracle) (c :
     (hpi : PointInv f (domTree f) b (k + pre.length) e)
     (hpu : PureInv f (domTree f) b (k + pre.length) e)
     (hinv : WInv m₀ win pre e m) (I : ExecutionEnv) (w₀ : World)
-    (K : Env → FeM (List Val)) :
+    {β : Type} (K : Env → FeM β) :
     ∃ vals m₂, IntVals vals ∧ (st.inst.pure = true → pureVals e st.inst = some vals) ∧
       st.dsts.length = vals.length ∧
       (runStmtO o c e st >>= fun vals => Fe.Sonatina.bind e st.dsts vals >>= K).exec I
@@ -1124,7 +1124,7 @@ theorem win_walk (hwf : f.wf sig syms = true) (F : KFacts f f') (o : Oracle) (c 
     {blk : Block} (hb : f.block? b = some blk) {ob : Block} (hob : ob ∈ f'.blocks) {k : Nat}
     {win rest : List Stmt} (hd : blk.body.drop k = win ++ rest) {mc : Stmt} {bs bd : Option Nat}
     {ks kd : Nat} (W : WinFacts (KCtx.of f f') win mc bs bd ks kd) {m₀ : ByteArray} (I : ExecutionEnv) (w₀ w' : World)
-    (K : Env → FeM (List Val)) :
+    {β : Type} (K : Env → FeM β) :
     ∀ (ws ks pre : List Stmt) (e' e : Env) (m : ByteArray), win = pre ++ ws →
       (KCtx.of f f').keptOk ks ws = true → (∀ s ∈ ks, s ∈ ob.body) →
       BMid f f' e' e b (k + pre.length) → WInv m₀ win pre e m →
@@ -1222,23 +1222,28 @@ theorem win_walk (hwf : f.wf sig syms = true) (F : KFacts f f') (o : Oracle) (c 
 
 /-- A window against its kept arithmetic and its copy: the copy does not terminate where a range
     of it ends past `2 ^ 256`, and below the input's memory after the window is the copy's. -/
-theorem win_fol (hwf : f.wf sig syms = true) (F : KFacts f f') (o : Oracle) (c : Ctx) {b : Nat}
+theorem win_exec (hwf : f.wf sig syms = true) (F : KFacts f f') (o : Oracle) (c : Ctx) {b : Nat}
     {blk : Block} (hb : f.block? b = some blk) {ob : Block} (hob : ob ∈ f'.blocks) {k : Nat}
     {win rest : List Stmt} (hd : blk.body.drop k = win ++ rest) {mc : Stmt} {bs bd : Option Nat}
     {ks kd : Nat} (W : WinFacts (KCtx.of f f') win mc bs bd ks kd) {e' e : Env}
     (hm : BMid f f' e' e b k)
     {kept : List Stmt} (hkept : (KCtx.of f f').keptOk kept win = true)
-    (hin : ∀ s ∈ kept, s ∈ ob.body) (K : Env → FeM (List Val)) :
-    Fol (fun e₂' y => ∃ e₂, y = (runBodyO o c e₂ rest >>= K) ∧ BMid f f' e₂' e₂ b (k + win.length))
-      (runBodyO o c e' kept >>= fun e₁' => runBodyO o c e₁' [mc])
-      (runBodyO o c e win >>= fun e₂ => runBodyO o c e₂ rest >>= K) := by
-  intro I w' w hw
+    (hin : ∀ s ∈ kept, s ∈ ob.body) (I : ExecutionEnv) (w' w : World) (hw : WRel w' w) :
+    match (runBodyO o c e' kept >>= fun e₁' => runBodyO o c e₁' [mc]).exec I w' with
+    | none => True
+    | some (.error _) => False
+    | some (.ok (e₂', w₁')) => ∃ e₂ w₁, (runBodyO o c e win).exec I w = some (.ok (e₂, w₁)) ∧
+        BMid f f' e₂' e₂ b (k + win.length) ∧ WRel w₁' w₁ := by
   obtain ⟨sa, ra, da, va, hsa0, hda0, hmc⟩ := W.copy
-  rcases win_walk hwf F o c hb hob hd W (m₀ := w.memory) I w w' (fun e₂ => runBodyO o c e₂ rest >>= K)
+  rcases win_walk hwf F o c hb hob hd W (m₀ := w.memory) I w w' (fun e₂ => (pure e₂ : FeM Env))
       win kept [] e' e w.memory (by simp) hkept hin (by simpa using hm)
       ⟨fun _ h => by simp at h, [], rfl, rfl, fun _ _ h => by simp at h⟩ with
     hst | ⟨e₁', e₂, m₂, hout, hinp, hm₂, hinv⟩
   · rw [Fe.M.exec_bind, hst]; trivial
+  have hinp' : (runBodyO o c e win).exec I w = some (.ok (e₂, { w with memory := m₂ })) := by
+    have := hinp
+    simp only [bind_pure, Fe.M.exec_pure] at this
+    exact this
   rw [Fe.M.exec_bind, hout]
   dsimp only
   obtain ⟨hes, hds, hpi₂, hpu₂, hr⟩ := hm₂
@@ -1316,10 +1321,31 @@ theorem win_fol (hwf : f.wf sig syms = true) (F : KFacts f f') (o : Oracle) (c :
       obtain ⟨ld, st, b₁, x, b₂, y, h1, -, h3, h4, h5, rfl⟩ := hspec i p hp
       rw [hlds i ld b₁ x h1 h4, hsts i st b₂ y h3 h5]
   rw [hlen, W.nst] at hcopy
-  refine ⟨runBodyO o c e₂ rest >>= K, { w with memory := writes w.memory w.memory l }, hinp,
-    ⟨e₂, rfl, hes, hds, hpi₂, hpu₂, hr⟩,
+  refine ⟨e₂, { w with memory := writes w.memory w.memory l }, hinp',
+    ⟨hes, hds, hpi₂, hpu₂, hr⟩,
     ⟨hw.accounts, hw.logs, ?_, hw.returnData, hw.feed, hw.calls⟩⟩
   exact (MemEq.write hw.memory hw.memory _ _ _).trans (copyMem_end hcopy).symm
+
+theorem win_fol (hwf : f.wf sig syms = true) (F : KFacts f f') (o : Oracle) (c : Ctx) {b : Nat}
+    {blk : Block} (hb : f.block? b = some blk) {ob : Block} (hob : ob ∈ f'.blocks) {k : Nat}
+    {win rest : List Stmt} (hd : blk.body.drop k = win ++ rest) {mc : Stmt} {bs bd : Option Nat}
+    {ks kd : Nat} (W : WinFacts (KCtx.of f f') win mc bs bd ks kd) {e' e : Env}
+    (hm : BMid f f' e' e b k)
+    {kept : List Stmt} (hkept : (KCtx.of f f').keptOk kept win = true)
+    (hin : ∀ s ∈ kept, s ∈ ob.body) (K : Env → FeM (List Val)) :
+    Fol (fun e₂' y => ∃ e₂, y = (runBodyO o c e₂ rest >>= K) ∧ BMid f f' e₂' e₂ b (k + win.length))
+      (runBodyO o c e' kept >>= fun e₁' => runBodyO o c e₁' [mc])
+      (runBodyO o c e win >>= fun e₂ => runBodyO o c e₂ rest >>= K) := by
+  intro I w' w hw
+  have h := win_exec hwf F o c hb hob hd W hm hkept hin I w' w hw
+  revert h
+  rcases (runBodyO o c e' kept >>= fun e₁' => runBodyO o c e₁' [mc]).exec I w' with
+    _ | (e₃ | ⟨e₂', w₁'⟩)
+  · intro _; trivial
+  · intro h; exact h.elim
+  · rintro ⟨e₂, w₁, hrun, hmid, hwr⟩
+    refine ⟨runBodyO o c e₂ rest >>= K, w₁, ?_, ⟨e₂, rfl, hmid⟩, hwr⟩
+    rw [Fe.M.exec_bind, hrun]
 
 end window
 

@@ -99,8 +99,14 @@ abbrev Live := List (Nat × List (List Nat))
 /-- The set at point `k` of block `b`, empty if there is none. -/
 def Live.at (L : Live) (b k : Nat) : List Nat := ((L.lookup b).bind (·[k]?)).getD []
 
-/-- A set of values, in order and without repeats. -/
-def normSet (xs : List Nat) : List Nat := xs.mergeSort.eraseDups
+/-- `x` inserted in an ascending list, once. -/
+def normInsert (x : Nat) : List Nat → List Nat
+  | [] => [x]
+  | y :: ys => if x < y then x :: y :: ys else if x == y then y :: ys else y :: normInsert x ys
+
+/-- A set of values, in order and without repeats: an insertion sort, which the kernel evaluates
+    (`List.mergeSort` is by well-founded recursion, which it does not). -/
+def normSet (xs : List Nat) : List Nat := xs.foldr normInsert []
 
 /-- The phi takes on the edge from `pred` another value than itself: a new value, which the edge
     stores at its word.  A phi whose operand is itself keeps its word as it is. -/

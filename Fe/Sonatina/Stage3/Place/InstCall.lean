@@ -314,7 +314,7 @@ theorem inst_call {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {Dr 
         exact H.Val.fitsIn_of_fits (hfit i q.1 q.2 hqi.1 hqi.2)
       have hdl : s.dsts.length = valsH.length := by rw [hl3, hlr]
       refine Or.inr ⟨_, w', rfl, _, hst', g', hI', ?_, hle.mono_fp hfp,
-        fun rest o hr => ExecBody.call hi hvs hex hbv hr⟩
+        fun rest o hr => ExecBody.call hi hvs hex hbv hr, fun hn => absurd hi (hn _ _)⟩
       have hdefs : s.defs = s.dsts.map (·.1) := rfl
       refine envRel_step' hE (fun y hy hn => hA.keep y hy (by rw [hdefs]; exact hn)) hbv ?_
         (fun y hy hn => hA.clob y (Or.inr hy) (by rw [hdefs]; exact hn)) ?_ ?_

@@ -26,7 +26,7 @@ open Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Ethereum Ethereum.EVM
     accepted (`Early.Head.check d (e.before (m.before (r.before h)))`). -/
 theorem slice3d_sound {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec} {e : Early.Rec}
     {d : Early.Head.Rec} {rr ri : Record}
-    (hv : s.validate = true) (hc : Fe.Sonatina.Check.check s = true)
+    (hv : s.validate = true) (hc : Fe.Sonatina.Check.checkSpills s = true)
     (hp : s.placeCheck h' rr ri = true) (he : S13.check h h' = true)
     (hpre : Pre.check r h = true) (hmem : Mem.check m (r.before h) = true)
     (hearly : Early.check e (m.before (r.before h)) = true)
@@ -43,7 +43,7 @@ theorem slice3d_sound {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec
     real feed, that object's init section has a run that is `ub` or `exhausted`. -/
 theorem slice3d_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec} {e : Early.Rec}
     {d : Early.Head.Rec} {rr ri : Record}
-    (hv : s.validate = true) (hc : Fe.Sonatina.Check.check s = true)
+    (hv : s.validate = true) (hc : Fe.Sonatina.Check.checkSpills s = true)
     (hp : s.placeCheck h' rr ri = true) (hd : s.deployCheck h' = true)
     (he : S13.check h h' = true) (hpre : Pre.check r h = true)
     (hmem : Mem.check m (r.before h) = true) (hearly : Early.check e (m.before (r.before h)) = true)
