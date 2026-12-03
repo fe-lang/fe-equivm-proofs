@@ -643,10 +643,10 @@ def byvalsOk (f : HFunc) (hints : Hints) (byvals : List (Nat × Nat × Ty)) : Bo
     | none, none => useCount f p == 0
     | some _, some _ => false) &&
     hints.loads.all (fun (p, _, _) => byvals.any (·.1 == p)) &&
-    hints.folds.all (fun F => byvals.any (·.1 == F.p))
+    hints.folds.all (fun F => byvals.any fun (p, q, T) => p == F.p && q == F.q && T == F.T)
 
 /-- A fold of the entry block: its allocation, its store of the parameter, no call before the store, and no
-    use of the root between them. -/
+    use of the root before it. -/
 def foldOk (f : HFunc) (F : Fold) : Bool :=
   match f.blocks.head? with
   | none => false
@@ -655,7 +655,7 @@ def foldOk (f : HFunc) (F : Fold) : Bool :=
       decide (e.body[F.ia]? = some ⟨[(F.r, .objRef F.T)], .objAlloc F.T⟩) &&
       decide (e.body[F.is]? = some ⟨[], .objStore F.T (.var F.r) (.var F.p)⟩) &&
       !((e.body.take F.is).any isCallStmt) &&
-      !(((e.body.take F.is).drop (F.ia + 1)).any fun s => (s.inst.ops.flatMap Operand.ids).contains F.r)
+      !((e.body.take F.is).any fun s => (s.inst.ops.flatMap Operand.ids).contains F.r)
 
 /-- A return fold: the allocation, at a site (`siteOk`). -/
 def rfoldOk (f : HFunc) (outs : List Ty) (hid : List Nat) (R : RFold) : Bool :=
@@ -667,7 +667,7 @@ def rfoldOk (f : HFunc) (outs : List Ty) (hid : List Nat) (R : RFold) : Bool :=
 
 /-- The fold modes the soundness proof covers: the entry copy-root fold (`.1`) and the return-root fold (`.2`).
     A pair that uses a mode that is not covered is refused (a mode is switched on with its proof). -/
-def foldModes : Bool × Bool := (false, false)
+def foldModes : Bool × Bool := (true, false)
 
 /-- The checks of a pair once its blocks have been walked, with what each says when it fails: the aliases,
     the new and the removed ids, the folds. -/

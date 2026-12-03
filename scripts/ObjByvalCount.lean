@@ -70,7 +70,7 @@ def main (args : List String) : IO Unit := do
           if st.changed.isEmpty && st.declsBefore == st.declsAfter then continue
           activeSecs := activeSecs + 1
           anyActive := true
-          let r := reportSec st (true, true)
+          let r := reportSec st
           changedFns := changedFns + r.changed
           acc := acc + r.accepted
           callerOnly := callerOnly + r.callerOnly

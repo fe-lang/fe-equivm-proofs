@@ -14,14 +14,15 @@ namespace Fe.Sonatina.Stage3.Place.ObjByval
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.DefinedH
 
-variable {f : HFunc} {gone : List Nat} {ren : List (Nat × Nat)}
+variable {f : HFunc} {gone : List Nat} {ren : List (Nat × Nat)} {act : Nat → Nat} {entry : Nat}
 
 /-! ## Environments -/
 
 /-- An operand the input evaluates is evaluated, renamed, by the output, to a related value. -/
-theorem EnvB.eval_op {w : InjW} {env' env : HEnv} (hE : EnvB f gone ren w env' env)
+theorem EnvB.eval_op {w : InjW} {b k : Nat} {env' env : HEnv} (hE : EnvB f gone ren act entry w b k env' env)
     (hnd : (ren.map (·.1)).Nodup) {o : Operand} (hdecl : ∀ x, o = .var x → (∃ T, f.Decl x T) ∨ x ∈ ren.map (·.1))
-    (hgone : ∀ x, o = .var x → x ∈ gone → x ∈ ren.map (·.1)) {v : H.Val}
+    (hgone : ∀ x, o = .var x → x ∈ gone → x ∈ ren.map (·.1))
+    (hact : ∀ x, o = .var x → ∀ p ∈ ren, p.1 = x → (b = entry → act p.1 ≤ k)) {v : H.Val}
     (hv : H.evalOp env o = some v) :
     ∃ v', H.evalOp env' (renOp (rnId ren) o) = some v' ∧ ValRel w.inj v' v := by
   cases o with
@@ -32,7 +33,7 @@ theorem EnvB.eval_op {w : InjW} {env' env : HEnv} (hE : EnvB f gone ren w env' e
     by_cases hx : ∃ p ∈ ren, p.1 = x
     · obtain ⟨p, hp, hpx⟩ := hx
       rw [show renOp (rnId ren) (.var x) = .var p.2 by simp [renOp, rnId_some hnd hp hpx]]
-      obtain ⟨v', h1, h2⟩ := hE.e2 p hp v (by rw [hpx]; exact hv)
+      obtain ⟨v', h1, h2⟩ := hE.e2 p hp (hact x rfl p hp hpx) v (by rw [hpx]; exact hv)
       exact ⟨v', h1, h2⟩
     · have hnone : rnId ren x = x := rnId_none (fun p hp hpx => hx ⟨p, hp, hpx⟩)
       rw [show renOp (rnId ren) (.var x) = .var x by simp [renOp, hnone]]
@@ -46,11 +47,11 @@ theorem EnvB.eval_op {w : InjW} {env' env : HEnv} (hE : EnvB f gone ren w env' e
       exact ⟨v', h1, h2⟩
 
 /-- Binding the same ids on both sides to related values. -/
-theorem EnvB.foldInsert {w : InjW} {vs' vs : List H.Val}
+theorem EnvB.foldInsert {w : InjW} {b k : Nat} {vs' vs : List H.Val}
     (hv : List.Forall₂ (ValRel w.inj) vs' vs) :
-    ∀ (ds : List (Nat × Ty)) {env' env : HEnv}, EnvB f gone ren w env' env →
+    ∀ (ds : List (Nat × Ty)) {env' env : HEnv}, EnvB f gone ren act entry w b k env' env →
       (∀ d ∈ ds, ∀ p ∈ ren, d.1 ≠ p.1 ∧ d.1 ≠ p.2) →
-      EnvB f gone ren w ((ds.zip vs').foldl (fun e x => e.insert x.1.1 x.2) env')
+      EnvB f gone ren act entry w b k ((ds.zip vs').foldl (fun e x => e.insert x.1.1 x.2) env')
         ((ds.zip vs).foldl (fun e x => e.insert x.1.1 x.2) env) := by
   induction hv with
   | nil => intro ds env' env hE _; cases ds <;> exact hE
@@ -63,11 +64,11 @@ theorem EnvB.foldInsert {w : InjW} {vs' vs : List H.Val}
       exact ih ds (hE.insert h (hd d (List.mem_cons_self ..))) (fun d' hd' => hd d' (List.mem_cons_of_mem _ hd'))
 
 /-- A statement the pass keeps: the output binds the same ids to related values. -/
-theorem EnvB.bind {w : InjW} {env' env : HEnv} (hE : EnvB f gone ren w env' env)
+theorem EnvB.bind {w : InjW} {b k : Nat} {env' env : HEnv} (hE : EnvB f gone ren act entry w b k env' env)
     {structs : List (String × List Ty)} {ds : List (Nat × Ty)} {vs' vs : List H.Val}
     (hv : List.Forall₂ (ValRel w.inj) vs' vs) (hd : ∀ d ∈ ds, ∀ p ∈ ren, d.1 ≠ p.1 ∧ d.1 ≠ p.2)
     {env₁' env₁ : HEnv} (h' : H.bindVals structs env' ds vs' = some env₁')
-    (h : H.bindVals structs env ds vs = some env₁) : EnvB f gone ren w env₁' env₁ := by
+    (h : H.bindVals structs env ds vs = some env₁) : EnvB f gone ren act entry w b k env₁' env₁ := by
   obtain ⟨-, -, rfl⟩ := Cfg.AdceH.bindVals_iff.mp h'
   obtain ⟨-, -, rfl⟩ := Cfg.AdceH.bindVals_iff.mp h
   exact EnvB.foldInsert hv ds hE hd
@@ -124,21 +125,21 @@ structure PCallFacts (cx : Cx) (ren : List (Nat × Nat)) (s : HStmt) (h : CallHi
   i2 : ∀ x ∈ h.os ++ h.cs, ∀ p ∈ cx.ren, p.2 ≠ x
 
 /-- After a call of a planned function: the input binds the results, the output has its window's values. -/
-theorem EnvB.call {structs : List (String × List Ty)} {w w₁ : InjW} {env' env env₃ env₁ : HEnv}
+theorem EnvB.call {structs : List (String × List Ty)} {w w₁ : InjW} {b k : Nat} {env' env env₃ env₁ : HEnv}
     {cx : Cx} {s : HStmt} {h : CallHint} {us : List Nat} {al : List (Nat × Nat)} {rs : List H.Val}
-    (hE : EnvB f gone ren w env' env) (hle : InjW.le w w₁) (hF : PCallFacts cx ren s h us al)
+    (hE : EnvB f gone ren act entry w b k env' env) (hle : InjW.le w w₁) (hF : PCallFacts cx ren s h us al)
     (hdsn : (s.dsts.map (·.1)).Nodup) (hdg : ∀ d ∈ s.dsts.map (·.1), d ∈ gone)
     (hz : ∀ z ∈ h.os ++ h.cs ++ h.ds' ++ h.ls, ∀ T, ¬ f.Decl z T)
     (hbind : H.bindVals structs env s.dsts rs = some env₁)
     (henv : ∀ x, x ∉ h.os ++ h.cs ++ h.ds' ++ h.ls → env₃[x]? = env'[x]?)
     (halias : ∀ p ∈ al, ∀ v, ((s.dsts.map (·.1)).zip rs).lookup p.1 = some v →
       ∃ v', env₃[p.2]? = some v' ∧ ValRel w₁.inj v' v) :
-    EnvB f gone ren w₁ env₃ env₁ := by
+    EnvB f gone ren act entry w₁ b k env₃ env₁ := by
   have hE₁ := hE.mono hle
   obtain ⟨hlen, -, hbenv⟩ := Cfg.AdceH.bindVals_iff.mp hbind
   obtain ⟨f1, f2⟩ := foldl_insert_spec s.dsts rs env hlen.symm hdsn
   rw [← hbenv] at f1 f2
-  refine ⟨fun x v hdx hx hv => ?_, fun q hq v hv => ?_⟩
+  refine ⟨fun x v hdx hx hv => ?_, fun q hq hg v hv => ?_⟩
   · have hxd : x ∉ s.dsts.map (·.1) := fun hm => hx (hdg x hm)
     rw [f1 x hxd] at hv
     have hxz : x ∉ h.os ++ h.cs ++ h.ds' ++ h.ls := by
@@ -161,7 +162,7 @@ theorem EnvB.call {structs : List (String × List Ty)} {w w₁ : InjW} {env' env
         rw [hF.pairs, lookup_of_mem hF.domNd hq] at this
         cases this
     · rw [f1 q.1 hq1] at hv
-      obtain ⟨v', h1, h2⟩ := hE₁.e2 q hq v hv
+      obtain ⟨v', h1, h2⟩ := hE₁.e2 q hq hg v hv
       refine ⟨v', ?_, h2⟩
       rw [henv q.2 ?_]
       · exact h1

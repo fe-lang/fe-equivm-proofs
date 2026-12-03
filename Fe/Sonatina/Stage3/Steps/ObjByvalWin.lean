@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.ObjByvalCall
+import Fe.Sonatina.Cfg.InjWFrame2
 
 /-!
 # The windows of the other statements (`s3/s4b`)
@@ -28,10 +29,12 @@ theorem win_kept {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} {s : 
     (hrun : ExecBodyO (HLang c I) C' env' (s.mapOps (renOp rid) :: rest) st' bo) :
     (∃ x, bo = .halt x ∧ HStep c I env st s (.halt x)) ∨
     ∃ (vs vs' : List H.Val) (st₁ st₁' : H.State) (env₁' : HEnv) (w₁ : InjW),
-      HStep c I env st s (.ok vs st₁) ∧ InjW.le w w₁ ∧ w₁.priv = w.priv ∧
+      HStep c I env st s (.ok vs st₁) ∧ InjW.le w w₁ ∧ w₁.priv = w.priv ∧ w₁.nL = w.nL ∧ w₁.nR = w.nR ∧
       List.Forall₂ (ValRel w₁.inj) vs' vs ∧ StRelW w₁ st₁' st₁ ∧
       (∀ b', b' < st'.blocks.size → w.inj.map b' = none →
         st₁'.blocks[b']? = st'.blocks[b']? ∧ w₁.inj.map b' = none) ∧
+      (∀ b, b < st.blocks.size → (∀ x', w.inj.map x' ≠ some b) →
+        st₁.blocks[b]? = st.blocks[b]? ∧ ∀ x', w₁.inj.map x' ≠ some b) ∧
       H.bindVals c.structs env' s.dsts vs' = some env₁' ∧ ExecBodyO (HLang c I) C' env₁' rest st₁' bo := by
   set keys := s.inst.ops.flatMap Operand.ids with hkeys
   have hE : EnvM keys rid w.inj env' env := by
@@ -50,14 +53,21 @@ theorem win_kept {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} {s : 
   have hag : ∀ o ∈ s.inst.ops, H.evalOp env' (renOp rid o) = H.evalOp (pullEnv keys rid env') o := by
     intro o ho
     rw [evalOp_pull (fun x hx => List.mem_flatMap.mpr ⟨o, ho, hx⟩)]
+  have heR : ∀ o ∈ s.inst.ops, ∀ a, H.evalOp env o = some a →
+      ∃ a', H.evalOp (pullEnv keys rid env') o = some a' ∧ ValRel w.inj a' a := by
+    intro o ho a ha
+    obtain ⟨v, v₂, hv, hv₂, hrel⟩ := hops o ho
+    rw [hv] at ha
+    obtain rfl := Option.some.inj ha
+    exact ⟨v₂, by rw [← hag o ho]; exact hv₂, hrel⟩
   rcases exec_cons_nocall (mapOps_ne_call' hnc) hrun with ⟨vs', st₁', env₁', hst', hbind', hrest⟩ | ⟨x, hst', rfl⟩
-  · obtain ⟨r, hr, hfr⟩ := hstep_relW_frame hs hE.pull (hstep_mapOps (fun o ho => hag o ho) hst')
+  · obtain ⟨r, hr, hfr⟩ := hstep_relW_frame2 hs hE.pull heR (hstep_mapOps (fun o ho => hag o ho) hst')
     cases r with
     | halt x => exact hfr.elim
     | ok vs st₁ =>
-      obtain ⟨w₁, hle, hpr, hv, hs₁, hfr₁, -⟩ := hfr
-      exact Or.inr ⟨vs, vs', st₁, st₁', env₁', w₁, hr, hle, hpr, hv, hs₁, hfr₁, hbind', hrest⟩
-  · obtain ⟨r, hr, hfr⟩ := hstep_relW_frame hs hE.pull (hstep_mapOps (fun o ho => hag o ho) hst')
+      obtain ⟨w₁, hle, hpr, hnL, hnR, hv, hs₁, hfr₁, hfr₂⟩ := hfr
+      exact Or.inr ⟨vs, vs', st₁, st₁', env₁', w₁, hr, hle, hpr, hnL, hnR, hv, hs₁, hfr₁, hfr₂, hbind', hrest⟩
+  · obtain ⟨r, hr, hfr⟩ := hstep_relW_frame2 hs hE.pull heR (hstep_mapOps (fun o ho => hag o ho) hst')
     cases r with
     | halt x₂ =>
       have : x = x₂ := hfr
