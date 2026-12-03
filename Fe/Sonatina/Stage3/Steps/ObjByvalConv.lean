@@ -26,8 +26,9 @@ def FreshBlk (structs : List (String × List Ty)) (T : Ty) (blk : H.MemBlock) : 
     `a`. -/
 def HoldsBlk (structs : List (String × List Ty)) (inj : Inj) (T : Ty) (a : H.Val) (blk : H.MemBlock) :
     Prop :=
-  ∃ n a', H.sizeOf structs sizeFuel T = some n ∧ blk.size = n ∧ blk.kind = .obj ∧ AddrOk blk.addr n ∧
-    a'.fitsIn structs T = true ∧ ValRel inj a' a ∧ blk.bytes.toList = a'.cells
+  ∃ n a', H.sizeOf structs sizeFuel T = some n ∧ Ty.hType structs sizeFuel T = true ∧ blk.size = n ∧
+    blk.bytes.size = n ∧ blk.kind = .obj ∧ AddrOk blk.addr n ∧ a'.fitsIn structs T = true ∧
+    ValRel inj a' a ∧ ∀ i, i < n → blk.bytes.getD i (.byte 0) = a'.cells.getD i (.byte 0)
 
 /-- `obj.load` of block `b'` at type `T` succeeds in `st'`, with a value related to `v`. -/
 def ObjLoadable (structs : List (String × List Ty)) (inj : Inj) (st' : H.State) (b' : Nat) (T : Ty)
