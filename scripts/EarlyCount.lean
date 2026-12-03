@@ -123,10 +123,13 @@ def main (roots : List String) : IO Unit := do
     for (name, i) in headNames.zip (List.range 3) do
       let refused := readable.filter fun r => (r.head.getD i none).isSome
       let unread := refused.filter fun r => ((r.head.getD i none).map (·.2.1) |>.getD "x") == ""
-      IO.println s!"#   {name}: empty step in {readable.length - refused.length}, a step that lists a function \
-        (or changes the declarations) in {refused.length - unread.length}, unreadable step in {unread.length}"
+      IO.println s!"#   {name}: accepted in {readable.length - refused.length}, refused in {refused.length - unread.length}, \
+        unreadable step in {unread.length}"
       for (d, n) in countBy (unread.map fun r => unreadClass ((r.head.getD i none).map (·.2.2) |>.getD "")) do
         IO.println s!"#     unreadable x{n}: {d}"
+      for (d, n) in countBy ((refused.filter fun r => ((r.head.getD i none).map (·.2.1) |>.getD "") != "").map fun r =>
+          generic ((r.head.getD i none).map (·.2.2) |>.getD "")) do
+        IO.println s!"#     refused x{n}: {d.take 100}"
     let declChanged := readable.filter fun r => r.headCounts.getD 3 0 > 0
     IO.println s!"#   evm_legalize changed the declarations in {declChanged.length} sidecars \
       ({(readable.map fun r => r.headCounts.getD 3 0).foldl (· + ·) 0} sections)"
