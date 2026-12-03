@@ -96,14 +96,22 @@ def linOf (lin : List (Nat × Lin)) : Operand → Lin
   | .imm _ v => ⟨none, v, []⟩
   | .var x => (lin.lookup x).getD ⟨none, 0, [(x, 1)]⟩
 
+/-- An operand of an `add` of the address computation: a number, a form this computation made or a reference parameter, which
+    all are integers (the sum of an integer and a pointer would be a pointer, whose word the state decides). -/
+def addOperand (params : List Nat) (lin : List (Nat × Lin)) : Operand → Bool
+  | .imm b _ => b == 256
+  | .var x => (lin.lookup x).isSome || params.contains x
+
 /-- The form of what a pure address statement of the output defines, `none` if the statement is not one: `sym_addr` of a blob,
-    `add`, `mul` by an immediate, `shl` by an immediate, `zext`. -/
-def addrStmt (blobs : List String) (lin : List (Nat × Lin)) : HStmt → Option (Nat × Lin)
+    `add` of integers, `mul` by an immediate, `shl` by an immediate amount (the amount is the first operand), `zext`.  Each
+    result is an integer. -/
+def addrStmt (blobs : List String) (params : List Nat) (lin : List (Nat × Lin)) : HStmt → Option (Nat × Lin)
   | ⟨[(d, .int 256)], .base (.symAddr s)⟩ => if blobs.contains s then some (d, ⟨some s, 0, []⟩) else none
-  | ⟨[(d, .int 256)], .base (.bin .add a b)⟩ => (Lin.add (linOf lin a) (linOf lin b)).map (d, ·)
-  | ⟨[(d, .int 256)], .base (.bin .mul (.imm _ c) b)⟩ => ((linOf lin b).scale c).map (d, ·)
-  | ⟨[(d, .int 256)], .base (.bin .mul a (.imm _ c))⟩ => ((linOf lin a).scale c).map (d, ·)
-  | ⟨[(d, .int 256)], .base (.bin .shl a (.imm _ k))⟩ => ((linOf lin a).scale (2 ^ k)).map (d, ·)
+  | ⟨[(d, .int 256)], .base (.bin .add a b)⟩ =>
+    if addOperand params lin a && addOperand params lin b then (Lin.add (linOf lin a) (linOf lin b)).map (d, ·) else none
+  | ⟨[(d, .int 256)], .base (.bin .mul (.imm 256 c) b)⟩ => ((linOf lin b).scale c).map (d, ·)
+  | ⟨[(d, .int 256)], .base (.bin .mul a (.imm 256 c))⟩ => ((linOf lin a).scale c).map (d, ·)
+  | ⟨[(d, .int 256)], .base (.bin .shl (.imm 256 k) a)⟩ => if k < 256 then ((linOf lin a).scale (2 ^ k)).map (d, ·) else none
   | ⟨[(d, .int 256)], .base (.cast .zext a (.int 256))⟩ => some (d, linOf lin a)
   | _ => none
 
@@ -124,7 +132,9 @@ structure COrigin where
   path : List Nat
   off : Nat
   dyn : List (Nat × Nat)
-  deriving DecidableEq, Repr
+  /-- The form the output's address computation of the reference must have, as the walk knew the forms when it made the
+      reference (or why there is none). -/
+  exp : Except String Lin
 
 /-- The words of the section pair the function check reads. -/
 structure Cx where
@@ -137,13 +147,30 @@ structure Cx where
   calleeParams : String → Option (List Ty)
   allowZeroFill : Bool
 
+/-- What the function check reads of the function pair: the section's words, the input function, the ids of the input
+    (an id the output defines that is no id of the input is fresh) and the types it declares. -/
+structure Fx where
+  cx : Cx
+  f : HFunc
+  fresh : Nat → Bool
+  decls : List (Nat × Ty)
+  /-- The parameters that are references: the output's value of one is the address, and no statement defines it again. -/
+  refParams : List Nat
+
 /-- What the walk of a function knows. -/
 structure St where
   org : List (Nat × COrigin) := []
   sub : List (Nat × Operand) := []
+  /-- The forms of the pure address statements so far, which read only the reference parameters: the same wherever the statement
+      runs. -/
   lin : List (Nat × Lin) := []
   /-- Aggregate loads whose every use is an `obj.store`: erased where they stand, the store carries the window. -/
   agg : List (Nat × (Ty × COrigin)) := []
+  /-- The references and deferred aggregates with a dynamic index made in this block (usable in it only: the value of the
+      index is the one it has now). -/
+  loc : List Nat := []
+  /-- Every id the output defines that the input does not (an address statement, a window): defined once, in the whole function. -/
+  owned : List Nat := []
   /-- A value the pass introduced for a window and how many times the output must use it. -/
   scratch : List (Nat × Nat) := []
 
@@ -151,32 +178,58 @@ def St.subOp (st : St) : Operand → Operand
   | .var x => (st.sub.lookup x).getD (.var x)
   | .imm b v => .imm b v
 
-/-- The form the output's address computation of the origin must have. -/
-def expLin (cx : Cx) (st : St) (o : COrigin) : Except String Lin := do
-  let mut l : Lin ←
-    match o.root with
-    | .global g =>
-      match cx.blobMap.lookup g with
-      | some b => pure ⟨some b, 32 * o.off, []⟩
-      | none => throw s!"no blob holds the words of {g}"
-    | .param p => pure ⟨none, 32 * o.off, [(p, 1)]⟩
-  for (x, w) in o.dyn do
+def distinct : List Nat → Bool
+  | [] => true
+  | x :: xs => !xs.contains x && distinct xs
+
+/-- Take the ids as the output's own: they are distinct from each other and from every id taken before. -/
+def St.claim (st : St) (xs : List Nat) : Option St :=
+  if distinct xs && xs.all (fun x => !st.owned.contains x) then some { st with owned := xs ++ st.owned } else none
+
+/-- The form the output's address computation must have: the dynamic indices of the origin, one at a time. -/
+def expDyn (st : St) : Lin → List (Nat × Nat) → Except String Lin
+  | l, [] => pure l
+  | l, (x, w) :: rest =>
     match (linOf st.lin (st.subOp (.var x))).scale (32 * w) with
     | some t =>
       match l.add t with
-      | some l' => l := l'
+      | some l' => expDyn st l' rest
       | none => throw "an index that is an address"
     | none => throw "an index that is an address"
-  return l
 
-/-- The leading statements of the output that are pure address statements with fresh ids: added to the forms. -/
-def skipFresh (blobs : List String) (fresh : Nat → Bool) (lin : List (Nat × Lin)) :
-    List HStmt → List (Nat × Lin) × List HStmt
-  | [] => (lin, [])
-  | s :: rest =>
-    match addrStmt blobs lin s with
-    | some (d, l) => if fresh d then skipFresh blobs fresh ((d, l) :: lin) rest else (lin, s :: rest)
-    | none => (lin, s :: rest)
+/-- The form the output's address computation of a reference must have, from its root, its static offset in words and its
+    dynamic indices. -/
+def expLin (cx : Cx) (st : St) (root : CRoot) (off : Nat) (dyn : List (Nat × Nat)) : Except String Lin :=
+  match root with
+  | .global g =>
+    match cx.blobMap.lookup g with
+    | some b => expDyn st ⟨some b, 32 * off, []⟩ dyn
+    | none => throw s!"no blob holds the words of {g}"
+  | .param p => expDyn st ⟨none, 32 * off, [(p, 1)]⟩ dyn
+
+/-- The origin of a reference: where it points and the form of its address. -/
+def mkOrigin (cx : Cx) (st : St) (root : CRoot) (ty : Ty) (path : List Nat) (off : Nat) (dyn : List (Nat × Nat)) : COrigin :=
+  ⟨root, ty, path, off, dyn, expLin cx st root off dyn⟩
+
+/-- No later statement of the block defines the id of an address statement or an id its form reads. -/
+def noClobber (d : Nat) (l : Lin) (rest : List HStmt) : Bool :=
+  !(l.terms.any (·.1 == d)) &&
+    rest.all fun s => s.dsts.all fun x => x.1 != d && !(l.terms.any (·.1 == x.1))
+
+/-- The form reads only the reference parameters (and a blob and numbers): it is the same wherever its statement runs. -/
+def Lin.stable (params : List Nat) (l : Lin) : Bool := l.terms.all fun (x, _) => params.contains x
+
+/-- The leading statements of the output that are pure address statements with fresh ids that nothing else defines: added to the
+    forms.  Only forms that read nothing but the reference parameters (no index). -/
+def skipFresh (fx : Fx) : St → List HStmt → St × List HStmt
+  | st, [] => (st, [])
+  | st, s :: rest =>
+    match addrStmt fx.cx.blobs fx.refParams st.lin s with
+    | some (d, l) =>
+      if l.stable fx.refParams && fx.fresh d && !(st.owned.contains d) && noClobber d l rest then
+        skipFresh fx { st with lin := (d, l) :: st.lin, owned := d :: st.owned } rest
+      else (st, s :: rest)
+    | none => (st, s :: rest)
 
 mutual
 /-- Every leaf of the initializer is zero. -/
@@ -192,8 +245,12 @@ end
 
 /-! ## The walk: each statement of the input against the output's -/
 
+/-- The origin of a reference the block may use: one with a dynamic index only in the block that made it. -/
 def originOf (st : St) : Operand → Option COrigin
-  | .var x => st.org.lookup x
+  | .var x =>
+    match st.org.lookup x with
+    | some o => if o.dyn.isEmpty || st.loc.contains x then some o else none
+    | none => none
   | .imm _ _ => none
 
 /-- A value of the input that is a reference or a deferred aggregate that a statement reads. -/
@@ -202,32 +259,46 @@ def readsRef (st : St) (s : HStmt) : Option Nat :=
     | .var x => if (st.org.lookup x).isSome || (st.agg.lookup x).isSome then some x else none
     | .imm _ _ => none
 
-/-- A reference statement of the input (`const.ref`, `const.proj`, `const.index`): erased, its origin recorded. -/
-def stepRef (cx : Cx) (st : St) : HStmt → Except String (Option St)
+/-- The field indices of a `const.proj`, one at a time: the type, the words and the path they reach.  Each index is a
+    non-negative immediate (`Val.nonnegIdx`) of a struct's field. -/
+def projWalk (structs : List (String × List Ty)) : Ty → Nat → List Nat → List Operand → Except String (Ty × Nat × List Nat)
+  | ty, off, path, [] => pure (ty, off, path)
+  | .struct name, off, path, .imm b k :: rest =>
+    if k < 2 ^ (b - 1) then
+      match fieldOff structs name k with
+      | some (fty, w) => projWalk structs fty (off + w) (path ++ [k]) rest
+      | none => throw "const.proj: a field that is not there"
+    else throw "const.proj: an index that is not non-negative"
+  | _, _, _, _ :: _ => throw "const.proj: a dynamic index, or a type that is not a struct"
+
+/-- The id of an input value the walk has not taken yet: a reference, a deferred aggregate or a renamed load. -/
+def St.newKey (st : St) (d : Nat) : Bool :=
+  (st.org.lookup d).isNone && (st.sub.lookup d).isNone && (st.agg.lookup d).isNone
+
+def St.addOrg (st : St) (d : Nat) (o : COrigin) : St :=
+  { st with org := (d, o) :: st.org, loc := if o.dyn.isEmpty then st.loc else d :: st.loc }
+
+/-- A reference statement of the input (`const.ref`, `const.proj`, `const.index`): erased, its origin recorded.  `rest` is what
+    follows it in its block. -/
+def stepRef (fx : Fx) (st : St) (rest : List HStmt) : HStmt → Except String (Option St)
   | ⟨[(d, T)], .constRef ty g⟩ =>
-    match cx.globals.find? (·.name == g) with
+    match fx.cx.globals.find? (·.name == g) with
     | some gl =>
-      if gl.ty == ty && T == .constRef ty && Ty.constData cx.structs sizeFuel ty then
-        pure (some { st with org := (d, ⟨.global g, ty, [], 0, []⟩) :: st.org })
+      if gl.ty == ty && T == .constRef ty && Ty.constData fx.cx.structs sizeFuel ty && st.newKey d then
+        pure (some (st.addOrg d (mkOrigin fx.cx st (.global g) ty [] 0 [])))
       else throw s!"const.ref {g}: a type other than the global's"
     | none => throw s!"const.ref of {g}, which is no global of the module"
   | ⟨[(d, T)], .constProj baseTy base idxs⟩ =>
     match originOf st base with
     | some o =>
       if o.ty != baseTy then throw "const.proj: the reference is of another type"
-      else do
-        let mut ty := baseTy
-        let mut off := o.off
-        let mut path := o.path
-        for i in idxs do
-          match i, ty with
-          | .imm _ k, .struct name =>
-            match fieldOff cx.structs name k with
-            | some (fty, w) => ty := fty; off := off + w; path := path ++ [k]
-            | none => throw "const.proj: a field that is not there"
-          | _, _ => throw "const.proj: a dynamic index, or a type that is not a struct"
-        if T == .constRef ty then pure (some { st with org := (d, ⟨o.root, ty, path, off, o.dyn⟩) :: st.org })
-        else throw "const.proj: the result is of another type"
+      else if idxs.isEmpty then throw "const.proj: no index"
+      else
+        match projWalk fx.cx.structs baseTy o.off o.path idxs with
+        | .ok (ty, off, path) =>
+          if T == .constRef ty && st.newKey d then pure (some (st.addOrg d (mkOrigin fx.cx st o.root ty path off o.dyn)))
+          else throw "const.proj: the result is of another type"
+        | .error e => throw e
     | none => throw "const.proj of a value that is no reference"
   | ⟨[(d, T)], .constIndex baseTy base idx⟩ =>
     match originOf st base with
@@ -236,58 +307,62 @@ def stepRef (cx : Cx) (st : St) : HStmt → Except String (Option St)
       | .array e _ =>
         if o.ty != baseTy then throw "const.index: the reference is of another type"
         else
-          match words cx.structs sizeFuel e with
+          match words fx.cx.structs sizeFuel e with
           | some w =>
-            if T != .constRef e then throw "const.index: the result is of another type"
+            if T != .constRef e || !st.newKey d then throw "const.index: the result is of another type"
             else
               match idx with
-              | .imm _ k => pure (some { st with org := (d, ⟨o.root, e, o.path ++ [k], o.off + k * w, o.dyn⟩) :: st.org })
-              | .var x => pure (some { st with org := (d, ⟨o.root, e, o.path, o.off, o.dyn ++ [(x, w)]⟩) :: st.org })
+              | .imm _ k => pure (some (st.addOrg d (mkOrigin fx.cx st o.root e (o.path ++ [k]) (o.off + k * w) o.dyn)))
+              | .var x =>
+                if true then throw "const.index: a dynamic index"
+                else if !((fx.decls.lookup x).any Ty.value) then throw "const.index: an index that is no scalar"
+                else if rest.any (fun s => s.dsts.any (·.1 == x)) then throw "const.index: an index defined again in the block"
+                else pure (some (st.addOrg d (mkOrigin fx.cx st o.root e o.path o.off (o.dyn ++ [(x, w)]))))
           | none => throw "const.index: an element type with no words"
       | _ => throw "const.index of a type that is not an array"
     | none => throw "const.index of a value that is no reference"
   | _ => pure none
 
 /-- The `agg.make` of the output that builds the aggregate `ty` from `args`. -/
-def matchMake (fresh : Nat → Bool) (ty : Ty) (args : List AggArg) :
-    List HStmt → Except String (Operand × List HStmt)
+def matchMake (fx : Fx) (ty : Ty) (args : List AggArg) (st : St) :
+    List HStmt → Except String (Operand × St × List HStmt)
   | ⟨[(d, ty')], .aggMake ty'' args'⟩ :: rest =>
-    if ty' == ty && ty'' == ty && decide (args' = args) && fresh d then pure (.var d, rest)
+    if ty' == ty && ty'' == ty && decide (args' = args) && fx.fresh d then
+      match st.claim [d] with
+      | some st' => pure (.var d, st', rest)
+      | none => throw "an agg.make differs from the constant"
     else throw "an agg.make differs from the constant"
   | _ => throw "the output lacks an agg.make of the constant"
 
+/-- The `agg.make`s of the parts of an aggregate, in order: the arguments of the one that builds it. -/
+def matchKids (m : Ty → GInit → St → List HStmt → Except String (Operand × St × List HStmt)) :
+    List (Ty × GInit) → List AggArg → St → List HStmt → Except String (List AggArg × St × List HStmt)
+  | [], args, st, bo => pure (args, st, bo)
+  | (t, g) :: kids, args, st, bo => do
+    let (o, st', bo') ← m t g st bo
+    matchKids m kids (args ++ [.op o]) st' bo'
+
 /-- The `agg.make` tree of the output that builds the constant `init` of type `ty`: leaves are immediates, an aggregate field is
     the result of the statement before. -/
-def matchAgg (fresh : Nat → Bool) (structs : List (String × List Ty)) :
-    Nat → Ty → GInit → List HStmt → Except String (Operand × List HStmt)
-  | _, .int bits, .int n, bo =>
-    if widths.contains bits && intFits bits n then pure (.imm bits (wrap bits n), bo)
+def matchAgg (fx : Fx) : Nat → Ty → GInit → St → List HStmt → Except String (Operand × St × List HStmt)
+  | _, .int bits, .int n, st, bo =>
+    if widths.contains bits && intFits bits n then pure (.imm bits (wrap bits n), st, bo)
     else throw "a leaf out of its type's range"
-  | 0, _, _, _ => throw "a constant nested too deep"
-  | f + 1, .array e len, .array items, bo =>
+  | 0, _, _, _, _ => throw "a constant nested too deep"
+  | f + 1, .array e len, .array items, st, bo =>
     if items.length != len then throw "an array initializer of another length"
     else do
-      let mut args : List AggArg := []
-      let mut bo := bo
-      for it in items do
-        let (o, bo') ← matchAgg fresh structs f e it bo
-        args := args ++ [.op o]
-        bo := bo'
-      matchMake fresh (.array e len) args bo
-  | f + 1, .struct name, .struct fields, bo =>
-    match structs.lookup name with
+      let (args, st', bo') ← matchKids (fun t g st bo => matchAgg fx f t g st bo) (items.map (e, ·)) [] st bo
+      matchMake fx (.array e len) args st' bo'
+  | f + 1, .struct name, .struct fields, st, bo =>
+    match fx.cx.structs.lookup name with
     | some tys =>
       if tys.length != fields.length then throw "a struct initializer of another arity"
       else do
-        let mut args : List AggArg := []
-        let mut bo := bo
-        for (t, g) in tys.zip fields do
-          let (o, bo') ← matchAgg fresh structs f t g bo
-          args := args ++ [.op o]
-          bo := bo'
-        matchMake fresh (.struct name) args bo
+        let (args, st', bo') ← matchKids (fun t g st bo => matchAgg fx f t g st bo) (tys.zip fields) [] st bo
+        matchMake fx (.struct name) args st' bo'
     | none => throw "an undeclared struct"
-  | _, _, _, _ => throw "an initializer of another type"
+  | _, _, _, _, _ => throw "an initializer of another type"
 
 /-- The uses of the value `d` in the function: only as the stored value of `obj.store`. -/
 def storeOnly (f : HFunc) (d : Nat) : Bool :=
@@ -306,68 +381,78 @@ def usesOf (f : HFunc) (x : Nat) : Nat :=
       (b.term.ops.filter (· == .var x)).length) 0
 
 /-- The window of a scalar `const.load` (`S3`): `alloca i256; evm_code_copy p a 32; mload p iN`, `a` the address of the reference. -/
-def stepLoadScalar (cx : Cx) (fresh : Nat → Bool) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : List HStmt) :
+def stepLoadScalar (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : List HStmt) :
     Except String (St × List HStmt) := do
   match ty with
   | .int bits =>
     if !(widths.contains bits) || o.ty != ty then throw "a scalar load of a type other than the reference's"
     else
-      let exp ← expLin cx st o
+      let exp ← o.exp
       match bo with
       | ⟨[(p, .ptr (.int 256))], .base (.alloca (.int 256))⟩ ::
           ⟨[], .base (.evm .codeCopy [.var p', a, .imm 256 32])⟩ ::
           ⟨[(d', ty')], .base (.mload (.var p'') ty'')⟩ :: rest =>
-        if p == p' && p == p'' && ty' == ty && ty'' == ty && fresh p && fresh d' && decide (linOf st.lin a = exp) then
-          pure ({ st with sub := (d, .var d') :: st.sub, scratch := (p, 2) :: st.scratch }, rest)
-        else throw s!"unmatched scalar const.load v{d}"
+        match st.claim [p, d'] with
+        | some st1 =>
+          if p == p' && p == p'' && ty' == ty && ty'' == ty && fx.fresh p && fx.fresh d' && decide (linOf st.lin a = exp) &&
+              st.newKey d then
+            pure ({ st1 with sub := (d, .var d') :: st1.sub, scratch := (p, 2) :: st1.scratch }, rest)
+          else throw s!"unmatched scalar const.load v{d}"
+        | none => throw s!"unmatched scalar const.load v{d}"
       | _ => throw s!"unmatched scalar const.load v{d}"
   | _ => throw "a scalar load of a type that is no integer"
 
+/-- What an aggregate load reads, when it is static: the initializer at the path of a reference to a global, which must be of
+    the type and fit it. -/
+def staticLeaf (fx : Fx) (ty : Ty) (o : COrigin) : Option GInit :=
+  match o.root with
+  | .global g =>
+    if o.dyn.isEmpty then
+      match fx.cx.globals.find? (·.name == g) with
+      | some gl =>
+        match evalConstPath fx.cx.structs gl.ty gl.init o.path with
+        | .ok lty linit => if lty == ty && (ginitToVal fx.cx.structs sizeFuel lty linit).isSome then some linit else none
+        | _ => none
+      | none => none
+    else none
+  | .param _ => none
+
 /-- An aggregate `const.load`: erased where its every use is an `obj.store` (the store carries the window), else rebuilt by `agg.make`. -/
-def stepLoadAgg (cx : Cx) (f : HFunc) (fresh : Nat → Bool) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : List HStmt) :
+def stepLoadAgg (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : List HStmt) :
     Except String (St × List HStmt) := do
-  -- what the load reads, when it is static: the initializer at the path, which must be of the type and fit it
-  let leaf : Option GInit :=
-    match o.root with
-    | .global g =>
-      if o.dyn.isEmpty then
-        match cx.globals.find? (·.name == g) with
-        | some gl =>
-          match evalConstPath cx.structs gl.ty gl.init o.path with
-          | .ok lty linit => if lty == ty && (ginitToVal cx.structs sizeFuel lty linit).isSome then some linit else none
-          | _ => none
-        | none => none
-      else none
-    | .param _ => none
-  if o.ty != ty then throw "an aggregate load of a type other than the reference's"
-  else if storeOnly f d then
-    if (match o.root with | .global _ => o.dyn.isEmpty | .param _ => true) && (leaf.isSome || (match o.root with | .param _ => true | _ => false)) then
-      pure ({ st with agg := (d, (ty, o)) :: st.agg }, bo)
+  let leaf := staticLeaf fx ty o
+  if o.ty != ty || !st.newKey d then throw "an aggregate load of a type other than the reference's"
+  else if storeOnly fx.f d then
+    if (match o.root with | .global _ => o.dyn.isEmpty | .param _ => true) &&
+        (leaf.isSome || (match o.root with | .param _ => true | _ => false)) then
+      pure ({ st with agg := (d, (ty, o)) :: st.agg, loc := if o.dyn.isEmpty then st.loc else d :: st.loc }, bo)
     else throw "a deferred aggregate load that reads nothing static"
   else
     match leaf with
     | some linit =>
-      let (r, bo') ← matchAgg fresh cx.structs sizeFuel ty linit bo
-      pure ({ st with sub := (d, r) :: st.sub }, bo')
+      let (r, st', bo') ← matchAgg fx sizeFuel ty linit st bo
+      pure ({ st' with sub := (d, r) :: st'.sub }, bo')
     | none => throw s!"unmatched aggregate const.load v{d}"
 
 /-- The `obj.store` of a deferred aggregate: `obj.materialize.stack dst; evm_code_size; evm_code_copy p z n` (zero fill, `A1a`), or
     `obj.materialize.stack dst; evm_code_copy p a n` (bulk copy, `A1b`). -/
-def stepStore (cx : Cx) (fresh : Nat → Bool) (st : St) (ty : Ty) (dst : Operand) (aty : Ty) (o : COrigin)
+def stepStore (fx : Fx) (st : St) (ty : Ty) (dst : Operand) (aty : Ty) (o : COrigin)
     (bo : List HStmt) : Except String (St × List HStmt) := do
   if ty != aty then throw "an obj.store of another type than the loaded aggregate"
   else
-    let some w := words cx.structs sizeFuel ty | throw "an aggregate with no words"
+    let some w := words fx.cx.structs sizeFuel ty | throw "an aggregate with no words"
     let n := 32 * w
     if n == 0 then throw "a zero-sized aggregate"
     else
       let dst' := st.subOp dst
       match bo with
       | ⟨[(p, .ptr ty2)], .objMaterializeStack ty3 dst2⟩ :: rest =>
-        if !(ty2 == ty && ty3 == ty && decide (dst2 = dst') && fresh p) then throw "an obj.materialize.stack differs"
+        if !(ty2 == ty && ty3 == ty && decide (dst2 = dst') && fx.fresh p) then throw "an obj.materialize.stack differs"
         else
-          let (lin, rest) := skipFresh cx.blobs fresh st.lin rest
-          let st := { st with lin }
+          match st.claim [p] with
+          | none => throw "an obj.materialize.stack differs"
+          | some st0 =>
+          let (st, rest) := skipFresh fx st0 rest
           match rest with
           | ⟨[(z, .int 256)], .base (.evm .codeSize [])⟩ ::
               ⟨[], .base (.evm .codeCopy [.var p', .var z', .imm 256 n'])⟩ :: rest2 =>
@@ -375,68 +460,81 @@ def stepStore (cx : Cx) (fresh : Nat → Bool) (st : St) (ty : Ty) (dst : Operan
               match o.root with
               | .global g =>
                 o.dyn.isEmpty &&
-                  (match cx.globals.find? (·.name == g) with
-                   | some gl => match evalConstPath cx.structs gl.ty gl.init o.path with
+                  (match fx.cx.globals.find? (·.name == g) with
+                   | some gl => match evalConstPath fx.cx.structs gl.ty gl.init o.path with
                      | .ok _ linit => GInit.isZero linit
                      | _ => false
                    | none => false)
               | .param _ => false
-            if cx.allowZeroFill && zero && p == p' && z == z' && n == n' && fresh z then
-              pure ({ st with scratch := (p, 1) :: (z, 1) :: st.scratch }, rest2)
-            else throw "a zero fill that is not one"
+            match st.claim [z] with
+            | some st1 =>
+              if fx.cx.allowZeroFill && zero && p == p' && z == z' && n == n' && fx.fresh z then
+                pure ({ st1 with scratch := (p, 1) :: (z, 1) :: st1.scratch }, rest2)
+              else throw "a zero fill that is not one"
+            | none => throw "a zero fill that is not one"
           | ⟨[], .base (.evm .codeCopy [.var p', a, .imm 256 n'])⟩ :: rest2 =>
-            let exp ← expLin cx st o
+            let exp ← o.exp
             if p == p' && n == n' && decide (linOf st.lin a = exp) then
               pure ({ st with scratch := (p, 1) :: st.scratch }, rest2)
             else throw "a bulk copy that is not one"
           | _ => throw "unmatched deferred obj.store"
       | _ => throw "unmatched deferred obj.store"
 
+/-- The arguments of a call of a function of the input: the address of each reference for a `constref` parameter, the others kept. -/
+def checkArgs (fx : Fx) (st : St) (g : String) : List Operand → List Operand → List Ty → Except String Unit
+  | a :: as, a' :: as', pt :: ps => do
+    match pt with
+    | .constRef t =>
+      match originOf st a with
+      | some o =>
+        if o.ty != t then throw s!"a call of {g}: a reference to another type"
+        else
+          let exp ← o.exp
+          unless decide (linOf st.lin a' = exp) do throw s!"a call of {g}: an argument is not the address of its reference"
+      | none => throw s!"a call of {g}: a constref parameter gets a value that is no reference"
+    | _ =>
+      match a with
+      | .var x =>
+        if (st.org.lookup x).isSome || (st.agg.lookup x).isSome then throw s!"a call of {g}: a reference for a parameter that is not one"
+        else unless decide (a' = st.subOp a) do throw s!"a call of {g}: an argument differs"
+      | .imm .. => unless decide (a' = a) do throw s!"a call of {g}: an argument differs"
+    checkArgs fx st g as as' ps
+  | [], [], [] => pure ()
+  | _, _, _ => throw s!"unmatched call of {g}"
+
 /-- A call of a function of the input: the arguments of `constref` parameters are the addresses of the references, the others are kept. -/
-def stepCall (cx : Cx) (st : St) (s : HStmt) (g : String) (args : List Operand) (ps : List Ty) (bo : List HStmt) :
+def stepCall (fx : Fx) (st : St) (s : HStmt) (g : String) (args : List Operand) (ps : List Ty) (bo : List HStmt) :
     Except String (St × List HStmt) := do
   match bo with
   | ⟨dsts', .base (.call g' args')⟩ :: rest =>
     unless g' == g && decide (dsts' = s.dsts) && args'.length == args.length && ps.length == args.length do
       throw s!"unmatched call of {g}"
-    for ((a, a'), pt) in (args.zip args').zip ps do
-      match pt with
-      | .constRef _ =>
-        match originOf st a with
-        | some o =>
-          let exp ← expLin cx st o
-          unless decide (linOf st.lin a' = exp) do throw s!"a call of {g}: an argument is not the address of its reference"
-        | none => throw s!"a call of {g}: a constref parameter gets a value that is no reference"
-      | _ =>
-        match a with
-        | .var x =>
-          if (st.org.lookup x).isSome || (st.agg.lookup x).isSome then throw s!"a call of {g}: a reference for a parameter that is not one"
-          else unless decide (a' = st.subOp a) do throw s!"a call of {g}: an argument differs"
-        | .imm .. => unless decide (a' = a) do throw s!"a call of {g}: an argument differs"
+    checkArgs fx st g args args' ps
     pure (st, rest)
   | _ => throw s!"unmatched call of {g}"
 
 /-- A statement of the input that is not a reference: its window, or itself. -/
-def stepStmt (cx : Cx) (f : HFunc) (fresh : Nat → Bool) (st : St) (s : HStmt) (bo : List HStmt) :
-    Except String (St × List HStmt) :=
+def stepStmt (fx : Fx) (st : St) (s : HStmt) (bo : List HStmt) : Except String (St × List HStmt) :=
   match s with
   | ⟨[(d, T)], .constLoad ty r⟩ =>
     match originOf st r with
     | some o =>
       if T != ty then throw "const.load: the result is of another type"
-      else if Ty.value ty then stepLoadScalar cx fresh st d ty o bo
-      else stepLoadAgg cx f fresh st d ty o bo
+      else if Ty.value ty then stepLoadScalar fx st d ty o bo
+      else stepLoadAgg fx st d ty o bo
     | none => throw "const.load of a value that is no reference"
   | ⟨[], .objStore ty dst (.var v)⟩ =>
     match st.agg.lookup v with
     | some (aty, o) =>
-      match originOf st dst with
-      | some _ => throw "an obj.store into a reference"
-      | none => stepStore cx fresh st ty dst aty o bo
+      if !(o.dyn.isEmpty || st.loc.contains v) then throw "a deferred aggregate with a dynamic index, used outside its block"
+      else
+        match originOf st dst with
+        | some _ => throw "an obj.store into a reference"
+        | none => stepStore fx st ty dst aty o bo
     | none => keep
   | ⟨_, .base (.call g args)⟩ =>
-    match cx.calleeParams g with
-    | some ps => stepCall cx st s g args ps bo
+    match fx.cx.calleeParams g with
+    | some ps => stepCall fx st s g args ps bo
     | none => keep
   | _ => keep
 where
@@ -450,19 +548,15 @@ where
       | [] => throw "the output lacks a statement"
 
 /-- A block's statements against the output's, from the leaves up: the state, and what the output has left. -/
-def walkBody (cx : Cx) (f : HFunc) (fresh : Nat → Bool) :
-    St → List HStmt → List HStmt → Except String (St × List HStmt)
-  | st, [], bo =>
-    let (lin, bo) := skipFresh cx.blobs fresh st.lin bo
-    pure ({ st with lin }, bo)
+def walkBody (fx : Fx) : St → List HStmt → List HStmt → Except String (St × List HStmt)
+  | st, [], bo => pure (skipFresh fx st bo)
   | st, s :: rest, bo => do
-    let (lin, bo) := skipFresh cx.blobs fresh st.lin bo
-    let st := { st with lin }
-    match ← stepRef cx st s with
-    | some st' => walkBody cx f fresh st' rest bo
+    let (st, bo) := skipFresh fx st bo
+    match ← stepRef fx st rest s with
+    | some st' => walkBody fx st' rest bo
     | none =>
-      let (st', bo') ← stepStmt cx f fresh st s bo
-      walkBody cx f fresh st' rest bo'
+      let (st', bo') ← stepStmt fx st s bo
+      walkBody fx st' rest bo'
 
 def hasRef : Ty → Bool
   | .constRef _ => true
@@ -493,6 +587,32 @@ where
     | [] => [x]
     | y :: ys => if key x.1.id < key y.1.id then x :: y :: ys else y :: insertDepth key x ys
 
+/-- The blocks, one after the other, each one's windows from the state the blocks before it left. -/
+def walkBlocks (fx : Fx) : St → List (HBlock × HBlock) → Except String St
+  | st, [] => pure st
+  | st, (b, b') :: rest => do
+    let (st1, bo) ← walkBody fx st b.body b'.body
+    unless bo.isEmpty do throw s!"block{b.id}: the output has statements no window explains"
+    walkBlocks fx st1 rest
+
+/-- The phis and terminators of each block pair equal the input's with the loads renamed. -/
+def checkEnds (st : St) : List (HBlock × HBlock) → Except String Unit
+  | [] => pure ()
+  | (b, b') :: rest => do
+    unless b.phis.all (fun φ => !(hasRef φ.ty)) do throw "a constref phi"
+    unless decide (b'.phis = b.phis.map (mapPhi st.subOp)) do throw s!"block{b.id}: phis differ"
+    match b.term.ops.find? (fun o => match o with
+        | .var x => (st.org.lookup x).isSome || (st.agg.lookup x).isSome
+        | .imm .. => false) with
+    | some (.var x) => throw s!"block{b.id}: a terminator reads v{x}, a constref"
+    | _ => pure ()
+    unless decide (b'.term = b.term.mapOps st.subOp) do throw s!"block{b.id}: the terminator differs"
+    checkEnds st rest
+
+/-- The output defines the id with a phi or a statement. -/
+def outputBinds (f' : HFunc) (x : Nat) : Bool :=
+  f'.blocks.any fun b => b.phis.any (·.dst == x) || b.body.any fun s => s.dsts.any (·.1 == x)
+
 /-- A function of the input that the pass changed, against its output: the signature (`constref` parameters are `i256`), each
     block's statements against its windows, the phis and terminators with the loads renamed, and the values the windows introduce
     read only where the window reads them. -/
@@ -506,28 +626,22 @@ def checkFunc (cx : Cx) (f f' : HFunc) : Except String Unit := do
   unless f.params.all (fun (_, T) => match T with | .constRef t => Ty.constData cx.structs sizeFuel t | _ => true) do
     throw "a parameter that is a reference to a type that is no constant data"
   let inIds := f.ids
-  let fresh : Nat → Bool := fun x => !inIds.contains x
   let org0 := f.params.filterMap fun (p, T) =>
     match T with
-    | .constRef t => some (p, (⟨.param p, t, [], 0, []⟩ : COrigin))
+    | .constRef t => some (p, (⟨.param p, t, [], 0, [], .ok ⟨none, 0, [(p, 1)]⟩⟩ : COrigin))
     | _ => none
-  let mut st : St := { org := org0 }
+  let fx : Fx := { cx, f, fresh := fun x => !inIds.contains x, decls := f.decls, refParams := org0.map (·.1) }
   unless (f.blocks.zip f'.blocks).all (fun (b, b') => b.id == b'.id) do throw "block ids differ"
   let T := Steps.domTree f.skel
-  for (b, b') in byDepth (domDepth T) [] (f.blocks.zip f'.blocks) do
-    let (st1, bo) ← walkBody cx f fresh st b.body b'.body
-    unless bo.isEmpty do throw s!"block{b.id}: the output has statements no window explains"
-    st := st1
-  for (b, b') in f.blocks.zip f'.blocks do
-    unless b.phis.all (fun φ => !(hasRef φ.ty)) do throw "a constref phi"
-    unless decide (b'.phis = b.phis.map (mapPhi st.subOp)) do throw s!"block{b.id}: phis differ"
-    for o in b.term.ops do
-      match o with
-      | .var x => if (st.org.lookup x).isSome || (st.agg.lookup x).isSome then throw s!"block{b.id}: a terminator reads v{x}, a constref"
-      | .imm .. => pure ()
-    unless decide (b'.term = b.term.mapOps st.subOp) do throw s!"block{b.id}: the terminator differs"
-  for (x, n) in st.scratch do
-    unless usesOf f' x == n do throw s!"v{x}, a value of a window, is read other than the window reads it"
+  let pairs := f.blocks.zip f'.blocks
+  let st ← walkBlocks fx { org := org0 } (byDepth (domDepth T) [] pairs)
+  checkEnds st pairs
+  match ((st.org.map (·.1)) ++ (st.sub.map (·.1)) ++ (st.agg.map (·.1))).find? (outputBinds f') with
+  | some x => throw s!"v{x}, a value the pass removes, is defined by the output"
+  | none => pure ()
+  match st.scratch.find? (fun (x, n) => usesOf f' x != n) with
+  | some (x, _) => throw s!"v{x}, a value of a window, is read other than the window reads it"
+  | none => pure ()
 
 /-- The function has a constant-reference statement, type or parameter: the pass would have changed it. -/
 def hasConst (f : HFunc) : Bool :=
@@ -545,9 +659,45 @@ def blobMapOf (S S' : HSection) (added : List HGlobal) : List (String × String)
     let b ← added.find? fun b => (encodeGlobal S'.module.structs b.ty b.init).map (·.data.toList) == some w
     some (gl.name, b.name)
 
+/-- Each added global is a `$` byte array with a symbol of its size that fits the address space. -/
+def checkAdded (S' : HSection) : List HGlobal → Except String Unit
+  | [] => pure ()
+  | b :: rest => do
+    unless b.name.startsWith "$" do throw s!"the added global {b.name} is not a $ symbol"
+    match b.ty, S'.symbols.lookup b.name, encodeGlobal S'.module.structs b.ty b.init with
+    | .array (.int 8) n, some (off, size), some bs =>
+      unless size == n && bs.size == n && off + n < 2 ^ 256 do throw s!"the added global {b.name}: its symbol or its bytes do not fit"
+    | _, _, _ => throw s!"the added global {b.name} is no byte array with a symbol"
+    checkAdded S' rest
+
+/-- The function calls one with a reference parameter. -/
+def callsRefFn (cx : Cx) (f : HFunc) : Bool :=
+  f.blocks.any fun b => b.body.any fun s =>
+    match s.inst with
+    | .base (.call g _) => match cx.calleeParams g with
+      | some ps => ps.any hasRef
+      | none => false
+    | _ => false
+
+/-- The function pairs, each one left alone or a window rewrite. -/
+def checkFuncs (cx : Cx) : List (HFunc × HFunc) → Except String Unit
+  | [] => pure ()
+  | (f, f') :: rest => do
+    if decide (f' = f) then
+      if hasConst f then throw s!"{f.name}: a function the pass left alone has a constant reference"
+      if callsRefFn cx f then throw s!"{f.name}: a function the pass left alone calls one with a reference parameter"
+    else
+      match checkFunc cx f f' with
+      | .ok () => pure ()
+      | .error e => throw s!"{f.name}: {e}"
+    checkFuncs cx rest
+
 /-- Why `S'` is not the output of the pass on `S`, with `allowZeroFill` as the code may be read past its end (`CodeFits`). -/
 def secCheck (allowZeroFill : Bool) (S S' : HSection) : Except String Unit := do
   unless S'.entry == S.entry do throw "the entry differs"
+  match S.module.funcN S.entry with
+  | some f => unless f.params.isEmpty do throw "the entry takes parameters"
+  | none => pure ()
   unless decide (S'.module.structs = S.module.structs) do throw "the struct types differ"
   unless S'.module.fixedLimit == S.module.fixedLimit do throw "the fixed memory limit differs"
   unless decide (S'.module.funcs.map (·.name) = S.module.funcs.map (·.name)) do throw "the functions differ"
@@ -555,23 +705,17 @@ def secCheck (allowZeroFill : Bool) (S S' : HSection) : Except String Unit := do
   unless decide (S'.module.globals.take S.module.globals.length = S.module.globals) do throw "a global of the input is not the output's"
   let added := S'.module.globals.drop S.module.globals.length
   unless nodupN (S.module.globals.map (·.name) ++ added.map (·.name)) do throw "two globals have one name"
-  for b in added do
-    unless b.name.startsWith "$" do throw s!"the added global {b.name} is not a $ symbol"
-    match b.ty, S'.symbols.lookup b.name, encodeGlobal S'.module.structs b.ty b.init with
-    | .array (.int 8) n, some (off, size), some bs =>
-      unless size == n && bs.size == n && off + n < 2 ^ 256 do throw s!"the added global {b.name}: its symbol or its bytes do not fit"
-    | _, _, _ => throw s!"the added global {b.name} is no byte array with a symbol"
+  checkAdded S' added
   let addedNames := added.map (·.name)
   unless decide (S.symbols.filter (fun e => !addedNames.contains e.1) = S'.symbols.filter (fun e => !addedNames.contains e.1)) do
     throw "the symbols differ off the added globals"
-  for f in S.module.funcs do
-    for b in f.blocks do
-      for s in b.body do
-        match s.inst with
-        | .base (.symAddr n) | .base (.symSize n) =>
-          if n.startsWith "$" && !(S.module.globals.any (·.name == n)) then
-            throw s!"{f.name} reads the symbol {n}, which is no global of the input"
-        | _ => pure ()
+  match S.module.funcs.findSome? (fun f => f.blocks.findSome? fun b => b.body.findSome? fun s =>
+      match s.inst with
+      | .base (.symAddr n) | .base (.symSize n) =>
+        if n.startsWith "$" && !(S.module.globals.any (·.name == n)) then some (f.name, n) else none
+      | _ => none) with
+  | some (fname, n) => throw s!"{fname} reads the symbol {n}, which is no global of the input"
+  | none => pure ()
   let cx : Cx :=
     { structs := S.module.structs
       globals := S.module.globals
@@ -579,13 +723,7 @@ def secCheck (allowZeroFill : Bool) (S S' : HSection) : Except String Unit := do
       blobs := addedNames
       calleeParams := fun g => (S.module.funcN g).map (·.params.map (·.2))
       allowZeroFill := allowZeroFill }
-  for (f, f') in S.module.funcs.zip S'.module.funcs do
-    if decide (f' = f) then
-      if hasConst f then throw s!"{f.name}: a function the pass left alone has a constant reference"
-    else
-      match checkFunc cx f f' with
-      | .ok () => pure ()
-      | .error e => throw s!"{f.name}: {e}"
+  checkFuncs cx (S.module.funcs.zip S'.module.funcs)
 
 def whySec (allowZeroFill : Bool) (S S' : HSection) : Option String :=
   match secCheck allowZeroFill S S' with

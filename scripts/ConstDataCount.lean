@@ -4,7 +4,7 @@ import Fe.Sonatina.Stage3.Steps.ConstData
 /-!
 # `const_data` on a corpus (`s3/constdata`)
 
-`lake lean scripts/ConstDataCount.lean -- --run scripts/ConstDataCount.lean ROOT…`: for each sidecar (`*.sidecar.json`, version 11) under each
+`lake lean scripts/ConstDataCount.lean -- --run scripts/ConstDataCount.lean ROOT…`: for each sidecar (`*.sidecar.json`, version 12) under each
 `ROOT`, read the records (`S13.objectsOf`), build the object `h2` just after `const_data` (the object just before `expand_abi` with passes 8 to 3
 undone) and run `ConstData.check (c.before h2) h2` on a `const_data` step that lists a function or changes the declarations.  One line per
 sidecar, `path<TAB>verdict<TAB>section<TAB>reason`: `none` (no such step), `unread` (a step of passes 1 to 11 is unread), `no records`, `accepted`,
@@ -19,7 +19,7 @@ def rowOf (text : String) : String × String × String :=
   match objectsOf text with
   | .ok (f, d, e, m, r, h, _) =>
     let b := d.before (e.before (m.before (r.before h)))
-    let read := isStep f.constrefSpecialize && isStep f.constData && isStep f.objectCombine && isStep f.objOutParam &&
+    let read := isStep f.constData && isStep f.objectCombine && isStep f.objOutParam &&
       isStep f.objByvalAbi && isStep f.objAbiElide && isStep f.objLoadStore && isStep f.objLower &&
       isStep d.expandAbi && isStep d.pruneFuncs && isStep d.evmLegalize
     if !read then ("unread", "", "")
