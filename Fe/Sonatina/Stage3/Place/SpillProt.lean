@@ -45,13 +45,17 @@ theorem inv_shrink {S : SecFacts} {hst : H.State} {w : World} {g : Ghost}
 
 /-! ## What the reserve and the protected words need -/
 
-/-- The words a function's callers protect are above `0x60` and the heap floor's side, and miss
-    its footprint; no live block of the ghost meets them or its reserve `Res`. -/
-structure ProtOk (S : SecFacts) (fpf Res : List Range) (inh : List Nat) (g : Ghost)
+/-- The words a function's callers protect are above `0x60` and below the heap floor, they miss
+    its footprint, and no live block of the ghost meets them. -/
+structure InhOk (S : SecFacts) (fpf : List Range) (inh : List Nat) (g : Ghost)
     (hst : H.State) : Prop where
   inh_lo : ∀ x ∈ inh, 0x60 ≤ x ∧ (S.hasHeap = true → x + 32 ≤ S.e)
   inh_fp : ∀ x ∈ inh, ∀ r ∈ fpf, r.2 ≤ x ∨ x + 32 ≤ r.1
   inh_live : ∀ x ∈ inh, ∀ b, g.live b → Disj (x, x + 32) (g.rg hst b)
+
+/-- The protected words, and no live block meets the function's reserve `Res`. -/
+structure ProtOk (S : SecFacts) (fpf Res : List Range) (inh : List Nat) (g : Ghost)
+    (hst : H.State) : Prop extends InhOk S fpf inh g hst where
   res_live : ∀ r ∈ Res, ∀ b, g.live b → Disj r (g.rg hst b)
 
 /-- The facts of the checks about a reserve: it is above `0x60`, and below the heap floor if
@@ -132,14 +136,12 @@ theorem gCall_inv {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (fp : L
 /-- At a call: the callee's reserve is in its footprint, so no block of the shrunk ghost meets it
     (a heap block is above it, rule S9), and the protected words are as the caller's. -/
 theorem protOk_gCall {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} {fp Res : List Range}
-    {inh : List Nat} (hI : Inv S hst w g) (hlo : ∀ x ∈ inh, 0x60 ≤ x ∧ (S.hasHeap = true → x + 32 ≤ S.e))
-    (hfp : ∀ x ∈ inh, ∀ r ∈ fp, r.2 ≤ x ∨ x + 32 ≤ r.1)
-    (hlive : ∀ x ∈ inh, ∀ b, g.live b → Disj (x, x + 32) (g.rg hst b))
+    {inh : List Nat} (hI : Inv S hst w g) (hP : InhOk S fp inh g hst)
     (hRfp : ∀ r ∈ Res, r ∈ fp) (hRs : ResOk S Res) :
     ProtOk S fp Res inh (gCall fp g hst) hst where
-  inh_lo := hlo
-  inh_fp := hfp
-  inh_live x hx b hb := hlive x hx b hb.1
+  inh_lo := hP.inh_lo
+  inh_fp := hP.inh_fp
+  inh_live x hx b hb := hP.inh_live x hx b hb.1
   res_live r hr b hb := by
     rcases hb.2 with hh | hh
     · exact heap_disj hI hh (hRs r hr).2
@@ -161,5 +163,47 @@ theorem gRet_le {fp : List Range} {g g' : Ghost} {hst hst' : H.State}
   live b hb hd := by
     have hc : (gCall fp g hst).live b := ⟨hb, Or.inr hd⟩
     exact ⟨hle.live b hc hd, Or.inr ⟨hlt b hb, hb⟩⟩
+
+/-- A step of the function keeps the protection: the blocks it makes live lie in its sites'
+    ranges, which its footprint holds and its reserve misses. -/
+theorem protOk_step {S : SecFacts} {F : Frame} {fpf Res : List Range} {inh : List Nat}
+    {g g' : Ghost} {hst hst' : H.State} {w w' : World} (hP : ProtOk S fpf Res inh g hst)
+    (hI : Inv S hst w g) (hI' : Inv S hst' w' g') (hle : GhostLe fpf g g' hst hst')
+    (hnew : NewLive F g g' hst')
+    (hRn : ∀ s rr, F.R.find? s = some rr → rr ∈ fpf ∧ ∀ r ∈ Res, Disj r rr)
+    (hRs : ResOk S Res) : ProtOk S fpf Res inh g' hst' where
+  inh_lo := hP.inh_lo
+  inh_fp := hP.inh_fp
+  inh_live x hx b hb := by
+    by_cases hg : g.live b
+    · rw [hle.rg (hI.live_lt b hg)]; exact hP.inh_live x hx b hg
+    · rcases hnew b hb hg with hh | ⟨s, rr, hs, hw⟩
+      · exact heap_disj hI' hh (fun hs' => (hP.inh_lo x hx).2 hs')
+      · have := hP.inh_fp x hx rr (hRn s rr hs).1
+        have hd : Disj (x, x + 32) rr := by unfold Disj; simp only; omega
+        exact hd.of_sub hw
+  res_live r hr b hb := by
+    by_cases hg : g.live b
+    · rw [hle.rg (hI.live_lt b hg)]; exact hP.res_live r hr b hg
+    · rcases hnew b hb hg with hh | ⟨s, rr, hs, hw⟩
+      · exact heap_disj hI' hh (hRs r hr).2
+      · exact ((hRn s rr hs).2 r hr).of_sub hw
+
+/-- The caller's protection after a call, from the ghost the callee returns, shrunk. -/
+theorem protOk_ret {S : SecFacts} {fpf Res : List Range} {inh : List Nat} {g g₂ : Ghost}
+    {hst hst' : H.State} {w' : World} (hP : ProtOk S fpf Res inh g hst) (hI₂ : Inv S hst' w' g₂)
+    (hle : GhostLe fpf g g₂ hst hst')
+    (hsh : ∀ b, g₂.live b → g₂.heap b ∨ (b < hst.blocks.size ∧ g.live b))
+    (hRs : ResOk S Res) : ProtOk S fpf Res inh g₂ hst' where
+  inh_lo := hP.inh_lo
+  inh_fp := hP.inh_fp
+  inh_live x hx b hb := by
+    rcases hsh b hb with hh | ⟨hlt, hg⟩
+    · exact heap_disj hI₂ hh (fun hs' => (hP.inh_lo x hx).2 hs')
+    · rw [hle.rg hlt]; exact hP.inh_live x hx b hg
+  res_live r hr b hb := by
+    rcases hsh b hb with hh | ⟨hlt, hg⟩
+    · exact heap_disj hI₂ hh (hRs r hr).2
+    · rw [hle.rg hlt]; exact hP.res_live r hr b hg
 
 end Fe.Sonatina.Stage3.Place
