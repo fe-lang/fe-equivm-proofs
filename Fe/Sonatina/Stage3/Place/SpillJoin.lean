@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Place.Sidecar
+import Fe.Sonatina.Stage3.Place.SpillFn
 import Fe.Sonatina.Steps.SpillValidate
 import Fe.Sonatina.SpillBridge
 import Fe.Sonatina.H.NoPanic
@@ -25,16 +26,6 @@ A section without spills is run by the machine IR itself: its run is the lowered
 namespace Fe.Sonatina.Stage3.Place
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Steps
-
-/-- The run of a lowered section from its entry as `ExecSp` runs it: the entry free pointer stored
-    at `0x40`, then the entry function with nothing protected.  The entry never returns, so the
-    run ends in an exit. -/
-def ExecSpRun (E : SpEnv) (efp : Option Nat) (entry : String) (w : World)
-    (r : Except (Exit World) (ByteArray × World)) : Prop :=
-  ∃ w₁, (match efp with
-      | some ptr => mstore (UInt256.ofNat 0x40) (UInt256.ofNat ptr)
-      | none => pure () : FeM Unit).exec E.I w = some (.ok ((), w₁)) ∧
-    ∃ e, r = .error e ∧ ExecSp E [] entry [] w₁ (.error e)
 
 /-- S14 for one section on `ExecSp` (S-3): `PlaceLowerSound` with the machine run replaced by an
     `ExecSp` run of the lowered module, whose reserves and footprints are the record's. -/

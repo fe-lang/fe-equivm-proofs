@@ -14,6 +14,17 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Steps
 
 section fn
 
+/-- The run of a lowered section from its entry as `ExecSp` runs it: the entry free pointer stored
+    at `0x40`, then the entry function with nothing protected.  The entry never returns, so the
+    run ends in an exit. -/
+def ExecSpRun (E : SpEnv) (efp : Option Nat) (entry : String) (w : World)
+    (r : Except (Exit World) (ByteArray × World)) : Prop :=
+  ∃ w₁, (match efp with
+      | some ptr => mstore (UInt256.ofNat 0x40) (UInt256.ofNat ptr)
+      | none => pure () : FeM Unit).exec E.I w = some (.ok ((), w₁)) ∧
+    ∃ e, r = .error e ∧ ExecSp E [] entry [] w₁ (.error e)
+
+
 variable {src : HSection} {low : Module} {r : Record} {fn : Fn} {fr : FuncRec} {fl : FuncLower}
   {e : HBlock} {me : Block} {be : Nat} {rs : List (Nat × Nat × List (List Nat) × List Nat)}
 
@@ -56,6 +67,13 @@ theorem FnUnp.tshape (U : FnUnp src low r fn fr fl e me be rs)
       · exact LowStmt.store (a := 0) (by norm_num)
       · exact LowStmt.store (a := 4) (by norm_num)
 
+/-- The footprint table at the name of a function of the section is the function's. -/
+theorem mkFn_fp {src : HSection} {low : Module} {r : Record} {efp : Option Nat} {k : Nat}
+    {fg : Fn} (hc : check src low efp r = true) (hk : mkFn src low r k = some fg) :
+    (fpTable src r).get fg.f.name = fg.F.fpf := by
+  obtain ⟨-, fr, fl, e, me, be, rs, U⟩ := fn_unp hc hk
+  exact fpTable_get U
+
 /-- Every function of a section the check accepts, with a spill reserve, satisfies the obligations
     of the simulation against `ExecSp`. -/
 theorem fnOkSp_of {src : HSection} {low : Module} {r : Record} {efp : Option Nat} {k : Nat}
@@ -91,9 +109,8 @@ theorem fnOkSp_of {src : HSection} {low : Module} {r : Record} {efp : Option Nat
     ?_, ?_⟩
   · refine U.stmtOblSp hc hcd hcM hRs ?_ ?_
     · intro kg fg hkg
-      obtain ⟨-, fr', fl', e', me', be', rs', U'⟩ := fn_unp hc hkg
       rw [hFP]
-      exact fpTable_get U'
+      exact mkFn_fp hc hkg
     · intro x base rule hl
       rw [hfr] at hl
       exact hnofix _ U.memP x _ (lookup_mem hl) base rule rfl
@@ -108,6 +125,83 @@ theorem fnOkSp_of {src : HSection} {low : Module} {r : Record} {efp : Option Nat
     refine ⟨hfpR _ hmem, fun rg hrg => ?_⟩
     rw [hrs] at hrg
     exact (disjoint_iff _ _).mp (List.all_eq_true.mp (hres _ U.memP rg hrg).2.2 rr hmem)
+
+/-- The memory after the entry free-pointer store. -/
+def entryMem (efp : Option Nat) (m : ByteArray) : ByteArray :=
+  match efp with
+  | some ep => (UInt256.ofNat ep).toByteArray.write 0 m 64 32
+  | none => m
+
+/-- The entry free-pointer store changes the memory only, at `0x40`. -/
+theorem entry_store_world {efp : Option Nat} {I : ExecutionEnv} {w w₁ : World}
+    (h : (match efp with
+      | some ptr => mstore (UInt256.ofNat 0x40) (UInt256.ofNat ptr)
+      | none => pure () : FeM Unit).exec I w = some (.ok ((), w₁))) :
+    w₁ = { w with memory := entryMem efp w.memory } := by
+  cases efp with
+  | none =>
+    have h0 : (pure () : FeM Unit).exec I w = some (.ok ((), w)) := rfl
+    simp only [h0, Option.some.injEq, Except.ok.injEq, Prod.mk.injEq, true_and] at h
+    subst h
+    rfl
+  | some ep =>
+    rw [exec_mstore64 I w ep] at h
+    simp only [Option.some.injEq, Except.ok.injEq, Prod.mk.injEq, true_and] at h
+    subst h
+    rfl
+
+/-- S-3 for one section: every `ExecSp` run of the lowered section from the entry free-pointer
+    store, in a section with a spill reserve, is matched by a run of H of the section on the same
+    call and feed. -/
+theorem place_lower_sound_spills {src : HSection} {low : Module} {efp : Option Nat} {rec : Record}
+    {symbols : List (String × Nat × Nat)} {entry : String}
+    (hc : check src low efp rec = true) (hsp : ∃ kf ∈ secP src rec, ¬ kf.2.2.reserves.isEmpty)
+    (hsym : symbols = src.symbols) (hentry : entry = src.entry) :
+    ∀ I σ A feed r, I.calldata.size < 2 ^ 256 →
+      ExecSpRun ⟨low, ⟨(symbols.lookup ·), low.fixedEnd, low.structs⟩, I,
+        (resTable src rec).get, (fpTable src rec).get⟩ efp entry (World.init σ A feed) r →
+      ∃ out, ExecFunc src I src.entry [] (State.init (World.init σ A feed)) (.halt out) ∧
+        Matches out r := by
+  intro I σ A feed r hcd h
+  have hS := check_facts hc
+  set E : SpEnv := ⟨low, ⟨(symbols.lookup ·), low.fixedEnd, low.structs⟩, I,
+    (resTable src rec).get, (fpTable src rec).get⟩ with hE
+  have hcM : E.c.symbol = fun s => src.symbols.lookup s := by rw [hE]; subst hsym; rfl
+  obtain ⟨kE, e₀, hkE, he₀, hpar⟩ := hS.entry
+  obtain ⟨hname, hfirst⟩ := firstOf_of_findIdx hkE he₀
+  obtain ⟨fnE, hmk, hfE⟩ := mkFn_some hc he₀ hfirst
+  have hall : ∀ kg fg, mkFn src low rec kg = some fg →
+      FnOkSp src (secS src rec efp) (secX src rec).derived FixInv low E (mkFn src low rec) fg :=
+    fun kg fg hk => fnOkSp_of hc hk hcd hcM rfl rfl hsp
+  have hFP : ∀ kg fg, mkFn src low rec kg = some fg → E.FP fg.f.name = fg.F.fpf :=
+    fun kg fg hk => mkFn_fp hc hk
+  obtain ⟨w₁, hpre, e, rfl, hrun⟩ := h
+  have hw₁ := entry_store_world hpre
+  have hinv : Inv (secS src rec efp) (State.init (World.init σ A feed)) w₁
+      ⟨fun _ => 0, fun _ => False, fun _ => False⟩ := by
+    rw [hw₁]
+    refine inv_init hS _ _ (fun e he => ?_)
+    have hep : e < 2 ^ 32 := hS.s45'.2.1 e he
+    subst he
+    simp only [entryMem]
+    rw [fpWord_mstore, Nat.mod_eq_of_lt (lt_of_lt_of_le hep (by unfold W; norm_num))]
+  have hArg : ArgRelSp (secS src rec efp) fnE ⟨fun _ => 0, fun _ => False, fun _ => False⟩
+      (State.init (World.init σ A feed)) [] [] := by
+    refine ⟨⟨by rw [hfE, hpar]; rfl, by rw [hfE, hpar]; rfl, fun j p v a hp _ _ => ?_⟩,
+      fun v hv => absurd hv List.not_mem_nil⟩
+    rw [hfE, hpar] at hp; cases hp
+  have hen : fnE.f.name = entry := by rw [hfE, hname, hentry]
+  obtain ⟨fo, hex, hfr⟩ := callPSp_execSp (E := E) rfl hall hFP hrun kE fnE hmk hen [] _ _ hinv
+    ⟨fun _ h => absurd h List.not_mem_nil, fun _ h => absurd h List.not_mem_nil,
+      fun _ h => absurd h List.not_mem_nil⟩ hArg
+  rw [hentry] at hex
+  rcases hfr with ⟨o, rfl, hx⟩ | ⟨_, _, _, _, _, heq, _⟩
+  · refine ⟨o, hex, ?_⟩
+    rcases hx with hx | hx | ⟨e', he', hm⟩
+    · exact Or.inl hx
+    · exact Or.inr (Or.inl hx)
+    · cases he'; exact hm
+  · cases heq
 
 end fn
 
