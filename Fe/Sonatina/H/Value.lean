@@ -234,6 +234,19 @@ def MByte.written : MByte → Bool
   | .unw _ => false
   | _ => true
 
+/-- The cell as a copy of it leaves it: an unwritten object byte is written, with the same value.
+    A write of a cell sets its init bit (§3.5), and a block that is not an object has no unwritten
+    cell (R1), so `evm_mcopy` writes `MByte.init` of the cells it copies. -/
+def MByte.init : MByte → MByte
+  | .unw x => .byte x
+  | c => c
+
+theorem MByte.val_init (addr : Nat → Nat) (c : MByte) : c.init.val addr = c.val addr := by
+  cases c <;> rfl
+
+theorem MByte.written_init (c : MByte) : c.init.written = true := by
+  cases c <;> rfl
+
 mutual
 /-- The cells a typed store of `v` writes (§3.4): the 32 fragments of a pointer, in order, or
     the 32 big-endian bytes of an integer, zero-extended (an `i1` as 0 or 1); for an aggregate,

@@ -28,7 +28,8 @@ outside a block, through an integer, or reaching `2 ^ 256` (it would wrap the ad
 besides memory first, in the order the model library (`Fe/EVM/World.lean`,
 `Fe/EVM/Calls.lean`) and the EVM decide them, and resolves its ranges after (review 24, M2;
 `I3` in `H/Sem.lean` lists the order of each instruction).  `evm_mcopy` copies cells,
-fragments included, reading the whole source first (§3.4, review 22 H2); copies from calldata,
+fragments included, reading the whole source first (§3.4, review 22 H2), and writes them: an
+unwritten object byte is copied as a written one (`MByte.init`); copies from calldata,
 code, return data and external code and a call's output write plain bytes; world operations
 read byte values (E3).
 
@@ -288,7 +289,7 @@ def evmH (I : ExecutionEnv) (st : State) (op : EvmOp) (args : List Val) : IRes :
   | .keccak256, [p, l] => some' (st.range p (w l)) fun r =>
       .ok [.int 256 (fromByteArrayBigEndian (KEC (st.bytes r (w l))) % 2 ^ 256)] st
   | .mcopy, [d, s, l] => some' (st.range d (w l)) fun rd => some' (st.range s (w l)) fun rs =>
-      .ok [] (st.write rd (st.cells rs (w l)))
+      .ok [] (st.write rd ((st.cells rs (w l)).map MByte.init))
   | .log _, p :: l :: topics =>
       if I.perm = false then .exit .static
       else some' (st.range p (w l)) fun r =>

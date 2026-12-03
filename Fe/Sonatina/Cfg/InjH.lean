@@ -195,6 +195,17 @@ theorem MByteRel.mono (h : Inj.le ρ ρ') : MByteRel ρ c' c → MByteRel ρ' c'
   | .frag hm => .frag (h _ _ hm)
   | .unw => .unw
 
+theorem MByteRel.init {c' c : H.MByte} : MByteRel ρ c' c → MByteRel ρ c'.init c.init
+  | .byte => .byte
+  | .frag hm => .frag hm
+  | .unw => .byte
+
+theorem forall₂_init {cs' cs : List H.MByte} (h : List.Forall₂ (MByteRel ρ) cs' cs) :
+    List.Forall₂ (MByteRel ρ) (cs'.map H.MByte.init) (cs.map H.MByte.init) := by
+  induction h with
+  | nil => exact .nil
+  | cons h _ ih => exact .cons h.init ih
+
 theorem BlockRel.mono (h : Inj.le ρ ρ') {blk' blk : H.MemBlock} (hb : BlockRel ρ blk' blk) :
     BlockRel ρ' blk' blk :=
   ⟨hb.size, hb.addr, hb.bytesSize, fun i h' h'' => (hb.bytes i h' h'').mono h⟩
@@ -1033,7 +1044,7 @@ theorem evmH_rel {I : ExecutionEnv} (hs : StRel ρ st' st) (op : EvmOp) {args' a
     rw [hws h3]
     rsplit h1 with hrd
     rsplit h2 with hrs
-    exact IResRel.ok .nil (hs.write hrd (hs.cells_rel hrs _))
+    exact IResRel.ok .nil (hs.write hrd (forall₂_init (hs.cells_rel hrs _)))
   | log k =>
     rcases ha with _ | ⟨hp, _ | ⟨hl, htop⟩⟩ <;> dsimp only <;> try exact True.intro
     split

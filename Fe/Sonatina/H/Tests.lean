@@ -1939,10 +1939,18 @@ def objCall (body : String) : String := modText [tgt] [
 -- every access is `ub`.
 #guard objOut apart "        v1.@qo = agg.make @qo zero.@po 1.i256;\n        v2.@po = extract_value v1 0.i256;\n        v3.objref<i256> = extract_value v2 0.i256;\n        v4.*i256 = obj.materialize.stack v3;\n        v5.i256 = mload v4 i256;\n        evm_stop;\n" == "ub"
 #guard objOut apart ("        v1.@qo = agg.make @qo zero.@po 1.i256;\n        v2.@po = extract_value v1 0.i256;\n        v3.objref<i256> = extract_value v2 0.i256;\n        v4.*i256 = obj.materialize.stack v3;\n        v5.i256 = ptr_to_int v4 i256;\n" ++ ret1 "v5") == "return [0]"
--- A copy inside memory keeps the state of each cell (`evm_mcopy` copies cells as they are): copying
--- an unwritten object over another leaves it unwritten, copying a written one writes it.
-#guard objOut apart "        v1.objref<i256> = obj.alloc i256;\n        v2.objref<i256> = obj.alloc i256;\n        v3.*i256 = obj.materialize.stack v1;\n        v4.*i256 = obj.materialize.stack v2;\n        v6.i256 = ptr_to_int v3 i256;\n        v7.i256 = ptr_to_int v4 i256;\n        obj.store v2 5.i256;\n        evm_mcopy v7 v6 32.i256;\n        v5.i256 = obj.load v2;\n        evm_stop;\n" == "ub"
+-- A copy inside memory copies the cells (fragments included) and writes them: an unwritten object
+-- byte is copied as a written byte of the same value (a write of a cell sets its init bit, §3.5,
+-- and a block that is not an object has no unwritten cell, R1).  So copying an unwritten object
+-- over another gives its bytes, which `obj.load` then reads (`apart`: fresh bytes `0xab`).
+#guard objOut apart ("        v1.objref<i256> = obj.alloc i256;\n        v2.objref<i256> = obj.alloc i256;\n        v3.*i256 = obj.materialize.stack v1;\n        v4.*i256 = obj.materialize.stack v2;\n        v6.i256 = ptr_to_int v3 i256;\n        v7.i256 = ptr_to_int v4 i256;\n        obj.store v2 5.i256;\n        evm_mcopy v7 v6 32.i256;\n        v5.i256 = obj.load v2;\n" ++ ret1 "v5") == "return [171]"
+#guard objOut same ("        v1.objref<i256> = obj.alloc i256;\n        v2.objref<i256> = obj.alloc i256;\n        v3.*i256 = obj.materialize.stack v1;\n        v4.*i256 = obj.materialize.stack v2;\n        v6.i256 = ptr_to_int v3 i256;\n        v7.i256 = ptr_to_int v4 i256;\n        obj.store v2 5.i256;\n        evm_mcopy v7 v6 32.i256;\n        v5.i256 = obj.load v2;\n" ++ ret1 "v5") == "return [0]"
 #guard objOut apart ("        v1.objref<i256> = obj.alloc i256;\n        v2.objref<i256> = obj.alloc i256;\n        v3.*i256 = obj.materialize.stack v1;\n        v4.*i256 = obj.materialize.stack v2;\n        v6.i256 = ptr_to_int v3 i256;\n        v7.i256 = ptr_to_int v4 i256;\n        obj.store v1 6.i256;\n        evm_mcopy v7 v6 32.i256;\n        v5.i256 = obj.load v2;\n" ++ ret1 "v5") == "return [6]"
+-- Half a cell copied does not write the cell.
+#guard objOut apart "        v1.objref<i256> = obj.alloc i256;\n        v2.objref<i256> = obj.alloc i256;\n        v3.*i256 = obj.materialize.stack v1;\n        v4.*i256 = obj.materialize.stack v2;\n        v6.i256 = ptr_to_int v3 i256;\n        v7.i256 = ptr_to_int v4 i256;\n        evm_mcopy v7 v6 16.i256;\n        v5.i256 = obj.load v2;\n        evm_stop;\n" == "ub"
+example : MByte.init (.unw 7) = .byte 7 := rfl
+example : MByte.init (.byte 7) = .byte 7 := rfl
+example : MByte.init (.frag 1 2 3) = .frag 1 2 3 := rfl
 -- `wfH` rejects each (no object instruction is in the dialect S4d's output has), and each
 -- declaration of an `objref<T>` (it is no `Ty.value`).
 #guard objReasons "        v1.objref<@p> = obj.alloc @p;\n        evm_stop;\n" == ["aggregateValue", "object"]
