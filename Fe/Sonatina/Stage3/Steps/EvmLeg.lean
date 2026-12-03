@@ -76,7 +76,7 @@ def coreTy (structs : List (String × List Ty)) : Ty → Bool
 /-- A value of type `a` is accepted where `b` is declared: two scalars of one width (a pointer is a
     word: `Val.fitsIn`), or one aggregate type. -/
 def compat (structs : List (String × List Ty)) (a b : Ty) : Bool :=
-  if Ty.value a then Ty.value b && a.bits == b.bits else a == b && stableTy structs sizeFuel a
+  if Ty.value a then Ty.value b && a.bits == b.bits else decide (a = b) && stableTy structs sizeFuel a
 
 /-! ## Operands -/
 
@@ -123,6 +123,21 @@ def legalStmt (ρ : Nat → Nat) (s : HStmt) : HStmt :=
 def maskBits (c : Nat) : Option Nat := [1, 8, 16, 32, 64, 128, 256].find? fun b => c == 2 ^ b - 1
 
 /-! ## The statements the pass leaves in place -/
+
+/-- Why a call statement is not typed as H needs: the callee is a function of the input with scalar
+    parameters and results, and the arguments and results have the callee's widths. -/
+def callWhy (structs : List (String × List Ty)) (M : HModule) (D : List (Nat × Ty)) (s : HStmt)
+    (g : String) (args : List Operand) : Option String :=
+  match M.func? g with
+  | none => some "a call to an unknown function"
+  | some callee =>
+    if !(callee.params.all (fun p => Ty.value p.2)) || !(callee.rets.all Ty.value) then
+      some "a call to a function with an aggregate signature"
+    else if args.length == callee.params.length && args.all (valOp D) &&
+        (args.zip callee.params).all (fun (a, p) => (opTy D a).any (fun t => compat structs t p.2)) &&
+        s.dsts.length == callee.rets.length &&
+        (s.dsts.zip callee.rets).all (fun (d, r) => compat structs d.2 r) then none
+    else some "a call's arguments or results differ from the callee's signature"
 
 /-- Why an input statement is not one the pass leaves alone at the tier's widths, or `none` if it is,
     typed so that H runs it: every operand a scalar of a value type, widths as `stepInst` needs them,
@@ -223,17 +238,7 @@ def inPlaceWhy (structs : List (String × List Ty)) (M : HModule) (D : List (Nat
       else some "a bitcast outside the tier"
     | .sext => some "sext"
     | .zext | .trunc => some "a zext or trunc outside the tier"
-  | .base (.call g args) =>
-    match M.func? g with
-    | none => some "a call to an unknown function"
-    | some callee =>
-      if !(callee.params.all (fun p => Ty.value p.2)) || !(callee.rets.all Ty.value) then
-        some "a call to a function with an aggregate signature"
-      else if args.length == callee.params.length && args.all v &&
-          (args.zip callee.params).all (fun (a, p) => (opTy D a).any (fun t => compat structs t p.2)) &&
-          s.dsts.length == callee.rets.length &&
-          (s.dsts.zip callee.rets).all (fun (d, r) => compat structs d.2 r) then none
-      else some "a call's arguments or results differ from the callee's signature"
+  | .base (.call g args) => callWhy structs M D s g args
   | .gep baseTy base idxs =>
     if (match baseTy with | .ptr _ => true | _ => false) && opTy D base == some baseTy &&
         coreTy structs baseTy && gepPathOk structs baseTy idxs && v base && idxs.all v &&
@@ -363,7 +368,7 @@ def plainOp (D : List (Nat × Ty)) : Operand → Bool
 def plainShape (D : List (Nat × Ty)) (s : HStmt) : Bool :=
   match s.inst with
   | .base (.call ..) => true
-  | .gep _ b _ => plainOp D b && s.dsts.all fun d => !narrowTy d.2
+  | .gep _ b idxs => plainOp D b && idxs.all (valOp D) && s.dsts.all fun d => !narrowTy d.2
   | i => i.ops.all (plainOp D) && s.dsts.all (fun d => !narrowTy d.2) &&
     match i with
     | .base (.mload _ ty) | .base (.mstore _ _ ty) | .base (.cast _ _ ty) => !narrowTy ty
@@ -532,6 +537,7 @@ def whyRest (M : HModule) (f f' : HFunc) (m : List (Nat × Nat)) : Option String
       let K := idSet f
       let K' := idSet f'
       if r.ren ≠ m then some "the renaming is not that of the windows"
+      else if !Steps.distinct (r.ren.map (·.1)) then some "an id is replaced twice"
       else if !Steps.distinct (r.ren.map (·.2) ++ r.tmp) then some "a new id is defined twice"
       else if !((r.ren.map (·.2) ++ r.tmp).all fun x => (K.find? x).isNone) then
         some "a new id is in the input"
