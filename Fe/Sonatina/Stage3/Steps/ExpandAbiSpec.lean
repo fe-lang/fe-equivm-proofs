@@ -237,4 +237,48 @@ theorem checkBlocks_rest {X : Out} {decls : List (Nat × Ty)} {ren : List (Nat �
       rw [hb2]
       exact ⟨b, n₁, rfl, h1'⟩
 
+theorem matchCall_spec {X : Out} {decls : List (Nat × Ty)} {ren : List (Nat × Nat)} {blk : Nat}
+    {body' : List HStmt} {k : Nat} {s : HStmt} {g : String} {args : List Operand} {plan : SigPlan}
+    {k₂ m : Nat} (h : matchCall X decls ren blk body' k s g args plan = .ok (k₂, m)) :
+    s.dsts.map (·.2) = plan.inRets ∧ ∃ (k₁ : Nat) (newArgs : List Operand) (dsts' : List (Nat × Ty)),
+      expandOps X decls ren blk body' args plan.inParams (k, []) = .ok (k₁, newArgs) ∧
+      body'[k₁]? = some ⟨dsts', .base (.call g newArgs)⟩ ∧ dsts'.map (·.2) = plan.outRets ∧
+      resultWin X ren body' (k₁ + 1) s.dsts dsts' = .ok (k₂, m) := by
+  unfold matchCall at h
+  by_cases h1 : (s.dsts.map (·.2) == plan.inRets) = true
+  swap
+  · simp [h1, throw, throwThe, MonadExceptOf.throw, pure, Except.pure, except_error_bind,
+      except_ok_bind] at h
+  simp only [h1, throw, throwThe, MonadExceptOf.throw, pure, Except.pure, except_error_bind,
+    except_ok_bind, ↓reduceIte] at h
+  rcases he : expandOps X decls ren blk body' args plan.inParams (k, []) with e | ⟨k₁, newArgs⟩
+  · simp [he, except_error_bind] at h
+  rw [he] at h
+  simp only [except_ok_bind] at h
+  rcases hs : body'[k₁]? with _ | ⟨dsts', i⟩
+  · rw [hs] at h; simp [throw, throwThe, MonadExceptOf.throw] at h
+  rw [hs] at h
+  cases i with
+  | base i =>
+    cases i with
+    | call g' newArgs' =>
+      simp only at h
+      by_cases h2 : (g' == g && newArgs' == newArgs) = true
+      swap
+      · simp [h2, throw, throwThe, MonadExceptOf.throw, pure, Except.pure, except_error_bind,
+          except_ok_bind] at h
+      simp only [h2, ↓reduceIte] at h
+      simp only [Bool.and_eq_true, beq_iff_eq] at h2
+      obtain ⟨rfl, rfl⟩ := h2
+      by_cases h3 : (dsts'.map (·.2) == plan.outRets) = true
+      swap
+      · simp [h3, throw, throwThe, MonadExceptOf.throw, pure, Except.pure, except_error_bind,
+          except_ok_bind] at h
+      simp only [h3, throw, throwThe, MonadExceptOf.throw, pure, Except.pure, except_error_bind,
+        except_ok_bind, ↓reduceIte] at h
+      simp only [beq_iff_eq] at h1 h3
+      exact ⟨h1, k₁, newArgs', dsts', rfl, hs, h3, h⟩
+    | _ => simp [throw, throwThe, MonadExceptOf.throw] at h
+  | _ => simp [throw, throwThe, MonadExceptOf.throw] at h
+
 end Fe.Sonatina.Stage3.Place.ExpandAbi
