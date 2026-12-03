@@ -1744,8 +1744,8 @@ two functions of its runtime, `__C_recv_0_0` and `__C_recv_0_1`, go through ever
 their critical edges, the rewrite and its statement cleanup, and a `mem_cfg_cleanup` step that removes
 the empty blocks left (`__C_recv_0_1`: `block16` and `block17`, with the `phi` of `block2` and a
 `br_table` retargeted).  `Mem.checkMemCfgCleanup` accepts the step on the object after it, which is
-the object before `raw_memory_cleanup`; `Mem.check` refuses the whole record at `mem_legalize`, which
-cannot read these functions, and not at `mem_cfg_cleanup`.  Mutants of the object after the step are
+the object before `raw_memory_cleanup`; `Mem.check` accepts the whole record (the composite step reads
+these functions' aggregate `phi`s, tier 3).  Mutants of the object after the step are
 refused with `Tunnel.whyFunc`'s reason. -/
 
 #eval show IO Unit from do
@@ -1763,11 +1763,9 @@ refused with `Tunnel.whyFunc`'s reason. -/
   unless Mem.checkMemCfgCleanup h₃ m.memCfgCleanup do
     fail s!"ZeroOptionC: mem_cfg_cleanup rejected: {repr (Mem.whyMemCfgCleanup h₃ m.memCfgCleanup)}"
   unless (Mem.whyMemCfgCleanup h₃ m.memCfgCleanup).isNone do fail "ZeroOptionC: why disagrees"
-  -- the record is refused at the composite step, which `Mem.why` names
-  if Mem.check m h₀ then fail "ZeroOptionC: Mem.check accepts"
-  match Mem.why m h₀ with
-  | some ("mem_legalize", "runtime", d) => unless d.startsWith "__C_recv_0_" do fail s!"ZeroOptionC: refused at {d}"
-  | w => fail s!"ZeroOptionC: Mem.why {repr w}"
+  -- the whole record is accepted: the composite step reads these functions (their aggregate `phi`s)
+  unless Mem.check m h₀ do fail "ZeroOptionC: Mem.check refuses"
+  unless (Mem.why m h₀).isNone do fail "ZeroOptionC: why disagrees"
   -- the object after `mem_cfg_cleanup` has fewer blocks in each listed function, the one before it the
   -- composite step's output
   for f in m.memCfgCleanup.runtime do
@@ -2211,8 +2209,8 @@ def splitRejects (what cat detail preText postText : String) : IO Unit := do
 
 /-! Response's own record at `-O0` (`S13Tests/Response.O0.sidecar.json`, `typed_call_returns/Response`):
     `legalize_edge_split` lists `downcast` of the runtime section and nothing else, with the pair above.
-    The step is accepted; the whole record is refused at `mem_legalize`, which cannot read `downcast`'s
-    aggregate `phi`, and no longer at `legalize_edge_split`. -/
+    The step is accepted, and the whole record is, now that `mem_legalize` reads `downcast`'s
+    aggregate `phi` (tier 3). -/
 #eval show IO Unit from do
   let (_, m, r, h, _) ← load "Response"
   let h₀ := r.before h
@@ -2228,11 +2226,8 @@ def splitRejects (what cat detail preText postText : String) : IO Unit := do
   unless Mem.checkLegalizeEdgeSplit h₁ m.legalizeEdgeSplit do
     fail s!"Response: legalize_edge_split rejected: {repr (Mem.why m h₀)}"
   unless (Mem.whyLegalizeEdgeSplit h₁ m.legalizeEdgeSplit).isNone do fail "Response: why disagrees"
-  if Mem.check m h₀ then fail "Response: Mem.check accepts"
-  match Mem.why m h₀ with
-  | some ("mem_legalize", "runtime", d) =>
-    unless (d.splitOn ": ").head! == "downcast" do fail s!"Response: refused at the wrong function: {d}"
-  | w => fail s!"Response: Mem.why {repr w}"
+  unless Mem.check m h₀ do fail "Response: Mem.check refuses"
+  unless (Mem.why m h₀).isNone do fail "Response: why disagrees"
   -- the step alone, on an object whose `downcast` is not the split: refused
   let h₃ : H.Object := ⟨h₁.init, replaceFunc h₁.runtime "downcast" (m.legalizeEdgeSplit.runtime.head!)⟩
   unless Mem.checkLegalizeEdgeSplit h₃ m.legalizeEdgeSplit do fail "Response: the function unsplit is refused"

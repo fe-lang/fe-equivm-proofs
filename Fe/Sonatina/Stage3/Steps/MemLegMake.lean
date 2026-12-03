@@ -16,6 +16,8 @@ open Fe.Sonatina.Steps (DomAt UniqueDefs)
 
 section make
 
+variable {snap : Bool}
+
 variable {c : H.Ctx} {I : ExecutionEnv} {structs : List (String × List Ty)} {f f' : HFunc}
   {m : LegMap} {geps lds : List Nat}
 
@@ -48,7 +50,7 @@ theorem args_eval {e : HEnv} {rec : Nat → Ty → Except String (List LeafSrc)}
           obtain ⟨x, hx, hxo⟩ := List.mem_filterMap.mp ho
           exact List.mem_filterMap.mpr ⟨x, List.mem_cons_of_mem _ hx, hxo⟩))
       have hhead : ∃ v₀, H.evalAggArg c e a = some v₀ ∧ v₀.fitsIn c.structs G = true := by
-        rcases fieldSrcs_inv hs₀ with ⟨zT, rfl, rfl, hvz, hht, -, -⟩ | ⟨o, rfl, hvG, hao, -⟩ |
+        rcases fieldSrcs_inv hs₀ with ⟨zT, rfl, rfl, hvz, hht, -⟩ | ⟨o, rfl, hvG, hao, -⟩ |
             ⟨y, rfl, hvG, hdl, -⟩
         · obtain ⟨z, hz⟩ := Ty.hType_zeroOf c.structs sizeFuel zT hht
           exact ⟨z, by simp [H.evalAggArg, hvz, hz],
@@ -75,12 +77,12 @@ theorem make_input (G : Spec c.structs f f' m geps lds) {b k : Nat} {blk : HBloc
     {T : Ty} {args : List AggArg} {srcs : List LeafSrc} (hb : f.block? b = some blk)
     (hs : blk.body[k]? = some ⟨[(a, T)], .aggMake T args⟩)
     (hD : (aggDefs f).lookup a = some (.make T args))
-    (hsrc : aggSrcs c.structs f.decls (aggDefs f) m sizeFuel a T = .ok srcs) {w : InjW}
+    (hsrc : aggSrcs c.structs f.decls (aggDefs f) m snap sizeFuel a T = .ok srcs) {w : InjW}
     {e' e : HEnv} {st' st : H.State} (hinv : Inv c f m w b k e' e st' st) :
     ∃ vs, args.mapM (H.evalAggArg c e) = some vs ∧ (H.Val.agg vs).fitsIn c.structs T = true ∧
       HStep c I e st ⟨[(a, T)], .aggMake T args⟩ (.ok [.agg vs] st) ∧
       H.bindVals c.structs e [(a, T)] [.agg vs] = some (e.insert a (.agg vs)) := by
-  have h63 : aggSrcs c.structs f.decls (aggDefs f) m (63 + 1) a T = .ok srcs := hsrc
+  have h63 : aggSrcs c.structs f.decls (aggDefs f) m snap (63 + 1) a T = .ok srcs := hsrc
   obtain ⟨-, hh, fs, ss, hft, hlen, hm, -⟩ := aggSrcs_make_inv h63 hD
   have hops : ∀ o ∈ args.filterMap AggArg.operand?, OperandOk f c.structs e o := by
     have := stmt_uses G.hP hb hinv.reach hs hinv.pt
@@ -96,14 +98,14 @@ theorem makeSrcs_sound (G : Spec c.structs f f' m geps lds) {b k : Nat} {blk : H
     {T : Ty} {args : List AggArg} {srcs : List LeafSrc} {vs : List H.Val}
     (hb : f.block? b = some blk) (hs : blk.body[k]? = some ⟨[(a, T)], .aggMake T args⟩)
     (hD : (aggDefs f).lookup a = some (.make T args))
-    (hsrc : aggSrcs c.structs f.decls (aggDefs f) m sizeFuel a T = .ok srcs) {w : InjW}
+    (hsrc : aggSrcs c.structs f.decls (aggDefs f) m snap sizeFuel a T = .ok srcs) {w : InjW}
     {e' e : HEnv} {st' st : H.State} (hinv : Inv c f m w b k e' e st' st)
     (hvs : args.mapM (H.evalAggArg c e) = some vs)
     (hf : (H.Val.agg vs).fitsIn c.structs T = true) :
     (∀ s ∈ srcs, SrcPre (m.rn) e' st' s) ∧
       ∀ us, List.Forall₂ (SrcAt (m.rn) e' st') srcs us →
         ValsRel w.inj us (H.Val.agg vs).leaves := by
-  have h63 : aggSrcs c.structs f.decls (aggDefs f) m (63 + 1) a T = .ok srcs := hsrc
+  have h63 : aggSrcs c.structs f.decls (aggDefs f) m snap (63 + 1) a T = .ok srcs := hsrc
   obtain ⟨-, -, fs, ss, hft, hlen, hm, rfl⟩ := aggSrcs_make_inv h63 hD
   have hfe : H.Val.fitsEach c.structs vs fs = true := by simpa only [H.Val.fitsIn, hft] using hf
   obtain ⟨hpre, hrel⟩ := fields_sound G rfl hinv
@@ -185,8 +187,8 @@ theorem Spec.new_ne_ren (G : Spec structs f f' m geps lds) {x y : Nat} (hx : x �
 /-- A new id is not read by a source of a window. -/
 theorem Spec.src_fresh (G : Spec structs f f' m geps lds) {srcs : List LeafSrc}
     (hok : ∀ s ∈ srcs, s.Ok structs ∧ (∀ o, s = .op o → ∀ y ∈ o.ids, y ∈ f.ids) ∧
-      (∀ sl sT k leaf, s = .slot sl sT k leaf → ∃ y s' j,
-        (aggDefs f).lookup y = some (.ext sT s' j) ∧
+      (∀ sl sT k leaf, s = .slot sl sT k leaf → ∃ y d, (aggDefs f).lookup y = some d ∧
+        (∀ T args, d ≠ .make T args) ∧
         m.slotOf.lookup y = some sl ∧ m.slots.lookup sl = some sT) ∧
       ∀ l, s = .snap l → l ∈ m.snapIds)
     {x : Nat} (hx : x ∈ geps ++ lds) {s : LeafSrc} (hs : s ∈ srcs) :
@@ -203,16 +205,20 @@ theorem Spec.src_fresh (G : Spec structs f f' m geps lds) {srcs : List LeafSrc}
   | slot sl sT k leaf =>
     intro hm
     have : x = sl := by simpa [LeafSrc.ids] using hm
-    obtain ⟨y, s', j, -, -, hsl⟩ := (hok _ hs).2.2.1 sl sT k leaf rfl
+    obtain ⟨y, d, -, -, -, hsl⟩ := (hok _ hs).2.2.1 sl sT k leaf rfl
     exact G.new_ne_slot hx (List.mem_map_of_mem (f := (·.1)) (Steps.mem_of_lookup hsl)) this
   | snap l =>
     intro hm
     have : x = l := by simpa [LeafSrc.ids] using hm
     exact G.snap_ne_new hx ((hok _ hs).2.2.2 l rfl) this
+  | zeroHead n ty => simp [LeafSrc.ids]
+  | zeroTail ty => simp [LeafSrc.ids]
 
 end ids
 
 section make2
+
+variable {snap : Bool}
 
 variable {c : H.Ctx} {I : ExecutionEnv} {structs : List (String × List Ty)} {f f' : HFunc}
   {m : LegMap} {geps lds : List Nat}
@@ -222,7 +228,7 @@ theorem make_virt (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c 
     {blk : HBlock} {a : Nat} {T : Ty} {args : List AggArg} {srcs : List LeafSrc}
     (hb : f.block? b = some blk) (hs : blk.body[k]? = some ⟨[(a, T)], .aggMake T args⟩)
     (hD : (aggDefs f).lookup a = some (.make T args))
-    (hsrc : aggSrcs c.structs f.decls (aggDefs f) m sizeFuel a T = .ok srcs)
+    (hsrc : aggSrcs c.structs f.decls (aggDefs f) m snap sizeFuel a T = .ok srcs)
     (hso : m.slotOf.lookup a = none) {w : InjW} {e' e : HEnv} {st' st : H.State}
     (hinv : Inv c f m w b k e' e st' st) {body' : List HStmt} {o' : BOut H.Val H.State H.Outcome}
     (h : ExecBodyO (HLang c I) C' e' body' st' o') :
@@ -265,7 +271,7 @@ theorem make_slot (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c 
     {ls : List Leaf} {gs lds' : List Nat} {body' body'' : List HStmt}
     (hb : f.block? b = some blk) (hs : blk.body[k]? = some ⟨[(a, T)], .aggMake T args⟩)
     (hD : (aggDefs f).lookup a = some (.make T args))
-    (hsrc : aggSrcs c.structs f.decls (aggDefs f) m sizeFuel a T = .ok srcs)
+    (hsrc : aggSrcs c.structs f.decls (aggDefs f) m snap sizeFuel a T = .ok srcs)
     (hso : m.slotOf.lookup a = some sl) (hsl : m.slots.lookup sl = some T)
     (hlay : aggLayout c.structs T = some ls)
     (hw : copyWin T (.var sl) (m.rn) ls srcs body' = some (gs, lds', body''))
@@ -292,10 +298,12 @@ theorem make_slot (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c 
     cases s with
     | op o => trivial
     | snap l => trivial
+    | zeroHead n ty => trivial
+    | zeroTail ty => trivial
     | slot sl' sT k' leaf =>
       intro b' hb' hbb
       rw [hbb] at hb'
-      obtain ⟨y, s'', j, hyD, hyso, hysl⟩ := (hok _ hs').2.2.1 sl' sT k' leaf rfl
+      obtain ⟨y, d₀, hyD, hnm, hyso, hysl⟩ := (hok _ hs').2.2.1 sl' sT k' leaf rfl
       obtain ⟨b₁, -, -, hep₁, -, -, -, -, -, -, -, hdist₁⟩ :=
         hinv.slots (sl', sT) (Steps.mem_of_lookup hysl)
       have hep₁' : e'[sl']? = some (.ptr b₁ 0) := hep₁
@@ -307,6 +315,7 @@ theorem make_slot (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c 
       have hya : y = a := lookup_inj G.slotOf_nodup hyso hso
       rw [hya, hD] at hyD
       cases hyD
+      exact hnm T args rfl
   have hdis : ∀ g ∈ gs, g ∉ lds' := fun g hg hm => G.ld_ne_gep (hls _ hm) (hgs g hg) rfl
   have hfr : ∀ x ∈ gs ++ lds', x ∉ (Operand.var sl).ids ∧
       ∀ s ∈ srcs, x ∉ s.ids (m.rn) := by
@@ -319,7 +328,8 @@ theorem make_slot (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang c 
     (T := T) (dst := .var sl) (ren := m.rn) (d := b₀) (off := 0) ls srcs 0 body' gs
     lds' body'' e' st' blk₀ o' hw (by simpa [H.evalOp] using hep)
     (fun i l hl => by rw [Nat.zero_add]; exact hlk i l hl)
-    (fun s hs' => ⟨(hok s hs').1, hpre s hs', hdisj s hs'⟩) hbl (by omega) (by omega) hfr hdis h
+    (SrcsPre.of_forall (d := b₀) (off := 0) (fun s hs' => ⟨(hok s hs').1, hpre s hs', hdisj s hs'⟩) 0)
+    hbl (by omega) (by omega) hfr hdis h
   have hrel := hrelS us hsrc''
   have hlen : us.length = ls.length := hfit''.length_eq
   obtain ⟨v₀, vs₀, rfl⟩ : ∃ v₀ vs₀, us = v₀ :: vs₀ := by

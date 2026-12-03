@@ -48,7 +48,9 @@ theorem memleg_funcSimAt (G : Spec structs f f' m geps lds) (hc : c.structs = st
           NoAgg ((aggDefs f).map (·.1)) e' ∧ BlockInv f c.structs e none b ∧
           ∃ e₀ : HBlock, f'.blocks.head? = some e₀ ∧ e₀.id = b) ∨
         ∃ pb pblk, p = some pb ∧ f.block? pb = some pblk ∧ b ∈ pblk.term.succs ∧
-          Inv c f m w pb pblk.body.length e' e st' st)
+          ∃ (cp : List (Nat × Ty × Operand)) (e₁' : HEnv) (st₁' : H.State),
+            copiesOf f.blocks pblk = .ok cp ∧ Inv c f m w pb pblk.body.length e₁' e st₁' st ∧
+            PostCp c f m w cp e₁' st₁' e' st' e st)
   have sim : Sim (HLang c I) C' C f' f Q ((Rel.injW c I).fres ρ) := by
     rintro ⟨e', p, id, st₁'⟩ ⟨e, p₀, id₀, st₁⟩ n' ⟨hp₀, hid, w, hρw, hstw, hq⟩ h₁
     subst p₀
@@ -62,24 +64,34 @@ theorem memleg_funcSimAt (G : Spec structs f f' m geps lds) (hc : c.structs = st
     have hdst' : ∀ φ ∈ ob.phis, φ.dst ∈ f'.ids := hkb'.phiDst
     have hob' : f'.blocks.find? (·.id == id) = some ob := hob
     have hobid : ob.id = id := by simpa using List.find?_some hob'
-    obtain ⟨e₁, hen₁, rest', r, hbo, hgeps, hldss, hsubr, hstart⟩ : ∃ e₁,
-        (HLang c I).enter e p bb = some e₁ ∧
+    obtain ⟨e₁, hen₁, cp, hcp, rest', r, hbo, hgeps, hldss, hsubr, hstart⟩ : ∃ e₁,
+        (HLang c I).enter e p bb = some e₁ ∧ ∃ (cp : List (Nat × Ty × Operand)),
+        copiesOf f.blocks bb = .ok cp ∧
         ∃ (rest' : List HStmt) (r : Found),
-          bodyOk c.structs f.decls (aggDefs f) m bb.body rest' = .ok r ∧
+          bodyOk c.structs f.decls (aggDefs f) m cp bb.body rest' = .ok r ∧
           (∀ g ∈ r.geps, g ∈ geps) ∧ (∀ x ∈ r.lds, x ∈ lds) ∧
             (∀ s' ∈ rest', ∀ d ∈ s'.dsts, d.1 ∈ f'.ids) ∧
           ∀ o₂ : BOut H.Val H.State H.Outcome,
             ExecBodyO (HLang c I) C' e₁' ob.body st₁' o₂ →
             ∃ e₂' st₂', ExecBodyO (HLang c I) C' e₂' rest' st₂' o₂ ∧
               Inv c f m w id 0 e₂' e₁ st₂' st₁ := by
-      rcases hq with ⟨hp, henv, hna, hbinv, e₀, hhead, hid'⟩ | ⟨pb, pblk, hp, hpb, hd, hinv⟩
+      rcases hq with ⟨hp, henv, hna, hbinv, e₀, hhead, hid'⟩ |
+        ⟨pb, pblk, hp, hpb, hd, cp₀, e₀p', st₀p', hcp₀, hinvp, hpostp⟩
       · subst hp
         have hfl' : fl = true := hflh e₀ hhead hid'
         subst hfl'
-        obtain ⟨e₁, hen₁, hrun⟩ := inv_entry G hbb' hspec.phis hdst' henv hna hbinv hstw he₁'
-        obtain ⟨r, hbo, hg, hlg⟩ := hspec.body
+        obtain ⟨hbe, hhd, -, hide⟩ := blks_head hF hhead
+        have hbe' : f.block? hbe.id = some hbe := hblock?_of_mem G.hP (List.mem_of_mem_head? hhd)
+        have hbeq : hbe = bb := by
+          have : hbe.id = id := hide.symm.trans hid'
+          rw [this] at hbe'
+          exact Option.some.inj (hbe'.symm.trans hbb')
+        subst hbeq
+        obtain ⟨e₁, hen₁, hrun⟩ := inv_entry G hbb' (entry_phis_nil G.hP hhd) hspec.phis hdst'
+          henv hna hbinv hstw he₁'
+        obtain ⟨cp, r, hcp, hbo, hg, hlg⟩ := hspec.body
         rw [ite_eq_left rfl] at hbo
-        refine ⟨e₁, hen₁, ob.body.drop m.slots.length, r, hbo, hg, hlg,
+        refine ⟨e₁, hen₁, cp, hcp, ob.body.drop m.slots.length, r, hbo, hg, hlg,
           fun s' hs' d hd => hkb'.dsts s' (List.mem_of_mem_drop hs') d hd, fun o₂ hh => ?_⟩
         have hpre := hspec.pre rfl
         have hsplit : ob.body = slotStmts m.slots ++ ob.body.drop m.slots.length := by
@@ -98,16 +110,32 @@ theorem memleg_funcSimAt (G : Spec structs f f' m geps lds) (hc : c.structs = st
             exact no_entry_edge G.hP he (List.mem_of_find?_eq_some hpb) hd
               (hobid.symm.trans hide)
         subst hfl'
-        obtain ⟨e₁, hen₁, hinv₁⟩ := inv_enter G hpb hbb' hd hspec.phis hdst' hinv he₁'
-        obtain ⟨r, hbo, hg, hlg⟩ := hspec.body
+        have hedgep : edgeOk f.blocks pblk = true := by
+          obtain ⟨b', fl', hs'⟩ := BlksSpec.of_mem G.blocks pblk (List.mem_of_find?_eq_some hpb)
+          exact hs'.edge
+        have hphis : ∀ φ ∈ bb.phis, Ty.value φ.ty = false → (aggDefs f).lookup φ.dst =
+            some (.phi φ.ty) ∧ ∃ ls, aggLayout c.structs φ.ty = some ls := by
+          intro φ hφ hv
+          obtain ⟨sp, hsp⟩ := hspec.aggPhis
+          obtain ⟨-, h2⟩ := phiSlots_spec _ sp hsp
+          obtain ⟨sl, ls, -, hl, -, hD, -⟩ := h2 φ (List.mem_filter.mpr ⟨hφ, by simpa using hv⟩)
+          exact ⟨hD, ls, hl⟩
+        obtain ⟨e₁, hen₁, hinv₁⟩ := inv_enter G hpb hbb' hd hspec.phis hdst' hphis hcp₀ hedgep
+          hinvp hpostp he₁'
+        obtain ⟨cp, r, hcp, hbo, hg, hlg⟩ := hspec.body
         rw [ite_eq_right (by simp)] at hbo
-        exact ⟨e₁, hen₁, ob.body, r, hbo, hg, hlg, fun s' hs' d hd' => hkb'.dsts s' hs' d hd',
-          fun o₂ hh => ⟨e₁', st₁', hh, hinv₁⟩⟩
-    have hbody := fun (o₂ : BOut H.Val H.State H.Outcome)
-        (hh : ExecBodyO (HLang c I) C' e₁' ob.body st₁' o₂) =>
-      let ⟨e₂', st₂', hrun, hinv₂⟩ := hstart o₂ hh
-      body_sim G hC hbb' bb.body 0 List.drop_zero rest' r hbo hgeps hldss hsubr w e₂' e₁
-        st₂' st₁ o₂ hinv₂ hrun
+        exact ⟨e₁, hen₁, cp, hcp, ob.body, r, hbo, hg, hlg,
+          fun s' hs' d hd' => hkb'.dsts s' hs' d hd', fun o₂ hh => ⟨e₁', st₁', hh, hinv₁⟩⟩
+    have hbody : ∀ (o₂ : BOut H.Val H.State H.Outcome),
+        ExecBodyO (HLang c I) C' e₁' ob.body st₁' o₂ →
+        ∃ b₀, ExecBodyO (HLang c I) C e₁ bb.body st₁ b₀ ∧
+          ((∃ x, b₀ = .halt x ∧ (HLang c I).Excuse x) ∨
+            BodyOut (c := c) f m cp id (0 + bb.body.length) w o₂ b₀) := by
+      intro o₂ hh
+      obtain ⟨e₂', st₂', hrun, hinv₂⟩ := hstart o₂ hh
+      obtain ⟨hdomcp, hnd⟩ := copies_facts G hbb' hinv₂.reach hcp
+      exact body_sim G hC hbb' hdomcp hnd bb.body 0 List.drop_zero (Nat.zero_le _) rest' r hbo
+        hgeps hldss hsubr w e₂' e₁ st₂' st₁ o₂ hinv₂ hrun
     rcases hrest with ⟨x', hb', rfl⟩ | ⟨e₂', st₂', r', hb', ht', rfl⟩
     · obtain ⟨b₀, hbo₀, hbr⟩ := hbody (.halt x') hb'
       rcases hbr with ⟨x, rfl, hx⟩ | hbr
@@ -121,11 +149,13 @@ theorem memleg_funcSimAt (G : Spec structs f f' m geps lds) (hc : c.structs = st
       cases b₀ with
       | halt x => exact hbr.elim
       | cont e₂ st₂ =>
-        obtain ⟨w₂, hle₂, hinv₃⟩ := hbr
-        have hinv₃' : Inv c f m w₂ id bb.body.length e₂' e₂ st₂' st₂ := by simpa using hinv₃
+        obtain ⟨w₂, e₁p', st₁p', hle₂, hinv₃, hpost⟩ := hbr
+        have hinv₃' : Inv c f m w₂ id bb.body.length e₁p' e₂ st₁p' st₂ := by simpa using hinv₃
         have hk : KeysOps (bb.term.ops.flatMap Operand.ids) bb.term.ops :=
           fun o ho x hx => List.mem_flatMap.mpr ⟨o, ho, hx⟩
-        have henvT := Inv.envTerm G hbb' hinv₃'
+        have henvT := EnvM.post G (fun k hk => by
+            obtain ⟨o, ho, hxo⟩ := List.mem_flatMap.mp hk
+            exact hkb.term o ho k hxo) (Inv.envTerm G hbb' hinv₃') hpost.2.1
         have ht'' : hTRes st₂' (H.stepTerm I e₂' st₂'
             (bb.term.mapOps (renOp (m.rn)))) = some r' := by
           rw [← hspec.term]
@@ -133,7 +163,7 @@ theorem memleg_funcSimAt (G : Spec structs f f' m geps lds) (hc : c.structs = st
         rw [stepTerm_mapOps I st₂' (renOp (m.rn)) bb.term
           (fun o ho => (evalOp_pull (hk o ho)).symm)] at ht''
         obtain ⟨r₀, hr, hrr⟩ := hterm_relW
-          (env := Rel.envSub (L := HLang c I) fun w => ValRel w.inj) hinv₃'.stw
+          (env := Rel.envSub (L := HLang c I) fun w => ValRel w.inj) hpost.1
           henvT.pull ht''
         cases r' with
         | goto d' st₃' =>
@@ -144,8 +174,9 @@ theorem memleg_funcSimAt (G : Spec structs f f' m geps lds) (hc : c.structs = st
             have hst₃' : st₃' = st₂' := (hTRes_goto ht').2
             have hsucc : d ∈ bb.term.succs := stepTerm_goto (hTRes_goto hr).1
             exact .inr ⟨(e₂, some id, d, st₃), ⟨rfl, hdd, w₂, InjW.le_trans hρw hle₂,
-              by rw [hst₃, hst₃']; exact hinv₃'.stw,
-              Or.inr ⟨id, bb, rfl, hbb', hsucc, by rw [hst₃, hst₃']; exact hinv₃'⟩⟩,
+              by rw [hst₃, hst₃']; exact hpost.1,
+              Or.inr ⟨id, bb, rfl, hbb', hsucc, cp, e₁p', st₁p', hcp, by rw [hst₃]; exact hinv₃',
+                by rw [hst₃, hst₃']; exact hpost⟩⟩,
               fun o ho => .next (.goto hbb' hen₁ hbo₀ hr) ho⟩
           | ret _ _ => exact hrr.elim
           | halt _ => exact hrr.elim

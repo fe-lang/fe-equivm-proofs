@@ -356,7 +356,8 @@ theorem extract_agg (G : Spec c.structs f f' m geps lds) {C' C : CallRel (HLang 
   obtain ⟨us, ea, hfit'', hsrc'', hea', hrest⟩ := copyWin_run (c := c) (I := I) (C := C')
     (T := τ) (dst := .var dsl) (ren := m.rn) (d := bd) (off := 0) ls srcs 0 body' gs
     lds' body'' e' st' blkd o' hw (by simpa [H.evalOp] using hepd)
-    (fun i l hl => by rw [Nat.zero_add]; exact hlkτ i l hl) hsrc hbld (by omega) (by omega) hfr
+    (fun i l hl => by rw [Nat.zero_add]; exact hlkτ i l hl)
+    (SrcsPre.of_forall (d := bd) (off := 0) hsrc 0) hbld (by omega) (by omega) hfr
     hdis h
   have hlenus : us.length = ls.length := hfit''.length_eq
   have hrelv : ValsRel w.inj us (H.Val.agg vsj).leaves := by

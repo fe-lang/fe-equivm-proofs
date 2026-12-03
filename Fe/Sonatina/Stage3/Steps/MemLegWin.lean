@@ -241,6 +241,35 @@ theorem exec_mload_leaf {e : HEnv} {st : H.State} {g l d off : Nat} {τ : Ty} {v
   cases hbd'
   exact hrest
 
+theorem stepInst_memzero (e : HEnv) (st : H.State) {g d off m : Nat}
+    (hg : e[g]? = some (.ptr d off)) (hr : st.range (.ptr d off) (32 * m) = some (.at d off)) :
+    H.stepInst c I e st (.base (.memzero (.var g) (.imm 256 (32 * m)))) =
+      .ok [] (st.writeBytes (.at d off) ⟨Array.replicate (32 * m) 0⟩) := by
+  simp [H.stepInst, evalOp_var', hg, H.evalOp, H.Val.isScalar, H.State.word, H.Val.word, hr]
+
+/-- Running a `memzero` of `m` leaves: the run goes on after the write of zero bytes. -/
+theorem exec_memzero_leaf {e : HEnv} {st : H.State} {g d off m : Nat} {blk : H.MemBlock}
+    {rest : List HStmt} {o' : BOut H.Val H.State H.Outcome}
+    (hg : e[g]? = some (.ptr d off)) (hm : 0 < m) (hb : st.blocks[d]? = some blk)
+    (hle : off + 32 * m ≤ blk.size) (hlt : off + 32 * m < 2 ^ 256)
+    (h : ExecBodyO (HLang c I) C e
+      (⟨[], .base (.memzero (.var g) (.imm 256 (32 * m)))⟩ :: rest) st o') :
+    ExecBodyO (HLang c I) C e rest (st.write (.at d off) (List.replicate (32 * m) (MByte.byte 0)))
+      o' := by
+  have hr : st.range (.ptr d off) (32 * m) = some (.at d off) :=
+    S11a.range_ptr hb rfl (by omega) hle hlt
+  have hs := stepInst_memzero (c := c) (I := I) e st hg hr
+  obtain ⟨vals, st₂, e₁, hi, hbd, hrest⟩ := exec_stmt_ok (c := c) (I := I) (by simp) (by simp)
+    (by simp) (.inl ⟨_, _, hs⟩) h
+  have hi' := hs.symm.trans hi
+  simp only [IRes.ok.injEq] at hi'
+  obtain ⟨rfl, rfl⟩ := hi'
+  have hbd' : H.bindVals c.structs e [] [] = some e₁ := hbd
+  rw [bindVals_nil] at hbd'
+  cases hbd'
+  rw [← writeBytes_replicate_zero]
+  exact hrest
+
 /-- A value read through an environment that binds one more id, none the operand names. -/
 theorem evalOp_insert_ne' (e : HEnv) {x : Nat} (v : H.Val) {o : Operand} (h : x ∉ o.ids) :
     H.evalOp (e.insert x v) o = H.evalOp e o := by
@@ -260,16 +289,82 @@ theorem mapM_evalOp_insert_ne (e : HEnv) {x : Nat} (v : H.Val) :
 
 /-! ## The statements of a window -/
 
+theorem copyWin_op_eq {T : Ty} {dst : Operand} {ren : Nat → Nat} {l : Leaf} {ls : List Leaf}
+    {o : Operand} {srcs : List LeafSrc} {s₁ s₂ : HStmt} {rest : List HStmt} :
+    copyWin T dst ren (l :: ls) (.op o :: srcs) (s₁ :: s₂ :: rest) =
+      match s₁.dsts with
+      | [(g, _)] =>
+        if [s₁, s₂] = storeStmts T dst l g (renOp ren o) then
+          (copyWin T dst ren ls srcs rest).map fun r => (g :: r.1, r.2.1, r.2.2)
+        else none
+      | _ => none := rfl
+
+theorem copyWin_snap_eq {T : Ty} {dst : Operand} {ren : Nat → Nat} {l : Leaf} {ls : List Leaf}
+    {sn : Nat} {srcs : List LeafSrc} {s₁ s₂ : HStmt} {rest : List HStmt} :
+    copyWin T dst ren (l :: ls) (.snap sn :: srcs) (s₁ :: s₂ :: rest) =
+      match s₁.dsts with
+      | [(g, _)] =>
+        if [s₁, s₂] = storeStmts T dst l g (.var sn) then
+          (copyWin T dst ren ls srcs rest).map fun r => (g :: r.1, r.2.1, r.2.2)
+        else none
+      | _ => none := rfl
+
+theorem copyWin_slot_eq {T : Ty} {dst : Operand} {ren : Nat → Nat} {l : Leaf} {ls : List Leaf}
+    {sl : Nat} {sT : Ty} {k : Nat} {leaf : Leaf} {srcs : List LeafSrc} {s₁ s₂ s₃ s₄ : HStmt}
+    {rest : List HStmt} :
+    copyWin T dst ren (l :: ls) (.slot sl sT k leaf :: srcs) (s₁ :: s₂ :: s₃ :: s₄ :: rest) =
+      match s₁.dsts, s₂.dsts, s₃.dsts with
+      | [(g₁, _)], [(ld, _)], [(g₂, _)] =>
+        if [s₁, s₂, s₃, s₄] = loadStmts sT sl leaf g₁ ld ++ storeStmts T dst l g₂ (.var ld) then
+          (copyWin T dst ren ls srcs rest).map fun r => (g₁ :: g₂ :: r.1, ld :: r.2.1, r.2.2)
+        else none
+      | _, _, _ => none := rfl
+
+theorem copyWin_zero_eq {T : Ty} {dst : Operand} {ren : Nat → Nat} {l : Leaf} {ls : List Leaf}
+    {n : Nat} {ty : Ty} {srcs : List LeafSrc} {s₁ s₂ : HStmt} {rest : List HStmt} :
+    copyWin T dst ren (l :: ls) (.zeroHead n ty :: srcs) (s₁ :: s₂ :: rest) =
+      match s₁.dsts with
+      | [(g, _)] =>
+        if [s₁, s₂] = zeroStmts T dst l g n && decide (0 < n) && decide (ty = l.ty) then
+          (copyWinZ T dst ren (n - 1) ls srcs rest).map fun r => (g :: r.1, r.2.1, r.2.2)
+        else none
+      | _ => none := rfl
+
+theorem copyWinZ_tails {T : Ty} {dst : Operand} {ren : Nat → Nat} :
+    ∀ (z : Nat) (ls : List Leaf) (srcs : List LeafSrc) (body : List HStmt)
+      (r : List Nat × List Nat × List HStmt), copyWinZ T dst ren z ls srcs body = some r →
+      z ≤ ls.length ∧ ∃ srcs', srcs = (ls.take z).map (fun l => LeafSrc.zeroTail l.ty) ++ srcs' ∧
+        copyWinZ T dst ren 0 (ls.drop z) srcs' body = some r
+  | 0, ls, srcs, body, r, h => ⟨Nat.zero_le _, srcs, by simp, by simpa using h⟩
+  | z + 1, [], srcs, body, r, h => by simp [copyWinZ] at h
+  | z + 1, l :: ls, srcs, body, r, h => by
+    cases srcs with
+    | nil => simp [copyWinZ] at h
+    | cons s srcs =>
+      cases s with
+      | zeroTail ty =>
+        simp only [copyWinZ] at h
+        by_cases hty : ty = l.ty
+        · rw [ite_eq_left hty] at h
+          obtain ⟨hz, srcs', hs, hr⟩ := copyWinZ_tails z ls srcs body r h
+          refine ⟨by simp; omega, srcs', ?_, by simpa using hr⟩
+          simp [hs, hty]
+        · rw [ite_eq_right hty] at h; simp at h
+      | op o => simp [copyWinZ] at h
+      | snap sn => simp [copyWinZ] at h
+      | slot sl sT k leaf => simp [copyWinZ] at h
+      | zeroHead n ty => simp [copyWinZ] at h
+
 theorem copyWin_nil_inv {T : Ty} {dst : Operand} {ren : Nat → Nat} {srcs : List LeafSrc}
     {body : List HStmt} {gs lds : List Nat} {rest : List HStmt}
     (h : copyWin T dst ren [] srcs body = some (gs, lds, rest)) :
     srcs = [] ∧ gs = [] ∧ lds = [] ∧ rest = body := by
   cases srcs with
   | nil =>
-    simp only [copyWin, Option.some.injEq, Prod.mk.injEq] at h
+    simp only [copyWin, copyWinZ, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl, rfl⟩ := h
     exact ⟨rfl, rfl, rfl, rfl⟩
-  | cons s srcs => simp [copyWin] at h
+  | cons s srcs => simp [copyWin, copyWinZ] at h
 
 theorem copyWin_op_inv {T : Ty} {dst : Operand} {ren : Nat → Nat} {l : Leaf} {ls : List Leaf}
     {o : Operand} {srcs : List LeafSrc} {body : List HStmt} {gs lds : List Nat}
@@ -278,12 +373,12 @@ theorem copyWin_op_inv {T : Ty} {dst : Operand} {ren : Nat → Nat} {l : Leaf} {
     ∃ g gs' body₂, body = storeStmts T dst l g (renOp ren o) ++ body₂ ∧ gs = g :: gs' ∧
       copyWin T dst ren ls srcs body₂ = some (gs', lds, rest) := by
   cases body with
-  | nil => simp [copyWin] at h
+  | nil => simp [copyWin, copyWinZ] at h
   | cons s₁ body =>
     cases body with
-    | nil => simp [copyWin] at h
+    | nil => simp [copyWin, copyWinZ] at h
     | cons s₂ body₂ =>
-      simp only [copyWin] at h
+      rw [copyWin_op_eq] at h
       rcases hd : s₁.dsts with _ | ⟨⟨g, ty⟩, _ | ⟨_, _⟩⟩
       · rw [hd] at h; simp at h
       · rw [hd] at h
@@ -308,12 +403,12 @@ theorem copyWin_snap_inv {T : Ty} {dst : Operand} {ren : Nat → Nat} {l : Leaf}
     ∃ g gs' body₂, body = storeStmts T dst l g (.var sn) ++ body₂ ∧ gs = g :: gs' ∧
       copyWin T dst ren ls srcs body₂ = some (gs', lds, rest) := by
   cases body with
-  | nil => simp [copyWin] at h
+  | nil => simp [copyWin, copyWinZ] at h
   | cons s₁ body =>
     cases body with
-    | nil => simp [copyWin] at h
+    | nil => simp [copyWin, copyWinZ] at h
     | cons s₂ body₂ =>
-      simp only [copyWin] at h
+      rw [copyWin_snap_eq] at h
       rcases hd : s₁.dsts with _ | ⟨⟨g, ty⟩, _ | ⟨_, _⟩⟩
       · rw [hd] at h; simp at h
       · rw [hd] at h
@@ -339,18 +434,18 @@ theorem copyWin_slot_inv {T : Ty} {dst : Operand} {ren : Nat → Nat} {l : Leaf}
         storeStmts T dst l g₂ (.var ld) ++ body₂ ∧ gs = g₁ :: g₂ :: gs' ∧ lds = ld :: lds' ∧
       copyWin T dst ren ls srcs body₂ = some (gs', lds', rest) := by
   cases body with
-  | nil => simp [copyWin] at h
+  | nil => simp [copyWin, copyWinZ] at h
   | cons s₁ body =>
   cases body with
-  | nil => simp [copyWin] at h
+  | nil => simp [copyWin, copyWinZ] at h
   | cons s₂ body =>
   cases body with
-  | nil => simp [copyWin] at h
+  | nil => simp [copyWin, copyWinZ] at h
   | cons s₃ body =>
   cases body with
-  | nil => simp [copyWin] at h
+  | nil => simp [copyWin, copyWinZ] at h
   | cons s₄ body₂ =>
-    simp only [copyWin] at h
+    rw [copyWin_slot_eq] at h
     obtain ⟨d₁, hd₁⟩ : ∃ d₁, s₁.dsts = d₁ := ⟨_, rfl⟩
     obtain ⟨d₂, hd₂⟩ : ∃ d₂, s₂.dsts = d₂ := ⟨_, rfl⟩
     obtain ⟨d₃, hd₃⟩ : ∃ d₃, s₃.dsts = d₃ := ⟨_, rfl⟩
@@ -369,22 +464,75 @@ theorem copyWin_slot_inv {T : Ty} {dst : Operand} {ren : Nat → Nat} {l : Leaf}
         rfl
     · rw [ite_eq_right hs] at h; simp at h
 
+theorem copyWin_zero_inv {T : Ty} {dst : Operand} {ren : Nat → Nat} {l : Leaf} {ls : List Leaf}
+    {n : Nat} {ty : Ty} {srcs : List LeafSrc} {body : List HStmt} {gs lds : List Nat}
+    {rest : List HStmt}
+    (h : copyWin T dst ren (l :: ls) (.zeroHead n ty :: srcs) body = some (gs, lds, rest)) :
+    ∃ g gs' body₂ srcs', body = zeroStmts T dst l g n ++ body₂ ∧ gs = g :: gs' ∧ 0 < n ∧
+      ty = l.ty ∧ n - 1 ≤ ls.length ∧
+      srcs = (ls.take (n - 1)).map (fun l' => LeafSrc.zeroTail l'.ty) ++ srcs' ∧
+      copyWin T dst ren (ls.drop (n - 1)) srcs' body₂ = some (gs', lds, rest) := by
+  cases body with
+  | nil => simp [copyWin, copyWinZ] at h
+  | cons s₁ body =>
+    cases body with
+    | nil => simp [copyWin, copyWinZ] at h
+    | cons s₂ body₂ =>
+      rw [copyWin_zero_eq] at h
+      rcases hd : s₁.dsts with _ | ⟨⟨g, ty'⟩, _ | ⟨_, _⟩⟩
+      · rw [hd] at h; simp at h
+      · rw [hd] at h
+        simp only at h
+        by_cases hc : ([s₁, s₂] = zeroStmts T dst l g n && decide (0 < n) && decide (ty = l.ty)) = true
+        · rw [ite_eq_left hc] at h
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+          obtain ⟨⟨hs, hn⟩, hty⟩ := hc
+          rcases hr : copyWinZ T dst ren (n - 1) ls srcs body₂ with _ | ⟨gs', lds', rest'⟩
+          · rw [hr] at h; simp at h
+          · rw [hr] at h
+            simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl, rfl⟩ := h
+            obtain ⟨hz, srcs', hsrcs, hr'⟩ := copyWinZ_tails (n - 1) ls srcs body₂ _ hr
+            refine ⟨g, gs', body₂, srcs', ?_, rfl, hn, hty, hz, hsrcs, hr'⟩
+            rw [← hs]
+            rfl
+        · rw [ite_eq_right hc] at h; simp at h
+      · rw [hd] at h; simp at h
+
 /-! ## What a source gives -/
+
+/-- The zero a scalar leaf of this type has: `zero.T` of a leaf is this. -/
+def zeroLeaf : Ty → H.Val
+  | .int n => .int n 0
+  | _ => .int 256 0
+
+theorem zeroLeaf_cells (ty : Ty) : (zeroLeaf ty).cells = List.replicate 32 (MByte.byte 0) := by
+  cases ty <;> simp only [zeroLeaf] <;> exact cells_int_zero _
+
+theorem zeroLeaf_scalar (ty : Ty) : (zeroLeaf ty).isScalar = true := by
+  cases ty <;> simp [zeroLeaf, H.Val.isScalar]
+
+theorem zeroLeaf_fits {ty : Ty} (h : Ty.value ty = true) : (zeroLeaf ty).fits ty = true := by
+  cases ty <;> simp_all [zeroLeaf, H.Val.fits, Ty.value]
 
 /-- A source of a window is well-formed: a slot source reads leaf `k` of the layout of its type. -/
 def LeafSrc.Ok (structs : List (String × List Ty)) : LeafSrc → Prop
   | .op _ => True
   | .snap _ => True
   | .slot _ sT k leaf => ∃ ls, aggLayout structs sT = some ls ∧ ls[k]? = some leaf
+  | .zeroHead _ _ => True
+  | .zeroTail _ => True
 
 /-- The ids a source reads (the operand renamed, or the slot). -/
 def LeafSrc.ids (ren : Nat → Nat) : LeafSrc → List Nat
   | .op o => (renOp ren o).ids
   | .snap l => [l]
   | .slot sl .. => [sl]
+  | .zeroHead .. => []
+  | .zeroTail _ => []
 
 /-- What a source gives, in the environment and state where the window starts: an operand's value
-    (renamed), or a value that fits, whose cells are leaf `k` of a slot. -/
+    (renamed), or a value that fits, whose cells are leaf `k` of a slot, or the zero of a leaf. -/
 inductive SrcAt (ren : Nat → Nat) (e : HEnv) (st : H.State) : LeafSrc → H.Val → Prop
   | op {o : Operand} {u : H.Val} : H.evalOp e (renOp ren o) = some u → SrcAt ren e st (.op o) u
   | snap {l : Nat} {u : H.Val} : e[l]? = some u → SrcAt ren e st (.snap l) u
@@ -392,6 +540,8 @@ inductive SrcAt (ren : Nat → Nat) (e : HEnv) (st : H.State) : LeafSrc → H.Va
       e[sl]? = some (.ptr b' 0) → st.blocks[b']? = some bs → 32 * k + 32 ≤ bs.size →
       32 * k + 32 < 2 ^ 256 → st.cellsAt b' (32 * k) 32 = u.cells → u.fits leaf.ty = true →
       Ty.value leaf.ty = true → SrcAt ren e st (.slot sl sT k leaf) u
+  | zeroHead {n : Nat} {ty : Ty} : SrcAt ren e st (.zeroHead n ty) (zeroLeaf ty)
+  | zeroTail {ty : Ty} : SrcAt ren e st (.zeroTail ty) (zeroLeaf ty)
 
 theorem SrcAt.slot_inv {ren : Nat → Nat} {e : HEnv} {st : H.State} {sl : Nat} {sT : Ty} {k : Nat}
     {leaf : Leaf} {u : H.Val} (h : SrcAt ren e st (.slot sl sT k leaf) u) :
@@ -407,12 +557,35 @@ def SrcPre (ren : Nat → Nat) (e : HEnv) (st : H.State) : LeafSrc → Prop
   | .op _ => True
   | .snap _ => True
   | .slot sl sT k leaf => ∃ u, SrcAt ren e st (.slot sl sT k leaf) u
+  | .zeroHead .. => True
+  | .zeroTail _ => True
 
 /-- A slot source is not in the destination's block. -/
 def SrcDisj (d : Nat) (e : HEnv) : LeafSrc → Prop
-  | .op _ => True
-  | .snap _ => True
   | .slot sl .. => ∀ b', e[sl]? = some (.ptr b' 0) → b' ≠ d
+  | _ => True
+
+/-- A slot source that fills leaf `q` of the destination (a block `d`, the window at the offset
+    `off`) is not in the destination's block, or is the same leaf of the same slot: the copy of an
+    aggregate onto itself writes what is there. -/
+def SrcDisjAt (d off q : Nat) (e : HEnv) : LeafSrc → Prop
+  | .slot sl _ k _ => ∀ b', e[sl]? = some (.ptr b' 0) → b' ≠ d ∨ (off = 0 ∧ k = q)
+  | _ => True
+
+/-- `SrcDisjAt` of the sources of the leaves `q`, `q + 1`, … -/
+def SrcsDisj (d off : Nat) (e : HEnv) : Nat → List LeafSrc → Prop
+  | _, [] => True
+  | q, s :: ss => SrcDisjAt d off q e s ∧ SrcsDisj d off e (q + 1) ss
+
+theorem SrcsDisj.of_forall {d off : Nat} {e : HEnv} {srcs : List LeafSrc}
+    (h : ∀ s ∈ srcs, SrcDisj d e s) : ∀ q, SrcsDisj d off e q srcs := by
+  induction srcs with
+  | nil => intro q; trivial
+  | cons s ss ih =>
+    intro q
+    refine ⟨?_, ih (fun s' hs' => h s' (List.mem_cons_of_mem _ hs')) (q + 1)⟩
+    have := h s (List.mem_cons_self ..)
+    cases s <;> first | trivial | exact fun b' hb' => .inl (this b' hb')
 
 theorem SrcAt.unique {ren : Nat → Nat} {e : HEnv} {st : H.State} {s : LeafSrc} {u u' : H.Val}
     (h : SrcAt ren e st s u) (h' : SrcAt ren e st s u') : u = u' := by
@@ -432,6 +605,8 @@ theorem SrcAt.unique {ren : Nat → Nat} {e : HEnv} {st : H.State} {s : LeafSrc}
     have hb : b₁ = b₂ := by simpa using he₂
     subst hb
     exact Option.some.inj ((H.load_of_cells hc₁ hf₁ hv).symm.trans (H.load_of_cells hc₂ hf₂ hv))
+  | zeroHead n ty => cases h; cases h'; rfl
+  | zeroTail ty => cases h; cases h'; rfl
 
 theorem SrcAt.frame {ren : Nat → Nat} {d : Nat} {e e₁ : HEnv} {st st₁ : H.State} {s : LeafSrc}
     {u : H.Val} (h : SrcAt ren e st s u) (hdj : SrcDisj d e s)
@@ -460,6 +635,71 @@ theorem SrcAt.frame {ren : Nat → Nat} {d : Nat} {e e₁ : HEnv} {st st₁ : H.
     refine .slot ?_ (by rw [hst _ hne]; exact hbs) hle hlt ?_ hf hv
     · rw [he sl (by simp [LeafSrc.ids])]; exact hsl
     · rw [cellsAt_congr (hst _ hne)]; exact hc
+  | zeroHead n ty => cases h; exact .zeroHead
+  | zeroTail ty => cases h; exact .zeroTail
+
+/-- What a source gives after a write of one leaf's cells at the leaf `k₀` of the destination, a
+    block `d` the window starts at `off` in, when the source is for a later leaf `q`: it gives the
+    same value (a source in another block is not touched; the same leaf of the same slot is a
+    different leaf of it). -/
+theorem SrcAt.write_frame {ren : Nat → Nat} {d off k₀ m q : Nat} {e e₁ : HEnv} {st : H.State}
+    {s : LeafSrc} {u : H.Val} {cs : List MByte} {blk : H.MemBlock}
+    (h : SrcAt ren e st s u) (hdj : SrcDisjAt d off q e s) (hq : k₀ + m ≤ q)
+    (he : ∀ x ∈ s.ids ren, e₁[x]? = e[x]?) (hbl : st.blocks[d]? = some blk)
+    (hcs : cs.length = 32 * m) :
+    SrcAt ren e₁ (st.write (.at d (off + 32 * k₀)) cs) s u := by
+  cases s with
+  | op o =>
+    cases h with
+    | op hv =>
+      refine .op ?_
+      rw [← hv]
+      cases o with
+      | var x =>
+        have := he (ren x) (by simp [LeafSrc.ids, renOp, Operand.ids])
+        simpa [renOp, H.evalOp] using this
+      | imm b n => rfl
+  | snap l =>
+    cases h with
+    | snap hv =>
+      refine .snap ?_
+      rw [he l (by simp [LeafSrc.ids])]
+      exact hv
+  | slot sl sT k leaf =>
+    obtain ⟨b', bs, hsl, hbs, hle, hlt, hc, hf, hv⟩ := h.slot_inv
+    have hsl' : e₁[sl]? = some (.ptr b' 0) := by
+      rw [he sl (by simp [LeafSrc.ids])]; exact hsl
+    rcases hdj b' hsl with hne | ⟨hoff, hk⟩
+    · exact .slot hsl' (by rw [write_blocks_get?_ne st _ hne]; exact hbs) hle hlt
+        (by rw [cellsAt_congr (write_blocks_get?_ne st _ hne)]; exact hc) hf hv
+    · subst hoff
+      subst hk
+      by_cases hbd : b' = d
+      · subst hbd
+        rw [hbl] at hbs
+        cases hbs
+        obtain ⟨blk', hblk', hsz', -⟩ := write_size_get st b' (0 + 32 * k₀) cs hbl
+        refine .slot hsl' hblk' (by rw [hsz']; exact hle) hlt ?_ hf hv
+        rw [← hc]
+        exact cellsAt_write_disjoint st (Array.getElem?_eq_some_iff.mp hbl).1 cs (by omega)
+      · exact .slot hsl' (by rw [write_blocks_get?_ne st _ hbd]; exact hbs) hle hlt
+          (by rw [cellsAt_congr (write_blocks_get?_ne st _ hbd)]; exact hc) hf hv
+  | zeroHead n ty => cases h; exact .zeroHead
+  | zeroTail ty => cases h; exact .zeroTail
+
+theorem SrcPre.write_frame {ren : Nat → Nat} {d off k₀ m q : Nat} {e e₁ : HEnv} {st : H.State}
+    {s : LeafSrc} {cs : List MByte} {blk : H.MemBlock} (h : SrcPre ren e st s)
+    (hdj : SrcDisjAt d off q e s) (hq : k₀ + m ≤ q) (he : ∀ x ∈ s.ids ren, e₁[x]? = e[x]?)
+    (hbl : st.blocks[d]? = some blk) (hcs : cs.length = 32 * m) :
+    SrcPre ren e₁ (st.write (.at d (off + 32 * k₀)) cs) s := by
+  cases s with
+  | op o => trivial
+  | snap l => trivial
+  | slot sl sT k leaf =>
+    obtain ⟨u, hu⟩ := h
+    exact ⟨u, hu.write_frame hdj hq he hbl hcs⟩
+  | zeroHead n ty => trivial
+  | zeroTail ty => trivial
 
 theorem SrcPre.frame {ren : Nat → Nat} {d : Nat} {e e₁ : HEnv} {st st₁ : H.State} {s : LeafSrc}
     (h : SrcPre ren e st s) (hdj : SrcDisj d e s) (he : ∀ x ∈ s.ids ren, e₁[x]? = e[x]?)
@@ -470,6 +710,8 @@ theorem SrcPre.frame {ren : Nat → Nat} {d : Nat} {e e₁ : HEnv} {st st₁ : H
   | slot sl sT k leaf =>
     obtain ⟨u, hu⟩ := h
     exact ⟨u, hu.frame hdj he hst⟩
+  | zeroHead n ty => trivial
+  | zeroTail ty => trivial
 
 theorem SrcDisj.frame {ren : Nat → Nat} {d : Nat} {e e₁ : HEnv} {s : LeafSrc}
     (h : SrcDisj d e s) (he : ∀ x ∈ s.ids ren, e₁[x]? = e[x]?) : SrcDisj d e₁ s := by
@@ -481,6 +723,175 @@ theorem SrcDisj.frame {ren : Nat → Nat} {d : Nat} {e e₁ : HEnv} {s : LeafSrc
     apply h
     rw [← he sl (by simp [LeafSrc.ids])]
     exact hb'
+  | zeroHead n ty => trivial
+  | zeroTail ty => trivial
+
+theorem SrcsDisj.frame {ren : Nat → Nat} {d off : Nat} {e e₁ : HEnv} :
+    ∀ {q : Nat} {srcs : List LeafSrc}, SrcsDisj d off e q srcs →
+      (∀ s ∈ srcs, ∀ x ∈ s.ids ren, e₁[x]? = e[x]?) → SrcsDisj d off e₁ q srcs
+  | q, [], _, _ => trivial
+  | q, s :: ss, h, he => by
+    refine ⟨?_, SrcsDisj.frame (ren := ren) h.2 (fun s' hs' => he s' (List.mem_cons_of_mem _ hs'))⟩
+    cases s with
+    | slot sl sT k leaf =>
+      intro b' hb'
+      apply h.1 b'
+      rw [← he (.slot sl sT k leaf) (List.mem_cons_self ..) sl (by simp [LeafSrc.ids])]
+      exact hb'
+    | op o => trivial
+    | snap l => trivial
+    | zeroHead n ty => trivial
+    | zeroTail ty => trivial
+
+
+/-- The sources of the leaves `q`, `q + 1`, … of a window: each is well-formed and readable, and is
+    not in the destination's block, or is the same leaf of the same slot. -/
+def SrcsPre (structs : List (String × List Ty)) (ren : Nat → Nat) (e : HEnv) (st : H.State)
+    (d off : Nat) : Nat → List LeafSrc → Prop
+  | _, [] => True
+  | q, s :: ss => s.Ok structs ∧ SrcPre ren e st s ∧ SrcDisjAt d off q e s ∧
+      SrcsPre structs ren e st d off (q + 1) ss
+
+theorem SrcsPre.of_forall {structs : List (String × List Ty)} {ren : Nat → Nat} {e : HEnv}
+    {st : H.State} {d off : Nat} {srcs : List LeafSrc}
+    (h : ∀ s ∈ srcs, s.Ok structs ∧ SrcPre ren e st s ∧ SrcDisj d e s) :
+    ∀ q, SrcsPre structs ren e st d off q srcs := by
+  induction srcs with
+  | nil => intro q; trivial
+  | cons s ss ih =>
+    intro q
+    obtain ⟨hok, hpre, hdj⟩ := h s (List.mem_cons_self ..)
+    refine ⟨hok, hpre, ?_, ih (fun s' hs' => h s' (List.mem_cons_of_mem _ hs')) (q + 1)⟩
+    cases s <;> first | trivial | exact fun b' hb' => .inl (hdj b' hb')
+
+theorem SrcsPre.append {structs : List (String × List Ty)} {ren : Nat → Nat} {e : HEnv}
+    {st : H.State} {d off : Nat} {xs ys : List LeafSrc} :
+    ∀ {q : Nat}, SrcsPre structs ren e st d off q (xs ++ ys) →
+      SrcsPre structs ren e st d off (q + xs.length) ys := by
+  induction xs with
+  | nil => intro q h; simpa using h
+  | cons x xs ih =>
+    intro q h
+    have := ih (q := q + 1) h.2.2.2
+    rwa [show q + 1 + xs.length = q + (x :: xs).length by rw [List.length_cons]; omega] at this
+
+/-- The sources of the later leaves are read as before after the write of the cells of `m` leaves
+    at the leaf `k₀`, and a change of the environment they do not read. -/
+theorem SrcsPre.write_frame {structs : List (String × List Ty)} {ren : Nat → Nat}
+    {d off k₀ m : Nat} {e e₁ : HEnv} {st : H.State} {cs : List MByte} {blk : H.MemBlock}
+    (hbl : st.blocks[d]? = some blk) (hcs : cs.length = 32 * m) {srcs : List LeafSrc} :
+    ∀ {q : Nat}, SrcsPre structs ren e st d off q srcs → k₀ + m ≤ q →
+      (∀ s ∈ srcs, ∀ x ∈ s.ids ren, e₁[x]? = e[x]?) →
+      SrcsPre structs ren e₁ (st.write (.at d (off + 32 * k₀)) cs) d off q srcs := by
+  induction srcs with
+  | nil => intro q _ _ _; trivial
+  | cons s ss ih =>
+    intro q h hq he
+    have hes : ∀ x ∈ s.ids ren, e₁[x]? = e[x]? := he s (List.mem_cons_self ..)
+    refine ⟨h.1, h.2.1.write_frame h.2.2.1 hq hes hbl hcs, ?_,
+      ih h.2.2.2 (by omega) (fun s' hs' => he s' (List.mem_cons_of_mem _ hs'))⟩
+    have hdj := h.2.2.1
+    cases s with
+    | slot sl sT k leaf =>
+      intro b' hb'
+      apply hdj b'
+      rw [← hes sl (by simp [LeafSrc.ids])]
+      exact hb'
+    | op o => trivial
+    | snap l => trivial
+    | zeroHead n ty => trivial
+    | zeroTail ty => trivial
+
+/-- What the sources gave after the write is what they gave before it. -/
+theorem SrcsPre.unframe {structs : List (String × List Ty)} {ren : Nat → Nat}
+    {d off k₀ m : Nat} {e e₁ : HEnv} {st : H.State} {cs : List MByte} {blk : H.MemBlock}
+    (hbl : st.blocks[d]? = some blk) (hcs : cs.length = 32 * m) {srcs : List LeafSrc}
+    {us : List H.Val} :
+    ∀ {q : Nat}, SrcsPre structs ren e st d off q srcs → k₀ + m ≤ q →
+      (∀ s ∈ srcs, ∀ x ∈ s.ids ren, e₁[x]? = e[x]?) →
+      List.Forall₂ (SrcAt ren e₁ (st.write (.at d (off + 32 * k₀)) cs)) srcs us →
+      List.Forall₂ (SrcAt ren e st) srcs us := by
+  induction srcs generalizing us with
+  | nil => intro q _ _ _ hf; cases hf; exact .nil
+  | cons s ss ih =>
+    intro q h hq he hf
+    cases hf with
+    | cons hu hus =>
+      refine .cons ?_ (ih h.2.2.2 (by omega)
+        (fun s' hs' => he s' (List.mem_cons_of_mem _ hs')) hus)
+      have hes : ∀ x ∈ s.ids ren, e₁[x]? = e[x]? := he s (List.mem_cons_self ..)
+      cases s with
+      | op o =>
+        cases hu with
+        | op hv =>
+          refine .op ?_
+          rw [← hv]
+          cases o with
+          | var x =>
+            have := hes (ren x) (by simp [LeafSrc.ids, renOp, Operand.ids])
+            simpa [renOp, H.evalOp] using this.symm
+          | imm b n => rfl
+      | snap l =>
+        cases hu with
+        | snap hv => exact .snap (by rw [← hes l (by simp [LeafSrc.ids])]; exact hv)
+      | slot sl sT k leaf =>
+        obtain ⟨u₀, hu₀⟩ := h.2.1
+        have h₁ := hu₀.write_frame (cs := cs) (k₀ := k₀) (m := m) (e₁ := e₁) h.2.2.1 hq hes hbl hcs
+        rw [SrcAt.unique h₁ hu] at hu₀
+        exact hu₀
+      | zeroHead n ty => cases hu; exact .zeroHead
+      | zeroTail ty => cases hu; exact .zeroTail
+
+theorem forall₂_append' {α β : Type} {R : α → β → Prop} {as cs : List α} {bs ds : List β}
+    (h₁ : List.Forall₂ R as bs) (h₂ : List.Forall₂ R cs ds) :
+    List.Forall₂ R (as ++ cs) (bs ++ ds) := by
+  induction h₁ with
+  | nil => simpa using h₂
+  | cons hr _ ih => simpa using List.Forall₂.cons hr ih
+
+theorem forall₂_zeroTails {ren : Nat → Nat} {e : HEnv} {st : H.State} :
+    ∀ ls : List Leaf, List.Forall₂ (SrcAt ren e st) (ls.map fun l => LeafSrc.zeroTail l.ty)
+      (ls.map fun l => zeroLeaf l.ty)
+  | [] => .nil
+  | l :: ls => .cons .zeroTail (forall₂_zeroTails ls)
+
+theorem forall₂_zeros_fit : ∀ (ls₁ ls₂ : List Leaf) (us : List H.Val),
+    (∀ l ∈ ls₁, Ty.value l.ty = true) → List.Forall₂ (fun (u : H.Val) (l : Leaf) =>
+      u.fits l.ty = true) us ls₂ →
+    List.Forall₂ (fun (u : H.Val) (l : Leaf) => u.fits l.ty = true)
+      ((ls₁.map fun l => zeroLeaf l.ty) ++ us) (ls₁ ++ ls₂)
+  | [], _, _, _, h => by simpa using h
+  | l :: ls₁, ls₂, us, hv, h => by
+    exact .cons (zeroLeaf_fits (hv l (List.mem_cons_self ..)))
+      (forall₂_zeros_fit ls₁ ls₂ us (fun x hx => hv x (List.mem_cons_of_mem _ hx)) h)
+
+theorem writeLeaves_append (b : Nat) : ∀ (xs ys : List H.Val) (st : H.State) (o : Nat),
+    writeLeaves st b o (xs ++ ys) = writeLeaves (writeLeaves st b o xs) b (o + 32 * xs.length) ys
+  | [], ys, st, o => by simp [writeLeaves]
+  | x :: xs, ys, st, o => by
+    simp only [List.cons_append, writeLeaves, List.length_cons]
+    rw [writeLeaves_append b xs ys _ (o + 32), show o + 32 + 32 * xs.length = o + 32 * (xs.length + 1) by
+      omega]
+
+theorem cellsAll_zeros : ∀ ls : List Leaf, H.Val.cellsAll (ls.map fun l => zeroLeaf l.ty) =
+    List.replicate (32 * ls.length) (MByte.byte 0)
+  | [] => rfl
+  | l :: ls => by
+    simp only [List.map_cons, H.Val.cellsAll, List.length_cons]
+    rw [zeroLeaf_cells, cellsAll_zeros ls, show 32 * (ls.length + 1) = 32 + 32 * ls.length by omega,
+      List.replicate_add]
+
+/-- The leaf stores of the zeros of leaves are one write of zero bytes. -/
+theorem writeLeaves_zeros (b : Nat) (l : Leaf) (ls : List Leaf) (st : H.State) (o : Nat) :
+    writeLeaves st b o ((l :: ls).map fun l' => zeroLeaf l'.ty) =
+      st.write (.at b o) (List.replicate (32 * (ls.length + 1)) (MByte.byte 0)) := by
+  have := writeLeaves_eq b (zeroLeaf l.ty) (ls.map fun l' => zeroLeaf l'.ty) st o (by
+    intro w hw
+    simp only [List.mem_cons, List.mem_map] at hw
+    rcases hw with rfl | ⟨l', -, rfl⟩ <;> exact zeroLeaf_scalar _)
+  have h2 := cellsAll_zeros (l :: ls)
+  simp only [List.map_cons, List.length_cons] at this h2 ⊢
+  rw [this, h2]
 
 theorem forall₂_dep {α β : Type} {R S : α → β → Prop} {l₁ : List α} {l₂ : List β}
     (h : List.Forall₂ R l₁ l₂) (f : ∀ a ∈ l₁, ∀ b, R a b → S a b) : List.Forall₂ S l₁ l₂ := by
@@ -547,7 +958,7 @@ theorem copyWin_run {T : Ty} {dst : Operand} {ren : Nat → Nat} {d off : Nat} :
     H.evalOp e dst = some (.ptr d off) →
     (∀ i l, ls[i]? = some l → Ty.value l.ty = true ∧
       gepOffset c.structs (H.Val.word fun _ => 0) (.ptr T) l.vals = some (32 * (k₀ + i))) →
-    (∀ s ∈ srcs, s.Ok c.structs ∧ SrcPre ren e st s ∧ SrcDisj d e s) →
+    SrcsPre c.structs ren e st d off k₀ srcs →
     st.blocks[d]? = some blk → off + 32 * (k₀ + ls.length) ≤ blk.size →
     off + 32 * (k₀ + ls.length) < 2 ^ 256 →
     (∀ x ∈ gs ++ lds, x ∉ dst.ids ∧ ∀ s ∈ srcs, x ∉ s.ids ren) → (∀ g ∈ gs, g ∉ lds) →
@@ -559,7 +970,7 @@ theorem copyWin_run {T : Ty} {dst : Operand} {ren : Nat → Nat} {d off : Nat} :
     obtain ⟨rfl, rfl, rfl, rfl⟩ := copyWin_nil_inv hw
     exact ⟨[], e, .nil, .nil, fun _ _ => rfl, by simpa [writeLeaves] using h⟩
   | l :: ls, [], k₀, body, gs, lds, rest, e, st, blk, o', hw, _, _, _, _, _, _, _, _, h => by
-    simp [copyWin] at hw
+    simp [copyWin, copyWinZ] at hw
   | l :: ls, .op o :: srcs, k₀, body, gs, lds, rest, e, st, blk, o', hw, hb, hlay, hsrc, hbl, hle,
       hlt, hfr, hdis, h => by
     obtain ⟨g, gs', body₂, hbody, rfl, hw'⟩ := copyWin_op_inv hw
@@ -582,8 +993,7 @@ theorem copyWin_run {T : Ty} {dst : Operand} {ren : Nat → Nat} {d off : Nat} :
       (by omega) (by omega) h₁
     rw [evalOp_insert_ne' e _ (hgn.2 (.op o) (List.mem_cons_self ..))] at hy
     obtain ⟨blk₁, hbl₁, hsz₁, -⟩ := write_size_get st d (off + 32 * k₀) y.cells hbl
-    have hst₁ : ∀ b', b' ≠ d → (st.write (.at d (off + 32 * k₀)) y.cells).blocks[b']? =
-        st.blocks[b']? := fun b' hne => write_blocks_get?_ne st _ hne
+    have hcs : y.cells.length = 32 * 1 := by rw [H.cells_length y (H.Val.isScalar_of_fits hfy)]
     have hbase₁ : H.evalOp (e.insert g (.ptr d (off + 32 * k₀))) dst = some (.ptr d off) := by
       rw [evalOp_insert_ne' e _ hgn.1]; exact hb
     have hfsrc : ∀ s' ∈ srcs, ∀ x ∈ s'.ids ren, g ≠ x := fun s' hs' x hx hh =>
@@ -594,22 +1004,16 @@ theorem copyWin_run {T : Ty} {dst : Operand} {ren : Nat → Nat} {d off : Nat} :
       (fun i l' hi => by
         have := hlay (i + 1) l' (by simpa using hi)
         rwa [show k₀ + (i + 1) = k₀ + 1 + i by omega] at this)
-      (fun s' hs' =>
-        have hs'' := hsrc s' (List.mem_cons_of_mem _ hs')
-        ⟨hs''.1, hs''.2.1.frame hs''.2.2 (fun x hx => insert_get_ne' (hfsrc s' hs' x hx)) hst₁,
-          hs''.2.2.frame (ren := ren) (fun x hx => insert_get_ne' (hfsrc s' hs' x hx))⟩)
+      (hsrc.2.2.2.write_frame hbl hcs (by omega)
+        (fun s' hs' x hx => insert_get_ne' (hfsrc s' hs' x hx)))
       hbl₁ (by rw [hsz₁]; omega) (by omega)
       (fun x hx => by
         have := hfr x (mem_cons_left g hx)
         exact ⟨this.1, fun s' hs' => this.2 s' (List.mem_cons_of_mem _ hs')⟩)
       (fun g' hg' => hdis g' (List.mem_cons_of_mem _ hg')) h₂
     refine ⟨y :: us', e₂, .cons hfy hfit', .cons (.op hy) ?_, fun x hx => ?_, ?_⟩
-    · refine forall₂_dep hsrc' (fun s' hs' u' hu' => hu'.frame
-        ((hsrc s' (List.mem_cons_of_mem _ hs')).2.2.frame (ren := ren)
-          (fun x hx => insert_get_ne' (hfsrc s' hs' x hx)))
-        (fun x hx => ?_) (fun b' hne => ?_))
-      · exact (insert_get_ne' (hfsrc s' hs' x hx)).symm
-      · exact (hst₁ b' hne).symm
+    · exact SrcsPre.unframe hbl hcs hsrc.2.2.2 (by omega)
+        (fun s' hs' x hx => insert_get_ne' (hfsrc s' hs' x hx)) hsrc'
     · have hx1 : x ∉ gs' ++ lds := fun hm => hx (mem_cons_left g hm)
       have hxg : g ≠ x := fun hh => hx (List.mem_append_left _ (by rw [← hh]; exact List.mem_cons_self ..))
       rw [he₂ x hx1, insert_get_ne' hxg]
@@ -641,8 +1045,7 @@ theorem copyWin_run {T : Ty} {dst : Operand} {ren : Nat → Nat} {d off : Nat} :
       (by omega) (by omega) h₁
     rw [evalOp_insert_ne' e _ (hgn.2 (.snap sn) (List.mem_cons_self ..))] at hy
     obtain ⟨blk₁, hbl₁, hsz₁, -⟩ := write_size_get st d (off + 32 * k₀) y.cells hbl
-    have hst₁ : ∀ b', b' ≠ d → (st.write (.at d (off + 32 * k₀)) y.cells).blocks[b']? =
-        st.blocks[b']? := fun b' hne => write_blocks_get?_ne st _ hne
+    have hcs : y.cells.length = 32 * 1 := by rw [H.cells_length y (H.Val.isScalar_of_fits hfy)]
     have hbase₁ : H.evalOp (e.insert g (.ptr d (off + 32 * k₀))) dst = some (.ptr d off) := by
       rw [evalOp_insert_ne' e _ hgn.1]; exact hb
     have hfsrc : ∀ s' ∈ srcs, ∀ x ∈ s'.ids ren, g ≠ x := fun s' hs' x hx hh =>
@@ -653,22 +1056,16 @@ theorem copyWin_run {T : Ty} {dst : Operand} {ren : Nat → Nat} {d off : Nat} :
       (fun i l' hi => by
         have := hlay (i + 1) l' (by simpa using hi)
         rwa [show k₀ + (i + 1) = k₀ + 1 + i by omega] at this)
-      (fun s' hs' =>
-        have hs'' := hsrc s' (List.mem_cons_of_mem _ hs')
-        ⟨hs''.1, hs''.2.1.frame hs''.2.2 (fun x hx => insert_get_ne' (hfsrc s' hs' x hx)) hst₁,
-          hs''.2.2.frame (ren := ren) (fun x hx => insert_get_ne' (hfsrc s' hs' x hx))⟩)
+      (hsrc.2.2.2.write_frame hbl hcs (by omega)
+        (fun s' hs' x hx => insert_get_ne' (hfsrc s' hs' x hx)))
       hbl₁ (by rw [hsz₁]; omega) (by omega)
       (fun x hx => by
         have := hfr x (mem_cons_left g hx)
         exact ⟨this.1, fun s' hs' => this.2 s' (List.mem_cons_of_mem _ hs')⟩)
       (fun g' hg' => hdis g' (List.mem_cons_of_mem _ hg')) h₂
     refine ⟨y :: us', e₂, .cons hfy hfit', .cons (.snap hy) ?_, fun x hx => ?_, ?_⟩
-    · refine forall₂_dep hsrc' (fun s' hs' u' hu' => hu'.frame
-        ((hsrc s' (List.mem_cons_of_mem _ hs')).2.2.frame (ren := ren)
-          (fun x hx => insert_get_ne' (hfsrc s' hs' x hx)))
-        (fun x hx => ?_) (fun b' hne => ?_))
-      · exact (insert_get_ne' (hfsrc s' hs' x hx)).symm
-      · exact (hst₁ b' hne).symm
+    · exact SrcsPre.unframe hbl hcs hsrc.2.2.2 (by omega)
+        (fun s' hs' x hx => insert_get_ne' (hfsrc s' hs' x hx)) hsrc'
     · have hx1 : x ∉ gs' ++ lds := fun hm => hx (mem_cons_left g hm)
       have hxg : g ≠ x := fun hh => hx (List.mem_append_left _ (by rw [← hh]; exact List.mem_cons_self ..))
       rw [he₂ x hx1, insert_get_ne' hxg]
@@ -682,13 +1079,12 @@ theorem copyWin_run {T : Ty} {dst : Operand} {ren : Nat → Nat} {d off : Nat} :
       hsrc, hbl, hle, hlt, hfr, hdis, h => by
     obtain ⟨g₁, g₂, ld, gs', lds', body₂, hbody, rfl, rfl, hw'⟩ := copyWin_slot_inv hw
     obtain ⟨hv, hgo⟩ := hlay 0 l (by simp)
-    obtain ⟨hok, hpre, hdj⟩ := hsrc _ (List.mem_cons_self ..)
+    obtain ⟨hok, hpre, -, hsrcT⟩ := hsrc
     obtain ⟨lsS, hlsS, hleaf⟩ := hok
     obtain ⟨-, -, -, -, -, hlk⟩ := aggLayout_spec hlsS
     obtain ⟨-, hgl⟩ := hlk k leaf hleaf
     obtain ⟨u, hsl⟩ := hpre
     obtain ⟨b', bs, he, hbs, hle', hlt', hc, hfits, hvl⟩ := hsl.slot_inv
-    have hne : b' ≠ d := hdj b' he
     have hgn₁ := hfr g₁ (List.mem_append_left _ (List.mem_cons_self ..))
     have hgn₂ := hfr g₂ (List.mem_append_left _ (List.mem_cons_of_mem _ (List.mem_cons_self ..)))
     have hldn := hfr ld (List.mem_append_right _ (List.mem_cons_self ..))
@@ -723,8 +1119,7 @@ theorem copyWin_run {T : Ty} {dst : Operand} {ren : Nat → Nat} {d off : Nat} :
       exact (Option.some.inj hy).symm
     subst hyu
     obtain ⟨blk₁, hbl₁, hsz₁, -⟩ := write_size_get st d (off + 32 * k₀) y.cells hbl
-    have hst₁ : ∀ b'', b'' ≠ d → (st.write (.at d (off + 32 * k₀)) y.cells).blocks[b'']? =
-        st.blocks[b'']? := fun b'' hne => write_blocks_get?_ne st _ hne
+    have hcs : y.cells.length = 32 * 1 := by rw [H.cells_length y (H.Val.isScalar_of_fits hfy)]
     have henv : ∀ x, g₁ ≠ x → ld ≠ x → g₂ ≠ x →
         (((e.insert g₁ (.ptr b' (32 * k))).insert ld y).insert g₂ (.ptr d (off + 32 * k₀)))[x]? =
           e[x]? := by
@@ -750,10 +1145,7 @@ theorem copyWin_run {T : Ty} {dst : Operand} {ren : Nat → Nat} {d off : Nat} :
       (fun i l' hi => by
         have := hlay (i + 1) l' (by simpa using hi)
         rwa [show k₀ + (i + 1) = k₀ + 1 + i by omega] at this)
-      (fun s' hs' =>
-        have hs'' := hsrc s' (List.mem_cons_of_mem _ hs')
-        ⟨hs''.1, hs''.2.1.frame hs''.2.2 (hfe s' hs') hst₁,
-          hs''.2.2.frame (ren := ren) (hfe s' hs')⟩)
+      (hsrcT.write_frame hbl hcs (by omega) hfe)
       hbl₁ (by rw [hsz₁]; omega) (by omega)
       (fun x hx => by
         have := hfr x (mem_cons_left4 g₁ g₂ ld hx)
@@ -762,11 +1154,7 @@ theorem copyWin_run {T : Ty} {dst : Operand} {ren : Nat → Nat} {d off : Nat} :
         (List.mem_cons_of_mem _ hm)) h₄
     refine ⟨y :: us', e₂, .cons hfy hfit', .cons (.slot he hbs hle' hlt' hc hfits hvl) ?_,
       fun x hx => ?_, ?_⟩
-    · refine forall₂_dep hsrc' (fun s' hs' u' hu' => hu'.frame
-        ((hsrc s' (List.mem_cons_of_mem _ hs')).2.2.frame (ren := ren) (hfe s' hs'))
-        (fun x hx => ?_) (fun b'' hne => ?_))
-      · exact (hfe s' hs' x hx).symm
-      · exact (hst₁ b'' hne).symm
+    · exact SrcsPre.unframe hbl hcs hsrcT (by omega) hfe hsrc'
     · have hx' : x ∉ gs' ++ lds' := fun hm => hx (mem_cons_left4 g₁ g₂ ld hm)
       have h1 : g₁ ≠ x := fun hh => hx (List.mem_append_left _ (by rw [← hh]; exact List.mem_cons_self ..))
       have h2 : ld ≠ x := fun hh => hx (List.mem_append_right _ (by rw [← hh]; exact List.mem_cons_self ..))
@@ -780,6 +1168,86 @@ theorem copyWin_run {T : Ty} {dst : Operand} {ren : Nat → Nat} {d off : Nat} :
       rw [this]
       exact hrun
 
+
+  | l :: ls, .zeroHead n ty :: srcs, k₀, body, gs, lds, rest, e, st, blk, o', hw, hb, hlay,
+      hsrc, hbl, hle, hlt, hfr, hdis, h => by
+    obtain ⟨g, gs', body₂, srcs', hbody, rfl, hn, hty, hnl, rfl, hw'⟩ := copyWin_zero_inv hw
+    subst hty
+    obtain ⟨n', rfl⟩ : ∃ n', n = n' + 1 := ⟨n - 1, by omega⟩
+    simp only [Nat.add_sub_cancel] at hnl hw'
+    obtain ⟨hv, hgo⟩ := hlay 0 l (by simp)
+    have hgn := hfr g (by simp)
+    rw [hbody] at h
+    have hlist : zeroStmts T dst l g (n' + 1) ++ body₂ =
+        ⟨[(g, .ptr l.ty)], .gep (.ptr T) dst l.idxs⟩ ::
+          ⟨[], .base (.memzero (.var g) (.imm 256 (32 * (n' + 1))))⟩ :: body₂ := by
+      simp [zeroStmts]
+    rw [hlist] at h
+    simp only [List.length_cons] at hle hlt
+    have hjlt : off + 32 * k₀ < 2 ^ 256 := by omega
+    have hoff := gepOffset_leaf c.structs st T l (n := 32 * k₀) (by simpa using hgo)
+    have h₁ := exec_gep_path (c := c) (I := I) (C := C) hb hoff h
+    rw [Nat.mod_eq_of_lt hjlt] at h₁
+    have hg₁ : (e.insert g (.ptr d (off + 32 * k₀)))[g]? = some (.ptr d (off + 32 * k₀)) := by
+      simp
+    have h₂ := exec_memzero_leaf (c := c) (I := I) (C := C) hg₁ (Nat.succ_pos n') hbl
+      (by omega) (by omega) h₁
+    obtain ⟨blk₁, hbl₁, hsz₁, -⟩ := write_size_get st d (off + 32 * k₀)
+      (List.replicate (32 * (n' + 1)) (MByte.byte 0)) hbl
+    have hcs : (List.replicate (32 * (n' + 1)) (MByte.byte 0)).length = 32 * (n' + 1) :=
+      List.length_replicate ..
+    have hbase₁ : H.evalOp (e.insert g (.ptr d (off + 32 * k₀))) dst = some (.ptr d off) := by
+      rw [evalOp_insert_ne' e _ hgn.1]; exact hb
+    have hfsrc : ∀ s' ∈ srcs', ∀ x ∈ s'.ids ren, g ≠ x := fun s' hs' x hx hh =>
+      hgn.2 s' (List.mem_cons_of_mem _ (List.mem_append_right _ hs')) (by rw [hh]; exact hx)
+    have hsrcT := (SrcsPre.append (xs := (ls.take n').map fun l' => LeafSrc.zeroTail l'.ty)
+      hsrc.2.2.2)
+    simp only [List.length_map, List.length_take] at hsrcT
+    rw [Nat.min_eq_left hnl, show k₀ + 1 + n' = k₀ + (n' + 1) by omega] at hsrcT
+    obtain ⟨us', e₂, hfit', hsrc', he₂, hrun⟩ := copyWin_run (ls.drop n') srcs' (k₀ + (n' + 1))
+      body₂ gs' lds rest (e.insert g (.ptr d (off + 32 * k₀)))
+      (st.write (.at d (off + 32 * k₀)) (List.replicate (32 * (n' + 1)) (MByte.byte 0))) blk₁ o'
+      hw' hbase₁
+      (fun i l' hi => by
+        rw [List.getElem?_drop] at hi
+        have := hlay (n' + i + 1) l' (by rw [List.getElem?_cons_succ]; exact hi)
+        rwa [show k₀ + (n' + i + 1) = k₀ + (n' + 1) + i by omega] at this)
+      (hsrcT.write_frame hbl hcs (by omega)
+        (fun s' hs' x hx => insert_get_ne' (hfsrc s' hs' x hx)))
+      hbl₁ (by rw [hsz₁, List.length_drop]; omega) (by rw [List.length_drop]; omega)
+      (fun x hx => by
+        have := hfr x (mem_cons_left g hx)
+        exact ⟨this.1, fun s' hs' => this.2 s' (List.mem_cons_of_mem _
+          (List.mem_append_right _ hs'))⟩)
+      (fun g' hg' => hdis g' (List.mem_cons_of_mem _ hg')) h₂
+    have hvals : ∀ l' ∈ l :: ls.take n', Ty.value l'.ty = true := fun l' hl' => by
+      have hm : l' ∈ l :: ls := by
+        rcases List.mem_cons.mp hl' with rfl | hm
+        · exact List.mem_cons_self ..
+        · exact List.mem_cons_of_mem _ (List.mem_of_mem_take hm)
+      obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hm
+      exact (hlay i l' hi).1
+    refine ⟨((l :: ls.take n').map fun l' => zeroLeaf l'.ty) ++ us', e₂, ?_, ?_, fun x hx => ?_, ?_⟩
+    · simpa using forall₂_zeros_fit (l :: ls.take n') (ls.drop n') us' hvals hfit'
+    · have := forall₂_append' (.cons (SrcAt.zeroHead (ren := ren) (e := e) (st := st) (n := n' + 1) (ty := l.ty))
+        (forall₂_zeroTails (ren := ren) (e := e) (st := st) (ls.take n')))
+        (SrcsPre.unframe hbl hcs hsrcT (by omega)
+          (fun s' hs' x hx => insert_get_ne' (hfsrc s' hs' x hx)) hsrc')
+      simpa using this
+    · have hx' : x ∉ gs' ++ lds := fun hm => hx (mem_cons_left g hm)
+      have hxg : g ≠ x := fun hh => hx (List.mem_append_left _ (by
+        rw [← hh]; exact List.mem_cons_self ..))
+      rw [he₂ x hx', insert_get_ne' hxg]
+    · have hlen : ((l :: ls.take n').map fun l' => zeroLeaf l'.ty).length = n' + 1 := by
+        simp only [List.length_map, List.length_cons, List.length_take]; omega
+      have hlen' : (ls.take n').length = n' := by simp; omega
+      rw [writeLeaves_append, writeLeaves_zeros, hlen, hlen']
+      rw [show off + 32 * k₀ + 32 * (n' + 1) = off + 32 * (k₀ + (n' + 1)) by omega]
+      exact hrun
+  | l :: ls, .zeroTail ty :: srcs, k₀, body, gs, lds, rest, e, st, blk, o', hw, _, _, _, _, _, _,
+      _, _, _ => by
+    simp [copyWin, copyWinZ] at hw
+termination_by ls => ls.length
 
 /-! ## Running the loads of an aggregate `mload` -/
 
@@ -974,7 +1442,7 @@ theorem copyWin_base {C : CallRel (HLang c I)} {T : Ty} {dst : Operand} {ren : N
     (hfr : ∀ x ∈ gs ++ lds, x ∉ dst.ids ∧ ∀ s ∈ srcs, x ∉ s.ids ren)
     (h : ExecBodyO (HLang c I) C e body st o') : ∃ x, H.evalOp e dst = some x := by
   cases srcs with
-  | nil => simp [copyWin] at hw
+  | nil => simp [copyWin, copyWinZ] at hw
   | cons s₀ srcs =>
     cases s₀ with
     | op o =>
@@ -995,6 +1463,16 @@ theorem copyWin_base {C : CallRel (HLang c I)} {T : Ty} {dst : Operand} {ren : N
         simp [storeStmts]
       rw [hlist] at h
       exact exec_gep_base h
+    | zeroHead n ty =>
+      obtain ⟨g, gs', body₂, srcs', hbody, -⟩ := copyWin_zero_inv hw
+      rw [hbody] at h
+      have hlist : zeroStmts T dst l g n ++ body₂ =
+          ⟨[(g, .ptr l.ty)], .gep (.ptr T) dst l.idxs⟩ ::
+            ⟨[], .base (.memzero (.var g) (.imm 256 (32 * n)))⟩ :: body₂ := by
+        simp [zeroStmts]
+      rw [hlist] at h
+      exact exec_gep_base h
+    | zeroTail ty => simp [copyWin, copyWinZ] at hw
     | slot sl sT k leaf =>
       obtain ⟨g₁, g₂, ld, gs', lds', body₂, hbody, rfl, rfl, -⟩ := copyWin_slot_inv hw
       obtain ⟨hok, hpre⟩ := hsrc _ (List.mem_cons_self ..)
