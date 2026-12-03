@@ -8,7 +8,7 @@ import Fe.Sonatina.Stage3.Steps.Slice3a
 sidecar's record of the four steps of the memory legalization (`Mem.Rec`, `Mem.lean`) gives the
 object `m.before (r.before h)` before it; `Mem.check m (r.before h)` accepts `legalize_edge_split`
 when `S13.checkUpdate` does (each function it lists is the function after it or its edge split), the
-composite step (`mem_legalize` with its statement cleanup) when `MemLeg.checkUpdate` does (tier 2a),
+composite step (`mem_legalize` with its statement cleanup) when `MemLeg.checkUpdate` does (tier 2b),
 the `mem_cfg_cleanup` steps when `Tunnel.checkUpdate` does (each function they list is the function
 after them or has empty `jump` blocks removed), and `raw_memory_cleanup` only when it changed nothing,
 so that its object is the one after it (`Pre.Changed.before_of_isEmpty`); `slice3b_sound` is

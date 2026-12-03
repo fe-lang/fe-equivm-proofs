@@ -34,4 +34,17 @@ theorem WETH9.s13_check : check WETH9.before WETH9.after = true := by
 theorem WETH9.refines_h0 : ObjRefines (WETH9.pre.before WETH9.before) WETH9.after :=
   (Pre.check_sound WETH9.pre_check).trans (S13.check_sound WETH9.s13_check)
 
+/-- WETH9's memory legalization changed 111 functions (14 of the init section, 97 of the runtime):
+`Mem.check` accepts the record, the composite step by `MemLeg.checkUpdate` (tier 2b: aggregate
+`mload`s and the `extract_value`s, `mstore`s and `agg.make`s that derive from them), run by the
+kernel on the object after the step. -/
+theorem WETH9.mem_check :
+    Mem.check WETH9.mem (WETH9.pre.before WETH9.before) = true := by
+  decide +kernel
+
+/-- The object before the memory legalization refines to the handover object `source_ir` gives. -/
+theorem WETH9.refines_h00 :
+    ObjRefines (WETH9.mem.before (WETH9.pre.before WETH9.before)) WETH9.after :=
+  (Mem.check_sound WETH9.mem_check).trans WETH9.refines_h0
+
 end Fe.Sonatina.Stage3.Place.S13.Examples

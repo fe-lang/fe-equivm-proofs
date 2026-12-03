@@ -15,24 +15,6 @@ open Fe.Sonatina.Steps (DomAt UniqueDefs)
 
 /-! ## Helpers -/
 
-/-- The operands a statement of the input uses are in scope where it is. -/
-theorem ops_domAt {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock}
-    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) {s : HStmt}
-    (hs : blk.body[k]? = some s) :
-    ∀ o ∈ s.inst.args, ∀ x, o = .var x → DomAt f.skel f.dom b k x := by
-  have hmem : blk.skel ∈ f.skel.blocks := List.mem_map_of_mem (List.mem_of_find?_eq_some hb)
-  have hid : blk.id = b := by simpa using List.find?_some hb
-  have hr' : (f.dom.reach.find? blk.skel.id).isSome = true := by
-    simpa [H.HBlock.skel, hid] using hr
-  obtain ⟨_, hbody, _⟩ := Steps.ssa_block (hPre_ssa hP) hmem hr'
-  intro o ho x hox
-  subst hox
-  have hs' : blk.skel.body[k]? = some ⟨s.dsts, s.inst.skel⟩ := by simp [H.HBlock.skel, hs]
-  have hu := hbody k _ hs' (.var x) ho
-  have := Steps.useOk_sound (hPre_ids hP) hu
-  rw [show blk.skel.id = b from hid] at this
-  exact this
-
 theorem agg_fitsIn {structs : List (String × List Ty)} {T : Ty} {fs : List Ty} {vs : List H.Val}
     (hf : T.fieldTys structs = some fs) (h : H.Val.fitsEach structs vs fs = true) :
     (H.Val.agg vs).fitsIn structs T = true := by
@@ -77,6 +59,19 @@ theorem Spec.ren_agg {structs : List (String × List Ty)} {f f' : HFunc} {m : Le
   S11a.lookup_eq_none (fun p hp hpa =>
     (List.nodup_append.mp G.D_nodup).2.2 a ha p.1 (List.mem_map_of_mem hp) hpa.symm)
 
+theorem Spec.views_agg {structs : List (String × List Ty)} {f f' : HFunc} {m : LegMap}
+    {geps lds : List Nat} (G : Spec structs f f' m geps lds) {a : Nat}
+    (ha : a ∈ (aggDefs f).map (·.1)) : m.views.lookup a = none :=
+  S11a.lookup_eq_none (fun p hp hpa =>
+    (List.nodup_append.mp G.views_nodup).2.2 a (List.mem_append_left _ ha) p.1
+      (List.mem_map_of_mem (f := (·.1)) hp) hpa.symm)
+
+/-- The renaming leaves an aggregate alone. -/
+theorem Spec.rn_agg {structs : List (String × List Ty)} {f f' : HFunc} {m : LegMap}
+    {geps lds : List Nat} (G : Spec structs f f' m geps lds) {a : Nat}
+    (ha : a ∈ (aggDefs f).map (·.1)) : m.rn a = a :=
+  m.rn_none (G.ren_agg ha) (G.views_agg ha)
+
 /-- A result of the statement is not in scope before it. -/
 theorem domAt_not_dst {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock} {s : HStmt}
     (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) {a : Nat}
@@ -90,9 +85,9 @@ theorem noAgg_frame {f : HFunc} {X : List Nat} (hX : ∀ x ∈ X, x ∉ f.ids) {
   rw [hea a (fun hx => hX a hx (aggDefs_ids ha))]
   exact h a ha
 
-theorem envM_frame {f : HFunc} {ren : Nat → Nat} {X : List Nat} {ρ : Inj} {e' ea e : HEnv}
-    (hX : ∀ x ∈ X, ∀ k ∈ f.ids, ren k ≠ x) (hea : ∀ x, x ∉ X → ea[x]? = e'[x]?)
-    (he : EnvM f.ids ren ρ e' e) : EnvM f.ids ren ρ ea e := by
+theorem envM_frame {keys : List Nat} {ren : Nat → Nat} {X : List Nat} {ρ : Inj} {e' ea e : HEnv}
+    (hX : ∀ x ∈ X, ∀ k ∈ keys, ren k ≠ x) (hea : ∀ x, x ∉ X → ea[x]? = e'[x]?)
+    (he : EnvM keys ren ρ e' e) : EnvM keys ren ρ ea e := by
   intro k hk v hv
   rw [hea _ (fun hx => hX _ hx k hk rfl)] at hv
   exact he k hk v hv

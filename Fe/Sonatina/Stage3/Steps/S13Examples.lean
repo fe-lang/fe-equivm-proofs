@@ -24,7 +24,7 @@ the record and the one object `FeConstant.before`, and equal to it by `Pre.Rec.b
 
 FeConstant's memory legalization is not empty (17 functions in the runtime): `FeConstant.mem_check`
 is the kernel deciding `Mem.check` of its record, whose composite step `MemLeg.checkUpdate` checks
-function by function (tier 2a), and `FeConstant.refines_h00` ends at the object before the memory
+function by function (tier 2b), and `FeConstant.refines_h00` ends at the object before the memory
 legalization, `FeConstant.mem.before (FeConstant.pre.before FeConstant.before)`: the 17 functions
 `legalize_edge_split` left with aggregates, put back into the object before `fold_fresh`.
 `StorageOther` is the one `-O0` sidecar of corpus v18 with no memory-legalization work
@@ -91,6 +91,7 @@ record, the composite step by `MemLeg.checkUpdate`, run by the kernel on the obj
 (the pre-`fold_fresh` object, FeConstant's four early passes being empty, `Pre.check` the same). -/
 theorem FeConstant.mem_check :
     Mem.check FeConstant.mem (FeConstant.pre.before FeConstant.before) = true := by
+  rw [FeConstant.h0_eq]
   decide +kernel
 
 /-- The object before the memory legalization refines to the handover object `source_ir` gives. -/
@@ -123,10 +124,11 @@ theorem FeERC20.refines_h0 :
   (Pre.check_sound FeERC20.pre_check).trans (S13.check_sound FeERC20.s13_check)
 
 /-- FeERC20's memory legalization changed 75 functions: `Mem.check` accepts the record, the
-composite step by `MemLeg.checkUpdate` (tier 2a: nested aggregates, aggregate `extract_value`s), run
+composite step by `MemLeg.checkUpdate` (tier 2b: nested aggregates, aggregate `extract_value`s, aggregate `mload`s), run
 by the kernel on the object after the step. -/
 theorem FeERC20.mem_check :
     Mem.check FeERC20.mem (FeERC20.pre.before FeERC20.before) = true := by
+  rw [FeERC20.h0_eq]
   decide +kernel
 
 /-- The object before the memory legalization refines to the handover object `source_ir` gives. -/
