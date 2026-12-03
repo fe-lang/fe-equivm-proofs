@@ -28,7 +28,7 @@ declarations before it, when the section's `declsInit`/`declsRuntime` is `some`.
 the declarations, besides the refinement the pass's checker proves, is that the code reads each global as
 before: `HSection.GlobalsRead` (the bytes of each global's initializer, at its symbol) depends on the struct
 table, through `encodeGlobal`.  The frame asks for exactly that, from the checker of the pass: `globalsAgree S d`
-(the declarations before have the section's globals, and each global encodes the same under the table before
+(each global before is one of the section's, and encodes the same under the table before
 and under the one after: no emitted global names a widened struct), `globalsRead_withDecls`, and
 `checkEvmLegalize` includes it (`EvmLeg.secWhy` asks the same of the globals; the frame's own fact is kept, so that a
 checker that does not ask it plugs in the same way).
@@ -101,13 +101,14 @@ def DChanged.before (c : DChanged) (h : H.Object) : H.Object :=
 
 /-! ## Globals across a change of declarations -/
 
-/-- The declarations `d` before a pass agree with the section `S` after it on the globals: the same globals, and
-    each encodes to the same bytes under the struct table before as under the one after (a global whose type
-    names a widened struct would not).  Nothing is asked of a pass that changed no declarations. -/
+/-- The declarations `d` before a pass agree with the section `S` after it on the globals: each global before is
+    one the section has (a pass may add globals: `const_data`), and encodes to the same bytes under the struct
+    table before as under the one after (a global whose type names a widened struct would not).  Nothing is asked
+    of a pass that changed no declarations. -/
 def globalsAgree (S : HSection) : Option Decls → Bool
   | none => true
-  | some d => decide (d.globals = S.module.globals) &&
-      S.module.globals.all fun g => decide (g.init.encode d.structs g.ty = g.init.encode S.module.structs g.ty)
+  | some d => d.globals.all fun g => decide (g ∈ S.module.globals) &&
+      decide (g.init.encode d.structs g.ty = g.init.encode S.module.structs g.ty)
 
 /-- Both sections of `h` agree with the declarations before the pass on their globals. -/
 def DChanged.globalsOk (c : DChanged) (h : H.Object) : Bool :=
@@ -118,21 +119,19 @@ theorem globalsAgree_update (S : HSection) (fs : List HFunc) (d : Option Decls) 
   cases d <;> rfl
 
 /-- The code that reads each global of `S` at its symbol reads each global of the section with the declarations
-    before the pass: the symbols are `S`'s, the globals are `S`'s, and each encodes as it did. -/
+    before the pass: the symbols are `S`'s, the globals before are among `S`'s, and each encodes as it did. -/
 theorem globalsRead_withDecls {S : HSection} {d : Option Decls} (h : globalsAgree S d = true)
     {code : ByteArray} (hr : S.GlobalsRead code) : (withDecls S d).GlobalsRead code := by
   cases d with
   | none => exact hr
   | some d =>
     simp only [globalsAgree, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
-    obtain ⟨hg, he⟩ := h
     intro g hgm off size hsym
-    have hgS : g ∈ S.module.globals := by
-      simp only [withDecls] at hgm
-      rwa [hg] at hgm
+    simp only [withDecls] at hgm
+    obtain ⟨hgS, he⟩ := h g hgm
     obtain ⟨hlt, bs, hbs, hsz, hread⟩ := hr g hgS off size hsym
     refine ⟨hlt, bs, ?_, hsz, hread⟩
-    have := he g hgS
+    have := he
     simp only [encodeGlobal, withDecls] at hbs ⊢
     rw [this]
     exact hbs

@@ -31,7 +31,7 @@ open Lean Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place.S13 Fe.Sonatina.Sta
 def loadHead (file : String) : IO (Early.Head.Rec × Early.Rec × H.Object) := do
   let text ← IO.FS.readFile file
   match objectsOf text with
-  | .ok (d, e, m, r, h, _) => pure (d, e, e.before (m.before (r.before h)))
+  | .ok (_, d, e, m, r, h, _) => pure (d, e, e.before (m.before (r.before h)))
   | .error err => fail s!"{file}: {err}"
 
 /-- The names of the passes whose checker refuses. -/
@@ -169,7 +169,7 @@ def acceptsHead (n : String) (d : Early.Head.Rec) (h₀ : H.Object) : IO Unit :=
   let .ok json := Json.parse text | fail "FeConstant: not JSON"
   let read (f : Json → Json) := objectsOf (editRecord "runtime" f json).compress
   let record := recordOf json "runtime"
-  let .ok (d₀, e₀, m₀, r₀, h₀', _) := read id | fail "FeConstant: not read"
+  let .ok (_, d₀, e₀, m₀, r₀, h₀', _) := read id | fail "FeConstant: not read"
   let hAfter₀ := e₀.before (m₀.before (r₀.before h₀'))
   let slot {α : Type} (x : Early.Head.Slot α) : String := match x with | .step _ => "" | .unread r => r
   let .step ec := d₀.expandAbi | fail "FeConstant: expand_abi unread"
@@ -189,7 +189,7 @@ def acceptsHead (n : String) (d : Early.Head.Rec) (h₀ : H.Object) : IO Unit :=
       | j => j) rec)
   match read (editTextsOf 8 nExpand badText) with
   | .error err => fail s!"an unreadable text before expand_abi: the sidecar is not read: {err}"
-  | .ok (d, e, m, r, h, _) =>
+  | .ok (_, d, e, m, r, h, _) =>
     let r1 := slot d.expandAbi
     unless (r1.splitOn "the text before expand_abi, from ").length > 1 &&
         (r1.splitOn "unsupported instruction frobnicate").length > 1 && (r1.splitOn s!"function {nExpand}").length > 1 do
@@ -208,7 +208,7 @@ def acceptsHead (n : String) (d : Early.Head.Rec) (h₀ : H.Object) : IO Unit :=
   -- the same before `evm_legalize`: a function it lists whose text H cannot read
   match read (editTextsOf 10 nEvm badText) with
   | .error err => fail s!"an unreadable text before evm_legalize: not read: {err}"
-  | .ok (d, _, _, _, _, _) =>
+  | .ok (_, d, _, _, _, _, _) =>
     unless ((slot d.evmLegalize).splitOn "the text before evm_legalize, from ").length > 1 do
       fail s!"an unreadable text before evm_legalize: `{slot d.evmLegalize}`"
   -- passes 9 to 11 that add, drop or change the declarations: the step is unread
@@ -223,7 +223,7 @@ def acceptsHead (n : String) (d : Early.Head.Rec) (h₀ : H.Object) : IO Unit :=
       editEarly i (modObj "added" fun _ => .arr #[other])
     match read f with
     | .error err => fail s!"added in {k}: not read: {err}"
-    | .ok (d, _, _, _, _, _) =>
+    | .ok (_, d, _, _, _, _, _) =>
       let r := if i == 8 then slot d.expandAbi else slot d.evmLegalize
       unless (r.splitOn s!"the pass {k} adds a function").length > 1 do fail s!"added in {k}: `{r}`"
   -- a function added at the first pass and dropped by `expand_abi`: unread; dropped by `prune_funcs`: read, and
@@ -231,12 +231,12 @@ def acceptsHead (n : String) (d : Early.Head.Rec) (h₀ : H.Object) : IO Unit :=
   let added0 := editEarly 0 (modObj "added" fun _ => .arr #[other])
   match read (fun j => editEarly 8 (modObj "removed" fun _ => .arr #[.str "other"]) (added0 j)) with
   | .error err => fail s!"dropped by expand_abi: not read: {err}"
-  | .ok (d, _, _, _, _, _) =>
+  | .ok (_, d, _, _, _, _, _) =>
     unless ((slot d.expandAbi).splitOn "the pass expand_abi drops a function").length > 1 do
       fail s!"dropped by expand_abi: `{slot d.expandAbi}`"
   match read (fun j => editEarly 9 (modObj "removed" fun _ => .arr #[.str "other"]) (added0 j)) with
   | .error err => fail s!"dropped by prune_funcs: not read: {err}"
-  | .ok (d, e, m, r, h, _) =>
+  | .ok (_, d, e, m, r, h, _) =>
     let .step dr := d.pruneFuncs | fail s!"dropped by prune_funcs: unread: {slot d.pruneFuncs}"
     unless dr.init.isEmpty && dr.runtime.map (·.name) == ["other"] do fail "dropped by prune_funcs: the record"
     let hh := e.before (m.before (r.before h))
@@ -249,7 +249,7 @@ def acceptsHead (n : String) (d : Early.Head.Rec) (h₀ : H.Object) : IO Unit :=
   for (i, k) in [(8, "expand_abi"), (9, "prune_funcs")] do
     match read (editEarly i (modObj "decls" fun _ => .str "x")) with
     | .error err => fail s!"decls in {k}: not read: {err}"
-    | .ok (d, _, _, _, _, _) =>
+    | .ok (_, d, _, _, _, _, _) =>
       let r := if i == 8 then slot d.expandAbi else slot d.pruneFuncs
       unless (r.splitOn s!"the pass {k} changes the declarations").length > 1 do fail s!"decls in {k}: `{r}`"
 
@@ -273,7 +273,7 @@ def acceptsHead (n : String) (d : Early.Head.Rec) (h₀ : H.Object) : IO Unit :=
     | none => modObj "start_decls" fun _ => .str "garbage"
   match read f with
   | .error err => fail s!"unreadable declarations before evm_legalize: not read: {err}"
-  | .ok (d', _, _, _, _, _) =>
+  | .ok (_, d', _, _, _, _, _) =>
     match d'.evmLegalize with
     | .unread r => unless (r.splitOn (sec ++ ": ")).length > 1 do fail s!"the reason `{r}`"
     | .step _ => fail "unreadable declarations before evm_legalize: read"
@@ -284,7 +284,7 @@ def acceptsHead (n : String) (d : Early.Head.Rec) (h₀ : H.Object) : IO Unit :=
   -- what they were
   match read (editEarly 10 (modObj "decls" fun _ => .str "garbage")) with
   | .error err => fail s!"unreadable declarations after evm_legalize: not read: {err}"
-  | .ok (d', _, _, _, _, _) => unless (match d'.evmLegalize with | .step _ => true | .unread _ => false) do
+  | .ok (_, d', _, _, _, _, _) => unless (match d'.evmLegalize with | .step _ => true | .unread _ => false) do
       fail "unreadable declarations after evm_legalize: unread"
 
 /-! ## `globalsAgree`: a global that names a widened struct -/
@@ -313,10 +313,12 @@ def fnText : String := "func private %main() {
   -- `$k` encodes differently under the two tables: refused; without it, accepted
   if Early.Head.globalsAgree (sectionOf after) (db before) then fail "a global that names a widened struct: agrees"
   unless Early.Head.globalsAgree (sectionOf withoutK) (db withoutKBefore) do fail "no global names it: refused"
-  -- the same table: accepted; no declarations before: accepted; other globals before: refused
+  -- the same table: accepted; no declarations before: accepted
   unless Early.Head.globalsAgree (sectionOf after) (db after) && Early.Head.globalsAgree (sectionOf after) none do
     fail "the same declarations: refused"
-  if Early.Head.globalsAgree (sectionOf after) (db withoutKBefore) then fail "other globals: agree"
+  -- globals before that the section has (a pass may add globals, as `const_data` does) agree; one it lacks does not
+  unless Early.Head.globalsAgree (sectionOf after) (db withoutKBefore) do fail "a global the pass added: refused"
+  if Early.Head.globalsAgree (sectionOf withoutK) (db before) then fail "a global the section lacks: agrees"
   -- `DChanged.before`: the table before in that section, the functions put back, the other section as it is
   let h : H.Object := ⟨sectionOf after, sectionOf withoutK⟩
   let c : Early.Head.DChanged := ⟨⟨[], []⟩, db before, none⟩

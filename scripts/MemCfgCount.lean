@@ -72,7 +72,7 @@ def secTally (S₂ S₃ : H.HSection) (fs cfg : List H.HFunc) : Tally :=
         | _ => t.reasons }
 
 def rowOf (text : String) : Except String Tally := do
-  let (_, _, m, r, h, _) ← objectsOf text
+  let (_, _, _, m, r, h, _) ← objectsOf text
   let h₃ := m.rawMemoryCleanup.before (r.before h)
   let h₂ := m.memCfgCleanup.before h₃
   let ti := secTally h₂.init h₃.init m.memLegalize.init m.memCfgCleanup.init
