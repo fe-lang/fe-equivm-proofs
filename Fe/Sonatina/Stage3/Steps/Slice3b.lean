@@ -33,7 +33,7 @@ theorem checkLegalizeEdgeSplit_sound {h : H.Object} {c : Pre.Changed}
 
 theorem checkMemLegalize_sound {h : H.Object} {c : Pre.Changed}
     (hc : checkMemLegalize h c = true) : ObjRefines (c.before h) h :=
-  MemLeg.checkUpdate_sound hc
+  MemLegTunnel.checkUpdate_sound hc
 
 theorem checkMemCfgCleanup_sound {h : H.Object} {c : Pre.Changed}
     (hc : checkMemCfgCleanup h c = true) : ObjRefines (c.before h) h :=
