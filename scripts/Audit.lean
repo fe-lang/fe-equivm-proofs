@@ -27,6 +27,7 @@ import Fe.Sonatina.Stage3.Steps.Tunnel
 import Fe.Sonatina.Stage3.Steps.Merge
 import Fe.Sonatina.Stage3.Steps.Trim
 import Fe.Sonatina.Stage3.Steps.AdceVia
+import Fe.Sonatina.Stage3.Steps.AdceAlloc
 /-! Prints the axioms each capstone theorem depends on, in order of name, counting the
 `native_decide` evaluations instead of listing them.  The capstones are each contract's Stele certificate
 (`fe…ContractCorrect`), the refinement certificates (`fe…Refines…`), the conservation theorems
@@ -101,7 +102,11 @@ and `no_domAt_entry`; the legalization check's soundness (`MemLeg.checkFunc_soun
 `secCheckUpdate_sound`, `checkUpdate_sound` and `checkUpdate_globalsRead`); the dead code elimination
 check (`Cfg.AdceH`): its pieces `checkFunc_spec`, `rmInst_dead`, `drops_run`, `body_sim`, `enter_rm` and
 `adce_sim`, and its soundness (`checkFunc_sound`, `secCheckUpdate_sound`, `checkUpdate_sound` and
-`checkUpdate_globalsRead`)).  Run:
+`checkUpdate_globalsRead`; `s3/adce2`: the EVM reads it removes, `run_read`, `evmH_read`, `evmH_mload`, `evmH_keccak`,
+`dead_evm` and `dead_keccakWords`, and the check that also removes dead `alloca`s through the block injection
+(`Cfg.AdceAlloc`): `checkFunc_spec`, `alloca_run`, `drops_run`, `body_sim`, `alloc_sim`, `checkFunc_sound`, the two
+compositions `FuncSim.trans_eq_inj` and `FuncSim.trans_inj_eq`, `Via.checkFunc_sound`, and the step
+`AdceAlloc.secCheckUpdate_sound`, `AdceAlloc.checkUpdate_sound` and `AdceAlloc.checkUpdate_globalsRead`)).  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -200,6 +205,18 @@ open Lean
           ``Fe.Sonatina.Cfg.AdceH.enter_rm, ``Fe.Sonatina.Cfg.AdceH.adce_sim,
           ``Fe.Sonatina.Cfg.AdceH.checkFunc_sound, ``Fe.Sonatina.Cfg.AdceH.secCheckUpdate_sound,
           ``Fe.Sonatina.Cfg.AdceH.checkUpdate_sound, ``Fe.Sonatina.Cfg.AdceH.checkUpdate_globalsRead,
+          ``Fe.Sonatina.Cfg.AdceH.run_read, ``Fe.Sonatina.Cfg.AdceH.evmH_read,
+          ``Fe.Sonatina.Cfg.AdceH.evmH_mload, ``Fe.Sonatina.Cfg.AdceH.evmH_keccak,
+          ``Fe.Sonatina.Cfg.AdceH.dead_evm, ``Fe.Sonatina.Cfg.AdceH.dead_keccakWords,
+          ``Fe.Sonatina.Cfg.AdceAlloc.checkFunc_spec, ``Fe.Sonatina.Cfg.AdceAlloc.alloca_run,
+          ``Fe.Sonatina.Cfg.AdceAlloc.drops_run, ``Fe.Sonatina.Cfg.AdceAlloc.body_sim,
+          ``Fe.Sonatina.Cfg.AdceAlloc.alloc_sim, ``Fe.Sonatina.Cfg.AdceAlloc.checkFunc_sound,
+          ``Fe.Sonatina.Cfg.AdceAlloc.FuncSim.trans_eq_inj,
+          ``Fe.Sonatina.Cfg.AdceAlloc.FuncSim.trans_inj_eq,
+          ``Fe.Sonatina.Cfg.AdceAlloc.Via.checkFunc_sound,
+          ``Fe.Sonatina.Stage3.Place.AdceAlloc.secCheckUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.AdceAlloc.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.AdceAlloc.checkUpdate_globalsRead,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.refines_bin,
           ``Fe.Sonatina.Stage3.Place.Examples.FeConstant.deploy_code,
           ``Fe.Sonatina.Stage3.Place.Examples.FeERC20.refines_bin,
