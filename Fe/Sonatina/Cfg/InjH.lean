@@ -1636,6 +1636,7 @@ theorem ValRel.enumParts_orel {ρ : Inj} {v' v : H.Val} (h : ValRel ρ v' v) :
   cases h with
   | int => simp only [H.Val.enumParts]; exact .none
   | ptr _ => simp only [H.Val.enumParts]; exact .none
+  | cref => simp only [H.Val.enumParts]; exact .none
   | agg hs =>
     rcases hs with _ | ⟨h1, hs⟩
     · simp only [H.Val.enumParts]; exact .none
@@ -1648,8 +1649,10 @@ theorem ValRel.enumParts_orel {ρ : Inj} {v' v : H.Val} (h : ValRel ρ v' v) :
         | agg hf => simp only [H.Val.enumParts]; exact .some ⟨rfl, rfl, hf⟩
         | int => simp only [H.Val.enumParts]; exact .none
         | ptr _ => simp only [H.Val.enumParts]; exact .none
+        | cref => simp only [H.Val.enumParts]; exact .none
       | ptr _ => simp only [H.Val.enumParts]; exact .none
       | agg _ => simp only [H.Val.enumParts]; exact .none
+      | cref => simp only [H.Val.enumParts]; exact .none
     · simp only [H.Val.enumParts]; exact .none
 
 /-- The cells of related values at a type, with the same padding bytes, are related. -/
@@ -1709,6 +1712,7 @@ theorem ValRel.cellsOf_rel (structs : List (String × List Ty)) :
         cases hv with
         | int => exact .none
         | ptr _ => exact .none
+        | cref => exact .none
         | agg hs =>
           try dsimp only
           cases hF : Ty.fieldTys structs _ with
@@ -1773,6 +1777,7 @@ theorem StRel.loadV_rel (hs : StRel ρ st' st) (structs : List (String × List T
           exact .none
       | ptr _ => exact .none
       | agg _ => exact .none
+      | cref => exact .none
     | _ =>
       all_goals
         simp only [H.State.loadV]
