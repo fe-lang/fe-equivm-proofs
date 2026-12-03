@@ -922,6 +922,60 @@ func private %f(v0.i256, v1.i256) -> i256 {
 #guard rejects "window differs" noTypes [sarPre] (sarPost.replace "sar v0 v4" "sar v4 v0")
 #guard rejects "window differs" noTypes [sarPre] (sarPost.replace "shl 192" "shl 191")
 
+-- `bswap`: a halving step per half, five statements each
+def bswap16Pre : String := "
+func private %f(v0.i16) -> i16 {
+    block0:
+        v1.i16 = bswap v0;
+        return v1;
+}
+"
+def bswap16Post : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v2.i256 = shr 8.i256 v0;
+        v3.i256 = and v2 255.i256;
+        v4.i256 = and v0 255.i256;
+        v5.i256 = shl 8.i256 v4;
+        v6.i256 = or v3 v5;
+        return v6;
+}
+"
+def bswap64Pre : String := "
+func private %f(v0.i64) -> i64 {
+    block0:
+        v1.i64 = bswap v0;
+        return v1;
+}
+"
+def bswap64Post : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v2.i256 = shr 32.i256 v0;
+        v3.i256 = and v2 4294967295.i256;
+        v4.i256 = and v0 4294967295.i256;
+        v5.i256 = shl 32.i256 v4;
+        v6.i256 = or v3 v5;
+        v7.i256 = shr 16.i256 v6;
+        v8.i256 = and v7 281470681808895.i256;
+        v9.i256 = and v6 281470681808895.i256;
+        v10.i256 = shl 16.i256 v9;
+        v11.i256 = or v8 v10;
+        v12.i256 = shr 8.i256 v11;
+        v13.i256 = and v12 71777214294589695.i256;
+        v14.i256 = and v11 71777214294589695.i256;
+        v15.i256 = shl 8.i256 v14;
+        v16.i256 = or v13 v15;
+        return v16;
+}
+"
+#guard accepts noTypes [bswap16Pre] bswap16Post
+#guard accepts noTypes [bswap64Pre] bswap64Post
+#guard rejects "window differs" noTypes [bswap16Pre] (bswap16Post.replace "255.i256" "256.i256")
+#guard rejects "window differs" noTypes [bswap16Pre] (bswap16Post.replace "shl 8.i256" "shr 8.i256")
+#guard rejects "window differs" noTypes [bswap64Pre] (bswap64Post.replace "shr 16.i256" "shr 8.i256")
+#guard rejects "window differs" noTypes [bswap64Pre] (bswap64Post.replace "or v13 v15" "or v15 v13")
+
 -- `evm_mstore8` of a narrow value and narrow `evm_umod` are in place, widened
 #guard accepts noTypes ["
 func private %f(v0.i256, v1.i8) {

@@ -357,6 +357,8 @@ inductive RK where
   | sext (d k m : Nat) (a : Operand)
   /-- `mstore a x i1`: the `bitcast` of `x` to `i256` into a temporary, then `mstore a t i256`. -/
   | storeB (a x : Operand)
+  /-- `d.iK = bswap a`, `K` one of 16, 32, 64, 128: the network of halving steps (`bsWin`). -/
+  | bswapN (d k : Nat) (a : Operand)
   /-- `d.i1 = mload a i1`: an `i256` load into a temporary, then `trunc_nuw` of it to `i1`. -/
   | loadB (d : Nat) (a : Operand)
   /-- `d.iN = trunc_nuw x iN` with `x` a word and `N` narrow: `or x 0` (the check is dropped). -/
@@ -527,6 +529,41 @@ def classifyDiv (D : List (Nat × Ty)) (ds : List (Nat × Ty)) (op : DivOvfOp) (
     else .error "an evm_udivo of operands that are not words, or reading its result"
   | _, _ => .error "evm_sdivo, or an evm_udivo outside the tier"
 
+/-- The lane mask of a halving step of `bswap`: the low `h` bits of each `2 h`-bit block of `k` bits. -/
+def bsMask (k h : Nat) : Nat :=
+  (List.range (k / (2 * h))).foldl (fun acc j => acc ||| ((2 ^ h - 1) <<< (2 * h * j))) 0
+
+/-- The halves of the network of a width, in the order the pass takes them. -/
+def bsHalves : Nat → List Nat
+  | 16 => [8]
+  | 32 => [16, 8]
+  | 64 => [32, 16, 8]
+  | 128 => [64, 32, 16, 8]
+  | _ => []
+
+/-- The five statements of a halving step: the high lane shifted down and masked, the low lane masked and
+    shifted up, their `or`. -/
+def bsBlock (k h : Nat) (word : Operand) (i₁ i₂ i₃ i₄ i₅ : Nat) : List HStmt :=
+  [⟨[(i₁, .int 256)], .base (.bin .shr (.imm 256 h) word)⟩,
+   ⟨[(i₂, .int 256)], .base (.bin .and (.var i₁) (.imm 256 (bsMask k h)))⟩,
+   ⟨[(i₃, .int 256)], .base (.bin .and word (.imm 256 (bsMask k h)))⟩,
+   ⟨[(i₄, .int 256)], .base (.bin .shl (.imm 256 h) (.var i₃))⟩,
+   ⟨[(i₅, .int 256)], .base (.bin .or (.var i₂) (.var i₄))⟩]
+
+/-- The statements of the network, a step for each half, the next reading the `or` of the last. -/
+def bsWin (k : Nat) : List Nat → Operand → List Nat → List HStmt
+  | h :: hs, word, i₁ :: i₂ :: i₃ :: i₄ :: i₅ :: ids =>
+    bsBlock k h word i₁ i₂ i₃ i₄ i₅ ++ bsWin k hs (.var i₅) ids
+  | _, _, _ => []
+
+/-- A `bswap` of a word of a width the network has is a window. -/
+def classifyBswap (D : List (Nat × Ty)) (d : Nat) (τ : Ty) (a : Operand) : RK :=
+  match opBits D a with
+  | some k =>
+    if (k == 16 || k == 32 || k == 64 || k == 128) && decide (τ = .int k) && decide (a ≠ .var d)
+    then .bswapN d k a else .inPlace
+  | none => .inPlace
+
 /-- An `mstore` of an `i1` through an address word is a window. -/
 def classifyStoreB (D : List (Nat × Ty)) (a x : Operand) : RK :=
   if opBits D a == some 256 && opBits D x == some 1 then .storeB a x else .inPlace
@@ -587,6 +624,7 @@ def classify (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HS
   | [(d, τ)], .base (.mload a ty) => .ok (classifyLoad structs D d τ a ty)
   | [(d, τ)], .truncNuw x ty => .ok (classifyTN D d τ x ty)
   | [], .base (.mstore a x (.int 1)) => .ok (classifyStoreB D a x)
+  | [(d, τ)], .bswap a => .ok (classifyBswap D d τ a)
   | [(d, τ)], i => .ok (classifySame D d τ i)
   | _, _ => .ok .inPlace
 
@@ -609,6 +647,7 @@ def RK.winLen : RK → Nat
   | .truncNuw .. => 1
   | .loadB .. => 2
   | .storeB .. => 2
+  | .bswapN _ k _ => 5 * (bsHalves k).length
   | .sext _ _ m _ => if m == 256 then 2 else 3
 
 /-- The ids an input statement's results are replaced by, given those of its window, and the replaced
@@ -624,6 +663,7 @@ def RK.renPairs : RK → List Nat → List (Nat × Nat)
   | .notN d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
   | .truncNuw d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
   | .loadB d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
+  | .bswapN d .., ids => match ids.getLast? with | some i => [(d, i)] | none => []
   | .ovfN _ d f .., ids => match ids with | [_, i, j] => [(d, i), (f, j)] | _ => []
   | .mkAgg .., _ | .ext .., _ | .same .., _ | .loadAgg .., _ | .storeB .., _ => []
   | .extB d .., ids => match ids with | [_, j] => [(d, j)] | _ => []
@@ -638,6 +678,7 @@ def RK.tmpIds : RK → List Nat → List Nat
   | .ovfN .., ids => ids.take 1
   | .loadB .., ids => ids.take 1
   | .storeB .., ids => ids.take 1
+  | .bswapN .., ids => ids.dropLast
   | _, _ => []
 
 /-- The operand `x` is below `2 ^ t` by an earlier statement of its block, or is an immediate that is. -/
@@ -783,6 +824,10 @@ def expectWins (bnd : List (Nat × Nat)) (ρ : Nat → Nat) : RK → List Nat �
   | .ext d F a k, [d'] =>
     if d' == d then [[⟨[(d, legalTy F)], .extractConst (wop ρ a) k⟩]] else []
   | .same d τ i, [d'] => if d' == d then [[⟨[(d, legalTy τ)], i.legalize (wop ρ)⟩]] else []
+  | .bswapN _ k a, ids =>
+    if ids.length == 5 * (bsHalves k).length && decide ids.Nodup then
+      [bsWin k (bsHalves k) (wop ρ a) ids]
+    else []
   | .storeB a x, [t, _] =>
     [[⟨[(t, .int 256)], .base (.cast .bitcast (wop ρ x) (.int 256))⟩,
       ⟨[], .base (.mstore (wop ρ a) (.var t) (.int 256))⟩]]

@@ -3,6 +3,7 @@ import Fe.Sonatina.Stage3.Steps.EvmLegOvf
 import Fe.Sonatina.Stage3.Steps.EvmLegMul
 import Fe.Sonatina.Stage3.Steps.EvmLegAggSim
 import Fe.Sonatina.Stage3.Steps.EvmLegNarrow
+import Fe.Sonatina.Stage3.Steps.EvmLegBswap
 import Fe.Sonatina.Stage3.Steps.EvmLegDiv
 import Fe.Sonatina.Stage3.Steps.EvmLegLoad
 import Fe.Sonatina.Stage3.Steps.EvmLegNuw
@@ -265,6 +266,21 @@ theorem win_sarN {bnd : List (Nat × Nat)} {ρ : Nat → Nat} {d k : Nat} {a b :
   refine ⟨t, u, r, d', body'.drop 4, rfl, ?_⟩
   rcases body' with _ | ⟨w₁, _ | ⟨w₂, _ | ⟨w₃, _ | ⟨w₄, rest'⟩⟩⟩⟩ <;> simp at hmem
   simp [hmem]
+
+theorem win_bswapN {bnd : List (Nat × Nat)} {ρ : Nat → Nat} {d k : Nat} {a : Operand}
+    {ids : List Nat} {body' : List HStmt}
+    (hmem : body'.take (5 * (bsHalves k).length) ∈ expectWins bnd ρ (.bswapN d k a) ids) :
+    ids.length = 5 * (bsHalves k).length ∧ ids.Nodup ∧
+      ∃ rest', body' = bsWin k (bsHalves k) (wop ρ a) ids ++ rest' ∧
+        body'.drop (5 * (bsHalves k).length) = rest' := by
+  simp only [expectWins] at hmem
+  split at hmem
+  · next hc =>
+    simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
+    simp only [List.mem_singleton] at hmem
+    refine ⟨hc.1, hc.2, body'.drop (5 * (bsHalves k).length), ?_, rfl⟩
+    rw [← hmem, List.take_append_drop]
+  · simp at hmem
 
 theorem win_storeB {bnd : List (Nat × Nat)} {ρ : Nat → Nat} {a x : Operand} {ids : List Nat}
     {body' : List HStmt} (hmem : body'.take 2 ∈ expectWins bnd ρ (.storeB a x) ids) :
@@ -723,6 +739,39 @@ theorem body_sim (hrl : Rules) {c' c : H.Ctx} (hcc : CtxRel c' c) {I : Execution
               (fun p hp => hr p (by rw [hreq]; simp [hp]))
               (fun t' htt => ht t' (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
               (fun w hw' => hout w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw')))
+              hrestD hrestTy hE₁ hB₁ hr₁
+
+      | bswapN d k a =>
+        obtain ⟨ids, hids, hlen, hmem, r', hrec, hreq⟩ := bodyOk_win hok hcl (by intro h; cases h)
+        have hnd' : r'.tmp.Nodup := by
+          rw [hreq] at hnd; exact (List.nodup_append.mp hnd).2.1
+        obtain ⟨hsd, hsi, ha, hk, -⟩ := classify_bswapN hcl
+        obtain ⟨hdl, hdk⟩ := hsD (d, .int k) (by simp [hsd])
+        have hwl : (RK.bswapN d k a).winLen = 5 * (bsHalves k).length := rfl
+        rw [hwl] at hids hmem hrec
+        obtain ⟨hlen', hnodup, rest', hb, hdrop⟩ := win_bswapN hmem
+        rw [hdrop] at hrec
+        subst hb
+        have hhal : (bsHalves k).length ≠ 0 := by rcases hk with rfl | rfl | rfl | rfl <;> simp [bsHalves]
+        cases hgl : ids.getLast? with
+        | none =>
+          exfalso
+          have : ids = [] := List.getLast?_eq_none_iff.mp hgl
+          subst this
+          simp only [List.length_nil] at hlen'
+          omega
+        | some L =>
+          have hρd : renId m d = L := hR.ren (d, L) (hr _ (by rw [hreq]; simp [RK.renPairs, hgl]))
+          have hss : StmtSim C' C c.structs D (renId m) bnd s e st rest' b' :=
+            bswapN_sim hR.inj hsd hsi ha hk hdl hdk hρd hlen' hnodup hgl
+              (fun t htm hne y hy => hR.tmp t (ht t (by
+                rw [hreq]; simp only [RK.tmpIds, List.mem_append]
+                exact Or.inl (mem_dropLast_of_ne hgl htm hne))) y hy) hE hB h
+          exact hss.body fun e'₁ e₁ st₁ hE₁ hB₁ hr₁ =>
+            body_sim hrl hcc hC hR hDN rest rest' (updBounds D bnd s) r' e'₁ e₁ st₁ b' hrec
+              (fun p hp => hr p (by rw [hreq]; simp [hp]))
+              (fun t' htt => ht t' (by rw [hreq]; simp [RK.tmpIds, htt])) hnd'
+              (fun w hw' => hout w (List.mem_append_right _ hw'))
               hrestD hrestTy hE₁ hB₁ hr₁
 
       | sext d k mm a =>
