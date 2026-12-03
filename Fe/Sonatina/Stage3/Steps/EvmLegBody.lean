@@ -190,4 +190,81 @@ theorem win2t_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
   · exact absurd (hSyn_call.mp hs) (fun h' => hnc₁ _ _ h')
   · exact absurd (hSyn_call.mp hs) (fun h' => hnc₁ _ _ h')
 
+/-- Two output statements for an input statement of two results. -/
+theorem win2d_sim {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
+    {D : List (Nat × Ty)} {ρ : Nat → Nat} (hinj : RInj D ρ) {s : HStmt} {d₁ d₂ w₁ w₂ : Nat}
+    {τ₁ τ₂ τ₁' τ₂' : Ty} (hsd : s.dsts = [(d₁, τ₁), (d₂, τ₂)])
+    (hdl₁ : D.lookup d₁ = some τ₁) (hdl₂ : D.lookup d₂ = some τ₂) (hdk₁ : d₁ ∈ D.map (·.1))
+    (hdk₂ : d₂ ∈ D.map (·.1)) (hρ₁ : ρ d₁ = w₁) (hρ₂ : ρ d₂ = w₂) (hnb : newBound D s = none)
+    {i₁ i₂ : HInst}
+    (hna₁ : ∀ ty, i₁ ≠ .base (.alloca ty)) (hnm₁ : ∀ a, i₁ ≠ .base (.malloc a))
+    (hnc₁ : ∀ g as, i₁ ≠ .base (.call g as))
+    (hna₂ : ∀ ty, i₂ ≠ .base (.alloca ty)) (hnm₂ : ∀ a, i₂ ≠ .base (.malloc a))
+    (hnc₂ : ∀ g as, i₂ ≠ .base (.call g as))
+    {e' e : HEnv} {st : H.State} {bnd : List (Nat × Nat)}
+    (hpure₁ : (∀ x, H.stepInst c I e' st i₁ ≠ .exit x) ∧ H.stepInst c I e' st i₁ ≠ .ub)
+    (hpure₂ : ∀ v₁, (∀ x, H.stepInst c I (e'.insert w₁ v₁) st i₂ ≠ .exit x) ∧
+      H.stepInst c I (e'.insert w₁ v₁) st i₂ ≠ .ub)
+    (hsim : ∀ vs₁ st₁, H.stepInst c I e' st i₁ = .ok vs₁ st₁ →
+      ∃ v₁', vs₁ = [v₁'] ∧ st₁ = st ∧
+        ∀ vs₂ st₂, H.stepInst c I (e'.insert w₁ v₁') st i₂ = .ok vs₂ st₂ →
+          ∃ v₁ v₂ v₂', vs₂ = [v₂'] ∧ st₂ = st ∧ H.stepInst c I e st s.inst = .ok [v₁, v₂] st ∧
+            v₁' = norm v₁ ∧ v₂' = norm v₂ ∧ v₁.fitsIn c.structs τ₁ = true ∧
+            v₂.fitsIn c.structs τ₂ = true ∧ v₁'.fitsIn c.structs τ₁' = true ∧
+            v₂'.fitsIn c.structs τ₂' = true)
+    {rest' : List HStmt} {b' : (HLang c I).BO} (hE : EnvT c.structs D ρ e' e)
+    (hB : BoundsOk D e bnd)
+    (h : ExecBodyO (HLang c I) C' e' (⟨[(w₁, τ₁')], i₁⟩ :: ⟨[(w₂, τ₂')], i₂⟩ :: rest') st b') :
+    StmtSim C' C c.structs D ρ bnd s e st rest' b' := by
+  rcases ExecBodyO.cons_inv h with ⟨vs₁, st₁, e'₁, hst₁, hb₁, hr₁⟩ | ⟨x, hst₁, rfl⟩ |
+      ⟨g', as', vs', rs', st', e'', hs, _⟩ | ⟨g', as', vs', x, hs, _⟩
+  · have hok₁ : H.stepInst c I e' st i₁ = .ok vs₁ st₁ := by
+      cases hst₁ with
+      | ok h => exact h
+      | alloca hs => exact absurd hs (hna₁ _)
+      | malloc hs => exact absurd hs (hnm₁ _)
+    obtain ⟨v₁', rfl, hst₁', hrest⟩ := hsim _ _ hok₁
+    have hb₁' := hb₁
+    simp only [Lang.bindV, hSyn, HLang] at hb₁'
+    rw [AdceH.bindVals_iff] at hb₁'
+    obtain ⟨-, -, rfl⟩ := hb₁'
+    rw [hst₁'] at hr₁
+    have hr₁' : ExecBodyO (HLang c I) C' (e'.insert w₁ v₁') (⟨[(w₂, τ₂')], i₂⟩ :: rest') st b' := by
+      simpa [List.zip, List.foldl] using hr₁
+    rcases ExecBodyO.cons_inv hr₁' with ⟨vs₂, st₂, e'₂, hst₂, hb₂, hr₂⟩ | ⟨x, hst₂, rfl⟩ |
+        ⟨g', as', vs', rs', st', e'', hs, _⟩ | ⟨g', as', vs', x, hs, _⟩
+    · have hok₂ : H.stepInst c I (e'.insert w₁ v₁') st i₂ = .ok vs₂ st₂ := by
+        cases hst₂ with
+        | ok h => exact h
+        | alloca hs => exact absurd hs (hna₂ _)
+        | malloc hs => exact absurd hs (hnm₂ _)
+      obtain ⟨v₁, v₂, v₂', rfl, hst₂', hin, h1, h2, hf1, hf2, hf1', hf2'⟩ := hrest _ _ hok₂
+      rw [hst₂'] at hr₂
+      have hb₂' := hb₂
+      simp only [Lang.bindV, hSyn, HLang] at hb₂'
+      rw [AdceH.bindVals_iff] at hb₂'
+      obtain ⟨-, -, rfl⟩ := hb₂'
+      have hstep : HStep c I e st s (.ok [v₁, v₂] st) := HStep.ok hin
+      have hbind : H.bindVals c.structs e s.dsts [v₁, v₂] = some ((e.insert d₁ v₁).insert d₂ v₂) := by
+        rw [AdceH.bindVals_iff]
+        refine ⟨by simp [hsd], ?_, by simp [hsd, List.zip, List.foldl]⟩
+        intro z hz
+        simp only [hsd, List.zip, List.zipWith, List.mem_cons, List.not_mem_nil, or_false] at hz
+        rcases hz with rfl | rfl
+        · exact hf1
+        · exact hf2
+      refine .inr (.inr ⟨(e'.insert w₁ v₁').insert w₂ v₂', (e.insert d₁ v₁).insert d₂ v₂, st, ?_, ?_,
+        fun rest b hr' => ExecBodyO.step hstep hbind hr', ?_⟩)
+      · have := (hE.insert hinj hdl₁ hf1 hρ₁ hdk₁).insert hinj hdl₂ hf2 hρ₂ hdk₂
+        rw [← h1, ← h2] at this
+        exact this
+      · simpa [updBounds, hnb] using hB.bind hbind
+      · simpa [List.zip, List.foldl] using hr₂
+    · exact absurd hst₂ (not_halt hnm₂ (hpure₂ v₁'))
+    · exact absurd (hSyn_call.mp hs) (fun h' => hnc₂ _ _ h')
+    · exact absurd (hSyn_call.mp hs) (fun h' => hnc₂ _ _ h')
+  · exact absurd hst₁ (not_halt hnm₁ hpure₁)
+  · exact absurd (hSyn_call.mp hs) (fun h' => hnc₁ _ _ h')
+  · exact absurd (hSyn_call.mp hs) (fun h' => hnc₁ _ _ h')
+
 end Fe.Sonatina.Stage3.Place.EvmLeg

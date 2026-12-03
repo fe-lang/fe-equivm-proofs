@@ -303,9 +303,10 @@ def classify (D : List (Nat × Ty)) (s : HStmt) : Except String RK :=
       else .error "a trunc outside the tier"
     | none => .error "a trunc of an ill-typed operand"
   | [(d, .int 256), (f, .int 1)], .base (.ovf op a b) =>
-    if (op == .uaddo || op == .usubo) && opBits D a == some 256 && opBits D b == some 256 then
+    if (op == .uaddo || op == .usubo) && opBits D a == some 256 && opBits D b == some 256 &&
+        decide (a ≠ .var d ∧ b ≠ .var d) then
       .ok (.ovf (op == .uaddo) d f a b)
-    else .error "an overflow operation outside uaddo and usubo at 256 bits"
+    else .error "an overflow operation outside uaddo and usubo at 256 bits, or reading its result"
   | _, .base (.cast .zext ..) => .error "a zext outside the tier"
   | _, .base (.cast .trunc ..) => .error "a trunc outside the tier"
   | _, .base (.ovf ..) => .error "an overflow operation outside uaddo and usubo at 256 bits"
