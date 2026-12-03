@@ -1,0 +1,55 @@
+import Fe.Sonatina.Stage3.Steps.ExpandAbiSim
+
+/-!
+# The aggregate ABI expansion, soundly (`s3/s5`)
+
+`whySec S S' = none` gives `H.SecRefines S S'` (`secRefines_of_whySec`, which takes `RetAgg`: a
+`ret` of aggregate values steps to `.ret`, true on `chain-h1`), by `secRefinesH_of_conv` at the
+conventions of the plans (`kOf`): a function the pass changes is a `FuncSimConv` (`func_sim`); one it
+does not is its own simulation (`funcSimConv_refl`).  The object-level wrapper has the shape of every
+`checkUpdate`: the functions before the pass are put back in the sections after it.
+-/
+
+namespace Fe.Sonatina.Stage3.Place.ExpandAbi
+
+open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.DefinedH
+
+theorem whySec_spec {S S' : HSection} (h : whySec S S' = none) :
+    S'.entry = S.entry ∧ S'.symbols = S.symbols ∧ S'.module.structs = S.module.structs ∧
+      S'.module.funcs.map (·.name) = S.module.funcs.map (·.name) ∧
+      ∃ sigMap : List (String × SigPlan),
+        sigMapOf S.module.structs (S.module.funcs.zip S'.module.funcs) = .ok sigMap ∧
+        (sigMap.lookup S.entry).isNone = true ∧
+        ∀ p ∈ S.module.funcs.zip S'.module.funcs, whyPair S.module.structs sigMap p.1 p.2 = none := by
+  unfold whySec at h
+  by_cases h1 : (S'.entry != S.entry) = true
+  · simp [h1] at h
+  by_cases h2 : (S'.symbols != S.symbols) = true
+  · simp [h1, h2] at h
+  by_cases h3 : (S'.module.structs != S.module.structs) = true
+  · simp [h1, h2, h3] at h
+  by_cases h4 : (S'.module.fixedLimit != S.module.fixedLimit) = true
+  · simp [h1, h2, h3, h4] at h
+  by_cases h5 : (S'.module.globals != S.module.globals) = true
+  · simp [h1, h2, h3, h4, h5] at h
+  by_cases h6 : (S'.module.funcs.map (·.name) != S.module.funcs.map (·.name)) = true
+  · simp [h1, h2, h3, h4, h5, h6] at h
+  by_cases h7 : (!(S.module.funcs.map (·.name)).Nodup) = true
+  · simp [h1, h2, h3, h4, h5, h6, h7] at h
+  simp only [h1, h2, h3, h4, h5, h6, h7, ↓reduceIte] at h
+  rcases hs : sigMapOf S.module.structs (S.module.funcs.zip S'.module.funcs) with e | sigMap
+  · rw [hs] at h; cases h
+  rw [hs] at h
+  simp only at h
+  by_cases h8 : (sigMap.lookup S.entry).isSome = true
+  · simp [h8] at h
+  simp only [h8, ↓reduceIte] at h
+  refine ⟨by simpa using h1, by simpa using h2, by simpa using h3, by simpa using h6, sigMap, rfl, ?_, ?_⟩
+  · cases hl : sigMap.lookup S.entry with
+    | none => rfl
+    | some x => exact (h8 (by simp [hl])).elim
+  · intro p hp
+    have := List.findSome?_eq_none_iff.mp h p hp
+    simpa using this
+
+end Fe.Sonatina.Stage3.Place.ExpandAbi
