@@ -54,6 +54,7 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
 #eval show IO Unit from do
   -- readable steps: `obj_lower` is the only pass that lists functions (the empty check refuses it with the function)
   for (n, file, counts) in [
+      ("FeCodeScalar", "Fe/Sonatina/Stage3/Place/Tests/FeCodeScalar.O0.sidecar.json", [0, 0, 0, 0, 0, 0, 0, 22, 0, 0]),
       ("FeConstant", path "FeConstant", [0, 0, 0, 0, 0, 0, 0, 7, 0, 0]),
       ("FeScalarStore", path "FeScalarStore", [0, 0, 0, 0, 0, 0, 0, 23, 0, 0]),
       ("FeERC20", path "FeERC20", [0, 0, 0, 0, 0, 0, 0, 49, 0, 0]),
