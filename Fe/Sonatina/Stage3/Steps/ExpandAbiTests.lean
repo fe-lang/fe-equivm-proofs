@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.ExpandAbiRead
+import Fe.Sonatina.Stage3.Steps.ExpandAbiSound
 
 /-!
 # Tests of the aggregate ABI expansion checker (`s3/s5`)
@@ -690,5 +691,66 @@ def swapOperands (text marker sep : String) (n : Nat) : Option String :=
                     throw (IO.userError s!"{file} {st.name} {n}: the mutant {marker} {k} is accepted")
       IO.println s!"{file}: {mutants} mutants, none accepted"
       unless mutants ≥ 10 do throw (IO.userError s!"{file}: {mutants} mutants")
+
+/-! ## The kernel decides a real pair: FeConstant's `decode_from` and its caller
+
+Two functions of the runtime section of FeConstant (`-O0`, corpus v18) as `expand_abi` rewrote them:
+`decode_from` takes the one leaf of its `layout_1` parameter, and `decode_from_prechecked_head` passes
+`decode_from` the leaf (the operand of the `agg.make` that rebuilds its own `layout_1` parameter, not an
+`extract_value`).  The section's other functions are left out; `main` stands for them. -/
+
+open Fe.Sonatina.H
+
+def kStructs : List (String × List Ty) :=
+  [("layout_0", [.int 256]), ("layout_1", [.int 256]), ("layout_2", []),
+   ("layout_3", [.struct "layout_2"]), ("layout_4", [.int 256, .int 256]),
+   ("layout_5", [.int 256, .int 256, .int 256])]
+
+def kMain : HFunc := ⟨"main", [], [], [⟨0, [], [], .base .evmStop⟩]⟩
+
+def kCalleePre : HFunc :=
+  ⟨"decode_from", [(0, .struct "layout_1"), (1, .int 256)], [],
+    [⟨0, [], [], .base (.jump 1)⟩, ⟨1, [], [], .base (.ret [])⟩]⟩
+
+def kCalleePost : HFunc :=
+  ⟨"decode_from", [(2, .int 256), (1, .int 256)], [],
+    [⟨0, [], [⟨[(3, .struct "layout_1")], .aggMake (.struct "layout_1") [.op (.var 2)]⟩],
+      .base (.jump 1)⟩, ⟨1, [], [], .base (.ret [])⟩]⟩
+
+def kCallerPre : HFunc :=
+  ⟨"decode_from_prechecked_head", [(0, .struct "layout_1"), (1, .int 256), (2, .int 256)], [],
+    [⟨0, [], [], .base (.jump 1)⟩,
+     ⟨1, [], [⟨[], .base (.call "decode_from" [.var 0, .var 1])⟩], .base (.ret [])⟩]⟩
+
+def kCallerPost : HFunc :=
+  ⟨"decode_from_prechecked_head", [(6, .int 256), (1, .int 256), (2, .int 256)], [],
+    [⟨0, [], [⟨[(7, .struct "layout_1")], .aggMake (.struct "layout_1") [.op (.var 6)]⟩],
+      .base (.jump 1)⟩,
+     ⟨1, [], [⟨[], .base (.call "decode_from" [.var 6, .var 1])⟩], .base (.ret [])⟩]⟩
+
+def kSec : HSection := ⟨⟨kStructs, [kMain, kCalleePost, kCallerPost], none, []⟩, "main", []⟩
+
+example : secCheckUpdate kSec [kCalleePre, kCallerPre] = true := by decide +kernel
+
+/-- The same step on both sections of an object, and what it gives with `RetAgg`. -/
+example : checkUpdate ⟨kSec, kSec⟩ [kCalleePre, kCallerPre] [kCalleePre, kCallerPre] = true := by
+  decide +kernel
+
+example (RA : RetAgg) : ObjRefines ⟨kSec.update [kCalleePre, kCallerPre],
+    kSec.update [kCalleePre, kCallerPre]⟩ ⟨kSec, kSec⟩ :=
+  checkUpdate_sound RA (by decide +kernel)
+
+/-- The call passes the leaf in the other order: refused. -/
+example : secCheckUpdate
+    ⟨⟨kStructs, [kMain, kCalleePost, { kCallerPost with blocks :=
+      [⟨0, [], [⟨[(7, .struct "layout_1")], .aggMake (.struct "layout_1") [.op (.var 6)]⟩],
+        .base (.jump 1)⟩,
+       ⟨1, [], [⟨[], .base (.call "decode_from" [.var 1, .var 6])⟩], .base (.ret [])⟩] }],
+      none, []⟩, "main", []⟩ [kCalleePre, kCallerPre] = false := by decide +kernel
+
+/-- The callee's leaf parameter has the wrong type: refused. -/
+example : secCheckUpdate
+    ⟨⟨kStructs, [kMain, { kCalleePost with params := [(2, .int 128), (1, .int 256)] }, kCallerPost],
+      none, []⟩, "main", []⟩ [kCalleePre, kCallerPre] = false := by decide +kernel
 
 end Fe.Sonatina.Stage3.Place.ExpandAbi.Tests

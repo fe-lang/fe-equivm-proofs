@@ -532,4 +532,15 @@ def whySec (S S' : HSection) : Option String :=
 
 def checkSec (S S' : HSection) : Bool := (whySec S S').isNone
 
+/-- The step on both sections of an object. -/
+def check (h h' : H.Object) : Bool := checkSec h.init h'.init && checkSec h.runtime h'.runtime
+
+/-- The step on both sections of `h'`, with the functions `init` and `runtime` as they stood before
+    the pass put back (`HSection.update`: the pass changes no declarations, adds and drops no
+    function). -/
+def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool := (whySec (S'.update pre) S').isNone
+
+def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=
+  secCheckUpdate h'.init init && secCheckUpdate h'.runtime runtime
+
 end Fe.Sonatina.Stage3.Place.ExpandAbi

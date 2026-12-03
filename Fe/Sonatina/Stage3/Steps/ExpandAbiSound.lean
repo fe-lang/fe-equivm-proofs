@@ -123,4 +123,17 @@ theorem secRefines_of_whySec (RA : RetAgg) {S S' : HSection} (h : whySec S S' = 
       rw [← hname, hnm]
       exact func_sim RA _ hcheck
 
+/-- An accepted pair of objects is a refinement. -/
+theorem check_sound (RA : RetAgg) {h h' : H.Object} (he : check h h' = true) : ObjRefines h h' := by
+  simp only [check, checkSec, Bool.and_eq_true, Option.isNone_iff_eq_none] at he
+  exact ObjRefines.of_secs (secRefines_of_whySec RA he.1) (secRefines_of_whySec RA he.2)
+
+/-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined
+    by `h'`, when `checkUpdate` accepts them. -/
+theorem checkUpdate_sound (RA : RetAgg) {h' : H.Object} {init runtime : List HFunc}
+    (he : checkUpdate h' init runtime = true) :
+    ObjRefines ⟨h'.init.update init, h'.runtime.update runtime⟩ h' := by
+  simp only [checkUpdate, secCheckUpdate, Bool.and_eq_true, Option.isNone_iff_eq_none] at he
+  exact ObjRefines.of_secs (secRefines_of_whySec RA he.1) (secRefines_of_whySec RA he.2)
+
 end Fe.Sonatina.Stage3.Place.ExpandAbi
