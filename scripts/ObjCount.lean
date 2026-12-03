@@ -24,9 +24,10 @@ Two parts per `ROOT`:
    each function as the last pass before `obj_lower` that lists it leaves it, else `lowered`.
 
 Prints one line per `other` rejection, `path<TAB>part<TAB>pass<TAB>function<TAB>reason`, then the
-counts per part and pass, and the statements of the instructions this dialect has for the first
-time (`obj.*`, `evm_udivo`, `evm_sdivo`, `bswap`) the readable `ir` functions have, next to the
-number of lines of that instruction's name in the same texts (the two must agree).
+counts per part and pass, and for `ir` and for `(before obj_lower)` the statements of the
+instructions this dialect has for the first time (`obj.*`, `evm_udivo`, `evm_sdivo`, `bswap`) the
+readable functions have, next to the number of lines of that instruction's name in the same texts
+(the two must agree).
 -/
 
 open Lean Fe.Sonatina
@@ -110,17 +111,25 @@ structure Tally where
   other : Nat := 0
   deriving Inhabited
 
+/-- The tally after a text the reader accepts (`wave2`: it names a wave-2 construct). -/
+def Tally.read (t : Tally) (wave2 : Bool) : Tally :=
+  { t with texts := t.texts + 1, readable := t.readable + (if wave2 then 0 else 1), wave2Read := t.wave2Read + (if wave2 then 1 else 0) }
+
+/-- The tally after a text the reader rejects, for the reason `c`. -/
+def Tally.reject (t : Tally) (c : String) : Tally :=
+  { t with texts := t.texts + 1, enum := t.enum + (if c == "enum" then 1 else 0), const := t.const + (if c == "const" then 1 else 0), other := t.other + (if c == "other" then 1 else 0) }
+
 def Tally.show (t : Tally) : String :=
   s!"texts {t.texts}, readable {t.readable}, wave 2: rejected for an enum {t.enum}, for a constant {t.const}, read but naming one {t.wave2Read}, other {t.other}"
 
 /-- The state of a run over one root. -/
-structure Acc where
+structure Cnt where
   tallies : List (String × Tally) := []
   others : List (String × Nat × String) := []
-  counts : List (String × Nat) := kindNames.map (·, 0)
-  lines : List (String × Nat) := kindNames.map (·, 0)
+  counts : List (String × Nat) := []
+  lines : List (String × Nat) := []
 
-def Acc.tally (a : Acc) (key : String) (f : Tally → Tally) : Acc :=
+def Cnt.tally (a : Cnt) (key : String) (f : Tally → Tally) : Cnt :=
   match a.tallies.find? (·.1 == key) with
   | some _ => { a with tallies := a.tallies.map fun (k, t) => if k == key then (k, f t) else (k, t) }
   | none => { a with tallies := a.tallies ++ [(key, f {})] }
@@ -128,30 +137,25 @@ def Acc.tally (a : Acc) (key : String) (f : Tally → Tally) : Acc :=
 /-- Read one function text after the declarations `decls`, count it under `key`, and print it if it
     is rejected for another reason than wave 2.  With `kinds`, count the statements of the new
     instructions of a readable text. -/
-def readOne (a : Acc) (path : System.FilePath) (key : String) (decls text : String) (kinds : Bool) :
-    IO Acc := do
+def readOne (a : Cnt) (path : System.FilePath) (key : String) (decls text : String) (kinds : Bool) :
+    IO Cnt := do
   let name := (((text.splitOn "\n").headD "").take 80).toString
   match H.Parse.parseSectionModule (decls ++ "\n" ++ text) with
   | .ok m =>
     let wave2 := wave2Words.any (mentions text)
-    let mut a := a.tally key fun t =>
-      { t with texts := t.texts + 1, readable := t.readable + (if wave2 then 0 else 1),
-        wave2Read := t.wave2Read + (if wave2 then 1 else 0) }
+    let mut a := a.tally key fun t => t.read wave2
     if kinds && !wave2 then
       for l in text.splitOn "\n" do
         let n := stmtName l
-        if kindNames.contains n then a := { a with lines := bump a.lines n }
+        if kindNames.contains n then a := { a with lines := bump a.lines s!"{key}|{n}" }
       for f in m.funcs do
         for b in f.blocks do
           for s in b.body do
-            if let some k := instKind s.inst then a := { a with counts := bump a.counts k }
+            if let some k := instKind s.inst then a := { a with counts := bump a.counts s!"{key}|{k}" }
     return a
   | .error e =>
     let c := classify text e
-    let mut a := a.tally key fun t =>
-      { t with texts := t.texts + 1, enum := t.enum + (if c == "enum" then 1 else 0),
-        const := t.const + (if c == "const" then 1 else 0),
-        other := t.other + (if c == "other" then 1 else 0) }
+    let mut a := a.tally key fun t => t.reject c
     if c == "other" then
       IO.println s!"{path}\t{key}\t{name}\t{(e.take 200).toString}"
       let reason := (e.take 100).toString
@@ -173,7 +177,7 @@ def passOuts (p : Json) : List (String × String) :=
 def main (roots : List String) : IO Unit := do
   for root in roots do
     let paths ← sidecarsUnder root
-    let mut a : Acc := {}
+    let mut a : Cnt := {}
     let mut unreadable := 0
     for p in paths do
       let some json := (Json.parse (← IO.FS.readFile p)).toOption
@@ -196,7 +200,7 @@ def main (roots : List String) : IO Unit := do
           let kind := (strOf pass "kind").getD "?"
           if kind == "obj_lower" && !seenObjLower then
             seenObjLower := true
-            for (_, text) in cur do a ← readOne a p "pre (before obj_lower)" decls text false
+            for (_, text) in cur do a ← readOne a p "pre (before obj_lower)" decls text true
           if let some d := strOf pass "decls" then decls := d
           for (g, text) in passOuts pass do
             a ← readOne a p s!"pre {kind}" decls text false
@@ -206,6 +210,8 @@ def main (roots : List String) : IO Unit := do
     IO.println s!"# {root}: {paths.size} sidecars, {unreadable} unreadable"
     for (key, t) in a.tallies do IO.println s!"#   {key}: {t.show}"
     for (reason, n, ex) in a.others do IO.println s!"#     {n} {reason} (e.g. {ex})"
-    for (k, n) in a.counts do
-      let m := (a.lines.find? (·.1 == k)).map (·.2) |>.getD 0
-      IO.println s!"#   {k}: {n} statements read, {m} lines of that name in the readable ir texts{if n == m then "" else " DISAGREES"}"
+    for key in ["ir", "pre (before obj_lower)"] do
+      for k in kindNames do
+        let n := ((a.counts.find? (·.1 == s!"{key}|{k}")).map (·.2)).getD 0
+        let m := ((a.lines.find? (·.1 == s!"{key}|{k}")).map (·.2)).getD 0
+        IO.println s!"#   {key}, {k}: {n} statements read, {m} lines of that name in the readable texts{if n == m then "" else " DISAGREES"}"
