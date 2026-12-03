@@ -487,6 +487,7 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
     | some x =>
       if x.isScalar then
         if !(ty matches .int _ && Ty.value ty) then .stuck "trunc_nuw to a type that is not an integer"
+        else if x.isPtr = true ∧ ty.bits < 256 then .ub
         else if st.word x < 2 ^ ty.bits then .ok [.int ty.bits (st.word x)] st else .ub
       else .stuck "an aggregate operand of a scalar instruction"
     | none => .stuck "an operand with no value"
@@ -592,6 +593,18 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
         | none => .stuck "an operand with no value"
       else .stuck "an aggregate operand of a scalar instruction"
     | none => .stuck "an operand with no value"
+
+/-- `trunc_nuw` of a scalar to an integer value type: `ub` for a pointer at a narrow type (U2c; a
+    pointer is no narrow integer, whatever address its block has), else the word at the type if it
+    fits, `ub` if it does not. -/
+theorem stepInst_truncNuw {c : Ctx} {I : ExecutionEnv} {env : HEnv} {st : State} {a : Operand}
+    {n : Nat} {x : Val} (hx : evalOp env a = some x) (hsc : x.isScalar = true)
+    (hv : Ty.value (.int n) = true) :
+    stepInst c I env st (.truncNuw a (.int n)) =
+      if x.isPtr = true ∧ n < 256 then .ub
+      else if st.word x < 2 ^ n then .ok [.int n (st.word x)] st else .ub := by
+  simp [stepInst, hx, hsc, hv, Ty.bits]
+  rfl
 
 /-- How a terminator ends a block. -/
 inductive TRes where

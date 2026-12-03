@@ -612,11 +612,7 @@ theorem loadAux_fits {f : Option (Nat × Nat)} {w : Nat} {ty : Ty} {v : Val}
           exact ho
         · simp only [ho, ↓reduceIte] at h
           cases h
-      · by_cases hlt : w < 2 ^ n
-        · simp [Cfg.loadAux, hn, hlt] at h
-          subst h
-          simp [Val.fits, hlt]
-        · simp [Cfg.loadAux, hn, hlt] at h
+      · simp [Cfg.loadAux, hn] at h
   all_goals
     rcases f with _ | ⟨b', o'⟩
     · simp only [Cfg.loadAux, Option.some.injEq] at h

@@ -421,12 +421,16 @@ theorem dead_trunc {a : Operand} {ty : Ty} (hd : s.dsts = [(d, τ)])
   subst hτ
   cases τ with
   | int n =>
-    by_cases hlt : st.word xa < 2 ^ n
-    · exact DeadAt.ok1 (v := H.Val.int n (st.word xa)) hd (by
-        rw [hinst]; simp [H.stepInst, hxa, Val.isScalar_of_fits hfa, hty, hlt, Ty.bits])
-        (Val.fitsIn_of_fits (fits_int_self hlt))
+    by_cases hpn : xa.isPtr = true ∧ n < 256
     · exact DeadAt.ub (by
-        rw [hinst]; simp [H.stepInst, hxa, Val.isScalar_of_fits hfa, hty, hlt, Ty.bits])
+        rw [hinst, H.stepInst_truncNuw hxa (Val.isScalar_of_fits hfa) hty, if_pos hpn])
+    · by_cases hlt : st.word xa < 2 ^ n
+      · exact DeadAt.ok1 (v := H.Val.int n (st.word xa)) hd (by
+          rw [hinst, H.stepInst_truncNuw hxa (Val.isScalar_of_fits hfa) hty, if_neg hpn,
+            if_pos hlt]) (Val.fitsIn_of_fits (fits_int_self hlt))
+      · exact DeadAt.ub (by
+          rw [hinst, H.stepInst_truncNuw hxa (Val.isScalar_of_fits hfa) hty, if_neg hpn,
+            if_neg hlt])
   | _ => simp at hint
 
 theorem argOk_eval {o : Operand} (h : argOk c.structs f.decls τ (.op o) = true)

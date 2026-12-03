@@ -95,6 +95,31 @@ def prog (body : String) : String := s!"func private %main() \{\n    block0:\n{b
 #guard outcome apart (prog ("        v2.i256 = evm_mload_bytes 0.i256 0.i256;\n" ++ ret1 "v2")) == "return [0]"
 #guard outcome apart (prog ("        v1.*i256 = alloca i256;\n        mstore v1 258.i256 i256;\n        v4.i256 = ptr_to_int v1 i256;\n        v5.i256 = add v4 30.i256;\n        v2.i256 = evm_mload_bytes v5 1.i256;\n" ++ ret1 "v2")) == "return [1]"
 
+-- A narrow typed load of the bytes of a pointer is `ub` (U2b): a pointer is no narrow integer, whatever
+-- address its block has (under `same` the word is `0x80`, which fits the width).
+#guard outcome same (prog "        v1.*i256 = alloca i256;\n        v2.**i256 = alloca *i256;\n        mstore v2 v1 *i256;\n        v3.i64 = mload v2 i64;\n        evm_stop;\n") == "ub"
+#guard outcome apart (prog "        v1.*i256 = alloca i256;\n        v2.**i256 = alloca *i256;\n        mstore v2 v1 *i256;\n        v3.i64 = mload v2 i64;\n        evm_stop;\n") == "ub"
+#guard outcome same (prog "        v1.*i256 = alloca i256;\n        v2.**i256 = alloca *i256;\n        mstore v2 v1 *i256;\n        v3.i8 = mload v2 i8;\n        evm_stop;\n") == "ub"
+#guard outcome same (prog "        v1.*i256 = alloca i256;\n        v2.**i256 = alloca *i256;\n        mstore v2 v1 *i256;\n        v3.i1 = mload v2 i1;\n        evm_stop;\n") == "ub"
+#guard outcome same (prog "        v1.*i256 = alloca i256;\n        v2.**i256 = alloca *i256;\n        mstore v2 v1 *i256;\n        v3.i128 = mload v2 i128;\n        evm_stop;\n") == "ub"
+-- ... a full-width load of them is the pointer, also at `i256`, with its origin ...
+#guard outcome same (prog ("        v1.*i256 = alloca i256;\n        mstore v1 7.i256 i256;\n        v2.**i256 = alloca *i256;\n        mstore v2 v1 *i256;\n        v3.i256 = mload v2 i256;\n        v4.i256 = mload v3 i256;\n" ++ ret1 "v4")) == "return [7]"
+#guard outcome apart (prog ("        v1.*i256 = alloca i256;\n        mstore v1 7.i256 i256;\n        v2.**i256 = alloca *i256;\n        mstore v2 v1 *i256;\n        v3.i256 = mload v2 i256;\n        v4.i256 = mload v3 i256;\n" ++ ret1 "v4")) == "return [7]"
+-- ... a copy of the bytes (`evm_mcopy`) is defined and is still a pointer, so a narrow load of the copy is `ub` ...
+#guard outcome same (prog ("        v1.*i256 = alloca i256;\n        mstore v1 7.i256 i256;\n        v2.**i256 = alloca *i256;\n        v5.**i256 = alloca *i256;\n        mstore v2 v1 *i256;\n        evm_mcopy v5 v2 32.i256;\n        v3.i256 = mload v5 i256;\n        v4.i256 = mload v3 i256;\n" ++ ret1 "v4")) == "return [7]"
+#guard outcome same (prog "        v1.*i256 = alloca i256;\n        v2.**i256 = alloca *i256;\n        v5.**i256 = alloca *i256;\n        mstore v2 v1 *i256;\n        evm_mcopy v5 v2 32.i256;\n        v3.i64 = mload v5 i64;\n        evm_stop;\n") == "ub"
+-- ... and so is a read of them as bytes (`evm_mload_bytes`): the bytes of the address word.
+#guard outcome same (prog ("        v1.*i256 = alloca i256;\n        v2.**i256 = alloca *i256;\n        mstore v2 v1 *i256;\n        v3.i256 = evm_mload_bytes v2 32.i256;\n" ++ ret1 "v3")) == "return [128]"
+#guard outcome same (prog ("        v1.*i256 = alloca i256;\n        v2.**i256 = alloca *i256;\n        mstore v2 v1 *i256;\n        v4.i256 = ptr_to_int v2 i256;\n        v5.i256 = add v4 31.i256;\n        v3.i256 = evm_mload_bytes v5 1.i256;\n" ++ ret1 "v3")) == "return [128]"
+#guard outcome same (prog ("        v1.*i256 = alloca i256;\n        v2.**i256 = alloca *i256;\n        mstore v2 v1 *i256;\n        v3.i256 = evm_mload_bytes v2 8.i256;\n" ++ ret1 "v3")) == "return [0]"
+-- `trunc_nuw` of a pointer to a narrow type is `ub` (U2c), whatever its word is, also after a cast ...
+#guard outcome same (prog "        v1.*i256 = alloca i256;\n        v3.i64 = trunc_nuw v1 i64;\n        evm_stop;\n") == "ub"
+#guard outcome apart (prog "        v1.*i256 = alloca i256;\n        v3.i64 = trunc_nuw v1 i64;\n        evm_stop;\n") == "ub"
+#guard outcome same (prog "        v1.*i256 = alloca i256;\n        v2.i256 = ptr_to_int v1 i256;\n        v3.i8 = trunc_nuw v2 i8;\n        evm_stop;\n") == "ub"
+#guard outcome same (prog "        v1.*i256 = alloca i256;\n        v2.i256 = ptr_to_int v1 i256;\n        v3.i256 = add v2 1.i256;\n        v4.i1 = trunc_nuw v3 i1;\n        evm_stop;\n") == "ub"
+-- ... but an integer, or a word with its origin dropped (masked, `bitcast` to a narrow type), is as before.
+#guard outcome same (prog ("        v1.i64 = trunc_nuw 5.i256 i64;\n        v2.i256 = zext v1 i256;\n" ++ ret1 "v2")) == "return [5]"
+#guard outcome same (prog ("        v1.*i256 = alloca i256;\n        v2.i256 = ptr_to_int v1 i256;\n        v3.i256 = and v2 255.i256;\n        v4.i64 = trunc_nuw v3 i64;\n        v5.i256 = zext v4 i256;\n" ++ ret1 "v5")) == "return [128]"
 -- The heap budget: a request of `2 ^ 255` bytes exhausts it (§3.3).
 #guard outcome apart (prog "        v1.*i256 = evm_malloc -57896044618658097711785492504343953926634992332820282019728792003956564819968.i256;\n        evm_stop;\n") == "exhausted"
 
@@ -1644,7 +1669,8 @@ example : isUb (wrapStep (2 ^ 256 - 64) (.base (.mload (.var 9) (.struct "p"))))
 A typed 32-byte load of the 32 fragments of `ptr b o` gives the pointer at pointer and `i256` types
 only if `o < 2 ^ 256` (no run stores a pointer that does not fit: every value a variable holds fits
 its type), so a successful load always fits its type.  Otherwise it is `ub`, as a narrow word with
-high bits is; at a narrow type the cells are read as bytes whatever they are. -/
+high bits is; at a narrow type it is `ub` whatever the offset is, a pointer being no narrow integer
+(U2b). -/
 
 /-- One block of the 32 cells of `ptr 0 o`. -/
 def fragSt (o : Nat) : State :=
@@ -1662,13 +1688,17 @@ example : isOk (fragStep (2 ^ 256 - 1) (.base (.mload (.var 9) (.ptr (.int 256))
 example : isUb (fragStep (2 ^ 256) (.base (.mload (.var 9) (.ptr (.int 256))))) = true := by
   decide +kernel
 example : isUb (fragStep (2 ^ 256 + 5) (.base (.evm .mload [.var 9]))) = true := by decide +kernel
--- At a narrow type the word of the bytes is read (here 1), whatever the fragments are.
-example : isOk (fragStep (2 ^ 256) (.base (.mload (.var 9) (.int 64)))) = true := by decide +kernel
+-- At a narrow type it is `ub`, whatever the offset is.
+example : isUb (fragStep (2 ^ 256) (.base (.mload (.var 9) (.int 64)))) = true := by decide +kernel
+example : isUb (fragStep 0 (.base (.mload (.var 9) (.int 64)))) = true := by decide +kernel
+example : isUb (fragStep 0 (.base (.mload (.var 9) (.int 8)))) = true := by decide +kernel
+example : isUb (fragStep 0 (.base (.mload (.var 9) (.int 1)))) = true := by decide +kernel
 -- An aggregate `mload` has the same leaf rule.
 example : isOk (fragStep (2 ^ 256 - 1) (.base (.mload (.var 9) (.array (.ptr (.int 256)) 1)))) = true := by
   decide +kernel
 example : isUb (fragStep (2 ^ 256) (.base (.mload (.var 9) (.array (.ptr (.int 256)) 1)))) = true := by
   decide +kernel
+example : isUb (fragStep 0 (.base (.mload (.var 9) (.array (.int 64) 1)))) = true := by decide +kernel
 
 /-! ## `evm_udivo`, `evm_sdivo`, `bswap`
 

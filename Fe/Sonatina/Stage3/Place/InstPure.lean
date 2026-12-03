@@ -790,11 +790,17 @@ theorem inst_truncNuw {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} 
   obtain ⟨va, ma, hva, hfa, hma, hwa, hla⟩ := opnd_word hI hE hA (i := 0) (by rw [hargs]; rfl)
     (by simp [nonObserving, hi]) hta ha' hva'
   refine ⟨[], rfl, rfl, ?_⟩
+  by_cases hpn : va.isPtr = true ∧ n < 256
+  · exact templ_ub [] (by
+      rw [hi, H.stepInst_truncNuw hva (H.Val.isScalar_of_fits hfa) hvt, if_pos hpn])
   by_cases hlt : ma < 2 ^ n
   · exact templ_alias (M := ma) (v := .int n ma) hI hE hA hd hx hma
-      (by simp [stepInst, hi, hva, hwa, hvt, hlt, Ty.bits, H.Val.isScalar_of_fits hfa])
+      (by rw [hi, H.stepInst_truncNuw hva (H.Val.isScalar_of_fits hfa) hvt, if_neg hpn, hwa,
+        if_pos hlt])
       (fits_sameW hsw (by simp [H.Val.fits, hlt])) rfl trivial trivial
-  · exact templ_ub [] (by simp [stepInst, hi, hva, hwa, hvt, hlt, Ty.bits, H.Val.isScalar_of_fits hfa])
+  · exact templ_ub [] (by
+      rw [hi, H.stepInst_truncNuw hva (H.Val.isScalar_of_fits hfa) hvt, if_neg hpn, hwa,
+        if_neg hlt])
 
 /-! ## Casts -/
 

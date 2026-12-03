@@ -503,15 +503,16 @@ theorem deadH_run {pre : List H.HStmt} {s : H.HStmt} {e₀ e₁ : H.HEnv} {st₀
         exact H.Val.isScalar_of_fits hfit
       · exact absurd rfl (hno s₀ hs₀ dd hdd)
     | imm b v => exact ⟨_, rfl, rfl⟩
+  by_cases hpn : x.isPtr = true ∧ n < 256
+  · refine .inr ⟨.ub, .ub ?_, .inl rfl⟩
+    rw [hi, H.stepInst_truncNuw hx hsc hv, if_pos hpn]
   by_cases hlt : st₁.word x < 2 ^ n
   · refine .inl ⟨[.int n (st₁.word x)], e₁.insert d (.int n (st₁.word x)), .ok ?_, ?_⟩
-    · rw [hi]
-      simp [H.stepInst, hx, hsc, hv, hlt, Ty.bits]
+    · rw [hi, H.stepInst_truncNuw hx hsc hv, if_neg hpn, if_pos hlt]
     · rw [hds]
       simp [H.bindVals, H.Val.fitsIn, hlt]
   · refine .inr ⟨.ub, .ub ?_, .inl rfl⟩
-    rw [hi]
-    simp [H.stepInst, hx, hsc, hv, hlt, Ty.bits]
+    rw [hi, H.stepInst_truncNuw hx hsc hv, if_neg hpn, if_neg hlt]
 
 theorem rmLawsH (c : H.Ctx) (I : ExecutionEnv) : RmLaws (HLang c I) (Rel.eqSub _) deadH where
   fund := fundH c I
