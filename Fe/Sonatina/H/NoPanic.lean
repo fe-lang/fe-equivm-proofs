@@ -95,6 +95,7 @@ macro "np_ires" : tactic => `(tactic| repeat' first
   | refine liftFe_np _ _ _ _ ?_ (fun _ _ => ?_)
   | split)
 
+set_option maxHeartbeats 1000000 in
 theorem stepInst_np (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (i : HInst) :
     (stepInst c I env st i).NP := by
   unfold stepInst
@@ -120,6 +121,7 @@ theorem ExecBody.np {P : HSection} {I : ExecutionEnv} {env : HEnv} {ss : List HS
     exact Outcome.np_exit this
   | .ub _ => trivial
   | .alloca _ _ _ _ _ hr => ExecBody.np hr
+  | .objAlloc _ _ _ _ _ hr => ExecBody.np hr
   | .malloc _ _ _ _ _ _ _ hr => ExecBody.np hr
   | .exhausted .. => trivial
   | .call _ _ _ _ hr => ExecBody.np hr
