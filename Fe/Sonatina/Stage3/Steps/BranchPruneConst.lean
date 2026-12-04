@@ -275,7 +275,7 @@ def constBody (hP : hPre f = true) (hK : KOk f K) (hW : WfD f K L) : AliasGen.Bo
     ⟨point_succ hP hb hs hPk.1 hbv, constInv_step hP hK hb hr hs hPk.1 hPk.2 hst hbv⟩
   stepCall hb hr hs _ hPk hsi hbv := ⟨point_succ hP hb hs hPk.1 hbv, constInv_call hK hb hs hsi hPk.2 hbv⟩
   hidStep hb hr hs _ hPk hst hbv := by
-    refine completes_of_idx hP hW.locatedDef hb hr hs hbv fun v o hl j hj => ?_
+    refine completes_of_idx hP hW.locatedDef.mix hb hr hs hbv fun v o hl j hj => ?_
     obtain ⟨ba, ka, bk, sv, w, n, hbl, hsv, hf, rfl⟩ := hW v o hl
     obtain ⟨ty, hty⟩ := foldK_dsts hf
     obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hbl hsv (by simp [hty]) hb hs (mem_of_idx hj)
@@ -288,7 +288,7 @@ def constBody (hP : hPre f = true) (hK : KOk f K) (hW : WfD f K L) : AliasGen.Bo
       | succ j => simp at hj
     exact ⟨.int w n, rfl, rfl⟩
   hidCall hb hr hs _ _ hsi hbv := by
-    refine completes_of_idx hP hW.locatedDef hb hr hs hbv fun v o hl j hj => ?_
+    refine completes_of_idx hP hW.locatedDef.mix hb hr hs hbv fun v o hl j hj => ?_
     obtain ⟨ba, ka, bk, sv, w, n, hbl, hsv, hf, rfl⟩ := hW v o hl
     obtain ⟨ty, hty⟩ := foldK_dsts hf
     obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hbl hsv (by simp [hty]) hb hs (mem_of_idx hj)
