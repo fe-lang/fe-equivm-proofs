@@ -13,13 +13,17 @@ block, in a terminator and in a phi; an identity of a pointer (`or p 0` keeps it
 two functions' worth of identities in one block; masks the claims say are redundant; a comparison or a binary operation of two
 immediates removed, its uses replaced by the constant (in a statement, in a branch, through an identity of it); full masks
 (`and 1.i1 v` in a branch, `and v -1.i256` of an integer or a pointer); zero sums and differences (`add 0 v`, `add v 0`,
-`sub v 0` of an integer or a pointer, as in `copy_dynamic_payload_from_with_input_len`).
+`sub v 0` of an integer or a pointer, as in `copy_dynamic_payload_from_with_input_len`); comparisons the claims decide (`gt 0 x`
+of the size of the calldata, which is below `2 ^ 64`; `is_zero` of a value claimed nonzero or zero), removed, their uses replaced
+by the constant.
 
 Rejected, each with the reason `whyFunc` names: the uses are replaced by another value; the identity is removed with its uses
 left; the uses are replaced and the identity kept; an `or` with a nonzero immediate; an `and` with a mask the claims do not
 bound; a statement that is no identity (an `add`); an input that is not strict SSA; a fold replaced by another constant; a
 generic division of immediates (stuck in H, so no fold); an `and` with a mask that is not full (`0.i1`, `2 ^ 256 - 2`); the
-full mask of another width than the operand's (stuck in H, so not removable); `sub 0 v` (minus `v`) and `add v 1`.
+full mask of another width than the operand's (stuck in H, so not removable); `sub 0 v` (minus `v`) and `add v 1`; a comparison
+the claims do not decide (`gt v 0` of the size of the calldata, a comparison of a parameter), a decided one whose uses are
+replaced by the other constant or whose definition stays.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.KbAlias.Tests
@@ -669,5 +673,99 @@ example : checkFunc [] [] [] (kZeroPre .sub false) kZeroPost = true := by decide
 
 -- `sub 0 v1` is no identity
 example : checkFunc [] [] [] (kZeroPre .sub true) kZeroPost = false := by decide +kernel
+
+/-! ## Comparisons the claims decide -/
+
+/-- A branch on a comparison of the size of the calldata, which the claims bound by `[0, 2 ^ 64 - 1]` (`CalldataFits`), and of
+    immediates or of values with a claim: `cond` makes `v9`. -/
+def preDec (cond : String) : String := "
+func private %main() -> i256 {
+    block0:
+        v6.i256 = evm_calldata_size;
+        @C@
+        br v9 block9 block8;
+
+    block8:
+        return 1.i256;
+
+    block9:
+        return 0.i256;
+}
+".replace "@C@" cond
+
+/-- The same without `v9`: `kept` statements stay, and the branch is on the constant `c`. -/
+def postDec (kept c : String) : String := "
+func private %main() -> i256 {
+    block0:
+        v6.i256 = evm_calldata_size;
+        @K@
+        br @B@ block9 block8;
+
+    block8:
+        return 1.i256;
+
+    block9:
+        return 0.i256;
+}
+".replace "@K@" kept |>.replace "@B@" c
+
+-- `gt 0 v6` is false for every size (`0` is a point, and `v6` is at least `0`)
+#guard accepts [] (preDec "v9.i1 = gt 0.i256 v6;") (postDec "" "0.i1")
+-- `lt v6 2 ^ 64` is true: the size of the calldata is below `2 ^ 64`
+#guard accepts [] (preDec "v9.i1 = lt v6 18446744073709551616.i256;") (postDec "" "1.i1")
+#guard accepts [] (preDec "v9.i1 = le v6 18446744073709551615.i256;") (postDec "" "1.i1")
+#guard accepts [] (preDec "v9.i1 = ge v6 0.i256;") (postDec "" "1.i1")
+#guard accepts [] (preDec "v9.i1 = lt 18446744073709551616.i256 v6;") (postDec "" "0.i1")
+-- `is_zero` of a value the claims say is nonzero (`v6 + 1` is in `[1, 2 ^ 64]`), and of one they say is zero (`v6 & 0`)
+#guard accepts [] (preDec "v7.i256 = add v6 1.i256;\n        v9.i1 = is_zero v7;")
+  (postDec "v7.i256 = add v6 1.i256;" "0.i1")
+#guard accepts [] (preDec "v7.i256 = and v6 0.i256;\n        v9.i1 = is_zero v7;")
+  (postDec "v7.i256 = and v6 0.i256;" "1.i1")
+-- two values with a claim
+#guard accepts [] (preDec "v7.i256 = and v6 255.i256;\n        v8.i256 = add v7 256.i256;\n        v9.i1 = lt v7 v8;")
+  (postDec "v7.i256 = and v6 255.i256;\n        v8.i256 = add v7 256.i256;" "1.i1")
+-- the uses in a statement
+#guard accepts []
+  ((preDec "v9.i1 = lt v6 18446744073709551616.i256;").replace "br v9" "v10.i1 = and v9 v9;\n        br v10")
+  ((postDec "" "v10").replace "br v10" "v10.i1 = and 1.i1 1.i1;\n        br v10")
+-- the step
+#guard secCheckUpdate (secOf [postDec "" "0.i1"]) [] [funcOf (preDec "v9.i1 = gt 0.i256 v6;")]
+#guard !secCheckUpdate (secOf [postDec "" "1.i1"]) [] [funcOf (preDec "v9.i1 = gt 0.i256 v6;")]
+
+-- not decided: `v6` may be anything below `2 ^ 64`
+#guard rejects "the terminator differs" [] (preDec "v9.i1 = gt v6 0.i256;") (postDec "" "0.i1")
+#guard rejects "the terminator differs" [] (preDec "v9.i1 = gt v6 0.i256;") (postDec "" "1.i1")
+-- decided, and the uses replaced by the other constant
+#guard rejects "the terminator differs" [] (preDec "v9.i1 = gt 0.i256 v6;") (postDec "" "1.i1")
+#guard rejects "the terminator differs" [] (preDec "v9.i1 = lt v6 18446744073709551616.i256;") (postDec "" "0.i1")
+-- one less is not decided
+#guard rejects "the terminator differs" [] (preDec "v9.i1 = lt v6 18446744073709551615.i256;") (postDec "" "1.i1")
+-- the comparison stays and its uses are replaced
+#guard rejects "the terminator differs" [] (preDec "v9.i1 = gt 0.i256 v6;")
+  ((postDec "" "0.i1").replace "br 0.i1" "v9.i1 = gt 0.i256 v6;\n        br 0.i1")
+-- a parameter has no claim
+#guard rejects "the terminator differs" []
+  ((preDec "v9.i1 = gt 0.i256 v7;").replace "%main()" "%main(v7.i256)")
+  ((postDec "" "0.i1").replace "%main()" "%main(v7.i256)")
+
+#guard [preDec "v9.i1 = gt 0.i256 v6;", postDec "" "0.i1", postDec "" "1.i1",
+  (preDec "v9.i1 = gt 0.i256 v7;").replace "%main()" "%main(v7.i256)"].all (parses [])
+
+/-- A decided comparison, as terms: the kernel decides the pair. -/
+def kDecPre : HFunc :=
+  ⟨"main", [], [.int 256],
+    [⟨0, [], [⟨[(6, .int 256)], .base (.evm .calldataSize [])⟩, ⟨[(9, .int 1)], .base (.cmp .gt (.imm 256 0) (.var 6))⟩],
+        .base (.br (.var 9) 9 8)⟩,
+      ⟨8, [], [], .base (.ret [.imm 256 1])⟩, ⟨9, [], [], .base (.ret [.imm 256 0])⟩]⟩
+
+def kDecPost (c : Nat) : HFunc :=
+  ⟨"main", [], [.int 256],
+    [⟨0, [], [⟨[(6, .int 256)], .base (.evm .calldataSize [])⟩], .base (.br (.imm 1 c) 9 8)⟩,
+      ⟨8, [], [], .base (.ret [.imm 256 1])⟩, ⟨9, [], [], .base (.ret [.imm 256 0])⟩]⟩
+
+example : checkFunc [] [] [] kDecPre (kDecPost 0) = true := by decide +kernel
+
+-- the other constant
+example : checkFunc [] [] [] kDecPre (kDecPost 1) = false := by decide +kernel
 
 end Fe.Sonatina.Stage3.Place.KbAlias.Tests
