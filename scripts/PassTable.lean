@@ -22,7 +22,9 @@ where `status` is `accepted` (every checker accepts), `rejected` (some refuses; 
 and its reason follow; the step kind is that of a refused pass of a group, the reason's first word) or `reader error` (the
 sidecar or its record cannot be read: the line has mode `error`, and the error is the reason; a word terminal is the error `the
 word terminal ...`), `refused` is every pass refused and `active` every place where a section's pass has a step, adds, drops or
-declares something (from the JSON).  A sidecar whose error is a word terminal has the lines `after` and `before` of its stand-in
+declares something (from the JSON).  After them, one line `fn`, path, place, pass, step kind, section, function, `true` or `false`, for each
+function a step of a pass of a group lists: whether the checker of the step kind accepts that function alone, given the object after
+the step.  A sidecar whose error is a word terminal has the lines `after` and `before` of its stand-in
 too (the path with `:w`: each `evm_return_word w` is read as `evm_return w w`, and the refusal of `reuse_terminal_word_buffers`,
 place 63, is left out: the table once the word terminals are read and that step is accepted).  Then, per `ROOT`, the counts.
 -/
@@ -56,13 +58,32 @@ def preRefusals (r : Pre.Rec) (h : H.Object) : List (Nat × Verdict) :=
    (plFold + 2, Pre.whyChanged "promote_mallocs" (Pre.checkPromoteMallocs h₃ r.promoteMallocs) r.promoteMallocs),
    (plFold + 3, Pre.whyChanged "unit_erasure" (Pre.checkUnitErasure h r.unitErasure) r.unitErasure)]
 
+/-- Each function a step of a pass of a group lists, with whether the checker of the step's kind accepts it alone: the place and
+    name of the pass, the step kind, the section and the function.  `pcs` and `cs` are the group's checkers and steps, `h` the
+    object after its last pass: the object after a pass is the object before the next, and after a step the object before the
+    next (`Group.subsBefore`), as the group's own check has it. -/
+def functionSteps (place : Nat) (pcs : List Group.PassCheck) (cs : List Group.Step) (h : H.Object) :
+    List (Nat × String × String × String × String × Bool) :=
+  (pcs.zip cs).zipIdx.flatMap fun ((pc, c), i) =>
+    match c with
+    | .unread _ => []
+    | .step ch =>
+      let hPass := (Group.before (cs.drop (i + 1)) h)
+      let hDropped := ch.dropped.before hPass
+      ch.steps.zipIdx.flatMap fun (s, j) =>
+        let hStep := Group.subsBefore (ch.steps.drop (j + 1)) hDropped
+        let one (sec : String) (c : Pre.Changed) (f : H.HFunc) : Nat × String × String × String × String × Bool :=
+          (place + i, pc.name, s.kind, sec, f.name, pc.check hStep (.step ⟨[⟨s.kind, c⟩], ⟨[], []⟩⟩))
+        s.changed.init.map (fun f => one "init" ⟨[f], []⟩ f) ++ s.changed.runtime.map fun f => one "runtime" ⟨[], [f]⟩ f
+
 /-- The places of the passes of the three groups. -/
 def inGroup (p : Nat) : Bool := p < plConstData || plAggregate ≤ p && p < plPostPrune || plRaw ≤ p && p < plFold
 
 /-- Every refusal of the chain, in the compiler's order of places, with the checkers of the groups' passes, and as it would be
     with none of them plugged in (`PassCheck.empty`: a pass of a group that lists a function is refused, by its kind). -/
 def refusalsOf (text : String) :
-    Except String (List (Nat × (String × String × String)) × List (Nat × (String × String × String))) := do
+    Except String (List (Nat × (String × String × String)) × List (Nat × (String × String × String)) ×
+      List (Nat × String × String × String × String × Bool)) := do
   let (f, d, e, m, r, h, h') ← objectsOf text
   let h₀ := m.before (r.before h)
   let h₁ := e.before h₀
@@ -78,7 +99,15 @@ def refusalsOf (text : String) :
     (Group.verdicts (bare Group.aggregatePasses) e.aggregateCleanup h).zipIdx.map (fun (v, i) => (plAggregate + i, v)) ++
     (Group.verdicts (bare Group.rawPasses) m.rawMemoryCleanup h).zipIdx.map (fun (v, i) => (plRaw + i, v))
   let refused (l : List (Nat × Verdict)) := l.filterMap fun (p, v) => v.map (p, ·)
-  return (refused all, refused (all.filter (fun (p, _) => !inGroup p) ++ unplugged))
+  -- the objects after each group, as the verdicts of the groups have them
+  let h7 := f.objLower.apply Early.Head.DChanged.before h₂
+  let h5 := f.objAbiElide.apply Pre.Changed.before (f.objLoadStore.apply Pre.Changed.before h7)
+  let h1 := f.constData.apply Early.Head.DChanged.before (f.objectCombine.apply Pre.Changed.before
+    (f.objOutParam.apply Pre.Changed.before (f.objByvalAbi.apply Pre.Changed.before h5)))
+  let fns := functionSteps 0 Group.constrefPasses f.constref h1 ++
+    functionSteps plAggregate Group.aggregatePasses e.aggregateCleanup (e.postValidatePrune.before h₀) ++
+    functionSteps plRaw Group.rawPasses m.rawMemoryCleanup (r.before h)
+  return (refused all, refused (all.filter (fun (p, _) => !inGroup p) ++ unplugged), fns)
 
 /-- The places where some section's pass has a step, adds or drops a function or declares something. -/
 def activePlaces (text : String) : List Nat :=
@@ -147,19 +176,21 @@ def main (roots : List String) : IO Unit := do
       wordSecs := wordSecs + wordSections text
       let active := ", ".intercalate ((activePlaces text).map fun i => s!"{i}:{passName i}")
       match refusalsOf text with
-      | .ok (after, before) =>
+      | .ok (after, before, fns) =>
         IO.println (tableLine "after" p.toString active after)
         IO.println (tableLine "before" p.toString active before)
+        for (i, n, k, sec, fn, ok) in fns do IO.println s!"fn\t{p}\t{i}\t{n}\t{k}\t{sec}\t{fn}\t{ok}"
       | .error e =>
         readerErrors := readerErrors + 1
         IO.println s!"error\t{p}\treader error\t\t\t\t\t{e.replace "\t" " "}\t\t{active}"
         if (e.splitOn "the word terminal").length > 1 then
           wordTerminal := wordTerminal + 1
           match refusalsOf (standIn text) with
-          | .ok (after, before) =>
+          | .ok (after, before, fns) =>
             let keep := List.filter (·.1 != wordPlace)
             IO.println (tableLine "after" s!"{p}:w" active (keep after))
             IO.println (tableLine "before" s!"{p}:w" active (keep before))
+            for (i, n, k, sec, fn, ok) in fns do IO.println s!"fn\t{p}:w\t{i}\t{n}\t{k}\t{sec}\t{fn}\t{ok}"
           | .error e => IO.println s!"error\t{p}:w\treader error\t\t\t\t\t{e.replace "\t" " "}\t\t{active}"
     IO.println s!"# {root}: {paths.size} sidecars, {readerErrors} reader errors ({wordTerminal} of them a word terminal; \
       {wordSecs} sections contain one)"
