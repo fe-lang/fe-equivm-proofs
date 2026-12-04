@@ -164,7 +164,9 @@ on an object (`check_sound`, `checkUpdate_sound`, `checkUpdate_globalsRead`), th
 function is a `FuncSimConv` at the conventions of the plans (`func_sim`), a section is refined (`secRefines_of_whySec`), the
 step on an object (`check_sound`, `checkUpdate_sound`, `checkUpdate_globalsRead`), the kernel's decision of a real MultiToken
 chain of three functions (`kernel_secCheckUpdate`, `kernel_checkUpdate`, `kernel_refines`) and of a real return fold and a
-real entry fold (`kernel_rfold_*`, `kernel_ffold_*`), and the call lemma with the output's
+real entry fold (`kernel_rfold_*`, `kernel_ffold_*`) and of a pair whose types hold an enum (`kernel_venum_*`; the cells of such a
+value and the load that reads them back, `Val.cellsOf_length`, `State.loadV_of_cellsOf`, `State.loadV_write`,
+`State.loadV_hType`, are in `Cfg/AggFactsV.lean`), and the call lemma with the output's
 blocks allocated before the call (`Cfg.injW_call_conv_before`, `Cfg.StRelW.freeze_before`); and the EVM legalization
 (`s3/s7a`, `Place.EvmLeg`: `secCheck_sound`, `check_sound`, `secCheckUpdate_sound`, `checkUpdate_sound`, `secCheck_globalsRead`,
 `check_globalsRead` and `checkUpdate_globalsRead`).  Run:
@@ -305,6 +307,13 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.ObjByval.Tests.kernel_ffold_secCheckUpdate,
           ``Fe.Sonatina.Stage3.Place.ObjByval.Tests.kernel_ffold_checkUpdate,
           ``Fe.Sonatina.Stage3.Place.ObjByval.Tests.kernel_ffold_refines,
+          ``Fe.Sonatina.Stage3.Place.ObjByval.Tests.kernel_venum_secCheckUpdate,
+          ``Fe.Sonatina.Stage3.Place.ObjByval.Tests.kernel_venum_checkUpdate,
+          ``Fe.Sonatina.Stage3.Place.ObjByval.Tests.kernel_venum_refines,
+          ``Fe.Sonatina.H.Val.cellsOf_length,
+          ``Fe.Sonatina.H.State.loadV_of_cellsOf,
+          ``Fe.Sonatina.H.State.loadV_write,
+          ``Fe.Sonatina.H.State.loadV_hType,
           ``Fe.Sonatina.Cfg.injW_call_conv_before,
           ``Fe.Sonatina.Cfg.StRelW.freeze_before,
           ``Fe.Sonatina.Cfg.StRelW.pair_unmapped,
