@@ -521,7 +521,7 @@ theorem evalOp_insert_ne (env : HEnv) (o : Operand) (z : Nat) (v : H.Val) (h : o
     have hu : z ≠ u := fun e => h (by rw [e])
     simp [H.evalOp, insert_get, hu]
 
-theorem evalOp_agree (env env' : HEnv) (zs₀ : List Nat) (o : Operand) (ho : ∀ u ∈ zs₀, o ≠ .var u)
+theorem evalOp_agree_supply (env env' : HEnv) (zs₀ : List Nat) (o : Operand) (ho : ∀ u ∈ zs₀, o ≠ .var u)
     (hag : ∀ y, y ∉ zs₀ → env[y]? = env'[y]?) : H.evalOp env o = H.evalOp env' o := by
   cases o with
   | imm _ _ => rfl
@@ -616,7 +616,7 @@ theorem fields_exec {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : Li
           some (.ptr b₀ (o₀ + (32 + 32 * word))) := by simp [H.evalOp, insert_get]
       have hxne : x ≠ .var z := hxz z hzmem
       have hy1 : H.evalOp (envC.insert z (.ptr b₀ (o₀ + (32 + 32 * word)))) x = some y := by
-        rw [evalOp_insert_ne _ _ _ _ hxne, evalOp_agree envC env' zs₀ x hxz hag]; exact hy
+        rw [evalOp_insert_ne _ _ _ _ hxne, evalOp_agree_supply envC env' zs₀ x hxz hag]; exact hy
       have hobjne : obj ≠ .var z := hobj z hzmem
       have hQw : Qacc.length = 32 * word := by omega
       obtain ⟨hq', hnp, hlen, hff1, hrest⟩ := store_field hT hg hrg hst hQw hff hEF1 hsk0 hbound hp1 hy1 hsk' hlty
@@ -661,7 +661,7 @@ theorem fields_exec {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : Li
           some (.ptr b₀ (o₀ + (32 + 32 * word))) := by simp [H.evalOp, insert_get]
       have hxne : x ≠ .var z := hxz z hzmem
       have hy1 : H.evalOp ((envC.insert z₁ (.ptr b₀ (o₀ + (32 + 32 * word)))).insert z (.ptr b₀ (o₀ + (32 + 32 * word)))) x = some y := by
-        rw [evalOp_insert_ne _ _ _ _ hxne, evalOp_insert_ne _ _ _ _ (hxz z₁ hz1mem), evalOp_agree envC env' zs₀ x hxz hag]; exact hy
+        rw [evalOp_insert_ne _ _ _ _ hxne, evalOp_insert_ne _ _ _ _ (hxz z₁ hz1mem), evalOp_agree_supply envC env' zs₀ x hxz hag]; exact hy
       have hobjne : obj ≠ .var z := hobj z hzmem
       have hQw : Qacc.length = 32 * word := by omega
       obtain ⟨hq', hnp, hlen, hff1, hrest⟩ := store_field hT hg hrg hst hQw hff hEF1 hsk0 hbound hp1 hy1 hsk' hlty
