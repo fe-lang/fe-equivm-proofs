@@ -81,6 +81,14 @@ theorem stepTerm_norm (I : ExecutionEnv) (st : H.State) {e' e : HEnv} (g : Opera
     have hl := h w (by simp [HTerm.ops])
     simp only [HTerm.mapOps, H.stepTerm, ho, hl]
     cases evalOp e sc <;> cases evalOp e w <;> simp [norm_isScalar, State.word_norm]
+  | returnWord w =>
+    have ho := h w (by simp [HTerm.ops])
+    simp only [HTerm.mapOps, H.stepTerm, ho]
+    cases evalOp e w <;> simp [norm_isScalar, State.word_norm]
+  | revertBareWord w =>
+    have ho := h w (by simp [HTerm.ops])
+    simp only [HTerm.mapOps, H.stepTerm, ho]
+    cases evalOp e w <;> simp [norm_isScalar, State.word_norm]
 
 /-- What an accepted terminator says: it is the input's widened, its operands are scalars, and a
     `return` returns values of the function's result types. -/

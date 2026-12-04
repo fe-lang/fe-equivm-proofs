@@ -284,7 +284,7 @@ def s6Site (O : Orig) (f : HFunc) (b : HBlock) (k t : Nat) : Bool :=
     | _ => false
   let termOk := fun (tm : HTerm) => match tm with
     | .base (.jump _) | .base .evmStop | .base .evmInvalid | .base .unreachable | .returnCode ..
-    | .revertWord .. => true
+    | .revertWord .. | .returnWord .. | .revertBareWord .. => true
     | .base (.br c _ _) => noT c
     | .base (.brTable s _ cs) => noT s && cs.all (noT ·.1)
     | .base (.evmReturn a l) | .base (.evmRevert a l) => inM a || isZeroImm l

@@ -42,6 +42,16 @@ theorem stepTerm_ret_inv {I : ExecutionEnv} {e : HEnv} {st : H.State} {t : HTerm
     simp only [H.stepTerm] at h
     repeat' split at h
     all_goals simp at h
+  | returnWord w =>
+    exfalso
+    simp only [H.stepTerm] at h
+    repeat' split at h
+    all_goals simp at h
+  | revertBareWord w =>
+    exfalso
+    simp only [H.stepTerm] at h
+    repeat' split at h
+    all_goals simp at h
 
 theorem ret_F3 {structs : List (String × List Ty)} {D : List (Nat × Ty)} {ρ : Nat → Nat}
     {e' e : HEnv} (hE : EnvT structs D ρ e' e) :

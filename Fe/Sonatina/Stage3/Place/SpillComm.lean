@@ -444,4 +444,38 @@ theorem revert036_lowEq {env : Env} {I : ExecutionEnv} {W w' : World} (h : LowEq
     Check.readWithPadding_congr (fun i hi => h.2 (0 + i) (by omega))
   rw [← this]; exact hx
 
+/-- The run of the terminator `evm_revert 0 32` (`evm_revert_bare_word`'s expansion). -/
+theorem exec_revert032 (env : Env) (I : ExecutionEnv) (w : World) :
+    (runTerm env (.evmRevert (imm 0) (imm 32))).exec I w =
+      some (.error (.revert (w.memory.readWithPadding 0 32))) := by
+  have hi : ∀ n, evalWord env (imm n) = pure (UInt256.ofNat n) :=
+    fun n => mval_evalWord (by simp [imm, mval])
+  have h0' : (UInt256.ofNat 0).toNat = 0 := toNat_ofNat_lt (by unfold W; norm_num)
+  have h32' : (UInt256.ofNat 32).toNat = 32 := toNat_ofNat_lt (by unfold W; norm_num)
+  simp [runTerm, hi, revertData, Fe.M.revert, h0', h32', -Nat.reducePow]
+
+/-- The run of the terminator `evm_return 0 32` (`evm_return_word`'s expansion): it stops with the memory it reads. -/
+theorem exec_return032 (env : Env) (I : ExecutionEnv) (w : World) :
+    (runTerm env (.evmReturn (imm 0) (imm 32))).exec I w =
+      some (.error (.stop (w.memory.readWithPadding 0 32) w)) := by
+  have hi : ∀ n, evalWord env (imm n) = pure (UInt256.ofNat n) :=
+    fun n => mval_evalWord (by simp [imm, mval])
+  have h0' : (UInt256.ofNat 0).toNat = 0 := toNat_ofNat_lt (by unfold W; norm_num)
+  have h32' : (UInt256.ofNat 32).toNat = 32 := toNat_ofNat_lt (by unfold W; norm_num)
+  simp [runTerm, hi, returnData, Fe.M.stop, h0', h32', -Nat.reducePow]
+
+/-- The three terminators that follow a block's stores at the end of a section with spill reserves: the revert
+    of `[0, 36)` (`evm_revert_word`), the return and the revert of `[0, 32)` (`evm_return_word` and
+    `evm_revert_bare_word`). -/
+def LowTerm (t : Term) : Prop :=
+  t = .evmRevert (imm 0) (imm 36) ∨ t = returnWordTerm ∨ t = revertBareWordTerm
+
+/-- Such a terminator ends the run, in an exit, at any world. -/
+theorem lowTerm_exec {t : Term} (h : LowTerm t) (env : Env) (I : ExecutionEnv) (w : World) :
+    ∃ e, (runTerm env t).exec I w = some (.error e) := by
+  rcases h with rfl | rfl | rfl
+  · exact ⟨_, exec_revert036 env I w⟩
+  · exact ⟨_, exec_return032 env I w⟩
+  · exact ⟨_, exec_revert032 env I w⟩
+
 end Fe.Sonatina.Stage3.Place
