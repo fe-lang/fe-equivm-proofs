@@ -275,7 +275,7 @@ theorem zextsOf_lookup {f : HFunc} (hP : hPre f = true) {u y K : Nat} (h : (zext
     declaration; `run` reads `EnvFits` (`Q`). -/
 def zextSpec (c : H.Ctx) (f : HFunc) : DefSpec c where
   supp s := (zextOf f s).isSome
-  val s e := match s.inst with
+  val s e _ := match s.inst with
     | .base (.cast _ (.var y) (.int K)) => (e[y]?).bind (zextVal K)
     | _ => none
   Q e := EnvFits c.structs f e
@@ -300,11 +300,12 @@ def zextSpec (c : H.Ctx) (f : HFunc) : DefSpec c where
     | alloca hs' => cases hs'
     | objAlloc hs' => cases hs'
     | malloc hs' => cases hs'
-  agree {s e e'} h hn := by
+  agree {s e e' _} h hn := by
     obtain ⟨⟨u, y, K⟩, hz⟩ := Option.isSome_iff_exists.mp h
     obtain ⟨t, M, rfl, -⟩ := zextOf_eq hz
     simp only
     rw [hn (.var y) (by simp [HInst.ops, Inst.args]) y (by simp [Operand.ids])]
+  stab _ _ _ := rfl
 
 /-! ## Hop A -/
 
@@ -333,7 +334,7 @@ theorem aliasOp_dom (hP : hPre f = true) (hC : AliasGen.Covered f L) {b k : Nat}
     client carries and the operands read through the aliases (`AliasGen.stmt_agree`). -/
 theorem hid_rule (hP : hPre f = true) (hW : WfA f L) {b k : Nat} {blk : HBlock} {s : HStmt}
     (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s) {e : HEnv}
-    {st st' : H.State} {vals : List H.Val} (hα : AliasPoint f L b k e) (hd : DefPoint (zextSpec c f) f b k e)
+    {st st' : H.State} {vals : List H.Val} (hα : AliasPoint f L b k e) (hd : DefPoint (zextSpec c f) f b k e st)
     (hfit : EnvFits c.structs f e) (hst : HStep c I e st s (.ok vals st')) :
     ∀ v o, L.lookup v = some o → ∀ j : Nat, (s.dsts[j]?).map (·.1) = some v →
       ∃ w, vals[j]? = some w ∧ H.evalOp e o = some w := by
@@ -377,27 +378,29 @@ theorem zextSpec_not_call {s : HStmt} {g : String} {as : List Operand} (hsi : s.
   obtain ⟨t, M, rfl, -⟩ := zextOf_eq hz
   cases hsi
 
-/-- The definitions of the `zext`s and the declared types along a run: the client of the aliases. -/
+/-- The definitions of the `zext`s and the declared types along a run: the client of the aliases.  `zextSpec` reads no state, so
+    the definition fact holds at every state. -/
 def client (hP : hPre f = true) (hW : WfA f L) : AliasGen.Client f L c I where
-  P b k e := DefPoint (zextSpec c f) f b k e ∧ EnvFits c.structs f e
+  P b k e := (∀ st, DefPoint (zextSpec c f) f b k e st) ∧ EnvFits c.structs f e
   stepOk hb hr hs _ hd hst hbv :=
-    ⟨DefFacts.defPoint_succ hP hb hr hs hd.1 hbv fun hsupp => (zextSpec c f).run hsupp hd.2 hst,
+    ⟨fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.1 _) hbv fun hsupp =>
+      let ⟨w, hw, hv⟩ := (zextSpec c f).run hsupp hd.2 hst; ⟨w, hw, hv⟩,
       EnvFits.bindVals (declsNodup_of_hPre hP)
         (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2 hbv⟩
   stepCall hb hr hs _ hd hsi hbv :=
-    ⟨DefFacts.defPoint_succ hP hb hr hs hd.1 hbv fun hsupp => (zextSpec_not_call hsi hsupp).elim,
+    ⟨fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.1 _) hbv fun hsupp => (zextSpec_not_call hsi hsupp).elim,
       EnvFits.bindVals (declsNodup_of_hPre hP)
         (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2 hbv⟩
   hidStep hb hr hs hα hd hst hbv :=
-    completes_of_idx hP hW.locatedDef.mix hb hr hs hbv (hid_rule hP hW hb hr hs hα hd.1 hd.2 hst)
+    completes_of_idx hP hW.locatedDef.mix hb hr hs hbv (hid_rule hP hW hb hr hs hα (hd.1 _) hd.2 hst)
   hidCall hb hr hs _ _ hsi hbv := completes_of_idx hP hW.locatedDef.mix hb hr hs hbv
     fun _ _ hl _ hj => (hid_call hP hW hb hs hsi hl (mem_of_idx hj)).elim
-  Pb e prev _ := DefBlk (zextSpec c f) f e prev ∧ EnvFits c.structs f e
+  Pb e prev _ := (∀ st, DefBlk (zextSpec c f) f e st prev) ∧ EnvFits c.structs f e
   zero hb hi _ hpb he :=
-    ⟨DefFacts.defPoint_zero hP hb hi hpb.1 he,
+    ⟨fun _ => DefFacts.defPoint_zero hP hb hi (hpb.1 _) he,
       EnvFits.enter (declsNodup_of_hPre hP) (List.mem_of_find?_eq_some hb) hpb.2 (by rw [← enter_eq c I]; exact he)⟩
-  edge hb _ _ hd _ := ⟨DefFacts.defPoint_edge hb hd.1, hd.2⟩
-  init _ hbv := ⟨(fun _ hp => by cases hp), EnvFits.entry (I := I) (declsNodup_of_hPre hP) hbv⟩
+  edge hb _ _ hd _ := ⟨fun _ => DefFacts.defPoint_edge hb (hd.1 _), hd.2⟩
+  init _ hbv := ⟨(fun _ _ hp => by cases hp), EnvFits.entry (I := I) (declsNodup_of_hPre hP) hbv⟩
 
 /-- Hop A: the statements a rule aliases are replaced by their aliases. -/
 theorem foldSim (hP : hPre f = true) (hW : WfA f L) (I : ExecutionEnv) :

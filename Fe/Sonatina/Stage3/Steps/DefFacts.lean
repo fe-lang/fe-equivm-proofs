@@ -2,6 +2,7 @@ import Fe.Sonatina.Stage3.Steps.MemLegBlock
 import Fe.Sonatina.Stage3.Steps.MemLegLoad
 import Fe.Sonatina.Stage3.Steps.MemLegMake
 import Fe.Sonatina.Cfg.DomPhi
+import Fe.Sonatina.Cfg.PtrValid
 
 /-!
 # Definition facts at a dominated point (`s3/aggcomb`, tier 0)
@@ -12,13 +13,16 @@ where it was made: the value the definition gives *now*.  A statement whose valu
 operands gives the same value wherever its operands still hold their values, and strict SSA says they do while its result is in
 scope (`DomFacts.no_clobber_*`).
 
-A `DefSpec` names the statements it speaks of (`supp`), the value one gives at an environment (`val`), and what has to hold of
-them: a supported statement defines one value, its run gives `val` (in an environment with the spec's fact `Q`: `True` for a pure
-statement, `EnvFits` for a cast, whose value reads the width of its operand), and `val` reads the environment only at the operands.
-`DefPoint S f b k e` is the fact at the point before statement `k` of block `b`: each supported statement of `f` whose result is
-in scope has its operands in scope where it is and its result, bound, is its `val` at `e`.  `defPoint_zero`, `defPoint_succ` and
-`defPoint_edge` carry it through a block entry, a statement and a block end, as `KbAlias.alias_zero`, `alias_succ` and
-`alias_edge` carry the aliases.
+A `DefSpec` names the statements it speaks of (`supp`), the value one gives at an environment and a state (`val`), and what has to
+hold of them: a supported statement defines one value, its run gives `val` at the state it runs in (in an environment with the
+spec's fact `Q`: `True` for a pure statement, `EnvFits` for a cast, whose value reads the width of its operand), `val` reads the
+environment only at the operands, and `val` is the same at every later state of a run where the environment is valid (`stab`: the
+word of a pointer into an existing block does not change, `State.Ext`).  A spec whose value reads no state (`AggAlias.makeSpec`,
+`CastAlias.castSpec`, `LicmHoist.hoistSpec`, `SccpAlias.zextSpec`) ignores the state, and its `stab` is `rfl`.
+`DefPoint S f b k e st` is the fact at the point before statement `k` of block `b`: each supported statement of `f` whose result
+is in scope has its operands in scope where it is and its result, bound, is its `val` at `e` and `st`.  `defPoint_zero`,
+`defPoint_succ` and `defPoint_edge` carry it through a block entry, a statement and a block end at one state, as
+`KbAlias.alias_zero`, `alias_succ` and `alias_edge` carry the aliases; `defPoint_stab` carries it to a later state.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.DefFacts
@@ -31,37 +35,40 @@ open Fe.Sonatina.Stage3.Place.MemLeg
 structure DefSpec (c : H.Ctx) where
   /-- The statements the spec speaks of. -/
   supp : HStmt → Bool
-  /-- The value a statement gives at an environment. -/
-  val : HStmt → HEnv → Option H.Val
+  /-- The value a statement gives at an environment and a state. -/
+  val : HStmt → HEnv → H.State → Option H.Val
   /-- What the spec needs of the environment a statement runs in (a fact a run keeps true, such as `EnvFits`); `True` for a spec
       that needs none.  Only `run` reads it. -/
   Q : HEnv → Prop
   /-- A supported statement defines one value. -/
   single : ∀ {s}, supp s = true → ∃ t ty, s.dsts = [(t, ty)]
-  /-- A supported statement that gives values, in an environment with the fact `Q`, gives its `val`. -/
+  /-- A supported statement that gives values, in an environment with the fact `Q`, gives its `val` at the state it runs in. -/
   run : ∀ {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {s : HStmt} {vals : List H.Val},
-    supp s = true → Q e → HStep c I e st s (.ok vals st') → ∃ w, val s e = some w ∧ vals = [w]
+    supp s = true → Q e → HStep c I e st s (.ok vals st') → ∃ w, val s e st = some w ∧ vals = [w]
   /-- `val` reads the environment at the operands only. -/
-  agree : ∀ {s : HStmt} {e e' : HEnv}, supp s = true →
-    (∀ o ∈ s.inst.ops, ∀ x ∈ o.ids, e'[x]? = e[x]?) → val s e' = val s e
+  agree : ∀ {s : HStmt} {e e' : HEnv} {st : H.State}, supp s = true →
+    (∀ o ∈ s.inst.ops, ∀ x ∈ o.ids, e'[x]? = e[x]?) → val s e' st = val s e st
+  /-- `val` is the same at a later state of a run, where the environment is valid. -/
+  stab : ∀ {s : HStmt} {e : HEnv} {st st₁ : H.State}, supp s = true → EnvValid st.blocks.size e → st.Ext st₁ →
+    val s e st₁ = val s e st
 
 variable {c : H.Ctx} {S : DefSpec c} {f : HFunc}
 
 /-- At the point before statement `k` of block `b` (before the terminator for `k` the statement count): each supported
     statement `s` at `(ba, ka)` whose result `t` is in scope has its operands in scope at `(ba, ka)`, and `t` is bound to
-    the value `s` gives at `e`. -/
-def DefPoint (S : DefSpec c) (f : HFunc) (b k : Nat) (e : HEnv) : Prop :=
+    the value `s` gives at `e` and `st`. -/
+def DefPoint (S : DefSpec c) (f : HFunc) (b k : Nat) (e : HEnv) (st : H.State) : Prop :=
   ∀ ba ka blk s, f.block? ba = some blk → blk.body[ka]? = some s → S.supp s = true →
     ∀ t ∈ s.dsts.map (·.1), DomAt f.skel f.dom b k t →
       (∀ o ∈ s.inst.ops, ∀ x, o = .var x → DomAt f.skel f.dom ba ka x) ∧
-      ∃ w, e[t]? = some w ∧ S.val s e = some w
+      ∃ w, e[t]? = some w ∧ S.val s e st = some w
 
 /-- On entering a block from `prev` (before its phis): the same for the statements of an ancestor-or-self of `prev`. -/
-def DefBlk (S : DefSpec c) (f : HFunc) (e : HEnv) (prev : Option Nat) : Prop :=
+def DefBlk (S : DefSpec c) (f : HFunc) (e : HEnv) (st : H.State) (prev : Option Nat) : Prop :=
   ∀ p, prev = some p → ∀ ba ka blk s, f.block? ba = some blk → blk.body[ka]? = some s → S.supp s = true →
     f.dom.Anc ba p → ∀ t ∈ s.dsts.map (·.1),
       (∀ o ∈ s.inst.ops, ∀ x, o = .var x → DomAt f.skel f.dom ba ka x) ∧
-      ∃ w, e[t]? = some w ∧ S.val s e = some w
+      ∃ w, e[t]? = some w ∧ S.val s e st = some w
 
 theorem bindVals_single {structs : List (String × List Ty)} {e e₁ : HEnv} {d : Nat × Ty} {v : H.Val}
     (h : H.bindVals structs e [d] [v] = some e₁) : e₁ = e.insert d.1 v := by
@@ -74,10 +81,10 @@ theorem stmtAt_definedIn {F : Func} {b k v : Nat} (h : StmtAt F b k v) : Defined
   exact ⟨blk, hb, Or.inr ⟨s, List.mem_of_getElem? hs, hv⟩⟩
 
 /-- Entering a block: the point before its first statement. -/
-theorem defPoint_zero (hP : hPre f = true) {structs : List (String × List Ty)} {env env₁ : HEnv}
+theorem defPoint_zero (hP : hPre f = true) {structs : List (String × List Ty)} {env env₁ : HEnv} {st : H.State}
     {prev : Option Nat} {b : Nat} {blk : HBlock} (hb : f.block? b = some blk)
-    (hi : BlockInv f structs env prev b) (hd : DefBlk S f env prev)
-    (he : H.enter structs env prev blk = some env₁) : DefPoint S f b 0 env₁ := by
+    (hi : BlockInv f structs env prev b) (hd : DefBlk S f env st prev)
+    (he : H.enter structs env prev blk = some env₁) : DefPoint S f b 0 env₁ st := by
   intro ba ka bk s hbl hs hsupp t ht hdom
   have hU := uniqueDefs_of hP
   have hSt : StmtAt f.skel ba ka t := stmtAt_of_hblock hbl hs ht
@@ -87,7 +94,7 @@ theorem defPoint_zero (hP : hPre f = true) {structs : List (String × List Ty)} 
   have hbs : f.skel.block? b = some blk.skel := by rw [skel_block?, hb]; rfl
   have hmem : blk.skel ∈ f.skel.blocks := List.mem_map_of_mem (List.mem_of_find?_eq_some hb)
   obtain ⟨hopd, w, hw, hv⟩ : (∀ o ∈ s.inst.ops, ∀ x, o = .var x → DomAt f.skel f.dom ba ka x) ∧
-      ∃ w, env[t]? = some w ∧ S.val s env = some w := by
+      ∃ w, env[t]? = some w ∧ S.val s env st = some w := by
     obtain ⟨-, -, hprev⟩ := hi
     cases prev with
     | none =>
@@ -113,8 +120,9 @@ theorem defPoint_zero (hP : hPre f = true) {structs : List (String × List Ty)} 
 /-- A statement of the block: from the point before it to the point after it. -/
 theorem defPoint_succ (hP : hPre f = true) {structs : List (String × List Ty)} {b k : Nat} {blk : HBlock} {s : HStmt}
     (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
-    {e e₁ : HEnv} {vals : List H.Val} (hd : DefPoint S f b k e) (hbv : H.bindVals structs e s.dsts vals = some e₁)
-    (hnew : S.supp s = true → ∃ w, S.val s e = some w ∧ vals = [w]) : DefPoint S f b (k + 1) e₁ := by
+    {e e₁ : HEnv} {st : H.State} {vals : List H.Val} (hd : DefPoint S f b k e st)
+    (hbv : H.bindVals structs e s.dsts vals = some e₁)
+    (hnew : S.supp s = true → ∃ w, S.val s e st = some w ∧ vals = [w]) : DefPoint S f b (k + 1) e₁ st := by
   intro ba ka bk sa hbl hsa hsupp t ht hdom
   have hU := uniqueDefs_of hP
   obtain ⟨e₀, hroot, hre⟩ := root_anc hP hb hr
@@ -150,9 +158,16 @@ theorem defPoint_succ (hP : hPre f = true) {structs : List (String × List Ty)} 
     rw [S.agree hsupp hopsn]
     exact hv
 
+/-- A later state of a run, where the environment is valid: the values do not change (`DefSpec.stab`). -/
+theorem defPoint_stab {b k : Nat} {e : HEnv} {st st₁ : H.State} (hd : DefPoint S f b k e st)
+    (hV : EnvValid st.blocks.size e) (hext : st.Ext st₁) : DefPoint S f b k e st₁ := by
+  intro ba ka bk s hbl hs hsupp t ht hdom
+  obtain ⟨hopd, w, hw, hv⟩ := hd ba ka bk s hbl hs hsupp t ht hdom
+  exact ⟨hopd, w, hw, by rw [S.stab hsupp hV hext]; exact hv⟩
+
 /-- The end of a block: the entry condition of its successors. -/
-theorem defPoint_edge {b : Nat} {blk : HBlock} (hb : f.block? b = some blk) {e : HEnv}
-    (hd : DefPoint S f b blk.body.length e) : DefBlk S f e (some b) := by
+theorem defPoint_edge {b : Nat} {blk : HBlock} (hb : f.block? b = some blk) {e : HEnv} {st : H.State}
+    (hd : DefPoint S f b blk.body.length e st) : DefBlk S f e st (some b) := by
   intro p hp ba ka bk s hbl hs hsupp hanc t ht
   cases hp
   exact hd ba ka bk s hbl hs hsupp t ht (domAt_end hb hanc (stmtAt_definedIn (stmtAt_of_hblock hbl hs ht)))

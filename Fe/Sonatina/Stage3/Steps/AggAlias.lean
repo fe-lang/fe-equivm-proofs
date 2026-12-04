@@ -278,7 +278,7 @@ theorem stepInst_aggMake_ok {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st st�
 /-- The value of an `agg.make` at an environment is the aggregate of its fields' values there. -/
 def makeSpec (c : H.Ctx) : DefSpec c where
   supp := makeSupp
-  val s e := match s.inst with
+  val s e _ := match s.inst with
     | .aggMake _ args => (args.mapM (H.evalAggArg c e)).map H.Val.agg
     | _ => none
   Q _ := True
@@ -294,11 +294,12 @@ def makeSpec (c : H.Ctx) : DefSpec c where
     | alloca hs _ _ _ => cases hs
     | objAlloc hs _ _ _ => cases hs
     | malloc hs _ _ _ _ _ => cases hs
-  agree {s e e'} h hn := by
+  agree {s e e' _} h hn := by
     obtain ⟨a, ty, T, args, rfl⟩ := makeSupp_inv h
     simp only
     rw [mapM_evalAggArg_agree (c := c) (e := e) (e₁ := e') (args := args)
       (fun o ho x hx => hn o (by simpa [HInst.ops] using ho) x hx)]
+  stab _ _ _ := rfl
 
 theorem mapM_getElem? {α β : Type} (g : α → Option β) :
     ∀ {l : List α} {vs : List β}, l.mapM g = some vs → ∀ {j : Nat} {a : α}, l[j]? = some a →
@@ -347,7 +348,7 @@ theorem hid_extract {c : H.Ctx} {I : ExecutionEnv} (hP : hPre f = true)
     {b k : Nat} {blk : HBlock} {s : HStmt}
     (hW : ∀ v o, L.lookup v = some o → v ∈ s.dsts.map (·.1) → Entry f L v o) (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
     (hs : blk.body[k]? = some s) {e : HEnv} {st st₁ : H.State} {vals : List H.Val}
-    (hα : AliasPoint f L b k e) (hd : DefPoint (makeSpec c) f b k e) (h : HStep c I e st s (.ok vals st₁)) :
+    (hα : AliasPoint f L b k e) (hd : DefPoint (makeSpec c) f b k e st) (h : HStep c I e st s (.ok vals st₁)) :
     ∀ v o, L.lookup v = some o → ∀ i : Nat, (s.dsts[i]?).map (·.1) = some v →
       ∃ w, vals[i]? = some w ∧ H.evalOp e o = some w := by
   intro v o hl i hi
@@ -405,21 +406,24 @@ theorem hid_call (hP : hPre f = true) {b k : Nat} {blk : HBlock} {s : HStmt}
   rw [hinst] at hsi
   cases hsi
 
-/-- The definitions of the makes (`DefFacts.DefPoint`) along a run: the client of the aliases. -/
+/-- The definitions of the makes (`DefFacts.DefPoint`) along a run: the client of the aliases.  `makeSpec` reads no state, so
+    the definition fact holds at every state. -/
 def client {c : H.Ctx} {I : ExecutionEnv} (hP : hPre f = true) (hW : Wf f L) : AliasGen.Client f L c I where
-  P b k e := DefPoint (makeSpec c) f b k e
-  stepOk hb hr hs _ hd hst hbv := DefFacts.defPoint_succ hP hb hr hs hd hbv fun hsupp => (makeSpec c).run hsupp trivial hst
-  stepCall hb hr hs _ hd hsi hbv := DefFacts.defPoint_succ hP hb hr hs hd hbv fun hsupp => by
+  P b k e := ∀ st, DefPoint (makeSpec c) f b k e st
+  stepOk hb hr hs _ hd hst hbv _ :=
+    DefFacts.defPoint_succ hP hb hr hs (hd _) hbv fun hsupp =>
+      let ⟨w, hw, hv⟩ := (makeSpec c).run hsupp trivial hst; ⟨w, hw, hv⟩
+  stepCall hb hr hs _ hd hsi hbv _ := DefFacts.defPoint_succ hP hb hr hs (hd _) hbv fun hsupp => by
     obtain ⟨_, _, _, _, rfl⟩ := makeSupp_inv hsupp
     cases hsi
   hidStep hb hr hs hα hd hst hbv :=
-    completes_of_idx hP hW.locatedDef.mix hb hr hs hbv (hid_extract hP (fun v o hl _ => hW v o hl) hb hr hs hα hd hst)
+    completes_of_idx hP hW.locatedDef.mix hb hr hs hbv (hid_extract hP (fun v o hl _ => hW v o hl) hb hr hs hα (hd _) hst)
   hidCall hb hr hs _ _ hsi hbv := completes_of_idx hP hW.locatedDef.mix hb hr hs hbv
     fun _ _ hl _ hj => (hid_call hP (fun v o hl _ => hW v o hl) hb hs hsi hl (mem_of_idx hj)).elim
-  Pb e prev _ := DefBlk (makeSpec c) f e prev
-  zero hb hi _ hd he := DefFacts.defPoint_zero hP hb hi hd he
-  edge hb _ _ hd _ := DefFacts.defPoint_edge hb hd
-  init _ _ := fun _ hp => by cases hp
+  Pb e prev _ := ∀ st, DefBlk (makeSpec c) f e st prev
+  zero hb hi _ hd he _ := DefFacts.defPoint_zero hP hb hi (hd _) he
+  edge hb _ _ hd _ _ := DefFacts.defPoint_edge hb (hd _)
+  init _ _ := fun _ _ hp => by cases hp
 
 /-- The aliases substituted: the same behaviour, for any calls. -/
 theorem aliasSim (hP : hPre f = true) (hW : Wf f L) (c : H.Ctx) (I : ExecutionEnv) :

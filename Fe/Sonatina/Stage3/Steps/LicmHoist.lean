@@ -241,7 +241,7 @@ theorem hoistSupp_spec {D : List (Nat × Ty)} {s : HStmt} (h : hoistSupp D s = t
     declared narrower than 256 bits reads an integer, whose word is its number whatever the state. -/
 def hoistSpec (c : H.Ctx) (g : HFunc) : DefSpec c where
   supp s := hoistSupp (Cfg.declsOf g) s
-  val s e := hoistVal c e s.inst
+  val s e _ := hoistVal c e s.inst
   Q e := EnvFits c.structs g e
   single {s} h := (hoistSupp_spec h).1
   run {I e st st' s vals} h hQ hs := by
@@ -258,7 +258,8 @@ def hoistSpec (c : H.Ctx) (g : HFunc) : DefSpec c where
     | alloca hs' => rw [hs'] at hc; simp [classOk] at hc
     | objAlloc hs' => rw [hs'] at hc; simp [classOk] at hc
     | malloc hs' => rw [hs'] at hc; simp [classOk] at hc
-  agree {s e e'} h hn := hoistVal_agree (hoistSupp_spec h).2 hn
+  agree {s e e' _} h hn := hoistVal_agree (hoistSupp_spec h).2 hn
+  stab _ _ _ := rfl
 
 /-! ## The moves -/
 
@@ -404,7 +405,7 @@ theorem AliasWf.locatedDef (hW : AliasWf g1 L) : LocatedDef g1 L := fun w o hl =
 theorem hid_hoist (hP : hPre g1 = true) (hW : AliasWf g1 L) {b k : Nat} {blk : HBlock} {s : HStmt}
     (hb : g1.block? b = some blk) (hr : (g1.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
     {e : HEnv} {st st' : H.State} {vals : List H.Val} (hα : AliasPoint g1 L b k e)
-    (hd : DefPoint (hoistSpec c g1) g1 b k e) (hfit : EnvFits c.structs g1 e) (hst : HStep c I e st s (.ok vals st')) :
+    (hd : DefPoint (hoistSpec c g1) g1 b k e st) (hfit : EnvFits c.structs g1 e) (hst : HStep c I e st s (.ok vals st')) :
     ∀ v o, L.lookup v = some o → ∀ j : Nat, (s.dsts[j]?).map (·.1) = some v →
       ∃ w, vals[j]? = some w ∧ H.evalOp e o = some w := by
   intro w o hl j hj
@@ -444,27 +445,29 @@ theorem hoistSpec_not_call {s : HStmt} {f : String} {as : List Operand} (hsi : s
   rw [hsi] at this
   simp [classOk] at this
 
-/-- The definitions of the hoistable statements and the declared types along a run: the client of the aliases. -/
+/-- The definitions of the hoistable statements and the declared types along a run: the client of the aliases.  `hoistVal`
+    reads no state, so the definition fact holds at every state. -/
 def client (hP : hPre g1 = true) (hW : AliasWf g1 L) : AliasGen.Client g1 L c I where
-  P b k e := DefPoint (hoistSpec c g1) g1 b k e ∧ EnvFits c.structs g1 e
+  P b k e := (∀ st, DefPoint (hoistSpec c g1) g1 b k e st) ∧ EnvFits c.structs g1 e
   stepOk hb hr hs _ hd hst hbv :=
-    ⟨DefFacts.defPoint_succ hP hb hr hs hd.1 hbv fun hsupp => (hoistSpec c g1).run hsupp hd.2 hst,
+    ⟨fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.1 _) hbv fun hsupp =>
+      let ⟨w, hw, hv⟩ := (hoistSpec c g1).run hsupp hd.2 hst; ⟨w, hw, hv⟩,
       EnvFits.bindVals (declsNodup_of_hPre hP)
         (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2 hbv⟩
   stepCall hb hr hs _ hd hsi hbv :=
-    ⟨DefFacts.defPoint_succ hP hb hr hs hd.1 hbv fun hsupp => (hoistSpec_not_call hsi hsupp).elim,
+    ⟨fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.1 _) hbv fun hsupp => (hoistSpec_not_call hsi hsupp).elim,
       EnvFits.bindVals (declsNodup_of_hPre hP)
         (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2 hbv⟩
   hidStep hb hr hs hα hd hst hbv :=
-    completes_of_idx hP hW.locatedDef.mix hb hr hs hbv (hid_hoist hP hW hb hr hs hα hd.1 hd.2 hst)
+    completes_of_idx hP hW.locatedDef.mix hb hr hs hbv (hid_hoist hP hW hb hr hs hα (hd.1 _) hd.2 hst)
   hidCall hb hr hs _ _ hsi hbv := completes_of_idx hP hW.locatedDef.mix hb hr hs hbv
     fun _ _ hl _ hj => (hid_call hP hW hb hs hsi hl (mem_of_idx hj)).elim
-  Pb e prev _ := DefBlk (hoistSpec c g1) g1 e prev ∧ EnvFits c.structs g1 e
+  Pb e prev _ := (∀ st, DefBlk (hoistSpec c g1) g1 e st prev) ∧ EnvFits c.structs g1 e
   zero hb hi _ hpb he :=
-    ⟨DefFacts.defPoint_zero hP hb hi hpb.1 he,
+    ⟨fun _ => DefFacts.defPoint_zero hP hb hi (hpb.1 _) he,
       EnvFits.enter (declsNodup_of_hPre hP) (List.mem_of_find?_eq_some hb) hpb.2 (by rw [← enter_eq c I]; exact he)⟩
-  edge hb _ _ hd _ := ⟨DefFacts.defPoint_edge hb hd.1, hd.2⟩
-  init _ hbv := ⟨(fun _ hp => by cases hp), EnvFits.entry (I := I) (declsNodup_of_hPre hP) hbv⟩
+  edge hb _ _ hd _ := ⟨fun _ => DefFacts.defPoint_edge hb (hd.1 _), hd.2⟩
+  init _ hbv := ⟨(fun _ _ hp => by cases hp), EnvFits.entry (I := I) (declsNodup_of_hPre hP) hbv⟩
 
 /-- The uses of the aliased ids replaced by their aliases: the same behaviour, for any calls. -/
 theorem aliasSim (hP : hPre g1 = true) (hW : AliasWf g1 L) (c : H.Ctx) (I : ExecutionEnv) :
