@@ -26,7 +26,7 @@ structure SecGood (c' c : H.Ctx) (cx : Cx) : Prop where
 
 /-- A reference `v` of the input has the origin's type, root and path, and its address is what the output's form of it holds. -/
 def OrgOk (c' c : H.Ctx) (σ' : H.State) (e' : HEnv) (o : COrigin) (v : H.Val) : Prop :=
-  ∃ g P, v = .cref o.ty g P ∧ (∀ g0, o.root = .global g0 → o.dyn = [] → g = g0 ∧ P = o.path) ∧
+  ∃ g P, v = .cref o.ty g P ∧ (∀ g0, o.root = .global g0 → o.dyn = [] → g = g0 ∧ P = o.path) ∧ PinOk o g P σ' e' ∧
     ∀ l, o.exp = .ok l → ConstRel c' c o.ty g P (l.val c' σ' e')
 
 /-! ## The forms of static references -/
@@ -418,7 +418,7 @@ variable {fx : Fx} {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
 theorem orgOk_ref {σ' : H.State} {e' : HEnv} {g : String} {ty : Ty} {gl : HGlobal} (hsg : SecGood c' c fx.cx) (hglob : c.global? g = some gl)
     (hgl : gl.ty = ty) :
     OrgOk c' c σ' e' (mkOrigin fx.cx st (.global g) ty [] 0 []) (.cref ty g []) := by
-  refine ⟨g, [], rfl, fun g0 h _ => ?_, fun l hl => ?_⟩
+  refine ⟨g, [], rfl, fun g0 h _ => ?_, (fun p hp => by simp [mkOrigin] at hp), fun l hl => ?_⟩
   · cases h
     exact ⟨rfl, rfl⟩
   · have hl' : expLin fx.cx st (.global g) 0 [] = .ok l := hl
@@ -441,8 +441,8 @@ theorem orgOk_proj {σ' : H.State} {e' : HEnv} {o : COrigin} {baseTy ty : Ty} {o
     {v : H.Val} (hsg : SecGood c' c fx.cx) (hexp : ∃ st₀, o.exp = expLin fx.cx st₀ o.root o.off o.dyn)
     (hp : OrgOk c' c σ' e' o v) (hty : o.ty = baseTy) (hs : ProjSpec fx.cx.structs baseTy o.off o.path idxs ty off path) :
     ∃ g P, v = .cref baseTy g P ∧ OrgOk c' c σ' e' (mkOrigin fx.cx st o.root ty path off o.dyn) (.cref ty g (P ++ idxKs idxs)) := by
-  obtain ⟨g, P, hv, hroot, hrel⟩ := hp
-  refine ⟨g, P, hty ▸ hv, g, P ++ idxKs idxs, rfl, fun g0 h0 hd => ?_, fun l hl => ?_⟩
+  obtain ⟨g, P, hv, hroot, -, hrel⟩ := hp
+  refine ⟨g, P, hty ▸ hv, g, P ++ idxKs idxs, rfl, fun g0 h0 hd => ?_, (fun p hp => by simp [mkOrigin] at hp), fun l hl => ?_⟩
   · obtain ⟨rfl, hP⟩ := hroot g0 h0 hd
     exact ⟨rfl, by rw [hP, projSpec_path hs]; rfl⟩
   · have hl' : expLin fx.cx st o.root off o.dyn = .ok l := hl
@@ -465,8 +465,8 @@ theorem orgOk_index {σ' : H.State} {e' : HEnv} {o : COrigin} {el : Ty} {len w k
     (hty : o.ty = .array el len) (hw : words fx.cx.structs sizeFuel el = some w) :
     ∃ g P, v = .cref (.array el len) g P ∧
       OrgOk c' c σ' e' (mkOrigin fx.cx st o.root el (o.path ++ [k]) (o.off + k * w) o.dyn) (.cref el g (P ++ [k])) := by
-  obtain ⟨g, P, hv, hroot, hrel⟩ := hp
-  refine ⟨g, P, hty ▸ hv, g, P ++ [k], rfl, fun g0 h0 hd => ?_, fun l hl => ?_⟩
+  obtain ⟨g, P, hv, hroot, -, hrel⟩ := hp
+  refine ⟨g, P, hty ▸ hv, g, P ++ [k], rfl, fun g0 h0 hd => ?_, (fun p hp => by simp [mkOrigin] at hp), fun l hl => ?_⟩
   · obtain ⟨rfl, hP⟩ := hroot g0 h0 hd
     exact ⟨rfl, by rw [hP]; rfl⟩
   · have hl' : expLin fx.cx st o.root (o.off + k * w) o.dyn = .ok l := hl
@@ -482,16 +482,47 @@ theorem orgOk_index {σ' : H.State} {e' : HEnv} {o : COrigin} {el : Ty} {len w k
     exact hr
 
 
-/-- The reference to an element of an array reference, at an index held in a variable `x` whose word in the output is `k`, the index
-    the input reads. -/
-theorem orgOk_indexVar {σ' : H.State} {e' : HEnv} {o : COrigin} {el : Ty} {len w k x : Nat} {v : H.Val} (hsg : SecGood c' c fx.cx)
+/-- A word that fits `i256` and is related to another is a word of 256 bits. -/
+theorem isW256_of_rel {structs : List (String × List Ty)} {ρ : Inj} {v' v : H.Val} (hf : v.fitsIn structs (.int 256) = true)
+    (hr : ValRel ρ v' v) : IsW256 v' := by
+  cases hr with
+  | int =>
+    rename_i bits n
+    simp only [H.Val.fitsIn, Bool.and_eq_true, beq_iff_eq] at hf
+    exact .inl ⟨n, by rw [hf.1]⟩
+  | ptr h => exact .inr ⟨_, _, rfl⟩
+  | agg h => simp [H.Val.fitsIn, Ty.fieldTys] at hf
+  | cref => simp [H.Val.fitsIn] at hf
+
+/-- The reference to an element of an array reference, at an index held in a variable `x` whose value in the output is the word `v'`,
+    the index the input reads. -/
+theorem orgOk_indexVar {σ' : H.State} {e' : HEnv} {o : COrigin} {el : Ty} {len w k x : Nat} {v v' : H.Val} (hsg : SecGood c' c fx.cx)
     (hexp : ∃ st₀, o.exp = expLin fx.cx st₀ o.root o.off o.dyn) (hp : OrgOk c' c σ' e' o v)
-    (hty : o.ty = .array el len) (hw : words fx.cx.structs sizeFuel el = some w) (hk : wordOf σ' e' x = k) :
+    (hty : o.ty = .array el len) (hw : words fx.cx.structs sizeFuel el = some w) (hv' : e'[x]? = some v') (hW : IsW256 v')
+    (hk : σ'.word v' = k) :
     ∃ g P, v = .cref (.array el len) g P ∧
-      OrgOk c' c σ' e' (mkOrigin fx.cx st o.root el o.path o.off (o.dyn ++ [(x, w)])) (.cref el g (P ++ [k])) := by
-  obtain ⟨g, P, hv, hroot, hrel⟩ := hp
-  refine ⟨g, P, hty ▸ hv, g, P ++ [k], rfl, fun g0 h0 hd => ?_, fun l hl => ?_⟩
+      OrgOk c' c σ' e' (mkOrigin fx.cx st o.root el o.path o.off (o.dyn ++ [(x, w)]) o.pinOf) (.cref el g (P ++ [k])) := by
+  obtain ⟨g, P, hv, hroot, -, hrel⟩ := hp
+  refine ⟨g, P, hty ▸ hv, g, P ++ [k], rfl, fun g0 h0 hd => ?_, fun p hp => ?_, fun l hl => ?_⟩
   · simp [mkOrigin] at hd
+  · have hp' : o.pinOf = some p := hp
+    unfold COrigin.pinOf at hp'
+    cases hr : o.root with
+    | param q => simp [hr] at hp'
+    | global g1 =>
+      simp only [hr] at hp'
+      split at hp'
+      · next hne =>
+        have hd : o.dyn = [] := List.isEmpty_iff.mp hne
+        obtain ⟨rfl, hP⟩ := hroot g1 hr hd
+        have hpp : o.path = p := Option.some.inj hp'
+        refine ⟨fun g0 h0 => ?_, x, w, v', ?_, hv', hW, ?_⟩
+        · have h1 : CRoot.global g = .global g0 := h0
+          cases h1
+          rfl
+        · simp [mkOrigin, hd]
+        · rw [hP, hpp, hk]
+      · cases hp'
   · have hl' : expLin fx.cx st o.root o.off (o.dyn ++ [(x, w)]) = .ok l := hl
     obtain ⟨l₁, hl₁, hl₂⟩ := expLin_append hl'
     obtain ⟨st₀, hst₀⟩ := hexp
@@ -503,7 +534,7 @@ theorem orgOk_indexVar {σ' : H.State} {e' : HEnv} {o : COrigin} {el : Ty} {len 
     have hv : l.val c' σ' e' = (l₁.val c' σ' e' + 32 * w * k) % 2 ^ 256 := by
       unfold Lin.val
       rw [he, ← hk]
-      simp only [wordOf, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, Nat.add_zero]
+      simp only [wordOf, hv', List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, Nat.add_zero]
       rw [Nat.mod_add_mod]
     show ConstRel c' c el g (P ++ [k]) (l.val c' σ' e')
     rw [hv]
@@ -715,18 +746,17 @@ theorem ref_sim {ρ : InjW} {e' e : HEnv} {σ' σ : H.State} {s : HStmt} {bo : L
       have hp := hinv.org b o hS (originOf_guard hbo) v hv
       have hxfz : x ∈ st.fz := List.contains_iff_mem.mp hfz
       have hxfresh : fx.fresh x = false := hok.fzFresh x hxfz
-      have hSd : S.org.lookup d = some (mkOrigin fx.cx st o.root e₀ o.path o.off (o.dyn ++ [(x, w)])) :=
+      have hSd : S.org.lookup d = some (mkOrigin fx.cx st o.root e₀ o.path o.off (o.dyn ++ [(x, w)]) o.pinOf) :=
         hok.orgExt d _ (by simp [St.addOrg])
       have hdn := hok.dyn.dynKept d _ hSd (x, w) (by simp [mkOrigin])
       -- the output's word of the index is the input's
       obtain ⟨v', hv', hrel⟩ := hinv.keptRev x i hi hxfresh hdn.2 hdn.1
-      have hk : wordOf σ' e' x = σ.word i := by
-        simp only [wordOf, hv']
-        exact valRel_word_eq hinv.rel hrel
-      obtain ⟨g, P, hvv, hch⟩ := orgOk_indexVar (st := st) hsg (hok.final.expOf b o hS) hp hty hw hk
+      have hk : σ'.word v' = σ.word i := valRel_word_eq hinv.rel hrel
+      obtain ⟨g, P, hvv, hch⟩ := orgOk_indexVar (st := st) hsg (hok.final.expOf b o hS) hp hty hw hv'
+        (isW256_of_rel (hfit _ (mem_of_lookup hdecl)) hrel) hk
       subst hvv
       subst hT
-      obtain ⟨hl, hf, hloc⟩ := addOrg_facts st d (mkOrigin fx.cx st o.root e₀ o.path o.off (o.dyn ++ [(x, w)]))
+      obtain ⟨hl, hf, hloc⟩ := addOrg_facts st d (mkOrigin fx.cx st o.root e₀ o.path o.off (o.dyn ++ [(x, w)]) o.pinOf)
       refine stepOut_ref hinv hok hl hf hloc (fun y hy => ?_) (d := d) (by simp [St.addOrg]) hch rfl ?_ ?_ h
       · simp only [mkOrigin, List.mem_append, List.mem_singleton] at hy
         rcases hy with hy | rfl

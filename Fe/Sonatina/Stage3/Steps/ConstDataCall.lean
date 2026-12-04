@@ -167,7 +167,7 @@ theorem args_rel {ρ : InjW} {e' e : HEnv} {σ' σ : H.State} (hinv : Inv fx S'.
           · have hS : S.org.lookup x = some o := hok.orgExt x o (originOf_lookup ho)
             obtain ⟨v, hxv⟩ := hbound x (List.mem_cons_self ..)
             obtain ⟨y, n, -, -, rfl, hn⟩ := scalar_addr hinv hok hS hexp hlin hao' hva
-            obtain ⟨g, P, hvv, -, hrel'⟩ := hinv.org x o hS (originOf_guard ho) v hxv
+            obtain ⟨g, P, hvv, -, -, hrel'⟩ := hinv.org x o hS (originOf_guard ho) v hxv
             rw [hty] at hvv hrel'
             exact ⟨v, hxv, g, P, n, hvv, rfl, by rw [hn]; exact hrel' exp hexp⟩
           · have hnp : x ∉ fx.refParams := fun hp => by

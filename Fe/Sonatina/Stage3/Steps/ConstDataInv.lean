@@ -89,6 +89,31 @@ theorem valRel_word_eq {w : InjW} {σ' σ : H.State} (hs : StRelW w σ' σ) {v' 
 
 /-! ## The relation of the simulation -/
 
+/-- A reference pinned to a global's path (`COrigin.pin`) is the global at that path extended by the word of its one dynamic index,
+    which the output holds in a word of 256 bits. -/
+def PinOk (o : COrigin) (g : String) (P : List Nat) (σ' : H.State) (e' : HEnv) : Prop :=
+  ∀ p, o.pin = some p → (∀ g0, o.root = .global g0 → g = g0) ∧
+    ∃ x w v', o.dyn = [(x, w)] ∧ e'[x]? = some v' ∧ IsW256 v' ∧ P = p ++ [σ'.word v']
+
+/-- The pin holds of another environment that holds the indices' values. -/
+theorem PinOk.env {o : COrigin} {g : String} {P : List Nat} {σ' : H.State} {e' e'₁ : HEnv} (h : PinOk o g P σ' e')
+    (hp : ∀ y ∈ o.dyn, e'₁[y.1]? = e'[y.1]?) : PinOk o g P σ' e'₁ := by
+  intro p hpin
+  obtain ⟨hg, x, w, v', hd, hx, hs, hP⟩ := h p hpin
+  refine ⟨hg, x, w, v', hd, ?_, hs, hP⟩
+  have h1 : e'₁[x]? = e'[x]? := hp (x, w) (by simp [hd])
+  rw [h1]
+  exact hx
+
+/-- The pin holds of a later state in which the indices' words are the same. -/
+theorem PinOk.state {o : COrigin} {g : String} {P : List Nat} {σ' σ'₁ : H.State} {e' : HEnv} (h : PinOk o g P σ' e')
+    (hw : ∀ y ∈ o.dyn, ∀ v, e'[y.1]? = some v → σ'₁.word v = σ'.word v) : PinOk o g P σ'₁ e' := by
+  intro p hpin
+  obtain ⟨hg, x, w, v', hd, hx, hs, hP⟩ := h p hpin
+  refine ⟨hg, x, w, v', hd, hx, hs, ?_⟩
+  have h1 : σ'₁.word v' = σ'.word v' := hw (x, w) (by simp [hd]) v' hx
+  rw [hP, h1]
+
 /-- What `S` (the walk's state after the whole function) says of the output's environment `e'` and state `σ'` against the input's `e`
     and `σ` at the world `ρ`, with `st` the walk's state at this point (its forms).
 
@@ -105,7 +130,7 @@ structure Inv (fx : Fx) (c' c : H.Ctx) (S st : St) (ρ : InjW) (e' e : HEnv) (σ
   sub : ∀ x op, S.sub.lookup x = some op → ∀ v', H.evalOp e' op = some v' →
     ∃ v, e[x]? = some v ∧ ValRel ρ.inj v' v
   org : ∀ x o, S.org.lookup x = some o → (o.dyn = [] ∨ x ∈ st.loc) → ∀ v, e[x]? = some v →
-    ∃ g P, v = .cref o.ty g P ∧ (∀ g0, o.root = .global g0 → o.dyn = [] → g = g0 ∧ P = o.path) ∧
+    ∃ g P, v = .cref o.ty g P ∧ (∀ g0, o.root = .global g0 → o.dyn = [] → g = g0 ∧ P = o.path) ∧ PinOk o g P σ' e' ∧
       ∀ l, o.exp = .ok l → ConstRel c' c o.ty g P (l.val c' σ' e')
   agg : ∀ x ty o, S.agg.lookup x = some (ty, o) → (o.dyn = [] ∨ x ∈ st.loc) → ∀ v, e[x]? = some v →
     ∃ g P init, (∀ g0, o.root = .global g0 → o.dyn = [] → g = g0 ∧ P = o.path) ∧

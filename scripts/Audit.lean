@@ -46,6 +46,7 @@ import Fe.Sonatina.Stage3.Steps.BranchPruneRangeKernel
 import Fe.Sonatina.Cfg.BrConst
 import Fe.Sonatina.Cfg.PtrAgree
 import Fe.Sonatina.Cfg.RelValidTests
+import Fe.Sonatina.Stage3.Steps.ReuseWordTests
 import Fe.Sonatina.Stage3.Steps.AliasGenVTests
 import Fe.Sonatina.Cfg.InjH
 import Fe.Sonatina.Cfg.InjW
@@ -162,7 +163,7 @@ result at two states of a run (`H.stepInst_pure_agree`: `Cfg/PtrAgree.lean`), an
 `Rel.eqSubV_fund`, `FuncSim.ofEqSub` from a simulation at `Rel.eqSub` to `FuncSimV`, `FuncSimV.trans`, the section lemma `secRefinesIfH_of_funcSimV`, with
 `CallLe.eqSubV_of_valid` and the test `RelValidTests.sec_refines`), the alias simulation over a relation (`AliasGen.aliasSim_genV`: the one proof, at `Rel.eqSub` for the state-free clients, at `Rel.eqSubV` as `AliasGen.aliasSimV_gen`, with `AliasGenVTests.kbAlias_simV`: the checker of `known_bits_simplify` at `FuncSimV`), and
 the values it binds fit their declared types (`Cfg.EnvFits.execBodyO`, `Cfg.EnvFits.oneBlock`), which `reuse_terminal_word_buffers`' check uses
-(`Place.ReuseWord`: `reuse_funcSimAt`, `secCheckUpdate_sound`, `checkUpdate_sound`, `checkUpdate_globalsRead`); block merging and the removal of forwarding blocks with phis
+(`Place.ReuseWord`: `reuse_funcSimAt`, `secCheckUpdate_sound`, `checkUpdate_sound`, `checkUpdate_globalsRead`, with the 32-byte block allocated in a block that dominates the store's: every window variable the run binds holds the address of a 32-byte block, `winInv_stmt`, `winInv_body`, `winInv_oneBlock`, and the test `ReuseWord.Tests.dom_funcSimAt`); block merging and the removal of forwarding blocks with phis
 (`Cfg/MergeCheck.lean`, `CfgCleanup`'s merges and bridges): the simulation `Cfg.merge_sim` with its pieces `chain_run`,
 `path_run` and `arrive` and its `FuncSim` `Cfg.merge_funcSim`, at H `Cfg.mergeH_funcSim` (with the laws `mergeLangH` and
 `esLawsHSub`) and the step `Merge.secCheckUpdate_sound`, `Merge.checkUpdate_sound` and
@@ -362,6 +363,8 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.ReuseWord.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.ReuseWord.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.ReuseWord.checkUpdate_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.ReuseWord.winInv_stmt, ``Fe.Sonatina.Stage3.Place.ReuseWord.winInv_body,
+          ``Fe.Sonatina.Stage3.Place.ReuseWord.winInv_oneBlock, ``Fe.Sonatina.Stage3.Place.ReuseWord.Tests.dom_funcSimAt,
           ``Fe.Sonatina.Cfg.merge_sim, ``Fe.Sonatina.Cfg.merge_funcSim, ``Fe.Sonatina.Cfg.mergeH_funcSim,
           ``Fe.Sonatina.Cfg.chain_run, ``Fe.Sonatina.Cfg.path_run, ``Fe.Sonatina.Cfg.arrive,
           ``Fe.Sonatina.Cfg.mergeLangH, ``Fe.Sonatina.Cfg.esLawsHSub,

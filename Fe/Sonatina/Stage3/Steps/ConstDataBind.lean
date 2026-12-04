@@ -193,8 +193,8 @@ theorem Inv.world {fx : Fx} {c' c : H.Ctx} {S st : St} {ρ ρ' : InjW} {e' e : H
     obtain ⟨v, hv, hr⟩ := h.sub x op hop v' hv'
     exact ⟨v, hv, hr.mono hle.inj⟩
   org x o ho hg v hv := by
-    obtain ⟨g, P, hvv, hroot, hrel⟩ := h.org x o ho hg v hv
-    refine ⟨g, P, hvv, hroot, fun l hl => ?_⟩
+    obtain ⟨g, P, hvv, hroot, hpin, hrel⟩ := h.org x o ho hg v hv
+    refine ⟨g, P, hvv, hroot, hpin.state fun y hy v hv => h.word_stable hext (hF.dynOk x o ho y hy) v hv, fun l hl => ?_⟩
     rw [Lin.val_congr_on (σ := σ') (P := fun q => q ∈ fx.refParams ∨ ∃ w, (q, w) ∈ o.dyn) (hF.expWithin x o l ho hl)
       (fun _ _ => rfl) (fun q hq => ?_)]
     · exact hrel l hl
@@ -277,8 +277,8 @@ theorem Inv.bind_both {fx : Fx} {c' c : H.Ctx} {S st : St} {ρ ρ' : InjW} {e' e
       org := fun x o hx hg v hv => by
         have hxe : S.erased x := .inl (by simp [hx])
         rw [hin x hxe] at hv
-        obtain ⟨g, P, hvv, hroot, hrel⟩ := hw.org x o hx hg v hv
-        refine ⟨g, P, hvv, hroot, fun l hl => ?_⟩
+        obtain ⟨g, P, hvv, hroot, hpin, hrel⟩ := hw.org x o hx hg v hv
+        refine ⟨g, P, hvv, hroot, hpin.env fun y hy => hP x o hx hg y.1 (.inr ⟨y.2, hy⟩), fun l hl => ?_⟩
         rw [Lin.val_congr_on (σ := σ'₁) (P := fun q => q ∈ fx.refParams ∨ ∃ w, (q, w) ∈ o.dyn) (hF.expWithin x o l hx hl)
           (hP x o hx hg) (fun _ _ _ _ => rfl)]
         exact hrel l hl
@@ -375,8 +375,8 @@ theorem Inv.sub_window {fx : Fx} {c' c : H.Ctx} {S st₁ : St} {ρ ρ' : InjW} {
           have := (hF.disjOrg x (by simp [hx])).1
           simp [hr] at this
         rw [insert_get, if_neg (Ne.symm hxk)] at hw'
-        obtain ⟨g, P, hvv, hroot, hrel⟩ := hw.org x o hx hg w hw'
-        refine ⟨g, P, hvv, hroot, fun l hl => ?_⟩
+        obtain ⟨g, P, hvv, hroot, hpin, hrel⟩ := hw.org x o hx hg w hw'
+        refine ⟨g, P, hvv, hroot, hpin.env fun y hy => hP x o hx y.1 (.inr ⟨y.2, hy⟩), fun l hl => ?_⟩
         rw [Lin.val_congr_on (σ := σ'₁) (P := fun q => q ∈ fx.refParams ∨ ∃ w, (q, w) ∈ o.dyn) (hF.expWithin x o l hx hl)
           (hP x o hx) (fun _ _ _ _ => rfl)]
         exact hrel l hl
