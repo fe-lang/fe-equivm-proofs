@@ -536,8 +536,13 @@ def liveSets (f : HFunc) (order : List Nat) : Nat → List (Nat × List Nat) →
     let E' := liveRound f order E
     if E'.all (fun p => ((E.lookup p.1).getD []).length == p.2.length) then E' else liveSets f order n E'
 
-/-- The claims from the facts of the predecessors that come earlier in the order (a back edge is ignored), and the record's for a
-    block it claims for; the entry block claims nothing.  Only the values live at the entry of a block are claimed there. -/
+/-- The claims from the facts of the predecessors that come earlier in the order (a back edge is ignored), behind the record's for a
+    block it claims for; the entry block claims nothing.  Only the values live at the entry of a block are claimed there.
+
+    The record's claims come FIRST and the derived ones follow, all of them: a list is read at its first entry for a value, so a
+    recorded claim that `prune` drops (it is not inductive under the check's own transfer rules, or it rests on a bound the proofs
+    lack, as the calldata or the code below `2 ^ 62`) uncovers the derived claim for that value instead of leaving it unclaimed, and a
+    value the record leaves out (it records only the values with a non-trivial fact) keeps its derived claim. -/
 def candidate (f : HFunc) (record : Hint) : Hint :=
   let order := rpo f
   let live := liveSets f order (f.blocks.length + 3) []
@@ -545,15 +550,13 @@ def candidate (f : HFunc) (record : Hint) : Hint :=
   order.foldl (fun R b => match f.block? b with
     | none => R
     | some blk =>
+      let derived : List (Nat × Iv) :=
+        match ((predsOf f b).filter fun p => pos p.id < pos b).map
+            (fun p => enterFacts (edgeFacts (exitFacts R p) p.term b) blk p.id) with
+        | [] => []
+        | g :: gs => gs.foldl joinIv g
       let facts : List (Nat × Iv) :=
-        if f.blocks.head?.map (·.id) == some b then [] else
-        match record.lookup b with
-        | some rf => rf
-        | none =>
-          match ((predsOf f b).filter fun p => pos p.id < pos b).map
-              (fun p => enterFacts (edgeFacts (exitFacts R p) p.term b) blk p.id) with
-          | [] => []
-          | g :: gs => gs.foldl joinIv g
+        if f.blocks.head?.map (·.id) == some b then [] else (record.lookup b).getD [] ++ derived
       (b, facts.filter fun p => ((live.lookup b).getD []).contains p.1) :: R) []
 
 /-- Delete the claims no predecessor supports, until none is left to delete (at most `n` rounds). -/

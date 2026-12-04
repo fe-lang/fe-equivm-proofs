@@ -101,17 +101,10 @@ end sim
 
 /-! ## The check -/
 
-/-- The compiler's claims as the seed of the check's own: at each block the record names, its claims first, then the derived ones
-    (`candidate f []`), so that a recorded claim that is not inductive (or that rests on a bound the proofs lack, as the size of the
-    calldata below `2 ^ 62`) is dropped by `deriveHint` and leaves the derived claim for the value, instead of hiding it: a list of
-    claims is read at its first entry for a value, and the recorded claim of every value the record names is the first. -/
-def seedHint (f : HFunc) (record : Hint) : Hint :=
-  record.map fun (b, rf) => (b, rf ++ (candidate f []).get b)
-
 /-- The check of a pair decided by ranges (`range_branch_simplify`): `record` is the compiler's claims for `f`, which the check does
     not trust. -/
 def checkFuncR (structs : List (String × List Ty)) (globals : List HGlobal) (record : Hint) (f f' : HFunc) : Bool :=
-  let R := deriveHint f (seedHint f record)
+  let R := deriveHint f record
   hPre f && hintOk f R &&
     match decideOf f f' with
     | none => false
@@ -194,7 +187,7 @@ theorem checkUpdateR_soundIf (rc ic : ByteArray) {h' : H.Object} {recsI recsR : 
 def whyFuncR (structs : List (String × List Ty)) (globals : List HGlobal) (record : Hint) (f f' : HFunc) : Option String :=
   if !hPre f then some "the input is not in strict SSA form"
   else
-    let R := deriveHint f (seedHint f record)
+    let R := deriveHint f record
     if !hintOk f R then some "the range claims are not inductive"
     else match decideOf f f' with
     | none => some "a condition is decided both ways"
