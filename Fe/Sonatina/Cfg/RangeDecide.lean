@@ -1,4 +1,5 @@
-import Fe.Sonatina.Cfg.RangeFacts
+import Fe.Sonatina.Cfg.AdceHSim
+import Fe.Sonatina.Cfg.RangeStep
 
 /-!
 # Deciding a comparison from the claims (tier 3 of `known_bits_simplify`, `s3/kb3`)
@@ -14,6 +15,13 @@ import Fe.Sonatina.Cfg.RangeFacts
 
 `Facts.decideCmp_sound` and `Facts.decideIsZero_sound`: where a decision is `some t`, the operands are integers of 256 bits
 (`Facts.Holds`) and the comparison of their values is `t`.  Nothing here depends on the state of H.
+
+`decideCond F k` is the decision of a comparison `k` the claims record (`Cond`), and `decideCond_sound` its soundness.  A statement
+`v = lt a b`, `v = is_zero a`, ... whose comparison the claims before it decide has `decidedBy F s v`, the value `v` has
+(`decidedBy_sound`, under `CalldataFits`): the comparison is the one `resultCond` gives, on the claims after the statement, which
+keep the intervals of the operands.  Only the comparisons `resultCond` gives are decided that way: `lt`, `gt`, `le`, `ge` and
+`is_zero`.  It is the one definition of "the claims decide this comparison" that the checkers of `known_bits_simplify`
+(`Stage3/Steps/KbAlias.lean`) and of the branch pruning (`Stage3/Steps/BranchPruneRange.lean`) share.
 -/
 
 namespace Fe.Sonatina.Cfg.RangeH
@@ -239,6 +247,107 @@ theorem Facts.decideIsZero_sound {F : Facts} {e : HEnv} (hF : F.Holds e) {a t} (
         simp
         omega
       · cases h
+
+/-! ## A comparison the claims record -/
+
+/-- The value of the comparison `k` that the claims `F` give, if they give one. -/
+def decideCond (F : Facts) : Cond → Option Bool
+  | .cmp _ op a b => F.decideCmp op a b
+  | .isZero _ a => F.decideIsZero a
+
+/-- A comparison that the claims decide has the value they say. -/
+theorem decideCond_sound {F : Facts} {e : HEnv} {k : Cond} {bb : Bool} (hd : decideCond F k = some bb)
+    (hF : Facts.Holds e F) (hk : Cond.Holds e k) : e[k.dst]? = some (.int 1 (if bb then 1 else 0)) := by
+  cases k with
+  | cmp c op a b =>
+    obtain ⟨x, y, ha, hb, hc⟩ := hk
+    obtain ⟨x', y', ha', hb', hev⟩ := Facts.decideCmp_sound hF (show F.decideCmp op a b = some bb from hd)
+    rw [ha] at ha'
+    rw [hb] at hb'
+    obtain rfl : x = x' := by simpa using ha'
+    obtain rfl : y = y' := by simpa using hb'
+    show e[c]? = _
+    rw [hc, hev]
+  | isZero c a =>
+    obtain ⟨x, ha, hc⟩ := hk
+    obtain ⟨x', ha', hev⟩ := Facts.decideIsZero_sound hF (show F.decideIsZero a = some bb from hd)
+    rw [ha] at ha'
+    obtain rfl : x = x' := by simpa using ha'
+    show e[c]? = _
+    rw [hc, hev]
+
+/-! ## A statement the claims decide -/
+
+/-- The value of the comparison `v` that the claims `F` before the statement `s` give, if `s` makes that comparison and its operands'
+    intervals decide it. -/
+def decidedBy (F : Facts) (s : HStmt) (v : Nat) : Option Bool :=
+  match s.dsts, resultCond F s with
+  | [(v', _)], some k => if v' == v then decideCond (stepFacts F s) k else none
+  | _, _ => none
+
+theorem decidedBy_dsts {F : Facts} {s : HStmt} {v : Nat} {bb : Bool} (h : decidedBy F s v = some bb) :
+    ∃ ty, s.dsts = [(v, ty)] := by
+  unfold decidedBy at h
+  rcases hd : s.dsts with _ | ⟨⟨v', ty⟩, _ | ⟨d2, ds⟩⟩ <;> simp only [hd] at h
+  · cases h
+  · cases hk : resultCond F s with
+    | none => simp [hk] at h
+    | some k =>
+      simp only [hk] at h
+      by_cases hv : v' == v
+      · exact ⟨ty, by rw [beq_iff_eq.mp hv]⟩
+      · simp [hv] at h
+  · cases h
+
+/-- A statement that is a call decides no comparison: `resultCond` gives one only for a comparison or an `is_zero`. -/
+theorem decidedBy_ne_call {F : Facts} {s : HStmt} {v : Nat} {bb : Bool} (h : decidedBy F s v = some bb) {g : String}
+    {as : List Operand} (hsi : s.inst = .base (.call g as)) : False := by
+  obtain ⟨ty, hty⟩ := decidedBy_dsts h
+  unfold decidedBy at h
+  simp only [hty] at h
+  cases hk : resultCond F s with
+  | none => simp [hk] at h
+  | some kk =>
+    rcases resultCond_some hty hk with ⟨op, a, b, hsi', -⟩ | ⟨a, hsi', -⟩ <;> rw [hsi] at hsi' <;> cases hsi'
+
+/-- The comparison a statement makes is among the claims after it. -/
+theorem cond_mem_stepFacts {F : Facts} {s : HStmt} {v : Nat} {ty : Ty} {k : Cond}
+    (hsd : s.dsts = [(v, ty)]) (hk : resultCond F s = some k) : k ∈ (stepFacts F s).cond := by
+  have hr : resultIv F s = none := by
+    rcases resultCond_some hsd hk with ⟨op, a, b, hsi, -⟩ | ⟨a, hsi, -⟩ <;>
+      exact resultIv_none (fun _ _ _ h => by rw [hsi] at h; cases h) fun h => by rw [hsi] at h; cases h
+  rw [stepFacts_single_cond hsd hr hk]
+  exact List.mem_cons_self ..
+
+/-- A statement the claims decide gives that value: a statement that gives values, from claims that hold. -/
+theorem decidedBy_sound {c : H.Ctx} {I : ExecutionEnv} {F : Facts} {e e₁ : HEnv} {st st' : H.State} {s : HStmt}
+    {vals : List H.Val} {v : Nat} {bb : Bool} (hcf : CalldataFits I) (hF : Facts.Holds e F)
+    (hd : decidedBy F s v = some bb) (h : Cfg.HStep c I e st s (.ok vals st'))
+    (hbv : H.bindVals c.structs e s.dsts vals = some e₁) :
+    ∃ ty, s.dsts = [(v, ty)] ∧ vals = [.int 1 (if bb then 1 else 0)] := by
+  obtain ⟨ty, hsd⟩ := decidedBy_dsts hd
+  unfold decidedBy at hd
+  simp only [hsd] at hd
+  cases hk : resultCond F s with
+  | none => simp [hk] at hd
+  | some k =>
+    simp only [hk, beq_self_eq_true, ite_true] at hd
+    have hS := stepFacts_holds hcf hF h hbv
+    have hkH := hS.2 k (cond_mem_stepFacts hsd hk)
+    have hdst : k.dst = v := by
+      rcases resultCond_some hsd hk with ⟨op, a, b, -, rfl, -⟩ | ⟨a, -, rfl, -⟩ <;> rfl
+    have hval := decideCond_sound hd hS hkH
+    rw [hdst] at hval
+    refine ⟨ty, hsd, ?_⟩
+    rw [hsd] at hbv
+    rcases vals with _ | ⟨val, _ | ⟨v2, vs⟩⟩
+    · exact absurd (AdceH.bindVals_iff.mp hbv).1 (by simp)
+    · have he := bindVals_single_env hbv
+      rw [he, insert_get] at hval
+      simp only [ite_true] at hval
+      rw [Option.some.injEq] at hval
+      rw [hval]
+    · exact absurd (AdceH.bindVals_iff.mp hbv).1 (by simp)
 
 /-! ## Checks -/
 
