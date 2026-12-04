@@ -386,6 +386,7 @@ existing checker covers are those the census of `scripts/GroupCensus.lean` found
 | `aggregate_scalarize` | `AdceNorm` | `aggregate_scalarize` |
 | `cfg_cleanup` | `Merge` | every `cfg_cleanup` pass, and the step of `sccp` and `licm` |
 | `mem_adce`, `mem_cfg_cleanup` | `AdceNorm`, `Merge` | `dead_alloca_trees` |
+| `load_store` | `AdceNorm` | the last `load_store` of the raw cleanup (place 65): the dead `evm_malloc`s it removes |
 | the functions `prune_funcs` drops | `Prune` | the two `prune_funcs` |
 
 A step of another kind is refused with its kind as the reason (`<kind>: <function>: no checker for the step kind <kind>`),
@@ -458,6 +459,6 @@ def rawPasses : List PassCheck :=
     .ofSubs "dead_alloca_trees" [adceAs "mem_adce", mergeAs "mem_cfg_cleanup"],
     .empty "reuse_terminal_word_buffers",
     sccpPass,
-    .empty "load_store"]
+    .ofSubs "load_store" [adceAs "load_store"]]
 
 end Fe.Sonatina.Stage3.Place.Group
