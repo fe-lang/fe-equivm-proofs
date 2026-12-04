@@ -4,18 +4,27 @@ import Fe.Sonatina.H.Parse
 /-!
 # Tests of the check of `sccp_fold` (`Stage3/Steps/SccpAlias.lean`, `s3/sccp`)
 
-`SccpAlias.checkFunc [] [] f f₂` on hand-written pairs in the IR text syntax.  Each accepted pair is accepted by `checkFunc` and by
-`whyFunc`, each rejected one rejected by both, for the reason `whyFunc` names.  A text that does not parse, or has no function, is a
-failed test, and the shapes of the texts are guarded.
+`SccpAlias.checkFunc structs globals f f₂` on hand-written pairs in the IR text syntax.  Each accepted pair is accepted by `checkFunc`
+and by `whyFunc`, each rejected one rejected by both, for the reason `whyFunc` names.  A text that does not parse, or has no function,
+is a failed test, and the shapes of the texts are guarded.  Each accepted pair of the rules is refused under each mutation of its
+output: another operand where the alias is, and another statement.
 
 Accepted: a binary operation of two immediates removed, its uses replaced by the constant; a chain (the second folds from the first's
 constant); `is_zero`, `zext`, `sext`, `trunc` and `bitcast` of an immediate; a comparison of a value with itself; a fold with a use in a
-terminator and in a phi; a `gep` with zero indices made a `bitcast` in the same function; two folds in different blocks; a function left
-as it is.
+terminator and in a phi; a `gep` with zero indices made a `bitcast` in the same function; two folds in different blocks, the block of the
+first after the block of the second in the list (the aliases are inferred in reverse postorder); a function left as it is; a fold the
+output keeps, left as it is.
+The identities (R3): `mul x 1` and `shl 0 x` at a narrow width, `mul x 0`, `add x 0`, in both operand orders where the rule has
+both; an identity of an operand a fold or another identity gave; `trunc (zext y)`, directly and through `mul (zext y) 1`.
 
 Rejected: the uses replaced by another constant; the statement removed and its uses left; the uses replaced and the statement kept; a
 statement that is not a fold removed (`add x 1`); a fold whose operand is a value that is not a constant; a `gep` made a `bitcast` that
-is not zero-index; a changed statement; an input that is not strict SSA.
+is not zero-index; a changed statement; an input that is not strict SSA.  `mul x 1` and `shl 0 x` at `i256` (a pointer is not its
+word); `mul x 1` of a variable of another width; `trunc (zext y)` to a width that is not `y`'s.
+
+The static `const.load` (R2): the aliases are inferred and checked (`aliasesOf`, `wfAB`), the load to its immediate and a `sext` of it
+through the fold chain; a load at an index past the array is not aliased.  A pair whose output lacks the load is refused at hop B:
+`AdceH` does not remove a `const.load`.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.SccpAlias.Tests
@@ -24,20 +33,24 @@ open Fe.Sonatina Fe.Sonatina.H
 
 def hdr : String := "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n"
 
-def read (fn : String) : Except String HFunc :=
-  match H.Parse.parseModule (hdr ++ fn) with
-  | .ok m => match m.funcs.head? with
-    | some f => .ok f
-    | none => .error "no function"
+/-- The constant global of the `const.load` tests. -/
+def globalA : String := "global private const [i64; 3] $a = [10, 20, 30];\n"
+
+def readMod (fn : String) : Except String HModule :=
+  match H.Parse.parseModule (hdr ++ globalA ++ fn) with
+  | .ok m => if m.funcs.isEmpty then .error "no function" else .ok m
   | .error e => .error e
+
+def read (fn : String) : Except String HFunc := (readMod fn).map (·.funcs.headD default)
 
 def stmts (fn : String) : Option (List Nat) :=
   (read fn).toOption.map fun f => f.blocks.flatMap fun b => b.body.length :: []
 
 def run (f f' : String) : Except String (Bool × Option String) := do
+  let m ← readMod f
   let f ← read f
   let f' ← read f'
-  return (checkFunc [] [] f f', whyFunc [] [] f f')
+  return (checkFunc m.structs m.globals f f', whyFunc m.structs m.globals f f')
 
 def has (s sub : String) : Bool := (s.splitOn sub).length > 1
 
@@ -56,6 +69,19 @@ def rejects (r : String) (f f' : String) : Bool :=
   | .ok (false, some w) => has w r || dbgTrace s!"expected {repr r}, got {repr w}" fun _ => false
   | other => dbgTrace s!"expected {repr r}, got {repr other}" fun _ => false
 
+/-- The pair is accepted, and refused under each mutation of the output: `a ↦ a'` (another operand where the alias is) and `b ↦ b'`
+    (another statement); each mutation must change the text. -/
+def acceptsMut (f f' : String) (a a' b b' : String) : Bool :=
+  accepts f f' && has f' a && has f' b && refuses f (f'.replace a a') && refuses f (f'.replace b b')
+
+/-- The aliases `aliasesOf` infers for a pair, and whether `wfAB` accepts them (`none` for a text that does not parse). -/
+def aliasesB (f f' : String) : Option (List (Nat × Operand) × Bool) :=
+  match readMod f, read f, read f' with
+  | .ok m, .ok f, .ok f' =>
+    let L := aliasesOf m.structs m.globals f f'
+    some (L, wfAB m.structs m.globals f L)
+  | _, _, _ => none
+
 /-- A function with a block of statements ending in a return of `v9`. -/
 def fn (body : String) : String := "
 func private %f(v0.i256) -> i256 {
@@ -65,8 +91,21 @@ func private %f(v0.i256) -> i256 {
 }
 ".replace "@B@" body
 
+/-- The same with the parameter of type `ty` and the result of type `rt`. -/
+def fnT (ty rt body : String) : String := (("
+func private %f(v0.@T@) -> @R@ {
+    block0:
+        @B@
+        return v9;
+}
+".replace "@T@" ty).replace "@R@" rt).replace "@B@" body
+
 #guard stmts (fn "v1.i256 = add 1.i256 2.i256;
         v9.i256 = add v0 v1;") == some [2]
+#guard stmts (fnT "i128" "i64" "v1.i128 = zext v0 i128;
+        v9.i64 = trunc v1 i64;") == some [2]
+#guard (read "func nonsense").toOption.isNone
+#guard (read "").toOption.isNone
 
 /-! ## Folds of immediates -/
 
@@ -96,8 +135,48 @@ func private %f(v0.i256) -> i256 {
 #guard accepts (fn "v1.i256 = add v0 2.i256;
         v9.i256 = add v0 v1;") (fn "v1.i256 = add v0 2.i256;
         v9.i256 = add v0 v1;")
+-- a fold the output keeps, with its use, is left as it is
+#guard accepts (fn "v1.i256 = add 1.i256 2.i256;
+        v9.i256 = add v0 v1;") (fn "v1.i256 = add 1.i256 2.i256;
+        v9.i256 = add v0 v1;")
+
+-- a fold read by a phi and by the terminator
+def phiUse : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i256 = add 1.i256 2.i256;
+        v2.i1 = lt v0 v1;
+        br v2 block1 block2;
+    block1:
+        return v1;
+    block2:
+        v3.i256 = phi (v1 block0);
+        return v3;
+}
+"
+
+def phiUseOut : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v2.i1 = lt v0 3.i256;
+        br v2 block1 block2;
+    block1:
+        return 3.i256;
+    block2:
+        v3.i256 = phi (3.i256 block0);
+        return v3;
+}
+"
+
+#guard stmts phiUse == some [2, 0, 0]
+#guard acceptsMut phiUse phiUseOut "(3.i256 block0)" "(4.i256 block0)" "lt v0 3.i256" "gt v0 3.i256"
+#guard refuses phiUse (phiUseOut.replace "return 3.i256" "return 4.i256")
 
 /-! ## Refused -/
+
+-- an input that is not in strict SSA form (a use before the definition)
+#guard rejects "not in strict SSA form" (fn "v9.i256 = add v0 v1;
+        v1.i256 = add 1.i256 2.i256;") (fn "v9.i256 = add v0 3.i256;")
 
 #guard rejects "not the input with the folds" (fn "v1.i256 = add 1.i256 2.i256;
         v9.i256 = add v0 v1;") (fn "v9.i256 = add v0 4.i256;")
@@ -118,6 +197,179 @@ func private %f(v0.i256) -> i256 {
 #guard refuses (fn "v1.i256 = add 1.i256 2.i256;
         v9.i256 = add v0 v1;") (fn "v1.i256 = add 1.i256 2.i256;
         v9.i256 = add v0 3.i256;")
+
+/-! ## The order of the blocks
+
+The aliases are inferred in reverse postorder: a fold in a block the list puts after the block that reads it is found first. -/
+
+def order : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        jump block2;
+    block1:
+        v3.i256 = add v2 1.i256;
+        v4.i256 = add v3 v0;
+        return v4;
+    block2:
+        v2.i256 = add 1.i256 2.i256;
+        jump block1;
+}
+"
+
+def orderOut : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        jump block2;
+    block1:
+        v4.i256 = add 4.i256 v0;
+        return v4;
+    block2:
+        jump block1;
+}
+"
+
+#guard stmts order == some [0, 2, 1]
+#guard acceptsMut order orderOut "add 4.i256 v0" "add 3.i256 v0" "jump block1" "jump block2"
+#guard aliasesB order orderOut == some ([(2, .imm 256 3), (3, .imm 256 4)], true)
+
+/-! ## Identities (R3) -/
+
+-- `mul x 1` at a narrow width, in both operand orders: the uses of the product are `x`
+def mulOne : String := fnT "i128" "i128" "v1.i128 = mul v0 1.i128;
+        v9.i128 = add v1 v0;"
+
+def mulOneOut : String := fnT "i128" "i128" "v9.i128 = add v0 v0;"
+
+#guard acceptsMut mulOne mulOneOut "add v0 v0" "add 1.i128 v0" "add v0 v0" "sub v0 v0"
+#guard acceptsMut (mulOne.replace "mul v0 1.i128" "mul 1.i128 v0") mulOneOut "add v0 v0" "add 1.i128 v0" "add v0 v0" "sub v0 v0"
+-- the product kept with its use replaced: no alias of this step
+#guard refuses mulOne (fnT "i128" "i128" "v1.i128 = mul v0 1.i128;
+        v9.i128 = add v0 v0;")
+-- at `i256` a variable may hold a pointer, which `mul x 1` makes the integer of its word: refused
+#guard rejects "not the input with the folds" (fnT "i256" "i256" "v1.i256 = mul v0 1.i256;
+        v9.i256 = add v1 v0;") (fnT "i256" "i256" "v9.i256 = add v0 v0;")
+#guard rejects "not the input with the folds" (fnT "i256" "i256" "v1.i256 = mul 1.i256 v0;
+        v9.i256 = add v1 v0;") (fnT "i256" "i256" "v9.i256 = add v0 v0;")
+-- a variable of another width than the immediate
+#guard rejects "not the input with the folds" (fnT "i64" "i128" "v1.i128 = mul v0 1.i128;
+        v9.i128 = add v1 v1;") (fnT "i64" "i128" "v9.i128 = add v0 v0;")
+
+-- `mul x 0` is `0`, at every width
+def mulZero : String := fnT "i256" "i256" "v1.i256 = mul v0 0.i256;
+        v9.i256 = add v1 v0;"
+
+def mulZeroOut : String := fnT "i256" "i256" "v9.i256 = add 0.i256 v0;"
+
+#guard acceptsMut mulZero mulZeroOut "add 0.i256 v0" "add v0 v0" "add 0.i256 v0" "sub 0.i256 v0"
+#guard acceptsMut (mulZero.replace "mul v0 0.i256" "mul 0.i256 v0") mulZeroOut "add 0.i256 v0" "add v0 v0" "add 0.i256 v0"
+  "sub 0.i256 v0"
+#guard acceptsMut (fnT "i8" "i8" "v1.i8 = mul v0 0.i8;
+        v9.i8 = add v1 v0;") (fnT "i8" "i8" "v9.i8 = add 0.i8 v0;") "add 0.i8 v0" "add 1.i8 v0" "add 0.i8 v0" "sub 0.i8 v0"
+
+-- `add x 0` and `add 0 x` are `x`, at every width (a pointer stays the pointer)
+def addZero : String := fnT "i256" "i256" "v1.i256 = add v0 0.i256;
+        v9.i256 = mul v1 v0;"
+
+def addZeroOut : String := fnT "i256" "i256" "v9.i256 = mul v0 v0;"
+
+#guard acceptsMut addZero addZeroOut "mul v0 v0" "mul 0.i256 v0" "mul v0 v0" "sub v0 v0"
+#guard acceptsMut (addZero.replace "add v0 0.i256" "add 0.i256 v0") addZeroOut "mul v0 v0" "mul 0.i256 v0" "mul v0 v0" "sub v0 v0"
+-- `add x 1` is no identity
+#guard refuses (addZero.replace "add v0 0.i256" "add v0 1.i256") addZeroOut
+
+-- `shl 0 x` (a shift by zero) is `x` at a narrow width, and refused at `i256`
+def shlZero : String := fnT "i64" "i64" "v1.i64 = shl 0.i64 v0;
+        v9.i64 = add v1 v0;"
+
+def shlZeroOut : String := fnT "i64" "i64" "v9.i64 = add v0 v0;"
+
+#guard acceptsMut shlZero shlZeroOut "add v0 v0" "add 0.i64 v0" "add v0 v0" "sub v0 v0"
+#guard rejects "not the input with the folds" (fnT "i256" "i256" "v1.i256 = shl 0.i256 v0;
+        v9.i256 = add v1 v0;") (fnT "i256" "i256" "v9.i256 = add v0 v0;")
+
+-- an identity of an operand a fold gave (`add v0 v1`, `v1` the constant `0`), and of one an identity gave
+def viaFold : String := fn "v1.i256 = add 0.i256 0.i256;
+        v2.i256 = add v0 v1;
+        v9.i256 = mul v2 v0;"
+
+#guard acceptsMut viaFold (fn "v9.i256 = mul v0 v0;") "mul v0 v0" "mul 0.i256 v0" "mul v0 v0" "sub v0 v0"
+#guard aliasesB viaFold (fn "v9.i256 = mul v0 v0;") == some ([(1, .imm 256 0), (2, .var 0)], true)
+
+def viaIdentity : String := fnT "i128" "i128" "v1.i128 = mul v0 1.i128;
+        v2.i128 = add v1 0.i128;
+        v9.i128 = mul v2 v2;"
+
+#guard acceptsMut viaIdentity (fnT "i128" "i128" "v9.i128 = mul v0 v0;") "mul v0 v0" "mul v0 1.i128" "mul v0 v0" "sub v0 v0"
+#guard aliasesB viaIdentity (fnT "i128" "i128" "v9.i128 = mul v0 v0;") == some ([(1, .var 0), (2, .var 0)], true)
+
+/-! ## `trunc (zext y)` (R3) -/
+
+-- `trunc (zext y) iM` with `y` declared `iM` is `y`; the `zext` stays (it is read elsewhere or left to a later pass)
+def tz : String := fnT "i64" "i64" "v1.i128 = zext v0 i128;
+        v2.i64 = trunc v1 i64;
+        v9.i64 = add v2 v0;"
+
+def tzOut : String := fnT "i64" "i64" "v1.i128 = zext v0 i128;
+        v9.i64 = add v0 v0;"
+
+#guard acceptsMut tz tzOut "add v0 v0" "add 0.i64 v0" "zext v0 i128" "sext v0 i128"
+-- through an identity: `trunc (mul (zext y) 1)`
+def tzMul : String := fnT "i64" "i64" "v1.i128 = zext v0 i128;
+        v2.i128 = mul v1 1.i128;
+        v3.i64 = trunc v2 i64;
+        v9.i64 = add v3 v0;"
+
+#guard acceptsMut tzMul tzOut "add v0 v0" "add 0.i64 v0" "zext v0 i128" "sext v0 i128"
+#guard aliasesB tzMul tzOut == some ([(2, .var 1), (3, .var 0)], true)
+-- `trunc` to a width that is not `y`'s: `trunc (zext y) i32` of an `i64` is not `y`
+#guard rejects "not the input with the folds" (fnT "i64" "i32" "v1.i128 = zext v0 i128;
+        v2.i32 = trunc v1 i32;
+        v9.i32 = add v2 v2;") (fnT "i64" "i32" "v1.i128 = zext v0 i128;
+        v9.i32 = add v0 v0;")
+-- a `trunc` of a `sext`: no rule
+#guard refuses (tz.replace "zext v0 i128" "sext v0 i128") (tzOut.replace "zext v0 i128" "sext v0 i128")
+-- the `trunc` kept with its use replaced
+#guard refuses tz (fnT "i64" "i64" "v1.i128 = zext v0 i128;
+        v2.i64 = trunc v1 i64;
+        v9.i64 = add v0 v0;")
+
+/-! ## A static `const.load` (R2) -/
+
+/-- A load of element `idx` of `$a`, and a `sext` of it. -/
+def load (idx : String) : String := "
+func private %f(v0.i128) -> i128 {
+    block0:
+        v1.constref<[i64; 3]> = const.ref $a;
+        v2.constref<i64> = const.index v1 @I@.i256;
+        v3.i64 = const.load v2;
+        v4.i128 = sext v3 i128;
+        v9.i128 = add v0 v4;
+        return v9;
+}
+".replace "@I@" idx
+
+/-- The load and the `sext` folded to `k`. -/
+def loadOut (idx k : String) : String := ("
+func private %f(v0.i128) -> i128 {
+    block0:
+        v1.constref<[i64; 3]> = const.ref $a;
+        v2.constref<i64> = const.index v1 @I@.i256;
+        v9.i128 = add v0 @K@.i128;
+        return v9;
+}
+".replace "@I@" idx).replace "@K@" k
+
+#guard stmts (load "1") == some [5]
+-- the aliases: the load to the element, the `sext` through the fold chain
+#guard aliasesB (load "1") (loadOut "1" "20") == some ([(3, .imm 64 20), (4, .imm 128 20)], true)
+#guard aliasesB (load "2") (loadOut "2" "30") == some ([(3, .imm 64 30), (4, .imm 128 30)], true)
+-- an index past the array is `ub` in H: no alias, and the pair is refused
+#guard aliasesB (load "3") (loadOut "3" "0") == some ([], true)
+#guard rejects "not the input with the folds" (load "3") (loadOut "3" "0")
+-- the pair is refused at hop B: `AdceH` does not remove a `const.load` (it may be stuck)
+#guard rejects "a const.load may be stuck or ub" (load "1") (loadOut "1" "20")
+-- and with another constant
+#guard refuses (load "1") (loadOut "1" "30")
 
 /-! ## With a `gep` made a `bitcast` -/
 
