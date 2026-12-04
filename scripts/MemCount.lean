@@ -31,7 +31,7 @@ def stepNames : List String := ["legalize_edge_split", "mem_legalize", "mem_cfg_
 /-- The functions of each of the four steps, in both sections. -/
 def stepsOf (m : Mem.Rec) : List (List H.HFunc) :=
   ([m.legalizeEdgeSplit, m.memLegalize, m.memCfgCleanup].map fun c => c.init ++ c.runtime) ++
-    [m.rawMemoryCleanup.flatMap fun | .step c => c.changed.init ++ c.changed.runtime | .unread _ => []]
+    [m.rawMemoryCleanup.flatMap fun | .step c => c.steps.flatMap (fun s => s.changed.init ++ s.changed.runtime) | .unread _ => []]
 
 /-- The object of every `lowered` text of the sidecar: the sections of `h₀` with each function replaced,
     by name, by the reading of its `lowered` text (the sections have the functions of `lowered`, in the
