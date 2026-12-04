@@ -447,12 +447,30 @@ def pathOk (cx : Cx) : Nat → Ty → List Operand → Bool
       | .var _ => false
     | _, _ => false
 
+/-- The type has a size and is lowered consistently by `tableOk`'s result: what an instruction that works behind a
+    reference to the type needs of it (the declared `objref<P>` says nothing of `P`, and at the fuel boundary the
+    lowered type can have a size the input's has not). -/
+def pteeOk (cx : Cx) (P : Ty) : Bool :=
+  (H.sizeOf cx.structs sizeFuel P).isSome && liveTy cx.structs cx.em cx.dead sizeFuel P
+
+/-- The type an instruction names behind the reference it takes (`obj.proj`, `obj.index`, `enum.proj`, `enum.get_tag`,
+    `enum.assert_variant_ref`; `obj.alloc` checks its own). -/
+def _root_.Fe.Sonatina.H.HInst.pointee : HInst → Option Ty
+  | .objProj baseTy .. | .objIndex baseTy .. => some baseTy
+  | .enumGetTag E .. | .enumAssertVariantRef E .. | .enumProj E .. => some (.enum E)
+  | _ => none
+
+def pteeInst (cx : Cx) (i : HInst) : Bool :=
+  match i.pointee with
+  | some P => cx.pteeOk P
+  | none => true
+
 /-- The window of one statement of the input at the head of the output: the rest of the output, the
     ids of the input's results that `ren` renames (those of deleted `obj.materialize.stack`s and
     `enum.assert_variant_ref`s, and the result of a window that ends in a value of the output's).  The ids a window
     defines are fresh (`Cx.fresh`), but the last result of one that the input's result stands for, which is no
     declaration and no key. -/
-def win (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt × List Nat) :=
+def winCore (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt × List Nat) :=
   match s.inst, s.dsts with
   | .objAlloc T, [(v, .objRef T₀)] =>
     match out with
@@ -505,7 +523,9 @@ def win (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt × 
     match out with
     | s' :: rest =>
       if cx.opTy' obj == some (.objRef ty) && cx.opTy' val == some ty && !hasRef cx.structs sizeFuel ty &&
-          cx.sizePos ty && decide (s' = ⟨[], .base (.mstore (cx.rn obj) (cx.rn val) (cx.lt ty))⟩) then .ok (rest, [])
+          cx.sizePos ty && decide (s' = ⟨[], .base (.mstore (cx.rn obj) (cx.rn val) (cx.lt ty))⟩) then
+        if Ty.hType cx.structs sizeFuel ty then .ok (rest, [])
+        else .error "an object store at a type that is not a raw type (an enum is stored by objStoreV)"
       else .error "an object store is not an mstore of the same type, or of a type that holds a reference or spans no cell"
     | [] => .error "the output lacks a statement"
   | .objMaterializeStack ty (.var vO), [(vR, .ptr ty₀)] =>
@@ -595,6 +615,11 @@ def win (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt × 
         else .ok (rest, [])
       else .error "a statement differs"
     | [] => .error "the output lacks a statement"
+
+/-- `winCore`, for a statement whose reference points at a type with a size that the pass lowers consistently. -/
+def win (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt × List Nat) :=
+  if cx.pteeInst s.inst then cx.winCore s out
+  else .error "an object instruction on a type with no size, or one the pass leaves unlowered"
 
 /-- The statements of a block against the output's: the ids `ren` renames that the windows consume, and the fresh
     results.  The pair `enum.make; obj.storeV` that is a fold is one window. -/
