@@ -264,4 +264,69 @@ func private %main(v0.i256, v1.i256) -> i256 {
 -- the chain's second phi taking the first one's fields from the wrong edge
 #guard rejects "split" chainPre (chainPost.replace "phi (v1 block4) (v10 block5)" "phi (v1 block4) (v11 block5)")
 
+/-! ## Nested: a phi of aggregates over aggregates (the leaf phis, an inner make, a top make) -/
+
+def nestPre : String := "
+func private %main(v0.i256, v1.i256) -> i256 {
+    block0:
+        v2.i1 = eq v0 0.i256;
+        br v2 block1 block2;
+    block1:
+        v20.@p = agg.make @p v0 v1;
+        v3.@q = agg.make @q v20 v1;
+        jump block3;
+    block2:
+        v21.@p = agg.make @p v1 v0;
+        v4.@q = agg.make @q v21 v0;
+        jump block3;
+    block3:
+        v5.@q = phi (v3 block1) (v4 block2);
+        v6.@p = extract_value v5 0.i256;
+        v7.i256 = extract_value v6 0.i256;
+        v8.i256 = extract_value v5 1.i256;
+        v9.i256 = add v7 v8;
+        return v9;
+}
+"
+
+def nestPost : String := "
+func private %main(v0.i256, v1.i256) -> i256 {
+    block0:
+        v2.i1 = eq v0 0.i256;
+        br v2 block1 block2;
+    block1:
+        v20.@p = agg.make @p v0 v1;
+        v3.@q = agg.make @q v20 v1;
+        jump block3;
+    block2:
+        v21.@p = agg.make @p v1 v0;
+        v4.@q = agg.make @q v21 v0;
+        jump block3;
+    block3:
+        v30.i256 = phi (v0 block1) (v1 block2);
+        v31.i256 = phi (v1 block1) (v0 block2);
+        v33.i256 = phi (v1 block1) (v0 block2);
+        v32.@p = agg.make @p v30 v31;
+        v34.@q = agg.make @q v32 v33;
+        v9.i256 = add v30 v33;
+        return v9;
+}
+"
+
+#guard accepts nestPre nestPost
+-- a leaf phi, the scalar phi, and the inner make with its fields exchanged
+#guard rejects "split" nestPre (nestPost.replace "v30.i256 = phi (v0 block1) (v1 block2)" "v30.i256 = phi (v1 block1) (v1 block2)")
+#guard rejects "split" nestPre (nestPost.replace "v33.i256 = phi (v1 block1) (v0 block2)" "v33.i256 = phi (v0 block1) (v0 block2)")
+#guard rejects "split" nestPre (nestPost.replace "agg.make @p v30 v31" "agg.make @p v31 v30")
+
+/-! ## No rebuilt make: the reason names where the output may be unread -/
+
+def whyB (pre post : String) : Option String :=
+  let (s, g, f) := readMod types pre
+  whyBoth s g f (readFn types post).2
+
+#guard (whyB (diamond preJoin) ((diamond postJoin).replace "        v12.@p = agg.make @p v10 v11;\n" "")).any
+  (has · "no make over field phis replaces it")
+#guard (whyB (diamond preJoin) (diamond postJoin)).isNone
+
 end Fe.Sonatina.Stage3.Place.AggSplit.Tests

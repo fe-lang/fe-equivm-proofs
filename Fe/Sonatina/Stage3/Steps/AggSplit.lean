@@ -51,13 +51,6 @@ def newMakes (f₁ : HFunc) (b : HBlock) : List HStmt :=
     | [(d, _)], .aggMake _ _ => !f₁.ids.contains d
     | _, _ => false
 
-/-- `f₁` with `f₂`'s new phis merged into each block's phi list and `f₂`'s new makes put in front of its body. -/
-def addNew (f₁ f₂ : HFunc) : HFunc :=
-  { f₁ with blocks := f₁.blocks.map fun b =>
-      match f₂.block? b.id with
-      | none => b
-      | some b₂ => { b with phis := mergePhis b.phis b₂.phis, body := newMakes f₁ b₂ ++ b.body } }
-
 /-- The operands of an `agg.make` that are all values. -/
 def makeVars (args : List AggArg) : Option (List Nat) :=
   args.mapM fun a => match a with
@@ -80,14 +73,67 @@ def isAgg : Ty → Bool
   | .struct _ | .array .. => true
   | _ => false
 
-/-- The splits of a pair: in each block the removed aggregate phis of `f₁` matched, in order, with the rebuilt makes of `f₂`. -/
-def seedsOf (f₁ f₂ : HFunc) : List Sp :=
-  f₁.blocks.flatMap fun b =>
-    let olds := b.phis.filter fun φ => !f₂.ids.contains φ.dst && isAgg φ.ty
-    let tops := match f₂.block? b.id with
-      | some b₂ => topMakes f₁ b₂
-      | none => []
-    (olds.zip tops).map fun (φ, t) => ⟨φ.dst, t.1, b.id, t.2⟩
+/-- What the inference decides: the splits, the phis it adds to `f₁` besides `f₂`'s (one for each aggregate field a rebuilt make is
+    built over, which `f₂` splits in turn: the nested case), and the operands those rebuilt makes have in the extended function. -/
+structure Plan where
+  seeds : List Sp
+  synth : List (Nat × Phi)
+  fix : List (Nat × List Nat)
+
+/-- The operand `j` of the make that `a` is. -/
+def fieldOp (M : List (Nat × List AggArg)) (a : Operand) (j : Nat) : Option Operand :=
+  match a with
+  | .var av => AggAlias.fieldOf M av j
+  | .imm .. => none
+
+/-- The split of a removed phi `φ` of block `blk` into the rebuilt make `t` over `qs`: a field `q` that is a new make of `f₂` (an
+    aggregate field of the incoming makes) gets a phi of its own, fresh, which is split in turn; the next free id is returned. -/
+def planOne (f₁ : HFunc) (b₂ : HBlock) (blk : Nat) (φ : Phi) (t : Nat) (qs : List Nat) (n : Nat) : Plan × Nat :=
+  let M := makesOf f₁
+  let step : (List Nat × Plan × Nat) → Nat × Nat → (List Nat × Plan × Nat) := fun (acc, pl, n) (j, q) =>
+    if b₂.phis.any (·.dst == q) then (acc ++ [q], pl, n)
+    else
+      match (newMakes f₁ b₂).find? (fun s => s.dsts.map (·.1) == [q]) with
+      | some ⟨[(_, ty)], .aggMake _ args⟩ =>
+        match makeVars args, φ.incoming.mapM (fun (a, pb) => (fieldOp M a j).map fun o => (o, pb)) with
+        | some qs', some inc =>
+          (acc ++ [n], ⟨⟨n, q, blk, qs'⟩ :: pl.seeds, (blk, ⟨n, ty, inc⟩) :: pl.synth, pl.fix⟩, n + 1)
+        | _, _ => (acc ++ [q], pl, n)
+      | _ => (acc ++ [q], pl, n)
+  let (qs', pl, n') := (qs.zipIdx.map fun (q, j) => (j, q)).foldl step ([], ⟨[], [], []⟩, n)
+  (⟨⟨φ.dst, t, blk, qs'⟩ :: pl.seeds, pl.synth, (t, qs') :: pl.fix⟩, n')
+
+/-- The plan of a pair: in each block the removed aggregate phis of `f₁` matched, in order, with the rebuilt makes of `f₂`. -/
+def planOf (f₁ f₂ : HFunc) : Plan :=
+  let base := (f₁.ids ++ f₂.ids).foldl max 0 + 1
+  (f₁.blocks.foldl (fun (acc : Plan × Nat) b =>
+    match f₂.block? b.id with
+    | none => acc
+    | some b₂ =>
+      let olds := b.phis.filter fun φ => !f₂.ids.contains φ.dst && isAgg φ.ty
+      (olds.zip (topMakes f₁ b₂)).foldl (fun (acc : Plan × Nat) (φ, t) =>
+        let (pl, n) := planOne f₁ b₂ b.id φ t.1 t.2 acc.2
+        (⟨acc.1.seeds ++ pl.seeds, acc.1.synth ++ pl.synth, acc.1.fix ++ pl.fix⟩, n)) acc)
+    (⟨[], [], []⟩, base)).1
+
+/-- The splits of a pair. -/
+def seedsOf (f₁ f₂ : HFunc) : List Sp := (planOf f₁ f₂).seeds
+
+/-- `f₁` with `f₂`'s new phis merged into each block's phi list, the phis of the plan after them, and `f₂`'s new makes (the rebuilt
+    makes over the plan's phis) put in front of its body. -/
+def addNew (f₁ f₂ : HFunc) : HFunc :=
+  let pl := planOf f₁ f₂
+  { f₁ with blocks := f₁.blocks.map fun b =>
+      match f₂.block? b.id with
+      | none => b
+      | some b₂ =>
+        let fixMake (s : HStmt) : HStmt := match s.dsts, s.inst with
+          | [(d, _)], .aggMake T _ => match pl.fix.lookup d with
+            | some qs => ⟨s.dsts, .aggMake T (qs.map fun q => AggArg.op (.var q))⟩
+            | none => s
+          | _, _ => s
+        { b with phis := mergePhis b.phis b₂.phis ++ (pl.synth.filter (·.1 == b.id)).map (·.2),
+                 body := (newMakes f₁ b₂).map fixMake ++ b.body } }
 
 def seedL (S : List Sp) : List (Nat × Operand) := S.map fun sd => (sd.p, Operand.var sd.p')
 
@@ -937,11 +983,18 @@ theorem checkBoth_sound {structs : List (String × List Ty)} {globals : List HGl
   · exact AggAlias.checkFunc_sound h c I hc hg
   · exact checkFunc_sound h c I hc hg
 
-/-- Why a pair is refused: `AggAlias`'s reason when no phi is lost, the split check's otherwise. -/
+/-- Why a pair is refused: `AggAlias`'s reason when no phi is split, the split check's otherwise; an aggregate phi that is lost with
+    no make rebuilt over its fields is said so (the output read is the object after the next pass when that is unread, and the text of
+    a pass that has `zero.@layout_1` as a phi operand is unread: H has no such operand). -/
 def whyBoth (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ f₂ : HFunc) : Option String :=
   match AggAlias.whyFunc structs globals f₁ f₂ with
   | none => none
-  | some w => if (seedsOf f₁ f₂).isEmpty then some w else whyFunc structs globals f₁ f₂
+  | some w =>
+    if !(seedsOf f₁ f₂).isEmpty then whyFunc structs globals f₁ f₂
+    else if f₁.blocks.any fun b => b.phis.any fun φ => !f₂.ids.contains φ.dst && isAgg φ.ty then
+      some s!"{w}; an aggregate phi is lost and no make over field phis replaces it in the output (the pass's own output is not read when \
+        the next pass is unread, as with `zero.@layout_1` as a phi operand: H has no such operand)"
+    else some w
 
 /-- Each function of `pre` is the function of its name in `S'`, or `S'`'s is its aliases substituted (and phis split). -/
 def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool :=
