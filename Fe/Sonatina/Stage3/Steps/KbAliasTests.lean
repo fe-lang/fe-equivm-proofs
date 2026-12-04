@@ -21,24 +21,33 @@ namespace Fe.Sonatina.Stage3.Place.KbAlias.Tests
 
 open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.AdceH.Tests
 
+/-- The text parses to a module with a function: an unparsable text reads as the empty function, and every check of it says the
+    same, so a test that compares texts must fail when one does not parse. -/
+def parses (types : List String) (fn : String) : Bool :=
+  match H.Parse.parseModule (hdr types ++ fn) with
+  | .ok m => !m.funcs.isEmpty
+  | .error _ => false
+
 def why (types : List String) (pre post : String) : Option String :=
   let (s, g, f) := readMod types pre
-  whyFunc s g f (readFn types post).2
+  whyFunc s g [] f (readFn types post).2
 
 def agree (types : List String) (pre post : String) : Bool :=
   let (s, g, f) := readMod types pre
-  checkFunc s g f (readFn types post).2 == (why types pre post).isNone
+  checkFunc s g [] f (readFn types post).2 == (why types pre post).isNone
 
 def accepts (types : List String) (pre post : String) : Bool :=
   let (s, g, f) := readMod types pre
-  (checkFunc s g f (readFn types post).2 && agree types pre post) ||
-    dbgTrace s!"rejected: {repr (why types pre post)}" fun _ => false
+  parses types pre && parses types post &&
+    ((checkFunc s g [] f (readFn types post).2 && agree types pre post) ||
+      dbgTrace s!"rejected: {repr (why types pre post)}" fun _ => false)
 
 def rejects (r : String) (types : List String) (pre post : String) : Bool :=
   let (s, g, f) := readMod types pre
   let w := why types pre post
-  (!checkFunc s g f (readFn types post).2 && agree types pre post && w.any (has · r)) ||
-    dbgTrace s!"expected {repr r}, got {repr w}" fun _ => false
+  parses types pre && parses types post &&
+    ((!checkFunc s g [] f (readFn types post).2 && agree types pre post && w.any (has · r)) ||
+      dbgTrace s!"expected {repr r}, got {repr w}" fun _ => false)
 
 /-! ## One identity -/
 
@@ -78,8 +87,8 @@ func private %main(v0.i256) -> i256 {
   (post1.replace "v3.i256 = add v1 v1;" "v2.i256 = or v1 0.i256;\n        v3.i256 = add v1 v1;")
 -- a nonzero immediate is no identity
 #guard rejects "named in the output" [] (pre1 "v2.i256 = or v1 1.i256;") post1
--- nor is an `and` with a mask (it needs a known-bits fact), nor an `add` of zero (tier 1)
-#guard rejects "named in the output" [] (pre1 "v2.i256 = and v1 255.i256;") post1
+-- nor is an `and` with a mask (it needs the claim that `v1` is below the mask), nor an `add` of zero (tier 1)
+#guard rejects "redundant mask" [] (pre1 "v2.i256 = and v1 255.i256;") post1
 #guard rejects "named in the output" [] (pre1 "v2.i256 = add v1 0.i256;") post1
 -- an input whose operand is not defined
 #guard rejects "hPre" [] (pre1 "v2.i256 = or v9 0.i256;") post1
@@ -189,12 +198,15 @@ def secOf (fns : List String) : HSection :=
 
 def funcOf (fn : String) : HFunc := (readFn [] fn).2
 
-#guard secCheckUpdate (secOf [post1]) [funcOf (pre1 "v2.i256 = or v1 0.i256;")]
-#guard secCheckUpdate (secOf [postChain]) [funcOf preChain]
-#guard secCheckUpdate (secOf [post1]) []
-#guard !secCheckUpdate (secOf [post1]) [funcOf (pre1 "v2.i256 = or v1 1.i256;")]
+-- every text below parses (an unparsable one reads as the empty function)
+#guard [post1, postChain, preChain, pre1 "v2.i256 = or v1 0.i256;", pre1 "v2.i256 = or v1 1.i256;"].all (parses [])
+
+#guard secCheckUpdate (secOf [post1]) [] [funcOf (pre1 "v2.i256 = or v1 0.i256;")]
+#guard secCheckUpdate (secOf [postChain]) [] [funcOf preChain]
+#guard secCheckUpdate (secOf [post1]) [] []
+#guard !secCheckUpdate (secOf [post1]) [] [funcOf (pre1 "v2.i256 = or v1 1.i256;")]
 -- a function the section lacks
-#guard !secCheckUpdate (secOf [postChain]) [funcOf (pre1 "v2.i256 = or v1 0.i256;")]
+#guard !secCheckUpdate (secOf [postChain]) [] [funcOf (pre1 "v2.i256 = or v1 0.i256;")]
 
 -- `known_bits_simplify` of the aggregate cleanup (the sixth pass, place 24) is checked by `KbAlias`; the step of another
 -- kind in it is refused with the kind; a step that lists no function is accepted
@@ -229,8 +241,131 @@ def kPost : HFunc :=
     [⟨0, [], [⟨[(1, .int 256)], .base (.bin .add (.var 0) (.imm 256 1))⟩,
         ⟨[(3, .int 256)], .base (.bin .add (.var 1) (.var 1))⟩], .base (.ret [.var 3])⟩]⟩
 
-example : checkFunc [] [] kPre kPost = true := by decide +kernel
+example : checkFunc [] [] [] kPre kPost = true := by decide +kernel
 
-example : checkFunc [] [] kPost kPre = false := by decide +kernel
+example : checkFunc [] [] [] kPost kPre = false := by decide +kernel
+
+/-! ## Redundant masks, from the intervals of the values -/
+
+/-- The size of the calldata is below `2 ^ 64` (`CalldataFits`): the mask of its low 64 bits is redundant. -/
+def calldataMask : String := "
+func private %main() -> i256 {
+    block0:
+        v1.i256 = evm_calldata_size;
+        v2.i256 = and v1 18446744073709551615.i256;
+        v3.i256 = add v2 1.i256;
+        return v3;
+}
+"
+
+def calldataMaskPost : String := "
+func private %main() -> i256 {
+    block0:
+        v1.i256 = evm_calldata_size;
+        v3.i256 = add v1 1.i256;
+        return v3;
+}
+"
+
+#guard accepts [] calldataMask calldataMaskPost
+-- the mask is one bit short
+#guard rejects "redundant mask" [] (calldataMask.replace "18446744073709551615" "9223372036854775807") calldataMaskPost
+
+/-- The mask of a sum of masked values: the intervals add. -/
+def sumMask : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        v1.i256 = and v0 255.i256;
+        v2.i256 = and v0 65535.i256;
+        v3.i256 = add v1 v2;
+        v4.i256 = and v3 262143.i256;
+        return v4;
+}
+"
+
+def sumMaskPost : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        v1.i256 = and v0 255.i256;
+        v2.i256 = and v0 65535.i256;
+        v3.i256 = add v1 v2;
+        return v3;
+}
+"
+
+#guard accepts [] sumMask sumMaskPost
+-- a mask below the sum's bound is not redundant
+#guard rejects "redundant mask" [] (sumMask.replace "262143" "65535") sumMaskPost
+
+/-- The false edge of a comparison: below 100 is below 255. -/
+def edgeMask : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        v1.i256 = and v0 65535.i256;
+        v2.i1 = lt v1 100.i256;
+        br v2 block1 block2;
+    block1:
+        v3.i256 = and v1 255.i256;
+        return v3;
+    block2:
+        return 0.i256;
+}
+"
+
+def edgeMaskPost : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        v1.i256 = and v0 65535.i256;
+        v2.i1 = lt v1 100.i256;
+        br v2 block1 block2;
+    block1:
+        return v1;
+    block2:
+        return 0.i256;
+}
+"
+
+#guard accepts [] edgeMask edgeMaskPost
+-- on the other edge nothing is known of `v1` but its mask
+#guard rejects "redundant mask" []
+  ((edgeMask.replace "br v2 block1 block2" "br v2 block2 block1").replace "return 0.i256" "return v1")
+  (edgeMaskPost.replace "br v2 block1 block2" "br v2 block2 block1")
+
+/-- A phi joins the intervals of its operands. -/
+def phiMask : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        br v0 block1 block2;
+    block1:
+        v2.i256 = and v0 15.i256;
+        jump block3;
+    block2:
+        v3.i256 = and v0 63.i256;
+        jump block3;
+    block3:
+        v4.i256 = phi (v2 block1) (v3 block2);
+        v5.i256 = and v4 255.i256;
+        return v5;
+}
+"
+
+def phiMaskPost : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        br v0 block1 block2;
+    block1:
+        v2.i256 = and v0 15.i256;
+        jump block3;
+    block2:
+        v3.i256 = and v0 63.i256;
+        jump block3;
+    block3:
+        v4.i256 = phi (v2 block1) (v3 block2);
+        return v4;
+}
+"
+
+#guard accepts [] phiMask phiMaskPost
+#guard rejects "redundant mask" [] (phiMask.replace "255" "31") phiMaskPost
 
 end Fe.Sonatina.Stage3.Place.KbAlias.Tests
