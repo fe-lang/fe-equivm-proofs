@@ -79,6 +79,7 @@ theorem inv_init {src : HSection} {low : Module} {efp : Option Nat} {r : Record}
       have := secS_e_le (src := src) (r := r) (efp := efp)
       simpa [secS, he] using this
   frame _ _ h := h.elim
+  noheap _ _ h := h.elim
 
 /-- S14 for one section, given what its terminal fixed buffers need. -/
 theorem place_lower_sound_of {src : HSection} {low : Module} {efp : Option Nat} {rec : Record}
@@ -155,7 +156,7 @@ theorem fixObls_of {src : HSection} {low : Module} {r : Record} {efp : Option Na
     {cM : Ctx} (hcM : cM.symbol = fun s => src.symbols.lookup s) : FixObls src low r efp I cM fn := by
   have hS := check_facts hc
   obtain ⟨-, fr, fl, e, me, be, rs, U⟩ := fn_unp hc hk
-  refine ⟨fun b hb i s hs mb ms cs hp vm' mb' ms' ds hst a x tx base rule hi hd hl => ?_,
+  refine ⟨fun b hb i s hs mb ms cs hp vm' mb' ms' ds hst a x tx base hi hd hl => ?_,
     U.fixEntry, U.fixStep I, U.fixEdge I⟩
   rw [U.frec] at hl
   exact U.fixObl hS hcM I _ hb hs hp hi hd hl hst

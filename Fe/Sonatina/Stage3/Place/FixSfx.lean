@@ -287,6 +287,7 @@ theorem SR.inv (hR : SR S fn kt base n t b j L g hst w envH envM) :
   heap_floor _ h := h.elim
   fp h := by cases h
   frame h := by cases h
+  noheap _ _ h := h.elim
 
 theorem SR.envRel (hR : SR S fn kt base n t b j L g hst w envH envM) {l : List Nat}
     (hl : ∀ x ∈ L, x ∈ l) :

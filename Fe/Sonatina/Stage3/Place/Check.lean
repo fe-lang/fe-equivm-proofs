@@ -14,7 +14,12 @@ The rules, in the order `diagnose` tries them (PLAN §3):
 - **S1** no dynamic or lazy frame, call preserves or dynamic stack pointer clamp; if the section
   has a heap site, an entry free pointer `e ≥ 0x60`, and no `alloca` range meets `[0x40, 0x60)`.
 - **S2** `alloca`s with a location; heap mallocs, bumping or transient (S10a), at an exact base
-  (rule E) or not; terminal fixed mallocs; no free-pointer restore.
+  (rule E) or not; fixed mallocs, a terminal one a buffer (S6), another (`program`,
+  `private_static`, `exact_entry`) a block with a range (rule F); no free-pointer restore.
+- **F** a fixed block that is not a terminal buffer has the range `[base, base + n)` of its bytes (a
+  constant size) or `[base, 2^256)`; with a heap it ends at or below the entry free pointer, or lies
+  above it in a section no malloc of which bumps it (S4).  It is an origin site like an `alloca`
+  (S3, S7, S8), and its range is in its function's footprint.
 - **E** an exact-base heap malloc lies in the section entry function, at a point where the free
   pointer still holds the entry value.
 - **S4** every `alloca` range ends at or below `e` when the section has a heap site.
@@ -73,6 +78,9 @@ def hintsOk (src : HSection) (low : Module) (r : Record) : Bool :=
     | some g => firstOf (·.name) fs k g.name
     | none => false
 
+/-- No function of the section has a malloc that bumps the free pointer. -/
+def noBump (P : List (Nat × HFunc × FuncRec)) : Bool := P.all fun (_, _, fr) => fr.noBumpAll
+
 /-- The section has a heap malloc. -/
 def hasHeap (P : List (Nat × HFunc × FuncRec)) : Bool :=
   P.any fun (_, f, fr) => fr.mallocs.any fun (x, m) =>
@@ -88,8 +96,7 @@ def sitesRecorded (src : HSection) (r : Record) (P : List (Nat × HFunc × FuncR
         if (R.find? x).isSome then none else some s!"S2: alloca v{x} of {f.name} has no location"
       | .base (.malloc _), [(x, _)] => match fr.mallocs.lookup x with
         | none => some s!"S2: evm_malloc v{x} of {f.name} has no placement"
-        | some (.fixed _ .terminal) | some (.heap ..) => none
-        | some (.fixed _ _) => some s!"S2: fixed malloc v{x} of {f.name} is not terminal"
+        | some _ => none
       | _, _ => none
 
 /-- Rule S1, on the record's frame facts and the entry free pointer; `rs` are the section's
@@ -120,13 +127,16 @@ def ruleS2 (src : HSection) (r : Record) (P : List (Nat × HFunc × FuncRec)) : 
     | none => sitesRecorded src r P
 
 /-- Rules S4 and S5. -/
-def ruleS45 (P : List (Nat × HFunc × FuncRec)) (rs : List Range) (efp : Option Nat) : Option String :=
+def ruleS45 (P : List (Nat × HFunc × FuncRec)) (rs fx : List Range) (efp : Option Nat) : Option String :=
   let bases := P.flatMap fun (_, _, fr) => fr.mallocs.map fun (_, m) => match m with
     | .heap b _ _ => b
     | .fixed b _ => b
   if hasHeap P && !(rs.all fun x => x.2 ≤ efp.getD 0) then
     some "S4: an alloca range ends above the heap floor"
-  else if !(efp.all (· < 2 ^ 32) && bases.all (· < 2 ^ 32) && rs.all (·.2 < 2 ^ 32)) then
+  else if hasHeap P && !(fx.all fun x => x.2 ≤ efp.getD 0 || (efp.getD 0 ≤ x.1 && noBump P)) then
+    some "S4: a fixed block meets the heap floor, or lies above it in a section that bumps"
+  else if !(efp.all (· < 2 ^ 32) && bases.all (· < 2 ^ 32) && rs.all (·.2 < 2 ^ 32) &&
+      fx.all fun x => x.2 < 2 ^ 32 || x.2 == 2 ^ 256) then
     some "S5: an address of the record is not below 2^32"
   else none
 
@@ -154,7 +164,7 @@ def ruleS9 (r : Record) (P : List (Nat × HFunc × FuncRec)) (ranges : NatMap (N
     match P.find? fun (k, f, fr) => !(reserveRanges r fr).all fun rg =>
         0x60 ≤ rg.1 && rg.2 < 2 ^ 32 && (!hasHeap P || rg.2 ≤ efp.getD 0) &&
           (ownRanges ((ranges.find? k).getD .empty) f ++
-            heapRanges ((ranges.find? k).getD .empty) f).all (disjoint rg) with
+            heapRanges fr ((ranges.find? k).getD .empty) f).all (disjoint rg) with
     | some (_, f, _) => some s!"S9: a spill reserve of {f.name} is out of place"
     | none => none
 
@@ -297,7 +307,7 @@ def s6Site (O : Orig) (f : HFunc) (b : HBlock) (k t : Nat) : Bool :=
 /-- Rule S6 for every terminal fixed buffer of `f`. -/
 def ruleS6 (O : Orig) (fr : FuncRec) (f : HFunc) : Bool :=
   f.blocks.all fun b => b.body.zipIdx.all fun (s, k) => match s.inst, s.dsts with
-    | .base (.malloc _), [(x, _)] => !fr.isFixed x || s6Site O f b k x
+    | .base (.malloc _), [(x, _)] => !fr.isTerminalBuf x || s6Site O f b k x
     | _, _ => true
 
 /-- Rule S7 as A1 and A2 (PLAN §3): at an `alloca` with a nonempty range, the origins of every
@@ -341,7 +351,8 @@ def Facts.origAt (X : Facts) (k : Nat) : Orig := (X.orig.find? k).getD .empty
 def fpInput (r : Record) (P : List (Nat × HFunc × FuncRec)) (ranges : NatMap (NatMap Range)) :
     List (Nat × List Range × List Nat) :=
   P.map fun (k, f, fr) => (k, ownRanges ((ranges.find? k).getD .empty) f ++
-    heapRanges ((ranges.find? k).getD .empty) f ++ reserveRanges r fr, callees fr f)
+    fixedRanges fr ((ranges.find? k).getD .empty) f ++ heapRanges fr ((ranges.find? k).getD .empty) f ++
+    reserveRanges r fr, callees fr f)
 
 def derivedInput (P : List (Nat × HFunc × FuncRec)) :
     List (Nat × HFunc × List (List (HStmt × Option Nat))) :=
@@ -458,7 +469,8 @@ def diagnose (src : HSection) (low : Module) (efp : Option Nat) (r : Record) : O
   let P := placed src r
   let X := facts src r P
   let rs := P.flatMap fun (k, f, _) => ownRanges (X.rangesAt k) f
-  (ruleS1 P rs efp) <|> (ruleS2 src r P) <|> (ruleExact src P efp X) <|> (ruleS45 P rs efp) <|>
+  let fx := P.flatMap fun (k, f, fr) => fixedRanges fr (X.rangesAt k) f
+  (ruleS1 P (rs ++ fx) efp) <|> (ruleS2 src r P) <|> (ruleExact src P efp X) <|> (ruleS45 P rs fx efp) <|>
   (ruleS9 r P X.ranges efp) <|>
   (let z := zeroMode P rs
    if !fpOk (fpInput r P X.ranges) X.fp then some "S7: footprints"

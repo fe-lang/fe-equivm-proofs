@@ -51,6 +51,8 @@ structure SecFacts where
   hasHeap : Bool
   z : Bool
   F0 : Nat
+  /-- No malloc of the section bumps the free pointer, so there is no heap block. -/
+  nobump : Bool
 
 /-- The ghost state of the simulation. -/
 structure Ghost where
@@ -98,6 +100,7 @@ structure Inv (S : SecFacts) (hst : H.State) (w : World) (g : Ghost) : Prop wher
     ∀ b, g.heap b → g.j b + hst.bsize b ≤ fpWord w.memory
   frame : S.hasHeap = true → ∀ b, g.live b → ¬ g.heap b →
     (g.j b + hst.bsize b ≤ S.e ∨ S.e ≤ g.j b) ∧ Disj (g.rg hst b) (0x40, 0x60)
+  noheap : S.nobump = true → ∀ b, ¬ g.heap b
 
 /-- A value is related to the machine word `m`: an integer is it; a pointer is its block's base
     plus its offset, and in address-0 mode only a derived value (`dx`) is a pointer. -/
@@ -300,7 +303,7 @@ theorem inv_write {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : I
     · have hd := (hI.frame hh b hb hhb).2
       unfold Disj Ghost.rg at hd; simp only at hd; omega
   refine ⟨?world, ?_, hI.heap_live, hI.heap_has, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hI.e96,
-    hI.heap_floor, ?_, ?_⟩
+    hI.heap_floor, ?_, ?_, hI.noheap⟩
   · exact hI.world
   · intro b' hb'; rw [write_blocks_size]; exact hI.live_lt b' hb'
   · intro b' blk' h'
@@ -435,7 +438,7 @@ theorem inv_add {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : Inv
     (ha : A ≠ 0 → a = A) (hz : A = 0 → S.z = true) (hA : A + n < W)
     (hkeep : ∀ b, keep b → g.live b ∧ Disj (g.rg hst b) (A, A + n))
     (hheap : ∀ b, g.heap b → keep b)
-    (hih : isHeap → S.hasHeap = true ∧ S.e ≤ A)
+    (hih : isHeap → S.hasHeap = true ∧ S.e ≤ A) (hnb : isHeap → S.nobump = false)
     (hframe : S.hasHeap = true → ¬ isHeap →
       (A + n ≤ S.e ∨ S.e ≤ A) ∧ Disj (A, A + n) (0x40, 0x60))
     (hm : ∀ i, mem m' i ≠ mem w.memory i → S.hasHeap = true ∧ 64 ≤ i ∧ i < 96)
@@ -491,7 +494,7 @@ theorem inv_add {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : Inv
     intro b2 o2 k2 hc
     have := (hI.frags b hb i hi b2 o2 k2 hc).1
     exact (hadr b2 (hne b2 (hI.heap_live b2 this))).symm
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hI.e96, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hI.e96, ?_, ?_, ?_, ?_⟩
   · exact hI.world
   · intro b hb
     show b < (hst.alloc kind n a (freshAt w.memory A n)).blocks.size
@@ -583,6 +586,10 @@ theorem inv_add {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : Inv
       change (g'.j b + (hst.alloc kind n a (freshAt w.memory A n)).bsize b ≤ S.e ∨ S.e ≤ g'.j b) ∧ _
       rw [hj b hbk, hsz b hbk]
       exact hI.frame hh b (hkeep b hb).1 hng
+  · intro hn b hb
+    rcases hb with ⟨rfl, hh⟩ | ⟨hbk, hh⟩
+    · rw [hnb hh] at hn; cases hn
+    · exact hI.noheap hn b hh
 
 /-- An `alloca` of `n` bytes at machine base `A` (its record word's address): H's block where
     the machine has it (at address word 1 if that is 0), holding the machine's bytes there; the
@@ -596,7 +603,7 @@ theorem inv_alloca {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : 
   have hW : (2 : Nat) ^ 32 < W := by unfold W; norm_num
   refine ⟨⟨by split <;> omega, by split <;> omega⟩, ?_⟩
   refine inv_add (R := hst.heapReq) (m' := w.memory) hI (fun h => if_neg h) hz (by omega)
-    (fun b h => h) (fun b hb => ⟨hI.heap_live b hb, ?_⟩) (fun h => h.elim)
+    (fun b h => h) (fun b hb => ⟨hI.heap_live b hb, ?_⟩) (fun h => h.elim) (fun h => h.elim)
     (fun hh' _ => ⟨Or.inl (hh hh').1, (hh hh').2⟩) (fun i h => absurd rfl h) (fun hh' => ?_)
   · have hhs := hI.heap_has b hb
     have := (hh hhs).1; have := hI.heap_floor b hb
@@ -631,7 +638,7 @@ theorem fpWord_mstore (m : ByteArray) (x : Nat) :
 theorem inv_heap {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : Inv S hst w g)
     (hh : S.hasHeap = true) {base n : Nat} (hbase : fpWord w.memory ≤ base)
     (hbF : base ≤ S.F0 + hst.heapReq) (hbud : hst.heapReq + align32 n < heapBudget)
-    (hF0 : S.F0 < 2 ^ 32) :
+    (hF0 : S.F0 < 2 ^ 32) (hnb : S.nobump = false) :
     AddrOk base n ∧
     Inv S { hst.alloc .malloc n base (freshAt w.memory base n) with
         heapReq := hst.heapReq + align32 n }
@@ -647,7 +654,7 @@ theorem inv_heap {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : In
     (m' := (Ethereum.UInt256.ofNat (base + align32 n)).toByteArray.write 0 w.memory 64 32) hI (fun _ => rfl) (fun h => by omega)
     (lt_of_le_of_lt (by omega : base + n ≤ base + align32 n) hend)
     (fun b hb => ⟨hb.1, ?_⟩) (fun b hb => ⟨hI.heap_live b hb, Or.inl hb⟩) (fun _ => ⟨hh, by omega⟩)
-    (fun _ h => (h trivial).elim) (fun i hi => ?_) (fun _ => ?_)
+    (fun _ => hnb) (fun _ h => (h trivial).elim) (fun i hi => ?_) (fun _ => ?_)
   · rcases hb.2 with hhb | hd
     · have := hf3 b hhb
       unfold Disj Ghost.rg; simp only; omega
@@ -680,7 +687,7 @@ theorem inv_trans {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : I
   refine ⟨⟨by omega, lt_of_le_of_lt hnb hend⟩, ?_⟩
   refine inv_add (R := hst.heapReq + align32 n) (m' := w.memory) hI (fun _ => rfl)
     (fun h => by omega) (lt_of_le_of_lt hnb hend) (fun b hb => ⟨hb.1, ?_⟩)
-    (fun b hb => ⟨hI.heap_live b hb, Or.inl hb⟩) (fun h => h.elim)
+    (fun b hb => ⟨hI.heap_live b hb, Or.inl hb⟩) (fun h => h.elim) (fun h => h.elim)
     (fun _ _ => ⟨Or.inr hf1, by unfold Disj; simp only; omega⟩) (fun i h => absurd rfl h)
     (fun _ => ⟨hf1, by omega, fun h => h.elim, hf3⟩)
   rcases hb.2 with hhb | hd
@@ -688,6 +695,29 @@ theorem inv_trans {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : I
     unfold Disj Ghost.rg; simp only; omega
   · have hbd : g.j b + hst.bsize b < 2 ^ 256 := hI.bound b hb.1
     unfold Disj Ghost.rg at hd ⊢; simp only at hd ⊢; omega
+
+/-- A fixed `evm_malloc` of `n` bytes at machine base `A` within the budget (rule F): H's block
+    where the machine has it (at address word 1 if that is 0), holding the machine's bytes there;
+    the live blocks that miss it stay live, as for an `alloca`, but H counts the allocation.  The
+    heap blocks miss it (`hhd`: below the heap floor, or none at all), and with a heap it ends at or
+    below the heap floor or starts at or above it. -/
+theorem inv_fixed {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : Inv S hst w g)
+    {A n : Nat} (hA : A < 2 ^ 32) (hn : n < 2 ^ 255) (hz : A = 0 → S.z = true)
+    (hhd : ∀ b, g.heap b → Disj (g.rg hst b) (A, A + n))
+    (hh : S.hasHeap = true → (A + n ≤ S.e ∨ S.e ≤ A) ∧ Disj (A, A + n) (0x40, 0x60))
+    (hbud : hst.heapReq + align32 n < heapBudget) :
+    AddrOk (if A = 0 then 1 else A) n ∧
+    Inv S { hst.alloc .malloc n (if A = 0 then 1 else A) (freshAt w.memory A n) with
+        heapReq := hst.heapReq + align32 n } w
+      (g.add hst.blocks.size A (fun b => g.live b ∧ Disj (g.rg hst b) (A, A + n)) False) := by
+  have hW : (2 : Nat) ^ 32 + 2 ^ 255 < W := by unfold W; norm_num
+  have hb' : hst.heapReq + align32 n < 2 ^ 255 := hbud
+  refine ⟨⟨by split <;> omega, by split <;> omega⟩, ?_⟩
+  refine inv_add (R := hst.heapReq + align32 n) (m' := w.memory) hI (fun h => if_neg h) hz (by omega)
+    (fun b h => h) (fun b hb => ⟨hI.heap_live b hb, hhd b hb⟩) (fun h => h.elim) (fun h => h.elim)
+    (fun hh' _ => hh hh') (fun i h => absurd rfl h) (fun hh' => ?_)
+  obtain ⟨h1, h2, h3⟩ := hI.fp hh'
+  exact ⟨h1, by omega, fun h => h.elim, h3⟩
 
 /-! ## Reads -/
 
@@ -759,6 +789,7 @@ theorem inv_world {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : I
   heap_floor := hI.heap_floor
   fp := fun hh => by rw [hm]; exact hI.fp hh
   frame := hI.frame
+  noheap := hI.noheap
 
 /-! ## Frames -/
 

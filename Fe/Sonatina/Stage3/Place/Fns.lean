@@ -33,6 +33,7 @@ def secS (src : HSection) (r : Record) (efp : Option Nat) : SecFacts where
   hasHeap := hasHeap (secP src r)
   z := secZ src r
   F0 := secF0 (secP src r) efp
+  nobump := noBump (secP src r)
 
 /-- The frame of function place `k` under the section's facts `X` and its translation `fl`. -/
 def frameOf (X : Facts) (k : Nat) (f : HFunc) (fl : FuncLower) (fr : FuncRec) : Frame where

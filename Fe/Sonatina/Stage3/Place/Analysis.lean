@@ -95,6 +95,25 @@ def origOf (O : Orig) : Operand → List Nat
 def FuncRec.isFixed (fr : FuncRec) (x : Nat) : Bool :=
   fr.mallocs.any fun (y, m) => y == x && m matches .fixed ..
 
+/-- The fixed mallocs of a function that are not terminal buffers: blocks with a range of their own. -/
+def FuncRec.isFixedBlock (fr : FuncRec) (x : Nat) : Bool :=
+  match fr.mallocs.lookup x with
+  | some (.fixed _ .terminal) => false
+  | some (.fixed ..) => true
+  | _ => false
+
+/-- The terminal fixed buffers of a function (S6). -/
+def FuncRec.isTerminalBuf (fr : FuncRec) (x : Nat) : Bool :=
+  match fr.mallocs.lookup x with
+  | some (.fixed _ .terminal) => true
+  | _ => false
+
+/-- No malloc of the function bumps the free pointer. -/
+def FuncRec.noBumpAll (fr : FuncRec) : Bool :=
+  fr.mallocs.all fun (_, m) => match m with
+    | .heap _ _ false | .fixed .. => true
+    | _ => false
+
 /-- The transient heap sites (S10a) of a function: `evm_malloc`s that do not bump the free pointer,
     at an exact base or not. -/
 def FuncRec.isTransient (fr : FuncRec) (x : Nat) : Bool :=
@@ -195,6 +214,12 @@ abbrev Range := Nat × Nat
 /-- Two ranges are disjoint; an empty one is disjoint from every range. -/
 def disjoint (r s : Range) : Bool := r.1 == r.2 || s.1 == s.2 || r.2 ≤ s.1 || s.2 ≤ r.1
 
+/-- The end of a fixed `evm_malloc`'s range: the bytes of a constant size, no end for a variable
+    one. -/
+def fixedEnd (base : Nat) : Operand → Nat
+  | .imm _ n => base + n
+  | .var _ => 2 ^ 256
+
 /-- One statement's entry of `rangesOf`: an `alloca` with a record location has its word's
     address and its type's size; a heap `evm_malloc` has the heap region from the record's floor
     (S10a: a transient block lies in it, and a function that allocates in the heap may write
@@ -205,9 +230,10 @@ def rangeStep (prec : Record) (fr : FuncRec) (structs : List (String × List Ty)
   | .base (.alloca t), [(x, _)] => match fr.allocas.lookup x, sizeOf structs sizeFuel t with
     | some loc, some n => R.insert x (prec.wordAddr loc.word, prec.wordAddr loc.word + n)
     | _, _ => R
-  | .base (.malloc _), [(x, _)] => match fr.mallocs.lookup x with
+  | .base (.malloc a), [(x, _)] => match fr.mallocs.lookup x with
     | some (.heap ..) => R.insert x (prec.heapLo, 2 ^ 256)
-    | _ => R
+    | some (.fixed _ .terminal) | none => R
+    | some (.fixed base _) => R.insert x (base, fixedEnd base a)
   | _, _ => R
 
 /-- The byte range of each `alloca` site of `f` with a record location, and of each heap
@@ -232,11 +258,16 @@ def mallocSites (f : HFunc) : List Nat :=
 def ownRanges (R : NatMap Range) (f : HFunc) : List Range :=
   (allocaSites f).filterMap R.find?
 
+/-- The ranges of a function's fixed mallocs other than terminal buffers: a constant size has the
+    range of its bytes, a variable size one with no static end. -/
+def fixedRanges (fr : FuncRec) (R : NatMap Range) (f : HFunc) : List Range :=
+  (mallocSites f).filterMap fun x => if fr.isFixedBlock x then R.find? x else none
+
 /-- The heap region, once for each heap `evm_malloc` of `f`: a function that allocates in the heap
     has it in its footprint, so a block in the heap region that it does not receive is not
     kept across it. -/
-def heapRanges (R : NatMap Range) (f : HFunc) : List Range :=
-  (mallocSites f).filterMap R.find?
+def heapRanges (fr : FuncRec) (R : NatMap Range) (f : HFunc) : List Range :=
+  (mallocSites f).filterMap fun x => if fr.isFixedBlock x then none else R.find? x
 
 /-- Function place ↦ the ranges its frame and its callees' may write. -/
 abbrev FP := NatMap (List Range)

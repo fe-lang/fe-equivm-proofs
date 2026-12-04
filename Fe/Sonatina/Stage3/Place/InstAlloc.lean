@@ -342,7 +342,7 @@ theorem heap_tail {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F :
     (hI : Inv S hst w g) (hE : EnvRel S.z F g hst envH envM L)
     (hA : At S F c Dr k s callee? L L' ds)
     (hi : s.inst = .base (.malloc a)) (hd : s.dsts = [(x, tx)]) (hwx : isWord tx = true)
-    (hta : (c.tyOf a).any Ty.value = true) (hbump : F.bumps x = true)
+    (hta : (c.tyOf a).any Ty.value = true) (hbump : F.bumps x = true ∧ S.nobump = false)
     (hB : mval E base = some B) (hq : ∀ q, base = .var q → q ∉ dsz ∧ q ≠ nf)
     (hfpB : fpWord w.memory ≤ B) (hBF : B ≤ S.F0 + hst.heapReq)
     (hEag : ∀ r, r ∉ D → E[r]? = envM[r]?)
@@ -411,7 +411,7 @@ theorem heap_tail {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F :
   simp at hres
   subst hres
   -- H's step and the invariant.
-  obtain ⟨haddr, hI'⟩ := inv_heap hI hheap (base := B) (n := ma) hfpB hBF hbud hF0
+  obtain ⟨haddr, hI'⟩ := inv_heap hI hheap (base := B) (n := ma) hfpB hBF hbud hF0 hbump.2
   set kb := hst.blocks.size with hkb
   set g' := g.add kb B (Keep S g hst) True with hg'
   have hwx' : Ty.value tx = true ∧ tx.bits = 256 := by
@@ -438,7 +438,7 @@ theorem heap_tail {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F :
     fun _ => ⟨WriteLocalB.window (lo := 64) (n := 32) (Or.inr (by omega))
       (fun i hi => by rw [mem_write, if_neg hi]),
       NewLive.add (fun b hb => hb.1) (Or.inl trivial),
-      fun h => absurd h (by simp [Frame.bumpsStmt, hi, hd, hbump])⟩⟩
+      fun h => absurd h (by simp [Frame.bumpsStmt, hi, hd, hbump.1])⟩⟩
   · refine envRel_step' hE (fun y hy hn' => hA.keep y hy (by rw [hdefs]; rwa [hd] at hn')) hb
       (fun r hr => ?_) (fun y hy hn' => hA.clob y (Or.inr hy) (by rw [hdefs]; rwa [hd] at hn'))
       ?_ ?_
@@ -501,7 +501,7 @@ theorem inst_heap {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F :
     (hI : Inv S hst w g) (hE : EnvRel S.z F g hst envH envM L)
     (hA : At S F c Dr k s callee? L L' ds) (hnd : ds.Nodup)
     (hi : s.inst = .base (.malloc a)) (hd : s.dsts = [(x, tx)]) (hwx : isWord tx = true)
-    (hta : (c.tyOf a).any Ty.value = true) (hbump : F.bumps x = true)
+    (hta : (c.tyOf a).any Ty.value = true) (hbump : F.bumps x = true ∧ S.nobump = false)
     (hms : ms = ⟨[(b0, .int 256)], .evm .mload [imm 64]⟩ :: rest1)
     (hsz : mallocSize F.vm a rest1 = some (szo, ms2, dsz))
     (hms2 : ms2 = ⟨[(nf, .int 256)], .bin .add (.var b0) szo⟩ :: ms3)
@@ -725,6 +725,165 @@ theorem inst_trans {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F 
   exact trans_core hheap hF0 hRx hfpH hA1 hI hE hA hi hd hwx hta hT hx (mval_insert_self _ _ _)
     (fun r hr => insert_other fun e => hr (by rw [hds]; simp [e])) hres.symm
 
+/-! ## A fixed block (rule F) -/
+
+theorem Disj.mono {r s : Range} {A B : Nat} (h : Disj r s) (h1 : r.1 ≤ A) (h2 : B ≤ r.2) (h3 : A ≤ B) :
+    Disj (A, B) s := by
+  unfold Disj at h ⊢; simp only at h ⊢; omega
+
+/-- A fixed `evm_malloc` that is not a terminal buffer: within H's budget, H's block at the base
+    the machine uses, as for an `alloca` (its range is the record's, the malloc counts against the
+    budget); past the budget, H ends `exhausted`. -/
+theorem inst_fixed {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F : Frame}
+    {g : Ghost} {hst : H.State} {w : World} {envH : HEnv} {envM : Env} {L L' : List Nat}
+    {c : FCtx} {Dr : Derived} {k : Nat} {s : HStmt} {ms ms' : List Stmt} {callee? : Option Nat}
+    {ds : List Nat} {a : Operand} {x : Nat} {tx : Ty} {base : Nat} {rg : Range}
+    (hI : Inv S hst w g) (hE : EnvRel S.z F g hst envH envM L)
+    (hA : At S F c Dr k s callee? L L' ds)
+    (hi : s.inst = .base (.malloc a)) (hd : s.dsts = [(x, tx)]) (hwx : isWord tx = true)
+    (hta : (c.tyOf a).any Ty.value = true) (hFx : c.frec.isFixed x = true)
+    (hR : F.R.find? x = some rg) (hrg1 : rg.1 = base)
+    (himm : ∀ bits n, a = .imm bits n → rg.2 = base + n) (hvar : ∀ y, a = .var y → rg.2 = 2 ^ 256)
+    (hb32 : base < 2 ^ 32) (he32 : S.hasHeap = true → S.e < 2 ^ 32) (hz : base = 0 → S.z = true)
+    (hh : S.hasHeap = true →
+      (rg.2 ≤ S.e ∨ (S.e ≤ rg.1 ∧ S.nobump = true)) ∧ Disj rg (0x40, 0x60))
+    (hfp : rg ∈ F.fpf)
+    (hA1 : ∀ y ∈ L', y ≠ x → ∀ o ∈ origOf F.O (.var y), o ≠ 0 →
+      ∀ r', F.R.find? (o - 1) = some r' → Disj rg r')
+    (hms : ms = ms') (hx : F.vm.find? x = some (imm base)) (hds : ds = []) :
+    ∃ pre, ms = pre ++ ms' ∧ TemplOk P I cM S F g hst w envH envM s L' pre := by
+  refine ⟨[], by rw [hms]; rfl, fun O res hres => ?_⟩
+  have hres' : res = .ok (envM, w) := by
+    have : (runBodyO O cM envM ([] : List Stmt)).exec I w = some (.ok (envM, w)) := by
+      simp [runBodyO]
+    rw [this] at hres; exact (Option.some.inj hres).symm
+  subst hres'
+  have hargs : s.inst.args = [a] := by simp [hi, HInst.args, HInst.skel, Inst.args]
+  obtain ⟨ta, hta', hva'⟩ := tyOf_any hta
+  obtain ⟨a', ha'⟩ : ∃ a', mop F.vm a = some a' := by
+    cases a with
+    | imm bits n => exact ⟨_, rfl⟩
+    | var y =>
+      obtain ⟨_, m, _, _, h3, _⟩ := hE y (hA.uses y (by rw [hargs]; simp))
+      cases e : F.vm.find? y with
+      | none => rw [e] at h3; cases h3
+      | some o => exact ⟨o, e⟩
+  obtain ⟨va, ma, hva, hfa, hma, hwa, hla⟩ := opnd_word hI hE hA (i := 0) (by rw [hargs]; rfl)
+    (by simp [nonObserving, hi]) hta' ha' hva'
+  have himm' : ∀ bits n, a = .imm bits n → ma = n := fun bits n e => by
+    subst e; simp only [evalOp, Option.some.injEq] at hva; subst hva; exact hwa.symm
+  by_cases hbud : hst.heapReq + align32 ma < heapBudget
+  swap
+  · exact Or.inl ⟨.exhausted, fun rest => ExecBody.exhausted hi hva (H.Val.isScalar_of_fits hfa)
+      (by rw [hwa]; omega), Or.inr (Or.inl rfl)⟩
+  have hbud' : hst.heapReq + align32 ma < 2 ^ 255 := hbud
+  have han := align32_ge ma
+  have hn : ma < 2 ^ 255 := by omega
+  -- What the size gives of the range.
+  have hrg2 : base + ma ≤ rg.2 := by
+    cases a with
+    | imm bits n => have := himm bits n rfl; have := himm' bits n rfl; omega
+    | var y => have := hvar y rfl; omega
+  have hcase : S.hasHeap = true → base + ma ≤ S.e ∨ (S.e ≤ base ∧ S.nobump = true) := by
+    intro hhp
+    obtain ⟨h1, -⟩ := hh hhp
+    have he := he32 hhp
+    rcases h1 with h1 | h1
+    · have : rg.2 < 2 ^ 256 := by omega
+      exact Or.inl (by omega)
+    · exact Or.inr ⟨by omega, h1.2⟩
+  have hhh : S.hasHeap = true → (base + ma ≤ S.e ∨ S.e ≤ base) ∧ Disj (base, base + ma) (0x40, 0x60) := by
+    intro hhp
+    refine ⟨?_, ?_⟩
+    · rcases hcase hhp with h1 | h1
+      · exact Or.inl h1
+      · exact Or.inr h1.1
+    · exact (hh hhp).2.symm.symm |>.mono (by omega) hrg2 (by omega)
+  have hhd : ∀ b, g.heap b → Disj (g.rg hst b) (base, base + ma) := by
+    intro b hb
+    have hhp := hI.heap_has b hb
+    rcases hcase hhp with h1 | h1
+    · have := hI.heap_floor b hb
+      unfold Disj Ghost.rg; simp only; omega
+    · exact absurd hb (hI.noheap h1.2 b)
+  obtain ⟨haddr, hI'⟩ := inv_fixed hI hb32 hn hz hhd hhh hbud
+  set kb := hst.blocks.size with hkb
+  set g' := g.add kb base (fun b => g.live b ∧ Disj (g.rg hst b) (base, base + ma)) False with hg'
+  have hwx' : Ty.value tx = true ∧ tx.bits = 256 := by
+    simp only [isWord, Bool.and_eq_true, beq_iff_eq] at hwx; exact hwx
+  have hfit : (H.Val.ptr kb 0).fits tx = true := by
+    rw [fits_iff hwx'.1]; exact ⟨hwx'.2, by positivity⟩
+  have hb : bindVals P.module.structs envH s.dsts [.ptr kb 0] = some (envH.insert x (.ptr kb 0)) := by
+    simp [bindVals, hd, H.Val.fitsIn_of_fits hfit]
+  have hdefs : s.defs = [x] := by simp [HStmt.defs, hd]
+  have hdt : F.decls.find? x = some tx := hA.dsts (x, tx) (by simp [hd])
+  have hAW : base < W := lt_of_lt_of_le hb32 (by unfold W; norm_num : 2 ^ 32 ≤ W)
+  have hlive_lt := hI.live_lt
+  have hsz' : ∀ b, b < kb → ({ hst.alloc .malloc ma (if base = 0 then 1 else base)
+      (freshAt w.memory base ma) with heapReq := hst.heapReq + align32 ma } : H.State).bsize b =
+      hst.bsize b := fun b hb' => by
+    show (hst.alloc .malloc ma (if base = 0 then 1 else base) (freshAt w.memory base ma)).bsize b = _
+    rw [bsize_alloc, if_neg (by omega)]
+  have hszk : ({ hst.alloc .malloc ma (if base = 0 then 1 else base)
+      (freshAt w.memory base ma) with heapReq := hst.heapReq + align32 ma } : H.State).bsize kb = ma := by
+    show (hst.alloc .malloc ma (if base = 0 then 1 else base) (freshAt w.memory base ma)).bsize kb = _
+    rw [bsize_alloc, if_pos rfl]
+  have hrg : ∀ b, b < kb → g'.rg { hst.alloc .malloc ma (if base = 0 then 1 else base)
+      (freshAt w.memory base ma) with heapReq := hst.heapReq + align32 ma } b = g.rg hst b :=
+    fun b hb' => by
+      simp only [Ghost.rg]
+      rw [hg', Ghost.add_j_old (by omega : b ≠ kb), hsz' b hb']
+  have hrk : g'.rg { hst.alloc .malloc ma (if base = 0 then 1 else base)
+      (freshAt w.memory base ma) with heapReq := hst.heapReq + align32 ma } kb = (base, base + ma) := by
+    simp [Ghost.rg, hszk, hg', Ghost.add]
+  have hwithin : Within (base, base + ma) rg := ⟨by omega, hrg2⟩
+  have hdm : ∀ b, Disj (g.rg hst b) rg → Disj (g.rg hst b) (base, base + ma) := fun b h =>
+    (h.symm.mono (by omega) hrg2 (by omega)).symm
+  refine Or.inr ⟨envM, w, rfl, envH.insert x (.ptr kb 0), _, g', hI', ?_, ?_,
+    fun rest o hr => ExecBody.malloc hi hva (H.Val.isScalar_of_fits hfa) (by rw [hwa]; exact hbud)
+      (by rw [hwa]; exact haddr) (by rw [hwa]; exact freshAt_length w.memory base ma)
+      hb (by rw [hwa]; exact hr),
+    fun _ => ⟨(WriteLocal.refl _ _ _).weak, NewLive.add (fun b hb => hb.1)
+      (Or.inr ⟨x, _, hR, by rw [hrk]; exact hwithin⟩), fun _ => WriteLocal.refl _ _ _⟩⟩
+  · refine envRel_step' hE (fun y hy hn' => hA.keep y hy (by rw [hdefs]; rwa [hd] at hn')) hb
+      (fun _ _ => rfl) (fun y hy hn' => hA.clob y (Or.inr hy) (by rw [hdefs]; rwa [hd] at hn'))
+      ?_ ?_
+    · intro y hy hny v m _ hv hok horig
+      refine ⟨vrel_add hkb hv hok,
+        hok.state (by show _ ≤ (hst.alloc _ _ _ _).blocks.size; rw [alloc_size]; omega), ?_⟩
+      cases v with
+      | agg _ => agg_absurd
+      | cref _ _ _ => agg_absurd
+      | int => trivial
+      | ptr b o =>
+        have hbk : b < kb := hok.1
+        have hyx : y ≠ x := fun e => hny (by rw [hd, e]; simp)
+        rcases horig with hh' | ⟨hl, hsite | ⟨h0, hdisj⟩⟩
+        · exact Or.inl (Ghost.add_heap_old (by omega) hh')
+        · obtain ⟨s', hs', rr0, hrr0, hsub⟩ := hsite
+          refine Or.inr ⟨Ghost.add_live_old (by omega) ⟨hl, ?_⟩,
+            Or.inl ⟨s', hs', rr0, hrr0, by rw [hrg b hbk]; exact hsub⟩⟩
+          exact hdm b ((hA1 y hy hyx (s' + 1) hs' (by omega) rr0
+            (by simp only [Nat.add_sub_cancel]; exact hrr0)).of_sub hsub).symm
+        · refine Or.inr ⟨Ghost.add_live_old (by omega) ⟨hl, hdm b (hdisj _ hfp).symm⟩,
+            Or.inr ⟨h0, ?_⟩⟩
+          intro r' hr'; rw [hrg b hbk]; exact hdisj r' hr'
+    · intro y hy _
+      simp only [hd, List.map_cons, List.map_nil, List.mem_singleton] at hy
+      subst hy
+      refine ⟨.ptr kb 0, base, by simp, ⟨tx, hdt, hfit⟩, by rw [hx]; simp [mval, imm], ?_, ?_, ?_⟩
+      · refine ⟨by simp [hg', Ghost.add, Nat.mod_eq_of_lt hAW], fun hz' => ?_⟩
+        rw [hA.D]; exact hA.der hz' (by simp [stmtDerived, hi]) y (by simp [HStmt.defs, hd])
+      · exact ⟨by show _ < (hst.alloc _ _ _ _).blocks.size; rw [alloc_size]; omega, by positivity⟩
+      · exact Or.inr ⟨Or.inl rfl, Or.inl ⟨y, hA.orig y tx hd (y + 1)
+          (by simp [stmtOrig, hi, hd, hFx]), _, hR, by rw [hrk]; exact hwithin⟩⟩
+  · refine ⟨by show _ ≤ (hst.alloc _ _ _ _).blocks.size; rw [alloc_size]; omega,
+      fun b hb' => Ghost.add_j_old (by omega), fun b hb' => hsz' b hb',
+      fun b hb' => by show (hst.alloc _ _ _ _).addrOf b = _; rw [addrOf_alloc, if_neg (by omega)],
+      fun b hb' => Ghost.add_heap_old (by have := hlive_lt b (hI.heap_live b hb'); omega) hb',
+      fun b hb' hd' => Ghost.add_live_old (by have := hlive_lt b hb'; omega)
+        ⟨hb', hdm b (hd' _ hfp).symm⟩⟩
+
 /-! ## An exact base (rule E) -/
 
 /-- An exact-base transient `evm_malloc` is no machine statement: its result is the constant `b`. -/
@@ -803,7 +962,7 @@ theorem inst_exactB {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F
     (hI : Inv S hst w g) (hE : EnvRel S.z F g hst envH envM L)
     (hA : At S F c Dr k s callee? L L' ds)
     (hi : s.inst = .base (.malloc a)) (hd : s.dsts = [(x, tx)]) (hwx : isWord tx = true)
-    (hta : (c.tyOf a).any Ty.value = true) (hbump : F.bumps x = true)
+    (hta : (c.tyOf a).any Ty.value = true) (hbump : F.bumps x = true ∧ S.nobump = false)
     (hfresh : fpWord w.memory = S.e)
     (hsz : mallocSize F.vm a ms = some (szo, ms2, dsz))
     (hms2 : ms2 = ⟨[(nf, .int 256)], .bin .add (imm S.e) szo⟩ :: ms3)
