@@ -70,7 +70,7 @@ def functionSteps (place : Nat) (pcs : List Group.PassCheck) (cs : List Group.St
       ch.steps.zipIdx.flatMap fun (s, j) =>
         let hStep := Group.subsBefore (ch.steps.drop (j + 1)) hDropped
         let one (sec : String) (c : Pre.Changed) (f : H.HFunc) : Nat × String × String × String × String × Bool :=
-          (place + i, pc.name, s.kind, sec, f.name, pc.check hStep (.step ⟨[⟨s.kind, c⟩], ⟨[], []⟩⟩))
+          (place + i, pc.name, s.kind, sec, f.name, pc.check hStep (.step ⟨[⟨s.kind, c⟩], ⟨[], []⟩, ⟨[], []⟩⟩))
         s.changed.init.map (fun f => one "init" ⟨[f], []⟩ f) ++ s.changed.runtime.map fun f => one "runtime" ⟨[], [f]⟩ f
 
 /-- The places of the passes of the three groups. -/

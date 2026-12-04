@@ -134,8 +134,11 @@ theorem emptyD_globalsRead {h : H.Object} {c : Head.Slot DChanged} {rc ic : Byte
     checker will ask `c.globalsOk h` besides the refinement, and `DChanged.globalsRead_before` carries the globals. -/
 def checkConstData (_h : H.Object) (c : Head.Slot DChanged) : Bool := emptyD c
 
-theorem checkConstData_sound {h : H.Object} {c : Head.Slot DChanged} (hc : checkConstData h c = true) :
-    ObjRefines (c.apply DChanged.before h) h := emptyD_sound hc
+/-- Under the conditions of the frame, given that the code reads the globals of the object after the pass (`GlobalsReadBoth h rc ic`:
+    the checker that lands reads the embedded data through it); the empty checker needs neither. -/
+theorem checkConstData_sound (rc ic : ByteArray) {h : H.Object} {c : Head.Slot DChanged}
+    (hc : checkConstData h c = true) (_hg : GlobalsReadBoth h rc ic) :
+    ObjRefinesQ rc ic (c.apply DChanged.before h) h := (emptyD_sound hc).toIf
 
 theorem checkConstData_globalsRead {h : H.Object} {c : Head.Slot DChanged} {rc ic : ByteArray} (hc : checkConstData h c = true)
     (hr : GlobalsReadBoth h rc ic) : GlobalsReadBoth (c.apply DChanged.before h) rc ic := emptyD_globalsRead hc hr
@@ -279,22 +282,32 @@ def checkWith (g : List Group.PassCheck) (c2 : H.Object → Head.Slot DChanged �
 def check (f : Rec) (h : H.Object) : Bool :=
   checkWith Group.constrefPasses checkConstData checkObjectCombine checkObjOutParam checkObjByvalAbi checkObjAbiElide checkObjLoadStore checkObjLower f h
 
-/-- Any checkers with the statements of the `check…_sound` lemmas give a step. -/
-theorem checkWith_sound
+/-- Any checkers with the statements of the `check…_sound` lemmas give a step, under the conditions of the frame for the runtime
+    bytes `rc` and the creation bytes `ic`, when the code reads the globals of the object after the record (`GlobalsReadBoth h rc ic`).
+    The checker of `const_data` is given the globals of the object after its pass (`hg3` to `hg8` carry them from `h`, as
+    `checkWith_globalsRead` does); the others hold unconditionally. -/
+theorem checkWith_sound (rc ic : ByteArray)
     {g : List Group.PassCheck} {c2 : H.Object → Head.Slot DChanged → Bool} {c3 : H.Object → Head.Slot Pre.Changed → Bool} {c4 : H.Object → Head.Slot Pre.Changed → Bool} {c5 : H.Object → Head.Slot Pre.Changed → Bool} {c6 : H.Object → Head.Slot Pre.Changed → Bool} {c7 : H.Object → Head.Slot Pre.Changed → Bool} {c8 : H.Object → Head.Slot DChanged → Bool}
-    (hc2 : ∀ {h c}, c2 h c = true → ObjRefines (c.apply DChanged.before h) h)
+    (hc2 : ∀ {h c}, c2 h c = true → GlobalsReadBoth h rc ic → ObjRefinesQ rc ic (c.apply DChanged.before h) h)
     (hc3 : ∀ {h c}, c3 h c = true → ObjRefines (c.apply Pre.Changed.before h) h)
     (hc4 : ∀ {h c}, c4 h c = true → ObjRefines (c.apply Pre.Changed.before h) h)
     (hc5 : ∀ {h c}, c5 h c = true → ObjRefines (c.apply Pre.Changed.before h) h)
     (hc6 : ∀ {h c}, c6 h c = true → ObjRefines (c.apply Pre.Changed.before h) h)
     (hc7 : ∀ {h c}, c7 h c = true → ObjRefines (c.apply Pre.Changed.before h) h)
     (hc8 : ∀ {h c}, c8 h c = true → ObjRefines (c.apply DChanged.before h) h)
-    {f : Rec} {h : H.Object} (hc : checkWith g c2 c3 c4 c5 c6 c7 c8 f h = true) :
-    ObjRefines (f.before h) h := by
+    (hg3 : ∀ {h c}, c3 h c = true → GlobalsReadBoth h rc ic → GlobalsReadBoth (c.apply Pre.Changed.before h) rc ic)
+    (hg4 : ∀ {h c}, c4 h c = true → GlobalsReadBoth h rc ic → GlobalsReadBoth (c.apply Pre.Changed.before h) rc ic)
+    (hg5 : ∀ {h c}, c5 h c = true → GlobalsReadBoth h rc ic → GlobalsReadBoth (c.apply Pre.Changed.before h) rc ic)
+    (hg6 : ∀ {h c}, c6 h c = true → GlobalsReadBoth h rc ic → GlobalsReadBoth (c.apply Pre.Changed.before h) rc ic)
+    (hg7 : ∀ {h c}, c7 h c = true → GlobalsReadBoth h rc ic → GlobalsReadBoth (c.apply Pre.Changed.before h) rc ic)
+    (hg8 : ∀ {h c}, c8 h c = true → GlobalsReadBoth h rc ic → GlobalsReadBoth (c.apply DChanged.before h) rc ic)
+    {f : Rec} {h : H.Object} (hc : checkWith g c2 c3 c4 c5 c6 c7 c8 f h = true) (hg : GlobalsReadBoth h rc ic) :
+    ObjRefinesQ rc ic (f.before h) h := by
   simp only [checkWith, Bool.and_eq_true] at hc
   obtain ⟨⟨⟨⟨⟨⟨⟨h8, h7⟩, h6⟩, h5⟩, h4⟩, h3⟩, h2⟩, h1⟩ := hc
-  exact (Group.check_sound h1).trans ((hc2 h2).trans ((hc3 h3).trans ((hc4 h4).trans ((hc5 h5).trans
-    ((hc6 h6).trans ((hc7 h7).trans (hc8 h8)))))))
+  exact (Group.check_sound rc ic h1).trans ((hc2 h2 (hg3 h3 (hg4 h4 (hg5 h5 (hg6 h6 (hg7 h7 (hg8 h8 hg))))))).trans
+    ((hc3 h3).toIf.trans ((hc4 h4).toIf.trans ((hc5 h5).toIf.trans ((hc6 h6).toIf.trans
+      ((hc7 h7).toIf.trans (hc8 h8).toIf))))))
 
 /-- The same for the globals the code reads. -/
 theorem checkWith_globalsRead
@@ -313,8 +326,11 @@ theorem checkWith_globalsRead
   obtain ⟨⟨⟨⟨⟨⟨⟨h8, h7⟩, h6⟩, h5⟩, h4⟩, h3⟩, h2⟩, h1⟩ := hc
   exact Group.check_globalsRead h1 (hg2 h2 (hg3 h3 (hg4 h4 (hg5 h5 (hg6 h6 (hg7 h7 (hg8 h8 hr)))))))
 
-theorem check_sound {f : Rec} {h : H.Object} (hc : check f h = true) : ObjRefines (f.before h) h :=
-  checkWith_sound checkConstData_sound checkObjectCombine_sound checkObjOutParam_sound checkObjByvalAbi_sound checkObjAbiElide_sound checkObjLoadStore_sound checkObjLower_sound hc
+theorem check_sound (rc ic : ByteArray) {f : Rec} {h : H.Object} (hc : check f h = true) (hg : GlobalsReadBoth h rc ic) :
+    ObjRefinesQ rc ic (f.before h) h :=
+  checkWith_sound rc ic (checkConstData_sound rc ic) checkObjectCombine_sound checkObjOutParam_sound checkObjByvalAbi_sound
+    checkObjAbiElide_sound checkObjLoadStore_sound checkObjLower_sound checkObjectCombine_globalsRead checkObjOutParam_globalsRead
+    checkObjByvalAbi_globalsRead checkObjAbiElide_globalsRead checkObjLoadStore_globalsRead checkObjLower_globalsRead hc hg
 
 theorem globalsRead_before {f : Rec} {h : H.Object} {rc ic : ByteArray} (hc : check f h = true)
     (hr : GlobalsReadBoth h rc ic) : GlobalsReadBoth (f.before h) rc ic :=

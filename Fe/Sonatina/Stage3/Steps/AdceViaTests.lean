@@ -18,15 +18,15 @@ open Lean Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
 def fail {α : Type} (msg : String) : IO α := throw (IO.userError msg)
 
-def readFn (types fn : String) : List (String × List Ty) × HFunc :=
+def readMod (types fn : String) : List (String × List Ty) × List HGlobal × HFunc :=
   match H.Parse.parseModule (types ++ fn) with
-  | .ok m => (m.structs, m.funcs.head?.getD default)
+  | .ok m => (m.structs, m.globals, m.funcs.head?.getD default)
   | .error e => panic! e
 
 def verdict (types pre post : String) : Bool × Option String :=
-  let (s, f) := readFn types pre
-  let f' := (readFn types post).2
-  (AdceVia.checkFunc s f f', whyFunc s f f')
+  let (s, g, f) := readMod types pre
+  let f' := (readMod types post).2.2
+  (AdceVia.checkFunc s g f f', whyFunc s g f f')
 
 def accepts (what types pre post : String) : IO Unit := do
   let (b, w) := verdict types pre post

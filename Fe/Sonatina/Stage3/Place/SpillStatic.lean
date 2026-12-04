@@ -42,21 +42,22 @@ theorem rangesOf_sites {prec : Record} {fr : FuncRec} {structs : List (String ×
       · exact hR' s' rr' h'
     · exact hR' s' rr' h'
   · next a x tx hi hd =>
-    split at h'
-    · simp only [NatMap.find?_insert] at h'
-      split at h'
-      · next hs => subst hs
-                   exact Or.inr (List.mem_flatMap.mpr ⟨b, hb, List.mem_filterMap.mpr ⟨st, hst, by simp [hi, hd]⟩⟩)
-      · exact hR' s' rr' h'
-    · exact hR' s' rr' h'
+    split at h' <;> first
+      | exact hR' s' rr' h'
+      | (simp only [NatMap.find?_insert] at h'
+         split at h'
+         · next hs => subst hs
+                      exact Or.inr (List.mem_flatMap.mpr ⟨b, hb, List.mem_filterMap.mpr ⟨st, hst, by simp [hi, hd]⟩⟩)
+         · exact hR' s' rr' h')
   · exact hR' s' rr' h'
 
-theorem mem_ownHeap {R : NatMap Range} {f : HFunc} {s : Nat} {rr : Range}
+theorem mem_ownHeap {R : NatMap Range} {f : HFunc} {fr : FuncRec} {s : Nat} {rr : Range}
+    (hnf : ∀ s, fr.isFixedBlock s = false)
     (hs : s ∈ allocaSites f ∨ s ∈ mallocSites f) (hf : R.find? s = some rr) :
-    rr ∈ ownRanges R f ++ heapRanges R f := by
+    rr ∈ ownRanges R f ++ heapRanges fr R f := by
   rcases hs with hs | hs
   · exact List.mem_append_left _ (List.mem_filterMap.mpr ⟨s, hs, hf⟩)
-  · exact List.mem_append_right _ (List.mem_filterMap.mpr ⟨s, hs, hf⟩)
+  · exact List.mem_append_right _ (List.mem_filterMap.mpr ⟨s, by simpa using hs, by simp [hnf, hf]⟩)
 
 /-- A table built over the module's functions by place, read at the name of the `k`-th, the first
     of its name. -/
@@ -128,11 +129,12 @@ theorem s9_facts {src : HSection} {r : Record} {efp : Option Nat}
     (hs9 : ruleS9 r (secP src r) (secX src r).ranges efp = none)
     (hsp : ∃ kf ∈ secP src r, ¬ kf.2.2.reserves.isEmpty) :
     (∀ kf ∈ secP src r, ∀ x m, (x, m) ∈ kf.2.2.mallocs → ∀ b ru, m ≠ .fixed b ru) ∧
+    (∀ kf ∈ secP src r, ∀ x m, (x, m) ∈ kf.2.2.mallocs → ∀ b eb u, m ≠ .heap b (some eb) u) ∧
     (∀ kf ∈ secP src r, ∀ b ∈ kf.2.1.blocks, ∀ o l, b.term ≠ .returnCode o l) ∧
     (∀ kf ∈ secP src r, ∀ rg ∈ reserveRanges r kf.2.2, 0x60 ≤ rg.1 ∧
       (hasHeap (secP src r) = true → rg.2 ≤ efp.getD 0) ∧
       (ownRanges ((secX src r).rangesAt kf.1) kf.2.1 ++
-        heapRanges ((secX src r).rangesAt kf.1) kf.2.1).all (disjoint rg) = true) := by
+        heapRanges kf.2.2 ((secX src r).rangesAt kf.1) kf.2.1).all (disjoint rg) = true) := by
   unfold ruleS9 at hs9
   have hne : ¬ ((secP src r).all fun (_, _, fr) => fr.reserves.isEmpty) = true := by
     obtain ⟨kf, hkf, hn⟩ := hsp
@@ -148,13 +150,20 @@ theorem s9_facts {src : HSection} {r : Record} {efp : Option Nat}
   next h2 =>
   split at hs9
   · cases hs9
+  next h2x =>
+  split at hs9
+  · cases hs9
   next h3 =>
   split at hs9
   · cases hs9
   · next hfind =>
-    refine ⟨?_, ?_, ?_⟩
+    refine ⟨?_, ?_, ?_, ?_⟩
     · intro kf hkf x m hm b ru hmf
       apply h2
+      refine List.any_eq_true.mpr ⟨kf, hkf, List.any_eq_true.mpr ⟨(x, m), hm, ?_⟩⟩
+      subst hmf; simp
+    · intro kf hkf x m hm b eb u hmf
+      apply h2x
       refine List.any_eq_true.mpr ⟨kf, hkf, List.any_eq_true.mpr ⟨(x, m), hm, ?_⟩⟩
       subst hmf; simp
     · intro kf hkf b hb o l ht

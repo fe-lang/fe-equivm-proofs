@@ -57,7 +57,8 @@ theorem FnUnp.stmtOblSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
     (hcM : E.c.symbol = fun s => src.symbols.lookup s)
     (hRs : ResOk (secS src r efp) (E.Res fn.c.mf.name))
     (hFP : ∀ kg fg, mkFn src low r kg = some fg → E.FP fg.f.name = fg.F.fpf)
-    (hnofix : ∀ x base rule, fn.c.frec.mallocs.lookup x ≠ some (.fixed base rule)) :
+    (hnofix : ∀ x base rule, fn.c.frec.mallocs.lookup x ≠ some (.fixed base rule))
+    (hnoex : ∀ x mb eb u, fn.c.frec.mallocs.lookup x ≠ some (.heap mb (some eb) u)) :
     StmtOblSp src (secS src r efp) (secX src r).derived E (mkFn src low r) fn := by
   intro b hb i s hs mb ms cs hp vm' mb' ms' ds hst
   have hS := check_facts hc
@@ -163,11 +164,15 @@ theorem FnUnp.stmtOblSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
         hms2, hms3, hx, hmb, hds⟩ := stmt_heap hi hd hl hst
       rcases hcl with hcl | ⟨rfl, rfl, rfl, rfl⟩
       · subst hmb
+        have hbump : fn.F.bumps x = true ∧ (secS src r efp).nobump = false :=
+          ⟨by rw [U.bumpsEq]; simp [FuncRec.bumps, hl], U.nobump_false hl⟩
         exact Or.inr (Or.inl (diaKsp_of (ncall hi fun _ _ e => by cases e)
-          (inst_clamp hheap hF0 hmin hfpH hA1 hA hmd hnd hi hd hwx hta hms hcl hsz hms2 hms3 hx
+          (inst_clamp hheap hF0 hmin hfpH hA1 hA hmd hnd hi hd hwx hta hbump hms hcl hsz hms2 hms3 hx
             rfl hds)
           (clampShape hms hcl hsz hms2 hms3)))
-      · have hds' : ds.Nodup := by
+      · have hbump : fn.F.bumps x = true ∧ (secS src r efp).nobump = false :=
+          ⟨by rw [U.bumpsEq]; simp [FuncRec.bumps, hl], U.nobump_false hl⟩
+        have hds' : ds.Nodup := by
           obtain ⟨pre2, hpre2, hdsz⟩ := mallocSize_defs hsz
           have : defsOf ms = ds ++ defsOf ms' := by
             rw [hms, hpre2, hms2, hms3, hds, hdsz]
@@ -176,11 +181,11 @@ theorem FnUnp.stmtOblSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
           exact (List.nodup_append.mp hnd).1
         exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_heap hms hsz hms2 hms3)
           fun _ _ _ _ _ hI hE => by
-            obtain ⟨pre, h1, h2⟩ := inst_heap hheap hF0 hfpH hA1 hI hE hA hds' hi hd hwx hta hms hsz
-              hms2 hms3 hx hds
+            obtain ⟨pre, h1, h2⟩ := inst_heap hheap hF0 hfpH hA1 hI hE hA hds' hi hd hwx hta hbump hms
+              hsz hms2 hms3 hx hds
             exact ⟨pre, h1, hmb, h2⟩)
-    · simp [hl] at h0
-    · simp [hl] at h0
+    · exact absurd hl (hnoex x minBase eb false)
+    · exact absurd hl (hnoex x minBase eb true)
     · exact absurd hl (hnofix x base rule)
   next dsts gn args hi =>
     obtain ⟨ds', args', hms, hmb, hcall⟩ := inst_call_sp (fns := mkFn src low r) (E := E)

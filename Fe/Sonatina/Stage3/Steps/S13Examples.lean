@@ -19,7 +19,7 @@ section (corpus v20, `-O0`; 52 functions, 5 of them split), and `FeERC20.s13_run
 `FeConstant.refines_h0` ends at the object before `fold_fresh`: FeConstant's four early passes
 changed nothing, so `FeConstant.pre` is four empty pairs of lists, `Pre.check` decides it by reading
 them (it is given the object `FeConstant.before`, which an empty pass never forces), and
-`Pre.check_sound` and `S13.check_sound` give `ObjRefines (FeConstant.pre.before FeConstant.before)
+`Pre.check_sound` and `S13.check_sound` give `ObjRefinesQ rc ic (FeConstant.pre.before FeConstant.before)
 FeConstant.after`.  The object before `fold_fresh` is not built by the kernel: it is `Rec.before` of
 the record and the one object `FeConstant.before`, and equal to it by `Pre.Rec.before_of_isEmpty`
 (`HSection.update_nil`), not by comparing two objects.
@@ -47,6 +47,8 @@ private def defConst (name : Name) (ty val : Expr) : CommandElabM Unit :=
 deriving instance Lean.ToExpr for Pre.Changed
 deriving instance Lean.ToExpr for Pre.Rec
 deriving instance Lean.ToExpr for Prune.Dropped
+deriving instance Lean.ToExpr for Clone.Fn
+deriving instance Lean.ToExpr for Clone.Added
 deriving instance Lean.ToExpr for Group.Sub
 deriving instance Lean.ToExpr for Group.Changed
 deriving instance Lean.ToExpr for Early.Head.Slot
@@ -96,9 +98,9 @@ theorem FeConstant.h0_eq : FeConstant.pre.before FeConstant.before = FeConstant.
   Pre.Rec.before_of_isEmpty FeConstant.pre_isEmpty _
 
 /-- The object before `fold_fresh` refines to the handover object `source_ir` gives. -/
-theorem FeConstant.refines_h0 :
-    ObjRefines (FeConstant.pre.before FeConstant.before) FeConstant.after :=
-  (Pre.check_sound FeConstant.pre_check).trans (S13.check_sound FeConstant.s13_check)
+theorem FeConstant.refines_h0 (rc ic : ByteArray) :
+    ObjRefinesQ rc ic (FeConstant.pre.before FeConstant.before) FeConstant.after :=
+  (Pre.check_sound rc ic FeConstant.pre_check).trans (S13.check_sound rc ic FeConstant.s13_check)
 
 /-- FeConstant's memory legalization changed 17 functions of the runtime: `Mem.check` accepts the
 record, the composite step by `MemLeg.checkUpdate`, run by the kernel on the object after the step
@@ -109,9 +111,9 @@ theorem FeConstant.mem_check :
   decide +kernel
 
 /-- The object before the memory legalization refines to the handover object `source_ir` gives. -/
-theorem FeConstant.refines_h00 :
-    ObjRefines (FeConstant.mem.before (FeConstant.pre.before FeConstant.before)) FeConstant.after :=
-  (Mem.check_sound FeConstant.mem_check).trans FeConstant.refines_h0
+theorem FeConstant.refines_h00 (rc ic : ByteArray) :
+    ObjRefinesQ rc ic (FeConstant.mem.before (FeConstant.pre.before FeConstant.before)) FeConstant.after :=
+  (Mem.check_sound rc ic FeConstant.mem_check).trans (FeConstant.refines_h0 rc ic)
 
 s13_fixture FeERC20 "Fe/Sonatina/Stage3/Steps/S13Tests/FeERC20.O0.sidecar.json"
 
@@ -133,9 +135,9 @@ theorem FeERC20.h0_eq : FeERC20.pre.before FeERC20.before = FeERC20.before :=
   Pre.Rec.before_of_isEmpty FeERC20.pre_isEmpty _
 
 /-- The object before `fold_fresh` refines to the handover object `source_ir` gives. -/
-theorem FeERC20.refines_h0 :
-    ObjRefines (FeERC20.pre.before FeERC20.before) FeERC20.after :=
-  (Pre.check_sound FeERC20.pre_check).trans (S13.check_sound FeERC20.s13_check)
+theorem FeERC20.refines_h0 (rc ic : ByteArray) :
+    ObjRefinesQ rc ic (FeERC20.pre.before FeERC20.before) FeERC20.after :=
+  (Pre.check_sound rc ic FeERC20.pre_check).trans (S13.check_sound rc ic FeERC20.s13_check)
 
 /-- FeERC20's memory legalization changed 75 functions: `Mem.check` accepts the record, the
 composite step by `MemLeg.checkUpdate` (tier 2b: nested aggregates, aggregate `extract_value`s, aggregate `mload`s), run
@@ -146,9 +148,9 @@ theorem FeERC20.mem_check :
   decide +kernel
 
 /-- The object before the memory legalization refines to the handover object `source_ir` gives. -/
-theorem FeERC20.refines_h00 :
-    ObjRefines (FeERC20.mem.before (FeERC20.pre.before FeERC20.before)) FeERC20.after :=
-  (Mem.check_sound FeERC20.mem_check).trans FeERC20.refines_h0
+theorem FeERC20.refines_h00 (rc ic : ByteArray) :
+    ObjRefinesQ rc ic (FeERC20.mem.before (FeERC20.pre.before FeERC20.before)) FeERC20.after :=
+  (Mem.check_sound rc ic FeERC20.mem_check).trans (FeERC20.refines_h0 rc ic)
 
 s13_fixture StorageOther "Fe/Sonatina/Stage3/Steps/S13Tests/StorageOther.O0.sidecar.json"
 
@@ -175,11 +177,11 @@ theorem StorageOther.h00_eq :
     Pre.Rec.before_of_isEmpty StorageOther.pre_isEmpty]
 
 /-- The object before the memory legalization refines to the handover object `source_ir` gives. -/
-theorem StorageOther.refines_h00 :
-    ObjRefines (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))
+theorem StorageOther.refines_h00 (rc ic : ByteArray) :
+    ObjRefinesQ rc ic (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))
       StorageOther.after :=
-  (Mem.check_sound StorageOther.mem_check).trans
-    ((Pre.check_sound StorageOther.pre_check).trans (S13.check_sound StorageOther.s13_check))
+  (Mem.check_sound rc ic StorageOther.mem_check).trans
+    ((Pre.check_sound rc ic StorageOther.pre_check).trans (S13.check_sound rc ic StorageOther.s13_check))
 
 /-! ## Constant globals
 

@@ -207,15 +207,19 @@ theorem fpOk_get {r : Record} {P : List (Nat × HFunc × FuncRec)} {ranges : Nat
     {fp : FP} (h : fpOk (fpInput r P ranges) fp = true) {k : Nat} {f : HFunc} {fr : FuncRec}
     (hm : (k, f, fr) ∈ P) :
     (∀ x ∈ ownRanges ((ranges.find? k).getD .empty) f, x ∈ fpOf fp k) ∧
-    (∀ x ∈ heapRanges ((ranges.find? k).getD .empty) f, x ∈ fpOf fp k) ∧
+    (∀ x ∈ heapRanges fr ((ranges.find? k).getD .empty) f, x ∈ fpOf fp k) ∧
     (∀ x ∈ reserveRanges r fr, x ∈ fpOf fp k) ∧
-    ∀ kg ∈ callees fr f, ∀ x ∈ fpOf fp kg, x ∈ fpOf fp k := by
+    (∀ kg ∈ callees fr f, ∀ x ∈ fpOf fp kg, x ∈ fpOf fp k) ∧
+    ∀ x ∈ fixedRanges fr ((ranges.find? k).getD .empty) f, x ∈ fpOf fp k := by
   unfold fpOk fpInput at h
   simp only [List.all_eq_true, List.mem_map, Bool.and_eq_true, List.contains_iff_mem] at h
   have := h _ ⟨(k, f, fr), hm, rfl⟩
-  exact ⟨fun x hx => this.1 x (List.mem_append_left _ (List.mem_append_left _ hx)),
+  exact ⟨fun x hx => this.1 x (List.mem_append_left _ (List.mem_append_left _
+      (List.mem_append_left _ hx))),
     fun x hx => this.1 x (List.mem_append_left _ (List.mem_append_right _ hx)),
-    fun x hx => this.1 x (List.mem_append_right _ hx), this.2⟩
+    fun x hx => this.1 x (List.mem_append_right _ hx), this.2,
+    fun x hx => this.1 x (List.mem_append_left _ (List.mem_append_left _
+      (List.mem_append_right _ hx)))⟩
 
 theorem ruleS7_call {R : NatMap Range} {fr : FuncRec} {P : FP} {O : Orig}
     {pts : NatMap (List (List Nat))} {f : HFunc} (h : ruleS7 R fr P O pts f = true) {b : HBlock}
@@ -303,6 +307,41 @@ section sec
 
 variable {src : HSection} {low : Module} {efp : Option Nat} {r : Record}
 
+/-- Rules S4 and S5, with the fixed blocks. -/
+theorem SecChecked.s45_all (hS : SecChecked src low efp r) :
+    (hasHeap (secP src r) = true → ∀ x ∈ secRs src r, x.2 ≤ efp.getD 0) ∧
+    (hasHeap (secP src r) = true → ∀ x ∈ secFx src r,
+      x.2 ≤ efp.getD 0 ∨ (efp.getD 0 ≤ x.1 ∧ noBump (secP src r) = true)) ∧
+    (∀ e, efp = some e → e < 2 ^ 32) ∧
+    (∀ k f fr, (k, f, fr) ∈ secP src r → ∀ y b u v, (y, Malloc.heap b u v) ∈ fr.mallocs →
+      b < 2 ^ 32) ∧
+    (∀ k f fr, (k, f, fr) ∈ secP src r → ∀ y b ru, (y, Malloc.fixed b ru) ∈ fr.mallocs → b < 2 ^ 32) ∧
+    (∀ x ∈ secRs src r, x.2 < 2 ^ 32) ∧ ∀ x ∈ secFx src r, x.2 < 2 ^ 32 ∨ x.2 = 2 ^ 256 := by
+  have h := hS.s45
+  unfold ruleS45 at h
+  dsimp only at h
+  split at h
+  · cases h
+  next hc1 =>
+  split at h
+  · cases h
+  next hc1x =>
+  split at h
+  · cases h
+  next hc2 =>
+  simp only [Bool.and_eq_true, Bool.not_eq_true', not_and, Bool.not_eq_false, List.all_eq_true,
+    decide_eq_true_eq, Bool.or_eq_true, beq_iff_eq] at hc1 hc1x hc2
+  refine ⟨fun hh => hc1 hh, fun hh x hx => ?_, fun e he => by rw [he] at hc2; simpa using hc2.1.1.1,
+    ?_, ?_, hc2.1.2, fun x hx => ?_⟩
+  · rcases hc1x hh x hx with h | h
+    · exact Or.inl h
+    · exact Or.inr h
+  · intro k f fr hm y b u v hy
+    exact hc2.1.1.2 b (List.mem_flatMap.mpr ⟨(k, f, fr), hm, List.mem_map.mpr ⟨(y, .heap b u v), hy, rfl⟩⟩)
+  · intro k f fr hm y b ru hy
+    exact hc2.1.1.2 b (List.mem_flatMap.mpr ⟨(k, f, fr), hm, List.mem_map.mpr ⟨(y, .fixed b ru), hy, rfl⟩⟩)
+  · exact hc2.2 x hx
+
 /-- Rules S4 and S5. -/
 theorem SecChecked.s45' (hS : SecChecked src low efp r) :
     (hasHeap (secP src r) = true → ∀ x ∈ secRs src r, x.2 ≤ efp.getD 0) ∧
@@ -310,24 +349,12 @@ theorem SecChecked.s45' (hS : SecChecked src low efp r) :
     (∀ k f fr, (k, f, fr) ∈ secP src r → ∀ y b u v, (y, Malloc.heap b u v) ∈ fr.mallocs →
       b < 2 ^ 32) ∧
     ∀ x ∈ secRs src r, x.2 < 2 ^ 32 := by
-  have h := hS.s45
-  unfold ruleS45 at h
-  dsimp only at h
-  split at h
-  · cases h
-  · next hc1 =>
-    split at h
-    · cases h
-    · next hc2 =>
-      simp only [Bool.and_eq_true, Bool.not_eq_true', not_and, Bool.not_eq_false,
-        List.all_eq_true, decide_eq_true_eq, Classical.not_not] at hc1 hc2
-      refine ⟨fun hh => hc1 hh, fun e he => by rw [he] at hc2; simpa using hc2.1.1, ?_, hc2.2⟩
-      intro k f fr hm y b u v hy
-      exact hc2.1.2 b (List.mem_flatMap.mpr ⟨(k, f, fr), hm, List.mem_map.mpr ⟨(y, .heap b u v), hy, rfl⟩⟩)
+  obtain ⟨h1, -, h3, h4, -, h6, -⟩ := hS.s45_all
+  exact ⟨h1, h3, h4, h6⟩
 
-/-- Rule S1, with a heap. -/
-theorem SecChecked.s1' (hS : SecChecked src low efp r) (hh : hasHeap (secP src r) = true) :
-    ∃ e, efp = some e ∧ 0x60 ≤ e ∧ ∀ x ∈ secRs src r, Disj (0x40, 0x60) x := by
+/-- Rule S1, with a heap, over the `alloca`s and the fixed blocks. -/
+theorem SecChecked.s1_all (hS : SecChecked src low efp r) (hh : hasHeap (secP src r) = true) :
+    ∃ e, efp = some e ∧ 0x60 ≤ e ∧ ∀ x ∈ secRs src r ++ secFx src r, Disj (0x40, 0x60) x := by
   have h := hS.s1
   unfold ruleS1 at h
   split at h
@@ -341,9 +368,15 @@ theorem SecChecked.s1' (hS : SecChecked src low efp r) (hh : hasHeap (secP src r
       by_cases h1 : e < 0x60
       · rw [if_pos h1] at h; cases h
       · rw [if_neg h1] at h
-        by_cases h2 : (secRs src r).all (disjoint (0x40, 0x60)) = true
+        by_cases h2 : (secRs src r ++ secFx src r).all (disjoint (0x40, 0x60)) = true
         · exact ⟨e, rfl, by omega, fun x hx => (disjoint_iff _ _).mp (List.all_eq_true.mp h2 x hx)⟩
         · rw [if_neg h2] at h; cases h
+
+/-- Rule S1, with a heap. -/
+theorem SecChecked.s1' (hS : SecChecked src low efp r) (hh : hasHeap (secP src r) = true) :
+    ∃ e, efp = some e ∧ 0x60 ≤ e ∧ ∀ x ∈ secRs src r, Disj (0x40, 0x60) x := by
+  obtain ⟨e, he, h60, hd⟩ := hS.s1_all hh
+  exact ⟨e, he, h60, fun x hx => hd x (List.mem_append_left _ hx)⟩
 
 theorem secF0_mem {P : List (Nat × HFunc × FuncRec)} {x : Nat}
     (hx : x ∈ P.flatMap fun (_, _, fr) => fr.mallocs.map fun (_, m) => match m with
@@ -450,11 +483,8 @@ theorem rangesOf_find_of {prec : Record} {fr : FuncRec} {structs : List (String 
         rw [if_neg (Ne.symm this)]
       · rfl
     · next a' y ty' hi' hd' =>
-      split
-      · rw [NatMap.find?_insert]
-        have : y ≠ x := fun e => hx (by simp [HStmt.defs, hd', e])
-        rw [if_neg (Ne.symm this)]
-      · rfl
+      have hy : y ≠ x := fun e => hx (by simp [HStmt.defs, hd', e])
+      split <;> (try split) <;> first | rfl | rw [NatMap.find?_insert, if_neg (Ne.symm hy)]
     · rfl
   have aways : ∀ (l : List HStmt) (R : NatMap Range), (∀ s' ∈ l, x ∉ s'.defs) →
       (l.foldl (rangeStep prec fr structs) R).find? x = R.find? x := by
@@ -490,6 +520,20 @@ theorem rangesOf_find_malloc {prec : Record} {fr : FuncRec} {structs : List (Str
   rangesOf_find_of hnd hb hs (by simp [HStmt.defs, hd]) fun R => by
     simp only [rangeStep, hi, hd, hl, NatMap.find?_insert]
     simp
+
+/-- The range of a fixed `evm_malloc` site that is not a terminal buffer, from `rangesOf`: its
+    bytes if the size is a constant, else everything above its base. -/
+theorem rangesOf_find_fixed {prec : Record} {fr : FuncRec} {structs : List (String × List Ty)}
+    {f : HFunc} (hnd : f.defs.Nodup) {b : HBlock} (hb : b ∈ f.blocks) {s : HStmt}
+    (hs : s ∈ b.body) {a : Operand} {x : Nat} {tx : Ty} (hi : s.inst = .base (.malloc a))
+    (hd : s.dsts = [(x, tx)]) {base : Nat} {rule : FixedRule}
+    (hl : fr.mallocs.lookup x = some (.fixed base rule)) (hnt : rule ≠ .terminal) :
+    (rangesOf prec fr structs f).find? x = some (base, fixedEnd base a) :=
+  rangesOf_find_of hnd hb hs (by simp [HStmt.defs, hd]) fun R => by
+    cases rule <;> first | exact absurd rfl hnt | skip
+    all_goals
+      simp only [rangeStep, hi, hd, hl, NatMap.find?_insert]
+      simp
 
 /-! ## One function's sites -/
 
@@ -527,6 +571,97 @@ theorem FnUnp.frMem (U : FnUnp src low r fn fr fl e me be rs) (hh : hintsOk src 
   have hk : fn.k < r.funcs.length := by rw [hh.1.1]; exact (List.getElem?_eq_some_iff.mp U.hf).1
   rw [U.hfr, List.getElem?_eq_getElem hk]
   exact List.getElem_mem hk
+
+/-! ## Rule E: the exact-base mallocs -/
+
+/-- A function with an exact-base malloc has a heap malloc. -/
+theorem hasHeap_of_hasExact {P : List (Nat × HFunc × FuncRec)}
+    (h : (P.any fun (_, f, fr) => fr.hasExact f) = true) : hasHeap P = true := by
+  unfold hasHeap
+  rw [List.any_eq_true] at h ⊢
+  obtain ⟨⟨k, f, fr⟩, hm, hx⟩ := h
+  refine ⟨⟨k, f, fr⟩, hm, ?_⟩
+  unfold FuncRec.hasExact at hx
+  simp only [List.any_eq_true] at hx ⊢
+  obtain ⟨b, hb, s, hs, hh⟩ := hx
+  split at hh
+  · next a x tx hi hd =>
+    obtain ⟨⟨y, m⟩, hym, hy⟩ := List.any_eq_true.mp hh
+    simp only [Bool.and_eq_true, beq_iff_eq] at hy
+    obtain ⟨rfl, hmm⟩ := hy
+    refine ⟨(y, m), hym, ?_⟩
+    simp only [Bool.and_eq_true, List.any_eq_true]
+    refine ⟨?_, b, hb, s, hs, ?_⟩
+    · cases m with
+      | heap mb eb u => simp
+      | fixed base rule => simp at hmm
+    · simp [HStmt.defs, hd]
+  · simp at hh
+
+/-- The section's fresh sets are `freshOf`. -/
+theorem secX_fresh (src : HSection) (r : Record) : (secX src r).fresh = freshOf src (placed src r) := by
+  unfold secX facts
+  split <;> rfl
+
+/-- What `ruleExact` accepting a section with an exact-base malloc gives. -/
+theorem ruleExact_facts {src : HSection} {P : List (Nat × HFunc × FuncRec)} {efp : Option Nat}
+    {X : Facts} (h : ruleExact src P efp X = none)
+    (hany : (P.any fun (_, f, fr) => fr.hasExact f) = true) :
+    ∃ ke f fr e, entryOf src P = some (ke, f, fr) ∧ efp = some e ∧
+      (∀ k g gr, (k, g, gr) ∈ P → k ≠ ke → gr.hasExact g = false) ∧
+      (∀ k g gr, (k, g, gr) ∈ P → (callees gr g).contains ke = false) ∧
+      freshOk fr f.blocks X.fresh = true ∧ exactOk e fr f.blocks X.fresh = true := by
+  unfold ruleExact at h
+  rw [if_neg (by simp [hany])] at h
+  rcases hent : entryOf src P with _ | ⟨ke, f, fr⟩
+  · simp [hent] at h
+  rcases hefp : efp with _ | e
+  · simp [hent, hefp] at h
+  simp only [hent, hefp] at h
+  split_ifs at h with h1 h2 h3 h4 h5
+  have hA : ∀ k g gr, (k, g, gr) ∈ P → k ≠ ke → gr.hasExact g = false := by simpa using h1
+  have hB : ∀ k g gr, (k, g, gr) ∈ P → (callees gr g).contains ke = false := by simpa using h2
+  have hC : freshOk fr f.blocks X.fresh = true := by simpa using h4
+  have hD : exactOk e fr f.blocks X.fresh = true := by simpa using h5
+  exact ⟨ke, f, fr, e, rfl, rfl, hA, hB, hC, hD⟩
+
+/-- The section entry found for a function of the section is the function itself. -/
+theorem entryOf_fn {src : HSection} {r : Record} {k : Nat} {f : HFunc} {fr : FuncRec} {f' : HFunc}
+    {fr' : FuncRec} (hm : (k, f, fr) ∈ placed src r) (h : entryOf src (placed src r) = some (k, f', fr')) :
+    f' = f ∧ fr' = fr := by
+  unfold entryOf at h
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at h
+  obtain ⟨ke, hke, ⟨k1, f1, fr1⟩, hfind, hk, rfl, rfl⟩ := h
+  have hf := find?_of_nodup (fun q : Nat × HFunc × FuncRec => q.1) (placed_keys src r) hm
+  have hf' : (placed src r).find? (·.1 == ke) = some (k, f, fr) := by
+    simp only at hf
+    rw [← hk] at hf ⊢
+    exact hf
+  rw [hf'] at hfind
+  simp only [Option.some.injEq, Prod.mk.injEq] at hfind
+  obtain ⟨-, rfl, rfl⟩ := hfind
+  exact ⟨rfl, rfl⟩
+
+/-- A function's fresh sets are empty, or it is the section entry of a section with an exact-base
+    malloc and they are the section's. -/
+theorem FnUnp.freshCases (U : FnUnp src low r fn fr fl e me be rs) :
+    fn.fresh = .empty ∨ ((secP src r).any (fun (_, f, fr) => fr.hasExact f) = true ∧
+      entryOf src (secP src r) = some (fn.k, fn.f, fr) ∧ fn.fresh = (secX src r).fresh) := by
+  rw [U.hfresh]
+  rcases hent : entryOf src (placed src r) with _ | ⟨ke, f', fr'⟩
+  · left; rfl
+  · by_cases hke : ke == fn.k
+    · have hke' : ke = fn.k := by simpa using hke
+      subst hke'
+      by_cases hany : ((placed src r).any fun (_, f, fr) => fr.hasExact f) = true
+      · right
+        obtain ⟨rfl, rfl⟩ := entryOf_fn U.memP hent
+        exact ⟨hany, rfl, by simp⟩
+      · left
+        have : (secX src r).fresh = .empty := by
+          rw [secX_fresh]; unfold freshOf; rw [if_neg hany]
+        simp [hke, this]
+    · left; simp [hke]
 
 /-- An `alloca`'s range (the record's location and its type's size), the section's rules on it
     (S1, S4, S5, address-0 mode, the footprint), and rule A1 at it. -/
@@ -604,8 +739,14 @@ theorem FnUnp.mallocFacts {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
   refine ⟨by rw [he]; exact hR, ?_, ?_⟩
   · have hxs : x ∈ mallocSites fn.f :=
       List.mem_flatMap.mpr ⟨b, hb, List.mem_filterMap.mpr ⟨s, hsm, by simp [hi, hd]⟩⟩
-    have hown : (r.heapLo, 2 ^ 256) ∈ heapRanges ((secX src r).rangesAt fn.k) fn.f :=
-      List.mem_filterMap.mpr ⟨x, hxs, by rw [← U.hR]; exact hR⟩
+    have hown : (r.heapLo, 2 ^ 256) ∈ heapRanges fr ((secX src r).rangesAt fn.k) fn.f :=
+      List.mem_filterMap.mpr ⟨x, hxs, by
+        have hnf : fr.isFixedBlock x = false := by
+          have hl' := hl
+          rw [U.frec] at hl'
+          simp [FuncRec.isFixedBlock, hl']
+        simp only [hnf]
+        rw [← U.hR]; exact hR⟩
     rw [he, U.hfpf]
     exact (fpOk_get hS.fp U.memP).2.1 _ hown
   · obtain ⟨mb₀, mblk₀, j, -, hj, hwalk⟩ := U.posWalk hb hp
@@ -616,6 +757,149 @@ theorem FnUnp.mallocFacts {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
     intro y hy hyx o ho ho0 r' hr'
     exact h7 _ hR y hy hyx o ho ho0 r' hr'
 
+/-- A fixed `evm_malloc` that is not a terminal buffer: its range (the bytes of a constant size,
+    everything above its base for a variable one), the section's rules on it (S1, S4, S5,
+    address-0 mode, the footprint), and rule A1 at it. -/
+theorem FnUnp.fixedFacts {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
+    (hS : SecChecked src low efp r) {b : HBlock} (hb : b ∈ fn.f.blocks) {i : Nat} {s : HStmt}
+    (hs : b.body[i]? = some s) {mb : Nat} {ms : List Stmt} {cs : List Nat}
+    (hp : fn.pos b i = some (mb, ms, cs)) {a : Operand} {x : Nat} {tx : Ty}
+    (hi : s.inst = .base (.malloc a)) (hd : s.dsts = [(x, tx)]) {base : Nat} {rule : FixedRule}
+    (hl : fn.c.frec.mallocs.lookup x = some (.fixed base rule)) (hnt : rule ≠ .terminal) :
+    ∃ rg, fn.F.R.find? x = some rg ∧ rg.1 = base ∧
+      (∀ bits n, a = .imm bits n → rg.2 = base + n) ∧ (∀ y, a = .var y → rg.2 = 2 ^ 256) ∧
+      base < 2 ^ 32 ∧ (rg.2 < 2 ^ 32 ∨ rg.2 = 2 ^ 256) ∧
+      (base = 0 → (secS src r efp).z = true) ∧
+      ((secS src r efp).hasHeap = true →
+        (rg.2 ≤ (secS src r efp).e ∨ ((secS src r efp).e ≤ rg.1 ∧ (secS src r efp).nobump = true)) ∧
+          Disj rg (0x40, 0x60)) ∧
+      rg ∈ fn.F.fpf ∧
+      ∀ y ∈ fn.live b (i + 1), y ≠ x → ∀ o ∈ origOf fn.F.O (.var y), o ≠ 0 →
+        ∀ r', fn.F.R.find? (o - 1) = some r' → Disj rg r' := by
+  have hsm : s ∈ b.body := List.mem_of_getElem? hs
+  have hnd := U.shape'.2.2.2.2.2.2.2.2.1
+  have hl' := hl
+  rw [U.frec] at hl'
+  have hR0 : (secX src r).rangesAt fn.k = rangesOf r fr src.module.structs fn.f := rangesAt_eq U.memP
+  have hfind := rangesOf_find_fixed (prec := r) (structs := src.module.structs) hnd hb hsm hi hd hl' hnt
+  have hR : fn.F.R.find? x = some (base, fixedEnd base a) := by
+    rw [U.hR, hR0]; exact hfind
+  have hxs : x ∈ mallocSites fn.f :=
+    List.mem_flatMap.mpr ⟨b, hb, List.mem_filterMap.mpr ⟨s, hsm, by simp [hi, hd]⟩⟩
+  have hfb : fr.isFixedBlock x = true := by
+    unfold FuncRec.isFixedBlock
+    rw [hl']
+    cases rule <;> simp at hnt ⊢
+  have hown : (base, fixedEnd base a) ∈ fixedRanges fr ((secX src r).rangesAt fn.k) fn.f :=
+    List.mem_filterMap.mpr ⟨x, hxs, by simp only [hfb, if_true]; rw [← U.hR]; exact hR⟩
+  have hrs : (base, fixedEnd base a) ∈ secFx src r :=
+    List.mem_flatMap.mpr ⟨_, U.memP, hown⟩
+  obtain ⟨-, h2, -, -, h5, -, h7⟩ := hS.s45_all
+  refine ⟨_, hR, rfl, fun bits n h => by subst h; rfl, fun y h => by subst h; rfl,
+    h5 fn.k fn.f fr U.memP x base rule (lookup_mem hl'), h7 _ hrs, fun h0 => ?_, fun hh => ?_, ?_, ?_⟩
+  · show zeroMode (placed src r) (secRs src r) = true
+    unfold zeroMode
+    simp only [Bool.or_eq_true, List.any_eq_true]
+    refine Or.inr ⟨(fn.k, fn.f, fr), U.memP, ?_⟩
+    simp only [List.any_eq_true]
+    exact ⟨(x, .fixed base rule), lookup_mem hl', by simp [h0]⟩
+  · obtain ⟨_, -, -, hdj⟩ := hS.s1_all hh
+    exact ⟨h2 hh _ hrs, (hdj _ (List.mem_append_right _ hrs)).symm⟩
+  · rw [U.hfpf]; exact (fpOk_get hS.fp U.memP).2.2.2.2 _ hown
+  · obtain ⟨mb₀, mblk₀, j, -, hj, hwalk⟩ := U.posWalk hb hp
+    have h7 := ruleS7_malloc U.rules.s7 hj (withCallees_get hj) (go_get hwalk hs) hi hd
+    rw [U.ptsLive] at h7
+    rw [U.hR] at hR ⊢
+    rw [U.hO]
+    intro y hy hyx o ho ho0 r' hr'
+    exact h7 _ hR y hy hyx o ho ho0 r' hr'
+
+/-- A bumping malloc of the function: the section has a malloc that bumps. -/
+theorem FnUnp.nobump_false (U : FnUnp src low r fn fr fl e me be rs) {efp : Option Nat} {x mb : Nat}
+    {eb : Option Nat} (hl : fn.c.frec.mallocs.lookup x = some (.heap mb eb true)) :
+    (secS src r efp).nobump = false := by
+  rw [U.frec] at hl
+  show noBump (secP src r) = false
+  unfold noBump
+  cases h : (secP src r).all fun (_, _, fr) => fr.noBumpAll
+  · rfl
+  · exfalso
+    have := List.all_eq_true.mp h (fn.k, fn.f, fr) U.memP
+    unfold FuncRec.noBumpAll at this
+    have := List.all_eq_true.mp this (x, .heap mb eb true) (lookup_mem hl)
+    simp at this
+
+theorem FnUnp.bumpsEq (U : FnUnp src low r fn fr fl e me be rs) :
+    ∀ x, fn.F.bumps x = fn.c.frec.bumps x := fun x => by rw [U.hF, U.frec]; rfl
+
+/-- A function with a fresh block: the section has a heap. -/
+theorem FnUnp.freshHeap (U : FnUnp src low r fn fr fl e me be rs) {efp : Option Nat} :
+    (∃ id, fn.startFresh id = true) → (secS src r efp).hasHeap = true := by
+  rintro ⟨id, hid⟩
+  rcases U.freshCases with hem | ⟨hany, -, -⟩
+  · simp [Fn.startFresh, hem] at hid
+  · exact hasHeap_of_hasExact hany
+
+/-- A block of the function that starts fresh is entered from blocks that end fresh. -/
+theorem FnUnp.freshEdge {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
+    (hS : SecChecked src low efp r) :
+    ∀ b ∈ fn.f.blocks, ∀ c ∈ b.term.succs, fn.startFresh c = true → fn.fp b b.body.length = true := by
+  intro b hb c hc hsf
+  rcases U.freshCases with hem | ⟨hany, hent, hfe⟩
+  · simp [Fn.startFresh, hem] at hsf
+  · obtain ⟨ke, f, fr', e0, hent', -, -, -, hC, -⟩ := ruleExact_facts hS.sE hany
+    rw [hent] at hent'
+    simp only [Option.some.injEq, Prod.mk.injEq] at hent'
+    obtain ⟨-, rfl, rfl⟩ := hent'
+    have h1 := List.all_eq_true.mp hC b hb
+    have h2 := List.all_eq_true.mp h1 c hc
+    simp only [Bool.or_eq_true, Bool.not_eq_true'] at h2
+    unfold Fn.startFresh at hsf
+    rw [hfe] at hsf
+    unfold Fn.fp
+    rw [hfe, U.frec]
+    rcases h2 with h2 | h2
+    · simp [hsf] at h2
+    · exact h2
+
+/-- An exact-base malloc is at a fresh point, and its base is the entry free pointer. -/
+theorem FnUnp.exactSite {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
+    (hS : SecChecked src low efp r) {b : HBlock} (hb : b ∈ fn.f.blocks) {i : Nat} {s : HStmt}
+    (hs : b.body[i]? = some s) {a : Operand} {x : Nat} {tx : Ty} {mb base : Nat} {u : Bool}
+    (hi : s.inst = .base (.malloc a)) (hd : s.dsts = [(x, tx)])
+    (hl : fn.c.frec.mallocs.lookup x = some (.heap mb (some base) u)) :
+    fn.fp b i = true ∧ base = (secS src r efp).e := by
+  rw [U.frec] at hl
+  have hex : fr.hasExact fn.f = true := by
+    unfold FuncRec.hasExact
+    simp only [List.any_eq_true]
+    refine ⟨b, hb, s, List.mem_of_getElem? hs, ?_⟩
+    rw [hi, hd]
+    simp only [List.any_eq_true]
+    exact ⟨(x, .heap mb (some base) u), lookup_mem hl, by simp⟩
+  have hany : ((secP src r).any fun (_, f, fr) => fr.hasExact f) = true :=
+    List.any_eq_true.mpr ⟨(fn.k, fn.f, fr), U.memP, hex⟩
+  obtain ⟨ke, f, fr', e0, hent', hefp, hA, -, -, hD⟩ := ruleExact_facts hS.sE hany
+  have hke : fn.k = ke := by
+    by_contra hne
+    have := hA fn.k fn.f fr U.memP hne
+    rw [hex] at this
+    cases this
+  subst hke
+  obtain ⟨rfl, rfl⟩ := entryOf_fn U.memP hent'
+  have hfe : fn.fresh = (secX src r).fresh := by
+    rw [U.hfresh, hent']; simp
+  have h1 := List.all_eq_true.mp hD b hb
+  have h2 := List.all_eq_true.mp h1 (s, i) (mem_zipIdx_of_getElem? hs)
+  dsimp only at h2
+  rw [hi, hd] at h2
+  simp only [hl, Bool.and_eq_true, beq_iff_eq] at h2
+  unfold Fn.fp
+  rw [hfe, U.frec]
+  refine ⟨h2.1, ?_⟩
+  rw [h2.2]
+  simp [secS, hefp]
+
 /-- A call's callee: its `Fn`, its parameters' derived flags and origins from the arguments
     (S8, S3), its footprint within the caller's, and rule A2 at the call. -/
 theorem FnUnp.callFacts {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
@@ -624,7 +908,7 @@ theorem FnUnp.callFacts {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
     (hp : fn.pos b i = some (mb, ms, cs)) {gn : String} {args : List Operand}
     (hi : s.inst = .base (.call gn args)) :
     ∀ kg, (calleeOf s cs).1 = some kg → ∃ fg, mkFn src low r kg = some fg ∧
-      fn.c.src.funcs[kg]? = some fg.f ∧ fg.k = kg ∧
+      fn.c.src.funcs[kg]? = some fg.f ∧ fg.k = kg ∧ ¬ fg.entryFresh ∧
       (∀ (j : Nat) (a : Operand) (p : Nat × Ty), args[j]? = some a → fg.f.params[j]? = some p →
         ((secS src r efp).z = true → (secX src r).derived.op fn.k a = true → fg.F.D p.1 = true) ∧
         (origOf fn.F.O a ≠ [] → 0 ∈ origOf fg.F.O (.var p.1))) ∧
@@ -663,7 +947,18 @@ theorem FnUnp.callFacts {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
     unfold callSites
     exact List.mem_flatMap.mpr ⟨(b, j), mem_zipIdx_of_getElem? hj, go_zip hgo hi⟩
   have hkc : kg ∈ callees fr fn.f := mem_dedupB.mpr (List.mem_map.mpr ⟨(kg, args), hcs, rfl⟩)
-  refine ⟨fg, hfg, by rw [U.cSrc]; exact hg, hfk, fun j' a p ha hp' => ⟨fun hz hd => ?_, fun ho => ?_⟩,
+  have hnef : ¬ fg.entryFresh := by
+    rintro ⟨e', he', hsf⟩
+    rcases Ug.freshCases with hem | ⟨hany, hentg, -⟩
+    · simp [Fn.startFresh, hem] at hsf
+    · obtain ⟨ke, f, fr', e0, hent', -, -, hB, -, -⟩ := ruleExact_facts hS.sE hany
+      rw [hentg] at hent'
+      simp only [Option.some.injEq, Prod.mk.injEq] at hent'
+      obtain ⟨hke, -, -⟩ := hent'
+      have := hB fn.k fn.f fr U.memP
+      rw [← hke, hfk] at this
+      simp [hkc] at this
+  refine ⟨fg, hfg, by rw [U.cSrc]; exact hg, hfk, hnef, fun j' a p ha hp' => ⟨fun hz hd => ?_, fun ho => ?_⟩,
     fun x hx => ?_, ?_⟩
   · rw [Ug.hD, hfk]
     have hder := hS.der hz
@@ -679,7 +974,7 @@ theorem FnUnp.callFacts {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
     rw [hfk] at this
     exact origOk_param this hp' hfl
   · rw [U.hfpf]; rw [Ug.hfpf, hfk] at hx
-    exact (fpOk_get hS.fp U.memP).2.2.2 kg hkc x hx
+    exact (fpOk_get hS.fp U.memP).2.2.2.1 kg hkc x hx
   · have h7 := ruleS7_call U.rules.s7 hj hw hsi hi
     rw [U.ptsLive] at h7
     rw [U.hR, U.hO, Ug.hfpf, hfk]

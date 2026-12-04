@@ -13,9 +13,15 @@ The rules, in the order `diagnose` tries them (PLAN §3):
 
 - **S1** no dynamic or lazy frame, call preserves or dynamic stack pointer clamp; if the section
   has a heap site, an entry free pointer `e ≥ 0x60`, and no `alloca` range meets `[0x40, 0x60)`.
-- **S2** `alloca`s with a location; heap mallocs, bumping or transient (S10a); terminal fixed
-  mallocs; no free-pointer restore.  **First-stage switch** (`Stage1`): `exact_base` heap
-  mallocs are rejected.
+- **S2** `alloca`s with a location; heap mallocs, bumping or transient (S10a), at an exact base
+  (rule E) or not; fixed mallocs, a terminal one a buffer (S6), another (`program`,
+  `private_static`, `exact_entry`) a block with a range (rule F); no free-pointer restore.
+- **F** a fixed block that is not a terminal buffer has the range `[base, base + n)` of its bytes (a
+  constant size) or `[base, 2^256)`; with a heap it ends at or below the entry free pointer, or lies
+  above it in a section no malloc of which bumps it (S4).  It is an origin site like an `alloca`
+  (S3, S7, S8), and its range is in its function's footprint.
+- **E** an exact-base heap malloc lies in the section entry function, at a point where the free
+  pointer still holds the entry value.
 - **S4** every `alloca` range ends at or below `e` when the section has a heap site.
 - **S5** `e`, every `min_base`, fixed base and `alloca` end below `2 ^ 32`.
 - **translation** (`funcLower`), for every source function against the machine function of its
@@ -50,10 +56,6 @@ namespace Fe.Sonatina.Stage3.Place
 
 open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Steps
 
-/-- The first-stage switch: when set, the check rejects heap mallocs at an exact base, which
-    `place_lower_sound` does not cover yet. -/
-def Stage1 : Bool := true
-
 /-- Each function of the section with its place and its record. -/
 def placed (src : HSection) (r : Record) : List (Nat × HFunc × FuncRec) :=
   src.module.funcs.zipIdx.map fun (f, k) => (k, f, (r.funcs[k]?).getD { name := f.name })
@@ -76,6 +78,9 @@ def hintsOk (src : HSection) (low : Module) (r : Record) : Bool :=
     | some g => firstOf (·.name) fs k g.name
     | none => false
 
+/-- No function of the section has a malloc that bumps the free pointer. -/
+def noBump (P : List (Nat × HFunc × FuncRec)) : Bool := P.all fun (_, _, fr) => fr.noBumpAll
+
 /-- The section has a heap malloc. -/
 def hasHeap (P : List (Nat × HFunc × FuncRec)) : Bool :=
   P.any fun (_, f, fr) => fr.mallocs.any fun (x, m) =>
@@ -91,10 +96,7 @@ def sitesRecorded (src : HSection) (r : Record) (P : List (Nat × HFunc × FuncR
         if (R.find? x).isSome then none else some s!"S2: alloca v{x} of {f.name} has no location"
       | .base (.malloc _), [(x, _)] => match fr.mallocs.lookup x with
         | none => some s!"S2: evm_malloc v{x} of {f.name} has no placement"
-        | some (.heap _ (some _) _) =>
-          if Stage1 then some s!"stage 1: exact_base heap malloc v{x} of {f.name}" else none
-        | some (.fixed _ .terminal) | some (.heap _ none _) => none
-        | some (.fixed _ _) => some s!"S2: fixed malloc v{x} of {f.name} is not terminal"
+        | some _ => none
       | _, _ => none
 
 /-- Rule S1, on the record's frame facts and the entry free pointer; `rs` are the section's
@@ -125,13 +127,16 @@ def ruleS2 (src : HSection) (r : Record) (P : List (Nat × HFunc × FuncRec)) : 
     | none => sitesRecorded src r P
 
 /-- Rules S4 and S5. -/
-def ruleS45 (P : List (Nat × HFunc × FuncRec)) (rs : List Range) (efp : Option Nat) : Option String :=
+def ruleS45 (P : List (Nat × HFunc × FuncRec)) (rs fx : List Range) (efp : Option Nat) : Option String :=
   let bases := P.flatMap fun (_, _, fr) => fr.mallocs.map fun (_, m) => match m with
     | .heap b _ _ => b
     | .fixed b _ => b
   if hasHeap P && !(rs.all fun x => x.2 ≤ efp.getD 0) then
     some "S4: an alloca range ends above the heap floor"
-  else if !(efp.all (· < 2 ^ 32) && bases.all (· < 2 ^ 32) && rs.all (·.2 < 2 ^ 32)) then
+  else if hasHeap P && !(fx.all fun x => x.2 ≤ efp.getD 0 || (efp.getD 0 ≤ x.1 && noBump P)) then
+    some "S4: a fixed block meets the heap floor, or lies above it in a section that bumps"
+  else if !(efp.all (· < 2 ^ 32) && bases.all (· < 2 ^ 32) && rs.all (·.2 < 2 ^ 32) &&
+      fx.all fun x => x.2 < 2 ^ 32 || x.2 == 2 ^ 256) then
     some "S5: an address of the record is not below 2^32"
   else none
 
@@ -140,7 +145,8 @@ def reserveRanges (r : Record) (fr : FuncRec) : List Range :=
   fr.reserves.map fun (lo, hi) => (r.wordAddr lo, r.wordAddr hi)
 
 /-- Rule S9 (spill reserves): a section whose functions have spill reserves has no fixed spill
-    slots, no fixed buffer and no `evm_return_code` (the machine's `codecopy` to 0 writes the
+    slots, no fixed buffer, no exact-base malloc (the spill route does not carry the fresh free
+    pointer) and no `evm_return_code` (the machine's `codecopy` to 0 writes the
     reserves where H is not undefined), and each reserve starts at or above `0x60` and below
     `2 ^ 32`, ends at or below the heap floor if the section has a heap, and meets none of its
     function's own ranges or heap region. -/
@@ -150,13 +156,15 @@ def ruleS9 (r : Record) (P : List (Nat × HFunc × FuncRec)) (ranges : NatMap (N
   else if r.fixedSlots then some "S9: fixed spill slots in a section with spill reserves"
   else if P.any fun (_, _, fr) => fr.mallocs.any fun (_, m) => m matches .fixed .. then
     some "S9: a fixed buffer in a section with spill reserves"
+  else if P.any fun (_, _, fr) => fr.mallocs.any fun (_, m) => m matches .heap _ (some _) _ then
+    some "S9: an exact_base malloc in a section with spill reserves"
   else if P.any fun (_, f, _) => f.blocks.any fun b => b.term matches .returnCode .. then
     some "S9: evm_return_code in a section with spill reserves"
   else
     match P.find? fun (k, f, fr) => !(reserveRanges r fr).all fun rg =>
         0x60 ≤ rg.1 && rg.2 < 2 ^ 32 && (!hasHeap P || rg.2 ≤ efp.getD 0) &&
           (ownRanges ((ranges.find? k).getD .empty) f ++
-            heapRanges ((ranges.find? k).getD .empty) f).all (disjoint rg) with
+            heapRanges fr ((ranges.find? k).getD .empty) f).all (disjoint rg) with
     | some (_, f, _) => some s!"S9: a spill reserve of {f.name} is out of place"
     | none => none
 
@@ -299,7 +307,7 @@ def s6Site (O : Orig) (f : HFunc) (b : HBlock) (k t : Nat) : Bool :=
 /-- Rule S6 for every terminal fixed buffer of `f`. -/
 def ruleS6 (O : Orig) (fr : FuncRec) (f : HFunc) : Bool :=
   f.blocks.all fun b => b.body.zipIdx.all fun (s, k) => match s.inst, s.dsts with
-    | .base (.malloc _), [(x, _)] => !fr.isFixed x || s6Site O f b k x
+    | .base (.malloc _), [(x, _)] => !fr.isTerminalBuf x || s6Site O f b k x
     | _, _ => true
 
 /-- Rule S7 as A1 and A2 (PLAN §3): at an `alloca` with a nonempty range, the origins of every
@@ -332,6 +340,8 @@ structure Facts where
   orig : NatMap Orig
   fp : FP
   derived : Derived
+  /-- Block id of the section entry ↦ whether the free pointer is fresh at its start (rule E). -/
+  fresh : NatMap Bool
 
 def Facts.rangesAt (X : Facts) (k : Nat) : NatMap Range := (X.ranges.find? k).getD .empty
 def Facts.origAt (X : Facts) (k : Nat) : Orig := (X.orig.find? k).getD .empty
@@ -341,21 +351,37 @@ def Facts.origAt (X : Facts) (k : Nat) : Orig := (X.orig.find? k).getD .empty
 def fpInput (r : Record) (P : List (Nat × HFunc × FuncRec)) (ranges : NatMap (NatMap Range)) :
     List (Nat × List Range × List Nat) :=
   P.map fun (k, f, fr) => (k, ownRanges ((ranges.find? k).getD .empty) f ++
-    heapRanges ((ranges.find? k).getD .empty) f ++ reserveRanges r fr, callees fr f)
+    fixedRanges fr ((ranges.find? k).getD .empty) f ++ heapRanges fr ((ranges.find? k).getD .empty) f ++
+    reserveRanges r fr, callees fr f)
 
 def derivedInput (P : List (Nat × HFunc × FuncRec)) :
     List (Nat × HFunc × List (List (HStmt × Option Nat))) :=
   P.map fun (k, f, fr) => (k, f, withCallees fr f)
 
+/-- The place, function and record of the section entry. -/
+def entryOf (src : HSection) (P : List (Nat × HFunc × FuncRec)) : Option (Nat × HFunc × FuncRec) := do
+  let ke ← src.module.funcs.findIdx? (·.name == src.entry)
+  let (_, f, fr) ← P.find? (·.1 == ke)
+  some (ke, f, fr)
+
+/-- The fresh sets of the section entry's blocks (rule E), by rounds. -/
+def freshOf (src : HSection) (P : List (Nat × HFunc × FuncRec)) : NatMap Bool :=
+  if P.any fun (_, f, fr) => fr.hasExact f then
+    match entryOf src P with
+    | some (_, f, fr) => freshIter fr f.blocks (f.blocks.length + 2) (freshStart f.blocks)
+    | none => .empty
+  else .empty
+
 /-- Compute the analyses, or take the record's certificates. -/
 def facts (src : HSection) (r : Record) (P : List (Nat × HFunc × FuncRec)) : Facts :=
   let n := P.length + 2
   let ranges := P.foldl (fun M (k, f, fr) => M.insert k (rangesOf r fr src.module.structs f)) .empty
+  let fresh := freshOf src P
   match r.flagsCert, r.fpCert, r.derivedCert,
       P.mapM (fun (k, _, fr) => fr.origCert.map fun l => (k, NatMap.ofList l)) with
   | some fl, some fp, some (dv, dp, dr), some os =>
     { ranges, flags := NatMap.ofList fl, orig := NatMap.ofList os, fp := NatMap.ofList fp
-      derived := ⟨NatMap.ofList dv, NatMap.ofList dp, dr⟩ }
+      derived := ⟨NatMap.ofList dv, NatMap.ofList dp, dr⟩, fresh }
   | _, _, _, _ =>
   let origAll (F : Flags) : NatMap Orig := P.foldl (fun M (k, f, fr) =>
     M.insert k (origIter fr F k f (f.blocks.length + 2) .empty)) .empty
@@ -371,7 +397,25 @@ def facts (src : HSection) (r : Record) (P : List (Nat × HFunc × FuncRec)) : F
       if changed then flagIter m F' else F'
   let F := flagIter n .empty
   { ranges, flags := F, orig := origAll F, fp := fpIter (fpInput r P ranges) n .empty
-    derived := derivedIter (derivedInput P) (derivedFuel (derivedInput P)) ⟨.empty, .empty, []⟩ }
+    derived := derivedIter (derivedInput P) (derivedFuel (derivedInput P)) ⟨.empty, .empty, []⟩, fresh }
+
+/-- Rule E, the exact-base heap mallocs (design S5): they lie in the section entry function, which
+    takes no parameter and which no function calls; the fresh sets of the entry's blocks are a
+    certificate; each exact malloc is at a fresh point, with the base the entry free pointer. -/
+def ruleExact (src : HSection) (P : List (Nat × HFunc × FuncRec)) (efp : Option Nat) (X : Facts) :
+    Option String :=
+  if !(P.any fun (_, f, fr) => fr.hasExact f) then none
+  else match entryOf src P, efp with
+  | some (ke, f, fr), some e =>
+    if !(P.all fun (k, g, gr) => k == ke || !gr.hasExact g) then
+      some "E: an exact_base heap malloc outside the section entry"
+    else if !(P.all fun (_, g, gr) => !(callees gr g).contains ke) then some "E: the section entry is called"
+    else if !f.params.isEmpty then some "E: the section entry has parameters"
+    else if !freshOk fr f.blocks X.fresh then some s!"E: the fresh sets of {f.name}"
+    else if !exactOk e fr f.blocks X.fresh then
+      some s!"E: an exact_base heap malloc of {f.name} is not at the entry free pointer"
+    else none
+  | _, _ => some "E: an exact_base heap malloc without a section entry or an entry free pointer"
 
 /-- The spill reserves of the section's functions by name, as byte ranges. -/
 def resTable (src : HSection) (r : Record) : RangeTable :=
@@ -425,7 +469,9 @@ def diagnose (src : HSection) (low : Module) (efp : Option Nat) (r : Record) : O
   let P := placed src r
   let X := facts src r P
   let rs := P.flatMap fun (k, f, _) => ownRanges (X.rangesAt k) f
-  (ruleS1 P rs efp) <|> (ruleS2 src r P) <|> (ruleS45 P rs efp) <|> (ruleS9 r P X.ranges efp) <|>
+  let fx := P.flatMap fun (k, f, fr) => fixedRanges fr (X.rangesAt k) f
+  (ruleS1 P (rs ++ fx) efp) <|> (ruleS2 src r P) <|> (ruleExact src P efp X) <|> (ruleS45 P rs fx efp) <|>
+  (ruleS9 r P X.ranges efp) <|>
   (let z := zeroMode P rs
    if !fpOk (fpInput r P X.ranges) X.fp then some "S7: footprints"
    else if z && !derivedOk (derivedInput P) X.derived then some "S8: derived values"

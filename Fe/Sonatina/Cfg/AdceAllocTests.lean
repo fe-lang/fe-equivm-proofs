@@ -36,8 +36,8 @@ def hopRejects (r : String) (types : List String) (pre post : String) : Bool :=
     dbgTrace s!"expected {repr r}, got {repr (hop types pre post)}" fun _ => false
 
 def via (types : List String) (pre post : String) : Bool :=
-  let (s, f) := readFn types pre
-  Via.checkFunc s f (readFn types post).2
+  let (s, g, f) := readMod types pre
+  Via.checkFunc s g f (readFn types post).2
 
 def allocPre (stmts : String) : String := "
 func private %f(v0.i256) -> i256 {

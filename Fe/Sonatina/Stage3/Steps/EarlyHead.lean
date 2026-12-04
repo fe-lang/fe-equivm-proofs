@@ -242,16 +242,16 @@ def check (d : Rec) (h : H.Object) : Bool := checkWith checkExpandAbi checkPrune
 
 /-- Any three checkers with the statements of `checkExpandAbi_sound`, `checkPruneFuncs_sound` and
     `checkEvmLegalize_sound` give a step. -/
-theorem checkWith_sound
+theorem checkWith_sound (rc ic : ByteArray)
     {ce : H.Object → Slot Pre.Changed → Bool} {cp : H.Object → Slot Prune.Dropped → Bool}
     {cv : H.Object → Slot DChanged → Bool}
     (hce : ∀ {h c}, ce h c = true → ObjRefines (c.apply Pre.Changed.before h) h)
     (hcp : ∀ {h c}, cp h c = true → ObjRefines (c.apply Prune.Dropped.before h) h)
     (hcv : ∀ {h c}, cv h c = true → ObjRefines (c.apply DChanged.before h) h)
-    {d : Rec} {h : H.Object} (hc : checkWith ce cp cv d h = true) : ObjRefines (d.before h) h := by
+    {d : Rec} {h : H.Object} (hc : checkWith ce cp cv d h = true) : ObjRefinesQ rc ic (d.before h) h := by
   simp only [checkWith, Bool.and_eq_true] at hc
   obtain ⟨⟨hv, hp⟩, he⟩ := hc
-  exact (hce he).trans ((hcp hp).trans (hcv hv))
+  exact (hce he).toIf.trans ((hcp hp).toIf.trans (hcv hv).toIf)
 
 /-- The same for the globals the code reads. -/
 theorem checkWith_globalsRead
@@ -267,8 +267,9 @@ theorem checkWith_globalsRead
   obtain ⟨⟨hv, hp⟩, he⟩ := hc
   exact hge he (hgp hp (hgv hv hr))
 
-theorem check_sound {d : Rec} {h : H.Object} (hc : check d h = true) : ObjRefines (d.before h) h :=
-  checkWith_sound checkExpandAbi_sound checkPruneFuncs_sound checkEvmLegalize_sound hc
+theorem check_sound (rc ic : ByteArray) {d : Rec} {h : H.Object} (hc : check d h = true) :
+    ObjRefinesQ rc ic (d.before h) h :=
+  checkWith_sound rc ic checkExpandAbi_sound checkPruneFuncs_sound checkEvmLegalize_sound hc
 
 theorem globalsRead_before {d : Rec} {h : H.Object} {rc ic : ByteArray} (hc : check d h = true)
     (hr : GlobalsReadBoth h rc ic) : GlobalsReadBoth (d.before h) rc ic :=

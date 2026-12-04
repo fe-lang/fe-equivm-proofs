@@ -82,8 +82,8 @@ def feErc20InitBadBlocks : Record :=
 #guard (diagnose feErc20Init.src feErc20Init.low feErc20Init.efp feErc20InitBadBlocks).isSome
 
 /-- The heap mallocs of FeERC20's init made transient or exact-base: the machine statements are
-    those of a bumping malloc, so the first is a translation rejection and the second the
-    stage-1 rejection. -/
+    those of a bumping malloc, so the first is a translation rejection and the second a rejection
+    of rule E (the base 0 is not the entry free pointer). -/
 def feErc20InitHeap (g : Nat → Option Nat → Bool → Malloc) : Record :=
   { feErc20Init.rec with funcs := feErc20Init.rec.funcs.map fun fr =>
       { fr with mallocs := fr.mallocs.map fun (x, m) => match m with
@@ -94,7 +94,7 @@ def feErc20InitHeap (g : Nat → Option Nat → Bool → Malloc) : Record :=
 #guard ((diagnose feErc20Init.src feErc20Init.low feErc20Init.efp
   (feErc20InitHeap fun b e _ => .heap b e false)).getD "").startsWith "translation"
 #guard ((diagnose feErc20Init.src feErc20Init.low feErc20Init.efp
-  (feErc20InitHeap fun b _ u => .heap b (some 0) u)).getD "").startsWith "stage 1"
+  (feErc20InitHeap fun b _ u => .heap b (some 0) u)).getD "").startsWith "E:"
 
 /-! ## The word terminals (`-O1`) -/
 
@@ -107,6 +107,68 @@ example : check feConstantO1Rt.src feConstantO1Rt.low feConstantO1Rt.efp feConst
   decide +kernel
 example : check revertingNftO1Rt.src revertingNftO1Rt.low revertingNftO1Rt.efp revertingNftO1Rt.rec = true := by
   decide +kernel
+
+-- Exact bases (rule E), in real `-O1` sections: `FeCodeScalar`'s init has an exact transient block
+-- of variable size and an exact bump of 32 bytes; `Identity`'s runtime an exact bump of variable
+-- size; `Holder`'s runtime exact bumps of size 0 (a call's output buffer).
+place_fixture feCodeScalarO1Init "Fe/Sonatina/Stage3/Place/Tests/FeCodeScalar.O1.sidecar.json" "init"
+place_fixture identityO1Rt "Fe/Sonatina/Stage3/Place/Tests/Identity.O1.sidecar.json" "runtime"
+place_fixture holderO1Rt "Fe/Sonatina/Stage3/Place/Tests/Holder.O1.sidecar.json" "runtime"
+
+example : check feCodeScalarO1Init.src feCodeScalarO1Init.low feCodeScalarO1Init.efp
+    feCodeScalarO1Init.rec = true := by decide +kernel
+example : check identityO1Rt.src identityO1Rt.low identityO1Rt.efp identityO1Rt.rec = true := by
+  decide +kernel
+example : check holderO1Rt.src holderO1Rt.low holderO1Rt.efp holderO1Rt.rec = true := by
+  decide +kernel
+
+-- Fixed blocks (rule F), in real `-O1` sections: `PayableReturnBox`'s runtime has a `program` block
+-- of 64 bytes at address 0 (address-0 mode); `Runner`'s a size-0 `exact_entry` block next to an
+-- exact bump; `Texts`' `private_static` block of 128 bytes in its frame; `Factory`'s `program`
+-- blocks of variable size (`evm_create2`'s init code).
+place_fixture payableBoxO1Rt "Fe/Sonatina/Stage3/Place/Tests/PayableReturnBox.O1.sidecar.json" "runtime"
+place_fixture runnerO1Rt "Fe/Sonatina/Stage3/Place/Tests/Runner.O1.sidecar.json" "runtime"
+place_fixture textsO1Rt "Fe/Sonatina/Stage3/Place/Tests/Texts.O1.sidecar.json" "runtime"
+place_fixture factoryO1Rt "Fe/Sonatina/Stage3/Place/Tests/Factory.O1.sidecar.json" "runtime"
+
+example : check payableBoxO1Rt.src payableBoxO1Rt.low payableBoxO1Rt.efp payableBoxO1Rt.rec = true := by
+  decide +kernel
+example : check runnerO1Rt.src runnerO1Rt.low runnerO1Rt.efp runnerO1Rt.rec = true := by
+  decide +kernel
+example : check textsO1Rt.src textsO1Rt.low textsO1Rt.efp textsO1Rt.rec = true := by
+  decide +kernel
+example : check factoryO1Rt.src factoryO1Rt.low factoryO1Rt.efp factoryO1Rt.rec = true := by
+  decide +kernel
+
+/-- A section's non-terminal fixed blocks moved to base `b`. -/
+def withFixedBase (r : Record) (b : Nat) : Record :=
+  { r with funcs := r.funcs.map fun fr =>
+      { fr with mallocs := fr.mallocs.map fun (x, m) => match m with
+        | .fixed _ rule => if rule == .terminal then (x, m) else (x, .fixed b rule)
+        | m => (x, m) } }
+
+#guard payableBoxO1Rt.rec.funcs.any fun fr => fr.mallocs.any (·.2 matches .fixed _ .program)
+#guard (diagnose payableBoxO1Rt.src payableBoxO1Rt.low payableBoxO1Rt.efp
+  (withFixedBase payableBoxO1Rt.rec 64)).isSome
+#guard (diagnose factoryO1Rt.src factoryO1Rt.low factoryO1Rt.efp
+  (withFixedBase factoryO1Rt.rec 64)).isSome
+
+/-- A section's exact bases changed to `b`. -/
+def withExactBase (r : Record) (b : Nat) : Record :=
+  { r with funcs := r.funcs.map fun fr =>
+      { fr with mallocs := fr.mallocs.map fun (x, m) => match m with
+        | .heap mb (some _) u => (x, .heap mb (some b) u)
+        | m => (x, m) } }
+
+#guard feCodeScalarO1Init.rec.funcs.any fun fr => fr.mallocs.any (·.2 matches .heap _ (some _) _)
+#guard ((diagnose feCodeScalarO1Init.src feCodeScalarO1Init.low feCodeScalarO1Init.efp
+  (withExactBase feCodeScalarO1Init.rec 64)).getD "").startsWith "E:"
+-- An exact malloc made a plain one: the machine does not read the free pointer.
+#guard ((diagnose feCodeScalarO1Init.src feCodeScalarO1Init.low feCodeScalarO1Init.efp
+  { feCodeScalarO1Init.rec with funcs := feCodeScalarO1Init.rec.funcs.map fun fr =>
+    { fr with mallocs := fr.mallocs.map fun (x, m) => match m with
+      | .heap mb (some _) u => (x, .heap mb none u)
+      | m => (x, m) } }).getD "").startsWith "translation"
 
 #guard feConstantO1Rt.src.module.funcs.any fun f => f.blocks.any (·.term matches .returnWord ..)
 #guard revertingNftO1Rt.src.module.funcs.any fun f => f.blocks.any (·.term matches .revertBareWord ..)
@@ -306,17 +368,193 @@ def r2 : Record := rec1 160 [fr "main" [] [(1, .heap 128 none true)]]
 #guard rule (run s2 m2 r2 (some 0x40)) == "S1"
 -- Attack 21: an entry free pointer of 2^40.
 #guard rule (run s2 m2 r2 (some (2 ^ 40))) == "S5"
--- A free-pointer restore; an exact-base heap malloc (the stage-1 switch); a fixed malloc that is
--- not terminal.  A transient record with the machine statements of a bumping malloc is a
--- translation rejection.
+-- A free-pointer restore.  A transient record with the machine statements of a bumping malloc is
+-- a translation rejection, and so is an exact-base one, and a fixed one.
 #guard rule (run s2 m2 { r2 with funcs := [{ fr "main" [] [(1, .heap 128 none true)] with restoresFp := true }] } (some 128)) == "S2"
 #guard rule (run s2 m2 (rec1 160 [fr "main" [] [(1, .heap 128 none false)]]) (some 128)) == "translation"
-#guard rule (run s2 m2 (rec1 160 [fr "main" [] [(1, .heap 128 (some 128) true)]]) (some 128)) == "stage 1"
-#guard rule (run s2 m2 (rec1 160 [fr "main" [] [(1, .fixed 128 .program)]]) (some 128)) == "S2"
+#guard rule (run s2 m2 (rec1 160 [fr "main" [] [(1, .heap 128 (some 128) true)]]) (some 128)) == "translation"
+#guard rule (run s2 m2 (rec1 160 [fr "main" [] [(1, .fixed 128 .program)]]) (some 128)) == "translation"
 -- The machine does not bump the free pointer.
 #guard rule (run s2 (m2.replace "evm_mstore 64.i256 v1;" "") r2 (some 128)) == "translation"
 -- The bump is by the wrong size.
 #guard rule (run s2 (m2.replace "add v0 64" "add v0 32") r2 (some 128)) == "translation"
+-- Rule E, an exact base: the machine stores the entry free pointer plus the size, with no read.
+def m2x : String := "
+func private %main() {
+    block0:
+        v1.i256 = add 128.i256 64.i256;
+        evm_mstore 64.i256 v1;
+        evm_mstore 128.i256 7.i256;
+        evm_return 128.i256 32.i256;
+}
+"
+def rx : Record := rec1 160 [fr "main" [] [(1, .heap 128 (some 128) true)]]
+#guard rule (run s2 m2x rx (some 128)) == "accepted"
+-- The record's base is not the entry free pointer.
+#guard rule (run s2 m2x (rec1 160 [fr "main" [] [(1, .heap 128 (some 192) true)]]) (some 128)) == "E"
+-- The machine reads the free pointer, which an exact base does not.
+#guard rule (run s2 m2 rx (some 128)) == "translation"
+-- The machine stores another size.
+#guard rule (run s2 (m2x.replace "add 128.i256 64" "add 128.i256 32") rx (some 128)) == "translation"
+-- An exact-base transient block has no machine statement.
+def s2t : String := "
+func private %main() {
+    block0:
+        v1.*i256 = evm_malloc 64.i256;
+        mstore v1 7.i256 i256;
+        evm_return v1 32.i256;
+}
+"
+def m2t : String := "
+func private %main() {
+    block0:
+        evm_mstore 128.i256 7.i256;
+        evm_return 128.i256 32.i256;
+}
+"
+#guard rule (run s2t m2t (rec1 160 [fr "main" [] [(1, .heap 128 (some 128) false)]]) (some 128)) == "accepted"
+-- The record says bump while the machine leaves the free pointer, and conversely.
+#guard rule (run s2t m2t (rec1 160 [fr "main" [] [(1, .heap 128 (some 128) true)]]) (some 128)) == "translation"
+#guard rule (run s2 m2x (rec1 160 [fr "main" [] [(1, .heap 128 (some 128) false)]]) (some 128)) == "translation"
+-- A second exact site after a bump: the free pointer has moved.
+def s2b : String := "
+func private %main() {
+    block0:
+        v1.*i256 = evm_malloc 64.i256;
+        mstore v1 7.i256 i256;
+        v2.*i256 = evm_malloc 32.i256;
+        mstore v2 8.i256 i256;
+        evm_return v1 32.i256;
+}
+"
+#guard rule (run s2b m2 (rec1 160 [fr "main" [] [(1, .heap 128 none true), (2, .heap 128 (some 128) true)]])
+  (some 128)) == "E"
+-- The machine module of the two-function sections, which the rule fails before it reads.
+def mcf : String := "
+func private %f() {
+    block0:
+        evm_stop;
+}
+
+func private %main() {
+    block0:
+        evm_stop;
+}
+"
+-- An exact site after a call, whose callee is not examined.
+def s2c : String := "
+func private %f() {
+    block0:
+        evm_stop;
+}
+
+func private %main() {
+    block0:
+        call %f;
+        v1.*i256 = evm_malloc 64.i256;
+        mstore v1 7.i256 i256;
+        evm_return v1 32.i256;
+}
+"
+#guard rule (run s2c mcf (rec1 160 [fr "f", fr "main" [] [(1, .heap 128 (some 128) true)]]) (some 128)) == "E"
+-- An exact site outside the section entry.
+def s2f : String := "
+func private %f() {
+    block0:
+        v1.*i256 = evm_malloc 64.i256;
+        mstore v1 7.i256 i256;
+        evm_stop;
+}
+
+func private %main() {
+    block0:
+        call %f;
+        evm_stop;
+}
+"
+#guard rule (run s2f mcf (rec1 160 [fr "f" [] [(1, .heap 128 (some 128) true)], fr "main"]) (some 128)) == "E"
+-- An exact bump in a loop: the back edge comes from a block that has bumped.
+def s2l : String := "
+func private %main() {
+    block0:
+        jump block1;
+
+    block1:
+        v1.*i256 = evm_malloc 64.i256;
+        mstore v1 7.i256 i256;
+        v3.i256 = evm_calldata_size;
+        br v3 block1 block2;
+
+    block2:
+        evm_stop;
+}
+"
+#guard rule (run s2l m2 (rec1 160 [fr "main" [] [(1, .heap 128 (some 128) true)]]) (some 128)) == "E"
+-- No entry free pointer, or the entry is called.
+#guard rule (run s2 m2x rx) == "S1"
+-- Rule F, a fixed block that is not a terminal buffer (`program`, `private_static`, `exact_entry`):
+-- the machine has no statement for it, and its range is the record's base and the size.
+#guard rule (run s2t m2t (rec1 160 [fr "main" [] [(1, .fixed 128 .program)]])) == "accepted"
+#guard rule (run s2t m2t (rec1 160 [fr "main" [] [(1, .fixed 128 .privateStatic)]])) == "accepted"
+-- The machine puts it elsewhere.
+#guard rule (run s2t m2t (rec1 160 [fr "main" [] [(1, .fixed 160 .program)]])) == "translation"
+-- At address 0, in address-0 mode.
+def m2z : String := "
+func private %main() {
+    block0:
+        evm_mstore 0.i256 7.i256;
+        evm_return 0.i256 32.i256;
+}
+"
+#guard rule (run s2t m2z (rec1 160 [fr "main" [] [(1, .fixed 0 .program)]])) == "accepted"
+-- Two blocks live together at one base.
+def s2d : String := "
+func private %main() {
+    block0:
+        v1.*i256 = evm_malloc 64.i256;
+        v2.*i256 = evm_malloc 64.i256;
+        mstore v1 7.i256 i256;
+        mstore v2 8.i256 i256;
+        evm_return v1 32.i256;
+}
+"
+def m2d : String := "
+func private %main() {
+    block0:
+        evm_mstore 128.i256 7.i256;
+        evm_mstore 128.i256 8.i256;
+        evm_return 128.i256 32.i256;
+}
+"
+#guard rule (run s2d m2d (rec1 160 [fr "main" [] [(1, .fixed 128 .program), (2, .fixed 128 .program)]])) == "S7"
+#guard rule (run s2d m2d (rec1 160 [fr "main" [] [(1, .fixed 128 .program), (2, .fixed 192 .program)]])) == "translation"
+-- With a heap: the block may lie above the free pointer only where nothing bumps it; it may not be
+-- live across a heap allocation, and it may not meet the heap floor.
+def s2h : String := "
+func private %main() {
+    block0:
+        v1.*i256 = evm_malloc 64.i256;
+        v2.*i256 = evm_malloc 32.i256;
+        mstore v1 7.i256 i256;
+        mstore v2 8.i256 i256;
+        evm_return v1 32.i256;
+}
+"
+def m2h : String := "
+func private %main() {
+    block0:
+        v0.i256 = evm_mload 64.i256;
+        evm_mstore 160.i256 7.i256;
+        evm_mstore v0 8.i256;
+        evm_return 160.i256 32.i256;
+}
+"
+#guard rule (run s2h m2h (rec1 160 [fr "main" [] [(1, .fixed 160 .program), (2, .heap 128 none false)]])
+  (some 128)) == "S7"
+#guard rule (run s2h m2h (rec1 160 [fr "main" [] [(1, .fixed 160 .program), (2, .heap 128 none true)]])
+  (some 128)) == "S4"
+#guard rule (run s2h m2h (rec1 160 [fr "main" [] [(1, .fixed 96 .program), (2, .heap 128 none false)]])
+  (some 128)) == "S4"
 -- A dynamic frame.
 #guard rule (run s1 m1 { r1 with funcs := [{ fr "main" [(1, .scratch 0)] with dynFrame := true }] }) == "S1"
 

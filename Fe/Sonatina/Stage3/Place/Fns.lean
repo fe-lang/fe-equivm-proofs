@@ -33,15 +33,17 @@ def secS (src : HSection) (r : Record) (efp : Option Nat) : SecFacts where
   hasHeap := hasHeap (secP src r)
   z := secZ src r
   F0 := secF0 (secP src r) efp
+  nobump := noBump (secP src r)
 
 /-- The frame of function place `k` under the section's facts `X` and its translation `fl`. -/
-def frameOf (X : Facts) (k : Nat) (f : HFunc) (fl : FuncLower) : Frame where
+def frameOf (X : Facts) (k : Nat) (f : HFunc) (fl : FuncLower) (fr : FuncRec) : Frame where
   vm := fl.vm
   decls := declsOf f
   O := X.origAt k
   R := X.rangesAt k
   fpf := fpOf X.fp k
   D := X.derived.has k
+  bumps := fr.bumps
 
 /-- The callee places of the calls of the block with id `id`. -/
 def callsOf (c : FCtx) (f : HFunc) (id : Nat) : List Nat :=
@@ -57,8 +59,11 @@ def mkFn (src : HSection) (low : Module) (r : Record) (k : Nat) : Option Fn := d
     let c := fctx src r fr f mf
     let fl ← funcLower c f
     let L := liveRec fr f
-    some { f, k, c, F := frameOf (secX src r) k f fl, L, pts := pointsOf f L, tb := fl.tb,
-           cs := callsOf c f }
+    some { f, k, c, F := frameOf (secX src r) k f fl fr, L, pts := pointsOf f L, tb := fl.tb,
+           cs := callsOf c f,
+           fresh := match entryOf src (placed src r) with
+             | some (ke, _, _) => if ke == k then (secX src r).fresh else .empty
+             | none => .empty }
   else none
 
 /-- What `mkFn` and `check` give about one function. -/
@@ -71,7 +76,10 @@ structure FnUnp (src : HSection) (low : Module) (r : Record) (fn : Fn) (fr : Fun
   hmf : low.funcs[fr.mfunc]? = some fn.c.mf
   hc : fn.c = fctx src r fr fn.f fn.c.mf
   hfl : funcLower fn.c fn.f = some fl
-  hF : fn.F = frameOf (secX src r) fn.k fn.f fl
+  hF : fn.F = frameOf (secX src r) fn.k fn.f fl fr
+  hfresh : fn.fresh = match entryOf src (placed src r) with
+    | some (ke, _, _) => if ke == fn.k then (secX src r).fresh else .empty
+    | none => .empty
   hL : fn.L = liveRec fr fn.f
   hpts : fn.pts = pointsOf fn.f fn.L
   htb : fn.tb = fl.tb
@@ -114,7 +122,7 @@ theorem fn_unp {src : HSection} {low : Module} {efp : Option Nat} {r : Record} {
     rw [hfl] at hfl'
     cases hfl'
     obtain ⟨e, me, be, rs, he, hme, hbe, hsh, hvm, hp, hrs, hd, htb, hdf, hph⟩ := funcLower_some hfl
-    exact ⟨e, me, be, rs, hf, hfirst, rfl, hmf, rfl, hfl, rfl, rfl, rfl, rfl, rfl, hR, he, hme, hbe,
+    exact ⟨e, me, be, rs, hf, hfirst, rfl, hmf, rfl, hfl, rfl, rfl, rfl, rfl, rfl, rfl, hR, he, hme, hbe,
       hsh, hvm, hp, hrs, hd, htb, hdf, hph⟩
   · cases h
 
@@ -658,8 +666,15 @@ theorem stmt_sfx (c : FCtx) (vm : VM) (s : HStmt) (mb : Nat) (ms : List Stmt)
           rfl, rfl, -⟩ | ⟨-, rfl, rfl, -⟩
       · exact Or.inr ⟨jb, hjb, hs3⟩
       · exact Or.inl ⟨rfl, hs3.trans (by rw [h0]; exact List.suffix_cons _ _)⟩
-    · simp [hl] at hy
-    · simp [hl] at hy
+    · obtain ⟨-, -, -, rfl, -, rfl, -⟩ := stmt_exactT (s := ⟨[(x, tx)], .base (.malloc a)⟩)
+        (c := c) (vm := vm) (mb := mb) (ms := ms) (callee? := callee?) rfl rfl hl hy
+      exact Or.inl ⟨rfl, List.suffix_refl _⟩
+    · obtain ⟨-, -, -, szo, ms2, dsz, nf, ms3, hsz, h2, h3, -, rfl, -⟩ :=
+        stmt_exactB (s := ⟨[(x, tx)], .base (.malloc a)⟩) (c := c) (vm := vm) (mb := mb)
+        (ms := ms) (callee? := callee?) rfl rfl hl hy
+      have e1 : List.IsSuffix ms' ms3 := by rw [h3]; exact List.suffix_cons _ _
+      have e2 : List.IsSuffix ms3 ms2 := by rw [h2]; exact List.suffix_cons _ _
+      exact Or.inl ⟨rfl, e1.trans (e2.trans (mallocSize_sfx hsz))⟩
     · simp [hl, bindV] at hy
       obtain ⟨-, hy⟩ := hy
       split at hy
