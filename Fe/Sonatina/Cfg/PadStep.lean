@@ -793,6 +793,124 @@ theorem stepInst_trunc (hfit : X.Fits sz) (i : HInst) :
     | objStoreV ty obj val => exact stepInst_trunc_objStoreV hfit ty obj val
     | _ => simp [HInst.blockFree] at hi
 
+/-! ### Terminators -/
+
+/-- The cut state's terminator is `halt ub`, or the original's. -/
+def TRes.TruncOrUb (r r' : TRes) : Prop := r = .halt .ub ∨ r = r'
+
+theorem stepTerm_trunc (hfit : X.Fits sz) (t : HTerm) :
+    TRes.TruncOrUb (stepTerm I e (X.trunc sz) t) (stepTerm I e X t) := by
+  cases t with
+  | base t =>
+    cases t with
+    | evmReturn a l | evmRevert a l =>
+      all_goals
+        unfold stepTerm
+        simp only []
+        cases ha : evalOp e a with
+        | none => exact Or.inr rfl
+        | some x =>
+          cases hl : evalOp e l with
+          | none => exact Or.inr rfl
+          | some n =>
+            by_cases hs : (x.isScalar && n.isScalar) = true
+            · simp only [hs, ↓reduceIte, trunc_word]
+              rcases trunc_range hfit x (X.word n) with hr | hr
+              · left; rw [hr]
+              · rw [hr]
+                rcases hX : X.range x (X.word n) with _ | r
+                · exact Or.inl rfl
+                have hw := trunc_range_within (st := X) (sz := sz) (by rw [hr]; exact hX)
+                simp only [trunc_readBytes hw]
+                rcases X.readBytes r (X.word n) with _ | bs
+                · exact Or.inl rfl
+                · exact Or.inr rfl
+            · simp only [hs, Bool.false_eq_true, ↓reduceIte]
+              exact Or.inr rfl
+    | _ =>
+      right
+      unfold stepTerm
+      simp only [trunc_word, trunc_uword, trunc_world]
+      repeat' split
+      all_goals simp_all
+  | _ =>
+    right
+    unfold stepTerm
+    simp only [trunc_word, trunc_uword, trunc_world]
+    repeat' split
+    all_goals simp_all
+
+/-! ### No instruction adds a block -/
+
+/-- An instruction's result has the blocks of the state it started from, as many of them. -/
+def IRes.SizeEq : IRes → Nat → Prop
+  | .ok _ st₁, n => st₁.blocks.size = n
+  | _, _ => True
+
+theorem write_size (st : State) (r : Range) (cs : List MByte) : (st.write r cs).blocks.size = st.blocks.size := by
+  cases r with
+  | empty => rfl
+  | «at» b o => exact write_blocks_size st b o cs
+
+theorem liftFe_size {α : Type} (I : ExecutionEnv) (st : State) (m : FeM α) (k : α → State → IRes)
+    (hk : ∀ a w, (k a { st with world := w }).SizeEq st.blocks.size) :
+    (liftFe I st m k).SizeEq st.blocks.size := by
+  unfold liftFe
+  split
+  · trivial
+  · trivial
+  · next a w h => exact hk a w
+
+macro "size_leaf" : tactic => `(tactic| first
+  | exact trivial
+  | (simp only [IRes.SizeEq]; done)
+  | exact rfl
+  | exact write_size _ _ _)
+
+theorem callH_size (I : ExecutionEnv) (st : State) (ar : Range) (al : Nat) (rr : Range) (rl : UInt256)
+    (fe : ByteArray → FeM (UInt256 × ByteArray)) : (callH I st ar al rr rl fe).SizeEq st.blocks.size := by
+  unfold callH
+  split
+  · trivial
+  · refine liftFe_size _ _ _ _ fun a w => ?_
+    rcases a with ⟨z, o⟩
+    exact write_size _ _ _
+
+theorem evmH_size (I : ExecutionEnv) (st : State) (op : EvmOp) (args : List Val) :
+    (evmH I st op args).SizeEq st.blocks.size := by
+  unfold evmH
+  dsimp only
+  repeat' first
+    | size_leaf
+    | exact callH_size _ _ _ _ _ _ _
+    | refine liftFe_size _ _ _ _ fun _ _ => ?_
+    | split
+
+theorem stepInst_size (c : Ctx) (I : ExecutionEnv) (e : HEnv) (st : State) (i : HInst) :
+    (stepInst c I e st i).SizeEq st.blocks.size := by
+  cases i with
+  | base i =>
+    cases i with
+    | evm eop args =>
+      unfold stepInst
+      dsimp only
+      repeat' first
+        | exact evmH_size _ _ _ _
+        | size_leaf
+        | split
+    | _ =>
+      unfold stepInst
+      dsimp only
+      repeat' first
+        | size_leaf
+        | split
+  | _ =>
+    unfold stepInst
+    dsimp only
+    repeat' first
+      | size_leaf
+      | split
+
 end free
 
 end Fe.Sonatina.H
