@@ -281,10 +281,11 @@ def makeSpec (c : H.Ctx) : DefSpec c where
   val s e := match s.inst with
     | .aggMake _ args => (args.mapM (H.evalAggArg c e)).map H.Val.agg
     | _ => none
+  Q _ := True
   single {s} h := by
     obtain ⟨a, ty, T, args, rfl⟩ := makeSupp_inv h
     exact ⟨a, ty, rfl⟩
-  run {I e st st' s vals} h hs := by
+  run {I e st st' s vals} h _ hs := by
     obtain ⟨a, ty, T, args, rfl⟩ := makeSupp_inv h
     cases hs with
     | ok hi =>
@@ -405,7 +406,7 @@ theorem hid_call (hP : hPre f = true) (hW : Wf f L) {b k : Nat} {blk : HBlock} {
 /-- The definitions of the makes (`DefFacts.DefPoint`) along a run: the client of the aliases. -/
 def client {c : H.Ctx} {I : ExecutionEnv} (hP : hPre f = true) (hW : Wf f L) : AliasGen.Client f L c I where
   P b k e := DefPoint (makeSpec c) f b k e
-  stepOk hb hr hs _ hd hst hbv := DefFacts.defPoint_succ hP hb hr hs hd hbv fun hsupp => (makeSpec c).run hsupp hst
+  stepOk hb hr hs _ hd hst hbv := DefFacts.defPoint_succ hP hb hr hs hd hbv fun hsupp => (makeSpec c).run hsupp trivial hst
   stepCall hb hr hs _ hd hsi hbv := DefFacts.defPoint_succ hP hb hr hs hd hbv fun hsupp => by
     obtain ⟨_, _, _, _, rfl⟩ := makeSupp_inv hsupp
     cases hsi
