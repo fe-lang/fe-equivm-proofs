@@ -1,6 +1,7 @@
 import Fe.Sonatina.Cfg.InjHeap
 import Fe.Sonatina.H.RunFacts
 import Fe.Sonatina.H.MemoryFacts
+import Fe.Sonatina.Cfg.AggFactsV
 
 /-!
 # Truncating the blocks of a state (`s3/relvalid/PLAN-promote.md`)
@@ -243,5 +244,135 @@ theorem Fits.write (hfit : st.Fits sz) (r : Range) (cs : List MByte) : (st.write
         exact this
 
 end writes
+
+/-! ## Typed loads read only the cells of their type -/
+
+/-- Two states that agree on the address words and on the cells of block `b` below `N`. -/
+structure Agree (b N : Nat) (X Y : State) : Prop where
+  addr : X.addrOf = Y.addrOf
+  cells : ∀ o len, o + len ≤ N → X.cellsAt b o len = Y.cellsAt b o len
+
+theorem Agree.load {b N : Nat} {X Y : State} (h : Agree b N X Y) {o : Nat} (ty : Ty) (ho : o + 32 ≤ N) :
+    X.load b o ty = Y.load b o ty := by
+  unfold State.load
+  rw [h.cells o 32 ho, h.addr]
+
+theorem Agree.trunc {sz : Nat → Nat} (b : Nat) (X : State) : Agree b (sz b) (X.trunc sz) X where
+  addr := trunc_addrOf
+  cells := fun _ _ h => trunc_cellsAt h
+
+/-- The fields loaded one after the other, from two states that agree on the cells they span. -/
+theorem foldl_loadTy_agree (structs : List (String × List Ty)) (fuel : Nat) {X Y : State} {b N o : Nat}
+    (ih : ∀ (t : Ty) (o' n' : Nat), sizeOf structs fuel t = some n' → o' + n' ≤ N →
+      X.loadTy structs b fuel o' t = Y.loadTy structs b fuel o' t ∧
+        ∀ v m, X.loadTy structs b fuel o' t = some (v, m) → m = n') :
+    ∀ (tys : List Ty) (done : List Val) (a n₀ : Nat),
+      tys.foldlM (fun acc t => (acc + ·) <$> sizeOf structs fuel t) a = some n₀ → o + n₀ ≤ N →
+      tys.foldlM (fun (acc : List Val × Nat) t => do
+          let (v, m) ← X.loadTy structs b fuel (o + acc.2) t
+          return (acc.1 ++ [v], acc.2 + m)) (done, a) =
+        tys.foldlM (fun (acc : List Val × Nat) t => do
+          let (v, m) ← Y.loadTy structs b fuel (o + acc.2) t
+          return (acc.1 ++ [v], acc.2 + m)) (done, a) ∧
+      ∀ res, tys.foldlM (fun (acc : List Val × Nat) t => do
+          let (v, m) ← X.loadTy structs b fuel (o + acc.2) t
+          return (acc.1 ++ [v], acc.2 + m)) (done, a) = some res → res.2 = n₀
+  | [], done, a, n₀, hs, hb => by
+    simp only [List.foldlM_nil, Option.pure_def, Option.some.injEq] at hs
+    refine ⟨rfl, fun res h => ?_⟩
+    simp only [List.foldlM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h
+    exact hs
+  | t :: tys, done, a, n₀, hs, hb => by
+    simp only [List.foldlM_cons] at hs ⊢
+    cases hso : sizeOf structs fuel t with
+    | none => simp [hso] at hs
+    | some s =>
+      have e : ((fun x => a + x) <$> some s : Option Nat) = some (a + s) := rfl
+      simp only [hso, e, some_bind'] at hs
+      have hle := foldlM_sizeOf_le structs fuel tys (a + s) n₀ hs
+      obtain ⟨h1, h2⟩ := ih t (o + a) s hso (by omega)
+      rw [← h1]
+      cases hl : X.loadTy structs b fuel (o + a) t with
+      | none => simp
+      | some r =>
+        obtain ⟨v, m⟩ := r
+        have hm : m = s := h2 v m hl
+        subst hm
+        simp only [some_bind', Option.pure_def]
+        exact foldl_loadTy_agree structs fuel ih tys (done ++ [v]) (a + m) n₀ hs hb
+
+/-- A typed load of a type that fits below `N` is the same in two states that agree below `N`, and spans
+    the size of the type. -/
+theorem State.loadTy_agree (structs : List (String × List Ty)) {X Y : State} {b N : Nat}
+    (hA : Agree b N X Y) :
+    ∀ (fuel : Nat) (ty : Ty) (o n : Nat), sizeOf structs fuel ty = some n → o + n ≤ N →
+      X.loadTy structs b fuel o ty = Y.loadTy structs b fuel o ty ∧
+        ∀ v m, X.loadTy structs b fuel o ty = some (v, m) → m = n
+  | fuel, .int k, o, n, hs, hb => by
+    simp only [sizeOf, Option.some.injEq] at hs
+    subst hs
+    refine ⟨?_, fun v m h => ?_⟩
+    · simp only [State.loadTy, hA.load (.int k) hb]
+    · simp only [State.loadTy, Option.map_eq_some_iff, Prod.mk.injEq] at h
+      obtain ⟨_, _, _, rfl⟩ := h
+      rfl
+  | fuel, .ptr p, o, n, hs, hb => by
+    simp only [sizeOf, Option.some.injEq] at hs
+    subst hs
+    refine ⟨?_, fun v m h => ?_⟩
+    · simp only [State.loadTy, hA.load (.ptr p) hb]
+    · simp only [State.loadTy, Option.map_eq_some_iff, Prod.mk.injEq] at h
+      obtain ⟨_, _, _, rfl⟩ := h
+      rfl
+  | fuel, .objRef p, o, n, hs, hb => by
+    simp only [sizeOf, Option.some.injEq] at hs
+    subst hs
+    refine ⟨?_, fun v m h => ?_⟩
+    · simp only [State.loadTy, hA.load (.objRef p) hb]
+    · simp only [State.loadTy, Option.map_eq_some_iff, Prod.mk.injEq] at h
+      obtain ⟨_, _, _, rfl⟩ := h
+      rfl
+  | 0, .struct _, _, _, hs, _ | 0, .array _ _, _, _, hs, _ | 0, .unit, _, _, hs, _
+  | 0, .constRef _, _, _, hs, _ | 0, .enum _, _, _, hs, _ => by
+    first | (simp [sizeOf] at hs) | skip
+    all_goals (exact ⟨by simp [State.loadTy], fun v m h => by simp [State.loadTy] at h⟩)
+  | _ + 1, .unit, _, _, _, _ | _ + 1, .constRef _, _, _, _, _ | _ + 1, .enum _, _, _, _, _ => by
+    exact ⟨by simp [State.loadTy, Ty.fieldTys], fun v m h => by simp [State.loadTy, Ty.fieldTys] at h⟩
+  | fuel + 1, .struct name, o, n, hs, hb => by
+    have ih := fun t o' n' h1 h2 => State.loadTy_agree structs hA fuel t o' n' h1 h2
+    simp only [sizeOf] at hs
+    cases hl : structs.lookup name with
+    | none => simp [hl] at hs
+    | some tys =>
+      simp only [hl, some_bind'] at hs
+      obtain ⟨h1, h2⟩ := foldl_loadTy_agree structs fuel ih tys [] 0 n hs (by omega)
+      refine ⟨?_, fun v m h => ?_⟩
+      · simp only [State.loadTy, Ty.fieldTys, hl, some_bind', h1]
+      · simp only [State.loadTy, Ty.fieldTys, hl, some_bind'] at h
+        obtain ⟨res, hres, hv⟩ := Option.bind_eq_some_iff.mp h
+        have hv' : Val.agg res.1 = v ∧ res.2 = m := by simpa using hv
+        obtain ⟨-, rfl⟩ := hv'
+        exact h2 res hres
+  | fuel + 1, .array elem len, o, n, hs, hb => by
+    have ih := fun t o' n' h1 h2 => State.loadTy_agree structs hA fuel t o' n' h1 h2
+    simp only [sizeOf] at hs
+    cases hso : sizeOf structs fuel elem with
+    | none => simp [hso] at hs
+    | some s =>
+      simp only [hso, Option.map_some, Option.some.injEq] at hs
+      subst hs
+      have hsz := foldlM_sizeOf_replicate structs fuel hso len 0
+      rw [Nat.zero_add] at hsz
+      obtain ⟨h1, h2⟩ := foldl_loadTy_agree structs fuel ih (List.replicate len elem) [] 0 (len * s) hsz
+        (by omega)
+      refine ⟨?_, fun v m h => ?_⟩
+      · simp only [State.loadTy, Ty.fieldTys, some_bind', h1]
+      · simp only [State.loadTy, Ty.fieldTys, some_bind'] at h
+        obtain ⟨res, hres, hv⟩ := Option.bind_eq_some_iff.mp h
+        have hv' : Val.agg res.1 = v ∧ res.2 = m := by simpa using hv
+        obtain ⟨-, rfl⟩ := hv'
+        have := h2 res hres
+        omega
 
 end Fe.Sonatina.H
