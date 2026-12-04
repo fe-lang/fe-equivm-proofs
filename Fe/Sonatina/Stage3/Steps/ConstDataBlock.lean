@@ -219,7 +219,7 @@ theorem block_sim (W : WalkCtx fx S' c I C' C S) {f f' : HFunc} (hP : hPre f = t
         obtain ⟨hdd, ρ'', hle', hst⟩ := htres
         subst hdd
         have hone : OneBlock (HLang c I) C f (e, prev, id, σ) (.next (e₂, some id, _, σ₃)) := .goto hb hen₁ hrun hr₀
-        exact .inr ⟨rfl, ρ'', e₂, σ₃, InjW.le_trans hle hle', hone, hinv₂.world hle' hst,
+        exact .inr ⟨rfl, ρ'', e₂, σ₃, InjW.le_trans hle hle', hone, hinv₂.world hF hle' hst,
           oneBlock_inv hP hbi hone⟩
       | ret vs σ₃ => exact htres.elim
       | halt x => exact htres.elim
