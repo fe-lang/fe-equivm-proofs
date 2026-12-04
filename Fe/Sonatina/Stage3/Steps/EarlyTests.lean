@@ -186,7 +186,7 @@ def objOf (t3 : String) (os : String := others) : H.Object := ⟨secOf (t3 ++ os
 /-- The aggregate cleanup's steps: `agg` listed by its second pass, `aggregate_combine`, as a step of a kind with no checker
     (the pass's own kind has one, `AggAlias`), no function by the others. -/
 def aggOf (agg : List HFunc) : List Group.Step :=
-  (Group.empty Group.aggregatePasses).set 1 (.step ⟨[⟨"unchecked", ⟨agg, agg⟩⟩], ⟨[], []⟩⟩)
+  (Group.empty Group.aggregatePasses).set 1 (.step ⟨[⟨"unchecked", ⟨agg, agg⟩⟩], ⟨[], []⟩, ⟨[], []⟩⟩)
 
 /-- The record: `adce` (one round) lists `main` as `t0`, `cfg` as `t1`, `post` as `t2`, `aggregate_combine` the functions
     `agg`; the prune drops `d` (the functions in both sections). -/
@@ -328,7 +328,7 @@ another kind refuses it, with the kind as the reason, even if covered steps come
 #eval show IO Unit from do
   let l (t : String) : Pre.Changed := ⟨[readFn t], [readFn t]⟩
   let pcs := Group.aggregatePasses
-  let at' (i : Nat) (ss : List Group.Sub) : List Group.Step := (Group.empty pcs).set i (.step ⟨ss, ⟨[], []⟩⟩)
+  let at' (i : Nat) (ss : List Group.Sub) : List Group.Step := (Group.empty pcs).set i (.step ⟨ss, ⟨[], []⟩, ⟨[], []⟩⟩)
   let accepts (what : String) (cs : List Group.Step) (h : H.Object) : IO Unit :=
     unless Group.check pcs cs h && (Group.why pcs cs h).isNone do fail s!"{what}: refused: {repr (Group.why pcs cs h)}"
   let refuses (what : String) (cs : List Group.Step) (h : H.Object) (pass reason : String) : IO Unit := do
@@ -390,7 +390,7 @@ func private %main(v0.i256) -> i256 {
     "unchecked: main: no checker for the step kind unchecked"
   -- the raw cleanup's `dead_alloca_trees` (the nineteenth pass): `mem_adce` and `mem_cfg_cleanup` are covered, `dead_slots` is not
   let rawPcs := Group.rawPasses
-  let atRaw (ss : List Group.Sub) : List Group.Step := (Group.empty rawPcs).set 18 (.step ⟨ss, ⟨[], []⟩⟩)
+  let atRaw (ss : List Group.Sub) : List Group.Step := (Group.empty rawPcs).set 18 (.step ⟨ss, ⟨[], []⟩, ⟨[], []⟩⟩)
   unless Group.check rawPcs (atRaw [⟨"mem_adce", l (withDead m1)⟩, ⟨"mem_cfg_cleanup", l m1⟩]) (objOf m2) do
     fail "dead_alloca_trees: mem_adce and mem_cfg_cleanup"
   match Group.why rawPcs (atRaw [⟨"mem_adce", l (withDead m1)⟩, ⟨"dead_slots", l m1⟩]) (objOf m1) with
@@ -399,7 +399,7 @@ func private %main(v0.i256) -> i256 {
       fail s!"dead_alloca_trees: dead_slots: `{p}`, `{r}`"
   | none => fail "dead_alloca_trees: dead_slots accepted"
   -- the last `load_store` of the raw cleanup (the twenty-second pass, place 65) removes dead `evm_malloc`s: `AdceNorm`
-  let atLast (ss : List Group.Sub) : List Group.Step := (Group.empty rawPcs).set 21 (.step ⟨ss, ⟨[], []⟩⟩)
+  let atLast (ss : List Group.Sub) : List Group.Step := (Group.empty rawPcs).set 21 (.step ⟨ss, ⟨[], []⟩, ⟨[], []⟩⟩)
   unless Group.check rawPcs (atLast [⟨"load_store", l (withDead m1 "v8.*i256 = evm_malloc 32.i256;")⟩]) (objOf m1) &&
       (Group.why rawPcs (atLast [⟨"load_store", l (withDead m1 "v8.*i256 = evm_malloc 32.i256;")⟩]) (objOf m1)).isNone do
     fail "load_store: a dead evm_malloc"
@@ -412,14 +412,14 @@ func private %main(v0.i256) -> i256 {
         fail s!"load_store: {dead}: `{p}`, `{r}`"
     | none => fail s!"load_store: {dead} accepted"
   -- the other `load_store` passes have no checker
-  match Group.why rawPcs ((Group.empty rawPcs).set 7 (.step ⟨[⟨"load_store", l m1⟩], ⟨[], []⟩⟩)) (objOf m1) with
+  match Group.why rawPcs ((Group.empty rawPcs).set 7 (.step ⟨[⟨"load_store", l m1⟩], ⟨[], []⟩, ⟨[], []⟩⟩)) (objOf m1) with
   | some (p, _, r) =>
     unless p == "load_store" && (r.splitOn "no checker for the step kind load_store").length > 1 do
       fail s!"load_store at place 51: `{p}`, `{r}`"
   | none => fail "load_store at place 51 accepted"
   -- the word terminals' pass (`reuse_terminal_word_buffers`, the twentieth) has `ReuseWord`'s checker: it accepts a function as it is,
   -- and refuses one that is not the pass's rewrite (`m3` is not `m1` with a pair replaced)
-  let atReuse (ss : List Group.Sub) : List Group.Step := (Group.empty rawPcs).set 19 (.step ⟨ss, ⟨[], []⟩⟩)
+  let atReuse (ss : List Group.Sub) : List Group.Step := (Group.empty rawPcs).set 19 (.step ⟨ss, ⟨[], []⟩, ⟨[], []⟩⟩)
   unless Group.check rawPcs (atReuse [⟨"reuse_terminal_word_buffers", l m1⟩]) (objOf m1) do
     fail "reuse_terminal_word_buffers: a function as it is"
   match Group.why rawPcs (atReuse [⟨"reuse_terminal_word_buffers", l m3⟩]) (objOf m1) with

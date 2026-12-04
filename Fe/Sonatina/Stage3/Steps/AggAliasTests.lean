@@ -349,7 +349,7 @@ def funcOf (fn : String) : HFunc := (readFn types fn).2
 def obj (S : HSection) : H.Object := ⟨S, S⟩
 
 def pass20 (steps : List Group.Sub) : List Group.Step :=
-  (Group.empty Group.aggregatePasses).set 1 (.step ⟨steps, ⟨[], []⟩⟩)
+  (Group.empty Group.aggregatePasses).set 1 (.step ⟨steps, ⟨[], []⟩, ⟨[], []⟩⟩)
 
 def lists (fn : String) : Pre.Changed := ⟨[funcOf fn], [funcOf fn]⟩
 

@@ -39,8 +39,8 @@ are terminators of H (`HTerm.returnWord`, `HTerm.revertBareWord`): the reader re
 **What the record gives.**  The passes are composed over `lowered` pass by pass (`applyEarly`: the output of the last step
 that lists a function, the dropped functions gone, the added ones last), and for each pass the functions it lists are
 read as they stood before it (`Listed`: the functions of its steps, and for a prune the ones it dropped).  The step of a
-pass is `Slot.unread` (with the reason) in the groups and the first sixteen passes when it adds a function, drops one
-(but a prune), changes declarations (but `const_data`, `obj_lower`, `evm_legalize`), or lists a text H cannot read; for the
+pass is `Slot.unread` (with the reason) in the groups and the first sixteen passes when it adds a function (but the clones of
+`constref_specialize`, `Clone.Fn`), drops one (but a prune), changes declarations (but `const_data`, `obj_lower`, `evm_legalize`), or lists a text H cannot read; for the
 passes from `evm_legalize_adce` to `post_validate_prune` outside the aggregate group, and for the memory
 legalization's three, such a record is a reader error (the compiler never does it).  `evm_legalize_adce` has a
 `Pre.Changed` per round (`PreSteps.rounds`); `mem_legalize` and every `dead_slots` and `mem_adce` step of `mem_cleanup` are one
@@ -222,6 +222,7 @@ structure Listed where
   changed : List HFunc
   dropped : List HFunc
   steps : List (String × List HFunc) := []
+  added : List Clone.Fn := []
   deriving Repr
 
 /-- The declarations the record changes: before `const_data` and `obj_lower` where they changed them, before
@@ -436,11 +437,12 @@ def readNames (kind : String) (cur : List (RawSnap × String)) (names : List Str
   (cur.filter (names.contains ·.1.name)).mapM fun (s, w) => s.read s!"the text before {kind}, from {w}" table
 
 /-- What a pass of a group or of the first sixteen listed, as it stood before it, or why the reader could not say: a pass
-    that adds a function, drops one (but a prune), changes the declarations (but `const_data`, `obj_lower` and
-    `evm_legalize`), has a `decls` text the reader cannot read, or lists a text H cannot read. -/
+    that adds a function (but the clones of `constref_specialize`, named `<orig>__constref_a<arg>_g<global>`), drops one (but a
+    prune), changes the declarations (but `const_data`, `obj_lower` and `evm_legalize`), has a `decls` text the reader cannot
+    read, or lists a text H cannot read. -/
 def softListed (p : EarlyPass) (cur : List (RawSnap × String)) (table : List (String × List Ty)) :
     Except String Listed := do
-  unless p.added.isEmpty do throw s!"the pass {p.kind} adds a function"
+  unless p.kind == "constref_specialize" || p.added.isEmpty do throw s!"the pass {p.kind} adds a function"
   unless p.kind == "prune_funcs" || p.removed.isEmpty do throw s!"the pass {p.kind} drops a function"
   unless ["const_data", "obj_lower", "evm_legalize"].contains p.kind || p.decls.isNone do
     throw s!"the pass {p.kind} changes the declarations"
@@ -454,7 +456,8 @@ def softListed (p : EarlyPass) (cur : List (RawSnap × String)) (table : List (S
       | some o => (o, s!"pass {p.kind}, step {sk}")
       | none => (g, w)
   return ⟨← readNames p.kind cur (stepNames p.steps) table,
-    ← readNames p.kind cur (if p.kind == "prune_funcs" then p.removed else []) table, steps⟩
+    ← readNames p.kind cur (if p.kind == "prune_funcs" then p.removed else []) table, steps,
+    ← p.added.mapM fun a => Clone.parseFn a.name⟩
 
 /-- A pass outside the groups and the first sixteen declares nothing, adds no function and drops none (but
     `post_validate_prune`): the compiler never does it, so such a record is a reader error. -/
@@ -682,7 +685,7 @@ def objectsOf (text : String) :
       let (i, r) ← both fun p => p.listedAt k
       let steps := i.steps.map (fun (sk, fs) => (⟨sk, ⟨fs, []⟩⟩ : Group.Sub)) ++
         r.steps.map fun (sk, fs) => (⟨sk, ⟨[], fs⟩⟩ : Group.Sub)
-      return ⟨steps, ⟨i.dropped, r.dropped⟩⟩)
+      return ⟨steps, ⟨i.dropped, r.dropped⟩, ⟨i.added, r.added⟩⟩)
   -- the passes whose reader errors are not unread steps (`hardListed`) are always `.ok`
   let hardAt (k : Nat) : P Pre.Changed := changedAt k
   let hardPrune (k : Nat) : P Prune.Dropped := droppedAt k
