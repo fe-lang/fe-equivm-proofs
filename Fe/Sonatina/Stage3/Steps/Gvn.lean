@@ -8,11 +8,13 @@ import Fe.Sonatina.Cfg.PtrAgree
 Sonatina's `gvn_rewrite` replaces each value `v` of an equivalence class by the class's representative `r` (a value in scope where `v` is
 defined) and removes the definition of `v`.  Most of the 3,157 statements it removes in the corpus are `gep`s of a variable base with
 immediate indices, and a few are `sym_addr`s: their value is a function of the environment alone (`LicmHoist.hoistVal`), so replacing
-`v` by `r` needs no fact about the state.  `Gvn.checkFunc structs globals syms f f'` checks a pair `f`, `f'` of a function before and
-after the step when it removes only statements of those classes and changes nothing else: the same blocks, phis and terminators, the
-operands that read a removed value read its representative.  Everything is inferred from the pair; the compiler's record of the classes
-(`facts.gvn`) is not read.  Every other step (an arithmetic statement merged, a phi inserted, a terminator or a phi operand changed other
-than by the aliases, a block removed) is refused, and `whyFunc` names the cause.
+`v` by `r` needs no fact about the state.  A pure instruction of one value merged into an identical one is stage G2 (below).
+`Gvn.checkFunc structs globals syms f f'` checks a pair `f`, `f'` of a function before and after the step when it removes only
+statements of those classes and changes nothing else: the same blocks, phis and terminators, the operands that read a removed value read
+its representative.  Everything is inferred from the pair; the compiler's record of the classes (`facts.gvn`) is not read.  Every other
+step (a value replaced by an immediate or by another instruction's value, a phi inserted or removed, a terminator or a phi operand changed
+other than by the aliases, a block removed) is refused, and `whyFunc` names the cause.  (`gvn_prune` runs before `gvn_rewrite` in the
+pass; the branches it decides are not this step's.)
 
 **The inference** (`aliasesOf`).  A value is *lost* when `f` defines it by a statement and `f'` defines it nowhere.  The entries `v ↦ o`:
 1. `useEntries`: the blocks of `f` and `f'` are walked in parallel (the same ids in the same order), the phis by destination, the
