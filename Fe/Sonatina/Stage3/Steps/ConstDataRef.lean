@@ -235,6 +235,33 @@ theorem expLin_shape {cx : Cx} {st : St} {root : CRoot} {off : Nat} {dyn : List 
     rw [hnil] at this
     simp at this
 
+/-- The terms of the form of a reference are its root parameter and its indices. -/
+theorem expLin_within {cx : Cx} {st : St} {root : CRoot} {off : Nat} {dyn : List (Nat × Nat)} {l : Lin} {rp : List Nat}
+    (hroot : ∀ p, root = .param p → p ∈ rp) (h : expLin cx st root off dyn = .ok l) :
+    ∀ t ∈ l.terms, t.1 ∈ rp ∨ ∃ w, (t.1, w) ∈ dyn := by
+  cases root with
+  | global g =>
+    unfold expLin at h
+    dsimp only at h
+    cases hb : cx.blobMap.lookup g with
+    | none => simp [hb] at h
+    | some b =>
+      simp only [hb] at h
+      obtain ⟨-, -, ht, -, -⟩ := expDyn_spec dyn _ l h
+      intro t htm
+      rcases ht t htm with h1 | h2
+      · simp at h1
+      · exact .inr h2
+  | param p =>
+    unfold expLin at h
+    dsimp only at h
+    obtain ⟨-, -, ht, -, -⟩ := expDyn_spec dyn _ l h
+    intro t htm
+    rcases ht t htm with h1 | h2
+    · simp only [List.map_cons, List.map_nil, List.mem_singleton] at h1
+      exact .inl (h1 ▸ hroot p rfl)
+    · exact .inr h2
+
 theorem expLin_ok_of_ok {cx : Cx} {st st' : St} {root : CRoot} {off off' : Nat} {l : Lin}
     (h : expLin cx st root off [] = .ok l) : ∃ l', expLin cx st' root off' [] = .ok l' := by
   rcases expLin_static h with ⟨g, b, rfl, hb, rfl⟩ | ⟨p, rfl, rfl⟩
@@ -690,7 +717,7 @@ theorem ref_sim {ρ : InjW} {e' e : HEnv} {σ' σ : H.State} {s : HStmt} {bo : L
       have hxfresh : fx.fresh x = false := hok.fzFresh x hxfz
       have hSd : S.org.lookup d = some (mkOrigin fx.cx st o.root e₀ o.path o.off (o.dyn ++ [(x, w)])) :=
         hok.orgExt d _ (by simp [St.addOrg])
-      have hdn := hok.final.dynKept d _ hSd (x, w) (by simp [mkOrigin])
+      have hdn := hok.dyn.dynKept d _ hSd (x, w) (by simp [mkOrigin])
       -- the output's word of the index is the input's
       obtain ⟨v', hv', hrel⟩ := hinv.keptRev x i hi hxfresh hdn.2 hdn.1
       have hk : wordOf σ' e' x = σ.word i := by

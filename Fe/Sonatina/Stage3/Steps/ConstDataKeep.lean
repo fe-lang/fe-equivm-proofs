@@ -110,6 +110,7 @@ theorem vEnv_eval {g : Operand → Operand} (hg : ∀ b n, g (.imm b n) = .imm b
 /-- The partial state `st` of the walk is a stage of the final state `S`: what it finds, `S` finds. -/
 structure WalkOk (fx : Fx) (S st : St) : Prop where
   final : Final fx S
+  dyn : FinalDyn fx S
   orgExt : ∀ k o, st.org.lookup k = some o → S.org.lookup k = some o
   subExt : ∀ k op, st.sub.lookup k = some op → S.sub.lookup k = some op
   aggExt : ∀ k a, st.agg.lookup k = some a → S.agg.lookup k = some a

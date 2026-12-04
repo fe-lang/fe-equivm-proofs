@@ -129,8 +129,6 @@ structure Final (fx : Fx) (S : St) : Prop where
     ∀ t ∈ l.terms, t.1 ∈ fx.refParams ∨ ∃ w, (t.1, w) ∈ o.dyn
   dynOk : ∀ x o, S.org.lookup x = some o → ∀ y ∈ o.dyn, fx.fresh y.1 = false
   aggDynOk : ∀ x ty o, S.agg.lookup x = some (ty, o) → ∀ y ∈ o.dyn, fx.fresh y.1 = false
-  dynKept : ∀ x o, S.org.lookup x = some o → ∀ y ∈ o.dyn, ¬ S.erased y.1 ∧ y.1 ∉ fx.refParams
-  aggDynKept : ∀ x ty o, S.agg.lookup x = some (ty, o) → ∀ y ∈ o.dyn, ¬ S.erased y.1 ∧ y.1 ∉ fx.refParams
   expOf : ∀ x o, S.org.lookup x = some o → ∃ st₀, o.exp = expLin fx.cx st₀ o.root o.off o.dyn
   aggExpOf : ∀ x ty o, S.agg.lookup x = some (ty, o) → ∃ st₀, o.exp = expLin fx.cx st₀ o.root o.off o.dyn
   disjOrg : ∀ x, (S.org.lookup x).isSome = true → (S.sub.lookup x).isNone = true ∧ (S.agg.lookup x).isNone = true
@@ -143,6 +141,11 @@ structure Final (fx : Fx) (S : St) : Prop where
   keysStmt : ∀ x, S.erased x → x ∉ fx.refParams → ∃ blk ∈ fx.f.blocks, ∃ s ∈ blk.body, ∃ d ∈ s.dsts, d.1 = x
   aggData : ∀ x ty o, S.agg.lookup x = some (ty, o) → Ty.constData fx.cx.structs sizeFuel ty = true
   subVar : ∀ k op, S.sub.lookup k = some op → ∃ y, op = .var y
+
+/-- What the checker verifies once the whole function is walked: an index of a dynamic reference is a value the output keeps. -/
+structure FinalDyn (fx : Fx) (S : St) : Prop where
+  dynKept : ∀ x o, S.org.lookup x = some o → ∀ y ∈ o.dyn, ¬ S.erased y.1 ∧ y.1 ∉ fx.refParams
+  aggDynKept : ∀ x ty o, S.agg.lookup x = some (ty, o) → ∀ y ∈ o.dyn, ¬ S.erased y.1 ∧ y.1 ∉ fx.refParams
 
 theorem LinInv.of_agree {c' : H.Ctx} {rp fz : List Nat} {σ σ₁ : H.State} {e e₁ : HEnv} {lin : List (Nat × Lin)}
     (hi : LinInv c' rp fz σ e lin) (hk : ∀ k, (lin.lookup k).isSome = true → e₁[k]? = e[k]?)
