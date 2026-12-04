@@ -1,6 +1,7 @@
 import Fe.Sonatina.Stage3.Steps.ObjLowerWinsA
 import Fe.Sonatina.Stage3.Steps.ObjLowerGep
 import Fe.Sonatina.Stage3.Steps.ObjLowerPlain
+import Fe.Sonatina.Stage3.Steps.ObjLowerFoldIn
 
 /-!
 # The reference-level enum windows of the object lowering (`s3/enumtier`, step 3)
@@ -92,11 +93,6 @@ theorem run_enumGetTag {le : LoweredEnum} {obj : Operand} {zs left : List Nat} {
       simp only [Except.ok.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl, rfl⟩ := h
       exact ⟨z₁, z, rfl, rfl, rfl⟩
-
-theorem leOf_mem_spec {cx : Cx} {E : String} {le : LoweredEnum} (h : cx.leOf E = some le) :
-    le ∈ cx.les ∧ le.enumName = E := by
-  unfold Cx.leOf at h
-  exact ⟨List.mem_of_find?_eq_some h, by simpa using List.find?_some h⟩
 
 /-- `enum.get_tag`: a `gep` to the tag word and an `mload` of it, against the input's read of the tag. -/
 theorem win_enumGetTag {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
@@ -345,28 +341,6 @@ theorem run_enumProj {structs' : List (String × List Ty)} {le : LoweredEnum} {o
               simp only [Except.ok.injEq, Prod.mk.injEq] at h'
               obtain ⟨rfl, rfl, rfl⟩ := h'
               exact ⟨z₁, z, rfl, rfl, rfl⟩
-
-theorem variant_spec {cx : Cx} {E : String} {V : Nat} {le : LoweredEnum} {tys : List Ty}
-    (h : cx.variant E V = some (le, tys)) :
-    ∃ vss wfs, cx.leOf E = some le ∧ enumVariants cx.structs E = some vss ∧ vss[V]? = some tys ∧
-      le.fields[V]? = some wfs ∧ wfs.map (·.2) = tys.map cx.lt := by
-  unfold Cx.variant at h
-  rcases hl : cx.leOf E with _ | le'
-  · simp [hl] at h
-  · rcases hv : enumVariants cx.structs E with _ | vss
-    · simp [hl, hv] at h
-    · simp only [hl, hv] at h
-      rcases hV : vss[V]? with _ | tys'
-      · simp [hV] at h
-      · rcases hf : le'.fields[V]? with _ | wfs
-        · simp [hV, hf] at h
-        · simp only [hV, hf] at h
-          split at h
-          · rename_i hc
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
-            simp only [Bool.and_eq_true, beq_iff_eq] at hc
-            exact ⟨vss, wfs, rfl, rfl, hV, hf, hc.2⟩
-          · simp at h
 
 /-- The value `gep` and `enum.proj` give: the address moved by `off`. -/
 def shiftVal : H.Val → Nat → H.Val
