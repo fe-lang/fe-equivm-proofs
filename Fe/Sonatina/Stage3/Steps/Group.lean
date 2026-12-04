@@ -1,5 +1,8 @@
-import Fe.Sonatina.Stage3.Steps.Slice3a
+import Fe.Sonatina.Stage3.Steps.AdceNorm
+import Fe.Sonatina.Stage3.Steps.Merge
 import Fe.Sonatina.Stage3.Steps.Prune
+import Fe.Sonatina.Stage3.Steps.Slice3a
+import Fe.Sonatina.Stage3.Steps.Tunnel
 
 /-!
 # The split groups of passes (sidecar version 12)
@@ -14,20 +17,25 @@ each a group of the compiler's passes, are split into the passes they run:
 | `rawPasses` | 44 to 65 | `raw_memory_cleanup` | 22 (with `dead_alloca_trees` and `reuse_terminal_word_buffers` of their own) |
 
 A group is a list of steps, one per pass, in the order the compiler runs them (`Step`): what the pass changed, as it stood
-before it (`Changed`: the functions it lists, and, for `prune_funcs`, the functions it dropped), or why the reader could not
-say (`Slot.unread`).  `before cs h` is the object before the first pass, from the object `h` after the last (`check` takes
+before it (`Changed`: its sub-steps, `Sub`, each a kind (`adce`, `cfg_cleanup`, `sccp_fold`, ...) and the functions it lists as
+they stood before it, and, for `prune_funcs`, the functions the pass dropped), or why the reader could not say
+(`Slot.unread`).  `before cs h` is the object before the first pass, from the object `h` after the last (`check` takes
 each pass's checker, `PassCheck`, in the same order, and the object after the pass).
 
-**One checker per pass, a plug-in point per pass.**  `PassCheck` is a pass's name, its checker, the checker's soundness and
-globals-read statements, and its diagnostic.  Today every pass has `PassCheck.empty`: a pass that lists a function, or
-drops one, is refused with the pass's name (`why`); an unread step is refused with its reason.  To plug a checker in, define
-a `PassCheck` for the pass (its `check`, `sound`, `globalsRead` and `why` for the object after the pass and the step) and
-replace the entry of the pass's place in `constrefPasses`, `aggregatePasses` or `rawPasses`, as `checkObjLowerOf` was
-plugged into `Early.Front`: no theorem about a record changes, the soundness of the group is `check_sound`.  The kinds the
-reader expects (`S13Read.passKinds`) are the names of these entries.
+**One checker per pass, a checker per step kind.**  `PassCheck` is a pass's name, its checker, the checker's soundness and
+globals-read statements, and its diagnostic.  `PassCheck.ofSubs name scs prune` builds it from the checkers of the step kinds
+(`SubCheck`: an existing checker of H objects and its soundness theorem, no new proof): the pass is accepted if each of its
+steps is accepted by the checker of its kind, given the object after the step (the object after a step is the object before the
+next), and the functions it dropped by `Prune.checkUpdate` if `prune` (and none otherwise).  A step that lists no function is
+accepted.  A step of a kind with no checker is refused, with the kind as the reason, so a pass of covered and uncovered kinds
+accepts the covered steps and refuses at the first uncovered one (`why`); an unread step is refused with its reason.  The
+soundness of a pass is the transitivity of its steps' (`checkSteps_sound`), the soundness of a group is `check_sound`, and
+nothing about a record changes when a kind gets a checker: replace its entry in the pass's `ofSubs` and in no other place.  The
+passes the reader expects (`S13Read.passKinds`) are the names of the entries of `constrefPasses`, `aggregatePasses` and
+`rawPasses`.
 
-An empty step costs nothing in the kernel, as everywhere in the frame: `PassCheck.empty`'s checker never reads the
-object, so the object before a pass (`before`) is never built for a group whose steps are empty.
+An empty step costs nothing in the kernel, as everywhere in the frame: the checker of a pass whose steps list no function
+never reads the object, so the object before a pass (`before`) is never built for a group whose steps are empty.
 
 `Slot`, the step of a pass the reader may not have made an object of, and `GlobalsReadBoth` are `Early.Head`'s (they are
 defined here, with their namespace, because `Mem.lean` and `Early.lean` come before `EarlyHead.lean` and have groups).
@@ -59,22 +67,49 @@ namespace Fe.Sonatina.Stage3.Place.Group
 
 open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place.Early.Head
 
-/-- What one pass of a group changed in an object: the functions it lists (in the constructor section and in the runtime),
-    each as it stood before the pass, and the functions it dropped (`prune_funcs`), each as it stood before it. -/
-structure Changed where
+/-- One step of a pass: its kind (`adce`, `cfg_cleanup`, `sccp_fold`, `licm`, ..., or the pass's own) and the functions it
+    lists, in the constructor section and in the runtime, each as it stood before the step. -/
+structure Sub where
+  kind : String
   changed : Pre.Changed
+  deriving Repr, DecidableEq
+
+/-- What one pass of a group changed in an object: its steps, first step first, and the functions it dropped
+    (`prune_funcs`), each as it stood before it. -/
+structure Changed where
+  steps : List Sub
   dropped : Prune.Dropped
   deriving Repr, DecidableEq
 
-/-- The pass changed no function and dropped none. -/
-def Changed.isEmpty (c : Changed) : Bool := c.changed.isEmpty && c.dropped.isEmpty
+/-- The object before the first of the steps, from the object `h` after the last: a function a later step lists again is
+    put back first, so the object after a step is the object before the next. -/
+def subsBefore : List Sub → H.Object → H.Object
+  | [], h => h
+  | s :: ss, h => s.changed.before (subsBefore ss h)
 
-/-- The object before the pass, from the object `h` after it: the dropped functions added, the listed ones put back. -/
-def Changed.before (c : Changed) (h : H.Object) : H.Object := c.changed.before (c.dropped.before h)
+/-- No step lists a function and the pass dropped none. -/
+def Changed.isEmpty (c : Changed) : Bool := c.steps.all (·.changed.isEmpty) && c.dropped.isEmpty
+
+/-- The object before the pass, from the object `h` after it: the dropped functions added, the steps undone last first. -/
+def Changed.before (c : Changed) (h : H.Object) : H.Object := subsBefore c.steps (c.dropped.before h)
+
+theorem subsBefore_of_empty : ∀ {ss : List Sub}, ss.all (·.changed.isEmpty) = true → ∀ h : H.Object, subsBefore ss h = h
+  | [], _, _ => rfl
+  | s :: ss, hs, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at hs
+    simp only [subsBefore, subsBefore_of_empty hs.2, Pre.Changed.before_of_isEmpty hs.1]
 
 theorem Changed.before_of_isEmpty {c : Changed} (hc : c.isEmpty = true) (h : H.Object) : c.before h = h := by
   simp only [Changed.isEmpty, Bool.and_eq_true] at hc
-  simp only [Changed.before, Prune.Dropped.before_of_isEmpty hc.2, Pre.Changed.before_of_isEmpty hc.1]
+  simp only [Changed.before, Prune.Dropped.before_of_isEmpty hc.2, subsBefore_of_empty hc.1]
+
+/-- The code reads each global of `h`'s sections at its symbol, so it does those of `subsBefore ss h`: putting functions back
+    keeps the globals, struct types and symbols. -/
+theorem subsBefore_globalsRead (ss : List Sub) {h : H.Object} {rc ic : ByteArray} (hr : GlobalsReadBoth h rc ic) :
+    GlobalsReadBoth (subsBefore ss h) rc ic := by
+  induction ss with
+  | nil => exact hr
+  | cons s ss ih => exact ih
 
 /-- The step of a pass of a group. -/
 abbrev Step := Early.Head.Slot Changed
@@ -84,34 +119,126 @@ def emptyStep : Step → Bool
   | .step c => c.isEmpty
   | .unread _ => false
 
-theorem emptyStep_sound {h : H.Object} {c : Step} (hc : emptyStep c = true) :
-    ObjRefines (c.apply Changed.before h) h := by
-  cases c with
-  | step c =>
-    simp only [emptyStep] at hc
-    simp only [Early.Head.Slot.apply]
-    rw [Changed.before_of_isEmpty hc]
-    exact ObjRefines.refl h
-  | unread _ => simp [emptyStep] at hc
+/-! ## The checkers of the steps of a pass -/
 
-theorem emptyStep_globalsRead {h : H.Object} {c : Step} {rc ic : ByteArray} (hc : emptyStep c = true)
+/-- The checker of one kind of step of a pass, built from an existing checker of H objects: `check h c` is given the object
+    `h` after the step and the functions `c` the step lists, as they were before it (`ofUpdate`); its soundness, and the
+    diagnostic, `none` for an accepted step, else the section and the reason. -/
+structure SubCheck where
+  kind : String
+  check : H.Object → Pre.Changed → Bool
+  sound : ∀ {h : H.Object} {c : Pre.Changed}, check h c = true → ObjRefines (c.before h) h
+  why : H.Object → Pre.Changed → Option (String × String)
+
+/-- The checker of the step kind `kind` from a checker `check h init runtime` of the form of `AdceNorm.checkUpdate`: the object
+    after the step and the functions it lists in each section, with its soundness `sound`. -/
+def SubCheck.ofUpdate (kind : String) (check : H.Object → List HFunc → List HFunc → Bool)
+    (sound : ∀ {h : H.Object} {i r : List HFunc}, check h i r = true →
+      ObjRefines ⟨h.init.update i, h.runtime.update r⟩ h)
+    (why : H.Object → List HFunc → List HFunc → Option (String × String)) : SubCheck where
+  kind := kind
+  check h c := check h c.init c.runtime
+  sound hc := by
+    rw [Pre.Changed.before_eq]
+    exact sound hc
+  why h c := why h c.init c.runtime
+
+/-- The step kind `kind` is accepted when either of two checkers accepts it (the diagnostic is the first's). -/
+def SubCheck.orElse (kind : String) (a b : SubCheck) : SubCheck where
+  kind := kind
+  check h c := a.check h c || b.check h c
+  sound {h c} hc := by
+    rcases Bool.or_eq_true_iff.1 hc with hc | hc
+    · exact a.sound hc
+    · exact b.sound hc
+  why h c := a.why h c
+
+/-- A step is accepted when it lists no function, or the checker for its kind accepts it (a kind with no checker is
+    refused), given the object after the step. -/
+def stepOk (scs : List SubCheck) (s : Sub) (h : H.Object) : Bool :=
+  s.changed.isEmpty ||
+    match scs.find? (·.kind == s.kind) with
+    | some sc => sc.check h s.changed
+    | none => false
+
+/-- Every step is accepted, `h` being the object after the last: the object after a step is the object before the next. -/
+def checkSteps (scs : List SubCheck) : List Sub → H.Object → Bool
+  | [], _ => true
+  | s :: ss, h => stepOk scs s (subsBefore ss h) && checkSteps scs ss h
+
+theorem checkSteps_sound (scs : List SubCheck) : ∀ {ss : List Sub} {h : H.Object},
+    checkSteps scs ss h = true → ObjRefines (subsBefore ss h) h
+  | [], h, _ => ObjRefines.refl h
+  | s :: ss, h, hc => by
+    simp only [checkSteps, Bool.and_eq_true] at hc
+    cases hs : s.changed.isEmpty with
+    | true =>
+      show ObjRefines (s.changed.before (subsBefore ss h)) h
+      rw [Pre.Changed.before_of_isEmpty hs]
+      exact checkSteps_sound scs hc.2
+    | false =>
+      cases hf : scs.find? (·.kind == s.kind) with
+      | none => simp [stepOk, hs, hf] at hc
+      | some sc =>
+        simp only [stepOk, hs, hf, Bool.false_or] at hc
+        exact (sc.sound hc.1).trans (checkSteps_sound scs hc.2)
+
+/-- The function the step lists first, with its section (the diagnostic of a kind with no checker). -/
+def Sub.first (s : Sub) : String × String :=
+  match s.changed.init.head?, s.changed.runtime.head? with
+  | some f, _ => ("init", f.name)
+  | none, some f => ("runtime", f.name)
+  | none, none => ("", "")
+
+/-- Why the steps are refused: the first step, in order, that is refused: its kind, the section and the reason. -/
+def whySteps (scs : List SubCheck) : List Sub → H.Object → Option (String × String × String)
+  | [], _ => none
+  | s :: ss, h =>
+    (if s.changed.isEmpty then none else
+      match scs.find? (·.kind == s.kind) with
+      | some sc => (sc.why (subsBefore ss h) s.changed).map fun (sec, r) => (s.kind, sec, r)
+      | none => some (s.kind, s.first.1, s!"{s.first.2}: no checker for the step kind {s.kind}")) <|>
+      whySteps scs ss h
+
+/-- The dropped functions of a pass: accepted by `Prune.checkUpdate` for a pass that prunes, and none otherwise. -/
+def dropOk (prune : Bool) (h : H.Object) (d : Prune.Dropped) : Bool :=
+  if prune then Prune.checkUpdate h d else d.isEmpty
+
+theorem dropOk_sound {prune : Bool} {h : H.Object} {d : Prune.Dropped} (hd : dropOk prune h d = true) :
+    ObjRefines (d.before h) h := by
+  cases prune with
+  | true => exact Prune.checkUpdate_sound hd
+  | false =>
+    rw [Prune.Dropped.before_of_isEmpty hd]
+    exact ObjRefines.refl h
+
+/-- The step of a pass is accepted: its dropped functions (`dropOk`) and each of its steps by the checker of its kind. -/
+def subsCheck (scs : List SubCheck) (prune : Bool) (h : H.Object) : Step → Bool
+  | .step c => dropOk prune h c.dropped && checkSteps scs c.steps (c.dropped.before h)
+  | .unread _ => false
+
+theorem subsCheck_sound {scs : List SubCheck} {prune : Bool} {h : H.Object} {c : Step}
+    (hc : subsCheck scs prune h c = true) : ObjRefines (c.apply Changed.before h) h := by
+  cases c with
+  | unread _ => simp [subsCheck] at hc
+  | step c =>
+    simp only [subsCheck, Bool.and_eq_true] at hc
+    exact (checkSteps_sound scs hc.2).trans (dropOk_sound hc.1)
+
+theorem subsCheck_globalsRead {h : H.Object} {c : Step} {rc ic : ByteArray}
     (hr : GlobalsReadBoth h rc ic) : GlobalsReadBoth (c.apply Changed.before h) rc ic := by
   cases c with
-  | step c =>
-    simp only [emptyStep] at hc
-    simp only [Early.Head.Slot.apply]
-    rw [Changed.before_of_isEmpty hc]
-    exact hr
-  | unread _ => simp [emptyStep] at hc
+  | unread _ => exact hr
+  | step c => exact subsBefore_globalsRead c.steps hr
 
-/-- Why `emptyStep` refuses a step of the pass `name`: the pass, the section and the reason. -/
-def whyEmpty (name : String) : Step → Option (String × String × String)
-  | .step c =>
-    (c.changed.init.head?.map fun f => (name, "init", s!"{f.name}: a function the pass changed (the step is accepted only if empty)")) <|>
-      (c.changed.runtime.head?.map fun f => (name, "runtime", s!"{f.name}: a function the pass changed (the step is accepted only if empty)")) <|>
-      (c.dropped.init.head?.map fun f => (name, "init", s!"{f.name}: a function the pass dropped (the step is accepted only if empty)")) <|>
-      (c.dropped.runtime.head?.map fun f => (name, "runtime", s!"{f.name}: a function the pass dropped (the step is accepted only if empty)"))
+/-- Why `subsCheck` refuses a step of the pass `name`: the pass, the section and the reason (`<step kind>: <function>: ...`). -/
+def subsWhy (name : String) (scs : List SubCheck) (prune : Bool) (h : H.Object) : Step → Option (String × String × String)
   | .unread r => some (name, "", r)
+  | .step c =>
+    ((if prune then (Prune.whyUpdate h c.dropped).map fun (sec, r) => (name, sec, s!"dropped: {r}")
+      else (c.dropped.init.head?.map fun f => (name, "init", s!"dropped: {f.name}: the pass drops no function")) <|>
+        (c.dropped.runtime.head?.map fun f => (name, "runtime", s!"dropped: {f.name}: the pass drops no function"))) <|>
+      (whySteps scs c.steps (c.dropped.before h)).map fun (k, sec, r) => (name, sec, s!"{k}: {r}"))
 
 /-- The checker of one pass of a group, with what the frame needs of it: the pass's `name`; `check h c`, given the
     object `h` after the pass and the pass's step; its soundness (the object before the pass refines the object after
@@ -125,13 +252,19 @@ structure PassCheck where
     GlobalsReadBoth h rc ic → GlobalsReadBoth (c.apply Changed.before h) rc ic
   why : H.Object → Step → Option (String × String × String)
 
-/-- The checker of a pass that has none yet: the step must list no function and drop none.  The object is not read. -/
-def PassCheck.empty (name : String) : PassCheck where
+/-- The checker of a pass from the checkers of its step kinds `scs`: a step of a kind that has none is refused, with the kind
+    as the reason; `prune` says that the pass may drop functions (`Prune.checkUpdate`).  Soundness is the transitivity of the
+    steps' (`checkSteps_sound`). -/
+def PassCheck.ofSubs (name : String) (scs : List SubCheck) (prune : Bool := false) : PassCheck where
   name := name
-  check _ c := emptyStep c
-  sound hc := emptyStep_sound hc
-  globalsRead hc hr := emptyStep_globalsRead hc hr
-  why _ c := whyEmpty name c
+  check h c := subsCheck scs prune h c
+  sound hc := subsCheck_sound hc
+  globalsRead _ hr := subsCheck_globalsRead hr
+  why h c := subsWhy name scs prune h c
+
+/-- The checker of a pass that has none yet: a step that lists a function is refused, with its kind as the reason.  The
+    object is not read when the pass lists nothing. -/
+def PassCheck.empty (name : String) : PassCheck := PassCheck.ofSubs name []
 
 /-- The object before the first pass of a group, from the object `h` after the last: the steps are in the order the
     compiler runs them, and the object after a pass is the object before the next. -/
@@ -189,17 +322,17 @@ theorem globalsRead_before (cs : List Step) {h : H.Object} {rc ic : ByteArray} (
   | nil => exact hr
   | cons c cs ih =>
     cases c with
-    | step c => exact ih
+    | step c => exact subsBefore_globalsRead c.steps ih
     | unread _ => exact ih
 
 /-- A record of the group `pcs` in which no pass changed or dropped a function (a step for each pass). -/
-def empty (pcs : List PassCheck) : List Step := pcs.map fun _ => .step ⟨⟨[], []⟩, ⟨[], []⟩⟩
+def empty (pcs : List PassCheck) : List Step := pcs.map fun _ => .step ⟨[], ⟨[], []⟩⟩
 
 /-! ## Why a group is refused (a diagnostic) -/
 
 /-- Why each pass of a group is refused, in the order the compiler runs them, given the object `h` after the last: for a
-    refused pass its name, the section and the reason, `none` for an accepted one.  A record with another number of steps
-    than the group has passes has one entry, saying so. -/
+    refused pass its name, the section and the reason (`<step kind>: <function>: ...`), `none` for an accepted one.  A record
+    with another number of steps than the group has passes has one entry, saying so. -/
 def verdicts : List PassCheck → List Step → H.Object → List (Option (String × String × String))
   | pc :: pcs, c :: cs, h => pc.why (before cs h) c :: verdicts pcs cs h
   | [], [], _ => []
@@ -209,34 +342,122 @@ def verdicts : List PassCheck → List Step → H.Object → List (Option (Strin
 def why (pcs : List PassCheck) (cs : List Step) (h : H.Object) : Option (String × String × String) :=
   (verdicts pcs cs h).findSome? id
 
+/-! ## The checkers of the step kinds
+
+Each is an existing checker of H objects with its soundness theorem, no new proof: the dead code elimination (`AdceNorm`:
+dead statements, phis and `alloca`s, collapsed branches, empty blocks), the removal of empty blocks (`Tunnel`) and the
+merging of blocks and removal of forwarding blocks (`Merge`). -/
+
+/-- The first function of `pre` that `S'` does not have, or whose pair a pair checker refuses (`whyFunc structs f f'`), with the
+    function's name and the reason. -/
+def whyPairs (whyFunc : List (String × List Ty) → HFunc → HFunc → Option String) (S' : HSection) (pre : List HFunc) :
+    Option String :=
+  pre.findSome? fun f => match S'.module.func? f.name with
+    | none => some s!"{f.name}: not in the object after the step"
+    | some f' =>
+      if decide (f' = f) then none else (whyFunc S'.module.structs f f').map fun d => s!"{f.name}: {d}"
+
+/-- The section and the reason `whyPairs` gives for the first section refused. -/
+def whyBoth (whyFunc : List (String × List Ty) → HFunc → HFunc → Option String) (h : H.Object) (init runtime : List HFunc) :
+    Option (String × String) :=
+  ((whyPairs whyFunc h.init init).map ("init", ·)) <|> ((whyPairs whyFunc h.runtime runtime).map ("runtime", ·))
+
+/-- A step kind checked by `AdceNorm.checkUpdate`. -/
+def adceAs (kind : String) : SubCheck :=
+  .ofUpdate kind AdceNorm.checkUpdate AdceNorm.checkUpdate_sound (whyBoth AdceNorm.whyFunc)
+
+/-- A step kind checked by `Tunnel.checkUpdate`. -/
+def tunnelAs (kind : String) : SubCheck :=
+  .ofUpdate kind Tunnel.checkUpdate Tunnel.checkUpdate_sound Tunnel.whyUpdate
+
+/-- A step kind checked by `Merge.checkUpdate`. -/
+def mergeAs (kind : String) : SubCheck :=
+  .ofUpdate kind Merge.checkUpdate Merge.checkUpdate_sound Merge.whyUpdate
+
 /-! ## The groups and their checkers
 
-One entry per pass, in the order of the places: the plug-in point.  An entry that is not `PassCheck.empty` is a pass with a
-checker; the step kinds an existing checker covers unchanged (a `cfg_cleanup` slot: `Merge`, the dead-code and `prune_funcs`
-slots: `AdceNorm`, `Prune`) are listed in `s3/v12-reader/HANDOFF.md`, and are not plugged in here. -/
+One entry per pass, in the order of the places: the plug-in point.  A pass is its name, the checkers of the kinds of its
+steps (`PassCheck.ofSubs`; `PassCheck.empty` when it has none) and, for `prune_funcs`, `prune := true`.  The kinds each
+existing checker covers are those the census of `scripts/GroupCensus.lean` found it accepts (`s3/groups1/HANDOFF.md`):
+
+| step kind | checker | passes |
+|---|---|---|
+| `adce` | `AdceNorm` | the `sccp` passes |
+| `aggregate_scalarize` | `AdceNorm` | `aggregate_scalarize` |
+| `cfg_cleanup` | `Merge` | every `cfg_cleanup` pass, and the step of `sccp` and `licm` |
+| `mem_adce`, `mem_cfg_cleanup` | `AdceNorm`, `Merge` | `dead_alloca_trees` |
+| the functions `prune_funcs` drops | `Prune` | the two `prune_funcs` |
+
+A step of another kind is refused with its kind as the reason (`<kind>: <function>: no checker for the step kind <kind>`),
+and a pass with steps of covered and uncovered kinds accepts the covered ones and refuses at the first uncovered one. -/
+
+/-- `sccp`: the dead code its propagation leaves (`adce`, `AdceNorm`) and the empty blocks (`cfg_cleanup`, `Merge`); its
+    `sccp_prune` and `sccp_fold` have no checker. -/
+def sccpPass : PassCheck := .ofSubs "sccp" [adceAs "adce", mergeAs "cfg_cleanup"]
+
+/-- `cfg_cleanup`: the removal and merging of blocks (`Merge`). -/
+def cfgCleanupPass : PassCheck := .ofSubs "cfg_cleanup" [mergeAs "cfg_cleanup"]
+
+/-- `prune_funcs`: it drops the functions nothing reaches (`Prune`), and lists none. -/
+def prunePass : PassCheck := .ofSubs "prune_funcs" [] (prune := true)
 
 /-- The passes of the constref group, places 0 to 5: the specialization, and the passes that clean up after it (they run
     only if it cloned a function). -/
 def constrefPasses : List PassCheck :=
-  [.empty "constref_specialize", .empty "dead_arg_elim", .empty "prune_funcs", .empty "sccp", .empty "cfg_cleanup",
-    .empty "prune_funcs"]
+  [.empty "constref_specialize",
+    .empty "dead_arg_elim",
+    prunePass,
+    sccpPass,
+    cfgCleanupPass,
+    prunePass]
 
 /-- The passes of the aggregate cleanup, places 19 to 39. -/
 def aggregatePasses : List PassCheck :=
-  [.empty "cfg_cleanup", .empty "aggregate_combine", .empty "aggregate_scalarize", .empty "cfg_cleanup",
-    .empty "scalar_canonicalize", .empty "known_bits_simplify", .empty "sccp", .empty "cfg_cleanup",
-    .empty "uniform_const_arg", .empty "dead_arg_elim", .empty "forwarded_ret_elim", .empty "dead_ret_elim",
-    .empty "dead_arg_elim", .empty "cfg_cleanup", .empty "branch_canonicalize", .empty "load_store",
-    .empty "scalar_canonicalize", .empty "known_bits_simplify", .empty "sccp", .empty "branch_canonicalize",
-    .empty "cfg_cleanup"]
+  [cfgCleanupPass,
+    .empty "aggregate_combine",
+    .ofSubs "aggregate_scalarize" [adceAs "aggregate_scalarize"],
+    cfgCleanupPass,
+    .empty "scalar_canonicalize",
+    .empty "known_bits_simplify",
+    sccpPass,
+    cfgCleanupPass,
+    .empty "uniform_const_arg",
+    .empty "dead_arg_elim",
+    .empty "forwarded_ret_elim",
+    .empty "dead_ret_elim",
+    .empty "dead_arg_elim",
+    cfgCleanupPass,
+    .empty "branch_canonicalize",
+    .empty "load_store",
+    .empty "scalar_canonicalize",
+    .empty "known_bits_simplify",
+    sccpPass,
+    .empty "branch_canonicalize",
+    cfgCleanupPass]
 
 /-- The passes of the raw memory cleanup, places 44 to 65, `dead_alloca_trees` and `reuse_terminal_word_buffers` among them. -/
 def rawPasses : List PassCheck :=
-  [.empty "cfg_cleanup", .empty "branch_canonicalize", .empty "scalar_canonicalize", .empty "gvn", .empty "licm",
-    .empty "cfg_cleanup", .empty "branch_canonicalize", .empty "load_store", .empty "checked_arith_elim",
-    .empty "merge_index_checks", .empty "range_branch_simplify", .empty "sccp", .empty "loop_strength_reduce",
-    .empty "scalar_canonicalize", .empty "load_store", .empty "sccp", .empty "branch_canonicalize",
-    .empty "cfg_cleanup", .empty "dead_alloca_trees", .empty "reuse_terminal_word_buffers", .empty "sccp",
+  [cfgCleanupPass,
+    .empty "branch_canonicalize",
+    .empty "scalar_canonicalize",
+    .empty "gvn",
+    .ofSubs "licm" [mergeAs "cfg_cleanup"],
+    cfgCleanupPass,
+    .empty "branch_canonicalize",
+    .empty "load_store",
+    .empty "checked_arith_elim",
+    .empty "merge_index_checks",
+    .empty "range_branch_simplify",
+    sccpPass,
+    .empty "loop_strength_reduce",
+    .empty "scalar_canonicalize",
+    .empty "load_store",
+    sccpPass,
+    .empty "branch_canonicalize",
+    cfgCleanupPass,
+    .ofSubs "dead_alloca_trees" [adceAs "mem_adce", mergeAs "mem_cfg_cleanup"],
+    .empty "reuse_terminal_word_buffers",
+    sccpPass,
     .empty "load_store"]
 
 end Fe.Sonatina.Stage3.Place.Group
