@@ -621,10 +621,11 @@ where
 /-- The blocks, one after the other, each one's windows from the state the blocks before it left. -/
 def walkBlocks (fx : Fx) : St → List (HBlock × HBlock) → Except String St
   | st, [] => pure st
-  | st, (b, b') :: rest => do
-    let (st1, bo) ← walkBody fx { st with lin := [] } b.body b'.body
-    unless bo.isEmpty do throw s!"block{b.id}: the output has statements no window explains"
-    walkBlocks fx st1 rest
+  | st, (b, b') :: rest =>
+    match walkBody fx { st with lin := [] } b.body b'.body with
+    | .error e => .error e
+    | .ok (st1, bo) =>
+      if bo.isEmpty then walkBlocks fx st1 rest else throw s!"block{b.id}: the output has statements no window explains"
 
 /-- The phis and terminators of each block pair equal the input's with the loads renamed. -/
 def checkEnds (st : St) : List (HBlock × HBlock) → Except String Unit
