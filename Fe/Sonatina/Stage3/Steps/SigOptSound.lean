@@ -12,19 +12,6 @@ namespace Fe.Sonatina.Stage3.Place.SigOpt
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.DefinedH
 
-theorem lookup_mem_key {α β : Type} [BEq α] [LawfulBEq α] :
-    ∀ {l : List (α × β)} {a : α} {b : β}, l.lookup a = some b → (a, b) ∈ l
-  | [], _, _, h => by simp [List.lookup] at h
-  | (a', b') :: l, a, b, h => by
-    simp only [List.lookup] at h
-    split at h
-    · next hh =>
-      cases h
-      have := eq_of_beq hh
-      subst this
-      exact List.mem_cons_self ..
-    · exact List.mem_cons_of_mem _ (lookup_mem_key h)
-
 section sound
 
 variable {c : H.Ctx} {I : ExecutionEnv} {P : Plans}
