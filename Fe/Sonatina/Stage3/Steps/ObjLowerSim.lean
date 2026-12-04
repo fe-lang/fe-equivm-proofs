@@ -559,10 +559,15 @@ theorem body_sim {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f 
 /-- A statement the checker does not look into names no reference and no enum. -/
 theorem involved_false {cx : Cx} {s : HStmt} (h : cx.involved s = false) :
     (∀ d ∈ s.dsts, cx.refTy d.2 = false) ∧ (∀ o ∈ s.inst.ops, cx.refOp o = false) ∧
-      (∀ T ∈ s.inst.tys, cx.refTy T = false) ∧ s.inst.isConst = false := by
+      ∀ T ∈ s.inst.tys, cx.refTy T = false := by
   simp only [Cx.involved, Bool.or_eq_false_iff, List.any_eq_false, Bool.not_eq_true] at h
   exact ⟨fun d hd => by simpa using h.1.1.1 d hd, fun o ho => by simpa using h.1.1.2 o ho,
-    fun T hT => by simpa using h.1.2 T hT, h.2⟩
+    fun T hT => by simpa using h.1.2 T hT⟩
+
+/-- A statement the checker does not look into reads no constant data. -/
+theorem involved_isConst {cx : Cx} {s : HStmt} (h : cx.involved s = false) : s.inst.isConst = false := by
+  simp only [Cx.involved, Bool.or_eq_false_iff] at h
+  exact h.2
 
 /-- The statements `refStmtOk` accepts: a call, a `select`, an `agg.make` of an aggregate with no reference, an
     `extract_value` of one. -/
