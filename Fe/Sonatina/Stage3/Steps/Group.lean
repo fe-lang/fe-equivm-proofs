@@ -1,5 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.AdceNorm
 import Fe.Sonatina.Stage3.Steps.AggAlias
+import Fe.Sonatina.Stage3.Steps.AggSplit
 import Fe.Sonatina.Stage3.Steps.BrCanon
 import Fe.Sonatina.Stage3.Steps.Clone
 import Fe.Sonatina.Stage3.Steps.ConstRef
@@ -412,9 +413,10 @@ def kbAliasAs (kind : String) : SubCheck :=
     (fun rc ic {_ _ _} hc => KbAlias.checkUpdate_soundIf rc ic hc)
     (whyBoth fun structs globals => KbAlias.whyFunc structs globals [])
 
-/-- A step kind checked by `AggAlias.checkUpdate` (`aggregate_combine`: an `extract_value` of an `agg.make` is the field). -/
+/-- A step kind checked by `AggSplit.checkUpdate` (`aggregate_combine`: an `extract_value` of an `agg.make` is the field; an aggregate
+    phi of makes is split into a phi per field). -/
 def aggAliasAs (kind : String) : SubCheck :=
-  .ofUpdate kind AggAlias.checkUpdate AggAlias.checkUpdate_sound (whyBoth AggAlias.whyFunc)
+  .ofUpdate kind AggSplit.checkUpdate AggSplit.checkUpdate_sound (whyBoth AggSplit.whyBoth)
 
 /-- A step kind checked by `BrCanon.checkUpdate`. -/
 def brCanonAs (kind : String) : SubCheck :=
