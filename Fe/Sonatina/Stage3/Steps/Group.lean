@@ -5,6 +5,7 @@ import Fe.Sonatina.Stage3.Steps.KbAlias
 import Fe.Sonatina.Stage3.Steps.Merge
 import Fe.Sonatina.Stage3.Steps.Prune
 import Fe.Sonatina.Stage3.Steps.ReuseWord
+import Fe.Sonatina.Stage3.Steps.SigOptSound
 import Fe.Sonatina.Stage3.Steps.Slice3a
 import Fe.Sonatina.Stage3.Steps.Tunnel
 import Fe.Sonatina.Stage3.Steps.TrivPhi
@@ -400,6 +401,11 @@ def kbAliasAs (kind : String) : SubCheck :=
 def brCanonAs (kind : String) : SubCheck :=
   .ofUpdate kind BrCanon.checkUpdate BrCanon.checkUpdate_sound BrCanon.whyUpdate
 
+/-- A step kind checked by `SigOpt.checkUpdate` (`uniform_const_arg`, `dead_arg_elim`, `dead_ret_elim`: the signatures of functions and
+    the calls of them change together). -/
+def sigOptAs (kind : String) : SubCheck :=
+  .ofUpdate kind SigOpt.checkUpdate SigOpt.checkUpdate_sound SigOpt.whyUpdate
+
 /-- A step kind checked by `GepFold.checkUpdate` (`sccp_fold`: a `gep` with zero indices becomes a `bitcast` of its base). -/
 def gepFoldAs (kind : String) : SubCheck :=
   .ofUpdate kind GepFold.checkUpdate GepFold.checkUpdate_sound (whyBoth fun structs _ => GepFold.whyFunc structs)
@@ -437,6 +443,8 @@ existing checker covers are those the census of `scripts/GroupCensus.lean` found
 | `known_bits_simplify` | `KbAlias` (the identities `or x 0`, `xor x 0`) | the two `known_bits_simplify` |
 | `sccp_fold` | `GepFold` (a `gep` with zero indices to a `bitcast`; no other fold) | the `sccp` passes |
 | `branch_canonicalize` | `BrCanon` (`ne` to `eq`, `ne x 0` to `is_zero x`, `eq x 1.i1` to `x`) | every `branch_canonicalize` |
+| `dead_arg_elim`, `uniform_const_arg`, `dead_ret_elim` | `SigOpt` (a parameter or result lane dropped, an immediate put in the body, with the calls) | every pass of these names |
+| `forwarded_ret_elim` | `SigOpt`, which refuses a forwarded lane | the pass |
 | `cfg_cleanup` | `Merge`, or `TrivPhi` (trivial phis) | every `cfg_cleanup` pass, and the step of `sccp` and `licm` |
 | `mem_adce`, `mem_cfg_cleanup` | `AdceNorm`, `Merge` | `dead_alloca_trees` |
 | `load_store` | `AdceNorm` | the last `load_store` of the raw cleanup (place 65): the dead `evm_malloc`s it removes |
@@ -454,6 +462,9 @@ def sccpPass : PassCheck := .ofSubs "sccp" [adceAs "adce", cleanupAs "cfg_cleanu
 /-- `branch_canonicalize`: the condition of a `br` rewritten (`BrCanon`). -/
 def brCanonPass : PassCheck := .ofSubs "branch_canonicalize" [brCanonAs "branch_canonicalize"]
 
+/-- A pass that changes signatures (`dead_arg_elim`, `uniform_const_arg`, `dead_ret_elim`; `SigOpt`: a lane a pass forwards is refused). -/
+def sigOptPass (name : String) : PassCheck := .ofSubs name [sigOptAs name]
+
 /-- `cfg_cleanup`: the removal and merging of blocks (`Merge`). -/
 def cfgCleanupPass : PassCheck := .ofSubs "cfg_cleanup" [cleanupAs "cfg_cleanup"]
 
@@ -464,7 +475,7 @@ def prunePass : PassCheck := .ofSubs "prune_funcs" [] (prune := true)
     only if it cloned a function). -/
 def constrefPasses : List PassCheck :=
   [.empty "constref_specialize",
-    .empty "dead_arg_elim",
+    sigOptPass "dead_arg_elim",
     prunePass,
     sccpPass,
     cfgCleanupPass,
@@ -480,11 +491,11 @@ def aggregatePasses : List PassCheck :=
     .ofSubs "known_bits_simplify" [kbAliasAs "known_bits_simplify"],
     sccpPass,
     cfgCleanupPass,
-    .empty "uniform_const_arg",
-    .empty "dead_arg_elim",
-    .empty "forwarded_ret_elim",
-    .empty "dead_ret_elim",
-    .empty "dead_arg_elim",
+    sigOptPass "uniform_const_arg",
+    sigOptPass "dead_arg_elim",
+    sigOptPass "forwarded_ret_elim",
+    sigOptPass "dead_ret_elim",
+    sigOptPass "dead_arg_elim",
     cfgCleanupPass,
     brCanonPass,
     .empty "load_store",
