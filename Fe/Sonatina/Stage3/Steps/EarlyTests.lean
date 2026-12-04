@@ -368,10 +368,16 @@ another kind refuses it, with the kind as the reason, even if covered steps come
     unless p == "dead_alloca_trees" && (r.splitOn "dead_slots: main: no checker for the step kind dead_slots").length > 1 do
       fail s!"dead_alloca_trees: dead_slots: `{p}`, `{r}`"
   | none => fail "dead_alloca_trees: dead_slots accepted"
-  -- the word terminals' pass is not plugged in (`reuse_terminal_word_buffers`, the twentieth)
-  match Group.why rawPcs ((Group.empty rawPcs).set 19 (.step ⟨[⟨"reuse_terminal_word_buffers", l m1⟩], ⟨[], []⟩⟩)) (objOf m1) with
-  | some (p, _, _) => unless p == "reuse_terminal_word_buffers" do fail s!"reuse_terminal_word_buffers: `{p}`"
-  | none => fail "reuse_terminal_word_buffers accepted"
+  -- the word terminals' pass (`reuse_terminal_word_buffers`, the twentieth) has `ReuseWord`'s checker: it accepts a function as it is,
+  -- and refuses one that is not the pass's rewrite (`m3` is not `m1` with a pair replaced)
+  let atReuse (ss : List Group.Sub) : List Group.Step := (Group.empty rawPcs).set 19 (.step ⟨ss, ⟨[], []⟩⟩)
+  unless Group.check rawPcs (atReuse [⟨"reuse_terminal_word_buffers", l m1⟩]) (objOf m1) do
+    fail "reuse_terminal_word_buffers: a function as it is"
+  match Group.why rawPcs (atReuse [⟨"reuse_terminal_word_buffers", l m3⟩]) (objOf m1) with
+  | some (p, _, r) =>
+    unless p == "reuse_terminal_word_buffers" && (r.splitOn "main: ").length > 1 do
+      fail s!"reuse_terminal_word_buffers: a changed function: `{p}`, `{r}`"
+  | none => fail "reuse_terminal_word_buffers: a changed function is accepted"
 
 /- `checkFuncsOf` compares the texts the early record composes to with the object. -/
 #eval show IO Unit from do

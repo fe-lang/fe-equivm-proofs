@@ -23,9 +23,9 @@ def mapRuntime (h : H.Object) (g : HFunc → HFunc) : H.Object :=
   { h with runtime := { h.runtime with module := { h.runtime.module with funcs := h.runtime.module.funcs.map g } } }
 
 /-- The step with `g` applied to each function it lists in the runtime section. -/
-def mapStep (c : Early.Head.Slot Group.Changed) (g : HFunc → HFunc) : Early.Head.Slot Group.Changed :=
+def mapStep (c : Group.Step) (g : HFunc → HFunc) : Group.Step :=
   match c with
-  | .step c => .step { c with changed := { c.changed with runtime := c.changed.runtime.map g } }
+  | .step c => .step { c with steps := c.steps.map fun s => { s with changed := { s.changed with runtime := s.changed.runtime.map g } } }
   | .unread r => .unread r
 
 /-- A block that ends in a word terminal. -/
@@ -45,11 +45,18 @@ def fail {α : Type} (msg : String) : IO α := throw (IO.userError msg)
     -- the object after the pass, from the object after the raw cleanup
     let hAfter := Group.before (steps.drop 20) (r.before h)
     let .step c := step | fail s!"{name}: unread"
-    unless checkUpdate hAfter c.changed.init c.changed.runtime do
-      fail s!"{name}: the step is refused: {whyUpdate hAfter c.changed.init c.changed.runtime}"
-    unless (whyUpdate hAfter c.changed.init c.changed.runtime).isNone do fail s!"{name}: why of the accepted step"
+    let [sub] := c.steps | fail s!"{name}: {c.steps.length} sub-steps"
+    unless sub.kind == "reuse_terminal_word_buffers" do fail s!"{name}: the kind of the step"
+    -- the plugged-in checker of the pass (the twentieth of the raw cleanup), and the step checker under it
+    let pc := (Group.rawPasses.getD 19 (.empty "none"))
+    unless pc.name == "reuse_terminal_word_buffers" do fail "the name"
+    unless pc.check hAfter step do fail s!"{name}: the step is refused: {pc.why hAfter step}"
+    unless (pc.why hAfter step).isNone do fail s!"{name}: why of the accepted step"
+    unless checkUpdate hAfter sub.changed.init sub.changed.runtime do
+      fail s!"{name}: the step is refused: {whyUpdate hAfter sub.changed.init sub.changed.runtime}"
+    unless (whyUpdate hAfter sub.changed.init sub.changed.runtime).isNone do fail s!"{name}: why of the accepted step"
     -- the step lists a function with a word terminal, which the input has as the pair
-    let some fb := c.changed.runtime.head? | fail s!"{name}: no function"
+    let some fb := sub.changed.runtime.head? | fail s!"{name}: no function"
     unless fb.blocks.any (fun b => !isWordBlock b && b.body.any (fun s => s.inst matches .base (.mstore ..))) do
       fail s!"{name}: the input has no store"
     let fa := (hAfter.runtime.module.func? fb.name).getD fb
@@ -57,13 +64,16 @@ def fail {α : Type} (msg : String) : IO α := throw (IO.userError msg)
     unless fa.blocks.any isWordBlock do fail s!"{name}: the output has no word terminal"
     unless fa.blocks.any (fun b => match b.term with | .returnWord _ => isRet | .revertBareWord _ => !isRet | _ => false) do
       fail s!"{name}: the word terminal is not the expected one"
-    -- the empty step is accepted
+    -- the empty step is accepted, a step of another kind is refused with its kind, a dropped function and an unread step too
     unless checkUpdate hAfter [] [] do fail "the empty step"
+    unless pc.check hAfter (.step ⟨[], ⟨[], []⟩⟩) do fail "the empty pass"
+    unless !pc.check hAfter (.step ⟨[⟨"other", sub.changed⟩], ⟨[], []⟩⟩) do fail "a step of another kind"
+    unless !pc.check hAfter (.step ⟨[], ⟨[], [fb]⟩⟩) do fail "a dropped function"
+    unless !pc.check hAfter (.unread "x") do fail "an unread step"
     -- mutants of the input function: each is refused
-    let refused (what : String) (c' : Early.Head.Slot Group.Changed) (h' : H.Object := hAfter) : IO Unit := do
-      let .step c' := c' | fail "unread"
-      if checkUpdate h' c'.changed.init c'.changed.runtime then fail s!"{name}: {what}: accepted"
-      if (whyUpdate h' c'.changed.init c'.changed.runtime).isNone then fail s!"{name}: {what}: no reason"
+    let refused (what : String) (c' : Group.Step) (h' : H.Object := hAfter) : IO Unit := do
+      if pc.check h' c' then fail s!"{name}: {what}: accepted"
+      if (pc.why h' c').isNone then fail s!"{name}: {what}: no reason"
     let editStore (g : HStmt → HStmt) (b : HBlock) : HBlock :=
       if b.term matches .base (.evmReturn ..) | .base (.evmRevert ..) then
         { b with body := b.body.map fun s => if s.inst matches .base (.mstore ..) then g s else s }

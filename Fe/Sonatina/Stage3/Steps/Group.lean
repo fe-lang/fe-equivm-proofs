@@ -1,6 +1,7 @@
 import Fe.Sonatina.Stage3.Steps.AdceNorm
 import Fe.Sonatina.Stage3.Steps.Merge
 import Fe.Sonatina.Stage3.Steps.Prune
+import Fe.Sonatina.Stage3.Steps.ReuseWord
 import Fe.Sonatina.Stage3.Steps.Slice3a
 import Fe.Sonatina.Stage3.Steps.Tunnel
 
@@ -374,6 +375,11 @@ def tunnelAs (kind : String) : SubCheck :=
 def mergeAs (kind : String) : SubCheck :=
   .ofUpdate kind Merge.checkUpdate Merge.checkUpdate_sound Merge.whyUpdate
 
+/-- A step kind checked by `ReuseWord.checkUpdate` (`reuse_terminal_word_buffers`: a stored word returned or reverted becomes a
+    word terminal). -/
+def reuseAs (kind : String) : SubCheck :=
+  .ofUpdate kind ReuseWord.checkUpdate ReuseWord.checkUpdate_sound ReuseWord.whyUpdate
+
 /-! ## The groups and their checkers
 
 One entry per pass, in the order of the places: the plug-in point.  A pass is its name, the checkers of the kinds of its
@@ -387,6 +393,7 @@ existing checker covers are those the census of `scripts/GroupCensus.lean` found
 | `cfg_cleanup` | `Merge` | every `cfg_cleanup` pass, and the step of `sccp` and `licm` |
 | `mem_adce`, `mem_cfg_cleanup` | `AdceNorm`, `Merge` | `dead_alloca_trees` |
 | the functions `prune_funcs` drops | `Prune` | the two `prune_funcs` |
+| `reuse_terminal_word_buffers` | `ReuseWord` | `reuse_terminal_word_buffers` (a word returned through a 32-byte buffer becomes `evm_return_word`) |
 
 A step of another kind is refused with its kind as the reason (`<kind>: <function>: no checker for the step kind <kind>`),
 and a pass with steps of covered and uncovered kinds accepts the covered ones and refuses at the first uncovered one. -/
@@ -456,7 +463,7 @@ def rawPasses : List PassCheck :=
     .empty "branch_canonicalize",
     cfgCleanupPass,
     .ofSubs "dead_alloca_trees" [adceAs "mem_adce", mergeAs "mem_cfg_cleanup"],
-    .empty "reuse_terminal_word_buffers",
+    .ofSubs "reuse_terminal_word_buffers" [reuseAs "reuse_terminal_word_buffers"],
     sccpPass,
     .empty "load_store"]
 
