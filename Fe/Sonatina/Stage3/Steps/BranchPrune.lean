@@ -1,3 +1,4 @@
+import Fe.Sonatina.Stage3.Steps.BranchPruneC
 import Fe.Sonatina.Stage3.Steps.BranchPruneConst
 import Fe.Sonatina.Stage3.Steps.MemLegLoad
 import Fe.Sonatina.Stage3.Place.Globals
@@ -17,10 +18,9 @@ check is three hops over the pair `f`, `f'`, through functions it infers:
   (`BranchPruneConst.constSim`: the constants).  The result `f₁` is `mapFunc L f`;
 * the branches on an immediate are made jumps to the target they take (`BrConst`): `f₁ⱼ` is `f₁` with the terminators of `f'` where
   that is such a rewrite;
-* **hop B** (`Tunnel`): `f'` is `f₁ⱼ` without the blocks it no longer reaches, and the phis of a block it enters agree on the edges
-  it has (`Cfg.checkTunnelH`).
-
-Hop C, the phis left with one operand folded into it, is not here yet: a pair that needs it is refused.
+* **hop B** (`Tunnel`): `f₂` is `f₁ⱼ` without the blocks it no longer reaches, its phis with the entries of the predecessors that are
+  gone dropped (`restrictF`), and the phis of a block it enters agree with `f₁ⱼ`'s on the edges it has (`Cfg.checkTunnelH`);
+* **hop C** (`AliasGen`, `BranchPruneC`): `f'` is `f₂` with the phis left with one operand replaced by it and removed.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.BranchPrune
@@ -69,9 +69,16 @@ def jumpsOf (f₁ f' : HFunc) : HFunc :=
     | some b' => if BrConst.termOk b b'.term then { b with term := b'.term } else b
     | none => b }
 
-/-- The check of a pair: `f'` is `f` with the branches the constants decide made jumps, the blocks that leaves unreachable removed
-    and the phi entries of the predecessors that are gone dropped. -/
-def checkFunc (f f' : HFunc) : Bool :=
+/-- `f₁` without the blocks `f'` lacks, and each phi with the entries of the predecessors that are gone dropped. -/
+def restrictF (f₁ f' : HFunc) : HFunc :=
+  let bs := f₁.blocks.filter fun b => (f'.block? b.id).isSome
+  let live (id : Nat) : List Nat := (bs.filter fun p => p.term.succs.contains id).map (·.id)
+  { f₁ with blocks := bs.map fun b =>
+    { b with phis := b.phis.map fun φ => { φ with incoming := φ.incoming.filter fun q => (live b.id).contains q.2 } } }
+
+/-- The check of a pair: `f'` is `f` with the branches the constants decide made jumps, the blocks that leaves unreachable removed,
+    the phi entries of the predecessors that are gone dropped and the phis left with one operand folded into it. -/
+def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
   hPre f &&
     match decideOf f f' with
     | none => false
@@ -80,7 +87,9 @@ def checkFunc (f f' : HFunc) : Bool :=
       kOkB f K && wfDB f K L &&
         let f₁ := mapFunc L f
         let f₁j := jumpsOf f₁ f'
-        BrConst.checkFunc f₁ f₁j && checkTunnelH f₁j f'
+        let f₂ := restrictF f₁j f'
+        BrConst.checkFunc f₁ f₁j && checkTunnelH f₁j f₂ &&
+          foldPhis structs globals (f₂.blocks.foldl (fun n b => n + b.phis.length) 0) f₂ f'
 
 /-! ## Soundness -/
 
@@ -115,8 +124,9 @@ theorem wfD_of_wfDB {f : HFunc} (hP : hPre f = true) {K : Konst} {L : List (Nat 
     exact ⟨b.id, k, b, s, w, n, hblock?_of_mem hP hbm, hk, hf, rfl⟩
 
 /-- An accepted pair is a refinement. -/
-theorem checkFunc_sound {f f' : HFunc} (h : checkFunc f f' = true) (c : H.Ctx) (I : ExecutionEnv) :
-    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f' f := by
+theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
+    (h : checkFunc structs globals f f' = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs)
+    (hg : c.globals = globals) : FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f' f := by
   unfold checkFunc at h
   simp only [Bool.and_eq_true] at h
   obtain ⟨hP, h⟩ := h
@@ -124,12 +134,14 @@ theorem checkFunc_sound {f f' : HFunc} (h : checkFunc f f' = true) (c : H.Ctx) (
   · rw [hd] at h; cases h
   rw [hd] at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨hk, hw⟩, hb, ht⟩ := h
-  exact FuncSim.trans_eqWith (E₁ := Eq) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
-    (tunnelH_funcSim ht c I)
+  obtain ⟨⟨hk, hw⟩, ⟨hb, ht⟩, hf⟩ := h
+  exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
+    (foldPhis_sound c I hc hg _ hf)
     (FuncSim.trans_eqWith (E₁ := Eq) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
-      (BrConst.brConst_funcSim hb c I)
-      (constSim hP (kOk_of_kOkB hk) (wfD_of_wfDB hP hw) c I))
+      (tunnelH_funcSim ht c I)
+      (FuncSim.trans_eqWith (E₁ := Eq) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
+        (BrConst.brConst_funcSim hb c I)
+        (constSim hP (kOk_of_kOkB hk) (wfD_of_wfDB hP hw) c I)))
 
 /-! ## As a step -/
 
@@ -137,7 +149,7 @@ theorem checkFunc_sound {f f' : HFunc} (h : checkFunc f f' = true) (c : H.Ctx) (
 def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool :=
   pre.all fun f => match S'.module.func? f.name with
     | none => false
-    | some f' => decide (f' = f) || checkFunc f f'
+    | some f' => decide (f' = f) || checkFunc S'.module.structs S'.module.globals f f'
 
 /-- Both sections of `h'`, with the functions `init` and `runtime` put back, are checked. -/
 def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=
@@ -171,7 +183,7 @@ theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc} (h : secCheckUpd
     · have := of_decide_eq_true hd
       subst this
       exact FuncSim.refl (fundH (S'.update pre).ctx I) f' _
-    · exact checkFunc_sound hc (S'.update pre).ctx I _
+    · exact checkFunc_sound hc (S'.update pre).ctx I rfl rfl _
 
 /-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined by `h'`, when `checkUpdate`
     accepts them. -/
@@ -189,7 +201,7 @@ theorem checkUpdate_globalsRead {h' : H.Object} {init runtime : List HFunc} {rc 
 /-! ## Why a pair is refused (a diagnostic) -/
 
 /-- Why `checkFunc` refuses the pair, as a short reason (nothing is proved about it). -/
-def whyFunc (f f' : HFunc) : Option String :=
+def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Option String :=
   if !hPre f then some "the input is not in strict SSA form"
   else match decideOf f f' with
     | none => some "a condition is decided both ways"
@@ -201,9 +213,12 @@ def whyFunc (f f' : HFunc) : Option String :=
       else
         let f₁ := mapFunc L f
         let f₁j := jumpsOf f₁ f'
+        let f₂ := restrictF f₁j f'
         if !BrConst.checkFunc f₁ f₁j then (BrConst.whyFunc f₁ f₁j).map ("a branch on an immediate: " ++ ·)
-        else if !checkTunnelH f₁j f' then
-          some "the output is not the input without the blocks it does not reach (or a phi differs on an edge, or a phi is folded)"
+        else if !checkTunnelH f₁j f₂ then
+          some "the output is not the input without the blocks it does not reach (or a phi differs on an edge)"
+        else if !foldPhis structs globals (f₂.blocks.foldl (fun n b => n + b.phis.length) 0) f₂ f' then
+          some "the output is not the input with the phis left with one operand folded into it (a statement or phi differs)"
         else none
 
 end Fe.Sonatina.Stage3.Place.BranchPrune

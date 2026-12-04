@@ -419,7 +419,7 @@ def aggAliasAs (kind : String) : SubCheck :=
 
 /-- A step kind checked by `BranchPrune.checkUpdate`. -/
 def branchPruneAs (kind : String) : SubCheck :=
-  .ofUpdate kind BranchPrune.checkUpdate BranchPrune.checkUpdate_sound (whyBoth fun _ _ => BranchPrune.whyFunc)
+  .ofUpdate kind BranchPrune.checkUpdate BranchPrune.checkUpdate_sound (whyBoth BranchPrune.whyFunc)
 
 /-- A step kind checked by `BrCanon.checkUpdate`. -/
 def brCanonAs (kind : String) : SubCheck :=

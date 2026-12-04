@@ -10,12 +10,12 @@ failed test (`read` is an `Except`), and the shapes of the texts are guarded, so
 
 Accepted: a condition that is a value against itself (`ne x x`); `is_zero 0`; a constant through a chain (`shr 251 1` then `is_zero`);
 the condition true and false; a branch that is already on an immediate; the dead block removed with its own successors; a phi that
-keeps its live entry (hop C is not here: the phi is not folded); one of two decided branches; the same condition decided twice the same
+keeps its live entry; a phi folded to its one operand, an immediate, a value, and a chain of two; one of two decided branches; the same condition decided twice the same
 way; nothing changed.
 
 Rejected: the jump to the target the condition does not take; a condition that is not a constant (`lt x 5`); a condition that is a
 parameter; a condition decided both ways; a block removed that is still reached; a block that stays although unreachable is not a
-failure of the check (it is not asked); a phi folded (hop C); a changed statement; a changed phi operand on an edge that stays; an input
+failure of the check (it is not asked); a phi folded to the wrong operand, folded where two entries stay, kept and folded; a changed statement; a changed phi operand on an edge that stays; an input
 that is not strict SSA.
 -/
 
@@ -40,7 +40,7 @@ def terms (fn : String) : Option (List HTerm) := (read fn).toOption.map fun f =>
 def run (f f' : String) : Except String (Bool × Option String) := do
   let f ← read f
   let f' ← read f'
-  return (checkFunc f f', whyFunc f f')
+  return (checkFunc [] [] f f', whyFunc [] [] f f')
 
 def has (s sub : String) : Bool := (s.splitOn sub).length > 1
 
@@ -169,7 +169,7 @@ def battery (cond flipCond br flipBr : String) (t : String) : Bool :=
 -- the block the jump goes to is removed
 #guard rejects "without the blocks" (input selfNe "br v1 block1 block2;") (pruned selfNe "block2" "")
 -- a changed statement in the block that stays
-#guard rejects "without the blocks" (input selfNe "br v1 block1 block2;")
+#guard rejects "folded into it" (input selfNe "br v1 block1 block2;")
   ("
 func private %f(v0.i256) -> i256 {
     block0:
@@ -272,8 +272,8 @@ func private %f(v0.i256) -> i256 {
 ".replace "@PHI@" phi
 
 #guard accepts (join "v5.i256 = phi (1.i256 block1) (2.i256 block2);") (joinOut "v5.i256 = phi (2.i256 block2);")
--- the phi folded to its operand is hop C: refused here
-#guard rejects "without the blocks" (join "v5.i256 = phi (1.i256 block1) (2.i256 block2);") ("
+-- the phi folded to its operand (hop C)
+#guard accepts (join "v5.i256 = phi (1.i256 block1) (2.i256 block2);") ("
 func private %f(v0.i256) -> i256 {
     block0:
         v1.i1 = ne v0 v0;
@@ -287,6 +287,143 @@ func private %f(v0.i256) -> i256 {
 }
 ")
 -- a phi operand changed on the edge that stays
-#guard rejects "without the blocks" (join "v5.i256 = phi (1.i256 block1) (2.i256 block2);") (joinOut "v5.i256 = phi (9.i256 block2);")
+#guard rejects "folded into it" (join "v5.i256 = phi (1.i256 block1) (2.i256 block2);") (joinOut "v5.i256 = phi (9.i256 block2);")
+
+/-! ## Phis folded to their operand -/
+
+/-- A branch decided to block2, a join with a phi of a value or an immediate and a later block with a phi of the join's. -/
+def joins (v1 v2 : String) (body : String) : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v7.i256 = add v0 1.i256;
+        v1.i1 = ne v0 v0;
+        br v1 block1 block2;
+
+    block1:
+        jump block3;
+
+    block2:
+        jump block3;
+
+    block3:
+        v5.i256 = phi (@A@ block1) (@B@ block2);
+        @BODY@
+}
+".replace "@A@" v1 |>.replace "@B@" v2 |>.replace "@BODY@" body
+
+def joinsOut (blocks : String) : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v7.i256 = add v0 1.i256;
+        v1.i1 = ne v0 v0;
+        jump block2;
+
+    block2:
+        jump block3;
+
+    block3:
+        @BODY@
+}
+".replace "@BODY@" blocks
+
+-- folded to an immediate, and to a value defined above the join
+#guard accepts (joins "1.i256" "2.i256" "return v5;") (joinsOut "return 2.i256;")
+#guard accepts (joins "v7" "v0" "return v5;") (joinsOut "return v0;")
+-- used in a statement, and by a second phi of the next block (a chain: the second folds a round later)
+#guard accepts (joins "v7" "v0" "v8.i256 = add v5 v5;
+        return v8;") (joinsOut "v8.i256 = add v0 v0;
+        return v8;")
+-- refused: folded to the other entry's operand, kept and folded at once, folded with two entries staying
+#guard rejects "folded into it" (joins "1.i256" "2.i256" "return v5;") (joinsOut "return 1.i256;")
+#guard rejects "folded into it" (joins "v7" "v0" "return v5;") (joinsOut "return v7;")
+#guard rejects "folded into it" (joins "v7" "v0" "return v5;") (joinsOut "v5.i256 = phi (v0 block2);
+        return v0;")
+-- no branch decided: both entries stay, and a fold of the phi is refused
+#guard refuses (joins "1.i256" "2.i256" "return v5;") ("
+func private %f(v0.i256) -> i256 {
+    block0:
+        v7.i256 = add v0 1.i256;
+        v1.i1 = ne v0 v0;
+        br v1 block1 block2;
+
+    block1:
+        jump block3;
+
+    block2:
+        jump block3;
+
+    block3:
+        return 2.i256;
+}
+")
+
+-- no branch decided and the phi folded to its first (and to its second) entry: two entries differ, so there is nothing to fold
+#guard refuses (joins "1.i256" "2.i256" "return v5;") ("
+func private %f(v0.i256) -> i256 {
+    block0:
+        v7.i256 = add v0 1.i256;
+        v1.i1 = ne v0 v0;
+        br v1 block1 block2;
+
+    block1:
+        jump block3;
+
+    block2:
+        jump block3;
+
+    block3:
+        return 1.i256;
+}
+")
+
+/-- A chain: the phi of the join feeds the phi of the next block, which has one predecessor. -/
+def chainIn (ret : String) : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v7.i256 = add v0 1.i256;
+        v1.i1 = ne v0 v0;
+        br v1 block1 block2;
+
+    block1:
+        jump block3;
+
+    block2:
+        jump block3;
+
+    block3:
+        v5.i256 = phi (v7 block1) (v0 block2);
+        jump block4;
+
+    block4:
+        v6.i256 = phi (v5 block3);
+        @R@
+}
+".replace "@R@" ret
+
+def chainOut (ret : String) : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v7.i256 = add v0 1.i256;
+        v1.i1 = ne v0 v0;
+        jump block2;
+
+    block2:
+        jump block3;
+
+    block3:
+        jump block4;
+
+    block4:
+        @R@
+}
+".replace "@R@" ret
+
+-- both phis fold, the second a round after the first
+#guard blocks (chainIn "return v6;") == some [0, 1, 2, 3, 4]
+#guard refuses (chainIn "return v6;") (chainOut "return v7;")
+#guard accepts (chainIn "return v6;") (chainOut "return v0;")
+-- only the first folded: the second phi stays, its entry reading the operand
+#guard refuses (chainIn "return v6;") (chainOut "v6.i256 = phi (v5 block3);
+        return v6;")
 
 end Fe.Sonatina.Stage3.Place.BranchPrune.Tests

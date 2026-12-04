@@ -5,7 +5,7 @@ import Fe.Sonatina.Stage3.Steps.BranchPrune
 
 `update_word` of `feproofs/Os/Precompiles/EcrecoverPrecompile` (corpus v20, `-Os`), before and after its `sccp_prune` step, as the handover
 reader reads them: two branches decided, `br 0.i1 block85 block83` (an immediate) and `br v399 block4 block5` with `v399 = is_zero 32.i256`
-(a fold of an immediate), each made the `jump` it takes, and the one block that leaves unreachable (block 77) removed (40 blocks to 39).
+(a fold of an immediate), each made the `jump` it takes, and the blocks that leaves unreachable removed (40 blocks to 39).
 `update_check` is the checker decided by the kernel; `update_funcSim` is what `checkFunc_sound` gives from it, with no hypothesis but that
 decision.
 -/
@@ -3272,13 +3272,13 @@ def updatePost : HFunc :=
                                           (Fe.Sonatina.Operand.imm 256 136)) }],
                    term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.br (Fe.Sonatina.Operand.var 397) 83 12) }] }
 
-theorem update_check : checkFunc updatePre updatePost = true := by decide +kernel
+theorem update_check : checkFunc [] [] updatePre updatePost = true := by decide +kernel
 
-theorem update_funcSim (c : H.Ctx) (I : ExecutionEnv) :
+theorem update_funcSim (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = []) (hg : c.globals = []) :
     FuncSim (HLang c I) (Rel.eqSub (HLang c I)) updatePost updatePre :=
-  checkFunc_sound update_check c I
+  checkFunc_sound update_check c I hc hg
 
 -- the other way round is no refinement the check accepts (the output has fewer blocks)
-example : checkFunc updatePost updatePre = false := by decide +kernel
+example : checkFunc [] [] updatePost updatePre = false := by decide +kernel
 
 end Fe.Sonatina.Stage3.Place.BranchPrune.Kernel
