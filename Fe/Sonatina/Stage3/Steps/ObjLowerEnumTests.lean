@@ -2077,4 +2077,13 @@ def cxS : Cx := ⟨[], [], [], [], [], [], [(0, .objRef (.int 7)), (1, .int 7), 
   | .ok (rest, ks) => rest.isEmpty && ks.isEmpty
   | .error _ => false
 
+/-! ### X8: an `obj.store` of a raw type written as `objStoreV` is refused
+
+H requires a type that is no `hType` for `objStoreV`: at an `hType` the input has no step, and the output's `mstore` has. -/
+
+#guard
+  match cxS.win ⟨[], .objStoreV (.int 8) (.var 2) (.var 3)⟩ [⟨[], .base (.mstore (.var 2) (.var 3) (.int 8))⟩] with
+  | .error e => e == "an object store of a type that is a raw type (obj.store, not objStoreV)"
+  | .ok _ => false
+
 end Fe.Sonatina.Stage3.Place.ObjLower.Tests

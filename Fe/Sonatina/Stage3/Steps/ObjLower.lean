@@ -540,7 +540,8 @@ def winCore (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt
     | s' :: rest =>
       if cx.opTy' obj == some (.objRef ty) && cx.opTy' val == some ty && !hasRef cx.structs sizeFuel ty &&
           Ty.vType cx.structs sizeFuel ty && cx.sizePos ty &&
-          decide (s' = ⟨[], .base (.mstore (cx.rn obj) (cx.rn val) (cx.lt ty))⟩) then .ok (rest, [])
+          decide (s' = ⟨[], .base (.mstore (cx.rn obj) (cx.rn val) (cx.lt ty))⟩) then
+        if Ty.hType cx.structs sizeFuel ty then .error "an object store of a type that is a raw type (obj.store, not objStoreV)" else .ok (rest, [])
       else .error "an object store of an enum is not an mstore of the lowered type, or of a type that holds a reference or spans no cell"
     | [] => .error "the output lacks a statement"
   | .objStoreV .., _ => .error "an object store of an enum with results"

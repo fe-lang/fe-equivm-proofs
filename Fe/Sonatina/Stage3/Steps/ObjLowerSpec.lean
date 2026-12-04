@@ -91,7 +91,7 @@ inductive Win (cx : Cx) (fresh : Nat → Prop) : HStmt → List HStmt → List H
   | storeV {ty : Ty} {obj val : Operand} {rest : List HStmt}
       (ho : cx.opTy' obj = some (.objRef ty)) (hv : cx.opTy' val = some ty)
       (hc : hasRef cx.structs sizeFuel ty = false) (hvt : Ty.vType cx.structs sizeFuel ty = true)
-      (hs : cx.sizePos ty = true) :
+      (hs : cx.sizePos ty = true) (hnh : Ty.hType cx.structs sizeFuel ty = false) :
       Win cx fresh ⟨[], .objStoreV ty obj val⟩
         (⟨[], .base (.mstore (cx.rn obj) (cx.rn val) (cx.lt ty))⟩ :: rest) rest
   | materialize {ty : Ty} {vO vR : Nat} {out : List HStmt}
@@ -376,9 +376,12 @@ theorem win_storeV_spec {cx : Cx} {fresh : Nat → Prop} {ty : Ty} {obj val : Op
       · rename_i hc
         simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, Bool.not_eq_true'] at hc
         obtain ⟨⟨⟨⟨⟨ho, hv⟩, hr⟩, hvt⟩, hsz⟩, rfl⟩ := hc
-        simp only [Except.ok.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, -⟩ := h
-        exact Win.storeV ho hv hr hvt hsz
+        split at h
+        · simp at h
+        · rename_i hh
+          simp only [Except.ok.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, -⟩ := h
+          exact Win.storeV ho hv hr hvt hsz (by simpa using hh)
       · simp at h
   · simp [Cx.winCore] at h
 
