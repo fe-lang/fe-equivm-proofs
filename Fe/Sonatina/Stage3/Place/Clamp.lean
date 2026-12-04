@@ -37,7 +37,7 @@ theorem inst_clamp {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F 
       ∀ r', F.R.find? (o - 1) = some r' → Disj (S.e, 2 ^ 256) r')
     (hA : At S F c Dr k s callee? L L' ds) (hmd : (mdefs c.mf).Nodup) (hnd : (defsOf ms).Nodup)
     (hi : s.inst = .base (.malloc a)) (hd : s.dsts = [(x, tx)]) (hwx : isWord tx = true)
-    (hta : (c.tyOf a).any Ty.value = true) (hbump : F.bumps x = true)
+    (hta : (c.tyOf a).any Ty.value = true) (hbump : F.bumps x = true ∧ S.nobump = false)
     (hms : ms = ⟨[(b0, .int 256)], .evm .mload [imm 64]⟩ :: rest1)
     (hcl : ClampAt c mb minBase b0 rest1 base mb1 ms1 dc)
     (hsz : mallocSize F.vm a ms1 = some (szo, ms2, dsz))

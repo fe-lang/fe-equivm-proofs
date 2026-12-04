@@ -60,16 +60,18 @@ abbrev secP (src : HSection) (r : Record) : List (Nat × HFunc × FuncRec) := pl
 abbrev secX (src : HSection) (r : Record) : Facts := facts src r (placed src r)
 abbrev secRs (src : HSection) (r : Record) : List Range :=
   (placed src r).flatMap fun (k, f, _) => ownRanges ((secX src r).rangesAt k) f
+abbrev secFx (src : HSection) (r : Record) : List Range :=
+  (placed src r).flatMap fun (k, f, fr) => fixedRanges fr ((secX src r).rangesAt k) f
 abbrev secZ (src : HSection) (r : Record) : Bool := zeroMode (placed src r) (secRs src r)
 
 /-- What `check` accepting a section gives. -/
 structure SecChecked (src : HSection) (low : Module) (efp : Option Nat) (r : Record) : Prop where
   hints : hintsOk src low r = true
   hlo : r.heapLo = efp.getD 0
-  s1 : ruleS1 (secP src r) (secRs src r) efp = none
+  s1 : ruleS1 (secP src r) (secRs src r ++ secFx src r) efp = none
   s2 : ruleS2 src r (secP src r) = none
   sE : ruleExact src (secP src r) efp (secX src r) = none
-  s45 : ruleS45 (secP src r) (secRs src r) efp = none
+  s45 : ruleS45 (secP src r) (secRs src r) (secFx src r) efp = none
   s9 : ruleS9 r (secP src r) (secX src r).ranges efp = none
   fp : fpOk (fpInput r (secP src r) (secX src r).ranges) (secX src r).fp = true
   der : secZ src r = true → derivedOk (derivedInput (secP src r)) (secX src r).derived = true
