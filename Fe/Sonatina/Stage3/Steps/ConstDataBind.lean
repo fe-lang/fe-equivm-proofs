@@ -104,6 +104,7 @@ structure Final (fx : Fx) (S : St) : Prop where
   rootOk : ∀ x o, S.org.lookup x = some o → ∀ p, o.root = .param p → p ∈ fx.refParams
   keysStmt : ∀ x, S.erased x → x ∉ fx.refParams → ∃ blk ∈ fx.f.blocks, ∃ s ∈ blk.body, ∃ d ∈ s.dsts, d.1 = x
   aggData : ∀ x ty o, S.agg.lookup x = some (ty, o) → Ty.constData fx.cx.structs sizeFuel ty = true
+  subVar : ∀ k op, S.sub.lookup k = some op → ∃ y, op = .var y
 
 theorem LinInv.of_agree {c' : H.Ctx} {params : List Nat} {e e₁ : HEnv} {lin : List (Nat × Lin)}
     (hi : LinInv c' params e lin) (hk : ∀ k, (lin.lookup k).isSome = true → e₁[k]? = e[k]?)

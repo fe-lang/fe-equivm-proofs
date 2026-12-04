@@ -98,11 +98,12 @@ theorem Final.owned_ext {fx : Fx} {st st' : St} (h : Final fx st) (horg : st'.or
   paramsFresh := h.paramsFresh
   orgData x o ho := h.orgData x o (by rwa [horg] at ho)
   aggData x ty o ho := h.aggData x ty o (by rwa [hagg] at ho)
+  subVar k op hk := h.subVar k op (by rwa [hsub] at hk)
   rootOk x o ho := h.rootOk x o (by rwa [horg] at ho)
   keysStmt x hx hnp := h.keysStmt x (by simpa [St.erased, horg, hsub, hagg] using hx) hnp
 
 theorem Final.addSub {fx : Fx} {st : St} (h : Final fx st) {d : Nat} {op : Operand} (hnk : st.newKey d = true)
-    (hfd : DstOk fx d) (hop : ∀ y, op = .var y → (y, d) ∈ st.owned) :
+    (hfd : DstOk fx d) (hop : ∀ y, op = .var y → (y, d) ∈ st.owned) (hvar : ∃ y, op = .var y) :
     Final fx { st with sub := (d, op) :: st.sub } := by
   simp only [St.newKey, Bool.and_eq_true, Option.isNone_iff_eq_none] at hnk
   obtain ⟨⟨hno, hns⟩, hna⟩ := hnk
@@ -124,7 +125,8 @@ theorem Final.addSub {fx : Fx} {st : St} (h : Final fx st) {d : Nat} {op : Opera
       orgData := h.orgData
       aggData := h.aggData
       rootOk := h.rootOk
-      keysStmt := fun x hx hnp => ?_ }
+      keysStmt := fun x hx hnp => ?_
+      subVar := fun k op' hk => ?_ }
   · by_cases hxd : x = d
     · subst hxd; exact hfd.1
     · apply h.keysFresh x
@@ -144,6 +146,13 @@ theorem Final.addSub {fx : Fx} {st : St} (h : Final fx st) {d : Nat} {op : Opera
   · by_cases hxd : x = d
     · subst hxd; exact hfd.2
     · exact h.keysStmt x (by simpa [St.erased, lookup_cons_ne hxd] using hx) hnp
+  · by_cases hkd : k = d
+    · subst hkd
+      rw [lookup_cons_self] at hk
+      cases hk
+      exact hvar
+    · rw [lookup_cons_ne hkd] at hk
+      exact h.subVar k op' hk
 
 theorem Final.addOrg {fx : Fx} {st : St} (h : Final fx st) {d : Nat} {o : COrigin} {L : List Nat} (hnk : st.newKey d = true)
     (hfd : DstOk fx d) (hdyn : o.dyn = []) (hstab : ∀ l, o.exp = .ok l → l.stable fx.refParams = true)
@@ -170,7 +179,8 @@ theorem Final.addOrg {fx : Fx} {st : St} (h : Final fx st) {d : Nat} {o : COrigi
       orgData := fun x o' ho => ?_
       aggData := h.aggData
       rootOk := fun x o' ho p hp => ?_
-      keysStmt := fun x hx hnp => ?_ }
+      keysStmt := fun x hx hnp => ?_
+      subVar := h.subVar }
   · by_cases hxd : x = d
     · subst hxd; exact hfd.1
     · apply h.keysFresh x
@@ -246,7 +256,8 @@ theorem Final.addAgg {fx : Fx} {st : St} (h : Final fx st) {d : Nat} {ty : Ty} {
       orgData := h.orgData
       aggData := fun x ty' o' ho => ?_
       rootOk := h.rootOk
-      keysStmt := fun x hx hnp => ?_ }
+      keysStmt := fun x hx hnp => ?_
+      subVar := h.subVar }
   · by_cases hxd : x = d
     · subst hxd; exact hfd.1
     · apply h.keysFresh x
@@ -722,15 +733,77 @@ theorem good_scalar {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COrigin} {b
     hg.final.owned_ext rfl rfl rfl (xs := [p, d']) (tag := fun _ => d) rfl
       (fun x hx => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hx; rcases hx with rfl | rfl <;> assumption) hnew
       (distinct_nodup hdist)
-  have h2 := h1.addSub (d := d) (op := .var d') hnk hfd (fun y hy => by cases hy; simp)
+  have h2 := h1.addSub (d := d) (op := .var d') hnk hfd (fun y hy => by cases hy; simp) ⟨d', rfl⟩
   refine ⟨hg.of_final (h2.congr rfl rfl rfl rfl) rfl (fun q hq => List.mem_append_right _ hq), ?_⟩
   exact ⟨fun k o' ho => ho, fun k op ho => by
       have : k ≠ d := fun hkd => by subst hkd; simp [St.newKey, ho] at hnk
       simpa [lookup_cons_ne this] using ho, fun _ _ h => h, fun q hq => List.mem_append_right _ hq⟩
 
+theorem matchMake_var {fx : Fx} {key : Nat} {ty : Ty} {args : List AggArg} {st st' : St} {r : Operand} {rest rest' : List HStmt}
+    (h : matchMake fx key ty args st rest = .ok (r, st', rest')) : ∃ d, r = .var d := by
+  unfold matchMake at h
+  split at h
+  · split at h
+    · split at h
+      · simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+        exact ⟨_, h.1.symm⟩
+      · cases h
+    · cases h
+  · cases h
+
+/-- The tree that builds an aggregate constant ends in the `agg.make` of the aggregate: its root is a variable. -/
+theorem matchAgg_var {fx : Fx} {key : Nat} (f : Nat) (ty : Ty) (init : GInit) (st : St) (bo : List HStmt) (r : Operand)
+    (st' : St) (bo' : List HStmt) (h : matchAgg fx key f ty init st bo = .ok (r, st', bo')) (hv : Ty.value ty = false) :
+    ∃ d, r = .var d := by
+  cases ty with
+  | int bits =>
+    simp only [Ty.value] at hv
+    have hnm : ¬ bits ∈ widths := by simpa using hv
+    cases init with
+    | int n =>
+      cases f <;> simp [matchAgg, hnm] at h
+    | array _ => cases f <;> simp [matchAgg] at h
+    | struct _ => cases f <;> simp [matchAgg] at h
+  | array e len =>
+    cases f with
+    | zero => cases init <;> simp [matchAgg] at h
+    | succ f =>
+      cases init with
+      | array items =>
+        simp only [matchAgg] at h
+        split at h
+        · cases h
+        · cases hk : matchKids (fun t g st bo => matchAgg fx key f t g st bo) (items.map (e, ·)) [] st bo with
+          | error err => rw [hk] at h; cases h
+          | ok res =>
+            obtain ⟨args, st1, bo1⟩ := res
+            rw [hk] at h
+            exact matchMake_var h
+      | _ => simp [matchAgg] at h
+  | struct name =>
+    cases f with
+    | zero => cases init <;> simp [matchAgg] at h
+    | succ f =>
+      cases init with
+      | struct fields =>
+        simp only [matchAgg] at h
+        split at h
+        · next tys hs =>
+          split at h
+          · cases h
+          · cases hk : matchKids (fun t g st bo => matchAgg fx key f t g st bo) (tys.zip fields) [] st bo with
+            | error err => rw [hk] at h; cases h
+            | ok res =>
+              obtain ⟨args, st1, bo1⟩ := res
+              rw [hk] at h
+              exact matchMake_var h
+        · cases h
+      | _ => simp [matchAgg] at h
+  | _ => cases f <;> cases init <;> simp [matchAgg] at h
+
 theorem good_agg {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {x : Nat} {o : COrigin} {bo rest : List HStmt} (hg : Good fx st)
-    (hfd : DstOk fx d) (hx : st.org.lookup x = some o) (h : stepLoadAgg fx st d ty o bo = .ok (st', rest)) :
-    Good fx st' ∧ st.Ext st' := by
+    (hfd : DstOk fx d) (hx : st.org.lookup x = some o) (hv : Ty.value ty = false)
+    (h : stepLoadAgg fx st d ty o bo = .ok (st', rest)) : Good fx st' ∧ st.Ext st' := by
   have hext : ∀ {k}, st.newKey k = true → ∀ {a : Ty × COrigin} {L : List Nat}, st.Ext { st with agg := (k, a) :: st.agg, loc := L } :=
     fun {k} hnk {a} {L} => ⟨fun _ _ h => h, fun _ _ h => h, fun k' a' ha => by
       have : k' ≠ k := fun hkd => by subst hkd; simp [St.newKey, ha] at hnk
@@ -749,7 +822,7 @@ theorem good_agg {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {x : Nat} {o : COri
       hg.final.owned_ext rfl rfl rfl (xs := O) (tag := fun _ => d) rfl (fun x hx => (hf x hx).1) (fun x hx => (hf x hx).2) hnd
     have h2 := h1.addSub (d := d) (op := r) hnk hfd (fun y hy => by
       have := hroot y hy
-      exact List.mem_append_left _ (List.mem_map.mpr ⟨y, this, rfl⟩))
+      exact List.mem_append_left _ (List.mem_map.mpr ⟨y, this, rfl⟩)) (matchAgg_var _ _ _ _ _ _ _ _ hm hv)
     exact ⟨hg.of_final h2 rfl (fun q hq => List.mem_append_right _ hq),
       ⟨fun k o' ho => ho, fun k op ho => by
         have : k ≠ d := fun hkd => by subst hkd; simp [St.newKey, ho] at hnk
@@ -797,7 +870,7 @@ theorem good_stmt {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStmt} (hg
   | @agg d ty r o st' rest hs ho hv h =>
     subst hs
     obtain ⟨x, rfl, hx⟩ := originOf_var ho
-    exact good_agg hg (hds (d, ty) (by simp)) hx h
+    exact good_agg hg (hds (d, ty) (by simp)) hx hv h
   | store hs hagg hloc hno h => exact good_store hg h
   | call hs hps h =>
     obtain ⟨args', hbo, rfl, -⟩ := stepCall_spec h
