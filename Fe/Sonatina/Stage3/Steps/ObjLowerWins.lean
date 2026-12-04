@@ -296,4 +296,140 @@ theorem stepSim_proj {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : L
   | malloc hs => cases hs
   | exhausted hs => cases hs
 
+/-- The offset of a first index and an index in a lowered array is the array's. -/
+theorem gepOffset_index_lower {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) {w : H.Val → Nat} {e : Ty} {len : Nat}
+    (hl : Ty.live c.structs em dead sizeFuel (.array e len) = true)
+    (hsz : (H.sizeOf c.structs sizeFuel (.array e len)).isSome = true) {i₀' i₀ i' i : H.Val}
+    (h0 : w i₀' = w i₀) (h1 : w i' = w i) :
+    gepOffset c'.structs w (.ptr (lowerTyE em (.array e len))) [i₀', i'] =
+      gepOffset c.structs w (.ptr (.array e len)) [i₀, i] := by
+  obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp hsz
+  obtain ⟨g, hg⟩ : ∃ g, sizeFuel = g + 1 := ⟨sizeFuel - 1, by simp [sizeFuel]⟩
+  have hn' := hn
+  rw [hg] at hn'
+  simp only [H.sizeOf, Option.map_eq_some_iff] at hn'
+  obtain ⟨s, hse, -⟩ := hn'
+  have hl' := hl
+  rw [hg] at hl'
+  simp only [Ty.live] at hl'
+  have hs1 : H.sizeOf c.structs sizeFuel e = some s := sizeOf_mono c.structs g e s sizeFuel (by omega) hse
+  have hs2 : H.sizeOf c'.structs sizeFuel (lowerTyE em e) = some s :=
+    sizeOf_mono c'.structs g _ s sizeFuel (by omega) (sizeOf_lowerTyE hT g (by omega) e s hl' hse)
+  have hs3 : H.sizeOf c'.structs sizeFuel (lowerTyE em (.array e len)) = some n :=
+    sizeOf_lowerTyE hT sizeFuel le_rfl _ n hl hn
+  simp only [lowerTyE] at hs3 ⊢
+  simp only [gepOffset, hn, hs3, hs1, hs2, h0, h1, Option.bind_eq_bind, Option.bind_some]
+
+/-- `obj.index` against `gep` of the lowered types. -/
+theorem stepSim_index {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) {I : ExecutionEnv} {env' env : HEnv} {st' st : H.State}
+    {v : Nat} {E e : Ty} {len : Nat} {base base' idx idx' : Operand} {vb vb' vi vi' : H.Val}
+    (hl : Ty.live c.structs em dead sizeFuel (.array e len) = true)
+    (hsz : (H.sizeOf c.structs sizeFuel (.array e len)).isSome = true) (hvb : H.evalOp env base = some vb)
+    (hvb' : H.evalOp env' base' = some vb') (hrel : RefRel vb' vb) (hvi : H.evalOp env idx = some vi)
+    (hvi' : H.evalOp env' idx' = some vi') (hwi : st.word vi' = st.word vi) (hsi : vi'.isScalar = vi.isScalar)
+    (hS : StP st' st) :
+    StepSim c' c em les I env' env st' st ⟨[(v, .objRef E)], .objIndex (.array e len) base idx⟩
+      ⟨[(v, .ptr (lowerTyE em E))], .gep (.ptr (lowerTyE em (.array e len))) base' [.imm 64 0, idx']⟩ := by
+  intro r' h
+  have hmap' : [Operand.imm 64 0, idx'].mapM (H.evalOp env') = some [.int 64 0, vi'] := by
+    have h0 : H.evalOp env' (.imm 64 0) = some (.int 64 0) := rfl
+    simp [List.mapM_cons, h0, hvi']
+  have hoffeq := gepOffset_index_lower (c' := c') (c := c) (w := st.word) hT hl hsz
+    (i₀' := .int 64 0) (i₀ := .int 256 0) (i' := vi') (i := vi) rfl hwi
+  cases h with
+  | ok hi =>
+    simp only [H.stepInst, hS.word, hvb', hmap'] at hi
+    split at hi
+    · rename_i hsc
+      simp only [Bool.and_eq_true, List.all_cons, List.all_nil] at hsc
+      split at hi
+      · rename_i off pointee hoff0 hty
+        have hoff' : gepOffset c.structs st.word (.ptr (.array e len)) [.int 256 0, vi] = some off := by
+          rw [← hoffeq]; exact hoff0
+        have hvbs : vb.isScalar = true := by
+          rcases hrel with rfl | ⟨b0, o0, w0, rfl, rfl, hw0⟩
+          · exact hsc.1
+          · rfl
+        have hvis : vi.isScalar = true := by rw [← hsi]; simpa using hsc.2.2
+        rcases hrel with rfl | ⟨b0, o0, w0, rfl, rfl, hw0⟩
+        · cases vb' with
+          | ptr blk o =>
+            simp only [IRes.ok.injEq] at hi
+            obtain ⟨rfl, rfl⟩ := hi
+            by_cases hin : st.word vi < len
+            · refine .inr ⟨.ok [H.Val.ptr blk ((o + off) % 2 ^ 256)] st, .ok ?_, ?_⟩
+              · simp [H.stepInst, hvb, hvi, hvbs, hvis, hoff', hin]
+              · exact ⟨fun _ => .cons (.objRef E (Or.inl rfl)) .nil, hS⟩
+            · refine .inr ⟨.ok [H.Val.int 256 ((st.word (.ptr blk o) + off) % 2 ^ 256)] st, .ok ?_, ?_⟩
+              · simp [H.stepInst, hvb, hvi, hvbs, hvis, hoff', hin]
+              · exact ⟨fun _ => .cons (.objRef E (Or.inr ⟨blk, (o + off) % 2 ^ 256,
+                  (st.word (.ptr blk o) + off) % 2 ^ 256, rfl, rfl, Nat.mod_lt _ (by positivity)⟩)) .nil, hS⟩
+          | int bits n =>
+            simp only [IRes.ok.injEq] at hi
+            obtain ⟨rfl, rfl⟩ := hi
+            refine .inr ⟨.ok [H.Val.int 256 ((n + off) % 2 ^ 256)] st, .ok ?_, ?_⟩
+            · simp [H.stepInst, hvb, hvi, hvbs, hvis, hoff']
+            · exact ⟨fun _ => .cons (.objRef E (Or.inl rfl)) .nil, hS⟩
+          | agg fs => simp [H.Val.isScalar] at hvbs
+          | cref t g p => simp [H.Val.isScalar] at hvbs
+        · simp only [IRes.ok.injEq] at hi
+          obtain ⟨rfl, rfl⟩ := hi
+          refine .inr ⟨.ok [H.Val.int 256 ((w0 + off) % 2 ^ 256)] st, .ok ?_, ?_⟩
+          · simp [H.stepInst, hvb, hvi, hvbs, hvis, hoff']
+          · exact ⟨fun _ => .cons (.objRef E (Or.inr ⟨b0, (o0 + off) % 2 ^ 256, (w0 + off) % 2 ^ 256, rfl, rfl,
+              Nat.mod_lt _ (by positivity)⟩)) .nil, hS⟩
+      · simp at hi
+    · simp at hi
+  | exit hi =>
+    rcases stepInst_gep_cases c' I env' st' (.ptr (lowerTyE em (.array e len))) base' [.imm 64 0, idx'] with
+      ⟨vs, h2⟩ | ⟨w, h2⟩ <;> simp [h2] at hi
+  | ub hi =>
+    rcases stepInst_gep_cases c' I env' st' (.ptr (lowerTyE em (.array e len))) base' [.imm 64 0, idx'] with
+      ⟨vs, h2⟩ | ⟨w, h2⟩ <;> simp [h2] at hi
+  | alloca hs => cases hs
+  | objAlloc hs => cases hs
+  | malloc hs => cases hs
+  | exhausted hs => cases hs
+
+/-! ## The narrow index -/
+
+theorem wrap_of_lt' {n bits : Nat} (h : n < 2 ^ bits) : wrap bits n = n := by
+  have : (n : Int) < 2 ^ bits := by exact_mod_cast h
+  simp [wrap, Int.emod_eq_of_lt (by positivity) this]
+
+theorem stepInst_cast_zext (c : H.Ctx) (I : ExecutionEnv) (env : HEnv) (st : H.State) {idx : Operand}
+    {n w : Nat} (hv : H.evalOp env idx = some (.int w n)) (hn : n < 2 ^ 256) :
+    H.stepInst c I env st (.base (.cast .zext idx (.int 256))) = .ok [.int 256 n] st := by
+  have h256 : Ty.value (.int 256) = true := by simp [Ty.value, widths]
+  simp [H.stepInst, hv, H.Val.isScalar, castVal, h256, CastOp.eval, H.Val.bits, Ty.bits, H.State.word,
+    H.Val.word, wrap_of_lt' hn]
+
+theorem hstep_cast_zext {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : H.State} {z : Nat} {idx : Operand}
+    {n w : Nat} (hv : H.evalOp env idx = some (.int w n)) (hn : n < 2 ^ 256) {r : SRes H.Val H.State H.Outcome}
+    (h : HStep c I env st ⟨[(z, .int 256)], .base (.cast .zext idx (.int 256))⟩ r) :
+    r = .ok [.int 256 n] st := by
+  have hi := stepInst_cast_zext c I env st hv hn
+  cases h with
+  | ok h' => simp only [] at h'; rw [hi] at h'; cases h'; rfl
+  | exit h' => simp only [] at h'; rw [hi] at h'; cases h'
+  | ub h' => simp only [] at h'; rw [hi] at h'; cases h'
+  | alloca hs => cases hs
+  | objAlloc hs => cases hs
+  | malloc hs => cases hs
+  | exhausted hs => cases hs
+
+theorem VT.objRef_inv {c' c : H.Ctx} {em : EnumMap} {les : List LoweredEnum} {U : Ty} {v' v : H.Val}
+    (h : VT c' c em les (.objRef U) v' v) : RefRel v' v := by
+  cases h with
+  | objRef _ hh => exact hh
+  | agg _ hF => simp [Ty.fieldTys] at hF
+
+theorem VT.int_inv {c' c : H.Ctx} {em : EnumMap} {les : List LoweredEnum} {n : Nat} {v' v : H.Val}
+    (h : VT c' c em les (.int n) v' v) : v' = v := by
+  cases h with
+  | int => rfl
+  | agg _ hF => simp [Ty.fieldTys] at hF
+
 end Fe.Sonatina.Stage3.Place.ObjLower
