@@ -2,6 +2,7 @@ import Fe.Sonatina.Stage3.Steps.AdceNorm
 import Fe.Sonatina.Stage3.Steps.AggAlias
 import Fe.Sonatina.Stage3.Steps.AggSplit
 import Fe.Sonatina.Stage3.Steps.BranchPrune
+import Fe.Sonatina.Stage3.Steps.BranchPruneRange
 import Fe.Sonatina.Stage3.Steps.BrCanon
 import Fe.Sonatina.Stage3.Steps.Clone
 import Fe.Sonatina.Stage3.Steps.ConstRef
@@ -12,6 +13,7 @@ import Fe.Sonatina.Stage3.Steps.OptFacts
 import Fe.Sonatina.Stage3.Steps.Prune
 import Fe.Sonatina.Stage3.Steps.ReuseWord
 import Fe.Sonatina.Stage3.Steps.ScalarCanon
+import Fe.Sonatina.Stage3.Steps.SccpAlias
 import Fe.Sonatina.Stage3.Steps.SigOptSound
 import Fe.Sonatina.Stage3.Steps.Slice3a
 import Fe.Sonatina.Stage3.Steps.Tunnel
@@ -463,6 +465,14 @@ def aggAliasAs (kind : String) : SubCheck :=
 def branchPruneAs (kind : String) : SubCheck :=
   .ofUpdate kind BranchPrune.checkUpdate BranchPrune.checkUpdate_sound (whyBoth BranchPrune.whyFunc)
 
+/-- A step kind checked by `BranchPrune.checkUpdateR` (`range_branch_simplify`: the branches the range claims decide), which uses the
+    bound on the calldata, so its soundness is under the conditions of the frame.  The compiler's claims are not read yet: they are
+    `[]`. -/
+def rangePruneAs (kind : String) : SubCheck :=
+  .ofUpdateIf kind (fun h i r => BranchPrune.checkUpdateR h [] i r)
+    (fun rc ic {_ _ _} hc => BranchPrune.checkUpdateR_soundIf rc ic hc)
+    (whyBoth fun structs globals => BranchPrune.whyFuncR structs globals [])
+
 /-- A step kind checked by `BrCanon.checkUpdate`. -/
 def brCanonAs (kind : String) : SubCheck :=
   .ofUpdate kind BrCanon.checkUpdate BrCanon.checkUpdate_sound BrCanon.whyUpdate
@@ -475,6 +485,12 @@ def sigOptAs (kind : String) : SubCheck :=
 /-- A step kind checked by `GepFold.checkUpdate` (`sccp_fold`: a `gep` with zero indices becomes a `bitcast` of its base). -/
 def gepFoldAs (kind : String) : SubCheck :=
   .ofUpdate kind GepFold.checkUpdate GepFold.checkUpdate_sound (whyBoth fun structs _ => GepFold.whyFunc structs)
+
+/-- A step kind checked by `SccpAlias.checkUpdate` (`sccp_fold`: the statements that fold replaced by their constants, the dead ones removed, the
+    zero-index `gep`s made `bitcast`s), or by `GepFold` alone. -/
+def sccpFoldAs (kind : String) : SubCheck :=
+  .orElse kind (gepFoldAs kind)
+    (.ofUpdate kind SccpAlias.checkUpdate SccpAlias.checkUpdate_sound (whyBoth SccpAlias.whyFunc))
 
 /-- A step kind checked by `ScalarCanon.checkUpdate` (`scalar_canonicalize`: `and (shr k x) 255` is `evm_byte`, `sar k (shl k x)` is
     `evm_signextend`, `mul x 2^j` is `shl j x`, two shifts are one, `shr 248 x` is `evm_byte 0 x`, `eq x 0` is `is_zero x`). -/
@@ -532,7 +548,7 @@ and a pass with steps of covered and uncovered kinds accepts the covered ones an
     `gep`s with zero indices it turns into `bitcast`s (`sccp_fold`, `GepFold`: a step with any other fold is refused) and the branches it decides
     (`sccp_prune`, `BranchPrune`). -/
 def sccpPass : PassCheck :=
-  .ofSubs "sccp" [adceAs "adce", cleanupAs "cfg_cleanup", gepFoldAs "sccp_fold", branchPruneAs "sccp_prune"]
+  .ofSubs "sccp" [adceAs "adce", cleanupAs "cfg_cleanup", sccpFoldAs "sccp_fold", branchPruneAs "sccp_prune"]
 
 /-- `branch_canonicalize`: the condition of a `br` rewritten (`BrCanon`). -/
 def brCanonPass : PassCheck := .ofSubs "branch_canonicalize" [brCanonAs "branch_canonicalize"]
@@ -646,7 +662,7 @@ def rawPasses : List PassCheck :=
     .empty "load_store",
     .empty "checked_arith_elim",
     .empty "merge_index_checks",
-    .empty "range_branch_simplify",
+    .ofSubs "range_branch_simplify" [rangePruneAs "range_branch_simplify"],
     sccpPass,
     .empty "loop_strength_reduce",
     .ofSubs "scalar_canonicalize" [scalarAs "scalar_canonicalize"],
