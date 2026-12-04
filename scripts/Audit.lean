@@ -31,6 +31,7 @@ import Fe.Sonatina.Stage3.Steps.SigOptKernel
 import Fe.Sonatina.Stage3.Steps.ConstRefKernel
 import Fe.Sonatina.Stage3.Steps.FoldRules
 import Fe.Sonatina.Stage3.Steps.BranchPrune
+import Fe.Sonatina.Stage3.Steps.BranchPruneKernel
 import Fe.Sonatina.Cfg.BrConst
 import Fe.Sonatina.Cfg.InjH
 import Fe.Sonatina.Cfg.InjW
@@ -133,7 +134,8 @@ corpus v20 before and after the pass), ConstRef's (`constref_specialize`: the cl
 the first pass of `feproofs/O1/Precompiles/Bn254Mul`, `ConstRef.Kernel.ex_refines`, the obligations of the folds of `sccp_fold` (`FoldRules`: the
 static references `srinv_{params,enter,ok,call}`, `staticOf_step`, `staticWf_of`, the load `hid_constLoad`, the identities `hid_identity` and
 `hid_truncZext`), `sccp_prune`'s (`BranchPrune`: the constants client `constSim`, the check `checkFunc_sound` and the step
-`checkUpdate_sound`, with `BrConst.brConst_funcSim`: a branch on an immediate made the jump it takes), and the same for the edge split of the
+`checkUpdate_sound`, with `BrConst.brConst_funcSim`: a branch on an immediate made the jump it takes, and the kernel's check of a real `-Os` function of corpus v20 before and after
+its step, `BranchPrune.Kernel.update_funcSim`), and the same for the edge split of the
 memory legalization, `S13.secCheckUpdate_sound` and `S13.checkUpdate_sound`, with `S13.Examples.Response.les_refines`
 (the kernel's check of a real split of an aggregate `phi`'s critical edges) and
 `S13.Examples.ZeroOptionC.{les,cfg}_refines` (the kernel's check of a real split, and of the removal of the empty
@@ -289,6 +291,7 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.BranchPrune.checkFunc_sound,
           ``Fe.Sonatina.Stage3.Place.BranchPrune.checkUpdate_sound,
           ``Fe.Sonatina.Cfg.BrConst.brConst_funcSim,
+          ``Fe.Sonatina.Stage3.Place.BranchPrune.Kernel.update_funcSim,
           ``Fe.Sonatina.Stage3.Place.S13.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.S13.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.Response.les_refines,
