@@ -1,4 +1,4 @@
-import Fe.Sonatina.Stage3.Steps.ConstDataGood
+import Fe.Sonatina.Stage3.Steps.ConstDataAlloc
 import Fe.Sonatina.Cfg.DefinedH
 
 /-!
@@ -117,6 +117,8 @@ theorem stmt_step (W : WalkCtx fx S' c I C' C S) {st st2 : St} {s : HStmt} {bo b
       · exact .inr hd
     | @build linit r st1 bo1 hty hnk hso hleaf hm =>
       exact (aggBuild_sim hinv hok hok2 W.sg hx hty hleaf hm (originOf_guard ho) hvx h).toBodyStep
+    | alloc hty hnk hso hal =>
+      exact (alloc_sim hal hx hty (originOf_guard ho) hinv hok hok2 W.sg W.code W.fit hvx h).toBodyStep
   | @store ty aty dst v o st' rest hs hagg hloc hno hstep =>
     subst hs
     have hdst : ∀ x, dst = .var x → x ∉ fx.refParams ∧ fx.fresh x = false := by

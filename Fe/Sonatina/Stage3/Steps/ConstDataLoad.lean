@@ -433,7 +433,77 @@ theorem affine_sim {x d : Nat} {o : COrigin} {bo rest : List HStmt} {ρ : InjW} 
 
 /-! ## The deferred aggregate load -/
 
-/-- An accepted aggregate load: deferred to its `obj.store` (it reads nothing of the output) or rebuilt by the `agg.make` tree. -/
+/-- An accepted by-value load of an aggregate copied into a new object (`stepLoadAlloc`): the zero fill of a constant that is all zeros,
+    or the bulk copy from the reference's address. -/
+inductive AllocSpec (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : List HStmt) : St → List HStmt → Prop
+  | zero {w a p z d' : Nat} {linit : GInit} {rest : List HStmt} {st1 : St} :
+      words fx.cx.structs sizeFuel ty = some w → w ≠ 0 →
+      bo = ⟨[(a, .objRef ty)], .objAlloc ty⟩ :: ⟨[(p, .ptr ty)], .objMaterializeStack ty (.var a)⟩ ::
+        ⟨[(z, .int 256)], .base (.evm .codeSize [])⟩ :: ⟨[], .base (.evm .codeCopy [.var p, .var z, .imm 256 (32 * w)])⟩ ::
+        ⟨[(d', ty)], .objLoad ty (.var a)⟩ :: rest →
+      fx.fresh a = true → fx.fresh p = true → fx.fresh z = true → fx.fresh d' = true →
+      st.claim d [a, p, z, d'] = some st1 → fx.cx.allowZeroFill = true → staticLeaf fx ty o = some linit →
+      GInit.isZero linit = true →
+      AllocSpec fx st d ty o bo
+        { st1 with sub := (d, .var d') :: st1.sub, scratch := (a, 2) :: (p, 1) :: (z, 1) :: st1.scratch } rest
+  | bulk {w a p d' : Nat} {addr : Operand} {exp : Lin} {rest : List HStmt} {st1 : St} :
+      words fx.cx.structs sizeFuel ty = some w → w ≠ 0 →
+      bo = ⟨[(a, .objRef ty)], .objAlloc ty⟩ :: ⟨[(p, .ptr ty)], .objMaterializeStack ty (.var a)⟩ ::
+        ⟨[], .base (.evm .codeCopy [.var p, addr, .imm 256 (32 * w)])⟩ :: ⟨[(d', ty)], .objLoad ty (.var a)⟩ :: rest →
+      fx.fresh a = true → fx.fresh p = true → fx.fresh d' = true → o.exp = .ok exp → linOf st.lin addr = exp →
+      addOperand fx.refParams st.lin addr = true → st.claim d [a, p, d'] = some st1 →
+      AllocSpec fx st d ty o bo { st1 with sub := (d, .var d') :: st1.sub, scratch := (a, 2) :: (p, 1) :: st1.scratch } rest
+
+theorem stepLoadAlloc_spec {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COrigin} {bo rest : List HStmt}
+    (h : stepLoadAlloc fx st d ty o bo = .ok (st', rest)) : AllocSpec fx st d ty o bo st' rest := by
+  unfold stepLoadAlloc at h
+  cases hw : words fx.cx.structs sizeFuel ty with
+  | none => simp [hw] at h
+  | some w =>
+    simp only [hw] at h
+    split at h
+    · next a ty1 ty2 p ty3 ty4 a1 rest1 =>
+      split at h
+      · next z p' z' n' d' ty5 ty6 a2 rest2 =>
+        cases hcl : st.claim d [a, p, z, d'] with
+        | none => simp [hcl] at h
+        | some st1 =>
+          simp only [hcl] at h
+          split at h
+          · next hc =>
+            simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq, and_assoc] at hc
+            obtain ⟨hw0, hty1, hty2, hty3, hty4, ha1, hfa, hfp, hp', hz', hn', hty5, hty6, ha2, hfz, hfd, hzf, hzl⟩ := hc
+            subst ty1 ty2 ty3 ty4 a1 p' z' n' ty5 ty6 a2
+            cases hl : staticLeaf fx ty o with
+            | none => simp [hl] at hzl
+            | some linit =>
+              simp only [hl, Option.any_some] at hzl
+              exact .zero hw hw0 rfl hfa hfp hfz hfd hcl hzf hl hzl
+          · cases h
+      · next p' addr n' d' ty5 ty6 a2 rest2 =>
+        cases hexp : o.exp with
+        | error err => simp [hexp] at h
+        | ok exp =>
+          cases hcl : st.claim d [a, p, d'] with
+          | none => simp [hexp, hcl] at h
+          | some st1 =>
+            simp only [hexp, hcl] at h
+            split at h
+            · next hc =>
+              simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq, decide_eq_true_eq, and_assoc] at hc
+              obtain ⟨hw0, hty1, hty2, hty3, hty4, ha1, hfa, hfp, hp', hn', hty5, hty6, ha2, hfd, hlin, hao⟩ := hc
+              subst ty1 ty2 ty3 ty4 a1 p' n' ty5 ty6 a2
+              exact .bulk hw hw0 rfl hfa hfp hfd hexp hlin hao hcl
+            · cases h
+      · cases h
+    · cases h
+
+/-- An accepted aggregate load: deferred to its `obj.store` (it reads nothing of the output), rebuilt by the `agg.make` tree, or
+    copied into a new object. -/
 inductive AggSpec (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : List HStmt) : St → List HStmt → Prop
   | defer : o.ty = ty → st.newKey d = true → storeOnly fx.f d = true →
       (match o.root with | .global _ => o.dyn.isEmpty | .param _ => true) = true →
@@ -442,6 +512,8 @@ inductive AggSpec (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : Li
   | build {linit r st1 bo1} : o.ty = ty → st.newKey d = true → storeOnly fx.f d = false → staticLeaf fx ty o = some linit →
       matchAgg fx d sizeFuel ty linit st bo = .ok (r, st1, bo1) →
       AggSpec fx st d ty o bo { st1 with sub := (d, r) :: st1.sub } bo1
+  | alloc {st1 bo1} : o.ty = ty → st.newKey d = true → storeOnly fx.f d = false →
+      AllocSpec fx st d ty o bo st1 bo1 → AggSpec fx st d ty o bo st1 bo1
 
 theorem stepLoadAgg_spec {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COrigin} {bo rest : List HStmt}
     (h : stepLoadAgg fx st d ty o bo = .ok (st', rest)) : AggSpec fx st d ty o bo st' rest := by
@@ -469,16 +541,18 @@ theorem stepLoadAgg_spec {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COrigi
         obtain ⟨rfl, rfl⟩ := h
         exact .defer hc.1 hnk hso (by simp [hr]) (.inr ⟨q, hr⟩)
     · rw [if_neg hso] at h
-      cases hl : staticLeaf fx ty o with
-      | none => simp [hl] at h
-      | some linit =>
-        cases hm : matchAgg fx d sizeFuel ty linit st bo with
-        | error err => simp [hl, hm] at h
-        | ok res =>
-          obtain ⟨r, st1, bo1⟩ := res
-          simp only [hl, hm, Functor.map, Except.map, Except.ok.injEq, Prod.mk.injEq] at h
-          obtain ⟨rfl, rfl⟩ := h
-          exact .build hc.1 hnk (by simpa using hso) hl hm
+      split at h
+      · exact .alloc hc.1 hnk (by simpa using hso) (stepLoadAlloc_spec h)
+      · cases hl : staticLeaf fx ty o with
+        | none => simp [hl] at h
+        | some linit =>
+          cases hm : matchAgg fx d sizeFuel ty linit st bo with
+          | error err => simp [hl, hm] at h
+          | ok res =>
+            obtain ⟨r, st1, bo1⟩ := res
+            simp only [hl, hm, Functor.map, Except.map, Except.ok.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            exact .build hc.1 hnk (by simpa using hso) hl hm
 
 /-- The value of an initializer holds no pointer: it is related to itself at every world. -/
 theorem valsRel_of_mapM {ρ : Inj} {α : Type} (g : α → Option H.Val) (hg : ∀ a v, g a = some v → ValRel ρ v v) :

@@ -17,6 +17,7 @@ import Fe.Sonatina.Stage3.Steps.ScalarCanon
 import Fe.Sonatina.Stage3.Steps.SccpAlias
 import Fe.Sonatina.Stage3.Steps.Licm
 import Fe.Sonatina.Stage3.Steps.LicmP
+import Fe.Sonatina.Stage3.Steps.Lsr
 import Fe.Sonatina.Stage3.Steps.Gvn
 import Fe.Sonatina.Stage3.Steps.SigOptSound
 import Fe.Sonatina.Stage3.Steps.Slice3a
@@ -514,6 +515,13 @@ def sccpFoldAs (kind : String) : SubCheck :=
 def licmAs (kind : String) : SubCheck :=
   .ofUpdate kind LicmP.checkUpdate LicmP.checkUpdate_sound LicmP.whyUpdate
 
+/-- A step kind checked by `Lsr.checkUpdate` (`loop_strength_reduce`: the address of a loop's access is a new phi of the header that
+    adds the stride in the latch; the compiler's record of the recurrences (`strength`) seeds the check, which proves each).  Created
+    preheaders and an old address read through two different offsets are refused. -/
+def lsrAs (kind : String) : SubCheck :=
+  .ofUpdateFacts kind (fun h i r F => Lsr.checkUpdate h F i r) (fun {_ _ _ _} hc => Lsr.checkUpdate_sound hc)
+    (fun h i r F => Lsr.whyUpdate h F i r)
+
 /-- A step kind checked by `Gvn.checkUpdate` (`gvn_rewrite`: `gep`s and `sym_addr`s merged into an earlier identical statement, the
     uses renamed; the other classes of the pass are refused, as is a phi it inserts). -/
 def gvnAs (kind : String) : SubCheck :=
@@ -691,7 +699,7 @@ def rawPasses : List PassCheck :=
     .empty "merge_index_checks",
     .ofSubs "range_branch_simplify" [rangePruneAs "range_branch_simplify"],
     sccpPass,
-    .empty "loop_strength_reduce",
+    .ofSubs "loop_strength_reduce" [lsrAs "loop_strength_reduce"],
     .ofSubs "scalar_canonicalize" [scalarAs "scalar_canonicalize"],
     .empty "load_store",
     sccpPass,

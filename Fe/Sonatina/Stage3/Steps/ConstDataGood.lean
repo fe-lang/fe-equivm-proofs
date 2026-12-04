@@ -861,6 +861,22 @@ theorem matchAgg_var {fx : Fx} {key : Nat} (f : Nat) (ty : Ty) (init : GInit) (s
       | _ => simp [matchAgg] at h
   | _ => cases f <;> cases init <;> simp [matchAgg] at h
 
+/-- A window that takes the output's ids `xs` for the load `d` and renames `d` to the one of them `d'`. -/
+theorem good_claimSub {fx : Fx} {st st1 : St} {d d' : Nat} {xs : List Nat} {sc : List (Nat × Nat)} (hg : Good fx st)
+    (hfd : DstOk fx d) (hnk : st.newKey d = true) (hcl : st.claim d xs = some st1) (hfx : ∀ x ∈ xs, fx.fresh x = true)
+    (hd' : d' ∈ xs) :
+    Good fx { st1 with sub := (d, .var d') :: st1.sub, scratch := sc } ∧
+      st.Ext { st1 with sub := (d, .var d') :: st1.sub, scratch := sc } := by
+  obtain ⟨hst1, hdist, hnew⟩ := St.claim_eq hcl
+  subst hst1
+  have h1 : Final fx { st with owned := xs.map (·, d) ++ st.owned } :=
+    hg.final.owned_ext rfl rfl rfl (xs := xs) (tag := fun _ => d) rfl hfx hnew (distinct_nodup hdist)
+  have h2 := h1.addSub (d := d) (op := .var d') hnk hfd (fun y hy => by cases hy; simp [hd']) ⟨d', rfl⟩
+  refine ⟨hg.of_final (h2.congr rfl rfl rfl rfl) rfl (fun q hq => List.mem_append_right _ hq), ?_⟩
+  exact ⟨fun k o' ho => ho, fun k op ho => by
+      have : k ≠ d := fun hkd => by subst hkd; simp [St.newKey, ho] at hnk
+      simpa [lookup_cons_ne this] using ho, fun _ _ h => h, fun q hq => List.mem_append_right _ hq⟩
+
 theorem good_agg {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {x : Nat} {o : COrigin} {bo rest : List HStmt} (hg : Good fx st)
     (hfd : DstOk fx d) (hx : st.org.lookup x = some o) (hv : Ty.value ty = false)
     (h : stepLoadAgg fx st d ty o bo = .ok (st', rest)) : Good fx st' ∧ st.Ext st' := by
@@ -887,6 +903,18 @@ theorem good_agg {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {x : Nat} {o : COri
       ⟨fun k o' ho => ho, fun k op ho => by
         have : k ≠ d := fun hkd => by subst hkd; simp [St.newKey, ho] at hnk
         simpa [lookup_cons_ne this] using ho, fun _ _ h => h, fun q hq => List.mem_append_right _ hq⟩⟩
+  | alloc hty hnk hso hal =>
+    cases hal with
+    | @zero w a p z d' linit rest1 st1 hw hw0 hbo hfa hfp hfz hfd' hcl hzf hleaf hzero =>
+      refine good_claimSub hg hfd hnk hcl (fun y hy => ?_) (by simp)
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+      rcases hy with rfl | rfl | rfl | rfl
+      exacts [hfa, hfp, hfz, hfd']
+    | @bulk w a p d' addr exp rest1 st1 hw hw0 hbo hfa hfp hfd' hexp hlin hao hcl =>
+      refine good_claimSub hg hfd hnk hcl (fun y hy => ?_) (by simp)
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+      rcases hy with rfl | rfl | rfl
+      exacts [hfa, hfp, hfd']
 
 
 theorem good_store {fx : Fx} {st st' : St} {ty aty : Ty} {dst : Operand} {o : COrigin} {bo rest : List HStmt}
@@ -1052,6 +1080,15 @@ theorem StmtSpec.suffix {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStm
     cases stepLoadAgg_spec hstep with
     | defer => exact List.suffix_refl _
     | build hty hnk hso hleaf hm => exact matchAgg_suffix _ _ _ _ _ _ _ _ hm
+    | alloc hty hnk hso hal =>
+      cases hal with
+      | zero hw hw0 hbo =>
+        rw [hbo]
+        exact (List.suffix_cons _ _).trans ((List.suffix_cons _ _).trans ((List.suffix_cons _ _).trans
+          ((List.suffix_cons _ _).trans (List.suffix_cons _ _))))
+      | bulk hw hw0 hbo =>
+        rw [hbo]
+        exact (List.suffix_cons _ _).trans ((List.suffix_cons _ _).trans ((List.suffix_cons _ _).trans (List.suffix_cons _ _)))
   | store hs hagg hloc hno hstep =>
     cases stepStore_spec hstep with
     | @zero w p z rest1 rest2 st0 st1 stA hty hw hw0 hbo hfp hcl hsk hclz hzf hzl hfz =>
@@ -1159,6 +1196,16 @@ theorem stmt_fz {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStmt} (h : 
       obtain ⟨O, hst1, -⟩ := matchAgg_state _ _ _ _ _ _ _ _ hm
       subst hst1
       rfl
+    | alloc hty hnk hso hal =>
+      cases hal with
+      | zero hw hw0 hbo hfa hfp hfz hfd' hcl =>
+        obtain ⟨hst1, -, -⟩ := St.claim_eq hcl
+        subst hst1
+        rfl
+      | bulk hw hw0 hbo hfa hfp hfd' hexp hlin hao hcl =>
+        obtain ⟨hst1, -, -⟩ := St.claim_eq hcl
+        subst hst1
+        rfl
   | store hs hagg hloc hno hstep =>
     cases stepStore_spec hstep with
     | @zero w p z rest1 rest2 st0 st1 stA hty hw hw0 hbo hfp hcl hsk hclz hzf hzl hfz =>
