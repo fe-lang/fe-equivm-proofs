@@ -492,4 +492,51 @@ theorem loadTy_of_loadV_enum {c' c : H.Ctx} {em : EnumMap} {dead : List String} 
       obtain rfl := Option.some.inj hfk'
       exact State.loadV_fitsIn c.structs st b f ty _ fk mk hldk
 
+/-- A struct or an array: the lowered type's fields are the lowered types of the fields. -/
+theorem agg_case {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) {st' st : H.State} {b f o : Nat} {T : Ty} {tys : List Ty}
+    {v : H.Val} {n : Nat} (hF : T.fieldTys c.structs = some tys) (hl : Ty.live c.structs em dead (f + 1) T = true)
+    (hv : Ty.vType c.structs (f + 1) T = true) (hs : H.sizeOf c.structs (f + 1) T = some n)
+    (h : st.loadV c.structs b (f + 1) o T = some (v, n))
+    (ih : ∀ (T : Ty) (o : Nat) (v : H.Val) (n : Nat), Ty.live c.structs em dead f T = true →
+      Ty.vType c.structs f T = true → H.sizeOf c.structs f T = some n → st.loadV c.structs b f o T = some (v, n) →
+      ∃ v', st'.loadTy c'.structs b f o (lowerTyE em T) = some (v', n) ∧ VT c' c em les T v' v) :
+    ∃ v', st'.loadTy c'.structs b (f + 1) o (lowerTyE em T) = some (v', n) ∧ VT c' c em les T v' v := by
+  obtain ⟨vs, ms, rfl, rfl, hseq⟩ := State.loadV_agg_inv hF h
+  obtain ⟨ss, hss, -⟩ := sizeOf_agg_inv hF hs
+  have hch : ∀ t ∈ tys, Ty.live c.structs em dead f t = true ∧ Ty.vType c.structs f t = true := fun t ht =>
+    ⟨Ty.live_children hF hl t ht, Ty.vType_children hF hv t ht⟩
+  obtain ⟨hms, vs', hLS, hlen, hrel⟩ := seq_lower ih hseq hss hch
+  refine ⟨.agg vs', State.loadTy_agg_of (lower_fieldTys hT hF hl) hLS, ?_⟩
+  exact VT.agg T hF (by rw [LoadSeq.length hLS]; simp) (LoadVSeq.length hseq)
+    (fun i ty x' x hty hx' hx => hrel i ty x x' hty hx hx')
+
+theorem loadTy_of_loadV {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) {st' st : H.State} (hP : H.StP st' st) (hff : st'.FragFit)
+    {b : Nat} :
+    ∀ (fuel : Nat), fuel ≤ sizeFuel → ∀ (T : Ty) (o : Nat) (v : H.Val) (n : Nat),
+      Ty.live c.structs em dead fuel T = true → Ty.vType c.structs fuel T = true →
+      H.sizeOf c.structs fuel T = some n → st.loadV c.structs b fuel o T = some (v, n) →
+      ∃ v', st'.loadTy c'.structs b fuel o (lowerTyE em T) = some (v', n) ∧ VT c' c em les T v' v
+  | 0, _, T, o, v, n, hl, hv, hs, h => by
+    cases T with
+    | int k => exact leaf_case hP (Or.inl ⟨k, rfl⟩) h
+    | ptr U => exact leaf_case hP (Or.inr (Or.inl ⟨U, rfl⟩)) h
+    | objRef U => exact leaf_case hP (Or.inr (Or.inr ⟨U, rfl⟩)) h
+    | _ => simp [Ty.vType] at hv
+  | f + 1, hf, T, o, v, n, hl, hv, hs, h => by
+    have ih := loadTy_of_loadV hT hP hff (b := b) f (by omega)
+    cases T with
+    | int k => exact leaf_case hP (Or.inl ⟨k, rfl⟩) h
+    | ptr U => exact leaf_case hP (Or.inr (Or.inl ⟨U, rfl⟩)) h
+    | objRef U => exact leaf_case hP (Or.inr (Or.inr ⟨U, rfl⟩)) h
+    | unit => simp [Ty.vType] at hv
+    | constRef U => simp [Ty.vType] at hv
+    | enum E => exact loadTy_of_loadV_enum hT hP hff hf ih hl hv hs h
+    | struct nm =>
+      cases hlk : c.structs.lookup nm with
+      | none => simp [Ty.vType, hlk] at hv
+      | some tys => exact agg_case hT (show (Ty.struct nm).fieldTys c.structs = some tys from hlk) hl hv hs h ih
+    | array e k => exact agg_case hT (show (Ty.array e k).fieldTys c.structs = some (List.replicate k e) from rfl) hl hv hs h ih
+
 end Fe.Sonatina.Stage3.Place.ObjLower
