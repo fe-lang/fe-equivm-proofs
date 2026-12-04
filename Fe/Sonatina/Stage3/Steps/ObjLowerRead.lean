@@ -9,9 +9,9 @@ import Fe.Sonatina.Stage3.Steps.ExpandAbiRead
 The function texts of a section just before and just after the pass `obj_lower`, read from a sidecar
 of version 12 as `ExpandAbi`'s are (`ExpandAbiRead.lean`), with the struct types before and after.
 `reportSec` runs `ObjLower.whyFn` on every function of the section (a pair, the same text twice for a
-function the step does not list) and the table check, and says why each is refused.  A function the H
-reader cannot read is a header only, enough for its signature; if its text mentions an enum it is
-refused as enum lowering.
+function the step does not list) and the table check (`tableOk`), and says why each is refused.  A function
+the H reader cannot read is a header only, enough for its signature.  The functions are read against the struct
+table of their own text (the enums their instructions name).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.ObjLower
@@ -60,6 +60,8 @@ def sectionsOf (text : String) : Except String (List SecTexts) := do
 structure SecReport where
   /-- The declarations differ otherwise than by the lowering (or cannot be read), and why. -/
   declsErr : Option String := none
+  /-- The enums the pass lowers in the section. -/
+  lowered : Nat := 0
   /-- The functions the step lists. -/
   changed : Nat := 0
   accepted : Nat := 0
@@ -69,62 +71,58 @@ structure SecReport where
   uRefused : List (String × String) := []
   /-- A function that cannot be read: its name, whether the step lists it, the reason. -/
   notRead : List (String × Bool × String) := []
-  /-- The changed functions with an object instruction in them (accepted or not). -/
+  /-- The changed functions with an object or enum instruction in them (accepted or not). -/
   withObjects : Nat := 0
 
 def SecReport.ok (r : SecReport) : Bool :=
   r.declsErr.isNone && r.refused.isEmpty && r.uRefused.isEmpty && r.notRead.isEmpty
 
-/-- Whether the text mentions an enum. -/
-def mentionsEnum (text : String) : Bool :=
-  (text.splitOn "enum").length > 1
+/-- A function of the text against the struct table of its text (the enums it names). -/
+def readFuncT (table : List (String × List Ty)) (text : String) : Except String HFunc := do
+  let m ← H.Parse.parseSnapshot text table
+  match m.funcs with
+  | [f] => return f
+  | _ => throw "a snapshot of one function"
 
 def hasObj (f : HFunc) : Bool :=
   f.blocks.any fun b => b.body.any fun s => match s.inst with
-    | .objAlloc _ | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objMaterializeStack .. => true
+    | .objAlloc _ | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objStoreV .. | .objMaterializeStack ..
+    | .enumMake .. | .enumTag .. | .enumIsVariant .. | .enumAssertVariant .. | .enumExtract .. | .enumGetTag ..
+    | .enumAssertVariantRef .. | .enumProj .. => true
     | _ => false
 
 /-- The report on the section: every function of it is a pair. -/
 def reportSec (st : SecTexts) : SecReport :=
   match H.Parse.parseModule st.declsBefore, H.Parse.parseModule st.declsAfter with
   | .ok mb, .ok ma =>
-    let r₀ : SecReport :=
-      if ma.structs.map (·.1) != mb.structs.map (·.1) then
-        { declsErr := some "the struct table gains or loses a struct (enum lowering)" }
-      else if ma.structs != mb.structs then
-        { declsErr := some "the struct table changes (a struct holds an objref: the two-context tier)" }
-      else if lowerTable mb.structs != mb.structs then
-        { declsErr := some "the struct table holds an objref the pass leaves" }
-      else if ma.globals != mb.globals || ma.fixedLimit != mb.fixedLimit then
-        { declsErr := some "the globals or the fixed memory limit differ" }
-      else {}
-    let structs := mb.structs
-    let fs := st.before.map fun (n, t) => (n, t, readFunc t, readStub t)
-    let fs' := st.after.map fun (n, t) => (n, t, readFunc t, readStub t)
-    let stub (r : Except String HFunc) (s : Except String HFunc) : Option HFunc :=
-      match r with | .ok f => some f | .error _ => s.toOption
-    let sigs : List (String × (List Ty × List Ty)) := fs.filterMap fun (n, _, r, s) =>
-      (stub r s).map fun f => (n, (f.params.map (·.2), f.rets))
-    fs.foldl (init := r₀) fun r (n, tb, a, _) =>
-      let isCh := st.changed.contains n
-      let r := if isCh then { r with changed := r.changed + 1 } else r
-      match a, fs'.find? (·.1 == n) with
-      | .ok f, some (_, _, .ok f', _) =>
-        let r := if isCh && hasObj f then { r with withObjects := r.withObjects + 1 } else r
-        match whyFn structs sigs f f' with
-        | .ok () => if isCh then { r with accepted := r.accepted + 1 } else { r with uAccepted := r.uAccepted + 1 }
-        | .error w =>
-          let w := if (fs'.find? (·.1 == n)).any (fun (_, ta, _, _) => (ta.splitOn "__enum_lowered").length > 1)
-            then "enum" else w
-          if isCh then { r with refused := r.refused ++ [(n, w)] }
-          else { r with uRefused := r.uRefused ++ [(n, w)] }
-      | .error e, _ =>
-        let why := if mentionsEnum tb || mentionsEnum e then "enum" else e
-        { r with notRead := r.notRead ++ [(n, isCh, why)] }
-      | _, some (_, ta, .error e, _) =>
-        let why := if mentionsEnum ta || mentionsEnum e then "enum" else e
-        { r with notRead := r.notRead ++ [(n, isCh, why)] }
-      | _, _ => { r with notRead := r.notRead ++ [(n, isCh, "no output")] }
+    match tableOk mb.structs ma.structs with
+    | .error e => { declsErr := some e }
+    | .ok (em, dead, les) =>
+      let r₀ : SecReport :=
+        if ma.globals != mb.globals || ma.fixedLimit != mb.fixedLimit then
+          { declsErr := some "the globals or the fixed memory limit differ", lowered := em.length }
+        else { lowered := em.length }
+      let fs := st.before.map fun (n, t) => (n, t, readFuncT mb.structs t, readStub t)
+      let fs' := st.after.map fun (n, t) => (n, t, readFuncT ma.structs t, readStub t)
+      let stub (r : Except String HFunc) (s : Except String HFunc) : Option HFunc :=
+        match r with | .ok f => some f | .error _ => s.toOption
+      let sigs : List (String × (List Ty × List Ty)) := fs.filterMap fun (n, _, r, s) =>
+        (stub r s).map fun f => (n, (f.params.map (·.2), f.rets))
+      let tb : Tab := ⟨mb.structs, ma.structs, em, dead, les, sigs⟩
+      fs.foldl (init := r₀) fun r (n, _, a, _) =>
+        let isCh := st.changed.contains n
+        let r := if isCh then { r with changed := r.changed + 1 } else r
+        match a, fs'.find? (·.1 == n) with
+        | .ok f, some (_, _, .ok f', _) =>
+          let r := if isCh && hasObj f then { r with withObjects := r.withObjects + 1 } else r
+          match whyFn tb f f' with
+          | .ok () => if isCh then { r with accepted := r.accepted + 1 } else { r with uAccepted := r.uAccepted + 1 }
+          | .error w =>
+            if isCh then { r with refused := r.refused ++ [(n, w)] }
+            else { r with uRefused := r.uRefused ++ [(n, w)] }
+        | .error e, _ => { r with notRead := r.notRead ++ [(n, isCh, e)] }
+        | _, some (_, _, .error e, _) => { r with notRead := r.notRead ++ [(n, isCh, e)] }
+        | _, _ => { r with notRead := r.notRead ++ [(n, isCh, "no output")] }
   | .error e, _ | _, .error e => { declsErr := some e }
 
 end Fe.Sonatina.Stage3.Place.ObjLower

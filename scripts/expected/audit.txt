@@ -203,7 +203,7 @@ Fe.Sonatina.Stage3.Place.Early.Front.checkObjLoadStore_globalsRead: [Quot.sound,
 Fe.Sonatina.Stage3.Place.Early.Front.checkObjLoadStore_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Early.Front.checkObjLowerOf_globalsRead: [Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Early.Front.checkObjLowerOf_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
-Fe.Sonatina.Stage3.Place.Early.Front.checkObjLower_globalsRead: [Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.Early.Front.checkObjLower_globalsRead: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Early.Front.checkObjLower_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Early.Front.checkObjOutParam_globalsRead: [Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Early.Front.checkObjOutParam_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -329,13 +329,13 @@ Fe.Sonatina.Stage3.Place.ObjByval.checkUpdate_sound: [Classical.choice, Quot.sou
 Fe.Sonatina.Stage3.Place.ObjByval.check_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.ObjByval.func_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.ObjByval.secRefines_of_whySec: [Classical.choice, Quot.sound, propext] + 0 native_decide
-Fe.Sonatina.Stage3.Place.ObjLower.Tests.f1_not_accepted: [propext] + 0 native_decide
-Fe.Sonatina.Stage3.Place.ObjLower.Tests.f1_not_accepted_update: [propext] + 0 native_decide
-Fe.Sonatina.Stage3.Place.ObjLower.Tests.f2_not_accepted: [propext] + 0 native_decide
-Fe.Sonatina.Stage3.Place.ObjLower.Tests.kernel_checkUpdate: [propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.ObjLower.Tests.f1_not_accepted: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.ObjLower.Tests.f1_not_accepted_update: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.ObjLower.Tests.f2_not_accepted: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.ObjLower.Tests.kernel_checkUpdate: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.ObjLower.Tests.kernel_refines: [Classical.choice, Quot.sound, propext] + 0 native_decide
-Fe.Sonatina.Stage3.Place.ObjLower.Tests.kernel_secCheckUpdate: [propext] + 0 native_decide
-Fe.Sonatina.Stage3.Place.ObjLower.checkUpdate_globalsRead: [propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.ObjLower.Tests.kernel_secCheckUpdate: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.ObjLower.checkUpdate_globalsRead: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.ObjLower.checkUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.ObjLower.check_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.ObjLower.func_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide

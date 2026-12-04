@@ -1,49 +1,16 @@
 import Fe.Sonatina.Stage3.Steps.ObjLowerSpec
+import Fe.Sonatina.Stage3.Steps.ObjLowerFits
 
 /-!
-# The value relation of the object lowering (`s3/s4d`)
+# Facts about the types of the object lowering (`s3/s4d`, `s3/enumtier`)
 
-An `objref<T>` that H's lazy `obj.index` has made out of bounds is an integer in the input and the
-pointer `gep` gives in the output.  `RefRel` allows that at an `objref` type, and `VT T` is the relation
-at the type `T` a value is declared at: equality at every other type.  The checker (`Cx`) makes every
-instruction that could tell the two apart refuse a value declared at a type that holds a reference.
+The value relation `VT` is in `ObjLowerVT.lean`, its facts in `ObjLowerVTFacts.lean` and `ObjLowerFits.lean`; here the
+predicates of the checker (`hasRef`, `hasEnum`, `mentionsEnum`) against those facts.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.ObjLower
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.DefinedH
-
-/-- The output's `v'` is the input's `v` at an `objref` type: equal, or a pointer where the input has the
-    word of an out-of-bounds index. -/
-def RefRel (v' v : H.Val) : Prop :=
-  v' = v ∨ ∃ b o w, v' = .ptr b o ∧ v = .int 256 w ∧ w < 2 ^ 256
-
-/-- The output's value `v'` is the input's `v`, as values declared at type `T`. -/
-def VT : Ty → H.Val → H.Val → Prop
-  | .objRef _, v', v => RefRel v' v
-  | _, v', v => v' = v
-
-theorem VT_refl {T : Ty} (v : H.Val) : VT T v v := by
-  cases T with
-  | objRef _ => exact Or.inl rfl
-  | _ => rfl
-
-theorem VT_eq {T : Ty} (h : ∀ U, T ≠ .objRef U) {v' v : H.Val} : VT T v' v ↔ v' = v := by
-  cases T with
-  | objRef U => exact absurd rfl (h U)
-  | _ => exact Iff.rfl
-
-theorem VT_eq_of_refTy {structs : List (String × List Ty)} {T : Ty} (h : hasRef structs sizeFuel T = false)
-    {v' v : H.Val} : VT T v' v ↔ v' = v := by
-  refine VT_eq (fun U hU => ?_)
-  subst hU
-  simp [hasRef] at h
-
-/-- Lists of values related, each at the type its place is declared at. -/
-inductive VTs : List (Nat × Ty) → List H.Val → List H.Val → Prop
-  | nil : VTs [] [] []
-  | cons {d : Nat × Ty} {ds : List (Nat × Ty)} {v' v : H.Val} {vs' vs : List H.Val} :
-      VT d.2 v' v → VTs ds vs' vs → VTs (d :: ds) (v' :: vs') (v :: vs)
 
 /-! ## Types -/
 
@@ -53,7 +20,7 @@ theorem mentionsRef_of_hasRef (structs : List (String × List Ty)) :
   | _, .unit, _ => rfl
   | _, .objRef _, h => by simp [hasRef] at h
   | _, .constRef _, h => by simp [hasRef] at h
-  | _, .enum _, h => by simp [hasRef] at h
+  | _, .enum _, _ => rfl
   | _, .ptr U, h => by simpa [hasRef, mentionsRef] using h
   | 0, .array _ _, h => by simp [hasRef] at h
   | 0, .struct _, h => by simp [hasRef] at h
@@ -62,20 +29,24 @@ theorem mentionsRef_of_hasRef (structs : List (String × List Ty)) :
     simpa [mentionsRef] using mentionsRef_of_hasRef structs fuel e h
   | fuel + 1, .struct _, _ => rfl
 
-theorem lowerTy_of_mentionsRef {T : Ty} (h : mentionsRef T = false) : lowerTy T = T := by
-  induction T with
-  | int _ => rfl
-  | unit => rfl
-  | objRef _ => simp [mentionsRef] at h
-  | constRef _ => simp [mentionsRef] at h
-  | enum _ => simp [mentionsRef] at h
-  | ptr U ih => simp only [mentionsRef] at h; simp [lowerTy, ih h]
-  | array e n ih => simp only [mentionsRef] at h; simp [lowerTy, ih h]
-  | struct _ => rfl
-
-theorem lowerTy_of_hasRef {structs : List (String × List Ty)} {T : Ty}
-    (h : hasRef structs sizeFuel T = false) : lowerTy T = T :=
-  lowerTy_of_mentionsRef (mentionsRef_of_hasRef structs _ T h)
+/-- A type that names no enum and no reference is not changed by the lowering. -/
+theorem lowerTyE_of_mentions {structs : List (String × List Ty)} {em : EnumMap} :
+    ∀ (fuel : Nat) (T : Ty), mentionsRef T = false → mentionsEnum structs fuel T = false → lowerTyE em T = T
+  | _, .int _, _, _ => rfl
+  | _, .unit, _, _ => rfl
+  | _, .struct _, _, _ => rfl
+  | _, .objRef _, h, _ => by simp [mentionsRef] at h
+  | _, .constRef _, h, _ => by simp [mentionsRef] at h
+  | _, .enum _, _, h => by simp [mentionsEnum] at h
+  | 0, .ptr _, _, h | 0, .array _ _, _, h => by simp [mentionsEnum] at h
+  | fuel + 1, .ptr U, h1, h2 => by
+    simp only [mentionsRef] at h1
+    simp only [mentionsEnum] at h2
+    simp [lowerTyE, lowerTyE_of_mentions fuel U h1 h2]
+  | fuel + 1, .array e n, h1, h2 => by
+    simp only [mentionsRef] at h1
+    simp only [mentionsEnum] at h2
+    simp [lowerTyE, lowerTyE_of_mentions fuel e h1 h2]
 
 theorem fitsIn_ptr_objRef (structs : List (String × List Ty)) (U V : Ty) (v : H.Val) :
     v.fitsIn structs (.ptr U) = v.fitsIn structs (.objRef V) := by
@@ -85,24 +56,45 @@ theorem fitsIn_ptr (structs : List (String × List Ty)) (U V : Ty) (v : H.Val) :
     v.fitsIn structs (.ptr U) = v.fitsIn structs (.ptr V) := by
   cases v <;> simp [Val.fitsIn, Ty.fieldTys]
 
-theorem fitsIn_lowerTy {structs : List (String × List Ty)} {T : Ty} (hT : tierTy structs T = true)
-    (v : H.Val) : v.fitsIn structs (lowerTy T) = v.fitsIn structs T := by
-  cases T with
-  | objRef U => exact fitsIn_ptr_objRef structs _ _ v
-  | ptr U => exact fitsIn_ptr structs _ _ v
-  | _ =>
-    simp only [tierTy, Bool.not_eq_true'] at hT
-    rw [lowerTy_of_hasRef hT]
+/-- A type with no enum by value holds none in `Ty.enumFree`'s sense. -/
+theorem Ty.enumFree_of_hasEnum (structs : List (String × List Ty)) :
+    ∀ (fuel : Nat) (T : Ty), hasEnum structs fuel T = false → Ty.enumFree structs fuel T = true
+  | _, .int _, _ | _, .ptr _, _ | _, .objRef _, _ | _, .unit, _ | _, .constRef _, _ => by simp [Ty.enumFree]
+  | _, .enum _, h => by simp [hasEnum] at h
+  | 0, .array _ _, h | 0, .struct _, h => by simp [hasEnum] at h
+  | fuel + 1, .array e _, h => by
+    simp only [hasEnum, Ty.enumFree] at h ⊢
+    exact Ty.enumFree_of_hasEnum structs fuel e h
+  | fuel + 1, .struct n, h => by
+    simp only [hasEnum, Ty.enumFree] at h ⊢
+    cases hs : structs.lookup n with
+    | none => simp
+    | some fs =>
+      rw [hs] at h
+      simp only [Option.getD_some, List.all_eq_true]
+      intro x hx
+      exact Ty.enumFree_of_hasEnum structs fuel x (by simpa using List.any_eq_false.mp h x hx)
 
-theorem fitsIn_of_VT {structs : List (String × List Ty)} {T : Ty} {v' v : H.Val} (hv : VT T v' v)
-    (hT : tierTy structs T = true) (h : v'.fitsIn structs (lowerTy T) = true) :
-    v.fitsIn structs T = true := by
-  rw [fitsIn_lowerTy hT] at h
-  cases T with
-  | objRef U =>
-    rcases hv with rfl | ⟨b, o, w, rfl, rfl, hw⟩
-    · exact h
-    · simpa [Val.fitsIn] using hw
-  | _ => rw [(VT_eq (by intro U hU; cases hU)).mp hv] at h; exact h
+/-- A type that holds no reference and no enum by value is `Ty.plain`. -/
+theorem Ty.plain_of_hasRef (structs : List (String × List Ty)) :
+    ∀ (fuel : Nat) (T : Ty), hasRef structs fuel T = false → hasEnum structs fuel T = false →
+      Ty.plain structs fuel T = true
+  | _, .int _, _, _ | _, .ptr _, _, _ | _, .unit, _, _ => by simp [Ty.plain]
+  | _, .objRef _, h, _ | _, .constRef _, h, _ => by simp [hasRef] at h
+  | _, .enum _, _, h => by simp [hasEnum] at h
+  | 0, .array _ _, h, _ | 0, .struct _, h, _ => by simp [hasRef] at h
+  | fuel + 1, .array e _, h1, h2 => by
+    simp only [hasRef, hasEnum, Ty.plain] at h1 h2 ⊢
+    exact Ty.plain_of_hasRef structs fuel e h1 h2
+  | fuel + 1, .struct n, h1, h2 => by
+    simp only [hasRef, hasEnum, Ty.plain] at h1 h2 ⊢
+    cases hs : structs.lookup n with
+    | none => simp
+    | some fs =>
+      rw [hs] at h1 h2
+      simp only [Option.getD_some, List.all_eq_true]
+      intro x hx
+      exact Ty.plain_of_hasRef structs fuel x (by simpa using List.any_eq_false.mp h1 x hx)
+        (by simpa using List.any_eq_false.mp h2 x hx)
 
 end Fe.Sonatina.Stage3.Place.ObjLower
