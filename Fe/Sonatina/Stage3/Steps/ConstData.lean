@@ -176,6 +176,9 @@ structure St where
   scratch : List (Nat × Nat) := []
   /-- The ids the current block defines (its phis and statements): what a pass over the block may rebind. -/
   bdefs : List Nat := []
+  /-- The ids whose value nothing in the current block rebinds: the reference parameters and the ids of the input that the block does not
+      define (it rebinds the ids it defines and the output's fresh ids, nothing else).  The forms may read these. -/
+  fz : List Nat := []
 
 def St.subOp (st : St) : Operand → Operand
   | .var x => (st.sub.lookup x).getD (.var x)
@@ -226,13 +229,6 @@ def noClobber (d : Nat) (l : Lin) (rest : List HStmt) : Bool :=
 /-- The form reads only the reference parameters (and a blob and numbers): it is the same wherever its statement runs. -/
 def Lin.stable (params : List Nat) (l : Lin) : Bool := l.terms.all fun (x, _) => params.contains x
 
-/-- The form reads only ids satisfying `ok`. -/
-def Lin.stableBy (ok : Nat → Bool) (l : Lin) : Bool := l.terms.all fun (x, _) => ok x
-
-/-- An id whose value nothing in the current block rebinds: a reference parameter, or an id of the input that the block does not
-    define (a block's statements and phis rebind the ids it defines and the output's own fresh ids, nothing else). -/
-def frozen (fx : Fx) (st : St) (x : Nat) : Bool := fx.refParams.contains x || (!fx.fresh x && !st.bdefs.contains x)
-
 /-- The leading statements of the output that are pure address statements with fresh ids that nothing else defines: added to the
     forms.  Only forms that read nothing but the reference parameters (no index). -/
 def skipFresh (fx : Fx) : St → List HStmt → St × List HStmt
@@ -240,7 +236,7 @@ def skipFresh (fx : Fx) : St → List HStmt → St × List HStmt
   | st, s :: rest =>
     match addrStmt fx.cx.blobs fx.refParams st.lin s with
     | some (d, l) =>
-      if l.stableBy (frozen fx st) && fx.fresh d && !(st.isOwned d) && noClobber d l rest then
+      if l.stable st.fz && fx.fresh d && !(st.isOwned d) && noClobber d l rest then
         skipFresh fx { st with lin := (d, l) :: st.lin, owned := (d, d) :: st.owned } rest
       else (st, s :: rest)
     | none => (st, s :: rest)
@@ -644,6 +640,9 @@ where
 /-- The ids a block defines. -/
 def blockDefs (b : HBlock) : List Nat := b.phis.map (·.dst) ++ b.body.flatMap fun s => s.dsts.map (·.1)
 
+/-- What nothing in the block `b` rebinds: the reference parameters and the ids of the input it does not define. -/
+def fzOf (fx : Fx) (b : HBlock) : List Nat := fx.refParams ++ fx.f.ids.filter fun y => !(blockDefs b).contains y
+
 /-- The forms that read only reference parameters: the ones that hold in every block the forms' keys dominate. -/
 def stableLin (fx : Fx) (lin : List (Nat × Lin)) : List (Nat × Lin) := lin.filter fun (_, l) => l.stable fx.refParams
 
@@ -667,7 +666,7 @@ def walkBlocks (fx : Fx) (idom : Nat → Option Nat) : St → Ends → List (HBl
     match linStart idom E b.id with
     | .error e => .error e
     | .ok l₀ =>
-      match walkBody fx { st with lin := stableLin fx l₀, loc := [], bdefs := blockDefs b } b.body b'.body with
+      match walkBody fx { st with lin := stableLin fx l₀, loc := [], bdefs := blockDefs b, fz := fzOf fx b } b.body b'.body with
       | .error e => .error e
       | .ok (st1, bo) =>
         if bo.isEmpty then walkBlocks fx idom st1 ((b.id, st1.lin) :: E) rest
