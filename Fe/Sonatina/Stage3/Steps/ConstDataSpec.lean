@@ -68,7 +68,7 @@ inductive RefSpec (fx : Fx) (st : St) (rest : List HStmt) : HStmt → St → Pro
       fx.decls.lookup x = some (.int 256) → (st.org.lookup x).isNone = true → (st.agg.lookup x).isNone = true →
       (st.sub.lookup x).isNone = true → st.fz.contains x = true →
       RefSpec fx st rest ⟨[(d, T)], .constIndex (.array e len) base (.var x)⟩
-        (st.addOrg d (mkOrigin fx.cx st o.root e o.path o.off (o.dyn ++ [(x, w)])))
+        (st.addOrg d (mkOrigin fx.cx st o.root e o.path o.off (o.dyn ++ [(x, w)]) o.pinOf))
 
 theorem stepRef_spec {fx : Fx} {st : St} {rest : List HStmt} {s : HStmt} {st' : St}
     (h : stepRef fx st rest s = .ok (some st')) : RefSpec fx st rest s st' := by

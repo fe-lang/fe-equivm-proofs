@@ -368,4 +368,62 @@ func private %f() -> i256 {
 -- a recorded claim does not decide what the check cannot derive: `v5 ∈ [0, 1]` is not inductive, so `lt v5 2` stays open
 #guard refusesR [(1, [(5, ⟨0, 1⟩)])] (next "v1.i1 = lt v5 2.i256;" "br v1 block2 block3;") (nextPruned "v1.i1 = lt v5 2.i256;")
 
+/-! ## The record cannot make the check worse (`deriveHint` meets the derivation with and without it)
+
+`v7 = add v5 1` has the derived claim `[1, 256]` at block 2, resting on `v5 ∈ [0, 255]` at block 1.  A wrong recorded claim `v5 ∈ [0, 1]` at
+block 1 is dropped by `prune`; a seed that mixed the record into the one derivation took the claim for `v7` down with it, and `lt v7 300`
+was no longer decided (the regression of the first seed: 25 branches of the corpus lost, none gained). -/
+
+def chain (cond br : String) : String := "
+func private %f() -> i256 {
+    block0:
+        v0.i256 = evm_calldata_load 4.i256;
+        v5.i256 = and v0 255.i256;
+        jump block1;
+
+    block1:
+        v7.i256 = add v5 1.i256;
+        jump block2;
+
+    block2:
+        @C@
+        @B@
+
+    block3:
+        return v7;
+
+    block4:
+        return 0.i256;
+}
+".replace "@C@" cond |>.replace "@B@" br
+
+def chainPruned (cond : String) : String := "
+func private %f() -> i256 {
+    block0:
+        v0.i256 = evm_calldata_load 4.i256;
+        v5.i256 = and v0 255.i256;
+        jump block1;
+
+    block1:
+        v7.i256 = add v5 1.i256;
+        jump block2;
+
+    block2:
+        @C@
+        jump block3;
+
+    block3:
+        return v7;
+}
+".replace "@C@" cond
+
+#guard acceptsR [] (chain "v1.i1 = lt v7 300.i256;" "br v1 block3 block4;") (chainPruned "v1.i1 = lt v7 300.i256;")
+#guard acceptsR [(1, [(5, ⟨0, 1⟩)])] (chain "v1.i1 = lt v7 300.i256;" "br v1 block3 block4;") (chainPruned "v1.i1 = lt v7 300.i256;")
+#guard acceptsR [(1, [(5, ⟨0, 1⟩)]), (2, [(7, ⟨1, 2⟩)])] (chain "v1.i1 = lt v7 300.i256;" "br v1 block3 block4;")
+  (chainPruned "v1.i1 = lt v7 300.i256;")
+-- a valid recorded claim weaker than the derived one does not hide it
+#guard acceptsR [(1, [(5, ⟨0, 65535⟩)])] (next "v1.i1 = lt v5 256.i256;" "br v1 block2 block3;") (nextPruned "v1.i1 = lt v5 256.i256;")
+-- what the claims do not decide stays open, with any record
+#guard refusesR [(1, [(5, ⟨0, 1⟩)])] (chain "v1.i1 = lt v7 100.i256;" "br v1 block3 block4;") (chainPruned "v1.i1 = lt v7 100.i256;")
+
 end Fe.Sonatina.Stage3.Place.BranchPrune.RangeTests

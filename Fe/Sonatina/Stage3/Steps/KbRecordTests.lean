@@ -114,6 +114,67 @@ func private %main() -> i256 {
 -- a mask that is not redundant stays refused, with any record
 #guard rejectsWith [(1, [(5, ⟨0, 1⟩)])] (strongPre.replace "and v5 255" "and v5 127") strongPost
 
+/-! ### The record can only add (`deriveHint` meets the record-free claims with the record-seeded ones) -/
+
+/-- A recorded claim UPSTREAM that `prune` drops must not take a derived claim downstream with it: block 1 records `v5 ∈ [0, 1]`
+    (not inductive: the derived claim is `[0, 255]`), and block 2's derived claim for `v5` comes through block 1. -/
+def upPre : String := "
+func private %main() -> i256 {
+    block0:
+        v0.i256 = evm_calldata_load 4.i256;
+        v5.i256 = and v0 255.i256;
+        jump block1;
+
+    block1:
+        v8.i256 = add v5 1.i256;
+        jump block2;
+
+    block2:
+        v6.i256 = and v5 255.i256;
+        v7.i256 = add v6 v8;
+        return v7;
+}
+"
+
+def upPost : String := "
+func private %main() -> i256 {
+    block0:
+        v0.i256 = evm_calldata_load 4.i256;
+        v5.i256 = and v0 255.i256;
+        jump block1;
+
+    block1:
+        v8.i256 = add v5 1.i256;
+        jump block2;
+
+    block2:
+        v7.i256 = add v5 v8;
+        return v7;
+}
+"
+
+#guard acceptsWith [] upPre upPost
+-- the record names every block, block 2 with nothing, and claims too much for `v5` at block 1
+#guard acceptsWith [(0, []), (1, [(5, ⟨0, 1⟩)]), (2, [])] upPre upPost
+#guard acceptsWith [(1, [(5, ⟨0, 1⟩)]), (2, [(5, ⟨0, 1⟩)])] upPre upPost
+-- a valid recorded claim that is WEAKER than the derived one does not hide it
+#guard acceptsWith [(1, [(5, ⟨0, 65535⟩)]), (2, [(5, ⟨0, 65535⟩)])] upPre upPost
+#guard acceptsWith [(1, [(5, ⟨0, 65535⟩)])] strongPre strongPost
+-- a valid recorded claim that is STRONGER than nothing derived (the loop header) is used: `loopRecord` above
+-- a mask that is not redundant stays refused with any of these records
+#guard rejectsWith [(0, []), (1, [(5, ⟨0, 1⟩)]), (2, [])] (upPre.replace "and v5 255" "and v5 127") upPost
+
+/-- With no record the claims are the record-free ones, and a record never loses one of them. -/
+def claimsOf (record : Hint) (pre : String) : Hint := deriveHint (readMod [] pre).2.2 record
+
+#guard claimsOf [] upPre == prune (readMod [] upPre).2.2 40 (candidate (readMod [] upPre).2.2 [])
+#guard claimsOf [] loopPre == prune (readMod [] loopPre).2.2 40 (candidate (readMod [] loopPre).2.2 [])
+#guard (claimsOf [(0, []), (1, [(5, ⟨0, 1⟩)]), (2, [])] upPre).atLeast (claimsOf [] upPre)
+#guard (claimsOf loopRecord loopPre).atLeast (claimsOf [] loopPre)
+#guard meetAll [(1, ⟨0, 9⟩), (2, ⟨3, 4⟩), (1, ⟨2, 20⟩)] == [(1, ⟨2, 9⟩), (2, ⟨3, 4⟩)]
+#guard meetHints [(1, [(5, ⟨0, 9⟩)])] [(1, [(5, ⟨2, 20⟩), (6, ⟨1, 1⟩)]), (2, [(7, ⟨0, 0⟩)])]
+  == [(1, [(5, ⟨2, 9⟩), (6, ⟨1, 1⟩)]), (2, [(7, ⟨0, 0⟩)])]
+
 /-- The conversion reads the unsigned interval of each value at each block, by function, and nothing else. -/
 def facts1 : List OptFacts.FuncFacts :=
   [{ func := "f", ranges := some ⟨[2], [(1, [⟨7, (0, 8), (-1, 8)⟩, ⟨9, (3, 3), (3, 3)⟩]), (4, [])], [5]⟩ },
