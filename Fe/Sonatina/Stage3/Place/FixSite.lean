@@ -185,10 +185,10 @@ theorem FnUnp.fixSiteStep {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
         omega
   · show (hst.alloc .malloc n addr fresh).bsize kt = n
     rw [bsize_alloc, if_pos rfl]
-  · show mem w.memory (base + k) = ((hst.alloc .malloc n addr fresh).cell kt k).val
-      (hst.alloc .malloc n addr fresh).addrOf
+  · show ((hst.alloc .malloc n addr fresh).cell kt k).Holds
+      (hst.alloc .malloc n addr fresh).addrOf (mem w.memory (base + k))
     rw [cell_alloc, if_pos rfl, dif_pos (by simp [fresh, freshAt_length]; exact hk)]
-    simp [fresh, freshAt, MByte.val]
+    exact .of_val? (by simp [fresh, freshAt, MByte.val?])
   · by_cases hyx : x = y
     · subst hyx
       rw [Std.TreeMap.getElem?_insert_self, Option.some.injEq] at hvy

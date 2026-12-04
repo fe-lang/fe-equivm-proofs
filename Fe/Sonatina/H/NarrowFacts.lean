@@ -28,17 +28,20 @@ theorem State.load_narrow (st : State) (b o : Nat) {n : Nat} (hn : n < 256) :
       ∃ w, w < 2 ^ n ∧ st.load b o (.int n) = some (.int n w) ∧
         st.load b o (.int 256) = some (.int 256 w) := by
   have hne : n ≠ 256 := by omega
-  have hw := word_lt ⟨((st.cellsAt b o 32).map (·.val st.addrOf)).toArray⟩
-  cases hf : fragsOf (st.cellsAt b o 32) with
-  | some p =>
-    left
-    simp [State.load, hf, hne]
-  | none =>
-    by_cases hlt : (uInt256OfByteArray ⟨((st.cellsAt b o 32).map (·.val st.addrOf)).toArray⟩).toNat < 2 ^ n
-    · right
-      exact ⟨_, hlt, by simp [State.load, hf, hlt], by simpa [State.load, hf] using hw⟩
-    · left
-      simp [State.load, hf, hlt]
+  cases hm : (st.cellsAt b o 32).mapM (·.val? st.addrOf) with
+  | none => left; simp [State.load, hm]
+  | some bs =>
+    have hw := word_lt ⟨bs.toArray⟩
+    cases hf : fragsOf (st.cellsAt b o 32) with
+    | some p =>
+      left
+      simp [State.load, hm, hf, hne]
+    | none =>
+      by_cases hlt : (uInt256OfByteArray ⟨bs.toArray⟩).toNat < 2 ^ n
+      · right
+        exact ⟨_, hlt, by simp [State.load, hm, hf, hlt], by simpa [State.load, hm, hf] using hw⟩
+      · left
+        simp [State.load, hm, hf, hlt]
 
 theorem stepInst_truncNuw_ptr {c : Ctx} {I : ExecutionEnv} {env : HEnv} {st : State}
     {a : Operand} {b o n : Nat} (hx : evalOp env a = some (.ptr b o)) (hn : n < 256)

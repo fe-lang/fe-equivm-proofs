@@ -327,12 +327,6 @@ theorem hstep_mapOps {c : H.Ctx} {I : ExecutionEnv} {st : H.State} {g : Operand 
   | objAlloc hs hn ha hf =>
     have hs' : s.inst.mapOps g = .objAlloc _ := hs
     exact .objAlloc (HInst.mapOps_eq_objAlloc hs') hn ha hf
-  | objStoreEnum hs hx hxs hy hty hn hr hc =>
-    have hs' : s.inst.mapOps g = .objStoreV _ _ _ := hs
-    obtain ⟨o, v, hi, rfl, rfl⟩ := HInst.mapOps_eq_objStoreV hs'
-    refine .objStoreEnum hi ?_ hxs ?_ hty hn hr hc
-    · rw [← h o (by simp [hi, HInst.ops])]; exact hx
-    · rw [← h v (by simp [hi, HInst.ops])]; exact hy
   | malloc hs hv hsc hbud ha hf =>
     have hs' : s.inst.mapOps g = .base (.malloc _) := hs
     obtain ⟨a, hi, rfl⟩ := HInst.mapOps_eq_malloc hs'

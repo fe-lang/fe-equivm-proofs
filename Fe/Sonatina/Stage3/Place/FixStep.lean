@@ -100,7 +100,7 @@ theorem FnUnp.sfxPureStep {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
     · rw [ha] at hpure; simp [sfxPure] at hpure
   · obtain ⟨vals, hbv, hk⟩ := execBody_one (hc [] _ ExecBody.nil)
     have hstep : stepInst src.ctx I envH (vSt hst w kt n base) s.inst = .ok vals hst' := by
-      rcases hk with hk | ⟨_, ha⟩ | ⟨_, ha⟩ | ⟨_, _, ha⟩ | ⟨_, ha⟩ | ⟨_, _, _, ha⟩
+      rcases hk with hk | ⟨_, ha⟩ | ⟨_, ha⟩ | ⟨_, _, ha⟩ | ⟨_, ha⟩
       · exact hk
       all_goals (rw [ha] at hpure; simp [sfxPure] at hpure)
     obtain rfl := step_keep hpure hstep
@@ -146,7 +146,7 @@ theorem FnUnp.sfxPureStep {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
       intro k hk
       have hb' := hI'.bytes kt hlkt k (by rw [vSt_bsize, if_pos ⟨rfl, hR.hkt⟩]; exact hk)
       rw [vSt_cell hR.hkt hk, hjj kt hR.hkt, hR.jt] at hb'
-      rw [hb']
+      rw [← hb' _ rfl]
       exact hR.buf k hk
     case must =>
       intro y hy v hv

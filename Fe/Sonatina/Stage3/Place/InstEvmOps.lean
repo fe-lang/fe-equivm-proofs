@@ -81,10 +81,13 @@ theorem evm_keccak {p l : Operand} {args' : List Operand} {r x : Nat} {tx : Ty}
   | none => exact stepOk_ub (by rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hr, hwl])
   | some rg =>
     have hR := rangeAt_of hI hrp hgp hr
+    cases hrb : hst.readBytes rg ml with
+    | none => exact stepOk_ub (by rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hr, hwl, hrb])
+    | some bs =>
     simp only [Fe.EVM.keccak256, Fe.M.exec_bind, Fe.M.exec_get, Fe.M.exec_pure,
-      Option.some.injEq, toNat_ofNat_lt hlp, toNat_ofNat_lt hll, hR.bytes hI, toNat_ofNat] at hres
+      Option.some.injEq, toNat_ofNat_lt hlp, toNat_ofNat_lt hll, hR.bytes hI hrb, toNat_ofNat] at hres
     subst hres
-    exact stepOk_pure1 hI hE hA hd (by rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hr, hwl, W])
+    exact stepOk_pure1 hI hE hA hd (by rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hr, hwl, hrb, W])
       (fits_word hwx (Nat.mod_lt _ (by positivity))) insert_keep (mval_ins hvx) rfl trivial trivial
 
 /-- `evm_mload a` (a typed load at `i256`): from a live block, the machine's word there is the
@@ -164,13 +167,13 @@ theorem evm_mstore {a v : Operand} {args' : List Operand}
     simp only [Fe.EVM.mstore, Fe.M.exec_bind, Fe.M.exec_modify, Fe.M.exec_pure,
       Option.some.injEq, toNat_ofNat_lt hla] at hres
     subst hres
-    have hI2 := inv_write_at hI hR (cs := vv.cells) (cells_length vv hvv.2)
+    have hI2 := inv_write_at_eq hI hR (cs := vv.cells) (cells_length vv hvv.2)
       (m' := (Ethereum.UInt256.ofNat mv).toByteArray.write 0 w.memory ma 32) (fun i => by
         rw [mem_write]
         split
         · next hin =>
           rw [Nat.zero_add, cells_byte hst vv hvv.2 (by omega), hwv]; rfl
-        · rfl) (fun cc hc b' o' k' he => ?_)
+        · rfl) (cells_ne_poison vv) (fun cc hc b' o' k' he => ?_)
     · exact stepOk_st0 hI hE hA hd (by rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hr])
         hI2.1 hI2.2 (write_size ..) (fun _ _ => bsize_write ..) (fun _ _ => by rw [addrOf_write])
         (fun _ _ => rfl)
@@ -192,12 +195,6 @@ theorem evm_mstore {a v : Operand} {args' : List Operand}
         · cases hz : S.z
           · rfl
           · exact absurd (hrv.2 hz) (by rw [hnd hz]; simp)
-
-/-- The byte value of a cell of a copy is the source cell's. -/
-theorem getD_init_val (cs : List MByte) (j : Nat) (a : Nat → Nat) :
-    ((((cs.map MByte.init)[j]?).getD (.byte 0)).val a) = (((cs[j]?).getD (.byte 0)).val a) := by
-  rw [List.getElem?_map]
-  cases cs[j]? <;> simp [MByte.val_init]
 
 /-- `evm_mcopy d s l`: H copies the cells of one range to the other (an unwritten object byte
     written), the machine their bytes. -/
@@ -242,15 +239,20 @@ theorem evm_mcopy {d sr l : Operand} {args' : List Operand}
     subst hres
     have hI2 := inv_write_at hI hRd (cs := (hst.cells rs ml).map MByte.init)
       (by rw [List.length_map]; exact hcl)
-      (m' := w.memory.write ms w.memory md ml) (fun i => by
-        rw [mem_write]
-        split
-        · next hin => rw [getD_init_val, hcv _ (by omega)]; rfl
-        · rfl) (fun c hc b' o' k he => by
+      (m' := w.memory.write ms w.memory md ml) (fun i hi => by
+        rw [mem_write, if_neg hi]) (fun i hi => by
+        have hi' : i < ml := by rw [List.length_map, hcl] at hi; exact hi
+        rw [mem_write, if_pos (by omega), show md + i - md = i by omega]
+        have := hcv i hi'
+        rw [List.getElem?_eq_getElem (by omega)] at this
+        simp only [Option.getD_some] at this
+        simp only [List.getElem_map]
+        exact this.init) (fun c hc b' o' k he => by
           obtain ⟨c0, hc0, rfl⟩ := List.mem_map.mp hc
           cases c0 with
           | byte x => simp [MByte.init] at he
           | unw x => simp [MByte.init] at he
+          | poison => simp [MByte.init] at he
           | frag b₀ o₀ i₀ => exact hcf _ hc0 b' o' k he)
     exact stepOk_st0 hI hE hA hd (by rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hr, hr2, hwl])
       hI2.1 hI2.2 (write_size ..) (fun _ _ => bsize_write ..) (fun _ _ => by rw [addrOf_write])
@@ -481,9 +483,13 @@ theorem evm_log {kk : Nat} {p l : Operand} {ts : List Operand} {args' : List Ope
       rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hk, hlt, hperm, hwl, hr])
   | some rg =>
     have hR := rangeAt_of hI hrp hgp hr
-    rw [hR.bytes hI] at hres
+    cases hrb : hst.readBytes rg ml with
+    | none => exact stepOk_ub (by
+        rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hk, hlt, hperm, hwl, hr, hrb])
+    | some bs =>
+    rw [hR.bytes hI hrb] at hres
     refine stepOk_lift0 hI hE hA hd (ignoresMemory_emit _ _) ?_ hres
-    rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hk, hlt, hperm, hwl, hr, hmap]
+    rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hk, hlt, hperm, hwl, hr, hrb, hmap]
 
 /-- `evm_create v p l`: H creates from its bytes at the range, the machine's there, by the
     memory-free core of the creation. -/
@@ -528,9 +534,13 @@ theorem evm_create {v p l : Operand} {args' : List Operand} {r x : Nat} {tx : Ty
       hwl, hr])
   | some rg =>
     have hR := rangeAt_of hI hrp hgp hr
-    rw [hR.bytes hI] at hres
+    cases hrb : hst.readBytes rg ml with
+    | none => exact stepOk_ub (by rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hperm, hbig,
+        hwl, hr, hrb])
+    | some bs =>
+    rw [hR.bytes hI hrb] at hres
     refine stepOk_lift1 hI hE hA hd hwx hvx (ignoresMemory_createCore _ _ _) ?_ hres
-    rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hperm, hbig, hwl, hr, State.uword, hwv]
+    rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hperm, hbig, hwl, hr, hrb, State.uword, hwv]
 
 /-- `evm_create2 v p l salt`: as `evm_create`, with the salt's word. -/
 theorem evm_create2 {v p l sa : Operand} {args' : List Operand} {r x : Nat} {tx : Ty}
@@ -578,9 +588,14 @@ theorem evm_create2 {v p l sa : Operand} {args' : List Operand} {r x : Nat} {tx 
       hwl, hr])
   | some rg =>
     have hR := rangeAt_of hI hrp hgp hr
-    rw [hR.bytes hI] at hres
+    cases hrb : hst.readBytes rg ml with
+    | none => exact stepOk_ub (by rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hperm, hbig,
+        hwl, hr, hrb])
+    | some bs =>
+    rw [hR.bytes hI hrb] at hres
     refine stepOk_lift1 hI hE hA hd hwx hvx (ignoresMemory_createCore _ _ _) ?_ hres
-    rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hperm, hbig, hwl, hr, State.uword, hwv, hws]
+    rw [hstep]; simp [evmH, EvmOp.arity, EvmOp.memFree, hperm, hbig, hwl, hr, hrb, State.uword, hwv,
+      hws]
 
 
 end ops

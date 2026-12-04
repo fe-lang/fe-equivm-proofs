@@ -720,7 +720,6 @@ theorem hstep_ctxFree {c' c : H.Ctx} {I : ExecutionEnv} {env : H.HEnv} {st : H.S
     rw [hs] at h
     exact .alloca hs (by rw [sizeOf_value h] at hn ⊢; exact hn) ha hf
   | objAlloc hs _ _ _ => rw [hs] at h; cases h
-  | objStoreEnum hs _ _ _ _ _ _ _ => rw [hs] at h; cases h
   | malloc hs hv hsc hbud ha hf => exact .malloc hs hv hsc hbud ha hf
   | exhausted hs hv hsc hbud => exact .exhausted hs hv hsc hbud
 

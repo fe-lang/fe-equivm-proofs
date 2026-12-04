@@ -124,15 +124,18 @@ theorem run_mstore (cM : Ctx) (I : Fe.EVM.Env) {env : Env} {a v : Operand} {ma m
 
 /-- The byte value of cell `k` of a stored value is byte `k` of its word. -/
 theorem cells_byte (st : H.State) (v : H.Val) (hsc : v.isScalar = true) {k : Nat} (hk : k < 32) :
-    ((v.cells[k]?).getD (.byte 0)).val st.addrOf = (wordBytes (st.word v)).data.getD k 0 := by
-  have h1 := congrArg (·[k]?) (cells_val st v hsc)
-  have hl := cells_length v hsc
-  simp only [List.getElem?_map] at h1
-  rw [List.getElem?_eq_getElem (by omega : k < v.cells.length)] at h1 ⊢
-  simp only [Option.map_some, Option.getD_some] at h1 ⊢
-  rw [Reasoning.Theory.byteArray_toList_eq, Array.getElem?_toList] at h1
-  rw [Array.getD_eq_getD_getElem?, ← h1]
-  rfl
+    ((v.cells[k]?).getD (.byte 0)).valD st.addrOf = (wordBytes (st.word v)).data.getD k 0 := by
+  obtain ⟨hl, hget⟩ := mapM_val?_getElem (cells_val st v hsc)
+  have hk' : k < v.cells.length := by rw [cells_length v hsc]; exact hk
+  have h1 := hget k hk'
+  rw [List.getElem?_eq_getElem hk', Option.getD_some]
+  simp only [MByte.valD, h1, Option.getD_some]
+  have hk2 : k < (wordBytes (st.word v)).data.size := by
+    have := wordBytes_size (st.word v)
+    simp only [ByteArray.size] at this
+    omega
+  rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hk2, Option.getD_some]
+  exact (List.getElem_of_eq (Reasoning.Theory.byteArray_toList_eq _) _).trans (Array.getElem_toList hk2)
 
 theorem fits_int256_nonint {t : Ty} (ht : Ty.value t = true) (hn : ∀ n, t = .int n → False)
     {w : Nat} (hw : w < W) : (H.Val.int 256 w).fits t = true := by
@@ -144,6 +147,11 @@ theorem fits_int256_nonint {t : Ty} (ht : Ty.value t = true) (hn : ∀ n, t = .i
 theorem load_fits {st : H.State} {b o : Nat} {t : Ty} {v : H.Val} (h : st.load b o t = some v)
     (ht : Ty.value t = true) (hok : ∀ b' o', v = .ptr b' o' → o' < W) : v.fits t = true := by
   unfold State.load at h
+  dsimp only at h
+  cases hm : (st.cellsAt b o 32).mapM (fun c : MByte => c.val? st.addrOf) with
+  | none => rw [hm] at h; cases h
+  | some bs =>
+  rw [hm] at h
   dsimp only at h
   revert h
   split
@@ -278,9 +286,9 @@ theorem inst_mstore {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F
     simp only [runPlain, Fe.M.exec_bind, run_mstore cM I w hma hmv (by omega)] at hres
     simp [Fe.Sonatina.bind] at hres
     subst hres
-    have hI' := inv_write hI hlive (cs := vv.cells) (o := o) (by rw [cells_length vv (H.Val.isScalar_of_fits hfv)]; exact hob)
+    have hI' := inv_write_eq hI hlive (cs := vv.cells) (o := o) (by rw [cells_length vv (H.Val.isScalar_of_fits hfv)]; exact hob)
       (m' := (Ethereum.UInt256.ofNat mv).toByteArray.write 0 w.memory ma 32) (fun i => ?_)
-      (fun cc hc b' o' k' he => ?_)
+      (cells_ne_poison vv) (fun cc hc b' o' k' he => ?_)
     · exact stepOk_st0 hI hE hA hd (by simp [stepInst, hi, hva, hvv, hvt, hfvt, hr, H.Val.isScalar_of_fits hfa]) hI'
         (WriteLocal.window (lo := ma) (n := 32) (Or.inl ⟨b, hlive, by omega, by omega⟩)
           (fun i hi => by rw [mem_write, if_neg hi])) (write_blocks_size ..) (fun b' _ => bsize_write ..) (fun b' _ => by rw [addrOf_write])
@@ -393,10 +401,10 @@ theorem inst_memzero {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {
       obtain ⟨b, o, rfl, rfl, hob, hbl⟩ := range_ptr hr h0
       have hlive := live_of_orig hI hgd
       have hmaddr := addr_of_vrel hI hrd hlive hob
-      have hI' := inv_write hI hlive (cs := ((⟨Array.replicate ml 0⟩ : ByteArray).toList.map .byte))
+      have hI' := inv_write_eq hI hlive (cs := ((⟨Array.replicate ml 0⟩ : ByteArray).toList.map .byte))
         (o := o) (by rw [List.length_map, toList_length, zeros_size]; exact hob)
         (m' := I.calldata.write I.calldata.size w.memory md ml) (fun i => ?_)
-        (fun cc hc b' o' k' he => ?_)
+        (map_byte_ne_poison _) (fun cc hc b' o' k' he => ?_)
       · exact stepOk_st0 hI hE hA hdd (by simp only [stepInst, hi, hvd', hvl', hwl, hr, H.Val.isScalar_of_fits hfd, H.Val.isScalar_of_fits hfl, ↓reduceIte]; rfl)
           hI' (WriteLocal.window (lo := md) (n := ml) (Or.inl ⟨b, hlive, by omega, by omega⟩)
             (fun i hi => by rw [mem_write, if_neg hi]))
@@ -407,7 +415,7 @@ theorem inst_memzero {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {
         split
         · next hin =>
           rw [hz0, List.getElem?_map, Reasoning.Theory.byteArray_toList_eq]
-          simp [Array.getElem?_replicate, show i - (g.j b + o) < ml by omega, MByte.val]
+          simp [Array.getElem?_replicate, show i - (g.j b + o) < ml by omega, MByte.valD, MByte.val?]
         · rfl
       · simp only [List.mem_map] at hc
         obtain ⟨_, _, rfl⟩ := hc

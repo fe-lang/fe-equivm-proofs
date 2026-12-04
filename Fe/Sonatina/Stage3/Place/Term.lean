@@ -493,21 +493,22 @@ theorem FnUnp.dataOk {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs
     ∃ x n ma ml, (evalOp envH a = some x ∧ x.isScalar = true) ∧
       (evalOp envH l = some n ∧ n.isScalar = true) ∧ mval envM a' = some ma ∧
       mval envM l' = some ml ∧ ma < W ∧ ml < W ∧ hst.word n = ml ∧
-      ∀ rr, hst.range x ml = some rr → hst.bytes rr ml = w.memory.readWithPadding ma ml := by
+      ∀ rr bs, hst.range x ml = some rr → hst.readBytes rr ml = some bs →
+        bs = w.memory.readWithPadding ma ml := by
   obtain ⟨ta, hta', hva⟩ := tyOf_any hta
   obtain ⟨tl, htl', hvl⟩ := tyOf_any htl
   obtain ⟨x, ma, hx, -, hmx, hmaW, hvx, hox, horx⟩ := U.topnd hb hE ha hta' hva hma
   obtain ⟨n, ml, hn, -, hmn, hmlW, hvn, hon, -⟩ := U.topnd hb hE hl htl' hvl hml
-  refine ⟨x, n, ma, ml, hx, hn, hmx, hmn, hmaW, hmlW, vrel_exact hI hvn hon hlobs, fun rr hr => ?_⟩
+  refine ⟨x, n, ma, ml, hx, hn, hmx, hmn, hmaW, hmlW, vrel_exact hI hvn hon hlobs, fun rr bs hr hrb => ?_⟩
   by_cases h0 : ml = 0
   · subst h0
     simp only [State.range, if_true, Option.some.injEq] at hr
     subst hr
-    rw [readWithPadding_of_mem (l := []) (n := 0) rfl (fun i hi => absurd hi (Nat.not_lt_zero _))]
-    rfl
+    rw [readBytes_empty hrb, readWithPadding_zero]
   · obtain ⟨bk, o, rfl, rfl, ho, -⟩ := range_ptr hr h0
     have hlive := live_of_orig hI horx
-    rw [addr_of_vrel hI hvx hlive ho, inv_bytes hI hlive ho]
+    rw [addr_of_vrel hI hvx hlive ho]
+    exact (inv_bytes hI hlive ho hrb).symm
 
 /-- Rule S8's certificate at a `return`: a derived returned value makes the function's results
     derived. -/
@@ -759,8 +760,11 @@ theorem FnUnp.termBase {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be 
     cases hr : hst.range x ml with
     | none => exact ⟨.ub, by simp [stepTerm, hx, hn, hwn, hr], Or.inl rfl⟩
     | some rr =>
-      refine ⟨.ends (.error (.stop (hst.bytes rr ml) hst.world)), by simp [stepTerm, hx, hn, hwn, hr], ?_⟩
-      rw [hdat rr hr]
+      cases hrb : hst.readBytes rr ml with
+      | none => exact ⟨.ub, by simp [stepTerm, hx, hn, hwn, hr, hrb], Or.inl rfl⟩
+      | some bs =>
+      refine ⟨.ends (.error (.stop bs hst.world)), by simp [stepTerm, hx, hn, hwn, hr, hrb], ?_⟩
+      rw [hdat rr bs hr hrb]
       exact excuses_stop hI.world
   | evmRevert a l =>
     simp [mapTerm, Option.bind_eq_some_iff] at hmt
@@ -784,8 +788,11 @@ theorem FnUnp.termBase {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be 
     cases hr : hst.range x ml with
     | none => exact ⟨.ub, by simp [stepTerm, hx, hn, hwn, hr], Or.inl rfl⟩
     | some rr =>
-      refine ⟨.ends (.error (.revert (hst.bytes rr ml))), by simp [stepTerm, hx, hn, hwn, hr], ?_⟩
-      rw [hdat rr hr]
+      cases hrb : hst.readBytes rr ml with
+      | none => exact ⟨.ub, by simp [stepTerm, hx, hn, hwn, hr, hrb], Or.inl rfl⟩
+      | some bs =>
+      refine ⟨.ends (.error (.revert bs)), by simp [stepTerm, hx, hn, hwn, hr, hrb], ?_⟩
+      rw [hdat rr bs hr hrb]
       exact excuses_exit
   | evmSelfDestruct a =>
     simp [mapTerm, Option.bind_eq_some_iff] at hmt

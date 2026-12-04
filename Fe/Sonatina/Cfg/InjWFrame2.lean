@@ -146,7 +146,6 @@ theorem hstep_relW_frame2 {c : H.Ctx} {I : ExecutionEnv} {w : InjW} {st' st : H.
     exact ⟨_, .objAlloc hsi hn ha hf, w.extend hs, hle, rfl, rfl, rfl, .cons hptr .nil, hst,
       fun b' hb hn => ⟨allocObj_get?_lt _ _ _ _ hb, hs.extend_unmapped_left hb hn⟩,
       fun b hb hn => ⟨allocObj_get?_lt _ _ _ _ hb, hs.extend_unmapped_right hb hn⟩⟩
-  | objStoreEnum hsi _ _ _ _ _ _ _ => exact absurd hsi (hnv _ _ _)
   | malloc hsi hv hsc hbud ha hf =>
     rename_i a₀ v₀ addr fresh
     obtain ⟨v, hv2, hvr⟩ := evalOp_rel he hv

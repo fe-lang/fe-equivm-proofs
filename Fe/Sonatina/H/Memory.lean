@@ -129,9 +129,11 @@ def State.cells (st : State) (r : Range) (len : Nat) : List MByte :=
   | .empty => []
   | .at b o => st.cellsAt b o len
 
-/-- The byte values of a range of `len` bytes: what world operations read (§3.4, E3). -/
-def State.bytes (st : State) (r : Range) (len : Nat) : ByteArray :=
-  ⟨((st.cells r len).map (·.val st.addrOf)).toArray⟩
+/-- The byte values of a range of `len` bytes: what world operations read (§3.4, E3).  **The one way a
+    rule reads the bytes of cells**, with `State.load`: `none` is `ub`, for a range that holds a poison
+    cell (`MByte.val?`). -/
+def State.readBytes (st : State) (r : Range) (len : Nat) : Option ByteArray :=
+  ((st.cells r len).mapM fun c : MByte => c.val? st.addrOf).map fun bs => ⟨bs.toArray⟩
 
 /-- Write cells at a range: block `b` from offset `o`.  An empty range writes nothing. -/
 def State.write (st : State) (r : Range) (cs : List MByte) : State :=
@@ -151,16 +153,20 @@ def State.writeBytes (st : State) (r : Range) (bs : ByteArray) : State :=
     the word of the byte values, `ub` at a narrow type if a bit above its width is set (U2b), and at a
     pointer whose offset is not a word (`o' ≥ 2 ^ 256`; a typed store writes only pointers that fit,
     so no state a run reaches holds such fragments, and the load of one is `ub` as a narrow word
-    with high bits is, so that a successful load always gives a value that fits: `load_fits`). -/
+    with high bits is, so that a successful load always gives a value that fits: `load_fits`).  A poison
+    cell among the 32 makes it `ub`. -/
 def State.load (st : State) (b o : Nat) (ty : Ty) : Option Val :=
   let cs := st.cellsAt b o 32
-  let w := (uInt256OfByteArray ⟨(cs.map (·.val st.addrOf)).toArray⟩).toNat
-  match fragsOf cs, ty with
-  | some (b', o'), .ptr _ | some (b', o'), .objRef _ | some (b', o'), .int 256 =>
-    if o' < 2 ^ 256 then some (.ptr b' o') else none
-  | some _, .int _ => none
-  | _, .int n => if w < 2 ^ n then some (.int n w) else none
-  | _, _ => some (.int 256 w)
+  match cs.mapM (fun c : MByte => c.val? st.addrOf) with
+  | none => none
+  | some bs =>
+    let w := (uInt256OfByteArray ⟨bs.toArray⟩).toNat
+    match fragsOf cs, ty with
+    | some (b', o'), .ptr _ | some (b', o'), .objRef _ | some (b', o'), .int 256 =>
+      if o' < 2 ^ 256 then some (.ptr b' o') else none
+    | some _, .int _ => none
+    | _, .int n => if w < 2 ^ n then some (.int n w) else none
+    | _, _ => some (.int 256 w)
 
 /-- The tag of the enum object at `x`, an enum of `n` variants whose tags are `tb` bits wide (O2, U1,
     U2a, U2b, R3): `none` is `ub`, for a reference that is out of its block or an integer, a tag
@@ -221,50 +227,45 @@ def sizeFuel : Nat := 64
 An enum value is `agg [tag, agg fields-of-its-variant]` (V3) and says nothing of the payload words its
 variant does not use, whose number depends on the enum's type: so the cells of a value of such a type
 are `Val.cellsOf`, type-directed, and an object's load of one demands the cells of the tag and of the
-active variant only (O2). -/
+active variant only (O2).  The rest are poison. -/
 
-/-- The cells of the inactive payload of an enum an object holds after a store: unwritten (`obj.load`
-    and the enum instructions of them are `ub`, U2a), each holding a byte the run chose (R2, as the fresh
-    bytes of an allocation).  **This is the one definition of what the inactive payload is.** -/
-def enumPad (bytes : List UInt8) : List MByte := bytes.map .unw
+/-- The cells of the inactive payload of an enum an object holds after a store: `k` poison cells, which
+    no read may see (`MByte.poison`: a raw or a typed read of them is `ub`, as `obj.load` of them is, U2a).
+    **This is the one definition of what the inactive payload is.** -/
+def enumPad (k : Nat) : List MByte := List.replicate k .poison
 
-/-- The cells of the fields `fs` of types `tys`, one after the other, each as `f` gives them (a fold that
-    passes on the bytes `f` did not use); `none` for other numbers of fields and types. -/
-def cellsFold (f : Ty → Val → List UInt8 → Option (List MByte × List UInt8)) (tys : List Ty)
-    (fs : List Val) (pad : List UInt8) : Option (List MByte × List UInt8) :=
+/-- The cells of the fields `fs` of types `tys`, one after the other, each as `f` gives them; `none` for
+    other numbers of fields and types. -/
+def cellsFold (f : Ty → Val → Option (List MByte)) (tys : List Ty) (fs : List Val) :
+    Option (List MByte) :=
   if tys.length = fs.length then
-    (tys.zip fs).foldlM (fun (acc : List MByte × List UInt8) (p : Ty × Val) => do
-      let (c, rest) ← f p.1 p.2 acc.2
-      return (acc.1 ++ c, rest)) ([], pad)
+    (tys.zip fs).foldlM (fun (acc : List MByte) (p : Ty × Val) => do
+      let c ← f p.1 p.2
+      return acc ++ c) []
   else none
 
-/-- The cells a value `v` of type `ty` is stored as, and the bytes of `pad` left over.  A scalar, a
-    struct and an array are the cells of `Val.cells`; an enum is the tag's word, the cells of the fields
-    of its active variant, and then the rest of its `sizeOf` (the payload words the variant does not
-    use) as `enumPad` of the next bytes of `pad`, at every nesting level: an enum that is a field of
-    the active variant is stored in its own right, one in an inactive variant is part of the padding.
-    `none` for a value that is not of the type's shape, or too few bytes. -/
-def Val.cellsOf (structs : List (String × List Ty)) :
-    Nat → Ty → Val → List UInt8 → Option (List MByte × List UInt8)
-  | _, .int _, v, pad | _, .ptr _, v, pad | _, .objRef _, v, pad => some (v.cells, pad)
-  | 0, _, _, _ => none
-  | fuel + 1, .enum name, v, pad => match v.enumParts with
+/-- The cells a value `v` of type `ty` is stored as.  A scalar, a struct and an array are the cells of
+    `Val.cells`; an enum is the tag's word, the cells of the fields of its active variant, and then the rest
+    of its `sizeOf` (the payload words the variant does not use) as `enumPad`, at every nesting level: an
+    enum that is a field of the active variant is stored in its own right, one in an inactive variant is
+    part of the padding.  `none` for a value that is not of the type's shape. -/
+def Val.cellsOf (structs : List (String × List Ty)) : Nat → Ty → Val → Option (List MByte)
+  | _, .int _, v | _, .ptr _, v | _, .objRef _, v => some v.cells
+  | 0, _, _ => none
+  | fuel + 1, .enum name, v => match v.enumParts with
     | some (bits, t, fs) => do
       let (_, vs) ← enumEntry structs name
       if t < vs.length then
         let tys ← structs.lookup (variantName name t)
-        let (cs, rest) ← cellsFold (Val.cellsOf structs fuel) tys fs pad
+        let cs ← cellsFold (Val.cellsOf structs fuel) tys fs
         let total ← sizeOf structs (fuel + 1) (.enum name)
-        let k := total - 32 - cs.length
-        if k ≤ rest.length then
-          return ((Val.int bits t).cells ++ cs ++ enumPad (rest.take k), rest.drop k)
-        else none
+        return (Val.int bits t).cells ++ cs ++ enumPad (total - 32 - cs.length)
       else none
     | none => none
-  | fuel + 1, ty, .agg fs, pad => do
+  | fuel + 1, ty, .agg fs => do
     let tys ← ty.fieldTys structs
-    cellsFold (Val.cellsOf structs fuel) tys fs pad
-  | _, _, _, _ => none
+    cellsFold (Val.cellsOf structs fuel) tys fs
+  | _, _, _ => none
 
 /-- A typed load of type `ty` at block `b`, offset `o` that demands the cells it reads to be written, and
     of an enum only the tag's and the active variant's (O2): the value and the bytes it spans.  `none` is

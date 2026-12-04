@@ -26,7 +26,7 @@ parameter; `Rel.injSub` is the one for a pass that drops bindings, as `Rel.eqSub
 The file:
 
 - `Inj`, `ValRel`, `MByteRel`, `BlockRel`, `StRel`, `RangeRel`, `Rel.injWith`, `Rel.injSub`;
-- the memory lemmas: `ValRel.word_eq`, `MByteRel.val_eq`, `StRel.cellsAt_rel`, `StRel.bytes_eq`,
+- the memory lemmas: `ValRel.word_eq`, `MByteRel.val_eq`, `StRel.cellsAt_rel`, `StRel.readBytes_eq`,
   `StRel.range_rel`, `fragsOf_rel`, `StRel.load_rel`, `StRel.write`, `StRel.writeBytes`;
 - allocation: `StRel.alloc_both` (the world grows by `Inj.extend`), `StRel.alloc_left`,
   `StRel.alloc_right`, and writes to blocks outside the bijection (`StRel.write_unmapped_left`,
@@ -142,13 +142,14 @@ theorem ValsRel.ofForall₂ {ρ : Inj} : ∀ {vs' vs : List H.Val},
 theorem ValRel.agg' {ρ : Inj} {fs' fs : List H.Val} (h : List.Forall₂ (ValRel ρ) fs' fs) :
     ValRel ρ (.agg fs') (.agg fs) := .agg (ValsRel.ofForall₂ h)
 
-/-- Related memory cells: identical bytes, the same fragment of `ρ`-related pointers, or the same
-    unwritten byte of an object. -/
+/-- Related memory cells: identical bytes, the same fragment of `ρ`-related pointers, the same
+    unwritten byte of an object, or poison. -/
 inductive MByteRel (ρ : Inj) : H.MByte → H.MByte → Prop
   | byte {x : UInt8} : MByteRel ρ (.byte x) (.byte x)
   | frag {b' b o : Nat} {i : Fin 32} (h : ρ.map b' = some b) :
       MByteRel ρ (.frag b' o i) (.frag b o i)
   | unw {x : UInt8} : MByteRel ρ (.unw x) (.unw x)
+  | poison : MByteRel ρ .poison .poison
 
 /-- Related memory blocks: the same size and address word, and pointwise related cells.  The
     block's `kind` is not compared: H never reads it. -/
@@ -196,11 +197,13 @@ theorem MByteRel.mono (h : Inj.le ρ ρ') : MByteRel ρ c' c → MByteRel ρ' c'
   | .byte => .byte
   | .frag hm => .frag (h _ _ hm)
   | .unw => .unw
+  | .poison => .poison
 
 theorem MByteRel.init {c' c : H.MByte} : MByteRel ρ c' c → MByteRel ρ c'.init c.init
   | .byte => .byte
   | .frag hm => .frag hm
   | .unw => .byte
+  | .poison => .poison
 
 theorem forall₂_init {cs' cs : List H.MByte} (h : List.Forall₂ (MByteRel ρ) cs' cs) :
     List.Forall₂ (MByteRel ρ) (cs'.map H.MByte.init) (cs.map H.MByte.init) := by
@@ -351,12 +354,13 @@ theorem forall₂_uword_eq (hs : StRel ρ st' st) {vs' vs : List H.Val}
   | nil => rfl
   | cons hv _ ih => simp only [List.map_cons, hv.uword_eq hs, ih]
 
-theorem MByteRel.val_eq (hs : StRel ρ st' st) {c' c : H.MByte} (h : MByteRel ρ c' c) :
-    c'.val st'.addrOf = c.val st.addrOf := by
+theorem MByteRel.val?_eq (hs : StRel ρ st' st) {c' c : H.MByte} (h : MByteRel ρ c' c) :
+    c'.val? st'.addrOf = c.val? st.addrOf := by
   cases h with
   | byte => rfl
-  | frag hm => simp only [H.MByte.val, hs.addrOf_eq hm]
+  | frag hm => simp only [H.MByte.val?, hs.addrOf_eq hm]
   | unw => rfl
+  | poison => rfl
 
 /-- Related cells are written together (O1). -/
 theorem MByteRel.written_eq {c' c : H.MByte} (h : MByteRel ρ c' c) : c'.written = c.written := by
@@ -368,12 +372,12 @@ theorem forall₂_all_written {cs' cs : List H.MByte} (h : List.Forall₂ (MByte
   | nil => rfl
   | cons hc _ ih => simp only [List.all_cons, hc.written_eq, ih]
 
-theorem forall₂_val_eq (hs : StRel ρ st' st) {cs' cs : List H.MByte}
+theorem forall₂_val?_eq (hs : StRel ρ st' st) {cs' cs : List H.MByte}
     (h : List.Forall₂ (MByteRel ρ) cs' cs) :
-    cs'.map (·.val st'.addrOf) = cs.map (·.val st.addrOf) := by
+    cs'.mapM (fun c => c.val? st'.addrOf) = cs.mapM (fun c => c.val? st.addrOf) := by
   induction h with
   | nil => rfl
-  | cons hc _ ih => simp only [List.map_cons, hc.val_eq hs, ih]
+  | cons hc _ ih => simp only [List.mapM_cons, hc.val?_eq hs, ih]
 
 theorem forall₂_append' {α β : Type} {R : α → β → Prop} :
     ∀ {l₁ : List α} {l₂ : List β} {l₃ : List α} {l₄ : List β},
@@ -430,9 +434,9 @@ theorem StRel.cells_rel (hs : StRel ρ st' st) {r' r : H.Range} (hr : RangeRel �
   | «at» hm => exact hs.cellsAt_rel hm _ _
 
 /-- A range of related ranges reads the same bytes. -/
-theorem StRel.bytes_eq (hs : StRel ρ st' st) {r' r : H.Range} (hr : RangeRel ρ r' r)
-    (len : Nat) : st'.bytes r' len = st.bytes r len := by
-  simp only [H.State.bytes, forall₂_val_eq hs (hs.cells_rel hr len)]
+theorem StRel.readBytes_eq (hs : StRel ρ st' st) {r' r : H.Range} (hr : RangeRel ρ r' r)
+    (len : Nat) : st'.readBytes r' len = st.readBytes r len := by
+  simp only [H.State.readBytes, forall₂_val?_eq hs (hs.cells_rel hr len)]
 
 /-- An access resolves in the output exactly when it does in the input, to related ranges.  An
     integer address is `ub` in both: no access searches the blocks by address word. -/
@@ -584,15 +588,19 @@ theorem loadAux_rel {f' f : Option (Nat × Nat)} (h : ORel (PtrRel ρ) f' f) (w 
 theorem StRel.load_rel (hs : StRel ρ st' st) {b' b : Nat} (hm : ρ.map b' = some b) (o : Nat)
     (ty : Ty) : ORel (ValRel ρ) (st'.load b' o ty) (st.load b o ty) := by
   have hcs := hs.cellsAt_rel hm o 32
-  have hw := forall₂_val_eq hs hcs
+  have hw := forall₂_val?_eq hs hcs
   have hf := fragsOf_rel hcs
   show ORel (ValRel ρ)
-    (loadAux (H.fragsOf (st'.cellsAt b' o 32))
-      (uInt256OfByteArray ⟨((st'.cellsAt b' o 32).map (·.val st'.addrOf)).toArray⟩).toNat ty)
-    (loadAux (H.fragsOf (st.cellsAt b o 32))
-      (uInt256OfByteArray ⟨((st.cellsAt b o 32).map (·.val st.addrOf)).toArray⟩).toNat ty)
+    (match (st'.cellsAt b' o 32).mapM (fun c => c.val? st'.addrOf) with
+      | none => none
+      | some bs => loadAux (H.fragsOf (st'.cellsAt b' o 32)) (uInt256OfByteArray ⟨bs.toArray⟩).toNat ty)
+    (match (st.cellsAt b o 32).mapM (fun c => c.val? st.addrOf) with
+      | none => none
+      | some bs => loadAux (H.fragsOf (st.cellsAt b o 32)) (uInt256OfByteArray ⟨bs.toArray⟩).toNat ty)
   rw [hw]
-  exact loadAux_rel hf _ ty
+  cases (st.cellsAt b o 32).mapM (fun c => c.val? st.addrOf) with
+  | none => exact .none
+  | some bs => exact loadAux_rel hf _ ty
 
 /-! ## Writes -/
 
@@ -940,9 +948,10 @@ theorem callH_rel {I : ExecutionEnv} (hs : StRel ρ st' st) {ar' ar rr' rr : H.R
     (fe : ByteArray → FeM (UInt256 × ByteArray)) :
     IResRel ρ (H.callH I st' ar' al rr' rl fe) (H.callH I st ar al rr rl fe) := by
   unfold H.callH
-  rw [hs.bytes_eq har al]
-  exact liftFe_rel hs _ _ _ fun a w =>
-    ⟨.cons .int .nil, ((hs.setWorld w).writeBytes hrr _)⟩
+  rw [hs.readBytes_eq har al]
+  split <;> first
+    | exact True.intro
+    | exact liftFe_rel hs _ _ _ fun a w => ⟨.cons .int .nil, ((hs.setWorld w).writeBytes hrr _)⟩
 
 /-- The values of the machine IR's interpreter that H admits are integers, related to
     themselves. -/
@@ -1066,8 +1075,8 @@ theorem evmH_rel {I : ExecutionEnv} (hs : StRel ρ st' st) (op : EvmOp) {args' a
     rcases ha with _ | ⟨h1, _ | ⟨h2, _ | ⟨h3, ha⟩⟩⟩ <;> dsimp only <;> try exact True.intro
     rw [hws h2]
     rsplit h1 with hr
-    rw [hs.bytes_eq hr]
-    exact IResRel.ok (.cons .int .nil) hs
+    rw [hs.readBytes_eq hr]
+    split <;> first | exact True.intro | exact IResRel.ok (.cons .int .nil) hs
   | mcopy =>
     rcases ha with _ | ⟨h1, _ | ⟨h2, _ | ⟨h3, _ | ⟨h4, ha⟩⟩⟩⟩ <;> dsimp only <;> try exact True.intro
     rw [hws h3]
@@ -1080,8 +1089,10 @@ theorem evmH_rel {I : ExecutionEnv} (hs : StRel ρ st' st) (op : EvmOp) {args' a
     · rfl
     · rw [hws hl]
       rsplit hp with hr
-      rw [hs.bytes_eq hr, forall₂_uword_eq hs htop]
-      exact liftFe_rel hs _ _ _ fun _ w => IResRel.ok .nil (hs.setWorld w)
+      rw [hs.readBytes_eq hr, forall₂_uword_eq hs htop]
+      split <;> first
+        | exact True.intro
+        | exact liftFe_rel hs _ _ _ fun _ w => IResRel.ok .nil (hs.setWorld w)
   | calldataCopy =>
     rcases ha with _ | ⟨h1, _ | ⟨h2, _ | ⟨h3, _ | ⟨h4, ha⟩⟩⟩⟩ <;> dsimp only <;> try exact True.intro
     rw [hws h2, hws h3]
@@ -1113,8 +1124,10 @@ theorem evmH_rel {I : ExecutionEnv} (hs : StRel ρ st' st) (op : EvmOp) {args' a
       split
       · exact True.intro
       · rsplit h2 with hr
-        rw [hs.bytes_eq hr, huws h1]
-        exact liftFe_rel hs _ _ _ fun a w => IResRel.ok (.cons .int .nil) (hs.setWorld w)
+        rw [hs.readBytes_eq hr, huws h1]
+        split <;> first
+          | exact True.intro
+          | exact liftFe_rel hs _ _ _ fun a w => IResRel.ok (.cons .int .nil) (hs.setWorld w)
   | create2 =>
     rcases ha with _ | ⟨h1, _ | ⟨h2, _ | ⟨h3, _ | ⟨h4, _ | ⟨h5, ha⟩⟩⟩⟩⟩ <;> dsimp only <;>
       try exact True.intro
@@ -1124,8 +1137,10 @@ theorem evmH_rel {I : ExecutionEnv} (hs : StRel ρ st' st) (op : EvmOp) {args' a
       split
       · exact True.intro
       · rsplit h2 with hr
-        rw [hs.bytes_eq hr, huws h1, huws h4]
-        exact liftFe_rel hs _ _ _ fun a w => IResRel.ok (.cons .int .nil) (hs.setWorld w)
+        rw [hs.readBytes_eq hr, huws h1, huws h4]
+        split <;> first
+          | exact True.intro
+          | exact liftFe_rel hs _ _ _ fun a w => IResRel.ok (.cons .int .nil) (hs.setWorld w)
   | call =>
     rcases ha with _ | ⟨h1, _ | ⟨h2, _ | ⟨h3, _ | ⟨h4, _ | ⟨h5, _ | ⟨h6, _ | ⟨h7, _ | ⟨h8, ha⟩⟩⟩⟩⟩⟩⟩⟩ <;>
       dsimp only <;> try exact True.intro
@@ -1603,29 +1618,20 @@ theorem forall₂_zip_vals {ρ : Inj} (tys : List Ty) :
     | nil => exact .nil
     | cons t ts => exact .cons ⟨rfl, hv⟩ (forall₂_zip_vals ts hs)
 
-/-- The result of a fold of cells: related cells, the same bytes left. -/
-def CRel (ρ : Inj) (a' a : List H.MByte × List UInt8) : Prop :=
-  List.Forall₂ (MByteRel ρ) a'.1 a.1 ∧ a'.2 = a.2
-
-theorem cellsFold_rel {ρ : Inj} {f' f : Ty → H.Val → List UInt8 → Option (List H.MByte × List UInt8)}
-    (hf : ∀ t v' v pad, ValRel ρ v' v → ORel (CRel ρ) (f' t v' pad) (f t v pad))
-    (tys : List Ty) {fs' fs : List H.Val} (hfs : ValsRel ρ fs' fs) (pad : List UInt8) :
-    ORel (CRel ρ) (H.cellsFold f' tys fs' pad) (H.cellsFold f tys fs pad) := by
+theorem cellsFold_rel {ρ : Inj} {f' f : Ty → H.Val → Option (List H.MByte)}
+    (hf : ∀ t v' v, ValRel ρ v' v → ORel (List.Forall₂ (MByteRel ρ)) (f' t v') (f t v))
+    (tys : List Ty) {fs' fs : List H.Val} (hfs : ValsRel ρ fs' fs) :
+    ORel (List.Forall₂ (MByteRel ρ)) (H.cellsFold f' tys fs') (H.cellsFold f tys fs) := by
   have hlen := hfs.toForall₂.length_eq
   unfold H.cellsFold
   by_cases h : tys.length = fs.length
   · have h' : tys.length = fs'.length := by rw [hlen]; exact h
     rw [if_pos h, if_pos h']
-    refine foldlM_forall₂ _ _ ?_ (forall₂_zip_vals tys hfs) ([], pad) ([], pad) ⟨.nil, rfl⟩
+    refine foldlM_forall₂ _ _ ?_ (forall₂_zip_vals tys hfs) [] [] .nil
     intro a' a x' x ha hx
     obtain ⟨hx1, hx2⟩ := hx
-    rw [hx1, ha.2]
-    have key := hf x.1 x'.2 x.2 a.2 hx2
-    refine key.bind' ?_
-    intro r' r hr
-    obtain ⟨c', rest'⟩ := r'
-    obtain ⟨c, rest⟩ := r
-    exact .some ⟨forall₂_append' ha.1 hr.1, hr.2⟩
+    rw [hx1]
+    exact (hf x.1 x'.2 x.2 hx2).bind' fun c' c hc => .some (forall₂_append' ha hc)
   · have h' : ¬ tys.length = fs'.length := by rw [hlen]; exact h
     rw [if_neg h, if_neg h']
     exact .none
@@ -1655,21 +1661,26 @@ theorem ValRel.enumParts_orel {ρ : Inj} {v' v : H.Val} (h : ValRel ρ v' v) :
       | cref => simp only [H.Val.enumParts]; exact .none
     · simp only [H.Val.enumParts]; exact .none
 
-/-- The cells of related values at a type, with the same padding bytes, are related. -/
+theorem forall₂_enumPad {ρ : Inj} (k : Nat) : List.Forall₂ (MByteRel ρ) (H.enumPad k) (H.enumPad k) := by
+  induction k with
+  | zero => exact .nil
+  | succ k ih => simpa only [H.enumPad, List.replicate_succ] using List.Forall₂.cons MByteRel.poison ih
+
+/-- The cells of related values at a type are related. -/
 theorem ValRel.cellsOf_rel (structs : List (String × List Ty)) :
-    ∀ (fuel : Nat) (ty : Ty) {v' v : H.Val}, ValRel ρ v' v → ∀ pad,
-      ORel (CRel ρ) (H.Val.cellsOf structs fuel ty v' pad) (H.Val.cellsOf structs fuel ty v pad) := by
+    ∀ (fuel : Nat) (ty : Ty) {v' v : H.Val}, ValRel ρ v' v →
+      ORel (List.Forall₂ (MByteRel ρ)) (H.Val.cellsOf structs fuel ty v') (H.Val.cellsOf structs fuel ty v) := by
   intro fuel
   induction fuel with
   | zero =>
-    intro ty v' v hv pad
+    intro ty v' v hv
     cases ty <;> first
-      | (simp only [H.Val.cellsOf]; exact .some ⟨hv.cells, rfl⟩)
+      | (simp only [H.Val.cellsOf]; exact .some hv.cells)
       | (simp only [H.Val.cellsOf]; exact .none)
   | succ fuel ih =>
-    intro ty v' v hv pad
+    intro ty v' v hv
     cases ty with
-    | int _ | ptr _ | objRef _ => simp only [H.Val.cellsOf]; exact .some ⟨hv.cells, rfl⟩
+    | int _ | ptr _ | objRef _ => simp only [H.Val.cellsOf]; exact .some hv.cells
     | enum name =>
       unfold H.Val.cellsOf
       have ho := hv.enumParts_orel
@@ -1691,19 +1702,12 @@ theorem ValRel.cellsOf_rel (structs : List (String × List Ty)) :
         by_cases ht : t' < vs.length
         · simp only [ht, if_true]
           refine ORel.bind_same _ fun tys => ?_
-          refine (cellsFold_rel (fun t v' v pad hv => ih t hv pad) tys hfs pad).bind' ?_
-          rintro ⟨cs', rest'⟩ ⟨cs, rest⟩ ⟨hcs, hrest⟩
-          dsimp only at hcs hrest
-          subst hrest
+          refine (cellsFold_rel (fun t v' v hv => ih t hv) tys hfs).bind' ?_
+          intro cs' cs hcs
           have hl : cs'.length = cs.length := hcs.length_eq
           refine ORel.bind_same _ fun total => ?_
-          try dsimp only
-          try simp only [hl]
-          split
-          · exact .some ⟨forall₂_append' (forall₂_append' (ValRel.cells (ValRel.int)) hcs)
-              (forall₂_map_rel (MByteRel ρ) (fun x => H.MByte.unw x) (fun x => H.MByte.unw x)
-                (fun _ => .unw) _), rfl⟩
-          · exact .none
+          rw [hl]
+          exact .some (forall₂_append' (forall₂_append' (ValRel.cells (ValRel.int)) hcs) (forall₂_enumPad _))
         · simp only [ht, if_false]
           exact .none
     | struct _ | array _ _ | unit | constRef _ =>
@@ -1719,7 +1723,7 @@ theorem ValRel.cellsOf_rel (structs : List (String × List Ty)) :
           | none => exact .none
           | some tys =>
             try dsimp only
-            exact cellsFold_rel (fun t v' v pad hv => ih t hv pad) tys hs pad
+            exact cellsFold_rel (fun t v' v hv => ih t hv) tys hs
 
 /-- A load that demands the cells it reads to be written, from related blocks, is `ub` in the output
     exactly when it is in the input, and gives related values (and the same size) otherwise. -/
@@ -2055,8 +2059,8 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
       · split
         · exact IResRel.ok (.cons .int .nil) hs
         · rsplit hxr with hrr
-          rw [hs.bytes_eq hrr]
-          exact IResRel.ok (.cons .int .nil) hs
+          rw [hs.readBytes_eq hrr]
+          split <;> first | exact True.intro | exact IResRel.ok (.cons .int .nil) hs
     · exact True.intro
   | truncNuw a ty =>
     simp only [H.stepInst]
@@ -2365,7 +2369,14 @@ theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e
       · split
         · rename_i n hn
           rsplit hxr with hrr
-          exact True.intro
+          have hc := ValRel.cellsOf_rel (ρ := ρ) c.structs H.sizeFuel ty hyr
+          revert hc
+          generalize H.Val.cellsOf c.structs H.sizeFuel ty y' = c1
+          generalize H.Val.cellsOf c.structs H.sizeFuel ty y = c2
+          intro hc
+          cases hc with
+          | none => exact True.intro
+          | some hh => exact IResRel.ok .nil (hs.write hrr hh)
         · exact True.intro
       · exact True.intro
     · exact True.intro
@@ -2578,8 +2589,8 @@ theorem stepTerm_rel (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e : H.HEnv}
         split
         · rw [hnr.word_eq hs]
           trsplit hxr with hrr
-          rw [hs.bytes_eq hrr, hs.world]
-          exact rfl
+          rw [hs.readBytes_eq hrr, hs.world]
+          split <;> first | exact rfl | exact True.intro
         · exact True.intro
       · exact True.intro
     | evmRevert a l =>
@@ -2594,8 +2605,8 @@ theorem stepTerm_rel (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e : H.HEnv}
         split
         · rw [hnr.word_eq hs]
           trsplit hxr with hrr
-          rw [hs.bytes_eq hrr]
-          exact rfl
+          rw [hs.readBytes_eq hrr]
+          split <;> first | exact rfl | exact True.intro
         · exact True.intro
       · exact True.intro
     | evmStop =>
@@ -2747,47 +2758,6 @@ theorem sres_ok {ρ ρ' : Inj} (hle : Inj.le ρ ρ') {vs' vs : List H.Val} {st' 
 theorem sres_halt {ρ : Inj} {o' o : H.Outcome} (h : o' = o) :
     (Rel.injSub c I).sres ρ (.halt o') (.halt o) := h
 
-/-- The store of a value at a type that holds an enum, with its padding bytes, is matched by the same store
-    in the related input (the bytes are the same): its range, and its cells, related. -/
-theorem objStoreEnum_data (hs : StRel ρ st' st) {e' e : H.HEnv} (he : EnvRel ρ e' e) {s : H.HStmt}
-    {ty : Ty} {obj val : Operand} {x' y' : H.Val} {n : Nat} {r' : H.Range} {pad : List UInt8}
-    {cs' : List H.MByte}
-    (hsi : s.inst = .objStoreV ty obj val) (hx : H.evalOp e' obj = some x') (hxs : x'.isScalar = true)
-    (hy : H.evalOp e' val = some y')
-    (hty : (!H.Ty.hType c.structs H.sizeFuel ty && H.Ty.vType c.structs H.sizeFuel ty &&
-      y'.fitsIn c.structs ty) = true)
-    (hn : H.sizeOf c.structs H.sizeFuel ty = some n) (hr : st'.range x' n = some r')
-    (hc : H.Val.cellsOf c.structs H.sizeFuel ty y' pad = some (cs', [])) :
-    ∃ r cs, HStep c I e st s (.ok [] (st.write r cs)) ∧ RangeRel ρ r' r ∧
-      List.Forall₂ (MByteRel ρ) cs' cs := by
-  obtain ⟨x, hx2, hxr⟩ := evalOp_rel he hx
-  obtain ⟨y, hy2, hyr⟩ := evalOp_rel he hy
-  obtain ⟨r, hr2, hrr⟩ := StRel.range_some hs hxr hr
-  rw [hyr.fitsIn_eq c.structs] at hty
-  have hcr := ValRel.cellsOf_rel (ρ := ρ) c.structs H.sizeFuel ty hyr pad
-  rw [hc] at hcr
-  generalize hb : H.Val.cellsOf c.structs H.sizeFuel ty y pad = o2 at hcr
-  cases hcr with
-  | @some a' a hh =>
-    obtain ⟨cs, rest⟩ := a
-    obtain ⟨hcs, hrest⟩ := hh
-    dsimp only at hcs hrest
-    subst hrest
-    exact ⟨r, cs, .objStoreEnum hsi hx2 (by rw [← hxr.isScalar_eq]; exact hxs) hy2 hty hn hr2 hb, hrr, hcs⟩
-
-theorem hstep_objStoreEnum_rel (hs : StRel ρ st' st) {e' e : H.HEnv} (he : EnvRel ρ e' e) {s : H.HStmt}
-    {ty : Ty} {obj val : Operand} {x' y' : H.Val} {n : Nat} {r' : H.Range} {pad : List UInt8}
-    {cs' : List H.MByte}
-    (hsi : s.inst = .objStoreV ty obj val) (hx : H.evalOp e' obj = some x') (hxs : x'.isScalar = true)
-    (hy : H.evalOp e' val = some y')
-    (hty : (!H.Ty.hType c.structs H.sizeFuel ty && H.Ty.vType c.structs H.sizeFuel ty &&
-      y'.fitsIn c.structs ty) = true)
-    (hn : H.sizeOf c.structs H.sizeFuel ty = some n) (hr : st'.range x' n = some r')
-    (hc : H.Val.cellsOf c.structs H.sizeFuel ty y' pad = some (cs', [])) :
-    ∃ r, HStep c I e st s r ∧ (Rel.injSub c I).sres ρ (.ok [] (st'.write r' cs')) r := by
-  obtain ⟨r, cs, hstep, hrr, hcs⟩ := objStoreEnum_data (I := I) hs he hsi hx hxs hy hty hn hr hc
-  exact ⟨_, hstep, sres_ok (Inj.le_refl ρ) .nil (hs.write hrr hcs)⟩
-
 /-- A statement of the output (not a call) is matched by the same statement of the input, at an
     extension of the world: a non-allocating one at the same world, an allocation at the world
     grown by the new pair of ids. -/
@@ -2820,7 +2790,6 @@ theorem hstep_rel (hs : StRel ρ st' st) {e' e : H.HEnv} (he : EnvRel ρ e' e) {
   | objAlloc hsi hn ha hf =>
     obtain ⟨hle, hst, hptr⟩ := hs.allocObj_both _ _ _
     exact ⟨_, .objAlloc hsi hn ha hf, sres_ok hle (.cons hptr .nil) hst⟩
-  | objStoreEnum hsi hx hxs hy hty hn hr hc => exact hstep_objStoreEnum_rel hs he hsi hx hxs hy hty hn hr hc
   | malloc hsi hv hsc hbud ha hf =>
     rename_i a₀ v₀ addr fresh
     obtain ⟨v, hv2, hvr⟩ := evalOp_rel he hv

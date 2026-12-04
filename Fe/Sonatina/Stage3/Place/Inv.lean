@@ -89,7 +89,7 @@ structure Inv (S : SecFacts) (hst : H.State) (w : World) (g : Ghost) : Prop wher
   bound : ∀ b, g.live b → g.j b + hst.bsize b < W
   disj : ∀ b b', g.live b → g.live b' → b ≠ b' → Disj (g.rg hst b) (g.rg hst b')
   bytes : ∀ b, g.live b → ∀ i, i < hst.bsize b →
-    mem w.memory (g.j b + i) = (hst.cell b i).val hst.addrOf
+    (hst.cell b i).Holds hst.addrOf (mem w.memory (g.j b + i))
   frags : ∀ b, g.live b → ∀ i, i < hst.bsize b → ∀ b' o k, hst.cell b i = .frag b' o k →
     g.heap b' ∧ o < W ∧ S.z = false
   e96 : S.hasHeap = true → 0x60 ≤ S.e
@@ -217,8 +217,8 @@ theorem fpWord_congr {m' m : ByteArray} (h : ∀ k, k < 32 → mem m' (64 + k) =
 theorem inv_write {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : Inv S hst w g)
     {b o : Nat} {cs : List MByte} {m' : ByteArray}
     (hb : g.live b) (hlen : o + cs.length ≤ hst.bsize b)
-    (hm : ∀ i, mem m' i = if g.j b + o ≤ i ∧ i < g.j b + o + cs.length then
-        ((cs[i - (g.j b + o)]?).getD (.byte 0)).val hst.addrOf else mem w.memory i)
+    (hmo : ∀ i, ¬ (g.j b + o ≤ i ∧ i < g.j b + o + cs.length) → mem m' i = mem w.memory i)
+    (hmi : ∀ i (hi : i < cs.length), cs[i].Holds hst.addrOf (mem m' (g.j b + o + i)))
     (hcs : ∀ c ∈ cs, ∀ b' o' k, c = .frag b' o' k → g.heap b' ∧ o' < W ∧ S.z = false) :
     Inv S (hst.write (.at b o) cs) { w with memory := m' } g := by
   have hbl := hI.live_lt b hb
@@ -264,22 +264,22 @@ theorem inv_write {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : I
     exact hI.disj b1 b2 h1 h2 hne
   · intro b' hb' i hi
     rw [bsize_write] at hi
-    rw [addrOf_write, hcell, hm]
+    rw [addrOf_write, hcell]
     by_cases hbb : b' = b
     · subst hbb
       by_cases hoi : o ≤ i
       · rw [if_pos (show b' = b' ∧ o ≤ i from ⟨rfl, hoi⟩)]
         by_cases hil : i < o + cs.length
-        · rw [if_pos (show g.j b' + o ≤ g.j b' + i ∧ g.j b' + i < g.j b' + o + cs.length by omega),
-            show g.j b' + i - (g.j b' + o) = i - o by omega, List.getElem?_eq_getElem (by omega)]
-          rfl
-        · rw [if_neg (show ¬ (g.j b' + o ≤ g.j b' + i ∧ g.j b' + i < g.j b' + o + cs.length) by omega),
-            List.getElem?_eq_none (by omega)]
+        · rw [List.getElem?_eq_getElem (by omega), Option.getD_some,
+            show g.j b' + i = g.j b' + o + (i - o) by omega]
+          exact hmi (i - o) (by omega)
+        · rw [List.getElem?_eq_none (by omega), Option.getD_none,
+            hmo _ (show ¬ (g.j b' + o ≤ g.j b' + i ∧ g.j b' + i < g.j b' + o + cs.length) by omega)]
           exact hI.bytes b' hb' i hi
       · rw [if_neg (show ¬ (b' = b' ∧ o ≤ i) by omega),
-          if_neg (show ¬ (g.j b' + o ≤ g.j b' + i ∧ g.j b' + i < g.j b' + o + cs.length) by omega)]
+          hmo _ (show ¬ (g.j b' + o ≤ g.j b' + i ∧ g.j b' + i < g.j b' + o + cs.length) by omega)]
         exact hI.bytes b' hb' i hi
-    · rw [if_neg (show ¬ (b' = b ∧ o ≤ i) by omega), if_neg (hout b' hb' hbb i hi)]
+    · rw [if_neg (show ¬ (b' = b ∧ o ≤ i) by omega), hmo _ (hout b' hb' hbb i hi)]
       exact hI.bytes b' hb' i hi
   · intro b' hb' i hi b2 o2 k hc
     rw [bsize_write] at hi
@@ -294,13 +294,29 @@ theorem inv_write {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : I
     · exact hI.frags b' hb' i hi b2 o2 k hc
   · intro hh
     have he : fpWord m' = fpWord w.memory :=
-      fpWord_congr fun k hk => by rw [hm, if_neg (hfp hh k hk)]
+      fpWord_congr fun k hk => hmo _ (hfp hh k hk)
     obtain ⟨h1, h2, h3⟩ := hI.fp hh
     refine ⟨he ▸ h1, he ▸ h2, fun b' hb' => ?_⟩
     rw [bsize_write, he]; exact h3 b' hb'
   · intro hh b' hb' hnh
     simp only [Ghost.rg, bsize_write]
     exact hI.frame hh b' hb' hnh
+
+/-- A write of cells none of which is poison, the machine writing their byte values. -/
+theorem inv_write_eq {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : Inv S hst w g)
+    {b o : Nat} {cs : List MByte} {m' : ByteArray}
+    (hb : g.live b) (hlen : o + cs.length ≤ hst.bsize b)
+    (hm : ∀ i, mem m' i = if g.j b + o ≤ i ∧ i < g.j b + o + cs.length then
+        ((cs[i - (g.j b + o)]?).getD (.byte 0)).valD hst.addrOf else mem w.memory i)
+    (hnp : ∀ c ∈ cs, c ≠ .poison)
+    (hcs : ∀ c ∈ cs, ∀ b' o' k, c = .frag b' o' k → g.heap b' ∧ o' < W ∧ S.z = false) :
+    Inv S (hst.write (.at b o) cs) { w with memory := m' } g :=
+  inv_write hI hb hlen (fun i hi => by rw [hm, if_neg hi]) (fun i hi => by
+    have := hm (g.j b + o + i)
+    rw [if_pos (by omega), show g.j b + o + i - (g.j b + o) = i by omega,
+      List.getElem?_eq_getElem hi, Option.getD_some] at this
+    rw [this]
+    exact MByte.holds_valD (hnp _ (List.getElem_mem hi)) _) hcs
 
 /-! ## Allocation -/
 
@@ -320,12 +336,16 @@ theorem Disj.of_sub {r rr : Nat × Nat} {g : Ghost} {st : H.State} {b : Nat} (h 
 def Keep (S : SecFacts) (g : Ghost) (hst : H.State) (b : Nat) : Prop :=
   g.live b ∧ (g.heap b ∨ Disj (g.rg hst b) (S.e, 2 ^ 256))
 
-theorem val_congr {c : MByte} {a a' : Nat → Nat} (h : ∀ b o k, c = .frag b o k → a b = a' b) :
-    c.val a = c.val a' := by
+theorem val?_congr {c : MByte} {a a' : Nat → Nat} (h : ∀ b o k, c = .frag b o k → a b = a' b) :
+    c.val? a = c.val? a' := by
   cases c with
   | byte x => rfl
-  | frag b o k => simp only [MByte.val, h b o k rfl]
+  | frag b o k => simp only [MByte.val?, h b o k rfl]
   | unw x => rfl
+  | poison => rfl
+
+theorem holds_congr {c : MByte} {x : UInt8} {a a' : Nat → Nat} (h : ∀ b o k, c = .frag b o k → a b = a' b)
+    (hc : c.Holds a x) : c.Holds a' x := fun y hy => hc y (by rwa [val?_congr h])
 
 /-- The ghost with block `k` added at machine base `A`, kept live with the old blocks `keep`
     holds of, a heap block if `isHeap`. -/
@@ -405,14 +425,13 @@ theorem inv_add {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : Inv
     · have := (hih hih').2; have := hI.e96 hh; omega
     · have hd := (hframe hh hih').2
       unfold Disj at hd; simp only at hd; omega
-  have hval : ∀ b i, g.live b → i < hst.bsize b →
-      (hst.cell b i).val (hst.alloc kind n a (freshAt w.memory A n)).addrOf =
-        (hst.cell b i).val hst.addrOf := by
-    intro b i hb hi
-    apply val_congr
+  have hval : ∀ b i, g.live b → i < hst.bsize b → ∀ x, (hst.cell b i).Holds hst.addrOf x →
+      (hst.cell b i).Holds (hst.alloc kind n a (freshAt w.memory A n)).addrOf x := by
+    intro b i hb hi x hx
+    refine holds_congr ?_ hx
     intro b2 o2 k2 hc
     have := (hI.frags b hb i hi b2 o2 k2 hc).1
-    exact hadr b2 (hne b2 (hI.heap_live b2 this))
+    exact (hadr b2 (hne b2 (hI.heap_live b2 this))).symm
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hI.e96, ?_, ?_, ?_⟩
   · exact hI.world
   · intro b hb
@@ -461,16 +480,17 @@ theorem inv_add {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : Inv
     · rw [hrg b1 hb1, hrg b2 hb2]; exact hI.disj b1 b2 (hkeep b1 h1).1 (hkeep b2 h2).1 hne12
   · intro b hb i hi
     change i < (hst.alloc kind n a (freshAt w.memory A n)).bsize b at hi
-    change mem m' (g'.j b + i) = ((hst.alloc kind n a (freshAt w.memory A n)).cell b i).val
-      (hst.alloc kind n a (freshAt w.memory A n)).addrOf
+    change ((hst.alloc kind n a (freshAt w.memory A n)).cell b i).Holds
+      (hst.alloc kind n a (freshAt w.memory A n)).addrOf (mem m' (g'.j b + i))
     rcases hb with rfl | ⟨hbk, hb⟩
     · rw [hszk] at hi
       rw [hjk, cell_alloc, if_pos rfl, dif_pos (by rw [freshAt_length]; exact hi), hmem_new i hi]
-      simp [MByte.val, freshAt]
+      refine .of_val? ?_
+      simp [MByte.val?, freshAt]
     · have hl := (hkeep b hb).1
       rw [hsz b hbk] at hi
-      rw [hj b hbk, cell_alloc, if_neg hbk, hval b i hl hi, hmem_old b hl i hi]
-      exact hI.bytes b hl i hi
+      rw [hj b hbk, cell_alloc, if_neg hbk, hmem_old b hl i hi]
+      exact hval b i hl hi _ (hI.bytes b hl i hi)
   · intro b hb i hi b2 o2 k2 hc
     change i < (hst.alloc kind n a (freshAt w.memory A n)).bsize b at hi
     change (hst.alloc kind n a (freshAt w.memory A n)).cell b i = _ at hc
@@ -614,10 +634,10 @@ theorem inv_trans {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : I
 
 /-- A range of a live block reads, in H, the machine's bytes at its machine address. -/
 theorem inv_bytes {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : Inv S hst w g)
-    {b o len : Nat} (hb : g.live b) (ho : o + len ≤ hst.bsize b) :
-    w.memory.readWithPadding (g.j b + o) len = hst.bytes (.at b o) len :=
-  bytes_of_agree (hI.live_lt b hb) fun i hi => by
-    rw [Nat.add_assoc]; exact hI.bytes b hb (o + i) (by omega)
+    {b o len : Nat} (hb : g.live b) (ho : o + len ≤ hst.bsize b) {bs : ByteArray}
+    (h : hst.readBytes (.at b o) len = some bs) : w.memory.readWithPadding (g.j b + o) len = bs :=
+  bytes_of_agree (hI.live_lt b hb) (fun i hi => by
+    rw [Nat.add_assoc]; exact hI.bytes b hb (o + i) (by omega)) h
 
 /-- A typed load from a live block: its word is the machine's word there, and the value is
     related to it (a loaded pointer is a heap block's, and none is loaded in address-0 mode). -/
@@ -626,9 +646,10 @@ theorem inv_load {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : In
     (hl : hst.load b o ty = some v) (dx : Bool) :
     (Ethereum.uInt256OfByteArray (w.memory.readWithPadding (g.j b + o) 32)).toNat = hst.word v ∧
       VRel g S.z dx v (hst.word v) ∧ ValOk hst v ∧ ∀ b' o', v = .ptr b' o' → g.heap b' := by
-  rw [inv_bytes hI hb ho, load_word hl]
+  obtain ⟨bs, hbs⟩ := load_readBytes hl
+  rw [inv_bytes hI hb ho hbs, load_word hl hbs]
   refine ⟨rfl, ?_⟩
-  rcases load_cases hl with ⟨b', o', hf, rfl⟩ | ⟨n, rfl⟩
+  rcases load_cases hl with ⟨b', o', hf, rfl⟩ | ⟨n, _, _, rfl⟩
   · have hc := fragsOf_some hf
     have h0 : hst.cell b o = .frag b' o' 0 := by
       have := congrArg (·[0]?) hc

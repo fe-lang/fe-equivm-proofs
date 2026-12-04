@@ -31,12 +31,13 @@ besides memory first, in the order the model library (`Fe/EVM/World.lean`,
 `Fe/EVM/Calls.lean`) and the EVM decide them, and resolves its ranges after (review 24, M2;
 `I3` in `H/Sem.lean` lists the order of each instruction).  `evm_mcopy` copies cells,
 fragments included, reading the whole source first (§3.4, review 22 H2), and writes them: an
-unwritten object byte is copied as a written one (`MByte.init`); copies from calldata,
-code, return data and external code and a call's output write plain bytes; world operations
-read byte values (E3).
+unwritten object byte is copied as a written one (`MByte.init`), a poison cell as poison; copies from
+calldata, code, return data and external code and a call's output write plain bytes; world operations
+read byte values (E3), which is `ub` for a range that holds a poison cell (`State.readBytes`).
 
 **`ub`** (§3.7) in this dialect: U1a/U1b (`State.range`), U2a (`obj.load` of an unwritten cell), U2b
-(`State.load`), U2c (`trunc_nuw`), U5a (`evm_mload_bytes` with `len > 32`).  U4b is the access
+(`State.load`), U2c (`trunc_nuw`), U2d (a read of a poison cell: `State.load`, `State.readBytes`), U5a
+(`evm_mload_bytes` with `len > 32`).  U4b is the access
 through an `obj.index` out of bounds, which has no origin, U1b.  U4a and U4c are about
 annotations and enums, which H does not read or does not have (U4a).
 
@@ -279,8 +280,11 @@ def liftFe {α : Type} (I : ExecutionEnv) (st : State) (m : FeM α) (k : α → 
     `messageCore`. -/
 def callH (I : ExecutionEnv) (st : State) (ar : Range) (al : Nat) (rr : Range) (rl : UInt256)
     (fe : ByteArray → FeM (UInt256 × ByteArray)) : IRes :=
-  liftFe I st (fe (st.bytes ar al)) fun (z, o) st =>
-    .ok [.int 256 z.toNat] (st.writeBytes rr (o.extract 0 (retCount rl o)))
+  match st.readBytes ar al with
+  | none => .ub
+  | some input =>
+    liftFe I st (fe input) fun (z, o) st =>
+      .ok [.int 256 z.toNat] (st.writeBytes rr (o.extract 0 (retCount rl o)))
 
 /-- An EVM operation of H on its operand values (§3.4, §3.6).  Each decides the failures it has
     besides memory before it resolves its ranges, in the model library's order (I3): `log`,
@@ -309,14 +313,14 @@ def evmH (I : ExecutionEnv) (st : State) (op : EvmOp) (args : List Val) : IRes :
   | .mstore, [a, v] => some' (st.range a 32) fun r => .ok [] (st.write r v.cells)
   | .mstore8, [p, v] => some' (st.range p 1) fun r =>
       .ok [] (st.writeBytes r ⟨#[UInt8.ofNat (w v)]⟩)
-  | .keccak256, [p, l] => some' (st.range p (w l)) fun r =>
-      .ok [.int 256 (fromByteArrayBigEndian (KEC (st.bytes r (w l))) % 2 ^ 256)] st
+  | .keccak256, [p, l] => some' (st.range p (w l)) fun r => some' (st.readBytes r (w l)) fun bs =>
+      .ok [.int 256 (fromByteArrayBigEndian (KEC bs) % 2 ^ 256)] st
   | .mcopy, [d, s, l] => some' (st.range d (w l)) fun rd => some' (st.range s (w l)) fun rs =>
       .ok [] (st.write rd ((st.cells rs (w l)).map MByte.init))
   | .log _, p :: l :: topics =>
       if I.perm = false then .exit .static
-      else some' (st.range p (w l)) fun r =>
-        liftFe I st (emit (topics.map uw).toArray (st.bytes r (w l))) fun _ st => .ok [] st
+      else some' (st.range p (w l)) fun r => some' (st.readBytes r (w l)) fun bs =>
+        liftFe I st (emit (topics.map uw).toArray bs) fun _ st => .ok [] st
   | .calldataCopy, [d, o, l] => some' (st.range d (w l)) fun r =>
       .ok [] (st.writeBytes r (I.calldata.readWithPadding (w o) (w l)))
   | .codeCopy, [d, o, l] => some' (st.range d (w l)) fun r =>
@@ -332,14 +336,14 @@ def evmH (I : ExecutionEnv) (st : State) (op : EvmOp) (args : List Val) : IRes :
   | .create, [v, p, l] =>
       if I.perm = false then .exit .static
       else if w l > 49152 then .diverge
-      else some' (st.range p (w l)) fun r =>
-        liftFe I st (createCore none (uw v) (st.bytes r (w l))) fun a st =>
+      else some' (st.range p (w l)) fun r => some' (st.readBytes r (w l)) fun bs =>
+        liftFe I st (createCore none (uw v) bs) fun a st =>
           .ok [.int 256 a.toNat] st
   | .create2, [v, p, l, s] =>
       if I.perm = false then .exit .static
       else if w l > 49152 then .diverge
-      else some' (st.range p (w l)) fun r =>
-        liftFe I st (createCore (some (uw s).toByteArray) (uw v) (st.bytes r (w l))) fun a st =>
+      else some' (st.range p (w l)) fun r => some' (st.readBytes r (w l)) fun bs =>
+        liftFe I st (createCore (some (uw s).toByteArray) (uw v) bs) fun a st =>
           .ok [.int 256 a.toNat] st
   | .call, [g, a, v, ap, al, rp, rl] =>
     if I.perm = false ∧ uw v ≠ ⟨0⟩ then .exit .static
@@ -553,7 +557,9 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
         if len > 32 then .ub
         else if len = 0 then .ok [.int 256 0] st
         else match st.range x len with
-          | some r => .ok [.int 256 (fromByteArrayBigEndian (st.bytes r len))] st
+          | some r => match st.readBytes r len with
+            | some bs => .ok [.int 256 (fromByteArrayBigEndian bs)] st
+            | none => .ub
           | none => .ub
       else .stuck "an aggregate operand of a scalar instruction"
     | _, _ => .stuck "an operand with no value"
@@ -754,7 +760,9 @@ def stepInst (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) : HInst → 
               y.fitsIn c.structs ty then
             match sizeOf c.structs sizeFuel ty with
             | some n => match st.range x n with
-              | some _ => .stuck "obj.store at a type that holds an enum: the relation runs it"
+              | some r => match Val.cellsOf c.structs sizeFuel ty y with
+                | some cs => .ok [] (st.write r cs)
+                | none => .stuck "a store of a value that has no cells at its type"
               | none => .ub
             | none => .stuck "a store of a type with no size"
           else .stuck "a store at a type that holds no enum, or of a value not of its type"
@@ -859,7 +867,9 @@ def stepTerm (I : ExecutionEnv) (env : HEnv) (st : State) : HTerm → TRes
       match evalOp env a, evalOp env l with
       | some x, some n =>
         if x.isScalar && n.isScalar then match st.range x (w n) with
-          | some r => k (st.bytes r (w n))
+          | some r => match st.readBytes r (w n) with
+            | some bs => k bs
+            | none => .halt .ub
           | none => .halt .ub
         else .stuck "an aggregate operand of a scalar instruction"
       | _, _ => .stuck "an operand with no value"
