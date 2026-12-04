@@ -138,14 +138,14 @@ def kOf (sigMap : List (String × SigPlan)) (c : H.Ctx) (I : ExecutionEnv) (g : 
 
 /-- The types a plan passes by object span some cells. -/
 def PlanOk (structs : List (String × List Ty)) (gp : SigPlan) : Prop :=
-  (∀ T ∈ gp.outTys, ∃ n, H.sizeOf structs sizeFuel T = some n ∧ 0 < n ∧ Ty.hType structs sizeFuel T = true) ∧
+  (∀ T ∈ gp.outTys, ∃ n, H.sizeOf structs sizeFuel T = some n ∧ 0 < n ∧ Ty.vType structs sizeFuel T = true) ∧
   (∀ T, ArgMode.byval T ∈ gp.args → ∃ n, H.sizeOf structs sizeFuel T = some n ∧ 0 < n ∧
-    Ty.hType structs sizeFuel T = true)
+    Ty.vType structs sizeFuel T = true)
 
 theorem hpos_of_planOk {structs : List (String × List Ty)} {gp : SigPlan} (h : PlanOk structs gp)
     {args : List Operand} (hl : args.length = gp.args.length) :
     ∀ p ∈ args.zip gp.args, ∀ T, p.2 = .byval T → ∃ n, H.sizeOf structs sizeFuel T = some n ∧ 0 < n ∧
-      Ty.hType structs sizeFuel T = true := by
+      Ty.vType structs sizeFuel T = true := by
   intro p hp T hT
   exact h.2 T (by rw [← hT]; exact (List.of_mem_zip hp).2)
 
@@ -213,7 +213,7 @@ theorem retsRel_length {structs : List (String × List Ty)} {inj : Inj} {st' : H
     input's call, with the world grown and the caller's blocks `S` untouched. -/
 theorem win_pcall {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
     {sigMap : List (String × SigPlan)} (hC : CallLeConv (kOf sigMap c I) C' C) (cx : Cx)
-    {s : HStmt} {g : String} {args : List Operand} {gp : SigPlan} {h : CallHint}
+    (hcs : cx.structs = c.structs) {s : HStmt} {g : String} {args : List Operand} {gp : SigPlan} {h : CallHint}
     {out rest : List HStmt} {a : Nat} {zs us : List Nat}
     (hg : sigMap.lookup g = some gp) (hplan : PlanOk c.structs gp)
     (hwin : cx.callWin s g args gp h out = .ok (rest, a, zs, us)) (hzn : zs.Nodup)
@@ -236,6 +236,7 @@ theorem win_pcall {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
       ExecBodyO (HLang c I) C' env₃ rest st₁' bo := by
   obtain ⟨cps, newArgs, lds, al, hcp, hres, hout, hzs, -, hdt, hargl, hosl, hdsl, hdsn, hI2, -⟩ :=
     callWin_spec hwin
+  rw [hcs] at hcp
   subst hout hzs
   obtain ⟨hnos, hncs, hnds, hnls, hosc, hosd, hosl', hcsd, hcsl, hdsl'⟩ := nodup4 hzn
   have hl₁1 : (h.os.zip gp.outTys).map (·.1) = h.os := outTys_zip_map _ _ hosl

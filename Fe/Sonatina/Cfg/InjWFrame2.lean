@@ -104,7 +104,6 @@ theorem StRelW.safe_in {w : InjW} {st' st : H.State} (hs : StRelW w st' st) {a' 
 theorem hstep_relW_frame2 {c : H.Ctx} {I : ExecutionEnv} {w : InjW} {st' st : H.State}
     (hs : StRelW w st' st) {e' e : H.HEnv} (he : EnvRel w.inj e' e) {s : H.HStmt}
     (heR : ∀ o ∈ s.inst.ops, ∀ a, H.evalOp e o = some a → ∃ a', H.evalOp e' o = some a' ∧ ValRel w.inj a' a)
-    (hnv : ∀ ty o v, s.inst ≠ .objStoreV ty o v)
     {r' : SRes H.Val H.State H.Outcome} (h : HStep c I e' st' s r') :
     ∃ r, HStep c I e st s r ∧ SResFrame2 w st' st r' r := by
   have hsafe : ∀ o ∈ s.inst.ops, ∀ a, H.evalOp e o = some a → Safe (fun b => ∀ x', w.inj.map x' ≠ some b) st a := by

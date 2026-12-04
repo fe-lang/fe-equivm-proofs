@@ -322,7 +322,7 @@ def outTysOf : List RetMode → List Ty
 
 /-- The stores of a return's hidden outputs that are stored (a return fold's hidden output is not). -/
 theorem exec_stores {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (cx : Cx)
-    (w : InjW) (st : H.State) :
+    (hcs : cx.structs = c.structs) (w : InjW) (st : H.State) :
     ∀ (l : List (RetMode × Operand)) (hs : List Nat) (stores loads : List HStmt) (ds : List Operand)
       (outBs : List Nat) (vs' vs : List H.Val) (rest : List HStmt) (env' : HEnv) (st' : H.State)
       (bo : (HLang c I).BO),
@@ -334,7 +334,7 @@ theorem exec_stores {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (c
         ∃ blk, st'.blocks[hb.2]? = some blk ∧ FreshBlk c.structs T blk) (hs.zip outBs)
         (outTysOf (l.map (·.1))) →
       (∀ T, RetMode.out T ∈ l.map (·.1) → ∃ n, H.sizeOf c.structs sizeFuel T = some n ∧ 0 < n ∧
-        Ty.hType c.structs sizeFuel T = true) →
+        Ty.vType c.structs sizeFuel T = true) →
       StRelW w st' st →
       List.Forall₂ (fun h b => cx.isRf h = false → w.inj.map b = none ∧ w.priv b = none) hs outBs →
       ExecBodyO (HLang c I) C' env' (stores ++ rest) st' bo →
@@ -365,7 +365,7 @@ theorem exec_stores {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (c
       | cons v vs₀ =>
       obtain ⟨hy, hv''⟩ := List.forall₂_cons.mp hv'
       obtain ⟨hyv, hrel'⟩ := List.forall₂_cons.mp hrel
-      obtain ⟨st₁, h1, h2, h3, h4, h5⟩ := exec_stores cx w st l hs st₀ ld₀ ds₀ outBs vs'' vs₀ rest env' st' bo hrs hnd
+      obtain ⟨st₁, h1, h2, h3, h4, h5⟩ := exec_stores cx hcs w st l hs st₀ ld₀ ds₀ outBs vs'' vs₀ rest env' st' bo hrs hnd
         hv'' hrel' hh (by simpa [outTysOf] using hb) (fun T' hT' => hpos T' (by simp [hT'])) hs0 hbl hrun
       refine ⟨st₁, h1, h2, ?_, ?_, h5⟩
       · simpa [OutsHoldS] using h3
@@ -411,7 +411,7 @@ theorem exec_stores {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (c
           split at hsp
           · simp only [Except.ok.injEq, Prod.mk.injEq] at hsp
             obtain ⟨rfl, -, rfl⟩ := hsp
-            obtain ⟨st₁, h1, h2, h3, h4, h5⟩ := exec_stores cx w st l hs₀ _ _ _ outBs₀ vs'' vs₀ rest env' st' bo hrs
+            obtain ⟨st₁, h1, h2, h3, h4, h5⟩ := exec_stores cx hcs w st l hs₀ _ _ _ outBs₀ vs'' vs₀ rest env' st' bo hrs
               hnd' hv'' hrel' hh₀ hb₀ (fun T' hT' => hpos T' (by simp [hT'])) hs0 hbl₀ hrun
             refine ⟨st₁, h1, fun b' hb' => h2 b' (fun hm => hb' (List.mem_cons_of_mem _ hm)), ?_, ?_, h5⟩
             · refine ⟨fun hrf => ?_, ?_⟩
@@ -425,25 +425,26 @@ theorem exec_stores {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (c
         have hrf : cx.isRf h = false := by simp [Cx.isRf, hrfs]
         obtain ⟨blk, hblk, hF'⟩ := hF hrf
         obtain ⟨n, hn, hsz, hbs, hk, hA, hunw⟩ := hF'
-        obtain ⟨n', hn', hpos', hht⟩ := hpos T (by simp)
+        obtain ⟨n', hn', hpos', hvt⟩ := hpos T (by simp)
         rw [hn] at hn'
         obtain rfl := Option.some.inj hn'
         simp only [List.cons_append] at hrun
-        rcases exec_cons_nocall (storeStmt_nocall h T (cx.rn o)) hrun with
+        rw [hcs] at hrun
+        rcases exec_cons_nocall (storeStmt_nocall c.structs h T (cx.rn o)) hrun with
           ⟨vsS, st₂, env₂, hstS, hbindS, hrestS⟩ | ⟨x, hstS, rfl⟩
-        · obtain ⟨-, hfit, hSt⟩ := hstep_store (b := b) (blk := blk) hhb hy hn (by omega) hblk
-            (by omega) (by have := hA.2; omega) hstS
+        · obtain ⟨hfit, cs, hcsY, hSt⟩ := hstep_store (b := b) (blk := blk) hhb hy hn (by omega) hblk
+            (by omega) (by have := hA.2; omega) hvt hstS
           simp only [SRes.ok.injEq] at hSt
           obtain ⟨rfl, rfl⟩ := hSt
           obtain ⟨-, -, rfl⟩ := Cfg.AdceH.bindVals_iff.mp hbindS
           try simp only [storeStmt, List.zip_nil_left, List.foldl_nil] at hrestS
           obtain ⟨hmap, hpriv⟩ := hbl₁ hrf
-          have hs₂ := hs0.write_unmapped_left (b' := b) hmap hpriv 0 y.cells
+          have hs₂ := hs0.write_unmapped_left (b' := b) hmap hpriv 0 cs
           obtain ⟨blk₁, hblk₁, hHold⟩ := holds_of_write (inj := w.inj) (v := v) hblk
-            ⟨n, hn, hsz, hbs, hk, hA, hunw⟩ hht hfit hyv
+            ⟨n, hn, hsz, hbs, hk, hA, hunw⟩ hvt hfit hcsY hyv
           have hneq : ∀ b' ∈ outBs₀, b' ≠ b := fun b' hb' e => hbne (e ▸ hb')
-          obtain ⟨st₁, h1, h2, h3, h4, h5⟩ := exec_stores cx w st l hs₀ st₀ ld₀ ds₀ outBs₀ vs'' vs₀ rest _
-            (st'.write (.at b 0) y.cells) bo hrs hnd' hv'' hrel' hh₀
+          obtain ⟨st₁, h1, h2, h3, h4, h5⟩ := exec_stores cx hcs w st l hs₀ st₀ ld₀ ds₀ outBs₀ vs'' vs₀ rest _
+            (st'.write (.at b 0) cs) bo hrs hnd' hv'' hrel' hh₀
             (by
               have hz : List.Forall₂ (fun (hb' : Nat × Nat) T' => cx.isRf hb'.1 = false →
                   ∃ blk', st'.blocks[hb'.2]? = some blk' ∧ FreshBlk c.structs T' blk') (hs₀.zip outBs₀)
@@ -461,8 +462,8 @@ theorem exec_stores {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (c
             simpa [OutsHoldS] using h3
           · simpa [directsOf] using h4
         · exfalso
-          obtain ⟨-, -, hh⟩ := hstep_store (b := b) (blk := blk) hhb hy hn (by omega) hblk
-            (by omega) (by have := hA.2; omega) hstS
+          obtain ⟨-, cs, -, hh⟩ := hstep_store (b := b) (blk := blk) hhb hy hn (by omega) hblk
+            (by omega) (by have := hA.2; omega) hvt hstS
           cases hh
 
 end Fe.Sonatina.Stage3.Place.ObjByval

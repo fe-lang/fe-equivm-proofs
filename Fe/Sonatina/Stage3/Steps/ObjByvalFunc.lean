@@ -86,7 +86,7 @@ theorem rfold_typed (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan
 theorem rfold_ok (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan} (hgp : cx.plan? = some gp)
     (hplan : PlanOk c.structs gp) :
     ∀ R ∈ cx.hints.rfolds, (∀ n, H.sizeOf c.structs sizeFuel R.T = some n → 0 < n) ∧
-      Ty.hType c.structs sizeFuel R.T = true := by
+      Ty.vType c.structs sizeFuel R.T = true := by
   intro R hR
   obtain ⟨i, -, hT⟩ := rfold_typed F hgp R hR
   obtain ⟨n', h1, h2, h3⟩ := hplan.1 R.T (List.mem_of_getElem? hT)
@@ -128,11 +128,11 @@ theorem term_ret (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPlan} (
       (outTysOf ((gp.rets.zip ops).map (·.1))) := by
     rw [hmap, outTysOf_rets]; exact hresF
   have hpos : ∀ T, RetMode.out T ∈ (gp.rets.zip ops).map (·.1) → ∃ n, H.sizeOf c.structs sizeFuel T = some n ∧
-      0 < n ∧ Ty.hType c.structs sizeFuel T = true := by
+      0 < n ∧ Ty.vType c.structs sizeFuel T = true := by
     intro T hT
     rw [hmap] at hT
     exact hplan.1 T (by simp only [SigPlan.outTys, List.mem_filterMap]; exact ⟨_, hT, rfl⟩)
-  obtain ⟨st₁', hs₁, hfr, hout, hds, hex'⟩ := exec_stores cx w st (gp.rets.zip ops) cx.hid stores loads ds outBs ys vs []
+  obtain ⟨st₁', hs₁, hfr, hout, hds, hex'⟩ := exec_stores cx F.structs_eq w st (gp.rets.zip ops) cx.hid stores loads ds outBs ys vs []
     env' st' (.cont env₃' st₃') hsplit hnd hl hrel_ys hhid hfresh hpos hs hresU (by rw [hrest] at hexec; simpa using hexec)
   have h3 := ConvTests.execBodyO_nil.mp hex'
   injection h3 with e1 e2
@@ -181,11 +181,11 @@ theorem stores_nohalt (F : FnFacts c.structs sigMap f f' cx a zs us) {gp : SigPl
       (outTysOf ((gp.rets.zip ops).map (·.1))) := by
     rw [hmap, outTysOf_rets]; exact hresF
   have hpos : ∀ T, RetMode.out T ∈ (gp.rets.zip ops).map (·.1) → ∃ n, H.sizeOf c.structs sizeFuel T = some n ∧
-      0 < n ∧ Ty.hType c.structs sizeFuel T = true := by
+      0 < n ∧ Ty.vType c.structs sizeFuel T = true := by
     intro T hT
     rw [hmap] at hT
     exact hplan.1 T (by simp only [SigPlan.outTys, List.mem_filterMap]; exact ⟨_, hT, rfl⟩)
-  obtain ⟨st₁', -, -, -, -, hex'⟩ := exec_stores cx w st (gp.rets.zip ops) cx.hid stores loads ds outBs ys vs []
+  obtain ⟨st₁', -, -, -, -, hex'⟩ := exec_stores cx F.structs_eq w st (gp.rets.zip ops) cx.hid stores loads ds outBs ys vs []
     env' st' (.halt x) hsplit hnd hl hrel_ys hhid hfresh hpos hs hresU (by rw [hrest] at hexec; simpa using hexec)
   have h3 := ConvTests.execBodyO_nil.mp hex'
   cases h3
@@ -483,7 +483,7 @@ theorem args_fits {structs : List (String × List Ty)} {ρ : InjW} {st' : H.Stat
         simp only [List.map_cons, H.Val.fitsEach, Bool.and_eq_true] at hfit hty ⊢
         obtain ⟨h1, h2⟩ := List.cons.inj hty
         refine ⟨?_, ih ps₀ ps₀' r hr h2 hfit.2⟩
-        obtain ⟨n, a₀, hn, hht, hsz, hbs, hk, hA₀, hfit₀, hv₀, hbytes⟩ := hH
+        obtain ⟨n, a₀, cs₀, hn, hvt, hsz, hbs, hk, hA₀, hfit₀, hv₀, hcs₀, hbytes⟩ := hH
         rw [h1]
         simp only [ArgMode.ty]
         rw [← ValRel.fitsIn_eq structs hv₀]

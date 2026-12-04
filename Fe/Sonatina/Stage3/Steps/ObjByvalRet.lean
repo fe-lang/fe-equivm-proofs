@@ -1,179 +1,116 @@
 import Fe.Sonatina.Stage3.Steps.ObjByvalSim
 
-namespace Fe.Sonatina.H
-
-open Ethereum Fe Fe.Sonatina
-
-/-- The fields loaded one after the other span the sum of their sizes. -/
-theorem foldl_loadTy_size (structs : List (String × List Ty)) (fuel : Nat) (st : H.State) (b o : Nat)
-    (ih : ∀ (ty : Ty) (o' : Nat) (v : Val) (n n₀ : Nat), st.loadTy structs b fuel o' ty = some (v, n) →
-      sizeOf structs fuel ty = some n₀ → n = n₀) :
-    ∀ (tys : List Ty) (done : List Val) (a : Nat) (res : List Val × Nat) (n₀ : Nat),
-      tys.foldlM (fun (acc : List Val × Nat) t => do
-        let r ← st.loadTy structs b fuel (o + acc.2) t
-        return (acc.1 ++ [r.1], acc.2 + r.2)) (done, a) = some res →
-      tys.foldlM (fun acc t => (acc + ·) <$> sizeOf structs fuel t) a = some n₀ → res.2 = n₀
-  | [], done, a, res, n₀, h, hs => by
-    simp only [List.foldlM_nil, Option.pure_def, Option.some.injEq] at h hs
-    subst h
-    exact hs
-  | t :: tys, done, a, res, n₀, h, hs => by
-    simp only [List.foldlM_cons] at h hs
-    cases hl : st.loadTy structs b fuel (o + a) t with
-    | none => simp [hl] at h
-    | some r =>
-      cases hso : sizeOf structs fuel t with
-      | none => simp [hso] at hs
-      | some s =>
-        simp only [hl, some_bind', Option.pure_def] at h
-        have e : ((fun x => a + x) <$> some s : Option Nat) = some (a + s) := rfl
-        simp only [hso, e, some_bind'] at hs
-        have hrs : r.2 = s := ih t (o + a) r.1 r.2 s hl hso
-        exact foldl_loadTy_size structs fuel st b o ih tys (done ++ [r.1]) (a + r.2) res n₀ h
-          (by rw [hrs]; exact hs)
-
-/-- A typed load spans the size of the type. -/
-theorem State.loadTy_size (structs : List (String × List Ty)) (st : H.State) (b : Nat) :
-    ∀ (fuel : Nat) (ty : Ty) (o : Nat) (v : Val) (n n₀ : Nat),
-      st.loadTy structs b fuel o ty = some (v, n) → sizeOf structs fuel ty = some n₀ → n = n₀
-  | fuel, ty, o, v, n, n₀, h, hs => by
-    cases ty with
-    | int k =>
-      simp only [State.loadTy, Option.map_eq_some_iff, Prod.mk.injEq] at h
-      obtain ⟨v', hv', -, rfl⟩ := h
-      simp only [sizeOf, Option.some.injEq] at hs
-      omega
-    | ptr p =>
-      simp only [State.loadTy, Option.map_eq_some_iff, Prod.mk.injEq] at h
-      obtain ⟨v', hv', -, rfl⟩ := h
-      simp only [sizeOf, Option.some.injEq] at hs
-      omega
-    | objRef p =>
-      simp only [State.loadTy, Option.map_eq_some_iff, Prod.mk.injEq] at h
-      obtain ⟨v', hv', -, rfl⟩ := h
-      simp only [sizeOf, Option.some.injEq] at hs
-      omega
-    | unit | constRef _ | enum _ =>
-      cases fuel <;> simp [State.loadTy, Ty.fieldTys] at h
-    | struct name =>
-      cases fuel with
-      | zero => simp [State.loadTy] at h
-      | succ fuel =>
-        have ih := fun ty o v n n₀ h hs => State.loadTy_size structs st b fuel ty o v n n₀ h hs
-        simp only [State.loadTy, Ty.fieldTys] at h
-        cases hl : structs.lookup name with
-        | none => simp [hl] at h
-        | some tys =>
-          simp only [hl, some_bind'] at h
-          obtain ⟨res, hres, hv⟩ := Option.bind_eq_some_iff.mp h
-          have hv' : Val.agg res.1 = v ∧ res.2 = n := by simpa using hv
-          obtain ⟨-, rfl⟩ := hv'
-          simp only [sizeOf, hl, some_bind'] at hs
-          exact foldl_loadTy_size structs fuel st b o ih tys [] 0 res n₀ hres hs
-    | array elem len =>
-      cases fuel with
-      | zero => simp [State.loadTy] at h
-      | succ fuel =>
-        have ih := fun ty o v n n₀ h hs => State.loadTy_size structs st b fuel ty o v n n₀ h hs
-        simp only [State.loadTy, Ty.fieldTys, some_bind'] at h
-        obtain ⟨res, hres, hv⟩ := Option.bind_eq_some_iff.mp h
-        have hv' : Val.agg res.1 = v ∧ res.2 = n := by simpa using hv
-        obtain ⟨-, rfl⟩ := hv'
-        simp only [sizeOf] at hs
-        cases hso : sizeOf structs fuel elem with
-        | none => simp [hso] at hs
-        | some s =>
-          simp only [hso, Option.map_some, Option.some.injEq] at hs
-          have hsz := foldlM_sizeOf_replicate structs fuel hso len 0
-          rw [Nat.zero_add] at hsz
-          have := foldl_loadTy_size structs fuel st b o ih (List.replicate len elem) [] 0 res (len * s) hres hsz
-          omega
-
-end Fe.Sonatina.H
-
 namespace Fe.Sonatina.Stage3.Place.ObjByval
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.DefinedH
 
 /-- `obj.load` of the block `b` at type `T` succeeds in `st`, with the value `v`. -/
 def Loadable (structs : List (String × List Ty)) (st : H.State) (b : Nat) (T : Ty) (v : H.Val) : Prop :=
-  ∃ n blk, H.sizeOf structs sizeFuel T = some n ∧ 0 < n ∧ Ty.hType structs sizeFuel T = true ∧
-    st.blocks[b]? = some blk ∧ n ≤ blk.size ∧ n < 2 ^ 256 ∧ (st.cellsAt b 0 n).all MByte.written = true ∧
-    st.loadTy structs b sizeFuel 0 T = some (v, n)
+  ∃ n blk, H.sizeOf structs sizeFuel T = some n ∧ 0 < n ∧ Ty.vType structs sizeFuel T = true ∧
+    st.blocks[b]? = some blk ∧ n ≤ blk.size ∧ n < 2 ^ 256 ∧ st.loadV structs b sizeFuel 0 T = some (v, n)
+
+/-- An access of a positive length that resolves is into a block, at a pointer. -/
+theorem range_spec {st : H.State} {x : H.Val} {n : Nat} {r : H.Range} (hn : n ≠ 0)
+    (h : st.range x n = some r) :
+    ∃ b o blk, r = .at b o ∧ x = .ptr b o ∧ st.blocks[b]? = some blk ∧ o + n ≤ blk.size ∧ o + n < 2 ^ 256 := by
+  unfold H.State.range at h
+  rw [if_neg hn] at h
+  cases x with
+  | int _ _ => simp at h
+  | agg _ => simp at h
+  | cref _ _ _ => simp at h
+  | ptr b o =>
+    simp only at h
+    cases hb : st.blocks[b]? with
+    | none => rw [hb] at h; cases h
+    | some blk =>
+      rw [hb] at h
+      simp only at h
+      split at h
+      · rename_i hc
+        simp only [Option.some.injEq] at h
+        subst h
+        exact ⟨b, o, blk, rfl, rfl, hb, hc.1, hc.2⟩
+      · cases h
+
+/-- What a successful `obj.load` says: it is at a pointer into a block, which `loadV` reads (at a type of raw
+    values, the cells are all written and `loadTy` reads them). -/
+theorem objLoad_ok {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st st₁ : H.State} {T : Ty} {obj : Operand}
+    {vs : List H.Val} (hvt : Ty.vType c.structs sizeFuel T = true)
+    (hpos : ∀ n, H.sizeOf c.structs sizeFuel T = some n → 0 < n)
+    (h : H.stepInst c I env st (.objLoad T obj) = .ok vs st₁) :
+    ∃ (b₀ o₀ n : Nat) (blk : H.MemBlock) (val : H.Val), H.evalOp env obj = some (.ptr b₀ o₀) ∧ vs = [val] ∧
+      st₁ = st ∧ H.sizeOf c.structs sizeFuel T = some n ∧ st.blocks[b₀]? = some blk ∧ o₀ + n ≤ blk.size ∧
+      o₀ + n < 2 ^ 256 ∧ st.loadV c.structs b₀ sizeFuel o₀ T = some (val, n) := by
+  simp only [H.stepInst] at h
+  cases hx : H.evalOp env obj with
+  | none => rw [hx] at h; cases h
+  | some x =>
+    rw [hx] at h
+    cases hsc : x.isScalar with
+    | false => simp [hsc] at h
+    | true =>
+      simp only [hsc, if_true] at h
+      cases hsz : H.sizeOf c.structs sizeFuel T with
+      | none =>
+        by_cases hht : Ty.hType c.structs sizeFuel T = true <;> simp [hht, hvt, hsz] at h
+      | some n =>
+        have hn0 : n ≠ 0 := by have := hpos n hsz; omega
+        by_cases hht : Ty.hType c.structs sizeFuel T = true
+        · simp only [hht, if_true, hsz] at h
+          cases hr : st.range x n with
+          | none => rw [hr] at h; cases h
+          | some r =>
+            obtain ⟨b₀, o₀, blk, rfl, rfl, hb, h1, h2⟩ := range_spec hn0 hr
+            rw [hr] at h
+            simp only at h
+            split at h
+            · rename_i hw
+              cases hl : st.loadTy c.structs b₀ sizeFuel o₀ T with
+              | none => rw [hl] at h; cases h
+              | some r' =>
+                obtain ⟨v₂, m⟩ := r'
+                rw [hl] at h
+                simp only [H.IRes.ok.injEq] at h
+                obtain ⟨rfl, rfl⟩ := h
+                have hloadV := (State.loadV_hType c.structs st b₀ sizeFuel T o₀ n (v₂, m) hht hsz).mpr ⟨hw, hl⟩
+                have hm : m = n := State.loadV_size c.structs st b₀ sizeFuel T o₀ v₂ m n hloadV hsz
+                subst hm
+                exact ⟨b₀, o₀, m, blk, v₂, rfl, rfl, rfl, rfl, hb, h1, h2, hloadV⟩
+            · cases h
+        · simp only [hht, hvt, hsz, if_true, Bool.false_eq_true, if_false] at h
+          cases hr : st.range x n with
+          | none => rw [hr] at h; cases h
+          | some r =>
+            obtain ⟨b₀, o₀, blk, rfl, rfl, hb, h1, h2⟩ := range_spec hn0 hr
+            rw [hr] at h
+            simp only at h
+            cases hl : st.loadV c.structs b₀ sizeFuel o₀ T with
+            | none => rw [hl] at h; cases h
+            | some r' =>
+              obtain ⟨v₂, m⟩ := r'
+              rw [hl] at h
+              simp only [H.IRes.ok.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              have hm : m = n := State.loadV_size c.structs st b₀ sizeFuel T o₀ v₂ m n hl hsz
+              subst hm
+              exact ⟨b₀, o₀, m, blk, v₂, rfl, rfl, rfl, rfl, hb, h1, h2, hl⟩
 
 /-- A load that gives values: the one value read, at the pointer the operand holds; if the pointer is to the start
     of a block, the block is loadable with that value; and the state is as it was. -/
 theorem load_inv {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st st₁ : H.State} {l o : Nat} {T : Ty}
     {vs : List H.Val}
-    (hn0 : (∀ n, H.sizeOf c.structs sizeFuel T = some n → 0 < n) ∧ Ty.hType c.structs sizeFuel T = true)
+    (hn0 : (∀ n, H.sizeOf c.structs sizeFuel T = some n → 0 < n) ∧ Ty.vType c.structs sizeFuel T = true)
     (h : HStep c I env st (loadStmt l T o) (.ok vs st₁)) :
     ∃ (val : H.Val) (b₀ o₀ : Nat), vs = [val] ∧ env[o]? = some (.ptr b₀ o₀) ∧ st₁ = st ∧
       (o₀ = 0 → Loadable c.structs st b₀ T val) := by
-  obtain ⟨hpos₀, hht⟩ := hn0
+  obtain ⟨hpos₀, hvt⟩ := hn0
   cases h with
   | ok hi =>
-    simp only [loadStmt, H.stepInst, H.evalOp, hht, if_true] at hi
-    cases hx : env[o]? with
-    | none => rw [hx] at hi; cases hi
-    | some x =>
-      rw [hx] at hi
-      cases x with
-      | agg fs => simp [H.Val.isScalar] at hi
-      | cref t g p => simp [H.Val.isScalar] at hi
-      | int bits v =>
-        simp only [H.Val.isScalar, if_true] at hi
-        split at hi
-        · rename_i n hn
-          have hpos := hpos₀ n hn
-          simp [H.State.range, show n ≠ 0 by omega] at hi
-        · cases hi
-      | ptr b₀ o₀ =>
-        simp only [H.Val.isScalar, if_true] at hi
-        split at hi
-        · rename_i n hn
-          split at hi
-          · rename_i b₂ o₂ hrange
-            split at hi
-            · rename_i hw
-              split at hi
-              · rename_i v₂ n₂ hload
-                simp only [H.IRes.ok.injEq] at hi
-                obtain ⟨rfl, rfl⟩ := hi
-                have hpos := hpos₀ n hn
-                unfold H.State.range at hrange
-                rw [if_neg (by omega)] at hrange
-                simp only at hrange
-                cases hbl : st.blocks[b₀]? with
-                | none => rw [hbl] at hrange; cases hrange
-                | some blk =>
-                  rw [hbl] at hrange
-                  simp only at hrange
-                  split at hrange
-                  · rename_i hlim
-                    simp only [Option.some.injEq, H.Range.at.injEq] at hrange
-                    obtain ⟨rfl, rfl⟩ := hrange
-                    refine ⟨v₂, b₀, o₀, rfl, rfl, rfl, fun ho0 => ?_⟩
-                    subst ho0
-                    have hfst : n₂ = n := H.State.loadTy_size c.structs st b₀ sizeFuel T 0 v₂ n₂ n hload hn
-                    subst hfst
-                    exact ⟨n₂, blk, hn, hpos, hht, hbl, by omega, by omega, hw, hload⟩
-                  · cases hrange
-              · cases hi
-            · cases hi
-          · rename_i hrange
-            exfalso
-            have hpos := hpos₀ n hn
-            unfold H.State.range at hrange
-            rw [if_neg (by omega)] at hrange
-            simp only at hrange
-            cases hbl : st.blocks[b₀]? with
-            | none => rw [hbl] at hrange; cases hrange
-            | some blk =>
-              rw [hbl] at hrange
-              simp only at hrange
-              split at hrange <;> cases hrange
-          · cases hi
-        · cases hi
+    obtain ⟨b₀, o₀, n, blk, val, hx, rfl, rfl, hn, hb, h1, h2, hload⟩ := objLoad_ok hvt hpos₀ hi
+    refine ⟨val, b₀, o₀, rfl, hx, rfl, fun ho0 => ?_⟩
+    subst ho0
+    exact ⟨n, blk, hn, hpos₀ n hn, hvt, hb, by omega, by omega, hload⟩
   | alloca hs => simp [loadStmt] at hs
   | objAlloc hs => simp [loadStmt] at hs
   | malloc hs => simp [loadStmt] at hs
@@ -182,14 +119,13 @@ theorem load_inv {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st st₁ : H.State
 theorem objLoadable_of_loadable {structs : List (String × List Ty)} {inj : Inj} {st' st : H.State} {b' b : Nat}
     {T : Ty} {v : H.Val} (hs : StRel inj st' st) (hm : inj.map b' = some b) (h : Loadable structs st b T v) :
     ObjLoadable structs inj st' b' T v := by
-  obtain ⟨n, blk, hn, hpos, hht, hblk, hsz, hlt, hw, hload⟩ := h
+  obtain ⟨n, blk, hn, hpos, hvt, hblk, hsz, hlt, hload⟩ := h
   obtain ⟨blk', blk₂, hb', hb₂, hbr⟩ := hs.blocks hm
   rw [hblk] at hb₂
   obtain rfl := Option.some.inj hb₂
-  have hcells := hs.cellsAt_rel hm 0 n
-  have hrel := hs.loadTy_rel structs hm sizeFuel 0 T
+  have hrel := hs.loadV_rel structs hm sizeFuel 0 T
   rw [hload] at hrel
-  generalize hr' : st'.loadTy structs b' sizeFuel 0 T = r' at hrel
+  generalize hr' : st'.loadV structs b' sizeFuel 0 T = r' at hrel
   cases hrel with
   | some hr =>
     rename_i x
@@ -197,8 +133,7 @@ theorem objLoadable_of_loadable {structs : List (String × List Ty)} {inj : Inj}
     obtain ⟨v', n'⟩ := x
     simp only at hv hn'
     subst hn'
-    exact ⟨n', blk', v', hn, hpos, hht, hb', by rw [hbr.size]; exact hsz, hlt,
-      by rw [forall₂_all_written hcells]; exact hw, hr', hv⟩
+    exact ⟨n', blk', v', hn, hpos, hvt, hb', by rw [hbr.size]; exact hsz, hlt, hr', hv⟩
 
 section tail
 
@@ -239,7 +174,7 @@ theorem ExecBodyO.split_cont :
 theorem exec_rloads :
     ∀ (lds : List (Nat × Ty × Nat)) {env env₂ : HEnv} {st st₂ : H.State},
       (∀ l ∈ lds, (∀ n, H.sizeOf c.structs sizeFuel l.2.1 = some n → 0 < n) ∧
-        Ty.hType c.structs sizeFuel l.2.1 = true) → (lds.map (·.1)).Nodup →
+        Ty.vType c.structs sizeFuel l.2.1 = true) → (lds.map (·.1)).Nodup →
       (∀ l ∈ lds, ∀ l' ∈ lds, l.1 ≠ l'.2.2) →
       ExecBodyO (HLang c I) C env (lds.map fun l => loadStmt l.1 l.2.1 l.2.2) st (.cont env₂ st₂) →
       st₂ = st ∧ (∀ x, x ∉ lds.map (·.1) → env₂[x]? = env[x]?) ∧
@@ -378,7 +313,7 @@ theorem tail_facts (F : FnFacts c.structs sigMap f f' cx a zs us) {b : Nat} {blk
     (hsl : ∀ s ∈ loads, ∃ R ∈ cx.hints.rfolds, ∃ v, s = loadStmt v R.T R.r)
     (hdrop : blk.body.drop (blk.body.length - loads.length) = loads)
     (hpos : ∀ R ∈ cx.hints.rfolds, (∀ n, H.sizeOf c.structs sizeFuel R.T = some n → 0 < n) ∧
-      Ty.hType c.structs sizeFuel R.T = true)
+      Ty.vType c.structs sizeFuel R.T = true)
     {env₁ env₂ : HEnv} {st st₂ : H.State}
     (hex : ExecBodyO (HLang c I) C env₁ blk.body st (.cont env₂ st₂)) :
     TailFacts c env₂ st₂ loads := by
@@ -391,7 +326,7 @@ theorem tail_facts (F : FnFacts c.structs sigMap f f' cx a zs us) {b : Nat} {blk
   obtain ⟨envm, stm, hpre, htail⟩ := ExecBodyO.split_cont _ _ hex
   rw [hlds] at htail
   have hn0 : ∀ l ∈ lds, (∀ n, H.sizeOf c.structs sizeFuel l.2.1 = some n → 0 < n) ∧
-      Ty.hType c.structs sizeFuel l.2.1 = true := fun l hl => by
+      Ty.vType c.structs sizeFuel l.2.1 = true := fun l hl => by
     obtain ⟨R, hR, h1, -⟩ := hlr l hl
     rw [h1]
     exact hpos R hR
