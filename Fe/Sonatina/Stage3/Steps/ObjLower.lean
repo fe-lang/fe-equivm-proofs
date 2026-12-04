@@ -181,12 +181,20 @@ def lowerStmt (em : EnumMap) (ren : List (Nat × Nat)) (s : HStmt) : HStmt :=
 def lowerPhi (em : EnumMap) (ren : List (Nat × Nat)) (φ : Phi) : Phi :=
   { mapPhi (renOp (S11a.renId ren)) φ with ty := lowerTyE em φ.ty }
 
-/-- The number of times the function reads the value `x`. -/
-def _root_.Fe.Sonatina.H.HFunc.uses (f : HFunc) (x : Nat) : Nat :=
-  let cnt (os : List Operand) : Nat := (os.filter fun o => o == .var x).length
-  (f.blocks.map fun b =>
-    (b.phis.map fun φ => cnt (φ.incoming.map (·.1))).sum + (b.body.map fun s => cnt s.inst.ops).sum +
-      cnt b.term.ops).sum
+/-- The two statements are an `enum.make` and the `obj.store` of its result: the pass folds them into the stores of the
+    variant's fields and tag, and the output never binds the result. -/
+def isFoldPair (s s₂ : HStmt) : Bool :=
+  match s.inst, s.dsts, s₂.inst, s₂.dsts with
+  | .enumMake .., [(v, _)], .objStoreV _ _ (.var v₂), [] => v == v₂
+  | _, _, _, _ => false
+
+/-- The results of the folded `enum.make`s of the statements. -/
+def foldIdsOf : List HStmt → List Nat
+  | s :: s₂ :: ss => (if isFoldPair s s₂ then s.dsts.map (·.1) else []) ++ foldIdsOf (s₂ :: ss)
+  | _ => []
+
+/-- The results of the folded `enum.make`s of the function. -/
+def foldIds (f : HFunc) : List Nat := f.blocks.flatMap fun b => foldIdsOf b.body
 
 /-- Every immediate of the function fits its width (the reader enforces it; a function built by hand might not). -/
 def immOk (f : HFunc) : Bool :=
@@ -215,7 +223,8 @@ structure Cx where
   decls : List (Nat × Ty)
   ren : List (Nat × Nat)
   rets : List Ty
-  uses : Nat → Nat
+  /-- The results of the function's folded `enum.make`s: the output binds none of them, and only their stores read them. -/
+  foldIds : List Nat
   /-- The results of the function's statements whose window ends in a value of the output's. -/
   fdefs : List Nat
 
@@ -392,17 +401,20 @@ def winMake (cx : Cx) (v : Nat) (E : String) (V : Nat) (args : List AggArg) (out
     if cx.argsOk args tys then cx.freshWin v (enumMakeG cx.structs' le V (args.map cx.rnArg)) out
     else .error "the arguments of an enum.make are not the variant's fields"
 
+/-- The operands are no value of a folded `enum.make`. -/
+def noFold (cx : Cx) (os : List Operand) : Bool :=
+  os.all fun o => match o with
+    | .var x => !cx.foldIds.contains x
+    | .imm .. => true
+
 /-- The pair `enum.make; obj.storeV` the pass folds into the stores of the variant's fields and tag. -/
-def isFold (cx : Cx) (s s₂ : HStmt) : Bool :=
-  match s.inst, s.dsts, s₂.inst, s₂.dsts with
-  | .enumMake .., [(v, _)], .objStoreV _ _ (.var v₂), [] => v == v₂ && cx.uses v == 1
-  | _, _, _, _ => false
+def isFold (_ : Cx) (s s₂ : HStmt) : Bool := isFoldPair s s₂
 
 /-- The folded store `enum.make @E #V a₀ …; obj.store o v` (`v` read only there). -/
 def winFold (cx : Cx) (s s₂ : HStmt) (out : List HStmt) : Except String (List HStmt) :=
   match s.inst, s.dsts, s₂.inst, s₂.dsts with
   | .enumMake E V args, [(v, .enum E₀)], .objStoreV T o (.var v₂), [] =>
-    if E₀ == E && v₂ == v && T == .enum E && cx.uses v == 1 && (cx.ren.lookup v).isNone &&
+    if E₀ == E && v₂ == v && T == .enum E && (cx.ren.lookup v).isNone && cx.noFold [o] &&
         cx.opTy' o == some (.objRef T) then
       match cx.variant E V with
       | none => .error "a folded store of a variant the layout lacks, or of an enum that holds a reference"
@@ -469,7 +481,8 @@ def win (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt × 
           | [(z, .int 256)], s₂ :: rest₂ =>
             if decide (s₁ = ⟨[(z, .int 256)], .base (.cast .zext (cx.rn idx) (.int 256))⟩) &&
                 decide (s₂ = ⟨[(v, .ptr (cx.lt E))], .gep (.ptr (cx.lt baseTy)) (cx.rn base)
-                  [.imm 64 0, .var z]⟩) && cx.fresh z then .ok (rest₂, [])
+                  [.imm 64 0, .var z]⟩) then
+              if cx.fresh z then .ok (rest₂, []) else .error "a zext result is not fresh"
             else .error "a narrow object index is not a zext and a gep"
           | _, _ => .error "a narrow object index is not a zext and a gep"
         else .error "an object index of an index wider than i256, or an immediate out of its width"
@@ -585,14 +598,17 @@ def body (cx : Cx) : List HStmt → List HStmt → Except String (List Nat)
   | [], [] => .ok []
   | [], _ :: _ => .error "the output has statements the input lacks"
   | [s], out =>
-    match cx.win s out with
-    | .error e => .error e
-    | .ok (rest, k) =>
-      match body cx [] rest with
+    if !cx.noFold s.inst.ops then .error "a statement reads the value of a folded enum.make"
+    else
+      match cx.win s out with
       | .error e => .error e
-      | .ok k' => .ok (k ++ k')
+      | .ok (rest, k) =>
+        match body cx [] rest with
+        | .error e => .error e
+        | .ok k' => .ok (k ++ k')
   | s :: s₂ :: ss, out =>
-    if cx.isFold s s₂ then
+    if !cx.noFold s.inst.ops then .error "a statement reads the value of a folded enum.make"
+    else if cx.isFold s s₂ then
       match cx.winFold s s₂ out with
       | .error e => .error e
       | .ok rest => body cx ss rest
@@ -646,6 +662,8 @@ def block (cx : Cx) (b b' : HBlock) : Except String (List Nat) :=
       if cx.refTy φ.ty then φ.incoming.all fun q => cx.opTy' q.1 == some φ.ty
       else φ.incoming.all fun q => !cx.refOp q.1) then
     .error "a phi takes a value of another reference type than its own"
+  else if !(b.phis.all fun φ => cx.noFold (φ.incoming.map (·.1))) || !cx.noFold b.term.ops then
+    .error "a phi or a terminator reads the value of a folded enum.make"
   else if !cx.termMatch b.term b'.term then .error "a terminator differs"
   else
     if !cx.termOk b.term then .error "a reference in a terminator, or a return of the wrong type"
@@ -764,7 +782,7 @@ def Tab.Ok (tb : Tab) : Prop := tableOk tb.structs tb.structs' = .ok (tb.em, tb.
 /-- The context of the checker for the function `f` and its output `f'`, with the aliases and fresh results read
     off the two (`inferRen`). -/
 def mkCx (tb : Tab) (f f' : HFunc) : Cx :=
-  let cx0 : Cx := ⟨tb.structs, tb.structs', tb.em, tb.les, tb.sigs, f.decls, [], f.rets, f.uses,
+  let cx0 : Cx := ⟨tb.structs, tb.structs', tb.em, tb.les, tb.sigs, f.decls, [], f.rets, foldIds f,
     f.blocks.flatMap fun b => b.body.flatMap fun s => if s.inst.isFresh then s.dsts.map (·.1) else []⟩
   { cx0 with ren := inferRen cx0 f f' }
 
