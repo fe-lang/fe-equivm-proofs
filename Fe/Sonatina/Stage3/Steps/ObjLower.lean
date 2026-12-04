@@ -113,12 +113,32 @@ def reachesDead (structs : List (String × List Ty)) (dead : List String) : Nat 
       | some fs => fs.any (reachesDead structs dead fuel)
       | none => false
 
+/-- The type is lowered consistently by `tableOk`'s result: no dead struct or enum entry by value, every enum of the
+    map, and `constref`'s pointee unchanged (`Ty.live` of `ObjLowerFits` is this, `live_eq`). -/
+def liveTy (structs : List (String × List Ty)) (em : EnumMap) (dead : List String) : Nat → Ty → Bool
+  | _, .int _ | _, .ptr _ | _, .objRef _ | _, .unit => true
+  | _, .constRef U => lowerTyE em U == U
+  | 0, _ => false
+  | fuel + 1, .array e _ => liveTy structs em dead fuel e
+  | fuel + 1, .struct n =>
+    !dead.contains n && !isEnumTableEntry structs n &&
+      match structs.lookup n with
+      | some fs => fs.all (liveTy structs em dead fuel)
+      | none => false
+  | fuel + 1, .enum E =>
+    (em.lookup E).isSome &&
+      match enumVariants structs E with
+      | some vss => vss.all (·.all (liveTy structs em dead fuel))
+      | none => false
+
 /-- The declared types the tier takes: an `objref<_>` or a plain pointer to a type whose enums the pass lowers, and
-    any other type that holds no reference (an aggregate by value that holds one is out) and whose enums it lowers. -/
-def tierTy (structs : List (String × List Ty)) (em : EnumMap) (T : Ty) : Bool :=
-  match T with
-  | .objRef U | .ptr U => enumMapped structs em sizeFuel U
-  | _ => !hasRef structs sizeFuel T && enumMapped structs em sizeFuel T
+    any other type that holds no reference (an aggregate by value that holds one is out) and whose enums it lowers;
+    each is live. -/
+def tierTy (structs : List (String × List Ty)) (em : EnumMap) (dead : List String) (T : Ty) : Bool :=
+  liveTy structs em dead sizeFuel T &&
+    match T with
+    | .objRef U | .ptr U => enumMapped structs em sizeFuel U
+    | _ => !hasRef structs sizeFuel T && enumMapped structs em sizeFuel T
 
 def lowerDst (em : EnumMap) (d : Nat × Ty) : Nat × Ty := (d.1, lowerTyE em d.2)
 
@@ -161,12 +181,20 @@ def lowerStmt (em : EnumMap) (ren : List (Nat × Nat)) (s : HStmt) : HStmt :=
 def lowerPhi (em : EnumMap) (ren : List (Nat × Nat)) (φ : Phi) : Phi :=
   { mapPhi (renOp (S11a.renId ren)) φ with ty := lowerTyE em φ.ty }
 
-/-- The number of times the function reads the value `x`. -/
-def _root_.Fe.Sonatina.H.HFunc.uses (f : HFunc) (x : Nat) : Nat :=
-  let cnt (os : List Operand) : Nat := (os.filter fun o => o == .var x).length
-  (f.blocks.map fun b =>
-    (b.phis.map fun φ => cnt (φ.incoming.map (·.1))).sum + (b.body.map fun s => cnt s.inst.ops).sum +
-      cnt b.term.ops).sum
+/-- The two statements are an `enum.make` and the `obj.store` of its result: the pass folds them into the stores of the
+    variant's fields and tag, and the output never binds the result. -/
+def isFoldPair (s s₂ : HStmt) : Bool :=
+  match s.inst, s.dsts, s₂.inst, s₂.dsts with
+  | .enumMake .., [(v, _)], .objStoreV _ _ (.var v₂), [] => v == v₂
+  | _, _, _, _ => false
+
+/-- The results of the folded `enum.make`s of the statements. -/
+def foldIdsOf : List HStmt → List Nat
+  | s :: s₂ :: ss => (if isFoldPair s s₂ then s.dsts.map (·.1) else []) ++ foldIdsOf (s₂ :: ss)
+  | _ => []
+
+/-- The results of the folded `enum.make`s of the function. -/
+def foldIds (f : HFunc) : List Nat := f.blocks.flatMap fun b => foldIdsOf b.body
 
 /-- Every immediate of the function fits its width (the reader enforces it; a function built by hand might not). -/
 def immOk (f : HFunc) : Bool :=
@@ -177,6 +205,11 @@ def immOk (f : HFunc) : Bool :=
     b.term.ops.all ok
 
 /-! ## The windows -/
+
+/-- The instruction is one whose window ends in a value of the output's, named for its result by `ren`. -/
+def _root_.Fe.Sonatina.H.HInst.isFresh : HInst → Bool
+  | .enumMake .. | .enumTag .. | .enumIsVariant .. | .enumExtract .. | .enumGetTag .. | .enumProj .. => true
+  | _ => false
 
 /-- What the matching reads of the input function: the struct tables before and after, the enums the pass lowers
     with their layouts, the signatures of the section's functions, the declared types, the aliases and fresh results
@@ -190,7 +223,10 @@ structure Cx where
   decls : List (Nat × Ty)
   ren : List (Nat × Nat)
   rets : List Ty
-  uses : Nat → Nat
+  /-- The results of the function's folded `enum.make`s: the output binds none of them, and only their stores read them. -/
+  foldIds : List Nat
+  /-- The results of the function's statements whose window ends in a value of the output's. -/
+  fdefs : List Nat
 
 /-- The type an operand is declared at (an immediate is an integer of its width). -/
 def opTy (decls : List (Nat × Ty)) : Operand → Option Ty
@@ -230,6 +266,10 @@ def rn (cx : Cx) (o : Operand) : Operand := renOp (S11a.renId cx.ren) o
 
 /-- The field of `agg.make` or `enum.make` renamed. -/
 def rnArg (cx : Cx) (a : AggArg) : AggArg := a.mapOp cx.rn
+
+/-- An id the output may define in a window: no declaration of the input, no key and no target of `ren`. -/
+def fresh (cx : Cx) (y : Nat) : Bool :=
+  cx.decls.lookup y == none && (cx.ren.lookup y).isNone && cx.ren.all (·.2 != y)
 
 /-- The layout of the enum `E`. -/
 def leOf (cx : Cx) (E : String) : Option LoweredEnum := cx.les.find? (·.enumName == E)
@@ -336,40 +376,45 @@ def gen {α : Type} (g : GM α) (out : List HStmt) : Except String (α × List H
     match g.run used with
     | .error e => .error e
     | .ok (a, stmts, left') =>
-      if left'.isEmpty && decide (out.take stmts.length = stmts) then .ok (a, stmts, out.drop stmts.length, used)
+      if left'.isEmpty && decide (out.take stmts.length = stmts) && decide used.Nodup then
+        .ok (a, stmts, out.drop stmts.length, used)
       else .error "the output is not the statements the pass emits"
 
 /-- The window of a statement that ends in a fresh value: the statements the generator emits are the head of the
     output, and the input's result `v` stands for the value they end in. -/
 def freshWin (cx : Cx) (v : Nat) (g : GM Operand) (out : List HStmt) :
-    Except String (List HStmt × List Nat × List Nat) :=
+    Except String (List HStmt × List Nat) :=
   match gen g out with
   | .error e => .error e
   | .ok (.var z, _, rest, zs) =>
-    if cx.ren.lookup v == some z && zs.contains z then .ok (rest, [v], zs)
+    if cx.ren.lookup v == some z && zs.contains z && cx.decls.lookup z == none && (zs.filter (· != z)).all cx.fresh then
+      .ok (rest, [v])
     else .error "the result of an enum window is not the alias of the input's result"
   | .ok (.imm .., _, _, _) => .error "an enum window that ends in an immediate"
 
 /-- `enum.make` unfolded. -/
 def winMake (cx : Cx) (v : Nat) (E : String) (V : Nat) (args : List AggArg) (out : List HStmt) :
-    Except String (List HStmt × List Nat × List Nat) :=
+    Except String (List HStmt × List Nat) :=
   match cx.variant E V with
   | none => .error "an enum.make of a variant the layout lacks, or of an enum that holds a reference"
   | some (le, tys) =>
     if cx.argsOk args tys then cx.freshWin v (enumMakeG cx.structs' le V (args.map cx.rnArg)) out
     else .error "the arguments of an enum.make are not the variant's fields"
 
+/-- The operands are no value of a folded `enum.make`. -/
+def noFold (cx : Cx) (os : List Operand) : Bool :=
+  os.all fun o => match o with
+    | .var x => !cx.foldIds.contains x
+    | .imm .. => true
+
 /-- The pair `enum.make; obj.storeV` the pass folds into the stores of the variant's fields and tag. -/
-def isFold (cx : Cx) (s s₂ : HStmt) : Bool :=
-  match s.inst, s.dsts, s₂.inst, s₂.dsts with
-  | .enumMake .., [(v, _)], .objStoreV _ _ (.var v₂), [] => v == v₂ && cx.uses v == 1
-  | _, _, _, _ => false
+def isFold (_ : Cx) (s s₂ : HStmt) : Bool := isFoldPair s s₂
 
 /-- The folded store `enum.make @E #V a₀ …; obj.store o v` (`v` read only there). -/
-def winFold (cx : Cx) (s s₂ : HStmt) (out : List HStmt) : Except String (List HStmt × List Nat) :=
+def winFold (cx : Cx) (s s₂ : HStmt) (out : List HStmt) : Except String (List HStmt) :=
   match s.inst, s.dsts, s₂.inst, s₂.dsts with
   | .enumMake E V args, [(v, .enum E₀)], .objStoreV T o (.var v₂), [] =>
-    if E₀ == E && v₂ == v && T == .enum E && cx.uses v == 1 && (cx.ren.lookup v).isNone &&
+    if E₀ == E && v₂ == v && T == .enum E && (cx.ren.lookup v).isNone && cx.noFold [o] &&
         cx.opTy' o == some (.objRef T) then
       match cx.variant E V with
       | none => .error "a folded store of a variant the layout lacks, or of an enum that holds a reference"
@@ -377,7 +422,8 @@ def winFold (cx : Cx) (s s₂ : HStmt) (out : List HStmt) : Except String (List 
         if cx.argsOk args tys then
           match gen (enumWriteG cx.structs' le (cx.rn o) V (args.map cx.rnArg)) out with
           | .error e => .error e
-          | .ok (_, _, rest, zs) => .ok (rest, zs)
+          | .ok (_, _, rest, zs) =>
+            if zs.all cx.fresh then .ok rest else .error "a folded store defines an id that is not fresh"
         else .error "the arguments of an enum.make are not the variant's fields"
     else .error "an enum.make and the store of it are not a fold"
   | _, _, _, _ => .error "an enum.make and the store of it are not a fold"
@@ -400,15 +446,16 @@ def pathOk (cx : Cx) : Nat → Ty → List Operand → Bool
 
 /-- The window of one statement of the input at the head of the output: the rest of the output, the
     ids of the input's results that `ren` renames (those of deleted `obj.materialize.stack`s and
-    `enum.assert_variant_ref`s, and the result of a window that ends in a value of the output's), and the ids the
-    window defines. -/
-def win (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt × List Nat × List Nat) :=
+    `enum.assert_variant_ref`s, and the result of a window that ends in a value of the output's).  The ids a window
+    defines are fresh (`Cx.fresh`), but the last result of one that the input's result stands for, which is no
+    declaration and no key. -/
+def win (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt × List Nat) :=
   match s.inst, s.dsts with
   | .objAlloc T, [(v, .objRef T₀)] =>
     match out with
     | s' :: rest =>
       if T₀ == T && decide (s' = ⟨[(v, .ptr (cx.lt T))], .base (.alloca (cx.lt T))⟩) then
-        .ok (rest, [], [])
+        .ok (rest, [])
       else match s'.inst with
         | .base (.malloc _) => .error "an object allocated in the heap"
         | _ => .error "an object allocation is not an alloca of the lowered type"
@@ -419,7 +466,7 @@ def win (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt × 
       if cx.opTy' base == some (.objRef baseTy) && !idxs.any cx.refOp && !mentionsRef baseTy &&
           cx.pathOk sizeFuel baseTy idxs &&
           decide (s' = ⟨[(v, .ptr (cx.lt R))], .gep (.ptr (cx.lt baseTy)) (cx.rn base)
-            (.imm 64 0 :: idxs.map cx.rn)⟩) then .ok (rest, [], [])
+            (.imm 64 0 :: idxs.map cx.rn)⟩) then .ok (rest, [])
       else .error "an object projection is not the gep of the lowered type"
     | [] => .error "the output lacks a statement"
   | .objIndex baseTy base idx, [(v, .objRef E)] =>
@@ -428,13 +475,14 @@ def win (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt × 
       if cx.opTy' base == some (.objRef baseTy) then
         if w == 256 then
           if decide (s₁ = ⟨[(v, .ptr (cx.lt E))], .gep (.ptr (cx.lt baseTy)) (cx.rn base)
-              [.imm 64 0, cx.rn idx]⟩) then .ok (rest, [], [])
+              [.imm 64 0, cx.rn idx]⟩) then .ok (rest, [])
           else .error "an object index is not the gep of the lowered type"
         else if w < 256 && cx.idxOk idx w then match s₁.dsts, rest with
           | [(z, .int 256)], s₂ :: rest₂ =>
             if decide (s₁ = ⟨[(z, .int 256)], .base (.cast .zext (cx.rn idx) (.int 256))⟩) &&
                 decide (s₂ = ⟨[(v, .ptr (cx.lt E))], .gep (.ptr (cx.lt baseTy)) (cx.rn base)
-                  [.imm 64 0, .var z]⟩) then .ok (rest₂, [], [z])
+                  [.imm 64 0, .var z]⟩) then
+              if cx.fresh z then .ok (rest₂, []) else .error "a zext result is not fresh"
             else .error "a narrow object index is not a zext and a gep"
           | _, _ => .error "a narrow object index is not a zext and a gep"
         else .error "an object index of an index wider than i256, or an immediate out of its width"
@@ -446,19 +494,20 @@ def win (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt × 
     | s' :: rest =>
       if ty₀ == ty && cx.opTy' obj == some (.objRef ty) && !hasRef cx.structs sizeFuel ty &&
           Ty.vType cx.structs sizeFuel ty && cx.sizePos ty &&
-          decide (s' = ⟨[(v, cx.lt ty)], .base (.mload (cx.rn obj) (cx.lt ty))⟩) then .ok (rest, [], [])
+          decide (s' = ⟨[(v, cx.lt ty)], .base (.mload (cx.rn obj) (cx.lt ty))⟩) then .ok (rest, [])
       else .error "an object load is not an mload of the same type, or of a type that holds a reference or spans no cell"
     | [] => .error "the output lacks a statement"
   | .objStore ty obj val, [] =>
     match out with
     | s' :: rest =>
       if cx.opTy' obj == some (.objRef ty) && cx.opTy' val == some ty && !hasRef cx.structs sizeFuel ty &&
-          cx.sizePos ty && decide (s' = ⟨[], .base (.mstore (cx.rn obj) (cx.rn val) (cx.lt ty))⟩) then .ok (rest, [], [])
+          cx.sizePos ty && decide (s' = ⟨[], .base (.mstore (cx.rn obj) (cx.rn val) (cx.lt ty))⟩) then .ok (rest, [])
       else .error "an object store is not an mstore of the same type, or of a type that holds a reference or spans no cell"
     | [] => .error "the output lacks a statement"
   | .objMaterializeStack ty (.var vO), [(vR, .ptr ty₀)] =>
     if ty₀ == ty && cx.decls.lookup vO == some (.objRef ty) && !cx.refTy ty &&
-        cx.ren.lookup vR == some (S11a.renId cx.ren vO) then .ok (out, [vR], [])
+        cx.ren.lookup vR == some (S11a.renId cx.ren vO) &&
+        ((cx.ren.lookup vO).isNone || cx.fdefs.contains vO) then .ok (out, [vR])
     else .error "an obj.materialize.stack that is not an alias of a reference to a type with no reference or enum"
   | .objAlloc _, _ | .objProj .., _ | .objIndex .., _ | .objLoad .., _ | .objStore .., _
   | .objMaterializeStack .., _ => .error "an object instruction of a shape the pass does not give"
@@ -467,7 +516,7 @@ def win (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt × 
     | s' :: rest =>
       if cx.opTy' obj == some (.objRef ty) && cx.opTy' val == some ty && !hasRef cx.structs sizeFuel ty &&
           Ty.vType cx.structs sizeFuel ty && cx.sizePos ty &&
-          decide (s' = ⟨[], .base (.mstore (cx.rn obj) (cx.rn val) (cx.lt ty))⟩) then .ok (rest, [], [])
+          decide (s' = ⟨[], .base (.mstore (cx.rn obj) (cx.rn val) (cx.lt ty))⟩) then .ok (rest, [])
       else .error "an object store of an enum is not an mstore of the lowered type, or of a type that holds a reference or spans no cell"
     | [] => .error "the output lacks a statement"
   | .objStoreV .., _ => .error "an object store of an enum with results"
@@ -494,7 +543,7 @@ def win (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt × 
     | some (.enum E) =>
       match enumVariants cx.structs E, cx.leOf E with
       | some vss, some _ =>
-        if V < vss.length then .ok (out, [], []) else .error "an enum.assert_variant of a variant out of the enum"
+        if V < vss.length then .ok (out, []) else .error "an enum.assert_variant of a variant out of the enum"
       | _, _ => .error "an enum.assert_variant of an enum the layout lacks"
     | _ => .error "an enum.assert_variant of a value that is not declared as an enum"
   | .enumExtract a V k, [(v, F)] =>
@@ -517,7 +566,8 @@ def win (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt × 
     match enumVariants cx.structs E with
     | some vss =>
       if E₀ == E && V < vss.length && (cx.leOf E).isSome && cx.decls.lookup vO == some (.objRef (.enum E)) &&
-          cx.ren.lookup vR == some (S11a.renId cx.ren vO) then .ok (out, [vR], [])
+          cx.ren.lookup vR == some (S11a.renId cx.ren vO) &&
+          ((cx.ren.lookup vO).isNone || cx.fdefs.contains vO) then .ok (out, [vR])
       else .error "an enum.assert_variant_ref that is not an alias of a reference to its enum"
     | none => .error "an enum.assert_variant_ref of an enum the layout lacks"
   | .enumProj E o V k, [(v, .objRef F)] =>
@@ -536,39 +586,39 @@ def win (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt × 
       if decide (s' = lowerStmt cx.em cx.ren s) then
         if cx.needsCheck s then
           match cx.refStmtOk s with
-          | .ok () => .ok (rest, [], [])
+          | .ok () => .ok (rest, [])
           | .error e => .error e
-        else .ok (rest, [], [])
+        else .ok (rest, [])
       else .error "a statement differs"
     | [] => .error "the output lacks a statement"
 
 /-- The statements of a block against the output's: the ids `ren` renames that the windows consume, and the fresh
     results.  The pair `enum.make; obj.storeV` that is a fold is one window. -/
-def body (cx : Cx) : List HStmt → List HStmt → Except String (List Nat × List Nat)
-  | [], [] => .ok ([], [])
+def body (cx : Cx) : List HStmt → List HStmt → Except String (List Nat)
+  | [], [] => .ok []
   | [], _ :: _ => .error "the output has statements the input lacks"
   | [s], out =>
-    match cx.win s out with
-    | .error e => .error e
-    | .ok (rest, k, z) =>
-      match body cx [] rest with
-      | .error e => .error e
-      | .ok (k', z') => .ok (k ++ k', z ++ z')
-  | s :: s₂ :: ss, out =>
-    if cx.isFold s s₂ then
-      match cx.winFold s s₂ out with
-      | .error e => .error e
-      | .ok (rest, z) =>
-        match body cx ss rest with
-        | .error e => .error e
-        | .ok (k', z') => .ok (k', z ++ z')
+    if !cx.noFold s.inst.ops then .error "a statement reads the value of a folded enum.make"
     else
       match cx.win s out with
       | .error e => .error e
-      | .ok (rest, k, z) =>
+      | .ok (rest, k) =>
+        match body cx [] rest with
+        | .error e => .error e
+        | .ok k' => .ok (k ++ k')
+  | s :: s₂ :: ss, out =>
+    if !cx.noFold s.inst.ops then .error "a statement reads the value of a folded enum.make"
+    else if cx.isFold s s₂ then
+      match cx.winFold s s₂ out with
+      | .error e => .error e
+      | .ok rest => body cx ss rest
+    else
+      match cx.win s out with
+      | .error e => .error e
+      | .ok (rest, k) =>
         match body cx (s₂ :: ss) rest with
         | .error e => .error e
-        | .ok (k', z') => .ok (k ++ k', z ++ z')
+        | .ok k' => .ok (k ++ k')
 
 /-- A terminator names no reference or enum, but a `ret`, which returns as many values as the function has results
     and, if a value or a result is or holds a reference or names an enum, has the declared types. -/
@@ -605,27 +655,29 @@ def termMatch (cx : Cx) (t t' : HTerm) : Bool :=
     | _, _ => false
 
 /-- A block against the output's: its phis, statements and terminator. -/
-def block (cx : Cx) (b b' : HBlock) : Except String (List Nat × List Nat) :=
+def block (cx : Cx) (b b' : HBlock) : Except String (List Nat) :=
   if b.id != b'.id then .error "block ids differ"
   else if b'.phis != b.phis.map (lowerPhi cx.em cx.ren) then .error "phis differ"
   else if !(b.phis.all fun φ =>
       if cx.refTy φ.ty then φ.incoming.all fun q => cx.opTy' q.1 == some φ.ty
       else φ.incoming.all fun q => !cx.refOp q.1) then
     .error "a phi takes a value of another reference type than its own"
+  else if !(b.phis.all fun φ => cx.noFold (φ.incoming.map (·.1))) || !cx.noFold b.term.ops then
+    .error "a phi or a terminator reads the value of a folded enum.make"
   else if !cx.termMatch b.term b'.term then .error "a terminator differs"
   else
     if !cx.termOk b.term then .error "a reference in a terminator, or a return of the wrong type"
     else body cx b.body b'.body
 
-def blocks (cx : Cx) : List HBlock → List HBlock → Except String (List Nat × List Nat)
-  | [], [] => .ok ([], [])
+def blocks (cx : Cx) : List HBlock → List HBlock → Except String (List Nat)
+  | [], [] => .ok []
   | b :: bs, b' :: bs' =>
     match cx.block b b' with
     | .error e => .error e
-    | .ok (k, z) =>
+    | .ok k =>
       match blocks cx bs bs' with
       | .error e => .error e
-      | .ok (k', z') => .ok (k ++ k', z ++ z')
+      | .ok k' => .ok (k ++ k')
   | _, _ => .error "blocks differ"
 
 /-! ### What each window takes of the output (`inferRen`) -/
@@ -635,61 +687,62 @@ def lastDst (out : List HStmt) (n : Nat) : Option Nat :=
   ((out.take n).getLast?).bind fun s => s.dsts.head?.map (·.1)
 
 /-- How the window of a statement sits in the input and the output, read of the layout alone: the further input
-    statements it takes, the output statements it takes, and whether the input's result stands for the value it
-    ends in.  (The statements a generator emits do not depend on the output.) -/
-def shape (cx : Cx) (s : HStmt) (ss : List HStmt) : Option (Nat × Nat × Bool) :=
+    statements it takes and the output statements it takes.  (The statements a generator emits do not depend on the
+    output.) -/
+def shape (cx : Cx) (s : HStmt) (ss : List HStmt) : Option (Nat × Nat) :=
   let len {α : Type} (g : GM α) : Option Nat := (g.run (List.range 256)).toOption.map fun r => r.2.1.length
   match s.inst with
   | .objIndex _ _ idx =>
     match cx.opTy' idx with
-    | some (.int w) => some (0, if w < 256 then 2 else 1, false)
+    | some (.int w) => some (0, if w < 256 then 2 else 1)
     | _ => none
-  | .objMaterializeStack .. | .enumAssertVariantRef .. | .enumAssertVariant .. => some (0, 0, false)
+  | .objMaterializeStack .. | .enumAssertVariantRef .. | .enumAssertVariant .. => some (0, 0)
   | .enumMake E V args =>
     match cx.leOf E with
     | some le =>
       match ss with
       | s₂ :: _ =>
-        if cx.isFold s s₂ then (len (enumWriteG cx.structs' le (.var 0) V args)).map fun n => (1, n, false)
-        else (len (enumMakeG cx.structs' le V args)).map fun n => (0, n, true)
-      | [] => (len (enumMakeG cx.structs' le V args)).map fun n => (0, n, true)
+        if cx.isFold s s₂ then (len (enumWriteG cx.structs' le (.var 0) V args)).map fun n => (1, n)
+        else (len (enumMakeG cx.structs' le V args)).map fun n => (0, n)
+      | [] => (len (enumMakeG cx.structs' le V args)).map fun n => (0, n)
     | none => none
   | .enumTag a =>
     match cx.opTy' a with
-    | some (.enum E) => (cx.leOf E).bind fun le => (len (enumTagG le (.var 0))).map fun n => (0, n, true)
+    | some (.enum E) => (cx.leOf E).bind fun le => (len (enumTagG le (.var 0))).map fun n => (0, n)
     | _ => none
   | .enumIsVariant a V =>
     match cx.opTy' a with
-    | some (.enum E) => (cx.leOf E).bind fun le => (len (enumIsVariantG le (.var 0) V)).map fun n => (0, n, true)
+    | some (.enum E) => (cx.leOf E).bind fun le => (len (enumIsVariantG le (.var 0) V)).map fun n => (0, n)
     | _ => none
   | .enumExtract a V k =>
     match cx.opTy' a with
     | some (.enum E) =>
-      (cx.leOf E).bind fun le => (len (enumExtractG cx.structs' le (.var 0) V k)).map fun n => (0, n, true)
+      (cx.leOf E).bind fun le => (len (enumExtractG cx.structs' le (.var 0) V k)).map fun n => (0, n)
     | _ => none
-  | .enumGetTag E _ => (cx.leOf E).bind fun le => (len (enumGetTagG le (.var 0))).map fun n => (0, n, true)
+  | .enumGetTag E _ => (cx.leOf E).bind fun le => (len (enumGetTagG le (.var 0))).map fun n => (0, n)
   | .enumProj E _ V k =>
-    (cx.leOf E).bind fun le => (len (enumProjG cx.structs' le (.var 0) V k)).map fun n => (0, n, true)
-  | _ => some (0, 1, false)
+    (cx.leOf E).bind fun le => (len (enumProjG cx.structs' le (.var 0) V k)).map fun n => (0, n)
+  | _ => some (0, 1)
 
-/-- The aliases and fresh results of a block's statements against the output's, as pairs of an input id and the id
-    it stands for (an alias's is the operand's own, resolved later). -/
+/-- The entry of `ren` a statement gives, from the `n` statements of the output its window takes (`extra` further
+    input statements: a fold, whose `enum.make` has none): an alias's is the operand's own, resolved later, and the
+    result of a statement of a kind whose window ends in a value of the output's stands for that value. -/
+def entry (s : HStmt) (out : List HStmt) (n extra : Nat) : Option (Nat × Nat) :=
+  match s.inst, s.dsts with
+  | .objMaterializeStack _ (.var vO), [(vR, _)] => some (vR, vO)
+  | .enumAssertVariantRef _ (.var vO) _, [(vR, _)] => some (vR, vO)
+  | inst, [(v, _)] => if inst.isFresh && extra == 0 then (lastDst out n).map (v, ·) else none
+  | _, _ => none
+
+/-- The entries of a block's statements against the output's. -/
 def scan (cx : Cx) : Nat → List HStmt → List HStmt → List (Nat × Nat) → List (Nat × Nat)
   | 0, _, _, acc => acc
   | _ + 1, [], _, acc => acc
   | fuel + 1, s :: ss, out, acc =>
-    match s.inst, s.dsts with
-    | .objMaterializeStack _ (.var vO), [(vR, _)] => scan cx fuel ss out (acc ++ [(vR, vO)])
-    | .enumAssertVariantRef _ (.var vO) _, [(vR, _)] => scan cx fuel ss out (acc ++ [(vR, vO)])
-    | _, dsts =>
-      match cx.shape s ss with
-      | none => acc
-      | some (extra, n, fresh) =>
-        let acc :=
-          match fresh, dsts, lastDst out n with
-          | true, [(v, _)], some z => acc ++ [(v, z)]
-          | _, _, _ => acc
-        scan cx fuel (ss.drop extra) (out.drop n) acc
+    match cx.shape s ss with
+    | none => acc
+    | some (extra, n) =>
+      scan cx fuel (ss.drop extra) (out.drop n) (acc ++ (entry s out n extra).toList)
 
 /-- The pairs of the blocks of a function against the output's. -/
 def scanBlocks (cx : Cx) : List (HBlock × HBlock) → List (Nat × Nat)
@@ -723,6 +776,16 @@ structure Tab where
   les : List LoweredEnum
   sigs : List (String × (List Ty × List Ty))
 
+/-- The tables are the ones `tableOk` accepts. -/
+def Tab.Ok (tb : Tab) : Prop := tableOk tb.structs tb.structs' = .ok (tb.em, tb.dead, tb.les)
+
+/-- The context of the checker for the function `f` and its output `f'`, with the aliases and fresh results read
+    off the two (`inferRen`). -/
+def mkCx (tb : Tab) (f f' : HFunc) : Cx :=
+  let cx0 : Cx := ⟨tb.structs, tb.structs', tb.em, tb.les, tb.sigs, f.decls, [], f.rets, foldIds f,
+    f.blocks.flatMap fun b => b.body.flatMap fun s => if s.inst.isFresh then s.dsts.map (·.1) else []⟩
+  { cx0 with ren := inferRen cx0 f f' }
+
 /-- The function names a struct the pass leaves unlowered, in a declared type or a type an instruction names. -/
 def usesDead (tb : Tab) (f : HFunc) : Bool :=
   (f.params.map (·.2) ++ f.rets ++ f.decls.map (·.2) ++ f.blocks.flatMap fun b => b.body.flatMap fun s => s.inst.tys).any
@@ -733,21 +796,20 @@ def whyFn (tb : Tab) (f f' : HFunc) : Except String Unit :=
   if f'.name != f.name then .error "function name"
   else if f'.params != f.params.map (lowerDst tb.em) then .error "the parameters are not the input's lowered"
   else if f'.rets != f.rets.map (lowerTyE tb.em) then .error "the results are not the input's lowered"
-  else if !((f.params.map (·.2) ++ f.rets ++ f.decls.map (·.2)).all (tierTy tb.structs tb.em)) then
+  else if !((f.params.map (·.2) ++ f.rets ++ f.decls.map (·.2)).all (tierTy tb.structs tb.em tb.dead)) then
     .error "an aggregate holds a reference, or a type names an enum the pass does not lower"
   else if usesDead tb f then .error "the function names a struct the pass leaves unlowered"
   else if !immOk f then .error "an immediate out of its width"
   else
-    let cx0 : Cx := ⟨tb.structs, tb.structs', tb.em, tb.les, tb.sigs, f.decls, [], f.rets, f.uses⟩
-    let ren := inferRen cx0 f f'
-    let cx : Cx := { cx0 with ren }
-    match cx.blocks f.blocks f'.blocks with
+    match (mkCx tb f f').blocks f.blocks f'.blocks with
     | .error e => .error e
-    | .ok (ks, zs) =>
+    | .ok ks =>
+      let cx := mkCx tb f f'
+      let ren := cx.ren
       if ren.map (·.1) != ks || !(ren.map (·.1)).Nodup || !(ren.all fun p => (ren.lookup p.2).isNone) then
         .error "the aliases are not those of the deleted statements"
-      else if !zs.Nodup || !(zs.all fun z => f.decls.lookup z == none && (ren.lookup z).isNone) then
-        .error "a fresh result is not fresh"
+      else if !((ren.filter fun p => cx.fdefs.contains p.1).map (·.2)).Nodup then
+        .error "two results of windows stand for one value of the output's"
       else if !hPre f then .error "the input is not in strict SSA form"
       else .ok ()
 
@@ -768,12 +830,16 @@ def whyHead (S S' : HSection) : Except String (EnumMap × List String × List Lo
   else if !nodupN (S.module.funcs.map (·.name)) then .error "two functions have one name"
   else tableOk S.module.structs S'.module.structs
 
+/-- The tables a section is checked against, from the head's result. -/
+def Tab.ofHead (S S' : HSection) (r : EnumMap × List String × List LoweredEnum) : Tab :=
+  ⟨S.module.structs, S'.module.structs, r.1, r.2.1, r.2.2, sigsOf S⟩
+
 /-- Why `S'` is not the pass's rewrite of `S`: the head, and every pair of functions accepted. -/
 def whySec (S S' : HSection) : Option String :=
   match whyHead S S' with
   | .error e => some e
-  | .ok (em, dead, les) =>
-    let tb : Tab := ⟨S.module.structs, S'.module.structs, em, dead, les, sigsOf S⟩
+  | .ok r =>
+    let tb := Tab.ofHead S S' r
     (S.module.funcs.zip S'.module.funcs).findSome? fun (f, f') =>
       match whyFn tb f f' with
       | .error e => some s!"{f.name}: {e}"

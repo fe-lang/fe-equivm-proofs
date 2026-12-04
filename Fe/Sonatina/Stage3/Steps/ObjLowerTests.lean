@@ -1,5 +1,4 @@
 import Fe.Sonatina.Stage3.Steps.ObjLowerRead
-import Fe.Sonatina.Stage3.Steps.ObjLowerSound
 
 /-!
 # Tests of the object lowering checker (`s3/s4d`)
@@ -123,16 +122,14 @@ func private %f(v0.*@S, v1.i256) -> i256 {
 /-! ## The struct table -/
 
 -- a field the table does not justify
-#guard why sTypes ["type @S = {i256, i128};"] pre1 post1 ==
-  some "the struct table changes (a struct holds an objref: the two-context tier)"
--- a struct gained (enum lowering)
+#guard why sTypes ["type @S = {i256, i128};"] pre1 post1 == some "the struct S is neither lowered nor left"
+-- a struct gained that is no lowered enum
 #guard why sTypes (sTypes ++ ["type @__enum_lowered_1 = {i256};"]) pre1 post1 ==
-  some "the struct table gains or loses a struct (enum lowering)"
+  some "the struct __enum_lowered_1 is no lowered enum"
 -- a struct lost
-#guard why (sTypes ++ ["type @T = {i256};"]) sTypes pre1 post1 ==
-  some "the struct table gains or loses a struct (enum lowering)"
+#guard why (sTypes ++ ["type @T = {i256};"]) sTypes pre1 post1 == some "the struct T is dropped"
 
--- an `objref` field of a struct becomes a pointer: the two-context tier, refused
+-- an `objref` field of a struct becomes a pointer: the struct is lowered with the table, and accepted
 def rTypes : List String := ["type @R = {objref<i256>, i256};"]
 def rTypes' : List String := ["type @R = {*i256, i256};"]
 
@@ -152,19 +149,19 @@ func private %r(v0.*i256, v1.i256) -> i256 {
 }
 "
 
-#guard why rTypes rTypes' pre2 post2 ==
-  some "the struct table changes (a struct holds an objref: the two-context tier)"
--- the table keeps the field
-#guard why rTypes rTypes pre2 post2 == some "the struct table holds an objref the pass leaves"
+#guard accepts rTypes rTypes' pre2 post2
+-- the table keeps the field: the struct is one the pass leaves (dead), which a function that does not name it may ignore
+#guard accepts rTypes rTypes pre2 post2
 -- the same function over a table with no reference is accepted
 #guard accepts sTypes sTypes pre2 post2
 
 -- an aggregate that holds a reference
-#guard rejects "r" "an aggregate holds a reference" sTypes sTypes
+#guard rejects "r" "an aggregate holds a reference, or a type names an enum the pass does not lower" sTypes sTypes
   "func private %r(v0.[objref<i256>; 2]) {\n    block0:\n        return;\n}\n"
   "func private %r(v0.[*i256; 2]) {\n    block0:\n        return;\n}\n"
 -- an `agg.make` with a reference operand
-#guard rejects "r" "a reference in an instruction the pass does not lower" ["type @R = {i256};"] ["type @R = {i256};"]
+#guard rejects "r" "an agg.make of an aggregate that holds a reference, or of arguments that are not its fields"
+  ["type @R = {i256};"] ["type @R = {i256};"]
   "func private %r(v0.objref<i256>) {\n    block0:\n        v2.@R = agg.make @R v0;\n        return;\n}\n"
   "func private %r(v0.*i256) {\n    block0:\n        v2.@R = agg.make @R v0;\n        return;\n}\n"
 
@@ -346,7 +343,7 @@ func private %c(v0.i1) -> i256 {
   (replaceOnce pre5 "func private %k(v0.objref<i256>) -> objref<i256>" "func private %k(v0.objref<i256>) -> i256")
   (replaceOnce post5 "func private %k(v0.*i256) -> *i256" "func private %k(v0.*i256) -> i256")
 -- arithmetic on a reference
-#guard rejects "k" "a reference in an instruction the pass does not lower" aTypes aTypes
+#guard rejects "k" "a reference or an enum in an instruction the pass does not lower" aTypes aTypes
   (replaceOnce pre5 "func private %k(v0.objref<i256>) -> objref<i256> {\n    block0:\n        return v0;"
     "func private %k(v0.objref<i256>) -> objref<i256> {\n    block0:\n        v9.i256 = ptr_to_int v0 i256;\n        return v0;")
   (replaceOnce post5 "func private %k(v0.*i256) -> *i256 {\n    block0:\n        return v0;"
@@ -408,7 +405,7 @@ func private %main() {
 #guard rejects "main" "a call's arguments or results differ in type from the callee's" [] [] f1Pre f1Post
 -- the callee's result declared at its own type, but used at an integer: the variable is a reference, and
 -- `add` of it is refused
-#guard rejects "main" "a reference in an instruction the pass does not lower" [] []
+#guard rejects "main" "a reference or an enum in an instruction the pass does not lower" [] []
   (replaceOnce f1Pre "v1.i256 = call %g;" "v1.objref<i256> = call %g;")
   (replaceOnce f1Post "v1.i256 = call %g;" "v1.*i256 = call %g;")
 -- a call with the wrong number of arguments to a callee with a plain signature
@@ -431,11 +428,11 @@ func private %bad(v0.i256, v0.i256) -> i256 {
 #guard rejects "bad" "the input is not in strict SSA form" [] []
   "func private %bad(v0.i256, v0.objref<i256>) -> i256 {\n    block0:\n        v1.i256 = add v0 v0;\n        return v1;\n}\n"
   "func private %bad(v0.i256, v0.*i256) -> i256 {\n    block0:\n        v1.i256 = add v0 v0;\n        return v1;\n}\n"
--- the same over a struct table that holds a reference: refused at the head, whatever the function
+-- the same over a struct table that holds a reference: a function that takes the struct by value is refused
 #guard why rTypes rTypes
   "func private %bad(v0.i256, v0.@R) -> i256 {\n    block0:\n        v1.i256 = extract_value v0 0.i256;\n        return v1;\n}\n"
   "func private %bad(v0.i256, v0.@R) -> i256 {\n    block0:\n        v1.i256 = extract_value v0 0.i256;\n        return v1;\n}\n"
-  == some "the struct table holds an objref the pass leaves"
+  == some "bad: an aggregate holds a reference, or a type names an enum the pass does not lower"
 
 /-! ## Real sections (corpus v18, `-O0`)
 
@@ -472,13 +469,13 @@ def fixtureDir : String := "Fe/Sonatina/Stage3/Place/Tests/"
   | .ok secs =>
     let rs := (secs.map fun st => (reportSec st).refused.map (·.2)).flatten
     unless rs.contains "an object allocated in the heap" && rs.length ≥ 7 do throw (IO.userError "Store")
-  -- an enum: the section's struct table gains structs, and the functions that use one are unread
+  -- an enum: the section's struct table gains the struct each enum becomes, and the step is accepted
   let enum ← IO.FS.readFile s!"{fixtureDir}Identity.O0.sidecar.json"
   match sectionsOf enum with
   | .error e => throw (IO.userError e)
   | .ok secs =>
     let rs := secs.filter fun st => !(st.changed.isEmpty)
-    unless rs.any fun st => (reportSec st).declsErr == some "the struct table gains or loses a struct (enum lowering)" do
+    unless rs.any fun st => (reportSec st).lowered > 0 && (reportSec st).ok do
       throw (IO.userError "Identity")
 
 /-! ### Mutants of the real pairs
@@ -594,10 +591,7 @@ theorem kernel_secCheckUpdate : secCheckUpdate (kSec kFPost) [kFPre] = true := b
 theorem kernel_checkUpdate : checkUpdate ⟨kSec kFPost, kSec kFPost⟩ [kFPre] [kFPre] = true := by
   decide +kernel
 
-/-- The pair `kFPre`, `kFPost` is a refinement, with no hypothesis but the kernel's decision of the check. -/
-theorem kernel_refines : ObjRefines ⟨(kSec kFPost).update [kFPre], (kSec kFPost).update [kFPre]⟩
-    ⟨kSec kFPost, kSec kFPost⟩ :=
-  checkUpdate_sound kernel_checkUpdate
+-- (`kernel_refines`, the refinement of this pair by `checkUpdate_sound`, returns with the soundness theorem of the tier.)
 
 /-- The allocation is of another type: refused. -/
 example : secCheckUpdate (kSec { kFPost with blocks := [⟨0, [],
