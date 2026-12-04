@@ -174,8 +174,6 @@ structure St where
   owned : List (Nat × Nat) := []
   /-- A value the pass introduced for a window and how many times the output must use it. -/
   scratch : List (Nat × Nat) := []
-  /-- The ids the current block defines (its phis and statements): what a pass over the block may rebind. -/
-  bdefs : List Nat := []
   /-- The ids whose value nothing in the current block rebinds: the reference parameters and the ids of the input that the block does not
       define (it rebinds the ids it defines and the output's fresh ids, nothing else).  The forms may read these. -/
   fz : List Nat := []
@@ -340,7 +338,7 @@ def stepRef (fx : Fx) (st : St) (rest : List HStmt) : HStmt → Except String (O
                 if fx.decls.lookup x != some (.int 256) then throw "const.index: an index that is no i256"
                 else if (st.org.lookup x).isSome || (st.agg.lookup x).isSome || (st.sub.lookup x).isSome then
                   throw "const.index: an index that is a reference or a value the pass removed"
-                else if fx.fresh x || st.bdefs.contains x then
+                else if !st.fz.contains x then
                   throw "const.index: an index the block defines (no reaching-definition condition)"
                 else pure (some (st.addOrg d (mkOrigin fx.cx st o.root e o.path o.off (o.dyn ++ [(x, w)]))))
           | none => throw "const.index: an element type with no words"
@@ -666,7 +664,7 @@ def walkBlocks (fx : Fx) (idom : Nat → Option Nat) : St → Ends → List (HBl
     match linStart idom E b.id with
     | .error e => .error e
     | .ok l₀ =>
-      match walkBody fx { st with lin := stableLin fx l₀, loc := [], bdefs := blockDefs b, fz := fzOf fx b } b.body b'.body with
+      match walkBody fx { st with lin := stableLin fx l₀, loc := [], fz := fzOf fx b } b.body b'.body with
       | .error e => .error e
       | .ok (st1, bo) =>
         if bo.isEmpty then walkBlocks fx idom st1 ((b.id, st1.lin) :: E) rest
