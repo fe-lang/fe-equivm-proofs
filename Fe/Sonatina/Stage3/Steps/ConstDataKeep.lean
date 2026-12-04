@@ -115,9 +115,16 @@ structure WalkOk (fx : Fx) (S st : St) : Prop where
   orgExt : ∀ k o, st.org.lookup k = some o → S.org.lookup k = some o
   subExt : ∀ k op, st.sub.lookup k = some op → S.sub.lookup k = some op
   aggExt : ∀ k a, st.agg.lookup k = some a → S.agg.lookup k = some a
-  linKeys : ∀ k, (st.lin.lookup k).isSome = true → k ∈ S.ids
+  linOwned : ∀ k, (st.lin.lookup k).isSome = true → k ∈ st.ids
   paramsOrg : ∀ p ∈ fx.refParams, (st.org.lookup p).isSome = true
-  ownedExt : ∀ x ∈ st.ids, x ∈ S.ids
+  ownedExt : ∀ q ∈ st.owned, q ∈ S.owned
+
+theorem WalkOk.idsExt {fx : Fx} {S st : St} (h : WalkOk fx S st) {x : Nat} (hx : x ∈ st.ids) : x ∈ S.ids := by
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hx
+  exact List.mem_map_of_mem (h.ownedExt q hq)
+
+theorem WalkOk.linKeys {fx : Fx} {S st : St} (h : WalkOk fx S st) {k : Nat} (hk : (st.lin.lookup k).isSome = true) :
+    k ∈ S.ids := h.idsExt (h.linOwned k hk)
 
 /-- How a statement ends in the two runs, from the same point: the input halts with an excuse, or the two halt alike, or the input's
     step is `ok` and the output goes on, related, from what follows. -/
@@ -200,7 +207,7 @@ theorem keep_sim {ρ : InjW} {e' e : HEnv} {σ' σ : H.State} {s : HStmt} {bo₁
         (fun _ _ _ h => h.elim) hv hb'
       rw [hstruct] at hb1
       exact .inr (.inr ⟨vals, σ₁, e₁, e'₁, ρ', σ'₁, hr, hb1, hle,
-        hinv.bind_both hok.final hok.linKeys hstruct hle hst hv hb' hb1 hds, hr'⟩)
+        hinv.bind_both hok.final (fun k hk => hok.linKeys hk) hstruct hle hst hv hb' hb1 hds, hr'⟩)
   · have hs1 : HStep c' I (vEnv st.subOp e' s.inst.ops) σ' s (.halt x) := hstep_mapOps hmap hs'
     have hs2 : HStep c I (vEnv st.subOp e' s.inst.ops) σ' s (.halt x) := hstep_ctx_eq hstruct hnc hsym hs1
     obtain ⟨r, hr, hsres⟩ := hstep_relW (env := fun _ _ _ => True) hinv.rel hrel hs2

@@ -657,4 +657,26 @@ theorem skipFresh_run {fx : Fx} (hfx : ∀ p ∈ fx.refParams, fx.fresh p = fals
 
 end skip
 
+
+/-- A variable operand of an address computation of integers is an integer word, and its value is the form's. -/
+theorem operand_var256 {c' : H.Ctx} {e : HEnv} {params : List Nat} {lin : List (Nat × Lin)} (hlin : LinOk c' e lin)
+    (hfr : ∀ k, (lin.lookup k).isSome = true → k ∉ params) (hpar : ParamsOk e params) {x : Nat}
+    (hx : (lin.lookup x).isSome = true ∨ x ∈ params) {v : H.Val} (hv : H.evalOp e (.var x) = some v) :
+    ∃ n, v = .int 256 n ∧ n = (linOf lin (.var x)).val c' e := by
+  rcases hx with hx | hx
+  · obtain ⟨l, hl⟩ := Option.isSome_iff_exists.mp hx
+    have := hlin x l hl v hv
+    refine ⟨l.val c' e, this, ?_⟩
+    simp [linOf, hl]
+  · obtain ⟨n, hn, hlt⟩ := hpar x hx
+    have hv' : e[x]? = some v := hv
+    rw [hn] at hv'
+    cases hv'
+    refine ⟨n, rfl, ?_⟩
+    cases hl : lin.lookup x with
+    | some l => exact absurd hx (hfr x (by simp [hl]))
+    | none =>
+      simp [linOf, hl, Lin.val, Lin.eval, intWord, hn]
+      exact (Nat.mod_eq_of_lt hlt).symm
+
 end Fe.Sonatina.Stage3.Place.ConstData

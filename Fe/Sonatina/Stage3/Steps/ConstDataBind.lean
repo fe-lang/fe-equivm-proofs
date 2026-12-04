@@ -93,6 +93,9 @@ structure Final (fx : Fx) (S : St) : Prop where
   aggNoDyn : ∀ x ty o, S.agg.lookup x = some (ty, o) → o.dyn = []
   disjOrg : ∀ x, (S.org.lookup x).isSome = true → (S.sub.lookup x).isNone = true ∧ (S.agg.lookup x).isNone = true
   disjSub : ∀ x, (S.sub.lookup x).isSome = true → (S.agg.lookup x).isNone = true
+  subTagged : ∀ k y, S.sub.lookup k = some (.var y) → (y, k) ∈ S.owned
+  ownedND : (S.owned.map (·.1)).Nodup
+  paramsFresh : ∀ p ∈ fx.refParams, fx.fresh p = false
 
 theorem LinInv.of_agree {c' : H.Ctx} {params : List Nat} {e e₁ : HEnv} {lin : List (Nat × Lin)}
     (hi : LinInv c' params e lin) (hk : ∀ k, (lin.lookup k).isSome = true → e₁[k]? = e[k]?)
@@ -174,5 +177,90 @@ theorem Inv.bind_both {fx : Fx} {c' c : H.Ctx} {S st : St} {ρ ρ' : InjW} {e' e
         obtain ⟨g, P, init, hroot, hrel, hleaf, hval'⟩ := hw.agg x ty o hx v hv
         exact ⟨g, P, init, hroot, fun l hl => by rw [hval l (hF.aggStable x ty o l hx hl)]; exact hrel l hl, hleaf, hval'⟩
       lin := hw.lin.of_agree (fun k hk => hout k (.inr (hF.ownedFresh k (hlk k hk)))) hpar }
+
+
+/-- Two ids the walk took for different inputs are different. -/
+theorem Final.owned_tag {fx : Fx} {S : St} (hF : Final fx S) {y k k' : Nat} (h : (y, k) ∈ S.owned) (h' : (y, k') ∈ S.owned) :
+    k = k' := by
+  have := List.inj_on_of_nodup_map hF.ownedND h h' rfl
+  simpa using this
+
+/-- A window of the input binds the renamed value `key`; the output binds the new ids `N`, the first of them the one `key` is renamed
+    to: the relation holds of the new environments. -/
+theorem Inv.sub_window {fx : Fx} {c' c : H.Ctx} {S st₁ : St} {ρ ρ' : InjW} {e' e e'₁ : HEnv} {σ' σ σ'₁ σ₁ : H.State}
+    {N : List Nat} {key : Nat} {r : Operand} {v : H.Val}
+    (hinv : Inv fx c' c S st₁ ρ e' e σ' σ) (hF : Final fx S) (hN : ∀ x ∈ N, fx.fresh x = true)
+    (hNtag : ∀ x ∈ N, (x, key) ∈ S.owned) (hag : ∀ x, x ∉ N → e'₁[x]? = e'[x]?)
+    (hr : S.sub.lookup key = some r) (hv : ∀ v', H.evalOp e'₁ r = some v' → ValRel ρ'.inj v' v)
+    (hle : InjW.le ρ ρ') (hσ : StRelW ρ' σ'₁ σ₁) (hlin : LinInv c' fx.refParams e'₁ st₁.lin) :
+    Inv fx c' c S st₁ ρ' e'₁ (e.insert key v) σ'₁ σ₁ := by
+  have hw := hinv.world hle hσ
+  have hkey : S.erased key := .inr (.inl (by simp [hr]))
+  have hnN : ∀ x, S.erased x → x ∉ N := by
+    intro x hx hxN
+    have := hF.ownedFresh
+    have h1 := hN x hxN
+    rw [hF.keysFresh x hx] at h1
+    cases h1
+  have hpar : ∀ p ∈ fx.refParams, e'₁[p]? = e'[p]? := fun p hp =>
+    hag p (hnN p (.inl (hF.paramsOrg p hp)))
+  have hval : ∀ l : Lin, l.stable fx.refParams = true → l.val c' e'₁ = l.val c' e' := by
+    intro l hl
+    unfold Lin.val Lin.eval
+    have : (l.terms.map fun t => t.2 * intWord e'₁ t.1) = l.terms.map fun t => t.2 * intWord e' t.1 := by
+      apply List.map_congr_left
+      intro t ht
+      have : t.1 ∈ fx.refParams := stable_iff.mp hl t ht
+      simp [intWord, hpar t.1 this]
+    rw [this]
+  exact
+    { rel := hσ
+      kept := fun x v' hx hf hp => by
+        have hxN : x ∉ N := fun hxN => by rw [hN x hxN] at hf; cases hf
+        rw [hag x hxN] at hx
+        by_cases hxk : x = key
+        · subst hxk
+          rw [hw.hide x hkey hp] at hx
+          cases hx
+        · obtain ⟨w, hw', hr'⟩ := hw.kept x v' hx hf hp
+          exact ⟨w, by rw [insert_get, if_neg (Ne.symm hxk)]; exact hw', hr'⟩
+      hide := fun x hx hp => by rw [hag x (hnN x hx)]; exact hw.hide x hx hp
+      sub := fun x op hop v' hv' => by
+        by_cases hxk : x = key
+        · subst hxk
+          rw [hr] at hop
+          cases hop
+          exact ⟨v, by rw [insert_get, if_pos rfl], hv v' hv'⟩
+        · cases op with
+          | imm b n =>
+            obtain ⟨w, hw', hr'⟩ := hw.sub x _ hop v' hv'
+            exact ⟨w, by rw [insert_get, if_neg (Ne.symm hxk)]; exact hw', hr'⟩
+          | var y =>
+            have hyN : y ∉ N := by
+              intro hyN
+              have h1 := hF.subTagged x y hop
+              have h2 := hNtag y hyN
+              exact hxk (hF.owned_tag h1 h2)
+            obtain ⟨w, hw', hr'⟩ := hw.sub x _ hop v' (by simpa [H.evalOp, hag y hyN] using hv')
+            exact ⟨w, by rw [insert_get, if_neg (Ne.symm hxk)]; exact hw', hr'⟩
+      org := fun x o hx w hw' => by
+        have hxk : x ≠ key := by
+          intro hxk
+          subst hxk
+          have := (hF.disjOrg x (by simp [hx])).1
+          simp [hr] at this
+        rw [insert_get, if_neg (Ne.symm hxk)] at hw'
+        obtain ⟨g, P, hvv, hroot, hrel⟩ := hw.org x o hx w hw'
+        exact ⟨g, P, hvv, hroot, fun l hl => by rw [hval l (hF.expStable x o l hx hl)]; exact hrel l hl⟩
+      agg := fun x ty o hx w hw' => by
+        have hxk : x ≠ key := by
+          intro hxk
+          subst hxk
+          have := hF.disjSub x (by simp [hr])
+          simp [hx] at this
+        rw [insert_get, if_neg (Ne.symm hxk)] at hw'
+        obtain ⟨g, P, init, hroot, hrel, hleaf, hval'⟩ := hw.agg x ty o hx w hw'
+        exact ⟨g, P, init, hroot, fun l hl => by rw [hval l (hF.aggStable x ty o l hx hl)]; exact hrel l hl, hleaf, hval'⟩
+      lin := hlin }
 
 end Fe.Sonatina.Stage3.Place.ConstData
