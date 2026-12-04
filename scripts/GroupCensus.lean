@@ -44,7 +44,7 @@ def bitsOf (ds : Early.Head.Decls) (f f' : HFunc) : String :=
   let b (x : Bool) : String := if x then "1" else "0"
   b (AdceNorm.checkUpdate h [f] []) ++ b (AdceAlloc.checkUpdate h [f] []) ++ b (AdceVia.checkUpdate h [f] []) ++
     b (Cfg.AdceH.checkUpdate h [f] []) ++ b (Tunnel.checkUpdate h [f] []) ++ b (Merge.checkUpdate h [f] []) ++
-    b (Trim.checkUpdate h [f] []) ++ b (FoldConst.checkFunc ds.structs f f') ++ "-"
+    b (Trim.checkUpdate h [f] []) ++ b (FoldConst.checkFunc ds.structs ds.globals f f') ++ "-"
 
 def censusSection (path sec : String) (w : Bool) (pre : PreSteps) : Except String (Array String) := do
   let ps := pre.early.passes

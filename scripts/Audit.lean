@@ -151,7 +151,8 @@ and `no_domAt_entry`; the legalization check's soundness (`MemLeg.checkFunc_soun
 check (`Cfg.AdceH`): its pieces `checkFunc_spec`, `rmInst_dead`, `drops_run`, `body_sim`, `enter_rm` and
 `adce_sim`, and its soundness (`checkFunc_sound`, `secCheckUpdate_sound`, `checkUpdate_sound` and
 `checkUpdate_globalsRead`; `s3/adce2`: the EVM reads it removes, `run_read`, `evmH_read`, `evmH_mload`, `evmH_keccak`,
-`dead_evm` and `dead_keccakWords`, and the check that also removes dead `alloca`s and `evm_malloc`s through the block injection with the input's heap
+`dead_evm` and `dead_keccakWords`; `s3/adcex`: the `gep` with variable indices, `gepPath_run`, `dead_gep`, and the dead
+constant references `dead_constRef`, `dead_constProj`, `dead_constIndex`), and the check that also removes dead `alloca`s and `evm_malloc`s through the block injection with the input's heap
 counter at least the output's (`Cfg.hstep_rel_le`, `Cfg.fundInjLeSub`, `s3/adcex`; `Cfg.AdceAlloc`): `checkFunc_spec`, `alloca_run`,
 `malloc_run`, `alloc_run`, `drops_run`, `body_sim`, `alloc_sim`, `checkFunc_sound`, the two
 compositions `FuncSim.trans_eq_inj` and `FuncSim.trans_inj_eq`, `Via.checkFunc_sound`, and the step
@@ -341,6 +342,9 @@ open Lean
           ``Fe.Sonatina.Cfg.AdceH.run_read, ``Fe.Sonatina.Cfg.AdceH.evmH_read,
           ``Fe.Sonatina.Cfg.AdceH.evmH_mload, ``Fe.Sonatina.Cfg.AdceH.evmH_keccak,
           ``Fe.Sonatina.Cfg.AdceH.dead_evm, ``Fe.Sonatina.Cfg.AdceH.dead_keccakWords,
+          ``Fe.Sonatina.Cfg.AdceH.gepPath_run, ``Fe.Sonatina.Cfg.AdceH.dead_gep,
+          ``Fe.Sonatina.Cfg.AdceH.dead_constRef, ``Fe.Sonatina.Cfg.AdceH.dead_constProj,
+          ``Fe.Sonatina.Cfg.AdceH.dead_constIndex,
           ``Fe.Sonatina.Cfg.hstep_rel_le, ``Fe.Sonatina.Cfg.fundInjLeSub,
           ``Fe.Sonatina.Cfg.AdceAlloc.checkFunc_spec, ``Fe.Sonatina.Cfg.AdceAlloc.alloca_run,
           ``Fe.Sonatina.Cfg.AdceAlloc.malloc_run, ``Fe.Sonatina.Cfg.AdceAlloc.alloc_run,
@@ -399,6 +403,14 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.KbAlias.aliasSim,
           ``Fe.Sonatina.Stage3.Place.KbAlias.checkFunc_sound,
           ``Fe.Sonatina.Stage3.Place.KbAlias.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.TrivPhi.enter_get,
+          ``Fe.Sonatina.Stage3.Place.TrivPhi.zinv_enter,
+          ``Fe.Sonatina.Stage3.Place.TrivPhi.oneBlock_map,
+          ``Fe.Sonatina.Stage3.Place.TrivPhi.trivPhi_funcSim,
+          ``Fe.Sonatina.Stage3.Place.TrivPhi.checkFunc_sound,
+          ``Fe.Sonatina.Stage3.Place.TrivPhi.secCheckUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.TrivPhi.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.TrivPhi.checkUpdate_globalsRead,
           ``Fe.Sonatina.Stage3.Place.Early.checkAdce_sound,
           ``Fe.Sonatina.Stage3.Place.Early.checkCfgCleanup_sound,
           ``Fe.Sonatina.Stage3.Place.Early.checkPostCfgCleanup_sound,

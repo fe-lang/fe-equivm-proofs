@@ -65,13 +65,13 @@ def readFunc (text : String) : Except String HFunc := do
   | _ => throw "a snapshot of one function"
 
 /-- The check of the frame: why the pair is refused, if it is. -/
-def why (structs : List (String × List Ty)) (f f' : HFunc) : Option String :=
-  if f.blocks.length == f'.blocks.length then Cfg.AdceH.whyFunc structs f f'
-  else Stage3.Place.AdceVia.whyFunc structs f f'
+def why (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Option String :=
+  if f.blocks.length == f'.blocks.length then Cfg.AdceH.whyFunc structs globals f f'
+  else Stage3.Place.AdceVia.whyFunc structs globals f f'
 
 /-- The check of `AdceAlloc`: the frame's, and dead `alloca`s. -/
-def whyNew (structs : List (String × List Ty)) (f f' : HFunc) : Option String :=
-  Stage3.Place.AdceAlloc.whyFunc structs f f'
+def whyNew (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Option String :=
+  Stage3.Place.AdceAlloc.whyFunc structs globals f f'
 
 def isBranch : HTerm → Bool
   | .base (.br ..) | .base (.brTable ..) => true
@@ -87,9 +87,9 @@ def collapsed (f f' : HFunc) : Bool :=
 /-- A diagnostic, not a check: the statements and phis of every block are accepted (the removable
     ones, and dead `alloca`s, none named in the output), the terminators not looked at.  A refused
     pair for which this holds is refused for its terminators and block removals alone. -/
-def bodiesOk (structs : List (String × List Ty)) (f f' : HFunc) : Bool :=
+def bodiesOk (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
   let fresh := fun x => !f'.ids.contains x
-  let rmS := fun s => (Cfg.AdceH.rmInst structs f.decls s || Cfg.AdceAlloc.allocaOk structs s) &&
+  let rmS := fun s => (Cfg.AdceH.rmInst structs globals f.decls s || Cfg.AdceAlloc.allocOk structs s) &&
     s.dsts.all fun d => fresh d.1
   let rmP := fun φ => Cfg.AdceH.rmPhi structs f.decls φ && fresh φ.dst
   f.blocks.all fun b => match f'.blocks.find? (·.id == b.id) with
@@ -117,38 +117,38 @@ def main (args : List String) : IO Unit := do
       match (do
           let json ← Json.parse text
           let sections ← json.getObjValAs? (Array Json) "sections"
-          let mut out : List (String × List (String × List Ty) × List (String × String × String)) := []
+          let mut out : List (String × List (String × List Ty) × List HGlobal × List (String × String × String)) := []
           for s in sections do
             let name ← s.getObjValAs? String "name"
             let low ← s.getObjVal? "lowering"
             let (decls, prs) ← adcePairs (← low.getObjVal? "pre_machine_steps")
-            let structs ← pure (← H.Parse.parseModule decls).structs
-            out := out ++ [(name, structs, prs)]
+            let m ← H.Parse.parseModule decls
+            out := out ++ [(name, m.structs, m.globals, prs)]
           return out : Except String _) with
       | .error e => IO.println s!"{p}\tunreadable\t{e}"
       | .ok secs =>
         let mut bad := false
         let mut bad2 := false
-        for (sec, structs, prs) in secs do
+        for (sec, structs, globals, prs) in secs do
           for (name, before, after) in prs do
             pairs := pairs + 1
             if dump == some name then IO.println s!"=== {p} {sec} {name}\n--- before\n{before}\n--- after\n{after}"
             match readFunc before, readFunc after with
             | .ok f, .ok f' =>
-              match why structs f f' with
+              match why structs globals f f' with
               | none => acc := acc + 1
               | some w =>
                 rej := rej + 1
                 bad := true
                 if collapsed f f' then coll := coll + 1
                 reasons := bump reasons (bucket w) s!"{p} {sec} {name}"
-              match whyNew structs f f' with
+              match whyNew structs globals f f' with
               | none => pure ()
               | some w =>
                 rej2 := rej2 + 1
                 bad2 := true
                 if collapsed f f' then coll2 := coll2 + 1
-                if bodiesOk structs f f' then bodies2 := bodies2 + 1
+                if bodiesOk structs globals f f' then bodies2 := bodies2 + 1
                 IO.println s!"{p}\t{sec}\t{name}\t{w}"
                 if dump == some "refused" then IO.println s!"=== {p} {sec} {name}\n--- before\n{before}\n--- after\n{after}"
                 reasons2 := bump reasons2 (bucket w) s!"{p} {sec} {name}"

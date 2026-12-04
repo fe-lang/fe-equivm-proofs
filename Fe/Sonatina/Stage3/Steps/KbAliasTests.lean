@@ -22,22 +22,22 @@ namespace Fe.Sonatina.Stage3.Place.KbAlias.Tests
 open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.AdceH.Tests
 
 def why (types : List String) (pre post : String) : Option String :=
-  let (s, f) := readFn types pre
-  whyFunc s f (readFn types post).2
+  let (s, g, f) := readMod types pre
+  whyFunc s g f (readFn types post).2
 
 def agree (types : List String) (pre post : String) : Bool :=
-  let (s, f) := readFn types pre
-  checkFunc s f (readFn types post).2 == (why types pre post).isNone
+  let (s, g, f) := readMod types pre
+  checkFunc s g f (readFn types post).2 == (why types pre post).isNone
 
 def accepts (types : List String) (pre post : String) : Bool :=
-  let (s, f) := readFn types pre
-  (checkFunc s f (readFn types post).2 && agree types pre post) ||
+  let (s, g, f) := readMod types pre
+  (checkFunc s g f (readFn types post).2 && agree types pre post) ||
     dbgTrace s!"rejected: {repr (why types pre post)}" fun _ => false
 
 def rejects (r : String) (types : List String) (pre post : String) : Bool :=
-  let (s, f) := readFn types pre
+  let (s, g, f) := readMod types pre
   let w := why types pre post
-  (!checkFunc s f (readFn types post).2 && agree types pre post && w.any (has · r)) ||
+  (!checkFunc s g f (readFn types post).2 && agree types pre post && w.any (has · r)) ||
     dbgTrace s!"expected {repr r}, got {repr w}" fun _ => false
 
 /-! ## One identity -/
@@ -229,8 +229,8 @@ def kPost : HFunc :=
     [⟨0, [], [⟨[(1, .int 256)], .base (.bin .add (.var 0) (.imm 256 1))⟩,
         ⟨[(3, .int 256)], .base (.bin .add (.var 1) (.var 1))⟩], .base (.ret [.var 3])⟩]⟩
 
-example : checkFunc [] kPre kPost = true := by decide +kernel
+example : checkFunc [] [] kPre kPost = true := by decide +kernel
 
-example : checkFunc [] kPost kPre = false := by decide +kernel
+example : checkFunc [] [] kPost kPre = false := by decide +kernel
 
 end Fe.Sonatina.Stage3.Place.KbAlias.Tests

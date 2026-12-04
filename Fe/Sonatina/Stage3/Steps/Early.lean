@@ -188,7 +188,7 @@ def whyAdceSec (S' : HSection) (pre : List HFunc) : Option String :=
     | none => some s!"{f.name}: not in the object after the pass"
     | some f' =>
       if decide (f' = f) then none
-      else (AdceNorm.whyFunc S'.module.structs f f').map fun d => s!"{f.name}: {d}"
+      else (AdceNorm.whyFunc S'.module.structs S'.module.globals f f').map fun d => s!"{f.name}: {d}"
 
 /-- Why `checkAdce h c` fails: the section and the reason of the first pair refused. -/
 def whyAdce (h : H.Object) (c : Pre.Changed) : Option (String × String) :=
