@@ -52,15 +52,16 @@ def PLane.kept : PLane → Bool
   | .keep => true
   | _ => false
 
-/-- The elements of a list at the parameters a plan keeps. -/
-def selP {α : Type} : List PParam → List α → List α
-  | p :: ps, x :: xs => if p.kept then x :: selP ps xs else selP ps xs
+/-- The elements of a list at the positions `kept` holds of in the plan list. -/
+def selW {β α : Type} (kept : β → Bool) : List β → List α → List α
+  | p :: ps, x :: xs => if kept p then x :: selW kept ps xs else selW kept ps xs
   | _, _ => []
 
+/-- The elements of a list at the parameters a plan keeps. -/
+abbrev selP {α : Type} (ps : List PParam) (xs : List α) : List α := selW PParam.kept ps xs
+
 /-- The elements of a list at the lanes a plan keeps. -/
-def selL {α : Type} : List PLane → List α → List α
-  | p :: ps, x :: xs => if p.kept then x :: selL ps xs else selL ps xs
-  | _, _ => []
+abbrev selL {α : Type} (ps : List PLane) (xs : List α) : List α := selW PLane.kept ps xs
 
 /-! ## The function the plans make of `f` -/
 
@@ -108,18 +109,20 @@ def xterm (σ : List (Nat × Operand)) (own : Option Plan) : HTerm → HTerm
     | none => .base (.ret (os.map (resolve σ)))
   | t => t.mapOps (resolve σ)
 
+/-- A block with the replacements of `σ`, and the signatures the plans give the calls (and the `ret`, of the function with plan
+    `own`). -/
+def xblock (P : Plans) (σ : List (Nat × Operand)) (own : Option Plan) (b : HBlock) : HBlock :=
+  { b with phis := b.phis.map (mapPhi (resolve σ)), body := b.body.map (xstmt P σ), term := xterm σ own b.term }
+
 def xform (P : Plans) (f : HFunc) : HFunc :=
-  let σ := sigma P f
-  let own := P.lookup f.name
   { f with
-    params := match own with
+    params := match P.lookup f.name with
       | some p => selP p.params f.params
       | none => f.params
-    rets := match own with
+    rets := match P.lookup f.name with
       | some p => selL p.lanes f.rets
       | none => f.rets
-    blocks := f.blocks.map fun b =>
-      { b with phis := b.phis.map (mapPhi (resolve σ)), body := b.body.map (xstmt P σ), term := xterm σ own b.term } }
+    blocks := f.blocks.map (xblock P (sigma P f) (P.lookup f.name)) }
 
 /-! ## What the proof reads of the plans -/
 
@@ -135,43 +138,70 @@ def opFits (f : HFunc) (o : Operand) (ty : Ty) : Bool :=
   | .var x => f.decls.lookup x == some ty
   | .imm b n => ty == .int b && decide (n < 2 ^ b)
 
-/-- The own plan has a lane or parameter for each of the function's, at the function's types; a `const` parameter's immediate
-    fits it; and each `ret` has a value for each lane, of the lane's type where the lane is dropped, and returns the parameter a
-    forwarded lane names. -/
+def _root_.Fe.Sonatina.Operand.isImm : Operand → Bool
+  | .imm .. => true
+  | .var _ => false
+
+/-- The parameters of a function against their plans: a `const` parameter's immediate fits the parameter, a `fix` parameter's is an
+    immediate. -/
+def paramsCheck (f : HFunc) : List (Nat × Ty) → List PParam → Bool
+  | q :: qs, pp :: pps => (match pp with
+      | .const o => o.isImm && opFits f o q.2
+      | .fix o => o.isImm
+      | _ => true) && paramsCheck f qs pps
+  | [], [] => true
+  | _, _ => false
+
+/-- The operands a `ret` returns against the plan's lanes: a dropped lane's operand has the lane's type, and a forwarded lane's
+    is the parameter the lane names. -/
+def retCheck (f : HFunc) : List Operand → List PLane → List Ty → Bool
+  | o :: os, l :: ls, t :: ts => (match l with
+      | .keep => true
+      | .drop => opFits f o t
+      | .fwd i => opFits f o t && match f.params[i]? with
+        | some q => o == .var q.1
+        | none => false) && retCheck f os ls ts
+  | [], [], [] => true
+  | _, _, _ => false
+
+/-- The own plan has a lane or parameter for each of the function's, at the function's types, and each `ret` fits the lanes. -/
 def ownOk (P : Plans) (f : HFunc) : Bool :=
   match P.lookup f.name with
-  | some p => p.params.length == f.params.length && p.lanes.length == f.rets.length &&
-      p.paramTys == f.params.map (·.2) && p.retTys == f.rets &&
-      ((f.params.zip p.params).all fun (q, pp) => match pp with
-        | .const o => opFits f o q.2
-        | _ => true) &&
+  | some p => p.paramTys == f.params.map (·.2) && p.retTys == f.rets && paramsCheck f f.params p.params &&
+      p.lanes.length == f.rets.length &&
       f.blocks.all fun b => match b.term with
-        | .base (.ret os) => os.length == p.lanes.length &&
-            (((os.zip p.lanes).zip p.retTys).all fun ((o, l), t) => match l with
-              | .keep => true
-              | .drop => opFits f o t
-              | .fwd i => opFits f o t && match f.params[i]? with
-                | some q => o == .var q.1
-                | none => false)
+        | .base (.ret os) => retCheck f os p.lanes p.retTys
         | _ => true
   | none => true
 
-/-- Each call of a function with a plan has the arguments and results the plan has, passes its immediate to each `const` or `fix`
-    parameter and an operand of the parameter's type to each dropped one, binds each dropped lane at its type, and names an
-    argument for each forwarded lane. -/
+/-- The arguments of a call against the callee's plan: an operand that is a `fix` or `const` parameter's immediate once replaced,
+    an operand of the parameter's type at a dropped one. -/
+def argsCheck (f : HFunc) (σ : List (Nat × Operand)) : List Operand → List PParam → List Ty → Bool
+  | a :: as, pp :: pps, t :: ts => (match pp.rep with
+      | some o => resolve σ a == o && o.isImm
+      | none => match pp with
+        | .drop => opFits f a t
+        | _ => true) && argsCheck f σ as pps ts
+  | [], [], [] => true
+  | _, _, _ => false
+
+/-- The results of a call against the callee's plan: a dropped lane is bound at the lane's type. -/
+def dstsCheck : List (Nat × Ty) → List PLane → List Ty → Bool
+  | d :: ds, l :: ls, t :: ts => (match l with
+      | .keep => true
+      | _ => d.2 == t) && dstsCheck ds ls ts
+  | [], [], [] => true
+  | _, _, _ => false
+
+/-- Each call of a function with a plan has the arguments and results the plan has: `argsCheck` and `dstsCheck`; a forwarded lane names an
+    argument. -/
 def callsOk (P : Plans) (σ : List (Nat × Operand)) (f : HFunc) : Bool :=
   f.blocks.all fun b => b.body.all fun s => match callOf s with
     | some (g, as) => match P.lookup g with
-      | some p => p.params.length == as.length && p.lanes.length == s.dsts.length &&
-          (((as.zip p.params).zip p.paramTys).all fun ((a, pp), t) => match pp.rep with
-            | some o => resolve σ a == o
-            | none => match pp with
-              | .drop => opFits f a t
-              | _ => true) &&
-          (((s.dsts.zip p.lanes).zip p.retTys).all fun ((d, l), t) => match l with
-            | .keep => true
-            | .drop => d.2 == t
-            | .fwd i => d.2 == t && decide (i < as.length))
+      | some p => argsCheck f σ as p.params p.paramTys && dstsCheck s.dsts p.lanes p.retTys &&
+          p.lanes.all fun l => match l with
+            | .fwd i => decide (i < as.length)
+            | _ => true
       | none => true
     | none => true
 
@@ -181,8 +211,43 @@ def sigmaFinal (σ : List (Nat × Operand)) : Bool :=
     | .var y => (σ.lookup y).isNone
     | _ => true
 
+/-- The ids the plans drop from `f`: dead parameters and dead result lanes. -/
+def dropIds (P : Plans) (f : HFunc) : List Nat :=
+  (match P.lookup f.name with
+    | some p => (f.params.zip p.params).filterMap fun (q, pp) => match pp with
+      | .drop => some q.1
+      | _ => none
+    | none => []) ++
+  f.blocks.flatMap fun b => b.body.flatMap fun s => match callOf s with
+    | some (g, _) => match P.lookup g with
+      | some p => (s.dsts.zip p.lanes).filterMap fun (d, l) => match l with
+        | .drop => some d.1
+        | _ => none
+      | none => []
+    | none => []
+
+/-- The value `v` is an operand of the function. -/
+def occurs (f : HFunc) (v : Nat) : Bool :=
+  f.blocks.any fun b => b.phis.any (fun φ => φ.incoming.any fun q => q.1 == .var v) ||
+    b.body.any (fun s => s.inst.ops.any (· == .var v)) || b.term.ops.any (· == .var v)
+
+/-- The ids a block's phis and statements define. -/
+def dstIds (f : HFunc) : List Nat :=
+  f.blocks.flatMap fun b => b.phis.map (·.dst) ++ b.body.flatMap fun s => s.dsts.map (·.1)
+
+/-- No plan forwards a lane. -/
+def noFwd (P : Plans) : Bool :=
+  P.all fun (_, p) => p.lanes.all fun l => match l with
+    | .fwd _ => false
+    | _ => true
+
+/-- The plan fits the function, its calls, its replacements; the function is well formed (`hPre`: SSA and dominance, so every
+    operand the output drops is bound where it is dropped); nothing the plans drop is read by the output; no phi or statement
+    defines a replaced value; the parameters have distinct ids. -/
 def wf (P : Plans) (f : HFunc) : Bool :=
-  ownOk P f && callsOk P (sigma P f) f && sigmaFinal (sigma P f) && hPre f
+  ownOk P f && callsOk P (sigma P f) f && sigmaFinal (sigma P f) && noFwd P && hPre f &&
+    (dropIds P f).all (fun v => !occurs (xform P f) v) &&
+    (sigma P f).all (fun (x, _) => !(dstIds f).contains x) && decide (f.params.map (·.1)).Nodup
 
 /-- `f'` is the function the plans make of `f`. -/
 def checkFunc (P : Plans) (f f' : HFunc) : Bool :=
@@ -194,7 +259,11 @@ def whyFunc (P : Plans) (f f' : HFunc) : Option String :=
   else if !ownOk P f then some "the plan does not fit the function (lanes, a forwarded lane's parameter)"
   else if !callsOk P (sigma P f) f then some "a call does not fit its callee's plan (arguments, results, constant)"
   else if !sigmaFinal (sigma P f) then some "a replaced value is replaced by a replaced value"
+  else if !noFwd P then some "a plan forwards a lane"
   else if !hPre f then some "the input fails hPre"
+  else if !(dropIds P f).all (fun v => !occurs (xform P f) v) then some "the output reads a value the plans drop"
+  else if !(sigma P f).all (fun (x, _) => !(dstIds f).contains x) then some "a replaced value is defined by a phi or statement"
+  else if !decide (f.params.map (·.1)).Nodup then some "two parameters have one id"
   else
     let g := xform P f
     if decide (g = f') then none
@@ -208,7 +277,8 @@ def whyFunc (P : Plans) (f f' : HFunc) : Option String :=
       | some r => some r
       | none => some "blocks differ"
 
-/-- The functions of the section the plans do not name are the input's, those listed are checked against the section's. -/
+/-- The entry keeps its signature; the plans are of listed functions; each listed function is checked against the section's; each
+    function that is not listed is checked against itself (it may call a function whose parameter the plans replace). -/
 def secCheck (P : Plans) (S' : HSection) (pre : List HFunc) : Bool :=
   (P.lookup S'.entry).isNone &&
   P.all (fun (g, _) => pre.any (·.name == g)) &&
@@ -233,11 +303,6 @@ def callPair (I O : HModule) (g : String) : Option (HStmt × HStmt) :=
         match callOf s with
         | some (h, _) => if h == g then some (s, s') else none
         | none => none
-
-/-- The value `v` occurs in the function (parameters excepted). -/
-def occurs (f : HFunc) (v : Nat) : Bool :=
-  f.blocks.any fun b => b.phis.any (fun φ => φ.incoming.any fun q => q.1 == .var v) ||
-    b.body.any (fun s => s.inst.ops.any (· == .var v)) || b.term.ops.any (· == .var v)
 
 /-- The parameter every `ret` of `f` returns at lane `j`, if there is one. -/
 def fwdParam (f : HFunc) (j : Nat) : Option Nat :=
@@ -283,5 +348,31 @@ def inferPlans (S' : HSection) (pre : List HFunc) : Plans :=
     | none => none
 
 def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool := secCheck (inferPlans S' pre) S' pre
+
+/-- Both sections of `h'`, with the functions `init` and `runtime` put back, are checked by `secCheckUpdate`. -/
+def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=
+  secCheckUpdate h'.init init && secCheckUpdate h'.runtime runtime
+
+
+/-- Why `secCheckUpdate` refuses, if it does: the first listed function whose pair `whyFunc` refuses, or the entry or an unlisted
+    function that is involved. -/
+def whySec (S' : HSection) (pre : List HFunc) : Option String :=
+  if secCheckUpdate S' pre then none
+  else
+    let P := inferPlans S' pre
+    if (P.lookup S'.entry).isSome then some s!"{S'.entry}: the entry function changes its signature"
+    else
+      match pre.findSome? fun f => match S'.module.func? f.name with
+        | none => some s!"{f.name}: not in the object after the step"
+        | some f' => (whyFunc P f f').map fun r => s!"{f.name}: {r}" with
+      | some r => some r
+      | none =>
+        match S'.module.funcs.findSome? fun g =>
+            if pre.any (·.name == g.name) then none else (whyFunc P g g).map fun r => s!"{g.name}: {r}" with
+        | some r => some r
+        | none => some "refused"
+
+def whyUpdate (h' : H.Object) (init runtime : List HFunc) : Option (String × String) :=
+  ((whySec h'.init init).map ("init", ·)) <|> ((whySec h'.runtime runtime).map ("runtime", ·))
 
 end Fe.Sonatina.Stage3.Place.SigOpt
