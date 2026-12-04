@@ -43,6 +43,7 @@ import Fe.Sonatina.Stage3.Steps.Gvn
 import Fe.Sonatina.Stage3.Steps.GvnKernel
 import Fe.Sonatina.Stage3.Steps.BranchPruneRange
 import Fe.Sonatina.Stage3.Steps.BranchPruneRangeKernel
+import Fe.Sonatina.Stage3.Steps.RangeWordKernel
 import Fe.Sonatina.Cfg.BrConst
 import Fe.Sonatina.Cfg.PtrAgree
 import Fe.Sonatina.Cfg.RelValidTests
@@ -150,7 +151,7 @@ the first pass of `feproofs/O1/Precompiles/Bn254Mul`, `ConstRef.Kernel.ex_refine
 static references `srinv_{params,enter,ok,call}`, `staticOf_step`, `staticWf_of`, the load `hstep_constLoad`, the identities `hid_identity` and
 `hid_truncZext`), `sccp_prune`'s (`BranchPrune`: the constants client `constSim`, the phis folded to their operand `entrySim` and `foldPhis_sound`, the check `checkFunc_sound` and the step
 `checkUpdate_sound`, with `BrConst.brConst_funcSim`: a branch on an immediate made the jump it takes, and the kernel's check of a real `-Os` function of corpus v20 before and after
-its step, `BranchPrune.Kernel.update_funcSim`), `range_branch_simplify`'s (`BranchPrune`: a comparison the range claims decide, `decideCond_sound` and `decidedBy_sound`, the aliases `rangeSim`, the check `checkFuncR_sound` and the step `checkUpdateR_soundIf`, under the bound on the calldata, with the kernel's check of a real `-O1` function of corpus v20 before and after its step, `BranchPrune.RangeKernel.probe_funcSim`), and the same for the edge split of the
+its step, `BranchPrune.Kernel.update_funcSim`), `range_branch_simplify`'s (`BranchPrune`: a comparison the integer range claims decide, `decideCond_sound` and `decidedBy_sound`, or the claims about the words, which hold at the state of the run (`RangeH`: `binVal_word`, `Facts.WHolds.ext`, `wstep_wholds`, `wstep_wholds_call`, `edgeFacts_wholds`, `enterFacts_wholds`, `decidedBy_wsound`; the client at `Rel.eqSubV` `RangeClientV.holds_enter_w`), `decidedIW_sound`, the aliases `rangeSim` (`FuncSimV`), the check `checkFuncR_sound` and the step `checkUpdateR_soundIf`, under the bound on the calldata, with the kernel's check of a real `-O1` function of corpus v20 before and after its step, `BranchPrune.RangeKernel.probe_funcSim`, and of a real `-O1` function of corpus v21 that only the claims about the words decide, `BranchPrune.WordKernel.ret_funcSim`), and the same for the edge split of the
 memory legalization, `S13.secCheckUpdate_sound` and `S13.checkUpdate_sound`, with `S13.Examples.Response.les_refines`
 (the kernel's check of a real split of an aggregate `phi`'s critical edges) and
 `S13.Examples.ZeroOptionC.{les,cfg}_refines` (the kernel's check of a real split, and of the removal of the empty
@@ -337,6 +338,16 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.BranchPrune.checkFuncR_sound,
           ``Fe.Sonatina.Stage3.Place.BranchPrune.checkUpdateR_soundIf,
           ``Fe.Sonatina.Stage3.Place.BranchPrune.RangeKernel.probe_funcSim,
+          ``Fe.Sonatina.Cfg.RangeH.binVal_word,
+          ``Fe.Sonatina.Cfg.RangeH.Facts.WHolds.ext,
+          ``Fe.Sonatina.Cfg.RangeH.wstep_wholds,
+          ``Fe.Sonatina.Cfg.RangeH.wstep_wholds_call,
+          ``Fe.Sonatina.Cfg.RangeH.edgeFacts_wholds,
+          ``Fe.Sonatina.Cfg.RangeH.enterFacts_wholds,
+          ``Fe.Sonatina.Cfg.RangeH.decidedBy_wsound,
+          ``Fe.Sonatina.Stage3.Place.RangeClientV.holds_enter_w,
+          ``Fe.Sonatina.Stage3.Place.BranchPrune.decidedIW_sound,
+          ``Fe.Sonatina.Stage3.Place.BranchPrune.WordKernel.ret_funcSim,
           ``Fe.Sonatina.Stage3.Place.S13.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.S13.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.Response.les_refines,
