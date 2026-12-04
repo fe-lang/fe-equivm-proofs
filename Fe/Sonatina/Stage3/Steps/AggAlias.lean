@@ -410,8 +410,8 @@ def client {c : H.Ctx} {I : ExecutionEnv} (hP : hPre f = true) (hW : Wf f L) : A
     obtain ⟨_, _, _, _, rfl⟩ := makeSupp_inv hsupp
     cases hsi
   hidStep hb hr hs hα hd hst hbv :=
-    completes_of_idx hP hW.locatedDef hb hr hs hbv (hid_extract hP hW hb hr hs hα hd hst)
-  hidCall hb hr hs _ _ hsi hbv := completes_of_idx hP hW.locatedDef hb hr hs hbv
+    completes_of_idx hP hW.locatedDef.mix hb hr hs hbv (hid_extract hP hW hb hr hs hα hd hst)
+  hidCall hb hr hs _ _ hsi hbv := completes_of_idx hP hW.locatedDef.mix hb hr hs hbv
     fun _ _ hl _ hj => (hid_call hP hW hb hs hsi hl (mem_of_idx hj)).elim
   Pb e prev _ := DefBlk (makeSpec c) f e prev
   zero hb hi _ hd he := DefFacts.defPoint_zero hP hb hi hd he
