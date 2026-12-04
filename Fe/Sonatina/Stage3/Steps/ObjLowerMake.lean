@@ -154,16 +154,7 @@ def RunsTo {c' : H.Ctx} {I : ExecutionEnv} (C' : CallRel (HLang c' I)) (st' : H.
 
 theorem RunsTo.refl {c' : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {st' : H.State} {pre : HEnv → Prop} :
     RunsTo C' st' [] pre pre :=
-  fun env h rest bo hx => ⟨env, .nil, h, hx⟩
-
-theorem RunsTo.trans {c' : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {st' : H.State} {n₁ n₂ : List HStmt}
-    {p q r : HEnv → Prop} (h₁ : RunsTo C' st' n₁ p q) (h₂ : RunsTo C' st' n₂ q r) :
-    RunsTo C' st' (n₁ ++ n₂) p r := by
-  intro env hp rest bo hx
-  rw [List.append_assoc] at hx
-  obtain ⟨env₁, hr₁, hq, hx₁⟩ := h₁ env hp (n₂ ++ rest) bo hx
-  obtain ⟨env₂, hr₂, hr, hx₂⟩ := h₂ env₁ hq rest bo hx₁
-  exact ⟨env₂, hr₁.append hr₂, hr, hx₂⟩
+  fun env h _ _ hx => ⟨env, .nil, h, hx⟩
 
 theorem RunsTo.mono {c' : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {st' : H.State} {n : List HStmt}
     {p p' q q' : HEnv → Prop} (h : RunsTo C' st' n p q) (hp : ∀ e, p' e → p e) (hq : ∀ e, q e → q' e) :
@@ -268,7 +259,7 @@ theorem Part.build_run {c' : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I
         | nil => simp [Part.at] at ho
         | cons st qr =>
           obtain ⟨i, t'⟩ := st
-          simp only [Part.at, Option.bind_eq_bind, Option.bind_eq_some_iff] at ho
+          simp only [Part.at, Option.bind_eq_some_iff] at ho
           obtain ⟨child, hch, hchat⟩ := ho
           have hi : i < fs.length := (List.getElem?_eq_some_iff.mp hch).1
           have hi' : i < args.length := by omega
@@ -286,8 +277,8 @@ theorem Part.build_run {c' : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I
               exact (hP.child hch) qr o' hchat z hzs hc) (by
               intro w hw
               exact hp₁.agree w (by simpa using hw))
-          · simp only [Val.extractPath, Option.bind_eq_bind, Option.bind_eq_some_iff]
-            exact ⟨_, by simpa using (List.getElem?_eq_getElem (by omega : i < ys.length)), hxy⟩
+          · simp only [Val.extractPath, Option.bind_eq_some_iff]
+            exact ⟨_, by simp, hxy⟩
       refine ⟨env₂, hp₀.append hp₁, ⟨fun val hv => ?_, fun fs' hf => ⟨.agg ys, by simpa [evalAggArg] using hvz, hfit⟩⟩, hx₁⟩
       have hv' : val = .agg ys := by
         simp only [evalAggArg] at hv
@@ -380,7 +371,7 @@ theorem readFold_of {structs' : List (String × List Ty)} {le : LoweredEnum} {fu
     obtain ⟨hx, cw, hcw, hr⟩ := h
     obtain ⟨at', hat⟩ := readFold_of cs (at_ + cw) xs (acc ++ [x]) hr
     refine ⟨at', ?_⟩
-    simp only [List.foldlM_cons, hx, hcw, Option.bind_some, Option.pure_def]
+    simp only [List.foldlM_cons, hx, hcw, Option.pure_def]
     simpa using hat
 
 theorem readWordVal_leaf {structs' : List (String × List Ty)} {le : LoweredEnum} {n word : Nat} {ty : Ty} {v : H.Val}
@@ -396,7 +387,7 @@ theorem readWordVal_cast {structs' : List (String × List Ty)} {le : LoweredEnum
     readWordVal structs' le (n + 1) word ty v =
       (Val.extractPath v path).bind fun leaf => (castWordVal leaf nodeTy ty).filter fun y => y.cells == leaf.cells := by
   have hne' : (nodeTy == ty) = false := by simpa using hne
-  simp [readWordVal, hw, hw0, hpath, hlast, hne', hne, hnc]
+  simp [readWordVal, hw, hw0, hpath, hlast, hne, hnc]
 
 theorem readWordVal_children {structs' : List (String × List Ty)} {le : LoweredEnum} {n word : Nat} {ty nodeTy : Ty}
     {v : H.Val} {w : Nat} {path : List (Nat × Ty)} {i : Nat} {cs : List Ty} {xs : List H.Val}
@@ -406,7 +397,7 @@ theorem readWordVal_children {structs' : List (String × List Ty)} {le : Lowered
     readWordVal structs' le (n + 1) word ty v = some (.agg xs) := by
   have hne' : (nodeTy == ty) = false := by simpa using hne
   obtain ⟨at', hat⟩ := readFold_of (structs' := structs') (le := le) (fuel := n) (v := v) cs word xs [] hr
-  simp [readWordVal, hw, hw0, hpath, hlast, hne', hne, hcs]
+  simp [readWordVal, hw, hw0, hpath, hlast, hne, hcs]
   simp only [List.nil_append] at hat
   simp at hat
   simp [hat]
@@ -508,9 +499,6 @@ def IncN (p q : List Nat) : Prop := ¬ p <+: q ∧ ¬ q <+: p
 theorem Part.Le.refl (P : Part) : P.Le P := fun _ _ h => h
 
 theorem Part.Le.trans {P Q R : Part} (h₁ : P.Le Q) (h₂ : Q.Le R) : P.Le R := fun q o h => h₂ q o (h₁ q o h)
-
-theorem Part.NotIn.of_le {zs : List Nat} {P Q : Part} (h : Q.NotIn zs) (hle : P.Le Q) : P.NotIn zs :=
-  fun q o ho => h q o (hle q o ho)
 
 theorem Part.Realizes.of_le {env : HEnv} {P Q : Part} {v : H.Val} (hle : P.Le Q) (h : Q.Realizes env v) :
     P.Realizes env v := fun q o ho => h q o (hle q o ho)
@@ -619,7 +607,7 @@ theorem writePaths_leaf {structs' : List (String × List Ty)} {le : LoweredEnum}
   · by_cases hn : nodeTy = ty
     · subst hn; simp [writePaths, hw, hw0, hpath, hlast]
     · have hn' : (nodeTy == ty) = false := by simpa using hn
-      simp [writePaths, hw, hw0, hpath, hlast, hn', hnc]
+      simp [writePaths, hw, hw0, hpath, hlast, hnc]
 
 theorem writePaths_children {structs' : List (String × List Ty)} {le : LoweredEnum} {n word w : Nat} {ty : Ty}
     {path : List (Nat × Ty)} {i : Nat} {nodeTy : Ty} {cs : List Ty} (hw : wordsOf structs' ty = some w) (hw0 : w ≠ 0)
@@ -627,7 +615,7 @@ theorem writePaths_children {structs' : List (String × List Ty)} {le : LoweredE
     (hcs : ty.fieldTys structs' = some cs) :
     writePaths structs' le (n + 1) word ty = writePathsList structs' le n word cs := by
   have hn' : (nodeTy == ty) = false := by simpa using hne
-  simp [writePaths, hw, hw0, hpath, hlast, hn', hne, hcs]
+  simp [writePaths, hw, hw0, hpath, hlast, hne, hcs]
 
 /-- The run of `write_word_value` of a field: from the output's value `o` of the field, a tree that holds, at the paths
     the layout gives, the words of the field. -/
@@ -655,9 +643,6 @@ theorem Part.Realizes.back_run {c' : H.Ctx} {I : ExecutionEnv} {st' : H.State} {
     (hran : Ran zs zs' out out' used new) (hp : PRun c' I st' env new env₁) (hP : P.NotIn zs)
     (h : P.Realizes env₁ v) : P.Realizes env v :=
   Part.Realizes.back hp.agree hran.defs_mem hP h
-
-theorem Part.NotIn.zs_of {zs : List Nat} {P : Part} (h : P.NotIn zs) {zs' : List Nat} (hs : ∀ z ∈ zs', z ∈ zs) :
-    P.NotIn zs' := Part.NotIn.mono h hs
 
 /-- Writing the children of a field, one after the other. -/
 theorem writeFold_run {c' : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {st' : H.State}
@@ -750,7 +735,7 @@ theorem writeFold_run {c' : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)
         · exact Or.inr (List.mem_append_left _ h')
       · exact Or.inr (List.mem_append_right _ h)
     · intro env hev rest' bo hx
-      simp only [List.singleton_append, List.cons_append, List.append_assoc] at hx
+      simp only [List.cons_append, List.append_assoc] at hx
       have hi : H.stepInst c' I env st' (.extractConst o k) = .ok [x] st' := by
         have hxk0 : xsAll[k]? = some x := by simpa using hxk 0
         simp [H.stepInst, hev, hxk0]
@@ -951,13 +936,13 @@ theorem writePaths_heads {structs' : List (String × List Ty)} {le : LoweredEnum
             · have hn' : (nodeTy == ty) = false := by simpa using hn
               cases hf : ty.fieldTys structs' with
               | none =>
-                simp [writePaths, hw, hw0, hp, hl, hn', hf] at h
+                simp [writePaths, hw, hw0, hp, hl, hf] at h
                 subst h
                 simp only [List.mem_singleton] at hq
                 subst hq
                 exact path_head hp
               | some cs =>
-                simp [writePaths, hw, hw0, hp, hl, hn', hf, hn] at h
+                simp [writePaths, hw, hw0, hp, hl, hf, hn] at h
                 exact hlist cs word ps h q hq
 
 /-- The tree of a variant's tag: the tag at the first part. -/
