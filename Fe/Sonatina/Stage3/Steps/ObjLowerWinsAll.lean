@@ -1,12 +1,13 @@
 import Fe.Sonatina.Stage3.Steps.ObjLowerRefWins
 import Fe.Sonatina.Stage3.Steps.ObjLowerSound
+import Fe.Sonatina.Stage3.Steps.ObjLowerMake
+import Fe.Sonatina.Stage3.Steps.ObjLowerFoldWin
 
 /-!
 # The window lemmas, assembled (`s3/enumtier`, step 3)
 
-`winSim_all` is `WinSim`: for a window `Win cx fresh s out rest` that is no call, the lemma of the statement's kind.  The
-unfolded `enum.make` window (`MakeSim`) and the fold (`FoldSim`) are its hypotheses until they are proved;
-`winFacts_of` is `WinFacts` from them.
+`winSim_all` is `WinSim`: for a window `Win cx fresh s out rest` that is no call, the lemma of the statement's kind.
+`winFacts` is `WinFacts`: that and the fold (`foldSim`).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.ObjLower
@@ -32,6 +33,12 @@ def MakeSim (tb : Tab) (S : HSection) (c' c : H.Ctx) (I : ExecutionEnv) (f f' : 
       PointInv f c.structs b k env → StP st' st → st'.FragFit →
       ExecBodyO (HLang c' I) C' env' out st' bo →
       WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k [⟨dsts, .enumMake E V args⟩] rest env st bo
+
+theorem winSim_enumMake : MakeSim tb S c' c I f f' C' C := by
+  intro T b k blk dsts E V args out rest env' env st' st bo hb hr hs hw hnf hE hEF hpi hS hff hrun
+  cases hw with
+  | enumMake hv ha hg => exact win_enumMake T hb hr hs hv ha hg hnf hE hEF hpi hff hS hrun
+  | plain hn _ _ _ => simp [HInst.isObj] at hn
 
 theorem winSim_enumTag (T : Setup tb S c' c I f f' C' C) {b k : Nat} {blk : HBlock} {dsts : List (Nat × Ty)}
     {a : Operand} {out rest : List HStmt} {env' env : HEnv} {st' st : H.State} {bo : (HLang c' I).BO}
@@ -90,7 +97,7 @@ theorem winSim_enumExtract (T : Setup tb S c' c I f f' C' C) {b k : Nat} {blk : 
   | plain hn _ _ _ => simp [HInst.isObj] at hn
 
 /-- Every window that is no call. -/
-theorem winSim_all (hMake : MakeSim tb S c' c I f f' C' C) : WinSim tb S c' c I f f' C' C := by
+theorem winSim_all : WinSim tb S c' c I f f' C' C := by
   intro T b k blk s out rest env' env st' st bo hb hr hs hw hnc hnf hE hEF hpi hS hff hrun
   obtain ⟨dsts, inst⟩ := s
   cases inst with
@@ -104,7 +111,7 @@ theorem winSim_all (hMake : MakeSim tb S c' c I f f' C' C) : WinSim tb S c' c I 
   | objStore ty obj val => exact winSim_store T hb hr hE hEF hpi hff hS hrun hs hw hnf
   | objStoreV ty obj val => exact winSim_storeV T hb hr hE hEF hpi hff hS hrun hs hw hnf
   | objMaterializeStack ty o => exact winSim_mat T hb hr hE hEF hpi hff hS hrun hs hw hnf
-  | enumMake E V args => exact hMake T hb hr hs hw hnf hE hEF hpi hS hff hrun
+  | enumMake E V args => exact winSim_enumMake T hb hr hs hw hnf hE hEF hpi hS hff hrun
   | enumTag a => exact winSim_enumTag T hb hr hs hw hnf hE hEF hpi hff hS hrun
   | enumIsVariant a V => exact winSim_enumIsVariant T hb hr hs hw hnf hE hEF hpi hff hS hrun
   | enumAssertVariant a V => exact winSim_enumAssertVariant T hb hr hs hw hnf hE hEF hpi hff hS hrun
@@ -131,11 +138,8 @@ theorem winSim_all (hMake : MakeSim tb S c' c I f f' C' C) : WinSim tb S c' c I 
 
 end windows
 
-/-- The window lemmas for every function, from the unfolded `enum.make` and the fold. -/
-theorem winFacts_of (hMake : ∀ (tb : Tab) (S : HSection) (c' c : H.Ctx) (I : ExecutionEnv) (f f' : HFunc)
-      (C' : CallRel (HLang c' I)) (C : CallRel (HLang c I)), MakeSim tb S c' c I f f' C' C)
-    (hFold : ∀ (tb : Tab) (S : HSection) (c' c : H.Ctx) (I : ExecutionEnv) (f f' : HFunc)
-      (C' : CallRel (HLang c' I)) (C : CallRel (HLang c I)), FoldSim tb S c' c I f f' C' C) : WinFacts :=
-  fun tb S c' c I f f' C' C => ⟨winSim_all (hMake tb S c' c I f f' C' C), hFold tb S c' c I f f' C' C⟩
+/-- The window lemmas for every function. -/
+theorem winFacts : WinFacts :=
+  fun _ _ _ _ _ _ _ _ _ => ⟨winSim_all, foldSim⟩
 
 end Fe.Sonatina.Stage3.Place.ObjLower
