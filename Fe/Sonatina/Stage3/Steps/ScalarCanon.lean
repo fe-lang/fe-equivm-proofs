@@ -20,6 +20,11 @@ import Fe.Sonatina.Stage3.Steps.DefFacts
 | `t = shr k x; v = and t 255` (`k` a multiple of 8 up to 248) | `v = evm_byte ((248 - k) / 8) x` |
 | `t = shl k x; v = sar k t` (`k` a multiple of 8, 8 to 248) | `v = evm_signextend ((248 - k) / 8) x` |
 | `v = mul x 2^j`, `v = mul 2^j x` | `v = shl j x` |
+| `t = sar a x; v = sar b t` (`a`, `b` below 256) | `v = sar (min (a + b) 255) x` |
+| `t = shr a x; v = shr b t` (`a + b` below 256) | `v = shr (a + b) x` |
+| `v = shr 248 x` | `v = evm_byte 0 x` |
+| `v = eq x 0` (`x` declared `i256`) | `v = is_zero x` |
+| `t = shl k c; v = sar k t` (`c` an operand) | `v = evm_signextend ((248 - k) / 8) c` |
 
 (at `i256`).  `checkFunc f₁ f₂` is, as `KbAlias`'s, two hops:
 
@@ -129,6 +134,21 @@ theorem shr_shr {a b : Nat} (hab : a + b < 256) (n : Nat) :
     if_neg (show ¬ 256 ≤ a + b by omega)]
   exact (Nat.shiftRight_add n a b).symm
 
+/-- `shr 248` of a word is its top byte.  The word must be below `2 ^ 256`: `evm_byte` reads `n % 2 ^ 256` and `shr` reads `n`
+    (`n = 2 ^ 256` gives `256` and `0`, `shr_byte0_wrap`). -/
+theorem shr_byte0 {n : Nat} (hn : n < W) : BinOp.eval .shr 256 248 n = BinOp.eval .evmByte 256 0 n := by
+  rw [eval_byte n (by decide), eval_shr, Nat.mod_eq_of_lt hn]
+  simp only [byteW, shrW, if_neg (show ¬ 31 < 0 by omega), if_neg (show ¬ 256 ≤ 248 by omega)]
+  rw [show (31 - 0) * 8 = 248 from rfl, show (255 : Nat) = 2 ^ 8 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod,
+    Nat.mod_eq_of_lt]
+  rw [Nat.shiftRight_eq_div_pow, Nat.div_lt_iff_lt_mul (by decide)]
+  exact lt_of_lt_of_eq hn (by decide)
+
+/-- Without the bound the two differ. -/
+theorem shr_byte0_wrap : BinOp.eval .shr 256 248 W ≠ BinOp.eval .evmByte 256 0 W := by
+  rw [eval_byte W (by decide), eval_shr]
+  decide +kernel
+
 /-- Two arithmetic shifts are one, saturating at 255, of a word. -/
 theorem sar_sar {a b : Nat} (ha : a < 256) (hb : b < 256) {n : Nat} (hn : n < W) :
     BinOp.eval .sar 256 b (BinOp.eval .sar 256 a n) = BinOp.eval .sar 256 (min (a + b) 255) n := by
@@ -177,14 +197,28 @@ theorem word_lt_of_fits {structs : List (String × List Ty)} {ty : Ty} {xv : H.V
   | cref g ty p => simp [H.Val.isScalar] at hs
 
 /-- The declared values of the environment that are words have a word below `2 ^ 256`. -/
-def WordsLt (D : List Nat) (e : HEnv) : Prop :=
-  ∀ x xv, x ∈ D → e[x]? = some xv → xv.isScalar = true → xv.bits = 256 → ∀ st : H.State, st.word xv < W
+def WordsLt (D : List (Nat × Ty)) (e : HEnv) : Prop :=
+  ∀ x ty xv, (x, ty) ∈ D → e[x]? = some xv → xv.isScalar = true → xv.bits = 256 → ∀ st : H.State, st.word xv < W
 
-theorem wordsLt_of_fits {c : H.Ctx} {f : HFunc} {D : List Nat} (hD : ∀ x ∈ D, ∃ ty, (x, ty) ∈ Cfg.declsOf f) {e : HEnv}
-    (hf : EnvFits c.structs f e) : WordsLt D e := by
-  intro x xv hx hxe hs hb st
-  obtain ⟨ty, hty⟩ := hD x hx
+theorem wordsLt_of_fits {c : H.Ctx} {f : HFunc} {e : HEnv} (hf : EnvFits c.structs f e) : WordsLt (Cfg.declsOf f) e := by
+  intro x ty xv hty hxe hs hb st
   exact word_lt_of_fits st hs hb (hf x ty xv hty hxe)
+
+/-- The values declared `i256` of the environment that are scalars are of 256 bits. -/
+def Bits256 (D : List (Nat × Ty)) (e : HEnv) : Prop :=
+  ∀ x xv, (x, Ty.int 256) ∈ D → e[x]? = some xv → xv.isScalar = true → xv.bits = 256
+
+theorem bits256_of_fits {c : H.Ctx} {f : HFunc} {e : HEnv} (hf : EnvFits c.structs f e) : Bits256 (Cfg.declsOf f) e := by
+  intro x xv hx hxe hs
+  have hfit := hf x (Ty.int 256) xv hx hxe
+  cases xv with
+  | int bits n =>
+    rw [H.Val.fitsIn_eq_fits_of_scalar hs] at hfit
+    simp [H.Val.fits] at hfit
+    simp [H.Val.bits, hfit.1]
+  | ptr b o => rfl
+  | agg fs => simp [H.Val.isScalar] at hs
+  | cref g ty p => simp [H.Val.isScalar] at hs
 
 /-! ## The operations on words, on a pointer or an integer operand -/
 
@@ -272,14 +306,91 @@ theorem stepInst_bin_not_ub {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.St
       cases y.isScalar <;> simp
       cases H.binVal st op x' y <;> simp
 
+theorem stepInst_isZero_ok {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st₁ : H.State} {a : Operand}
+    {vals : List H.Val} :
+    H.stepInst c I e st (.base (.isZero a)) = .ok vals st₁ ↔
+      ∃ x, H.evalOp e a = some x ∧ x.isScalar = true ∧
+        vals = [.int 1 (if st.word x == 0 then 1 else 0)] ∧ st₁ = st := by
+  simp only [H.stepInst]
+  cases ha : H.evalOp e a with
+  | none => simp
+  | some x =>
+    cases hx : x.isScalar with
+    | false => simp [hx]
+    | true =>
+      simp [hx]
+      constructor <;> rintro ⟨h1, h2⟩ <;> exact ⟨h1.symm, h2.symm⟩
+
+theorem stepInst_cmp_ok {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st₁ : H.State} {cop : CmpOp} {a b : Operand}
+    {vals : List H.Val} :
+    H.stepInst c I e st (.base (.cmp cop a b)) = .ok vals st₁ ↔
+      ∃ x y, H.evalOp e a = some x ∧ x.isScalar = true ∧ H.evalOp e b = some y ∧ y.isScalar = true ∧
+        x.bits = y.bits ∧
+        vals = [.int 1 (if cop.eval x.bits (st.word x) (st.word y) then 1 else 0)] ∧ st₁ = st := by
+  simp only [H.stepInst]
+  cases ha : H.evalOp e a with
+  | none => simp
+  | some x =>
+    cases hx : x.isScalar with
+    | false => simp [hx]
+    | true =>
+      cases hb : H.evalOp e b with
+      | none => simp [hx]
+      | some y =>
+        cases hy : y.isScalar with
+        | false => simp [hx, hy]
+        | true =>
+          by_cases hbits : x.bits = y.bits
+          · simp [hx, hy, hbits]
+            constructor <;> rintro ⟨h1, h2⟩ <;> exact ⟨h1.symm, h2.symm⟩
+          · simp [hx, hy, hbits]
+
+theorem stepInst_isZero_not_exit {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.State} {a : Operand}
+    {x : Exit World} : H.stepInst c I e st (.base (.isZero a)) ≠ .exit x := by
+  simp only [H.stepInst]
+  cases H.evalOp e a <;> simp
+  next x' => cases x'.isScalar <;> simp
+
+theorem stepInst_isZero_not_ub {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.State} {a : Operand} :
+    H.stepInst c I e st (.base (.isZero a)) ≠ .ub := by
+  simp only [H.stepInst]
+  cases H.evalOp e a <;> simp
+  next x' => cases x'.isScalar <;> simp
+
+/-- An instruction the rewrites produce: a binary operation or `is_zero`.  It gives values or is stuck. -/
+def Pure (i : HInst) : Prop := (∃ op a b, i = .base (.bin op a b)) ∨ ∃ a, i = .base (.isZero a)
+
+theorem pure_ok {c : H.Ctx} {I : ExecutionEnv} {i : HInst} (hp : Pure i) {ds : List (Nat × Ty)} {e : HEnv}
+    {st st₁ : H.State} {vs : List H.Val} (hs : HStep c I e st ⟨ds, i⟩ (.ok vs st₁)) :
+    H.stepInst c I e st i = .ok vs st₁ := by
+  rcases hp with ⟨op, a, b, rfl⟩ | ⟨a, rfl⟩ <;>
+  (cases hs with
+    | ok hi => exact hi
+    | alloca hs' _ _ _ => cases hs'
+    | objAlloc hs' _ _ _ => cases hs'
+    | malloc hs' _ _ _ _ _ => cases hs')
+
+theorem pure_halt {c : H.Ctx} {I : ExecutionEnv} {i : HInst} (hp : Pure i) {ds : List (Nat × Ty)} {e : HEnv}
+    {st : H.State} {x : H.Outcome} (hs : HStep c I e st ⟨ds, i⟩ (.halt x)) : False := by
+  rcases hp with ⟨op, a, b, rfl⟩ | ⟨a, rfl⟩
+  · cases hs with
+    | exit hi => exact stepInst_bin_not_exit hi
+    | ub hi => exact stepInst_bin_not_ub hi
+    | exhausted hs' _ _ _ => cases hs'
+  · cases hs with
+    | exit hi => exact stepInst_isZero_not_exit hi
+    | ub hi => exact stepInst_isZero_not_ub hi
+    | exhausted hs' _ _ _ => cases hs'
+
 /-! ## The rewrites -/
 
 /-- What a statement just before this one has left in the environment and the state: a `shr` or `shl` of an immediate by a
     value gave its result, which is bound, and running it again gives it. -/
 def PrevFact (prev : Option HStmt) (e : HEnv) (st : H.State) : Prop :=
-  ∀ (op : BinOp) (k x t : Nat) (ty : Ty), prev = some ⟨[(t, ty)], .base (.bin op (.imm 256 k) (.var x))⟩ →
-    (op = .shr ∨ op = .shl ∨ op = .sar) → x ≠ t →
-    ∃ xv w, e[x]? = some xv ∧ xv.isScalar = true ∧ e[t]? = some w ∧ H.binVal st op (.int 256 k) xv = some w
+  ∀ (op : BinOp) (k : Nat) (xo : Operand) (t : Nat) (ty : Ty),
+    prev = some ⟨[(t, ty)], .base (.bin op (.imm 256 k) xo)⟩ →
+    (op = .shr ∨ op = .shl ∨ op = .sar) → (∀ x, xo = .var x → x ≠ t) →
+    ∃ xv w, H.evalOp e xo = some xv ∧ xv.isScalar = true ∧ e[t]? = some w ∧ H.binVal st op (.int 256 k) xv = some w
 
 /-- The exponent `j < 256` with `2 ^ j = c`, if there is one. -/
 def pow2? (c : Nat) : Option Nat := (List.range 256).find? fun j => 2 ^ j == c
@@ -316,20 +427,31 @@ def byteRw (t : Nat) (p : HStmt) : Option HInst :=
     else none
   | _ => none
 
+/-- The operand is not the value `t`. -/
+def notVar (xo : Operand) (t : Nat) : Bool :=
+  match xo with
+  | .var x => x != t
+  | .imm _ _ => true
+
+theorem notVar_iff {xo : Operand} {t : Nat} : notVar xo t = true ↔ ∀ x, xo = .var x → x ≠ t := by
+  cases xo with
+  | var y => simp [notVar]
+  | imm n m => simp [notVar]
+
 /-- `t = shl k x` before `v = sar k t`: the sign extension from byte `(248 - k) / 8`. -/
 def sextRw (k' t : Nat) (p : HStmt) : Option HInst :=
   match binOf? p with
-  | some (t', _, .shl, .imm w k, .var x) =>
-    if t' == t && w == 256 && x != t && k == k' && k % 8 == 0 && 8 ≤ k && k ≤ 248 then
-      some (.base (.bin .evmSignExtend (.imm 256 ((248 - k) / 8)) (.var x)))
+  | some (t', _, .shl, .imm w k, xo) =>
+    if t' == t && w == 256 && notVar xo t && k == k' && k % 8 == 0 && 8 ≤ k && k ≤ 248 then
+      some (.base (.bin .evmSignExtend (.imm 256 ((248 - k) / 8)) xo))
     else none
   | _ => none
 
 /-- `t = sar a x` before `v = sar b t`: `sar (min (a + b) 255) x`, `x` a declared value. -/
-def sarRw (D : List Nat) (b t : Nat) (p : HStmt) : Option HInst :=
+def sarRw (D : List (Nat × Ty)) (b t : Nat) (p : HStmt) : Option HInst :=
   match binOf? p with
   | some (t', _, .sar, .imm w a, .var x) =>
-    if t' == t && w == 256 && x != t && decide (a < 256) && decide (b < 256) && D.contains x then
+    if t' == t && w == 256 && x != t && decide (a < 256) && decide (b < 256) && D.any (·.1 == x) then
       some (.base (.bin .sar (.imm 256 (min (a + b) 255)) (.var x)))
     else none
   | _ => none
@@ -343,12 +465,41 @@ def shrRw (b t : Nat) (p : HStmt) : Option HInst :=
     else none
   | _ => none
 
+/-- `v = shr 248 x` of a declared value (its word is below `2 ^ 256`, `WordsLt`): `evm_byte 0 x`. -/
+def byte0Rw (D : List (Nat × Ty)) (b x : Nat) : Option HInst :=
+  if b == 248 && D.any (·.1 == x) then some (.base (.bin .evmByte (.imm 256 0) (.var x))) else none
+
 /-- A multiplication by `2 ^ j`. -/
 def mulRw (x c : Nat) : Option HInst :=
   (pow2? c).map fun j => .base (.bin .shl (.imm 256 j) (.var x))
 
+/-- A statement `v = cmp a b`. -/
+def cmpOf? (s : HStmt) : Option (Nat × Ty × CmpOp × Operand × Operand) :=
+  match s.dsts, s.inst with
+  | [(v, ty)], .base (.cmp op a b) => some (v, ty, op, a, b)
+  | _, _ => none
+
+theorem cmpOf?_eq {s : HStmt} {v : Nat} {ty : Ty} {op : CmpOp} {a b : Operand}
+    (h : cmpOf? s = some (v, ty, op, a, b)) : s = ⟨[(v, ty)], .base (.cmp op a b)⟩ := by
+  rcases s with ⟨ds, i⟩
+  rcases ds with _ | ⟨⟨v', ty'⟩, _ | ⟨d₂, ds⟩⟩ <;> try (simp [cmpOf?] at h; done)
+  cases i with
+  | base b' =>
+    cases b' <;> try (simp [cmpOf?] at h; done)
+    simp only [cmpOf?, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := h
+    rfl
+  | _ => simp [cmpOf?] at h
+
+/-- `v = eq x 0` of a value declared `i256` (so of 256 bits: `eq` is stuck on any other width, `is_zero` is not): `is_zero x`. -/
+def eqzRw (D : List (Nat × Ty)) (s : HStmt) : Option HInst :=
+  match cmpOf? s with
+  | some (_, _, .eq, .var x, .imm w c) =>
+    if w == 256 && c == 0 && decide ((x, Ty.int 256) ∈ D) then some (.base (.isZero (.var x))) else none
+  | _ => none
+
 /-- The instruction the statement `s` is rewritten to, given the statement `prev` before it. -/
-def rewriteInst (D : List Nat) (prev : Option HStmt) (s : HStmt) : Option HInst :=
+def rewriteBin (D : List (Nat × Ty)) (prev : Option HStmt) (s : HStmt) : Option HInst :=
   match binOf? s with
   | some (_, _, .and, .var t, .imm w c) => if w == 256 && c == 255 then prev.bind (byteRw t) else none
   | some (_, _, .sar, .imm w k, .var t) =>
@@ -357,45 +508,48 @@ def rewriteInst (D : List Nat) (prev : Option HStmt) (s : HStmt) : Option HInst 
       | some i => some i
       | none => prev.bind (sarRw D k t)
     else none
-  | some (_, _, .shr, .imm w b, .var t) => if w == 256 then prev.bind (shrRw b t) else none
+  | some (_, _, .shr, .imm w b, .var t) =>
+    if w == 256 then
+      match prev.bind (shrRw b t) with
+      | some i => some i
+      | none => byte0Rw D b t
+    else none
   | some (_, _, .mul, .var x, .imm w c) => if w == 256 then mulRw x c else none
   | some (_, _, .mul, .imm w c, .var x) => if w == 256 then mulRw x c else none
   | _ => none
 
+def rewriteInst (D : List (Nat × Ty)) (prev : Option HStmt) (s : HStmt) : Option HInst :=
+  match rewriteBin D prev s with
+  | some i => some i
+  | none => eqzRw D s
+
 /-- The statements of a block with each rewrite applied, `prev` the original statement before the first. -/
-def rwGo (D : List Nat) : Option HStmt → List HStmt → List HStmt
+def rwGo (D : List (Nat × Ty)) : Option HStmt → List HStmt → List HStmt
   | _, [] => []
   | prev, s :: rest =>
     (match rewriteInst D prev s with
       | some i' => (⟨s.dsts, i'⟩ : HStmt)
       | none => s) :: rwGo D (some s) rest
 
-def rwBlock (D : List Nat) (b : HBlock) : HBlock := { b with body := rwGo D none b.body }
-
-/-- The values the function declares. -/
-def declIds (f : HFunc) : List Nat := (Cfg.declsOf f).map (·.1)
-
-theorem declIds_mem {f : HFunc} : ∀ x ∈ declIds f, ∃ ty, (x, ty) ∈ Cfg.declsOf f := by
-  intro x hx
-  obtain ⟨⟨y, ty⟩, hm, rfl⟩ := List.mem_map.mp hx
-  exact ⟨ty, hm⟩
+def rwBlock (D : List (Nat × Ty)) (b : HBlock) : HBlock := { b with body := rwGo D none b.body }
 
 /-- `f` with each statement rewritten by its predecessor's. -/
-def rwFunc (f : HFunc) : HFunc := { f with blocks := f.blocks.map (rwBlock (declIds f)) }
+def rwFunc (f : HFunc) : HFunc := { f with blocks := f.blocks.map (rwBlock (Cfg.declsOf f)) }
 
 /-! ## The rewrites are sound -/
 
 /-- The rewrites, as relations: the statement before, the statement, and the instruction it becomes. -/
-inductive Rw (D : List Nat) : Option HStmt → HStmt → HInst → Prop
+inductive Rw (D : List (Nat × Ty)) : Option HStmt → HStmt → HInst → Prop
   | byte {v t k x : Nat} {ty ty' : Ty} (hx : x ≠ t) (hk : k % 8 = 0) (hk' : k ≤ 248) :
       Rw D (some ⟨[(t, ty')], .base (.bin .shr (.imm 256 k) (.var x))⟩)
         ⟨[(v, ty)], .base (.bin .and (.var t) (.imm 256 255))⟩
         (.base (.bin .evmByte (.imm 256 ((248 - k) / 8)) (.var x)))
-  | sext {v t k x : Nat} {ty ty' : Ty} (hx : x ≠ t) (hk : k % 8 = 0) (hk1 : 8 ≤ k) (hk2 : k ≤ 248) :
-      Rw D (some ⟨[(t, ty')], .base (.bin .shl (.imm 256 k) (.var x))⟩)
+  | sext {v t k : Nat} {xo : Operand} {ty ty' : Ty} (hx : ∀ x, xo = .var x → x ≠ t) (hk : k % 8 = 0) (hk1 : 8 ≤ k)
+      (hk2 : k ≤ 248) :
+      Rw D (some ⟨[(t, ty')], .base (.bin .shl (.imm 256 k) xo)⟩)
         ⟨[(v, ty)], .base (.bin .sar (.imm 256 k) (.var t))⟩
-        (.base (.bin .evmSignExtend (.imm 256 ((248 - k) / 8)) (.var x)))
-  | sarsar {v t a b x : Nat} {ty ty' : Ty} (hx : x ≠ t) (ha : a < 256) (hb : b < 256) (hd : x ∈ D) :
+        (.base (.bin .evmSignExtend (.imm 256 ((248 - k) / 8)) xo))
+  | sarsar {v t a b x : Nat} {ty ty' : Ty} (hx : x ≠ t) (ha : a < 256) (hb : b < 256) (hd : ∃ ty'', (x, ty'') ∈ D) :
       Rw D (some ⟨[(t, ty')], .base (.bin .sar (.imm 256 a) (.var x))⟩)
         ⟨[(v, ty)], .base (.bin .sar (.imm 256 b) (.var t))⟩
         (.base (.bin .sar (.imm 256 (min (a + b) 255)) (.var x)))
@@ -403,10 +557,17 @@ inductive Rw (D : List Nat) : Option HStmt → HStmt → HInst → Prop
       Rw D (some ⟨[(t, ty')], .base (.bin .shr (.imm 256 a) (.var x))⟩)
         ⟨[(v, ty)], .base (.bin .shr (.imm 256 b) (.var t))⟩
         (.base (.bin .shr (.imm 256 (a + b)) (.var x)))
+  | byte0 {prev : Option HStmt} {v x : Nat} {ty : Ty} (hd : ∃ ty', (x, ty') ∈ D) :
+      Rw D prev ⟨[(v, ty)], .base (.bin .shr (.imm 256 248) (.var x))⟩ (.base (.bin .evmByte (.imm 256 0) (.var x)))
+  | eqz {prev : Option HStmt} {v x : Nat} {ty : Ty} (hd : (x, Ty.int 256) ∈ D) :
+      Rw D prev ⟨[(v, ty)], .base (.cmp .eq (.var x) (.imm 256 0))⟩ (.base (.isZero (.var x)))
   | mulR {prev : Option HStmt} {v x c j : Nat} {ty : Ty} (hj : pow2? c = some j) :
       Rw D prev ⟨[(v, ty)], .base (.bin .mul (.var x) (.imm 256 c))⟩ (.base (.bin .shl (.imm 256 j) (.var x)))
   | mulL {prev : Option HStmt} {v x c j : Nat} {ty : Ty} (hj : pow2? c = some j) :
       Rw D prev ⟨[(v, ty)], .base (.bin .mul (.imm 256 c) (.var x))⟩ (.base (.bin .shl (.imm 256 j) (.var x)))
+
+theorem Rw.pure {D : List (Nat × Ty)} {prev : Option HStmt} {s : HStmt} {i' : HInst} (h : Rw D prev s i') : Pure i' := by
+  cases h <;> first | exact Or.inl ⟨_, _, _, rfl⟩ | exact Or.inr ⟨_, rfl⟩
 
 theorem byteRw_spec {t : Nat} {p : HStmt} {i' : HInst} (h : byteRw t p = some i') :
     ∃ (ty' : Ty) (k x : Nat), p = ⟨[(t, ty')], .base (.bin .shr (.imm 256 k) (.var x))⟩ ∧ x ≠ t ∧ k % 8 = 0 ∧
@@ -432,8 +593,9 @@ theorem byteRw_spec {t : Nat} {p : HStmt} {i' : HInst} (h : byteRw t p = some i'
         cases h
 
 theorem sextRw_spec {k' t : Nat} {p : HStmt} {i' : HInst} (h : sextRw k' t p = some i') :
-    ∃ (ty' : Ty) (k x : Nat), p = ⟨[(t, ty')], .base (.bin .shl (.imm 256 k) (.var x))⟩ ∧ x ≠ t ∧ k = k' ∧
-      k % 8 = 0 ∧ 8 ≤ k ∧ k ≤ 248 ∧ i' = .base (.bin .evmSignExtend (.imm 256 ((248 - k) / 8)) (.var x)) := by
+    ∃ (ty' : Ty) (k : Nat) (xo : Operand), p = ⟨[(t, ty')], .base (.bin .shl (.imm 256 k) xo)⟩ ∧
+      (∀ x, xo = .var x → x ≠ t) ∧ k = k' ∧ k % 8 = 0 ∧ 8 ≤ k ∧ k ≤ 248 ∧
+      i' = .base (.bin .evmSignExtend (.imm 256 ((248 - k) / 8)) xo) := by
   unfold sextRw at h
   cases hb : binOf? p with
   | none => simp [hb] at h
@@ -442,21 +604,20 @@ theorem sextRw_spec {k' t : Nat} {p : HStmt} {i' : HInst} (h : sextRw k' t p = s
     rw [hb] at h
     cases op <;> try (simp at h; done)
     cases a <;> try (simp at h; done)
-    cases b <;> try (simp at h; done)
-    next w k x =>
+    next w k =>
       dsimp only at h
-      by_cases hc : (t' == t && w == 256 && x != t && k == k' && k % 8 == 0 && decide (8 ≤ k) && decide (k ≤ 248)) = true
+      by_cases hc : (t' == t && w == 256 && notVar b t && k == k' && k % 8 == 0 && decide (8 ≤ k) && decide (k ≤ 248)) = true
       · rw [if_pos hc] at h
-        simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq, decide_eq_true_eq] at hc
+        simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
         obtain ⟨⟨⟨⟨⟨⟨ht, hw⟩, hx⟩, hkk⟩, hk⟩, hk1⟩, hk2⟩ := hc
         subst ht hw
-        exact ⟨ty', k, x, binOf?_eq hb, hx, hkk, hk, hk1, hk2, (Option.some.inj h).symm⟩
+        exact ⟨ty', k, b, binOf?_eq hb, notVar_iff.mp hx, hkk, hk, hk1, hk2, (Option.some.inj h).symm⟩
       · rw [if_neg hc] at h
         cases h
 
-theorem sarRw_spec {D : List Nat} {b t : Nat} {p : HStmt} {i' : HInst} (h : sarRw D b t p = some i') :
+theorem sarRw_spec {D : List (Nat × Ty)} {b t : Nat} {p : HStmt} {i' : HInst} (h : sarRw D b t p = some i') :
     ∃ (ty' : Ty) (a x : Nat), p = ⟨[(t, ty')], .base (.bin .sar (.imm 256 a) (.var x))⟩ ∧ x ≠ t ∧ a < 256 ∧ b < 256 ∧
-      x ∈ D ∧ i' = .base (.bin .sar (.imm 256 (min (a + b) 255)) (.var x)) := by
+      (∃ ty'', (x, ty'') ∈ D) ∧ i' = .base (.bin .sar (.imm 256 (min (a + b) 255)) (.var x)) := by
   unfold sarRw at h
   cases hb : binOf? p with
   | none => simp [hb] at h
@@ -468,12 +629,14 @@ theorem sarRw_spec {D : List Nat} {b t : Nat} {p : HStmt} {i' : HInst} (h : sarR
     cases a₂ <;> try (simp at h; done)
     next w a x =>
       dsimp only at h
-      by_cases hc : (t' == t && w == 256 && x != t && decide (a < 256) && decide (b < 256) && D.contains x) = true
+      by_cases hc : (t' == t && w == 256 && x != t && decide (a < 256) && decide (b < 256) && D.any (·.1 == x)) = true
       · rw [if_pos hc] at h
-        simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq, decide_eq_true_eq, List.contains_iff_mem] at hc
+        simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq, decide_eq_true_eq] at hc
         obtain ⟨⟨⟨⟨⟨ht, hw⟩, hx⟩, ha⟩, hb'⟩, hd⟩ := hc
         subst ht hw
-        exact ⟨ty', a, x, binOf?_eq hb, hx, ha, hb', hd, (Option.some.inj h).symm⟩
+        obtain ⟨⟨y, ty''⟩, hm, hy⟩ := List.any_eq_true.mp hd
+        simp only [beq_iff_eq] at hy
+        exact ⟨ty', a, x, binOf?_eq hb, hx, ha, hb', ⟨ty'', hy ▸ hm⟩, (Option.some.inj h).symm⟩
       · rw [if_neg hc] at h
         cases h
 
@@ -500,6 +663,19 @@ theorem shrRw_spec {b t : Nat} {p : HStmt} {i' : HInst} (h : shrRw b t p = some 
       · rw [if_neg hc] at h
         cases h
 
+theorem byte0Rw_spec {D : List (Nat × Ty)} {b x : Nat} {i' : HInst} (h : byte0Rw D b x = some i') :
+    b = 248 ∧ (∃ ty', (x, ty') ∈ D) ∧ i' = .base (.bin .evmByte (.imm 256 0) (.var x)) := by
+  unfold byte0Rw at h
+  by_cases hc : (b == 248 && D.any (·.1 == x)) = true
+  · rw [if_pos hc] at h
+    simp only [Bool.and_eq_true, beq_iff_eq] at hc
+    obtain ⟨hb, hd⟩ := hc
+    obtain ⟨⟨y, ty''⟩, hm, hy⟩ := List.any_eq_true.mp hd
+    simp only [beq_iff_eq] at hy
+    exact ⟨hb, ⟨ty'', hy ▸ hm⟩, (Option.some.inj h).symm⟩
+  · rw [if_neg hc] at h
+    cases h
+
 theorem mulRw_spec {x c : Nat} {i' : HInst} (h : mulRw x c = some i') : ∃ j, pow2? c = some j ∧
     i' = .base (.bin .shl (.imm 256 j) (.var x)) := by
   unfold mulRw at h
@@ -509,9 +685,9 @@ theorem mulRw_spec {x c : Nat} {i' : HInst} (h : mulRw x c = some i') : ∃ j, p
     simp only [hp, Option.map_some, Option.some.injEq] at h
     exact ⟨j, rfl, h.symm⟩
 
-theorem rewriteInst_rw {D : List Nat} {prev : Option HStmt} {s : HStmt} {i' : HInst}
-    (h : rewriteInst D prev s = some i') : Rw D prev s i' := by
-  unfold rewriteInst at h
+theorem rewriteBin_rw {D : List (Nat × Ty)} {prev : Option HStmt} {s : HStmt} {i' : HInst}
+    (h : rewriteBin D prev s = some i') : Rw D prev s i' := by
+  unfold rewriteBin at h
   cases hb : binOf? s with
   | none => simp [hb] at h
   | some r =>
@@ -580,7 +756,7 @@ theorem rewriteInst_rw {D : List Nat} {prev : Option HStmt} {s : HStmt} {i' : HI
               | some i =>
                 simp only [Option.bind_some, hs, Option.some.injEq] at h
                 subst h
-                obtain ⟨ty', k', x, rfl, hx, rfl, hk, hk1, hk2, rfl⟩ := sextRw_spec hs
+                obtain ⟨ty', k', xo, rfl, hx, rfl, hk, hk1, hk2, rfl⟩ := sextRw_spec hs
                 exact .sext hx hk hk1 hk2
               | none =>
                 simp only [Option.bind_some, hs] at h
@@ -598,26 +774,71 @@ theorem rewriteInst_rw {D : List Nat} {prev : Option HStmt} {s : HStmt} {i' : HI
           · rw [if_pos hc] at h
             simp only [beq_iff_eq] at hc
             subst hc
-            cases prev with
-            | none => simp at h
-            | some p =>
-              obtain ⟨ty', a, x, rfl, hx, hab, rfl⟩ := shrRw_spec (by simpa using h)
+            cases hs : prev.bind (shrRw k t) with
+            | some i =>
+              simp only [hs, Option.some.injEq] at h
+              subst h
+              obtain ⟨p, hp, hsp⟩ := Option.bind_eq_some_iff.mp hs
+              subst hp
+              obtain ⟨ty', a, x, rfl, hx, hab, rfl⟩ := shrRw_spec hsp
               exact .shrshr hx hab
+            | none =>
+              simp only [hs] at h
+              obtain ⟨rfl, hd, rfl⟩ := byte0Rw_spec h
+              exact .byte0 hd
           · rw [if_neg hc] at h
             cases h
+
+theorem eqzRw_spec {D : List (Nat × Ty)} {s : HStmt} {i' : HInst} (h : eqzRw D s = some i') :
+    ∃ (v x : Nat) (ty : Ty), s = ⟨[(v, ty)], .base (.cmp .eq (.var x) (.imm 256 0))⟩ ∧ (x, Ty.int 256) ∈ D ∧
+      i' = .base (.isZero (.var x)) := by
+  unfold eqzRw at h
+  cases hb : cmpOf? s with
+  | none => simp [hb] at h
+  | some r =>
+    obtain ⟨v, ty, op, a, b⟩ := r
+    rw [hb] at h
+    cases op <;> try (simp at h; done)
+    cases a <;> try (simp at h; done)
+    cases b <;> try (simp at h; done)
+    next x w c =>
+      dsimp only at h
+      by_cases hc : (w == 256 && c == 0 && decide ((x, Ty.int 256) ∈ D)) = true
+      · rw [if_pos hc] at h
+        simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
+        obtain ⟨⟨hw, hc0⟩, hd⟩ := hc
+        subst hw hc0
+        exact ⟨v, x, ty, cmpOf?_eq hb, hd, (Option.some.inj h).symm⟩
+      · rw [if_neg hc] at h
+        cases h
+
+theorem rewriteInst_rw {D : List (Nat × Ty)} {prev : Option HStmt} {s : HStmt} {i' : HInst}
+    (h : rewriteInst D prev s = some i') : Rw D prev s i' := by
+  unfold rewriteInst at h
+  cases hb : rewriteBin D prev s with
+  | some i =>
+    rw [hb] at h
+    cases h
+    exact rewriteBin_rw hb
+  | none =>
+    rw [hb] at h
+    obtain ⟨v, x, ty, rfl, hd, rfl⟩ := eqzRw_spec h
+    exact .eqz hd
 
 theorem binVal_int {st : H.State} {op : BinOp} (hop : op.generic = false) (bits a b : Nat) :
     H.binVal st op (.int bits a) (.int bits b) = some (.int bits (op.eval bits a b)) := by
   simp [H.binVal, hop, H.Val.bits]
 
 /-- The values a rewritten instruction gives, from the environment and the state its predecessor left, are the original's. -/
-theorem rewrite_ok {c : H.Ctx} {I : ExecutionEnv} {D : List Nat} {prev : Option HStmt} {s : HStmt} {i' : HInst}
-    (h : Rw D prev s i') {e : HEnv} {st : H.State} (hp : PrevFact prev e st) (hl : WordsLt D e) {vals : List H.Val}
+theorem rewrite_ok {c : H.Ctx} {I : ExecutionEnv} {D : List (Nat × Ty)} {prev : Option HStmt} {s : HStmt} {i' : HInst}
+    (h : Rw D prev s i') {e : HEnv} {st : H.State} (hp : PrevFact prev e st) (hl : WordsLt D e) (hb6 : Bits256 D e)
+    {vals : List H.Val}
     {st₁ : H.State}
     (hi : H.stepInst c I e st i' = .ok vals st₁) : H.stepInst c I e st s.inst = .ok vals st₁ := by
   cases h with
   | @byte v t k x ty ty' hx hk hk' =>
-    obtain ⟨xv, w, hxe, hxs, hte, hw⟩ := hp _ _ _ _ _ rfl (Or.inl rfl) hx
+    obtain ⟨xv, w, hxe, hxs, hte, hw⟩ := hp _ _ _ _ _ rfl (Or.inl rfl) (fun y hy => by cases hy; exact hx)
+    have hxe : e[x]? = some xv := hxe
     obtain ⟨a, y, v, ha, has, hy, hys, hv, rfl, rfl⟩ := stepInst_bin_ok.mp hi
     simp only [H.evalOp, Option.some.injEq] at ha hy
     subst ha
@@ -640,10 +861,10 @@ theorem rewrite_ok {c : H.Ctx} {I : ExecutionEnv} {D : List Nat} {prev : Option 
       have := byte_pair (i := (248 - k) / 8) (st₁.word xv) (by omega)
       rw [h31] at this
       exact this
-  | @sext v t k x ty ty' hx hk hk1 hk2 =>
+  | @sext v t k xo ty ty' hx hk hk1 hk2 =>
     obtain ⟨xv, w, hxe, hxs, hte, hw⟩ := hp _ _ _ _ _ rfl (Or.inr (Or.inl rfl)) hx
     obtain ⟨a, y, v, ha, has, hy, hys, hv, rfl, rfl⟩ := stepInst_bin_ok.mp hi
-    simp only [H.evalOp, Option.some.injEq] at ha hy
+    simp only [H.evalOp, Option.some.injEq] at ha
     subst ha
     rw [hxe] at hy
     cases hy
@@ -666,7 +887,8 @@ theorem rewrite_ok {c : H.Ctx} {I : ExecutionEnv} {D : List Nat} {prev : Option 
       rw [h1] at this
       exact this
   | @sarsar v t a b x ty ty' hx ha hb hd =>
-    obtain ⟨xv, w, hxe, hxs, hte, hw⟩ := hp _ _ _ _ _ rfl (Or.inr (Or.inr rfl)) hx
+    obtain ⟨xv, w, hxe, hxs, hte, hw⟩ := hp _ _ _ _ _ rfl (Or.inr (Or.inr rfl)) (fun y hy => by cases hy; exact hx)
+    have hxe : e[x]? = some xv := hxe
     obtain ⟨c', y, v', hc', hcs, hy, hys, hv, rfl, rfl⟩ := stepInst_bin_ok.mp hi
     simp only [H.evalOp, Option.some.injEq] at hc' hy
     subst hc'
@@ -676,7 +898,8 @@ theorem rewrite_ok {c : H.Ctx} {I : ExecutionEnv} {D : List Nat} {prev : Option 
       rw [binVal_L (Or.inr (Or.inr (Or.inl rfl))) hxs] at hw
       by_contra hb'
       simp [hb'] at hw
-    have hlt := hl x xv hd hxe hxs hbits st₁
+    obtain ⟨ty'', hd''⟩ := hd
+    have hlt := hl x ty'' xv hd'' hxe hxs hbits st₁
     rw [binVal_L (Or.inr (Or.inr (Or.inl rfl))) hxs, if_pos hbits] at hw
     rw [binVal_L (Or.inr (Or.inr (Or.inl rfl))) hxs, if_pos hbits] at hv
     have hw' := (Option.some.inj hw).symm
@@ -689,7 +912,8 @@ theorem rewrite_ok {c : H.Ctx} {I : ExecutionEnv} {D : List Nat} {prev : Option 
       congr 2
       exact sar_sar ha hb hlt
   | @shrshr v t a b x ty ty' hx hab =>
-    obtain ⟨xv, w, hxe, hxs, hte, hw⟩ := hp _ _ _ _ _ rfl (Or.inl rfl) hx
+    obtain ⟨xv, w, hxe, hxs, hte, hw⟩ := hp _ _ _ _ _ rfl (Or.inl rfl) (fun y hy => by cases hy; exact hx)
+    have hxe : e[x]? = some xv := hxe
     obtain ⟨c', y, v', hc', hcs, hy, hys, hv, rfl, rfl⟩ := stepInst_bin_ok.mp hi
     simp only [H.evalOp, Option.some.injEq] at hc' hy
     subst hc'
@@ -710,6 +934,32 @@ theorem rewrite_ok {c : H.Ctx} {I : ExecutionEnv} {D : List Nat} {prev : Option 
       simp only [H.Val.bits, H.State.word, H.Val.word, ↓reduceIte]
       congr 2
       exact shr_shr hab _
+  | @byte0 prev v x ty hd =>
+    obtain ⟨c', y, v', hc', hcs, hy, hys, hv, rfl, rfl⟩ := stepInst_bin_ok.mp hi
+    simp only [H.evalOp, Option.some.injEq] at hc'
+    subst hc'
+    have hbits : y.bits = 256 := by
+      rw [binVal_L (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl rfl))))) hys] at hv
+      by_contra hb'
+      simp [hb'] at hv
+    obtain ⟨ty'', hd''⟩ := hd
+    have hy' : e[x]? = some y := hy
+    have hlt := hl x ty'' y hd'' hy' hys hbits st₁
+    rw [binVal_L (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl rfl))))) hys, if_pos hbits] at hv
+    have hv' := (Option.some.inj hv).symm
+    refine stepInst_bin_ok.mpr ⟨.int 256 248, y, v', rfl, rfl, hy, hys, ?_, rfl, rfl⟩
+    rw [hv', binVal_L (Or.inl rfl) hys, if_pos hbits]
+    congr 2
+    exact shr_byte0 hlt
+  | @eqz prev v x ty hd =>
+    obtain ⟨xv, hxe, hxs, hvals, rfl⟩ := stepInst_isZero_ok.mp hi
+    simp only [H.evalOp] at hxe
+    have hbits := hb6 x xv hd hxe hxs
+    refine stepInst_cmp_ok.mpr ⟨xv, .int 256 0, ?_, hxs, rfl, rfl, ?_, ?_, rfl⟩
+    · simpa [H.evalOp] using hxe
+    · exact hbits
+    · rw [hvals]
+      simp [CmpOp.eval, H.State.word, H.Val.word]
   | @mulR prev v x c j ty hj =>
     obtain ⟨hj1, hj2⟩ := pow2?_spec hj
     obtain ⟨a, y, v, ha, has, hy, hys, hv, rfl, rfl⟩ := stepInst_bin_ok.mp hi
@@ -756,20 +1006,23 @@ theorem prevFact_none (e : HEnv) (st : H.State) : PrevFact none e st := by
 theorem prevFact_succ {c : H.Ctx} {I : ExecutionEnv} {s : HStmt} {e e₁ : HEnv} {st st₁ : H.State} {vs : List H.Val}
     (hs : HStep c I e st s (.ok vs st₁)) (hbv : H.bindVals c.structs e s.dsts vs = some e₁) :
     PrevFact (some s) e₁ st₁ := by
-  intro op k x t ty hsome hop hxt
-  have hs' : s = ⟨[(t, ty)], .base (.bin op (.imm 256 k) (.var x))⟩ := Option.some.inj hsome
+  intro op k xo t ty hsome hop hxt
+  have hs' : s = ⟨[(t, ty)], .base (.bin op (.imm 256 k) xo)⟩ := Option.some.inj hsome
   subst hs'
   cases hs with
   | ok hi =>
     obtain ⟨x', y, v, hx', hxs, hy, hys, hv, rfl, rfl⟩ := stepInst_bin_ok.mp hi
     simp only [H.evalOp, Option.some.injEq] at hx'
     subst hx'
-    simp only [H.evalOp] at hy
     have he₁ := DefFacts.bindVals_single (show H.bindVals c.structs e [(t, ty)] [v] = some e₁ from hbv)
     refine ⟨y, v, ?_, hys, ?_, hv⟩
     · rw [he₁]
-      rw [insert_get, if_neg hxt.symm]
-      exact hy
+      cases xo with
+      | imm n m => exact hy
+      | var x =>
+        simp only [H.evalOp] at hy ⊢
+        rw [insert_get, if_neg (hxt x rfl).symm]
+        exact hy
     · rw [he₁]; simp
   | alloca hs' _ _ _ => cases hs'
   | objAlloc hs' _ _ _ => cases hs'
@@ -779,50 +1032,40 @@ section sim
 
 variable {c : H.Ctx} {I : ExecutionEnv}
 
-theorem hstep_rw_ok {D : List Nat} {prev : Option HStmt} {s : HStmt} {i' : HInst} (h : Rw D prev s i') {e : HEnv}
-    {st : H.State} (hp : PrevFact prev e st) (hl : WordsLt D e) {vs : List H.Val} {st₁ : H.State}
-    (hs : HStep c I e st ⟨s.dsts, i'⟩ (.ok vs st₁)) : HStep c I e st s (.ok vs st₁) := by
-  obtain ⟨op, a, b, rfl⟩ : ∃ op a b, i' = .base (.bin op a b) := by cases h <;> exact ⟨_, _, _, rfl⟩
-  cases hs with
-  | ok hi => exact .ok (rewrite_ok h hp hl hi)
-  | alloca hs' _ _ _ => cases hs'
-  | objAlloc hs' _ _ _ => cases hs'
-  | malloc hs' _ _ _ _ _ => cases hs'
+theorem hstep_rw_ok {D : List (Nat × Ty)} {prev : Option HStmt} {s : HStmt} {i' : HInst} (h : Rw D prev s i') {e : HEnv}
+    {st : H.State} (hp : PrevFact prev e st) (hl : WordsLt D e) (hb6 : Bits256 D e) {vs : List H.Val} {st₁ : H.State}
+    (hs : HStep c I e st ⟨s.dsts, i'⟩ (.ok vs st₁)) : HStep c I e st s (.ok vs st₁) :=
+  .ok (rewrite_ok h hp hl hb6 (pure_ok h.pure hs))
 
-theorem hstep_rw_halt {D : List Nat} {prev : Option HStmt} {s : HStmt} {i' : HInst} (h : Rw D prev s i') {e : HEnv}
-    {st : H.State} {x : H.Outcome} (hs : HStep c I e st ⟨s.dsts, i'⟩ (.halt x)) : False := by
-  obtain ⟨op, a, b, rfl⟩ : ∃ op a b, i' = .base (.bin op a b) := by cases h <;> exact ⟨_, _, _, rfl⟩
-  cases hs with
-  | exit hi => exact stepInst_bin_not_exit hi
-  | ub hi => exact stepInst_bin_not_ub hi
-  | exhausted hs' _ _ _ => cases hs'
+theorem hstep_rw_halt {D : List (Nat × Ty)} {prev : Option HStmt} {s : HStmt} {i' : HInst} (h : Rw D prev s i') {e : HEnv}
+    {st : H.State} {x : H.Outcome} (hs : HStep c I e st ⟨s.dsts, i'⟩ (.halt x)) : False :=
+  pure_halt h.pure hs
 
 /-- The rewritten statements of a block of `f` run as the original, from a point where the predecessor's fact holds and the
     values fit their types (`EnvFits`, kept along the block). -/
 theorem rwGo_sim {C : CallRel (HLang c I)} {f : HFunc} (hn : DeclsNodup f) {b : HBlock} (hb : b ∈ f.blocks) :
     ∀ (l : List HStmt) (prev : Option HStmt) {e : HEnv} {st : H.State} {o : BOut H.Val H.State H.Outcome},
       (∀ s ∈ l, s ∈ b.body) → EnvFits c.structs f e → PrevFact prev e st →
-      ExecBodyO (HLang c I) C e (rwGo (declIds f) prev l) st o → ExecBodyO (HLang c I) C e l st o
+      ExecBodyO (HLang c I) C e (rwGo (Cfg.declsOf f) prev l) st o → ExecBodyO (HLang c I) C e l st o
   | [], prev, e, st, o, _, _, _, h => by simpa [rwGo] using h
   | s :: rest, prev, e, st, o, hss, hf, hp, h => by
     simp only [rwGo] at h
     have hrest : ∀ s' ∈ rest, s' ∈ b.body := fun s' hs' => hss s' (List.mem_cons_of_mem _ hs')
     have hdst : ∀ d ∈ s.dsts, d ∈ Cfg.declsOf f := fun d hd => Cfg.declsOf_dst hb (hss s (List.mem_cons_self ..)) hd
-    cases hr : rewriteInst (declIds f) prev s with
+    cases hr : rewriteInst (Cfg.declsOf f) prev s with
     | some i' =>
       simp only [hr] at h
       have hrw := rewriteInst_rw hr
-      have hl : WordsLt (declIds f) e := wordsLt_of_fits declIds_mem hf
+      have hl : WordsLt (Cfg.declsOf f) e := wordsLt_of_fits hf
+      have hb6 : Bits256 (Cfg.declsOf f) e := bits256_of_fits hf
       rcases S11a.execBody_full h with ⟨vs, st₁, e₁, hs, hbv, hrr⟩ | ⟨x, hs, rfl⟩ |
           ⟨g, as, vs, rs, st₁, e₁, hi, ha, hc, hbv, hrr⟩ | ⟨g, as, vs, x, hi, ha, hc, rfl⟩
-      · have hs₀ := hstep_rw_ok hrw hp hl hs
+      · have hs₀ := hstep_rw_ok hrw hp hl hb6 hs
         exact .step hs₀ hbv
           (rwGo_sim hn hb rest (some s) hrest (EnvFits.bindVals hn hdst hf hbv) (prevFact_succ hs₀ hbv) hrr)
       · exact (hstep_rw_halt hrw hs).elim
-      · obtain ⟨op, a, b, rfl⟩ : ∃ op a b, i' = .base (.bin op a b) := by cases hrw <;> exact ⟨_, _, _, rfl⟩
-        cases hi
-      · obtain ⟨op, a, b, rfl⟩ : ∃ op a b, i' = .base (.bin op a b) := by cases hrw <;> exact ⟨_, _, _, rfl⟩
-        cases hi
+      · rcases hrw.pure with ⟨op, a, b, rfl⟩ | ⟨a, rfl⟩ <;> cases hi
+      · rcases hrw.pure with ⟨op, a, b, rfl⟩ | ⟨a, rfl⟩ <;> cases hi
     | none =>
       simp only [hr] at h
       rcases S11a.execBody_full h with ⟨vs, st₁, e₁, hs, hbv, hrr⟩ | ⟨x, hs, rfl⟩ |
@@ -832,14 +1075,14 @@ theorem rwGo_sim {C : CallRel (HLang c I)} {f : HFunc} (hn : DeclsNodup f) {b : 
       · exact .halt hs
       · refine .call (hSyn_call.mpr hi) ha hc hbv
           (rwGo_sim hn hb rest (some s) hrest (EnvFits.bindVals hn hdst hf hbv) ?_ hrr)
-        intro op k x t ty hsome
-        have hs' : s = ⟨[(t, ty)], .base (.bin op (.imm 256 k) (.var x))⟩ := Option.some.inj hsome
+        intro op k xo t ty hsome
+        have hs' : s = ⟨[(t, ty)], .base (.bin op (.imm 256 k) xo)⟩ := Option.some.inj hsome
         subst hs'
         cases hi
       · exact .callHalt (hSyn_call.mpr hi) ha hc
 
 theorem block_rwFunc {f : HFunc} {id : Nat} {b' : HBlock} (h : hSyn.block? (rwFunc f) id = some b') :
-    ∃ b, hSyn.block? f id = some b ∧ b' = rwBlock (declIds f) b := by
+    ∃ b, hSyn.block? f id = some b ∧ b' = rwBlock (Cfg.declsOf f) b := by
   simp only [Syn.block?, hSyn, rwFunc] at h ⊢
   rw [List.find?_map] at h
   cases hf : f.blocks.find? (fun b => b.id == id) with
@@ -889,8 +1132,8 @@ theorem rwSim {f : HFunc} (hn : DeclsNodup f) (c : H.Ctx) (I : ExecutionEnv) :
   intro C C' hC ρ args' args st' st o' ha hs h
   obtain ⟨og, ⟨e, env, he, hp, hr⟩, hog⟩ := FuncSim.refl (fundH c I) (rwFunc f) C C' hC ρ args' args st' st
     o' ha hs h
-  have he' : (f.blocks.map (rwBlock (declIds f))).head? = some e := he
-  obtain ⟨b, hb, rfl⟩ : ∃ b, f.blocks.head? = some b ∧ e = rwBlock (declIds f) b := by
+  have he' : (f.blocks.map (rwBlock (Cfg.declsOf f))).head? = some e := he
+  obtain ⟨b, hb, rfl⟩ : ∃ b, f.blocks.head? = some b ∧ e = rwBlock (Cfg.declsOf f) b := by
     cases hf : f.blocks with
     | nil => simp [hf] at he'
     | cons b bs =>
