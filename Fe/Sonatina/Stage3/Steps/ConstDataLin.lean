@@ -330,11 +330,11 @@ theorem pure_run {e : HEnv} {s : HStmt} {rest : List HStmt} {st : H.State}
     (hcl : (∃ vals, H.stepInst c' I e st s.inst = .ok vals st) ∨ stuckI (H.stepInst c' I e st s.inst) = true)
     (hnc : ∀ g as, s.inst ≠ .base (.call g as)) (hna : ∀ ty, s.inst ≠ .base (.alloca ty))
     (hnm : ∀ a, s.inst ≠ .base (.malloc a)) (hno : ∀ ty, s.inst ≠ .objAlloc ty)
-    (hnos : ∀ ty o v, s.inst ≠ .objStoreV ty o v) (h : ExecBodyO (HLang c' I) C' e (s :: rest) st o') :
+    (h : ExecBodyO (HLang c' I) C' e (s :: rest) st o') :
     ∃ vals e₁, H.stepInst c' I e st s.inst = .ok vals st ∧ H.bindVals c'.structs e s.dsts vals = some e₁ ∧
       ExecBodyO (HLang c' I) C' e₁ rest st o' := by
   obtain ⟨vals, st₁, e₁, hi, hb, hr⟩ := exec_stmt_ok (c := c') (I := I) hnc hna hnm
-    (hcl.imp (fun ⟨v, h⟩ => ⟨v, st, h⟩) id) h hno hnos
+    (hcl.imp (fun ⟨v, h⟩ => ⟨v, st, h⟩) id) h hno
   rcases hcl with ⟨v, hv⟩ | hs
   · rw [hv] at hi
     cases hi
@@ -433,8 +433,7 @@ theorem absorb_run {e : HEnv} {blobs : List String} {params : List Nat} {lin : L
     ExecBodyO (HLang c' I) C' (e.insert d (.int 256 (l.val c' e))) rest st o' := by
   rcases addrStmt_spec hs with ⟨b, rfl, hb, rfl⟩ | ⟨a, b, rfl, hoa, hob, hl⟩ | ⟨c, b, rfl, hl⟩ | ⟨a, c, rfl, hl⟩ |
     ⟨k, a, rfl, hk, hl⟩ | ⟨a, rfl, rfl⟩
-  · obtain ⟨vals, e₁, hi, hbd, hr⟩ := pure_run (stepInst_symAddr_okstuck e st b) (by simp) (by simp) (by simp) (by simp)
-      (by simp) h
+  · obtain ⟨vals, e₁, hi, hbd, hr⟩ := pure_run (stepInst_symAddr_okstuck e st b) (by simp) (by simp) (by simp) (by simp) h
     obtain ⟨off, N, hsym, hlt⟩ := hblob b (List.contains_iff_mem.mp hb)
     have hv : vals = [.int 256 off] := by
       have := hi
@@ -449,8 +448,7 @@ theorem absorb_run {e : HEnv} {blobs : List String} {params : List Nat} {lin : L
     rw [this]
     exact hr
   · -- add
-    obtain ⟨vals, e₁, hi, hbd, hr⟩ := pure_run (stepInst_bin_okstuck e st .add a b) (by simp) (by simp) (by simp)
-      (by simp) (by simp) h
+    obtain ⟨vals, e₁, hi, hbd, hr⟩ := pure_run (stepInst_bin_okstuck e st .add a b) (by simp) (by simp) (by simp) (by simp) h
     obtain ⟨⟨va, hea⟩, ⟨vb, heb⟩⟩ := bin_bound hi
     obtain ⟨x, rfl, hx⟩ := operand256 hlin hfr hpar hoa hea
     obtain ⟨y, rfl, hy⟩ := operand256 hlin hfr hpar hob heb
@@ -470,7 +468,7 @@ theorem absorb_run {e : HEnv} {blobs : List String} {params : List Nat} {lin : L
   · -- mul, the immediate first
     have hsb : (linOf lin b).stable params = true := (stable_scale hl).mp hst
     obtain ⟨vals, e₁, hi, hbd, hr⟩ := pure_run (stepInst_bin_okstuck e st .mul (.imm 256 c) b) (by simp) (by simp)
-      (by simp) (by simp) (by simp) h
+      (by simp) (by simp) h
     obtain ⟨-, ⟨vb, heb⟩⟩ := bin_bound hi
     have hea : H.evalOp e (.imm 256 c) = some (.int 256 c) := rfl
     rcases operand_ok hlin hfr hpar hls hsb heb with ⟨y, rfl, hy⟩ | ⟨bb, n, hbb, rfl, -⟩
@@ -491,7 +489,7 @@ theorem absorb_run {e : HEnv} {blobs : List String} {params : List Nat} {lin : L
   · -- mul, the immediate last
     have hsa : (linOf lin a).stable params = true := (stable_scale hl).mp hst
     obtain ⟨vals, e₁, hi, hbd, hr⟩ := pure_run (stepInst_bin_okstuck e st .mul a (.imm 256 c)) (by simp) (by simp)
-      (by simp) (by simp) (by simp) h
+      (by simp) (by simp) h
     obtain ⟨⟨va, hea⟩, -⟩ := bin_bound hi
     have heb : H.evalOp e (.imm 256 c) = some (.int 256 c) := rfl
     rcases operand_ok hlin hfr hpar hls hsa hea with ⟨x, rfl, hx⟩ | ⟨bb, n, hbb, rfl, -⟩
@@ -512,7 +510,7 @@ theorem absorb_run {e : HEnv} {blobs : List String} {params : List Nat} {lin : L
   · -- shl, the amount first
     have hsa : (linOf lin a).stable params = true := (stable_scale hl).mp hst
     obtain ⟨vals, e₁, hi, hbd, hr⟩ := pure_run (stepInst_bin_okstuck e st .shl (.imm 256 k) a) (by simp) (by simp)
-      (by simp) (by simp) (by simp) h
+      (by simp) (by simp) h
     obtain ⟨-, ⟨vb, heb⟩⟩ := bin_bound hi
     have hea : H.evalOp e (.imm 256 k) = some (.int 256 k) := rfl
     rcases operand_ok hlin hfr hpar hls hsa heb with ⟨y, rfl, hy⟩ | ⟨bb, n, hbb, rfl, -⟩
@@ -532,7 +530,7 @@ theorem absorb_run {e : HEnv} {blobs : List String} {params : List Nat} {lin : L
     · simp [H.stepInst, hea, heb, H.binVal, H.Val.bits, Ne.symm hbb, H.Val.isScalar] at hi
   · -- zext
     obtain ⟨vals, e₁, hi, hbd, hr⟩ := pure_run (stepInst_cast_okstuck e st .zext a (.int 256)) (by simp) (by simp)
-      (by simp) (by simp) (by simp) h
+      (by simp) (by simp) h
     obtain ⟨va, hea⟩ := cast_bound hi
     have key : ∀ bb n, va = .int bb n → n % 2 ^ 256 = (linOf lin a).val c' e →
         ExecBodyO (HLang c' I) C' (e.insert d (.int 256 ((linOf lin a).val c' e))) rest st o' := by

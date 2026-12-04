@@ -22,15 +22,14 @@ variable {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)}
 /-- A statement that is no allocation, whose `stepInst` is `ub`, halts with `ub` and in no other way. -/
 theorem hstep_of_ub {e : HEnv} {st : H.State} {s : HStmt} {r : SRes H.Val H.State H.Outcome}
     (hu : H.stepInst c I e st s.inst = .ub) (hna : ∀ ty, s.inst ≠ .base (.alloca ty))
-    (hnm : ∀ a, s.inst ≠ .base (.malloc a)) (hno : ∀ ty, s.inst ≠ .objAlloc ty)
-    (hnos : ∀ ty o v, s.inst ≠ .objStoreV ty o v) (h : HStep c I e st s r) : r = .halt .ub := by
+    (hnm : ∀ a, s.inst ≠ .base (.malloc a)) (hno : ∀ ty, s.inst ≠ .objAlloc ty) (h : HStep c I e st s r) :
+    r = .halt .ub := by
   cases h with
   | ok hi => rw [hu] at hi; cases hi
   | exit hi => rw [hu] at hi; cases hi
   | ub hi => rfl
   | alloca hs _ _ _ => exact absurd hs (hna _)
   | objAlloc hs _ _ _ => exact absurd hs (hno _)
-  | objStoreEnum hs _ _ _ _ _ _ _ => exact absurd hs (hnos _ _ _)
   | malloc hs _ _ _ _ _ => exact absurd hs (hnm _)
   | exhausted hs _ _ _ => exact absurd hs (hnm _)
 
@@ -50,11 +49,12 @@ theorem scratch_loadN (st : H.State) (addr : Nat) (fresh : List UInt8) (hf : fre
       if (uInt256OfByteArray bs).toNat < 2 ^ bits then some (.int bits (uInt256OfByteArray bs).toNat) else none := by
   have hfr : fragsOf (bs.toList.map MByte.byte) = none := by
     rcases bs.toList with _ | ⟨x, l⟩ <;> simp [fragsOf]
+  have hm : (bs.toList.map MByte.byte).mapM
+      (fun c : MByte => c.val? (scratchSt st addr fresh bs).addrOf) = some bs.toList := by
+    have := mapM_val?_map (scratchSt st addr fresh bs).addrOf MByte.byte id (fun _ => rfl) bs.toList
+    simpa using this
   unfold H.State.load
-  simp only [scratch_cells st addr fresh hf bs hbs, hfr, List.map_map]
-  have hv : ((MByte.val (scratchSt st addr fresh bs).addrOf) ∘ MByte.byte) = id := by
-    funext x; rfl
-  rw [hv, List.map_id]
+  simp only [scratch_cells st addr fresh hf bs hbs, hm, hfr]
   have : (⟨bs.toList.toArray⟩ : ByteArray) = bs := by
     apply ByteArray.ext
     simp [Reasoning.Theory.byteArray_toList_eq]
@@ -138,9 +138,9 @@ theorem s3_run {e : HEnv} {p d bits : Nat} {a : Operand} {rest : List HStmt} {st
         rw [hl] at this
         exact this
       rcases execBody_cons (c := c) (I := I) (by simp) h with ⟨vs, st₁, e₁, hs, hb2, hr2⟩ | ⟨x, hs, rfl⟩
-      · have := hstep_of_ub hinst (by simp) (by simp) (by simp) (by simp) hs
+      · have := hstep_of_ub hinst (by simp) (by simp) (by simp) hs
         cases this
-      · have := hstep_of_ub hinst (by simp) (by simp) (by simp) (by simp) hs
+      · have := hstep_of_ub hinst (by simp) (by simp) (by simp) hs
         cases this
         rfl
 

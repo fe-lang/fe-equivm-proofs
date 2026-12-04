@@ -49,8 +49,6 @@ theorem hstep_ctx_eq {c' c : H.Ctx} (hs : c'.structs = c.structs) {I : Execution
   | ub hi' => exact .ub ((stepInst_ctx_eq hs I env st hi hsym).symm.trans hi')
   | alloca hs' hn ha hf => exact .alloca hs' (by rw [← hs]; exact hn) ha hf
   | objAlloc hs' hn ha hf => exact .objAlloc hs' (by rw [← hs]; exact hn) ha hf
-  | objStoreEnum hs' hx hxs hy hty hn hr hc =>
-    exact .objStoreEnum hs' hx hxs hy (by rw [← hs]; exact hty) (by rw [← hs]; exact hn) hr (by rw [← hs]; exact hc)
   | malloc hs' hv hsc hbud ha hf => exact .malloc hs' hv hsc hbud ha hf
   | exhausted hs' hv hsc hbud => exact .exhausted hs' hv hsc hbud
 
