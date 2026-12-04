@@ -91,6 +91,7 @@ structure Final (fx : Fx) (S : St) : Prop where
   noDyn : ∀ x o, S.org.lookup x = some o → o.dyn = []
   expOf : ∀ x o, S.org.lookup x = some o → ∃ st₀, o.exp = expLin fx.cx st₀ o.root o.off o.dyn
   aggNoDyn : ∀ x ty o, S.agg.lookup x = some (ty, o) → o.dyn = []
+  aggExpOf : ∀ x ty o, S.agg.lookup x = some (ty, o) → ∃ st₀, o.exp = expLin fx.cx st₀ o.root o.off o.dyn
   disjOrg : ∀ x, (S.org.lookup x).isSome = true → (S.sub.lookup x).isNone = true ∧ (S.agg.lookup x).isNone = true
   disjSub : ∀ x, (S.sub.lookup x).isSome = true → (S.agg.lookup x).isNone = true
   subTagged : ∀ k y, S.sub.lookup k = some (.var y) → (y, k) ∈ S.owned

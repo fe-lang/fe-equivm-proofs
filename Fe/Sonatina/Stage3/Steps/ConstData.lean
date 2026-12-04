@@ -444,6 +444,18 @@ def stepLoadAgg (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : List
       pure ({ st' with sub := (d, r) :: st'.sub }, bo')
     | none => throw s!"unmatched aggregate const.load v{d}"
 
+/-- The deferred aggregate reads only zeros: a global of the input, at a static path, whose initializer there is all zero. -/
+def zeroLeaf (fx : Fx) (o : COrigin) : Bool :=
+  match o.root with
+  | .global g =>
+    o.dyn.isEmpty &&
+      (match fx.cx.globals.find? (·.name == g) with
+       | some gl => match evalConstPath fx.cx.structs gl.ty gl.init o.path with
+         | .ok _ linit => GInit.isZero linit
+         | _ => false
+       | none => false)
+  | .param _ => false
+
 /-- The `obj.store` of a deferred aggregate: `obj.materialize.stack dst; evm_code_size; evm_code_copy p z n` (zero fill, `A1a`), or
     `obj.materialize.stack dst; evm_code_copy p a n` (bulk copy, `A1b`). -/
 def stepStore (fx : Fx) (st : St) (ty : Ty) (dst : Operand) (aty : Ty) (o : COrigin)
@@ -466,19 +478,9 @@ def stepStore (fx : Fx) (st : St) (ty : Ty) (dst : Operand) (aty : Ty) (o : COri
           match rest with
           | ⟨[(z, .int 256)], .base (.evm .codeSize [])⟩ ::
               ⟨[], .base (.evm .codeCopy [.var p', .var z', .imm 256 n'])⟩ :: rest2 =>
-            let zero : Bool :=
-              match o.root with
-              | .global g =>
-                o.dyn.isEmpty &&
-                  (match fx.cx.globals.find? (·.name == g) with
-                   | some gl => match evalConstPath fx.cx.structs gl.ty gl.init o.path with
-                     | .ok _ linit => GInit.isZero linit
-                     | _ => false
-                   | none => false)
-              | .param _ => false
             match st.claim p [z] with
             | some st1 =>
-              if fx.cx.allowZeroFill && zero && p == p' && z == z' && n == n' && fx.fresh z then
+              if fx.cx.allowZeroFill && zeroLeaf fx o && p == p' && z == z' && n == n' && fx.fresh z then
                 pure ({ st1 with scratch := (p, 1) :: (z, 1) :: st1.scratch }, rest2)
               else throw "a zero fill that is not one"
             | none => throw "a zero fill that is not one"

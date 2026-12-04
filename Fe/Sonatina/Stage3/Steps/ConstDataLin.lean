@@ -616,19 +616,21 @@ section skip
 variable {c' : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
 
 /-- The run of the output, past the leading address statements `skipFresh` takes: the same run from the environment they bind, the
-    forms they add still true, and nothing but the table of forms and the ids taken changed. -/
+    forms they add still true, and nothing but the table of forms and the ids taken changed.  The ids it takes are `new`, each
+    claimed under itself, and the environment changed only at them. -/
 theorem skipFresh_run {fx : Fx} (hfx : ∀ p ∈ fx.refParams, fx.fresh p = false)
     (hblob : ∀ b ∈ fx.cx.blobs, ∃ off N, c'.symbol b = some (off, N) ∧ off + N < 2 ^ 256) :
     ∀ (bo : List HStmt) (st : St) (e : HEnv) (stt : H.State) (o' : BOut H.Val H.State H.Outcome),
       LinInv c' fx.refParams e st.lin → ExecBodyO (HLang c' I) C' e bo stt o' →
       ∃ e₁, ExecBodyO (HLang c' I) C' e₁ (skipFresh fx st bo).2 stt o' ∧
         LinInv c' fx.refParams e₁ (skipFresh fx st bo).1.lin ∧ (∀ x, fx.fresh x = false → e₁[x]? = e[x]?) ∧
-        ∃ L O, (skipFresh fx st bo).1 = { st with lin := L, owned := O }
-  | [], st, e, stt, o', hi, h => ⟨e, h, hi, fun _ _ => rfl, st.lin, st.owned, rfl⟩
+        ∃ (L : List (Nat × Lin)) (new : List Nat), (skipFresh fx st bo).1 = { st with lin := L, owned := new.map (fun d => (d, d)) ++ st.owned } ∧
+          (∀ d ∈ new, fx.fresh d = true) ∧ ∀ x, x ∉ new → e₁[x]? = e[x]?
+  | [], st, e, stt, o', hi, h => ⟨e, h, hi, fun _ _ => rfl, st.lin, [], rfl, fun _ h => by simp at h, fun _ _ => rfl⟩
   | s :: rest, st, e, stt, o', hi, h => by
     unfold skipFresh
     cases hs : addrStmt fx.cx.blobs fx.refParams st.lin s with
-    | none => exact ⟨e, h, hi, fun _ _ => rfl, st.lin, st.owned, rfl⟩
+    | none => exact ⟨e, h, hi, fun _ _ => rfl, st.lin, [], rfl, fun _ h => by simp at h, fun _ _ => rfl⟩
     | some dl =>
       obtain ⟨d, l⟩ := dl
       by_cases hc : (l.stable fx.refParams && fx.fresh d && !(st.isOwned d) && noClobber d l rest) = true
@@ -641,17 +643,24 @@ theorem skipFresh_run {fx : Fx} (hfx : ∀ p ∈ fx.refParams, fx.fresh p = fals
           exact hc.1.1.2
         have hdp : d ∉ fx.refParams := fun hp => by rw [hfx d hp] at hfd; cases hfd
         have hr := absorb_run hs hst hi.ok hi.fresh hi.params hi.stable hblob h
-        obtain ⟨e₁, hrun, hli, hfr, L, O, hL⟩ := skipFresh_run hfx hblob rest
+        obtain ⟨e₁, hrun, hli, hfr, L, new, hL, hnew, hag⟩ := skipFresh_run hfx hblob rest
           { st with lin := (d, l) :: st.lin, owned := (d, d) :: st.owned } _ stt o' (hi.insert hdp hst) hr
-        refine ⟨e₁, hrun, hli, fun x hx => ?_, L, O, ?_⟩
+        refine ⟨e₁, hrun, hli, fun x hx => ?_, L, new ++ [d], ?_, ?_, fun x hx => ?_⟩
         · rw [hfr x hx, insert_get, if_neg]
           intro hxd
           have : fx.fresh x = true := hxd ▸ hfd
           rw [this] at hx
           cases hx
         · simpa using hL
+        · intro x hx
+          simp only [List.mem_append, List.mem_singleton] at hx
+          rcases hx with hx | rfl
+          · exact hnew x hx
+          · exact hfd
+        · simp only [List.mem_append, List.mem_singleton, not_or] at hx
+          rw [hag x hx.1, insert_get, if_neg (Ne.symm hx.2)]
       · simp only [hc, ite_false]
-        exact ⟨e, h, hi, fun _ _ => rfl, st.lin, st.owned, rfl⟩
+        exact ⟨e, h, hi, fun _ _ => rfl, st.lin, [], rfl, fun _ h => by simp at h, fun _ _ => rfl⟩
 
 end skip
 
