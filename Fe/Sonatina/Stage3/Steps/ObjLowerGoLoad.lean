@@ -209,4 +209,103 @@ theorem path_load {structs' : List (String × List Ty)} {st' : H.State} {b o wor
     · rw [hp']; exact .cons hLf hpk hPT
     · convert hl' using 2
 
+theorem mapM_wordsOf_of_sizeOf {structs : List (String × List Ty)} {f : Nat} (hf : f ≤ sizeFuel) :
+    ∀ (ts : List Ty) (ss : List Nat), ts.mapM (H.sizeOf structs f) = some ss →
+      ∃ ws, ts.mapM (wordsOf structs) = some ws ∧ ss.sum = 32 * ws.sum
+  | [], ss, h => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h; exact ⟨[], rfl, rfl⟩
+  | t :: ts, ss, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+    obtain ⟨s, hs, ss', hss, rfl⟩ := h
+    obtain ⟨ws, hws, hsum⟩ := mapM_wordsOf_of_sizeOf hf ts ss' hss
+    have hw := wordsOf_eq hf hs
+    have hm := sizeOf_mod32 structs f t s hs
+    refine ⟨s / 32 :: ws, ?_, ?_⟩
+    · simp [List.mapM_cons, hw, hws]
+    · simp only [List.sum_cons]; omega
+
+/-- `pick` finds a child if the children's words reach the word. -/
+theorem pick_exists {structs' : List (String × List Ty)} {word : Nat} :
+    ∀ (cs : List Ty) (i pos : Nat) (ws : List Nat), cs.mapM (wordsOf structs') = some ws → pos ≤ word →
+      word < pos + ws.sum → ∃ r, LoweredEnum.path.go.pick structs' word i pos cs = some r
+  | [], i, pos, ws, h, h1, h2 => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h; simp at h2; omega
+  | c :: cs, i, pos, ws, h, h1, h2 => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+    obtain ⟨w, hw, ws', hws', rfl⟩ := h
+    unfold LoweredEnum.path.go.pick
+    simp only [hw]
+    split
+    · exact ⟨_, rfl⟩
+    · rename_i hge
+      exact pick_exists cs (i + 1) (pos + w) ws' hws' (by omega) (by simp at h2; omega)
+
+/-- `LoweredEnum.path.go` finds the node if the word is within it and the fuel covers its depth. -/
+theorem go_exists {structs' : List (String × List Ty)} {word : Nat} {ty : Ty} :
+    ∀ (F fuel pos : Nat) (node : Ty) (path : List (Nat × Ty)), wordType structs' F node = true → F + 1 ≤ fuel →
+      ∀ (g : Nat), g ≤ sizeFuel → ∀ (n : Nat), H.sizeOf structs' g node = some n → pos ≤ word →
+        word < pos + n / 32 → ∃ p, LoweredEnum.path.go structs' word ty fuel pos node path = some p
+  | F, 0, pos, node, path, hW, hF, g, hg, n, hs, hpos, hword => by omega
+  | F, fuel + 1, pos, node, path, hW, hF, g, hg, n, hs, hpos, hword => by
+    rw [LoweredEnum.path.go]
+    split
+    · exact ⟨_, rfl⟩
+    · cases hfT : node.fieldTys structs' with
+      | none => exact ⟨_, rfl⟩
+      | some cs =>
+        simp only [hfT]
+        cases F with
+        | zero =>
+          rcases Ty.fieldTys_cases hfT with ⟨nm, rfl⟩ | ⟨e, kk, rfl⟩ <;> simp [wordType] at hW
+        | succ F' =>
+          rw [wordType_of_fieldTys hfT] at hW
+          cases g with
+          | zero =>
+            rcases Ty.fieldTys_cases hfT with ⟨nm, rfl⟩ | ⟨e, kk, rfl⟩ <;> simp [H.sizeOf] at hs
+          | succ g' =>
+            obtain ⟨ss, hss, hsum⟩ := sizeOf_agg_inv hfT hs
+            obtain ⟨ws, hws, hws'⟩ := mapM_wordsOf_of_sizeOf (by omega) cs ss hss
+            obtain ⟨r, hr⟩ := pick_exists cs 0 pos ws hws hpos (by
+              have : n / 32 = ws.sum := by omega
+              omega)
+            obtain ⟨i, pos', c⟩ := r
+            simp only [hr]
+            obtain ⟨k, ws2, w, hik, hk, hws2, hpos', hwc, hle, hlt⟩ := pick_pos cs 0 pos hpos hr
+            obtain ⟨sk, hsk, -⟩ := mapM_getElem?_some hss hk
+            have hskw : sk = 32 * w := wordsOf_mul (by omega) hsk hwc
+            exact go_exists F' fuel pos' c _ (List.all_eq_true.mp hW c (List.mem_of_getElem? hk)) (by omega)
+              g' (by omega) sk hsk hle (by rw [hskw]; omega)
+
+/-- The path to a payload word of the lowered struct exists. -/
+theorem path_exists {structs' : List (String × List Ty)} {word : Nat} {ty : Ty} {le : LoweredEnum}
+    (hL : structs'.lookup le.loweredName = some (.int le.tagBits :: le.parts.map (·.2)))
+    (hwt : ∀ p ∈ le.parts, wordType structs' sizeFuel p.2 = true) (hcum : partsCumulative structs' 0 le.parts = true)
+    {f : Nat} (hf : f + 1 ≤ sizeFuel) {n : Nat}
+    (hsz : H.sizeOf structs' (f + 1) (.struct le.loweredName) = some n) (hw : word < (n - 32) / 32) :
+    ∃ p, le.path structs' word ty = some p := by
+  have hLf : (Ty.struct le.loweredName).fieldTys structs' = some (.int le.tagBits :: le.parts.map (·.2)) := hL
+  obtain ⟨ss, hss, rfl⟩ := sizeOf_agg_inv hLf hsz
+  obtain ⟨ws, hws, hcov⟩ := parts_cover le.parts 0 hcum
+  simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hss
+  obtain ⟨s0, hs0, sss, hsss, rfl⟩ := hss
+  have hs0' : s0 = 32 := by simp [H.sizeOf] at hs0; omega
+  subst hs0'
+  have hsumw : sss.sum = 32 * ws.sum := mapM_sizes_words (by omega) _ _ _ hsss hws
+  have hwtot : word < 0 + ws.sum := by
+    simp only [List.sum_cons] at hw
+    have : (32 + sss.sum - 32) / 32 = ws.sum := by omega
+    omega
+  obtain ⟨k, start', node', w, hk, hgetk, hwn, h1, h2, h3⟩ := hcov word (by omega) hwtot
+  obtain ⟨sk, hsk, -⟩ := mapM_getElem?_some hsss (k := k) (c := node') (by simp [hgetk])
+  have hskw : sk = 32 * w := wordsOf_mul (by omega) hsk hwn
+  obtain ⟨p, hp⟩ := go_exists (word := word) (ty := ty) sizeFuel (sizeFuel + 2) start' node' [(k + 1, node')]
+    (hwt _ (List.mem_of_getElem? hgetk)) (by omega) f (by omega) sk hsk h1 (by rw [hskw]; omega)
+  refine ⟨p, ?_⟩
+  unfold LoweredEnum.path
+  rw [hk]
+  simp [hgetk]
+  exact hp
+
 end Fe.Sonatina.Stage3.Place.ObjLower
