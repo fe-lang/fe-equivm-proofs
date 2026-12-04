@@ -8,7 +8,7 @@ import Fe.Sonatina.Stage3.Steps.ObjLowerLayout
 (`*.sidecar.json`) under each `ROOT`, read the records (`S13.objectsOf`) and, in each section, run
 `ObjLower.tableOk` on the struct table before `obj_lower` and the one after it.  A section whose `obj_lower` step has
 no declarations before it (it changed none) is checked with the table after it as both.  Prints one line per sidecar and
-section, `path<TAB>section<TAB>enums<TAB>lowered<TAB>dead enums checked<TAB>dead structs<TAB>verdict<TAB>reason`, where
+section, `path<TAB>section<TAB>enums<TAB>lowered<TAB>dead enums checked<TAB>dead structs<TAB>live enums with an enum payload<TAB>verdict<TAB>reason`, where
 `verdict` is `ok`, `refused` (`tableOk` says why) or `unread` (the step is not read).  A declared enum the pass did
 not lower (dead) has its layout computed too and compared with the size of the enum: that is `dead enums checked`.
 Then, per `ROOT`, the sidecars, sections, enums, lowered enums, dead enums checked, and the reasons of the refusals.
@@ -51,29 +51,31 @@ structure Row where
   lowered : Nat
   deadChecked : Nat
   deadStructs : Nat
+  nestedLive : Nat
   verdict : String
   reason : String
 
 def secRow (sec : String) (structs structs' : List (String × List Ty)) : Row :=
   let enums := enumNames structs
   match tableOk structs structs' with
-  | .error e => ⟨sec, enums.length, 0, 0, 0, "refused", e⟩
+  | .error e => ⟨sec, enums.length, 0, 0, 0, 0, "refused", e⟩
   | .ok (em, dead, _) =>
+    let nl := (em.filter fun (E, _) => ((enumVariants structs E).getD []).any (·.any (holdsEnum structs sizeFuel))).length
     let deads := enums.filter fun E => (em.lookup E).isNone && !deadNested structs structs' em E
     let nested := enums.filter fun E => (em.lookup E).isNone && deadNested structs structs' em E
     let good := deads.filter (deadOk structs structs' em)
     if good.length == deads.length then
-      ⟨sec, enums.length, em.length, good.length, dead.length, "ok", if nested.isEmpty then "" else s!"{nested.length} dead enums hold an enum"⟩
-    else ⟨sec, enums.length, em.length, good.length, dead.length, "refused",
+      ⟨sec, enums.length, em.length, good.length, dead.length, nl, "ok", if nested.isEmpty then "" else s!"{nested.length} dead enums hold an enum"⟩
+    else ⟨sec, enums.length, em.length, good.length, dead.length, nl, "refused",
       s!"a dead enum's layout: {deads.filter fun E => !deadOk structs structs' em E}"⟩
 
 def rowsOf (text : String) : List Row :=
   match objectsOf text with
-  | .error e => [⟨"", 0, 0, 0, 0, "unread", s!"no records: {(e.take 100).toString}"⟩]
+  | .error e => [⟨"", 0, 0, 0, 0, 0, "unread", s!"no records: {(e.take 100).toString}"⟩]
   | .ok (f, d, e, m, r, h, _) =>
     let hAfter := d.before (e.before (m.before (r.before h)))
     match f.objLower with
-    | .unread why => [⟨"", 0, 0, 0, 0, "unread", s!"obj_lower: {(why.take 100).toString}"⟩]
+    | .unread why => [⟨"", 0, 0, 0, 0, 0, "unread", s!"obj_lower: {(why.take 100).toString}"⟩]
     | .step c =>
       let hBefore := c.before hAfter
       [secRow "init" hBefore.init.module.structs hAfter.init.module.structs,
@@ -94,11 +96,11 @@ def main (roots : List String) : IO Unit := do
     let paths ← sidecarsUnder root
     for p in paths do
       for r in rowsOf (← IO.FS.readFile p) do
-        IO.println s!"{p}\t{r.sec}\t{r.enums}\t{r.lowered}\t{r.deadChecked}\t{r.deadStructs}\t{r.verdict}\t{r.reason}"
+        IO.println s!"{p}\t{r.sec}\t{r.enums}\t{r.lowered}\t{r.deadChecked}\t{r.deadStructs}\t{r.nestedLive}\t{r.verdict}\t{r.reason}"
         rows := rows ++ [r]
     let sum (g : Row → Nat) := (rows.map g).foldl (· + ·) 0
     let v (s : String) := (rows.filter (·.verdict == s)).length
     IO.println s!"# {root}: {paths.size} sidecars, {rows.length} sections, ok {v "ok"}, refused {v "refused"}, unread {v "unread"}; \
-      enums {sum (·.enums)}, lowered {sum (·.lowered)}, dead enums checked {sum (·.deadChecked)}, dead structs {sum (·.deadStructs)}"
+      enums {sum (·.enums)}, lowered {sum (·.lowered)}, dead enums checked {sum (·.deadChecked)}, dead structs {sum (·.deadStructs)}, live enums with an enum payload {sum (·.nestedLive)}"
     for (e, n) in countBy ((rows.filter (·.reason != "")).map fun r => r.verdict ++ ": " ++ (r.reason.take 100).toString) do
       IO.println s!"#   x{n}: {e}"
