@@ -429,7 +429,7 @@ def gepFoldAs (kind : String) : SubCheck :=
   .ofUpdate kind GepFold.checkUpdate GepFold.checkUpdate_sound (whyBoth fun structs _ => GepFold.whyFunc structs)
 
 /-- A step kind checked by `ScalarCanon.checkUpdate` (`scalar_canonicalize`: `and (shr k x) 255` is `evm_byte`, `sar k (shl k x)` is
-    `evm_signextend`, `mul x 2^j` is `shl j x`). -/
+    `evm_signextend`, `mul x 2^j` is `shl j x`, two shifts are one, `shr 248 x` is `evm_byte 0 x`, `eq x 0` is `is_zero x`). -/
 def scalarAs (kind : String) : SubCheck :=
   .ofUpdate kind ScalarCanon.checkUpdate ScalarCanon.checkUpdate_sound (whyBoth ScalarCanon.whyFunc)
 
@@ -464,7 +464,7 @@ existing checker covers are those the census of `scripts/GroupCensus.lean` found
 | `adce` | `AdceNorm` | the `sccp` passes |
 | `aggregate_scalarize` | `AdceNorm` | `aggregate_scalarize` |
 | `aggregate_combine` | `AggAlias` (an `extract_value` of an `agg.make`, or of a field that is one, is the field operand) | `aggregate_combine` |
-| `scalar_canonicalize` | `ScalarCanon` (`and (shr k x) 255`, `sar k (shl k x)` and `mul x 2^j` rewritten in place) | the `scalar_canonicalize` passes |
+| `scalar_canonicalize` | `ScalarCanon` (`and (shr k x) 255`, `sar k (shl k x)`, `mul x 2^j`, shift pairs, `shr 248`, `eq x 0` rewritten in place) | the `scalar_canonicalize` passes |
 | `known_bits_simplify` | `KbAlias` (the identities `or x 0`, `xor x 0`) | the two `known_bits_simplify` |
 | `sccp_fold` | `GepFold` (a `gep` with zero indices to a `bitcast`; no other fold) | the `sccp` passes |
 | `branch_canonicalize` | `BrCanon` (`ne` to `eq`, `ne x 0` to `is_zero x`, `eq x 1.i1` to `x`) | every `branch_canonicalize` |

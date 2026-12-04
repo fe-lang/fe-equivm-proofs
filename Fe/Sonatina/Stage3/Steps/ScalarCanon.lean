@@ -20,6 +20,11 @@ import Fe.Sonatina.Stage3.Steps.DefFacts
 | `t = shr k x; v = and t 255` (`k` a multiple of 8 up to 248) | `v = evm_byte ((248 - k) / 8) x` |
 | `t = shl k x; v = sar k t` (`k` a multiple of 8, 8 to 248) | `v = evm_signextend ((248 - k) / 8) x` |
 | `v = mul x 2^j`, `v = mul 2^j x` | `v = shl j x` |
+| `t = sar a x; v = sar b t` (`a`, `b` below 256) | `v = sar (min (a + b) 255) x` |
+| `t = shr a x; v = shr b t` (`a + b` below 256) | `v = shr (a + b) x` |
+| `v = shr 248 x` | `v = evm_byte 0 x` |
+| `v = eq x 0` (`x` declared `i256`) | `v = is_zero x` |
+| `t = shl k c; v = sar k t` (`c` an operand) | `v = evm_signextend ((248 - k) / 8) c` |
 
 (at `i256`).  `checkFunc f₁ f₂` is, as `KbAlias`'s, two hops:
 
