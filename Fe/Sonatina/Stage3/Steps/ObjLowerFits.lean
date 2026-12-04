@@ -150,7 +150,7 @@ theorem fitsIn_of_VT {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : L
           (fun i ty x' x h1 h2 h3 hfit => ih i ty x' x h1 h2 h3 f ?_ hfit) hf
         obtain ⟨-, rfl⟩ := List.mem_replicate.mp (List.mem_of_getElem? h1)
         exact hlive
-  | @enum E le tb t vs vss tys wfs fs parts' hle hE hem hent hvar htys hfs hwfs hwl hread hrel hzero ih =>
+  | @enum E le tb t vs vss tys wfs fs parts' hle hE hem hent hvar htys hfs hwfs hwl hread hrel hzero hfit0 ih =>
     intro fuel hlive hf
     subst hE
     obtain ⟨-, ⟨vs0, hent0⟩, ⟨vss0, hvar0, hne, hvt, hallw, hparts, hfields, htag⟩, htable, -, hwt⟩ := hT.enums le hle
@@ -193,6 +193,26 @@ theorem fitsIn_of_VT {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : L
       have hfit : fv'.fitsIn c'.structs lty = true :=
         readWordVal_fitsIn htable hwt hfull sizeFuel w lty fv' hrd
       exact ih k w lty ty f fv' hwk hz0 hk hfk hrd f0 (hlive_ty ty (List.mem_of_getElem? hk)) (hlty ▸ hfit)
+
+/-- The converse of `fits_agg_of`: an aggregate of the input fits its type, and its fields' lowered values fit the fields'
+    lowered types, so the aggregate of the lowered values fits the lowered type. -/
+theorem fits_agg_out {structs structs' : List (String × List Ty)} {em : EnumMap} {T : Ty} {tys : List Ty}
+    {fs' fs : List H.Val} (hT : T.fieldTys structs = some tys)
+    (hlow : (lowerTyE em T).fieldTys structs' = some (tys.map (lowerTyE em))) (hl' : fs'.length = tys.length)
+    (hih : ∀ (i : Nat) (ty : Ty) (x' x : H.Val), tys[i]? = some ty → fs'[i]? = some x' → fs[i]? = some x →
+      x.fitsIn structs ty = true → x'.fitsIn structs' (lowerTyE em ty) = true)
+    (hf : (H.Val.agg fs).fitsIn structs T = true) : (H.Val.agg fs').fitsIn structs' (lowerTyE em T) = true := by
+  rw [H.Val.fitsIn_agg_of_fieldTys hT] at hf
+  obtain ⟨hlen, hz⟩ := fitsEach_spec hf
+  rw [H.Val.fitsIn_agg_of_fieldTys hlow]
+  refine fitsEach_of_getElem fs' (tys.map (lowerTyE em)) (by simp [hl']) fun i ty' x' h1 h2 => ?_
+  rw [List.getElem?_map] at h1
+  obtain ⟨ty, hty, rfl⟩ := Option.map_eq_some_iff.mp h1
+  have hi : i < fs.length := by have := (List.getElem?_eq_some_iff.mp hty).1; omega
+  have h3 : fs[i]? = some (fs[i]'hi) := List.getElem?_eq_getElem hi
+  refine hih i ty x' (fs[i]'hi) hty h2 h3 (hz (ty, fs[i]'hi) ?_)
+  rw [List.mem_iff_getElem?]
+  exact ⟨i, by simp [List.getElem?_zip_eq_some, h3, hty]⟩
 
 theorem fitsEach_lower {structs structs' : List (String × List Ty)} {em : EnumMap} :
     ∀ (fs : List H.Val) (tys : List Ty),

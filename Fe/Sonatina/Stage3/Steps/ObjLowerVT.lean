@@ -111,7 +111,8 @@ inductive VT (c' c : H.Ctx) (em : EnumMap) (les : List LoweredEnum) : Ty → H.V
         VT c' c em les ty x' x) :
       VT c' c em les T (.agg fs') (.agg fs)
   /-- An enum of the map (`ActivePayloadRel`): the tag, and the fields of the active variant read from the parts at
-      their words; a field with no word is not read, but it fits its type; the other words of the parts are not looked at. -/
+      their words; a field with no word is not read, but it fits its type; the other words of the parts are not looked at, but the lowered value as a whole fits its struct
+      (`hfit`: the loaded or built value). -/
   | enum (E : String) {le : LoweredEnum} {tb t : Nat} {vs : List Ty} {vss : List (List Ty)} {tys : List Ty}
       {wfs : List (Nat × Ty)} {fs parts' : List H.Val}
       (hle : le ∈ les) (hE : le.enumName = E) (hem : em.lookup E = some le.loweredName)
@@ -125,7 +126,8 @@ inductive VT (c' c : H.Ctx) (em : EnumMap) (les : List LoweredEnum) : Ty → H.V
         readWordVal c'.structs le sizeFuel w lty (.agg (.int tb t :: parts')) = some fv' →
         VT c' c em les ty fv' f)
       (hzero : ∀ (k w : Nat) (lty ty : Ty) (f : H.Val), wfs[k]? = some (w, lty) → wordsOf c'.structs lty = some 0 →
-        tys[k]? = some ty → fs[k]? = some f → f.fitsIn c.structs ty = true) :
+        tys[k]? = some ty → fs[k]? = some f → f.fitsIn c.structs ty = true)
+      (hfit : (H.Val.agg (.int tb t :: parts')).fitsIn c'.structs (.struct le.loweredName) = true) :
       VT c' c em les (.enum E) (.agg (.int tb t :: parts')) (.agg [.int tb t, .agg fs])
 
 /-- Lists of values related, each at the type its place is declared at. -/

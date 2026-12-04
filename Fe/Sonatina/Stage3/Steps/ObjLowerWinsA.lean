@@ -137,7 +137,7 @@ theorem VT.enum_shape {c' c : H.Ctx} {em : EnumMap} {les : List LoweredEnum} {E 
     ∃ tb t vs parts' fs, enumEntry c.structs E = some (tb, vs) ∧ v' = .agg (.int tb t :: parts') ∧
       v = .agg [.int tb t, .agg fs] := by
   cases h with
-  | enum _ _ _ _ hent _ _ _ _ _ _ _ _ => exact ⟨_, _, _, _, _, hent, rfl, rfl⟩
+  | enum _ _ _ _ hent _ _ _ _ _ _ _ _ _ => exact ⟨_, _, _, _, _, hent, rfl, rfl⟩
   | agg _ hF => simp [Ty.fieldTys] at hF
 
 theorem tagged_spec {cx : Cx} {E : String} {W : Nat} {le : LoweredEnum} (h : cx.tagged E W = some le) :
@@ -1098,7 +1098,7 @@ theorem VT.enum_extract {c' c : H.Ctx} {em : EnumMap} {les : List LoweredEnum} {
         tys[k]? = some ty → fs[k]? = some f →
         readWordVal c'.structs le sizeFuel w lty (.agg (.int tb t :: parts')) = some fv' → VT c' c em les ty fv' f) := by
   cases h with
-  | enum _ hle hE _ _ hvar htys hfs hwfs _ hread hrel _ => exact ⟨_, _, _, _, _, _, _, _, rfl, rfl, hle, hE, hvar, htys, hfs, hwfs, hread, hrel⟩
+  | enum _ hle hE _ _ hvar htys hfs hwfs _ hread hrel _ _ => exact ⟨_, _, _, _, _, _, _, _, rfl, rfl, hle, hE, hvar, htys, hfs, hwfs, hread, hrel⟩
   | agg _ hF => simp [Ty.fieldTys] at hF
 
 theorem win_enumExtract {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}

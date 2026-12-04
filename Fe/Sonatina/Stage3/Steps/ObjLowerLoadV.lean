@@ -473,7 +473,7 @@ theorem loadTy_of_loadV_enum {c' c : H.Ctx} {em : EnumMap} {dead : List String} 
   · simp only [lowerTyE, hL]
     rw [← hL']
     exact hld'
-  · refine VT.enum E hle hE spec.name hent hvar htys2 hfs hwfs hwl ?_ ?_ ?_
+  · refine VT.enum E hle hE spec.name hent hvar htys2 hfs hwfs hwl ?_ ?_ ?_ ?_
     · intro k w lty hk hnz
       obtain ⟨fv', h1, -⟩ := hread k w lty hk hnz
       exact ⟨fv', h1⟩
@@ -491,6 +491,7 @@ theorem loadTy_of_loadV_enum {c' c : H.Ctx} {em : EnumMap} {dead : List String} 
       obtain rfl := Option.some.inj hty'
       obtain rfl := Option.some.inj hfk'
       exact State.loadV_fitsIn c.structs st b f ty _ fk mk hldk
+    · exact State.loadTy_fitsIn c'.structs st' b (f + 1) (.struct le.loweredName) o _ n hld'
 
 /-- A struct or an array: the lowered type's fields are the lowered types of the fields. -/
 theorem agg_case {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}

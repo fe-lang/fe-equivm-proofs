@@ -226,7 +226,7 @@ theorem cellsOf_enum_refines {c' c : H.Ctx} {em : EnumMap} {dead : List String} 
     (h : H.Val.cellsOf c.structs (f + 1) (.enum E) v = some cs) : List.Forall₂ H.MByteP v'.cells cs := by
   cases hvt with
   | agg _ hF => simp [Ty.fieldTys] at hF
-  | @enum E le tb t vs vss tys wfs fs parts' hle hE hem hent hvar htys hfs hwfs hwl hread hrel hzero =>
+  | @enum E le tb t vs vss tys wfs fs parts' hle hE hem hent hvar htys hfs hwfs hwl hread hrel hzero hfit0 =>
   obtain ⟨tb2, vs2, tys2, cf, n, hent2, hlt, hlk, hfold, hsn, rfl⟩ := H.Val.cellsOf_enum_inv h
   rw [hent] at hent2
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hent2)
