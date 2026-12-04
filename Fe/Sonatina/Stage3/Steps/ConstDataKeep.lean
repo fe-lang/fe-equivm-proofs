@@ -116,6 +116,7 @@ structure WalkOk (fx : Fx) (S st : St) : Prop where
   linOwned : ∀ k, (st.lin.lookup k).isSome = true → k ∈ st.ids
   paramsOrg : ∀ p ∈ fx.refParams, (st.org.lookup p).isSome = true
   ownedExt : ∀ q ∈ st.owned, q ∈ S.owned
+  fzFresh : ∀ q ∈ st.fz, fx.fresh q = false
 
 theorem WalkOk.idsExt {fx : Fx} {S st : St} (h : WalkOk fx S st) {x : Nat} (hx : x ∈ st.ids) : x ∈ S.ids := by
   obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hx
@@ -166,7 +167,7 @@ theorem keep_sim {ρ : InjW} {e' e : HEnv} {σ' σ : H.State} {s : HStmt} {bo₁
     (hstruct : c'.structs = c.structs) (hnc : s.inst.isConst = false) (hna : ∀ g as, s.inst ≠ .base (.call g as))
     (hsym : ∀ n, (s.inst = .base (.symAddr n) ∨ s.inst = .base (.symSize n)) → c'.symbol n = c.symbol n)
     (hrefs : readsRef st s = none) (hops : ∀ o ∈ s.inst.ops, ∀ x, o = .var x → fx.fresh x = false)
-    (hds : ∀ d ∈ s.dsts, fx.fresh d.1 = false ∧ ¬ S.erased d.1)
+    (hds : ∀ d ∈ s.dsts, fx.fresh d.1 = false ∧ ¬ S.erased d.1) (hfzds : ∀ q ∈ st.fz, q ∉ s.dsts.map (·.1))
     (h : ExecBodyO (HLang c' I) C' e' (s.mapOps st.subOp :: bo₁) σ' o') :
     StepOut fx c' c I C' S st e σ s ρ bo₁ o' := by
   have hna' := mapOps_ne_call (σ := st.subOp) hna
@@ -205,7 +206,8 @@ theorem keep_sim {ρ : InjW} {e' e : HEnv} {σ' σ : H.State} {s : HStmt} {bo₁
         (fun _ _ _ h => h.elim) hv hb'
       rw [hstruct] at hb1
       exact .inr (.inr ⟨vals, σ₁, e₁, e'₁, ρ', σ'₁, hr, hb1, hle,
-        hinv.bind_both hok.final (fun k hk => hok.linKeys hk) hstruct hle hst hv hb' hb1 hds, hr'⟩)
+        hinv.bind_both hok.final (fun k hk => hok.linKeys hk) hstruct hle hst hv hb' hb1 hds hok.fzFresh
+          (Fe.Sonatina.Cfg.HStep.ext hs') hfzds, hr'⟩)
   · have hs1 : HStep c' I (vEnv st.subOp e' s.inst.ops) σ' s (.halt x) := hstep_mapOps hmap hs'
     have hs2 : HStep c I (vEnv st.subOp e' s.inst.ops) σ' s (.halt x) := hstep_ctx_eq hstruct hnc hsym hs1
     obtain ⟨r, hr, hsres⟩ := hstep_relW (env := fun _ _ _ => True) hinv.rel hrel hs2
