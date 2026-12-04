@@ -135,8 +135,8 @@ theorem Inv.fresh_window {fx : Fx} {c' c : H.Ctx} {S st st₂ : St} {ρ ρ' : In
             cases this
           exact hw.sub x _ hop v' (by simpa [H.evalOp, hag y hyN] using hv')
       org := fun x o hx hg w hw' => by
-        obtain ⟨g, P, hvv, hroot, hrel⟩ := hw.org x o hx (hg.imp id fun h => hloc₂ ▸ h) w hw'
-        refine ⟨g, P, hvv, hroot, fun l hl => ?_⟩
+        obtain ⟨g, P, hvv, hroot, hpin, hrel⟩ := hw.org x o hx (hg.imp id fun h => hloc₂ ▸ h) w hw'
+        refine ⟨g, P, hvv, hroot, hpin.env fun y hy => hP x o hx y.1 (.inr ⟨y.2, hy⟩), fun l hl => ?_⟩
         rw [Lin.val_congr_on (σ := σ'₁) (P := fun q => q ∈ fx.refParams ∨ ∃ w, (q, w) ∈ o.dyn) (hF.expWithin x o l hx hl)
           (hP x o hx) (fun _ _ _ _ => rfl)]
         exact hrel l hl

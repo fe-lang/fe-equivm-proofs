@@ -625,6 +625,100 @@ def word128 : String := s!"return {List.replicate 31 0 ++ [29]}"
 #guard (ptrRuns H.Tests.same ptrDecls ptrWs ptrPre "func garbage").isNone
 #guard !refinesUnder H.Tests.same ptrDecls ptrWs "func garbage" "func garbage"
 
+/-! ## The affine lookup (`S2`): `mul i k; add c _` instead of a read of the code
+
+The table `[c, c + k, c + 2k, …]` is the global's whole array and the pass computes `c + k * i`.  The input is `ub` for `i` past the end, so
+the output may compute anything there; the window needs no blob (the blob of the global may be there or not). -/
+
+def affDecls : List String := ["global private const [i256; 3] $a = [4, 8, 12];"]
+
+def affPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.constref<[i256; 3]> = const.ref $a;
+        v2.constref<i256> = const.index v1 v0;
+        v3.i256 = const.load v2;
+        return v3;
+}
+"
+
+def affPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v10.i256 = mul v0 4.i256;
+        v11.i256 = add 4.i256 v10;
+        return v11;
+}
+"
+
+#guard accepts true affDecls [4, 8, 12] affPre affPost
+#guard accepts false affDecls [4, 8, 12] affPre affPost
+-- a window of the pass that has not changed the function's other statements is the only thing matched: each condition
+#guard rejects true "unmatched scalar const.load" affDecls [4, 8, 12] affPre (replaceOnce affPost "mul v0 4.i256" "mul v0 5.i256")
+#guard rejects true "unmatched scalar const.load" affDecls [4, 8, 12] affPre (replaceOnce affPost "add 4.i256" "add 5.i256")
+#guard rejects true "unmatched scalar const.load" affDecls [4, 8, 12] affPre (replaceOnce affPost "mul v0 4.i256" "mul v0 4.i128")
+-- the index of another variable
+#guard rejects true "unmatched scalar const.load" affDecls [4, 8, 12] (replaceOnce affPre "func private %f(v0.i256)" "func private %f(v0.i256, v9.i256)")
+  (replaceOnce affPost "func private %f(v0.i256)" "func private %f(v0.i256, v9.i256)" |> (replaceOnce · "mul v0 4.i256" "mul v9 4.i256"))
+-- the table is no progression of that step
+#guard rejects true "unmatched scalar const.load" ["global private const [i256; 3] $a = [4, 8, 13];"] [4, 8, 13] affPre affPost
+#guard rejects true "unmatched scalar const.load" ["global private const [i256; 3] $a = [4, 9, 12];"] [4, 9, 12] affPre affPost
+-- the stride 1 without a `mul`: an index that holds a pointer would make a pointer of `add`, so it is not matched
+#guard rejects true "unmatched scalar const.load" ["global private const [i256; 3] $a = [4, 5, 6];"] [4, 5, 6] affPre
+  (replaceOnce (replaceOnce affPost "mul v0 4.i256" "mul v0 1.i256") "add 4.i256 v10" "add 4.i256 v0")
+-- with a `mul` it is the window of any stride, 1 and 0 included, and a table of one word whatever the stride
+#guard accepts true ["global private const [i256; 3] $a = [4, 5, 6];"] [4, 5, 6] affPre (replaceOnce affPost "mul v0 4.i256" "mul v0 1.i256")
+#guard accepts true ["global private const [i256; 3] $a = [4, 4, 4];"] [4, 4, 4] affPre (replaceOnce affPost "mul v0 4.i256" "mul v0 0.i256")
+#guard accepts true ["global private const [i256; 1] $a = [4];"] [4]
+  (replaceOnce affPre "[i256; 3]" "[i256; 1]") (replaceOnce affPost "mul v0 4.i256" "mul v0 99.i256")
+-- the table of one word at a step the progression of two words does not have
+#guard rejects true "unmatched scalar const.load" ["global private const [i256; 1] $a = [5];"] [5] (replaceOnce affPre "[i256; 3]" "[i256; 1]") affPost
+-- a progression that reaches 2^255 is a leaf of a negative number (the word `2^255` is `-2^255`): it does not match the numbers (the
+-- window is then read as a copy from the code, and the pair has no blob)
+#guard rejects true "no blob holds the words of $a"
+  ["global private const [i256; 2] $a = [57896044618658097711785492504343953926634992332820282019728792003956564819967, -57896044618658097711785492504343953926634992332820282019728792003956564819968];"]
+  [1, 2] (replaceOnce affPre "[i256; 3]" "[i256; 2]")
+  (replaceOnce (replaceOnce affPost "mul v0 4.i256" "mul v0 1.i256") "add 4.i256" "add 57896044618658097711785492504343953926634992332820282019728792003956564819967.i256")
+-- the largest leaf that fits is a window
+#guard accepts true
+  ["global private const [i256; 2] $a = [57896044618658097711785492504343953926634992332820282019728792003956564819966, 57896044618658097711785492504343953926634992332820282019728792003956564819967];"]
+  [1, 2] (replaceOnce affPre "[i256; 3]" "[i256; 2]")
+  (replaceOnce (replaceOnce affPost "mul v0 4.i256" "mul v0 1.i256") "add 4.i256" "add 57896044618658097711785492504343953926634992332820282019728792003956564819966.i256")
+
+/-- A table of 200 words `5 + 3 i`, read at the word of a pointer under two oracles: `same` puts every block at `0x80` (in range: both return
+    `5 + 3 * 128`), `apart` puts them at huge words (out of range: the input is `ub`).  `mul` of a pointer takes its address word. -/
+def affPtrDecls : List String :=
+  [s!"global private const [i256; 200] $a = [{", ".intercalate ((List.range 200).map fun i => toString (5 + 3 * i))}];"]
+
+def affPtrPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.constref<[i256; 200]> = const.ref $a;
+        v2.constref<i256> = const.index v1 v0;
+        v3.i256 = const.load v2;
+        return v3;
+}
+" ++ ptrMain
+
+def affPtrPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v10.i256 = mul v0 3.i256;
+        v11.i256 = add 5.i256 v10;
+        return v11;
+}
+" ++ ptrMain
+
+def affWord : String := s!"return {List.replicate 30 0 ++ [1, 133]}"
+
+#guard accepts true affPtrDecls [1] affPtrPre affPtrPost
+#guard ptrRuns H.Tests.same affPtrDecls [1] affPtrPre affPtrPost == some (affWord, affWord)
+#guard (ptrRuns H.Tests.apart affPtrDecls [1] affPtrPre affPtrPost).map (·.1) == some "ub"
+#guard refinesUnder H.Tests.same affPtrDecls [1] affPtrPre affPtrPost && refinesUnder H.Tests.apart affPtrDecls [1] affPtrPre affPtrPost
+-- another stride is told apart under `same`, and refused by the checker
+#guard !refinesUnder H.Tests.same affPtrDecls [1] affPtrPre (replaceOnce affPtrPost "mul v0 3.i256" "mul v0 4.i256")
+#guard rejects true "no blob holds the words of $a" affPtrDecls [1] affPtrPre (replaceOnce affPtrPost "mul v0 3.i256" "mul v0 4.i256")
+
 /-! ## An aggregate stored: zero fill (`A1a`) and bulk copy (`A1b`) -/
 
 def aTypes : List String := ["type @S = {i256, i256};"]

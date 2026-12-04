@@ -102,13 +102,21 @@ def addOperand (params : List Nat) (lin : List (Nat × Lin)) : Operand → Bool
   | .imm b _ => b == 256
   | .var x => (lin.lookup x).isSome || params.contains x
 
+/-- The operand is a variable. -/
+def _root_.Fe.Sonatina.Operand.isVarOp : Operand → Bool
+  | .var _ => true
+  | .imm .. => false
+
 /-- The form of what a pure address statement of the output defines, `none` if the statement is not one: `sym_addr` of a blob,
-    `add` of integers, `mul` by an immediate, `shl` by an immediate amount (the amount is the first operand), `zext`.  Each
-    result is an integer. -/
+    `add` of integers whose first operand is a variable (an `add` of an immediate and a form is the affine lookup's last
+    statement: `stepLoadAffine`), `mul` by an immediate, `shl` by an immediate amount (the amount is the first operand), `zext`.
+    Each result is an integer. -/
 def addrStmt (blobs : List String) (params : List Nat) (lin : List (Nat × Lin)) : HStmt → Option (Nat × Lin)
   | ⟨[(d, .int 256)], .base (.symAddr s)⟩ => if blobs.contains s then some (d, ⟨some s, 0, []⟩) else none
   | ⟨[(d, .int 256)], .base (.bin .add a b)⟩ =>
-    if addOperand params lin a && addOperand params lin b then (Lin.add (linOf lin a) (linOf lin b)).map (d, ·) else none
+    if a.isVarOp && addOperand params lin a && addOperand params lin b then
+      (Lin.add (linOf lin a) (linOf lin b)).map (d, ·)
+    else none
   | ⟨[(d, .int 256)], .base (.bin .mul (.imm 256 c) b)⟩ => ((linOf lin b).scale c).map (d, ·)
   | ⟨[(d, .int 256)], .base (.bin .mul a (.imm 256 c))⟩ => ((linOf lin a).scale c).map (d, ·)
   | ⟨[(d, .int 256)], .base (.bin .shl (.imm 256 k) a)⟩ => if k < 256 then ((linOf lin a).scale (2 ^ k)).map (d, ·) else none
@@ -135,6 +143,16 @@ structure COrigin where
   /-- The form the output's address computation of the reference must have, as the walk knew the forms when it made the
       reference (or why there is none). -/
   exp : Except String Lin
+  /-- For the element at a variable index of a reference to a global that has no dynamic index: the static path of that reference.  The
+      reference's value is the global at this path extended by the word of the index. -/
+  pin : Option (List Nat)
+
+/-- The path an element reference made from this one at a variable index is pinned to: this one points at a global and has no dynamic
+    index. -/
+def COrigin.pinOf (o : COrigin) : Option (List Nat) :=
+  match o.root with
+  | .global _ => if o.dyn.isEmpty then some o.path else none
+  | .param _ => none
 
 /-- The words of the section pair the function check reads. -/
 structure Cx where
@@ -213,8 +231,9 @@ def expLin (cx : Cx) (st : St) (root : CRoot) (off : Nat) (dyn : List (Nat × Na
   | .param p => expDyn st ⟨none, 32 * off, [(p, 1)]⟩ dyn
 
 /-- The origin of a reference: where it points and the form of its address. -/
-def mkOrigin (cx : Cx) (st : St) (root : CRoot) (ty : Ty) (path : List Nat) (off : Nat) (dyn : List (Nat × Nat)) : COrigin :=
-  ⟨root, ty, path, off, dyn, expLin cx st root off dyn⟩
+def mkOrigin (cx : Cx) (st : St) (root : CRoot) (ty : Ty) (path : List Nat) (off : Nat) (dyn : List (Nat × Nat))
+    (pin : Option (List Nat) := none) : COrigin :=
+  ⟨root, ty, path, off, dyn, expLin cx st root off dyn, pin⟩
 
 /-- No later statement of the block defines the id of an address statement or an id its form reads. -/
 def noClobber (d : Nat) (l : Lin) (rest : List HStmt) : Bool :=
@@ -337,7 +356,7 @@ def stepRef (fx : Fx) (st : St) (rest : List HStmt) : HStmt → Except String (O
                   throw "const.index: an index that is a reference or a value the pass removed"
                 else if !st.fz.contains x then
                   throw "const.index: an index the block defines (no reaching-definition condition)"
-                else pure (some (st.addOrg d (mkOrigin fx.cx st o.root e o.path o.off (o.dyn ++ [(x, w)]))))
+                else pure (some (st.addOrg d (mkOrigin fx.cx st o.root e o.path o.off (o.dyn ++ [(x, w)]) o.pinOf)))
           | none => throw "const.index: an element type with no words"
       | _ => throw "const.index of a type that is not an array"
     | none =>
@@ -423,6 +442,36 @@ def stepLoadScalar (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : L
         | none => throw s!"unmatched scalar const.load v{d}"
       | _ => throw s!"unmatched scalar const.load v{d}"
   | _ => throw "a scalar load of a type that is no integer"
+
+/-- The words `c, c + k, c + 2k, …` of an array, as numbers. -/
+def isProg (c k : Nat) : List GInit → Bool
+  | [] => true
+  | .int n :: rest => n == (c : Int) && isProg (c + k) k rest
+  | _ => false
+
+/-- The affine lookup window (`S2`): the reference is an element at a variable index `x` of an array of `i256` whose words are
+    `c, c + k, …` (all below `2^255`: the leaves that fit `i256` without wrapping).  The pass computes `c + k * x` instead of reading
+    the code: `d1 = mul x k` (an address statement: the walk took it as the form `k * x`), then the window's one statement `d2 = add c d1`. -/
+def stepLoadAffine (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : List HStmt) :
+    Except String (St × List HStmt) :=
+  match bo with
+  | ⟨[(d2, .int 256)], .base (.bin .add (.imm 256 c) (.var d1))⟩ :: rest =>
+    match o.root, o.pin, o.dyn, st.lin.lookup d1 with
+    | .global g, some p, [(x, 1)], some ⟨none, 0, [(x', k)]⟩ =>
+      match fx.cx.globals.find? (·.name == g) with
+      | some gl =>
+        match evalConstPath fx.cx.structs gl.ty gl.init p with
+        | .ok (.array (.int 256) len) (.array items) =>
+          if ty == .int 256 && o.ty == ty && x' == x && items.length == len && isProg c k items &&
+              (items.isEmpty || c + k * (items.length - 1) < 2 ^ 255) && fx.fresh d2 && st.newKey d then
+            match st.claim d [d2] with
+            | some st1 => pure ({ st1 with sub := (d, .var d2) :: st1.sub }, rest)
+            | none => throw s!"unmatched affine const.load v{d}"
+          else throw s!"unmatched affine const.load v{d}"
+        | _ => throw s!"unmatched affine const.load v{d}"
+      | none => throw s!"unmatched affine const.load v{d}"
+    | _, _, _, _ => throw s!"unmatched affine const.load v{d}"
+  | _ => throw s!"unmatched affine const.load v{d}"
 
 /-- What an aggregate load reads, when it is static: the initializer at the path of a reference to a global, which must be of
     the type and fit it. -/
@@ -561,7 +610,10 @@ def stepStmt (fx : Fx) (st : St) (s : HStmt) (bo : List HStmt) : Except String (
     match originOf st r with
     | some o =>
       if T != ty then throw "const.load: the result is of another type"
-      else if Ty.value ty then stepLoadScalar fx st d ty o bo
+      else if Ty.value ty then
+        match stepLoadAffine fx st d ty o bo with
+        | .ok r => pure r
+        | .error _ => stepLoadScalar fx st d ty o bo
       else stepLoadAgg fx st d ty o bo
     | none =>
       if staleRef st r then throw "const.load: a reference with a dynamic index made in another block (no reaching-definition condition)"
@@ -735,7 +787,7 @@ def outputBinds (f' : HFunc) (x : Nat) : Bool :=
 def org0Of (f : HFunc) : List (Nat × COrigin) :=
   f.params.filterMap fun (p, T) =>
     match T with
-    | .constRef t => some (p, (⟨.param p, t, [], 0, [], .ok ⟨none, 0, [(p, 1)]⟩⟩ : COrigin))
+    | .constRef t => some (p, (⟨.param p, t, [], 0, [], .ok ⟨none, 0, [(p, 1)]⟩, none⟩ : COrigin))
     | _ => none
 
 /-- What the walk of a function reads: an id is the output's own when the input does not have it. -/

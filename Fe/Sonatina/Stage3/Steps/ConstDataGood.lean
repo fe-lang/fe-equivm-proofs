@@ -662,6 +662,9 @@ inductive StmtSpec (fx : Fx) (st : St) (s : HStmt) (bo : List HStmt) : St → Li
   | scalar {d : Nat} {ty : Ty} {r : Operand} {o : COrigin} {st' : St} {rest : List HStmt} :
       s = ⟨[(d, ty)], .constLoad ty r⟩ → originOf st r = some o → Ty.value ty = true →
       stepLoadScalar fx st d ty o bo = .ok (st', rest) → StmtSpec fx st s bo st' rest
+  | affine {d : Nat} {ty : Ty} {r : Operand} {o : COrigin} {st' : St} {rest : List HStmt} :
+      s = ⟨[(d, ty)], .constLoad ty r⟩ → originOf st r = some o → Ty.value ty = true →
+      stepLoadAffine fx st d ty o bo = .ok (st', rest) → StmtSpec fx st s bo st' rest
   | agg {d : Nat} {ty : Ty} {r : Operand} {o : COrigin} {st' : St} {rest : List HStmt} :
       s = ⟨[(d, ty)], .constLoad ty r⟩ → originOf st r = some o → Ty.value ty = false →
       stepLoadAgg fx st d ty o bo = .ok (st', rest) → StmtSpec fx st s bo st' rest
@@ -697,10 +700,10 @@ theorem originOf_var {st : St} {base : Operand} {o : COrigin} (h : originOf st b
 
 /-- A reference of the input a statement of the walk makes: its origin is well formed when the root is. -/
 theorem Final.addMk {fx : Fx} {st : St} (h : Final fx st) {d : Nat} {ro : CRoot} {ty : Ty} {path : List Nat} {off : Nat}
-    {dyn : List (Nat × Nat)} {L : List Nat} (hnk : st.newKey d = true) (hfd : DstOk fx d)
+    {dyn : List (Nat × Nat)} {pin : Option (List Nat)} {L : List Nat} (hnk : st.newKey d = true) (hfd : DstOk fx d)
     (hdynf : ∀ y ∈ dyn, fx.fresh y.1 = false)
     (hroot : ∀ p, ro = .param p → p ∈ fx.refParams) (hdata : Ty.constData fx.cx.structs sizeFuel ty = true) :
-    Final fx { st with org := (d, mkOrigin fx.cx st ro ty path off dyn) :: st.org, loc := L } :=
+    Final fx { st with org := (d, mkOrigin fx.cx st ro ty path off dyn pin) :: st.org, loc := L } :=
   h.addOrg hnk hfd (fun l hl => expLin_within hroot (show expLin fx.cx st ro off dyn = .ok l from hl)) hdynf ⟨st, rfl⟩ hroot hdata
 
 theorem good_ref {fx : Fx} {st st' : St} {rest : List HStmt} {s : HStmt} (hg : Good fx st)
@@ -775,6 +778,22 @@ theorem good_scalar {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COrigin} {b
       (fun x hx => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hx; rcases hx with rfl | rfl <;> assumption) hnew
       (distinct_nodup hdist)
   have h2 := h1.addSub (d := d) (op := .var d') hnk hfd (fun y hy => by cases hy; simp) ⟨d', rfl⟩
+  refine ⟨hg.of_final (h2.congr rfl rfl rfl rfl) rfl (fun q hq => List.mem_append_right _ hq), ?_⟩
+  exact ⟨fun k o' ho => ho, fun k op ho => by
+      have : k ≠ d := fun hkd => by subst hkd; simp [St.newKey, ho] at hnk
+      simpa [lookup_cons_ne this] using ho, fun _ _ h => h, fun q hq => List.mem_append_right _ hq⟩
+
+theorem good_affine {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COrigin} {bo rest : List HStmt} (hg : Good fx st)
+    (hfd : DstOk fx d) (h : stepLoadAffine fx st d ty o bo = .ok (st', rest)) : Good fx st' ∧ st.Ext st' := by
+  obtain ⟨g, p, x, gl, items, c₀, k, d1, d2, st1, hty, hoty, hroot, hpin, hdyn, hform, hfind, hpath, hprog, hbnd, hbo, hf2, hnk, hcl, hst'⟩ :=
+    stepLoadAffine_spec h
+  obtain ⟨hst1, hdist, hnew⟩ := St.claim_eq hcl
+  subst hst1 hst'
+  have h1 : Final fx { st with owned := [d2].map (·, d) ++ st.owned } :=
+    hg.final.owned_ext rfl rfl rfl (xs := [d2]) (tag := fun _ => d) rfl
+      (fun y hy => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hy; rcases hy with rfl; assumption) hnew
+      (distinct_nodup hdist)
+  have h2 := h1.addSub (d := d) (op := .var d2) hnk hfd (fun y hy => by cases hy; simp) ⟨d2, rfl⟩
   refine ⟨hg.of_final (h2.congr rfl rfl rfl rfl) rfl (fun q hq => List.mem_append_right _ hq), ?_⟩
   exact ⟨fun k o' ho => ho, fun k op ho => by
       have : k ≠ d := fun hkd => by subst hkd; simp [St.newKey, ho] at hnk
@@ -908,6 +927,9 @@ theorem good_stmt {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStmt} (hg
   | @scalar d ty r o st' rest hs ho hv h =>
     subst hs
     exact good_scalar hg (hds (d, ty) (by simp)) h
+  | @affine d ty r o st' rest hs ho hv h =>
+    subst hs
+    exact good_affine hg (hds (d, ty) (by simp)) h
   | @agg d ty r o st' rest hs ho hv h =>
     subst hs
     obtain ⟨x, rfl, hx⟩ := originOf_var ho
@@ -987,7 +1009,14 @@ theorem stepStmt_spec {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStmt}
           subst hT'
           by_cases hv : Ty.value T = true
           · rw [if_pos hv] at h
-            exact .scalar rfl ho hv h
+            cases ha : stepLoadAffine fx st d T o bo with
+            | ok r =>
+              rw [ha] at h
+              simp only [pure, Except.pure, Except.ok.injEq] at h
+              exact .affine rfl ho hv (by rw [ha, h])
+            | error e =>
+              simp only [ha] at h
+              exact .scalar rfl ho hv h
           · rw [if_neg hv] at h
             exact .agg rfl ho (by simpa using hv) h
     | base i =>
@@ -1009,6 +1038,10 @@ theorem StmtSpec.suffix {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStm
     obtain ⟨bits, p, d', a, st1, exp, hty, hw, hoty, hexp, hbo, -⟩ := stepLoadScalar_spec hstep
     rw [hbo]
     exact (List.suffix_cons _ _).trans ((List.suffix_cons _ _).trans (List.suffix_cons _ _))
+  | affine hs ho hv hstep =>
+    obtain ⟨g, p, x, gl, items, c₀, k, d1, d2, st1, hty, hoty, hroot, hpin, hdyn, hform, hfind, hpath, hprog, hbnd, hbo, hf2, hnk, hcl, hst'⟩ := stepLoadAffine_spec hstep
+    rw [hbo]
+    exact List.suffix_cons _ _
   | agg hs ho hv hstep =>
     cases stepLoadAgg_spec hstep with
     | defer => exact List.suffix_refl _
@@ -1104,6 +1137,11 @@ theorem stmt_fz {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStmt} (h : 
   cases h with
   | scalar hs ho hv hstep =>
     obtain ⟨bits, p, d', a, st1, exp, hty, hw, hoty, hexp, hbo, hcl, hfp, hfd, hlin, hao, hnk, hst'⟩ := stepLoadScalar_spec hstep
+    obtain ⟨hst1, -, -⟩ := St.claim_eq hcl
+    subst hst1 hst'
+    rfl
+  | affine hs ho hv hstep =>
+    obtain ⟨g, p, x, gl, items, c₀, k, d1, d2, st1, hty, hoty, hroot, hpin, hdyn, hform, hfind, hpath, hprog, hbnd, hbo, hf2, hnk, hcl, hst'⟩ := stepLoadAffine_spec hstep
     obtain ⟨hst1, -, -⟩ := St.claim_eq hcl
     subst hst1 hst'
     rfl

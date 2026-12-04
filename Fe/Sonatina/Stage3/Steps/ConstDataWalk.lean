@@ -90,6 +90,12 @@ theorem stmt_step (W : WalkCtx fx S' c I C' C S) {st st2 : St} {s : HStmt} {bo b
     subst hty
     obtain ⟨x, rfl, hx⟩ := originOf_var ho
     exact (scalar_sim hstep ho hinv hok hok2 W.sg W.code (hbound x (by simp [HInst.ops])) h).toBodyStep
+  | @affine d ty r o st' rest hs ho hv hstep =>
+    subst hs
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, hty, -⟩ := stepLoadAffine_spec hstep
+    subst hty
+    obtain ⟨x, rfl, hx⟩ := originOf_var ho
+    exact (affine_sim hstep ho hinv hok hok2 W.sg (hbound x (by simp [HInst.ops])) h).toBodyStep
   | @agg d ty r o st' rest hs ho hv hstep =>
     subst hs
     obtain ⟨x, rfl, hx⟩ := originOf_var ho

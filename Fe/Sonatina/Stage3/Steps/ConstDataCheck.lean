@@ -13,7 +13,7 @@ namespace Fe.Sonatina.Stage3.Place.ConstData
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.DefinedH
 
 theorem org0_mem {f : HFunc} {p : Nat} {o : COrigin} (h : (p, o) ∈ org0Of f) :
-    ∃ t, (p, Ty.constRef t) ∈ f.params ∧ o = ⟨.param p, t, [], 0, [], .ok ⟨none, 0, [(p, 1)]⟩⟩ := by
+    ∃ t, (p, Ty.constRef t) ∈ f.params ∧ o = ⟨.param p, t, [], 0, [], .ok ⟨none, 0, [(p, 1)]⟩, none⟩ := by
   unfold org0Of at h
   obtain ⟨⟨p', T⟩, hp, ho⟩ := List.mem_filterMap.mp h
   cases T with
@@ -539,7 +539,7 @@ theorem checkFunc_ok {cx : Cx} {f f' : HFunc}
         rw [ho] at h1
         obtain rfl := Option.some.inj h1
         obtain ⟨t, ht, rfl⟩ := org0_mem (mem_of_lookup ho₀)
-        exact ⟨t, ht, rfl, rfl, rfl⟩
+        exact ⟨t, ht, rfl, rfl, rfl, rfl⟩
       recs := ⟨stIn, stOut, hblocks, hentry, hedge⟩ }
 
 end Fe.Sonatina.Stage3.Place.ConstData

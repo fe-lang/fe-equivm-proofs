@@ -158,7 +158,7 @@ structure FuncFacts (fx : Fx) (S : St) (f f' : HFunc) : Prop where
   final : Final fx S
   dyn : FinalDyn fx S
   org : ∀ p o, S.org.lookup p = some o → p ∈ fx.refParams →
-    ∃ t, (p, Ty.constRef t) ∈ f.params ∧ o.ty = t ∧ o.root = .param p ∧ o.exp = .ok ⟨none, 0, [(p, 1)]⟩
+    ∃ t, (p, Ty.constRef t) ∈ f.params ∧ o.ty = t ∧ o.root = .param p ∧ o.exp = .ok ⟨none, 0, [(p, 1)]⟩ ∧ o.pin = none
   /-- The state each block's walk starts and ends in, by block id; the entry starts with no forms and no references, a block with the
       forms and references each of its predecessors ends with. -/
   recs : ∃ stIn stOut : Nat → St,
