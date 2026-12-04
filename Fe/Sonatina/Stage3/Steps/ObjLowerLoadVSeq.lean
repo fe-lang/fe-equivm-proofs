@@ -92,4 +92,43 @@ theorem State.loadV_agg_of {structs : List (String × List Ty)} {st : State} {b 
   rw [this]
   simp
 
+/-- A load of a scalar is a load of the cells, which are all written. -/
+theorem State.loadV_leaf_inv {structs : List (String × List Ty)} {st : State} {b f o : Nat} {ty : Ty}
+    (hT : (∃ k, ty = .int k) ∨ (∃ U, ty = .ptr U) ∨ ∃ U, ty = .objRef U) {x : Val} {m : Nat}
+    (h : st.loadV structs b f o ty = some (x, m)) : st.load b o ty = some x ∧ m = 32 := by
+  rcases hT with ⟨k, rfl⟩ | ⟨U, rfl⟩ | ⟨U, rfl⟩ <;>
+    (simp only [State.loadV] at h; split at h
+     · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
+       obtain ⟨v0, hv0, rfl, rfl⟩ := h
+       exact ⟨hv0, rfl⟩
+     · cases h)
+
+/-- A load of an enum is the tag's, the fields of the variant it names, and the enum's size. -/
+theorem State.loadV_enum_inv {structs : List (String × List Ty)} {st : State} {b f o : Nat} {E : String}
+    {v : Val} {n : Nat} (h : st.loadV structs b (f + 1) o (.enum E) = some (v, n)) :
+    ∃ tb vs bits t tys fs ms, enumEntry structs E = some (tb, vs) ∧
+      st.loadV structs b f o (.int tb) = some (.int bits t, 32) ∧ t < vs.length ∧
+      structs.lookup (variantName E t) = some tys ∧ LoadVSeq structs st b f (o + 32) tys fs ms ∧
+      sizeOf structs (f + 1) (.enum E) = some n ∧ v = .agg [.int bits t, .agg fs] := by
+  simp only [State.loadV, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at h
+  obtain ⟨⟨tb, vs⟩, hent, ⟨tag, m0⟩, htag, hrest⟩ := h
+  have htag' : st.loadV structs b f o (.int tb) = some (tag, m0) := by simp only [State.loadV]; exact htag
+  obtain ⟨-, rfl⟩ := State.loadV_leaf_inv (Or.inl ⟨tb, rfl⟩) htag'
+  cases tag with
+  | int bits t =>
+    simp only [] at hrest
+    split at hrest
+    · rename_i hlt
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq,
+        Prod.mk.injEq] at hrest
+      obtain ⟨tys, hlk, ⟨fs, m1⟩, hfold, n', hn, hv⟩ := hrest
+      obtain ⟨hvv, rfl⟩ := hv
+      obtain ⟨vs1, ms, hr, hs⟩ := (foldlM_loadVSeq (structs := structs) (st := st) (b := b) (f := f) (o := o + 32)
+        tys [] 0 (fs, m1)).mp hfold
+      obtain ⟨hfs, -⟩ := Prod.mk.inj hr
+      exact ⟨tb, vs, bits, t, tys, vs1, ms, hent, htag', hlt, hlk, by simpa using hs, hn,
+        by rw [← hvv]; simp [hfs]⟩
+    · cases hrest
+  | _ => simp at hrest
+
 end Fe.Sonatina.H

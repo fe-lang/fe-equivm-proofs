@@ -298,4 +298,198 @@ theorem Leaves_lowerTyE {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les 
     · obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hx
       exact Leaves_of_WordTy (WordTy.of_wordType _ _ (spec.wordType p hp))
 
+theorem mapM_sizeOf_mono {structs : List (String × List Ty)} {f g : Nat} (hfg : f ≤ g) :
+    ∀ {tys : List Ty} {ss : List Nat}, tys.mapM (H.sizeOf structs f) = some ss → tys.mapM (H.sizeOf structs g) = some ss
+  | [], ss, h => by simpa using h
+  | t :: tys, ss, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+    obtain ⟨s, hs, ss', hss', rfl⟩ := h
+    simp only [List.mapM_cons, sizeOf_mono structs f t s g hfg hs, mapM_sizeOf_mono hfg hss', Option.bind_eq_bind,
+      Option.bind_some, Option.pure_def]
+
+/-- The loads of the fields of an aggregate have the sizes of the types. -/
+theorem LoadVSeq.sizes {structs : List (String × List Ty)} {st : H.State} {b f : Nat} :
+    ∀ {o : Nat} {tys : List Ty} {vs : List H.Val} {ms : List Nat}, H.LoadVSeq structs st b f o tys vs ms →
+      ∀ {ss : List Nat}, tys.mapM (H.sizeOf structs f) = some ss → ms = ss
+  | _, _, _, _, .nil, ss, h => by simpa using h.symm
+  | _, _, _, _, .cons (m := m) h1 h2, ss, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+    obtain ⟨s, hs, ss', hss', rfl⟩ := h
+    rw [State.loadV_size _ _ _ _ _ _ _ _ _ h1 hs, LoadVSeq.sizes h2 hss']
+
+/-- The load of field `k` of an aggregate, at the offset the sizes of the fields before it make. -/
+theorem LoadVSeq.elem {structs : List (String × List Ty)} {st : H.State} {b f : Nat} :
+    ∀ {o : Nat} {tys : List Ty} {vs : List H.Val} {ms : List Nat}, H.LoadVSeq structs st b f o tys vs ms →
+      ∀ (k : Nat) {c : Ty}, tys[k]? = some c →
+        ∃ x m, vs[k]? = some x ∧ ms[k]? = some m ∧ st.loadV structs b f (o + (ms.take k).sum) c = some (x, m)
+  | _, _, _, _, .nil, k, _, hk => by simp at hk
+  | o, _, _, _, .cons (t := t) (v := v) (m := m) h1 h2, k, c, hk => by
+    cases k with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hk
+      subst hk
+      exact ⟨v, m, rfl, rfl, by simpa using h1⟩
+    | succ k =>
+      obtain ⟨x, mk, hx, hm, hl⟩ := LoadVSeq.elem h2 k (by simpa using hk)
+      refine ⟨x, mk, by simpa using hx, by simpa using hm, ?_⟩
+      simpa [List.take_succ_cons, List.sum_cons, Nat.add_assoc] using hl
+
+/-- The sizes of the fields of variant `t` of a sized enum: fields at one fuel less, no bigger than the payload. -/
+theorem enum_variant_sizes {structs : List (String × List Ty)} {f : Nat} {E : String} {n tb : Nat} {vs : List Ty}
+    {t : Nat} {tys : List Ty} (hs : H.sizeOf structs (f + 1) (.enum E) = some n)
+    (he : enumEntry structs E = some (tb, vs)) (ht : t < vs.length)
+    (hl : structs.lookup (variantName E t) = some tys) :
+    ∃ f' ss, f = f' + 1 ∧ tys.mapM (H.sizeOf structs f') = some ss ∧ 32 + ss.sum ≤ n := by
+  obtain ⟨tb', vs', sizes, he', hm, hn⟩ := sizeOf_enum_spec hs
+  rw [he] at he'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj he')
+  obtain ⟨hlen, hget⟩ := getElem_of_mapM_some _ hm
+  have hsz := hget t ht
+  rw [enumEntry_getElem he ht] at hsz
+  cases f with
+  | zero => simp [H.sizeOf] at hsz
+  | succ f' =>
+    have hF : (Ty.struct (variantName E t)).fieldTys structs = some tys := hl
+    obtain ⟨ss, hss, hsum⟩ := sizeOf_agg_inv hF hsz
+    refine ⟨f', ss, rfl, hss, ?_⟩
+    have hle : sizes[t]'(hlen ▸ ht) ≤ sizes.foldl max 0 := le_foldl_max _ _ _ (Or.inr (List.getElem_mem _))
+    omega
+
+theorem loadTy_of_loadV_enum {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) {st' st : H.State} (hP : H.StP st' st) (hff : st'.FragFit)
+    {b f : Nat} (hf : f + 1 ≤ sizeFuel)
+    (ih : ∀ (T : Ty) (o : Nat) (v : H.Val) (n : Nat), Ty.live c.structs em dead f T = true →
+      Ty.vType c.structs f T = true → H.sizeOf c.structs f T = some n → st.loadV c.structs b f o T = some (v, n) →
+      ∃ v', st'.loadTy c'.structs b f o (lowerTyE em T) = some (v', n) ∧ VT c' c em les T v' v)
+    {E : String} {o : Nat} {v : H.Val} {n : Nat}
+    (hl : Ty.live c.structs em dead (f + 1) (.enum E) = true) (hv : Ty.vType c.structs (f + 1) (.enum E) = true)
+    (hs : H.sizeOf c.structs (f + 1) (.enum E) = some n) (h : st.loadV c.structs b (f + 1) o (.enum E) = some (v, n)) :
+    ∃ v', st'.loadTy c'.structs b (f + 1) o (lowerTyE em (.enum E)) = some (v', n) ∧
+      VT c' c em les (.enum E) v' v := by
+  obtain ⟨tb, vs, bits, t, tys, fs, ms, hent, htag, hlt, hlk, hseq, -, rfl⟩ := State.loadV_enum_inv h
+  simp only [Ty.live, Bool.and_eq_true] at hl
+  obtain ⟨hlk0, hlv⟩ := hl
+  obtain ⟨L, hL⟩ := Option.isSome_iff_exists.mp hlk0
+  obtain ⟨le, hle, hE, hL'⟩ := hT.layouts E L hL
+  have spec : EnumSpec c.structs c'.structs em E le := hE ▸ hT.enums le hle
+  obtain ⟨vs0, hent0⟩ := spec.entry
+  rw [hent] at hent0
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hent0)
+  obtain ⟨vss, hvar, hne, hvt, hwords, hparts, hfields, htb⟩ := spec.variants
+  obtain ⟨tb2, vs2, hent2, htb2, hlen2, hvarl⟩ := enumVariants_spec hvar
+  rw [hent] at hent2
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hent2)
+  obtain ⟨tys2, htys2⟩ : ∃ tys2, vss[t]? = some tys2 := ⟨_, List.getElem?_eq_getElem (by omega)⟩
+  have hlk2 := (hvarl t tys2 htys2).2
+  rw [hlk] at hlk2
+  obtain rfl := Option.some.inj hlk2
+  simp only [hvar] at hlv
+  have hlive : ∀ F ∈ tys, Ty.live c.structs em dead f F = true := fun F hF =>
+    List.all_eq_true.mp (List.all_eq_true.mp hlv tys (List.mem_of_getElem? htys2)) F hF
+  obtain ⟨f', ss, hff', hss, hsum⟩ := enum_variant_sizes hs hent hlt hlk
+  have hssf : tys.mapM (H.sizeOf c.structs f) = some ss := mapM_sizeOf_mono (by omega) hss
+  have hms : ms = ss := LoadVSeq.sizes hseq hssf
+  subst hms
+  have hvtF : ∀ F ∈ tys, Ty.vType c.structs f F = true := by
+    simp only [Ty.vType, hent, List.all_eq_true] at hv
+    have := hv _ (List.getElem_mem hlt)
+    rw [enumEntry_getElem hent hlt] at this
+    subst hff'
+    simp only [Ty.vType, hlk, List.all_eq_true] at this
+    exact fun F hF => Ty.vType_mono c.structs f' F (f' + 1) (by omega) (this F hF)
+  have hsz' : H.sizeOf c'.structs (f + 1) (.struct le.loweredName) = some n := spec.sizeAtEveryFuel (f + 1) hf n hs
+  have hF' : (Ty.struct le.loweredName).fieldTys c'.structs = some (.int le.tagBits :: le.parts.map (·.2)) :=
+    spec.table
+  obtain ⟨ss', hss', hn'⟩ := sizeOf_agg_inv hF' hsz'
+  simp only [List.mapM_cons, H.sizeOf, Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff,
+    Option.pure_def, Option.some.injEq] at hss'
+  obtain ⟨ss'', hss'', rfl⟩ := hss'
+  have hWT : ∀ p ∈ le.parts.map (·.2), WordTy c'.structs p := fun p hp => by
+    obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
+    exact WordTy.of_wordType _ _ (spec.wordType q hq)
+  obtain ⟨pvs, pms, hLS⟩ := loadSeq_exists (b := b) hP.pf hff (le.parts.map (·.2)) ss'' hWT hss'' (o + 32)
+  obtain ⟨hld, -⟩ := State.loadV_leaf_inv (Or.inl ⟨le.tagBits, rfl⟩) htag
+  have hbits : bits = le.tagBits := load_int_bits hld
+  subst hbits
+  have htagT : st'.loadTy c'.structs b f o (.int le.tagBits) = some (.int le.tagBits t, 32) := by
+    simp only [State.loadTy, hP.load hld]; rfl
+  have hLS' : H.LoadSeq c'.structs st' b f o (.int le.tagBits :: le.parts.map (·.2)) (.int le.tagBits t :: pvs) (32 :: pms) :=
+    .cons htagT hLS
+  have hld' := State.loadTy_agg_of hF' hLS'
+  have hsize : (32 :: pms).sum = n := State.loadTy_size c'.structs st' b (f + 1) o _ _ _ n hld' hsz'
+  rw [hsize] at hld'
+  obtain ⟨hlenF, hgetF⟩ := getElem_of_mapM_some _ hfields
+  obtain ⟨hlt2, hvt2⟩ := List.getElem?_eq_some_iff.mp htys2
+  have ht' : t < (vss.map (·.map (lowerTyE em))).length := by simp; omega
+  have hfw := hgetF t ht'
+  have hfwf : fieldWords c'.structs (tys.map (lowerTyE em)) = some (le.fields[t]'(hlenF ▸ ht')) := by
+    simpa [hvt2] using hfw
+  have hwfs : le.fields[t]? = some (le.fields[t]'(hlenF ▸ ht')) := List.getElem?_eq_getElem _
+  have hwl : (le.fields[t]'(hlenF ▸ ht')).length = tys.length := by
+    have := congrArg List.length (fieldWords_spec _ hfwf)
+    simpa using this
+  have hfs : fs.length = tys.length := by
+    have := LoadVSeq.length hseq
+    exact this
+  have key : ∀ (k w : Nat) (lty : Ty), (le.fields[t]'(hlenF ▸ ht'))[k]? = some (w, lty) →
+      ∃ ty fk mk, tys[k]? = some ty ∧ lty = lowerTyE em ty ∧ fs[k]? = some fk ∧ H.sizeOf c.structs f ty = some mk ∧
+        st.loadV c.structs b f (o + 32 + 32 * w) ty = some (fk, mk) ∧ w + mk / 32 ≤ (n - 32) / 32 := by
+    intro k w lty hk
+    obtain ⟨hty, ws, hws, rfl⟩ := fieldWords_pos hfwf k w lty hk
+    rw [List.getElem?_map] at hty
+    obtain ⟨ty, hty', rfl⟩ := Option.map_eq_some_iff.mp hty
+    obtain ⟨fk, mk, hfk, hmk, hldk⟩ := LoadVSeq.elem hseq k hty'
+    obtain ⟨s, hsk, hsk'⟩ := mapM_getElem?_some hssf hty'
+    rw [hmk] at hsk'
+    obtain rfl := Option.some.inj hsk'
+    have h1 : (tys.take k).mapM (H.sizeOf c.structs f) = some (ms.take k) := mapM_take hssf k
+    have h2 : ((tys.take k).map (lowerTyE em)).mapM (H.sizeOf c'.structs f) = some (ms.take k) :=
+      mapM_sizeOf_map (tys.take k) _
+        (fun x hx s' hs' => sizeOf_lowerTyE hT f (by omega) x s' (hlive x (List.mem_of_mem_take hx)) hs') h1
+    rw [← List.map_take] at hws
+    have hpos : (ms.take k).sum = 32 * ws.sum := mapM_sizes_words (by omega) _ _ _ h2 hws
+    have hb := take_sum_le ms k mk hmk
+    have hmod := sizeOf_mod32 c.structs f ty mk hsk
+    refine ⟨ty, fk, mk, hty', rfl, hfk, hsk, by rw [← hpos]; exact hldk, by omega⟩
+  have hsfuel : sizeFuel - 1 + 1 = sizeFuel := by simp [sizeFuel]
+  have hrw := readWordVal_load spec.table spec.wordType spec.cumulative hf hsz' hld'
+  have hread : ∀ (k w : Nat) (lty : Ty), (le.fields[t]'(hlenF ▸ ht'))[k]? = some (w, lty) →
+      wordsOf c'.structs lty ≠ some 0 →
+      ∃ fv', readWordVal c'.structs le sizeFuel w lty (.agg (.int le.tagBits t :: pvs)) = some fv' ∧
+        ∃ ty fk, tys[k]? = some ty ∧ fs[k]? = some fk ∧ VT c' c em les ty fv' fk := by
+    intro k w lty hk hnz
+    obtain ⟨ty, fk, mk, hty, rfl, hfk, hsk, hldk, hbnd⟩ := key k w lty hk
+    have hmem : ty ∈ tys := List.mem_of_getElem? hty
+    obtain ⟨vk, hvk, hrel⟩ := ih ty _ fk mk (hlive ty hmem) (hvtF ty hmem) hsk hldk
+    have hAW : allWords c'.structs (sizeFuel - 1) (lowerTyE em ty) = true := by
+      rcases hwords tys (List.mem_of_getElem? htys2) ty hmem with h0 | h0
+      · exact absurd h0 hnz
+      · exact h0
+    have hlf := Leaves_lowerTyE hT f ty (hlive ty hmem) (hvtF ty hmem)
+    have := hrw (sizeFuel - 1) w (lowerTyE em ty) f vk mk (by omega) hlf hAW (sizeOf_lowerTyE hT f (by omega) ty mk (hlive ty hmem) hsk) hbnd hvk
+    rw [hsfuel] at this
+    exact ⟨vk, this, ty, fk, hty, hfk, hrel⟩
+  refine ⟨.agg (.int le.tagBits t :: pvs), ?_, ?_⟩
+  · simp only [lowerTyE, hL]
+    rw [← hL']
+    exact hld'
+  · refine VT.enum E hle hE spec.name hent hvar htys2 hfs hwfs hwl ?_ ?_ ?_
+    · intro k w lty hk hnz
+      obtain ⟨fv', h1, -⟩ := hread k w lty hk hnz
+      exact ⟨fv', h1⟩
+    · intro k w lty ty fk fv' hk hnz hty hfk hfv
+      obtain ⟨fv'', h1, ty', fk', hty', hfk', hrel⟩ := hread k w lty hk hnz
+      rw [hfv] at h1
+      obtain rfl := Option.some.inj h1
+      rw [hty] at hty'; rw [hfk] at hfk'
+      obtain rfl := Option.some.inj hty'
+      obtain rfl := Option.some.inj hfk'
+      exact hrel
+    · intro k w lty ty fk hk hz hty hfk
+      obtain ⟨ty', fk', mk, hty', -, hfk', hsk, hldk, -⟩ := key k w lty hk
+      rw [hty] at hty'; rw [hfk] at hfk'
+      obtain rfl := Option.some.inj hty'
+      obtain rfl := Option.some.inj hfk'
+      exact State.loadV_fitsIn c.structs st b f ty _ fk mk hldk
+
 end Fe.Sonatina.Stage3.Place.ObjLower
