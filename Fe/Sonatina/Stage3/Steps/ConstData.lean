@@ -627,6 +627,11 @@ def walkBlocks (fx : Fx) : St → List (HBlock × HBlock) → Except String St
     | .ok (st1, bo) =>
       if bo.isEmpty then walkBlocks fx st1 rest else throw s!"block{b.id}: the output has statements no window explains"
 
+/-- The operand is a variable the pass removed: a reference or a deferred aggregate load. -/
+def erasedOp (st : St) : Operand → Bool
+  | .var x => (st.org.lookup x).isSome || (st.agg.lookup x).isSome
+  | .imm .. => false
+
 /-- The phis and terminators of each block pair equal the input's with the loads renamed. -/
 def checkEnds (st : St) : List (HBlock × HBlock) → Except String Unit
   | [] => pure ()
@@ -634,15 +639,13 @@ def checkEnds (st : St) : List (HBlock × HBlock) → Except String Unit
     if !(b.phis.all fun φ => !(hasRef φ.ty)) then throw "a constref phi"
     else
       match b.phis.findSome? (fun φ => φ.incoming.findSome? fun q => match q.1 with
-          | .var x => if (st.org.lookup x).isSome || (st.agg.lookup x).isSome then some x else none
+          | .var x => if erasedOp st q.1 then some x else none
           | .imm .. => none) with
       | some x => throw s!"block{b.id}: a phi reads v{x}, a constref or an aggregate load the pass removed"
       | none =>
         if !decide (b'.phis = b.phis.map (mapPhi st.subOp)) then throw s!"block{b.id}: phis differ"
         else
-          match b.term.ops.find? (fun o => match o with
-              | .var x => (st.org.lookup x).isSome || (st.agg.lookup x).isSome
-              | .imm .. => false) with
+          match b.term.ops.find? (erasedOp st) with
           | some (.var x) => throw s!"block{b.id}: a terminator reads v{x}, a constref"
           | _ =>
             if !decide (b'.term = b.term.mapOps st.subOp) then throw s!"block{b.id}: the terminator differs"
@@ -663,6 +666,12 @@ def org0Of (f : HFunc) : List (Nat × COrigin) :=
 def fxOf (cx : Cx) (f : HFunc) : Fx :=
   { cx, f, fresh := fun x => !f.ids.contains x, decls := f.decls, refParams := (org0Of f).map (·.1) }
 
+/-- A reference parameter points at constant data. -/
+def refParamOk (cx : Cx) (p : Nat × Ty) : Bool :=
+  match p.2 with
+  | .constRef t => Ty.constData cx.structs sizeFuel t
+  | _ => true
+
 /-- A function of the input that the pass changed, against its output: the signature (`constref` parameters are `i256`), each
     block's statements against its windows, the phis and terminators with the loads renamed, and the values the windows introduce
     read only where the window reads them. -/
@@ -673,8 +682,7 @@ def checkFunc (cx : Cx) (f f' : HFunc) : Except String Unit :=
   else if !(decide (f'.rets = f.rets) && !(f.rets.any hasRef)) then throw "the return types differ or hold a constref"
   else if !decide (f'.params = f.params.map fun (p, T) => (p, paramOut T)) then throw "the parameters differ"
   else if f.blocks.length != f'.blocks.length then throw "the blocks differ"
-  else if !(f.params.all fun (_, T) => match T with | .constRef t => Ty.constData cx.structs sizeFuel t | _ => true) then
-    throw "a parameter that is a reference to a type that is no constant data"
+  else if !f.params.all (refParamOk cx) then throw "a parameter that is a reference to a type that is no constant data"
   else if !((f.blocks.zip f'.blocks).all fun (b, b') => b.id == b'.id) then throw "block ids differ"
   else
     let fx := fxOf cx f
@@ -747,17 +755,20 @@ def undeclaredSym (S : HSection) : Option (String × String) :=
       if n.startsWith "$" && !(S.module.globals.any (·.name == n)) then some (f.name, n) else none
     | _ => none
 
+/-- The globals the output adds to the input's. -/
+def addedOf (S S' : HSection) : List HGlobal := S'.module.globals.drop S.module.globals.length
+
+/-- What the check of the functions reads of the two sections. -/
+def secCx (allowZeroFill : Bool) (S S' : HSection) : Cx :=
+  { structs := S.module.structs
+    globals := S.module.globals
+    blobMap := blobMapOf S S' (addedOf S S')
+    blobs := (addedOf S S').map (·.name)
+    calleeParams := fun g => (S.module.funcN g).map (·.params.map (·.2))
+    allowZeroFill := allowZeroFill }
+
 /-- Why `S'` is not the output of the pass on `S`, with `allowZeroFill` as the code may be read past its end (`CodeFits`). -/
 def secCheck (allowZeroFill : Bool) (S S' : HSection) : Except String Unit :=
-  let added := S'.module.globals.drop S.module.globals.length
-  let addedNames := added.map (·.name)
-  let cx : Cx :=
-    { structs := S.module.structs
-      globals := S.module.globals
-      blobMap := blobMapOf S S' added
-      blobs := addedNames
-      calleeParams := fun g => (S.module.funcN g).map (·.params.map (·.2))
-      allowZeroFill := allowZeroFill }
   if S'.entry != S.entry then throw "the entry differs"
   else if !((S.module.funcN S.entry).all (·.params.isEmpty)) then throw "the entry takes parameters"
   else if !decide (S'.module.structs = S.module.structs) then throw "the struct types differ"
@@ -766,17 +777,18 @@ def secCheck (allowZeroFill : Bool) (S S' : HSection) : Except String Unit :=
   else if !nodupN (S.module.funcs.map (·.name)) then throw "two functions have one name"
   else if !decide (S'.module.globals.take S.module.globals.length = S.module.globals) then
     throw "a global of the input is not the output's"
-  else if !nodupN (S.module.globals.map (·.name) ++ addedNames) then throw "two globals have one name"
+  else if !nodupN (S.module.globals.map (·.name) ++ (addedOf S S').map (·.name)) then throw "two globals have one name"
   else
-    match checkAdded S' added with
+    match checkAdded S' (addedOf S S') with
     | .error e => .error e
     | .ok () =>
-      if !decide (S.symbols.filter (fun e => !addedNames.contains e.1) = S'.symbols.filter (fun e => !addedNames.contains e.1)) then
+      if !decide (S.symbols.filter (fun e => !((addedOf S S').map (·.name)).contains e.1) =
+          S'.symbols.filter (fun e => !((addedOf S S').map (·.name)).contains e.1)) then
         throw "the symbols differ off the added globals"
       else
         match undeclaredSym S with
         | some (fname, n) => throw s!"{fname} reads the symbol {n}, which is no global of the input"
-        | none => checkFuncs cx (S.module.funcs.zip S'.module.funcs)
+        | none => checkFuncs (secCx allowZeroFill S S') (S.module.funcs.zip S'.module.funcs)
 
 def whySec (allowZeroFill : Bool) (S S' : HSection) : Option String :=
   match secCheck allowZeroFill S S' with
