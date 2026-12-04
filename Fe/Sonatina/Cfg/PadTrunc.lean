@@ -375,4 +375,124 @@ theorem State.loadTy_agree (structs : List (String × List Ty)) {X Y : State} {b
         have := h2 res hres
         omega
 
+/-- The fields loaded (`loadV`) one after the other, from two states that agree on the cells they span. -/
+theorem foldl_loadV_agree (structs : List (String × List Ty)) (fuel : Nat) {X Y : State} {b N o : Nat}
+    (hspan : ∀ (t : Ty) (o' : Nat) (v : Val) (m n' : Nat), X.loadV structs b fuel o' t = some (v, m) →
+      sizeOf structs fuel t = some n' → m = n')
+    (ih : ∀ (t : Ty) (o' n' : Nat), Ty.vType structs fuel t = true → sizeOf structs fuel t = some n' →
+      o' + n' ≤ N → X.loadV structs b fuel o' t = Y.loadV structs b fuel o' t) :
+    ∀ (tys : List Ty) (done : List Val) (a n₀ : Nat), tys.all (Ty.vType structs fuel) = true →
+      tys.foldlM (fun acc t => (acc + ·) <$> sizeOf structs fuel t) a = some n₀ → o + n₀ ≤ N →
+      tys.foldlM (fun (acc : List Val × Nat) t => do
+          let (v, m) ← X.loadV structs b fuel (o + acc.2) t
+          return (acc.1 ++ [v], acc.2 + m)) (done, a) =
+        tys.foldlM (fun (acc : List Val × Nat) t => do
+          let (v, m) ← Y.loadV structs b fuel (o + acc.2) t
+          return (acc.1 ++ [v], acc.2 + m)) (done, a)
+  | [], done, a, n₀, _, _, _ => rfl
+  | t :: tys, done, a, n₀, hv, hs, hb => by
+    simp only [List.foldlM_cons] at hs ⊢
+    simp only [List.all_cons, Bool.and_eq_true] at hv
+    cases hso : sizeOf structs fuel t with
+    | none => simp [hso] at hs
+    | some s =>
+      have e : ((fun x => a + x) <$> some s : Option Nat) = some (a + s) := rfl
+      simp only [hso, e, some_bind'] at hs
+      have hle := foldlM_sizeOf_le structs fuel tys (a + s) n₀ hs
+      have h1 := ih t (o + a) s hv.1 hso (by omega)
+      rw [← h1]
+      cases hl : X.loadV structs b fuel (o + a) t with
+      | none => simp
+      | some r =>
+        obtain ⟨v, m⟩ := r
+        have hm : m = s := hspan t (o + a) v m s hl hso
+        subst hm
+        simp only [some_bind', Option.pure_def]
+        exact foldl_loadV_agree structs fuel hspan ih tys (done ++ [v]) (a + m) n₀ hv.2 hs hb
+
+/-- A typed load of a type of H's values that fits below `N` is the same in two states that agree below `N`. -/
+theorem State.loadV_agree (structs : List (String × List Ty)) {X Y : State} {b N : Nat}
+    (hA : Agree b N X Y) :
+    ∀ (fuel : Nat) (ty : Ty) (o n : Nat), Ty.vType structs fuel ty = true → sizeOf structs fuel ty = some n →
+      o + n ≤ N → X.loadV structs b fuel o ty = Y.loadV structs b fuel o ty
+  | fuel, .int k, o, n, hv, hs, hb => by
+    simp only [sizeOf, Option.some.injEq] at hs
+    subst hs
+    simp only [State.loadV, hA.cells o 32 hb, hA.load (.int k) hb]
+  | fuel, .ptr p, o, n, hv, hs, hb => by
+    simp only [sizeOf, Option.some.injEq] at hs
+    subst hs
+    simp only [State.loadV, hA.cells o 32 hb, hA.load (.ptr p) hb]
+  | fuel, .objRef p, o, n, hv, hs, hb => by
+    simp only [sizeOf, Option.some.injEq] at hs
+    subst hs
+    simp only [State.loadV, hA.cells o 32 hb, hA.load (.objRef p) hb]
+  | 0, .struct _, _, _, hv, _, _ | 0, .array _ _, _, _, hv, _, _ | 0, .unit, _, _, hv, _, _
+  | 0, .constRef _, _, _, hv, _, _ | 0, .enum _, _, _, hv, _, _ => by simp [Ty.vType] at hv
+  | _ + 1, .unit, _, _, _, _, _ | _ + 1, .constRef _, _, _, _, _, _ => by
+    simp [State.loadV, Ty.fieldTys]
+  | fuel + 1, .struct name, o, n, hv, hs, hb => by
+    have ih := fun t o' n' h1 h2 h3 => State.loadV_agree structs hA fuel t o' n' h1 h2 h3
+    simp only [sizeOf] at hs
+    simp only [Ty.vType] at hv
+    cases hl : structs.lookup name with
+    | none => simp [hl] at hs
+    | some tys =>
+      simp only [hl, some_bind'] at hs hv
+      have := foldl_loadV_agree structs fuel (X := X) (Y := Y)
+        (fun t o' v m n' h1 h2 => State.loadV_size structs X b fuel t o' v m n' h1 h2) ih tys [] 0 n
+        hv hs (by omega)
+      simp only [State.loadV, Ty.fieldTys, hl, some_bind', this]
+  | fuel + 1, .array elem len, o, n, hv, hs, hb => by
+    have ih := fun t o' n' h1 h2 h3 => State.loadV_agree structs hA fuel t o' n' h1 h2 h3
+    simp only [sizeOf] at hs
+    simp only [Ty.vType] at hv
+    cases hso : sizeOf structs fuel elem with
+    | none => simp [hso] at hs
+    | some s =>
+      simp only [hso, Option.map_some, Option.some.injEq] at hs
+      subst hs
+      have hsz := foldlM_sizeOf_replicate structs fuel hso len 0
+      rw [Nat.zero_add] at hsz
+      have := foldl_loadV_agree structs fuel (X := X) (Y := Y)
+        (fun t o' v m n' h1 h2 => State.loadV_size structs X b fuel t o' v m n' h1 h2) ih
+        (List.replicate len elem) [] 0 (len * s) (by simp [List.all_replicate, hv]) hsz (by omega)
+      simp only [State.loadV, Ty.fieldTys, some_bind', this]
+  | fuel + 1, .enum name, o, n, hv, hs, hb => by
+    have ih := fun t o' n' h1 h2 h3 => State.loadV_agree structs hA fuel t o' n' h1 h2 h3
+    obtain ⟨tb, vs, sizes, he, hm, hn⟩ := sizeOf_enum_spec hs
+    have hvs : ∀ x ∈ vs, Ty.vType structs fuel x = true := by
+      simp only [Ty.vType, he, List.all_eq_true] at hv
+      exact hv
+    have htb : Ty.vType structs fuel (.int tb) = true := by
+      simpa [Ty.vType, (enumEntry_spec he).2.2.1] using tagBits_mem vs.length
+    have htag := ih (.int tb) o 32 htb (by simp [sizeOf]) (by omega)
+    simp only [State.loadV_enum, he, some_bind', htag]
+    cases hY : Y.loadV structs b fuel o (.int tb) with
+    | none => simp
+    | some r =>
+      obtain ⟨tag, m0⟩ := r
+      simp only [some_bind']
+      cases tag with
+      | ptr _ _ | agg _ | cref _ _ _ => rfl
+      | int bits t =>
+        by_cases ht : t < vs.length
+        · simp only [ht, ↓reduceIte]
+          cases hl : structs.lookup (variantName name t) with
+          | none => rfl
+          | some tys =>
+            simp only [hl, some_bind']
+            obtain ⟨f, s, hf, hvt, hsum, hle⟩ := enum_variant he ht hl hvs hm
+            subst hf
+            have hsum' := foldlM_sizeOf_mono structs f (f + 1)
+              (fun t n h => sizeOf_mono structs f t n (f + 1) (by omega) h) tys 0 s hsum
+            have hvt' : tys.all (Ty.vType structs (f + 1)) = true := by
+              simp only [List.all_eq_true]
+              exact fun x hx => Ty.vType_mono structs f x (f + 1) (by omega) (hvt x hx)
+            have := foldl_loadV_agree structs (f + 1) (X := X) (Y := Y) (o := o + 32)
+              (fun t o' v m n' h1 h2 => State.loadV_size structs X b (f + 1) t o' v m n' h1 h2) ih
+              tys [] 0 s hvt' hsum' (by omega)
+            simp only [this]
+        · simp only [ht, ↓reduceIte]
+
 end Fe.Sonatina.H
