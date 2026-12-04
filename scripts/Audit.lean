@@ -32,6 +32,8 @@ import Fe.Sonatina.Stage3.Steps.ConstRefKernel
 import Fe.Sonatina.Stage3.Steps.FoldRules
 import Fe.Sonatina.Stage3.Steps.BranchPrune
 import Fe.Sonatina.Stage3.Steps.BranchPruneKernel
+import Fe.Sonatina.Stage3.Steps.BranchPruneRange
+import Fe.Sonatina.Stage3.Steps.BranchPruneRangeKernel
 import Fe.Sonatina.Cfg.BrConst
 import Fe.Sonatina.Cfg.InjH
 import Fe.Sonatina.Cfg.InjW
@@ -135,7 +137,7 @@ the first pass of `feproofs/O1/Precompiles/Bn254Mul`, `ConstRef.Kernel.ex_refine
 static references `srinv_{params,enter,ok,call}`, `staticOf_step`, `staticWf_of`, the load `hid_constLoad`, the identities `hid_identity` and
 `hid_truncZext`), `sccp_prune`'s (`BranchPrune`: the constants client `constSim`, the phis folded to their operand `entrySim` and `foldPhis_sound`, the check `checkFunc_sound` and the step
 `checkUpdate_sound`, with `BrConst.brConst_funcSim`: a branch on an immediate made the jump it takes, and the kernel's check of a real `-Os` function of corpus v20 before and after
-its step, `BranchPrune.Kernel.update_funcSim`), and the same for the edge split of the
+its step, `BranchPrune.Kernel.update_funcSim`), `range_branch_simplify`'s (`BranchPrune`: a comparison the range claims decide, `decideCond_sound` and `decidedBy_sound`, the aliases `rangeSim`, the check `checkFuncR_sound` and the step `checkUpdateR_soundIf`, under the bound on the calldata, with the kernel's check of a real `-O1` function of corpus v20 before and after its step, `BranchPrune.RangeKernel.probe_funcSim`), and the same for the edge split of the
 memory legalization, `S13.secCheckUpdate_sound` and `S13.checkUpdate_sound`, with `S13.Examples.Response.les_refines`
 (the kernel's check of a real split of an aggregate `phi`'s critical edges) and
 `S13.Examples.ZeroOptionC.{les,cfg}_refines` (the kernel's check of a real split, and of the removal of the empty
@@ -294,6 +296,12 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.BranchPrune.checkUpdate_sound,
           ``Fe.Sonatina.Cfg.BrConst.brConst_funcSim,
           ``Fe.Sonatina.Stage3.Place.BranchPrune.Kernel.update_funcSim,
+          ``Fe.Sonatina.Stage3.Place.BranchPrune.decideCond_sound,
+          ``Fe.Sonatina.Stage3.Place.BranchPrune.decidedBy_sound,
+          ``Fe.Sonatina.Stage3.Place.BranchPrune.rangeSim,
+          ``Fe.Sonatina.Stage3.Place.BranchPrune.checkFuncR_sound,
+          ``Fe.Sonatina.Stage3.Place.BranchPrune.checkUpdateR_soundIf,
+          ``Fe.Sonatina.Stage3.Place.BranchPrune.RangeKernel.probe_funcSim,
           ``Fe.Sonatina.Stage3.Place.S13.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.S13.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.Response.les_refines,
