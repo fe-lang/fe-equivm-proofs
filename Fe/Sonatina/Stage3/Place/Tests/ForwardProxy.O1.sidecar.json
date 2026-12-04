@@ -1,5 +1,5 @@
 {
-  "version": 12,
+  "version": 13,
   "object": "Proxy",
   "ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256, i256};\ntype @layout_2 = {i256, i256};\ntype @layout_3 = {@layout_0};\n\nfunc private %contract_init_root_Proxy() {\n    block0:\n        v18.i256 = evm_call_value;\n        v43.i1 = is_zero v18;\n        br v43 block8 block7;\n\n    block7:\n        evm_revert 0.i256 0.i256;\n\n    block8:\n        v22.i256 = sym_size .;\n        v23.i256 = evm_code_size;\n        v24.i1 = lt v23 v22;\n        br v24 block9 block10;\n\n    block9:\n        evm_revert 0.i256 0.i256;\n\n    block10:\n        v45.i256 = sub v23 v22;\n        v27.*i8 = evm_malloc v45;\n        v28.i256 = ptr_to_int v27 i256;\n        evm_code_copy v28 v22 v45;\n        v55.i64 = trunc v45 i64;\n        v56.i256 = zext v55 i256;\n        v57.i1 = gt 32.i256 v56;\n        br v57 block25 block26;\n\n    block25:\n        evm_revert 0.i256 0.i256;\n\n    block26:\n        v84.i1 = is_zero v45;\n        br v84 block35 block27;\n\n    block27:\n        v65.i1 = lt v45 32.i256;\n        br v65 block28 block29;\n\n    block28:\n        v66.i256 = evm_mload_bytes v28 v45;\n        v68.i256 = shl 3.i256 v45;\n        v70.i256 = sub 256.i256 v68;\n        v71.i256 = shl v70 v66;\n        jump block30;\n\n    block29:\n        v72.i256 = mload v28 i256;\n        jump block30;\n\n    block30:\n        v73.i256 = phi (v71 block28) (v72 block29);\n        v75.i256 = shr 160.i256 v73;\n        v76.i1 = is_zero v75;\n        br v76 block35 block34;\n\n    block34:\n        evm_revert 0.i256 0.i256;\n\n    block35:\n        v82.i256 = phi (v73 block30) (0.i256 block26);\n        v35.*i8 = evm_malloc 32.i256;\n        v36.i256 = ptr_to_int v35 i256;\n        memzero v36 32.i256;\n        mstore v36 v82 i256;\n        v1.i256 = sym_addr &Proxy_runtime;\n        v2.i256 = sym_size &Proxy_runtime;\n        (v4.i256, v5.i1) = uaddo v2 32.i256;\n        br v5 block2 block3;\n\n    block2:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block3:\n        v8.*i8 = evm_malloc v4;\n        v9.i256 = ptr_to_int v8 i256;\n        evm_code_copy v9 v1 v2;\n        v13.i256 = add v9 v2;\n        evm_mcopy v13 v36 32.i256;\n        evm_return v9 v4;\n}\n\nfunc private %contract_runtime_root_Proxy() {\n    block0:\n        v8.i256 = evm_code_size;\n        v10.i256 = add v8 -32.i256;\n        v11.i256 = evm_gas;\n        v12.i256 = evm_calldata_size;\n        v18.*i8 = evm_malloc v12;\n        v19.i256 = ptr_to_int v18 i256;\n        evm_calldata_copy v19 0.i256 v12;\n        v20.i256 = evm_code_load v10;\n        v21.i256 = evm_delegate_call v11 v20 v19 v12 v19 0.i256;\n        v22.i256 = evm_return_data_size;\n        v25.*i8 = evm_malloc v22;\n        v26.i256 = ptr_to_int v25 i256;\n        evm_return_data_copy v26 0.i256 v22;\n        v28.i1 = is_zero v21;\n        br v28 block26 block28;\n\n    block26:\n        evm_revert v26 v22;\n\n    block28:\n        evm_return v26 v22;\n}\n\n\nobject @Proxy {\n    section init {\n        entry %contract_init_root_Proxy;\n        embed .runtime as &Proxy_runtime;\n    }\n    section runtime {\n        entry %contract_runtime_root_Proxy;\n    }\n}\n",
   "ir_unoptimized": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256, i256};\ntype @layout_2 = {i256, i256};\ntype @layout_3 = {@layout_0};\n\nfunc private %__Proxy_init(v0.@layout_0, noalias nocapture v1.objref<@layout_0>) {\n    block0:\n        jump block1;\n\n    block1:\n        obj.store v1 v0;\n        return;\n}\n\nfunc private %__Proxy_recv_0_0(v0.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = call %gas;\n        call %forward_delegatecall v0 v1;\n        unreachable;\n}\n\nfunc inline(always) private %alloc_bytes(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i1 = gt v0 18446744073709551615.i256;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert_word 1313373041.i32 65.i256;\n\n    block3:\n        jump block4;\n\n    block4:\n        v7.*i8 = evm_malloc v0;\n        v8.i256 = ptr_to_int v7 i256;\n        return v8;\n}\n\nfunc private %base(noalias nocapture readonly v0.objref<@layout_1>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 1.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc inline(always) private %checked_tail(v0.i256, v1.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v6.i256 = sub -1.i256 v0;\n        v7.i1 = gt v1 v6;\n        br v7 block2 block3;\n\n    block2:\n        call %decode_error;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v10.i256 = add v0 v1;\n        return v10;\n}\n\nfunc inline(always) private %contract_init_abi_Proxy() -> i256 {\n    block0:\n        v0.objref<@layout_2> = obj.alloc @layout_2;\n        v1.objref<@layout_1> = obj.alloc @layout_1;\n        jump block1;\n\n    block1:\n        v3.i256 = evm_call_value;\n        v4.i1 = eq v3 0.i256;\n        v5.i1 = is_zero v4;\n        br v5 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v6.i256 = sym_size .;\n        v7.i256 = evm_code_size;\n        v8.i1 = lt v7 v6;\n        br v8 block4 block5;\n\n    block4:\n        evm_revert 0.i256 0.i256;\n\n    block5:\n        (v11.i256, v12.i1) = usubo v7 v6;\n        br v12 block6 block7;\n\n    block6:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block7:\n        v15.*i8 = evm_malloc v11;\n        v16.i256 = ptr_to_int v15 i256;\n        evm_code_copy v16 v6 v11;\n        v19.objref<i256> = obj.proj v0 0.i256;\n        obj.store v19 v16;\n        v21.objref<i256> = obj.proj v0 1.i256;\n        obj.store v21 v11;\n        v22.@layout_1 = call %decoder_new;\n        obj.store v1 v22;\n        v23.@layout_3 = call %decode_payload__ga224 v1 v0;\n        v24.@layout_0 = extract_value v23 0.i256;\n        v26.*i8 = evm_malloc 32.i256;\n        v27.i256 = ptr_to_int v26 i256;\n        memzero v27 32.i256;\n        v28.objref<@layout_0> = obj.alloc @layout_0;\n        call %__Proxy_init v24 v28;\n        v29.@layout_0 = obj.load v28;\n        (v30.i256, v31.i1) = umulo 0.i256 32.i256;\n        br v31 block6 block8;\n\n    block8:\n        v33.i256 = add v27 v30;\n        v35.i256 = extract_value v29 0.i256;\n        mstore v33 v35 i256;\n        return v27;\n}\n\nfunc private %contract_init_root_Proxy() {\n    block0:\n        jump block1;\n\n    block1:\n        v0.i256 = call %contract_init_abi_Proxy;\n        v1.i256 = sym_addr &Proxy_runtime;\n        v2.i256 = sym_size &Proxy_runtime;\n        (v4.i256, v5.i1) = uaddo v2 32.i256;\n        br v5 block2 block3;\n\n    block2:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block3:\n        v8.*i8 = evm_malloc v4;\n        v9.i256 = ptr_to_int v8 i256;\n        evm_code_copy v9 v1 v2;\n        v13.i256 = add v9 v2;\n        evm_mcopy v13 v0 32.i256;\n        evm_return v9 v4;\n}\n\nfunc private %contract_recv_abi_Proxy_fallback() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_code_size;\n        v3.i256 = add v1 -32.i256;\n        call %__Proxy_recv_0_0 v3;\n        evm_return 0.i256 0.i256;\n}\n\nfunc private %contract_runtime_root_Proxy() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        v7.i32 = trunc v6 i32;\n        br_table v7 block3;\n\n    block3:\n        call %contract_recv_abi_Proxy_fallback;\n        unreachable;\n}\n\nfunc private %decode_error() {\n    block0:\n        jump block1;\n\n    block1:\n        evm_revert 0.i256 0.i256;\n}\n\nfunc inline(always) private %decode_field(noalias nocapture v0.objref<@layout_1>, noalias nocapture readonly v1.objref<@layout_2>) -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v5.i256 = call %read_word v0 v1;\n        v6.i256 = call %base v0;\n        v7.i256 = call %pos v0;\n        v8.i256 = call %checked_tail v6 v5;\n        call %set_base v0 v8;\n        v10.i256 = call %base v0;\n        call %set_pos v0 v10;\n        v11.@layout_0 = call %decode_payload__gdc8c v0 v1;\n        call %set_base v0 v6;\n        call %set_pos v0 v7;\n        return v11;\n\n    block3:\n        jump block4;\n\n    block4:\n        v14.@layout_0 = call %decode_payload__gdc8c v0 v1;\n        return v14;\n}\n\nfunc private %decode_payload__ga224(noalias nocapture v0.objref<@layout_1>, noalias nocapture readonly v1.objref<@layout_2>) -> @layout_3 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.@layout_0 = call %decode_field v0 v1;\n        v5.@layout_3 = agg.make @layout_3 v4;\n        return v5;\n}\n\nfunc inline(always) private %decode_payload__gdc8c(noalias nocapture v0.objref<@layout_1>, noalias nocapture readonly v1.objref<@layout_2>) -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i256 = call %read_word v0 v1;\n        v6.i256 = shr 160.i256 v4;\n        v8.i1 = eq v6 0.i256;\n        v9.i1 = is_zero v8;\n        br v9 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        jump block4;\n\n    block4:\n        v11.@layout_0 = agg.make @layout_0 v4;\n        return v11;\n}\n\nfunc private %decoder_new() -> @layout_1 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_1 = call %with_base 0.i256;\n        return v1;\n}\n\nfunc private %downcast_truncate(v0.i256) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %impl_trait_usize__to_word v0;\n        br 0.i1 block2 block3;\n\n    block2:\n        v7.i256 = call %sign_extend v2 18446744073709551615.i256 0.i256;\n        v8.i64 = call %impl_trait_u64__from_word v7;\n        jump block4;\n\n    block3:\n        v10.i256 = and v2 18446744073709551615.i256;\n        v11.i64 = call %impl_trait_u64__from_word v10;\n        jump block4;\n\n    block4:\n        v12.i64 = phi (v8 block2) (v11 block3);\n        return v12;\n}\n\nfunc private %downcast_unchecked(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %impl_trait_u256__to_word v0;\n        v3.i256 = call %impl_trait_usize__from_word v2;\n        return v3;\n}\n\nfunc private %forward_delegatecall(v0.i256, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = evm_calldata_size;\n        v3.i256 = call %downcast_unchecked v2;\n        v4.i256 = call %alloc_bytes v3;\n        evm_calldata_copy v4 0.i256 v2;\n        v8.i256 = evm_code_load v0;\n        v10.i256 = evm_delegate_call v1 v8 v4 v2 v4 0.i256;\n        v11.i256 = evm_return_data_size;\n        v12.i256 = call %downcast_unchecked v11;\n        v13.i256 = call %alloc_bytes v12;\n        evm_return_data_copy v13 0.i256 v11;\n        v14.i1 = eq v10 0.i256;\n        br v14 block2 block3;\n\n    block2:\n        evm_revert v13 v11;\n\n    block3:\n        jump block4;\n\n    block4:\n        evm_return v13 v11;\n}\n\nfunc private %impl_trait_u64__from_word(v0.i256) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i64 = trunc v0 i64;\n        return v2;\n}\n\nfunc private %impl_trait_usize__from_word(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc private %gas() -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.i256 = evm_gas;\n        return v0;\n}\n\nfunc inline(always) private %len__g140d(noalias nocapture readonly v0.objref<@layout_2>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i64 = call %size v0;\n        v3.i256 = zext v2 i256;\n        return v3;\n}\n\nfunc private %len__g79ff(noalias nocapture readonly v0.objref<@layout_2>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 1.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc private %pos(noalias nocapture readonly v0.objref<@layout_1>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 0.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc private %ptr(noalias nocapture readonly v0.objref<@layout_2>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 0.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc inline(always) private %read_word(noalias nocapture v0.objref<@layout_1>, noalias nocapture readonly v1.objref<@layout_2>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.objref<i256> = obj.proj v0 0.i256;\n        v5.i256 = obj.load v4;\n        (v7.i256, v8.i1) = uaddo v5 32.i256;\n        br v8 block6 block7;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        jump block4;\n\n    block4:\n        v16.objref<i256> = obj.proj v0 0.i256;\n        v17.i256 = obj.load v16;\n        v19.i256 = call %word_at v1 v17;\n        v21.objref<i256> = obj.proj v0 0.i256;\n        obj.store v21 v7;\n        return v19;\n\n    block5:\n        v23.i256 = call %len__g140d v1;\n        v25.i1 = gt v7 v23;\n        br v25 block2 block3;\n\n    block6:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block7:\n        v12.objref<i256> = obj.proj v0 0.i256;\n        v13.i256 = obj.load v12;\n        v14.i1 = lt v7 v13;\n        br v14 block2 block5;\n}\n\nfunc private %set_base(noalias nocapture v0.objref<@layout_1>, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v5.objref<i256> = obj.proj v0 1.i256;\n        obj.store v5 v1;\n        return;\n}\n\nfunc private %set_pos(noalias nocapture v0.objref<@layout_1>, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v5.objref<i256> = obj.proj v0 0.i256;\n        obj.store v5 v1;\n        return;\n}\n\nfunc private %sign_extend(v0.i256, v1.i256, v2.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i256 = and v0 v1;\n        v7.i256 = and v5 v2;\n        v9.i1 = eq v7 0.i256;\n        v10.i1 = is_zero v9;\n        br v10 block2 block3;\n\n    block2:\n        v13.i256 = xor -1.i256 v1;\n        v15.i256 = or v5 v13;\n        jump block4;\n\n    block3:\n        jump block4;\n\n    block4:\n        v17.i256 = phi (v15 block2) (v5 block3);\n        return v17;\n}\n\nfunc private %size(noalias nocapture readonly v0.objref<@layout_2>) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %len__g79ff v0;\n        v3.i64 = call %downcast_truncate v2;\n        return v3;\n}\n\nfunc private %impl_trait_usize__to_word(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc private %impl_trait_u256__to_word(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc inline(always) private %with_base(v0.i256) -> @layout_1 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.@layout_1 = agg.make @layout_1 v0 v0;\n        return v2;\n}\n\nfunc inline(always) private %word_at(noalias nocapture readonly v0.objref<@layout_2>, v1.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = call %len__g79ff v0;\n        v5.i1 = lt v1 v3;\n        v6.i1 = is_zero v5;\n        br v6 block2 block3;\n\n    block2:\n        return 0.i256;\n\n    block3:\n        jump block4;\n\n    block4:\n        v10.i256 = sub v3 v1;\n        v11.i256 = call %word_to_usize v10;\n        v13.i256 = call %ptr v0;\n        v14.i256 = call %word_to_usize v1;\n        v15.i256 = add v13 v14;\n        v17.i1 = lt v11 32.i256;\n        br v17 block5 block7;\n\n    block5:\n        v19.i256 = evm_mload_bytes v15 v11;\n        v21.i256 = shl 3.i256 v11;\n        v23.i256 = sub 256.i256 v21;\n        v24.i256 = shl v23 v19;\n        jump block6;\n\n    block6:\n        v25.i256 = phi (v18 block7) (v24 block5);\n        return v25;\n\n    block7:\n        v18.i256 = mload v15 i256;\n        jump block6;\n}\n\nfunc inline(always) private %word_to_usize(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\n\nobject @Proxy {\n    section init {\n        entry %contract_init_root_Proxy;\n        embed .runtime as &Proxy_runtime;\n    }\n    section runtime {\n        entry %contract_runtime_root_Proxy;\n    }\n}\n",
@@ -471,7 +471,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     }
                   ]
@@ -612,7 +615,10 @@
                         },
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     }
                   ]
@@ -996,7 +1002,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     }
                   ]
@@ -1365,7 +1374,10 @@
                           "guarded_subs": [
                             67
                           ]
-                        }
+                        },
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     }
                   ]
@@ -1833,7 +1845,134 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": {
+                          "unreachable": [
+                            28
+                          ],
+                          "entry": [
+                            [
+                              0,
+                              []
+                            ],
+                            [
+                              7,
+                              []
+                            ],
+                            [
+                              8,
+                              []
+                            ],
+                            [
+                              9,
+                              []
+                            ],
+                            [
+                              10,
+                              [
+                                {
+                                  "value": 22,
+                                  "unsigned": [
+                                    "0",
+                                    "4611686018427387903"
+                                  ],
+                                  "signed": [
+                                    "-57896044618658097711785492504343953926634992332820282019728792003956564819968",
+                                    "57896044618658097711785492504343953926634992332820282019728792003956564819967"
+                                  ]
+                                },
+                                {
+                                  "value": 23,
+                                  "unsigned": [
+                                    "0",
+                                    "4611686018427387903"
+                                  ],
+                                  "signed": [
+                                    "0",
+                                    "4611686018427387903"
+                                  ]
+                                }
+                              ]
+                            ],
+                            [
+                              25,
+                              []
+                            ],
+                            [
+                              26,
+                              [
+                                {
+                                  "value": 45,
+                                  "unsigned": [
+                                    "32",
+                                    "4611686018427387903"
+                                  ],
+                                  "signed": [
+                                    "0",
+                                    "4611686018427387903"
+                                  ]
+                                }
+                              ]
+                            ],
+                            [
+                              27,
+                              [
+                                {
+                                  "value": 45,
+                                  "unsigned": [
+                                    "32",
+                                    "4611686018427387903"
+                                  ],
+                                  "signed": [
+                                    "1",
+                                    "4611686018427387903"
+                                  ]
+                                }
+                              ]
+                            ],
+                            [
+                              29,
+                              []
+                            ],
+                            [
+                              30,
+                              []
+                            ],
+                            [
+                              34,
+                              []
+                            ],
+                            [
+                              35,
+                              []
+                            ],
+                            [
+                              2,
+                              []
+                            ],
+                            [
+                              3,
+                              [
+                                {
+                                  "value": 36,
+                                  "unsigned": [
+                                    "0",
+                                    "115792089237316195423570985008687907853269984665640564039457584007913129639903"
+                                  ],
+                                  "signed": [
+                                    "-57896044618658097711785492504343953926634992332820282019728792003956564819968",
+                                    "57896044618658097711785492504343953926634992332820282019728792003956564819967"
+                                  ]
+                                }
+                              ]
+                            ]
+                          ],
+                          "guarded_subs": [
+                            67
+                          ]
+                        },
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     }
                   ]
@@ -1934,7 +2073,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     }
                   ]
@@ -2015,7 +2157,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     }
                   ]
@@ -2406,7 +2551,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     }
                   ]
@@ -2710,7 +2858,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     }
                   ]

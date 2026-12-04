@@ -9,7 +9,7 @@ import Fe.Sonatina.Cfg.DefinedH
 /-!
 # `branch_canonicalize` and `sccp_fold` steps by change class (`s3/brcanon`)
 
-`lake lean scripts/BrCanonCensus.lean -- --run scripts/BrCanonCensus.lean ROOT…`: for each sidecar (version 12) under each
+`lake lean scripts/BrCanonCensus.lean -- --run scripts/BrCanonCensus.lean ROOT…`: for each sidecar (version 13) under each
 `ROOT`, every function a step of kind `branch_canonicalize` or `sccp_fold` lists, as it stood before the step, against the
 function of its name in the object after the step (`Group.subsBefore`, as `PassTable` has it), classified by the change.
 One line per function step, tab separated: `row`, the sidecar, the place, the pass, the step kind, the section, the function,

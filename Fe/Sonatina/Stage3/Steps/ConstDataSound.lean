@@ -156,7 +156,7 @@ theorem checkSec_sound {code : ByteArray} (hc : checkSec zf S S' = true) (hgr : 
   have hcp : ∀ g, (secCx zf S S').calleeParams g = (S.module.func? g).map (·.params.map (·.2)) := fun g => by
     show (S.module.funcN g).map _ = _
     rw [HModule.funcN_eq]
-  refine secRefinesIfH_of_conv (R := fun I _ => Rel2.injW S'.ctx S.ctx I)
+  refine secRefinesIfH_of_convE (R := fun I _ => Rel2.injW S'.ctx S.ctx I)
     (K := fun I _ => kOf S'.ctx S.ctx I (secCx zf S S').calleeParams) rfl rfl (fun _ _ _ => InjW.empty) ?_ ?_ F.entry ?_
   · intro I hQ w
     rw [kOf_id (fun ps hps => ?_)]
@@ -183,7 +183,7 @@ theorem checkSec_sound {code : ByteArray} (hc : checkSec zf S S' = true) (hgr : 
     · have hff : f' = f := hff
       rw [hff]
       obtain ⟨h1, h2, h3⟩ := unchanged_facts F hfS hconst hcr
-      refine funcSim_unchanged (S' := S') (c := S.ctx) (blobs := (secCx zf S S').blobs) F.structs hsym h1 (sym_not_blob F hfS) h2 ?_ _
+      refine FuncSimConv.toE (funcSim_unchanged (S' := S') (c := S.ctx) (blobs := (secCx zf S S').blobs) F.structs hsym h1 (sym_not_blob F hfS) h2 ?_ _)
       intro ps hps
       have hfind' : S.module.func? g = some f := hfind
       rw [hcp, hfind'] at hps

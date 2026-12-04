@@ -9,7 +9,7 @@ import Fe.Sonatina.Stage3.Steps.SigOpt
 /-!
 # The signature passes of `aggregate_cleanup` by plan and by verdict (`s3/sigopt`)
 
-`lake lean scripts/SigOptCensus.lean -- --run scripts/SigOptCensus.lean ROOT…`: for each sidecar (version 12) under each `ROOT`, each
+`lake lean scripts/SigOptCensus.lean -- --run scripts/SigOptCensus.lean ROOT…`: for each sidecar (version 13) under each `ROOT`, each
 step of kind `uniform_const_arg`, `dead_arg_elim`, `dead_ret_elim` or `forwarded_ret_elim`, in each section it lists functions in:
 the plans `SigOpt.inferPlans` reads off the functions before and after, what each plan does, and the verdict of `SigOpt.checkFunc`.
 Tab-separated lines: `step` (one per step and section), `fn` (one per listed function), `call` (one per call of a planned function).

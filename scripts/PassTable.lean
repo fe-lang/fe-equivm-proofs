@@ -8,7 +8,7 @@ import Fe.Sonatina.Stage3.Steps.Mem
 /-!
 # The seventy-one passes of a record on a corpus
 
-`lake lean scripts/PassTable.lean -- --run scripts/PassTable.lean ROOT…`: for each sidecar (`*.sidecar.json`, version 12)
+`lake lean scripts/PassTable.lean -- --run scripts/PassTable.lean ROOT…`: for each sidecar (`*.sidecar.json`, version 13)
 under each `ROOT`, read the records (`S13.objectsOf`) and ask every checker of the chain of the object the bytes refine to
 the handover object, each on its own (`Early.Front.verdicts`, `Early.Head.verdicts`, `Early.verdicts`, `Group.verdicts`,
 the memory legalization's three steps, the four passes before the edge split, the edge split `S13.check`).  Prints, for each
@@ -70,7 +70,7 @@ def functionSteps (place : Nat) (pcs : List Group.PassCheck) (cs : List Group.St
       ch.steps.zipIdx.flatMap fun (s, j) =>
         let hStep := Group.subsBefore (ch.steps.drop (j + 1)) hDropped
         let one (sec : String) (c : Pre.Changed) (f : H.HFunc) : Nat × String × String × String × String × Bool :=
-          (place + i, pc.name, s.kind, sec, f.name, pc.check hStep (.step ⟨[⟨s.kind, c⟩], ⟨[], []⟩, ⟨[], []⟩⟩))
+          (place + i, pc.name, s.kind, sec, f.name, pc.check hStep (.step ⟨[⟨s.kind, c, s.facts⟩], ⟨[], []⟩, ⟨[], []⟩⟩))
         s.changed.init.map (fun f => one "init" ⟨[f], []⟩ f) ++ s.changed.runtime.map fun f => one "runtime" ⟨[], [f]⟩ f
 
 /-- The places of the passes of the three groups. -/

@@ -8,7 +8,7 @@ import Fe.Sonatina.Stage3.Steps.Prune
 
 `Early.lean` has the last five early passes, after `evm_legalize`, as objects (`Early.Rec`), and
 `slice3c_sound` takes the bytes to the object just after `evm_legalize`.  This file has the three before
-them (the passes of a sidecar of version 12 are, from the fourteenth, `expand_abi`, `prune_funcs`
+them (the passes of a sidecar of version 13 are, from the fourteenth, `expand_abi`, `prune_funcs`
 and `evm_legalize`) as `Early.Head.Rec`, one step each, and `Head.before d h` the object just before
 `expand_abi` from the object `h` after `evm_legalize`.  `Early.Rec` and `slice3c_*` are as they were:
 the two boundaries are two theorems (`slice3c_sound`, `slice3d_sound`), so the capstones of the first stay

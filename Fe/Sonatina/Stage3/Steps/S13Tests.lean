@@ -6,7 +6,7 @@ import Fe.Sonatina.Stage3.Steps.S13Why
 # Tests of S13 (`s3/slice2/PLAN.md` §6 step 5)
 
 At the interpreter: `S13.check` on the real record of FeConstant, FeScalarStore, FeERC20 and Aborter as
-corpus v18 writes them at `-O0` (`S13Tests/*.O0.sidecar.json`, sidecar version 11), both
+corpus v21 writes them at `-O0` (`S13Tests/*.O0.sidecar.json`, sidecar version 13), both
 sections, accepts, and so does `Pre.check` on the record of the four passes before the split (no
 step, and the object before `fold_fresh` is the one before the split); mutants made by editing the
 objects the reader builds from the record (the record's `lowered` functions, or the functions of
@@ -364,7 +364,7 @@ def rawFirst (m : Mem.Rec) : Pre.Changed :=
 
 /-- The raw cleanup's steps with `c` as what its first pass (`cfg_cleanup`) listed. -/
 def rawAt (c : Pre.Changed) : List Group.Step :=
-  (Group.empty Group.rawPasses).set 0 (.step ⟨[⟨"cfg_cleanup", c⟩], ⟨[], []⟩, ⟨[], []⟩⟩)
+  (Group.empty Group.rawPasses).set 0 (.step ⟨[⟨"cfg_cleanup", c, {}⟩], ⟨[], []⟩, ⟨[], []⟩⟩)
 
 /-- The element `i` of the array `j` edited by `f`. -/
 def modIdx (i : Nat) (f : Json → Json) : Json → Json
@@ -395,14 +395,14 @@ def editLowering (sec key : String) (f : Json → Json) : Json → Json :=
         if s.getObjValAs? String "name" == .ok sec then modObj "lowering" (modObj key f) s else s)
     | j => j
 
-/-- The place, in a record of version 12, of the pass `i` of the last nine of version 11: `legalize_edge_split`, `mem_legalize`
+/-- The place, in a record of version 13, of the pass `i` of the last nine of version 11: `legalize_edge_split`, `mem_legalize`
     and `mem_cleanup` are 0 to 2, `raw_memory_cleanup` is 3 (here the first pass of the raw cleanup, `cfg_cleanup`), and the five
     passes `fold_fresh` to `edge_split` are 4 to 8. -/
 def latePlace (i : Nat) : Nat :=
   if i ≤ 2 then plEdgeSplit + i else if i == 3 then plRaw else plFold + (i - 4)
 
 /-- The record with its pass `i` of the last nine (`legalize_edge_split` is 0, see `latePlace`) edited by `f`: the forty-one
-    early passes come first in a record of version 12. -/
+    early passes come first in a record of version 13. -/
 def editPass (i : Nat) (f : Json → Json) : Json → Json := modObj "passes" (modIdx (latePlace i) f)
 
 /-- The record with its pass at place `i` edited by `f`. -/
@@ -502,7 +502,8 @@ def foldSnap (rec : Json) (n : String) : Json := (memOuts rec n).getLast?.getD (
 /-- The facts of a step without any. -/
 def noFacts : Json :=
   Json.mkObj [("known_bits", .arr #[]), ("demanded_bits", .null), ("sccp", .null),
-    ("finite_loops", .arr #[]), ("gvn", .null), ("ranges", .null)]
+    ("finite_loops", .arr #[]), ("gvn", .null), ("ranges", .null), ("hoists", .arr #[]), ("strength", .arr #[]),
+    ("load_store", .null)]
 
 /-- A step of the pass `kind` that lists the snapshots `outs`. -/
 def stepOf (kind : String) (outs : List Json) : Json :=
@@ -515,11 +516,11 @@ def modAt {α : Type} (i : Nat) (f : α → α) (l : List α) : List α :=
 
 #eval show IO Unit from do
   let text ← IO.FS.readFile (path "FeConstant")
-  -- version 12 only (the reader's own check: the sidecar readers reject 11 too, below), and the record
+  -- version 13 only (the reader's own check: the sidecar readers reject 12 too, below), and the record
   -- must be there
-  for v in [4, 5, 6, 7, 8, 9, 10, 11] do
+  for v in [4, 5, 6, 7, 8, 9, 10, 11, 12] do
     errorsWith s!"version {v}" s!"sidecar version {v}: no record"
-      (objectsOf (text.replace "\"version\": 12" s!"\"version\": {v}"))
+      (objectsOf (text.replace "\"version\": 13" s!"\"version\": {v}"))
   errors "no record" (objectsOf (text.replace "\"pre_machine_steps\"" "\"pre_machine_steps_\""))
   let .ok (pre, S') := preOf text "runtime" | fail "FeConstant: no record"
   unless pre.beforeFold.length == 52 && pre.changed.map (·.length) == [0, 0, 0, 0, 5] do
@@ -584,7 +585,7 @@ def modAt {α : Type} (i : Nat) (f : α → α) (l : List α) : List α :=
   errorsWith "the early passes only" "41 passes, not 71" (read (passes fun _ => #[]))
   errorsWith "the five passes of version 8" "46 passes, not 71" (read (passes (·.extract r (r + 5))))
   errorsWith "the memory passes only" "66 passes, not 71" (read (passes (·.extract 0 r)))
-  errorsWith "the thirty passes of version 12 only" "30 passes, not 71"
+  errorsWith "the last thirty passes only" "30 passes, not 71"
     (read fun j => modObj "passes" (fun | .arr ps => .arr (ps.extract plEdgeSplit passKinds.length) | x => x) j)
   -- not in the order of the compiler's
   errorsWith "the first two passes exchanged" "the pass mem_legalize stands where legalize_edge_split belongs"
@@ -958,17 +959,18 @@ def editSection (sec : String) (f : Json → Json) : Json → Json :=
   let src (f : String → String) := obj (editLowering "init" "source_ir" (modStr f) json)
   let mach (f : String → String) := side (editLowering "init" "machine_ir" (modStr f) json)
   unless (obj json).isOk && (side json).isOk do fail "FeConstant: not read"
-  -- version 11 (twenty-five passes) is not read by either reader, nor are 6, 7, 8, 9, 10 and 13
-  for v in [6, 7, 8, 9, 10, 11, 13] do
-    errorsWith s!"version {v}" s!"sidecar version {v}, not one of [4, 5, 12]"
+  -- version 12 (seventy-one passes, facts without `hoists`, `strength` and `load_store`) is not read by either reader, nor
+  -- are 6, 7, 8, 9, 10, 11 and 14
+  for v in [6, 7, 8, 9, 10, 11, 12, 14] do
+    errorsWith s!"version {v}" s!"sidecar version {v}, not one of [4, 5, 13]"
       (obj (json.setObjVal! "version" (toJson v)))
-    errorsWith s!"version {v} (machine IR's reader)" s!"sidecar version {v}, not one of [4, 5, 12]"
+    errorsWith s!"version {v} (machine IR's reader)" s!"sidecar version {v}, not one of [4, 5, 13]"
       (side (json.setObjVal! "version" (toJson v)))
-  -- the placement record is read from version 12 only: both sections of this file's version 12 read,
-  -- and no other version does, version 11 (the one before) among them
+  -- the placement record is read from version 13 only: both sections of this file's version 13 read,
+  -- and no other version does, version 12 (the one before) among them
   for sec in ["init", "runtime"] do
     unless (placementOf text sec).isOk do fail s!"FeConstant: the placement record of {sec}"
-    for v in [4, 5, 6, 7, 8, 9, 10, 11, 13] do
+    for v in [4, 5, 6, 7, 8, 9, 10, 11, 12, 14] do
       errorsWith s!"placementOf, version {v}, {sec}" s!"sidecar version {v} has no placement record"
         (placementOf (json.setObjVal! "version" (toJson v)).compress sec)
   let func := "\nfunc "

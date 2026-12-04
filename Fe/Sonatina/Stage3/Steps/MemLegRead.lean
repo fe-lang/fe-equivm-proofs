@@ -6,7 +6,7 @@ import Fe.Sonatina.Stage3.Steps.PreJson
 /-!
 # The pairs of functions the memory legalization changed, from a sidecar (`s3/memleg`)
 
-For the tests and the corpus script (`scripts/MemLegCount.lean`): the JSON of a sidecar (version 12)
+For the tests and the corpus script (`scripts/MemLegCount.lean`): the JSON of a sidecar (version 13)
 has, per section, `lowering.pre_machine_steps` with `lowered` (each function's text after its
 selection), forty-one early passes that `PreJson.startTexts` composes with it (each function's text
 before the four memory passes) and the passes `legalize_edge_split`, `mem_legalize`, `mem_cleanup`,

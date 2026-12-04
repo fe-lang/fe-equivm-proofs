@@ -13,7 +13,7 @@ import Fe.Sonatina.Stage3.Steps.Prune
 # The census of the function steps of the 71 passes, and what the existing checkers accept as they are
 
 `lake lean scripts/GroupCensus.lean -- --run scripts/GroupCensus.lean ROOT…`: for each sidecar (`*.sidecar.json`,
-version 12) under each `ROOT` and each section, every function step of the first 66 passes (the groups and every other pass
+version 13) under each `ROOT` and each section, every function step of the first 66 passes (the groups and every other pass
 before the last five), as `(pass, step kind, function)`, with the text of the function before the step (the output of the
 last step that listed it, else the text before the pass) and the step's `out`.  Both texts are read as H functions
 (`RawSnap.read`) and each existing step checker is tried on the pair, as it stands, on a section that holds the output

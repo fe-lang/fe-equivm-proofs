@@ -1,5 +1,5 @@
 {
-  "version": 12,
+  "version": 13,
   "object": "NoRetCall",
   "ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\nfunc private %root() {\n    block0:\n        v0.i256 = call %aborts;\n        unreachable;\n}\n\nfunc private %aborts() -> i256 {\n    block0:\n        evm_revert 0.i256 0.i256;\n}\n\n\nobject @NoRetCall {\n    section init {\n        entry %root;\n    }\n    section runtime {\n        entry %root;\n    }\n}\n",
   "ir_unoptimized": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\nfunc private %root() {\n    block0:\n        v0.i256 = call %aborts;\n        unreachable;\n}\n\nfunc private %aborts() -> i256 {\n    block0:\n        evm_revert 0.i256 0.i256;\n}\n\n\nobject @NoRetCall {\n    section init {\n        entry %root;\n    }\n    section runtime {\n        entry %root;\n    }\n}\n",
