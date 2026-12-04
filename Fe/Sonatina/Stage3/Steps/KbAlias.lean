@@ -8,12 +8,13 @@ import Fe.Sonatina.Stage3.Steps.MemLegBlock
 import Fe.Sonatina.Stage3.Steps.MemLegLoad
 import Fe.Sonatina.Stage3.Steps.S11a
 import Fe.Sonatina.Stage3.Place.Globals
+import Fe.Sonatina.Stage3.Steps.ImmFold
 
 /-!
-# Identities and redundant masks that `known_bits_simplify` removes (`s3/kb1`, `s3/kb3`)
+# Identities, redundant masks and folds that `known_bits_simplify` removes (`s3/kb1`, `s3/kb3`)
 
-`known_bits_simplify` replaces the uses of a value `v` by an equal value `x` and removes the definition of `v`
-(`change_to_alias`).  Two kinds of statement define such a `v`:
+`known_bits_simplify` replaces the uses of a value `v` by an equal value `x` or by a constant, and removes the definition of `v`
+(`change_to_alias`).  Three kinds of statement define such a `v`:
 
 * an identity, `v = or x 0` or `v = xor x 0` (and the same with the immediate first): the value is `x`'s, a pointer included
   (`H.ptrBin` keeps the origin of `or p 0` and `xor p 0`);
@@ -21,20 +22,23 @@ import Fe.Sonatina.Stage3.Place.Globals
   (`Cfg/RangeHint.lean`) are an interval for each of some values, each bound to an integer of 256 bits in it (so never a pointer);
   the checker derives them from the statements, the comparisons of a branch and the phis (`deriveHint`, not trusted) and checks
   that they are inductive (`hintOk`).  The only fact about the environment they use is that the calldata is shorter than `2 ^ 64`
-  (`CalldataFits`), so the soundness is under the conditions of the frame (`checkUpdate_soundIf`).
+  (`CalldataFits`), so the soundness is under the conditions of the frame (`checkUpdate_soundIf`);
+* a fold, a binary operation or a comparison of two immediates (`ImmFold.foldOf`): the value is the constant H computes.
 
 `checkFunc f₁ f₂` is, as `FoldConst`'s, two hops:
 
 * `mapFunc L f₁` (**hop A**, `aliasSim`): the uses of each `v` that `f₂` no longer defines, an alias statement of `f₁`, are
-  replaced by its final alias.  The environments and the states are equal, so it is a refinement at `Rel.eqSub` with one
-  environment.  It needs `AliasPoint`: at a point `v`'s definition dominates, `v` and its alias hold one value;
-  a redefinition of the alias is impossible while `v` is in scope (`DomFacts.no_clobber_*`); and `Holds`: the claims at the
-  point hold of the environment, along the run (`holds_enter`, `body_map`, `oneBlock_map`);
+  replaced by its final alias, a value or an immediate.  The environments and the states are equal, so it is a refinement at
+  `Rel.eqSub` with one environment.  The defining statements stay (hop B removes them), so they run, or are stuck, in both.  It
+  needs `AliasPoint`: at a point `v`'s definition dominates, `v` and its alias hold one value; a redefinition of an alias that
+  is a value is impossible while `v` is in scope (`DomFacts.no_clobber_*`), and an immediate's value does not depend on the
+  environment; and `Holds`: the claims at the point hold of the environment, along the run (`holds_enter`, `body_map`,
+  `oneBlock_map`);
 * the removal of the dead statements (**hop B**) is `AdceH.checkFunc` (`Rel.eqSub`).
 
-`aliases f₁ f₂` infers `L`, a list `v ↦ x` of final aliases; `aliasWf` checks what the proof uses of it: each entry is an identity
-statement of `f₁`, or a mask that the claims there say is redundant, its operand is `x` or an entry of `L` with the final alias
-`x`, and `x` is in scope at the statement (`useOk`).
+`aliases f₁ f₂` infers `L`, a list `v ↦ t` of final aliases; `aliasWf` checks what the proof uses of it: each entry is an
+identity statement of `f₁`, or a mask that the claims there say is redundant, its operand is `t` or an entry of `L` with the
+final alias `t`, and both are in scope at the statement (`useOk`); or it is a fold of `f₁` to the immediate `t`.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.KbAlias
@@ -43,6 +47,7 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cf
 open Fe.Sonatina.Steps (DomAt UniqueDefs DefinedIn useOk)
 open Fe.Sonatina.Stage3.Place.MemLeg
 open Fe.Sonatina.Cfg.RangeH
+open Fe.Sonatina.Stage3.Place.ImmFold
 
 /-! ## The identities -/
 
@@ -127,54 +132,45 @@ theorem stepInst_identity {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.Stat
     exact stepInst_zero_l (Or.inr rfl) h
   · cases hid
 
-/-! ## The map -/
-
-def aliasOp (L : List (Nat × Nat)) : Operand → Operand
-  | .var v => match L.lookup v with
-    | some x => .var x
-    | none => .var v
-  | o => o
-
-def mapBlock (L : List (Nat × Nat)) (b : HBlock) : HBlock :=
-  { b with phis := b.phis.map (mapPhi (aliasOp L)), body := b.body.map (HStmt.mapOps (aliasOp L)),
-           term := b.term.mapOps (aliasOp L) }
-
-/-- `f` with each use of a value `v ↦ x` of `L` replaced by `x`. -/
-def mapFunc (L : List (Nat × Nat)) (f : HFunc) : HFunc := { f with blocks := f.blocks.map (mapBlock L) }
-
 /-! ## The aliases of a pair -/
 
-/-- The identities of `f₁` whose value `f₂` no longer defines, each with its operand. -/
-def directs (f₁ f₂ : HFunc) : List (Nat × Nat) :=
+/-- The statements of `f₁` whose value `f₂` no longer defines, each with its alias: the operand of an identity or of a mask, or
+    the constant of a fold. -/
+def directs (f₁ f₂ : HFunc) : List (Nat × Operand) :=
   f₁.blocks.flatMap fun b => b.body.filterMap fun s =>
-    match identityOf s <|> (maskOf s).map fun (v, x, _) => (v, x) with
-    | some (v, x) => if f₂.ids.contains v then none else some (v, x)
-    | none => none
+    let d : Option (Nat × Operand) := match identityOf s <|> (maskOf s).map fun (v, x, _) => (v, x) with
+      | some (v, x) => some (v, .var x)
+      | none => (foldOf s).map fun (v, w, n) => (v, .imm w n)
+    d.bind fun (v, t) => if f₂.ids.contains v then none else some (v, t)
 
-/-- Follow the aliases `D` from `x`, at most `n` steps. -/
-def final (D : List (Nat × Nat)) : Nat → Nat → Nat
-  | 0, x => x
-  | n + 1, x => match D.lookup x with
-    | some y => final D n y
-    | none => x
+/-- Follow the aliases `D` from `t` through values, at most `n` steps: an immediate is its own. -/
+def final (D : List (Nat × Operand)) : Nat → Operand → Operand
+  | 0, t => t
+  | n + 1, .var x => match D.lookup x with
+    | some t => final D n t
+    | none => .var x
+  | _ + 1, .imm w n => .imm w n
 
-def aliases (f₁ f₂ : HFunc) : List (Nat × Nat) :=
+def aliases (f₁ f₂ : HFunc) : List (Nat × Operand) :=
   let D := directs f₁ f₂
   D.map fun p => (p.1, final D D.length p.2)
 
-/-- `v ↦ x` is an entry of `L` the proof can use: `v` is the identity of a statement of `f` of operand `xd`, or the mask of one
-    that the claims `R` say is redundant there, `xd` is `x` or has the final alias `x`, and both are in scope at that statement. -/
-def entryOk (f : HFunc) (R : Hint) (L : List (Nat × Nat)) (v x : Nat) : Bool :=
+/-- `v ↦ t` is an entry of `L` the proof can use: `v` is the identity of a statement of `f` of operand `xd`, or the mask of one
+    that the claims `R` say is redundant there, `xd` is `t` or has the final alias `t`, and both are in scope at that statement
+    (`useOk` holds of an immediate); or `v` is the fold of a statement of `f` to the immediate `t`. -/
+def entryOk (f : HFunc) (R : Hint) (L : List (Nat × Operand)) (v : Nat) (t : Operand) : Bool :=
   f.blocks.any fun b => b.body.zipIdx.any fun p =>
-    let ok (xd : Nat) : Bool := (xd == x || L.lookup xd == some x) &&
-      useOk (Steps.defsOf f.skel) f.dom b.id p.2 (.var x) && useOk (Steps.defsOf f.skel) f.dom b.id p.2 (.var xd)
+    let ok (xd : Nat) : Bool := (t == .var xd || L.lookup xd == some t) &&
+      useOk (Steps.defsOf f.skel) f.dom b.id p.2 t && useOk (Steps.defsOf f.skel) f.dom b.id p.2 (.var xd)
     match identityOf p.1 with
     | some (v', xd) => v' == v && ok xd
     | none => match maskOf p.1 with
       | some (v', xd, m) => v' == v && maskRedundant (factsTake R b p.2) xd m && ok xd
-      | none => false
+      | none => match foldOf p.1 with
+        | some (v', w, n) => v' == v && t == .imm w n
+        | none => false
 
-def aliasWf (f : HFunc) (R : Hint) (L : List (Nat × Nat)) : Bool := L.all fun p => entryOk f R L p.1 p.2
+def aliasWf (f : HFunc) (R : Hint) (L : List (Nat × Operand)) : Bool := L.all fun p => entryOk f R L p.1 p.2
 
 /-! ## What the check gives -/
 
@@ -185,13 +181,16 @@ theorem identityOf_dsts {s : HStmt} {v x : Nat} (h : identityOf s = some (v, x))
   simp only at h
   split at h <;> simp_all
 
-/-- The statement `s` at `(blk, k)` defines `v` as `xd`: an identity, or a mask the claims `R` at that point say is redundant. -/
-def AliasAt (R : Hint) (blk : HBlock) (k : Nat) (s : HStmt) (v xd : Nat) : Prop :=
-  identityOf s = some (v, xd) ∨ ∃ m, maskOf s = some (v, xd, m) ∧ maskRedundant (factsTake R blk k) xd m = true
+/-- The statement `s` at `(blk, k)` defines `v` as `t`: an identity of the value `t`, or a mask of it the claims `R` at that
+    point say is redundant, or a fold to the immediate `t`. -/
+def AliasAt (R : Hint) (blk : HBlock) (k : Nat) (s : HStmt) (v : Nat) (t : Operand) : Prop :=
+  (∃ xd, t = .var xd ∧ (identityOf s = some (v, xd) ∨
+    ∃ m, maskOf s = some (v, xd, m) ∧ maskRedundant (factsTake R blk k) xd m = true)) ∨
+  ∃ w n, t = .imm w n ∧ foldOf s = some (v, w, n)
 
-theorem AliasAt.dsts {R : Hint} {blk : HBlock} {k : Nat} {s : HStmt} {v xd : Nat} (h : AliasAt R blk k s v xd) :
-    ∃ ty, s.dsts = [(v, ty)] := by
-  rcases h with h | ⟨m, h, -⟩
+theorem AliasAt.dsts {R : Hint} {blk : HBlock} {k : Nat} {s : HStmt} {v : Nat} {t : Operand}
+    (h : AliasAt R blk k s v t) : ∃ ty, s.dsts = [(v, ty)] := by
+  rcases h with ⟨xd, -, h | ⟨m, h, -⟩⟩ | ⟨w, n, -, h⟩
   · have := identityOf_dsts h
     cases hd : s.dsts with
     | nil => simp [hd] at this
@@ -200,81 +199,95 @@ theorem AliasAt.dsts {R : Hint} {blk : HBlock} {k : Nat} {s : HStmt} {v xd : Nat
       simp [hd] at this
       exact ⟨ty, by rw [this.1, this.2]⟩
   · exact maskOf_dsts h
+  · exact foldOf_dsts h
 
-/-- An entry of `L`: the statement of `f` that defines `v` is an identity of `xd` (or a redundant mask of it), which is `x` or
-    has the final alias `x`, and `x` and `xd` are in scope at it. -/
-def Wf (f : HFunc) (R : Hint) (L : List (Nat × Nat)) : Prop :=
-  ∀ v x, L.lookup v = some x → ∃ b k blk s xd, f.block? b = some blk ∧ blk.body[k]? = some s ∧
-    AliasAt R blk k s v xd ∧ (xd = x ∨ L.lookup xd = some x) ∧ DomAt f.skel f.dom b k x ∧
-    DomAt f.skel f.dom b k xd
+/-- An entry `v ↦ t` of `L`: the statement of `f` that defines `v` aliases it to `t₀` (`AliasAt`), which is `t` or a value with
+    the final alias `t`, and the values among `t` and `t₀` are in scope at it. -/
+def Wf (f : HFunc) (R : Hint) (L : List (Nat × Operand)) : Prop :=
+  ∀ v t, L.lookup v = some t → ∃ b k blk s t₀, f.block? b = some blk ∧ blk.body[k]? = some s ∧
+    AliasAt R blk k s v t₀ ∧ (t₀ = t ∨ ∃ xd, t₀ = .var xd ∧ L.lookup xd = some t) ∧
+    (∀ x, t = .var x → DomAt f.skel f.dom b k x) ∧ (∀ xd, t₀ = .var xd → DomAt f.skel f.dom b k xd)
 
-theorem wf_of_aliasWf {f : HFunc} {R : Hint} (hP : hPre f = true) {L : List (Nat × Nat)} (h : aliasWf f R L = true) :
-    Wf f R L := by
-  intro v x hl
+theorem wf_of_aliasWf {f : HFunc} {R : Hint} (hP : hPre f = true) {L : List (Nat × Operand)}
+    (h : aliasWf f R L = true) : Wf f R L := by
+  intro v t hl
   have hm := Steps.mem_of_lookup hl
-  have he : entryOk f R L v x = true := by
+  have he : entryOk f R L v t = true := by
     unfold aliasWf at h
-    exact List.all_eq_true.mp h (v, x) hm
+    exact List.all_eq_true.mp h (v, t) hm
   unfold entryOk at he
   obtain ⟨b, hbm, he⟩ := List.any_eq_true.mp he
   obtain ⟨⟨s, k⟩, hsk, he⟩ := List.any_eq_true.mp he
   have hs : b.body[k]? = some s := List.mem_zipIdx_iff_getElem?.mp hsk
   have hb := hblock?_of_mem hP hbm
+  -- the operand `xd` of an identity or a mask, and its alias `t`
+  have hvar : ∀ xd, ((t == .var xd || L.lookup xd == some t) &&
+      useOk (Steps.defsOf f.skel) f.dom b.id k t && useOk (Steps.defsOf f.skel) f.dom b.id k (.var xd)) = true →
+      ((Operand.var xd = t ∨ ∃ xd', Operand.var xd = .var xd' ∧ L.lookup xd' = some t) ∧
+        (∀ x, t = .var x → DomAt f.skel f.dom b.id k x) ∧
+        (∀ xd', Operand.var xd = .var xd' → DomAt f.skel f.dom b.id k xd')) := by
+    intro xd hok
+    simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hok
+    obtain ⟨⟨hxd, hu⟩, hu'⟩ := hok
+    refine ⟨?_, fun x hx => ?_, fun xd' hx => ?_⟩
+    · rcases hxd with h1 | h1
+      · exact Or.inl h1.symm
+      · exact Or.inr ⟨xd, rfl, h1⟩
+    · subst hx
+      exact Steps.useOk_sound (hPre_ids hP) hu
+    · cases hx
+      exact Steps.useOk_sound (hPre_ids hP) hu'
   cases hid : identityOf s with
   | none =>
     cases hmk : maskOf s with
-    | none => simp [hid, hmk] at he
+    | none =>
+      cases hfo : foldOf s with
+      | none => simp [hid, hmk, hfo] at he
+      | some p =>
+        obtain ⟨v', w, n⟩ := p
+        simp only [hid, hmk, hfo, Bool.and_eq_true, beq_iff_eq] at he
+        obtain ⟨rfl, rfl⟩ := he
+        exact ⟨b.id, k, b, s, .imm w n, hb, hs, Or.inr ⟨w, n, rfl, hfo⟩, Or.inl rfl, (fun x hx => by cases hx),
+          (fun xd hx => by cases hx)⟩
     | some p =>
       obtain ⟨v', xd, m⟩ := p
-      simp only [hid, hmk, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true] at he
-      obtain ⟨⟨hv, hr⟩, ⟨hxd, hu⟩, hu'⟩ := he
-      subst hv
-      refine ⟨b.id, k, b, s, xd, hb, hs, Or.inr ⟨m, hmk, hr⟩, ?_, ?_, ?_⟩
-      · rcases hxd with h1 | h1
-        · exact Or.inl h1
-        · exact Or.inr (by simpa using h1)
-      · exact Steps.useOk_sound (hPre_ids hP) hu
-      · exact Steps.useOk_sound (hPre_ids hP) hu'
+      simp only [hid, hmk, Bool.and_eq_true, beq_iff_eq] at he
+      obtain ⟨⟨rfl, hr⟩, hok⟩ := he
+      exact ⟨b.id, k, b, s, .var xd, hb, hs, Or.inl ⟨xd, rfl, Or.inr ⟨m, hmk, hr⟩⟩, hvar xd (by simpa using hok)⟩
   | some p =>
     obtain ⟨v', xd⟩ := p
-    simp only [hid, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true] at he
-    obtain ⟨hv, ⟨hxd, hu⟩, hu'⟩ := he
-    subst hv
-    refine ⟨b.id, k, b, s, xd, hb, hs, Or.inl hid, ?_, ?_, ?_⟩
-    · rcases hxd with h1 | h1
-      · exact Or.inl h1
-      · exact Or.inr (by simpa using h1)
-    · exact Steps.useOk_sound (hPre_ids hP) hu
-    · exact Steps.useOk_sound (hPre_ids hP) hu'
+    simp only [hid, Bool.and_eq_true, beq_iff_eq] at he
+    obtain ⟨rfl, hok⟩ := he
+    exact ⟨b.id, k, b, s, .var xd, hb, hs, Or.inl ⟨xd, rfl, Or.inl hid⟩, hvar xd (by simpa using hok)⟩
 
 /-! ## The invariant -/
 
 section inv
 
-variable {f : HFunc} {R : Hint} {L : List (Nat × Nat)}
+variable {f : HFunc} {R : Hint} {L : List (Nat × Operand)}
 
 /-- At the point before statement `k` of block `b` (before the terminator for `k` the statement count): each value in
     scope that has an alias holds the value of its alias. -/
-def AliasPoint (f : HFunc) (L : List (Nat × Nat)) (b k : Nat) (e : HEnv) : Prop :=
-  ∀ v x, L.lookup v = some x → DomAt f.skel f.dom b k v → ∃ val, e[v]? = some val ∧ e[x]? = some val
+def AliasPoint (f : HFunc) (L : List (Nat × Operand)) (b k : Nat) (e : HEnv) : Prop :=
+  ∀ v t, L.lookup v = some t → DomAt f.skel f.dom b k v → ∃ val, e[v]? = some val ∧ H.evalOp e t = some val
 
 /-- On entering a block from `prev` (before its phis): the same for the values defined in an ancestor-or-self of `prev`. -/
-def AliasBlk (f : HFunc) (L : List (Nat × Nat)) (e : HEnv) (prev : Option Nat) : Prop :=
-  ∀ p, prev = some p → ∀ v x, L.lookup v = some x → ∀ d, f.dom.Anc d p → DefinedIn f.skel d v →
-    ∃ val, e[v]? = some val ∧ e[x]? = some val
+def AliasBlk (f : HFunc) (L : List (Nat × Operand)) (e : HEnv) (prev : Option Nat) : Prop :=
+  ∀ p, prev = some p → ∀ v t, L.lookup v = some t → ∀ d, f.dom.Anc d p → DefinedIn f.skel d v →
+    ∃ val, e[v]? = some val ∧ H.evalOp e t = some val
 
 theorem stmtAt_definedIn {F : Func} {b k v : Nat} (h : StmtAt F b k v) : DefinedIn F b v := by
   obtain ⟨blk, s, hb, hs, hv⟩ := h
   exact ⟨blk, hb, Or.inr ⟨s, List.mem_of_getElem? hs, hv⟩⟩
 
 /-- What the check says of an entry of `L`, with where `v` is defined. -/
-theorem Wf.stmt (hW : Wf f R L) {v x : Nat} (hl : L.lookup v = some x) :
-    ∃ ba ka blk s xd, f.block? ba = some blk ∧ blk.body[ka]? = some s ∧ AliasAt R blk ka s v xd ∧
-      (xd = x ∨ L.lookup xd = some x) ∧ StmtAt f.skel ba ka v ∧ DomAt f.skel f.dom ba ka x ∧
-      DomAt f.skel f.dom ba ka xd := by
-  obtain ⟨ba, ka, blk, s, xd, hb, hs, hid, hxd, hdx, hdxd⟩ := hW v x hl
+theorem Wf.stmt (hW : Wf f R L) {v : Nat} {t : Operand} (hl : L.lookup v = some t) :
+    ∃ ba ka blk s t₀, f.block? ba = some blk ∧ blk.body[ka]? = some s ∧ AliasAt R blk ka s v t₀ ∧
+      (t₀ = t ∨ ∃ xd, t₀ = .var xd ∧ L.lookup xd = some t) ∧ StmtAt f.skel ba ka v ∧
+      (∀ x, t = .var x → DomAt f.skel f.dom ba ka x) ∧ (∀ xd, t₀ = .var xd → DomAt f.skel f.dom ba ka xd) := by
+  obtain ⟨ba, ka, blk, s, t₀, hb, hs, hid, ht₀, hdx, hdxd⟩ := hW v t hl
   obtain ⟨ty, hty⟩ := hid.dsts
-  exact ⟨ba, ka, blk, s, xd, hb, hs, hid, hxd, stmtAt_of_hblock hb hs (by simp [hty]), hdx, hdxd⟩
+  exact ⟨ba, ka, blk, s, t₀, hb, hs, hid, ht₀, stmtAt_of_hblock hb hs (by simp [hty]), hdx, hdxd⟩
 
 theorem bindVals_single {structs : List (String × List Ty)} {e e₁ : HEnv} {d : Nat × Ty} {v : H.Val}
     (h : H.bindVals structs e [d] [v] = some e₁) : e₁ = e.insert d.1 v := by
@@ -287,8 +300,8 @@ theorem alias_zero (hP : hPre f = true) (hW : Wf f R L) {structs : List (String 
     {prev : Option Nat} {b : Nat} {blk : HBlock} (hb : f.block? b = some blk)
     (hi : BlockInv f structs env prev b) (ha : AliasBlk f L env prev)
     (he : H.enter structs env prev blk = some env₁) : AliasPoint f L b 0 env₁ := by
-  intro v x hl hdom
-  obtain ⟨ba, ka, bk, s, xd, hbl, hs, hid, hxd, hSv, hdx, hdxd⟩ := hW.stmt hl
+  intro v t hl hdom
+  obtain ⟨ba, ka, bk, s, t₀, hbl, hs, hid, ht₀, hSv, hdx, hdxd⟩ := hW.stmt hl
   have hU := uniqueDefs_of hP
   rcases (domAt_stmt hU hSv).mp hdom with ⟨-, hk⟩ | ⟨hne, hanc⟩
   · exact absurd hk (Nat.not_lt_zero _)
@@ -298,9 +311,15 @@ theorem alias_zero (hP : hPre f = true) (hW : Wf f R L) {structs : List (String 
   have hvn : v ∉ blk.phis.map (·.dst) := fun hv => by
     obtain ⟨φ, hφ, hφv⟩ := List.mem_map.mp hv
     exact hSv.not_phi hU hmem (φ := φ) (by simpa [H.HBlock.skel] using hφ) hφv
-  have hxn : x ∉ blk.phis.map (·.dst) := fun hx' =>
-    no_clobber_phi hU hroot hre hbs (by simpa [H.HBlock.skel] using hx') hSv hdom hdx
-  obtain ⟨val, hv, hx⟩ : ∃ val, env[v]? = some val ∧ env[x]? = some val := by
+  -- the phis do not bind the alias: a value is not clobbered while `v` is in scope, an immediate reads no value
+  have htn : H.evalOp env₁ t = H.evalOp env t := by
+    cases t with
+    | imm w n => rfl
+    | var x =>
+      have hxn : x ∉ blk.phis.map (·.dst) := fun hx' =>
+        no_clobber_phi hU hroot hre hbs (by simpa [H.HBlock.skel] using hx') hSv hdom (hdx x rfl)
+      exact enter_get he x hxn
+  obtain ⟨val, hv, hx⟩ : ∃ val, env[v]? = some val ∧ H.evalOp env t = some val := by
     obtain ⟨-, -, hprev⟩ := hi
     cases prev with
     | none =>
@@ -312,22 +331,22 @@ theorem alias_zero (hP : hPre f = true) (hW : Wf f R L) {structs : List (String 
       obtain ⟨hpr, hedge, -⟩ := hprev
       rcases Steps.DomTree.anc_of_edge (hPre_valid hP) hpr hedge hanc with h | hanc'
       · exact absurd h hne
-      · exact ha p rfl v x hl ba hanc' (stmtAt_definedIn hSv)
-  exact ⟨val, by rw [enter_get he v hvn]; exact hv, by rw [enter_get he x hxn]; exact hx⟩
+      · exact ha p rfl v t hl ba hanc' (stmtAt_definedIn hSv)
+  exact ⟨val, by rw [enter_get he v hvn]; exact hv, by rw [htn]; exact hx⟩
 
 /-- A statement of the block: from the point before it to the point after it. -/
 theorem alias_succ (hP : hPre f = true) (hW : Wf f R L) {structs : List (String × List Ty)} {b k : Nat}
     {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
     (hs : blk.body[k]? = some s) {e e₁ : HEnv} {vals : List H.Val} (hα : AliasPoint f L b k e)
     (hbv : H.bindVals structs e s.dsts vals = some e₁)
-    (hid : ∀ v xd, AliasAt R blk k s v xd → ∃ xv, e[xd]? = some xv ∧ vals = [xv]) :
+    (hid : ∀ v t, AliasAt R blk k s v t → ∃ tv, H.evalOp e t = some tv ∧ vals = [tv]) :
     AliasPoint f L b (k + 1) e₁ := by
-  intro v x hl hdom
+  intro v t hl hdom
   have hU := uniqueDefs_of hP
   obtain ⟨e₀, hroot, hre⟩ := root_anc hP hb hr
   have hbs : f.skel.block? b = some blk.skel := by rw [skel_block?, hb]; rfl
   have hss : blk.skel.body[k]? = some ⟨s.dsts, s.inst.skel⟩ := by simp [H.HBlock.skel, hs]
-  obtain ⟨ba, ka, bk, sv, xd, hbl, hsv, hidv, hxd, hSv, hdx, hdxd⟩ := hW.stmt hl
+  obtain ⟨ba, ka, bk, sv, t₀, hbl, hsv, hidv, ht₀, hSv, hdx, hdxd⟩ := hW.stmt hl
   obtain ⟨hframe, -⟩ := DefinedH.bindVals_get hbv
   by_cases hvm : v ∈ s.dsts.map (·.1)
   · have hSs : StmtAt f.skel b k v := stmtAt_of_hblock hb hs hvm
@@ -336,46 +355,50 @@ theorem alias_succ (hP : hPre f = true) (hW : Wf f R L) {structs : List (String 
     subst hbk
     have hsv' : sv = s := by rw [hs] at hsv; exact (Option.some.inj hsv).symm
     subst hsv'
-    obtain ⟨xv, hxv, hvals⟩ := hid v xd hidv
-    have hex : e[x]? = some xv := by
-      rcases hxd with rfl | hxl
-      · exact hxv
-      · obtain ⟨val, h1, h2⟩ := hα xd x hxl hdxd
-        rw [hxv] at h1
+    obtain ⟨tv, htv, hvals⟩ := hid v t₀ hidv
+    have het : H.evalOp e t = some tv := by
+      rcases ht₀ with rfl | ⟨xd, rfl, hxl⟩
+      · exact htv
+      · obtain ⟨val, h1, h2⟩ := hα xd t hxl (hdxd xd rfl)
+        have h3 : e[xd]? = some tv := htv
+        rw [h3] at h1
         cases h1
         exact h2
-    have hxn : x ∉ sv.dsts.map (·.1) := fun hxm =>
-      Before.irrefl ((domAt_stmt hU (stmtAt_of_hblock hb hs hxm)).mp hdx)
+    -- the statement does not bind the alias: a value in scope before it, or an immediate
+    have htn : H.evalOp e₁ t = H.evalOp e t := by
+      cases t with
+      | imm w n => rfl
+      | var x =>
+        have hxn : x ∉ sv.dsts.map (·.1) := fun hxm =>
+          Before.irrefl ((domAt_stmt hU (stmtAt_of_hblock hb hs hxm)).mp (hdx x rfl))
+        exact hframe x hxn
     obtain ⟨ty, hty⟩ := hidv.dsts
     rw [hty, hvals] at hbv
     have he₁ := bindVals_single hbv
-    refine ⟨xv, ?_, ?_⟩
+    refine ⟨tv, ?_, ?_⟩
     · rw [he₁]; simp
-    · rw [hframe x hxn]; exact hex
+    · rw [htn]; exact het
   · have hd : DomAt f.skel f.dom b k v := (domAt_succ hbs hss hdom).resolve_right hvm
-    obtain ⟨val, hv, hx⟩ := hα v x hl hd
-    have hxn : x ∉ s.dsts.map (·.1) := fun hxm =>
-      no_clobber_stmt hU hroot hre hSv (stmtAt_of_hblock hb hs hxm) hd hdx
-    exact ⟨val, by rw [hframe v hvm]; exact hv, by rw [hframe x hxn]; exact hx⟩
+    obtain ⟨val, hv, hx⟩ := hα v t hl hd
+    have htn : H.evalOp e₁ t = H.evalOp e t := by
+      cases t with
+      | imm w n => rfl
+      | var x =>
+        have hxn : x ∉ s.dsts.map (·.1) := fun hxm =>
+          no_clobber_stmt hU hroot hre hSv (stmtAt_of_hblock hb hs hxm) hd (hdx x rfl)
+        exact hframe x hxn
+    exact ⟨val, by rw [hframe v hvm]; exact hv, by rw [htn]; exact hx⟩
 
 /-- The end of a block: the entry condition of its successors. -/
 theorem alias_edge {b : Nat} {blk : HBlock} (hb : f.block? b = some blk) {e : HEnv}
     (hα : AliasPoint f L b blk.body.length e) : AliasBlk f L e (some b) := by
-  intro p hp v x hl d hanc hdef
+  intro p hp v t hl d hanc hdef
   cases hp
-  exact hα v x hl (domAt_end hb hanc hdef)
+  exact hα v t hl (domAt_end hb hanc hdef)
 
 theorem aliasOp_agree {b k : Nat} {e : HEnv} (hα : AliasPoint f L b k e) {o : Operand}
-    (hdom : ∀ u, o = .var u → DomAt f.skel f.dom b k u) : H.evalOp e (aliasOp L o) = H.evalOp e o := by
-  cases o with
-  | imm n m => rfl
-  | var u =>
-    simp only [aliasOp]
-    cases hl : L.lookup u with
-    | none => rfl
-    | some x =>
-      obtain ⟨val, hv, hx⟩ := hα u x hl (hdom u rfl)
-      simp [H.evalOp, hv, hx]
+    (hdom : ∀ u, o = .var u → DomAt f.skel f.dom b k u) : H.evalOp e (aliasOp L o) = H.evalOp e o :=
+  evalOp_aliasOp fun u t hu hl => hα u t hl (hdom u hu)
 
 /-- The operands a statement reads are the same through the aliases. -/
 theorem stmt_agree (hP : hPre f = true) {b k : Nat} {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk)
@@ -398,29 +421,21 @@ theorem phi_agree (hP : hPre f = true) (hW : Wf f R L) {structs : List (String �
       H.evalOp env (aliasOp L q.1) = H.evalOp env q.1 := by
   intro φ hφ q hq hq2
   have hq2' : q.2 = p := (Option.some.inj hq2).symm
-  cases hqo : q.1 with
-  | imm n m => rfl
-  | var u =>
-    simp only [aliasOp]
-    cases hl : L.lookup u with
-    | none => rfl
-    | some x =>
-      obtain ⟨hpar, hr, hpr, hedge, -⟩ := hi
-      have hmem : blk.skel ∈ f.skel.blocks := List.mem_map_of_mem (List.mem_of_find?_eq_some hb)
-      have hid : blk.id = b := by simpa using List.find?_some hb
-      have hr' : (f.dom.reach.find? blk.skel.id).isSome = true := by
-        simpa [H.HBlock.skel, hid] using hr
-      obtain ⟨hphis, -, -⟩ := Steps.ssa_block (hPre_ssa hP) hmem hr'
-      have hu := hphis φ (by simpa [H.HBlock.skel] using hφ) q (by simpa [H.HBlock.skel] using hq)
-        (by rw [hq2']; exact hpr)
-      rw [hqo] at hu
-      obtain ⟨ba, ka, bk, s, xd, hbl, hs, hidv, hxd, hSv, hdx, hdxd⟩ := hW.stmt hl
-      rcases Steps.phiUseOk_sound (hPre_ids hP) hu with hpar' | ⟨d, hanc, hdef⟩
-      · obtain ⟨pp, hpp, hppv⟩ := List.mem_map.mp hpar'
-        exact absurd hppv (fun h => by
-          exact (hSv.not_param (uniqueDefs_of hP) hpp h))
-      · obtain ⟨val, hv, hx⟩ := ha p rfl u x hl d (by rw [← hq2']; exact hanc) hdef
-        simp [H.evalOp, hv, hx]
+  refine evalOp_aliasOp fun u t hqo hl => ?_
+  obtain ⟨hpar, hr, hpr, hedge, -⟩ := hi
+  have hmem : blk.skel ∈ f.skel.blocks := List.mem_map_of_mem (List.mem_of_find?_eq_some hb)
+  have hid : blk.id = b := by simpa using List.find?_some hb
+  have hr' : (f.dom.reach.find? blk.skel.id).isSome = true := by
+    simpa [H.HBlock.skel, hid] using hr
+  obtain ⟨hphis, -, -⟩ := Steps.ssa_block (hPre_ssa hP) hmem hr'
+  have hu := hphis φ (by simpa [H.HBlock.skel] using hφ) q (by simpa [H.HBlock.skel] using hq)
+    (by rw [hq2']; exact hpr)
+  rw [hqo] at hu
+  obtain ⟨ba, ka, bk, s, t₀, hbl, hs, hidv, ht₀, hSv, hdx, hdxd⟩ := hW.stmt hl
+  rcases Steps.phiUseOk_sound (hPre_ids hP) hu with hpar' | ⟨d, hanc, hdef⟩
+  · obtain ⟨pp, hpp, hppv⟩ := List.mem_map.mp hpar'
+    exact absurd hppv (fun h => hSv.not_param (uniqueDefs_of hP) hpp h)
+  · exact ha p rfl u t hl d (by rw [← hq2']; exact hanc) hdef
 
 /-- Entering a block, its phis aliased take the values they took. -/
 theorem enter_map (hP : hPre f = true) (hW : Wf f R L) {structs : List (String × List Ty)} {env : HEnv}
@@ -451,17 +466,19 @@ theorem hstep_identity {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.Sta
   | objAlloc hs _ _ _ => rcases s with ⟨ds, i⟩; simp only at hs; subst hs; simp [identityOf] at hid
   | malloc hs _ _ _ _ _ => rcases s with ⟨ds, i⟩; simp only at hs; subst hs; simp [identityOf] at hid
 
-/-- A statement that gives values and is an alias entry (an identity, or a mask the claims say is redundant) gives its operand's. -/
+/-- A statement that gives values and is an alias entry (an identity, a mask the claims say is redundant, or a fold) gives its
+    alias's value. -/
 theorem hstep_alias {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {blk : HBlock} {k : Nat} {s : HStmt}
-    {vals : List H.Val} {v xd : Nat} (hF : (factsTake R blk k).Holds e) (h : HStep c I e st s (.ok vals st'))
-    (hid : AliasAt R blk k s v xd) : ∃ xv, e[xd]? = some xv ∧ vals = [xv] := by
-  rcases hid with hid | ⟨m, hm, hr⟩
+    {vals : List H.Val} {v : Nat} {t : Operand} (hF : (factsTake R blk k).Holds e)
+    (h : HStep c I e st s (.ok vals st')) (hid : AliasAt R blk k s v t) : ∃ tv, H.evalOp e t = some tv ∧ vals = [tv] := by
+  rcases hid with ⟨xd, rfl, hid | ⟨m, hm, hr⟩⟩ | ⟨w, n, rfl, hf⟩
   · exact hstep_identity h hid
   · cases h with
     | ok hi => exact stepInst_mask hm hr hF hi
     | alloca hs _ _ _ => rw [maskOf_eq_none fun op a b h => by rw [hs] at h; cases h] at hm; cases hm
     | objAlloc hs _ _ _ => rw [maskOf_eq_none fun op a b h => by rw [hs] at h; cases h] at hm; cases hm
     | malloc hs _ _ _ _ _ => rw [maskOf_eq_none fun op a b h => by rw [hs] at h; cases h] at hm; cases hm
+  · exact ⟨.int w n, rfl, (hstep_fold h hf).1⟩
 
 end inv
 
@@ -469,7 +486,7 @@ end inv
 
 section sim
 
-variable {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {R : Hint} {L : List (Nat × Nat)}
+variable {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {R : Hint} {L : List (Nat × Operand)}
 
 /-- The statements of a block with the aliases substituted run as the original, from a point where the aliases and the claims
     hold, and they hold at the end. -/
@@ -500,7 +517,7 @@ theorem body_map {C : CallRel (HLang c I)} (hP : hPre f = true) (hW : Wf f R L) 
         ⟨g, as, vs, rs, st₁, e₁, hi, ha, hc, hbv, hrr⟩ | ⟨g, as, vs, x, hi, ha, hc, rfl⟩
     · have hs' : HStep c I e st s (.ok vs st₁) := hstep_mapOps hag hs
       have hbv' : H.bindVals c.structs e s.dsts vs = some e₁ := hbv
-      have hα₁ := alias_succ hP hW hb hr hsk hα hbv' fun v xd hid => hstep_alias hF hs' hid
+      have hα₁ := alias_succ hP hW hb hr hsk hα hbv' fun v t hid => hstep_alias hF hs' hid
       have hF₁ : (factsTake R blk (k + 1)).Holds e₁ := by
         rw [factsTake_succ hsk]
         exact stepFacts_holds hcf hF hs' hbv'
@@ -515,14 +532,17 @@ theorem body_map {C : CallRel (HLang c I)} (hP : hPre f = true) (hW : Wf f R L) 
           (fun o ho => hag o (by simp [hsi, HInst.ops, Inst.args, ho]))]
         exact ha
       have hbv' : H.bindVals c.structs e s.dsts rs = some e₁ := hbv
-      have hα₁ := alias_succ hP hW hb hr hsk hα hbv' fun v xd hid => by
-        rcases hid with hid | ⟨m, hm, -⟩
+      have hα₁ := alias_succ hP hW hb hr hsk hα hbv' fun v t hid => by
+        rcases hid with ⟨xd, -, hid | ⟨m, hm, -⟩⟩ | ⟨w, n, -, hf⟩
         · rcases s with ⟨ds, i⟩
           simp only at hsi
           subst hsi
           simp [identityOf] at hid
         · rw [maskOf_eq_none fun op a b h => by rw [hsi] at h; cases h] at hm
           cases hm
+        · rw [foldOf_eq_none (fun op a b h => by rw [hsi] at h; cases h)
+            (fun op a b h => by rw [hsi] at h; cases h)] at hf
+          cases hf
       have hF₁ : (factsTake R blk (k + 1)).Holds e₁ := by
         rw [factsTake_succ hsk]
         refine stepFacts_erase hF hbv' (resultIv_none (fun _ _ _ h => ?_) fun h => ?_)
@@ -538,17 +558,6 @@ theorem body_map {C : CallRel (HLang c I)} (hP : hPre f = true) (hW : Wf f R L) 
         exact ha
       exact ⟨.callHalt (hSyn_call.mpr hsi) ha' hc, fun _ _ h' => by cases h'⟩
 
-theorem block_mapFunc {id : Nat} {b' : HBlock} (h : hSyn.block? (mapFunc L f) id = some b') :
-    ∃ b, hSyn.block? f id = some b ∧ b' = mapBlock L b := by
-  simp only [Syn.block?, hSyn, mapFunc] at h ⊢
-  rw [List.find?_map] at h
-  cases hf : f.blocks.find? (fun b => b.id == id) with
-  | none => simp [Function.comp_def, mapBlock, hf] at h
-  | some b =>
-    refine ⟨b, rfl, ?_⟩
-    simp only [Function.comp_def, mapBlock, hf, Option.map_some, Option.some.injEq] at h
-    exact h.symm
-
 /-- On entering block `b` from `prev` in `env`, before its phis: the first block claims nothing, and from `p` the claim at the end of
     `p`, along the edge to `b`, holds. -/
 def RBlk (f : HFunc) (R : Hint) (env : HEnv) (prev : Option Nat) (b : Nat) : Prop :=
@@ -556,7 +565,7 @@ def RBlk (f : HFunc) (R : Hint) (env : HEnv) (prev : Option Nat) (b : Nat) : Pro
     ∀ p pb, prev = some p → f.block? p = some pb → (edgeFacts (exitFacts R pb) pb.term b).Holds env
 
 /-- What a block state of a run of `f` has: the definedness, the aliases and the claims. -/
-def AInv (f : HFunc) (R : Hint) (L : List (Nat × Nat)) (structs : List (String × List Ty))
+def AInv (f : HFunc) (R : Hint) (L : List (Nat × Operand)) (structs : List (String × List Ty))
     (s : (HLang c I).BState) : Prop :=
   BlockInv f structs s.1 s.2.1 s.2.2.1 ∧ AliasBlk f L s.1 s.2.1 ∧ RBlk f R s.1 s.2.1 s.2.2.1
 
@@ -676,7 +685,8 @@ end sim
 
 /-! ## The check -/
 
-/-- `f₂` is `f₁` with the identities it lost substituted by their aliases (hop A) and the dead statements removed (hop B).
+/-- `f₂` is `f₁` with the identities, redundant masks and folds it lost substituted by their aliases (hop A) and the dead
+    statements removed (hop B).
     `record` is the compiler's claims for `f₁`, which the check does not trust. -/
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (record : Hint) (f₁ f₂ : HFunc) : Bool :=
   let L := aliases f₁ f₂
@@ -691,16 +701,19 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGl
   obtain ⟨⟨⟨hP, hok⟩, hW⟩, hA⟩ := h
   exact FuncSim.trans_eqWith (AdceH.checkFunc_sound hA c I hc hg) (aliasSim hP (wf_of_aliasWf hP hW) hok c I hcf)
 
-/-- Why an entry of `L` is refused (a diagnostic): the statement `v = ...` that defines it, what the claims say of its operand `x`
-    there, and how `x` is defined. -/
-def whyEntry (f : HFunc) (R : Hint) (L : List (Nat × Nat)) : Option String :=
-  (L.find? fun p => !entryOk f R L p.1 p.2).bind fun (v, x) =>
+/-- Why an entry of `L` is refused (a diagnostic): the statement `v = ...` that defines it, and for an alias `x` that is a value,
+    what the claims say of `x` there and how `x` is defined; for an immediate, the constant. -/
+def whyEntry (f : HFunc) (R : Hint) (L : List (Nat × Operand)) : Option String :=
+  (L.find? fun p => !entryOk f R L p.1 p.2).bind fun (v, t) =>
     f.blocks.findSome? fun b => b.body.zipIdx.findSome? fun (s, k) =>
       if s.dsts.map (·.1) == [v] then
-        let F := factsTake R b k
-        let dx := f.blocks.findSome? fun b' => b'.body.findSome? fun s' =>
-          if s'.dsts.any (·.1 == x) then some s'.inst else none
-        some (s!"v{v} = {repr s.inst}; claim for v{x}: {repr (F.iv.lookup x)}; v{x} = {repr dx}".replace "\n" " ")
+        let about : String := match t with
+          | .var x =>
+            let dx := f.blocks.findSome? fun b' => b'.body.findSome? fun s' =>
+              if s'.dsts.any (·.1 == x) then some s'.inst else none
+            s!"claim for v{x}: {repr ((factsTake R b k).iv.lookup x)}; v{x} = {repr dx}"
+          | .imm w n => s!"the constant {n}.i{w}"
+        some (s!"v{v} = {repr s.inst}; {about}".replace "\n" " ")
       else none
 
 /-- Why a pair is refused (a diagnostic). -/
@@ -710,12 +723,13 @@ def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (recor
   if !hPre f₁ then some "the input fails hPre"
   else if !hintOk f₁ R then some "the claims about the values' intervals are not inductive"
   else if !aliasWf f₁ R L then
-    some s!"a value the output lost is not an identity or a redundant mask of a value in scope: {(whyEntry f₁ R L).getD ""}"
+    some ("a value the output lost is not an identity or a redundant mask of a value in scope, nor a fold of immediates: " ++
+      (whyEntry f₁ R L).getD "")
   else AdceH.whyFunc structs globals (mapFunc L f₁) f₂
 
 /-! ## As a step -/
 
-/-- Each function of `pre` is the function of its name in `S'`, or `S'`'s is its identities substituted.  `recs` has the
+/-- Each function of `pre` is the function of its name in `S'`, or `S'`'s is its aliases substituted.  `recs` has the
     compiler's claims of the functions it names. -/
 def secCheckUpdate (S' : HSection) (recs : List (String × Hint)) (pre : List HFunc) : Bool :=
   pre.all fun f => match S'.module.func? f.name with

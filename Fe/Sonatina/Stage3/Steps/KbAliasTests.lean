@@ -10,11 +10,13 @@ them, and the passes of the aggregate cleanup (`Group.aggregatePasses`, places 2
 
 Accepted: an `or v 0` removed, its uses replaced by `v`; `xor` and the zero first; a chain of identities; a use in another
 block, in a terminator and in a phi; an identity of a pointer (`or p 0` keeps its origin: the address of a store);
-two functions' worth of identities in one block.
+two functions' worth of identities in one block; masks the claims say are redundant; a comparison or a binary operation of two
+immediates removed, its uses replaced by the constant (in a statement, in a branch, through an identity of it).
 
 Rejected, each with the reason `whyFunc` names: the uses are replaced by another value; the identity is removed with its uses
-left; the uses are replaced and the identity kept; an `or` with a nonzero immediate; an `and` with a mask (a fact the check
-does not have); a statement that is no identity (an `add`); an input that is not strict SSA.
+left; the uses are replaced and the identity kept; an `or` with a nonzero immediate; an `and` with a mask the claims do not
+bound; a statement that is no identity (an `add`); an input that is not strict SSA; a fold replaced by another constant; a
+generic division of immediates (stuck in H, so no fold).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.KbAlias.Tests
@@ -212,8 +214,12 @@ def funcOf (fn : String) : HFunc := (readFn [] fn).2
 -- kind in it is refused with the kind; a step that lists no function is accepted
 def obj (S : HSection) : H.Object := ⟨S, S⟩
 
+/-- The empty steps of the aggregate cleanup with `steps` at its sixth pass (the pass's other fields as `Group.empty` has them). -/
 def pass24 (steps : List Group.Sub) : List Group.Step :=
-  (Group.empty Group.aggregatePasses).set 5 (.step ⟨steps, ⟨[], []⟩, ⟨[], []⟩⟩)
+  let e : List Group.Step := Group.empty Group.aggregatePasses
+  e.set 5 (match (e[5]? : Option Group.Step) with
+    | some (.step c) => .step { c with steps := steps }
+    | _ => .unread "no sixth pass")
 
 def lists (fn : String) : Pre.Changed := ⟨[funcOf fn], [funcOf fn]⟩
 
@@ -367,5 +373,113 @@ func private %main(v0.i256) -> i256 {
 
 #guard accepts [] phiMask phiMaskPost
 #guard rejects "redundant mask" [] (phiMask.replace "255" "31") phiMaskPost
+
+/-! ## Folds of immediates -/
+
+/-- A comparison of two immediates: `known_bits_simplify` replaces the uses of `ne 96 0` by `1.i1`. -/
+def preCmp : String := "
+func private %main(v0.i256) -> i1 {
+    block0:
+        v2.i1 = ne 96.i256 0.i256;
+        v3.i1 = and v2 v2;
+        return v3;
+}
+"
+
+def postCmp : String := "
+func private %main(v0.i256) -> i1 {
+    block0:
+        v3.i1 = and 1.i1 1.i1;
+        return v3;
+}
+"
+
+#guard accepts [] preCmp postCmp
+#guard accepts [] (preCmp.replace "ne 96.i256" "lt 96.i256") (postCmp.replace "1.i1" "0.i1")
+-- the other constant
+#guard rejects "named in the output" [] preCmp (postCmp.replace "1.i1" "0.i1")
+
+-- a binary operation of two immediates
+#guard accepts [] (pre1 "v2.i256 = add 0.i256 3.i256;") (post1.replace "add v1 v1" "add 3.i256 3.i256")
+-- the wrong constant
+#guard rejects "named in the output" [] (pre1 "v2.i256 = add 0.i256 3.i256;") (post1.replace "add v1 v1" "add 4.i256 4.i256")
+-- the wrapped difference, a constant of 2 ^ 256 - 1 written as a negative immediate
+#guard accepts [] (pre1 "v2.i256 = sub 0.i256 1.i256;") (post1.replace "add v1 v1" "add -1.i256 -1.i256")
+-- a generic division is stuck in H: no fold, and the statement is not removable
+#guard rejects "may be stuck" [] (pre1 "v2.i256 = udiv 6.i256 3.i256;") (post1.replace "add v1 v1" "add 2.i256 2.i256")
+-- the EVM's division by zero is zero
+#guard accepts [] (pre1 "v2.i256 = evm_udiv 6.i256 0.i256;") (post1.replace "add v1 v1" "add 0.i256 0.i256")
+
+/-- A branch on a comparison of immediates: the output branches on the immediate. -/
+def preBr : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        v1.i1 = ne 96.i256 0.i256;
+        br v1 block1 block2;
+    block1:
+        return v0;
+    block2:
+        return 0.i256;
+}
+"
+
+def postBr : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        br 1.i1 block1 block2;
+    block1:
+        return v0;
+    block2:
+        return 0.i256;
+}
+"
+
+#guard accepts [] preBr postBr
+#guard rejects "the terminator differs" [] preBr (postBr.replace "br 1.i1" "br 0.i1")
+
+/-- A chain of an identity of a fold: both go to the constant. -/
+def preFoldChain : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        v2.i256 = sub 5.i256 2.i256;
+        v3.i256 = or v2 0.i256;
+        v4.i256 = add v3 v2;
+        return v4;
+}
+"
+
+def postFoldChain : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        v4.i256 = add 3.i256 3.i256;
+        return v4;
+}
+"
+
+#guard accepts [] preFoldChain postFoldChain
+-- the identity's uses replaced by the fold's value, which the output no longer defines
+#guard rejects "named in the output" [] preFoldChain (postFoldChain.replace "add 3.i256 3.i256" "add v2 3.i256")
+
+#guard [preCmp, postCmp, preBr, postBr, preFoldChain, postFoldChain].all (parses [])
+#guard secCheckUpdate (secOf [postFoldChain]) [] [funcOf preFoldChain]
+#guard !secCheckUpdate (secOf [postFoldChain.replace "add 3.i256 3.i256" "add 3.i256 4.i256"]) [] [funcOf preFoldChain]
+
+/-- A fold, as terms: the kernel decides the pair. -/
+def kFoldPre : HFunc :=
+  ⟨"main", [(0, .int 256)], [.int 256],
+    [⟨0, [], [⟨[(1, .int 256)], .base (.bin .add (.imm 256 0) (.imm 256 3))⟩,
+        ⟨[(3, .int 256)], .base (.bin .add (.var 1) (.var 1))⟩], .base (.ret [.var 3])⟩]⟩
+
+def kFoldPost : HFunc :=
+  ⟨"main", [(0, .int 256)], [.int 256],
+    [⟨0, [], [⟨[(3, .int 256)], .base (.bin .add (.imm 256 3) (.imm 256 3))⟩], .base (.ret [.var 3])⟩]⟩
+
+example : checkFunc [] [] [] kFoldPre kFoldPost = true := by decide +kernel
+
+-- the wrong constant
+example : checkFunc [] [] [] kFoldPre
+    ⟨"main", [(0, .int 256)], [.int 256],
+      [⟨0, [], [⟨[(3, .int 256)], .base (.bin .add (.imm 256 4) (.imm 256 4))⟩], .base (.ret [.var 3])⟩]⟩ = false := by
+  decide +kernel
 
 end Fe.Sonatina.Stage3.Place.KbAlias.Tests
