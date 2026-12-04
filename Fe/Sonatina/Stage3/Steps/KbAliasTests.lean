@@ -12,13 +12,18 @@ Accepted: an `or v 0` removed, its uses replaced by `v`; `xor` and the zero firs
 block, in a terminator and in a phi; an identity of a pointer (`or p 0` keeps its origin: the address of a store);
 two functions' worth of identities in one block; masks the claims say are redundant; a comparison or a binary operation of two
 immediates removed, its uses replaced by the constant (in a statement, in a branch, through an identity of it); full masks
-(`and 1.i1 v` in a branch, `and v -1.i256` of an integer or a pointer).
+(`and 1.i1 v` in a branch, `and v -1.i256` of an integer or a pointer); zero sums and differences (`add 0 v`, `add v 0`,
+`sub v 0` of an integer or a pointer, as in `copy_dynamic_payload_from_with_input_len`); comparisons the claims decide (`gt 0 x`
+of the size of the calldata, which is below `2 ^ 64`; `is_zero` of a value claimed nonzero or zero), removed, their uses replaced
+by the constant.
 
 Rejected, each with the reason `whyFunc` names: the uses are replaced by another value; the identity is removed with its uses
 left; the uses are replaced and the identity kept; an `or` with a nonzero immediate; an `and` with a mask the claims do not
 bound; a statement that is no identity (an `add`); an input that is not strict SSA; a fold replaced by another constant; a
 generic division of immediates (stuck in H, so no fold); an `and` with a mask that is not full (`0.i1`, `2 ^ 256 - 2`); the
-full mask of another width than the operand's (stuck in H, so not removable).
+full mask of another width than the operand's (stuck in H, so not removable); `sub 0 v` (minus `v`) and `add v 1`; a comparison
+the claims do not decide (`gt v 0` of the size of the calldata, a comparison of a parameter), a decided one whose uses are
+replaced by the other constant or whose definition stays.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.KbAlias.Tests
@@ -91,9 +96,10 @@ func private %main(v0.i256) -> i256 {
   (post1.replace "v3.i256 = add v1 v1;" "v2.i256 = or v1 0.i256;\n        v3.i256 = add v1 v1;")
 -- a nonzero immediate is no identity
 #guard rejects "named in the output" [] (pre1 "v2.i256 = or v1 1.i256;") post1
--- nor is an `and` with a mask (it needs the claim that `v1` is below the mask), nor an `add` of zero (tier 1)
+-- nor is an `and` with a mask (it needs the claim that `v1` is below the mask)
 #guard rejects "redundant mask" [] (pre1 "v2.i256 = and v1 255.i256;") post1
-#guard rejects "named in the output" [] (pre1 "v2.i256 = add v1 0.i256;") post1
+-- an `add` of zero is one on a value that fits (`fitIdOf`)
+#guard accepts [] (pre1 "v2.i256 = add v1 0.i256;") post1
 -- an input whose operand is not defined
 #guard rejects "hPre" [] (pre1 "v2.i256 = or v9 0.i256;") post1
 
@@ -548,5 +554,218 @@ example : checkFunc [] [] []
       [⟨0, [], [⟨[(1, .int 1)], .base (.cmp .lt (.var 0) (.imm 256 100))⟩,
           ⟨[(2, .int 1)], .base (.bin .and (.imm 1 0) (.var 1))⟩], .base (.ret [.var 2])⟩]⟩ kFullPost = false := by
   decide +kernel
+
+/-! ## Zero sums and differences -/
+
+/-- A zero offset added to a parameter and read through (`copy_dynamic_payload_from_with_input_len`): `known_bits_simplify`
+    removes the sum, and `evm_calldata_load` reads the parameter. -/
+def preZero (stmt : String) : String := "
+func private %main(v1.i256) -> i256 {
+    block0:
+        @STMT@
+        v22.i256 = evm_calldata_load v21;
+        return v22;
+}
+".replace "@STMT@" stmt
+
+def postZero : String := "
+func private %main(v1.i256) -> i256 {
+    block0:
+        v22.i256 = evm_calldata_load v1;
+        return v22;
+}
+"
+
+#guard accepts [] (preZero "v21.i256 = add 0.i256 v1;") postZero
+#guard accepts [] (preZero "v21.i256 = add v1 0.i256;") postZero
+#guard accepts [] (preZero "v21.i256 = sub v1 0.i256;") postZero
+-- an integer of 256 bits and a zero of 8 bits: the widths differ, so the statement may be stuck and stays
+#guard rejects "may be stuck" [] (preZero "v21.i256 = add v1 0.i8;") postZero
+-- `sub 0 v1` is minus `v1`
+#guard rejects "named in the output" [] (preZero "v21.i256 = sub 0.i256 v1;") postZero
+-- the sum of one
+#guard rejects "named in the output" [] (preZero "v21.i256 = add v1 1.i256;") postZero
+#guard rejects "named in the output" [] (preZero "v21.i256 = sub v1 1.i256;") postZero
+-- the uses left unsubstituted
+#guard rejects "named in the output" [] (preZero "v21.i256 = add v1 0.i256;") (postZero.replace "calldata_load v1" "calldata_load v21")
+
+/-- The same with the names of `sub v6 0`. -/
+def preSub6 : String := "
+func private %main(v6.i256) -> i256 {
+    block0:
+        v28.i256 = sub v6 0.i256;
+        v29.i256 = add v28 v28;
+        return v29;
+}
+"
+
+def postSub6 : String := "
+func private %main(v6.i256) -> i256 {
+    block0:
+        v29.i256 = add v6 v6;
+        return v29;
+}
+"
+
+#guard accepts [] preSub6 postSub6
+
+/-- A zero sum of a zero sum, and of a value defined in another block. -/
+def preZeroChain : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        v1.i256 = add v0 1.i256;
+        v2.i256 = add 0.i256 v1;
+        br v2 block1 block2;
+    block1:
+        v3.i256 = sub v2 0.i256;
+        v4.i256 = add v3 v2;
+        return v4;
+    block2:
+        return v2;
+}
+"
+
+def postZeroChain : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        v1.i256 = add v0 1.i256;
+        br v1 block1 block2;
+    block1:
+        v4.i256 = add v1 v1;
+        return v4;
+    block2:
+        return v1;
+}
+"
+
+#guard accepts [] preZeroChain postZeroChain
+-- the second of the chain left in the output, as an alias of the first
+#guard rejects "named in the output" [] preZeroChain (postZeroChain.replace "add v1 v1" "add v3 v1")
+
+-- the same on a pointer: `add p 0`, `add 0 p` and `sub p 0` keep its origin (the address of a store); `sub 0 p` does not
+#guard accepts [] (prePtr.replace "or v1 0.i256" "add v1 0.i256") postPtr
+#guard accepts [] (prePtr.replace "or v1 0.i256" "add 0.i256 v1") postPtr
+#guard accepts [] (prePtr.replace "or v1 0.i256" "sub v1 0.i256") postPtr
+#guard rejects "a store writes memory" [] (prePtr.replace "or v1 0.i256" "sub 0.i256 v1") postPtr
+#guard rejects "a store writes memory" [] (prePtr.replace "or v1 0.i256" "add v1 1.i256") postPtr
+
+#guard [postZero, preSub6, postSub6, preZeroChain, postZeroChain, preZero "v21.i256 = add 0.i256 v1;",
+  preZero "v21.i256 = sub 0.i256 v1;", preZero "v21.i256 = add v1 0.i8;", preZero "v21.i256 = add v1 1.i256;",
+  prePtr.replace "or v1 0.i256" "add v1 0.i256", prePtr.replace "or v1 0.i256" "sub 0.i256 v1"].all (parses [])
+#guard secCheckUpdate (secOf [postZero]) [] [funcOf (preZero "v21.i256 = add 0.i256 v1;")]
+#guard !secCheckUpdate (secOf [postZero]) [] [funcOf (preZero "v21.i256 = sub 0.i256 v1;")]
+
+/-- A zero sum and a zero difference, as terms: the kernel decides the pairs. -/
+def kZeroPre (op : BinOp) (zeroFirst : Bool) : HFunc :=
+  ⟨"main", [(1, .int 256)], [.int 256],
+    [⟨0, [], [⟨[(21, .int 256)], .base (.bin op (if zeroFirst then .imm 256 0 else .var 1) (if zeroFirst then .var 1 else .imm 256 0))⟩,
+        ⟨[(22, .int 256)], .base (.evm .calldataLoad [.var 21])⟩], .base (.ret [.var 22])⟩]⟩
+
+def kZeroPost : HFunc :=
+  ⟨"main", [(1, .int 256)], [.int 256],
+    [⟨0, [], [⟨[(22, .int 256)], .base (.evm .calldataLoad [.var 1])⟩], .base (.ret [.var 22])⟩]⟩
+
+example : checkFunc [] [] [] (kZeroPre .add true) kZeroPost = true := by decide +kernel
+
+example : checkFunc [] [] [] (kZeroPre .add false) kZeroPost = true := by decide +kernel
+
+example : checkFunc [] [] [] (kZeroPre .sub false) kZeroPost = true := by decide +kernel
+
+-- `sub 0 v1` is no identity
+example : checkFunc [] [] [] (kZeroPre .sub true) kZeroPost = false := by decide +kernel
+
+/-! ## Comparisons the claims decide -/
+
+/-- A branch on a comparison of the size of the calldata, which the claims bound by `[0, 2 ^ 64 - 1]` (`CalldataFits`), and of
+    immediates or of values with a claim: `cond` makes `v9`. -/
+def preDec (cond : String) : String := "
+func private %main() -> i256 {
+    block0:
+        v6.i256 = evm_calldata_size;
+        @C@
+        br v9 block9 block8;
+
+    block8:
+        return 1.i256;
+
+    block9:
+        return 0.i256;
+}
+".replace "@C@" cond
+
+/-- The same without `v9`: `kept` statements stay, and the branch is on the constant `c`. -/
+def postDec (kept c : String) : String := "
+func private %main() -> i256 {
+    block0:
+        v6.i256 = evm_calldata_size;
+        @K@
+        br @B@ block9 block8;
+
+    block8:
+        return 1.i256;
+
+    block9:
+        return 0.i256;
+}
+".replace "@K@" kept |>.replace "@B@" c
+
+-- `gt 0 v6` is false for every size (`0` is a point, and `v6` is at least `0`)
+#guard accepts [] (preDec "v9.i1 = gt 0.i256 v6;") (postDec "" "0.i1")
+-- `lt v6 2 ^ 64` is true: the size of the calldata is below `2 ^ 64`
+#guard accepts [] (preDec "v9.i1 = lt v6 18446744073709551616.i256;") (postDec "" "1.i1")
+#guard accepts [] (preDec "v9.i1 = le v6 18446744073709551615.i256;") (postDec "" "1.i1")
+#guard accepts [] (preDec "v9.i1 = ge v6 0.i256;") (postDec "" "1.i1")
+#guard accepts [] (preDec "v9.i1 = lt 18446744073709551616.i256 v6;") (postDec "" "0.i1")
+-- `is_zero` of a value the claims say is nonzero (`v6 + 1` is in `[1, 2 ^ 64]`), and of one they say is zero (`v6 & 0`)
+#guard accepts [] (preDec "v7.i256 = add v6 1.i256;\n        v9.i1 = is_zero v7;")
+  (postDec "v7.i256 = add v6 1.i256;" "0.i1")
+#guard accepts [] (preDec "v7.i256 = and v6 0.i256;\n        v9.i1 = is_zero v7;")
+  (postDec "v7.i256 = and v6 0.i256;" "1.i1")
+-- two values with a claim
+#guard accepts [] (preDec "v7.i256 = and v6 255.i256;\n        v8.i256 = add v7 256.i256;\n        v9.i1 = lt v7 v8;")
+  (postDec "v7.i256 = and v6 255.i256;\n        v8.i256 = add v7 256.i256;" "1.i1")
+-- the uses in a statement
+#guard accepts []
+  ((preDec "v9.i1 = lt v6 18446744073709551616.i256;").replace "br v9" "v10.i1 = and v9 v9;\n        br v10")
+  ((postDec "" "v10").replace "br v10" "v10.i1 = and 1.i1 1.i1;\n        br v10")
+-- the step
+#guard secCheckUpdate (secOf [postDec "" "0.i1"]) [] [funcOf (preDec "v9.i1 = gt 0.i256 v6;")]
+#guard !secCheckUpdate (secOf [postDec "" "1.i1"]) [] [funcOf (preDec "v9.i1 = gt 0.i256 v6;")]
+
+-- not decided: `v6` may be anything below `2 ^ 64`
+#guard rejects "the terminator differs" [] (preDec "v9.i1 = gt v6 0.i256;") (postDec "" "0.i1")
+#guard rejects "the terminator differs" [] (preDec "v9.i1 = gt v6 0.i256;") (postDec "" "1.i1")
+-- decided, and the uses replaced by the other constant
+#guard rejects "the terminator differs" [] (preDec "v9.i1 = gt 0.i256 v6;") (postDec "" "1.i1")
+#guard rejects "the terminator differs" [] (preDec "v9.i1 = lt v6 18446744073709551616.i256;") (postDec "" "0.i1")
+-- one less is not decided
+#guard rejects "the terminator differs" [] (preDec "v9.i1 = lt v6 18446744073709551615.i256;") (postDec "" "1.i1")
+-- the comparison stays and its uses are replaced
+#guard rejects "the terminator differs" [] (preDec "v9.i1 = gt 0.i256 v6;")
+  ((postDec "" "0.i1").replace "br 0.i1" "v9.i1 = gt 0.i256 v6;\n        br 0.i1")
+-- a parameter has no claim
+#guard rejects "the terminator differs" []
+  ((preDec "v9.i1 = gt 0.i256 v7;").replace "%main()" "%main(v7.i256)")
+  ((postDec "" "0.i1").replace "%main()" "%main(v7.i256)")
+
+#guard [preDec "v9.i1 = gt 0.i256 v6;", postDec "" "0.i1", postDec "" "1.i1",
+  (preDec "v9.i1 = gt 0.i256 v7;").replace "%main()" "%main(v7.i256)"].all (parses [])
+
+/-- A decided comparison, as terms: the kernel decides the pair. -/
+def kDecPre : HFunc :=
+  ⟨"main", [], [.int 256],
+    [⟨0, [], [⟨[(6, .int 256)], .base (.evm .calldataSize [])⟩, ⟨[(9, .int 1)], .base (.cmp .gt (.imm 256 0) (.var 6))⟩],
+        .base (.br (.var 9) 9 8)⟩,
+      ⟨8, [], [], .base (.ret [.imm 256 1])⟩, ⟨9, [], [], .base (.ret [.imm 256 0])⟩]⟩
+
+def kDecPost (c : Nat) : HFunc :=
+  ⟨"main", [], [.int 256],
+    [⟨0, [], [⟨[(6, .int 256)], .base (.evm .calldataSize [])⟩], .base (.br (.imm 1 c) 9 8)⟩,
+      ⟨8, [], [], .base (.ret [.imm 256 1])⟩, ⟨9, [], [], .base (.ret [.imm 256 0])⟩]⟩
+
+example : checkFunc [] [] [] kDecPre (kDecPost 0) = true := by decide +kernel
+
+-- the other constant
+example : checkFunc [] [] [] kDecPre (kDecPost 1) = false := by decide +kernel
 
 end Fe.Sonatina.Stage3.Place.KbAlias.Tests

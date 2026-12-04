@@ -1,3 +1,4 @@
+import Fe.Sonatina.Cfg.RangeDecide
 import Fe.Sonatina.Stage3.Steps.BranchPrune
 import Fe.Sonatina.Stage3.Steps.KbAlias
 
@@ -8,7 +9,8 @@ The range client of the branch pruning: a comparison `v = lt a b`, `v = is_zero 
 (`Cfg/RangeHint.lean`: an interval for some values at each point, derived from the statements, the comparisons of a branch and the phis
 by `deriveHint`, checked by `hintOk`, none of it trusted) bound so that the comparison has one value, is that value.  The aliases are
 `c ↦ imm 1 k` for the conditions `BranchPrune.decideOf` reads off the pair, each located at the statement that defines `c`
-(`WfR`: the claims before that statement decide the comparison it makes, `decidedBy`), and the client is `KbAlias.claimsClient`: the claims
+(`WfR`: the claims before that statement decide the comparison it makes, `decidedBy` of `Cfg/RangeDecide.lean`, which `KbAlias` uses for
+the comparisons `known_bits_simplify` removes), and the client is `KbAlias.claimsClient`: the claims
 along the run.  The hops after the aliases are those of `sccp_prune` (`BranchPrune.tailOk`).  The soundness is under `CalldataFits`
 (the size of the calldata is below `2 ^ 64`, one of the claims' rules), so the step is checked as `KbAlias.checkUpdate` is
 (`checkUpdate_soundIf`).
@@ -23,152 +25,7 @@ open Fe.Sonatina.Stage3.Place.AliasGen (LocatedDef AliasPoint same_stmt mem_of_i
 open Fe.Sonatina.Stage3.Place.MemLeg (hblock?_of_mem)
 open Fe.Sonatina.Stage3.Place.KbAlias (ClaimsHid claimsClient)
 
-/-! ## What the claims decide -/
-
-/-- The value of the comparison `k` that the claims `F` give, if they give one. -/
-def decideCond (F : RangeH.Facts) : RangeH.Cond → Option Bool
-  | .cmp _ op a b =>
-    match F.opIv a, F.opIv b with
-    | some ia, some ib =>
-      match op with
-      | .lt => if ia.hi < ib.lo then some true else if ib.hi ≤ ia.lo then some false else none
-      | .gt => if ib.hi < ia.lo then some true else if ia.hi ≤ ib.lo then some false else none
-      | .le => if ia.hi ≤ ib.lo then some true else if ib.hi < ia.lo then some false else none
-      | .ge => if ib.hi ≤ ia.lo then some true else if ia.hi < ib.lo then some false else none
-      | _ => none
-    | _, _ => none
-  | .isZero _ a =>
-    match F.opIv a with
-    | some ia => if 1 ≤ ia.lo then some false else if ia.hi = 0 then some true else none
-    | none => none
-
-/-- A comparison that the claims decide has the value they say. -/
-theorem decideCond_sound {F : RangeH.Facts} {e : HEnv} {k : RangeH.Cond} {bb : Bool} (hd : decideCond F k = some bb)
-    (hF : RangeH.Facts.Holds e F) (hk : RangeH.Cond.Holds e k) : e[k.dst]? = some (.int 1 (if bb then 1 else 0)) := by
-  cases k with
-  | cmp c op a b =>
-    obtain ⟨x, y, ha, hb, hc⟩ := hk
-    simp only [decideCond] at hd
-    cases hia : F.opIv a with
-    | none => simp [hia] at hd
-    | some ia =>
-      cases hib : F.opIv b with
-      | none => simp [hia, hib] at hd
-      | some ib =>
-        simp only [hia, hib] at hd
-        obtain ⟨n, hn, -, hsn⟩ := Facts.holds_opIv hF hia
-        obtain ⟨m, hm, -, hsm⟩ := Facts.holds_opIv hF hib
-        rw [ha] at hn
-        rw [hb] at hm
-        obtain rfl : x = n := by simpa using hn
-        obtain rfl : y = m := by simpa using hm
-        obtain ⟨hl1, hl2⟩ := hsn
-        obtain ⟨hl3, hl4⟩ := hsm
-        have hev : op.eval 256 x y = bb := by
-          cases op
-          · by_cases h1 : ia.hi < ib.lo
-            · simp [h1] at hd; subst hd; simp [CmpOp.eval]; omega
-            · by_cases h2 : ib.hi ≤ ia.lo
-              · simp [h1, h2] at hd; subst hd; simp [CmpOp.eval]; omega
-              · simp [h1, h2] at hd
-          · by_cases h1 : ib.hi < ia.lo
-            · simp [h1] at hd; subst hd; simp [CmpOp.eval]; omega
-            · by_cases h2 : ia.hi ≤ ib.lo
-              · simp [h1, h2] at hd; subst hd; simp [CmpOp.eval]; omega
-              · simp [h1, h2] at hd
-          · by_cases h1 : ia.hi ≤ ib.lo
-            · simp [h1] at hd; subst hd; simp [CmpOp.eval]; omega
-            · by_cases h2 : ib.hi < ia.lo
-              · simp [h1, h2] at hd; subst hd; simp [CmpOp.eval]; omega
-              · simp [h1, h2] at hd
-          · by_cases h1 : ib.hi ≤ ia.lo
-            · simp [h1] at hd; subst hd; simp [CmpOp.eval]; omega
-            · by_cases h2 : ia.hi < ib.lo
-              · simp [h1, h2] at hd; subst hd; simp [CmpOp.eval]; omega
-              · simp [h1, h2] at hd
-          all_goals simp at hd
-        simp only [RangeH.Cond.dst]
-        rw [hc, hev]
-  | isZero c a =>
-    obtain ⟨x, ha, hc⟩ := hk
-    simp only [decideCond] at hd
-    cases hia : F.opIv a with
-    | none => simp [hia] at hd
-    | some ia =>
-      simp only [hia] at hd
-      obtain ⟨n, hn, -, hsn⟩ := Facts.holds_opIv hF hia
-      rw [ha] at hn
-      obtain rfl : x = n := by simpa using hn
-      obtain ⟨hl1, hl2⟩ := hsn
-      have hev : (x == 0) = bb := by
-        by_cases h1 : 1 ≤ ia.lo
-        · simp [h1] at hd; subst hd; simp; omega
-        · by_cases h2 : ia.hi = 0
-          · simp [h1, h2] at hd; subst hd; simp; omega
-          · simp [h1, h2] at hd
-      simp only [RangeH.Cond.dst]
-      rw [hc, hev]
-
-
 /-! ## The entries -/
-
-/-- The value of the comparison `v` that the claims `F` before the statement `s` give, if `s` makes that comparison and its operands'
-    intervals decide it. -/
-def decidedBy (F : RangeH.Facts) (s : HStmt) (v : Nat) : Option Bool :=
-  match s.dsts, resultCond F s with
-  | [(v', _)], some k => if v' == v then decideCond (stepFacts F s) k else none
-  | _, _ => none
-
-theorem decidedBy_dsts {F : RangeH.Facts} {s : HStmt} {v : Nat} {bb : Bool} (h : decidedBy F s v = some bb) :
-    ∃ ty, s.dsts = [(v, ty)] := by
-  unfold decidedBy at h
-  rcases hd : s.dsts with _ | ⟨⟨v', ty⟩, _ | ⟨d2, ds⟩⟩ <;> simp only [hd] at h
-  · cases h
-  · cases hk : resultCond F s with
-    | none => simp [hk] at h
-    | some k =>
-      simp only [hk] at h
-      by_cases hv : v' == v
-      · exact ⟨ty, by rw [beq_iff_eq.mp hv]⟩
-      · simp [hv] at h
-  · cases h
-
-/-- The comparison a statement makes is among the claims after it. -/
-theorem cond_mem_stepFacts {F : RangeH.Facts} {s : HStmt} {v : Nat} {ty : Ty} {k : RangeH.Cond}
-    (hsd : s.dsts = [(v, ty)]) (hk : resultCond F s = some k) : k ∈ (stepFacts F s).cond := by
-  unfold stepFacts
-  simp only [hsd, hk]
-  cases resultIv F s <;> simp
-
-/-- A statement the claims decide gives that value: a statement that gives values, from claims that hold. -/
-theorem decidedBy_sound {c : H.Ctx} {I : ExecutionEnv} {F : RangeH.Facts} {e e₁ : HEnv} {st st' : H.State} {s : HStmt}
-    {vals : List H.Val} {v : Nat} {bb : Bool} (hcf : CalldataFits I) (hF : RangeH.Facts.Holds e F)
-    (hd : decidedBy F s v = some bb) (h : HStep c I e st s (.ok vals st'))
-    (hbv : H.bindVals c.structs e s.dsts vals = some e₁) :
-    ∃ ty, s.dsts = [(v, ty)] ∧ vals = [.int 1 (if bb then 1 else 0)] := by
-  obtain ⟨ty, hsd⟩ := decidedBy_dsts hd
-  unfold decidedBy at hd
-  simp only [hsd] at hd
-  cases hk : resultCond F s with
-  | none => simp [hk] at hd
-  | some k =>
-    simp only [hk, beq_self_eq_true, if_true] at hd
-    have hS := stepFacts_holds hcf hF h hbv
-    have hkH := hS.2 k (cond_mem_stepFacts hsd hk)
-    have hdst : k.dst = v := by
-      rcases resultCond_some hsd hk with ⟨op, a, b, -, rfl, -⟩ | ⟨a, -, rfl, -⟩ <;> rfl
-    have hval := decideCond_sound hd hS hkH
-    rw [hdst] at hval
-    refine ⟨ty, hsd, ?_⟩
-    rw [hsd] at hbv
-    rcases vals with _ | ⟨val, _ | ⟨v2, vs⟩⟩
-    · exact absurd (AdceH.bindVals_iff.mp hbv).1 (by simp)
-    · have he := bindVals_single_env hbv
-      rw [he, insert_get] at hval
-      simp only [ite_true] at hval
-      rw [Option.some.injEq] at hval
-      rw [hval]
-    · exact absurd (AdceH.bindVals_iff.mp hbv).1 (by simp)
 
 /-- An entry `v ↦ t` of `L`: the statement of `f` that defines `v` makes a comparison that the claims before it decide, and `t` is
     its value. -/
@@ -216,12 +73,7 @@ theorem not_call (hP : hPre f = true) (hW : WfR f R L) {b k : Nat} {blk : HBlock
   obtain ⟨ba, ka, bk, sv, bb, hbl, hsv, hd, -⟩ := hW v t hl
   obtain ⟨ty, hty⟩ := decidedBy_dsts hd
   obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hbl hsv (by simp [hty]) hb hs hvm
-  unfold decidedBy at hd
-  simp only [hty] at hd
-  cases hk : resultCond (factsTake R blk k) s with
-  | none => simp [hk] at hd
-  | some kk =>
-    rcases resultCond_some hty hk with ⟨op, a, b, hsi', -⟩ | ⟨a, hsi', -⟩ <;> rw [hsi] at hsi' <;> cases hsi'
+  exact decidedBy_ne_call hd hsi
 
 /-- The entries are completed by the statements that define them: they give the value the claims say. -/
 def rangeHid (hP : hPre f = true) (hW : WfR f R L) (hcf : CalldataFits I) : ClaimsHid f R L c I where
