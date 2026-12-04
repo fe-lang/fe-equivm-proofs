@@ -59,6 +59,10 @@ theorem lookup_suffix {α β : Type} [BEq α] [LawfulBEq α] {l₁ l₂ : List (
   exact h
 
 
+/-- The walk's final state takes an input id once, for what the pass removed, and the ids it takes for the output are fresh. -/
+def St.erased (S : St) (x : Nat) : Prop :=
+  (S.org.lookup x).isSome = true ∨ (S.sub.lookup x).isSome = true ∨ (S.agg.lookup x).isSome = true
+
 /-! ## Related pointers are into existing blocks, at the same address -/
 
 /-- A pointer of the output related to one of the input is into a block of the output's state. -/
@@ -109,6 +113,8 @@ structure Inv (fx : Fx) (c' c : H.Ctx) (S st : St) (ρ : InjW) (e' e : HEnv) (σ
       (∃ gl, c.global? g = some gl ∧ evalConstPath c.structs gl.ty gl.init P = .ok ty init) ∧
       ginitToVal c.structs sizeFuel ty init = some v
   lin : LinInv c' fx.refParams st.fz σ' e' st.lin
+  keptRev : ∀ x v, e[x]? = some v → fx.fresh x = false → x ∉ fx.refParams → ¬ S.erased x →
+    ∃ v', e'[x]? = some v' ∧ ValRel ρ.inj v' v
   locFz : ∀ x ∈ st.loc, (∀ o, S.org.lookup x = some o → ∀ y ∈ o.dyn, y.1 ∈ st.fz) ∧
     (∀ ty o, S.agg.lookup x = some (ty, o) → ∀ y ∈ o.dyn, y.1 ∈ st.fz)
 

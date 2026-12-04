@@ -712,6 +712,11 @@ def refParamOk (cx : Cx) (p : Nat × Ty) : Bool :=
   | .constRef t => Ty.constData cx.structs sizeFuel t
   | _ => true
 
+/-- An index of a dynamic reference is a value the output keeps: no reference, deferred aggregate or renamed load, no reference
+    parameter.  Checked on the final tables, once every statement has been walked. -/
+def dynIndexOk (fx : Fx) (st : St) (y : Nat) : Bool :=
+  (st.org.lookup y).isNone && (st.agg.lookup y).isNone && (st.sub.lookup y).isNone && !fx.refParams.contains y
+
 /-- A function of the input that the pass changed, against its output: the signature (`constref` parameters are `i256`), each
     block's statements against its windows, the phis and terminators with the loads renamed, and the values the windows introduce
     read only where the window reads them. -/
@@ -737,9 +742,12 @@ def checkFunc (cx : Cx) (f f' : HFunc) : Except String Unit :=
         match ((st.org.map (·.1)) ++ (st.sub.map (·.1)) ++ (st.agg.map (·.1))).find? (outputBinds f') with
         | some x => throw s!"v{x}, a value the pass removes, is defined by the output"
         | none =>
-          match st.scratch.find? (fun (x, n) => usesOf f' x != n) with
-          | some (x, _) => throw s!"v{x}, a value of a window, is read other than the window reads it"
-          | none => pure ()
+          match (st.org.flatMap (·.2.dyn) ++ st.agg.flatMap (·.2.2.dyn)).find? (fun y => !dynIndexOk fx st y.1) with
+          | some y => throw s!"v{y.1}, an index of a reference, is a value the pass removes"
+          | none =>
+            match st.scratch.find? (fun (x, n) => usesOf f' x != n) with
+            | some (x, _) => throw s!"v{x}, a value of a window, is read other than the window reads it"
+            | none => pure ()
 
 /-- The function has a constant-reference statement, type or parameter: the pass would have changed it. -/
 def hasConst (f : HFunc) : Bool :=

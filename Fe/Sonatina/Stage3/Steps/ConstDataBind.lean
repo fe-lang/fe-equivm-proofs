@@ -75,11 +75,45 @@ theorem bindVals_relOn {structs : List (String × List Ty)} {P : Nat → Prop} {
   · cases h
 
 
-/-! ## What the final state says -/
+/-- The reverse: binding related values leaves the input's values of the ids it does not bind with an output value related to them,
+    and gives the ids it binds one. -/
+theorem foldl_insert_relOn_rev {P : Nat → Prop} {ρ : Inj} {vs' vs : List H.Val} (hv : List.Forall₂ (ValRel ρ) vs' vs) :
+    ∀ (ds : List (Nat × Ty)) {e' e : HEnv}, (∀ x w, e[x]? = some w → P x → ∃ v', e'[x]? = some v' ∧ ValRel ρ v' w) →
+      ∀ x w, ((ds.zip vs).foldl (fun env (d, v) => env.insert d.1 v) e)[x]? = some w → P x →
+        ∃ v', ((ds.zip vs').foldl (fun env (d, v) => env.insert d.1 v) e')[x]? = some v' ∧ ValRel ρ v' w := by
+  induction hv with
+  | nil => intro ds e' e he; cases ds <;> exact he
+  | cons h _ ih =>
+    intro ds e' e he
+    cases ds with
+    | nil => exact he
+    | cons d ds =>
+      simp only [List.zip_cons_cons, List.foldl_cons]
+      refine ih ds ?_
+      intro x w hx hP
+      by_cases hk : d.1 = x
+      · rw [insert_get, if_pos hk] at hx
+        cases hx
+        exact ⟨_, by rw [insert_get, if_pos hk], h⟩
+      · rw [insert_get, if_neg hk] at hx
+        obtain ⟨v', hv', hr⟩ := he x w hx hP
+        exact ⟨v', by rw [insert_get, if_neg hk]; exact hv', hr⟩
 
-/-- The walk's final state takes an input id once, for what the pass removed, and the ids it takes for the output are fresh. -/
-def St.erased (S : St) (x : Nat) : Prop :=
-  (S.org.lookup x).isSome = true ∨ (S.sub.lookup x).isSome = true ∨ (S.agg.lookup x).isSome = true
+theorem bindVals_relOn_rev {structs : List (String × List Ty)} {P : Nat → Prop} {ρ : Inj} {e' e e₁' e₁ : HEnv}
+    (he : ∀ x w, e[x]? = some w → P x → ∃ v', e'[x]? = some v' ∧ ValRel ρ v' w) {ds : List (Nat × Ty)}
+    {vs' vs : List H.Val} (hv : List.Forall₂ (ValRel ρ) vs' vs) (h' : H.bindVals structs e' ds vs' = some e₁')
+    (h : H.bindVals structs e ds vs = some e₁) :
+    ∀ x w, e₁[x]? = some w → P x → ∃ v', e₁'[x]? = some v' ∧ ValRel ρ v' w := by
+  unfold H.bindVals at h h'
+  split at h'
+  · split at h
+    · simp only [Option.some.injEq] at h h'
+      subst h h'
+      exact foldl_insert_relOn_rev hv ds he
+    · cases h
+  · cases h'
+
+/-! ## What the final state says -/
 
 /-- An id the walk may take as a key: an id of the input, defined by a statement of the function. -/
 def DstOk (fx : Fx) (d : Nat) : Prop :=
@@ -95,6 +129,8 @@ structure Final (fx : Fx) (S : St) : Prop where
     ∀ t ∈ l.terms, t.1 ∈ fx.refParams ∨ ∃ w, (t.1, w) ∈ o.dyn
   dynOk : ∀ x o, S.org.lookup x = some o → ∀ y ∈ o.dyn, fx.fresh y.1 = false
   aggDynOk : ∀ x ty o, S.agg.lookup x = some (ty, o) → ∀ y ∈ o.dyn, fx.fresh y.1 = false
+  dynKept : ∀ x o, S.org.lookup x = some o → ∀ y ∈ o.dyn, ¬ S.erased y.1 ∧ y.1 ∉ fx.refParams
+  aggDynKept : ∀ x ty o, S.agg.lookup x = some (ty, o) → ∀ y ∈ o.dyn, ¬ S.erased y.1 ∧ y.1 ∉ fx.refParams
   expOf : ∀ x o, S.org.lookup x = some o → ∃ st₀, o.exp = expLin fx.cx st₀ o.root o.off o.dyn
   aggExpOf : ∀ x ty o, S.agg.lookup x = some (ty, o) → ∃ st₀, o.exp = expLin fx.cx st₀ o.root o.off o.dyn
   disjOrg : ∀ x, (S.org.lookup x).isSome = true → (S.sub.lookup x).isNone = true ∧ (S.agg.lookup x).isNone = true
@@ -145,6 +181,9 @@ theorem Inv.world {fx : Fx} {c' c : H.Ctx} {S st : St} {ρ ρ' : InjW} {e' e : H
   kept x v' hx hf hp := by
     obtain ⟨v, hv, hr⟩ := h.kept x v' hx hf hp
     exact ⟨v, hv, hr.mono hle.inj⟩
+  keptRev x v hv hf hp hn := by
+    obtain ⟨v', hv', hr⟩ := h.keptRev x v hv hf hp hn
+    exact ⟨v', hv', hr.mono hle.inj⟩
   hide := h.hide
   sub x op hop v' hv' := by
     obtain ⟨v, hv, hr⟩ := h.sub x op hop v' hv'
@@ -217,6 +256,10 @@ theorem Inv.bind_both {fx : Fx} {c' c : H.Ctx} {S st : St} {ρ ρ' : InjW} {e' e
   exact
     { rel := hst
       kept := fun x v' hx hf hp => by rw [← he₁]; exact hkept x v' hx ⟨hf, hp⟩
+      keptRev := fun x w hx hf hp hn => by
+        obtain ⟨v', hv', hr⟩ := bindVals_relOn_rev (P := fun x => fx.fresh x = false ∧ x ∉ fx.refParams ∧ ¬ S.erased x)
+          (fun x w hx hP => hw.keptRev x w hx hP.1 hP.2.1 hP.2.2) hv hb' (by rw [hstruct]; exact hb) x w hx ⟨hf, hp, hn⟩
+        exact ⟨v', hv', hr⟩
       hide := fun x hx hp => by rw [hout x (.inl hx)]; exact hw.hide x hx hp
       sub := fun x op hop v' hv' => by
         have hxe : S.erased x := .inr (.inl (by simp [hop]))
@@ -296,6 +339,12 @@ theorem Inv.sub_window {fx : Fx} {c' c : H.Ctx} {S st₁ : St} {ρ ρ' : InjW} {
           cases hx
         · obtain ⟨w, hw', hr'⟩ := hw.kept x v' hx hf hp
           exact ⟨w, by rw [insert_get, if_neg (Ne.symm hxk)]; exact hw', hr'⟩
+      keptRev := fun x w hx hf hp hn => by
+        have hxk : x ≠ key := fun h => hn (h ▸ hkey)
+        rw [insert_get, if_neg (Ne.symm hxk)] at hx
+        obtain ⟨v', hv', hr⟩ := hw.keptRev x w hx hf hp hn
+        have hxN : x ∉ N := fun hxN => by rw [hN x hxN] at hf; cases hf
+        exact ⟨v', by rw [hag x hxN]; exact hv', hr⟩
       hide := fun x hx hp => by rw [hag x (hnN x hx)]; exact hw.hide x hx hp
       sub := fun x op hop v' hv' => by
         by_cases hxk : x = key
