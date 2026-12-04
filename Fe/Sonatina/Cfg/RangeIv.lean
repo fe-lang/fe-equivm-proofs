@@ -64,6 +64,13 @@ theorem Iv.not_empty_of_sat {a : Iv} {n : Nat} (h : a.Sat n) : a.isEmpty = false
   simp only [Iv.isEmpty, decide_eq_false_iff_not]
   omega
 
+/-- Every word: the claim that a value is an integer of 256 bits, and nothing more. -/
+def Iv.word : Iv := ⟨0, 2 ^ 256 - 1⟩
+
+theorem Iv.sat_word {n : Nat} (h : n < 2 ^ 256) : Iv.word.Sat n := by
+  show 0 ≤ n ∧ n ≤ 2 ^ 256 - 1
+  omega
+
 /-- The interval of `BinOp.eval op 256 x y` from the intervals of `x` and `y` (`none`: no rule, or the result may wrap).
     The amount of a shift is the first operand. -/
 def binIv : BinOp → Iv → Iv → Option Iv
@@ -77,7 +84,29 @@ def binIv : BinOp → Iv → Iv → Option Iv
   | .shr, a, b => some ⟨if a.hi < 256 then b.lo >>> a.hi else 0, b.hi >>> a.lo⟩
   | .evmUdiv, a, b => if 0 < b.lo then some ⟨a.lo / b.hi, a.hi / b.lo⟩ else some ⟨0, a.hi⟩
   | .evmUmod, a, b => some ⟨0, min a.hi (b.hi - 1)⟩
+  | .evmByte, _, _ => some ⟨0, 255⟩
   | _, _, _ => none
+
+/-- A result of `wrap 256` is a word. -/
+theorem wrap_lt (n : Int) : wrap 256 n < 2 ^ 256 := by
+  unfold wrap
+  have hpos' : (0 : Int) < 2 ^ 256 := by positivity
+  have h1 := Int.emod_nonneg n hpos'.ne'
+  have h2 := Int.emod_lt_of_pos n hpos'
+  have h3 : ((n % (2 ^ 256 : Int)).toNat : Int) = n % (2 ^ 256 : Int) := Int.toNat_of_nonneg h1
+  have h4 : ((n % (2 ^ 256 : Int)).toNat : Int) < ((2 ^ 256 : Nat) : Int) := by
+    rw [h3]; push_cast; exact h2
+  exact_mod_cast h4
+
+/-- The byte `UInt256.byteAt` gives is below 256. -/
+theorem byteAt_le (a b : Ethereum.UInt256) : (Ethereum.UInt256.byteAt a b).toNat ≤ 255 := by
+  unfold Ethereum.UInt256.byteAt
+  split
+  · exact Nat.zero_le _
+  · generalize b >>> Ethereum.UInt256.ofNat ((31 - a.toNat) * 8) = z
+    rcases z with ⟨⟨z, hz⟩⟩
+    show (z &&& 255) % Ethereum.UInt256.size ≤ 255
+    exact le_trans (Nat.mod_le _ _) Nat.and_le_right
 
 /-- A result of `binIv` is an interval of the result of the operation. -/
 theorem binIv_sound {op : BinOp} {a b r : Iv} {x y : Nat} (h : binIv op a b = some r) (hx : a.Sat x) (hy : b.Sat y)
@@ -213,50 +242,37 @@ theorem binIv_sound {op : BinOp} {a b r : Iv} {x y : Nat} (h : binIv op a b = so
     · omega
     · have h2 : x % y < y := Nat.mod_lt x (by omega)
       omega
+  case evmByte =>
+    simp only [binIv] at h
+    cases h
+    simp only [Iv.Sat]
+    exact ⟨Nat.zero_le _, byteAt_le _ _⟩
   all_goals simp [binIv] at h
 
-/-- A result of `binIv` is a word of 256 bits (the operands being words). -/
-theorem binIv_lt {op : BinOp} {a b r : Iv} {x y : Nat} (h : binIv op a b = some r) (hx' : x < 2 ^ 256)
-    (hy' : y < 2 ^ 256) : BinOp.eval op 256 x y < 2 ^ 256 := by
+/-- Every operation at 256 bits gives a word on words (the generic divisions too, which H leaves stuck). -/
+theorem eval_lt_two_pow256 {op : BinOp} {x y : Nat} (hx : x < 2 ^ 256) (hy : y < 2 ^ 256) :
+    BinOp.eval op 256 x y < 2 ^ 256 := by
   have hpos : 0 < 2 ^ 256 := Nat.two_pow_pos 256
-  have hw : ∀ n : Int, wrap 256 n < 2 ^ 256 := by
-    intro n
-    unfold wrap
-    have hpos' : (0 : Int) < 2 ^ 256 := by positivity
-    have h1 := Int.emod_nonneg n hpos'.ne'
-    have h2 := Int.emod_lt_of_pos n hpos'
-    have h3 : ((n % (2 ^ 256 : Int)).toNat : Int) = n % (2 ^ 256 : Int) := Int.toNat_of_nonneg h1
-    have h4 : ((n % (2 ^ 256 : Int)).toNat : Int) < ((2 ^ 256 : Nat) : Int) := by
-      rw [h3]; push_cast; exact h2
-    exact_mod_cast h4
+  have hu : ∀ u : Ethereum.UInt256, u.toNat < 2 ^ 256 := fun u => u.val.isLt
   cases op
-  case add => exact hw _
-  case sub => exact hw _
-  case mul => exact hw _
-  case and => exact lt_of_le_of_lt Nat.and_le_left hx'
-  case or => exact Nat.or_lt_two_pow hx' hy'
-  case xor => exact Nat.xor_lt_two_pow hx' hy'
-  case shl =>
-    simp only [BinOp.eval]
-    split
-    · exact hpos
-    · exact hw _
-  case shr =>
-    simp only [BinOp.eval]
-    split
-    · exact hpos
-    · exact lt_of_le_of_lt (Nat.shiftRight_le _ _) hy'
-  case evmUdiv =>
-    simp only [BinOp.eval]
-    split
-    · exact hpos
-    · exact lt_of_le_of_lt (Nat.div_le_self _ _) hx'
-  case evmUmod =>
-    simp only [BinOp.eval]
-    split
-    · exact hpos
-    · exact lt_of_le_of_lt (Nat.mod_le _ _) hx'
-  all_goals simp [binIv] at h
+  case add => exact wrap_lt _
+  case sub => exact wrap_lt _
+  case mul => exact wrap_lt _
+  case and => exact lt_of_le_of_lt Nat.and_le_left hx
+  case or => exact Nat.or_lt_two_pow hx hy
+  case xor => exact Nat.xor_lt_two_pow hx hy
+  case evmExp => exact hu _
+  case evmByte => exact hu _
+  case evmSignExtend => exact hu _
+  all_goals simp only [BinOp.eval]
+  all_goals split
+  all_goals first
+    | exact hpos
+    | exact wrap_lt _
+    | exact lt_of_le_of_lt (Nat.div_le_self _ _) hx
+    | exact lt_of_le_of_lt (Nat.mod_le _ _) hx
+    | exact lt_of_le_of_lt (Nat.shiftRight_le _ _) hy
+    | (split <;> omega)
 
 /-! ## The edges of a comparison -/
 
