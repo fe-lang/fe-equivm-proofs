@@ -82,11 +82,11 @@ theorem sizeOf_words (structs : List (String × List Ty)) :
 
 /-- The output binds ids it owns under keys of its own (a scratch pointer, an address statement): none of them one the input
     knows, and its state moves on in step with the input's: the relation holds of the new environments. -/
-theorem Inv.fresh_window {fx : Fx} {c' c : H.Ctx} {S st : St} {ρ ρ' : InjW} {e' e e'₁ : HEnv} {σ' σ σ'₁ σ₁ : H.State}
+theorem Inv.fresh_window {fx : Fx} {c' c : H.Ctx} {S st st₂ : St} {ρ ρ' : InjW} {e' e e'₁ : HEnv} {σ' σ σ'₁ σ₁ : H.State}
     (hinv : Inv fx c' c S st ρ e' e σ' σ) (hF : Final fx S)
     (hag : ∀ x, (¬ ∃ k, (x, k) ∈ S.owned ∧ fx.fresh k = true) → e'₁[x]? = e'[x]?)
-    (hle : InjW.le ρ ρ') (hσ : StRelW ρ' σ'₁ σ₁) (hlin : LinInv c' fx.refParams e'₁ st.lin) :
-    Inv fx c' c S st ρ' e'₁ e σ'₁ σ₁ := by
+    (hle : InjW.le ρ ρ') (hσ : StRelW ρ' σ'₁ σ₁) (hlin : LinInv c' fx.refParams e'₁ st₂.lin) :
+    Inv fx c' c S st₂ ρ' e'₁ e σ'₁ σ₁ := by
   have hw := hinv.world hle hσ
   have hW : ∀ x, (∃ k, (x, k) ∈ S.owned ∧ fx.fresh k = true) → fx.fresh x = true := by
     rintro x ⟨k, hk, -⟩
@@ -194,6 +194,42 @@ theorem stepInst_codeCopyN (e : HEnv) (st : H.State) {dp off : Operand} {x v : H
     H.Val.word, List.all_cons, hi]
   cases st.range x n <;> rfl
 
+/-- A step of the output that is no allocation or call, and is `ok`, is `stepInst`'s. -/
+theorem hstep_ok_inst' {e : HEnv} {σ₀ : H.State} {s : HStmt} {vs : List H.Val} {σ₁ : H.State}
+    (hna : ∀ ty, s.inst ≠ .base (.alloca ty)) (hnm : ∀ a, s.inst ≠ .base (.malloc a)) (hno : ∀ ty, s.inst ≠ .objAlloc ty)
+    (h : HStep c I e σ₀ s (.ok vs σ₁)) : H.stepInst c I e σ₀ s.inst = .ok vs σ₁ := by
+  cases h with
+  | ok hi => exact hi
+  | alloca hs _ _ _ => exact absurd hs (hna _)
+  | objAlloc hs _ _ _ => exact absurd hs (hno _)
+  | malloc hs _ _ _ _ _ => exact absurd hs (hnm _)
+
+/-- A run that gets past an `evm_code_copy` has a scalar value for its offset: the statement is stuck otherwise. -/
+theorem codeCopy_operand {e : HEnv} {st : H.State} {dp off : Operand} {n : Nat} {rest : List HStmt} {x : H.Val}
+    {o' : BOut H.Val H.State H.Outcome} (hd : H.evalOp e dp = some x) (hxs : x.isScalar = true)
+    (h : ExecBodyO (HLang c I) C e (⟨[], .base (.evm .codeCopy [dp, off, .imm 256 n])⟩ :: rest) st o') :
+    ∃ v, H.evalOp e off = some v ∧ v.isScalar = true := by
+  by_contra hne
+  have hstk : stuckI (H.stepInst c I e st (.base (.evm .codeCopy [dp, off, .imm 256 n]))) = true := by
+    cases hv : H.evalOp e off with
+    | none => simp [H.stepInst, List.mapM_cons, hd, hv, hxs, stuckI]
+    | some v =>
+      have hvs : v.isScalar = false := by
+        cases hb : v.isScalar
+        · rfl
+        · exact absurd ⟨v, hv, hb⟩ hne
+      have himm : H.evalOp e (.imm 256 n) = some (.int 256 n) := rfl
+      simp [H.stepInst, List.mapM_cons, himm, hd, hv, hxs, hvs, stuckI]
+  rcases execBody_cons (c := c) (I := I) (C := C) (by simp) h with ⟨vs, st₁, e₁, hs, -, -⟩ | ⟨x', hs, -⟩
+  · have hi : H.stepInst c I e st (.base (.evm .codeCopy [dp, off, .imm 256 n])) = .ok vs st₁ :=
+      hstep_ok_inst' (by simp) (by simp) (by simp) hs
+    rw [hi] at hstk
+    simp [stuckI] at hstk
+  · cases hs with
+    | exit hi => rw [hi] at hstk; simp [stuckI] at hstk
+    | ub hi => rw [hi] at hstk; simp [stuckI] at hstk
+    | exhausted hs _ _ _ => exact absurd hs (by simp)
+
 theorem stepInst_codeSize (e : HEnv) (st : H.State) :
     H.stepInst c I e st (.base (.evm .codeSize [])) = .ok [.int 256 (I.code.size % 2 ^ 256)] st := by
   have hmf : (EvmOp.codeSize).memFree = true := rfl
@@ -294,5 +330,377 @@ theorem stepStore_spec {fx : Fx} {st st' : St} {ty aty : Ty} {dst : Operand} {o 
                       · cases h
                   · cases h
           · simp at h
+
+
+/-! ## The simulation -/
+
+section store
+
+variable {fx : Fx} {S' : HSection} {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang S'.ctx I)} {S st : St}
+
+/-- A step of the output that is no allocation or call, and is `ok`, is `stepInst`'s. -/
+theorem hstep_ok_inst {c₀ : H.Ctx} {e : HEnv} {σ₀ : H.State} {s : HStmt} {vs : List H.Val} {σ₁ : H.State}
+    (hna : ∀ ty, s.inst ≠ .base (.alloca ty)) (hnm : ∀ a, s.inst ≠ .base (.malloc a)) (hno : ∀ ty, s.inst ≠ .objAlloc ty)
+    (h : HStep c₀ I e σ₀ s (.ok vs σ₁)) : H.stepInst c₀ I e σ₀ s.inst = .ok vs σ₁ := by
+  cases h with
+  | ok hi => exact hi
+  | alloca hs _ _ _ => exact absurd hs (hna _)
+  | objAlloc hs _ _ _ => exact absurd hs (hno _)
+  | malloc hs _ _ _ _ _ => exact absurd hs (hnm _)
+
+/-- The output's `obj.materialize.stack` of a destination and the address statements the walk takes after it: either the output
+    is `ub` (the destination is an integer, in the input too), or the destination is a pointer, related to the input's, held by
+    `p` in the environment the run goes on from. -/
+theorem store_prefix {p : Nat} {ty : Ty} {dst : Operand} {rest1 rest1' : List HStmt} {st0 st1 : St} {ρ : InjW}
+    {e' e : HEnv} {σ' σ : H.State} {o' : BOut H.Val H.State H.Outcome}
+    (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hok : WalkOk fx S st) (hsg : SecGood S'.ctx c fx.cx)
+    (hfp : fx.fresh p = true) (hcl : st.claim p [p] = some st0) (hsk : skipFresh fx st0 rest1 = (st1, rest1'))
+    (hdst : ∀ x, dst = .var x → x ∉ fx.refParams ∧ fx.fresh x = false)
+    (h : ExecBodyO (HLang S'.ctx I) C' e' (⟨[(p, .ptr ty)], .objMaterializeStack ty (st.subOp dst)⟩ :: rest1) σ' o') :
+    (∃ bits n, H.evalOp e dst = some (.int bits n) ∧ o' = .halt .ub) ∨
+    ∃ (b' b off : Nat) (e'₂ : HEnv) (L : List (Nat × Lin)) (new : List Nat),
+      ρ.inj.map b' = some b ∧ H.evalOp e dst = some (.ptr b off) ∧ e'₂[p]? = some (.ptr b' off) ∧
+      ExecBodyO (HLang S'.ctx I) C' e'₂ rest1' σ' o' ∧ LinInv S'.ctx fx.refParams e'₂ st1.lin ∧
+      st1 = { st with lin := L, owned := new.map (fun d => (d, d)) ++ (p, p) :: st.owned } ∧
+      (∀ d ∈ new, fx.fresh d = true ∧ d ∉ st.owned.map (·.1) ∧ d ≠ p) ∧
+      (∀ x, x ∉ p :: new → e'₂[x]? = e'[x]?) ∧ (∀ k, (L.lookup k).isSome = true → k ∈ st.ids ∨ k ∈ new) := by
+  obtain ⟨hst0, hdist, hnew0⟩ := St.claim_eq hcl
+  have hpn : p ∉ st.owned.map (·.1) := fun hm => hnew0 p (by simp) (by simpa [St.ids] using hm)
+  have hnp : ∀ x, dst = .var x → x ∉ fx.refParams := fun x hx => (hdst x hx).1
+  have hfr : ∀ x, dst = .var x → fx.fresh x = false := fun x hx => (hdst x hx).2
+  have hnc : ∀ g as, (⟨[(p, .ptr ty)], .objMaterializeStack ty (st.subOp dst)⟩ : HStmt).inst ≠ .base (.call g as) := by simp
+  have hna : ∀ ty', (⟨[(p, .ptr ty)], .objMaterializeStack ty (st.subOp dst)⟩ : HStmt).inst ≠ .base (.alloca ty') := by simp
+  have hnm : ∀ a, (⟨[(p, .ptr ty)], .objMaterializeStack ty (st.subOp dst)⟩ : HStmt).inst ≠ .base (.malloc a) := by simp
+  have hno : ∀ ty', (⟨[(p, .ptr ty)], .objMaterializeStack ty (st.subOp dst)⟩ : HStmt).inst ≠ .objAlloc ty' := by simp
+  rcases execBody_cons (c := S'.ctx) (I := I) (C := C') hnc h with ⟨vs, σ'₁, e'₁, hs, hb, hr⟩ | ⟨x, hs, rfl⟩
+  · have hi := hstep_ok_inst hna hnm hno hs
+    cases hx' : H.evalOp e' (st.subOp dst) with
+    | none => simp [H.stepInst, hx'] at hi
+    | some x' =>
+      cases x' with
+      | int bits n => simp [H.stepInst, hx'] at hi
+      | agg fs => simp [H.stepInst, hx'] at hi
+      | cref t g path => simp [H.stepInst, hx'] at hi
+      | ptr b' off =>
+        have hi' := stepInst_materialize (c := S'.ctx) (I := I) e' σ' (ty := ty) hx'
+        have hi2 : H.stepInst S'.ctx I e' σ' (.objMaterializeStack ty (st.subOp dst)) = .ok vs σ'₁ := hi
+        rw [hi'] at hi2
+        simp only [IRes.ok.injEq] at hi2
+        obtain ⟨rfl, rfl⟩ := hi2
+        have he₁ := bindVals_single_eq hb
+        subst he₁
+        obtain ⟨xin, hin, hvr⟩ := subOp_rel hinv hok hnp hfr hx'
+        cases hvr with
+        | ptr hmap =>
+          rename_i b
+          have hlin0 : LinInv S'.ctx fx.refParams (e'.insert p (.ptr b' off)) st0.lin := by
+            rw [hst0]
+            refine LinInv.of_agree hinv.lin (fun k hk => ?_) (fun q hq => ?_)
+            · have : k ≠ p := fun hkp => hnew0 p (by simp) (hkp ▸ by simpa [St.ids] using hok.linOwned k hk)
+              simp [insert_get, Ne.symm this]
+            · have hq' := hok.final.paramsFresh q hq
+              have : q ≠ p := fun hqp => by rw [hqp, hfp] at hq'; cases hq'
+              simp [insert_get, Ne.symm this]
+          obtain ⟨e₂, hrun, hli, -, L, new, hL, hnew, hag, hlk⟩ := skipFresh_run (c' := S'.ctx) (I := I) (C' := C')
+            hok.final.paramsFresh (fun b hb => hsg.blobSym b hb) rest1 st0 _ σ' o' hlin0 hr
+          rw [hsk] at hrun hli hL
+          simp only at hrun hli hL
+          have hpnew : p ∉ new := fun hp => by
+            obtain ⟨-, h2⟩ := hnew p hp
+            rw [hst0] at h2
+            exact h2 (by simp)
+          refine .inr ⟨b', b, off, e₂, L, new, hmap, hin, ?_, hrun, hli, ?_, ?_, ?_, ?_⟩
+          · rw [hag p hpnew, insert_get, if_pos rfl]
+          · rw [hL, hst0]
+            simp
+          · intro d hd
+            obtain ⟨h1, h2⟩ := hnew d hd
+            rw [hst0] at h2
+            refine ⟨h1, fun hm => h2 (by simp [hm]), fun hdp => h2 (by subst hdp; simp)⟩
+          · intro x hx
+            simp only [List.mem_cons, not_or] at hx
+            rw [hag x hx.2, insert_get, if_neg (Ne.symm hx.1)]
+          · intro k hk
+            rcases hlk k hk with hk' | hk'
+            · exact .inl (hok.linOwned k (by rw [hst0] at hk'; exact hk'))
+            · exact .inr hk'
+  · cases hs with
+    | exit hi =>
+      cases hx' : H.evalOp e' (st.subOp dst) with
+      | none => simp [H.stepInst, hx'] at hi
+      | some x' => cases x' <;> simp [H.stepInst, hx'] at hi
+    | ub hi =>
+      cases hx' : H.evalOp e' (st.subOp dst) with
+      | none => simp [H.stepInst, hx'] at hi
+      | some x' =>
+        cases x' with
+        | int bits n =>
+          obtain ⟨xin, hin, hvr⟩ := subOp_rel hinv hok hnp hfr hx'
+          cases hvr
+          exact .inl ⟨_, _, hin, rfl⟩
+        | ptr b o =>
+          have := stepInst_materialize (c := S'.ctx) (I := I) e' σ' (ty := ty) hx'
+          rw [this] at hi
+          cases hi
+        | agg fs => simp [H.stepInst, hx'] at hi
+        | cref t g path => simp [H.stepInst, hx'] at hi
+    | exhausted hs _ _ _ => exact absurd hs (hnm _)
+
+
+/-- What the input's store of the deferred aggregate `y` needs of it: its type, its size, and its cells are the words `bs`. -/
+structure AggFacts (c : H.Ctx) (ty : Ty) (y : H.Val) (w : Nat) (bs : List UInt8) : Prop where
+  hType : Ty.hType c.structs sizeFuel ty = true
+  fits : y.fitsIn c.structs ty = true
+  size : H.sizeOf c.structs sizeFuel ty = some (32 * w)
+  cells : y.cells = bs.map MByte.byte
+  len : bs.length = 32 * w
+
+theorem store_agg {v w : Nat} {ty : Ty} {o : COrigin} {ρ : InjW} {e' e : HEnv} {σ' σ : H.State} {y : H.Val}
+    (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hok : WalkOk fx S st) (hsg : SecGood S'.ctx c fx.cx)
+    (hw : words fx.cx.structs sizeFuel ty = some w) (hagg : S.agg.lookup v = some (ty, o)) (hy : e[v]? = some y) :
+    ∃ (g : String) (P : List Nat) (init : GInit) (gl : HGlobal) (bs : List UInt8),
+      (∀ g0, o.root = .global g0 → o.dyn = [] → g = g0 ∧ P = o.path) ∧
+      (∀ l, o.exp = .ok l → ConstRel S'.ctx c ty g P (l.val S'.ctx e')) ∧ c.global? g = some gl ∧
+      evalConstPath c.structs gl.ty gl.init P = .ok ty init ∧ encodeConstWords c.structs sizeFuel ty init = some bs ∧
+      AggFacts c ty y w bs := by
+  obtain ⟨g, P, init, hroot, hrel, ⟨gl, hgl, hpath⟩, hval⟩ := hinv.agg v ty o hagg y hy
+  obtain ⟨bs, hbs, hcells⟩ := ginitToVal_cells c.structs sizeFuel ty init y hval
+  have hcd : Ty.constData c.structs sizeFuel ty = true := by
+    have := hok.final.aggData v ty o hagg
+    rwa [hsg.cxStructs] at this
+  have hw' : words c.structs sizeFuel ty = some w := by rw [← hsg.cxStructs]; exact hw
+  exact ⟨g, P, init, gl, bs, hroot, hrel, hgl, hpath, hbs, ⟨constData_hType _ _ _ hcd, ginitToVal_fitsIn _ _ _ _ _ hval,
+    sizeOf_words _ _ _ _ hw', hcells, encodeConstWords_len c.structs sizeFuel sizeFuel ty init bs w hbs le_rfl hw'⟩⟩
+
+theorem zeroLeaf_spec {o : COrigin} (h : zeroLeaf fx o = true) :
+    ∃ g gl lty linit, o.root = .global g ∧ o.dyn = [] ∧ fx.cx.globals.find? (·.name == g) = some gl ∧
+      evalConstPath fx.cx.structs gl.ty gl.init o.path = .ok lty linit ∧ GInit.isZero linit = true := by
+  unfold zeroLeaf at h
+  cases hr : o.root with
+  | param q => simp [hr] at h
+  | global g =>
+    simp only [hr, Bool.and_eq_true] at h
+    obtain ⟨hd, h2⟩ := h
+    cases hg : fx.cx.globals.find? (·.name == g) with
+    | none => simp [hg] at h2
+    | some gl =>
+      simp only [hg] at h2
+      cases hp : evalConstPath fx.cx.structs gl.ty gl.init o.path with
+      | oob => simp [hp] at h2
+      | invalid => simp [hp] at h2
+      | ok lty linit =>
+        simp only [hp] at h2
+        exact ⟨g, gl, lty, linit, rfl, List.isEmpty_iff.mp hd, hg, hp, h2⟩
+
+theorem stepInst_objStore_agg {e : HEnv} {σ : H.State} {ty : Ty} {dst : Operand} {v : Nat} {x y : H.Val} {n : Nat}
+    (hx : H.evalOp e dst = some x) (hxs : x.isScalar = true) (hy : H.evalOp e (.var v) = some y)
+    (hht : Ty.hType c.structs sizeFuel ty = true) (hfit : y.fitsIn c.structs ty = true)
+    (hsz : H.sizeOf c.structs sizeFuel ty = some n) :
+    H.stepInst c I e σ (.objStore ty dst (.var v)) =
+      match σ.range x n with
+      | some r => .ok [] (σ.write r y.cells)
+      | none => .ub := by
+  simp only [H.stepInst, hx, hxs, hy, hht, hfit, hsz, if_true, Bool.and_self]
+  cases σ.range x n <;> rfl
+
+theorem range_int {σ : H.State} {bits k len : Nat} (h : len ≠ 0) : σ.range (.int bits k) len = none := by
+  simp [H.State.range, h]
+
+
+/-- The copy: the output writes the bytes `bs` from the code into the range of its pointer, the input writes the cells of the
+    constant into the range of its pointer. -/
+theorem store_copy {st' : St} {p w m b' b off : Nat} {a₃ : Operand} {bs : List UInt8} {rest2 : List HStmt} {e'₃ e : HEnv}
+    {y : H.Val} {v : Nat} {ty : Ty} {dst : Operand} {ρ : InjW} {σ' σ : H.State} {o' : BOut H.Val H.State H.Outcome}
+    (hrel : StRelW ρ σ' σ) (hmap : ρ.inj.map b' = some b) (hin : H.evalOp e dst = some (.ptr b off))
+    (hy : e[v]? = some y) (hF : AggFacts c ty y w bs) (hp : e'₃[p]? = some (.ptr b' off))
+    (ha : H.evalOp e'₃ a₃ = some (.int 256 m)) (hbytes : (I.code.readWithPadding m (32 * w)).data.toList = bs)
+    (hI : ∀ σ'₁ σ₁, StRelW ρ σ'₁ σ₁ → Inv fx S'.ctx c S st' ρ e'₃ e σ'₁ σ₁)
+    (h : ExecBodyO (HLang S'.ctx I) C' e'₃ (⟨[], .base (.evm .codeCopy [.var p, a₃, .imm 256 (32 * w)])⟩ :: rest2) σ' o') :
+    StepOut fx S'.ctx c I C' S st' e σ ⟨[], .objStore ty dst (.var v)⟩ ρ rest2 o' := by
+  have hd : H.evalOp e'₃ (.var p) = some (.ptr b' off) := hp
+  have hstepO := stepInst_codeCopyN (c := S'.ctx) (I := I) e'₃ σ' (n := 32 * w) hd rfl ha rfl
+  have hstepI := stepInst_objStore_agg (c := c) (I := I) (σ := σ) (e := e) (ty := ty) (dst := dst) (v := v) hin rfl hy
+    hF.hType hF.fits hF.size
+  cases hr' : σ'.range (.ptr b' off) (32 * w) with
+  | none =>
+    rw [hr'] at hstepO
+    have hub := exec_ub_of (c := S'.ctx) (I := I) (C := C')
+      (s := ⟨[], .base (.evm .codeCopy [.var p, a₃, .imm 256 (32 * w)])⟩) hstepO (by simp) (by simp) (by simp) (by simp) h
+    have hr : σ.range (.ptr b off) (32 * w) = none := hrel.base.range_none (.ptr hmap) hr'
+    rw [hr] at hstepI
+    exact .inl ⟨.ub, Or.inl rfl, .ub hstepI⟩
+  | some r' =>
+    obtain ⟨r, hr, hrr⟩ := hrel.base.range_some (.ptr hmap) hr'
+    rw [hr'] at hstepO
+    rw [hr] at hstepI
+    obtain ⟨vals, σ'₁, e₁, hi, hbd, hrest⟩ := exec_stmt_ok (c := S'.ctx) (I := I) (C := C')
+      (s := ⟨[], .base (.evm .codeCopy [.var p, a₃, .imm 256 (32 * w)])⟩) (by simp) (by simp) (by simp)
+      (.inl ⟨_, _, hstepO⟩) h
+    rw [hstepO] at hi
+    simp only [IRes.ok.injEq] at hi
+    obtain ⟨rfl, rfl⟩ := hi
+    have he₁ : e₁ = e'₃ := by
+      simp only [H.bindVals] at hbd
+      exact (Option.some.inj hbd).symm
+    subst he₁
+    have hl : (I.code.readWithPadding m (32 * w)).toList = bs := by
+      rw [Reasoning.Theory.byteArray_toList_eq]; exact hbytes
+    have hσ : StRelW ρ (σ'.writeBytes r' (I.code.readWithPadding m (32 * w))) (σ.write r y.cells) := by
+      have : σ'.writeBytes r' (I.code.readWithPadding m (32 * w)) = σ'.write r' (bs.map MByte.byte) := by
+        simp only [H.State.writeBytes, hl]
+      rw [this, hF.cells]
+      exact hrel.write_mapped hrr (forall₂_map_rel _ _ _ (fun _ => .byte) bs)
+    refine .inr (.inr ⟨[], σ.write r y.cells, e, e₁, ρ, _, .ok hstepI, ?_, InjW.le_refl ρ, hI _ _ hσ, hrest⟩)
+    simp [H.bindVals]
+
+
+theorem lin_val_agree {c' : H.Ctx} {params : List Nat} {e e₁ : HEnv} {l : Lin} (hl : l.stable params = true)
+    (hp : ∀ q ∈ params, e₁[q]? = e[q]?) : l.val c' e₁ = l.val c' e := by
+  unfold Lin.val Lin.eval
+  have : (l.terms.map fun t => t.2 * intWord e₁ t.1) = l.terms.map fun t => t.2 * intWord e t.1 := by
+    apply List.map_congr_left
+    intro t ht
+    have : t.1 ∈ params := stable_iff.mp hl t ht
+    simp [intWord, hp t.1 this]
+  rw [this]
+
+/-- The address of the bulk copy is a variable the walk knows: a form of a statement it took, or a reference parameter. -/
+theorem agg_addr_shape {v : Nat} {ty : Ty} {o : COrigin} {a : Operand} {exp : Lin} {st1 : St}
+    (hok : WalkOk fx S st) (hS : S.agg.lookup v = some (ty, o)) (hexp : o.exp = .ok exp) (hlin : linOf st1.lin a = exp)
+    (hst : LinStable fx.refParams st1.lin) : ∃ y, a = .var y ∧ ((st1.lin.lookup y).isSome = true ∨ y ∈ fx.refParams) := by
+  have hstab : (linOf st1.lin a).stable fx.refParams = true := by
+    rw [hlin]; exact hok.final.aggStable v ty o exp hS hexp
+  cases a with
+  | var y => exact ⟨y, rfl, linOf_stable_var hst y hstab⟩
+  | imm bb n0 =>
+    exfalso
+    obtain ⟨st₀, hst₀⟩ := hok.final.aggExpOf v ty o hS
+    have hdyn := hok.final.aggNoDyn v ty o hS
+    rw [hdyn] at hst₀
+    rw [hexp] at hst₀
+    rcases expLin_static hst₀.symm with ⟨g, b, -, -, hl⟩ | ⟨p, -, hl⟩
+    · rw [hl] at hlin
+      simp [linOf] at hlin
+    · rw [hl] at hlin
+      simp [linOf] at hlin
+
+
+/-- A deferred aggregate's `obj.store` against the output's `obj.materialize.stack` and its copy from the code. -/
+theorem store_sim {ty aty : Ty} {dst : Operand} {v : Nat} {o : COrigin} {bo rest : List HStmt} {st' : St} {ρ : InjW}
+    {e' e : HEnv} {σ' σ : H.State} {o' : BOut H.Val H.State H.Outcome}
+    (hspec : StoreSpec fx st ty dst aty o bo st' rest) (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hok : WalkOk fx S st)
+    (hokn : WalkOk fx S st') (hsg : SecGood S'.ctx c fx.cx)
+    (hcode : ∃ code tail, S'.GlobalsRead code ∧ I.code = code ++ tail)
+    (hfit : fx.cx.allowZeroFill = true → I.code.size < 2 ^ 256)
+    (hagg : st.agg.lookup v = some (aty, o)) (hdst : ∀ x, dst = .var x → x ∉ fx.refParams ∧ fx.fresh x = false)
+    (hv : ∃ y, e[v]? = some y) (h : ExecBodyO (HLang S'.ctx I) C' e' bo σ' o') :
+    StepOut fx S'.ctx c I C' S st' e σ ⟨[], .objStore ty dst (.var v)⟩ ρ rest o' := by
+  obtain ⟨y, hy⟩ := hv
+  cases hspec with
+  | @zero w p z rest1 rest2 st0 st1 stA hty hw hw0 hbo hfp hcl hsk hclz hzf hzl hfz =>
+    subst hty hbo
+    have hS := hok.aggExt v (ty, o) hagg
+    obtain ⟨g, P, init, gl, bs, hroot, hrelc, hgl, hpath, hbs, hF⟩ := store_agg hinv hok hsg hw hS hy
+    rcases store_prefix hinv hok hsg hfp hcl hsk hdst h with ⟨bits, n, hin, rfl⟩ |
+      ⟨b', b, off, e'₂, L, new, hmap, hin, hp, hrun, hli, hst1, hnew, hag, hlk⟩
+    · have := stepInst_objStore_agg (c := c) (I := I) (σ := σ) (e := e) (ty := ty) (dst := dst) (v := v) hin rfl hy
+        hF.hType hF.fits hF.size
+      rw [range_int (by omega)] at this
+      exact .inl ⟨.ub, Or.inl rfl, .ub this⟩
+    · obtain ⟨hstA, hdistz, hnewz⟩ := St.claim_eq hclz
+      obtain ⟨vs, σ'₁, e'₃, hi, hbd, hrun2⟩ := exec_stmt_ok (c := S'.ctx) (I := I) (C := C')
+        (s := ⟨[(z, .int 256)], .base (.evm .codeSize [])⟩) (by simp) (by simp) (by simp)
+        (.inl ⟨_, _, stepInst_codeSize (c := S'.ctx) (I := I) e'₂ σ'⟩) hrun
+      rw [stepInst_codeSize] at hi
+      simp only [IRes.ok.injEq] at hi
+      obtain ⟨rfl, rfl⟩ := hi
+      have he₃ := bindVals_single_eq hbd
+      subst he₃
+      have hzst1 : z ∉ st1.ids := hnewz z (by simp)
+      subst hst1
+      have hzp : z ≠ p := fun hzp => hzst1 (by subst hzp; simp [St.ids])
+      have hznew : z ∉ new := fun hm => hzst1 (by simp [St.ids, hm])
+      have hzst : z ∉ st.ids := fun hm => hzst1 (by simp [St.ids] at hm ⊢; exact Or.inr (Or.inr hm))
+      -- the zero bytes
+      obtain ⟨g0, gl0, lty, linit, hr0, hd0, hfind, hpath0, hzero⟩ := zeroLeaf_spec hzl
+      obtain ⟨rfl, rfl⟩ := hroot g0 hr0 hd0
+      have hgl0 : c.global? g = some gl0 := by rw [H.Ctx.global?, ← hsg.cxGlobals]; exact hfind
+      rw [hgl] at hgl0
+      obtain rfl := Option.some.inj hgl0
+      rw [hsg.cxStructs] at hpath0
+      rw [hpath0] at hpath
+      obtain ⟨-, hlni⟩ : lty = ty ∧ linit = init := by simpa using hpath
+      rw [hlni] at hzero
+      have hbz : bs = List.replicate (32 * w) 0 :=
+        List.eq_replicate_iff.mpr ⟨hF.len, encodeConstWords_zero c.structs sizeFuel ty init bs hzero hbs⟩
+      have hsz : I.code.size % 2 ^ 256 = I.code.size := Nat.mod_eq_of_lt (hfit hzf)
+      have hbytes : (I.code.readWithPadding (I.code.size % 2 ^ 256) (32 * w)).data.toList = bs := by
+        rw [hsz, hbz]; exact readWithPadding_size_zero I.code (32 * w)
+      subst hstA
+      refine store_copy (st' := _) (m := I.code.size % 2 ^ 256) hinv.rel hmap hin hy hF (e'₃ := e'₂.insert z _)
+        (by rw [insert_get, if_neg hzp]; exact hp) (by simp [H.evalOp, insert_get]) hbytes ?_ hrun2
+      intro σ'₁ σ₁ hs
+      refine Inv.fresh_window hinv hok.final (fun x hx => ?_) (InjW.le_refl ρ) hs ?_
+      · by_cases hxz : x = z
+        · subst hxz
+          exact absurd ⟨p, hokn.ownedExt (x, p) (by simp), hfp⟩ hx
+        · rw [insert_get, if_neg (Ne.symm hxz)]
+          refine hag x fun hm => hx ?_
+          simp only [List.mem_cons] at hm
+          rcases hm with rfl | hm
+          · exact ⟨x, hokn.ownedExt (x, x) (by simp), hfp⟩
+          · exact ⟨x, hokn.ownedExt (x, x) (by simp [hm]), (hnew x hm).1⟩
+      · refine LinInv.of_agree hli (fun k hk => ?_) (fun q hq => ?_)
+        · have : k ≠ z := by
+            rcases hlk k hk with hk' | hk'
+            · exact fun hkz => hzst (hkz ▸ hk')
+            · exact fun hkz => hznew (hkz ▸ hk')
+          rw [insert_get, if_neg (Ne.symm this)]
+        · have hq' := hok.final.paramsFresh q hq
+          have : q ≠ z := fun hqz => by rw [hqz, hfz] at hq'; cases hq'
+          rw [insert_get, if_neg (Ne.symm this)]
+  | @bulk w p a exp rest1 rest2 st0 st1 hty hw hw0 hbo hfp hcl hsk hexp hlin =>
+    subst hty hbo
+    have hS := hok.aggExt v (ty, o) hagg
+    obtain ⟨g, P, init, gl, bs, hroot, hrelc, hgl, hpath, hbs, hF⟩ := store_agg hinv hok hsg hw hS hy
+    rcases store_prefix hinv hok hsg hfp hcl hsk hdst h with ⟨bits, n, hin, rfl⟩ |
+      ⟨b', b, off, e'₂, L, new, hmap, hin, hp, hrun, hli, hst1, hnew, hag, hlk⟩
+    · have := stepInst_objStore_agg (c := c) (I := I) (σ := σ) (e := e) (ty := ty) (dst := dst) (v := v) hin rfl hy
+        hF.hType hF.fits hF.size
+      rw [range_int (by omega)] at this
+      exact .inl ⟨.ub, Or.inl rfl, .ub this⟩
+    · obtain ⟨hstab, hdyn⟩ : exp.stable fx.refParams = true ∧ True := ⟨hok.final.aggStable v ty o exp hS hexp, trivial⟩
+      obtain ⟨ya, hay, hya⟩ := agg_addr_shape hok hS hexp hlin hli.stable
+      subst hay
+      have hdx : H.evalOp e'₂ (.var p) = some (.ptr b' off) := hp
+      obtain ⟨va, hev0, -⟩ := codeCopy_operand (c := S'.ctx) (I := I) (C := C') hdx rfl hrun
+      obtain ⟨n_a, hva, hna⟩ := operand_var256 hli.ok hli.fresh hli.params hya hev0
+      subst hva
+      have hev := hev0
+      rw [hlin] at hna
+      have hpar : ∀ q ∈ fx.refParams, e'₂[q]? = e'[q]? := by
+        intro q hq
+        have hq' := hok.final.paramsFresh q hq
+        refine hag q fun hm => ?_
+        simp only [List.mem_cons] at hm
+        rcases hm with rfl | hm
+        · rw [hfp] at hq'; cases hq'
+        · rw [(hnew q hm).1] at hq'; cases hq'
+      have hrel2 : ConstRel S'.ctx c ty g P n_a := by
+        rw [hna, lin_val_agree hstab hpar]; exact hrelc exp hexp
+      obtain ⟨code, tail, hgr, hI0⟩ := hcode
+      have hrd := constRel_readWithPadding (code := code) (tail := tail) hgr hrel2 hgl hpath hbs
+      rw [hF.len, ← hI0] at hrd
+      subst hst1
+      refine store_copy (st' := _) (m := n_a) hinv.rel hmap hin hy hF (e'₃ := e'₂) hp hev hrd ?_ hrun
+      intro σ'₁ σ₁ hs
+      refine Inv.fresh_window hinv hok.final (fun x hx => ?_) (InjW.le_refl ρ) hs hli
+      refine hag x fun hm => hx ?_
+      simp only [List.mem_cons] at hm
+      rcases hm with rfl | hm
+      · exact ⟨x, hokn.ownedExt (x, x) (by simp), hfp⟩
+      · exact ⟨x, hokn.ownedExt (x, x) (by simp [hm]), (hnew x hm).1⟩
+
+end store
 
 end Fe.Sonatina.Stage3.Place.ConstData

@@ -625,12 +625,14 @@ theorem skipFresh_run {fx : Fx} (hfx : ∀ p ∈ fx.refParams, fx.fresh p = fals
       ∃ e₁, ExecBodyO (HLang c' I) C' e₁ (skipFresh fx st bo).2 stt o' ∧
         LinInv c' fx.refParams e₁ (skipFresh fx st bo).1.lin ∧ (∀ x, fx.fresh x = false → e₁[x]? = e[x]?) ∧
         ∃ (L : List (Nat × Lin)) (new : List Nat), (skipFresh fx st bo).1 = { st with lin := L, owned := new.map (fun d => (d, d)) ++ st.owned } ∧
-          (∀ d ∈ new, fx.fresh d = true) ∧ ∀ x, x ∉ new → e₁[x]? = e[x]?
-  | [], st, e, stt, o', hi, h => ⟨e, h, hi, fun _ _ => rfl, st.lin, [], rfl, fun _ h => by simp at h, fun _ _ => rfl⟩
+          (∀ d ∈ new, fx.fresh d = true ∧ d ∉ st.owned.map (·.1)) ∧ (∀ x, x ∉ new → e₁[x]? = e[x]?) ∧
+          ∀ k, (L.lookup k).isSome = true → (st.lin.lookup k).isSome = true ∨ k ∈ new
+  | [], st, e, stt, o', hi, h => ⟨e, h, hi, fun _ _ => rfl, st.lin, [], rfl, fun _ h => by simp at h, fun _ _ => rfl,
+      fun _ hk => .inl hk⟩
   | s :: rest, st, e, stt, o', hi, h => by
     unfold skipFresh
     cases hs : addrStmt fx.cx.blobs fx.refParams st.lin s with
-    | none => exact ⟨e, h, hi, fun _ _ => rfl, st.lin, [], rfl, fun _ h => by simp at h, fun _ _ => rfl⟩
+    | none => exact ⟨e, h, hi, fun _ _ => rfl, st.lin, [], rfl, fun _ h => by simp at h, fun _ _ => rfl, fun _ hk => .inl hk⟩
     | some dl =>
       obtain ⟨d, l⟩ := dl
       by_cases hc : (l.stable fx.refParams && fx.fresh d && !(st.isOwned d) && noClobber d l rest) = true
@@ -643,9 +645,9 @@ theorem skipFresh_run {fx : Fx} (hfx : ∀ p ∈ fx.refParams, fx.fresh p = fals
           exact hc.1.1.2
         have hdp : d ∉ fx.refParams := fun hp => by rw [hfx d hp] at hfd; cases hfd
         have hr := absorb_run hs hst hi.ok hi.fresh hi.params hi.stable hblob h
-        obtain ⟨e₁, hrun, hli, hfr, L, new, hL, hnew, hag⟩ := skipFresh_run hfx hblob rest
+        obtain ⟨e₁, hrun, hli, hfr, L, new, hL, hnew, hag, hlk⟩ := skipFresh_run hfx hblob rest
           { st with lin := (d, l) :: st.lin, owned := (d, d) :: st.owned } _ stt o' (hi.insert hdp hst) hr
-        refine ⟨e₁, hrun, hli, fun x hx => ?_, L, new ++ [d], ?_, ?_, fun x hx => ?_⟩
+        refine ⟨e₁, hrun, hli, fun x hx => ?_, L, new ++ [d], ?_, ?_, fun x hx => ?_, fun k hk => ?_⟩
         · rw [hfr x hx, insert_get, if_neg]
           intro hxd
           have : fx.fresh x = true := hxd ▸ hfd
@@ -655,12 +657,26 @@ theorem skipFresh_run {fx : Fx} (hfx : ∀ p ∈ fx.refParams, fx.fresh p = fals
         · intro x hx
           simp only [List.mem_append, List.mem_singleton] at hx
           rcases hx with hx | rfl
-          · exact hnew x hx
-          · exact hfd
+          · obtain ⟨h1, h2⟩ := hnew x hx
+            refine ⟨h1, fun hm => h2 ?_⟩
+            simp only [List.map_cons, List.mem_cons]
+            exact Or.inr hm
+          · refine ⟨hfd, ?_⟩
+            have : st.isOwned x = false := by
+              simp only [Bool.and_eq_true, Bool.not_eq_true'] at hc
+              exact hc.1.2
+            simpa [St.isOwned, List.contains_iff_mem] using this
         · simp only [List.mem_append, List.mem_singleton, not_or] at hx
           rw [hag x hx.1, insert_get, if_neg (Ne.symm hx.2)]
+        · rcases hlk k hk with hk' | hk'
+          · by_cases hkd : k = d
+            · exact .inr (by simp [hkd])
+            · refine .inl ?_
+              have hkd' : (k == d) = false := by simp [hkd]
+              simpa only [List.lookup, hkd'] using hk'
+          · exact .inr (by simp [hk'])
       · simp only [hc, ite_false]
-        exact ⟨e, h, hi, fun _ _ => rfl, st.lin, [], rfl, fun _ h => by simp at h, fun _ _ => rfl⟩
+        exact ⟨e, h, hi, fun _ _ => rfl, st.lin, [], rfl, fun _ h => by simp at h, fun _ _ => rfl, fun _ hk => .inl hk⟩
 
 end skip
 
@@ -685,5 +701,6 @@ theorem operand_var256 {c' : H.Ctx} {e : HEnv} {params : List Nat} {lin : List (
     | none =>
       simp [linOf, hl, Lin.val, Lin.eval, intWord, hn]
       exact (Nat.mod_eq_of_lt hlt).symm
+
 
 end Fe.Sonatina.Stage3.Place.ConstData
