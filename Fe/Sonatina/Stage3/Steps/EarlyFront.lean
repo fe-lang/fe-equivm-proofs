@@ -33,12 +33,11 @@ object of (a text H cannot read: `enum.*`, `const.*` today; a pass that adds or 
 adds the clone), or changes declarations where its step type has none) is `Slot.unread reason` and every check refuses
 it.  `checkWith g c2 … c8` is `check` for any group checkers `g` and any seven checkers of the other passes.
 
-**`obj_lower`.**  `ObjLower` has `checkUpdate h' init runtime` (the object after the pass and the functions it lists as
-before it; the shape of `ExpandAbi.checkUpdate`), with `checkUpdate_sound : checkUpdate h' init runtime = true →
-ObjRefines ⟨h'.init.update init, h'.runtime.update runtime⟩ h'` and `checkUpdate_globalsRead`, and no hypothesis.  It takes no
-struct table before the pass: its tier is the unchanged table, so `checkObjLowerOf ck` asks it of a step that changed no
-declarations (`declsInit` and `declsRuntime` are `none`) and refuses a step with a `some` (the checker would refuse the
-section); the step that changed no function and no declaration is accepted as before (nothing to check).
+**`obj_lower`.**  `ObjLower` has `checkUpdate h' c` (the object after the pass and the step `c : DChanged`: the functions it lists and
+the declarations as they stood before it), with `checkUpdate_sound : checkUpdate h' c = true → ObjRefines (c.before h') h'` and
+`checkUpdate_globalsRead`, and no hypothesis.  It takes the struct table before the pass from the step's declarations (the enums
+become structs), so a step that changed declarations is checked, not refused; `checkObjLowerOf ck` asks any such checker `ck` of a step
+and accepts the step that changed no function and no declaration (nothing to check).
 `checkObjLower := checkObjLowerOf ObjLower.checkUpdate`.
 
 **`obj_byval_abi`.**  `ObjByval.checkUpdate h' init runtime` has the same shape, with `checkUpdate_sound` (no hypothesis) and
@@ -239,48 +238,37 @@ theorem checkObjByvalAbi_globalsRead {h : H.Object} {c : Head.Slot Pre.Changed} 
     | unread _ => simp at hc
 
 /-- `obj_lower` is accepted if it changed no function and no declaration (nothing to check), or if its checker `ck`
-    (`ObjLower.checkUpdate h' init runtime`: the object after the pass and the functions it lists as before it) accepts
-    the functions of a step that changed no declarations: the checker's tier is the unchanged struct table, so a step
-    with declarations before the pass (`some`) is refused. -/
-def checkObjLowerOf (ck : H.Object → List HFunc → List HFunc → Bool) (h : H.Object) (c : Head.Slot DChanged) : Bool :=
+    (`ObjLower.checkUpdate h' c`: the object after the pass, and the step: the functions and the declarations before it)
+    accepts the step. -/
+def checkObjLowerOf (ck : H.Object → DChanged → Bool) (h : H.Object) (c : Head.Slot DChanged) : Bool :=
   emptyD c || match c with
-    | .step c => c.declsInit.isNone && c.declsRuntime.isNone && ck h c.changed.init c.changed.runtime
+    | .step c => ck h c
     | .unread _ => false
 
-theorem checkObjLowerOf_sound {ck : H.Object → List HFunc → List HFunc → Bool}
-    (hck : ∀ {h' : H.Object} {i r : List HFunc}, ck h' i r = true →
-      ObjRefines ⟨h'.init.update i, h'.runtime.update r⟩ h')
+theorem checkObjLowerOf_sound {ck : H.Object → DChanged → Bool}
+    (hck : ∀ {h' : H.Object} {c : DChanged}, ck h' c = true → ObjRefines (c.before h') h')
     {h : H.Object} {c : Head.Slot DChanged} (hc : checkObjLowerOf ck h c = true) :
     ObjRefines (c.apply DChanged.before h) h := by
   simp only [checkObjLowerOf, Bool.or_eq_true] at hc
   rcases hc with hc | hc
   · exact emptyD_sound hc
   · cases c with
-    | step c =>
-      simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at hc
-      obtain ⟨⟨hi, hr⟩, hk⟩ := hc
-      simpa [Head.Slot.apply, DChanged.before_eq, hi, hr] using hck hk
+    | step c => exact hck hc
     | unread _ => simp at hc
 
-theorem checkObjLowerOf_globalsRead {ck : H.Object → List HFunc → List HFunc → Bool} {h : H.Object}
-    {c : Head.Slot DChanged} {rc ic : ByteArray} (hc : checkObjLowerOf ck h c = true)
+theorem checkObjLowerOf_globalsRead {ck : H.Object → DChanged → Bool}
+    (hck : ∀ {h' : H.Object} {c : DChanged} {rc ic : ByteArray}, ck h' c = true → GlobalsReadBoth h' rc ic →
+      GlobalsReadBoth (c.before h') rc ic)
+    {h : H.Object} {c : Head.Slot DChanged} {rc ic : ByteArray} (hc : checkObjLowerOf ck h c = true)
     (hr : GlobalsReadBoth h rc ic) : GlobalsReadBoth (c.apply DChanged.before h) rc ic := by
   simp only [checkObjLowerOf, Bool.or_eq_true] at hc
   rcases hc with hc | hc
   · exact emptyD_globalsRead hc hr
   · cases c with
-    | step c =>
-      simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at hc
-      obtain ⟨⟨hi, hd⟩, -⟩ := hc
-      have e : c.before h = ⟨h.init.update c.changed.init, h.runtime.update c.changed.runtime⟩ := by
-        simp [DChanged.before_eq, hi, hd]
-      show GlobalsReadBoth (c.before h) rc ic
-      rw [e]
-      exact hr
+    | step c => exact hck hc hr
     | unread _ => simp at hc
 
-/-- `obj_lower` is accepted if it changed nothing, or if `ObjLower.checkUpdate` accepts its functions (a step that changed
-    no declarations). -/
+/-- `obj_lower` is accepted if it changed nothing, or if `ObjLower.checkUpdate` accepts its step. -/
 def checkObjLower (h : H.Object) (c : Head.Slot DChanged) : Bool := checkObjLowerOf ObjLower.checkUpdate h c
 
 theorem checkObjLower_sound {h : H.Object} {c : Head.Slot DChanged} (hc : checkObjLower h c = true) :
@@ -290,7 +278,7 @@ theorem checkObjLower_sound {h : H.Object} {c : Head.Slot DChanged} (hc : checkO
 theorem checkObjLower_globalsRead {h : H.Object} {c : Head.Slot DChanged} {rc ic : ByteArray}
     (hc : checkObjLower h c = true) (hr : GlobalsReadBoth h rc ic) :
     GlobalsReadBoth (c.apply DChanged.before h) rc ic :=
-  checkObjLowerOf_globalsRead hc hr
+  checkObjLowerOf_globalsRead (fun he hr' => ObjLower.checkUpdate_globalsRead he hr') hc hr
 
 /-- Each step is accepted by its checker, `h` being the object just before `expand_abi`: the object after a step is the
     object before the next.  `g` is the checkers of the constref group, one per pass (`Group.check`), `c2` to `c8` those of
@@ -401,18 +389,17 @@ def whyObjByvalAbi (h : H.Object) : Head.Slot Pre.Changed → Option (String × 
       ((ObjByval.whySec (h.runtime.update c.runtime) h.runtime).map ("obj_byval_abi", "runtime", ·))
   | .unread r => some ("obj_byval_abi", "", r)
 
-/-- Why `obj_lower` is refused: an unread step; a step with declarations before the pass (the checker asks the table
-    unchanged); else the first function `ObjLower.whySec` refuses in a section, with its reason. -/
+/-- Why `obj_lower` is refused: an unread step; else the first function `ObjLower.whySec` refuses in a section (the section
+    before the pass is the section after it with the step's functions and declarations put back), with its reason, or the
+    globals the step changed. -/
 def whyObjLower (h : H.Object) : Head.Slot DChanged → Option (String × String × String)
   | .step c =>
     if emptyD (.step c) then none
     else
-      (if c.declsInit.isSome then some ("obj_lower", "init", "the pass changed the declarations (the checker asks the struct table unchanged)")
-       else none) <|>
-      (if c.declsRuntime.isSome then some ("obj_lower", "runtime", "the pass changed the declarations (the checker asks the struct table unchanged)")
-       else none) <|>
-      ((ObjLower.whySec (h.init.update c.changed.init) h.init).map ("obj_lower", "init", ·)) <|>
-      ((ObjLower.whySec (h.runtime.update c.changed.runtime) h.runtime).map ("obj_lower", "runtime", ·))
+      ((ObjLower.whySec (withDecls (h.init.updateF c.changed.init) c.declsInit) h.init).map ("obj_lower", "init", ·)) <|>
+      ((ObjLower.whySec (withDecls (h.runtime.updateF c.changed.runtime) c.declsRuntime) h.runtime).map
+        ("obj_lower", "runtime", ·)) <|>
+      (if c.globalsOk h then none else some ("obj_lower", "", "a global before the pass that the section emits is not the section's, or encodes differently"))
   | .unread r => some ("obj_lower", "", r)
 
 /-- Why each step is refused, in the order the compiler runs them, `h` being the object just before
