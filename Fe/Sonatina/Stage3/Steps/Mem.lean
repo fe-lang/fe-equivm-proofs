@@ -33,9 +33,9 @@ with a checker of their own:
   step: the composite step would not be the one that precedes it.  (`mem_adce` itself still removes
   empty blocks when the dead code elimination deletes dead blocks; `MemLeg` refuses those functions
   until a checker composes it with `memCfgCleanup`'s.)
-- `rawMemoryCleanup`: one `Group.Step` per pass of `Group.rawPasses`, the functions the pass lists as they were before it,
-  each with the empty checker of `Group.lean` (a pass that lists a function is refused, with its name) until its own
-  lands.
+- `rawMemoryCleanup`: one `Group.Step` per pass of `Group.rawPasses`: the pass's sub-steps, the functions each lists as they were
+  before it, each checked by the checker of its kind (`Group.lean`: `adce` by `AdceNorm`, `cfg_cleanup` by `Merge`, ...; a step of
+  another kind is refused with its kind).
 
 `Mem.Rec` is the `Pre.Changed` of the first three and the group's steps, in execution order.  `Mem.Rec.before m h₀` is the object
 before the memory legalization (every function as the early passes leave it), from the object `h₀` before
