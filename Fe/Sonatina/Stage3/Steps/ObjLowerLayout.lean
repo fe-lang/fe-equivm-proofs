@@ -249,12 +249,13 @@ def deadOf (structs structs' : List (String × List Ty)) (em : EnumMap) : List (
     let rest ← deadOf structs structs' em rest
     return here ++ rest
 
-/-- The parts start where the previous ones end: part `i` starts at the total words of the parts before it. -/
+/-- The parts start where the previous ones end (part `i` starts at the total words of the parts before it), and each has a
+    word. -/
 def partsCumulative (structs : List (String × List Ty)) : Nat → List (Nat × Ty) → Bool
   | _, [] => true
   | pos, (w, ty) :: rest =>
     w == pos && match wordsOf structs ty with
-      | some n => partsCumulative structs (pos + n) rest
+      | some n => 0 < n && partsCumulative structs (pos + n) rest
       | none => false
 
 /-- The lowered struct has a size wherever the enum has one, at every fuel, and the same: the lowered type nests no
