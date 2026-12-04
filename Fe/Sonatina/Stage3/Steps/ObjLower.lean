@@ -353,7 +353,9 @@ def refStmtOk (cx : Cx) (s : HStmt) : Except String Unit :=
   | .aggMake T args, [(_, T₀)] =>
     match T, T.fieldTys cx.structs with
     | .struct _, some ftys | .array _ _, some ftys =>
-      if T₀ == T && !hasRef cx.structs sizeFuel T && Ty.vType cx.structs sizeFuel T && cx.argsOk args ftys then .ok ()
+      if T₀ == T && !hasRef cx.structs sizeFuel T && Ty.vType cx.structs sizeFuel T && cx.argsOk args ftys then
+        if liveTy cx.structs cx.em cx.dead sizeFuel T then .ok ()
+        else .error "an agg.make of a type that names an enum or a struct the pass leaves unlowered"
       else .error "an agg.make of an aggregate that holds a reference, or of arguments that are not its fields"
     | _, _ => .error "an agg.make of a type that is no struct or array"
   | .extractConst a k, [(_, F)] =>
@@ -384,13 +386,16 @@ def gen {α : Type} (g : GM α) (out : List HStmt) : Except String (α × List H
       else .error "the output is not the statements the pass emits"
 
 /-- The window of a statement that ends in a fresh value: the statements the generator emits are the head of the
-    output, and the input's result `v` stands for the value they end in. -/
-def freshWin (cx : Cx) (v : Nat) (g : GM Operand) (out : List HStmt) :
+    output, and the input's result `v` stands for the value they end in.  `ops` are the operands the generator reads:
+    none is the value the window ends in (they are read before it is written, and by no other statement of the window,
+    whose ids are fresh). -/
+def freshWin (cx : Cx) (v : Nat) (ops : List Operand) (g : GM Operand) (out : List HStmt) :
     Except String (List HStmt × List Nat) :=
   match gen g out with
   | .error e => .error e
   | .ok (.var z, _, rest, zs) =>
-    if cx.ren.lookup v == some z && zs.contains z && cx.decls.lookup z == none && (zs.filter (· != z)).all cx.fresh then
+    if cx.ren.lookup v == some z && zs.contains z && cx.decls.lookup z == none && (zs.filter (· != z)).all cx.fresh &&
+        ops.all (fun o => decide (o ≠ .var z)) then
       .ok (rest, [v])
     else .error "the result of an enum window is not the alias of the input's result"
   | .ok (.imm .., _, _, _) => .error "an enum window that ends in an immediate"
@@ -401,7 +406,7 @@ def winMake (cx : Cx) (v : Nat) (E : String) (V : Nat) (args : List AggArg) (out
   match cx.variant E V with
   | none => .error "an enum.make of a variant the layout lacks, or of an enum that holds a reference"
   | some (le, tys) =>
-    if cx.argsOk args tys then cx.freshWin v (enumMakeG cx.structs' le V (args.map cx.rnArg)) out
+    if cx.argsOk args tys then cx.freshWin v ((args.map cx.rnArg).filterMap AggArg.operand?) (enumMakeG cx.structs' le V (args.map cx.rnArg)) out
     else .error "the arguments of an enum.make are not the variant's fields"
 
 /-- The operands are no value of a folded `enum.make`. -/
@@ -464,6 +469,16 @@ def pteeInst (cx : Cx) (i : HInst) : Bool :=
   match i.pointee with
   | some P => cx.pteeOk P
   | none => true
+
+/-- What a statement the pass keeps (it is no object or enum instruction) needs of the types it names besides
+    `refStmtOk`: those of a statement the checker does not look into are lowered consistently (the declarations
+    give the result and operand types, not the type of an `mload`, an `alloca`, a `cast`, a `gep`), and a `gep`
+    through a pointer goes through structs and arrays only (`pathOk`), in a type lowered consistently. -/
+def keptOk (cx : Cx) (s : HStmt) : Bool :=
+  (cx.needsCheck s || s.inst.tys.all (liveTy cx.structs cx.em cx.dead sizeFuel)) &&
+    match s.inst with
+    | .gep (.ptr P) _ (_ :: rest) => liveTy cx.structs cx.em cx.dead sizeFuel P && cx.pathOk sizeFuel P rest
+    | _ => true
 
 /-- The window of one statement of the input at the head of the output: the rest of the output, the
     ids of the input's results that `ren` renames (those of deleted `obj.materialize.stack`s and
@@ -551,7 +566,7 @@ def winCore (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt
     match cx.opTy' a with
     | some (.enum E) =>
       match cx.tagged E W with
-      | some le => cx.freshWin v (enumTagG le (cx.rn a)) out
+      | some le => cx.freshWin v [cx.rn a] (enumTagG le (cx.rn a)) out
       | none => .error "an enum.tag of an enum the layout lacks, or of another width"
     | _ => .error "an enum.tag of a value that is not declared as an enum"
   | .enumIsVariant a V, [(v, .int 1)] =>
@@ -559,7 +574,7 @@ def winCore (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt
     | some (.enum E) =>
       match enumVariants cx.structs E, cx.tagged E ((enumTagBits cx.structs E).getD 0) with
       | some vss, some le =>
-        if V < vss.length then cx.freshWin v (enumIsVariantG le (cx.rn a) V) out
+        if V < vss.length then cx.freshWin v [cx.rn a] (enumIsVariantG le (cx.rn a) V) out
         else .error "an enum.is_variant of a variant out of the enum"
       | _, _ => .error "an enum.is_variant of an enum the layout lacks"
     | _ => .error "an enum.is_variant of a value that is not declared as an enum"
@@ -577,14 +592,14 @@ def winCore (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt
       match cx.variant E V with
       | some (le, tys) =>
         if tys[k]? == some F && wordsOf cx.structs' (cx.lt F) != some 0 then
-          cx.freshWin v (enumExtractG cx.structs' le (cx.rn a) V k) out
+          cx.freshWin v [cx.rn a] (enumExtractG cx.structs' le (cx.rn a) V k) out
         else .error "an enum.extract of a field out of the variant, of another type, or with no word"
       | none => .error "an enum.extract of a variant the layout lacks, or of an enum that holds a reference"
     | _ => .error "an enum.extract of a value that is not declared as an enum"
   | .enumGetTag E o, [(v, .int W)] =>
     match cx.tagged E W with
     | some le =>
-      if cx.opTy' o == some (.objRef (.enum E)) then cx.freshWin v (enumGetTagG le (cx.rn o)) out
+      if cx.opTy' o == some (.objRef (.enum E)) then cx.freshWin v [cx.rn o] (enumGetTagG le (cx.rn o)) out
       else .error "an enum.get_tag of a value that is not declared as a reference to its enum"
     | none => .error "an enum.get_tag of an enum the layout lacks, or of another width"
   | .enumAssertVariantRef E (.var vO) V, [(vR, .objRef (.enum E₀))] =>
@@ -599,7 +614,7 @@ def winCore (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt
     match cx.opTy' o, cx.variant E V with
     | some (.objRef (.enum E₀)), some (le, tys) =>
       if E₀ == E && tys[k]? == some F && wordsOf cx.structs' (cx.lt F) != some 0 then
-        cx.freshWin v (enumProjG cx.structs' le (cx.rn o) V k) out
+        cx.freshWin v [cx.rn o] (enumProjG cx.structs' le (cx.rn o) V k) out
       else .error "an enum.proj of a field out of the variant, of another type, or with no word"
     | _, _ => .error "an enum.proj of a value that is not declared as a reference to its enum, or of a variant the layout lacks"
   | .enumMake .., _ | .enumTag .., _ | .enumIsVariant .., _ | .enumAssertVariant .., _ | .enumExtract .., _
@@ -609,11 +624,13 @@ def winCore (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt
     match out with
     | s' :: rest =>
       if decide (s' = lowerStmt cx.em cx.ren s) then
-        if cx.needsCheck s then
-          match cx.refStmtOk s with
-          | .ok () => .ok (rest, [])
-          | .error e => .error e
-        else .ok (rest, [])
+        if cx.keptOk s then
+          if cx.needsCheck s then
+            match cx.refStmtOk s with
+            | .ok () => .ok (rest, [])
+            | .error e => .error e
+          else .ok (rest, [])
+        else .error "a kept statement names a type the pass leaves unlowered, or a gep whose path leaves the aggregates"
       else .error "a statement differs"
     | [] => .error "the output lacks a statement"
 

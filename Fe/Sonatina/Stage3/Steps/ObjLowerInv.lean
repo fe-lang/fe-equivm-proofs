@@ -211,42 +211,42 @@ theorem Win.ren_spec {cx : Cx} {fresh : Nat → Prop} {s : HStmt} {out rest : Li
     obtain rfl := Option.some.inj hl
     exact Or.inr (Or.inl ⟨E, vO, V, rfl, hd, rfl, hch⟩)
   | @enumMake E V args v le tys stmts rest hv ha hg =>
-    obtain ⟨zs, z, -, -, -, -, hdz, hz⟩ := hg
+    obtain ⟨zs, z, -, -, -, -, hdz, hz, -⟩ := hg
     simp only [List.map_cons, List.map_nil, List.mem_singleton] at hk
     subst hk
     rw [hz] at hl
     obtain rfl := Option.some.inj hl
     exact Or.inr (Or.inr ⟨rfl, hdz⟩)
   | @enumTag a v E W le stmts rest ha hl' hg =>
-    obtain ⟨zs, z, -, -, -, -, hdz, hz⟩ := hg
+    obtain ⟨zs, z, -, -, -, -, hdz, hz, -⟩ := hg
     simp only [List.map_cons, List.map_nil, List.mem_singleton] at hk
     subst hk
     rw [hz] at hl
     obtain rfl := Option.some.inj hl
     exact Or.inr (Or.inr ⟨rfl, hdz⟩)
   | @enumIsVariant a V v E vss le stmts rest ha hvs hV hl' hg =>
-    obtain ⟨zs, z, -, -, -, -, hdz, hz⟩ := hg
+    obtain ⟨zs, z, -, -, -, -, hdz, hz, -⟩ := hg
     simp only [List.map_cons, List.map_nil, List.mem_singleton] at hk
     subst hk
     rw [hz] at hl
     obtain rfl := Option.some.inj hl
     exact Or.inr (Or.inr ⟨rfl, hdz⟩)
   | @enumExtract a V k' v F E le tys stmts rest ha hv hk' hw hg =>
-    obtain ⟨zs, z, -, -, -, -, hdz, hz⟩ := hg
+    obtain ⟨zs, z, -, -, -, -, hdz, hz, -⟩ := hg
     simp only [List.map_cons, List.map_nil, List.mem_singleton] at hk
     subst hk
     rw [hz] at hl
     obtain rfl := Option.some.inj hl
     exact Or.inr (Or.inr ⟨rfl, hdz⟩)
   | @enumGetTag o v E W le stmts rest hl' ho hg =>
-    obtain ⟨zs, z, -, -, -, -, hdz, hz⟩ := hg
+    obtain ⟨zs, z, -, -, -, -, hdz, hz, -⟩ := hg
     simp only [List.map_cons, List.map_nil, List.mem_singleton] at hk
     subst hk
     rw [hz] at hl
     obtain rfl := Option.some.inj hl
     exact Or.inr (Or.inr ⟨rfl, hdz⟩)
   | @enumProj E o V k' v F le tys stmts rest ho hv hk' hw hg =>
-    obtain ⟨zs, z, -, -, -, -, hdz, hz⟩ := hg
+    obtain ⟨zs, z, -, -, -, -, hdz, hz, -⟩ := hg
     simp only [List.map_cons, List.map_nil, List.mem_singleton] at hk
     subst hk
     rw [hz] at hl
