@@ -89,7 +89,7 @@ theorem inv_havoc {S : SecFacts} {hst : H.State} {w w' : World} {g : Ghost} {fpf
     omega
   refine { hI with
     world := ?_
-    bytes := fun b hb i hi => (hbytes i b hb hi).trans (hI.bytes b hb i hi)
+    bytes := fun b hb i hi => by rw [hbytes i b hb hi]; exact hI.bytes b hb i hi
     fp := fun hh => ?_ }
   · have : { w' with memory := hst.world.memory } = { w with memory := hst.world.memory } := by
       conv_lhs => rw [hv.1]

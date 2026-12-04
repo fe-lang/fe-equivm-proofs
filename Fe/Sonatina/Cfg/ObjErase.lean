@@ -86,9 +86,14 @@ theorem State.erase_cells (st : State) (r : Range) (len : Nat) :
   | empty => rfl
   | «at» b o => exact State.erase_cellsAt st b o len
 
-theorem State.erase_bytes (st : State) (r : Range) (len : Nat) : st.erase.bytes r len = st.bytes r len := by
-  simp [State.bytes, State.erase_cells, State.erase_addrOf, List.map_map, Function.comp_def,
-    MByte.val_init]
+theorem mapM_val?_init (addr : Nat → Nat) : ∀ cs : List MByte,
+    (cs.map MByte.init).mapM (fun c => c.val? addr) = cs.mapM (fun c => c.val? addr)
+  | [] => rfl
+  | c :: cs => by simp only [List.map_cons, List.mapM_cons, MByte.val?_init, mapM_val?_init addr cs]
+
+theorem State.erase_readBytes (st : State) (r : Range) (len : Nat) :
+    st.erase.readBytes r len = st.readBytes r len := by
+  simp only [State.readBytes, State.erase_cells, State.erase_addrOf, mapM_val?_init]
 
 theorem MByte.init_eq_frag {c : MByte} {b o : Nat} {i : Fin 32} (h : c.init = .frag b o i) :
     c = .frag b o i := by
@@ -113,6 +118,7 @@ theorem fragsOf_map_init (cs : List MByte) : fragsOf (cs.map MByte.init) = frags
     cases c with
     | byte x => rfl
     | unw x => rfl
+    | poison => rfl
     | frag b o i =>
       simp only [List.map_cons, fragsOf, MByte.init]
       have := map_init_eq_frags b o (MByte.frag b o i :: cs) (List.finRange 32)
@@ -127,8 +133,7 @@ theorem fragsOf_map_init (cs : List MByte) : fragsOf (cs.map MByte.init) = frags
           (by simpa [MByte.init] using hc))
 
 theorem State.erase_load (st : State) (b o : Nat) (ty : Ty) : st.erase.load b o ty = st.load b o ty := by
-  simp only [State.load, State.erase_cellsAt, fragsOf_map_init, List.map_map, State.erase_addrOf,
-    Function.comp_def, MByte.val_init]
+  simp only [State.load, State.erase_cellsAt, fragsOf_map_init, State.erase_addrOf, mapM_val?_init]
 
 theorem State.erase_loadTy (structs : List (String × List Ty)) (st : State) (b : Nat) :
     ∀ (fuel o : Nat) (ty : Ty), st.erase.loadTy structs b fuel o ty = st.loadTy structs b fuel o ty := by
@@ -242,6 +247,102 @@ theorem State.erase_write_cells (st : State) (r : Range) (v : Val) :
     st.erase.write r v.cells = (st.write r v.cells).erase :=
   State.erase_write st r _ (Val.cells_init v)
 
+theorem enumPad_init (k : Nat) : ∀ c ∈ enumPad k, c.init = c := by
+  intro c hc
+  simp only [enumPad, List.mem_replicate] at hc
+  obtain ⟨-, rfl⟩ := hc
+  rfl
+
+theorem cellsFold_init {f : Ty → Val → Option (List MByte)} (hf : ∀ t v cs, f t v = some cs → ∀ c ∈ cs, c.init = c)
+    (tys : List Ty) (fs : List Val) (cs : List MByte) (h : cellsFold f tys fs = some cs) :
+    ∀ c ∈ cs, c.init = c := by
+  unfold cellsFold at h
+  split at h
+  · have key : ∀ (L : List (Ty × Val)) (acc : List MByte), (∀ c ∈ acc, c.init = c) →
+        ∀ r, L.foldlM (fun (acc : List MByte) (p : Ty × Val) => do
+          let c ← f p.1 p.2
+          return acc ++ c) acc = some r → ∀ c ∈ r, c.init = c := by
+      intro L
+      induction L with
+      | nil =>
+        intro acc hacc r hr
+        simp only [List.foldlM_nil, Option.pure_def, Option.some.injEq] at hr
+        subst hr
+        exact hacc
+      | cons p L ih =>
+        intro acc hacc r hr
+        simp only [List.foldlM_cons] at hr
+        cases hp : f p.1 p.2 with
+        | none => simp [hp] at hr
+        | some c =>
+          simp only [hp, Option.bind_some, Option.pure_def] at hr
+          refine ih (acc ++ c) (fun x hx => ?_) r hr
+          rcases List.mem_append.mp hx with hx | hx
+          · exact hacc x hx
+          · exact hf _ _ _ hp x hx
+    exact key _ [] (by simp) cs h
+  · cases h
+
+theorem Val.cellsOf_init (structs : List (String × List Ty)) :
+    ∀ (fuel : Nat) (ty : Ty) (v : Val) (cs : List MByte), Val.cellsOf structs fuel ty v = some cs →
+      ∀ c ∈ cs, c.init = c := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro ty v cs h
+    cases ty <;> simp only [Val.cellsOf, Option.some.injEq, reduceCtorEq] at h <;> first
+      | (subst h; exact Val.cells_init v)
+      | exact absurd h (by simp)
+  | succ fuel ih =>
+    intro ty v cs h
+    cases ty with
+    | int _ | ptr _ | objRef _ =>
+      simp only [Val.cellsOf, Option.some.injEq] at h
+      subst h
+      exact Val.cells_init v
+    | enum name =>
+      simp only [Val.cellsOf] at h
+      cases he : v.enumParts with
+      | none => simp [he] at h
+      | some p =>
+        obtain ⟨bits, t, fs⟩ := p
+        simp only [he] at h
+        cases hv : enumEntry structs name with
+        | none => simp [hv] at h
+        | some q =>
+          obtain ⟨tb, vs⟩ := q
+          simp only [hv, Option.bind_eq_bind, Option.bind_some] at h
+          split at h
+          · cases hl : structs.lookup (variantName name t) with
+            | none => simp [hl] at h
+            | some tys =>
+              simp only [hl, Option.bind_some] at h
+              cases hf : cellsFold (Val.cellsOf structs fuel) tys fs with
+              | none => simp [hf] at h
+              | some cs₀ =>
+                simp only [hf, Option.bind_some] at h
+                cases hs : sizeOf structs (fuel + 1) (.enum name) with
+                | none => simp [hs] at h
+                | some total =>
+                  simp only [hs, Option.bind_some, Option.pure_def, Option.some.injEq] at h
+                  subst h
+                  intro c hc
+                  rcases List.mem_append.mp hc with hc | hc
+                  · rcases List.mem_append.mp hc with hc | hc
+                    · exact Val.cells_init _ c hc
+                    · exact cellsFold_init (fun t v cs h => ih t v cs h) tys fs cs₀ hf c hc
+                  · exact enumPad_init _ c hc
+          · simp at h
+    | struct _ | array _ _ | unit | constRef _ =>
+      cases v with
+      | agg fs =>
+        simp only [Val.cellsOf] at h
+        obtain ⟨tys, -, hcs⟩ := Option.bind_eq_some_iff.mp h
+        exact cellsFold_init (fun t v cs h => ih t v cs h) tys fs cs hcs
+      | int _ _ => simp [Val.cellsOf] at h
+      | ptr _ _ => simp [Val.cellsOf] at h
+      | cref _ _ _ => simp [Val.cellsOf] at h
+
 /-- How an instruction ends, with the state erased. -/
 def IRes.erase : IRes → IRes
   | .ok vs st => .ok vs st.erase
@@ -286,17 +387,22 @@ theorem callH_erase (I : ExecutionEnv) (st : State) (ar : Range) (al : Nat) (rr 
     (fe : ByteArray → FeM (UInt256 × ByteArray)) :
     callH I st.erase ar al rr rl fe = (callH I st ar al rr rl fe).erase := by
   unfold callH
-  rw [liftFe_erase_arg, liftFe_erase_res, State.erase_bytes]
-  congr 1
-  funext a s
-  obtain ⟨z, o⟩ := a
-  simp [State.erase_writeBytes]
+  rw [State.erase_readBytes]
+  cases st.readBytes ar al with
+  | none => rfl
+  | some input =>
+    dsimp only
+    rw [liftFe_erase_arg, liftFe_erase_res]
+    congr 1
+    funext a s
+    obtain ⟨z, o⟩ := a
+    simp [State.erase_writeBytes]
 
 theorem evmH_erase (I : ExecutionEnv) (st : State) (op : EvmOp) (args : List Val) :
     evmH I st.erase op args = (evmH I st op args).erase := by
   unfold evmH
   simp only [State.erase_uword', State.erase_word, State.erase_uword,
-    State.erase_range, State.erase_bytes, State.erase_load, State.erase_cells, List.map_map,
+    State.erase_range, State.erase_readBytes, State.erase_load, State.erase_cells, List.map_map,
     MByte.init_comp_init, State.erase_world, liftFe_erase_arg, callH_erase]
   split
   · rfl
@@ -332,8 +438,11 @@ theorem stepInst_erase (c : Ctx) (I : ExecutionEnv) (env : HEnv) (st : State) (i
   | _ =>
     simp only [stepInst, State.erase_word', State.erase_word, State.erase_uword', State.erase_uword,
       binVal_erase, castVal_erase, evmH_erase, State.erase_range, State.erase_load,
-      State.erase_loadTy, State.erase_bytes, State.erase_cells] <;> (repeat' split) <;>
-      first | rfl | simp [State.erase_write_cells, State.erase_writeBytes]
+      State.erase_loadTy, State.erase_readBytes, State.erase_cells] <;> (repeat' split) <;>
+      first
+        | rfl
+        | exact congrArg (IRes.ok []) (State.erase_write _ _ _ (Val.cellsOf_init _ _ _ _ _ ‹Val.cellsOf _ _ _ _ = some _›))
+        | simp [State.erase_write_cells, State.erase_writeBytes]
 
 /-- A terminator runs the same on the erased state: it reads the world, the words and the bytes. -/
 theorem stepTerm_erase (I : ExecutionEnv) (env : HEnv) (st : State) (t : HTerm) :
@@ -341,7 +450,7 @@ theorem stepTerm_erase (I : ExecutionEnv) (env : HEnv) (st : State) (t : HTerm) 
   cases t with
   | base t =>
     cases t <;> simp only [stepTerm, State.erase_word', State.erase_word, State.erase_uword,
-      State.erase_range, State.erase_bytes, State.erase_world] <;> (repeat' split) <;> first | rfl | simp
+      State.erase_range, State.erase_readBytes, State.erase_world] <;> (repeat' split) <;> first | rfl | simp
   | returnCode o l => simp [stepTerm, State.erase_word, State.erase_world]
   | revertWord s w => simp [stepTerm, State.erase_word, State.erase_world]
 

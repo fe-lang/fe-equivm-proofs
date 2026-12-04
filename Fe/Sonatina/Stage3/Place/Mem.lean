@@ -52,13 +52,29 @@ theorem readWithPadding_of_mem {m : ByteArray} {a n : Nat} {l : List UInt8} (hl 
 
 /-! ## Reads that agree -/
 
-/-- A block whose bytes agree with the machine's from `A`: a range of it reads the machine's
-    bytes there. -/
+/-- A range of no cells reads no bytes. -/
+theorem readBytes_empty {st : H.State} {len : Nat} {bs : ByteArray}
+    (h : st.readBytes .empty len = some bs) : bs = ⟨#[]⟩ := by
+  simp only [State.readBytes, State.cells, List.mapM_nil, Option.pure_def, Option.map_some,
+    Option.some.injEq] at h
+  exact h.symm
+
+theorem readWithPadding_zero (m : ByteArray) (a : Nat) : m.readWithPadding a 0 = ⟨#[]⟩ :=
+  readWithPadding_of_mem (l := []) (n := 0) rfl (fun i hi => absurd hi (Nat.not_lt_zero _))
+
+/-- A block whose bytes agree with the machine's from `A`: a range of it that H reads (it holds no
+    poison cell) reads the machine's bytes there. -/
 theorem bytes_of_agree {st : H.State} {m : ByteArray} {b o len A : Nat} (hb : b < st.blocks.size)
-    (hag : ∀ i, i < len → mem m (A + i) = (st.cell b (o + i)).val st.addrOf) :
-    m.readWithPadding A len = st.bytes (.at b o) len := by
-  simp only [State.bytes, State.cells, cellsAt_eq hb]
-  exact readWithPadding_of_mem (by simp) fun i hi => by simp [hag i hi]
+    (hag : ∀ i, i < len → (st.cell b (o + i)).Holds st.addrOf (mem m (A + i))) {bs : ByteArray}
+    (h : st.readBytes (.at b o) len = some bs) : m.readWithPadding A len = bs := by
+  simp only [State.readBytes, State.cells, cellsAt_eq hb, Option.map_eq_some_iff] at h
+  obtain ⟨l, hl, rfl⟩ := h
+  obtain ⟨hlen, hget⟩ := mapM_val?_getElem hl
+  rw [List.length_map, List.length_range] at hlen
+  refine readWithPadding_of_mem hlen fun i hi => ?_
+  have := hget i (by rw [List.length_map, List.length_range]; exact hi)
+  rw [List.getElem_map, List.getElem_range] at this
+  exact (hag i hi _ this).symm
 
 /-! ## Words in cells -/
 
@@ -67,31 +83,52 @@ theorem bytes_of_agree {st : H.State} {m : ByteArray} {b o len A : Nat} (hb : b 
 theorem load_cases {st : H.State} {b o : Nat} {ty : Ty} {v : H.Val}
     (h : st.load b o ty = some v) :
     (∃ b' o', fragsOf (st.cellsAt b o 32) = some (b', o') ∧ v = .ptr b' o') ∨
-      ∃ n, v = .int n (Ethereum.uInt256OfByteArray (st.bytes (.at b o) 32)).toNat := by
+      ∃ n bs, st.readBytes (.at b o) 32 = some bs ∧
+        v = .int n (Ethereum.uInt256OfByteArray bs).toNat := by
   unfold State.load at h
   simp only at h
-  split at h <;> (try split at h) <;>
-    first
-    | (cases h; exact Or.inl ⟨_, _, by assumption, rfl⟩)
-    | (cases h; exact Or.inr ⟨_, rfl⟩)
-    | cases h
+  split at h
+  · cases h
+  · next bs hbs =>
+    have hrb : st.readBytes (.at b o) 32 = some ⟨bs.toArray⟩ := by
+      simp [State.readBytes, State.cells, hbs]
+    split at h <;> (try split at h) <;>
+      first
+      | (cases h; exact Or.inl ⟨_, _, by assumption, rfl⟩)
+      | (cases h; exact Or.inr ⟨_, _, hrb, rfl⟩)
+      | cases h
+
+/-- A typed load succeeds only on 32 cells that hold bytes. -/
+theorem load_readBytes {st : H.State} {b o : Nat} {ty : Ty} {v : H.Val}
+    (h : st.load b o ty = some v) : ∃ bs, st.readBytes (.at b o) 32 = some bs := by
+  unfold State.load at h
+  simp only at h
+  split at h
+  · cases h
+  · next bs hbs => exact ⟨⟨bs.toArray⟩, by simp [State.readBytes, State.cells, hbs]⟩
 
 /-- The word of a typed load of 32 cells is the machine word of their byte values. -/
 theorem load_word {st : H.State} {b o : Nat} {ty : Ty} {v : H.Val}
-    (h : st.load b o ty = some v) :
-    (Ethereum.uInt256OfByteArray (st.bytes (.at b o) 32)).toNat = st.word v := by
-  rcases load_cases h with ⟨b', o', hf, rfl⟩ | ⟨n, rfl⟩
+    (h : st.load b o ty = some v) {bs : ByteArray} (hbs : st.readBytes (.at b o) 32 = some bs) :
+    (Ethereum.uInt256OfByteArray bs).toNat = st.word v := by
+  rcases load_cases h with ⟨b', o', hf, rfl⟩ | ⟨n, bs', hbs', rfl⟩
   · have hc := fragsOf_some hf
-    have hb : st.bytes (.at b o) 32 = wordBytes ((st.addrOf b' + o') % 2 ^ 256) := by
-      simp only [State.bytes, State.cells]
+    have hb : st.readBytes (.at b o) 32 = some (wordBytes ((st.addrOf b' + o') % 2 ^ 256)) := by
+      simp only [State.readBytes, State.cells]
       rw [hc]
       have e := finRange_get! (wordBytes ((st.addrOf b' + o') % 2 ^ 256)) (wordBytes_size _)
       rw [Reasoning.Theory.byteArray_toList_eq] at e
+      rw [mapM_val?_map st.addrOf (MByte.frag b' o') (fun i : Fin 32 =>
+        (wordBytes ((st.addrOf b' + o') % 2 ^ 256)).get! i) (fun _ => rfl)]
+      simp only [Option.map_some, Option.some.injEq]
       apply ByteArray.ext
-      rw [← @Array.toArray_toList _ (wordBytes _).data, ← e, List.map_map]
-      rfl
-    rw [hb, wordBytes, Reasoning.Theory.uInt256OfByteArray_toByteArray]
+      rw [← @Array.toArray_toList _ (wordBytes _).data, ← e]
+    rw [hb] at hbs
+    cases hbs
+    rw [wordBytes, Reasoning.Theory.uInt256OfByteArray_toByteArray]
     exact Nat.mod_eq_of_lt (Nat.mod_lt _ (by positivity))
-  · rfl
+  · rw [hbs'] at hbs
+    cases hbs
+    rfl
 
 end Fe.Sonatina.Stage3.Place

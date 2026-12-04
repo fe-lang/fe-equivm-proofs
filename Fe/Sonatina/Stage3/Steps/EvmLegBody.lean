@@ -183,8 +183,6 @@ theorem inplace_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
     · exact stepInst_eq_plain hcc hemb hcf (fun o ho => evalOp_plain hE (hops o ho))
   have hno : ∀ ty, s.inst ≠ .objAlloc ty := fun ty h => by
     simp [plainShape, plainGen, narrowStore, tblFree, stabLoad, h] at hp
-  have hnos : ∀ ty o v, s.inst ≠ .objStoreV ty o v := fun ty o v h => by
-    simp [plainShape, plainGen, narrowStore, tblFree, stabLoad, h] at hp
   have hmal : ∀ a, s.inst = .base (.malloc a) → evalOp e' (wop ρ a) = evalOp e a := by
     intro a ha
     rcases hcase with ⟨ty, b, idxs, hi, _⟩ | ⟨a', y, ty, hi, _⟩ | ⟨a', ty, hi, _⟩ |
@@ -201,11 +199,11 @@ theorem inplace_sim {c' c : H.Ctx} (hcc : CtxRel c' c) {I : ExecutionEnv}
     hDN d (Steps.mem_of_lookup (hdst d hd).1)
   rcases ExecBodyO.cons_inv h with ⟨vs, st₁, e'₁, hst, hb, hr⟩ | ⟨x, hst, rfl⟩ |
       ⟨g', as', vs', rs', st', e'', hs, _⟩ | ⟨g', as', vs', x, hs, _⟩
-  · have hst' := hstep_inplace hcc hno hnos hEq hmal hal hst
+  · have hst' := hstep_inplace hcc hno hEq hmal hal hst
     obtain ⟨e₁, hbind, hE₁⟩ := bindVals_plain hinj hE hnn hti hdst hb
     exact .inr (.inr ⟨e'₁, e₁, st₁, hE₁, hBnew vs st₁ e₁ hst' hbind,
       fun rest b hr' => ExecBodyO.step hst' hbind hr', hr⟩)
-  · exact .inr (.inl ⟨x, rfl, fun rest => ExecBodyO.halt (hstep_inplace hcc hno hnos hEq hmal hal hst)⟩)
+  · exact .inr (.inl ⟨x, rfl, fun rest => ExecBodyO.halt (hstep_inplace hcc hno hEq hmal hal hst)⟩)
   · obtain ⟨as, hsi, _⟩ := legalize_eq_call (hSyn_call.mp hs)
     exact absurd hsi (hnc g' as)
   · obtain ⟨as, hsi, _⟩ := legalize_eq_call (hSyn_call.mp hs)
@@ -253,11 +251,6 @@ theorem win1_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {
       | alloca hs => exact absurd hs (hna _).1
       | malloc hs => exact absurd hs (hnm _)
       | objAlloc hs => exact absurd hs (hna _).2
-      | objStoreEnum hs' =>
-        simp only [Lang.bindV, hSyn, HLang] at hb
-        rw [AdceH.bindVals_iff] at hb
-        obtain ⟨hl, -⟩ := hb
-        simp at hl
     obtain ⟨v, v', rfl, hst₁, hin, hv, hfit, hfit', hB⟩ := hsim _ _ hok
     rw [hst₁] at hr
     have hb' := hb
@@ -307,11 +300,6 @@ theorem win2t_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} 
       | alloca hs => exact absurd hs (hna₁ _).1
       | malloc hs => exact absurd hs (hnm₁ _)
       | objAlloc hs => exact absurd hs (hna₁ _).2
-      | objStoreEnum hs' =>
-        simp only [Lang.bindV, hSyn, HLang] at hb₁
-        rw [AdceH.bindVals_iff] at hb₁
-        obtain ⟨hl, -⟩ := hb₁
-        simp at hl
     obtain ⟨v₁, rfl, hst₁', hfit₁, hrest⟩ := hsim _ _ hok₁
     have hb₁' := hb₁
     simp only [Lang.bindV, hSyn, HLang] at hb₁'
@@ -328,11 +316,6 @@ theorem win2t_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} 
         | alloca hs => exact absurd hs (hna₂ _).1
         | malloc hs => exact absurd hs (hnm₂ _)
         | objAlloc hs => exact absurd hs (hna₂ _).2
-        | objStoreEnum hs' =>
-          simp only [Lang.bindV, hSyn, HLang] at hb₂
-          rw [AdceH.bindVals_iff] at hb₂
-          obtain ⟨hl, -⟩ := hb₂
-          simp at hl
       obtain ⟨v, v', rfl, hst₂', hin, hv, hfit, hfit', hB⟩ := hrest _ _ hok₂
       rw [hst₂'] at hr₂
       have hb₂' := hb₂
@@ -390,11 +373,6 @@ theorem win2d_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} 
       | alloca hs => exact absurd hs (hna₁ _).1
       | malloc hs => exact absurd hs (hnm₁ _)
       | objAlloc hs => exact absurd hs (hna₁ _).2
-      | objStoreEnum hs' =>
-        simp only [Lang.bindV, hSyn, HLang] at hb₁
-        rw [AdceH.bindVals_iff] at hb₁
-        obtain ⟨hl, -⟩ := hb₁
-        simp at hl
     obtain ⟨v₁', rfl, hst₁', hrest⟩ := hsim _ _ hok₁
     have hb₁' := hb₁
     simp only [Lang.bindV, hSyn, HLang] at hb₁'
@@ -411,11 +389,6 @@ theorem win2d_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} 
         | alloca hs => exact absurd hs (hna₂ _).1
         | malloc hs => exact absurd hs (hnm₂ _)
         | objAlloc hs => exact absurd hs (hna₂ _).2
-        | objStoreEnum hs' =>
-          simp only [Lang.bindV, hSyn, HLang] at hb₂
-          rw [AdceH.bindVals_iff] at hb₂
-          obtain ⟨hl, -⟩ := hb₂
-          simp at hl
       obtain ⟨v₁, v₂, v₂', rfl, hst₂', hin, h1, h2, hf1, hf2, hf1', hf2'⟩ := hrest _ _ hok₂
       rw [hst₂'] at hr₂
       have hb₂' := hb₂

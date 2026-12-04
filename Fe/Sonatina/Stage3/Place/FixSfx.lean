@@ -114,7 +114,7 @@ structure SR (S : SecFacts) (fn : Fn) (kt base n t : Nat) (b : HBlock) (j : Nat)
   ksz : hst.bsize kt = n
   jt : g.j kt = base
   bn : base + n < W
-  buf : ∀ k, k < n → mem w.memory (base + k) = (hst.cell kt k).val hst.addrOf
+  buf : ∀ k, k < n → (hst.cell kt k).Holds hst.addrOf (mem w.memory (base + k))
   q : FixInv fn b j envH
   must : ∀ y ∈ fixM fn.f t, ∀ v, envH[y]? = some v → ∃ o, v = .ptr kt o
 
@@ -273,8 +273,8 @@ theorem SR.inv (hR : SR S fn kt base n t b j L g hst w envH envM) :
     split at hi
     · next h =>
       obtain ⟨rfl, hk⟩ := h
-      show mem w.memory (g.j b + i) = _
-      rw [vSt_cell hk hi, hR.jt]; rfl
+      show MByte.Holds _ _ (mem w.memory (g.j b + i))
+      rw [vSt_cell hk hi, hR.jt]; exact .of_val? rfl
     · cases hi
   frags b hb i hi b' o k hc := by
     rw [vSt_bsize] at hi
@@ -512,7 +512,6 @@ theorem execBody_halt_one {P : HSection} {I : Fe.EVM.Env} {envH : HEnv} {s : HSt
   | ub hi => exact Or.inr (Or.inl ⟨hi, rfl⟩)
   | alloca _ _ _ _ _ hr => cases hr
   | objAlloc _ _ _ _ _ hr => cases hr
-  | objStoreEnum _ _ _ _ _ _ _ _ _ hr => cases hr
   | malloc _ _ _ _ _ _ _ hr => cases hr
   | exhausted hs _ _ _ => exact Or.inr (Or.inr (Or.inl ⟨_, hs⟩))
   | call _ _ _ _ hr => cases hr

@@ -191,11 +191,13 @@ theorem scratch_load (st : H.State) (addr : Nat) (fresh : List UInt8) (hf : fres
       some (.int 256 (uInt256OfByteArray bs).toNat) := by
   have hfr : fragsOf (bs.toList.map MByte.byte) = none := by
     rcases bs.toList with _ | ⟨x, l⟩ <;> simp [fragsOf]
+  have hm : (bs.toList.map MByte.byte).mapM
+      (fun c : MByte => c.val? (scratchSt st addr fresh bs).addrOf) = some bs.toList := by
+    have := mapM_val?_map (scratchSt st addr fresh bs).addrOf MByte.byte id (fun _ => rfl) bs.toList
+    simpa using this
   unfold H.State.load
-  simp only [scratch_cells st addr fresh hf bs hbs, hfr, List.map_map]
-  have hv : ((MByte.val (scratchSt st addr fresh bs).addrOf) ∘ MByte.byte) = id := by
-    funext x; rfl
-  rw [hv, List.map_id, if_pos (AdceH.uint256_toNat_lt _)]
+  simp only [scratch_cells st addr fresh hf bs hbs, hm, hfr]
+  rw [if_pos (AdceH.uint256_toNat_lt _)]
   have : (⟨bs.toList.toArray⟩ : ByteArray) = bs := by
     apply ByteArray.ext
     simp [Reasoning.Theory.byteArray_toList_eq]

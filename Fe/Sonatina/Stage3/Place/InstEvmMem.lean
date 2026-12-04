@@ -54,14 +54,14 @@ theorem RangeAt.state {g : Ghost} {st st' : H.State} {r : H.Range} {ma len : Nat
   · exact Or.inl h
   · exact Or.inr ⟨b, o, h1, h2, by rw [hbs]; exact h3, h4⟩
 
-/-- The machine's bytes at a range H resolves are H's bytes there. -/
+/-- The machine's bytes at a range H resolves are H's bytes there, where H reads them (the range
+    holds no poison cell). -/
 theorem RangeAt.bytes {S : SecFacts} {st : H.State} {w : World} {g : Ghost} (hI : Inv S st w g)
-    {r : H.Range} {ma len : Nat} (h : RangeAt g st r ma len) :
-    w.memory.readWithPadding ma len = st.bytes r len := by
-  rcases h with ⟨rfl, rfl⟩ | ⟨b, o, rfl, hb, ho, rfl⟩
-  · rw [readWithPadding_of_mem (l := []) (n := 0) rfl (fun i hi => absurd hi (Nat.not_lt_zero _))]
-    simp [State.bytes, State.cells]
-  · exact inv_bytes hI hb ho
+    {r : H.Range} {ma len : Nat} (h : RangeAt g st r ma len) {bs : ByteArray}
+    (hb : st.readBytes r len = some bs) : w.memory.readWithPadding ma len = bs := by
+  rcases h with ⟨rfl, rfl⟩ | ⟨b, o, rfl, hb', ho, rfl⟩
+  · rw [readBytes_empty hb, readWithPadding_zero]
+  · exact inv_bytes hI hb' ho hb
 
 theorem write_size (st : H.State) (r : H.Range) (cs : List MByte) :
     (st.write r cs).blocks.size = st.blocks.size := by
@@ -69,22 +69,38 @@ theorem write_size (st : H.State) (r : H.Range) (cs : List MByte) :
   | empty => rfl
   | «at» b o => exact write_blocks_size st b o cs
 
-/-- A write of cells at a range H resolves, the machine writing their byte values at the
+/-- A write of cells at a range H resolves, the machine writing bytes the cells hold at the
     machine address and nothing else, keeps the invariant if every fragment written is one of a
     heap pointer, outside address-0 mode. -/
 theorem inv_write_at {S : SecFacts} {st : H.State} {w : World} {g : Ghost} (hI : Inv S st w g)
     {r : H.Range} {ma len : Nat} (h : RangeAt g st r ma len) {cs : List MByte}
     (hcs : cs.length = len) {m' : ByteArray}
-    (hm : ∀ i, mem m' i = if ma ≤ i ∧ i < ma + len then
-        ((cs[i - ma]?).getD (.byte 0)).val st.addrOf else mem w.memory i)
+    (hmo : ∀ i, ¬ (ma ≤ i ∧ i < ma + len) → mem m' i = mem w.memory i)
+    (hmi : ∀ i (hi : i < cs.length), cs[i].Holds st.addrOf (mem m' (ma + i)))
     (hfr : ∀ c ∈ cs, ∀ b' o' k, c = .frag b' o' k → g.heap b' ∧ o' < W ∧ S.z = false) :
     Inv S (st.write r cs) { w with memory := m' } g ∧ WriteLocal g st w { w with memory := m' } := by
   rcases h with ⟨rfl, rfl⟩ | ⟨b, o, rfl, hb, ho, rfl⟩
-  · have hm' : ∀ i, mem m' i = mem w.memory i := fun i => by rw [hm, if_neg (by omega)]
+  · have hm' : ∀ i, mem m' i = mem w.memory i := fun i => hmo i (by omega)
     exact ⟨hI.mem_congr hm', WriteLocal.of_mem hm'⟩
-  · exact ⟨inv_write hI hb (by omega) (by rw [hcs]; exact hm) hfr,
+  · exact ⟨inv_write hI hb (by omega) (by rw [hcs]; exact hmo) hmi hfr,
       WriteLocal.window (lo := g.j b + o) (n := len) (Or.inl ⟨b, hb, by omega, by omega⟩)
-        (fun i hi => by rw [hm, if_neg hi])⟩
+        (fun i hi => hmo i hi)⟩
+
+/-- A write of cells none of which is poison, the machine writing their byte values. -/
+theorem inv_write_at_eq {S : SecFacts} {st : H.State} {w : World} {g : Ghost} (hI : Inv S st w g)
+    {r : H.Range} {ma len : Nat} (h : RangeAt g st r ma len) {cs : List MByte}
+    (hcs : cs.length = len) {m' : ByteArray}
+    (hm : ∀ i, mem m' i = if ma ≤ i ∧ i < ma + len then
+        ((cs[i - ma]?).getD (.byte 0)).valD st.addrOf else mem w.memory i)
+    (hnp : ∀ c ∈ cs, c ≠ .poison)
+    (hfr : ∀ c ∈ cs, ∀ b' o' k, c = .frag b' o' k → g.heap b' ∧ o' < W ∧ S.z = false) :
+    Inv S (st.write r cs) { w with memory := m' } g ∧ WriteLocal g st w { w with memory := m' } :=
+  inv_write_at hI h hcs (fun i hi => by rw [hm, if_neg hi]) (fun i hi => by
+    have := hm (ma + i)
+    rw [if_pos (by omega), show ma + i - ma = i by omega, List.getElem?_eq_getElem hi,
+      Option.getD_some] at this
+    rw [this]
+    exact MByte.holds_valD (hnp _ (List.getElem_mem hi)) _) hfr
 
 /-- A write of plain bytes at a range H resolves keeps the invariant. -/
 theorem inv_writeBytes_at {S : SecFacts} {st : H.State} {w : World} {g : Ghost} (hI : Inv S st w g)
@@ -93,7 +109,8 @@ theorem inv_writeBytes_at {S : SecFacts} {st : H.State} {w : World} {g : Ghost} 
     (hm : ∀ i, mem m' i = if ma ≤ i ∧ i < ma + len then bs.data.getD (i - ma) 0 else mem w.memory i) :
     Inv S (st.writeBytes r bs) { w with memory := m' } g ∧
       WriteLocal g st w { w with memory := m' } := by
-  refine inv_write_at hI h (by rw [List.length_map, toList_length, hbs]) (fun i => ?_) ?_
+  refine inv_write_at_eq hI h (by rw [List.length_map, toList_length, hbs]) (fun i => ?_)
+    (map_byte_ne_poison _) ?_
   · rw [hm]
     split
     · next hi =>
@@ -263,10 +280,13 @@ theorem stepOk_call {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} {
       modify (fun w : World => { w with memory := p.2.write 0 w.memory mra (retCount rl p.2) }) >>=
         fun _ => pure (envM.insert r (.int 256 p.1.toNat))).exec I w = some res) :
     StepOk P I S F g hst w envH s L' res := by
-  rw [har.bytes hI] at hres
-  have hon := IgnoresMemory.onH (hfe (hst.bytes ar mil)) hI I
+  cases hrb : hst.readBytes ar mil with
+  | none => exact stepOk_ub (by rw [hstep]; simp [callH, hrb])
+  | some bs =>
+  rw [har.bytes hI hrb] at hres
+  have hon := IgnoresMemory.onH (hfe bs) hI I
   rcases exec_bind_some hres with ⟨e, h1, rfl⟩ | ⟨⟨z, o⟩, w', h1, h2⟩
-  · exact stepOk_exit (by rw [hstep]; simp [callH, liftFe, hon, h1])
+  · exact stepOk_exit (by rw [hstep]; simp [callH, hrb, liftFe, hon, h1])
   · simp only [Fe.M.exec_bind, Fe.M.exec_modify, Fe.M.exec_pure, Option.some.injEq] at h2
     subst h2
     have hkm := IgnoresMemory.keeps (hfe _) h1
@@ -286,7 +306,7 @@ theorem stepOk_call {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} {
     have had : ∀ b, ({ hst with world := { w' with memory := hst.world.memory } }.writeBytes rr
         (o.extract 0 (retCount rl o))).addrOf b = hst.addrOf b := fun b => by
       simp only [State.writeBytes]; rw [addrOf_write]; rfl
-    exact stepOk_st1' hI hE hA hd (by rw [hstep]; simp [callH, liftFe, hon, h1]) hI2.1
+    exact stepOk_st1' hI hE hA hd (by rw [hstep]; simp [callH, hrb, liftFe, hon, h1]) hI2.1
       (WriteLocal.trans (WriteLocal.of_mem fun i => by rw [hkm]) (WriteLocal.state (fun _ => rfl) hI2.2))
       (by simp only [State.writeBytes]; rw [write_size]) hbs had (fits_word hwx hu) insert_keep
       (mval_one hvx) rfl trivial trivial
@@ -370,7 +390,7 @@ theorem step_evm {P : HSection} {I : Fe.EVM.Env} {envH : HEnv} {hst : H.State} {
 theorem cells_at {S : SecFacts} {st : H.State} {w : World} {g : Ghost} (hI : Inv S st w g)
     {r : H.Range} {ma len : Nat} (h : RangeAt g st r ma len) :
     (st.cells r len).length = len ∧
-    (∀ i, i < len → (((st.cells r len)[i]?).getD (.byte 0)).val st.addrOf = mem w.memory (ma + i)) ∧
+    (∀ i, i < len → (((st.cells r len)[i]?).getD (.byte 0)).Holds st.addrOf (mem w.memory (ma + i))) ∧
     ∀ c ∈ st.cells r len, ∀ b' o' k, c = .frag b' o' k → g.heap b' ∧ o' < W ∧ S.z = false := by
   rcases h with ⟨rfl, rfl⟩ | ⟨b, o, rfl, hb, hob, rfl⟩
   · exact ⟨rfl, fun i hi => absurd hi (Nat.not_lt_zero _), fun c hc => by cases hc⟩
@@ -381,7 +401,7 @@ theorem cells_at {S : SecFacts} {st : H.State} {w : World} {g : Ghost} (hI : Inv
     · rw [List.getElem?_map, List.getElem?_range hi]
       simp only [Option.map_some, Option.getD_some]
       rw [show g.j b + o + i = g.j b + (o + i) by omega]
-      exact (hI.bytes b hb (o + i) (by omega)).symm
+      exact hI.bytes b hb (o + i) (by omega)
     · simp only [List.mem_map, List.mem_range] at hcm
       obtain ⟨i, hi, rfl⟩ := hcm
       exact hI.frags b hb (o + i) (by omega) b' o' k he

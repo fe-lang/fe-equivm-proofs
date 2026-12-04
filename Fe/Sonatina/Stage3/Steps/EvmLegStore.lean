@@ -70,7 +70,6 @@ theorem storeB_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
       | alloca hs => exact absurd hs (by simp)
       | malloc hs => exact absurd hs (by simp)
       | objAlloc hs => exact absurd hs (by simp)
-      | objStoreEnum hs => exact absurd hs (by simp)
     cases hxa : evalOp e x with
     | none =>
       have : evalOp e' (wop ρ x) = none := by rw [evalOp_wide hE hvx, hxa]; rfl
@@ -121,7 +120,6 @@ theorem storeB_sim {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
           | alloca hs => exact absurd hs (by simp)
           | malloc hs => exact absurd hs (by simp)
           | objAlloc hs => exact absurd hs (by simp)
-          | objStoreEnum hs => exact absurd hs (by simp)
         have hb₂' := hb₂
         simp only [Lang.bindV, hSyn, HLang] at hb₂'
         rw [AdceH.bindVals_iff] at hb₂'

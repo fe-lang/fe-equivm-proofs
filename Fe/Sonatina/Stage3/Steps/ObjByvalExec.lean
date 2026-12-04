@@ -29,7 +29,6 @@ theorem hstep_alloc {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : H.State} {
     subst hs
     exact ⟨_, _, _, hn, ha, hf, rfl⟩
   | malloc hs => simp [allocStmt] at hs
-  | objStoreEnum hs => simp [allocStmt] at hs
   | exhausted hs => simp [allocStmt] at hs
 
 /-- A statement that is neither an allocation nor a `malloc` has the result `stepInst` gives. -/
@@ -48,10 +47,6 @@ theorem HStep.of_ok {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st st₁ : H.St
   | ub hi => rw [hs] at hi; cases hi
   | alloca hs' => exact absurd hs' (hna _)
   | objAlloc hs' => exact absurd hs' (hno _)
-  | objStoreEnum hs' =>
-    rw [hs'] at hs
-    simp only [H.stepInst] at hs
-    (repeat' split at hs) <;> simp at hs
   | malloc hs' => exact absurd hs' (hnm _)
   | exhausted hs' => exact absurd hs' (hnm _)
 
@@ -91,7 +86,6 @@ theorem hstep_store {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : H.State} {
     | ub hi => rw [key] at hi; cases hi
     | alloca hs => simp [storeStmt] at hs
     | objAlloc hs => simp [storeStmt] at hs
-    | objStoreEnum hs => simp [storeStmt] at hs
     | malloc hs => simp [storeStmt] at hs
     | exhausted hs => simp [storeStmt] at hs
 

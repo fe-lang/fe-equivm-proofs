@@ -52,7 +52,8 @@ theorem SR.range (hR : SR S fn kt base n t b j L g hst w envH envM) {o len : Nat
 theorem SR.write (hR : SR S fn kt base n t b j L g hst w envH envM) {o : Nat} {cs : List MByte}
     {m' : ByteArray} (hlen : o + cs.length ≤ n)
     (hm : ∀ k, mem m' k = if base + o ≤ k ∧ k < base + o + cs.length then
-      ((cs[k - (base + o)]?).getD (.byte 0)).val hst.addrOf else mem w.memory k)
+      ((cs[k - (base + o)]?).getD (.byte 0)).valD hst.addrOf else mem w.memory k)
+    (hnp : ∀ c ∈ cs, c ≠ .poison)
     {b' : HBlock} {j' : Nat} {L' : List Nat} (hq : FixInv fn b' j' envH) (hL : ∀ x ∈ L', x ∈ L) :
     SR S fn kt base n t b' j' L' g (hst.write (.at kt o) cs) { w with memory := m' } envH envM := by
   have hsz := write_blocks_size hst kt o cs
@@ -83,14 +84,14 @@ theorem SR.write (hR : SR S fn kt base n t b j L g hst w envH envM) {o : Nat} {c
   · have hk0 : hst.blocks[kt]'hR.hkt = blk0 := by
       rw [Array.getElem?_eq_getElem hR.hkt] at hblk0; exact Option.some.inj hblk0
     have hc := cell_write hst kt o cs kt k hR.hkt (by rw [hk0, hb0]; exact hlen)
-    show mem m' (base + k) = ((hst.write (.at kt o) cs).cell kt k).val (hst.write (.at kt o) cs).addrOf
+    show ((hst.write (.at kt o) cs).cell kt k).Holds (hst.write (.at kt o) cs).addrOf (mem m' (base + k))
     rw [had, hc, hm (base + k)]
     by_cases h1 : o ≤ k
     · rw [if_pos (⟨rfl, h1⟩ : kt = kt ∧ o ≤ k)]
       by_cases h2 : k < o + cs.length
       · rw [if_pos (⟨by omega, by omega⟩ : base + o ≤ base + k ∧ base + k < base + o + cs.length),
           show base + k - (base + o) = k - o by omega, List.getElem?_eq_getElem (by omega)]
-        rfl
+        exact MByte.holds_valD (hnp _ (List.getElem_mem _)) _
       · rw [if_neg (by omega : ¬ (base + o ≤ base + k ∧ base + k < base + o + cs.length)),
           List.getElem?_eq_none (by omega), Option.getD_none]
         exact hR.buf k hk
@@ -164,11 +165,11 @@ theorem FnUnp.storeTail {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
     (hd : s.dsts = []) {kt base n t : Nat} {g : Ghost} {hst : H.State} {w : World} {envH : HEnv}
     {envM : Env} (hR : SR (secS src r efp) fn kt base n t b i (fn.live b i) g hst w envH envM)
     {o len : Nat} {cs : List MByte} {m' : ByteArray} {pre : List Stmt} {cM : Ctx} {O : Oracle}
-    (hlen : cs.length = len)
+    (hlen : cs.length = len) (hnp : ∀ c ∈ cs, c ≠ .poison)
     (hout : ¬ o + len ≤ n → stepInst src.ctx I envH hst s.inst = .ub)
     (hin : o + len ≤ n → stepInst src.ctx I envH hst s.inst = .ok [] (hst.write (.at kt o) cs) ∧
       (∀ k, mem m' k = if base + o ≤ k ∧ k < base + o + cs.length then
-        ((cs[k - (base + o)]?).getD (.byte 0)).val hst.addrOf else mem w.memory k) ∧
+        ((cs[k - (base + o)]?).getD (.byte 0)).valD hst.addrOf else mem w.memory k) ∧
       ∀ res, (runBodyO O cM envM pre).exec I w = some res → res = .ok (envM, { w with memory := m' })) :
     ∀ res, (runBodyO O cM envM pre).exec I w = some res →
       (∃ o, (∀ rest, ExecBody src I envH (s :: rest) hst (.halt o)) ∧ Excuses o res) ∨
@@ -183,7 +184,7 @@ theorem FnUnp.storeTail {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
     have hexec : ∀ rest o', ExecBody src I envH rest (hst.write (.at kt o) cs) o' →
         ExecBody src I envH (s :: rest) hst o' := fun rest o' hr => ExecBody.step hstep hbv hr
     have hA := U.at hS hb hs hp hstm
-    refine Or.inr ⟨envM, _, rfl, envH, _, hR.write (by omega) hm
+    refine Or.inr ⟨envM, _, rfl, envH, _, hR.write (by omega) hm hnp
       (U.fixStep I b hb i s hs envH hst envH _ hR.q (hexec [] _ ExecBody.nil))
       (fun y hy => hA.keep y hy (by simp [HStmt.defs, hd])), hexec⟩
   · exact Or.inl ⟨.ub, fun rest => ExecBody.ub (hout hw), Or.inl rfl⟩
@@ -261,7 +262,7 @@ theorem FnUnp.sfxStoreStep {efp : Option Nat} (U : FnUnp src low r fn fr fl e me
   rcases hop with ⟨rfl, rfl, hk⟩ | ⟨rfl, rfl, hi⟩
   · refine U.storeTail hS I hb hs hp hstm hd hR (o := o) (len := 32) (cs := vv.cells)
       (m' := (Ethereum.UInt256.ofNat mv).toByteArray.write 0 w.memory (base + o) 32)
-      (cells_length vv (H.Val.isScalar_of_fits hfv))
+      (cells_length vv (H.Val.isScalar_of_fits hfv)) (cells_ne_poison vv)
       (fun hw => ?_) (fun hw => ?_)
     · have hr : hst.range (.ptr kt o) 32 = none := by rw [hR.range (by norm_num), if_neg hw]
       rcases hk with hi | ⟨t, tv', hi, htv'', hvt, hsw⟩
@@ -292,7 +293,7 @@ theorem FnUnp.sfxStoreStep {efp : Option Nat} (U : FnUnp src low r fn fr fl e me
         exact hres.symm
   · refine U.storeTail hS I hb hs hp hstm hd hR (o := o) (len := 1)
       (cs := [.byte (UInt8.ofNat (hst.word vv))])
-      (m' := (byte1 (Ethereum.UInt256.ofNat mv).toNat).write 0 w.memory (base + o) 1) rfl
+      (m' := (byte1 (Ethereum.UInt256.ofNat mv).toNat).write 0 w.memory (base + o) 1) rfl (by simp)
       (fun hw => ?_) (fun hw => ?_)
     · have hr : hst.range (.ptr kt o) 1 = none := by rw [hR.range (by norm_num), if_neg hw]
       simp [stepInst, hi, List.mapM_cons, hva, hvv, evmH, EvmOp.arity, EvmOp.memFree, hr,
@@ -309,7 +310,7 @@ theorem FnUnp.sfxStoreStep {efp : Option Nat} (U : FnUnp src low r fn fr fl e me
         · next hin =>
           have hk : k - (base + o) = 0 := by omega
           rw [hk]
-          simp [byte1, MByte.val, toNat_ofNat_lt hmvW, hwv]
+          simp [byte1, MByte.valD, MByte.val?, toNat_ofNat_lt hmvW, hwv]
         · rfl
       · rw [runBodyO_plain O cM envM _ (by simp)] at hres
         simp only [runPlain, Fe.M.exec_bind, run_mstore8 cM I w hma hmv (by omega)] at hres
