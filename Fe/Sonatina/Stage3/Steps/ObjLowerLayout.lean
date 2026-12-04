@@ -282,6 +282,7 @@ def sizeAtEveryFuel (structs structs' : List (String × List Ty)) (E L : String)
     | none => true
     | some a => H.sizeOf structs' f (.struct L) == some a
 
+mutual
 /-- The index paths of the nodes `writeWordF` (`ObjLowerGen`) sets for a value of type `ty` at payload `word`, with `fuel` for
     the nesting of `ty`: the path of the node of type `ty` or of the leaf, and the children's if `ty` is cast to a node
     of its words. -/
@@ -295,12 +296,18 @@ def writePaths (structs : List (String × List Ty)) (le : LoweredEnum) : Nat →
     if nodeTy == ty then return [path.map (·.1)]
     else match ty.fieldTys structs with
       | none => return [path.map (·.1)]
-      | some children =>
-        let r ← children.foldlM (fun (acc : Nat × List (List Nat)) child => do
-          let ps ← writePaths structs le fuel acc.1 child
-          let cw ← wordsOf structs child
-          return (acc.1 + cw, acc.2 ++ ps)) (word, [])
-        return r.2
+      | some children => writePathsList structs le fuel word children
+
+/-- The paths written for the children of a type, from the word `word`, one child after the other. -/
+def writePathsList (structs : List (String × List Ty)) (le : LoweredEnum) (fuel : Nat) :
+    Nat → List Ty → Option (List (List Nat))
+  | _, [] => some []
+  | word, child :: cs => do
+    let ps ← writePaths structs le fuel word child
+    let cw ← wordsOf structs child
+    let rest ← writePathsList structs le fuel (word + cw) cs
+    return ps ++ rest
+end
 
 /-- The nodes written for the fields of each variant are none an ancestor of another (distinct fields have distinct
     words, so a node holds the words of one): the index paths `writePaths` lists are pairwise not prefixes of one
