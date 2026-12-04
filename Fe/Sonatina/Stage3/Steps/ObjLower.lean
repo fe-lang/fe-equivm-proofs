@@ -458,7 +458,8 @@ def win (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt × 
     | [] => .error "the output lacks a statement"
   | .objMaterializeStack ty (.var vO), [(vR, .ptr ty₀)] =>
     if ty₀ == ty && cx.decls.lookup vO == some (.objRef ty) && !cx.refTy ty &&
-        cx.ren.lookup vR == some (S11a.renId cx.ren vO) then .ok (out, [vR], [])
+        cx.ren.lookup vR == some (S11a.renId cx.ren vO) &&
+        ((cx.ren.lookup vO).isNone || (cx.decls.lookup (S11a.renId cx.ren vO)).isNone) then .ok (out, [vR], [])
     else .error "an obj.materialize.stack that is not an alias of a reference to a type with no reference or enum"
   | .objAlloc _, _ | .objProj .., _ | .objIndex .., _ | .objLoad .., _ | .objStore .., _
   | .objMaterializeStack .., _ => .error "an object instruction of a shape the pass does not give"
@@ -517,7 +518,8 @@ def win (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt × 
     match enumVariants cx.structs E with
     | some vss =>
       if E₀ == E && V < vss.length && (cx.leOf E).isSome && cx.decls.lookup vO == some (.objRef (.enum E)) &&
-          cx.ren.lookup vR == some (S11a.renId cx.ren vO) then .ok (out, [vR], [])
+          cx.ren.lookup vR == some (S11a.renId cx.ren vO) &&
+          ((cx.ren.lookup vO).isNone || (cx.decls.lookup (S11a.renId cx.ren vO)).isNone) then .ok (out, [vR], [])
       else .error "an enum.assert_variant_ref that is not an alias of a reference to its enum"
     | none => .error "an enum.assert_variant_ref of an enum the layout lacks"
   | .enumProj E o V k, [(v, .objRef F)] =>

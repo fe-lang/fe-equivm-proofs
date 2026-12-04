@@ -79,7 +79,8 @@ inductive Win (cx : Cx) (fresh : Nat → Prop) : HStmt → List HStmt → List H
         (⟨[], .base (.mstore (cx.rn obj) (cx.rn val) (cx.lt ty))⟩ :: rest) rest
   | materialize {ty : Ty} {vO vR : Nat} {out : List HStmt}
       (hd : cx.decls.lookup vO = some (.objRef ty)) (hc : cx.refTy ty = false)
-      (hr : cx.ren.lookup vR = some (S11a.renId cx.ren vO)) :
+      (hr : cx.ren.lookup vR = some (S11a.renId cx.ren vO))
+      (hch : cx.ren.lookup vO = none ∨ cx.decls.lookup (S11a.renId cx.ren vO) = none) :
       Win cx fresh ⟨[(vR, .ptr ty)], .objMaterializeStack ty (.var vO)⟩ out out
   /-- `enum.make` unfolded: the value is built from its parts. -/
   | enumMake {E : String} {V : Nat} {args : List AggArg} {v : Nat} {le : LoweredEnum} {tys : List Ty}
@@ -112,7 +113,8 @@ inductive Win (cx : Cx) (fresh : Nat → Prop) : HStmt → List HStmt → List H
   | enumAssertVariantRef {E : String} {vO vR V : Nat} {vss : List (List Ty)} {out : List HStmt}
       (hvs : enumVariants cx.structs E = some vss) (hV : V < vss.length) (hl : (cx.leOf E).isSome = true)
       (hd : cx.decls.lookup vO = some (.objRef (.enum E)))
-      (hr : cx.ren.lookup vR = some (S11a.renId cx.ren vO)) :
+      (hr : cx.ren.lookup vR = some (S11a.renId cx.ren vO))
+      (hch : cx.ren.lookup vO = none ∨ cx.decls.lookup (S11a.renId cx.ren vO) = none) :
       Win cx fresh ⟨[(vR, .objRef (.enum E))], .enumAssertVariantRef E (.var vO) V⟩ out out
   | enumProj {E : String} {o : Operand} {V k v : Nat} {F : Ty} {le : LoweredEnum} {tys : List Ty}
       {stmts rest : List HStmt} (ho : cx.opTy' o = some (.objRef (.enum E))) (hv : cx.variant E V = some (le, tys))
@@ -351,11 +353,11 @@ theorem win_materialize_spec {cx : Cx} {fresh : Nat → Prop} {ty : Ty} {o : Ope
         simp only [Cx.win] at h
         split at h
         · rename_i hc
-          simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hc
-          obtain ⟨⟨⟨rfl, hd⟩, hr⟩, hl⟩ := hc
+          simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', Bool.or_eq_true, Option.isNone_iff_eq_none] at hc
+          obtain ⟨⟨⟨⟨rfl, hd⟩, hc'⟩, hr⟩, hch⟩ := hc
           simp only [Except.ok.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, -, -⟩ := h
-          exact Win.materialize hd hr hl
+          exact Win.materialize hd hc' hr hch
         · simp at h
       | _ => simp [Cx.win] at h
     · simp [Cx.win] at h
@@ -520,11 +522,12 @@ theorem win_enumAssertVariantRef_spec {cx : Cx} {fresh : Nat → Prop} {E : Stri
           · rename_i vss hvs
             split at h
             · rename_i hc
-              simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
-              obtain ⟨⟨⟨⟨rfl, hV⟩, hl⟩, hd⟩, hr⟩ := hc
+              simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, Bool.or_eq_true,
+                Option.isNone_iff_eq_none] at hc
+              obtain ⟨⟨⟨⟨⟨rfl, hV⟩, hl⟩, hd⟩, hr⟩, hch⟩ := hc
               simp only [Except.ok.injEq, Prod.mk.injEq] at h
               obtain ⟨rfl, -, -⟩ := h
-              exact Win.enumAssertVariantRef hvs hV hl hd hr
+              exact Win.enumAssertVariantRef hvs hV hl hd hr hch
             · simp at h
           · simp at h
         | _ => simp [Cx.win] at h
