@@ -81,6 +81,10 @@ theorem bindVals_relOn {structs : List (String × List Ty)} {P : Nat → Prop} {
 def St.erased (S : St) (x : Nat) : Prop :=
   (S.org.lookup x).isSome = true ∨ (S.sub.lookup x).isSome = true ∨ (S.agg.lookup x).isSome = true
 
+/-- An id the walk may take as a key: an id of the input, defined by a statement of the function. -/
+def DstOk (fx : Fx) (d : Nat) : Prop :=
+  fx.fresh d = false ∧ ∃ blk ∈ fx.f.blocks, ∃ s ∈ blk.body, ∃ d' ∈ s.dsts, d'.1 = d
+
 structure Final (fx : Fx) (S : St) : Prop where
   ownedFresh : ∀ x ∈ S.ids, fx.fresh x = true
   keysFresh : ∀ x, S.erased x → fx.fresh x = false
@@ -98,6 +102,7 @@ structure Final (fx : Fx) (S : St) : Prop where
   paramsFresh : ∀ p ∈ fx.refParams, fx.fresh p = false
   orgData : ∀ x o, S.org.lookup x = some o → Ty.constData fx.cx.structs sizeFuel o.ty = true
   rootOk : ∀ x o, S.org.lookup x = some o → ∀ p, o.root = .param p → p ∈ fx.refParams
+  keysStmt : ∀ x, S.erased x → x ∉ fx.refParams → ∃ blk ∈ fx.f.blocks, ∃ s ∈ blk.body, ∃ d ∈ s.dsts, d.1 = x
   aggData : ∀ x ty o, S.agg.lookup x = some (ty, o) → Ty.constData fx.cx.structs sizeFuel ty = true
 
 theorem LinInv.of_agree {c' : H.Ctx} {params : List Nat} {e e₁ : HEnv} {lin : List (Nat × Lin)}

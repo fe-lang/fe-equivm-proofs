@@ -119,7 +119,7 @@ def BodyStep (fx : Fx) (c' c : H.Ctx) (I : ExecutionEnv) (C' : CallRel (HLang c'
     (e : HEnv) (σ : H.State) (s : HStmt) (ρ : InjW) (bo₁ : List HStmt) (o' : BOut H.Val H.State H.Outcome) : Prop :=
   (∃ x, (HLang c I).Excuse x ∧ ∀ rest, ExecBodyO (HLang c I) C e (s :: rest) σ (.halt x)) ∨
   (∃ x, (∀ rest, ExecBodyO (HLang c I) C e (s :: rest) σ (.halt x)) ∧ o' = .halt x) ∨
-  ∃ (e₁ e'₂ : HEnv) (σ₁ σ'₂ : H.State) (ρ' : InjW), InjW.le ρ ρ' ∧
+  ∃ (e₁ e'₂ : HEnv) (σ₁ σ'₂ : H.State) (ρ' : InjW), InjW.le ρ ρ' ∧ (∃ vs, H.bindVals c.structs e s.dsts vs = some e₁) ∧
     (∀ rest o, ExecBodyO (HLang c I) C e₁ rest σ₁ o → ExecBodyO (HLang c I) C e (s :: rest) σ o) ∧
     Inv fx c' c S st ρ' e'₂ e₁ σ'₂ σ₁ ∧ ExecBodyO (HLang c' I) C' e'₂ bo₁ σ'₂ o'
 
@@ -129,7 +129,7 @@ theorem StepOut.toBodyStep {fx : Fx} {c' c : H.Ctx} {I : ExecutionEnv} {C' : Cal
   rcases h with ⟨x, hx, hs⟩ | ⟨x, hs, rfl⟩ | ⟨vals, σ₁, e₁, e'₂, ρ', σ'₂, hs, hb, hle, hinv, hr⟩
   · exact .inl ⟨x, hx, fun rest => .halt hs⟩
   · exact .inr (.inl ⟨x, fun rest => .halt hs, rfl⟩)
-  · exact .inr (.inr ⟨e₁, e'₂, σ₁, σ'₂, ρ', hle, fun rest o ho => .step hs hb ho, hinv, hr⟩)
+  · exact .inr (.inr ⟨e₁, e'₂, σ₁, σ'₂, ρ', hle, ⟨vals, hb⟩, fun rest o ho => .step hs hb ho, hinv, hr⟩)
 
 section call
 
@@ -214,7 +214,7 @@ theorem call_sim {g : String} {args args' : List Operand} {ps : List Ty} {ds : L
         obtain ⟨e₁, hb1, -⟩ := bindVals_relOn (structs := S'.ctx.structs) (P := fun _ => False) (ρ := ρ₁.inj) (e' := e') (e := e)
           (fun _ _ _ h => h.elim) hv hb'
         rw [hstruct] at hb1
-        exact .inr (.inr ⟨e₁, e'₁, σ₁, σ'₁, ρ₁, hle,
+        exact .inr (.inr ⟨e₁, e'₁, σ₁, σ'₁, ρ₁, hle, ⟨rs₀, hb1⟩,
           fun rest o ho => ConvTests.execBodyO_call.mpr ⟨vs, hmap, .inl ⟨rs₀, σ₁, e₁, hCo, hb1, ho⟩⟩,
           hinv.bind_both hok.final (fun k hk => hok.linKeys hk) hstruct hle hst hv hb' hb1 hds, hr'⟩)
   · obtain ⟨o, hCo, hkref⟩ := hCK ρ ⟨vs', σ', vs, σ⟩ (.halt x) hpre hc'

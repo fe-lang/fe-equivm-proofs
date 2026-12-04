@@ -198,7 +198,7 @@ theorem keep_sim {ρ : InjW} {e' e : HEnv} {σ' σ : H.State} {s : HStmt} {bo₁
     have hs2 : HStep c I (vEnv st.subOp e' s.inst.ops) σ' s (.ok vals' σ'₁) := hstep_ctx_eq hstruct hnc hsym hs1
     obtain ⟨r, hr, hsres⟩ := hstep_relW (env := fun _ _ _ => True) hinv.rel hrel hs2
     cases r with
-    | halt x => simp [Rel.sres] at hsres
+    | halt x => exact .inl ⟨x, hsres, hr⟩
     | ok vals σ₁ =>
       obtain ⟨ρ', hle, hv, hst⟩ := hsres
       obtain ⟨e₁, hb1, -⟩ := bindVals_relOn (structs := c'.structs) (P := fun _ => False) (ρ := ρ'.inj) (e' := e') (e := e)

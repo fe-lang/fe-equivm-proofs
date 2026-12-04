@@ -631,6 +631,11 @@ def checkEnds (st : St) : List (HBlock × HBlock) → Except String Unit
   | [] => pure ()
   | (b, b') :: rest => do
     unless b.phis.all (fun φ => !(hasRef φ.ty)) do throw "a constref phi"
+    match b.phis.findSome? (fun φ => φ.incoming.findSome? fun q => match q.1 with
+        | .var x => if (st.org.lookup x).isSome || (st.agg.lookup x).isSome then some x else none
+        | .imm .. => none) with
+    | some x => throw s!"block{b.id}: a phi reads v{x}, a constref or an aggregate load the pass removed"
+    | none => pure ()
     unless decide (b'.phis = b.phis.map (mapPhi st.subOp)) do throw s!"block{b.id}: phis differ"
     match b.term.ops.find? (fun o => match o with
         | .var x => (st.org.lookup x).isSome || (st.agg.lookup x).isSome
@@ -644,6 +649,17 @@ def checkEnds (st : St) : List (HBlock × HBlock) → Except String Unit
 def outputBinds (f' : HFunc) (x : Nat) : Bool :=
   f'.blocks.any fun b => b.phis.any (·.dst == x) || b.body.any fun s => s.dsts.any (·.1 == x)
 
+/-- The reference parameters of a function, with their origins. -/
+def org0Of (f : HFunc) : List (Nat × COrigin) :=
+  f.params.filterMap fun (p, T) =>
+    match T with
+    | .constRef t => some (p, (⟨.param p, t, [], 0, [], .ok ⟨none, 0, [(p, 1)]⟩⟩ : COrigin))
+    | _ => none
+
+/-- What the walk of a function reads: an id is the output's own when the input does not have it. -/
+def fxOf (cx : Cx) (f : HFunc) : Fx :=
+  { cx, f, fresh := fun x => !f.ids.contains x, decls := f.decls, refParams := (org0Of f).map (·.1) }
+
 /-- A function of the input that the pass changed, against its output: the signature (`constref` parameters are `i256`), each
     block's statements against its windows, the phis and terminators with the loads renamed, and the values the windows introduce
     read only where the window reads them. -/
@@ -656,12 +672,8 @@ def checkFunc (cx : Cx) (f f' : HFunc) : Except String Unit := do
   unless f.blocks.length == f'.blocks.length do throw "the blocks differ"
   unless f.params.all (fun (_, T) => match T with | .constRef t => Ty.constData cx.structs sizeFuel t | _ => true) do
     throw "a parameter that is a reference to a type that is no constant data"
-  let inIds := f.ids
-  let org0 := f.params.filterMap fun (p, T) =>
-    match T with
-    | .constRef t => some (p, (⟨.param p, t, [], 0, [], .ok ⟨none, 0, [(p, 1)]⟩⟩ : COrigin))
-    | _ => none
-  let fx : Fx := { cx, f, fresh := fun x => !inIds.contains x, decls := f.decls, refParams := org0.map (·.1) }
+  let org0 := org0Of f
+  let fx := fxOf cx f
   unless (f.blocks.zip f'.blocks).all (fun (b, b') => b.id == b'.id) do throw "block ids differ"
   let T := Steps.domTree f.skel
   let pairs := f.blocks.zip f'.blocks
