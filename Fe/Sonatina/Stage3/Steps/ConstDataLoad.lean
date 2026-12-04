@@ -113,8 +113,6 @@ theorem constData_int {structs : List (String × List Ty)} {bits : Nat} (h : wid
     Ty.constData structs sizeFuel (.int bits) = true := by
   simp [Ty.constData, List.contains_iff_mem.mp h]
 
-theorem wrap_lt_pow (bits : Nat) (n : Int) : wrap bits n < 2 ^ bits := AdceH.wrap_lt bits n
-
 theorem bits_le_256 {bits : Nat} (h : widths.contains bits = true) : bits ≤ 256 := by
   have := List.contains_iff_mem.mp h
   simp [widths] at this
@@ -320,6 +318,203 @@ theorem stepLoadAgg_spec {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COrigi
           simp only [hl, hm, Functor.map, Except.map, Except.ok.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, rfl⟩ := h
           exact .build hc.1 hnk (by simpa using hso) hl hm
+
+/-- The value of an initializer holds no pointer: it is related to itself at every world. -/
+theorem valsRel_of_mapM {ρ : Inj} {α : Type} (g : α → Option H.Val) (hg : ∀ a v, g a = some v → ValRel ρ v v) :
+    ∀ (l : List α) (vs : List H.Val), l.mapM g = some vs → ValsRel ρ vs vs
+  | [], vs, h => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h
+    exact .nil
+  | a :: l, vs, h => by
+    simp only [List.mapM_cons] at h
+    cases hga : g a with
+    | none => simp [hga] at h
+    | some v =>
+      cases hl : l.mapM g with
+      | none => simp [hga, hl] at h
+      | some vs' =>
+        simp [hga, hl] at h
+        subst h
+        exact .cons (hg a v hga) (valsRel_of_mapM g hg l vs' hl)
+
+theorem ginitToVal_valRel (structs : List (String × List Ty)) (ρ : Inj) :
+    ∀ (f : Nat) (ty : Ty) (init : GInit) (v : H.Val), ginitToVal structs f ty init = some v → ValRel ρ v v := by
+  intro f
+  induction f with
+  | zero =>
+    intro ty init v h
+    cases ty with
+    | int bits =>
+      cases init with
+      | int n =>
+        simp only [ginitToVal] at h
+        split at h
+        · simp only [Option.some.injEq] at h
+          subst h
+          exact .int
+        · cases h
+      | array _ => simp [ginitToVal] at h
+      | struct _ => simp [ginitToVal] at h
+    | _ => cases init <;> simp [ginitToVal] at h
+  | succ f ih =>
+    intro ty init v h
+    cases ty with
+    | int bits =>
+      cases init with
+      | int n =>
+        simp only [ginitToVal] at h
+        split at h
+        · simp only [Option.some.injEq] at h
+          subst h
+          exact .int
+        · cases h
+      | array _ => simp [ginitToVal] at h
+      | struct _ => simp [ginitToVal] at h
+    | array e len =>
+      cases init with
+      | array items =>
+        simp only [ginitToVal] at h
+        split at h
+        · simp only [Functor.map, Option.map_eq_some_iff] at h
+          obtain ⟨vs, hvs, rfl⟩ := h
+          exact .agg (valsRel_of_mapM _ (fun a w hw => ih e a w hw) items vs hvs)
+        · cases h
+      | int _ => simp [ginitToVal] at h
+      | struct _ => simp [ginitToVal] at h
+    | struct name =>
+      cases init with
+      | struct fields =>
+        simp only [ginitToVal] at h
+        cases hs : structs.lookup name with
+        | none => simp [hs] at h
+        | some tys =>
+          rw [hs] at h
+          change (if (tys.length == fields.length) = true then _ else none) = some v at h
+          split at h
+          · simp only [Functor.map, Option.map_eq_some_iff] at h
+            obtain ⟨vs, hvs, rfl⟩ := h
+            exact .agg (valsRel_of_mapM _ (fun a w hw => ih a.1 a.2 w hw) (tys.zip fields) vs hvs)
+          · cases h
+      | int _ => simp [ginitToVal] at h
+      | array _ => simp [ginitToVal] at h
+    | _ => cases init <;> simp [ginitToVal] at h
+
+/-- What the input's `const.load` of the reference at an origin finds: the path leaves its array (`ub`), or a leaf that converts.
+    A global's initializer is read from the checker's table where the origin is static, from the reference's relation to the
+    output's address where it is a parameter's. -/
+theorem defer_load {x : Nat} {ty : Ty} {o : COrigin} {e' : HEnv} {g : String} {P : List Nat}
+    (hok : WalkOk fx S st) (hsg : SecGood S'.ctx c fx.cx) (hS : S.org.lookup x = some o)
+    (hdef : (∃ linit, staticLeaf fx ty o = some linit) ∨ ∃ q, o.root = .param q)
+    (hroot : ∀ g0, o.root = .global g0 → o.dyn = [] → g = g0 ∧ P = o.path)
+    (hrel : ∀ l, o.exp = .ok l → ConstRel S'.ctx c ty g P (l.val S'.ctx e')) :
+    (∃ gl, c.global? g = some gl ∧ evalConstPath c.structs gl.ty gl.init P = .oob) ∨
+      ∃ gl init v₀, c.global? g = some gl ∧ evalConstPath c.structs gl.ty gl.init P = .ok ty init ∧
+        ginitToVal c.structs sizeFuel ty init = some v₀ := by
+  rcases hdef with ⟨linit, hl⟩ | ⟨q, hq⟩
+  · obtain ⟨g0, gl, hr, hdyn, hfind, hpath, hconv⟩ := staticLeaf_spec hl
+    obtain ⟨rfl, rfl⟩ := hroot g0 hr hdyn
+    have hgl : c.global? g = some gl := by rw [H.Ctx.global?, ← hsg.cxGlobals]; exact hfind
+    obtain ⟨v₀, hv₀⟩ := Option.isSome_iff_exists.mp hconv
+    rw [hsg.cxStructs] at hpath hv₀
+    exact .inr ⟨gl, linit, v₀, hgl, hpath, hv₀⟩
+  · obtain ⟨st₀, hexpo⟩ := hok.final.expOf x o hS
+    have hdyn := hok.final.noDyn x o hS
+    have hexp : o.exp = .ok ⟨none, 32 * o.off, [(q, 1)]⟩ := by
+      rw [hexpo, hdyn, hq]
+      simp only [expLin, expDyn]
+      rfl
+    obtain ⟨-, gl, hgl, hres⟩ := hrel _ hexp
+    cases hpath : evalConstPath c.structs gl.ty gl.init P with
+    | oob => exact .inl ⟨gl, hgl, hpath⟩
+    | invalid => rw [hpath] at hres; exact hres.elim
+    | ok ty' init' =>
+      rw [hpath] at hres
+      obtain ⟨hty', blob, hblob, off, N, rel, bs, leaf, hsym, hoff, hbs, hsz, hleaf, -⟩ := hres
+      subst hty'
+      obtain ⟨v₀, hv₀⟩ := Option.isSome_iff_exists.mp (ginitToVal_of_encode _ _ _ _ _ hleaf)
+      exact .inr ⟨gl, init', v₀, hgl, hpath, hv₀⟩
+
+/-- A deferred aggregate load: the input loads the constant (or is `ub`); the output has no statement, and the walk records the
+    load as a deferred aggregate at its reference's origin. -/
+theorem aggDefer_sim {x d : Nat} {ty : Ty} {o : COrigin} {ρ : InjW} {e' e : HEnv} {σ' σ : H.State} {bo : List HStmt}
+    {o' : BOut H.Val H.State H.Outcome} (hinv : Inv fx S'.ctx c S st' ρ e' e σ' σ) (hok : WalkOk fx S st')
+    (hsg : SecGood S'.ctx c fx.cx) (hd : st'.agg.lookup d = some (ty, o)) (hox : st'.org.lookup x = some o)
+    (hoty : o.ty = ty) (hdef : (∃ linit, staticLeaf fx ty o = some linit) ∨ ∃ q, o.root = .param q)
+    (hv : ∃ v, e[x]? = some v) (h : ExecBodyO (HLang S'.ctx I) C' e' bo σ' o') :
+    StepOut fx S'.ctx c I C' S st' e σ ⟨[(d, ty)], .constLoad ty (.var x)⟩ ρ bo o' := by
+  have hS := hok.orgExt x o hox
+  have hSd := hok.aggExt d (ty, o) hd
+  obtain ⟨v, hxv⟩ := hv
+  obtain ⟨g, P, hvv, hroot, hrel⟩ := hinv.org x o hS v hxv
+  rw [hoty] at hvv hrel
+  subst hvv
+  have hcd : Ty.constData c.structs sizeFuel ty = true := by
+    have := hok.final.orgData x o hS
+    rwa [hsg.cxStructs, hoty] at this
+  rcases defer_load (hok := hok) hsg hS hdef hroot hrel with ⟨gl, hgl, hpath⟩ | ⟨gl, init, v₀, hgl, hpath, hv₀⟩
+  · exact .inl ⟨.ub, Or.inl rfl, .ub (stepInst_constLoad_oob hxv hcd hgl hpath)⟩
+  · have hstep := stepInst_constLoad_ok (I := I) (σ := σ) hxv hcd hgl hpath hv₀
+    refine .inr (.inr ⟨[v₀], σ, e.insert d v₀, e', ρ, σ', .ok hstep, ?_, InjW.le_refl ρ, ?_, h⟩)
+    · exact bindVals_single_fitsIn (ginitToVal_fitsIn _ _ _ _ _ hv₀)
+    · refine hinv.insert_in hok.final (.inr (.inr (by simp [hSd]))) (fun o₁ ho₁ => ?_) (fun ty₁ o₁ ho₁ => ?_)
+        (fun op hop => ?_)
+      · have := (hok.final.disjOrg d (by simp [ho₁])).2
+        simp [hSd] at this
+      · rw [hSd] at ho₁
+        cases ho₁
+        exact ⟨g, P, init, hroot, hrel, ⟨gl, hgl, hpath⟩, hv₀⟩
+      · have := hok.final.disjSub d (by simp [hop])
+        simp [hSd] at this
+
+/-- An aggregate load rebuilt by the output's `agg.make` tree (`A2a`): the input loads the constant; the output builds it. -/
+theorem aggBuild_sim {x d : Nat} {ty : Ty} {o : COrigin} {linit : GInit} {r : Operand} {st1 : St} {bo bo1 : List HStmt}
+    {ρ : InjW} {e' e : HEnv} {σ' σ : H.State} {o' : BOut H.Val H.State H.Outcome}
+    (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hok : WalkOk fx S st) (hokn : WalkOk fx S { st1 with sub := (d, r) :: st1.sub })
+    (hsg : SecGood S'.ctx c fx.cx) (hox : st.org.lookup x = some o) (hoty : o.ty = ty)
+    (hleaf : staticLeaf fx ty o = some linit) (hm : matchAgg fx d sizeFuel ty linit st bo = .ok (r, st1, bo1))
+    (hv : ∃ v, e[x]? = some v) (h : ExecBodyO (HLang S'.ctx I) C' e' bo σ' o') :
+    StepOut fx S'.ctx c I C' S { st1 with sub := (d, r) :: st1.sub } e σ ⟨[(d, ty)], .constLoad ty (.var x)⟩ ρ bo1 o' := by
+  have hS := hok.orgExt x o hox
+  obtain ⟨v, hxv⟩ := hv
+  obtain ⟨g, P, hvv, hroot, hrel⟩ := hinv.org x o hS v hxv
+  rw [hoty] at hvv hrel
+  subst hvv
+  have hcd : Ty.constData c.structs sizeFuel ty = true := by
+    have := hok.final.orgData x o hS
+    rwa [hsg.cxStructs, hoty] at this
+  rcases defer_load (hok := hok) hsg hS (.inl ⟨linit, hleaf⟩) hroot hrel with
+    ⟨gl, hgl, hpath⟩ | ⟨gl, init, v₀, hgl, hpath, hv₀⟩
+  · exact .inl ⟨.ub, Or.inl rfl, .ub (stepInst_constLoad_oob hxv hcd hgl hpath)⟩
+  · obtain ⟨g0, gl0, hr0, hdyn, hfind, hpath0, hconv⟩ := staticLeaf_spec hleaf
+    obtain ⟨rfl, rfl⟩ := hroot g0 hr0 hdyn
+    have hgl0 : c.global? g = some gl0 := by rw [H.Ctx.global?, ← hsg.cxGlobals]; exact hfind
+    rw [hgl] at hgl0
+    obtain rfl := Option.some.inj hgl0
+    rw [hsg.cxStructs] at hpath0
+    rw [hpath0] at hpath
+    cases hpath
+    have hv₀' : ginitToVal fx.cx.structs sizeFuel ty linit = some v₀ := by rw [hsg.cxStructs]; exact hv₀
+    have hstep := stepInst_constLoad_ok (I := I) (σ := σ) hxv hcd hgl hpath0 hv₀
+    obtain ⟨e₁, O, hrun, hev, hown, hnin, hag, hfr, hst1, hrr⟩ :=
+      matchAgg_run (c' := S'.ctx) (I := I) (C' := C') sizeFuel ty linit st bo r st1 bo1 v₀ e' σ' o' hm hv₀' h
+    refine .inr (.inr ⟨[v₀], σ, e.insert d v₀, e₁, ρ, σ', .ok hstep, bindVals_single_fitsIn (ginitToVal_fitsIn _ _ _ _ _ hv₀),
+      InjW.le_refl ρ, ?_, hrun⟩)
+    have hlin : st1.lin = st.lin := by rw [hst1]
+    refine (Inv.sub_window (N := O) (key := d) (r := r) hinv hok.final hfr (fun y hy => ?_) hag
+      (hokn.subExt d r (by simp [List.lookup])) (fun v' hv' => ?_) (InjW.le_refl ρ) hinv.rel ?_).lin_eq hlin
+    · refine hokn.ownedExt (y, d) ?_
+      show (y, d) ∈ st1.owned
+      rw [hown]
+      exact List.mem_append_left _ (List.mem_map.mpr ⟨y, hy, rfl⟩)
+    · rw [hev] at hv'
+      cases hv'
+      exact ginitToVal_valRel _ _ _ _ _ _ hv₀
+    · refine LinInv.of_agree hinv.lin (fun k hk => hag k fun hkO => ?_) (fun q hq => hag q fun hqO => ?_)
+      · exact hnin k hkO (by simpa [St.ids] using hok.linOwned k hk)
+      · have := hok.final.paramsFresh q hq
+        rw [hfr q hqO] at this
+        cases this
 
 end scalar
 

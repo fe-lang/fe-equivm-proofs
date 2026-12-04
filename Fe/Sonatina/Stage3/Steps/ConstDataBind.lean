@@ -96,6 +96,8 @@ structure Final (fx : Fx) (S : St) : Prop where
   subTagged : ∀ k y, S.sub.lookup k = some (.var y) → (y, k) ∈ S.owned
   ownedND : (S.owned.map (·.1)).Nodup
   paramsFresh : ∀ p ∈ fx.refParams, fx.fresh p = false
+  orgData : ∀ x o, S.org.lookup x = some o → Ty.constData fx.cx.structs sizeFuel o.ty = true
+  aggData : ∀ x ty o, S.agg.lookup x = some (ty, o) → Ty.constData fx.cx.structs sizeFuel ty = true
 
 theorem LinInv.of_agree {c' : H.Ctx} {params : List Nat} {e e₁ : HEnv} {lin : List (Nat × Lin)}
     (hi : LinInv c' params e lin) (hk : ∀ k, (lin.lookup k).isSome = true → e₁[k]? = e[k]?)
