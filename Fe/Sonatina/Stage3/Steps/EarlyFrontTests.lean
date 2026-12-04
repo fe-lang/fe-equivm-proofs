@@ -261,7 +261,8 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
     -- the pass is refused by its checker, alone: a verdict, not a reader error
     match (Early.Front.verdicts f hF)[0]? with
     | some (some ("constref_specialize", "runtime", r)) =>
-      unless (r.splitOn s!"added: {cloneName}: no checker for added functions yet").length > 1 do fail s!"added: the reason `{r}`"
+      unless (r.splitOn s!"{cloneName}: not the clone of contract_runtime_root_FeConstant").length > 1 do
+        fail s!"added: the reason `{r}`"
     | w => fail s!"added in constref_specialize: the verdict {repr w}"
   -- a function the pass adds that is no clone's name: unread, with the name; any other pass that adds one: unread
   match read (withAddedAt 0 "other") with

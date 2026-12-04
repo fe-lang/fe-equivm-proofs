@@ -15,7 +15,7 @@ is the theorem for this boundary.
 
 | places | pass | step | checker today |
 |---|---|---|---|
-| 0 to 5 | the constref group (`Group.constrefPasses`: `constref_specialize`, `dead_arg_elim`, `prune_funcs`, `sccp`, `cfg_cleanup`, `prune_funcs`) | one `Group.Step` per pass | a checker per step kind (`Group.lean`): `AdceNorm` for the `sccp` pass's `adce`, `Merge` for its `cfg_cleanup`, `Prune` for the `prune_funcs`, none for the others |
+| 0 to 5 | the constref group (`Group.constrefPasses`: `constref_specialize`, `dead_arg_elim`, `prune_funcs`, `sccp`, `cfg_cleanup`, `prune_funcs`) | one `Group.Step` per pass | a checker per step kind (`Group.lean`): `AdceNorm` for the `sccp` pass's `adce`, `Merge` for its `cfg_cleanup`, `Prune` for the `prune_funcs`, `ConstRef` for `constref_specialize`, `SigOpt` for `dead_arg_elim` |
 | 6 | `const_data` | `DChanged` (adds globals: the declarations before lack them) | empty |
 | 7 | `object_combine` | `Pre.Changed` | empty |
 | 8 | `obj_out_param` | `Pre.Changed` | empty |
@@ -28,8 +28,8 @@ The constref group runs at `-O1` and `-Os` only (`constref_specialize` clones a 
 only if it did): at `-O0` all six have no step, so for them the empty check is the whole check.  Each pass of the group is
 a plug-in point (`Group.lean`).  At `-O0` the passes of places 7, 8, 10 and 11 never have a step; `const_data` (43
 sidecars), `obj_byval_abi` (49) and `obj_lower` (284) have steps.  Each is a `Slot`: a step the reader could not make an
-object of (a text H cannot read: `enum.*`, `const.*` today; a pass that adds or drops a function (`constref_specialize`
-adds the clone), or changes declarations where its step type has none) is `Slot.unread reason` and every check refuses
+object of (a text H cannot read: `enum.*`, `const.*` today; a pass that adds a function but the clones of `constref_specialize`
+(`Group.Changed.added`), drops one, or changes declarations where its step type has none) is `Slot.unread reason` and every check refuses
 it.  `checkWith g c2 … c8` is `check` for any group checkers `g` and any seven checkers of the other passes.
 
 **`obj_lower`.**  `ObjLower` has `checkUpdate h' init runtime` (the object after the pass and the functions it lists as
