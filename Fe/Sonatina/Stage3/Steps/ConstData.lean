@@ -488,23 +488,6 @@ def staticLeaf (fx : Fx) (ty : Ty) (o : COrigin) : Option GInit :=
     else none
   | .param _ => none
 
-/-- An aggregate `const.load`: erased where its every use is an `obj.store` (the store carries the window), else rebuilt by `agg.make`. -/
-def stepLoadAgg (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : List HStmt) :
-    Except String (St × List HStmt) := do
-  let leaf := staticLeaf fx ty o
-  if o.ty != ty || !st.newKey d then throw "an aggregate load of a type other than the reference's"
-  else if storeOnly fx.f d then
-    if (match o.root with | .global _ => o.dyn.isEmpty | .param _ => true) &&
-        (leaf.isSome || (match o.root with | .param _ => true | _ => false)) then
-      pure ({ st with agg := (d, (ty, o)) :: st.agg, loc := if o.dyn.isEmpty then st.loc else d :: st.loc }, bo)
-    else throw "a deferred aggregate load that reads nothing static"
-  else
-    match leaf with
-    | some linit =>
-      let (r, st', bo') ← matchAgg fx d sizeFuel ty linit st bo
-      pure ({ st' with sub := (d, r) :: st'.sub }, bo')
-    | none => throw s!"unmatched aggregate const.load v{d}"
-
 /-- The deferred aggregate reads only zeros: a global of the input, at a static path, whose initializer there is all zero. -/
 def zeroLeaf (fx : Fx) (o : COrigin) : Bool :=
   match o.root with
@@ -516,6 +499,60 @@ def zeroLeaf (fx : Fx) (o : COrigin) : Bool :=
          | _ => false
        | none => false)
   | .param _ => false
+
+/-- The by-value load of an aggregate that is no `obj.store`'s (`A2b`): `a = obj.alloc T; p = obj.materialize.stack a`, then the constant
+    is copied from the code into the object, zeros by `evm_code_size; evm_code_copy p z n` (`z` the code's size) or the bytes at the
+    reference's address by `evm_code_copy p addr n`, and `obj.load T a` is the value.  `a` and `p` are read by the window only. -/
+def stepLoadAlloc (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : List HStmt) :
+    Except String (St × List HStmt) :=
+  match words fx.cx.structs sizeFuel ty with
+  | none => throw "an aggregate with no words"
+  | some w =>
+    match bo with
+    | ⟨[(a, .objRef ty1)], .objAlloc ty2⟩ :: ⟨[(p, .ptr ty3)], .objMaterializeStack ty4 (.var a1)⟩ :: rest =>
+      let head := w != 0 && ty1 == ty && ty2 == ty && ty3 == ty && ty4 == ty && a1 == a && fx.fresh a && fx.fresh p
+      match rest with
+      | ⟨[(z, .int 256)], .base (.evm .codeSize [])⟩ :: ⟨[], .base (.evm .codeCopy [.var p', .var z', .imm 256 n'])⟩ ::
+          ⟨[(d', ty5)], .objLoad ty6 (.var a2)⟩ :: rest2 =>
+        match st.claim d [a, p, z, d'] with
+        | some st1 =>
+          if head && p' == p && z' == z && n' == 32 * w && ty5 == ty && ty6 == ty && a2 == a && fx.fresh z && fx.fresh d' &&
+              fx.cx.allowZeroFill && (staticLeaf fx ty o).any GInit.isZero then
+            pure ({ st1 with sub := (d, .var d') :: st1.sub, scratch := (a, 2) :: (p, 1) :: (z, 1) :: st1.scratch }, rest2)
+          else throw s!"unmatched by-value aggregate const.load v{d}"
+        | none => throw s!"unmatched by-value aggregate const.load v{d}"
+      | ⟨[], .base (.evm .codeCopy [.var p', addr, .imm 256 n'])⟩ :: ⟨[(d', ty5)], .objLoad ty6 (.var a2)⟩ :: rest2 =>
+        match o.exp, st.claim d [a, p, d'] with
+        | .ok exp, some st1 =>
+          if head && p' == p && n' == 32 * w && ty5 == ty && ty6 == ty && a2 == a && fx.fresh d' && decide (linOf st.lin addr = exp) &&
+              addOperand fx.refParams st.lin addr then
+            pure ({ st1 with sub := (d, .var d') :: st1.sub, scratch := (a, 2) :: (p, 1) :: st1.scratch }, rest2)
+          else throw s!"unmatched by-value aggregate const.load v{d}"
+        | .error e, _ => throw e
+        | _, none => throw s!"unmatched by-value aggregate const.load v{d}"
+      | _ => throw s!"unmatched by-value aggregate const.load v{d}"
+    | _ => throw s!"unmatched by-value aggregate const.load v{d}"
+
+/-- An aggregate `const.load`: erased where its every use is an `obj.store` (the store carries the window), else rebuilt by `agg.make`
+    or by copying the constant into an object (`stepLoadAlloc`). -/
+def stepLoadAgg (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : List HStmt) :
+    Except String (St × List HStmt) := do
+  let leaf := staticLeaf fx ty o
+  if o.ty != ty || !st.newKey d then throw "an aggregate load of a type other than the reference's"
+  else if storeOnly fx.f d then
+    if (match o.root with | .global _ => o.dyn.isEmpty | .param _ => true) &&
+        (leaf.isSome || (match o.root with | .param _ => true | _ => false)) then
+      pure ({ st with agg := (d, (ty, o)) :: st.agg, loc := if o.dyn.isEmpty then st.loc else d :: st.loc }, bo)
+    else throw "a deferred aggregate load that reads nothing static"
+  else
+    match bo with
+    | ⟨_, .objAlloc _⟩ :: _ => stepLoadAlloc fx st d ty o bo
+    | _ =>
+      match leaf with
+      | some linit =>
+        let (r, st', bo') ← matchAgg fx d sizeFuel ty linit st bo
+        pure ({ st' with sub := (d, r) :: st'.sub }, bo')
+      | none => throw s!"unmatched aggregate const.load v{d}"
 
 /-- The writes of the elements of an array one after the other, from the index `i`: for each one `v = obj.index [e; len] base i` (a fresh
     id the walk takes) and then what `m` matches of the element's own write at `v`. -/

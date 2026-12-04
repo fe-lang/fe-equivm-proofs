@@ -6,7 +6,7 @@ import Fe.Sonatina.H.Tests
 # Tests of the `const_data` checker (`s3/constdata`, tier 1)
 
 `ConstData.whySec` on hand-written sections (one for each window the pass writes), each with a rejected mutant for each condition,
-and on the real `const_data` steps of the corpus fixtures (`Blake2F`, `Probe`: accepted; `Lottery`: refused for a missing tier).
+and on the real `const_data` steps of the corpus fixtures (`Blake2F`, `Probe`, `Lottery`: accepted, each with a changed blob refused).
 Review 84's and 92's counterexamples are among the mutants: the zero-sized aggregate and the zero fill on an `init` section, an
 undeclared `$` symbol read by the input, a non-`$` added global, the scratch of a window read elsewhere, a deferred load that reads
 nothing static.  (The affine lookup of tier 2 and its provenance rule, review 92's C1, are not here.)
@@ -837,6 +837,187 @@ func private %f() -> i256 {
 #guard rejects false "the output lacks an agg.make of the constant" cDecls [7, 9] vPre
   (replaceOnce vPost "v10.@S = agg.make @S 7.i256 9.i256;" "v10.i256 = add 7.i256 9.i256;")
 
+/-! ## An aggregate used by value, copied into an object (`A2b`)
+
+A load that is returned (not only stored) is written as `v5 = obj.alloc T; v6 = obj.materialize.stack v5`, the copy from the code into the
+object (`evm_code_size; evm_code_copy` for zeros, `evm_code_copy` at the reference's address) and `v9 = obj.load v5`.  The ids `v5`, `v6`
+(and the code size `v7` of a zero fill) are the window's: read by it and by nothing else. -/
+
+def zlPre : String := "
+func private %f() -> @S {
+    block0:
+        v1.constref<@S> = const.ref $z;
+        v2.@S = const.load v1;
+        return v2;
+}
+"
+
+def zlPost : String := "
+func private %f() -> @S {
+    block0:
+        v5.objref<@S> = obj.alloc @S;
+        v6.*@S = obj.materialize.stack v5;
+        v7.i256 = evm_code_size;
+        evm_code_copy v6 v7 64.i256;
+        v9.@S = obj.load v5;
+        return v9;
+}
+"
+
+#guard accepts true zDecls [0, 0] zlPre zlPost
+-- review 92's `CodeFits`: no zero fill in a section whose code may be as long as the arguments make it
+#guard rejects false "unmatched by-value aggregate const.load" zDecls [0, 0] zlPre zlPost
+-- a fill shorter than the type, a global with a non-zero leaf, a code offset that is not the code's size
+#guard rejects true "unmatched by-value aggregate const.load" zDecls [0, 0] zlPre (replaceOnce zlPost "64.i256" "32.i256")
+#guard rejects true "unmatched by-value aggregate const.load" (aTypes ++ ["global private const @S $z = {0, 7};"]) [0, 7] zlPre zlPost
+#guard rejects true "unmatched by-value aggregate const.load" zDecls [0, 0] zlPre
+  (replaceOnce zlPost "evm_code_copy v6 v7 64.i256" "evm_code_copy v6 64.i256 64.i256")
+-- the object is allocated and loaded at another type (one of the same size), the load reads another object, the copy writes another
+#guard rejects true "unmatched by-value aggregate const.load" ("type @T = {i256, i256};" :: zDecls) [0, 0] zlPre
+  (replaceOnce (replaceOnce (replaceOnce zlPost "objref<@S>" "objref<@T>") "*@S" "*@T") "v9.@S" "v9.@T")
+#guard rejects true "unmatched by-value aggregate const.load" zDecls [0, 0] zlPre
+  (replaceOnce zlPost "v9.@S = obj.load v5;" "v8.objref<@S> = obj.alloc @S;\n        v9.@S = obj.load v8;")
+#guard rejects true "unmatched by-value aggregate const.load" zDecls [0, 0] zlPre
+  (replaceOnce zlPost "v6.*@S = obj.materialize.stack v5;" "v4.objref<@S> = obj.alloc @S;\n        v6.*@S = obj.materialize.stack v4;")
+-- the result is not what the terminator returns
+#guard rejects true "the terminator differs" zDecls [0, 0] zlPre (replaceOnce zlPost "return v9;" "return v6;")
+-- the ids of the window read again later: the object `v5`, its pointer `v6`, the code size `v7`
+#guard rejects true "no window explains" zDecls [0, 0] zlPre
+  (replaceOnce zlPost "return v9;" "evm_code_copy v6 v7 32.i256;\n        return v9;")
+#guard rejects true "no window explains" zDecls [0, 0] zlPre
+  (replaceOnce zlPost "return v9;" "v8.@S = obj.load v5;\n        return v9;")
+#guard rejects true "no window explains" zDecls [0, 0] zlPre
+  (replaceOnce zlPost "return v9;" "v8.i256 = add v7 1.i256;\n        return v9;")
+
+/-- The same window for a global with a non-zero leaf: the bulk copy at the reference's address. -/
+def lcPre : String := "
+func private %f() -> @S {
+    block0:
+        v1.constref<@S> = const.ref $g2;
+        v2.@S = const.load v1;
+        return v2;
+}
+"
+
+def lcPost : String := "
+func private %f() -> @S {
+    block0:
+        v4.i256 = sym_addr $__sonatina_const_words_g_0;
+        v5.objref<@S> = obj.alloc @S;
+        v6.*@S = obj.materialize.stack v5;
+        evm_code_copy v6 v4 64.i256;
+        v9.@S = obj.load v5;
+        return v9;
+}
+"
+
+#guard accepts false cDecls [7, 9] lcPre lcPost
+#guard rejects false "no blob holds the words of $g2" cDecls [7, 8] lcPre lcPost
+#guard rejects false "unmatched by-value aggregate const.load" cDecls [7, 9] lcPre (replaceOnce lcPost "v6 v4 64.i256" "v6 v6 64.i256")
+#guard rejects false "unmatched by-value aggregate const.load" cDecls [7, 9] lcPre (replaceOnce lcPost "v6 v4 64.i256" "v6 v4 32.i256")
+#guard rejects false "unmatched by-value aggregate const.load" cDecls [7, 9] lcPre (replaceOnce lcPost "v6 v4 64.i256" "v6 64.i256 64.i256")
+-- the copy at the address of another word: the form is not the reference's
+#guard rejects false "unmatched by-value aggregate const.load" cDecls [7, 9] lcPre
+  (replaceOnce lcPost "evm_code_copy v6 v4 64.i256" "v8.i256 = add v4 32.i256;\n        evm_code_copy v6 v8 64.i256")
+-- the ids of the window read again later
+#guard rejects false "no window explains" cDecls [7, 9] lcPre
+  (replaceOnce lcPost "return v9;" "evm_code_copy v6 v4 32.i256;\n        return v9;")
+#guard rejects false "no window explains" cDecls [7, 9] lcPre
+  (replaceOnce lcPost "return v9;" "v8.@S = obj.load v5;\n        return v9;")
+
+/-- A load at a variable index of an array of structs: the address is the blob plus the index times the element's size. -/
+def lvDecls : List String := aTypes ++ ["global private const [@S; 3] $ga = [{7, 9}, {1, 2}, {3, 4}];"]
+
+def lvPre : String := "
+func private %f(v0.i256) -> @S {
+    block0:
+        v1.constref<[@S; 3]> = const.ref $ga;
+        v2.constref<@S> = const.index v1 v0;
+        v3.@S = const.load v2;
+        return v3;
+}
+"
+
+def lvPost : String := "
+func private %f(v0.i256) -> @S {
+    block0:
+        v10.i256 = sym_addr $__sonatina_const_words_g_0;
+        v11.i256 = mul v0 64.i256;
+        v12.i256 = add v10 v11;
+        v13.objref<@S> = obj.alloc @S;
+        v14.*@S = obj.materialize.stack v13;
+        evm_code_copy v14 v12 64.i256;
+        v15.@S = obj.load v13;
+        return v15;
+}
+"
+
+#guard accepts false lvDecls [7, 9, 1, 2, 3, 4] lvPre lvPost
+-- the stride of an element (a word, not two), the base, the copy's length, another index
+#guard rejects false "unmatched by-value aggregate const.load" lvDecls [7, 9, 1, 2, 3, 4] lvPre (replaceOnce lvPost "mul v0 64.i256" "mul v0 32.i256")
+#guard rejects false "unmatched by-value aggregate const.load" lvDecls [7, 9, 1, 2, 3, 4] lvPre (replaceOnce lvPost "add v10 v11" "add v11 v11")
+#guard rejects false "unmatched by-value aggregate const.load" lvDecls [7, 9, 1, 2, 3, 4] lvPre (replaceOnce lvPost "v14 v12 64.i256" "v14 v12 32.i256")
+-- the sum of two blob addresses is no address statement: the output is no window of the load
+#guard rejects false "unmatched aggregate const.load" lvDecls [7, 9, 1, 2, 3, 4] lvPre (replaceOnce lvPost "add v10 v11" "add v10 v10")
+#guard rejects false "no blob holds the words of $ga" lvDecls [7, 9, 1, 2, 3, 5] lvPre lvPost
+-- the copy is one element late
+#guard rejects false "unmatched by-value aggregate const.load" lvDecls [7, 9, 1, 2, 3, 4] lvPre
+  (replaceOnce lvPost "v12.i256 = add v10 v11;" "v16.i256 = add v10 64.i256;\n        v12.i256 = add v16 v11;")
+-- the ids of the window read again later
+#guard rejects false "no window explains" lvDecls [7, 9, 1, 2, 3, 4] lvPre
+  (replaceOnce lvPost "return v15;" "evm_code_copy v14 v12 32.i256;\n        return v15;")
+#guard rejects false "no window explains" lvDecls [7, 9, 1, 2, 3, 4] lvPre
+  (replaceOnce lvPost "return v15;" "v16.@S = obj.load v13;\n        return v15;")
+
+/-! ### An index that holds a pointer, loaded by value, run under two oracles (as `ptrPre`) -/
+
+def wDecls : List String :=
+  ["type @W = {i256};", s!"global private const [@W; 200] $g = [{", ".intercalate (ptrWs.map fun w => s!"\{{w}}")}];"]
+
+def ptrAggMain : String := "
+func private %main() {
+    block0:
+        v9.*i256 = alloca i256;
+        v0.i256 = ptr_to_int v9 i256;
+        v1.@W = call %f v0;
+        v2.i256 = extract_value v1 0.i256;
+        evm_return_word v2;
+}
+"
+
+def ptrAggPre : String := "
+func private %f(v0.i256) -> @W {
+    block0:
+        v1.constref<[@W; 200]> = const.ref $g;
+        v2.constref<@W> = const.index v1 v0;
+        v3.@W = const.load v2;
+        return v3;
+}
+" ++ ptrAggMain
+
+def ptrAggPost : String := "
+func private %f(v0.i256) -> @W {
+    block0:
+        v10.i256 = sym_addr $__sonatina_const_words_g_0;
+        v11.i256 = mul v0 32.i256;
+        v12.i256 = add v10 v11;
+        v13.objref<@W> = obj.alloc @W;
+        v14.*@W = obj.materialize.stack v13;
+        evm_code_copy v14 v12 32.i256;
+        v15.@W = obj.load v13;
+        return v15;
+}
+" ++ ptrAggMain
+
+#guard accepts false wDecls ptrWs ptrAggPre ptrAggPost
+-- `same`: the pointer's word is 0x80, in range: both read it; `apart`: out of range, the input is `ub`
+#guard ptrRuns H.Tests.same wDecls ptrWs ptrAggPre ptrAggPost == some (word128, word128)
+#guard (ptrRuns H.Tests.apart wDecls ptrWs ptrAggPre ptrAggPost).map (·.1) == some "ub"
+#guard refinesUnder H.Tests.same wDecls ptrWs ptrAggPre ptrAggPost && refinesUnder H.Tests.apart wDecls ptrWs ptrAggPre ptrAggPost
+-- a stride of 31 reads another word under `same` and is refused
+#guard !refinesUnder H.Tests.same wDecls ptrWs ptrAggPre (replaceOnce ptrAggPost "mul v0 32.i256" "mul v0 31.i256")
+#guard rejects false "unmatched by-value aggregate const.load" wDecls ptrWs ptrAggPre (replaceOnce ptrAggPost "mul v0 32.i256" "mul v0 31.i256")
+
 /-! ## An aggregate stored leaf by leaf (`item 2`): `obj.proj`/`obj.index` of an immediate, then `obj.store iN leaf imm`
 
 The pass writes a small constant aggregate as the stores of its leaves, one for each, depth first: no blob, no copy.  The checker
@@ -1087,11 +1268,15 @@ def stepOf (f : Early.Front.Rec) (b : H.Object) : Option (Early.Head.DChanged ×
   match ConstData.why { h1 with init := h1.runtime } { h2 with init := h2.runtime } with
   | some ("init", e) => unless (e.splitOn "a zero fill that is not one").length > 1 do throw (IO.userError s!"Blake2F init: {e}")
   | other => throw (IO.userError s!"Blake2F init: {repr other}")
-  -- Lottery: a fresh aggregate allocated for the load (tier 2) is refused as such
+  -- Lottery (`choose`: the by-value load of an element at a variable index, copied into a new object): accepted, and refused with a
+  -- byte of the blob changed
   let (f, b) ← load "Fe/Sonatina/Stage3/Place/Tests/Lottery.O0.sidecar.json"
   let some (c, h2) := stepOf f b | throw (IO.userError "Lottery: const_data unread")
-  match ConstData.why (c.before h2) h2 with
-  | some ("runtime", e) => unless (e.splitOn "unmatched aggregate const.load").length > 1 do throw (IO.userError s!"Lottery: {e}")
-  | other => throw (IO.userError s!"Lottery: {repr other}")
+  let h1 := c.before h2
+  unless (ConstData.why h1 h2).isNone && ConstData.check h1 h2 do throw (IO.userError s!"Lottery: refused: {repr (ConstData.why h1 h2)}")
+  let badL : H.Object := { h2 with runtime := flipBlobs h2.runtime }
+  match ConstData.why h1 badL with
+  | some ("runtime", e) => unless (e.splitOn "no blob holds").length > 1 do throw (IO.userError s!"Lottery bad blob: {e}")
+  | other => throw (IO.userError s!"Lottery bad blob: {repr other}")
 
 end Fe.Sonatina.Stage3.Place.ConstData.Tests
