@@ -35,6 +35,18 @@ theorem mem_keys_of_lookup {α β : Type} [BEq α] [LawfulBEq α] {k : α} {v : 
       simp only [List.lookup, this] at h
       exact List.mem_cons_of_mem _ (mem_keys_of_lookup h)
 
+theorem lookup_isSome_of_key {α β : Type} [BEq α] [LawfulBEq α] :
+    ∀ {l : List (α × β)} {k : α}, k ∈ l.map (·.1) → (l.lookup k).isSome = true
+  | [], k, h => by simp at h
+  | (a, b) :: l, k, h => by
+    by_cases hk : k = a
+    · subst hk
+      simp [List.lookup]
+    · have hne : (k == a) = false := by simp [hk]
+      simp only [List.map_cons, List.mem_cons] at h
+      simp only [List.lookup, hne]
+      exact lookup_isSome_of_key (h.resolve_left hk)
+
 /-- A table is a suffix of a later one whose keys are distinct: it finds there what it found. -/
 theorem lookup_suffix {α β : Type} [BEq α] [LawfulBEq α] {l₁ l₂ : List (α × β)} (hs : l₁ <:+ l₂)
     (hnd : (l₂.map (·.1)).Nodup) {k : α} {v : β} (h : l₁.lookup k = some v) : l₂.lookup k = some v := by

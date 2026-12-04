@@ -150,13 +150,27 @@ structure FuncFacts (fx : Fx) (S : St) (f f' : HFunc) : Prop where
   final : Final fx S
   org : ∀ p o, S.org.lookup p = some o → p ∈ fx.refParams →
     ∃ t, (p, Ty.constRef t) ∈ f.params ∧ o.ty = t ∧ o.root = .param p ∧ o.exp = .ok ⟨none, 0, [(p, 1)]⟩
-  blocks : ∀ blk blk', (blk, blk') ∈ f.blocks.zip f'.blocks → ∃ st_in st_out, BlockFacts fx S blk blk' st_in st_out
+  /-- The state each block's walk starts and ends in, by block id; the entry starts with no forms and a block with forms its
+      predecessors end with. -/
+  recs : ∃ stIn stOut : Nat → St,
+    (∀ blk blk', (blk, blk') ∈ f.blocks.zip f'.blocks → BlockFacts fx S blk blk' (stIn blk.id) (stOut blk.id)) ∧
+    (∀ e, f.blocks.head? = some e → (stIn e.id).lin = []) ∧
+    (∀ a d blk, f.block? a = some blk → (f.dom.reach.find? a).isSome = true → Steps.Edge f.skel a d →
+      (stIn d).lin <:+ (stOut a).lin)
 
-theorem Inv.reset_lin {fx : Fx} {c' c : H.Ctx} {S st st₂ : St} {ρ : InjW} {e' e : HEnv} {σ' σ : H.State}
-    (h : Inv fx c' c S st ρ e' e σ' σ) (hl : st₂.lin = []) : Inv fx c' c S st₂ ρ e' e σ' σ :=
-  ⟨h.rel, h.kept, h.hide, h.sub, h.org, h.agg, by
-    rw [hl]
-    exact ⟨fun k l hk => by simp at hk, fun k l hk => by simp at hk, fun k hk => by simp at hk, h.lin.params⟩⟩
+theorem LinInv.suffix {c' : H.Ctx} {params : List Nat} {e : HEnv} {l₁ l₂ : List (Nat × Lin)} (hs : l₁ <:+ l₂)
+    (hnd : (l₂.map (·.1)).Nodup) (h : LinInv c' params e l₂) : LinInv c' params e l₁ where
+  ok k l hl v hv := h.ok k l (lookup_suffix hs hnd hl) v hv
+  stable k l hl := h.stable k l (lookup_suffix hs hnd hl)
+  fresh k hk := by
+    obtain ⟨l, hl⟩ := Option.isSome_iff_exists.mp hk
+    exact h.fresh k (by rw [lookup_suffix hs hnd hl]; rfl)
+  params := h.params
+
+theorem Inv.lin_suffix {fx : Fx} {c' c : H.Ctx} {S st st₂ : St} {ρ : InjW} {e' e : HEnv} {σ' σ : H.State}
+    (h : Inv fx c' c S st ρ e' e σ' σ) (hs : st₂.lin <:+ st.lin) (hnd : (st.lin.map (·.1)).Nodup) :
+    Inv fx c' c S st₂ ρ e' e σ' σ :=
+  ⟨h.rel, h.kept, h.hide, h.sub, h.org, h.agg, LinInv.suffix hs hnd h.lin⟩
 
 section changed
 
@@ -190,12 +204,13 @@ theorem funcSim_changed {g : String} (FF : FuncFacts fx S f f') (hps : fx.cx.cal
         rw [hf'] at he''
         cases he''
         exact ⟨b, rfl, (List.cons.inj this).1⟩
+  obtain ⟨stIn, stOut, hBF, hentry, hedge⟩ := FF.recs
   have hbi := entry_inv FF.hP he₀ hb
   have hinv := Inv.entry FF.fx_f FF.fresh FF.refs FF.hP FF.final FF.org hst hargs hp'' hb
   have W : WalkCtx fx S' c I C' C S :=
     { final := FF.final, sg := hsg, code := hcode, fit := hfit, calls := callOk_of_table hC, sym := hsym }
   have sim : Sim2 (HLang S'.ctx I) (HLang c I) C' C f' f
-      (fun s' s => ∃ ρ, InjW.le ρ₀ ρ ∧ s'.2.1 = s.2.1 ∧ s'.2.2.1 = s.2.2.1 ∧ Inv fx S'.ctx c S {} ρ s'.1 s.1 s'.2.2.2 s.2.2.2 ∧
+      (fun s' s => ∃ ρ, InjW.le ρ₀ ρ ∧ s'.2.1 = s.2.1 ∧ s'.2.2.1 = s.2.2.1 ∧ Inv fx S'.ctx c S (stIn s.2.2.1) ρ s'.1 s.1 s'.2.2.2 s.2.2.2 ∧
         BlockInv f c.structs s.1 s.2.1 s.2.2.1)
       (fun o' o => (kOf S'.ctx c I fx.cx.calleeParams g).post ρ₀ cl o' o) := by
     intro ⟨e'₁, prev', id', σ'₁⟩ ⟨e₁, prev, id, σ₁⟩ n' ⟨ρ, hle₀, hprev, hid, hinv, hbi⟩ h
@@ -203,16 +218,18 @@ theorem funcSim_changed {g : String} (FF : FuncFacts fx S f f') (hps : fx.cx.cal
     subst hprev hid
     obtain ⟨blk', hb'⟩ := oneBlock_block h
     obtain ⟨blk, hb, hpair⟩ := block_pair f.blocks f'.blocks FF.ids hb'
-    obtain ⟨st_in, st_out, BF⟩ := FF.blocks blk blk' hpair
-    rcases block_sim W FF.hP hb hb' hbi.reach BF (hinv.reset_lin BF.lin) hbi h with ⟨x, hx, hex⟩ | hout
+    have BF := hBF blk blk' hpair
+    have hid : blk.id = id' := by simpa using List.find?_some hb
+    rw [hid] at BF
+    rcases block_sim W FF.hP hb hb' hbi.reach BF hinv hbi h with ⟨x, hx, hex⟩ | hout
     · exact .inl ⟨x, hx, hex⟩
     · right
       cases n' with
       | next t' =>
         obtain ⟨e'₂, p', d, σ'₃⟩ := t'
         obtain ⟨hp, ρ', e₂, σ₃, hle, hone, hinv₂, hbi₂⟩ := hout
-        exact ⟨(e₂, some id', d, σ₃), ⟨ρ', InjW.le_trans hle₀ hle, hp, rfl, hinv₂.reset_lin rfl, hbi₂⟩,
-          fun o ho => .next hone ho⟩
+        exact ⟨(e₂, some id', d, σ₃), ⟨ρ', InjW.le_trans hle₀ hle, hp, rfl,
+          hinv₂.lin_suffix (hedge id' d blk hb hbi.reach hbi₂.2.2.2.1) BF.outND, hbi₂⟩, fun o ho => .next hone ho⟩
       | done o'' =>
         cases o'' with
         | ret vs' σ'₃ =>
@@ -225,7 +242,7 @@ theorem funcSim_changed {g : String} (FF : FuncFacts fx S f f') (hps : fx.cx.cal
           show (kOf S'.ctx c I fx.cx.calleeParams g).post ρ₀ cl (.halt x) (.halt x)
           exact rfl
   obtain ⟨o, ho, hres⟩ := sim.run hr' (env, none, e₀.id, cl.st)
-    ⟨ρ₀, InjW.le_refl ρ₀, rfl, he₀id.symm, hinv, hbi⟩
+    ⟨ρ₀, InjW.le_refl ρ₀, rfl, he₀id.symm, hinv.lin_eq (by rw [hentry e₀ he₀]), hbi⟩
   exact ⟨o, ⟨e₀, env, he₀, hb, ho⟩, hres⟩
 
 end changed

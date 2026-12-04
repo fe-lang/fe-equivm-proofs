@@ -618,14 +618,31 @@ where
     | [] => [x]
     | y :: ys => if key x.1.id < key y.1.id then x :: y :: ys else y :: insertDepth key x ys
 
-/-- The blocks, one after the other, each one's windows from the state the blocks before it left. -/
-def walkBlocks (fx : Fx) : St → List (HBlock × HBlock) → Except String St
-  | st, [] => pure st
-  | st, (b, b') :: rest =>
-    match walkBody fx { st with lin := [] } b.body b'.body with
+/-- The forms of the address statements each block left, by block id. -/
+abbrev Ends := List (Nat × List (Nat × Lin))
+
+/-- The forms a block starts with: those its immediate dominator left, which every path to the block went through (none for a block
+    without a dominator: the entry). -/
+def linStart (idom : Nat → Option Nat) (E : Ends) (b : Nat) : Except String (List (Nat × Lin)) :=
+  match idom b with
+  | none => pure []
+  | some p =>
+    match E.lookup p with
+    | some l => pure l
+    | none => throw s!"block{b}: walked before its dominator"
+
+/-- The blocks, one after the other: each one's windows from the tables the blocks before it left and the forms its dominator left. -/
+def walkBlocks (fx : Fx) (idom : Nat → Option Nat) : St → Ends → List (HBlock × HBlock) → Except String (St × Ends)
+  | st, E, [] => pure (st, E)
+  | st, E, (b, b') :: rest =>
+    match linStart idom E b.id with
     | .error e => .error e
-    | .ok (st1, bo) =>
-      if bo.isEmpty then walkBlocks fx st1 rest else throw s!"block{b.id}: the output has statements no window explains"
+    | .ok l₀ =>
+      match walkBody fx { st with lin := l₀ } b.body b'.body with
+      | .error e => .error e
+      | .ok (st1, bo) =>
+        if bo.isEmpty then walkBlocks fx idom st1 ((b.id, st1.lin) :: E) rest
+        else throw s!"block{b.id}: the output has statements no window explains"
 
 /-- The operand is a variable the pass removed: a reference or a deferred aggregate load. -/
 def erasedOp (st : St) : Operand → Bool
@@ -687,9 +704,10 @@ def checkFunc (cx : Cx) (f f' : HFunc) : Except String Unit :=
   else
     let fx := fxOf cx f
     let pairs := f.blocks.zip f'.blocks
-    match walkBlocks fx { org := org0Of f } (byDepth (domDepth (Steps.domTree f.skel)) [] pairs) with
+    match walkBlocks fx (fun b => (Steps.domTree f.skel).idom.find? b) { org := org0Of f } []
+        (byDepth (domDepth (Steps.domTree f.skel)) [] pairs) with
     | .error e => .error e
-    | .ok st =>
+    | .ok (st, _) =>
       match checkEnds st pairs with
       | .error e => .error e
       | .ok () =>

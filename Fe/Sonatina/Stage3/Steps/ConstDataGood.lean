@@ -51,6 +51,7 @@ theorem St.Ext.of_eq {st st' : St} (horg : st'.org = st.org) (hsub : st'.sub = s
 structure Good (fx : Fx) (st : St) : Prop where
   final : Final fx st
   linOwned : ∀ k, (st.lin.lookup k).isSome = true → k ∈ st.ids
+  linND : (st.lin.map (·.1)).Nodup
 
 theorem Good.walkOk {fx : Fx} {S st : St} (hS : Final fx S) (hext : st.Ext S) (hg : Good fx st) : WalkOk fx S st where
   final := hS
@@ -310,12 +311,13 @@ theorem skipFresh_state {fx : Fx} : ∀ (bo : List HStmt) (st : St),
     ∃ (L : List (Nat × Lin)) (new : List Nat),
       (skipFresh fx st bo).1 = { st with lin := L, owned := new.map (fun d => (d, d)) ++ st.owned } ∧
       (∀ d ∈ new, fx.fresh d = true ∧ d ∉ st.ids) ∧ new.Nodup ∧
-      (∀ k, (L.lookup k).isSome = true → (st.lin.lookup k).isSome = true ∨ k ∈ new)
-  | [], st => ⟨st.lin, [], rfl, fun _ h => by simp at h, List.nodup_nil, fun _ hk => .inl hk⟩
+      (∀ k, (L.lookup k).isSome = true → (st.lin.lookup k).isSome = true ∨ k ∈ new) ∧ st.lin <:+ L ∧
+      ((st.lin.map (·.1)).Nodup → (∀ k, (st.lin.lookup k).isSome = true → k ∈ st.ids) → (L.map (·.1)).Nodup)
+  | [], st => ⟨st.lin, [], rfl, fun _ h => by simp at h, List.nodup_nil, fun _ hk => .inl hk, List.suffix_refl _, fun h _ => h⟩
   | s :: rest, st => by
     unfold skipFresh
     cases hs : addrStmt fx.cx.blobs fx.refParams st.lin s with
-    | none => exact ⟨st.lin, [], rfl, fun _ h => by simp at h, List.nodup_nil, fun _ hk => .inl hk⟩
+    | none => exact ⟨st.lin, [], rfl, fun _ h => by simp at h, List.nodup_nil, fun _ hk => .inl hk, List.suffix_refl _, fun h _ => h⟩
     | some dl =>
       obtain ⟨d, l⟩ := dl
       by_cases hc : (l.stable fx.refParams && fx.fresh d && !(st.isOwned d) && noClobber d l rest) = true
@@ -328,9 +330,9 @@ theorem skipFresh_state {fx : Fx} : ∀ (bo : List HStmt) (st : St),
             simp only [Bool.and_eq_true, Bool.not_eq_true'] at hc
             exact hc.1.2
           simpa [St.isOwned, List.contains_iff_mem] using this
-        obtain ⟨L, new, hL, hnew, hnd, hlk⟩ := skipFresh_state (fx := fx) rest
+        obtain ⟨L, new, hL, hnew, hnd, hlk, hsuf, hND⟩ := skipFresh_state (fx := fx) rest
           { st with lin := (d, l) :: st.lin, owned := (d, d) :: st.owned }
-        refine ⟨L, new ++ [d], ?_, ?_, ?_, ?_⟩
+        refine ⟨L, new ++ [d], ?_, ?_, ?_, ?_, (List.suffix_cons _ _).trans hsuf, fun hnd0 hlo0 => hND ?_ ?_⟩
         · simpa using hL
         · intro x hx
           simp only [List.mem_append, List.mem_singleton] at hx
@@ -351,8 +353,18 @@ theorem skipFresh_state {fx : Fx} : ∀ (bo : List HStmt) (st : St),
             · have hkd' : (k == d) = false := by simp [hkd]
               exact .inl (by simpa only [List.lookup, hkd'] using hk')
           · exact .inr (by simp [hk'])
+        · simp only [List.map_cons, List.nodup_cons]
+          exact ⟨fun hm => hno (hlo0 d (lookup_isSome_of_key hm)), hnd0⟩
+        · intro k hk
+          by_cases hkd : k = d
+          · subst hkd
+            simp [St.ids]
+          · have hkd' : (k == d) = false := by simp [hkd]
+            have hk' : (st.lin.lookup k).isSome = true := by simpa only [List.lookup, hkd'] using hk
+            simp only [St.ids, List.map_cons, List.mem_cons]
+            exact Or.inr (hlo0 k hk')
       · simp only [hc, ite_false]
-        exact ⟨st.lin, [], rfl, fun _ h => by simp at h, List.nodup_nil, fun _ hk => .inl hk⟩
+        exact ⟨st.lin, [], rfl, fun _ h => by simp at h, List.nodup_nil, fun _ hk => .inl hk, List.suffix_refl _, fun h _ => h⟩
 
 theorem matchMake_state {fx : Fx} {key : Nat} {ty : Ty} {args : List AggArg} {st st' : St} {bo bo' : List HStmt} {r : Operand}
     (hm : matchMake fx key ty args st bo = .ok (r, st', bo')) :
@@ -658,6 +670,7 @@ theorem Good.of_final {fx : Fx} {st st' : St} (hg : Good fx st) (hf : Final fx s
     rw [hlin] at hk
     obtain ⟨q, hq, rfl⟩ := List.mem_map.mp (hg.linOwned k hk)
     exact List.mem_map.mpr ⟨q, hown q hq, rfl⟩
+  linND := by rw [hlin]; exact hg.linND
 
 theorem originOf_var {st : St} {base : Operand} {o : COrigin} (h : originOf st base = some o) :
     ∃ x, base = .var x ∧ st.org.lookup x = some o := by
@@ -710,10 +723,10 @@ theorem good_ref {fx : Fx} {st st' : St} {rest : List HStmt} {s : HStmt} (hg : G
 
 theorem good_skipFresh {fx : Fx} (st : St) (bo : List HStmt) (hg : Good fx st) :
     Good fx (skipFresh fx st bo).1 ∧ st.Ext (skipFresh fx st bo).1 := by
-  obtain ⟨L, new, hL, hnew, hnd, hlk⟩ := skipFresh_state (fx := fx) bo st
+  obtain ⟨L, new, hL, hnew, hnd, hlk, -, hND⟩ := skipFresh_state (fx := fx) bo st
   rw [hL]
   refine ⟨⟨hg.final.owned_ext rfl rfl rfl (xs := new) (tag := fun x => x) rfl (fun x hx => (hnew x hx).1)
-    (fun x hx => (hnew x hx).2) hnd, fun k hk => ?_⟩, ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun q hq => ?_⟩⟩
+    (fun x hx => (hnew x hx).2) hnd, fun k hk => ?_, hND hg.linND hg.linOwned⟩, ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun q hq => ?_⟩⟩
   · rcases hlk k hk with hk' | hk'
     · have := hg.linOwned k hk'
       simp only [St.ids, List.map_append, List.mem_append] at this ⊢
@@ -1050,42 +1063,197 @@ theorem walkBody_good {fx : Fx} : ∀ (body : List HStmt) (st : St) (bo : List H
       exact ⟨hg', he1.trans (he2.trans he')⟩
 
 
-theorem Good.reset_lin {fx : Fx} {st : St} (hg : Good fx st) : Good fx { st with lin := [] } where
+/-! ## The forms only grow along a walk -/
+
+theorem skipFresh_lin {fx : Fx} (st : St) (bo : List HStmt) : st.lin <:+ (skipFresh fx st bo).1.lin := by
+  obtain ⟨L, new, hL, -, -, -, hsuf, -⟩ := skipFresh_state (fx := fx) bo st
+  rw [hL]
+  exact hsuf
+
+theorem stepRef_lin {fx : Fx} {st st' : St} {rest : List HStmt} {s : HStmt} (h : stepRef fx st rest s = .ok (some st')) :
+    st'.lin = st.lin := by
+  cases stepRef_spec h <;> rfl
+
+theorem stmt_lin {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStmt} (h : StmtSpec fx st s bo st' rest) :
+    st.lin <:+ st'.lin := by
+  cases h with
+  | scalar hs ho hv hstep =>
+    obtain ⟨bits, p, d', a, st1, exp, hty, hw, hoty, hexp, hbo, hcl, hfp, hfd, hlin, hnk, hst'⟩ := stepLoadScalar_spec hstep
+    obtain ⟨hst1, -, -⟩ := St.claim_eq hcl
+    subst hst1 hst'
+    exact List.suffix_refl _
+  | agg hs ho hv hstep =>
+    cases stepLoadAgg_spec hstep with
+    | defer => exact List.suffix_refl _
+    | build hty hnk hso hleaf hm =>
+      obtain ⟨O, hst1, -⟩ := matchAgg_state _ _ _ _ _ _ _ _ hm
+      subst hst1
+      exact List.suffix_refl _
+  | store hs hagg hloc hno hstep =>
+    cases stepStore_spec hstep with
+    | @zero w p z rest1 rest2 st0 st1 stA hty hw hw0 hbo hfp hcl hsk hclz hzf hzl hfz =>
+      obtain ⟨hst0, -, -⟩ := St.claim_eq hcl
+      obtain ⟨hstA, -, -⟩ := St.claim_eq hclz
+      have h1 := skipFresh_lin (fx := fx) st0 rest1
+      rw [hsk] at h1
+      subst hst0 hstA
+      exact h1
+    | @bulk w p a exp rest1 rest2 st0 st1 hty hw hw0 hbo hfp hcl hsk hexp hlin =>
+      obtain ⟨hst0, -, -⟩ := St.claim_eq hcl
+      have h1 := skipFresh_lin (fx := fx) st0 rest1
+      rw [hsk] at h1
+      subst hst0
+      exact h1
+  | call hs hps hstep =>
+    obtain ⟨args', hbo, rfl, -⟩ := stepCall_spec hstep
+    exact List.suffix_refl _
+  | keep hcp hk =>
+    obtain ⟨-, -, rest0, hbo, rfl, rfl⟩ := keep_spec hk
+    exact List.suffix_refl _
+
+theorem walkBody_lin {fx : Fx} : ∀ (body : List HStmt) (st : St) (bo : List HStmt) (st' : St) (rest : List HStmt),
+    walkBody fx st body bo = .ok (st', rest) → st.lin <:+ st'.lin
+  | [], st, bo, st', rest, h => by
+    have := walkBody_nil_spec h
+    rw [show st' = (skipFresh fx st bo).1 from by rw [this]]
+    exact skipFresh_lin _ _
+  | s :: rest0, st, bo, st', rest, h => by
+    obtain ⟨st1, bo1, hsk, hcase⟩ := walkBody_cons_spec h
+    have h1 : st.lin <:+ st1.lin := by
+      have := skipFresh_lin (fx := fx) st bo
+      rw [hsk] at this
+      exact this
+    rcases hcase with ⟨st2, hr, hw⟩ | ⟨hr, st2, bo2, hs, hw⟩
+    · have h2 : st1.lin <:+ st2.lin := by rw [stepRef_lin hr]
+      exact h1.trans (h2.trans (walkBody_lin rest0 st2 bo1 st' rest hw))
+    · exact h1.trans ((stmt_lin (stepStmt_spec hs)).trans (walkBody_lin rest0 st2 bo2 st' rest hw))
+
+/-! ## The blocks, one after the other -/
+
+theorem St.Ext.ids {st st' : St} (h : st.Ext st') {x : Nat} (hx : x ∈ st.ids) : x ∈ st'.ids := by
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hx
+  exact List.mem_map.mpr ⟨q, h.owned q hq, rfl⟩
+
+/-- The forms recorded for the blocks walked: distinct keys, ids the walk took. -/
+def EndsOk (st : St) (E : Ends) : Prop :=
+  ∀ k l, E.lookup k = some l → (l.map (·.1)).Nodup ∧ ∀ x, (l.lookup x).isSome = true → x ∈ st.ids
+
+theorem EndsOk.ext {st st' : St} {E : Ends} (h : EndsOk st E) (he : st.Ext st') : EndsOk st' E :=
+  fun k l hk => ⟨(h k l hk).1, fun x hx => he.ids ((h k l hk).2 x hx)⟩
+
+theorem Good.with_lin {fx : Fx} {st : St} (hg : Good fx st) {l : List (Nat × Lin)} (hnd : (l.map (·.1)).Nodup)
+    (hown : ∀ x, (l.lookup x).isSome = true → x ∈ st.ids) : Good fx { st with lin := l } where
   final := hg.final.congr rfl rfl rfl rfl
-  linOwned k hk := by simp at hk
+  linOwned := hown
+  linND := hnd
 
-theorem St.Ext.reset_lin (st : St) : st.Ext { st with lin := [] } := St.Ext.of_eq rfl rfl rfl (fun _ h => h)
+theorem St.Ext.with_lin (st : St) (l : List (Nat × Lin)) : st.Ext { st with lin := l } :=
+  St.Ext.of_eq rfl rfl rfl (fun _ h => h)
 
-/-- The blocks walked one after the other: every block's walk starts from a state with no forms, and every stage is `Good`. -/
-theorem walkBlocks_spec {fx : Fx} : ∀ (pairs : List (HBlock × HBlock)) (st S : St), walkBlocks fx st pairs = .ok S →
-    Good fx st → (∀ pr ∈ pairs, ∀ s ∈ pr.1.body, ∀ d ∈ s.dsts, DstOk fx d.1) →
-    Good fx S ∧ st.Ext S ∧ ∀ pr ∈ pairs, ∃ st_in st_out, Good fx st_in ∧ Good fx st_out ∧ st_in.lin = [] ∧ st_in.Ext S ∧
-      st_out.Ext S ∧ walkBody fx st_in pr.1.body pr.2.body = .ok (st_out, [])
-  | [], st, S, h, hg, _ => by
-    simp only [walkBlocks, pure, Except.pure, Except.ok.injEq] at h
-    subst h
-    exact ⟨hg, St.Ext.refl _, fun pr hpr => by simp at hpr⟩
-  | (b, b') :: rest, st, S, h, hg, hds => by
+/-- The blocks walked one after the other: every stage is `Good`; a block starts with the forms its dominator left, and the forms it
+    left are recorded under its id. -/
+theorem walkBlocks_spec {fx : Fx} {idom : Nat → Option Nat} :
+    ∀ (pairs : List (HBlock × HBlock)) (st S : St) (E E' : Ends), walkBlocks fx idom st E pairs = .ok (S, E') →
+      Good fx st → EndsOk st E → (∀ pr ∈ pairs, ∀ s ∈ pr.1.body, ∀ d ∈ s.dsts, DstOk fx d.1) →
+      (pairs.map (·.1.id)).Nodup → (∀ pr ∈ pairs, E.lookup pr.1.id = none) →
+      Good fx S ∧ st.Ext S ∧ EndsOk S E' ∧ (∀ k l, E.lookup k = some l → E'.lookup k = some l) ∧
+      (∀ k l, E'.lookup k = some l → E.lookup k = some l ∨ ∃ pr ∈ pairs, pr.1.id = k) ∧
+      ∀ pr ∈ pairs, ∃ st_in st_out, Good fx st_in ∧ Good fx st_out ∧ st_in.Ext S ∧ st_out.Ext S ∧
+        walkBody fx st_in pr.1.body pr.2.body = .ok (st_out, []) ∧ st_in.lin <:+ st_out.lin ∧
+        E'.lookup pr.1.id = some st_out.lin ∧
+        (idom pr.1.id = none → st_in.lin = []) ∧ (∀ p, idom pr.1.id = some p → E'.lookup p = some st_in.lin)
+  | [], st, S, E, E', h, hg, hE, _, _, _ => by
+    simp only [walkBlocks, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨hg, St.Ext.refl _, hE, fun _ _ h => h, fun k l h => .inl h, fun pr hpr => by simp at hpr⟩
+  | (b, b') :: rest, st, S, E, E', h, hg, hE, hds, hnd, hnew => by
     unfold walkBlocks at h
-    cases hw : walkBody fx { st with lin := [] } b.body b'.body with
-    | error e => rw [hw] at h; cases h
-    | ok res =>
-      obtain ⟨st1, bo⟩ := res
-      rw [hw] at h
+    cases hl : linStart idom E b.id with
+    | error e => rw [hl] at h; cases h
+    | ok l₀ =>
+      rw [hl] at h
       dsimp only at h
-      by_cases hbo : bo.isEmpty = true
-      · rw [if_pos hbo] at h
-        have hbo' : bo = [] := List.isEmpty_iff.mp hbo
-        subst hbo'
-        obtain ⟨hg1, he1⟩ := walkBody_good b.body _ b'.body st1 [] hw hg.reset_lin
-          (fun s hs => hds (b, b') (List.mem_cons_self ..) s hs)
-        obtain ⟨hgS, heS, hall⟩ := walkBlocks_spec rest st1 S h hg1 (fun pr hpr => hds pr (List.mem_cons_of_mem _ hpr))
-        refine ⟨hgS, ?_, fun pr hpr => ?_⟩
-        · exact (St.Ext.reset_lin st).trans (he1.trans heS)
-        · rcases List.mem_cons.mp hpr with rfl | hpr
-          · exact ⟨{ st with lin := [] }, st1, hg.reset_lin, hg1, rfl, he1.trans heS, heS, hw⟩
-          · exact hall pr hpr
-      · rw [if_neg hbo] at h
-        cases h
+      have hl₀ : (idom b.id = none → l₀ = []) ∧ (∀ p, idom b.id = some p → E.lookup p = some l₀) := by
+        unfold linStart at hl
+        split at hl
+        · next hi =>
+          simp only [pure, Except.pure, Except.ok.injEq] at hl
+          exact ⟨fun _ => hl.symm, fun p hp => by rw [hi] at hp; cases hp⟩
+        · next p hi =>
+          split at hl
+          · next l hp =>
+            simp only [pure, Except.pure, Except.ok.injEq] at hl
+            subst hl
+            refine ⟨(fun h => by rw [hi] at h; cases h), fun q hq => ?_⟩
+            rw [hi] at hq
+            have hqp : p = q := Option.some.inj hq
+            subst hqp
+            exact hp
+          · cases hl
+      have hl₀good : (l₀.map (·.1)).Nodup ∧ ∀ x, (l₀.lookup x).isSome = true → x ∈ st.ids := by
+        cases hi : idom b.id with
+        | none => rw [hl₀.1 hi]; exact ⟨List.nodup_nil, fun x hx => by simp at hx⟩
+        | some p => exact hE p l₀ (hl₀.2 p hi)
+      cases hw : walkBody fx { st with lin := l₀ } b.body b'.body with
+      | error e => rw [hw] at h; cases h
+      | ok res =>
+        obtain ⟨st1, bo⟩ := res
+        rw [hw] at h
+        dsimp only at h
+        by_cases hbo : bo.isEmpty = true
+        · rw [if_pos hbo] at h
+          have hbo' : bo = [] := List.isEmpty_iff.mp hbo
+          subst hbo'
+          have hg0 : Good fx { st with lin := l₀ } := hg.with_lin hl₀good.1 hl₀good.2
+          obtain ⟨hg1, he1⟩ := walkBody_good b.body _ b'.body st1 [] hw hg0
+            (fun s hs => hds (b, b') (List.mem_cons_self ..) s hs)
+          have hsuf := walkBody_lin b.body _ b'.body st1 [] hw
+          have hE1 : EndsOk st1 ((b.id, st1.lin) :: E) := by
+            intro k l hk
+            by_cases hkb : k = b.id
+            · subst hkb
+              simp only [List.lookup, beq_self_eq_true, ite_true, Option.some.injEq] at hk
+              subst hk
+              exact ⟨hg1.linND, hg1.linOwned⟩
+            · have hkb' : (k == b.id) = false := by simp [hkb]
+              simp only [List.lookup, hkb'] at hk
+              exact ⟨(hE k l hk).1, fun x hx => ((St.Ext.with_lin st l₀).trans he1).ids ((hE k l hk).2 x hx)⟩
+          obtain ⟨hgS, heS, hES, hpers, hkeys, hall⟩ := walkBlocks_spec rest st1 S ((b.id, st1.lin) :: E) E' h hg1 hE1
+            (fun pr hpr => hds pr (List.mem_cons_of_mem _ hpr)) (List.nodup_cons.mp hnd).2
+            (fun pr hpr => by
+              have hne : pr.1.id ≠ b.id := fun he => (List.nodup_cons.mp hnd).1 (List.mem_map.mpr ⟨pr, hpr, he⟩)
+              have hne' : (pr.1.id == b.id) = false := by simp [hne]
+              simp only [List.lookup, hne']
+              exact hnew pr (List.mem_cons_of_mem _ hpr))
+          have hext : st.Ext S := (St.Ext.with_lin st l₀).trans (he1.trans heS)
+          refine ⟨hgS, hext, hES, fun k l hk => hpers k l ?_, fun k l hk => ?_, fun pr hpr => ?_⟩
+          · by_cases hkb : k = b.id
+            · subst hkb
+              rw [hnew (b, b') (List.mem_cons_self ..)] at hk
+              cases hk
+            · have hkb' : (k == b.id) = false := by simp [hkb]
+              simp only [List.lookup, hkb']
+              exact hk
+          · rcases hkeys k l hk with h1 | ⟨pr, hpr, hk'⟩
+            · by_cases hkb : k = b.id
+              · exact .inr ⟨(b, b'), List.mem_cons_self .., hkb.symm⟩
+              · have hkb' : (k == b.id) = false := by simp [hkb]
+                simp only [List.lookup, hkb'] at h1
+                exact .inl h1
+            · exact .inr ⟨pr, List.mem_cons_of_mem _ hpr, hk'⟩
+          · rcases List.mem_cons.mp hpr with rfl | hpr
+            · refine ⟨{ st with lin := l₀ }, st1, hg0, hg1, he1.trans heS, heS, hw, hsuf,
+                hpers b.id st1.lin (by simp [List.lookup]), hl₀.1, fun p hp => hpers p l₀ ?_⟩
+              have hE0 := hl₀.2 p hp
+              by_cases hpb : p = b.id
+              · subst hpb
+                rw [hnew (b, b') (List.mem_cons_self ..)] at hE0
+                cases hE0
+              · have hpb' : (p == b.id) = false := by simp [hpb]
+                simp only [List.lookup, hpb']
+                exact hE0
+            · exact hall pr hpr
+        · rw [if_neg hbo] at h
+          cases h
 
 end Fe.Sonatina.Stage3.Place.ConstData

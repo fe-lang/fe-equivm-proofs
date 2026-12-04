@@ -84,7 +84,7 @@ theorem phiVals_rel {ρ : Inj} {e₁ e : HEnv} (hrel : Fe.Sonatina.Cfg.EnvRel ρ
 
 /-- The output's phis are the input's with the final state's renaming applied: entering the block from `prev` binds related values. -/
 theorem phis_step (hstruct : S'.ctx.structs = c.structs) (hF : Final fx S) {st : St} {b b' : HBlock} {prev : Option Nat}
-    {ρ : InjW} {e' e e'₁ : HEnv} {σ' σ : H.State} (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hlin : st.lin = [])
+    {ρ : InjW} {e' e e'₁ : HEnv} {σ' σ : H.State} (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hlk : ∀ k, (st.lin.lookup k).isSome = true → k ∈ S.ids)
     (hphis : b'.phis = b.phis.map (mapPhi S.subOp))
     (hfr : ∀ φ ∈ b.phis, ∀ q ∈ φ.incoming, ∀ x, q.1 = .var x → fx.fresh x = false)
     (hno : ∀ φ ∈ b.phis, ∀ q ∈ φ.incoming, ∀ x, q.1 = .var x →
@@ -125,7 +125,7 @@ theorem phis_step (hstruct : S'.ctx.structs = c.structs) (hF : Final fx S) {st :
     obtain ⟨e₁, hb1, -⟩ := bindVals_relOn (structs := S'.ctx.structs) (P := fun _ => False) (ρ := ρ.inj) (e' := e') (e := e)
       (fun _ _ _ h => h.elim) hrelv hout
     rw [hstruct] at hb1
-    refine ⟨e₁, hb1, hinv.bind_both hF (fun k hk => by simp [hlin] at hk) hstruct (InjW.le_refl ρ) hinv.rel hrelv hout hb1 ?_⟩
+    refine ⟨e₁, hb1, hinv.bind_both hF hlk hstruct (InjW.le_refl ρ) hinv.rel hrelv hout hb1 ?_⟩
     intro d hd
     obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hd
     exact hds φ hφ
@@ -151,7 +151,7 @@ theorem term_step {st : St} {b b' : HBlock} {ρ : InjW} {e' e : HEnv} {σ' σ : 
     final renaming, and that the ids they read are the input's and not removed. -/
 structure BlockFacts (fx : Fx) (S : St) (blk blk' : HBlock) (st_in st_out : St) : Prop where
   good : Good fx st_in
-  lin : st_in.lin = []
+  outND : (st_out.lin.map (·.1)).Nodup
   extIn : st_in.Ext S
   extOut : st_out.Ext S
   walk : walkBody fx st_in blk.body blk'.body = .ok (st_out, [])
@@ -197,7 +197,7 @@ theorem block_sim (W : WalkCtx fx S' c I C' C S) {f f' : HFunc} (hP : hPre f = t
             ExecBodyO (HLang c I) C e₁ blk.body σ (.cont e₂ σ₂) ∧ Inv fx S'.ctx c S st_out ρ' e'₂ e₂ σ'₂ σ₂ ∧
             o' = .cont e'₂ σ'₂) := by
     intro e'₁ o' hen hbody
-    obtain ⟨e₁, hen₁, hinv₁⟩ := phis_step W.sg.structs hF hinv BF.lin BF.phis BF.phiFr BF.phiNo BF.phiDst hen
+    obtain ⟨e₁, hen₁, hinv₁⟩ := phis_step W.sg.structs hF hinv (fun k hk => BF.extIn.ids (BF.good.linOwned k hk)) BF.phis BF.phiFr BF.phiNo BF.phiDst hen
     refine ⟨e₁, hen₁, ?_⟩
     have hpi := point_zero (I := I) hP hbi hb hen₁
     rcases walkBody_sim W hP hb hr BF.stmts blk.body 0 rfl blk'.body st_in st_out ρ e'₁ e₁ σ' σ o' BF.walk BF.good BF.extOut BF.out
