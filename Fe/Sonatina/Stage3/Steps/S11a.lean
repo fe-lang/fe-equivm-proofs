@@ -665,7 +665,7 @@ theorem body_sim {ps : List (Nat × Nat)} {sc : List Nat} {f f' : HFunc}
           ⟨g, as', vs', rs', st₁', e₁', hcall, ha, hc, hb, hr⟩ | ⟨g, as', vs', x', hcall, ha, hc, rfl⟩
       · obtain ⟨r, hr₀, hrel⟩ := stmt_sim hs he hins.1 hstep
         cases r with
-        | halt x => exact hrel.elim
+        | halt x => exact ⟨_, .halt hr₀, .inl ⟨x, rfl, hrel⟩⟩
         | ok vs st₁ =>
           obtain ⟨ρ', hle, hvs, hst₁⟩ := hrel
           obtain ⟨e₁, he₁, hrel₁⟩ := (he.mono hle).bindVals c.structs hvs hplain hb

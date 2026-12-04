@@ -16,7 +16,7 @@ same word (`ValRel.word_eq`), and every instruction that reads a word, a pointer
 `ptr_to_int` or a `gep` on an integer gives the same result in both runs.  No instruction
 resolves an access by address word: `State.range` goes through the block of a pointer's origin,
 and an access through an integer is `ub`, so blocks outside the bijection are never reached by
-an access of the related program, and the two runs' accesses agree (`StRel.range_rel`).  Nothing
+an access of the related program, and the two runs' accesses agree (`StRelH.range_rel`).  Nothing
 reads `MemBlock.kind`.
 
 `Rel.injWith` is the `Rel` (`Cfg/Sem.lean`) of this relation, with the environment relation a
@@ -26,11 +26,11 @@ parameter; `Rel.injSub` is the one for a pass that drops bindings, as `Rel.eqSub
 The file:
 
 - `Inj`, `ValRel`, `MByteRel`, `BlockRel`, `StRel`, `RangeRel`, `Rel.injWith`, `Rel.injSub`;
-- the memory lemmas: `ValRel.word_eq`, `MByteRel.val_eq`, `StRel.cellsAt_rel`, `StRel.readBytes_eq`,
-  `StRel.range_rel`, `fragsOf_rel`, `StRel.load_rel`, `StRel.write`, `StRel.writeBytes`;
-- allocation: `StRel.alloc_both` (the world grows by `Inj.extend`), `StRel.alloc_left`,
-  `StRel.alloc_right`, and writes to blocks outside the bijection (`StRel.write_unmapped_left`,
-  `StRel.write_unmapped_right`);
+- the memory lemmas: `ValRel.word_eq`, `MByteRel.val_eq`, `StRelH.cellsAt_rel`, `StRelH.readBytes_eq`,
+  `StRelH.range_rel`, `fragsOf_rel`, `StRelH.load_rel`, `StRelH.write`, `StRelH.writeBytes`;
+- allocation: `StRelH.alloc_both` (the world grows by `Inj.extend`), `StRelH.alloc_left`,
+  `StRelH.alloc_right`, and writes to blocks outside the bijection (`StRelH.write_unmapped_left`,
+  `StRelH.write_unmapped_right`);
 - each instruction and terminator of H: `stepInst_rel`, `stepTerm_rel` (the same result, or
   related values and states, at the same world), then `hstep_rel`, `hterm_rel` (the allocation
   rules grow the world), and `fundInjSub`;
@@ -161,12 +161,17 @@ structure BlockRel (ρ : Inj) (blk' blk : H.MemBlock) : Prop where
     MByteRel ρ blk'.bytes[i] blk.bytes[i]
 
 /-- Related H states: the same world and heap counter, and every pair of `ρ` points to existing,
-    related blocks.  Blocks outside the domain and the range of `ρ` are unconstrained. -/
-structure StRel (ρ : Inj) (st' st : H.State) : Prop where
+    related blocks.  Blocks outside the domain and the range of `ρ` are unconstrained.  `rh` relates
+    the heap counters: `StRel` (equal counters) is the relation of every pass but the removal of an
+    `evm_malloc`. -/
+structure StRelH (rh : Nat → Nat → Prop) (ρ : Inj) (st' st : H.State) : Prop where
   world : st'.world = st.world
-  heapReq : st'.heapReq = st.heapReq
+  heapReq : rh st'.heapReq st.heapReq
   blocks : ∀ {b' b : Nat}, ρ.map b' = some b →
     ∃ blk' blk, st'.blocks[b']? = some blk' ∧ st.blocks[b]? = some blk ∧ BlockRel ρ blk' blk
+
+/-- Related H states with equal heap counters. -/
+abbrev StRel : Inj → H.State → H.State → Prop := StRelH Eq
 
 /-- Related resolved memory ranges. -/
 inductive RangeRel (ρ : Inj) : H.Range → H.Range → Prop
@@ -237,42 +242,42 @@ abbrev Rel.injSub (c : H.Ctx) (I : ExecutionEnv) : Rel (HLang c I) :=
 
 /-! ## States -/
 
-namespace StRel
+namespace StRelH
 
-variable {ρ : Inj} {st' st : H.State}
+variable {rh : Nat → Nat → Prop} {ρ : Inj} {st' st : H.State}
 
-theorem addrOf_eq (hs : StRel ρ st' st) {b' b : Nat} (hm : ρ.map b' = some b) :
+theorem addrOf_eq (hs : StRelH rh ρ st' st) {b' b : Nat} (hm : ρ.map b' = some b) :
     st'.addrOf b' = st.addrOf b := by
   obtain ⟨blk', blk, h', h, hb⟩ := hs.blocks hm
   simp only [H.State.addrOf, h', h, Option.map_some, Option.getD_some, hb.addr]
 
-theorem lt_left (hs : StRel ρ st' st) {b' b : Nat} (hm : ρ.map b' = some b) :
+theorem lt_left (hs : StRelH rh ρ st' st) {b' b : Nat} (hm : ρ.map b' = some b) :
     b' < st'.blocks.size := by
   obtain ⟨blk', blk, h', h, hb⟩ := hs.blocks hm
   exact (Array.getElem?_eq_some_iff.mp h').1
 
-theorem lt_right (hs : StRel ρ st' st) {b' b : Nat} (hm : ρ.map b' = some b) :
+theorem lt_right (hs : StRelH rh ρ st' st) {b' b : Nat} (hm : ρ.map b' = some b) :
     b < st.blocks.size := by
   obtain ⟨blk', blk, h', h, hb⟩ := hs.blocks hm
   exact (Array.getElem?_eq_some_iff.mp h).1
 
 /-- The id the output's next block gets is outside the domain. -/
-theorem dom_fresh (hs : StRel ρ st' st) : ρ.map st'.blocks.size = none := by
+theorem dom_fresh (hs : StRelH rh ρ st' st) : ρ.map st'.blocks.size = none := by
   cases h : ρ.map st'.blocks.size with
   | none => rfl
   | some y => exact absurd (hs.lt_left h) (Nat.lt_irrefl _)
 
 /-- The id the input's next block gets is outside the range. -/
-theorem rng_fresh (hs : StRel ρ st' st) : ∀ x', ρ.map x' ≠ some st.blocks.size :=
+theorem rng_fresh (hs : StRelH rh ρ st' st) : ∀ x', ρ.map x' ≠ some st.blocks.size :=
   fun _ h => Nat.lt_irrefl _ (hs.lt_right h)
 
-end StRel
+end StRelH
 
 /-! ## Values -/
 
 section vals
 
-variable {ρ : Inj} {st' st : H.State}
+variable {rh : Nat → Nat → Prop} {ρ : Inj} {st' st : H.State}
 
 theorem ValRel.bits_eq {v' v : H.Val} (h : ValRel ρ v' v) : v'.bits = v.bits := by
   cases h <;> rfl
@@ -330,7 +335,7 @@ theorem ValsRel.fitsEach_eq (structs : List (String × List Ty)) :
 end
 
 /-- Related values have the same word: block address words are equal. -/
-theorem ValRel.word_eq (hs : StRel ρ st' st) {v' v : H.Val} (h : ValRel ρ v' v) :
+theorem ValRel.word_eq (hs : StRelH rh ρ st' st) {v' v : H.Val} (h : ValRel ρ v' v) :
     st'.word v' = st.word v := by
   cases h with
   | int => rfl
@@ -338,23 +343,23 @@ theorem ValRel.word_eq (hs : StRel ρ st' st) {v' v : H.Val} (h : ValRel ρ v' v
   | agg _ => rfl
   | cref => rfl
 
-theorem ValRel.uword_eq (hs : StRel ρ st' st) {v' v : H.Val} (h : ValRel ρ v' v) :
+theorem ValRel.uword_eq (hs : StRelH rh ρ st' st) {v' v : H.Val} (h : ValRel ρ v' v) :
     st'.uword v' = st.uword v := by
   simp only [H.State.uword, h.word_eq hs]
 
-theorem forall₂_word_eq (hs : StRel ρ st' st) {vs' vs : List H.Val}
+theorem forall₂_word_eq (hs : StRelH rh ρ st' st) {vs' vs : List H.Val}
     (h : List.Forall₂ (ValRel ρ) vs' vs) : vs'.map st'.word = vs.map st.word := by
   induction h with
   | nil => rfl
   | cons hv _ ih => simp only [List.map_cons, hv.word_eq hs, ih]
 
-theorem forall₂_uword_eq (hs : StRel ρ st' st) {vs' vs : List H.Val}
+theorem forall₂_uword_eq (hs : StRelH rh ρ st' st) {vs' vs : List H.Val}
     (h : List.Forall₂ (ValRel ρ) vs' vs) : vs'.map st'.uword = vs.map st.uword := by
   induction h with
   | nil => rfl
   | cons hv _ ih => simp only [List.map_cons, hv.uword_eq hs, ih]
 
-theorem MByteRel.val?_eq (hs : StRel ρ st' st) {c' c : H.MByte} (h : MByteRel ρ c' c) :
+theorem MByteRel.val?_eq (hs : StRelH rh ρ st' st) {c' c : H.MByte} (h : MByteRel ρ c' c) :
     c'.val? st'.addrOf = c.val? st.addrOf := by
   cases h with
   | byte => rfl
@@ -372,7 +377,7 @@ theorem forall₂_all_written {cs' cs : List H.MByte} (h : List.Forall₂ (MByte
   | nil => rfl
   | cons hc _ ih => simp only [List.all_cons, hc.written_eq, ih]
 
-theorem forall₂_val?_eq (hs : StRel ρ st' st) {cs' cs : List H.MByte}
+theorem forall₂_val?_eq (hs : StRelH rh ρ st' st) {cs' cs : List H.MByte}
     (h : List.Forall₂ (MByteRel ρ) cs' cs) :
     cs'.mapM (fun c => c.val? st'.addrOf) = cs.mapM (fun c => c.val? st.addrOf) := by
   induction h with
@@ -407,10 +412,10 @@ end vals
 
 section mem
 
-variable {ρ : Inj} {st' st : H.State}
+variable {rh : Nat → Nat → Prop} {ρ : Inj} {st' st : H.State}
 
 /-- Cells read from related blocks are related. -/
-theorem StRel.cellsAt_rel (hs : StRel ρ st' st) {b' b : Nat} (hm : ρ.map b' = some b)
+theorem StRelH.cellsAt_rel (hs : StRelH rh ρ st' st) {b' b : Nat} (hm : ρ.map b' = some b)
     (o len : Nat) :
     List.Forall₂ (MByteRel ρ) (st'.cellsAt b' o len) (st.cellsAt b o len) := by
   obtain ⟨blk', blk, h', h, hb⟩ := hs.blocks hm
@@ -427,20 +432,20 @@ theorem StRel.cellsAt_rel (hs : StRel ρ st' st) {b' b : Nat} (hm : ρ.map b' = 
     exact .byte
 
 /-- The cells of related ranges are related. -/
-theorem StRel.cells_rel (hs : StRel ρ st' st) {r' r : H.Range} (hr : RangeRel ρ r' r)
+theorem StRelH.cells_rel (hs : StRelH rh ρ st' st) {r' r : H.Range} (hr : RangeRel ρ r' r)
     (len : Nat) : List.Forall₂ (MByteRel ρ) (st'.cells r' len) (st.cells r len) := by
   cases hr with
   | empty => exact .nil
   | «at» hm => exact hs.cellsAt_rel hm _ _
 
 /-- A range of related ranges reads the same bytes. -/
-theorem StRel.readBytes_eq (hs : StRel ρ st' st) {r' r : H.Range} (hr : RangeRel ρ r' r)
+theorem StRelH.readBytes_eq (hs : StRelH rh ρ st' st) {r' r : H.Range} (hr : RangeRel ρ r' r)
     (len : Nat) : st'.readBytes r' len = st.readBytes r len := by
   simp only [H.State.readBytes, forall₂_val?_eq hs (hs.cells_rel hr len)]
 
 /-- An access resolves in the output exactly when it does in the input, to related ranges.  An
     integer address is `ub` in both: no access searches the blocks by address word. -/
-theorem StRel.range_rel (hs : StRel ρ st' st) {a' a : H.Val} (ha : ValRel ρ a' a) (len : Nat) :
+theorem StRelH.range_rel (hs : StRelH rh ρ st' st) {a' a : H.Val} (ha : ValRel ρ a' a) (len : Nat) :
     ORel (RangeRel ρ) (st'.range a' len) (st.range a len) := by
   unfold H.State.range
   by_cases hl : len = 0
@@ -585,7 +590,7 @@ theorem loadAux_rel {f' f : Option (Nat × Nat)} (h : ORel (PtrRel ρ) f' f) (w 
 
 /-- A typed load of related blocks and offsets is `ub` in the output exactly when it is in the
     input, and gives related values otherwise. -/
-theorem StRel.load_rel (hs : StRel ρ st' st) {b' b : Nat} (hm : ρ.map b' = some b) (o : Nat)
+theorem StRelH.load_rel (hs : StRelH rh ρ st' st) {b' b : Nat} (hm : ρ.map b' = some b) (o : Nat)
     (ty : Ty) : ORel (ValRel ρ) (st'.load b' o ty) (st.load b o ty) := by
   have hcs := hs.cellsAt_rel hm o 32
   have hw := forall₂_val?_eq hs hcs
@@ -645,9 +650,9 @@ theorem BlockRel.write {blk' blk : H.MemBlock} (hb : BlockRel ρ blk' blk) {cs' 
   ⟨hb.size, hb.addr, h.1, h.2⟩
 
 /-- A write to related ranges of related cells keeps the states related. -/
-theorem StRel.write (hs : StRel ρ st' st) {r' r : H.Range} (hr : RangeRel ρ r' r)
+theorem StRelH.write (hs : StRelH rh ρ st' st) {r' r : H.Range} (hr : RangeRel ρ r' r)
     {cs' cs : List H.MByte} (hcs : List.Forall₂ (MByteRel ρ) cs' cs) :
-    StRel ρ (st'.write r' cs') (st.write r cs) := by
+    StRelH rh ρ (st'.write r' cs') (st.write r cs) := by
   cases hr with
   | empty => exact hs
   | «at» hm =>
@@ -662,13 +667,13 @@ theorem StRel.write (hs : StRel ρ st' st) {r' r : H.Range} (hr : RangeRel ρ r'
       exact ⟨blk', blk, by rw [write_get?, h']; simp [hx], by rw [write_get?, h]; simp [hy], hb⟩
 
 /-- A write of plain bytes to related ranges keeps the states related. -/
-theorem StRel.writeBytes (hs : StRel ρ st' st) {r' r : H.Range} (hr : RangeRel ρ r' r)
-    (bs : ByteArray) : StRel ρ (st'.writeBytes r' bs) (st.writeBytes r bs) :=
+theorem StRelH.writeBytes (hs : StRelH rh ρ st' st) {r' r : H.Range} (hr : RangeRel ρ r' r)
+    (bs : ByteArray) : StRelH rh ρ (st'.writeBytes r' bs) (st.writeBytes r bs) :=
   hs.write hr (forall₂_map_rel _ _ _ (fun _ => .byte) _)
 
 /-- A write into an output block outside the domain of `ρ` keeps the states related. -/
-theorem StRel.write_unmapped_left (hs : StRel ρ st' st) {b' : Nat} (hb : ρ.map b' = none)
-    (o : Nat) (cs : List H.MByte) : StRel ρ (st'.write (.at b' o) cs) st := by
+theorem StRelH.write_unmapped_left (hs : StRelH rh ρ st' st) {b' : Nat} (hb : ρ.map b' = none)
+    (o : Nat) (cs : List H.MByte) : StRelH rh ρ (st'.write (.at b' o) cs) st := by
   refine ⟨hs.world, hs.heapReq, fun {x' y} hxy => ?_⟩
   obtain ⟨blk', blk, h', h, hbr⟩ := hs.blocks hxy
   have hx : x' ≠ b' := by
@@ -678,8 +683,8 @@ theorem StRel.write_unmapped_left (hs : StRel ρ st' st) {b' : Nat} (hb : ρ.map
   exact ⟨blk', blk, by rw [write_get?, h']; simp [hx], h, hbr⟩
 
 /-- A write into an input block outside the range of `ρ` keeps the states related. -/
-theorem StRel.write_unmapped_right (hs : StRel ρ st' st) {b : Nat} (hb : ∀ x', ρ.map x' ≠ some b)
-    (o : Nat) (cs : List H.MByte) : StRel ρ st' (st.write (.at b o) cs) := by
+theorem StRelH.write_unmapped_right (hs : StRelH rh ρ st' st) {b : Nat} (hb : ∀ x', ρ.map x' ≠ some b)
+    (o : Nat) (cs : List H.MByte) : StRelH rh ρ st' (st.write (.at b o) cs) := by
   refine ⟨hs.world, hs.heapReq, fun {x' y} hxy => ?_⟩
   obtain ⟨blk', blk, h', h, hbr⟩ := hs.blocks hxy
   have hy : y ≠ b := by
@@ -699,10 +704,10 @@ theorem BlockRel.fresh (k' k : H.BlockKind) (n addr : Nat) (fresh : List UInt8) 
 /-- Both runs allocate a block of the same size, address word and bytes: the world grows by the
     pair of the new ids, which are related pointers.  (`kind` is not compared: H never reads
     it.) -/
-theorem StRel.alloc_both (hs : StRel ρ st' st) (k' k : H.BlockKind) (n addr : Nat)
+theorem StRelH.alloc_both (hs : StRelH rh ρ st' st) (k' k : H.BlockKind) (n addr : Nat)
     (fresh : List UInt8) :
     Inj.le ρ (ρ.extend st'.blocks.size st.blocks.size hs.dom_fresh hs.rng_fresh) ∧
-    StRel (ρ.extend st'.blocks.size st.blocks.size hs.dom_fresh hs.rng_fresh)
+    StRelH rh (ρ.extend st'.blocks.size st.blocks.size hs.dom_fresh hs.rng_fresh)
       (st'.alloc k' n addr fresh) (st.alloc k n addr fresh) ∧
     ValRel (ρ.extend st'.blocks.size st.blocks.size hs.dom_fresh hs.rng_fresh)
       (.ptr st'.blocks.size 0) (.ptr st.blocks.size 0) := by
@@ -732,9 +737,9 @@ theorem BlockRel.freshObj (n addr : Nat) (fresh : List UInt8) :
 
 /-- Both runs allocate an object of the same size, address word and bytes, none written: the world
     grows by the pair of the new ids, which are related pointers. -/
-theorem StRel.allocObj_both (hs : StRel ρ st' st) (n addr : Nat) (fresh : List UInt8) :
+theorem StRelH.allocObj_both (hs : StRelH rh ρ st' st) (n addr : Nat) (fresh : List UInt8) :
     Inj.le ρ (ρ.extend st'.blocks.size st.blocks.size hs.dom_fresh hs.rng_fresh) ∧
-    StRel (ρ.extend st'.blocks.size st.blocks.size hs.dom_fresh hs.rng_fresh)
+    StRelH rh (ρ.extend st'.blocks.size st.blocks.size hs.dom_fresh hs.rng_fresh)
       (st'.allocObj n addr fresh) (st.allocObj n addr fresh) ∧
     ValRel (ρ.extend st'.blocks.size st.blocks.size hs.dom_fresh hs.rng_fresh)
       (.ptr st'.blocks.size 0) (.ptr st.blocks.size 0) := by
@@ -756,16 +761,16 @@ theorem StRel.allocObj_both (hs : StRel ρ st' st) (n addr : Nat) (fresh : List 
   · rw [Inj.extend_map, ite_eq_left rfl]
 
 /-- Only the output allocates: the states stay related at the same world. -/
-theorem StRel.alloc_left (hs : StRel ρ st' st) (k : H.BlockKind) (n addr : Nat)
-    (fresh : List UInt8) : StRel ρ (st'.alloc k n addr fresh) st := by
+theorem StRelH.alloc_left (hs : StRelH rh ρ st' st) (k : H.BlockKind) (n addr : Nat)
+    (fresh : List UInt8) : StRelH rh ρ (st'.alloc k n addr fresh) st := by
   refine ⟨hs.world, hs.heapReq, fun {x' y} hxy => ?_⟩
   obtain ⟨blk', blk, h', h, hb⟩ := hs.blocks hxy
   have h1 := hs.lt_left hxy
   exact ⟨blk', blk, by rw [H.alloc_get?, ite_eq_right (by omega)]; exact h', h, hb⟩
 
 /-- Only the input allocates: the states stay related at the same world. -/
-theorem StRel.alloc_right (hs : StRel ρ st' st) (k : H.BlockKind) (n addr : Nat)
-    (fresh : List UInt8) : StRel ρ st' (st.alloc k n addr fresh) := by
+theorem StRelH.alloc_right (hs : StRelH rh ρ st' st) (k : H.BlockKind) (n addr : Nat)
+    (fresh : List UInt8) : StRelH rh ρ st' (st.alloc k n addr fresh) := by
   refine ⟨hs.world, hs.heapReq, fun {x' y} hxy => ?_⟩
   obtain ⟨blk', blk, h', h, hb⟩ := hs.blocks hxy
   have h2 := hs.lt_right hxy
@@ -773,21 +778,21 @@ theorem StRel.alloc_right (hs : StRel ρ st' st) (k : H.BlockKind) (n addr : Nat
 
 /-- The output allocates a scratch block and writes it, as `keccak_words` does: the new block's
     id is outside the domain of `ρ`, so the states stay related at the same world. -/
-theorem StRel.alloc_write_left (hs : StRel ρ st' st) (k : H.BlockKind) (n addr o : Nat)
+theorem StRelH.alloc_write_left (hs : StRelH rh ρ st' st) (k : H.BlockKind) (n addr o : Nat)
     (fresh : List UInt8) (cs : List H.MByte) :
-    StRel ρ ((st'.alloc k n addr fresh).write (.at st'.blocks.size o) cs) st :=
+    StRelH rh ρ ((st'.alloc k n addr fresh).write (.at st'.blocks.size o) cs) st :=
   (hs.alloc_left k n addr fresh).write_unmapped_left hs.dom_fresh o cs
 
 /-- The input allocates a block no output block maps to and writes it (a dead `alloca`): the
     states stay related at the same world. -/
-theorem StRel.alloc_write_right (hs : StRel ρ st' st) (k : H.BlockKind) (n addr o : Nat)
+theorem StRelH.alloc_write_right (hs : StRelH rh ρ st' st) (k : H.BlockKind) (n addr o : Nat)
     (fresh : List UInt8) (cs : List H.MByte) :
-    StRel ρ st' ((st.alloc k n addr fresh).write (.at st.blocks.size o) cs) :=
+    StRelH rh ρ st' ((st.alloc k n addr fresh).write (.at st.blocks.size o) cs) :=
   (hs.alloc_right k n addr fresh).write_unmapped_right hs.rng_fresh o cs
 
 end mem
 
-variable {ρ : Inj} {st' st : H.State}
+variable {rh : Nat → Nat → Prop} {ρ : Inj} {st' st : H.State}
 
 /-- A binary operation with a pointer keeps its origin, related. -/
 theorem ptrBin_rel {b' b : Nat} (hm : ρ.map b' = some b) (op : BinOp) (o k : Nat) (pf : Bool) :
@@ -810,7 +815,7 @@ theorem ptrBin_getD_rel {b' b : Nat} (hm : ρ.map b' = some b) (op : BinOp) (o k
 
 /-- A binary operation of related operands, in related states, gives related values: the words
     and widths are those of the input's, and a pointer result keeps a related origin. -/
-theorem binVal_rel (hs : StRel ρ st' st) (op : BinOp) {x' x y' y : H.Val} (hx : ValRel ρ x' x)
+theorem binVal_rel (hs : StRelH rh ρ st' st) (op : BinOp) {x' x y' y : H.Val} (hx : ValRel ρ x' x)
     (hy : ValRel ρ y' y) {v' : H.Val} (h : H.binVal st' op x' y' = some v') :
     ∃ v, H.binVal st op x y = some v ∧ ValRel ρ v' v := by
   have wx := hx.word_eq hs
@@ -855,7 +860,7 @@ theorem binVal_rel (hs : StRel ρ st' st) (op : BinOp) {x' x y' y : H.Val} (hx :
     | cref => cases h
 
 /-- A cast of a related operand gives a related value. -/
-theorem castVal_rel (hs : StRel ρ st' st) (op : CastOp) {x' x : H.Val} (hx : ValRel ρ x' x)
+theorem castVal_rel (hs : StRelH rh ρ st' st) (op : CastOp) {x' x : H.Val} (hx : ValRel ρ x' x)
     (ty : Ty) {v' : H.Val} (h : H.castVal st' op x' ty = some v') :
     ∃ v, H.castVal st op x ty = some v ∧ ValRel ρ v' v := by
   have wx := hx.word_eq hs
@@ -895,8 +900,8 @@ theorem castVal_rel (hs : StRel ρ st' st) (op : CastOp) {x' x : H.Val} (hx : Va
 /-- The output's result of an instruction against the input's: the same exit, `ub`, or values and
     states related.  An output that is stuck or diverges has no run in H, so it relates to
     anything. -/
-def IResRel (ρ : Inj) : H.IRes → H.IRes → Prop
-  | .ok vs' st', .ok vs st => List.Forall₂ (ValRel ρ) vs' vs ∧ StRel ρ st' st
+def IResRel (rh : Nat → Nat → Prop) (ρ : Inj) : H.IRes → H.IRes → Prop
+  | .ok vs' st', .ok vs st => List.Forall₂ (ValRel ρ) vs' vs ∧ StRelH rh ρ st' st
   | .exit e', .exit e => e' = e
   | .ub, .ub => True
   | .stuck _, _ => True
@@ -904,12 +909,12 @@ def IResRel (ρ : Inj) : H.IRes → H.IRes → Prop
   | _, _ => False
 
 /-- Replacing the world of related states keeps them related. -/
-theorem StRel.setWorld (hs : StRel ρ st' st) (w : World) :
-    StRel ρ { st' with world := w } { st with world := w } :=
+theorem StRelH.setWorld (hs : StRelH rh ρ st' st) (w : World) :
+    StRelH rh ρ { st' with world := w } { st with world := w } :=
   ⟨rfl, hs.heapReq, hs.blocks⟩
 
 /-- An access that is `ub` in the output is `ub` in the input. -/
-theorem StRel.range_none (hs : StRel ρ st' st) {a' a : H.Val} (ha : ValRel ρ a' a) {len : Nat}
+theorem StRelH.range_none (hs : StRelH rh ρ st' st) {a' a : H.Val} (ha : ValRel ρ a' a) {len : Nat}
     (h : st'.range a' len = none) : st.range a len = none := by
   have := hs.range_rel ha len
   rw [h] at this
@@ -918,7 +923,7 @@ theorem StRel.range_none (hs : StRel ρ st' st) {a' a : H.Val} (ha : ValRel ρ a
   rfl
 
 /-- An access that resolves in the output resolves in the input, to a related range. -/
-theorem StRel.range_some (hs : StRel ρ st' st) {a' a : H.Val} (ha : ValRel ρ a' a) {len : Nat}
+theorem StRelH.range_some (hs : StRelH rh ρ st' st) {a' a : H.Val} (ha : ValRel ρ a' a) {len : Nat}
     {r' : H.Range} (h : st'.range a' len = some r') :
     ∃ r, st.range a len = some r ∧ RangeRel ρ r' r := by
   have := hs.range_rel ha len
@@ -929,10 +934,10 @@ theorem StRel.range_some (hs : StRel ρ st' st) {a' a : H.Val} (ha : ValRel ρ a
 
 /-- A computation of the model library on the world, from related states, runs the same, and its
     continuations are related. -/
-theorem liftFe_rel {I : ExecutionEnv} (hs : StRel ρ st' st) {α : Type} (m : FeM α)
+theorem liftFe_rel {I : ExecutionEnv} (hs : StRelH rh ρ st' st) {α : Type} (m : FeM α)
     (k' k : α → H.State → H.IRes)
-    (hk : ∀ a w, IResRel ρ (k' a { st' with world := w }) (k a { st with world := w })) :
-    IResRel ρ (H.liftFe I st' m k') (H.liftFe I st m k) := by
+    (hk : ∀ a w, IResRel rh ρ (k' a { st' with world := w }) (k a { st with world := w })) :
+    IResRel rh ρ (H.liftFe I st' m k') (H.liftFe I st m k) := by
   unfold H.liftFe
   rw [hs.world]
   cases hm : m.exec I st.world with
@@ -943,10 +948,10 @@ theorem liftFe_rel {I : ExecutionEnv} (hs : StRel ρ st' st) {α : Type} (m : Fe
     | ok p => exact hk p.1 p.2
 
 /-- A message call of related states and ranges reads the same input bytes. -/
-theorem callH_rel {I : ExecutionEnv} (hs : StRel ρ st' st) {ar' ar rr' rr : H.Range}
+theorem callH_rel {I : ExecutionEnv} (hs : StRelH rh ρ st' st) {ar' ar rr' rr : H.Range}
     (har : RangeRel ρ ar' ar) (hrr : RangeRel ρ rr' rr) (al : Nat) (rl : UInt256)
     (fe : ByteArray → FeM (UInt256 × ByteArray)) :
-    IResRel ρ (H.callH I st' ar' al rr' rl fe) (H.callH I st ar al rr rl fe) := by
+    IResRel rh ρ (H.callH I st' ar' al rr' rl fe) (H.callH I st ar al rr rl fe) := by
   unfold H.callH
   rw [hs.readBytes_eq har al]
   split <;> first
@@ -974,7 +979,7 @@ theorem forall₂_ofSonatina : ∀ (l : List Sonatina.Val) {vs : List H.Val},
         exact .cons .int (forall₂_ofSonatina t hr)
 
 /-- A load that is `ub` in the output is `ub` in the input. -/
-theorem StRel.load_none (hs : StRel ρ st' st) {b' b : Nat} (hm : ρ.map b' = some b) {o : Nat}
+theorem StRelH.load_none (hs : StRelH rh ρ st' st) {b' b : Nat} (hm : ρ.map b' = some b) {o : Nat}
     {ty : Ty} (h : st'.load b' o ty = none) : st.load b o ty = none := by
   have := hs.load_rel hm o ty
   rw [h] at this
@@ -983,7 +988,7 @@ theorem StRel.load_none (hs : StRel ρ st' st) {b' b : Nat} (hm : ρ.map b' = so
   rfl
 
 /-- A load that succeeds in the output succeeds in the input, with a related value. -/
-theorem StRel.load_some (hs : StRel ρ st' st) {b' b : Nat} (hm : ρ.map b' = some b) {o : Nat}
+theorem StRelH.load_some (hs : StRelH rh ρ st' st) {b' b : Nat} (hm : ρ.map b' = some b) {o : Nat}
     {ty : Ty} {v' : H.Val} (h : st'.load b' o ty = some v') :
     ∃ v, st.load b o ty = some v ∧ ValRel ρ v' v := by
   have := hs.load_rel hm o ty
@@ -999,11 +1004,11 @@ local macro "rsplit " h:term " with " n:ident : tactic =>
   `(tactic| (split
              rotate_left
              next hr =>
-               rw [StRel.range_none hs $h hr]
+               rw [StRelH.range_none hs $h hr]
                dsimp only
                exact True.intro
              rename_i r' hr
-             obtain ⟨r, hr', $n⟩ := StRel.range_some hs $h hr
+             obtain ⟨r, hr', $n⟩ := StRelH.range_some hs $h hr
              rw [hr']
              dsimp only))
 
@@ -1013,24 +1018,24 @@ local macro "lsplit " hm:term " with " n:ident : tactic =>
   `(tactic| (split
              rotate_left
              next hr =>
-               rw [StRel.load_none hs $hm hr]
+               rw [StRelH.load_none hs $hm hr]
                dsimp only
                exact True.intro
              rename_i v' hr
-             obtain ⟨v, hr', $n⟩ := StRel.load_some hs $hm hr
+             obtain ⟨v, hr', $n⟩ := StRelH.load_some hs $hm hr
              rw [hr']
              dsimp only))
 
 /-- The result of an instruction that gives related values in related states. -/
 theorem IResRel.ok {vs' vs : List H.Val} {s' s : H.State}
-    (h1 : List.Forall₂ (ValRel ρ) vs' vs) (h2 : StRel ρ s' s) :
-    IResRel ρ (.ok vs' s') (.ok vs s) := ⟨h1, h2⟩
+    (h1 : List.Forall₂ (ValRel ρ) vs' vs) (h2 : StRelH rh ρ s' s) :
+    IResRel rh ρ (.ok vs' s') (.ok vs s) := ⟨h1, h2⟩
 
 /-- An EVM operation of related operands, in related states, ends related: every memory access
     resolves in both, reads the same bytes, and writes related cells. -/
-theorem evmH_rel {I : ExecutionEnv} (hs : StRel ρ st' st) (op : EvmOp) {args' args : List H.Val}
+theorem evmH_rel {I : ExecutionEnv} (hs : StRelH rh ρ st' st) (op : EvmOp) {args' args : List H.Val}
     (ha : List.Forall₂ (ValRel ρ) args' args) :
-    IResRel ρ (H.evmH I st' op args') (H.evmH I st op args) := by
+    IResRel rh ρ (H.evmH I st' op args') (H.evmH I st op args) := by
   have hlen := ha.length_eq
   have huw := forall₂_uword_eq hs ha
   have hws : ∀ {x' x : H.Val}, ValRel ρ x' x → st'.word x' = st.word x := fun h => h.word_eq hs
@@ -1218,7 +1223,7 @@ theorem mapM_evalOp_rel {e' e : H.HEnv} (he : EnvRel ρ e' e) :
     exact ⟨v :: ws, by rw [List.mapM_cons, hv, hws]; rfl, .cons hr hrs⟩
 
 /-- The offset of a `gep` reads its indices by word, so it is the same for related indices. -/
-theorem gepOffset_rel (hs : StRel ρ st' st) (structs : List (String × List Ty))
+theorem gepOffset_rel (hs : StRelH rh ρ st' st) (structs : List (String × List Ty))
     {is' is : List H.Val} (h : List.Forall₂ (ValRel ρ) is' is) :
     ∀ ty, H.gepOffset structs st'.word ty is' = H.gepOffset structs st.word ty is := by
   induction h with
@@ -1479,7 +1484,7 @@ theorem ORel.bind_same {α γ δ : Type} {S : γ → δ → Prop} (a : Option α
 
 /-- A typed load from related blocks and offsets is `ub` in the output exactly when it is in the
     input, and gives related values (and the same size) otherwise. -/
-theorem StRel.loadTy_rel (hs : StRel ρ st' st) (structs : List (String × List Ty)) {b' b : Nat}
+theorem StRelH.loadTy_rel (hs : StRelH rh ρ st' st) (structs : List (String × List Ty)) {b' b : Nat}
     (hm : ρ.map b' = some b) :
     ∀ (fuel o : Nat) (ty : Ty),
       ORel (LoadRel ρ) (st'.loadTy structs b' fuel o ty) (st.loadTy structs b fuel o ty) := by
@@ -1542,7 +1547,7 @@ local macro "psplit " pf:term " with " n:ident : tactic =>
              dsimp only))
 
 /-- The tag of an enum object is read the same from related states and references. -/
-theorem StRel.enumTagAt_rel (hs : StRel ρ st' st) (tb n : Nat) {x' x : H.Val} (hx : ValRel ρ x' x) :
+theorem StRelH.enumTagAt_rel (hs : StRelH rh ρ st' st) (tb n : Nat) {x' x : H.Val} (hx : ValRel ρ x' x) :
     st'.enumTagAt tb n x' = st.enumTagAt tb n x := by
   unfold H.State.enumTagAt
   have hr := hs.range_rel hx 32
@@ -1727,7 +1732,7 @@ theorem ValRel.cellsOf_rel (structs : List (String × List Ty)) :
 
 /-- A load that demands the cells it reads to be written, from related blocks, is `ub` in the output
     exactly when it is in the input, and gives related values (and the same size) otherwise. -/
-theorem StRel.loadV_rel (hs : StRel ρ st' st) (structs : List (String × List Ty)) {b' b : Nat}
+theorem StRelH.loadV_rel (hs : StRelH rh ρ st' st) (structs : List (String × List Ty)) {b' b : Nat}
     (hm : ρ.map b' = some b) :
     ∀ (fuel o : Nat) (ty : Ty),
       ORel (LoadRel ρ) (st'.loadV structs b' fuel o ty) (st.loadV structs b fuel o ty) := by
@@ -1804,9 +1809,9 @@ theorem StRel.loadV_rel (hs : StRel ρ st' st) (structs : List (String × List T
     related environments and states ends related, at the same world: the output's result is
     stuck (it has no run), or the input's is the same exit or `ub`, or gives related values in
     related states. -/
-theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e : H.HEnv}
+theorem stepInst_rel (c : H.Ctx) (I : ExecutionEnv) (hs : StRelH rh ρ st' st) {e' e : H.HEnv}
     (he : EnvRel ρ e' e) (i : H.HInst) :
-    IResRel ρ (H.stepInst c I e' st' i) (H.stepInst c I e st i) := by
+    IResRel rh ρ (H.stepInst c I e' st' i) (H.stepInst c I e st i) := by
   cases i with
   | base i =>
     cases i with
@@ -2520,7 +2525,7 @@ def TResRel (ρ : Inj) : H.TRes → H.TRes → Prop
   | _, _ => False
 
 /-- The cases of a `br_table` evaluate to the same words. -/
-theorem brCases_rel (hs : StRel ρ st' st) {e' e : H.HEnv} (he : EnvRel ρ e' e) :
+theorem brCases_rel (hs : StRelH rh ρ st' st) {e' e : H.HEnv} (he : EnvRel ρ e' e) :
     ∀ (cs : List (Operand × Nat)) {vals : List (Nat × Nat)},
       cs.mapM (H.caseEval st'.word e') = some vals → cs.mapM (H.caseEval st.word e) = some vals :=
   fun cs vals h => mapM_some_mono (fun c p hc => by
@@ -2539,17 +2544,17 @@ local macro "trsplit " h:term " with " n:ident : tactic =>
   `(tactic| (split
              rotate_left
              next hr =>
-               rw [StRel.range_none hs $h hr]
+               rw [StRelH.range_none hs $h hr]
                dsimp only
                rfl
              rename_i r' hr
-             obtain ⟨r, hr', $n⟩ := StRel.range_some hs $h hr
+             obtain ⟨r, hr', $n⟩ := StRelH.range_some hs $h hr
              rw [hr']
              dsimp only))
 
 /-- Every terminator of related environments and states ends the same way: the same target, related
     values, or the same outcome. -/
-theorem stepTerm_rel (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e : H.HEnv}
+theorem stepTerm_rel (I : ExecutionEnv) (hs : StRelH rh ρ st' st) {e' e : H.HEnv}
     (he : EnvRel ρ e' e) (t : H.HTerm) :
     TResRel ρ (H.stepTerm I e' st' t) (H.stepTerm I e st t) := by
   cases t with
