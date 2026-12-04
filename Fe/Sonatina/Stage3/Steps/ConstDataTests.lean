@@ -1,11 +1,12 @@
 import Fe.Sonatina.Stage3.Steps.ConstData
 import Fe.Sonatina.Stage3.Steps.S13Read
+import Fe.Sonatina.H.Tests
 
 /-!
 # Tests of the `const_data` checker (`s3/constdata`, tier 1)
 
 `ConstData.whySec` on hand-written sections (one for each window the pass writes), each with a rejected mutant for each condition,
-and on the real `const_data` steps of the corpus fixtures (`Probe`: accepted; `Lottery`: refused for a missing tier).
+and on the real `const_data` steps of the corpus fixtures (`Blake2F`, `Probe`: accepted; `Lottery`: refused for a missing tier).
 Review 84's and 92's counterexamples are among the mutants: the zero-sized aggregate and the zero fill on an `init` section, an
 undeclared `$` symbol read by the input, a non-`$` added global, the scratch of a window read elsewhere, a deferred load that reads
 nothing static.  (The affine lookup of tier 2 and its provenance rule, review 92's C1, are not here.)
@@ -13,13 +14,15 @@ nothing static.  (The affine lookup of tier 2 and its provenance rule, review 92
 
 namespace Fe.Sonatina.Stage3.Place.ConstData.Tests
 
-open Lean Fe.Sonatina Fe.Sonatina.H
+open Lean Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
 
 def hdr (decls : List String) : String :=
   "\n".intercalate (["target = \"evm-ethereum-osaka\"", "evm_fixed_memory_limit = 0x0"] ++ decls) ++ "\n"
 
+def parseMod (decls : List String) (fns : String) : Except String HModule := H.Parse.parseModule (hdr decls ++ fns)
+
 def readMod (decls : List String) (fns : String) : HModule :=
-  match H.Parse.parseModule (hdr decls ++ fns) with
+  match parseMod decls fns with
   | .ok m => m
   | .error e => panic! e
 
@@ -43,8 +46,12 @@ def secBefore (decls : List String) (fns : String) : HSection := ⟨readMod decl
 def secAfter (decls : List String) (ws : List Nat) (fns : String) : HSection :=
   ⟨readMod (decls ++ [blobDecl ws]) fns, "main", [(blobSym, 4096, 32 * ws.length)]⟩
 
+/-- Why the pair is refused: text that does not parse is refused as such, so no test passes on it by accident. -/
 def why (allowZero : Bool) (decls : List String) (ws : List Nat) (pre post : String) : Option String :=
-  whySec allowZero (secBefore decls pre) (secAfter decls ws post)
+  match parseMod decls pre, parseMod (decls ++ [blobDecl ws]) post with
+  | .ok b, .ok a => whySec allowZero ⟨b, "main", []⟩ ⟨a, "main", [(blobSym, 4096, 32 * ws.length)]⟩
+  | .error e, _ => some s!"unparsable input: {e}"
+  | _, .error e => some s!"unparsable output: {e}"
 
 def accepts (allowZero : Bool) (decls : List String) (ws : List Nat) (pre post : String) : Bool :=
   let w := why allowZero decls ws pre post
@@ -85,8 +92,31 @@ func private %f(v0.i256) -> i256 {
 }
 "
 
--- a dynamic index is not accepted yet (the tests of its window are in `s3/constdata/scratch/ConstDataTests.v2.lean`)
-#guard rejects true "a dynamic index" g3 [10, 20, 30] s3Pre s3Post
+-- text that does not parse is neither accepted nor refused for a reason of the checker
+#guard (why true g3 [10, 20, 30] "func garbage" s3Post).any (·.startsWith "unparsable input")
+#guard (why true g3 [10, 20, 30] s3Pre "func garbage").any (·.startsWith "unparsable output")
+#guard (why true g3 [10, 20, 30] "func garbage" "func garbage").isSome
+#guard !((why true g3 [10, 20, 30] s3Pre "func garbage").any fun e => (e.splitOn "a statement differs").length > 1)
+
+#guard accepts true g3 [10, 20, 30] s3Pre s3Post
+-- the init section may not read the code past its end, but a scalar copy does not
+#guard accepts false g3 [10, 20, 30] s3Pre s3Post
+-- a copy of 31 bytes, the stride of a byte, the wrong base, the wrong word
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] s3Pre (replaceOnce s3Post "32.i256;\n        v14" "31.i256;\n        v14")
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] s3Pre (replaceOnce s3Post "mul v0 32.i256" "mul v0 1.i256")
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] s3Pre (replaceOnce s3Post "add v10 v11" "add v10 v0")
+#guard rejects true "no blob holds the words of $g" g3 [10, 21, 30] s3Pre s3Post
+-- the copy reads the word of another index, the load is at another type
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] s3Pre (replaceOnce s3Post "mload v13 i256" "mload v13 i128")
+-- the scratch read by another statement (C4): the output has a statement no window explains
+#guard rejects true "the output has statements no window explains" g3 [10, 20, 30] s3Pre
+  (replaceOnce s3Post "v4.i256 = add v14 1.i256;" "v4.i256 = add v14 1.i256;\n        mstore v13 v4 i256;")
+-- a statement the input keeps changed
+#guard rejects true "a statement differs" g3 [10, 20, 30] s3Pre (replaceOnce s3Post "add v14 1.i256" "add v14 2.i256")
+-- the index must be an `i256`: the output multiplies it by the stride
+#guard rejects true "an index that is no i256" g3 [10, 20, 30]
+  (replaceOnce (replaceOnce s3Pre "func private %f(v0.i256)" "func private %f(v0.i128)") "const.index v1 v0" "const.index v1 v0")
+  (replaceOnce s3Post "func private %f(v0.i256)" "func private %f(v0.i128)")
 
 /-! ## A static projection and index: the address has an offset -/
 
@@ -158,6 +188,221 @@ func private %f(v0.i256) -> i256 {
   (replaceOnce (replaceOnce callPost "v20.i256 = sym_addr $__sonatina_const_words_g_0;" "v20.i256 = sym_addr $__sonatina_const_words_g_0;\n        v21.i256 = add v20 32.i256;") "call %g v20 v0" "call %g v21 v0")
 -- the parameter is still a reference, or another type
 #guard rejects true "the parameters differ" g3 [10, 20, 30] callPre (replaceOnce callPost "func private %g(v0.i256," "func private %g(v0.i128,")
+
+def callDynPre : String := replaceOnce callPre "const.index v0 1.i256" "const.index v0 v1"
+
+def callDynPost : String := replaceOnce callPost "        v11.i256 = add v0 32.i256;"
+  "        v10.i256 = mul v1 32.i256;\n        v11.i256 = add v0 v10;"
+
+#guard accepts true g3 [10, 20, 30] callDynPre callDynPost
+-- the stride, the index the callee reads, the base
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] callDynPre (replaceOnce callDynPost "mul v1 32.i256" "mul v1 1.i256")
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] callDynPre (replaceOnce callDynPost "mul v1 32.i256" "mul v0 32.i256")
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] callDynPre (replaceOnce callDynPost "add v0 v10" "add v1 v10")
+
+/-! ## A dynamic index made in another block, and a reference used in another block -/
+
+/-- The index `v0` is defined in `block0`, the reference made and read in `block1`, which `block0` dominates. -/
+def domPre : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v0.i256 = add v5 1.i256;
+        jump block1;
+    block1:
+        v1.constref<[i256; 3]> = const.ref $g;
+        v2.constref<i256> = const.index v1 v0;
+        v3.i256 = const.load v2;
+        return v3;
+}
+"
+
+def domPost : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v0.i256 = add v5 1.i256;
+        jump block1;
+    block1:
+        v10.i256 = sym_addr $__sonatina_const_words_g_0;
+        v11.i256 = mul v0 32.i256;
+        v12.i256 = add v10 v11;
+        v13.*i256 = alloca i256;
+        evm_code_copy v13 v12 32.i256;
+        v14.i256 = mload v13 i256;
+        return v14;
+}
+"
+
+#guard accepts true g3 [10, 20, 30] domPre domPost
+-- the copy reads the word of the parameter, not of the index
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] domPre (replaceOnce domPost "mul v0 32.i256" "mul v5 32.i256")
+
+/-- The same with the index defined in the block of the reference: the walk does not know that the definition reaches. -/
+def sameBlockPre : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v1.constref<[i256; 3]> = const.ref $g;
+        v0.i256 = add v5 1.i256;
+        v2.constref<i256> = const.index v1 v0;
+        v3.i256 = const.load v2;
+        return v3;
+}
+"
+
+def sameBlockPost : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v0.i256 = add v5 1.i256;
+        v10.i256 = sym_addr $__sonatina_const_words_g_0;
+        v11.i256 = mul v0 32.i256;
+        v12.i256 = add v10 v11;
+        v13.*i256 = alloca i256;
+        evm_code_copy v13 v12 32.i256;
+        v14.i256 = mload v13 i256;
+        return v14;
+}
+"
+
+#guard rejects true "an index the block defines (no reaching-definition condition)" g3 [10, 20, 30] sameBlockPre sameBlockPost
+
+/-- A loop: the index `v2` is the header's phi, rebound at every iteration.  The reference is made in `block2` and read where `load2` and
+    `load3` say: in `block2` (the control) or in `block3` (a use in another block). -/
+def loopPre (load2 load3 : String) : String := s!"
+func private %f(v0.i256) -> i256 \{
+    block0:
+        v1.constref<[i256; 3]> = const.ref $g;
+        jump block1;
+    block1:
+        v2.i256 = phi (v0 block0) (v7 block3);
+        v6.i1 = lt v2 3.i256;
+        br v6 block2 block4;
+    block2:
+        v3.constref<i256> = const.index v1 v2;
+{load2}        jump block3;
+    block3:
+{load3}        v7.i256 = add v2 1.i256;
+        jump block1;
+    block4:
+        return 0.i256;
+}
+"
+
+/-- The output: the references are gone, the read is the window the text gives. -/
+def loopPost (load2 load3 : String) : String := replaceOnce (replaceOnce (loopPre load2 load3)
+  "        v1.constref<[i256; 3]> = const.ref $g;\n" "") "        v3.constref<i256> = const.index v1 v2;\n" ""
+
+def loopWindow (v : String) : String := s!"        v10.i256 = sym_addr $__sonatina_const_words_g_0;
+        v11.i256 = mul {v} 32.i256;
+        v12.i256 = add v10 v11;
+        v13.*i256 = alloca i256;
+        evm_code_copy v13 v12 32.i256;
+        v14.i256 = mload v13 i256;
+"
+
+def loadOf : String := "        v5.i256 = const.load v3;\n"
+
+-- the read in the block of the reference is accepted
+#guard accepts true g3 [10, 20, 30] (loopPre loadOf "") (loopPost (loopWindow "v2") "")
+-- the read in another block is refused (the index may be another one by then: no reaching-definition condition), whatever the output has
+#guard rejects true "const.load: a reference with a dynamic index made in another block (no reaching-definition condition)"
+  g3 [10, 20, 30] (loopPre "" loadOf) (loopPost "" (loopWindow "v2"))
+
+
+/-! ## An index that holds a pointer, run under two oracles
+
+`ptr_to_int` of an `alloca` is an `i256` whose word the oracle chooses: `apart` puts blocks at huge words, `same` all at `0x80`.  The
+function `f` reads `$g` (200 words) at that index; `main` calls it with the word of a pointer.  The checker accepts the pair for any index
+value, and run: under `same` both read word `0x80` of `$g` and return it (the output reads it from the code, where the blob is at 4096);
+under `apart` the index is out of range and the input is `ub`, which any output refines.  Text that does not parse is a failure of the
+helpers (`ptrRuns` is `none`), never two equal outcomes. -/
+
+def ptrWs : List Nat := (List.range 200).map (· % 100 + 1)
+
+def ptrDecls : List String := [s!"global private const [i256; 200] $g = [{", ".intercalate (ptrWs.map toString)}];"]
+
+def ptrMain : String := "
+func private %main() {
+    block0:
+        v9.*i256 = alloca i256;
+        v0.i256 = ptr_to_int v9 i256;
+        v1.i256 = call %f v0;
+        evm_return_word v1;
+}
+"
+
+def ptrPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.constref<[i256; 200]> = const.ref $g;
+        v2.constref<i256> = const.index v1 v0;
+        v3.i256 = const.load v2;
+        return v3;
+}
+" ++ ptrMain
+
+def ptrPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v10.i256 = sym_addr $__sonatina_const_words_g_0;
+        v11.i256 = mul v0 32.i256;
+        v12.i256 = add v10 v11;
+        v13.*i256 = alloca i256;
+        evm_code_copy v13 v12 32.i256;
+        v14.i256 = mload v13 i256;
+        return v14;
+}
+" ++ ptrMain
+
+/-- The code the output runs on: the blob of `ws` at 4096. -/
+def codeOf (ws : List Nat) : ByteArray :=
+  ⟨((List.replicate 4096 0 ++ ws.flatMap fun w => List.replicate 31 0 ++ [w]).map fun (n : Nat) => n.toUInt8).toArray⟩
+
+def outcomeCode (o : Oracle) (code : ByteArray) (h : H.Object) : String :=
+  let I : ExecutionEnv := { (default : ExecutionEnv) with header.fork := .Osaka, perm := true, code }
+  match runRuntime 100000 o h I (World.init ((∅ : AccountMap).insert I.codeOwner default) default) with
+  | .halt (.ends (.error (.stop d _))) _ => s!"return {d.toList}"
+  | .halt (.ends (.error (.revert d))) _ => s!"revert {d.toList}"
+  | .halt (.ends (.error .trap)) _ => "trap"
+  | .halt (.ends (.error .oob)) _ => "oob"
+  | .halt (.ends _) _ => "ends"
+  | .halt .ub _ => "ub"
+  | .halt .exhausted _ => "exhausted"
+  | .stuck w => s!"stuck {w}"
+  | .diverge _ => "diverge"
+  | .fuel => "fuel"
+  | .badOracle w => s!"badOracle {w}"
+  | .ok _ => "returns"
+
+/-- The outcomes of the two programs under `o`: the section before, and the section after on the code that holds the blob; `none` if either
+    does not parse. -/
+def ptrRuns (o : Oracle) (decls : List String) (ws : List Nat) (pre post : String) : Option (String × String) := do
+  let b ← (parseMod decls pre).toOption
+  let a ← (parseMod (decls ++ [blobDecl ws]) post).toOption
+  let sb : HSection := ⟨b, "main", []⟩
+  let sa : HSection := ⟨a, "main", [(blobSym, 4096, 32 * ws.length)]⟩
+  pure (outcomeCode o (codeOf ws) ⟨sb, sb⟩, outcomeCode o (codeOf ws) ⟨sa, sa⟩)
+
+/-- The output refines the input under `o`: the same outcome, or the input is `ub`. -/
+def refinesUnder (o : Oracle) (decls : List String) (ws : List Nat) (pre post : String) : Bool :=
+  match ptrRuns o decls ws pre post with
+  | some (i, r) => i == "ub" || i == r
+  | none => false
+
+def word128 : String := s!"return {List.replicate 31 0 ++ [29]}"
+
+#guard accepts true ptrDecls ptrWs ptrPre ptrPost
+-- `same`: the pointer's word is 0x80, in range: both read it
+#guard ptrRuns H.Tests.same ptrDecls ptrWs ptrPre ptrPost == some (word128, word128)
+-- `apart`: the word is out of range, the input is `ub`
+#guard (ptrRuns H.Tests.apart ptrDecls ptrWs ptrPre ptrPost).map (·.1) == some "ub"
+#guard refinesUnder H.Tests.same ptrDecls ptrWs ptrPre ptrPost && refinesUnder H.Tests.apart ptrDecls ptrWs ptrPre ptrPost
+-- an output that reads the next word instead is told apart under `same`, and refused by the checker
+#guard !refinesUnder H.Tests.same ptrDecls ptrWs ptrPre (replaceOnce ptrPost "add v10 v11" "add v10 v11;\n        v12.i256 = add v12 32.i256")
+#guard rejects true "unmatched scalar const.load" ptrDecls ptrWs ptrPre (replaceOnce ptrPost "mul v0 32.i256" "mul v0 31.i256")
+#guard !refinesUnder H.Tests.same ptrDecls ptrWs ptrPre (replaceOnce ptrPost "mul v0 32.i256" "mul v0 31.i256")
+-- text that does not parse is no outcome
+#guard (ptrRuns H.Tests.same ptrDecls ptrWs "func garbage" ptrPost).isNone
+#guard (ptrRuns H.Tests.same ptrDecls ptrWs ptrPre "func garbage").isNone
+#guard !refinesUnder H.Tests.same ptrDecls ptrWs "func garbage" "func garbage"
 
 /-! ## An aggregate stored: zero fill (`A1a`) and bulk copy (`A1b`) -/
 
@@ -353,14 +598,28 @@ def stepOf (f : Early.Front.Rec) (b : H.Object) : Option (Early.Head.DChanged ×
   | .unread _ => none
 
 #eval show IO Unit from do
-  let file := "Fe/Sonatina/Stage3/Place/Tests/Probe.O0.sidecar.json"
-  let (f, b) ← load file
-  let some (c, h2) := stepOf f b | throw (IO.userError s!"{file}: const_data unread")
+  for file in ["Fe/Sonatina/Stage3/Place/Tests/Blake2F.O0.sidecar.json", "Fe/Sonatina/Stage3/Place/Tests/Probe.O0.sidecar.json"] do
+    let (f, b) ← load file
+    let some (c, h2) := stepOf f b | throw (IO.userError s!"{file}: const_data unread")
+    let h1 := c.before h2
+    unless (ConstData.why h1 h2).isNone && ConstData.check h1 h2 do throw (IO.userError s!"{file}: refused: {repr (ConstData.why h1 h2)}")
+  -- Blake2F (17 dynamic indices per sidecar): a byte of the blob changed: the words no blob holds are the constant's
+  let (f, b) ← load "Fe/Sonatina/Stage3/Place/Tests/Blake2F.O0.sidecar.json"
+  let some (c, h2) := stepOf f b | throw (IO.userError "Blake2F: const_data unread")
   let h1 := c.before h2
-  unless (ConstData.why h1 h2).isNone && ConstData.check h1 h2 do throw (IO.userError s!"{file}: refused: {repr (ConstData.why h1 h2)}")
-  -- Lottery: a fresh aggregate allocated for the load (tier 2) and a dynamic index: refused
+  let bad : H.Object := { h2 with runtime := flipBlobs h2.runtime }
+  match ConstData.why h1 bad with
+  | some ("runtime", e) => unless (e.splitOn "no blob holds").length > 1 do throw (IO.userError s!"Blake2F bad blob: {e}")
+  | other => throw (IO.userError s!"Blake2F bad blob: {repr other}")
+  -- the init section zero-filled where it may not (the runtime's zero fills read in the init)
+  match ConstData.why { h1 with init := h1.runtime } { h2 with init := h2.runtime } with
+  | some ("init", e) => unless (e.splitOn "a zero fill that is not one").length > 1 do throw (IO.userError s!"Blake2F init: {e}")
+  | other => throw (IO.userError s!"Blake2F init: {repr other}")
+  -- Lottery: a fresh aggregate allocated for the load (tier 2) is refused as such
   let (f, b) ← load "Fe/Sonatina/Stage3/Place/Tests/Lottery.O0.sidecar.json"
   let some (c, h2) := stepOf f b | throw (IO.userError "Lottery: const_data unread")
-  if (ConstData.why (c.before h2) h2).isNone then throw (IO.userError "Lottery: accepted")
+  match ConstData.why (c.before h2) h2 with
+  | some ("runtime", e) => unless (e.splitOn "unmatched aggregate const.load").length > 1 do throw (IO.userError s!"Lottery: {e}")
+  | other => throw (IO.userError s!"Lottery: {repr other}")
 
 end Fe.Sonatina.Stage3.Place.ConstData.Tests

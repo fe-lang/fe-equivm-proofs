@@ -15,13 +15,13 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.St
 /-! ## The accepted call -/
 
 /-- Each argument of the output is the one `argOk` asks of the input's, at the callee's parameter type. -/
-def ArgsOk (st : St) : List Operand → List Operand → List Ty → Prop
-  | a :: as, a' :: as', pt :: ps => argOk st pt a a' = true ∧ ArgsOk st as as' ps
+def ArgsOk (rp : List Nat) (st : St) : List Operand → List Operand → List Ty → Prop
+  | a :: as, a' :: as', pt :: ps => argOk rp st pt a a' = true ∧ ArgsOk rp st as as' ps
   | [], [], [] => True
   | _, _, _ => False
 
 theorem checkArgs_ok {fx : Fx} {st : St} {g : String} :
-    ∀ {as as' : List Operand} {ps : List Ty}, checkArgs fx st g as as' ps = .ok () → ArgsOk st as as' ps
+    ∀ {as as' : List Operand} {ps : List Ty}, checkArgs fx st g as as' ps = .ok () → ArgsOk fx.refParams st as as' ps
   | [], [], [], _ => trivial
   | [], [], _ :: _, h => by simp [checkArgs] at h
   | [], _ :: _, _, h => by simp [checkArgs] at h
@@ -29,14 +29,14 @@ theorem checkArgs_ok {fx : Fx} {st : St} {g : String} :
   | _ :: _, _ :: _, [], h => by simp [checkArgs] at h
   | a :: as, a' :: as', pt :: ps, h => by
     unfold checkArgs at h
-    by_cases hc : argOk st pt a a' = true
+    by_cases hc : argOk fx.refParams st pt a a' = true
     · simp [hc] at h
       exact ⟨hc, checkArgs_ok h⟩
     · simp [hc] at h <;> cases h
 
-theorem argOk_spec {st : St} {pt : Ty} {a a' : Operand} (h : argOk st pt a a' = true) :
+theorem argOk_spec {rp : List Nat} {st : St} {pt : Ty} {a a' : Operand} (h : argOk rp st pt a a' = true) :
     (∃ x t o exp, pt = .constRef t ∧ a = .var x ∧ originOf st (.var x) = some o ∧ o.ty = t ∧ o.exp = .ok exp ∧
-        linOf st.lin a' = exp) ∨
+        linOf st.lin a' = exp ∧ addOperand rp st.lin a' = true) ∨
       ((∀ t, pt ≠ .constRef t) ∧
         ((∃ x, a = .var x ∧ st.org.lookup x = none ∧ st.agg.lookup x = none ∧ a' = st.subOp a) ∨
           ∃ b n, a = .imm b n ∧ a' = a)) := by
@@ -53,7 +53,7 @@ theorem argOk_spec {st : St} {pt : Ty} {a a' : Operand} (h : argOk st pt a a' = 
         | error err => simp [argOk, ho, hexp] at h
         | ok exp =>
           simp only [argOk, ho, hexp, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
-          exact ⟨x, t, o, exp, rfl, rfl, ho, h.1, hexp, h.2⟩
+          exact ⟨x, t, o, exp, rfl, rfl, ho, h.1.1, hexp, h.2, h.1.2⟩
   | _ =>
     right
     refine ⟨fun t => by simp, ?_⟩
@@ -71,7 +71,7 @@ theorem argOk_spec {st : St} {pt : Ty} {a a' : Operand} (h : argOk st pt a a' = 
 
 theorem stepCall_spec {fx : Fx} {st st' : St} {s : HStmt} {g : String} {args : List Operand} {ps : List Ty}
     {bo rest : List HStmt} (h : stepCall fx st s g args ps bo = .ok (st', rest)) :
-    ∃ args', bo = ⟨s.dsts, .base (.call g args')⟩ :: rest ∧ st' = st ∧ ArgsOk st args args' ps := by
+    ∃ args', bo = ⟨s.dsts, .base (.call g args')⟩ :: rest ∧ st' = st ∧ ArgsOk fx.refParams st args args' ps := by
   unfold stepCall at h
   rcases bo with _ | ⟨⟨dsts', inst⟩, rest0⟩
   · simp at h
@@ -137,7 +137,7 @@ variable {fx : Fx} {S' : HSection} {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel 
   {C : CallRel (HLang c I)} {S st : St}
 
 theorem args_rel {ρ : InjW} {e' e : HEnv} {σ' σ : H.State} (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hok : WalkOk fx S st) :
-    ∀ {as as' : List Operand} {ps : List Ty} {vs' : List H.Val}, ArgsOk st as as' ps →
+    ∀ {as as' : List Operand} {ps : List Ty} {vs' : List H.Val}, ArgsOk fx.refParams st as as' ps →
       (∀ x, Operand.var x ∈ as → ∃ v, e[x]? = some v) → (∀ x, Operand.var x ∈ as → fx.fresh x = false) →
       as'.mapM (H.evalOp e') = some vs' →
       ∃ vs, as.mapM (H.evalOp e) = some vs ∧ ArgsRel S'.ctx c ρ ps vs' vs
@@ -163,11 +163,11 @@ theorem args_rel {ρ : InjW} {e' e : HEnv} {σ' σ : H.State} (hinv : Inv fx S'.
         obtain ⟨ws, hws, hrel⟩ := args_rel hinv hok hrest (fun x hx => hbound x (List.mem_cons_of_mem _ hx))
           (fun x hx => hfr x (List.mem_cons_of_mem _ hx)) hvs
         have hone : ∃ v, H.evalOp e a = some v ∧ ArgRel S'.ctx c ρ pt v' v := by
-          rcases argOk_spec hao with ⟨x, t, o, exp, rfl, rfl, ho, hty, hexp, hlin⟩ | ⟨hne, ⟨x, rfl, hno, hna, rfl⟩ | ⟨b, n, rfl, rfl⟩⟩
+          rcases argOk_spec hao with ⟨x, t, o, exp, rfl, rfl, ho, hty, hexp, hlin, hao'⟩ | ⟨hne, ⟨x, rfl, hno, hna, rfl⟩ | ⟨b, n, rfl, rfl⟩⟩
           · have hS : S.org.lookup x = some o := hok.orgExt x o (originOf_lookup ho)
             obtain ⟨v, hxv⟩ := hbound x (List.mem_cons_self ..)
-            obtain ⟨y, n, -, -, rfl, hn⟩ := scalar_addr hinv hok hS hexp hlin hva
-            obtain ⟨g, P, hvv, -, hrel'⟩ := hinv.org x o hS v hxv
+            obtain ⟨y, n, -, -, rfl, hn⟩ := scalar_addr hinv hok hS hexp hlin hao' hva
+            obtain ⟨g, P, hvv, -, hrel'⟩ := hinv.org x o hS (originOf_guard ho) v hxv
             rw [hty] at hvv hrel'
             exact ⟨v, hxv, g, P, n, hvv, rfl, by rw [hn]; exact hrel' exp hexp⟩
           · have hnp : x ∉ fx.refParams := fun hp => by
@@ -193,9 +193,10 @@ theorem call_sim {g : String} {args args' : List Operand} {ps : List Ty} {ds : L
     (hKrv : ∀ ρ ρ₁ (cl : Call (HLang S'.ctx I) (HLang c I)) (r : Ret (HLang S'.ctx I) (HLang c I)), K.rv ρ ρ₁ cl r →
       List.Forall₂ (ValRel ρ₁.inj) r.vals' r.vals)
     {ρ : InjW} {e' e : HEnv} {σ' σ : H.State} {o' : BOut H.Val H.State H.Outcome}
-    (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hok : WalkOk fx S st) (hargs : ArgsOk st args args' ps)
+    (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hok : WalkOk fx S st) (hargs : ArgsOk fx.refParams st args args' ps)
     (hbound : ∀ x, Operand.var x ∈ args → ∃ v, e[x]? = some v) (hfr : ∀ x, Operand.var x ∈ args → fx.fresh x = false)
     (hds : ∀ d ∈ ds, fx.fresh d.1 = false ∧ ¬ S.erased d.1) (hstruct : S'.ctx.structs = c.structs)
+    (hCE : CallExt C') (hfzds : ∀ q ∈ st.fz, q ∉ ds.map (·.1))
     (h : ExecBodyO (HLang S'.ctx I) C' e' (⟨ds, .base (.call g args')⟩ :: bo₁) σ' o') :
     BodyStep fx S'.ctx c I C' C S st e σ ⟨ds, .base (.call g args)⟩ ρ bo₁ o' := by
   rw [ConvTests.execBodyO_call] at h
@@ -216,7 +217,8 @@ theorem call_sim {g : String} {args args' : List Operand} {ps : List Ty} {ds : L
         rw [hstruct] at hb1
         exact .inr (.inr ⟨e₁, e'₁, σ₁, σ'₁, ρ₁, hle, ⟨rs₀, hb1⟩,
           fun rest o ho => ConvTests.execBodyO_call.mpr ⟨vs, hmap, .inl ⟨rs₀, σ₁, e₁, hCo, hb1, ho⟩⟩,
-          hinv.bind_both hok.final (fun k hk => hok.linKeys hk) hstruct hle hst hv hb' hb1 hds, hr'⟩)
+          hinv.bind_both hok.final (fun k hk => hok.linKeys hk) hstruct hle hst hv hb' hb1 hds hok.fzFresh
+            (hCE g _ _ _ _ hc') hfzds, hr'⟩)
   · obtain ⟨o, hCo, hkref⟩ := hCK ρ ⟨vs', σ', vs, σ⟩ (.halt x) hpre hc'
     rcases hkref with ⟨x₀, rfl, hx⟩ | hpost
     · exact .inl ⟨x₀, hx, fun rest => ConvTests.execBodyO_call.mpr ⟨vs, hmap, .inr ⟨x₀, hCo, rfl⟩⟩⟩
