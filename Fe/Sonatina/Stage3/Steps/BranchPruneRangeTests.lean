@@ -21,6 +21,7 @@ namespace Fe.Sonatina.Stage3.Place.BranchPrune.RangeTests
 
 open Fe.Sonatina Fe.Sonatina.H
 open Fe.Sonatina.Stage3.Place.BranchPrune.Tests (read blocks terms has)
+open Fe.Sonatina.Cfg.RangeH (Hint)
 
 def run (f f' : String) : Except String (Bool × Option String) := do
   let f ← read f
@@ -241,5 +242,130 @@ func private %f() -> i256 {
 
 #guard rejects "strict SSA" (input "v1.i1 = lt v5 256.i256;\n        v1.i1 = lt v5 256.i256;" "br v1 block1 block2;")
   (pruned "v1.i1 = lt v5 256.i256;" "block1" b1)
+
+/-! ## A loop header's claim from the compiler's record
+
+A counter `v1 = phi (0, v6)` with `v6 = and (add v1 1) 7` and the guard `lt v1 8`.  The claims derived from the statements start from
+the entry edge (`v1 ∈ [0, 0]`), which the back edge (`v6 ∈ [0, 7]`) breaks, so none is left at the header and the guard is not decided.  The
+compiler's claim `v1 ∈ [0, 7]` at the header is inductive (the entry edge gives `[0, 0]`, the back edge `[0, 7]`), `hintOk` checks it, and
+the guard is true.  A claim that is not inductive (`[0, 6]`, `[0, 0]`) is dropped, one that is inductive but does not decide the guard (`[0, 8]`)
+leaves it open: in each case the pair is refused.  The record is a seed, never trusted.
+-/
+
+def runR (record : Hint) (f f' : String) : Except String (Bool × Option String) := do
+  let f ← read f
+  let f' ← read f'
+  return (checkFuncR [] [] record f f', whyFuncR [] [] record f f')
+
+def acceptsR (record : Hint) (f f' : String) : Bool :=
+  match runR record f f' with
+  | .ok (true, none) => true
+  | r => dbgTrace s!"expected acceptance, got {repr r}" fun _ => false
+
+def refusesR (record : Hint) (f f' : String) : Bool :=
+  match runR record f f' with
+  | .ok (false, some _) => true
+  | other => dbgTrace s!"expected a refusal, got {repr other}" fun _ => false
+
+def counter (br : String) : String := "
+func private %f() -> i256 {
+    block0:
+        jump block1;
+
+    block1:
+        v1.i256 = phi (0.i256 block0) (v6 block2);
+        v2.i1 = lt v1 8.i256;
+        @B@
+
+    block2:
+        v4.i256 = add v1 1.i256;
+        v6.i256 = and v4 7.i256;
+        jump block1;
+
+    block3:
+        return v1;
+}
+".replace "@B@" br
+
+def counterPruned : String := "
+func private %f() -> i256 {
+    block0:
+        jump block1;
+
+    block1:
+        v1.i256 = phi (0.i256 block0) (v6 block2);
+        v2.i1 = lt v1 8.i256;
+        jump block2;
+
+    block2:
+        v4.i256 = add v1 1.i256;
+        v6.i256 = and v4 7.i256;
+        jump block1;
+}
+"
+
+#guard blocks (counter "br v2 block2 block3;") == some [0, 1, 2, 3]
+#guard blocks counterPruned == some [0, 1, 2]
+-- no claim at the header without the record
+#guard refusesR [] (counter "br v2 block2 block3;") counterPruned
+-- the compiler's claim is inductive and decides the guard
+#guard acceptsR [(1, [(1, ⟨0, 7⟩)])] (counter "br v2 block2 block3;") counterPruned
+-- the guard decided true: the jump to the other target is refused
+#guard refusesR [(1, [(1, ⟨0, 7⟩)])] (counter "br v2 block2 block3;")
+  (counterPruned.replace "jump block2;\n\n    block2:" "jump block3;\n\n    block2:")
+-- a claim that is not inductive is dropped, one that does not decide the guard leaves it open
+#guard refusesR [(1, [(1, ⟨0, 6⟩)])] (counter "br v2 block2 block3;") counterPruned
+#guard refusesR [(1, [(1, ⟨0, 0⟩)])] (counter "br v2 block2 block3;") counterPruned
+#guard refusesR [(1, [(1, ⟨0, 8⟩)])] (counter "br v2 block2 block3;") counterPruned
+-- a claim about another block or value claims nothing at the header
+#guard refusesR [(2, [(1, ⟨0, 7⟩)])] (counter "br v2 block2 block3;") counterPruned
+#guard refusesR [(1, [(4, ⟨0, 7⟩)])] (counter "br v2 block2 block3;") counterPruned
+
+/-! ## A recorded claim the check cannot keep does not hide a derived one
+
+`v5 = and v0 255` has the derived claim `[0, 255]` at the next block.  A recorded claim `[0, 1]` for it is stronger and not inductive: it is
+dropped, and the derived claim stays, so `lt v5 256` is still decided.  (The record replaces the derived claims of the blocks it names
+unless the derived ones are kept behind it: the first version of the seed lost 93 of the 95 branches of the corpus.) -/
+
+def next (cond br : String) : String := "
+func private %f() -> i256 {
+    block0:
+        v0.i256 = evm_calldata_load 4.i256;
+        v5.i256 = and v0 255.i256;
+        jump block1;
+
+    block1:
+        @C@
+        @B@
+
+    block2:
+        return v5;
+
+    block3:
+        return 0.i256;
+}
+".replace "@C@" cond |>.replace "@B@" br
+
+def nextPruned (cond : String) : String := "
+func private %f() -> i256 {
+    block0:
+        v0.i256 = evm_calldata_load 4.i256;
+        v5.i256 = and v0 255.i256;
+        jump block1;
+
+    block1:
+        @C@
+        jump block2;
+
+    block2:
+        return v5;
+}
+".replace "@C@" cond
+
+#guard acceptsR [] (next "v1.i1 = lt v5 256.i256;" "br v1 block2 block3;") (nextPruned "v1.i1 = lt v5 256.i256;")
+#guard acceptsR [(1, [(5, ⟨0, 1⟩)])] (next "v1.i1 = lt v5 256.i256;" "br v1 block2 block3;") (nextPruned "v1.i1 = lt v5 256.i256;")
+#guard acceptsR [(1, [(5, ⟨0, 255⟩)])] (next "v1.i1 = lt v5 256.i256;" "br v1 block2 block3;") (nextPruned "v1.i1 = lt v5 256.i256;")
+-- a recorded claim does not decide what the check cannot derive: `v5 ∈ [0, 1]` is not inductive, so `lt v5 2` stays open
+#guard refusesR [(1, [(5, ⟨0, 1⟩)])] (next "v1.i1 = lt v5 2.i256;" "br v1 block2 block3;") (nextPruned "v1.i1 = lt v5 2.i256;")
 
 end Fe.Sonatina.Stage3.Place.BranchPrune.RangeTests

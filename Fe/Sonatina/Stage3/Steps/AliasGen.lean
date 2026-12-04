@@ -24,9 +24,10 @@ rest is strict SSA: a value is not redefined while a value made from it is in sc
   `entry_not_defined`) and a block end (`alias_edge`); under it an operand reads the same through the aliases
   (`aliasOp_agree`, `stmt_agree`, `term_agree`, `phi_agree`, `enter_map`).  A checker whose environments are related by its
   own relation uses only this half.
-* **The simulation** (`aliasSim_gen`): `mapFunc L f` simulates `f` at `Rel.eqSub`, given a `Client`: the checker's own fact
-  at each point (`P`) and on entering each block (`Pb`), kept through the run, from which it shows that a statement completes
-  its entries (`hidStep`, `hidCall`).
+* **The simulation** (`aliasSim_genV`): `mapFunc L f` simulates `f` at the relation of a `SimInv` (its invariant `V` of the
+  run's environments and states, kept by the run), given a `ClientV`: the checker's own fact at each point (`P`) and on
+  entering each block (`Pb`), kept through the run, from which it shows that a statement completes its entries (`hidStep`,
+  `hidCall`).  At `Rel.eqSub` (`SimInv.eqSub`) a state-free `Client` is one (`Client.toVAt`): `aliasSim_gen`.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.AliasGen
@@ -542,6 +543,73 @@ end inv
 
 /-! ## The simulation -/
 
+/-- What the simulation needs of its relation `R`: the primitives respect it (`fund`); the call relations it is stated for
+    (`CallOk`); an invariant `V` of the environment and the state of the input's run, which holds of the inputs `FuncSimAt`
+    relates (`init`) and is kept by a statement (`step`), a call (`call`) and entering a block (`enter`) (a goto keeps the
+    state and the environment); and how a statement or a call advances the state (`adv`).  The client is given both. -/
+structure SimInv (c : H.Ctx) (I : ExecutionEnv) where
+  R : Rel (HLang c I)
+  fund : R.Fund
+  CallOk : CallRel (HLang c I) → Prop
+  V : HEnv → H.State → Prop
+  adv : H.State → H.State → Prop
+  init : ∀ {ρ : R.W} {st' st : H.State} {args' args : List H.Val} {ps : List (Nat × Ty)} {env : HEnv},
+    R.st ρ st' st → List.Forall₂ (R.val ρ) args' args → H.bindVals c.structs {} ps args = some env → V env st
+  step : ∀ {e e₁ : HEnv} {st st₁ : H.State} {s : HStmt} {vals : List H.Val}, V e st →
+    HStep c I e st s (.ok vals st₁) → H.bindVals c.structs e s.dsts vals = some e₁ → V e₁ st₁ ∧ adv st st₁
+  call : ∀ {C : CallRel (HLang c I)} {e e₁ : HEnv} {st st₁ : H.State} {g : String} {as : List Operand}
+    {vs rs : List H.Val} {ds : List (Nat × Ty)}, CallOk C → V e st → as.mapM (H.evalOp e) = some vs →
+    C g vs st (.ret rs st₁) → H.bindVals c.structs e ds rs = some e₁ → V e₁ st₁ ∧ adv st st₁
+  enter : ∀ {e e₁ : HEnv} {st : H.State} {prev : Option Nat} {blk : HBlock}, V e st →
+    H.enter c.structs e prev blk = some e₁ → V e₁ st
+
+/-- `Rel.eqSub`: any calls, no invariant. -/
+def SimInv.eqSub (c : H.Ctx) (I : ExecutionEnv) : SimInv c I where
+  R := Rel.eqSub (HLang c I)
+  fund := fundH c I
+  CallOk _ := True
+  V _ _ := True
+  adv _ _ := True
+  init _ _ _ := trivial
+  step _ _ _ := ⟨trivial, trivial⟩
+  call _ _ _ _ _ := ⟨trivial, trivial⟩
+  enter _ _ := trivial
+
+/-- `BodyClient` (below) at the relation of `S`: the fact `P b k e st` reads the state too, and each field is given the
+    invariant `S.V e st` and, where the state changes (`stepOk`, `stepCall`), the invariant after it (`S.V e₁ st'`) and how the state
+    advances (`S.adv st st'`). -/
+structure BodyClientV (f : HFunc) (L : List (Nat × Operand)) (c : H.Ctx) (I : ExecutionEnv) (S : SimInv c I) where
+  P : Nat → Nat → HEnv → H.State → Prop
+  stepOk : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {st st' : H.State} {vals : List H.Val},
+    f.block? b = some blk → (f.dom.reach.find? b).isSome = true → blk.body[k]? = some s → AliasPoint f L b k e →
+    S.V e st → P b k e st → HStep c I e st s (.ok vals st') → H.bindVals c.structs e s.dsts vals = some e₁ →
+    S.V e₁ st' → S.adv st st' → P b (k + 1) e₁ st'
+  stepCall : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {st st' : H.State} {g : String}
+    {as : List Operand} {vals : List H.Val}, f.block? b = some blk → (f.dom.reach.find? b).isSome = true →
+    blk.body[k]? = some s → AliasPoint f L b k e → S.V e st → P b k e st → s.inst = .base (.call g as) →
+    H.bindVals c.structs e s.dsts vals = some e₁ → S.V e₁ st' → S.adv st st' → P b (k + 1) e₁ st'
+  hidStep : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {st st' : H.State} {vals : List H.Val},
+    f.block? b = some blk → (f.dom.reach.find? b).isSome = true → blk.body[k]? = some s → AliasPoint f L b k e →
+    S.V e st → P b k e st → HStep c I e st s (.ok vals st') → H.bindVals c.structs e s.dsts vals = some e₁ →
+    Completes f L b k s e₁
+  hidCall : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {st : H.State} {g : String} {as : List Operand}
+    {vals : List H.Val}, f.block? b = some blk → (f.dom.reach.find? b).isSome = true → blk.body[k]? = some s →
+    AliasPoint f L b k e → S.V e st → P b k e st → s.inst = .base (.call g as) →
+    H.bindVals c.structs e s.dsts vals = some e₁ → Completes f L b k s e₁
+
+/-- `Client` (below) at the relation of `S`: the entry fact `Pb env st prev b` reads the state too. -/
+structure ClientV (f : HFunc) (L : List (Nat × Operand)) (c : H.Ctx) (I : ExecutionEnv) (S : SimInv c I)
+    extends BodyClientV f L c I S where
+  Pb : HEnv → H.State → Option Nat → Nat → Prop
+  zero : ∀ {env env₁ : HEnv} {st : H.State} {prev : Option Nat} {b : Nat} {blk : HBlock}, f.block? b = some blk →
+    BlockInv f c.structs env prev b → AliasBlk f L env prev → S.V env st → Pb env st prev b →
+    H.enter c.structs env prev blk = some env₁ → P b 0 env₁ st
+  edge : ∀ {b : Nat} {blk : HBlock} {e : HEnv} {st : H.State} {dest : Nat}, f.block? b = some blk →
+    (f.dom.reach.find? b).isSome = true → AliasPoint f L b blk.body.length e → S.V e st → P b blk.body.length e st →
+    H.stepTerm I e st blk.term = .goto dest → Pb e st (some b) dest
+  init : ∀ {blk : HBlock} {args : List H.Val} {env : HEnv} {st : H.State}, f.blocks.head? = some blk →
+    H.bindVals c.structs {} f.params args = some env → S.V env st → Pb env st none blk.id
+
 /-- What a checker adds to the aliases along the statements of a block: its fact `P b k` at the point before statement `k`
     of block `b`, kept by a statement that gives values (`stepOk`) and by a call that returns (`stepCall`), and from which
     a statement completes the entries it is the location of (`hidStep`, `hidCall`). -/
@@ -590,23 +658,40 @@ section sim
 
 variable {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {L : List (Nat × Operand)}
 
-/-- The statements of a block with the aliases substituted run as the original, from a point where the aliases and the
-    client's fact hold, and they hold at the end. -/
-theorem body_map {C : CallRel (HLang c I)} (hP : hPre f = true) (hC : Covered f L) (K : BodyClient f L c I) {b : Nat}
-    {blk : HBlock} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) :
+/-- A state-free client is one at any relation: it ignores the invariant and the advance of the state. -/
+def BodyClient.toVAt (S : SimInv c I) (K : BodyClient f L c I) : BodyClientV f L c I S where
+  P b k e _ := K.P b k e
+  stepOk hb hr hs hα _ hK h hbv _ _ := K.stepOk hb hr hs hα hK h hbv
+  stepCall hb hr hs hα _ hK hi hbv _ _ := K.stepCall hb hr hs hα hK hi hbv
+  hidStep hb hr hs hα _ hK h hbv := K.hidStep hb hr hs hα hK h hbv
+  hidCall hb hr hs hα _ hK hi hbv := K.hidCall hb hr hs hα hK hi hbv
+
+/-- A state-free client is one at any relation. -/
+def Client.toVAt (S : SimInv c I) (K : Client f L c I) : ClientV f L c I S where
+  toBodyClientV := K.toBodyClient.toVAt S
+  Pb e _ := K.Pb e
+  zero hb hi ha _ hpb he := K.zero hb hi ha hpb he
+  edge hb hr hα _ hK ht := K.edge hb hr hα hK ht
+  init hb hp _ := K.init hb hp
+
+/-- The statements of a block with the aliases substituted run as the original, from a point where the aliases, the
+    invariant and the client's fact hold, and they hold at the end. -/
+theorem body_mapV {S : SimInv c I} {C : CallRel (HLang c I)} (hP : hPre f = true) (hC : Covered f L)
+    (K : BodyClientV f L c I S) (hCk : S.CallOk C) {b : Nat} {blk : HBlock} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true) :
     ∀ (l : List HStmt) {k : Nat} {post : List HStmt} {e : HEnv} {st : H.State}
       {o : BOut H.Val H.State H.Outcome},
-      blk.body.drop k = l ++ post → AliasPoint f L b k e → K.P b k e →
+      blk.body.drop k = l ++ post → AliasPoint f L b k e → S.V e st → K.P b k e st →
       ExecBodyO (HLang c I) C e (l.map (HStmt.mapOps (aliasOp L))) st o →
-      ExecBodyO (HLang c I) C e l st o ∧
-        ∀ e₂ st₂, o = .cont e₂ st₂ → AliasPoint f L b (k + l.length) e₂ ∧ K.P b (k + l.length) e₂
-  | [], k, post, e, st, o, hd, hα, hK, h => by
+      ExecBodyO (HLang c I) C e l st o ∧ ∀ e₂ st₂, o = .cont e₂ st₂ →
+        AliasPoint f L b (k + l.length) e₂ ∧ S.V e₂ st₂ ∧ K.P b (k + l.length) e₂ st₂
+  | [], k, post, e, st, o, hd, hα, hV, hK, h => by
     simp only [List.map_nil] at h
     obtain rfl := S11a.execBody_nil h
     exact ⟨.nil, fun e₂ st₂ h' => by
       obtain ⟨rfl, rfl⟩ := BOut.cont.inj h'
-      simpa using ⟨hα, hK⟩⟩
-  | s :: rest, k, post, e, st, o, hd, hα, hK, h => by
+      simpa using ⟨hα, hV, hK⟩⟩
+  | s :: rest, k, post, e, st, o, hd, hα, hV, hK, h => by
     simp only [List.map_cons] at h
     have hsk : blk.body[k]? = some s := by
       have := congrArg (·[0]?) hd
@@ -614,15 +699,16 @@ theorem body_map {C : CallRel (HLang c I)} (hP : hPre f = true) (hC : Covered f 
     have hd' : blk.body.drop (k + 1) = rest ++ post := by
       rw [← List.drop_drop, hd]; rfl
     have hag := stmt_agree hP hC hb hr hsk hα
+    have hlen : k + 1 + rest.length = k + (s :: rest).length := by simp; omega
     rcases S11a.execBody_full h with ⟨vs, st₁, e₁, hs, hbv, hrr⟩ | ⟨x, hs, rfl⟩ |
         ⟨g, as, vs, rs, st₁, e₁, hi, ha, hc, hbv, hrr⟩ | ⟨g, as, vs, x, hi, ha, hc, rfl⟩
     · have hs' : HStep c I e st s (.ok vs st₁) := hstep_mapOps hag hs
       have hbv' : H.bindVals c.structs e s.dsts vs = some e₁ := hbv
-      have hα₁ := alias_succ hb hsk hα hbv' (K.hidStep hb hr hsk hα hK hs' hbv')
-      obtain ⟨hr', hend⟩ := body_map hP hC K hb hr rest hd' hα₁ (K.stepOk hb hr hsk hα hK hs' hbv') hrr
-      refine ⟨.step hs' hbv' hr', fun e₂ st₂ h' => ?_⟩
-      have := hend e₂ st₂ h'
-      rwa [show k + 1 + rest.length = k + (s :: rest).length by simp; omega] at this
+      obtain ⟨hV₁, hadv⟩ := S.step hV hs' hbv'
+      have hα₁ := alias_succ hb hsk hα hbv' (K.hidStep hb hr hsk hα hV hK hs' hbv')
+      obtain ⟨hr', hend⟩ :=
+        body_mapV hP hC K hCk hb hr rest hd' hα₁ hV₁ (K.stepOk hb hr hsk hα hV hK hs' hbv' hV₁ hadv) hrr
+      exact ⟨.step hs' hbv' hr', fun e₂ st₂ h' => by rw [← hlen]; exact hend e₂ st₂ h'⟩
     · exact ⟨.halt (hstep_mapOps hag hs), fun _ _ h' => by cases h'⟩
     · obtain ⟨as₀, hsi, rfl⟩ := S11a.HInst.mapOps_eq_call (g := aliasOp L) (i := s.inst) hi
       have ha' : as₀.mapM (H.evalOp e) = some vs := by
@@ -630,11 +716,11 @@ theorem body_map {C : CallRel (HLang c I)} (hP : hPre f = true) (hC : Covered f 
           (fun o ho => hag o (by simp [hsi, HInst.ops, Inst.args, ho]))]
         exact ha
       have hbv' : H.bindVals c.structs e s.dsts rs = some e₁ := hbv
-      have hα₁ := alias_succ hb hsk hα hbv' (K.hidCall hb hr hsk hα hK hsi hbv')
-      obtain ⟨hr', hend⟩ := body_map hP hC K hb hr rest hd' hα₁ (K.stepCall hb hr hsk hα hK hsi hbv') hrr
-      refine ⟨.call (hSyn_call.mpr hsi) ha' hc hbv' hr', fun e₂ st₂ h' => ?_⟩
-      have := hend e₂ st₂ h'
-      rwa [show k + 1 + rest.length = k + (s :: rest).length by simp; omega] at this
+      obtain ⟨hV₁, hadv⟩ := S.call hCk hV ha' hc hbv'
+      have hα₁ := alias_succ hb hsk hα hbv' (K.hidCall hb hr hsk hα hV hK hsi hbv')
+      obtain ⟨hr', hend⟩ :=
+        body_mapV hP hC K hCk hb hr rest hd' hα₁ hV₁ (K.stepCall hb hr hsk hα hV hK hsi hbv' hV₁ hadv) hrr
+      exact ⟨.call (hSyn_call.mpr hsi) ha' hc hbv' hr', fun e₂ st₂ h' => by rw [← hlen]; exact hend e₂ st₂ h'⟩
     · obtain ⟨as₀, hsi, rfl⟩ := S11a.HInst.mapOps_eq_call (g := aliasOp L) (i := s.inst) hi
       have ha' : as₀.mapM (H.evalOp e) = some vs := by
         rw [← mapM_agree (H.evalOp e) (H.evalOp e) (aliasOp L) as₀
@@ -642,44 +728,45 @@ theorem body_map {C : CallRel (HLang c I)} (hP : hPre f = true) (hC : Covered f 
         exact ha
       exact ⟨.callHalt (hSyn_call.mpr hsi) ha' hc, fun _ _ h' => by cases h'⟩
 
-/-- What a block state of a run of `f` has: the definedness, the aliases and the client's entry fact. -/
-def AInv (K : Client f L c I) (s : (HLang c I).BState) : Prop :=
-  BlockInv f c.structs s.1 s.2.1 s.2.2.1 ∧ AliasBlk f L s.1 s.2.1 ∧ K.Pb s.1 s.2.1 s.2.2.1
+/-- What a block state of a run of `f` has: the definedness, the aliases, the invariant and the client's entry fact. -/
+def AInvV {S : SimInv c I} (K : ClientV f L c I S) (s : (HLang c I).BState) : Prop :=
+  BlockInv f c.structs s.1 s.2.1 s.2.2.1 ∧ AliasBlk f L s.1 s.2.1 ∧ S.V s.1 s.2.2.2 ∧ K.Pb s.1 s.2.2.2 s.2.1 s.2.2.1
 
 /-- One block of the output is one of the input, from the same state, and the next state has the invariant. -/
-theorem oneBlock_map {C : CallRel (HLang c I)} (hP : hPre f = true) (hW : Located f L) (hC : Covered f L)
-    (K : Client f L c I)
-    {s : (HLang c I).BState} {n : Next (HLang c I)} (hinv : AInv K s) (h : OneBlock (HLang c I) C (mapFunc L f) s n) :
-    OneBlock (HLang c I) C f s n ∧ ∀ t, n = .next t → AInv K t := by
+theorem oneBlock_mapV {S : SimInv c I} {C : CallRel (HLang c I)} (hP : hPre f = true) (hW : Located f L)
+    (hC : Covered f L) (K : ClientV f L c I S) (hCk : S.CallOk C) {s : (HLang c I).BState} {n : Next (HLang c I)}
+    (hinv : AInvV K s) (h : OneBlock (HLang c I) C (mapFunc L f) s n) :
+    OneBlock (HLang c I) C f s n ∧ ∀ t, n = .next t → AInvV K t := by
   obtain ⟨env, prev, id, st⟩ := s
-  obtain ⟨hbi, hal, hpb⟩ := hinv
+  obtain ⟨hbi, hal, hV, hpb⟩ := hinv
   -- the part the four cases share
   have core : ∀ {b' : HBlock} {env₁ : HEnv} {o : BOut H.Val H.State H.Outcome},
       hSyn.block? (mapFunc L f) id = some b' → (HLang c I).enter env prev b' = some env₁ →
       ExecBodyO (HLang c I) C env₁ b'.body st o →
       ∃ b, f.block? id = some b ∧ b' = mapBlock L b ∧ (HLang c I).enter env prev b = some env₁ ∧
-        ExecBodyO (HLang c I) C env₁ b.body st o ∧
-        ∀ e₂ st₂, o = .cont e₂ st₂ → AliasPoint f L id b.body.length e₂ ∧ K.P id b.body.length e₂ := by
+        ExecBodyO (HLang c I) C env₁ b.body st o ∧ ∀ e₂ st₂, o = .cont e₂ st₂ →
+          AliasPoint f L id b.body.length e₂ ∧ S.V e₂ st₂ ∧ K.P id b.body.length e₂ st₂ := by
     intro b' env₁ o hb he hbody
     obtain ⟨b, hb₀, rfl⟩ := block_mapFunc hb
     have hb₀' : f.block? id = some b := hb₀
     have he₀ : H.enter c.structs env prev b = some env₁ := by
       rw [← enter_map hP hC hb₀' hbi hal, enter_eq c I]; exact he
-    obtain ⟨hbody', hend⟩ := body_map hP hC K.toBodyClient hb₀' hbi.reach b.body (k := 0) (post := []) (by simp)
-      (alias_zero hP hW hb₀' hbi hal he₀) (K.zero hb₀' hbi hal hpb he₀) hbody
+    obtain ⟨hbody', hend⟩ := body_mapV hP hC K.toBodyClientV hCk hb₀' hbi.reach b.body (k := 0) (post := [])
+      (by simp) (alias_zero hP hW hb₀' hbi hal he₀) (S.enter hV he₀) (K.zero hb₀' hbi hal hV hpb he₀) hbody
     exact ⟨b, hb₀', rfl, by rw [← enter_eq c I]; exact he₀, hbody', fun e₂ st₂ h => by
       simpa using hend e₂ st₂ h⟩
   cases h with
   | goto hb he hbody ht =>
     obtain ⟨b, hb₀, rfl, he₀, hbody₀, hend⟩ := core hb he hbody
-    obtain ⟨hα, hK⟩ := hend _ _ rfl
+    obtain ⟨hα, hV₂, hK⟩ := hend _ _ rfl
     have ht' : hTRes _ (H.stepTerm I _ _ (b.term.mapOps (aliasOp L))) = some _ := ht
     rw [stepTerm_mapOps I _ _ b.term (term_agree hP hC hb₀ hbi.reach hα)] at ht'
     have hone : OneBlock (HLang c I) C f (env, prev, id, st) (.next (_, some id, _, _)) :=
       .goto hb₀ he₀ hbody₀ ht'
+    obtain ⟨hgo, rfl⟩ := hTRes_goto ht'
     exact ⟨hone, fun t ht => by
       cases ht
-      exact ⟨oneBlock_inv hP hbi hone, alias_edge hb₀ hα, K.edge hb₀ hbi.reach hα hK (hTRes_goto ht').1⟩⟩
+      exact ⟨oneBlock_inv hP hbi hone, alias_edge hb₀ hα, hV₂, K.edge hb₀ hbi.reach hα hV₂ hK hgo⟩⟩
   | ret hb he hbody ht =>
     obtain ⟨b, hb₀, rfl, he₀, hbody₀, hend⟩ := core hb he hbody
     have hα := (hend _ _ rfl).1
@@ -696,24 +783,23 @@ theorem oneBlock_map {C : CallRel (HLang c I)} (hP : hPre f = true) (hW : Locate
     obtain ⟨b, hb₀, rfl, he₀, hbody₀, -⟩ := core hb he hbody
     exact ⟨.bodyHalt hb₀ he₀ hbody₀, fun t ht => by cases ht⟩
 
-theorem execBlocks_map {C : CallRel (HLang c I)} (hP : hPre f = true) (hW : Located f L) (hC : Covered f L)
-    (K : Client f L c I)
-    {s : (HLang c I).BState} {o : (HLang c I).FO} (h : ExecBlocksO (HLang c I) C (mapFunc L f) s o) :
-    AInv K s → ExecBlocksO (HLang c I) C f s o := by
+theorem execBlocks_mapV {S : SimInv c I} {C : CallRel (HLang c I)} (hP : hPre f = true) (hW : Located f L)
+    (hC : Covered f L) (K : ClientV f L c I S) (hCk : S.CallOk C) {s : (HLang c I).BState} {o : (HLang c I).FO}
+    (h : ExecBlocksO (HLang c I) C (mapFunc L f) s o) : AInvV K s → ExecBlocksO (HLang c I) C f s o := by
   induction h with
   | next h₁ _ ih =>
     intro hinv
-    obtain ⟨h₁', hnext⟩ := oneBlock_map hP hW hC K hinv h₁
+    obtain ⟨h₁', hnext⟩ := oneBlock_mapV hP hW hC K hCk hinv h₁
     exact .next h₁' (ih (hnext _ rfl))
   | done h₁ =>
     intro hinv
-    exact .done (oneBlock_map hP hW hC K hinv h₁).1
+    exact .done (oneBlock_mapV hP hW hC K hCk hinv h₁).1
 
-/-- The aliases substituted: the same behaviour, for any calls, given a client. -/
-theorem aliasSim_gen (hP : hPre f = true) (hW : Located f L) (hC : Covered f L) (K : Client f L c I) :
-    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) (mapFunc L f) f := by
-  intro C C' hCC ρ args' args st' st o' ha hs h
-  obtain ⟨og, ⟨e, env, he, hp, hr⟩, hog⟩ := FuncSim.refl (fundH c I) (mapFunc L f) C C' hCC ρ args' args st' st
+/-- The aliases substituted: the same behaviour, for the calls `S` is stated for, given a client. -/
+theorem aliasSim_genV (S : SimInv c I) (hP : hPre f = true) (hW : Located f L) (hC : Covered f L)
+    (K : ClientV f L c I S) : ∀ C, S.CallOk C → FuncSimAt (HLang c I) S.R C (mapFunc L f) f := by
+  intro C hCk C' hCC ρ args' args st' st o' ha hs h
+  obtain ⟨og, ⟨e, env, he, hp, hr⟩, hog⟩ := FuncSim.refl S.fund (mapFunc L f) C C' hCC ρ args' args st' st
     o' ha hs h
   have he' : (f.blocks.map (mapBlock L)).head? = some e := he
   obtain ⟨b, hb, rfl⟩ : ∃ b, f.blocks.head? = some b ∧ e = mapBlock L b := by
@@ -723,8 +809,50 @@ theorem aliasSim_gen (hP : hPre f = true) (hW : Located f L) (hC : Covered f L) 
       simp only [hf, List.map_cons, List.head?_cons, Option.some.injEq] at he'
       exact ⟨b, rfl, he'.symm⟩
   have hp' : H.bindVals c.structs {} f.params args = some env := hp
-  exact ⟨og, ⟨b, env, hb, hp, execBlocks_map hP hW hC K hr
-    ⟨entry_inv hP hb hp', (fun p hp => by cases hp), K.init hb hp'⟩⟩, hog⟩
+  have hV := S.init hs ha hp'
+  exact ⟨og, ⟨b, env, hb, hp, execBlocks_mapV hP hW hC K hCk hr
+    ⟨entry_inv hP hb hp', (fun p hp => by cases hp), hV, K.init hb hp' hV⟩⟩, hog⟩
+
+/-! ### At `Rel.eqSub`, for a state-free client -/
+
+/-- The statements of a block with the aliases substituted run as the original, from a point where the aliases and the
+    client's fact hold, and they hold at the end. -/
+theorem body_map {C : CallRel (HLang c I)} (hP : hPre f = true) (hC : Covered f L) (K : BodyClient f L c I) {b : Nat}
+    {blk : HBlock} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) :
+    ∀ (l : List HStmt) {k : Nat} {post : List HStmt} {e : HEnv} {st : H.State}
+      {o : BOut H.Val H.State H.Outcome},
+      blk.body.drop k = l ++ post → AliasPoint f L b k e → K.P b k e →
+      ExecBodyO (HLang c I) C e (l.map (HStmt.mapOps (aliasOp L))) st o →
+      ExecBodyO (HLang c I) C e l st o ∧
+        ∀ e₂ st₂, o = .cont e₂ st₂ → AliasPoint f L b (k + l.length) e₂ ∧ K.P b (k + l.length) e₂ := by
+  intro l k post e st o hd hα hK h
+  obtain ⟨hrun, hend⟩ := body_mapV (S := SimInv.eqSub c I) hP hC (K.toVAt (SimInv.eqSub c I)) trivial hb hr l hd hα trivial hK h
+  exact ⟨hrun, fun e₂ st₂ ho => ⟨(hend e₂ st₂ ho).1, (hend e₂ st₂ ho).2.2⟩⟩
+
+/-- What a block state of a run of `f` has: the definedness, the aliases and the client's entry fact. -/
+def AInv (K : Client f L c I) (s : (HLang c I).BState) : Prop :=
+  BlockInv f c.structs s.1 s.2.1 s.2.2.1 ∧ AliasBlk f L s.1 s.2.1 ∧ K.Pb s.1 s.2.1 s.2.2.1
+
+/-- One block of the output is one of the input, from the same state, and the next state has the invariant. -/
+theorem oneBlock_map {C : CallRel (HLang c I)} (hP : hPre f = true) (hW : Located f L) (hC : Covered f L)
+    (K : Client f L c I)
+    {s : (HLang c I).BState} {n : Next (HLang c I)} (hinv : AInv K s) (h : OneBlock (HLang c I) C (mapFunc L f) s n) :
+    OneBlock (HLang c I) C f s n ∧ ∀ t, n = .next t → AInv K t := by
+  obtain ⟨hbi, hal, hpb⟩ := hinv
+  obtain ⟨h₁, hn⟩ := oneBlock_mapV (S := SimInv.eqSub c I) hP hW hC (K.toVAt (SimInv.eqSub c I)) trivial ⟨hbi, hal, trivial, hpb⟩ h
+  exact ⟨h₁, fun t ht => by obtain ⟨hbi', hal', -, hpb'⟩ := hn t ht; exact ⟨hbi', hal', hpb'⟩⟩
+
+theorem execBlocks_map {C : CallRel (HLang c I)} (hP : hPre f = true) (hW : Located f L) (hC : Covered f L)
+    (K : Client f L c I)
+    {s : (HLang c I).BState} {o : (HLang c I).FO} (h : ExecBlocksO (HLang c I) C (mapFunc L f) s o) :
+    AInv K s → ExecBlocksO (HLang c I) C f s o := by
+  intro ⟨hbi, hal, hpb⟩
+  exact execBlocks_mapV (S := SimInv.eqSub c I) hP hW hC (K.toVAt (SimInv.eqSub c I)) trivial h ⟨hbi, hal, trivial, hpb⟩
+
+/-- The aliases substituted: the same behaviour, for any calls, given a client. -/
+theorem aliasSim_gen (hP : hPre f = true) (hW : Located f L) (hC : Covered f L) (K : Client f L c I) :
+    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) (mapFunc L f) f :=
+  fun C => aliasSim_genV (SimInv.eqSub c I) hP hW hC (K.toVAt (SimInv.eqSub c I)) C trivial
 
 end sim
 

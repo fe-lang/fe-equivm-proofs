@@ -473,12 +473,18 @@ def branchPruneAs (kind : String) : SubCheck :=
   .ofUpdate kind BranchPrune.checkUpdate BranchPrune.checkUpdate_sound (whyBoth BranchPrune.whyFunc)
 
 /-- A step kind checked by `BranchPrune.checkUpdateR` (`range_branch_simplify`: the branches the range claims decide), which uses the
-    bound on the calldata, so its soundness is under the conditions of the frame.  The compiler's claims are not read yet: they are
-    `[]`. -/
+    bound on the calldata, so its soundness is under the conditions of the frame.  The compiler's claims of a function (`ranges`: the
+    intervals at the entry of its blocks, which a loop header's claim needs) seed the check's own claims, which it verifies
+    (`RangeRecord.recordsOf`: one table per section). -/
 def rangePruneAs (kind : String) : SubCheck :=
-  .ofUpdateIf kind (fun h i r => BranchPrune.checkUpdateR h [] i r)
-    (fun rc ic {_ _ _} hc => BranchPrune.checkUpdateR_soundIf rc ic hc)
-    (whyBoth fun structs globals => BranchPrune.whyFuncR structs globals [])
+  .ofUpdateIfFacts kind
+    (fun h i r F => BranchPrune.checkUpdateR h (RangeRecord.recordsOf F.init) (RangeRecord.recordsOf F.runtime) i r)
+    (fun rc ic {_ _ _ _} hc => BranchPrune.checkUpdateR_soundIf rc ic hc)
+    (fun h i r F =>
+      let why (recs : List (String × Cfg.RangeH.Hint)) (structs : List (String × List Ty)) (globals : List HGlobal)
+          (f f' : HFunc) := BranchPrune.whyFuncR structs globals ((recs.lookup f.name).getD []) f f'
+      ((whyPairs (why (RangeRecord.recordsOf F.init)) h.init i).map ("init", ·)) <|>
+        ((whyPairs (why (RangeRecord.recordsOf F.runtime)) h.runtime r).map ("runtime", ·)))
 
 /-- A step kind checked by `BrCanon.checkUpdate`. -/
 def brCanonAs (kind : String) : SubCheck :=
@@ -533,7 +539,7 @@ existing checker covers are those the census of `scripts/GroupCensus.lean` found
 | step kind | checker | passes |
 |---|---|---|
 | `adce` | `AdceNorm` | the `sccp` passes |
-| `aggregate_scalarize` | `AdceNorm` | `aggregate_scalarize` |
+| `aggregate_scalarize` | `AdceNorm`, or `AggSplit` (an aggregate phi replaced by its field phis, no make left) | `aggregate_scalarize` |
 | `aggregate_combine` | `AggAlias` (an `extract_value` of an `agg.make`, or of a field that is one, is the field operand) | `aggregate_combine` |
 | `scalar_canonicalize` | `ScalarCanon` (`and (shr k x) 255`, `sar k (shl k x)`, `mul x 2^j`, shift pairs, `shr 248`, `eq x 0` rewritten in place) | the `scalar_canonicalize` passes |
 | `known_bits_simplify` | `KbAlias` (the identities `or x 0`, `xor x 0`) | the two `known_bits_simplify` |
@@ -637,7 +643,7 @@ def constrefPasses : List PassCheck :=
 def aggregatePasses : List PassCheck :=
   [cfgCleanupPass,
     .ofSubs "aggregate_combine" [aggAliasAs "aggregate_combine"],
-    .ofSubs "aggregate_scalarize" [adceAs "aggregate_scalarize"],
+    .ofSubs "aggregate_scalarize" [.orElse "aggregate_scalarize" (aggAliasAs "aggregate_scalarize") (adceAs "aggregate_scalarize")],
     cfgCleanupPass,
     .ofSubs "scalar_canonicalize" [scalarAs "scalar_canonicalize"],
     .ofSubs "known_bits_simplify" [kbAliasAs "known_bits_simplify"],

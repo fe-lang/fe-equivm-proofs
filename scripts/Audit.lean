@@ -39,6 +39,8 @@ import Fe.Sonatina.Stage3.Steps.BranchPruneRange
 import Fe.Sonatina.Stage3.Steps.BranchPruneRangeKernel
 import Fe.Sonatina.Cfg.BrConst
 import Fe.Sonatina.Cfg.PtrAgree
+import Fe.Sonatina.Cfg.RelValidTests
+import Fe.Sonatina.Stage3.Steps.AliasGenVTests
 import Fe.Sonatina.Cfg.InjH
 import Fe.Sonatina.Cfg.InjW
 import Fe.Sonatina.Cfg.Conv
@@ -150,7 +152,9 @@ blocks, `Cfg.tunnel_funcSim` and `Cfg.tunnelH_funcSim` (a `FuncSim` at equality,
 language and at H) and its step form `Tunnel.secCheckUpdate_sound`, `Tunnel.checkUpdate_sound` and
 `Tunnel.checkUpdate_globalsRead`; a run never resizes a block (`H.stepInst_ext`, `Cfg.ExecBodyO.ext`, `Cfg.ExecFunc.ext_calls`: `H/RunFacts.lean`, `Cfg/RunFacts.lean`), every pointer a run holds is into an allocated block (`H.stepInst_valid`,
 `Cfg.ExecBodyO.valid`, `Cfg.ExecFunc.valid_calls`, `Cfg.execFunc_valid`, `Cfg.entry_valid`: `Cfg/PtrValid*.lean`), so that a pure instruction gives the same
-result at two states of a run (`H.stepInst_pure_agree`: `Cfg/PtrAgree.lean`), and
+result at two states of a run (`H.stepInst_pure_agree`: `Cfg/PtrAgree.lean`), and a simulation relation that carries it, `Rel.eqSubV` (`Cfg/RelValid.lean`: its fundamental law
+`Rel.eqSubV_fund`, `FuncSim.ofEqSub` from a simulation at `Rel.eqSub` to `FuncSimV`, `FuncSimV.trans`, the section lemma `secRefinesIfH_of_funcSimV`, with
+`CallLe.eqSubV_of_valid` and the test `RelValidTests.sec_refines`), the alias simulation over a relation (`AliasGen.aliasSim_genV`: the one proof, at `Rel.eqSub` for the state-free clients, at `Rel.eqSubV` as `AliasGen.aliasSimV_gen`, with `AliasGenVTests.kbAlias_simV`: the checker of `known_bits_simplify` at `FuncSimV`), and
 the values it binds fit their declared types (`Cfg.EnvFits.execBodyO`, `Cfg.EnvFits.oneBlock`), which `reuse_terminal_word_buffers`' check uses
 (`Place.ReuseWord`: `reuse_funcSimAt`, `secCheckUpdate_sound`, `checkUpdate_sound`, `checkUpdate_globalsRead`); block merging and the removal of forwarding blocks with phis
 (`Cfg/MergeCheck.lean`, `CfgCleanup`'s merges and bridges): the simulation `Cfg.merge_sim` with its pieces `chain_run`,
@@ -328,6 +332,11 @@ open Lean
           ``Fe.Sonatina.Cfg.execFunc_valid, ``Fe.Sonatina.Cfg.entry_valid,
           ``Fe.Sonatina.H.stepInst_pure_agree, ``Fe.Sonatina.Cfg.ExecBodyO.word_valid,
           ``Fe.Sonatina.Cfg.ExecBlocksO.word_valid,
+          ``Fe.Sonatina.Cfg.Rel.eqSubV_fund, ``Fe.Sonatina.Cfg.CallLe.eqSubV_of_valid, ``Fe.Sonatina.Cfg.FuncSim.ofEqSub,
+          ``Fe.Sonatina.Cfg.FuncSimV.trans, ``Fe.Sonatina.Cfg.secRefinesIfH_of_funcSimV,
+          ``Fe.Sonatina.Cfg.RelValidTests.sec_refines,
+          ``Fe.Sonatina.Stage3.Place.AliasGen.aliasSim_genV, ``Fe.Sonatina.Stage3.Place.AliasGen.aliasSimV_gen,
+          ``Fe.Sonatina.Stage3.Place.AliasGenVTests.kbAlias_simV, ``Fe.Sonatina.Stage3.Place.AliasGenVTests.aliasSimV_gen_nil,
           ``Fe.Sonatina.Cfg.EnvFits.execBodyO, ``Fe.Sonatina.Cfg.EnvFits.oneBlock,
           ``Fe.Sonatina.Stage3.Place.ReuseWord.reuse_funcSimAt,
           ``Fe.Sonatina.Stage3.Place.ReuseWord.secCheckUpdate_sound,
