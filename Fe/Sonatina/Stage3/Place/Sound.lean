@@ -112,11 +112,23 @@ theorem place_lower_sound_of {src : HSection} {low : Module} {efp : Option Nat} 
     cases efp with
     | none => simp only [runLowered, hw₁def, pure_bind]; rfl
     | some ep => simp only [runLowered]; rw [exec_bind_ok (exec_mstore64 I w ep)]
-  have hinv : Inv (secS src rec efp) (State.init w) w₁ ⟨fun _ => 0, fun _ => False, fun _ => False⟩ := by
-    refine inv_init hS w _ (fun e he => ?_)
+  have hm : ∀ e, efp = some e → fpWord w₁.memory = e := by
+    intro e he
     have hep : e < 2 ^ 32 := hS.s45'.2.1 e he
     subst he
     rw [fpWord_mstore, Nat.mod_eq_of_lt (lt_of_lt_of_le hep (by unfold W; norm_num))]
+  have hinv : Inv (secS src rec efp) (State.init w) w₁ ⟨fun _ => 0, fun _ => False, fun _ => False⟩ := by
+    have h := inv_init hS w w₁.memory hm
+    have e : ({ w with memory := w₁.memory } : World) = w₁ := by rw [hw₁def]
+    rwa [e] at h
+  -- The entry function starts with the free pointer at the entry value.
+  have hfr : fnE.entryFresh → fpWord w₁.memory = (secS src rec efp).e := by
+    intro hef
+    obtain ⟨-, fr, fl, e', me, be, rs, U⟩ := fn_unp hc hmk
+    obtain ⟨e1, -, hsf⟩ := hef
+    obtain ⟨e, he, -, -⟩ := hS.s1' (U.freshHeap (efp := efp) ⟨e1.id, hsf⟩)
+    rw [hm e he]
+    simp [secS, he]
   rw [hw₁, runFuncG_none] at h
   rcases exec_bind_some h with ⟨ex, h1, rfl⟩ | ⟨v, w₂, h1, h2⟩
   · have hArg : ArgRel (secS src rec efp) fnE ⟨fun _ => 0, fun _ => False, fun _ => False⟩
@@ -124,10 +136,10 @@ theorem place_lower_sound_of {src : HSection} {low : Module} {efp : Option Nat} 
       refine ⟨by rw [hfE, hpar]; rfl, by rw [hfE, hpar]; rfl, fun j p v a hp _ _ => ?_⟩
       rw [hfE, hpar] at hp; cases hp
     have hen : fnE.f.name = entry := by rw [hfE, hname, hentry]
-    obtain ⟨fo, hex, hfr⟩ := hCP kE fnE hmk [] [] _ (State.init w) w₁ hinv hArg _
+    obtain ⟨fo, hex, hfr'⟩ := hCP kE fnE hmk [] [] _ (State.init w) w₁ hinv hArg hfr _
       (by rw [hen]; exact h1)
     rw [hen, hentry] at hex
-    rcases hfr with ⟨o, rfl, hx⟩ | ⟨_, _, _, _, _, heq, _⟩
+    rcases hfr' with ⟨o, rfl, hx⟩ | ⟨_, _, _, _, _, heq, _⟩
     · refine ⟨o, hex, ?_⟩
       rcases hx with hx | hx | ⟨e', he', hm⟩
       · exact Or.inl hx

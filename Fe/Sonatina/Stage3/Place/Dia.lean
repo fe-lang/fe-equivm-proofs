@@ -35,6 +35,6 @@ theorem DiaOk.diaK {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts}
     DiaK P I cM S CP fn b i s mb ms mb' ms' := by
   obtain ⟨mblk, cv, t₁, t₂, jb, pre₂, h1, h2, h3, h4, h5, h6⟩ := h
   exact ⟨mblk, cv, t₁, t₂, jb, pre₂, h1, h2, h3, h4, h5,
-    fun O _ g hst w envH envM hI hE r hr => h6 O g hst w envH envM hI hE r hr⟩
+    fun O _ g hst w envH envM hI hE _ r hr => h6 O g hst w envH envM hI hE r hr⟩
 
 end Fe.Sonatina.Stage3.Place

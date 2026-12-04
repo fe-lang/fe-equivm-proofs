@@ -24,8 +24,20 @@ theorem stdK_of {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {CP : 
     (h : ∀ g hst w envH envM, Inv S hst w g → EnvRel S.z fn.F g hst envH envM (fn.live b i) →
       ∃ pre, ms = pre ++ ms' ∧ mb' = mb ∧
         TemplOk P I cM S fn.F g hst w envH envM s (fn.live b (i + 1)) pre) :
-    StdK P I cM S CP fn b i s mb ms mb' ms' := fun O _ g hst w envH envM hI hE => by
+    StdK P I cM S CP fn b i s mb ms mb' ms' := fun O _ g hst w envH envM hI hE _ => by
   obtain ⟨pre, h1, h2, h3⟩ := h g hst w envH envM hI hE
+  exact ⟨pre, h1, h2, h3 O⟩
+
+/-- A plain template that needs the free pointer fresh at its statement. -/
+theorem stdK_of_fresh {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {CP : Oracle → Prop}
+    {fn : Fn} {b : HBlock} {i : Nat} {s : HStmt} {mb : Nat} {ms : List Stmt} {mb' : Nat}
+    {ms' : List Stmt}
+    (h : ∀ g hst w envH envM, Inv S hst w g → EnvRel S.z fn.F g hst envH envM (fn.live b i) →
+      (fn.fp b i = true → fpWord w.memory = S.e) →
+      ∃ pre, ms = pre ++ ms' ∧ mb' = mb ∧
+        TemplOk P I cM S fn.F g hst w envH envM s (fn.live b (i + 1)) pre) :
+    StdK P I cM S CP fn b i s mb ms mb' ms' := fun O _ g hst w envH envM hI hE hfr => by
+  obtain ⟨pre, h1, h2, h3⟩ := h g hst w envH envM hI hE hfr
   exact ⟨pre, h1, h2, h3 O⟩
 
 /-- The terminal fixed buffers of `fn`, as the dispatch needs their obligation. -/
@@ -130,9 +142,13 @@ theorem FnUnp.stmtObl {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be r
       obtain ⟨hwx, hta, -, b0, rest1, base, mb1, ms1, dc, szo, ms2, dsz, nf, ms3, hms, hcl, hsz,
         hms2, hms3, hx, hmb, hds⟩ := stmt_heap hi hd hl hst
       rcases hcl with hcl | ⟨rfl, rfl, rfl, rfl⟩
-      · exact Or.inr (Or.inl (DiaOk.diaK (inst_clamp hheap hF0 hmin hfpH hA1 hA hmd hnd hi hd hwx
-          hta hms hcl hsz hms2 hms3 hx hmb hds)))
-      · have hds' : ds.Nodup := by
+      · have hbump : fn.F.bumps x = true := by
+          rw [U.bumpsEq]; simp [FuncRec.bumps, hl]
+        exact Or.inr (Or.inl (DiaOk.diaK (inst_clamp hheap hF0 hmin hfpH hA1 hA hmd hnd hi hd hwx
+          hta hbump hms hcl hsz hms2 hms3 hx hmb hds)))
+      · have hbump : fn.F.bumps x = true := by
+          rw [U.bumpsEq]; simp [FuncRec.bumps, hl]
+        have hds' : ds.Nodup := by
           obtain ⟨pre2, hpre2, hdsz⟩ := mallocSize_defs hsz
           have : defsOf ms = ds ++ defsOf ms' := by
             rw [hms, hpre2, hms2, hms3, hds, hdsz]
@@ -140,14 +156,39 @@ theorem FnUnp.stmtObl {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be r
           rw [this] at hnd
           exact (List.nodup_append.mp hnd).1
         exact Or.inl (stdK_of fun _ _ _ _ _ hI hE => by
-          obtain ⟨pre, h1, h2⟩ := inst_heap hheap hF0 hfpH hA1 hI hE hA hds' hi hd hwx hta hms hsz
-            hms2 hms3 hx hds
+          obtain ⟨pre, h1, h2⟩ := inst_heap hheap hF0 hfpH hA1 hI hE hA hds' hi hd hwx hta hbump hms
+            hsz hms2 hms3 hx hds
           exact ⟨pre, h1, hmb, h2⟩)
-    · simp [hl] at h0
-    · simp [hl] at h0
+    · -- an exact-base transient block
+      obtain ⟨hheap, hF0, -⟩ := U.heapFacts hS hb hsm hd hl
+      obtain ⟨hRx, hfpH, hA1⟩ := U.mallocFacts hS hb hs hp hi hd hl
+      obtain ⟨hwx, hta, -, rfl, hx, hmb, hds⟩ := stmt_exactT hi hd hl hst
+      obtain ⟨hfp, hbase⟩ := U.exactSite hS hb hs hi hd hl
+      rw [hbase] at hx
+      have hT : fn.c.frec.isTransient x = true := by
+        unfold FuncRec.isTransient
+        exact List.any_eq_true.mpr ⟨(x, .heap minBase (some eb) false), lookup_mem hl, by simp⟩
+      exact Or.inl (stdK_of_fresh fun _ _ _ _ _ hI hE hfr => by
+        obtain ⟨pre, h1, h2⟩ := inst_exactT hheap hF0 hRx hfpH hA1 hI hE hA hi hd hwx hta hT
+          (hfr hfp) rfl hx hds
+        exact ⟨pre, h1, hmb, h2⟩)
+    · -- an exact-base bump
+      obtain ⟨hheap, hF0, -⟩ := U.heapFacts hS hb hsm hd hl
+      obtain ⟨-, hfpH, hA1⟩ := U.mallocFacts hS hb hs hp hi hd hl
+      obtain ⟨hwx, hta, -, szo, ms2, dsz, nf, ms3, hsz, hms2, hms3, hx, hmb, hds⟩ :=
+        stmt_exactB hi hd hl hst
+      obtain ⟨hfp, hbase⟩ := U.exactSite hS hb hs hi hd hl
+      rw [hbase] at hx hms2
+      have hbump : fn.F.bumps x = true := by
+        rw [U.bumpsEq]; simp [FuncRec.bumps, hl]
+      have heF0 : (secS src r efp).e ≤ (secS src r efp).F0 := foldl_max_ge_init _ _
+      exact Or.inl (stdK_of_fresh fun _ _ _ _ _ hI hE hfr => by
+        obtain ⟨pre, h1, h2⟩ := inst_exactB hheap hF0 heF0 hfpH hA1 hI hE hA hi hd hwx hta hbump
+          (hfr hfp) hsz hms2 hms3 hx hds
+        exact ⟨pre, h1, hmb, h2⟩)
     · exact Or.inr (Or.inr (hFix b hb i s hs mb ms cs hp vm' mb' ms' ds hst a x tx base rule hi hd hl))
   next gn args dsts hi =>
-    exact Or.inl fun O hO g hst' w envH envM hI hE =>
+    exact Or.inl fun O hO g hst' w envH envM hI hE _ =>
       inst_call hO hI hE hA hnd hi hst (U.callFacts hc hb hs hp hi)
   next => simp at h0
 
@@ -177,6 +218,7 @@ theorem fnOk_of {src : HSection} {low : Module} {r : Record} {efp : Option Nat} 
   have hS := check_facts hc
   obtain ⟨-, fr, fl, e, me, be, rs, U⟩ := fn_unp hc hk
   exact ⟨U.hname hS.hints, U.hsrc, fun b hb => U.blk hb, fun b hb => U.walks hb, U.entryObl I,
-    U.phiObl hS I, U.stmtObl hc hcd hcM hX.site, U.termObl hS I cM, hX.qEntry, hX.qStep, hX.qEdge⟩
+    U.phiObl hS I, U.stmtObl hc hcd hcM hX.site, U.termObl hS I cM, hX.qEntry, hX.qStep, hX.qEdge,
+    U.bumpsEq, U.freshHeap, U.freshEdge hS⟩
 
 end Fe.Sonatina.Stage3.Place
