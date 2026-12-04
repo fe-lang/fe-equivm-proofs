@@ -1,5 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.AdceNorm
 import Fe.Sonatina.Stage3.Steps.AggAlias
+import Fe.Sonatina.Stage3.Steps.AggSplit
 import Fe.Sonatina.Stage3.Steps.BranchPrune
 import Fe.Sonatina.Stage3.Steps.BranchPruneRange
 import Fe.Sonatina.Stage3.Steps.BrCanon
@@ -13,6 +14,7 @@ import Fe.Sonatina.Stage3.Steps.RangeRecord
 import Fe.Sonatina.Stage3.Steps.Prune
 import Fe.Sonatina.Stage3.Steps.ReuseWord
 import Fe.Sonatina.Stage3.Steps.ScalarCanon
+import Fe.Sonatina.Stage3.Steps.SccpAlias
 import Fe.Sonatina.Stage3.Steps.SigOptSound
 import Fe.Sonatina.Stage3.Steps.Slice3a
 import Fe.Sonatina.Stage3.Steps.Tunnel
@@ -461,9 +463,10 @@ def kbAliasAs (kind : String) : SubCheck :=
       ((whyPairs (why (RangeRecord.recordsOf F.init)) h.init i).map ("init", ·)) <|>
         ((whyPairs (why (RangeRecord.recordsOf F.runtime)) h.runtime r).map ("runtime", ·)))
 
-/-- A step kind checked by `AggAlias.checkUpdate` (`aggregate_combine`: an `extract_value` of an `agg.make` is the field). -/
+/-- A step kind checked by `AggSplit.checkUpdate` (`aggregate_combine`: an `extract_value` of an `agg.make` is the field; an aggregate
+    phi of makes is split into a phi per field). -/
 def aggAliasAs (kind : String) : SubCheck :=
-  .ofUpdate kind AggAlias.checkUpdate AggAlias.checkUpdate_sound (whyBoth AggAlias.whyFunc)
+  .ofUpdate kind AggSplit.checkUpdate AggSplit.checkUpdate_sound (whyBoth AggSplit.whyBoth)
 
 /-- A step kind checked by `BranchPrune.checkUpdate`. -/
 def branchPruneAs (kind : String) : SubCheck :=
@@ -489,6 +492,12 @@ def sigOptAs (kind : String) : SubCheck :=
 /-- A step kind checked by `GepFold.checkUpdate` (`sccp_fold`: a `gep` with zero indices becomes a `bitcast` of its base). -/
 def gepFoldAs (kind : String) : SubCheck :=
   .ofUpdate kind GepFold.checkUpdate GepFold.checkUpdate_sound (whyBoth fun structs _ => GepFold.whyFunc structs)
+
+/-- A step kind checked by `SccpAlias.checkUpdate` (`sccp_fold`: the statements that fold replaced by their constants, the dead ones removed, the
+    zero-index `gep`s made `bitcast`s), or by `GepFold` alone. -/
+def sccpFoldAs (kind : String) : SubCheck :=
+  .orElse kind (gepFoldAs kind)
+    (.ofUpdate kind SccpAlias.checkUpdate SccpAlias.checkUpdate_sound (whyBoth SccpAlias.whyFunc))
 
 /-- A step kind checked by `ScalarCanon.checkUpdate` (`scalar_canonicalize`: `and (shr k x) 255` is `evm_byte`, `sar k (shl k x)` is
     `evm_signextend`, `mul x 2^j` is `shl j x`, two shifts are one, `shr 248 x` is `evm_byte 0 x`, `eq x 0` is `is_zero x`). -/
@@ -546,7 +555,7 @@ and a pass with steps of covered and uncovered kinds accepts the covered ones an
     `gep`s with zero indices it turns into `bitcast`s (`sccp_fold`, `GepFold`: a step with any other fold is refused) and the branches it decides
     (`sccp_prune`, `BranchPrune`). -/
 def sccpPass : PassCheck :=
-  .ofSubs "sccp" [adceAs "adce", cleanupAs "cfg_cleanup", gepFoldAs "sccp_fold", branchPruneAs "sccp_prune"]
+  .ofSubs "sccp" [adceAs "adce", cleanupAs "cfg_cleanup", sccpFoldAs "sccp_fold", branchPruneAs "sccp_prune"]
 
 /-- `branch_canonicalize`: the condition of a `br` rewritten (`BrCanon`). -/
 def brCanonPass : PassCheck := .ofSubs "branch_canonicalize" [brCanonAs "branch_canonicalize"]
