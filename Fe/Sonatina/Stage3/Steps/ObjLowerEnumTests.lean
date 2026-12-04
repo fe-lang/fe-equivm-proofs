@@ -2124,4 +2124,15 @@ def cxM : Cx :=
   | .error e => e == "an agg.make of a type that names an enum or a struct the pass leaves unlowered"
   | .ok _ => false
 
+/-! ### X10: a kept `const.load` is refused
+
+`obj_lower` runs after `const_data`: no constant-data instruction is left, and the checker looks into none. -/
+
+#guard
+  let s : HStmt := ⟨[(1, .int 256)], .constLoad (.int 256) (.var 0)⟩
+  let cx : Cx := ⟨[], [], [], [], [], [], [(0, .int 256)], [], [], [], []⟩
+  match cx.win s [lowerStmt [] [] s] with
+  | .error e => e == "a reference or an enum in an instruction the pass does not lower"
+  | .ok _ => false
+
 end Fe.Sonatina.Stage3.Place.ObjLower.Tests

@@ -309,9 +309,16 @@ def argOk (cx : Cx) (F : Ty) : AggArg → Bool
 def argsOk (cx : Cx) (args : List AggArg) (tys : List Ty) : Bool :=
   args.length == tys.length && (args.zip tys).all fun (a, F) => cx.argOk F a
 
-/-- The statement has a reference or an enum in a result, an operand or a type it names. -/
+/-- A constant-data instruction: it reads the context's globals, which `obj_lower` leaves to a pass that comes after it
+    (`const_data` has run: none is left, and the checker refuses one). -/
+def _root_.Fe.Sonatina.H.HInst.isConst : HInst → Bool
+  | .constRef .. | .constProj .. | .constIndex .. | .constLoad .. => true
+  | _ => false
+
+/-- The statement has a reference or an enum in a result, an operand or a type it names, or reads constant data
+    (whose types the declarations alone give). -/
 def involved (cx : Cx) (s : HStmt) : Bool :=
-  s.dsts.any (cx.refTy ·.2) || s.inst.ops.any cx.refOp || s.inst.tys.any cx.refTy
+  s.dsts.any (cx.refTy ·.2) || s.inst.ops.any cx.refOp || s.inst.tys.any cx.refTy || s.inst.isConst
 
 /-- The statement is a call. -/
 def isCall : HStmt → Bool
