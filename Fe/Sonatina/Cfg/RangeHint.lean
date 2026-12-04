@@ -11,6 +11,9 @@ statement is the fold of `stepFacts` over the statements before it (`factsTake`)
 `deriveHint f record` is how the checker finds `R`: it is not trusted, only its result is checked by `hintOk`.  It takes the
 facts of each block, in reverse postorder, from its predecessors that come before it in the order; for a block `record` has a
 claim for it takes the record's; then it deletes the claims that are not inductive until none is left to delete.
+
+A mask needs no claim when it is the full mask `2 ^ w - 1` of its width `w` (`fullMaskOf`): it is the identity on a value that
+fits its kind (`Val.Fits`), and every value bound in an environment does (`BoundFit`: `H.bindVals` checks the declared types).
 -/
 
 namespace Fe.Sonatina.Cfg.RangeH
@@ -103,6 +106,183 @@ theorem stepInst_mask {c : H.Ctx} {I : ExecutionEnv} {F : Facts} {e : HEnv} {st 
       simp_all
     · cases hm
   · cases hm
+
+/-! ## The values fit -/
+
+/-- The value is in the range of its kind: an integer of `bits` bits is below `2 ^ bits`, a pointer's offset below `2 ^ 256`. -/
+def _root_.Fe.Sonatina.H.Val.Fits : H.Val → Prop
+  | .int bits n => n < 2 ^ bits
+  | .ptr _ o => o < 2 ^ 256
+  | _ => True
+
+/-- A value that fits a type is in the range of its kind. -/
+theorem _root_.Fe.Sonatina.H.Val.fitsIn_fits {structs : List (String × List Ty)} {val : H.Val} {ty : Ty}
+    (h : val.fitsIn structs ty = true) : val.Fits := by
+  cases val with
+  | int bits n => cases ty <;> simp_all [H.Val.fitsIn, H.Val.Fits]
+  | ptr b o => cases ty <;> simp_all [H.Val.fitsIn, H.Val.Fits]
+  | agg _ => trivial
+  | cref _ _ _ => trivial
+
+/-- Every value of the environment is in the range of its kind: `H.bindVals` binds only values that fit their types. -/
+def BoundFit (e : HEnv) : Prop := ∀ (v : Nat) (val : H.Val), e[v]? = some val → val.Fits
+
+theorem BoundFit.empty : BoundFit ({} : HEnv) := fun _ _ h => by simp at h
+
+theorem BoundFit.bindVals {structs : List (String × List Ty)} {e e' : HEnv} {ds : List (Nat × Ty)}
+    {vals : List H.Val} (hE : BoundFit e) (h : H.bindVals structs e ds vals = some e') : BoundFit e' := by
+  obtain ⟨hframe, hnew⟩ := DefinedH.bindVals_get h
+  intro k val hk
+  by_cases hm : k ∈ ds.map (·.1)
+  · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hm
+    obtain ⟨val', d', -, -, hv', hfit⟩ := hnew d hd
+    rw [hv'] at hk
+    cases hk
+    exact H.Val.fitsIn_fits hfit
+  · rw [hframe k hm] at hk
+    exact hE k val hk
+
+/-- Entering a block binds its phis by `H.bindVals`. -/
+theorem BoundFit.enter {structs : List (String × List Ty)} {e e₁ : HEnv} {prev : Option Nat} {blk : HBlock}
+    (hE : BoundFit e) (h : H.enter structs e prev blk = some e₁) : BoundFit e₁ := by
+  unfold H.enter at h
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+  obtain ⟨vals, -, hbind⟩ := h
+  exact hE.bindVals hbind
+
+/-! ## Full masks -/
+
+/-- `v = and x m` or `v = and m x` with `m` the full mask `2 ^ w - 1` of its width `w`: `(v, x)`.  It is `x` where `x` is a
+    value of `w` bits (`stepInst_fullMask`); for any other operand the widths differ, and the statement is stuck. -/
+def fullMaskOf (s : HStmt) : Option (Nat × Nat) :=
+  match s.dsts, s.inst with
+  | [(v, _)], .base (.bin .and (.var x) (.imm w m)) => if 0 < w ∧ m + 1 = 2 ^ w then some (v, x) else none
+  | [(v, _)], .base (.bin .and (.imm w m) (.var x)) => if 0 < w ∧ m + 1 = 2 ^ w then some (v, x) else none
+  | _, _ => none
+
+theorem fullMaskOf_dsts {s : HStmt} {v x : Nat} (h : fullMaskOf s = some (v, x)) : ∃ ty, s.dsts = [(v, ty)] := by
+  rcases s with ⟨ds, i⟩
+  unfold fullMaskOf at h
+  simp only at h
+  split at h
+  · split at h
+    · simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, -⟩ := h
+      exact ⟨_, rfl⟩
+    · cases h
+  · split at h
+    · simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, -⟩ := h
+      exact ⟨_, rfl⟩
+    · cases h
+  · cases h
+
+/-- Only a binary operation is a full mask (stated here so that no other module unfolds `fullMaskOf`). -/
+theorem fullMaskOf_eq_none {s : HStmt} (h : ∀ op a b, s.inst ≠ .base (.bin op a b)) : fullMaskOf s = none := by
+  rcases s with ⟨ds, i⟩
+  unfold fullMaskOf
+  simp only at h ⊢
+  split
+  · exact absurd rfl (h _ _ _)
+  · exact absurd rfl (h _ _ _)
+  · rfl
+
+/-- A full mask is an `and` of `x` and the full mask of the immediate's width. -/
+theorem fullMaskOf_inst {s : HStmt} {v x : Nat} (h : fullMaskOf s = some (v, x)) :
+    ∃ w m, m + 1 = 2 ^ w ∧
+      (s.inst = .base (.bin .and (.var x) (.imm w m)) ∨ s.inst = .base (.bin .and (.imm w m) (.var x))) := by
+  rcases s with ⟨ds, i⟩
+  unfold fullMaskOf at h
+  simp only at h ⊢
+  split at h
+  · split at h
+    · rename_i hc
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨-, rfl⟩ := h
+      exact ⟨_, _, hc.2, .inl rfl⟩
+    · cases h
+  · split at h
+    · rename_i hc
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨-, rfl⟩ := h
+      exact ⟨_, _, hc.2, .inr rfl⟩
+    · cases h
+  · cases h
+
+/-- The full mask of the width `w` is the identity on a value that fits, an integer of `w` bits or a pointer (`H.ptrBin` keeps
+    the origin of `and p (2 ^ 256 - 1)`); on any other value `binVal` is `none`.  By the definitions only (`rfl`): no equation
+    lemma of `H.binVal` or `H.ptrBin` is realized here. -/
+theorem binVal_fullMask {st : H.State} {x r : H.Val} {w m : Nat} (hm : m + 1 = 2 ^ w) (hfit : x.Fits)
+    (h : H.binVal st .and x (.int w m) = some r ∨ H.binVal st .and (.int w m) x = some r) : r = x := by
+  have hm' : m = 2 ^ w - 1 := by omega
+  cases x with
+  | int bits n =>
+    have hn : n < 2 ^ bits := hfit
+    have hl : H.binVal st .and (.int bits n) (.int w m) =
+        if bits != w then none else some (.int bits (n &&& m)) := rfl
+    have hr : H.binVal st .and (.int w m) (.int bits n) =
+        if w != bits then none else some (.int w (m &&& n)) := rfl
+    by_cases hb : bits = w
+    · subst hb
+      rw [hl, hr] at h
+      simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h
+      rcases h with rfl | rfl
+      · rw [hm', Nat.and_two_pow_sub_one_eq_mod, Nat.mod_eq_of_lt hn]
+      · rw [hm', Nat.and_comm, Nat.and_two_pow_sub_one_eq_mod, Nat.mod_eq_of_lt hn]
+    · rw [hl, hr] at h
+      simp [hb, Ne.symm hb] at h
+  | ptr b o =>
+    have hl : H.binVal st .and (.ptr b o) (.int w m) =
+        if 256 != w then none else some ((H.ptrBin .and b o m true).getD
+          (.int 256 (BinOp.eval .and 256 (st.word (.ptr b o)) m))) := rfl
+    have hr : H.binVal st .and (.int w m) (.ptr b o) =
+        if w != 256 then none else some ((H.ptrBin .and b o m false).getD
+          (.int 256 (BinOp.eval .and 256 m (st.word (.ptr b o))))) := rfl
+    by_cases hw : w = 256
+    · subst hw
+      have hp : ∀ pf, H.ptrBin .and b o m pf = some (.ptr b o) := fun pf => ite_eq_left hm'
+      rw [hl, hr, hp, hp] at h
+      simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, Option.getD_some, Option.some.injEq,
+        or_self] at h
+      exact h.symm
+    · rw [hl, hr] at h
+      simp [hw, Ne.symm hw] at h
+  | agg fs =>
+    have hl : H.binVal st .and (.agg fs) (.int w m) = if 0 != w then none else none := rfl
+    have hr : H.binVal st .and (.int w m) (.agg fs) = if w != 0 then none else none := rfl
+    rw [hl, hr, ite_self, ite_self] at h
+    simp at h
+  | cref ty g p =>
+    have hl : H.binVal st .and (.cref ty g p) (.int w m) = if 0 != w then none else none := rfl
+    have hr : H.binVal st .and (.int w m) (.cref ty g p) = if w != 0 then none else none := rfl
+    rw [hl, hr, ite_self, ite_self] at h
+    simp at h
+
+/-- A full mask that runs on a value `xv` of `x` that fits gives it, and keeps the state. -/
+theorem stepInst_fullMask {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.State} {s : HStmt} {v x : Nat}
+    {xv : H.Val} (hm : fullMaskOf s = some (v, x)) (hx : e[x]? = some xv) (hfit : xv.Fits) {vals : List H.Val}
+    {st' : H.State} (h : H.stepInst c I e st s.inst = .ok vals st') : vals = [xv] ∧ st' = st := by
+  obtain ⟨w, m, hwm, hi | hi⟩ := fullMaskOf_inst hm <;> rw [hi] at h <;>
+    obtain ⟨y, z, r, hy, hz, hb, rfl, rfl⟩ := stepInst_bin h
+  · have hy' : e[x]? = some y := hy
+    obtain rfl : y = xv := Option.some.inj (hy'.symm.trans hx)
+    obtain rfl : z = .int w m := (Option.some.inj hz).symm
+    exact ⟨by rw [binVal_fullMask hwm hfit (.inl hb)], rfl⟩
+  · have hz' : e[x]? = some z := hz
+    obtain rfl : z = xv := Option.some.inj (hz'.symm.trans hx)
+    obtain rfl : y = .int w m := (Option.some.inj hy).symm
+    exact ⟨by rw [binVal_fullMask hwm hfit (.inr hb)], rfl⟩
+
+/-- A full mask that runs where the environment fits reads a value of `x`, and gives it. -/
+theorem stepInst_fullMask_env {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.State} {s : HStmt} {v x : Nat}
+    (hm : fullMaskOf s = some (v, x)) (hE : BoundFit e) {vals : List H.Val} {st' : H.State}
+    (h : H.stepInst c I e st s.inst = .ok vals st') : ∃ xv, e[x]? = some xv ∧ vals = [xv] ∧ st' = st := by
+  obtain ⟨xv, hx⟩ : ∃ xv, e[x]? = some xv := by
+    obtain ⟨w, m, -, hi | hi⟩ := fullMaskOf_inst hm <;> rw [hi] at h <;>
+      obtain ⟨y, z, _, hy, hz, -⟩ := stepInst_bin h
+    · exact ⟨y, hy⟩
+    · exact ⟨z, hz⟩
+  exact ⟨xv, hx, stepInst_fullMask hm hx (hE x xv hx) h⟩
 
 /-! ## The check -/
 

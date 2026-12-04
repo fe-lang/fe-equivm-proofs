@@ -1,6 +1,7 @@
 import Fe.Sonatina.Stage3.Steps.AdceNorm
 import Fe.Sonatina.Stage3.Steps.AggAlias
 import Fe.Sonatina.Stage3.Steps.AggSplit
+import Fe.Sonatina.Stage3.Steps.BranchPrune
 import Fe.Sonatina.Stage3.Steps.BrCanon
 import Fe.Sonatina.Stage3.Steps.Clone
 import Fe.Sonatina.Stage3.Steps.ConstRef
@@ -418,6 +419,10 @@ def kbAliasAs (kind : String) : SubCheck :=
 def aggAliasAs (kind : String) : SubCheck :=
   .ofUpdate kind AggSplit.checkUpdate AggSplit.checkUpdate_sound (whyBoth AggSplit.whyBoth)
 
+/-- A step kind checked by `BranchPrune.checkUpdate`. -/
+def branchPruneAs (kind : String) : SubCheck :=
+  .ofUpdate kind BranchPrune.checkUpdate BranchPrune.checkUpdate_sound (whyBoth BranchPrune.whyFunc)
+
 /-- A step kind checked by `BrCanon.checkUpdate`. -/
 def brCanonAs (kind : String) : SubCheck :=
   .ofUpdate kind BrCanon.checkUpdate BrCanon.checkUpdate_sound BrCanon.whyUpdate
@@ -470,6 +475,7 @@ existing checker covers are those the census of `scripts/GroupCensus.lean` found
 | `scalar_canonicalize` | `ScalarCanon` (`and (shr k x) 255`, `sar k (shl k x)`, `mul x 2^j`, shift pairs, `shr 248`, `eq x 0` rewritten in place) | the `scalar_canonicalize` passes |
 | `known_bits_simplify` | `KbAlias` (the identities `or x 0`, `xor x 0`) | the two `known_bits_simplify` |
 | `sccp_fold` | `GepFold` (a `gep` with zero indices to a `bitcast`; no other fold) | the `sccp` passes |
+| `sccp_prune` | `BranchPrune` (a `br` whose condition is a constant, a value against itself or an immediate made the `jump` it takes, the blocks that leaves unreachable removed, the phi entries of the predecessors that are gone dropped; a phi folded to its operand is not yet covered) | the `sccp` passes |
 | `constref_specialize` (with the clones it adds) | `ConstRef` (the clone is its original with a `const.ref` read where the parameter was, the callers pass that reference and call the clone, no other function calls a clone) | `constref_specialize` |
 | `branch_canonicalize` | `BrCanon` (`ne` to `eq`, `ne x 0` to `is_zero x`, `eq x 1.i1` to `x`) | every `branch_canonicalize` |
 | `dead_arg_elim`, `uniform_const_arg`, `dead_ret_elim`, `forwarded_ret_elim` | `SigOpt` (a parameter or result lane dropped, an immediate put in the body, a forwarded result replaced by the argument, with the calls) | every pass of these names |
@@ -483,9 +489,10 @@ A step of another kind is refused with its kind as the reason (`<kind>: <functio
 and a pass with steps of covered and uncovered kinds accepts the covered ones and refuses at the first uncovered one. -/
 
 /-- `sccp`: the dead code its propagation leaves (`adce`, `AdceNorm`), the empty blocks and trivial phis (`cfg_cleanup`, `Merge`, `TrivPhi`) and the
-    `gep`s with zero indices it turns into `bitcast`s (`sccp_fold`, `GepFold`: a step with any other fold is refused); its `sccp_prune` has no
-    checker. -/
-def sccpPass : PassCheck := .ofSubs "sccp" [adceAs "adce", cleanupAs "cfg_cleanup", gepFoldAs "sccp_fold"]
+    `gep`s with zero indices it turns into `bitcast`s (`sccp_fold`, `GepFold`: a step with any other fold is refused) and the branches it decides
+    (`sccp_prune`, `BranchPrune`). -/
+def sccpPass : PassCheck :=
+  .ofSubs "sccp" [adceAs "adce", cleanupAs "cfg_cleanup", gepFoldAs "sccp_fold", branchPruneAs "sccp_prune"]
 
 /-- `branch_canonicalize`: the condition of a `br` rewritten (`BrCanon`). -/
 def brCanonPass : PassCheck := .ofSubs "branch_canonicalize" [brCanonAs "branch_canonicalize"]
