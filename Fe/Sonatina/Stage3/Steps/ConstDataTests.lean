@@ -715,6 +715,11 @@ def affWord : String := s!"return {List.replicate 30 0 ++ [1, 133]}"
 #guard ptrRuns H.Tests.same affPtrDecls [1] affPtrPre affPtrPost == some (affWord, affWord)
 #guard (ptrRuns H.Tests.apart affPtrDecls [1] affPtrPre affPtrPost).map (·.1) == some "ub"
 #guard refinesUnder H.Tests.same affPtrDecls [1] affPtrPre affPtrPost && refinesUnder H.Tests.apart affPtrDecls [1] affPtrPre affPtrPost
+-- an index past the end of the table: the pointer's word `0x80` is past the three words of `$a`, the input is `ub` and the output computes
+-- `4 + 4 * 128`, which refines it (the checker accepts the pair whatever the index holds)
+#guard accepts true affDecls [4, 8, 12] (affPre ++ ptrMain) (affPost ++ ptrMain)
+#guard (ptrRuns H.Tests.same affDecls [4, 8, 12] (affPre ++ ptrMain) (affPost ++ ptrMain)).map (·.1) == some "ub"
+#guard refinesUnder H.Tests.same affDecls [4, 8, 12] (affPre ++ ptrMain) (affPost ++ ptrMain)
 -- another stride is told apart under `same`, and refused by the checker
 #guard !refinesUnder H.Tests.same affPtrDecls [1] affPtrPre (replaceOnce affPtrPost "mul v0 3.i256" "mul v0 4.i256")
 #guard rejects true "no blob holds the words of $a" affPtrDecls [1] affPtrPre (replaceOnce affPtrPost "mul v0 3.i256" "mul v0 4.i256")
