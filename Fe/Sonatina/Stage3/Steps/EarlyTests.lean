@@ -342,14 +342,16 @@ another kind refuses it, with the kind as the reason, even if covered steps come
   -- `cfg_cleanup` (the first pass): two blocks merged (`Merge`)
   accepts "cfg_cleanup: two blocks merged" (at' 0 [⟨"cfg_cleanup", l m1⟩]) (objOf m2)
   refuses "cfg_cleanup: another function" (at' 0 [⟨"cfg_cleanup", l m3⟩]) (objOf m2) "cfg_cleanup" "cfg_cleanup: main: "
-  -- `sccp` (the seventh pass): `adce` and `cfg_cleanup` are covered, `sccp_fold` and `sccp_prune` are not
+  -- `sccp` (the seventh pass): `adce` and `cfg_cleanup` are covered, `sccp_fold` only for the `gep` fold (`GepFold`), `sccp_prune` not
   let sccp := fun ss => at' 6 ss
   accepts "sccp: a dead statement" (sccp [⟨"adce", l (withDead m1)⟩]) (objOf m1)
   accepts "sccp: a dead statement, then the blocks merged" (sccp [⟨"adce", l (withDead m1)⟩, ⟨"cfg_cleanup", l m1⟩]) (objOf m2)
   accepts "sccp: a step that lists no function" (sccp [⟨"sccp_fold", ⟨[], []⟩⟩, ⟨"adce", l (withDead m1)⟩]) (objOf m1)
-  refuses "sccp: a fold" (sccp [⟨"sccp_fold", l m1⟩]) (objOf m1) "sccp" "sccp_fold: main: no checker for the step kind sccp_fold"
-  refuses "sccp: a fold after a covered step" (sccp [⟨"adce", l (withDead m1)⟩, ⟨"sccp_fold", l m1⟩]) (objOf m1) "sccp"
-    "sccp_fold: main: no checker for the step kind sccp_fold"
+  accepts "sccp: a fold that changes nothing" (sccp [⟨"sccp_fold", l m1⟩]) (objOf m1)
+  refuses "sccp: a fold of another shape" (sccp [⟨"sccp_fold", l m3⟩]) (objOf m1) "sccp"
+    "sccp_fold: main: a change other than a `gep` with zero indices"
+  refuses "sccp: a fold before a covered step" (sccp [⟨"sccp_fold", l m3⟩, ⟨"adce", l (withDead m1)⟩]) (objOf m1) "sccp"
+    "sccp_fold: main: a change other than a `gep` with zero indices"
   refuses "sccp: a prune" (sccp [⟨"sccp_prune", l m1⟩, ⟨"adce", l (withDead m1)⟩]) (objOf m1) "sccp"
     "sccp_prune: main: no checker for the step kind sccp_prune"
   refuses "sccp: a covered step the checker refuses" (sccp [⟨"adce", l m3⟩]) (objOf m1) "sccp" "adce: main: "
