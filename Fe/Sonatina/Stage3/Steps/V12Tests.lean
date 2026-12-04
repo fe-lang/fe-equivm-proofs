@@ -55,20 +55,31 @@ open Lean Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place Fe.Sonatina.Stage3.
       fail s!"{what}: the reason of a record with another number of steps"
     for (pc, i) in pcs.zipIdx do
       -- a function the pass lists, in the runtime section: refused, with the pass's name
-      let listing := empty.set i (.step ⟨⟨[], [f]⟩, ⟨[], []⟩⟩)
+      let listing := empty.set i (.step ⟨[⟨"bogus", ⟨[], [f]⟩⟩], ⟨[], []⟩⟩)
       if Group.check pcs listing h₀ then fail s!"{what} {i} {pc.name}: a listed function is accepted"
       let some (p, sec, why) := Group.why pcs listing h₀ | fail s!"{what} {i}: no reason"
-      unless p == pc.name && sec == "runtime" && (why.splitOn s!"{f.name}: a function the pass changed").length > 1 do
+      unless p == pc.name && sec == "runtime" && (why.splitOn s!"bogus: {f.name}: no checker for the step kind bogus").length > 1 do
         fail s!"{what} {i}: the reason is `{p}`, `{sec}`, `{why}`"
       unless ((Group.verdicts pcs listing h₀).filterMap id).map (·.1) == [pc.name] do
         fail s!"{what} {i}: the passes refused"
-      -- a function the pass dropped
-      let dropping := empty.set i (.step ⟨⟨[], []⟩, ⟨[f], []⟩⟩)
-      match Group.why pcs dropping h₀ with
-      | some (p, sec, why) =>
-        unless p == pc.name && sec == "init" && (why.splitOn s!"{f.name}: a function the pass dropped").length > 1 do
-          fail s!"{what} {i}: dropped: `{p}`, `{sec}`, `{why}`"
-      | none => fail s!"{what} {i}: a dropped function is accepted"
+      -- a function the pass dropped: `prune_funcs` accepts it if the object after the pass lacks it (`f` is not in the
+      -- constructor section) and refuses it if the object has it; every other pass refuses it, as one that drops no function
+      let dropping := empty.set i (.step ⟨[], ⟨[f], []⟩⟩)
+      let keeping := empty.set i (.step ⟨[], ⟨[], [f]⟩⟩)
+      if pc.name == "prune_funcs" then
+        unless Group.check pcs dropping h₀ && (Group.before dropping h₀).init.module.func? f.name == some f do
+          fail s!"{what} {i}: a function the pass dropped is refused"
+        match Group.why pcs keeping h₀ with
+        | some (p, sec, why) =>
+          unless p == pc.name && sec == "runtime" && (why.splitOn f.name).length > 1 do
+            fail s!"{what} {i}: kept: `{p}`, `{sec}`, `{why}`"
+        | none => fail s!"{what} {i}: a function the object after the pass has is accepted as dropped"
+      else
+        match Group.why pcs dropping h₀ with
+        | some (p, sec, why) =>
+          unless p == pc.name && sec == "init" && (why.splitOn s!"{f.name}: the pass drops no function").length > 1 do
+            fail s!"{what} {i}: dropped: `{p}`, `{sec}`, `{why}`"
+        | none => fail s!"{what} {i}: a dropped function is accepted"
       -- an unread step: refused with its reason, and no object
       let unread := empty.set i (.unread "x")
       unless Group.why pcs unread h₀ == some (pc.name, "", "x") && !Group.check pcs unread h₀ &&
@@ -97,8 +108,8 @@ open Lean Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place Fe.Sonatina.Stage3.
   let rawProfile : Json → Json := modObj "profile" fun _ => .str "speed"
   -- (place, step kind, the text before, profile edit): one pass of each group; the constref group's pass runs before every
   -- pass that lists the function, so the text before it is `lowered`'s, the others have `after`
-  for (k, sk, before, edit) in [(1, "dead_arg_elim", snapOfLowered, id), (plAggregate + 2, "aggregate_scalarize", after, id),
-      (plRaw + 5, "cfg_cleanup", after, rawProfile), (plRaw + 19, "reuse_terminal_word_buffers", after, rawProfile)] do
+  for (k, sk, before, edit) in [(1, "dead_arg_elim", snapOfLowered, id), (plAggregate + 8, "uniform_const_arg", after, id),
+      (plRaw + 3, "gvn_rewrite", after, rawProfile), (plRaw + 12, "loop_strength_reduce", after, rawProfile)] do
     let kind := passKinds.getD k "?"
     let step := stepOf sk [before]
     let edited := fun j => edit (editEarly k (modObj "steps" fun _ => .arr #[step]) j)

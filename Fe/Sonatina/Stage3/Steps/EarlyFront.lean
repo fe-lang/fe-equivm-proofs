@@ -15,7 +15,7 @@ is the theorem for this boundary.
 
 | places | pass | step | checker today |
 |---|---|---|---|
-| 0 to 5 | the constref group (`Group.constrefPasses`: `constref_specialize`, `dead_arg_elim`, `prune_funcs`, `sccp`, `cfg_cleanup`, `prune_funcs`) | one `Group.Step` per pass | empty, per pass |
+| 0 to 5 | the constref group (`Group.constrefPasses`: `constref_specialize`, `dead_arg_elim`, `prune_funcs`, `sccp`, `cfg_cleanup`, `prune_funcs`) | one `Group.Step` per pass | a checker per step kind (`Group.lean`): `AdceNorm` for the `sccp` pass's `adce`, `Merge` for its `cfg_cleanup`, `Prune` for the `prune_funcs`, none for the others |
 | 6 | `const_data` | `DChanged` (adds globals: the declarations before lack them) | empty |
 | 7 | `object_combine` | `Pre.Changed` | empty |
 | 8 | `obj_out_param` | `Pre.Changed` | empty |

@@ -47,6 +47,7 @@ private def defConst (name : Name) (ty val : Expr) : CommandElabM Unit :=
 deriving instance Lean.ToExpr for Pre.Changed
 deriving instance Lean.ToExpr for Pre.Rec
 deriving instance Lean.ToExpr for Prune.Dropped
+deriving instance Lean.ToExpr for Group.Sub
 deriving instance Lean.ToExpr for Group.Changed
 deriving instance Lean.ToExpr for Early.Head.Slot
 deriving instance Lean.ToExpr for Mem.Rec
