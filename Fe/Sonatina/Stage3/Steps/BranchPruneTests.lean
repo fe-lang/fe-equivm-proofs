@@ -1,0 +1,253 @@
+import Fe.Sonatina.Stage3.Steps.BranchPrune
+import Fe.Sonatina.H.Parse
+
+/-!
+# Tests of the check of the branches the compiler decided (`Stage3/Steps/BranchPrune.lean`, `s3/prune`)
+
+`BranchPrune.checkFunc f f'` on hand-written pairs in the IR text syntax.  Each accepted pair is accepted by `checkFunc` and by
+`whyFunc`, each rejected one rejected by both, for the reason `whyFunc` names.  A text that does not parse, or has no function, is a
+failed test (`read` is an `Except`), and the shapes of the texts are guarded, so no test passes on two empty functions.
+
+Accepted: a condition that is a value against itself (`ne x x`); `is_zero 0`; a constant through a chain (`shr 251 1` then `is_zero`);
+the condition true and false; a branch that is already on an immediate; the dead block removed with its own successors; a phi that
+keeps its live entry (hop C is not here: the phi is not folded); one of two decided branches; the same condition decided twice the same
+way; nothing changed.
+
+Rejected: the jump to the target the condition does not take; a condition that is not a constant (`lt x 5`); a condition that is a
+parameter; a condition decided both ways; a block removed that is still reached; a block that stays although unreachable is not a
+failure of the check (it is not asked); a phi folded (hop C); a changed statement; a changed phi operand on an edge that stays; an input
+that is not strict SSA.
+-/
+
+namespace Fe.Sonatina.Stage3.Place.BranchPrune.Tests
+
+open Fe.Sonatina Fe.Sonatina.H
+
+def hdr : String := "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n"
+
+/-- The first function of a module text; a parse error, or a module with no function, is an error. -/
+def read (fn : String) : Except String HFunc :=
+  match H.Parse.parseModule (hdr ++ fn) with
+  | .ok m => match m.funcs.head? with
+    | some f => .ok f
+    | none => .error "no function"
+  | .error e => .error e
+
+def blocks (fn : String) : Option (List Nat) := (read fn).toOption.map fun f => f.blocks.map (·.id)
+
+def terms (fn : String) : Option (List HTerm) := (read fn).toOption.map fun f => f.blocks.map (·.term)
+
+def run (f f' : String) : Except String (Bool × Option String) := do
+  let f ← read f
+  let f' ← read f'
+  return (checkFunc f f', whyFunc f f')
+
+def has (s sub : String) : Bool := (s.splitOn sub).length > 1
+
+def accepts (f f' : String) : Bool :=
+  match run f f' with
+  | .ok (true, none) => true
+  | r => dbgTrace s!"expected acceptance, got {repr r}" fun _ => false
+
+def rejects (r : String) (f f' : String) : Bool :=
+  match run f f' with
+  | .ok (false, some w) => has w r || dbgTrace s!"expected {repr r}, got {repr w}" fun _ => false
+  | other => dbgTrace s!"expected {repr r}, got {repr other}" fun _ => false
+
+/-- A function with a condition made by `def` (a statement `v1 = ...`), its branch, and the two blocks it can go to. -/
+def input (cond br : String) : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        @C@
+        @B@
+
+    block1:
+        v2.i256 = add v0 1.i256;
+        return v2;
+
+    block2:
+        return v0;
+}
+".replace "@C@" cond |>.replace "@B@" br
+
+/-- The same with the branch made the jump to `t` and the other block removed. -/
+def pruned (cond : String) (t : String) (keep : String) : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        @C@
+        jump @T@;
+
+    @K@
+}
+".replace "@C@" cond |>.replace "@T@" t |>.replace "@K@" keep
+
+def b1 : String := "block1:
+        v2.i256 = add v0 1.i256;
+        return v2;"
+
+def b2 : String := "block2:
+        return v0;"
+
+def selfNe : String := "v1.i1 = ne v0 v0;"
+def selfEq : String := "v1.i1 = eq v0 v0;"
+def zeroImm : String := "v1.i1 = is_zero 0.i256;"
+def chain : String := "v3.i256 = shr 251.i256 1.i256;
+        v1.i1 = is_zero v3;"
+def notConst : String := "v1.i1 = lt v0 5.i256;"
+
+/-! ## The texts are what they say -/
+
+#guard blocks (input selfNe "br v1 block1 block2;") == some [0, 1, 2]
+#guard blocks (pruned selfNe "block2" b2) == some [0, 2]
+#guard terms (input selfNe "br v1 block1 block2;") == some [.base (.br (.var 1) 1 2), .base (.ret [.var 2]), .base (.ret [.var 0])]
+#guard terms (pruned selfNe "block2" b2) == some [.base (.jump 2), .base (.ret [.var 0])]
+
+/-! ## Constants decide a branch -/
+
+-- a value against itself: `ne` is false, `eq` is true
+#guard accepts (input selfNe "br v1 block1 block2;") (pruned selfNe "block2" b2)
+#guard accepts (input selfEq "br v1 block1 block2;") (pruned selfEq "block1" b1)
+-- `is_zero` of an immediate, and the targets in the other order
+#guard accepts (input zeroImm "br v1 block1 block2;") (pruned zeroImm "block1" b1)
+#guard accepts (input zeroImm "br v1 block2 block1;") (pruned zeroImm "block2" b2)
+-- a constant through a chain of statements
+#guard accepts (input chain "br v1 block1 block2;") (pruned chain "block1" b1)
+-- the condition is already the immediate
+#guard accepts (input "" "br 0.i1 block1 block2;") (pruned "" "block2" b2)
+#guard accepts (input "" "br 1.i1 block1 block2;") (pruned "" "block1" b1)
+-- nothing changed
+#guard accepts (input selfNe "br v1 block1 block2;") (input selfNe "br v1 block1 block2;")
+
+/-! ## Refused -/
+
+-- the jump to the target the condition does not take
+#guard rejects "not a constant" (input selfNe "br v1 block1 block2;") (pruned selfNe "block1" b1)
+#guard rejects "not a constant" (input selfEq "br v1 block1 block2;") (pruned selfEq "block2" b2)
+-- a condition that is not a constant
+#guard rejects "not a constant" (input notConst "br v1 block1 block2;") (pruned notConst "block1" b1)
+-- a condition that is a parameter (no statement defines it)
+#guard rejects "not a constant" (input "" "br v0 block1 block2;") (pruned "" "block1" b1)
+-- the block the jump goes to is removed
+#guard rejects "without the blocks" (input selfNe "br v1 block1 block2;") (pruned selfNe "block2" "")
+-- a changed statement in the block that stays
+#guard rejects "without the blocks" (input selfNe "br v1 block1 block2;")
+  ("
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i1 = ne v0 v0;
+        jump block2;
+
+    block2:
+        return 0.i256;
+}
+")
+-- an input that is not strict SSA
+#guard rejects "strict SSA" ("
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i1 = ne v0 v0;
+        v1.i1 = ne v0 v0;
+        br v1 block1 block2;
+
+    block1:
+        return v0;
+
+    block2:
+        return v0;
+}
+") (pruned selfNe "block2" b2)
+
+/-! ## Several branches, phis -/
+
+/-- Two branches on the same condition, both decided by it. -/
+def two (b : String) : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i1 = ne v0 v0;
+        br v1 block1 block2;
+
+    block1:
+        return 1.i256;
+
+    block2:
+        @B@
+
+    block3:
+        return 3.i256;
+
+    block4:
+        return 4.i256;
+}
+".replace "@B@" b
+
+def twoOut (j : String) : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i1 = ne v0 v0;
+        jump block2;
+
+    block2:
+        @J@
+
+    block4:
+        return 4.i256;
+}
+".replace "@J@" j
+
+#guard accepts (two "br v1 block3 block4;") (twoOut "jump block4;")
+-- decided both ways: the same condition, a different jump
+#guard rejects "both ways" (two "br v1 block4 block3;") (twoOut "jump block4;")
+
+/-- A join with a phi: the dead predecessor's entry is dropped, the live one stays (the phi is not folded). -/
+def join (phi : String) (preds : String) : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i1 = ne v0 v0;
+        br v1 block1 block2;
+
+    block1:
+        jump block3;
+
+    block2:
+        jump block3;
+
+    block3:
+        @PHI@
+        return v5;
+}
+".replace "@PHI@" phi |>.replace "@P@" preds
+
+def joinOut (phi : String) (blocks : String) : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i1 = ne v0 v0;
+        jump block2;
+
+    block2:
+        jump block3;
+
+    block3:
+        @PHI@
+        return v5;
+}
+".replace "@PHI@" phi
+
+#guard accepts (join "v5.i256 = phi (1.i256 block1) (2.i256 block2);" "") (joinOut "v5.i256 = phi (2.i256 block2);" "")
+-- the phi folded to its operand is hop C: refused here
+#guard rejects "without the blocks" (join "v5.i256 = phi (1.i256 block1) (2.i256 block2);" "") ("
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i1 = ne v0 v0;
+        jump block2;
+
+    block2:
+        jump block3;
+
+    block3:
+        return 2.i256;
+}
+")
+-- a phi operand changed on the edge that stays
+#guard rejects "without the blocks" (join "v5.i256 = phi (1.i256 block1) (2.i256 block2);" "") (joinOut "v5.i256 = phi (9.i256 block2);" "")
+
+end Fe.Sonatina.Stage3.Place.BranchPrune.Tests
