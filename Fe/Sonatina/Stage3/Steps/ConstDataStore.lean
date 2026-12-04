@@ -85,9 +85,9 @@ theorem sizeOf_words (structs : List (String × List Ty)) :
 theorem Inv.fresh_window {fx : Fx} {c' c : H.Ctx} {S st st₂ : St} {ρ ρ' : InjW} {e' e e'₁ : HEnv} {σ' σ σ'₁ σ₁ : H.State}
     (hinv : Inv fx c' c S st ρ e' e σ' σ) (hF : Final fx S)
     (hag : ∀ x, (¬ ∃ k, (x, k) ∈ S.owned ∧ fx.fresh k = true) → e'₁[x]? = e'[x]?)
-    (hle : InjW.le ρ ρ') (hσ : StRelW ρ' σ'₁ σ₁) (hlin : LinInv c' fx.refParams e'₁ st₂.lin) :
+    (hle : InjW.le ρ ρ') (hσ : StRelW ρ' σ'₁ σ₁) (hlin : LinInv c' fx.refParams σ'₁ e'₁ st₂.lin) :
     Inv fx c' c S st₂ ρ' e'₁ e σ'₁ σ₁ := by
-  have hw := hinv.world hle hσ
+  have hw := hinv.world hF hle hσ
   have hW : ∀ x, (∃ k, (x, k) ∈ S.owned ∧ fx.fresh k = true) → fx.fresh x = true := by
     rintro x ⟨k, hk, -⟩
     exact hF.ownedFresh x (List.mem_map_of_mem (f := (·.1)) hk)
@@ -98,15 +98,8 @@ theorem Inv.fresh_window {fx : Fx} {c' c : H.Ctx} {S st st₂ : St} {ρ ρ' : In
     cases this
   have hpar : ∀ p ∈ fx.refParams, e'₁[p]? = e'[p]? := fun p hp =>
     hag p (hnN p (.inl (hF.paramsOrg p hp)))
-  have hval : ∀ l : Lin, l.stable fx.refParams = true → l.val c' e'₁ = l.val c' e' := by
-    intro l hl
-    unfold Lin.val Lin.eval
-    have : (l.terms.map fun t => t.2 * intWord e'₁ t.1) = l.terms.map fun t => t.2 * intWord e' t.1 := by
-      apply List.map_congr_left
-      intro t ht
-      have : t.1 ∈ fx.refParams := stable_iff.mp hl t ht
-      simp [intWord, hpar t.1 this]
-    rw [this]
+  have hval : ∀ l : Lin, l.stable fx.refParams = true → l.val c' σ'₁ e'₁ = l.val c' σ'₁ e' := fun l hl =>
+    Lin.val_agree hl hinv.lin.params hpar
   exact
     { rel := hσ
       kept := fun x v' hx hf hp => by
@@ -360,7 +353,7 @@ theorem store_prefix {p : Nat} {ty : Ty} {dst : Operand} {rest1 rest1' : List HS
     (∃ bits n, H.evalOp e dst = some (.int bits n) ∧ o' = .halt .ub) ∨
     ∃ (b' b off : Nat) (e'₂ : HEnv) (L : List (Nat × Lin)) (new : List Nat),
       ρ.inj.map b' = some b ∧ H.evalOp e dst = some (.ptr b off) ∧ e'₂[p]? = some (.ptr b' off) ∧
-      ExecBodyO (HLang S'.ctx I) C' e'₂ rest1' σ' o' ∧ LinInv S'.ctx fx.refParams e'₂ st1.lin ∧
+      ExecBodyO (HLang S'.ctx I) C' e'₂ rest1' σ' o' ∧ LinInv S'.ctx fx.refParams σ' e'₂ st1.lin ∧
       st1 = { st with lin := L, owned := new.map (fun d => (d, d)) ++ (p, p) :: st.owned } ∧
       (∀ d ∈ new, fx.fresh d = true ∧ d ∉ st.owned.map (·.1) ∧ d ≠ p) ∧
       (∀ x, x ∉ p :: new → e'₂[x]? = e'[x]?) ∧ (∀ k, (L.lookup k).isSome = true → k ∈ st.ids ∨ k ∈ new) := by
@@ -393,7 +386,7 @@ theorem store_prefix {p : Nat} {ty : Ty} {dst : Operand} {rest1 rest1' : List HS
         cases hvr with
         | ptr hmap =>
           rename_i b
-          have hlin0 : LinInv S'.ctx fx.refParams (e'.insert p (.ptr b' off)) st0.lin := by
+          have hlin0 : LinInv S'.ctx fx.refParams σ' (e'.insert p (.ptr b' off)) st0.lin := by
             rw [hst0]
             refine LinInv.of_agree hinv.lin (fun k hk => ?_) (fun q hq => ?_)
             · have : k ≠ p := fun hkp => hnew0 p (by simp) (hkp ▸ by simpa [St.ids] using hok.linOwned k hk)
@@ -460,7 +453,7 @@ theorem store_agg {v w : Nat} {ty : Ty} {o : COrigin} {ρ : InjW} {e' e : HEnv} 
     (hw : words fx.cx.structs sizeFuel ty = some w) (hagg : S.agg.lookup v = some (ty, o)) (hy : e[v]? = some y) :
     ∃ (g : String) (P : List Nat) (init : GInit) (gl : HGlobal) (bs : List UInt8),
       (∀ g0, o.root = .global g0 → o.dyn = [] → g = g0 ∧ P = o.path) ∧
-      (∀ l, o.exp = .ok l → ConstRel S'.ctx c ty g P (l.val S'.ctx e')) ∧ c.global? g = some gl ∧
+      (∀ l, o.exp = .ok l → ConstRel S'.ctx c ty g P (l.val S'.ctx σ' e')) ∧ c.global? g = some gl ∧
       evalConstPath c.structs gl.ty gl.init P = .ok ty init ∧ encodeConstWords c.structs sizeFuel ty init = some bs ∧
       AggFacts c ty y w bs := by
   obtain ⟨g, P, init, hroot, hrel, ⟨gl, hgl, hpath⟩, hval⟩ := hinv.agg v ty o hagg y hy
@@ -553,16 +546,6 @@ theorem store_copy {st' : St} {p w m b' b off : Nat} {a₃ : Operand} {bs : List
     refine .inr (.inr ⟨[], σ.write r y.cells, e, e₁, ρ, _, .ok hstepI, ?_, InjW.le_refl ρ, hI _ _ hσ, hrest⟩)
     simp [H.bindVals]
 
-
-theorem lin_val_agree {c' : H.Ctx} {params : List Nat} {e e₁ : HEnv} {l : Lin} (hl : l.stable params = true)
-    (hp : ∀ q ∈ params, e₁[q]? = e[q]?) : l.val c' e₁ = l.val c' e := by
-  unfold Lin.val Lin.eval
-  have : (l.terms.map fun t => t.2 * intWord e₁ t.1) = l.terms.map fun t => t.2 * intWord e t.1 := by
-    apply List.map_congr_left
-    intro t ht
-    have : t.1 ∈ params := stable_iff.mp hl t ht
-    simp [intWord, hp t.1 this]
-  rw [this]
 
 /-- The address of the bulk copy is a variable the walk knows: a form of a statement it took, or a reference parameter. -/
 theorem agg_addr_shape {v : Nat} {ty : Ty} {o : COrigin} {a : Operand} {exp : Lin} {st1 : St}
@@ -687,14 +670,15 @@ theorem store_sim {ty aty : Ty} {dst : Operand} {v : Nat} {o : COrigin} {bo rest
         · rw [hfp] at hq'; cases hq'
         · rw [(hnew q hm).1] at hq'; cases hq'
       have hrel2 : ConstRel S'.ctx c ty g P n_a := by
-        rw [hna, lin_val_agree hstab hpar]; exact hrelc exp hexp
+        rw [hna, Lin.val_agree hstab hinv.lin.params hpar]; exact hrelc exp hexp
       obtain ⟨code, tail, hgr, hI0⟩ := hcode
       have hrd := constRel_readWithPadding (code := code) (tail := tail) hgr hrel2 hgl hpath hbs
       rw [hF.len, ← hI0] at hrd
       subst hst1
       refine store_copy (st' := _) (m := n_a) hinv.rel hmap hin hy hF (e'₃ := e'₂) hp hev hrd ?_ hrun
       intro σ'₁ σ₁ hs
-      refine Inv.fresh_window hinv hok.final (fun x hx => ?_) (InjW.le_refl ρ) hs hli
+      refine Inv.fresh_window hinv hok.final (fun x hx => ?_) (InjW.le_refl ρ) hs
+        (hli.of_agree (fun _ _ => rfl) (fun _ _ => rfl))
       refine hag x fun hm => hx ?_
       simp only [List.mem_cons] at hm
       rcases hm with rfl | hm

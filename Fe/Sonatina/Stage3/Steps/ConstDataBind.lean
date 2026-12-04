@@ -106,18 +106,11 @@ structure Final (fx : Fx) (S : St) : Prop where
   aggData : ∀ x ty o, S.agg.lookup x = some (ty, o) → Ty.constData fx.cx.structs sizeFuel ty = true
   subVar : ∀ k op, S.sub.lookup k = some op → ∃ y, op = .var y
 
-theorem LinInv.of_agree {c' : H.Ctx} {params : List Nat} {e e₁ : HEnv} {lin : List (Nat × Lin)}
-    (hi : LinInv c' params e lin) (hk : ∀ k, (lin.lookup k).isSome = true → e₁[k]? = e[k]?)
-    (hp : ∀ p ∈ params, e₁[p]? = e[p]?) : LinInv c' params e₁ lin where
+theorem LinInv.of_agree {c' : H.Ctx} {params : List Nat} {σ σ₁ : H.State} {e e₁ : HEnv} {lin : List (Nat × Lin)}
+    (hi : LinInv c' params σ e lin) (hk : ∀ k, (lin.lookup k).isSome = true → e₁[k]? = e[k]?)
+    (hp : ∀ p ∈ params, e₁[p]? = e[p]?) : LinInv c' params σ₁ e₁ lin where
   ok k l hl v hv := by
-    have hag : ∀ t ∈ l.terms, intWord e₁ t.1 = intWord e t.1 := by
-      intro t ht
-      have : t.1 ∈ params := stable_iff.mp (hi.stable k l hl) t ht
-      simp [intWord, hp t.1 this]
-    have hval : l.val c' e₁ = l.val c' e := by
-      unfold Lin.val Lin.eval
-      rw [List.map_congr_left (fun t ht => by rw [hag t ht])]
-    rw [hval]
+    rw [Lin.val_agree (σ := σ) (hi.stable k l hl) hi.params hp]
     exact hi.ok k l hl v (by rw [← hk k (by simp [hl])]; exact hv)
   stable := hi.stable
   fresh := hi.fresh
@@ -125,6 +118,27 @@ theorem LinInv.of_agree {c' : H.Ctx} {params : List Nat} {e e₁ : HEnv} {lin : 
     obtain ⟨n, hn, hlt⟩ := hi.params p hp'
     exact ⟨n, by rw [hp p hp']; exact hn, hlt⟩
 
+/-- The relation holds at a larger world and later states of both runs: the forms read parameters, which hold integers. -/
+theorem Inv.world {fx : Fx} {c' c : H.Ctx} {S st : St} {ρ ρ' : InjW} {e' e : HEnv} {σ' σ σ'₁ σ₁ : H.State}
+    (h : Inv fx c' c S st ρ e' e σ' σ) (hF : Final fx S) (hle : InjW.le ρ ρ') (hs : StRelW ρ' σ'₁ σ₁) :
+    Inv fx c' c S st ρ' e' e σ'₁ σ₁ where
+  rel := hs
+  kept x v' hx hf hp := by
+    obtain ⟨v, hv, hr⟩ := h.kept x v' hx hf hp
+    exact ⟨v, hv, hr.mono hle.inj⟩
+  hide := h.hide
+  sub x op hop v' hv' := by
+    obtain ⟨v, hv, hr⟩ := h.sub x op hop v' hv'
+    exact ⟨v, hv, hr.mono hle.inj⟩
+  org x o ho v hv := by
+    obtain ⟨g, P, hvv, hroot, hrel⟩ := h.org x o ho v hv
+    exact ⟨g, P, hvv, hroot, fun l hl => by
+      rw [Lin.val_agree (σ := σ') (hF.expStable x o l ho hl) h.lin.params (fun _ _ => rfl)]; exact hrel l hl⟩
+  agg x ty o ho v hv := by
+    obtain ⟨g, P, init, hroot, hrel, hleaf, hval⟩ := h.agg x ty o ho v hv
+    exact ⟨g, P, init, hroot, fun l hl => by
+      rw [Lin.val_agree (σ := σ') (hF.aggStable x ty o l ho hl) h.lin.params (fun _ _ => rfl)]; exact hrel l hl, hleaf, hval⟩
+  lin := LinInv.of_agree h.lin (fun _ _ => rfl) (fun _ _ => rfl)
 
 /-- Both runs bind related values to ids of the input that the pass kept. -/
 theorem Inv.bind_both {fx : Fx} {c' c : H.Ctx} {S st : St} {ρ ρ' : InjW} {e' e e'₁ e₁ : HEnv} {σ' σ σ'₁ σ₁ : H.State}
@@ -134,7 +148,7 @@ theorem Inv.bind_both {fx : Fx} {c' c : H.Ctx} {S st : St} {ρ ρ' : InjW} {e' e
     (hv : List.Forall₂ (ValRel ρ'.inj) vals' vals)
     (hb' : H.bindVals c'.structs e' ds vals' = some e'₁) (hb : H.bindVals c.structs e ds vals = some e₁)
     (hds : ∀ d ∈ ds, fx.fresh d.1 = false ∧ ¬ S.erased d.1) : Inv fx c' c S st ρ' e'₁ e₁ σ'₁ σ₁ := by
-  have hw := hinv.world hle hst
+  have hw := hinv.world hF hle hst
   obtain ⟨e₁', hb1, hkept⟩ := bindVals_relOn (P := fun x => fx.fresh x = false ∧ x ∉ fx.refParams) (ρ := ρ'.inj)
     (fun x v' hx hP => hw.kept x v' hx hP.1 hP.2) hv hb'
   rw [hstruct] at hb1
@@ -153,15 +167,8 @@ theorem Inv.bind_both {fx : Fx} {c' c : H.Ctx} {S st : St} {ρ ρ' : InjW} {e' e
   have hin : ∀ x, S.erased x → e₁[x]? = e[x]? := fun x hx => bindVals_other hb (hnd x hx)
   have hpar : ∀ p ∈ fx.refParams, e'₁[p]? = e'[p]? := fun p hp =>
     hout p (.inl (Or.inl (hF.paramsOrg p hp)))
-  have hval : ∀ l : Lin, l.stable fx.refParams = true → l.val c' e'₁ = l.val c' e' := by
-    intro l hl
-    unfold Lin.val Lin.eval
-    have : (l.terms.map fun t => t.2 * intWord e'₁ t.1) = l.terms.map fun t => t.2 * intWord e' t.1 := by
-      apply List.map_congr_left
-      intro t ht
-      have : t.1 ∈ fx.refParams := stable_iff.mp hl t ht
-      simp [intWord, hpar t.1 this]
-    rw [this]
+  have hval : ∀ l : Lin, l.stable fx.refParams = true → l.val c' σ'₁ e'₁ = l.val c' σ'₁ e' := fun l hl =>
+    Lin.val_agree hl hinv.lin.params hpar
   exact
     { rel := hst
       kept := fun x v' hx hf hp => by rw [← he₁]; exact hkept x v' hx ⟨hf, hp⟩
@@ -201,9 +208,9 @@ theorem Inv.sub_window {fx : Fx} {c' c : H.Ctx} {S st₁ : St} {ρ ρ' : InjW} {
     (hinv : Inv fx c' c S st₁ ρ e' e σ' σ) (hF : Final fx S) (hN : ∀ x ∈ N, fx.fresh x = true)
     (hNtag : ∀ x ∈ N, (x, key) ∈ S.owned) (hag : ∀ x, x ∉ N → e'₁[x]? = e'[x]?)
     (hr : S.sub.lookup key = some r) (hv : ∀ v', H.evalOp e'₁ r = some v' → ValRel ρ'.inj v' v)
-    (hle : InjW.le ρ ρ') (hσ : StRelW ρ' σ'₁ σ₁) (hlin : LinInv c' fx.refParams e'₁ st₁.lin) :
+    (hle : InjW.le ρ ρ') (hσ : StRelW ρ' σ'₁ σ₁) (hlin : LinInv c' fx.refParams σ'₁ e'₁ st₁.lin) :
     Inv fx c' c S st₁ ρ' e'₁ (e.insert key v) σ'₁ σ₁ := by
-  have hw := hinv.world hle hσ
+  have hw := hinv.world hF hle hσ
   have hkey : S.erased key := .inr (.inl (by simp [hr]))
   have hnN : ∀ x, S.erased x → x ∉ N := by
     intro x hx hxN
@@ -213,15 +220,8 @@ theorem Inv.sub_window {fx : Fx} {c' c : H.Ctx} {S st₁ : St} {ρ ρ' : InjW} {
     cases h1
   have hpar : ∀ p ∈ fx.refParams, e'₁[p]? = e'[p]? := fun p hp =>
     hag p (hnN p (.inl (hF.paramsOrg p hp)))
-  have hval : ∀ l : Lin, l.stable fx.refParams = true → l.val c' e'₁ = l.val c' e' := by
-    intro l hl
-    unfold Lin.val Lin.eval
-    have : (l.terms.map fun t => t.2 * intWord e'₁ t.1) = l.terms.map fun t => t.2 * intWord e' t.1 := by
-      apply List.map_congr_left
-      intro t ht
-      have : t.1 ∈ fx.refParams := stable_iff.mp hl t ht
-      simp [intWord, hpar t.1 this]
-    rw [this]
+  have hval : ∀ l : Lin, l.stable fx.refParams = true → l.val c' σ'₁ e'₁ = l.val c' σ'₁ e' := fun l hl =>
+    Lin.val_agree hl hinv.lin.params hpar
   exact
     { rel := hσ
       kept := fun x v' hx hf hp => by

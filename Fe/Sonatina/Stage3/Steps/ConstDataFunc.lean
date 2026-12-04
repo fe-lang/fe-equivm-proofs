@@ -158,8 +158,8 @@ structure FuncFacts (fx : Fx) (S : St) (f f' : HFunc) : Prop where
     (∀ a d blk, f.block? a = some blk → (f.dom.reach.find? a).isSome = true → Steps.Edge f.skel a d →
       (stIn d).lin <:+ (stOut a).lin)
 
-theorem LinInv.suffix {c' : H.Ctx} {params : List Nat} {e : HEnv} {l₁ l₂ : List (Nat × Lin)} (hs : l₁ <:+ l₂)
-    (hnd : (l₂.map (·.1)).Nodup) (h : LinInv c' params e l₂) : LinInv c' params e l₁ where
+theorem LinInv.suffix {c' : H.Ctx} {params : List Nat} {σ : H.State} {e : HEnv} {l₁ l₂ : List (Nat × Lin)} (hs : l₁ <:+ l₂)
+    (hnd : (l₂.map (·.1)).Nodup) (h : LinInv c' params σ e l₂) : LinInv c' params σ e l₁ where
   ok k l hl v hv := h.ok k l (lookup_suffix hs hnd hl) v hv
   stable k l hl := h.stable k l (lookup_suffix hs hnd hl)
   fresh k hk := by

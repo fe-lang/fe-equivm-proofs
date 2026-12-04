@@ -88,6 +88,25 @@ theorem ExecFunc.ext_calls {P : String → Option H.HFunc} :
   obtain ⟨n, hd⟩ := h.depth
   exact depth_ext n g vs st rs st' hd
 
+/-! ## The words of pointers into blocks that exist -/
+
+/-- A statement that goes on keeps the word of a value that is no pointer to a block that does not exist yet. -/
+theorem HStep.word_eq {env : H.HEnv} {st st' : H.State} {s : H.HStmt} {vals : List H.Val}
+    (h : HStep c I env st s (.ok vals st')) {v : H.Val} (hv : v.inBlocks st.blocks.size) : st'.word v = st.word v :=
+  (HStep.ext h).word hv
+
+theorem ExecBodyO.word_eq {C : CallRel (HLang c I)} (hC : CallExt C) {env : (HLang c I).Env} {body : List H.HStmt}
+    {st : (HLang c I).St} {o : (HLang c I).BO} (h : ExecBodyO (HLang c I) C env body st o) {env' : (HLang c I).Env}
+    {st' : (HLang c I).St} (ho : o = .cont env' st') {v : H.Val} (hv : v.inBlocks st.blocks.size) :
+    st'.word v = st.word v :=
+  (ExecBodyO.ext hC h env' st' ho).word hv
+
+theorem ExecBlocksO.word_eq {C : CallRel (HLang c I)} (hC : CallExt C) {f : H.HFunc}
+    {s : (HLang c I).BState} {o : (HLang c I).FO} (h : ExecBlocksO (HLang c I) C f s o) {rs : List H.Val}
+    {st' : (HLang c I).St} (ho : o = .ret rs st') {v : H.Val} (hv : v.inBlocks s.2.2.2.blocks.size) :
+    st'.word v = s.2.2.2.word v :=
+  (ExecBlocksO.ext hC h rs st' ho).word hv
+
 end run
 
 end Fe.Sonatina.Cfg

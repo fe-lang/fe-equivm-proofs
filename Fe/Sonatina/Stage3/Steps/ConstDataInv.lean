@@ -78,27 +78,12 @@ structure Inv (fx : Fx) (c' c : H.Ctx) (S st : St) (ρ : InjW) (e' e : HEnv) (σ
     ∃ v, e[x]? = some v ∧ ValRel ρ.inj v' v
   org : ∀ x o, S.org.lookup x = some o → ∀ v, e[x]? = some v →
     ∃ g P, v = .cref o.ty g P ∧ (∀ g0, o.root = .global g0 → o.dyn = [] → g = g0 ∧ P = o.path) ∧
-      ∀ l, o.exp = .ok l → ConstRel c' c o.ty g P (l.val c' e')
+      ∀ l, o.exp = .ok l → ConstRel c' c o.ty g P (l.val c' σ' e')
   agg : ∀ x ty o, S.agg.lookup x = some (ty, o) → ∀ v, e[x]? = some v →
     ∃ g P init, (∀ g0, o.root = .global g0 → o.dyn = [] → g = g0 ∧ P = o.path) ∧
-      (∀ l, o.exp = .ok l → ConstRel c' c ty g P (l.val c' e')) ∧
+      (∀ l, o.exp = .ok l → ConstRel c' c ty g P (l.val c' σ' e')) ∧
       (∃ gl, c.global? g = some gl ∧ evalConstPath c.structs gl.ty gl.init P = .ok ty init) ∧
       ginitToVal c.structs sizeFuel ty init = some v
-  lin : LinInv c' fx.refParams e' st.lin
-
-theorem Inv.world {fx : Fx} {c' c : H.Ctx} {S st : St} {ρ ρ' : InjW} {e' e : HEnv} {σ' σ σ'₁ σ₁ : H.State}
-    (h : Inv fx c' c S st ρ e' e σ' σ) (hle : InjW.le ρ ρ') (hs : StRelW ρ' σ'₁ σ₁) :
-    Inv fx c' c S st ρ' e' e σ'₁ σ₁ where
-  rel := hs
-  kept x v' hx hf hp := by
-    obtain ⟨v, hv, hr⟩ := h.kept x v' hx hf hp
-    exact ⟨v, hv, hr.mono hle.inj⟩
-  hide := h.hide
-  sub x op hop v' hv' := by
-    obtain ⟨v, hv, hr⟩ := h.sub x op hop v' hv'
-    exact ⟨v, hv, hr.mono hle.inj⟩
-  org := h.org
-  agg := h.agg
-  lin := h.lin
+  lin : LinInv c' fx.refParams σ' e' st.lin
 
 end Fe.Sonatina.Stage3.Place.ConstData

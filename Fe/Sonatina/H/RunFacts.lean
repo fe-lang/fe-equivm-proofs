@@ -2,13 +2,15 @@ import Fe.Sonatina.H.MemoryFacts
 import Fe.Sonatina.H.Sem
 
 /-!
-# A run never resizes a block
+# A run never resizes a block or moves one
 
-The blocks of H's memory only grow in number: a write changes the cells of a block and no block's size, an
-allocation adds a block.  `State.Ext st st₁`: `st₁` has every block of `st`, with the same size and the same
-number of cells.  An instruction that goes on (`stepInst`) gives such a state (`stepInst_ext`), so does every
+The blocks of H's memory only grow in number: a write changes the cells of a block and no block's size or address, an
+allocation adds a block.  `State.Ext st st₁`: `st₁` has every block of `st`, with the same size, the same number of cells
+and the same address word.  An instruction that goes on (`stepInst`) gives such a state (`stepInst_ext`), so does every
 step of a run: a run of statements, of blocks, of a function, calls included (`Cfg/RunFacts.lean`).  What a pass needs of this is that a block it saw allocated (`evm_malloc 32`)
-is still a block of 32 bytes later in the run, whatever the statements in between do.
+is still a block of 32 bytes later in the run, whatever the statements in between do, and that the word of a pointer into
+a block that exists is the same in every later state (`State.Ext.word`).  A pointer into a block that does not exist yet has
+the default address `0`, so that half of the fact is about the value, `Val.inBlocks`, not about the run.
 
 An instruction H gains costs one line here at most (`ext_inst`, as `np_inst` in `NoPanic.lean`).
 -/
@@ -21,18 +23,23 @@ open Ethereum Ethereum.EVM Fe Fe.EVM Fe.Sonatina
 def State.dims (st : State) (b : Nat) : Option (Nat × Nat) :=
   st.blocks[b]?.map fun blk => (blk.size, blk.bytes.size)
 
-/-- `st₁` has every block of `st`, with the same size and the same number of cells. -/
-def State.Ext (st st₁ : State) : Prop :=
-  st.blocks.size ≤ st₁.blocks.size ∧ ∀ b, b < st.blocks.size → st₁.dims b = st.dims b
+/-- `st₁` has every block of `st`, with the same size, the same number of cells and the same address word. -/
+structure State.Ext (st st₁ : State) : Prop where
+  size_le : st.blocks.size ≤ st₁.blocks.size
+  dims : ∀ b, b < st.blocks.size → st₁.dims b = st.dims b
+  addr : ∀ b, b < st.blocks.size → st₁.addrOf b = st.addrOf b
 
-theorem State.Ext.refl (st : State) : st.Ext st := ⟨Nat.le_refl _, fun _ _ => rfl⟩
+theorem State.Ext.refl (st : State) : st.Ext st := ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ => rfl⟩
 
 theorem State.Ext.trans {st st₁ st₂ : State} (h₁ : st.Ext st₁) (h₂ : st₁.Ext st₂) : st.Ext st₂ :=
-  ⟨Nat.le_trans h₁.1 h₂.1, fun b hb => (h₂.2 b (Nat.lt_of_lt_of_le hb h₁.1)).trans (h₁.2 b hb)⟩
+  ⟨Nat.le_trans h₁.1 h₂.1, fun b hb => (h₂.2 b (Nat.lt_of_lt_of_le hb h₁.1)).trans (h₁.2 b hb),
+    fun b hb => (h₂.3 b (Nat.lt_of_lt_of_le hb h₁.1)).trans (h₁.3 b hb)⟩
 
-theorem State.Ext.world {st st₁ : State} (h : st.Ext st₁) (w : World) : st.Ext { st₁ with world := w } := h
+theorem State.Ext.world {st st₁ : State} (h : st.Ext st₁) (w : World) : st.Ext { st₁ with world := w } :=
+  ⟨h.1, h.2, h.3⟩
 
-theorem State.Ext.heapReq {st st₁ : State} (h : st.Ext st₁) (n : Nat) : st.Ext { st₁ with heapReq := n } := h
+theorem State.Ext.heapReq {st st₁ : State} (h : st.Ext st₁) (n : Nat) : st.Ext { st₁ with heapReq := n } :=
+  ⟨h.1, h.2, h.3⟩
 
 theorem dims_write (st : State) (r : Range) (cs : List MByte) (b : Nat) :
     (st.write r cs).dims b = st.dims b := by
@@ -50,18 +57,19 @@ theorem dims_write (st : State) (r : Range) (cs : List MByte) (b : Nat) :
 
 theorem State.Ext.write {st st₁ : State} (h : st.Ext st₁) (r : Range) (cs : List MByte) :
     st.Ext (st₁.write r cs) := by
-  refine ⟨?_, fun b hb => ?_⟩
+  refine ⟨?_, fun b hb => ?_, fun b hb => ?_⟩
   · cases r with
     | empty => exact h.1
     | «at» d o => rw [write_blocks_size]; exact h.1
   · rw [dims_write]; exact h.2 b hb
+  · rw [addrOf_write]; exact h.3 b hb
 
 theorem State.Ext.writeBytes {st st₁ : State} (h : st.Ext st₁) (r : Range) (bs : ByteArray) :
     st.Ext (st₁.writeBytes r bs) := State.Ext.write h r _
 
 theorem State.Ext.alloc {st st₁ : State} (h : st.Ext st₁) (k : BlockKind) (n a : Nat) (fresh : List UInt8) :
     st.Ext (st₁.alloc k n a fresh) := by
-  refine ⟨?_, fun b hb => ?_⟩
+  refine ⟨?_, fun b hb => ?_, fun b hb => ?_⟩
   · have := h.1
     simp only [State.alloc, Array.size_push]
     omega
@@ -69,10 +77,14 @@ theorem State.Ext.alloc {st st₁ : State} (h : st.Ext st₁) (k : BlockKind) (n
     have hne : ¬ b = st₁.blocks.size := by omega
     simp only [State.dims, alloc_get?, hne, ite_false]
     exact h.2 b hb
+  · have hb₁ : b < st₁.blocks.size := Nat.lt_of_lt_of_le hb h.1
+    have hne : ¬ b = st₁.blocks.size := by omega
+    simp only [addrOf_alloc, hne, ite_false]
+    exact h.3 b hb
 
 theorem State.Ext.allocObj {st st₁ : State} (h : st.Ext st₁) (n a : Nat) (fresh : List UInt8) :
     st.Ext (st₁.allocObj n a fresh) := by
-  refine ⟨?_, fun b hb => ?_⟩
+  refine ⟨?_, fun b hb => ?_, fun b hb => ?_⟩
   · have := h.1
     rw [allocObj_size]
     omega
@@ -80,6 +92,35 @@ theorem State.Ext.allocObj {st st₁ : State} (h : st.Ext st₁) (n a : Nat) (fr
     have hne : ¬ b = st₁.blocks.size := by omega
     simp only [State.dims, allocObj_get?, hne, ite_false]
     exact h.2 b hb
+  · have hb₁ : b < st₁.blocks.size := Nat.lt_of_lt_of_le hb h.1
+    have hne : ¬ b = st₁.blocks.size := by omega
+    simp only [addrOf_allocObj, hne, ite_false]
+    exact h.3 b hb
+
+/-- The value, if a pointer, is into one of the first `n` blocks: a block that exists when there are `n`. -/
+def Val.inBlocks : Val → Nat → Prop
+  | .ptr b _, n => b < n
+  | _, _ => True
+
+theorem Val.inBlocks_int (bits v n : Nat) : (Val.int bits v).inBlocks n := trivial
+
+theorem Val.inBlocks.mono {v : Val} {n m : Nat} (h : v.inBlocks n) (hle : n ≤ m) : v.inBlocks m := by
+  cases v <;> simp only [Val.inBlocks] at h ⊢
+  omega
+
+theorem State.Ext.inBlocks {st st₁ : State} (h : st.Ext st₁) {v : Val} (hv : v.inBlocks st.blocks.size) :
+    v.inBlocks st₁.blocks.size := hv.mono h.1
+
+/-- The word of a value that is no pointer to a block that does not exist yet is the same in every later state of a run. -/
+theorem State.Ext.word {st st₁ : State} (h : st.Ext st₁) {v : Val} (hv : v.inBlocks st.blocks.size) :
+    st₁.word v = st.word v := by
+  cases v with
+  | ptr b o =>
+    simp only [Val.inBlocks] at hv
+    simp only [State.word, Val.word, h.3 b hv]
+  | int bits n => rfl
+  | agg vs => rfl
+  | cref ty g path => rfl
 
 /-- An instruction's result keeps the blocks: it is not a state, or the state has `st`'s blocks. -/
 def IRes.Ext : IRes → State → Prop
