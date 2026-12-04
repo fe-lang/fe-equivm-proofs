@@ -85,9 +85,10 @@ theorem sizeOf_words (structs : List (String × List Ty)) :
 theorem Inv.fresh_window {fx : Fx} {c' c : H.Ctx} {S st st₂ : St} {ρ ρ' : InjW} {e' e e'₁ : HEnv} {σ' σ σ'₁ σ₁ : H.State}
     (hinv : Inv fx c' c S st ρ e' e σ' σ) (hF : Final fx S)
     (hag : ∀ x, (¬ ∃ k, (x, k) ∈ S.owned ∧ fx.fresh k = true) → e'₁[x]? = e'[x]?)
-    (hle : InjW.le ρ ρ') (hσ : StRelW ρ' σ'₁ σ₁) (hlin : LinInv c' fx.refParams σ'₁ e'₁ st₂.lin) :
+    (hle : InjW.le ρ ρ') (hσ : StRelW ρ' σ'₁ σ₁) (hlin : LinInv c' fx.refParams st₂.fz σ'₁ e'₁ st₂.lin)
+    (hfz : ∀ q ∈ st.fz, fx.fresh q = false) (hext : σ'.Ext σ'₁) (hfz₂ : st₂.fz = st.fz) (hloc₂ : st₂.loc = st.loc) :
     Inv fx c' c S st₂ ρ' e'₁ e σ'₁ σ₁ := by
-  have hw := hinv.world hF hle hσ
+  have hw := hinv.world hF hfz hext hle hσ
   have hW : ∀ x, (∃ k, (x, k) ∈ S.owned ∧ fx.fresh k = true) → fx.fresh x = true := by
     rintro x ⟨k, hk, -⟩
     exact hF.ownedFresh x (List.mem_map_of_mem (f := (·.1)) hk)
@@ -98,14 +99,27 @@ theorem Inv.fresh_window {fx : Fx} {c' c : H.Ctx} {S st st₂ : St} {ρ ρ' : In
     cases this
   have hpar : ∀ p ∈ fx.refParams, e'₁[p]? = e'[p]? := fun p hp =>
     hag p (hnN p (.inl (hF.paramsOrg p hp)))
-  have hval : ∀ l : Lin, l.stable fx.refParams = true → l.val c' σ'₁ e'₁ = l.val c' σ'₁ e' := fun l hl =>
-    Lin.val_agree hl hinv.lin.params hpar
+  have hagz : ∀ q, fx.fresh q = false → e'₁[q]? = e'[q]? := fun q hq =>
+    hag q fun hqW => by rw [hW q hqW] at hq; cases hq
+  have hP : ∀ x o, S.org.lookup x = some o → ∀ q, (q ∈ fx.refParams ∨ ∃ w, (q, w) ∈ o.dyn) → e'₁[q]? = e'[q]? := by
+    intro x o ho q hq
+    rcases hq with hq | ⟨w, hw'⟩
+    · exact hpar q hq
+    · exact hagz q (hF.dynOk x o ho (q, w) hw')
+  have hPa : ∀ x ty o, S.agg.lookup x = some (ty, o) → ∀ q, (q ∈ fx.refParams ∨ ∃ w, (q, w) ∈ o.dyn) → e'₁[q]? = e'[q]? := by
+    intro x ty o ho q hq
+    rcases hq with hq | ⟨w, hw'⟩
+    · exact hpar q hq
+    · exact hagz q (hF.aggDynOk x ty o ho (q, w) hw')
   exact
     { rel := hσ
       kept := fun x v' hx hf hp => by
         have hxN : ¬ ∃ k, (x, k) ∈ S.owned ∧ fx.fresh k = true := fun hxW => by rw [hW x hxW] at hf; cases hf
         rw [hag x hxN] at hx
         exact hw.kept x v' hx hf hp
+      keptRev := fun x w hx hf hp hn => by
+        obtain ⟨v', hv', hr⟩ := hw.keptRev x w hx hf hp hn
+        exact ⟨v', by rw [hagz x hf]; exact hv', hr⟩
       hide := fun x hx hp => by rw [hag x (hnN x hx)]; exact hw.hide x hx hp
       sub := fun x op hop v' hv' => by
         cases op with
@@ -120,13 +134,20 @@ theorem Inv.fresh_window {fx : Fx} {c' c : H.Ctx} {S st st₂ : St} {ρ ρ' : In
             rw [hfk] at this
             cases this
           exact hw.sub x _ hop v' (by simpa [H.evalOp, hag y hyN] using hv')
-      org := fun x o hx w hw' => by
-        obtain ⟨g, P, hvv, hroot, hrel⟩ := hw.org x o hx w hw'
-        exact ⟨g, P, hvv, hroot, fun l hl => by rw [hval l (hF.expStable x o l hx hl)]; exact hrel l hl⟩
-      agg := fun x ty o hx w hw' => by
-        obtain ⟨g, P, init, hroot, hrel, hleaf, hval'⟩ := hw.agg x ty o hx w hw'
-        exact ⟨g, P, init, hroot, fun l hl => by rw [hval l (hF.aggStable x ty o l hx hl)]; exact hrel l hl, hleaf, hval'⟩
-      lin := hlin }
+      org := fun x o hx hg w hw' => by
+        obtain ⟨g, P, hvv, hroot, hrel⟩ := hw.org x o hx (hg.imp id fun h => hloc₂ ▸ h) w hw'
+        refine ⟨g, P, hvv, hroot, fun l hl => ?_⟩
+        rw [Lin.val_congr_on (σ := σ'₁) (P := fun q => q ∈ fx.refParams ∨ ∃ w, (q, w) ∈ o.dyn) (hF.expWithin x o l hx hl)
+          (hP x o hx) (fun _ _ _ _ => rfl)]
+        exact hrel l hl
+      agg := fun x ty o hx hg w hw' => by
+        obtain ⟨g, P, init, hroot, hrel, hleaf, hval'⟩ := hw.agg x ty o hx (hg.imp id fun h => hloc₂ ▸ h) w hw'
+        refine ⟨g, P, init, hroot, fun l hl => ?_, hleaf, hval'⟩
+        rw [Lin.val_congr_on (σ := σ'₁) (P := fun q => q ∈ fx.refParams ∨ ∃ w, (q, w) ∈ o.dyn) (hF.aggWithin x ty o l hx hl)
+          (hPa x ty o hx) (fun _ _ _ _ => rfl)]
+        exact hrel l hl
+      lin := hlin
+      locFz := fun x hx => by rw [hfz₂]; exact hw.locFz x (hloc₂ ▸ hx) }
 
 /-- The output's value of an operand the pass renames (or keeps) is related to the input's. -/
 theorem subOp_rel {fx : Fx} {c' c : H.Ctx} {S st : St} {ρ : InjW} {e' e : HEnv} {σ' σ : H.State}
@@ -251,7 +272,7 @@ inductive StoreSpec (fx : Fx) (st : St) (ty : Ty) (dst : Operand) (aty : Ty) (o 
       bo = ⟨[(p, .ptr ty)], .objMaterializeStack ty (st.subOp dst)⟩ :: rest → fx.fresh p = true →
       st.claim p [p] = some st0 →
       skipFresh fx st0 rest = (st1, ⟨[], .base (.evm .codeCopy [.var p, a, .imm 256 (32 * w)])⟩ :: rest2) →
-      o.exp = .ok exp → linOf st1.lin a = exp →
+      o.exp = .ok exp → linOf st1.lin a = exp → addOperand fx.refParams st1.lin a = true →
       StoreSpec fx st ty dst aty o bo { st1 with scratch := (p, 1) :: st1.scratch } rest2
 
 theorem stepStore_spec {fx : Fx} {st st' : St} {ty aty : Ty} {dst : Operand} {o : COrigin} {bo rest : List HStmt}
@@ -318,8 +339,8 @@ theorem stepStore_spec {fx : Fx} {st st' : St} {ty aty : Ty} {dst : Operand} {o 
                         simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
                         obtain ⟨rfl, rfl⟩ := h
                         simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
-                        obtain ⟨⟨rfl, rfl⟩, hlin⟩ := hc
-                        exact .bulk hty' hw hw0 rfl hfp hcl hsk hexp hlin
+                        obtain ⟨⟨⟨rfl, rfl⟩, hlin⟩, hao⟩ := hc
+                        exact .bulk hty' hw hw0 rfl hfp hcl hsk hexp hlin hao
                       · cases h
                   · cases h
           · simp at h
@@ -353,7 +374,7 @@ theorem store_prefix {p : Nat} {ty : Ty} {dst : Operand} {rest1 rest1' : List HS
     (∃ bits n, H.evalOp e dst = some (.int bits n) ∧ o' = .halt .ub) ∨
     ∃ (b' b off : Nat) (e'₂ : HEnv) (L : List (Nat × Lin)) (new : List Nat),
       ρ.inj.map b' = some b ∧ H.evalOp e dst = some (.ptr b off) ∧ e'₂[p]? = some (.ptr b' off) ∧
-      ExecBodyO (HLang S'.ctx I) C' e'₂ rest1' σ' o' ∧ LinInv S'.ctx fx.refParams σ' e'₂ st1.lin ∧
+      ExecBodyO (HLang S'.ctx I) C' e'₂ rest1' σ' o' ∧ LinInv S'.ctx fx.refParams st.fz σ' e'₂ st1.lin ∧
       st1 = { st with lin := L, owned := new.map (fun d => (d, d)) ++ (p, p) :: st.owned } ∧
       (∀ d ∈ new, fx.fresh d = true ∧ d ∉ st.owned.map (·.1) ∧ d ≠ p) ∧
       (∀ x, x ∉ p :: new → e'₂[x]? = e'[x]?) ∧ (∀ k, (L.lookup k).isSome = true → k ∈ st.ids ∨ k ∈ new) := by
@@ -386,16 +407,16 @@ theorem store_prefix {p : Nat} {ty : Ty} {dst : Operand} {rest1 rest1' : List HS
         cases hvr with
         | ptr hmap =>
           rename_i b
-          have hlin0 : LinInv S'.ctx fx.refParams σ' (e'.insert p (.ptr b' off)) st0.lin := by
+          have hlin0 : LinInv S'.ctx fx.refParams st.fz σ' (e'.insert p (.ptr b' off)) st0.lin := by
             rw [hst0]
-            refine LinInv.of_agree hinv.lin (fun k hk => ?_) (fun q hq => ?_)
+            refine LinInv.of_agree hinv.lin (fun k hk => ?_) (fun q hq => ?_) (fun q hq v hv => rfl)
             · have : k ≠ p := fun hkp => hnew0 p (by simp) (hkp ▸ by simpa [St.ids] using hok.linOwned k hk)
               simp [insert_get, Ne.symm this]
-            · have hq' := hok.final.paramsFresh q hq
+            · have hq' := hok.fzFresh q hq
               have : q ≠ p := fun hqp => by rw [hqp, hfp] at hq'; cases hq'
               simp [insert_get, Ne.symm this]
           obtain ⟨e₂, hrun, hli, -, L, new, hL, hnew, hag, hlk⟩ := skipFresh_run (c' := S'.ctx) (I := I) (C' := C')
-            hok.final.paramsFresh (fun b hb => hsg.blobSym b hb) rest1 st0 _ σ' o' hlin0 hr
+            (fz := st.fz) hok.fzFresh (fun b hb => hsg.blobSym b hb) rest1 st0 _ σ' o' (by rw [hst0]) hlin0 hr
           rw [hsk] at hrun hli hL
           simp only at hrun hli hL
           have hpnew : p ∉ new := fun hp => by
@@ -450,13 +471,14 @@ structure AggFacts (c : H.Ctx) (ty : Ty) (y : H.Val) (w : Nat) (bs : List UInt8)
 
 theorem store_agg {v w : Nat} {ty : Ty} {o : COrigin} {ρ : InjW} {e' e : HEnv} {σ' σ : H.State} {y : H.Val}
     (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hok : WalkOk fx S st) (hsg : SecGood S'.ctx c fx.cx)
-    (hw : words fx.cx.structs sizeFuel ty = some w) (hagg : S.agg.lookup v = some (ty, o)) (hy : e[v]? = some y) :
+    (hw : words fx.cx.structs sizeFuel ty = some w) (hagg : S.agg.lookup v = some (ty, o)) (hg : o.dyn = [] ∨ v ∈ st.loc)
+    (hy : e[v]? = some y) :
     ∃ (g : String) (P : List Nat) (init : GInit) (gl : HGlobal) (bs : List UInt8),
       (∀ g0, o.root = .global g0 → o.dyn = [] → g = g0 ∧ P = o.path) ∧
       (∀ l, o.exp = .ok l → ConstRel S'.ctx c ty g P (l.val S'.ctx σ' e')) ∧ c.global? g = some gl ∧
       evalConstPath c.structs gl.ty gl.init P = .ok ty init ∧ encodeConstWords c.structs sizeFuel ty init = some bs ∧
       AggFacts c ty y w bs := by
-  obtain ⟨g, P, init, hroot, hrel, ⟨gl, hgl, hpath⟩, hval⟩ := hinv.agg v ty o hagg y hy
+  obtain ⟨g, P, init, hroot, hrel, ⟨gl, hgl, hpath⟩, hval⟩ := hinv.agg v ty o hagg hg y hy
   obtain ⟨bs, hbs, hcells⟩ := ginitToVal_cells c.structs sizeFuel ty init y hval
   have hcd : Ty.constData c.structs sizeFuel ty = true := by
     have := hok.final.aggData v ty o hagg
@@ -507,7 +529,7 @@ theorem store_copy {st' : St} {p w m b' b off : Nat} {a₃ : Operand} {bs : List
     (hrel : StRelW ρ σ' σ) (hmap : ρ.inj.map b' = some b) (hin : H.evalOp e dst = some (.ptr b off))
     (hy : e[v]? = some y) (hF : AggFacts c ty y w bs) (hp : e'₃[p]? = some (.ptr b' off))
     (ha : H.evalOp e'₃ a₃ = some (.int 256 m)) (hbytes : (I.code.readWithPadding m (32 * w)).data.toList = bs)
-    (hI : ∀ σ'₁ σ₁, StRelW ρ σ'₁ σ₁ → Inv fx S'.ctx c S st' ρ e'₃ e σ'₁ σ₁)
+    (hI : ∀ σ'₁ σ₁, StRelW ρ σ'₁ σ₁ → σ'.Ext σ'₁ → Inv fx S'.ctx c S st' ρ e'₃ e σ'₁ σ₁)
     (h : ExecBodyO (HLang S'.ctx I) C' e'₃ (⟨[], .base (.evm .codeCopy [.var p, a₃, .imm 256 (32 * w)])⟩ :: rest2) σ' o') :
     StepOut fx S'.ctx c I C' S st' e σ ⟨[], .objStore ty dst (.var v)⟩ ρ rest2 o' := by
   have hd : H.evalOp e'₃ (.var p) = some (.ptr b' off) := hp
@@ -543,29 +565,26 @@ theorem store_copy {st' : St} {p w m b' b off : Nat} {a₃ : Operand} {bs : List
         simp only [H.State.writeBytes, hl]
       rw [this, hF.cells]
       exact hrel.write_mapped hrr (forall₂_map_rel _ _ _ (fun _ => .byte) bs)
-    refine .inr (.inr ⟨[], σ.write r y.cells, e, e₁, ρ, _, .ok hstepI, ?_, InjW.le_refl ρ, hI _ _ hσ, hrest⟩)
+    refine .inr (.inr ⟨[], σ.write r y.cells, e, e₁, ρ, _, .ok hstepI, ?_, InjW.le_refl ρ, hI _ _ hσ ((H.State.Ext.refl _).writeBytes _ _), hrest⟩)
     simp [H.bindVals]
 
 
 /-- The address of the bulk copy is a variable the walk knows: a form of a statement it took, or a reference parameter. -/
 theorem agg_addr_shape {v : Nat} {ty : Ty} {o : COrigin} {a : Operand} {exp : Lin} {st1 : St}
     (hok : WalkOk fx S st) (hS : S.agg.lookup v = some (ty, o)) (hexp : o.exp = .ok exp) (hlin : linOf st1.lin a = exp)
-    (hst : LinStable fx.refParams st1.lin) : ∃ y, a = .var y ∧ ((st1.lin.lookup y).isSome = true ∨ y ∈ fx.refParams) := by
-  have hstab : (linOf st1.lin a).stable fx.refParams = true := by
-    rw [hlin]; exact hok.final.aggStable v ty o exp hS hexp
+    (hao : addOperand fx.refParams st1.lin a = true) :
+    ∃ y, a = .var y ∧ ((st1.lin.lookup y).isSome = true ∨ y ∈ fx.refParams) := by
   cases a with
-  | var y => exact ⟨y, rfl, linOf_stable_var hst y hstab⟩
+  | var y => exact ⟨y, rfl, by simpa [addOperand, List.contains_iff_mem] using hao⟩
   | imm bb n0 =>
     exfalso
     obtain ⟨st₀, hst₀⟩ := hok.final.aggExpOf v ty o hS
-    have hdyn := hok.final.aggNoDyn v ty o hS
-    rw [hdyn] at hst₀
     rw [hexp] at hst₀
-    rcases expLin_static hst₀.symm with ⟨g, b, -, -, hl⟩ | ⟨p, -, hl⟩
-    · rw [hl] at hlin
-      simp [linOf] at hlin
-    · rw [hl] at hlin
-      simp [linOf] at hlin
+    rcases expLin_shape hst₀.symm with hb | ht
+    · rw [← hlin] at hb
+      simp [linOf] at hb
+    · rw [← hlin] at ht
+      simp [linOf] at ht
 
 
 /-- A deferred aggregate's `obj.store` against the output's `obj.materialize.stack` and its copy from the code. -/
@@ -575,7 +594,8 @@ theorem store_sim {ty aty : Ty} {dst : Operand} {v : Nat} {o : COrigin} {bo rest
     (hokn : WalkOk fx S st') (hsg : SecGood S'.ctx c fx.cx)
     (hcode : ∃ code tail, S'.GlobalsRead code ∧ I.code = code ++ tail)
     (hfit : fx.cx.allowZeroFill = true → I.code.size < 2 ^ 256)
-    (hagg : st.agg.lookup v = some (aty, o)) (hdst : ∀ x, dst = .var x → x ∉ fx.refParams ∧ fx.fresh x = false)
+    (hagg : st.agg.lookup v = some (aty, o)) (hg : o.dyn = [] ∨ v ∈ st.loc)
+    (hdst : ∀ x, dst = .var x → x ∉ fx.refParams ∧ fx.fresh x = false)
     (hv : ∃ y, e[v]? = some y) (h : ExecBodyO (HLang S'.ctx I) C' e' bo σ' o') :
     StepOut fx S'.ctx c I C' S st' e σ ⟨[], .objStore ty dst (.var v)⟩ ρ rest o' := by
   obtain ⟨y, hy⟩ := hv
@@ -583,7 +603,7 @@ theorem store_sim {ty aty : Ty} {dst : Operand} {v : Nat} {o : COrigin} {bo rest
   | @zero w p z rest1 rest2 st0 st1 stA hty hw hw0 hbo hfp hcl hsk hclz hzf hzl hfz =>
     subst hty hbo
     have hS := hok.aggExt v (ty, o) hagg
-    obtain ⟨g, P, init, gl, bs, hroot, hrelc, hgl, hpath, hbs, hF⟩ := store_agg hinv hok hsg hw hS hy
+    obtain ⟨g, P, init, gl, bs, hroot, hrelc, hgl, hpath, hbs, hF⟩ := store_agg hinv hok hsg hw hS hg hy
     rcases store_prefix hinv hok hsg hfp hcl hsk hdst h with ⟨bits, n, hin, rfl⟩ |
       ⟨b', b, off, e'₂, L, new, hmap, hin, hp, hrun, hli, hst1, hnew, hag, hlk⟩
     · have := stepInst_objStore_agg (c := c) (I := I) (σ := σ) (e := e) (ty := ty) (dst := dst) (v := v) hin rfl hy
@@ -622,8 +642,15 @@ theorem store_sim {ty aty : Ty} {dst : Operand} {v : Nat} {o : COrigin} {bo rest
       subst hstA
       refine store_copy (st' := _) (m := I.code.size % 2 ^ 256) hinv.rel hmap hin hy hF (e'₃ := e'₂.insert z _)
         (by rw [insert_get, if_neg hzp]; exact hp) (by simp [H.evalOp, insert_get]) hbytes ?_ hrun2
-      intro σ'₁ σ₁ hs
-      refine Inv.fresh_window hinv hok.final (fun x hx => ?_) (InjW.le_refl ρ) hs ?_
+      intro σ'₁ σ₁ hs hext
+      have hfzag : ∀ q, fx.fresh q = false → e'₂[q]? = e'[q]? := by
+        intro q hq'
+        refine hag q fun hm => ?_
+        simp only [List.mem_cons] at hm
+        rcases hm with rfl | hm
+        · rw [hfp] at hq'; cases hq'
+        · rw [(hnew q hm).1] at hq'; cases hq'
+      refine Inv.fresh_window hinv hok.final (fun x hx => ?_) (InjW.le_refl ρ) hs ?_ hok.fzFresh hext rfl rfl
       · by_cases hxz : x = z
         · subst hxz
           exact absurd ⟨p, hokn.ownedExt (x, p) (by simp), hfp⟩ hx
@@ -634,26 +661,27 @@ theorem store_sim {ty aty : Ty} {dst : Operand} {v : Nat} {o : COrigin} {bo rest
           · exact ⟨x, hokn.ownedExt (x, x) (by simp), hfp⟩
           · exact ⟨x, hokn.ownedExt (x, x) (by simp [hm]), (hnew x hm).1⟩
       · refine LinInv.of_agree hli (fun k hk => ?_) (fun q hq => ?_)
+          (fun q hq v hv => hinv.word_stable hext (hok.fzFresh q hq) v
+            (by rw [← hfzag q (hok.fzFresh q hq)]; exact hv))
         · have : k ≠ z := by
             rcases hlk k hk with hk' | hk'
             · exact fun hkz => hzst (hkz ▸ hk')
             · exact fun hkz => hznew (hkz ▸ hk')
           rw [insert_get, if_neg (Ne.symm this)]
-        · have hq' := hok.final.paramsFresh q hq
+        · have hq' := hok.fzFresh q hq
           have : q ≠ z := fun hqz => by rw [hqz, hfz] at hq'; cases hq'
           rw [insert_get, if_neg (Ne.symm this)]
-  | @bulk w p a exp rest1 rest2 st0 st1 hty hw hw0 hbo hfp hcl hsk hexp hlin =>
+  | @bulk w p a exp rest1 rest2 st0 st1 hty hw hw0 hbo hfp hcl hsk hexp hlin hao =>
     subst hty hbo
     have hS := hok.aggExt v (ty, o) hagg
-    obtain ⟨g, P, init, gl, bs, hroot, hrelc, hgl, hpath, hbs, hF⟩ := store_agg hinv hok hsg hw hS hy
+    obtain ⟨g, P, init, gl, bs, hroot, hrelc, hgl, hpath, hbs, hF⟩ := store_agg hinv hok hsg hw hS hg hy
     rcases store_prefix hinv hok hsg hfp hcl hsk hdst h with ⟨bits, n, hin, rfl⟩ |
       ⟨b', b, off, e'₂, L, new, hmap, hin, hp, hrun, hli, hst1, hnew, hag, hlk⟩
     · have := stepInst_objStore_agg (c := c) (I := I) (σ := σ) (e := e) (ty := ty) (dst := dst) (v := v) hin rfl hy
         hF.hType hF.fits hF.size
       rw [range_int (by omega)] at this
       exact .inl ⟨.ub, Or.inl rfl, .ub this⟩
-    · obtain ⟨hstab, hdyn⟩ : exp.stable fx.refParams = true ∧ True := ⟨hok.final.aggStable v ty o exp hS hexp, trivial⟩
-      obtain ⟨ya, hay, hya⟩ := agg_addr_shape hok hS hexp hlin hli.stable
+    · obtain ⟨ya, hay, hya⟩ := agg_addr_shape hok hS hexp hlin hao
       subst hay
       have hdx : H.evalOp e'₂ (.var p) = some (.ptr b' off) := hp
       obtain ⟨va, hev0, -⟩ := codeCopy_operand (c := S'.ctx) (I := I) (C := C') hdx rfl hrun
@@ -661,24 +689,31 @@ theorem store_sim {ty aty : Ty} {dst : Operand} {v : Nat} {o : COrigin} {bo rest
       subst hva
       have hev := hev0
       rw [hlin] at hna
-      have hpar : ∀ q ∈ fx.refParams, e'₂[q]? = e'[q]? := by
-        intro q hq
-        have hq' := hok.final.paramsFresh q hq
+      have hfzag : ∀ q, fx.fresh q = false → e'₂[q]? = e'[q]? := by
+        intro q hq'
         refine hag q fun hm => ?_
         simp only [List.mem_cons] at hm
         rcases hm with rfl | hm
         · rw [hfp] at hq'; cases hq'
         · rw [(hnew q hm).1] at hq'; cases hq'
       have hrel2 : ConstRel S'.ctx c ty g P n_a := by
-        rw [hna, Lin.val_agree hstab hinv.lin.params hpar]; exact hrelc exp hexp
+        rw [hna, Lin.val_congr_on (σ := σ') (P := fun q => q ∈ fx.refParams ∨ ∃ w, (q, w) ∈ o.dyn)
+          (hok.final.aggWithin v ty o exp hS hexp)
+          (fun q hq => by
+            rcases hq with hq | ⟨w', hw'⟩
+            · exact hfzag q (hok.final.paramsFresh q hq)
+            · exact hfzag q (hok.final.aggDynOk v ty o hS (q, w') hw')) (fun _ _ _ _ => rfl)]
+        exact hrelc exp hexp
       obtain ⟨code, tail, hgr, hI0⟩ := hcode
       have hrd := constRel_readWithPadding (code := code) (tail := tail) hgr hrel2 hgl hpath hbs
       rw [hF.len, ← hI0] at hrd
       subst hst1
       refine store_copy (st' := _) (m := n_a) hinv.rel hmap hin hy hF (e'₃ := e'₂) hp hev hrd ?_ hrun
-      intro σ'₁ σ₁ hs
+      intro σ'₁ σ₁ hs hext
       refine Inv.fresh_window hinv hok.final (fun x hx => ?_) (InjW.le_refl ρ) hs
-        (hli.of_agree (fun _ _ => rfl) (fun _ _ => rfl))
+        (hli.of_agree (fun _ _ => rfl) (fun _ _ => rfl)
+          (fun q hq v hv => hinv.word_stable hext (hok.fzFresh q hq) v (by rw [← hfzag q (hok.fzFresh q hq)]; exact hv)))
+        hok.fzFresh hext rfl rfl
       refine hag x fun hm => hx ?_
       simp only [List.mem_cons] at hm
       rcases hm with rfl | hm
