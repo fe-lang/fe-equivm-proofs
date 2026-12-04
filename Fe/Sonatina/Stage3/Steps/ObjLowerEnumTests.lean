@@ -1,0 +1,1092 @@
+import Fe.Sonatina.Stage3.Steps.ObjLowerRead
+
+/-!
+# Tests of the enum tier of `obj_lower`: the mutants of reviews 90 and 96 (`s3/enumtier`)
+
+The cases of `reviews/scratch-96/test_mutants_v19.py` as sections of text: the declarations before and after, and the
+functions before and after, checked by `ObjLower.reportSec`.  A case "rejected" is refused by the checker or by the reader of
+the text (no sidecar has a function the reader refuses); one "accepted" is accepted by every function.  The reasons are
+printed.  `A1`, `CE-2`, `CE-3` and `CE-4` are the cases review 90 refused for the access of an `unmat` block: with poison cells
+(R2) the raw read of an inactive payload word is `ub` in the input, so they are accepted and sound.
+-/
+
+namespace Fe.Sonatina.Stage3.Place.ObjLower.Tests
+
+open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place.ExpandAbi
+
+/-- A section of text: the functions before and after (all listed by the step), the declarations before and after. -/
+def secOf (preD postD : String) (pre post : List (String × String)) : SecTexts :=
+  ⟨"t", pre, post, pre.map (·.1), preD, postD⟩
+
+/-- Whether the section is accepted, and the first reason it is not. -/
+def verdict (s : SecTexts) : Bool × String :=
+  let r := reportSec s
+  (r.ok, (r.declsErr.map id).getD ((r.refused.head?.map fun (n, w) => s!"{n}: {w}").getD
+    ((r.uRefused.head?.map fun (n, w) => s!"{n}: {w}").getD ((r.notRead.head?.map fun (n, _, w) => s!"{n}: {w}").getD ""))))
+
+/-! ### A1 (CE-1): enum.proj -> materialize -> mload -/
+
+def case0 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+"# r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+type @__enum_lowered_E_0 = {i1, i256};
+"#
+  [("f", r#"func private %f() -> i256 {
+block0:
+    v0.objref<@E> = obj.alloc @E;
+    v1.@E = enum.make @E #A 42.i256;
+    obj.store v0 v1;
+    v2.@E = enum.make @E #B;
+    obj.store v0 v2;
+    v3.objref<i256> = enum.proj v0 #A 0.i256;
+    v4.*i256 = obj.materialize.stack v3;
+    v5.i256 = mload v4 i256;
+    return v5;
+}"#)]
+  [("f", r#"func private %f() -> i256 {
+block0:
+    v0.*@__enum_lowered_E_0 = alloca @__enum_lowered_E_0;
+    v10.*i256 = gep v0 0.i64 1.i64;
+    mstore v10 42.i256 i256;
+    v11.*i1 = gep v0 0.i64 0.i64;
+    mstore v11 0.i1 i1;
+    v12.*i1 = gep v0 0.i64 0.i64;
+    mstore v12 1.i1 i1;
+    v13.*i256 = gep v0 0.i64 1.i64;
+    v5.i256 = mload v13 i256;
+    return v5;
+}"#)])
+
+#guard case0.1 == true
+#eval IO.println s!"A1: {case0.2}"
+
+/-! ### A2: Missing refStmtOk (add + evm_mload on objref) -/
+
+def case1 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+"# r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+type @__enum_lowered_E_0 = {i1, i256};
+"#
+  [("f", r#"func private %f() -> i256 {
+block0:
+    v0.objref<@E> = obj.alloc @E;
+    v1.@E = enum.make @E #A 42.i256;
+    obj.store v0 v1;
+    v2.@E = enum.make @E #B;
+    obj.store v0 v2;
+    v3.i256 = add v0 32.i256;
+    v4.i256 = evm_mload v3;
+    return v4;
+}"#)]
+  [("f", r#"func private %f() -> i256 {
+block0:
+    v0.*@__enum_lowered_E_0 = alloca @__enum_lowered_E_0;
+    v10.*i256 = gep v0 0.i64 1.i64;
+    mstore v10 42.i256 i256;
+    v11.*i1 = gep v0 0.i64 0.i64;
+    mstore v11 0.i1 i1;
+    v12.*i1 = gep v0 0.i64 0.i64;
+    mstore v12 1.i1 i1;
+    v3.i256 = add v0 32.i256;
+    v4.i256 = evm_mload v3;
+    return v4;
+}"#)])
+
+#guard case1.1 == false
+#eval IO.println s!"A2: {case1.2}"
+
+/-! ### A3: Dominance violation (use across sibling) -/
+
+def case2 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+"# r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+type @__enum_lowered_E_0 = {i1, i256};
+"#
+  [("f", r#"func private %f(v0.i1) -> i1 {
+block0:
+    br v0 block2 block1;
+block1:
+    v1.@E = enum.make @E #B;
+    return 0.i1;
+block2:
+    v2.i1 = enum.is_variant v1 #B;
+    return v2;
+}"#)]
+  [("f", r#"func private %f(v0.i1) -> i1 {
+block0:
+    br v0 block2 block1;
+block1:
+    v10.@__enum_lowered_E_0 = agg.make @__enum_lowered_E_0 1.i1 0.i256;
+    return 0.i1;
+block2:
+    v11.i1 = extract_value v10 0.i64;
+    v12.i1 = eq v11 1.i1;
+    return v12;
+}"#)])
+
+#guard case2.1 == false
+#eval IO.println s!"A3: {case2.2}"
+
+/-! ### A4: Duplicate def (v1 defined twice in block) -/
+
+def case3 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+"# r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+type @__enum_lowered_E_0 = {i1, i256};
+"#
+  [("f", r#"func private %f(v0.i256) -> i1 {
+block0:
+    v1.@E = enum.make @E #A v0;
+    v1.@E = enum.make @E #B;
+    v2.i1 = enum.is_variant v1 #A;
+    return v2;
+}"#)]
+  [("f", r#"func private %f(v0.i256) -> i1 {
+block0:
+    v10.@__enum_lowered_E_0 = agg.make @__enum_lowered_E_0 0.i1 v0;
+    v11.@__enum_lowered_E_0 = agg.make @__enum_lowered_E_0 1.i1 0.i256;
+    v12.i1 = extract_value v11 0.i64;
+    v13.i1 = eq v12 0.i1;
+    return v13;
+}"#)])
+
+#guard case3.1 == false
+#eval IO.println s!"A4: {case3.2}"
+
+/-! ### A5: Kept gep on raw *@E -/
+
+def case4 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+"# r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+type @__enum_lowered_E_0 = {i1, i256};
+"#
+  [("f", r#"func private %f(v0.*@E) -> *i1 {
+block0:
+    v1.*i1 = gep v0 0.i64 0.i64;
+    return v1;
+}"#)]
+  [("f", r#"func private %f(v0.*@__enum_lowered_E_0) -> *i1 {
+block0:
+    v1.*i1 = gep v0 0.i64 0.i64;
+    return v1;
+}"#)])
+
+#guard case4.1 == false
+#eval IO.println s!"A5: {case4.2}"
+
+/-! ### A6: Kept extract_value on @E -/
+
+def case5 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+"# r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+type @__enum_lowered_E_0 = {i1, i256};
+"#
+  [("f", r#"func private %f(v0.@E) -> i256 {
+block0:
+    v1.i256 = extract_value v0 1.i64;
+    return v1;
+}"#)]
+  [("f", r#"func private %f(v0.@__enum_lowered_E_0) -> i256 {
+block0:
+    v1.i256 = extract_value v0 1.i64;
+    return v1;
+}"#)])
+
+#guard case5.1 == false
+#eval IO.println s!"A6: {case5.2}"
+
+/-! ### A7: enum.make arg type mismatch (i256 for i8) -/
+
+def case6 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i8),
+    #B,
+};
+type @S = {@E};
+"# r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i8),
+    #B,
+};
+type @__enum_lowered_E_0 = {i1, i256};
+type @S = {@__enum_lowered_E_0};
+"#
+  [("f", r#"func private %f(v0.i256) -> @E {
+block0:
+    v1.@E = enum.make @E #A v0;
+    return v1;
+}"#)]
+  [("f", r#"func private %f(v0.i256) -> @__enum_lowered_E_0 {
+block0:
+    v10.i256 = zext v0 i256;
+    v11.@__enum_lowered_E_0 = agg.make @__enum_lowered_E_0 0.i1 v10;
+    return v11;
+}"#)])
+
+#guard case6.1 == false
+#eval IO.println s!"A7: {case6.2}"
+
+/-! ### A8: enum.tag operand is struct, not @E -/
+
+def case7 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+
+type @P = {i1, i256};
+"# r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+type @__enum_lowered_E_0 = {i1, i256};
+
+type @P = {i1, i256};
+"#
+  [("f", r#"func private %f(v0.@P) -> enumtag(@E) {
+block0:
+    v1.enumtag(@E) = enum.tag v0;
+    return v1;
+}"#)]
+  [("f", r#"func private %f(v0.@P) -> i1 {
+block0:
+    v10.i1 = extract_value v0 0.i64;
+    return v10;
+}"#)])
+
+#guard case7.1 == false
+#eval IO.println s!"A8: {case7.2}"
+
+/-! ### A9: enum.extract negative field index (-1.i256) -/
+
+def case8 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+"# r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+type @__enum_lowered_E_0 = {i1, i256};
+"#
+  [("f", r#"func private %f(v0.@E) -> i256 {
+block0:
+    v1.i256 = enum.extract v0 #A -1.i256;
+    return v1;
+}"#)]
+  [("f", r#"func private %f(v0.@__enum_lowered_E_0) -> i256 {
+block0:
+    v10.i256 = extract_value v0 1.i64;
+    return v10;
+}"#)])
+
+#guard case8.1 == false
+#eval IO.println s!"A9: {case8.2}"
+
+/-! ### A10: zero.@E in agg.make -/
+
+def case9 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i8),
+    #B,
+};
+type @S = {@E};
+"# r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i8),
+    #B,
+};
+type @__enum_lowered_E_0 = {i1, i256};
+type @S = {@__enum_lowered_E_0};
+"#
+  [("f", r#"func private %f() -> @S {
+block0:
+    v0.@S = agg.make @S zero.@E;
+    return v0;
+}"#)]
+  [("f", r#"func private %f() -> @S {
+block0:
+    v0.@S = agg.make @S zero.@__enum_lowered_E_0;
+    return v0;
+}"#)])
+
+#guard case9.1 == false
+#eval IO.println s!"A10: {case9.2}"
+
+/-! ### A11: out-of-range enumtag imm 5.enumtag(@E) -/
+
+def case10 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+"# r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+type @__enum_lowered_E_0 = {i1, i256};
+"#
+  [("f", r#"func private %f() -> enumtag(@E) {
+block0:
+    return 5.enumtag(@E);
+}"#)]
+  [("f", r#"func private %f() -> i1 {
+block0:
+    return 5.i1;
+}"#)])
+
+#guard case10.1 == false
+#eval IO.println s!"A11: {case10.2}"
+
+/-! ### A12a: Real Sonatina @RefOrNum ({i1, *i256}) -/
+
+def case11 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @RefOrNum = enum {
+    #Ref(objref<i256>),
+    #Num(i64),
+};
+"# r#"
+target = "evm-ethereum-osaka"
+type @RefOrNum = enum {
+    #Ref(objref<i256>),
+    #Num(i64),
+};
+type @__enum_lowered_RefOrNum_0 = {i1, *i256};
+"#
+  [("f", r#"func private %f() {
+block0:
+    return;
+}"#)]
+  [("f", r#"func private %f() {
+block0:
+    return;
+}"#)])
+
+#guard case11.1 == true
+#eval IO.println s!"A12a: {case11.2}"
+
+/-! ### A12b: Fake/wrong @RefOrNum ({i1, i256}) -/
+
+def case12 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @RefOrNum = enum {
+    #Ref(objref<i256>),
+    #Num(i64),
+};
+"# r#"
+target = "evm-ethereum-osaka"
+type @RefOrNum = enum {
+    #Ref(objref<i256>),
+    #Num(i64),
+};
+type @__enum_lowered_RefOrNum_0 = {i1, i256};
+"#
+  [("f", r#"func private %f() {
+block0:
+    return;
+}"#)]
+  [("f", r#"func private %f() {
+block0:
+    return;
+}"#)])
+
+#guard case12.1 == false
+#eval IO.println s!"A12b: {case12.2}"
+
+/-! ### A13: br_table i8 scrutinee with enumtag keys -/
+
+def case13 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+"# r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+type @__enum_lowered_E_0 = {i1, i256};
+"#
+  [("f", r#"func private %f(v0.i8) {
+block0:
+    br_table v0 (0.enumtag(@E) block1) (1.enumtag(@E) block2);
+block1:
+    return;
+block2:
+    return;
+}"#)]
+  [("f", r#"func private %f(v0.i8) {
+block0:
+    br_table v0 (0.i1 block1) (1.i1 block2);
+block1:
+    return;
+block2:
+    return;
+}"#)])
+
+#guard case13.1 == true
+#eval IO.println s!"A13: {case13.2}"
+
+/-! ### A14: Kept agg.make with wrong field type (i256) -/
+
+def case14 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+
+type @S = {@E};
+"# r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+type @__enum_lowered_E_0 = {i1, i256};
+
+type @S = {@__enum_lowered_E_0};
+"#
+  [("f", r#"func private %f(v0.i256) -> @S {
+block0:
+    v1.@S = agg.make @S v0;
+    return v1;
+}"#)]
+  [("f", r#"func private %f(v0.i256) -> @S {
+block0:
+    v1.@S = agg.make @S v0;
+    return v1;
+}"#)])
+
+#guard case14.1 == false
+#eval IO.println s!"A14: {case14.2}"
+
+/-! ### CE-2: Interprocedural enum.proj -> callee materialize -/
+
+def case15 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+"# r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+type @__enum_lowered_E_0 = {i1, i256};
+"#
+  [("read_raw", r#"func private %read_raw(v0.objref<i256>) -> i256 {
+block0:
+    v1.*i256 = obj.materialize.stack v0;
+    v2.i256 = mload v1 i256;
+    return v2;
+}"#), ("f", r#"func private %f() -> i256 {
+block0:
+    v0.objref<@E> = obj.alloc @E;
+    v1.@E = enum.make @E #A 42.i256;
+    obj.store v0 v1;
+    v2.@E = enum.make @E #B;
+    obj.store v0 v2;
+    v3.objref<i256> = enum.proj v0 #A 0.i256;
+    v4.i256 = call %read_raw v3;
+    return v4;
+}"#)]
+  [("read_raw", r#"func private %read_raw(v0.*i256) -> i256 {
+block0:
+    v2.i256 = mload v0 i256;
+    return v2;
+}"#), ("f", r#"func private %f() -> i256 {
+block0:
+    v0.*@__enum_lowered_E_0 = alloca @__enum_lowered_E_0;
+    v10.*i256 = gep v0 0.i64 1.i64;
+    mstore v10 42.i256 i256;
+    v11.*i1 = gep v0 0.i64 0.i64;
+    mstore v11 0.i1 i1;
+    v12.*i1 = gep v0 0.i64 0.i64;
+    mstore v12 1.i1 i1;
+    v13.*i256 = gep v0 0.i64 1.i64;
+    v4.i256 = call %read_raw v13;
+    return v4;
+}"#)])
+
+#guard case15.1 == true
+#eval IO.println s!"CE-2: {case15.2}"
+
+/-! ### CE-3: Non-enum sibling of {@E, i256} materialized -/
+
+def case16 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+
+type @Pair = {@E, i256};
+"# r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+type @__enum_lowered_E_0 = {i1, i256};
+
+type @Pair = {@__enum_lowered_E_0, i256};
+"#
+  [("f", r#"func private %f() -> i256 {
+block0:
+    v0.objref<@Pair> = obj.alloc @Pair;
+    v1.objref<@E> = obj.proj v0 0.i64;
+    v2.@E = enum.make @E #A 42.i256;
+    obj.store v1 v2;
+    v3.@E = enum.make @E #B;
+    obj.store v1 v3;
+    v4.objref<i256> = obj.proj v0 1.i64;
+    v5.*i256 = obj.materialize.stack v4;
+    v6.i256 = sub v5 32.i256;
+    v7.*i256 = int_to_ptr v6 *i256;
+    v8.i256 = mload v7 i256;
+    return v8;
+}"#)]
+  [("f", r#"func private %f() -> i256 {
+block0:
+    v0.*@Pair = alloca @Pair;
+    v1.*@__enum_lowered_E_0 = gep v0 0.i64 0.i64;
+    v10.*i256 = gep v1 0.i64 1.i64;
+    mstore v10 42.i256 i256;
+    v11.*i1 = gep v1 0.i64 0.i64;
+    mstore v11 0.i1 i1;
+    v12.*i1 = gep v1 0.i64 0.i64;
+    mstore v12 1.i1 i1;
+    v4.*i256 = gep v0 0.i64 1.i64;
+    v6.i256 = sub v4 32.i256;
+    v7.*i256 = int_to_ptr v6 *i256;
+    v8.i256 = mload v7 i256;
+    return v8;
+}"#)])
+
+#guard case16.1 == true
+#eval IO.println s!"CE-3: {case16.2}"
+
+/-! ### CE-4: ptr_to_int i256 -> folded #A/#B -> mload i8 -/
+
+def case17 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+"# r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+type @__enum_lowered_E_0 = {i1, i256};
+"#
+  [("f", r#"func private %f() -> i8 {
+block0:
+    v0.*i256 = alloca i256;
+    v1.i256 = ptr_to_int v0 i256;
+    v2.objref<@E> = obj.alloc @E;
+    v3.@E = enum.make @E #A v1;
+    obj.store v2 v3;
+    v4.@E = enum.make @E #B;
+    obj.store v2 v4;
+    v5.objref<i256> = enum.proj v2 #A 0.i256;
+    v6.*i256 = obj.materialize.stack v5;
+    v7.*i8 = bitcast v6 *i8;
+    v8.i8 = mload v7 i8;
+    return v8;
+}"#)]
+  [("f", r#"func private %f() -> i8 {
+block0:
+    v0.*i256 = alloca i256;
+    v1.i256 = ptr_to_int v0 i256;
+    v2.*@__enum_lowered_E_0 = alloca @__enum_lowered_E_0;
+    v10.*i256 = gep v2 0.i64 1.i64;
+    mstore v10 v1 i256;
+    v11.*i1 = gep v2 0.i64 0.i64;
+    mstore v11 0.i1 i1;
+    v12.*i1 = gep v2 0.i64 0.i64;
+    mstore v12 1.i1 i1;
+    v13.*i256 = gep v2 0.i64 1.i64;
+    v7.*i8 = bitcast v13 *i8;
+    v8.i8 = mload v7 i8;
+    return v8;
+}"#)])
+
+#guard case17.1 == true
+#eval IO.println s!"CE-4: {case17.2}"
+
+/-! ### M1: 0-word enum.proj refused -/
+
+def case18 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @EZ = enum {
+    #A([i64; 0], i256),
+    #B,
+};
+"# r#"
+target = "evm-ethereum-osaka"
+type @EZ = enum {
+    #A([i64; 0], i256),
+    #B,
+};
+type @__enum_lowered_EZ_0 = {i1, i256};
+"#
+  [("f", r#"func private %f(v0.objref<@EZ>) -> objref<[i64; 0]> {
+block0:
+    v1.objref<[i64; 0]> = enum.proj v0 #A 0.i256;
+    return v1;
+}"#)]
+  [("f", r#"func private %f(v0.*@__enum_lowered_EZ_0) -> *[i64; 0] {
+block0:
+    v10.*[i64; 0] = bitcast v0 *[i64; 0];
+    return v10;
+}"#)])
+
+#guard case18.1 == false
+#eval IO.println s!"M1: {case18.2}"
+
+/-! ### M2: 1-arm br_table -> jump on non-scalar @E -/
+
+def case19 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+"# r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+type @__enum_lowered_E_0 = {i1, i256};
+"#
+  [("f", r#"func private %f(v0.@E) {
+block0:
+    br_table v0 (0.i1 block1);
+block1:
+    return;
+}"#)]
+  [("f", r#"func private %f(v0.@__enum_lowered_E_0) {
+block0:
+    jump block1;
+block1:
+    return;
+}"#)])
+
+#guard case19.1 == false
+#eval IO.println s!"M2: {case19.2}"
+
+/-! ### M3: Folded store drops payload mstore -/
+
+def case20 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+"# r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+type @__enum_lowered_E_0 = {i1, i256};
+"#
+  [("f", r#"func private %f(v0.objref<@E>, v1.i256) {
+block0:
+    v2.@E = enum.make @E #A v1;
+    obj.store v0 v2;
+    return;
+}"#)]
+  [("f", r#"func private %f(v0.*@__enum_lowered_E_0, v1.i256) {
+block0:
+    v10.*i1 = gep v0 0.i64 0.i64;
+    mstore v10 0.i1 i1;
+    return;
+}"#)])
+
+#guard case20.1 == false
+#eval IO.println s!"M3: {case20.2}"
+
+/-! ### M4: enum.extract uses trunc instead of trunc_nuw -/
+
+def case21 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i8),
+    #B,
+};
+type @S = {@E};
+"# r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i8),
+    #B,
+};
+type @__enum_lowered_E_0 = {i1, i256};
+type @S = {@__enum_lowered_E_0};
+"#
+  [("f", r#"func private %f(v0.@E) -> i8 {
+block0:
+    v1.i8 = enum.extract v0 #A 0.i256;
+    return v1;
+}"#)]
+  [("f", r#"func private %f(v0.@__enum_lowered_E_0) -> i8 {
+block0:
+    v10.i256 = extract_value v0 1.i64;
+    v11.i8 = trunc v10 i8;
+    return v11;
+}"#)])
+
+#guard case21.1 == false
+#eval IO.println s!"M4: {case21.2}"
+
+/-! ### M5: Fresh ID collides with input var v0 -/
+
+def case22 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+"# r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+type @__enum_lowered_E_0 = {i1, i256};
+"#
+  [("f", r#"func private %f(v0.@E) -> enumtag(@E) {
+block0:
+    v1.enumtag(@E) = enum.tag v0;
+    return v1;
+}"#)]
+  [("f", r#"func private %f(v0.@__enum_lowered_E_0) -> i1 {
+block0:
+    v0.i1 = extract_value v0 0.i64;
+    return v0;
+}"#)])
+
+#guard case22.1 == false
+#eval IO.println s!"M5: {case22.2}"
+
+/-! ### P1: Valid 1-arm br_table over enumtag(@Single) -> jump -/
+
+def case23 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @Single = enum {
+    #Only,
+};
+"# r#"
+target = "evm-ethereum-osaka"
+type @Single = enum {
+    #Only,
+};
+type @__enum_lowered_Single_0 = {i1};
+"#
+  [("f", r#"func private %f(v0.enumtag(@Single)) {
+block0:
+    br_table v0 (0.enumtag(@Single) block1);
+block1:
+    return;
+}"#)]
+  [("f", r#"func private %f(v0.i1) {
+block0:
+    jump block1;
+block1:
+    return;
+}"#)])
+
+#guard case23.1 == true
+#eval IO.println s!"P1: {case23.2}"
+
+/-! ### A13b: promoted default over i8 scrutinee with i1 keys -/
+
+def case24 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+"# r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+type @__enum_lowered_E_0 = {i1, i256};
+"#
+  [("f", r#"func private %f(v0.i8) {
+block0:
+    br_table v0 (0.i1 block1) (1.i1 block2);
+block1:
+    return;
+block2:
+    return;
+}"#)]
+  [("f", r#"func private %f(v0.i8) {
+block0:
+    br_table v0 block2 (0.i1 block1);
+block1:
+    return;
+block2:
+    return;
+}"#)])
+
+#guard case24.1 == false
+#eval IO.println s!"A13b: {case24.2}"
+
+/-! ### A13c: promoted default over an i1 scrutinee with i1 keys -/
+
+def case25 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+"# r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(i256),
+    #B,
+};
+type @__enum_lowered_E_0 = {i1, i256};
+"#
+  [("f", r#"func private %f(v0.i1) {
+block0:
+    br_table v0 (0.i1 block1) (1.i1 block2);
+block1:
+    return;
+block2:
+    return;
+}"#)]
+  [("f", r#"func private %f(v0.i1) {
+block0:
+    br_table v0 block2 (0.i1 block1);
+block1:
+    return;
+block2:
+    return;
+}"#)])
+
+#guard case25.1 == true
+#eval IO.println s!"A13c: {case25.2}"
+
+/-! ### X1a: obj.alloc of an enum with an objref payload, nothing else -/
+
+def case26 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(objref<i8>),
+    #B,
+};
+"# r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(objref<i8>),
+    #B,
+};
+type @__enum_lowered_E_0 = {i1, *i8};
+"#
+  [("f", r#"func private %f() {
+block0:
+    v0.objref<@E> = obj.alloc @E;
+    return;
+}"#)]
+  [("f", r#"func private %f() {
+block0:
+    v0.*@__enum_lowered_E_0 = alloca @__enum_lowered_E_0;
+    return;
+}"#)])
+
+#guard case26.1 == true
+#eval IO.println s!"X1a: {case26.2}"
+
+/-! ### X1b: a store of an enum with an objref payload -/
+
+def case27 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(objref<i8>),
+    #B,
+};
+"# r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(objref<i8>),
+    #B,
+};
+type @__enum_lowered_E_0 = {i1, *i8};
+"#
+  [("f", r#"func private %f() {
+block0:
+    v0.objref<@E> = obj.alloc @E;
+    v1.@E = enum.make @E #B;
+    obj.store v0 v1;
+    return;
+}"#)]
+  [("f", r#"func private %f() {
+block0:
+    v0.*@__enum_lowered_E_0 = alloca @__enum_lowered_E_0;
+    v10.*i1 = gep v0 0.i64 0.i64;
+    mstore v10 1.i1 i1;
+    return;
+}"#)])
+
+#guard case27.1 == false
+#eval IO.println s!"X1b: {case27.2}"
+
+/-! ### X1c: a load of an enum with an objref payload -/
+
+def case28 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(objref<i8>),
+    #B,
+};
+"# r#"
+target = "evm-ethereum-osaka"
+type @E = enum {
+    #A(objref<i8>),
+    #B,
+};
+type @__enum_lowered_E_0 = {i1, *i8};
+"#
+  [("f", r#"func private %f(v0.objref<@E>) -> i1 {
+block0:
+    v1.@E = obj.load v0;
+    v2.i1 = enum.is_variant v1 #B;
+    return v2;
+}"#)]
+  [("f", r#"func private %f(v0.*@__enum_lowered_E_0) -> i1 {
+block0:
+    v1.@__enum_lowered_E_0 = mload v0 @__enum_lowered_E_0;
+    v10.i1 = extract_value v1 0.i64;
+    v11.i1 = eq v10 1.i1;
+    return v11;
+}"#)])
+
+#guard case28.1 == false
+#eval IO.println s!"X1c: {case28.2}"
+
+/-! ### X2a: a function that names a struct the pass leaves unlowered -/
+
+def case29 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @S = {i256, objref<i256>};
+"# r#"
+target = "evm-ethereum-osaka"
+type @S = {i256, objref<i256>};
+"#
+  [("f", r#"func private %f(v0.*@S) {
+block0:
+    return;
+}"#)]
+  [("f", r#"func private %f(v0.*@S) {
+block0:
+    return;
+}"#)])
+
+#guard case29.1 == false
+#eval IO.println s!"X2a: {case29.2}"
+
+/-! ### X2b: a function that does not -/
+
+def case30 : Bool × String := verdict (secOf r#"
+target = "evm-ethereum-osaka"
+type @S = {i256, objref<i256>};
+"# r#"
+target = "evm-ethereum-osaka"
+type @S = {i256, objref<i256>};
+"#
+  [("f", r#"func private %f(v0.i256) {
+block0:
+    return;
+}"#)]
+  [("f", r#"func private %f(v0.i256) {
+block0:
+    return;
+}"#)])
+
+#guard case30.1 == true
+#eval IO.println s!"X2b: {case30.2}"
+
+end Fe.Sonatina.Stage3.Place.ObjLower.Tests
