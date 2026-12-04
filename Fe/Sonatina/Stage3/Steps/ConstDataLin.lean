@@ -152,20 +152,24 @@ theorem stable_scale {a l : Lin} {c : Nat} {params : List Nat} (h : Lin.scale c 
 
 /-! ## The value of a stable form, and what the output's statements give -/
 
-/-- The word of an integer variable: the parameters' words are all a stable form reads. -/
-def intWord (e : HEnv) (x : Nat) : Nat :=
+/-- The word of a variable in the state `σ`: an integer's value, a pointer's address plus offset, `0` for an id the environment does
+    not bind.  The parameters' words are all a stable form reads. -/
+def wordOf (σ : H.State) (e : HEnv) (x : Nat) : Nat :=
   match e[x]? with
-  | some (.int _ n) => n
-  | _ => 0
+  | some v => σ.word v
+  | none => 0
+
+theorem wordOf_int {σ : H.State} {e : HEnv} {x bits n : Nat} (h : e[x]? = some (.int bits n)) : wordOf σ e x = n := by
+  simp [wordOf, h, H.State.word, H.Val.word]
 
 def Lin.sym (c' : H.Ctx) (b : String) : Nat := ((c'.symbol b).map (·.1)).getD 0
 
 /-- The integer a stable form stands for in the output's context and environment: modulo `2 ^ 256`, the way the output computes it. -/
-def Lin.val (c' : H.Ctx) (e : HEnv) (l : Lin) : Nat := l.eval (Lin.sym c') (intWord e) % 2 ^ 256
+def Lin.val (c' : H.Ctx) (σ : H.State) (e : HEnv) (l : Lin) : Nat := l.eval (Lin.sym c') (wordOf σ e) % 2 ^ 256
 
 /-- Each key of the forms holds, wherever it is bound, the form's value. -/
-def LinOk (c' : H.Ctx) (e : HEnv) (lin : List (Nat × Lin)) : Prop :=
-  ∀ k l, lin.lookup k = some l → ∀ v, e[k]? = some v → v = .int 256 (l.val c' e)
+def LinOk (c' : H.Ctx) (σ : H.State) (e : HEnv) (lin : List (Nat × Lin)) : Prop :=
+  ∀ k l, lin.lookup k = some l → ∀ v, e[k]? = some v → v = .int 256 (l.val c' σ e)
 
 /-- The reference parameters hold integers. -/
 def ParamsOk (e : HEnv) (params : List Nat) : Prop :=
@@ -185,10 +189,10 @@ theorem linOf_stable_var {params : List Nat} {lin : List (Nat × Lin)} (hs : Lin
     exact .inr h
 
 /-- An operand of an address computation of integers: its value is an integer word whose residue is the form's value. -/
-theorem operand256 {c' : H.Ctx} {e : HEnv} {params : List Nat} {lin : List (Nat × Lin)} (hlin : LinOk c' e lin)
+theorem operand256 {c' : H.Ctx} {σ : H.State} {e : HEnv} {params : List Nat} {lin : List (Nat × Lin)} (hlin : LinOk c' σ e lin)
     (hfr : ∀ k, (lin.lookup k).isSome = true → k ∉ params) (hpar : ParamsOk e params) {o : Operand}
     (ho : addOperand params lin o = true) {v : H.Val} (hv : H.evalOp e o = some v) :
-    ∃ n, v = .int 256 n ∧ n % 2 ^ 256 = (linOf lin o).val c' e := by
+    ∃ n, v = .int 256 n ∧ n % 2 ^ 256 = (linOf lin o).val c' σ e := by
   cases o with
   | imm b n =>
     simp only [addOperand, beq_iff_eq] at ho
@@ -204,7 +208,7 @@ theorem operand256 {c' : H.Ctx} {e : HEnv} {params : List Nat} {lin : List (Nat 
     · obtain ⟨l, hl⟩ := Option.isSome_iff_exists.mp ho
       have := hlin x l hl v hv
       subst this
-      refine ⟨l.val c' e, rfl, ?_⟩
+      refine ⟨l.val c' σ e, rfl, ?_⟩
       simp [linOf, hl, Lin.val]
     · obtain ⟨n, hn, hlt⟩ := hpar x (List.contains_iff_mem.mp ho)
       rw [hn] at hv
@@ -213,7 +217,7 @@ theorem operand256 {c' : H.Ctx} {e : HEnv} {params : List Nat} {lin : List (Nat 
       cases hl : lin.lookup x with
       | some l => exact absurd (List.contains_iff_mem.mp ho) (hfr x (by simp [hl]))
       | none =>
-        simp [linOf, hl, Lin.val, Lin.eval, intWord, hn, Nat.mod_eq_of_lt hlt]
+        simp [linOf, hl, Lin.val, Lin.eval, wordOf, hn, H.State.word, H.Val.word, Nat.mod_eq_of_lt hlt]
 
 
 theorem addrStmt_spec {blobs : List String} {params : List Nat} {lin : List (Nat × Lin)} {s : HStmt} {d : Nat} {l : Lin}
@@ -388,11 +392,11 @@ theorem cast_bound {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} 
 
 /-- An operand whose form reads only the parameters: a word of 256 bits whose residue is the form's value, or an immediate of
     another width. -/
-theorem operand_ok {c' : H.Ctx} {e : HEnv} {params : List Nat} {lin : List (Nat × Lin)} (hlin : LinOk c' e lin)
+theorem operand_ok {c' : H.Ctx} {σ : H.State} {e : HEnv} {params : List Nat} {lin : List (Nat × Lin)} (hlin : LinOk c' σ e lin)
     (hfr : ∀ k, (lin.lookup k).isSome = true → k ∉ params) (hpar : ParamsOk e params) (hls : LinStable params lin)
     {o : Operand} (hs : (linOf lin o).stable params = true) {v : H.Val} (hv : H.evalOp e o = some v) :
-    (∃ n, v = .int 256 n ∧ n % 2 ^ 256 = (linOf lin o).val c' e) ∨
-      (∃ bb n, bb ≠ 256 ∧ v = .int bb n ∧ n % 2 ^ 256 = (linOf lin o).val c' e) := by
+    (∃ n, v = .int 256 n ∧ n % 2 ^ 256 = (linOf lin o).val c' σ e) ∨
+      (∃ bb n, bb ≠ 256 ∧ v = .int bb n ∧ n % 2 ^ 256 = (linOf lin o).val c' σ e) := by
   cases o with
   | imm bb n =>
     by_cases hbb : bb = 256
@@ -424,13 +428,13 @@ variable {c' : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
 
 /-- An address statement of the output, which reads only the parameters, binds the integer its form stands for, and the run goes on
     from what follows. -/
-theorem absorb_run {e : HEnv} {blobs : List String} {params : List Nat} {lin : List (Nat × Lin)} {s : HStmt} {d : Nat}
+theorem absorb_run {st : H.State} {e : HEnv} {blobs : List String} {params : List Nat} {lin : List (Nat × Lin)} {s : HStmt} {d : Nat}
     {l : Lin} (hs : addrStmt blobs params lin s = some (d, l)) (hst : l.stable params = true)
-    (hlin : LinOk c' e lin) (hfr : ∀ k, (lin.lookup k).isSome = true → k ∉ params) (hpar : ParamsOk e params)
+    (hlin : LinOk c' st e lin) (hfr : ∀ k, (lin.lookup k).isSome = true → k ∉ params) (hpar : ParamsOk e params)
     (hls : LinStable params lin) (hblob : ∀ b ∈ blobs, ∃ off N, c'.symbol b = some (off, N) ∧ off + N < 2 ^ 256)
-    {rest : List HStmt} {st : H.State} {o' : BOut H.Val H.State H.Outcome}
+    {rest : List HStmt} {o' : BOut H.Val H.State H.Outcome}
     (h : ExecBodyO (HLang c' I) C' e (s :: rest) st o') :
-    ExecBodyO (HLang c' I) C' (e.insert d (.int 256 (l.val c' e))) rest st o' := by
+    ExecBodyO (HLang c' I) C' (e.insert d (.int 256 (l.val c' st e))) rest st o' := by
   rcases addrStmt_spec hs with ⟨b, rfl, hb, rfl⟩ | ⟨a, b, rfl, hoa, hob, hl⟩ | ⟨c, b, rfl, hl⟩ | ⟨a, c, rfl, hl⟩ |
     ⟨k, a, rfl, hk, hl⟩ | ⟨a, rfl, rfl⟩
   · obtain ⟨vals, e₁, hi, hbd, hr⟩ := pure_run (stepInst_symAddr_okstuck e st b) (by simp) (by simp) (by simp) (by simp) h
@@ -442,7 +446,7 @@ theorem absorb_run {e : HEnv} {blobs : List String} {params : List Nat} {lin : L
     subst hv
     have he₁ := bindVals_single_eq hbd
     rw [he₁] at hr
-    have : (⟨some b, 0, []⟩ : Lin).val c' e = off := by
+    have : (⟨some b, 0, []⟩ : Lin).val c' st e = off := by
       simp [Lin.val, Lin.eval, Lin.sym, hsym]
       omega
     rw [this]
@@ -459,7 +463,7 @@ theorem absorb_run {e : HEnv} {blobs : List String} {params : List Nat} {lin : L
       exact this.symm
     subst hv
     rw [bindVals_single_eq hbd] at hr
-    have : l.val c' e = (x + y) % 2 ^ 256 := by
+    have : l.val c' st e = (x + y) % 2 ^ 256 := by
       unfold Lin.val at hx hy ⊢
       rw [eval_add hl]
       exact (add_mod_congr hx hy).symm
@@ -479,7 +483,7 @@ theorem absorb_run {e : HEnv} {blobs : List String} {params : List Nat} {lin : L
         exact this.symm
       subst hv
       rw [bindVals_single_eq hbd] at hr
-      have : l.val c' e = (c * y) % 2 ^ 256 := by
+      have : l.val c' st e = (c * y) % 2 ^ 256 := by
         unfold Lin.val at hy ⊢
         rw [eval_scale hl]
         exact (mul_mod_congr c hy).symm
@@ -500,7 +504,7 @@ theorem absorb_run {e : HEnv} {blobs : List String} {params : List Nat} {lin : L
         exact this.symm
       subst hv
       rw [bindVals_single_eq hbd] at hr
-      have : l.val c' e = (x * c) % 2 ^ 256 := by
+      have : l.val c' st e = (x * c) % 2 ^ 256 := by
         unfold Lin.val at hx ⊢
         rw [eval_scale hl, Nat.mul_comm x c]
         exact (mul_mod_congr c hx).symm
@@ -521,7 +525,7 @@ theorem absorb_run {e : HEnv} {blobs : List String} {params : List Nat} {lin : L
         exact this.symm
       subst hv
       rw [bindVals_single_eq hbd] at hr
-      have : l.val c' e = (y * 2 ^ k) % 2 ^ 256 := by
+      have : l.val c' st e = (y * 2 ^ k) % 2 ^ 256 := by
         unfold Lin.val at hy ⊢
         rw [eval_scale hl, Nat.mul_comm y (2 ^ k)]
         exact (mul_mod_congr (2 ^ k) hy).symm
@@ -532,8 +536,8 @@ theorem absorb_run {e : HEnv} {blobs : List String} {params : List Nat} {lin : L
     obtain ⟨vals, e₁, hi, hbd, hr⟩ := pure_run (stepInst_cast_okstuck e st .zext a (.int 256)) (by simp) (by simp)
       (by simp) (by simp) h
     obtain ⟨va, hea⟩ := cast_bound hi
-    have key : ∀ bb n, va = .int bb n → n % 2 ^ 256 = (linOf lin a).val c' e →
-        ExecBodyO (HLang c' I) C' (e.insert d (.int 256 ((linOf lin a).val c' e))) rest st o' := by
+    have key : ∀ bb n, va = .int bb n → n % 2 ^ 256 = (linOf lin a).val c' st e →
+        ExecBodyO (HLang c' I) C' (e.insert d (.int 256 ((linOf lin a).val c' st e))) rest st o' := by
       intro bb n hva hn
       subst hva
       have hv : vals = [.int 256 (n % 2 ^ 256)] := by
@@ -553,30 +557,43 @@ end absorb
 
 /-! ## Running the leading address statements of the output -/
 
-theorem intWord_insert (e : HEnv) {d x : Nat} (v : H.Val) (h : x ≠ d) : intWord (e.insert d v) x = intWord e x := by
-  simp [intWord, insert_get, Ne.symm h]
+theorem wordOf_insert (σ : H.State) (e : HEnv) {d x : Nat} (v : H.Val) (h : x ≠ d) : wordOf σ (e.insert d v) x = wordOf σ e x := by
+  simp [wordOf, insert_get, Ne.symm h]
 
 /-- A stable form's value does not depend on an id that is no parameter. -/
-theorem Lin.val_insert {c' : H.Ctx} {params : List Nat} {l : Lin} (hs : l.stable params = true) (e : HEnv) {d : Nat}
-    (hd : d ∉ params) (v : H.Val) : l.val c' (e.insert d v) = l.val c' e := by
+theorem Lin.val_insert {c' : H.Ctx} {σ : H.State} {params : List Nat} {l : Lin} (hs : l.stable params = true) (e : HEnv) {d : Nat}
+    (hd : d ∉ params) (v : H.Val) : l.val c' σ (e.insert d v) = l.val c' σ e := by
   unfold Lin.val Lin.eval
-  have : (l.terms.map fun t => t.2 * intWord (e.insert d v) t.1) = l.terms.map fun t => t.2 * intWord e t.1 := by
+  have : (l.terms.map fun t => t.2 * wordOf σ (e.insert d v) t.1) = l.terms.map fun t => t.2 * wordOf σ e t.1 := by
     apply List.map_congr_left
     intro t ht
     have : t.1 ∈ params := stable_iff.mp hs t ht
-    rw [intWord_insert e v (fun h => hd (by rw [← h]; exact this))]
+    rw [wordOf_insert σ e v (fun h => hd (by rw [← h]; exact this))]
+  rw [this]
+
+/-- A stable form has the same value in two states and environments that agree on the parameters, which hold integers (an integer's word
+    does not depend on the state). -/
+theorem Lin.val_agree {c' : H.Ctx} {σ σ₁ : H.State} {e e₁ : HEnv} {params : List Nat} {l : Lin} (hl : l.stable params = true)
+    (hP : ParamsOk e params) (hp : ∀ q ∈ params, e₁[q]? = e[q]?) : l.val c' σ₁ e₁ = l.val c' σ e := by
+  unfold Lin.val Lin.eval
+  have : (l.terms.map fun t => t.2 * wordOf σ₁ e₁ t.1) = l.terms.map fun t => t.2 * wordOf σ e t.1 := by
+    apply List.map_congr_left
+    intro t ht
+    have hm : t.1 ∈ params := stable_iff.mp hl t ht
+    obtain ⟨n, hn, -⟩ := hP t.1 hm
+    rw [wordOf_int (σ := σ₁) (by rw [hp t.1 hm]; exact hn), wordOf_int hn]
   rw [this]
 
 /-- What the address statements of the output keep true of their forms and the parameters. -/
-structure LinInv (c' : H.Ctx) (params : List Nat) (e : HEnv) (lin : List (Nat × Lin)) : Prop where
-  ok : LinOk c' e lin
+structure LinInv (c' : H.Ctx) (params : List Nat) (σ : H.State) (e : HEnv) (lin : List (Nat × Lin)) : Prop where
+  ok : LinOk c' σ e lin
   stable : LinStable params lin
   fresh : ∀ k, (lin.lookup k).isSome = true → k ∉ params
   params : ParamsOk e params
 
-theorem LinInv.insert {c' : H.Ctx} {params : List Nat} {e : HEnv} {lin : List (Nat × Lin)} (hi : LinInv c' params e lin)
-    {d : Nat} {l : Lin} (hd : d ∉ params) (hs : l.stable params = true) :
-    LinInv c' params (e.insert d (.int 256 (l.val c' e))) ((d, l) :: lin) where
+theorem LinInv.insert {c' : H.Ctx} {params : List Nat} {σ : H.State} {e : HEnv} {lin : List (Nat × Lin)}
+    (hi : LinInv c' params σ e lin) {d : Nat} {l : Lin} (hd : d ∉ params) (hs : l.stable params = true) :
+    LinInv c' params σ (e.insert d (.int 256 (l.val c' σ e))) ((d, l) :: lin) where
   ok k l' hl' v hv := by
     by_cases hk : k = d
     · subst hk
@@ -621,9 +638,9 @@ variable {c' : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
 theorem skipFresh_run {fx : Fx} (hfx : ∀ p ∈ fx.refParams, fx.fresh p = false)
     (hblob : ∀ b ∈ fx.cx.blobs, ∃ off N, c'.symbol b = some (off, N) ∧ off + N < 2 ^ 256) :
     ∀ (bo : List HStmt) (st : St) (e : HEnv) (stt : H.State) (o' : BOut H.Val H.State H.Outcome),
-      LinInv c' fx.refParams e st.lin → ExecBodyO (HLang c' I) C' e bo stt o' →
+      LinInv c' fx.refParams stt e st.lin → ExecBodyO (HLang c' I) C' e bo stt o' →
       ∃ e₁, ExecBodyO (HLang c' I) C' e₁ (skipFresh fx st bo).2 stt o' ∧
-        LinInv c' fx.refParams e₁ (skipFresh fx st bo).1.lin ∧ (∀ x, fx.fresh x = false → e₁[x]? = e[x]?) ∧
+        LinInv c' fx.refParams stt e₁ (skipFresh fx st bo).1.lin ∧ (∀ x, fx.fresh x = false → e₁[x]? = e[x]?) ∧
         ∃ (L : List (Nat × Lin)) (new : List Nat), (skipFresh fx st bo).1 = { st with lin := L, owned := new.map (fun d => (d, d)) ++ st.owned } ∧
           (∀ d ∈ new, fx.fresh d = true ∧ d ∉ st.owned.map (·.1)) ∧ (∀ x, x ∉ new → e₁[x]? = e[x]?) ∧
           ∀ k, (L.lookup k).isSome = true → (st.lin.lookup k).isSome = true ∨ k ∈ new
@@ -682,14 +699,14 @@ end skip
 
 
 /-- A variable operand of an address computation of integers is an integer word, and its value is the form's. -/
-theorem operand_var256 {c' : H.Ctx} {e : HEnv} {params : List Nat} {lin : List (Nat × Lin)} (hlin : LinOk c' e lin)
+theorem operand_var256 {c' : H.Ctx} {σ : H.State} {e : HEnv} {params : List Nat} {lin : List (Nat × Lin)} (hlin : LinOk c' σ e lin)
     (hfr : ∀ k, (lin.lookup k).isSome = true → k ∉ params) (hpar : ParamsOk e params) {x : Nat}
     (hx : (lin.lookup x).isSome = true ∨ x ∈ params) {v : H.Val} (hv : H.evalOp e (.var x) = some v) :
-    ∃ n, v = .int 256 n ∧ n = (linOf lin (.var x)).val c' e := by
+    ∃ n, v = .int 256 n ∧ n = (linOf lin (.var x)).val c' σ e := by
   rcases hx with hx | hx
   · obtain ⟨l, hl⟩ := Option.isSome_iff_exists.mp hx
     have := hlin x l hl v hv
-    refine ⟨l.val c' e, this, ?_⟩
+    refine ⟨l.val c' σ e, this, ?_⟩
     simp [linOf, hl]
   · obtain ⟨n, hn, hlt⟩ := hpar x hx
     have hv' : e[x]? = some v := hv
@@ -699,7 +716,7 @@ theorem operand_var256 {c' : H.Ctx} {e : HEnv} {params : List Nat} {lin : List (
     cases hl : lin.lookup x with
     | some l => exact absurd hx (hfr x (by simp [hl]))
     | none =>
-      simp [linOf, hl, Lin.val, Lin.eval, intWord, hn]
+      simp [linOf, hl, Lin.val, Lin.eval, wordOf, hn, H.State.word, H.Val.word]
       exact (Nat.mod_eq_of_lt hlt).symm
 
 

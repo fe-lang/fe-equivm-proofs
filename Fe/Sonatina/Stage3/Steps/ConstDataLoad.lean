@@ -128,7 +128,7 @@ theorem scalar_addr {a : Operand} {exp : Lin} {o : COrigin} {x : Nat} {e' : HEnv
     (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hok : WalkOk fx S st) (hS : S.org.lookup x = some o) (hexp : o.exp = .ok exp)
     (hlin : linOf st.lin a = exp) {v : H.Val} (hv : H.evalOp e' a = some v) :
     ∃ y n, a = .var y ∧ ((st.lin.lookup y).isSome = true ∨ y ∈ fx.refParams) ∧ v = .int 256 n ∧
-      n = exp.val S'.ctx e' := by
+      n = exp.val S'.ctx σ' e' := by
   have hst : (linOf st.lin a).stable fx.refParams = true := by
     rw [hlin]; exact hok.final.expStable x o exp hS hexp
   cases a with
@@ -403,11 +403,11 @@ theorem ginitToVal_valRel (structs : List (String × List Ty)) (ρ : Inj) :
 /-- What the input's `const.load` of the reference at an origin finds: the path leaves its array (`ub`), or a leaf that converts.
     A global's initializer is read from the checker's table where the origin is static, from the reference's relation to the
     output's address where it is a parameter's. -/
-theorem defer_load {x : Nat} {ty : Ty} {o : COrigin} {e' : HEnv} {g : String} {P : List Nat}
+theorem defer_load {x : Nat} {ty : Ty} {o : COrigin} {σ' : H.State} {e' : HEnv} {g : String} {P : List Nat}
     (hok : WalkOk fx S st) (hsg : SecGood S'.ctx c fx.cx) (hS : S.org.lookup x = some o)
     (hdef : (∃ linit, staticLeaf fx ty o = some linit) ∨ ∃ q, o.root = .param q)
     (hroot : ∀ g0, o.root = .global g0 → o.dyn = [] → g = g0 ∧ P = o.path)
-    (hrel : ∀ l, o.exp = .ok l → ConstRel S'.ctx c ty g P (l.val S'.ctx e')) :
+    (hrel : ∀ l, o.exp = .ok l → ConstRel S'.ctx c ty g P (l.val S'.ctx σ' e')) :
     (∃ gl, c.global? g = some gl ∧ evalConstPath c.structs gl.ty gl.init P = .oob) ∨
       ∃ gl init v₀, c.global? g = some gl ∧ evalConstPath c.structs gl.ty gl.init P = .ok ty init ∧
         ginitToVal c.structs sizeFuel ty init = some v₀ := by
