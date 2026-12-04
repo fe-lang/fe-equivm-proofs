@@ -20,7 +20,7 @@ theorem leOf_mem_spec {cx : Cx} {E : String} {le : LoweredEnum} (h : cx.leOf E =
 theorem variant_spec {cx : Cx} {E : String} {V : Nat} {le : LoweredEnum} {tys : List Ty}
     (h : cx.variant E V = some (le, tys)) :
     ∃ vss wfs, cx.leOf E = some le ∧ enumVariants cx.structs E = some vss ∧ vss[V]? = some tys ∧
-      le.fields[V]? = some wfs ∧ wfs.map (·.2) = tys.map cx.lt := by
+      le.fields[V]? = some wfs ∧ wfs.map (·.2) = tys.map cx.lt ∧ V < 2 ^ le.tagBits := by
   unfold Cx.variant at h
   rcases hl : cx.leOf E with _ | le'
   · simp [hl] at h
@@ -36,7 +36,7 @@ theorem variant_spec {cx : Cx} {E : String} {V : Nat} {le : LoweredEnum} {tys : 
           · rename_i hc
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
             simp only [Bool.and_eq_true, beq_iff_eq] at hc
-            exact ⟨vss, wfs, rfl, rfl, hV, hf, hc.2⟩
+            exact ⟨vss, wfs, rfl, rfl, hV, hf, hc.1.2, of_decide_eq_true hc.2⟩
           · simp at h
 
 theorem hType_of_vType_enumFree (structs : List (String × List Ty)) :
@@ -129,7 +129,7 @@ theorem enumMake_input {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEn
     {blk : HBlock} {v V : Nat} {E : String} {args : List AggArg} {le : LoweredEnum} {tys : List Ty}
     {env' env : HEnv} {st : H.State} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
     (hs : blk.body[j]? = some ⟨[(v, .enum E)], .enumMake E V args⟩)
-    (hv : (mkCx tb f f').variant E V = some (le, tys)) (hVb : V < 2 ^ le.tagBits)
+    (hv : (mkCx tb f f').variant E V = some (le, tys))
     (ha : (mkCx tb f f').argsOk args tys = true)
     (hz : ∀ t, AggArg.zero t ∈ args → wordsOf (mkCx tb f f').structs' ((mkCx tb f f').lt t) = some 0)
     (hnf : (mkCx tb f f').noFold (HInst.enumMake E V args).ops = true)
@@ -143,7 +143,7 @@ theorem enumMake_input {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEn
           ∃ t, a = AggArg.zero t ∧ t = F ∧ H.Val.zeroOf c.structs sizeFuel t = some x') := by
   have hag := mkCx_agrees T
   have hP := T.G.hP
-  obtain ⟨vss, wfs, hleOf, hvss, hV, hwfs, hwmap⟩ := variant_spec hv
+  obtain ⟨vss, wfs, hleOf, hvss, hV, hwfs, hwmap, hVb⟩ := variant_spec hv
   obtain ⟨hlemem, hEq⟩ := leOf_mem_spec hleOf
   have hle : le ∈ tb.les := hag.les ▸ hlemem
   have hvss' : enumVariants c.structs E = some vss := hag.structs ▸ hvss

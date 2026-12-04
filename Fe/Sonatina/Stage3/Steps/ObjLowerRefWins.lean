@@ -441,7 +441,7 @@ theorem win_enumProj {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv}
     rcases hRR with rfl | ⟨b1, o1, w, rfl, -, -⟩
     · exact hsc
     · rfl
-  obtain ⟨vss, wfs, hleOf, hvss, hV, hwfs, hwmap⟩ := variant_spec hv
+  obtain ⟨vss, wfs, hleOf, hvss, hV, hwfs, hwmap, -⟩ := variant_spec hv
   obtain ⟨hlemem, hEq⟩ := leOf_mem_spec hleOf
   have hle : le ∈ tb.les := hag.les ▸ hlemem
   have hvss' : enumVariants c.structs E = some vss := hag.structs ▸ hvss
