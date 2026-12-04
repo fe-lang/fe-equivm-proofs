@@ -379,6 +379,11 @@ theorem ObjRefinesQ.deploy_excuse {rc ic : ByteArray} {h h' : Object} (r : ObjRe
     h.Deploy args I w .ub ∨ h.Deploy args I w .exhausted :=
   ObjRefinesIf.deploy_excuse r ⟨hcf, args, hI⟩ hx
 
+/-- Entry-level refinements of both sections under conditions give a step of the object under them. -/
+theorem ObjRefinesIf.of_secs {Qr Qi : ExecutionEnv → Prop} {h h' : Object} (ri : SecRefinesIf Qi h.init h'.init)
+    (rr : SecRefinesIf Qr h.runtime h'.runtime) : ObjRefinesIf Qr Qi h h' :=
+  ⟨rr, fun _ I w out hQ hr => ri I w out hQ hr⟩
+
 theorem ObjRefinesQ.refl (rc ic : ByteArray) (h : Object) : ObjRefinesQ rc ic h h := (ObjRefines.refl h).toIf
 
 end Fe.Sonatina.H

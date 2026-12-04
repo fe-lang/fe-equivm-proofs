@@ -82,6 +82,10 @@ Fe.Sonatina.Cfg.ExecFunc.ext_calls: [Classical.choice, Quot.sound, propext] + 0 
 Fe.Sonatina.Cfg.ExecFunc.of_funcs_conv: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.FuncSim.trans_eqWith: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.OneBlock.fund2: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.RangeH.binIv_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.RangeH.edgeFacts_holds: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.RangeH.enterFacts_holds: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.RangeH.stepFacts_holds: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.StRelW.freeze_before: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.StRelW.pair_unmapped: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.arrive: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -263,8 +267,10 @@ Fe.Sonatina.Stage3.Place.Group.subsBefore_globalsRead: [propext] + 0 native_deci
 Fe.Sonatina.Stage3.Place.Group.subsCheck_globalsRead: [propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Group.subsCheck_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.KbAlias.aliasSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.KbAlias.body_map: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.KbAlias.checkFunc_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
-Fe.Sonatina.Stage3.Place.KbAlias.checkUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.KbAlias.checkUpdate_soundIf: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.KbAlias.holds_enter: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Mem.check_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Mem.globalsRead_before: [propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.MemLeg.aggSrcs_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide

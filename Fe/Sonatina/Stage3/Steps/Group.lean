@@ -405,9 +405,12 @@ def whyBoth (whyFunc : List (String × List Ty) → List HGlobal → HFunc → H
 def adceAs (kind : String) : SubCheck :=
   .ofUpdate kind AdceNorm.checkUpdate AdceNorm.checkUpdate_sound (whyBoth AdceNorm.whyFunc)
 
-/-- A step kind checked by `KbAlias.checkUpdate`. -/
+/-- A step kind checked by `KbAlias.checkUpdate`, which uses the bound on the calldata (`CalldataFits`), so its soundness is under
+    the conditions of the frame.  The compiler's claims are not read yet: they are `[]`. -/
 def kbAliasAs (kind : String) : SubCheck :=
-  .ofUpdate kind KbAlias.checkUpdate KbAlias.checkUpdate_sound (whyBoth KbAlias.whyFunc)
+  .ofUpdateIf kind (fun h i r => KbAlias.checkUpdate h [] i r)
+    (fun rc ic {_ _ _} hc => KbAlias.checkUpdate_soundIf rc ic hc)
+    (whyBoth fun structs globals => KbAlias.whyFunc structs globals [])
 
 /-- A step kind checked by `AggAlias.checkUpdate` (`aggregate_combine`: an `extract_value` of an `agg.make` is the field). -/
 def aggAliasAs (kind : String) : SubCheck :=
