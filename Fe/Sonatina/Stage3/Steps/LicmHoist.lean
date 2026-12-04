@@ -24,7 +24,9 @@ existing pieces, in the direction a pass needs (the output refines the input), a
   `DefPoint (hoistSpec c g1) ∧ EnvFits`: wherever the result of a hoistable statement is in scope it is the statement's value
   `hoistVal` *at the current environment*, which is what makes the move independent of the loop: the copy and the old statement
   give the same value, because `hoistVal` reads the environment at the operands only and `AliasPoint` makes the operands of the
-  old statement read the same through the aliases.
+  old statement read the same through the aliases.  This hop is stated for any function and entries (`aliasesOk`,
+  `aliasSim_of_aliasesOk`): `gvn` (`Stage3/Steps/Gvn.lean`) uses it with the entries `v ↦ var r` of a value and its
+  representative, and no copy.
 
 **What `hoistVal` is a function of.**  The environment alone, never the state, for the three classes (`classOk`):
 * `gep (.ptr _) (var b) idxs` with ALL indices immediates: the base `.ptr blk o` gives `.ptr blk ((o + off) % 2 ^ 256)`, `.int _ n`
@@ -36,7 +38,7 @@ existing pieces, in the direction a pass needs (the output refines the input), a
 
 **The check** (`hoistCheck g ms`): the fresh ids are distinct and not among `g`'s ids; each copy is of the three classes (so
 `Pure`); `g1` is in strict SSA form (`hPre`: this is where the operands of each copy are required to be available at the end of
-its block, and gives that each moved id is defined by exactly one statement); each move is well formed in `g1` (`moveOk`): the
+its block, and gives that each moved id is defined by exactly one statement); each move is well formed in `g1` (`entryOk`): the
 statement of `w` has one result, is of the three classes, the copy defines `v` alone, at the same type, with the same operands
 read through the aliases, and `v` is in scope at the statement of `w` (`useOk`: the block of the copy dominates the old place).
 No hypothesis on loops, calldata or the context.
@@ -292,25 +294,32 @@ def hoistAdd (g : HFunc) (ms : List Move) : HFunc :=
 
 /-! ## The check -/
 
-/-- The move `m` is well formed in `g1`, the function with the copies added (`L` the aliases of the moves): a statement `sw`
-    defines `m.w` alone, is of the three classes, and has `m.v` in scope (the copy dominates it); a statement `sv` defines `m.v`
-    alone, at the type of `m.w`, is `sw` with its operands read through `L`, and is of the three classes. -/
-def moveOk (g1 : HFunc) (L : List (Nat × Operand)) (m : Move) : Bool :=
-  g1.blocks.any fun b => b.body.zipIdx.any fun q => match q.1.dsts with
-    | [(w, ty)] =>
-      w == m.w && classOk (Cfg.declsOf g1) q.1.inst && useOk (Steps.defsOf g1.skel) g1.dom b.id q.2 (.var m.v) &&
-        g1.blocks.any fun b' => b'.body.any fun sv =>
-          decide (sv.dsts = [(m.v, ty)]) && decide (sv.inst = q.1.inst.mapOps (aliasOp L)) &&
-            classOk (Cfg.declsOf g1) sv.inst
+/-- The entry `w ↦ var v` of the aliases `L` is well formed in `g`: a statement `sw` defines `w` alone, is of the three classes, and
+    has `v` in scope (`v` is defined before it, in the same block or in a dominating one); a statement `sv` defines `v` alone, at
+    the type of `w`, is `sw` with its operands read through `L`, and is of the three classes. -/
+def entryOk (g : HFunc) (L : List (Nat × Operand)) (w v : Nat) : Bool :=
+  g.blocks.any fun b => b.body.zipIdx.any fun q => match q.1.dsts with
+    | [(w', ty)] =>
+      w' == w && classOk (Cfg.declsOf g) q.1.inst && useOk (Steps.defsOf g.skel) g.dom b.id q.2 (.var v) &&
+        g.blocks.any fun b' => b'.body.any fun sv =>
+          decide (sv.dsts = [(v, ty)]) && decide (sv.inst = q.1.inst.mapOps (aliasOp L)) &&
+            classOk (Cfg.declsOf g) sv.inst
     | _ => false
 
+/-- The aliases `L` of `g` replace a value by a value of the same instruction, in scope where it is defined: `g` is in strict SSA
+    form and every entry is `w ↦ var v` with `entryOk`.  The check of the alias half of a hoist (`hoistCheck`) and of `gvn`. -/
+def aliasesOk (g : HFunc) (L : List (Nat × Operand)) : Bool :=
+  hPre g && L.all fun p => match p.2 with
+    | .var v => entryOk g L p.1 v
+    | .imm .. => false
+
 /-- The check: the fresh ids are distinct and unused in `g`; each copy is of the three classes (so `Pure`); `g1 = hoistAdd g ms`
-    is in strict SSA form (each operand of a copy is available at the end of its block, where it is added); each move is well
-    formed in `g1` (`moveOk`). -/
+    is in strict SSA form (each operand of a copy is available at the end of its block, where it is added) and each move is well
+    formed in it (`aliasesOk`). -/
 def hoistCheck (g : HFunc) (ms : List Move) : Bool :=
   decide (ms.map (·.v)).Nodup && ms.all (fun m => !g.ids.contains m.v) &&
     ms.all (fun m => (copyOf g (aliasesOf ms) m).all fun s => pureInst s.inst) &&
-      hPre (hoistAdd g ms) && ms.all (moveOk (hoistAdd g ms) (aliasesOf ms))
+      aliasesOk (hoistAdd g ms) (aliasesOf ms)
 
 /-- Why `hoistCheck` refuses `g` and `ms`, as a short reason (nothing is proved about it). -/
 def whyHoist (g : HFunc) (ms : List Move) : Option String :=
@@ -340,22 +349,22 @@ def whyHoist (g : HFunc) (ms : List Move) : Option String :=
         else none
       | _ => some "a moved statement has not exactly one result"
 
-/-- Each move is well formed in `g1`, as `moveOk` reads it. -/
-def MoveWf (g1 : HFunc) (L : List (Nat × Operand)) (m : Move) : Prop :=
+/-- The entry `w ↦ var v` is well formed in `g1`, as `entryOk` reads it. -/
+def EntryWf (g1 : HFunc) (L : List (Nat × Operand)) (w v : Nat) : Prop :=
   ∃ (b k : Nat) (blk : HBlock) (sw : HStmt) (bv kv : Nat) (blkv : HBlock) (sv : HStmt) (ty : Ty),
-    g1.block? b = some blk ∧ blk.body[k]? = some sw ∧ sw.dsts = [(m.w, ty)] ∧ classOk (Cfg.declsOf g1) sw.inst = true ∧
-    DomAt g1.skel g1.dom b k m.v ∧
-    g1.block? bv = some blkv ∧ blkv.body[kv]? = some sv ∧ sv.dsts = [(m.v, ty)] ∧ sv.inst = sw.inst.mapOps (aliasOp L) ∧
+    g1.block? b = some blk ∧ blk.body[k]? = some sw ∧ sw.dsts = [(w, ty)] ∧ classOk (Cfg.declsOf g1) sw.inst = true ∧
+    DomAt g1.skel g1.dom b k v ∧
+    g1.block? bv = some blkv ∧ blkv.body[kv]? = some sv ∧ sv.dsts = [(v, ty)] ∧ sv.inst = sw.inst.mapOps (aliasOp L) ∧
     classOk (Cfg.declsOf g1) sv.inst = true
 
-theorem moveWf_of_moveOk {g1 : HFunc} (hP : hPre g1 = true) {L : List (Nat × Operand)} {m : Move}
-    (h : moveOk g1 L m = true) : MoveWf g1 L m := by
-  unfold moveOk at h
+theorem entryWf_of_entryOk {g1 : HFunc} (hP : hPre g1 = true) {L : List (Nat × Operand)} {w v : Nat}
+    (h : entryOk g1 L w v = true) : EntryWf g1 L w v := by
+  unfold entryOk at h
   obtain ⟨b, hbm, h1⟩ := List.any_eq_true.mp h
   obtain ⟨⟨sw, k⟩, hsk, h2⟩ := List.any_eq_true.mp h1
   have hsw : b.body[k]? = some sw := List.mem_zipIdx_iff_getElem?.mp hsk
   split at h2
-  · next w ty hd =>
+  · next w' ty hd =>
     simp only [Bool.and_eq_true, beq_iff_eq] at h2
     obtain ⟨⟨⟨hw, hc⟩, hu⟩, h3⟩ := h2
     obtain ⟨b', hb'm, h4⟩ := List.any_eq_true.mp h3
@@ -366,35 +375,40 @@ theorem moveWf_of_moveOk {g1 : HFunc} (hP : hPre g1 = true) {L : List (Nat × Op
       Steps.useOk_sound (hPre_ids hP) hu, hblock?_of_mem hP hb'm, hkv, h5.1.1, h5.1.2, h5.2⟩
   · cases h2
 
+/-- Each entry of `L` is `w ↦ var v` with `v` well formed in `g1`. -/
+def AliasWf (g1 : HFunc) (L : List (Nat × Operand)) : Prop :=
+  ∀ w o, L.lookup w = some o → ∃ v, o = .var v ∧ EntryWf g1 L w v
+
+/-- What `aliasesOk` accepting says. -/
+theorem aliasWf_of_aliasesOk {g : HFunc} {L : List (Nat × Operand)} (h : aliasesOk g L = true) :
+    hPre g = true ∧ AliasWf g L := by
+  simp only [aliasesOk, Bool.and_eq_true, List.all_eq_true] at h
+  refine ⟨h.1, fun w o hl => ?_⟩
+  have hw := h.2 (w, o) (Steps.mem_of_lookup hl)
+  cases o with
+  | imm bits n => cases hw
+  | var v => exact ⟨v, rfl, entryWf_of_entryOk h.1 hw⟩
+
 /-! ## The aliases, a client of `AliasGen` -/
 
 section sim
 
-variable {c : H.Ctx} {I : ExecutionEnv} {g1 : HFunc} {ms : List Move}
+variable {c : H.Ctx} {I : ExecutionEnv} {g1 : HFunc} {L : List (Nat × Operand)}
 
-/-- Each move is well formed in `g1`. -/
-def Wf (g1 : HFunc) (ms : List Move) : Prop := ∀ m ∈ ms, MoveWf g1 (aliasesOf ms) m
-
-theorem Wf.locatedDef (hW : Wf g1 ms) : LocatedDef g1 (aliasesOf ms) := fun w o hl => by
-  obtain ⟨m, hm, he⟩ := List.mem_map.mp (Steps.mem_of_lookup hl)
-  simp only [Prod.mk.injEq] at he
-  obtain ⟨rfl, rfl⟩ := he
-  obtain ⟨b, k, blk, sw, -, -, -, -, _, hb, hs, hd, -, hdom, -, -, -, -, -⟩ := hW m hm
+theorem AliasWf.locatedDef (hW : AliasWf g1 L) : LocatedDef g1 L := fun w o hl => by
+  obtain ⟨v, rfl, b, k, blk, sw, -, -, -, -, _, hb, hs, hd, -, hdom, -, -, -, -, -⟩ := hW w o hl
   exact ⟨b, k, blk, sw, hb, hs, by simp [hd], fun x hx => by cases hx; exact hdom⟩
 
-/-- A statement that gives values and defines a moved id gives its copy's value: the copy is in scope there, defines the
+/-- A statement that gives values and defines an aliased id gives its alias's value: the alias is in scope there, defines the
     value of the same instruction (`val`), and `val` reads the operands through the aliases as it reads them. -/
-theorem hid_hoist (hP : hPre g1 = true) (hW : Wf g1 ms) {b k : Nat} {blk : HBlock} {s : HStmt}
+theorem hid_hoist (hP : hPre g1 = true) (hW : AliasWf g1 L) {b k : Nat} {blk : HBlock} {s : HStmt}
     (hb : g1.block? b = some blk) (hr : (g1.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
-    {e : HEnv} {st st' : H.State} {vals : List H.Val} (hα : AliasPoint g1 (aliasesOf ms) b k e)
+    {e : HEnv} {st st' : H.State} {vals : List H.Val} (hα : AliasPoint g1 L b k e)
     (hd : DefPoint (hoistSpec c g1) g1 b k e) (hfit : EnvFits c.structs g1 e) (hst : HStep c I e st s (.ok vals st')) :
-    ∀ v o, (aliasesOf ms).lookup v = some o → ∀ j : Nat, (s.dsts[j]?).map (·.1) = some v →
+    ∀ v o, L.lookup v = some o → ∀ j : Nat, (s.dsts[j]?).map (·.1) = some v →
       ∃ w, vals[j]? = some w ∧ H.evalOp e o = some w := by
   intro w o hl j hj
-  obtain ⟨m, hm, he⟩ := List.mem_map.mp (Steps.mem_of_lookup hl)
-  simp only [Prod.mk.injEq] at he
-  obtain ⟨rfl, rfl⟩ := he
-  obtain ⟨bw, kw, blkw, sw, bv, kv, blkv, sv, ty, hbw, hsw, hdw, hcw, hdom, hbv, hsv, hdv, hiv, hcv⟩ := hW m hm
+  obtain ⟨v, rfl, bw, kw, blkw, sw, bv, kv, blkv, sv, ty, hbw, hsw, hdw, hcw, hdom, hbv, hsv, hdv, hiv, hcv⟩ := hW w o hl
   obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hbw hsw (by simp [hdw]) hb hs (mem_of_idx hj)
   obtain rfl : j = 0 := by
     cases j with
@@ -402,7 +416,7 @@ theorem hid_hoist (hP : hPre g1 = true) (hW : Wf g1 ms) {b k : Nat} {blk : HBloc
     | succ j => simp [hdw] at hj
   have hsuppv : (hoistSpec c g1).supp sv = true := by simp [hoistSpec, hoistSupp, hdv, hcv]
   have hsuppw : (hoistSpec c g1).supp s = true := by simp [hoistSpec, hoistSupp, hdw, hcw]
-  obtain ⟨-, wv, hev, hval⟩ := hd bv kv blkv sv hbv hsv hsuppv m.v (by simp [hdv]) hdom
+  obtain ⟨-, wv, hev, hval⟩ := hd bv kv blkv sv hbv hsv hsuppv v (by simp [hdv]) hdom
   obtain ⟨w', hw', hvals⟩ := (hoistSpec c g1).run hsuppw hfit hst
   have hag := AliasGen.stmt_agree hP (hW.locatedDef.covered hP) hb hr hs hα
   have hv : hoistVal c e sv.inst = hoistVal c e s.inst := by
@@ -414,15 +428,12 @@ theorem hid_hoist (hP : hPre g1 = true) (hW : Wf g1 ms) {b k : Nat} {blk : HBloc
   have hwe : w' = wv := Option.some.inj hval'
   exact ⟨wv, by simp [hvals, hwe], hev⟩
 
-/-- A call defines no moved id. -/
-theorem hid_call (hP : hPre g1 = true) (hW : Wf g1 ms) {b k : Nat} {blk : HBlock} {s : HStmt}
+/-- A call defines no aliased id. -/
+theorem hid_call (hP : hPre g1 = true) (hW : AliasWf g1 L) {b k : Nat} {blk : HBlock} {s : HStmt}
     (hb : g1.block? b = some blk) (hs : blk.body[k]? = some s) {f : String} {as : List Operand}
-    (hsi : s.inst = .base (.call f as)) {v : Nat} {o : Operand} (hl : (aliasesOf ms).lookup v = some o)
+    (hsi : s.inst = .base (.call f as)) {v : Nat} {o : Operand} (hl : L.lookup v = some o)
     (hvm : v ∈ s.dsts.map (·.1)) : False := by
-  obtain ⟨m, hm, he⟩ := List.mem_map.mp (Steps.mem_of_lookup hl)
-  simp only [Prod.mk.injEq] at he
-  obtain ⟨rfl, rfl⟩ := he
-  obtain ⟨bw, kw, blkw, sw, -, -, -, -, _, hbw, hsw, hdw, hcw, -⟩ := hW m hm
+  obtain ⟨u, rfl, bw, kw, blkw, sw, -, -, -, -, _, hbw, hsw, hdw, hcw, -⟩ := hW v o hl
   obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hbw hsw (by simp [hdw]) hb hs hvm
   rw [hsi] at hcw
   simp [classOk] at hcw
@@ -434,7 +445,7 @@ theorem hoistSpec_not_call {s : HStmt} {f : String} {as : List Operand} (hsi : s
   simp [classOk] at this
 
 /-- The definitions of the hoistable statements and the declared types along a run: the client of the aliases. -/
-def client (hP : hPre g1 = true) (hW : Wf g1 ms) : AliasGen.Client g1 (aliasesOf ms) c I where
+def client (hP : hPre g1 = true) (hW : AliasWf g1 L) : AliasGen.Client g1 L c I where
   P b k e := DefPoint (hoistSpec c g1) g1 b k e ∧ EnvFits c.structs g1 e
   stepOk hb hr hs _ hd hst hbv :=
     ⟨DefFacts.defPoint_succ hP hb hr hs hd.1 hbv fun hsupp => (hoistSpec c g1).run hsupp hd.2 hst,
@@ -455,10 +466,17 @@ def client (hP : hPre g1 = true) (hW : Wf g1 ms) : AliasGen.Client g1 (aliasesOf
   edge hb _ _ hd _ := ⟨DefFacts.defPoint_edge hb hd.1, hd.2⟩
   init _ hbv := ⟨(fun _ hp => by cases hp), EnvFits.entry (I := I) (declsNodup_of_hPre hP) hbv⟩
 
-/-- The uses of the moved ids replaced by their copies: the same behaviour, for any calls. -/
-theorem aliasSim (hP : hPre g1 = true) (hW : Wf g1 ms) (c : H.Ctx) (I : ExecutionEnv) :
-    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) (mapFunc (aliasesOf ms) g1) g1 :=
+/-- The uses of the aliased ids replaced by their aliases: the same behaviour, for any calls. -/
+theorem aliasSim (hP : hPre g1 = true) (hW : AliasWf g1 L) (c : H.Ctx) (I : ExecutionEnv) :
+    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) (mapFunc L g1) g1 :=
   AliasGen.aliasSim_gen hP hW.locatedDef.located (hW.locatedDef.covered hP) (client hP hW)
+
+/-- The aliases `aliasesOk` accepts: the uses of each aliased id replaced by the alias, the same behaviour, for any calls.  No
+    state and no hypothesis on the context: the value of each of the three classes is a function of the environment
+    (`hoistVal`).  This is the alias half of a hoist (`hoistAliasSim`), for any function and entries. -/
+theorem aliasSim_of_aliasesOk {g : HFunc} {L : List (Nat × Operand)} (h : aliasesOk g L = true) (c : H.Ctx)
+    (I : ExecutionEnv) : FuncSim (HLang c I) (Rel.eqSub (HLang c I)) (mapFunc L g) g :=
+  aliasSim (aliasWf_of_aliasesOk h).1 (aliasWf_of_aliasesOk h).2 c I
 
 end sim
 
@@ -486,7 +504,7 @@ theorem copyOf_dsts {g : HFunc} {L : List (Nat × Operand)} {m : Move} {s : HStm
 theorem hoistAdd_ok {g : HFunc} {ms : List Move} (h : hoistCheck g ms = true) (c : H.Ctx) (I : ExecutionEnv) :
     AddFresh.AddOk c I g (hoistAdd g ms) := by
   simp only [hoistCheck, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, Bool.not_eq_true'] at h
-  obtain ⟨⟨⟨⟨-, hfresh⟩, hpure⟩, -⟩, -⟩ := h
+  obtain ⟨⟨⟨-, hfresh⟩, hpure⟩, -⟩ := h
   refine ⟨rfl, List.forall₂_map_right_iff.mpr (List.forall₂_same.mpr fun b _ => ⟨rfl, rfl, ?_, ?_⟩)⟩
   · simpa using added_append (P := AddFresh.FreshPhi g) (adds := []) (by simp) b.phis
   · refine added_append (fun s' hs' => ?_) b.body
@@ -499,16 +517,11 @@ theorem hoistAdd_ok {g : HFunc} {ms : List Move} (h : hoistCheck g ms = true) (c
 
 /-! ## The refinements -/
 
-theorem hoistCheck_wf {g : HFunc} {ms : List Move} (h : hoistCheck g ms = true) :
-    hPre (hoistAdd g ms) = true ∧ Wf (hoistAdd g ms) ms := by
-  simp only [hoistCheck, Bool.and_eq_true, List.all_eq_true] at h
-  obtain ⟨⟨-, hP⟩, hm⟩ := h
-  exact ⟨hP, fun m hmm => moveWf_of_moveOk hP (hm m hmm)⟩
-
 /-- The uses of the moved ids replaced by their copies in `hoistAdd g ms`: the same behaviour, for any calls. -/
 theorem hoistAliasSim {g : HFunc} {ms : List Move} (h : hoistCheck g ms = true) (c : H.Ctx) (I : ExecutionEnv) :
-    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) (mapFunc (aliasesOf ms) (hoistAdd g ms)) (hoistAdd g ms) :=
-  aliasSim (hoistCheck_wf h).1 (hoistCheck_wf h).2 c I
+    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) (mapFunc (aliasesOf ms) (hoistAdd g ms)) (hoistAdd g ms) := by
+  simp only [hoistCheck, Bool.and_eq_true] at h
+  exact aliasSim_of_aliasesOk h.2 c I
 
 /-- `g` with the copies added and the uses of the moved ids replaced by them refines `g`.  No hypothesis on loops, calldata
     or the context: the check is dominance and purity. -/

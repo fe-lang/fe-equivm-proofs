@@ -398,11 +398,11 @@ theorem deposit_check : checkFunc depositPre depositPost = true := by decide +ke
 theorem direct_static_check : checkFunc directStaticPre directStaticPost = true := by decide +kernel
 
 theorem deposit_funcSim (c : H.Ctx) (I : ExecutionEnv) :
-    FuncSim (HLang c I) (Rel.injLeSub c I) depositPost depositPre :=
+    FuncSim (HLang c I) (Rel.injPadSub c I) depositPost depositPre :=
   checkFunc_sound deposit_check c I
 
 theorem direct_static_funcSim (c : H.Ctx) (I : ExecutionEnv) :
-    FuncSim (HLang c I) (Rel.injLeSub c I) directStaticPost directStaticPre :=
+    FuncSim (HLang c I) (Rel.injPadSub c I) directStaticPost directStaticPre :=
   checkFunc_sound direct_static_check c I
 
 /-- A section made of the function, and the same for an object. -/
@@ -428,5 +428,485 @@ example : checkFunc depositPost depositPre = false := by decide +kernel
 
 /-- A function with a site of another size is refused. -/
 example : checkFunc depositPre { depositPost with rets := [.int 256] } = false := by decide +kernel
+
+/-! ## A site that is not a multiple of 32 bytes
+
+`contract_runtime_root_Holder` of `feproofs/O1/WETH9` at corpus v21 (`-O1`), before and after `promote_mallocs`: five
+sites of 32, 0, 36, 0 and 32 bytes, of which the sites of 32 bytes and the one of 36 bytes are promoted, to windows
+of 1, 2 and 1 words (the 36-byte block grows to 64 bytes in the output); the two `evm_malloc 0` stay.  The check is
+decided by the kernel, as `holder_funcSim` and `holder_refines` take it. -/
+
+def holderPre : HFunc :=
+    { name := "contract_runtime_root_Holder",
+      params := [],
+      rets := [],
+      blocks := [{ id := 0,
+                   phis := [],
+                   body := [{ dsts := [(1, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.evm (Fe.Sonatina.EvmOp.calldataSize) []) },
+                            { dsts := [(2, Fe.Sonatina.Ty.int 1)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.cmp
+                                          (Fe.Sonatina.CmpOp.lt)
+                                          (Fe.Sonatina.Operand.var 1)
+                                          (Fe.Sonatina.Operand.imm 256 4)) }],
+                   term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.br (Fe.Sonatina.Operand.var 2) 10 2) },
+                 { id := 2,
+                   phis := [],
+                   body := [{ dsts := [(4, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.evm
+                                          (Fe.Sonatina.EvmOp.calldataLoad)
+                                          [Fe.Sonatina.Operand.imm 256 0]) },
+                            { dsts := [(6, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.bin
+                                          (Fe.Sonatina.BinOp.shr)
+                                          (Fe.Sonatina.Operand.imm 256 224)
+                                          (Fe.Sonatina.Operand.var 4)) }],
+                   term := Fe.Sonatina.H.HTerm.base
+                             (Fe.Sonatina.Term.brTable
+                               (Fe.Sonatina.Operand.var 6)
+                               (some 10)
+                               [(Fe.Sonatina.Operand.imm 256 1, 12)]) },
+                 { id := 10,
+                   phis := [],
+                   body := [],
+                   term := Fe.Sonatina.H.HTerm.base
+                             (Fe.Sonatina.Term.evmReturn (Fe.Sonatina.Operand.imm 256 0) (Fe.Sonatina.Operand.imm 256 0)) },
+                 { id := 12,
+                   phis := [],
+                   body := [{ dsts := [(11, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.evm (Fe.Sonatina.EvmOp.callValue) []) },
+                            { dsts := [(12, Fe.Sonatina.Ty.int 1)],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.isZero (Fe.Sonatina.Operand.var 11)) }],
+                   term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.br (Fe.Sonatina.Operand.var 12) 14 13) },
+                 { id := 13,
+                   phis := [],
+                   body := [],
+                   term := Fe.Sonatina.H.HTerm.base
+                             (Fe.Sonatina.Term.evmRevert (Fe.Sonatina.Operand.imm 256 0) (Fe.Sonatina.Operand.imm 256 0)) },
+                 { id := 14,
+                   phis := [],
+                   body := [{ dsts := [(13, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.evm (Fe.Sonatina.EvmOp.calldataSize) []) },
+                            { dsts := [(16, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.bin
+                                          (Fe.Sonatina.BinOp.sub)
+                                          (Fe.Sonatina.Operand.var 13)
+                                          (Fe.Sonatina.Operand.imm 256 4)) },
+                            { dsts := [(18, Fe.Sonatina.Ty.int 1)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.cmp
+                                          (Fe.Sonatina.CmpOp.slt)
+                                          (Fe.Sonatina.Operand.var 16)
+                                          (Fe.Sonatina.Operand.imm 256 64)) }],
+                   term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.br (Fe.Sonatina.Operand.var 18) 15 16) },
+                 { id := 15,
+                   phis := [],
+                   body := [],
+                   term := Fe.Sonatina.H.HTerm.base
+                             (Fe.Sonatina.Term.evmRevert (Fe.Sonatina.Operand.imm 256 0) (Fe.Sonatina.Operand.imm 256 0)) },
+                 { id := 16,
+                   phis := [],
+                   body := [{ dsts := [(19, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.evm
+                                          (Fe.Sonatina.EvmOp.calldataLoad)
+                                          [Fe.Sonatina.Operand.imm 256 4]) },
+                            { dsts := [(21, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.bin
+                                          (Fe.Sonatina.BinOp.shr)
+                                          (Fe.Sonatina.Operand.imm 256 160)
+                                          (Fe.Sonatina.Operand.var 19)) },
+                            { dsts := [(22, Fe.Sonatina.Ty.int 1)],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.isZero (Fe.Sonatina.Operand.var 21)) }],
+                   term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.br (Fe.Sonatina.Operand.var 22) 18 17) },
+                 { id := 17,
+                   phis := [],
+                   body := [],
+                   term := Fe.Sonatina.H.HTerm.base
+                             (Fe.Sonatina.Term.evmRevert (Fe.Sonatina.Operand.imm 256 0) (Fe.Sonatina.Operand.imm 256 0)) },
+                 { id := 18,
+                   phis := [],
+                   body := [{ dsts := [(32, Fe.Sonatina.Ty.ptr (Fe.Sonatina.Ty.int 256))],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.malloc (Fe.Sonatina.Operand.imm 256 32)) },
+                            { dsts := [(33, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.cast
+                                          (Fe.Sonatina.CastOp.ptrToInt)
+                                          (Fe.Sonatina.Operand.var 32)
+                                          (Fe.Sonatina.Ty.int 256)) },
+                            { dsts := [(36, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.bin
+                                          (Fe.Sonatina.BinOp.add)
+                                          (Fe.Sonatina.Operand.var 33)
+                                          (Fe.Sonatina.Operand.imm 256 4)) },
+                            { dsts := [],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.mstore
+                                          (Fe.Sonatina.Operand.var 33)
+                                          (Fe.Sonatina.Operand.imm
+                                            256
+                                            94482241256677223720308674365448432550660581809977780367718865401173155774464)
+                                          (Fe.Sonatina.Ty.int 256)) },
+                            { dsts := [],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.memzero
+                                          (Fe.Sonatina.Operand.var 36)
+                                          (Fe.Sonatina.Operand.imm 256 0)) },
+                            { dsts := [(106, Fe.Sonatina.Ty.ptr (Fe.Sonatina.Ty.int 256))],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.malloc (Fe.Sonatina.Operand.imm 256 0)) },
+                            { dsts := [(107, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.cast
+                                          (Fe.Sonatina.CastOp.ptrToInt)
+                                          (Fe.Sonatina.Operand.var 106)
+                                          (Fe.Sonatina.Ty.int 256)) },
+                            { dsts := [(25, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.evm
+                                          (Fe.Sonatina.EvmOp.calldataLoad)
+                                          [Fe.Sonatina.Operand.imm 256 36]) },
+                            { dsts := [(53, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.evm
+                                          (Fe.Sonatina.EvmOp.call)
+                                          [Fe.Sonatina.Operand.imm 256 1000000,
+                                           Fe.Sonatina.Operand.var 19,
+                                           Fe.Sonatina.Operand.var 25,
+                                           Fe.Sonatina.Operand.var 33,
+                                           Fe.Sonatina.Operand.imm 256 4,
+                                           Fe.Sonatina.Operand.var 107,
+                                           Fe.Sonatina.Operand.imm 256 0]) },
+                            { dsts := [(54, Fe.Sonatina.Ty.int 1)],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.isZero (Fe.Sonatina.Operand.var 53)) },
+                            { dsts := [(55, Fe.Sonatina.Ty.int 1)],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.isZero (Fe.Sonatina.Operand.var 54)) },
+                            { dsts := [],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.call "decode_call_output" [Fe.Sonatina.Operand.var 55]) },
+                            { dsts := [(60, Fe.Sonatina.Ty.ptr (Fe.Sonatina.Ty.int 256))],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.malloc (Fe.Sonatina.Operand.imm 256 36)) },
+                            { dsts := [(61, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.cast
+                                          (Fe.Sonatina.CastOp.ptrToInt)
+                                          (Fe.Sonatina.Operand.var 60)
+                                          (Fe.Sonatina.Ty.int 256)) },
+                            { dsts := [(64, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.bin
+                                          (Fe.Sonatina.BinOp.add)
+                                          (Fe.Sonatina.Operand.var 61)
+                                          (Fe.Sonatina.Operand.imm 256 4)) },
+                            { dsts := [],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.mstore
+                                          (Fe.Sonatina.Operand.var 61)
+                                          (Fe.Sonatina.Operand.imm
+                                            256
+                                            20853193852723734048814770637610870652489083209607696777694672748161462697984)
+                                          (Fe.Sonatina.Ty.int 256)) },
+                            { dsts := [],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.memzero
+                                          (Fe.Sonatina.Operand.var 64)
+                                          (Fe.Sonatina.Operand.imm 256 32)) },
+                            { dsts := [],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.mstore
+                                          (Fe.Sonatina.Operand.var 64)
+                                          (Fe.Sonatina.Operand.var 25)
+                                          (Fe.Sonatina.Ty.int 256)) },
+                            { dsts := [(109, Fe.Sonatina.Ty.ptr (Fe.Sonatina.Ty.int 256))],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.malloc (Fe.Sonatina.Operand.imm 256 0)) },
+                            { dsts := [(110, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.cast
+                                          (Fe.Sonatina.CastOp.ptrToInt)
+                                          (Fe.Sonatina.Operand.var 109)
+                                          (Fe.Sonatina.Ty.int 256)) },
+                            { dsts := [(77, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.evm
+                                          (Fe.Sonatina.EvmOp.call)
+                                          [Fe.Sonatina.Operand.imm 256 1000000,
+                                           Fe.Sonatina.Operand.var 19,
+                                           Fe.Sonatina.Operand.imm 256 0,
+                                           Fe.Sonatina.Operand.var 61,
+                                           Fe.Sonatina.Operand.imm 256 36,
+                                           Fe.Sonatina.Operand.var 110,
+                                           Fe.Sonatina.Operand.imm 256 0]) },
+                            { dsts := [(78, Fe.Sonatina.Ty.int 1)],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.isZero (Fe.Sonatina.Operand.var 77)) },
+                            { dsts := [(79, Fe.Sonatina.Ty.int 1)],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.isZero (Fe.Sonatina.Operand.var 78)) },
+                            { dsts := [],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.call "decode_call_output" [Fe.Sonatina.Operand.var 79]) },
+                            { dsts := [(80, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.evm (Fe.Sonatina.EvmOp.selfBalance) []) },
+                            { dsts := [(85, Fe.Sonatina.Ty.ptr (Fe.Sonatina.Ty.int 256))],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.malloc (Fe.Sonatina.Operand.imm 256 32)) }],
+                   term := Fe.Sonatina.H.HTerm.returnWord (Fe.Sonatina.Operand.var 80) }] }
+
+def holderPost : HFunc :=
+    { name := "contract_runtime_root_Holder",
+      params := [],
+      rets := [],
+      blocks := [{ id := 0,
+                   phis := [],
+                   body := [{ dsts := [(1, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.evm (Fe.Sonatina.EvmOp.calldataSize) []) },
+                            { dsts := [(2, Fe.Sonatina.Ty.int 1)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.cmp
+                                          (Fe.Sonatina.CmpOp.lt)
+                                          (Fe.Sonatina.Operand.var 1)
+                                          (Fe.Sonatina.Operand.imm 256 4)) }],
+                   term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.br (Fe.Sonatina.Operand.var 2) 10 2) },
+                 { id := 2,
+                   phis := [],
+                   body := [{ dsts := [(4, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.evm
+                                          (Fe.Sonatina.EvmOp.calldataLoad)
+                                          [Fe.Sonatina.Operand.imm 256 0]) },
+                            { dsts := [(6, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.bin
+                                          (Fe.Sonatina.BinOp.shr)
+                                          (Fe.Sonatina.Operand.imm 256 224)
+                                          (Fe.Sonatina.Operand.var 4)) }],
+                   term := Fe.Sonatina.H.HTerm.base
+                             (Fe.Sonatina.Term.brTable
+                               (Fe.Sonatina.Operand.var 6)
+                               (some 10)
+                               [(Fe.Sonatina.Operand.imm 256 1, 12)]) },
+                 { id := 10,
+                   phis := [],
+                   body := [],
+                   term := Fe.Sonatina.H.HTerm.base
+                             (Fe.Sonatina.Term.evmReturn (Fe.Sonatina.Operand.imm 256 0) (Fe.Sonatina.Operand.imm 256 0)) },
+                 { id := 12,
+                   phis := [],
+                   body := [{ dsts := [(11, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.evm (Fe.Sonatina.EvmOp.callValue) []) },
+                            { dsts := [(12, Fe.Sonatina.Ty.int 1)],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.isZero (Fe.Sonatina.Operand.var 11)) }],
+                   term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.br (Fe.Sonatina.Operand.var 12) 14 13) },
+                 { id := 13,
+                   phis := [],
+                   body := [],
+                   term := Fe.Sonatina.H.HTerm.base
+                             (Fe.Sonatina.Term.evmRevert (Fe.Sonatina.Operand.imm 256 0) (Fe.Sonatina.Operand.imm 256 0)) },
+                 { id := 14,
+                   phis := [],
+                   body := [{ dsts := [(13, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.evm (Fe.Sonatina.EvmOp.calldataSize) []) },
+                            { dsts := [(16, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.bin
+                                          (Fe.Sonatina.BinOp.sub)
+                                          (Fe.Sonatina.Operand.var 13)
+                                          (Fe.Sonatina.Operand.imm 256 4)) },
+                            { dsts := [(18, Fe.Sonatina.Ty.int 1)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.cmp
+                                          (Fe.Sonatina.CmpOp.slt)
+                                          (Fe.Sonatina.Operand.var 16)
+                                          (Fe.Sonatina.Operand.imm 256 64)) }],
+                   term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.br (Fe.Sonatina.Operand.var 18) 15 16) },
+                 { id := 15,
+                   phis := [],
+                   body := [],
+                   term := Fe.Sonatina.H.HTerm.base
+                             (Fe.Sonatina.Term.evmRevert (Fe.Sonatina.Operand.imm 256 0) (Fe.Sonatina.Operand.imm 256 0)) },
+                 { id := 16,
+                   phis := [],
+                   body := [{ dsts := [(19, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.evm
+                                          (Fe.Sonatina.EvmOp.calldataLoad)
+                                          [Fe.Sonatina.Operand.imm 256 4]) },
+                            { dsts := [(21, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.bin
+                                          (Fe.Sonatina.BinOp.shr)
+                                          (Fe.Sonatina.Operand.imm 256 160)
+                                          (Fe.Sonatina.Operand.var 19)) },
+                            { dsts := [(22, Fe.Sonatina.Ty.int 1)],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.isZero (Fe.Sonatina.Operand.var 21)) }],
+                   term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.br (Fe.Sonatina.Operand.var 22) 18 17) },
+                 { id := 17,
+                   phis := [],
+                   body := [],
+                   term := Fe.Sonatina.H.HTerm.base
+                             (Fe.Sonatina.Term.evmRevert (Fe.Sonatina.Operand.imm 256 0) (Fe.Sonatina.Operand.imm 256 0)) },
+                 { id := 18,
+                   phis := [],
+                   body := [{ dsts := [(115, Fe.Sonatina.Ty.ptr (Fe.Sonatina.Ty.array (Fe.Sonatina.Ty.int 256) 1))],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.alloca (Fe.Sonatina.Ty.array (Fe.Sonatina.Ty.int 256) 1)) },
+                            { dsts := [(116, Fe.Sonatina.Ty.ptr (Fe.Sonatina.Ty.int 256))],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.cast
+                                          (Fe.Sonatina.CastOp.bitcast)
+                                          (Fe.Sonatina.Operand.var 115)
+                                          (Fe.Sonatina.Ty.ptr (Fe.Sonatina.Ty.int 256))) },
+                            { dsts := [(33, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.cast
+                                          (Fe.Sonatina.CastOp.ptrToInt)
+                                          (Fe.Sonatina.Operand.var 116)
+                                          (Fe.Sonatina.Ty.int 256)) },
+                            { dsts := [(36, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.bin
+                                          (Fe.Sonatina.BinOp.add)
+                                          (Fe.Sonatina.Operand.var 33)
+                                          (Fe.Sonatina.Operand.imm 256 4)) },
+                            { dsts := [],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.mstore
+                                          (Fe.Sonatina.Operand.var 33)
+                                          (Fe.Sonatina.Operand.imm
+                                            256
+                                            94482241256677223720308674365448432550660581809977780367718865401173155774464)
+                                          (Fe.Sonatina.Ty.int 256)) },
+                            { dsts := [],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.memzero
+                                          (Fe.Sonatina.Operand.var 36)
+                                          (Fe.Sonatina.Operand.imm 256 0)) },
+                            { dsts := [(106, Fe.Sonatina.Ty.ptr (Fe.Sonatina.Ty.int 256))],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.malloc (Fe.Sonatina.Operand.imm 256 0)) },
+                            { dsts := [(107, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.cast
+                                          (Fe.Sonatina.CastOp.ptrToInt)
+                                          (Fe.Sonatina.Operand.var 106)
+                                          (Fe.Sonatina.Ty.int 256)) },
+                            { dsts := [(25, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.evm
+                                          (Fe.Sonatina.EvmOp.calldataLoad)
+                                          [Fe.Sonatina.Operand.imm 256 36]) },
+                            { dsts := [(53, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.evm
+                                          (Fe.Sonatina.EvmOp.call)
+                                          [Fe.Sonatina.Operand.imm 256 1000000,
+                                           Fe.Sonatina.Operand.var 19,
+                                           Fe.Sonatina.Operand.var 25,
+                                           Fe.Sonatina.Operand.var 33,
+                                           Fe.Sonatina.Operand.imm 256 4,
+                                           Fe.Sonatina.Operand.var 107,
+                                           Fe.Sonatina.Operand.imm 256 0]) },
+                            { dsts := [(54, Fe.Sonatina.Ty.int 1)],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.isZero (Fe.Sonatina.Operand.var 53)) },
+                            { dsts := [(55, Fe.Sonatina.Ty.int 1)],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.isZero (Fe.Sonatina.Operand.var 54)) },
+                            { dsts := [],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.call "decode_call_output" [Fe.Sonatina.Operand.var 55]) },
+                            { dsts := [(117, Fe.Sonatina.Ty.ptr (Fe.Sonatina.Ty.array (Fe.Sonatina.Ty.int 256) 2))],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.alloca (Fe.Sonatina.Ty.array (Fe.Sonatina.Ty.int 256) 2)) },
+                            { dsts := [(118, Fe.Sonatina.Ty.ptr (Fe.Sonatina.Ty.int 256))],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.cast
+                                          (Fe.Sonatina.CastOp.bitcast)
+                                          (Fe.Sonatina.Operand.var 117)
+                                          (Fe.Sonatina.Ty.ptr (Fe.Sonatina.Ty.int 256))) },
+                            { dsts := [(61, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.cast
+                                          (Fe.Sonatina.CastOp.ptrToInt)
+                                          (Fe.Sonatina.Operand.var 118)
+                                          (Fe.Sonatina.Ty.int 256)) },
+                            { dsts := [(64, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.bin
+                                          (Fe.Sonatina.BinOp.add)
+                                          (Fe.Sonatina.Operand.var 61)
+                                          (Fe.Sonatina.Operand.imm 256 4)) },
+                            { dsts := [],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.mstore
+                                          (Fe.Sonatina.Operand.var 61)
+                                          (Fe.Sonatina.Operand.imm
+                                            256
+                                            20853193852723734048814770637610870652489083209607696777694672748161462697984)
+                                          (Fe.Sonatina.Ty.int 256)) },
+                            { dsts := [],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.memzero
+                                          (Fe.Sonatina.Operand.var 64)
+                                          (Fe.Sonatina.Operand.imm 256 32)) },
+                            { dsts := [],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.mstore
+                                          (Fe.Sonatina.Operand.var 64)
+                                          (Fe.Sonatina.Operand.var 25)
+                                          (Fe.Sonatina.Ty.int 256)) },
+                            { dsts := [(109, Fe.Sonatina.Ty.ptr (Fe.Sonatina.Ty.int 256))],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.malloc (Fe.Sonatina.Operand.imm 256 0)) },
+                            { dsts := [(110, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.cast
+                                          (Fe.Sonatina.CastOp.ptrToInt)
+                                          (Fe.Sonatina.Operand.var 109)
+                                          (Fe.Sonatina.Ty.int 256)) },
+                            { dsts := [(77, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.evm
+                                          (Fe.Sonatina.EvmOp.call)
+                                          [Fe.Sonatina.Operand.imm 256 1000000,
+                                           Fe.Sonatina.Operand.var 19,
+                                           Fe.Sonatina.Operand.imm 256 0,
+                                           Fe.Sonatina.Operand.var 61,
+                                           Fe.Sonatina.Operand.imm 256 36,
+                                           Fe.Sonatina.Operand.var 110,
+                                           Fe.Sonatina.Operand.imm 256 0]) },
+                            { dsts := [(78, Fe.Sonatina.Ty.int 1)],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.isZero (Fe.Sonatina.Operand.var 77)) },
+                            { dsts := [(79, Fe.Sonatina.Ty.int 1)],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.isZero (Fe.Sonatina.Operand.var 78)) },
+                            { dsts := [],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.call "decode_call_output" [Fe.Sonatina.Operand.var 79]) },
+                            { dsts := [(80, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base (Fe.Sonatina.Inst.evm (Fe.Sonatina.EvmOp.selfBalance) []) },
+                            { dsts := [(119, Fe.Sonatina.Ty.ptr (Fe.Sonatina.Ty.array (Fe.Sonatina.Ty.int 256) 1))],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.alloca (Fe.Sonatina.Ty.array (Fe.Sonatina.Ty.int 256) 1)) },
+                            { dsts := [(120, Fe.Sonatina.Ty.ptr (Fe.Sonatina.Ty.int 256))],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.cast
+                                          (Fe.Sonatina.CastOp.bitcast)
+                                          (Fe.Sonatina.Operand.var 119)
+                                          (Fe.Sonatina.Ty.ptr (Fe.Sonatina.Ty.int 256))) }],
+                   term := Fe.Sonatina.H.HTerm.returnWord (Fe.Sonatina.Operand.var 80) }] }
+
+theorem holder_check : checkFunc holderPre holderPost = true := by decide +kernel
+
+theorem holder_funcSim (c : H.Ctx) (I : ExecutionEnv) :
+    FuncSim (HLang c I) (Rel.injPadSub c I) holderPost holderPre :=
+  checkFunc_sound holder_check c I
+
+theorem holder_secCheckUpdate : secCheckUpdate (sec holderPost) [holderPre] = true := by
+  decide +kernel
+
+theorem holder_refines : H.SecRefines ((sec holderPost).update [holderPre]) (sec holderPost) :=
+  secCheckUpdate_sound holder_secCheckUpdate
+
+/-- The other direction is refused. -/
+example : checkFunc holderPost holderPre = false := by decide +kernel
 
 end Fe.Sonatina.Stage3.Place.S11b.Kernel
