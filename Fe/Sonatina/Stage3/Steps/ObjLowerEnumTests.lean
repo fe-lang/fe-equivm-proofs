@@ -2161,7 +2161,8 @@ def foldS₂ : HStmt := ⟨[], .objStoreV (.enum "E") (.var 0) (.var 2)⟩
 /-! ### X12: two fields of a variant at nodes where one is above the other are refused
 
 `fieldPathsOk` (`leOf` checks it): the fields' words are distinct, so a node holds the words of one field. A layout whose
-first field is a struct and whose second is the struct's second word has the second's path below the first's. -/
+first field is a struct and whose second is the struct's second word has the second's path below the first's; a struct field spread over
+two parts is written child by child, and its children's paths count (the second field is below the first child). -/
 
 def structsP : List (String × List Ty) := [("L", [.int 1, .struct "P"]), ("P", [.int 256, .int 256])]
 
@@ -2170,5 +2171,13 @@ def leP (fields : List (List (Nat × Ty))) : LoweredEnum := ⟨"E", "L", 1, [(0,
 #guard !fieldPathsOk structsP (leP [[(0, .struct "P"), (1, .int 256)]])
 #guard fieldPathsOk structsP (leP [[(0, .int 256), (1, .int 256)]])
 #guard fieldPathsOk structsP (leP [[(0, .struct "P")], [(0, .int 256)]])
+
+def structsQ : List (String × List Ty) :=
+  [("L", [.int 1, .struct "P", .int 256]), ("P", [.int 256, .int 256]), ("Q", [.struct "P", .int 256])]
+
+def leQ (fields : List (List (Nat × Ty))) : LoweredEnum := ⟨"E", "L", 1, [(0, .struct "P"), (2, .int 256)], fields⟩
+
+#guard fieldPathsOk structsQ (leQ [[(0, .struct "Q")]])
+#guard !fieldPathsOk structsQ (leQ [[(0, .struct "Q"), (1, .int 256)]])
 
 end Fe.Sonatina.Stage3.Place.ObjLower.Tests

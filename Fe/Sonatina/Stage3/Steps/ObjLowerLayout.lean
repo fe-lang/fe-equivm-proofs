@@ -282,18 +282,34 @@ def sizeAtEveryFuel (structs structs' : List (String × List Ty)) (E L : String)
     | none => true
     | some a => H.sizeOf structs' f (.struct L) == some a
 
-/-- The index paths from the lowered struct of the fields of one variant that have words. -/
-def fieldPaths (structs : List (String × List Ty)) (le : LoweredEnum) (fs : List (Nat × Ty)) :
-    Option (List (List Nat)) :=
-  (fs.filter fun f => wordsOf structs f.2 != some 0).mapM fun (w, t) => (le.path structs w t).map (·.map (·.1))
+/-- The index paths of the nodes `writeWordF` (`ObjLowerGen`) sets for a value of type `ty` at payload `word`, with `fuel` for
+    the nesting of `ty`: the path of the node of type `ty` or of the leaf, and the children's if `ty` is cast to a node
+    of its words. -/
+def writePaths (structs : List (String × List Ty)) (le : LoweredEnum) : Nat → Nat → Ty → Option (List (List Nat))
+  | 0, _, _ => none
+  | fuel + 1, word, ty => do
+    let w ← wordsOf structs ty
+    if w == 0 then return []
+    let path ← le.path structs word ty
+    let (_, nodeTy) ← path.getLast?
+    if nodeTy == ty then return [path.map (·.1)]
+    else match ty.fieldTys structs with
+      | none => return [path.map (·.1)]
+      | some children =>
+        let r ← children.foldlM (fun (acc : Nat × List (List Nat)) child => do
+          let ps ← writePaths structs le fuel acc.1 child
+          let cw ← wordsOf structs child
+          return (acc.1 + cw, acc.2 ++ ps)) (word, [])
+        return r.2
 
-/-- The fields of each variant that have words go to nodes none of which is, or is below, another's: the paths of two
-    fields are not prefixes of each other (distinct fields have distinct words, so a node holds the words of one). -/
+/-- The nodes written for the fields of each variant are none an ancestor of another (distinct fields have distinct
+    words, so a node holds the words of one): the index paths `writePaths` lists are pairwise not prefixes of one
+    another.  A write to a node leaves the others as they were. -/
 def fieldPathsOk (structs : List (String × List Ty)) (le : LoweredEnum) : Bool :=
   le.fields.all fun fs =>
-    match fieldPaths structs le fs with
+    match fs.mapM fun (w, t) => writePaths structs le sizeFuel w t with
     | none => false
-    | some ps => decide (ps.Pairwise fun p q => ¬ p <+: q ∧ ¬ q <+: p)
+    | some pss => decide (pss.flatten.Pairwise fun p q => ¬ p <+: q ∧ ¬ q <+: p)
 
 /-- The layout of the lowered enum `E`, whose lowered struct is `L`, in the table `structs'` after the pass. -/
 def leOf (structs structs' : List (String × List Ty)) (em : EnumMap) (p : String × String) :
