@@ -1,0 +1,236 @@
+import Fe.Sonatina.Stage3.Steps.KbAlias
+import Fe.Sonatina.Stage3.Steps.Group
+import Fe.Sonatina.Cfg.AdceHTests
+
+/-!
+# Tests of the check of `known_bits_simplify` (`Stage3/Steps/KbAlias.lean`, `s3/kb1`)
+
+`KbAlias.checkFunc` on hand-written pairs in the IR text syntax, the step `secCheckUpdate` on sections built from
+them, and the passes of the aggregate cleanup (`Group.aggregatePasses`, places 24 and 36).
+
+Accepted: an `or v 0` removed, its uses replaced by `v`; `xor` and the zero first; a chain of identities; a use in another
+block, in a terminator and in a phi; an identity of a pointer (`or p 0` keeps its origin: the address of a store);
+two functions' worth of identities in one block.
+
+Rejected, each with the reason `whyFunc` names: the uses are replaced by another value; the identity is removed with its uses
+left; the uses are replaced and the identity kept; an `or` with a nonzero immediate; an `and` with a mask (a fact the check
+does not have); a statement that is no identity (an `add`); an input that is not strict SSA.
+-/
+
+namespace Fe.Sonatina.Stage3.Place.KbAlias.Tests
+
+open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.AdceH.Tests
+
+def why (types : List String) (pre post : String) : Option String :=
+  let (s, f) := readFn types pre
+  whyFunc s f (readFn types post).2
+
+def agree (types : List String) (pre post : String) : Bool :=
+  let (s, f) := readFn types pre
+  checkFunc s f (readFn types post).2 == (why types pre post).isNone
+
+def accepts (types : List String) (pre post : String) : Bool :=
+  let (s, f) := readFn types pre
+  (checkFunc s f (readFn types post).2 && agree types pre post) ||
+    dbgTrace s!"rejected: {repr (why types pre post)}" fun _ => false
+
+def rejects (r : String) (types : List String) (pre post : String) : Bool :=
+  let (s, f) := readFn types pre
+  let w := why types pre post
+  (!checkFunc s f (readFn types post).2 && agree types pre post && w.any (has · r)) ||
+    dbgTrace s!"expected {repr r}, got {repr w}" fun _ => false
+
+/-! ## One identity -/
+
+def pre1 (stmt : String) : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        v1.i256 = add v0 1.i256;
+        @STMT@
+        v3.i256 = add v2 v2;
+        return v3;
+}
+".replace "@STMT@" stmt
+
+def post1 : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        v1.i256 = add v0 1.i256;
+        v3.i256 = add v1 v1;
+        return v3;
+}
+"
+
+#guard accepts [] (pre1 "v2.i256 = or v1 0.i256;") post1
+#guard accepts [] (pre1 "v2.i256 = or 0.i256 v1;") post1
+#guard accepts [] (pre1 "v2.i256 = xor v1 0.i256;") post1
+#guard accepts [] (pre1 "v2.i256 = xor 0.i256 v1;") post1
+-- the output is the input: the pair is no step
+#guard accepts [] post1 post1
+
+-- the uses go to another value
+#guard rejects "named in the output" [] (pre1 "v2.i256 = or v1 0.i256;")
+  (post1.replace "add v1 v1" "add v0 v0")
+-- the identity is gone and its uses are not substituted
+#guard rejects "named in the output" [] (pre1 "v2.i256 = or v1 0.i256;") (post1.replace "add v1 v1" "add v2 v2")
+-- the uses are substituted and the identity stays
+#guard rejects "named in the output" [] (pre1 "v2.i256 = or v1 0.i256;")
+  (post1.replace "v3.i256 = add v1 v1;" "v2.i256 = or v1 0.i256;\n        v3.i256 = add v1 v1;")
+-- a nonzero immediate is no identity
+#guard rejects "named in the output" [] (pre1 "v2.i256 = or v1 1.i256;") post1
+-- nor is an `and` with a mask (it needs a known-bits fact), nor an `add` of zero (tier 1)
+#guard rejects "named in the output" [] (pre1 "v2.i256 = and v1 255.i256;") post1
+#guard rejects "named in the output" [] (pre1 "v2.i256 = add v1 0.i256;") post1
+-- an input whose operand is not defined
+#guard rejects "hPre" [] (pre1 "v2.i256 = or v9 0.i256;") post1
+
+/-! ## Chains, blocks, phis -/
+
+def preChain : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        v1.i256 = add v0 1.i256;
+        v2.i256 = or v1 0.i256;
+        v3.i256 = xor 0.i256 v2;
+        v4.i256 = or v3 0.i256;
+        v5.i256 = add v4 v3;
+        return v5;
+}
+"
+
+def postChain : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        v1.i256 = add v0 1.i256;
+        v5.i256 = add v1 v1;
+        return v5;
+}
+"
+
+#guard accepts [] preChain postChain
+-- only the first of the chain removed: the rest are uses of it
+#guard rejects "named in the output" [] preChain (postChain.replace "v5.i256 = add v1 v1;" "v3.i256 = xor 0.i256 v1;\n        v5.i256 = add v3 v1;")
+
+def preBlocks : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        v1.i256 = add v0 1.i256;
+        v2.i256 = or v1 0.i256;
+        br v2 block1 block2;
+
+    block1:
+        v3.i256 = add v2 v2;
+        jump block3;
+
+    block2:
+        v4.i256 = add v2 1.i256;
+        jump block3;
+
+    block3:
+        v5.i256 = phi (v3 block1) (v2 block2);
+        v6.i256 = add v5 v2;
+        return v6;
+}
+"
+
+def postBlocks : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        v1.i256 = add v0 1.i256;
+        br v1 block1 block2;
+
+    block1:
+        v3.i256 = add v1 v1;
+        jump block3;
+
+    block2:
+        jump block3;
+
+    block3:
+        v5.i256 = phi (v3 block1) (v1 block2);
+        v6.i256 = add v5 v1;
+        return v6;
+}
+"
+
+#guard accepts [] preBlocks postBlocks
+-- the phi operand left as it was
+#guard rejects "differs" [] preBlocks (postBlocks.replace "(v1 block2)" "(v2 block2)")
+
+/-! ## A pointer -/
+
+def prePtr : String := "
+func private %main() {
+    block0:
+        v1.*i256 = alloca i256;
+        v2.i256 = or v1 0.i256;
+        mstore v2 7.i256 i256;
+        return;
+}
+"
+
+def postPtr : String := "
+func private %main() {
+    block0:
+        v1.*i256 = alloca i256;
+        mstore v1 7.i256 i256;
+        return;
+}
+"
+
+#guard accepts [] prePtr postPtr
+
+/-! ## The step and the passes -/
+
+def secOf (fns : List String) : HSection :=
+  match H.Parse.parseModule (hdr [] ++ "\n".intercalate fns) with
+  | .ok m => ⟨m, "main", []⟩
+  | .error e => panic! e
+
+def funcOf (fn : String) : HFunc := (readFn [] fn).2
+
+#guard secCheckUpdate (secOf [post1]) [funcOf (pre1 "v2.i256 = or v1 0.i256;")]
+#guard secCheckUpdate (secOf [postChain]) [funcOf preChain]
+#guard secCheckUpdate (secOf [post1]) []
+#guard !secCheckUpdate (secOf [post1]) [funcOf (pre1 "v2.i256 = or v1 1.i256;")]
+-- a function the section lacks
+#guard !secCheckUpdate (secOf [postChain]) [funcOf (pre1 "v2.i256 = or v1 0.i256;")]
+
+-- `known_bits_simplify` of the aggregate cleanup (the sixth pass, place 24) is checked by `KbAlias`; the step of another
+-- kind in it is refused with the kind; a step that lists no function is accepted
+def obj (S : HSection) : H.Object := ⟨S, S⟩
+
+def pass24 (steps : List Group.Sub) : List Group.Step :=
+  (Group.empty Group.aggregatePasses).set 5 (.step ⟨steps, ⟨[], []⟩⟩)
+
+def lists (fn : String) : Pre.Changed := ⟨[funcOf fn], [funcOf fn]⟩
+
+#guard Group.check Group.aggregatePasses (pass24 [⟨"known_bits_simplify", lists (pre1 "v2.i256 = or v1 0.i256;")⟩])
+  (obj (secOf [post1]))
+#guard !Group.check Group.aggregatePasses (pass24 [⟨"known_bits_simplify", lists (pre1 "v2.i256 = and v1 255.i256;")⟩])
+  (obj (secOf [post1]))
+#guard (Group.why Group.aggregatePasses (pass24 [⟨"known_bits_simplify", lists (pre1 "v2.i256 = and v1 255.i256;")⟩])
+  (obj (secOf [post1]))).any fun (p, _, r) => p == "known_bits_simplify" && has r "known_bits_simplify: main: "
+#guard !Group.check Group.aggregatePasses (pass24 [⟨"sccp_fold", lists (pre1 "v2.i256 = or v1 0.i256;")⟩])
+  (obj (secOf [post1]))
+#guard Group.check Group.aggregatePasses (pass24 [⟨"sccp_fold", ⟨[], []⟩⟩]) (obj (secOf [post1]))
+
+/-! ## The kernel -/
+
+/-- The input and the output of `pre1`, as terms: the kernel decides the pair. -/
+def kPre : HFunc :=
+  ⟨"main", [(0, .int 256)], [.int 256],
+    [⟨0, [], [⟨[(1, .int 256)], .base (.bin .add (.var 0) (.imm 256 1))⟩,
+        ⟨[(2, .int 256)], .base (.bin .or (.var 1) (.imm 256 0))⟩,
+        ⟨[(3, .int 256)], .base (.bin .add (.var 2) (.var 2))⟩], .base (.ret [.var 3])⟩]⟩
+
+def kPost : HFunc :=
+  ⟨"main", [(0, .int 256)], [.int 256],
+    [⟨0, [], [⟨[(1, .int 256)], .base (.bin .add (.var 0) (.imm 256 1))⟩,
+        ⟨[(3, .int 256)], .base (.bin .add (.var 1) (.var 1))⟩], .base (.ret [.var 3])⟩]⟩
+
+example : checkFunc [] kPre kPost = true := by decide +kernel
+
+example : checkFunc [] kPost kPre = false := by decide +kernel
+
+end Fe.Sonatina.Stage3.Place.KbAlias.Tests
