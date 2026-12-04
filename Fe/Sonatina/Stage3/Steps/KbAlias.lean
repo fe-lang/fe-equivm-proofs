@@ -700,7 +700,7 @@ def whyEntry (f : HFunc) (R : Hint) (L : List (Nat × Nat)) : Option String :=
         let F := factsTake R b k
         let dx := f.blocks.findSome? fun b' => b'.body.findSome? fun s' =>
           if s'.dsts.any (·.1 == x) then some s'.inst else none
-        some s!"v{v} = {repr s.inst}; claim for v{x}: {repr (F.iv.lookup x)}; v{x} = {repr dx}"
+        some (s!"v{v} = {repr s.inst}; claim for v{x}: {repr (F.iv.lookup x)}; v{x} = {repr dx}".replace "\n" " ")
       else none
 
 /-- Why a pair is refused (a diagnostic). -/
