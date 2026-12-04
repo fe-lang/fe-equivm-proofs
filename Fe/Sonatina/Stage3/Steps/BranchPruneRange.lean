@@ -101,10 +101,17 @@ end sim
 
 /-! ## The check -/
 
+/-- The compiler's claims as the seed of the check's own: at each block the record names, its claims first, then the derived ones
+    (`candidate f []`), so that a recorded claim that is not inductive (or that rests on a bound the proofs lack, as the size of the
+    calldata below `2 ^ 62`) is dropped by `deriveHint` and leaves the derived claim for the value, instead of hiding it: a list of
+    claims is read at its first entry for a value, and the recorded claim of every value the record names is the first. -/
+def seedHint (f : HFunc) (record : Hint) : Hint :=
+  record.map fun (b, rf) => (b, rf ++ (candidate f []).get b)
+
 /-- The check of a pair decided by ranges (`range_branch_simplify`): `record` is the compiler's claims for `f`, which the check does
     not trust. -/
 def checkFuncR (structs : List (String × List Ty)) (globals : List HGlobal) (record : Hint) (f f' : HFunc) : Bool :=
-  let R := deriveHint f record
+  let R := deriveHint f (seedHint f record)
   hPre f && hintOk f R &&
     match decideOf f f' with
     | none => false
@@ -135,8 +142,8 @@ def secCheckUpdateR (S' : HSection) (recs : List (String × Hint)) (pre : List H
     | some f' => decide (f' = f) ||
         checkFuncR S'.module.structs S'.module.globals ((recs.lookup f.name).getD []) f f'
 
-def checkUpdateR (h' : H.Object) (recs : List (String × Hint)) (init runtime : List HFunc) : Bool :=
-  secCheckUpdateR h'.init recs init && secCheckUpdateR h'.runtime recs runtime
+def checkUpdateR (h' : H.Object) (recsI recsR : List (String × Hint)) (init runtime : List HFunc) : Bool :=
+  secCheckUpdateR h'.init recsI init && secCheckUpdateR h'.runtime recsR runtime
 
 /-- The section `S'`, with the functions `pre` put back, is refined by `S'` for the calls whose execution environment satisfies
     `Q`, when the calldata of those calls fits and `secCheckUpdateR` accepts `pre`. -/
@@ -174,8 +181,8 @@ theorem secCheckUpdateR_soundIf {Q : ExecutionEnv → Prop} (hQ : ∀ I, Q I →
 
 /-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined by `h'` under the conditions
     of the frame, when `checkUpdateR` accepts them. -/
-theorem checkUpdateR_soundIf (rc ic : ByteArray) {h' : H.Object} {recs : List (String × Hint)}
-    {init runtime : List HFunc} (he : checkUpdateR h' recs init runtime = true) :
+theorem checkUpdateR_soundIf (rc ic : ByteArray) {h' : H.Object} {recsI recsR : List (String × Hint)}
+    {init runtime : List HFunc} (he : checkUpdateR h' recsI recsR init runtime = true) :
     ObjRefinesQ rc ic ⟨h'.init.update init, h'.runtime.update runtime⟩ h' := by
   simp only [checkUpdateR, Bool.and_eq_true] at he
   exact ObjRefinesIf.of_secs (secCheckUpdateR_soundIf (fun _ hI => hI.1) he.1)
@@ -187,7 +194,7 @@ theorem checkUpdateR_soundIf (rc ic : ByteArray) {h' : H.Object} {recs : List (S
 def whyFuncR (structs : List (String × List Ty)) (globals : List HGlobal) (record : Hint) (f f' : HFunc) : Option String :=
   if !hPre f then some "the input is not in strict SSA form"
   else
-    let R := deriveHint f record
+    let R := deriveHint f (seedHint f record)
     if !hintOk f R then some "the range claims are not inductive"
     else match decideOf f f' with
     | none => some "a condition is decided both ways"
