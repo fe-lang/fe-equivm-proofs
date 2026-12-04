@@ -585,10 +585,10 @@ def kFPost : HFunc :=
 
 def kSec (f : HFunc) : HSection := ⟨⟨kStructs, [kMain, f], none, []⟩, "main", []⟩
 
-theorem kernel_secCheckUpdate : secCheckUpdate (kSec kFPost) [kFPre] = true := by
+theorem kernel_secCheckUpdate : secCheckUpdate (kSec kFPost) [kFPre] none = true := by
   decide +kernel
 
-theorem kernel_checkUpdate : checkUpdate ⟨kSec kFPost, kSec kFPost⟩ [kFPre] [kFPre] = true := by
+theorem kernel_checkUpdate : checkUpdate ⟨kSec kFPost, kSec kFPost⟩ ⟨⟨[kFPre], [kFPre]⟩, none, none⟩ = true := by
   decide +kernel
 
 -- (`kernel_refines`, the refinement of this pair by `checkUpdate_sound`, returns with the soundness theorem of the tier.)
@@ -596,22 +596,22 @@ theorem kernel_checkUpdate : checkUpdate ⟨kSec kFPost, kSec kFPost⟩ [kFPre] 
 /-- The allocation is of another type: refused. -/
 example : secCheckUpdate (kSec { kFPost with blocks := [⟨0, [],
     ⟨[(2, .ptr (.int 256))], .base (.alloca (.int 256))⟩ :: kFPostBody.tail, .base (.ret [.var 7])⟩] })
-    [kFPre] = false := by decide +kernel
+    [kFPre] none = false := by decide +kernel
 
 /-- The projection takes the other field: refused. -/
 example : secCheckUpdate (kSec { kFPost with blocks := [⟨0, [],
     kFPostBody.take 1 ++ ⟨[(3, .ptr (.int 256))], .gep (.ptr (.struct "S")) (.var 2) [.imm 64 0, .imm 256 0]⟩ ::
-      kFPostBody.drop 2, .base (.ret [.var 7])⟩] }) [kFPre] = false := by
+      kFPostBody.drop 2, .base (.ret [.var 7])⟩] }) [kFPre] none = false := by
   decide +kernel
 
 /-- The load is at another type: refused. -/
 example : secCheckUpdate (kSec { kFPost with blocks := [⟨0, [],
     kFPostBody.take 4 ++ ⟨[(5, .int 256)], .base (.mload (.var 4) (.int 128))⟩ :: kFPostBody.drop 5,
-    .base (.ret [.var 7])⟩] }) [kFPre] = false := by decide +kernel
+    .base (.ret [.var 7])⟩] }) [kFPre] none = false := by decide +kernel
 
 /-- The signature keeps the `objref`: refused. -/
 example : secCheckUpdate (kSec { kFPost with params := [(0, .objRef (.struct "S")), (1, .int 256)] })
-    [kFPre] = false := by decide +kernel
+    [kFPre] none = false := by decide +kernel
 
 /-! ### Review 79, in the kernel
 
@@ -652,7 +652,7 @@ theorem f1_not_accepted : whySec (kSecF1 kGPre) (kSecF1 kGPost) =
     some "main: a call's arguments or results differ in type from the callee's" := by
   decide +kernel
 
-theorem f1_not_accepted_update : secCheckUpdate (kSecF1 kGPost) [kGPre] = false := by
+theorem f1_not_accepted_update : secCheckUpdate (kSecF1 kGPost) [kGPre] none = false := by
   decide +kernel
 
 /-- F2: a function with two definitions of an id is refused, changed or not. -/

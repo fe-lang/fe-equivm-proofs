@@ -1,6 +1,7 @@
 import Fe.Sonatina.Stage3.Steps.MemLeg
 import Fe.Sonatina.Stage3.Steps.UpdateF
 import Fe.Sonatina.Stage3.Steps.ObjLowerGen
+import Fe.Sonatina.Stage3.Steps.EarlyHead
 
 /-!
 # The object lowering (`s3/s4d`, `s3/enumtier`, pass `obj_lower`)
@@ -852,13 +853,16 @@ def check (h h' : H.Object) : Bool := checkSec h.init h'.init && checkSec h.runt
 
 /-! ## The step in the frame's form
 
-The object before the pass is the object after it with the functions the step lists put back (`HSection.update`,
-by name), as for the ABI expansion, and the declarations before the pass where it changed them. -/
+The object before the pass is the object after it with the functions the step lists put back (`HSection.updateF`, by
+name) and the declarations before the pass where it changed them (`Early.Head.DChanged.before`), as for the other
+passes that change declarations.  The globals the step's declarations leave must encode as before (`globalsOk`). -/
 
-def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool := (whySec (S'.updateF pre) S').isNone
+def secCheckUpdate (S' : HSection) (pre : List HFunc) (d : Option Early.Head.Decls) : Bool :=
+  (whySec (Early.Head.withDecls (S'.updateF pre) d) S').isNone
 
 /-- The step on both sections of the object after the pass. -/
-def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=
-  secCheckUpdate h'.init init && secCheckUpdate h'.runtime runtime
+def checkUpdate (h' : H.Object) (c : Early.Head.DChanged) : Bool :=
+  secCheckUpdate h'.init c.changed.init c.declsInit && secCheckUpdate h'.runtime c.changed.runtime c.declsRuntime &&
+    c.globalsOk h'
 
 end Fe.Sonatina.Stage3.Place.ObjLower
