@@ -795,8 +795,8 @@ theorem stepInst_trunc (hfit : X.Fits sz) (i : HInst) :
 
 /-! ### Terminators -/
 
-/-- The cut state's terminator is `halt ub`, or the original's. -/
-def TRes.TruncOrUb (r r' : TRes) : Prop := r = .halt .ub ∨ r = r'
+/-- The cut state's terminator is `halt ub` where the original halts, or the original's. -/
+def TRes.TruncOrUb (r r' : TRes) : Prop := (r = .halt .ub ∧ ∃ o, r' = .halt o) ∨ r = r'
 
 theorem stepTerm_trunc (hfit : X.Fits sz) (t : HTerm) :
     TRes.TruncOrUb (stepTerm I e (X.trunc sz) t) (stepTerm I e X t) := by
@@ -815,16 +815,21 @@ theorem stepTerm_trunc (hfit : X.Fits sz) (t : HTerm) :
           | some n =>
             by_cases hs : (x.isScalar && n.isScalar) = true
             · simp only [hs, ↓reduceIte, trunc_word]
-              rcases trunc_range hfit x (X.word n) with hr | hr
-              · left; rw [hr]
-              · rw [hr]
-                rcases hX : X.range x (X.word n) with _ | r
-                · exact Or.inl rfl
-                have hw := trunc_range_within (st := X) (sz := sz) (by rw [hr]; exact hX)
-                simp only [trunc_readBytes hw]
-                rcases X.readBytes r (X.word n) with _ | bs
-                · exact Or.inl rfl
-                · exact Or.inr rfl
+              rcases hX : X.range x (X.word n) with _ | r
+              · have h := trunc_range hfit x (X.word n)
+                rw [hX] at h
+                have hT : (X.trunc sz).range x (X.word n) = none := by rcases h with h | h <;> exact h
+                simp only [hT]
+                exact Or.inr rfl
+              · rcases trunc_range hfit x (X.word n) with hr | hr
+                · simp only [hr]
+                  left
+                  refine ⟨rfl, ?_⟩
+                  rcases X.readBytes r (X.word n) with _ | bs <;> exact ⟨_, rfl⟩
+                · have hw := trunc_range_within (st := X) (sz := sz) (by rw [hr]; exact hX)
+                  rw [hr, hX]
+                  simp only [trunc_readBytes hw]
+                  rcases X.readBytes r (X.word n) with _ | bs <;> exact Or.inr rfl
             · simp only [hs, Bool.false_eq_true, ↓reduceIte]
               exact Or.inr rfl
     | _ =>
@@ -886,7 +891,7 @@ theorem evmH_size (I : ExecutionEnv) (st : State) (op : EvmOp) (args : List Val)
     | refine liftFe_size _ _ _ _ fun _ _ => ?_
     | split
 
-theorem stepInst_size (c : Ctx) (I : ExecutionEnv) (e : HEnv) (st : State) (i : HInst) :
+theorem stepInst_blocks_size (c : Ctx) (I : ExecutionEnv) (e : HEnv) (st : State) (i : HInst) :
     (stepInst c I e st i).SizeEq st.blocks.size := by
   cases i with
   | base i =>

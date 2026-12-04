@@ -222,7 +222,7 @@ theorem trunc_write (hfit : st.Fits sz) {b o : Nat} {cs : List MByte} (h : o + c
     · simp [hbb]
 
 /-- A write keeps the truncation sizes within the blocks. -/
-theorem Fits.write (hfit : st.Fits sz) (r : Range) (cs : List MByte) : (st.write r cs).Fits sz := by
+theorem State.Fits.write (hfit : st.Fits sz) (r : Range) (cs : List MByte) : (st.write r cs).Fits sz := by
   cases r with
   | empty => exact hfit
   | «at» b o =>
@@ -244,6 +244,85 @@ theorem Fits.write (hfit : st.Fits sz) (r : Range) (cs : List MByte) : (st.write
         exact this
 
 end writes
+
+/-! ## Allocation, and a step that keeps the blocks -/
+
+section alloc
+
+variable {st : State} {sz : Nat → Nat}
+
+/-- The sizes extended with the size of the next block. -/
+def szPush (st : State) (sz : Nat → Nat) (n : Nat) : Nat → Nat := fun b => if b = st.blocks.size then n else sz b
+
+theorem trunc_alloc (k : BlockKind) (n a : Nat) (fresh : List UInt8) (hf : fresh.length = n) :
+    (st.alloc k n a fresh).trunc (szPush st sz n) = (st.trunc sz).alloc k n a fresh := by
+  refine State.ext_of rfl (Array.ext_getElem? fun b' => ?_) rfl
+  rw [trunc_blocks_get?, alloc_get?]
+  show _ = ((st.trunc sz).alloc k n a fresh).blocks[b']?
+  rw [alloc_get?, trunc_blocks_size]
+  by_cases hb : b' = st.blocks.size
+  · subst hb
+    simp only [if_true, Option.map_some, szPush]
+    have : (fresh.map MByte.byte).toArray.extract 0 n = (fresh.map MByte.byte).toArray := by
+      apply Array.extract_eq_self_of_le
+      simp [hf]
+    simp [this]
+  · simp only [hb, if_false, szPush, trunc_blocks_get?]
+
+theorem trunc_allocObj (n a : Nat) (fresh : List UInt8) (hf : fresh.length = n) :
+    (st.allocObj n a fresh).trunc (szPush st sz n) = (st.trunc sz).allocObj n a fresh := by
+  refine State.ext_of rfl (Array.ext_getElem? fun b' => ?_) rfl
+  rw [trunc_blocks_get?, allocObj_get?]
+  show _ = ((st.trunc sz).allocObj n a fresh).blocks[b']?
+  rw [allocObj_get?, trunc_blocks_size]
+  by_cases hb : b' = st.blocks.size
+  · subst hb
+    simp only [if_true, Option.map_some, szPush]
+    have : (fresh.map MByte.unw).toArray.extract 0 n = (fresh.map MByte.unw).toArray := by
+      apply Array.extract_eq_self_of_le
+      simp [hf]
+    simp [this]
+  · simp only [hb, if_false, szPush, trunc_blocks_get?]
+
+theorem State.Fits.alloc (hfit : st.Fits sz) (k : BlockKind) (n a : Nat) (fresh : List UInt8) (hf : fresh.length = n) :
+    (st.alloc k n a fresh).Fits (szPush st sz n) := by
+  intro b blk hb
+  rw [alloc_get?] at hb
+  by_cases hbb : b = st.blocks.size
+  · simp only [hbb, if_true, Option.some.injEq] at hb
+    subst hb
+    simp [szPush, hbb, hf]
+  · simp only [hbb, if_false] at hb
+    simp only [szPush, hbb, if_false]
+    exact hfit b blk hb
+
+theorem State.Fits.allocObj (hfit : st.Fits sz) (n a : Nat) (fresh : List UInt8) (hf : fresh.length = n) :
+    (st.allocObj n a fresh).Fits (szPush st sz n) := by
+  intro b blk hb
+  rw [allocObj_get?] at hb
+  by_cases hbb : b = st.blocks.size
+  · simp only [hbb, if_true, Option.some.injEq] at hb
+    subst hb
+    simp [szPush, hbb, hf]
+  · simp only [hbb, if_false] at hb
+    simp only [szPush, hbb, if_false]
+    exact hfit b blk hb
+
+/-- A state with the same number of blocks and the same sizes in each keeps the cut. -/
+theorem State.Fits.of_ext (hfit : st.Fits sz) {st₁ : State} (hext : st.Ext st₁)
+    (hsz : st₁.blocks.size = st.blocks.size) : st₁.Fits sz := by
+  intro b blk hb
+  have hb' : b < st.blocks.size := by
+    have := (Array.getElem?_eq_some_iff.mp hb).1
+    omega
+  have hd := hext.dims b hb'
+  obtain ⟨blk0, hb0⟩ : ∃ blk0, st.blocks[b]? = some blk0 := ⟨_, Array.getElem?_eq_getElem hb'⟩
+  have := hfit b blk0 hb0
+  simp only [State.dims, hb, hb0, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hd
+  rw [hd.1, hd.2]
+  exact this
+
+end alloc
 
 /-! ## Typed loads read only the cells of their type -/
 
