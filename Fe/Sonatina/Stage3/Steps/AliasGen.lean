@@ -1,0 +1,709 @@
+import Fe.Sonatina.Cfg.AdceHSim
+import Fe.Sonatina.Cfg.DomPhi
+import Fe.Sonatina.Cfg.Rename
+import Fe.Sonatina.Stage3.Steps.MemLegBlock
+import Fe.Sonatina.Stage3.Steps.MemLegLoad
+import Fe.Sonatina.Stage3.Steps.S11a
+import Fe.Sonatina.Stage3.Place.Globals
+import Fe.Sonatina.Stage3.Steps.ImmFold
+
+/-!
+# The aliases of a function: the invariant and the simulation (`s3/kb3`)
+
+A checker whose pass replaces the uses of each value `v` of a list `L` by its alias `o` (an operand: a value or an immediate)
+has the invariant `AliasPoint`: at a point where `v` and the value of `o` are in scope, `v` holds the value of `o`.  What it
+needs of `L` is `Located`: each entry is located at a statement of `f` (a statement may have several results) after which `v`
+and the value of `o` are in scope for the first time (`AtStmt`), usually the definition of `v` (`LocatedDef`), the alias's if
+it is defined after `v`, or at the entry of a block one of whose phis is `v` and takes `o` from each predecessor (`AtEntry`);
+and `Covered`: the alias is in scope wherever `v` is read (`covered_of`, from `LocatedDef.target` and `covered_entry`).  The
+rest is strict SSA: a value is not redefined while a value made from it is in scope (`DomFacts.no_clobber_*`).
+
+* **The invariant** (`AliasPoint`, `AliasBlk`): kept through a block entry (`alias_zero`), a statement that completes the
+  entries it is the location of (`alias_succ`, `Completes`; `completes_of_idx` and `alias_succ_idx` for an obligation indexed
+  by the results the statement produced, located at `v`'s definition; none for an entry located at a block entry,
+  `entry_not_defined`) and a block end (`alias_edge`); under it an operand reads the same through the aliases
+  (`aliasOp_agree`, `stmt_agree`, `term_agree`, `phi_agree`, `enter_map`).  A checker whose environments are related by its
+  own relation uses only this half.
+* **The simulation** (`aliasSim_gen`): `mapFunc L f` simulates `f` at `Rel.eqSub`, given a `Client`: the checker's own fact
+  at each point (`P`) and on entering each block (`Pb`), kept through the run, from which it shows that a statement completes
+  its entries (`hidStep`, `hidCall`).
+-/
+
+namespace Fe.Sonatina.Stage3.Place.AliasGen
+
+open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.DefinedH
+open Fe.Sonatina.Steps (DomAt UniqueDefs DefinedIn)
+open Fe.Sonatina.Stage3.Place.MemLeg
+open Fe.Sonatina.Stage3.Place.ImmFold
+
+/-! ## Statements -/
+
+theorem stmtAt_definedIn {F : Func} {b k v : Nat} (h : StmtAt F b k v) : DefinedIn F b v := by
+  obtain ⟨blk, s, hb, hs, hv⟩ := h
+  exact ⟨blk, hb, Or.inr ⟨s, List.mem_of_getElem? hs, hv⟩⟩
+
+theorem mem_of_idx {ds : List (Nat × Ty)} {j v : Nat} (h : (ds[j]?).map (·.1) = some v) : v ∈ ds.map (·.1) := by
+  obtain ⟨d, hd, rfl⟩ := Option.map_eq_some_iff.mp h
+  exact List.mem_map_of_mem (List.mem_of_getElem? hd)
+
+/-- The results of a statement of `f` are distinct. -/
+theorem stmt_dsts_nodup {f : HFunc} (hP : hPre f = true) {b : Nat} {blk : HBlock} (hb : f.block? b = some blk)
+    {k : Nat} {s : HStmt} (hs : blk.body[k]? = some s) : (s.dsts.map (·.1)).Nodup :=
+  (uniqueDefs_of hP).dsts (List.mem_map_of_mem (List.mem_of_find?_eq_some hb))
+    (by simp [H.HBlock.skel, hs] : blk.skel.body[k]? = some ⟨s.dsts, s.inst.skel⟩)
+
+/-- Two statements of `f` that define `v` are one. -/
+theorem same_stmt {f : HFunc} (hP : hPre f = true) {b k b' k' v : Nat} {blk blk' : HBlock} {s s' : HStmt}
+    (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) (hv : v ∈ s.dsts.map (·.1))
+    (hb' : f.block? b' = some blk') (hs' : blk'.body[k']? = some s') (hv' : v ∈ s'.dsts.map (·.1)) :
+    b' = b ∧ k' = k ∧ blk' = blk ∧ s' = s := by
+  obtain ⟨rfl, rfl⟩ := (stmtAt_of_hblock hb' hs' hv').unique (uniqueDefs_of hP) (stmtAt_of_hblock hb hs hv)
+  obtain rfl : blk' = blk := Option.some.inj (hb'.symm.trans hb)
+  obtain rfl : s' = s := Option.some.inj (hs'.symm.trans hs)
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
+theorem foldl_insert_other {k : Nat} :
+    ∀ (zs : List ((Nat × Ty) × H.Val)) (e : HEnv), (∀ z ∈ zs, z.1.1 ≠ k) →
+      (zs.foldl (fun env x => env.insert x.1.1 x.2) e)[k]? = e[k]?
+  | [], _, _ => rfl
+  | z :: zs, e, h => by
+    rw [List.foldl_cons, foldl_insert_other zs _ (fun z' hz' => h z' (List.mem_cons_of_mem _ hz'))]
+    simp [insert_get, h z (List.mem_cons_self ..)]
+
+theorem foldl_insert_nth : ∀ (ds : List (Nat × Ty)) (vs : List H.Val) (e : HEnv) (j : Nat) (d : Nat × Ty) (v : H.Val),
+    (ds.map (·.1)).Nodup → ds[j]? = some d → vs[j]? = some v →
+      ((ds.zip vs).foldl (fun env x => env.insert x.1.1 x.2) e)[d.1]? = some v
+  | [], _, _, j, _, _, _, h, _ => by simp at h
+  | d₀ :: ds, [], _, j, _, _, _, _, h => by simp at h
+  | d₀ :: ds, v₀ :: vs, e, 0, d, v, hnd, hd, hv => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at hd hv
+    subst hd; subst hv
+    simp only [List.zip_cons_cons, List.foldl_cons]
+    rw [foldl_insert_other _ _ (fun z hz hzk => (List.nodup_cons.mp hnd).1
+      (List.mem_map.mpr ⟨z.1, (List.of_mem_zip hz).1, hzk⟩))]
+    simp [insert_get]
+  | d₀ :: ds, v₀ :: vs, e, j + 1, d, v, hnd, hd, hv => by
+    simp only [List.getElem?_cons_succ] at hd hv
+    simp only [List.zip_cons_cons, List.foldl_cons]
+    exact foldl_insert_nth ds vs _ j d v (List.nodup_cons.mp hnd).2 hd hv
+
+/-- Binding distinct results: the result `j` is bound to the value `j`. -/
+theorem bind_nth {structs : List (String × List Ty)} {e e₁ : HEnv} {ds : List (Nat × Ty)} {vs : List H.Val}
+    (h : H.bindVals structs e ds vs = some e₁) (hnd : (ds.map (·.1)).Nodup) {j : Nat} {d : Nat × Ty} {v : H.Val}
+    (hd : ds[j]? = some d) (hv : vs[j]? = some v) : e₁[d.1]? = some v := by
+  obtain ⟨-, -, rfl⟩ := AdceH.bindVals_iff.mp h
+  exact foldl_insert_nth ds vs e j d v hnd hd hv
+
+/-- The value a phi takes on entry from `p` is the value of an operand it has for `p`. -/
+theorem phiVal_some {env : HEnv} {p : Nat} {φ : Phi} {w : H.Val} (h : phiVal env (some p) φ = some w) :
+    ∃ q ∈ φ.incoming, q.2 = p ∧ H.evalOp env q.1 = some w := by
+  unfold phiVal at h
+  rcases hf : φ.incoming.find? (·.2 == p) with _ | q
+  · simp only [hf, Option.bind_eq_bind, Option.bind_some, Option.bind_none, reduceCtorEq] at h
+  · simp only [hf, Option.bind_eq_bind, Option.bind_some] at h
+    exact ⟨q, List.mem_of_find?_eq_some hf, by simpa using List.find?_some hf, h⟩
+
+/-! ## Scope -/
+
+/-- What is in scope after a statement (a result of it, or in scope before it) is in scope wherever a result of the statement
+    is (`b` below the root). -/
+theorem domAt_after {F : Func} (hU : UniqueDefs F) {T : Steps.DomTree} {e b k ba ka a y : Nat}
+    (hroot : T.idom.find? e = none) (hre : T.Anc e b) (hSa : StmtAt F ba ka a) (ha : DomAt F T b k a)
+    (hy : StmtAt F ba ka y ∨ DomAt F T ba ka y) : DomAt F T b k y := by
+  have hB := (domAt_stmt hU hSa).mp ha
+  rcases hy with hSy | hy
+  · exact (domAt_stmt hU hSy).mpr hB
+  rcases hy with hp | ⟨blk, hblk, hphi | ⟨j, hj, s, hs, hv⟩⟩ | ⟨d, hne, hanc, hdef⟩
+  · exact .inl hp
+  · rcases hB with ⟨rfl, -⟩ | ⟨hne, hanc⟩
+    · exact .inr (.inl ⟨blk, hblk, .inl hphi⟩)
+    · exact .inr (.inr ⟨ba, hne, hanc, ⟨blk, hblk, .inl hphi⟩⟩)
+  · rcases hB with ⟨rfl, hk⟩ | ⟨hne, hanc⟩
+    · exact .inr (.inl ⟨blk, hblk, .inr ⟨j, Nat.lt_trans hj hk, s, hs, hv⟩⟩)
+    · exact .inr (.inr ⟨ba, hne, hanc, ⟨blk, hblk, .inr ⟨s, List.mem_of_getElem? hs, hv⟩⟩⟩)
+  · rcases hB with ⟨rfl, -⟩ | ⟨hne', hanc'⟩
+    · exact .inr (.inr ⟨d, hne, hanc, hdef⟩)
+    · refine .inr (.inr ⟨d, fun h => ?_, hanc.trans hanc', hdef⟩)
+      subst h
+      exact hne' (Steps.DomTree.anc_antisymm hroot hre hanc' hanc)
+
+/-- What is in scope at the entry of `ba` is in scope wherever a phi of `ba` is (`b` below the root). -/
+theorem domAt_after_entry {F : Func} (hU : UniqueDefs F) {T : Steps.DomTree} {e b k ba a y : Nat}
+    (hroot : T.idom.find? e = none) (hre : T.Anc e b) (hPa : PhiAt F ba a) (ha : DomAt F T b k a)
+    (hy : DomAt F T ba 0 y) : DomAt F T b k y := by
+  have hB := (domAt_phi hU hPa).mp ha
+  rcases hy with hp | ⟨blk, hblk, hphi | ⟨j, hj, -⟩⟩ | ⟨d, hne, hanc, hdef⟩
+  · exact .inl hp
+  · by_cases h : ba = b
+    · subst h
+      exact .inr (.inl ⟨blk, hblk, .inl hphi⟩)
+    · exact .inr (.inr ⟨ba, h, hB, ⟨blk, hblk, .inl hphi⟩⟩)
+  · exact absurd hj (Nat.not_lt_zero _)
+  · refine .inr (.inr ⟨d, fun h => ?_, hanc.trans hB, hdef⟩)
+    subst h
+    exact hne (Steps.DomTree.anc_antisymm hroot hre hB hanc).symm
+
+/-- A phi of a block of `f` is a phi of the block of `f.skel`. -/
+theorem phiAt_of_hblock {f : HFunc} {b : Nat} {blk : HBlock} (hb : f.block? b = some blk) {φ : Phi}
+    (hφ : φ ∈ blk.phis) : PhiAt f.skel b φ.dst :=
+  ⟨blk.skel, by rw [skel_block?, hb]; rfl, List.mem_map_of_mem hφ⟩
+
+/-! ## The invariant -/
+
+section inv
+
+variable {f : HFunc} {L : List (Nat × Operand)}
+
+/-- `v ↦ o` is located at statement `ka` of block `ba`: after it `v` and the value of `o` (if it is one) are in scope for the
+    first time, the statement defines one of them, and each is defined by it or in scope before it.  Usually it is the
+    definition of `v` (`LocatedDef`); it is the alias's when the alias is defined after `v`.  The statement completes the
+    entry (`Completes`). -/
+def AtStmt (f : HFunc) (ba ka v : Nat) (o : Operand) : Prop :=
+  ∃ blk s, f.block? ba = some blk ∧ blk.body[ka]? = some s ∧
+    (v ∈ s.dsts.map (·.1) ∨ ∃ x, o = .var x ∧ x ∈ s.dsts.map (·.1)) ∧
+    (v ∈ s.dsts.map (·.1) ∨ DomAt f.skel f.dom ba ka v) ∧
+    ∀ x, o = .var x → x ∈ s.dsts.map (·.1) ∨ DomAt f.skel f.dom ba ka x
+
+/-- `v ↦ o` is located at the entry of block `ba`, where `enter` binds `v`.  It requires, syntactically:
+    * `v` is the result of a phi `φ` of `ba`;
+    * the operand of `φ` from each real predecessor of `ba` (a block of `f` whose terminator lists `ba`) is `o`;
+    * the value of `o`, if it is one, is no phi of `ba` and in scope at its entry (a parameter, or defined strictly above).
+
+    Entering `ba` binds `v` to the value of `o`, which the phis do not change (`alias_zero`); no statement defines `v` or the
+    alias where `v` is in scope (`entry_not_defined`), so a client owes nothing for the entry.  An alias that is another phi
+    `ψ` of `ba` (`o = .var ψ.dst`) with the operand of `φ` from each real predecessor would be a second form of the last two
+    conditions, a disjunct here; `alias_zero`'s case `b = ba` would read it from `ψ`'s binding, not the value before entry. -/
+def AtEntry (f : HFunc) (ba v : Nat) (o : Operand) : Prop :=
+  ∃ blk φ, f.block? ba = some blk ∧ φ ∈ blk.phis ∧ φ.dst = v ∧
+    (∀ q ∈ φ.incoming, (∃ pblk, f.block? q.2 = some pblk ∧ ba ∈ pblk.term.succs) → q.1 = o) ∧
+    ∀ x, o = .var x → x ∉ blk.phis.map (·.dst) ∧ DomAt f.skel f.dom ba 0 x
+
+/-- Each entry of `L` is located at a statement (`AtStmt`) or at a block entry (`AtEntry`). -/
+def Located (f : HFunc) (L : List (Nat × Operand)) : Prop :=
+  ∀ v o, L.lookup v = some o → (∃ ba ka, AtStmt f ba ka v o) ∨ ∃ ba, AtEntry f ba v o
+
+/-- The alias of an aliased value is in scope wherever a reachable block reads the value: a statement, the terminator, or a phi
+    from a reachable predecessor (at its end). -/
+def Covered (f : HFunc) (L : List (Nat × Operand)) : Prop :=
+  ∀ v x, L.lookup v = some (.var x) → ∀ b blk, f.block? b = some blk → (f.dom.reach.find? b).isSome = true →
+    (∀ k s, blk.body[k]? = some s → Operand.var v ∈ s.inst.ops → DomAt f.skel f.dom b k x) ∧
+    (Operand.var v ∈ blk.term.ops → DomAt f.skel f.dom b blk.body.length x) ∧
+    ∀ φ ∈ blk.phis, ∀ q ∈ φ.incoming, q.1 = .var v → ∀ pblk, f.block? q.2 = some pblk →
+      (f.dom.reach.find? q.2).isSome = true → DomAt f.skel f.dom q.2 pblk.body.length x
+
+/-- The usual location of the entry `v ↦ o`: `v` is a result of a statement of `f`, and the value of `o`, if it is one, is in scope
+    at that statement. -/
+def DefLocated (f : HFunc) (v : Nat) (o : Operand) : Prop :=
+  ∃ ba ka blk s, f.block? ba = some blk ∧ blk.body[ka]? = some s ∧
+    v ∈ s.dsts.map (·.1) ∧ ∀ x, o = .var x → DomAt f.skel f.dom ba ka x
+
+/-- Each entry of `L` has the usual location. -/
+def LocatedDef (f : HFunc) (L : List (Nat × Operand)) : Prop :=
+  ∀ v o, L.lookup v = some o → DefLocated f v o
+
+/-- Each entry of `L` is located at `v`'s definition (`DefLocated`) or at a block entry (`AtEntry`). -/
+def LocatedMix (f : HFunc) (L : List (Nat × Operand)) : Prop :=
+  ∀ v o, L.lookup v = some o → DefLocated f v o ∨ ∃ ba, AtEntry f ba v o
+
+theorem LocatedDef.mix (hN : LocatedDef f L) : LocatedMix f L := fun v o hl => .inl (hN v o hl)
+
+theorem LocatedDef.located (hN : LocatedDef f L) : Located f L := fun v o hl => by
+  obtain ⟨ba, ka, blk, s, hb, hs, hv, hdx⟩ := hN v o hl
+  exact .inl ⟨ba, ka, blk, s, hb, hs, .inl hv, .inl hv, fun x hx => .inr (hdx x hx)⟩
+
+/-- Located at `v`'s definition, the alias is in scope wherever `v` is. -/
+theorem LocatedDef.target (hP : hPre f = true) (hN : LocatedDef f L) {v : Nat} {o : Operand} (hl : L.lookup v = some o)
+    {b k : Nat} {blk : HBlock} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+    (hv : DomAt f.skel f.dom b k v) : ∀ x, o = .var x → DomAt f.skel f.dom b k x := fun x hx => by
+  obtain ⟨ba, ka, bl, s, hbl, hsl, hvm, hdx⟩ := hN v o hl
+  obtain ⟨e₀, hroot, hre⟩ := root_anc hP hb hr
+  exact domAt_after (uniqueDefs_of hP) hroot hre (stmtAt_of_hblock hbl hsl hvm) hv (.inr (hdx x hx))
+
+/-- Located at a block entry, the alias is in scope wherever `v` is. -/
+theorem covered_entry (hP : hPre f = true) {ba v : Nat} {o : Operand} (hE : AtEntry f ba v o) {b k : Nat} {blk : HBlock}
+    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) (hv : DomAt f.skel f.dom b k v) :
+    ∀ x, o = .var x → DomAt f.skel f.dom b k x := fun x hx => by
+  obtain ⟨bl, φ, hbl, hφ, rfl, -, hsx⟩ := hE
+  obtain ⟨e₀, hroot, hre⟩ := root_anc hP hb hr
+  exact domAt_after_entry (uniqueDefs_of hP) hroot hre (phiAt_of_hblock hbl hφ) hv (hsx x hx).2
+
+/-- `Covered` from each entry's alias being in scope wherever the value is, in a reachable block (`LocatedDef.target`,
+    `covered_entry`). -/
+theorem covered_of (hP : hPre f = true)
+    (hT : ∀ v x, L.lookup v = some (.var x) → ∀ b k blk, f.block? b = some blk → (f.dom.reach.find? b).isSome = true →
+      DomAt f.skel f.dom b k v → DomAt f.skel f.dom b k x) : Covered f L := by
+  intro v x hl b blk hb hr
+  refine ⟨fun k s hs ho => hT v x hl b k blk hb hr
+      (ops_domAt hP hb hr hs _ (by rw [← HInst.ops_eq_args]; exact ho) v rfl),
+    fun ho => hT v x hl b _ blk hb hr (term_ops_domAt hP hb hr _ ho v rfl),
+    fun φ hφ q hq hqv pblk hpb hpr => ?_⟩
+  have hmem : blk.skel ∈ f.skel.blocks := List.mem_map_of_mem (List.mem_of_find?_eq_some hb)
+  have hid : blk.id = b := by simpa using List.find?_some hb
+  have hr' : (f.dom.reach.find? blk.skel.id).isSome = true := by
+    simpa [H.HBlock.skel, hid] using hr
+  obtain ⟨hphis, -, -⟩ := Steps.ssa_block (hPre_ssa hP) hmem hr'
+  have hu := hphis φ (by simpa [H.HBlock.skel] using hφ) q (by simpa [H.HBlock.skel] using hq) hpr
+  rw [hqv] at hu
+  refine hT v x hl _ _ pblk hpb hpr ?_
+  rcases Steps.phiUseOk_sound (hPre_ids hP) hu with hpar | ⟨d, hanc, hdef⟩
+  · exact .inl hpar
+  · exact domAt_end hpb hanc hdef
+
+theorem LocatedDef.covered (hP : hPre f = true) (hN : LocatedDef f L) : Covered f L :=
+  covered_of hP fun _ x hl _ _ _ hb hr hv => hN.target hP hl hb hr hv x rfl
+
+/-- At the point before statement `k` of block `b` (before the terminator for `k` the statement count): each value in
+    scope that has an alias in scope holds the value of its alias. -/
+def AliasPoint (f : HFunc) (L : List (Nat × Operand)) (b k : Nat) (e : HEnv) : Prop :=
+  ∀ v o, L.lookup v = some o → DomAt f.skel f.dom b k v → (∀ x, o = .var x → DomAt f.skel f.dom b k x) →
+    ∃ val, e[v]? = some val ∧ H.evalOp e o = some val
+
+/-- On entering a block from `prev` (before its phis): the same at the end of `prev`. -/
+def AliasBlk (f : HFunc) (L : List (Nat × Operand)) (e : HEnv) (prev : Option Nat) : Prop :=
+  ∀ p, prev = some p → ∀ pblk, f.block? p = some pblk → AliasPoint f L p pblk.body.length e
+
+/-- What the statement `s` at `(b, k)` gives, binding `e₁`: each entry it completes (it defines the value or its alias, and both
+    are in scope after it) holds after it. -/
+def Completes (f : HFunc) (L : List (Nat × Operand)) (b k : Nat) (s : HStmt) (e₁ : HEnv) : Prop :=
+  ∀ v o, L.lookup v = some o → (v ∈ s.dsts.map (·.1) ∨ ∃ x, o = .var x ∧ x ∈ s.dsts.map (·.1)) →
+    DomAt f.skel f.dom b (k + 1) v → (∀ x, o = .var x → DomAt f.skel f.dom b (k + 1) x) →
+    ∃ val, e₁[v]? = some val ∧ H.evalOp e₁ o = some val
+
+/-- Entering a block: the point before its first statement.  An entry located above the block holds at the end of the
+    predecessor and the phis of the block bind neither `v` nor the alias; one located at the entry of the block is bound by
+    its phi to the value of the alias. -/
+theorem alias_zero (hP : hPre f = true) (hW : Located f L) {structs : List (String × List Ty)} {env env₁ : HEnv}
+    {prev : Option Nat} {b : Nat} {blk : HBlock} (hb : f.block? b = some blk)
+    (hi : BlockInv f structs env prev b) (ha : AliasBlk f L env prev)
+    (he : H.enter structs env prev blk = some env₁) : AliasPoint f L b 0 env₁ := by
+  intro v o hl hv hx
+  have hU := uniqueDefs_of hP
+  obtain ⟨e₀, hroot, hre⟩ := root_anc hP hb hi.reach
+  have hbs : f.skel.block? b = some blk.skel := by rw [skel_block?, hb]; rfl
+  have hmem : blk.skel ∈ f.skel.blocks := List.mem_map_of_mem (List.mem_of_find?_eq_some hb)
+  -- located at a strict ancestor `d` of `b`: from the end of the predecessor, where `v` and the alias are in scope
+  have hpred : ∀ d, d ≠ b → f.dom.Anc d b → v ∉ blk.phis.map (·.dst) → (∀ x, o = .var x → x ∉ blk.phis.map (·.dst)) →
+      (∀ p pb, f.block? p = some pb → (f.dom.reach.find? p).isSome = true → f.dom.Anc d p →
+        DomAt f.skel f.dom p pb.body.length v ∧ ∀ x, o = .var x → DomAt f.skel f.dom p pb.body.length x) →
+      ∃ val, env₁[v]? = some val ∧ H.evalOp env₁ o = some val := by
+    intro d hne hanc hvn hxn hend
+    obtain ⟨-, -, hprev⟩ := hi
+    cases prev with
+    | none =>
+      simp only at hprev
+      rcases hanc.inv with h | ⟨i, hi', _⟩
+      · exact absurd h hne
+      · rw [hprev] at hi'; cases hi'
+    | some p =>
+      obtain ⟨hpr, hedge, -⟩ := hprev
+      have hanc' := (Steps.DomTree.anc_of_edge (hPre_valid hP) hpr hedge hanc).resolve_left hne
+      obtain ⟨pb, hpb, -⟩ := edge_skel.mp hedge
+      obtain ⟨hvp, hxp⟩ := hend p pb hpb hpr hanc'
+      obtain ⟨val, h1, h2⟩ := ha p rfl pb hpb v o hl hvp hxp
+      have hon : H.evalOp env₁ o = H.evalOp env o := by
+        cases o with
+        | imm _ _ => rfl
+        | var x => exact enter_get he x (hxn x rfl)
+      exact ⟨val, by rw [enter_get he v hvn]; exact h1, by rw [hon]; exact h2⟩
+  rcases hW v o hl with ⟨ba, ka, bl, s, hbl, hsl, hdef, hscv, hscx⟩ | ⟨ba, bl, φ, hbl, hφ, rfl, hinc, hsx⟩
+  · -- the result `w` of the location that is `v` or the alias: in scope at the entry of `b`, so defined in a strict ancestor
+    obtain ⟨w, hSw, hw⟩ : ∃ w, StmtAt f.skel ba ka w ∧ DomAt f.skel f.dom b 0 w := by
+      rcases hdef with hvd | ⟨x, rfl, hxd⟩
+      · exact ⟨v, stmtAt_of_hblock hbl hsl hvd, hv⟩
+      · exact ⟨x, stmtAt_of_hblock hbl hsl hxd, hx x rfl⟩
+    rcases (domAt_stmt hU hSw).mp hw with ⟨-, hk⟩ | ⟨hne, hanc⟩
+    · exact absurd hk (Nat.not_lt_zero _)
+    have hloc : ∀ u, u ∈ s.dsts.map (·.1) ∨ DomAt f.skel f.dom ba ka u →
+        StmtAt f.skel ba ka u ∨ DomAt f.skel f.dom ba ka u := fun u hu => hu.imp_left (stmtAt_of_hblock hbl hsl)
+    -- what is in scope after the location is no phi of `b`
+    have hnp : ∀ u, u ∈ s.dsts.map (·.1) ∨ DomAt f.skel f.dom ba ka u → u ∉ blk.phis.map (·.dst) := fun u hu hup => by
+      rcases hloc u hu with hSu | hdu
+      · obtain ⟨φ, hφ, hφu⟩ := List.mem_map.mp hup
+        exact hSu.not_phi hU hmem (φ := φ) (by simpa [H.HBlock.skel] using hφ) hφu
+      · exact no_clobber_phi hU hroot hre hbs (by simpa [H.HBlock.skel] using hup) hSw hw hdu
+    refine hpred ba hne hanc (hnp v hscv) (fun x hxo => hnp x (hscx x hxo)) fun p pb hpb hpr hanc' => ?_
+    obtain ⟨e₁, hroot', hre'⟩ := root_anc hP hpb hpr
+    have hwp : DomAt f.skel f.dom p pb.body.length w := domAt_end hpb hanc' (stmtAt_definedIn hSw)
+    exact ⟨domAt_after hU hroot' hre' hSw hwp (hloc v hscv),
+      fun x hxo => domAt_after hU hroot' hre' hSw hwp (hloc x (hscx x hxo))⟩
+  have hPv := phiAt_of_hblock hbl hφ
+  by_cases hba : ba = b
+  · -- located at the entry of `b`: its phi binds `v` to its operand from the predecessor, `o`, which entering keeps
+    subst hba
+    obtain rfl : blk = bl := Option.some.inj (hb.symm.trans hbl)
+    obtain ⟨vals, hpv, hbv⟩ : ∃ vals, phiVals env prev blk.phis = some vals ∧
+        H.bindVals structs env (blk.phis.map fun φ => (φ.dst, φ.ty)) vals = some env₁ := by
+      rw [enter_phiVals] at he
+      rcases hvs : phiVals env prev blk.phis with _ | vals
+      · rw [hvs] at he; cases he
+      · rw [hvs] at he; exact ⟨vals, rfl, he⟩
+    obtain ⟨w, hw, -, hget⟩ := enter_phis_get blk.phis vals env env₁ hpv hbv
+      (by simpa [H.HBlock.skel] using hU.phis hmem) φ hφ
+    obtain ⟨-, -, hprev⟩ := hi
+    cases prev with
+    | none => cases hw
+    | some p =>
+      obtain ⟨-, hedge, -⟩ := hprev
+      obtain ⟨q, hq, rfl, hqw⟩ := phiVal_some hw
+      rw [hinc q hq (edge_skel.mp hedge)] at hqw
+      have hon : H.evalOp env₁ o = H.evalOp env o := by
+        cases o with
+        | imm _ _ => rfl
+        | var x => exact enter_get he x (hsx x rfl).1
+      exact ⟨w, hget, by rw [hon]; exact hqw⟩
+  · -- located at the entry of a strict ancestor: what is in scope there is no phi of `b`
+    have hanc := (domAt_phi hU hPv).mp hv
+    have hnp : ∀ u, DomAt f.skel f.dom ba 0 u → u ∉ blk.phis.map (·.dst) := fun u hu hup =>
+      hba (Steps.DomTree.anc_antisymm hroot hre hanc ((domAt_phi hU ⟨blk.skel, hbs, hup⟩).mp hu))
+    refine hpred ba hba hanc (hnp _ ((domAt_phi hU hPv).mpr .refl)) (fun x hxo => hnp x (hsx x hxo).2)
+      fun p pb hpb hpr hanc' => ?_
+    obtain ⟨e₁, hroot', hre'⟩ := root_anc hP hpb hpr
+    have hvp : DomAt f.skel f.dom p pb.body.length φ.dst := (domAt_phi hU hPv).mpr hanc'
+    exact ⟨hvp, fun x hxo => domAt_after_entry hU hroot' hre' hPv hvp (hsx x hxo).2⟩
+
+/-- A statement of the block: from the point before it to the point after it.  The entries the statement completes hold by
+    `hid`; the others are neither defined nor redefined by it. -/
+theorem alias_succ {structs : List (String × List Ty)} {b k : Nat} {blk : HBlock} {s : HStmt}
+    (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) {e e₁ : HEnv} {vals : List H.Val}
+    (hα : AliasPoint f L b k e) (hbv : H.bindVals structs e s.dsts vals = some e₁) (hid : Completes f L b k s e₁) :
+    AliasPoint f L b (k + 1) e₁ := by
+  intro v o hl hv hx
+  by_cases hd : v ∈ s.dsts.map (·.1) ∨ ∃ x, o = .var x ∧ x ∈ s.dsts.map (·.1)
+  · exact hid v o hl hd hv hx
+  have hbs : f.skel.block? b = some blk.skel := by rw [skel_block?, hb]; rfl
+  have hss : blk.skel.body[k]? = some ⟨s.dsts, s.inst.skel⟩ := by simp [H.HBlock.skel, hs]
+  obtain ⟨hframe, -⟩ := DefinedH.bindVals_get hbv
+  have hvn : v ∉ s.dsts.map (·.1) := fun h => hd (.inl h)
+  have hxn : ∀ x, o = .var x → x ∉ s.dsts.map (·.1) := fun x hxo h => hd (.inr ⟨x, hxo, h⟩)
+  obtain ⟨val, h1, h2⟩ := hα v o hl ((domAt_succ hbs hss hv).resolve_right hvn)
+    fun x hxo => (domAt_succ hbs hss (hx x hxo)).resolve_right (hxn x hxo)
+  have hon : H.evalOp e₁ o = H.evalOp e o := by
+    cases o with
+    | imm _ _ => rfl
+    | var x => exact hframe x (hxn x rfl)
+  exact ⟨val, by rw [hframe v hvn]; exact h1, by rw [hon]; exact h2⟩
+
+/-- Located at a block entry, an entry is not defined by a statement after which `v` is in scope: `v` is a phi, and the
+    alias is defined above the entry, which dominates the statement.  So `Completes` holds of it vacuously, and `alias_succ`
+    keeps it by the frame. -/
+theorem entry_not_defined (hP : hPre f = true) {ba v : Nat} {o : Operand} (hE : AtEntry f ba v o) {b k : Nat}
+    {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+    (hs : blk.body[k]? = some s) (hv : DomAt f.skel f.dom b (k + 1) v) :
+    ¬ (v ∈ s.dsts.map (·.1) ∨ ∃ x, o = .var x ∧ x ∈ s.dsts.map (·.1)) := by
+  obtain ⟨bl, φ, hbl, hφ, rfl, -, hsx⟩ := hE
+  have hU := uniqueDefs_of hP
+  have hPv := phiAt_of_hblock hbl hφ
+  rintro (hvs | ⟨x, rfl, hxs⟩)
+  · exact hPv.not_stmt hU (stmtAt_of_hblock hb hs hvs)
+  rcases (domAt_stmt hU (stmtAt_of_hblock hb hs hxs)).mp (hsx x rfl).2 with ⟨-, hk⟩ | ⟨hne, hanc⟩
+  · exact Nat.not_lt_zero _ hk
+  obtain ⟨e₀, hroot, hre⟩ := root_anc hP hb hr
+  exact hne (Steps.DomTree.anc_antisymm hroot hre ((domAt_phi hU hPv).mp hv) hanc).symm
+
+/-- Located at `v`'s definition, what a statement completes, from what it produces (whatever produced it): the result `j` that
+    is an aliased value is the alias's value. -/
+theorem completes_of_idx (hP : hPre f = true) (hN : LocatedMix f L) {structs : List (String × List Ty)} {b k : Nat}
+    {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+    (hs : blk.body[k]? = some s) {e e₁ : HEnv} {vals : List H.Val} (hbv : H.bindVals structs e s.dsts vals = some e₁)
+    (hid : ∀ v o, L.lookup v = some o → ∀ j : Nat, (s.dsts[j]?).map (·.1) = some v →
+      ∃ w, vals[j]? = some w ∧ H.evalOp e o = some w) : Completes f L b k s e₁ := by
+  intro v o hl hd hv _
+  obtain ⟨ba, ka, bl, sv, hbl, hsv, hvm, hdx⟩ | ⟨ba, hE⟩ := hN v o hl
+  swap
+  · exact absurd hd (entry_not_defined hP hE hb hr hs hv)
+  have hU := uniqueDefs_of hP
+  obtain ⟨e₀, hroot, hre⟩ := root_anc hP hb hr
+  have hbs : f.skel.block? b = some blk.skel := by rw [skel_block?, hb]; rfl
+  have hss : blk.skel.body[k]? = some ⟨s.dsts, s.inst.skel⟩ := by simp [H.HBlock.skel, hs]
+  have hSv := stmtAt_of_hblock hbl hsv hvm
+  by_cases hvs : v ∈ s.dsts.map (·.1)
+  · obtain ⟨rfl, rfl⟩ := hSv.unique hU (stmtAt_of_hblock hb hs hvs)
+    obtain ⟨hframe, -⟩ := DefinedH.bindVals_get hbv
+    obtain ⟨d, hd', rfl⟩ := List.mem_map.mp hvs
+    obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hd'
+    obtain ⟨w, hw, hew⟩ := hid d.1 o hl j (by rw [hj]; rfl)
+    -- the statement does not bind the alias: a value in scope before it, or an immediate
+    have hon : H.evalOp e₁ o = H.evalOp e o := by
+      cases o with
+      | imm _ _ => rfl
+      | var x =>
+        exact hframe x fun hxm => Before.irrefl ((domAt_stmt hU (stmtAt_of_hblock hb hs hxm)).mp (hdx x rfl))
+    exact ⟨w, bind_nth hbv (stmt_dsts_nodup hP hb hs) hj hw, by rw [hon]; exact hew⟩
+  · -- the statement defines the alias, not `v`: `v` is in scope before it, and made from the alias it redefines
+    obtain ⟨x, rfl, hxs⟩ := hd.resolve_left hvs
+    exact (no_clobber_stmt hU hroot hre hSv (stmtAt_of_hblock hb hs hxs) ((domAt_succ hbs hss hv).resolve_right hvs)
+      (hdx x rfl)).elim
+
+/-- `alias_succ` located at `v`'s definition, the obligation indexed by the results of the statement. -/
+theorem alias_succ_idx (hP : hPre f = true) (hN : LocatedMix f L) {structs : List (String × List Ty)} {b k : Nat}
+    {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+    (hs : blk.body[k]? = some s) {e e₁ : HEnv} {vals : List H.Val} (hα : AliasPoint f L b k e)
+    (hbv : H.bindVals structs e s.dsts vals = some e₁)
+    (hid : ∀ v o, L.lookup v = some o → ∀ j : Nat, (s.dsts[j]?).map (·.1) = some v →
+      ∃ w, vals[j]? = some w ∧ H.evalOp e o = some w) : AliasPoint f L b (k + 1) e₁ :=
+  alias_succ hb hs hα hbv (completes_of_idx hP hN hb hr hs hbv hid)
+
+/-- The end of a block: the entry condition of its successors. -/
+theorem alias_edge {b : Nat} {blk : HBlock} (hb : f.block? b = some blk) {e : HEnv}
+    (hα : AliasPoint f L b blk.body.length e) : AliasBlk f L e (some b) := by
+  intro p hp pb hpb
+  cases hp
+  obtain rfl : blk = pb := Option.some.inj (hb.symm.trans hpb)
+  exact hα
+
+theorem aliasOp_agree {b k : Nat} {e : HEnv} (hα : AliasPoint f L b k e) {o : Operand}
+    (hdom : ∀ u, o = .var u → DomAt f.skel f.dom b k u)
+    (hcov : ∀ u x, o = .var u → L.lookup u = some (.var x) → DomAt f.skel f.dom b k x) :
+    H.evalOp e (aliasOp L o) = H.evalOp e o :=
+  evalOp_aliasOp fun u t hu hl => hα u t hl (hdom u hu) fun x hx => hcov u x hu (by subst hx; exact hl)
+
+/-- The operands a statement reads are the same through the aliases. -/
+theorem stmt_agree (hP : hPre f = true) (hC : Covered f L) {b k : Nat} {blk : HBlock} {s : HStmt}
+    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s) {e : HEnv}
+    (hα : AliasPoint f L b k e) : ∀ o ∈ s.inst.ops, H.evalOp e (aliasOp L o) = H.evalOp e o :=
+  fun o ho => aliasOp_agree hα (fun u hu => ops_domAt hP hb hr hs o (by rw [← HInst.ops_eq_args]; exact ho) u hu)
+    fun u x hu hl => (hC u x hl b blk hb hr).1 k s hs (hu ▸ ho)
+
+/-- The operands the terminator reads are the same through the aliases. -/
+theorem term_agree (hP : hPre f = true) (hC : Covered f L) {b : Nat} {blk : HBlock} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true) {e : HEnv} (hα : AliasPoint f L b blk.body.length e) :
+    ∀ o ∈ blk.term.ops, H.evalOp e (aliasOp L o) = H.evalOp e o :=
+  fun o ho => aliasOp_agree hα (fun u hu => term_ops_domAt hP hb hr o ho u hu)
+    fun u x hu hl => (hC u x hl b blk hb hr).2.1 (hu ▸ ho)
+
+/-- The operand a phi takes from the predecessor is the same through the aliases. -/
+theorem phi_agree (hP : hPre f = true) (hC : Covered f L) {structs : List (String × List Ty)} {env : HEnv}
+    {p b : Nat} {blk : HBlock} (hb : f.block? b = some blk) (hi : BlockInv f structs env (some p) b)
+    (ha : AliasBlk f L env (some p)) :
+    ∀ φ ∈ blk.phis, ∀ q ∈ φ.incoming, some p = some q.2 →
+      H.evalOp env (aliasOp L q.1) = H.evalOp env q.1 := by
+  intro φ hφ q hq hq2
+  have hq2' : q.2 = p := (Option.some.inj hq2).symm
+  refine evalOp_aliasOp fun u t hqo hl => ?_
+  obtain ⟨-, hr, hpr, hedge, -⟩ := hi
+  obtain ⟨pb, hpb, -⟩ := edge_skel.mp hedge
+  have hmem : blk.skel ∈ f.skel.blocks := List.mem_map_of_mem (List.mem_of_find?_eq_some hb)
+  have hid : blk.id = b := by simpa using List.find?_some hb
+  have hr' : (f.dom.reach.find? blk.skel.id).isSome = true := by
+    simpa [H.HBlock.skel, hid] using hr
+  obtain ⟨hphis, -, -⟩ := Steps.ssa_block (hPre_ssa hP) hmem hr'
+  have hu := hphis φ (by simpa [H.HBlock.skel] using hφ) q (by simpa [H.HBlock.skel] using hq)
+    (by rw [hq2']; exact hpr)
+  rw [hqo] at hu
+  have hdu : DomAt f.skel f.dom p pb.body.length u := by
+    rcases Steps.phiUseOk_sound (hPre_ids hP) hu with hpar | ⟨d, hanc, hdef⟩
+    · exact .inl hpar
+    · exact domAt_end hpb (by rw [← hq2']; exact hanc) hdef
+  refine ha p rfl pb hpb u t hl hdu fun x hx => ?_
+  have := (hC u x (by subst hx; exact hl) b blk hb hr).2.2 φ hφ q hq hqo pb (by rw [hq2']; exact hpb)
+    (by rw [hq2']; exact hpr)
+  rwa [hq2'] at this
+
+/-- Entering a block, its phis aliased take the values they took. -/
+theorem enter_map (hP : hPre f = true) (hC : Covered f L) {structs : List (String × List Ty)} {env : HEnv}
+    {prev : Option Nat} {b : Nat} {blk : HBlock} (hb : f.block? b = some blk)
+    (hi : BlockInv f structs env prev b) (ha : AliasBlk f L env prev) :
+    H.enter structs env prev (mapBlock L blk) = H.enter structs env prev blk := by
+  rw [enter_phiVals, enter_phiVals]
+  have hphis : (mapBlock L blk).phis = blk.phis.map (mapPhi (aliasOp L)) := rfl
+  rw [hphis]
+  have hagree : ∀ φ ∈ blk.phis, ∀ q ∈ φ.incoming, prev = some q.2 →
+      H.evalOp env (aliasOp L q.1) = H.evalOp env q.1 := by
+    intro φ hφ q hq hp
+    cases prev with
+    | none => cases hp
+    | some p => exact phi_agree hP hC hb hi ha φ hφ q hq hp
+  rw [phiVals_mapOps' prev blk.phis hagree]
+  simp [List.map_map, Function.comp_def, mapPhi]
+
+end inv
+
+/-! ## The simulation -/
+
+/-- What a checker adds to the aliases along the statements of a block: its fact `P b k` at the point before statement `k`
+    of block `b`, kept by a statement that gives values (`stepOk`) and by a call that returns (`stepCall`), and from which
+    a statement completes the entries it is the location of (`hidStep`, `hidCall`). -/
+structure BodyClient (f : HFunc) (L : List (Nat × Operand)) (c : H.Ctx) (I : ExecutionEnv) where
+  /-- The fact at the point before statement `k` of block `b`. -/
+  P : Nat → Nat → HEnv → Prop
+  /-- A statement that gives values keeps it. -/
+  stepOk : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {st st' : H.State} {vals : List H.Val},
+    f.block? b = some blk → (f.dom.reach.find? b).isSome = true → blk.body[k]? = some s → AliasPoint f L b k e →
+    P b k e → HStep c I e st s (.ok vals st') → H.bindVals c.structs e s.dsts vals = some e₁ → P b (k + 1) e₁
+  /-- A call that returns keeps it, whatever it returns. -/
+  stepCall : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {g : String} {as : List Operand}
+    {vals : List H.Val}, f.block? b = some blk → (f.dom.reach.find? b).isSome = true → blk.body[k]? = some s →
+    AliasPoint f L b k e → P b k e → s.inst = .base (.call g as) → H.bindVals c.structs e s.dsts vals = some e₁ →
+    P b (k + 1) e₁
+  /-- A statement that gives values completes the entries it defines (`Completes`; from the values it produces,
+      `completes_of_idx`). -/
+  hidStep : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {st st' : H.State} {vals : List H.Val},
+    f.block? b = some blk → (f.dom.reach.find? b).isSome = true → blk.body[k]? = some s → AliasPoint f L b k e →
+    P b k e → HStep c I e st s (.ok vals st') → H.bindVals c.structs e s.dsts vals = some e₁ → Completes f L b k s e₁
+  /-- The same for a call, whatever it returns. -/
+  hidCall : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {g : String} {as : List Operand}
+    {vals : List H.Val}, f.block? b = some blk → (f.dom.reach.find? b).isSome = true → blk.body[k]? = some s →
+    AliasPoint f L b k e → P b k e → s.inst = .base (.call g as) → H.bindVals c.structs e s.dsts vals = some e₁ →
+    Completes f L b k s e₁
+
+/-- What a checker adds to the aliases along a run: `BodyClient`, and its fact `Pb e prev b` on entering block `b` from `prev`
+    (before its phis), which gives `P b 0` after the phis (`zero`), follows from `P` at the end of a block that goes to `b`
+    (`edge`), and holds at the entry block (`init`). -/
+structure Client (f : HFunc) (L : List (Nat × Operand)) (c : H.Ctx) (I : ExecutionEnv) extends BodyClient f L c I where
+  /-- The fact on entering block `b` from `prev`, before its phis. -/
+  Pb : HEnv → Option Nat → Nat → Prop
+  /-- Entering a block: the fact before its first statement. -/
+  zero : ∀ {env env₁ : HEnv} {prev : Option Nat} {b : Nat} {blk : HBlock}, f.block? b = some blk →
+    BlockInv f c.structs env prev b → AliasBlk f L env prev → Pb env prev b → H.enter c.structs env prev blk = some env₁ →
+    P b 0 env₁
+  /-- The end of a block that goes to `dest`: the entry fact of `dest`. -/
+  edge : ∀ {b : Nat} {blk : HBlock} {e : HEnv} {st : H.State} {dest : Nat}, f.block? b = some blk →
+    (f.dom.reach.find? b).isSome = true → AliasPoint f L b blk.body.length e → P b blk.body.length e →
+    H.stepTerm I e st blk.term = .goto dest → Pb e (some b) dest
+  /-- The entry block, the parameters bound. -/
+  init : ∀ {blk : HBlock} {args : List H.Val} {env : HEnv}, f.blocks.head? = some blk →
+    H.bindVals c.structs {} f.params args = some env → Pb env none blk.id
+
+section sim
+
+variable {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {L : List (Nat × Operand)}
+
+/-- The statements of a block with the aliases substituted run as the original, from a point where the aliases and the
+    client's fact hold, and they hold at the end. -/
+theorem body_map {C : CallRel (HLang c I)} (hP : hPre f = true) (hC : Covered f L) (K : BodyClient f L c I) {b : Nat}
+    {blk : HBlock} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) :
+    ∀ (l : List HStmt) {k : Nat} {post : List HStmt} {e : HEnv} {st : H.State}
+      {o : BOut H.Val H.State H.Outcome},
+      blk.body.drop k = l ++ post → AliasPoint f L b k e → K.P b k e →
+      ExecBodyO (HLang c I) C e (l.map (HStmt.mapOps (aliasOp L))) st o →
+      ExecBodyO (HLang c I) C e l st o ∧
+        ∀ e₂ st₂, o = .cont e₂ st₂ → AliasPoint f L b (k + l.length) e₂ ∧ K.P b (k + l.length) e₂
+  | [], k, post, e, st, o, hd, hα, hK, h => by
+    simp only [List.map_nil] at h
+    obtain rfl := S11a.execBody_nil h
+    exact ⟨.nil, fun e₂ st₂ h' => by
+      obtain ⟨rfl, rfl⟩ := BOut.cont.inj h'
+      simpa using ⟨hα, hK⟩⟩
+  | s :: rest, k, post, e, st, o, hd, hα, hK, h => by
+    simp only [List.map_cons] at h
+    have hsk : blk.body[k]? = some s := by
+      have := congrArg (·[0]?) hd
+      simpa [List.getElem?_drop] using this
+    have hd' : blk.body.drop (k + 1) = rest ++ post := by
+      rw [← List.drop_drop, hd]; rfl
+    have hag := stmt_agree hP hC hb hr hsk hα
+    rcases S11a.execBody_full h with ⟨vs, st₁, e₁, hs, hbv, hrr⟩ | ⟨x, hs, rfl⟩ |
+        ⟨g, as, vs, rs, st₁, e₁, hi, ha, hc, hbv, hrr⟩ | ⟨g, as, vs, x, hi, ha, hc, rfl⟩
+    · have hs' : HStep c I e st s (.ok vs st₁) := hstep_mapOps hag hs
+      have hbv' : H.bindVals c.structs e s.dsts vs = some e₁ := hbv
+      have hα₁ := alias_succ hb hsk hα hbv' (K.hidStep hb hr hsk hα hK hs' hbv')
+      obtain ⟨hr', hend⟩ := body_map hP hC K hb hr rest hd' hα₁ (K.stepOk hb hr hsk hα hK hs' hbv') hrr
+      refine ⟨.step hs' hbv' hr', fun e₂ st₂ h' => ?_⟩
+      have := hend e₂ st₂ h'
+      rwa [show k + 1 + rest.length = k + (s :: rest).length by simp; omega] at this
+    · exact ⟨.halt (hstep_mapOps hag hs), fun _ _ h' => by cases h'⟩
+    · obtain ⟨as₀, hsi, rfl⟩ := S11a.HInst.mapOps_eq_call (g := aliasOp L) (i := s.inst) hi
+      have ha' : as₀.mapM (H.evalOp e) = some vs := by
+        rw [← mapM_agree (H.evalOp e) (H.evalOp e) (aliasOp L) as₀
+          (fun o ho => hag o (by simp [hsi, HInst.ops, Inst.args, ho]))]
+        exact ha
+      have hbv' : H.bindVals c.structs e s.dsts rs = some e₁ := hbv
+      have hα₁ := alias_succ hb hsk hα hbv' (K.hidCall hb hr hsk hα hK hsi hbv')
+      obtain ⟨hr', hend⟩ := body_map hP hC K hb hr rest hd' hα₁ (K.stepCall hb hr hsk hα hK hsi hbv') hrr
+      refine ⟨.call (hSyn_call.mpr hsi) ha' hc hbv' hr', fun e₂ st₂ h' => ?_⟩
+      have := hend e₂ st₂ h'
+      rwa [show k + 1 + rest.length = k + (s :: rest).length by simp; omega] at this
+    · obtain ⟨as₀, hsi, rfl⟩ := S11a.HInst.mapOps_eq_call (g := aliasOp L) (i := s.inst) hi
+      have ha' : as₀.mapM (H.evalOp e) = some vs := by
+        rw [← mapM_agree (H.evalOp e) (H.evalOp e) (aliasOp L) as₀
+          (fun o ho => hag o (by simp [hsi, HInst.ops, Inst.args, ho]))]
+        exact ha
+      exact ⟨.callHalt (hSyn_call.mpr hsi) ha' hc, fun _ _ h' => by cases h'⟩
+
+/-- What a block state of a run of `f` has: the definedness, the aliases and the client's entry fact. -/
+def AInv (K : Client f L c I) (s : (HLang c I).BState) : Prop :=
+  BlockInv f c.structs s.1 s.2.1 s.2.2.1 ∧ AliasBlk f L s.1 s.2.1 ∧ K.Pb s.1 s.2.1 s.2.2.1
+
+/-- One block of the output is one of the input, from the same state, and the next state has the invariant. -/
+theorem oneBlock_map {C : CallRel (HLang c I)} (hP : hPre f = true) (hW : Located f L) (hC : Covered f L)
+    (K : Client f L c I)
+    {s : (HLang c I).BState} {n : Next (HLang c I)} (hinv : AInv K s) (h : OneBlock (HLang c I) C (mapFunc L f) s n) :
+    OneBlock (HLang c I) C f s n ∧ ∀ t, n = .next t → AInv K t := by
+  obtain ⟨env, prev, id, st⟩ := s
+  obtain ⟨hbi, hal, hpb⟩ := hinv
+  -- the part the four cases share
+  have core : ∀ {b' : HBlock} {env₁ : HEnv} {o : BOut H.Val H.State H.Outcome},
+      hSyn.block? (mapFunc L f) id = some b' → (HLang c I).enter env prev b' = some env₁ →
+      ExecBodyO (HLang c I) C env₁ b'.body st o →
+      ∃ b, f.block? id = some b ∧ b' = mapBlock L b ∧ (HLang c I).enter env prev b = some env₁ ∧
+        ExecBodyO (HLang c I) C env₁ b.body st o ∧
+        ∀ e₂ st₂, o = .cont e₂ st₂ → AliasPoint f L id b.body.length e₂ ∧ K.P id b.body.length e₂ := by
+    intro b' env₁ o hb he hbody
+    obtain ⟨b, hb₀, rfl⟩ := block_mapFunc hb
+    have hb₀' : f.block? id = some b := hb₀
+    have he₀ : H.enter c.structs env prev b = some env₁ := by
+      rw [← enter_map hP hC hb₀' hbi hal, enter_eq c I]; exact he
+    obtain ⟨hbody', hend⟩ := body_map hP hC K.toBodyClient hb₀' hbi.reach b.body (k := 0) (post := []) (by simp)
+      (alias_zero hP hW hb₀' hbi hal he₀) (K.zero hb₀' hbi hal hpb he₀) hbody
+    exact ⟨b, hb₀', rfl, by rw [← enter_eq c I]; exact he₀, hbody', fun e₂ st₂ h => by
+      simpa using hend e₂ st₂ h⟩
+  cases h with
+  | goto hb he hbody ht =>
+    obtain ⟨b, hb₀, rfl, he₀, hbody₀, hend⟩ := core hb he hbody
+    obtain ⟨hα, hK⟩ := hend _ _ rfl
+    have ht' : hTRes _ (H.stepTerm I _ _ (b.term.mapOps (aliasOp L))) = some _ := ht
+    rw [stepTerm_mapOps I _ _ b.term (term_agree hP hC hb₀ hbi.reach hα)] at ht'
+    have hone : OneBlock (HLang c I) C f (env, prev, id, st) (.next (_, some id, _, _)) :=
+      .goto hb₀ he₀ hbody₀ ht'
+    exact ⟨hone, fun t ht => by
+      cases ht
+      exact ⟨oneBlock_inv hP hbi hone, alias_edge hb₀ hα, K.edge hb₀ hbi.reach hα hK (hTRes_goto ht').1⟩⟩
+  | ret hb he hbody ht =>
+    obtain ⟨b, hb₀, rfl, he₀, hbody₀, hend⟩ := core hb he hbody
+    have hα := (hend _ _ rfl).1
+    have ht' : hTRes _ (H.stepTerm I _ _ (b.term.mapOps (aliasOp L))) = some _ := ht
+    rw [stepTerm_mapOps I _ _ b.term (term_agree hP hC hb₀ hbi.reach hα)] at ht'
+    exact ⟨.ret hb₀ he₀ hbody₀ ht', fun t ht => by cases ht⟩
+  | halt hb he hbody ht =>
+    obtain ⟨b, hb₀, rfl, he₀, hbody₀, hend⟩ := core hb he hbody
+    have hα := (hend _ _ rfl).1
+    have ht' : hTRes _ (H.stepTerm I _ _ (b.term.mapOps (aliasOp L))) = some _ := ht
+    rw [stepTerm_mapOps I _ _ b.term (term_agree hP hC hb₀ hbi.reach hα)] at ht'
+    exact ⟨.halt hb₀ he₀ hbody₀ ht', fun t ht => by cases ht⟩
+  | bodyHalt hb he hbody =>
+    obtain ⟨b, hb₀, rfl, he₀, hbody₀, -⟩ := core hb he hbody
+    exact ⟨.bodyHalt hb₀ he₀ hbody₀, fun t ht => by cases ht⟩
+
+theorem execBlocks_map {C : CallRel (HLang c I)} (hP : hPre f = true) (hW : Located f L) (hC : Covered f L)
+    (K : Client f L c I)
+    {s : (HLang c I).BState} {o : (HLang c I).FO} (h : ExecBlocksO (HLang c I) C (mapFunc L f) s o) :
+    AInv K s → ExecBlocksO (HLang c I) C f s o := by
+  induction h with
+  | next h₁ _ ih =>
+    intro hinv
+    obtain ⟨h₁', hnext⟩ := oneBlock_map hP hW hC K hinv h₁
+    exact .next h₁' (ih (hnext _ rfl))
+  | done h₁ =>
+    intro hinv
+    exact .done (oneBlock_map hP hW hC K hinv h₁).1
+
+/-- The aliases substituted: the same behaviour, for any calls, given a client. -/
+theorem aliasSim_gen (hP : hPre f = true) (hW : Located f L) (hC : Covered f L) (K : Client f L c I) :
+    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) (mapFunc L f) f := by
+  intro C C' hCC ρ args' args st' st o' ha hs h
+  obtain ⟨og, ⟨e, env, he, hp, hr⟩, hog⟩ := FuncSim.refl (fundH c I) (mapFunc L f) C C' hCC ρ args' args st' st
+    o' ha hs h
+  have he' : (f.blocks.map (mapBlock L)).head? = some e := he
+  obtain ⟨b, hb, rfl⟩ : ∃ b, f.blocks.head? = some b ∧ e = mapBlock L b := by
+    cases hf : f.blocks with
+    | nil => simp [hf] at he'
+    | cons b bs =>
+      simp only [hf, List.map_cons, List.head?_cons, Option.some.injEq] at he'
+      exact ⟨b, rfl, he'.symm⟩
+  have hp' : H.bindVals c.structs {} f.params args = some env := hp
+  exact ⟨og, ⟨b, env, hb, hp, execBlocks_map hP hW hC K hr
+    ⟨entry_inv hP hb hp', (fun p hp => by cases hp), K.init hb hp'⟩⟩, hog⟩
+
+end sim
+
+end Fe.Sonatina.Stage3.Place.AliasGen

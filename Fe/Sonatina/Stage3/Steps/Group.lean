@@ -2,6 +2,7 @@ import Fe.Sonatina.Stage3.Steps.AdceNorm
 import Fe.Sonatina.Stage3.Steps.AggAlias
 import Fe.Sonatina.Stage3.Steps.BrCanon
 import Fe.Sonatina.Stage3.Steps.Clone
+import Fe.Sonatina.Stage3.Steps.ConstRef
 import Fe.Sonatina.Stage3.Steps.GepFold
 import Fe.Sonatina.Stage3.Steps.KbAlias
 import Fe.Sonatina.Stage3.Steps.Merge
@@ -429,7 +430,7 @@ def gepFoldAs (kind : String) : SubCheck :=
   .ofUpdate kind GepFold.checkUpdate GepFold.checkUpdate_sound (whyBoth fun structs _ => GepFold.whyFunc structs)
 
 /-- A step kind checked by `ScalarCanon.checkUpdate` (`scalar_canonicalize`: `and (shr k x) 255` is `evm_byte`, `sar k (shl k x)` is
-    `evm_signextend`, `mul x 2^j` is `shl j x`). -/
+    `evm_signextend`, `mul x 2^j` is `shl j x`, two shifts are one, `shr 248 x` is `evm_byte 0 x`, `eq x 0` is `is_zero x`). -/
 def scalarAs (kind : String) : SubCheck :=
   .ofUpdate kind ScalarCanon.checkUpdate ScalarCanon.checkUpdate_sound (whyBoth ScalarCanon.whyFunc)
 
@@ -464,9 +465,10 @@ existing checker covers are those the census of `scripts/GroupCensus.lean` found
 | `adce` | `AdceNorm` | the `sccp` passes |
 | `aggregate_scalarize` | `AdceNorm` | `aggregate_scalarize` |
 | `aggregate_combine` | `AggAlias` (an `extract_value` of an `agg.make`, or of a field that is one, is the field operand) | `aggregate_combine` |
-| `scalar_canonicalize` | `ScalarCanon` (`and (shr k x) 255`, `sar k (shl k x)` and `mul x 2^j` rewritten in place) | the `scalar_canonicalize` passes |
+| `scalar_canonicalize` | `ScalarCanon` (`and (shr k x) 255`, `sar k (shl k x)`, `mul x 2^j`, shift pairs, `shr 248`, `eq x 0` rewritten in place) | the `scalar_canonicalize` passes |
 | `known_bits_simplify` | `KbAlias` (the identities `or x 0`, `xor x 0`) | the two `known_bits_simplify` |
 | `sccp_fold` | `GepFold` (a `gep` with zero indices to a `bitcast`; no other fold) | the `sccp` passes |
+| `constref_specialize` (with the clones it adds) | `ConstRef` (the clone is its original with a `const.ref` read where the parameter was, the callers pass that reference and call the clone, no other function calls a clone) | `constref_specialize` |
 | `branch_canonicalize` | `BrCanon` (`ne` to `eq`, `ne x 0` to `is_zero x`, `eq x 1.i1` to `x`) | every `branch_canonicalize` |
 | `dead_arg_elim`, `uniform_const_arg`, `dead_ret_elim`, `forwarded_ret_elim` | `SigOpt` (a parameter or result lane dropped, an immediate put in the body, a forwarded result replaced by the argument, with the calls) | every pass of these names |
 | `cfg_cleanup` | `Merge`, or `TrivPhi` (trivial phis) | every `cfg_cleanup` pass, and the step of `sccp` and `licm` |
@@ -495,10 +497,64 @@ def cfgCleanupPass : PassCheck := .ofSubs "cfg_cleanup" [cleanupAs "cfg_cleanup"
 /-- `prune_funcs`: it drops the functions nothing reaches (`Prune`), and lists none. -/
 def prunePass : PassCheck := .ofSubs "prune_funcs" [] (prune := true)
 
+/-- The callers `constref_specialize` lists: the functions of its one step. -/
+def constrefCallers (c : Changed) : Pre.Changed :=
+  match c.steps with
+  | [s] => s.changed
+  | _ => ⟨[], []⟩
+
+/-- The object before a pass with at most one step is the object with that step's functions put back. -/
+theorem subsBefore_callers {c : Changed} (hl : c.steps.length ≤ 1) (h : H.Object) :
+    subsBefore c.steps h = ⟨h.init.update (constrefCallers c).init, h.runtime.update (constrefCallers c).runtime⟩ := by
+  rcases hs : c.steps with _ | ⟨s, _ | ⟨s', rest⟩⟩
+  · simp [subsBefore, constrefCallers, hs]
+  · simp only [subsBefore, constrefCallers, hs]
+    exact Pre.Changed.before_eq s.changed h
+  · simp [hs] at hl
+
+/-- `constref_specialize`: it clones functions for the callers that pass a static `const.ref` and rewrites those calls
+    (`ConstRef`: the clones are the specialisations of their originals, the callers their rewrites, and no other function calls a
+    clone); the step lists the callers, as they were, and the clones are `added`. -/
+def constrefSpecializePass : PassCheck where
+  name := "constref_specialize"
+  check h
+    | .step c => c.isEmpty || (c.dropped.isEmpty && decide (c.steps.length ≤ 1) &&
+        c.steps.all (·.kind == "constref_specialize") &&
+        ConstRef.checkUpdate h c.added (constrefCallers c).init (constrefCallers c).runtime)
+    | .unread _ => false
+  soundIf rc ic {h c} hc := by
+    cases c with
+    | unread _ => simp at hc
+    | step c =>
+      rcases Bool.or_eq_true_iff.1 hc with he | hc
+      · show ObjRefinesQ rc ic (Changed.before c h) h
+        rw [Changed.before_of_isEmpty he]
+        exact ObjRefinesQ.refl rc ic h
+      · simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+        obtain ⟨⟨⟨hd, hl⟩, -⟩, hcheck⟩ := hc
+        show ObjRefinesQ rc ic (Changed.before c h) h
+        simp only [Changed.before, Prune.Dropped.before_of_isEmpty hd, subsBefore_callers hl]
+        exact (ConstRef.checkUpdate_sound hcheck).toIf
+  globalsRead {h c rc ic} _ hr := by
+    cases c with
+    | unread _ => exact hr
+    | step c => exact subsBefore_globalsRead c.steps hr
+  why h
+    | .unread r => some ("constref_specialize", "", r)
+    | .step c =>
+      if c.isEmpty then none else
+      (c.dropped.init.head?.map fun f => ("constref_specialize", "init", s!"dropped: {f.name}: the pass drops no function")) <|>
+        (c.dropped.runtime.head?.map fun f => ("constref_specialize", "runtime", s!"dropped: {f.name}: the pass drops no function")) <|>
+        (if c.steps.length ≤ 1 then none else some ("constref_specialize", "", "more than one step")) <|>
+        (c.steps.findSome? fun s => if s.kind == "constref_specialize" then none
+          else some ("constref_specialize", s.first.1, s!"{s.kind}: {s.first.2}: no checker for the step kind {s.kind}")) <|>
+        (ConstRef.whyUpdate h c.added (constrefCallers c).init (constrefCallers c).runtime).map
+          fun (sec, r) => ("constref_specialize", sec, r)
+
 /-- The passes of the constref group, places 0 to 5: the specialization, and the passes that clean up after it (they run
     only if it cloned a function). -/
 def constrefPasses : List PassCheck :=
-  [.empty "constref_specialize",
+  [constrefSpecializePass,
     sigOptPass "dead_arg_elim",
     prunePass,
     sccpPass,

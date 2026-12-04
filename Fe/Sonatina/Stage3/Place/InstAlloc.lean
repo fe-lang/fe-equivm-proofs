@@ -118,8 +118,9 @@ theorem inst_alloca {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F
     simp [Ghost.rg, hg', Ghost.add, hhst', bsize_alloc, hkb, hAdef]
   refine Or.inr ⟨envM, w, rfl, envH.insert x (.ptr kb 0), hst', g', hI', ?_, ?_,
     fun rest o hr => ExecBody.alloca hi (by rw [← hstr]; exact hn) haddr (freshAt_length _ _ _) hb hr,
-    fun _ => ⟨(WriteLocal.refl _ _ _).weak, NewLive.add (fun b hb => hb.1)
-      (Or.inr ⟨x, _, hR, by rw [hrk]; exact Within.refl _⟩), fun _ => WriteLocal.refl _ _ _⟩⟩
+    StepOk.tail_nc (fun _ _ h => by simp [hi] at h)
+      ⟨(WriteLocal.refl _ _ _).weak, NewLive.add (fun b hb => hb.1)
+        (Or.inr ⟨x, _, hR, by rw [hrk]; exact Within.refl _⟩), fun _ => WriteLocal.refl _ _ _⟩⟩
   · refine envRel_step' hE (fun y hy hn' => hA.keep y hy (by rw [hdefs]; rwa [hd] at hn')) hb
       (fun _ _ => rfl) (fun y hy hn' => hA.clob y (Or.inr hy) (by rw [hdefs]; rwa [hd] at hn'))
       ?_ ?_
@@ -435,10 +436,11 @@ theorem heap_tail {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F :
   refine Or.inr ⟨_, _, rfl, envH.insert x (.ptr kb 0), _, g', hI', ?_, ?_,
     fun rest o hr => ExecBody.malloc hi hva (H.Val.isScalar_of_fits hfa) (by rw [hwa]; exact hbud) (by rw [hwa]; exact haddr)
       (by rw [hwa]; exact freshAt_length w.memory B ma) hb (by rw [hwa]; exact hr),
-    fun _ => ⟨WriteLocalB.window (lo := 64) (n := 32) (Or.inr (by omega))
-      (fun i hi => by rw [mem_write, if_neg hi]),
-      NewLive.add (fun b hb => hb.1) (Or.inl trivial),
-      fun h => absurd h (by simp [Frame.bumpsStmt, hi, hd, hbump.1])⟩⟩
+    StepOk.tail_nc (fun _ _ h => by simp [hi] at h)
+      ⟨WriteLocalB.window (lo := 64) (n := 32) (Or.inr (by omega))
+        (fun i hi => by rw [mem_write, if_neg hi]),
+        NewLive.add (fun b hb => hb.1) (Or.inl trivial),
+        fun h => absurd h (by simp [Frame.bumpsStmt, hi, hd, hbump.1])⟩⟩
   · refine envRel_step' hE (fun y hy hn' => hA.keep y hy (by rw [hdefs]; rwa [hd] at hn')) hb
       (fun r hr => ?_) (fun y hy hn' => hA.clob y (Or.inr hy) (by rw [hdefs]; rwa [hd] at hn'))
       ?_ ?_
@@ -633,14 +635,15 @@ theorem trans_core {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame}
     fun rest o hr => ExecBody.malloc hi hva (H.Val.isScalar_of_fits hfa) (by rw [hwa]; exact hbud)
       (by rw [hwa]; exact haddr) (by rw [hwa]; exact freshAt_length w.memory (fpWord w.memory) ma)
       hb (by rw [hwa]; exact hr),
-    fun _ => ⟨(WriteLocal.refl _ _ _).weak, NewLive.add (fun b hb => hb.1)
-      (Or.inr ⟨x, _, hRx, by
-        have hrk : g'.rg { hst.alloc .malloc ma (fpWord w.memory)
-            (freshAt w.memory (fpWord w.memory) ma) with heapReq := hst.heapReq + align32 ma } kb =
-            (fpWord w.memory, fpWord w.memory + ma) := by
-          simp [Ghost.rg, hszk, hg', Ghost.add]
-        rw [hrk]
-        exact And.intro hf1 haddr.2.le⟩), fun _ => WriteLocal.refl _ _ _⟩⟩
+    StepOk.tail_nc (fun _ _ h => by simp [hi] at h)
+      ⟨(WriteLocal.refl _ _ _).weak, NewLive.add (fun b hb => hb.1)
+        (Or.inr ⟨x, _, hRx, by
+          have hrk : g'.rg { hst.alloc .malloc ma (fpWord w.memory)
+              (freshAt w.memory (fpWord w.memory) ma) with heapReq := hst.heapReq + align32 ma } kb =
+              (fpWord w.memory, fpWord w.memory + ma) := by
+            simp [Ghost.rg, hszk, hg', Ghost.add]
+          rw [hrk]
+          exact And.intro hf1 haddr.2.le⟩), fun _ => WriteLocal.refl _ _ _⟩⟩
   · refine envRel_step' hE (fun y hy hn' => hA.keep y hy (by rw [hdefs]; rwa [hd] at hn')) hb
       (fun r hr => ?_) (fun y hy hn' => hA.clob y (Or.inr hy) (by rw [hdefs]; rwa [hd] at hn'))
       ?_ ?_
@@ -843,8 +846,9 @@ theorem inst_fixed {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F 
     fun rest o hr => ExecBody.malloc hi hva (H.Val.isScalar_of_fits hfa) (by rw [hwa]; exact hbud)
       (by rw [hwa]; exact haddr) (by rw [hwa]; exact freshAt_length w.memory base ma)
       hb (by rw [hwa]; exact hr),
-    fun _ => ⟨(WriteLocal.refl _ _ _).weak, NewLive.add (fun b hb => hb.1)
-      (Or.inr ⟨x, _, hR, by rw [hrk]; exact hwithin⟩), fun _ => WriteLocal.refl _ _ _⟩⟩
+    StepOk.tail_nc (fun _ _ h => by simp [hi] at h)
+      ⟨(WriteLocal.refl _ _ _).weak, NewLive.add (fun b hb => hb.1)
+        (Or.inr ⟨x, _, hR, by rw [hrk]; exact hwithin⟩), fun _ => WriteLocal.refl _ _ _⟩⟩
   · refine envRel_step' hE (fun y hy hn' => hA.keep y hy (by rw [hdefs]; rwa [hd] at hn')) hb
       (fun _ _ => rfl) (fun y hy hn' => hA.clob y (Or.inr hy) (by rw [hdefs]; rwa [hd] at hn'))
       ?_ ?_

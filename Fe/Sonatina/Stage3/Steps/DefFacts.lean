@@ -13,7 +13,8 @@ operands gives the same value wherever its operands still hold their values, and
 scope (`DomFacts.no_clobber_*`).
 
 A `DefSpec` names the statements it speaks of (`supp`), the value one gives at an environment (`val`), and what has to hold of
-them: a supported statement defines one value, its run gives `val`, and `val` reads the environment only at the operands.
+them: a supported statement defines one value, its run gives `val` (in an environment with the spec's fact `Q`: `True` for a pure
+statement, `EnvFits` for a cast, whose value reads the width of its operand), and `val` reads the environment only at the operands.
 `DefPoint S f b k e` is the fact at the point before statement `k` of block `b`: each supported statement of `f` whose result is
 in scope has its operands in scope where it is and its result, bound, is its `val` at `e`.  `defPoint_zero`, `defPoint_succ` and
 `defPoint_edge` carry it through a block entry, a statement and a block end, as `KbAlias.alias_zero`, `alias_succ` and
@@ -32,11 +33,14 @@ structure DefSpec (c : H.Ctx) where
   supp : HStmt → Bool
   /-- The value a statement gives at an environment. -/
   val : HStmt → HEnv → Option H.Val
+  /-- What the spec needs of the environment a statement runs in (a fact a run keeps true, such as `EnvFits`); `True` for a spec
+      that needs none.  Only `run` reads it. -/
+  Q : HEnv → Prop
   /-- A supported statement defines one value. -/
   single : ∀ {s}, supp s = true → ∃ t ty, s.dsts = [(t, ty)]
-  /-- A supported statement that gives values gives its `val`. -/
+  /-- A supported statement that gives values, in an environment with the fact `Q`, gives its `val`. -/
   run : ∀ {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {s : HStmt} {vals : List H.Val},
-    supp s = true → HStep c I e st s (.ok vals st') → ∃ w, val s e = some w ∧ vals = [w]
+    supp s = true → Q e → HStep c I e st s (.ok vals st') → ∃ w, val s e = some w ∧ vals = [w]
   /-- `val` reads the environment at the operands only. -/
   agree : ∀ {s : HStmt} {e e' : HEnv}, supp s = true →
     (∀ o ∈ s.inst.ops, ∀ x ∈ o.ids, e'[x]? = e[x]?) → val s e' = val s e

@@ -348,4 +348,205 @@ def shrOne (c : Nat) : String := s!"        v2.i256 = shr {c}.i256 v0;\n"
   (bytePair 8) (byteOne 8)
 #guard !agrees "        v0.i256 = nonsense;\n" (bytePair 8) (byteOne 8)
 
+/-! ## `sar k (shl k x)` of an immediate, and `eq x 0` -/
+
+def preSextImm (x : String) : String := s!"
+func private %main(v0.i256) -> i256 \{
+    block0:
+        v1.i256 = shl 192.i256 {x};
+        v2.i256 = sar 192.i256 v1;
+        v3.i256 = add v2 v0;
+        return v3;
+}
+"
+
+def postSextImm (x : String) : String := s!"
+func private %main(v0.i256) -> i256 \{
+    block0:
+        v2.i256 = evm_signextend 7.i256 {x};
+        v3.i256 = add v2 v0;
+        return v3;
+}
+"
+
+#guard accepts (preSextImm "0.i256") (postSextImm "0.i256")
+#guard accepts (preSextImm "5.i256") (postSextImm "5.i256")
+#guard accepts (preSextImm "-1.i256") (postSextImm "-1.i256")
+#guard accepts (preSextImm "v0") (postSextImm "v0")
+#guard refuses (preSextImm "5.i256") (postSextImm "6.i256")
+-- the shifted operand is the temporary itself: no rewrite
+#guard refuses (preSextImm "v1") (postSextImm "v1")
+
+def preEqz (ty : String) (c : String) : String := s!"
+func private %main(v0.{ty}) -> i256 \{
+    block0:
+        v1.i1 = eq v0 {c};
+        v2.i256 = zext v1 i256;
+        return v2;
+}
+"
+
+def postEqz (ty : String) : String := s!"
+func private %main(v0.{ty}) -> i256 \{
+    block0:
+        v1.i1 = is_zero v0;
+        v2.i256 = zext v1 i256;
+        return v2;
+}
+"
+
+#guard accepts (preEqz "i256" "0.i256") (postEqz "i256")
+-- another constant; a value that is not declared `i256` (an `eq` of an `i128` value with `0.i256` is stuck, `is_zero` is not); a
+-- pointer (declared `*i256`)
+#guard refuses (preEqz "i256" "1.i256") (postEqz "i256")
+#guard refuses (preEqz "i128" "0.i256") (postEqz "i128")
+#guard refuses (preEqz "i128" "0.i128") (postEqz "i128")
+#guard refuses (preEqz "*i256" "0.i256") (postEqz "*i256")
+
+def eqzPair : String := "        v1.i1 = eq v0 0.i256;\n        v2.i256 = zext v1 i256;\n"
+
+def eqzOne : String := "        v1.i1 = is_zero v0;\n        v2.i256 = zext v1 i256;\n"
+
+-- run: the same outcome on words (zero, one, the top bit, all ones) and on a pointer in an `i256`
+#guard states.all fun x => same (word x) eqzPair eqzOne
+#guard same ptrDef eqzPair eqzOne
+-- the rules, at the boundary the declared type guards: `eq` of a narrow value with an `i256` immediate is stuck (the widths differ), `is_zero`
+-- of it is not: the rewrite is refused for a value not declared `i256`, and these runs are why
+#guard match outcomes narrowDef eqzPair eqzOne with
+  | [o1, o2, o3, o4] => o1.startsWith "stuck" && o3.startsWith "stuck" && o2.startsWith "return" && o4.startsWith "return"
+  | _ => false
+#guard !agrees narrowDef eqzPair eqzOne
+
+/-! ## `shr 248 x` alone is `evm_byte 0 x` -/
+
+def preB0 (k : Nat) (ty : String := "i256") : String := s!"
+func private %main(v0.{ty}) -> i256 \{
+    block0:
+        v2.{ty} = shr {k}.{ty} v0;
+        v3.i256 = add v2 v2;
+        return v3;
+}
+"
+
+def postB0 (i : Nat) : String := postByte i
+
+#guard accepts (preB0 248) (postB0 0)
+-- another amount, another index, a wrong pair, an amount of 256 or more
+#guard refuses (preB0 240) (postB0 0)
+#guard refuses (preB0 248) (postB0 1)
+#guard refuses (preB0 247) (postB0 0)
+#guard refuses (preB0 256) (postB0 0)
+#guard refuses (preB0 0) (postB0 0)
+-- a narrow value: the checker rewrites only `i256`
+#guard refuses (preB0 248 "i128") (postB0 0)
+-- the shifted value defined in the function, in a block below the entry, with the result also read elsewhere
+def b0Below (op : String) : String := s!"
+func private %main(v0.i256) -> i256 \{
+    block0:
+        v1.i256 = add v0 1.i256;
+        jump block1;
+    block1:
+        v2.i256 = {op};
+        v3.i256 = add v2 v1;
+        return v3;
+}
+"
+
+#guard accepts (b0Below "shr 248.i256 v1") (b0Below "evm_byte 0.i256 v1")
+#guard refuses (b0Below "shr 248.i256 v1") (b0Below "evm_byte 1.i256 v1")
+-- the `shr 248` of a byte pair, kept for another use: it is rewritten too
+#guard accepts (preByte 248 |>.replace "v3.i256 = add v2 v2;" "v3.i256 = add v2 v1;")
+  ((postByte 0).replace "v2.i256 = evm_byte 0.i256 v0;" "v1.i256 = evm_byte 0.i256 v0;\n        v2.i256 = evm_byte 0.i256 v0;"
+    |>.replace "v3.i256 = add v2 v2;" "v3.i256 = add v2 v1;")
+
+-- run: the top byte of a word (the states hold the ends of the range and a byte pattern), of a pointer in an `i256`, and of a narrow value,
+-- which is stuck on both sides.  `evm_byte` reads the word modulo `2 ^ 256`, `shr` the word itself: they agree because the values of
+-- the program are below `2 ^ 256` (`shr_byte0`: the reader refuses an immediate of `2 ^ 256` or more, and `EnvFits` keeps the values bound).
+#guard states.all fun x => same (word x) (shrOne 248) (byteAny 0)
+#guard same ptrDef (shrOne 248) (byteAny 0)
+#guard same narrowDef (shrOne 248) (byteAny 0)
+#guard (runs H.Tests.apart (narrowDef ++ shrOne 248 ++ retw "v2")).startsWith "stuck"
+#guard (runs H.Tests.apart (narrowDef ++ byteAny 0 ++ retw "v2")).startsWith "stuck"
+-- the words: the top byte of all ones is 255, of `2 ^ 255` is 128, of a small word is 0
+#guard (runs H.Tests.apart (word (2 ^ 256 - 1) ++ shrOne 248 ++ retw "v2")) == s!"return {List.replicate 31 0 ++ [255]}"
+#guard (runs H.Tests.apart (word (2 ^ 255) ++ shrOne 248 ++ retw "v2")) == s!"return {List.replicate 31 0 ++ [128]}"
+#guard (runs H.Tests.apart (word 255 ++ shrOne 248 ++ retw "v2")) == s!"return {List.replicate 32 0}"
+-- other amounts are no top byte: `shr 240` of a word with a second byte
+#guard !states.all fun x => agrees (word x) (shrOne 240) (byteAny 0)
+#guard !states.all fun x => agrees (word x) (shrOne 247) (byteAny 0)
+
+/-! ## `bitcast (bitcast x i256) i1` is `x` -/
+
+def preCast (xty : String) (x : String := "v0") (mid : String := "i256") (outer : String := "i1") : String := s!"
+func private %main(v0.{xty}) -> i256 \{
+    block0:
+        v1.{mid} = bitcast {x} {mid};
+        v2.{outer} = bitcast v1 {outer};
+        v3.i256 = zext v2 i256;
+        return v3;
+}
+"
+
+def postCast (x : String) : String := s!"
+func private %main(v0.i1) -> i256 \{
+    block0:
+        v3.i256 = zext {x} i256;
+        return v3;
+}
+"
+
+#guard accepts (preCast "i1") (postCast "v0")
+-- an `i1` immediate: the alias is the immediate
+#guard accepts (preCast "i1" "1.i1") (postCast "1.i1")
+#guard accepts (preCast "i1" "0.i1") (postCast "0.i1")
+-- another alias, or none
+#guard refuses (preCast "i1") (postCast "1.i1")
+#guard refuses (preCast "i1") (postCast "v3")
+#guard refuses (preCast "i1") (preCast "i1" |>.replace "v3.i256 = zext v2 i256;" "v3.i256 = zext v2 i256;\n        v9.i1 = bitcast v1 i1;")
+-- `x` of another width: the round trip keeps the low bit of an `i8` (a value of 2 or more is not `bitcast`-stable), refused
+#guard refuses (preCast "i8") ((postCast "v0").replace "v0.i1" "v0.i8")
+#guard refuses (preCast "i128") ((postCast "v0").replace "v0.i1" "v0.i128")
+-- a pointer is no `i1`: the chain on a `*i256` is the low bit of its address
+#guard refuses (preCast "*i256") ((postCast "v0").replace "v0.i1" "v0.*i256")
+-- the middle type is not `i256`, or the outer is not `i1`
+#guard refuses (preCast "i1" "v0" "i128") (postCast "v0")
+#guard refuses (preCast "i1" "v0" "i256" "i8") ((postCast "v0").replace "zext v0 i256" "zext v0 i256")
+-- `t` kept for another use: the casts of `u` go, `t` stays
+#guard accepts ((preCast "i1").replace "return v3;" "v4.i256 = add v3 v1;\n        return v4;")
+  ((postCast "v0").replace "v3.i256 = zext v0 i256;" "v1.i256 = bitcast v0 i256;\n        v3.i256 = zext v0 i256;"
+    |>.replace "return v3;" "v4.i256 = add v3 v1;\n        return v4;")
+-- the use in a terminator and a phi, in other blocks
+def castBlocks (x : String) : String := s!"
+func private %main(v0.i1, v5.i256) -> i256 \{
+    block0:
+        v1.i256 = bitcast v0 i256;
+        v2.i1 = bitcast v1 i1;
+        br {x} block1 block2;
+    block1:
+        jump block3;
+    block2:
+        jump block3;
+    block3:
+        v4.i1 = phi ({x} block1) ({x} block2);
+        v6.i256 = zext v4 i256;
+        return v6;
+}
+"
+
+#guard accepts (castBlocks "v2") (castBlocks "v0" |>.replace "v1.i256 = bitcast v0 i256;\n        v2.i1 = bitcast v1 i1;\n" "")
+-- the use of `u` left where `f₂` no longer defines it
+#guard refuses (castBlocks "v2") (castBlocks "v2" |>.replace "v1.i256 = bitcast v0 i256;\n        v2.i1 = bitcast v1 i1;\n" "")
+
+-- the round trip, run: on an `i1` it is the identity, on an `i8` it is not
+def castPair (xty : String) (n : Nat) : String :=
+  s!"        v0.{xty} = trunc {n}.i256 {xty};\n        v1.i256 = bitcast v0 i256;\n        v4.i1 = bitcast v1 i1;\n        v2.i256 = zext v4 i256;\n"
+
+def castOne (xty : String) (n : Nat) : String :=
+  s!"        v0.{xty} = trunc {n}.i256 {xty};\n        v2.i256 = zext v0 i256;\n"
+
+#guard [0, 1, 2, 3, 255, 256].all fun n => same "" (castPair "i1" n) (castOne "i1" n)
+#guard [0, 1].all fun n => same "" (castPair "i8" n) (castOne "i8" n)
+#guard !([0, 1, 2, 3, 255].all fun n => agrees "" (castPair "i8" n) (castOne "i8" n))
+#guard !([2, 3].all fun n => agrees "" (castPair "i128" n) (castOne "i128" n))
+
 end Fe.Sonatina.Stage3.Place.ScalarCanon.Tests

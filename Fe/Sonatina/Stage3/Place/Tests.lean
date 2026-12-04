@@ -140,6 +140,13 @@ example : check textsO1Rt.src textsO1Rt.low textsO1Rt.efp textsO1Rt.rec = true :
 example : check factoryO1Rt.src factoryO1Rt.low factoryO1Rt.efp factoryO1Rt.rec = true := by
   decide +kernel
 
+-- Rule E with a call summary, in a real `-O1` section: `MerkleVerifier`'s runtime calls helper
+-- functions before its exact-base block.
+place_fixture merkleO1Rt "Fe/Sonatina/Stage3/Place/Tests/MerkleVerifier.O1.sidecar.json" "runtime"
+
+example : check merkleO1Rt.src merkleO1Rt.low merkleO1Rt.efp merkleO1Rt.rec = true := by
+  decide +kernel
+
 /-- A section's non-terminal fixed blocks moved to base `b`. -/
 def withFixedBase (r : Record) (b : Nat) : Record :=
   { r with funcs := r.funcs.map fun fr =>
@@ -441,7 +448,8 @@ func private %main() {
         evm_stop;
 }
 "
--- An exact site after a call, whose callee is not examined.
+-- An exact site after a call to a function that leaves the free pointer where it found it: the
+-- function does not bump, or bumps nothing it did not itself keep.
 def s2c : String := "
 func private %f() {
     block0:
@@ -456,7 +464,141 @@ func private %main() {
         evm_return v1 32.i256;
 }
 "
-#guard rule (run s2c mcf (rec1 160 [fr "f", fr "main" [] [(1, .heap 128 (some 128) true)]]) (some 128)) == "E"
+def mck : String := "
+func private %f() {
+    block0:
+        evm_stop;
+}
+
+func private %main() {
+    block0:
+        call %f;
+        v1.i256 = add 128.i256 64.i256;
+        evm_mstore 64.i256 v1;
+        evm_mstore 128.i256 7.i256;
+        evm_return 128.i256 32.i256;
+}
+"
+#guard rule (run s2c mck (rec1 160 [fr "f", fr "main" [] [(1, .heap 128 (some 128) true)]]) (some 128)) == "accepted"
+-- The machine does not call it.
+#guard rule (run s2c (mck.replace "call %f;" "") (rec1 160 [fr "f", fr "main" [] [(1, .heap 128 (some 128) true)]]) (some 128)) == "translation"
+-- The callee bumps the free pointer and returns, or calls a function that does.  (One that halts
+-- after the bump never returns, and keeps it vacuously.)
+def s2kb : String := "
+func private %f() {
+    block0:
+        v1.*i256 = evm_malloc 32.i256;
+        mstore v1 8.i256 i256;
+        return;
+}
+
+func private %main() {
+    block0:
+        call %f;
+        v1.*i256 = evm_malloc 64.i256;
+        mstore v1 7.i256 i256;
+        evm_return v1 32.i256;
+}
+"
+#guard rule (run s2kb mcf (rec1 160 [fr "f" [] [(1, .heap 128 none true)], fr "main" [] [(1, .heap 128 (some 128) true)]]) (some 128)) == "E"
+def s2kc : String := "
+func private %g() {
+    block0:
+        v1.*i256 = evm_malloc 32.i256;
+        mstore v1 8.i256 i256;
+        return;
+}
+
+func private %f() {
+    block0:
+        call %g;
+        return;
+}
+
+func private %main() {
+    block0:
+        call %f;
+        v1.*i256 = evm_malloc 64.i256;
+        mstore v1 7.i256 i256;
+        evm_return v1 32.i256;
+}
+"
+def mck3 : String := "
+func private %g() {
+    block0:
+        evm_stop;
+}
+
+func private %f() {
+    block0:
+        evm_stop;
+}
+
+func private %main() {
+    block0:
+        evm_stop;
+}
+"
+#guard rule (run s2kc mck3 (rec1 160 [fr "g" [] [(1, .heap 128 none true)], fr "f", fr "main" [] [(1, .heap 128 (some 128) true)]]) (some 128)) == "E"
+-- A callee that bumps and then halts never returns: it keeps the free pointer vacuously.
+def s2kh : String := "
+func private %f() {
+    block0:
+        v1.*i256 = evm_malloc 32.i256;
+        mstore v1 8.i256 i256;
+        evm_stop;
+}
+
+func private %main() {
+    block0:
+        call %f;
+        v1.*i256 = evm_malloc 64.i256;
+        mstore v1 7.i256 i256;
+        evm_return v1 32.i256;
+}
+"
+def mkh : String := "
+func private %f() {
+    block0:
+        v0.i256 = evm_mload 64.i256;
+        v1.i256 = add v0 32.i256;
+        evm_mstore 64.i256 v1;
+        evm_mstore v0 8.i256;
+        evm_stop;
+}
+
+func private %main() {
+    block0:
+        call %f;
+        v1.i256 = add 128.i256 64.i256;
+        evm_mstore 64.i256 v1;
+        evm_mstore 128.i256 7.i256;
+        evm_return 128.i256 32.i256;
+}
+"
+#guard rule (run s2kh mkh (rec1 160 [fr "f" [] [(1, .heap 128 none true)], fr "main" [] [(1, .heap 128 (some 128) true)]]) (some 128)) == "accepted"
+-- A callee that returns after a bump on one path only.
+def s2kd : String := "
+func private %f(v0.i256) {
+    block0:
+        br v0 block1 block2;
+    block1:
+        v1.*i256 = evm_malloc 32.i256;
+        mstore v1 8.i256 i256;
+        return;
+    block2:
+        return;
+}
+
+func private %main() {
+    block0:
+        call %f 1.i256;
+        v1.*i256 = evm_malloc 64.i256;
+        mstore v1 7.i256 i256;
+        evm_return v1 32.i256;
+}
+"
+#guard rule (run s2kd mcf (rec1 160 [fr "f" [] [(1, .heap 128 none true)], fr "main" [] [(1, .heap 128 (some 128) true)]]) (some 128)) == "E"
 -- An exact site outside the section entry.
 def s2f : String := "
 func private %f() {
@@ -960,6 +1102,52 @@ def r9 : Record := rec1 0 [fr "main" [(1, .scratch 0)]]
 -- The same null test with the `alloca` off 0 is no observation that matters: accepted.
 #guard rule (run (s9 "        v3.i1 = is_zero v2;\n") (m9 "        v0.i256 = is_zero 160.i256;\n")
   (rec1 160 [fr "main" [(1, .scratch 0)]])) == "accepted"
+
+-- A zero-length access reads no word (`range_zero`): a derived value at the address position of an
+-- access of length 0 is no observation, whatever it is (a pointer into the word-0 block, one off its
+-- end, an integer).  The corpus's shape: the encoder's `memzero (p + 4) 0`, a call's empty output at
+-- `evm_malloc 0`, an event with no data.
+#guard rule (run (s9 "        memzero v2 0.i256;\n")
+  (m9 "        v0.i256 = evm_calldata_size;\n        evm_calldata_copy 0.i256 v0 0.i256;\n") r9) == "accepted"
+#guard rule (run (s9 "        v3.i256 = add v2 4.i256;\n        memzero v3 0.i256;\n")
+  (m9 "        v0.i256 = add 0.i256 4.i256;\n        v1.i256 = evm_calldata_size;\n        evm_calldata_copy v0 v1 0.i256;\n") r9) == "accepted"
+#guard rule (run (s9 "        v3.i256 = add v2 1000.i256;\n        memzero v3 0.i256;\n")
+  (m9 "        v0.i256 = add 0.i256 1000.i256;\n        v1.i256 = evm_calldata_size;\n        evm_calldata_copy v0 v1 0.i256;\n") r9) == "accepted"
+#guard rule (run (s9 "        evm_log1 v2 0.i256 7.i256;\n")
+  (m9 "        evm_log1 0.i256 0.i256 7.i256;\n") r9) == "accepted"
+#guard rule (run (s9 "        v3.i256 = evm_call 1.i256 2.i256 0.i256 v2 0.i256 v2 0.i256;\n")
+  (m9 "        v0.i256 = evm_call 1.i256 2.i256 0.i256 0.i256 0.i256 0.i256 0.i256;\n") r9) == "accepted"
+#guard rule (run (s9 "        v3.i256 = evm_calldata_size;\n        evm_log1 v3 0.i256 7.i256;\n")
+  (m9 "        v0.i256 = evm_calldata_size;\n        evm_log1 v0 0.i256 7.i256;\n") r9) == "accepted"
+-- The same accesses at a length that is not an immediate zero, and an address that is observed
+-- elsewhere in the statement (as the topic, the call's value, or the length), stay rejected.
+#guard rule (run (s9 "        evm_log1 v2 0.i256 v2;\n")
+  (m9 "        evm_log1 0.i256 0.i256 0.i256;\n") r9) == "S8"
+#guard rule (run (s9 "        evm_log1 v2 32.i256 v2;\n")
+  (m9 "        evm_log1 0.i256 32.i256 0.i256;\n") r9) == "S8"
+#guard rule (run (s9 "        evm_log1 0.i256 v2 7.i256;\n")
+  (m9 "        evm_log1 0.i256 0.i256 7.i256;\n") r9) == "S8"
+#guard rule (run (s9 "        v3.i256 = evm_call 1.i256 2.i256 v2 v2 0.i256 v2 0.i256;\n")
+  (m9 "        v0.i256 = evm_call 1.i256 2.i256 0.i256 0.i256 0.i256 0.i256 0.i256;\n") r9) == "S8"
+#guard rule (run (s9 "        memzero v2 0.i256;\n        v3.i1 = is_zero v2;\n")
+  (m9 "        v0.i256 = evm_calldata_size;\n        evm_calldata_copy 0.i256 v0 0.i256;\n        v1.i256 = is_zero 0.i256;\n") r9) == "S8"
+
+-- The four shapes of the corpus's address-0 sections that S8 once refused, `-O1`: an empty call
+-- output at `evm_malloc 0` (`reentrancy_mutex`'s `B`, three sections), an event with no data, a
+-- delegate call with an empty output, and a zero-length `memzero` at a pointer into the word-0 block.
+place_fixture mutexBO1Rt "Fe/Sonatina/Stage3/Place/Tests/MutexB.O1.sidecar.json" "runtime"
+place_fixture eventZeroO1Rt "Fe/Sonatina/Stage3/Place/Tests/EventZeroProbe.O1.sidecar.json" "runtime"
+place_fixture forwardO1Rt "Fe/Sonatina/Stage3/Place/Tests/ForwardProxy.O1.sidecar.json" "runtime"
+place_fixture snapshotO1Rt "Fe/Sonatina/Stage3/Place/Tests/SnapshotProbe.O1.sidecar.json" "runtime"
+
+example : check mutexBO1Rt.src mutexBO1Rt.low mutexBO1Rt.efp mutexBO1Rt.rec = true := by
+  decide +kernel
+example : check eventZeroO1Rt.src eventZeroO1Rt.low eventZeroO1Rt.efp eventZeroO1Rt.rec = true := by
+  decide +kernel
+example : check forwardO1Rt.src forwardO1Rt.low forwardO1Rt.efp forwardO1Rt.rec = true := by
+  decide +kernel
+example : check snapshotO1Rt.src snapshotO1Rt.low snapshotO1Rt.efp snapshotO1Rt.rec = true := by
+  decide +kernel
 
 /-! ### Translation and typing -/
 

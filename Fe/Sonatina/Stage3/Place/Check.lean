@@ -21,7 +21,9 @@ The rules, in the order `diagnose` tries them (PLAN §3):
   above it in a section no malloc of which bumps it (S4).  It is an origin site like an `alloca`
   (S3, S7, S8), and its range is in its function's footprint.
 - **E** an exact-base heap malloc lies in the section entry function, at a point where the free
-  pointer still holds the entry value.
+  pointer still holds the entry value: no malloc that bumps it and no call to a function outside
+  the summary has run since the entry (the summary: the functions all of whose returns end with
+  the free pointer where the call found it, by the same analysis from their own starts).
 - **S4** every `alloca` range ends at or below `e` when the section has a heap site.
 - **S5** `e`, every `min_base`, fixed base and `alloca` end below `2 ^ 32`.
 - **translation** (`funcLower`), for every source function against the machine function of its
@@ -340,11 +342,14 @@ structure Facts where
   orig : NatMap Orig
   fp : FP
   derived : Derived
-  /-- Block id of the section entry ↦ whether the free pointer is fresh at its start (rule E). -/
-  fresh : NatMap Bool
+  /-- Function place ↦ block id ↦ whether the free pointer is fresh at its start (rule E). -/
+  fresh : NatMap (NatMap Bool)
+  /-- The functions (by name) that leave the free pointer where the call found it (rule E). -/
+  keeps : List String
 
 def Facts.rangesAt (X : Facts) (k : Nat) : NatMap Range := (X.ranges.find? k).getD .empty
 def Facts.origAt (X : Facts) (k : Nat) : Orig := (X.orig.find? k).getD .empty
+def Facts.freshAt (X : Facts) (k : Nat) : NatMap Bool := (X.fresh.find? k).getD .empty
 
 /-- The functions with place, own ranges (the frame's, the heap region, the spill reserves) and
     callees, for footprints. -/
@@ -364,24 +369,29 @@ def entryOf (src : HSection) (P : List (Nat × HFunc × FuncRec)) : Option (Nat 
   let (_, f, fr) ← P.find? (·.1 == ke)
   some (ke, f, fr)
 
-/-- The fresh sets of the section entry's blocks (rule E), by rounds. -/
-def freshOf (src : HSection) (P : List (Nat × HFunc × FuncRec)) : NatMap Bool :=
+/-- The summary of the functions that leave the free pointer where the call found it (rule E), in
+    a section with an exact-base malloc. -/
+def keepsOf (P : List (Nat × HFunc × FuncRec)) : List String :=
+  if P.any fun (_, f, fr) => fr.hasExact f then keepIter P (P.length + 2) (P.map fun (_, f, _) => f.name)
+  else []
+
+/-- The fresh sets of the section's functions (rule E), by rounds, under the summary. -/
+def freshOf (P : List (Nat × HFunc × FuncRec)) : NatMap (NatMap Bool) :=
   if P.any fun (_, f, fr) => fr.hasExact f then
-    match entryOf src P with
-    | some (_, f, fr) => freshIter fr f.blocks (f.blocks.length + 2) (freshStart f.blocks)
-    | none => .empty
+    P.foldl (fun M (k, f, fr) => M.insert k (freshFn fr (keepsOf P) f)) .empty
   else .empty
 
 /-- Compute the analyses, or take the record's certificates. -/
 def facts (src : HSection) (r : Record) (P : List (Nat × HFunc × FuncRec)) : Facts :=
   let n := P.length + 2
   let ranges := P.foldl (fun M (k, f, fr) => M.insert k (rangesOf r fr src.module.structs f)) .empty
-  let fresh := freshOf src P
+  let fresh := freshOf P
+  let keeps := keepsOf P
   match r.flagsCert, r.fpCert, r.derivedCert,
       P.mapM (fun (k, _, fr) => fr.origCert.map fun l => (k, NatMap.ofList l)) with
   | some fl, some fp, some (dv, dp, dr), some os =>
     { ranges, flags := NatMap.ofList fl, orig := NatMap.ofList os, fp := NatMap.ofList fp
-      derived := ⟨NatMap.ofList dv, NatMap.ofList dp, dr⟩, fresh }
+      derived := ⟨NatMap.ofList dv, NatMap.ofList dp, dr⟩, fresh, keeps }
   | _, _, _, _ =>
   let origAll (F : Flags) : NatMap Orig := P.foldl (fun M (k, f, fr) =>
     M.insert k (origIter fr F k f (f.blocks.length + 2) .empty)) .empty
@@ -397,11 +407,14 @@ def facts (src : HSection) (r : Record) (P : List (Nat × HFunc × FuncRec)) : F
       if changed then flagIter m F' else F'
   let F := flagIter n .empty
   { ranges, flags := F, orig := origAll F, fp := fpIter (fpInput r P ranges) n .empty
-    derived := derivedIter (derivedInput P) (derivedFuel (derivedInput P)) ⟨.empty, .empty, []⟩, fresh }
+    derived := derivedIter (derivedInput P) (derivedFuel (derivedInput P)) ⟨.empty, .empty, []⟩, fresh,
+    keeps }
 
 /-- Rule E, the exact-base heap mallocs (design S5): they lie in the section entry function, which
-    takes no parameter and which no function calls; the fresh sets of the entry's blocks are a
-    certificate; each exact malloc is at a fresh point, with the base the entry free pointer. -/
+    takes no parameter and which no function calls; the fresh sets of the functions' blocks are a
+    certificate, under a summary of the functions that leave the free pointer where the call found
+    it (each of whose returns ends fresh, from its start fresh); each exact malloc is at a fresh
+    point, with the base the entry free pointer. -/
 def ruleExact (src : HSection) (P : List (Nat × HFunc × FuncRec)) (efp : Option Nat) (X : Facts) :
     Option String :=
   if !(P.any fun (_, f, fr) => fr.hasExact f) then none
@@ -411,8 +424,12 @@ def ruleExact (src : HSection) (P : List (Nat × HFunc × FuncRec)) (efp : Optio
       some "E: an exact_base heap malloc outside the section entry"
     else if !(P.all fun (_, g, gr) => !(callees gr g).contains ke) then some "E: the section entry is called"
     else if !f.params.isEmpty then some "E: the section entry has parameters"
-    else if !freshOk fr f.blocks X.fresh then some s!"E: the fresh sets of {f.name}"
-    else if !exactOk e fr f.blocks X.fresh then
+    else if !(P.all fun (k, g, gr) => freshOk gr X.keeps g.blocks (X.freshAt k)) then
+      some "E: the fresh sets of a function"
+    else if !(P.all fun (k, g, gr) => !X.keeps.contains g.name ||
+        retsFresh gr X.keeps g.blocks (X.freshAt k)) then
+      some "E: a function the summary says keeps the free pointer returns with it moved"
+    else if !exactOk e fr X.keeps f.blocks (X.freshAt ke) then
       some s!"E: an exact_base heap malloc of {f.name} is not at the entry free pointer"
     else none
   | _, _ => some "E: an exact_base heap malloc without a section entry or an entry free pointer"

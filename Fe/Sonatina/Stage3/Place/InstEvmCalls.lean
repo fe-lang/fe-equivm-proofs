@@ -41,10 +41,10 @@ theorem evm_call {ag aa av aap aal arp arl : Operand} {args' : List Operand} {r 
   have hargs : s.inst.args = [ag, aa, av, aap, aal, arp, arl] := by
     simp [hi, HInst.args, HInst.skel, Inst.args]
   have hno : nonObserving Dr k s ⊆ [3, 5] := by
-    intro i hi'; simp only [nonObserving, hi, EvmOp.addrPos] at hi'
-    simp only [List.mem_map, List.mem_filter, List.mem_cons, List.not_mem_nil, or_false] at hi'
-    obtain ⟨⟨a, b⟩, ⟨h1, -⟩, rfl⟩ := hi'
-    rcases h1 with h1 | h1 <;> simp [Prod.ext_iff] at h1 <;> simp [h1]
+    intro i hi'
+    simp only [nonObserving, hi, EvmOp.addrPos, List.map_cons, List.map_nil, List.mem_cons,
+      List.not_mem_nil, or_false] at hi'
+    rcases hi' with rfl | rfl <;> simp
   obtain ⟨vg, mg, hvg, hmg, hlg, -, -, -, hwg⟩ := evm_arg hI hE hA (i := 0) (by rw [hargs]; rfl)
     (harg ag (by simp)) hg'
   obtain ⟨va, ma, hva, hma, hla, -, -, -, hwa⟩ := evm_arg hI hE hA (i := 1) (by rw [hargs]; rfl)
@@ -122,10 +122,10 @@ theorem evm_callCode {ag aa av aap aal arp arl : Operand} {args' : List Operand}
   have hargs : s.inst.args = [ag, aa, av, aap, aal, arp, arl] := by
     simp [hi, HInst.args, HInst.skel, Inst.args]
   have hno : nonObserving Dr k s ⊆ [3, 5] := by
-    intro i hi'; simp only [nonObserving, hi, EvmOp.addrPos] at hi'
-    simp only [List.mem_map, List.mem_filter, List.mem_cons, List.not_mem_nil, or_false] at hi'
-    obtain ⟨⟨a, b⟩, ⟨h1, -⟩, rfl⟩ := hi'
-    rcases h1 with h1 | h1 <;> simp [Prod.ext_iff] at h1 <;> simp [h1]
+    intro i hi'
+    simp only [nonObserving, hi, EvmOp.addrPos, List.map_cons, List.map_nil, List.mem_cons,
+      List.not_mem_nil, or_false] at hi'
+    rcases hi' with rfl | rfl <;> simp
   obtain ⟨vg, mg, hvg, hmg, hlg, -, -, -, hwg⟩ := evm_arg hI hE hA (i := 0) (by rw [hargs]; rfl)
     (harg ag (by simp)) hg'
   obtain ⟨va, ma, hva, hma, hla, -, -, -, hwa⟩ := evm_arg hI hE hA (i := 1) (by rw [hargs]; rfl)
@@ -197,10 +197,10 @@ theorem evm_staticCall {ag aa aap aal arp arl : Operand} {args' : List Operand} 
   have hargs : s.inst.args = [ag, aa, aap, aal, arp, arl] := by
     simp [hi, HInst.args, HInst.skel, Inst.args]
   have hno : nonObserving Dr k s ⊆ [2, 4] := by
-    intro i hi'; simp only [nonObserving, hi, EvmOp.addrPos] at hi'
-    simp only [List.mem_map, List.mem_filter, List.mem_cons, List.not_mem_nil, or_false] at hi'
-    obtain ⟨⟨a, b⟩, ⟨h1, -⟩, rfl⟩ := hi'
-    rcases h1 with h1 | h1 <;> simp [Prod.ext_iff] at h1 <;> simp [h1]
+    intro i hi'
+    simp only [nonObserving, hi, EvmOp.addrPos, List.map_cons, List.map_nil, List.mem_cons,
+      List.not_mem_nil, or_false] at hi'
+    rcases hi' with rfl | rfl <;> simp
   obtain ⟨vg, mg, hvg, hmg, hlg, -, -, -, hwg⟩ := evm_arg hI hE hA (i := 0) (by rw [hargs]; rfl)
     (harg ag (by simp)) hg'
   obtain ⟨va, ma, hva, hma, hla, -, -, -, hwa⟩ := evm_arg hI hE hA (i := 1) (by rw [hargs]; rfl)
@@ -269,10 +269,10 @@ theorem evm_delegateCall {ag aa aap aal arp arl : Operand} {args' : List Operand
   have hargs : s.inst.args = [ag, aa, aap, aal, arp, arl] := by
     simp [hi, HInst.args, HInst.skel, Inst.args]
   have hno : nonObserving Dr k s ⊆ [2, 4] := by
-    intro i hi'; simp only [nonObserving, hi, EvmOp.addrPos] at hi'
-    simp only [List.mem_map, List.mem_filter, List.mem_cons, List.not_mem_nil, or_false] at hi'
-    obtain ⟨⟨a, b⟩, ⟨h1, -⟩, rfl⟩ := hi'
-    rcases h1 with h1 | h1 <;> simp [Prod.ext_iff] at h1 <;> simp [h1]
+    intro i hi'
+    simp only [nonObserving, hi, EvmOp.addrPos, List.map_cons, List.map_nil, List.mem_cons,
+      List.not_mem_nil, or_false] at hi'
+    rcases hi' with rfl | rfl <;> simp
   obtain ⟨vg, mg, hvg, hmg, hlg, -, -, -, hwg⟩ := evm_arg hI hE hA (i := 0) (by rw [hargs]; rfl)
     (harg ag (by simp)) hg'
   obtain ⟨va, ma, hva, hma, hla, -, -, -, hwa⟩ := evm_arg hI hE hA (i := 1) (by rw [hargs]; rfl)

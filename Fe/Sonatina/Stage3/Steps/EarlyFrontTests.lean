@@ -8,14 +8,16 @@ import Fe.Sonatina.Stage3.Steps.Slice3e
 
 - the real records of corpus v18 at `-O0`: `obj_lower` is accepted where `ObjLower.checkUpdate` accepts the functions it lists
   (FeCodeScalar, FeConstant, FeScalarStore, FeERC20, Aborter, WETH9: 22, 7, 23, 49, 13 and 62 functions) and refused with its
-  reason where it does not (`NestedMsgReceiver`: an object allocated in the heap; `Store`: the pass changed the
-  declarations, which the checker asks unchanged); `obj_byval_abi` is accepted where `ObjByval.checkUpdate` accepts the
+  reason where it does not (`NestedMsgReceiver`, `Store`: an object allocated in the heap); a text with enums (`Response`,
+  `ZeroOptionC`, `Identity`) is accepted, the checker taking the struct table before the pass from the step's declarations;
+  `obj_byval_abi` is accepted where `ObjByval.checkUpdate` accepts the
   functions it lists (`MultiToken`: 8 functions) and refused with its reason where it does not (`Probe`: a fold of an entry
   copy-root or of a return root, which the checker refuses); `const_data` lists functions (its constant references are read) and has the empty
   check only; a function whose text before a pass H cannot read makes that pass's step unread, with the reason;
   `StorageOther` has no step at all and is accepted;
 - mutants of FeConstant's accepted `obj_lower` step: a listed function that differs from the one before the pass, and a
-  step with declarations before it, are refused with the checker's reason; mutants of MultiToken's accepted `obj_byval_abi`
+  step with declarations before it that lists a struct the pass would drop, are refused with the checker's reason (the
+  section's own declarations are accepted); mutants of MultiToken's accepted `obj_byval_abi`
   step: a listed function that differs, a function whose rewritten call site is lost;
 - the reader on the record: a text H cannot read, a pass that adds a function or changes the declarations where its step
   type has none, an unreadable `decls` text of `const_data`, `obj_lower` or `evm_legalize` (the step is unread, with the
@@ -75,13 +77,13 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
     unless listed f == counts do fail s!"{n}: the functions the passes list: {listed f}"
     unless Early.Front.check f h && (Early.Front.why f h).isNone && refusals f h == [] do
       fail s!"{n}: refused by {refusals f h}: {repr (Early.Front.why f h)}"
-  -- refused by `obj_lower` alone, with the checker's reason: an object allocated in the heap; a step that changed the
-  -- declarations (the checker asks the struct table unchanged)
+  -- refused by `obj_lower` alone, with the checker's reason: an object allocated in the heap (`Store` also changed the
+  -- declarations, which the checker takes from the step)
   for (n, file, counts, sec, sub) in [
       ("NestedMsgReceiver", "Fe/Sonatina/Stage3/Place/Tests/NestedMsgReceiver.O0.sidecar.json", [0, 0, 0, 0, 0, 0, 0, 9, 0, 0],
         "runtime", "an object allocated in the heap"),
       ("Store", "Fe/Sonatina/Stage3/Place/Tests/Store.O0.sidecar.json", [0, 0, 0, 0, 0, 0, 0, 22, 0, 1], "runtime",
-        "the pass changed the declarations (the checker asks the struct table unchanged)")] do
+        "an object allocated in the heap")] do
     let (f, h) ← loadFront file
     unless listed f == counts do fail s!"{n}: the functions the passes list: {listed f}"
     unless refusals f h == ["obj_lower"] do fail s!"{n}: refused by {refusals f h}"
@@ -112,18 +114,17 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
     | w => fail s!"Probe: {g.name} without its first store: {repr w}"
     mutated := mutated + 1
   unless mutated ≥ 4 do fail s!"Probe: {mutated} mutants"
-  -- a text with enum instructions is read, and its pass is refused by the checker with its reason (`obj_lower`: the pass
-  -- adds the lowered enum's struct, which the checker asks unchanged; Identity's `obj_byval_abi` step, which lists functions
-  -- with enums, is accepted by `ObjByval.checkUpdate`, so `obj_lower` is the first refusal)
-  for (n, file, pass, sec, sub) in [
-      ("Response", path "Response", "obj_lower", "runtime", "the pass changed the declarations"),
-      ("ZeroOptionC", path "ZeroOptionC", "obj_lower", "runtime", "the pass changed the declarations"),
-      ("Identity", "Fe/Sonatina/Stage3/Place/Tests/Identity.O0.sidecar.json", "obj_lower", "runtime",
-        "the pass changed the declarations")] do
+  -- a text with enum instructions is read, and `obj_lower` accepts it: the checker takes the struct table before the pass,
+  -- with the enums, from the step's declarations (Identity's `obj_byval_abi` step lists functions with enums too)
+  for (n, file) in [
+      ("Response", path "Response"),
+      ("ZeroOptionC", path "ZeroOptionC"),
+      ("Identity", "Fe/Sonatina/Stage3/Place/Tests/Identity.O0.sidecar.json")] do
     let (f, h) ← loadFront file
-    match (Early.Front.verdicts f h).findSome? id with
-    | some (p, s, r) => unless p == pass && s == sec && (r.splitOn sub).length > 1 do fail s!"{n}: {p}: {s}: {r}"
-    | w => fail s!"{n}: why {repr w}"
+    unless Early.Front.check f h && (Early.Front.why f h).isNone && refusals f h == [] do
+      fail s!"{n}: refused by {refusals f h}: {repr (Early.Front.why f h)}"
+    let .step c := f.objLower | fail s!"{n}: obj_lower unread"
+    unless c.declsInit.isSome || c.declsRuntime.isSome do fail s!"{n}: obj_lower changed no declarations"
   -- a constant region: `const_data` lists one function (it is read: `const.ref`, `const.load`) and `ConstData.check` accepts it; the
   -- function before the pass with its first constant statement deleted is refused by `const_data`, with the function in the reason
   let (f, h) ← loadFront "Fe/Sonatina/Stage3/Place/Tests/Probe.O0.sidecar.json"
@@ -169,12 +170,17 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
   match Early.Front.why f₁ h with
   | some ("obj_lower", "runtime", r) => unless (r.splitOn g.name).length > 1 do fail s!"a function that differs: {r}"
   | w => fail s!"a function that differs: why {repr w}"
-  -- a step with declarations before it: refused, since the checker asks the table unchanged
-  let f₂ : Early.Front.Rec := { f with objLower := .step { c with declsRuntime := some (Early.Head.Decls.ofModule h.runtime.module) } }
-  if Early.Front.check f₂ h then fail "a step with declarations: accepted"
-  match Early.Front.why f₂ h with
-  | some ("obj_lower", "runtime", r) => unless (r.splitOn "the pass changed the declarations").length > 1 do fail s!"{r}"
-  | w => fail s!"a step with declarations: why {repr w}"
+  -- a step with the declarations before it that are the section's own: accepted (no enum, the same table); with a struct
+  -- the pass would have dropped: refused, by the table check
+  let d := Early.Head.Decls.ofModule h.runtime.module
+  let f₂ : Early.Front.Rec := { f with objLower := .step { c with declsRuntime := some d } }
+  unless Early.Front.check f₂ h && (Early.Front.why f₂ h).isNone do fail "a step with the section's declarations: refused"
+  let f₅ : Early.Front.Rec := { f with objLower := .step { c with
+    declsRuntime := some { d with structs := ("Dropped", [.int 256]) :: d.structs } } }
+  if Early.Front.check f₅ h then fail "a step with a struct the pass would drop: accepted"
+  match Early.Front.why f₅ h with
+  | some ("obj_lower", "runtime", r) => unless (r.splitOn "Dropped").length > 1 do fail s!"a dropped struct: {r}"
+  | w => fail s!"a dropped struct: why {repr w}"
   -- an unread step is refused with its reason
   let f₃ : Early.Front.Rec := { f with objLower := .unread "x" }
   if Early.Front.check f₃ h || (Early.Front.why f₃ h) != some ("obj_lower", "", "x") then fail "an unread step"
@@ -271,7 +277,8 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
     -- the pass is refused by its checker, alone: a verdict, not a reader error
     match (Early.Front.verdicts f hF)[0]? with
     | some (some ("constref_specialize", "runtime", r)) =>
-      unless (r.splitOn s!"added: {cloneName}: no checker for added functions yet").length > 1 do fail s!"added: the reason `{r}`"
+      unless (r.splitOn s!"{cloneName}: not the clone of contract_runtime_root_FeConstant").length > 1 do
+        fail s!"added: the reason `{r}`"
     | w => fail s!"added in constref_specialize: the verdict {repr w}"
   -- a function the pass adds that is no clone's name: unread, with the name; any other pass that adds one: unread
   match read (withAddedAt 0 "other") with

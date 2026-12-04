@@ -1,0 +1,3641 @@
+{
+  "version": 12,
+  "object": "Probe",
+  "ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {};\ntype @layout_3 = {@layout_2};\ntype @layout_4 = {i256, i256, i256};\ntype @layout_5 = {i256, i256};\n\nfunc private %contract_init_root_Probe() {\n    block0:\n        v3.i256 = evm_call_value;\n        v7.i1 = is_zero v3;\n        br v7 block2 block5;\n\n    block5:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        v1.i256 = sym_addr &Probe_runtime;\n        v2.i256 = sym_size &Probe_runtime;\n        evm_return_code v1 v2;\n}\n\nfunc private %contract_recv_abi_Probe_2848737048() {\n    block0:\n        v1.i256 = evm_call_value;\n        v25.i1 = is_zero v1;\n        br v25 block3 block2;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        call %revert_error;\n        unreachable;\n}\n\nfunc private %contract_runtime_root_Probe() {\n    block0:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        v7.i32 = trunc v6 i32;\n        br_table v7 block3 (-2074686631.i32 block7) (-1446230248.i32 block5);\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block7:\n        v12.i256 = evm_call_value;\n        v13.i1 = is_zero v12;\n        br v13 block9 block8;\n\n    block8:\n        evm_revert 0.i256 0.i256;\n\n    block9:\n        v14.*i8 = evm_malloc 0.i256;\n        v15.i256 = ptr_to_int v14 i256;\n        evm_log1 v15 0.i256 -44086403963677979485533560249925073655236656306900716409001129616016380926126.i256;\n        v26.*i8 = evm_malloc 32.i256;\n        v27.i256 = ptr_to_int v26 i256;\n        mstore v27 1.i256 i256;\n        evm_return v27 32.i256;\n\n    block5:\n        call %contract_recv_abi_Probe_2848737048;\n        unreachable;\n}\n\nfunc inline(never) private %revert_error() {\n    block0:\n        v10.*i8 = evm_malloc 32.i256;\n        v11.i256 = ptr_to_int v10 i256;\n        mstore v11 -56673103478231237342598565808839500955638822980714494714859878849168896163840.i256 i256;\n        evm_revert v11 4.i256;\n}\n\n\nobject @Probe {\n    section init {\n        entry %contract_init_root_Probe;\n        embed .runtime as &Probe_runtime;\n    }\n    section runtime {\n        entry %contract_runtime_root_Probe;\n    }\n}\n",
+  "ir_unoptimized": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {};\ntype @layout_3 = {@layout_2};\ntype @layout_4 = {i256, i256, i256};\ntype @layout_5 = {i256, i256};\n\nfunc private %__Probe_recv_0_0() -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        call %emit__g37d7;\n        return 1.i256;\n}\n\nfunc private %__Probe_recv_0_1() {\n    block0:\n        jump block1;\n\n    block1:\n        call %revert_error;\n        unreachable;\n}\n\nfunc private %abi_field_size(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %payload_size__ge513 v0;\n        br 0.i1 block2 block3;\n\n    block2:\n        (v6.i256, v7.i1) = uaddo 32.i256 v2;\n        br v7 block5 block6;\n\n    block3:\n        jump block4;\n\n    block4:\n        return v2;\n\n    block5:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block6:\n        return v6;\n}\n\nfunc private %abi_payload_size__ge513(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %payload_size__ge513 v0;\n        return v2;\n}\n\nfunc private %abi_payload_size__gbc0b() -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.i256 = call %impl_trait_Unauthorized__payload_size;\n        return v0;\n}\n\nfunc private %abi_single_root_size(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %abi_field_size v0;\n        return v2;\n}\n\nfunc inline(always) private %alloc__g1d2b() -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_0 = call %alloc_uninit__g1d2b;\n        v2.i256 = extract_value v0 0.i256;\n        call %zero_bytes v2 32.i256;\n        return v0;\n}\n\nfunc inline(always) private %alloc__g03ed() -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_0 = call %alloc_uninit__g03ed;\n        v2.i256 = extract_value v0 0.i256;\n        call %zero_bytes v2 64.i256;\n        return v0;\n}\n\nfunc inline(always) private %alloc_bytes(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i1 = gt v0 18446744073709551615.i256;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert_word 1313373041.i32 65.i256;\n\n    block3:\n        jump block4;\n\n    block4:\n        v7.*i8 = evm_malloc v0;\n        v8.i256 = ptr_to_int v7 i256;\n        return v8;\n}\n\nfunc inline(always) private %alloc_uninit__g1d2b() -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = call %alloc_bytes 32.i256;\n        v2.@layout_0 = agg.make @layout_0 v1;\n        return v2;\n}\n\nfunc inline(always) private %alloc_uninit__g03ed() -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = call %alloc_bytes 64.i256;\n        v2.@layout_0 = agg.make @layout_0 v1;\n        return v2;\n}\n\nfunc inline(always) private %allocation_len(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i1 = gt v0 -1.i256;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert_word 1313373041.i32 65.i256;\n\n    block3:\n        jump block4;\n\n    block4:\n        v7.i256 = call %word_to_usize v0;\n        return v7;\n}\n\nfunc private %cast(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc inline(always) private %contract_init_abi_Probe() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        return;\n}\n\nfunc private %contract_init_root_Probe() {\n    block0:\n        jump block1;\n\n    block1:\n        call %contract_init_abi_Probe;\n        v1.i256 = sym_addr &Probe_runtime;\n        v2.i256 = sym_size &Probe_runtime;\n        evm_return_code v1 v2;\n}\n\nfunc private %contract_recv_abi_Probe_2220280665() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v4.objref<@layout_3> = obj.alloc @layout_3;\n        call %decode_runtime_args__g0dd4 v4;\n        v6.i256 = call %__Probe_recv_0_0;\n        call %return_value v6;\n        unreachable;\n}\n\nfunc private %contract_recv_abi_Probe_2848737048() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v4.objref<@layout_3> = obj.alloc @layout_3;\n        call %decode_runtime_args__g44fc v4;\n        call %__Probe_recv_0_1;\n        evm_return 0.i256 0.i256;\n}\n\nfunc private %contract_runtime_root_Probe() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        v7.i32 = trunc v6 i32;\n        br_table v7 block3 (-2074686631.i32 block4) (-1446230248.i32 block5);\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block4:\n        call %contract_recv_abi_Probe_2220280665;\n        unreachable;\n\n    block5:\n        call %contract_recv_abi_Probe_2848737048;\n        unreachable;\n}\n\nfunc inline(always) private %impl_trait_Pause__decode_from__g8f43(v0.@layout_1, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        return;\n}\n\nfunc inline(always) private %impl_trait_Fail__decode_from__g8f43(v0.@layout_1, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        return;\n}\n\nfunc inline(always) private %decode_from_prechecked_head__g9da5(v0.@layout_1, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_trait_Fail__decode_from__g8f43 v0 v1;\n        return;\n}\n\nfunc inline(always) private %decode_from_prechecked_head__g6a34(v0.@layout_1, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_trait_Pause__decode_from__g8f43 v0 v1;\n        return;\n}\n\nfunc inline(always) private %decode_runtime_args__g44fc(noalias nocapture v0.objref<@layout_3>) {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_1 = call %input;\n        v3.i256 = call %len__g8f43 v1;\n        call %validate_runtime_head v3 4.i256 0.i256;\n        call %decode_from_prechecked_head__g9da5 v1 4.i256 v3;\n        return;\n}\n\nfunc inline(always) private %decode_runtime_args__g0dd4(noalias nocapture v0.objref<@layout_3>) {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_1 = call %input;\n        v3.i256 = call %len__g8f43 v1;\n        call %validate_runtime_head v3 4.i256 0.i256;\n        call %decode_from_prechecked_head__g6a34 v1 4.i256 v3;\n        return;\n}\n\nfunc private %downcast_truncate(v0.i256) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %to_word v0;\n        br 0.i1 block2 block3;\n\n    block2:\n        v7.i256 = call %sign_extend v2 18446744073709551615.i256 0.i256;\n        v8.i64 = call %impl_trait_u64__from_word v7;\n        jump block4;\n\n    block3:\n        v10.i256 = and v2 18446744073709551615.i256;\n        v11.i64 = call %impl_trait_u64__from_word v10;\n        jump block4;\n\n    block4:\n        v12.i64 = phi (v8 block2) (v11 block3);\n        return v12;\n}\n\nfunc private %downcast_unchecked(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %to_word v0;\n        v3.i256 = call %impl_trait_usize__from_word v2;\n        return v3;\n}\n\nfunc inline(always) private %emit__gcd5c() {\n    block0:\n        v0.objref<@layout_5> = obj.alloc @layout_5;\n        jump block1;\n\n    block1:\n        v1.@layout_4 = call %empty;\n        jump block3;\n\n    block2:\n        call %log1 v0 -44086403963677979485533560249925073655236656306900716409001129616016380926126.i256;\n        jump block7;\n\n    block3:\n        v7.i256 = extract_value v1 0.i256;\n        v9.i256 = extract_value v1 1.i256;\n        jump block5;\n\n    block4:\n        jump block2;\n\n    block5:\n        v13.@layout_5 = agg.make @layout_5 v7 v9;\n        obj.store v0 v13;\n        jump block4;\n\n    block6:\n        return;\n\n    block7:\n        jump block9;\n\n    block8:\n        jump block6;\n\n    block9:\n        jump block8;\n}\n\nfunc inline(always) private %emit__g37d7() {\n    block0:\n        jump block1;\n\n    block1:\n        call %emit__gcd5c;\n        return;\n}\n\nfunc private %empty() -> @layout_4 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_4 = call %with_capacity 0.i256;\n        return v1;\n}\n\nfunc inline(always) private %impl_trait_Unauthorized__encode(v0.@layout_5) {\n    block0:\n        jump block1;\n\n    block1:\n        return;\n}\n\nfunc inline(always) private %encode_alloc(v0.i256) -> @layout_4 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %abi_payload_size__ge513 v0;\n        v3.i256 = call %allocation_len v2;\n        v4.@layout_4 = call %impl_MemBuffer__new v3;\n        v5.i256 = call %core__lib__ptr__impl_MemBuffer_2cdf__ptr_439e v4;\n        v6.@layout_5 = call %from_raw_parts v5 v2;\n        call %encode__gf13e v0 v6;\n        return v4;\n}\n\nfunc inline(always) private %encode_calldata(v0.i32) -> @layout_4 {\n    block0:\n        v1.objref<@layout_4> = obj.alloc @layout_4;\n        jump block1;\n\n    block1:\n        v3.i256 = call %abi_payload_size__gbc0b;\n        v4.i256 = call %downcast_unchecked v3;\n        v5.i256 = add 4.i256 v4;\n        br 1.i1 block5 block3;\n\n    block2:\n        jump block4;\n\n    block3:\n        jump block4;\n\n    block4:\n        v11.i256 = phi (32.i256 block2) (v5 block3);\n        v12.@layout_4 = call %new_uninit v11;\n        obj.store v1 v12;\n        v13.i256 = call %core__lib__ptr__impl_MemBuffer_2cdf__ptr_24a5 v1;\n        v15.i256 = add v13 4.i256;\n        call %set_len v1 v5;\n        v18.i256 = call %core__lib__ptr__impl_MemBuffer_2cdf__ptr_24a5 v1;\n        v20.i256 = zext v0 i256;\n        v22.i256 = shl 224.i256 v20;\n        mstore v18 v22 i256;\n        v24.i256 = call %downcast_unchecked v3;\n        call %zero_bytes v15 v24;\n        v25.@layout_5 = call %from_raw_parts v15 v3;\n        call %impl_trait_Unauthorized__encode v25;\n        v26.@layout_4 = obj.load v1;\n        return v26;\n\n    block5:\n        v28.i1 = lt v5 32.i256;\n        br v28 block2 block3;\n}\n\nfunc private %encode_error() -> @layout_4 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_4 = call %encode_calldata -2102122240.i32;\n        return v1;\n}\n\nfunc inline(always) private %encode__gf13e(v0.i256, v1.@layout_5) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_AbiFrame__store_word v1 0.i256 v0;\n        return;\n}\n\nfunc inline(always) private %encode_field(v0.i256, v1.@layout_5, v2.i256, v3.@layout_5) -> @layout_5 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v6.i256 = call %payload_size__ge513 v0;\n        v8.i256 = call %impl_AbiFrame__len v1;\n        v10.i256 = call %impl_AbiFrame__len v3;\n        v11.i256 = sub v8 v10;\n        call %impl_AbiFrame__store_word v1 v2 v11;\n        v15.@layout_5 = call %slice v3 0.i256 v6;\n        call %encode__gf13e v0 v15;\n        v16.@layout_5 = call %tail v3 v6;\n        return v16;\n\n    block3:\n        jump block4;\n\n    block4:\n        v20.@layout_5 = call %slice v1 v2 32.i256;\n        call %encode__gf13e v0 v20;\n        return v3;\n}\n\nfunc inline(always) private %encode_return_alloc(v0.i256) -> @layout_4 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v3.@layout_4 = call %encode_alloc v0;\n        return v3;\n\n    block3:\n        jump block4;\n\n    block4:\n        v5.@layout_4 = call %encode_single_root_alloc v0;\n        return v5;\n}\n\nfunc inline(always) private %encode_single_root_alloc(v0.i256) -> @layout_4 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %abi_single_root_size v0;\n        v3.i256 = call %allocation_len v2;\n        v4.@layout_4 = call %impl_MemBuffer__new v3;\n        v5.i256 = call %core__lib__ptr__impl_MemBuffer_2cdf__ptr_439e v4;\n        v6.@layout_5 = call %from_raw_parts v5 v2;\n        v9.@layout_5 = call %tail v6 32.i256;\n        v10.@layout_5 = call %encode_field v0 v6 0.i256 v9;\n        return v4;\n}\n\nfunc inline(always) private %from_raw_parts(v0.i256, v1.i256) -> @layout_5 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.@layout_5 = agg.make @layout_5 v0 v1;\n        return v4;\n}\n\nfunc private %impl_trait_u64__from_word(v0.i256) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i64 = trunc v0 i64;\n        return v2;\n}\n\nfunc private %impl_trait_i256__from_word(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc private %impl_trait_usize__from_word(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc private %index_out_of_bounds() {\n    block0:\n        jump block1;\n\n    block1:\n        evm_revert_word 1313373041.i32 50.i256;\n}\n\nfunc private %input() -> @layout_1 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_1 = call %impl_CallData__new;\n        return v0;\n}\n\nfunc private %impl_MemBuffer__len(v0.@layout_4) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 1.i256;\n        return v3;\n}\n\nfunc inline(always) private %len__g8f43(v0.@layout_1) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i64 = call %size v0;\n        v3.i256 = zext v2 i256;\n        return v3;\n}\n\nfunc inline(always) private %impl_AbiFrame__len(v0.@layout_5) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 1.i256;\n        return v3;\n}\n\nfunc private %len__g79ff(noalias nocapture readonly v0.objref<@layout_5>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 1.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc private %log1(noalias nocapture readonly v0.objref<@layout_5>, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = call %ptr__g79ff v0;\n        v4.i256 = call %len__g79ff v0;\n        evm_log1 v3 v4 v1;\n        return;\n}\n\nfunc inline(always) private %impl_CallData__new() -> @layout_1 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_1 = agg.make @layout_1 0.i256;\n        return v1;\n}\n\nfunc private %impl_MemBuffer__new(v0.i256) -> @layout_4 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.@layout_4 = call %new_uninit v0;\n        v4.i256 = extract_value v2 0.i256;\n        call %zero_bytes v4 v0;\n        return v2;\n}\n\nfunc private %new_uninit(v0.i256) -> @layout_4 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %alloc_bytes v0;\n        v3.@layout_4 = agg.make @layout_4 v2 v0 v0;\n        return v3;\n}\n\nfunc inline(always) private %impl_trait_Unauthorized__payload_size() -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return 0.i256;\n}\n\nfunc private %payload_size__ge513(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return 32.i256;\n}\n\nfunc private %core__lib__ptr__impl_MemBuffer_2cdf__ptr_24a5(noalias nocapture readonly v0.objref<@layout_4>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 0.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc private %core__lib__ptr__impl_MemBuffer_2cdf__ptr_439e(v0.@layout_4) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 0.i256;\n        return v3;\n}\n\nfunc inline(always) private %ptr__g03ed(v0.@layout_0) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 0.i256;\n        return v3;\n}\n\nfunc inline(always) private %ptr__g1d2b(v0.@layout_0) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 0.i256;\n        return v3;\n}\n\nfunc private %ptr__g79ff(noalias nocapture readonly v0.objref<@layout_5>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 0.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc inline(always) private %ptr_offset(v0.i256, v1.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = call %word_to_usize v1;\n        v5.i256 = add v0 v3;\n        return v5;\n}\n\nfunc private %return_bytes(noalias nocapture readonly v0.objref<@layout_5>) {\n    block0:\n        jump block1;\n\n    block1:\n        call %return_data v0;\n        unreachable;\n}\n\nfunc private %return_data(noalias nocapture readonly v0.objref<@layout_5>) {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %ptr__g79ff v0;\n        v3.i256 = call %len__g79ff v0;\n        evm_return v2 v3;\n}\n\nfunc private %return_value(v0.i256) {\n    block0:\n        v1.objref<@layout_5> = obj.alloc @layout_5;\n        v2.objref<@layout_5> = obj.alloc @layout_5;\n        v3.objref<@layout_5> = obj.alloc @layout_5;\n        v4.objref<@layout_5> = obj.alloc @layout_5;\n        jump block1;\n\n    block1:\n        br 1.i1 block2 block3;\n\n    block2:\n        br 1.i1 block4 block5;\n\n    block3:\n        v9.@layout_4 = call %encode_return_alloc v0;\n        jump block9;\n\n    block4:\n        v10.@layout_0 = call %alloc__g1d2b;\n        v11.i256 = call %ptr__g1d2b v10;\n        v12.@layout_5 = call %from_raw_parts v11 32.i256;\n        call %encode__gf13e v0 v12;\n        v15.i256 = call %ptr__g1d2b v10;\n        jump block13;\n\n    block5:\n        br 1.i1 block6 block7;\n\n    block6:\n        v17.@layout_0 = call %alloc__g03ed;\n        v18.i256 = call %ptr__g03ed v17;\n        v19.@layout_5 = call %from_raw_parts v18 32.i256;\n        call %encode__gf13e v0 v19;\n        v21.i256 = call %ptr__g03ed v17;\n        jump block15;\n\n    block7:\n        v22.@layout_4 = call %impl_MemBuffer__new 32.i256;\n        v23.i256 = call %core__lib__ptr__impl_MemBuffer_2cdf__ptr_439e v22;\n        v24.@layout_5 = call %from_raw_parts v23 32.i256;\n        call %encode__gf13e v0 v24;\n        jump block17;\n\n    block8:\n        call %return_bytes v1;\n        unreachable;\n\n    block9:\n        v29.i256 = extract_value v9 0.i256;\n        v31.i256 = extract_value v9 1.i256;\n        jump block11;\n\n    block10:\n        jump block8;\n\n    block11:\n        v35.@layout_5 = agg.make @layout_5 v29 v31;\n        obj.store v1 v35;\n        jump block10;\n\n    block12:\n        call %return_data v2;\n        unreachable;\n\n    block13:\n        v39.@layout_5 = agg.make @layout_5 v15 32.i256;\n        obj.store v2 v39;\n        jump block12;\n\n    block14:\n        call %return_data v3;\n        unreachable;\n\n    block15:\n        v43.@layout_5 = agg.make @layout_5 v21 32.i256;\n        obj.store v3 v43;\n        jump block14;\n\n    block16:\n        call %return_data v4;\n        unreachable;\n\n    block17:\n        v46.i256 = extract_value v22 0.i256;\n        v47.i256 = extract_value v22 1.i256;\n        jump block19;\n\n    block18:\n        jump block16;\n\n    block19:\n        v51.@layout_5 = agg.make @layout_5 v46 v47;\n        obj.store v4 v51;\n        jump block18;\n}\n\nfunc inline(never) private %revert_error() {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_4 = call %encode_error;\n        v1.i256 = call %core__lib__ptr__impl_MemBuffer_2cdf__ptr_439e v0;\n        v2.i256 = call %impl_MemBuffer__len v0;\n        evm_revert v1 v2;\n}\n\nfunc private %set_len(noalias nocapture v0.objref<@layout_4>, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v5.objref<i256> = obj.proj v0 2.i256;\n        v6.i256 = obj.load v5;\n        v7.i1 = gt v1 v6;\n        br v7 block2 block3;\n\n    block2:\n        call %index_out_of_bounds;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v11.objref<i256> = obj.proj v0 1.i256;\n        obj.store v11 v1;\n        return;\n}\n\nfunc private %sign_extend(v0.i256, v1.i256, v2.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i256 = and v0 v1;\n        v7.i256 = and v5 v2;\n        v9.i1 = eq v7 0.i256;\n        v10.i1 = is_zero v9;\n        br v10 block2 block3;\n\n    block2:\n        v13.i256 = xor -1.i256 v1;\n        v15.i256 = or v5 v13;\n        jump block4;\n\n    block3:\n        jump block4;\n\n    block4:\n        v17.i256 = phi (v15 block2) (v5 block3);\n        return v17;\n}\n\nfunc inline(always) private %size(v0.@layout_1) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_calldata_size;\n        v4.i256 = extract_value v0 0.i256;\n        v5.i1 = gt v4 v1;\n        br v5 block2 block3;\n\n    block2:\n        jump block4;\n\n    block3:\n        v8.i256 = extract_value v0 0.i256;\n        (v10.i256, v11.i1) = usubo v1 v8;\n        br v11 block5 block6;\n\n    block4:\n        v15.i64 = phi (0.i64 block2) (v14 block6);\n        return v15;\n\n    block5:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block6:\n        v14.i64 = call %downcast_truncate v10;\n        jump block4;\n}\n\nfunc inline(always) private %slice(v0.@layout_5, v1.i256, v2.i256) -> @layout_5 {\n    block0:\n        jump block1;\n\n    block1:\n        v6.i256 = extract_value v0 1.i256;\n        v7.i1 = gt v1 v6;\n        br v7 block2 block5;\n\n    block2:\n        call %index_out_of_bounds;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v10.i256 = extract_value v0 0.i256;\n        v12.i256 = call %ptr_offset v10 v1;\n        v14.@layout_5 = agg.make @layout_5 v12 v2;\n        return v14;\n\n    block5:\n        v17.i256 = extract_value v0 1.i256;\n        v19.i256 = sub v17 v1;\n        v20.i1 = gt v2 v19;\n        br v20 block2 block3;\n}\n\nfunc private %lib__abi__store_word(v0.i256, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i256 = call %cast v0;\n        mstore v4 v1 i256;\n        return;\n}\n\nfunc inline(always) private %impl_AbiFrame__store_word(v0.@layout_5, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v6.@layout_5 = call %slice v0 v1 32.i256;\n        v8.i256 = extract_value v6 0.i256;\n        call %lib__abi__store_word v8 v2;\n        return;\n}\n\nfunc inline(always) private %tail(v0.@layout_5, v1.i256) -> @layout_5 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i256 = extract_value v0 1.i256;\n        v6.i1 = gt v1 v5;\n        br v6 block2 block3;\n\n    block2:\n        call %index_out_of_bounds;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v9.i256 = extract_value v0 0.i256;\n        v11.i256 = call %ptr_offset v9 v1;\n        v12.i256 = extract_value v0 1.i256;\n        v13.i256 = sub v12 v1;\n        v14.@layout_5 = agg.make @layout_5 v11 v13;\n        return v14;\n}\n\nfunc private %to_word(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc inline(always) private %validate_runtime_head(v0.i256, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i1 = eq v2 0.i256;\n        v6.i1 = is_zero v5;\n        br v6 block2 block3;\n\n    block2:\n        v9.i256 = sub v0 v1;\n        v10.i256 = call %impl_trait_i256__from_word v9;\n        v12.i256 = call %impl_trait_i256__from_word v2;\n        v13.i1 = slt v10 v12;\n        br v13 block5 block6;\n\n    block3:\n        jump block4;\n\n    block4:\n        return;\n\n    block5:\n        evm_revert 0.i256 0.i256;\n\n    block6:\n        jump block7;\n\n    block7:\n        jump block4;\n}\n\nfunc private %with_capacity(v0.i256) -> @layout_4 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %alloc_bytes v0;\n        v4.@layout_4 = agg.make @layout_4 v2 0.i256 v0;\n        return v4;\n}\n\nfunc inline(always) private %word_to_usize(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc private %zero_bytes(v0.i256, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        memzero v0 v1;\n        return;\n}\n\n\nobject @Probe {\n    section init {\n        entry %contract_init_root_Probe;\n        embed .runtime as &Probe_runtime;\n    }\n    section runtime {\n        entry %contract_runtime_root_Probe;\n    }\n}\n",
+  "sections": [
+    {
+      "name": "init",
+      "bytecode": "34156008575f5ffd5b6013607a80915f395ff336600490106076575f3560e01c638456cb59811460245763a9cc471881146057576076565b346076575b7f9e87fac88ff661f02d44f95383c817fece4bce600a3dab7a54406878b965e7525f6020a160015f5260205ff35b605c56fe5b346076575b606656fe5b6282b42960e81b60205260046020fd5b5f5ffd",
+      "symbols": [
+        {
+          "symbol": "%contract_init_root_Probe",
+          "offset": 0,
+          "size": 19
+        },
+        {
+          "symbol": ".",
+          "offset": 0,
+          "size": 141
+        },
+        {
+          "symbol": "&Probe_runtime",
+          "offset": 19,
+          "size": 122
+        }
+      ],
+      "lowering": {
+        "source_ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {};\ntype @layout_3 = {@layout_2};\ntype @layout_4 = {i256, i256, i256};\ntype @layout_5 = {i256, i256};\n\nfunc private %contract_init_root_Probe() {\n    block0:\n        v3.i256 = evm_call_value;\n        v7.i1 = is_zero v3;\n        br v7 block2 block5;\n\n    block5:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        v1.i256 = sym_addr &Probe_runtime;\n        v2.i256 = sym_size &Probe_runtime;\n        evm_return_code v1 v2;\n}\n\n",
+        "machine_ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {};\ntype @layout_3 = {@layout_2};\ntype @layout_4 = {i256, i256, i256};\ntype @layout_5 = {i256, i256};\n\nfunc private %contract_init_root_Probe() {\n    block0:\n        v0.i256 = evm_call_value;\n        br v0 block1 block2;\n\n    block1:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        v2.i256 = sym_addr &Probe_runtime;\n        v3.i256 = sym_size &Probe_runtime;\n        evm_code_copy 0.i256 v2 v3;\n        evm_return 0.i256 v3;\n}\n\n",
+        "code_size": 19,
+        "arena_base": 0,
+        "dyn_base": 0,
+        "entry_free_ptr": null,
+        "fixed_slot_spills": false,
+        "funcs": [
+          {
+            "name": "contract_init_root_Probe",
+            "offset": 0,
+            "blocks": [
+              {
+                "block": 0,
+                "sources": [
+                  0
+                ],
+                "offset": 0,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 1,
+                "sources": [
+                  5
+                ],
+                "offset": 5,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 2,
+                "sources": [
+                  2
+                ],
+                "offset": 8,
+                "alias": null,
+                "entry_stack": []
+              }
+            ],
+            "lowered_blocks": [
+              [
+                0,
+                0
+              ],
+              [
+                5,
+                1
+              ],
+              [
+                2,
+                2
+              ]
+            ],
+            "spills": [],
+            "frame": {
+              "stable": "none",
+              "scratch_words": 0,
+              "stable_words": 0,
+              "lazy_frame": false,
+              "dyn_sp_entry_init": null,
+              "dyn_sp_init_calls": 0,
+              "call_preserves": []
+            },
+            "mallocs": [],
+            "allocas": [],
+            "restores_free_ptr": false,
+            "spill_reserve": {
+              "scratch": {
+                "start": 0,
+                "words": 0
+              },
+              "stable": null
+            }
+          }
+        ],
+        "units": [],
+        "redirects": [],
+        "machine_steps": {
+          "profile": "speed",
+          "lowered": [
+            {
+              "func": "contract_init_root_Probe",
+              "func_ref": 14,
+              "text": "func private %contract_init_root_Probe() {\n    block0:\n        v0.i256 = evm_call_value;\n        v1.i256 = is_zero v0;\n        br v1 block2 block1;\n\n    block1:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        v2.i256 = sym_addr &Probe_runtime;\n        v3.i256 = sym_size &Probe_runtime;\n        evm_code_copy 0.i256 v2 v3;\n        evm_return 0.i256 v3;\n}\n",
+              "insts": [
+                [
+                  0,
+                  1,
+                  2
+                ],
+                [
+                  7
+                ],
+                [
+                  3,
+                  4,
+                  5,
+                  6
+                ]
+              ]
+            }
+          ],
+          "passes": [
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "steps": [
+                {
+                  "kind": "branch_canonicalize",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_init_root_Probe",
+                        "func_ref": 14,
+                        "text": "func private %contract_init_root_Probe() {\n    block0:\n        v0.i256 = evm_call_value;\n        br v0 block1 block2;\n\n    block1:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        v2.i256 = sym_addr &Probe_runtime;\n        v3.i256 = sym_size &Probe_runtime;\n        evm_code_copy 0.i256 v2 v3;\n        evm_return 0.i256 v3;\n}\n",
+                        "insts": [
+                          [
+                            0,
+                            2
+                          ],
+                          [
+                            7
+                          ],
+                          [
+                            3,
+                            4,
+                            5,
+                            6
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "gvn",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "adce",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "lower_switches",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "coalesce_copies",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "edge_split",
+              "func_behavior": null,
+              "steps": []
+            }
+          ]
+        },
+        "pre_machine_steps": {
+          "profile": "speed",
+          "start_decls": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {};\ntype @layout_3 = {@layout_2};\ntype @layout_4 = {i256, i256, i256};\ntype @layout_5 = {i256, i256};\n\n",
+          "lowered": [
+            {
+              "func": "contract_init_root_Probe",
+              "func_ref": 14,
+              "text": "func private %contract_init_root_Probe() {\n    block0:\n        v3.i256 = evm_call_value;\n        v7.i1 = is_zero v3;\n        br v7 block2 block5;\n\n    block5:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        v1.i256 = sym_addr &Probe_runtime;\n        v2.i256 = sym_size &Probe_runtime;\n        evm_return_code v1 v2;\n}\n",
+              "insts": [
+                [
+                  7,
+                  13,
+                  10
+                ],
+                [
+                  11
+                ],
+                [
+                  2,
+                  3,
+                  4
+                ]
+              ]
+            }
+          ],
+          "passes": [
+            {
+              "kind": "constref_specialize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "const_data",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "object_combine",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_out_param",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_byval_abi",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_abi_elide",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_lower",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "expand_abi",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "evm_legalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "evm_legalize_adce",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "evm_legalize_cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "post_evm_legalize_cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_combine",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_scalarize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "uniform_const_arg",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "forwarded_ret_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_ret_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "post_validate_prune",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "legalize_edge_split",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "mem_legalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "mem_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "gvn",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "licm",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "checked_arith_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "merge_index_checks",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "range_branch_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "loop_strength_reduce",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_alloca_trees",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "reuse_terminal_word_buffers",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "fold_fresh",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "keccak_words",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "promote_mallocs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "unit_erasure",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "edge_split",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "runtime",
+      "bytecode": "36600490106076575f3560e01c638456cb59811460245763a9cc471881146057576076565b346076575b7f9e87fac88ff661f02d44f95383c817fece4bce600a3dab7a54406878b965e7525f6020a160015f5260205ff35b605c56fe5b346076575b606656fe5b6282b42960e81b60205260046020fd5b5f5ffd",
+      "symbols": [
+        {
+          "symbol": "%contract_runtime_root_Probe",
+          "offset": 0,
+          "size": 92
+        },
+        {
+          "symbol": ".",
+          "offset": 0,
+          "size": 122
+        },
+        {
+          "symbol": "%contract_recv_abi_Probe_2848737048",
+          "offset": 92,
+          "size": 10
+        },
+        {
+          "symbol": "%revert_error",
+          "offset": 102,
+          "size": 16
+        }
+      ],
+      "lowering": {
+        "source_ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {};\ntype @layout_3 = {@layout_2};\ntype @layout_4 = {i256, i256, i256};\ntype @layout_5 = {i256, i256};\n\nfunc private %contract_recv_abi_Probe_2848737048() {\n    block0:\n        v1.i256 = evm_call_value;\n        v25.i1 = is_zero v1;\n        br v25 block3 block2;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        call %revert_error;\n        unreachable;\n}\n\nfunc private %contract_runtime_root_Probe() {\n    block0:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block10 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block11 (2220280665.i256 block7) (2848737048.i256 block5);\n\n    block10:\n        jump block3;\n\n    block11:\n        jump block3;\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block7:\n        v12.i256 = evm_call_value;\n        v13.i1 = is_zero v12;\n        br v13 block9 block8;\n\n    block8:\n        evm_revert 0.i256 0.i256;\n\n    block9:\n        v14.*i256 = evm_malloc 0.i256;\n        v15.i256 = ptr_to_int v14 i256;\n        evm_log1 v15 0.i256 -44086403963677979485533560249925073655236656306900716409001129616016380926126.i256;\n        v34.*[i256; 1] = alloca [i256; 1];\n        v35.*i256 = bitcast v34 *i256;\n        evm_return_word 1.i256;\n\n    block5:\n        call %contract_recv_abi_Probe_2848737048;\n        unreachable;\n}\n\nfunc inline(never) private %revert_error() {\n    block0:\n        v10.*i256 = evm_malloc 32.i256;\n        v11.i256 = ptr_to_int v10 i256;\n        mstore v11 -56673103478231237342598565808839500955638822980714494714859878849168896163840.i256 i256;\n        evm_revert v11 4.i256;\n}\n\n",
+        "machine_ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {};\ntype @layout_3 = {@layout_2};\ntype @layout_4 = {i256, i256, i256};\ntype @layout_5 = {i256, i256};\n\nfunc private %contract_recv_abi_Probe_2848737048() {\n    block0:\n        v0.i256 = evm_call_value;\n        br v0 block1 block2;\n\n    block1:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        call %revert_error;\n        unreachable;\n}\n\nfunc private %contract_runtime_root_Probe() {\n    block0:\n        v0.i256 = evm_calldata_size;\n        v2.i256 = lt v0 4.i256;\n        br v2 block9 block1;\n\n    block1:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block10 (2220280665.i256 block5) (2848737048.i256 block8);\n\n    block9:\n        jump block4;\n\n    block10:\n        jump block4;\n\n    block4:\n        evm_revert 0.i256 0.i256;\n\n    block5:\n        v9.i256 = evm_call_value;\n        br v9 block6 block7;\n\n    block6:\n        evm_revert 0.i256 0.i256;\n\n    block7:\n        evm_log1 32.i256 0.i256 -44086403963677979485533560249925073655236656306900716409001129616016380926126.i256;\n        evm_mstore 0.i256 1.i256;\n        evm_return 0.i256 32.i256;\n\n    block8:\n        call %contract_recv_abi_Probe_2848737048;\n        unreachable;\n}\n\nfunc inline(never) private %revert_error() {\n    block0:\n        evm_mstore 32.i256 -56673103478231237342598565808839500955638822980714494714859878849168896163840.i256;\n        evm_revert 32.i256 4.i256;\n}\n\n",
+        "code_size": 122,
+        "arena_base": 0,
+        "dyn_base": 32,
+        "entry_free_ptr": null,
+        "fixed_slot_spills": false,
+        "funcs": [
+          {
+            "name": "contract_runtime_root_Probe",
+            "offset": 0,
+            "blocks": [
+              {
+                "block": 0,
+                "sources": [
+                  0
+                ],
+                "offset": 0,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 1,
+                "sources": [
+                  2
+                ],
+                "offset": 8,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 9,
+                "sources": [],
+                "offset": null,
+                "alias": 4,
+                "entry_stack": []
+              },
+              {
+                "block": 10,
+                "sources": [],
+                "offset": null,
+                "alias": 4,
+                "entry_stack": []
+              },
+              {
+                "block": 4,
+                "sources": [
+                  3
+                ],
+                "offset": null,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 5,
+                "sources": [
+                  7
+                ],
+                "offset": 36,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 6,
+                "sources": [
+                  8
+                ],
+                "offset": null,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 7,
+                "sources": [
+                  9
+                ],
+                "offset": 41,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 8,
+                "sources": [
+                  5
+                ],
+                "offset": 87,
+                "alias": null,
+                "entry_stack": []
+              }
+            ],
+            "lowered_blocks": [
+              [
+                0,
+                0
+              ],
+              [
+                2,
+                1
+              ],
+              [
+                10,
+                2
+              ],
+              [
+                11,
+                3
+              ],
+              [
+                3,
+                4
+              ],
+              [
+                7,
+                5
+              ],
+              [
+                8,
+                6
+              ],
+              [
+                9,
+                7
+              ],
+              [
+                5,
+                8
+              ]
+            ],
+            "spills": [],
+            "frame": {
+              "stable": "none",
+              "scratch_words": 1,
+              "stable_words": 0,
+              "lazy_frame": false,
+              "dyn_sp_entry_init": null,
+              "dyn_sp_init_calls": 0,
+              "call_preserves": []
+            },
+            "mallocs": [
+              {
+                "value": 14,
+                "placement": {
+                  "fixed": {
+                    "base": 32,
+                    "rule": "program"
+                  }
+                }
+              }
+            ],
+            "allocas": [
+              {
+                "value": 34,
+                "loc": {
+                  "scratch_abs": 0
+                },
+                "words": 1
+              }
+            ],
+            "restores_free_ptr": false,
+            "spill_reserve": {
+              "scratch": {
+                "start": 1,
+                "words": 0
+              },
+              "stable": null
+            }
+          },
+          {
+            "name": "contract_recv_abi_Probe_2848737048",
+            "offset": 92,
+            "blocks": [
+              {
+                "block": 0,
+                "sources": [
+                  0
+                ],
+                "offset": 92,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 1,
+                "sources": [
+                  2
+                ],
+                "offset": null,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 2,
+                "sources": [
+                  3
+                ],
+                "offset": 97,
+                "alias": null,
+                "entry_stack": []
+              }
+            ],
+            "lowered_blocks": [
+              [
+                0,
+                0
+              ],
+              [
+                2,
+                1
+              ],
+              [
+                3,
+                2
+              ]
+            ],
+            "spills": [],
+            "frame": {
+              "stable": "none",
+              "scratch_words": 0,
+              "stable_words": 0,
+              "lazy_frame": false,
+              "dyn_sp_entry_init": null,
+              "dyn_sp_init_calls": 0,
+              "call_preserves": []
+            },
+            "mallocs": [],
+            "allocas": [],
+            "restores_free_ptr": false,
+            "spill_reserve": {
+              "scratch": {
+                "start": 0,
+                "words": 0
+              },
+              "stable": null
+            }
+          },
+          {
+            "name": "revert_error",
+            "offset": 102,
+            "blocks": [
+              {
+                "block": 0,
+                "sources": [
+                  0
+                ],
+                "offset": 102,
+                "alias": null,
+                "entry_stack": []
+              }
+            ],
+            "lowered_blocks": [
+              [
+                0,
+                0
+              ]
+            ],
+            "spills": [],
+            "frame": {
+              "stable": "none",
+              "scratch_words": 0,
+              "stable_words": 0,
+              "lazy_frame": false,
+              "dyn_sp_entry_init": null,
+              "dyn_sp_init_calls": 0,
+              "call_preserves": []
+            },
+            "mallocs": [
+              {
+                "value": 10,
+                "placement": {
+                  "fixed": {
+                    "base": 32,
+                    "rule": "terminal"
+                  }
+                }
+              }
+            ],
+            "allocas": [],
+            "restores_free_ptr": false,
+            "spill_reserve": {
+              "scratch": {
+                "start": 0,
+                "words": 0
+              },
+              "stable": null
+            }
+          }
+        ],
+        "units": [
+          {
+            "name": "__evm_shared_tail_0",
+            "offset": 118,
+            "size": 4
+          }
+        ],
+        "redirects": [
+          {
+            "from": {
+              "block": {
+                "func": "contract_runtime_root_Probe",
+                "block": 4
+              }
+            },
+            "to": {
+              "block": {
+                "func": "contract_runtime_root_Probe",
+                "block": 6
+              }
+            }
+          },
+          {
+            "from": {
+              "block": {
+                "func": "contract_runtime_root_Probe",
+                "block": 6
+              }
+            },
+            "to": {
+              "unit": "__evm_shared_tail_0"
+            }
+          },
+          {
+            "from": {
+              "block": {
+                "func": "contract_recv_abi_Probe_2848737048",
+                "block": 1
+              }
+            },
+            "to": {
+              "unit": "__evm_shared_tail_0"
+            }
+          }
+        ],
+        "machine_steps": {
+          "profile": "speed",
+          "lowered": [
+            {
+              "func": "contract_runtime_root_Probe",
+              "func_ref": 17,
+              "text": "func private %contract_runtime_root_Probe() {\n    block0:\n        v0.i256 = evm_calldata_size;\n        v2.i256 = lt v0 4.i256;\n        br v2 block2 block1;\n\n    block1:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block3 (2220280665.i256 block5) (2848737048.i256 block8);\n\n    block2:\n        jump block4;\n\n    block3:\n        jump block4;\n\n    block4:\n        evm_revert 0.i256 0.i256;\n\n    block5:\n        v9.i256 = evm_call_value;\n        v10.i256 = is_zero v9;\n        br v10 block7 block6;\n\n    block6:\n        evm_revert 0.i256 0.i256;\n\n    block7:\n        evm_log1 32.i256 0.i256 -44086403963677979485533560249925073655236656306900716409001129616016380926126.i256;\n        evm_mstore 0.i256 1.i256;\n        evm_return 0.i256 32.i256;\n\n    block8:\n        call %contract_recv_abi_Probe_2848737048;\n        unreachable;\n}\n",
+              "insts": [
+                [
+                  0,
+                  1,
+                  2
+                ],
+                [
+                  3,
+                  4,
+                  5
+                ],
+                [
+                  16
+                ],
+                [
+                  15
+                ],
+                [
+                  17
+                ],
+                [
+                  8,
+                  9,
+                  10
+                ],
+                [
+                  11
+                ],
+                [
+                  12,
+                  13,
+                  14
+                ],
+                [
+                  6,
+                  7
+                ]
+              ]
+            },
+            {
+              "func": "contract_recv_abi_Probe_2848737048",
+              "func_ref": 16,
+              "text": "func private %contract_recv_abi_Probe_2848737048() {\n    block0:\n        v0.i256 = evm_call_value;\n        v1.i256 = is_zero v0;\n        br v1 block2 block1;\n\n    block1:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        call %revert_error;\n        unreachable;\n}\n",
+              "insts": [
+                [
+                  0,
+                  1,
+                  2
+                ],
+                [
+                  3
+                ],
+                [
+                  4,
+                  5
+                ]
+              ]
+            },
+            {
+              "func": "revert_error",
+              "func_ref": 62,
+              "text": "func inline(never) private %revert_error() {\n    block0:\n        evm_mstore 32.i256 -56673103478231237342598565808839500955638822980714494714859878849168896163840.i256;\n        evm_revert 32.i256 4.i256;\n}\n",
+              "insts": [
+                [
+                  0,
+                  1
+                ]
+              ]
+            }
+          ],
+          "passes": [
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "steps": [
+                {
+                  "kind": "cfg_cleanup",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_Probe",
+                        "func_ref": 17,
+                        "text": "func private %contract_runtime_root_Probe() {\n    block0:\n        v0.i256 = evm_calldata_size;\n        v2.i256 = lt v0 4.i256;\n        br v2 block4 block1;\n\n    block1:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block4 (2220280665.i256 block5) (2848737048.i256 block8);\n\n    block4:\n        evm_revert 0.i256 0.i256;\n\n    block5:\n        v9.i256 = evm_call_value;\n        v10.i256 = is_zero v9;\n        br v10 block7 block6;\n\n    block6:\n        evm_revert 0.i256 0.i256;\n\n    block7:\n        evm_log1 32.i256 0.i256 -44086403963677979485533560249925073655236656306900716409001129616016380926126.i256;\n        evm_mstore 0.i256 1.i256;\n        evm_return 0.i256 32.i256;\n\n    block8:\n        call %contract_recv_abi_Probe_2848737048;\n        unreachable;\n}\n",
+                        "insts": [
+                          [
+                            0,
+                            1,
+                            2
+                          ],
+                          [
+                            3,
+                            4,
+                            5
+                          ],
+                          [
+                            17
+                          ],
+                          [
+                            8,
+                            9,
+                            10
+                          ],
+                          [
+                            11
+                          ],
+                          [
+                            12,
+                            13,
+                            14
+                          ],
+                          [
+                            6,
+                            7
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "steps": [
+                {
+                  "kind": "branch_canonicalize",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_Probe",
+                        "func_ref": 17,
+                        "text": "func private %contract_runtime_root_Probe() {\n    block0:\n        v0.i256 = evm_calldata_size;\n        v2.i256 = lt v0 4.i256;\n        br v2 block4 block1;\n\n    block1:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block4 (2220280665.i256 block5) (2848737048.i256 block8);\n\n    block4:\n        evm_revert 0.i256 0.i256;\n\n    block5:\n        v9.i256 = evm_call_value;\n        br v9 block6 block7;\n\n    block6:\n        evm_revert 0.i256 0.i256;\n\n    block7:\n        evm_log1 32.i256 0.i256 -44086403963677979485533560249925073655236656306900716409001129616016380926126.i256;\n        evm_mstore 0.i256 1.i256;\n        evm_return 0.i256 32.i256;\n\n    block8:\n        call %contract_recv_abi_Probe_2848737048;\n        unreachable;\n}\n",
+                        "insts": [
+                          [
+                            0,
+                            1,
+                            2
+                          ],
+                          [
+                            3,
+                            4,
+                            5
+                          ],
+                          [
+                            17
+                          ],
+                          [
+                            8,
+                            10
+                          ],
+                          [
+                            11
+                          ],
+                          [
+                            12,
+                            13,
+                            14
+                          ],
+                          [
+                            6,
+                            7
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    },
+                    {
+                      "out": {
+                        "func": "contract_recv_abi_Probe_2848737048",
+                        "func_ref": 16,
+                        "text": "func private %contract_recv_abi_Probe_2848737048() {\n    block0:\n        v0.i256 = evm_call_value;\n        br v0 block1 block2;\n\n    block1:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        call %revert_error;\n        unreachable;\n}\n",
+                        "insts": [
+                          [
+                            0,
+                            2
+                          ],
+                          [
+                            3
+                          ],
+                          [
+                            4,
+                            5
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "gvn",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "adce",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "lower_switches",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "coalesce_copies",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "edge_split",
+              "func_behavior": null,
+              "steps": [
+                {
+                  "kind": "edge_split",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_Probe",
+                        "func_ref": 17,
+                        "text": "func private %contract_runtime_root_Probe() {\n    block0:\n        v0.i256 = evm_calldata_size;\n        v2.i256 = lt v0 4.i256;\n        br v2 block9 block1;\n\n    block1:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block10 (2220280665.i256 block5) (2848737048.i256 block8);\n\n    block9:\n        jump block4;\n\n    block10:\n        jump block4;\n\n    block4:\n        evm_revert 0.i256 0.i256;\n\n    block5:\n        v9.i256 = evm_call_value;\n        br v9 block6 block7;\n\n    block6:\n        evm_revert 0.i256 0.i256;\n\n    block7:\n        evm_log1 32.i256 0.i256 -44086403963677979485533560249925073655236656306900716409001129616016380926126.i256;\n        evm_mstore 0.i256 1.i256;\n        evm_return 0.i256 32.i256;\n\n    block8:\n        call %contract_recv_abi_Probe_2848737048;\n        unreachable;\n}\n",
+                        "insts": [
+                          [
+                            0,
+                            1,
+                            2
+                          ],
+                          [
+                            3,
+                            4,
+                            5
+                          ],
+                          [
+                            18
+                          ],
+                          [
+                            19
+                          ],
+                          [
+                            17
+                          ],
+                          [
+                            8,
+                            10
+                          ],
+                          [
+                            11
+                          ],
+                          [
+                            12,
+                            13,
+                            14
+                          ],
+                          [
+                            6,
+                            7
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "pre_machine_steps": {
+          "profile": "speed",
+          "start_decls": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {};\ntype @layout_3 = {@layout_2};\ntype @layout_4 = {i256, i256, i256};\ntype @layout_5 = {i256, i256};\n\n",
+          "lowered": [
+            {
+              "func": "contract_recv_abi_Probe_2848737048",
+              "func_ref": 16,
+              "text": "func private %contract_recv_abi_Probe_2848737048() {\n    block0:\n        v1.i256 = evm_call_value;\n        v25.i1 = is_zero v1;\n        br v25 block3 block2;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        call %revert_error;\n        unreachable;\n}\n",
+              "insts": [
+                [
+                  1,
+                  69,
+                  4
+                ],
+                [
+                  5
+                ],
+                [
+                  67,
+                  68
+                ]
+              ]
+            },
+            {
+              "func": "contract_runtime_root_Probe",
+              "func_ref": 17,
+              "text": "func private %contract_runtime_root_Probe() {\n    block0:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        v7.i32 = trunc v6 i32;\n        br_table v7 block3 (-2074686631.i32 block7) (-1446230248.i32 block5);\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block7:\n        v12.i256 = evm_call_value;\n        v13.i1 = is_zero v12;\n        br v13 block9 block8;\n\n    block8:\n        evm_revert 0.i256 0.i256;\n\n    block9:\n        v14.*i8 = evm_malloc 0.i256;\n        v15.i256 = ptr_to_int v14 i256;\n        evm_log1 v15 0.i256 -44086403963677979485533560249925073655236656306900716409001129616016380926126.i256;\n        v26.*i8 = evm_malloc 32.i256;\n        v27.i256 = ptr_to_int v26 i256;\n        mstore v27 1.i256 i256;\n        evm_return v27 32.i256;\n\n    block5:\n        call %contract_recv_abi_Probe_2848737048;\n        unreachable;\n}\n",
+              "insts": [
+                [
+                  1,
+                  2,
+                  3
+                ],
+                [
+                  4,
+                  5,
+                  6,
+                  7
+                ],
+                [
+                  8
+                ],
+                [
+                  14,
+                  15,
+                  16
+                ],
+                [
+                  17
+                ],
+                [
+                  18,
+                  19,
+                  23,
+                  28,
+                  29,
+                  31,
+                  38
+                ],
+                [
+                  11,
+                  12
+                ]
+              ]
+            },
+            {
+              "func": "revert_error",
+              "func_ref": 62,
+              "text": "func inline(never) private %revert_error() {\n    block0:\n        v10.*i8 = evm_malloc 32.i256;\n        v11.i256 = ptr_to_int v10 i256;\n        mstore v11 -56673103478231237342598565808839500955638822980714494714859878849168896163840.i256 i256;\n        evm_revert v11 4.i256;\n}\n",
+              "insts": [
+                [
+                  13,
+                  14,
+                  16,
+                  4
+                ]
+              ]
+            }
+          ],
+          "passes": [
+            {
+              "kind": "constref_specialize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "const_data",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "object_combine",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_out_param",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_byval_abi",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_abi_elide",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_lower",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "expand_abi",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "evm_legalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": [
+                {
+                  "kind": "evm_legalize",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_Probe",
+                        "func_ref": 17,
+                        "text": "func private %contract_runtime_root_Probe() {\n    block0:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        v33.i256 = or v6 0.i256;\n        br_table v33 block3 (2220280665.i256 block7) (2848737048.i256 block5);\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block7:\n        v12.i256 = evm_call_value;\n        v13.i1 = is_zero v12;\n        br v13 block9 block8;\n\n    block8:\n        evm_revert 0.i256 0.i256;\n\n    block9:\n        v14.*i256 = evm_malloc 0.i256;\n        v15.i256 = ptr_to_int v14 i256;\n        evm_log1 v15 0.i256 -44086403963677979485533560249925073655236656306900716409001129616016380926126.i256;\n        v26.*i256 = evm_malloc 32.i256;\n        v27.i256 = ptr_to_int v26 i256;\n        mstore v27 1.i256 i256;\n        evm_return v27 32.i256;\n\n    block5:\n        call %contract_recv_abi_Probe_2848737048;\n        unreachable;\n}\n",
+                        "insts": [
+                          [
+                            1,
+                            2,
+                            3
+                          ],
+                          [
+                            4,
+                            5,
+                            39,
+                            7
+                          ],
+                          [
+                            8
+                          ],
+                          [
+                            14,
+                            15,
+                            16
+                          ],
+                          [
+                            17
+                          ],
+                          [
+                            18,
+                            19,
+                            23,
+                            28,
+                            29,
+                            31,
+                            38
+                          ],
+                          [
+                            11,
+                            12
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    },
+                    {
+                      "out": {
+                        "func": "revert_error",
+                        "func_ref": 62,
+                        "text": "func inline(never) private %revert_error() {\n    block0:\n        v10.*i256 = evm_malloc 32.i256;\n        v11.i256 = ptr_to_int v10 i256;\n        mstore v11 -56673103478231237342598565808839500955638822980714494714859878849168896163840.i256 i256;\n        evm_revert v11 4.i256;\n}\n",
+                        "insts": [
+                          [
+                            13,
+                            14,
+                            16,
+                            4
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "evm_legalize_adce",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "evm_legalize_cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "post_evm_legalize_cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_combine",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_scalarize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": [
+                {
+                  "kind": "known_bits_simplify",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_Probe",
+                        "func_ref": 17,
+                        "text": "func private %contract_runtime_root_Probe() {\n    block0:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block3 (2220280665.i256 block7) (2848737048.i256 block5);\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block7:\n        v12.i256 = evm_call_value;\n        v13.i1 = is_zero v12;\n        br v13 block9 block8;\n\n    block8:\n        evm_revert 0.i256 0.i256;\n\n    block9:\n        v14.*i256 = evm_malloc 0.i256;\n        v15.i256 = ptr_to_int v14 i256;\n        evm_log1 v15 0.i256 -44086403963677979485533560249925073655236656306900716409001129616016380926126.i256;\n        v26.*i256 = evm_malloc 32.i256;\n        v27.i256 = ptr_to_int v26 i256;\n        mstore v27 1.i256 i256;\n        evm_return v27 32.i256;\n\n    block5:\n        call %contract_recv_abi_Probe_2848737048;\n        unreachable;\n}\n",
+                        "insts": [
+                          [
+                            1,
+                            2,
+                            3
+                          ],
+                          [
+                            4,
+                            5,
+                            7
+                          ],
+                          [
+                            8
+                          ],
+                          [
+                            14,
+                            15,
+                            16
+                          ],
+                          [
+                            17
+                          ],
+                          [
+                            18,
+                            19,
+                            23,
+                            28,
+                            29,
+                            31,
+                            38
+                          ],
+                          [
+                            11,
+                            12
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [
+                          [
+                            6,
+                            "115792089237316195423570985008687907853269984665640564039457584007908834672640",
+                            "0"
+                          ],
+                          [
+                            33,
+                            "115792089237316195423570985008687907853269984665640564039457584007908834672640",
+                            "0"
+                          ]
+                        ],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "uniform_const_arg",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "forwarded_ret_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_ret_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "post_validate_prune",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "legalize_edge_split",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "mem_legalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "mem_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "gvn",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "licm",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "checked_arith_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "merge_index_checks",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "range_branch_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "loop_strength_reduce",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_alloca_trees",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "reuse_terminal_word_buffers",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": [
+                {
+                  "kind": "reuse_terminal_word_buffers",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_Probe",
+                        "func_ref": 17,
+                        "text": "func private %contract_runtime_root_Probe() {\n    block0:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block3 (2220280665.i256 block7) (2848737048.i256 block5);\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block7:\n        v12.i256 = evm_call_value;\n        v13.i1 = is_zero v12;\n        br v13 block9 block8;\n\n    block8:\n        evm_revert 0.i256 0.i256;\n\n    block9:\n        v14.*i256 = evm_malloc 0.i256;\n        v15.i256 = ptr_to_int v14 i256;\n        evm_log1 v15 0.i256 -44086403963677979485533560249925073655236656306900716409001129616016380926126.i256;\n        v26.*i256 = evm_malloc 32.i256;\n        v27.i256 = ptr_to_int v26 i256;\n        evm_return_word 1.i256;\n\n    block5:\n        call %contract_recv_abi_Probe_2848737048;\n        unreachable;\n}\n",
+                        "insts": [
+                          [
+                            1,
+                            2,
+                            3
+                          ],
+                          [
+                            4,
+                            5,
+                            7
+                          ],
+                          [
+                            8
+                          ],
+                          [
+                            14,
+                            15,
+                            16
+                          ],
+                          [
+                            17
+                          ],
+                          [
+                            18,
+                            19,
+                            23,
+                            28,
+                            29,
+                            38
+                          ],
+                          [
+                            11,
+                            12
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": [
+                {
+                  "kind": "adce",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_Probe",
+                        "func_ref": 17,
+                        "text": "func private %contract_runtime_root_Probe() {\n    block0:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block3 (2220280665.i256 block7) (2848737048.i256 block5);\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block7:\n        v12.i256 = evm_call_value;\n        v13.i1 = is_zero v12;\n        br v13 block9 block8;\n\n    block8:\n        evm_revert 0.i256 0.i256;\n\n    block9:\n        v14.*i256 = evm_malloc 0.i256;\n        v15.i256 = ptr_to_int v14 i256;\n        evm_log1 v15 0.i256 -44086403963677979485533560249925073655236656306900716409001129616016380926126.i256;\n        v26.*i256 = evm_malloc 32.i256;\n        evm_return_word 1.i256;\n\n    block5:\n        call %contract_recv_abi_Probe_2848737048;\n        unreachable;\n}\n",
+                        "insts": [
+                          [
+                            1,
+                            2,
+                            3
+                          ],
+                          [
+                            4,
+                            5,
+                            7
+                          ],
+                          [
+                            8
+                          ],
+                          [
+                            14,
+                            15,
+                            16
+                          ],
+                          [
+                            17
+                          ],
+                          [
+                            18,
+                            19,
+                            23,
+                            28,
+                            38
+                          ],
+                          [
+                            11,
+                            12
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_Probe_2848737048",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_Probe",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "revert_error",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "fold_fresh",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "keccak_words",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "promote_mallocs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": [
+                {
+                  "kind": "promote_mallocs",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_Probe",
+                        "func_ref": 17,
+                        "text": "func private %contract_runtime_root_Probe() {\n    block0:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block3 (2220280665.i256 block7) (2848737048.i256 block5);\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block7:\n        v12.i256 = evm_call_value;\n        v13.i1 = is_zero v12;\n        br v13 block9 block8;\n\n    block8:\n        evm_revert 0.i256 0.i256;\n\n    block9:\n        v14.*i256 = evm_malloc 0.i256;\n        v15.i256 = ptr_to_int v14 i256;\n        evm_log1 v15 0.i256 -44086403963677979485533560249925073655236656306900716409001129616016380926126.i256;\n        v34.*[i256; 1] = alloca [i256; 1];\n        v35.*i256 = bitcast v34 *i256;\n        evm_return_word 1.i256;\n\n    block5:\n        call %contract_recv_abi_Probe_2848737048;\n        unreachable;\n}\n",
+                        "insts": [
+                          [
+                            1,
+                            2,
+                            3
+                          ],
+                          [
+                            4,
+                            5,
+                            7
+                          ],
+                          [
+                            8
+                          ],
+                          [
+                            14,
+                            15,
+                            16
+                          ],
+                          [
+                            17
+                          ],
+                          [
+                            18,
+                            19,
+                            23,
+                            40,
+                            41,
+                            38
+                          ],
+                          [
+                            11,
+                            12
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "unit_erasure",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "edge_split",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": [
+                {
+                  "kind": "edge_split",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_Probe",
+                        "func_ref": 17,
+                        "text": "func private %contract_runtime_root_Probe() {\n    block0:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block10 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block11 (2220280665.i256 block7) (2848737048.i256 block5);\n\n    block10:\n        jump block3;\n\n    block11:\n        jump block3;\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block7:\n        v12.i256 = evm_call_value;\n        v13.i1 = is_zero v12;\n        br v13 block9 block8;\n\n    block8:\n        evm_revert 0.i256 0.i256;\n\n    block9:\n        v14.*i256 = evm_malloc 0.i256;\n        v15.i256 = ptr_to_int v14 i256;\n        evm_log1 v15 0.i256 -44086403963677979485533560249925073655236656306900716409001129616016380926126.i256;\n        v34.*[i256; 1] = alloca [i256; 1];\n        v35.*i256 = bitcast v34 *i256;\n        evm_return_word 1.i256;\n\n    block5:\n        call %contract_recv_abi_Probe_2848737048;\n        unreachable;\n}\n",
+                        "insts": [
+                          [
+                            1,
+                            2,
+                            3
+                          ],
+                          [
+                            4,
+                            5,
+                            7
+                          ],
+                          [
+                            42
+                          ],
+                          [
+                            43
+                          ],
+                          [
+                            8
+                          ],
+                          [
+                            14,
+                            15,
+                            16
+                          ],
+                          [
+                            17
+                          ],
+                          [
+                            18,
+                            19,
+                            23,
+                            40,
+                            41,
+                            38
+                          ],
+                          [
+                            11,
+                            12
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

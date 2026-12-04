@@ -160,6 +160,16 @@ structure FnOkSp (P : HSection) (S : SecFacts) (Dr : Derived) (Q : Fn → HBlock
   hRs : ResOk S (E.Res fn.c.mf.name)
   hRfp : ∀ r ∈ E.Res fn.c.mf.name, r ∈ fn.F.fpf
   hRn : ∀ s rr, fn.F.R.find? s = some rr → rr ∈ fn.F.fpf ∧ ∀ r ∈ E.Res fn.c.mf.name, Disj r rr
+  /-- No block is fresh: a section with spill reserves has no exact-base malloc (rule S9). -/
+  hnofresh : fn.fresh = .empty
+
+/-- A function of such a section whose return block is a return does not end fresh. -/
+theorem FnOkSp.not_retsFresh {P : HSection} {S : SecFacts} {Dr : Derived}
+    {Q : Fn → HBlock → Nat → HEnv → Prop} {low : Module} {E : SpEnv} {fns : Nat → Option Fn}
+    {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn) {b : HBlock} (hb : b ∈ fn.f.blocks)
+    {ws : List Operand} (hws : b.term = .base (.ret ws)) : ¬ fn.retsFresh := fun h => by
+  have := h b hb ws hws
+  simp [Fn.fp, fpFresh, hfn.hnofresh] at this
 
 /-! ## The simulation -/
 
@@ -178,7 +188,7 @@ def RS (P : HSection) (S : SecFacts) (Dr : Derived) (Q : Fn → HBlock → Nat �
     ProtOk S fn.F.fpf (E.Res fn.c.mf.name) inh g hst → GhostLe fn.F.fpf g₀ g hst₀ hst →
     (∀ b, g₀.live b → b < hst₀.blocks.size) →
     (∀ envH₁, H.enter P.module.structs envH pH b = some envH₁ → Q fn b 0 envH₁) →
-    ∃ fo, ExecBlocks P E.I fn.f envH pH b.id hst fo ∧ FRel S Dr fn g₀ hst₀ fo r
+    ∃ fo, ExecBlocks P E.I fn.f envH pH b.id hst fo ∧ FRel S Dr fn g₀ hst₀ 0 fo r
 
 /-- The walk of a source block's statements, inside the induction on blocks: from the point before
     statement `i`, related, every machine run of the rest of the block and the blocks after it that
@@ -195,7 +205,7 @@ theorem walk_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn
       EnvRel S.z fn.F g hst envH envM (fn.live b i) → GhostLe fn.F.fpf g₀ g hst₀ hst →
       (∀ b, g₀.live b → b < hst₀.blocks.size) → Q fn b i envH →
       ∀ r, BTail E (CallPSp P E.I S Dr fns) fn.c.mf inh mb mblk ms envM w r n →
-        Tail P E.I S Dr fn g₀ hst₀ b (b.body.drop i) envH hst r := by
+        Tail P E.I S Dr fn g₀ hst₀ 0 b (b.body.drop i) envH hst r := by
   have hd : ∀ r ∈ E.Res fn.c.mf.name, 0x60 ≤ r.1 := fun r hr => (hfn.hRs r hr).1
   intro k
   induction k with
@@ -224,14 +234,15 @@ theorem walk_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn
             some (.ok (.done vals, w₁)) := by
           simpa [runBodyO, Fe.M.exec_pure] using hd'
         rcases hTerm' w₁ envH envM hI₁ hE _ hres with ⟨o, ho, hx⟩ | ⟨_, _, _, _, heq, _⟩ |
-          ⟨vals', w', valsH, heq, hret, hI', hrr⟩
+          ⟨vals', w', valsH, heq, hret, hI', hrr, -, ws, hws⟩
         · exact ⟨_, nil, .halt o, Or.inr (Or.inr ⟨o, ho, rfl⟩), Or.inl ⟨o, rfl, Excuses.of_ok hx r⟩⟩
         · cases heq
         · simp only [Except.ok.injEq, Prod.mk.injEq, Next.done.injEq] at heq
           obtain ⟨rfl, rfl⟩ := heq
           subst hr
           exact ⟨_, nil, _, Or.inr (Or.inl ⟨valsH, hret, rfl⟩),
-            Or.inr ⟨_, _, valsH, hst, g, rfl, rfl, hI', hgl, hrr⟩⟩
+            Or.inr ⟨_, _, valsH, hst, g, rfl, rfl, hI', hgl, hrr,
+              fun hrf => absurd hrf (hfn.not_retsFresh hb hws)⟩⟩
       · have hres : (runBodyO Ostuck E.c envM [] >>= fun e => runTerm e mblk.term).exec E.I w₁ =
             some (.error e) := by
           simpa [runBodyO, Fe.M.exec_pure] using hd'
@@ -295,7 +306,7 @@ theorem walk_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn
         · exact tail_halt hall (Excuses.of_ok hx r)
         · simp only [Except.ok.injEq, Prod.mk.injEq] at heq
           obtain ⟨rfl, rfl⟩ := heq
-          have hP' := protOk_step hP hI₁ hI' hgl' (hwl hnc).2.1 hfn.hRn hfn.hRs
+          have hP' := protOk_step hP hI₁ hI' hgl' (hwl.1 hnc).2.1 hfn.hRn hfn.hRs
           have hI₃ := inv_havoc hI' hP' hd hv₃
           rw [hmb'] at hp'
           exact tail_step hc (ih (i + 1) (by omega) mb ms' _ hp' mblk hmb g₀ hst₀ g' hst' w₃
@@ -307,7 +318,7 @@ theorem walk_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn
       · rcases hTO Ostuck _ hrun with ⟨o, hall, hx⟩ |
           ⟨envM', w', heq, envH', hst', g', hI', hE', hgl', hc, hwl⟩
         · exact tail_halt hall (Excuses.of_ok hx _)
-        · exact absurd (writeLocal_kept hP hd (hwl hnc).1) (by
+        · exact absurd (writeLocal_kept hP hd (hwl.1 hnc).1) (by
             simp only [Except.ok.injEq, Prod.mk.injEq] at heq
             obtain ⟨rfl, rfl⟩ := heq
             exact hnk)
@@ -324,7 +335,7 @@ theorem walk_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn
         · exact tail_halt hall (Excuses.of_ok hx r)
         · simp only [Except.ok.injEq, Prod.mk.injEq] at heq
           obtain ⟨rfl, rfl⟩ := heq
-          have hP' := protOk_step hP hIW hI' hgl' (hwl hnc).2.1 hfn.hRn hfn.hRs
+          have hP' := protOk_step hP hIW hI' hgl' (hwl.1 hnc).2.1 hfn.hRn hfn.hRs
           have hI₃ := inv_havoc hI' hP' hd hv₃
           exact tail_step hc (ih (i + 1) (by omega) mb' ms' _ hp' jb hjb g₀ hst₀ g' hst' w₃
             envH' env₂ hI₃ hP' hE' (hgl.trans hgl' hlt) hlt
@@ -335,7 +346,7 @@ theorem walk_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn
       · rcases hstep g hst W envH envM hIW hE _ hrun with ⟨o, hall, hx⟩ |
           ⟨envM', w', heq, envH', hst', g', hI', hE', hgl', hc, hwl⟩
         · exact tail_halt hall (Excuses.of_ok hx _)
-        · exact absurd (writeLocal_kept hP hd (hwl hnc).1) (by
+        · exact absurd (writeLocal_kept hP hd (hwl.1 hnc).1) (by
             simp only [Except.ok.injEq, Prod.mk.injEq] at heq
             obtain ⟨rfl, rfl⟩ := heq
             exact hnk)
@@ -390,8 +401,8 @@ theorem argRel_shrink {fn : Fn} {g : Ghost} {hst : H.State} {vs : List H.Val} {a
 /-- A function's run, matched by H's, is matched with the ghost the caller gets back. -/
 theorem frel_shrink {fn : Fn} {g : Ghost} {hst : H.State} {fo : FOut}
     {r : Except (Exit World) (List Val × World)} (hlt : ∀ b, g.live b → b < hst.blocks.size)
-    (h : FRel S Dr fn (gCall fn.F.fpf g hst) hst fo r) : FRelSp S Dr fn g hst fo r := by
-  rcases h with h | ⟨vals, w', valsH, hst', g', hr, hfo, hI', hle, hrr⟩
+    (h : FRel S Dr fn (gCall fn.F.fpf g hst) hst 0 fo r) : FRelSp S Dr fn g hst fo r := by
+  rcases h with h | ⟨vals, w', valsH, hst', g', hr, hfo, hI', hle, hrr, -⟩
   · exact Or.inl h
   · exact Or.inr ⟨vals, w', valsH, hst', gRet g g' hst, hr, hfo, gRet_inv hI', gRet_le hlt hle, hrr,
       fun b hb => hb.2⟩
