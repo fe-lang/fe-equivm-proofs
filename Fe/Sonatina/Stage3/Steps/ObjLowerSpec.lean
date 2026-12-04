@@ -41,9 +41,10 @@ def GenRun {α : Type} (fresh : Nat → Prop) (g : GM α) (o : α) (stmts : List
 
 /-- The statements are what the generator `g` emits on distinct ids, ending in the value `z` that `ren` names for the
     input's result `v`; the ids but `z` are fresh. -/
-def GenAt (cx : Cx) (fresh : Nat → Prop) (v : Nat) (g : GM Operand) (stmts : List HStmt) : Prop :=
+def GenAt (cx : Cx) (fresh : Nat → Prop) (v : Nat) (ops : List Operand) (g : GM Operand) (stmts : List HStmt) :
+    Prop :=
   ∃ zs z, GM.run g zs = .ok (.var z, stmts, []) ∧ zs.Nodup ∧ (∀ y ∈ zs, y ≠ z → fresh y) ∧ z ∈ zs ∧
-    cx.decls.lookup z = none ∧ cx.ren.lookup v = some z
+    cx.decls.lookup z = none ∧ cx.ren.lookup v = some z ∧ ∀ o ∈ ops, o ≠ .var z
 
 /-- The head of the output once the window of the input statement `s` has been matched: `rest` is what
     follows it.  `fresh` says which ids are new (the results of the statements a window emits). -/
@@ -102,16 +103,16 @@ inductive Win (cx : Cx) (fresh : Nat → Prop) : HStmt → List HStmt → List H
   /-- `enum.make` unfolded: the value is built from its parts. -/
   | enumMake {E : String} {V : Nat} {args : List AggArg} {v : Nat} {le : LoweredEnum} {tys : List Ty}
       {stmts rest : List HStmt} (hv : cx.variant E V = some (le, tys)) (ha : cx.argsOk args tys = true)
-      (hg : GenAt cx fresh v (enumMakeG cx.structs' le V (args.map cx.rnArg)) stmts) :
+      (hg : GenAt cx fresh v ((args.map cx.rnArg).filterMap AggArg.operand?) (enumMakeG cx.structs' le V (args.map cx.rnArg)) stmts) :
       Win cx fresh ⟨[(v, .enum E)], .enumMake E V args⟩ (stmts ++ rest) rest
   | enumTag {a : Operand} {v : Nat} {E : String} {W : Nat} {le : LoweredEnum} {stmts rest : List HStmt}
       (ha : cx.opTy' a = some (.enum E)) (hl : cx.tagged E W = some le)
-      (hg : GenAt cx fresh v (enumTagG le (cx.rn a)) stmts) :
+      (hg : GenAt cx fresh v [cx.rn a] (enumTagG le (cx.rn a)) stmts) :
       Win cx fresh ⟨[(v, .int W)], .enumTag a⟩ (stmts ++ rest) rest
   | enumIsVariant {a : Operand} {V v : Nat} {E : String} {vss : List (List Ty)} {le : LoweredEnum}
       {stmts rest : List HStmt} (ha : cx.opTy' a = some (.enum E)) (hvs : enumVariants cx.structs E = some vss)
       (hV : V < vss.length) (hl : cx.tagged E ((enumTagBits cx.structs E).getD 0) = some le)
-      (hg : GenAt cx fresh v (enumIsVariantG le (cx.rn a) V) stmts) :
+      (hg : GenAt cx fresh v [cx.rn a] (enumIsVariantG le (cx.rn a) V) stmts) :
       Win cx fresh ⟨[(v, .int 1)], .enumIsVariant a V⟩ (stmts ++ rest) rest
   | enumAssertVariant {a : Operand} {V : Nat} {E : String} {vss : List (List Ty)} {out : List HStmt}
       (ha : cx.opTy' a = some (.enum E)) (hvs : enumVariants cx.structs E = some vss) (hV : V < vss.length)
@@ -120,11 +121,11 @@ inductive Win (cx : Cx) (fresh : Nat → Prop) : HStmt → List HStmt → List H
   | enumExtract {a : Operand} {V k v : Nat} {F : Ty} {E : String} {le : LoweredEnum} {tys : List Ty}
       {stmts rest : List HStmt} (ha : cx.opTy' a = some (.enum E)) (hv : cx.variant E V = some (le, tys))
       (hk : tys[k]? = some F) (hw : wordsOf cx.structs' (cx.lt F) ≠ some 0)
-      (hg : GenAt cx fresh v (enumExtractG cx.structs' le (cx.rn a) V k) stmts) :
+      (hg : GenAt cx fresh v [cx.rn a] (enumExtractG cx.structs' le (cx.rn a) V k) stmts) :
       Win cx fresh ⟨[(v, F)], .enumExtract a V k⟩ (stmts ++ rest) rest
   | enumGetTag {o : Operand} {v : Nat} {E : String} {W : Nat} {le : LoweredEnum} {stmts rest : List HStmt}
       (hl : cx.tagged E W = some le) (ho : cx.opTy' o = some (.objRef (.enum E)))
-      (hg : GenAt cx fresh v (enumGetTagG le (cx.rn o)) stmts)
+      (hg : GenAt cx fresh v [cx.rn o] (enumGetTagG le (cx.rn o)) stmts)
       (hsz : (H.sizeOf cx.structs sizeFuel (.enum E)).isSome = true)
       (hlv : liveTy cx.structs cx.em cx.dead sizeFuel (.enum E) = true) :
       Win cx fresh ⟨[(v, .int W)], .enumGetTag E o⟩ (stmts ++ rest) rest
@@ -140,7 +141,7 @@ inductive Win (cx : Cx) (fresh : Nat → Prop) : HStmt → List HStmt → List H
   | enumProj {E : String} {o : Operand} {V k v : Nat} {F : Ty} {le : LoweredEnum} {tys : List Ty}
       {stmts rest : List HStmt} (ho : cx.opTy' o = some (.objRef (.enum E))) (hv : cx.variant E V = some (le, tys))
       (hk : tys[k]? = some F) (hw : wordsOf cx.structs' (cx.lt F) ≠ some 0)
-      (hg : GenAt cx fresh v (enumProjG cx.structs' le (cx.rn o) V k) stmts)
+      (hg : GenAt cx fresh v [cx.rn o] (enumProjG cx.structs' le (cx.rn o) V k) stmts)
       (hsz : (H.sizeOf cx.structs sizeFuel (.enum E)).isSome = true)
       (hlv : liveTy cx.structs cx.em cx.dead sizeFuel (.enum E) = true) :
       Win cx fresh ⟨[(v, .objRef F)], .enumProj E o V k⟩ (stmts ++ rest) rest
@@ -186,9 +187,10 @@ theorem gen_spec {α : Type} {g : GM α} {out : List HStmt} {a : α} {stmts rest
         exact ⟨hr, hnd, take_drop_eq hout⟩
       · simp at h
 
-theorem freshWin_spec {cx : Cx} {fresh : Nat → Prop} {v : Nat} {g : GM Operand} {out rest : List HStmt}
-    {ks : List Nat} (hf : ∀ y, cx.FreshP y → fresh y) (h : cx.freshWin v g out = .ok (rest, ks)) :
-    ks = [v] ∧ ∃ stmts, out = stmts ++ rest ∧ GenAt cx fresh v g stmts := by
+theorem freshWin_spec {cx : Cx} {fresh : Nat → Prop} {v : Nat} {ops : List Operand} {g : GM Operand}
+    {out rest : List HStmt} {ks : List Nat} (hf : ∀ y, cx.FreshP y → fresh y)
+    (h : cx.freshWin v ops g out = .ok (rest, ks)) :
+    ks = [v] ∧ ∃ stmts, out = stmts ++ rest ∧ GenAt cx fresh v ops g stmts := by
   unfold Cx.freshWin at h
   split at h
   · simp at h
@@ -200,8 +202,10 @@ theorem freshWin_spec {cx : Cx} {fresh : Nat → Prop} {v : Nat} {g : GM Operand
       simp only [Except.ok.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       obtain ⟨hrun, hnd, hout⟩ := gen_spec hg
+      obtain ⟨⟨⟨⟨hA, hB⟩, hC⟩, hD⟩, hE⟩ := hc
       exact ⟨rfl, stmts, hout, _, _, hrun, hnd,
-        fun y hy hne => hf y (Cx.fresh_iff.mp (hc.2 y ⟨hy, by simpa using hne⟩)), hc.1.1.2, hc.1.2, hc.1.1.1⟩
+        fun y hy hne => hf y (Cx.fresh_iff.mp (hD y ⟨hy, by simpa using hne⟩)), hB, hC, hA, fun o ho => by
+          simpa using hE o ho⟩
     · simp at h
   · simp at h
 

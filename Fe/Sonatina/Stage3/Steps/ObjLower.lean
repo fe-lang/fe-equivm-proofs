@@ -384,13 +384,16 @@ def gen {α : Type} (g : GM α) (out : List HStmt) : Except String (α × List H
       else .error "the output is not the statements the pass emits"
 
 /-- The window of a statement that ends in a fresh value: the statements the generator emits are the head of the
-    output, and the input's result `v` stands for the value they end in. -/
-def freshWin (cx : Cx) (v : Nat) (g : GM Operand) (out : List HStmt) :
+    output, and the input's result `v` stands for the value they end in.  `ops` are the operands the generator reads:
+    none is the value the window ends in (they are read before it is written, and by no other statement of the window,
+    whose ids are fresh). -/
+def freshWin (cx : Cx) (v : Nat) (ops : List Operand) (g : GM Operand) (out : List HStmt) :
     Except String (List HStmt × List Nat) :=
   match gen g out with
   | .error e => .error e
   | .ok (.var z, _, rest, zs) =>
-    if cx.ren.lookup v == some z && zs.contains z && cx.decls.lookup z == none && (zs.filter (· != z)).all cx.fresh then
+    if cx.ren.lookup v == some z && zs.contains z && cx.decls.lookup z == none && (zs.filter (· != z)).all cx.fresh &&
+        ops.all (fun o => decide (o ≠ .var z)) then
       .ok (rest, [v])
     else .error "the result of an enum window is not the alias of the input's result"
   | .ok (.imm .., _, _, _) => .error "an enum window that ends in an immediate"
@@ -401,7 +404,7 @@ def winMake (cx : Cx) (v : Nat) (E : String) (V : Nat) (args : List AggArg) (out
   match cx.variant E V with
   | none => .error "an enum.make of a variant the layout lacks, or of an enum that holds a reference"
   | some (le, tys) =>
-    if cx.argsOk args tys then cx.freshWin v (enumMakeG cx.structs' le V (args.map cx.rnArg)) out
+    if cx.argsOk args tys then cx.freshWin v ((args.map cx.rnArg).filterMap AggArg.operand?) (enumMakeG cx.structs' le V (args.map cx.rnArg)) out
     else .error "the arguments of an enum.make are not the variant's fields"
 
 /-- The operands are no value of a folded `enum.make`. -/
@@ -551,7 +554,7 @@ def winCore (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt
     match cx.opTy' a with
     | some (.enum E) =>
       match cx.tagged E W with
-      | some le => cx.freshWin v (enumTagG le (cx.rn a)) out
+      | some le => cx.freshWin v [cx.rn a] (enumTagG le (cx.rn a)) out
       | none => .error "an enum.tag of an enum the layout lacks, or of another width"
     | _ => .error "an enum.tag of a value that is not declared as an enum"
   | .enumIsVariant a V, [(v, .int 1)] =>
@@ -559,7 +562,7 @@ def winCore (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt
     | some (.enum E) =>
       match enumVariants cx.structs E, cx.tagged E ((enumTagBits cx.structs E).getD 0) with
       | some vss, some le =>
-        if V < vss.length then cx.freshWin v (enumIsVariantG le (cx.rn a) V) out
+        if V < vss.length then cx.freshWin v [cx.rn a] (enumIsVariantG le (cx.rn a) V) out
         else .error "an enum.is_variant of a variant out of the enum"
       | _, _ => .error "an enum.is_variant of an enum the layout lacks"
     | _ => .error "an enum.is_variant of a value that is not declared as an enum"
@@ -577,14 +580,14 @@ def winCore (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt
       match cx.variant E V with
       | some (le, tys) =>
         if tys[k]? == some F && wordsOf cx.structs' (cx.lt F) != some 0 then
-          cx.freshWin v (enumExtractG cx.structs' le (cx.rn a) V k) out
+          cx.freshWin v [cx.rn a] (enumExtractG cx.structs' le (cx.rn a) V k) out
         else .error "an enum.extract of a field out of the variant, of another type, or with no word"
       | none => .error "an enum.extract of a variant the layout lacks, or of an enum that holds a reference"
     | _ => .error "an enum.extract of a value that is not declared as an enum"
   | .enumGetTag E o, [(v, .int W)] =>
     match cx.tagged E W with
     | some le =>
-      if cx.opTy' o == some (.objRef (.enum E)) then cx.freshWin v (enumGetTagG le (cx.rn o)) out
+      if cx.opTy' o == some (.objRef (.enum E)) then cx.freshWin v [cx.rn o] (enumGetTagG le (cx.rn o)) out
       else .error "an enum.get_tag of a value that is not declared as a reference to its enum"
     | none => .error "an enum.get_tag of an enum the layout lacks, or of another width"
   | .enumAssertVariantRef E (.var vO) V, [(vR, .objRef (.enum E₀))] =>
@@ -599,7 +602,7 @@ def winCore (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt
     match cx.opTy' o, cx.variant E V with
     | some (.objRef (.enum E₀)), some (le, tys) =>
       if E₀ == E && tys[k]? == some F && wordsOf cx.structs' (cx.lt F) != some 0 then
-        cx.freshWin v (enumProjG cx.structs' le (cx.rn o) V k) out
+        cx.freshWin v [cx.rn o] (enumProjG cx.structs' le (cx.rn o) V k) out
       else .error "an enum.proj of a field out of the variant, of another type, or with no word"
     | _, _ => .error "an enum.proj of a value that is not declared as a reference to its enum, or of a variant the layout lacks"
   | .enumMake .., _ | .enumTag .., _ | .enumIsVariant .., _ | .enumAssertVariant .., _ | .enumExtract .., _
