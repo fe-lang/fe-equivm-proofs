@@ -14,6 +14,8 @@ write the fields' cells one after the other from the payload's first word, and t
 namespace Fe.Sonatina.Stage3.Place.ObjLower
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.DefinedH
+open Fe.Sonatina.Steps (DomAt UniqueDefs)
+open Fe.Sonatina.Stage3.Place.MemLeg (ops_domAt)
 
 /-- The `gep` of a payload word's path. -/
 def gepS (le : LoweredEnum) (obj : Operand) (p : List (Nat × Ty)) (z : Nat) (nodeTy : Ty) : HStmt :=
@@ -519,7 +521,7 @@ theorem evalOp_insert_ne (env : HEnv) (o : Operand) (z : Nat) (v : H.Val) (h : o
     have hu : z ≠ u := fun e => h (by rw [e])
     simp [H.evalOp, insert_get, hu]
 
-theorem evalOp_agree (env env' : HEnv) (zs₀ : List Nat) (o : Operand) (ho : ∀ u ∈ zs₀, o ≠ .var u)
+theorem evalOp_agree_supply (env env' : HEnv) (zs₀ : List Nat) (o : Operand) (ho : ∀ u ∈ zs₀, o ≠ .var u)
     (hag : ∀ y, y ∉ zs₀ → env[y]? = env'[y]?) : H.evalOp env o = H.evalOp env' o := by
   cases o with
   | imm _ _ => rfl
@@ -614,7 +616,7 @@ theorem fields_exec {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : Li
           some (.ptr b₀ (o₀ + (32 + 32 * word))) := by simp [H.evalOp, insert_get]
       have hxne : x ≠ .var z := hxz z hzmem
       have hy1 : H.evalOp (envC.insert z (.ptr b₀ (o₀ + (32 + 32 * word)))) x = some y := by
-        rw [evalOp_insert_ne _ _ _ _ hxne, evalOp_agree envC env' zs₀ x hxz hag]; exact hy
+        rw [evalOp_insert_ne _ _ _ _ hxne, evalOp_agree_supply envC env' zs₀ x hxz hag]; exact hy
       have hobjne : obj ≠ .var z := hobj z hzmem
       have hQw : Qacc.length = 32 * word := by omega
       obtain ⟨hq', hnp, hlen, hff1, hrest⟩ := store_field hT hg hrg hst hQw hff hEF1 hsk0 hbound hp1 hy1 hsk' hlty
@@ -659,7 +661,7 @@ theorem fields_exec {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : Li
           some (.ptr b₀ (o₀ + (32 + 32 * word))) := by simp [H.evalOp, insert_get]
       have hxne : x ≠ .var z := hxz z hzmem
       have hy1 : H.evalOp ((envC.insert z₁ (.ptr b₀ (o₀ + (32 + 32 * word)))).insert z (.ptr b₀ (o₀ + (32 + 32 * word)))) x = some y := by
-        rw [evalOp_insert_ne _ _ _ _ hxne, evalOp_insert_ne _ _ _ _ (hxz z₁ hz1mem), evalOp_agree envC env' zs₀ x hxz hag]; exact hy
+        rw [evalOp_insert_ne _ _ _ _ hxne, evalOp_insert_ne _ _ _ _ (hxz z₁ hz1mem), evalOp_agree_supply envC env' zs₀ x hxz hag]; exact hy
       have hobjne : obj ≠ .var z := hobj z hzmem
       have hQw : Qacc.length = 32 * word := by omega
       obtain ⟨hq', hnp, hlen, hff1, hrest⟩ := store_field hT hg hrg hst hQw hff hEF1 hsk0 hbound hp1 hy1 hsk' hlty
@@ -683,5 +685,361 @@ theorem fields_exec {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : Li
         rcases hc with hc | hc
         · exact hnp c hc
         · exact hnp2 c hc
+
+theorem enum_size_ge {structs' : List (String × List Ty)} {le : LoweredEnum}
+    (hL : structs'.lookup le.loweredName = some (.int le.tagBits :: le.parts.map (·.2))) {f n : Nat}
+    (hsz : H.sizeOf structs' (f + 1) (.struct le.loweredName) = some n) : 32 ≤ n := by
+  have hLf : (Ty.struct le.loweredName).fieldTys structs' = some (.int le.tagBits :: le.parts.map (·.2)) := hL
+  obtain ⟨ss, hss, rfl⟩ := sizeOf_agg_inv hLf hsz
+  simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hss
+  obtain ⟨s0, hs0, sss, hsss, rfl⟩ := hss
+  have : s0 = 32 := by simp [H.sizeOf] at hs0; omega
+  subst this
+  simp
+
+/-- The tag's pointer and `mstore`, after the fields: the tag's word is written. -/
+theorem tag_exec {c' c : H.Ctx} {em : EnumMap}
+    {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {le : LoweredEnum}
+    (hspec : EnumSpec c.structs c'.structs em le.enumName le) {obj : Operand} {n g : Nat} (hg : sizeFuel = g + 1)
+    (hsL : H.sizeOf c'.structs sizeFuel (.struct le.loweredName) = some n) {st' : H.State} {b₀ o₀ : Nat}
+    (hrg : st'.range (.ptr b₀ o₀) n = some (.at b₀ o₀)) {Q : List H.MByte} {envN : HEnv} (hEF : EnvFit envN)
+    (hff : (st'.write (.at b₀ (o₀ + 32)) Q).FragFit) (hobjv : H.evalOp envN obj = some (.ptr b₀ o₀)) {z V : Nat}
+    {R : List HStmt} {bo : (HLang c' I).BO}
+    (hrun : ExecBodyO (HLang c' I) C' envN (gepS le obj [(0, .int le.tagBits)] z (.int le.tagBits) ::
+      storeS z (.imm le.tagBits V) (.int le.tagBits) :: R) (st'.write (.at b₀ (o₀ + 32)) Q) bo) :
+    ((st'.write (.at b₀ (o₀ + 32)) Q).write (.at b₀ o₀) (H.Val.int le.tagBits V).cells).FragFit ∧
+      EnvFit (envN.insert z (.ptr b₀ o₀)) ∧
+      ExecBodyO (HLang c' I) C' (envN.insert z (.ptr b₀ o₀)) R
+        ((st'.write (.at b₀ (o₀ + 32)) Q).write (.at b₀ o₀) (H.Val.int le.tagBits V).cells) bo := by
+  have hsL' : H.sizeOf c'.structs (g + 1) (.struct le.loweredName) = some n := by rw [← hg]; exact hsL
+  have hn32 := enum_size_ge hspec.table hsL'
+  have hq : o₀ + 0 < 2 ^ 256 := by
+    have := State.range_no_wrap (by omega : n ≠ 0) hrg
+    omega
+  have hoff : gepOffset c'.structs (st'.write (.at b₀ (o₀ + 32)) Q).word (.ptr (.struct le.loweredName))
+      (.int 64 0 :: [(0, Ty.int le.tagBits)].map fun q => H.Val.int 64 q.1) = some 0 :=
+    gepOffset_tag (fun _ _ => rfl) hspec.table hsL
+  have hP := prun_gep (I := I) (z := z) (nodeTy := .int le.tagBits) (off := 0) hobjv hoff hq
+  have hrun' := hP.exec (rest := storeS z (.imm le.tagBits V) (.int le.tagBits) :: R) hrun
+  have hEF1 := hP.fit hEF
+  have hval : Ty.value (.int le.tagBits) = true := by
+    obtain ⟨vss, -, -, -, -, -, -, htb⟩ := hspec.variants
+    simpa [Ty.value, htb] using tagBits_mem vss.length
+  have hsz32 : H.sizeOf c'.structs sizeFuel (.int le.tagBits) = some 32 := Ty.sizeOf_value hval
+  have hrg1 : (st'.write (.at b₀ (o₀ + 32)) Q).range (.ptr b₀ (o₀ + 0)) 32 = some (.at b₀ (o₀ + 0)) := by
+    rw [range_write]
+    exact range_sub hrg (by omega) (by norm_num)
+  have hp1 : H.evalOp (envN.insert z (.ptr b₀ (o₀ + 0))) (.var z) = some (.ptr b₀ (o₀ + 0)) := by
+    simp [H.evalOp, insert_get]
+  obtain ⟨-, -, hff', hrest⟩ := exec_mstore (c' := c') (I := I) (C' := C') hff hEF1 hp1
+    (y := .int le.tagBits V) (x := .imm le.tagBits V) rfl hsz32 hrg1 hrun'
+  simp only [Nat.add_zero] at hff' hrest hEF1
+  exact ⟨hff', hEF1, hrest⟩
+
+theorem FEmit.zero_skip {structs' : List (String × List Ty)} {le : LoweredEnum} {obj : Operand}
+    {L : List ((Nat × Ty) × AggArg)} {zs : List Nat} {stmts : List HStmt}
+    (h : FEmit structs' le obj L zs stmts) :
+    ∀ (i word : Nat) (ty : Ty) (t : Ty), L[i]? = some ((word, ty), AggArg.zero t) → wordsOf structs' ty = some 0 := by
+  induction h with
+  | nil => intro i word ty t hi; simp at hi
+  | skip hw h ih =>
+    intro i word ty t hi
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq, Prod.mk.injEq] at hi
+      obtain ⟨⟨rfl, rfl⟩, -⟩ := hi
+      exact hw
+    | succ i => exact ih i word ty t (by simpa using hi)
+  | store hw hw0 hp hgl h ih =>
+    intro i word ty t hi
+    cases i with
+    | zero => simp at hi
+    | succ i => exact ih i word ty t (by simpa using hi)
+  | storeCast hw hw0 hp hgl hne h ih =>
+    intro i word ty t hi
+    cases i with
+    | zero => simp at hi
+    | succ i => exact ih i word ty t (by simpa using hi)
+
+theorem rn_ne_fresh_of_opTy {cx : Cx} {o : Operand} {T : Ty} (ho : cx.opTy' o = some T) {y : Nat}
+    (hy : cx.FreshP y) : cx.rn o ≠ .var y := by
+  cases o with
+  | imm w n => simp [Cx.rn, renOp]
+  | var x =>
+    refine rn_ne_fresh ?_ hy
+    simp only [Cx.opTy', opTy] at ho
+    intro hn
+    rw [hn] at ho
+    cases ho
+
+theorem forall₂_flatten {R : H.MByte → H.MByte → Prop} :
+    ∀ {A B : List (List H.MByte)}, List.Forall₂ (fun a b => List.Forall₂ R a b) A B →
+      List.Forall₂ R A.flatten B.flatten
+  | _, _, .nil => by simpa using List.Forall₂.nil
+  | _, _, .cons h1 h2 => by
+    simp only [List.flatten_cons]
+    exact forall₂_append' h1 (forall₂_flatten h2)
+
+theorem enumPad_poison (k : Nat) : ∀ c ∈ H.enumPad k, c = .poison := by
+  intro c hc
+  simpa [H.enumPad] using (List.mem_replicate.mp hc).2
+
+/-- The fold of `enum.make E V args; obj.store o` against the output's stores of the fields and the tag. -/
+theorem win_fold {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b j : Nat}
+    {blk : HBlock} {v V : Nat} {E : String} {args : List AggArg} {le : LoweredEnum} {tys : List Ty} {o : Operand}
+    {stmts rest : List HStmt} {env' env : HEnv} {st' st : H.State} {bo : (HLang c' I).BO}
+    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+    (hs : blk.body[j]? = some ⟨[(v, .enum E)], .enumMake E V args⟩)
+    (hs₂ : blk.body[j + 1]? = some ⟨[], .objStoreV (.enum E) o (.var v)⟩)
+    (hn : (mkCx tb f f').ren.lookup v = none) (hno : (mkCx tb f f').noFold [o] = true)
+    (ho : (mkCx tb f f').opTy' o = some (.objRef (.enum E)))
+    (hv : (mkCx tb f f').variant E V = some (le, tys)) (ha : (mkCx tb f f').argsOk args tys = true)
+    (hgen : GenRun (mkCx tb f f').FreshP
+      (enumWriteG (mkCx tb f f').structs' le ((mkCx tb f f').rn o) V (args.map (mkCx tb f f').rnArg)) () stmts)
+    (hlv : liveTy (mkCx tb f f').structs (mkCx tb f f').em (mkCx tb f f').dead sizeFuel (.enum E) = true)
+    (hvt : Ty.vType (mkCx tb f f').structs sizeFuel (.enum E) = true)
+    (hnf : (mkCx tb f f').noFold (HInst.enumMake E V args).ops = true)
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b j env' env) (hEF : EnvFit env')
+    (hpi : PointInv f c.structs b j env) (hff : st'.FragFit) (hS : StP st' st)
+    (hrun : ExecBodyO (HLang c' I) C' env' (stmts ++ rest) st' bo) :
+    WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b j
+      [⟨[(v, .enum E)], .enumMake E V args⟩, ⟨[], .objStoreV (.enum E) o (.var v)⟩] rest env st bo := by
+  have hag := mkCx_agrees T
+  have hP := T.G.hP
+  obtain ⟨vss, wfs, hleOf, hvss, hV, hwfs, hwmap, hVb, hnoRef⟩ := variant_spec hv
+  obtain ⟨hlemem, hEq⟩ := leOf_mem_spec hleOf
+  have hle : le ∈ tb.les := hag.les ▸ hlemem
+  have hvss' : enumVariants c.structs E = some vss := hag.structs ▸ hvss
+  have hspec := T.hT.enums le hle
+  subst hEq
+  have hlive := live_of_liveTy T hlv
+  have hvt' : Ty.vType c.structs sizeFuel (.enum le.enumName) = true := hag.structs ▸ hvt
+  have hnoRef' : hasRef c.structs sizeFuel (.enum le.enumName) = false := hag.structs ▸ hnoRef
+  obtain ⟨n, hsE, hsL⟩ := hspec.size
+  obtain ⟨g, hg⟩ : ∃ g, sizeFuel = g + 1 := ⟨sizeFuel - 1, by simp [sizeFuel]⟩
+  obtain ⟨zs₀, hGM, hnd, hfr⟩ := hgen
+  obtain ⟨fs, hfs, hlenfs, zsF, stmtsF, z, hFE, hzs₀, hout⟩ := run_enumWriteG hGM
+  obtain rfl : fs = wfs := Option.some.inj (hfs.symm.trans hwfs)
+  have ha' := ha
+  simp only [Cx.argsOk, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at ha'
+  obtain ⟨hlen, hok⟩ := ha'
+  have hz : ∀ t, AggArg.zero t ∈ args → wordsOf (mkCx tb f f').structs' ((mkCx tb f f').lt t) = some 0 := by
+    intro t ht
+    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp ht
+    have hiL : i < args.length := (List.getElem?_eq_some_iff.mp hi).1
+    obtain ⟨F, hF⟩ : ∃ F, tys[i]? = some F := ⟨tys[i]'(by omega), List.getElem?_eq_getElem _⟩
+    have hzip : (args.zip tys)[i]? = some (AggArg.zero t, F) := List.getElem?_zip_eq_some.mpr ⟨hi, hF⟩
+    have hargok := hok (AggArg.zero t, F) (List.mem_of_getElem? hzip)
+    simp only [Cx.argOk, Bool.and_eq_true, beq_iff_eq] at hargok
+    have htF : t = F := hargok.1.1
+    subst htF
+    obtain ⟨⟨word, ty⟩, hwi, hty⟩ : ∃ q, fs[i]? = some q ∧ q.2 = (mkCx tb f f').lt t := by
+      have := congrArg (fun l => l[i]?) hwmap
+      simp only [List.getElem?_map, hF, Option.map_some] at this
+      cases hq : fs[i]? with
+      | none => simp [hq] at this
+      | some q => simp only [hq, Option.map_some, Option.some.injEq] at this; exact ⟨q, rfl, this⟩
+    have hz0 := hFE.zero_skip i word ty t (List.getElem?_zip_eq_some.mpr ⟨hwi, by simp [hi, Cx.rnArg, AggArg.mapOp]⟩)
+    simp only at hty
+    rw [← hty]
+    exact hz0
+  obtain ⟨vals, hmake, hvl, hfitE, hfacts⟩ := enumMake_input T hb hr hs hv ha hz hnf hE hpi (st := st)
+  -- the input's two steps
+  have hstep1 : HStep c I env st ⟨[(v, .enum le.enumName)], .enumMake le.enumName V args⟩
+      (.ok [.agg [.int le.tagBits V, .agg vals]] st) := .ok hmake
+  have hbind1 : H.bindVals c.structs env [(v, .enum le.enumName)] [.agg [.int le.tagBits V, .agg vals]] =
+      some (env.insert v (.agg [.int le.tagBits V, .agg vals])) := by
+    refine Cfg.AdceH.bindVals_iff.mpr ⟨rfl, fun q hq => ?_, by simp⟩
+    simp only [List.zip_cons_cons, List.zip_nil_left, List.mem_singleton] at hq
+    subst hq
+    exact hfitE
+  have hpre : ExecBodyO (HLang c I) C env [⟨[(v, .enum le.enumName)], .enumMake le.enumName V args⟩] st
+      (.cont (env.insert v (.agg [.int le.tagBits V, .agg vals])) st) :=
+    ExecBodyO.step hstep1 hbind1 ExecBodyO.nil
+  have hdrop : blk.body.drop j = [⟨[(v, .enum le.enumName)], .enumMake le.enumName V args⟩] ++
+      blk.body.drop (j + 1) := by
+    obtain ⟨hjl, hbj⟩ := List.getElem?_eq_some_iff.mp hs
+    rw [List.drop_eq_getElem_cons hjl, hbj]
+    rfl
+  have hpi1 : PointInv f c.structs b (j + 1) (env.insert v (.agg [.int le.tagBits V, .agg vals])) :=
+    execBody_inv hP hb hpre hdrop hpi
+  have hargs₂ : o ∈ (HStmt.inst (⟨[], .objStoreV (.enum le.enumName) o (.var v)⟩ : HStmt)).args := by
+    simp [H.HInst.args, H.HInst.skel, Inst.args]
+  obtain ⟨xo, hxo1, -⟩ := stmt_uses hP hb hr hs₂ hpi1 o hargs₂
+  have hxsc := ref_scalar T hb hr hs₂ hpi1 hargs₂ ho hxo1
+  have hfold : Folded f v := folded_of_pair (List.mem_of_find?_eq_some hb) hs hs₂ (by simp [isFoldPair]) (by simp)
+  have hov : o ≠ .var v := by
+    intro h
+    subst h
+    have := hno
+    simp only [Cx.noFold, List.all_eq_true, List.mem_singleton, forall_eq, Bool.not_eq_true'] at this
+    rw [hag.fold] at this
+    have h2 := List.contains_iff_mem.mpr hfold
+    rw [this] at h2
+    exact Bool.false_ne_true h2
+  have hxo : H.evalOp env o = some xo := by
+    rw [← evalOp_insert_ne env o v (.agg [.int le.tagBits V, .agg vals]) hov]; exact hxo1
+  have hbs : f.skel.block? b = some blk.skel := by rw [skel_block?, hb]; rfl
+  have hsk : blk.skel.body[j]? = some ⟨[(v, .enum le.enumName)], (HInst.enumMake le.enumName V args).skel⟩ := by
+    simp [H.HBlock.skel, hs]
+  have hdom : ∀ x, o = .var x → DomAt f.skel f.dom b j x := by
+    intro x hx
+    have hdom1 := ops_domAt hP hb hr hs₂ o hargs₂ x hx
+    rcases domAt_succ hbs hsk hdom1 with h | h
+    · exact h
+    · simp only [List.map_cons, List.map_nil, List.mem_singleton] at h
+      subst h
+      exact absurd hx hov
+  obtain ⟨xo', hxo', -, hVVo⟩ := hE.eval_op' (hPre_declUnique hP) hag (o := o) hdom hno hxo
+  have hRRo := (hVVo _ ho).objRef_inv
+  have hn32 : 32 ≤ n := enum_size_ge hspec.table (f := g) (by rw [← hg]; exact hsL)
+  have hn0 : n ≠ 0 := by omega
+  have hhT : Ty.hType c.structs sizeFuel (.enum le.enumName) = false := by rw [hg]; simp [Ty.hType]
+  have hvv : H.evalOp (env.insert v (.agg [.int le.tagBits V, .agg vals])) (.var v) =
+      some (.agg [.int le.tagBits V, .agg vals]) := by simp [H.evalOp, insert_get]
+  rcases hrg : st.range xo n with _ | r
+  · exact .inl ⟨.ub, Or.inl rfl, fun post => ExecBodyO.step hstep1 hbind1 (ExecBodyO.halt (.ub (by
+      simp [H.stepInst, hxo1, hxsc, hvv, hhT, hvt', hfitE, hsE, hrg])))⟩
+  · cases r with
+    | empty => exact absurd hrg (State.range_ne_empty hn0)
+    | «at» b₀ o₀ =>
+      have hxoeq : xo = .ptr b₀ o₀ := State.range_ptr hrg
+      subst hxoeq
+      obtain ⟨cs, hcs, hcslen⟩ := Val.cellsOf_length c.structs sizeFuel (.enum le.enumName)
+        (.agg [.int le.tagBits V, .agg vals]) n hvt' hsE hfitE
+      have hstep2 : HStep c I (env.insert v (.agg [.int le.tagBits V, .agg vals])) st
+          ⟨[], .objStoreV (.enum le.enumName) o (.var v)⟩ (.ok [] (st.write (.at b₀ o₀) cs)) :=
+        .ok (by simp [H.stepInst, hxo1, hxsc, hvv, hhT, hvt', hfitE, hsE, hrg, hcs])
+      have hbind2 : H.bindVals c.structs (env.insert v (.agg [.int le.tagBits V, .agg vals])) [] [] =
+          some (env.insert v (.agg [.int le.tagBits V, .agg vals])) :=
+        Cfg.AdceH.bindVals_iff.mpr ⟨rfl, by simp, by simp⟩
+      -- the output's view of the object
+      have hxo'eq : xo' = .ptr b₀ o₀ := by
+        rcases hRRo with h | ⟨b1, o1, w, -, h2, -⟩
+        · exact h
+        · cases h2
+      subst hxo'eq
+      have hobjv : H.evalOp env' ((mkCx tb f f').rn o) = some (.ptr b₀ o₀) := hxo'
+      have hobjF : ∀ u ∈ zs₀, (mkCx tb f f').rn o ≠ .var u := fun u hu => rn_ne_fresh_of_opTy ho (hfr u hu)
+      -- the input's cells
+      rw [hg] at hcs
+      obtain ⟨tb₁, vs₁, tys₁, cf, n₁, hent₁, hlt₁, hlk₁, hfold₁, hsn₁, hcsEq⟩ := H.Val.cellsOf_enum_inv hcs
+      obtain ⟨tb₂, vs₂, hent₂, -, -, hlk₂⟩ := enumVariants_spec hvss'
+      obtain ⟨-, hlookup⟩ := hlk₂ V tys hV
+      rw [hlk₁] at hlookup
+      have htys : tys = tys₁ := (Option.some.inj hlookup).symm
+      subst htys
+      rw [← hg] at hsn₁
+      rw [hsE] at hsn₁
+      have hnn : n = n₁ := Option.some.inj hsn₁
+      subst hnn
+      obtain ⟨css, hcl1, hcl2, hcf, hcsk⟩ := cellsFold_spec hfold₁
+      -- the fields as a list
+      have hlenF : fs.length = tys.length := by
+        have := congrArg List.length hwmap
+        simpa using this
+      have hlenA : args.length = tys.length := hlen
+      obtain ⟨D, hD⟩ : ∃ D, D = (fs.zip (args.map (mkCx tb f f').rnArg)).zip ((tys.zip vals).zip css) := ⟨_, rfl⟩
+      have hlA' : (args.map (mkCx tb f f').rnArg).length = tys.length := by simpa using hlenA
+      have hl1 : (fs.zip (args.map (mkCx tb f f').rnArg)).length ≤ ((tys.zip vals).zip css).length := by
+        simp [List.length_zip, hlenF, hlA', hvl, hcl2]
+      have hDmap1 : D.map (·.1) = fs.zip (args.map (mkCx tb f f').rnArg) := by
+        rw [hD]; exact List.map_fst_zip hl1
+      have hDmap11 : D.map (·.1.1) = fs := by
+        have : D.map (·.1.1) = (D.map (·.1)).map Prod.fst := by simp [List.map_map, Function.comp_def]
+        rw [this, hDmap1]
+        exact List.map_fst_zip (by simp [hlenF, hlA'])
+      have hDmap2 : D.map (·.2.2) = css := by
+        have : D.map (·.2.2) = (D.map (·.2)).map Prod.snd := by simp [List.map_map, Function.comp_def]
+        rw [this, hD, List.map_snd_zip (by simp [hlenF, hlA', hvl, hcl2])]
+        exact List.map_snd_zip (by simp [hvl, hcl2])
+      have hDok : ∀ d ∈ D, FieldOk c' c tb.em tb.dead tb.les g n env' zs₀ d := by
+        intro d hd
+        obtain ⟨⟨⟨word, lty⟩, a'⟩, ⟨⟨F, val⟩, cs₁⟩⟩ := d
+        rw [hD] at hd
+        obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hd
+        obtain ⟨hi1, hi2⟩ := List.getElem?_zip_eq_some.mp hi
+        obtain ⟨hf1, ha1⟩ := List.getElem?_zip_eq_some.mp hi1
+        obtain ⟨hi21, hcs1⟩ := List.getElem?_zip_eq_some.mp hi2
+        obtain ⟨ht1, hv1⟩ := List.getElem?_zip_eq_some.mp hi21
+        obtain ⟨a, ha1', hapa⟩ : ∃ a, args[i]? = some a ∧ (mkCx tb f f').rnArg a = a' := by
+          simp only [List.getElem?_map] at ha1
+          cases hai : args[i]? with
+          | none => simp [hai] at ha1
+          | some a =>
+            simp only [hai, Option.map_some, Option.some.injEq] at ha1
+            exact ⟨a, rfl, ha1⟩
+        obtain ⟨hfit, hrel⟩ := hfacts i a F val ha1' ht1 hv1
+        obtain ⟨hlty, n₃, sk, hsE₃, hsL₃, hsk, hsk', hbound, hskg⟩ :=
+          enumField_data T.hT hle rfl hvss' hV hwfs ht1 hf1 hlive
+        obtain ⟨hlg, hrefg, hvtg⟩ := enum_field_facts hvss' hV hg hlive hnoRef' hvt' F (List.mem_of_getElem? ht1)
+        obtain ⟨c0, hc0, hcell⟩ := hcsk i F val ht1 hv1
+        rw [hc0] at hcs1
+        obtain rfl := Option.some.inj hcs1
+        rw [hsE] at hsE₃
+        obtain rfl := Option.some.inj hsE₃
+        refine ⟨hlty, ⟨sk, hsk', hskg g hg, hbound⟩, hlg, by simp [Ty.refFree, hrefg], hvtg, hfit, hcell, ?_⟩
+        intro x hx
+        rcases hrel with ⟨y, y', rfl, hy, hy', hVT⟩ | ⟨t, rfl, -⟩
+        · have hxeq : x = (mkCx tb f f').rn y := by
+            rw [← hapa] at hx
+            simp only [Cx.rnArg, AggArg.mapOp, AggArg.op.injEq] at hx
+            exact hx.symm
+          have hzip : (args.zip tys)[i]? = some (AggArg.op y, F) := List.getElem?_zip_eq_some.mpr ⟨ha1', ht1⟩
+          have hargok := hok (AggArg.op y, F) (List.mem_of_getElem? hzip)
+          have hty : (mkCx tb f f').opTy' y = some F := by simpa [Cx.argOk] using hargok
+          subst hxeq
+          exact ⟨y', hy', hVT, fun u hu => rn_ne_fresh_of_opTy hty (hfr u hu)⟩
+        · rw [← hapa] at hx
+          cases hx
+      have hfw : fieldWords c'.structs (tys.map (lowerTyE tb.em)) = some fs := by
+        obtain ⟨vss0, hvss0, -, -, -, -, hfields, -⟩ := hspec.variants
+        obtain rfl : vss0 = vss := Option.some.inj (hvss0.symm.trans hvss')
+        exact fieldWords_of_mapM hfields (t := V) (tys := tys.map (lowerTyE tb.em)) (by simp [hV]) hwfs
+      have hch : WChain c'.structs (D.map (·.1.1)) 0 := by rw [hDmap11]; exact fieldWords_chain hfw
+      have hFE' : FEmit c'.structs le ((mkCx tb f f').rn o) (D.map (·.1)) zsF stmtsF := by
+        rw [hDmap1, ← hag.structs']; exact hFE
+      have hrun' : ExecBodyO (HLang c' I) C' env' (stmtsF ++ (gepS le ((mkCx tb f f').rn o) [(0, .int le.tagBits)] z
+          (.int le.tagBits) :: storeS z (.imm le.tagBits V) (.int le.tagBits) :: rest)) st' bo := by
+        rw [hout] at hrun
+        simpa [List.append_assoc] using hrun
+      have hrg' : st'.range (.ptr b₀ o₀) n = some (.at b₀ o₀) := by rw [hS.range]; exact hrg
+      obtain ⟨envN, Qs, hEFN, hagN, hobjN, hffN, hexN, hF2, hnp⟩ :=
+        fields_exec T.hT hspec hg hsL hrg' hobjF D zsF stmtsF hFE' hDok 0 hch env' st' []
+          (fun u hu => by rw [hzs₀]; simp [hu]) (fun y hy => rfl) hEF hff (write_nil_at st' b₀ (o₀ + 32)).symm
+          (by simp) hobjv _ bo hrun'
+      simp only [List.nil_append] at hffN hexN
+      obtain ⟨hffT, hEFT, hexT⟩ := tag_exec hspec hg hsL hrg' hEFN hffN hobjN hexN
+      have hzs : ∀ y ∈ zs₀, f.decls.lookup y = none ∧ ∀ p ∈ (mkCx tb f f').ren, p.2 ≠ y :=
+        fun y hy => ⟨by rw [← hag.decls]; exact (hfr y hy).1, (hfr y hy).2.2⟩
+      have hzmem : z ∈ zs₀ := by rw [hzs₀]; simp
+      have hag' : ∀ y, y ∉ zs₀ → (envN.insert z (.ptr b₀ o₀))[y]? = env'[y]? := fun y hy => by
+        have hne : z ≠ y := fun h => hy (by rw [← h]; exact hzmem)
+        rw [insert_get, if_neg hne]
+        exact hagN y hy
+      have hE₁ := EnvT.winFold (hPre_declUnique hP) T.G.renOk hP hb hs hs₂ (hsd := rfl) (hs₂d := rfl) hn hfold hE
+        hzs hag' (.agg [.int le.tagBits V, .agg vals])
+      have hQ : List.Forall₂ H.MByteP Qs.flatten cf := by
+        rw [hcf, ← hDmap2]
+        exact forall₂_flatten hF2
+      have hfs' := foldedStore_poison_refines hS b₀ o₀ (tag' := (H.Val.int le.tagBits V).cells)
+        (tag := (H.Val.int le.tagBits V).cells) (Q := Qs.flatten) (cf := cf)
+        (pad := H.enumPad (n - 32 - cf.length)) (forall₂_P_self _ (cells_init_self _)) hQ
+        (fun c hc => cells_ne_poison _ c hc) hnp (enumPad_poison _)
+      rw [cells_length (.int le.tagBits V) rfl, ← hcsEq] at hfs'
+      exact .inr (.inr ⟨envN.insert z (.ptr b₀ o₀), env.insert v (.agg [.int le.tagBits V, .agg vals]),
+        st.write (.at b₀ o₀) cs,
+        (st'.write (.at b₀ (o₀ + 32)) Qs.flatten).write (.at b₀ o₀) (H.Val.int le.tagBits V).cells,
+        fun post o' hex => ExecBodyO.step hstep1 hbind1 (ExecBodyO.step hstep2 hbind2 hex), hE₁, hEFT, hfs', hffT,
+        hexT⟩)
+
+/-- The fold window, as the body simulation takes it. -/
+theorem foldSim {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} : FoldSim tb S c' c I f f' C' C := by
+  intro T b k blk s s₂ out rest env' env st' st bo hb hr hs hs₂ hw hnf hE hEF hpi hS hff hrun
+  cases hw with
+  | fold hn hno ho hv ha hg hlv hvt =>
+    exact win_fold T hb hr hs hs₂ hn hno ho hv ha hg hlv hvt hnf hE hEF hpi hff hS hrun
 
 end Fe.Sonatina.Stage3.Place.ObjLower

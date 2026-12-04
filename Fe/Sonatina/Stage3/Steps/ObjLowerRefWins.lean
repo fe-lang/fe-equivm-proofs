@@ -441,7 +441,7 @@ theorem win_enumProj {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv}
     rcases hRR with rfl | ⟨b1, o1, w, rfl, -, -⟩
     · exact hsc
     · rfl
-  obtain ⟨vss, wfs, hleOf, hvss, hV, hwfs, hwmap, -⟩ := variant_spec hv
+  obtain ⟨vss, wfs, hleOf, hvss, hV, hwfs, hwmap, -, -⟩ := variant_spec hv
   obtain ⟨hlemem, hEq⟩ := leOf_mem_spec hleOf
   have hle : le ∈ tb.les := hag.les ▸ hlemem
   have hvss' : enumVariants c.structs E = some vss := hag.structs ▸ hvss
@@ -539,5 +539,53 @@ theorem win_enumProj {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv}
     · intro s' hs' d hd
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hs'
       rcases hs' with rfl | rfl <;> simp only [List.mem_singleton] at hd <;> subst hd <;> simp [hzs]
+
+/-! ## The dispatch lemmas -/
+
+theorem winSim_enumGetTag {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat}
+    {blk : HBlock} {env' env : HEnv} {st' st : H.State} {bo : (HLang c' I).BO} {out rest : List HStmt}
+    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env) (hEF : EnvFit env')
+    (hpi : PointInv f c.structs b k env) (hff : st'.FragFit) (hS : StP st' st)
+    (hrun : ExecBodyO (HLang c' I) C' env' out st' bo) {dsts : List (Nat × Ty)} {E : String} {o : Operand}
+    (hs : blk.body[k]? = some ⟨dsts, .enumGetTag E o⟩)
+    (hw : Win (mkCx tb f f') (mkCx tb f f').FreshP ⟨dsts, .enumGetTag E o⟩ out rest)
+    (hnf : (mkCx tb f f').noFold (HInst.enumGetTag E o).ops = true) :
+    WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k [⟨dsts, .enumGetTag E o⟩] rest env st bo := by
+  cases hw with
+  | enumGetTag hl ho hg hsz hlv => exact win_enumGetTag T hb hr hs ho hl hg hnf hE hEF hpi hff hS hrun
+  | plain hn _ => simp [HInst.isObj] at hn
+
+theorem winSim_enumAssertVariantRef {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat}
+    {blk : HBlock} {env' env : HEnv} {st' st : H.State} {bo : (HLang c' I).BO} {out rest : List HStmt}
+    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env) (hEF : EnvFit env')
+    (hpi : PointInv f c.structs b k env) (hff : st'.FragFit) (hS : StP st' st)
+    (hrun : ExecBodyO (HLang c' I) C' env' out st' bo) {dsts : List (Nat × Ty)} {E : String} {o : Operand}
+    {V : Nat} (hs : blk.body[k]? = some ⟨dsts, .enumAssertVariantRef E o V⟩)
+    (hw : Win (mkCx tb f f') (mkCx tb f f').FreshP ⟨dsts, .enumAssertVariantRef E o V⟩ out rest)
+    (hnf : (mkCx tb f f').noFold (HInst.enumAssertVariantRef E o V).ops = true) :
+    WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k [⟨dsts, .enumAssertVariantRef E o V⟩] rest env st bo := by
+  cases hw with
+  | enumAssertVariantRef hvs hV hl hd hren hch hsz hlv =>
+    exact win_enumAssertVariantRef T hb hr hs hvs hd hren hnf hE hEF hpi hff hS hrun
+  | plain hn _ => simp [HInst.isObj] at hn
+
+theorem winSim_enumProj {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b j : Nat}
+    {blk : HBlock} {env' env : HEnv} {st' st : H.State} {bo : (HLang c' I).BO} {out rest : List HStmt}
+    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b j env' env) (hEF : EnvFit env')
+    (hpi : PointInv f c.structs b j env) (hff : st'.FragFit) (hS : StP st' st)
+    (hrun : ExecBodyO (HLang c' I) C' env' out st' bo) {dsts : List (Nat × Ty)} {E : String} {o : Operand}
+    {V k : Nat} (hs : blk.body[j]? = some ⟨dsts, .enumProj E o V k⟩)
+    (hw : Win (mkCx tb f f') (mkCx tb f f').FreshP ⟨dsts, .enumProj E o V k⟩ out rest)
+    (hnf : (mkCx tb f f').noFold (HInst.enumProj E o V k).ops = true) :
+    WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b j [⟨dsts, .enumProj E o V k⟩] rest env st bo := by
+  cases hw with
+  | enumProj ho hv hk hw hg hsz hlv => exact win_enumProj T hb hr hs ho hv hk hw hg hlv hnf hE hEF hpi hff hS hrun
+  | plain hn _ => simp [HInst.isObj] at hn
 
 end Fe.Sonatina.Stage3.Place.ObjLower
