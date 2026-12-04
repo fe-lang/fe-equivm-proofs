@@ -176,7 +176,7 @@ theorem Inv.entry {fx : Fx} {c' c : H.Ctx} {S st₀ : St} {f : HFunc} (hlin₀ :
     (hfz₀ : ∀ p ∈ fx.refParams, p ∈ st₀.fz) (hfx : fx.f = f) (hfresh : ∀ x, fx.fresh x = !f.ids.contains x)
     (hrefs : fx.refParams = (org0Of f).map (·.1)) (hP : hPre f = true) (hF : Final fx S)
     (horg : ∀ p o, S.org.lookup p = some o → p ∈ fx.refParams →
-      ∃ t, (p, Ty.constRef t) ∈ f.params ∧ o.ty = t ∧ o.root = .param p ∧ o.exp = .ok ⟨none, 0, [(p, 1)]⟩)
+      ∃ t, (p, Ty.constRef t) ∈ f.params ∧ o.ty = t ∧ o.root = .param p ∧ o.exp = .ok ⟨none, 0, [(p, 1)]⟩ ∧ o.pin = none)
     {ρ : InjW} {σ' σ : H.State} (hst : StRelW ρ σ' σ) {vs' vs : List H.Val}
     (hr : ArgsRel c' c ρ (f.params.map (·.2)) vs' vs) {env' env : HEnv}
     (hb' : H.bindVals c'.structs {} (f.params.map fun q => (q.1, paramOut q.2)) vs' = some env')
@@ -251,11 +251,11 @@ theorem Inv.entry {fx : Fx} {c' c : H.Ctx} {S st₀ : St} {f : HFunc} (hlin₀ :
     have hxr : x ∈ fx.refParams := by
       by_contra hxr
       exact hstmt x (Or.inl (by simp [ho])) hxr (List.mem_map.mpr ⟨(x, T), hT, rfl⟩)
-    obtain ⟨t, ht, hty, hroot, hexp⟩ := horg x o ho hxr
+    obtain ⟨t, ht, hty, hroot, hexp, hpin⟩ := horg x o ho hxr
     obtain ⟨v', v₁, h1, h2, g, P, addr, rfl, rfl, hcr⟩ := hget x (.constRef t) ht
     rw [hv] at h2
     cases h2
-    refine ⟨g, P, by rw [hty], ?_, fun l hl => ?_⟩
+    refine ⟨g, P, by rw [hty], ?_, (fun p hp => by rw [hpin] at hp; cases hp), fun l hl => ?_⟩
     · intro g0 h
       rw [hroot] at h
       cases h

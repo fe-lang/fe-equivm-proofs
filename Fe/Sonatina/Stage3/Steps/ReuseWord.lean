@@ -2,6 +2,7 @@ import Fe.Sonatina.Stage3.Place.Globals
 import Fe.Sonatina.Cfg.Tunnel
 import Fe.Sonatina.Cfg.RunFacts
 import Fe.Sonatina.Cfg.EnvFacts
+import Fe.Sonatina.Cfg.DefinedH
 import Fe.Sonatina.H.MemoryFacts
 
 /-!
@@ -20,11 +21,13 @@ each is the input's, or the input's block of statements `pre ++ [mstore a w i256
 (`evm_revert a 32`), where `pre` is the output's block of statements, its terminator `evm_return_word w`
 (`evm_revert_bare_word w`), and
 
-- `pre` defines `a` as the address of a 32-byte block (`winOk`: `p = evm_malloc 32`, then `a = p` or
-  `a = ptr_to_int p`, neither redefined later in `pre`),
+- `a` is a window variable of `fb` (`winVars`): the result of one of its `p = evm_malloc 32` statements, or of one of
+  its `a = ptr_to_int p` casts of such a `p`, wherever in the function (a block that dominates this one, or this one),
+- the window variables are defined only so (`winScan`: no parameter or phi, and no statement but the malloc or the cast),
 - `w` is an immediate of width 256 in range, or a variable the function declares of type `i256` (the store is stuck
   on a value of another type, and H does not check the width of the word a terminal returns, as for `revertWord`),
-- every variable of the function is declared once (`DeclsNodup`).
+- every variable of the function is declared once (`DeclsNodup`), and the function is in SSA form with every use dominated
+  by its definition (`hPre`: the address is bound where the store uses it).
 
 `checkUpdate` is the step, in the shape of `Tunnel.checkUpdate`: the functions a pass lists, each as it was before the
 pass, against the function of its name in the object after it; `checkUpdate_sound` says that the object after the pass,
@@ -34,8 +37,10 @@ separate commit.
 `reuse_funcSimAt`: the output refines the input as a `FuncSimAt` at equality, the input's calls
 answered by the module's own.  The simulation is block by block (`Sim`): equal environments and states, a block that is
 the input's run the same way, a block that is not run to its terminator by the shared statements `pre`, after which
-the input stores the word in its block (it is there, of 32 bytes, however the statements of `pre` ran: runs never
-resize a block, `Cfg/RunFacts.lean`; and the variable holds a value of its type, `Cfg/EnvFacts.lean`) and returns it.
+the input stores the word in its block and returns it.  The block is there, of 32 bytes, because every window variable the
+run binds holds a pointer to a block of the state of 32 bytes (`WinInv`: its definition is the malloc or the cast, which
+leave it so, and runs never resize a block, `Cfg/RunFacts.lean`); the variable is bound by the definedness invariant
+(`Cfg/DefinedH.lean`); and it holds a value of its type, `Cfg/EnvFacts.lean`.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.ReuseWord
@@ -56,22 +61,29 @@ def castOf (s : HStmt) : Option (Nat × Nat) :=
   | [(a, _)], .base (.cast .ptrToInt (.var p) (.int 256)) => some (a, p)
   | _, _ => none
 
-/-- No statement of `ss` defines `x`. -/
-def freeIn (x : Nat) (ss : List HStmt) : Bool := ss.all fun s => s.dsts.all fun d => d.1 != x
+/-- The statements of the function. -/
+def stmtsOf (f : HFunc) : List HStmt := f.blocks.flatMap (·.body)
 
-/-- `a = ptr_to_int p` is in the list, and not defined again after it. -/
-def castOk (a p : Nat) : List HStmt → Bool
-  | [] => false
-  | s :: rest => (castOf s == some (a, p) && freeIn a rest) || castOk a p rest
+/-- The results of the function's `p = evm_malloc 32` statements. -/
+def mallocVars (f : HFunc) : List Nat := (stmtsOf f).filterMap mallocOf
 
-/-- The statements define `a` as the address of a 32-byte block: `p = evm_malloc 32`, which no later statement
-    defines again, and then `a` is `p` or `a = ptr_to_int p`. -/
-def winOk (a : Nat) : List HStmt → Bool
-  | [] => false
-  | s :: rest =>
-    (match mallocOf s with
-      | some p => freeIn p rest && (a == p || castOk a p rest)
-      | none => false) || winOk a rest
+/-- The results `x` of its `x = ptr_to_int p` statements where `p` is one of those. -/
+def castVars (f : HFunc) : List Nat :=
+  (stmtsOf f).filterMap fun s =>
+    (castOf s).bind fun xp => if (mallocVars f).contains xp.2 then some xp.1 else none
+
+/-- The window variables: the addresses of 32-byte blocks that the function's allocations and casts define. -/
+def winVars (f : HFunc) : List Nat := mallocVars f ++ castVars f
+
+/-- The statement defines a window variable only as its `evm_malloc 32`, or as the `ptr_to_int` of one. -/
+def winClean (f : HFunc) (s : HStmt) : Bool :=
+  s.dsts.all fun d => !(winVars f).contains d.1 || mallocOf s == some d.1 ||
+    (castOf s).any fun xp => xp.1 == d.1 && (mallocVars f).contains xp.2
+
+/-- No parameter and no phi defines a window variable, and every statement defines them only as it should. -/
+def winScan (f : HFunc) : Bool :=
+  f.params.all (fun d => !(winVars f).contains d.1) &&
+    f.blocks.all fun b => b.phis.all (fun φ => !(winVars f).contains φ.dst) && b.body.all (winClean f)
 
 /-- The statement `mstore a w i256`. -/
 def storeStmt (a : Nat) (w : Operand) : HStmt := ⟨[], .base (.mstore (.var a) w (.int 256))⟩
@@ -86,9 +98,9 @@ def wordOk (f : HFunc) : Operand → Bool
 def changedOk (fb : HFunc) (b a : HBlock) : Bool :=
   match a.term, b.term with
   | .returnWord w, .base (.evmReturn (.var x) (.imm 256 32)) =>
-    decide (b.body = a.body ++ [storeStmt x w]) && winOk x a.body && wordOk fb w
+    decide (b.body = a.body ++ [storeStmt x w]) && (winVars fb).contains x && wordOk fb w
   | .revertBareWord w, .base (.evmRevert (.var x) (.imm 256 32)) =>
-    decide (b.body = a.body ++ [storeStmt x w]) && winOk x a.body && wordOk fb w
+    decide (b.body = a.body ++ [storeStmt x w]) && (winVars fb).contains x && wordOk fb w
   | _, _ => false
 
 /-- The output's block `a` is the input's block `b`, or the pair's replacement. -/
@@ -98,7 +110,7 @@ def blockOk (fb : HFunc) (b a : HBlock) : Bool :=
 /-- The function `fa` after the pass is the function `fb` before it, but for the blocks `blockOk` accepts. -/
 def checkFunc (fb fa : HFunc) : Bool :=
   fa.name == fb.name && decide (fa.params = fb.params) && decide (fa.rets = fb.rets) &&
-    decide (DeclsNodup fb) && (fa.blocks.head?.map (·.id) == fb.blocks.head?.map (·.id)) &&
+    decide (DeclsNodup fb) && hPre fb && winScan fb && (fa.blocks.head?.map (·.id) == fb.blocks.head?.map (·.id)) &&
     fa.blocks.all fun a => match fb.block? a.id with
       | some b => blockOk fb b a
       | none => false
@@ -159,7 +171,7 @@ theorem foldl_insert_ne {x : Nat} :
     simp [hp]
 
 /-- Binding values to variables other than `x` leaves `x`. -/
-theorem bindVals_free {structs : List (String × List Ty)} {env env' : (HLang c I).Env} {dsts : List (Nat × Ty)}
+theorem bindVals_free {structs : List (String × List Ty)} {env env' : H.HEnv} {dsts : List (Nat × Ty)}
     {vals : List H.Val} {x : Nat} (hb : H.bindVals structs env dsts vals = some env')
     (hx : ∀ d ∈ dsts, d.1 ≠ x) : env'[x]? = env[x]? := by
   unfold H.bindVals at hb
@@ -167,30 +179,6 @@ theorem bindVals_free {structs : List (String × List Ty)} {env env' : (HLang c 
   · cases hb
     exact foldl_insert_ne _ _ fun p hp => hx _ (List.of_mem_zip hp).1
   · cases hb
-
-theorem freeIn_dsts {x : Nat} {s : H.HStmt} {rest : List H.HStmt} (h : freeIn x (s :: rest) = true) :
-    (∀ d ∈ s.dsts, d.1 ≠ x) ∧ freeIn x rest = true := by
-  simp only [freeIn, List.all_cons, Bool.and_eq_true, List.all_eq_true, bne_iff_ne, ne_eq] at h ⊢
-  exact h
-
-/-- A run of statements that define no `x` leaves `x`. -/
-theorem body_frame {C : CallRel (HLang c I)} {x : Nat} {env : (HLang c I).Env} {ss : List H.HStmt} {st : (HLang c I).St}
-    {o : (HLang c I).BO} (h : ExecBodyO (HLang c I) C env ss st o) :
-    freeIn x ss = true → ∀ env' st', o = .cont env' st' → env'[x]? = env[x]? := by
-  induction h with
-  | nil => intro _ env' st' h; cases h; rfl
-  | step hs hb _ ih =>
-    intro hf env' st' h
-    obtain ⟨h1, h2⟩ := freeIn_dsts hf
-    rw [ih h2 env' st' h]
-    exact bindVals_free hb h1
-  | halt hs => intro _ env' st' h; cases h
-  | call hs ha hc hb _ ih =>
-    intro hf env' st' h
-    obtain ⟨h1, h2⟩ := freeIn_dsts hf
-    rw [ih h2 env' st' h]
-    exact bindVals_free hb h1
-  | callHalt hs ha hc => intro _ env' st' h; cases h
 
 /-! ### The window: the block is there, of 32 bytes, and the address names it -/
 
@@ -255,63 +243,171 @@ theorem bindVals_get_self {structs : List (String × List Ty)} {env env₁ : H.H
     simp
   · cases hb
 
-/-- A run of statements in which `p` is `a`'s source: from the pointer `p` holds, `a = ptr_to_int p` binds it. -/
-theorem cast_run {C : CallRel (HLang c I)} {a p k : Nat} :
-    ∀ (l : List H.HStmt) {env env' : (HLang c I).Env} {st st' : (HLang c I).St},
-      castOk a p l = true → freeIn p l = true → env[p]? = some (.ptr k 0) →
-      ExecBodyO (HLang c I) C env l st (.cont env' st') → env'[a]? = some (.ptr k 0)
-  | [], _, _, _, _, hc, _, _, _ => by simp [castOk] at hc
-  | s :: rest, env, env', st, st', hc, hf, hp, hr => by
-    obtain ⟨vs, env₁, st₁, hb, hr', hs⟩ := body_cons_inv hr
-    obtain ⟨hf1, hf2⟩ := freeIn_dsts hf
-    have hp₁ : env₁[p]? = some (.ptr k 0) := by rw [bindVals_free hb hf1]; exact hp
-    simp only [castOk, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hc
-    rcases hc with ⟨hco, hfa⟩ | hc
-    · obtain ⟨t, hd, hi⟩ := castOf_spec hco
-      rcases hs with hs | ⟨g, as, vs', hi', -⟩
-      · obtain ⟨rfl, -⟩ := cast_step hco hp hs
-        rw [hd] at hb
-        rw [body_frame hr' hfa env' st' rfl]
-        exact bindVals_get_self hb
-      · rw [hi] at hi'; cases hi'
-    · exact cast_run rest hc hf2 hp₁ hr'
+theorem dims_idx {st : H.State} {k : Nat} {d : Nat × Nat} (hd : st.dims k = some d) : k < st.blocks.size := by
+  simp only [H.State.dims, Option.map_eq_some_iff] at hd
+  obtain ⟨blk, hblk, -⟩ := hd
+  exact (Array.getElem?_eq_some_iff.mp hblk).1
 
-/-- A run of statements that define `a` as the address of a 32-byte block leaves `a` a pointer to a block of 32
-    bytes (the pointer is `p`'s or its cast: `a = ptr_to_int p`). -/
-theorem win_run {C : CallRel (HLang c I)} (hCe : CallExt C) {a : Nat} :
-    ∀ (l : List H.HStmt) {env env' : (HLang c I).Env} {st st' : (HLang c I).St},
-      winOk a l = true → ExecBodyO (HLang c I) C env l st (.cont env' st') →
-      ∃ k, env'[a]? = some (.ptr k 0) ∧ st'.dims k = some (32, 32)
-  | [], _, _, _, _, hw, _ => by simp [winOk] at hw
-  | s :: rest, env, env', st, st', hw, hr => by
-    obtain ⟨vs, env₁, st₁, hb, hr', hs⟩ := body_cons_inv hr
-    simp only [winOk, Bool.or_eq_true] at hw
-    rcases hw with hw | hw
-    · rcases hm : mallocOf s with _ | p
-      · rw [hm] at hw; cases hw
-      rw [hm] at hw
-      simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hw
-      obtain ⟨hfp, hap⟩ := hw
+/-- Every window variable the environment binds holds a pointer to the start of a block of the state, of 32 bytes. -/
+def WinInv (f : HFunc) (env : H.HEnv) (st : H.State) : Prop :=
+  ∀ y ∈ winVars f, ∀ v, env[y]? = some v → ∃ k, v = .ptr k 0 ∧ st.dims k = some (32, 32)
+
+theorem WinInv.ext {f : HFunc} {env : H.HEnv} {st st' : H.State} (h : WinInv f env st) (hext : st.Ext st') :
+    WinInv f env st' := fun y hy v hv => by
+  obtain ⟨k, rfl, hd⟩ := h y hy v hv
+  exact ⟨k, rfl, (hext.dims k (dims_idx hd)).trans hd⟩
+
+/-- Binding no window variable keeps the invariant. -/
+theorem WinInv.bind {f : HFunc} {structs : List (String × List Ty)} {env env₁ : H.HEnv} {st : H.State}
+    {ds : List (Nat × Ty)} {vs : List H.Val} (h : WinInv f env st) (hd : ∀ d ∈ ds, d.1 ∉ winVars f)
+    (hb : H.bindVals structs env ds vs = some env₁) : WinInv f env₁ st := fun y hy v hv => by
+  rw [bindVals_free hb (fun d hdd hdy => hd d hdd (hdy ▸ hy))] at hv
+  exact h y hy v hv
+
+theorem not_mem_of_contains {l : List Nat} {x : Nat} (h : (!l.contains x) = true) : x ∉ l := by
+  simpa using h
+
+theorem winClean_dst {f : HFunc} {s : HStmt} (h : winClean f s = true) {d : Nat × Ty} (hd : d ∈ s.dsts)
+    (hy : d.1 ∈ winVars f) : mallocOf s = some d.1 ∨ ∃ p ∈ mallocVars f, castOf s = some (d.1, p) := by
+  simp only [winClean, List.all_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+  rcases h d hd with (hn | hm) | hc
+  · exact absurd hy (not_mem_of_contains hn)
+  · exact .inl hm
+  · cases hco : castOf s with
+    | none => rw [hco] at hc; simp [Option.any] at hc
+    | some xp =>
+      rw [hco] at hc
+      simp only [Option.any, Bool.and_eq_true, beq_iff_eq] at hc
+      obtain ⟨a, p⟩ := xp
+      obtain ⟨rfl, hp⟩ := hc
+      exact .inr ⟨p, List.mem_of_elem_eq_true hp, rfl⟩
+
+/-- A `ptr_to_int p` that ran has `p` bound. -/
+theorem cast_bound {env : (HLang c I).Env} {st st₁ : H.State} {s : H.HStmt} {a p : Nat} {vs : List H.Val}
+    (hm : castOf s = some (a, p)) (h : HStep c I env st s (.ok vs st₁)) : ∃ v, env[p]? = some v := by
+  obtain ⟨t, -, hi⟩ := castOf_spec hm
+  cases h with
+  | ok h =>
+    rw [hi] at h
+    rcases hp : env[p]? with _ | v
+    · simp [H.stepInst, H.evalOp, hp] at h
+    · exact ⟨v, rfl⟩
+  | alloca hs => rw [hi] at hs; cases hs
+  | objAlloc hs => rw [hi] at hs; cases hs
+  | malloc hs => rw [hi] at hs; cases hs
+
+/-- A statement that goes on, or a call that returns, keeps the invariant when it defines window variables only as the
+    malloc or the cast. -/
+theorem winInv_stmt {C : CallRel (HLang c I)} (hCe : CallExt C) {f : HFunc} {s : H.HStmt}
+    {env env₁ : (HLang c I).Env} {st st₁ : (HLang c I).St} {vs : List H.Val} (hs : winClean f s = true)
+    (hw : WinInv f env st) (hb : H.bindVals c.structs env s.dsts vs = some env₁)
+    (hstep : HStep c I env st s (.ok vs st₁) ∨
+      ∃ g as vs', s.inst = .base (.call g as) ∧ C g vs' st (.ret vs st₁)) : WinInv f env₁ st₁ := by
+  have hext : st.Ext st₁ := hstep.elim HStep.ext fun ⟨_, _, _, _, hc⟩ => hCe _ _ _ _ _ hc
+  by_cases hdef : ∃ d ∈ s.dsts, d.1 ∈ winVars f
+  · obtain ⟨d, hd, hy⟩ := hdef
+    rcases winClean_dst hs hd hy with hm | ⟨p, hpm, hcast⟩
+    · -- the malloc
       obtain ⟨t, hdst, hi⟩ := mallocOf_spec hm
-      rcases hs with hs | ⟨g, as, vs', hi', -⟩
-      · obtain ⟨rfl, hd⟩ := malloc_step hm hs
+      rcases hstep with hstep | ⟨g, as, vs', hi', -⟩
+      · obtain ⟨rfl, hdims⟩ := malloc_step hm hstep
         rw [hdst] at hb
-        have hp : env₁[p]? = some (.ptr st.blocks.size 0) := bindVals_get_self hb
-        have hp' : env'[p]? = some (.ptr st.blocks.size 0) := by
-          rw [body_frame hr' hfp env' st' rfl]; exact hp
-        have hext := ExecBodyO.ext hCe hr' env' st' rfl
-        have hlt : st.blocks.size < st₁.blocks.size := by
-          have := hd
-          simp only [H.State.dims, Option.map_eq_some_iff] at this
-          obtain ⟨blk, hblk, -⟩ := this
-          exact (Array.getElem?_eq_some_iff.mp hblk).1
-        have hd' : st'.dims st.blocks.size = some (32, 32) := (hext.2 _ hlt).trans hd
-        rcases hap with hap | hap
-        · subst hap
-          exact ⟨_, hp', hd'⟩
-        · exact ⟨_, cast_run rest hap hfp hp hr', hd'⟩
+        intro y hy' v hv
+        by_cases hyd : y = d.1
+        · subst hyd
+          rw [bindVals_get_self hb] at hv
+          cases hv
+          exact ⟨_, rfl, hdims⟩
+        · rw [bindVals_free hb (by
+            intro d' hd' hdy
+            simp only [List.mem_singleton] at hd'
+            subst hd'
+            exact hyd hdy.symm)] at hv
+          exact (hw.ext hext) y hy' v hv
       · rw [hi] at hi'; cases hi'
-    · exact win_run hCe rest hw hr'
+    · -- the cast
+      obtain ⟨t, hdst, hi⟩ := castOf_spec hcast
+      rcases hstep with hstep | ⟨g, as, vs', hi', -⟩
+      · obtain ⟨vp, hvp⟩ := cast_bound hcast hstep
+        obtain ⟨k, rfl, hdk⟩ := hw p (List.mem_append_left _ hpm) vp hvp
+        obtain ⟨rfl, rfl⟩ := cast_step hcast hvp hstep
+        rw [hdst] at hb
+        intro y hy' v hv
+        by_cases hyd : y = d.1
+        · subst hyd
+          rw [bindVals_get_self hb] at hv
+          cases hv
+          exact ⟨k, rfl, hdk⟩
+        · rw [bindVals_free hb (by
+            intro d' hd' hdy
+            simp only [List.mem_singleton] at hd'
+            subst hd'
+            exact hyd hdy.symm)] at hv
+          exact hw y hy' v hv
+      · rw [hi] at hi'; cases hi'
+  · exact (hw.bind (fun d hd hy => hdef ⟨d, hd, hy⟩) hb).ext hext
+
+/-- A run of statements that define window variables only as they should keeps the invariant. -/
+theorem winInv_body {C : CallRel (HLang c I)} (hCe : CallExt C) {f : HFunc} {env : (HLang c I).Env}
+    {l : List H.HStmt} {st : (HLang c I).St} {o : (HLang c I).BO} (h : ExecBodyO (HLang c I) C env l st o) :
+    (∀ s ∈ l, winClean f s = true) → WinInv f env st → ∀ env' st', o = .cont env' st' → WinInv f env' st' := by
+  induction h with
+  | nil => intro _ hw env' st' h; cases h; exact hw
+  | step hs hb _ ih =>
+    intro hl hw env' st' h
+    exact ih (fun s' hs' => hl s' (List.mem_cons_of_mem _ hs'))
+      (winInv_stmt hCe (hl _ (List.mem_cons_self ..)) hw hb (.inl hs)) env' st' h
+  | halt hs => intro _ _ env' st' h; cases h
+  | call hs ha hc hb _ ih =>
+    intro hl hw env' st' h
+    exact ih (fun s' hs' => hl s' (List.mem_cons_of_mem _ hs'))
+      (winInv_stmt hCe (hl _ (List.mem_cons_self ..)) hw hb (.inr ⟨_, _, _, hSyn_call.mp hs, hc⟩)) env' st' h
+  | callHalt hs ha hc => intro _ _ env' st' h; cases h
+
+/-- What `winScan` says of a block. -/
+theorem winScan_block {f : HFunc} (h : winScan f = true) {b : HBlock} (hb : b ∈ f.blocks) :
+    (∀ φ ∈ b.phis, φ.dst ∉ winVars f) ∧ ∀ s ∈ b.body, winClean f s = true := by
+  simp only [winScan, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at h
+  obtain ⟨-, h⟩ := h
+  obtain ⟨hp, hs⟩ := h b hb
+  exact ⟨fun φ hφ => by simpa using hp φ hφ, hs⟩
+
+theorem winScan_params {f : HFunc} (h : winScan f = true) : ∀ d ∈ f.params, d.1 ∉ winVars f := by
+  simp only [winScan, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at h
+  exact fun d hd => by simpa using h.1 d hd
+
+/-- Entering a block of the function keeps the invariant. -/
+theorem winInv_enter {f : HFunc} {b : HBlock} (hb : ∀ φ ∈ b.phis, φ.dst ∉ winVars f)
+    {env env₁ : (HLang c I).Env} {prev : Option Nat} {st : H.State} (hw : WinInv f env st)
+    (he : (HLang c I).enter env prev b = some env₁) : WinInv f env₁ st := by
+  unfold Lang.enter at he
+  obtain ⟨vals, -, hbv⟩ := Option.bind_eq_some_iff.mp he
+  refine hw.bind (fun d hd => ?_) hbv
+  obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hd
+  exact hb φ hφ
+
+/-- The parameters bound at a call: no window variable is bound. -/
+theorem winInv_entry {f : HFunc} (hp : ∀ d ∈ f.params, d.1 ∉ winVars f) {args : List H.Val}
+    {env : (HLang c I).Env} {st : H.State}
+    (he : (HLang c I).bindV {} (hSyn.params f) args = some env) : WinInv f env st :=
+  WinInv.bind (fun y _ v hv => by simp at hv) hp he
+
+/-- A block of the function that goes on keeps the invariant. -/
+theorem winInv_oneBlock {C : CallRel (HLang c I)} (hCe : CallExt C) {f : HFunc} (hscan : winScan f = true)
+    {s : (HLang c I).BState} {n : Next (HLang c I)} (h : OneBlock (HLang c I) C f s n)
+    (hw : WinInv f s.1 s.2.2.2) : ∀ t, n = .next t → WinInv f t.1 t.2.2.2 := by
+  cases h with
+  | goto hb he hbody ht =>
+    intro t h
+    cases h
+    have hbm : _ ∈ f.blocks := List.mem_of_find?_eq_some hb
+    obtain ⟨hph, hcl⟩ := winScan_block hscan hbm
+    have := winInv_body hCe hbody hcl (winInv_enter hph hw he) _ _ rfl
+    rw [(hTRes_goto ht).2]
+    exact this
+  | ret hb he hbody ht => intro t h; cases h
+  | halt hb he hbody ht => intro t h; cases h
+  | bodyHalt hb he hbody => intro t h; cases h
 
 /-! ### Storing the word and returning it -/
 
@@ -381,7 +477,7 @@ theorem revert_step {env : H.HEnv} {st : H.State} {a k : Nat} {v : H.Val}
 
 /-- What `changedOk` accepts. -/
 theorem changedOk_spec {fb : HFunc} {b a : HBlock} (h : changedOk fb b a = true) :
-    ∃ x w, b.body = a.body ++ [storeStmt x w] ∧ winOk x a.body = true ∧ wordOk fb w = true ∧
+    ∃ x w, b.body = a.body ++ [storeStmt x w] ∧ (winVars fb).contains x = true ∧ wordOk fb w = true ∧
       ((a.term = .returnWord w ∧ b.term = .base (.evmReturn (.var x) (.imm 256 32))) ∨
        (a.term = .revertBareWord w ∧ b.term = .base (.evmRevert (.var x) (.imm 256 32)))) := by
   unfold changedOk at h
@@ -472,11 +568,11 @@ theorem reuse_sim {fb fa : HFunc} (hc : checkFunc fb fa = true) {C' C : CallRel 
     {o' : (HLang c I).FO} (h : ExecFuncO (HLang c I) C' fa args st o') :
     ∃ o, ExecFuncO (HLang c I) C fb args st o ∧ ((∃ x, o = .halt x ∧ (HLang c I).Excuse x) ∨ o' = o) := by
   simp only [checkFunc, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true] at hc
-  obtain ⟨⟨⟨⟨⟨hname, hparams⟩, hrets⟩, hnd⟩, hentry⟩, hblocks⟩ := hc
+  obtain ⟨⟨⟨⟨⟨⟨⟨hname, hparams⟩, hrets⟩, hnd⟩, hP⟩, hscan⟩, hentry⟩, hblocks⟩ := hc
   let Q : (HLang c I).BState → (HLang c I).BState → Prop := fun s' s =>
-    s' = s ∧ EnvFits c.structs fb s.1
+    s' = s ∧ EnvFits c.structs fb s.1 ∧ DefinedH.BlockInv fb c.structs s.1 s.2.1 s.2.2.1 ∧ WinInv fb s.1 s.2.2.2
   have sim : Sim (HLang c I) C' C fa fb Q Eq := by
-    intro s' s n' ⟨hs, hfit⟩ h₁
+    intro s' s n' ⟨hs, hfit, hbi, hwin⟩ h₁
     subst hs
     obtain ⟨e, p, b, st₁⟩ := s'
     obtain ⟨ob, e₁', hob, he₁', hrest⟩ := h₁.parts
@@ -515,16 +611,17 @@ theorem reuse_sim {fb fa : HFunc} (hc : checkFunc fb fa = true) {C' C : CallRel 
             have h4' : s' = s₂ := h4
             simp only at h1 h2
             subst h1 h2 h3' h4'
-            exact ⟨_, ⟨rfl, EnvFits.oneBlock hnd h₂ hfit _ rfl⟩, fun o ho => .next h₂ ho⟩
+            exact ⟨_, ⟨rfl, EnvFits.oneBlock hnd h₂ hfit _ rfl, DefinedH.oneBlock_inv hP hbi h₂,
+              winInv_oneBlock hCe hscan h₂ hwin _ rfl⟩, fun o ho => .next h₂ ho⟩
           | done o => exact hn.elim
         | done o₁ =>
           cases n with
           | next t => exact hn.elim
           | done o => exact ⟨o, .done h₂, Rel.eqWith_fres hn⟩
     · -- the block ends in a word terminal where the input stores the word and returns (reverts) it
-      obtain ⟨x, w, hbody, hwin, hword, hterm⟩ := changedOk_spec hch
+      obtain ⟨x, w, hbody, hwin', hword, hterm⟩ := changedOk_spec hch
       have he₁ : (HLang c I).enter e p bb = some e₁' := by
-        rw [enter_congr (c := c) (I := I) hphis]; exact he₁'
+        rw [enter_congr hphis]; exact he₁'
       have hfit₁ := EnvFits.enter hnd hbm hfit he₁
       have hbb' : hSyn.block? fb b = some bb := hbb
       have hbodyb : hSyn.body bb = hSyn.body ob ++ [storeStmt x w] := hbody
@@ -553,7 +650,17 @@ theorem reuse_sim {fb fa : HFunc} (hc : checkFunc fb fa = true) {C' C : CallRel 
           have hfit₂ := EnvFits.execBodyO hnd hbm hbo
             (fun s hs => by rw [show bb.body = ob.body ++ [storeStmt x w] from hbody]; exact List.mem_append_left _ hs)
             hfit₁ _ _ rfl
-          obtain ⟨k, ha, hd⟩ := win_run hCe ob.body hwin hbo
+          have hclean : ∀ s ∈ ob.body, winClean fb s = true := fun s hs =>
+            (winScan_block hscan hbm).2 s (by
+              rw [show bb.body = ob.body ++ [storeStmt x w] from hbody]; exact List.mem_append_left _ hs)
+          have hw₂ := winInv_body hCe hbo hclean (winInv_enter (winScan_block hscan hbm).1 hwin he₁) _ _ rfl
+          have hpi := DefinedH.prefix_inv hP hbb hbody hbo (DefinedH.point_zero hP hbi hbb he₁)
+          have hst : bb.body[ob.body.length]? = some (storeStmt x w) := by rw [hbody]; simp
+          obtain ⟨vx, hvx, -⟩ := DefinedH.stmt_uses hP hbb hbi.reach hst hpi (.var x)
+            (by simp [storeStmt, H.HInst.args, H.HInst.skel, Inst.args])
+          obtain ⟨k, hk, hd⟩ := hw₂ x (List.mem_of_elem_eq_true hwin') vx hvx
+          subst hk
+          have ha : e₂'[x]? = some (.ptr k 0) := hvx
           rcases hterm with ⟨hot, hbt⟩ | ⟨hot, hbt⟩
           · have ht'' : (HLang c I).term e₂' st₂' (.returnWord w) r' := by
               rw [← hot]; exact ht'
@@ -597,7 +704,13 @@ theorem reuse_sim {fb fa : HFunc} (hc : checkFunc fb fa = true) {C' C : CallRel 
   have hp : (HLang c I).bindV {} (hSyn.params fb) args = some env' := by
     show H.bindVals c.structs {} fb.params args = some env'
     rw [← hparams]; exact hp'
-  obtain ⟨o, ho, hor⟩ := sim.run hr' (env', none, hSyn.bid e₀', st) ⟨rfl, EnvFits.entry hnd hp⟩
+  have hp₀ : H.bindVals c.structs {} fb.params args = some env' := hp
+  have hbi₀ : DefinedH.BlockInv fb c.structs env' none (hSyn.bid e₀') := by
+    have := DefinedH.entry_inv hP hh hp₀
+    rw [show hSyn.bid e₀' = e₀.id from hid]
+    exact this
+  obtain ⟨o, ho, hor⟩ := sim.run hr' (env', none, hSyn.bid e₀', st)
+    ⟨rfl, EnvFits.entry hnd hp, hbi₀, winInv_entry (winScan_params hscan) hp⟩
   refine ⟨o, ⟨e₀, env', hh, hp, ?_⟩, hor⟩
   have : hSyn.bid e₀' = hSyn.bid e₀ := hid
   rw [← this]; exact ho
@@ -674,8 +787,8 @@ def whyBlock (fb : HFunc) (a : HBlock) : Option String :=
       | .revertBareWord w, .base (.evmRevert (.var x) (.imm 256 32)) =>
         if !decide (b.body = a.body ++ [storeStmt x w]) then
           some s!"block{a.id}: the input's statements are not the output's and the store of the word"
-        else if !winOk x a.body then
-          some s!"block{a.id}: the store's address is not a 32-byte evm_malloc of the block (or its ptr_to_int)"
+        else if !(winVars fb).contains x then
+          some s!"block{a.id}: the store's address is not the result of an evm_malloc 32 of the function (or of its ptr_to_int)"
         else if !wordOk fb w then
           some s!"block{a.id}: the word is neither an i256 variable nor an immediate of width 256 in range"
         else none
@@ -687,6 +800,8 @@ def whyFunc (fb fa : HFunc) : Option String :=
   else if !decide (fa.params = fb.params) then some "the parameters differ"
   else if !decide (fa.rets = fb.rets) then some "the return types differ"
   else if !decide (DeclsNodup fb) then some "a variable is declared twice"
+  else if !hPre fb then some "the input fails hPre (SSA with dominance)"
+  else if !winScan fb then some "an evm_malloc 32 or its ptr_to_int is defined by a parameter, a phi or another statement"
   else if fa.blocks.head?.map (·.id) != fb.blocks.head?.map (·.id) then some "the entry blocks differ"
   else fa.blocks.findSome? (whyBlock fb)
 

@@ -236,6 +236,151 @@ func private %f(v5.i256) -> i256 {
 -- the copy reads the word of the parameter, not of the index
 #guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] domPre (replaceOnce domPost "mul v0 32.i256" "mul v5 32.i256")
 
+/-- The reference made in `block1` and read in `block2`, which `block1` dominates: the address is computed where the reference was. -/
+def crossPre : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v0.i256 = add v5 1.i256;
+        v1.constref<[i256; 3]> = const.ref $g;
+        jump block1;
+    block1:
+        v2.constref<i256> = const.index v1 v0;
+        jump block2;
+    block2:
+        v3.i256 = const.load v2;
+        return v3;
+}
+"
+
+def crossPost : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v0.i256 = add v5 1.i256;
+        jump block1;
+    block1:
+        v10.i256 = sym_addr $__sonatina_const_words_g_0;
+        v11.i256 = mul v0 32.i256;
+        v12.i256 = add v10 v11;
+        jump block2;
+    block2:
+        v13.*i256 = alloca i256;
+        evm_code_copy v13 v12 32.i256;
+        v14.i256 = mload v13 i256;
+        return v14;
+}
+"
+
+#guard accepts true g3 [10, 20, 30] crossPre crossPost
+-- the address of the reference is the one the output computed for another index
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] crossPre (replaceOnce crossPost "mul v0 32.i256" "mul v5 32.i256")
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] crossPre (replaceOnce crossPost "mul v0 32.i256" "mul v0 33.i256")
+-- a read of the copy's address that is no address the output computed
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] crossPre (replaceOnce crossPost "evm_code_copy v13 v12" "evm_code_copy v13 v5")
+
+/-- The address computed where the reference is read (`block2`), the reference made in `block1`. -/
+def crossPost2 : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v0.i256 = add v5 1.i256;
+        jump block1;
+    block1:
+        jump block2;
+    block2:
+        v10.i256 = sym_addr $__sonatina_const_words_g_0;
+        v11.i256 = mul v0 32.i256;
+        v12.i256 = add v10 v11;
+        v13.*i256 = alloca i256;
+        evm_code_copy v13 v12 32.i256;
+        v14.i256 = mload v13 i256;
+        return v14;
+}
+"
+
+#guard accepts true g3 [10, 20, 30] crossPre crossPost2
+
+/-- The reference's block does not dominate the block that reads it (`block2` is also entered from `block3`): the input is not in strict
+    SSA form, which the checker refuses before it looks at a window. -/
+def nonDomPre : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v0.i256 = add v5 1.i256;
+        v1.constref<[i256; 3]> = const.ref $g;
+        v4.i1 = lt v5 3.i256;
+        br v4 block1 block3;
+    block1:
+        v2.constref<i256> = const.index v1 v0;
+        jump block2;
+    block3:
+        jump block2;
+    block2:
+        v3.i256 = const.load v2;
+        return v3;
+}
+"
+
+def nonDomPost : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v0.i256 = add v5 1.i256;
+        v4.i1 = lt v5 3.i256;
+        br v4 block1 block3;
+    block1:
+        v10.i256 = sym_addr $__sonatina_const_words_g_0;
+        v11.i256 = mul v0 32.i256;
+        v12.i256 = add v10 v11;
+        jump block2;
+    block3:
+        jump block2;
+    block2:
+        v13.*i256 = alloca i256;
+        evm_code_copy v13 v12 32.i256;
+        v14.i256 = mload v13 i256;
+        return v14;
+}
+"
+
+#guard rejects true "the input is not in strict SSA form" g3 [10, 20, 30] nonDomPre nonDomPost
+
+/-- The index is defined again on a path that does not pass the reference's block (`block3` defines `v0` too): not SSA either. -/
+def redefPre : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v0.i256 = add v5 1.i256;
+        v1.constref<[i256; 3]> = const.ref $g;
+        v4.i1 = lt v5 3.i256;
+        br v4 block1 block3;
+    block1:
+        v2.constref<i256> = const.index v1 v0;
+        v3.i256 = const.load v2;
+        return v3;
+    block3:
+        v0.i256 = add v5 2.i256;
+        return v0;
+}
+"
+
+def redefPost : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v0.i256 = add v5 1.i256;
+        v4.i1 = lt v5 3.i256;
+        br v4 block1 block3;
+    block1:
+        v10.i256 = sym_addr $__sonatina_const_words_g_0;
+        v11.i256 = mul v0 32.i256;
+        v12.i256 = add v10 v11;
+        v13.*i256 = alloca i256;
+        evm_code_copy v13 v12 32.i256;
+        v14.i256 = mload v13 i256;
+        return v14;
+    block3:
+        v0.i256 = add v5 2.i256;
+        return v0;
+}
+"
+
+#guard rejects true "the input is not in strict SSA form" g3 [10, 20, 30] redefPre redefPost
+
 /-- The same with the index defined in the block of the reference: the walk does not know that the definition reaches. -/
 def sameBlockPre : String := "
 func private %f(v5.i256) -> i256 {
@@ -302,10 +447,86 @@ def loadOf : String := "        v5.i256 = const.load v3;\n"
 
 -- the read in the block of the reference is accepted
 #guard accepts true g3 [10, 20, 30] (loopPre loadOf "") (loopPost (loopWindow "v2") "")
--- the read in another block is refused (the index may be another one by then: no reaching-definition condition), whatever the output has
-#guard rejects true "const.load: a reference with a dynamic index made in another block (no reaching-definition condition)"
-  g3 [10, 20, 30] (loopPre "" loadOf) (loopPost "" (loopWindow "v2"))
+-- the read in the next block, which the reference's block dominates, is accepted too: the header's phi is not rebound before it
+#guard accepts true g3 [10, 20, 30] (loopPre "" loadOf) (loopPost "" (loopWindow "v2"))
+-- the loop's initial index is another address
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] (loopPre "" loadOf) (loopPost "" (loopWindow "v0"))
 
+/-- The reference made in the loop header with an index from before the loop, read in the body and after the loop; the address is computed
+    where the reference is made. -/
+def hdrPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.constref<[i256; 3]> = const.ref $g;
+        v9.i256 = add v0 1.i256;
+        jump block1;
+    block1:
+        v2.i256 = phi (v0 block0) (v7 block3);
+        v3.constref<i256> = const.index v1 v9;
+        v6.i1 = lt v2 3.i256;
+        br v6 block2 block4;
+    block2:
+        v5.i256 = const.load v3;
+        jump block3;
+    block3:
+        v7.i256 = add v2 1.i256;
+        jump block1;
+    block4:
+        v8.i256 = const.load v3;
+        return v8;
+}
+"
+
+def hdrPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v9.i256 = add v0 1.i256;
+        jump block1;
+    block1:
+        v2.i256 = phi (v0 block0) (v7 block3);
+        v10.i256 = sym_addr $__sonatina_const_words_g_0;
+        v11.i256 = mul v9 32.i256;
+        v12.i256 = add v10 v11;
+        v6.i1 = lt v2 3.i256;
+        br v6 block2 block4;
+    block2:
+        v13.*i256 = alloca i256;
+        evm_code_copy v13 v12 32.i256;
+        v14.i256 = mload v13 i256;
+        jump block3;
+    block3:
+        v7.i256 = add v2 1.i256;
+        jump block1;
+    block4:
+        v15.*i256 = alloca i256;
+        evm_code_copy v15 v12 32.i256;
+        v16.i256 = mload v15 i256;
+        return v16;
+}
+"
+
+#guard accepts true g3 [10, 20, 30] hdrPre hdrPost
+-- the address computed where the reference is made reads another index (the parameter, or the loop's phi, which the header defines)
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] hdrPre (replaceOnce hdrPost "mul v9 32.i256" "mul v0 32.i256")
+#guard rejects true "a statement differs" g3 [10, 20, 30] hdrPre (replaceOnce hdrPost "mul v9 32.i256" "mul v2 32.i256")
+-- the read after the loop copies from the address of another reference
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] hdrPre (replaceOnce hdrPost "evm_code_copy v15 v12" "evm_code_copy v15 v10")
+
+/-- The edges the check walks: a block starting with a reference the end of its predecessor lacks is refused; a hand-made table. -/
+def edgeBlocks : List (HBlock × HBlock) :=
+  match parseMod g3 domPre with
+  | .ok m => (m.funcs.head!.blocks.map fun b => (b, b))
+  | .error e => panic! e
+
+def edgeEnd (locIn loc : List Nat) : End := ⟨[], locIn, [], loc⟩
+
+-- every start is among the ends
+#guard match checkEdges (fun _ => true) [(0, edgeEnd [] [7]), (1, edgeEnd [7] [])] edgeBlocks with | .ok () => true | .error _ => false
+-- block1 starts with a reference its predecessor does not end with
+#guard match checkEdges (fun _ => true) [(0, edgeEnd [] []), (1, edgeEnd [7] [])] edgeBlocks with
+  | .error e => (e.splitOn "lacks").length > 1 | .ok () => false
+-- an unreachable predecessor is not asked
+#guard match checkEdges (fun b => b != 0) [(0, edgeEnd [] []), (1, edgeEnd [7] [])] edgeBlocks with | .ok () => true | .error _ => false
 
 /-! ## An index that holds a pointer, run under two oracles
 
@@ -403,6 +624,105 @@ def word128 : String := s!"return {List.replicate 31 0 ++ [29]}"
 #guard (ptrRuns H.Tests.same ptrDecls ptrWs "func garbage" ptrPost).isNone
 #guard (ptrRuns H.Tests.same ptrDecls ptrWs ptrPre "func garbage").isNone
 #guard !refinesUnder H.Tests.same ptrDecls ptrWs "func garbage" "func garbage"
+
+/-! ## The affine lookup (`S2`): `mul i k; add c _` instead of a read of the code
+
+The table `[c, c + k, c + 2k, …]` is the global's whole array and the pass computes `c + k * i`.  The input is `ub` for `i` past the end, so
+the output may compute anything there; the window needs no blob (the blob of the global may be there or not). -/
+
+def affDecls : List String := ["global private const [i256; 3] $a = [4, 8, 12];"]
+
+def affPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.constref<[i256; 3]> = const.ref $a;
+        v2.constref<i256> = const.index v1 v0;
+        v3.i256 = const.load v2;
+        return v3;
+}
+"
+
+def affPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v10.i256 = mul v0 4.i256;
+        v11.i256 = add 4.i256 v10;
+        return v11;
+}
+"
+
+#guard accepts true affDecls [4, 8, 12] affPre affPost
+#guard accepts false affDecls [4, 8, 12] affPre affPost
+-- a window of the pass that has not changed the function's other statements is the only thing matched: each condition
+#guard rejects true "unmatched scalar const.load" affDecls [4, 8, 12] affPre (replaceOnce affPost "mul v0 4.i256" "mul v0 5.i256")
+#guard rejects true "unmatched scalar const.load" affDecls [4, 8, 12] affPre (replaceOnce affPost "add 4.i256" "add 5.i256")
+#guard rejects true "unmatched scalar const.load" affDecls [4, 8, 12] affPre (replaceOnce affPost "mul v0 4.i256" "mul v0 4.i128")
+-- the index of another variable
+#guard rejects true "unmatched scalar const.load" affDecls [4, 8, 12] (replaceOnce affPre "func private %f(v0.i256)" "func private %f(v0.i256, v9.i256)")
+  (replaceOnce affPost "func private %f(v0.i256)" "func private %f(v0.i256, v9.i256)" |> (replaceOnce · "mul v0 4.i256" "mul v9 4.i256"))
+-- the table is no progression of that step
+#guard rejects true "unmatched scalar const.load" ["global private const [i256; 3] $a = [4, 8, 13];"] [4, 8, 13] affPre affPost
+#guard rejects true "unmatched scalar const.load" ["global private const [i256; 3] $a = [4, 9, 12];"] [4, 9, 12] affPre affPost
+-- the stride 1 without a `mul`: an index that holds a pointer would make a pointer of `add`, so it is not matched
+#guard rejects true "unmatched scalar const.load" ["global private const [i256; 3] $a = [4, 5, 6];"] [4, 5, 6] affPre
+  (replaceOnce (replaceOnce affPost "mul v0 4.i256" "mul v0 1.i256") "add 4.i256 v10" "add 4.i256 v0")
+-- with a `mul` it is the window of any stride, 1 and 0 included, and a table of one word whatever the stride
+#guard accepts true ["global private const [i256; 3] $a = [4, 5, 6];"] [4, 5, 6] affPre (replaceOnce affPost "mul v0 4.i256" "mul v0 1.i256")
+#guard accepts true ["global private const [i256; 3] $a = [4, 4, 4];"] [4, 4, 4] affPre (replaceOnce affPost "mul v0 4.i256" "mul v0 0.i256")
+#guard accepts true ["global private const [i256; 1] $a = [4];"] [4]
+  (replaceOnce affPre "[i256; 3]" "[i256; 1]") (replaceOnce affPost "mul v0 4.i256" "mul v0 99.i256")
+-- the table of one word at a step the progression of two words does not have
+#guard rejects true "unmatched scalar const.load" ["global private const [i256; 1] $a = [5];"] [5] (replaceOnce affPre "[i256; 3]" "[i256; 1]") affPost
+-- a progression that reaches 2^255 is a leaf of a negative number (the word `2^255` is `-2^255`): it does not match the numbers (the
+-- window is then read as a copy from the code, and the pair has no blob)
+#guard rejects true "no blob holds the words of $a"
+  ["global private const [i256; 2] $a = [57896044618658097711785492504343953926634992332820282019728792003956564819967, -57896044618658097711785492504343953926634992332820282019728792003956564819968];"]
+  [1, 2] (replaceOnce affPre "[i256; 3]" "[i256; 2]")
+  (replaceOnce (replaceOnce affPost "mul v0 4.i256" "mul v0 1.i256") "add 4.i256" "add 57896044618658097711785492504343953926634992332820282019728792003956564819967.i256")
+-- the largest leaf that fits is a window
+#guard accepts true
+  ["global private const [i256; 2] $a = [57896044618658097711785492504343953926634992332820282019728792003956564819966, 57896044618658097711785492504343953926634992332820282019728792003956564819967];"]
+  [1, 2] (replaceOnce affPre "[i256; 3]" "[i256; 2]")
+  (replaceOnce (replaceOnce affPost "mul v0 4.i256" "mul v0 1.i256") "add 4.i256" "add 57896044618658097711785492504343953926634992332820282019728792003956564819966.i256")
+
+/-- A table of 200 words `5 + 3 i`, read at the word of a pointer under two oracles: `same` puts every block at `0x80` (in range: both return
+    `5 + 3 * 128`), `apart` puts them at huge words (out of range: the input is `ub`).  `mul` of a pointer takes its address word. -/
+def affPtrDecls : List String :=
+  [s!"global private const [i256; 200] $a = [{", ".intercalate ((List.range 200).map fun i => toString (5 + 3 * i))}];"]
+
+def affPtrPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.constref<[i256; 200]> = const.ref $a;
+        v2.constref<i256> = const.index v1 v0;
+        v3.i256 = const.load v2;
+        return v3;
+}
+" ++ ptrMain
+
+def affPtrPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v10.i256 = mul v0 3.i256;
+        v11.i256 = add 5.i256 v10;
+        return v11;
+}
+" ++ ptrMain
+
+def affWord : String := s!"return {List.replicate 30 0 ++ [1, 133]}"
+
+#guard accepts true affPtrDecls [1] affPtrPre affPtrPost
+#guard ptrRuns H.Tests.same affPtrDecls [1] affPtrPre affPtrPost == some (affWord, affWord)
+#guard (ptrRuns H.Tests.apart affPtrDecls [1] affPtrPre affPtrPost).map (·.1) == some "ub"
+#guard refinesUnder H.Tests.same affPtrDecls [1] affPtrPre affPtrPost && refinesUnder H.Tests.apart affPtrDecls [1] affPtrPre affPtrPost
+-- an index past the end of the table: the pointer's word `0x80` is past the three words of `$a`, the input is `ub` and the output computes
+-- `4 + 4 * 128`, which refines it (the checker accepts the pair whatever the index holds)
+#guard accepts true affDecls [4, 8, 12] (affPre ++ ptrMain) (affPost ++ ptrMain)
+#guard (ptrRuns H.Tests.same affDecls [4, 8, 12] (affPre ++ ptrMain) (affPost ++ ptrMain)).map (·.1) == some "ub"
+#guard refinesUnder H.Tests.same affDecls [4, 8, 12] (affPre ++ ptrMain) (affPost ++ ptrMain)
+-- another stride is told apart under `same`, and refused by the checker
+#guard !refinesUnder H.Tests.same affPtrDecls [1] affPtrPre (replaceOnce affPtrPost "mul v0 3.i256" "mul v0 4.i256")
+#guard rejects true "no blob holds the words of $a" affPtrDecls [1] affPtrPre (replaceOnce affPtrPost "mul v0 3.i256" "mul v0 4.i256")
 
 /-! ## An aggregate stored: zero fill (`A1a`) and bulk copy (`A1b`) -/
 
@@ -516,6 +836,158 @@ func private %f() -> i256 {
 #guard rejects false "an agg.make differs from the constant" cDecls [7, 9] vPre (replaceOnce vPost "7.i256 9.i256" "7.i256 8.i256")
 #guard rejects false "the output lacks an agg.make of the constant" cDecls [7, 9] vPre
   (replaceOnce vPost "v10.@S = agg.make @S 7.i256 9.i256;" "v10.i256 = add 7.i256 9.i256;")
+
+/-! ## An aggregate stored leaf by leaf (`item 2`): `obj.proj`/`obj.index` of an immediate, then `obj.store iN leaf imm`
+
+The pass writes a small constant aggregate as the stores of its leaves, one for each, depth first: no blob, no copy.  The checker
+matches the statements against the initializer, so any leaf stored twice, in another order, at another offset, with another value, into
+another object, or left out, is refused.  The runs read a field back under the section's `main`. -/
+
+def lSMain (field : String) : String := s!"
+func private %main() \{
+    block0:
+        v0.objref<@S> = obj.alloc @S;
+        call %f v0 v0;
+        v1.objref<i256> = obj.proj v0 {field}.i256;
+        v2.i256 = obj.load v1;
+        evm_return_word v2;
+}
+"
+
+def lPre (g : String) : String := s!"
+func private %f(v0.objref<@S>, v9.objref<@S>) \{
+    block0:
+        v1.constref<@S> = const.ref {g};
+        v2.@S = const.load v1;
+        obj.store v0 v2;
+        return;
+}
+"
+
+def lPost : String := "
+func private %f(v0.objref<@S>, v9.objref<@S>) {
+    block0:
+        v10.objref<i256> = obj.proj v0 0.i64;
+        obj.store v10 7.i256;
+        v11.objref<i256> = obj.proj v0 1.i64;
+        obj.store v11 9.i256;
+        return;
+}
+"
+
+def lWord (n : Nat) : String := s!"return {List.replicate 31 0 ++ [n]}"
+
+#guard accepts false cDecls [7, 9] (lPre "$g2" ++ lSMain "1") (lPost ++ lSMain "1")
+-- run: the second field is 9 in both
+#guard ptrRuns H.Tests.same cDecls [7, 9] (lPre "$g2" ++ lSMain "1") (lPost ++ lSMain "1") == some (lWord 9, lWord 9)
+#guard ptrRuns H.Tests.same cDecls [7, 9] (lPre "$g2" ++ lSMain "0") (lPost ++ lSMain "0") == some (lWord 7, lWord 7)
+-- another value, in the leaf written to the field read: the checker refuses it and the runs tell it apart
+#guard rejects false "a leaf store that is not the constant's" cDecls [7, 9] (lPre "$g2") (replaceOnce lPost "9.i256" "8.i256")
+#guard !refinesUnder H.Tests.same cDecls [7, 9] (lPre "$g2" ++ lSMain "1") (replaceOnce lPost "9.i256" "8.i256" ++ lSMain "1")
+-- the fields in the other order
+#guard rejects false "an obj.proj of the leaf write differs" cDecls [7, 9] (lPre "$g2")
+  (replaceOnce (replaceOnce lPost "v10.objref<i256> = obj.proj v0 0.i64" "v10.objref<i256> = obj.proj v0 1.i64")
+    "v11.objref<i256> = obj.proj v0 1.i64" "v11.objref<i256> = obj.proj v0 0.i64")
+-- a field written twice, the other one left out
+#guard rejects false "an obj.proj of the leaf write differs" cDecls [7, 9] (lPre "$g2")
+  (replaceOnce lPost "v11.objref<i256> = obj.proj v0 1.i64" "v11.objref<i256> = obj.proj v0 0.i64")
+-- a leaf left out
+#guard rejects false "the leaf write lacks an obj.proj" cDecls [7, 9] (lPre "$g2")
+  (replaceOnce lPost "        v11.objref<i256> = obj.proj v0 1.i64;\n        obj.store v11 9.i256;\n" "")
+-- a leaf stored twice
+#guard rejects false "the output has statements no window explains" cDecls [7, 9] (lPre "$g2")
+  (replaceOnce lPost "return;" "obj.store v11 9.i256;\n        return;")
+-- a field of another object
+#guard rejects false "an obj.proj of the leaf write differs" cDecls [7, 9] (lPre "$g2")
+  (replaceOnce lPost "obj.proj v0 1.i64" "obj.proj v9 1.i64")
+-- a result that is an id of the input
+#guard rejects false "an obj.proj of the leaf write differs" cDecls [7, 9] (lPre "$g2")
+  (replaceOnce (replaceOnce lPost "v11.objref<i256> = obj.proj v0 1.i64" "v2.objref<i256> = obj.proj v0 1.i64") "obj.store v11 9" "obj.store v2 9")
+-- the store of another object than the field
+#guard rejects false "a leaf store that is not the constant's" cDecls [7, 9] (lPre "$g2")
+  (replaceOnce lPost "obj.store v11 9.i256" "obj.store v10 9.i256")
+-- the wrong global: another constant
+#guard rejects false "a leaf store that is not the constant's" (aTypes ++ ["global private const @S $g3 = {7, 10};"]) [7, 10] (lPre "$g3") lPost
+
+-- zeros are stored too
+def zeroDecls : List String := aTypes ++ ["global private const @S $g4 = {0, 5};"]
+#guard accepts false zeroDecls [0, 5] (lPre "$g4") (replaceOnce (replaceOnce lPost "obj.store v10 7.i256" "obj.store v10 0.i256") "9.i256" "5.i256")
+#guard rejects false "a leaf store that is not the constant's" zeroDecls [0, 5] (lPre "$g4") (replaceOnce lPost "9.i256" "5.i256")
+
+/-! ### A nested aggregate: an array of structs -/
+
+def nDecls : List String := aTypes ++ ["global private const [@S; 2] $ga2 = [{7, 9}, {1, 2}];"]
+
+def nPre : String := "
+func private %f(v0.objref<[@S; 2]>) {
+    block0:
+        v1.constref<[@S; 2]> = const.ref $ga2;
+        v2.[@S; 2] = const.load v1;
+        obj.store v0 v2;
+        return;
+}
+"
+
+def nPost : String := "
+func private %f(v0.objref<[@S; 2]>) {
+    block0:
+        v10.objref<@S> = obj.index v0 0.i64;
+        v11.objref<i256> = obj.proj v10 0.i64;
+        obj.store v11 7.i256;
+        v12.objref<i256> = obj.proj v10 1.i64;
+        obj.store v12 9.i256;
+        v13.objref<@S> = obj.index v0 1.i64;
+        v14.objref<i256> = obj.proj v13 0.i64;
+        obj.store v14 1.i256;
+        v15.objref<i256> = obj.proj v13 1.i64;
+        obj.store v15 2.i256;
+        return;
+}
+"
+
+#guard accepts false nDecls [7, 9, 1, 2] nPre nPost
+-- an element's leaf of another value, an element in the wrong place, an element left out
+#guard rejects false "a leaf store that is not the constant's" nDecls [7, 9, 1, 2] nPre (replaceOnce nPost "obj.store v15 2.i256" "obj.store v15 3.i256")
+#guard rejects false "an obj.index of the leaf write differs" nDecls [7, 9, 1, 2] nPre (replaceOnce nPost "obj.index v0 1.i64" "obj.index v0 0.i64")
+#guard rejects false "the leaf write lacks an obj.index" nDecls [7, 9, 1, 2] nPre
+  (replaceOnce nPost "        v13.objref<@S> = obj.index v0 1.i64;\n        v14.objref<i256> = obj.proj v13 0.i64;\n        obj.store v14 1.i256;\n        v15.objref<i256> = obj.proj v13 1.i64;\n        obj.store v15 2.i256;\n" "")
+-- an inner field of the outer object
+#guard rejects false "an obj.proj of the leaf write differs" nDecls [7, 9, 1, 2] nPre (replaceOnce nPost "obj.proj v13 1.i64" "obj.proj v10 1.i64")
+
+/-! ### The base of a leaf write is an id the walk took or an id of the input
+
+`Operand.settled` (a checker condition): the proofs need the base of a leaf write to be no id that a later part of the walk takes.  A renamed
+load's operand is always one the walk took (it is claimed with the rename), so no whole function reaches the refusal: these drive `stepStore`
+on hand-made states.  The destination `v0` is an id of the input; `v50` is fresh, as an id of the output alone. -/
+
+def settledFx : Fx :=
+  let m := readMod cDecls (lPre "$g2")
+  { cx := ⟨m.structs, m.globals, [], [], fun _ => none, false⟩, f := m.funcs.head!, fresh := fun x => 10 ≤ x, decls := [],
+    refParams := [] }
+
+def settledRun (st : St) (dst : Operand) (base : Nat) : Option String :=
+  let m := readMod cDecls s!"
+func private %f(v{base}.objref<@S>) \{
+    block0:
+        v10.objref<i256> = obj.proj v{base} 0.i64;
+        obj.store v10 7.i256;
+        v11.objref<i256> = obj.proj v{base} 1.i64;
+        obj.store v11 9.i256;
+        return;
+}
+"
+  let m0 := readMod cDecls (lPre "$g2")
+  let o := mkOrigin settledFx.cx {} (.global m0.globals.head!.name) (.struct m0.structs.head!.1) [] 0 []
+  match stepStore settledFx st (.struct m0.structs.head!.1) dst (.struct m0.structs.head!.1) o m.funcs.head!.blocks.head!.body with
+  | .ok _ => none
+  | .error e => some e
+
+-- an id of the input
+#guard settledRun {} (.var 0) 0 == none
+-- the renaming of a load, an id the walk took
+#guard settledRun { sub := [(0, .var 50)], owned := [(50, 50)] } (.var 0) 50 == none
+-- the renaming of a load by an id the walk has not taken
+#guard settledRun { sub := [(0, .var 50)] } (.var 0) 50 == some "a leaf-by-leaf write at an id the walk has not taken"
 
 /-! ## The section: globals, symbols, functions the pass left alone -/
 
