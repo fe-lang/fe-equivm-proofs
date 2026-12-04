@@ -319,14 +319,109 @@ func private %main(v0.i256, v1.i256) -> i256 {
 #guard rejects "split" nestPre (nestPost.replace "v33.i256 = phi (v1 block1) (v0 block2)" "v33.i256 = phi (v0 block1) (v0 block2)")
 #guard rejects "split" nestPre (nestPost.replace "agg.make @p v30 v31" "agg.make @p v31 v30")
 
-/-! ## No rebuilt make: the reason names where the output may be unread -/
+/-! ## Scalarized: no make is left over the field phis (`aggregate_scalarize`) -/
+
+def scalPost : String := "        v10.i256 = phi (v0 block1) (v1 block2);
+        v11.i256 = phi (v1 block1) (v0 block2);
+        v8.i256 = add v10 v11;
+        return v8;
+"
+
+#guard accepts (diamond preJoin) (diamond scalPost)
+-- a wrong operand, the fields swapped in the uses, a use of the old phi left
+#guard rejects "not split" (diamond preJoin) (diamond (scalPost.replace "phi (v0 block1)" "phi (v1 block1)"))
+#guard rejects "removed statement" (diamond preJoin) (diamond (scalPost.replace "v8.i256 = add v10 v11" "v8.i256 = sub v11 v10"))
+#guard rejects "no aggregate phi lost" (diamond preJoin)
+  (diamond (scalPost.replace "v8.i256 = add v10 v11;" "v13.i256 = extract_value v5 0.i256;\n        v8.i256 = add v13 v11;"))
+-- an old phi that stays: nothing to scalarize
+#guard rejects "no aggregate phi lost" (diamond preJoin) (diamond preJoin)
+
+def scalLoopPost : String := "
+func private %main(v0.i256, v1.i256) -> i256 {
+    block0:
+        v3.@p = agg.make @p v0 v1;
+        jump block1;
+    block1:
+        v20.i256 = phi (v0 block0) (v10 block2);
+        v21.i256 = phi (v1 block0) (v21 block2);
+        v8.i1 = lt v20 10.i256;
+        br v8 block2 block3;
+    block2:
+        v10.i256 = add v20 1.i256;
+        v9.@p = agg.make @p v10 v21;
+        jump block1;
+    block3:
+        return v21;
+}
+"
+
+#guard accepts loopPre scalLoopPost
+#guard rejects "not split" loopPre (scalLoopPost.replace "v20.i256 = phi (v0 block0) (v10 block2)" "v20.i256 = phi (v0 block0) (v21 block2)")
+
+/-! ## Two aggregate phis of a block, scalarized in order -/
+
+def twoPre : String := "
+func private %main(v0.i256, v1.i256) -> i256 {
+    block0:
+        v2.i1 = eq v0 0.i256;
+        br v2 block1 block2;
+    block1:
+        v3.@p = agg.make @p v0 v1;
+        v13.@p = agg.make @p v1 v1;
+        jump block3;
+    block2:
+        v4.@p = agg.make @p v1 v0;
+        v14.@p = agg.make @p v0 v0;
+        jump block3;
+    block3:
+        v5.@p = phi (v3 block1) (v4 block2);
+        v15.@p = phi (v13 block1) (v14 block2);
+        v6.i256 = extract_value v5 0.i256;
+        v16.i256 = extract_value v15 1.i256;
+        v8.i256 = add v6 v16;
+        return v8;
+}
+"
+
+def twoPost : String := "
+func private %main(v0.i256, v1.i256) -> i256 {
+    block0:
+        v2.i1 = eq v0 0.i256;
+        br v2 block1 block2;
+    block1:
+        v3.@p = agg.make @p v0 v1;
+        v13.@p = agg.make @p v1 v1;
+        jump block3;
+    block2:
+        v4.@p = agg.make @p v1 v0;
+        v14.@p = agg.make @p v0 v0;
+        jump block3;
+    block3:
+        v30.i256 = phi (v0 block1) (v1 block2);
+        v31.i256 = phi (v1 block1) (v0 block2);
+        v32.i256 = phi (v1 block1) (v0 block2);
+        v33.i256 = phi (v1 block1) (v0 block2);
+        v8.i256 = add v30 v33;
+        return v8;
+}
+"
+
+#guard accepts twoPre twoPost
+-- the second aggregate's fields exchanged
+#guard rejects "not split" twoPre (twoPost.replace "v33.i256 = phi (v1 block1) (v0 block2)" "v33.i256 = phi (v0 block1) (v0 block2)")
+-- the use takes a field of the wrong aggregate
+#guard rejects "removed statement" twoPre (twoPost.replace "add v30 v33" "add v30 v31")
+
+/-! ## No make and no fields: the reason names where the output may be unread -/
 
 def whyB (pre post : String) : Option String :=
   let (s, g, f) := readMod types pre
   whyBoth s g f (readFn types post).2
 
-#guard (whyB (diamond preJoin) ((diamond postJoin).replace "        v12.@p = agg.make @p v10 v11;\n" "")).any
-  (has · "no make over field phis replaces it")
+-- one new phi for an aggregate of two fields: nothing to take as its fields
+#guard (whyB (diamond preJoin) (diamond ((scalPost).replace "        v11.i256 = phi (v1 block1) (v0 block2);\n" ""
+    |>.replace "add v10 v11" "add v10 v10"))).any (has · "no make over field phis")
+#guard (whyB (diamond preJoin) (diamond scalPost)).isNone
 #guard (whyB (diamond preJoin) (diamond postJoin)).isNone
 
 end Fe.Sonatina.Stage3.Place.AggSplit.Tests
