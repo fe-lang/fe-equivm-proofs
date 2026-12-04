@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.AdceNorm
+import Fe.Sonatina.Stage3.Steps.AggAlias
 import Fe.Sonatina.Stage3.Steps.KbAlias
 import Fe.Sonatina.Stage3.Steps.Merge
 import Fe.Sonatina.Stage3.Steps.Prune
@@ -375,6 +376,10 @@ def adceAs (kind : String) : SubCheck :=
 def kbAliasAs (kind : String) : SubCheck :=
   .ofUpdate kind KbAlias.checkUpdate KbAlias.checkUpdate_sound (whyBoth KbAlias.whyFunc)
 
+/-- A step kind checked by `AggAlias.checkUpdate` (`aggregate_combine`: an `extract_value` of an `agg.make` is the field). -/
+def aggAliasAs (kind : String) : SubCheck :=
+  .ofUpdate kind AggAlias.checkUpdate AggAlias.checkUpdate_sound (whyBoth AggAlias.whyFunc)
+
 /-- A step kind checked by `Tunnel.checkUpdate`. -/
 def tunnelAs (kind : String) : SubCheck :=
   .ofUpdate kind Tunnel.checkUpdate Tunnel.checkUpdate_sound Tunnel.whyUpdate
@@ -405,6 +410,7 @@ existing checker covers are those the census of `scripts/GroupCensus.lean` found
 |---|---|---|
 | `adce` | `AdceNorm` | the `sccp` passes |
 | `aggregate_scalarize` | `AdceNorm` | `aggregate_scalarize` |
+| `aggregate_combine` | `AggAlias` (an `extract_value` of an `agg.make`, or of a field that is one, is the field operand) | `aggregate_combine` |
 | `known_bits_simplify` | `KbAlias` (the identities `or x 0`, `xor x 0`) | the two `known_bits_simplify` |
 | `cfg_cleanup` | `Merge`, or `TrivPhi` (trivial phis) | every `cfg_cleanup` pass, and the step of `sccp` and `licm` |
 | `mem_adce`, `mem_cfg_cleanup` | `AdceNorm`, `Merge` | `dead_alloca_trees` |
@@ -438,7 +444,7 @@ def constrefPasses : List PassCheck :=
 /-- The passes of the aggregate cleanup, places 19 to 39. -/
 def aggregatePasses : List PassCheck :=
   [cfgCleanupPass,
-    .empty "aggregate_combine",
+    .ofSubs "aggregate_combine" [aggAliasAs "aggregate_combine"],
     .ofSubs "aggregate_scalarize" [adceAs "aggregate_scalarize"],
     cfgCleanupPass,
     .empty "scalar_canonicalize",
