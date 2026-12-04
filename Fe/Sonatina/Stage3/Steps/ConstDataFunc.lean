@@ -14,24 +14,46 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cf
 
 /-! ## The conventions -/
 
-/-- The convention of the callee `g`, by the parameter types the input declares it with. -/
+/-- The convention of the callee `g`, by the parameter types the input declares it with: its `constref` parameters get addresses,
+    a function without gets related values. -/
 def kOf (c' c : H.Ctx) (I : ExecutionEnv) (cp : String → Option (List Ty)) (g : String) : Conv (Rel2.injW c' c I) :=
   match cp g with
   | some ps =>
-    { pre := fun ρ cl => ArgsRel c' c ρ ps cl.args' cl.args ∧ StRelW ρ cl.st' cl.st
-      rv := fun _ ρ₁ _ r => List.Forall₂ (ValRel ρ₁.inj) r.vals' r.vals }
+    if ps.any hasRef then
+      { pre := fun ρ cl => ArgsRel c' c ρ ps cl.args' cl.args ∧ StRelW ρ cl.st' cl.st
+        rv := fun _ ρ₁ _ r => List.Forall₂ (ValRel ρ₁.inj) r.vals' r.vals }
+    else Conv.id _
   | none => Conv.id _
 
-theorem ArgsRel.unit {c' c : H.Ctx} {ρ : InjW} :
-    ∀ {n : Nat} {vs' vs : List H.Val}, ArgsRel c' c ρ (List.replicate n Ty.unit) vs' vs → List.Forall₂ (ValRel ρ.inj) vs' vs
-  | 0, [], [], _ => .nil
-  | 0, [], _ :: _, h => by simp [ArgsRel] at h
-  | 0, _ :: _, _, h => by simp [ArgsRel] at h
-  | n + 1, [], _, h => by simp [List.replicate_succ, ArgsRel] at h
-  | n + 1, _ :: _, [], h => by simp [List.replicate_succ, ArgsRel] at h
-  | n + 1, v' :: vs', v :: vs, h => by
-    simp only [List.replicate_succ, ArgsRel] at h
-    exact .cons (ArgRel.valRel h.1 fun t ht => by cases ht) (ArgsRel.unit h.2)
+theorem ArgsRel.forall₂ {c' c : H.Ctx} {ρ : InjW} :
+    ∀ {ps : List Ty} {vs' vs : List H.Val}, ArgsRel c' c ρ ps vs' vs → ps.any hasRef = false →
+      List.Forall₂ (ValRel ρ.inj) vs' vs
+  | [], [], [], _, _ => .nil
+  | [], [], _ :: _, h, _ => by simp [ArgsRel] at h
+  | [], _ :: _, _, h, _ => by simp [ArgsRel] at h
+  | _ :: _, [], _, h, _ => by simp [ArgsRel] at h
+  | _ :: _, _ :: _, [], h, _ => by simp [ArgsRel] at h
+  | T :: ps, v' :: vs', v :: vs, h, hr => by
+    simp only [List.any_cons, Bool.or_eq_false_iff] at hr
+    simp only [ArgsRel] at h
+    refine .cons (ArgRel.valRel h.1 fun t ht => ?_) (ArgsRel.forall₂ h.2 hr.2)
+    subst ht
+    simp [hasRef] at hr
+
+theorem ArgsRel.of_forall₂ {c' c : H.Ctx} {ρ : InjW} :
+    ∀ {ps : List Ty} {vs' vs : List H.Val}, List.Forall₂ (ValRel ρ.inj) vs' vs → ps.any hasRef = false →
+      vs'.length = ps.length → ArgsRel c' c ρ ps vs' vs
+  | [], [], [], _, _, _ => trivial
+  | [], _ :: _, _, _, _, h => by simp at h
+  | _ :: _, [], _, _, _, h => by simp at h
+  | T :: ps, v' :: vs', v :: vs, .cons hv hrest, hr, hl => by
+    simp only [List.any_cons, Bool.or_eq_false_iff] at hr
+    simp only [List.length_cons, Nat.add_right_cancel_iff] at hl
+    refine ⟨ArgRel_of_ne (fun t ht => ?_) hv, ArgsRel.of_forall₂ hrest hr.2 hl⟩
+    subst ht
+    simp [hasRef] at hr
+  | [], [], _ :: _, h, _, _ => by cases h
+  | _ :: _, _ :: _, [], h, _, _ => by cases h
 
 theorem callOk_of_table {fx : Fx} {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)}
     (hC : CallLeConv (kOf c' c I fx.cx.calleeParams) C' C) : CallOk fx c' c I C' C where
@@ -39,18 +61,55 @@ theorem callOk_of_table {fx : Fx} {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRe
     refine ⟨kOf c' c I fx.cx.calleeParams g, hC g, fun ρ cl h1 h2 => ?_, fun ρ ρ₁ cl r h => ?_⟩
     · unfold kOf
       rw [hps]
-      exact ⟨h1, h2⟩
+      by_cases hr : ps.any hasRef = true
+      · simp only [hr, if_true]
+        exact ⟨h1, h2⟩
+      · simp only [hr, if_false]
+        exact ⟨h1.forall₂ (by simpa using hr), h2⟩
     · unfold kOf at h
       rw [hps] at h
-      exact h
+      by_cases hr : ps.any hasRef = true
+      · simp only [hr, if_true] at h
+        exact h
+      · simp only [hr, if_false] at h
+        exact h
   other g hn := by
     refine ⟨kOf c' c I fx.cx.calleeParams g, hC g, fun n ρ cl h1 h2 => ?_, fun ρ ρ₁ cl r h => ?_⟩
     · unfold kOf
       rw [hn]
-      exact ⟨h1.unit, h2⟩
+      refine ⟨h1.forall₂ ?_, h2⟩
+      simp [hasRef]
     · unfold kOf at h
       rw [hn] at h
       exact h
+
+theorem kOf_rv {c' c : H.Ctx} {I : ExecutionEnv} {cp : String → Option (List Ty)} {g : String} {ρ ρ₁ : InjW}
+    {cl : Call (HLang c' I) (HLang c I)} {r : Ret (HLang c' I) (HLang c I)} :
+    (kOf c' c I cp g).rv ρ ρ₁ cl r ↔ List.Forall₂ (ValRel ρ₁.inj) r.vals' r.vals := by
+  unfold kOf
+  split
+  · split <;> exact Iff.rfl
+  · exact Iff.rfl
+
+theorem kOf_pre {c' c : H.Ctx} {I : ExecutionEnv} {cp : String → Option (List Ty)} {g : String} {ps : List Ty}
+    (hps : cp g = some ps) {ρ : InjW} {cl : Call (HLang c' I) (HLang c I)} (h : (kOf c' c I cp g).pre ρ cl)
+    (hl : cl.args'.length = ps.length) : ArgsRel c' c ρ ps cl.args' cl.args ∧ StRelW ρ cl.st' cl.st := by
+  unfold kOf at h
+  rw [hps] at h
+  by_cases hr : ps.any hasRef = true
+  · simp only [hr, if_true] at h
+    exact h
+  · simp only [hr, if_false] at h
+    exact ⟨ArgsRel.of_forall₂ h.1 (by simpa using hr) hl, h.2⟩
+
+theorem bindVals_len {structs : List (String × List Ty)} {e e₁ : HEnv} {ds : List (Nat × Ty)} {vs : List H.Val}
+    (h : H.bindVals structs e ds vs = some e₁) : ds.length = vs.length := by
+  unfold H.bindVals at h
+  split at h
+  · next hc =>
+    simp only [Bool.and_eq_true, beq_iff_eq] at hc
+    exact hc.1
+  · cases h
 
 /-! ## The blocks of the two functions -/
 
@@ -108,16 +167,11 @@ theorem funcSim_changed {g : String} (FF : FuncFacts fx S f f') (hps : fx.cx.cal
     (hfit : fx.cx.allowZeroFill = true → I.code.size < 2 ^ 256) (hsym : ∀ n, n ∉ fx.cx.blobs → S'.ctx.symbol n = c.symbol n)
     (C : CallRel (HLang c I)) : FuncSimConv (kOf S'.ctx c I fx.cx.calleeParams) g C f' f := by
   intro C' hC ρ₀ cl o' hpre ⟨e', env', he', hp', hr'⟩
-  have hK : kOf S'.ctx c I fx.cx.calleeParams g =
-      { pre := fun ρ cl => ArgsRel S'.ctx c ρ (f.params.map (·.2)) cl.args' cl.args ∧ StRelW ρ cl.st' cl.st
-        rv := fun _ ρ₁ _ r => List.Forall₂ (ValRel ρ₁.inj) r.vals' r.vals } := by
-    unfold kOf
-    rw [hps]
-  have hpre' := hpre
-  rw [hK] at hpre'
-  obtain ⟨hargs, hst⟩ := hpre'
   have hp'' : H.bindVals S'.ctx.structs {} (f.params.map fun q => (q.1, paramOut q.2)) cl.args' = some env' := by
     rw [← FF.params]; exact hp'
+  obtain ⟨hargs, hst⟩ := kOf_pre hps hpre (by
+    have := bindVals_len hp''
+    simpa using this.symm)
   obtain ⟨env, hb⟩ := bind_entry hsg.structs hargs hp''
   have he'' : f'.blocks.head? = some e' := he'
   obtain ⟨e₀, he₀, he₀id⟩ : ∃ e₀, f.blocks.head? = some e₀ ∧ e₀.id = e'.id := by
@@ -165,13 +219,11 @@ theorem funcSim_changed {g : String} (FF : FuncFacts fx S f f') (hps : fx.cx.cal
           obtain ⟨ρ', vs, σ₃, hle, hone, hv, hst₃⟩ := hout
           refine ⟨.ret vs σ₃, .done hone, ?_⟩
           show (kOf S'.ctx c I fx.cx.calleeParams g).post ρ₀ cl (.ret vs' σ'₃) (.ret vs σ₃)
-          rw [hK]
-          exact ⟨ρ', InjW.le_trans hle₀ hle, hst₃, hv⟩
+          exact ⟨ρ', InjW.le_trans hle₀ hle, hst₃, kOf_rv.mpr hv⟩
         | halt x =>
           refine ⟨.halt x, .done hout, ?_⟩
           show (kOf S'.ctx c I fx.cx.calleeParams g).post ρ₀ cl (.halt x) (.halt x)
-          rw [hK]
-          rfl
+          exact rfl
   obtain ⟨o, ho, hres⟩ := sim.run hr' (env, none, e₀.id, cl.st)
     ⟨ρ₀, InjW.le_refl ρ₀, rfl, he₀id.symm, hinv, hbi⟩
   exact ⟨o, ⟨e₀, env, he₀, hb, ho⟩, hres⟩
