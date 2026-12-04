@@ -24,6 +24,16 @@ namespace Fe.Sonatina.Stage3.Place.ScalarCanon.Tests
 
 open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.AdceH.Tests
 
+/-- The text reads as a module with a function.  (`readMod` and `H.Tests.obj` give the default, empty function when a text does not
+    parse, which would make a refusal or an equality of outcomes hold for nothing: every helper below asks for this first.) -/
+def reads (types : List String) (text : String) : Bool :=
+  match H.Parse.parseModule (hdr types ++ text) with
+  | .ok m => !m.funcs.isEmpty
+  | .error _ => false
+
+#guard !reads [] "func nonsense"
+#guard !reads [] "func private %main(v0.i256) -> i256 {\n    block0:\n        v1.i256 = add v0 99999999999999999999999999999999999999999999999999999999999999999999999999999999.i256;\n        return v1;\n}\n"
+
 def why (pre post : String) : Option String :=
   let (s, g, f) := readMod [] pre
   whyFunc s g f (readFn [] post).2
@@ -34,12 +44,13 @@ def agree (pre post : String) : Bool :=
 
 def accepts (pre post : String) : Bool :=
   let (s, g, f) := readMod [] pre
-  (checkFunc s g f (readFn [] post).2 && agree pre post) ||
+  (reads [] pre && reads [] post && checkFunc s g f (readFn [] post).2 && agree pre post) ||
     dbgTrace s!"rejected: {repr (why pre post)}" fun _ => false
 
 def refuses (pre post : String) : Bool :=
   let (s, g, f) := readMod [] pre
-  (!checkFunc s g f (readFn [] post).2 && agree pre post) || dbgTrace "accepted" fun _ => false
+  (reads [] pre && reads [] post && !checkFunc s g f (readFn [] post).2 && agree pre post) ||
+    dbgTrace "accepted, or a text does not parse" fun _ => false
 
 /-! ## `and (shr k x) 255` -/
 
@@ -164,16 +175,24 @@ def outcomes (xdef : String) (pair single : String) : List String :=
   [runs H.Tests.apart (xdef ++ pair ++ retw "v2"), runs H.Tests.apart (xdef ++ single ++ retw "v2"),
     runs H.Tests.same (xdef ++ pair ++ retw "v2"), runs H.Tests.same (xdef ++ single ++ retw "v2")]
 
-/-- The two programs have the same outcome under both oracles. -/
+/-- The two programs have the same outcome under both oracles, and run: a program that does not parse has the outcome
+    `stuck no function main` (`H.Tests.obj` reads it as the empty module), which is a failure here and never equal to anything. -/
 def agrees (xdef : String) (pair single : String) : Bool :=
   match outcomes xdef pair single with
-  | [o1, o2, o3, o4] => norm o1 == norm o2 && norm o3 == norm o4
+  | [o1, o2, o3, o4] =>
+    !([o1, o2, o3, o4].any fun o => o.startsWith "stuck no function") && norm o1 == norm o2 && norm o3 == norm o4
   | _ => false
 
 def same (xdef : String) (pair single : String) : Bool :=
   agrees xdef pair single || dbgTrace s!"{outcomes xdef pair single}" fun _ => false
 
-def word (n : Nat) : String := s!"        v0.i256 = add 0.i256 {n}.i256;\n"
+-- an `i256` immediate of the text syntax is a signed integer: a word of `2 ^ 255` or more is written negative
+def word (n : Nat) : String :=
+  if n < 2 ^ 255 then s!"        v0.i256 = add 0.i256 {n}.i256;\n"
+  else s!"        v0.i256 = add 0.i256 -{2 ^ 256 - n}.i256;\n"
+
+#guard (runs H.Tests.apart (word (2 ^ 256 - 1) ++ retw "v0")) == s!"return {List.replicate 32 255}"
+#guard (runs H.Tests.apart (word (2 ^ 255) ++ retw "v0")) == s!"return {128 :: List.replicate 31 0}"
 
 def states : List Nat :=
   [0, 1, 255, 256, 2 ^ 128, 2 ^ 255 - 1, 2 ^ 255, 2 ^ 256 - 1,
@@ -243,5 +262,90 @@ def sextAny (b : Nat) : String := s!"        v2.i256 = evm_signextend {b}.i256 v
 #guard !states.all fun x => agrees (word x) (mulOne 1) (shlOne 2)
 -- `sar` and `shl` by different amounts are no sign extension
 #guard !states.all fun x => agrees (word x) ("        v1.i256 = shl 192.i256 v0;\n        v2.i256 = sar 200.i256 v1;\n") (sextAny 7)
+
+/-! ## `sar b (sar a x)` and `shr b (shr a x)` -/
+
+def preSar (a b : Nat) : String := s!"
+func private %main(v0.i256) -> i256 \{
+    block0:
+        v1.i256 = sar {a}.i256 v0;
+        v2.i256 = sar {b}.i256 v1;
+        v3.i256 = add v2 v2;
+        return v3;
+}
+"
+
+def postSar (c : Nat) : String := s!"
+func private %main(v0.i256) -> i256 \{
+    block0:
+        v2.i256 = sar {c}.i256 v0;
+        v3.i256 = add v2 v2;
+        return v3;
+}
+"
+
+-- the amounts add and saturate at 255
+#guard accepts (preSar 192 63) (postSar 255)
+#guard accepts (preSar 192 62) (postSar 254)
+#guard accepts (preSar 0 0) (postSar 0)
+#guard accepts (preSar 100 100) (postSar 200)
+#guard accepts (preSar 200 100) (postSar 255)
+#guard accepts (preSar 255 255) (postSar 255)
+#guard accepts (preSar 0 255) (postSar 255)
+-- the wrong sum, an unsaturated sum, an amount of 256 or more
+#guard refuses (preSar 192 62) (postSar 255)
+#guard refuses (preSar 200 100) (postSar 300)
+#guard refuses (preSar 256 1) (postSar 255)
+#guard refuses (preSar 1 256) (postSar 255)
+
+def preShr (a b : Nat) : String := s!"
+func private %main(v0.i256) -> i256 \{
+    block0:
+        v1.i256 = shr {a}.i256 v0;
+        v2.i256 = shr {b}.i256 v1;
+        v3.i256 = add v2 v2;
+        return v3;
+}
+"
+
+#guard accepts (preShr 192 32) (postSar 224 |>.replace "sar" "shr")
+#guard accepts (preShr 0 0) (postSar 0 |>.replace "sar" "shr")
+#guard accepts (preShr 128 127) (postSar 255 |>.replace "sar" "shr")
+-- a sum of 256 or more is 0, as `shr 256` is, and is not rewritten
+#guard refuses (preShr 128 128) (postSar 256 |>.replace "sar" "shr")
+#guard refuses (preShr 200 100) (postSar 300 |>.replace "sar" "shr")
+-- the temporary also used elsewhere stays (place 35)
+#guard accepts ((preShr 192 32).replace "v3.i256 = add v2 v2;" "v3.i256 = add v2 v1;")
+  ((postSar 224 |>.replace "sar" "shr").replace "v2.i256 = shr 224.i256 v0;" "v1.i256 = shr 192.i256 v0;\n        v2.i256 = shr 224.i256 v0;"
+    |>.replace "v3.i256 = add v2 v2;" "v3.i256 = add v2 v1;")
+
+def sarPair (a b : Nat) : String :=
+  s!"        v1.i256 = sar {a}.i256 v0;\n        v2.i256 = sar {b}.i256 v1;\n"
+
+def sarOne (c : Nat) : String := s!"        v2.i256 = sar {c}.i256 v0;\n"
+
+def shrPair (a b : Nat) : String :=
+  s!"        v1.i256 = shr {a}.i256 v0;\n        v2.i256 = shr {b}.i256 v1;\n"
+
+def shrOne (c : Nat) : String := s!"        v2.i256 = shr {c}.i256 v0;\n"
+
+-- the words are below `2 ^ 256`: an `i256` immediate is, and so is every value a run binds at a declared type (`EnvFits`)
+#guard [(0, 0), (0, 255), (255, 0), (1, 254), (192, 63), (100, 100), (200, 100), (255, 255)].all fun p =>
+  states.all fun x => same (word x) (sarPair p.1 p.2) (sarOne (min (p.1 + p.2) 255))
+#guard [(0, 0), (0, 255), (255, 0), (192, 32), (128, 127)].all fun p =>
+  states.all fun x => same (word x) (shrPair p.1 p.2) (shrOne (p.1 + p.2))
+#guard [(192, 63), (255, 255)].all fun p => same ptrDef (sarPair p.1 p.2) (sarOne (min (p.1 + p.2) 255))
+#guard [(192, 32), (128, 127)].all fun p => same ptrDef (shrPair p.1 p.2) (shrOne (p.1 + p.2))
+#guard [(192, 63), (100, 100)].all fun p => same narrowDef (sarPair p.1 p.2) (sarOne (min (p.1 + p.2) 255))
+-- `shr` past the word is 0, and so is `sar` past it the sign word: the unsaturated sum is the same word (not rewritten: the pass writes 255)
+#guard states.all fun x => same (word x) (shrPair 128 128) (shrOne 256)
+#guard states.all fun x => same (word x) (sarPair 200 100) (sarOne 300)
+#guard states.all fun x => same (word x) (sarPair 200 100) (sarOne 255)
+#guard (runs H.Tests.apart (word (2 ^ 255) ++ sarPair 192 63 ++ retw "v2")) == s!"return {List.replicate 32 255}"
+
+-- a program that does not parse is a failure of the comparison of two runs (`reads` does the same for the text of a pair)
+#guard !agrees "        v0.i256 = add 0.i256 99999999999999999999999999999999999999999999999999999999999999999999999999999999.i256;\n"
+  (bytePair 8) (byteOne 8)
+#guard !agrees "        v0.i256 = nonsense;\n" (bytePair 8) (byteOne 8)
 
 end Fe.Sonatina.Stage3.Place.ScalarCanon.Tests

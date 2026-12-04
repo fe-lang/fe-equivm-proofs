@@ -302,8 +302,8 @@ theorem FnUnp.fixObl {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs
     (I : Fe.EVM.Env) (CP : Oracle → Prop) {b : HBlock} (hb : b ∈ fn.f.blocks) {i : Nat} {s : HStmt}
     (hs : b.body[i]? = some s) {mb : Nat} {ms : List Stmt} {cs : List Nat}
     (hp : fn.pos b i = some (mb, ms, cs)) {a : Operand} {x : Nat} {tx : Ty}
-    (hi : s.inst = .base (.malloc a)) (hd : s.dsts = [(x, tx)]) {base : Nat} {rule : FixedRule}
-    (hl : fr.mallocs.lookup x = some (.fixed base rule)) {vm' : VM} {mb' : Nat} {ms' : List Stmt}
+    (hi : s.inst = .base (.malloc a)) (hd : s.dsts = [(x, tx)]) {base : Nat}
+    (hl : fr.mallocs.lookup x = some (.fixed base .terminal)) {vm' : VM} {mb' : Nat} {ms' : List Stmt}
     {ds : List Nat} (hstm : stmt fn.c true fn.F.vm s mb ms (calleeOf s cs).1 = some (vm', mb', ms', ds)) :
     FixK src I cM (secS src r efp) (secX src r).derived CP FixInv fn b i mb ms := by
   intro O _ g₀ hst₀ g hst w envH envM hI hE hQ B hB mblk hmblk res hres

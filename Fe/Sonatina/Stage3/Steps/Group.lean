@@ -1,6 +1,7 @@
 import Fe.Sonatina.Stage3.Steps.AdceNorm
 import Fe.Sonatina.Stage3.Steps.AggAlias
 import Fe.Sonatina.Stage3.Steps.BrCanon
+import Fe.Sonatina.Stage3.Steps.Clone
 import Fe.Sonatina.Stage3.Steps.GepFold
 import Fe.Sonatina.Stage3.Steps.KbAlias
 import Fe.Sonatina.Stage3.Steps.Merge
@@ -85,11 +86,12 @@ structure Sub where
   changed : Pre.Changed
   deriving Repr, DecidableEq
 
-/-- What one pass of a group changed in an object: its steps, first step first, and the functions it dropped
-    (`prune_funcs`), each as it stood before it. -/
+/-- What one pass of a group changed in an object: its steps, first step first, the functions it dropped
+    (`prune_funcs`), each as it stood before it, and the functions it added (`constref_specialize`: the clones). -/
 structure Changed where
   steps : List Sub
   dropped : Prune.Dropped
+  added : Clone.Added
   deriving Repr, DecidableEq
 
 /-- The object before the first of the steps, from the object `h` after the last: a function a later step lists again is
@@ -98,11 +100,12 @@ def subsBefore : List Sub → H.Object → H.Object
   | [], h => h
   | s :: ss, h => s.changed.before (subsBefore ss h)
 
-/-- No step lists a function and the pass dropped none. -/
-def Changed.isEmpty (c : Changed) : Bool := c.steps.all (·.changed.isEmpty) && c.dropped.isEmpty
+/-- No step lists a function and the pass dropped and added none. -/
+def Changed.isEmpty (c : Changed) : Bool := c.steps.all (·.changed.isEmpty) && c.dropped.isEmpty && c.added.isEmpty
 
-/-- The object before the pass, from the object `h` after it: the dropped functions added, the steps undone last first. -/
-def Changed.before (c : Changed) (h : H.Object) : H.Object := subsBefore c.steps (c.dropped.before h)
+/-- The object before the pass, from the object `h` after it: the dropped functions added, the steps undone last first,
+    the added functions removed. -/
+def Changed.before (c : Changed) (h : H.Object) : H.Object := c.added.before (subsBefore c.steps (c.dropped.before h))
 
 theorem subsBefore_of_empty : ∀ {ss : List Sub}, ss.all (·.changed.isEmpty) = true → ∀ h : H.Object, subsBefore ss h = h
   | [], _, _ => rfl
@@ -112,7 +115,8 @@ theorem subsBefore_of_empty : ∀ {ss : List Sub}, ss.all (·.changed.isEmpty) =
 
 theorem Changed.before_of_isEmpty {c : Changed} (hc : c.isEmpty = true) (h : H.Object) : c.before h = h := by
   simp only [Changed.isEmpty, Bool.and_eq_true] at hc
-  simp only [Changed.before, Prune.Dropped.before_of_isEmpty hc.2, subsBefore_of_empty hc.1]
+  simp only [Changed.before, Clone.Added.before_of_isEmpty hc.2, Prune.Dropped.before_of_isEmpty hc.1.2,
+    subsBefore_of_empty hc.1.1]
 
 /-- The code reads each global of `h`'s sections at its symbol, so it does those of `subsBefore ss h`: putting functions back
     keeps the globals, struct types and symbols. -/
@@ -238,9 +242,10 @@ theorem dropOk_sound (rc ic : ByteArray) {prune : Bool} {h : H.Object} {d : Prun
     rw [Prune.Dropped.before_of_isEmpty hd]
     exact ObjRefinesQ.refl rc ic h
 
-/-- The step of a pass is accepted: its dropped functions (`dropOk`) and each of its steps by the checker of its kind. -/
+/-- The step of a pass is accepted: it added no function (no checker of added functions here), its dropped functions
+    (`dropOk`) and each of its steps by the checker of its kind. -/
 def subsCheck (scs : List SubCheck) (prune : Bool) (h : H.Object) : Step → Bool
-  | .step c => dropOk prune h c.dropped && checkSteps scs c.steps (c.dropped.before h)
+  | .step c => c.added.isEmpty && dropOk prune h c.dropped && checkSteps scs c.steps (c.dropped.before h)
   | .unread _ => false
 
 theorem subsCheck_sound (rc ic : ByteArray) {scs : List SubCheck} {prune : Bool} {h : H.Object} {c : Step}
@@ -249,7 +254,9 @@ theorem subsCheck_sound (rc ic : ByteArray) {scs : List SubCheck} {prune : Bool}
   | unread _ => simp [subsCheck] at hc
   | step c =>
     simp only [subsCheck, Bool.and_eq_true] at hc
-    exact (checkSteps_sound rc ic scs hc.2).trans (dropOk_sound rc ic hc.1)
+    show ObjRefinesQ rc ic (c.added.before (subsBefore c.steps (c.dropped.before h))) h
+    rw [Clone.Added.before_of_isEmpty hc.1.1]
+    exact (checkSteps_sound rc ic scs hc.2).trans (dropOk_sound rc ic hc.1.2)
 
 theorem subsCheck_globalsRead {h : H.Object} {c : Step} {rc ic : ByteArray}
     (hr : GlobalsReadBoth h rc ic) : GlobalsReadBoth (c.apply Changed.before h) rc ic := by
@@ -261,7 +268,9 @@ theorem subsCheck_globalsRead {h : H.Object} {c : Step} {rc ic : ByteArray}
 def subsWhy (name : String) (scs : List SubCheck) (prune : Bool) (h : H.Object) : Step → Option (String × String × String)
   | .unread r => some (name, "", r)
   | .step c =>
-    ((if prune then (Prune.whyUpdate h c.dropped).map fun (sec, r) => (name, sec, s!"dropped: {r}")
+    ((c.added.init.head?.map fun f => (name, "init", s!"added: {f.name}: no checker for added functions yet")) <|>
+      (c.added.runtime.head?.map fun f => (name, "runtime", s!"added: {f.name}: no checker for added functions yet")) <|>
+      (if prune then (Prune.whyUpdate h c.dropped).map fun (sec, r) => (name, sec, s!"dropped: {r}")
       else (c.dropped.init.head?.map fun f => (name, "init", s!"dropped: {f.name}: the pass drops no function")) <|>
         (c.dropped.runtime.head?.map fun f => (name, "runtime", s!"dropped: {f.name}: the pass drops no function"))) <|>
       (whySteps scs c.steps (c.dropped.before h)).map fun (k, sec, r) => (name, sec, s!"{k}: {r}"))
@@ -353,7 +362,7 @@ theorem globalsRead_before (cs : List Step) {h : H.Object} {rc ic : ByteArray} (
     | unread _ => exact ih
 
 /-- A record of the group `pcs` in which no pass changed or dropped a function (a step for each pass). -/
-def empty (pcs : List PassCheck) : List Step := pcs.map fun _ => .step ⟨[], ⟨[], []⟩⟩
+def empty (pcs : List PassCheck) : List Step := pcs.map fun _ => .step ⟨[], ⟨[], []⟩, ⟨[], []⟩⟩
 
 /-! ## Why a group is refused (a diagnostic) -/
 
@@ -410,8 +419,8 @@ def aggAliasAs (kind : String) : SubCheck :=
 def brCanonAs (kind : String) : SubCheck :=
   .ofUpdate kind BrCanon.checkUpdate BrCanon.checkUpdate_sound BrCanon.whyUpdate
 
-/-- A step kind checked by `SigOpt.checkUpdate` (`uniform_const_arg`, `dead_arg_elim`, `dead_ret_elim`: the signatures of functions and
-    the calls of them change together). -/
+/-- A step kind checked by `SigOpt.checkUpdate` (`uniform_const_arg`, `dead_arg_elim`, `dead_ret_elim`, `forwarded_ret_elim`: the signatures of
+    functions and the calls of them change together). -/
 def sigOptAs (kind : String) : SubCheck :=
   .ofUpdate kind SigOpt.checkUpdate SigOpt.checkUpdate_sound SigOpt.whyUpdate
 
@@ -459,8 +468,7 @@ existing checker covers are those the census of `scripts/GroupCensus.lean` found
 | `known_bits_simplify` | `KbAlias` (the identities `or x 0`, `xor x 0`) | the two `known_bits_simplify` |
 | `sccp_fold` | `GepFold` (a `gep` with zero indices to a `bitcast`; no other fold) | the `sccp` passes |
 | `branch_canonicalize` | `BrCanon` (`ne` to `eq`, `ne x 0` to `is_zero x`, `eq x 1.i1` to `x`) | every `branch_canonicalize` |
-| `dead_arg_elim`, `uniform_const_arg`, `dead_ret_elim` | `SigOpt` (a parameter or result lane dropped, an immediate put in the body, with the calls) | every pass of these names |
-| `forwarded_ret_elim` | `SigOpt`, which refuses a forwarded lane | the pass |
+| `dead_arg_elim`, `uniform_const_arg`, `dead_ret_elim`, `forwarded_ret_elim` | `SigOpt` (a parameter or result lane dropped, an immediate put in the body, a forwarded result replaced by the argument, with the calls) | every pass of these names |
 | `cfg_cleanup` | `Merge`, or `TrivPhi` (trivial phis) | every `cfg_cleanup` pass, and the step of `sccp` and `licm` |
 | `mem_adce`, `mem_cfg_cleanup` | `AdceNorm`, `Merge` | `dead_alloca_trees` |
 | `load_store` | `AdceNorm` | the last `load_store` of the raw cleanup (place 65): the dead `evm_malloc`s it removes |
@@ -478,7 +486,7 @@ def sccpPass : PassCheck := .ofSubs "sccp" [adceAs "adce", cleanupAs "cfg_cleanu
 /-- `branch_canonicalize`: the condition of a `br` rewritten (`BrCanon`). -/
 def brCanonPass : PassCheck := .ofSubs "branch_canonicalize" [brCanonAs "branch_canonicalize"]
 
-/-- A pass that changes signatures (`dead_arg_elim`, `uniform_const_arg`, `dead_ret_elim`; `SigOpt`: a lane a pass forwards is refused). -/
+/-- A pass that changes signatures (`dead_arg_elim`, `uniform_const_arg`, `dead_ret_elim`, `forwarded_ret_elim`; `SigOpt`). -/
 def sigOptPass (name : String) : PassCheck := .ofSubs name [sigOptAs name]
 
 /-- `cfg_cleanup`: the removal and merging of blocks (`Merge`). -/

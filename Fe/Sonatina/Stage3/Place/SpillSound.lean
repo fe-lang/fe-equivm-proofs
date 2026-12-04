@@ -164,12 +164,14 @@ theorem FnUnp.stmtOblSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
         hms2, hms3, hx, hmb, hds⟩ := stmt_heap hi hd hl hst
       rcases hcl with hcl | ⟨rfl, rfl, rfl, rfl⟩
       · subst hmb
-        have hbump : fn.F.bumps x = true := by rw [U.bumpsEq]; simp [FuncRec.bumps, hl]
+        have hbump : fn.F.bumps x = true ∧ (secS src r efp).nobump = false :=
+          ⟨by rw [U.bumpsEq]; simp [FuncRec.bumps, hl], U.nobump_false hl⟩
         exact Or.inr (Or.inl (diaKsp_of (ncall hi fun _ _ e => by cases e)
           (inst_clamp hheap hF0 hmin hfpH hA1 hA hmd hnd hi hd hwx hta hbump hms hcl hsz hms2 hms3 hx
             rfl hds)
           (clampShape hms hcl hsz hms2 hms3)))
-      · have hbump : fn.F.bumps x = true := by rw [U.bumpsEq]; simp [FuncRec.bumps, hl]
+      · have hbump : fn.F.bumps x = true ∧ (secS src r efp).nobump = false :=
+          ⟨by rw [U.bumpsEq]; simp [FuncRec.bumps, hl], U.nobump_false hl⟩
         have hds' : ds.Nodup := by
           obtain ⟨pre2, hpre2, hdsz⟩ := mallocSize_defs hsz
           have : defsOf ms = ds ++ defsOf ms' := by

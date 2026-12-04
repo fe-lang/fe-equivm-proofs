@@ -219,13 +219,15 @@ def uniPost : String := sub uniPre "add v0 v1" "add v0 7.i256"
 -- rejected: the body uses a variable that the immediate does not replace
 #guard rejects uniPre (sub uniPre "add v0 v1" "add v0 v0") ["callee"]
 
-/-! ## A forwarded lane (not checked yet) -/
+/-! ## `forwarded_ret_elim` -/
 
 def fwdPre : String := mainF ++ "
 func private %caller(v0.i256) -> i256 {
     block0:
-        (v1.i256, v3.i256) = call %callee v0;
-        return v3;
+        v4.i256 = add v0 1.i256;
+        (v1.i256, v3.i256) = call %callee v4;
+        v5.i256 = add v3 v1;
+        return v5;
 }
 
 func private %callee(v0.i256) -> (i256, i256) {
@@ -238,8 +240,10 @@ func private %callee(v0.i256) -> (i256, i256) {
 def fwdPost : String := mainF ++ "
 func private %caller(v0.i256) -> i256 {
     block0:
-        v1.i256 = call %callee v0;
-        return v0;
+        v4.i256 = add v0 1.i256;
+        v1.i256 = call %callee v4;
+        v5.i256 = add v4 v1;
+        return v5;
 }
 
 func private %callee(v0.i256) -> i256 {
@@ -249,7 +253,67 @@ func private %callee(v0.i256) -> i256 {
 }
 "
 
-#guard rejects fwdPre fwdPost ["caller", "callee"]
+-- the caller uses its own argument, a variable defined in its body, where it used the forwarded result
+#guard accepts fwdPre fwdPost ["caller", "callee"]
+-- an immediate argument
+#guard accepts (sub fwdPre "call %callee v4" "call %callee 3.i256") (sub fwdPost "v4.i256 = add v0 1.i256;\n        v1.i256 = call %callee v4;\n        v5.i256 = add v4 v1;"
+    "v4.i256 = add v0 1.i256;\n        v1.i256 = call %callee 3.i256;\n        v5.i256 = add 3.i256 v1;") ["caller", "callee"]
+-- rejected: the caller still reads the forwarded result
+#guard rejects fwdPre (sub fwdPost "add v4 v1" "add v3 v1") ["caller", "callee"]
+-- rejected: the caller uses another value than its argument
+#guard rejects fwdPre (sub fwdPost "add v4 v1" "add v0 v1") ["caller", "callee"]
+-- rejected: the callee returns something else than the parameter in the lane
+#guard rejects (sub fwdPre "return v2 v0" "return v2 v2") (sub fwdPost "add v4 v1" "add v4 v1") ["caller", "callee"]
+-- rejected: the callee returns the parameter on one path only
+def fwdPre2 : String := mainF ++ "
+func private %caller(v0.i256) -> i256 {
+    block0:
+        v4.i256 = add v0 1.i256;
+        (v1.i256, v3.i256) = call %callee v4;
+        v5.i256 = add v3 v1;
+        return v5;
+}
+
+func private %callee(v0.i256) -> (i256, i256) {
+    block0:
+        v2.i256 = add v0 1.i256;
+        v7.i1 = lt v0 2.i256;
+        br v7 block1 block2;
+
+    block1:
+        return v2 v0;
+
+    block2:
+        return v2 5.i256;
+}
+"
+
+def fwdPost2 : String := mainF ++ "
+func private %caller(v0.i256) -> i256 {
+    block0:
+        v4.i256 = add v0 1.i256;
+        v1.i256 = call %callee v4;
+        v5.i256 = add v4 v1;
+        return v5;
+}
+
+func private %callee(v0.i256) -> i256 {
+    block0:
+        v2.i256 = add v0 1.i256;
+        v7.i1 = lt v0 2.i256;
+        br v7 block1 block2;
+
+    block1:
+        return v2;
+
+    block2:
+        return v2;
+}
+"
+
+#guard rejects fwdPre2 fwdPost2 ["caller", "callee"]
+-- the same with the forwarded lane dropped, not forwarded: the caller keeps its use of the result
+#guard accepts fwdPre2 (sub fwdPost2 "add v4 v1" "add v3 v1") ["caller", "callee"] == false
 
 /-! ## Objects, diagnostics -/
 

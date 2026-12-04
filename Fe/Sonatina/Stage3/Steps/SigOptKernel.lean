@@ -3,7 +3,7 @@ import Fe.Sonatina.Stage3.Steps.SigOptSound
 /-!
 # Real signature steps, checked by the kernel (`s3/sigopt`)
 
-Four steps of corpus v20 at `-O1`, as the handover reader reads their functions, and `secCheckUpdate` decided by the kernel on each
+Five steps of corpus v20 at `-O1`, as the handover reader reads their functions, and `secCheckUpdate` decided by the kernel on each
 (the section of a step is the functions it lists and the callers it leaves unlisted; the entry is the root function):
 
 * `e1`: `uniform_const_arg` of `feproofs/O1/Case44Bank` (place 27): the parameter of `credit` that every call passes `0.i256` is
@@ -12,7 +12,9 @@ Four steps of corpus v20 at `-O1`, as the handover reader reads their functions,
 * `e3`: `dead_arg_elim` of `top265/long_string_literals/Texts` (place 28): `revert_error` and `encode_error` each drop a parameter,
   the caller `contract_recv_abi_Texts_2` an immediate and the callee's caller a variable;
 * `e4`: `dead_ret_elim` of the same sidecar (place 30): `encode_error` drops its third result, which it returns as it does the
-  second, and `revert_error` the result it binds.
+  second, and `revert_error` the result it binds;
+* `e5`: `forwarded_ret_elim` of `top265/immutable_aggregate_forwarding/Snapshot` (place 29): `prepare` returns its parameter and the
+  two functions that call it use their own argument.
 
 Each `*_check` is the check decided by the kernel; each `*_refines` is what `secCheckUpdate_sound` gives from it, with no hypothesis
 but that decision; `e2_objRefines` the same for an object; the examples at the end are mutants the kernel refuses.
@@ -1929,6 +1931,94 @@ def e4Sec : HSection := ⟨⟨[], e4Post, none, []⟩, "contract_recv_abi_Texts_
 theorem e4_check : secCheckUpdate e4Sec e4Pre = true := by decide +kernel
 
 theorem e4_refines : H.SecRefines (e4Sec.update e4Pre) e4Sec := secCheckUpdate_sound e4_check
+
+def e5Pre : List HFunc :=
+    [{ name := "standalone_immutable_aggregate_forwarding__immutable_aggregate_forwarding__forward_7058",
+       params := [(0, Fe.Sonatina.Ty.int 256), (1, Fe.Sonatina.Ty.int 256)],
+       rets := [Fe.Sonatina.Ty.int 256],
+       blocks := [{ id := 0,
+                    phis := [],
+                    body := [{ dsts := [(3, Fe.Sonatina.Ty.int 256)],
+                               inst := Fe.Sonatina.H.HInst.base
+                                         (Fe.Sonatina.Inst.call "prepare" [Fe.Sonatina.Operand.var 1]) },
+                             { dsts := [(5, Fe.Sonatina.Ty.int 256)],
+                               inst := Fe.Sonatina.H.HInst.base
+                                         (Fe.Sonatina.Inst.call
+                                           "standalone_immutable_aggregate_forwarding__immutable_aggregate_forwarding__pick_b331"
+                                           [Fe.Sonatina.Operand.var 0, Fe.Sonatina.Operand.var 3]) }],
+                    term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.ret [Fe.Sonatina.Operand.var 5]) }] },
+     { name := "prepare",
+       params := [(0, Fe.Sonatina.Ty.int 256)],
+       rets := [Fe.Sonatina.Ty.int 256],
+       blocks := [{ id := 0,
+                    phis := [],
+                    body := [{ dsts := [],
+                               inst := Fe.Sonatina.H.HInst.base
+                                         (Fe.Sonatina.Inst.evm
+                                           (Fe.Sonatina.EvmOp.sstore)
+                                           [Fe.Sonatina.Operand.imm 256 1, Fe.Sonatina.Operand.imm 256 77]) }],
+                    term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.ret [Fe.Sonatina.Operand.var 0]) }] },
+     { name := "standalone_immutable_aggregate_forwarding__immutable_aggregate_forwarding__forward_e35c",
+       params := [(6, Fe.Sonatina.Ty.ptr (Fe.Sonatina.Ty.struct "layout_1")), (1, Fe.Sonatina.Ty.int 256)],
+       rets := [Fe.Sonatina.Ty.int 256],
+       blocks := [{ id := 0,
+                    phis := [],
+                    body := [{ dsts := [(3, Fe.Sonatina.Ty.int 256)],
+                               inst := Fe.Sonatina.H.HInst.base
+                                         (Fe.Sonatina.Inst.call "prepare" [Fe.Sonatina.Operand.var 1]) },
+                             { dsts := [(9, Fe.Sonatina.Ty.int 256)],
+                               inst := Fe.Sonatina.H.HInst.base
+                                         (Fe.Sonatina.Inst.call
+                                           "standalone_immutable_aggregate_forwarding__immutable_aggregate_forwarding__pick_40cd"
+                                           [Fe.Sonatina.Operand.var 6, Fe.Sonatina.Operand.var 3]) }],
+                    term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.ret [Fe.Sonatina.Operand.var 9]) }] }]
+
+def e5Post : List HFunc :=
+    [{ name := "standalone_immutable_aggregate_forwarding__immutable_aggregate_forwarding__forward_7058",
+       params := [(0, Fe.Sonatina.Ty.int 256), (1, Fe.Sonatina.Ty.int 256)],
+       rets := [Fe.Sonatina.Ty.int 256],
+       blocks := [{ id := 0,
+                    phis := [],
+                    body := [{ dsts := [],
+                               inst := Fe.Sonatina.H.HInst.base
+                                         (Fe.Sonatina.Inst.call "prepare" [Fe.Sonatina.Operand.var 1]) },
+                             { dsts := [(5, Fe.Sonatina.Ty.int 256)],
+                               inst := Fe.Sonatina.H.HInst.base
+                                         (Fe.Sonatina.Inst.call
+                                           "standalone_immutable_aggregate_forwarding__immutable_aggregate_forwarding__pick_b331"
+                                           [Fe.Sonatina.Operand.var 0, Fe.Sonatina.Operand.var 1]) }],
+                    term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.ret [Fe.Sonatina.Operand.var 5]) }] },
+     { name := "prepare",
+       params := [(0, Fe.Sonatina.Ty.int 256)],
+       rets := [],
+       blocks := [{ id := 0,
+                    phis := [],
+                    body := [{ dsts := [],
+                               inst := Fe.Sonatina.H.HInst.base
+                                         (Fe.Sonatina.Inst.evm
+                                           (Fe.Sonatina.EvmOp.sstore)
+                                           [Fe.Sonatina.Operand.imm 256 1, Fe.Sonatina.Operand.imm 256 77]) }],
+                    term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.ret []) }] },
+     { name := "standalone_immutable_aggregate_forwarding__immutable_aggregate_forwarding__forward_e35c",
+       params := [(6, Fe.Sonatina.Ty.ptr (Fe.Sonatina.Ty.struct "layout_1")), (1, Fe.Sonatina.Ty.int 256)],
+       rets := [Fe.Sonatina.Ty.int 256],
+       blocks := [{ id := 0,
+                    phis := [],
+                    body := [{ dsts := [],
+                               inst := Fe.Sonatina.H.HInst.base
+                                         (Fe.Sonatina.Inst.call "prepare" [Fe.Sonatina.Operand.var 1]) },
+                             { dsts := [(9, Fe.Sonatina.Ty.int 256)],
+                               inst := Fe.Sonatina.H.HInst.base
+                                         (Fe.Sonatina.Inst.call
+                                           "standalone_immutable_aggregate_forwarding__immutable_aggregate_forwarding__pick_40cd"
+                                           [Fe.Sonatina.Operand.var 6, Fe.Sonatina.Operand.var 1]) }],
+                    term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.ret [Fe.Sonatina.Operand.var 9]) }] }]
+
+def e5Sec : HSection := ⟨⟨[], e5Post, none, []⟩, "standalone_immutable_aggregate_forwarding__immutable_aggregate_forwarding__forward_7058", []⟩
+
+theorem e5_check : secCheckUpdate e5Sec e5Pre = true := by decide +kernel
+
+theorem e5_refines : H.SecRefines (e5Sec.update e5Pre) e5Sec := secCheckUpdate_sound e5_check
 
 theorem e2_objRefines : ObjRefines ⟨e2Sec.update e2Pre, e2Sec.update e2Pre⟩ ⟨e2Sec, e2Sec⟩ :=
   checkUpdate_sound (h' := ⟨e2Sec, e2Sec⟩) (by decide +kernel)
