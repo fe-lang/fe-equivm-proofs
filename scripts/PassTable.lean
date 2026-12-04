@@ -17,11 +17,11 @@ line per sidecar, tab separated:
     path, status, first place, first pass, first section, first reason, refused (place:pass, ...), active (place, ...)
 
 where `status` is `accepted` (every checker accepts), `rejected` (some refuses; the first place, in the compiler's order,
-and its reason follow) or `reader error` (the sidecar or its record cannot be read; the error is in the pass column; a
-word terminal is the error `the word terminal ...`), `refused` is every pass refused and `active` every place where a
+and its reason follow) or `reader error` (the sidecar or its record cannot be read; the error is in the pass column),
+`refused` is every pass refused and `active` every place where a
 section's pass has a step, adds, drops or declares something (from the JSON).  Then, per `ROOT`, the counts, the first
-refusals by pass and the refusals by pass.  The tally of the word terminals counts the sections whose record is the
-reader error that names one.
+refusals by pass and the refusals by pass.  The tally of the word terminals counts the sections whose lowering
+contains one.
 -/
 
 open Lean Fe.Sonatina Fe.Sonatina.Stage3.Place Fe.Sonatina.Stage3.Place.S13
@@ -79,13 +79,17 @@ def activePlaces (text : String) : List Nat :=
         !((p.getObjValD "removed").getArr?.toOption.getD #[]).isEmpty || (p.getObjValD "decls") != .null
     (List.range passKinds.length).filter fun i => secs.any fun s => (passesOf s)[i]?.any active
 
+/-- The text contains a word terminal. -/
+def hasWordTerminal (text : String) : Bool :=
+  ["evm_return_word", "evm_revert_bare_word"].any fun w => (text.splitOn w).length > 1
+
 /-- The sections whose lowering contains a word terminal (in its `source_ir` or any text of its record). -/
 def wordSections (text : String) : Nat :=
   match Json.parse text with
   | .error _ => 0
   | .ok json =>
     ((json.getObjValAs? (Array Json) "sections").toOption.getD #[]).foldl
-      (fun n s => if (wordTerminalIn s.compress).isSome then n + 1 else n) 0
+      (fun n s => if hasWordTerminal s.compress then n + 1 else n) 0
 
 def sidecarsUnder (root : String) : IO (Array System.FilePath) := do
   let fs ← System.FilePath.walkDir root
@@ -98,7 +102,6 @@ def main (roots : List String) : IO Unit := do
     let paths ← sidecarsUnder root
     let mut accepted := 0
     let mut readerErrors := 0
-    let mut wordTerminal := 0
     let mut wordSecs := 0
     for p in paths do
       let text ← IO.FS.readFile p
@@ -107,7 +110,6 @@ def main (roots : List String) : IO Unit := do
       match refusalsOf text with
       | .error e =>
         readerErrors := readerErrors + 1
-        if (e.splitOn "the word terminal").length > 1 then wordTerminal := wordTerminal + 1
         IO.println s!"{p}\treader error\t\t{e}\t\t\t\t{active}"
       | .ok rs =>
         let rs := (rs.toArray.qsort (·.1 < ·.1)).toList
@@ -117,4 +119,4 @@ def main (roots : List String) : IO Unit := do
           let all := ", ".intercalate (rs.map fun (j, (n, _, _)) => s!"{j}:{n}")
           IO.println s!"{p}\trejected\t{i}\t{pass}\t{sec}\t{reason.replace "\t" " "}\t{all}\t{active}"
     IO.println s!"# {root}: {paths.size} sidecars, {accepted} accepted, {readerErrors} reader errors \
-      ({wordTerminal} of them a word terminal; {wordSecs} sections contain one)"
+      ({wordSecs} sections contain a word terminal)"

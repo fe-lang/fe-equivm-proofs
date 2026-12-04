@@ -90,12 +90,15 @@ def HTerm.ops : HTerm → List Operand
   | .base t => t.args
   | .returnCode o l => [o, l]
   | .revertWord s w => [s, w]
+  | .returnWord w | .revertBareWord w => [w]
 
 /-- The terminator with `g` applied to each operand. -/
 def HTerm.mapOps (g : Operand → Operand) : HTerm → HTerm
   | .base t => .base (t.mapOps g)
   | .returnCode o l => .returnCode (g o) (g l)
   | .revertWord s w => .revertWord (g s) (g w)
+  | .returnWord w => .returnWord (g w)
+  | .revertBareWord w => .revertBareWord (g w)
 
 /-- The phi with `g` applied to each operand. -/
 def mapPhi (g : Operand → Operand) (φ : Phi) : Phi :=
@@ -266,6 +269,8 @@ theorem stepTerm_mapOps (I : ExecutionEnv) (st : H.State) (g : Operand → Opera
     | _ => simp_all [H.stepTerm, HTerm.mapOps, Term.mapOps, HTerm.ops, Term.args]
   | returnCode o l => simp_all [H.stepTerm, HTerm.mapOps, HTerm.ops]
   | revertWord s w => simp_all [H.stepTerm, HTerm.mapOps, HTerm.ops]
+  | returnWord w => simp_all [H.stepTerm, HTerm.mapOps, HTerm.ops]
+  | revertBareWord w => simp_all [H.stepTerm, HTerm.mapOps, HTerm.ops]
 
 theorem HInst.mapOps_eq_alloca {g : Operand → Operand} {i : HInst} {ty : Ty}
     (h : i.mapOps g = .base (.alloca ty)) : i = .base (.alloca ty) := by

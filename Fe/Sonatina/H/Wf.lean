@@ -119,11 +119,13 @@ def HInst.skel : HInst → Inst
   | .constIndex _ b i => .keccakWords [b, i]
   | .constLoad _ r => .blackBox r
 
-/-- A terminator as one of the machine IR's syntax with the same successors and operands. -/
+/-- A terminator as one of the machine IR's syntax with the same successors and operands (the word terminals, which
+    read one operand and have no successor, as `evm_selfdestruct`). -/
 def HTerm.skel : HTerm → Term
   | .base t => t
   | .returnCode o l => .evmReturn o l
   | .revertWord s w => .evmRevert s w
+  | .returnWord w | .revertBareWord w => .evmSelfDestruct w
 
 /-- The function as the machine IR's syntax: its control flow, definitions and uses. -/
 def HFunc.skel (f : HFunc) : Func where
@@ -293,6 +295,8 @@ def wfReasons (s : HSection) : List (String × String) := Id.run do
       | .revertWord sel word =>
         if known [sel, word] && ((w sel != 32 && w sel != 256) || w word != 256) then
           out := out ++ [("operandType", tw)]
+      | .returnWord word | .revertBareWord word =>
+        if known [word] && w word != 256 then out := out ++ [("operandType", tw)]
       | _ => pure ()
   return out
 

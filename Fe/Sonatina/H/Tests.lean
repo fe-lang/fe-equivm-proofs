@@ -354,6 +354,67 @@ def revertOf (sel : List Nat) (word : List Nat) : String :=
 #guard rs (main1 [] (.revertWord (.imm 32 (2 ^ 32)) (k 0))) == ["imm"]
 #guard rs (main1 [] (.revertWord (v 9) (k 0))) == ["dominance", "undeclared"]
 
+/-! ## `evm_return_word` and `evm_revert_bare_word` (sidecar version 12) -/
+
+/-- The outcome of a return or revert with the 32 bytes of the word whose significant bytes are `word`. -/
+def wordOf (kind : String) (word : List Nat) : String :=
+  s!"{kind} {List.replicate (32 - word.length) 0 ++ word}"
+
+-- An immediate, touching no memory (an `evm_return` of the same bytes at address 0 is `ub`).
+#guard outcome apart (prog "        evm_return_word 258.i256;\n") == wordOf "return" [1, 2]
+#guard outcome apart (prog "        evm_revert_bare_word 258.i256;\n") == wordOf "revert" [1, 2]
+#guard outcome apart (prog "        evm_return_word 0.i256;\n") == wordOf "return" []
+#guard outcome apart (prog "        evm_revert_bare_word 0.i256;\n") == wordOf "revert" []
+#guard outcome apart (prog "        evm_return_word -1.i256;\n") == wordOf "return" (List.replicate 32 255)
+#guard outcome apart (prog "        evm_revert_bare_word -1.i256;\n") == wordOf "revert" (List.replicate 32 255)
+-- A computed word.
+#guard outcome apart (prog "        v1.i256 = add 65.i256 1.i256;\n        evm_return_word v1;\n") == wordOf "return" [66]
+#guard outcome apart (prog "        v1.i256 = add 65.i256 1.i256;\n        evm_revert_bare_word v1;\n") == wordOf "revert" [66]
+-- A pointer is its address word (2 ^ 200 under `apart`), as the operands of `evm_revert_word` are.
+#guard outcome apart (prog "        v1.*i256 = alloca i256;\n        v2.i256 = ptr_to_int v1 i256;\n        evm_return_word v2;\n") ==
+  wordOf "return" (1 :: List.replicate 25 0)
+#guard outcome same (prog "        v1.*i256 = alloca i256;\n        v2.i256 = ptr_to_int v1 i256;\n        evm_return_word v2;\n") ==
+  wordOf "return" [0x80]
+#guard outcome apart (prog "        v1.*i256 = alloca i256;\n        evm_revert_bare_word v1;\n") ==
+  wordOf "revert" (1 :: List.replicate 25 0)
+
+/-- The pair a word terminal replaces: a fresh 32-byte buffer, the word stored in it, the buffer returned (`ret` is
+    `evm_return` or `evm_revert`), after the statements `pre`. -/
+def pairProg (pre w ret : String) : String :=
+  prog s!"{pre}        v1.*i256 = evm_malloc 32.i256;\n        v2.i256 = ptr_to_int v1 i256;\n        mstore v2 {w} i256;\n        {ret} v2 32.i256;\n"
+
+/-- The terminal. -/
+def wordProg (pre w ret : String) : String := prog s!"{pre}        {ret} {w};\n"
+
+-- The terminal and the pair it replaces end alike, for a value, a computed value and a pointer, whatever the addresses.
+def ptrPre : String := "        v5.*i256 = alloca i256;\n        v6.i256 = ptr_to_int v5 i256;\n"
+def addPre : String := "        v5.i256 = add 65.i256 1.i256;\n"
+#guard [apart, same].all fun o =>
+  outcome o (pairProg "" "7.i256" "evm_return") == outcome o (wordProg "" "7.i256" "evm_return_word") &&
+  outcome o (pairProg "" "7.i256" "evm_revert") == outcome o (wordProg "" "7.i256" "evm_revert_bare_word") &&
+  outcome o (pairProg addPre "v5" "evm_return") == outcome o (wordProg addPre "v5" "evm_return_word") &&
+  outcome o (pairProg ptrPre "v6" "evm_return") == outcome o (wordProg ptrPre "v6" "evm_return_word") &&
+  outcome o (pairProg ptrPre "v6" "evm_revert") == outcome o (wordProg ptrPre "v6" "evm_revert_bare_word")
+#guard outcome apart (pairProg ptrPre "v6" "evm_return") == wordOf "return" (1 :: List.replicate 25 0)
+-- An unbound operand and an aggregate one are stuck.
+#guard (outcome apart (prog "        evm_return_word v7;\n")).startsWith "stuck"
+#guard (outcome apart (prog "        evm_revert_bare_word v7;\n")).startsWith "stuck"
+#guard (run1 [⟨[(1, .array i256 2)], .aggMake (.array i256 2) [.op (k 1), .op (k 2)]⟩] (.returnWord (v 1))).startsWith "stuck"
+#guard (run1 [⟨[(1, .array i256 2)], .aggMake (.array i256 2) [.op (k 1), .op (k 2)]⟩] (.revertBareWord (v 1))).startsWith "stuck"
+-- The terminals have no successor and the skeleton of a halt that reads the word (one operand).
+#guard (HTerm.returnWord (k 0)).succs == [] && (HTerm.revertBareWord (v 1)).succs == []
+#guard (HTerm.returnWord (k 0)).skel == .evmSelfDestruct (k 0)
+#guard (HTerm.revertBareWord (v 1)).skel == .evmSelfDestruct (v 1)
+#guard (HTerm.returnWord (k 0)).skel.args == [k 0] && (HTerm.revertBareWord (v 1)).skel.args == [v 1]
+-- `wfH` types the operand: width 256.
+#guard rs (main1 [] (.returnWord (k 0))) == []
+#guard rs (main1 [] (.revertBareWord (k 0))) == []
+#guard rs (main1 [⟨[(1, .ptr i256)], .base (.alloca i256)⟩] (.returnWord (v 1))) == []
+#guard rs (main1 [] (.returnWord (.imm 32 1))) == ["operandType"]
+#guard rs (main1 [] (.revertBareWord (.imm 8 1))) == ["operandType"]
+#guard rs (main1 [] (.returnWord (k (2 ^ 256)))) == ["imm"]
+#guard rs (main1 [] (.revertBareWord (v 9))) == ["dominance", "undeclared"]
+
 /-! ## The header's fixed memory limit -/
 
 /-- A module of one function, after the header lines `hdr`. -/

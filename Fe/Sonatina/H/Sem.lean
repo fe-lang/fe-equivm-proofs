@@ -89,6 +89,16 @@ so that it composes with `RefinesDeployFut` for any of them (`H/Compose.lean`).
   terminator's are); `wfH` does (`operandType`: `sel` of width 32 or 256, `word` of width 256).  The
   low four bytes are the selector's value for an `i32`, and for the `i256` EVM legalization
   widens it to.
+- **I13** `evm_return_word w` and `evm_revert_bare_word w` (`w : i256`, sidecar version 12, what
+  `reuse_terminal_word_buffers` makes of `p = evm_malloc 32; mstore p w; evm_return p 32` and its
+  revert) read `w` as `I12` reads its operands and halt with the 32 bytes `wordBytes (st.word w)`
+  (a stop, whose world is the state's, and a revert).  A pointer operand is its address word: the
+  pair's `mstore` of it writes 32 fragments of the pointer and the return reads their byte values,
+  which are those of the address word, so the terminal agrees with the pair whatever address the
+  run chose.  The terminal touches no memory and fails in no other way.  The relation does not
+  check the operand's width (as `I12`); `wfH` does (`operandType`: width 256).  Machine lowering
+  expands the terminal to `evm_mstore 0 w; evm_return|evm_revert 0 32`; the halt ends the run, so
+  nothing reads address 0 afterwards (`Place/Term.lean`).
 -/
 
 namespace Fe.Sonatina.H

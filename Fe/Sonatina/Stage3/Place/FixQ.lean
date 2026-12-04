@@ -568,6 +568,14 @@ theorem stepTerm_succ {I : Fe.EVM.Env} {env : HEnv} {st : H.State} {t : HTerm} {
     simp only [stepTerm] at h
     repeat' split at h
     all_goals cases h
+  | returnWord w =>
+    simp only [stepTerm] at h
+    repeat' split at h
+    all_goals cases h
+  | revertBareWord w =>
+    simp only [stepTerm] at h
+    repeat' split at h
+    all_goals cases h
   | base t =>
     cases t <;> simp only [stepTerm] at h
     all_goals (repeat' split at h)

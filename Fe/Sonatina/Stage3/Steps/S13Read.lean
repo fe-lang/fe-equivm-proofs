@@ -34,8 +34,7 @@ a round on its texts: a round that removes a loop is refused by it, whatever its
 `behaviorKinds` (where they ran): one row per function of the section after the pass.
 
 **The word terminals.**  `evm_return_word` and `evm_revert_bare_word` (`reuse_terminal_word_buffers`; only at `-O1` and `-Os`)
-are not read by H.  A text that contains one is a reader error that names it (`wordTerminalIn`), for any text of the
-sidecar.
+are terminators of H (`HTerm.returnWord`, `HTerm.revertBareWord`): the reader reads them in any text.
 
 **What the record gives.**  The passes are composed over `lowered` pass by pass (`applyEarly`: the output of the last step
 that lists a function, the dropped functions gone, the added ones last), and for each pass the functions it lists are
@@ -75,17 +74,6 @@ namespace Fe.Sonatina.Stage3.Place.S13
 
 open Lean Fe.Sonatina Fe.Sonatina.Parse Fe.Sonatina.Steps Fe.Sonatina.H
 
-/-- The word terminals of sidecar version 12, which only `-O1` and `-Os` write. -/
-def wordTerminals : List String := ["evm_return_word", "evm_revert_bare_word"]
-
-/-- The first word terminal a text contains. -/
-def wordTerminalIn (text : String) : Option String :=
-  wordTerminals.find? fun w => (text.splitOn w).length > 1
-
-/-- The error of a text that contains the word terminal `w`, in `what`. -/
-def wordTerminalError (what w : String) : String :=
-  s!"{what}: the word terminal {w} is not read yet (written at -O1 and -Os only)"
-
 /-- A snapshot of the record that is not read as a function: the name of the function, its text and
     its instruction ids, per block.  `func_ref` is not kept. -/
 structure RawSnap where
@@ -102,7 +90,6 @@ def parseRawSnap (what : String) (j : Json) : P RawSnap :=
     Schemas.exactKeys "snapshot" ["func", "func_ref", "text", "insts"] j
     discard <| j.getObjValAs? Nat "func_ref"
     let text ← j.getObjValAs? String "text"
-    if let some w := wordTerminalIn text then throw (wordTerminalError "a text" w)
     return ({ name := ← j.getObjValAs? String "func", text,
               insts := ← j.getObjValAs? (List (List Nat)) "insts" } : RawSnap)).mapError
     (s!"{what}: " ++ ·)
@@ -639,11 +626,9 @@ def bothSections {α : Type} (pi pr : PreSteps) (f : PreSteps → Except String 
     cleanups, the aggregate group, the dropped ones for the prune), `d` the three passes before them (`Early.Head.Rec`) and
     `f` the thirteen before (`Early.Front.Rec`), whose steps may be unread.  The raw texts of the passes
     (`PreSteps.early`, `PreSteps.mem`) are read and checked for their shape, and not returned; the object
-    `Mem.Rec.before m (r.before h)` is checked to be the one the early record composes to (`checkFuncsOf`).  A text with a word
-    terminal is an error that names it, whichever it is. -/
+    `Mem.Rec.before m (r.before h)` is checked to be the one the early record composes to (`checkFuncsOf`).  -/
 def objectsOf (text : String) :
     P (Early.Front.Rec × Early.Head.Rec × Early.Rec × Mem.Rec × Pre.Rec × H.Object × H.Object) := do
-  if let some w := wordTerminalIn text then throw (wordTerminalError "the sidecar" w)
   let json ← Json.parse text
   let version ← json.getObjValAs? Nat "version"
   unless version == 12 do

@@ -166,6 +166,13 @@ inductive HTerm where
   /-- `evm_revert_word sel word` (`sel : i32`, `word : i256`): revert with the 36 bytes
       `be4(sel) ++ be32(word)`, touching no memory (decision 9.2). -/
   | revertWord (sel word : Operand)
+  /-- `evm_return_word w` (`w : i256`): return the 32 bytes `be32(w)`, touching no memory.  What
+      `reuse_terminal_word_buffers` makes of `p = evm_malloc 32; mstore p w; evm_return p 32`;
+      machine lowering expands it to `evm_mstore 0 w; evm_return 0 32`. -/
+  | returnWord (word : Operand)
+  /-- `evm_revert_bare_word w` (`w : i256`): revert with the 32 bytes `be32(w)`, touching no memory;
+      the revert twin of `returnWord`. -/
+  | revertBareWord (word : Operand)
   deriving Repr, BEq, Inhabited
 
 /-- An instruction and the values it defines. -/
@@ -224,7 +231,7 @@ def HFunc.block? (f : HFunc) (id : Nat) : Option HBlock := f.blocks.find? (·.id
 /-- The blocks a terminator may go to. -/
 def HTerm.succs : HTerm → List Nat
   | .base t => t.succs
-  | .returnCode _ _ | .revertWord _ _ => []
+  | .returnCode _ _ | .revertWord _ _ | .returnWord _ | .revertBareWord _ => []
 
 /-- A section of the handover object: its module, entry function, and the place and size of
     each symbol of its compiled code (`sym_addr`, `sym_size`). -/

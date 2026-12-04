@@ -134,6 +134,8 @@ def _root_.Fe.Sonatina.H.HSection.deployReturns (hs : HSection) (sym : String) :
     | .base t => t.noStop
     | .returnCode .. => b.returnsSym sym
     | .revertWord .. => true
+    | .returnWord .. => false
+    | .revertBareWord .. => true
 
 theorem noStop_stuck {α : Type} : (stuck : FeM α).NoStop := by
   intro _ _ _ _ h; cases h
@@ -228,6 +230,13 @@ theorem stepTerm_not_ok {I : ExecutionEnv} {env : HEnv} {st : H.State} {t : Term
   intro he
   cases t <;> simp only [stepTerm] at he <;> (repeat' split at he) <;> simp_all
 
+/-- `evm_revert_bare_word` reverts: it never returns or stops. -/
+theorem stepTerm_revertBareWord {I : ExecutionEnv} {env : HEnv} {st : H.State} {a : Operand}
+    {d : ByteArray} {w : World} :
+    stepTerm I env st (.revertBareWord a) ≠ .halt (.ends (.ok (d, w))) ∧
+      stepTerm I env st (.revertBareWord a) ≠ .halt (.ends (.error (.stop d w))) := by
+  constructor <;> intro he <;> simp only [stepTerm] at he <;> (repeat' split at he) <;> simp_all
+
 /-- `evm_revert_word` reverts: it never returns or stops. -/
 theorem stepTerm_revertWord {I : ExecutionEnv} {env : HEnv} {st : H.State} {a b : Operand}
     {d : ByteArray} {w : World} :
@@ -297,7 +306,9 @@ theorem deployReturns_block {hs : HSection} {sym : String} (hd : hs.deployReturn
     (∀ s ∈ b.body, s.inst.noStop = true) ∧ (match b.term with
       | .base t => t.noStop
       | .returnCode .. => b.returnsSym sym
-      | .revertWord .. => true) = true := by
+      | .revertWord .. => true
+      | .returnWord .. => false
+      | .revertBareWord .. => true) = true := by
   unfold HSection.deployReturns at hd
   simp only [List.all_eq_true, Bool.and_eq_true] at hd
   exact hd f hf b hb
@@ -378,7 +389,13 @@ theorem func_stops {P : HSection} {I : ExecutionEnv} {sym : String} {off size : 
         rw [heq] at ht
         rcases he with rfl | rfl
         · exact absurd ht stepTerm_revertWord.1
-        · exact absurd ht stepTerm_revertWord.2)
+        · exact absurd ht stepTerm_revertWord.2
+      · cases hterm
+      · next a heq =>
+        rw [heq] at ht
+        rcases he with rfl | rfl
+        · exact absurd ht stepTerm_revertBareWord.1
+        · exact absurd ht stepTerm_revertBareWord.2)
     (bodyHalt := fun hb _ _ ih hf =>
       ih (deployReturns_block hd hf (List.mem_of_find?_eq_some hb)).1)
     (mk := fun hf _ _ _ ih => ih (List.mem_of_find?_eq_some hf))

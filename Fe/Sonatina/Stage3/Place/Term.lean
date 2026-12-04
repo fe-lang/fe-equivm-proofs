@@ -873,6 +873,8 @@ theorem FnUnp.termObl {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be r
       rw [← ht]; exact U.termCode I cM hb ht hto O hI hE hres
     | revertWord s wd =>
       rw [← ht]; exact U.termWord I cM hb ht hto O hI hE hres
+    | returnWord w => rw [ht] at hto; simp [termOk] at hto
+    | revertBareWord w => rw [ht] at hto; simp [termOk] at hto
     | base t =>
       rw [ht] at hto
       simp only [termOk, Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at hto

@@ -471,6 +471,7 @@ def termOk (c : FCtx) (vm : VM) (rets : List Ty) (t : HTerm) (ms : List Stmt) (m
       unless rest.isEmpty && mt == Term.evmReturn (imm 0) l' do none
       some ()).isSome
   | .revertWord s w => revertWordOk c vm s w ms mt
+  | .returnWord _ | .revertBareWord _ => false
   | .base t => ms.isEmpty && mapTerm c vm rets t == some mt
 
 /-- The list without repeats, its first occurrences kept last to first (structural, so that the

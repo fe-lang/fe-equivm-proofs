@@ -66,6 +66,8 @@ theorem FnUnp.tshape (U : FnUnp src low r fn fr fl e me be rs)
       · exact LowStmt.ro (LowRO.pure rfl)
       · exact LowStmt.store (a := 0) (by norm_num)
       · exact LowStmt.store (a := 4) (by norm_num)
+  | returnWord w => rw [ht] at hto; simp [termOk] at hto
+  | revertBareWord w => rw [ht] at hto; simp [termOk] at hto
 
 /-- The footprint table at the name of a function of the section is the function's. -/
 theorem mkFn_fp {src : HSection} {low : Module} {r : Record} {efp : Option Nat} {k : Nat}

@@ -2641,6 +2641,32 @@ theorem stepTerm_rel (I : ExecutionEnv) (hs : StRel ρ st' st) {e' e : H.HEnv}
         exact rfl
       · exact True.intro
     · exact True.intro
+  | returnWord w =>
+    simp only [H.stepTerm]
+    split
+    · rename_i x' hx'
+      obtain ⟨x, hx, hxr⟩ := evalOp_rel he hx'
+      rw [hx]
+      dsimp only
+      rw [hxr.isScalar_eq]
+      split
+      · rw [hxr.word_eq hs, hs.world]
+        exact rfl
+      · exact True.intro
+    · exact True.intro
+  | revertBareWord w =>
+    simp only [H.stepTerm]
+    split
+    · rename_i x' hx'
+      obtain ⟨x, hx, hxr⟩ := evalOp_rel he hx'
+      rw [hx]
+      dsimp only
+      rw [hxr.isScalar_eq]
+      split
+      · rw [hxr.word_eq hs]
+        exact rfl
+      · exact True.intro
+    · exact True.intro
 
 
 /-! ## Statements and the fundamental law -/

@@ -320,6 +320,14 @@ theorem stepTerm_ret_noRet {I : ExecutionEnv} {e : H.HEnv} {st : H.State} {t : H
     simp only [H.stepTerm] at h
     repeat' split at h
     all_goals simp_all
+  | returnWord w =>
+    simp only [H.stepTerm] at h
+    repeat' split at h
+    all_goals simp_all
+  | revertBareWord w =>
+    simp only [H.stepTerm] at h
+    repeat' split at h
+    all_goals simp_all
 
 /-- A run of the blocks of a function with no `return` does not end in a return. -/
 theorem blocks_no_ret {C : CallRel (HLang c I)} {f : H.HFunc}

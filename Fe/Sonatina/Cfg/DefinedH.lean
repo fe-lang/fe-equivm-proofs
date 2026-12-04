@@ -494,6 +494,14 @@ theorem stepTerm_goto {I : ExecutionEnv} {env : H.HEnv} {st : H.State} {t : H.HT
     simp only [H.stepTerm] at h
     repeat' split at h
     all_goals cases h
+  | returnWord w =>
+    simp only [H.stepTerm] at h
+    repeat' split at h
+    all_goals cases h
+  | revertBareWord w =>
+    simp only [H.stepTerm] at h
+    repeat' split at h
+    all_goals cases h
   | base t =>
     cases t <;> simp only [H.stepTerm] at h
     all_goals (repeat' split at h)

@@ -576,6 +576,8 @@ theorem stepTerm_not_ret (I : ExecutionEnv) (env : HEnv) (st : H.State) {t : HTe
     | _ => simp only [H.stepTerm]; (repeat' split) <;> simp
   | returnCode o l => simp only [H.stepTerm]; (repeat' split) <;> simp
   | revertWord a w => simp only [H.stepTerm]; (repeat' split) <;> simp
+  | returnWord w => simp only [H.stepTerm]; (repeat' split) <;> simp
+  | revertBareWord w => simp only [H.stepTerm]; (repeat' split) <;> simp
 
 /-- The output's terminator result against the input's. -/
 def TermRel (rets : List Ty) (st₂ : H.State) :
