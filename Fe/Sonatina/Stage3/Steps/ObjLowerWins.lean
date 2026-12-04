@@ -90,4 +90,49 @@ theorem win_one {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f
         subst h2
         exact .inr (.inl ⟨x, rfl, fun post => ExecBodyO.halt hst⟩)
 
+/-- The output's `alloca` against the input's `obj.alloc` of the same size. -/
+theorem _root_.Fe.Sonatina.H.StP.allocObj {st' st : H.State} (h : StP st' st) (n a : Nat) (fresh : List UInt8) :
+    StP (st'.alloc .alloca n a fresh) (st.allocObj n a fresh) := by
+  refine ⟨h.world, h.heapReq, by simp [H.State.alloc, H.State.allocObj, h.size], ?_, h.pf.alloc _ _ _ _⟩
+  intro b blk hb
+  simp only [H.State.allocObj, Array.getElem?_push] at hb
+  simp only [H.State.alloc, Array.getElem?_push]
+  split at hb
+  · rename_i hbs
+    rw [h.size, if_pos hbs]
+    cases hb
+    refine ⟨_, rfl, rfl, rfl, rfl, by simp, fun i => Or.inr ?_⟩
+    simp only [Array.getD_eq_getD_getElem?, List.getElem?_toArray, List.getElem?_map]
+    cases fresh[i]? <;> rfl
+  · rename_i hbs
+    rw [h.size, if_neg hbs]
+    exact h.blocks b blk hb
+
+/-- `obj.alloc` against `alloca` of the lowered type. -/
+theorem stepSim_alloc {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) {I : ExecutionEnv} {env' env : HEnv} {st' st : H.State}
+    {v : Nat} {T : Ty} (hl : Ty.live c.structs em dead sizeFuel T = true)
+    (hsz : (H.sizeOf c.structs sizeFuel T).isSome = true) (hS : StP st' st) :
+    StepSim c' c em les I env' env st' st ⟨[(v, .objRef T)], .objAlloc T⟩
+      ⟨[(v, .ptr (lowerTyE em T))], .base (.alloca (lowerTyE em T))⟩ := by
+  intro r' h
+  obtain ⟨n0, hn0⟩ := Option.isSome_iff_exists.mp hsz
+  cases h with
+  | ok hi => simp [H.stepInst] at hi
+  | exit hi => simp [H.stepInst] at hi
+  | ub hi => simp [H.stepInst] at hi
+  | alloca hs hn ha hf =>
+    injection hs with hs
+    injection hs with hs
+    subst hs
+    have h1 := sizeOf_lowerTyE hT sizeFuel le_rfl T n0 hl hn0
+    rw [h1] at hn
+    obtain rfl := Option.some.inj hn
+    refine .inr ⟨_, .objAlloc rfl hn0 ha hf, ?_⟩
+    simp only [ResRel]
+    exact ⟨fun _ => .cons (.objRef T (Or.inl (congrArg (H.Val.ptr · 0) hS.size))) .nil, hS.allocObj _ _ _⟩
+  | objAlloc hs => cases hs
+  | malloc hs => cases hs
+  | exhausted hs => cases hs
+
 end Fe.Sonatina.Stage3.Place.ObjLower
