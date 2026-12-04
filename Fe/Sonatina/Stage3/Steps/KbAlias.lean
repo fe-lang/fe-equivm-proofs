@@ -550,8 +550,9 @@ def secCheckUpdate (S' : HSection) (recs : List (String × Hint)) (pre : List HF
     | some f' => decide (f' = f) ||
         checkFunc S'.module.structs S'.module.globals ((recs.lookup f.name).getD []) f f'
 
-def checkUpdate (h' : H.Object) (recs : List (String × Hint)) (init runtime : List HFunc) : Bool :=
-  secCheckUpdate h'.init recs init && secCheckUpdate h'.runtime recs runtime
+/-- The step: `recsI` and `recsR` are the claims of the functions of the constructor section and of the runtime. -/
+def checkUpdate (h' : H.Object) (recsI recsR : List (String × Hint)) (init runtime : List HFunc) : Bool :=
+  secCheckUpdate h'.init recsI init && secCheckUpdate h'.runtime recsR runtime
 
 /-- The section `S'`, with the functions `pre` put back, is refined by `S'` for the calls whose execution environment satisfies
     `Q`, when the calldata of those calls fits and `secCheckUpdate` accepts `pre`. -/
@@ -589,8 +590,8 @@ theorem secCheckUpdate_soundIf {Q : ExecutionEnv → Prop} (hQ : ∀ I, Q I → 
 
 /-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined by `h'` under the conditions
     of the frame, when `checkUpdate` accepts them. -/
-theorem checkUpdate_soundIf (rc ic : ByteArray) {h' : H.Object} {recs : List (String × Hint)}
-    {init runtime : List HFunc} (he : checkUpdate h' recs init runtime = true) :
+theorem checkUpdate_soundIf (rc ic : ByteArray) {h' : H.Object} {recsI recsR : List (String × Hint)}
+    {init runtime : List HFunc} (he : checkUpdate h' recsI recsR init runtime = true) :
     ObjRefinesQ rc ic ⟨h'.init.update init, h'.runtime.update runtime⟩ h' := by
   simp only [checkUpdate, Bool.and_eq_true] at he
   exact ObjRefinesIf.of_secs (secCheckUpdate_soundIf (fun _ hI => hI.1) he.1)
