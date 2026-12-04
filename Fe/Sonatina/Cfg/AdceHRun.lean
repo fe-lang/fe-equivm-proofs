@@ -4,10 +4,11 @@ import Fe.Sonatina.Cfg.AdceHEvm
 # A removable statement runs to values that bind, or to `ub` (`s3/adceh`)
 
 `DeadAt c I env st s`: the statement `s`, at an environment and state, steps to values that bind in
-the same state, or halts `ub` or `exhausted` (which excuse any output).  `rmInst_dead`: a
-statement `rmInst` accepts is `DeadAt`, at any environment in which its operands evaluate to values
+the same state, or halts `ub` or `exhausted` (which excuse any output).  `rmInstS_dead`: a
+statement `rmInstS` accepts is `DeadAt`, at any environment in which its operands evaluate to values
 of their declared types (`DefinedH.OperandOk`, which `DefinedH.stmt_uses` gives at a point of the
-input).  One lemma per class of `rmInst`; the instruction's run is `H.stepInst`'s, unfolded.
+input), for a context that declares the symbols `rmInstS` is given (`SymsDeclared`).  One lemma per
+class of `rmInstS`; the instruction's run is `H.stepInst`'s, unfolded.
 -/
 
 namespace Fe.Sonatina.Cfg.AdceH
@@ -399,14 +400,28 @@ theorem dead_constIndex {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {env : HEnv} 
         exact ty_beq_self elem
     | int _ | ptr _ | objRef _ | unit | struct _ | constRef _ | enum _ => simp at hrest
 
+/-! ## Symbols -/
+
+/-- A `sym_addr` of a symbol the context declares gives its address, which fits `i256`. -/
+theorem dead_symAddr {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : H.State} {s : HStmt}
+    {syms : List String} {d : Nat} {τ : Ty} {n : String} (hsyms : SymsDeclared c syms)
+    (hd : s.dsts = [(d, τ)]) (hinst : s.inst = .base (.symAddr n))
+    (h : (decide (τ = .int 256) && syms.contains n) = true) : DeadAt c I env st s := by
+  simp only [Bool.and_eq_true, decide_eq_true_eq, List.contains_iff_mem] at h
+  obtain ⟨rfl, hn⟩ := h
+  obtain ⟨offset, size, hsym, hlt⟩ := hsyms n hn
+  exact DeadAt.ok1 (v := .int 256 offset) hd (by rw [hinst]; simp [H.stepInst, hsym])
+    (by simp only [Val.fitsIn, beq_self_eq_true, Bool.true_and]; exact decide_eq_true hlt)
+
 /-! ## The classes together -/
 
-/-- A statement `rmInst` accepts, at operands that evaluate to values of their declared types,
-    steps to values that bind in the same state, or halts `ub`. -/
-theorem rmInst_dead {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {s : HStmt}
-    (h : rmInst c.structs c.globals f.decls s = true) {env : HEnv} {st : H.State}
-    (hx : ∀ o ∈ s.inst.args, OperandOk f c.structs env o) : DeadAt c I env st s := by
-  unfold rmInst at h
+/-- A statement `rmInstS` accepts, at operands that evaluate to values of their declared types, in a
+    context that declares `syms`, steps to values that bind in the same state, or halts `ub`. -/
+theorem rmInstS_dead {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {s : HStmt} {syms : List String}
+    (hsyms : SymsDeclared c syms) (h : rmInstS c.structs c.globals syms f.decls s = true)
+    {env : HEnv} {st : H.State} (hx : ∀ o ∈ s.inst.args, OperandOk f c.structs env o) :
+    DeadAt c I env st s := by
+  unfold rmInstS at h
   split at h
   · next d τ ty args hd hinst => exact dead_aggMake hd hinst h hx
   · next d τ a k hd hinst => exact dead_extract hd hinst h hx
@@ -427,6 +442,7 @@ theorem rmInst_dead {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {s : HStmt}
   · next d τ ty g hd hinst => exact dead_constRef hd hinst h
   · next d τ baseTy base idxs hd hinst => exact dead_constProj hd hinst h hx
   · next d τ baseTy base idx hd hinst => exact dead_constIndex hd hinst h hx
+  · next d τ n hd hinst => exact dead_symAddr hsyms hd hinst h
   · cases h
 
 end Fe.Sonatina.Cfg.AdceH
