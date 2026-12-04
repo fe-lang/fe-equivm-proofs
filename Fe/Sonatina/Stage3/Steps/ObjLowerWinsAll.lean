@@ -89,6 +89,53 @@ theorem winSim_enumExtract (T : Setup tb S c' c I f f' C' C) {b k : Nat} {blk : 
   | enumExtract ha hv hk hw' hg => exact win_enumExtract T hb hr hs ha hv hk hw' hg hnf hE hEF hpi hff hS hrun
   | plain hn _ _ _ => simp [HInst.isObj] at hn
 
+/-- Every window that is no call. -/
+theorem winSim_all (hMake : MakeSim tb S c' c I f f' C' C) : WinSim tb S c' c I f f' C' C := by
+  intro T b k blk s out rest env' env st' st bo hb hr hs hw hnc hnf hE hEF hpi hS hff hrun
+  obtain ⟨dsts, inst⟩ := s
+  cases inst with
+  | objAlloc T0 => exact winSim_alloc T hb hr hE hEF hpi hff hS hrun hs hw hnf
+  | objProj baseTy base idxs => exact winSim_proj T hb hr hE hEF hpi hff hS hrun hs hw hnf
+  | objIndex baseTy base idx =>
+    cases baseTy with
+    | array e len => exact winSim_index T hb hr hE hEF hpi hff hS hrun hs hw hnf
+    | _ => cases hw with | plain hn _ _ _ => simp [HInst.isObj] at hn
+  | objLoad ty obj => exact winSim_load T hb hr hE hEF hpi hff hS hrun hs hw hnf
+  | objStore ty obj val => exact winSim_store T hb hr hE hEF hpi hff hS hrun hs hw hnf
+  | objStoreV ty obj val => exact winSim_storeV T hb hr hE hEF hpi hff hS hrun hs hw hnf
+  | objMaterializeStack ty o => exact winSim_mat T hb hr hE hEF hpi hff hS hrun hs hw hnf
+  | enumMake E V args => exact hMake T hb hr hs hw hnf hE hEF hpi hS hff hrun
+  | enumTag a => exact winSim_enumTag T hb hr hs hw hnf hE hEF hpi hff hS hrun
+  | enumIsVariant a V => exact winSim_enumIsVariant T hb hr hs hw hnf hE hEF hpi hff hS hrun
+  | enumAssertVariant a V => exact winSim_enumAssertVariant T hb hr hs hw hnf hE hEF hpi hff hS hrun
+  | enumExtract a V kk => exact winSim_enumExtract T hb hr hs hw hnf hE hEF hpi hff hS hrun
+  | enumGetTag E o =>
+    cases hw with
+    | enumGetTag hl ho hg hsz hlv => exact win_enumGetTag T hb hr hs ho hl hg hnf hE hEF hpi hff hS hrun
+    | plain hn _ _ _ => simp [HInst.isObj] at hn
+  | enumAssertVariantRef E o V =>
+    cases o with
+    | var vO =>
+      cases hw with
+      | enumAssertVariantRef hvs hV hl hd hr' hch hsz hlv =>
+        exact win_enumAssertVariantRef T hb hr hs hvs hd hr' hnf hE hEF hpi hff hS hrun
+      | plain hn _ _ _ => simp [HInst.isObj] at hn
+    | imm w n => cases hw with | plain hn _ _ _ => simp [HInst.isObj] at hn
+  | enumProj E o V kk =>
+    cases hw with
+    | enumProj ho hv hk hw' hg hsz hlv => exact win_enumProj T hb hr hs ho hv hk hw' hg hlv hnf hE hEF hpi hff hS hrun
+    | plain hn _ _ _ => simp [HInst.isObj] at hn
+  | _ =>
+    cases hw with
+    | plain hn hinv hlive hgep => exact winSim_plain T hb hr hs hn hnc hinv hlive hgep hnf hE hEF hpi hff hS hrun
+
 end windows
+
+/-- The window lemmas for every function, from the unfolded `enum.make` and the fold. -/
+theorem winFacts_of (hMake : ∀ (tb : Tab) (S : HSection) (c' c : H.Ctx) (I : ExecutionEnv) (f f' : HFunc)
+      (C' : CallRel (HLang c' I)) (C : CallRel (HLang c I)), MakeSim tb S c' c I f f' C' C)
+    (hFold : ∀ (tb : Tab) (S : HSection) (c' c : H.Ctx) (I : ExecutionEnv) (f f' : HFunc)
+      (C' : CallRel (HLang c' I)) (C : CallRel (HLang c I)), FoldSim tb S c' c I f f' C' C) : WinFacts :=
+  fun tb S c' c I f f' C' C => ⟨winSim_all (hMake tb S c' c I f f' C' C), hFold tb S c' c I f f' C' C⟩
 
 end Fe.Sonatina.Stage3.Place.ObjLower
