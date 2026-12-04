@@ -346,7 +346,7 @@ def freshWin (cx : Cx) (v : Nat) (g : GM Operand) (out : List HStmt) :
   match gen g out with
   | .error e => .error e
   | .ok (.var z, _, rest, zs) =>
-    if cx.ren.lookup v == some z then .ok (rest, [v], zs)
+    if cx.ren.lookup v == some z && zs.contains z then .ok (rest, [v], zs)
     else .error "the result of an enum window is not the alias of the input's result"
   | .ok (.imm .., _, _, _) => .error "an enum window that ends in an immediate"
 
@@ -369,7 +369,8 @@ def isFold (cx : Cx) (s s₂ : HStmt) : Bool :=
 def winFold (cx : Cx) (s s₂ : HStmt) (out : List HStmt) : Except String (List HStmt × List Nat) :=
   match s.inst, s.dsts, s₂.inst, s₂.dsts with
   | .enumMake E V args, [(v, .enum E₀)], .objStoreV T o (.var v₂), [] =>
-    if E₀ == E && v₂ == v && T == .enum E && cx.uses v == 1 && cx.opTy' o == some (.objRef T) then
+    if E₀ == E && v₂ == v && T == .enum E && cx.uses v == 1 && (cx.ren.lookup v).isNone &&
+        cx.opTy' o == some (.objRef T) then
       match cx.variant E V with
       | none => .error "a folded store of a variant the layout lacks, or of an enum that holds a reference"
       | some (le, tys) =>
