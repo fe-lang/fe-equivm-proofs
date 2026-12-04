@@ -217,44 +217,162 @@ def enumMapOf (structs structs' : List (String × List Ty)) : Except String Enum
     | [E] => .ok (E, L)
     | _ => .error s!"the struct {L} is no lowered enum"
 
+/-- A type all of whose single-word leaves, through the struct table, are `i256` or pointers: the type of a part of a
+    lowered enum.  A typed load of one cannot hit a narrow word (`State.load` at `i256` and at a pointer is `none` only on
+    poison and on fragments of a pointer that does not fit). -/
+def wordType (structs : List (String × List Ty)) : Nat → Ty → Bool
+  | _, .int 256 | _, .ptr _ => true
+  | 0, _ => false
+  | fuel + 1, ty =>
+    match ty.fieldTys structs with
+    | some cs => cs.all (wordType structs fuel)
+    | none => false
+
+/-- The struct `n` with fields `fs` before the pass: nothing if it is an enum's entry or lowered by `lowerTyE`, itself if
+    the pass leaves it as it was (a dead struct).  An error for a struct the pass drops or changes in another way. -/
+def deadHead (structs structs' : List (String × List Ty)) (em : EnumMap) (n : String) (fs : List Ty) :
+    Except String (List String) :=
+  if isEnumTableEntry structs n then pure []
+  else match structs'.lookup n with
+    | none => throw s!"the struct {n} is dropped"
+    | some fs' =>
+      if fs' == fs.map (lowerTyE em) then pure []
+      else if fs' == fs then pure [n]
+      else throw s!"the struct {n} is neither lowered nor left"
+
+/-- The dead structs of a table. -/
+def deadOf (structs structs' : List (String × List Ty)) (em : EnumMap) : List (String × List Ty) →
+    Except String (List String)
+  | [] => .ok []
+  | (n, fs) :: rest => do
+    let here ← deadHead structs structs' em n fs
+    let rest ← deadOf structs structs' em rest
+    return here ++ rest
+
+/-- Every part of a payload type, down to its leaves, takes a word: no zero-size aggregate among its fields or their
+    children.  (`readWordF` of a field with no word is a `zero.T`, which a load of the lowered struct does not give.) -/
+def allWords (structs : List (String × List Ty)) : Nat → Ty → Bool
+  | 0, ty =>
+    match wordsOf structs ty with
+    | some w => decide (0 < w) && (ty.fieldTys structs).isNone
+    | none => false
+  | fuel + 1, ty =>
+    match wordsOf structs ty with
+    | some w =>
+      decide (0 < w) &&
+        match ty.fieldTys structs with
+        | none => true
+        | some cs => cs.all (allWords structs fuel)
+    | none => false
+
+/-- The parts start where the previous ones end (part `i` starts at the total words of the parts before it), and each has a
+    word. -/
+def partsCumulative (structs : List (String × List Ty)) : Nat → List (Nat × Ty) → Bool
+  | _, [] => true
+  | pos, (w, ty) :: rest =>
+    w == pos && match wordsOf structs ty with
+      | some n => 0 < n && partsCumulative structs (pos + n) rest
+      | none => false
+
+/-- The lowered struct has a size wherever the enum has one, at every fuel, and the same: the lowered type nests no
+    deeper than the enum. -/
+def sizeAtEveryFuel (structs structs' : List (String × List Ty)) (E L : String) : Bool :=
+  (List.range (sizeFuel + 1)).all fun f =>
+    match H.sizeOf structs f (.enum E) with
+    | none => true
+    | some a => H.sizeOf structs' f (.struct L) == some a
+
+mutual
+/-- The index paths of the nodes `writeWordF` (`ObjLowerGen`) sets for a value of type `ty` at payload `word`, with `fuel` for
+    the nesting of `ty`: the path of the node of type `ty` or of the leaf, and the children's if `ty` is cast to a node
+    of its words. -/
+def writePaths (structs : List (String × List Ty)) (le : LoweredEnum) : Nat → Nat → Ty → Option (List (List Nat))
+  | 0, _, _ => none
+  | fuel + 1, word, ty => do
+    let w ← wordsOf structs ty
+    if w == 0 then return []
+    let path ← le.path structs word ty
+    let (_, nodeTy) ← path.getLast?
+    if nodeTy == ty then return [path.map (·.1)]
+    else match ty.fieldTys structs with
+      | none => return [path.map (·.1)]
+      | some children => writePathsList structs le fuel word children
+
+/-- The paths written for the children of a type, from the word `word`, one child after the other. -/
+def writePathsList (structs : List (String × List Ty)) (le : LoweredEnum) (fuel : Nat) :
+    Nat → List Ty → Option (List (List Nat))
+  | _, [] => some []
+  | word, child :: cs => do
+    let ps ← writePaths structs le fuel word child
+    let cw ← wordsOf structs child
+    let rest ← writePathsList structs le fuel (word + cw) cs
+    return ps ++ rest
+end
+
+/-- The nodes written for the fields of each variant are none an ancestor of another (distinct fields have distinct
+    words, so a node holds the words of one): the index paths `writePaths` lists are pairwise not prefixes of one
+    another.  A write to a node leaves the others as they were. -/
+def fieldPathsOk (structs : List (String × List Ty)) (le : LoweredEnum) : Bool :=
+  le.fields.all fun fs =>
+    match fs.mapM fun (w, t) => writePaths structs le sizeFuel w t with
+    | none => false
+    | some pss => decide (pss.flatten.Pairwise fun p q => ¬ p <+: q ∧ ¬ q <+: p)
+
+/-- The layout of the lowered enum `E`, whose lowered struct is `L`, in the table `structs'` after the pass. -/
+def leOf (structs structs' : List (String × List Ty)) (em : EnumMap) (p : String × String) :
+    Except String LoweredEnum :=
+  match enumVariants structs p.1 with
+  | none => .error s!"the enum {p.1} has no variants"
+  | some vs =>
+    if vs.isEmpty then .error s!"the enum {p.1} has no variants"
+    else if !vs.all (·.all (Ty.vType structs sizeFuel)) then .error s!"the enum {p.1} has a field that is no value"
+    else match payloadParts structs' (vs.map (·.map (lowerTyE em))) with
+      | none => .error s!"the enum {p.1} has no layout"
+      | some parts =>
+        if !(structs'.lookup p.2 == some (.int (tagBits vs.length) :: parts.map (·.2))) then
+          .error s!"the struct {p.2} is not the layout of {p.1}"
+        else if !parts.all (fun q => wordType structs' sizeFuel q.2) then
+          .error s!"the struct {p.2} has a part with a narrow word"
+        else if !(vs.map (·.map (lowerTyE em))).all (·.all fun F =>
+            wordsOf structs' F == some 0 || allWords structs' (sizeFuel - 1) F) then
+          .error s!"the enum {p.1} has a field with a part that has no word"
+        else if !partsCumulative structs' 0 parts then .error s!"the parts of the struct {p.2} do not follow each other"
+        else if !sizeAtEveryFuel structs structs' p.1 p.2 then
+          .error s!"the struct {p.2} nests deeper than the enum {p.1}"
+        else match H.sizeOf structs sizeFuel (.enum p.1), H.sizeOf structs' sizeFuel (.struct p.2) with
+          | some a, some b =>
+            if a != b then .error s!"the struct {p.2} is not the size of {p.1}"
+            else match (vs.map (·.map (lowerTyE em))).mapM (fieldWords structs') with
+              | none => .error s!"the enum {p.1} has no field words"
+              | some fields =>
+                if !fieldPathsOk structs' ⟨p.1, p.2, tagBits vs.length, parts, fields⟩ then
+                  .error s!"the enum {p.1} has two fields whose payload paths overlap"
+                else .ok ⟨p.1, p.2, tagBits vs.length, parts, fields⟩
+          | _, _ => .error s!"the struct {p.2} is not the size of {p.1}"
+
 /-- Why the table after the pass is not the table before it with its enums lowered: the map from enums to their
     lowered structs, the structs the pass leaves as they were while they name a lowered type (dead structs), and the
     layouts. -/
 def tableOk (structs structs' : List (String × List Ty)) :
-    Except String (EnumMap × List String × List LoweredEnum) := do
-  unless nodupN (structs.map (·.1)) && nodupN (structs'.map (·.1)) do throw "a struct table declares a name twice"
-  let em ← enumMapOf structs structs'
-  unless nodupN (em.map (·.1)) do throw "an enum is lowered twice"
-  -- the enum entries are verbatim, and no struct the pass adds is or names an enum
-  for (n, fs) in structs do
-    if isEnumTableEntry structs n then
-      unless structs'.lookup n == some fs do throw s!"the enum entry {n} changes"
-  for (n, _) in structs' do
-    if (structs.lookup n).isNone && !(em.any (·.2 == n)) then throw s!"the pass adds the struct {n}"
-  -- the other structs are lowered, or left
-  let mut dead : List String := []
-  for (n, fs) in structs do
-    unless isEnumTableEntry structs n do
-      match structs'.lookup n with
-      | none => throw s!"the struct {n} is dropped"
-      | some fs' =>
-        if fs' == fs.map (lowerTyE em) then pure ()
-        else if fs' == fs then dead := dead ++ [n]
-        else throw s!"the struct {n} is neither lowered nor left"
-  -- the lowered enums
-  let mut les : List LoweredEnum := []
-  for (E, L) in em do
-    let some vs := enumVariants structs E | throw s!"the enum {E} has no variants"
-    if vs.isEmpty then throw s!"the enum {E} has no variants"
-    unless vs.all (·.all (Ty.vType structs sizeFuel)) do throw s!"the enum {E} has a field that is no value"
-    let lowVs := vs.map (·.map (lowerTyE em))
-    let some parts := payloadParts structs' lowVs | throw s!"the enum {E} has no layout"
-    let tb := tagBits vs.length
-    unless structs'.lookup L == some (.int tb :: parts.map (·.2)) do throw s!"the struct {L} is not the layout of {E}"
-    unless H.sizeOf structs sizeFuel (.enum E) == H.sizeOf structs' sizeFuel (.struct L) do
-      throw s!"the struct {L} is not the size of {E}"
-    let some fields := lowVs.mapM (fieldWords structs') | throw s!"the enum {E} has no field words"
-    les := les ++ [⟨E, L, tb, parts, fields⟩]
-  return (em, dead, les)
+    Except String (EnumMap × List String × List LoweredEnum) :=
+  if !(nodupN (structs.map (·.1)) && nodupN (structs'.map (·.1))) then .error "a struct table declares a name twice"
+  else match enumMapOf structs structs' with
+  | .error e => .error e
+  | .ok em =>
+    if !nodupN (em.map (·.1)) then .error "an enum is lowered twice"
+    -- the enum entries are verbatim, and no struct the pass adds is or names an enum
+    else match structs.find? (fun (n, fs) => isEnumTableEntry structs n && !(structs'.lookup n == some fs)) with
+    | some (n, _) => .error s!"the enum entry {n} changes"
+    | none =>
+      match structs'.find? (fun (n, _) => (structs.lookup n).isNone && !(em.any (·.2 == n))) with
+      | some (n, _) => .error s!"the pass adds the struct {n}"
+      | none =>
+        -- the other structs are lowered, or left; the lowered enums
+        match deadOf structs structs' em structs with
+        | .error e => .error e
+        | .ok dead =>
+          match em.mapM (leOf structs structs' em) with
+          | .error e => .error e
+          | .ok les => .ok (em, dead, les)
 
 end Fe.Sonatina.Stage3.Place.ObjLower
