@@ -193,4 +193,94 @@ theorem win_enumGetTag {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEn
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hs'
       rcases hs' with rfl | rfl <;> simp only [List.mem_singleton] at hd <;> subst hd <;> simp [hzs]
 
+theorem foldl_add_eq_sum : ∀ (l : List Nat) (a : Nat), l.foldl (· + ·) a = a + l.sum
+  | [], a => by simp
+  | x :: l, a => by
+    simp only [List.foldl_cons, List.sum_cons]
+    rw [foldl_add_eq_sum l (a + x)]
+    omega
+
+theorem mapM_sizeOf_lowerTyE {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) {f : Nat} (hf : f ≤ sizeFuel) :
+    ∀ (tys : List Ty) (ss : List Nat), (∀ F ∈ tys, Ty.live c.structs em dead f F = true) →
+      tys.mapM (H.sizeOf c.structs f) = some ss → (tys.map (lowerTyE em)).mapM (H.sizeOf c'.structs f) = some ss
+  | [], ss, _, h => by simpa using h
+  | t :: tys, ss, hl, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+    obtain ⟨s, hs, ss', hss', rfl⟩ := h
+    simp only [List.map_cons, List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq]
+    exact ⟨s, sizeOf_lowerTyE hT f hf t s (hl t (List.mem_cons_self ..)) hs, ss',
+      mapM_sizeOf_lowerTyE hT hf tys ss' (fun F hF => hl F (List.mem_cons_of_mem _ hF)) hss', rfl⟩
+
+theorem fieldWords_of_mapM {structs' : List (String × List Ty)} {vss' : List (List Ty)}
+    {fields : List (List (Nat × Ty))} (h : vss'.mapM (fieldWords structs') = some fields) {t : Nat}
+    {wfs : List (Nat × Ty)} {tys : List Ty} (hv : vss'[t]? = some tys) (hf : fields[t]? = some wfs) :
+    fieldWords structs' tys = some wfs := by
+  obtain ⟨hl, hg⟩ := getElem_of_mapM_some _ h
+  have ht : t < vss'.length := by
+    by_contra hc; rw [List.getElem?_eq_none (by omega)] at hv; cases hv
+  have h1 := hg t ht
+  rw [List.getElem?_eq_getElem ht] at hv
+  rw [List.getElem?_eq_getElem (by omega)] at hf
+  obtain rfl := Option.some.inj hv
+  obtain rfl := Option.some.inj hf
+  exact h1
+
+/-- The offset `enum.proj` adds in the input is the one the output's `gep` along the path adds. -/
+theorem enumProj_gep {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) {le : LoweredEnum} (hle : le ∈ les) {E : String}
+    (hEq : le.enumName = E) {vss : List (List Ty)} (hvss : enumVariants c.structs E = some vss) {V k : Nat}
+    {tys : List Ty} (hV : vss[V]? = some tys) {wfs : List (Nat × Ty)} (hwfs : le.fields[V]? = some wfs) {F : Ty}
+    (hk : tys[k]? = some F) {word : Nat} {lty : Ty} (hwk : wfs[k]? = some (word, lty))
+    (hlv : Ty.live c.structs em dead sizeFuel (.enum E) = true) (hw : wordsOf c'.structs lty ≠ some 0)
+    {p : List (Nat × Ty)} (hp : le.path c'.structs word lty = some p) {w : H.Val → Nat}
+    (hwd : ∀ b k, w (.int b k) = k) :
+    lty = lowerTyE em F ∧ enumFieldOffset c.structs (H.sizeOf c.structs sizeFuel) E V k = some (32 + 32 * word) ∧
+      gepOffset c'.structs w (.ptr (.struct le.loweredName)) (.int 64 0 :: p.map fun q => H.Val.int 64 q.1) =
+        some (32 + 32 * word) := by
+  subst hEq
+  have spec := hT.enums le hle
+  obtain ⟨n, hsE, hsL⟩ := spec.size
+  obtain ⟨tb', vs, hent, -, hlen, hlk⟩ := enumVariants_spec hvss
+  obtain ⟨hVlt, hlookup⟩ := hlk V tys hV
+  obtain ⟨g, hg⟩ : ∃ g, sizeFuel = g + 1 := ⟨sizeFuel - 1, by simp [sizeFuel]⟩
+  have hsE' := hsE
+  rw [hg] at hsE'
+  obtain ⟨f', ss, hgf, hss, hsum⟩ := enum_variant_sizes hsE' hent hVlt hlookup
+  have hssF : tys.mapM (H.sizeOf c.structs sizeFuel) = some ss := mapM_sizeOf_mono (by omega) hss
+  have hlvg : ∀ F' ∈ tys, Ty.live c.structs em dead sizeFuel F' = true := by
+    intro F' hF'
+    have hlv' := hlv
+    rw [hg] at hlv'
+    simp only [Ty.live, Bool.and_eq_true, hvss] at hlv'
+    exact live_mono g F' sizeFuel (by omega)
+      (List.all_eq_true.mp (List.all_eq_true.mp hlv'.2 tys (List.mem_of_getElem? hV)) F' hF')
+  have hssL : ((tys.take k).map (lowerTyE em)).mapM (H.sizeOf c'.structs sizeFuel) = some (ss.take k) :=
+    mapM_sizeOf_lowerTyE hT le_rfl (tys.take k) (ss.take k) (fun F' hF' => hlvg F' (List.mem_of_mem_take hF'))
+      (mapM_take hssF k)
+  obtain ⟨vss', hvss', -, -, -, -, hfields, -⟩ := spec.variants
+  obtain rfl : vss' = vss := Option.some.inj (hvss'.symm.trans hvss)
+  have hfw := fieldWords_of_mapM hfields (t := V) (tys := tys.map (lowerTyE em)) (by simp [hV]) hwfs
+  obtain ⟨hlt', ws, hws, hwordeq⟩ := fieldWords_pos hfw k word lty hwk
+  have hlty : lty = lowerTyE em F := by simpa [hk] using hlt'.symm
+  rw [← List.map_take] at hws
+  have hsw : (ss.take k).sum = 32 * ws.sum := mapM_sizes_words (le_refl _) _ _ _ hssL hws
+  refine ⟨hlty, ?_, ?_⟩
+  · unfold enumFieldOffset
+    simp [hent, hVlt, hlookup, hk, mapM_take hssF k, foldl_add_eq_sum]
+    omega
+  · obtain ⟨sk, hsk, hssk⟩ := mapM_getElem?_some hssF hk
+    have hsk' : H.sizeOf c'.structs sizeFuel lty = some sk := by
+      rw [hlty]; exact sizeOf_lowerTyE hT sizeFuel le_rfl F sk (hlvg F (List.mem_of_getElem? hk)) hsk
+    have hwords := wordsOf_eq (le_refl sizeFuel) hsk'
+    have hmul := wordsOf_mul (le_refl sizeFuel) hsk' hwords
+    have hw0 : sk / 32 ≠ 0 := fun h => hw (by rw [hwords, h])
+    have hsplit := congrArg List.sum (List.take_append_drop (k + 1) ss)
+    rw [List.sum_append, List.take_succ, hssk] at hsplit
+    simp only [List.sum_append, Option.toList_some, List.sum_cons, List.sum_nil] at hsplit
+    have hword : word < (n - 32) / 32 := by omega
+    exact path_gep hwd spec.table (fun q hq => WordTy.of_wordType _ _ (spec.wordType q hq)) spec.cumulative
+      (f := g) (by omega) (n := n) (by rw [← hg]; exact hsL) hp hword
+
 end Fe.Sonatina.Stage3.Place.ObjLower
