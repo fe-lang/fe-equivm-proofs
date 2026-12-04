@@ -109,7 +109,7 @@ open Lean Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place Fe.Sonatina.Stage3.
   let rawProfile : Json → Json := modObj "profile" fun _ => .str "speed"
   -- (place, step kind, the text before, profile edit): one pass of each group; the constref group's pass runs before every
   -- pass that lists the function, so the text before it is `lowered`'s, the others have `after`
-  for (k, sk, before, edit) in [(1, "dead_arg_elim", snapOfLowered, id), (plAggregate + 8, "uniform_const_arg", after, id),
+  for (k, sk, before, edit) in [(0, "constref_specialize", snapOfLowered, id), (plAggregate + 15, "load_store", after, id),
       (plRaw + 3, "gvn_rewrite", after, rawProfile), (plRaw + 12, "loop_strength_reduce", after, rawProfile)] do
     let kind := passKinds.getD k "?"
     let step := stepOf sk [before]

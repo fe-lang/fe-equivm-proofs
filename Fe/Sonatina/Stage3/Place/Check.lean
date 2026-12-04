@@ -13,9 +13,10 @@ The rules, in the order `diagnose` tries them (PLAN §3):
 
 - **S1** no dynamic or lazy frame, call preserves or dynamic stack pointer clamp; if the section
   has a heap site, an entry free pointer `e ≥ 0x60`, and no `alloca` range meets `[0x40, 0x60)`.
-- **S2** `alloca`s with a location; heap mallocs, bumping or transient (S10a); terminal fixed
-  mallocs; no free-pointer restore.  **First-stage switch** (`Stage1`): `exact_base` heap
-  mallocs are rejected.
+- **S2** `alloca`s with a location; heap mallocs, bumping or transient (S10a), at an exact base
+  (rule E) or not; terminal fixed mallocs; no free-pointer restore.
+- **E** an exact-base heap malloc lies in the section entry function, at a point where the free
+  pointer still holds the entry value.
 - **S4** every `alloca` range ends at or below `e` when the section has a heap site.
 - **S5** `e`, every `min_base`, fixed base and `alloca` end below `2 ^ 32`.
 - **translation** (`funcLower`), for every source function against the machine function of its
@@ -49,10 +50,6 @@ record's reserve ranges.
 namespace Fe.Sonatina.Stage3.Place
 
 open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Steps
-
-/-- The first-stage switch: when set, the check rejects heap mallocs at an exact base, which
-    `place_lower_sound` does not cover yet. -/
-def Stage1 : Bool := true
 
 /-- Each function of the section with its place and its record. -/
 def placed (src : HSection) (r : Record) : List (Nat × HFunc × FuncRec) :=
@@ -91,9 +88,7 @@ def sitesRecorded (src : HSection) (r : Record) (P : List (Nat × HFunc × FuncR
         if (R.find? x).isSome then none else some s!"S2: alloca v{x} of {f.name} has no location"
       | .base (.malloc _), [(x, _)] => match fr.mallocs.lookup x with
         | none => some s!"S2: evm_malloc v{x} of {f.name} has no placement"
-        | some (.heap _ (some _) _) =>
-          if Stage1 then some s!"stage 1: exact_base heap malloc v{x} of {f.name}" else none
-        | some (.fixed _ .terminal) | some (.heap _ none _) => none
+        | some (.fixed _ .terminal) | some (.heap ..) => none
         | some (.fixed _ _) => some s!"S2: fixed malloc v{x} of {f.name} is not terminal"
       | _, _ => none
 
@@ -140,7 +135,8 @@ def reserveRanges (r : Record) (fr : FuncRec) : List Range :=
   fr.reserves.map fun (lo, hi) => (r.wordAddr lo, r.wordAddr hi)
 
 /-- Rule S9 (spill reserves): a section whose functions have spill reserves has no fixed spill
-    slots, no fixed buffer and no `evm_return_code` (the machine's `codecopy` to 0 writes the
+    slots, no fixed buffer, no exact-base malloc (the spill route does not carry the fresh free
+    pointer) and no `evm_return_code` (the machine's `codecopy` to 0 writes the
     reserves where H is not undefined), and each reserve starts at or above `0x60` and below
     `2 ^ 32`, ends at or below the heap floor if the section has a heap, and meets none of its
     function's own ranges or heap region. -/
@@ -150,6 +146,8 @@ def ruleS9 (r : Record) (P : List (Nat × HFunc × FuncRec)) (ranges : NatMap (N
   else if r.fixedSlots then some "S9: fixed spill slots in a section with spill reserves"
   else if P.any fun (_, _, fr) => fr.mallocs.any fun (_, m) => m matches .fixed .. then
     some "S9: a fixed buffer in a section with spill reserves"
+  else if P.any fun (_, _, fr) => fr.mallocs.any fun (_, m) => m matches .heap _ (some _) _ then
+    some "S9: an exact_base malloc in a section with spill reserves"
   else if P.any fun (_, f, _) => f.blocks.any fun b => b.term matches .returnCode .. then
     some "S9: evm_return_code in a section with spill reserves"
   else
@@ -332,6 +330,8 @@ structure Facts where
   orig : NatMap Orig
   fp : FP
   derived : Derived
+  /-- Block id of the section entry ↦ whether the free pointer is fresh at its start (rule E). -/
+  fresh : NatMap Bool
 
 def Facts.rangesAt (X : Facts) (k : Nat) : NatMap Range := (X.ranges.find? k).getD .empty
 def Facts.origAt (X : Facts) (k : Nat) : Orig := (X.orig.find? k).getD .empty
@@ -347,15 +347,30 @@ def derivedInput (P : List (Nat × HFunc × FuncRec)) :
     List (Nat × HFunc × List (List (HStmt × Option Nat))) :=
   P.map fun (k, f, fr) => (k, f, withCallees fr f)
 
+/-- The place, function and record of the section entry. -/
+def entryOf (src : HSection) (P : List (Nat × HFunc × FuncRec)) : Option (Nat × HFunc × FuncRec) := do
+  let ke ← src.module.funcs.findIdx? (·.name == src.entry)
+  let (_, f, fr) ← P.find? (·.1 == ke)
+  some (ke, f, fr)
+
+/-- The fresh sets of the section entry's blocks (rule E), by rounds. -/
+def freshOf (src : HSection) (P : List (Nat × HFunc × FuncRec)) : NatMap Bool :=
+  if P.any fun (_, f, fr) => fr.hasExact f then
+    match entryOf src P with
+    | some (_, f, fr) => freshIter fr f.blocks (f.blocks.length + 2) (freshStart f.blocks)
+    | none => .empty
+  else .empty
+
 /-- Compute the analyses, or take the record's certificates. -/
 def facts (src : HSection) (r : Record) (P : List (Nat × HFunc × FuncRec)) : Facts :=
   let n := P.length + 2
   let ranges := P.foldl (fun M (k, f, fr) => M.insert k (rangesOf r fr src.module.structs f)) .empty
+  let fresh := freshOf src P
   match r.flagsCert, r.fpCert, r.derivedCert,
       P.mapM (fun (k, _, fr) => fr.origCert.map fun l => (k, NatMap.ofList l)) with
   | some fl, some fp, some (dv, dp, dr), some os =>
     { ranges, flags := NatMap.ofList fl, orig := NatMap.ofList os, fp := NatMap.ofList fp
-      derived := ⟨NatMap.ofList dv, NatMap.ofList dp, dr⟩ }
+      derived := ⟨NatMap.ofList dv, NatMap.ofList dp, dr⟩, fresh }
   | _, _, _, _ =>
   let origAll (F : Flags) : NatMap Orig := P.foldl (fun M (k, f, fr) =>
     M.insert k (origIter fr F k f (f.blocks.length + 2) .empty)) .empty
@@ -371,7 +386,25 @@ def facts (src : HSection) (r : Record) (P : List (Nat × HFunc × FuncRec)) : F
       if changed then flagIter m F' else F'
   let F := flagIter n .empty
   { ranges, flags := F, orig := origAll F, fp := fpIter (fpInput r P ranges) n .empty
-    derived := derivedIter (derivedInput P) (derivedFuel (derivedInput P)) ⟨.empty, .empty, []⟩ }
+    derived := derivedIter (derivedInput P) (derivedFuel (derivedInput P)) ⟨.empty, .empty, []⟩, fresh }
+
+/-- Rule E, the exact-base heap mallocs (design S5): they lie in the section entry function, which
+    takes no parameter and which no function calls; the fresh sets of the entry's blocks are a
+    certificate; each exact malloc is at a fresh point, with the base the entry free pointer. -/
+def ruleExact (src : HSection) (P : List (Nat × HFunc × FuncRec)) (efp : Option Nat) (X : Facts) :
+    Option String :=
+  if !(P.any fun (_, f, fr) => fr.hasExact f) then none
+  else match entryOf src P, efp with
+  | some (ke, f, fr), some e =>
+    if !(P.all fun (k, g, gr) => k == ke || !gr.hasExact g) then
+      some "E: an exact_base heap malloc outside the section entry"
+    else if !(P.all fun (_, g, gr) => !(callees gr g).contains ke) then some "E: the section entry is called"
+    else if !f.params.isEmpty then some "E: the section entry has parameters"
+    else if !freshOk fr f.blocks X.fresh then some s!"E: the fresh sets of {f.name}"
+    else if !exactOk e fr f.blocks X.fresh then
+      some s!"E: an exact_base heap malloc of {f.name} is not at the entry free pointer"
+    else none
+  | _, _ => some "E: an exact_base heap malloc without a section entry or an entry free pointer"
 
 /-- The spill reserves of the section's functions by name, as byte ranges. -/
 def resTable (src : HSection) (r : Record) : RangeTable :=
@@ -425,7 +458,8 @@ def diagnose (src : HSection) (low : Module) (efp : Option Nat) (r : Record) : O
   let P := placed src r
   let X := facts src r P
   let rs := P.flatMap fun (k, f, _) => ownRanges (X.rangesAt k) f
-  (ruleS1 P rs efp) <|> (ruleS2 src r P) <|> (ruleS45 P rs efp) <|> (ruleS9 r P X.ranges efp) <|>
+  (ruleS1 P rs efp) <|> (ruleS2 src r P) <|> (ruleExact src P efp X) <|> (ruleS45 P rs efp) <|>
+  (ruleS9 r P X.ranges efp) <|>
   (let z := zeroMode P rs
    if !fpOk (fpInput r P X.ranges) X.fp then some "S7: footprints"
    else if z && !derivedOk (derivedInput P) X.derived then some "S8: derived values"
