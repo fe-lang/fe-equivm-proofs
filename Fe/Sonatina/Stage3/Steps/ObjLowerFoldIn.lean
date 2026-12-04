@@ -20,7 +20,8 @@ theorem leOf_mem_spec {cx : Cx} {E : String} {le : LoweredEnum} (h : cx.leOf E =
 theorem variant_spec {cx : Cx} {E : String} {V : Nat} {le : LoweredEnum} {tys : List Ty}
     (h : cx.variant E V = some (le, tys)) :
     ∃ vss wfs, cx.leOf E = some le ∧ enumVariants cx.structs E = some vss ∧ vss[V]? = some tys ∧
-      le.fields[V]? = some wfs ∧ wfs.map (·.2) = tys.map cx.lt ∧ V < 2 ^ le.tagBits := by
+      le.fields[V]? = some wfs ∧ wfs.map (·.2) = tys.map cx.lt ∧ V < 2 ^ le.tagBits ∧
+      hasRef cx.structs sizeFuel (.enum E) = false := by
   unfold Cx.variant at h
   rcases hl : cx.leOf E with _ | le'
   · simp [hl] at h
@@ -36,7 +37,7 @@ theorem variant_spec {cx : Cx} {E : String} {V : Nat} {le : LoweredEnum} {tys : 
           · rename_i hc
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
             simp only [Bool.and_eq_true, beq_iff_eq] at hc
-            exact ⟨vss, wfs, rfl, rfl, hV, hf, hc.1.2, of_decide_eq_true hc.2⟩
+            exact ⟨vss, wfs, rfl, rfl, hV, hf, hc.1.2, of_decide_eq_true hc.2, by simpa using hc.1.1.1.1⟩
           · simp at h
 
 theorem hType_of_vType_enumFree (structs : List (String × List Ty)) :
@@ -143,7 +144,7 @@ theorem enumMake_input {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEn
           ∃ t, a = AggArg.zero t ∧ t = F ∧ H.Val.zeroOf c.structs sizeFuel t = some x') := by
   have hag := mkCx_agrees T
   have hP := T.G.hP
-  obtain ⟨vss, wfs, hleOf, hvss, hV, hwfs, hwmap, hVb⟩ := variant_spec hv
+  obtain ⟨vss, wfs, hleOf, hvss, hV, hwfs, hwmap, hVb, -⟩ := variant_spec hv
   obtain ⟨hlemem, hEq⟩ := leOf_mem_spec hleOf
   have hle : le ∈ tb.les := hag.les ▸ hlemem
   have hvss' : enumVariants c.structs E = some vss := hag.structs ▸ hvss
