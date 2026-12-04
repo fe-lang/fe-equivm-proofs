@@ -571,7 +571,34 @@ def prune (f : HFunc) : Nat → Hint → Hint
         (b, facts.filter fun p => gs.all fun g => Facts.impliesIv g [p])
     if R' == R then R else prune f n R'
 
-/-- The claims of `f`, found from the record's (untrusted: `hintOk` checks them). -/
-def deriveHint (f : HFunc) (record : Hint) : Hint := prune f 40 (candidate f record)
+/-- The claims of one block with one entry per value: the meet of all its entries, in the order of first appearance. -/
+def meetAll (l : List (Nat × Iv)) : List (Nat × Iv) :=
+  l.foldl (fun acc p => match acc.lookup p.1 with
+    | some _ => acc.map fun q => if q.1 == p.1 then (q.1, q.2.meet p.2) else q
+    | none => acc ++ [p]) []
+
+/-- Two systems of claims met: per block, per value, the meet of every claim either system makes (a value one of them claims keeps
+    that claim).  The blocks are those of the first system, then those only the second names. -/
+def meetHints (A B : Hint) : Hint :=
+  A.map (fun (b, fa) => (b, meetAll (fa ++ B.get b))) ++
+    (B.filter fun q => (A.lookup q.1).isNone).map fun (b, fb) => (b, meetAll fb)
+
+/-- `M` claims every value `A` claims, at each block, with an interval inside `A`'s. -/
+def Hint.atLeast (M A : Hint) : Bool :=
+  A.all fun (b, fa) => fa.all fun p => ((M.get b).lookup p.1).any (·.subset p.2)
+
+/-- The claims of `f`, found from the record's (untrusted: `hintOk` checks them).
+
+    Two systems are derived and pruned SEPARATELY: `A` with no record (what the statements give alone) and `B` seeded with the
+    record; the result is their per-value meet.  So the record can only add to what is claimed without it: a recorded claim that
+    `prune` drops (it is not inductive under the check's transfer rules, or it rests on a bound the proofs lack) cannot take a
+    claim of `A` with it, whatever the blocks upstream do, and neither of a recorded and a derived claim for one value hides the
+    other.  The meet of two inductive systems is inductive, because the transfer along an edge is monotone in the claims (the
+    facts computed from the meet are inside those computed from `A` and inside those computed from `B`); the last `prune` is a
+    safety net, and if it ever weakens a claim of `A` the result is `A` itself.  With an empty record `B` is `A`. -/
+def deriveHint (f : HFunc) (record : Hint) : Hint :=
+  let A := prune f 40 (candidate f [])
+  let M := prune f 40 (meetHints A (prune f 40 (candidate f record)))
+  if M.atLeast A then M else A
 
 end Fe.Sonatina.Cfg.RangeH
