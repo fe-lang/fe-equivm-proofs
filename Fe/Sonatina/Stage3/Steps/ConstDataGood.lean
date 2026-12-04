@@ -79,6 +79,7 @@ theorem Final.owned_ext {fx : Fx} {st st' : St} (h : Final fx st) (horg : st'.or
     · exact h.ownedFresh x h1
   keysFresh x hx := h.keysFresh x (by simpa [St.erased, horg, hsub, hagg] using hx)
   paramsOrg p hp := by rw [horg]; exact h.paramsOrg p hp
+  paramsStatic p hp o ho := h.paramsStatic p hp o (by rwa [horg] at ho)
   expWithin x o l ho hl := h.expWithin x o l (by rwa [horg] at ho) hl
   aggWithin x ty o l ho hl := h.aggWithin x ty o l (by rwa [hagg] at ho) hl
   dynOk x o ho := h.dynOk x o (by rwa [horg] at ho)
@@ -116,6 +117,7 @@ theorem Final.addSub {fx : Fx} {st : St} (h : Final fx st) {d : Nat} {op : Opera
     { ownedFresh := h.ownedFresh
       keysFresh := fun x hx => ?_
       paramsOrg := h.paramsOrg
+      paramsStatic := h.paramsStatic
       expWithin := h.expWithin
       aggWithin := h.aggWithin
       dynOk := h.dynOk
@@ -171,6 +173,7 @@ theorem Final.addOrg {fx : Fx} {st : St} (h : Final fx st) {d : Nat} {o : COrigi
     { ownedFresh := h.ownedFresh
       keysFresh := fun x hx => ?_
       paramsOrg := fun p hp => ?_
+      paramsStatic := fun p hp o' ho => ?_
       expWithin := fun x o' l ho hl => ?_
       aggWithin := h.aggWithin
       dynOk := fun x o' ho => ?_
@@ -194,6 +197,12 @@ theorem Final.addOrg {fx : Fx} {st : St} (h : Final fx st) {d : Nat} {o : COrigi
   · by_cases hpd : p = d
     · subst hpd; simp
     · simpa [lookup_cons_ne hpd] using h.paramsOrg p hp
+  · have hpd : p ≠ d := fun hpd => by
+      have := h.paramsOrg p hp
+      subst hpd
+      simp [hno] at this
+    rw [lookup_cons_ne hpd] at ho
+    exact h.paramsStatic p hp o' ho
   · by_cases hxd : x = d
     · subst hxd
       rw [lookup_cons_self] at ho
@@ -249,6 +258,7 @@ theorem Final.addAgg {fx : Fx} {st : St} (h : Final fx st) {d : Nat} {ty : Ty} {
     { ownedFresh := h.ownedFresh
       keysFresh := fun x hx => ?_
       paramsOrg := h.paramsOrg
+      paramsStatic := h.paramsStatic
       expWithin := h.expWithin
       aggWithin := fun x ty' o' l ho hl => ?_
       dynOk := h.dynOk
@@ -1116,7 +1126,7 @@ theorem stmt_lin {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStmt} (h :
       rw [hsk] at h1
       subst hst0 hstA
       exact h1
-    | @bulk w p a exp rest1 rest2 st0 st1 hty hw hw0 hbo hfp hcl hsk hexp hlin =>
+    | @bulk w p a exp rest1 rest2 st0 st1 hty hw hw0 hbo hfp hcl hsk hexp hlin hao =>
       obtain ⟨hst0, -, -⟩ := St.claim_eq hcl
       have h1 := skipFresh_lin (fx := fx) st0 rest1
       rw [hsk] at h1
@@ -1145,6 +1155,67 @@ theorem walkBody_lin {fx : Fx} : ∀ (body : List HStmt) (st : St) (bo : List HS
     · have h2 : st1.lin <:+ st2.lin := by rw [stepRef_lin hr]
       exact h1.trans (h2.trans (walkBody_lin rest0 st2 bo1 st' rest hw))
     · exact h1.trans ((stmt_lin (stepStmt_spec hs)).trans (walkBody_lin rest0 st2 bo2 st' rest hw))
+
+theorem skipFresh_fz {fx : Fx} (st : St) (bo : List HStmt) : (skipFresh fx st bo).1.fz = st.fz := by
+  obtain ⟨L, new, hL, -⟩ := skipFresh_state (fx := fx) bo st
+  rw [hL]
+
+theorem stepRef_fz {fx : Fx} {st st' : St} {rest : List HStmt} {s : HStmt} (h : stepRef fx st rest s = .ok (some st')) :
+    st'.fz = st.fz := by
+  cases stepRef_spec h <;> rfl
+
+theorem stmt_fz {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStmt} (h : StmtSpec fx st s bo st' rest) :
+    st'.fz = st.fz := by
+  cases h with
+  | scalar hs ho hv hstep =>
+    obtain ⟨bits, p, d', a, st1, exp, hty, hw, hoty, hexp, hbo, hcl, hfp, hfd, hlin, hao, hnk, hst'⟩ := stepLoadScalar_spec hstep
+    obtain ⟨hst1, -, -⟩ := St.claim_eq hcl
+    subst hst1 hst'
+    rfl
+  | agg hs ho hv hstep =>
+    cases stepLoadAgg_spec hstep with
+    | defer => rfl
+    | build hty hnk hso hleaf hm =>
+      obtain ⟨O, hst1, -⟩ := matchAgg_state _ _ _ _ _ _ _ _ hm
+      subst hst1
+      rfl
+  | store hs hagg hloc hno hstep =>
+    cases stepStore_spec hstep with
+    | @zero w p z rest1 rest2 st0 st1 stA hty hw hw0 hbo hfp hcl hsk hclz hzf hzl hfz =>
+      obtain ⟨hst0, -, -⟩ := St.claim_eq hcl
+      obtain ⟨hstA, -, -⟩ := St.claim_eq hclz
+      have h1 := skipFresh_fz (fx := fx) st0 rest1
+      rw [hsk] at h1
+      subst hst0 hstA
+      exact h1
+    | @bulk w p a exp rest1 rest2 st0 st1 hty hw hw0 hbo hfp hcl hsk hexp hlin hao =>
+      obtain ⟨hst0, -, -⟩ := St.claim_eq hcl
+      have h1 := skipFresh_fz (fx := fx) st0 rest1
+      rw [hsk] at h1
+      subst hst0
+      exact h1
+  | call hs hps hstep =>
+    obtain ⟨args', hbo, rfl, -⟩ := stepCall_spec hstep
+    rfl
+  | keep hcp hk =>
+    obtain ⟨-, -, rest0, hbo, rfl, rfl⟩ := keep_spec hk
+    rfl
+
+theorem walkBody_fz {fx : Fx} : ∀ (body : List HStmt) (st : St) (bo : List HStmt) (st' : St) (rest : List HStmt),
+    walkBody fx st body bo = .ok (st', rest) → st'.fz = st.fz
+  | [], st, bo, st', rest, h => by
+    have := walkBody_nil_spec h
+    rw [show st' = (skipFresh fx st bo).1 from by rw [this]]
+    exact skipFresh_fz _ _
+  | s :: rest0, st, bo, st', rest, h => by
+    obtain ⟨st1, bo1, hsk, hcase⟩ := walkBody_cons_spec h
+    have h1 : st1.fz = st.fz := by
+      have := skipFresh_fz (fx := fx) st bo
+      rw [hsk] at this
+      exact this
+    rcases hcase with ⟨st2, hr, hw⟩ | ⟨hr, st2, bo2, hs, hw⟩
+    · rw [walkBody_fz rest0 st2 bo1 st' rest hw, stepRef_fz hr, h1]
+    · rw [walkBody_fz rest0 st2 bo2 st' rest hw, stmt_fz (stepStmt_spec hs), h1]
 
 /-! ## The blocks, one after the other -/
 

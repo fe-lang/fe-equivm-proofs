@@ -123,6 +123,7 @@ structure Final (fx : Fx) (S : St) : Prop where
   ownedFresh : ∀ x ∈ S.ids, fx.fresh x = true
   keysFresh : ∀ x, S.erased x → fx.fresh x = false
   paramsOrg : ∀ p ∈ fx.refParams, (S.org.lookup p).isSome = true
+  paramsStatic : ∀ p ∈ fx.refParams, ∀ o, S.org.lookup p = some o → o.dyn = []
   expWithin : ∀ x o l, S.org.lookup x = some o → o.exp = .ok l →
     ∀ t ∈ l.terms, t.1 ∈ fx.refParams ∨ ∃ w, (t.1, w) ∈ o.dyn
   aggWithin : ∀ x ty o l, S.agg.lookup x = some (ty, o) → o.exp = .ok l →

@@ -424,10 +424,11 @@ theorem defer_load {x : Nat} {ty : Ty} {o : COrigin} {σ' : H.State} {e' : HEnv}
 /-- A deferred aggregate load: the input loads the constant (or is `ub`); the output has no statement, and the walk records the
     load as a deferred aggregate at its reference's origin. -/
 theorem aggDefer_sim {x d : Nat} {ty : Ty} {o : COrigin} {ρ : InjW} {e' e : HEnv} {σ' σ : H.State} {bo : List HStmt}
-    {o' : BOut H.Val H.State H.Outcome} (hinv : Inv fx S'.ctx c S st' ρ e' e σ' σ) (hok : WalkOk fx S st')
+    {o' : BOut H.Val H.State H.Outcome} (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hok : WalkOk fx S st')
     (hsg : SecGood S'.ctx c fx.cx) (hd : st'.agg.lookup d = some (ty, o)) (hox : st'.org.lookup x = some o)
     (hoty : o.ty = ty) (hdef : (∃ linit, staticLeaf fx ty o = some linit) ∨ ∃ q, o.root = .param q)
-    (hg : o.dyn = [] ∨ x ∈ st'.loc) (hv : ∃ v, e[x]? = some v) (h : ExecBodyO (HLang S'.ctx I) C' e' bo σ' o') :
+    (hl : st'.lin = st.lin) (hf : st'.fz = st.fz) (hlc : ∀ y ∈ st'.loc, y = d ∨ y ∈ st.loc)
+    (hg : o.dyn = [] ∨ x ∈ st.loc) (hv : ∃ v, e[x]? = some v) (h : ExecBodyO (HLang S'.ctx I) C' e' bo σ' o') :
     StepOut fx S'.ctx c I C' S st' e σ ⟨[(d, ty)], .constLoad ty (.var x)⟩ ρ bo o' := by
   have hS := hok.orgExt x o hox
   have hSd := hok.aggExt d (ty, o) hd
@@ -443,7 +444,7 @@ theorem aggDefer_sim {x d : Nat} {ty : Ty} {o : COrigin} {ρ : InjW} {e' e : HEn
   · have hstep := stepInst_constLoad_ok (I := I) (σ := σ) hxv hcd hgl hpath hv₀
     refine .inr (.inr ⟨[v₀], σ, e.insert d v₀, e', ρ, σ', .ok hstep, ?_, InjW.le_refl ρ, ?_, h⟩)
     · exact bindVals_single_fitsIn (ginitToVal_fitsIn _ _ _ _ _ hv₀)
-    · refine hinv.insert_in (.inr (.inr (by simp [hSd]))) rfl rfl (fun x hx => .inr hx)
+    · refine hinv.insert_in (.inr (.inr (by simp [hSd]))) hl hf hlc
         (fun _ => ⟨fun o₁ ho₁ => ?_, fun ty₁ o₁ ho₁ y hy => ?_⟩) (fun o₁ ho₁ => ?_) (fun ty₁ o₁ ho₁ => ?_) (fun op hop => ?_)
       · have := (hok.final.disjOrg d (by simp [ho₁])).1
         have h2 := (hok.final.disjOrg d (by simp [ho₁])).2
