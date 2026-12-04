@@ -336,7 +336,8 @@ theorem hid_call (hP : hPre f = true) (hW : Wf f R L) {b k : Nat} {blk : HBlock}
   · rw [maskOf_eq_none fun op a b h => by rw [hsi] at h; cases h] at hm
     cases hm
   · rw [foldOf_eq_none (fun op a b h => by rw [hsi] at h; cases h)
-      (fun op a b h => by rw [hsi] at h; cases h)] at hf
+      (fun op a b h => by rw [hsi] at h; cases h) (fun a h => by rw [hsi] at h; cases h)
+      (fun op a ty h => by rw [hsi] at h; cases h)] at hf
     cases hf
 
 end inv
