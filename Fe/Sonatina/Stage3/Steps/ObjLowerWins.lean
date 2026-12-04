@@ -20,7 +20,9 @@ open Fe.Sonatina.Stage3.Place.MemLeg (ops_domAt)
 /-- The output's result of a step against the input's. -/
 def ResRel (c' c : H.Ctx) (em : EnumMap) (les : List LoweredEnum) (ds : List (Nat × Ty)) :
     SRes H.Val H.State H.Outcome → SRes H.Val H.State H.Outcome → Prop
-  | .ok vs' st', .ok vs st => (vs'.length = ds.length → VTs c' c em les ds vs' vs) ∧ StP st' st
+  | .ok vs' st', .ok vs st =>
+    (vs'.length = ds.length → (∀ z ∈ (ds.map (lowerDst em)).zip vs', z.2.fitsIn c'.structs z.1.2 = true) →
+      VTs c' c em les ds vs' vs) ∧ StP st' st
   | .halt x', .halt x => x' = x
   | _, _ => False
 
@@ -79,7 +81,8 @@ theorem win_one {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f
         rw [hd] at hbind'
         have hl := (Cfg.AdceH.bindVals_iff.mp hbind').1
         rw [List.length_map] at hl
-        obtain ⟨env₁, hbind, hE₁⟩ := EnvT.bind T.hT hU T.G.renOk hP hb hr hs hnk htier hE (hv hl.symm) hbind'
+        obtain ⟨env₁, hbind, hE₁⟩ := EnvT.bind T.hT hU T.G.renOk hP hb hr hs hnk htier hE
+          (hv hl.symm (Cfg.AdceH.bindVals_iff.mp hbind').2.1) hbind'
         exact .inr (.inr ⟨env₁', env₁, st₁, st₁', fun post o hex => ExecBodyO.step hst hbind hex, hE₁,
           bindVals_envFit hbind' hEF, hS, HStep.ff hff hEF hnv hst', hrest⟩)
   · rcases hsim _ hst' with ⟨x₁, hx, hxs⟩ | ⟨r, hst, hrel⟩
@@ -131,7 +134,7 @@ theorem stepSim_alloc {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : 
     obtain rfl := Option.some.inj hn
     refine .inr ⟨_, .objAlloc rfl hn0 ha hf, ?_⟩
     simp only [ResRel]
-    exact ⟨fun _ => .cons (.objRef T (Or.inl (congrArg (H.Val.ptr · 0) hS.size))) .nil, hS.allocObj _ _ _⟩
+    exact ⟨fun _ _ => .cons (.objRef T (Or.inl (congrArg (H.Val.ptr · 0) hS.size))) .nil, hS.allocObj _ _ _⟩
   | objAlloc hs => cases hs
   | malloc hs => cases hs
   | exhausted hs => cases hs
@@ -269,20 +272,20 @@ theorem stepSim_proj {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : L
             obtain ⟨rfl, rfl⟩ := hi
             refine .inr ⟨.ok [H.Val.ptr blk ((o + off) % 2 ^ 256)] st, .ok ?_, ?_⟩
             · simp only [H.stepInst, hvb, hvi, hvbs, hall, Bool.and_self, if_true, hoff', Bool.and_true]
-            · exact ⟨fun _ => .cons (.objRef R (Or.inl rfl)) .nil, hS⟩
+            · exact ⟨fun _ _ => .cons (.objRef R (Or.inl rfl)) .nil, hS⟩
           | int bits n =>
             simp only [IRes.ok.injEq] at hi
             obtain ⟨rfl, rfl⟩ := hi
             refine .inr ⟨.ok [H.Val.int 256 ((n + off) % 2 ^ 256)] st, .ok ?_, ?_⟩
             · simp only [H.stepInst, hvb, hvi, hvbs, hall, Bool.and_self, if_true, hoff', Bool.and_true]
-            · exact ⟨fun _ => .cons (.objRef R (Or.inl rfl)) .nil, hS⟩
+            · exact ⟨fun _ _ => .cons (.objRef R (Or.inl rfl)) .nil, hS⟩
           | agg fs => simp [H.Val.isScalar] at hvbs
           | cref t g p => simp [H.Val.isScalar] at hvbs
         · simp only [IRes.ok.injEq] at hi
           obtain ⟨rfl, rfl⟩ := hi
           refine .inr ⟨.ok [H.Val.int 256 ((w0 + off) % 2 ^ 256)] st, .ok ?_, ?_⟩
           · simp only [H.stepInst, hvb, hvi, hvbs, hall, Bool.and_self, if_true, hoff', Bool.and_true]
-          · exact ⟨fun _ => .cons (.objRef R (Or.inr ⟨b0, (o0 + off) % 2 ^ 256, (w0 + off) % 2 ^ 256, rfl, rfl,
+          · exact ⟨fun _ _ => .cons (.objRef R (Or.inr ⟨b0, (o0 + off) % 2 ^ 256, (w0 + off) % 2 ^ 256, rfl, rfl,
               Nat.mod_lt _ (by positivity)⟩)) .nil, hS⟩
       · simp at hi
     · simp at hi
@@ -362,24 +365,24 @@ theorem stepSim_index {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : 
             by_cases hin : st.word vi < len
             · refine .inr ⟨.ok [H.Val.ptr blk ((o + off) % 2 ^ 256)] st, .ok ?_, ?_⟩
               · simp [H.stepInst, hvb, hvi, hvbs, hvis, hoff', hin]
-              · exact ⟨fun _ => .cons (.objRef E (Or.inl rfl)) .nil, hS⟩
+              · exact ⟨fun _ _ => .cons (.objRef E (Or.inl rfl)) .nil, hS⟩
             · refine .inr ⟨.ok [H.Val.int 256 ((st.word (.ptr blk o) + off) % 2 ^ 256)] st, .ok ?_, ?_⟩
               · simp [H.stepInst, hvb, hvi, hvbs, hvis, hoff', hin]
-              · exact ⟨fun _ => .cons (.objRef E (Or.inr ⟨blk, (o + off) % 2 ^ 256,
+              · exact ⟨fun _ _ => .cons (.objRef E (Or.inr ⟨blk, (o + off) % 2 ^ 256,
                   (st.word (.ptr blk o) + off) % 2 ^ 256, rfl, rfl, Nat.mod_lt _ (by positivity)⟩)) .nil, hS⟩
           | int bits n =>
             simp only [IRes.ok.injEq] at hi
             obtain ⟨rfl, rfl⟩ := hi
             refine .inr ⟨.ok [H.Val.int 256 ((n + off) % 2 ^ 256)] st, .ok ?_, ?_⟩
             · simp [H.stepInst, hvb, hvi, hvbs, hvis, hoff']
-            · exact ⟨fun _ => .cons (.objRef E (Or.inl rfl)) .nil, hS⟩
+            · exact ⟨fun _ _ => .cons (.objRef E (Or.inl rfl)) .nil, hS⟩
           | agg fs => simp [H.Val.isScalar] at hvbs
           | cref t g p => simp [H.Val.isScalar] at hvbs
         · simp only [IRes.ok.injEq] at hi
           obtain ⟨rfl, rfl⟩ := hi
           refine .inr ⟨.ok [H.Val.int 256 ((w0 + off) % 2 ^ 256)] st, .ok ?_, ?_⟩
           · simp [H.stepInst, hvb, hvi, hvbs, hvis, hoff']
-          · exact ⟨fun _ => .cons (.objRef E (Or.inr ⟨b0, (o0 + off) % 2 ^ 256, (w0 + off) % 2 ^ 256, rfl, rfl,
+          · exact ⟨fun _ _ => .cons (.objRef E (Or.inr ⟨b0, (o0 + off) % 2 ^ 256, (w0 + off) % 2 ^ 256, rfl, rfl,
               Nat.mod_lt _ (by positivity)⟩)) .nil, hS⟩
       · simp at hi
     · simp at hi
@@ -834,7 +837,7 @@ theorem stepSim_load {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : L
     | ok hi =>
       rcases objLoad_cases hT hl hvt hnr hn hpos hvo hvo' hsc hS hff hi with hub | ⟨v0, v', rfl, rfl, hok, hVT⟩
       · exact .inl ⟨.ub, Or.inl rfl, .ub hub⟩
-      · exact .inr ⟨.ok [v0] st, .ok hok, fun _ => .cons hVT .nil, hS⟩
+      · exact .inr ⟨.ok [v0] st, .ok hok, fun _ _ => .cons hVT .nil, hS⟩
     | exit hi => exact (mload_not_exit hi).elim
     | ub hi => exact .inl ⟨.ub, Or.inl rfl, .ub (objLoad_ub_back hT hl hvt hnr hn hpos hvo hvo' hsc hS hff hi)⟩
     | alloca hs => cases hs
@@ -1001,7 +1004,7 @@ theorem stepSim_store {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : 
       · simp [hr] at hi
       · simp only [hr, IRes.ok.injEq] at hi
         obtain ⟨rfl, rfl⟩ := hi
-        exact .inr ⟨.ok [] (st.write r y'.cells), .ok (by rw [hI, hr]), fun _ => .nil, hS.write_cells r y'⟩
+        exact .inr ⟨.ok [] (st.write r y'.cells), .ok (by rw [hI, hr]), fun _ _ => .nil, hS.write_cells r y'⟩
     | exit hi => exact (mstore_not_exit hi).elim
     | ub hi =>
       have hO := mstore_eq hT hl hh hnr hfy hn hvo' hvy' hsc (I := I) (st' := st') (fun w hw => by rw [hw] at hi; cases hi)
@@ -1091,7 +1094,7 @@ theorem stepSim_storeV {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les :
         obtain ⟨rfl, rfl⟩ := hi
         have hrefine := cellsOf_poison_refines hT sizeFuel le_rfl ty y' y cs hl (by simp [Ty.refFree, hnr]) hvt hVy
           hfy hfit' hcs
-        exact .inr ⟨.ok [] (st.write r cs), .ok (by rw [hI, hr]), fun _ => .nil,
+        exact .inr ⟨.ok [] (st.write r cs), .ok (by rw [hI, hr]), fun _ _ => .nil,
           hS.write r hrefine (cells_ne_poison y')⟩
     | exit hi => exact (mstore_not_exit hi).elim
     | ub hi =>
