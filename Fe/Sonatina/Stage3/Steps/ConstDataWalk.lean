@@ -1,4 +1,4 @@
-import Fe.Sonatina.Stage3.Steps.ConstDataAlloc
+import Fe.Sonatina.Stage3.Steps.ConstDataTable
 import Fe.Sonatina.Cfg.DefinedH
 
 /-!
@@ -96,6 +96,12 @@ theorem stmt_step (W : WalkCtx fx S' c I C' C S) {st st2 : St} {s : HStmt} {bo b
     subst hty
     obtain ⟨x, rfl, hx⟩ := originOf_var ho
     exact (affine_sim hstep ho hinv hok hok2 W.sg (hbound x (by simp [HInst.ops])) h).toBodyStep
+  | @table d ty r o st' rest hs ho hv hstep =>
+    subst hs
+    obtain ⟨-, -, -, -, -, -, -, -, -, hty, -⟩ := stepLoadTable_spec hstep
+    subst hty
+    obtain ⟨x, rfl, hx⟩ := originOf_var ho
+    exact (table_sim hstep ho hinv hok hok2 W.sg (hbound x (by simp [HInst.ops])) h).toBodyStep
   | @agg d ty r o st' rest hs ho hv hstep =>
     subst hs
     obtain ⟨x, rfl, hx⟩ := originOf_var ho
