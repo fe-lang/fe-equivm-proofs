@@ -1320,7 +1320,7 @@ theorem winSim_store {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv}
       (fun y hy => fits_operand T hb hr hs hpi (o := val) (by simp [HInst.ops]) hv hy) hnf hE hEF hpi hff hS hrun
   | plain hn _ => simp [HInst.isObj] at hn
 
-/-- The window of an `obj.store` at a type that holds an enum; `hnh` is what `Win.storeV` should state. -/
+/-- The window of an `obj.store` at a type that holds an enum. -/
 theorem winSim_storeV {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
     {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat} {blk : HBlock} {env' env : HEnv} {st' st : H.State}
     {bo : (HLang c' I).BO} {out rest : List HStmt} (hb : f.block? b = some blk)
@@ -1329,13 +1329,12 @@ theorem winSim_storeV {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv
     (hpi : PointInv f c.structs b k env) (hff : st'.FragFit) (hS : StP st' st)
     (hrun : ExecBodyO (HLang c' I) C' env' out st' bo)
     {dsts : List (Nat × Ty)} {ty : Ty} {obj val : Operand}
-    (hnh : Ty.hType (mkCx tb f f').structs sizeFuel ty = false)
     (hs : blk.body[k]? = some ⟨dsts, .objStoreV ty obj val⟩)
     (hw : Win (mkCx tb f f') (mkCx tb f f').FreshP ⟨dsts, .objStoreV ty obj val⟩ out rest)
     (hnf : (mkCx tb f f').noFold (HInst.objStoreV ty obj val).ops = true) :
     WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k [⟨dsts, .objStoreV ty obj val⟩] rest env st bo := by
   cases hw with
-  | storeV ho hv hc hvt hs' =>
+  | storeV ho hv hc hvt hs' hnh =>
     exact win_storeV T hb hr hs ho hv hc hvt hs' hnh
       (fun y hy => fits_operand T hb hr hs hpi (o := val) (by simp [HInst.ops]) hv hy) hnf hE hEF hpi hff hS hrun
   | plain hn _ => simp [HInst.isObj] at hn
