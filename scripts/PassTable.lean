@@ -11,17 +11,20 @@ import Fe.Sonatina.Stage3.Steps.Mem
 `lake lean scripts/PassTable.lean -- --run scripts/PassTable.lean ROOT…`: for each sidecar (`*.sidecar.json`, version 12)
 under each `ROOT`, read the records (`S13.objectsOf`) and ask every checker of the chain of the object the bytes refine to
 the handover object, each on its own (`Early.Front.verdicts`, `Early.Head.verdicts`, `Early.verdicts`, `Group.verdicts`,
-the memory legalization's three steps, the four passes before the edge split, the edge split `S13.check`).  Prints one
-line per sidecar, tab separated:
+the memory legalization's three steps, the four passes before the edge split, the edge split `S13.check`).  Prints, for each
+sidecar, a line `after` (the chain as it is) and a line `before` (the same with no checker plugged into the passes of the three
+groups: `PassCheck.empty`, so each pass of a group that lists a function is refused by its kind), tab separated:
 
-    path, status, first place, first pass, first section, first reason, refused (place:pass, ...), active (place, ...)
+    mode, path, status, first place, first pass, first step kind, first section, first reason, refused (place:pass/kind, ...),
+    active (place:pass, ...)
 
 where `status` is `accepted` (every checker accepts), `rejected` (some refuses; the first place, in the compiler's order,
-and its reason follow) or `reader error` (the sidecar or its record cannot be read; the error is in the pass column; a
-word terminal is the error `the word terminal ...`), `refused` is every pass refused and `active` every place where a
-section's pass has a step, adds, drops or declares something (from the JSON).  Then, per `ROOT`, the counts, the first
-refusals by pass and the refusals by pass.  The tally of the word terminals counts the sections whose record is the
-reader error that names one.
+and its reason follow; the step kind is that of a refused pass of a group, the reason's first word) or `reader error` (the
+sidecar or its record cannot be read: the line has mode `error`, and the error is the reason; a word terminal is the error `the
+word terminal ...`), `refused` is every pass refused and `active` every place where a section's pass has a step, adds, drops or
+declares something (from the JSON).  A sidecar whose error is a word terminal has the lines `after` and `before` of its stand-in
+too (the path with `:w`: each `evm_return_word w` is read as `evm_return w w`, and the refusal of `reuse_terminal_word_buffers`,
+place 63, is left out: the table once the word terminals are read and that step is accepted).  Then, per `ROOT`, the counts.
 -/
 
 open Lean Fe.Sonatina Fe.Sonatina.Stage3.Place Fe.Sonatina.Stage3.Place.S13
@@ -53,8 +56,13 @@ def preRefusals (r : Pre.Rec) (h : H.Object) : List (Nat × Verdict) :=
    (plFold + 2, Pre.whyChanged "promote_mallocs" (Pre.checkPromoteMallocs h₃ r.promoteMallocs) r.promoteMallocs),
    (plFold + 3, Pre.whyChanged "unit_erasure" (Pre.checkUnitErasure h r.unitErasure) r.unitErasure)]
 
-/-- Every refusal of the chain, in the compiler's order of places, and whether the sidecar is accepted. -/
-def refusalsOf (text : String) : Except String (List (Nat × (String × String × String))) := do
+/-- The places of the passes of the three groups. -/
+def inGroup (p : Nat) : Bool := p < plConstData || plAggregate ≤ p && p < plPostPrune || plRaw ≤ p && p < plFold
+
+/-- Every refusal of the chain, in the compiler's order of places, with the checkers of the groups' passes, and as it would be
+    with none of them plugged in (`PassCheck.empty`: a pass of a group that lists a function is refused, by its kind). -/
+def refusalsOf (text : String) :
+    Except String (List (Nat × (String × String × String)) × List (Nat × (String × String × String))) := do
   let (f, d, e, m, r, h, h') ← objectsOf text
   let h₀ := m.before (r.before h)
   let h₁ := e.before h₀
@@ -64,7 +72,13 @@ def refusalsOf (text : String) : Except String (List (Nat × (String × String �
   let all := (Early.Front.verdicts f h₂).zipIdx.map (fun (v, i) => (i, v)) ++
     (Early.Head.verdicts d h₁).zipIdx.map (fun (v, i) => (plExpandAbi + i, v)) ++ earlyRefusals e h₀ ++
     memRefusals m (r.before h) ++ preRefusals r h ++ edge
-  return all.filterMap fun (p, v) => v.map (p, ·)
+  let bare (pcs : List Group.PassCheck) := pcs.map fun pc => Group.PassCheck.empty pc.name
+  let unplugged : List (Nat × Verdict) :=
+    (Group.verdicts (bare Group.constrefPasses) f.constref h).zipIdx.map (fun (v, i) => (i, v)) ++
+    (Group.verdicts (bare Group.aggregatePasses) e.aggregateCleanup h).zipIdx.map (fun (v, i) => (plAggregate + i, v)) ++
+    (Group.verdicts (bare Group.rawPasses) m.rawMemoryCleanup h).zipIdx.map (fun (v, i) => (plRaw + i, v))
+  let refused (l : List (Nat × Verdict)) := l.filterMap fun (p, v) => v.map (p, ·)
+  return (refused all, refused (all.filter (fun (p, _) => !inGroup p) ++ unplugged))
 
 /-- The places where some section's pass has a step, adds or drops a function or declares something. -/
 def activePlaces (text : String) : List Nat :=
@@ -93,10 +107,38 @@ def sidecarsUnder (root : String) : IO (Array System.FilePath) := do
 
 def passName (i : Nat) : String := passKinds.getD i "?"
 
+/-- `text` with each word terminal replaced by a terminal H reads that uses the same operand (`scripts/GroupCensus.lean`). -/
+def standIn (text : String) : String :=
+  let one (marker repl : String) (t : String) : String :=
+    match t.splitOn marker with
+    | [] => t
+    | first :: rest =>
+      first ++ String.join (rest.map fun piece =>
+        let op := piece.takeWhile (· != ';')
+        s!"{repl} {op} {op}{piece.drop op.length}")
+  one "evm_revert_bare_word " "evm_revert" (one "evm_return_word " "evm_return" text)
+
+/-- The step kind of a refusal of a pass of a group (`<step kind>: <function>: ...`), else the empty string. -/
+def kindOf (j : Nat) (sec r : String) : String :=
+  if sec != "" && inGroup j then (r.splitOn ": ").headD "" else ""
+
+/-- One line of the table for a list of refusals: `mode`, the sidecar, the status, the first place, pass, step kind, section and
+    reason, every refusal (`place:pass/kind`), the active places. -/
+def tableLine (mode path active : String) (rs : List (Nat × (String × String × String))) : String :=
+  let rs := (rs.toArray.qsort (·.1 < ·.1)).toList
+  match rs.head? with
+  | none => s!"{mode}\t{path}\taccepted\t\t\t\t\t\t\t{active}"
+  | some (i, (pass, sec, reason)) =>
+    let all := ", ".intercalate (rs.map fun (j, (n, sec, r)) => s!"{j}:{n}/{kindOf j sec r}")
+    s!"{mode}\t{path}\trejected\t{i}\t{pass}\t{kindOf i sec reason}\t{sec}\t{reason.replace "\t" " "}\t{all}\t{active}"
+
+/-- For each sidecar, the table's lines with the groups' checkers (`after`) and with none (`before`); a sidecar with a word terminal
+    has the lines `after` and `before` of its stand-in (path with `:w`: `scripts/GroupCensus.lean`'s `standIn`) too, without the
+    refusals of `reuse_terminal_word_buffers` (place 63: the table once its step is accepted), after its `error` line. -/
 def main (roots : List String) : IO Unit := do
+  let wordPlace := passKinds.idxOf "reuse_terminal_word_buffers"
   for root in roots do
     let paths ← sidecarsUnder root
-    let mut accepted := 0
     let mut readerErrors := 0
     let mut wordTerminal := 0
     let mut wordSecs := 0
@@ -105,16 +147,19 @@ def main (roots : List String) : IO Unit := do
       wordSecs := wordSecs + wordSections text
       let active := ", ".intercalate ((activePlaces text).map fun i => s!"{i}:{passName i}")
       match refusalsOf text with
+      | .ok (after, before) =>
+        IO.println (tableLine "after" p.toString active after)
+        IO.println (tableLine "before" p.toString active before)
       | .error e =>
         readerErrors := readerErrors + 1
-        if (e.splitOn "the word terminal").length > 1 then wordTerminal := wordTerminal + 1
-        IO.println s!"{p}\treader error\t\t{e}\t\t\t\t{active}"
-      | .ok rs =>
-        let rs := (rs.toArray.qsort (·.1 < ·.1)).toList
-        match rs.head? with
-        | none => accepted := accepted + 1; IO.println s!"{p}\taccepted\t\t\t\t\t\t{active}"
-        | some (i, (pass, sec, reason)) =>
-          let all := ", ".intercalate (rs.map fun (j, (n, _, _)) => s!"{j}:{n}")
-          IO.println s!"{p}\trejected\t{i}\t{pass}\t{sec}\t{reason.replace "\t" " "}\t{all}\t{active}"
-    IO.println s!"# {root}: {paths.size} sidecars, {accepted} accepted, {readerErrors} reader errors \
-      ({wordTerminal} of them a word terminal; {wordSecs} sections contain one)"
+        IO.println s!"error\t{p}\treader error\t\t\t\t\t{e.replace "\t" " "}\t\t{active}"
+        if (e.splitOn "the word terminal").length > 1 then
+          wordTerminal := wordTerminal + 1
+          match refusalsOf (standIn text) with
+          | .ok (after, before) =>
+            let keep := List.filter (·.1 != wordPlace)
+            IO.println (tableLine "after" s!"{p}:w" active (keep after))
+            IO.println (tableLine "before" s!"{p}:w" active (keep before))
+          | .error e => IO.println s!"error\t{p}:w\treader error\t\t\t\t\t{e.replace "\t" " "}\t\t{active}"
+    IO.println s!"# {root}: {paths.size} sidecars, {readerErrors} reader errors ({wordTerminal} of them a word terminal; \
+      {wordSecs} sections contain one)"
