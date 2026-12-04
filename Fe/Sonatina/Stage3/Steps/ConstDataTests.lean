@@ -236,6 +236,151 @@ func private %f(v5.i256) -> i256 {
 -- the copy reads the word of the parameter, not of the index
 #guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] domPre (replaceOnce domPost "mul v0 32.i256" "mul v5 32.i256")
 
+/-- The reference made in `block1` and read in `block2`, which `block1` dominates: the address is computed where the reference was. -/
+def crossPre : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v0.i256 = add v5 1.i256;
+        v1.constref<[i256; 3]> = const.ref $g;
+        jump block1;
+    block1:
+        v2.constref<i256> = const.index v1 v0;
+        jump block2;
+    block2:
+        v3.i256 = const.load v2;
+        return v3;
+}
+"
+
+def crossPost : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v0.i256 = add v5 1.i256;
+        jump block1;
+    block1:
+        v10.i256 = sym_addr $__sonatina_const_words_g_0;
+        v11.i256 = mul v0 32.i256;
+        v12.i256 = add v10 v11;
+        jump block2;
+    block2:
+        v13.*i256 = alloca i256;
+        evm_code_copy v13 v12 32.i256;
+        v14.i256 = mload v13 i256;
+        return v14;
+}
+"
+
+#guard accepts true g3 [10, 20, 30] crossPre crossPost
+-- the address of the reference is the one the output computed for another index
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] crossPre (replaceOnce crossPost "mul v0 32.i256" "mul v5 32.i256")
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] crossPre (replaceOnce crossPost "mul v0 32.i256" "mul v0 33.i256")
+-- a read of the copy's address that is no address the output computed
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] crossPre (replaceOnce crossPost "evm_code_copy v13 v12" "evm_code_copy v13 v5")
+
+/-- The address computed where the reference is read (`block2`), the reference made in `block1`. -/
+def crossPost2 : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v0.i256 = add v5 1.i256;
+        jump block1;
+    block1:
+        jump block2;
+    block2:
+        v10.i256 = sym_addr $__sonatina_const_words_g_0;
+        v11.i256 = mul v0 32.i256;
+        v12.i256 = add v10 v11;
+        v13.*i256 = alloca i256;
+        evm_code_copy v13 v12 32.i256;
+        v14.i256 = mload v13 i256;
+        return v14;
+}
+"
+
+#guard accepts true g3 [10, 20, 30] crossPre crossPost2
+
+/-- The reference's block does not dominate the block that reads it (`block2` is also entered from `block3`): the input is not in strict
+    SSA form, which the checker refuses before it looks at a window. -/
+def nonDomPre : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v0.i256 = add v5 1.i256;
+        v1.constref<[i256; 3]> = const.ref $g;
+        v4.i1 = lt v5 3.i256;
+        br v4 block1 block3;
+    block1:
+        v2.constref<i256> = const.index v1 v0;
+        jump block2;
+    block3:
+        jump block2;
+    block2:
+        v3.i256 = const.load v2;
+        return v3;
+}
+"
+
+def nonDomPost : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v0.i256 = add v5 1.i256;
+        v4.i1 = lt v5 3.i256;
+        br v4 block1 block3;
+    block1:
+        v10.i256 = sym_addr $__sonatina_const_words_g_0;
+        v11.i256 = mul v0 32.i256;
+        v12.i256 = add v10 v11;
+        jump block2;
+    block3:
+        jump block2;
+    block2:
+        v13.*i256 = alloca i256;
+        evm_code_copy v13 v12 32.i256;
+        v14.i256 = mload v13 i256;
+        return v14;
+}
+"
+
+#guard rejects true "the input is not in strict SSA form" g3 [10, 20, 30] nonDomPre nonDomPost
+
+/-- The index is defined again on a path that does not pass the reference's block (`block3` defines `v0` too): not SSA either. -/
+def redefPre : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v0.i256 = add v5 1.i256;
+        v1.constref<[i256; 3]> = const.ref $g;
+        v4.i1 = lt v5 3.i256;
+        br v4 block1 block3;
+    block1:
+        v2.constref<i256> = const.index v1 v0;
+        v3.i256 = const.load v2;
+        return v3;
+    block3:
+        v0.i256 = add v5 2.i256;
+        return v0;
+}
+"
+
+def redefPost : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v0.i256 = add v5 1.i256;
+        v4.i1 = lt v5 3.i256;
+        br v4 block1 block3;
+    block1:
+        v10.i256 = sym_addr $__sonatina_const_words_g_0;
+        v11.i256 = mul v0 32.i256;
+        v12.i256 = add v10 v11;
+        v13.*i256 = alloca i256;
+        evm_code_copy v13 v12 32.i256;
+        v14.i256 = mload v13 i256;
+        return v14;
+    block3:
+        v0.i256 = add v5 2.i256;
+        return v0;
+}
+"
+
+#guard rejects true "the input is not in strict SSA form" g3 [10, 20, 30] redefPre redefPost
+
 /-- The same with the index defined in the block of the reference: the walk does not know that the definition reaches. -/
 def sameBlockPre : String := "
 func private %f(v5.i256) -> i256 {
@@ -302,10 +447,86 @@ def loadOf : String := "        v5.i256 = const.load v3;\n"
 
 -- the read in the block of the reference is accepted
 #guard accepts true g3 [10, 20, 30] (loopPre loadOf "") (loopPost (loopWindow "v2") "")
--- the read in another block is refused (the index may be another one by then: no reaching-definition condition), whatever the output has
-#guard rejects true "const.load: a reference with a dynamic index made in another block (no reaching-definition condition)"
-  g3 [10, 20, 30] (loopPre "" loadOf) (loopPost "" (loopWindow "v2"))
+-- the read in the next block, which the reference's block dominates, is accepted too: the header's phi is not rebound before it
+#guard accepts true g3 [10, 20, 30] (loopPre "" loadOf) (loopPost "" (loopWindow "v2"))
+-- the loop's initial index is another address
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] (loopPre "" loadOf) (loopPost "" (loopWindow "v0"))
 
+/-- The reference made in the loop header with an index from before the loop, read in the body and after the loop; the address is computed
+    where the reference is made. -/
+def hdrPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.constref<[i256; 3]> = const.ref $g;
+        v9.i256 = add v0 1.i256;
+        jump block1;
+    block1:
+        v2.i256 = phi (v0 block0) (v7 block3);
+        v3.constref<i256> = const.index v1 v9;
+        v6.i1 = lt v2 3.i256;
+        br v6 block2 block4;
+    block2:
+        v5.i256 = const.load v3;
+        jump block3;
+    block3:
+        v7.i256 = add v2 1.i256;
+        jump block1;
+    block4:
+        v8.i256 = const.load v3;
+        return v8;
+}
+"
+
+def hdrPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v9.i256 = add v0 1.i256;
+        jump block1;
+    block1:
+        v2.i256 = phi (v0 block0) (v7 block3);
+        v10.i256 = sym_addr $__sonatina_const_words_g_0;
+        v11.i256 = mul v9 32.i256;
+        v12.i256 = add v10 v11;
+        v6.i1 = lt v2 3.i256;
+        br v6 block2 block4;
+    block2:
+        v13.*i256 = alloca i256;
+        evm_code_copy v13 v12 32.i256;
+        v14.i256 = mload v13 i256;
+        jump block3;
+    block3:
+        v7.i256 = add v2 1.i256;
+        jump block1;
+    block4:
+        v15.*i256 = alloca i256;
+        evm_code_copy v15 v12 32.i256;
+        v16.i256 = mload v15 i256;
+        return v16;
+}
+"
+
+#guard accepts true g3 [10, 20, 30] hdrPre hdrPost
+-- the address computed where the reference is made reads another index (the parameter, or the loop's phi, which the header defines)
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] hdrPre (replaceOnce hdrPost "mul v9 32.i256" "mul v0 32.i256")
+#guard rejects true "a statement differs" g3 [10, 20, 30] hdrPre (replaceOnce hdrPost "mul v9 32.i256" "mul v2 32.i256")
+-- the read after the loop copies from the address of another reference
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] hdrPre (replaceOnce hdrPost "evm_code_copy v15 v12" "evm_code_copy v15 v10")
+
+/-- The edges the check walks: a block starting with a reference the end of its predecessor lacks is refused; a hand-made table. -/
+def edgeBlocks : List (HBlock × HBlock) :=
+  match parseMod g3 domPre with
+  | .ok m => (m.funcs.head!.blocks.map fun b => (b, b))
+  | .error e => panic! e
+
+def edgeEnd (locIn loc : List Nat) : End := ⟨[], locIn, [], loc⟩
+
+-- every start is among the ends
+#guard match checkEdges (fun _ => true) [(0, edgeEnd [] [7]), (1, edgeEnd [7] [])] edgeBlocks with | .ok () => true | .error _ => false
+-- block1 starts with a reference its predecessor does not end with
+#guard match checkEdges (fun _ => true) [(0, edgeEnd [] []), (1, edgeEnd [7] [])] edgeBlocks with
+  | .error e => (e.splitOn "lacks").length > 1 | .ok () => false
+-- an unreachable predecessor is not asked
+#guard match checkEdges (fun b => b != 0) [(0, edgeEnd [] []), (1, edgeEnd [7] [])] edgeBlocks with | .ok () => true | .error _ => false
 
 /-! ## An index that holds a pointer, run under two oracles
 

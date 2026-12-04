@@ -569,7 +569,7 @@ def stepStmt (fx : Fx) (st : St) (s : HStmt) (bo : List HStmt) : Except String (
   | ⟨[], .objStore ty dst (.var v)⟩ =>
     match st.agg.lookup v with
     | some (aty, o) =>
-      if !(o.dyn.isEmpty || st.loc.contains v) then throw "a deferred aggregate with a dynamic index, used outside its block"
+      if !(o.dyn.isEmpty || st.loc.contains v) then throw "a deferred aggregate with a dynamic index, used where its index may have changed"
       else
         match originOf st dst with
         | some _ => throw "an obj.store into a reference"
@@ -638,34 +638,70 @@ def blockDefs (b : HBlock) : List Nat := b.phis.map (·.dst) ++ b.body.flatMap f
 /-- What nothing in the block `b` rebinds: the reference parameters and the ids of the input it does not define. -/
 def fzOf (fx : Fx) (b : HBlock) : List Nat := fx.refParams ++ fx.f.ids.filter fun y => !(blockDefs b).contains y
 
-/-- The forms that read only reference parameters: the ones that hold in every block the forms' keys dominate. -/
-def stableLin (fx : Fx) (lin : List (Nat × Lin)) : List (Nat × Lin) := lin.filter fun (_, l) => l.stable fx.refParams
+/-- The forms that read only the ids `fz` (frozen in a block): the ones that still hold there. -/
+def stableLin (fz : List Nat) (lin : List (Nat × Lin)) : List (Nat × Lin) := lin.filter fun (_, l) => l.stable fz
 
-/-- The forms of the address statements each block left, by block id. -/
-abbrev Ends := List (Nat × List (Nat × Lin))
+/-- What the walk of a block started and ended with: the forms of its address statements and the keys of the references and deferred
+    aggregates with a dynamic index that it may use. -/
+structure End where
+  linIn : List (Nat × Lin)
+  locIn : List Nat
+  lin : List (Nat × Lin)
+  loc : List Nat
 
-/-- The forms a block starts with: those its immediate dominator left, which every path to the block went through (none for a block
-    without a dominator: the entry). -/
-def linStart (idom : Nat → Option Nat) (E : Ends) (b : Nat) : Except String (List (Nat × Lin)) :=
-  match idom b with
-  | none => pure []
+/-- What each block started and ended with, by block id. -/
+abbrev Ends := List (Nat × End)
+
+/-- The key `x` of a reference or a deferred aggregate the walk has taken may be carried into a block that freezes `fz`: the ids of its
+    dynamic indices are frozen there. -/
+def locKeyOk (fz : List Nat) (st : St) (x : Nat) : Bool :=
+  match st.org.lookup x, st.agg.lookup x with
+  | some o, _ => o.dyn.all fun y => fz.contains y.1
+  | none, some a => a.2.dyn.all fun y => fz.contains y.1
+  | none, none => false
+
+/-- What a block starts with: the forms and the references its immediate dominator ended with, those that read only ids the block does
+    not rebind (none for a block without a dominator: the entry).  Every path to the block went through the dominator; `checkEdges`
+    asks that every predecessor has them at its end. -/
+def startOf (fx : Fx) (st : St) (idom : Nat → Option Nat) (E : Ends) (b : HBlock) :
+    Except String (List (Nat × Lin) × List Nat) :=
+  match idom b.id with
+  | none => pure ([], [])
   | some p =>
     match E.lookup p with
-    | some l => pure l
-    | none => throw s!"block{b}: walked before its dominator"
+    | some e => pure (stableLin (fzOf fx b) e.lin, e.loc.filter (locKeyOk (fzOf fx b) st))
+    | none => throw s!"block{b.id}: walked before its dominator"
 
-/-- The blocks, one after the other: each one's windows from the tables the blocks before it left and the forms its dominator left. -/
+/-- The blocks, one after the other: each one's windows from the tables the blocks before it left and the forms and references its
+    dominator left. -/
 def walkBlocks (fx : Fx) (idom : Nat → Option Nat) : St → Ends → List (HBlock × HBlock) → Except String (St × Ends)
   | st, E, [] => pure (st, E)
   | st, E, (b, b') :: rest =>
-    match linStart idom E b.id with
+    match startOf fx st idom E b with
     | .error e => .error e
-    | .ok l₀ =>
-      match walkBody fx { st with lin := stableLin fx l₀, loc := [], fz := fzOf fx b } b.body b'.body with
+    | .ok (l₀, loc₀) =>
+      match walkBody fx { st with lin := l₀, loc := loc₀, fz := fzOf fx b } b.body b'.body with
       | .error e => .error e
       | .ok (st1, bo) =>
-        if bo.isEmpty then walkBlocks fx idom st1 ((b.id, st1.lin) :: E) rest
+        if bo.isEmpty then walkBlocks fx idom st1 ((b.id, ⟨l₀, loc₀, st1.lin, st1.loc⟩) :: E) rest
         else throw s!"block{b.id}: the output has statements no window explains"
+
+/-- The block that ended with `eb` hands the block that started with `ed` every form and reference it starts with. -/
+def edgeOk (eb ed : End) : Bool :=
+  ed.linIn.all (fun (k, l) => decide (eb.lin.lookup k = some l)) && ed.locIn.all eb.loc.contains
+
+/-- Every edge from a reachable block finds, at the end of the block, the forms and references its target starts with. -/
+def checkEdges (reach : Nat → Bool) (E : Ends) : List (HBlock × HBlock) → Except String Unit
+  | [] => pure ()
+  | (b, _) :: rest =>
+    if !reach b.id then checkEdges reach E rest
+    else
+      match E.lookup b.id with
+      | none => throw s!"block{b.id}: not walked"
+      | some eb =>
+        match b.term.succs.find? fun d => !((E.lookup d).any (edgeOk eb)) with
+        | some d => throw s!"block{d}: starts with forms or references that its predecessor block{b.id} lacks (no reaching-definition condition)"
+        | none => checkEdges reach E rest
 
 /-- The operand is a variable the pass removed: a reference or a deferred aggregate load. -/
 def erasedOp (st : St) : Operand → Bool
@@ -735,7 +771,10 @@ def checkFunc (cx : Cx) (f f' : HFunc) : Except String Unit :=
     match walkBlocks fx (fun b => (Steps.domTree f.skel).idom.find? b) { org := org0Of f } []
         (byDepth (domDepth (Steps.domTree f.skel)) [] pairs) with
     | .error e => .error e
-    | .ok (st, _) =>
+    | .ok (st, E) =>
+      match checkEdges (fun b => ((Steps.domTree f.skel).reach.find? b).isSome) E pairs with
+      | .error e => .error e
+      | .ok () =>
       match checkEnds st pairs with
       | .error e => .error e
       | .ok () =>
