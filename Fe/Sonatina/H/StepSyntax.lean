@@ -130,6 +130,8 @@ theorem stepTerm_ne_goto (I : ExecutionEnv) (env : HEnv) (st : State) {t : HTerm
       all_goals simp_all
   | returnCode o l => simp only [stepTerm]; repeat' split; all_goals simp
   | revertWord s w => simp only [stepTerm]; repeat' split; all_goals simp
+  | returnWord w => simp only [stepTerm]; repeat' split; all_goals simp
+  | revertBareWord w => simp only [stepTerm]; repeat' split; all_goals simp
 
 /-- A result that does not go on is related to itself. -/
 theorem TRes.Rel.refl_of {P : Nat → Nat → Bool} {r : TRes} (h : ∀ d, r ≠ .goto d) :
@@ -247,6 +249,8 @@ theorem stepTerm_relabel (I : ExecutionEnv) (env : HEnv) (st : State) (g : Nat �
     | unreachable => exact (TRes.relabel_of_ne (stepTerm_ne_goto I env st rfl)).symm
   | returnCode o l => exact (TRes.relabel_of_ne (stepTerm_ne_goto I env st rfl)).symm
   | revertWord s w => exact (TRes.relabel_of_ne (stepTerm_ne_goto I env st rfl)).symm
+  | returnWord w => exact (TRes.relabel_of_ne (stepTerm_ne_goto I env st rfl)).symm
+  | revertBareWord w => exact (TRes.relabel_of_ne (stepTerm_ne_goto I env st rfl)).symm
 
 /-- Terminators `termRelH P` relates run, in one environment and state, to related results. -/
 theorem stepTerm_rel {P : Nat → Nat → Bool} {t' t : HTerm} (h : termRelH P t' t = true)

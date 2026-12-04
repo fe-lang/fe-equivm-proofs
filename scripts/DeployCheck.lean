@@ -28,7 +28,8 @@ def reasons (s : Sidecar) (h : H.Object) : List String := Id.run do
           unless b.returnsSym sym do
             let tail := (b.body.reverse.take 3).reverse.map fun st => reprStr st.inst
             out := out ++ [s!"{f.name} block{b.id}: return_code {reprStr o} {reprStr l} not of sym {sym}; last: {tail}"]
-        | .revertWord .. => pure ()
+        | .revertWord .. | .revertBareWord .. => pure ()
+        | .returnWord .. => out := out ++ [s!"{f.name} block{b.id}: return_word"]
   return out
 
 def main (args : List String) : IO Unit := do

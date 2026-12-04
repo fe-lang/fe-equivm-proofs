@@ -453,6 +453,8 @@ theorem stepTerm_erase (I : ExecutionEnv) (env : HEnv) (st : State) (t : HTerm) 
       State.erase_range, State.erase_readBytes, State.erase_world] <;> (repeat' split) <;> first | rfl | simp
   | returnCode o l => simp [stepTerm, State.erase_word, State.erase_world]
   | revertWord s w => simp [stepTerm, State.erase_word, State.erase_world]
+  | returnWord w => simp [stepTerm, State.erase_word, State.erase_world]
+  | revertBareWord w => simp [stepTerm, State.erase_word]
 
 /-! ## `obj.load` and `mload` -/
 

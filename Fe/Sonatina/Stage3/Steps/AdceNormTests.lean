@@ -11,7 +11,8 @@ import Fe.Sonatina.Cfg.AdceHTests
 Accepted: the dispatcher of a contract with no selectors (corpus: `contract_runtime_root_Identity`: a dead
 `evm_calldata_size`, `lt` and `br` whose arms lead through a dead `br_table` to one block; two rounds); a
 `br_table` whose targets are empty blocks that jump to one block; a chain of empty blocks; a dead diamond
-with a dead statement in each arm; a branch on an immediate; the same with a dead `alloca` in a kept block;
+with a dead statement in each arm; a branch on an immediate; the same with a dead `alloca` or `evm_malloc`
+in a kept block;
 a pair `AdceH` and `AdceVia` accept.
 
 Rejected: a `jump` to a block that one target does not reach; a branch on a value another block defines;
@@ -324,6 +325,20 @@ func private %f(v0.i256) -> i256 {
 -- a removed block with an alloca is refused (the injection hop is the last)
 #guard rejects "do not end at one block" [] (allocPre.replace "block1:\n        jump block3;" "block1:\n        v8.*i256 = alloca i256;\n        jump block3;") allocPost
 
+-- a dead `evm_malloc` in a kept block, as an alloca is (corpus `-O1`: the `load_store` step at place 65 and
+-- the dead `ptr_to_int` before it)
+def mallocPre : String := allocPre.replace "v9.*i256 = alloca i256;"
+  "v9.*i256 = evm_malloc 32.i256;\n        v8.i256 = ptr_to_int v9 i256;"
+#guard accepts [] mallocPre allocPost
+#guard accepts [] (allocPre.replace "v9.*i256 = alloca i256;" "v9.*i256 = evm_malloc 32.i256;") allocPost
+-- a removed block with an `evm_malloc` is refused as one with an alloca
+#guard rejects "do not end at one block" []
+  (allocPre.replace "block1:\n        jump block3;" "block1:\n        v8.*i256 = evm_malloc 32.i256;\n        jump block3;") allocPost
+-- an `evm_malloc` of a variable size, or one whose result a kept statement uses, is refused
+#guard rejects "allocas: " [] (allocPre.replace "v9.*i256 = alloca i256;" "v9.*i256 = evm_malloc v0;") allocPost
+#guard !(let (s, f) := readFn [] (allocPre.replace "v9.*i256 = alloca i256;" "v9.*i256 = evm_malloc 32.i256;")
+  Cfg.AdceNorm.checkFunc s f (readFn [] (allocPost.replace "return v0;" "mstore v9 v0 i256;\n        return v0;")).2)
+
 /-! ## The step -/
 
 def secOf (types : List String) (fns : List String) : HSection :=
@@ -335,6 +350,7 @@ def funcOf (types : List String) (fn : String) : HFunc := (readFn types fn).2
 
 #guard AdceNorm.secCheckUpdate (secOf [] [post1]) [funcOf [] (pre1 "br v1 block1 block2;")]
 #guard AdceNorm.secCheckUpdate (secOf [] [allocPost]) [funcOf [] allocPre]
+#guard AdceNorm.secCheckUpdate (secOf [] [allocPost]) [funcOf [] mallocPre]
 #guard AdceNorm.secCheckUpdate (secOf [] [post1]) []
 #guard !AdceNorm.secCheckUpdate (secOf [] [post1]) [funcOf [] (pre1 "br v0 block1 block2;")]
 #guard !AdceNorm.secCheckUpdate (secOf [] [identityPost]) [funcOf [] (pre1 "br v1 block1 block2;")]

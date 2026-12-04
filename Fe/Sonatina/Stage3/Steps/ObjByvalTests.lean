@@ -6,8 +6,8 @@ import Fe.Sonatina.Stage3.Steps.ObjByvalRead
 `ObjByval.whySec` on hand-written sections (in the IR text syntax, read by the handover reader), one
 for each mode of the pass (a by-value parameter loaded, folded or unused; a hidden output stored or
 folded; a call with copies and loads), and a rejected mutant of each condition, each for the reason it
-should be; and on the real sections of the fixtures (`MultiToken` and `Probe`: modes S, L and F), with
-mutants of their pairs.
+should be; and on the real sections of the fixtures (`MultiToken` and `Probe`: modes S, L and F; `Paymaster` and `Bn254Add`:
+plan types that hold an enum), with mutants of their pairs.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.ObjByval.Tests
@@ -414,27 +414,136 @@ func private %main() {
 
 #guard rejects "mkk" "a return fold is not of the shape the pass folds" pTypes preK postK
 
-/-! ## An `obj.store` at a type that holds an enum
+/-! ## Types that hold an enum
 
-The reader gives such a store the instruction `objStoreV` (the pointee's type holds an enum); the enum tier is not built,
-so a pair with one, in the input or in the output, is refused with its own reason. -/
+A struct that holds an enum (`@W`) or an enum (`@E`) is passed by object like an aggregate of raw values.  The reader
+gives an `obj.store` at such a type the instruction `objStoreV`, whose cells have poison for the inactive payload, and
+the pass's copies and hidden-output stores are read so.  A pair that stores with `objStore` at such a type is no
+window of the plan. -/
 
-def withStoreV (S : HSection) (fn : String) : HSection :=
+def vTypes : List String :=
+  ["type @E = enum {", "#A(i256),", "#B,", "};", "type @W = {i256, @E};"]
+
+def preV : String := "
+func private %mk(v0.i256) -> @W {
+    block0:
+        v1.@E = enum.make @E #A v0;
+        v2.@W = agg.make @W v0 v1;
+        return v2;
+}
+
+func private %get(v0.@W, v1.i256) -> i256 {
+    block0:
+        v2.i256 = extract_value v0 0.i256;
+        v3.i256 = add v2 v1;
+        return v3;
+}
+
+func private %mkE(v0.i256) -> @E {
+    block0:
+        v1.@E = enum.make @E #A v0;
+        return v1;
+}
+
+func private %main() {
+    block0:
+        v0.@W = call %mk 3.i256;
+        v1.i256 = call %get v0 4.i256;
+        v2.@E = call %mkE v1;
+        v3.i1 = enum.is_variant v2 #B;
+        evm_stop;
+}
+"
+
+def postV : String := "
+func private %mk(v10.objref<@W>, v0.i256) {
+    block0:
+        v1.@E = enum.make @E #A v0;
+        v2.@W = agg.make @W v0 v1;
+        obj.store v10 v2;
+        return;
+}
+
+func private %get(v10.objref<@W>, v1.i256) -> i256 {
+    block0:
+        v12.@W = obj.load v10;
+        v2.i256 = extract_value v12 0.i256;
+        v3.i256 = add v2 v1;
+        return v3;
+}
+
+func private %mkE(v10.objref<@E>, v0.i256) {
+    block0:
+        v1.@E = enum.make @E #A v0;
+        obj.store v10 v1;
+        return;
+}
+
+func private %main() {
+    block0:
+        v20.objref<@W> = obj.alloc @W;
+        call %mk v20 3.i256;
+        v21.@W = obj.load v20;
+        v22.objref<@W> = obj.alloc @W;
+        obj.store v22 v21;
+        v23.i256 = call %get v22 4.i256;
+        v24.objref<@E> = obj.alloc @E;
+        call %mkE v24 v23;
+        v25.@E = obj.load v24;
+        v3.i1 = enum.is_variant v25 #B;
+        evm_stop;
+}
+"
+
+-- a struct that holds an enum and an enum, each as a hidden output, as a by-value parameter and as an argument
+#guard accepts vTypes preV postV
+-- a hidden output of such a type that is not stored, or is stored the wrong value
+#guard rejects "mk" "the returns' stores are not those of the plan" vTypes preV
+  (replaceOnce postV "        obj.store v10 v2;\n        return;\n}\n\nfunc private %get" "        return;\n}\n\nfunc private %get")
+#guard rejects "mkE" "the returns' stores are not those of the plan" vTypes preV
+  (replaceOnce postV "obj.store v10 v1;" "obj.store v10 v10;")
+-- a by-value parameter that is not loaded, or loaded at another type
+#guard rejects "get" "a statement differs" vTypes preV
+  (replaceOnce postV "        v12.@W = obj.load v10;\n" "")
+#guard rejects "get" "the entry block does not start with the loads of the by-value parameters" vTypes preV
+  (replaceOnce postV "v12.@W = obj.load v10;" "v12.@E = obj.load v10;")
+-- the copy of an argument is not stored, or a hidden output is allocated at another type
+#guard rejects "main" "the window of a call is not the plan's" vTypes preV
+  (replaceOnce postV "        obj.store v22 v21;\n" "")
+#guard rejects "main" "the window of a call is not the plan's" vTypes preV
+  (replaceOnce postV "v24.objref<@E> = obj.alloc @E;" "v24.objref<@W> = obj.alloc @W;")
+-- the output's stores are `obj.store` at a type that holds an enum, which H reads as `objStoreV`: a store the
+-- reader would read as `objStore` is no window of the plan
+def withStore (S : HSection) (fn : String) : HSection :=
   { S with module := { S.module with funcs := S.module.funcs.map fun f =>
     if f.name == fn then
       { f with blocks := f.blocks.map fun b => { b with body := b.body.map fun s =>
         match s.inst with
-        | .objStore ty o v => { s with inst := .objStoreV ty o v }
+        | .objStoreV ty o v => { s with inst := .objStore ty o v }
         | _ => s } }
     else f } }
 
-def storeVReason : String := "an obj.store at a type that holds an enum (the enum tier is not built)"
-
-#guard whySec (withStoreV (sec pTypes preD) "mkr") (sec pTypes postD) == some s!"mkr: {storeVReason}"
-#guard whySec (sec pTypes preD) (withStoreV (sec pTypes postD) "mkr") == some s!"mkr: {storeVReason}"
--- the call window's copies are `obj.store`s too: one at such a type is no window of the plan
-#guard whySec (sec pTypes preA) (withStoreV (sec pTypes postA) "main") ==
-  some s!"main: {storeVReason}"
+#guard whySec (sec vTypes preV) (withStore (sec vTypes postV) "mk") == some "mk: the returns' stores are not those of the plan"
+#guard whySec (sec vTypes preV) (withStore (sec vTypes postV) "mkE") == some "mkE: the returns' stores are not those of the plan"
+#guard whySec (sec vTypes preV) (withStore (sec vTypes postV) "main") == some "main: the window of a call is not the plan's"
+-- a function the pass keeps may store at such a type
+def preK2 : String := "
+func private %main() {
+    block0:
+        v1.objref<@W> = obj.alloc @W;
+        v2.@E = enum.make @E #B;
+        v3.@W = agg.make @W 5.i256 v2;
+        obj.store v1 v3;
+        v4.@W = obj.load v1;
+        evm_stop;
+}
+"
+#guard accepts vTypes preK2 preK2
+-- a type that no value has is no plan type: an aggregate that holds a `constref`
+#guard rejects "f" "a type passed by object is not an aggregate or enum of H's value types that spans a cell"
+  ["type @C = {i256, constref<i256>};"]
+  "func private %f(v0.@C) -> i256 {\n    block0:\n        return 1.i256;\n}\n\nfunc private %main() {\n    block0:\n        evm_stop;\n}\n"
+  "func private %f(v1.objref<@C>) -> i256 {\n    block0:\n        return 1.i256;\n}\n\nfunc private %main() {\n    block0:\n        evm_stop;\n}\n"
 
 /-! ## Review 85: recursion, an out-of-range index on a folded root -/
 
@@ -596,7 +705,7 @@ func private %main(v1.objref<@P>) {
 #guard why pTypes
   "func private %f(v0.i256) -> i256 {\n    block0:\n        return v0;\n}\n\nfunc private %main() {\n    block0:\n        evm_stop;\n}\n"
   "func private %f(v1.objref<i256>) -> i256 {\n    block0:\n        v2.i256 = obj.load v1;\n        return v2;\n}\n\nfunc private %main() {\n    block0:\n        evm_stop;\n}\n"
-  == some "f: a type passed by object is not an aggregate of H's types that spans a cell"
+  == some "f: a type passed by object is not an aggregate or enum of H's value types that spans a cell"
 -- the section with no change
 #guard accepts pTypes preA preA
 -- the hidden output not first
@@ -612,7 +721,7 @@ def eTypes : List String := ["type @E = {};", "type @P = {i256, i256};", "type @
 #guard why eTypes
   "func private %f(v0.@E) -> i256 {\n    block0:\n        return 1.i256;\n}\n\nfunc private %main() {\n    block0:\n        evm_stop;\n}\n"
   "func private %f(v1.objref<@E>) -> i256 {\n    block0:\n        return 1.i256;\n}\n\nfunc private %main() {\n    block0:\n        evm_stop;\n}\n"
-  == some "f: a type passed by object is not an aggregate of H's types that spans a cell"
+  == some "f: a type passed by object is not an aggregate or enum of H's value types that spans a cell"
 
 -- C2: the root of an entry fold allocated at another type than the stored parameter's, or declared as
 -- another reference: the deleted statements are not those of the fold
@@ -738,7 +847,8 @@ def fixtureDir : String := "Fe/Sonatina/Stage3/Place/Tests/"
 
 #eval show IO Unit from do
   -- (file, changed pairs, loaded, folded, stored)
-  for (file, changed, nl, nf, ns) in [("MultiToken", 8, 0, 0, 6), ("Probe", 23, 14, 4, 0)] do
+  for (file, changed, nl, nf, ns) in [("MultiToken", 8, 0, 0, 6), ("Probe", 23, 14, 4, 0), ("Paymaster", 4, 0, 0, 3),
+      ("Bn254Add", 21, 10, 0, 14)] do
     let text ← IO.FS.readFile s!"{fixtureDir}{file}.O0.sidecar.json"
     match sectionsOf text with
     | .error e => throw (IO.userError s!"{file}: {e}")
@@ -759,7 +869,6 @@ def fixtureDir : String := "Fe/Sonatina/Stage3/Place/Tests/"
         throw (IO.userError s!"{file}: {(c, l, f, s)}")
       IO.println s!"{file}: {c} changed functions accepted: {l} loads, {f} folds, {s} stored outputs"
   -- an enum: the functions that use one are read at the section's struct table, and the three changed ones are accepted
-  -- (none of them stores an object at a type that holds an enum)
   let enum ← IO.FS.readFile s!"{fixtureDir}Identity.O0.sidecar.json"
   match sectionsOf enum with
   | .error e => throw (IO.userError e)
@@ -808,7 +917,7 @@ def mutants (text : String) : List String :=
   [store, load, alloc, swap].filterMap id
 
 #eval show IO Unit from do
-  for file in ["MultiToken", "Probe"] do
+  for (file, least) in [("MultiToken", 20), ("Probe", 20), ("Paymaster", 4), ("Bn254Add", 20)] do
     let text ← IO.FS.readFile s!"{fixtureDir}{file}.O0.sidecar.json"
     match sectionsOf text with
     | .error e => throw (IO.userError s!"{file}: {e}")
@@ -826,6 +935,6 @@ def mutants (text : String) : List String :=
             if !(r.refused.any (·.1 == n)) && !(r.notRead.any (·.1 == n)) && r.planErr.isNone then
               throw (IO.userError s!"{file} {st.name} {n}: a mutant is accepted:\n{t'}")
       IO.println s!"{file}: {count} mutants, none accepted"
-      unless count ≥ 20 do throw (IO.userError s!"{file}: {count} mutants")
+      unless count ≥ least do throw (IO.userError s!"{file}: {count} mutants")
 
 end Fe.Sonatina.Stage3.Place.ObjByval.Tests

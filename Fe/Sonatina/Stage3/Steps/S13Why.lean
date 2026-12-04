@@ -10,7 +10,8 @@ agrees with it), and otherwise the first reason it fails, as a category and a de
 `secCheck` and the generic `Cfg.checkEdgeSplit`.  `Pre.why r h` is `none` exactly when
 `Pre.check r h` holds, and otherwise the first of the four early passes whose checker refuses, with
 the section and the function it lists first; for `keccak_words` the function is the first pair
-`S11a.whyFunc` refuses, with the reason it gives (`Pre.whyKeccakWords`).  `Mem.why m h₀` is the same
+`S11a.whyFunc` refuses, with the reason it gives (`Pre.whyKeccakWords`), and for `promote_mallocs` the
+first pair `S11b.whyFunc` refuses (`Pre.whyPromoteMallocs`).  `Mem.why m h₀` is the same
 for the four steps of the memory legalization (`Mem.check m h₀`): the first step whose checker
 refuses, `legalize_edge_split`, `mem_legalize` (the composite step: the rewrite and its statement
 cleanup), `mem_cfg_cleanup` or `raw_memory_cleanup`, with the section and the first function it lists;
@@ -96,6 +97,19 @@ def whyKeccakWords (h : H.Object) (c : Changed) : Option (String × String) :=
   ((whyKeccakSec h.init c.init).map fun d => ("init", d)) <|>
     ((whyKeccakSec h.runtime c.runtime).map fun d => ("runtime", d))
 
+/-- Why `S11b.secCheckUpdate S' pre` fails, following it: the first function of `pre` that `S'` does
+    not have, or whose pair `S11b.whyFunc` refuses, as the function's name and its reason. -/
+def whyPromoteSec (S' : HSection) (pre : List HFunc) : Option String :=
+  pre.findSome? fun f => match S'.module.func? f.name with
+    | none => some s!"{f.name}: not in the object after the pass"
+    | some f' =>
+      if decide (f' = f) then none else (S11b.whyFunc f f').map fun d => s!"{f.name}: {d}"
+
+/-- Why `checkPromoteMallocs h c` fails: the section and the reason `S11b` gives. -/
+def whyPromoteMallocs (h : H.Object) (c : Changed) : Option (String × String) :=
+  ((whyPromoteSec h.init c.init).map fun d => ("init", d)) <|>
+    ((whyPromoteSec h.runtime c.runtime).map fun d => ("runtime", d))
+
 /-- A pass whose checker refused (`ok` is false): its name, then the section and the name of the first
     function it lists (empty if it lists none). -/
 def whyChanged (pass : String) (ok : Bool) (c : Changed) : Option (String × String × String) :=
@@ -112,7 +126,7 @@ def why (r : Rec) (h : H.Object) : Option (String × String × String) :=
   let h₁ := r.keccakWords.before h₂
   whyChanged "fold_fresh" (checkFoldFresh h₁ r.foldFresh) r.foldFresh <|>
     ((whyKeccakWords h₂ r.keccakWords).map fun (sec, d) => ("keccak_words", sec, d)) <|>
-    whyChanged "promote_mallocs" (checkPromoteMallocs h₃ r.promoteMallocs) r.promoteMallocs <|>
+    ((whyPromoteMallocs h₃ r.promoteMallocs).map fun (sec, d) => ("promote_mallocs", sec, d)) <|>
     whyChanged "unit_erasure" (checkUnitErasure h r.unitErasure) r.unitErasure
 
 end Fe.Sonatina.Stage3.Place.Pre

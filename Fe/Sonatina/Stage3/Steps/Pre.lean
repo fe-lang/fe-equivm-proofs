@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.S11a
+import Fe.Sonatina.Stage3.Steps.S11b
 import Fe.Sonatina.Stage3.Steps.UpdateF
 
 /-!
@@ -22,11 +23,10 @@ check it defines:
 - `Pre.check r h`: `h` is the object before the edge split; each pass has its own checker
   (`checkFoldFresh`, `checkKeccakWords`, `checkPromoteMallocs`, `checkUnitErasure`), which takes the
   object after its pass and the pass's `Changed`.  `keccak_words` is checked by S11a
-  (`S11a.checkUpdate`: each function the step lists against the function of its name in the object
-  after the pass); the other three accept only a pass that changed nothing, and a checker with a
-  proof replaces each (`promote_mallocs` (S11b) has real work in the corpus,
-  `s3/v8-reader/HANDOFF.md`; the other two are the identity on it).  Each is sound as
-  `ObjRefines (c.before h) h` (`Pre.check_sound`, `Slice3a.lean`).
+  (`S11a.checkUpdate`) and `promote_mallocs` by S11b (`S11b.checkUpdate`): each function the step lists
+  against the function of its name in the object after the pass; the other two accept only a pass that
+  changed nothing (they are the identity on the corpus), and a checker with a proof replaces each.  Each
+  is sound as `ObjRefines (c.before h) h` (`Pre.check_sound`, `Slice3a.lean`).
 
 An empty step costs nothing in the kernel.  The objects are not stored five times: the one object
 `h` and the record `r` (lists of functions, `[]` for a pass that changed nothing) are the data, and
@@ -98,9 +98,10 @@ def checkFoldFresh (_h : H.Object) (c : Changed) : Bool := c.isEmpty
     accepts that function as its rewrite.  A pass that changed nothing is accepted. -/
 def checkKeccakWords (h : H.Object) (c : Changed) : Bool := S11a.checkUpdate h c.init c.runtime
 
-/-- `promote_mallocs` (S11b, `promote_local_mallocs`) is accepted only if it changed no function.
-    The first argument is the object after the pass. -/
-def checkPromoteMallocs (_h : H.Object) (c : Changed) : Bool := c.isEmpty
+/-- `promote_mallocs` (S11b, `promote_local_mallocs`) is accepted if each function it lists is the
+    function of its name in the object after the pass (the first argument), or `S11b.checkFunc`
+    accepts that function as its rewrite.  A pass that changed nothing is accepted. -/
+def checkPromoteMallocs (h : H.Object) (c : Changed) : Bool := S11b.checkUpdate h c.init c.runtime
 
 /-- `unit_erasure` (S12, `erase_unit_values`) is accepted only if it changed no function.  The
     first argument is the object after the pass. -/

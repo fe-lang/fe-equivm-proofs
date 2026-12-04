@@ -85,6 +85,56 @@ def StmtOblSp (fns : Nat → Option Fn) (fn : Fn) : Prop :=
 
 end obl
 
+/-- H's outcome that excuses a machine stop excuses the stop at a world that agrees with it below `0x60`: the data
+    and the world but for memory are the same, and `EndsAs` asks nothing of memory. -/
+theorem excuses_stop_lowEq {o : Outcome} {d : ByteArray} {W w' : World} {α : Type}
+    (h : Excuses o (.error (.stop d W) : Except (Exit World) α)) (hl : LowEq W w') :
+    Excuses o (.error (.stop d w') : Except (Exit World) α) := by
+  have ha : w'.accounts = W.accounts := by have := congrArg World.accounts hl.1; exact this
+  have hlg : w'.logs = W.logs := by have := congrArg World.logs hl.1; exact this
+  have hc : w'.calls = W.calls := by have := congrArg World.calls hl.1; exact this
+  rcases h with h | h | ⟨e, he, hm⟩
+  · exact Or.inl h
+  · exact Or.inr (Or.inl h)
+  · cases he
+    rcases hm with h | h | ⟨r', rfl, hend⟩
+    · exact Or.inr (Or.inr ⟨_, rfl, Or.inl h⟩)
+    · exact Or.inr (Or.inr ⟨_, rfl, Or.inr (Or.inl h)⟩)
+    · refine Or.inr (Or.inr ⟨_, rfl, Or.inr (Or.inr ⟨r', rfl, ?_⟩)⟩)
+      cases hend with
+      | stop_stop hA hL hC => exact EndsAs.stop_stop (hA.trans ha.symm) (hL.trans hlg.symm) (hC.trans hc.symm)
+      | exit => exact EndsAs.stop_stop ha.symm hlg.symm hc.symm
+      | ok_stop hA hL hC => exact EndsAs.ok_stop (hA.trans ha.symm) (hL.trans hlg.symm) (hC.trans hc.symm)
+
+/-- The terminator after the stores, run in the world `w'` the havocs left, ends as it does in the world `W` the
+    stores alone left (`LowEq`): what H's outcome excuses of the one it excuses of the other.  The revert reads the
+    memory below `0x60` only, the stop carries the world, which differs in memory only. -/
+theorem lowTerm_excuses {t : Term} (ht : LowTerm t) {env : Env} {I : ExecutionEnv} {W w' : World}
+    (h : LowEq W w') {e : Exit World} (hx : (runTerm env t).exec I w' = some (.error e)) :
+    ∃ e₀, (runTerm env t).exec I W = some (.error e₀) ∧
+      ∀ {o : Outcome} {α β : Type}, Excuses o (.error e₀ : Except (Exit World) α) →
+        Excuses o (.error e : Except (Exit World) β) := by
+  have hmem : ∀ n, n ≤ 0x60 → w'.memory.readWithPadding 0 n = W.memory.readWithPadding 0 n := fun n hn =>
+    Check.readWithPadding_congr (fun i hi => h.2 (0 + i) (by omega))
+  rcases ht with rfl | rfl | rfl
+  · rw [exec_revert036] at hx
+    cases hx
+    refine ⟨_, exec_revert036 env I W, fun {o α β} hh => ?_⟩
+    rw [← hmem 36 (by omega)] at hh
+    exact Excuses.of_error hh
+  · simp only [returnWordTerm] at hx ⊢
+    rw [exec_return032] at hx
+    cases hx
+    refine ⟨_, exec_return032 env I W, fun {o α β} hh => ?_⟩
+    rw [← hmem 32 (by omega)] at hh
+    exact Excuses.of_error (excuses_stop_lowEq hh h)
+  · simp only [revertBareWordTerm] at hx ⊢
+    rw [exec_revert032] at hx
+    cases hx
+    refine ⟨_, exec_revert032 env I W, fun {o α β} hh => ?_⟩
+    rw [← hmem 32 (by omega)] at hh
+    exact Excuses.of_error hh
+
 /-- What the simulation fixes about one source function. -/
 structure FnOkSp (P : HSection) (S : SecFacts) (Dr : Derived) (Q : Fn → HBlock → Nat → HEnv → Prop)
     (low : Module) (E : SpEnv) (fns : Nat → Option Fn) (fn : Fn) : Prop where
@@ -98,7 +148,7 @@ structure FnOkSp (P : HSection) (S : SecFacts) (Dr : Derived) (Q : Fn → HBlock
   term : TermObl E.I E.c S Dr fn
   tshape : ∀ b ∈ fn.f.blocks, ∀ mb ms cs, fn.pos b b.body.length = some (mb, ms, cs) →
     ∀ mblk, fn.c.mf.block? mb = some mblk →
-      ms = [] ∨ ((∀ s ∈ ms, LowStmt s) ∧ mblk.term = .evmRevert (imm 0) (imm 36))
+      ms = [] ∨ ((∀ s ∈ ms, LowStmt s) ∧ LowTerm mblk.term)
   qEntry : ∀ e, fn.f.blocks.head? = some e → ∀ vs envH,
     bindVals P.module.structs {} fn.f.params vs = some envH →
     ∀ envH₁, H.enter P.module.structs envH none e = some envH₁ → Q fn e 0 envH₁
@@ -204,24 +254,26 @@ theorem walk_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn
             (fun envH₁ he => hfn.qEdge b hb envH hst db.id hQ hgo' db hdb rfl envH₁ he)
           exact ⟨_, nil, fo, Or.inl ⟨db.id, hgo', hex⟩, hfr⟩
         · cases heq
-    · -- The stores of `evm_revert_word`.
+    · -- The stores of `evm_revert_word` and of the word terminals.
       rcases hT with ⟨e, D, -⟩ | ⟨env₂, w₂, D, hterm⟩
       · exact (ExecSpBody.low_noErr hd hinh ms envM w e hlow D).elim
       obtain ⟨W₂, hrun, hvW₂⟩ := ExecSpBody.low_run Ostuck hd hinh ms envM w env₂ w₂ hlow D
       have hle : LowEq W₂ w₂ := Havoc.lowEq hd hvW₂
       rcases hterm with ⟨vals, hd', hr⟩ | ⟨e, hd', hr⟩ | ⟨dest, m, hgo, hh, hm⟩
-      · rw [hrev, exec_revert036] at hd'; cases hd'
-      · have hres : (runBodyO Ostuck E.c envM ms >>= fun e => runTerm e mblk.term).exec E.I w =
-            some (.error e) := by
-          rw [exec_bind_ok hrun, hrev]
-          exact revert036_lowEq hle (by rw [← hrev]; exact hd')
+      · obtain ⟨e', he'⟩ := lowTerm_exec hrev env₂ E.I w₂
+        rw [he'] at hd'; cases hd'
+      · obtain ⟨e₀, he₀, htr⟩ := lowTerm_excuses hrev hle hd'
+        have hres : (runBodyO Ostuck E.c envM ms >>= fun e => runTerm e mblk.term).exec E.I w =
+            some (.error e₀) := by
+          rw [exec_bind_ok hrun]; exact he₀
         rcases hTerm' w envH envM hI hE _ hres with ⟨o, ho, hx⟩ | ⟨_, _, _, _, heq, _⟩ |
           ⟨_, _, _, heq, _⟩
         · subst hr
-          exact ⟨_, nil, .halt o, Or.inr (Or.inr ⟨o, ho, rfl⟩), Or.inl ⟨o, rfl, Excuses.of_error hx⟩⟩
+          exact ⟨_, nil, .halt o, Or.inr (Or.inr ⟨o, ho, rfl⟩), Or.inl ⟨o, rfl, htr hx⟩⟩
         · cases heq
         · cases heq
-      · rw [hrev, exec_revert036] at hgo; cases hgo
+      · obtain ⟨e', he'⟩ := lowTerm_exec hrev env₂ E.I w₂
+        rw [he'] at hgo; cases hgo
   | succ k ih =>
     intro i hi mb ms cs hp mblk hmb g₀ hst₀ g hst w envH envM hI hP hE hgl hlt hQ r hT
     obtain ⟨s, hs⟩ : ∃ s, b.body[i]? = some s :=
