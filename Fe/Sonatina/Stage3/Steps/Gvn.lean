@@ -1,7 +1,9 @@
 import Fe.Sonatina.Stage3.Steps.Licm
+import Fe.Sonatina.Stage3.Steps.AliasGenV
+import Fe.Sonatina.Cfg.PtrAgree
 
 /-!
-# The state-free classes of `gvn_rewrite` (`s3/gvn`, stage G1)
+# `gvn_rewrite`: the state-free classes (`s3/gvn`, stage G1) and the pure instructions (stage G2)
 
 Sonatina's `gvn_rewrite` replaces each value `v` of an equivalence class by the class's representative `r` (a value in scope where `v` is
 defined) and removes the definition of `v`.  Most of the 3,157 statements it removes in the corpus are `gep`s of a variable base with
@@ -22,18 +24,30 @@ than by the aliases, a block removed) is refused, and `whyFunc` names the cause.
 The first entry of a value is the one `aliasOp` reads (`firstEntries`).  Nothing depends on this inference being right: every entry is
 checked, and a wrong one makes the pair refused.
 
-**The check.**  `lostOk` (the scope: no phi is lost, every lost statement has one result and is of the classes of `LicmHoist.classOk`),
-`LicmHoist.aliasesOk f L` (hop A: `f` is in strict SSA form, and for each entry `v ↦ var r` the statements `s_v`, `s_r` that define
-`v` and `r` are of the classes, at one type, `s_r` is `s_v` with its operands read through `L`, and `r` is in scope at `s_v`), and
+**Stage G2: the pure instructions.**  An arithmetic, comparison, `is_zero`, cast or other pure statement of one value (`pureOne`: the
+instructions of `HInst.Pure` that give one value and do not read the execution environment) is merged into a representative `r` of the
+same instruction, read through the aliases.  Its value is a function of its operands' values and of the WORDS of those that are
+pointers (`H.binVal`, `H.castVal`), so the fact needs the state: the word of a pointer into a block of the state does not change along a
+run (`State.Ext`), and every pointer of an environment of a run is into such a block (`EnvValid`, `Cfg/PtrValid.lean`).  `pureSpec` is the
+`DefFacts.DefSpec` of these statements: its value at a state is `stepInst`'s (`pureVal`), stable at a later state where the environment
+is valid (`stab`, from `H.stepInst_pure_agree`).  The client (`client`) is a `ClientV` at `SimInv.eqSubV`, which hands it `EnvValid` and
+`State.Ext` at every statement; it carries both definition facts, G1's (`hoistSpec`, at every state) and G2's (`pureSpec`, at the run's
+state).
+
+**The check.**  `lostOk` (the scope: no phi is lost, every lost statement has one result and is of the classes of `LicmHoist.classOk` or
+`pureOne`), `aliasesOkSt f L` (hop A: `f` is in strict SSA form, and each entry `v ↦ var r` is well formed for the classes of G1
+(`LicmHoist.entryOk`) or for `pureOne` (`LicmHoist.entryOkBy pureOne`): the statements `s_v`, `s_r` that define `v` and `r` are of the
+class, at one type, `s_r` is `s_v` with its operands read through `L`, and `r` is in scope at `s_v`), and
 `AdceH.checkFuncS structs globals syms (mapFunc L f) f'` (hop B: `f'` is `mapFunc L f` with its dead statements removed; the removed
 `sym_addr`s are of the symbols `syms` the section declares).  Hop B is the whole of the "output is the input with the aliases
 substituted and the lost statements removed" check, including the terminators and the operands of the phis: an extra change, an operand
 replaced by another value, or two replacements of one value make `f'` differ from `mapFunc L f` and the pair is refused; so no
-`dropDefs` is built.
+`dropDefs` is built.  A lost statement no entry names is removed by hop B only if it is dead there, which `AdceH` checks.
 
-**The proof** (`checkFunc_sound`): `f' ⊑ mapFunc L f` (`AdceH.checkFuncS_sound`) and `mapFunc L f ⊑ f`
-(`LicmHoist.aliasSim_of_aliasesOk`), composed by `FuncSim.trans_eqWith`.  No state, no hypothesis on the calldata or the code: the step
-is unconditional (`checkUpdate_sound`).
+**The proof** (`checkFunc_sound`): `f' ⊑ mapFunc L f` (`AdceH.checkFuncS_sound`, lifted to `Rel.eqSubV` by `FuncSim.ofEqSub`) and
+`mapFunc L f ⊑ f` at `Rel.eqSubV` (`aliasSimV`, `AliasGen.aliasSimV_gen` with `client`), composed by `FuncSimV.trans`; the section by
+`secRefinesIfH_of_funcSimV` with no condition (`H.SecRefines.ofIfTrue`).  No hypothesis on the calldata or the code: the step is
+unconditional (`checkUpdate_sound`).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.Gvn
@@ -41,8 +55,10 @@ namespace Fe.Sonatina.Stage3.Place.Gvn
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 open Fe.Sonatina.Steps (NatMap)
 open Fe.Sonatina.Stage3.Place.ImmFold (aliasOp mapFunc)
-open Fe.Sonatina.Stage3.Place.LicmHoist (classOk aliasesOk aliasSim_of_aliasesOk locate)
-open Fe.Sonatina.Stage3.Place.SccpAlias (orderOf)
+open Fe.Sonatina.Stage3.Place.LicmHoist (classOk locate entryOk entryOkBy EntryWf EntryWfBy hoistSpec)
+open Fe.Sonatina.Stage3.Place.SccpAlias (orderOf declsNodup_of_hPre)
+open Fe.Sonatina.Stage3.Place.DefFacts (DefSpec DefPoint DefBlk)
+open Fe.Sonatina.Stage3.Place.AliasGen (AliasPoint same_stmt mem_of_idx completes_of_idx)
 
 /-! ## The inference -/
 
@@ -104,16 +120,235 @@ def aliasesOf (f f' : HFunc) : List (Nat × Operand) :=
 
 /-! ## The check -/
 
+/-! ## The pure instructions (G2) -/
+
+/-- The instructions of `HInst.Pure` that give one value and do not read the execution environment (not `clz`/`ctz`, which read
+    the fork, nor `ovf` and the overflowing divisions, which give two values). -/
+def pureOne : HInst → Bool
+  | .base (.bin ..) | .base (.cmp ..) | .base (.isZero _) | .base (.not _) | .base (.neg _) | .base (.sat ..)
+  | .base (.cast ..) | .base (.select ..) | .base (.blackBox _) | .truncNuw .. | .bswap _ => true
+  | _ => false
+
+theorem pureOne_pure {i : HInst} (h : pureOne i = true) : i.Pure := by
+  cases i with
+  | base i => cases i <;> simp [pureOne] at h <;> exact trivial
+  | truncNuw _ _ | bswap _ => exact trivial
+  | _ => simp [pureOne] at h
+
+/-- `stepInst` of a `pureOne` instruction does not read the execution environment. -/
+theorem stepInst_pureOne_env {c : H.Ctx} {I I' : ExecutionEnv} {e : HEnv} {st : H.State} {i : HInst}
+    (h : pureOne i = true) : H.stepInst c I e st i = H.stepInst c I' e st i := by
+  cases i with
+  | base i => cases i <;> simp [pureOne] at h <;> rfl
+  | truncNuw _ _ | bswap _ => rfl
+  | _ => simp [pureOne] at h
+
+/-- A `pureOne` instruction that goes on gives one value and keeps the state. -/
+theorem stepInst_pureOne_ok {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {i : HInst} {vals : List H.Val}
+    (h : pureOne i = true) (hi : H.stepInst c I e st i = .ok vals st') : ∃ w, vals = [w] ∧ st' = st := by
+  cases i with
+  | base i =>
+    cases i <;> simp [pureOne] at h <;> simp only [H.stepInst] at hi <;> (repeat' split at hi) <;>
+      first | (cases hi; exact ⟨_, rfl, rfl⟩) | cases hi
+  | truncNuw _ _ | bswap _ =>
+    simp only [H.stepInst] at hi
+    (repeat' split at hi) <;> first | (cases hi; exact ⟨_, rfl, rfl⟩) | cases hi
+  | _ => simp [pureOne] at h
+
+/-- The value a `pureOne` instruction gives at an environment and a state (`stepInst`'s, whatever the execution environment:
+    `stepInst_pureOne_env`). -/
+def pureVal (c : H.Ctx) (e : HEnv) (st : H.State) (i : HInst) : Option H.Val :=
+  match H.stepInst c default e st i with
+  | .ok [w] _ => some w
+  | _ => none
+
+/-- The statements of `pureSpec`: one result, a `pureOne` instruction. -/
+def pureSupp (s : HStmt) : Bool :=
+  match s.dsts with
+  | [_] => pureOne s.inst
+  | _ => false
+
+theorem pureSupp_spec {s : HStmt} (h : pureSupp s = true) : (∃ t ty, s.dsts = [(t, ty)]) ∧ pureOne s.inst = true := by
+  unfold pureSupp at h
+  split at h
+  · next d hd =>
+    obtain ⟨t, ty⟩ := d
+    exact ⟨⟨t, ty, hd⟩, h⟩
+  · cases h
+
+/-- The definitions of the `pureOne` statements: the value at a state is `stepInst`'s, and it is the same at a later state of a run
+    where the environment is valid (`H.stepInst_pure_agree`: the word of a pointer into an existing block does not change). -/
+def pureSpec (c : H.Ctx) : DefSpec c where
+  supp := pureSupp
+  val s e st := pureVal c e st s.inst
+  Q _ := True
+  single h := (pureSupp_spec h).1
+  run {I e st st' s vals} h _ hs := by
+    have hp := (pureSupp_spec h).2
+    cases hs with
+    | ok hi =>
+      obtain ⟨w, hw, -⟩ := stepInst_pureOne_ok hp hi
+      subst hw
+      refine ⟨w, ?_, rfl⟩
+      show pureVal c e st s.inst = some w
+      unfold pureVal
+      rw [stepInst_pureOne_env (I' := I) hp, hi]
+    | alloca hs' => rw [hs'] at hp; simp [pureOne] at hp
+    | objAlloc hs' => rw [hs'] at hp; simp [pureOne] at hp
+    | malloc hs' => rw [hs'] at hp; simp [pureOne] at hp
+  agree {s e e' st} _ hn := by
+    have h := Cfg.stepInst_mapOps c default st (fun o => o) (e₁ := e') (e₂ := e) s.inst fun o ho => by
+      cases o with
+      | imm _ _ => rfl
+      | var x => exact hn (.var x) ho x (by simp [Operand.ids])
+    rw [Cfg.hinst_mapOps_id] at h
+    show pureVal c e' st s.inst = pureVal c e st s.inst
+    unfold pureVal
+    rw [h]
+  stab {s e st st₁} h hV hext := by
+    show pureVal c e st₁ s.inst = pureVal c e st s.inst
+    unfold pureVal
+    rw [H.stepInst_pure_agree hext (pureOne_pure (pureSupp_spec h).2) (fun _ _ _ hv => evalOp_valid hV hv)
+      (fun _ _ => rfl)]
+    rcases H.stepInst c default e st s.inst with ⟨_ | ⟨_, _ | ⟨_, _⟩⟩, _⟩ | _ | _ | _ <;> rfl
+
+theorem pureSpec_not_call {c : H.Ctx} {s : HStmt} {g : String} {as : List Operand} (hsi : s.inst = .base (.call g as))
+    (h : (pureSpec c).supp s = true) : False := by
+  have := (pureSupp_spec h).2
+  rw [hsi] at this
+  simp [pureOne] at this
+
+/-! ## The entries -/
+
+/-- The aliases `L` of `f`: `f` is in strict SSA form and each entry is `v ↦ var r`, well formed for the classes of G1
+    (`LicmHoist.entryOk`) or for the `pureOne` instructions (`LicmHoist.entryOkBy pureOne`). -/
+def aliasesOkSt (f : HFunc) (L : List (Nat × Operand)) : Bool :=
+  hPre f && L.all fun p => match p.2 with
+    | .var r => entryOk f L p.1 r || entryOkBy pureOne f L p.1 r
+    | .imm .. => false
+
+/-- What `aliasesOkSt` says of each entry. -/
+def GvnWf (f : HFunc) (L : List (Nat × Operand)) : Prop :=
+  ∀ w o, L.lookup w = some o → ∃ r, o = .var r ∧ (EntryWf f L w r ∨ EntryWfBy pureOne f L w r)
+
+theorem gvnWf_of_aliasesOkSt {f : HFunc} {L : List (Nat × Operand)} (h : aliasesOkSt f L = true) :
+    hPre f = true ∧ GvnWf f L := by
+  simp only [aliasesOkSt, Bool.and_eq_true, List.all_eq_true] at h
+  refine ⟨h.1, fun w o hl => ?_⟩
+  have hw := h.2 (w, o) (Steps.mem_of_lookup hl)
+  cases o with
+  | imm bits n => cases hw
+  | var r =>
+    rcases Bool.or_eq_true_iff.mp hw with h1 | h2
+    · exact ⟨r, rfl, .inl (LicmHoist.entryWf_of_entryOk h.1 h1)⟩
+    · exact ⟨r, rfl, .inr (LicmHoist.entryWfBy_of_entryOkBy h.1 h2)⟩
+
+theorem GvnWf.locatedDef {f : HFunc} {L : List (Nat × Operand)} (hW : GvnWf f L) : AliasGen.LocatedDef f L :=
+  fun w o hl => by
+    obtain ⟨r, rfl, hE | hE⟩ := hW w o hl
+    · exact LicmHoist.EntryWfBy.defLocated hE
+    · exact LicmHoist.EntryWfBy.defLocated hE
+
+/-! ## The aliases, a client of `AliasGen` at `Rel.eqSubV` -/
+
+section sim
+
+variable {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {L : List (Nat × Operand)}
+
+/-- A statement that gives values and defines `w`, of an entry `w ↦ var r` well formed for `pureOne`, gives `r`'s value: `r` is in
+    scope there and holds `pureVal` of its statement at the run's state (`DefPoint` of `pureSpec`), which is that of `w`'s statement
+    with its operands read through the aliases, which read as the operands do (`AliasGen.stmt_agree`). -/
+theorem hid_same (hP : hPre f = true) (hC : AliasGen.Covered f L) {w r : Nat} (hE : EntryWfBy pureOne f L w r) {b k : Nat}
+    {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+    (hs : blk.body[k]? = some s) {e : HEnv} {st st' : H.State} {vals : List H.Val} (hα : AliasPoint f L b k e)
+    (hd : DefPoint (pureSpec c) f b k e st) (hst : HStep c I e st s (.ok vals st')) {j : Nat}
+    (hj : (s.dsts[j]?).map (·.1) = some w) : ∃ x, vals[j]? = some x ∧ H.evalOp e (.var r) = some x := by
+  obtain ⟨bw, kw, blkw, sw, bv, kv, blkv, sv, ty, hbw, hsw, hdw, hcw, hdom, hbv, hsv, hdv, hiv, hcv⟩ := hE
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hbw hsw (by simp [hdw]) hb hs (mem_of_idx hj)
+  obtain rfl : j = 0 := by
+    cases j with
+    | zero => rfl
+    | succ j => simp [hdw] at hj
+  have hsuppv : (pureSpec c).supp sv = true := by simp [pureSpec, pureSupp, hdv, hcv]
+  have hsuppw : (pureSpec c).supp s = true := by simp [pureSpec, pureSupp, hdw, hcw]
+  obtain ⟨-, wv, hev, hval⟩ := hd bv kv blkv sv hbv hsv hsuppv r (by simp [hdv]) hdom
+  obtain ⟨w', hw', hvals⟩ := (pureSpec c).run hsuppw trivial hst
+  have hag := AliasGen.stmt_agree hP hC hb hr hs hα
+  have hv : pureVal c e st sv.inst = pureVal c e st s.inst := by
+    rw [hiv]
+    unfold pureVal
+    rw [Cfg.stepInst_mapOps c default st (aliasOp L) s.inst hag]
+  have hval' : pureVal c e st sv.inst = some wv := hval
+  have hw'' : pureVal c e st s.inst = some w' := hw'
+  rw [hv, hw''] at hval'
+  have hwe : w' = wv := Option.some.inj hval'
+  exact ⟨wv, by simp [hvals, hwe], hev⟩
+
+/-- A call defines no aliased id. -/
+theorem hid_call (hP : hPre f = true) (hW : GvnWf f L) {b k : Nat} {blk : HBlock} {s : HStmt}
+    (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) {g : String} {as : List Operand}
+    (hsi : s.inst = .base (.call g as)) {v : Nat} {o : Operand} (hl : L.lookup v = some o)
+    (hvm : v ∈ s.dsts.map (·.1)) : False := by
+  obtain ⟨r, rfl, hE | hE⟩ := hW v o hl <;>
+  · obtain ⟨bw, kw, blkw, sw, -, -, -, -, _, hbw, hsw, hdw, hcw, -⟩ := hE
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hbw hsw (by simp [hdw]) hb hs hvm
+    rw [hsi] at hcw
+    simp [classOk, pureOne] at hcw
+
+/-- The definitions of G1's statements (at every state: `hoistVal` reads none), the declared types, and the definitions of the
+    `pureOne` statements at the run's state, along a run: the client of the aliases at `SimInv.eqSubV`.  Through a statement or a
+    call, the pure facts move to the new state first (`DefFacts.defPoint_stab`, with `EnvValid` of the environment before it), then
+    past the statement. -/
+def client (hP : hPre f = true) (hW : GvnWf f L) : AliasGen.ClientV f L c I (AliasGen.SimInv.eqSubV c I) where
+  P b k e st := (∀ st, DefPoint (hoistSpec c f) f b k e st) ∧ EnvFits c.structs f e ∧ DefPoint (pureSpec c) f b k e st
+  stepOk hb hr hs _ hV hd hst hbv _ hadv :=
+    ⟨fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.1 _) hbv fun hsupp =>
+        let ⟨w, hw, hv⟩ := (hoistSpec c f).run hsupp hd.2.1 hst; ⟨w, hw, hv⟩,
+      EnvFits.bindVals (declsNodup_of_hPre hP)
+        (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2.1 hbv,
+      DefFacts.defPoint_succ hP hb hr hs (DefFacts.defPoint_stab hd.2.2 hV.1 hadv) hbv fun hsupp => by
+        obtain ⟨w, hw, hv⟩ := (pureSpec c).run hsupp trivial hst
+        exact ⟨w, by rw [(pureSpec c).stab hsupp hV.1 hadv]; exact hw, hv⟩⟩
+  stepCall hb hr hs _ hV hd hsi hbv _ hadv :=
+    ⟨fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.1 _) hbv fun hsupp =>
+        (LicmHoist.hoistSpec_not_call hsi hsupp).elim,
+      EnvFits.bindVals (declsNodup_of_hPre hP)
+        (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2.1 hbv,
+      DefFacts.defPoint_succ hP hb hr hs (DefFacts.defPoint_stab hd.2.2 hV.1 hadv) hbv fun hsupp =>
+        (pureSpec_not_call hsi hsupp).elim⟩
+  hidStep hb hr hs hα _ hd hst hbv :=
+    completes_of_idx hP hW.locatedDef.mix hb hr hs hbv fun w o hl _ hj => by
+      obtain ⟨r, rfl, hE | hE⟩ := hW w o hl
+      · exact LicmHoist.hid_entry hP (hW.locatedDef.covered hP) hE hb hr hs hα (hd.1 _) hd.2.1 hst hj
+      · exact hid_same hP (hW.locatedDef.covered hP) hE hb hr hs hα hd.2.2 hst hj
+  hidCall hb hr hs _ _ _ hsi hbv := completes_of_idx hP hW.locatedDef.mix hb hr hs hbv
+    fun _ _ hl _ hj => (hid_call hP hW hb hs hsi hl (mem_of_idx hj)).elim
+  Pb e st prev _ := (∀ st, DefBlk (hoistSpec c f) f e st prev) ∧ EnvFits c.structs f e ∧ DefBlk (pureSpec c) f e st prev
+  zero hb hi _ _ hpb he :=
+    ⟨fun _ => DefFacts.defPoint_zero hP hb hi (hpb.1 _) he,
+      EnvFits.enter (declsNodup_of_hPre hP) (List.mem_of_find?_eq_some hb) hpb.2.1 (by rw [← enter_eq c I]; exact he),
+      DefFacts.defPoint_zero hP hb hi hpb.2.2 he⟩
+  edge hb _ _ _ hd _ := ⟨fun _ => DefFacts.defPoint_edge hb (hd.1 _), hd.2.1, DefFacts.defPoint_edge hb hd.2.2⟩
+  init _ hbv _ := ⟨(fun _ _ hp => by cases hp), EnvFits.entry (I := I) (declsNodup_of_hPre hP) hbv, (fun _ hp => by cases hp)⟩
+
+/-- Hop A: the uses of each aliased value replaced by its alias, at `Rel.eqSubV`. -/
+theorem aliasSimV (hP : hPre f = true) (hW : GvnWf f L) (c : H.Ctx) (I : ExecutionEnv) : FuncSimV c I (mapFunc L f) f :=
+  AliasGen.aliasSimV_gen hP hW.locatedDef.located (hW.locatedDef.covered hP) (client hP hW)
+
+end sim
+
+/-! ## The check -/
+
 /-- The scope of the check: no phi of `f` is lost, and each statement of `f` that `f'` lacks has one result and is of the classes
     `LicmHoist.classOk` names (a `gep` of a variable base with immediate indices, a `sym_addr`, an `is_zero` of a variable declared
-    narrower than 256 bits).  Nothing else is removed here. -/
+    narrower than 256 bits) or a `pureOne` instruction.  Nothing else is removed here. -/
 def lostOk (f f' : HFunc) : Bool :=
   let D := defMap f'
   let decls := Cfg.declsOf f
   f.blocks.all fun b => b.phis.all (fun φ => (D.find? φ.dst).isSome) &&
     b.body.all fun s => s.dsts.all (fun d => (D.find? d.1).isSome) ||
       match s.dsts with
-      | [_] => classOk decls s.inst
+      | [_] => classOk decls s.inst || pureOne s.inst
       | _ => false
 
 /-- The check of a pair: the lost statements are of the classes, the entries `aliasesOf` infers are well formed in `f` (hop A, with `f`
@@ -121,18 +356,17 @@ def lostOk (f f' : HFunc) : Bool :=
     the section declares). -/
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String) (f f' : HFunc) : Bool :=
   let L := aliasesOf f f'
-  lostOk f f' && aliasesOk f L && AdceH.checkFuncS structs globals syms (mapFunc L f) f'
+  lostOk f f' && aliasesOkSt f L && AdceH.checkFuncS structs globals syms (mapFunc L f) f'
 
-/-- A pair `checkFunc` accepts is a refinement: the output refines the input, in every context that has the section's structs and
-    globals and declares the symbols. -/
+/-- A pair `checkFunc` accepts is a refinement at `Rel.eqSubV`: the output refines the input, in every context that has the section's
+    structs and globals and declares the symbols, for the calls that keep pointers valid. -/
 theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal} {syms : List String} {f f' : HFunc}
     (h : checkFunc structs globals syms f f' = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs)
-    (hg : c.globals = globals) (hsyms : AdceH.SymsDeclared c syms) :
-    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f' f := by
+    (hg : c.globals = globals) (hsyms : AdceH.SymsDeclared c syms) : FuncSimV c I f' f := by
   unfold checkFunc at h
   simp only [Bool.and_eq_true] at h
-  exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
-    (AdceH.checkFuncS_sound h.2 c I hc hg hsyms) (aliasSim_of_aliasesOk h.1.2 c I)
+  obtain ⟨hP, hW⟩ := gvnWf_of_aliasesOkSt h.1.2
+  exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFuncS_sound h.2 c I hc hg hsyms)) (aliasSimV hP hW c I)
 
 /-! ## As a step -/
 
@@ -149,12 +383,7 @@ def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=
 
 theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc} (h : secCheckUpdate S' pre = true) :
     H.SecRefines (S'.update pre) S' := by
-  refine secRefinesH_of_funcSim (R := fun I => Rel.eqSub (HLang (S'.update pre).ctx I))
-    (fun _ _ => ()) (fun _ _ => rfl)
-    (fun I out out₀ hh => by
-      have : out = out₀ := hh
-      subst this
-      exact H.OutRefines.refl _) rfl rfl rfl rfl fun g f' hg => ?_
+  refine H.SecRefines.ofIfTrue (secRefinesIfH_of_funcSimV rfl rfl rfl rfl fun g f' hg => ?_)
   have hname : f'.name = g := by
     have := List.find?_some hg
     simpa using this
@@ -163,10 +392,10 @@ theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc} (h : secCheckUpd
   cases hf : pre.find? (·.name == g) with
   | none =>
     rw [hf] at hup
-    exact ⟨f', hup, fun I => FuncSim.refl (fundH (S'.update pre).ctx I) f' _⟩
+    exact ⟨f', hup, fun I _ => FuncSim.ofEqSub (FuncSim.refl (fundH (S'.update pre).ctx I) f')⟩
   | some f =>
     rw [hf] at hup
-    refine ⟨f, hup, fun I => ?_⟩
+    refine ⟨f, hup, fun I _ => ?_⟩
     have hmem := List.mem_of_find?_eq_some hf
     have hfn : f.name = g := by simpa using List.find?_some hf
     have hok := List.all_eq_true.mp h f hmem
@@ -174,8 +403,8 @@ theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc} (h : secCheckUpd
     rcases Bool.or_eq_true_iff.1 hok with hd | hc
     · have := of_decide_eq_true hd
       subst this
-      exact FuncSim.refl (fundH (S'.update pre).ctx I) f' _
-    · exact checkFunc_sound hc (S'.update pre).ctx I rfl rfl (AdceH.declared_symbols S') _
+      exact FuncSim.ofEqSub (FuncSim.refl (fundH (S'.update pre).ctx I) f')
+    · exact checkFunc_sound hc (S'.update pre).ctx I rfl rfl (AdceH.declared_symbols S')
 
 /-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined by `h'`, when `checkUpdate`
     accepts them.  Unconditional: no fact about the calldata or the code. -/
@@ -204,8 +433,10 @@ def instKind : HInst → String
   | .base (.evm ..) => "an evm instruction"
   | _ => "another instruction"
 
-/-- Why the entry `w ↦ o` of `L` is not well formed in `f` (`aliasesOk`), as a short reason. -/
+
+/-- Why the entry `w ↦ o` of `L` is not well formed in `f` (`aliasesOkSt`), as a short reason. -/
 def whyEntry (f : HFunc) (L : List (Nat × Operand)) (p : Nat × Operand) : Option String :=
+  let D := Cfg.declsOf f
   match p.2 with
   | .imm .. => some s!"v{p.1} is replaced by an immediate"
   | .var v =>
@@ -214,10 +445,11 @@ def whyEntry (f : HFunc) (L : List (Nat × Operand)) (p : Nat × Operand) : Opti
     | some (b, k, sw) =>
       match sw.dsts with
       | [(_, ty)] =>
-        if !classOk (Cfg.declsOf f) sw.inst then
-          some s!"v{p.1}, replaced by v{v}, is {instKind sw.inst}, not a gep of a variable base with immediate indices, a sym_addr, or an is_zero of a variable declared narrower than 256 bits"
+        if !(classOk D sw.inst || pureOne sw.inst) then
+          some s!"v{p.1}, replaced by v{v}, is {instKind sw.inst}, not a gep of a variable base with immediate indices, a sym_addr, an is_zero of a variable declared narrower than 256 bits, or a pure instruction of one value"
         else if !f.blocks.any (fun b' => b'.body.any fun sv =>
-            decide (sv.dsts = [(v, ty)]) && decide (sv.inst = sw.inst.mapOps (aliasOp L)) && classOk (Cfg.declsOf f) sv.inst) then
+            decide (sv.dsts = [(v, ty)]) && decide (sv.inst = sw.inst.mapOps (aliasOp L)) &&
+              (classOk D sw.inst && classOk D sv.inst || pureOne sw.inst && pureOne sv.inst)) then
           some s!"v{v} is not the same instruction as v{p.1} (another operand, index, symbol or type), so it cannot replace it"
         else if !Steps.useOk (Steps.defsOf f.skel) f.dom b k (.var v) then
           some s!"v{v} is not in scope where v{p.1} is defined (it does not dominate it, or comes after it)"
@@ -239,8 +471,8 @@ def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (syms 
     (f.blocks.findSome? fun b => b.body.findSome? fun s =>
       if s.dsts.all (fun d => (D.find? d.1).isSome) then none else
       match s.dsts with
-      | [(w, _)] => if classOk (Cfg.declsOf f) s.inst then none else
-        some s!"v{w} is removed and is {instKind s.inst}, not a gep of a variable base with immediate indices, a sym_addr, or an is_zero of a variable declared narrower than 256 bits"
+      | [(w, _)] => if classOk (Cfg.declsOf f) s.inst || pureOne s.inst then none else
+        some s!"v{w} is removed and is {instKind s.inst}, not a gep of a variable base with immediate indices, a sym_addr, an is_zero of a variable declared narrower than 256 bits, or a pure instruction of one value"
       | _ => some "a removed statement has not exactly one result") <|>
     L.findSome? (whyEntry f L) <|>
     (AdceH.whyFuncS structs globals syms (mapFunc L f) f').map fun r =>
