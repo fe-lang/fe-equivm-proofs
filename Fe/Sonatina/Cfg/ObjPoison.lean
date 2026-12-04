@@ -167,6 +167,49 @@ theorem load (h : StP st' st) {b o : Nat} {ty : Ty} {v : Val} (hl : st.load b o 
     rw [forall₂_P_init hc (ne_poison_of_mapM_val? hm), fragsOf_map_init]
     exact hl
 
+theorem foldlM_loadTy {structs : List (String × List Ty)} {b fuel o : Nat}
+    (ih : ∀ o ty r, st.loadTy structs b fuel o ty = some r → st'.loadTy structs b fuel o ty = some r) :
+    ∀ (tys : List Ty) (acc res : List Val × Nat),
+      tys.foldlM (fun (acc : List Val × Nat) t => do
+        let (v, m) ← st.loadTy structs b fuel (o + acc.2) t
+        return (acc.1 ++ [v], acc.2 + m)) acc = some res →
+      tys.foldlM (fun (acc : List Val × Nat) t => do
+        let (v, m) ← st'.loadTy structs b fuel (o + acc.2) t
+        return (acc.1 ++ [v], acc.2 + m)) acc = some res
+  | [], acc, res, hf => hf
+  | t :: tys, acc, res, hf => by
+    simp only [List.foldlM_cons] at hf ⊢
+    cases hl : st.loadTy structs b fuel (o + acc.2) t with
+    | none => simp [hl] at hf
+    | some r =>
+      obtain ⟨v, m⟩ := r
+      simp only [hl, Option.bind_some, Option.pure_def] at hf
+      simp only [ih _ _ _ hl, Option.bind_some, Option.pure_def]
+      exact foldlM_loadTy ih tys _ res hf
+
+/-- A typed load of the input that succeeds is the output's. -/
+theorem loadTy (h : StP st' st) {structs : List (String × List Ty)} {b : Nat} (fuel : Nat) :
+    ∀ (o : Nat) (ty : Ty) (r : Val × Nat), st.loadTy structs b fuel o ty = some r →
+      st'.loadTy structs b fuel o ty = some r := by
+  induction fuel with
+  | zero =>
+    intro o ty r hl
+    cases ty <;> first
+      | (simp only [State.loadTy, Option.map_eq_some_iff] at hl ⊢
+         obtain ⟨v, hv, rfl⟩ := hl
+         exact ⟨v, h.load hv, rfl⟩)
+      | (simp [State.loadTy] at hl)
+  | succ fuel ih =>
+    intro o ty r hl
+    cases ty <;> first
+      | (simp only [State.loadTy, Option.map_eq_some_iff] at hl ⊢
+         obtain ⟨v, hv, rfl⟩ := hl
+         exact ⟨v, h.load hv, rfl⟩)
+      | (simp only [State.loadTy, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+           Option.some.injEq] at hl ⊢
+         obtain ⟨tys, hF, res, hf, rfl⟩ := hl
+         exact ⟨tys, hF, res, foldlM_loadTy (fun o ty r hl => ih o ty r hl) tys _ res hf, rfl⟩)
+
 end StP
 
 theorem forall₂_getElem?_P {R : MByte → MByte → Prop} :
