@@ -31,6 +31,8 @@ structure CallOk (fx : Fx) (c' c : H.Ctx) (I : ExecutionEnv) (C' : CallRel (HLan
 structure WalkCtx (fx : Fx) (S' : HSection) (c : H.Ctx) (I : ExecutionEnv) (C' : CallRel (HLang S'.ctx I))
     (C : CallRel (HLang c I)) (S : St) : Prop where
   final : Final fx S
+  dyn : FinalDyn fx S
+  callExt : CallExt C'
   sg : SecGood S'.ctx c fx.cx
   code : ∃ code tail, S'.GlobalsRead code ∧ I.code = code ++ tail
   fit : fx.cx.allowZeroFill = true → I.code.size < 2 ^ 256
@@ -44,21 +46,22 @@ variable {fx : Fx} {S' : HSection} {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel 
 
 /-- The output's leading address statements the walk takes are run, and the relation holds after them. -/
 theorem skip_step (W : WalkCtx fx S' c I C' C S) {st : St} (bo : List HStmt) {ρ : InjW} {e' e : HEnv} {σ' σ : H.State}
-    {o' : BOut H.Val H.State H.Outcome} (hext : (skipFresh fx st bo).1.Ext S)
+    {o' : BOut H.Val H.State H.Outcome} (hext : (skipFresh fx st bo).1.Ext S) (hfz : ∀ q ∈ st.fz, fx.fresh q = false)
     (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (h : ExecBodyO (HLang S'.ctx I) C' e' bo σ' o') :
     ∃ e'₁, ExecBodyO (HLang S'.ctx I) C' e'₁ (skipFresh fx st bo).2 σ' o' ∧
       Inv fx S'.ctx c S (skipFresh fx st bo).1 ρ e'₁ e σ' σ := by
   obtain ⟨e₁, hrun, hli, -, L, new, hL, hnew, hag, hlk⟩ := skipFresh_run (c' := S'.ctx) (I := I) (C' := C')
-    W.final.paramsFresh (fun b hb => W.sg.blobSym b hb) bo st e' σ' o' hinv.lin h
-  refine ⟨e₁, hrun, Inv.fresh_window hinv W.final (fun x hx => hag x fun hxn => hx ?_) (InjW.le_refl ρ) hinv.rel hli⟩
+    (fz := st.fz) hfz (fun b hb => W.sg.blobSym b hb) bo st e' σ' o' rfl hinv.lin h
+  refine ⟨e₁, hrun, Inv.fresh_window hinv W.final (fun x hx => hag x fun hxn => hx ?_) (InjW.le_refl ρ) hinv.rel
+    (by rw [hL] at hli ⊢; exact hli) hfz (H.State.Ext.refl σ') (by rw [hL]) (by rw [hL])⟩
   refine ⟨x, hext.owned (x, x) ?_, (hnew x hxn).1⟩
   rw [hL]
   simp [hxn]
 
 
-theorem argsOk_keep {st : St} : ∀ (args : List Operand),
+theorem argsOk_keep {fx : Fx} {st : St} : ∀ (args : List Operand),
     (∀ x, Operand.var x ∈ args → ((st.org.lookup x).isSome || (st.agg.lookup x).isSome) = false) →
-    ArgsOk st args (args.map st.subOp) (List.replicate args.length Ty.unit)
+    ArgsOk fx.refParams st args (args.map st.subOp) (List.replicate args.length Ty.unit)
   | [], _ => trivial
   | a :: as, h => by
     simp only [List.map_cons, List.length_cons, List.replicate_succ, ArgsOk]
@@ -75,6 +78,7 @@ theorem stmt_step (W : WalkCtx fx S' c I C' C S) {st st2 : St} {s : HStmt} {bo b
     (hok : WalkOk fx S st) (hok2 : WalkOk fx S st2) (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ)
     (hbound : ∀ x, Operand.var x ∈ s.inst.ops → ∃ v, e[x]? = some v)
     (hdsF : ∀ d ∈ s.dsts, DstOk fx d.1) (hopsF : ∀ o ∈ s.inst.ops, ∀ x, o = .var x → fx.fresh x = false)
+    (hfzds : ∀ q ∈ st.fz, q ∉ s.dsts.map (·.1))
     (hsymF : ∀ n, (s.inst = .base (.symAddr n) ∨ s.inst = .base (.symSize n)) → n ∉ fx.cx.blobs)
     (hOut : ∀ s' ∈ bo, ∀ d ∈ s'.dsts, ¬ S.erased d.1)
     (h : ExecBodyO (HLang S'.ctx I) C' e' bo σ' o') :
@@ -82,7 +86,7 @@ theorem stmt_step (W : WalkCtx fx S' c I C' C S) {st st2 : St} {s : HStmt} {bo b
   cases hspec with
   | scalar hs ho hv hstep =>
     subst hs
-    obtain ⟨bits, p, d', a, st1, exp, hty, hw, hoty, hexp, hbo, hcl, hfp, hfd, hlin, hnk, hst'⟩ := stepLoadScalar_spec hstep
+    obtain ⟨bits, p, d', a, st1, exp, hty, hw, hoty, hexp, hbo, hcl, hfp, hfd, hlin, hao, hnk, hst'⟩ := stepLoadScalar_spec hstep
     subst hty
     obtain ⟨x, rfl, hx⟩ := originOf_var ho
     exact (scalar_sim hstep ho hinv hok hok2 W.sg W.code (hbound x (by simp [HInst.ops])) h).toBodyStep
@@ -92,23 +96,31 @@ theorem stmt_step (W : WalkCtx fx S' c I C' C S) {st st2 : St} {s : HStmt} {bo b
     have hvx := hbound x (by simp [HInst.ops])
     cases stepLoadAgg_spec hstep with
     | @defer hty hnk hso hroot hdef =>
-      refine (aggDefer_sim (x := x) (o := o) (hok := hok2) (hinv := by exact hinv.lin_eq rfl) (hsg := W.sg)
-        (hd := by simp [lookup_cons_self]) (hox := hx) (hoty := hty) (hdef := ?_) (hv := hvx) (h := h)).toBodyStep
+      refine (aggDefer_sim (x := x) (o := o) (hok := hok2) (hinv := hinv) (hsg := W.sg)
+        (hd := by simp [lookup_cons_self]) (hox := hx) (hoty := hty) (hdef := ?_) (hl := rfl) (hf := rfl)
+        (hlc := fun y hy => by
+          simp only at hy
+          split at hy
+          · exact .inr hy
+          · rcases List.mem_cons.mp hy with h | h
+            · exact .inl h
+            · exact .inr h)
+        (hg := originOf_guard ho) (hv := hvx) (h := h)).toBodyStep
       rcases hdef with hd | hd
       · exact .inl (Option.isSome_iff_exists.mp hd)
       · exact .inr hd
     | @build linit r st1 bo1 hty hnk hso hleaf hm =>
-      exact (aggBuild_sim hinv hok hok2 W.sg hx hty hleaf hm hvx h).toBodyStep
+      exact (aggBuild_sim hinv hok hok2 W.sg hx hty hleaf hm (originOf_guard ho) hvx h).toBodyStep
   | @store ty aty dst v o st' rest hs hagg hloc hno hstep =>
     subst hs
     have hdst : ∀ x, dst = .var x → x ∉ fx.refParams ∧ fx.fresh x = false := by
       intro x hx
       refine ⟨fun hp => ?_, hopsF dst (by simp [HInst.ops]) x hx⟩
       obtain ⟨o₀, ho₀⟩ := Option.isSome_iff_exists.mp (hok.paramsOrg x hp)
-      have hdyn := hok.final.noDyn x o₀ (hok.orgExt x o₀ ho₀)
+      have hdyn := hok.final.paramsStatic x hp o₀ (hok.orgExt x o₀ ho₀)
       rw [hx] at hno
       simp [originOf, ho₀, hdyn] at hno
-    exact (store_sim (stepStore_spec hstep) hinv hok hok2 W.sg W.code W.fit hagg hdst
+    exact (store_sim (stepStore_spec hstep) hinv hok hok2 W.sg W.code W.fit hagg (by simpa using hloc) hdst
       (hbound _ (by simp [HInst.ops])) h).toBodyStep
   | call hs hps hstep =>
     obtain ⟨dsts, inst⟩ := s
@@ -117,7 +129,7 @@ theorem stmt_step (W : WalkCtx fx S' c I C' C S) {st st2 : St} {s : HStmt} {bo b
     simp only at hs
     subst hs
     refine call_sim hCK hKpre hKrv hinv hok hargs (fun x hx => hbound x ?_) (fun x hx => hopsF _ ?_ x rfl) ?_
-      (W.sg.structs) ?_
+      (W.sg.structs) W.callExt (fun q hq => hfzds q hq) ?_
     · simpa [HInst.ops, Inst.args] using hx
     · simpa [HInst.ops, Inst.args] using hx
     · exact fun d hd => ⟨(hdsF d hd).1, hOut _ (by rw [hbo]; exact List.mem_cons_self ..) d hd⟩
@@ -146,7 +158,7 @@ theorem stmt_step (W : WalkCtx fx S' c I C' C S) {st st2 : St} {s : HStmt} {bo b
           (argsOk_keep args hno) (fun x hx => hbound x (by simpa [hs, HInst.ops, Inst.args] using hx))
           (fun x hx => hopsF _ (by simpa [hs, HInst.ops, Inst.args] using hx) x rfl)
           (fun d hd => ⟨(hdsF d hd).1, hOut (s.mapOps st.subOp) (by rw [hbo]; exact List.mem_cons_self ..) d
-            (by simpa [HStmt.mapOps] using hd)⟩) W.sg.structs hbo'
+            (by simpa [HStmt.mapOps] using hd)⟩) W.sg.structs W.callExt hfzds hbo'
       have hs' : (⟨s.dsts, .base (.call g args)⟩ : HStmt) = s := by
         obtain ⟨d0, i0⟩ := s
         simp only at hs ⊢
@@ -156,64 +168,77 @@ theorem stmt_step (W : WalkCtx fx S' c I C' C S) {st st2 : St} {s : HStmt} {bo b
     · push_neg at hcall
       have hd' : ∀ d ∈ s.dsts, fx.fresh d.1 = false ∧ ¬ S.erased d.1 := fun d hd =>
         ⟨(hdsF d hd).1, hOut (s.mapOps st.subOp) (by rw [hbo]; exact List.mem_cons_self ..) d (by simpa [HStmt.mapOps] using hd)⟩
-      exact (keep_sim hinv hok W.sg.structs hnc hcall (fun n hn => W.sym n (hsymF n hn)) hrefs hopsF hd' (by rw [hbo] at h; exact h)).toBodyStep
+      exact (keep_sim hinv hok W.sg.structs hnc hcall (fun n hn => W.sym n (hsymF n hn)) hrefs hopsF hd' hfzds (by rw [hbo] at h; exact h)).toBodyStep
 
 
 /-- A block's body against the output's, along the walk. -/
 theorem walkBody_sim (W : WalkCtx fx S' c I C' C S) {f : HFunc} (hP : hPre f = true) {b : Nat} {blk : HBlock}
-    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) (hfd : fx.decls = f.decls)
     (hF : ∀ s ∈ blk.body, (∀ d ∈ s.dsts, DstOk fx d.1) ∧
       (∀ o ∈ s.inst.ops, ∀ x, o = .var x → fx.fresh x = false) ∧
-      ∀ n, (s.inst = .base (.symAddr n) ∨ s.inst = .base (.symSize n)) → n ∉ fx.cx.blobs) :
+      (∀ n, (s.inst = .base (.symAddr n) ∨ s.inst = .base (.symSize n)) → n ∉ fx.cx.blobs) ∧
+      ∀ d ∈ s.dsts, d.1 ∉ fzOf fx blk) :
     ∀ (body : List HStmt) (k : Nat), blk.body.drop k = body → ∀ (bo : List HStmt) (st st' : St) (ρ : InjW) (e' e : HEnv)
       (σ' σ : H.State) (o' : BOut H.Val H.State H.Outcome), walkBody fx st body bo = .ok (st', []) → Good fx st →
-      st'.Ext S → (∀ s' ∈ bo, ∀ d ∈ s'.dsts, ¬ S.erased d.1) → PointInv f c.structs b k e →
+      st.fz = fzOf fx blk → st'.Ext S → (∀ s' ∈ bo, ∀ d ∈ s'.dsts, ¬ S.erased d.1) → PointInv f c.structs b k e →
       Inv fx S'.ctx c S st ρ e' e σ' σ → ExecBodyO (HLang S'.ctx I) C' e' bo σ' o' →
       (∃ x, (HLang c I).Excuse x ∧ ExecBodyO (HLang c I) C e body σ (.halt x)) ∨
       (∃ x, ExecBodyO (HLang c I) C e body σ (.halt x) ∧ o' = .halt x) ∨
       ∃ (e₁ e'₁ : HEnv) (σ₁ σ'₁ : H.State) (ρ' : InjW), InjW.le ρ ρ' ∧
         ExecBodyO (HLang c I) C e body σ (.cont e₁ σ₁) ∧ Inv fx S'.ctx c S st' ρ' e'₁ e₁ σ'₁ σ₁ ∧ o' = .cont e'₁ σ'₁
-  | [], k, hk, bo, st, st', ρ, e', e, σ', σ, o', hw, hg, hext, hOut, hpi, hinv, h => by
+  | [], k, hk, bo, st, st', ρ, e', e, σ', σ, o', hw, hg, hfz0, hext, hOut, hpi, hinv, h => by
     have hsk := walkBody_nil_spec hw
     have hfst : (skipFresh fx st bo).1 = st' := by rw [hsk]
-    obtain ⟨e'₁, hrun, hinv1⟩ := skip_step W bo (by rw [hfst]; exact hext) hinv h
+    obtain ⟨e'₁, hrun, hinv1⟩ := skip_step W bo (by rw [hfst]; exact hext) hg.fzFresh hinv h
     rw [hsk] at hrun
     rw [hfst] at hinv1
     exact .inr (.inr ⟨e, e'₁, σ, σ', ρ, InjW.le_refl ρ, .nil, hinv1, ConvTests.execBodyO_nil.mp hrun⟩)
-  | s :: body', k, hk, bo, st, st', ρ, e', e, σ', σ, o', hw, hg, hext, hOut, hpi, hinv, h => by
+  | s :: body', k, hk, bo, st, st', ρ, e', e, σ', σ, o', hw, hg, hfz0, hext, hOut, hpi, hinv, h => by
     have hs : blk.body[k]? = some s := by
       have : (blk.body.drop k)[0]? = some s := by rw [hk]; rfl
       simpa [List.getElem?_drop] using this
     have hk' : blk.body.drop (k + 1) = body' := by rw [← List.tail_drop, hk]; rfl
-    obtain ⟨hFd, hFo, hFs⟩ := hF s (List.mem_of_getElem? hs)
+    obtain ⟨hFd, hFo, hFs, hFz⟩ := hF s (List.mem_of_getElem? hs)
     have hds' : ∀ s' ∈ body', ∀ d ∈ s'.dsts, DstOk fx d.1 := fun s' hs' d hd =>
       (hF s' (List.mem_of_mem_drop (hk ▸ List.mem_cons_of_mem _ hs'))).1 d hd
     have hops := stmt_uses hP hb hr hs hpi
     have hbound : ∀ x, Operand.var x ∈ s.inst.ops → ∃ v, e[x]? = some v := fun x hx => by
       obtain ⟨val, hval, -⟩ := hops (.var x) (by rw [← MemLeg.HInst.ops_eq_args]; exact hx)
       exact ⟨val, hval⟩
+    have hbound' : ∀ x, Operand.var x ∈ s.inst.ops → ∃ v, e[x]? = some v ∧
+        ∀ ty, (x, ty) ∈ fx.decls → v.fitsIn c.structs ty = true := fun x hx => by
+      obtain ⟨val, hval, hfit⟩ := hops (.var x) (by rw [← MemLeg.HInst.ops_eq_args]; exact hx)
+      exact ⟨val, hval, fun ty hty => hfit x ty rfl (by rw [H.HFunc.Decl, ← hfd]; exact hty)⟩
     obtain ⟨st1, bo1, hsk, hcase⟩ := walkBody_cons_spec hw
     obtain ⟨hg1, he1⟩ := good_skipFresh (fx := fx) st bo hg
+    have hfz1 : st1.fz = fzOf fx blk := by
+      have := skipFresh_fz (fx := fx) st bo
+      rw [hsk] at this
+      exact this.trans hfz0
     rw [hsk] at hg1 he1
     dsimp only at hg1 he1
+    have hfzds : ∀ q ∈ st1.fz, q ∉ s.dsts.map (·.1) := fun q hq hm => by
+      obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hm
+      exact hFz d hd (hfz1 ▸ hq)
     have hsuf : bo1 <:+ bo := by
       have := skipFresh_suffix (fx := fx) bo st
       rw [hsk] at this
       exact this
     have hOut1 : ∀ s' ∈ bo1, ∀ d ∈ s'.dsts, ¬ S.erased d.1 := fun s' hs' d hd => hOut s' (hsuf.subset hs') d hd
     have fin : ∀ {st2 : St} {bo2 : List HStmt}, BodyStep fx S'.ctx c I C' C S st2 e σ s ρ bo2 o' →
-        walkBody fx st2 body' bo2 = .ok (st', []) → Good fx st2 → (∀ s' ∈ bo2, ∀ d ∈ s'.dsts, ¬ S.erased d.1) →
+        walkBody fx st2 body' bo2 = .ok (st', []) → Good fx st2 → st2.fz = fzOf fx blk →
+        (∀ s' ∈ bo2, ∀ d ∈ s'.dsts, ¬ S.erased d.1) →
         (∃ x, (HLang c I).Excuse x ∧ ExecBodyO (HLang c I) C e (s :: body') σ (.halt x)) ∨
         (∃ x, ExecBodyO (HLang c I) C e (s :: body') σ (.halt x) ∧ o' = .halt x) ∨
         ∃ (e₁ e'₁ : HEnv) (σ₁ σ'₁ : H.State) (ρ' : InjW), InjW.le ρ ρ' ∧
           ExecBodyO (HLang c I) C e (s :: body') σ (.cont e₁ σ₁) ∧ Inv fx S'.ctx c S st' ρ' e'₁ e₁ σ'₁ σ₁ ∧
           o' = .cont e'₁ σ'₁ := by
-      intro st2 bo2 hbs hw2 hg2 hOut2
+      intro st2 bo2 hbs hw2 hg2 hfz2 hOut2
       rcases hbs with ⟨x, hx, hh⟩ | ⟨x, hh, rfl⟩ | ⟨e₁, e'₂, σ₁, σ'₂, ρ', hle, ⟨vs, hbind⟩, hcont, hinv2, hrun2⟩
       · exact .inl ⟨x, hx, hh body'⟩
       · exact .inr (.inl ⟨x, hh body', rfl⟩)
       · have hpi2 := point_succ hP hb hs hpi hbind
-        rcases walkBody_sim W hP hb hr hF body' (k + 1) hk' bo2 st2 st' ρ' e'₂ e₁ σ'₂ σ₁ o' hw2 hg2 hext hOut2 hpi2 hinv2
+        rcases walkBody_sim W hP hb hr hfd hF body' (k + 1) hk' bo2 st2 st' ρ' e'₂ e₁ σ'₂ σ₁ o' hw2 hg2 hfz2 hext hOut2 hpi2 hinv2
           hrun2 with ⟨x, hx, hh⟩ | ⟨x, hh, he⟩ | ⟨e₂, e'₃, σ₂, σ'₃, ρ'', hle', hrun, hinvF, ho'⟩
         · exact .inl ⟨x, hx, hcont _ _ hh⟩
         · exact .inr (.inl ⟨x, hcont _ _ hh, he⟩)
@@ -222,17 +247,18 @@ theorem walkBody_sim (W : WalkCtx fx S' c I C' C S) {f : HFunc} (hP : hPre f = t
     · obtain ⟨hg2, he2⟩ := good_ref hg1 hFd (stepRef_spec hr')
       obtain ⟨-, heW⟩ := walkBody_good body' st2 bo1 st' [] hw2 hg2 hds'
       have hext2 : st2.Ext S := heW.trans hext
-      obtain ⟨e'₁, hrun1, hinv1⟩ := skip_step W bo (by rw [hsk]; exact he2.trans hext2) hinv h
+      obtain ⟨e'₁, hrun1, hinv1⟩ := skip_step W bo (by rw [hsk]; exact he2.trans hext2) hg.fzFresh hinv h
       rw [hsk] at hrun1 hinv1
-      exact fin (ref_sim (stepRef_spec hr') hinv1 (hg2.walkOk W.final hext2) W.sg hbound hrun1).toBodyStep hw2 hg2 hOut1
+      exact fin (ref_sim (stepRef_spec hr') hinv1 (hg2.walkOk W.final W.dyn hext2) W.sg hbound' hrun1).toBodyStep hw2 hg2
+        ((stepRef_fz hr').trans hfz1) hOut1
     · have hspec := stepStmt_spec hs2
       obtain ⟨hg2, he2⟩ := good_stmt hg1 hFd hspec
       obtain ⟨-, heW⟩ := walkBody_good body' st2 bo2 st' [] hw2 hg2 hds'
       have hext2 : st2.Ext S := heW.trans hext
-      obtain ⟨e'₁, hrun1, hinv1⟩ := skip_step W bo (by rw [hsk]; exact he2.trans hext2) hinv h
+      obtain ⟨e'₁, hrun1, hinv1⟩ := skip_step W bo (by rw [hsk]; exact he2.trans hext2) hg.fzFresh hinv h
       rw [hsk] at hrun1 hinv1
-      exact fin (stmt_step W hspec (hg1.walkOk W.final (he2.trans hext2)) (hg2.walkOk W.final hext2) hinv1 hbound hFd hFo hFs
-        hOut1 hrun1) hw2 hg2 (fun s' hs' => hOut1 s' ((StmtSpec.suffix hspec).subset hs'))
+      exact fin (stmt_step W hspec (hg1.walkOk W.final W.dyn (he2.trans hext2)) (hg2.walkOk W.final W.dyn hext2) hinv1 hbound hFd hFo
+        hfzds hFs hOut1 hrun1) hw2 hg2 ((stmt_fz hspec).trans hfz1) (fun s' hs' => hOut1 s' ((StmtSpec.suffix hspec).subset hs'))
 
 end walk
 

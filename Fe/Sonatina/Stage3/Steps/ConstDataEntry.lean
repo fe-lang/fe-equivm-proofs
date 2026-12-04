@@ -30,6 +30,17 @@ theorem hPre_params {f : HFunc} (h : hPre f = true) :
   refine List.mem_flatMap.mpr ⟨blk, hb, List.mem_append.mpr (.inr ?_)⟩
   exact List.mem_flatMap.mpr ⟨s, hs, hd⟩
 
+/-- No phi's result is a parameter's id. -/
+theorem hPre_params_phis {f : HFunc} (h : hPre f = true) :
+    ∀ blk ∈ f.blocks, ∀ φ ∈ blk.phis, ∀ p ∈ f.params, φ.dst ≠ p.1 := by
+  have hnd := hPre_decls_nodup h
+  simp only [H.HFunc.decls, H.Parse.declTypes, List.map_append] at hnd
+  rw [List.nodup_append] at hnd
+  intro blk hb φ hφ p hp hdp
+  refine hnd.2.2 p.1 (List.mem_map_of_mem hp) φ.dst (List.mem_map.mpr ⟨(φ.dst, φ.ty), ?_, rfl⟩) hdp.symm
+  refine List.mem_flatMap.mpr ⟨blk, hb, List.mem_append.mpr (.inl ?_)⟩
+  exact List.mem_map.mpr ⟨φ, hφ, rfl⟩
+
 theorem mem_refParams {f : HFunc} {x : Nat} : x ∈ (org0Of f).map (·.1) ↔ ∃ t, (x, Ty.constRef t) ∈ f.params := by
   unfold org0Of
   simp only [List.mem_map, List.mem_filterMap]
@@ -161,14 +172,15 @@ theorem ArgRel.valRel {c' c : H.Ctx} {ρ : InjW} {T : Ty} {v' v : H.Val} (h : Ar
   cases T <;> first | exact h | exact absurd rfl (hne _)
 
 /-- The relation at a changed function's entry: both functions have bound their parameters to the call's arguments. -/
-theorem Inv.entry {fx : Fx} {c' c : H.Ctx} {S : St} {f : HFunc} (hfx : fx.f = f) (hfresh : ∀ x, fx.fresh x = !f.ids.contains x)
+theorem Inv.entry {fx : Fx} {c' c : H.Ctx} {S st₀ : St} {f : HFunc} (hlin₀ : st₀.lin = []) (hloc₀ : st₀.loc = [])
+    (hfz₀ : ∀ p ∈ fx.refParams, p ∈ st₀.fz) (hfx : fx.f = f) (hfresh : ∀ x, fx.fresh x = !f.ids.contains x)
     (hrefs : fx.refParams = (org0Of f).map (·.1)) (hP : hPre f = true) (hF : Final fx S)
     (horg : ∀ p o, S.org.lookup p = some o → p ∈ fx.refParams →
       ∃ t, (p, Ty.constRef t) ∈ f.params ∧ o.ty = t ∧ o.root = .param p ∧ o.exp = .ok ⟨none, 0, [(p, 1)]⟩)
     {ρ : InjW} {σ' σ : H.State} (hst : StRelW ρ σ' σ) {vs' vs : List H.Val}
     (hr : ArgsRel c' c ρ (f.params.map (·.2)) vs' vs) {env' env : HEnv}
     (hb' : H.bindVals c'.structs {} (f.params.map fun q => (q.1, paramOut q.2)) vs' = some env')
-    (hb : H.bindVals c.structs {} f.params vs = some env) : Inv fx c' c S {} ρ env' env σ' σ := by
+    (hb : H.bindVals c.structs {} f.params vs = some env) : Inv fx c' c S st₀ ρ env' env σ' σ := by
   obtain ⟨hpnd, hpd⟩ := hPre_params hP
   have hmap : (f.params.map fun q => (q.1, paramOut q.2)).map (·.1) = f.params.map (·.1) := by
     simp [List.map_map, Function.comp_def]
@@ -212,7 +224,7 @@ theorem Inv.entry {fx : Fx} {c' c : H.Ctx} {S : St} {f : HFunc} (hfx : fx.f = f)
   have hrefmem : ∀ x, x ∈ fx.refParams → ∃ t, (x, Ty.constRef t) ∈ f.params := fun x hx => by
     rw [hrefs] at hx
     exact mem_refParams.mp hx
-  refine ⟨hst, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨hst, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro x v' hx hfr hxr
     obtain ⟨T, hT⟩ := hin x v' hx
     obtain ⟨v'', v, h1, h2, h3⟩ := hget x T hT
@@ -234,7 +246,7 @@ theorem Inv.entry {fx : Fx} {c' c : H.Ctx} {S : St} {f : HFunc} (hfx : fx.f = f)
       exact Or.inl (List.mem_map.mpr ⟨(y, T), hT, rfl⟩)
     rw [hfresh] at hown
     simp [hy] at hown
-  · intro x o ho v hv
+  · intro x o ho hg v hv
     obtain ⟨T, hT⟩ := hin2 x v hv
     have hxr : x ∈ fx.refParams := by
       by_contra hxr
@@ -256,7 +268,7 @@ theorem Inv.entry {fx : Fx} {c' c : H.Ctx} {S : St} {f : HFunc} (hfx : fx.f = f)
       exact hcr.1
     rw [this]
     exact hcr
-  · intro x ty o ho v hv
+  · intro x ty o ho hg v hv
     exfalso
     obtain ⟨T, hT⟩ := hin2 x v hv
     have hxr : x ∈ fx.refParams := by
@@ -264,9 +276,22 @@ theorem Inv.entry {fx : Fx} {c' c : H.Ctx} {S : St} {f : HFunc} (hfx : fx.f = f)
       exact hstmt x (Or.inr (Or.inr (by simp [ho]))) hxr (List.mem_map.mpr ⟨(x, T), hT, rfl⟩)
     have h3 := (hF.disjOrg x (hF.paramsOrg x hxr)).2
     simp [ho] at h3
-  · exact ⟨fun k l hl => by simp at hl, fun k l hl => by simp at hl, fun k hk => by simp at hk, fun p hp => by
-      obtain ⟨t, ht⟩ := hrefmem p (by simpa using hp)
-      obtain ⟨v', v, h1, -, g, P, addr, -, rfl, hcr⟩ := hget p (.constRef t) ht
-      exact ⟨addr, h1, hcr.1⟩⟩
+  · exact ⟨fun k l hl => by simp [hlin₀] at hl, fun k l hl => by simp [hlin₀] at hl, fun k hk => by simp [hlin₀] at hk,
+      fun p hp => by
+        obtain ⟨t, ht⟩ := hrefmem p (by simpa using hp)
+        obtain ⟨v', v, h1, -, g, P, addr, -, rfl, hcr⟩ := hget p (.constRef t) ht
+        exact ⟨addr, h1, hcr.1⟩, hfz₀⟩
+  · intro x w hx hfr hxr hn
+    obtain ⟨T, hT⟩ := hin2 x w hx
+    obtain ⟨v', v, h1, h2, h3⟩ := hget x T hT
+    rw [hx] at h2
+    cases h2
+    refine ⟨v', h1, h3.valRel fun t ht => hxr ?_⟩
+    subst ht
+    rw [hrefs]
+    exact mem_refParams.mpr ⟨t, hT⟩
+  · intro x hx
+    rw [hloc₀] at hx
+    cases hx
 
 end Fe.Sonatina.Stage3.Place.ConstData

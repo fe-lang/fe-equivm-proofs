@@ -174,6 +174,9 @@ structure St where
   owned : List (Nat × Nat) := []
   /-- A value the pass introduced for a window and how many times the output must use it. -/
   scratch : List (Nat × Nat) := []
+  /-- The ids whose value nothing in the current block rebinds: the reference parameters and the ids of the input that the block does not
+      define (it rebinds the ids it defines and the output's fresh ids, nothing else).  The forms may read these. -/
+  fz : List Nat := []
 
 def St.subOp (st : St) : Operand → Operand
   | .var x => (st.sub.lookup x).getD (.var x)
@@ -192,14 +195,11 @@ def St.claim (st : St) (key : Nat) (xs : List Nat) : Option St :=
   if distinct xs && xs.all (fun x => !st.isOwned x) then some { st with owned := xs.map (·, key) ++ st.owned } else none
 
 /-- The form the output's address computation must have: the dynamic indices of the origin, one at a time. -/
-def expDyn (st : St) : Lin → List (Nat × Nat) → Except String Lin
+def expDyn (_st : St) : Lin → List (Nat × Nat) → Except String Lin
   | l, [] => pure l
   | l, (x, w) :: rest =>
-    match (linOf st.lin (st.subOp (.var x))).scale (32 * w) with
-    | some t =>
-      match l.add t with
-      | some l' => expDyn st l' rest
-      | none => throw "an index that is an address"
+    match l.add ⟨none, 0, [(x, 32 * w)]⟩ with
+    | some l' => expDyn _st l' rest
     | none => throw "an index that is an address"
 
 /-- The form the output's address computation of a reference must have, from its root, its static offset in words and its
@@ -231,7 +231,7 @@ def skipFresh (fx : Fx) : St → List HStmt → St × List HStmt
   | st, s :: rest =>
     match addrStmt fx.cx.blobs fx.refParams st.lin s with
     | some (d, l) =>
-      if l.stable fx.refParams && fx.fresh d && !(st.isOwned d) && noClobber d l rest then
+      if l.stable st.fz && fx.fresh d && !(st.isOwned d) && noClobber d l rest then
         skipFresh fx { st with lin := (d, l) :: st.lin, owned := (d, d) :: st.owned } rest
       else (st, s :: rest)
     | none => (st, s :: rest)
@@ -262,6 +262,12 @@ def originOf (st : St) : Operand → Option COrigin
     | some o => if o.dyn.isEmpty || st.loc.contains x then some o else none
     | none => none
   | .imm _ _ => none
+
+/-- The operand is a reference with a dynamic index that another block made: its address form is not known here, the index may have
+    changed. -/
+def staleRef (st : St) : Operand → Bool
+  | .var x => (st.org.lookup x).isSome && (originOf st (.var x)).isNone
+  | .imm .. => false
 
 /-- A value of the input that is a reference or a deferred aggregate that a statement reads. -/
 def readsRef (st : St) (s : HStmt) : Option Nat :=
@@ -309,7 +315,9 @@ def stepRef (fx : Fx) (st : St) (rest : List HStmt) : HStmt → Except String (O
           if T == .constRef ty && st.newKey d then pure (some (st.addOrg d (mkOrigin fx.cx st o.root ty path off o.dyn)))
           else throw "const.proj: the result is of another type"
         | .error e => throw e
-    | none => throw "const.proj of a value that is no reference"
+    | none =>
+      if staleRef st base then throw "const.proj: a reference with a dynamic index made in another block (no reaching-definition condition)"
+      else throw "const.proj of a value that is no reference"
   | ⟨[(d, T)], .constIndex baseTy base idx⟩ =>
     match originOf st base with
     | some o =>
@@ -324,13 +332,17 @@ def stepRef (fx : Fx) (st : St) (rest : List HStmt) : HStmt → Except String (O
               match idx with
               | .imm _ k => pure (some (st.addOrg d (mkOrigin fx.cx st o.root e (o.path ++ [k]) (o.off + k * w) o.dyn)))
               | .var x =>
-                if true then throw "const.index: a dynamic index"
-                else if !((fx.decls.lookup x).any Ty.value) then throw "const.index: an index that is no scalar"
-                else if rest.any (fun s => s.dsts.any (·.1 == x)) then throw "const.index: an index defined again in the block"
+                if fx.decls.lookup x != some (.int 256) then throw "const.index: an index that is no i256"
+                else if (st.org.lookup x).isSome || (st.agg.lookup x).isSome || (st.sub.lookup x).isSome then
+                  throw "const.index: an index that is a reference or a value the pass removed"
+                else if !st.fz.contains x then
+                  throw "const.index: an index the block defines (no reaching-definition condition)"
                 else pure (some (st.addOrg d (mkOrigin fx.cx st o.root e o.path o.off (o.dyn ++ [(x, w)]))))
           | none => throw "const.index: an element type with no words"
       | _ => throw "const.index of a type that is not an array"
-    | none => throw "const.index of a value that is no reference"
+    | none =>
+      if staleRef st base then throw "const.index: a reference with a dynamic index made in another block (no reaching-definition condition)"
+      else throw "const.index of a value that is no reference"
   | _ => pure none
 
 /-- The `agg.make` of the output that builds the aggregate `ty` from `args`. -/
@@ -405,7 +417,7 @@ def stepLoadScalar (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : L
         match st.claim d [p, d'] with
         | some st1 =>
           if p == p' && p == p'' && ty' == ty && ty'' == ty && fx.fresh p && fx.fresh d' && decide (linOf st.lin a = exp) &&
-              st.newKey d then
+              addOperand fx.refParams st.lin a && st.newKey d then
             pure ({ st1 with sub := (d, .var d') :: st1.sub, scratch := (p, 2) :: st1.scratch }, rest)
           else throw s!"unmatched scalar const.load v{d}"
         | none => throw s!"unmatched scalar const.load v{d}"
@@ -486,7 +498,7 @@ def stepStore (fx : Fx) (st : St) (ty : Ty) (dst : Operand) (aty : Ty) (o : COri
             | none => throw "a zero fill that is not one"
           | ⟨[], .base (.evm .codeCopy [.var p', a, .imm 256 n'])⟩ :: rest2 =>
             let exp ← o.exp
-            if p == p' && n == n' && decide (linOf st.lin a = exp) then
+            if p == p' && n == n' && decide (linOf st.lin a = exp) && addOperand fx.refParams st.lin a then
               pure ({ st with scratch := (p, 1) :: st.scratch }, rest2)
             else throw "a bulk copy that is not one"
           | _ => throw "unmatched deferred obj.store"
@@ -494,11 +506,11 @@ def stepStore (fx : Fx) (st : St) (ty : Ty) (dst : Operand) (aty : Ty) (o : COri
 
 /-- The argument `a'` of the output for the argument `a` of the input at the parameter type `pt`: the address the form of the
     reference's origin says, for a `constref`; the argument renamed, for another. -/
-def argOk (st : St) (pt : Ty) (a a' : Operand) : Bool :=
+def argOk (rp : List Nat) (st : St) (pt : Ty) (a a' : Operand) : Bool :=
   match pt with
   | .constRef t =>
     match originOf st a with
-    | some o => o.ty == t && (match o.exp with | .ok exp => decide (linOf st.lin a' = exp) | .error _ => false)
+    | some o => o.ty == t && addOperand rp st.lin a' && (match o.exp with | .ok exp => decide (linOf st.lin a' = exp) | .error _ => false)
     | none => false
   | _ =>
     match a with
@@ -513,7 +525,7 @@ def argWhy (st : St) (g : String) (pt : Ty) (a a' : Operand) : String :=
     | some o =>
       if o.ty != t then s!"a call of {g}: a reference to another type"
       else match o.exp with
-        | .ok _ => s!"a call of {g}: an argument is not the address of its reference"
+        | .ok _ => s!"a call of {g}: an argument is not the address of its reference (a key of the forms or a reference parameter)"
         | .error e => e
     | none => s!"a call of {g}: a constref parameter gets a value that is no reference"
   | _ =>
@@ -526,7 +538,7 @@ def argWhy (st : St) (g : String) (pt : Ty) (a a' : Operand) : String :=
 /-- The arguments of a call of a function of the input: the address of each reference for a `constref` parameter, the others kept. -/
 def checkArgs (fx : Fx) (st : St) (g : String) : List Operand → List Operand → List Ty → Except String Unit
   | a :: as, a' :: as', pt :: ps => do
-    unless argOk st pt a a' do throw (argWhy st g pt a a')
+    unless argOk fx.refParams st pt a a' do throw (argWhy st g pt a a')
     checkArgs fx st g as as' ps
   | [], [], [] => pure ()
   | _, _, _ => throw s!"unmatched call of {g}"
@@ -551,7 +563,9 @@ def stepStmt (fx : Fx) (st : St) (s : HStmt) (bo : List HStmt) : Except String (
       if T != ty then throw "const.load: the result is of another type"
       else if Ty.value ty then stepLoadScalar fx st d ty o bo
       else stepLoadAgg fx st d ty o bo
-    | none => throw "const.load of a value that is no reference"
+    | none =>
+      if staleRef st r then throw "const.load: a reference with a dynamic index made in another block (no reaching-definition condition)"
+      else throw "const.load of a value that is no reference"
   | ⟨[], .objStore ty dst (.var v)⟩ =>
     match st.agg.lookup v with
     | some (aty, o) =>
@@ -618,6 +632,15 @@ where
     | [] => [x]
     | y :: ys => if key x.1.id < key y.1.id then x :: y :: ys else y :: insertDepth key x ys
 
+/-- The ids a block defines. -/
+def blockDefs (b : HBlock) : List Nat := b.phis.map (·.dst) ++ b.body.flatMap fun s => s.dsts.map (·.1)
+
+/-- What nothing in the block `b` rebinds: the reference parameters and the ids of the input it does not define. -/
+def fzOf (fx : Fx) (b : HBlock) : List Nat := fx.refParams ++ fx.f.ids.filter fun y => !(blockDefs b).contains y
+
+/-- The forms that read only reference parameters: the ones that hold in every block the forms' keys dominate. -/
+def stableLin (fx : Fx) (lin : List (Nat × Lin)) : List (Nat × Lin) := lin.filter fun (_, l) => l.stable fx.refParams
+
 /-- The forms of the address statements each block left, by block id. -/
 abbrev Ends := List (Nat × List (Nat × Lin))
 
@@ -638,7 +661,7 @@ def walkBlocks (fx : Fx) (idom : Nat → Option Nat) : St → Ends → List (HBl
     match linStart idom E b.id with
     | .error e => .error e
     | .ok l₀ =>
-      match walkBody fx { st with lin := l₀ } b.body b'.body with
+      match walkBody fx { st with lin := stableLin fx l₀, loc := [], fz := fzOf fx b } b.body b'.body with
       | .error e => .error e
       | .ok (st1, bo) =>
         if bo.isEmpty then walkBlocks fx idom st1 ((b.id, st1.lin) :: E) rest
@@ -689,6 +712,11 @@ def refParamOk (cx : Cx) (p : Nat × Ty) : Bool :=
   | .constRef t => Ty.constData cx.structs sizeFuel t
   | _ => true
 
+/-- An index of a dynamic reference is a value the output keeps: no reference, deferred aggregate or renamed load, no reference
+    parameter.  Checked on the final tables, once every statement has been walked. -/
+def dynIndexOk (fx : Fx) (st : St) (y : Nat) : Bool :=
+  (st.org.lookup y).isNone && (st.agg.lookup y).isNone && (st.sub.lookup y).isNone && !fx.refParams.contains y
+
 /-- A function of the input that the pass changed, against its output: the signature (`constref` parameters are `i256`), each
     block's statements against its windows, the phis and terminators with the loads renamed, and the values the windows introduce
     read only where the window reads them. -/
@@ -714,9 +742,12 @@ def checkFunc (cx : Cx) (f f' : HFunc) : Except String Unit :=
         match ((st.org.map (·.1)) ++ (st.sub.map (·.1)) ++ (st.agg.map (·.1))).find? (outputBinds f') with
         | some x => throw s!"v{x}, a value the pass removes, is defined by the output"
         | none =>
-          match st.scratch.find? (fun (x, n) => usesOf f' x != n) with
-          | some (x, _) => throw s!"v{x}, a value of a window, is read other than the window reads it"
-          | none => pure ()
+          match (st.org.flatMap (·.2.dyn) ++ st.agg.flatMap (·.2.2.dyn)).find? (fun y => !dynIndexOk fx st y.1) with
+          | some y => throw s!"v{y.1}, an index of a reference, is a value the pass removes"
+          | none =>
+            match st.scratch.find? (fun (x, n) => usesOf f' x != n) with
+            | some (x, _) => throw s!"v{x}, a value of a window, is read other than the window reads it"
+            | none => pure ()
 
 /-- The function has a constant-reference statement, type or parameter: the pass would have changed it. -/
 def hasConst (f : HFunc) : Bool :=

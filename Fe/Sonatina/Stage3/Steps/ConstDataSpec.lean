@@ -46,6 +46,9 @@ theorem projWalk_spec (structs : List (String × List Ty)) :
       | var x => simp [projWalk] at h
     | _ => simp [projWalk] at h
 
+theorem isNone_of_not {α : Type} {o : Option α} (h : ¬ o.isSome = true) : o.isNone = true := by
+  cases o <;> simp_all
+
 /-- A reference statement the walk took, and the state after it. -/
 inductive RefSpec (fx : Fx) (st : St) (rest : List HStmt) : HStmt → St → Prop
   | ref {d g ty gl} : fx.cx.globals.find? (·.name == g) = some gl → gl.ty = ty →
@@ -60,6 +63,12 @@ inductive RefSpec (fx : Fx) (st : St) (rest : List HStmt) : HStmt → St → Pro
       words fx.cx.structs sizeFuel e = some w → T = .constRef e → st.newKey d = true →
       RefSpec fx st rest ⟨[(d, T)], .constIndex (.array e len) base (.imm b k)⟩
         (st.addOrg d (mkOrigin fx.cx st o.root e (o.path ++ [k]) (o.off + k * w) o.dyn))
+  | indexVar {d T e len base x o w} : originOf st base = some o → o.ty = .array e len →
+      words fx.cx.structs sizeFuel e = some w → T = .constRef e → st.newKey d = true →
+      fx.decls.lookup x = some (.int 256) → (st.org.lookup x).isNone = true → (st.agg.lookup x).isNone = true →
+      (st.sub.lookup x).isNone = true → st.fz.contains x = true →
+      RefSpec fx st rest ⟨[(d, T)], .constIndex (.array e len) base (.var x)⟩
+        (st.addOrg d (mkOrigin fx.cx st o.root e o.path o.off (o.dyn ++ [(x, w)])))
 
 theorem stepRef_spec {fx : Fx} {st : St} {rest : List HStmt} {s : HStmt} {st' : St}
     (h : stepRef fx st rest s = .ok (some st')) : RefSpec fx st rest s st' := by
@@ -98,7 +107,7 @@ theorem stepRef_spec {fx : Fx} {st : St} {rest : List HStmt} {s : HStmt} {st' : 
               exact .proj ho hne' (by simpa using hie) (projWalk_spec _ _ _ _ _ _ _ _ hw) hT.1 hT.2
             · cases h
           · cases h
-    · cases h
+    · split at h <;> cases h
   · next d T baseTy base idx =>
     split at h
     · next o ho =>
@@ -120,10 +129,26 @@ theorem stepRef_spec {fx : Fx} {st : St} {rest : List HStmt} {s : HStmt} {st' : 
                 have hne' : o.ty = .array e len := by simpa using hne
                 exact .index ho hne' hw (by simpa using hT.1) (by simpa using hT.2)
               | var x =>
-                simp at h
+                simp only [bne_iff_ne, ne_eq, Bool.or_eq_true, Bool.not_eq_true'] at h
+                split at h
+                · cases h
+                · next hdecl =>
+                  split at h
+                  · cases h
+                  · next hrefs =>
+                    split at h
+                    · cases h
+                    · next hfz =>
+                      simp only [pure, Except.pure, Except.ok.injEq, Option.some.injEq] at h
+                      subst h
+                      have hne' : o.ty = .array e len := by simpa using hne
+                      simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, not_or, Bool.not_eq_true'] at hT
+                      simp only [Bool.or_eq_true, not_or] at hrefs
+                      exact .indexVar ho hne' hw (by simpa using hT.1) (by simpa using hT.2) (by simpa using hdecl)
+                        (isNone_of_not hrefs.1.1) (isNone_of_not hrefs.1.2) (isNone_of_not hrefs.2) (by simpa using hfz)
           · cases h
       · cases h
-    · cases h
+    · split at h <;> cases h
   · cases h
 
 end Fe.Sonatina.Stage3.Place.ConstData
