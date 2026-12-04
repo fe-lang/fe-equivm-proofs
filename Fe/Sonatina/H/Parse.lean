@@ -283,7 +283,7 @@ def annotate (structs : List (String × List Ty)) (params : List (Nat × Ty)) (b
         return { s with inst := .objLoad (← objPointee decls "obj.load" o) o }
       | .objStore _ o val => do
         let ty ← objPointee decls "obj.store" o
-        -- at a type that holds an enum the store is `objStoreV`, whose padding is the run's choice
+        -- at a type that holds an enum the store is `objStoreV`, whose padding is poison
         if !Ty.hType structs sizeFuel ty && Ty.vType structs sizeFuel ty then
           return { s with inst := .objStoreV ty o val }
         return { s with inst := .objStore ty o val }

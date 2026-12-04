@@ -92,8 +92,10 @@ theorem evmH_keccak (I : ExecutionEnv) (st : H.State) (x y : H.Val) :
   cases hr : st.range x (st.word y) with
   | none => simp
   | some r =>
-    exact .inr ⟨fromByteArrayBigEndian (KEC (st.bytes r (st.word y))) % 2 ^ 256,
-      Nat.mod_lt _ (by positivity), by simp⟩
+    cases hrb : st.readBytes r (st.word y) with
+    | none => exact .inl (by simp [hrb])
+    | some bs =>
+      exact .inr ⟨fromByteArrayBigEndian (KEC bs) % 2 ^ 256, Nat.mod_lt _ (by positivity), by simp [hrb]⟩
 
 /-- Scalar operands `valOp` accepts evaluate to scalars. -/
 theorem mapM_valOp {f : HFunc} {structs : List (String × List Ty)} {env : HEnv} :

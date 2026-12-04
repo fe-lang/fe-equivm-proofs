@@ -219,17 +219,28 @@ theorem finRange_get! (bs : ByteArray) (h : bs.size = 32) :
     show arr[k]! = arr[k]
     exact getElem!_pos arr k hk
 
+theorem mapM_val?_map {α : Type} (addr : Nat → Nat) (g : α → MByte) (f : α → UInt8)
+    (h : ∀ a, (g a).val? addr = some (f a)) :
+    ∀ l : List α, (l.map g).mapM (·.val? addr) = some (l.map f)
+  | [] => rfl
+  | a :: l => by
+    simp only [List.map_cons, List.mapM_cons, h a, mapM_val?_map addr g f h l, Option.bind_some]
+    rfl
+
 /-- The byte values of the cells a typed store of a scalar writes are the 32 big-endian bytes of
-    the stored value's word. -/
+    the stored value's word (no cell of them is poison). -/
 theorem cells_val (st : H.State) (v : H.Val) (hv : v.isScalar = true) :
-    v.cells.map (·.val st.addrOf) = (wordBytes (st.word v)).toList := by
+    v.cells.mapM (·.val? st.addrOf) = some (wordBytes (st.word v)).toList := by
   cases v with
   | int bits x =>
-    simp only [H.Val.cells, List.map_map, Function.comp_def, MByte.val, List.map_id']
-    rfl
+    simp only [H.Val.cells]
+    rw [mapM_val?_map st.addrOf MByte.byte id (fun _ => rfl)]
+    simp [State.word, H.Val.word]
   | ptr b o =>
-    simp only [H.Val.cells, List.map_map]
-    exact finRange_get! _ (wordBytes_size _)
+    simp only [H.Val.cells]
+    rw [mapM_val?_map st.addrOf (MByte.frag b o) (fun i : Fin 32 => (wordBytes ((st.addrOf b + o) % 2 ^ 256)).get! i)
+      (fun _ => rfl)]
+    exact congrArg some (finRange_get! _ (wordBytes_size _))
   | agg fs => simp [H.Val.isScalar] at hv
   | cref _ g p => simp [H.Val.isScalar] at hv
 
@@ -251,5 +262,90 @@ theorem fragsOf_some {cs : List MByte} {b o : Nat} (h : fragsOf cs = some (b, o)
       exact he
     · cases h
   · cases h
+
+/-! ## Reading cells -/
+
+/-- The machine byte `x` is what the cell holds, if it holds a byte: a poison cell constrains no byte. -/
+def MByte.Holds (addr : Nat → Nat) (c : MByte) (x : UInt8) : Prop := ∀ y, c.val? addr = some y → y = x
+
+theorem MByte.Holds.of_val? {addr : Nat → Nat} {c : MByte} {x : UInt8} (h : c.val? addr = some x) :
+    c.Holds addr x := fun y hy => by rw [h] at hy; exact (Option.some.inj hy).symm
+
+theorem MByte.holds_poison (addr : Nat → Nat) (x : UInt8) : MByte.poison.Holds addr x :=
+  fun y hy => by simp [MByte.val?] at hy
+
+theorem MByte.Holds.init {addr : Nat → Nat} {c : MByte} {x : UInt8} (h : c.Holds addr x) :
+    c.init.Holds addr x := fun y hy => h y (by rwa [← MByte.val?_init])
+
+theorem MByte.Holds.of_init {addr : Nat → Nat} {c : MByte} {x : UInt8} (h : c.init.Holds addr x) :
+    c.Holds addr x := fun y hy => h y (by rwa [MByte.val?_init])
+
+/-- A cell that is not poison has a byte. -/
+theorem MByte.val?_isSome {c : MByte} (h : c ≠ .poison) (addr : Nat → Nat) : ∃ y, c.val? addr = some y := by
+  cases c <;> simp_all [MByte.val?]
+
+/-- The byte value of a cell that is not poison, for statements about states that hold none (no rule
+    calls it: a rule reads through `State.readBytes` and `State.load`). -/
+def MByte.valD (addr : Nat → Nat) (c : MByte) : UInt8 := (c.val? addr).getD 0
+
+theorem MByte.val?_eq_valD {c : MByte} (h : c ≠ .poison) (addr : Nat → Nat) :
+    c.val? addr = some (c.valD addr) := by
+  obtain ⟨y, hy⟩ := MByte.val?_isSome h addr
+  simp [MByte.valD, hy]
+
+theorem MByte.holds_valD {c : MByte} (h : c ≠ .poison) (addr : Nat → Nat) : c.Holds addr (c.valD addr) :=
+  .of_val? (MByte.val?_eq_valD h addr)
+
+/-- The bytes of cells that all have one, by index. -/
+theorem mapM_val?_getElem {addr : Nat → Nat} :
+    ∀ {cs : List MByte} {l : List UInt8}, cs.mapM (fun c : MByte => c.val? addr) = some l →
+      ∃ h : l.length = cs.length, ∀ i (hi : i < cs.length), cs[i].val? addr = some (l[i]'(h ▸ hi))
+  | [], l, h => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h
+    exact ⟨rfl, fun i hi => absurd hi (Nat.not_lt_zero _)⟩
+  | c :: cs, l, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.pure_def, Option.bind_eq_some_iff,
+      Option.some.injEq] at h
+    obtain ⟨y, hy, ys, hys, rfl⟩ := h
+    obtain ⟨hl, hi⟩ := mapM_val?_getElem hys
+    refine ⟨by simp [hl], fun i hi' => ?_⟩
+    cases i with
+    | zero => simpa using hy
+    | succ i => simpa using hi i (by simpa using hi')
+
+mutual
+/-- The cells of a value hold no poison: only `Val.cellsOf` makes it. -/
+theorem cells_ne_poison : ∀ (v : H.Val), ∀ c ∈ v.cells, c ≠ .poison
+  | .int _ _ => by
+    intro c hc
+    simp only [H.Val.cells, List.mem_map] at hc
+    obtain ⟨_, _, rfl⟩ := hc
+    simp
+  | .ptr _ _ => by
+    intro c hc
+    simp only [H.Val.cells, List.mem_map] at hc
+    obtain ⟨_, _, rfl⟩ := hc
+    simp
+  | .agg fs => fun c hc => cellsAll_ne_poison fs c hc
+  | .cref _ _ _ => by
+    intro c hc
+    simp [H.Val.cells] at hc
+
+theorem cellsAll_ne_poison : ∀ (vs : List H.Val), ∀ c ∈ H.Val.cellsAll vs, c ≠ .poison
+  | [] => by intro c hc; simp [H.Val.cellsAll] at hc
+  | v :: vs => by
+    intro c hc
+    simp only [H.Val.cellsAll, List.mem_append] at hc
+    rcases hc with hc | hc
+    · exact cells_ne_poison v c hc
+    · exact cellsAll_ne_poison vs c hc
+end
+
+/-- The cells of plain bytes hold no poison. -/
+theorem map_byte_ne_poison (l : List UInt8) : ∀ c ∈ l.map MByte.byte, c ≠ .poison := by
+  intro c hc
+  obtain ⟨_, _, rfl⟩ := List.mem_map.mp hc
+  simp
 
 end Fe.Sonatina.H

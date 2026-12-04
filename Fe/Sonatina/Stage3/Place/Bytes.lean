@@ -86,13 +86,17 @@ theorem inst_bytesImm {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} 
         · cases hvm1
       exact ⟨[_], take1_some hr, rfl, templ_ub _ (by
         simp only [stepInst, hi, hva]; simp [evalOp, hwn, h32, hvsc, show (H.Val.int bits (n + 1)).isScalar = true from rfl])⟩
-    have hstep : ∀ rg, hst.range va (n + 1) = some rg → stepInst P.ctx I envH hst s.inst =
-        .ok [.int 256 (Ethereum.fromByteArrayBigEndian (hst.bytes rg (n + 1)))] hst := by
-      intro rg hrg
-      simp only [stepInst, hi, hva]; simp [evalOp, hwn, h32, hrg, hvsc, show (H.Val.int bits (n + 1)).isScalar = true from rfl]
+    have hstep : ∀ rg bs, hst.range va (n + 1) = some rg → hst.readBytes rg (n + 1) = some bs →
+        stepInst P.ctx I envH hst s.inst = .ok [.int 256 (Ethereum.fromByteArrayBigEndian bs)] hst := by
+      intro rg bs hrg hrb
+      simp only [stepInst, hi, hva]; simp [evalOp, hwn, h32, hrg, hrb, hvsc, show (H.Val.int bits (n + 1)).isScalar = true from rfl]
     have hstepN : hst.range va (n + 1) = none → stepInst P.ctx I envH hst s.inst = .ub := by
       intro hrg
       simp only [stepInst, hi, hva]; simp [evalOp, hwn, h32, hrg, hvsc, show (H.Val.int bits (n + 1)).isScalar = true from rfl]
+    have hstepB : ∀ rg, hst.range va (n + 1) = some rg → hst.readBytes rg (n + 1) = none →
+        stepInst P.ctx I envH hst s.inst = .ub := by
+      intro rg hrg hrb
+      simp only [stepInst, hi, hva]; simp [evalOp, hwn, h32, hrg, hrb, hvsc, show (H.Val.int bits (n + 1)).isScalar = true from rfl]
     by_cases h32' : 32 ≤ n + 1
     · have hn32 : n + 1 = 32 := by omega
       rw [if_pos h32'] at h
@@ -110,15 +114,20 @@ theorem inst_bytesImm {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} 
       | none => exact stepOk_ub (hstepN hrg)
       | some rg =>
         have hR := rangeAt_of hI hra hga hrg
+        cases hrb : hst.readBytes rg (n + 1) with
+        | none => exact stepOk_ub (hstepB rg hrg hrb)
+        | some bs =>
         simp only [Fe.EVM.mload, Fe.M.exec_bind, Fe.M.exec_get, Fe.M.exec_pure, Option.some.injEq,
           toNat_ofNat_lt hla] at hres
         subst hres
         have hvalM : (Ethereum.uInt256OfByteArray (w.memory.readWithPadding ma 32)).toNat =
-            Ethereum.fromByteArrayBigEndian (hst.bytes rg (n + 1)) := by
-          rw [mload_word, ← hR.bytes hI, hn32]
-        have hlt : Ethereum.fromByteArrayBigEndian (hst.bytes rg (n + 1)) < W := by
+            Ethereum.fromByteArrayBigEndian bs := by
+          have hrw := hR.bytes hI hrb
+          rw [hn32] at hrw
+          rw [mload_word, hrw]
+        have hlt : Ethereum.fromByteArrayBigEndian bs < W := by
           rw [← hvalM]; exact toNat_lt' _
-        refine stepOk_pure1 hI hE hA hd (hstep rg hrg) (fits_word hwx hlt) insert_keep ?_ rfl
+        refine stepOk_pure1 hI hE hA hd (hstep rg bs hrg hrb) (fits_word hwx hlt) insert_keep ?_ rfl
           trivial trivial
         rw [hx]; simp [mval, hvalM]
     · rw [if_neg h32'] at h
@@ -153,17 +162,20 @@ theorem inst_bytesImm {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} 
       | none => exact stepOk_ub (hstepN hrg)
       | some rg =>
         have hR := rangeAt_of hI hra hga hrg
+        cases hrb : hst.readBytes rg (n + 1) with
+        | none => exact stepOk_ub (hstepB rg hrg hrb)
+        | some bs =>
         have hsh : BinOp.eval .shr 256 ((32 - (n + 1)) * 8)
             ((Ethereum.uInt256OfByteArray (w.memory.readWithPadding ma 32)).toNat) % W =
-            Ethereum.fromByteArrayBigEndian (hst.bytes rg (n + 1)) := by
+            Ethereum.fromByteArrayBigEndian bs := by
           simp only [BinOp.eval]
-          rw [if_neg (by omega), mload_word, Nat.mul_comm, mload_shift _ _ (by omega), hR.bytes hI,
+          rw [if_neg (by omega), mload_word, Nat.mul_comm, mload_shift _ _ (by omega), hR.bytes hI hrb,
             Nat.mod_eq_of_lt]
-          rw [← hR.bytes hI, ← mload_shift _ _ (by omega : n + 1 ≤ 32), ← mload_word]
+          rw [← hR.bytes hI hrb, ← mload_shift _ _ (by omega : n + 1 ≤ 32), ← mload_word]
           exact lt_of_le_of_lt (Nat.shiftRight_le _ _) (toNat_lt' _)
-        have hlt : Ethereum.fromByteArrayBigEndian (hst.bytes rg (n + 1)) < W := by
+        have hlt : Ethereum.fromByteArrayBigEndian bs < W := by
           rw [← hsh]; exact Nat.mod_lt _ (by unfold W; positivity)
-        refine stepOk_pure1 hI hE hA hd (hstep rg hrg) (fits_word hwx hlt) (fun r' hr' => ?_) ?_ rfl
+        refine stepOk_pure1 hI hE hA hd (hstep rg bs hrg hrb) (fits_word hwx hlt) (fun r' hr' => ?_) ?_ rfl
           trivial trivial
         · have h1 : r' ≠ w0 := fun e => hr' (by simp [e])
           have h2 : r' ≠ r := fun e => hr' (by simp [e])
@@ -285,7 +297,9 @@ theorem inst_bytesDyn {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} 
   -- H's step, by the length's word.
   have hstepH : stepInst P.ctx I envH hst s.inst = (if ml > 32 then .ub else if ml = 0 then
       .ok [.int 256 0] hst else match hst.range va ml with
-        | some r => .ok [.int 256 (Ethereum.fromByteArrayBigEndian (hst.bytes r ml))] hst
+        | some r => match hst.readBytes r ml with
+          | some bs => .ok [.int 256 (Ethereum.fromByteArrayBigEndian bs)] hst
+          | none => .ub
         | none => .ub) := by
     simp only [stepInst, hi, hva, hvl, hwl, hvsc, hvlsc, Bool.and_self, ↓reduceIte]; rfl
   unfold diaRun at hres
@@ -309,6 +323,9 @@ theorem inst_bytesDyn {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} 
     | none => exact stepOk_ub (by rw [hstepH, if_neg h32, if_neg h0, hrg])
     | some rg =>
       have hR := rangeAt_of hI hra hga hrg
+      cases hrb : hst.readBytes rg ml with
+      | none => exact stepOk_ub (by rw [hstepH, if_neg h32, if_neg h0, hrg]; simp only [hrb])
+      | some bs =>
       have hnd4 : [w0, t1, t2, sh].Nodup := by
         refine hmd.sublist ?_
         have hmem : lb ∈ c.mf.blocks := List.mem_of_find?_eq_some hlb
@@ -356,14 +373,14 @@ theorem inst_bytesDyn {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} 
         Val.as, Ty.bits, beq_eq_false_iff_ne.mpr hmbld, runBodyO] at hres
       subst hres
       have hval : BinOp.eval .shr 256 (BinOp.eval .sub 256 256 (BinOp.eval .shl 256 3 ml % W) % W)
-          W1 % W = Ethereum.fromByteArrayBigEndian (hst.bytes rg ml) := by
-        rw [dyn_shift hml1 hml32, hW1, mload_word, mload_shift _ _ hml32, hR.bytes hI,
+          W1 % W = Ethereum.fromByteArrayBigEndian bs := by
+        rw [dyn_shift hml1 hml32, hW1, mload_word, mload_shift _ _ hml32, hR.bytes hI hrb,
           Nat.mod_eq_of_lt]
-        rw [← hR.bytes hI, ← mload_shift _ _ hml32, ← mload_word]
+        rw [← hR.bytes hI hrb, ← mload_shift _ _ hml32, ← mload_word]
         exact lt_of_le_of_lt (Nat.shiftRight_le _ _) (toNat_lt' _)
-      have hlt' : Ethereum.fromByteArrayBigEndian (hst.bytes rg ml) < W := by
+      have hlt' : Ethereum.fromByteArrayBigEndian bs < W := by
         rw [← hval]; exact Nat.mod_lt _ (by unfold W; positivity)
-      refine stepOk_pure1 hI hE hA hd (by rw [hstepH, if_neg h32, if_neg h0, hrg])
+      refine stepOk_pure1 hI hE hA hd (by rw [hstepH, if_neg h32, if_neg h0, hrg]; simp only [hrb])
         (fits_word hwx hlt') (fun r' hr' => ?_) ?_ rfl trivial trivial
       · simp only [List.mem_cons, List.mem_singleton, not_or, List.not_mem_nil] at hr'
         obtain ⟨h1, h2, h3, h4, h5, -⟩ := hr'

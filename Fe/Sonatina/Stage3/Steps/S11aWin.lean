@@ -133,8 +133,7 @@ theorem exec_stmt_ok {e : HEnv} {st : H.State} {s : HStmt} {rest : List HStmt}
     (hcl : (∃ vals st₁, H.stepInst c I e st s.inst = .ok vals st₁) ∨
       stuckI (H.stepInst c I e st s.inst) = true)
     (h : ExecBodyO (HLang c I) C e (s :: rest) st o)
-    (hno : ∀ ty, s.inst ≠ .objAlloc ty := by simp)
-    (hnos : ∀ ty o v, s.inst ≠ .objStoreV ty o v := by simp) :
+    (hno : ∀ ty, s.inst ≠ .objAlloc ty := by simp) :
     ∃ vals st₁ e₁, H.stepInst c I e st s.inst = .ok vals st₁ ∧
       H.bindVals c.structs e s.dsts vals = some e₁ ∧ ExecBodyO (HLang c I) C e₁ rest st₁ o := by
   have key : ∀ r, HStep c I e st s r →
@@ -152,7 +151,6 @@ theorem exec_stmt_ok {e : HEnv} {st : H.State} {s : HStmt} {rest : List HStmt}
       · simp [stuckI] at h
     | alloca hs => exact absurd hs (hna _)
     | objAlloc hs => exact absurd hs (hno _)
-    | objStoreEnum hs => exact absurd hs (hnos _ _ _)
     | malloc hs => exact absurd hs (hnm _)
     | exhausted hs => exact absurd hs (hnm _)
   rcases execBody_cons hnc h with ⟨vs, st₁, e₁, hs, hb, hr⟩ | ⟨x, hs, rfl⟩
@@ -180,7 +178,6 @@ theorem exec_alloca {e : HEnv} {vP : Nat} {ty q : Ty} {rest : List HStmt} {st : 
       cases hb'
       exact ⟨_, _, _, hn, ha, hf, hr⟩
     | objAlloc hs' => simp at hs'
-    | objStoreEnum hs' => simp at hs'
     | malloc hs' => simp at hs'
   · cases hs with
     | exit hi => simp [H.stepInst] at hi
@@ -277,31 +274,34 @@ theorem exec_mstore {e : HEnv} {a b o n : Nat} {blk : H.MemBlock} {w : Operand}
     rw [show H.stepInst c I e st (.base (.mstore (.var a) w (.int 256))) = _ from hi] at this
     simp [stuckI] at this
 
-theorem stepInst_keccak (e : HEnv) (st : H.State) {vB b k : Nat} (he : e[vB]? = some (.ptr b 0))
-    (hr : st.range (.ptr b 0) k = some (.at b 0)) :
+theorem stepInst_keccak (e : HEnv) (st : H.State) {vB b k : Nat} {bs : ByteArray}
+    (he : e[vB]? = some (.ptr b 0)) (hr : st.range (.ptr b 0) k = some (.at b 0))
+    (hrb : st.readBytes (.at b 0) k = some bs) :
     H.stepInst c I e st (.base (.evm .keccak256 [.var vB, .imm 256 k])) =
-      .ok [.int 256 (fromByteArrayBigEndian (KEC (st.bytes (.at b 0) k)) % 2 ^ 256)] st := by
+      .ok [.int 256 (fromByteArrayBigEndian (KEC bs) % 2 ^ 256)] st := by
   simp [H.stepInst, H.evalOp, he, H.evmH, EvmOp.arity, EvmOp.memFree, H.State.word,
-    H.Val.word, hr, H.Val.isScalar]
+    H.Val.word, hr, hrb, H.Val.isScalar]
 
 theorem exec_keccak {e : HEnv} {vB vD b k : Nat} {blk : H.MemBlock} {rest : List HStmt}
-    {st : H.State} {o' : BOut H.Val H.State H.Outcome} (he : e[vB]? = some (.ptr b 0))
+    {st : H.State} {bs : ByteArray} {o' : BOut H.Val H.State H.Outcome}
+    (he : e[vB]? = some (.ptr b 0))
     (hb : st.blocks[b]? = some blk) (hk : k ≠ 0) (hle : k ≤ blk.size) (hn : k < 2 ^ 256)
+    (hrb : st.readBytes (.at b 0) k = some bs)
     (h : ExecBodyO (HLang c I) C e
       (⟨[(vD, .int 256)], .base (.evm .keccak256 [.var vB, .imm 256 k])⟩ :: rest) st o') :
     ExecBodyO (HLang c I) C
-      (e.insert vD (.int 256 (fromByteArrayBigEndian (KEC (st.bytes (.at b 0) k)) % 2 ^ 256)))
+      (e.insert vD (.int 256 (fromByteArrayBigEndian (KEC bs) % 2 ^ 256)))
       rest st o' := by
   have hr : st.range (.ptr b 0) k = some (.at b 0) := range_ptr hb rfl hk (by omega) (by omega)
   obtain ⟨vals, st₂, e₁, hi, hbd, hrest⟩ := exec_stmt_ok (c := c) (I := I) (by simp) (by simp)
-    (by simp) (.inl ⟨_, _, stepInst_keccak e st he hr⟩) h
-  have hi' := (stepInst_keccak (c := c) (I := I) e st he hr).symm.trans hi
+    (by simp) (.inl ⟨_, _, stepInst_keccak e st he hr hrb⟩) h
+  have hi' := (stepInst_keccak (c := c) (I := I) e st he hr hrb).symm.trans hi
   simp only [IRes.ok.injEq] at hi'
   obtain ⟨rfl, rfl⟩ := hi'
-  have hlt : fromByteArrayBigEndian (KEC (st.bytes (.at b 0) k)) % 2 ^ 256 < 2 ^ 256 :=
+  have hlt : fromByteArrayBigEndian (KEC bs) % 2 ^ 256 < 2 ^ 256 :=
     Nat.mod_lt _ (by positivity)
   have hbd' : H.bindVals c.structs e [(vD, .int 256)]
-      [.int 256 (fromByteArrayBigEndian (KEC (st.bytes (.at b 0) k)) % 2 ^ 256)] = some e₁ := hbd
+      [.int 256 (fromByteArrayBigEndian (KEC bs) % 2 ^ 256)] = some e₁ := hbd
   rw [bindVals_single _ _ _ _ _ (by simpa [H.Val.fits] using hlt)] at hbd'
   cases hbd'
   exact hrest
@@ -426,17 +426,59 @@ theorem winSt_cells (st : H.State) (addr : Nat) (fresh : List UInt8) (vs : List 
     rw [ite_eq_left ⟨by omega, by omega⟩]
     simp [List.getElem?_eq_getElem h2]
 
-theorem winSt_bytes (st : H.State) (addr : Nat) (fresh : List UInt8) (vs : List H.Val)
-    (hf : fresh.length = vs.length * 32) (hsc : ∀ v ∈ vs, v.isScalar = true) :
-    (winSt st (vs.length * 32) addr fresh vs).bytes (.at st.blocks.size 0) (32 * vs.length) =
-      ⟨((vs.flatMap fun v => (wordBytes ((winSt st (vs.length * 32) addr fresh vs).word v)).toList)).toArray⟩ := by
-  simp only [H.State.bytes, H.State.cells, winSt_cells st addr fresh vs hf hsc]
-  have : List.map (fun x => x.val (winSt st (vs.length * 32) addr fresh vs).addrOf)
-      (vs.flatMap H.Val.cells) = vs.flatMap fun v =>
-        (wordBytes ((winSt st (vs.length * 32) addr fresh vs).word v)).toList := by
-    rw [List.map_flatMap]
-    exact List.flatMap_congr fun v hv => cells_val _ v (hsc v hv)
-  rw [this]
+theorem mapM_some_length {α β : Type} (f : α → Option β) :
+    ∀ (l : List α) {r : List β}, l.mapM f = some r → r.length = l.length
+  | [], r, h => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h
+    rfl
+  | a :: l, r, h => by
+    rw [List.mapM_cons] at h
+    rcases hf : f a with _ | b
+    · rw [hf] at h; simp at h
+    rcases hl : l.mapM f with _ | rs
+    · rw [hf, hl] at h; simp at h
+    rw [hf, hl] at h
+    simp only [Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq] at h
+    subst h
+    simp [mapM_some_length f l hl]
+
+/-- The bytes of the window the stores wrote: the words' big-endian bytes, end to end. -/
+def winBytes (st : H.State) (n addr : Nat) (fresh : List UInt8) (vs : List H.Val) : ByteArray :=
+  ⟨((vs.flatMap fun v => (wordBytes ((winSt st n addr fresh vs).word v)).toList)).toArray⟩
+
+theorem mapM_val?_append (a : Nat → Nat) : ∀ (l₁ l₂ : List H.MByte) (r₁ r₂ : List UInt8),
+    l₁.mapM (fun c : H.MByte => c.val? a) = some r₁ → l₂.mapM (fun c : H.MByte => c.val? a) = some r₂ →
+    (l₁ ++ l₂).mapM (fun c : H.MByte => c.val? a) = some (r₁ ++ r₂)
+  | [], l₂, r₁, r₂, h1, h2 => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h1
+    subst h1
+    exact h2
+  | c :: l₁, l₂, r₁, r₂, h1, h2 => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.pure_def, Option.bind_eq_some_iff,
+      Option.some.injEq] at h1
+    obtain ⟨y, hy, ys, hys, rfl⟩ := h1
+    simp only [List.cons_append, List.mapM_cons, Option.bind_eq_bind, hy, Option.bind_some,
+      mapM_val?_append a l₁ l₂ ys r₂ hys h2, Option.pure_def]
+
+/-- The cells of stored scalars, end to end, are read as their words' bytes. -/
+theorem mapM_val?_flatMap_cells (st : H.State) : ∀ l : List H.Val, (∀ v ∈ l, v.isScalar = true) →
+    (l.flatMap H.Val.cells).mapM (fun c : H.MByte => c.val? st.addrOf) =
+      some (l.flatMap fun v => (wordBytes (st.word v)).toList)
+  | [], _ => rfl
+  | v :: l, h => by
+    simp only [List.flatMap_cons]
+    exact mapM_val?_append _ _ _ _ _ (cells_val _ v (h v (List.mem_cons_self ..)))
+      (mapM_val?_flatMap_cells st l fun w hw => h w (List.mem_cons_of_mem _ hw))
+
+theorem winSt_readBytes (st : H.State) (n k addr : Nat) (fresh : List UInt8) (vs : List H.Val)
+    (hn : n = vs.length * 32) (hk : k = 32 * vs.length) (hf : fresh.length = vs.length * 32)
+    (hsc : ∀ v ∈ vs, v.isScalar = true) :
+    (winSt st n addr fresh vs).readBytes (.at st.blocks.size 0) k =
+      some (winBytes st n addr fresh vs) := by
+  subst hn hk
+  simp only [H.State.readBytes, H.State.cells, winSt_cells st addr fresh vs hf hsc,
+    mapM_val?_flatMap_cells _ vs hsc, Option.map_some, winBytes]
 
 theorem winSt_word_eq {ρ : Inj} {st' st : H.State} (hs : StRel ρ st' st) {v' v : H.Val}
     (hv : ValRel ρ v' v) (n addr : Nat) (fresh : List UInt8) (vs : List H.Val) :
@@ -548,8 +590,7 @@ theorem window_run {ws : List Operand} {vP vB vD : Nat} {vAs : List Nat} {rest :
     ∃ vs' addr fresh e₁, ws.mapM (H.evalOp e) = some vs' ∧ (∀ v ∈ vs', v.isScalar = true) ∧
       H.AddrOk addr (ws.length * 32) ∧ fresh.length = ws.length * 32 ∧
       e₁[vD]? = some (.int 256 (fromByteArrayBigEndian
-        (KEC ((winSt st (ws.length * 32) addr fresh vs').bytes (.at st.blocks.size 0)
-          (32 * ws.length))) % 2 ^ 256)) ∧
+        (KEC (winBytes st (ws.length * 32) addr fresh vs')) % 2 ^ 256)) ∧
       (∀ x, x ≠ vD → x ≠ vP → x ≠ vB → x ∉ vAs → e₁[x]? = e[x]?) ∧
       ExecBodyO (HLang c I) C e₁ rest (winSt st (ws.length * 32) addr fresh vs') o := by
   cases ws with
@@ -580,10 +621,21 @@ theorem window_run {ws : List Operand} {vP vB vD : Nat} {vAs : List Nat} {rest :
       (fun hh => hnB hh) hndA
       (fun w hw x hx => ⟨(hwv w (List.mem_cons_of_mem _ hw) x hx).2.1,
         (hwv w (List.mem_cons_of_mem _ hw) x hx).2.2⟩) h3
-    obtain ⟨blk₃, hb₃, hsz₃, -⟩ := chainSt_blk st.blocks.size vs'' 1 _ _ (write_blk hblk)
+    obtain ⟨blk₃, hb₃, hsz₃, -⟩ := chainSt_blk st.blocks.size vs'' 1 _ _
+      (write_blk (o := 0) (cs := v₀.cells) hblk)
     have he₃ : e₃[vB]? = some (.ptr st.blocks.size 0) := by
       rw [henv vB hnB, he₂]
-    have h5 := exec_keccak he₃ hb₃ (by omega) (by simp only [writeBlk] at hsz₃; omega) (by omega) h4
+    have hsc' : ∀ u ∈ v₀ :: vs'', u.isScalar = true := fun u hu => by
+      rcases List.mem_cons.mp hu with rfl | hu
+      · exact H.Val.isScalar_of_fits hfit₀
+      · exact hscs u hu
+    have hlenv : (v₀ :: vs'').length = ws'.length + 1 := by
+      have := mapM_some_length _ _ hmap
+      simp only [List.length_cons, this]
+    have hrb := winSt_readBytes st ((ws'.length + 1) * 32) (32 * (ws'.length + 1)) addr fresh
+      (v₀ :: vs'') (by rw [hlenv]) (by rw [hlenv]) (by rw [hlenv]; exact hf) hsc'
+    have h5 := exec_keccak he₃ hb₃ (by omega) (by simp only [writeBlk] at hsz₃; omega) (by omega)
+      (by exact hrb) h4
     have hwP : ∀ w ∈ w₀ :: ws', ∀ y ∈ w.ids, y ≠ vP := fun w hw y hy => (hwv w hw y hy).1
     have hwB : ∀ w ∈ w₀ :: ws', ∀ y ∈ w.ids, y ≠ vB := fun w hw y hy => (hwv w hw y hy).2.1
     have hwB' : ∀ w ∈ ws', ∀ y ∈ w.ids, y ≠ vB := fun w hw y hy =>
@@ -600,7 +652,6 @@ theorem window_run {ws : List Operand} {vP vB vD : Nat} {vAs : List Nat} {rest :
       · exact H.Val.isScalar_of_fits hfit₀
       · exact hscs u hu
     · simp
-      rfl
     · intro x hxD hxP hxB hxA
       rw [insert_get, ite_eq_right (Ne.symm hxD), henv x hxA, insert_get,
         ite_eq_right (Ne.symm hxB), insert_get, ite_eq_right (Ne.symm hxP)]

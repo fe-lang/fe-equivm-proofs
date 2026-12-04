@@ -133,9 +133,8 @@ inductive HInst where
   | objStore (ty : Ty) (obj val : Operand)
   /-- `obj.store p v` with `p : objref<ty>` where `ty` holds an enum (`Ty.vType` and not `Ty.hType`): the
       same text as `objStore`, read to this constructor by the reader (`Parse.annotate`) from the
-      pointee's type.  Its cells are `Val.cellsOf`, and the bytes of the inactive payload of an enum in
-      it are the run's choice (`ExecBody.objStoreEnum`); `stepInst` is `ub` outside the object and
-      stuck inside it, for the relation runs it. -/
+      pointee's type.  Its cells are `Val.cellsOf`: the tag and the active variant's fields written, the
+      inactive payload of each enum in the value poison (`enumPad`); `ub` outside the object. -/
   | objStoreV (ty : Ty) (obj val : Operand)
   /-- `obj.materialize.stack p` with `p : objref<ty>`: the raw pointer `*ty` to the object's
       storage, the pointer itself (`ObjectLowerToMemory` aliases the result to `p`).  A reference
