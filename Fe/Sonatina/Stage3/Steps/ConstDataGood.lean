@@ -888,6 +888,38 @@ theorem stepStmt_spec {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStmt}
       | _ => exact keepCase (noCall _ (fun g args hg => by cases hg)) h
     | _ => exact keepCase (fun g args hg => by cases hg) h
 
+theorem StmtSpec.suffix {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStmt} (h : StmtSpec fx st s bo st' rest) :
+    rest <:+ bo := by
+  cases h with
+  | scalar hs ho hv hstep =>
+    obtain ⟨bits, p, d', a, st1, exp, hty, hw, hoty, hexp, hbo, -⟩ := stepLoadScalar_spec hstep
+    rw [hbo]
+    exact (List.suffix_cons _ _).trans ((List.suffix_cons _ _).trans (List.suffix_cons _ _))
+  | agg hs ho hv hstep =>
+    cases stepLoadAgg_spec hstep with
+    | defer => exact List.suffix_refl _
+    | build hty hnk hso hleaf hm => exact matchAgg_suffix _ _ _ _ _ _ _ _ hm
+  | store hs hagg hloc hno hstep =>
+    cases stepStore_spec hstep with
+    | @zero w p z rest1 rest2 st0 st1 stA hty hw hw0 hbo hfp hcl hsk hclz hzf hzl hfz =>
+      have := skipFresh_suffix (fx := fx) rest1 st0
+      rw [hsk] at this
+      rw [hbo]
+      exact (((List.suffix_cons _ _).trans (List.suffix_cons _ _)).trans this).trans (List.suffix_cons _ _)
+    | @bulk w p a exp rest1 rest2 st0 st1 hty hw hw0 hbo hfp hcl hsk hexp hlin =>
+      have := skipFresh_suffix (fx := fx) rest1 st0
+      rw [hsk] at this
+      rw [hbo]
+      exact ((List.suffix_cons _ _).trans this).trans (List.suffix_cons _ _)
+  | call hs hps hstep =>
+    obtain ⟨args', hbo, rfl, -⟩ := stepCall_spec hstep
+    rw [hbo]
+    exact List.suffix_cons _ _
+  | keep hcp hk =>
+    obtain ⟨-, -, rest0, hbo, rfl, rfl⟩ := keep_spec hk
+    rw [hbo]
+    exact List.suffix_cons _ _
+
 theorem walkBody_cons_spec {fx : Fx} {st st' : St} {s : HStmt} {rest0 bo bo' : List HStmt}
     (h : walkBody fx st (s :: rest0) bo = .ok (st', bo')) :
     ∃ st1 bo1, skipFresh fx st bo = (st1, bo1) ∧
