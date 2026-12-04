@@ -220,6 +220,8 @@ structure Cx where
   structs' : List (String × List Ty)
   em : EnumMap
   les : List LoweredEnum
+  /-- The structs the pass leaves unlowered. -/
+  dead : List String
   sigs : List (String × (List Ty × List Ty))
   decls : List (Nat × Ty)
   ren : List (Nat × Nat)
@@ -456,7 +458,8 @@ def win (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt × 
     match out with
     | s' :: rest =>
       if T₀ == T && decide (s' = ⟨[(v, .ptr (cx.lt T))], .base (.alloca (cx.lt T))⟩) then
-        .ok (rest, [])
+        if (H.sizeOf cx.structs sizeFuel T).isSome && liveTy cx.structs cx.em cx.dead sizeFuel T then .ok (rest, [])
+        else .error "an object allocated at a type with no size, or one the pass leaves unlowered"
       else match s'.inst with
         | .base (.malloc _) => .error "an object allocated in the heap"
         | _ => .error "an object allocation is not an alloca of the lowered type"
@@ -783,7 +786,7 @@ def Tab.Ok (tb : Tab) : Prop := tableOk tb.structs tb.structs' = .ok (tb.em, tb.
 /-- The context of the checker for the function `f` and its output `f'`, with the aliases and fresh results read
     off the two (`inferRen`). -/
 def mkCx (tb : Tab) (f f' : HFunc) : Cx :=
-  let cx0 : Cx := ⟨tb.structs, tb.structs', tb.em, tb.les, tb.sigs, f.decls, [], f.rets, foldIds f,
+  let cx0 : Cx := ⟨tb.structs, tb.structs', tb.em, tb.les, tb.dead, tb.sigs, f.decls, [], f.rets, foldIds f,
     f.blocks.flatMap fun b => b.body.flatMap fun s => if s.inst.isFresh then s.dsts.map (·.1) else []⟩
   { cx0 with ren := inferRen cx0 f f' }
 

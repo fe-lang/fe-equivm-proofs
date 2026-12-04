@@ -48,7 +48,8 @@ def GenAt (cx : Cx) (fresh : Nat → Prop) (v : Nat) (g : GM Operand) (stmts : L
 /-- The head of the output once the window of the input statement `s` has been matched: `rest` is what
     follows it.  `fresh` says which ids are new (the results of the statements a window emits). -/
 inductive Win (cx : Cx) (fresh : Nat → Prop) : HStmt → List HStmt → List HStmt → Prop
-  | alloc {T : Ty} {v : Nat} {rest : List HStmt} :
+  | alloc {T : Ty} {v : Nat} {rest : List HStmt} (hsz : (H.sizeOf cx.structs sizeFuel T).isSome = true)
+      (hl : liveTy cx.structs cx.em cx.dead sizeFuel T = true) :
       Win cx fresh ⟨[(v, .objRef T)], .objAlloc T⟩
         (⟨[(v, .ptr (cx.lt T))], .base (.alloca (cx.lt T))⟩ :: rest) rest
   | proj {baseTy R : Ty} {base : Operand} {idxs : List Operand} {v : Nat} {rest : List HStmt}
@@ -208,9 +209,13 @@ theorem win_alloc_spec {cx : Cx} {fresh : Nat → Prop} {T : Ty} {dsts : List (N
         · rename_i hc
           simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
           obtain ⟨rfl, rfl⟩ := hc
-          simp only [Except.ok.injEq, Prod.mk.injEq] at h
-          obtain ⟨rfl, -⟩ := h
-          exact Win.alloc
+          split at h
+          · rename_i hsz
+            simp only [Bool.and_eq_true] at hsz
+            simp only [Except.ok.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, -⟩ := h
+            exact Win.alloc hsz.1 hsz.2
+          · simp at h
         · split at h <;> simp at h
     | _ => simp [Cx.win] at h
   · simp [Cx.win] at h
