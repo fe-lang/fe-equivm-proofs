@@ -359,12 +359,12 @@ def memChangedOf (p : PreSteps) : MemChanged :=
 /-- What the first pass of the raw cleanup (`cfg_cleanup`) listed. -/
 def rawFirst (m : Mem.Rec) : Pre.Changed :=
   match m.rawMemoryCleanup.head? with
-  | some (.step c) => c.changed
+  | some (.step c) => ⟨c.steps.flatMap (·.changed.init), c.steps.flatMap (·.changed.runtime)⟩
   | _ => ⟨[], []⟩
 
 /-- The raw cleanup's steps with `c` as what its first pass (`cfg_cleanup`) listed. -/
 def rawAt (c : Pre.Changed) : List Group.Step :=
-  (Group.empty Group.rawPasses).set 0 (.step ⟨c, ⟨[], []⟩⟩)
+  (Group.empty Group.rawPasses).set 0 (.step ⟨[⟨"cfg_cleanup", c⟩], ⟨[], []⟩⟩)
 
 /-- The element `i` of the array `j` edited by `f`. -/
 def modIdx (i : Nat) (f : Json → Json) : Json → Json
@@ -1593,6 +1593,8 @@ def memVerdicts : List (String × Option (String × String × String)) :=
   let empty : Mem.Rec := ⟨⟨[], []⟩, ⟨[], []⟩, ⟨[], []⟩, Group.empty Group.rawPasses⟩
   let firstOf (c : Pre.Changed) : Option (String × String) :=
     (c.init.head?.map fun f => ("init", f.name)) <|> (c.runtime.head?.map fun f => ("runtime", f.name))
+  -- the function a refusal names: the reason starts with it, after the step kind for the pass of a group (`cfg_cleanup`)
+  let named (pass d : String) : String := ((d.splitOn ": ").drop (if pass == "cfg_cleanup" then 1 else 0)).head!
   for (n, file, _) in memFixtures.filter (·.1 != "ZeroOptionC") do
     let (_, m, r, h, _) ← loadFile file
     let h₀ := r.before h
@@ -1614,8 +1616,7 @@ def memVerdicts : List (String × Option (String × String × String)) :=
         ("mem_cfg_cleanup", { empty with memCfgCleanup := c }),
         ("cfg_cleanup", { empty with rawMemoryCleanup := rawAt c })] do
       if Mem.check m' h₀ then fail s!"{n}: {k}: accepted"
-      let named := (Mem.why m' h₀).map fun (k', sec, d) =>
-        (k', sec, (d.splitOn ": ").head!)
+      let named := (Mem.why m' h₀).map fun (k', sec, d) => (k', sec, named k' d)
       unless named == ((firstOf c).map fun (sec, f) => (k, sec, f)) do
         fail s!"{n}: {k}: Mem.why {repr (Mem.why m' h₀)}"
     -- the composite step on its own has the verdict of the record
@@ -1626,7 +1627,7 @@ def memVerdicts : List (String × Option (String × String × String)) :=
     -- `mem_cfg_cleanup` have each function as the record has it, so those three accept (an equal pair is
     -- a split of nothing, a removal of no block, and the composite step's own pair is equal) and
     -- the first raw pass (`cfg_cleanup`) is the first to refuse
-    unless (Mem.why ⟨c, c, c, rawAt c⟩ h₀).map (fun (k, sec, d) => (k, sec, (d.splitOn ": ").head!)) ==
+    unless (Mem.why ⟨c, c, c, rawAt c⟩ h₀).map (fun (k, sec, d) => (k, sec, named k d)) ==
         ((firstOf c).map fun (sec, f) => ("cfg_cleanup", sec, f)) do
       fail s!"{n}: all four steps list functions: Mem.why {repr (Mem.why ⟨c, c, c, rawAt c⟩ h₀)}"
     -- the checkers accept an empty step, whatever the object they get; the two empty ones refuse a step
@@ -1642,7 +1643,7 @@ def memVerdicts : List (String × Option (String × String × String)) :=
     match c.runtime.head? with
     | some f =>
       let ci : Pre.Changed := ⟨[f], []⟩
-      unless (Mem.why { empty with rawMemoryCleanup := rawAt ci } h₀).map (fun (k, sec, d) => (k, sec, (d.splitOn ": ").head!)) ==
+      unless (Mem.why { empty with rawMemoryCleanup := rawAt ci } h₀).map (fun (k, sec, d) => (k, sec, named k d)) ==
           some ("cfg_cleanup", "init", f.name) &&
           !Mem.check { empty with rawMemoryCleanup := rawAt ci } h₀ do
         fail s!"{n}: a step in the constructor section only"

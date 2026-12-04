@@ -30,7 +30,7 @@ open Lean Fe.Sonatina Fe.Sonatina.Stage3.Place Fe.Sonatina.Stage3.Place.S13
 def counts (e : Early.Rec) : List Nat :=
   let lc (c : Pre.Changed) : Nat := c.init.length + c.runtime.length
   [(e.evmLegalizeAdce.map lc).foldl (· + ·) 0, lc e.evmLegalizeCfgCleanup, lc e.postEvmLegalizeCfgCleanup,
-    (e.aggregateCleanup.map fun | .step c => lc c.changed + c.dropped.init.length + c.dropped.runtime.length | .unread _ => 0).foldl (· + ·) 0,
+    (e.aggregateCleanup.map fun | .step c => (c.steps.map (lc ·.changed)).foldl (· + ·) 0 + c.dropped.init.length + c.dropped.runtime.length | .unread _ => 0).foldl (· + ·) 0,
     e.postValidatePrune.init.length + e.postValidatePrune.runtime.length]
 
 /-- The functions `expand_abi` listed, `prune_funcs` dropped and `evm_legalize` listed, and the sections whose
@@ -54,7 +54,7 @@ def frontCounts (f : Early.Front.Rec) : List Nat :=
     | .step c => (if c.declsInit.isSome then 1 else 0) + (if c.declsRuntime.isSome then 1 else 0)
     | .unread _ => 0
   let lg (cs : List Group.Step) : Nat :=
-    (cs.map fun | .step c => c.changed.init.length + c.changed.runtime.length + c.dropped.init.length + c.dropped.runtime.length | .unread _ => 0).foldl (· + ·) 0
+    (cs.map fun | .step c => (c.steps.map fun s => s.changed.init.length + s.changed.runtime.length).foldl (· + ·) 0 + c.dropped.init.length + c.dropped.runtime.length | .unread _ => 0).foldl (· + ·) 0
   [lg f.constref, ld f.constData, lp f.objectCombine, lp f.objOutParam, lp f.objByvalAbi, lp f.objAbiElide,
     lp f.objLoadStore, ld f.objLower, dd f.constData, dd f.objLower]
 
