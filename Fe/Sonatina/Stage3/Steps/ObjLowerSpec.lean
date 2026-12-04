@@ -597,4 +597,343 @@ theorem win_spec {cx : Cx} {fresh : Nat → Prop} {s : HStmt} {out rest : List H
           exact Win.plain rfl (fun h' => absurd h' hinv)
       · simp at h
 
+/-! ## Bodies, terminators, blocks -/
+
+/-- The statements of an input body against the output's, window by window. -/
+inductive BodyOk (cx : Cx) (fresh : Nat → Prop) : List HStmt → List HStmt → Prop
+  | nil : BodyOk cx fresh [] []
+  | cons {s : HStmt} {ss out rest : List HStmt} :
+      Win cx fresh s out rest → BodyOk cx fresh ss rest → BodyOk cx fresh (s :: ss) out
+  | fold {s s₂ : HStmt} {ss out rest : List HStmt} :
+      WinFold cx fresh s s₂ out rest → BodyOk cx fresh ss rest → BodyOk cx fresh (s :: s₂ :: ss) out
+
+theorem winFold_spec {cx : Cx} {fresh : Nat → Prop} {s s₂ : HStmt} {out rest : List HStmt} {zl : List Nat}
+    (hf : ∀ z ∈ zl, fresh z) (h : cx.winFold s s₂ out = .ok (rest, zl)) : WinFold cx fresh s s₂ out rest := by
+  obtain ⟨d1, i1⟩ := s
+  obtain ⟨d2, i2⟩ := s₂
+  rcases d1 with _ | ⟨⟨v, ty⟩, _ | ⟨e1, ds1⟩⟩
+  · simp [Cx.winFold] at h
+  · cases ty with
+    | enum E₀ =>
+      cases i1 with
+      | enumMake E V args =>
+        rcases d2 with _ | ⟨e2, ds2⟩
+        · cases i2 with
+          | objStoreV T o val =>
+            cases val with
+            | var v₂ =>
+              simp only [Cx.winFold] at h
+              split at h
+              · rename_i hc
+                simp only [Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none] at hc
+                obtain ⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, hu⟩, hn⟩, ho⟩ := hc
+                split at h
+                · simp at h
+                · rename_i le tys hv
+                  split at h
+                  · rename_i ha
+                    split at h
+                    · simp at h
+                    · rename_i a stmts rest' zs hg
+                      simp only [Except.ok.injEq, Prod.mk.injEq] at h
+                      obtain ⟨rfl, rfl⟩ := h
+                      obtain ⟨hrun, hout⟩ := gen_spec hg
+                      subst hout
+                      cases a
+                      exact .fold hu hn ho hv ha ⟨zs, hrun, hf⟩
+                  · simp at h
+              · simp at h
+            | imm _ _ => simp [Cx.winFold] at h
+          | _ => simp [Cx.winFold] at h
+        · simp [Cx.winFold] at h
+      | _ => simp [Cx.winFold] at h
+    | _ => simp [Cx.winFold] at h
+  · simp [Cx.winFold] at h
+
+theorem body_spec {cx : Cx} {fresh : Nat → Prop} :
+    ∀ {ss out : List HStmt} {ks zl : List Nat}, (∀ z ∈ zl, fresh z) →
+      cx.body ss out = .ok (ks, zl) → BodyOk cx fresh ss out
+  | [], [], _, _, _, _ => .nil
+  | [], _ :: _, _, _, _, h => by simp [Cx.body] at h
+  | [s], out, ks, zl, hf, h => by
+    simp only [Cx.body] at h
+    rcases hw : cx.win s out with e | ⟨rest, k, z⟩
+    · rw [hw] at h; simp at h
+    · rw [hw] at h
+      simp only [] at h
+      rcases hb : cx.body [] rest with e | ⟨k', z'⟩
+      · rw [hb] at h; simp at h
+      · rw [hb] at h
+        simp only [Except.ok.injEq, Prod.mk.injEq] at h
+        obtain ⟨-, rfl⟩ := h
+        exact .cons (win_spec (fun y hy => hf y (List.mem_append_left _ hy)) hw)
+          (body_spec (fun y hy => hf y (List.mem_append_right _ hy)) hb)
+  | s :: s₂ :: ss, out, ks, zl, hf, h => by
+    simp only [Cx.body] at h
+    by_cases hfold : cx.isFold s s₂ = true
+    · simp only [hfold, ↓reduceIte] at h
+      rcases hw : cx.winFold s s₂ out with e | ⟨rest, z⟩
+      · rw [hw] at h; simp at h
+      · rw [hw] at h
+        simp only [] at h
+        rcases hb : cx.body ss rest with e | ⟨k', z'⟩
+        · rw [hb] at h; simp at h
+        · rw [hb] at h
+          simp only [Except.ok.injEq, Prod.mk.injEq] at h
+          obtain ⟨-, rfl⟩ := h
+          exact .fold (winFold_spec (fun y hy => hf y (List.mem_append_left _ hy)) hw)
+            (body_spec (fun y hy => hf y (List.mem_append_right _ hy)) hb)
+    · have hfold' : cx.isFold s s₂ = false := by simpa using hfold
+      simp only [hfold', Bool.false_eq_true, ↓reduceIte] at h
+      rcases hw : cx.win s out with e | ⟨rest, k, z⟩
+      · rw [hw] at h; simp at h
+      · rw [hw] at h
+        simp only [] at h
+        rcases hb : cx.body (s₂ :: ss) rest with e | ⟨k', z'⟩
+        · rw [hb] at h; simp at h
+        · rw [hb] at h
+          simp only [Except.ok.injEq, Prod.mk.injEq] at h
+          obtain ⟨-, rfl⟩ := h
+          exact .cons (win_spec (fun y hy => hf y (List.mem_append_left _ hy)) hw)
+            (body_spec (fun y hy => hf y (List.mem_append_right _ hy)) hb)
+
+/-- The terminator of the output against the input's: renamed, or a default-less `br_table` of an integer scrutinee
+    and integer keys of one width that the pass turned into a `jump` (one arm) or gave its last arm as default. -/
+inductive TermWin (cx : Cx) : HTerm → HTerm → Prop
+  | same {t : HTerm} : TermWin cx t (t.mapOps (renOp (S11a.renId cx.ren)))
+  | jump {s k : Operand} {b W : Nat} (hs : cx.opTy' s = some (.int W)) (hW : widths.contains W = true)
+      (hk : cx.opTy' k = some (.int W)) :
+      TermWin cx (.base (.brTable s none [(k, b)])) (.base (.jump b))
+  | promote {s kl : Operand} {bl W : Nat} {init : List (Operand × Nat)} (hne : init ≠ [])
+      (hs : cx.opTy' s = some (.int W)) (hW : widths.contains W = true) (hkl : cx.opTy' kl = some (.int W))
+      (hinit : ∀ p ∈ init, cx.opTy' p.1 = some (.int W)) :
+      TermWin cx (.base (.brTable s none (init ++ [(kl, bl)])))
+        (.base (.brTable (cx.rn s) (some bl) (init.map fun (k, b) => (cx.rn k, b))))
+
+theorem termMatch_spec {cx : Cx} {t t' : HTerm} (h : cx.termMatch t t' = true) : TermWin cx t t' := by
+  unfold Cx.termMatch at h
+  simp only [Bool.or_eq_true, decide_eq_true_eq] at h
+  rcases h with h | h
+  · subst h; exact .same
+  · split at h
+    · rename_i s k b b'
+      simp only [Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨rfl, h⟩ := h
+      split at h
+      · rename_i W hs
+        simp only [Cx.intOp, Bool.and_eq_true, beq_iff_eq] at h
+        exact .jump hs h.1.2 h.2.1
+      · simp at h
+    · rename_i s cases s' bl cases'
+      rcases hl : cases.getLast? with _ | ⟨kl, bl'⟩
+      · simp [hl] at h
+      · simp only [hl] at h
+        simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, Bool.not_eq_true'] at h
+        obtain ⟨⟨⟨⟨hne, hbl⟩, hs'⟩, hcs⟩, hm⟩ := h
+        split at hm
+        · rename_i W hs
+          simp only [Cx.intOp, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hm
+          have hc : cases = cases.dropLast ++ [(kl, bl')] := (List.dropLast_append_getLast? (kl, bl') (Option.mem_def.mpr hl)).symm
+          generalize cases.dropLast = init at hc hne hs' hcs hm
+          subst hc hbl hs' hcs
+          refine .promote (fun h0 => ?_) hs hm.1.1.2 hm.1.2.1 (fun p hp => ?_)
+          · simp [h0] at hne
+          · obtain ⟨k, b⟩ := p
+            have := hm.2 (k, b) hp
+            simp only [Cx.intOp, Bool.and_eq_true, beq_iff_eq] at this
+            exact this.1
+        · simp at hm
+    · simp at h
+
+/-- A block of the input against the output's: what `Cx.block` checks. -/
+structure BlockOk (cx : Cx) (fresh : Nat → Prop) (b b' : HBlock) : Prop where
+  id : b'.id = b.id
+  phis : b'.phis = b.phis.map (lowerPhi cx.em cx.ren)
+  phiRef : ∀ φ ∈ b.phis, cx.refTy φ.ty = true → ∀ q ∈ φ.incoming, cx.opTy' q.1 = some φ.ty
+  phiPlain : ∀ φ ∈ b.phis, cx.refTy φ.ty = false → ∀ q ∈ φ.incoming, cx.refOp q.1 = false
+  term : TermWin cx b.term b'.term
+  termPlain : (∀ ops, b.term ≠ .base (.ret ops)) → b.term.ops.any cx.refOp = false
+  retLen : ∀ ops, b.term = .base (.ret ops) → ops.length = cx.rets.length
+  retTy : ∀ ops, b.term = .base (.ret ops) →
+    ((∀ o ∈ ops, cx.refOp o = false) ∧ ∀ r ∈ cx.rets, cx.refTy r = false) ∨
+      ∀ p ∈ ops.zip cx.rets, cx.opTy' p.1 = some p.2
+  body : BodyOk cx fresh b.body b'.body
+
+theorem termOk_spec {cx : Cx} {t : HTerm} (h : cx.termOk t = true) :
+    (∀ ops, t ≠ .base (.ret ops)) → t.ops.any cx.refOp = false := by
+  intro hne
+  cases t with
+  | base t' =>
+    cases t' with
+    | ret os => exact absurd rfl (hne os)
+    | _ => simpa [Cx.termOk, HTerm.ops] using h
+  | _ => simpa [Cx.termOk, HTerm.ops] using h
+
+theorem termOk_ret {cx : Cx} {ops : List Operand} (h : cx.termOk (.base (.ret ops)) = true) :
+    ops.length = cx.rets.length ∧
+      (((∀ o ∈ ops, cx.refOp o = false) ∧ ∀ r ∈ cx.rets, cx.refTy r = false) ∨
+        ∀ p ∈ ops.zip cx.rets, cx.opTy' p.1 = some p.2) := by
+  simp only [Cx.termOk, Bool.and_eq_true, beq_iff_eq] at h
+  refine ⟨h.1, ?_⟩
+  by_cases hc : (ops.any cx.refOp || cx.rets.any cx.refTy) = true
+  · right
+    have := h.2
+    simp only [hc, if_true, List.all_eq_true, beq_iff_eq] at this
+    exact this
+  · left
+    simp only [Bool.not_eq_true, Bool.or_eq_false_iff, List.any_eq_false, Bool.not_eq_true] at hc
+    exact ⟨fun o ho => by simpa using hc.1 o ho, fun r hr => by simpa using hc.2 r hr⟩
+
+theorem block_spec {cx : Cx} {fresh : Nat → Prop} {b b' : HBlock} {ks zl : List Nat}
+    (hf : ∀ z ∈ zl, fresh z) (h : cx.block b b' = .ok (ks, zl)) : BlockOk cx fresh b b' := by
+  unfold Cx.block at h
+  by_cases h1 : (b.id != b'.id) = true
+  · simp [h1] at h
+  simp only [h1, Bool.false_eq_true, ↓reduceIte] at h
+  by_cases h2 : (b'.phis != b.phis.map (lowerPhi cx.em cx.ren)) = true
+  · simp [h2] at h
+  simp only [h2, Bool.false_eq_true, ↓reduceIte] at h
+  by_cases h3 : (b.phis.all fun φ =>
+      if cx.refTy φ.ty then φ.incoming.all fun q => cx.opTy' q.1 == some φ.ty
+      else φ.incoming.all fun q => !cx.refOp q.1) = true
+  swap
+  · simp [h3] at h
+  simp only [h3, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+  by_cases h4 : (!cx.termMatch b.term b'.term) = true
+  · simp [h4] at h
+  simp only [h4, Bool.false_eq_true, ↓reduceIte] at h
+  by_cases h5 : (!cx.termOk b.term) = true
+  · simp [h5] at h
+  simp only [h5, Bool.false_eq_true, ↓reduceIte] at h
+  have hok : cx.termOk b.term = true := by simpa using h5
+  refine ⟨(by simpa using h1 : b.id = b'.id).symm, by simpa using h2, ?_, ?_,
+    termMatch_spec (by simpa using h4), termOk_spec hok, fun ops hT => ?_, fun ops hT => ?_, body_spec hf h⟩
+  · intro φ hφ hr q hq
+    have := List.all_eq_true.mp h3 φ hφ
+    simp only [hr, if_true, List.all_eq_true, beq_iff_eq] at this
+    exact this q hq
+  · intro φ hφ hr q hq
+    have := List.all_eq_true.mp h3 φ hφ
+    simp only [hr, Bool.false_eq_true, if_false, List.all_eq_true, Bool.not_eq_true'] at this
+    exact this q hq
+  · rw [hT] at hok; exact (termOk_ret hok).1
+  · rw [hT] at hok; exact (termOk_ret hok).2
+
+theorem blocks_spec {cx : Cx} {fresh : Nat → Prop} :
+    ∀ {bs bs' : List HBlock} {ks zl : List Nat}, (∀ z ∈ zl, fresh z) →
+      cx.blocks bs bs' = .ok (ks, zl) → List.Forall₂ (BlockOk cx fresh) bs bs'
+  | [], [], _, _, _, _ => .nil
+  | [], _ :: _, _, _, _, h => by simp [Cx.blocks] at h
+  | _ :: _, [], _, _, _, h => by simp [Cx.blocks] at h
+  | b :: bs, b' :: bs', ks, zl, hf, h => by
+    simp only [Cx.blocks] at h
+    rcases hb : cx.block b b' with e | ⟨k₁, z₁⟩
+    · rw [hb] at h; simp at h
+    · rw [hb] at h
+      simp only [] at h
+      rcases hr : cx.blocks bs bs' with e | ⟨k₂, z₂⟩
+      · rw [hr] at h; simp at h
+      · rw [hr] at h
+        simp only [Except.ok.injEq, Prod.mk.injEq] at h
+        obtain ⟨-, rfl⟩ := h
+        exact .cons (block_spec (fun z hz => hf z (List.mem_append_left _ hz)) hb)
+          (blocks_spec (fun z hz => hf z (List.mem_append_right _ hz)) hr)
+
+/-- An id the output defines that the input does not: no declaration, no `ren` key. -/
+def Fresh (f : HFunc) (ren : List (Nat × Nat)) (z : Nat) : Prop :=
+  f.decls.lookup z = none ∧ ren.lookup z = none
+
+/-- What `whyFn` accepting `(f, f')` says. -/
+structure Good (tb : Tab) (f f' : HFunc) : Prop where
+  params : f'.params = f.params.map (lowerDst tb.em)
+  rets : f'.rets = f.rets.map (lowerTyE tb.em)
+  tier : ∀ T ∈ f.params.map (·.2) ++ f.rets ++ f.decls.map (·.2), tierTy tb.structs tb.em T = true
+  dead : usesDead tb f = false
+  imm : immOk f = true
+  hP : hPre f = true
+  blocks : List.Forall₂ (BlockOk (mkCx tb f f') (Fresh f (mkCx tb f f').ren)) f.blocks f'.blocks
+  renNodup : (((mkCx tb f f').ren).map (·.1)).Nodup
+  renTargets : ∀ p ∈ (mkCx tb f f').ren, (mkCx tb f f').ren.lookup p.2 = none
+  /-- The walk consumed exactly the keys of `ren`, in order. -/
+  renKeys : ∃ ks zs, (mkCx tb f f').blocks f.blocks f'.blocks = .ok (ks, zs) ∧ ((mkCx tb f f').ren).map (·.1) = ks
+
+theorem whyFn_good {tb : Tab} {f f' : HFunc} (h : whyFn tb f f' = .ok ()) : Good tb f f' := by
+  unfold whyFn at h
+  by_cases h1 : (f'.name != f.name) = true
+  · simp [h1] at h
+  simp only [h1, Bool.false_eq_true, ↓reduceIte] at h
+  by_cases h2 : (f'.params != f.params.map (lowerDst tb.em)) = true
+  · simp [h2] at h
+  simp only [h2, Bool.false_eq_true, ↓reduceIte] at h
+  by_cases h3 : (f'.rets != f.rets.map (lowerTyE tb.em)) = true
+  · simp [h3] at h
+  simp only [h3, Bool.false_eq_true, ↓reduceIte] at h
+  split at h
+  · simp at h
+  rename_i h4
+  have h4' : (f.params.map (·.2) ++ f.rets ++ f.decls.map (·.2)).all (tierTy tb.structs tb.em) = true := by
+    simpa using h4
+  split at h
+  · simp at h
+  rename_i h5
+  split at h
+  · simp at h
+  rename_i h6
+  rcases hb : (mkCx tb f f').blocks f.blocks f'.blocks with e | ⟨ks, zs⟩
+  · rw [hb] at h; simp at h
+  · rw [hb] at h
+    simp only [] at h
+    split at h
+    · simp at h
+    rename_i h7
+    split at h
+    · simp at h
+    rename_i h8
+    split at h
+    · simp at h
+    rename_i h9
+    simp only [Bool.not_eq_true, Bool.or_eq_false_iff, Bool.not_eq_false', bne_eq_false_iff_eq] at h7 h8
+    have hz : ∀ z ∈ zs, Fresh f (mkCx tb f f').ren z := by
+      intro z hz
+      have := List.all_eq_true.mp h8.2 z hz
+      simp only [Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none] at this
+      exact this
+    refine ⟨by simpa using h2, by simpa using h3, fun T hT => List.all_eq_true.mp h4' T hT, by simpa using h5,
+      by simpa using h6, by simpa using h9, blocks_spec hz hb, by simpa using h7.1.2, fun p hp => ?_,
+      ⟨ks, zs, hb, h7.1.1⟩⟩
+    simpa using List.all_eq_true.mp h7.2 p hp
+
+theorem block_of_mem {f : HFunc} (hP : hPre f = true) {blk : HBlock} (h : blk ∈ f.blocks) :
+    f.block? blk.id = some blk := by
+  have hnd : (f.blocks.map (·.id)).Nodup := by
+    have := hPre_ids hP
+    simpa [skel_blocks, List.map_map, Function.comp_def, H.HBlock.skel] using this
+  exact MemLeg.find?_of_nodup_mem (fun b : HBlock => b.id) hnd h
+
+theorem whyHead_spec {S S' : HSection} {r : EnumMap × List String × List LoweredEnum}
+    (h : whyHead S S' = .ok r) :
+    S'.entry = S.entry ∧ S'.symbols = S.symbols ∧ S'.module.fixedLimit = S.module.fixedLimit ∧
+      S'.module.globals = S.module.globals ∧ tableOk S.module.structs S'.module.structs = .ok r ∧
+      S'.module.funcs.map (·.name) = S.module.funcs.map (·.name) ∧
+      (S.module.funcs.map (·.name)).Nodup ∧ (∀ f ∈ S.module.funcs, f.name = S.entry → f.params = []) := by
+  unfold whyHead at h
+  simp only [nodupN_eq] at h
+  repeat' split at h
+  all_goals first | (simp at h; done) | skip
+  simp_all
+
+theorem whySec_spec {S S' : HSection} (h : whySec S S' = none) :
+    ∃ r, whyHead S S' = .ok r ∧
+      ∀ p ∈ S.module.funcs.zip S'.module.funcs, whyFn (Tab.ofHead S S' r) p.1 p.2 = .ok () := by
+  unfold whySec at h
+  rcases hh : whyHead S S' with e | r
+  · rw [hh] at h; simp at h
+  · rw [hh] at h
+    refine ⟨r, rfl, fun p hp => ?_⟩
+    have := List.findSome?_eq_none_iff.mp h p hp
+    obtain ⟨f, f'⟩ := p
+    rcases hw : whyFn (Tab.ofHead S S' r) f f' with e | u
+    · simp only [hw] at this; simp at this
+    · cases u; rfl
+
 end Fe.Sonatina.Stage3.Place.ObjLower

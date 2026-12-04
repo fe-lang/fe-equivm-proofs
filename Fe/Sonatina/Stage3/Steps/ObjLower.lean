@@ -723,6 +723,12 @@ structure Tab where
   les : List LoweredEnum
   sigs : List (String × (List Ty × List Ty))
 
+/-- The context of the checker for the function `f` and its output `f'`, with the aliases and fresh results read
+    off the two (`inferRen`). -/
+def mkCx (tb : Tab) (f f' : HFunc) : Cx :=
+  let cx0 : Cx := ⟨tb.structs, tb.structs', tb.em, tb.les, tb.sigs, f.decls, [], f.rets, f.uses⟩
+  { cx0 with ren := inferRen cx0 f f' }
+
 /-- The function names a struct the pass leaves unlowered, in a declared type or a type an instruction names. -/
 def usesDead (tb : Tab) (f : HFunc) : Bool :=
   (f.params.map (·.2) ++ f.rets ++ f.decls.map (·.2) ++ f.blocks.flatMap fun b => b.body.flatMap fun s => s.inst.tys).any
@@ -738,12 +744,10 @@ def whyFn (tb : Tab) (f f' : HFunc) : Except String Unit :=
   else if usesDead tb f then .error "the function names a struct the pass leaves unlowered"
   else if !immOk f then .error "an immediate out of its width"
   else
-    let cx0 : Cx := ⟨tb.structs, tb.structs', tb.em, tb.les, tb.sigs, f.decls, [], f.rets, f.uses⟩
-    let ren := inferRen cx0 f f'
-    let cx : Cx := { cx0 with ren }
-    match cx.blocks f.blocks f'.blocks with
+    match (mkCx tb f f').blocks f.blocks f'.blocks with
     | .error e => .error e
     | .ok (ks, zs) =>
+      let ren := (mkCx tb f f').ren
       if ren.map (·.1) != ks || !(ren.map (·.1)).Nodup || !(ren.all fun p => (ren.lookup p.2).isNone) then
         .error "the aliases are not those of the deleted statements"
       else if !zs.Nodup || !(zs.all fun z => f.decls.lookup z == none && (ren.lookup z).isNone) then
@@ -768,12 +772,16 @@ def whyHead (S S' : HSection) : Except String (EnumMap × List String × List Lo
   else if !nodupN (S.module.funcs.map (·.name)) then .error "two functions have one name"
   else tableOk S.module.structs S'.module.structs
 
+/-- The tables a section is checked against, from the head's result. -/
+def Tab.ofHead (S S' : HSection) (r : EnumMap × List String × List LoweredEnum) : Tab :=
+  ⟨S.module.structs, S'.module.structs, r.1, r.2.1, r.2.2, sigsOf S⟩
+
 /-- Why `S'` is not the pass's rewrite of `S`: the head, and every pair of functions accepted. -/
 def whySec (S S' : HSection) : Option String :=
   match whyHead S S' with
   | .error e => some e
-  | .ok (em, dead, les) =>
-    let tb : Tab := ⟨S.module.structs, S'.module.structs, em, dead, les, sigsOf S⟩
+  | .ok r =>
+    let tb := Tab.ofHead S S' r
     (S.module.funcs.zip S'.module.funcs).findSome? fun (f, f') =>
       match whyFn tb f f' with
       | .error e => some s!"{f.name}: {e}"
