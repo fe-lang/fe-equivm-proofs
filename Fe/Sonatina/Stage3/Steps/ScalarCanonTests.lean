@@ -173,7 +173,13 @@ def agrees (xdef : String) (pair single : String) : Bool :=
 def same (xdef : String) (pair single : String) : Bool :=
   agrees xdef pair single || dbgTrace s!"{outcomes xdef pair single}" fun _ => false
 
-def word (n : Nat) : String := s!"        v0.i256 = add 0.i256 {n}.i256;\n"
+-- an `i256` immediate of the text syntax is a signed integer: a word of `2 ^ 255` or more is written negative
+def word (n : Nat) : String :=
+  if n < 2 ^ 255 then s!"        v0.i256 = add 0.i256 {n}.i256;\n"
+  else s!"        v0.i256 = add 0.i256 -{2 ^ 256 - n}.i256;\n"
+
+#guard (runs H.Tests.apart (word (2 ^ 256 - 1) ++ retw "v0")) == s!"return {List.replicate 32 255}"
+#guard (runs H.Tests.apart (word (2 ^ 255) ++ retw "v0")) == s!"return {128 :: List.replicate 31 0}"
 
 def states : List Nat :=
   [0, 1, 255, 256, 2 ^ 128, 2 ^ 255 - 1, 2 ^ 255, 2 ^ 256 - 1,
@@ -243,5 +249,85 @@ def sextAny (b : Nat) : String := s!"        v2.i256 = evm_signextend {b}.i256 v
 #guard !states.all fun x => agrees (word x) (mulOne 1) (shlOne 2)
 -- `sar` and `shl` by different amounts are no sign extension
 #guard !states.all fun x => agrees (word x) ("        v1.i256 = shl 192.i256 v0;\n        v2.i256 = sar 200.i256 v1;\n") (sextAny 7)
+
+/-! ## `sar b (sar a x)` and `shr b (shr a x)` -/
+
+def preSar (a b : Nat) : String := s!"
+func private %main(v0.i256) -> i256 \{
+    block0:
+        v1.i256 = sar {a}.i256 v0;
+        v2.i256 = sar {b}.i256 v1;
+        v3.i256 = add v2 v2;
+        return v3;
+}
+"
+
+def postSar (c : Nat) : String := s!"
+func private %main(v0.i256) -> i256 \{
+    block0:
+        v2.i256 = sar {c}.i256 v0;
+        v3.i256 = add v2 v2;
+        return v3;
+}
+"
+
+-- the amounts add and saturate at 255
+#guard accepts (preSar 192 63) (postSar 255)
+#guard accepts (preSar 192 62) (postSar 254)
+#guard accepts (preSar 0 0) (postSar 0)
+#guard accepts (preSar 100 100) (postSar 200)
+#guard accepts (preSar 200 100) (postSar 255)
+#guard accepts (preSar 255 255) (postSar 255)
+#guard accepts (preSar 0 255) (postSar 255)
+-- the wrong sum, an unsaturated sum, an amount of 256 or more
+#guard refuses (preSar 192 62) (postSar 255)
+#guard refuses (preSar 200 100) (postSar 300)
+#guard refuses (preSar 256 1) (postSar 255)
+#guard refuses (preSar 1 256) (postSar 255)
+
+def preShr (a b : Nat) : String := s!"
+func private %main(v0.i256) -> i256 \{
+    block0:
+        v1.i256 = shr {a}.i256 v0;
+        v2.i256 = shr {b}.i256 v1;
+        v3.i256 = add v2 v2;
+        return v3;
+}
+"
+
+#guard accepts (preShr 192 32) (postSar 224 |>.replace "sar" "shr")
+#guard accepts (preShr 0 0) (postSar 0 |>.replace "sar" "shr")
+#guard accepts (preShr 128 127) (postSar 255 |>.replace "sar" "shr")
+-- a sum of 256 or more is 0, as `shr 256` is, and is not rewritten
+#guard refuses (preShr 128 128) (postSar 256 |>.replace "sar" "shr")
+#guard refuses (preShr 200 100) (postSar 300 |>.replace "sar" "shr")
+-- the temporary also used elsewhere stays (place 35)
+#guard accepts ((preShr 192 32).replace "v3.i256 = add v2 v2;" "v3.i256 = add v2 v1;")
+  ((postSar 224 |>.replace "sar" "shr").replace "v2.i256 = shr 224.i256 v0;" "v1.i256 = shr 192.i256 v0;\n        v2.i256 = shr 224.i256 v0;"
+    |>.replace "v3.i256 = add v2 v2;" "v3.i256 = add v2 v1;")
+
+def sarPair (a b : Nat) : String :=
+  s!"        v1.i256 = sar {a}.i256 v0;\n        v2.i256 = sar {b}.i256 v1;\n"
+
+def sarOne (c : Nat) : String := s!"        v2.i256 = sar {c}.i256 v0;\n"
+
+def shrPair (a b : Nat) : String :=
+  s!"        v1.i256 = shr {a}.i256 v0;\n        v2.i256 = shr {b}.i256 v1;\n"
+
+def shrOne (c : Nat) : String := s!"        v2.i256 = shr {c}.i256 v0;\n"
+
+-- the words are below `2 ^ 256`: an `i256` immediate is, and so is every value a run binds at a declared type (`EnvFits`)
+#guard [(0, 0), (0, 255), (255, 0), (1, 254), (192, 63), (100, 100), (200, 100), (255, 255)].all fun p =>
+  states.all fun x => same (word x) (sarPair p.1 p.2) (sarOne (min (p.1 + p.2) 255))
+#guard [(0, 0), (0, 255), (255, 0), (192, 32), (128, 127)].all fun p =>
+  states.all fun x => same (word x) (shrPair p.1 p.2) (shrOne (p.1 + p.2))
+#guard [(192, 63), (255, 255)].all fun p => same ptrDef (sarPair p.1 p.2) (sarOne (min (p.1 + p.2) 255))
+#guard [(192, 32), (128, 127)].all fun p => same ptrDef (shrPair p.1 p.2) (shrOne (p.1 + p.2))
+#guard [(192, 63), (100, 100)].all fun p => same narrowDef (sarPair p.1 p.2) (sarOne (min (p.1 + p.2) 255))
+-- `shr` past the word is 0, and so is `sar` past it the sign word: the unsaturated sum is the same word (not rewritten: the pass writes 255)
+#guard states.all fun x => same (word x) (shrPair 128 128) (shrOne 256)
+#guard states.all fun x => same (word x) (sarPair 200 100) (sarOne 300)
+#guard states.all fun x => same (word x) (sarPair 200 100) (sarOne 255)
+#guard (runs H.Tests.apart (word (2 ^ 255) ++ sarPair 192 63 ++ retw "v2")) == s!"return {List.replicate 32 255}"
 
 end Fe.Sonatina.Stage3.Place.ScalarCanon.Tests
