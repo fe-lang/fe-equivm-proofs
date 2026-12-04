@@ -1,22 +1,25 @@
 import Fe.Sonatina.Stage3.Steps.ObjLowerTypes
+import Fe.Sonatina.Stage3.Steps.ObjLowerFits
 import Fe.Sonatina.Cfg.AdceHSim
 import Fe.Sonatina.Stage3.Steps.ExpandAbiBind
 
 /-!
-# The environments of the object lowering (`s3/s4d`)
+# The environments of the object lowering (`s3/s4d`, `s3/enumtier`)
 
-`EnvT f ren b k env' env` relates the output's environment `env'` to the input's `env` at the point
-`(b, k)` of the input function `f`:
+`EnvT c' c em les f ren b k env' env` relates the output's environment `env'` to the input's `env` at the point
+`(b, k)` of the input function `f`, by `VT c' c em les` (the value relation at the two contexts):
 
-* `Env1`: a value the input has bound to a declared id that is not an alias is bound in the output to a
-  value related at the declared type;
-* `Env2`: an alias `vR ↦ vO` (the result and the operand of a deleted `obj.materialize.stack`) whose
-  definition is in scope at the point has `vO` bound in the output to the value of `vR`.  The guard is
-  the dominance of `vR`: `vO` can be rebound by a loop between the materialize and a later iteration's,
-  but then `vR` is not in scope until it is rebound too (`ren_noclobber`).
+* `Env1`: a value the input has bound to a declared id that `ren` does not rename, and that is not the value of a
+  folded `enum.make` (`Folded`: read only by the store the pass folds it into, so the output never binds it), is bound in
+  the output to a value related at the declared type;
+* `Env2`: for each entry `x ↦ y` of `ren` (the results of deleted `obj.materialize.stack`s and
+  `enum.assert_variant_ref`s, named by their operand, and of the windows that end in a value of the output's, named by
+  that value) whose definition is in scope at the point, `y` is bound in the output to a value related, at the type `x`
+  is declared at, to the input's value of `x`.  The guard is the dominance of `x`: `y` can be rebound by a loop between
+  the definition and a later iteration's, but then `x` is not in scope until it is defined again (`ren_noclobber`).
 
-The ids the output defines and the input does not (the `zext` results) are no declared id, so
-`Env1` says nothing of them.
+The ids the output defines and the input does not (the `zext` results, the results of the statements a window emits)
+are no declared id, so `Env1` says nothing of them.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.ObjLower
@@ -25,28 +28,38 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cf
 open Fe.Sonatina.Steps (DomAt UniqueDefs)
 open Fe.Sonatina.Stage3.Place.MemLeg (uniqueDefs_of root_anc ops_domAt domAt_trans stmtAt_of_hblock)
 
+/-- The value `x` is the result of an `enum.make` directly followed by an `obj.store` of it, and read nowhere else:
+    the pass folds the two into the stores of the variant's fields and tag, and the output never binds `x`. -/
+def Folded (f : HFunc) (x : Nat) : Prop :=
+  f.uses x = 1 ∧ ∃ (b k : Nat) (blk : HBlock) (s s₂ : HStmt) (E : String) (V : Nat) (args : List AggArg) (T : Ty)
+      (o : Operand),
+    f.block? b = some blk ∧ blk.body[k]? = some s ∧ blk.body[k + 1]? = some s₂ ∧ s.dsts.map (·.1) = [x] ∧
+      s.inst = .enumMake E V args ∧ s₂.dsts = [] ∧ s₂.inst = .objStoreV T o (.var x)
+
 section env
 
-variable (f : HFunc) (ren : List (Nat × Nat))
+variable (c' c : H.Ctx) (em : EnumMap) (les : List LoweredEnum) (f : HFunc) (ren : List (Nat × Nat))
 
 def Env1 (env' env : HEnv) : Prop :=
-  ∀ x T v, f.Decl x T → ren.lookup x = none → env[x]? = some v → ∃ v', env'[x]? = some v' ∧ VT T v' v
+  ∀ x T v, f.Decl x T → ren.lookup x = none → ¬ Folded f x → env[x]? = some v →
+    ∃ v', env'[x]? = some v' ∧ VT c' c em les T v' v
 
 def Env2 (b k : Nat) (env' env : HEnv) : Prop :=
-  ∀ p ∈ ren, DomAt f.skel f.dom b k p.1 → env'[p.2]? = env[p.1]?
+  ∀ p ∈ ren, ∀ T v, f.Decl p.1 T → DomAt f.skel f.dom b k p.1 → env[p.1]? = some v →
+    ∃ v', env'[p.2]? = some v' ∧ VT c' c em les T v' v
 
 structure EnvT (b k : Nat) (env' env : HEnv) : Prop where
-  e1 : Env1 f ren env' env
-  e2 : Env2 f ren b k env' env
+  e1 : Env1 c' c em les f ren env' env
+  e2 : Env2 c' c em les f ren b k env' env
 
-variable {f ren}
+variable {c' c em les f ren}
 
-theorem Env1.empty : Env1 f ren {} {} := fun _ _ _ _ _ h => by simp at h
+theorem Env1.empty : Env1 c' c em les f ren {} {} := fun _ _ _ _ _ _ h => by simp at h
 
-theorem Env1.insert (hU : DeclUnique f) {env' env : HEnv} (h : Env1 f ren env' env) {x : Nat} {T : Ty} {v' v : H.Val}
-    (hd : f.Decl x T) (hr : ren.lookup x = none) (hv : VT T v' v) :
-    Env1 f ren (env'.insert x v') (env.insert x v) := by
-  intro y U w hdy hry hw
+theorem Env1.insert (hU : DeclUnique f) {env' env : HEnv} (h : Env1 c' c em les f ren env' env) {x : Nat} {T : Ty}
+    {v' v : H.Val} (hd : f.Decl x T) (hr : ren.lookup x = none) (hv : VT c' c em les T v' v) :
+    Env1 c' c em les f ren (env'.insert x v') (env.insert x v) := by
+  intro y U w hdy hry hfy hw
   rw [insert_get] at hw ⊢
   by_cases hxy : x = y
   · subst hxy
@@ -55,22 +68,32 @@ theorem Env1.insert (hU : DeclUnique f) {env' env : HEnv} (h : Env1 f ren env' e
     obtain rfl : T = U := hU x T U hd hdy
     exact ⟨v', rfl, hv⟩
   · rw [if_neg hxy] at hw ⊢
-    exact h y U w hdy hry hw
+    exact h y U w hdy hry hfy hw
 
 /-- A value bound only in the output, to an id the input does not declare. -/
-theorem Env1.insert_fresh {env' env : HEnv} (h : Env1 f ren env' env) {z : Nat} (hz : ∀ T, ¬ f.Decl z T)
-    (v' : H.Val) : Env1 f ren (env'.insert z v') env := by
-  intro y U w hdy hry hw
-  obtain ⟨v'', h1, h2⟩ := h y U w hdy hry hw
+theorem Env1.insert_fresh {env' env : HEnv} (h : Env1 c' c em les f ren env' env) {z : Nat}
+    (hz : ∀ T, ¬ f.Decl z T) (v' : H.Val) : Env1 c' c em les f ren (env'.insert z v') env := by
+  intro y U w hdy hry hfy hw
+  obtain ⟨v'', h1, h2⟩ := h y U w hdy hry hfy hw
   refine ⟨v'', ?_, h2⟩
   rw [insert_get]
   have : z ≠ y := fun hzy => hz U (hzy ▸ hdy)
   rw [if_neg this]
   exact h1
 
-theorem Env1.bind (hU : DeclUnique f) {ds : List (Nat × Ty)} {vs' vs : List H.Val} (hv : VTs ds vs' vs) :
-    ∀ {env' env : HEnv}, Env1 f ren env' env → (∀ d ∈ ds, f.Decl d.1 d.2 ∧ ren.lookup d.1 = none) →
-      Env1 f ren (((ds.map lowerDst).zip vs').foldl (fun e x => e.insert x.1.1 x.2) env')
+/-- A value bound only in the input, the value of a folded `enum.make`. -/
+theorem Env1.insert_folded {env' env : HEnv} (h : Env1 c' c em les f ren env' env) {x : Nat} (hx : Folded f x)
+    (v : H.Val) : Env1 c' c em les f ren env' (env.insert x v) := by
+  intro y U w hdy hry hfy hw
+  rw [insert_get] at hw
+  have hxy : x ≠ y := fun h' => hfy (h' ▸ hx)
+  rw [if_neg hxy] at hw
+  exact h y U w hdy hry hfy hw
+
+theorem Env1.bind (hU : DeclUnique f) {ds : List (Nat × Ty)} {vs' vs : List H.Val}
+    (hv : VTs c' c em les ds vs' vs) :
+    ∀ {env' env : HEnv}, Env1 c' c em les f ren env' env → (∀ d ∈ ds, f.Decl d.1 d.2 ∧ ren.lookup d.1 = none) →
+      Env1 c' c em les f ren (((ds.map (lowerDst em)).zip vs').foldl (fun e x => e.insert x.1.1 x.2) env')
         ((ds.zip vs).foldl (fun e x => e.insert x.1.1 x.2) env) := by
   induction hv with
   | nil => intro _ _ h _; exact h
@@ -82,290 +105,269 @@ theorem Env1.bind (hU : DeclUnique f) {ds : List (Nat × Ty)} {vs' vs : List H.V
 
 end env
 
-theorem map_lowerDst_ids (ds : List (Nat × Ty)) : (ds.map lowerDst).map (·.1) = ds.map (·.1) := by
+theorem map_lowerDst_ids (em : EnumMap) (ds : List (Nat × Ty)) :
+    (ds.map (lowerDst em)).map (·.1) = ds.map (·.1) := by
   simp [List.map_map, Function.comp_def, lowerDst]
 
-theorem VTs.length_eq {ds : List (Nat × Ty)} {vs' vs : List H.Val} (h : VTs ds vs' vs) :
-    ds.length = vs.length ∧ vs'.length = vs.length := by
+/-! ## The entries of `ren` -/
+
+/-- The instruction is deleted by the pass, its result named by its operand's. -/
+def _root_.Fe.Sonatina.H.HInst.isAlias : HInst → Bool
+  | .objMaterializeStack .. | .enumAssertVariantRef .. => true
+  | _ => false
+
+theorem entry_spec {s : HStmt} {out : List HStmt} {n extra : Nat} {q : Nat × Nat}
+    (h : Cx.entry s out n extra = some q) :
+    s.dsts.map (·.1) = [q.1] ∧ (s.inst.isAlias = true ∨ s.inst.isFresh = true) := by
+  unfold Cx.entry at h
+  split at h
+  · simp only [Option.some.injEq] at h
+    subst h
+    simp_all [HInst.isAlias]
+  · simp only [Option.some.injEq] at h
+    subst h
+    simp_all [HInst.isAlias]
+  · split at h
+    · rename_i hc
+      cases hl : Cx.lastDst out n with
+      | none => simp [hl] at h
+      | some z =>
+        simp only [hl, Option.map_some, Option.some.injEq] at h
+        subst h
+        simp_all
+    · simp at h
+  · simp at h
+
+theorem scan_keys (cx : Cx) : ∀ (fuel : Nat) (ss out : List HStmt) (acc : List (Nat × Nat)) (p : Nat × Nat),
+    p ∈ cx.scan fuel ss out acc → p ∈ acc ∨
+      ∃ s ∈ ss, s.dsts.map (·.1) = [p.1] ∧ (s.inst.isAlias = true ∨ s.inst.isFresh = true)
+  | 0, _, _, acc, p, h => Or.inl (by simpa [Cx.scan] using h)
+  | fuel + 1, [], _, acc, p, h => Or.inl (by simpa [Cx.scan] using h)
+  | fuel + 1, s :: ss, out, acc, p, h => by
+    simp only [Cx.scan] at h
+    split at h
+    · exact Or.inl h
+    · rename_i e n _
+      rcases scan_keys cx fuel (ss.drop e) (out.drop n) _ p h with h' | ⟨s', hs', hd, hk⟩
+      · rcases List.mem_append.mp h' with h'' | h''
+        · exact Or.inl h''
+        · obtain ⟨hd, hk⟩ := entry_spec (Option.mem_toList.mp h'')
+          exact Or.inr ⟨s, List.mem_cons_self .., hd, hk⟩
+      · exact Or.inr ⟨s', List.mem_cons_of_mem _ (List.mem_of_mem_drop hs'), hd, hk⟩
+
+theorem scanBlocks_keys (cx : Cx) : ∀ (bs : List (HBlock × HBlock)) (p : Nat × Nat), p ∈ cx.scanBlocks bs →
+    ∃ q ∈ bs, ∃ s ∈ q.1.body, s.dsts.map (·.1) = [p.1] ∧ (s.inst.isAlias = true ∨ s.inst.isFresh = true)
+  | [], p, h => by simp [Cx.scanBlocks] at h
+  | (b, b') :: bs, p, h => by
+    simp only [Cx.scanBlocks, List.mem_append] at h
+    rcases h with h | h
+    · rcases scan_keys cx _ b.body b'.body [] p h with h | ⟨s, hs, hd, hk⟩
+      · simp at h
+      · exact ⟨(b, b'), List.mem_cons_self .., s, hs, hd, hk⟩
+    · obtain ⟨q, hq, r⟩ := scanBlocks_keys cx bs p h
+      exact ⟨q, List.mem_cons_of_mem _ hq, r⟩
+
+/-- What a window says of the entry of the result it consumes. -/
+theorem Win.ren_spec {cx : Cx} {fresh : Nat → Prop} {s : HStmt} {out rest : List HStmt}
+    (w : Win cx fresh s out rest) {k t : Nat} (hk : k ∈ s.dsts.map (·.1)) (hl : cx.ren.lookup k = some t)
+    (hs : s.inst.isAlias = true ∨ s.inst.isFresh = true) :
+    (∃ ty vO, s.inst = .objMaterializeStack ty (.var vO) ∧ cx.decls.lookup vO = some (.objRef ty) ∧
+        t = S11a.renId cx.ren vO ∧ (cx.ren.lookup vO = none ∨ vO ∈ cx.fdefs)) ∨
+    (∃ E vO V, s.inst = .enumAssertVariantRef E (.var vO) V ∧ cx.decls.lookup vO = some (.objRef (.enum E)) ∧
+        t = S11a.renId cx.ren vO ∧ (cx.ren.lookup vO = none ∨ vO ∈ cx.fdefs)) ∨
+    (s.inst.isFresh = true ∧ cx.decls.lookup t = none) := by
+  cases w with
+  | plain hn _ =>
+    exfalso
+    revert hn hs
+    cases s.inst <;> simp [HInst.isObj, HInst.isAlias, HInst.isFresh]
+  | @materialize ty vO vR out hd hc hr hch =>
+    simp only [List.map_cons, List.map_nil, List.mem_singleton] at hk
+    subst hk
+    rw [hr] at hl
+    obtain rfl := Option.some.inj hl
+    exact Or.inl ⟨ty, vO, rfl, hd, rfl, hch⟩
+  | @enumAssertVariantRef E vO vR V vss out hvs hV hl' hd hr hch =>
+    simp only [List.map_cons, List.map_nil, List.mem_singleton] at hk
+    subst hk
+    rw [hr] at hl
+    obtain rfl := Option.some.inj hl
+    exact Or.inr (Or.inl ⟨E, vO, V, rfl, hd, rfl, hch⟩)
+  | @enumMake E V args v le tys stmts rest hv ha hg =>
+    obtain ⟨zs, z, -, -, -, -, hdz, hz⟩ := hg
+    simp only [List.map_cons, List.map_nil, List.mem_singleton] at hk
+    subst hk
+    rw [hz] at hl
+    obtain rfl := Option.some.inj hl
+    exact Or.inr (Or.inr ⟨rfl, hdz⟩)
+  | @enumTag a v E W le stmts rest ha hl' hg =>
+    obtain ⟨zs, z, -, -, -, -, hdz, hz⟩ := hg
+    simp only [List.map_cons, List.map_nil, List.mem_singleton] at hk
+    subst hk
+    rw [hz] at hl
+    obtain rfl := Option.some.inj hl
+    exact Or.inr (Or.inr ⟨rfl, hdz⟩)
+  | @enumIsVariant a V v E vss le stmts rest ha hvs hV hl' hg =>
+    obtain ⟨zs, z, -, -, -, -, hdz, hz⟩ := hg
+    simp only [List.map_cons, List.map_nil, List.mem_singleton] at hk
+    subst hk
+    rw [hz] at hl
+    obtain rfl := Option.some.inj hl
+    exact Or.inr (Or.inr ⟨rfl, hdz⟩)
+  | @enumExtract a V k' v F E le tys stmts rest ha hv hk' hw hg =>
+    obtain ⟨zs, z, -, -, -, -, hdz, hz⟩ := hg
+    simp only [List.map_cons, List.map_nil, List.mem_singleton] at hk
+    subst hk
+    rw [hz] at hl
+    obtain rfl := Option.some.inj hl
+    exact Or.inr (Or.inr ⟨rfl, hdz⟩)
+  | @enumGetTag o v E W le stmts rest hl' ho hg =>
+    obtain ⟨zs, z, -, -, -, -, hdz, hz⟩ := hg
+    simp only [List.map_cons, List.map_nil, List.mem_singleton] at hk
+    subst hk
+    rw [hz] at hl
+    obtain rfl := Option.some.inj hl
+    exact Or.inr (Or.inr ⟨rfl, hdz⟩)
+  | @enumProj E o V k' v F le tys stmts rest ho hv hk' hw hg =>
+    obtain ⟨zs, z, -, -, -, -, hdz, hz⟩ := hg
+    simp only [List.map_cons, List.map_nil, List.mem_singleton] at hk
+    subst hk
+    rw [hz] at hl
+    obtain rfl := Option.some.inj hl
+    exact Or.inr (Or.inr ⟨rfl, hdz⟩)
+  | _ => simp [HInst.isAlias, HInst.isFresh] at hs
+
+/-- The window of a statement of the body that has an entry of `ren` for a result. -/
+theorem BodyOk.win_of_mem {cx : Cx} {fresh : Nat → Prop} {ss out : List HStmt} (h : BodyOk cx fresh ss out) :
+    ∀ {s : HStmt}, s ∈ ss → ∀ {k : Nat}, k ∈ s.dsts.map (·.1) → ∀ {t : Nat}, cx.ren.lookup k = some t →
+      ∃ out' rest', Win cx fresh s out' rest' := by
   induction h with
-  | nil => exact ⟨rfl, rfl⟩
-  | cons _ _ ih => simp [ih.1, ih.2]
+  | nil => intro s hs; simp at hs
+  | @cons s₀ ss out rest w _ ih =>
+    intro s hs k hk t hl
+    rcases List.mem_cons.mp hs with rfl | hs
+    · exact ⟨_, _, w⟩
+    · exact ih hs hk hl
+  | @fold s₀ s₂ ss out rest wf _ ih =>
+    intro s hs k hk t hl
+    rcases List.mem_cons.mp hs with rfl | hs
+    · cases wf with
+      | fold hu hn ho hv ha hg =>
+        simp only [List.map_cons, List.map_nil, List.mem_singleton] at hk
+        subst hk
+        rw [hn] at hl
+        cases hl
+    · rcases List.mem_cons.mp hs with rfl | hs
+      · cases wf with
+        | fold hu hn ho hv ha hg => simp at hk
+      · exact ih hs hk hl
 
-/-- Binding the input's values at the declared types, from the output's at the lowered types. -/
-theorem bind_fits {structs : List (String × List Ty)} {ds : List (Nat × Ty)} {vs' vs : List H.Val}
-    (hv : VTs ds vs' vs) (ht : ∀ d ∈ ds, tierTy structs d.2 = true)
-    (hf : ∀ z ∈ (ds.map lowerDst).zip vs', z.2.fitsIn structs z.1.2 = true) :
-    ∀ z ∈ ds.zip vs, z.2.fitsIn structs z.1.2 = true := by
-  induction hv with
-  | nil => intro z hz; simp at hz
-  | @cons d ds v' v vs' vs hvt _ ih =>
-    intro z hz
-    simp only [List.zip_cons_cons, List.mem_cons] at hz
-    rcases hz with rfl | hz
-    · have := hf (lowerDst d, v') (by simp)
-      exact fitsIn_of_VT hvt (ht d (List.mem_cons_self ..)) this
-    · exact ih (fun d' hd' => ht d' (List.mem_cons_of_mem _ hd'))
-        (fun z' hz' => hf z' (by simp only [List.map_cons, List.zip_cons_cons, List.mem_cons]; exact Or.inr hz'))
-        z hz
+theorem ren_lookup_of_mem {ren : List (Nat × Nat)} (hn : (ren.map (·.1)).Nodup) {p : Nat × Nat} (hp : p ∈ ren) :
+    ren.lookup p.1 = some p.2 := by
+  induction ren with
+  | nil => simp at hp
+  | cons q l ih =>
+    rw [List.map_cons, List.nodup_cons] at hn
+    rcases List.mem_cons.mp hp with rfl | h'
+    · simp [List.lookup]
+    · have hk : p.1 ≠ q.1 := fun e => hn.1 (by rw [← e]; exact List.mem_map.mpr ⟨p, h', rfl⟩)
+      have : (p.1 == q.1) = false := by simpa using hk
+      simp only [List.lookup, this]
+      exact ih hn.2 h'
 
-/-! ## The aliases -/
+theorem inferRen_keys (cx : Cx) (f f' : HFunc) {p : Nat × Nat} (hp : p ∈ inferRen cx f f') :
+    ∃ blk ∈ f.blocks, (f.dom.reach.find? blk.id).isSome = true ∧ ∃ s ∈ blk.body,
+      s.dsts.map (·.1) = [p.1] ∧ (s.inst.isAlias = true ∨ s.inst.isFresh = true) := by
+  unfold inferRen at hp
+  simp only [List.mem_map] at hp
+  obtain ⟨⟨k, t⟩, hkt, rfl⟩ := hp
+  obtain ⟨q, hq, s, hs, hd, hk⟩ := scanBlocks_keys cx _ (k, t) hkt
+  simp only [List.mem_filter] at hq
+  exact ⟨q.1, (List.of_mem_zip hq.1).1, by simpa using hq.2, s, hs, hd, hk⟩
+
+/-- The target of an alias entry whose operand is `vO`: the operand itself, if it is no key, or else the value of
+    the output's that the window of its result ends in. -/
+def AliasTarget (f : HFunc) (ren : List (Nat × Nat)) (fdefs : List Nat) (vO t : Nat) : Prop :=
+  (ren.lookup vO = none ∧ t = vO) ∨ (vO ∈ fdefs ∧ ren.lookup vO = some t ∧ f.decls.lookup t = none)
+
+/-- What the input says of each entry of `ren`: the result of a deleted alias, or of a window that ends in a value of
+    the output's, in a block the entry reaches. -/
+structure RenOk (f : HFunc) (ren : List (Nat × Nat)) (fdefs : List Nat) : Prop where
+  nodup : (ren.map (·.1)).Nodup
+  targets : ∀ p ∈ ren, ren.lookup p.2 = none
+  /-- The values the windows of fresh results end in are those of distinct results. -/
+  results : ((ren.filter fun p => fdefs.contains p.1).map (·.2)).Nodup
+  /-- The results of the statements of a kind whose window ends in a value of the output's are listed. -/
+  fdefs_mem : ∀ blk ∈ f.blocks, ∀ s ∈ blk.body, s.inst.isFresh = true → ∀ x ∈ s.dsts.map (·.1), x ∈ fdefs
+  spec : ∀ p ∈ ren, ∃ (b k : Nat) (blk : HBlock) (s : HStmt), f.block? b = some blk ∧
+    (f.dom.reach.find? b).isSome = true ∧ blk.body[k]? = some s ∧ s.dsts.map (·.1) = [p.1] ∧
+    ((∃ ty vO, s.inst = .objMaterializeStack ty (.var vO) ∧ f.Decl vO (.objRef ty) ∧
+        AliasTarget f ren fdefs vO p.2) ∨
+      (∃ E vO V, s.inst = .enumAssertVariantRef E (.var vO) V ∧ f.Decl vO (.objRef (.enum E)) ∧
+        AliasTarget f ren fdefs vO p.2) ∨
+      (s.inst.isFresh = true ∧ f.decls.lookup p.2 = none))
+
+theorem Good.renOk {tb : Tab} {f f' : HFunc} (hG : Good tb f f') :
+    RenOk f (mkCx tb f f').ren (mkCx tb f f').fdefs := by
+  have hstmt : ∀ {blk : HBlock}, blk ∈ f.blocks → ∀ {s : HStmt}, s ∈ blk.body → ∀ {k t : Nat},
+      k ∈ s.dsts.map (·.1) → (mkCx tb f f').ren.lookup k = some t →
+      (s.inst.isAlias = true ∨ s.inst.isFresh = true) →
+      ((∃ ty vO, s.inst = .objMaterializeStack ty (.var vO) ∧ (mkCx tb f f').decls.lookup vO = some (.objRef ty) ∧
+          t = S11a.renId (mkCx tb f f').ren vO ∧ ((mkCx tb f f').ren.lookup vO = none ∨ vO ∈ (mkCx tb f f').fdefs)) ∨
+        (∃ E vO V, s.inst = .enumAssertVariantRef E (.var vO) V ∧
+          (mkCx tb f f').decls.lookup vO = some (.objRef (.enum E)) ∧ t = S11a.renId (mkCx tb f f').ren vO ∧
+          ((mkCx tb f f').ren.lookup vO = none ∨ vO ∈ (mkCx tb f f').fdefs)) ∨
+        (s.inst.isFresh = true ∧ (mkCx tb f f').decls.lookup t = none)) := by
+    intro blk hb s hs k t hk hl hkind
+    obtain ⟨blk', -, hBO⟩ := forall₂_mem_left hG.blocks hb
+    obtain ⟨out', rest', w⟩ := hBO.body.win_of_mem hs hk hl
+    exact w.ren_spec hk hl hkind
+  -- the target of an entry whose key is the result of a fresh statement is no declaration
+  have hfd : ∀ p ∈ (mkCx tb f f').ren, p.1 ∈ (mkCx tb f f').fdefs → f.decls.lookup p.2 = none := by
+    intro p hp hf
+    have hl := ren_lookup_of_mem hG.renNodup hp
+    simp only [mkCx, List.mem_flatMap] at hf
+    obtain ⟨blk, hb, s, hs, hmem⟩ := hf
+    by_cases hfr : s.inst.isFresh = true
+    · simp only [hfr, if_true] at hmem
+      rcases hstmt hb hs hmem hl (Or.inr hfr) with ⟨ty, vO, h, -⟩ | ⟨E, vO, V, h, -⟩ | ⟨-, hd⟩
+      · simp [h, HInst.isFresh] at hfr
+      · simp [h, HInst.isFresh] at hfr
+      · exact hd
+    · simp [hfr] at hmem
+  refine ⟨hG.renNodup, hG.renTargets, hG.results, ?_, fun p hp => ?_⟩
+  · intro blk hb s hs hfr x hx
+    simp only [mkCx, List.mem_flatMap]
+    exact ⟨blk, hb, s, hs, by simp [hfr, hx]⟩
+  obtain ⟨blk, hb, hreach, s, hs, hd, hkind⟩ := inferRen_keys _ f f' hp
+  have hl := ren_lookup_of_mem hG.renNodup hp
+  obtain ⟨k, hk⟩ := List.mem_iff_getElem?.mp hs
+  have hblk := block_of_mem hG.hP hb
+  have hkd : p.1 ∈ s.dsts.map (·.1) := by rw [hd]; simp
+  refine ⟨blk.id, k, blk, s, hblk, hreach, hk, hd, ?_⟩
+  have alias_target : ∀ {vO : Nat}, p.2 = S11a.renId (mkCx tb f f').ren vO →
+      ((mkCx tb f f').ren.lookup vO = none ∨ vO ∈ (mkCx tb f f').fdefs) →
+      AliasTarget f (mkCx tb f f').ren (mkCx tb f f').fdefs vO p.2 := by
+    intro vO ht hch
+    cases hlv : (mkCx tb f f').ren.lookup vO with
+    | none =>
+      exact Or.inl ⟨hlv, by rw [ht, S11a.renId_none hlv]⟩
+    | some t' =>
+      rw [S11a.renId_some hlv] at ht
+      subst ht
+      rcases hch with h | h
+      · simp [hlv] at h
+      · exact Or.inr ⟨h, hlv, hfd (vO, p.2) (mem_of_lookup hlv) h⟩
+  rcases hstmt hb hs hkd hl hkind with ⟨ty, vO, h, hdc, ht, hch⟩ | ⟨E, vO, V, h, hdc, ht, hch⟩ | ⟨hfr, hdn⟩
+  · exact Or.inl ⟨ty, vO, h, decl_of_lookup hdc, alias_target ht hch⟩
+  · exact Or.inr (Or.inl ⟨E, vO, V, h, decl_of_lookup hdc, alias_target ht hch⟩)
+  · exact Or.inr (Or.inr ⟨hfr, hdn⟩)
+
+/-! ## Facts about the entries -/
 
 section aliases
 
-variable {f : HFunc}
-
-/-- An alias's result is defined only by its `obj.materialize.stack`. -/
-theorem ren_not_dst (hP : hPre f = true) {p : Nat × Nat} (hp : p ∈ inferRen f) {b k : Nat} {blk : HBlock}
-    {s : HStmt} (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) (hx : p.1 ∈ s.dsts.map (·.1)) :
-    ∃ ty o, s.inst = .objMaterializeStack ty o := by
-  obtain ⟨vR, vO⟩ := p
-  obtain ⟨ba, ka, blka, sa, ty, hba, hra, hka, hdsts, hinst⟩ := ren_spec hP hp
-  have hSa : StmtAt f.skel ba ka vR := stmtAt_of_hblock hba hka (by simp [hdsts])
-  have hSx : StmtAt f.skel b k vR := stmtAt_of_hblock hb hs hx
-  obtain ⟨rfl, rfl⟩ := hSx.unique (uniqueDefs_of hP) hSa
-  rw [hb] at hba
-  cases hba
-  rw [hs] at hka
-  cases hka
-  exact ⟨ty, _, hinst⟩
-
-theorem ren_lookup_none_of_dst (hP : hPre f = true) {x : Nat} {b k : Nat} {blk : HBlock} {s : HStmt}
-    (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) (hx : x ∈ s.dsts.map (·.1))
-    (hnm : ∀ ty o, s.inst ≠ .objMaterializeStack ty o) : (inferRen f).lookup x = none := by
-  cases hl : (inferRen f).lookup x with
-  | none => rfl
-  | some y =>
-    obtain ⟨ty, o, h⟩ := ren_not_dst hP (p := (x, y)) (Steps.mem_of_lookup hl) hb hs hx
-    exact absurd h (hnm ty o)
-
-/-- A phi's result and a parameter are no alias. -/
-theorem ren_lookup_none_of_phi (hP : hPre f = true) {x : Nat} {blk : HBlock} (hb : blk ∈ f.blocks)
-    (hx : x ∈ blk.phis.map (·.dst)) : (inferRen f).lookup x = none := by
-  cases hl : (inferRen f).lookup x with
-  | none => rfl
-  | some y =>
-    obtain ⟨ba, ka, blka, sa, ty, hba, hra, hka, hdsts, hinst⟩ := ren_spec hP (vR := x) (vO := y) (Steps.mem_of_lookup hl)
-    have hSa : StmtAt f.skel ba ka x := stmtAt_of_hblock hba hka (by simp [hdsts])
-    obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hx
-    exact (hSa.not_phi (uniqueDefs_of hP) (blk := blk.skel) (List.mem_map_of_mem hb) (φ := φ)
-      (by simpa [H.HBlock.skel] using hφ) rfl).elim
-
-theorem ren_lookup_none_of_param (hP : hPre f = true) {x : Nat} (hx : x ∈ f.params.map (·.1)) :
-    (inferRen f).lookup x = none := by
-  cases hl : (inferRen f).lookup x with
-  | none => rfl
-  | some y =>
-    obtain ⟨ba, ka, blka, sa, ty, hba, hra, hka, hdsts, hinst⟩ := ren_spec hP (vR := x) (vO := y) (Steps.mem_of_lookup hl)
-    have hSa : StmtAt f.skel ba ka x := stmtAt_of_hblock hba hka (by simp [hdsts])
-    obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hx
-    exact (hSa.not_param (uniqueDefs_of hP) (p := q) hq rfl).elim
-
-/-- A value in scope, defined by a `obj.materialize.stack` whose operand is `vO`: `vO` is not redefined
-    while it is in scope. -/
-theorem ren_noclobber (hP : hPre f = true) {p : Nat × Nat} (hp : p ∈ inferRen f) {b k : Nat} {blk : HBlock}
-    {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
-    (hs : blk.body[k]? = some s) (hdom : DomAt f.skel f.dom b k p.1) : p.2 ∉ s.dsts.map (·.1) := by
-  intro hx
-  obtain ⟨vR, vO⟩ := p
-  obtain ⟨ba, ka, blka, sa, ty, hba, hra, hka, hdsts, hinst⟩ := ren_spec hP hp
-  have hSa : StmtAt f.skel ba ka vR := stmtAt_of_hblock hba hka (by simp [hdsts])
-  have hSx : StmtAt f.skel b k vO := stmtAt_of_hblock hb hs hx
-  have hxa : DomAt f.skel f.dom ba ka vO :=
-    ops_domAt hP hba hra hka (.var vO) (by rw [hinst]; simp [H.HInst.args, H.HInst.skel, Inst.args]) vO rfl
-  obtain ⟨e, hroot, hre⟩ := root_anc hP hb hr
-  exact no_clobber_stmt (uniqueDefs_of hP) hroot hre hSa hSx hdom hxa
-
-/-- The same for the phis of the block entered. -/
-theorem ren_noclobber_phi (hP : hPre f = true) {p : Nat × Nat} (hp : p ∈ inferRen f) {b : Nat} {blk : HBlock}
-    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
-    (hdom : DomAt f.skel f.dom b 0 p.1) : p.2 ∉ blk.phis.map (·.dst) := by
-  intro hx
-  obtain ⟨vR, vO⟩ := p
-  obtain ⟨ba, ka, blka, sa, ty, hba, hra, hka, hdsts, hinst⟩ := ren_spec hP hp
-  have hSa : StmtAt f.skel ba ka vR := stmtAt_of_hblock hba hka (by simp [hdsts])
-  have hxa : DomAt f.skel f.dom ba ka vO :=
-    ops_domAt hP hba hra hka (.var vO) (by rw [hinst]; simp [H.HInst.args, H.HInst.skel, Inst.args]) vO rfl
-  obtain ⟨e, hroot, hre⟩ := root_anc hP hb hr
-  have hbs : f.skel.block? b = some blk.skel := by rw [skel_block?, hb]; rfl
-  exact no_clobber_phi (uniqueDefs_of hP) hroot hre hbs
-    (by simpa [H.HBlock.skel] using hx) hSa hdom hxa
-
-/-- A statement of the block that is no `obj.materialize.stack`: the output's binding is the input's, and the
-    environments are related at the next point. -/
-theorem EnvT.bind {structs : List (String × List Ty)} (hP : hPre f = true) {b k : Nat} {blk : HBlock}
-    {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
-    (hs : blk.body[k]? = some s) (hnm : ∀ ty o, s.inst ≠ .objMaterializeStack ty o)
-    (htier : ∀ d ∈ s.dsts, tierTy structs d.2 = true) {env' env : HEnv}
-    (hE : EnvT f (inferRen f) b k env' env) {vs' vs : List H.Val} (hv : VTs s.dsts vs' vs) {env₁' : HEnv}
-    (hbind' : bindVals structs env' (s.dsts.map lowerDst) vs' = some env₁') :
-    ∃ env₁, bindVals structs env s.dsts vs = some env₁ ∧ EnvT f (inferRen f) b (k + 1) env₁' env₁ := by
-  have hmem : blk ∈ f.blocks := List.mem_of_find?_eq_some hb
-  have hU := hPre_declUnique hP
-  obtain ⟨hlen', hfit', rfl⟩ := Cfg.AdceH.bindVals_iff.mp hbind'
-  obtain ⟨hl1, hl2⟩ := hv.length_eq
-  have hfit := bind_fits hv htier hfit'
-  have hbind : bindVals structs env s.dsts vs = some ((s.dsts.zip vs).foldl (fun e x => e.insert x.1.1 x.2) env) :=
-    Cfg.AdceH.bindVals_iff.mpr ⟨hl1, hfit, rfl⟩
-  refine ⟨_, hbind, ?_, ?_⟩
-  · exact hE.e1.bind hU hv (fun d hd => ⟨decl_dst hmem (List.mem_of_getElem? hs) hd,
-      ren_lookup_none_of_dst hP hb hs (List.mem_map_of_mem hd) hnm⟩)
-  · intro p hp hdom
-    have hbs : f.skel.block? b = some blk.skel := by rw [skel_block?, hb]; rfl
-    have hsk : blk.skel.body[k]? = some ⟨s.dsts, s.inst.skel⟩ := by simp [H.HBlock.skel, hs]
-    rcases domAt_succ hbs hsk hdom with hold | hnew
-    · have h2 := hE.e2 p hp hold
-      have hn2 := ren_noclobber hP hp hb hr hs hold
-      have f' := (bindVals_get hbind').1 p.2 (by rw [map_lowerDst_ids]; exact hn2)
-      have f := (bindVals_get hbind).1 p.1 (fun hm => by
-        obtain ⟨ty, o, h⟩ := ren_not_dst hP hp hb hs hm
-        exact hnm ty o h)
-      rw [f', f]
-      exact h2
-    · obtain ⟨ty, o, h⟩ := ren_not_dst hP hp hb hs hnew
-      exact absurd h (hnm ty o)
-
-/-! ## Operands and the points -/
-
-theorem domAt_decl {x b k : Nat} (h : DomAt f.skel f.dom b k x) : ∃ T, f.Decl x T := by
-  have hk := ExpandAbi.domAt_key h
-  rw [← declTypes_keys f] at hk
-  obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hk
-  exact ⟨q.2, hq⟩
-
-/-- A value defined in an ancestor-or-self of the block `p` is in scope at the end of `p`. -/
-theorem domAt_end {p d v : Nat} {pblk : HBlock} (hp : f.block? p = some pblk) (ha : f.dom.Anc d p)
-    (hdef : Steps.DefinedIn f.skel d v) : DomAt f.skel f.dom p pblk.body.length v := by
-  by_cases hdp : d = p
-  · subst hdp
-    obtain ⟨blk, hblk, hd⟩ := hdef
-    have hbs : f.skel.block? d = some pblk.skel := by rw [skel_block?, hp]; rfl
-    rw [hbs] at hblk
-    cases hblk
-    right; left
-    refine ⟨pblk.skel, hbs, ?_⟩
-    rcases hd with hphi | ⟨s, hs, hv⟩
-    · exact .inl hphi
-    · obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hs
-      right
-      exact ⟨j, by simpa [H.HBlock.skel] using (List.getElem?_eq_some_iff.mp hj).1, s, hj, hv⟩
-  · exact Or.inr (Or.inr ⟨d, hdp, ha, hdef⟩)
-
-/-- Each operand of a phi from `p` is in scope at the end of `p`. -/
-theorem phi_domAt (hP : hPre f = true) {structs : List (String × List Ty)} {env : HEnv} {p b : Nat}
-    {pblk blk : HBlock} (hpb : f.block? p = some pblk) (hi : BlockInv f structs env (some p) b)
-    (hb : f.block? b = some blk) :
-    ∀ φ ∈ blk.phis, ∀ q ∈ φ.incoming, q.2 = p → ∀ x, q.1 = .var x →
-      DomAt f.skel f.dom p pblk.body.length x := by
-  obtain ⟨hpar, hr, hpr, _, hdefs⟩ := hi
-  have hmem : blk.skel ∈ f.skel.blocks := List.mem_map_of_mem (List.mem_of_find?_eq_some hb)
-  have hid : blk.id = b := by simpa using List.find?_some hb
-  have hr' : (f.dom.reach.find? blk.skel.id).isSome = true := by
-    simpa [H.HBlock.skel, hid] using hr
-  obtain ⟨hphis, _, _⟩ := Steps.ssa_block (hPre_ssa hP) hmem hr'
-  intro φ hφ q hq hp x hx
-  subst hp
-  have hu := hphis φ hφ q hq hpr
-  rw [hx] at hu
-  rcases Steps.phiUseOk_sound (hPre_ids hP) hu with hv | ⟨d, ha, hdef⟩
-  · exact Or.inl hv
-  · exact domAt_end hpb ha hdef
-
-/-- An operand in scope at the point evaluates in the output's environment, renamed, to a value related at
-    the type the variable is declared at. -/
-theorem EnvT.eval_var {b k : Nat} {env' env : HEnv} (hE : EnvT f (inferRen f) b k env' env) {x : Nat}
-    {T : Ty} (hD : f.Decl x T) (hdom : DomAt f.skel f.dom b k x) {v : H.Val} (hv : env[x]? = some v) :
-    ∃ v', env'[S11a.renId (inferRen f) x]? = some v' ∧ VT T v' v := by
-  cases hl : (inferRen f).lookup x with
-  | none =>
-    rw [S11a.renId_none hl]
-    exact hE.e1 x T v hD hl hv
-  | some y =>
-    rw [S11a.renId_some hl]
-    have := hE.e2 (x, y) (Steps.mem_of_lookup hl) hdom
-    exact ⟨v, by rw [this]; exact hv, VT_refl v⟩
-
-theorem EnvT.eval {b k : Nat} {env' env : HEnv} (hE : EnvT f (inferRen f) b k env' env) {o : Operand} {T : Ty}
-    (hT : ∀ x, o = .var x → f.Decl x T) (hdom : ∀ x, o = .var x → DomAt f.skel f.dom b k x) {v : H.Val}
-    (hv : H.evalOp env o = some v) :
-    ∃ v', H.evalOp env' (renOp (S11a.renId (inferRen f)) o) = some v' ∧ VT T v' v := by
-  cases o with
-  | var x => exact hE.eval_var (hT x rfl) (hdom x rfl) hv
-  | imm w n =>
-    simp only [H.evalOp, renOp] at hv ⊢
-    exact ⟨v, hv, VT_refl v⟩
-
-theorem lookup_ne_none_of_mem {l : List (Nat × Nat)} {x y : Nat} (h : (x, y) ∈ l) : l.lookup x ≠ none := by
-  induction l with
-  | nil => simp at h
-  | cons q l ih =>
-    intro hl
-    simp only [List.lookup] at hl
-    rcases List.mem_cons.mp h with rfl | hm
-    · simp at hl
-    · split at hl
-      · cases hl
-      · exact ih hm hl
-
-theorem not_decl_of_lookup_none {z : Nat} (h : f.decls.lookup z = none) : ∀ T, ¬ f.Decl z T := by
-  intro T hT
-  have : ∀ (l : List (Nat × Ty)), l.lookup z = none → (z, T) ∈ l → False := by
-    intro l
-    induction l with
-    | nil => intro _ h; simp at h
-    | cons q l ih =>
-      intro hl hm
-      simp only [List.lookup] at hl
-      rcases List.mem_cons.mp hm with rfl | hm
-      · simp at hl
-      · split at hl
-        · cases hl
-        · exact ih hl hm
-  exact this _ h hT
-
-/-- The output defines an id the input does not declare. -/
-theorem EnvT.fresh {b k : Nat} {env' env : HEnv} (hE : EnvT f (inferRen f) b k env' env) {z : Nat}
-    (hz : Fresh f z) (v' : H.Val) : EnvT f (inferRen f) b k (env'.insert z v') env :=
-  ⟨hE.e1.insert_fresh (not_decl_of_lookup_none hz.1) v', fun p hp hdom => by
-    rw [insert_get, if_neg (fun h => hz.2.2 p hp h.symm)]
-    exact hE.e2 p hp hdom⟩
-
-/-- A deleted `obj.materialize.stack`: the input binds `vR` to the pointer in `vO`, which the output has. -/
-theorem EnvT.mat (hP : hPre f = true) {b k : Nat} {blk : HBlock} {s : HStmt}
-    (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) {vR vO : Nat} {ty : Ty}
-    (hsd : s.dsts = [(vR, .ptr ty)]) (hmem : (vR, vO) ∈ inferRen f)
-    (hnd : ((inferRen f).map (·.1)).Nodup) {env' env : HEnv} (hE : EnvT f (inferRen f) b k env' env)
-    (hD : f.Decl vO (.objRef ty)) (hl : (inferRen f).lookup vO = none) {bb o : Nat}
-    (hx : env[vO]? = some (.ptr bb o)) :
-    EnvT f (inferRen f) b (k + 1) env' (env.insert vR (.ptr bb o)) := by
-  have hmem' : ∀ p ∈ inferRen f, p.1 = vR → p = (vR, vO) := by
-    intro p hp hp1
-    obtain ⟨p1, p2⟩ := p
-    simp only at hp1
-    subst hp1
-    have := List.inj_on_of_nodup_map hnd hp hmem rfl
-    exact this
-  have hlR : (inferRen f).lookup vR ≠ none := lookup_ne_none_of_mem hmem
-  refine ⟨fun y T v hdy hly hv => ?_, fun p hp hdom => ?_⟩
-  · have hne : vR ≠ y := fun h => by subst h; exact hlR hly
-    rw [insert_get, if_neg hne] at hv
-    exact hE.e1 y T v hdy hly hv
-  · have hbs : f.skel.block? b = some blk.skel := by rw [skel_block?, hb]; rfl
-    have hsk : blk.skel.body[k]? = some ⟨s.dsts, s.inst.skel⟩ := by simp [H.HBlock.skel, hs]
-    rcases domAt_succ hbs hsk hdom with hold | hnew
-    · have h2 := hE.e2 p hp hold
-      rw [insert_get, if_neg]
-      · exact h2
-      · intro hh
-        exact ExpandAbi.scope_ne hP hold (stmtAt_of_hblock hb hs (by rw [hsd]; simp) :
-          StmtAt f.skel b k vR) (Nat.le_refl _) hh.symm
-    · rw [hsd] at hnew
-      simp only [List.map_cons, List.map_nil, List.mem_singleton] at hnew
-      obtain rfl := hmem' p hp hnew
-      rw [insert_get, if_pos rfl]
-      obtain ⟨v', h1, h2⟩ := hE.e1 vO (.objRef ty) _ hD hl hx
-      rcases h2 with rfl | ⟨b', o', w, rfl, hh, -⟩
-      · exact h1
-      · cases hh
+variable {f : HFunc} {ren : List (Nat × Nat)} {fdefs : List Nat}
 
 theorem lookup_of_decl (hU : DeclUnique f) {x : Nat} {T : Ty} (h : f.Decl x T) : f.decls.lookup x = some T := by
   have : ∀ (l : List (Nat × Ty)), (∀ T', (x, T') ∈ l → T' = T) → (x, T) ∈ l → l.lookup x = some T := by
@@ -386,182 +388,127 @@ theorem lookup_of_decl (hU : DeclUnique f) {x : Nat} {T : Ty} (h : f.Decl x T) :
         · exact h'
   exact this _ (fun T' hT' => hU x T' T hT' h) h
 
-/-- The output's renamed operand has the input's value: related at its declared type, and equal if
-    the checker says the operand holds no reference. -/
-theorem EnvT.eval_op {structs : List (String × List Ty)} {sigs : List (String × (List Ty × List Ty))}
-    (hU : DeclUnique f) {b k : Nat} {env' env : HEnv} (hE : EnvT f (inferRen f) b k env' env) {o : Operand}
-    (hdom : ∀ x, o = .var x → DomAt f.skel f.dom b k x) {v : H.Val} (hv : H.evalOp env o = some v) :
-    ∃ v', H.evalOp env' (renOp (S11a.renId (inferRen f)) o) = some v' ∧
-      ((mkCx structs sigs f).refOp o = false → v' = v) ∧
-      ∀ T, (mkCx structs sigs f).opTy' o = some T → VT T v' v := by
-  cases o with
-  | imm w n =>
-    simp only [H.evalOp, renOp] at hv ⊢
-    refine ⟨v, hv, fun _ => rfl, fun T _ => VT_refl v⟩
-  | var x =>
-    obtain ⟨T₀, hD⟩ := domAt_decl (hdom x rfl)
-    obtain ⟨v', h1, h2⟩ := hE.eval_var hD (hdom x rfl) hv
-    have hl := lookup_of_decl hU hD
-    refine ⟨v', h1, fun hr => ?_, fun T hT => ?_⟩
-    · simp only [Cx.refOp, Cx.opTy', opTy, mkCx, hl] at hr
-      exact (VT_eq_of_refTy hr).mp h2
-    · simp only [Cx.opTy', opTy, mkCx, hl, Option.some.injEq] at hT
-      rw [← hT]
-      exact h2
+theorem not_decl_of_lookup_none {z : Nat} (h : f.decls.lookup z = none) : ∀ T, ¬ f.Decl z T := by
+  intro T hT
+  have : ∀ (l : List (Nat × Ty)), l.lookup z = none → (z, T) ∈ l → False := by
+    intro l
+    induction l with
+    | nil => intro _ h; simp at h
+    | cons q l ih =>
+      intro hl hm
+      simp only [List.lookup] at hl
+      rcases List.mem_cons.mp hm with rfl | hm
+      · simp at hl
+      · split at hl
+        · cases hl
+        · exact ih hl hm
+  exact this _ h hT
 
-/-! ## Entering a block -/
+/-- An alias's result is defined only by its own statement: a statement that defines the key of an entry is of its kind. -/
+theorem RenOk.of_dst (hR : RenOk f ren fdefs) (hP : hPre f = true) {p : Nat × Nat} (hp : p ∈ ren) {b k : Nat}
+    {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk) (hs : blk.body[k]? = some s)
+    (hx : p.1 ∈ s.dsts.map (·.1)) :
+    (∃ ty vO, s.inst = .objMaterializeStack ty (.var vO) ∧ f.Decl vO (.objRef ty) ∧
+        AliasTarget f ren fdefs vO p.2) ∨
+      (∃ E vO V, s.inst = .enumAssertVariantRef E (.var vO) V ∧ f.Decl vO (.objRef (.enum E)) ∧
+        AliasTarget f ren fdefs vO p.2) ∨
+      (s.inst.isFresh = true ∧ f.decls.lookup p.2 = none) := by
+  obtain ⟨ba, ka, blka, sa, hba, hra, hka, hdsts, hkind⟩ := hR.spec p hp
+  have hSa : StmtAt f.skel ba ka p.1 := stmtAt_of_hblock hba hka (by simp [hdsts])
+  have hSx : StmtAt f.skel b k p.1 := stmtAt_of_hblock hb hs hx
+  obtain ⟨rfl, rfl⟩ := hSx.unique (uniqueDefs_of hP) hSa
+  rw [hb] at hba
+  cases hba
+  rw [hs] at hka
+  cases hka
+  exact hkind
 
-theorem phiVal_eq_inc (env : HEnv) (p : Nat) (φ : Phi) :
-    phiVal env (some p) φ = (Steps.inc φ p).bind (H.evalOp env) := by
-  unfold phiVal Steps.inc
-  rcases hf : φ.incoming.find? (·.2 == p) with _ | q <;> simp [hf]
+theorem RenOk.lookup_none_of_dst (hR : RenOk f ren fdefs) (hP : hPre f = true) {x : Nat} {b k : Nat} {blk : HBlock}
+    {s : HStmt} (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) (hx : x ∈ s.dsts.map (·.1))
+    (hnk : ¬ (s.inst.isAlias = true ∨ s.inst.isFresh = true)) : ren.lookup x = none := by
+  cases hl : ren.lookup x with
+  | none => rfl
+  | some y =>
+    exfalso
+    rcases hR.of_dst hP (p := (x, y)) (mem_of_lookup hl) hb hs hx with ⟨ty, vO, h, -⟩ | ⟨E, vO, V, h, -⟩ | ⟨h, -⟩
+    · exact hnk (Or.inl (by simp [h, HInst.isAlias]))
+    · exact hnk (Or.inl (by simp [h, HInst.isAlias]))
+    · exact hnk (Or.inr h)
 
-theorem inc_lower (ren : List (Nat × Nat)) (φ : Phi) (p : Nat) :
-    Steps.inc (lowerPhi ren φ) p = (Steps.inc φ p).map (renOp (S11a.renId ren)) := by
-  unfold Steps.inc lowerPhi mapPhi
-  simp only [find_mapPhi]
-  cases φ.incoming.find? (·.2 == p) <;> simp
+/-- A phi's result and a parameter are no key. -/
+theorem RenOk.lookup_none_of_phi (hR : RenOk f ren fdefs) (hP : hPre f = true) {x : Nat} {blk : HBlock}
+    (hb : blk ∈ f.blocks) (hx : x ∈ blk.phis.map (·.dst)) : ren.lookup x = none := by
+  cases hl : ren.lookup x with
+  | none => rfl
+  | some y =>
+    obtain ⟨ba, ka, blka, sa, hba, hra, hka, hdsts, -⟩ := hR.spec (x, y) (mem_of_lookup hl)
+    have hSa : StmtAt f.skel ba ka x := stmtAt_of_hblock hba hka (by simp [hdsts])
+    obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hx
+    exact (hSa.not_phi (uniqueDefs_of hP) (blk := blk.skel) (List.mem_map_of_mem hb) (φ := φ)
+      (by simpa [H.HBlock.skel] using hφ) rfl).elim
 
-theorem refOp_false_decl {structs : List (String × List Ty)} {sigs : List (String × (List Ty × List Ty))}
-    (hU : DeclUnique f) {x : Nat} {T : Ty} (hD : f.Decl x T) (h : (mkCx structs sigs f).refOp (.var x) = false) :
-    hasRef structs sizeFuel T = false := by
-  have hl := lookup_of_decl hU hD
-  simpa [Cx.refOp, Cx.refTy, opTy, mkCx, hl] using h
+theorem RenOk.lookup_none_of_param (hR : RenOk f ren fdefs) (hP : hPre f = true) {x : Nat}
+    (hx : x ∈ f.params.map (·.1)) : ren.lookup x = none := by
+  cases hl : ren.lookup x with
+  | none => rfl
+  | some y =>
+    obtain ⟨ba, ka, blka, sa, hba, hra, hka, hdsts, -⟩ := hR.spec (x, y) (mem_of_lookup hl)
+    have hSa : StmtAt f.skel ba ka x := stmtAt_of_hblock hba hka (by simp [hdsts])
+    obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hx
+    exact (hSa.not_param (uniqueDefs_of hP) (p := q) hq rfl).elim
 
-/-- The values the output's phis take, read in `env'`, are related to the input's, read in `env`. -/
-theorem phiVals_rel {structs : List (String × List Ty)} {sigs : List (String × (List Ty × List Ty))}
-    (hU : DeclUnique f) {env' env : HEnv} {p : Nat} {pblk blk : HBlock} {fresh : Nat → Prop}
-    {ob : HBlock} (hpb : f.block? p = some pblk)
-    (hE : EnvT f (inferRen f) p pblk.body.length env' env)
-    (hBO : BlockOk (mkCx structs sigs f) fresh blk ob)
-    (hdom : ∀ φ ∈ blk.phis, ∀ q ∈ φ.incoming, q.2 = p → ∀ x, q.1 = .var x →
-      DomAt f.skel f.dom p pblk.body.length x)
-    (hop : ∀ φ ∈ blk.phis, ∃ o, Steps.inc φ p = some o ∧ ∃ v, H.evalOp env o = some v) :
-    ∀ (phis : List Phi), (∀ φ ∈ phis, φ ∈ blk.phis) → ∀ {vs' : List H.Val},
-      phiVals env' (some p) (phis.map (lowerPhi (inferRen f))) = some vs' →
-      ∃ vs, phiVals env (some p) phis = some vs ∧ VTs (phis.map fun φ => (φ.dst, φ.ty)) vs' vs
-  | [], _, vs', h => by
-    simp [phiVals] at h
-    subst h
-    exact ⟨[], rfl, .nil⟩
-  | φ :: phis, hsub, vs', h => by
-    simp only [phiVals, List.map_cons, List.mapM_cons] at h
-    rw [phiVal_eq_inc, inc_lower] at h
-    obtain ⟨o, hinc, v, hv⟩ := hop φ (hsub φ (List.mem_cons_self ..))
-    rw [hinc] at h
-    simp only [Option.map_some, Option.bind_some] at h
-    rcases hv' : H.evalOp env' (renOp (S11a.renId (inferRen f)) o) with _ | v'
-    · rw [hv'] at h; simp at h
-    rw [hv'] at h
-    rcases hrest : List.mapM (phiVal env' (some p)) (List.map (lowerPhi (inferRen f)) phis) with _ | vrest
-    · rw [hrest] at h; simp at h
-    rw [hrest] at h
-    simp at h
-    subst h
-    obtain ⟨vs, hvs, hrel⟩ := phiVals_rel hU hpb hE hBO hdom hop phis
-      (fun φ' hφ' => hsub φ' (List.mem_cons_of_mem _ hφ')) (vs' := vrest) hrest
-    refine ⟨v :: vs, ?_, .cons ?_ hrel⟩
-    · simp only [phiVals, List.mapM_cons] at hvs ⊢
-      rw [phiVal_eq_inc, hinc]
-      simp only [Option.bind_some, hv, hvs, Option.pure_def]
-      rfl
-    · have hφ := hsub φ (List.mem_cons_self ..)
-      have hq : (o, p) ∈ φ.incoming := Steps.inc_mem hinc
-      obtain ⟨v₁, hv₁, h1, h2⟩ := hE.eval_op (structs := structs) (sigs := sigs) hU
-        (o := o) (fun x hx => hdom φ hφ (o, p) hq rfl x hx) hv
-      rw [hv'] at hv₁
-      obtain rfl := Option.some.inj hv₁
-      by_cases hrt : (mkCx structs sigs f).refTy φ.ty = true
-      · exact h2 φ.ty (hBO.phiRef φ hφ hrt (o, p) hq)
-      · have hrt' : (mkCx structs sigs f).refTy φ.ty = false := by simpa using hrt
-        have := h1 (hBO.phiPlain φ hφ hrt' (o, p) hq)
-        subst this
-        exact VT_refl _
+/-- An entry's target that is declared is the operand of the deleted statement the entry comes from. -/
+theorem RenOk.target_operand {p : Nat × Nat} {sa : HStmt} (hdsts : sa.dsts.map (·.1) = [p.1])
+    (hkind : (∃ ty vO, sa.inst = .objMaterializeStack ty (.var vO) ∧ f.Decl vO (.objRef ty) ∧
+        AliasTarget f ren fdefs vO p.2) ∨
+      (∃ E vO V, sa.inst = .enumAssertVariantRef E (.var vO) V ∧ f.Decl vO (.objRef (.enum E)) ∧
+        AliasTarget f ren fdefs vO p.2) ∨
+      (sa.inst.isFresh = true ∧ f.decls.lookup p.2 = none)) {T : Ty} (hT : f.Decl p.2 T) :
+    ∃ vO, .var vO ∈ sa.inst.args ∧ p.2 = vO := by
+  rcases hkind with ⟨ty, vO, hi, -, ht⟩ | ⟨E, vO, V, hi, -, ht⟩ | ⟨-, ht⟩
+  · rcases ht with ⟨-, h⟩ | ⟨-, -, ht⟩
+    · exact ⟨vO, by rw [hi]; simp [H.HInst.args, H.HInst.skel, Inst.args], h⟩
+    · exact absurd hT (not_decl_of_lookup_none ht T)
+  · rcases ht with ⟨-, h⟩ | ⟨-, -, ht⟩
+    · exact ⟨vO, by rw [hi]; simp [H.HInst.args, H.HInst.skel, Inst.args], h⟩
+    · exact absurd hT (not_decl_of_lookup_none ht T)
+  · exact absurd hT (not_decl_of_lookup_none ht T)
 
-/-- Entering a block from `p`: the output's phis take the values of the input's, related at the phis'
-    types, and the environments are related at the first point of the block. -/
-theorem EnvT.enter {structs : List (String × List Ty)} {sigs : List (String × (List Ty × List Ty))}
-    {fresh : Nat → Prop} (hP : hPre f = true) {p b : Nat} {pblk blk ob : HBlock}
-    (hpb : f.block? p = some pblk) (hb : f.block? b = some blk) {env' env : HEnv}
-    (hi : BlockInv f structs env (some p) b) (hE : EnvT f (inferRen f) p pblk.body.length env' env)
-    (hBO : BlockOk (mkCx structs sigs f) fresh blk ob) (htier : ∀ φ ∈ blk.phis, tierTy structs φ.ty = true)
-    {env₁' : HEnv} (he : H.enter structs env' (some p) ob = some env₁') :
-    ∃ env₁, H.enter structs env (some p) blk = some env₁ ∧ EnvT f (inferRen f) b 0 env₁' env₁ := by
-  have hU := hPre_declUnique hP
-  have hmem : blk ∈ f.blocks := List.mem_of_find?_eq_some hb
-  rw [enter_phiVals] at he ⊢
-  rcases hv : phiVals env' (some p) ob.phis with _ | vs'
-  · rw [hv] at he; simp at he
-  rw [hv] at he
-  simp only [Option.bind_some] at he
-  rw [hBO.phis] at hv
-  have hop : ∀ φ ∈ blk.phis, ∃ o, Steps.inc φ p = some o ∧ ∃ v, H.evalOp env o = some v := by
-    intro φ hφ
-    obtain ⟨o, ho, v, hv, -⟩ := phi_operand hP hi hb φ hφ
-    exact ⟨o, ho, v, hv⟩
-  obtain ⟨vs, hvs, hrel⟩ := phiVals_rel hU hpb hE hBO (phi_domAt hP hpb hi hb) hop blk.phis
-    (fun _ h => h) hv
-  rw [hvs]
-  simp only [Option.bind_some]
-  have hds : (blk.phis.map fun φ => (φ.dst, φ.ty)).map lowerDst =
-      ob.phis.map fun φ => (φ.dst, φ.ty) := by
-    rw [hBO.phis]
-    simp [List.map_map, Function.comp_def, lowerPhi, mapPhi, lowerDst]
-  rw [← hds] at he
-  obtain ⟨hlen', hfit', rfl⟩ := Cfg.AdceH.bindVals_iff.mp he
-  obtain ⟨hl1, hl2⟩ := hrel.length_eq
-  have htier' : ∀ d ∈ blk.phis.map (fun φ => (φ.dst, φ.ty)), tierTy structs d.2 = true := by
-    intro d hd
-    obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hd
-    exact htier φ hφ
-  have hfit := bind_fits hrel htier' hfit'
-  have hbind : bindVals structs env (blk.phis.map fun φ => (φ.dst, φ.ty)) vs = some
-      (((blk.phis.map fun φ => (φ.dst, φ.ty)).zip vs).foldl (fun e x => e.insert x.1.1 x.2) env) :=
-    Cfg.AdceH.bindVals_iff.mpr ⟨hl1, hfit, rfl⟩
-  refine ⟨_, hbind, ?_, ?_⟩
-  · refine hE.e1.bind hU hrel ?_
-    intro d hd
-    obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hd
-    exact ⟨decl_phi hmem hφ, ren_lookup_none_of_phi hP hmem (List.mem_map_of_mem hφ)⟩
-  · intro q hq hdom
-    obtain ⟨hpar, hr, hpr, hedge, hdefs⟩ := hi
-    obtain ⟨ba, ka, blka, sa, ty, hba, hra, hka, hdsts, hinst⟩ := ren_spec hP (vR := q.1) (vO := q.2) hq
-    have hSa : StmtAt f.skel ba ka q.1 := stmtAt_of_hblock hba hka (by simp [hdsts])
-    have hpbs : f.skel.block? p = some pblk.skel := by rw [skel_block?, hpb]; rfl
-    have hdomP : DomAt f.skel f.dom p pblk.body.length q.1 := by
-      have := domAt_edge (uniqueDefs_of hP) (hPre_valid hP) hpr hedge hpbs hSa hdom
-      simpa [H.HBlock.skel] using this
-    have h2 := hE.e2 q hq hdomP
-    have f' := (bindVals_get he).1 q.2 (by
-      rw [map_lowerDst_ids]
-      simpa [List.map_map, Function.comp_def] using ren_noclobber_phi hP hq hb hr hdom)
-    have f1 := (bindVals_get hbind).1 q.1 (fun hm => by
-      obtain ⟨x, hx, hxq⟩ := List.mem_map.mp hm
-      obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hx
-      exact hSa.not_phi (uniqueDefs_of hP) (blk := blk.skel) (List.mem_map_of_mem hmem)
-        (φ := φ) (by simpa [H.HBlock.skel] using hφ) hxq)
-    rw [f', f1]
-    exact h2
+/-- The target of an entry is not redefined while the entry's key is in scope: by an input statement. -/
+theorem RenOk.noclobber (hR : RenOk f ren fdefs) (hP : hPre f = true) {p : Nat × Nat} (hp : p ∈ ren) {b k : Nat}
+    {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+    (hs : blk.body[k]? = some s) (hdom : DomAt f.skel f.dom b k p.1) : p.2 ∉ s.dsts.map (·.1) := by
+  intro hx
+  obtain ⟨ba, ka, blka, sa, hba, hra, hka, hdsts, hkind⟩ := hR.spec p hp
+  have hSa : StmtAt f.skel ba ka p.1 := stmtAt_of_hblock hba hka (by simp [hdsts])
+  obtain ⟨d, hd, hd1⟩ := List.mem_map.mp hx
+  have hD : f.Decl p.2 d.2 := by
+    have := decl_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd
+    rw [← hd1]; exact this
+  obtain ⟨vO, hmem, hvO⟩ := RenOk.target_operand hdsts hkind hD
+  have hSx : StmtAt f.skel b k p.2 := stmtAt_of_hblock hb hs hx
+  have hxa : DomAt f.skel f.dom ba ka vO := ops_domAt hP hba hra hka (.var vO) hmem vO rfl
+  obtain ⟨e, hroot, hre⟩ := root_anc hP hb hr
+  rw [hvO] at hSx
+  exact no_clobber_stmt (uniqueDefs_of hP) hroot hre hSa hSx hdom hxa
 
-/-- A function's parameters bound by related arguments. -/
-theorem EnvT.entry {structs : List (String × List Ty)} (hP : hPre f = true) {e : HBlock}
-    (he : f.blocks.head? = some e) {args' args : List H.Val} (hv : VTs f.params args' args)
-    (htier : ∀ d ∈ f.params, tierTy structs d.2 = true) {env' : HEnv}
-    (hb' : bindVals structs {} (f.params.map lowerDst) args' = some env') :
-    ∃ env, bindVals structs {} f.params args = some env ∧ EnvT f (inferRen f) e.id 0 env' env := by
-  have hU := hPre_declUnique hP
-  obtain ⟨hlen', hfit', rfl⟩ := Cfg.AdceH.bindVals_iff.mp hb'
-  obtain ⟨hl1, hl2⟩ := hv.length_eq
-  have hfit := bind_fits hv htier hfit'
-  have hbind : bindVals structs {} f.params args = some
-      ((f.params.zip args).foldl (fun e x => e.insert x.1.1 x.2) {}) :=
-    Cfg.AdceH.bindVals_iff.mpr ⟨hl1, hfit, rfl⟩
-  refine ⟨_, hbind, Env1.bind hU hv Env1.empty (fun d hd => ⟨decl_param hd,
-    ren_lookup_none_of_param hP (List.mem_map_of_mem hd)⟩), ?_⟩
-  intro q hq hdom
-  obtain ⟨hre, hroot⟩ := Steps.DomTree.valid_entry (hPre_valid hP) (skel_head f he)
-  obtain ⟨ba, ka, blka, sa, ty, hba, hra, hka, hdsts, hinst⟩ := ren_spec hP (vR := q.1) (vO := q.2) hq
-  have hSa : StmtAt f.skel ba ka q.1 := stmtAt_of_hblock hba hka (by simp [hdsts])
-  exact absurd hdom (no_domAt_entry (uniqueDefs_of hP) (by simpa [H.HBlock.skel] using hroot) hSa)
+/-- The same for the phis of the block entered. -/
+theorem RenOk.noclobber_phi (hR : RenOk f ren fdefs) (hP : hPre f = true) {p : Nat × Nat} (hp : p ∈ ren) {b : Nat}
+    {blk : HBlock} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+    (hdom : DomAt f.skel f.dom b 0 p.1) : p.2 ∉ blk.phis.map (·.dst) := by
+  intro hx
+  obtain ⟨ba, ka, blka, sa, hba, hra, hka, hdsts, hkind⟩ := hR.spec p hp
+  have hSa : StmtAt f.skel ba ka p.1 := stmtAt_of_hblock hba hka (by simp [hdsts])
+  obtain ⟨φ, hφ, hφ1⟩ := List.mem_map.mp hx
+  have hD : f.Decl p.2 φ.ty := by
+    rw [← hφ1]; exact decl_phi (List.mem_of_find?_eq_some hb) hφ
+  obtain ⟨vO, hmem, hvO⟩ := RenOk.target_operand hdsts hkind hD
+  have hxa : DomAt f.skel f.dom ba ka vO := ops_domAt hP hba hra hka (.var vO) hmem vO rfl
+  obtain ⟨e, hroot, hre⟩ := root_anc hP hb hr
+  have hbs : f.skel.block? b = some blk.skel := by rw [skel_block?, hb]; rfl
+  rw [hvO] at hx
+  exact no_clobber_phi (uniqueDefs_of hP) hroot hre hbs (by simpa [H.HBlock.skel] using hx) hSa hdom hxa
 
 end aliases
+
+end Fe.Sonatina.Stage3.Place.ObjLower
