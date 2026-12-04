@@ -195,4 +195,51 @@ theorem loadTy_lt_eq {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : L
       (L2 := fun o' t => st.loadTy c.structs b f o' t) o fs ([], 0)
       (fun F hF' o' => loadTy_lt_eq hT st b f o' F (hF F hF').1 (hF F hF').2)]
 
+/-- The offset a path of struct and array indices reaches in a live type with no enum is the lowered type's. -/
+theorem gepOffset_lt_eq {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) {cx : Cx} (hcx : cx.structs = c.structs) {w : H.Val → Nat}
+    (hw : ∀ b k, w (.int b k) = k) {env : HEnv} :
+    ∀ (g : Nat), g ≤ sizeFuel → ∀ (T : Ty) (ops : List Operand) (is : List H.Val),
+      Ty.live c.structs em dead g T = true → Ty.enumFree c.structs g T = true → cx.pathOk g T ops = true →
+      ops.mapM (H.evalOp env) = some is →
+      gepOffset c'.structs w (lowerTyE em T) is = gepOffset c.structs w T is
+  | g, hg, T, [], is, hl, he, hp, hev => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at hev
+    subst hev
+    cases T <;> simp [gepOffset, lowerTyE]
+  | 0, hg, T, o :: os, is, hl, he, hp, hev => by simp [Cx.pathOk] at hp
+  | g + 1, hg, T, o :: os, is, hl, he, hp, hev => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hev
+    obtain ⟨x, hx, xs, hxs, rfl⟩ := hev
+    cases T with
+    | array e k =>
+      simp only [Cx.pathOk, Ty.fieldTys] at hp
+      simp only [Ty.live] at hl
+      simp only [Ty.enumFree] at he
+      have ih := gepOffset_lt_eq hT hcx hw g (by omega) e os xs hl he hp hxs
+      have hsz := sizeOf_lt_eq hT sizeFuel e (live_mono g e sizeFuel (by omega) hl)
+        (enumFree_mono g e sizeFuel (by omega) he)
+      simp only [lowerTyE, gepOffset, hsz, ih, Option.bind_eq_bind]
+    | struct nm =>
+      obtain ⟨fs, hlk, hlk', hF⟩ := struct_data hT hl he
+      cases o with
+      | var _ => simp [Cx.pathOk, Ty.fieldTys, hcx, hlk] at hp
+      | imm b k0 =>
+        simp only [Cx.pathOk, Ty.fieldTys, hcx, hlk] at hp
+        cases hfk : fs[k0]? with
+        | none => simp [hfk] at hp
+        | some F =>
+          simp only [hfk] at hp
+          have hxv : x = .int b k0 := by simpa [H.evalOp] using hx.symm
+          have hwx : w x = k0 := by rw [hxv, hw]
+          have hFm := hF F (List.mem_of_getElem? hfk)
+          have ih := gepOffset_lt_eq hT hcx hw g (by omega) F os xs hFm.1 hFm.2 hp hxs
+          have hfold := foldlM_lt_eq (em := em) (s1 := fun t => H.sizeOf c'.structs sizeFuel t)
+            (s2 := fun t => H.sizeOf c.structs sizeFuel t) (fs.take k0) 0 fun F' hF' =>
+              sizeOf_lt_eq hT sizeFuel F' (live_mono g F' sizeFuel (by omega) (hF F' (List.mem_of_mem_take hF')).1)
+                (enumFree_mono g F' sizeFuel (by omega) (hF F' (List.mem_of_mem_take hF')).2)
+          simp only [lowerTyE, gepOffset, hlk, hlk', hwx, List.getElem?_map, hfk, Option.map_some,
+            Option.bind_some, ← List.map_take, hfold, ih, Option.bind_eq_bind]
+    | _ => simp [Cx.pathOk, Ty.fieldTys] at hp
+
 end Fe.Sonatina.Stage3.Place.ObjLower

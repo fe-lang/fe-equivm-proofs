@@ -347,4 +347,108 @@ theorem win_extract {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} 
     (by intro g as h; cases h) (by intro ty o v h; cases h) hrun ?_
   exact stepSim_extract hva hva' (hVa T0 hty) (by rw [T.hc]; exact hft) hn hS
 
+theorem gepOffset_ptr_lt_eq {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) {cx : Cx} (hcx : cx.structs = c.structs) {P : Ty}
+    (hP : PlainTy c em dead P) {w : H.Val → Nat} (hw : ∀ b k, w (.int b k) = k) {env : HEnv} {j₀ : Operand}
+    {rest : List Operand} (hpath : cx.pathOk sizeFuel P rest = true) {is : List H.Val}
+    (hm : (j₀ :: rest).mapM (H.evalOp env) = some is) :
+    gepOffset c'.structs w (.ptr P) is = gepOffset c.structs w (.ptr P) is := by
+  simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hm
+  obtain ⟨x, hx, xs, hxs, rfl⟩ := hm
+  have hs := sizeOf_lt_eq hT sizeFuel P hP.live hP.enumFree
+  have ht := gepOffset_lt_eq hT hcx hw sizeFuel le_rfl P rest xs hP.live hP.enumFree hpath hxs
+  rw [hP.lt] at hs ht
+  simp only [gepOffset, hs, ht]
+
+theorem stepInst_gep_transfer {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) {cx : Cx} (hcx : cx.structs = c.structs) {baseTy : Ty}
+    {base : Operand} {idxs : List Operand}
+    (hg : ∀ P, baseTy = .ptr P → PlainTy c em dead P ∧ ∀ j rest, idxs = j :: rest → cx.pathOk sizeFuel P rest = true)
+    (I : ExecutionEnv) (env : HEnv) (st : H.State) :
+    H.stepInst c' I env st (.gep baseTy base idxs) = H.stepInst c I env st (.gep baseTy base idxs) := by
+  have hw : ∀ b k, st.word (.int b k) = k := fun b k => rfl
+  cases baseTy with
+  | ptr P =>
+    obtain ⟨hP, hpath⟩ := hg P rfl
+    cases idxs with
+    | nil => cases hb : H.evalOp env base <;> simp [H.stepInst, hb, gepOffset]
+    | cons j rest =>
+      have hpath' := hpath j rest rfl
+      cases hm : (j :: rest).mapM (H.evalOp env) with
+      | none => simp [H.stepInst, hm]
+      | some is =>
+        have hgo := gepOffset_ptr_lt_eq hT hcx hP hw hpath' hm
+        cases hb : H.evalOp env base <;> simp [H.stepInst, hb, hm, hgo]
+  | _ => simp [H.stepInst]
+
+theorem hstep_transfer_gep {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) {cx : Cx} (hcx : cx.structs = c.structs) {I : ExecutionEnv}
+    {env : HEnv} {st : H.State} {baseTy : Ty} {base : Operand} {idxs : List Operand} {dsts : List (Nat × Ty)}
+    {r : SRes H.Val H.State H.Outcome}
+    (hg : ∀ P, baseTy = .ptr P → PlainTy c em dead P ∧ ∀ j rest, idxs = j :: rest → cx.pathOk sizeFuel P rest = true)
+    (h : HStep c' I env st ⟨dsts, .gep baseTy base idxs⟩ r) : HStep c I env st ⟨dsts, .gep baseTy base idxs⟩ r := by
+  have hsi := stepInst_gep_transfer (base := base) hT hcx hg I env st
+  cases h with
+  | ok hi => exact .ok (hsi.symm.trans hi)
+  | exit hi => exact .exit (hsi.symm.trans hi)
+  | ub hi => exact .ub (hsi.symm.trans hi)
+  | alloca hs => cases hs
+  | objAlloc hs => cases hs
+  | malloc hs => cases hs
+  | exhausted hs => cases hs
+
+/-- A kept `gep`. -/
+theorem win_gep {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat}
+    {blk : HBlock} {dsts : List (Nat × Ty)} {P : Ty} {base : Operand} {idxs : List Operand} {rest : List HStmt}
+    {env' env : HEnv} {st' st : H.State} {bo : (HLang c' I).BO} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some ⟨dsts, .gep (.ptr P) base idxs⟩)
+    (hP : PlainTy c tb.em tb.dead P)
+    (hpath : ∀ j rest, idxs = j :: rest → (mkCx tb f f').pathOk sizeFuel P rest = true)
+    (hdp : ∀ d ∈ dsts, PlainTy c tb.em tb.dead d.2)
+    (hag : ∀ o ∈ (HInst.gep (.ptr P) base idxs).ops, H.evalOp env' ((mkCx tb f f').rn o) = H.evalOp env o)
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env) (hEF : EnvFit env') (hff : st'.FragFit)
+    (hS : StP st' st)
+    (hrun : ExecBodyO (HLang c' I) C' env'
+      (lowerStmt tb.em (mkCx tb f f').ren ⟨dsts, .gep (.ptr P) base idxs⟩ :: rest) st' bo) :
+    WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k [⟨dsts, .gep (.ptr P) base idxs⟩] rest env st bo := by
+  have hty : ∀ T ∈ (HInst.gep (.ptr P) base idxs).tys, PlainTy c tb.em tb.dead T := by
+    intro T0 hT0
+    simp only [HInst.tys, List.mem_singleton] at hT0
+    subst hT0
+    exact ⟨by simp [Ty.live], by simp [Ty.enumFree], by simp [lowerTyE, hP.lt]⟩
+  have hlow := lowerStmt_plain (em := tb.em) (ren := (mkCx tb f f').ren) (s := ⟨dsts, .gep (.ptr P) base idxs⟩)
+    hty hdp
+  have hdd : dsts.map (lowerDst tb.em) = dsts := by
+    conv_rhs => rw [← List.map_id dsts]
+    exact List.map_congr_left fun d hd => by simp [lowerDst, (hdp d hd).lt]
+  rw [hlow] at hrun
+  refine win_one T hb hr hs (by simp [HInst.isAlias, HInst.isFresh]) (tier_dsts T hb hs) hE hEF hff
+    (by simp [HStmt.mapOps, hdd]) (by intro g as h; cases h) (by intro ty o v h; cases h) hrun ?_
+  intro r' h
+  have h1 := hstep_mapOps hag h
+  have h2 := hstep_transfer_gep T.hT (mkCx_agrees T).structs
+    (fun P' hP' => by
+      obtain rfl := Ty.ptr.inj hP'
+      exact ⟨hP, hpath⟩) h1
+  obtain ⟨r, hst, hrel⟩ := hstep_P hS (by intro ty h; cases h) (by intro ty o h; cases h) (by intro n o h; cases h)
+    (by intro n o v h; cases h) (by intro ty o v h; cases h) h2
+  cases r with
+  | halt x =>
+    cases x with
+    | ub => exact .inl ⟨.ub, Or.inl rfl, hst⟩
+    | _ =>
+      cases r' with
+      | ok _ _ => exact hrel.elim
+      | halt x' =>
+        have h2 : _ = x' := hrel
+        subst h2
+        exact .inr ⟨.halt _, hst, rfl⟩
+  | ok vs st1 =>
+    cases r' with
+    | halt _ => exact hrel.elim
+    | ok vs' st1' =>
+      obtain ⟨rfl, hS1⟩ := hrel
+      exact .inr ⟨.ok vs st1, hst, fun hl hf => VTs_refl_plain T.hT dsts _ hdp hl.symm (by simpa [hdd] using hf), hS1⟩
+
 end Fe.Sonatina.Stage3.Place.ObjLower
