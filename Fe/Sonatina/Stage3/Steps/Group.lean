@@ -473,12 +473,18 @@ def branchPruneAs (kind : String) : SubCheck :=
   .ofUpdate kind BranchPrune.checkUpdate BranchPrune.checkUpdate_sound (whyBoth BranchPrune.whyFunc)
 
 /-- A step kind checked by `BranchPrune.checkUpdateR` (`range_branch_simplify`: the branches the range claims decide), which uses the
-    bound on the calldata, so its soundness is under the conditions of the frame.  The compiler's claims are not read yet: they are
-    `[]`. -/
+    bound on the calldata, so its soundness is under the conditions of the frame.  The compiler's claims of a function (`ranges`: the
+    intervals at the entry of its blocks, which a loop header's claim needs) seed the check's own claims, which it verifies
+    (`RangeRecord.recordsOf`: one table per section). -/
 def rangePruneAs (kind : String) : SubCheck :=
-  .ofUpdateIf kind (fun h i r => BranchPrune.checkUpdateR h [] i r)
-    (fun rc ic {_ _ _} hc => BranchPrune.checkUpdateR_soundIf rc ic hc)
-    (whyBoth fun structs globals => BranchPrune.whyFuncR structs globals [])
+  .ofUpdateIfFacts kind
+    (fun h i r F => BranchPrune.checkUpdateR h (RangeRecord.recordsOf F.init) (RangeRecord.recordsOf F.runtime) i r)
+    (fun rc ic {_ _ _ _} hc => BranchPrune.checkUpdateR_soundIf rc ic hc)
+    (fun h i r F =>
+      let why (recs : List (String × Cfg.RangeH.Hint)) (structs : List (String × List Ty)) (globals : List HGlobal)
+          (f f' : HFunc) := BranchPrune.whyFuncR structs globals ((recs.lookup f.name).getD []) f f'
+      ((whyPairs (why (RangeRecord.recordsOf F.init)) h.init i).map ("init", ·)) <|>
+        ((whyPairs (why (RangeRecord.recordsOf F.runtime)) h.runtime r).map ("runtime", ·)))
 
 /-- A step kind checked by `BrCanon.checkUpdate`. -/
 def brCanonAs (kind : String) : SubCheck :=
