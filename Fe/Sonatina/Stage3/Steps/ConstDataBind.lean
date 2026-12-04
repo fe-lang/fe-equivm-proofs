@@ -88,6 +88,11 @@ structure Final (fx : Fx) (S : St) : Prop where
   paramsOrg : ∀ p ∈ fx.refParams, (S.org.lookup p).isSome = true
   expStable : ∀ x o l, S.org.lookup x = some o → o.exp = .ok l → l.stable fx.refParams = true
   aggStable : ∀ x ty o l, S.agg.lookup x = some (ty, o) → o.exp = .ok l → l.stable fx.refParams = true
+  noDyn : ∀ x o, S.org.lookup x = some o → o.dyn = []
+  expOf : ∀ x o, S.org.lookup x = some o → ∃ st₀, o.exp = expLin fx.cx st₀ o.root o.off o.dyn
+  aggNoDyn : ∀ x ty o, S.agg.lookup x = some (ty, o) → o.dyn = []
+  disjOrg : ∀ x, (S.org.lookup x).isSome = true → (S.sub.lookup x).isNone = true ∧ (S.agg.lookup x).isNone = true
+  disjSub : ∀ x, (S.sub.lookup x).isSome = true → (S.agg.lookup x).isNone = true
 
 theorem LinInv.of_agree {c' : H.Ctx} {params : List Nat} {e e₁ : HEnv} {lin : List (Nat × Lin)}
     (hi : LinInv c' params e lin) (hk : ∀ k, (lin.lookup k).isSome = true → e₁[k]? = e[k]?)
