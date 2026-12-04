@@ -506,8 +506,11 @@ def keepsPtr (op : CastOp) (t : Ty) : Bool :=
   | .ptrToInt, .int 256 | .bitcast, .int 256 | .bitcast, .ptr _ | .intToPtr, .ptr _ => true
   | _, _ => false
 
-/-- The operand positions of a statement where a derived value is not observed (§5.2 S8);
-    `mload`/`mstore` lengths are 32, never zero. -/
+/-- The operand positions of a statement where a derived value is not observed (§5.2 S8): the
+    address positions of the memory operations, whatever their length.  H takes an address only
+    through `State.range`, which resolves an access of length 0 to the empty range for every
+    operand (`range_zero`), and the machine touches no byte of it (`rangeAt_zero`), so an access
+    whose length is zero, immediate or not, observes no word. -/
 def nonObserving (D : Derived) (k : Nat) (s : HStmt) : List Nat :=
   let d := D.op k
   match s.inst with
@@ -521,10 +524,9 @@ def nonObserving (D : Derived) (k : Nat) (s : HStmt) : List Nat :=
   | .base (.select _ _ _) => [1, 2]
   | .base (.mload _ _) => [0]
   | .base (.mstore _ _ _) => [0]
-  | .base (.memzero _ l) => if isZeroImm l then [] else [0]
-  | .mloadBytes _ l => if isZeroImm l then [] else [0]
-  | .base (.evm op args) => (op.addrPos.filter fun (_, li) =>
-      !((args[li]?.map isZeroImm).getD false)).map (·.1)
+  | .base (.memzero _ _) => [0]
+  | .mloadBytes _ _ => [0]
+  | .base (.evm op _) => op.addrPos.map (·.1)
   | .base (.call _ args) => List.range args.length
   | _ => []
 

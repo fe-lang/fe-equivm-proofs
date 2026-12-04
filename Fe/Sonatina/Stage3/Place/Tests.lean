@@ -1103,6 +1103,52 @@ def r9 : Record := rec1 0 [fr "main" [(1, .scratch 0)]]
 #guard rule (run (s9 "        v3.i1 = is_zero v2;\n") (m9 "        v0.i256 = is_zero 160.i256;\n")
   (rec1 160 [fr "main" [(1, .scratch 0)]])) == "accepted"
 
+-- A zero-length access reads no word (`range_zero`): a derived value at the address position of an
+-- access of length 0 is no observation, whatever it is (a pointer into the word-0 block, one off its
+-- end, an integer).  The corpus's shape: the encoder's `memzero (p + 4) 0`, a call's empty output at
+-- `evm_malloc 0`, an event with no data.
+#guard rule (run (s9 "        memzero v2 0.i256;\n")
+  (m9 "        v0.i256 = evm_calldata_size;\n        evm_calldata_copy 0.i256 v0 0.i256;\n") r9) == "accepted"
+#guard rule (run (s9 "        v3.i256 = add v2 4.i256;\n        memzero v3 0.i256;\n")
+  (m9 "        v0.i256 = add 0.i256 4.i256;\n        v1.i256 = evm_calldata_size;\n        evm_calldata_copy v0 v1 0.i256;\n") r9) == "accepted"
+#guard rule (run (s9 "        v3.i256 = add v2 1000.i256;\n        memzero v3 0.i256;\n")
+  (m9 "        v0.i256 = add 0.i256 1000.i256;\n        v1.i256 = evm_calldata_size;\n        evm_calldata_copy v0 v1 0.i256;\n") r9) == "accepted"
+#guard rule (run (s9 "        evm_log1 v2 0.i256 7.i256;\n")
+  (m9 "        evm_log1 0.i256 0.i256 7.i256;\n") r9) == "accepted"
+#guard rule (run (s9 "        v3.i256 = evm_call 1.i256 2.i256 0.i256 v2 0.i256 v2 0.i256;\n")
+  (m9 "        v0.i256 = evm_call 1.i256 2.i256 0.i256 0.i256 0.i256 0.i256 0.i256;\n") r9) == "accepted"
+#guard rule (run (s9 "        v3.i256 = evm_calldata_size;\n        evm_log1 v3 0.i256 7.i256;\n")
+  (m9 "        v0.i256 = evm_calldata_size;\n        evm_log1 v0 0.i256 7.i256;\n") r9) == "accepted"
+-- The same accesses at a length that is not an immediate zero, and an address that is observed
+-- elsewhere in the statement (as the topic, the call's value, or the length), stay rejected.
+#guard rule (run (s9 "        evm_log1 v2 0.i256 v2;\n")
+  (m9 "        evm_log1 0.i256 0.i256 0.i256;\n") r9) == "S8"
+#guard rule (run (s9 "        evm_log1 v2 32.i256 v2;\n")
+  (m9 "        evm_log1 0.i256 32.i256 0.i256;\n") r9) == "S8"
+#guard rule (run (s9 "        evm_log1 0.i256 v2 7.i256;\n")
+  (m9 "        evm_log1 0.i256 0.i256 7.i256;\n") r9) == "S8"
+#guard rule (run (s9 "        v3.i256 = evm_call 1.i256 2.i256 v2 v2 0.i256 v2 0.i256;\n")
+  (m9 "        v0.i256 = evm_call 1.i256 2.i256 0.i256 0.i256 0.i256 0.i256 0.i256;\n") r9) == "S8"
+#guard rule (run (s9 "        memzero v2 0.i256;\n        v3.i1 = is_zero v2;\n")
+  (m9 "        v0.i256 = evm_calldata_size;\n        evm_calldata_copy 0.i256 v0 0.i256;\n        v1.i256 = is_zero 0.i256;\n") r9) == "S8"
+
+-- The four shapes of the corpus's address-0 sections that S8 once refused, `-O1`: an empty call
+-- output at `evm_malloc 0` (`reentrancy_mutex`'s `B`, three sections), an event with no data, a
+-- delegate call with an empty output, and a zero-length `memzero` at a pointer into the word-0 block.
+place_fixture mutexBO1Rt "Fe/Sonatina/Stage3/Place/Tests/MutexB.O1.sidecar.json" "runtime"
+place_fixture eventZeroO1Rt "Fe/Sonatina/Stage3/Place/Tests/EventZeroProbe.O1.sidecar.json" "runtime"
+place_fixture forwardO1Rt "Fe/Sonatina/Stage3/Place/Tests/ForwardProxy.O1.sidecar.json" "runtime"
+place_fixture snapshotO1Rt "Fe/Sonatina/Stage3/Place/Tests/SnapshotProbe.O1.sidecar.json" "runtime"
+
+example : check mutexBO1Rt.src mutexBO1Rt.low mutexBO1Rt.efp mutexBO1Rt.rec = true := by
+  decide +kernel
+example : check eventZeroO1Rt.src eventZeroO1Rt.low eventZeroO1Rt.efp eventZeroO1Rt.rec = true := by
+  decide +kernel
+example : check forwardO1Rt.src forwardO1Rt.low forwardO1Rt.efp forwardO1Rt.rec = true := by
+  decide +kernel
+example : check snapshotO1Rt.src snapshotO1Rt.low snapshotO1Rt.efp snapshotO1Rt.rec = true := by
+  decide +kernel
+
 /-! ### Translation and typing -/
 
 -- An `i1` addition: H wraps at width 1, the machine at 256.
