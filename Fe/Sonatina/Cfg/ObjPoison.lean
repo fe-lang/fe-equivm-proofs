@@ -61,6 +61,17 @@ theorem word (h : StP st' st) : st'.word = st.word := by
 theorem uword (h : StP st' st) : st'.uword = st.uword := by
   funext v; simp [State.uword, h.word]
 
+theorem word_apply (h : StP st' st) (v : Val) : st'.word v = st.word v := by rw [h.word]
+
+theorem uword_apply (h : StP st' st) (v : Val) : st'.uword v = st.uword v := by rw [h.uword]
+
+theorem binVal (h : StP st' st) (op : BinOp) (x y : Val) : H.binVal st' op x y = H.binVal st op x y := by
+  simp [H.binVal, h.word_apply]
+
+theorem castVal (h : StP st' st) (op : CastOp) (x : Val) (ty : Ty) :
+    H.castVal st' op x ty = H.castVal st op x ty := by
+  simp [H.castVal, h.word_apply]
+
 theorem range (h : StP st' st) (a : Val) (len : Nat) : st'.range a len = st.range a len := by
   unfold State.range
   split
@@ -205,6 +216,45 @@ theorem write (h : StP st' st) (r : Range) {cs' cs : List MByte} (hcs : List.For
       · simp only [hbb, if_false] at hb ⊢
         subst hb
         exact ⟨_, rfl, hB⟩
+
+end StP
+
+/-- A copy of related cells is related. -/
+theorem forall₂_init_P : ∀ {l' l : List MByte}, List.Forall₂ MByteP l' l →
+    List.Forall₂ MByteP (l'.map MByte.init) (l.map MByte.init)
+  | _, _, .nil => .nil
+  | _, _, .cons hc hrest => .cons (by
+      rcases hc with rfl | rfl
+      · exact Or.inl rfl
+      · exact Or.inr rfl) (forall₂_init_P hrest)
+
+theorem forall₂_self_P : ∀ {l : List MByte}, (∀ c ∈ l, c.init = c) → List.Forall₂ MByteP l l
+  | [], _ => .nil
+  | c :: l, h => .cons (Or.inr (h c (List.mem_cons_self ..)).symm)
+    (forall₂_self_P fun d hd => h d (List.mem_cons_of_mem _ hd))
+
+namespace StP
+
+variable {st' st : State}
+
+theorem setWorld (h : StP st' st) (w : World) : StP { st' with world := w } { st with world := w } :=
+  ⟨rfl, h.heapReq, h.size, h.blocks, h.pf⟩
+
+/-- A write of plain bytes. -/
+theorem writeBytes (h : StP st' st) (r : Range) (bs : ByteArray) : StP (st'.writeBytes r bs) (st.writeBytes r bs) :=
+  h.write r (forall₂_map_P _ _ _ fun _ _ => Or.inr rfl) (map_byte_ne_poison _)
+
+/-- A write of the cells of a value. -/
+theorem write_cells (h : StP st' st) (r : Range) (v : Val) : StP (st'.write r v.cells) (st.write r v.cells) :=
+  h.write r (forall₂_self_P (Val.cells_init v)) (cells_ne_poison v)
+
+/-- A copy of cells: poison is copied as poison. -/
+theorem write_copy (h : StP st' st) (rd rs : Range) (len : Nat) :
+    StP (st'.write rd ((st'.cells rs len).map MByte.init)) (st.write rd ((st.cells rs len).map MByte.init)) := by
+  refine h.write rd (forall₂_init_P (h.cells rs len)) ?_
+  · intro c hc
+    obtain ⟨c0, hc0, rfl⟩ := List.mem_map.mp hc
+    exact fun he => h.pf.cells rs len c0 hc0 ((MByte.init_poison_iff c0).mp he)
 
 end StP
 
