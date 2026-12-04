@@ -110,9 +110,11 @@ Fe.Sonatina.Cfg.RangeH.edgeFacts_holds: [Classical.choice, Quot.sound, propext] 
 Fe.Sonatina.Cfg.RangeH.enterFacts_holds: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.RangeH.stepFacts_holds: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.Rel.eqSubV_fund: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.Rel.injPadSub_halt: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.RelValidTests.sec_refines: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.RenameDef.renameAll_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.RenameDef.renameFunc_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.StRelP.site: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.StRelW.freeze_before: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.StRelW.pair_unmapped: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.arrive: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -127,12 +129,15 @@ Fe.Sonatina.Cfg.funcSimAt_iff: [Classical.choice, Quot.sound, propext] + 0 nativ
 Fe.Sonatina.Cfg.funcSimConv_refl: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.fundEqH: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.fundInjLeSub: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.fundInjPadSub: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.fundInjSub: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.fundInjW: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.fundInjW2: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.hstep_ctxFree: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.hstep_relW_frame: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.hstep_rel_le: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.hstep_rel_pad: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.hterm_rel_pad: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.injW_call: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.injW_call_conv: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.injW_call_conv_before: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -192,7 +197,9 @@ Fe.Sonatina.H.runH_sound: [Classical.choice, Quot.sound, propext] + 0 native_dec
 Fe.Sonatina.H.runRuntime_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.stepInst_ext: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.stepInst_pure_agree: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.H.stepInst_trunc: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.stepInst_valid: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.H.stepTerm_trunc: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.write_append: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.zeroOf_write_eq_memzero: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Sidecar.embedsGlobals_of_placeCheck: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -442,6 +449,8 @@ Fe.Sonatina.Stage3.Place.S11a.secCheck_sound: [Classical.choice, Quot.sound, pro
 Fe.Sonatina.Stage3.Place.S11b.Kernel.deposit_objRefines: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.S11b.Kernel.deposit_refines: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.S11b.Kernel.direct_static_funcSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.S11b.Kernel.holder_funcSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.S11b.Kernel.holder_refines: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.S11b.checkFunc_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.S11b.checkUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.S11b.secCheckUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
