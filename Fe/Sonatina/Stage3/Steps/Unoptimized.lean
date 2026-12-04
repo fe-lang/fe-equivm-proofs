@@ -3,11 +3,11 @@ import Fe.Sonatina.Stage3.Steps.SelectRead
 import Fe.Sonatina.Stage3.Steps.Slice3f
 
 /-!
-# The module before the optimizer, `ir_unoptimized` (sidecar version 12)
+# The module before the optimizer, `ir_unoptimized` (sidecar version 13)
 
-A sidecar of version 12 has two texts of the module: `ir`, the module the section selection starts from (the optimizer's
+A sidecar of version 13 has two texts of the module: `ir`, the module the section selection starts from (the optimizer's
 output: `Select.moduleOf`, `slice3f_sound`), and `ir_unoptimized`, the module as the frontend wrote it, before the
-optimizer.  At `-O0` the compiler runs no optimizer, so the two texts are equal (285 of 285 sidecars of corpus v20):
+optimizer.  At `-O0` the compiler runs no optimizer, so the two texts are equal (285 of 285 sidecars of corpus v21):
 `S13.irIsUnoptimized text` decides it, by comparing the two fields.  When it holds the module read from `ir_unoptimized`
 (`Select.moduleOfUnoptimized`) is the module read from `ir` (`moduleOfUnoptimized_eq`: the reading depends on the text
 of the field only), so what `slice3f_sound` says of the bytes against the module of `ir` is a statement against the

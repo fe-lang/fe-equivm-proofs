@@ -186,7 +186,7 @@ def objOf (t3 : String) (os : String := others) : H.Object := ⟨secOf (t3 ++ os
 /-- The aggregate cleanup's steps: `agg` listed by its second pass, `aggregate_combine`, as a step of a kind with no checker
     (the pass's own kind has one, `AggAlias`), no function by the others. -/
 def aggOf (agg : List HFunc) : List Group.Step :=
-  (Group.empty Group.aggregatePasses).set 1 (.step ⟨[⟨"unchecked", ⟨agg, agg⟩⟩], ⟨[], []⟩, ⟨[], []⟩⟩)
+  (Group.empty Group.aggregatePasses).set 1 (.step ⟨[⟨"unchecked", ⟨agg, agg⟩, {}⟩], ⟨[], []⟩, ⟨[], []⟩⟩)
 
 /-- The record: `adce` (one round) lists `main` as `t0`, `cfg` as `t1`, `post` as `t2`, `aggregate_combine` the functions
     `agg`; the prune drops `d` (the functions in both sections). -/
@@ -337,25 +337,25 @@ another kind refuses it, with the kind as the reason, even if covered steps come
     | some (p, _, r) => unless p == pass && (r.splitOn reason).length > 1 do fail s!"{what}: `{p}`, `{r}`"
     | none => fail s!"{what}: no reason"
   -- `aggregate_scalarize` (the third pass): a dead statement removed (`AdceNorm`)
-  accepts "aggregate_scalarize: a dead statement" (at' 2 [⟨"aggregate_scalarize", l (withDead m1)⟩]) (objOf m1)
-  refuses "aggregate_scalarize: another function" (at' 2 [⟨"aggregate_scalarize", l m3⟩]) (objOf m1) "aggregate_scalarize"
+  accepts "aggregate_scalarize: a dead statement" (at' 2 [⟨"aggregate_scalarize", l (withDead m1), {}⟩]) (objOf m1)
+  refuses "aggregate_scalarize: another function" (at' 2 [⟨"aggregate_scalarize", l m3, {}⟩]) (objOf m1) "aggregate_scalarize"
     "aggregate_scalarize: main: "
   -- `cfg_cleanup` (the first pass): two blocks merged (`Merge`)
-  accepts "cfg_cleanup: two blocks merged" (at' 0 [⟨"cfg_cleanup", l m1⟩]) (objOf m2)
-  refuses "cfg_cleanup: another function" (at' 0 [⟨"cfg_cleanup", l m3⟩]) (objOf m2) "cfg_cleanup" "cfg_cleanup: main: "
+  accepts "cfg_cleanup: two blocks merged" (at' 0 [⟨"cfg_cleanup", l m1, {}⟩]) (objOf m2)
+  refuses "cfg_cleanup: another function" (at' 0 [⟨"cfg_cleanup", l m3, {}⟩]) (objOf m2) "cfg_cleanup" "cfg_cleanup: main: "
   -- `sccp` (the seventh pass): `adce` and `cfg_cleanup` are covered, `sccp_fold` only for the `gep` fold (`GepFold`), `sccp_prune` not
   let sccp := fun ss => at' 6 ss
-  accepts "sccp: a dead statement" (sccp [⟨"adce", l (withDead m1)⟩]) (objOf m1)
-  accepts "sccp: a dead statement, then the blocks merged" (sccp [⟨"adce", l (withDead m1)⟩, ⟨"cfg_cleanup", l m1⟩]) (objOf m2)
-  accepts "sccp: a step that lists no function" (sccp [⟨"sccp_fold", ⟨[], []⟩⟩, ⟨"adce", l (withDead m1)⟩]) (objOf m1)
-  accepts "sccp: a fold that changes nothing" (sccp [⟨"sccp_fold", l m1⟩]) (objOf m1)
-  refuses "sccp: a fold of another shape" (sccp [⟨"sccp_fold", l m3⟩]) (objOf m1) "sccp"
+  accepts "sccp: a dead statement" (sccp [⟨"adce", l (withDead m1), {}⟩]) (objOf m1)
+  accepts "sccp: a dead statement, then the blocks merged" (sccp [⟨"adce", l (withDead m1), {}⟩, ⟨"cfg_cleanup", l m1, {}⟩]) (objOf m2)
+  accepts "sccp: a step that lists no function" (sccp [⟨"sccp_fold", ⟨[], []⟩, {}⟩, ⟨"adce", l (withDead m1), {}⟩]) (objOf m1)
+  accepts "sccp: a fold that changes nothing" (sccp [⟨"sccp_fold", l m1, {}⟩]) (objOf m1)
+  refuses "sccp: a fold of another shape" (sccp [⟨"sccp_fold", l m3, {}⟩]) (objOf m1) "sccp"
     "sccp_fold: main: a change other than a `gep` with zero indices"
-  refuses "sccp: a fold before a covered step" (sccp [⟨"sccp_fold", l m3⟩, ⟨"adce", l (withDead m1)⟩]) (objOf m1) "sccp"
+  refuses "sccp: a fold before a covered step" (sccp [⟨"sccp_fold", l m3, {}⟩, ⟨"adce", l (withDead m1), {}⟩]) (objOf m1) "sccp"
     "sccp_fold: main: a change other than a `gep` with zero indices"
-  refuses "sccp: a prune" (sccp [⟨"sccp_prune", l m1⟩, ⟨"adce", l (withDead m1)⟩]) (objOf m1) "sccp"
+  refuses "sccp: a prune" (sccp [⟨"sccp_prune", l m1, {}⟩, ⟨"adce", l (withDead m1), {}⟩]) (objOf m1) "sccp"
     "sccp_prune: main: no checker for the step kind sccp_prune"
-  refuses "sccp: a covered step the checker refuses" (sccp [⟨"adce", l m3⟩]) (objOf m1) "sccp" "adce: main: "
+  refuses "sccp: a covered step the checker refuses" (sccp [⟨"adce", l m3, {}⟩]) (objOf m1) "sccp" "adce: main: "
   -- `cfg_cleanup` also substitutes trivial phis (`TrivPhi`, `s3/adcex`)
   let trivPre : String := "
 func private %main(v0.i256) -> i256 {
@@ -378,41 +378,41 @@ func private %main(v0.i256) -> i256 {
         return v2;
 }
 "
-  accepts "sccp: a trivial phi" (sccp [⟨"cfg_cleanup", l trivPre⟩]) (objOf trivPost)
-  accepts "cfg_cleanup: a trivial phi" (at' 0 [⟨"cfg_cleanup", l trivPre⟩]) (objOf trivPost)
-  refuses "sccp: a phi of another immediate" (sccp [⟨"cfg_cleanup", l (trivPre.replace "phi (0.i256 block0)" "phi (1.i256 block0)")⟩])
+  accepts "sccp: a trivial phi" (sccp [⟨"cfg_cleanup", l trivPre, {}⟩]) (objOf trivPost)
+  accepts "cfg_cleanup: a trivial phi" (at' 0 [⟨"cfg_cleanup", l trivPre, {}⟩]) (objOf trivPost)
+  refuses "sccp: a phi of another immediate" (sccp [⟨"cfg_cleanup", l (trivPre.replace "phi (0.i256 block0)" "phi (1.i256 block0)"), {}⟩])
     (objOf trivPost) "sccp" "cfg_cleanup: main: "
   -- the steps are checked one after the other, each given the object after it: a function the second lists, as the first leaves it
-  accepts "sccp: two steps of one function" (sccp [⟨"adce", l (withDead (withDead m1 "v8.i256 = add v0 9.i256;"))⟩,
-    ⟨"adce", l (withDead m1)⟩]) (objOf m1)
+  accepts "sccp: two steps of one function" (sccp [⟨"adce", l (withDead (withDead m1 "v8.i256 = add v0 9.i256;")), {}⟩,
+    ⟨"adce", l (withDead m1), {}⟩]) (objOf m1)
   -- a step of a kind with no checker refuses it, with the step's kind
-  refuses "aggregate_combine" (at' 1 [⟨"unchecked", l m1⟩]) (objOf m1) "aggregate_combine"
+  refuses "aggregate_combine" (at' 1 [⟨"unchecked", l m1, {}⟩]) (objOf m1) "aggregate_combine"
     "unchecked: main: no checker for the step kind unchecked"
   -- the raw cleanup's `dead_alloca_trees` (the nineteenth pass): `mem_adce` and `mem_cfg_cleanup` are covered, `dead_slots` is not
   let rawPcs := Group.rawPasses
   let atRaw (ss : List Group.Sub) : List Group.Step := (Group.empty rawPcs).set 18 (.step ⟨ss, ⟨[], []⟩, ⟨[], []⟩⟩)
-  unless Group.check rawPcs (atRaw [⟨"mem_adce", l (withDead m1)⟩, ⟨"mem_cfg_cleanup", l m1⟩]) (objOf m2) do
+  unless Group.check rawPcs (atRaw [⟨"mem_adce", l (withDead m1), {}⟩, ⟨"mem_cfg_cleanup", l m1, {}⟩]) (objOf m2) do
     fail "dead_alloca_trees: mem_adce and mem_cfg_cleanup"
-  match Group.why rawPcs (atRaw [⟨"mem_adce", l (withDead m1)⟩, ⟨"dead_slots", l m1⟩]) (objOf m1) with
+  match Group.why rawPcs (atRaw [⟨"mem_adce", l (withDead m1), {}⟩, ⟨"dead_slots", l m1, {}⟩]) (objOf m1) with
   | some (p, _, r) =>
     unless p == "dead_alloca_trees" && (r.splitOn "dead_slots: main: no checker for the step kind dead_slots").length > 1 do
       fail s!"dead_alloca_trees: dead_slots: `{p}`, `{r}`"
   | none => fail "dead_alloca_trees: dead_slots accepted"
   -- the last `load_store` of the raw cleanup (the twenty-second pass, place 65) removes dead `evm_malloc`s: `AdceNorm`
   let atLast (ss : List Group.Sub) : List Group.Step := (Group.empty rawPcs).set 21 (.step ⟨ss, ⟨[], []⟩, ⟨[], []⟩⟩)
-  unless Group.check rawPcs (atLast [⟨"load_store", l (withDead m1 "v8.*i256 = evm_malloc 32.i256;")⟩]) (objOf m1) &&
-      (Group.why rawPcs (atLast [⟨"load_store", l (withDead m1 "v8.*i256 = evm_malloc 32.i256;")⟩]) (objOf m1)).isNone do
+  unless Group.check rawPcs (atLast [⟨"load_store", l (withDead m1 "v8.*i256 = evm_malloc 32.i256;"), {}⟩]) (objOf m1) &&
+      (Group.why rawPcs (atLast [⟨"load_store", l (withDead m1 "v8.*i256 = evm_malloc 32.i256;"), {}⟩]) (objOf m1)).isNone do
     fail "load_store: a dead evm_malloc"
   -- not an `evm_malloc` of a variable size, nor a store: the step is refused by `AdceNorm`, not for lack of a checker
   for dead in ["v8.*i256 = evm_malloc v0;", "v8.i256 = evm_sload 0.i256;\n        mstore v0 v8 i256;"] do
-    match Group.why rawPcs (atLast [⟨"load_store", l (withDead m1 dead)⟩]) (objOf m1) with
+    match Group.why rawPcs (atLast [⟨"load_store", l (withDead m1 dead), {}⟩]) (objOf m1) with
     | some (p, _, r) =>
       unless p == "load_store" && (r.splitOn "load_store: main: ").length > 1 &&
           (r.splitOn "no checker for the step kind").length == 1 do
         fail s!"load_store: {dead}: `{p}`, `{r}`"
     | none => fail s!"load_store: {dead} accepted"
   -- the other `load_store` passes have no checker
-  match Group.why rawPcs ((Group.empty rawPcs).set 7 (.step ⟨[⟨"load_store", l m1⟩], ⟨[], []⟩, ⟨[], []⟩⟩)) (objOf m1) with
+  match Group.why rawPcs ((Group.empty rawPcs).set 7 (.step ⟨[⟨"load_store", l m1, {}⟩], ⟨[], []⟩, ⟨[], []⟩⟩)) (objOf m1) with
   | some (p, _, r) =>
     unless p == "load_store" && (r.splitOn "no checker for the step kind load_store").length > 1 do
       fail s!"load_store at place 51: `{p}`, `{r}`"
@@ -420,9 +420,9 @@ func private %main(v0.i256) -> i256 {
   -- the word terminals' pass (`reuse_terminal_word_buffers`, the twentieth) has `ReuseWord`'s checker: it accepts a function as it is,
   -- and refuses one that is not the pass's rewrite (`m3` is not `m1` with a pair replaced)
   let atReuse (ss : List Group.Sub) : List Group.Step := (Group.empty rawPcs).set 19 (.step ⟨ss, ⟨[], []⟩, ⟨[], []⟩⟩)
-  unless Group.check rawPcs (atReuse [⟨"reuse_terminal_word_buffers", l m1⟩]) (objOf m1) do
+  unless Group.check rawPcs (atReuse [⟨"reuse_terminal_word_buffers", l m1, {}⟩]) (objOf m1) do
     fail "reuse_terminal_word_buffers: a function as it is"
-  match Group.why rawPcs (atReuse [⟨"reuse_terminal_word_buffers", l m3⟩]) (objOf m1) with
+  match Group.why rawPcs (atReuse [⟨"reuse_terminal_word_buffers", l m3, {}⟩]) (objOf m1) with
   | some (p, _, r) =>
     unless p == "reuse_terminal_word_buffers" && (r.splitOn "main: ").length > 1 do
       fail s!"reuse_terminal_word_buffers: a changed function: `{p}`, `{r}`"

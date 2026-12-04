@@ -8,7 +8,7 @@ import Fe.Sonatina.Stage3.Steps.Mem
 /-!
 # The seventy-one passes of a record on a corpus
 
-`lake lean scripts/PassTable.lean -- --run scripts/PassTable.lean ROOT…`: for each sidecar (`*.sidecar.json`, version 12)
+`lake lean scripts/PassTable.lean -- --run scripts/PassTable.lean ROOT…`: for each sidecar (`*.sidecar.json`, version 13)
 under each `ROOT`, read the records (`S13.objectsOf`) and ask every checker of the chain of the object the bytes refine to
 the handover object, each on its own (`Early.Front.verdicts`, `Early.Head.verdicts`, `Early.verdicts`, `Group.verdicts`,
 the memory legalization's three steps, the four passes before the edge split, the edge split `S13.check`).  Prints, for each

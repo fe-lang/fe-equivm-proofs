@@ -223,15 +223,15 @@ def pass24 (steps : List Group.Sub) : List Group.Step :=
 
 def lists (fn : String) : Pre.Changed := ⟨[funcOf fn], [funcOf fn]⟩
 
-#guard Group.check Group.aggregatePasses (pass24 [⟨"known_bits_simplify", lists (pre1 "v2.i256 = or v1 0.i256;")⟩])
+#guard Group.check Group.aggregatePasses (pass24 [⟨"known_bits_simplify", lists (pre1 "v2.i256 = or v1 0.i256;"), {}⟩])
   (obj (secOf [post1]))
-#guard !Group.check Group.aggregatePasses (pass24 [⟨"known_bits_simplify", lists (pre1 "v2.i256 = and v1 255.i256;")⟩])
+#guard !Group.check Group.aggregatePasses (pass24 [⟨"known_bits_simplify", lists (pre1 "v2.i256 = and v1 255.i256;"), {}⟩])
   (obj (secOf [post1]))
-#guard (Group.why Group.aggregatePasses (pass24 [⟨"known_bits_simplify", lists (pre1 "v2.i256 = and v1 255.i256;")⟩])
+#guard (Group.why Group.aggregatePasses (pass24 [⟨"known_bits_simplify", lists (pre1 "v2.i256 = and v1 255.i256;"), {}⟩])
   (obj (secOf [post1]))).any fun (p, _, r) => p == "known_bits_simplify" && has r "known_bits_simplify: main: "
-#guard !Group.check Group.aggregatePasses (pass24 [⟨"sccp_fold", lists (pre1 "v2.i256 = or v1 0.i256;")⟩])
+#guard !Group.check Group.aggregatePasses (pass24 [⟨"sccp_fold", lists (pre1 "v2.i256 = or v1 0.i256;"), {}⟩])
   (obj (secOf [post1]))
-#guard Group.check Group.aggregatePasses (pass24 [⟨"sccp_fold", ⟨[], []⟩⟩]) (obj (secOf [post1]))
+#guard Group.check Group.aggregatePasses (pass24 [⟨"sccp_fold", ⟨[], []⟩, {}⟩]) (obj (secOf [post1]))
 
 /-! ## The kernel -/
 

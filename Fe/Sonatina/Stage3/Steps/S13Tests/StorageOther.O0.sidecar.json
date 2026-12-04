@@ -1,5 +1,5 @@
 {
-  "version": 12,
+  "version": 13,
   "object": "Other",
   "ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\nfunc inline(always) private %contract_init_abi_Other() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        return;\n}\n\nfunc private %contract_init_root_Other() {\n    block0:\n        jump block1;\n\n    block1:\n        call %contract_init_abi_Other;\n        v1.i256 = sym_addr &Other_runtime;\n        v2.i256 = sym_size &Other_runtime;\n        evm_return_code v1 v2;\n}\n\nfunc private %contract_runtime_root_Other() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        v7.i32 = trunc v6 i32;\n        br_table v7 block3;\n\n    block3:\n        evm_revert 0.i256 0.i256;\n}\n\n\nobject @Other {\n    section init {\n        entry %contract_init_root_Other;\n        embed .runtime as &Other_runtime;\n    }\n    section runtime {\n        entry %contract_runtime_root_Other;\n    }\n}\n",
   "ir_unoptimized": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\nfunc inline(always) private %contract_init_abi_Other() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        return;\n}\n\nfunc private %contract_init_root_Other() {\n    block0:\n        jump block1;\n\n    block1:\n        call %contract_init_abi_Other;\n        v1.i256 = sym_addr &Other_runtime;\n        v2.i256 = sym_size &Other_runtime;\n        evm_return_code v1 v2;\n}\n\nfunc private %contract_runtime_root_Other() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        v7.i32 = trunc v6 i32;\n        br_table v7 block3;\n\n    block3:\n        evm_revert 0.i256 0.i256;\n}\n\n\nobject @Other {\n    section init {\n        entry %contract_init_root_Other;\n        embed .runtime as &Other_runtime;\n    }\n    section runtime {\n        entry %contract_runtime_root_Other;\n    }\n}\n",
@@ -432,7 +432,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -461,7 +464,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     }
                   ]
@@ -1216,7 +1222,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     }
                   ]
@@ -1253,7 +1262,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     }
                   ]
@@ -1296,7 +1308,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     }
                   ]

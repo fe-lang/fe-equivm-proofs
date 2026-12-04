@@ -258,7 +258,7 @@ def after : H.Object := ⟨secOf [mainBefore], secOf [mainAfter, f, cloneA]⟩
 def pass0 (steps : List Group.Sub) (added : Clone.Added) (dropped : Prune.Dropped := ⟨[], []⟩) : List Group.Step :=
   (Group.empty Group.constrefPasses).set 0 (.step ⟨steps, dropped, added⟩)
 
-def lists : Group.Sub := ⟨"constref_specialize", ⟨[], [fnOf mainBefore]⟩⟩
+def lists : Group.Sub := ⟨"constref_specialize", ⟨[], [fnOf mainBefore]⟩, {}⟩
 
 #guard Group.check Group.constrefPasses (pass0 [lists] ⟨[], [cl]⟩) after
 #guard (Group.why Group.constrefPasses (pass0 [lists] ⟨[], [cl]⟩) after).isNone
@@ -271,8 +271,8 @@ def lists : Group.Sub := ⟨"constref_specialize", ⟨[], [fnOf mainBefore]⟩�
 -- the pass that adds nothing, a step that lists no function
 #guard Group.check Group.constrefPasses (Group.empty Group.constrefPasses) after
 -- refused: a step of another kind, two steps, a function dropped, an unread step, a clone the object lacks
-#guard !Group.check Group.constrefPasses (pass0 [⟨"sccp_fold", lists.changed⟩] ⟨[], [cl]⟩) after
-#guard (Group.why Group.constrefPasses (pass0 [⟨"sccp_fold", lists.changed⟩] ⟨[], [cl]⟩) after).any
+#guard !Group.check Group.constrefPasses (pass0 [⟨"sccp_fold", lists.changed, {}⟩] ⟨[], [cl]⟩) after
+#guard (Group.why Group.constrefPasses (pass0 [⟨"sccp_fold", lists.changed, {}⟩] ⟨[], [cl]⟩) after).any
   fun (p, sec, r) => p == "constref_specialize" && sec == "runtime" && has r "no checker for the step kind sccp_fold"
 #guard !Group.check Group.constrefPasses (pass0 [lists, lists] ⟨[], [cl]⟩) after
 #guard (Group.why Group.constrefPasses (pass0 [lists, lists] ⟨[], [cl]⟩) after).any fun (_, _, r) => has r "more than one step"

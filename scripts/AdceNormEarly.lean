@@ -4,7 +4,7 @@ import Fe.Sonatina.Stage3.Steps.AdceNorm
 /-!
 # The kernel's cost of pass 12 in the frame (`s3/adce3`)
 
-`lake lean scripts/AdceNormEarly.lean`: the check of the rounds of `evm_legalize_adce` on FeERC20's record (corpus v20, `-O0`),
+`lake lean scripts/AdceNormEarly.lean`: the check of the rounds of `evm_legalize_adce` on FeERC20's record (corpus v21, `-O0`),
 as `Early.check` runs it: `Early.checkAdce` (the pair check the frame used: `AdceH`, or `AdceVia` where the block list
 changed) and `AdceNorm.checkUpdate`, each given the object after the pass (`h₁`) and the functions the pass lists, with
 the section lookups by name.  `set_option profiler true` prints the time of each.

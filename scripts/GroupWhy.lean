@@ -8,7 +8,7 @@ import Fe.Sonatina.Stage3.Steps.Mem
 /-!
 # Why the passes of the three groups refuse a record
 
-`lake lean scripts/GroupWhy.lean -- --run scripts/GroupWhy.lean SIDECAR…`: for each sidecar (version 12), tab separated:
+`lake lean scripts/GroupWhy.lean -- --run scripts/GroupWhy.lean SIDECAR…`: for each sidecar (version 13), tab separated:
 
 - `pass`, sidecar, place, pass, section, reason: every pass of the constref group, the aggregate cleanup and the raw memory
   cleanup that its checkers refuse, each on its own (not only the first one a record is refused at, as `scripts/PassTable.lean`'s
