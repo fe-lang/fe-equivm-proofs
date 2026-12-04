@@ -30,14 +30,31 @@ open Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Steps
 def RangeAt (g : Ghost) (st : H.State) (r : H.Range) (ma len : Nat) : Prop :=
   (r = .empty ∧ len = 0) ∨ ∃ b o, r = .at b o ∧ g.live b ∧ o + len ≤ st.bsize b ∧ ma = g.j b + o
 
+/-- A zero-length access resolves to the empty range for every operand: a pointer into any block,
+    a pointer out of bounds or dangling, an integer or an aggregate. -/
+theorem range_zero (st : H.State) (v : H.Val) : st.range v 0 = some .empty := by
+  simp [State.range]
+
+/-- The empty range is related to every machine address at length 0, so a zero-length access reads
+    no word: the machine reads no byte there (`readWithPadding_zero`) and writes none
+    (`mem_write_zero`). -/
+theorem rangeAt_zero (g : Ghost) (st : H.State) (ma : Nat) : RangeAt g st .empty ma 0 :=
+  Or.inl ⟨rfl, rfl⟩
+
+/-- A write of length 0 changes no byte of memory. -/
+theorem mem_write_zero (src : ByteArray) (sa : Nat) (m : ByteArray) (da i : Nat) :
+    mem (src.write sa m da 0) i = mem m i := by
+  rw [mem_write, if_neg (by omega)]
+
 theorem rangeAt_of {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : Inv S hst w g)
     {dx : Bool} {v : H.Val} {ma len : Nat} {R : NatMap Range} {fpf : List Range} {os : List Nat}
     {r : H.Range} (hv : VRel g S.z dx v ma) (ho : OrigOk g hst R fpf os v)
     (hr : hst.range v len = some r) : RangeAt g hst r ma len := by
   by_cases hl : len = 0
   · subst hl
-    simp only [State.range, if_true, Option.some.injEq] at hr
-    exact Or.inl ⟨hr.symm, rfl⟩
+    rw [range_zero, Option.some.injEq] at hr
+    subst hr
+    exact rangeAt_zero g hst ma
   · obtain ⟨b, o, rfl, rfl, hob, -⟩ := range_ptr hr hl
     have hlive := live_of_orig hI ho
     exact Or.inr ⟨b, o, rfl, hlive, hob, addr_of_vrel hI hv hlive hob⟩
