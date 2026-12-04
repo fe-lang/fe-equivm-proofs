@@ -282,6 +282,19 @@ def sizeAtEveryFuel (structs structs' : List (String × List Ty)) (E L : String)
     | none => true
     | some a => H.sizeOf structs' f (.struct L) == some a
 
+/-- The index paths from the lowered struct of the fields of one variant that have words. -/
+def fieldPaths (structs : List (String × List Ty)) (le : LoweredEnum) (fs : List (Nat × Ty)) :
+    Option (List (List Nat)) :=
+  (fs.filter fun f => wordsOf structs f.2 != some 0).mapM fun (w, t) => (le.path structs w t).map (·.map (·.1))
+
+/-- The fields of each variant that have words go to nodes none of which is, or is below, another's: the paths of two
+    fields are not prefixes of each other (distinct fields have distinct words, so a node holds the words of one). -/
+def fieldPathsOk (structs : List (String × List Ty)) (le : LoweredEnum) : Bool :=
+  le.fields.all fun fs =>
+    match fieldPaths structs le fs with
+    | none => false
+    | some ps => decide (ps.Pairwise fun p q => ¬ p <+: q ∧ ¬ q <+: p)
+
 /-- The layout of the lowered enum `E`, whose lowered struct is `L`, in the table `structs'` after the pass. -/
 def leOf (structs structs' : List (String × List Ty)) (em : EnumMap) (p : String × String) :
     Except String LoweredEnum :=
@@ -308,7 +321,10 @@ def leOf (structs structs' : List (String × List Ty)) (em : EnumMap) (p : Strin
             if a != b then .error s!"the struct {p.2} is not the size of {p.1}"
             else match (vs.map (·.map (lowerTyE em))).mapM (fieldWords structs') with
               | none => .error s!"the enum {p.1} has no field words"
-              | some fields => .ok ⟨p.1, p.2, tagBits vs.length, parts, fields⟩
+              | some fields =>
+                if !fieldPathsOk structs' ⟨p.1, p.2, tagBits vs.length, parts, fields⟩ then
+                  .error s!"the enum {p.1} has two fields whose payload paths overlap"
+                else .ok ⟨p.1, p.2, tagBits vs.length, parts, fields⟩
           | _, _ => .error s!"the struct {p.2} is not the size of {p.1}"
 
 /-- Why the table after the pass is not the table before it with its enums lowered: the map from enums to their

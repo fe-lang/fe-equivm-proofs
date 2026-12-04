@@ -2158,4 +2158,17 @@ def foldS₂ : HStmt := ⟨[], .objStoreV (.enum "E") (.var 0) (.var 2)⟩
   | .error e => e == "a folded store of an enum the pass leaves unlowered, or that is no value type"
   | .ok _ => false
 
+/-! ### X12: two fields of a variant at nodes where one is above the other are refused
+
+`fieldPathsOk` (`leOf` checks it): the fields' words are distinct, so a node holds the words of one field. A layout whose
+first field is a struct and whose second is the struct's second word has the second's path below the first's. -/
+
+def structsP : List (String × List Ty) := [("L", [.int 1, .struct "P"]), ("P", [.int 256, .int 256])]
+
+def leP (fields : List (List (Nat × Ty))) : LoweredEnum := ⟨"E", "L", 1, [(0, .struct "P")], fields⟩
+
+#guard !fieldPathsOk structsP (leP [[(0, .struct "P"), (1, .int 256)]])
+#guard fieldPathsOk structsP (leP [[(0, .int 256), (1, .int 256)]])
+#guard fieldPathsOk structsP (leP [[(0, .struct "P")], [(0, .int 256)]])
+
 end Fe.Sonatina.Stage3.Place.ObjLower.Tests
