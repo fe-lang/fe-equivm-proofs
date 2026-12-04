@@ -759,11 +759,12 @@ theorem hid_seed {c : H.Ctx} {I : ExecutionEnv} (hP : hPre g = true) (hW : Wf g 
   obtain ⟨fs, hfs1, hfs2⟩ := hsp sd hsd hdom
   have hvals := make_vals hfs2 hst
   subst hvals
-  obtain ⟨hframe, -⟩ := DefinedH.bindVals_get hbv
-  refine ⟨.agg fs, by rw [hframe _ (phi_not_dst hP hb hs hPA)]; exact hfs1, ?_⟩
-  have := AliasGen.bind_nth hbv (AliasGen.stmt_dsts_nodup hP hb hs) (j := 0) (d := (sd.p', ty)) (v := .agg fs) (by simp)
-    (by simp)
-  simpa [H.evalOp] using this
+  refine AliasGen.completes_tgt hP hb hs hbv hp' (phi_not_dst hP hb hs hPA) fun j hj => ?_
+  obtain rfl : j = 0 := by
+    cases j with
+    | zero => rfl
+    | succ j => simp at hj
+  exact ⟨.agg fs, rfl, hfs1⟩
 
 /-- What a statement that gives values completes: the seed its make defines, the extracts it defines. -/
 theorem completes_mix {c : H.Ctx} {I : ExecutionEnv} (hP : hPre g = true) (hW : Wf g L S) {b k : Nat} {blk : HBlock}
