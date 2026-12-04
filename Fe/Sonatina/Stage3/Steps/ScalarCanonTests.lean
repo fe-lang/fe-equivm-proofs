@@ -24,6 +24,16 @@ namespace Fe.Sonatina.Stage3.Place.ScalarCanon.Tests
 
 open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.AdceH.Tests
 
+/-- The text reads as a module with a function.  (`readMod` and `H.Tests.obj` give the default, empty function when a text does not
+    parse, which would make a refusal or an equality of outcomes hold for nothing: every helper below asks for this first.) -/
+def reads (types : List String) (text : String) : Bool :=
+  match H.Parse.parseModule (hdr types ++ text) with
+  | .ok m => !m.funcs.isEmpty
+  | .error _ => false
+
+#guard !reads [] "func nonsense"
+#guard !reads [] "func private %main(v0.i256) -> i256 {\n    block0:\n        v1.i256 = add v0 99999999999999999999999999999999999999999999999999999999999999999999999999999999.i256;\n        return v1;\n}\n"
+
 def why (pre post : String) : Option String :=
   let (s, g, f) := readMod [] pre
   whyFunc s g f (readFn [] post).2
@@ -34,12 +44,13 @@ def agree (pre post : String) : Bool :=
 
 def accepts (pre post : String) : Bool :=
   let (s, g, f) := readMod [] pre
-  (checkFunc s g f (readFn [] post).2 && agree pre post) ||
+  (reads [] pre && reads [] post && checkFunc s g f (readFn [] post).2 && agree pre post) ||
     dbgTrace s!"rejected: {repr (why pre post)}" fun _ => false
 
 def refuses (pre post : String) : Bool :=
   let (s, g, f) := readMod [] pre
-  (!checkFunc s g f (readFn [] post).2 && agree pre post) || dbgTrace "accepted" fun _ => false
+  (reads [] pre && reads [] post && !checkFunc s g f (readFn [] post).2 && agree pre post) ||
+    dbgTrace "accepted, or a text does not parse" fun _ => false
 
 /-! ## `and (shr k x) 255` -/
 
@@ -164,10 +175,12 @@ def outcomes (xdef : String) (pair single : String) : List String :=
   [runs H.Tests.apart (xdef ++ pair ++ retw "v2"), runs H.Tests.apart (xdef ++ single ++ retw "v2"),
     runs H.Tests.same (xdef ++ pair ++ retw "v2"), runs H.Tests.same (xdef ++ single ++ retw "v2")]
 
-/-- The two programs have the same outcome under both oracles. -/
+/-- The two programs have the same outcome under both oracles, and run: a program that does not parse has the outcome
+    `stuck no function main` (`H.Tests.obj` reads it as the empty module), which is a failure here and never equal to anything. -/
 def agrees (xdef : String) (pair single : String) : Bool :=
   match outcomes xdef pair single with
-  | [o1, o2, o3, o4] => norm o1 == norm o2 && norm o3 == norm o4
+  | [o1, o2, o3, o4] =>
+    !([o1, o2, o3, o4].any fun o => o.startsWith "stuck no function") && norm o1 == norm o2 && norm o3 == norm o4
   | _ => false
 
 def same (xdef : String) (pair single : String) : Bool :=
@@ -329,5 +342,10 @@ def shrOne (c : Nat) : String := s!"        v2.i256 = shr {c}.i256 v0;\n"
 #guard states.all fun x => same (word x) (sarPair 200 100) (sarOne 300)
 #guard states.all fun x => same (word x) (sarPair 200 100) (sarOne 255)
 #guard (runs H.Tests.apart (word (2 ^ 255) ++ sarPair 192 63 ++ retw "v2")) == s!"return {List.replicate 32 255}"
+
+-- a program that does not parse is a failure of the comparison of two runs (`reads` does the same for the text of a pair)
+#guard !agrees "        v0.i256 = add 0.i256 99999999999999999999999999999999999999999999999999999999999999999999999999999999.i256;\n"
+  (bytePair 8) (byteOne 8)
+#guard !agrees "        v0.i256 = nonsense;\n" (bytePair 8) (byteOne 8)
 
 end Fe.Sonatina.Stage3.Place.ScalarCanon.Tests

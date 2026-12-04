@@ -25,6 +25,15 @@ open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.AdceH.Tests
 
 def types : List String := ["type @p = {i256, i256};", "type @q = {@p, i256};", "type @z = {@p, i256};"]
 
+/-- The text reads as a module with a function (`readMod` gives the default, empty function when it does not parse, which would make
+    a refusal hold for nothing). -/
+def reads (text : String) : Bool :=
+  match H.Parse.parseModule (hdr types ++ text) with
+  | .ok m => !m.funcs.isEmpty
+  | .error _ => false
+
+#guard !reads "func nonsense"
+
 def why (pre post : String) : Option String :=
   let (s, g, f) := readMod types pre
   whyFunc s g f (readFn types post).2
@@ -35,13 +44,13 @@ def agree (pre post : String) : Bool :=
 
 def accepts (pre post : String) : Bool :=
   let (s, g, f) := readMod types pre
-  (checkFunc s g f (readFn types post).2 && agree pre post) ||
+  (reads pre && reads post && checkFunc s g f (readFn types post).2 && agree pre post) ||
     dbgTrace s!"rejected: {repr (why pre post)}" fun _ => false
 
 def rejects (r : String) (pre post : String) : Bool :=
   let (s, g, f) := readMod types pre
   let w := why pre post
-  (!checkFunc s g f (readFn types post).2 && agree pre post && w.any (has · r)) ||
+  (reads pre && reads post && !checkFunc s g f (readFn types post).2 && agree pre post && w.any (has · r)) ||
     dbgTrace s!"expected {repr r}, got {repr w}" fun _ => false
 
 /-! ## One extract -/
