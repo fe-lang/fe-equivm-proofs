@@ -5,7 +5,7 @@ import Fe.Sonatina.Cfg.Rename
 # Statements computed from immediates, and the substitution of operands
 
 A statement whose operands are immediates computes a constant: `foldOf` reads it off the statement, with H's own evaluation
-(`stepInst_fold`, `hstep_fold`).  A checker that replaces the uses of such a value by the constant (`KbAlias`, for
+(`stepInst_fold`, `hstep_fold`): a binary operation, a comparison, `is_zero`, and a `zext`, `sext`, `trunc` or `bitcast` of an immediate.  A checker that replaces the uses of such a value by the constant (`KbAlias`, for
 `known_bits_simplify`) substitutes the operands of a function through a list `L` of aliases `v ↦ t`, `t` a value or an
 immediate (`aliasOp`, `mapFunc`): an operand reads the same through the aliases where each aliased value holds its alias's value
 (`evalOp_aliasOp`).
@@ -25,13 +25,37 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
     It does not fold the generic divisions (`udiv`, `sdiv`, `umod`, `smod`: `binVal` is `none` for them, so the statement is
     stuck) nor operands of different widths (stuck too): for them it is `none`, so a checker that needs the fold refuses.  The
     division by zero of the EVM's divisions (`evm_udiv`, `evm_sdiv`, `evm_umod`, `evm_smod`) is defined in H (zero), so it folds
-    to what `BinOp.eval` gives. -/
+    to what `BinOp.eval` gives.
+
+    `is_zero` of an immediate is the `i1` `1` for zero, else `0` (`H.stepInst`).  A cast of an immediate integer to an integer type
+    of H (`Ty.value`) by `zext`, `sext`, `trunc` or `bitcast` is `CastOp.eval` of the word at the target's width (`H.castVal`: the
+    arm that is neither a pointer's nor an aggregate's); `intToPtr` or `bitcast` of an immediate to a pointer type is the
+    256-bit integer of its value.  The other casts of an immediate (`ptrToInt`, `intToPtr` to an integer type) are not folded. -/
+def intCast : CastOp → Bool
+  | .zext | .sext | .trunc | .bitcast => true
+  | _ => false
+
+def ptrCast : CastOp → Bool
+  | .intToPtr | .bitcast => true
+  | _ => false
+
+theorem intCast_cases {op : CastOp} (h : intCast op = true) : op = .zext ∨ op = .sext ∨ op = .trunc ∨ op = .bitcast := by
+  cases op <;> simp [intCast] at h ⊢
+
+theorem ptrCast_cases {op : CastOp} (h : ptrCast op = true) : op = .intToPtr ∨ op = .bitcast := by
+  cases op <;> simp [ptrCast] at h ⊢
+
 def foldOf (s : HStmt) : Option (Nat × Nat × Nat) :=
   match s.dsts, s.inst with
   | [(v, _)], .base (.bin op (.imm w a) (.imm w' b)) =>
     if w == w' && !op.generic then some (v, w, op.eval w a b) else none
   | [(v, _)], .base (.cmp op (.imm w a) (.imm w' b)) =>
     if w == w' then some (v, 1, if op.eval w a b then 1 else 0) else none
+  | [(v, _)], .base (.isZero (.imm _ a)) => some (v, 1, if a == 0 then 1 else 0)
+  | [(v, _)], .base (.cast op (.imm w a) (.int tb)) =>
+    if Ty.value (.int tb) && intCast op then some (v, tb, op.eval w a tb)
+    else none
+  | [(v, _)], .base (.cast op (.imm _ a) (.ptr _)) => if ptrCast op then some (v, 256, a) else none
   | _, _ => none
 
 /-- A fold defines exactly its one value. -/
@@ -50,18 +74,47 @@ theorem foldOf_dsts {s : HStmt} {v w n : Nat} (h : foldOf s = some (v, w, n)) : 
       obtain ⟨rfl, -, -⟩ := h
       exact ⟨_, rfl⟩
     · cases h
+  · simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, -, -⟩ := h
+    exact ⟨_, rfl⟩
+  · split at h
+    · simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, -, -⟩ := h
+      exact ⟨_, rfl⟩
+    · cases h
+  · split at h
+    · simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, -, -⟩ := h
+      exact ⟨_, rfl⟩
+    · cases h
   · cases h
 
-/-- Only a binary operation or a comparison is a fold (stated here so that no other module unfolds `foldOf`). -/
+/-- Only a binary operation, a comparison, `is_zero` or a cast is a fold (stated here so that no other module unfolds `foldOf`). -/
 theorem foldOf_eq_none {s : HStmt} (h1 : ∀ op a b, s.inst ≠ .base (.bin op a b))
-    (h2 : ∀ op a b, s.inst ≠ .base (.cmp op a b)) : foldOf s = none := by
+    (h2 : ∀ op a b, s.inst ≠ .base (.cmp op a b)) (h3 : ∀ a, s.inst ≠ .base (.isZero a))
+    (h4 : ∀ op a ty, s.inst ≠ .base (.cast op a ty)) : foldOf s = none := by
   rcases s with ⟨ds, i⟩
   unfold foldOf
-  simp only at h1 h2 ⊢
+  simp only at h1 h2 h3 h4 ⊢
   split
   · exact absurd rfl (h1 _ _ _)
   · exact absurd rfl (h2 _ _ _)
+  · exact absurd rfl (h3 _)
+  · exact absurd rfl (h4 _ _ _)
+  · exact absurd rfl (h4 _ _ _)
   · rfl
+
+/-- `castVal` of an immediate integer to an integer type of H by `zext`, `sext`, `trunc` or `bitcast`: the word, wrapped to the
+    target.  (Proved here with `H.castVal` unfolded, as `AdceHOps.castVal_fits` does.) -/
+theorem castVal_intImm {st : H.State} {op : CastOp} {w a tb : Nat} (hv : Ty.value (.int tb) = true)
+    (hop : op = .zext ∨ op = .sext ∨ op = .trunc ∨ op = .bitcast) :
+    H.castVal st op (.int w a) (.int tb) = some (.int tb (op.eval w a tb)) := by
+  rcases hop with rfl | rfl | rfl | rfl <;> simp [H.castVal, hv, State.word, Val.word, Val.bits, Ty.bits]
+
+/-- `castVal` of an immediate integer to a pointer type by `intToPtr` or `bitcast`: the integer of 256 bits of its value. -/
+theorem castVal_intPtr {st : H.State} {op : CastOp} {w a : Nat} {T : Ty} (hop : op = .intToPtr ∨ op = .bitcast) :
+    H.castVal st op (.int w a) (.ptr T) = some (.int 256 a) := by
+  rcases hop with rfl | rfl <;> simp [H.castVal, Ty.value]
 
 /-- A fold that runs gives its constant, and keeps the state. -/
 theorem stepInst_fold {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.State} {s : HStmt} {v w n : Nat}
@@ -109,6 +162,45 @@ theorem stepInst_fold {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.State} {
       injection h with h1 h2
       exact ⟨h1.symm, h2.symm⟩
     · cases hf
+  · rename_i w₁ a
+    simp only [Option.some.injEq, Prod.mk.injEq] at hf
+    obtain ⟨rfl, rfl, rfl⟩ := hf
+    have hs : H.stepInst c I e st (.base (.isZero (.imm w₁ a))) = .ok [.int 1 (if a == 0 then 1 else 0)] st := rfl
+    rw [hs] at h
+    injection h with h1 h2
+    exact ⟨h1.symm, h2.symm⟩
+  · rename_i op w₁ a tb
+    split at hf
+    · rename_i hc
+      simp only [Bool.and_eq_true] at hc
+      obtain ⟨hv, hop⟩ := hc
+      simp only [Option.some.injEq, Prod.mk.injEq] at hf
+      obtain ⟨rfl, rfl, rfl⟩ := hf
+      have hc' := castVal_intImm (st := st) (w := w₁) (a := a) hv (intCast_cases hop)
+      have hs : H.stepInst c I e st (.base (.cast op (.imm w₁ a) (.int tb))) = .ok [.int tb (op.eval w₁ a tb)] st := by
+        show (match H.castVal st op (.int w₁ a) (.int tb) with
+          | some v => IRes.ok [v] st
+          | none => .stuck "ill-typed operands") = _
+        rw [hc']
+      rw [hs] at h
+      injection h with h1 h2
+      exact ⟨h1.symm, h2.symm⟩
+    · cases hf
+  · rename_i op w₁ a T
+    split at hf
+    · rename_i hc
+      simp only [Option.some.injEq, Prod.mk.injEq] at hf
+      obtain ⟨rfl, rfl, rfl⟩ := hf
+      have hc' := castVal_intPtr (st := st) (w := w₁) (a := a) (T := T) (ptrCast_cases hc)
+      have hs : H.stepInst c I e st (.base (.cast op (.imm w₁ a) (.ptr T))) = .ok [.int 256 a] st := by
+        show (match H.castVal st op (.int w₁ a) (.ptr T) with
+          | some v => IRes.ok [v] st
+          | none => .stuck "ill-typed operands") = _
+        rw [hc']
+      rw [hs] at h
+      injection h with h1 h2
+      exact ⟨h1.symm, h2.symm⟩
+    · cases hf
   · cases hf
 
 /-- A fold that gives values gives its constant, and keeps the state. -/
@@ -118,13 +210,16 @@ theorem hstep_fold {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} 
   cases h with
   | ok hi => exact stepInst_fold hf hi
   | alloca hs _ _ _ =>
-    rw [foldOf_eq_none (fun _ _ _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)] at hf
+    rw [foldOf_eq_none (fun _ _ _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)
+      (fun _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)] at hf
     cases hf
   | objAlloc hs _ _ _ =>
-    rw [foldOf_eq_none (fun _ _ _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)] at hf
+    rw [foldOf_eq_none (fun _ _ _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)
+      (fun _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)] at hf
     cases hf
   | malloc hs _ _ _ _ _ =>
-    rw [foldOf_eq_none (fun _ _ _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)] at hf
+    rw [foldOf_eq_none (fun _ _ _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)
+      (fun _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)] at hf
     cases hf
 
 /-! ## The substitution -/
