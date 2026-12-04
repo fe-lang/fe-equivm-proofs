@@ -16,15 +16,21 @@ each `ROOT`, every function step of a `range_branch_simplify` step, with the pai
 `BranchPrune.checkFuncR structs globals record f f'` twice: with the compiler's claims of the function read from the step's `facts`
 (`RangeRecord.recordsOf`, exactly as `Group.rangePruneAs` passes them) and with no claims (`[]`).  Prints
 
-    fs, path, place, step kind, section, function, accepted with the record, accepted with [], number of recorded blocks, reason
+    fs, path, place, step kind, section, function, accepted with the record, accepted with [], number of recorded blocks, reason, reason with []
     br, path, place, step kind, section, function, block, verdict with the record, verdict with []
 
-(one `br` line per branch the pass made a jump: `decided`, or why not: `overlap`, `elsewhere`, `nocond` with the operands of the condition that
+(one `br` line per branch the pass made a jump: `decided` (by the claims at the exit of the branch's block), `decided-at-def` (by the claims before the statement that defines the condition, in another block: how `checkFuncR` decides it), or why not: `overlap`, `elsewhere`, `nocond` with the operands of the condition that
 have no claim) and, per `ROOT`, the totals: function steps accepted, branches decided and sidecars whose every step is accepted, with the record
 and with `[]`, and the steps only one of the two accepts.  A record that costs branches (a recorded claim that `prune` drops must not hide a
 derived one) is a defect of `RangeH.candidate`/`deriveHint`, not of the compiler. -/
 
 open Lean Fe.Sonatina Fe.Sonatina.Stage3.Place Fe.Sonatina.Stage3.Place.S13 Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.RangeH
+
+/-- The decision of the claims before the first statement of `f` that defines `cv` (`decidedBy`), whichever block it is in: where `checkFuncR`
+    decides a condition (`wfRB`).  `none`: no statement defines `cv`. -/
+def decidedAtDef (R : Hint) (f : HFunc) (cv : Nat) : Option (Option Bool) :=
+  f.blocks.findSome? fun b => b.body.zipIdx.findSome? fun (s, i) =>
+    if s.dsts.any (·.1 == cv) then some (decidedBy (factsTake R b i) s cv) else none
 
 def verdict (record : Hint) (R : Hint) (f : HFunc) (blk : HBlock) (c : Operand) (wantTrue : Bool) : String :=
   match c with
@@ -37,20 +43,23 @@ def verdict (record : Hint) (R : Hint) (f : HFunc) (blk : HBlock) (c : Operand) 
       | some b => if b == wantTrue then "decided" else "WRONG"
       | none => "overlap"
     | none =>
-      match blk.body.zipIdx.find? (fun (s, _) => s.dsts.any (·.1 == cv)) with
-      | none => "elsewhere"
-      | some (s, i) =>
-        let F0 := factsTake R blk i
-        let miss := s.inst.args.filterMap fun | .var u => if (F0.opIv (.var u)).isNone then some u else none | _ => none
-        let defOf (u : Nat) : String :=
-          (f.blocks.findSome? fun b' => b'.body.findSome? fun s' => if s'.dsts.any (·.1 == u) then some s'.inst else none).elim
-            (if f.params.any (·.1 == u) then s!"param {repr (f.params.find? (·.1 == u))}" else "phi?") (fun i => (repr i).pretty 200)
-        let tag (u : Nat) : String :=
-          let inRec := ((record.lookup blk.id).getD []).any (·.1 == u)
-          let inR := (R.get blk.id).any (·.1 == u)
-          let inBlk := blk.body.any fun s' => s'.dsts.any (·.1 == u)
-          s!"rec={inRec},R={inR},inblock={inBlk}"
-        s!"nocond:{miss.map fun u => s!"v{u}[{tag u}]={defOf u}"}"
+      match decidedAtDef R f cv with
+      | some (some b) => if b == wantTrue then "decided-at-def" else "WRONG"
+      | atDef =>
+        match blk.body.zipIdx.find? (fun (s, _) => s.dsts.any (·.1 == cv)) with
+        | none => if atDef.isSome then "elsewhere-undecided" else "elsewhere"
+        | some (s, i) =>
+          let F0 := factsTake R blk i
+          let miss := s.inst.args.filterMap fun | .var u => if (F0.opIv (.var u)).isNone then some u else none | _ => none
+          let defOf (u : Nat) : String :=
+            (f.blocks.findSome? fun b' => b'.body.findSome? fun s' => if s'.dsts.any (·.1 == u) then some s'.inst else none).elim
+              (if f.params.any (·.1 == u) then s!"param {repr (f.params.find? (·.1 == u))}" else "phi?") (fun i => (repr i).pretty 200)
+          let tag (u : Nat) : String :=
+            let inRec := ((record.lookup blk.id).getD []).any (·.1 == u)
+            let inR := (R.get blk.id).any (·.1 == u)
+            let inBlk := blk.body.any fun s' => s'.dsts.any (·.1 == u)
+            s!"rec={inRec},R={inR},inblock={inBlk}"
+          s!"nocond:{miss.map fun u => s!"v{u}[{tag u}]={defOf u}"}"
 
 def analyse (path : String) (place : Nat) (kind sec : String) (structs : List (String × List Ty)) (globals : List HGlobal)
     (facts : OptFacts.SubFacts) (f f'' : HFunc) : List String :=
@@ -62,10 +71,11 @@ def analyse (path : String) (place : Nat) (kind sec : String) (structs : List (S
   let okRec := BranchPrune.checkFuncR structs globals record f f''
   let ok0 := BranchPrune.checkFuncR structs globals [] f f''
   let why := (BranchPrune.whyFuncR structs globals record f f'').getD ""
+  let why0 := (BranchPrune.whyFuncR structs globals [] f f'').getD ""
   let brs := f.blocks.filterMap fun b => match b.term, (f''.block? b.id).map (·.term) with
     | .base (.br c nz z), some (.base (.jump t)) => some (b, c, nz, z, t)
     | _, _ => none
-  [s!"fs\t{path}\t{place}\t{kind}\t{sec}\t{f.name}\t{okRec}\t{ok0}\t{record.length}\t{why}"] ++
+  [s!"fs\t{path}\t{place}\t{kind}\t{sec}\t{f.name}\t{okRec}\t{ok0}\t{record.length}\t{why}\t{why0}"] ++
   brs.map fun (b, c, nz, z, t) =>
     s!"br\t{path}\t{place}\t{kind}\t{sec}\t{f.name}\t{b.id}\t" ++ verdict record R f b c (t == nz && nz != z) ++ "\t" ++ verdict [] R0 f b c (t == nz && nz != z)
 
@@ -114,9 +124,10 @@ def main (roots : List String) : IO Unit := do
           else if r.getD 0 "" == "br" then br := br.push r
       | .error e => IO.println s!"error\t{p}\t{e.replace "\t" " "}"
     let acc (col : Nat) := fs.filter fun r => r.getD col "" == "true"
-    let dec (col : Nat) := br.filter fun r => r.getD col "" == "decided"
+    let dec (col : Nat) := br.filter fun r => (r.getD col "").startsWith "decided"
+    let decDef (col : Nat) := br.filter fun r => r.getD col "" == "decided-at-def"
     let sidecars := (fs.map (·.getD 1 "")).toList.eraseDups
     let allOk (col : Nat) := sidecars.filter fun sc => (fs.filter fun r => r.getD 1 "" == sc).all fun r => r.getD col "" == "true"
     let onlyRec := fs.filter fun r => r.getD 6 "" == "true" && r.getD 7 "" != "true"
     let onlyNil := fs.filter fun r => r.getD 7 "" == "true" && r.getD 6 "" != "true"
-    IO.println s!"# {root}: {paths.size} sidecars; {fs.size} range_branch_simplify function steps in {sidecars.length} sidecars, {br.size} decided branches; steps accepted with the record {(acc 6).size}, with [] {(acc 7).size} (only with the record {onlyRec.size}, only with []: {onlyNil.size}); branches decided with the record {(dec 7).size}, with [] {(dec 8).size}; sidecars with every step accepted: with the record {(allOk 6).length}, with [] {(allOk 7).length}"
+    IO.println s!"# {root}: {paths.size} sidecars; {fs.size} range_branch_simplify function steps in {sidecars.length} sidecars, {br.size} decided branches; steps accepted with the record {(acc 6).size}, with [] {(acc 7).size} (only with the record {onlyRec.size}, only with []: {onlyNil.size}); branches decided with the record {(dec 7).size}, with [] {(dec 8).size} (decided at the defining statement in another block: {(decDef 7).size}, {(decDef 8).size}); sidecars with every step accepted: with the record {(allOk 6).length}, with [] {(allOk 7).length}"

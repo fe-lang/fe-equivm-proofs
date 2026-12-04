@@ -16,6 +16,7 @@ import Fe.Sonatina.Stage3.Steps.ReuseWord
 import Fe.Sonatina.Stage3.Steps.ScalarCanon
 import Fe.Sonatina.Stage3.Steps.SccpAlias
 import Fe.Sonatina.Stage3.Steps.Licm
+import Fe.Sonatina.Stage3.Steps.LicmP
 import Fe.Sonatina.Stage3.Steps.Gvn
 import Fe.Sonatina.Stage3.Steps.SigOptSound
 import Fe.Sonatina.Stage3.Steps.Slice3a
@@ -507,10 +508,11 @@ def sccpFoldAs (kind : String) : SubCheck :=
   .orElse kind (gepFoldAs kind)
     (.ofUpdate kind SccpAlias.checkUpdate SccpAlias.checkUpdate_sound (whyBoth SccpAlias.whyFunc))
 
-/-- A step kind checked by `Licm.checkUpdate` (`licm`: pure statements moved to the end of an existing preheader; the sections' declared
-    symbols justify the removal of a hoisted `sym_addr`; a created preheader is refused). -/
+/-- A step kind checked by `LicmP.checkUpdate` (`licm`: pure statements moved to the end of a preheader, an existing one or one the pass
+    creates (a block with a phi per header phi that has outside entries, inserted in front of the loop header); the sections' declared
+    symbols justify the removal of a hoisted `sym_addr`). -/
 def licmAs (kind : String) : SubCheck :=
-  .ofUpdate kind Licm.checkUpdate Licm.checkUpdate_sound Licm.whyUpdate
+  .ofUpdate kind LicmP.checkUpdate LicmP.checkUpdate_sound LicmP.whyUpdate
 
 /-- A step kind checked by `Gvn.checkUpdate` (`gvn_rewrite`: `gep`s and `sym_addr`s merged into an earlier identical statement, the
     uses renamed; the other classes of the pass are refused, as is a phi it inserts). -/
