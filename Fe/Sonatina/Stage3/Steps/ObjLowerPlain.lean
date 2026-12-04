@@ -363,17 +363,16 @@ theorem gepOffset_ptr_lt_eq {c' c : H.Ctx} {em : EnumMap} {dead : List String} {
 theorem stepInst_gep_transfer {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
     (hT : TableOk c.structs c'.structs em dead les) {cx : Cx} (hcx : cx.structs = c.structs) {baseTy : Ty}
     {base : Operand} {idxs : List Operand}
-    (hg : ∀ P, baseTy = .ptr P → PlainTy c em dead P ∧ ∀ j rest, idxs = j :: rest → cx.pathOk sizeFuel P rest = true)
+    (hg : ∀ P j rest, baseTy = .ptr P → idxs = j :: rest → PlainTy c em dead P ∧ cx.pathOk sizeFuel P rest = true)
     (I : ExecutionEnv) (env : HEnv) (st : H.State) :
     H.stepInst c' I env st (.gep baseTy base idxs) = H.stepInst c I env st (.gep baseTy base idxs) := by
   have hw : ∀ b k, st.word (.int b k) = k := fun b k => rfl
   cases baseTy with
   | ptr P =>
-    obtain ⟨hP, hpath⟩ := hg P rfl
     cases idxs with
     | nil => cases hb : H.evalOp env base <;> simp [H.stepInst, hb, gepOffset]
     | cons j rest =>
-      have hpath' := hpath j rest rfl
+      obtain ⟨hP, hpath'⟩ := hg P j rest rfl rfl
       cases hm : (j :: rest).mapM (H.evalOp env) with
       | none => simp [H.stepInst, hm]
       | some is =>
@@ -385,7 +384,7 @@ theorem hstep_transfer_gep {c' c : H.Ctx} {em : EnumMap} {dead : List String} {l
     (hT : TableOk c.structs c'.structs em dead les) {cx : Cx} (hcx : cx.structs = c.structs) {I : ExecutionEnv}
     {env : HEnv} {st : H.State} {baseTy : Ty} {base : Operand} {idxs : List Operand} {dsts : List (Nat × Ty)}
     {r : SRes H.Val H.State H.Outcome}
-    (hg : ∀ P, baseTy = .ptr P → PlainTy c em dead P ∧ ∀ j rest, idxs = j :: rest → cx.pathOk sizeFuel P rest = true)
+    (hg : ∀ P j rest, baseTy = .ptr P → idxs = j :: rest → PlainTy c em dead P ∧ cx.pathOk sizeFuel P rest = true)
     (h : HStep c' I env st ⟨dsts, .gep baseTy base idxs⟩ r) : HStep c I env st ⟨dsts, .gep baseTy base idxs⟩ r := by
   have hsi := stepInst_gep_transfer (base := base) hT hcx hg I env st
   cases h with
@@ -428,9 +427,9 @@ theorem win_gep {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f
   intro r' h
   have h1 := hstep_mapOps hag h
   have h2 := hstep_transfer_gep T.hT (mkCx_agrees T).structs
-    (fun P' hP' => by
+    (fun P' j rest' hP' hi' => by
       obtain rfl := Ty.ptr.inj hP'
-      exact ⟨hP, hpath⟩) h1
+      exact ⟨hP, hpath j rest' hi'⟩) h1
   obtain ⟨r, hst, hrel⟩ := hstep_P hS (by intro ty h; cases h) (by intro ty o h; cases h) (by intro n o h; cases h)
     (by intro n o v h; cases h) (by intro ty o v h; cases h) h2
   cases r with
@@ -657,5 +656,192 @@ theorem stepInst_aggMake_transfer {c' c : H.Ctx} {em : EnumMap} {dead : List Str
   have hv := vType_lt_eq hT sizeFuel ty hp.live hp.enumFree
   rw [hp.lt] at hh hf hv
   simp only [H.stepInst, hargs, hh, hf, hv]
+
+/-- A step of the output of a kept statement is the input's, once the instruction steps alike in the two contexts. -/
+theorem hstep_transfer' {c' c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : H.State} {s : HStmt}
+    {r : SRes H.Val H.State H.Outcome} (hsi : H.stepInst c' I env st s.inst = H.stepInst c I env st s.inst)
+    (hal : ∀ ty, s.inst = .base (.alloca ty) → ∀ n, H.sizeOf c'.structs sizeFuel ty = some n →
+      H.sizeOf c.structs sizeFuel ty = some n)
+    (hobj : ∀ ty, s.inst ≠ .objAlloc ty) (h : HStep c' I env st s r) : HStep c I env st s r := by
+  cases h with
+  | ok hi => exact .ok (hsi.symm.trans hi)
+  | exit hi => exact .exit (hsi.symm.trans hi)
+  | ub hi => exact .ub (hsi.symm.trans hi)
+  | @alloca _ ty _ _ _ hs hn ha hf => exact .alloca hs (hal ty hs _ hn) ha hf
+  | objAlloc hs => exact absurd hs (hobj _)
+  | malloc hs hv hsc hbud ha hf => exact .malloc hs hv hsc hbud ha hf
+  | exhausted hs hv hsc hbud => exact .exhausted hs hv hsc hbud
+
+/-- A kept statement whose instruction steps alike in the two contexts (`htr`), with no object instruction. -/
+theorem win_plain_gen {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat}
+    {blk : HBlock} {s : HStmt} {rest : List HStmt} {env' env : HEnv} {st' st : H.State} {bo : (HLang c' I).BO}
+    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
+    (hno : HInst.isObj s.inst = false) (hnc : ∀ g as, s.inst ≠ .base (.call g as))
+    (htr : ∀ (env : HEnv) (st : H.State), H.stepInst c' I env st s.inst = H.stepInst c I env st s.inst)
+    (hal : ∀ ty, s.inst = .base (.alloca ty) → ∀ n, H.sizeOf c'.structs sizeFuel ty = some n →
+      H.sizeOf c.structs sizeFuel ty = some n)
+    (hty : ∀ T ∈ s.inst.tys, PlainTy c tb.em tb.dead T) (hdp : ∀ d ∈ s.dsts, PlainTy c tb.em tb.dead d.2)
+    (hag : ∀ o ∈ s.inst.ops, H.evalOp env' ((mkCx tb f f').rn o) = H.evalOp env o)
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env) (hEF : EnvFit env') (hff : st'.FragFit)
+    (hS : StP st' st)
+    (hrun : ExecBodyO (HLang c' I) C' env' (lowerStmt tb.em (mkCx tb f f').ren s :: rest) st' bo) :
+    WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k [s] rest env st bo := by
+  have hlow := lowerStmt_plain (em := tb.em) (ren := (mkCx tb f f').ren) hty hdp
+  have hdd : s.dsts.map (lowerDst tb.em) = s.dsts := by
+    conv_rhs => rw [← List.map_id s.dsts]
+    exact List.map_congr_left fun d hd => by simp [lowerDst, (hdp d hd).lt]
+  rw [hlow] at hrun
+  have hnk : ¬ (s.inst.isAlias = true ∨ s.inst.isFresh = true) := by
+    intro h; cases hi : s.inst <;> simp_all [HInst.isObj, HInst.isAlias, HInst.isFresh]
+  refine win_one T hb hr hs hnk (tier_dsts T hb hs) hE hEF hff (by simp [HStmt.mapOps, hdd])
+    (HInst.mapOps_ne_call' hnc) ?_ hrun ?_
+  · intro ty o v h
+    cases hi : s.inst <;> simp_all [HStmt.mapOps, HInst.mapOps, HInst.isObj]
+  · intro r' h
+    obtain ⟨hna, hnl, -, hnt, hnv, hns⟩ := isObj_false' hno
+    obtain ⟨r, hst, hrel⟩ := hstep_P hS hna hnl hnt hnv hns
+      (hstep_transfer' (htr env st') hal hna (hstep_mapOps hag h))
+    cases r with
+    | halt x =>
+      cases x with
+      | ub => exact .inl ⟨.ub, Or.inl rfl, hst⟩
+      | _ =>
+        cases r' with
+        | ok _ _ => exact hrel.elim
+        | halt x' =>
+          have h2 : _ = x' := hrel
+          subst h2
+          exact .inr ⟨.halt _, hst, rfl⟩
+    | ok vs st1 =>
+      cases r' with
+      | halt _ => exact hrel.elim
+      | ok vs' st1' =>
+        obtain ⟨rfl, hS1⟩ := hrel
+        exact .inr ⟨.ok vs st1, hst, fun hl hf => VTs_refl_plain T.hT s.dsts _ hdp hl.symm hf, hS1⟩
+
+/-- A type that names no reference and no enum, and is live, is plain. -/
+theorem plainTy_of_refTy {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {ty : Ty}
+    (hl : Ty.live c.structs tb.em tb.dead sizeFuel ty = true) (hr : (mkCx tb f f').refTy ty = false) :
+    PlainTy c tb.em tb.dead ty := by
+  simp only [Cx.refTy, Bool.or_eq_false_iff] at hr
+  have hr1 : hasRef c.structs sizeFuel ty = false := by rw [T.hc]; exact hr.1
+  have hr2 : mentionsEnum c.structs sizeFuel ty = false := by rw [T.hc]; exact hr.2
+  exact ⟨hl, Ty.enumFree_of_hasEnum c.structs sizeFuel ty (hasEnum_of_mentionsEnum c.structs sizeFuel ty hr2),
+    lowerTyE_of_mentions sizeFuel ty (mentionsRef_of_hasRef c.structs sizeFuel ty hr1) hr2⟩
+
+/-- The pointee of a pointer type that names no reference and no enum, and is live, is plain. -/
+theorem plainTy_of_ptr {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {P : Ty}
+    (hl : Ty.live c.structs tb.em tb.dead sizeFuel P = true) (hr : (mkCx tb f f').refTy (.ptr P) = false) :
+    PlainTy c tb.em tb.dead P := by
+  simp only [Cx.refTy, Bool.or_eq_false_iff] at hr
+  obtain ⟨g0, hg0⟩ : ∃ g0, sizeFuel = g0 + 1 := ⟨sizeFuel - 1, by simp [sizeFuel]⟩
+  have hr1 : mentionsRef P = false := by simpa [hasRef] using hr.1
+  have hr2 : mentionsEnum c.structs g0 P = false := by
+    have h3 : mentionsEnum tb.structs (g0 + 1) (.ptr P) = false := by rw [← hg0]; exact hr.2
+    rw [T.hc]
+    simpa [mentionsEnum] using h3
+  exact ⟨hl, enumFree_mono g0 P sizeFuel (by omega)
+    (Ty.enumFree_of_hasEnum c.structs g0 P (hasEnum_of_mentionsEnum c.structs g0 P hr2)),
+    lowerTyE_of_mentions g0 P hr1 hr2⟩
+
+theorem live_of_liveTy {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {ty : Ty}
+    (hl : liveTy (mkCx tb f f').structs (mkCx tb f f').em (mkCx tb f f').dead sizeFuel ty = true) :
+    Ty.live c.structs tb.em tb.dead sizeFuel ty = true := by
+  rw [T.hc, ← liveTy_eq]; exact hl
+
+/-- A kept statement: one the checker does not look into (its types are plain), or a `select`, an `agg.make` or an
+    `extract_value` it accepts. -/
+theorem winSim_plain {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat}
+    {blk : HBlock} {s : HStmt} {rest : List HStmt} {env' env : HEnv} {st' st : H.State} {bo : (HLang c' I).BO}
+    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
+    (hno : HInst.isObj s.inst = false) (hnc : ∀ g as, s.inst ≠ .base (.call g as))
+    (hinv : (mkCx tb f f').needsCheck s = true → (mkCx tb f f').refStmtOk s = .ok ())
+    (hlive : (mkCx tb f f').needsCheck s = false → ∀ T ∈ s.inst.tys,
+      liveTy (mkCx tb f f').structs (mkCx tb f f').em (mkCx tb f f').dead sizeFuel T = true)
+    (hgep : ∀ P base i rest', s.inst = .gep (.ptr P) base (i :: rest') →
+      liveTy (mkCx tb f f').structs (mkCx tb f f').em (mkCx tb f f').dead sizeFuel P = true ∧
+        (mkCx tb f f').pathOk sizeFuel P rest' = true)
+    (hnconst : ∀ ty g, s.inst ≠ .constRef ty g) (hnconst2 : ∀ ty o i, s.inst ≠ .constProj ty o i)
+    (hnconst3 : ∀ ty o i, s.inst ≠ .constIndex ty o i) (hnconst4 : ∀ ty o, s.inst ≠ .constLoad ty o)
+    (hnf : (mkCx tb f f').noFold s.inst.ops = true)
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env) (hEF : EnvFit env')
+    (hpi : PointInv f c.structs b k env) (hff : st'.FragFit) (hS : StP st' st)
+    (hrun : ExecBodyO (HLang c' I) C' env' (lowerStmt tb.em (mkCx tb f f').ren s :: rest) st' bo) :
+    WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k [s] rest env st bo := by
+  have hag := mkCx_agrees T
+  by_cases hnc' : (mkCx tb f f').needsCheck s = true
+  · have hok := hinv hnc'
+    obtain ⟨dsts, inst⟩ := s
+    rcases refStmtOk_shape hok with ⟨g, as, hsd, -⟩ | ⟨cnd, a, bb, D, v, hsd, hdsts, ha, hbb, hc⟩ |
+      ⟨T0, args, v, ftys, hsd, hdsts, hF, hrf, hvt, hok', -⟩ | ⟨a, n, v, F, T0, ftys, hsd, hdsts, hty, hft, hrf, hn⟩
+    · exact absurd hsd (hnc g as)
+    · simp only at hsd hdsts
+      subst hsd; subst hdsts
+      exact win_select T hb hr hs ha hbb hc hnf hE hEF hpi hff hS hrun
+    · simp only at hsd hdsts
+      subst hsd; subst hdsts
+      exact win_aggMake T hb hr hs hF hvt hok' hnf hE hEF hpi hff hS hrun
+    · simp only at hsd hdsts
+      subst hsd; subst hdsts
+      exact win_extract T hb hr hs hty hft hn hnf hE hEF hpi hff hS hrun
+  · have hnc0 : (mkCx tb f f').needsCheck s = false := by simpa using hnc'
+    have hinv0 : (mkCx tb f f').involved s = false := by
+      simp only [Cx.needsCheck, Bool.or_eq_false_iff] at hnc0; exact hnc0.1
+    obtain ⟨hdr, hopr, htyr⟩ := involved_false hinv0
+    have hlv := hlive hnc0
+    have hty : ∀ T0 ∈ s.inst.tys, PlainTy c tb.em tb.dead T0 := fun T0 hT0 =>
+      plainTy_of_refTy T (live_of_liveTy T (hlv T0 hT0)) (htyr T0 hT0)
+    have hdp : ∀ d ∈ s.dsts, PlainTy c tb.em tb.dead d.2 := fun d hd =>
+      plainTy_of_refTy T (live_of_tierTy (tier_dsts T hb hs d hd)) (hdr d hd)
+    have hag' : ∀ o ∈ s.inst.ops, H.evalOp env' ((mkCx tb f f').rn o) = H.evalOp env o := by
+      intro o ho
+      obtain ⟨vx, vx', hvx, hvx', h1, -⟩ := stmt_ops_rel hag T.G.hP hb hr hs hnf hE hpi o ho
+      rw [Cx.rn, hvx', hvx, h1 (hopr o ho)]
+    have hal : ∀ ty, s.inst = .base (.alloca ty) → ∀ n, H.sizeOf c'.structs sizeFuel ty = some n →
+        H.sizeOf c.structs sizeFuel ty = some n := by
+      intro ty hty' n hn
+      have hp := hty ty (by rw [hty']; simp [HInst.tys, Inst.tys])
+      have := sizeOf_lt_eq T.hT sizeFuel ty hp.live hp.enumFree
+      rw [hp.lt] at this
+      rw [← this]; exact hn
+    obtain ⟨dsts, inst⟩ := s
+    cases inst with
+    | base i =>
+      exact win_plain_gen T hb hr hs hno hnc (fun env st => stepInst_transfer_free T.hT T.hsym (by simp [HInst.CtxFree]) hty I env st)
+        hal hty hdp hag' hE hEF hff hS hrun
+    | mloadBytes a l =>
+      exact win_plain_gen T hb hr hs hno hnc (fun env st => stepInst_transfer_free T.hT T.hsym (by simp [HInst.CtxFree]) hty I env st)
+        hal hty hdp hag' hE hEF hff hS hrun
+    | truncNuw a ty =>
+      exact win_plain_gen T hb hr hs hno hnc (fun env st => stepInst_transfer_free T.hT T.hsym (by simp [HInst.CtxFree]) hty I env st)
+        hal hty hdp hag' hE hEF hff hS hrun
+    | extractConst a n =>
+      exact win_plain_gen T hb hr hs hno hnc (fun env st => stepInst_transfer_free T.hT T.hsym (by simp [HInst.CtxFree]) hty I env st)
+        hal hty hdp hag' hE hEF hff hS hrun
+    | divOvf op a b' =>
+      exact win_plain_gen T hb hr hs hno hnc (fun env st => stepInst_transfer_free T.hT T.hsym (by simp [HInst.CtxFree]) hty I env st)
+        hal hty hdp hag' hE hEF hff hS hrun
+    | bswap a =>
+      exact win_plain_gen T hb hr hs hno hnc (fun env st => stepInst_transfer_free T.hT T.hsym (by simp [HInst.CtxFree]) hty I env st)
+        hal hty hdp hag' hE hEF hff hS hrun
+    | aggMake ty args =>
+      exact win_plain_gen T hb hr hs hno hnc (fun env st => stepInst_aggMake_transfer T.hT hty I env st)
+        hal hty hdp hag' hE hEF hff hS hrun
+    | gep baseTy base idxs =>
+      refine win_plain_gen T hb hr hs hno hnc (fun env st => stepInst_gep_transfer T.hT hag.structs
+        (cx := mkCx tb f f') (fun P j rest' hP hj => ?_) I env st) hal hty hdp hag' hE hEF hff hS hrun
+      subst hP; subst hj
+      obtain ⟨hl1, hl2⟩ := hgep P base j rest' rfl
+      exact ⟨plainTy_of_ptr T (live_of_liveTy T hl1) (htyr _ (by simp [HInst.tys])), hl2⟩
+    | constRef ty g => exact absurd rfl (hnconst ty g)
+    | constProj ty o i => exact absurd rfl (hnconst2 ty o i)
+    | constIndex ty o i => exact absurd rfl (hnconst3 ty o i)
+    | constLoad ty o => exact absurd rfl (hnconst4 ty o)
+    | _ => simp [HInst.isObj] at hno
 
 end Fe.Sonatina.Stage3.Place.ObjLower
