@@ -163,7 +163,8 @@ structure FuncFacts (fx : Fx) (S : St) (f f' : HFunc) : Prop where
     (∀ blk blk', (blk, blk') ∈ f.blocks.zip f'.blocks → BlockFacts fx S blk blk' (stIn blk.id) (stOut blk.id)) ∧
     (∀ e, f.blocks.head? = some e → (stIn e.id).lin = [] ∧ StartOk fx (stIn e.id)) ∧
     (∀ a d blk, f.block? a = some blk → (f.dom.reach.find? a).isSome = true → Steps.Edge f.skel a d →
-      (∃ lp, (stIn d).lin = stableLin fx lp ∧ lp <:+ (stOut a).lin) ∧ StartOk fx (stIn d))
+      (∀ k l, (stIn d).lin.lookup k = some l → (stOut a).lin.lookup k = some l ∧ l.stable fx.refParams = true) ∧
+        StartOk fx (stIn d))
 
 theorem stableLin_lookup (fx : Fx) {l : List (Nat × Lin)} (hnd : (l.map (·.1)).Nodup) {k : Nat} {f : Lin}
     (h : (stableLin fx l).lookup k = some f) : l.lookup k = some f ∧ f.stable fx.refParams = true := by
@@ -194,16 +195,35 @@ theorem stableLin_lookup (fx : Fx) {l : List (Nat × Lin)} (hnd : (l.map (·.1))
       simp only [List.lookup, hkb, Bool.false_eq_true, ite_false]
       exact ih hnd2.2 h
 
+theorem lookup_stableLin (fx : Fx) {l : List (Nat × Lin)} {k : Nat} {f : Lin} (h : l.lookup k = some f)
+    (hs : f.stable fx.refParams = true) : (stableLin fx l).lookup k = some f := by
+  induction l with
+  | nil => simp at h
+  | cons a l ih =>
+    obtain ⟨k₀, v⟩ := a
+    by_cases hk : k = k₀
+    · subst hk
+      simp only [List.lookup, beq_self_eq_true, ite_true, Option.some.injEq] at h
+      subst h
+      simp [stableLin, hs, List.lookup]
+    · have hkb : (k == k₀) = false := by simp [hk]
+      simp only [List.lookup, hkb, Bool.false_eq_true, ite_false] at h
+      by_cases hv : v.stable fx.refParams = true
+      · simp only [stableLin, List.filter, hv, List.lookup, hkb, Bool.false_eq_true, ite_false]
+        exact ih h
+      · have hf : v.stable fx.refParams = false := by simpa using hv
+        simp only [stableLin, List.filter, hf]
+        exact ih h
+
 theorem Lin.stable_mono {l : Lin} {p q : List Nat} (h : l.stable p = true) (hsub : ∀ x ∈ p, x ∈ q) : l.stable q = true :=
   stable_iff.mpr fun t ht => hsub _ (stable_iff.mp h t ht)
 
-/-- A block entered from another starts with the forms of an ancestor that read only reference parameters, no reference with a dynamic
-    index, and the ids it does not define as frozen. -/
+/-- A block entered from another starts with forms of the other's, each stable. -/
 theorem Inv.enter_block {fx : Fx} {c' c : H.Ctx} {S st st₂ : St} {ρ : InjW} {e' e : HEnv} {σ' σ : H.State}
-    (h : Inv fx c' c S st ρ e' e σ' σ) {lp : List (Nat × Lin)} (hs : lp <:+ st.lin) (hnd : (st.lin.map (·.1)).Nodup)
-    (hkeys : ∀ k, (st.lin.lookup k).isSome = true → fx.fresh k = true) (hl : st₂.lin = stableLin fx lp)
-    (hloc : st₂.loc = []) (hfz : ∀ q ∈ st₂.fz, fx.fresh q = false) (hrp : ∀ p ∈ fx.refParams, p ∈ st₂.fz) :
-    Inv fx c' c S st₂ ρ e' e σ' σ where
+    (h : Inv fx c' c S st ρ e' e σ' σ) (hlk : ∀ k l, st₂.lin.lookup k = some l → st.lin.lookup k = some l)
+    (hstab : ∀ k l, st₂.lin.lookup k = some l → l.stable fx.refParams = true)
+    (hkeys : ∀ k, (st.lin.lookup k).isSome = true → fx.fresh k = true) (hloc : st₂.loc = [])
+    (hfz : ∀ q ∈ st₂.fz, fx.fresh q = false) (hrp : ∀ p ∈ fx.refParams, p ∈ st₂.fz) : Inv fx c' c S st₂ ρ e' e σ' σ where
   rel := h.rel
   kept := h.kept
   keptRev := h.keptRev
@@ -212,18 +232,11 @@ theorem Inv.enter_block {fx : Fx} {c' c : H.Ctx} {S st st₂ : St} {ρ : InjW} {
   org x o ho hg v hv := h.org x o ho (hg.imp id fun hx => by rw [hloc] at hx; cases hx) v hv
   agg x ty o ho hg v hv := h.agg x ty o ho (hg.imp id fun hx => by rw [hloc] at hx; cases hx) v hv
   lin :=
-    { ok := fun k l' hl' v hv => by
-        rw [hl] at hl'
-        obtain ⟨hlk, -⟩ := stableLin_lookup fx ((hnd.sublist (List.Sublist.map _ hs.sublist))) hl'
-        exact h.lin.ok k l' (lookup_suffix hs hnd hlk) v hv
-      stable := fun k l' hl' => by
-        rw [hl] at hl'
-        exact Lin.stable_mono (stableLin_lookup fx (hnd.sublist (List.Sublist.map _ hs.sublist)) hl').2 hrp
+    { ok := fun k l' hl' v hv => h.lin.ok k l' (hlk k l' hl') v hv
+      stable := fun k l' hl' => Lin.stable_mono (hstab k l' hl') hrp
       fresh := fun k hk hkz => by
-        rw [hl] at hk
         obtain ⟨f, hf⟩ := Option.isSome_iff_exists.mp hk
-        obtain ⟨hlk, -⟩ := stableLin_lookup fx (hnd.sublist (List.Sublist.map _ hs.sublist)) hf
-        have := hkeys k (by rw [lookup_suffix hs hnd hlk]; rfl)
+        have := hkeys k (by rw [hlk k f hf]; rfl)
         rw [hfz k hkz] at this
         cases this
       params := h.lin.params
@@ -352,8 +365,9 @@ theorem funcSim_changed {g : String} (FF : FuncFacts fx S f f') (hps : fx.cx.cal
         obtain ⟨e'₂, p', d, σ'₃⟩ := t'
         obtain ⟨hp, ρ', e₂, σ₃, hle, hone, hinv₂, hbi₂⟩ := hout
         exact ⟨(e₂, some id', d, σ₃), ⟨ρ', InjW.le_trans hle₀ hle, hp, rfl,
-          (hedge id' d blk hb hbi.reach hbi₂.2.2.2.1).elim fun ⟨lp, hl, hs⟩ ⟨hloc, hfz, hrp⟩ =>
-            hinv₂.enter_block hs BF.goodOut.linND (fun k hk => BF.goodOut.final.ownedFresh k (BF.goodOut.linOwned k hk)) hl hloc hfz hrp, hbi₂⟩, fun o ho => .next hone ho⟩
+          (hedge id' d blk hb hbi.reach hbi₂.2.2.2.1).elim fun hl ⟨hloc, hfz, hrp⟩ =>
+            hinv₂.enter_block (fun k l h => (hl k l h).1) (fun k l h => (hl k l h).2)
+              (fun k hk => BF.goodOut.final.ownedFresh k (BF.goodOut.linOwned k hk)) hloc hfz hrp, hbi₂⟩, fun o ho => .next hone ho⟩
       | done o'' =>
         cases o'' with
         | ret vs' σ'₃ =>

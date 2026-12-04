@@ -30,6 +30,17 @@ theorem hPre_params {f : HFunc} (h : hPre f = true) :
   refine List.mem_flatMap.mpr ⟨blk, hb, List.mem_append.mpr (.inr ?_)⟩
   exact List.mem_flatMap.mpr ⟨s, hs, hd⟩
 
+/-- No phi's result is a parameter's id. -/
+theorem hPre_params_phis {f : HFunc} (h : hPre f = true) :
+    ∀ blk ∈ f.blocks, ∀ φ ∈ blk.phis, ∀ p ∈ f.params, φ.dst ≠ p.1 := by
+  have hnd := hPre_decls_nodup h
+  simp only [H.HFunc.decls, H.Parse.declTypes, List.map_append] at hnd
+  rw [List.nodup_append] at hnd
+  intro blk hb φ hφ p hp hdp
+  refine hnd.2.2 p.1 (List.mem_map_of_mem hp) φ.dst (List.mem_map.mpr ⟨(φ.dst, φ.ty), ?_, rfl⟩) hdp.symm
+  refine List.mem_flatMap.mpr ⟨blk, hb, List.mem_append.mpr (.inl ?_)⟩
+  exact List.mem_map.mpr ⟨φ, hφ, rfl⟩
+
 theorem mem_refParams {f : HFunc} {x : Nat} : x ∈ (org0Of f).map (·.1) ↔ ∃ t, (x, Ty.constRef t) ∈ f.params := by
   unfold org0Of
   simp only [List.mem_map, List.mem_filterMap]
