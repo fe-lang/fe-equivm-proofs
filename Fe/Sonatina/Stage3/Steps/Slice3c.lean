@@ -37,8 +37,8 @@ theorem slice3c_sound {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec
     RefinesOnH .P1 (s.code "runtime") (e.before (m.before (r.before h))) CalldataFits ∧
       RefinesDeployH .P1 (s.code "init") (e.before (m.before (r.before h))) (fun _ => True) CalldataFits := by
   obtain ⟨hR, hD⟩ := slice3b_sound hv hc hp he hpre hmem
-  have hm := Early.check_sound hearly
-  exact ⟨hR.of_refines hm, hD.of_refines hm⟩
+  have hm := Early.check_sound (s.code "runtime") (s.code "init") hearly
+  exact ⟨hR.of_frame hm, hD.of_frame hm⟩
 
 /-- `slice3b_deploy_code` for the object `e.before (m.before (r.before h))` just after `evm_legalize`: a
     deployment by the init bytes that succeeds returns the runtime bytes as the code, unless, under the
@@ -58,7 +58,7 @@ theorem slice3c_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : M
         (e.before (m.before (r.before h))).Deploy args I (World.init σ A feed) .exhausted) := by
   rcases slice3b_deploy_code hv hc hp hd he hpre hmem hI ho hperm hcf hx with hcode | ⟨feed, hreal, hex⟩
   · exact .inl hcode
-  · exact .inr ⟨feed, hreal, (Early.check_sound hearly).deploy_excuse hex⟩
+  · exact .inr ⟨feed, hreal, (Early.check_sound (s.code "runtime") (s.code "init") hearly).deploy_excuse hI hcf hex⟩
 
 /-- An accepted edge split: the code reads each global of the sections of `h'` at its symbol (`placeCheck`
     has `embedsGlobals`), so it does those of `h`, of `r.before h`, of `m.before (r.before h)` and of

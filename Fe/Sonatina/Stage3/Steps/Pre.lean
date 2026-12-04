@@ -26,7 +26,7 @@ check it defines:
   (`S11a.checkUpdate`) and `promote_mallocs` by S11b (`S11b.checkUpdate`): each function the step lists
   against the function of its name in the object after the pass; the other two accept only a pass that
   changed nothing (they are the identity on the corpus), and a checker with a proof replaces each.  Each
-  is sound as `ObjRefines (c.before h) h` (`Pre.check_sound`, `Slice3a.lean`).
+  is sound as `ObjRefines (c.before h) h` (`Pre.check_sound`, `Slice3a.lean`, lifted to the conditions of the frame).
 
 An empty step costs nothing in the kernel.  The objects are not stored five times: the one object
 `h` and the record `r` (lists of functions, `[]` for a pass that changed nothing) are the data, and

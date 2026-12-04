@@ -380,9 +380,9 @@ theorem standInEvm_sound {h : H.Object} {c : Early.Head.Slot Early.Head.DChanged
   | unread _ => simp [standInEvm] at hc
 
 /-- The frame's soundness for any three checkers, at the stand-ins: the statements line up. -/
-theorem standIn_sound {d : Early.Head.Rec} {h : H.Object}
-    (hc : Early.Head.checkWith standInExpand standInPrune standInEvm d h = true) : ObjRefines (d.before h) h :=
-  Early.Head.checkWith_sound standInExpand_sound standInPrune_sound standInEvm_sound hc
+theorem standIn_sound (rc ic : ByteArray) {d : Early.Head.Rec} {h : H.Object}
+    (hc : Early.Head.checkWith standInExpand standInPrune standInEvm d h = true) : ObjRefinesQ rc ic (d.before h) h :=
+  Early.Head.checkWith_sound rc ic standInExpand_sound standInPrune_sound standInEvm_sound hc
 
 /-- ... and for the globals the code reads (a stand-in that accepts only a step that changes nothing keeps them). -/
 theorem standIn_globalsRead {d : Early.Head.Rec} {h : H.Object} {rc ic : ByteArray}

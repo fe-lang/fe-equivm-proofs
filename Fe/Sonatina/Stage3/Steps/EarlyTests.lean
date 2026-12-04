@@ -183,9 +183,10 @@ def withDead (t : String) (s : String := "v9.i256 = add v0 7.i256;") : String :=
 /-- The object after the five passes, `main` as `t3` and the other functions `os`, in both sections. -/
 def objOf (t3 : String) (os : String := others) : H.Object := ⟨secOf (t3 ++ os), secOf (t3 ++ os)⟩
 
-/-- The aggregate cleanup's steps: `agg` listed by its second pass, `aggregate_combine`, no function by the others. -/
+/-- The aggregate cleanup's steps: `agg` listed by its second pass, `aggregate_combine`, as a step of a kind with no checker
+    (the pass's own kind has one, `AggAlias`), no function by the others. -/
 def aggOf (agg : List HFunc) : List Group.Step :=
-  (Group.empty Group.aggregatePasses).set 1 (.step ⟨[⟨"aggregate_combine", ⟨agg, agg⟩⟩], ⟨[], []⟩⟩)
+  (Group.empty Group.aggregatePasses).set 1 (.step ⟨[⟨"unchecked", ⟨agg, agg⟩⟩], ⟨[], []⟩⟩)
 
 /-- The record: `adce` (one round) lists `main` as `t0`, `cfg` as `t1`, `post` as `t2`, `aggregate_combine` the functions
     `agg`; the prune drops `d` (the functions in both sections). -/
@@ -237,8 +238,8 @@ def recOf (t0 t1 t2 : String) (agg : List HFunc := []) (d : List HFunc := [readF
   let toH (t : String) := t.replace "call %g v1" "call %h v1"
   refusesRec "a cut after a call that returns" ["post_evm_legalize_cfg_cleanup"] "main: "
     (recOf (withDead (toH m1)) (toH m1) (toH m2)) (objOf (toH m3))
-  -- the aggregate cleanup (here `aggregate_combine`): no function is accepted
-  refusesRec "aggregate_combine changed main" ["aggregate_combine"] "main: no checker for the step kind aggregate_combine"
+  -- the aggregate cleanup (here a step of a kind with no checker in `aggregate_combine`): no function is accepted
+  refusesRec "aggregate_combine changed main" ["aggregate_combine"] "main: no checker for the step kind unchecked"
     (recOf (withDead m1) m1 m2 [readFn m2]) h₀
   -- `post_validate_prune`: a dropped function the object still has
   refusesRec "a dropped function the object has" ["post_validate_prune"] "g: still in the object after the pass"
@@ -342,14 +343,16 @@ another kind refuses it, with the kind as the reason, even if covered steps come
   -- `cfg_cleanup` (the first pass): two blocks merged (`Merge`)
   accepts "cfg_cleanup: two blocks merged" (at' 0 [⟨"cfg_cleanup", l m1⟩]) (objOf m2)
   refuses "cfg_cleanup: another function" (at' 0 [⟨"cfg_cleanup", l m3⟩]) (objOf m2) "cfg_cleanup" "cfg_cleanup: main: "
-  -- `sccp` (the seventh pass): `adce` and `cfg_cleanup` are covered, `sccp_fold` and `sccp_prune` are not
+  -- `sccp` (the seventh pass): `adce` and `cfg_cleanup` are covered, `sccp_fold` only for the `gep` fold (`GepFold`), `sccp_prune` not
   let sccp := fun ss => at' 6 ss
   accepts "sccp: a dead statement" (sccp [⟨"adce", l (withDead m1)⟩]) (objOf m1)
   accepts "sccp: a dead statement, then the blocks merged" (sccp [⟨"adce", l (withDead m1)⟩, ⟨"cfg_cleanup", l m1⟩]) (objOf m2)
   accepts "sccp: a step that lists no function" (sccp [⟨"sccp_fold", ⟨[], []⟩⟩, ⟨"adce", l (withDead m1)⟩]) (objOf m1)
-  refuses "sccp: a fold" (sccp [⟨"sccp_fold", l m1⟩]) (objOf m1) "sccp" "sccp_fold: main: no checker for the step kind sccp_fold"
-  refuses "sccp: a fold after a covered step" (sccp [⟨"adce", l (withDead m1)⟩, ⟨"sccp_fold", l m1⟩]) (objOf m1) "sccp"
-    "sccp_fold: main: no checker for the step kind sccp_fold"
+  accepts "sccp: a fold that changes nothing" (sccp [⟨"sccp_fold", l m1⟩]) (objOf m1)
+  refuses "sccp: a fold of another shape" (sccp [⟨"sccp_fold", l m3⟩]) (objOf m1) "sccp"
+    "sccp_fold: main: a change other than a `gep` with zero indices"
+  refuses "sccp: a fold before a covered step" (sccp [⟨"sccp_fold", l m3⟩, ⟨"adce", l (withDead m1)⟩]) (objOf m1) "sccp"
+    "sccp_fold: main: a change other than a `gep` with zero indices"
   refuses "sccp: a prune" (sccp [⟨"sccp_prune", l m1⟩, ⟨"adce", l (withDead m1)⟩]) (objOf m1) "sccp"
     "sccp_prune: main: no checker for the step kind sccp_prune"
   refuses "sccp: a covered step the checker refuses" (sccp [⟨"adce", l m3⟩]) (objOf m1) "sccp" "adce: main: "
@@ -382,9 +385,9 @@ func private %main(v0.i256) -> i256 {
   -- the steps are checked one after the other, each given the object after it: a function the second lists, as the first leaves it
   accepts "sccp: two steps of one function" (sccp [⟨"adce", l (withDead (withDead m1 "v8.i256 = add v0 9.i256;"))⟩,
     ⟨"adce", l (withDead m1)⟩]) (objOf m1)
-  -- a pass with no checker for its steps refuses them, with the pass's kind (`aggregate_combine`)
-  refuses "aggregate_combine" (at' 1 [⟨"aggregate_combine", l m1⟩]) (objOf m1) "aggregate_combine"
-    "aggregate_combine: main: no checker for the step kind aggregate_combine"
+  -- a step of a kind with no checker refuses it, with the step's kind
+  refuses "aggregate_combine" (at' 1 [⟨"unchecked", l m1⟩]) (objOf m1) "aggregate_combine"
+    "unchecked: main: no checker for the step kind unchecked"
   -- the raw cleanup's `dead_alloca_trees` (the nineteenth pass): `mem_adce` and `mem_cfg_cleanup` are covered, `dead_slots` is not
   let rawPcs := Group.rawPasses
   let atRaw (ss : List Group.Sub) : List Group.Step := (Group.empty rawPcs).set 18 (.step ⟨ss, ⟨[], []⟩⟩)
