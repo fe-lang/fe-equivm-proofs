@@ -1,0 +1,181 @@
+import Fe.Sonatina.Stage3.Steps.ConstDataEntry
+
+/-!
+# A changed function (`s3/constdata`, stage 3)
+
+`kOf`: the conventions of the functions of the input: a function with `constref` parameters is called with their addresses
+(`ArgsRel`), every other one with related values.  `funcSim_changed`: the output of a changed function refines the input's at its
+convention, block by block (`block_sim`), from the entry (`Inv.entry`).
+-/
+
+namespace Fe.Sonatina.Stage3.Place.ConstData
+
+open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.DefinedH
+
+/-! ## The conventions -/
+
+/-- The convention of the callee `g`, by the parameter types the input declares it with. -/
+def kOf (c' c : H.Ctx) (I : ExecutionEnv) (cp : String → Option (List Ty)) (g : String) : Conv (Rel2.injW c' c I) :=
+  match cp g with
+  | some ps =>
+    { pre := fun ρ cl => ArgsRel c' c ρ ps cl.args' cl.args ∧ StRelW ρ cl.st' cl.st
+      rv := fun _ ρ₁ _ r => List.Forall₂ (ValRel ρ₁.inj) r.vals' r.vals }
+  | none => Conv.id _
+
+theorem ArgsRel.unit {c' c : H.Ctx} {ρ : InjW} :
+    ∀ {n : Nat} {vs' vs : List H.Val}, ArgsRel c' c ρ (List.replicate n Ty.unit) vs' vs → List.Forall₂ (ValRel ρ.inj) vs' vs
+  | 0, [], [], _ => .nil
+  | 0, [], _ :: _, h => by simp [ArgsRel] at h
+  | 0, _ :: _, _, h => by simp [ArgsRel] at h
+  | n + 1, [], _, h => by simp [List.replicate_succ, ArgsRel] at h
+  | n + 1, _ :: _, [], h => by simp [List.replicate_succ, ArgsRel] at h
+  | n + 1, v' :: vs', v :: vs, h => by
+    simp only [List.replicate_succ, ArgsRel] at h
+    exact .cons (ArgRel.valRel h.1 fun t ht => by cases ht) (ArgsRel.unit h.2)
+
+theorem callOk_of_table {fx : Fx} {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)}
+    (hC : CallLeConv (kOf c' c I fx.cx.calleeParams) C' C) : CallOk fx c' c I C' C where
+  known g ps hps := by
+    refine ⟨kOf c' c I fx.cx.calleeParams g, hC g, fun ρ cl h1 h2 => ?_, fun ρ ρ₁ cl r h => ?_⟩
+    · unfold kOf
+      rw [hps]
+      exact ⟨h1, h2⟩
+    · unfold kOf at h
+      rw [hps] at h
+      exact h
+  other g hn := by
+    refine ⟨kOf c' c I fx.cx.calleeParams g, hC g, fun n ρ cl h1 h2 => ?_, fun ρ ρ₁ cl r h => ?_⟩
+    · unfold kOf
+      rw [hn]
+      exact ⟨h1.unit, h2⟩
+    · unfold kOf at h
+      rw [hn] at h
+      exact h
+
+/-! ## The blocks of the two functions -/
+
+theorem block_pair : ∀ (l l' : List HBlock), l.map (·.id) = l'.map (·.id) → ∀ {id : Nat} {blk' : HBlock},
+    l'.find? (·.id == id) = some blk' → ∃ blk, l.find? (·.id == id) = some blk ∧ (blk, blk') ∈ l.zip l'
+  | [], [], _, _, _, h => by simp at h
+  | [], _ :: _, h, _, _, _ => by simp at h
+  | _ :: _, [], h, _, _, _ => by simp at h
+  | b :: bs, b' :: bs', h, id, blk', hf => by
+    simp only [List.map_cons, List.cons.injEq] at h
+    by_cases hb : (b'.id == id) = true
+    · simp only [List.find?_cons, hb] at hf
+      cases hf
+      refine ⟨b, ?_, by simp⟩
+      simp only [List.find?_cons, h.1, hb]
+    · simp only [List.find?_cons, hb] at hf
+      obtain ⟨blk, hblk, hmem⟩ := block_pair bs bs' h.2 hf
+      refine ⟨blk, ?_, by simp [hmem]⟩
+      simp only [List.find?_cons, h.1, hb]
+      exact hblk
+
+theorem oneBlock_block {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)} {f : HFunc} {s : (HLang c I).BState}
+    {n : Next (HLang c I)} (h : OneBlock (HLang c I) C f s n) : ∃ blk, f.block? s.2.2.1 = some blk := by
+  cases h with
+  | goto hb => exact ⟨_, hb⟩
+  | ret hb => exact ⟨_, hb⟩
+  | halt hb => exact ⟨_, hb⟩
+  | bodyHalt hb => exact ⟨_, hb⟩
+
+/-- What the check of a changed function gives the simulation. -/
+structure FuncFacts (fx : Fx) (S : St) (f f' : HFunc) : Prop where
+  fx_f : fx.f = f
+  fresh : ∀ x, fx.fresh x = !f.ids.contains x
+  refs : fx.refParams = (org0Of f).map (·.1)
+  hP : hPre f = true
+  params : f'.params = f.params.map fun q => (q.1, paramOut q.2)
+  ids : f.blocks.map (·.id) = f'.blocks.map (·.id)
+  final : Final fx S
+  org : ∀ p o, S.org.lookup p = some o → p ∈ fx.refParams →
+    ∃ t, (p, Ty.constRef t) ∈ f.params ∧ o.ty = t ∧ o.root = .param p ∧ o.exp = .ok ⟨none, 0, [(p, 1)]⟩
+  blocks : ∀ blk blk', (blk, blk') ∈ f.blocks.zip f'.blocks → ∃ st_in st_out, BlockFacts fx S blk blk' st_in st_out
+
+theorem Inv.reset_lin {fx : Fx} {c' c : H.Ctx} {S st st₂ : St} {ρ : InjW} {e' e : HEnv} {σ' σ : H.State}
+    (h : Inv fx c' c S st ρ e' e σ' σ) (hl : st₂.lin = []) : Inv fx c' c S st₂ ρ e' e σ' σ :=
+  ⟨h.rel, h.kept, h.hide, h.sub, h.org, h.agg, by
+    rw [hl]
+    exact ⟨fun k l hk => by simp at hk, fun k l hk => by simp at hk, fun k hk => by simp at hk, h.lin.params⟩⟩
+
+section changed
+
+variable {fx : Fx} {S' : HSection} {c : H.Ctx} {I : ExecutionEnv} {S : St} {f f' : HFunc}
+
+theorem funcSim_changed {g : String} (FF : FuncFacts fx S f f') (hps : fx.cx.calleeParams g = some (f.params.map (·.2)))
+    (hsg : SecGood S'.ctx c fx.cx) (hcode : ∃ code tail, S'.GlobalsRead code ∧ I.code = code ++ tail)
+    (hfit : fx.cx.allowZeroFill = true → I.code.size < 2 ^ 256) (hsym : ∀ n, n ∉ fx.cx.blobs → S'.ctx.symbol n = c.symbol n)
+    (C : CallRel (HLang c I)) : FuncSimConv (kOf S'.ctx c I fx.cx.calleeParams) g C f' f := by
+  intro C' hC ρ₀ cl o' hpre ⟨e', env', he', hp', hr'⟩
+  have hK : kOf S'.ctx c I fx.cx.calleeParams g =
+      { pre := fun ρ cl => ArgsRel S'.ctx c ρ (f.params.map (·.2)) cl.args' cl.args ∧ StRelW ρ cl.st' cl.st
+        rv := fun _ ρ₁ _ r => List.Forall₂ (ValRel ρ₁.inj) r.vals' r.vals } := by
+    unfold kOf
+    rw [hps]
+  have hpre' := hpre
+  rw [hK] at hpre'
+  obtain ⟨hargs, hst⟩ := hpre'
+  have hp'' : H.bindVals S'.ctx.structs {} (f.params.map fun q => (q.1, paramOut q.2)) cl.args' = some env' := by
+    rw [← FF.params]; exact hp'
+  obtain ⟨env, hb⟩ := bind_entry hsg.structs hargs hp''
+  have he'' : f'.blocks.head? = some e' := he'
+  obtain ⟨e₀, he₀, he₀id⟩ : ∃ e₀, f.blocks.head? = some e₀ ∧ e₀.id = e'.id := by
+    have := FF.ids
+    cases hf : f.blocks with
+    | nil =>
+      rw [hf] at this
+      cases hf' : f'.blocks with
+      | nil => rw [hf'] at he''; cases he''
+      | cons => rw [hf'] at this; simp at this
+    | cons b bs =>
+      cases hf' : f'.blocks with
+      | nil => rw [hf'] at he''; cases he''
+      | cons b' bs' =>
+        rw [hf, hf'] at this
+        rw [hf'] at he''
+        cases he''
+        exact ⟨b, rfl, (List.cons.inj this).1⟩
+  have hbi := entry_inv FF.hP he₀ hb
+  have hinv := Inv.entry FF.fx_f FF.fresh FF.refs FF.hP FF.final FF.org hst hargs hp'' hb
+  have W : WalkCtx fx S' c I C' C S :=
+    { final := FF.final, sg := hsg, code := hcode, fit := hfit, calls := callOk_of_table hC, sym := hsym }
+  have sim : Sim2 (HLang S'.ctx I) (HLang c I) C' C f' f
+      (fun s' s => ∃ ρ, InjW.le ρ₀ ρ ∧ s'.2.1 = s.2.1 ∧ s'.2.2.1 = s.2.2.1 ∧ Inv fx S'.ctx c S {} ρ s'.1 s.1 s'.2.2.2 s.2.2.2 ∧
+        BlockInv f c.structs s.1 s.2.1 s.2.2.1)
+      (fun o' o => (kOf S'.ctx c I fx.cx.calleeParams g).post ρ₀ cl o' o) := by
+    intro ⟨e'₁, prev', id', σ'₁⟩ ⟨e₁, prev, id, σ₁⟩ n' ⟨ρ, hle₀, hprev, hid, hinv, hbi⟩ h
+    simp only at hprev hid hinv hbi
+    subst hprev hid
+    obtain ⟨blk', hb'⟩ := oneBlock_block h
+    obtain ⟨blk, hb, hpair⟩ := block_pair f.blocks f'.blocks FF.ids hb'
+    obtain ⟨st_in, st_out, BF⟩ := FF.blocks blk blk' hpair
+    rcases block_sim W FF.hP hb hb' hbi.reach BF (hinv.reset_lin BF.lin) hbi h with ⟨x, hx, hex⟩ | hout
+    · exact .inl ⟨x, hx, hex⟩
+    · right
+      cases n' with
+      | next t' =>
+        obtain ⟨e'₂, p', d, σ'₃⟩ := t'
+        obtain ⟨hp, ρ', e₂, σ₃, hle, hone, hinv₂, hbi₂⟩ := hout
+        exact ⟨(e₂, some id', d, σ₃), ⟨ρ', InjW.le_trans hle₀ hle, hp, rfl, hinv₂.reset_lin rfl, hbi₂⟩,
+          fun o ho => .next hone ho⟩
+      | done o'' =>
+        cases o'' with
+        | ret vs' σ'₃ =>
+          obtain ⟨ρ', vs, σ₃, hle, hone, hv, hst₃⟩ := hout
+          refine ⟨.ret vs σ₃, .done hone, ?_⟩
+          show (kOf S'.ctx c I fx.cx.calleeParams g).post ρ₀ cl (.ret vs' σ'₃) (.ret vs σ₃)
+          rw [hK]
+          exact ⟨ρ', InjW.le_trans hle₀ hle, hst₃, hv⟩
+        | halt x =>
+          refine ⟨.halt x, .done hout, ?_⟩
+          show (kOf S'.ctx c I fx.cx.calleeParams g).post ρ₀ cl (.halt x) (.halt x)
+          rw [hK]
+          rfl
+  obtain ⟨o, ho, hres⟩ := sim.run hr' (env, none, e₀.id, cl.st)
+    ⟨ρ₀, InjW.le_refl ρ₀, rfl, he₀id.symm, hinv, hbi⟩
+  exact ⟨o, ⟨e₀, env, he₀, hb, ho⟩, hres⟩
+
+end changed
+
+end Fe.Sonatina.Stage3.Place.ConstData
