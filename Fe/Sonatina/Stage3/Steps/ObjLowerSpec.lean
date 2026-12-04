@@ -146,7 +146,10 @@ inductive Win (cx : Cx) (fresh : Nat → Prop) : HStmt → List HStmt → List H
       (hlv : liveTy cx.structs cx.em cx.dead sizeFuel (.enum E) = true) :
       Win cx fresh ⟨[(v, .objRef F)], .enumProj E o V k⟩ (stmts ++ rest) rest
   | plain {s : HStmt} {rest : List HStmt} (hn : HInst.isObj s.inst = false)
-      (hinv : cx.needsCheck s = true → cx.refStmtOk s = .ok ()) :
+      (hinv : cx.needsCheck s = true → cx.refStmtOk s = .ok ())
+      (hlive : cx.needsCheck s = false → ∀ T ∈ s.inst.tys, liveTy cx.structs cx.em cx.dead sizeFuel T = true)
+      (hgep : ∀ P base i rest', s.inst = .gep (.ptr P) base (i :: rest') →
+        liveTy cx.structs cx.em cx.dead sizeFuel P = true ∧ cx.pathOk sizeFuel P rest' = true) :
       Win cx fresh s (lowerStmt cx.em cx.ren s :: rest) rest
 
 /-- The head of the output once the window of the two input statements `enum.make @E #V a₀ …; obj.store o v` has
@@ -611,6 +614,20 @@ theorem pteeInst_of {cx : Cx} {i : HInst} {P : Ty} (hpi : cx.pteeInst i = true) 
     cx.pteeOk P = true := by
   simpa [Cx.pteeInst, hP] using hpi
 
+theorem keptOk_spec {cx : Cx} {s : HStmt} (h : cx.keptOk s = true) :
+    (cx.needsCheck s = false → ∀ T ∈ s.inst.tys, liveTy cx.structs cx.em cx.dead sizeFuel T = true) ∧
+      ∀ P base i rest', s.inst = .gep (.ptr P) base (i :: rest') →
+        liveTy cx.structs cx.em cx.dead sizeFuel P = true ∧ cx.pathOk sizeFuel P rest' = true := by
+  unfold Cx.keptOk at h
+  simp only [Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true] at h
+  obtain ⟨h1, h2⟩ := h
+  refine ⟨fun hn T hT => ?_, fun P base i rest' hg => ?_⟩
+  · rcases h1 with h1 | h1
+    · rw [h1] at hn; cases hn
+    · exact h1 T hT
+  · rw [hg] at h2
+    simpa only [Bool.and_eq_true] using h2
+
 theorem win_spec {cx : Cx} {fresh : Nat → Prop} {s : HStmt} {out rest : List HStmt} {ks : List Nat}
     (hf : ∀ y, cx.FreshP y → fresh y) (h₀ : cx.win s out = .ok (rest, ks)) : Win cx fresh s out rest := by
   have hpi : cx.pteeInst s.inst = true := by
@@ -645,17 +662,21 @@ theorem win_spec {cx : Cx} {fresh : Nat → Prop} {s : HStmt} {out rest : List H
         simp only [decide_eq_true_eq] at hc
         subst hc
         split at h
-        · rename_i hinv
+        · rename_i hk
+          obtain ⟨hlive, hgep⟩ := keptOk_spec hk
           split at h
-          · rename_i hok
+          · rename_i hinv
+            split at h
+            · rename_i hok
+              simp only [Except.ok.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, -⟩ := h
+              exact Win.plain rfl (fun _ => hok) hlive hgep
+            · simp at h
+          · rename_i hinv
             simp only [Except.ok.injEq, Prod.mk.injEq] at h
             obtain ⟨rfl, -⟩ := h
-            exact Win.plain rfl (fun _ => hok)
-          · simp at h
-        · rename_i hinv
-          simp only [Except.ok.injEq, Prod.mk.injEq] at h
-          obtain ⟨rfl, -⟩ := h
-          exact Win.plain rfl (fun h' => absurd h' hinv)
+            exact Win.plain rfl (fun h' => absurd h' hinv) hlive hgep
+        · simp at h
       · simp at h
 
 /-! ## Bodies, terminators, blocks -/

@@ -353,7 +353,9 @@ def refStmtOk (cx : Cx) (s : HStmt) : Except String Unit :=
   | .aggMake T args, [(_, T₀)] =>
     match T, T.fieldTys cx.structs with
     | .struct _, some ftys | .array _ _, some ftys =>
-      if T₀ == T && !hasRef cx.structs sizeFuel T && Ty.vType cx.structs sizeFuel T && cx.argsOk args ftys then .ok ()
+      if T₀ == T && !hasRef cx.structs sizeFuel T && Ty.vType cx.structs sizeFuel T && cx.argsOk args ftys then
+        if liveTy cx.structs cx.em cx.dead sizeFuel T then .ok ()
+        else .error "an agg.make of a type that names an enum or a struct the pass leaves unlowered"
       else .error "an agg.make of an aggregate that holds a reference, or of arguments that are not its fields"
     | _, _ => .error "an agg.make of a type that is no struct or array"
   | .extractConst a k, [(_, F)] =>
@@ -467,6 +469,16 @@ def pteeInst (cx : Cx) (i : HInst) : Bool :=
   match i.pointee with
   | some P => cx.pteeOk P
   | none => true
+
+/-- What a statement the pass keeps (it is no object or enum instruction) needs of the types it names besides
+    `refStmtOk`: those of a statement the checker does not look into are lowered consistently (the declarations
+    give the result and operand types, not the type of an `mload`, an `alloca`, a `cast`, a `gep`), and a `gep`
+    through a pointer goes through structs and arrays only (`pathOk`), in a type lowered consistently. -/
+def keptOk (cx : Cx) (s : HStmt) : Bool :=
+  (cx.needsCheck s || s.inst.tys.all (liveTy cx.structs cx.em cx.dead sizeFuel)) &&
+    match s.inst with
+    | .gep (.ptr P) _ (_ :: rest) => liveTy cx.structs cx.em cx.dead sizeFuel P && cx.pathOk sizeFuel P rest
+    | _ => true
 
 /-- The window of one statement of the input at the head of the output: the rest of the output, the
     ids of the input's results that `ren` renames (those of deleted `obj.materialize.stack`s and
@@ -612,11 +624,13 @@ def winCore (cx : Cx) (s : HStmt) (out : List HStmt) : Except String (List HStmt
     match out with
     | s' :: rest =>
       if decide (s' = lowerStmt cx.em cx.ren s) then
-        if cx.needsCheck s then
-          match cx.refStmtOk s with
-          | .ok () => .ok (rest, [])
-          | .error e => .error e
-        else .ok (rest, [])
+        if cx.keptOk s then
+          if cx.needsCheck s then
+            match cx.refStmtOk s with
+            | .ok () => .ok (rest, [])
+            | .error e => .error e
+          else .ok (rest, [])
+        else .error "a kept statement names a type the pass leaves unlowered, or a gep whose path leaves the aggregates"
       else .error "a statement differs"
     | [] => .error "the output lacks a statement"
 

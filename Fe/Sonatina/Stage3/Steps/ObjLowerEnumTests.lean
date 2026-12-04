@@ -2086,4 +2086,42 @@ H requires a type that is no `hType` for `objStoreV`: at an `hType` the input ha
   | .error e => e == "an object store of a type that is a raw type (obj.store, not objStoreV)"
   | .ok _ => false
 
+/-! ### X9: a kept statement is checked for the types it names
+
+The declarations give the types of the results and of the operands, not those of an `mload`, a `gep` or an `agg.make`:
+a type the pass leaves unlowered (`dead`), a `gep` whose path continues through a scalar, an `agg.make` of an aggregate
+that holds an enum the pass does not lower. -/
+
+def cxK : Cx :=
+  ⟨[("D", [.int 256]), ("S", [.int 256])], [("D", [.int 256]), ("S", [.int 256])], [], [], ["D"], [],
+    [(0, .ptr (.struct "D")), (2, .ptr (.struct "S"))], [], [], [], []⟩
+
+#guard
+  let s : HStmt := ⟨[(1, .int 256)], .base (.mload (.var 0) (.struct "D"))⟩
+  match cxK.win s [lowerStmt [] [] s] with
+  | .error e => e == "a kept statement names a type the pass leaves unlowered, or a gep whose path leaves the aggregates"
+  | .ok _ => false
+
+#guard
+  let s : HStmt := ⟨[(3, .ptr (.int 256))], .gep (.ptr (.struct "S")) (.var 2) [.imm 64 0, .imm 64 0, .imm 64 0]⟩
+  match cxK.win s [lowerStmt [] [] s] with
+  | .error e => e == "a kept statement names a type the pass leaves unlowered, or a gep whose path leaves the aggregates"
+  | .ok _ => false
+
+#guard
+  let s : HStmt := ⟨[(3, .ptr (.int 256))], .gep (.ptr (.struct "S")) (.var 2) [.imm 64 0, .imm 64 0]⟩
+  match cxK.win s [lowerStmt [] [] s] with
+  | .ok (rest, ks) => rest.isEmpty && ks.isEmpty
+  | .error _ => false
+
+def cxM : Cx :=
+  ⟨enumDecl "E" [("a", [.int 256]), ("b", [])] ++ [("W", [.enum "E"])], [], [], [], [], [],
+    [(0, .enum "E")], [], [], [], []⟩
+
+#guard
+  let s : HStmt := ⟨[(1, .struct "W")], .aggMake (.struct "W") [.op (.var 0)]⟩
+  match cxM.win s [lowerStmt [] [] s] with
+  | .error e => e == "an agg.make of a type that names an enum or a struct the pass leaves unlowered"
+  | .ok _ => false
+
 end Fe.Sonatina.Stage3.Place.ObjLower.Tests

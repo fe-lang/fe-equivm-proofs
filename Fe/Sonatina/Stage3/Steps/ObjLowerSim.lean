@@ -571,7 +571,8 @@ theorem refStmtOk_shape {cx : Cx} {s : HStmt} (h : cx.refStmtOk s = .ok ()) :
     (∃ cnd a b D v, s.inst = .base (.select cnd a b) ∧ s.dsts = [(v, D)] ∧ cx.opTy' a = some D ∧
       cx.opTy' b = some D ∧ cx.refOp cnd = false) ∨
     (∃ T args v ftys, s.inst = .aggMake T args ∧ s.dsts = [(v, T)] ∧ T.fieldTys cx.structs = some ftys ∧
-      hasRef cx.structs sizeFuel T = false ∧ Ty.vType cx.structs sizeFuel T = true ∧ cx.argsOk args ftys = true) ∨
+      hasRef cx.structs sizeFuel T = false ∧ Ty.vType cx.structs sizeFuel T = true ∧ cx.argsOk args ftys = true ∧
+      liveTy cx.structs cx.em cx.dead sizeFuel T = true) ∨
     (∃ a k v F T ftys, s.inst = .extractConst a k ∧ s.dsts = [(v, F)] ∧ cx.opTy' a = some T ∧
       T.fieldTys cx.structs = some ftys ∧ hasRef cx.structs sizeFuel T = false ∧ ftys[k]? = some F) := by
   obtain ⟨dsts, inst⟩ := s
@@ -613,7 +614,10 @@ theorem refStmtOk_shape {cx : Cx} {s : HStmt} (h : cx.refStmtOk s = .ok ()) :
           · rename_i hc
             simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hc
             obtain ⟨⟨⟨rfl, hr⟩, hv⟩, ha⟩ := hc
-            exact ⟨_, args, v, ftys, rfl, rfl, hf, hr, hv, ha⟩
+            split at h
+            · rename_i hl
+              exact ⟨_, args, v, ftys, rfl, rfl, hf, hr, hv, ha, hl⟩
+            · simp at h
           · simp at h
     · simp at h
   | extractConst a k =>
