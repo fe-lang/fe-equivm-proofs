@@ -50,46 +50,42 @@ theorem expLin_static {cx : Cx} {st : St} {root : CRoot} {off : Nat} {l : Lin} (
 
 /-! ## The forms of dynamic references -/
 
-theorem linOf_free {st : St} {x : Nat} (hs : st.sub.lookup x = none) (hl : st.lin.lookup x = none) :
-    linOf st.lin (st.subOp (.var x)) = ⟨none, 0, [(x, 1)]⟩ := by
-  simp [St.subOp, hs, linOf, hl]
-
 /-- The form of a dynamic reference adds each index, scaled, to the form of its static part: the same base and offset, the terms of
     the static part and the indices, and the value the sum of the static part's and the scaled words of the indices. -/
 theorem expDyn_spec {st : St} : ∀ (dyn : List (Nat × Nat)) (l l' : Lin), expDyn st l dyn = .ok l' →
-    (∀ y ∈ dyn, st.sub.lookup y.1 = none ∧ st.lin.lookup y.1 = none) →
     l'.base = l.base ∧ l'.off = l.off ∧ (∀ t ∈ l'.terms, t.1 ∈ l.terms.map (·.1) ∨ ∃ w, (t.1, w) ∈ dyn) ∧
       ∀ (sym : String → Nat) (wd : Nat → Nat), l'.eval sym wd = l.eval sym wd + (dyn.map fun y => 32 * y.2 * wd y.1).sum
-  | [], l, l', h, _ => by
+  | [], l, l', h => by
     simp only [expDyn, pure, Except.pure, Except.ok.injEq] at h
     subst h
     exact ⟨rfl, rfl, fun t ht => .inl (List.mem_map.mpr ⟨t, ht, rfl⟩), fun _ _ => by simp⟩
-  | (x, w) :: rest, l, l', h, hy => by
-    have hx := hy (x, w) (by simp)
+  | (x, w) :: rest, l, l', h => by
     unfold expDyn at h
-    rw [linOf_free hx.1 hx.2] at h
-    simp only [Lin.scale] at h
-    have hadd : Lin.add l ⟨none, 32 * w * 0, [(x, 32 * w * 1)]⟩ =
-        some ⟨l.base, l.off + 32 * w * 0, addTerms l.terms [(x, 32 * w * 1)]⟩ := by
+    have hadd : Lin.add l ⟨none, 0, [(x, 32 * w)]⟩ = some ⟨l.base, l.off + 0, addTerms l.terms [(x, 32 * w)]⟩ := by
       unfold Lin.add
       cases hb : l.base <;> simp
-    simp only [Lin.map, hadd] at h
-    obtain ⟨hb, ho, ht, he⟩ := expDyn_spec rest _ l' h (fun y hy' => hy y (List.mem_cons_of_mem _ hy'))
+    simp only [hadd] at h
+    obtain ⟨hb, ho, ht, he⟩ := expDyn_spec rest _ l' h
     refine ⟨hb, by simp [ho], fun t htm => ?_, fun sym wd => ?_⟩
     · rcases ht t htm with h1 | ⟨w', hw'⟩
       · simp only [List.mem_map] at h1
         obtain ⟨u, hu, hu1⟩ := h1
-        have hu' : u.1 ∈ (addTerms l.terms [(x, 32 * w * 1)]).map (·.1) := List.mem_map.mpr ⟨u, hu, rfl⟩
+        have hu' : u.1 ∈ (addTerms l.terms [(x, 32 * w)]).map (·.1) := List.mem_map.mpr ⟨u, hu, rfl⟩
         rw [mem_addTerms] at hu'
         simp only [List.mem_map, List.mem_singleton] at hu'
         rcases hu' with ⟨v, hv, hv1⟩ | ⟨v, hv, hv1⟩
         · exact .inl (List.mem_map.mpr ⟨v, hv, by rw [hv1, hu1]⟩)
         · exact .inr ⟨w, by rw [← hu1, ← hv1, hv]; simp⟩
       · exact .inr ⟨w', List.mem_cons_of_mem _ hw'⟩
-    · rw [he sym wd]
-      unfold Lin.eval
-      simp only [addTerms_sum, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, List.sum_cons]
-      omega
+    · have h1 : Lin.eval sym wd ⟨l.base, l.off + 0, addTerms l.terms [(x, 32 * w)]⟩ =
+          Lin.eval sym wd l + 32 * w * wd x := by
+        unfold Lin.eval
+        dsimp only
+        simp only [addTerms_sum, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil]
+        ring
+      rw [he sym wd, h1]
+      simp only [List.map_cons, List.sum_cons]
+      ring
 
 theorem expLin_ok_of_ok {cx : Cx} {st st' : St} {root : CRoot} {off off' : Nat} {l : Lin}
     (h : expLin cx st root off [] = .ok l) : ∃ l', expLin cx st' root off' [] = .ok l' := by
@@ -206,23 +202,24 @@ theorem Inv.insert_in {fx : Fx} {c' c : H.Ctx} {S st : St} {ρ : InjW} {e' e : H
       exact ⟨v, by rw [insert_get, if_pos rfl], hsub op hop v' hv'⟩
     · obtain ⟨w, hw, hr⟩ := hinv.sub x op hop v' hv'
       exact ⟨w, by rw [insert_get, if_neg (Ne.symm hxd)]; exact hw, hr⟩
-  org x o hx w hw := by
+  org x o hx hg w hw := by
     by_cases hxd : x = d
     · subst hxd
       rw [insert_get, if_pos rfl] at hw
       cases hw
       exact horg o hx
     · rw [insert_get, if_neg (Ne.symm hxd)] at hw
-      exact hinv.org x o hx w hw
-  agg x ty o hx w hw := by
+      exact hinv.org x o hx hg w hw
+  agg x ty o hx hg w hw := by
     by_cases hxd : x = d
     · subst hxd
       rw [insert_get, if_pos rfl] at hw
       cases hw
       exact hagg ty o hx
     · rw [insert_get, if_neg (Ne.symm hxd)] at hw
-      exact hinv.agg x ty o hx w hw
+      exact hinv.agg x ty o hx hg w hw
   lin := hinv.lin
+  locFz := hinv.locFz
 
 
 section refs

@@ -195,14 +195,11 @@ def St.claim (st : St) (key : Nat) (xs : List Nat) : Option St :=
   if distinct xs && xs.all (fun x => !st.isOwned x) then some { st with owned := xs.map (·, key) ++ st.owned } else none
 
 /-- The form the output's address computation must have: the dynamic indices of the origin, one at a time. -/
-def expDyn (st : St) : Lin → List (Nat × Nat) → Except String Lin
+def expDyn (_st : St) : Lin → List (Nat × Nat) → Except String Lin
   | l, [] => pure l
   | l, (x, w) :: rest =>
-    match (linOf st.lin (st.subOp (.var x))).scale (32 * w) with
-    | some t =>
-      match l.add t with
-      | some l' => expDyn st l' rest
-      | none => throw "an index that is an address"
+    match l.add ⟨none, 0, [(x, 32 * w)]⟩ with
+    | some l' => expDyn _st l' rest
     | none => throw "an index that is an address"
 
 /-- The form the output's address computation of a reference must have, from its root, its static offset in words and its
