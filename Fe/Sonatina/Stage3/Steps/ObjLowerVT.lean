@@ -70,7 +70,8 @@ def Val.extractPath : H.Val → List (Nat × Ty) → Option H.Val
   | _, _ :: _ => none
 
 /-- The value of type `ty` at payload word `word` of the lowered enum value `v'` (`read_word_value`, `readWordF`): the
-    node the layout's path reaches, cast to `ty` if it is a leaf of another type, and the aggregate of its children's
+    node the layout's path reaches, cast to `ty` if it is a leaf of another type (a cast that does not keep the cells of the word, a wrapped integer, is no
+    read of a field), and the aggregate of its children's
     values if `ty` has children.  A type with no word is `zero.T` (`evalAggArg`). -/
 def readWordVal (structs' : List (String × List Ty)) (le : LoweredEnum) :
     Nat → Nat → Ty → H.Val → Option H.Val
@@ -84,7 +85,9 @@ def readWordVal (structs' : List (String × List Ty)) (le : LoweredEnum) :
       let (_, nodeTy) ← path.getLast?
       if nodeTy == ty then Val.extractPath v' path
       else match ty.fieldTys structs' with
-        | none => (Val.extractPath v' path).bind fun leaf => castWordVal leaf nodeTy ty
+        | none =>
+          (Val.extractPath v' path).bind fun leaf =>
+            (castWordVal leaf nodeTy ty).filter fun y => y.cells == leaf.cells
         | some children =>
           let r ← children.foldlM (fun (acc : Nat × List H.Val) child => do
             let x ← readWordVal structs' le fuel acc.1 child v'

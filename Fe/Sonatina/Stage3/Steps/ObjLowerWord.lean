@@ -332,7 +332,14 @@ theorem readWordVal_fitsIn {structs' : List (String × List Ty)} {le : LoweredEn
                   · exact absurd (by simp [hU]) hb
                   · exact hU
                 have hW := PathTy.wordTy hsuf (WordTy.of_wordType _ _ (hwt part hpart))
-                exact castWordVal_fits (WordTy.leaf hW hU') hleaf h
+                cases hc : castWordVal leaf U ty with
+                | none => simp [hc] at h
+                | some y =>
+                  simp only [hc, Option.filter] at h
+                  split at h
+                  · obtain rfl := Option.some.inj h
+                    exact castWordVal_fits (WordTy.leaf hW hU') hleaf hc
+                  · cases h
             | some children =>
               simp only [hf, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
               obtain ⟨r, hr, rfl⟩ := h
