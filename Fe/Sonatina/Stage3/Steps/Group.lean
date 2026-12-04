@@ -406,8 +406,8 @@ def aggAliasAs (kind : String) : SubCheck :=
 def brCanonAs (kind : String) : SubCheck :=
   .ofUpdate kind BrCanon.checkUpdate BrCanon.checkUpdate_sound BrCanon.whyUpdate
 
-/-- A step kind checked by `SigOpt.checkUpdate` (`uniform_const_arg`, `dead_arg_elim`, `dead_ret_elim`: the signatures of functions and
-    the calls of them change together). -/
+/-- A step kind checked by `SigOpt.checkUpdate` (`uniform_const_arg`, `dead_arg_elim`, `dead_ret_elim`, `forwarded_ret_elim`: the signatures of
+    functions and the calls of them change together). -/
 def sigOptAs (kind : String) : SubCheck :=
   .ofUpdate kind SigOpt.checkUpdate SigOpt.checkUpdate_sound SigOpt.whyUpdate
 
@@ -449,8 +449,7 @@ existing checker covers are those the census of `scripts/GroupCensus.lean` found
 | `known_bits_simplify` | `KbAlias` (the identities `or x 0`, `xor x 0`) | the two `known_bits_simplify` |
 | `sccp_fold` | `GepFold` (a `gep` with zero indices to a `bitcast`; no other fold) | the `sccp` passes |
 | `branch_canonicalize` | `BrCanon` (`ne` to `eq`, `ne x 0` to `is_zero x`, `eq x 1.i1` to `x`) | every `branch_canonicalize` |
-| `dead_arg_elim`, `uniform_const_arg`, `dead_ret_elim` | `SigOpt` (a parameter or result lane dropped, an immediate put in the body, with the calls) | every pass of these names |
-| `forwarded_ret_elim` | `SigOpt`, which refuses a forwarded lane | the pass |
+| `dead_arg_elim`, `uniform_const_arg`, `dead_ret_elim`, `forwarded_ret_elim` | `SigOpt` (a parameter or result lane dropped, an immediate put in the body, a forwarded result replaced by the argument, with the calls) | every pass of these names |
 | `cfg_cleanup` | `Merge`, or `TrivPhi` (trivial phis) | every `cfg_cleanup` pass, and the step of `sccp` and `licm` |
 | `mem_adce`, `mem_cfg_cleanup` | `AdceNorm`, `Merge` | `dead_alloca_trees` |
 | `load_store` | `AdceNorm` | the last `load_store` of the raw cleanup (place 65): the dead `evm_malloc`s it removes |
@@ -468,7 +467,7 @@ def sccpPass : PassCheck := .ofSubs "sccp" [adceAs "adce", cleanupAs "cfg_cleanu
 /-- `branch_canonicalize`: the condition of a `br` rewritten (`BrCanon`). -/
 def brCanonPass : PassCheck := .ofSubs "branch_canonicalize" [brCanonAs "branch_canonicalize"]
 
-/-- A pass that changes signatures (`dead_arg_elim`, `uniform_const_arg`, `dead_ret_elim`; `SigOpt`: a lane a pass forwards is refused). -/
+/-- A pass that changes signatures (`dead_arg_elim`, `uniform_const_arg`, `dead_ret_elim`, `forwarded_ret_elim`; `SigOpt`). -/
 def sigOptPass (name : String) : PassCheck := .ofSubs name [sigOptAs name]
 
 /-- `cfg_cleanup`: the removal and merging of blocks (`Merge`). -/

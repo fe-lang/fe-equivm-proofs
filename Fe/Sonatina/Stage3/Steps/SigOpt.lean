@@ -235,19 +235,27 @@ def occurs (f : HFunc) (v : Nat) : Bool :=
 def dstIds (f : HFunc) : List Nat :=
   f.blocks.flatMap fun b => b.phis.map (·.dst) ++ b.body.flatMap fun s => s.dsts.map (·.1)
 
-/-- No plan forwards a lane. -/
-def noFwd (P : Plans) : Bool :=
-  P.all fun (_, p) => p.lanes.all fun l => match l with
-    | .fwd _ => false
-    | _ => true
+/-- Each operand a call passes to a forwarded lane, as the replaced parameters have it, is in scope at the call. -/
+def fwdOk (P : Plans) (f : HFunc) : Bool :=
+  let D := Steps.defsOf f.skel
+  f.blocks.all fun b => b.body.zipIdx.all fun (s, k) => match callOf s with
+    | some (g, as) => match P.lookup g with
+      | some p => p.lanes.all fun l => match l with
+        | .fwd i => match as[i]? with
+          | some a => Steps.useOk D f.dom b.id k (resolve (constSub P f) a)
+          | none => false
+        | _ => true
+      | none => true
+    | none => true
 
 /-- The plan fits the function, its calls, its replacements; the function is well formed (`hPre`: SSA and dominance, so every
     operand the output drops is bound where it is dropped); nothing the plans drop is read by the output; no phi or statement
-    defines a replaced value; the parameters have distinct ids. -/
+    defines a parameter; the parameters have distinct ids. -/
 def wf (P : Plans) (f : HFunc) : Bool :=
-  ownOk P f && callsOk P (sigma P f) f && sigmaFinal (sigma P f) && noFwd P && hPre f &&
+  ownOk P f && callsOk P (sigma P f) f && sigmaFinal (sigma P f) && hPre f &&
     (dropIds P f).all (fun v => !occurs (xform P f) v) &&
-    (sigma P f).all (fun (x, _) => !(dstIds f).contains x) && decide (f.params.map (·.1)).Nodup
+    (constSub P f).all (fun (x, _) => !(dstIds f).contains x) && f.params.all (fun q => !(dstIds f).contains q.1) &&
+    decide (f.params.map (·.1)).Nodup && fwdOk P f
 
 /-- `f'` is the function the plans make of `f`. -/
 def checkFunc (P : Plans) (f f' : HFunc) : Bool :=
@@ -259,11 +267,12 @@ def whyFunc (P : Plans) (f f' : HFunc) : Option String :=
   else if !ownOk P f then some "the plan does not fit the function (lanes, a forwarded lane's parameter)"
   else if !callsOk P (sigma P f) f then some "a call does not fit its callee's plan (arguments, results, constant)"
   else if !sigmaFinal (sigma P f) then some "a replaced value is replaced by a replaced value"
-  else if !noFwd P then some "a plan forwards a lane"
   else if !hPre f then some "the input fails hPre"
   else if !(dropIds P f).all (fun v => !occurs (xform P f) v) then some "the output reads a value the plans drop"
-  else if !(sigma P f).all (fun (x, _) => !(dstIds f).contains x) then some "a replaced value is defined by a phi or statement"
+  else if !(constSub P f).all (fun (x, _) => !(dstIds f).contains x) then some "a replaced parameter is defined by a phi or statement"
+  else if !f.params.all (fun q => !(dstIds f).contains q.1) then some "a parameter is defined by a phi or statement"
   else if !decide (f.params.map (·.1)).Nodup then some "two parameters have one id"
+  else if !fwdOk P f then some "an argument a forwarded lane takes is not in scope at its call"
   else
     let g := xform P f
     if decide (g = f') then none
