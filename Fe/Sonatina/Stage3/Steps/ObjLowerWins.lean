@@ -654,4 +654,246 @@ theorem win_mat {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f
     exact .inr (.inr ⟨env', env.insert vR (.ptr bb o), st, st', fun post o' hex => ExecBodyO.step (.ok hst) hbind hex,
       hE₁, hEF, hS, hff, hrun⟩)
 
+/-! ## Loads -/
+
+theorem Ty.value_lowerTyE {em : EnumMap} {ty : Ty} (h : Ty.value ty = true) : Ty.value (lowerTyE em ty) = true := by
+  rcases Ty.value_cases h with ⟨n, rfl, hn⟩ | ⟨U, rfl⟩ <;> simpa [lowerTyE, Ty.value] using h
+
+theorem objLoad_cases {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) {I : ExecutionEnv} {env' env : HEnv} {st' st : H.State}
+    {ty : Ty} {obj obj' : Operand} {x : H.Val} {n : Nat} (hl : Ty.live c.structs em dead sizeFuel ty = true)
+    (hvt : Ty.vType c.structs sizeFuel ty = true) (hnr : hasRef c.structs sizeFuel ty = false)
+    (hn : H.sizeOf c.structs sizeFuel ty = some n) (hpos : 0 < n)
+    (hev : H.evalOp env obj = some x) (hev' : H.evalOp env' obj' = some x) (hsc : x.isScalar = true)
+    (hS : StP st' st) (hff : st'.FragFit) {vals : List H.Val} {st₁ : H.State}
+    (h : H.stepInst c' I env' st' (.base (.mload obj' (lowerTyE em ty))) = .ok vals st₁) :
+    H.stepInst c I env st (.objLoad ty obj) = .ub ∨ ∃ v v', vals = [v'] ∧ st₁ = st' ∧
+      H.stepInst c I env st (.objLoad ty obj) = .ok [v] st ∧ VT c' c em les ty v' v := by
+  simp only [H.stepInst, hev, hev', hsc, if_true] at h ⊢
+  by_cases hv : Ty.value ty = true
+  · have hv' := Ty.value_lowerTyE (em := em) hv
+    simp only [hv', hv, if_true, Ty.hType_value hv, Ty.sizeOf_value hv] at h ⊢
+    rw [hS.range] at h
+    rcases hr : st.range x 32 with _ | r
+    · left; simp [hr]
+    · cases r with
+      | empty => exact absurd hr (State.range_ne_empty (by decide))
+      | «at» b o =>
+        simp only [hr] at h ⊢
+        by_cases hw : (st.cellsAt b o 32).all MByte.written = true
+        · simp only [hw, if_true, State.loadTy_value c.structs st b sizeFuel o hv]
+          rcases hld : st.load b o ty with _ | v
+          · left; simp
+          · right
+            have hld' : st'.load b o (lowerTyE em ty) = some v := by
+              rcases Ty.value_cases hv with ⟨k, rfl, hk⟩ | ⟨U, rfl⟩
+              · simpa [lowerTyE] using hS.load hld
+              · rw [lowerTyE, load_ptr_irrel st' b o (lowerTyE em U) U]; exact hS.load hld
+            simp only [hld', IRes.ok.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            refine ⟨v, v, rfl, rfl, by simp, ?_⟩
+            rcases Ty.value_cases hv with ⟨k, rfl, hk⟩ | ⟨U, rfl⟩
+            · exact .int k v
+            · exact .ptr U v
+        · left; simp [hw]
+  · have hv'f : ¬ Ty.value (lowerTyE em ty) = true := by
+      intro hh
+      cases ty with
+      | int k => exact hv (by simpa [lowerTyE] using hh)
+      | ptr U => exact hv (by simp [Ty.value])
+      | objRef U => simp [hasRef] at hnr
+      | enum e => cases hle : em.lookup e <;> simp [lowerTyE, hle, Ty.value] at hh
+      | _ => simp [lowerTyE, Ty.value] at hh
+    have hn' : H.sizeOf c'.structs sizeFuel (lowerTyE em ty) = some n :=
+      sizeOf_lowerTyE hT sizeFuel le_rfl ty n hl hn
+    have hT' : Ty.hType c'.structs sizeFuel (lowerTyE em ty) = true := by
+      by_contra hT'
+      simp [hv'f, hT'] at h
+    simp only [hv'f, hT', hn', hS.range, ↓reduceIte, ite_true, ite_false, Bool.false_eq_true] at h
+    rcases hr : st.range x n with _ | r
+    · left
+      by_cases hH : Ty.hType c.structs sizeFuel ty = true <;> simp [hH, hvt, hn, hr]
+    · cases r with
+      | empty => exact absurd hr (State.range_ne_empty (by omega))
+      | «at» b o =>
+        try simp only [hr] at h
+        by_cases hH : Ty.hType c.structs sizeFuel ty = true
+        · simp only [hH, hn, hr, if_true]
+          by_cases hw : (st.cellsAt b o n).all MByte.written = true
+          · simp only [hw, if_true]
+            rcases hld : State.loadTy c.structs st b sizeFuel o ty with _ | ⟨v, m⟩
+            · left; simp
+            · right
+              have hV := (State.loadV_hType c.structs st b sizeFuel ty o n (v, m) hH hn).mpr ⟨hw, hld⟩
+              have hm : m = n := State.loadV_size c.structs st b sizeFuel ty o v m n hV hn
+              subst hm
+              obtain ⟨v', hv'l, hrel⟩ := loadTy_of_loadV hT hS hff sizeFuel le_rfl ty o v m hl hvt hn hV
+              simp only [hv'l, IRes.ok.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              exact ⟨v, v', rfl, rfl, by simp, hrel⟩
+          · left; simp [hw]
+        · simp only [hH, hvt, hn, hr, if_true, if_false]
+          rcases hld : State.loadV c.structs st b sizeFuel o ty with _ | ⟨v, m⟩
+          · left; simp
+          · right
+            have hm : m = n := State.loadV_size c.structs st b sizeFuel ty o v m n hld hn
+            subst hm
+            obtain ⟨v', hv'l, hrel⟩ := loadTy_of_loadV hT hS hff sizeFuel le_rfl ty o v m hl hvt hn hld
+            simp only [hv'l, IRes.ok.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            exact ⟨v, v', rfl, rfl, by simp, hrel⟩
+
+theorem objLoad_ub_back {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) {I : ExecutionEnv} {env' env : HEnv} {st' st : H.State}
+    {ty : Ty} {obj obj' : Operand} {x : H.Val} {n : Nat} (hl : Ty.live c.structs em dead sizeFuel ty = true)
+    (hvt : Ty.vType c.structs sizeFuel ty = true) (hnr : hasRef c.structs sizeFuel ty = false)
+    (hn : H.sizeOf c.structs sizeFuel ty = some n) (hpos : 0 < n)
+    (hev : H.evalOp env obj = some x) (hev' : H.evalOp env' obj' = some x) (hsc : x.isScalar = true)
+    (hS : StP st' st) (hff : st'.FragFit)
+    (h : H.stepInst c' I env' st' (.base (.mload obj' (lowerTyE em ty))) = .ub) :
+    H.stepInst c I env st (.objLoad ty obj) = .ub := by
+  simp only [H.stepInst, hev, hev', hsc, if_true] at h ⊢
+  by_cases hv : Ty.value ty = true
+  · have hv' := Ty.value_lowerTyE (em := em) hv
+    simp only [hv', hv, if_true, Ty.hType_value hv, Ty.sizeOf_value hv, hS.range] at h ⊢
+    rcases hr : st.range x 32 with _ | r
+    · simp
+    · cases r with
+      | empty => exact absurd hr (State.range_ne_empty (by decide))
+      | «at» b o =>
+        try simp only [hr] at h ⊢
+        by_cases hw : (st.cellsAt b o 32).all MByte.written = true
+        · simp only [hw, if_true, State.loadTy_value c.structs st b sizeFuel o hv]
+          rcases hld : st.load b o ty with _ | v
+          · simp
+          · have hld' : st'.load b o (lowerTyE em ty) = some v := by
+              rcases Ty.value_cases hv with ⟨k, rfl, hk⟩ | ⟨U, rfl⟩
+              · simpa [lowerTyE] using hS.load hld
+              · rw [lowerTyE, load_ptr_irrel st' b o (lowerTyE em U) U]; exact hS.load hld
+            simp [hld'] at h
+        · simp [hw]
+  · have hv'f : ¬ Ty.value (lowerTyE em ty) = true := by
+      intro hh
+      cases ty with
+      | int k => exact hv (by simpa [lowerTyE] using hh)
+      | ptr U => exact hv (by simp [Ty.value])
+      | objRef U => simp [hasRef] at hnr
+      | enum e => cases hle : em.lookup e <;> simp [lowerTyE, hle, Ty.value] at hh
+      | _ => simp [lowerTyE, Ty.value] at hh
+    have hn' : H.sizeOf c'.structs sizeFuel (lowerTyE em ty) = some n :=
+      sizeOf_lowerTyE hT sizeFuel le_rfl ty n hl hn
+    have hT' : Ty.hType c'.structs sizeFuel (lowerTyE em ty) = true := by
+      by_contra hT'
+      simp [hv'f, hT'] at h
+    simp only [hv'f, hT', hn', hS.range, ↓reduceIte, ite_true, ite_false, Bool.false_eq_true] at h
+    rcases hr : st.range x n with _ | r
+    · by_cases hH : Ty.hType c.structs sizeFuel ty = true <;> simp [hH, hvt, hn, hr]
+    · cases r with
+      | empty => exact absurd hr (State.range_ne_empty (by omega))
+      | «at» b o =>
+        try simp only [hr] at h
+        by_cases hH : Ty.hType c.structs sizeFuel ty = true
+        · simp only [hH, hn, hr, if_true]
+          by_cases hw : (st.cellsAt b o n).all MByte.written = true
+          · simp only [hw, if_true]
+            rcases hld : State.loadTy c.structs st b sizeFuel o ty with _ | ⟨v, m⟩
+            · simp
+            · exfalso
+              have hV := (State.loadV_hType c.structs st b sizeFuel ty o n (v, m) hH hn).mpr ⟨hw, hld⟩
+              have hm : m = n := State.loadV_size c.structs st b sizeFuel ty o v m n hV hn
+              subst hm
+              obtain ⟨v', hv'l, -⟩ := loadTy_of_loadV hT hS hff sizeFuel le_rfl ty o v m hl hvt hn hV
+              simp [hv'l] at h
+          · simp [hw]
+        · simp only [hH, hvt, hn, hr, if_true, if_false]
+          rcases hld : State.loadV c.structs st b sizeFuel o ty with _ | ⟨v, m⟩
+          · simp
+          · exfalso
+            have hm : m = n := State.loadV_size c.structs st b sizeFuel ty o v m n hld hn
+            subst hm
+            obtain ⟨v', hv'l, -⟩ := loadTy_of_loadV hT hS hff sizeFuel le_rfl ty o v m hl hvt hn hld
+            simp [hv'l] at h
+
+theorem range_int_none (st : H.State) {b w n : Nat} (hn : 0 < n) : st.range (.int b w) n = none := by
+  unfold State.range
+  rw [if_neg (by omega)]
+
+/-- `obj.load` against `mload` of the lowered type. -/
+theorem stepSim_load {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) {I : ExecutionEnv} {env' env : HEnv} {st' st : H.State}
+    {v : Nat} {ty : Ty} {obj obj' : Operand} {vo vo' : H.Val} {n : Nat}
+    (hl : Ty.live c.structs em dead sizeFuel ty = true) (hvt : Ty.vType c.structs sizeFuel ty = true)
+    (hnr : hasRef c.structs sizeFuel ty = false) (hn : H.sizeOf c.structs sizeFuel ty = some n) (hpos : 0 < n)
+    (hvo : H.evalOp env obj = some vo) (hvo' : H.evalOp env' obj' = some vo') (hsc : vo.isScalar = true)
+    (hrel : RefRel vo' vo) (hS : StP st' st) (hff : st'.FragFit) :
+    StepSim c' c em les I env' env st' st ⟨[(v, ty)], .objLoad ty obj⟩
+      ⟨[(v, lowerTyE em ty)], .base (.mload obj' (lowerTyE em ty))⟩ := by
+  intro r' h
+  rcases hrel with rfl | ⟨b0, o0, w0, rfl, rfl, hw0⟩
+  · cases h with
+    | ok hi =>
+      rcases objLoad_cases hT hl hvt hnr hn hpos hvo hvo' hsc hS hff hi with hub | ⟨v0, v', rfl, rfl, hok, hVT⟩
+      · exact .inl ⟨.ub, Or.inl rfl, .ub hub⟩
+      · exact .inr ⟨.ok [v0] st, .ok hok, fun _ => .cons hVT .nil, hS⟩
+    | exit hi => exact (mload_not_exit hi).elim
+    | ub hi => exact .inl ⟨.ub, Or.inl rfl, .ub (objLoad_ub_back hT hl hvt hnr hn hpos hvo hvo' hsc hS hff hi)⟩
+    | alloca hs => cases hs
+    | objAlloc hs => cases hs
+    | malloc hs => cases hs
+    | exhausted hs => cases hs
+  · refine .inl ⟨.ub, Or.inl rfl, .ub ?_⟩
+    have hT' : Ty.hType c.structs sizeFuel ty = true ∨ Ty.vType c.structs sizeFuel ty = true := Or.inr hvt
+    by_cases hH : Ty.hType c.structs sizeFuel ty = true
+    · simp [H.stepInst, hvo, hH, hn, range_int_none st hpos, H.Val.isScalar]
+    · simp [H.stepInst, hvo, hH, hvt, hn, range_int_none st hpos, H.Val.isScalar]
+
+/-- An operand declared as an object reference is bound to a scalar. -/
+theorem ref_scalar {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat}
+    {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+    (hs : blk.body[k]? = some s) {env : HEnv} (hpi : PointInv f c.structs b k env) {obj : Operand} {ty : Ty}
+    (hobj : obj ∈ s.inst.args) (ho : (mkCx tb f f').opTy' obj = some (.objRef ty)) {vo : H.Val}
+    (hvo : H.evalOp env obj = some vo) : vo.isScalar = true := by
+  obtain ⟨val, hval, hfit⟩ := stmt_uses T.G.hP hb hr hs hpi obj hobj
+  rw [hval] at hvo
+  obtain rfl := Option.some.inj hvo
+  cases obj with
+  | imm n x => simp [Cx.opTy', opTy] at ho
+  | var x =>
+    have hlk : f.decls.lookup x = some (.objRef ty) := by
+      have := (mkCx_agrees T).decls
+      simpa [Cx.opTy', opTy, this] using ho
+    have hf := hfit x (.objRef ty) rfl (decl_of_lookup hlk)
+    cases val <;> simp_all [H.Val.fitsIn, H.Val.isScalar, Ty.fieldTys]
+
+theorem win_load {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat}
+    {blk : HBlock} {v : Nat} {ty : Ty} {obj : Operand} {rest : List HStmt} {env' env : HEnv}
+    {st' st : H.State} {bo : (HLang c' I).BO} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some ⟨[(v, ty)], .objLoad ty obj⟩)
+    (ho : (mkCx tb f f').opTy' obj = some (.objRef ty)) (hc : hasRef (mkCx tb f f').structs sizeFuel ty = false)
+    (hvt : Ty.vType (mkCx tb f f').structs sizeFuel ty = true) (hsp : (mkCx tb f f').sizePos ty = true)
+    (hnf : (mkCx tb f f').noFold (HInst.objLoad ty obj).ops = true)
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env) (hEF : EnvFit env')
+    (hpi : PointInv f c.structs b k env) (hff : st'.FragFit) (hS : StP st' st)
+    (hrun : ExecBodyO (HLang c' I) C' env'
+      (⟨[(v, (mkCx tb f f').lt ty)], .base (.mload ((mkCx tb f f').rn obj) ((mkCx tb f f').lt ty))⟩ :: rest) st' bo) :
+    WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k [⟨[(v, ty)], .objLoad ty obj⟩] rest env st bo := by
+  have hag := mkCx_agrees T
+  have hrel := stmt_ops_rel hag T.G.hP hb hr hs hnf hE hpi
+  obtain ⟨vo, vo', hvo, hvo', -, hVo⟩ := hrel obj (by simp [HInst.ops])
+  have hRef := (hVo _ ho).objRef_inv
+  have hsc := ref_scalar T hb hr hs hpi (by simp [H.HInst.args, H.HInst.skel, Inst.args]) ho hvo
+  have hlive : Ty.live c.structs tb.em tb.dead sizeFuel ty = true :=
+    live_of_tierTy (tier_dsts T hb hs (v, ty) (by simp))
+  obtain ⟨n, hn, hpos⟩ : ∃ n, H.sizeOf (mkCx tb f f').structs sizeFuel ty = some n ∧ 0 < n := by
+    unfold Cx.sizePos at hsp
+    cases hh : H.sizeOf (mkCx tb f f').structs sizeFuel ty with
+    | none => simp [hh] at hsp
+    | some n => exact ⟨n, rfl, by simpa [hh] using hsp⟩
+  refine win_one T hb hr hs (by simp [HInst.isAlias, HInst.isFresh]) (tier_dsts T hb hs) hE hEF hff rfl
+    (by intro g as h; cases h) (by intro ty o v h; cases h) hrun ?_
+  exact stepSim_load T.hT hlive (by rw [T.hc]; exact hvt) (by rw [T.hc]; exact hc) (by rw [T.hc]; exact hn) hpos
+    hvo hvo' hsc hRef hS hff
+
 end Fe.Sonatina.Stage3.Place.ObjLower
