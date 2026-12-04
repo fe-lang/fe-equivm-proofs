@@ -158,16 +158,46 @@ theorem vrel_word {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : I
 
 /-! ## Where the machine writes -/
 
-/-- A byte the simulation accounts for: one below `0x60` (the scratch words and the free
-    pointer's), or one of a live block. -/
+/-- A byte the simulation accounts for: one below `0x40` (the scratch words), or one of a live
+    block. -/
 def Covered (g : Ghost) (hst : H.State) (x : Nat) : Prop :=
-  x < 0x60 ∨ ∃ b, g.live b ∧ g.j b ≤ x ∧ x < g.j b + hst.bsize b
+  x < 0x40 ∨ ∃ b, g.live b ∧ g.j b ≤ x ∧ x < g.j b + hst.bsize b
 
 /-- The machine's step from `w` to `w'` changes no byte that is not covered.  A byte the machine
     changes outside the live blocks is a write H does not resolve (`ub`), so a spill reserve, which
-    no live block meets, is not written by a step of a run H does not end in `ub`. -/
+    no live block meets, is not written by a step of a run H does not end in `ub`; nor is the
+    free-pointer word `[0x40, 0x60)`, which no live block meets (`WriteLocal.fp_keep`). -/
 def WriteLocal (g : Ghost) (hst : H.State) (w w' : World) : Prop :=
   ∀ x, ¬ Covered g hst x → mem w'.memory x = mem w.memory x
+
+/-- The bytes a heap bump also accounts for: those below `0x60`, the free-pointer word's. -/
+def CoveredB (g : Ghost) (hst : H.State) (x : Nat) : Prop :=
+  x < 0x60 ∨ ∃ b, g.live b ∧ g.j b ≤ x ∧ x < g.j b + hst.bsize b
+
+/-- `WriteLocal` for a step that may write the free-pointer word: a heap bump. -/
+def WriteLocalB (g : Ghost) (hst : H.State) (w w' : World) : Prop :=
+  ∀ x, ¬ CoveredB g hst x → mem w'.memory x = mem w.memory x
+
+theorem WriteLocal.weak {g : Ghost} {hst : H.State} {w w' : World} (h : WriteLocal g hst w w') :
+    WriteLocalB g hst w w' := fun x hx => h x fun hc => hx (by
+  rcases hc with hc | hc
+  · exact Or.inl (by omega)
+  · exact Or.inr hc)
+
+/-- A write of a window that lies in a live block, or below `0x60`, changes covered bytes only
+    (a heap bump writes `[0x40, 0x60)`). -/
+theorem WriteLocalB.window {g : Ghost} {hst : H.State} {w : World} {m' : ByteArray} {lo n : Nat}
+    (hw : (∃ b, g.live b ∧ g.j b ≤ lo ∧ lo + n ≤ g.j b + hst.bsize b) ∨ lo + n ≤ 0x60)
+    (hm : ∀ i, ¬ (lo ≤ i ∧ i < lo + n) → mem m' i = mem w.memory i) :
+    WriteLocalB g hst w { w with memory := m' } := by
+  intro x hx
+  by_cases h : lo ≤ x ∧ x < lo + n
+  · exfalso
+    apply hx
+    rcases hw with ⟨b, hb, h1, h2⟩ | h3
+    · exact Or.inr ⟨b, hb, by omega, by omega⟩
+    · exact Or.inl (by omega)
+  · exact hm x h
 
 theorem WriteLocal.of_mem {g : Ghost} {hst : H.State} {w w' : World}
     (h : ∀ x, mem w'.memory x = mem w.memory x) : WriteLocal g hst w w' := fun x _ => h x
@@ -190,9 +220,9 @@ theorem WriteLocal.state {g : Ghost} {hst hst' : H.State} {w w' : World}
   · exact Or.inl hc
   · exact Or.inr ⟨b, hb, h1, by rw [← hbs b]; exact h2⟩
 
-/-- A write of a window that lies in a live block, or below `0x60`, changes covered bytes only. -/
+/-- A write of a window that lies in a live block, or below `0x40`, changes covered bytes only. -/
 theorem WriteLocal.window {g : Ghost} {hst : H.State} {w : World} {m' : ByteArray} {lo n : Nat}
-    (hw : (∃ b, g.live b ∧ g.j b ≤ lo ∧ lo + n ≤ g.j b + hst.bsize b) ∨ lo + n ≤ 0x60)
+    (hw : (∃ b, g.live b ∧ g.j b ≤ lo ∧ lo + n ≤ g.j b + hst.bsize b) ∨ lo + n ≤ 0x40)
     (hm : ∀ i, ¬ (lo ≤ i ∧ i < lo + n) → mem m' i = mem w.memory i) :
     WriteLocal g hst w { w with memory := m' } := by
   intro x hx
@@ -210,6 +240,35 @@ theorem fpWord_congr {m' m : ByteArray} (h : ∀ k, k < 32 → mem m' (64 + k) =
     fpWord m' = fpWord m := by
   unfold fpWord
   rw [Check.readWithPadding_congr (fun i hi => h i hi)]
+
+/-- With a heap, a live block misses the free-pointer word: a frame block by `frame`, a heap block
+    starts at or above the heap floor `e`, which is at least `0x60`. -/
+theorem Inv.live_miss_fp {S : SecFacts} {hst : H.State} {w : World} {g : Ghost}
+    (hI : Inv S hst w g) (hh : S.hasHeap = true) {b : Nat} (hb : g.live b) :
+    Disj (g.rg hst b) (0x40, 0x60) := by
+  by_cases hhp : g.heap b
+  · have h1 := hI.heap_floor b hhp
+    have h2 := hI.e96 hh
+    unfold Disj Ghost.rg
+    right; right; right
+    simp only
+    omega
+  · exact (hI.frame hh b hb hhp).2
+
+/-- A step that writes only covered bytes keeps the free-pointer word, with a heap. -/
+theorem WriteLocal.fp_keep {S : SecFacts} {hst : H.State} {w w' : World} {g : Ghost}
+    (hI : Inv S hst w g) (hh : S.hasHeap = true) (h : WriteLocal g hst w w') :
+    fpWord w'.memory = fpWord w.memory := by
+  apply fpWord_congr
+  intro k hk
+  apply h (64 + k)
+  intro hc
+  rcases hc with hc | ⟨b, hb, h1, h2⟩
+  · omega
+  · have hd := hI.live_miss_fp hh hb
+    unfold Disj Ghost.rg at hd
+    simp only at hd
+    omega
 
 /-- A write of the cells `cs` at offset `o` of live block `b`, the machine writing their byte
     values over the same window and nothing else, keeps the invariant if every fragment it writes
@@ -721,6 +780,16 @@ structure Frame where
   R : NatMap Range
   fpf : List Range
   D : Nat → Bool
+  /-- Whether the `evm_malloc` that defines a value bumps the free pointer (rule E). -/
+  bumps : Nat → Bool := fun _ => true
+
+/-- The statement may move the free pointer (`bumpsAt`): a malloc that bumps it, or a call. -/
+def Frame.bumpsStmt (F : Frame) (s : HStmt) : Bool :=
+  match s.inst, s.dsts with
+  | .base (.malloc _), [(x, _)] => F.bumps x
+  | .base (.malloc _), _ => true
+  | .base (.call ..), _ => true
+  | _, _ => false
 
 /-- The frame relation at a point whose live values are `L`: each is defined in H with a value of
     its declared type, its machine operand has a word, the two are related, the value is a valid

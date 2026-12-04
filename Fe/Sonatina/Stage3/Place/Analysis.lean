@@ -95,9 +95,10 @@ def origOf (O : Orig) : Operand → List Nat
 def FuncRec.isFixed (fr : FuncRec) (x : Nat) : Bool :=
   fr.mallocs.any fun (y, m) => y == x && m matches .fixed ..
 
-/-- The transient heap sites (S10a) of a function: `evm_malloc`s that do not bump the free pointer. -/
+/-- The transient heap sites (S10a) of a function: `evm_malloc`s that do not bump the free pointer,
+    at an exact base or not. -/
 def FuncRec.isTransient (fr : FuncRec) (x : Nat) : Bool :=
-  fr.mallocs.any fun (y, m) => y == x && m matches .heap _ none false
+  fr.mallocs.any fun (y, m) => y == x && m matches .heap _ _ false
 
 /-- The origins a statement's result may carry, from its operands': exactly H's origin-keeping
     rules (`ptrBin`, `castVal`, `gep`, `black_box`, `select`, the sums of `uaddo` and `saddo` and
@@ -363,6 +364,66 @@ def derivedOk (fs : List (Nat × HFunc × List (List (HStmt × Option Nat)))) (D
       match b.term with
       | .base (.ret vs) => !vs.any (D.op k) || D.rets.contains k
       | _ => true
+
+/-! ## The exact free pointer (rule E) -/
+
+/-- The `evm_malloc` `x` of a function may move the free pointer: it bumps it, or the record says
+    nothing of it.  A transient block and a fixed one leave it. -/
+def FuncRec.bumps (fr : FuncRec) (x : Nat) : Bool :=
+  match fr.mallocs.lookup x with
+  | some (.heap _ _ false) | some (.fixed ..) => false
+  | _ => true
+
+/-- The statement may move the free pointer: a malloc that bumps it, or a call (the callee is
+    not examined). -/
+def bumpsAt (fr : FuncRec) (s : HStmt) : Bool :=
+  match s.inst, s.dsts with
+  | .base (.malloc _), [(x, _)] => fr.bumps x
+  | .base (.malloc _), _ => true
+  | .base (.call ..), _ => true
+  | _, _ => false
+
+/-- The free pointer is fresh (it holds the section's entry value) before statement `i` of block
+    `b`: the block starts fresh (`Fr`) and no earlier statement bumps it. -/
+def fpFresh (fr : FuncRec) (Fr : NatMap Bool) (b : HBlock) (i : Nat) : Bool :=
+  ((Fr.find? b.id).getD false) && !((b.body.take i).any (bumpsAt fr))
+
+/-- One round of the fresh sets: a block stays fresh only if every predecessor ends fresh. -/
+def freshRound (fr : FuncRec) (bs : List HBlock) (Fr : NatMap Bool) : NatMap Bool :=
+  bs.foldl (fun (F : NatMap Bool) c => F.insert c.id (((Fr.find? c.id).getD false) &&
+    bs.all fun p => !p.term.succs.contains c.id || fpFresh fr Fr p p.body.length)) .empty
+
+/-- Block id ↦ whether the free pointer is fresh at the start of the block, by rounds from every
+    block fresh. -/
+def freshIter (fr : FuncRec) (bs : List HBlock) : Nat → NatMap Bool → NatMap Bool
+  | 0, Fr => Fr
+  | n + 1, Fr =>
+    let Fr' := freshRound fr bs Fr
+    if bs.all (fun b => Fr'.find? b.id == Fr.find? b.id) then Fr else freshIter fr bs n Fr'
+
+def freshStart (bs : List HBlock) : NatMap Bool :=
+  bs.foldl (fun (F : NatMap Bool) b => F.insert b.id true) .empty
+
+/-- The fresh certificate: a block that is fresh has only predecessors that end fresh. -/
+def freshOk (fr : FuncRec) (bs : List HBlock) (Fr : NatMap Bool) : Bool :=
+  bs.all fun p => p.term.succs.all fun c =>
+    !((Fr.find? c).getD false) || fpFresh fr Fr p p.body.length
+
+/-- The exact-base sites of the function: each is at a fresh point, with the base the section's
+    entry free pointer `e` (the compiler starts the free pointer at the largest minimum base of the
+    section's heap mallocs, so `max e min_base` is `e`). -/
+def exactOk (e : Nat) (fr : FuncRec) (bs : List HBlock) (Fr : NatMap Bool) : Bool :=
+  bs.all fun b => b.body.zipIdx.all fun (s, i) => match s.inst, s.dsts with
+    | .base (.malloc _), [(x, _)] => (match fr.mallocs.lookup x with
+      | some (.heap _ (some base) _) => fpFresh fr Fr b i && base == e
+      | _ => true)
+    | _, _ => true
+
+/-- The function has an exact-base malloc. -/
+def FuncRec.hasExact (fr : FuncRec) (f : HFunc) : Bool :=
+  f.blocks.any fun b => b.body.any fun s => match s.inst, s.dsts with
+    | .base (.malloc _), [(x, _)] => fr.mallocs.any fun (y, m) => y == x && (m matches .heap _ (some _) _)
+    | _, _ => false
 
 /-- An operand that is an immediate zero: a length that makes an access touch nothing. -/
 def isZeroImm : Operand → Bool

@@ -231,7 +231,7 @@ theorem inst_call {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {Dr 
     (hi : s.inst = .base (.call gn args))
     (h : stmt c true F.vm s mb ms callee? = some (vm', mb', ms', ds))
     (hfg : ∀ kg, callee? = some kg → ∃ fg, fns kg = some fg ∧ c.src.funcs[kg]? = some fg.f ∧
-      fg.k = kg ∧
+      fg.k = kg ∧ ¬ fg.entryFresh ∧
       (∀ (j : Nat) (a : Operand) (p : Nat × Ty), args[j]? = some a → fg.f.params[j]? = some p →
         (S.z = true → Dr.op k a = true → fg.F.D p.1 = true) ∧
         (origOf F.O a ≠ [] → 0 ∈ origOf fg.F.O (.var p.1))) ∧
@@ -241,7 +241,7 @@ theorem inst_call {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {Dr 
     ∃ pre, ms = pre ++ ms' ∧ mb' = mb ∧ TemplOkC P I cM S O F g hst w envH envM s L' pre := by
   obtain ⟨kg, callee, tas, args', ds', rfl, hcal, hname, htas, hc, hargs', hms, hlen, hty, rfl, hvmx,
     rfl, rfl⟩ := stmt_call hi h
-  obtain ⟨fg, hfns, hfgf, hfk, harg, hfp, hA2⟩ := hfg kg rfl
+  obtain ⟨fg, hfns, hfgf, hfk, hnef, harg, hfp, hA2⟩ := hfg kg rfl
   rw [hfgf] at hcal
   obtain rfl : fg.f = callee := Option.some.inj hcal
   simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hc
@@ -281,12 +281,12 @@ theorem inst_call {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {Dr 
   refine ⟨[_], hms, rfl, fun res hres => ?_⟩
   simp only [runBodyO, runStmtO, mapM_evalOperand hmws, pure_bind, bind_pure] at hres
   rcases exec_bind_some hres with ⟨e, h1, rfl⟩ | ⟨vals, w', h1, h2⟩
-  · obtain ⟨fo, hex, hfr⟩ := hO kg fg hfns _ vs g hst w hI hArg _ (by rw [hname]; exact h1)
+  · obtain ⟨fo, hex, hfr⟩ := hO kg fg hfns _ vs g hst w hI hArg (fun h => absurd h hnef) _ (by rw [hname]; exact h1)
     rw [hname] at hex
     rcases hfr with ⟨o, rfl, hx⟩ | ⟨_, _, _, _, _, heq, _⟩
     · exact Or.inl ⟨o, fun rest => ExecBody.callHalt hi hvs hex, Excuses.of_error hx⟩
     · cases heq
-  · obtain ⟨fo, hex, hfr⟩ := hO kg fg hfns _ vs g hst w hI hArg _ (by rw [hname]; exact h1)
+  · obtain ⟨fo, hex, hfr⟩ := hO kg fg hfns _ vs g hst w hI hArg (fun h => absurd h hnef) _ (by rw [hname]; exact h1)
     rw [hname] at hex
     rcases hfr with ⟨o, rfl, hx⟩ | ⟨vals₁, w₁, valsH, hst', g', heq, rfl, hI', hle, hrr⟩
     · exact Or.inl ⟨o, fun rest => ExecBody.callHalt hi hvs hex, Excuses.of_ok hx _⟩
