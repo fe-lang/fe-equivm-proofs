@@ -837,6 +837,158 @@ func private %f() -> i256 {
 #guard rejects false "the output lacks an agg.make of the constant" cDecls [7, 9] vPre
   (replaceOnce vPost "v10.@S = agg.make @S 7.i256 9.i256;" "v10.i256 = add 7.i256 9.i256;")
 
+/-! ## An aggregate stored leaf by leaf (`item 2`): `obj.proj`/`obj.index` of an immediate, then `obj.store iN leaf imm`
+
+The pass writes a small constant aggregate as the stores of its leaves, one for each, depth first: no blob, no copy.  The checker
+matches the statements against the initializer, so any leaf stored twice, in another order, at another offset, with another value, into
+another object, or left out, is refused.  The runs read a field back under the section's `main`. -/
+
+def lSMain (field : String) : String := s!"
+func private %main() \{
+    block0:
+        v0.objref<@S> = obj.alloc @S;
+        call %f v0 v0;
+        v1.objref<i256> = obj.proj v0 {field}.i256;
+        v2.i256 = obj.load v1;
+        evm_return_word v2;
+}
+"
+
+def lPre (g : String) : String := s!"
+func private %f(v0.objref<@S>, v9.objref<@S>) \{
+    block0:
+        v1.constref<@S> = const.ref {g};
+        v2.@S = const.load v1;
+        obj.store v0 v2;
+        return;
+}
+"
+
+def lPost : String := "
+func private %f(v0.objref<@S>, v9.objref<@S>) {
+    block0:
+        v10.objref<i256> = obj.proj v0 0.i64;
+        obj.store v10 7.i256;
+        v11.objref<i256> = obj.proj v0 1.i64;
+        obj.store v11 9.i256;
+        return;
+}
+"
+
+def lWord (n : Nat) : String := s!"return {List.replicate 31 0 ++ [n]}"
+
+#guard accepts false cDecls [7, 9] (lPre "$g2" ++ lSMain "1") (lPost ++ lSMain "1")
+-- run: the second field is 9 in both
+#guard ptrRuns H.Tests.same cDecls [7, 9] (lPre "$g2" ++ lSMain "1") (lPost ++ lSMain "1") == some (lWord 9, lWord 9)
+#guard ptrRuns H.Tests.same cDecls [7, 9] (lPre "$g2" ++ lSMain "0") (lPost ++ lSMain "0") == some (lWord 7, lWord 7)
+-- another value, in the leaf written to the field read: the checker refuses it and the runs tell it apart
+#guard rejects false "a leaf store that is not the constant's" cDecls [7, 9] (lPre "$g2") (replaceOnce lPost "9.i256" "8.i256")
+#guard !refinesUnder H.Tests.same cDecls [7, 9] (lPre "$g2" ++ lSMain "1") (replaceOnce lPost "9.i256" "8.i256" ++ lSMain "1")
+-- the fields in the other order
+#guard rejects false "an obj.proj of the leaf write differs" cDecls [7, 9] (lPre "$g2")
+  (replaceOnce (replaceOnce lPost "v10.objref<i256> = obj.proj v0 0.i64" "v10.objref<i256> = obj.proj v0 1.i64")
+    "v11.objref<i256> = obj.proj v0 1.i64" "v11.objref<i256> = obj.proj v0 0.i64")
+-- a field written twice, the other one left out
+#guard rejects false "an obj.proj of the leaf write differs" cDecls [7, 9] (lPre "$g2")
+  (replaceOnce lPost "v11.objref<i256> = obj.proj v0 1.i64" "v11.objref<i256> = obj.proj v0 0.i64")
+-- a leaf left out
+#guard rejects false "the leaf write lacks an obj.proj" cDecls [7, 9] (lPre "$g2")
+  (replaceOnce lPost "        v11.objref<i256> = obj.proj v0 1.i64;\n        obj.store v11 9.i256;\n" "")
+-- a leaf stored twice
+#guard rejects false "the output has statements no window explains" cDecls [7, 9] (lPre "$g2")
+  (replaceOnce lPost "return;" "obj.store v11 9.i256;\n        return;")
+-- a field of another object
+#guard rejects false "an obj.proj of the leaf write differs" cDecls [7, 9] (lPre "$g2")
+  (replaceOnce lPost "obj.proj v0 1.i64" "obj.proj v9 1.i64")
+-- a result that is an id of the input
+#guard rejects false "an obj.proj of the leaf write differs" cDecls [7, 9] (lPre "$g2")
+  (replaceOnce (replaceOnce lPost "v11.objref<i256> = obj.proj v0 1.i64" "v2.objref<i256> = obj.proj v0 1.i64") "obj.store v11 9" "obj.store v2 9")
+-- the store of another object than the field
+#guard rejects false "a leaf store that is not the constant's" cDecls [7, 9] (lPre "$g2")
+  (replaceOnce lPost "obj.store v11 9.i256" "obj.store v10 9.i256")
+-- the wrong global: another constant
+#guard rejects false "a leaf store that is not the constant's" (aTypes ++ ["global private const @S $g3 = {7, 10};"]) [7, 10] (lPre "$g3") lPost
+
+-- zeros are stored too
+def zeroDecls : List String := aTypes ++ ["global private const @S $g4 = {0, 5};"]
+#guard accepts false zeroDecls [0, 5] (lPre "$g4") (replaceOnce (replaceOnce lPost "obj.store v10 7.i256" "obj.store v10 0.i256") "9.i256" "5.i256")
+#guard rejects false "a leaf store that is not the constant's" zeroDecls [0, 5] (lPre "$g4") (replaceOnce lPost "9.i256" "5.i256")
+
+/-! ### A nested aggregate: an array of structs -/
+
+def nDecls : List String := aTypes ++ ["global private const [@S; 2] $ga2 = [{7, 9}, {1, 2}];"]
+
+def nPre : String := "
+func private %f(v0.objref<[@S; 2]>) {
+    block0:
+        v1.constref<[@S; 2]> = const.ref $ga2;
+        v2.[@S; 2] = const.load v1;
+        obj.store v0 v2;
+        return;
+}
+"
+
+def nPost : String := "
+func private %f(v0.objref<[@S; 2]>) {
+    block0:
+        v10.objref<@S> = obj.index v0 0.i64;
+        v11.objref<i256> = obj.proj v10 0.i64;
+        obj.store v11 7.i256;
+        v12.objref<i256> = obj.proj v10 1.i64;
+        obj.store v12 9.i256;
+        v13.objref<@S> = obj.index v0 1.i64;
+        v14.objref<i256> = obj.proj v13 0.i64;
+        obj.store v14 1.i256;
+        v15.objref<i256> = obj.proj v13 1.i64;
+        obj.store v15 2.i256;
+        return;
+}
+"
+
+#guard accepts false nDecls [7, 9, 1, 2] nPre nPost
+-- an element's leaf of another value, an element in the wrong place, an element left out
+#guard rejects false "a leaf store that is not the constant's" nDecls [7, 9, 1, 2] nPre (replaceOnce nPost "obj.store v15 2.i256" "obj.store v15 3.i256")
+#guard rejects false "an obj.index of the leaf write differs" nDecls [7, 9, 1, 2] nPre (replaceOnce nPost "obj.index v0 1.i64" "obj.index v0 0.i64")
+#guard rejects false "the leaf write lacks an obj.index" nDecls [7, 9, 1, 2] nPre
+  (replaceOnce nPost "        v13.objref<@S> = obj.index v0 1.i64;\n        v14.objref<i256> = obj.proj v13 0.i64;\n        obj.store v14 1.i256;\n        v15.objref<i256> = obj.proj v13 1.i64;\n        obj.store v15 2.i256;\n" "")
+-- an inner field of the outer object
+#guard rejects false "an obj.proj of the leaf write differs" nDecls [7, 9, 1, 2] nPre (replaceOnce nPost "obj.proj v13 1.i64" "obj.proj v10 1.i64")
+
+/-! ### The base of a leaf write is an id the walk took or an id of the input
+
+`Operand.settled` (a checker condition): the proofs need the base of a leaf write to be no id that a later part of the walk takes.  A renamed
+load's operand is always one the walk took (it is claimed with the rename), so no whole function reaches the refusal: these drive `stepStore`
+on hand-made states.  The destination `v0` is an id of the input; `v50` is fresh, as an id of the output alone. -/
+
+def settledFx : Fx :=
+  let m := readMod cDecls (lPre "$g2")
+  { cx := ⟨m.structs, m.globals, [], [], fun _ => none, false⟩, f := m.funcs.head!, fresh := fun x => 10 ≤ x, decls := [],
+    refParams := [] }
+
+def settledRun (st : St) (dst : Operand) (base : Nat) : Option String :=
+  let m := readMod cDecls s!"
+func private %f(v{base}.objref<@S>) \{
+    block0:
+        v10.objref<i256> = obj.proj v{base} 0.i64;
+        obj.store v10 7.i256;
+        v11.objref<i256> = obj.proj v{base} 1.i64;
+        obj.store v11 9.i256;
+        return;
+}
+"
+  let m0 := readMod cDecls (lPre "$g2")
+  let o := mkOrigin settledFx.cx {} (.global m0.globals.head!.name) (.struct m0.structs.head!.1) [] 0 []
+  match stepStore settledFx st (.struct m0.structs.head!.1) dst (.struct m0.structs.head!.1) o m.funcs.head!.blocks.head!.body with
+  | .ok _ => none
+  | .error e => some e
+
+-- an id of the input
+#guard settledRun {} (.var 0) 0 == none
+-- the renaming of a load, an id the walk took
+#guard settledRun { sub := [(0, .var 50)], owned := [(50, 50)] } (.var 0) 50 == none
+-- the renaming of a load by an id the walk has not taken
+#guard settledRun { sub := [(0, .var 50)] } (.var 0) 50 == some "a leaf-by-leaf write at an id the walk has not taken"
+
 /-! ## The section: globals, symbols, functions the pass left alone -/
 
 -- (the reader refuses two globals of one name) a blob that is no $ symbol, a symbol that does not fit the blob

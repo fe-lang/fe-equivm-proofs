@@ -517,8 +517,84 @@ def zeroLeaf (fx : Fx) (o : COrigin) : Bool :=
        | none => false)
   | .param _ => false
 
+/-- The writes of the elements of an array one after the other, from the index `i`: for each one `v = obj.index [e; len] base i` (a fresh
+    id the walk takes) and then what `m` matches of the element's own write at `v`. -/
+def matchElems (fx : Fx) (m : Ty → GInit → Operand → St → List HStmt → Except String (St × List HStmt)) (aty e : Ty) (base : Operand) :
+    Nat → List GInit → St → List HStmt → Except String (St × List HStmt)
+  | _, [], st, bo => pure (st, bo)
+  | i, g :: gs, st, bo =>
+    match bo with
+    | ⟨[(v, .objRef e')], .objIndex aty' base' (.imm 64 i')⟩ :: bo =>
+      if e' == e && aty' == aty && base' == base && i' == i && fx.fresh v then
+        match st.claim v [v] with
+        | some st1 =>
+          match m e g (.var v) st1 bo with
+          | .ok (st2, bo2) => matchElems fx m aty e base (i + 1) gs st2 bo2
+          | .error err => throw err
+        | none => throw "an obj.index of the leaf write differs"
+      else throw "an obj.index of the leaf write differs"
+    | _ => throw "the leaf write lacks an obj.index"
+
+/-- The writes of the fields of a struct one after the other, from the field `k`: for each one `v = obj.proj S base k` and then what
+    `m` matches of the field's own write at `v`. -/
+def matchFields (fx : Fx) (m : Ty → GInit → Operand → St → List HStmt → Except String (St × List HStmt)) (sty : Ty) (base : Operand) :
+    Nat → List (Ty × GInit) → St → List HStmt → Except String (St × List HStmt)
+  | _, [], st, bo => pure (st, bo)
+  | k, (t, g) :: rest, st, bo =>
+    match bo with
+    | ⟨[(v, .objRef t')], .objProj sty' base' [.imm 64 k']⟩ :: bo =>
+      if t' == t && sty' == sty && base' == base && k' == k && fx.fresh v then
+        match st.claim v [v] with
+        | some st1 =>
+          match m t g (.var v) st1 bo with
+          | .ok (st2, bo2) => matchFields fx m sty base (k + 1) rest st2 bo2
+          | .error err => throw err
+        | none => throw "an obj.proj of the leaf write differs"
+      else throw "an obj.proj of the leaf write differs"
+    | _ => throw "the leaf write lacks an obj.proj"
+
+/-- The write of the constant `init` of type `ty` at `base`, leaf by leaf (the pass's write of a small constant aggregate): the
+    elements and fields in order, depth first, each reached by an `obj.index` or `obj.proj` of an immediate, each leaf stored by
+    `obj.store iN leaf imm`, the immediate its value in the initializer. -/
+def matchLeaves (fx : Fx) : Nat → Ty → GInit → Operand → St → List HStmt → Except String (St × List HStmt)
+  | _, .int bits, .int n, base, st, ⟨[], .objStore (.int bits') obj (.imm b v)⟩ :: bo =>
+    if bits' == bits && obj == base && b == bits && v == wrap bits n && widths.contains bits && intFits bits n then pure (st, bo)
+    else throw "a leaf store that is not the constant's"
+  | 0, _, _, _, _, _ => throw "a constant nested too deep"
+  | f + 1, .array e len, .array items, base, st, bo =>
+    if items.length != len then throw "an array initializer of another length"
+    else
+      match words fx.cx.structs f e with
+      | some w =>
+        if w == 0 then throw "an array of zero-size elements"
+        else matchElems fx (matchLeaves fx f) (.array e len) e base 0 items st bo
+      | none => throw "an element type with no words"
+  | f + 1, .struct name, .struct fields, base, st, bo =>
+    match fx.cx.structs.lookup name with
+    | some tys =>
+      if tys.length != fields.length then throw "a struct initializer of another arity"
+      else
+        match tys.mapM (words fx.cx.structs f) with
+        | some ws =>
+          if ws.any (· == 0) then throw "a struct with a zero-size field"
+          else matchFields fx (matchLeaves fx f) (.struct name) base 0 (tys.zip fields) st bo
+        | none => throw "a field type with no words"
+    | none => throw "an undeclared struct"
+  | _, _, _, _, _, _ => throw "an initializer of another type"
+
+/-- The operand is no id that the walk has yet to take: an immediate, an id it took, or an id of the input. -/
+def _root_.Fe.Sonatina.Operand.settled (fx : Fx) (st : St) : Operand → Bool
+  | .var x => (st.owned.map (·.1)).contains x || !fx.fresh x
+  | .imm .. => true
+
+/-- The output starts the leaf-by-leaf write of an aggregate at `base`: with an `obj.index` or `obj.proj` of it. -/
+def startsLeaves (base : Operand) : List HStmt → Bool
+  | ⟨_, .objIndex _ b _⟩ :: _ => b == base
+  | ⟨_, .objProj _ b _⟩ :: _ => b == base
+  | _ => false
+
 /-- The `obj.store` of a deferred aggregate: `obj.materialize.stack dst; evm_code_size; evm_code_copy p z n` (zero fill, `A1a`), or
-    `obj.materialize.stack dst; evm_code_copy p a n` (bulk copy, `A1b`). -/
+    `obj.materialize.stack dst; evm_code_copy p a n` (bulk copy, `A1b`), or the writes of its leaves one by one (`matchLeaves`). -/
 def stepStore (fx : Fx) (st : St) (ty : Ty) (dst : Operand) (aty : Ty) (o : COrigin)
     (bo : List HStmt) : Except String (St × List HStmt) := do
   if ty != aty then throw "an obj.store of another type than the loaded aggregate"
@@ -528,6 +604,14 @@ def stepStore (fx : Fx) (st : St) (ty : Ty) (dst : Operand) (aty : Ty) (o : COri
     if n == 0 then throw "a zero-sized aggregate"
     else
       let dst' := st.subOp dst
+      if startsLeaves dst' bo then
+        if !dst'.settled fx st then
+          throw "a leaf-by-leaf write at an id the walk has not taken"
+        else
+          match staticLeaf fx ty o with
+          | some linit => matchLeaves fx sizeFuel ty linit dst' st bo
+          | none => throw "a leaf-by-leaf write of an aggregate that reads nothing static"
+      else
       match bo with
       | ⟨[(p, .ptr ty2)], .objMaterializeStack ty3 dst2⟩ :: rest =>
         if !(ty2 == ty && ty3 == ty && decide (dst2 = dst') && fx.fresh p) then throw "an obj.materialize.stack differs"

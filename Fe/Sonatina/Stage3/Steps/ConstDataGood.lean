@@ -920,6 +920,12 @@ theorem good_store {fx : Fx} {st st' : St} {ty aty : Ty} {dst : Operand} {o : CO
     dsimp only at hg1 he1
     exact ⟨hg1.of_final (hg1.final.congr rfl rfl rfl rfl) rfl (fun q hq => hq),
       he0.trans (he1.trans (St.Ext.of_eq rfl rfl rfl (fun q hq => hq)))⟩
+  | @leaves w linit st'' rest' hty hw hw0 hsl hbase hleaf hm =>
+    obtain ⟨⟨O, rfl, hf, hnd⟩, -⟩ := matchLeaves_state _ _ _ _ _ _ _ _ hm
+    have h1 : Final fx { st with owned := O.map (fun x => (x, x)) ++ st.owned } :=
+      hg.final.owned_ext rfl rfl rfl (xs := O) (tag := fun x => x) rfl (fun x hx => (hf x hx).1) (fun x hx => (hf x hx).2) hnd
+    exact ⟨hg.of_final h1 rfl (fun q hq => List.mem_append_right _ hq),
+      ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun q hq => List.mem_append_right _ hq⟩⟩
 
 theorem good_stmt {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStmt} (hg : Good fx st)
     (hds : ∀ d ∈ s.dsts, DstOk fx d.1) (hspec : StmtSpec fx st s bo st' rest) : Good fx st' ∧ st.Ext st' := by
@@ -1058,6 +1064,7 @@ theorem StmtSpec.suffix {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStm
       rw [hsk] at this
       rw [hbo]
       exact ((List.suffix_cons _ _).trans this).trans (List.suffix_cons _ _)
+    | @leaves w linit st'' rest' hty hw hw0 hsl hbase hleaf hm => exact (matchLeaves_state _ _ _ _ _ _ _ _ hm).2
   | call hs hps hstep =>
     obtain ⟨args', hbo, rfl, -⟩ := stepCall_spec hstep
     rw [hbo]
@@ -1167,6 +1174,9 @@ theorem stmt_fz {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStmt} (h : 
       rw [hsk] at h1
       subst hst0
       exact h1
+    | @leaves w linit st'' rest' hty hw hw0 hsl hbase hleaf hm =>
+      obtain ⟨⟨O, rfl, -, -⟩, -⟩ := matchLeaves_state _ _ _ _ _ _ _ _ hm
+      rfl
   | call hs hps hstep =>
     obtain ⟨args', hbo, rfl, -⟩ := stepCall_spec hstep
     rfl
