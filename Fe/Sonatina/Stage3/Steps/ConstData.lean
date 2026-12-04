@@ -630,21 +630,23 @@ def walkBlocks (fx : Fx) : St → List (HBlock × HBlock) → Except String St
 /-- The phis and terminators of each block pair equal the input's with the loads renamed. -/
 def checkEnds (st : St) : List (HBlock × HBlock) → Except String Unit
   | [] => pure ()
-  | (b, b') :: rest => do
-    unless b.phis.all (fun φ => !(hasRef φ.ty)) do throw "a constref phi"
-    match b.phis.findSome? (fun φ => φ.incoming.findSome? fun q => match q.1 with
-        | .var x => if (st.org.lookup x).isSome || (st.agg.lookup x).isSome then some x else none
-        | .imm .. => none) with
-    | some x => throw s!"block{b.id}: a phi reads v{x}, a constref or an aggregate load the pass removed"
-    | none => pure ()
-    unless decide (b'.phis = b.phis.map (mapPhi st.subOp)) do throw s!"block{b.id}: phis differ"
-    match b.term.ops.find? (fun o => match o with
-        | .var x => (st.org.lookup x).isSome || (st.agg.lookup x).isSome
-        | .imm .. => false) with
-    | some (.var x) => throw s!"block{b.id}: a terminator reads v{x}, a constref"
-    | _ => pure ()
-    unless decide (b'.term = b.term.mapOps st.subOp) do throw s!"block{b.id}: the terminator differs"
-    checkEnds st rest
+  | (b, b') :: rest =>
+    if !(b.phis.all fun φ => !(hasRef φ.ty)) then throw "a constref phi"
+    else
+      match b.phis.findSome? (fun φ => φ.incoming.findSome? fun q => match q.1 with
+          | .var x => if (st.org.lookup x).isSome || (st.agg.lookup x).isSome then some x else none
+          | .imm .. => none) with
+      | some x => throw s!"block{b.id}: a phi reads v{x}, a constref or an aggregate load the pass removed"
+      | none =>
+        if !decide (b'.phis = b.phis.map (mapPhi st.subOp)) then throw s!"block{b.id}: phis differ"
+        else
+          match b.term.ops.find? (fun o => match o with
+              | .var x => (st.org.lookup x).isSome || (st.agg.lookup x).isSome
+              | .imm .. => false) with
+          | some (.var x) => throw s!"block{b.id}: a terminator reads v{x}, a constref"
+          | _ =>
+            if !decide (b'.term = b.term.mapOps st.subOp) then throw s!"block{b.id}: the terminator differs"
+            else checkEnds st rest
 
 /-- The output defines the id with a phi or a statement. -/
 def outputBinds (f' : HFunc) (x : Nat) : Bool :=
@@ -664,28 +666,31 @@ def fxOf (cx : Cx) (f : HFunc) : Fx :=
 /-- A function of the input that the pass changed, against its output: the signature (`constref` parameters are `i256`), each
     block's statements against its windows, the phis and terminators with the loads renamed, and the values the windows introduce
     read only where the window reads them. -/
-def checkFunc (cx : Cx) (f f' : HFunc) : Except String Unit := do
-  unless hPre f do throw "the input is not in strict SSA form"
-  unless hPre f' do throw "the output is not in strict SSA form"
-  unless f'.name == f.name do throw "function name"
-  unless decide (f'.rets = f.rets) && !(f.rets.any hasRef) do throw "the return types differ or hold a constref"
-  unless decide (f'.params = f.params.map fun (p, T) => (p, paramOut T)) do throw "the parameters differ"
-  unless f.blocks.length == f'.blocks.length do throw "the blocks differ"
-  unless f.params.all (fun (_, T) => match T with | .constRef t => Ty.constData cx.structs sizeFuel t | _ => true) do
+def checkFunc (cx : Cx) (f f' : HFunc) : Except String Unit :=
+  if !hPre f then throw "the input is not in strict SSA form"
+  else if !hPre f' then throw "the output is not in strict SSA form"
+  else if f'.name != f.name then throw "function name"
+  else if !(decide (f'.rets = f.rets) && !(f.rets.any hasRef)) then throw "the return types differ or hold a constref"
+  else if !decide (f'.params = f.params.map fun (p, T) => (p, paramOut T)) then throw "the parameters differ"
+  else if f.blocks.length != f'.blocks.length then throw "the blocks differ"
+  else if !(f.params.all fun (_, T) => match T with | .constRef t => Ty.constData cx.structs sizeFuel t | _ => true) then
     throw "a parameter that is a reference to a type that is no constant data"
-  let org0 := org0Of f
-  let fx := fxOf cx f
-  unless (f.blocks.zip f'.blocks).all (fun (b, b') => b.id == b'.id) do throw "block ids differ"
-  let T := Steps.domTree f.skel
-  let pairs := f.blocks.zip f'.blocks
-  let st ← walkBlocks fx { org := org0 } (byDepth (domDepth T) [] pairs)
-  checkEnds st pairs
-  match ((st.org.map (·.1)) ++ (st.sub.map (·.1)) ++ (st.agg.map (·.1))).find? (outputBinds f') with
-  | some x => throw s!"v{x}, a value the pass removes, is defined by the output"
-  | none => pure ()
-  match st.scratch.find? (fun (x, n) => usesOf f' x != n) with
-  | some (x, _) => throw s!"v{x}, a value of a window, is read other than the window reads it"
-  | none => pure ()
+  else if !((f.blocks.zip f'.blocks).all fun (b, b') => b.id == b'.id) then throw "block ids differ"
+  else
+    let fx := fxOf cx f
+    let pairs := f.blocks.zip f'.blocks
+    match walkBlocks fx { org := org0Of f } (byDepth (domDepth (Steps.domTree f.skel)) [] pairs) with
+    | .error e => .error e
+    | .ok st =>
+      match checkEnds st pairs with
+      | .error e => .error e
+      | .ok () =>
+        match ((st.org.map (·.1)) ++ (st.sub.map (·.1)) ++ (st.agg.map (·.1))).find? (outputBinds f') with
+        | some x => throw s!"v{x}, a value the pass removes, is defined by the output"
+        | none =>
+          match st.scratch.find? (fun (x, n) => usesOf f' x != n) with
+          | some (x, _) => throw s!"v{x}, a value of a window, is read other than the window reads it"
+          | none => pure ()
 
 /-- The function has a constant-reference statement, type or parameter: the pass would have changed it. -/
 def hasConst (f : HFunc) : Bool :=
@@ -703,13 +708,14 @@ def blobMapOf (S S' : HSection) (added : List HGlobal) : List (String × String)
 /-- Each added global is a `$` byte array with a symbol of its size that fits the address space. -/
 def checkAdded (S' : HSection) : List HGlobal → Except String Unit
   | [] => pure ()
-  | b :: rest => do
-    unless b.name.startsWith "$" do throw s!"the added global {b.name} is not a $ symbol"
-    match b.ty, S'.symbols.lookup b.name, encodeGlobal S'.module.structs b.ty b.init with
-    | .array (.int 8) n, some (off, size), some bs =>
-      unless size == n && bs.size == n && off + n < 2 ^ 256 do throw s!"the added global {b.name}: its symbol or its bytes do not fit"
-    | _, _, _ => throw s!"the added global {b.name} is no byte array with a symbol"
-    checkAdded S' rest
+  | b :: rest =>
+    if !b.name.startsWith "$" then throw s!"the added global {b.name} is not a $ symbol"
+    else
+      match b.ty, S'.symbols.lookup b.name, encodeGlobal S'.module.structs b.ty b.init with
+      | .array (.int 8) n, some (off, size), some bs =>
+        if size == n && bs.size == n && off + n < 2 ^ 256 then checkAdded S' rest
+        else throw s!"the added global {b.name}: its symbol or its bytes do not fit"
+      | _, _, _ => throw s!"the added global {b.name} is no byte array with a symbol"
 
 /-- The function calls one with a reference parameter. -/
 def callsRefFn (cx : Cx) (f : HFunc) : Bool :=
@@ -723,40 +729,28 @@ def callsRefFn (cx : Cx) (f : HFunc) : Bool :=
 /-- The function pairs, each one left alone or a window rewrite. -/
 def checkFuncs (cx : Cx) : List (HFunc × HFunc) → Except String Unit
   | [] => pure ()
-  | (f, f') :: rest => do
+  | (f, f') :: rest =>
     if decide (f' = f) then
       if hasConst f then throw s!"{f.name}: a function the pass left alone has a constant reference"
-      if callsRefFn cx f then throw s!"{f.name}: a function the pass left alone calls one with a reference parameter"
+      else if callsRefFn cx f then throw s!"{f.name}: a function the pass left alone calls one with a reference parameter"
+      else checkFuncs cx rest
     else
       match checkFunc cx f f' with
-      | .ok () => pure ()
+      | .ok () => checkFuncs cx rest
       | .error e => throw s!"{f.name}: {e}"
-    checkFuncs cx rest
+
+/-- The use of a `$` symbol that is no global of the input, by a function of the input. -/
+def undeclaredSym (S : HSection) : Option (String × String) :=
+  S.module.funcs.findSome? fun f => f.blocks.findSome? fun b => b.body.findSome? fun s =>
+    match s.inst with
+    | .base (.symAddr n) | .base (.symSize n) =>
+      if n.startsWith "$" && !(S.module.globals.any (·.name == n)) then some (f.name, n) else none
+    | _ => none
 
 /-- Why `S'` is not the output of the pass on `S`, with `allowZeroFill` as the code may be read past its end (`CodeFits`). -/
-def secCheck (allowZeroFill : Bool) (S S' : HSection) : Except String Unit := do
-  unless S'.entry == S.entry do throw "the entry differs"
-  match S.module.funcN S.entry with
-  | some f => unless f.params.isEmpty do throw "the entry takes parameters"
-  | none => pure ()
-  unless decide (S'.module.structs = S.module.structs) do throw "the struct types differ"
-  unless S'.module.fixedLimit == S.module.fixedLimit do throw "the fixed memory limit differs"
-  unless decide (S'.module.funcs.map (·.name) = S.module.funcs.map (·.name)) do throw "the functions differ"
-  unless nodupN (S.module.funcs.map (·.name)) do throw "two functions have one name"
-  unless decide (S'.module.globals.take S.module.globals.length = S.module.globals) do throw "a global of the input is not the output's"
+def secCheck (allowZeroFill : Bool) (S S' : HSection) : Except String Unit :=
   let added := S'.module.globals.drop S.module.globals.length
-  unless nodupN (S.module.globals.map (·.name) ++ added.map (·.name)) do throw "two globals have one name"
-  checkAdded S' added
   let addedNames := added.map (·.name)
-  unless decide (S.symbols.filter (fun e => !addedNames.contains e.1) = S'.symbols.filter (fun e => !addedNames.contains e.1)) do
-    throw "the symbols differ off the added globals"
-  match S.module.funcs.findSome? (fun f => f.blocks.findSome? fun b => b.body.findSome? fun s =>
-      match s.inst with
-      | .base (.symAddr n) | .base (.symSize n) =>
-        if n.startsWith "$" && !(S.module.globals.any (·.name == n)) then some (f.name, n) else none
-      | _ => none) with
-  | some (fname, n) => throw s!"{fname} reads the symbol {n}, which is no global of the input"
-  | none => pure ()
   let cx : Cx :=
     { structs := S.module.structs
       globals := S.module.globals
@@ -764,7 +758,25 @@ def secCheck (allowZeroFill : Bool) (S S' : HSection) : Except String Unit := do
       blobs := addedNames
       calleeParams := fun g => (S.module.funcN g).map (·.params.map (·.2))
       allowZeroFill := allowZeroFill }
-  checkFuncs cx (S.module.funcs.zip S'.module.funcs)
+  if S'.entry != S.entry then throw "the entry differs"
+  else if !((S.module.funcN S.entry).all (·.params.isEmpty)) then throw "the entry takes parameters"
+  else if !decide (S'.module.structs = S.module.structs) then throw "the struct types differ"
+  else if S'.module.fixedLimit != S.module.fixedLimit then throw "the fixed memory limit differs"
+  else if !decide (S'.module.funcs.map (·.name) = S.module.funcs.map (·.name)) then throw "the functions differ"
+  else if !nodupN (S.module.funcs.map (·.name)) then throw "two functions have one name"
+  else if !decide (S'.module.globals.take S.module.globals.length = S.module.globals) then
+    throw "a global of the input is not the output's"
+  else if !nodupN (S.module.globals.map (·.name) ++ addedNames) then throw "two globals have one name"
+  else
+    match checkAdded S' added with
+    | .error e => .error e
+    | .ok () =>
+      if !decide (S.symbols.filter (fun e => !addedNames.contains e.1) = S'.symbols.filter (fun e => !addedNames.contains e.1)) then
+        throw "the symbols differ off the added globals"
+      else
+        match undeclaredSym S with
+        | some (fname, n) => throw s!"{fname} reads the symbol {n}, which is no global of the input"
+        | none => checkFuncs cx (S.module.funcs.zip S'.module.funcs)
 
 def whySec (allowZeroFill : Bool) (S S' : HSection) : Option String :=
   match secCheck allowZeroFill S S' with
