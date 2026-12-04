@@ -492,24 +492,41 @@ def stepStore (fx : Fx) (st : St) (ty : Ty) (dst : Operand) (aty : Ty) (o : COri
           | _ => throw "unmatched deferred obj.store"
       | _ => throw "unmatched deferred obj.store"
 
+/-- The argument `a'` of the output for the argument `a` of the input at the parameter type `pt`: the address the form of the
+    reference's origin says, for a `constref`; the argument renamed, for another. -/
+def argOk (st : St) (pt : Ty) (a a' : Operand) : Bool :=
+  match pt with
+  | .constRef t =>
+    match originOf st a with
+    | some o => o.ty == t && (match o.exp with | .ok exp => decide (linOf st.lin a' = exp) | .error _ => false)
+    | none => false
+  | _ =>
+    match a with
+    | .var x => !((st.org.lookup x).isSome || (st.agg.lookup x).isSome) && decide (a' = st.subOp a)
+    | .imm .. => decide (a' = a)
+
+/-- Why `argOk` does not hold. -/
+def argWhy (st : St) (g : String) (pt : Ty) (a a' : Operand) : String :=
+  match pt with
+  | .constRef t =>
+    match originOf st a with
+    | some o =>
+      if o.ty != t then s!"a call of {g}: a reference to another type"
+      else match o.exp with
+        | .ok _ => s!"a call of {g}: an argument is not the address of its reference"
+        | .error e => e
+    | none => s!"a call of {g}: a constref parameter gets a value that is no reference"
+  | _ =>
+    match a with
+    | .var x =>
+      if (st.org.lookup x).isSome || (st.agg.lookup x).isSome then s!"a call of {g}: a reference for a parameter that is not one"
+      else s!"a call of {g}: an argument differs"
+    | .imm .. => s!"a call of {g}: an argument differs"
+
 /-- The arguments of a call of a function of the input: the address of each reference for a `constref` parameter, the others kept. -/
 def checkArgs (fx : Fx) (st : St) (g : String) : List Operand → List Operand → List Ty → Except String Unit
   | a :: as, a' :: as', pt :: ps => do
-    match pt with
-    | .constRef t =>
-      match originOf st a with
-      | some o =>
-        if o.ty != t then throw s!"a call of {g}: a reference to another type"
-        else
-          let exp ← o.exp
-          unless decide (linOf st.lin a' = exp) do throw s!"a call of {g}: an argument is not the address of its reference"
-      | none => throw s!"a call of {g}: a constref parameter gets a value that is no reference"
-    | _ =>
-      match a with
-      | .var x =>
-        if (st.org.lookup x).isSome || (st.agg.lookup x).isSome then throw s!"a call of {g}: a reference for a parameter that is not one"
-        else unless decide (a' = st.subOp a) do throw s!"a call of {g}: an argument differs"
-      | .imm .. => unless decide (a' = a) do throw s!"a call of {g}: an argument differs"
+    unless argOk st pt a a' do throw (argWhy st g pt a a')
     checkArgs fx st g as as' ps
   | [], [], [] => pure ()
   | _, _, _ => throw s!"unmatched call of {g}"
