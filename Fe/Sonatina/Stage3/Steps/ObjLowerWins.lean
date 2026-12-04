@@ -15,6 +15,7 @@ namespace Fe.Sonatina.Stage3.Place.ObjLower
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.DefinedH
 open Fe.Sonatina.Steps (DomAt UniqueDefs)
+open Fe.Sonatina.Stage3.Place.MemLeg (ops_domAt)
 
 /-- The output's result of a step against the input's. -/
 def ResRel (c' c : H.Ctx) (em : EnumMap) (les : List LoweredEnum) (ds : List (Nat × Ty)) :
@@ -599,5 +600,58 @@ theorem win_indexNarrow {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionE
       (by simp [H.evalOp, insert_get]) rfl rfl hS
   · have h1 := hstep_cast_zext hvi' hn256 hst'
     cases h1
+
+theorem not_folded_of_noFold {cx : Cx} {f : HFunc} {c' c : H.Ctx} {em : EnumMap} {les : List LoweredEnum}
+    (hag : cx.Agrees f c' c em les) {x : Nat} (hnf : cx.noFold [.var x] = true) : ¬ Folded f x := by
+  intro hF
+  have h1 : cx.foldIds.contains x = false := by simpa [Cx.noFold] using hnf
+  have hF' : x ∈ foldIds f := hF
+  rw [← hag.fold] at hF'
+  have := List.contains_iff_mem.mpr hF'
+  rw [h1] at this
+  cases this
+
+/-- A deleted `obj.materialize.stack`: the input's reference is the pointer the output has. -/
+theorem win_mat {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat}
+    {blk : HBlock} {vR vO : Nat} {ty : Ty} {rest : List HStmt} {env' env : HEnv} {st' st : H.State}
+    {bo : (HLang c' I).BO} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+    (hs : blk.body[k]? = some ⟨[(vR, .ptr ty)], .objMaterializeStack ty (.var vO)⟩)
+    (hd : (mkCx tb f f').decls.lookup vO = some (.objRef ty))
+    (hren : (mkCx tb f f').ren.lookup vR = some (S11a.renId (mkCx tb f f').ren vO))
+    (hnf : (mkCx tb f f').noFold (HInst.objMaterializeStack ty (.var vO)).ops = true)
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env) (hEF : EnvFit env')
+    (hpi : PointInv f c.structs b k env) (hff : st'.FragFit) (hS : StP st' st)
+    (hrun : ExecBodyO (HLang c' I) C' env' rest st' bo) :
+    WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k [⟨[(vR, .ptr ty)], .objMaterializeStack ty (.var vO)⟩]
+      rest env st bo := by
+  have hag := mkCx_agrees T
+  have hP := T.G.hP
+  have hD : f.Decl vO (.objRef ty) := decl_of_lookup (by rw [← hag.decls]; exact hd)
+  obtain ⟨val, hval, hfit⟩ := stmt_uses hP hb hr hs hpi (.var vO)
+    (by simp [H.HInst.args, H.HInst.skel, Inst.args])
+  have hfit' := hfit vO (.objRef ty) rfl hD
+  cases val with
+  | int bb w => exact .inl ⟨.ub, Or.inl rfl, fun post => ExecBodyO.halt (.ub (by simp [H.stepInst, hval]))⟩
+  | agg fs => simp [H.Val.fitsIn, Ty.fieldTys] at hfit'
+  | cref t g p => simp [H.Val.fitsIn] at hfit'
+  | ptr bb o =>
+    have ho : o < 2 ^ 256 := by simpa [H.Val.fitsIn] using hfit'
+    have hx : env[vO]? = some (.ptr bb o) := hval
+    have hst : H.stepInst c I env st (.objMaterializeStack ty (.var vO)) = .ok [.ptr bb o] st := by
+      simp [H.stepInst, hval, H.Val.isScalar]
+    have hbind : H.bindVals c.structs env [(vR, .ptr ty)] [.ptr bb o] = some (env.insert vR (.ptr bb o)) := by
+      refine Cfg.AdceH.bindVals_iff.mpr ⟨rfl, ?_, by simp⟩
+      intro z hz
+      simp only [List.zip_cons_cons, List.zip_nil_left, List.mem_singleton] at hz
+      subst hz
+      simp only [H.Val.fitsIn, decide_eq_true_eq]
+      exact ho
+    have hE₁ := EnvT.alias (hPre_declUnique hP) hP T.G.renNodup hb hs (hsd := rfl) hren hD
+      (ops_domAt hP hb hr hs (.var vO) (by simp [H.HInst.args, H.HInst.skel, Inst.args]) vO rfl)
+      (not_folded_of_noFold hag (Cx.noFold_of_mem hnf (o := .var vO) (by simp [HInst.ops]))) hE hx
+      (fun v' h => VT_objRef_ptr h)
+    exact .inr (.inr ⟨env', env.insert vR (.ptr bb o), st, st', fun post o' hex => ExecBodyO.step (.ok hst) hbind hex,
+      hE₁, hEF, hS, hff, hrun⟩)
 
 end Fe.Sonatina.Stage3.Place.ObjLower
