@@ -896,4 +896,177 @@ theorem win_load {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f 
   exact stepSim_load T.hT hlive (by rw [T.hc]; exact hvt) (by rw [T.hc]; exact hc) (by rw [T.hc]; exact hn) hpos
     hvo hvo' hsc hRef hS hff
 
+/-! ## Stores -/
+
+theorem plain_of_hType (structs : List (String × List Ty)) :
+    ∀ (fuel : Nat) (T : Ty), Ty.hType structs fuel T = true → hasRef structs fuel T = false →
+      Ty.plain structs fuel T = true
+  | _, .int _, _, _ | _, .ptr _, _, _ => by simp [Ty.plain]
+  | _, .objRef _, _, h => by simp [hasRef] at h
+  | 0, .array _ _, h, _ | 0, .struct _, h, _ | 0, .unit, h, _ | 0, .constRef _, h, _ | 0, .enum _, h, _ => by
+    simp [Ty.hType] at h
+  | f + 1, .unit, h, _ | f + 1, .constRef _, h, _ | f + 1, .enum _, h, _ => by simp [Ty.hType] at h
+  | f + 1, .array e _, h, hr => by
+    simp only [Ty.hType] at h
+    simp only [hasRef] at hr
+    simpa [Ty.plain] using plain_of_hType structs f e h hr
+  | f + 1, .struct nm, h, hr => by
+    cases hlk : structs.lookup nm with
+    | none => simp [Ty.hType, hlk] at h
+    | some fs =>
+      simp only [Ty.hType, hlk, List.all_eq_true] at h
+      simp only [hasRef, hlk, List.any_eq_false] at hr
+      simp only [Ty.plain, hlk, Option.getD_some, List.all_eq_true]
+      exact fun t ht => plain_of_hType structs f t (h t ht) (by simpa using hr t ht)
+
+theorem mstore_not_exit {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : H.State} {ty : Ty} {obj val : Operand}
+    {e : Exit World} (h : H.stepInst c I env st (.base (.mstore obj val ty)) = .exit e) : False := by
+  simp only [H.stepInst] at h
+  (repeat' split at h) <;> simp at h
+
+/-- What `obj.store` of a related value at a plain type does. -/
+theorem objStore_eq {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : H.State} {ty : Ty} {obj val : Operand}
+    {x y : H.Val} {n : Nat} (hh : Ty.hType c.structs sizeFuel ty = true) (hfy : y.fitsIn c.structs ty = true)
+    (hn : H.sizeOf c.structs sizeFuel ty = some n) (hev : H.evalOp env obj = some x)
+    (hvy : H.evalOp env val = some y) (hsc : x.isScalar = true) :
+    H.stepInst c I env st (.objStore ty obj val) =
+      match st.range x n with
+      | some r => .ok [] (st.write r y.cells)
+      | none => .ub := by
+  simp [H.stepInst, hev, hvy, hsc, hh, hfy, hn] <;> rfl
+
+/-- What `mstore` of the lowered type does, if it does not get stuck. -/
+theorem mstore_eq {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) {I : ExecutionEnv} {env' : HEnv} {st' : H.State} {ty : Ty}
+    {obj' val' : Operand} {x y : H.Val} {n : Nat} (hl : Ty.live c.structs em dead sizeFuel ty = true)
+    (hh : Ty.hType c.structs sizeFuel ty = true) (hnr : hasRef c.structs sizeFuel ty = false)
+    (hfy : y.fitsIn c.structs ty = true) (hn : H.sizeOf c.structs sizeFuel ty = some n)
+    (hev' : H.evalOp env' obj' = some x) (hvy' : H.evalOp env' val' = some y) (hsc : x.isScalar = true)
+    (hns : ∀ w, H.stepInst c' I env' st' (.base (.mstore obj' val' (lowerTyE em ty))) ≠ .stuck w) :
+    H.stepInst c' I env' st' (.base (.mstore obj' val' (lowerTyE em ty))) =
+      match st'.range x n with
+      | some r => .ok [] (st'.write r y.cells)
+      | none => .ub := by
+  have hpl := plain_of_hType c.structs sizeFuel ty hh hnr
+  have hef := Ty.enumFree_of_plain c.structs sizeFuel ty hpl
+  have hfy' : y.fitsIn c'.structs (lowerTyE em ty) = true := by
+    rw [fitsIn_lowerTyE hT sizeFuel ty y hl hef]; exact hfy
+  have hn' : H.sizeOf c'.structs sizeFuel (lowerTyE em ty) = some n :=
+    sizeOf_lowerTyE hT sizeFuel le_rfl ty n hl hn
+  by_cases hv : Ty.value ty = true
+  · have hv' := Ty.value_lowerTyE (em := em) hv
+    have hfit : y.fits (lowerTyE em ty) = true := by
+      rw [← Val.fitsIn_eq_fits_of_value hv']; exact hfy'
+    have hn32 : n = 32 := by
+      have := Ty.sizeOf_value (structs := c.structs) hv
+      rw [this] at hn; exact (Option.some.inj hn).symm
+    subst hn32
+    simp [H.stepInst, hev', hvy', hsc, hv', hfit] <;> rfl
+  · have hv'f : ¬ Ty.value (lowerTyE em ty) = true := by
+      intro hh'
+      cases ty with
+      | int k => exact hv (by simpa [lowerTyE] using hh')
+      | ptr U => exact hv (by simp [Ty.value])
+      | objRef U => simp [hasRef] at hnr
+      | enum e => cases hle : em.lookup e <;> simp [lowerTyE, hle, Ty.value] at hh'
+      | _ => simp [lowerTyE, Ty.value] at hh'
+    have hT' : Ty.hType c'.structs sizeFuel (lowerTyE em ty) = true := by
+      by_contra hT'
+      apply hns "a store of a type that is not a value, or of a value not of its type"
+      simp [H.stepInst, hev', hvy', hsc, hv'f, hT']
+    simp [H.stepInst, hev', hvy', hsc, hv'f, hT', hfy', hn'] <;> rfl
+
+/-- `obj.store` against `mstore` of the lowered type, at a type that holds no enum. -/
+theorem stepSim_store {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) {I : ExecutionEnv} {env' env : HEnv} {st' st : H.State}
+    {ty : Ty} {obj obj' val val' : Operand} {vo vo' y y' : H.Val} {n : Nat}
+    (hl : Ty.live c.structs em dead sizeFuel ty = true) (hh : Ty.hType c.structs sizeFuel ty = true)
+    (hnr : hasRef c.structs sizeFuel ty = false) (hfy : y.fitsIn c.structs ty = true)
+    (hn : H.sizeOf c.structs sizeFuel ty = some n) (hpos : 0 < n) (hvo : H.evalOp env obj = some vo)
+    (hvo' : H.evalOp env' obj' = some vo') (hsc : vo.isScalar = true) (hrel : RefRel vo' vo)
+    (hvy : H.evalOp env val = some y) (hvy' : H.evalOp env' val' = some y') (hVy : VT c' c em les ty y' y)
+    (hS : StP st' st) :
+    StepSim c' c em les I env' env st' st ⟨[], .objStore ty obj val⟩
+      ⟨[], .base (.mstore obj' val' (lowerTyE em ty))⟩ := by
+  intro r' h
+  have hpl := plain_of_hType c.structs sizeFuel ty hh hnr
+  obtain rfl : y' = y := VT_eq_of_plain sizeFuel ty y' y hpl hVy
+  rcases hrel with rfl | ⟨b0, o0, w0, rfl, rfl, hw0⟩
+  · have hI := objStore_eq (I := I) (env := env) (st := st) (obj := obj) (val := val) hh hfy hn hvo hvy hsc
+    cases h with
+    | ok hi =>
+      have hO := mstore_eq hT hl hh hnr hfy hn hvo' hvy' hsc (I := I) (st' := st') (fun w hw => by rw [hw] at hi; cases hi)
+      rw [hO, hS.range] at hi
+      rcases hr : st.range vo' n with _ | r
+      · simp [hr] at hi
+      · simp only [hr, IRes.ok.injEq] at hi
+        obtain ⟨rfl, rfl⟩ := hi
+        exact .inr ⟨.ok [] (st.write r y'.cells), .ok (by rw [hI, hr]), fun _ => .nil, hS.write_cells r y'⟩
+    | exit hi => exact (mstore_not_exit hi).elim
+    | ub hi =>
+      have hO := mstore_eq hT hl hh hnr hfy hn hvo' hvy' hsc (I := I) (st' := st') (fun w hw => by rw [hw] at hi; cases hi)
+      rw [hO, hS.range] at hi
+      rcases hr : st.range vo' n with _ | r
+      · exact .inl ⟨.ub, Or.inl rfl, .ub (by rw [hI, hr])⟩
+      · simp [hr] at hi
+    | alloca hs => cases hs
+    | objAlloc hs => cases hs
+    | malloc hs => cases hs
+    | exhausted hs => cases hs
+  · exact .inl ⟨.ub, Or.inl rfl, .ub (by
+      rw [objStore_eq (I := I) (env := env) (st := st) (obj := obj) (val := val) hh hfy hn hvo hvy hsc,
+        range_int_none st hpos])⟩
+
+/-- The declared type of an operand the statement reads is live. -/
+theorem live_of_operand {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {o : Operand}
+    {ty : Ty} (hv : (mkCx tb f f').opTy' o = some ty) : Ty.live c.structs tb.em tb.dead sizeFuel ty = true := by
+  cases o with
+  | imm n x =>
+    simp only [Cx.opTy', opTy, Option.some.injEq] at hv
+    subst hv
+    simp [Ty.live]
+  | var x =>
+    have hlk : f.decls.lookup x = some ty := by
+      have := (mkCx_agrees T).decls
+      simpa [Cx.opTy', opTy, this] using hv
+    have hD := decl_of_lookup hlk
+    rw [T.hc]
+    exact live_of_tierTy (T.G.tier ty (by
+      simp only [List.mem_append, List.mem_map]
+      exact Or.inr ⟨(x, ty), hD, rfl⟩))
+
+theorem win_store {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat}
+    {blk : HBlock} {ty : Ty} {obj val : Operand} {rest : List HStmt} {env' env : HEnv} {st' st : H.State}
+    {bo : (HLang c' I).BO} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+    (hs : blk.body[k]? = some ⟨[], .objStore ty obj val⟩)
+    (ho : (mkCx tb f f').opTy' obj = some (.objRef ty)) (hv : (mkCx tb f f').opTy' val = some ty)
+    (hc : hasRef (mkCx tb f f').structs sizeFuel ty = false) (hsp : (mkCx tb f f').sizePos ty = true)
+    (hh : Ty.hType (mkCx tb f f').structs sizeFuel ty = true)
+    (hfy : ∀ y, H.evalOp env val = some y → y.fitsIn c.structs ty = true)
+    (hnf : (mkCx tb f f').noFold (HInst.objStore ty obj val).ops = true)
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env) (hEF : EnvFit env')
+    (hpi : PointInv f c.structs b k env) (hff : st'.FragFit) (hS : StP st' st)
+    (hrun : ExecBodyO (HLang c' I) C' env'
+      (⟨[], .base (.mstore ((mkCx tb f f').rn obj) ((mkCx tb f f').rn val) ((mkCx tb f f').lt ty))⟩ :: rest) st'
+      bo) :
+    WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k [⟨[], .objStore ty obj val⟩] rest env st bo := by
+  have hag := mkCx_agrees T
+  have hrel := stmt_ops_rel hag T.G.hP hb hr hs hnf hE hpi
+  obtain ⟨vo, vo', hvo, hvo', -, hVo⟩ := hrel obj (by simp [HInst.ops])
+  obtain ⟨vy, vy', hvy, hvy', -, hVy⟩ := hrel val (by simp [HInst.ops])
+  have hRef := (hVo _ ho).objRef_inv
+  have hsc := ref_scalar T hb hr hs hpi (by simp [H.HInst.args, H.HInst.skel, Inst.args]) ho hvo
+  have hlive := live_of_operand T hv
+  obtain ⟨n, hn, hpos⟩ : ∃ n, H.sizeOf (mkCx tb f f').structs sizeFuel ty = some n ∧ 0 < n := by
+    unfold Cx.sizePos at hsp
+    cases hh : H.sizeOf (mkCx tb f f').structs sizeFuel ty with
+    | none => simp [hh] at hsp
+    | some n => exact ⟨n, rfl, by simpa [hh] using hsp⟩
+  refine win_one T hb hr hs (by simp [HInst.isAlias, HInst.isFresh]) (tier_dsts T hb hs) hE hEF hff rfl
+    (by intro g as h; cases h) (by intro ty o v h; cases h) hrun ?_
+  exact stepSim_store T.hT hlive (by rw [T.hc]; exact hh) (by rw [T.hc]; exact hc) (hfy vy hvy)
+    (by rw [T.hc]; exact hn) hpos hvo hvo' hsc hRef hvy hvy' (hVy _ hv) hS
+
 end Fe.Sonatina.Stage3.Place.ObjLower
