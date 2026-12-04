@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.AdceNorm
+import Fe.Sonatina.Stage3.Steps.KbAlias
 import Fe.Sonatina.Stage3.Steps.Merge
 import Fe.Sonatina.Stage3.Steps.Prune
 import Fe.Sonatina.Stage3.Steps.ReuseWord
@@ -367,6 +368,10 @@ def whyBoth (whyFunc : List (String × List Ty) → HFunc → HFunc → Option S
 def adceAs (kind : String) : SubCheck :=
   .ofUpdate kind AdceNorm.checkUpdate AdceNorm.checkUpdate_sound (whyBoth AdceNorm.whyFunc)
 
+/-- A step kind checked by `KbAlias.checkUpdate`. -/
+def kbAliasAs (kind : String) : SubCheck :=
+  .ofUpdate kind KbAlias.checkUpdate KbAlias.checkUpdate_sound (whyBoth KbAlias.whyFunc)
+
 /-- A step kind checked by `Tunnel.checkUpdate`. -/
 def tunnelAs (kind : String) : SubCheck :=
   .ofUpdate kind Tunnel.checkUpdate Tunnel.checkUpdate_sound Tunnel.whyUpdate
@@ -390,6 +395,7 @@ existing checker covers are those the census of `scripts/GroupCensus.lean` found
 |---|---|---|
 | `adce` | `AdceNorm` | the `sccp` passes |
 | `aggregate_scalarize` | `AdceNorm` | `aggregate_scalarize` |
+| `known_bits_simplify` | `KbAlias` (the identities `or x 0`, `xor x 0`) | the two `known_bits_simplify` |
 | `cfg_cleanup` | `Merge` | every `cfg_cleanup` pass, and the step of `sccp` and `licm` |
 | `mem_adce`, `mem_cfg_cleanup` | `AdceNorm`, `Merge` | `dead_alloca_trees` |
 | the functions `prune_funcs` drops | `Prune` | the two `prune_funcs` |
@@ -425,7 +431,7 @@ def aggregatePasses : List PassCheck :=
     .ofSubs "aggregate_scalarize" [adceAs "aggregate_scalarize"],
     cfgCleanupPass,
     .empty "scalar_canonicalize",
-    .empty "known_bits_simplify",
+    .ofSubs "known_bits_simplify" [kbAliasAs "known_bits_simplify"],
     sccpPass,
     cfgCleanupPass,
     .empty "uniform_const_arg",
@@ -437,7 +443,7 @@ def aggregatePasses : List PassCheck :=
     .empty "branch_canonicalize",
     .empty "load_store",
     .empty "scalar_canonicalize",
-    .empty "known_bits_simplify",
+    .ofSubs "known_bits_simplify" [kbAliasAs "known_bits_simplify"],
     sccpPass,
     .empty "branch_canonicalize",
     cfgCleanupPass]
