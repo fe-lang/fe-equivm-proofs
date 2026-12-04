@@ -86,6 +86,8 @@ Fe.Sonatina.Cfg.ExecFunc.of_funcs_conv: [Classical.choice, Quot.sound, propext] 
 Fe.Sonatina.Cfg.FuncSim.trans_eqWith: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.OneBlock.fund2: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.RangeH.binIv_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.RangeH.decideCond_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.RangeH.decidedBy_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.RangeH.edgeFacts_holds: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.RangeH.enterFacts_holds: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.RangeH.stepFacts_holds: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -194,8 +196,6 @@ Fe.Sonatina.Stage3.Place.BranchPrune.checkFunc_sound: [Classical.choice, Quot.so
 Fe.Sonatina.Stage3.Place.BranchPrune.checkUpdateR_soundIf: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.BranchPrune.checkUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.BranchPrune.constSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
-Fe.Sonatina.Stage3.Place.BranchPrune.decideCond_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
-Fe.Sonatina.Stage3.Place.BranchPrune.decidedBy_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.BranchPrune.entrySim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.BranchPrune.foldPhis_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.BranchPrune.rangeSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
