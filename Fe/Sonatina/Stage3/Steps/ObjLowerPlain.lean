@@ -451,4 +451,211 @@ theorem win_gep {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f
       obtain ⟨rfl, hS1⟩ := hrel
       exact .inr ⟨.ok vs st1, hst, fun hl hf => VTs_refl_plain T.hT dsts _ hdp hl.symm (by simpa [hdd] using hf), hS1⟩
 
+/-- The arguments of an `agg.make` the output evaluates are the input's, related at the fields' types. -/
+theorem agg_args_back {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) {cx : Cx} (hcx : cx.structs = c.structs) {env' env : HEnv}
+    {g : Operand → Operand}
+    (ops : List Operand)
+    (hops : ∀ x ∈ ops, ∀ (F : Ty), cx.opTy' x = some F → ∃ vx vx', H.evalOp env x = some vx ∧
+      H.evalOp env' (g x) = some vx' ∧ VT c' c em les F vx' vx) :
+    ∀ (args : List AggArg) (ftys : List Ty) (vals' : List H.Val), (∀ x, AggArg.op x ∈ args → x ∈ ops) →
+      args.length = ftys.length →
+      (∀ p ∈ args.zip ftys, cx.argOk p.2 p.1 = true) → (∀ F ∈ ftys, Ty.live c.structs em dead sizeFuel F = true) →
+      (args.map fun a => (a.mapOp g).mapTy (lowerTyE em)).mapM (H.evalAggArg c' env') = some vals' →
+      ∃ vals, args.mapM (H.evalAggArg c env) = some vals ∧ vals.length = vals'.length ∧
+        ∀ (i : Nat) (F : Ty) (x' x : H.Val), ftys[i]? = some F → vals'[i]? = some x' → vals[i]? = some x →
+          VT c' c em les F x' x
+  | [], [], vals', _, _, _, _, h => by
+    simp only [List.map_nil, List.mapM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h
+    exact ⟨[], rfl, rfl, fun i F x' x h1 => by simp at h1⟩
+  | [], _ :: _, _, _, hl, _, _, _ => by simp at hl
+  | _ :: _, [], _, _, hl, _, _, _ => by simp at hl
+  | a :: args, F :: ftys, vals', hsub, hl, hok, hlive, h => by
+    simp only [List.map_cons, List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨x', hx', rest', hrest', rfl⟩ := h
+    have hok1 : cx.argOk F a = true := hok (a, F) (by simp)
+    obtain ⟨vals, hvals, hlen, hrel⟩ := agg_args_back hT hcx ops hops args ftys rest' (fun x hx => hsub x (List.mem_cons_of_mem _ hx)) (by simpa using hl)
+      (fun p hp => hok p (List.mem_cons_of_mem _ hp)) (fun F' hF' => hlive F' (List.mem_cons_of_mem _ hF')) hrest'
+    have hFl := hlive F (List.mem_cons_self ..)
+    have hhead : ∃ x, H.evalAggArg c env a = some x ∧ VT c' c em les F x' x := by
+      cases a with
+      | op o =>
+        simp only [Cx.argOk, beq_iff_eq] at hok1
+        obtain ⟨vx, vx', hvx, hvx', hVT⟩ := hops o (hsub o (by simp)) F hok1
+        simp only [AggArg.mapOp, AggArg.mapTy, H.evalAggArg, hvx'] at hx'
+        obtain rfl := Option.some.inj hx'
+        exact ⟨vx, by simp [H.evalAggArg, hvx], hVT⟩
+      | zero t =>
+        simp only [Cx.argOk, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hok1
+        obtain ⟨⟨rfl, hen⟩, hrf⟩ := hok1
+        rw [hcx] at hen hrf
+        have hef := Ty.enumFree_of_hasEnum c.structs sizeFuel t hen
+        simp only [AggArg.mapOp, AggArg.mapTy, H.evalAggArg] at hx'
+        have hnv : Ty.value (lowerTyE em t) = false ∧ Ty.isObjRef (lowerTyE em t) = false := by
+          by_contra hc
+          simp only [not_and_or] at hc
+          rcases hc with hc | hc
+          · simp [Bool.not_eq_false] at hc
+            simp [hc] at hx'
+          · simp [Bool.not_eq_false] at hc
+            simp [hc] at hx'
+        have hvt : Ty.value t = false := by
+          by_contra hc
+          have := Ty.value_lowerTyE (em := em) (by simpa using hc)
+          rw [hnv.1] at this; cases this
+        have hot : Ty.isObjRef t = false := by
+          cases t <;> simp_all [Ty.isObjRef, hasRef]
+        simp only [hnv.1, hnv.2, Bool.or_self, Bool.false_eq_true, ↓reduceIte] at hx'
+        rw [zeroOf_lt_eq hT sizeFuel t hFl hef] at hx'
+        refine ⟨x', by simp [H.evalAggArg, hvt, hot, hx'], ?_⟩
+        exact VT_refl sizeFuel t x' hef (Val.zeroOf_fitsIn c.structs sizeFuel t x' hx')
+    obtain ⟨x, hx, hVT⟩ := hhead
+    refine ⟨x :: vals, by simp [List.mapM_cons, hx, hvals], by simp [hlen], fun i F' x1 x2 hF hx1 hx2 => ?_⟩
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hF hx1 hx2
+      subst hF; subst hx1; subst hx2; exact hVT
+    | succ i => exact hrel i F' x1 x2 (by simpa using hF) (by simpa using hx1) (by simpa using hx2)
+
+theorem aggMake_ok_fits {c' : H.Ctx} {I : ExecutionEnv} {env' : HEnv} {st' : H.State} {T' : Ty} {args' : List AggArg}
+    {vals' : List H.Val} (hm : args'.mapM (H.evalAggArg c' env') = some vals') {vs : List H.Val} {st₁ : H.State}
+    (hi : H.stepInst c' I env' st' (.aggMake T' args') = .ok vs st₁) :
+    (H.Val.agg vals').fitsIn c'.structs T' = true ∧ vs = [.agg vals'] ∧ st₁ = st' := by
+  simp only [H.stepInst, hm] at hi
+  split at hi
+  · rename_i hc
+    simp only [Bool.and_eq_true] at hc
+    simp only [IRes.ok.injEq] at hi
+    exact ⟨hc.2, hi.1.symm, hi.2.symm⟩
+  · split at hi
+    · rename_i hc
+      simp only [Bool.and_eq_true] at hc
+      simp only [IRes.ok.injEq] at hi
+      exact ⟨hc.2, hi.1.symm, hi.2.symm⟩
+    · cases hi
+
+/-- `agg.make` of an aggregate with no reference: the output makes the lowered aggregate from the lowered arguments. -/
+theorem stepSim_aggMake {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) {cx : Cx} (hcx : cx.structs = c.structs) {I : ExecutionEnv}
+    {env' env : HEnv} {st' st : H.State} {v : Nat} {T : Ty} {ftys : List Ty} {args : List AggArg}
+    {g : Operand → Operand} (hF : T.fieldTys c.structs = some ftys)
+    (hl : Ty.live c.structs em dead sizeFuel T = true) (hvt : Ty.vType c.structs sizeFuel T = true)
+    (hlen : args.length = ftys.length) (hok : ∀ p ∈ args.zip ftys, cx.argOk p.2 p.1 = true)
+    (ops : List Operand) (hsub : ∀ x, AggArg.op x ∈ args → x ∈ ops)
+    (hops : ∀ x ∈ ops, ∀ (F : Ty), cx.opTy' x = some F → ∃ vx vx', H.evalOp env x = some vx ∧
+      H.evalOp env' (g x) = some vx' ∧ VT c' c em les F vx' vx) (hS : StP st' st) :
+    StepSim c' c em les I env' env st' st ⟨[(v, T)], .aggMake T args⟩
+      ⟨[(v, lowerTyE em T)], .aggMake (lowerTyE em T) (args.map fun a => (a.mapOp g).mapTy (lowerTyE em))⟩ := by
+  intro r' h
+  obtain ⟨g0, hg0⟩ : ∃ g0, sizeFuel = g0 + 1 := ⟨sizeFuel - 1, by simp [sizeFuel]⟩
+  have hl' := hl
+  rw [hg0] at hl'
+  have hlive : ∀ F ∈ ftys, Ty.live c.structs em dead sizeFuel F = true := fun F hF' =>
+    live_mono g0 F sizeFuel (by omega) (Ty.live_children hF hl' F hF')
+  have hFt := lower_fieldTys hT hF hl'
+  cases h with
+  | ok hi =>
+    cases hm : (args.map fun a => (a.mapOp g).mapTy (lowerTyE em)).mapM (H.evalAggArg c' env') with
+    | none => simp [H.stepInst, hm] at hi
+    | some vals' =>
+      obtain ⟨hfit', rfl, rfl⟩ := aggMake_ok_fits hm hi
+      obtain ⟨vals, hvals, hlenv, hrel⟩ := agg_args_back hT hcx ops hops args ftys vals' hsub hlen hok hlive hm
+      have hf' := hfit'
+      rw [H.Val.fitsIn_agg_of_fieldTys hFt] at hf'
+      obtain ⟨hl1, -⟩ := fitsEach_getElem hf'
+      have hl1' : ftys.length = vals'.length := by simpa using hl1
+      have hVT : VT c' c em les T (.agg vals') (.agg vals) :=
+        .agg T hF (by omega) (by omega) hrel
+      have hfit := fitsIn_of_VT hT hVT sizeFuel hl hfit'
+      have hin : H.stepInst c I env st (.aggMake T args) = .ok [.agg vals] st := by
+        simp only [H.stepInst, hvals]
+        by_cases hh : Ty.hType c.structs sizeFuel T = true
+        · simp [hh, hfit]
+        · simp [hh, hvt, hfit]
+      exact .inr ⟨.ok [.agg vals] st, .ok hin, fun _ _ => .cons hVT .nil, hS⟩
+  | exit hi =>
+    cases hm : (args.map fun a => (a.mapOp g).mapTy (lowerTyE em)).mapM (H.evalAggArg c' env') with
+    | none => simp [H.stepInst, hm] at hi
+    | some vals' =>
+      simp only [H.stepInst, hm] at hi
+      split at hi <;> (try split at hi) <;> simp at hi
+  | ub hi =>
+    cases hm : (args.map fun a => (a.mapOp g).mapTy (lowerTyE em)).mapM (H.evalAggArg c' env') with
+    | none => simp [H.stepInst, hm] at hi
+    | some vals' =>
+      simp only [H.stepInst, hm] at hi
+      split at hi <;> (try split at hi) <;> simp at hi
+  | alloca hs => cases hs
+  | objAlloc hs => cases hs
+  | malloc hs => cases hs
+  | exhausted hs => cases hs
+
+/-- An `agg.make` of a struct or an array with no reference. -/
+theorem win_aggMake {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat}
+    {blk : HBlock} {v : Nat} {T0 : Ty} {ftys : List Ty} {args : List AggArg} {rest : List HStmt}
+    {env' env : HEnv} {st' st : H.State} {bo : (HLang c' I).BO} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some ⟨[(v, T0)], .aggMake T0 args⟩)
+    (hF : T0.fieldTys (mkCx tb f f').structs = some ftys) (hvt : Ty.vType (mkCx tb f f').structs sizeFuel T0 = true)
+    (hok : (mkCx tb f f').argsOk args ftys = true)
+    (hnf : (mkCx tb f f').noFold (HInst.aggMake T0 args).ops = true)
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env) (hEF : EnvFit env')
+    (hpi : PointInv f c.structs b k env) (hff : st'.FragFit) (hS : StP st' st)
+    (hrun : ExecBodyO (HLang c' I) C' env'
+      (lowerStmt tb.em (mkCx tb f f').ren ⟨[(v, T0)], .aggMake T0 args⟩ :: rest) st' bo) :
+    WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k [⟨[(v, T0)], .aggMake T0 args⟩] rest env st bo := by
+  have hag := mkCx_agrees T
+  have hrel := stmt_ops_rel hag T.G.hP hb hr hs hnf hE hpi
+  have hlive : Ty.live c.structs tb.em tb.dead sizeFuel T0 = true :=
+    live_of_tierTy (tier_dsts T hb hs (v, T0) (by simp))
+  simp only [Cx.argsOk, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hok
+  have hlow : lowerStmt tb.em (mkCx tb f f').ren ⟨[(v, T0)], .aggMake T0 args⟩ =
+      ⟨[(v, lowerTyE tb.em T0)], .aggMake (lowerTyE tb.em T0)
+        (args.map fun a => (a.mapOp (mkCx tb f f').rn).mapTy (lowerTyE tb.em))⟩ := by
+    simp [lowerStmt, lowerDst, HInst.mapOps, HInst.mapTy, List.map_map, Function.comp]
+    exact fun a _ => rfl
+  rw [hlow] at hrun
+  refine win_one T hb hr hs (by simp [HInst.isAlias, HInst.isFresh]) (tier_dsts T hb hs) hE hEF hff rfl
+    (by intro g as h; cases h) (by intro ty o v h; cases h) hrun ?_
+  refine stepSim_aggMake T.hT (cx := mkCx tb f f') hag.structs (by rw [T.hc]; exact hF) hlive
+    (by rw [T.hc]; exact hvt) hok.1 hok.2 (args.filterMap AggArg.operand?) ?_ ?_ hS
+  · intro x hx
+    exact List.mem_filterMap.mpr ⟨.op x, hx, rfl⟩
+  · intro x hx F hF'
+    obtain ⟨vx, vx', hvx, hvx', -, hV⟩ := hrel x (by simpa [HInst.ops] using hx)
+    exact ⟨vx, vx', hvx, hvx', hV F hF'⟩
+
+theorem evalAggArg_transfer {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) (env : HEnv) :
+    ∀ (args : List AggArg), (∀ t, AggArg.zero t ∈ args → PlainTy c em dead t) →
+      args.mapM (H.evalAggArg c' env) = args.mapM (H.evalAggArg c env)
+  | [], _ => rfl
+  | a :: args, h => by
+    have ha : H.evalAggArg c' env a = H.evalAggArg c env a := by
+      cases a with
+      | op o => rfl
+      | zero t =>
+        have hp := h t (by simp)
+        have hz := zeroOf_lt_eq hT sizeFuel t hp.live hp.enumFree
+        rw [hp.lt] at hz
+        simp only [H.evalAggArg, hz]
+    simp only [List.mapM_cons, ha, evalAggArg_transfer hT env args fun t ht => h t (List.mem_cons_of_mem _ ht)]
+
+theorem stepInst_aggMake_transfer {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) {ty : Ty} {args : List AggArg}
+    (hty : ∀ T ∈ (HInst.aggMake ty args).tys, PlainTy c em dead T) (I : ExecutionEnv) (env : HEnv)
+    (st : H.State) :
+    H.stepInst c' I env st (.aggMake ty args) = H.stepInst c I env st (.aggMake ty args) := by
+  have hp := hty ty (by simp [HInst.tys])
+  have hargs := evalAggArg_transfer hT env args fun t ht => hty t (by
+    simp only [HInst.tys, List.mem_cons]
+    exact Or.inr (List.mem_filterMap.mpr ⟨.zero t, ht, rfl⟩))
+  have hh := hType_lt_eq hT sizeFuel ty hp.live hp.enumFree
+  have hf := fun y => fitsIn_lowerTyE hT sizeFuel ty y hp.live hp.enumFree
+  have hv := vType_lt_eq hT sizeFuel ty hp.live hp.enumFree
+  rw [hp.lt] at hh hf hv
+  simp only [H.stepInst, hargs, hh, hf, hv]
+
 end Fe.Sonatina.Stage3.Place.ObjLower
