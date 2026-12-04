@@ -4,15 +4,16 @@ import Fe.Sonatina.Cfg.MiniAdce
 /-!
 # Dead code elimination on H is a refinement (`s3/adceh`)
 
-`checkFunc_sound`-to-be: an `f'` that `AdceH.Spec` relates to `f` (`f` with removable statements
+`checkFuncS_sound`: an `f'` that `AdceH.Spec` relates to `f` (`f` with removable statements
 and phis removed, `f` passing `hPre`) is a `FuncSim` of `f` at `Rel.eqSub`: the output's environment
-binds a subset of the input's, to the same values, and the states are equal.
+binds a subset of the input's, to the same values, and the states are equal.  The context declares
+the symbols the check was given (`SymsDeclared`); `checkFunc_sound` is the case of none.
 
 The proof is `Cfg/MiniAdceD.lean`'s (`rmD_sim`: a simulation `Q` on block states, carrying the
 input's `DefinedH.BlockInv`, and `OutDef`: the output never binds a value it does not define), with
 three changes.  Any number of statements and phis are removed (`Merge`).  A removed statement is run
 by the input before the next kept one (`drops_run`): it steps to values that bind in the same state,
-or halts `ub` (`rmInst_dead`, at the operands `DefinedH.stmt_uses` gives at that point).  A removed
+or halts `ub` (`rmInstS_dead`, at the operands `DefinedH.stmt_uses` gives at that point).  A removed
 phi is evaluated and bound by the input's `enter` (`enter_rm`), from the operand `DefinedH.phi_operand`
 gives, which fits the phi's type because `rmPhi` checks every incoming operand does.
 
@@ -149,10 +150,10 @@ variable {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)} {f f' : HFunc}
 
 /-- The input runs the removed statements `ds` from a point where its operands are bound: it halts
     `ub`, or its environment still contains the output's. -/
-theorem drops_run (hP : hPre f = true) {b : Nat} {bb : HBlock} (hbb : f.block? b = some bb)
+theorem drops_run {syms : List String} (hsyms : SymsDeclared c syms) (hP : hPre f = true) {b : Nat} {bb : HBlock} (hbb : f.block? b = some bb)
     (hr : (f.dom.reach.find? b).isSome = true) (st : H.State) {e' : HEnv}
     (hod : OutD c I f' e') :
-    ∀ (ds : List HStmt), (∀ d ∈ ds, RmStmt c.structs c.globals f f' d) → ∀ {k : Nat} {rest : List HStmt},
+    ∀ (ds : List HStmt), (∀ d ∈ ds, RmStmt c.structs c.globals syms f f' d) → ∀ {k : Nat} {rest : List HStmt},
       bb.body.drop k = ds ++ rest → ∀ {e : HEnv}, PointInv f c.structs b k e → Sub e' e →
       (∃ x, (x = .ub ∨ x = .exhausted) ∧ ExecBodyO (HLang c I) C e ds st (.halt x)) ∨
         ∃ e₂, ExecBodyO (HLang c I) C e ds st (.cont e₂ st) ∧
@@ -164,7 +165,7 @@ theorem drops_run (hP : hPre f = true) {b : Nat} {bb : HBlock} (hbb : f.block? b
       simpa [List.getElem?_drop] using this
     obtain ⟨hrm, hfresh⟩ := hds d (List.mem_cons_self ..)
     have hx := stmt_uses hP hbb hr hs hpi
-    rcases rmInst_dead (I := I) (st := st) hrm hx with ⟨vs, e₂, hst, hbind⟩ | ⟨x, hst, hx'⟩
+    rcases rmInstS_dead (I := I) (st := st) hsyms hrm hx with ⟨vs, e₂, hst, hbind⟩ | ⟨x, hst, hx'⟩
     · have hpi₂ := point_succ hP hbb hs hpi hbind
       have hle₂ : Sub e' e₂ := fun k' v hk' => by
         have hnot : k' ∉ d.dsts.map (·.1) := fun hm => by
@@ -177,7 +178,7 @@ theorem drops_run (hP : hPre f = true) {b : Nat} {bb : HBlock} (hbb : f.block? b
         have := congrArg (List.drop 1) hk
         rw [List.drop_drop] at this
         simpa [Nat.add_comm] using this
-      rcases drops_run hP hbb hr st hod ds (fun d' hd' => hds d' (List.mem_cons_of_mem _ hd')) hk'
+      rcases drops_run hsyms hP hbb hr st hod ds (fun d' hd' => hds d' (List.mem_cons_of_mem _ hd')) hk'
           hpi₂ hle₂ with ⟨x, hx, h⟩ | ⟨e₃, h, hpi₃, hle₃⟩
       · exact .inl ⟨x, hx, .step hst hbind h⟩
       · refine .inr ⟨e₃, .step hst hbind h, ?_, hle₃⟩
@@ -188,10 +189,10 @@ theorem drops_run (hP : hPre f = true) {b : Nat} {bb : HBlock} (hbb : f.block? b
 
 /-- A block's statements with the removed ones run by the input: from the output's run, the input's
     run halts `ub`, or relates to it (the same state; the output's bindings are in the input's). -/
-theorem body_sim {C' : CallRel (HLang c I)} (hC : CallLe (Rel.eqSub (HLang c I)) C' C)
-    (hP : hPre f = true) {b : Nat} {bb : HBlock} (hbb : f.block? b = some bb)
+theorem body_sim {syms : List String} (hsyms : SymsDeclared c syms) {C' : CallRel (HLang c I)}
+    (hC : CallLe (Rel.eqSub (HLang c I)) C' C) (hP : hPre f = true) {b : Nat} {bb : HBlock} (hbb : f.block? b = some bb)
     (hr : (f.dom.reach.find? b).isSome = true) :
-    ∀ {out inp : List HStmt}, Merge (RmStmt c.structs c.globals f f') out inp → ∀ {k : Nat},
+    ∀ {out inp : List HStmt}, Merge (RmStmt c.structs c.globals syms f f') out inp → ∀ {k : Nat},
       bb.body.drop k = inp → (∀ s ∈ out, ∀ d ∈ s.dsts, Defines hSyn f' d.1) →
       ∀ {e' e : (HLang c I).Env} {st : (HLang c I).St}, OutD c I f' e' →
       PointInv f c.structs b k e → Sub e' e →
@@ -199,14 +200,14 @@ theorem body_sim {C' : CallRel (HLang c I)} (hC : CallLe (Rel.eqSub (HLang c I))
         ∃ bo, ExecBodyO (HLang c I) C e inp st bo ∧ (Rel.eqSub (HLang c I)).bref () bo' bo
   | _, _, .last hds, k, hk, _, e', e, st, hod, hpi, hle, bo', h => by
     cases h
-    rcases drops_run hP hbb hr st hod _ hds (rest := []) (by simpa using hk) hpi hle with
+    rcases drops_run hsyms hP hbb hr st hod _ hds (rest := []) (by simpa using hk) hpi hle with
       ⟨x, hx, h⟩ | ⟨e₂, h, -, hle₂⟩
     · exact ⟨_, h, .inl ⟨x, rfl, hx⟩⟩
     · exact ⟨_, h, .inr ⟨(), trivial, Rel.eqSub_env_of hle₂, rfl⟩⟩
   | _, _, .cons (ds := ds) (a := a) (out := out) (inp := inp) hds hm, k, hk, hdef,
       e', e, st, hod, hpi, hle, bo', h => by
     have hF := fundH c I
-    rcases drops_run hP hbb hr st hod ds hds (rest := a :: inp) hk hpi hle with
+    rcases drops_run hsyms hP hbb hr st hod ds hds (rest := a :: inp) hk hpi hle with
       ⟨x, hx, hdr⟩ | ⟨e₂, hdr, hpi₂, hle₂⟩
     · exact ⟨_, ExecBodyO.append_halt hdr, .inl ⟨x, rfl, hx⟩⟩
     have hk₂ : bb.body.drop (k + ds.length) = [a] ++ inp := by
@@ -236,7 +237,7 @@ theorem body_sim {C' : CallRel (HLang c I)} (hC : CallLe (Rel.eqSub (HLang c I))
               have : s' = a := by simpa using hs'
               subst this
               exact List.mem_cons_self ..)) hod
-          obtain ⟨bo, hrun, hbr⟩ := body_sim hC hP hbb hr hm
+          obtain ⟨bo, hrun, hbr⟩ := body_sim hsyms hC hP hbb hr hm
             (k := k + ds.length + [a].length)
             (by
               have := congrArg (List.drop [a].length) hk₂
@@ -384,10 +385,11 @@ theorem enter_rm {c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc} (hP : hPre f = tr
 
 /-! ## The blocks -/
 
-theorem blocks_find {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc} {id : Nat} :
-    ∀ {l' l : List HBlock}, List.Forall₂ (BlockRm structs globals f f') l' l → ∀ {b' : HBlock},
+theorem blocks_find {structs : List (String × List Ty)} {globals : List HGlobal}
+    {syms : List String} {f f' : HFunc} {id : Nat} :
+    ∀ {l' l : List HBlock}, List.Forall₂ (BlockRm structs globals syms f f') l' l → ∀ {b' : HBlock},
       l'.find? (hSyn.bid · == id) = some b' →
-      ∃ b, l.find? (hSyn.bid · == id) = some b ∧ BlockRm structs globals f f' b' b
+      ∃ b, l.find? (hSyn.bid · == id) = some b ∧ BlockRm structs globals syms f f' b' b
   | _, _, .nil, _, hb => by cases hb
   | a' :: _, a :: _, .cons hr hl, b', hb => by
     simp only [List.find?_cons] at hb ⊢
@@ -398,8 +400,9 @@ theorem blocks_find {structs : List (String × List Ty)} {globals : List HGlobal
     | true => rw [hh] at hb; cases hb; exact ⟨a, rfl, hr⟩
     | false => rw [hh] at hb; exact blocks_find hl hb
 
-theorem blocks_head {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc} :
-    ∀ {l' l : List HBlock}, List.Forall₂ (BlockRm structs globals f f') l' l → ∀ {b' : HBlock},
+theorem blocks_head {structs : List (String × List Ty)} {globals : List HGlobal}
+    {syms : List String} {f f' : HFunc} :
+    ∀ {l' l : List HBlock}, List.Forall₂ (BlockRm structs globals syms f f') l' l → ∀ {b' : HBlock},
       l'.head? = some b' → ∃ b, l.head? = some b ∧ b'.id = b.id
   | _, _, .nil, _, h => by cases h
   | _ :: _, b :: _, .cons hr _, _, h => by cases h; exact ⟨b, rfl, hr.1⟩
@@ -418,7 +421,8 @@ theorem entry_phis {f : HFunc} (hP : hPre f = true) {e : HBlock} (he : f.blocks.
 /-- An accepted pair of functions is a refinement, at every call relation: from the same
     arguments and state, the output's run is the input's, which halts `ub` or goes on to the same
     result. -/
-theorem adce_sim {c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc} (hs : Spec c.structs c.globals f f') :
+theorem adce_sim {c : H.Ctx} {I : ExecutionEnv} {syms : List String} {f f' : HFunc}
+    (hsyms : SymsDeclared c syms) (hs : Spec c.structs c.globals syms f f') :
     FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f' f := by
   intro C C' hC ρ args' args st' st o' ha hst ⟨e₀', env', he₀', hp', hr'⟩
   have hF := fundH c I
@@ -453,14 +457,14 @@ theorem adce_sim {c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc} (hs : Spec c.stru
       obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hd
       exact (hdefB ob hobm).1 φ hφ
     rcases hrest with ⟨x', hb', rfl⟩ | ⟨e₂', st₂', r', hb', ht', rfl⟩
-    · obtain ⟨bo, hbo, hbr⟩ := body_sim hC hs.pre hbb hbi.reach hbody (k := 0)
+    · obtain ⟨bo, hbo, hbr⟩ := body_sim hsyms hC hs.pre hbb hbi.reach hbody (k := 0)
         (by simp) (hdefB ob hobm).2 hod₁ hpi hle₁ hb'
       rcases hbr with ⟨x, rfl, hx⟩ | hbr
       · exact .inl ⟨x, hx, .done (.bodyHalt hbb he₁ hbo)⟩
       cases bo with
       | cont _ _ => exact hbr.elim
       | halt x => exact .inr ⟨_, .done (.bodyHalt hbb he₁ hbo), hbr⟩
-    · obtain ⟨bo, hbo, hbr⟩ := body_sim hC hs.pre hbb hbi.reach hbody (k := 0)
+    · obtain ⟨bo, hbo, hbr⟩ := body_sim hsyms hC hs.pre hbb hbi.reach hbody (k := 0)
         (by simp) (hdefB ob hobm).2 hod₁ hpi hle₁ hb'
       rcases hbr with ⟨x, rfl, hx⟩ | hbr
       · exact .inl ⟨x, hx, .done (.bodyHalt hbb he₁ hbo)⟩
@@ -525,11 +529,18 @@ theorem adce_sim {c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc} (hs : Spec c.stru
     ⟨rfl, hid, hod₀, entry_inv hs.pre hh hp, fun _ => hfirst, Rel.eqSub_env henv, rfl⟩
   exact ⟨o, ⟨e₀, env, hh, hp, ho⟩, hor⟩
 
+/-- An accepted pair, in a context that declares the symbols the check was given, is a refinement. -/
+theorem checkFuncS_sound {structs : List (String × List Ty)} {globals : List HGlobal}
+    {syms : List String} {f f' : HFunc} (h : checkFuncS structs globals syms f f' = true)
+    (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) (hg : c.globals = globals)
+    (hsyms : SymsDeclared c syms) : FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f' f := by
+  subst hc hg
+  exact adce_sim hsyms (checkFuncS_spec h)
+
 theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
     (h : checkFunc structs globals f f' = true) (c : H.Ctx) (I : ExecutionEnv)
     (hc : c.structs = structs) (hg : c.globals = globals) :
-    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f' f := by
-  subst hc hg
-  exact adce_sim (checkFunc_spec h)
+    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f' f :=
+  checkFuncS_sound h c I hc hg fun _ hn => nomatch hn
 
 end Fe.Sonatina.Cfg.AdceH

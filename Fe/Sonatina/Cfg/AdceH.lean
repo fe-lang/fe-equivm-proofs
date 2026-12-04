@@ -5,15 +5,15 @@ import Fe.Sonatina.Cfg.Rename
 # Dead code elimination on H: the check (`s3/adceh`)
 
 Sonatina's `AdceSolver` (`optim/adce.rs`) deletes the instructions and phis no live root uses.
-`checkFunc structs f f'` accepts an output `f'` that is the input `f` with dead statements and dead
-phis removed, and nothing else:
+`checkFuncS structs globals syms f f'` accepts an output `f'` that is the input `f` with dead
+statements and dead phis removed, and nothing else (`checkFunc` is `checkFuncS` with no `syms`):
 
 * the same name, parameters, return types and block ids in the same order, and the same
   terminators (a pass that also removes blocks or retargets branches is not this check);
 * each block's phis are a subsequence of the input's, and each block's statements are a
   subsequence of the input's (`mergeOk`: a statement the output has is the input's next one, equal;
   a statement the output lacks is removed);
-* every removed statement is `rmInst` (below), every removed phi is `rmPhi`, and no value a removed
+* every removed statement is `rmInstS` (below), every removed phi is `rmPhi`, and no value a removed
   statement or phi defines is named anywhere in `f'`, as a definition or as an operand;
 * the input passes `hPre` (`Cfg/DefinedH.lean`): the dominator tree validates and the function is in
   strict SSA form over it.
@@ -25,7 +25,7 @@ statement may be `ub` (the pilot `Cfg/MiniAdce.lean` removes `trunc_nuw`, which 
 not be is stuck (no derivation: the input has no run, the output's is not matched), an `exit` (a
 trap, a static-context violation: the input ends in an outcome the output does not reach), `diverge`,
 or a change of the state (the output's state must equal the input's).  So per instruction
-(`rmInst`, with the reason a proof needs each condition):
+(`rmInstS`, with the reason a proof needs each condition):
 
 * `agg.make T a₀ …`: the type has fields, is a type of H (`Ty.hType`), one operand per field, each
   declared at its field's type (a variable), an immediate that fits it, or a `zero.F` of an
@@ -43,6 +43,10 @@ or a change of the state (the output's state must equal the input's).  So per in
   `is_zero`, `not`, `neg`, a cast, `trunc_nuw` (which is `ub` past its width, and of a pointer to a narrow type), `select`,
   `black_box`, and an overflow operation; each needs its operands to be scalars that fit their
   declared types and its results declared at the width they have.
+* `sym_addr n` of a symbol `n` in `syms`, the symbols the check is told the context declares (at an
+  address that fits a word: `HSection.declared` is the list for a section), with the one result
+  declared at `i256`.  Then the instruction gives that address and is never stuck; no state change,
+  no `ub`.  A symbol the context lacks is stuck, so `checkFunc` (no `syms`) refuses every `sym_addr`.
 * a phi whose every incoming operand has the phi's type.
 
 Everything else is rejected, each for its reason (`whyInst`): the instruction may be stuck given the
@@ -316,8 +320,14 @@ def constIndexOk (decls : List (Nat × Ty)) (τ baseTy : Ty) (base idx : Operand
 
 /-- The statement is removable: it is never stuck at operands that evaluate to values of their
     declared types, never exits, diverges or changes the state, and its values fit their declared
-    types.  It may be `ub` (excused). -/
-def rmInst (structs : List (String × List Ty)) (globals : List HGlobal) (decls : List (Nat × Ty)) (s : HStmt) : Bool :=
+    types.  It may be `ub` (excused).  `syms` are the symbols the context declares (at an address
+    that fits a word), which the soundness proof is given (`SymsDeclared`): a `sym_addr` of one is
+    removable, of another it is stuck.  The general alternative to a list of names is a
+    client-justified removal, the same gap as the vault issues
+    `fe-equivm-proofs-adce-h-refuses-pure-evm-reads` and
+    `fe-equivm-proofs-sccp-fold-static-const-load-not-removable`. -/
+def rmInstS (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
+    (decls : List (Nat × Ty)) (s : HStmt) : Bool :=
   match s.dsts, s.inst with
   | [(_, τ)], .aggMake ty args => aggMakeOk structs decls τ ty args
   | [(_, τ)], .extractConst a k => extractOk structs decls τ a k
@@ -337,7 +347,34 @@ def rmInst (structs : List (String × List Ty)) (globals : List HGlobal) (decls 
   | [(_, τ)], .constRef ty g => constRefOk structs globals τ ty g
   | [(_, τ)], .constProj baseTy base idxs => constProjOk structs decls τ baseTy base idxs
   | [(_, τ)], .constIndex baseTy base idx => constIndexOk decls τ baseTy base idx
+  | [(_, τ)], .base (.symAddr n) => decide (τ = .int 256) && syms.contains n
   | _, _ => false
+
+/-- No symbol is known to the check: a `sym_addr` is refused. -/
+def rmInst (structs : List (String × List Ty)) (globals : List HGlobal) (decls : List (Nat × Ty))
+    (s : HStmt) : Bool :=
+  rmInstS structs globals [] decls s
+
+theorem rmInst_eq {structs : List (String × List Ty)} {globals : List HGlobal}
+    {decls : List (Nat × Ty)} {s : HStmt} :
+    rmInst structs globals decls s = rmInstS structs globals [] decls s := rfl
+
+/-- The context declares each symbol of `syms` at an address that fits a word (`wfH`'s
+    `symbolRange`), so that `sym_addr` of one gives an `i256`. -/
+abbrev SymsDeclared (c : H.Ctx) (syms : List String) : Prop :=
+  ∀ n ∈ syms, ∃ offset size, c.symbol n = some (offset, size) ∧ offset < 2 ^ 256
+
+/-- The symbols of a section that its context declares at an address that fits a word: the names to
+    give `checkFuncS` of a section's function. -/
+def _root_.Fe.Sonatina.H.HSection.declared (S : HSection) : List String :=
+  (S.symbols.map (·.1)).filter fun n => (S.symbols.lookup n).any fun p => decide (p.1 < 2 ^ 256)
+
+theorem declared_symbols (S : HSection) : SymsDeclared S.ctx S.declared := by
+  intro n hn
+  obtain ⟨-, hf⟩ := List.mem_filter.mp hn
+  cases hl : S.symbols.lookup n with
+  | none => simp [hl] at hf
+  | some p => exact ⟨p.1, p.2, by simp [HSection.ctx, hl], by simpa [hl] using hf⟩
 
 /-- A phi is removable: each operand it takes fits its type, so that entering the block binds it. -/
 def rmPhi (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (φ : Phi) : Bool :=
@@ -348,24 +385,30 @@ def rmPhi (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (φ : 
 /-- A block of the input `b` and of the output `b'`: the same id and terminator; the phis and the
     statements merge, removing only removable ones whose values `fresh` (not named in the output)
     allows. -/
-def blockOk (structs : List (String × List Ty)) (globals : List HGlobal) (decls : List (Nat × Ty))
-    (fresh : Nat → Bool) (b b' : HBlock) : Bool :=
+def blockOk (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
+    (decls : List (Nat × Ty)) (fresh : Nat → Bool) (b b' : HBlock) : Bool :=
   b'.id == b.id && decide (b'.term = b.term) &&
     mergeOk (fun φ => rmPhi structs decls φ && fresh φ.dst) b.phis b'.phis &&
-    mergeOk (fun s => rmInst structs globals decls s && s.dsts.all fun d => fresh d.1) b.body b'.body
+    mergeOk (fun s => rmInstS structs globals syms decls s && s.dsts.all fun d => fresh d.1) b.body b'.body
 
-/-- `f'` is `f` with dead statements and phis removed. -/
-def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
+/-- `f'` is `f` with dead statements and phis removed, and dead `sym_addr`s of the symbols `syms`. -/
+def checkFuncS (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
+    (f f' : HFunc) : Bool :=
   hPre f && f'.name == f.name && decide (f'.params = f.params) && decide (f'.rets = f.rets) &&
     f'.blocks.length == f.blocks.length &&
-    (f'.blocks.zip f.blocks).all fun p => blockOk structs globals f.decls (fun x => !f'.ids.contains x) p.2 p.1
+    (f'.blocks.zip f.blocks).all fun p =>
+      blockOk structs globals syms f.decls (fun x => !f'.ids.contains x) p.2 p.1
+
+/-- `f'` is `f` with dead statements and phis removed: no symbol is known to the check. -/
+def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
+  checkFuncS structs globals [] f f'
 
 /-! ## Why a pair is rejected
 
-For the tests and the corpus counts; not trusted: `checkFunc f f' = (whyFunc f f').isNone` is tested,
-not proved. -/
+For the tests and the corpus counts; not trusted: `checkFuncS syms f f' = (whyFuncS syms f f').isNone` is
+tested, not proved. -/
 
-/-- Why `rmInst` rejects the instruction: the class, and what it needs. -/
+/-- Why `rmInstS` rejects the instruction: the class, and what it needs. -/
 def whyInst (s : HStmt) : String :=
   match s.inst with
   | .aggMake .. => "an agg.make whose type, fields or result type do not match (aggMakeOk)"
@@ -380,7 +423,8 @@ def whyInst (s : HStmt) : String :=
   | .base (.clz _) => "clz exits (trap) before Osaka"
   | .base (.ctz _) => "ctz exits (trap) before Osaka (EVM legalization lowers it through clz)"
   | .base (.insertValue ..) | .base (.extractValue ..) | .base (.funcPtr _) => "H does not define it: it is stuck"
-  | .base (.symAddr _) | .base (.symSize _) => "a symbol lookup is stuck if the section has no such symbol (not known to the check)"
+  | .base (.symAddr _) => "a sym_addr of a symbol the section does not declare (not in the symbols the check is given: the lookup is stuck), or whose result is not declared at i256 (rmInstS)"
+  | .base (.symSize _) => "a symbol lookup is stuck if the section has no such symbol (not known to the check)"
   | .base (.keccakWords _) => "a keccak of words whose operands are not scalars"
   | .mloadBytes .. => "a memory read not proved removable here"
   | .base (.bin ..) => "a binary operation that may be stuck (a generic division, operands of different widths or not of a value type) or whose result type is not its width"
@@ -405,25 +449,26 @@ def whyInst (s : HStmt) : String :=
 def whyPhi (φ : Phi) : String := s!"v{φ.dst}: an incoming operand's type is not the phi's (rmPhi)"
 
 /-- Why the statement may not be removed: it is not removable, or a value of it is named in `f'`. -/
-def whyStmt (structs : List (String × List Ty)) (globals : List HGlobal) (decls : List (Nat × Ty)) (s : HStmt) :
-    String :=
-  if rmInst structs globals decls s then "a result of a removed statement is named in the output"
+def whyStmt (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
+    (decls : List (Nat × Ty)) (s : HStmt) : String :=
+  if rmInstS structs globals syms decls s then "a result of a removed statement is named in the output"
   else whyInst s
 
 /-- Why a block of the input and a block of the output do not match, if they do not. -/
-def whyBlock (structs : List (String × List Ty)) (globals : List HGlobal) (decls : List (Nat × Ty))
-    (fresh : Nat → Bool) (b b' : HBlock) : Option String :=
+def whyBlock (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
+    (decls : List (Nat × Ty)) (fresh : Nat → Bool) (b b' : HBlock) : Option String :=
   if b'.id != b.id then some s!"block {b.id}: the ids differ"
   else if !decide (b'.term = b.term) then some s!"block {b.id}: the terminator differs"
   else
     (mergeWhy (fun φ => rmPhi structs decls φ && fresh φ.dst)
       (fun φ => if rmPhi structs decls φ then s!"phi v{φ.dst} is named in the output" else whyPhi φ)
       b.phis b'.phis).map (s!"block {b.id}, phis: " ++ ·) <|>
-    (mergeWhy (fun s => rmInst structs globals decls s && s.dsts.all fun d => fresh d.1)
-      (whyStmt structs globals decls) b.body b'.body).map (s!"block {b.id}, statements: " ++ ·)
+    (mergeWhy (fun s => rmInstS structs globals syms decls s && s.dsts.all fun d => fresh d.1)
+      (whyStmt structs globals syms decls) b.body b'.body).map (s!"block {b.id}, statements: " ++ ·)
 
-/-- Why `checkFunc` rejects the pair, if it does. -/
-def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Option String :=
+/-- Why `checkFuncS` rejects the pair, if it does. -/
+def whyFuncS (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
+    (f f' : HFunc) : Option String :=
   if f'.name != f.name then some "the name differs"
   else if !decide (f'.params = f.params) then some "the parameters differ"
   else if !decide (f'.rets = f.rets) then some "the return types differ"
@@ -433,28 +478,35 @@ def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' 
       if f'.blocks.length != f.blocks.length then
         some "the block lists differ in length (a pass that removes blocks is not this check)"
       else (f'.blocks.zip f.blocks).findSome? fun p =>
-        whyBlock structs globals f.decls (fun x => !f'.ids.contains x) p.2 p.1
+        whyBlock structs globals syms f.decls (fun x => !f'.ids.contains x) p.2 p.1
+
+/-- Why `checkFunc` rejects the pair, if it does. -/
+def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Option String :=
+  whyFuncS structs globals [] f f'
 
 /-! ## What an accepted pair is -/
 
 /-- A removed statement: removable, and none of its values is named in `f'`. -/
-def RmStmt (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) (s : HStmt) : Prop :=
-  rmInst structs globals f.decls s = true ∧ ∀ d ∈ s.dsts, d.1 ∉ f'.ids
+def RmStmt (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
+    (f f' : HFunc) (s : HStmt) : Prop :=
+  rmInstS structs globals syms f.decls s = true ∧ ∀ d ∈ s.dsts, d.1 ∉ f'.ids
 
 /-- A removed phi: removable, and its value is not named in `f'`. -/
 def RmPhi (structs : List (String × List Ty)) (f f' : HFunc) (φ : Phi) : Prop :=
   rmPhi structs f.decls φ = true ∧ φ.dst ∉ f'.ids
 
 /-- Block `b'` of `f'` is block `b` of `f` with removable phis and statements removed. -/
-def BlockRm (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) (b' b : HBlock) : Prop :=
+def BlockRm (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
+    (f f' : HFunc) (b' b : HBlock) : Prop :=
   b'.id = b.id ∧ b'.term = b.term ∧ Merge (RmPhi structs f f') b'.phis b.phis ∧
-    Merge (RmStmt structs globals f f') b'.body b.body
+    Merge (RmStmt structs globals syms f f') b'.body b.body
 
-/-- What `checkFunc` accepting says. -/
-structure Spec (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Prop where
+/-- What `checkFuncS` accepting says. -/
+structure Spec (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
+    (f f' : HFunc) : Prop where
   pre : hPre f = true
   params : f'.params = f.params
-  blocks : List.Forall₂ (BlockRm structs globals f f') f'.blocks f.blocks
+  blocks : List.Forall₂ (BlockRm structs globals syms f f') f'.blocks f.blocks
 
 theorem Merge.mono {α : Type} {rm rm' : α → Prop} (h : ∀ a, rm a → rm' a) :
     ∀ {out inp : List α}, Merge rm out inp → Merge rm' out inp
@@ -464,9 +516,10 @@ theorem Merge.mono {α : Type} {rm rm' : α → Prop} (h : ∀ a, rm a → rm' a
 theorem not_mem_of_not_contains {l : List Nat} {x : Nat} (h : (!l.contains x) = true) : x ∉ l := by
   simpa using h
 
-theorem checkFunc_spec {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
-    (h : checkFunc structs globals f f' = true) : Spec structs globals f f' := by
-  simp only [checkFunc, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true] at h
+theorem checkFuncS_spec {structs : List (String × List Ty)} {globals : List HGlobal}
+    {syms : List String} {f f' : HFunc} (h : checkFuncS structs globals syms f f' = true) :
+    Spec structs globals syms f f' := by
+  simp only [checkFuncS, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true] at h
   obtain ⟨⟨⟨⟨⟨hpre, -⟩, hparams⟩, -⟩, hlen⟩, hall⟩ := h
   refine ⟨hpre, hparams, ?_⟩
   rw [List.forall₂_iff_zip]

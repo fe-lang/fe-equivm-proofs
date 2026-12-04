@@ -15,6 +15,7 @@ import Fe.Sonatina.Stage3.Steps.Prune
 import Fe.Sonatina.Stage3.Steps.ReuseWord
 import Fe.Sonatina.Stage3.Steps.ScalarCanon
 import Fe.Sonatina.Stage3.Steps.SccpAlias
+import Fe.Sonatina.Stage3.Steps.Licm
 import Fe.Sonatina.Stage3.Steps.SigOptSound
 import Fe.Sonatina.Stage3.Steps.Slice3a
 import Fe.Sonatina.Stage3.Steps.Tunnel
@@ -505,6 +506,11 @@ def sccpFoldAs (kind : String) : SubCheck :=
   .orElse kind (gepFoldAs kind)
     (.ofUpdate kind SccpAlias.checkUpdate SccpAlias.checkUpdate_sound (whyBoth SccpAlias.whyFunc))
 
+/-- A step kind checked by `Licm.checkUpdate` (`licm`: pure statements moved to the end of an existing preheader; the sections' declared
+    symbols justify the removal of a hoisted `sym_addr`; a created preheader is refused). -/
+def licmAs (kind : String) : SubCheck :=
+  .ofUpdate kind Licm.checkUpdate Licm.checkUpdate_sound Licm.whyUpdate
+
 /-- A step kind checked by `ScalarCanon.checkUpdate` (`scalar_canonicalize`: `and (shr k x) 255` is `evm_byte`, `sar k (shl k x)` is
     `evm_signextend`, `mul x 2^j` is `shl j x`, two shifts are one, `shr 248 x` is `evm_byte 0 x`, `eq x 0` is `is_zero x`). -/
 def scalarAs (kind : String) : SubCheck :=
@@ -669,7 +675,7 @@ def rawPasses : List PassCheck :=
     brCanonPass,
     .ofSubs "scalar_canonicalize" [scalarAs "scalar_canonicalize"],
     .empty "gvn",
-    .ofSubs "licm" [cleanupAs "cfg_cleanup"],
+    .ofSubs "licm" [licmAs "licm", cleanupAs "cfg_cleanup"],
     cfgCleanupPass,
     brCanonPass,
     .empty "load_store",
