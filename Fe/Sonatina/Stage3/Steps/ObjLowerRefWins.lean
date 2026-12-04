@@ -279,20 +279,19 @@ theorem enumProj_gep {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : L
     exact path_gep hwd spec.table (fun q hq => WordTy.of_wordType _ _ (spec.wordType q hq)) spec.cumulative
       (f := g) (by omega) (n := n) (by rw [← hg]; exact hsL) hp hword
 
-theorem run_enumProj {structs' : List (String × List Ty)} {le : LoweredEnum} {obj : Operand} {V k : Nat}
-    {zs left : List Nat} {o : Operand} {stmts : List HStmt}
-    (h : GM.run (enumProjG structs' le obj V k) zs = .ok (o, stmts, left)) {word : Nat} {ty : Ty}
-    (hwt : (le.fields[V]?).bind (·[k]?) = some (word, ty)) (hw : wordsOf structs' ty ≠ some 0) :
+/-- The statements `field_ptr` emits: a `gep` along the word's path and, if the node's type is not the field's, a bitcast. -/
+theorem run_fieldPtr {structs' : List (String × List Ty)} {le : LoweredEnum} {obj : Operand} {word : Nat} {ty : Ty}
+    {zs left : List Nat} {out out1 : List HStmt} {o : Operand}
+    (h : fieldPtrG structs' le obj word ty (zs, out) = .ok (o, (left, out1))) (hw : wordsOf structs' ty ≠ some 0) :
     ∃ p nodeTy i, le.path structs' word ty = some p ∧ p.getLast? = some (i, nodeTy) ∧
       ((nodeTy = ty ∧ ∃ z, zs = z :: left ∧ o = .var z ∧
-        stmts = [⟨[(z, .ptr nodeTy)], .gep (.ptr (.struct le.loweredName)) obj
+        out1 = out ++ [⟨[(z, .ptr nodeTy)], .gep (.ptr (.struct le.loweredName)) obj
           (.imm 64 0 :: p.map fun q => Operand.imm 64 q.1)⟩]) ∨
       (nodeTy ≠ ty ∧ ∃ z₁ z, zs = z₁ :: z :: left ∧ o = .var z ∧
-        stmts = [⟨[(z₁, .ptr nodeTy)], .gep (.ptr (.struct le.loweredName)) obj
+        out1 = out ++ [⟨[(z₁, .ptr nodeTy)], .gep (.ptr (.struct le.loweredName)) obj
           (.imm 64 0 :: p.map fun q => Operand.imm 64 q.1)⟩,
           ⟨[(z, .ptr ty)], .base (.cast .bitcast (.var z₁) (.ptr ty))⟩])) := by
-  unfold GM.run enumProjG fieldPtrG at h
-  simp only [hwt] at h
+  unfold fieldPtrG at h
   cases hww : wordsOf structs' ty with
   | none => simp [hww] at h; exact absurd h (by intro h; cases h)
   | some w =>
@@ -318,9 +317,9 @@ theorem run_enumProj {structs' : List (String × List Ty)} {le : LoweredEnum} {o
           cases zs with
           | nil => exact absurd h (by intro h; cases h)
           | cons z zs' =>
-            have h' : (Except.ok (Operand.var z, [⟨[(z, nodeTy.ptr)], .gep (.ptr (.struct le.loweredName)) obj
-                (.imm 64 0 :: path.map fun q => Operand.imm 64 q.1)⟩], zs') :
-                Except String (Operand × List HStmt × List Nat)) = Except.ok (o, stmts, left) := h
+            have h' : (Except.ok (Operand.var z, (zs', out ++ [⟨[(z, nodeTy.ptr)], .gep (.ptr (.struct le.loweredName) ) obj
+                (.imm 64 0 :: path.map fun q => Operand.imm 64 q.1)⟩])) :
+                Except String (Operand × List Nat × List HStmt)) = Except.ok (o, (left, out1)) := h
             simp only [Except.ok.injEq, Prod.mk.injEq] at h'
             obtain ⟨rfl, rfl, rfl⟩ := h'
             exact ⟨z, rfl, rfl, rfl⟩
@@ -334,13 +333,37 @@ theorem run_enumProj {structs' : List (String × List Ty)} {le : LoweredEnum} {o
             cases zs₁ with
             | nil => exact absurd h (by intro h; cases h)
             | cons z zs' =>
-              have h' : (Except.ok (Operand.var z, [⟨[(z₁, nodeTy.ptr)], .gep (.ptr (.struct le.loweredName)) obj
-                  (.imm 64 0 :: path.map fun q => Operand.imm 64 q.1)⟩,
-                  ⟨[(z, ty.ptr)], .base (.cast .bitcast (.var z₁) ty.ptr)⟩], zs') :
-                  Except String (Operand × List HStmt × List Nat)) = Except.ok (o, stmts, left) := h
+              have h' : (Except.ok (Operand.var z, (zs', out ++ [⟨[(z₁, nodeTy.ptr)], .gep (.ptr (.struct le.loweredName)) obj
+                  (.imm 64 0 :: path.map fun q => Operand.imm 64 q.1)⟩] ++
+                  [⟨[(z, ty.ptr)], .base (.cast .bitcast (.var z₁) ty.ptr)⟩])) :
+                  Except String (Operand × List Nat × List HStmt)) = Except.ok (o, (left, out1)) := h
               simp only [Except.ok.injEq, Prod.mk.injEq] at h'
-              obtain ⟨rfl, rfl, rfl⟩ := h'
-              exact ⟨z₁, z, rfl, rfl, rfl⟩
+              obtain ⟨rfl, rfl, h2⟩ := h'
+              exact ⟨z₁, z, rfl, rfl, by rw [← h2]; simp⟩
+
+theorem run_enumProj {structs' : List (String × List Ty)} {le : LoweredEnum} {obj : Operand} {V k : Nat}
+    {zs left : List Nat} {o : Operand} {stmts : List HStmt}
+    (h : GM.run (enumProjG structs' le obj V k) zs = .ok (o, stmts, left)) {word : Nat} {ty : Ty}
+    (hwt : (le.fields[V]?).bind (·[k]?) = some (word, ty)) (hw : wordsOf structs' ty ≠ some 0) :
+    ∃ p nodeTy i, le.path structs' word ty = some p ∧ p.getLast? = some (i, nodeTy) ∧
+      ((nodeTy = ty ∧ ∃ z, zs = z :: left ∧ o = .var z ∧
+        stmts = [⟨[(z, .ptr nodeTy)], .gep (.ptr (.struct le.loweredName)) obj
+          (.imm 64 0 :: p.map fun q => Operand.imm 64 q.1)⟩]) ∨
+      (nodeTy ≠ ty ∧ ∃ z₁ z, zs = z₁ :: z :: left ∧ o = .var z ∧
+        stmts = [⟨[(z₁, .ptr nodeTy)], .gep (.ptr (.struct le.loweredName)) obj
+          (.imm 64 0 :: p.map fun q => Operand.imm 64 q.1)⟩,
+          ⟨[(z, .ptr ty)], .base (.cast .bitcast (.var z₁) (.ptr ty))⟩])) := by
+  unfold GM.run enumProjG at h
+  simp only [hwt] at h
+  cases hfp : fieldPtrG structs' le obj word ty (zs, []) with
+  | error e => simp [hfp] at h
+  | ok r =>
+    obtain ⟨o', zs', out'⟩ := r
+    simp only [hfp, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl, rfl⟩ := h
+    obtain ⟨p, nodeTy, i, hp, hgl, hc⟩ := run_fieldPtr hfp hw
+    refine ⟨p, nodeTy, i, hp, hgl, ?_⟩
+    simpa using hc
 
 /-- The value `gep` and `enum.proj` give: the address moved by `off`. -/
 def shiftVal : H.Val → Nat → H.Val
