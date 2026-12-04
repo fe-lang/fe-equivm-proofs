@@ -128,8 +128,11 @@ Fe.Sonatina.Check.checkSpills_sound_fut: [Classical.choice, Quot.sound, propext]
 Fe.Sonatina.Check.check_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Check.check_sound_fut: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.HSection.globalsRead_of_embeds: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.H.ObjRefinesQ.deploy_excuse: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.Object.deploy_noPanic: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.Object.runtime_noPanic: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.H.RefinesDeployH.of_frame: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.H.RefinesOnH.of_frame: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.State.loadTy_fitsIn: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.State.loadTy_of_cells: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.State.loadTy_write: [Classical.choice, Quot.sound, propext] + 0 native_decide
