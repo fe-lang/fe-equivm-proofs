@@ -20,6 +20,7 @@ structure EnumSpec (structs structs' : List (String × List Ty)) (em : EnumMap) 
   entry : ∃ vs, enumEntry structs E = some (le.tagBits, vs)
   variants : ∃ vss, enumVariants structs E = some vss ∧ vss ≠ [] ∧
     (∀ vs ∈ vss, ∀ F ∈ vs, Ty.vType structs sizeFuel F = true) ∧
+    (∀ vs ∈ vss, ∀ F ∈ vs, wordsOf structs' (lowerTyE em F) = some 0 ∨ allWords structs' (sizeFuel - 1) (lowerTyE em F) = true) ∧
     payloadParts structs' (vss.map (·.map (lowerTyE em))) = some le.parts ∧
     (vss.map (·.map (lowerTyE em))).mapM (fieldWords structs') = some le.fields ∧
     le.tagBits = tagBits vss.length
@@ -102,6 +103,7 @@ theorem leOf_spec {structs structs' : List (String × List Ty)} {em : EnumMap} {
     (h : leOf structs structs' em (E, L) = .ok le) :
     le.enumName = E ∧ le.loweredName = L ∧ ∃ vss, enumVariants structs E = some vss ∧ vss ≠ [] ∧
       (∀ vs ∈ vss, ∀ F ∈ vs, Ty.vType structs sizeFuel F = true) ∧
+      (∀ vs ∈ vss, ∀ F ∈ vs, wordsOf structs' (lowerTyE em F) = some 0 ∨ allWords structs' (sizeFuel - 1) (lowerTyE em F) = true) ∧
       payloadParts structs' (vss.map (·.map (lowerTyE em))) = some le.parts ∧
       (vss.map (·.map (lowerTyE em))).mapM (fieldWords structs') = some le.fields ∧
       le.tagBits = tagBits vss.length ∧
@@ -131,29 +133,39 @@ theorem leOf_spec {structs structs' : List (String × List Ty)} {em : EnumMap} {
             · rename_i hwt
               split at h
               · cases h
-              · rename_i hcum
+              · rename_i hallw
                 split at h
                 · cases h
-                · rename_i hszf
+                · rename_i hcum
                   split at h
-                  · rename_i a b hsa hsb
+                  · cases h
+                  · rename_i hszf
                     split at h
-                    · cases h
-                    · rename_i hab
+                    · rename_i a b hsa hsb
                       split at h
                       · cases h
-                      · rename_i fields hf
-                        obtain rfl := Except.ok.inj h
-                        refine ⟨rfl, rfl, vss, hvss, ?_, ?_, hparts, hf, rfl, ?_, ?_, a, hsa, ?_, ?_, ?_⟩
-                        · simpa using hne
-                        · simpa [List.all_eq_true] using hvt
-                        · simpa using hlook
-                        · simpa [List.all_eq_true] using hwt
-                        · simp only [bne_iff_ne, ne_eq, not_not] at hab
-                          rw [hsb, hab]
-                        · simpa using hcum
-                        · simpa using hszf
-                  · cases h
+                      · rename_i hab
+                        split at h
+                        · cases h
+                        · rename_i fields hf
+                          obtain rfl := Except.ok.inj h
+                          refine ⟨rfl, rfl, vss, hvss, ?_, ?_, ?_, hparts, hf, rfl, ?_, ?_, a, hsa, ?_, ?_, ?_⟩
+                          · simpa using hne
+                          · simpa [List.all_eq_true] using hvt
+                          · have hall' : ∀ x ∈ vss, ∀ y ∈ x, ¬wordsOf structs' (lowerTyE em y) = some 0 →
+                                allWords structs' (sizeFuel - 1) (lowerTyE em y) = true := by
+                              simpa [List.all_eq_true, List.mem_map] using hallw
+                            intro vs0 hvs0 F hF
+                            by_cases hz : wordsOf structs' (lowerTyE em F) = some 0
+                            · exact Or.inl hz
+                            · exact Or.inr (hall' vs0 hvs0 F hF hz)
+                          · simpa using hlook
+                          · simpa [List.all_eq_true] using hwt
+                          · simp only [bne_iff_ne, ne_eq, not_not] at hab
+                            rw [hsb, hab]
+                          · simpa using hcum
+                          · simpa using hszf
+                    · cases h
 
 theorem mem_of_lookup' {α β : Type} [BEq α] [LawfulBEq α] {a : α} {b : β} :
     ∀ {l : List (α × β)}, l.lookup a = some b → (a, b) ∈ l
@@ -262,14 +274,14 @@ theorem tableOk_spec {structs structs' : List (String × List Ty)} {em : EnumMap
                   exact this (by simp [he, hc])
                 · obtain ⟨p, hp, hl'⟩ := forall₂_mem_right hff hle
                   obtain ⟨E, L⟩ := p
-                  obtain ⟨h1, h2, vss, hv, hne, hvt, hp', hf, htb, hlk, hwt, n, hn1, hn2, hcum, hszf⟩ := leOf_spec hl'
+                  obtain ⟨h1, h2, vss, hv, hne, hvt, hallw, hp', hf, htb, hlk, hwt, n, hn1, hn2, hcum, hszf⟩ := leOf_spec hl'
                   have hlook : em0.lookup E = some L := lookup_of_mem_nodup hnd' hp
                   rw [h1]
                   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
                   · rw [h2]; exact hlook
                   · obtain ⟨tb, vs, he, htb', hl2, -⟩ := enumVariants_spec hv
                     exact ⟨vs, by rw [he, htb, hl2, ← htb']⟩
-                  · exact ⟨vss, hv, hne, hvt, hp', hf, htb⟩
+                  · exact ⟨vss, hv, hne, hvt, hallw, hp', hf, htb⟩
                   · rw [h2]; exact hlk
                   · exact ⟨n, h1 ▸ hn1, h2 ▸ hn2⟩
                   · exact hwt

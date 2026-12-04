@@ -12,7 +12,7 @@ value `v` (of type `T` in the table of `c`).
 * a struct or array is related field by field, at the input's field types;
 * an enum of `em` is the input's `agg [tag, agg fields]` against the output's `agg (tag :: parts)`, the lowered struct
   of its layout (`ActivePayloadRel`): the fields of the active variant are the values read from the parts at the
-  words of the layout (`readWordVal`; a field with no word is the zero of its type), and **the parts past the active
+  words of the layout (`readWordVal`; a field with no word is not read, but the input's fits its type), and **the parts past the active
   variant's words are unconstrained** (they hold zeros from an unfolded `enum.make`, or the words an earlier store
   left).  No other enum is related.
 
@@ -111,19 +111,21 @@ inductive VT (c' c : H.Ctx) (em : EnumMap) (les : List LoweredEnum) : Ty → H.V
         VT c' c em les ty x' x) :
       VT c' c em les T (.agg fs') (.agg fs)
   /-- An enum of the map (`ActivePayloadRel`): the tag, and the fields of the active variant read from the parts at
-      their words (a field with no word is the zero of its type); the other words of the parts are not looked at. -/
+      their words; a field with no word is not read, but it fits its type; the other words of the parts are not looked at. -/
   | enum (E : String) {le : LoweredEnum} {tb t : Nat} {vs : List Ty} {vss : List (List Ty)} {tys : List Ty}
       {wfs : List (Nat × Ty)} {fs parts' : List H.Val}
       (hle : le ∈ les) (hE : le.enumName = E) (hem : em.lookup E = some le.loweredName)
       (hent : enumEntry c.structs E = some (tb, vs)) (hvar : enumVariants c.structs E = some vss)
       (htys : vss[t]? = some tys) (hfs : fs.length = tys.length)
       (hwfs : le.fields[t]? = some wfs) (hwl : wfs.length = tys.length)
-      (hread : ∀ (k w : Nat) (lty : Ty), wfs[k]? = some (w, lty) →
+      (hread : ∀ (k w : Nat) (lty : Ty), wfs[k]? = some (w, lty) → wordsOf c'.structs lty ≠ some 0 →
         ∃ fv', readWordVal c'.structs le sizeFuel w lty (.agg (.int tb t :: parts')) = some fv')
-      (hrel : ∀ (k w : Nat) (lty ty : Ty) (f fv' : H.Val), wfs[k]? = some (w, lty) →
+      (hrel : ∀ (k w : Nat) (lty ty : Ty) (f fv' : H.Val), wfs[k]? = some (w, lty) → wordsOf c'.structs lty ≠ some 0 →
         tys[k]? = some ty → fs[k]? = some f →
         readWordVal c'.structs le sizeFuel w lty (.agg (.int tb t :: parts')) = some fv' →
-        VT c' c em les ty fv' f) :
+        VT c' c em les ty fv' f)
+      (hzero : ∀ (k w : Nat) (lty ty : Ty) (f : H.Val), wfs[k]? = some (w, lty) → wordsOf c'.structs lty = some 0 →
+        tys[k]? = some ty → fs[k]? = some f → f.fitsIn c.structs ty = true) :
       VT c' c em les (.enum E) (.agg (.int tb t :: parts')) (.agg [.int tb t, .agg fs])
 
 /-- Lists of values related, each at the type its place is declared at. -/
