@@ -12,8 +12,9 @@ value `v` (of type `T` in the table of `c`).
 * a struct or array is related field by field, at the input's field types;
 * an enum of `em` is the input's `agg [tag, agg fields]` against the output's `agg (tag :: parts)`, the lowered struct
   of its layout (`ActivePayloadRel`): the fields of the active variant are the values read from the parts at the
-  words of the layout (`readWordVal`), and **the parts past the active variant's words are unconstrained** (they hold
-  zeros from an unfolded `enum.make`, or the words an earlier store left).  No other enum is related.
+  words of the layout (`readWordVal`; a field with no word is the zero of its type), and **the parts past the active
+  variant's words are unconstrained** (they hold zeros from an unfolded `enum.make`, or the words an earlier store
+  left).  No other enum is related.
 
 `readWordVal` is the functional mirror of `readWordG` (`ObjLowerGen`): the value of a field read from the lowered enum
 by the statements `read_word_value` emits.  `none` where those statements are stuck or `ub`, or where H's cast depends on
@@ -107,16 +108,16 @@ inductive VT (c' c : H.Ctx) (em : EnumMap) (les : List LoweredEnum) : Ty → H.V
         VT c' c em les ty x' x) :
       VT c' c em les T (.agg fs') (.agg fs)
   /-- An enum of the map (`ActivePayloadRel`): the tag, and the fields of the active variant read from the parts at
-      their words; the other words of the parts are not looked at. -/
+      their words (a field with no word is the zero of its type); the other words of the parts are not looked at. -/
   | enum (E : String) {le : LoweredEnum} {tb t : Nat} {vs : List Ty} {vss : List (List Ty)} {tys : List Ty}
       {wfs : List (Nat × Ty)} {fs parts' : List H.Val}
-      (hle : les.find? (·.enumName == E) = some le) (hem : em.lookup E = some le.loweredName)
+      (hle : le ∈ les) (hE : le.enumName = E) (hem : em.lookup E = some le.loweredName)
       (hent : enumEntry c.structs E = some (tb, vs)) (hvar : enumVariants c.structs E = some vss)
       (htys : vss[t]? = some tys) (hfs : fs.length = tys.length)
       (hwfs : le.fields[t]? = some wfs) (hwl : wfs.length = tys.length)
-      (hread : ∀ (k w : Nat) (lty : Ty), wfs[k]? = some (w, lty) → wordsOf c'.structs lty ≠ some 0 →
+      (hread : ∀ (k w : Nat) (lty : Ty), wfs[k]? = some (w, lty) →
         ∃ fv', readWordVal c'.structs le sizeFuel w lty (.agg (.int tb t :: parts')) = some fv')
-      (hrel : ∀ (k w : Nat) (lty ty : Ty) (f fv' : H.Val), wfs[k]? = some (w, lty) → wordsOf c'.structs lty ≠ some 0 →
+      (hrel : ∀ (k w : Nat) (lty ty : Ty) (f fv' : H.Val), wfs[k]? = some (w, lty) →
         tys[k]? = some ty → fs[k]? = some f →
         readWordVal c'.structs le sizeFuel w lty (.agg (.int tb t :: parts')) = some fv' →
         VT c' c em les ty fv' f) :

@@ -1,5 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.ObjLowerSpec
-import Fe.Sonatina.Stage3.Steps.ObjLowerVTFacts
+import Fe.Sonatina.Stage3.Steps.ObjLowerFits
 
 /-!
 # Facts about the types of the object lowering (`s3/s4d`)
