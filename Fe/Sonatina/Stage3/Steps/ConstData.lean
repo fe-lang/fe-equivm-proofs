@@ -169,8 +169,9 @@ structure St where
   /-- The references and deferred aggregates with a dynamic index made in this block (usable in it only: the value of the
       index is the one it has now). -/
   loc : List Nat := []
-  /-- Every id the output defines that the input does not (an address statement, a window): defined once, in the whole function. -/
-  owned : List Nat := []
+  /-- Every id the output defines that the input does not (an address statement, a window): defined once, in the whole function, each
+      with the id of the input value its statement serves (an address statement serves itself). -/
+  owned : List (Nat × Nat) := []
   /-- A value the pass introduced for a window and how many times the output must use it. -/
   scratch : List (Nat × Nat) := []
 
@@ -182,9 +183,13 @@ def distinct : List Nat → Bool
   | [] => true
   | x :: xs => !xs.contains x && distinct xs
 
-/-- Take the ids as the output's own: they are distinct from each other and from every id taken before. -/
-def St.claim (st : St) (xs : List Nat) : Option St :=
-  if distinct xs && xs.all (fun x => !st.owned.contains x) then some { st with owned := xs ++ st.owned } else none
+/-- The output defines the id for a statement of the walk already. -/
+def St.isOwned (st : St) (x : Nat) : Bool := (st.owned.map (·.1)).contains x
+
+/-- Take the ids as the output's own, for the value `key` of the input: they are distinct from each other and from every id taken
+    before. -/
+def St.claim (st : St) (key : Nat) (xs : List Nat) : Option St :=
+  if distinct xs && xs.all (fun x => !st.isOwned x) then some { st with owned := xs.map (·, key) ++ st.owned } else none
 
 /-- The form the output's address computation must have: the dynamic indices of the origin, one at a time. -/
 def expDyn (st : St) : Lin → List (Nat × Nat) → Except String Lin
@@ -226,8 +231,8 @@ def skipFresh (fx : Fx) : St → List HStmt → St × List HStmt
   | st, s :: rest =>
     match addrStmt fx.cx.blobs fx.refParams st.lin s with
     | some (d, l) =>
-      if l.stable fx.refParams && fx.fresh d && !(st.owned.contains d) && noClobber d l rest then
-        skipFresh fx { st with lin := (d, l) :: st.lin, owned := d :: st.owned } rest
+      if l.stable fx.refParams && fx.fresh d && !(st.isOwned d) && noClobber d l rest then
+        skipFresh fx { st with lin := (d, l) :: st.lin, owned := (d, d) :: st.owned } rest
       else (st, s :: rest)
     | none => (st, s :: rest)
 
@@ -329,11 +334,11 @@ def stepRef (fx : Fx) (st : St) (rest : List HStmt) : HStmt → Except String (O
   | _ => pure none
 
 /-- The `agg.make` of the output that builds the aggregate `ty` from `args`. -/
-def matchMake (fx : Fx) (ty : Ty) (args : List AggArg) (st : St) :
+def matchMake (fx : Fx) (key : Nat) (ty : Ty) (args : List AggArg) (st : St) :
     List HStmt → Except String (Operand × St × List HStmt)
   | ⟨[(d, ty')], .aggMake ty'' args'⟩ :: rest =>
     if ty' == ty && ty'' == ty && decide (args' = args) && fx.fresh d then
-      match st.claim [d] with
+      match st.claim key [d] with
       | some st' => pure (.var d, st', rest)
       | none => throw "an agg.make differs from the constant"
     else throw "an agg.make differs from the constant"
@@ -349,7 +354,7 @@ def matchKids (m : Ty → GInit → St → List HStmt → Except String (Operand
 
 /-- The `agg.make` tree of the output that builds the constant `init` of type `ty`: leaves are immediates, an aggregate field is
     the result of the statement before. -/
-def matchAgg (fx : Fx) : Nat → Ty → GInit → St → List HStmt → Except String (Operand × St × List HStmt)
+def matchAgg (fx : Fx) (key : Nat) : Nat → Ty → GInit → St → List HStmt → Except String (Operand × St × List HStmt)
   | _, .int bits, .int n, st, bo =>
     if widths.contains bits && intFits bits n then pure (.imm bits (wrap bits n), st, bo)
     else throw "a leaf out of its type's range"
@@ -357,15 +362,15 @@ def matchAgg (fx : Fx) : Nat → Ty → GInit → St → List HStmt → Except S
   | f + 1, .array e len, .array items, st, bo =>
     if items.length != len then throw "an array initializer of another length"
     else do
-      let (args, st', bo') ← matchKids (fun t g st bo => matchAgg fx f t g st bo) (items.map (e, ·)) [] st bo
-      matchMake fx (.array e len) args st' bo'
+      let (args, st', bo') ← matchKids (fun t g st bo => matchAgg fx key f t g st bo) (items.map (e, ·)) [] st bo
+      matchMake fx key (.array e len) args st' bo'
   | f + 1, .struct name, .struct fields, st, bo =>
     match fx.cx.structs.lookup name with
     | some tys =>
       if tys.length != fields.length then throw "a struct initializer of another arity"
       else do
-        let (args, st', bo') ← matchKids (fun t g st bo => matchAgg fx f t g st bo) (tys.zip fields) [] st bo
-        matchMake fx (.struct name) args st' bo'
+        let (args, st', bo') ← matchKids (fun t g st bo => matchAgg fx key f t g st bo) (tys.zip fields) [] st bo
+        matchMake fx key (.struct name) args st' bo'
     | none => throw "an undeclared struct"
   | _, _, _, _, _ => throw "an initializer of another type"
 
@@ -397,7 +402,7 @@ def stepLoadScalar (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : L
       | ⟨[(p, .ptr (.int 256))], .base (.alloca (.int 256))⟩ ::
           ⟨[], .base (.evm .codeCopy [.var p', a, .imm 256 32])⟩ ::
           ⟨[(d', ty')], .base (.mload (.var p'') ty'')⟩ :: rest =>
-        match st.claim [p, d'] with
+        match st.claim d [p, d'] with
         | some st1 =>
           if p == p' && p == p'' && ty' == ty && ty'' == ty && fx.fresh p && fx.fresh d' && decide (linOf st.lin a = exp) &&
               st.newKey d then
@@ -435,7 +440,7 @@ def stepLoadAgg (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : List
   else
     match leaf with
     | some linit =>
-      let (r, st', bo') ← matchAgg fx sizeFuel ty linit st bo
+      let (r, st', bo') ← matchAgg fx d sizeFuel ty linit st bo
       pure ({ st' with sub := (d, r) :: st'.sub }, bo')
     | none => throw s!"unmatched aggregate const.load v{d}"
 
@@ -454,7 +459,7 @@ def stepStore (fx : Fx) (st : St) (ty : Ty) (dst : Operand) (aty : Ty) (o : COri
       | ⟨[(p, .ptr ty2)], .objMaterializeStack ty3 dst2⟩ :: rest =>
         if !(ty2 == ty && ty3 == ty && decide (dst2 = dst') && fx.fresh p) then throw "an obj.materialize.stack differs"
         else
-          match st.claim [p] with
+          match st.claim p [p] with
           | none => throw "an obj.materialize.stack differs"
           | some st0 =>
           let (st, rest) := skipFresh fx st0 rest
@@ -471,7 +476,7 @@ def stepStore (fx : Fx) (st : St) (ty : Ty) (dst : Operand) (aty : Ty) (o : COri
                      | _ => false
                    | none => false)
               | .param _ => false
-            match st.claim [z] with
+            match st.claim p [z] with
             | some st1 =>
               if fx.cx.allowZeroFill && zero && p == p' && z == z' && n == n' && fx.fresh z then
                 pure ({ st1 with scratch := (p, 1) :: (z, 1) :: st1.scratch }, rest2)

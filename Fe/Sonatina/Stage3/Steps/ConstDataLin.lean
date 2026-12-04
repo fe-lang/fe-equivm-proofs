@@ -633,7 +633,7 @@ theorem skipFresh_run {fx : Fx} (hfx : ∀ p ∈ fx.refParams, fx.fresh p = fals
     | none => exact ⟨e, h, hi, fun _ _ => rfl, st.lin, st.owned, rfl⟩
     | some dl =>
       obtain ⟨d, l⟩ := dl
-      by_cases hc : (l.stable fx.refParams && fx.fresh d && !(st.owned.contains d) && noClobber d l rest) = true
+      by_cases hc : (l.stable fx.refParams && fx.fresh d && !(st.isOwned d) && noClobber d l rest) = true
       · simp only [hc, ite_true]
         have hst : l.stable fx.refParams = true := by
           simp only [Bool.and_eq_true] at hc
@@ -644,7 +644,7 @@ theorem skipFresh_run {fx : Fx} (hfx : ∀ p ∈ fx.refParams, fx.fresh p = fals
         have hdp : d ∉ fx.refParams := fun hp => by rw [hfx d hp] at hfd; cases hfd
         have hr := absorb_run hs hst hi.ok hi.fresh hi.params hi.stable hblob h
         obtain ⟨e₁, hrun, hli, hfr, L, O, hL⟩ := skipFresh_run hfx hblob rest
-          { st with lin := (d, l) :: st.lin, owned := d :: st.owned } _ stt o' (hi.insert hdp hst) hr
+          { st with lin := (d, l) :: st.lin, owned := (d, d) :: st.owned } _ stt o' (hi.insert hdp hst) hr
         refine ⟨e₁, hrun, hli, fun x hx => ?_, L, O, ?_⟩
         · rw [hfr x hx, insert_get, if_neg]
           intro hxd
