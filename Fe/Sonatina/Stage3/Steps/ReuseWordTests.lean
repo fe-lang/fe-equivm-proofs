@@ -66,9 +66,9 @@ def fail {α : Type} (msg : String) : IO α := throw (IO.userError msg)
       fail s!"{name}: the word terminal is not the expected one"
     -- the empty step is accepted, a step of another kind is refused with its kind, a dropped function and an unread step too
     unless checkUpdate hAfter [] [] do fail "the empty step"
-    unless pc.check hAfter (.step ⟨[], ⟨[], []⟩⟩) do fail "the empty pass"
-    unless !pc.check hAfter (.step ⟨[⟨"other", sub.changed⟩], ⟨[], []⟩⟩) do fail "a step of another kind"
-    unless !pc.check hAfter (.step ⟨[], ⟨[], [fb]⟩⟩) do fail "a dropped function"
+    unless pc.check hAfter (.step ⟨[], ⟨[], []⟩, ⟨[], []⟩⟩) do fail "the empty pass"
+    unless !pc.check hAfter (.step ⟨[⟨"other", sub.changed⟩], ⟨[], []⟩, ⟨[], []⟩⟩) do fail "a step of another kind"
+    unless !pc.check hAfter (.step ⟨[], ⟨[], [fb]⟩, ⟨[], []⟩⟩) do fail "a dropped function"
     unless !pc.check hAfter (.unread "x") do fail "an unread step"
     -- mutants of the input function: each is refused
     let refused (what : String) (c' : Group.Step) (h' : H.Object := hAfter) : IO Unit := do
