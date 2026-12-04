@@ -25,6 +25,8 @@ import Fe.Sonatina.Stage3.Steps.S11bKernel
 import Fe.Sonatina.Stage3.Steps.BrCanon
 import Fe.Sonatina.Stage3.Steps.GepFold
 import Fe.Sonatina.Stage3.Steps.BrCanonKernel
+import Fe.Sonatina.Stage3.Steps.SigOptSound
+import Fe.Sonatina.Stage3.Steps.SigOptKernel
 import Fe.Sonatina.Cfg.InjH
 import Fe.Sonatina.Cfg.InjW
 import Fe.Sonatina.Cfg.Conv
@@ -118,7 +120,9 @@ statements that run the same in two contexts (`stepInst_ctxFree`, `hstep_ctxFree
 `S11b.Kernel.deposit_objRefines` and `S11b.Kernel.direct_static_funcSim`, BrCanon's (`branch_canonicalize`) `BrCanon.checkFunc_sound`,
 `BrCanon.secCheckUpdate_sound`, `BrCanon.checkUpdate_sound` and GepFold's (`sccp_fold`) `GepFold.checkFunc_sound`,
 `GepFold.secCheckUpdate_sound`, `GepFold.checkUpdate_sound`, with their kernel examples `BrCanon.Kernel.{neEq,neZero,eqOne}_funcSim`,
-`BrCanon.Kernel.neZero_objRefines` and `GepFold.Kernel.echo_funcSim` (the kernel's check of real `-O1` functions of
+`BrCanon.Kernel.neZero_objRefines` and `GepFold.Kernel.echo_funcSim`, SigOpt's (`dead_arg_elim`, `dead_ret_elim`, `uniform_const_arg`)
+`SigOpt.secCheck_sound`, `SigOpt.secCheckUpdate_sound`, `SigOpt.checkUpdate_sound`, with their kernel examples `SigOpt.Kernel.e{1,2,3,4}_refines`
+and `SigOpt.Kernel.e2_objRefines` (the kernel's check of real `-O1` functions of
 corpus v20 before and after the pass), and the same for the edge split of the
 memory legalization, `S13.secCheckUpdate_sound` and `S13.checkUpdate_sound`, with `S13.Examples.Response.les_refines`
 (the kernel's check of a real split of an aggregate `phi`'s critical edges) and
@@ -243,6 +247,14 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.BrCanon.Kernel.eqOne_funcSim,
           ``Fe.Sonatina.Stage3.Place.BrCanon.Kernel.neZero_objRefines,
           ``Fe.Sonatina.Stage3.Place.GepFold.Kernel.echo_funcSim,
+          ``Fe.Sonatina.Stage3.Place.SigOpt.secCheck_sound,
+          ``Fe.Sonatina.Stage3.Place.SigOpt.secCheckUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.SigOpt.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.SigOpt.Kernel.e1_refines,
+          ``Fe.Sonatina.Stage3.Place.SigOpt.Kernel.e2_refines,
+          ``Fe.Sonatina.Stage3.Place.SigOpt.Kernel.e3_refines,
+          ``Fe.Sonatina.Stage3.Place.SigOpt.Kernel.e4_refines,
+          ``Fe.Sonatina.Stage3.Place.SigOpt.Kernel.e2_objRefines,
           ``Fe.Sonatina.Stage3.Place.S13.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.S13.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.Response.les_refines,
