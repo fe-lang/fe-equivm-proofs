@@ -354,7 +354,7 @@ def revertOf (sel : List Nat) (word : List Nat) : String :=
 #guard rs (main1 [] (.revertWord (.imm 32 (2 ^ 32)) (k 0))) == ["imm"]
 #guard rs (main1 [] (.revertWord (v 9) (k 0))) == ["dominance", "undeclared"]
 
-/-! ## `evm_return_word` and `evm_revert_bare_word` (sidecar version 12) -/
+/-! ## `evm_return_word` and `evm_revert_bare_word` (sidecar version 13) -/
 
 /-- The outcome of a return or revert with the 32 bytes of the word whose significant bytes are `word`. -/
 def wordOf (kind : String) (word : List Nat) : String :=

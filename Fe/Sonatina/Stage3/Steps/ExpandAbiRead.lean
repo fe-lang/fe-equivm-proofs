@@ -6,7 +6,7 @@ import Fe.Sonatina.Stage3.Steps.ExpandAbi
 # `expand_abi` on a sidecar (`s3/s5`)
 
 The function texts of a section just before and just after the pass `expand_abi`, read from a
-sidecar of version 12 (the JSON is read directly: the record's early passes are raw text): a
+sidecar of version 13 (the JSON is read directly: the record's early passes are raw text): a
 function's text before the step is the `out` of the last earlier pass that lists it, else `lowered`
 (`passTexts`), the struct types are the last `decls` or `start_decls`.  `reportSec` runs
 `ExpandAbi.whyPair` on every function of the section (a pair, the same text twice for a function

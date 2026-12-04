@@ -5,7 +5,7 @@ import Fe.Sonatina.Parse
 
 A sidecar's records are read with the sidecar (`Parse.parseSidecar`, `Lowering.machineSteps`).
 `machine_steps_file name "path"` defines `name : MachineSteps` from a file holding one record
-alone, read as a sidecar's are (`Parse.parseMachineSteps`): the hand-written tests.
+alone, read as a sidecar's of version 5 are (`Parse.parseMachineSteps 5`): the hand-written tests.
 -/
 
 namespace Fe.Sonatina.Steps
@@ -16,7 +16,7 @@ open Lean Elab Command
     record. -/
 elab "machine_steps_file " name:ident path:str : command => do
   let text ← IO.FS.readFile path.getString
-  match Json.parse text >>= Parse.parseMachineSteps with
+  match Json.parse text >>= Parse.parseMachineSteps 5 with
   | .error e => throwError "{path.getString}: {e}"
   | .ok r =>
     liftCoreM <| addAndCompile <| .defnDecl {

@@ -354,15 +354,15 @@ def pass20 (steps : List Group.Sub) : List Group.Step :=
 def lists (fn : String) : Pre.Changed := ⟨[funcOf fn], [funcOf fn]⟩
 
 #guard Group.check Group.aggregatePasses
-  (pass20 [⟨"aggregate_combine", lists (pre1 mk "v3.i256 = extract_value v2 0.i256;")⟩]) (obj (secOf [post1 "v1"]))
+  (pass20 [⟨"aggregate_combine", lists (pre1 mk "v3.i256 = extract_value v2 0.i256;"), {}⟩]) (obj (secOf [post1 "v1"]))
 #guard !Group.check Group.aggregatePasses
-  (pass20 [⟨"aggregate_combine", lists (pre1 mk "v3.i256 = extract_value v2 1.i256;")⟩]) (obj (secOf [post1 "v1"]))
+  (pass20 [⟨"aggregate_combine", lists (pre1 mk "v3.i256 = extract_value v2 1.i256;"), {}⟩]) (obj (secOf [post1 "v1"]))
 #guard (Group.why Group.aggregatePasses
-  (pass20 [⟨"aggregate_combine", lists (pre1 mk "v3.i256 = extract_value v2 1.i256;")⟩]) (obj (secOf [post1 "v1"]))).any
+  (pass20 [⟨"aggregate_combine", lists (pre1 mk "v3.i256 = extract_value v2 1.i256;"), {}⟩]) (obj (secOf [post1 "v1"]))).any
     fun (p, _, r) => p == "aggregate_combine" && has r "aggregate_combine: main: "
 #guard !Group.check Group.aggregatePasses
-  (pass20 [⟨"sccp_fold", lists (pre1 mk "v3.i256 = extract_value v2 0.i256;")⟩]) (obj (secOf [post1 "v1"]))
-#guard Group.check Group.aggregatePasses (pass20 [⟨"aggregate_combine", ⟨[], []⟩⟩]) (obj (secOf [post1 "v1"]))
+  (pass20 [⟨"sccp_fold", lists (pre1 mk "v3.i256 = extract_value v2 0.i256;"), {}⟩]) (obj (secOf [post1 "v1"]))
+#guard Group.check Group.aggregatePasses (pass20 [⟨"aggregate_combine", ⟨[], []⟩, {}⟩]) (obj (secOf [post1 "v1"]))
 
 /-! ## A recorded step -/
 

@@ -3,9 +3,9 @@ import Fe.Sonatina.Stage3.Steps.S11b
 import Fe.Sonatina.Stage3.Steps.UpdateF
 
 /-!
-# The four passes before the edge split (sidecar version 12)
+# The four passes before the edge split (sidecar version 13)
 
-A sidecar of version 12 records, per section, seventy-one passes of the compiler between the section's
+A sidecar of version 13 records, per section, seventy-one passes of the compiler between the section's
 selected functions (`lowered`) and its `source_ir` (`S13Read.lean`'s `passKinds`): the forty-one of the EVM pipeline before the
 memory legalization (`Early.Front.Rec`, `Early.Head.Rec`, `Early.Rec`), the memory legalization (`legalize_edge_split`,
 `mem_legalize`, `mem_cleanup`) and the twenty-two of the raw cleanup after it (`Mem.Rec`), then `fold_fresh`,

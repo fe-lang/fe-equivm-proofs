@@ -1,5 +1,5 @@
 {
-  "version": 12,
+  "version": 13,
   "object": "C",
   "ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {i1};\ntype @layout_3 = {};\ntype @layout_4 = {@layout_3};\ntype @layout_5 = {i256, i256};\ntype @layout_6 = {i256, i256, i256};\ntype @layout_7 = enum {\n    #variant_0,\n    #variant_1(objref<i8>),\n};\ntype @layout_8 = enum {\n    #variant_0,\n    #variant_1(i256),\n};\n\nfunc private %__C_recv_0_0(v0.i1, v1.i256) -> i256 {\n    block0:\n        v2.objref<i8> = obj.alloc i8;\n        v3.objref<i8> = obj.alloc i8;\n        jump block1;\n\n    block1:\n        v6.i256 = zext 1.i8 i256;\n        v8.i256 = and v6 255.i256;\n        v9.i256 = evm_sload v1;\n        v11.i256 = and v9 -256.i256;\n        v12.i256 = or v11 v8;\n        evm_sstore v1 v12;\n        v14.i256 = zext 2.i8 i256;\n        v15.i256 = and v14 255.i256;\n        v17.i256 = shl 8.i256 v15;\n        v18.i256 = evm_sload v1;\n        v20.i256 = and v18 -65281.i256;\n        v21.i256 = or v20 v17;\n        evm_sstore v1 v21;\n        jump block3;\n\n    block2:\n        v26.i32 = phi (0.i32 block4) (1.i32 block5);\n        v24.objref<i8> = phi (v3 block4) (v2 block5);\n        obj.store v24 42.i8;\n        br_table v26 block8 (0.i32 block7);\n\n    block3:\n        br v0 block4 block5;\n\n    block4:\n        v30.i256 = evm_sload v1;\n        v31.i256 = shr 8.i256 v30;\n        v32.i8 = trunc v31 i8;\n        obj.store v3 v32;\n        jump block2;\n\n    block5:\n        v34.i256 = evm_sload v1;\n        v35.i8 = trunc v34 i8;\n        obj.store v2 v35;\n        jump block2;\n\n    block6:\n        v38.i256 = evm_sload v1;\n        v39.i8 = trunc v38 i8;\n        v40.i256 = zext v39 i256;\n        (v42.i256, v43.i1) = umulo v40 1000.i256;\n        br v43 block9 block10;\n\n    block7:\n        v53.i8 = obj.load v3;\n        v55.i256 = zext v53 i256;\n        v56.i256 = and v55 255.i256;\n        v57.i256 = shl 8.i256 v56;\n        v58.i256 = evm_sload v1;\n        v59.i256 = and v58 -65281.i256;\n        v60.i256 = or v59 v57;\n        evm_sstore v1 v60;\n        jump block6;\n\n    block8:\n        v61.i8 = obj.load v2;\n        v63.i256 = zext v61 i256;\n        v64.i256 = and v63 255.i256;\n        v65.i256 = evm_sload v1;\n        v66.i256 = and v65 -256.i256;\n        v67.i256 = or v66 v64;\n        evm_sstore v1 v67;\n        jump block6;\n\n    block9:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block10:\n        v47.i256 = evm_sload v1;\n        v48.i256 = shr 8.i256 v47;\n        v49.i8 = trunc v48 i8;\n        v50.i256 = zext v49 i256;\n        (v51.i256, v52.i1) = uaddo v42 v50;\n        br v52 block9 block11;\n\n    block11:\n        return v51;\n}\n\nfunc private %__C_recv_0_1(v0.i1, v1.i256) -> i256 {\n    block0:\n        v2.objref<@layout_7> = obj.alloc @layout_7;\n        v3.objref<i8> = obj.alloc i8;\n        jump block1;\n\n    block1:\n        v6.i256 = zext 1.i8 i256;\n        v8.i256 = and v6 255.i256;\n        v9.i256 = evm_sload v1;\n        v11.i256 = and v9 -256.i256;\n        v12.i256 = or v11 v8;\n        evm_sstore v1 v12;\n        v14.i256 = zext 2.i8 i256;\n        v15.i256 = and v14 255.i256;\n        v17.i256 = shl 8.i256 v15;\n        v18.i256 = evm_sload v1;\n        v20.i256 = and v18 -65281.i256;\n        v21.i256 = or v20 v17;\n        evm_sstore v1 v21;\n        jump block7;\n\n    block2:\n        v26.i8 = obj.load v3;\n        (v27.i8, v28.i1) = uaddo v26 40.i8;\n        br v28 block16 block17;\n\n    block3:\n        jump block4;\n\n    block4:\n        v35.i256 = evm_sload v1;\n        v36.i8 = trunc v35 i8;\n        v37.i256 = zext v36 i256;\n        (v39.i256, v40.i1) = umulo v37 1000.i256;\n        br v40 block16 block18;\n\n    block5:\n        jump block2;\n\n    block6:\n        br_table 1.i32 block15 (0.i32 block14);\n\n    block7:\n        br v0 block8 block9;\n\n    block8:\n        v52.i256 = evm_sload v1;\n        v53.i256 = shr 8.i256 v52;\n        v54.i8 = trunc v53 i8;\n        obj.store v3 v54;\n        jump block5;\n\n    block9:\n        v56.@layout_8 = enum.make @layout_8 #variant_0;\n        jump block6;\n\n    block10:\n        jump block4;\n\n    block11:\n        v58.i8 = obj.load v3;\n        v60.i256 = zext v58 i256;\n        v61.i256 = and v60 255.i256;\n        v62.i256 = shl 8.i256 v61;\n        v63.i256 = evm_sload v1;\n        v64.i256 = and v63 -65281.i256;\n        v65.i256 = or v64 v62;\n        evm_sstore v1 v65;\n        jump block10;\n\n    block12:\n        jump block10;\n\n    block13:\n        jump block3;\n\n    block14:\n        v66.i8 = obj.load v3;\n        v68.i256 = zext v66 i256;\n        v69.i256 = and v68 255.i256;\n        v70.i256 = shl 8.i256 v69;\n        v71.i256 = evm_sload v1;\n        v72.i256 = and v71 -65281.i256;\n        v73.i256 = or v72 v70;\n        evm_sstore v1 v73;\n        jump block13;\n\n    block15:\n        jump block13;\n\n    block16:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block17:\n        obj.store v3 v27;\n        br_table 0.i32 block12 (0.i32 block11);\n\n    block18:\n        v42.i256 = evm_sload v1;\n        v43.i256 = shr 8.i256 v42;\n        v44.i8 = trunc v43 i8;\n        v45.i256 = zext v44 i256;\n        (v46.i256, v47.i1) = uaddo v39 v45;\n        br v47 block16 block19;\n\n    block19:\n        return v46;\n}\n\nfunc private %abi_field_size(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %payload_size v0;\n        br 0.i1 block2 block3;\n\n    block2:\n        (v6.i256, v7.i1) = uaddo 32.i256 v2;\n        br v7 block5 block6;\n\n    block3:\n        jump block4;\n\n    block4:\n        return v2;\n\n    block5:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block6:\n        return v6;\n}\n\nfunc private %abi_payload_size(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %payload_size v0;\n        return v2;\n}\n\nfunc private %abi_single_root_size(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %abi_field_size v0;\n        return v2;\n}\n\nfunc inline(always) private %alloc__g03ed() -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_0 = call %alloc_uninit__g03ed;\n        v2.i256 = extract_value v0 0.i256;\n        call %zero_bytes v2 64.i256;\n        return v0;\n}\n\nfunc inline(always) private %alloc_bytes(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i1 = gt v0 18446744073709551615.i256;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert_word 1313373041.i32 65.i256;\n\n    block3:\n        jump block4;\n\n    block4:\n        v7.*i8 = evm_malloc v0;\n        v8.i256 = ptr_to_int v7 i256;\n        return v8;\n}\n\nfunc inline(always) private %alloc__g1d2b() -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_0 = call %alloc_uninit__g1d2b;\n        v2.i256 = extract_value v0 0.i256;\n        call %zero_bytes v2 32.i256;\n        return v0;\n}\n\nfunc inline(always) private %alloc_uninit__g03ed() -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = call %alloc_bytes 64.i256;\n        v2.@layout_0 = agg.make @layout_0 v1;\n        return v2;\n}\n\nfunc inline(always) private %alloc_uninit__g1d2b() -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = call %alloc_bytes 32.i256;\n        v2.@layout_0 = agg.make @layout_0 v1;\n        return v2;\n}\n\nfunc inline(always) private %allocation_len(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i1 = gt v0 -1.i256;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert_word 1313373041.i32 65.i256;\n\n    block3:\n        jump block4;\n\n    block4:\n        v7.i256 = call %word_to_usize v0;\n        return v7;\n}\n\nfunc private %cast(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc inline(always) private %checked_frame_end(v0.i256, v1.i256, v2.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i1 = gt v0 v2;\n        br v5 block2 block5;\n\n    block2:\n        call %decode_error;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v8.i256 = add v0 v1;\n        return v8;\n\n    block5:\n        v12.i256 = sub v2 v0;\n        v13.i1 = gt v1 v12;\n        br v13 block2 block3;\n}\n\nfunc inline(always) private %checked_tail(v0.i256, v1.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v6.i256 = sub -1.i256 v0;\n        v7.i1 = gt v1 v6;\n        br v7 block2 block3;\n\n    block2:\n        call %decode_error;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v10.i256 = add v0 v1;\n        return v10;\n}\n\nfunc inline(always) private %contract_init_abi_C() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        return;\n}\n\nfunc private %contract_init_root_C() {\n    block0:\n        jump block1;\n\n    block1:\n        call %contract_init_abi_C;\n        v1.i256 = sym_addr &C_runtime;\n        v2.i256 = sym_size &C_runtime;\n        evm_return_code v1 v2;\n}\n\nfunc private %contract_recv_abi_C_1() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v4.objref<@layout_4> = obj.alloc @layout_4;\n        v5.@layout_2 = call %decode_runtime_args__gfa55 v4;\n        v6.i1 = extract_value v5 0.i256;\n        v7.i256 = call %__C_recv_0_0 v6 0.i256;\n        call %return_value v7;\n        unreachable;\n}\n\nfunc private %contract_recv_abi_C_2() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v4.objref<@layout_4> = obj.alloc @layout_4;\n        v5.@layout_2 = call %decode_runtime_args__g7a01 v4;\n        v6.i1 = extract_value v5 0.i256;\n        v7.i256 = call %__C_recv_0_1 v6 0.i256;\n        call %return_value v7;\n        unreachable;\n}\n\nfunc private %contract_runtime_root_C() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        v7.i32 = trunc v6 i32;\n        br_table v7 block3 (1.i32 block4) (2.i32 block5);\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block4:\n        call %contract_recv_abi_C_1;\n        unreachable;\n\n    block5:\n        call %contract_recv_abi_C_2;\n        unreachable;\n}\n\nfunc private %decode_bool_word(v0.i256) -> i1 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i1 = eq v0 0.i256;\n        br v3 block2 block3;\n\n    block2:\n        return 0.i1;\n\n    block3:\n        jump block4;\n\n    block4:\n        v7.i1 = eq v0 1.i256;\n        br v7 block5 block6;\n\n    block5:\n        return 1.i1;\n\n    block6:\n        jump block7;\n\n    block7:\n        evm_revert 0.i256 0.i256;\n}\n\nfunc private %decode_error() {\n    block0:\n        jump block1;\n\n    block1:\n        evm_revert 0.i256 0.i256;\n}\n\nfunc inline(always) private %decode_field_from(v0.@layout_1, v1.i256, v2.i256) -> i1 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v6.i256 = call %word_at v0 v2;\n        v8.i256 = call %checked_tail v1 v6;\n        v9.i1 = call %decode_from__gc8cd v0 v8;\n        return v9;\n\n    block3:\n        jump block4;\n\n    block4:\n        v12.i1 = call %decode_from__gc8cd v0 v2;\n        return v12;\n}\n\nfunc inline(always) private %decode_field_from_prechecked_head(v0.@layout_1, v1.i256, v2.i256, v3.i256) -> i1 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v7.i256 = call %word_at v0 v2;\n        v9.i256 = call %checked_tail v1 v7;\n        v11.i1 = call %decode_from_bounded v0 v9 v3;\n        return v11;\n\n    block3:\n        jump block4;\n\n    block4:\n        v14.i1 = call %decode_from__gc8cd v0 v2;\n        return v14;\n}\n\nfunc inline(always) private %impl_trait_Maybe__decode_from__g8f43(v0.@layout_1, v1.i256) -> @layout_2 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = call %len__g8f43 v0;\n        v5.i1 = call %decode_msg_field_from v0 v1 v1 v3;\n        v6.@layout_2 = agg.make @layout_2 v5;\n        return v6;\n}\n\nfunc inline(always) private %impl_trait_Pick__decode_from__g8f43(v0.@layout_1, v1.i256) -> @layout_2 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = call %len__g8f43 v0;\n        v5.i1 = call %decode_msg_field_from v0 v1 v1 v3;\n        v6.@layout_2 = agg.make @layout_2 v5;\n        return v6;\n}\n\nfunc private %decode_from_bounded(v0.@layout_1, v1.i256, v2.i256) -> i1 {\n    block0:\n        jump block1;\n\n    block1:\n        v6.i256 = call %checked_frame_end v1 32.i256 v2;\n        v8.i1 = call %decode_from__gc8cd v0 v1;\n        return v8;\n}\n\nfunc inline(always) private %decode_from__gc8cd(v0.@layout_1, v1.i256) -> i1 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i256 = call %word_at v0 v1;\n        v5.i1 = call %decode_bool_word v4;\n        return v5;\n}\n\nfunc inline(always) private %decode_from_prechecked_head__gf03c(v0.@layout_1, v1.i256, v2.i256) -> @layout_2 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.@layout_2 = call %impl_trait_Maybe__decode_from__g8f43 v0 v1;\n        return v5;\n}\n\nfunc inline(always) private %decode_from_prechecked_head__g2fd4(v0.@layout_1, v1.i256, v2.i256) -> @layout_2 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.@layout_2 = call %impl_trait_Pick__decode_from__g8f43 v0 v1;\n        return v5;\n}\n\nfunc inline(always) private %decode_msg_field_from(v0.@layout_1, v1.i256, v2.i256, v3.i256) -> i1 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v9.i1 = call %decode_field_from_prechecked_head v0 v1 v2 v3;\n        return v9;\n\n    block3:\n        jump block4;\n\n    block4:\n        v13.i1 = call %decode_field_from v0 v1 v2;\n        return v13;\n}\n\nfunc inline(always) private %decode_runtime_args__g7a01(noalias nocapture v0.objref<@layout_4>) -> @layout_2 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_1 = call %input;\n        v3.i256 = call %len__g8f43 v1;\n        call %validate_runtime_head v3 4.i256 32.i256;\n        v6.@layout_2 = call %decode_from_prechecked_head__gf03c v1 4.i256 v3;\n        return v6;\n}\n\nfunc inline(always) private %decode_runtime_args__gfa55(noalias nocapture v0.objref<@layout_4>) -> @layout_2 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_1 = call %input;\n        v3.i256 = call %len__g8f43 v1;\n        call %validate_runtime_head v3 4.i256 32.i256;\n        v6.@layout_2 = call %decode_from_prechecked_head__g2fd4 v1 4.i256 v3;\n        return v6;\n}\n\nfunc private %downcast_truncate(v0.i256) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %to_word v0;\n        br 0.i1 block2 block3;\n\n    block2:\n        v7.i256 = call %sign_extend v2 18446744073709551615.i256 0.i256;\n        v8.i64 = call %impl_trait_u64__from_word v7;\n        jump block4;\n\n    block3:\n        v10.i256 = and v2 18446744073709551615.i256;\n        v11.i64 = call %impl_trait_u64__from_word v10;\n        jump block4;\n\n    block4:\n        v12.i64 = phi (v8 block2) (v11 block3);\n        return v12;\n}\n\nfunc inline(always) private %encode(v0.i256, v1.@layout_5) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_AbiFrame__store_word v1 0.i256 v0;\n        return;\n}\n\nfunc inline(always) private %encode_alloc(v0.i256) -> @layout_6 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %abi_payload_size v0;\n        v3.i256 = call %allocation_len v2;\n        v4.@layout_6 = call %impl_MemBuffer__new v3;\n        v5.i256 = call %impl_MemBuffer__ptr v4;\n        v6.@layout_5 = call %from_raw_parts v5 v2;\n        call %encode v0 v6;\n        return v4;\n}\n\nfunc inline(always) private %encode_field(v0.i256, v1.@layout_5, v2.i256, v3.@layout_5) -> @layout_5 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v6.i256 = call %payload_size v0;\n        v8.i256 = call %impl_AbiFrame__len v1;\n        v10.i256 = call %impl_AbiFrame__len v3;\n        v11.i256 = sub v8 v10;\n        call %impl_AbiFrame__store_word v1 v2 v11;\n        v15.@layout_5 = call %slice v3 0.i256 v6;\n        call %encode v0 v15;\n        v16.@layout_5 = call %tail v3 v6;\n        return v16;\n\n    block3:\n        jump block4;\n\n    block4:\n        v20.@layout_5 = call %slice v1 v2 32.i256;\n        call %encode v0 v20;\n        return v3;\n}\n\nfunc inline(always) private %encode_return_alloc(v0.i256) -> @layout_6 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v3.@layout_6 = call %encode_alloc v0;\n        return v3;\n\n    block3:\n        jump block4;\n\n    block4:\n        v5.@layout_6 = call %encode_single_root_alloc v0;\n        return v5;\n}\n\nfunc inline(always) private %encode_single_root_alloc(v0.i256) -> @layout_6 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %abi_single_root_size v0;\n        v3.i256 = call %allocation_len v2;\n        v4.@layout_6 = call %impl_MemBuffer__new v3;\n        v5.i256 = call %impl_MemBuffer__ptr v4;\n        v6.@layout_5 = call %from_raw_parts v5 v2;\n        v9.@layout_5 = call %tail v6 32.i256;\n        v10.@layout_5 = call %encode_field v0 v6 0.i256 v9;\n        return v4;\n}\n\nfunc inline(always) private %from_raw_parts(v0.i256, v1.i256) -> @layout_5 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.@layout_5 = agg.make @layout_5 v0 v1;\n        return v4;\n}\n\nfunc private %impl_trait_u64__from_word(v0.i256) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i64 = trunc v0 i64;\n        return v2;\n}\n\nfunc private %impl_trait_i256__from_word(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc private %index_out_of_bounds() {\n    block0:\n        jump block1;\n\n    block1:\n        evm_revert_word 1313373041.i32 50.i256;\n}\n\nfunc private %input() -> @layout_1 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_1 = call %impl_CallData__new;\n        return v0;\n}\n\nfunc inline(always) private %impl_AbiFrame__len(v0.@layout_5) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 1.i256;\n        return v3;\n}\n\nfunc inline(always) private %len__g8f43(v0.@layout_1) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i64 = call %size v0;\n        v3.i256 = zext v2 i256;\n        return v3;\n}\n\nfunc private %len__g79ff(noalias nocapture readonly v0.objref<@layout_5>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 1.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc inline(always) private %impl_CallData__new() -> @layout_1 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_1 = agg.make @layout_1 0.i256;\n        return v1;\n}\n\nfunc private %impl_MemBuffer__new(v0.i256) -> @layout_6 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.@layout_6 = call %new_uninit v0;\n        v4.i256 = extract_value v2 0.i256;\n        call %zero_bytes v4 v0;\n        return v2;\n}\n\nfunc private %new_uninit(v0.i256) -> @layout_6 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %alloc_bytes v0;\n        v3.@layout_6 = agg.make @layout_6 v2 v0 v0;\n        return v3;\n}\n\nfunc private %payload_size(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return 32.i256;\n}\n\nfunc inline(always) private %ptr__g1d2b(v0.@layout_0) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 0.i256;\n        return v3;\n}\n\nfunc inline(always) private %ptr__g03ed(v0.@layout_0) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 0.i256;\n        return v3;\n}\n\nfunc private %ptr__g79ff(noalias nocapture readonly v0.objref<@layout_5>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 0.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc private %impl_MemBuffer__ptr(v0.@layout_6) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 0.i256;\n        return v3;\n}\n\nfunc inline(always) private %ptr_offset(v0.i256, v1.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = call %word_to_usize v1;\n        v5.i256 = add v0 v3;\n        return v5;\n}\n\nfunc private %return_bytes(noalias nocapture readonly v0.objref<@layout_5>) {\n    block0:\n        jump block1;\n\n    block1:\n        call %return_data v0;\n        unreachable;\n}\n\nfunc private %return_data(noalias nocapture readonly v0.objref<@layout_5>) {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %ptr__g79ff v0;\n        v3.i256 = call %len__g79ff v0;\n        evm_return v2 v3;\n}\n\nfunc private %return_value(v0.i256) {\n    block0:\n        v1.objref<@layout_5> = obj.alloc @layout_5;\n        v2.objref<@layout_5> = obj.alloc @layout_5;\n        v3.objref<@layout_5> = obj.alloc @layout_5;\n        v4.objref<@layout_5> = obj.alloc @layout_5;\n        jump block1;\n\n    block1:\n        br 1.i1 block2 block3;\n\n    block2:\n        br 1.i1 block4 block5;\n\n    block3:\n        v9.@layout_6 = call %encode_return_alloc v0;\n        jump block9;\n\n    block4:\n        v10.@layout_0 = call %alloc__g1d2b;\n        v11.i256 = call %ptr__g1d2b v10;\n        v12.@layout_5 = call %from_raw_parts v11 32.i256;\n        call %encode v0 v12;\n        v15.i256 = call %ptr__g1d2b v10;\n        jump block13;\n\n    block5:\n        br 1.i1 block6 block7;\n\n    block6:\n        v17.@layout_0 = call %alloc__g03ed;\n        v18.i256 = call %ptr__g03ed v17;\n        v19.@layout_5 = call %from_raw_parts v18 32.i256;\n        call %encode v0 v19;\n        v21.i256 = call %ptr__g03ed v17;\n        jump block15;\n\n    block7:\n        v22.@layout_6 = call %impl_MemBuffer__new 32.i256;\n        v23.i256 = call %impl_MemBuffer__ptr v22;\n        v24.@layout_5 = call %from_raw_parts v23 32.i256;\n        call %encode v0 v24;\n        jump block17;\n\n    block8:\n        call %return_bytes v1;\n        unreachable;\n\n    block9:\n        v29.i256 = extract_value v9 0.i256;\n        v31.i256 = extract_value v9 1.i256;\n        jump block11;\n\n    block10:\n        jump block8;\n\n    block11:\n        v35.@layout_5 = agg.make @layout_5 v29 v31;\n        obj.store v1 v35;\n        jump block10;\n\n    block12:\n        call %return_data v2;\n        unreachable;\n\n    block13:\n        v39.@layout_5 = agg.make @layout_5 v15 32.i256;\n        obj.store v2 v39;\n        jump block12;\n\n    block14:\n        call %return_data v3;\n        unreachable;\n\n    block15:\n        v43.@layout_5 = agg.make @layout_5 v21 32.i256;\n        obj.store v3 v43;\n        jump block14;\n\n    block16:\n        call %return_data v4;\n        unreachable;\n\n    block17:\n        v46.i256 = extract_value v22 0.i256;\n        v47.i256 = extract_value v22 1.i256;\n        jump block19;\n\n    block18:\n        jump block16;\n\n    block19:\n        v51.@layout_5 = agg.make @layout_5 v46 v47;\n        obj.store v4 v51;\n        jump block18;\n}\n\nfunc private %sign_extend(v0.i256, v1.i256, v2.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i256 = and v0 v1;\n        v7.i256 = and v5 v2;\n        v9.i1 = eq v7 0.i256;\n        v10.i1 = is_zero v9;\n        br v10 block2 block3;\n\n    block2:\n        v13.i256 = xor -1.i256 v1;\n        v15.i256 = or v5 v13;\n        jump block4;\n\n    block3:\n        jump block4;\n\n    block4:\n        v17.i256 = phi (v15 block2) (v5 block3);\n        return v17;\n}\n\nfunc inline(always) private %size(v0.@layout_1) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_calldata_size;\n        v4.i256 = extract_value v0 0.i256;\n        v5.i1 = gt v4 v1;\n        br v5 block2 block3;\n\n    block2:\n        jump block4;\n\n    block3:\n        v8.i256 = extract_value v0 0.i256;\n        (v10.i256, v11.i1) = usubo v1 v8;\n        br v11 block5 block6;\n\n    block4:\n        v15.i64 = phi (0.i64 block2) (v14 block6);\n        return v15;\n\n    block5:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block6:\n        v14.i64 = call %downcast_truncate v10;\n        jump block4;\n}\n\nfunc inline(always) private %slice(v0.@layout_5, v1.i256, v2.i256) -> @layout_5 {\n    block0:\n        jump block1;\n\n    block1:\n        v6.i256 = extract_value v0 1.i256;\n        v7.i1 = gt v1 v6;\n        br v7 block2 block5;\n\n    block2:\n        call %index_out_of_bounds;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v10.i256 = extract_value v0 0.i256;\n        v12.i256 = call %ptr_offset v10 v1;\n        v14.@layout_5 = agg.make @layout_5 v12 v2;\n        return v14;\n\n    block5:\n        v17.i256 = extract_value v0 1.i256;\n        v19.i256 = sub v17 v1;\n        v20.i1 = gt v2 v19;\n        br v20 block2 block3;\n}\n\nfunc private %lib__abi__store_word(v0.i256, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i256 = call %cast v0;\n        mstore v4 v1 i256;\n        return;\n}\n\nfunc inline(always) private %impl_AbiFrame__store_word(v0.@layout_5, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v6.@layout_5 = call %slice v0 v1 32.i256;\n        v8.i256 = extract_value v6 0.i256;\n        call %lib__abi__store_word v8 v2;\n        return;\n}\n\nfunc inline(always) private %tail(v0.@layout_5, v1.i256) -> @layout_5 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i256 = extract_value v0 1.i256;\n        v6.i1 = gt v1 v5;\n        br v6 block2 block3;\n\n    block2:\n        call %index_out_of_bounds;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v9.i256 = extract_value v0 0.i256;\n        v11.i256 = call %ptr_offset v9 v1;\n        v12.i256 = extract_value v0 1.i256;\n        v13.i256 = sub v12 v1;\n        v14.@layout_5 = agg.make @layout_5 v11 v13;\n        return v14;\n}\n\nfunc private %to_word(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc inline(always) private %validate_runtime_head(v0.i256, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i1 = eq v2 0.i256;\n        v6.i1 = is_zero v5;\n        br v6 block2 block3;\n\n    block2:\n        v9.i256 = sub v0 v1;\n        v10.i256 = call %impl_trait_i256__from_word v9;\n        v12.i256 = call %impl_trait_i256__from_word v2;\n        v13.i1 = slt v10 v12;\n        br v13 block5 block6;\n\n    block3:\n        jump block4;\n\n    block4:\n        return;\n\n    block5:\n        evm_revert 0.i256 0.i256;\n\n    block6:\n        jump block7;\n\n    block7:\n        jump block4;\n}\n\nfunc inline(always) private %word_at(v0.@layout_1, v1.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i256 = extract_value v0 0.i256;\n        v6.i256 = add v4 v1;\n        v7.i256 = evm_calldata_load v6;\n        return v7;\n}\n\nfunc inline(always) private %word_to_usize(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc private %zero_bytes(v0.i256, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        memzero v0 v1;\n        return;\n}\n\n\nobject @C {\n    section init {\n        entry %contract_init_root_C;\n        embed .runtime as &C_runtime;\n    }\n    section runtime {\n        entry %contract_runtime_root_C;\n    }\n}\n",
   "ir_unoptimized": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {i1};\ntype @layout_3 = {};\ntype @layout_4 = {@layout_3};\ntype @layout_5 = {i256, i256};\ntype @layout_6 = {i256, i256, i256};\ntype @layout_7 = enum {\n    #variant_0,\n    #variant_1(objref<i8>),\n};\ntype @layout_8 = enum {\n    #variant_0,\n    #variant_1(i256),\n};\n\nfunc private %__C_recv_0_0(v0.i1, v1.i256) -> i256 {\n    block0:\n        v2.objref<i8> = obj.alloc i8;\n        v3.objref<i8> = obj.alloc i8;\n        jump block1;\n\n    block1:\n        v6.i256 = zext 1.i8 i256;\n        v8.i256 = and v6 255.i256;\n        v9.i256 = evm_sload v1;\n        v11.i256 = and v9 -256.i256;\n        v12.i256 = or v11 v8;\n        evm_sstore v1 v12;\n        v14.i256 = zext 2.i8 i256;\n        v15.i256 = and v14 255.i256;\n        v17.i256 = shl 8.i256 v15;\n        v18.i256 = evm_sload v1;\n        v20.i256 = and v18 -65281.i256;\n        v21.i256 = or v20 v17;\n        evm_sstore v1 v21;\n        jump block3;\n\n    block2:\n        v26.i32 = phi (0.i32 block4) (1.i32 block5);\n        v24.objref<i8> = phi (v3 block4) (v2 block5);\n        obj.store v24 42.i8;\n        br_table v26 block8 (0.i32 block7);\n\n    block3:\n        br v0 block4 block5;\n\n    block4:\n        v30.i256 = evm_sload v1;\n        v31.i256 = shr 8.i256 v30;\n        v32.i8 = trunc v31 i8;\n        obj.store v3 v32;\n        jump block2;\n\n    block5:\n        v34.i256 = evm_sload v1;\n        v35.i8 = trunc v34 i8;\n        obj.store v2 v35;\n        jump block2;\n\n    block6:\n        v38.i256 = evm_sload v1;\n        v39.i8 = trunc v38 i8;\n        v40.i256 = zext v39 i256;\n        (v42.i256, v43.i1) = umulo v40 1000.i256;\n        br v43 block9 block10;\n\n    block7:\n        v53.i8 = obj.load v3;\n        v55.i256 = zext v53 i256;\n        v56.i256 = and v55 255.i256;\n        v57.i256 = shl 8.i256 v56;\n        v58.i256 = evm_sload v1;\n        v59.i256 = and v58 -65281.i256;\n        v60.i256 = or v59 v57;\n        evm_sstore v1 v60;\n        jump block6;\n\n    block8:\n        v61.i8 = obj.load v2;\n        v63.i256 = zext v61 i256;\n        v64.i256 = and v63 255.i256;\n        v65.i256 = evm_sload v1;\n        v66.i256 = and v65 -256.i256;\n        v67.i256 = or v66 v64;\n        evm_sstore v1 v67;\n        jump block6;\n\n    block9:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block10:\n        v47.i256 = evm_sload v1;\n        v48.i256 = shr 8.i256 v47;\n        v49.i8 = trunc v48 i8;\n        v50.i256 = zext v49 i256;\n        (v51.i256, v52.i1) = uaddo v42 v50;\n        br v52 block9 block11;\n\n    block11:\n        return v51;\n}\n\nfunc private %__C_recv_0_1(v0.i1, v1.i256) -> i256 {\n    block0:\n        v2.objref<@layout_7> = obj.alloc @layout_7;\n        v3.objref<i8> = obj.alloc i8;\n        jump block1;\n\n    block1:\n        v6.i256 = zext 1.i8 i256;\n        v8.i256 = and v6 255.i256;\n        v9.i256 = evm_sload v1;\n        v11.i256 = and v9 -256.i256;\n        v12.i256 = or v11 v8;\n        evm_sstore v1 v12;\n        v14.i256 = zext 2.i8 i256;\n        v15.i256 = and v14 255.i256;\n        v17.i256 = shl 8.i256 v15;\n        v18.i256 = evm_sload v1;\n        v20.i256 = and v18 -65281.i256;\n        v21.i256 = or v20 v17;\n        evm_sstore v1 v21;\n        jump block7;\n\n    block2:\n        v26.i8 = obj.load v3;\n        (v27.i8, v28.i1) = uaddo v26 40.i8;\n        br v28 block16 block17;\n\n    block3:\n        jump block4;\n\n    block4:\n        v35.i256 = evm_sload v1;\n        v36.i8 = trunc v35 i8;\n        v37.i256 = zext v36 i256;\n        (v39.i256, v40.i1) = umulo v37 1000.i256;\n        br v40 block16 block18;\n\n    block5:\n        jump block2;\n\n    block6:\n        br_table 1.i32 block15 (0.i32 block14);\n\n    block7:\n        br v0 block8 block9;\n\n    block8:\n        v52.i256 = evm_sload v1;\n        v53.i256 = shr 8.i256 v52;\n        v54.i8 = trunc v53 i8;\n        obj.store v3 v54;\n        jump block5;\n\n    block9:\n        v56.@layout_8 = enum.make @layout_8 #variant_0;\n        jump block6;\n\n    block10:\n        jump block4;\n\n    block11:\n        v58.i8 = obj.load v3;\n        v60.i256 = zext v58 i256;\n        v61.i256 = and v60 255.i256;\n        v62.i256 = shl 8.i256 v61;\n        v63.i256 = evm_sload v1;\n        v64.i256 = and v63 -65281.i256;\n        v65.i256 = or v64 v62;\n        evm_sstore v1 v65;\n        jump block10;\n\n    block12:\n        jump block10;\n\n    block13:\n        jump block3;\n\n    block14:\n        v66.i8 = obj.load v3;\n        v68.i256 = zext v66 i256;\n        v69.i256 = and v68 255.i256;\n        v70.i256 = shl 8.i256 v69;\n        v71.i256 = evm_sload v1;\n        v72.i256 = and v71 -65281.i256;\n        v73.i256 = or v72 v70;\n        evm_sstore v1 v73;\n        jump block13;\n\n    block15:\n        jump block13;\n\n    block16:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block17:\n        obj.store v3 v27;\n        br_table 0.i32 block12 (0.i32 block11);\n\n    block18:\n        v42.i256 = evm_sload v1;\n        v43.i256 = shr 8.i256 v42;\n        v44.i8 = trunc v43 i8;\n        v45.i256 = zext v44 i256;\n        (v46.i256, v47.i1) = uaddo v39 v45;\n        br v47 block16 block19;\n\n    block19:\n        return v46;\n}\n\nfunc private %abi_field_size(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %payload_size v0;\n        br 0.i1 block2 block3;\n\n    block2:\n        (v6.i256, v7.i1) = uaddo 32.i256 v2;\n        br v7 block5 block6;\n\n    block3:\n        jump block4;\n\n    block4:\n        return v2;\n\n    block5:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block6:\n        return v6;\n}\n\nfunc private %abi_payload_size(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %payload_size v0;\n        return v2;\n}\n\nfunc private %abi_single_root_size(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %abi_field_size v0;\n        return v2;\n}\n\nfunc inline(always) private %alloc__g03ed() -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_0 = call %alloc_uninit__g03ed;\n        v2.i256 = extract_value v0 0.i256;\n        call %zero_bytes v2 64.i256;\n        return v0;\n}\n\nfunc inline(always) private %alloc_bytes(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i1 = gt v0 18446744073709551615.i256;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert_word 1313373041.i32 65.i256;\n\n    block3:\n        jump block4;\n\n    block4:\n        v7.*i8 = evm_malloc v0;\n        v8.i256 = ptr_to_int v7 i256;\n        return v8;\n}\n\nfunc inline(always) private %alloc__g1d2b() -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_0 = call %alloc_uninit__g1d2b;\n        v2.i256 = extract_value v0 0.i256;\n        call %zero_bytes v2 32.i256;\n        return v0;\n}\n\nfunc inline(always) private %alloc_uninit__g03ed() -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = call %alloc_bytes 64.i256;\n        v2.@layout_0 = agg.make @layout_0 v1;\n        return v2;\n}\n\nfunc inline(always) private %alloc_uninit__g1d2b() -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = call %alloc_bytes 32.i256;\n        v2.@layout_0 = agg.make @layout_0 v1;\n        return v2;\n}\n\nfunc inline(always) private %allocation_len(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i1 = gt v0 -1.i256;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert_word 1313373041.i32 65.i256;\n\n    block3:\n        jump block4;\n\n    block4:\n        v7.i256 = call %word_to_usize v0;\n        return v7;\n}\n\nfunc private %cast(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc inline(always) private %checked_frame_end(v0.i256, v1.i256, v2.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i1 = gt v0 v2;\n        br v5 block2 block5;\n\n    block2:\n        call %decode_error;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v8.i256 = add v0 v1;\n        return v8;\n\n    block5:\n        v12.i256 = sub v2 v0;\n        v13.i1 = gt v1 v12;\n        br v13 block2 block3;\n}\n\nfunc inline(always) private %checked_tail(v0.i256, v1.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v6.i256 = sub -1.i256 v0;\n        v7.i1 = gt v1 v6;\n        br v7 block2 block3;\n\n    block2:\n        call %decode_error;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v10.i256 = add v0 v1;\n        return v10;\n}\n\nfunc inline(always) private %contract_init_abi_C() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        return;\n}\n\nfunc private %contract_init_root_C() {\n    block0:\n        jump block1;\n\n    block1:\n        call %contract_init_abi_C;\n        v1.i256 = sym_addr &C_runtime;\n        v2.i256 = sym_size &C_runtime;\n        evm_return_code v1 v2;\n}\n\nfunc private %contract_recv_abi_C_1() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v4.objref<@layout_4> = obj.alloc @layout_4;\n        v5.@layout_2 = call %decode_runtime_args__gfa55 v4;\n        v6.i1 = extract_value v5 0.i256;\n        v7.i256 = call %__C_recv_0_0 v6 0.i256;\n        call %return_value v7;\n        unreachable;\n}\n\nfunc private %contract_recv_abi_C_2() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v4.objref<@layout_4> = obj.alloc @layout_4;\n        v5.@layout_2 = call %decode_runtime_args__g7a01 v4;\n        v6.i1 = extract_value v5 0.i256;\n        v7.i256 = call %__C_recv_0_1 v6 0.i256;\n        call %return_value v7;\n        unreachable;\n}\n\nfunc private %contract_runtime_root_C() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        v7.i32 = trunc v6 i32;\n        br_table v7 block3 (1.i32 block4) (2.i32 block5);\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block4:\n        call %contract_recv_abi_C_1;\n        unreachable;\n\n    block5:\n        call %contract_recv_abi_C_2;\n        unreachable;\n}\n\nfunc private %decode_bool_word(v0.i256) -> i1 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i1 = eq v0 0.i256;\n        br v3 block2 block3;\n\n    block2:\n        return 0.i1;\n\n    block3:\n        jump block4;\n\n    block4:\n        v7.i1 = eq v0 1.i256;\n        br v7 block5 block6;\n\n    block5:\n        return 1.i1;\n\n    block6:\n        jump block7;\n\n    block7:\n        evm_revert 0.i256 0.i256;\n}\n\nfunc private %decode_error() {\n    block0:\n        jump block1;\n\n    block1:\n        evm_revert 0.i256 0.i256;\n}\n\nfunc inline(always) private %decode_field_from(v0.@layout_1, v1.i256, v2.i256) -> i1 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v6.i256 = call %word_at v0 v2;\n        v8.i256 = call %checked_tail v1 v6;\n        v9.i1 = call %decode_from__gc8cd v0 v8;\n        return v9;\n\n    block3:\n        jump block4;\n\n    block4:\n        v12.i1 = call %decode_from__gc8cd v0 v2;\n        return v12;\n}\n\nfunc inline(always) private %decode_field_from_prechecked_head(v0.@layout_1, v1.i256, v2.i256, v3.i256) -> i1 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v7.i256 = call %word_at v0 v2;\n        v9.i256 = call %checked_tail v1 v7;\n        v11.i1 = call %decode_from_bounded v0 v9 v3;\n        return v11;\n\n    block3:\n        jump block4;\n\n    block4:\n        v14.i1 = call %decode_from__gc8cd v0 v2;\n        return v14;\n}\n\nfunc inline(always) private %impl_trait_Maybe__decode_from__g8f43(v0.@layout_1, v1.i256) -> @layout_2 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = call %len__g8f43 v0;\n        v5.i1 = call %decode_msg_field_from v0 v1 v1 v3;\n        v6.@layout_2 = agg.make @layout_2 v5;\n        return v6;\n}\n\nfunc inline(always) private %impl_trait_Pick__decode_from__g8f43(v0.@layout_1, v1.i256) -> @layout_2 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = call %len__g8f43 v0;\n        v5.i1 = call %decode_msg_field_from v0 v1 v1 v3;\n        v6.@layout_2 = agg.make @layout_2 v5;\n        return v6;\n}\n\nfunc private %decode_from_bounded(v0.@layout_1, v1.i256, v2.i256) -> i1 {\n    block0:\n        jump block1;\n\n    block1:\n        v6.i256 = call %checked_frame_end v1 32.i256 v2;\n        v8.i1 = call %decode_from__gc8cd v0 v1;\n        return v8;\n}\n\nfunc inline(always) private %decode_from__gc8cd(v0.@layout_1, v1.i256) -> i1 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i256 = call %word_at v0 v1;\n        v5.i1 = call %decode_bool_word v4;\n        return v5;\n}\n\nfunc inline(always) private %decode_from_prechecked_head__gf03c(v0.@layout_1, v1.i256, v2.i256) -> @layout_2 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.@layout_2 = call %impl_trait_Maybe__decode_from__g8f43 v0 v1;\n        return v5;\n}\n\nfunc inline(always) private %decode_from_prechecked_head__g2fd4(v0.@layout_1, v1.i256, v2.i256) -> @layout_2 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.@layout_2 = call %impl_trait_Pick__decode_from__g8f43 v0 v1;\n        return v5;\n}\n\nfunc inline(always) private %decode_msg_field_from(v0.@layout_1, v1.i256, v2.i256, v3.i256) -> i1 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v9.i1 = call %decode_field_from_prechecked_head v0 v1 v2 v3;\n        return v9;\n\n    block3:\n        jump block4;\n\n    block4:\n        v13.i1 = call %decode_field_from v0 v1 v2;\n        return v13;\n}\n\nfunc inline(always) private %decode_runtime_args__g7a01(noalias nocapture v0.objref<@layout_4>) -> @layout_2 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_1 = call %input;\n        v3.i256 = call %len__g8f43 v1;\n        call %validate_runtime_head v3 4.i256 32.i256;\n        v6.@layout_2 = call %decode_from_prechecked_head__gf03c v1 4.i256 v3;\n        return v6;\n}\n\nfunc inline(always) private %decode_runtime_args__gfa55(noalias nocapture v0.objref<@layout_4>) -> @layout_2 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_1 = call %input;\n        v3.i256 = call %len__g8f43 v1;\n        call %validate_runtime_head v3 4.i256 32.i256;\n        v6.@layout_2 = call %decode_from_prechecked_head__g2fd4 v1 4.i256 v3;\n        return v6;\n}\n\nfunc private %downcast_truncate(v0.i256) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %to_word v0;\n        br 0.i1 block2 block3;\n\n    block2:\n        v7.i256 = call %sign_extend v2 18446744073709551615.i256 0.i256;\n        v8.i64 = call %impl_trait_u64__from_word v7;\n        jump block4;\n\n    block3:\n        v10.i256 = and v2 18446744073709551615.i256;\n        v11.i64 = call %impl_trait_u64__from_word v10;\n        jump block4;\n\n    block4:\n        v12.i64 = phi (v8 block2) (v11 block3);\n        return v12;\n}\n\nfunc inline(always) private %encode(v0.i256, v1.@layout_5) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_AbiFrame__store_word v1 0.i256 v0;\n        return;\n}\n\nfunc inline(always) private %encode_alloc(v0.i256) -> @layout_6 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %abi_payload_size v0;\n        v3.i256 = call %allocation_len v2;\n        v4.@layout_6 = call %impl_MemBuffer__new v3;\n        v5.i256 = call %impl_MemBuffer__ptr v4;\n        v6.@layout_5 = call %from_raw_parts v5 v2;\n        call %encode v0 v6;\n        return v4;\n}\n\nfunc inline(always) private %encode_field(v0.i256, v1.@layout_5, v2.i256, v3.@layout_5) -> @layout_5 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v6.i256 = call %payload_size v0;\n        v8.i256 = call %impl_AbiFrame__len v1;\n        v10.i256 = call %impl_AbiFrame__len v3;\n        v11.i256 = sub v8 v10;\n        call %impl_AbiFrame__store_word v1 v2 v11;\n        v15.@layout_5 = call %slice v3 0.i256 v6;\n        call %encode v0 v15;\n        v16.@layout_5 = call %tail v3 v6;\n        return v16;\n\n    block3:\n        jump block4;\n\n    block4:\n        v20.@layout_5 = call %slice v1 v2 32.i256;\n        call %encode v0 v20;\n        return v3;\n}\n\nfunc inline(always) private %encode_return_alloc(v0.i256) -> @layout_6 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v3.@layout_6 = call %encode_alloc v0;\n        return v3;\n\n    block3:\n        jump block4;\n\n    block4:\n        v5.@layout_6 = call %encode_single_root_alloc v0;\n        return v5;\n}\n\nfunc inline(always) private %encode_single_root_alloc(v0.i256) -> @layout_6 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %abi_single_root_size v0;\n        v3.i256 = call %allocation_len v2;\n        v4.@layout_6 = call %impl_MemBuffer__new v3;\n        v5.i256 = call %impl_MemBuffer__ptr v4;\n        v6.@layout_5 = call %from_raw_parts v5 v2;\n        v9.@layout_5 = call %tail v6 32.i256;\n        v10.@layout_5 = call %encode_field v0 v6 0.i256 v9;\n        return v4;\n}\n\nfunc inline(always) private %from_raw_parts(v0.i256, v1.i256) -> @layout_5 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.@layout_5 = agg.make @layout_5 v0 v1;\n        return v4;\n}\n\nfunc private %impl_trait_u64__from_word(v0.i256) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i64 = trunc v0 i64;\n        return v2;\n}\n\nfunc private %impl_trait_i256__from_word(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc private %index_out_of_bounds() {\n    block0:\n        jump block1;\n\n    block1:\n        evm_revert_word 1313373041.i32 50.i256;\n}\n\nfunc private %input() -> @layout_1 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_1 = call %impl_CallData__new;\n        return v0;\n}\n\nfunc inline(always) private %impl_AbiFrame__len(v0.@layout_5) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 1.i256;\n        return v3;\n}\n\nfunc inline(always) private %len__g8f43(v0.@layout_1) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i64 = call %size v0;\n        v3.i256 = zext v2 i256;\n        return v3;\n}\n\nfunc private %len__g79ff(noalias nocapture readonly v0.objref<@layout_5>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 1.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc inline(always) private %impl_CallData__new() -> @layout_1 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_1 = agg.make @layout_1 0.i256;\n        return v1;\n}\n\nfunc private %impl_MemBuffer__new(v0.i256) -> @layout_6 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.@layout_6 = call %new_uninit v0;\n        v4.i256 = extract_value v2 0.i256;\n        call %zero_bytes v4 v0;\n        return v2;\n}\n\nfunc private %new_uninit(v0.i256) -> @layout_6 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %alloc_bytes v0;\n        v3.@layout_6 = agg.make @layout_6 v2 v0 v0;\n        return v3;\n}\n\nfunc private %payload_size(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return 32.i256;\n}\n\nfunc inline(always) private %ptr__g1d2b(v0.@layout_0) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 0.i256;\n        return v3;\n}\n\nfunc inline(always) private %ptr__g03ed(v0.@layout_0) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 0.i256;\n        return v3;\n}\n\nfunc private %ptr__g79ff(noalias nocapture readonly v0.objref<@layout_5>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 0.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc private %impl_MemBuffer__ptr(v0.@layout_6) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 0.i256;\n        return v3;\n}\n\nfunc inline(always) private %ptr_offset(v0.i256, v1.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = call %word_to_usize v1;\n        v5.i256 = add v0 v3;\n        return v5;\n}\n\nfunc private %return_bytes(noalias nocapture readonly v0.objref<@layout_5>) {\n    block0:\n        jump block1;\n\n    block1:\n        call %return_data v0;\n        unreachable;\n}\n\nfunc private %return_data(noalias nocapture readonly v0.objref<@layout_5>) {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %ptr__g79ff v0;\n        v3.i256 = call %len__g79ff v0;\n        evm_return v2 v3;\n}\n\nfunc private %return_value(v0.i256) {\n    block0:\n        v1.objref<@layout_5> = obj.alloc @layout_5;\n        v2.objref<@layout_5> = obj.alloc @layout_5;\n        v3.objref<@layout_5> = obj.alloc @layout_5;\n        v4.objref<@layout_5> = obj.alloc @layout_5;\n        jump block1;\n\n    block1:\n        br 1.i1 block2 block3;\n\n    block2:\n        br 1.i1 block4 block5;\n\n    block3:\n        v9.@layout_6 = call %encode_return_alloc v0;\n        jump block9;\n\n    block4:\n        v10.@layout_0 = call %alloc__g1d2b;\n        v11.i256 = call %ptr__g1d2b v10;\n        v12.@layout_5 = call %from_raw_parts v11 32.i256;\n        call %encode v0 v12;\n        v15.i256 = call %ptr__g1d2b v10;\n        jump block13;\n\n    block5:\n        br 1.i1 block6 block7;\n\n    block6:\n        v17.@layout_0 = call %alloc__g03ed;\n        v18.i256 = call %ptr__g03ed v17;\n        v19.@layout_5 = call %from_raw_parts v18 32.i256;\n        call %encode v0 v19;\n        v21.i256 = call %ptr__g03ed v17;\n        jump block15;\n\n    block7:\n        v22.@layout_6 = call %impl_MemBuffer__new 32.i256;\n        v23.i256 = call %impl_MemBuffer__ptr v22;\n        v24.@layout_5 = call %from_raw_parts v23 32.i256;\n        call %encode v0 v24;\n        jump block17;\n\n    block8:\n        call %return_bytes v1;\n        unreachable;\n\n    block9:\n        v29.i256 = extract_value v9 0.i256;\n        v31.i256 = extract_value v9 1.i256;\n        jump block11;\n\n    block10:\n        jump block8;\n\n    block11:\n        v35.@layout_5 = agg.make @layout_5 v29 v31;\n        obj.store v1 v35;\n        jump block10;\n\n    block12:\n        call %return_data v2;\n        unreachable;\n\n    block13:\n        v39.@layout_5 = agg.make @layout_5 v15 32.i256;\n        obj.store v2 v39;\n        jump block12;\n\n    block14:\n        call %return_data v3;\n        unreachable;\n\n    block15:\n        v43.@layout_5 = agg.make @layout_5 v21 32.i256;\n        obj.store v3 v43;\n        jump block14;\n\n    block16:\n        call %return_data v4;\n        unreachable;\n\n    block17:\n        v46.i256 = extract_value v22 0.i256;\n        v47.i256 = extract_value v22 1.i256;\n        jump block19;\n\n    block18:\n        jump block16;\n\n    block19:\n        v51.@layout_5 = agg.make @layout_5 v46 v47;\n        obj.store v4 v51;\n        jump block18;\n}\n\nfunc private %sign_extend(v0.i256, v1.i256, v2.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i256 = and v0 v1;\n        v7.i256 = and v5 v2;\n        v9.i1 = eq v7 0.i256;\n        v10.i1 = is_zero v9;\n        br v10 block2 block3;\n\n    block2:\n        v13.i256 = xor -1.i256 v1;\n        v15.i256 = or v5 v13;\n        jump block4;\n\n    block3:\n        jump block4;\n\n    block4:\n        v17.i256 = phi (v15 block2) (v5 block3);\n        return v17;\n}\n\nfunc inline(always) private %size(v0.@layout_1) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_calldata_size;\n        v4.i256 = extract_value v0 0.i256;\n        v5.i1 = gt v4 v1;\n        br v5 block2 block3;\n\n    block2:\n        jump block4;\n\n    block3:\n        v8.i256 = extract_value v0 0.i256;\n        (v10.i256, v11.i1) = usubo v1 v8;\n        br v11 block5 block6;\n\n    block4:\n        v15.i64 = phi (0.i64 block2) (v14 block6);\n        return v15;\n\n    block5:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block6:\n        v14.i64 = call %downcast_truncate v10;\n        jump block4;\n}\n\nfunc inline(always) private %slice(v0.@layout_5, v1.i256, v2.i256) -> @layout_5 {\n    block0:\n        jump block1;\n\n    block1:\n        v6.i256 = extract_value v0 1.i256;\n        v7.i1 = gt v1 v6;\n        br v7 block2 block5;\n\n    block2:\n        call %index_out_of_bounds;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v10.i256 = extract_value v0 0.i256;\n        v12.i256 = call %ptr_offset v10 v1;\n        v14.@layout_5 = agg.make @layout_5 v12 v2;\n        return v14;\n\n    block5:\n        v17.i256 = extract_value v0 1.i256;\n        v19.i256 = sub v17 v1;\n        v20.i1 = gt v2 v19;\n        br v20 block2 block3;\n}\n\nfunc private %lib__abi__store_word(v0.i256, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i256 = call %cast v0;\n        mstore v4 v1 i256;\n        return;\n}\n\nfunc inline(always) private %impl_AbiFrame__store_word(v0.@layout_5, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v6.@layout_5 = call %slice v0 v1 32.i256;\n        v8.i256 = extract_value v6 0.i256;\n        call %lib__abi__store_word v8 v2;\n        return;\n}\n\nfunc inline(always) private %tail(v0.@layout_5, v1.i256) -> @layout_5 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i256 = extract_value v0 1.i256;\n        v6.i1 = gt v1 v5;\n        br v6 block2 block3;\n\n    block2:\n        call %index_out_of_bounds;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v9.i256 = extract_value v0 0.i256;\n        v11.i256 = call %ptr_offset v9 v1;\n        v12.i256 = extract_value v0 1.i256;\n        v13.i256 = sub v12 v1;\n        v14.@layout_5 = agg.make @layout_5 v11 v13;\n        return v14;\n}\n\nfunc private %to_word(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc inline(always) private %validate_runtime_head(v0.i256, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i1 = eq v2 0.i256;\n        v6.i1 = is_zero v5;\n        br v6 block2 block3;\n\n    block2:\n        v9.i256 = sub v0 v1;\n        v10.i256 = call %impl_trait_i256__from_word v9;\n        v12.i256 = call %impl_trait_i256__from_word v2;\n        v13.i1 = slt v10 v12;\n        br v13 block5 block6;\n\n    block3:\n        jump block4;\n\n    block4:\n        return;\n\n    block5:\n        evm_revert 0.i256 0.i256;\n\n    block6:\n        jump block7;\n\n    block7:\n        jump block4;\n}\n\nfunc inline(always) private %word_at(v0.@layout_1, v1.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i256 = extract_value v0 0.i256;\n        v6.i256 = add v4 v1;\n        v7.i256 = evm_calldata_load v6;\n        return v7;\n}\n\nfunc inline(always) private %word_to_usize(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc private %zero_bytes(v0.i256, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        memzero v0 v1;\n        return;\n}\n\n\nobject @C {\n    section init {\n        entry %contract_init_root_C;\n        embed .runtime as &C_runtime;\n    }\n    section runtime {\n        entry %contract_runtime_root_C;\n    }\n}\n",
@@ -432,7 +432,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -461,7 +464,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     }
                   ]
@@ -8040,7 +8046,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     }
                   ]
@@ -9804,7 +9813,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -9929,7 +9941,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -9966,7 +9981,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10003,7 +10021,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10030,7 +10051,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10057,7 +10081,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10082,7 +10109,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10107,7 +10137,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10131,7 +10164,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10156,7 +10192,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10268,7 +10307,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     }
                   ]
@@ -10310,7 +10352,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10338,7 +10383,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10363,7 +10411,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10388,7 +10439,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10426,7 +10480,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10464,7 +10521,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10501,7 +10561,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10538,7 +10601,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10565,7 +10631,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10592,7 +10661,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10618,7 +10690,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10644,7 +10719,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10671,7 +10749,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10698,7 +10779,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10733,7 +10817,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10763,7 +10850,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10793,7 +10883,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10818,7 +10911,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10852,7 +10948,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10901,7 +11000,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10943,7 +11045,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -10980,7 +11085,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -11004,7 +11112,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -11030,7 +11141,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -11055,7 +11169,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -11081,7 +11198,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -11105,7 +11225,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -11135,7 +11258,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -11160,7 +11286,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -11185,7 +11314,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -11210,7 +11342,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -11235,7 +11370,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -11354,7 +11492,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -11400,7 +11541,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -11445,7 +11589,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -11473,7 +11620,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -11514,7 +11664,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -11541,7 +11694,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     }
                   ]
@@ -11605,7 +11761,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -11645,7 +11804,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -11677,7 +11839,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -11703,7 +11868,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -11750,7 +11918,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -11788,7 +11959,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -11812,7 +11986,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -11841,7 +12018,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -11869,7 +12049,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -11976,7 +12159,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -12010,7 +12196,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -12045,7 +12234,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -12068,7 +12260,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -12109,7 +12304,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -12134,7 +12332,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -12159,7 +12360,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -12199,7 +12403,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -12231,7 +12438,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -12260,7 +12470,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -12288,7 +12501,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -12421,7 +12637,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     }
                   ]
@@ -12466,7 +12685,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -12489,7 +12711,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -12514,7 +12739,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -12552,7 +12780,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -12580,7 +12811,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -12605,7 +12839,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -12636,7 +12873,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -12669,7 +12909,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -12702,7 +12945,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -12727,7 +12973,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -12764,7 +13013,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -12789,7 +13041,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -12826,7 +13081,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -12859,7 +13117,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -12967,7 +13228,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -13006,7 +13270,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -13039,7 +13306,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -13070,7 +13340,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -13094,7 +13367,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -13126,7 +13402,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -13149,7 +13428,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -13173,7 +13455,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -13200,7 +13485,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -13241,7 +13529,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -13275,7 +13566,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -13313,7 +13607,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -13350,7 +13647,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -13392,7 +13692,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -13416,7 +13719,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -13440,7 +13746,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -13471,7 +13780,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -13499,7 +13811,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -13524,7 +13839,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -13633,7 +13951,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     }
                   ]
@@ -14223,7 +14544,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -14260,7 +14584,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -14288,7 +14615,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -14311,7 +14641,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -14331,7 +14664,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -14353,7 +14689,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -14394,7 +14733,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -14429,7 +14771,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -14449,7 +14794,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -14482,7 +14830,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -14503,7 +14854,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -14538,7 +14892,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -14558,7 +14915,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -14583,7 +14943,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -14605,7 +14968,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -14633,7 +14999,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -14663,7 +15032,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -14687,7 +15059,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -14717,7 +15092,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -14737,7 +15115,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -14759,7 +15140,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -14793,7 +15177,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -14815,7 +15202,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -14849,7 +15239,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -14879,7 +15272,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -14980,7 +15376,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15055,7 +15454,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15091,7 +15493,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15121,7 +15526,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15142,7 +15550,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15162,7 +15573,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15190,7 +15604,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15210,7 +15627,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15237,7 +15657,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15258,7 +15681,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15287,7 +15713,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15308,7 +15737,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15330,7 +15762,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15350,7 +15785,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15371,7 +15809,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15395,7 +15836,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15433,7 +15877,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15453,7 +15900,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15475,7 +15925,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15497,7 +15950,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15517,7 +15973,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15548,7 +16007,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15569,7 +16031,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15604,7 +16069,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15638,7 +16106,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15677,7 +16148,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15699,7 +16173,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15724,7 +16201,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15745,7 +16225,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15767,7 +16250,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15792,7 +16278,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15813,7 +16302,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15835,7 +16327,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15856,7 +16351,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15878,7 +16376,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15900,7 +16401,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15922,7 +16426,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15959,7 +16466,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -15987,7 +16497,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -16012,7 +16525,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -16034,7 +16550,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -16134,7 +16653,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     }
                   ]
@@ -16918,7 +17440,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -16950,7 +17475,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -16977,7 +17505,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -17023,7 +17554,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -17052,7 +17586,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -17080,7 +17617,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -17205,7 +17745,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -17261,7 +17804,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -17301,7 +17847,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -17339,7 +17888,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -17369,7 +17921,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -17399,7 +17954,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -17445,7 +18003,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -17486,7 +18047,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -17528,7 +18092,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -17574,7 +18141,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -17602,7 +18172,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -17632,7 +18205,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -17658,7 +18234,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -17688,7 +18267,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -17714,7 +18296,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -17755,7 +18340,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -17787,7 +18375,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -17816,7 +18407,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     }
                   ]
@@ -18472,7 +19066,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     }
                   ]
@@ -18517,7 +19114,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -18548,7 +19148,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -18574,7 +19177,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -18619,7 +19225,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -18647,7 +19256,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -18674,7 +19286,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -18773,7 +19388,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -18827,7 +19445,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -18866,7 +19487,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -18903,7 +19527,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -18932,7 +19559,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -18961,7 +19591,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -19006,7 +19639,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -19046,7 +19682,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -19087,7 +19726,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -19132,7 +19774,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -19159,7 +19804,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -19188,7 +19836,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -19213,7 +19864,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -19242,7 +19896,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -19267,7 +19924,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -19307,7 +19967,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -19338,7 +20001,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -19366,7 +20032,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     }
                   ]
@@ -19633,7 +20302,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -19681,7 +20353,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -19717,7 +20392,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -19758,7 +20436,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -19798,7 +20479,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -19905,7 +20589,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -19956,7 +20643,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     },
                     {
@@ -20071,7 +20761,10 @@
                         "sccp": null,
                         "finite_loops": [],
                         "gvn": null,
-                        "ranges": null
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
                       }
                     }
                   ]
