@@ -1,5 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.ObjLowerRefWins
-import Fe.Sonatina.Stage3.Steps.ObjLowerSound
+import Fe.Sonatina.Stage3.Steps.ObjLowerSim
 import Fe.Sonatina.Stage3.Steps.ObjLowerMake
 import Fe.Sonatina.Stage3.Steps.ObjLowerFoldWin
 
@@ -13,6 +13,12 @@ import Fe.Sonatina.Stage3.Steps.ObjLowerFoldWin
 namespace Fe.Sonatina.Stage3.Place.ObjLower
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.DefinedH
+
+/-- The window lemmas for every function, once and for all: what `ObjLowerWins` proves from the per-window lemmas. -/
+def WinFacts : Prop :=
+  ∀ (tb : Tab) (S : HSection) (c' c : H.Ctx) (I : ExecutionEnv) (f f' : HFunc)
+    (C' : CallRel (HLang c' I)) (C : CallRel (HLang c I)),
+    WinSim tb S c' c I f f' C' C ∧ FoldSim tb S c' c I f f' C' C
 
 section windows
 
