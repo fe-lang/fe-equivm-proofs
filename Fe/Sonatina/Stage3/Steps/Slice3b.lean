@@ -44,13 +44,13 @@ theorem checkMemCfgCleanup_sound {h : H.Object} {c : Pre.Changed}
 
 /-- An accepted record is a step: every run of `h₀`'s runtime and constructor, `h₀` being the object
     before `fold_fresh`, is matched by a run of the object before the memory legalization. -/
-theorem check_sound {m : Rec} {h₀ : H.Object} (hc : check m h₀ = true) :
-    ObjRefines (m.before h₀) h₀ := by
+theorem check_sound (rc ic : ByteArray) {m : Rec} {h₀ : H.Object} (hc : check m h₀ = true) :
+    ObjRefinesQ rc ic (m.before h₀) h₀ := by
   simp only [check, Bool.and_eq_true] at hc
   obtain ⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩ := hc
-  exact (checkLegalizeEdgeSplit_sound h₁).trans
-    ((checkMemLegalize_sound h₂).trans
-      ((checkMemCfgCleanup_sound h₃).trans (Group.check_sound h₄)))
+  exact (checkLegalizeEdgeSplit_sound h₁).toIf.trans
+    ((checkMemLegalize_sound h₂).toIf.trans
+      ((checkMemCfgCleanup_sound h₃).toIf.trans (Group.check_sound rc ic h₄)))
 
 /-- A record with no step leaves the object as it was: the object before the memory legalization is
     the one before `fold_fresh`. -/
@@ -81,8 +81,8 @@ theorem slice3b_sound {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec
     RefinesOnH .P1 (s.code "runtime") (m.before (r.before h)) CalldataFits ∧
       RefinesDeployH .P1 (s.code "init") (m.before (r.before h)) (fun _ => True) CalldataFits := by
   obtain ⟨hR, hD⟩ := slice3a_sound hv hc hp he hpre
-  have hm := Mem.check_sound hmem
-  exact ⟨hR.of_refines hm, hD.of_refines hm⟩
+  have hm := Mem.check_sound (s.code "runtime") (s.code "init") hmem
+  exact ⟨hR.of_frame hm, hD.of_frame hm⟩
 
 /-- `slice3a_deploy_code` for the object `m.before (r.before h)` before the memory legalization: a
     deployment by the init bytes that succeeds returns the runtime bytes as the code, unless, under
@@ -102,7 +102,7 @@ theorem slice3b_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : M
         (m.before (r.before h)).Deploy args I (World.init σ A feed) .exhausted) := by
   rcases slice3a_deploy_code hv hc hp hd he hpre hI ho hperm hcf hx with hcode | ⟨feed, hreal, hex⟩
   · exact .inl hcode
-  · exact .inr ⟨feed, hreal, (Mem.check_sound hmem).deploy_excuse hex⟩
+  · exact .inr ⟨feed, hreal, (Mem.check_sound (s.code "runtime") (s.code "init") hmem).deploy_excuse hI hcf hex⟩
 
 /-- An accepted edge split: the code reads each global of the sections of `h'` at its symbol (`placeCheck`
     has `embedsGlobals`), so it does those of `h`, of `r.before h` and of `m.before (r.before h)`.  This

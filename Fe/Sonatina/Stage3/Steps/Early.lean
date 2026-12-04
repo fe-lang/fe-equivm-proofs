@@ -144,13 +144,13 @@ theorem checkPrune_sound {h : H.Object} {d : Prune.Dropped} (hc : checkPrune h d
 
 /-- An accepted record is a step: every run of `h₀`'s runtime and constructor, `h₀` being the object before
     the memory legalization, is matched by a run of the object just after `evm_legalize`. -/
-theorem check_sound {e : Rec} {h₀ : H.Object} (hc : check e h₀ = true) :
-    ObjRefines (e.before h₀) h₀ := by
+theorem check_sound (rc ic : ByteArray) {e : Rec} {h₀ : H.Object} (hc : check e h₀ = true) :
+    ObjRefinesQ rc ic (e.before h₀) h₀ := by
   simp only [check, Bool.and_eq_true] at hc
   obtain ⟨⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩, h₅⟩ := hc
-  exact (checkRounds_sound h₁).trans ((checkCfgCleanup_sound h₂).trans
-    ((checkPostCfgCleanup_sound h₃).trans ((Group.check_sound h₄).trans
-      (checkPrune_sound h₅))))
+  exact (checkRounds_sound h₁).toIf.trans ((checkCfgCleanup_sound h₂).toIf.trans
+    ((checkPostCfgCleanup_sound h₃).toIf.trans ((Group.check_sound rc ic h₄).trans
+      (checkPrune_sound h₅).toIf)))
 
 /-- A record with no step leaves the object as it was. -/
 theorem Rec.before_of_isEmpty {e : Rec} (he : e.isEmpty = true) (h₀ : H.Object) : e.before h₀ = h₀ := by
