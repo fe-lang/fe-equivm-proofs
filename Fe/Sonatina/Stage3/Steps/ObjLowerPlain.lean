@@ -11,6 +11,7 @@ tables agree on its types (`ObjLowerCtx`).
 namespace Fe.Sonatina.Stage3.Place.ObjLower
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.DefinedH
+open Fe.Sonatina.Stage3.Place.MemLeg (ops_domAt)
 
 /-- A type of a kept statement: live, with no enum, and not changed by the lowering. -/
 structure PlainTy (c : H.Ctx) (em : EnumMap) (dead : List String) (T : Ty) : Prop where
@@ -843,5 +844,52 @@ theorem winSim_plain {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv}
     | constIndex ty o i => exact absurd rfl (hnconst3 ty o i)
     | constLoad ty o => exact absurd rfl (hnconst4 ty o)
     | _ => simp [HInst.isObj] at hno
+
+/-- A deleted `enum.assert_variant_ref`: the input's reference is the output's, or the input is `ub`. -/
+theorem win_enumAssertVariantRef {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat}
+    {blk : HBlock} {vR vO V : Nat} {E : String} {vss : List (List Ty)} {rest : List HStmt} {env' env : HEnv}
+    {st' st : H.State} {bo : (HLang c' I).BO} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true)
+    (hs : blk.body[k]? = some ⟨[(vR, .objRef (.enum E))], .enumAssertVariantRef E (.var vO) V⟩)
+    (hvs : enumVariants (mkCx tb f f').structs E = some vss)
+    (hd : (mkCx tb f f').decls.lookup vO = some (.objRef (.enum E)))
+    (hren : (mkCx tb f f').ren.lookup vR = some (S11a.renId (mkCx tb f f').ren vO))
+    (hnf : (mkCx tb f f').noFold (HInst.enumAssertVariantRef E (.var vO) V).ops = true)
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env) (hEF : EnvFit env')
+    (hpi : PointInv f c.structs b k env) (hff : st'.FragFit) (hS : StP st' st)
+    (hrun : ExecBodyO (HLang c' I) C' env' rest st' bo) :
+    WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k
+      [⟨[(vR, .objRef (.enum E))], .enumAssertVariantRef E (.var vO) V⟩] rest env st bo := by
+  have hag := mkCx_agrees T
+  have hP := T.G.hP
+  have hD : f.Decl vO (.objRef (.enum E)) := decl_of_lookup (by rw [← hag.decls]; exact hd)
+  obtain ⟨val, hval, hfit⟩ := stmt_uses hP hb hr hs hpi (.var vO)
+    (by simp [H.HInst.args, H.HInst.skel, Inst.args])
+  have hfit' := hfit vO (.objRef (.enum E)) rfl hD
+  obtain ⟨tb', vs, htb, -⟩ := enumVariants_spec (by rw [T.hc]; exact hvs : enumVariants c.structs E = some vss)
+  have hsc : val.isScalar = true := by
+    cases val <;> simp_all [H.Val.fitsIn, H.Val.isScalar, Ty.fieldTys]
+  have hx : env[vO]? = some val := hval
+  have hbind : H.bindVals c.structs env [(vR, .objRef (.enum E))] [val] = some (env.insert vR val) := by
+    refine Cfg.AdceH.bindVals_iff.mpr ⟨rfl, ?_, by simp⟩
+    intro z hz
+    simp only [List.zip_cons_cons, List.zip_nil_left, List.mem_singleton] at hz
+    subst hz
+    exact hfit'
+  cases hr' : st.enumTagAt tb' vs.length val with
+  | none =>
+    exact .inl ⟨.ub, Or.inl rfl, fun post => ExecBodyO.halt (.ub (by simp [H.stepInst, hval, hsc, htb, hr']))⟩
+  | some t =>
+    by_cases hV : t == V
+    · have hst : H.stepInst c I env st (.enumAssertVariantRef E (.var vO) V) = .ok [val] st := by
+        simp [H.stepInst, hval, hsc, htb, hr', hV]
+      have hE₁ := EnvT.alias (hPre_declUnique hP) hP T.G.renNodup hb hs (hsd := rfl) hren hD
+        (ops_domAt hP hb hr hs (.var vO) (by simp [H.HInst.args, H.HInst.skel, Inst.args]) vO rfl)
+        (not_folded_of_noFold hag (Cx.noFold_of_mem hnf (o := .var vO) (by simp [HInst.ops]))) hE hx
+        (fun v' h => h)
+      exact .inr (.inr ⟨env', env.insert vR val, st, st', fun post o' hex => ExecBodyO.step (.ok hst) hbind hex,
+        hE₁, hEF, hS, hff, hrun⟩)
+    · exact .inl ⟨.ub, Or.inl rfl, fun post => ExecBodyO.halt (.ub (by simp [H.stepInst, hval, hsc, htb, hr', hV]))⟩
 
 end Fe.Sonatina.Stage3.Place.ObjLower
