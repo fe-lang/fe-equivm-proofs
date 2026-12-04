@@ -1,6 +1,7 @@
 import Fe.Sonatina.Stage3.Steps.AdceNorm
 import Fe.Sonatina.Stage3.Steps.AggAlias
 import Fe.Sonatina.Stage3.Steps.BrCanon
+import Fe.Sonatina.Stage3.Steps.Clone
 import Fe.Sonatina.Stage3.Steps.GepFold
 import Fe.Sonatina.Stage3.Steps.KbAlias
 import Fe.Sonatina.Stage3.Steps.Merge
@@ -85,11 +86,12 @@ structure Sub where
   changed : Pre.Changed
   deriving Repr, DecidableEq
 
-/-- What one pass of a group changed in an object: its steps, first step first, and the functions it dropped
-    (`prune_funcs`), each as it stood before it. -/
+/-- What one pass of a group changed in an object: its steps, first step first, the functions it dropped
+    (`prune_funcs`), each as it stood before it, and the functions it added (`constref_specialize`: the clones). -/
 structure Changed where
   steps : List Sub
   dropped : Prune.Dropped
+  added : Clone.Added
   deriving Repr, DecidableEq
 
 /-- The object before the first of the steps, from the object `h` after the last: a function a later step lists again is
@@ -98,11 +100,12 @@ def subsBefore : List Sub → H.Object → H.Object
   | [], h => h
   | s :: ss, h => s.changed.before (subsBefore ss h)
 
-/-- No step lists a function and the pass dropped none. -/
-def Changed.isEmpty (c : Changed) : Bool := c.steps.all (·.changed.isEmpty) && c.dropped.isEmpty
+/-- No step lists a function and the pass dropped and added none. -/
+def Changed.isEmpty (c : Changed) : Bool := c.steps.all (·.changed.isEmpty) && c.dropped.isEmpty && c.added.isEmpty
 
-/-- The object before the pass, from the object `h` after it: the dropped functions added, the steps undone last first. -/
-def Changed.before (c : Changed) (h : H.Object) : H.Object := subsBefore c.steps (c.dropped.before h)
+/-- The object before the pass, from the object `h` after it: the dropped functions added, the steps undone last first,
+    the added functions removed. -/
+def Changed.before (c : Changed) (h : H.Object) : H.Object := c.added.before (subsBefore c.steps (c.dropped.before h))
 
 theorem subsBefore_of_empty : ∀ {ss : List Sub}, ss.all (·.changed.isEmpty) = true → ∀ h : H.Object, subsBefore ss h = h
   | [], _, _ => rfl
@@ -112,7 +115,8 @@ theorem subsBefore_of_empty : ∀ {ss : List Sub}, ss.all (·.changed.isEmpty) =
 
 theorem Changed.before_of_isEmpty {c : Changed} (hc : c.isEmpty = true) (h : H.Object) : c.before h = h := by
   simp only [Changed.isEmpty, Bool.and_eq_true] at hc
-  simp only [Changed.before, Prune.Dropped.before_of_isEmpty hc.2, subsBefore_of_empty hc.1]
+  simp only [Changed.before, Clone.Added.before_of_isEmpty hc.2, Prune.Dropped.before_of_isEmpty hc.1.2,
+    subsBefore_of_empty hc.1.1]
 
 /-- The code reads each global of `h`'s sections at its symbol, so it does those of `subsBefore ss h`: putting functions back
     keeps the globals, struct types and symbols. -/
@@ -238,9 +242,10 @@ theorem dropOk_sound (rc ic : ByteArray) {prune : Bool} {h : H.Object} {d : Prun
     rw [Prune.Dropped.before_of_isEmpty hd]
     exact ObjRefinesQ.refl rc ic h
 
-/-- The step of a pass is accepted: its dropped functions (`dropOk`) and each of its steps by the checker of its kind. -/
+/-- The step of a pass is accepted: it added no function (no checker of added functions here), its dropped functions
+    (`dropOk`) and each of its steps by the checker of its kind. -/
 def subsCheck (scs : List SubCheck) (prune : Bool) (h : H.Object) : Step → Bool
-  | .step c => dropOk prune h c.dropped && checkSteps scs c.steps (c.dropped.before h)
+  | .step c => c.added.isEmpty && dropOk prune h c.dropped && checkSteps scs c.steps (c.dropped.before h)
   | .unread _ => false
 
 theorem subsCheck_sound (rc ic : ByteArray) {scs : List SubCheck} {prune : Bool} {h : H.Object} {c : Step}
@@ -249,7 +254,9 @@ theorem subsCheck_sound (rc ic : ByteArray) {scs : List SubCheck} {prune : Bool}
   | unread _ => simp [subsCheck] at hc
   | step c =>
     simp only [subsCheck, Bool.and_eq_true] at hc
-    exact (checkSteps_sound rc ic scs hc.2).trans (dropOk_sound rc ic hc.1)
+    show ObjRefinesQ rc ic (c.added.before (subsBefore c.steps (c.dropped.before h))) h
+    rw [Clone.Added.before_of_isEmpty hc.1.1]
+    exact (checkSteps_sound rc ic scs hc.2).trans (dropOk_sound rc ic hc.1.2)
 
 theorem subsCheck_globalsRead {h : H.Object} {c : Step} {rc ic : ByteArray}
     (hr : GlobalsReadBoth h rc ic) : GlobalsReadBoth (c.apply Changed.before h) rc ic := by
@@ -261,7 +268,9 @@ theorem subsCheck_globalsRead {h : H.Object} {c : Step} {rc ic : ByteArray}
 def subsWhy (name : String) (scs : List SubCheck) (prune : Bool) (h : H.Object) : Step → Option (String × String × String)
   | .unread r => some (name, "", r)
   | .step c =>
-    ((if prune then (Prune.whyUpdate h c.dropped).map fun (sec, r) => (name, sec, s!"dropped: {r}")
+    ((c.added.init.head?.map fun f => (name, "init", s!"added: {f.name}: no checker for added functions yet")) <|>
+      (c.added.runtime.head?.map fun f => (name, "runtime", s!"added: {f.name}: no checker for added functions yet")) <|>
+      (if prune then (Prune.whyUpdate h c.dropped).map fun (sec, r) => (name, sec, s!"dropped: {r}")
       else (c.dropped.init.head?.map fun f => (name, "init", s!"dropped: {f.name}: the pass drops no function")) <|>
         (c.dropped.runtime.head?.map fun f => (name, "runtime", s!"dropped: {f.name}: the pass drops no function"))) <|>
       (whySteps scs c.steps (c.dropped.before h)).map fun (k, sec, r) => (name, sec, s!"{k}: {r}"))
@@ -353,7 +362,7 @@ theorem globalsRead_before (cs : List Step) {h : H.Object} {rc ic : ByteArray} (
     | unread _ => exact ih
 
 /-- A record of the group `pcs` in which no pass changed or dropped a function (a step for each pass). -/
-def empty (pcs : List PassCheck) : List Step := pcs.map fun _ => .step ⟨[], ⟨[], []⟩⟩
+def empty (pcs : List PassCheck) : List Step := pcs.map fun _ => .step ⟨[], ⟨[], []⟩, ⟨[], []⟩⟩
 
 /-! ## Why a group is refused (a diagnostic) -/
 
