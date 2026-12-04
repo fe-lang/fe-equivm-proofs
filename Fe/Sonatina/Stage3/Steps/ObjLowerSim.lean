@@ -250,7 +250,7 @@ theorem argsVTl {c' c : H.Ctx} {em : EnumMap} {les : List LoweredEnum} {cx : Cx}
 /-- What the body simulation takes of a call. -/
 def CallRes (c' c : H.Ctx) (I : ExecutionEnv) (C' : CallRel (HLang c' I)) (C : CallRel (HLang c I))
     (em : EnumMap) (les : List LoweredEnum) (f : HFunc) (ren : List (Nat × Nat)) (b k : Nat) (s : HStmt)
-    (g : String) (as : List Operand) (rest : List HStmt) (env : HEnv) (st st' : H.State)
+    (g : String) (as : List Operand) (rest : List HStmt) (env : HEnv) (st : H.State)
     (bo : (HLang c' I).BO) : Prop :=
   (∃ (vs : List H.Val) (x : Outcome), (HLang c I).Excuse x ∧ as.mapM (H.evalOp env) = some vs ∧
       C g vs st (.halt x)) ∨
@@ -271,7 +271,7 @@ theorem win_call {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {C'
     (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env) (hEF : EnvFit env')
     (hpi : PointInv f c.structs b k env) (hst : StP st' st) (hff : st'.FragFit) {bo : (HLang c' I).BO}
     (hrun : ExecBodyO (HLang c' I) C' env' (lowerStmt tb.em (mkCx tb f f').ren s :: rest) st' bo) :
-    CallRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k s g as rest env st st' bo := by
+    CallRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k s g as rest env st bo := by
   have hP := T.G.hP
   have hag := mkCx_agrees T
   have hlow : lowerStmt tb.em (mkCx tb f f').ren s =
@@ -363,3 +363,189 @@ theorem win_call {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {C'
         have h2 : x = x₂ := hpost
         subst h2
         exact .inr (.inl ⟨vs, x, rfl, hvs, hCo⟩)
+
+/-! ## The statements -/
+
+theorem refStmtOk_call {cx : Cx} {s : HStmt} {g : String} {as : List Operand} (hsd : s.inst = .base (.call g as))
+    (h : cx.refStmtOk s = .ok ()) : cx.callOk s g as = .ok () := by
+  obtain ⟨d, i⟩ := s
+  simp only at hsd
+  subst hsd
+  exact h
+
+theorem Win.of_call {cx : Cx} {fresh : Nat → Prop} {s : HStmt} {out rest : List HStmt}
+    (hw : Win cx fresh s out rest) {g : String} {as : List Operand} (hsd : s.inst = .base (.call g as)) :
+    out = lowerStmt cx.em cx.ren s :: rest ∧ (cx.needsCheck s = true → cx.refStmtOk s = .ok ()) := by
+  cases hw <;> first | exact ⟨rfl, ‹_›⟩ | (simp at hsd; done)
+
+/-- What the body simulation takes of the window of the input statements `ws`: the input halts (`ub` excuses), or
+    the output halts as it does, or both go on, the input's run of `ws` continued by anything the run from `env₁`
+    gives, the environments related, the states related. -/
+def WinRes (c' c : H.Ctx) (I : ExecutionEnv) (C' : CallRel (HLang c' I)) (C : CallRel (HLang c I))
+    (em : EnumMap) (les : List LoweredEnum) (f : HFunc) (ren : List (Nat × Nat)) (b k : Nat) (ws rest : List HStmt)
+    (env : HEnv) (st : H.State) (bo : (HLang c' I).BO) : Prop :=
+  (∃ x, (HLang c I).Excuse x ∧ ∀ post, ExecBodyO (HLang c I) C env (ws ++ post) st (.halt x)) ∨
+  (∃ x, bo = .halt x ∧ ∀ post, ExecBodyO (HLang c I) C env (ws ++ post) st (.halt x)) ∨
+  ∃ (env₁' env₁ : HEnv) (st₁ st₁' : H.State),
+    (∀ post o, ExecBodyO (HLang c I) C env₁ post st₁ o → ExecBodyO (HLang c I) C env (ws ++ post) st o) ∧
+    EnvT c' c em les f ren b (k + ws.length) env₁' env₁ ∧ EnvFit env₁' ∧ StP st₁' st₁ ∧ st₁'.FragFit ∧
+    ExecBodyO (HLang c' I) C' env₁' rest st₁' bo
+
+/-- What the simulation of the statements `ss` from the point `(b, k)` gives. -/
+def BodyRes (c' c : H.Ctx) (I : ExecutionEnv) (C : CallRel (HLang c I)) (em : EnumMap) (les : List LoweredEnum)
+    (f : HFunc) (ren : List (Nat × Nat)) (b k : Nat) (ss : List HStmt) (env : HEnv) (st : H.State)
+    (bo : (HLang c' I).BO) : Prop :=
+  (∃ x, (HLang c I).Excuse x ∧ ExecBodyO (HLang c I) C env ss st (.halt x)) ∨
+  (∃ x, bo = .halt x ∧ ExecBodyO (HLang c I) C env ss st (.halt x)) ∨
+  ∃ (env₂' env₂ : HEnv) (st₂ st₂' : H.State), bo = .cont env₂' st₂' ∧
+    ExecBodyO (HLang c I) C env ss st (.cont env₂ st₂) ∧ EnvT c' c em les f ren b (k + ss.length) env₂' env₂ ∧
+    EnvFit env₂' ∧ StP st₂' st₂ ∧ st₂'.FragFit
+
+/-- The windows of the input's statements, run on the output's: what the body simulation needs of `Win` (a window
+    that is no call).  It is the content of the per-window lemmas. -/
+def WinSim (tb : Tab) (S : HSection) (c' c : H.Ctx) (I : ExecutionEnv) (f f' : HFunc)
+    (C' : CallRel (HLang c' I)) (C : CallRel (HLang c I)) : Prop :=
+  Setup tb S c' c I f f' C' C →
+    ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {out rest : List HStmt} {env' env : HEnv} {st' st : H.State}
+      {bo : (HLang c' I).BO}, f.block? b = some blk → (f.dom.reach.find? b).isSome = true →
+      blk.body[k]? = some s → Win (mkCx tb f f') (mkCx tb f f').FreshP s out rest →
+      (∀ g as, s.inst ≠ .base (.call g as)) → (mkCx tb f f').noFold s.inst.ops = true →
+      EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env → EnvFit env' →
+      PointInv f c.structs b k env → StP st' st → st'.FragFit →
+      ExecBodyO (HLang c' I) C' env' out st' bo →
+      WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k [s] rest env st bo
+
+/-- The same for the folded `enum.make; obj.store`. -/
+def FoldSim (tb : Tab) (S : HSection) (c' c : H.Ctx) (I : ExecutionEnv) (f f' : HFunc)
+    (C' : CallRel (HLang c' I)) (C : CallRel (HLang c I)) : Prop :=
+  Setup tb S c' c I f f' C' C →
+    ∀ {b k : Nat} {blk : HBlock} {s s₂ : HStmt} {out rest : List HStmt} {env' env : HEnv} {st' st : H.State}
+      {bo : (HLang c' I).BO}, f.block? b = some blk → (f.dom.reach.find? b).isSome = true →
+      blk.body[k]? = some s → blk.body[k + 1]? = some s₂ →
+      WinFold (mkCx tb f f') (mkCx tb f f').FreshP s s₂ out rest → (mkCx tb f f').noFold s.inst.ops = true →
+      EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env → EnvFit env' →
+      PointInv f c.structs b k env → StP st' st → st'.FragFit →
+      ExecBodyO (HLang c' I) C' env' out st' bo →
+      WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k [s, s₂] rest env st bo
+
+theorem cont_winres {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)}
+    {em : EnumMap} {les : List LoweredEnum} {f : HFunc} {ren : List (Nat × Nat)} {b k : Nat} {blk : HBlock}
+    {ws ss rest : List HStmt} {env : HEnv} {st : H.State} {bo : (HLang c' I).BO} (hP : hPre f = true)
+    (hb : f.block? b = some blk) (hbody : blk.body.drop k = ws ++ ss) (hpi : PointInv f c.structs b k env)
+    (ih : ∀ {env₁' env₁ : HEnv} {st₁ st₁' : H.State} {bo : (HLang c' I).BO},
+      EnvT c' c em les f ren b (k + ws.length) env₁' env₁ → EnvFit env₁' →
+      PointInv f c.structs b (k + ws.length) env₁ → StP st₁' st₁ → st₁'.FragFit →
+      ExecBodyO (HLang c' I) C' env₁' rest st₁' bo → BodyRes c' c I C em les f ren b (k + ws.length) ss env₁ st₁ bo)
+    (hwin : WinRes c' c I C' C em les f ren b k ws rest env st bo) :
+    BodyRes c' c I C em les f ren b k (ws ++ ss) env st bo := by
+  rcases hwin with ⟨x, hx, hst⟩ | ⟨x, rfl, hst⟩ | ⟨env₁', env₁, st₁, st₁', htr, hE₁, hEF₁, hS₁, hF₁, hrest⟩
+  · exact .inl ⟨x, hx, hst ss⟩
+  · exact .inr (.inl ⟨x, rfl, hst ss⟩)
+  · have hpre : ExecBodyO (HLang c I) C env ws st (.cont env₁ st₁) := by
+      simpa using htr [] _ .nil
+    have hpi₁ := execBody_inv hP hb hpre hbody hpi
+    rcases ih hE₁ hEF₁ hpi₁ hS₁ hF₁ hrest with ⟨x, hx, hex⟩ | ⟨x, rfl, hex⟩ | ⟨e₂', e₂, st₂, st₂', rfl, hex, hE₂, hEF₂, hS₂, hF₂⟩
+    · exact .inl ⟨x, hx, htr ss _ hex⟩
+    · exact .inr (.inl ⟨x, rfl, htr ss _ hex⟩)
+    · refine .inr (.inr ⟨e₂', e₂, st₂, st₂', rfl, htr ss _ hex, ?_, hEF₂, hS₂, hF₂⟩)
+      have : k + (ws ++ ss).length = k + ws.length + ss.length := by simp; omega
+      rw [this]
+      exact hE₂
+
+theorem cont_callres {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)}
+    {em : EnumMap} {les : List LoweredEnum} {f : HFunc} {ren : List (Nat × Nat)} {b k : Nat} {blk : HBlock}
+    {s : HStmt} {g : String} {as : List Operand} {ss rest : List HStmt} {env : HEnv} {st : H.State}
+    {bo : (HLang c' I).BO} (hP : hPre f = true) (hb : f.block? b = some blk) (hs : blk.body[k]? = some s)
+    (hsd : s.inst = .base (.call g as)) (hpi : PointInv f c.structs b k env)
+    (ih : ∀ {env₁' env₁ : HEnv} {st₁ st₁' : H.State} {bo : (HLang c' I).BO},
+      EnvT c' c em les f ren b (k + 1) env₁' env₁ → EnvFit env₁' → PointInv f c.structs b (k + 1) env₁ →
+      StP st₁' st₁ → st₁'.FragFit → ExecBodyO (HLang c' I) C' env₁' rest st₁' bo →
+      BodyRes c' c I C em les f ren b (k + 1) ss env₁ st₁ bo)
+    (hres : CallRes c' c I C' C em les f ren b k s g as rest env st bo) :
+    BodyRes c' c I C em les f ren b k (s :: ss) env st bo := by
+  have hcs : hSyn.call? s = some (g, as) := hSyn_call.mpr hsd
+  rcases hres with ⟨vs, x, hx, hvs, hc⟩ | ⟨vs, x, rfl, hvs, hc⟩ |
+    ⟨vs, rs, st₁, st₁', env₁, env₁', hvs, hc, hbind, hE₁, hEF₁, hS₁, hF₁, hrest⟩
+  · exact .inl ⟨x, hx, .callHalt hcs hvs hc⟩
+  · exact .inr (.inl ⟨x, rfl, .callHalt hcs hvs hc⟩)
+  · have hpi₁ := point_succ hP hb hs hpi hbind
+    rcases ih hE₁ hEF₁ hpi₁ hS₁ hF₁ hrest with ⟨x, hx, hex⟩ | ⟨x, rfl, hex⟩ |
+      ⟨e₂', e₂, st₂, st₂', rfl, hex, hE₂, hEF₂, hS₂, hF₂⟩
+    · exact .inl ⟨x, hx, .call hcs hvs hc hbind hex⟩
+    · exact .inr (.inl ⟨x, rfl, .call hcs hvs hc hbind hex⟩)
+    · refine .inr (.inr ⟨e₂', e₂, st₂, st₂', rfl, .call hcs hvs hc hbind hex, ?_, hEF₂, hS₂, hF₂⟩)
+      have : k + (s :: ss).length = k + 1 + ss.length := by simp; omega
+      rw [this]
+      exact hE₂
+
+theorem body_sim {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C)
+    (hW : WinSim tb S c' c I f f' C' C) (hF : FoldSim tb S c' c I f f' C' C) {b : Nat} {blk : HBlock}
+    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) :
+    ∀ {ss out : List HStmt}, BodyOk (mkCx tb f f') (mkCx tb f f').FreshP ss out →
+      ∀ {k : Nat}, blk.body.drop k = ss → ∀ {env' env : HEnv} {st' st : H.State} {bo : (HLang c' I).BO},
+        EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env → EnvFit env' →
+        PointInv f c.structs b k env → StP st' st → st'.FragFit →
+        ExecBodyO (HLang c' I) C' env' out st' bo →
+        BodyRes c' c I C tb.em tb.les f (mkCx tb f f').ren b k ss env st bo := by
+  intro ss out hbo
+  induction hbo with
+  | nil =>
+    intro k hss env' env st' st bo hE hEF hpi hst hff hrun
+    have h := ConvTests.execBodyO_nil.mp hrun
+    subst h
+    exact .inr (.inr ⟨env', env, st, st', rfl, .nil, by simpa using hE, hEF, hst, hff⟩)
+  | @cons s ss out rest hw hnf hrest ih =>
+    intro k hss env' env st' st bo hE hEF hpi hst hff hrun
+    have hP := T.G.hP
+    have hmem : blk ∈ f.blocks := List.mem_of_find?_eq_some hb
+    have hs : blk.body[k]? = some s := by
+      have := congrArg List.head? hss
+      simpa [List.head?_drop] using this
+    have hss' : blk.body.drop (k + 1) = ss := by
+      have h : (blk.body.drop k).drop 1 = blk.body.drop (k + 1) := by
+        first | simp [List.drop_drop] | (rw [List.drop_drop]; congr 1; omega) | simp [List.drop_add]
+      rw [hss] at h
+      simpa using h.symm
+    have htier : ∀ d ∈ s.dsts, tierTy c.structs tb.em tb.dead d.2 = true := by
+      intro d hd
+      have hD := decl_dst hmem (List.mem_of_getElem? hs) hd
+      rw [T.hc]
+      exact T.G.tier d.2 (by
+        simp only [List.mem_append, List.mem_map]
+        exact Or.inr ⟨(d.1, d.2), hD, rfl⟩)
+    by_cases hcl : ∃ g as, s.inst = .base (.call g as)
+    · obtain ⟨g, as, hsd⟩ := hcl
+      obtain ⟨hout, hinv⟩ := hw.of_call hsd
+      subst hout
+      have hcl' : Cx.isCall s = true := by
+        obtain ⟨d, i⟩ := s
+        simp only at hsd
+        subst hsd
+        rfl
+      have hfacts : CallFacts (mkCx tb f f') s g as :=
+        callOk_spec (refStmtOk_call hsd (hinv (by simp [Cx.needsCheck, hcl'])))
+      exact cont_callres hP hb hs hsd hpi
+        (fun hE₁ hEF₁ hpi₁ hst₁ hff₁ hrun₁ => ih hss' hE₁ hEF₁ hpi₁ hst₁ hff₁ hrun₁)
+        (win_call T hb hr hs hsd hnf hfacts htier hE hEF hpi hst hff hrun)
+    · have hnc : ∀ g as, s.inst ≠ .base (.call g as) := fun g as h => hcl ⟨g, as, h⟩
+      exact cont_winres (ws := [s]) hP hb (by simpa using hss) hpi
+        (fun hE₁ hEF₁ hpi₁ hst₁ hff₁ hrun₁ => ih (by simpa using hss') hE₁ hEF₁ hpi₁ hst₁ hff₁ hrun₁)
+        (hW T hb hr hs hw hnc hnf hE hEF hpi hst hff hrun)
+  | @fold s s₂ ss out rest hw hnf hrest ih =>
+    intro k hss env' env st' st bo hE hEF hpi hst hff hrun
+    have hP := T.G.hP
+    have hs : blk.body[k]? = some s := by
+      have := congrArg List.head? hss
+      simpa [List.head?_drop] using this
+    have hs₂ : blk.body[k + 1]? = some s₂ := by
+      have := congrArg (fun l => l[1]?) hss
+      simpa [List.getElem?_drop, Nat.add_comm] using this
+    have hss' : blk.body.drop (k + 2) = ss := by
+      have h : (blk.body.drop k).drop 2 = blk.body.drop (k + 2) := by
+        first | simp [List.drop_drop] | (rw [List.drop_drop]; congr 1; omega) | simp [List.drop_add]
+      rw [hss] at h
+      simpa using h.symm
+    exact cont_winres (ws := [s, s₂]) hP hb (by simpa using hss) hpi
+      (fun hE₁ hEF₁ hpi₁ hst₁ hff₁ hrun₁ => ih (by simpa using hss') hE₁ hEF₁ hpi₁ hst₁ hff₁ hrun₁)
+      (hF T hb hr hs hs₂ hw hnf hE hEF hpi hst hff hrun)
