@@ -2010,4 +2010,30 @@ block0:
     return;
 }"#)]) == some true
 
+/-! ### X5: an `obj.alloc` of a type with no size is refused
+
+At the fuel boundary the lowered type can have a size the input's has not (an input enum costs more fuel than its
+lowered struct); the `obj.alloc` of the input has no step then.  A struct that holds itself has no size at any fuel. -/
+
+#guard
+  let cx : Cx := ⟨[("R", [.struct "R"])], [("R", [.struct "R"])], [], [], [], [], [], [], [], [], []⟩
+  match cx.win ⟨[(0, .objRef (.struct "R"))], .objAlloc (.struct "R")⟩
+      [⟨[(0, .ptr (.struct "R"))], .base (.alloca (.struct "R"))⟩] with
+  | .error e => e == "an object allocated at a type with no size, or one the pass leaves unlowered"
+  | .ok _ => false
+
+#guard
+  let cx : Cx := ⟨[("S", [.int 256])], [("S", [.int 256])], [], [], [], [], [], [], [], [], []⟩
+  match cx.win ⟨[(0, .objRef (.struct "S"))], .objAlloc (.struct "S")⟩
+      [⟨[(0, .ptr (.struct "S"))], .base (.alloca (.struct "S"))⟩] with
+  | .ok (rest, ks) => rest.isEmpty && ks.isEmpty
+  | .error _ => false
+
+#guard
+  let cx : Cx := ⟨[("S", [.int 256])], [("S", [.int 256])], [], [], ["S"], [], [], [], [], [], []⟩
+  match cx.win ⟨[(0, .objRef (.struct "S"))], .objAlloc (.struct "S")⟩
+      [⟨[(0, .ptr (.struct "S"))], .base (.alloca (.struct "S"))⟩] with
+  | .error e => e == "an object allocated at a type with no size, or one the pass leaves unlowered"
+  | .ok _ => false
+
 end Fe.Sonatina.Stage3.Place.ObjLower.Tests
