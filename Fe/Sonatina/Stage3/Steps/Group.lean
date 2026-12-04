@@ -1,6 +1,7 @@
 import Fe.Sonatina.Stage3.Steps.AdceNorm
 import Fe.Sonatina.Stage3.Steps.AggAlias
 import Fe.Sonatina.Stage3.Steps.BranchPrune
+import Fe.Sonatina.Stage3.Steps.BranchPruneRange
 import Fe.Sonatina.Stage3.Steps.BrCanon
 import Fe.Sonatina.Stage3.Steps.Clone
 import Fe.Sonatina.Stage3.Steps.ConstRef
@@ -461,6 +462,14 @@ def aggAliasAs (kind : String) : SubCheck :=
 def branchPruneAs (kind : String) : SubCheck :=
   .ofUpdate kind BranchPrune.checkUpdate BranchPrune.checkUpdate_sound (whyBoth BranchPrune.whyFunc)
 
+/-- A step kind checked by `BranchPrune.checkUpdateR` (`range_branch_simplify`: the branches the range claims decide), which uses the
+    bound on the calldata, so its soundness is under the conditions of the frame.  The compiler's claims are not read yet: they are
+    `[]`. -/
+def rangePruneAs (kind : String) : SubCheck :=
+  .ofUpdateIf kind (fun h i r => BranchPrune.checkUpdateR h [] i r)
+    (fun rc ic {_ _ _} hc => BranchPrune.checkUpdateR_soundIf rc ic hc)
+    (whyBoth fun structs globals => BranchPrune.whyFuncR structs globals [])
+
 /-- A step kind checked by `BrCanon.checkUpdate`. -/
 def brCanonAs (kind : String) : SubCheck :=
   .ofUpdate kind BrCanon.checkUpdate BrCanon.checkUpdate_sound BrCanon.whyUpdate
@@ -644,7 +653,7 @@ def rawPasses : List PassCheck :=
     .empty "load_store",
     .empty "checked_arith_elim",
     .empty "merge_index_checks",
-    .empty "range_branch_simplify",
+    .ofSubs "range_branch_simplify" [rangePruneAs "range_branch_simplify"],
     sccpPass,
     .empty "loop_strength_reduce",
     .ofSubs "scalar_canonicalize" [scalarAs "scalar_canonicalize"],

@@ -378,9 +378,22 @@ section sim
 
 variable {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {R : Hint} {L : List (Nat × Operand)}
 
+/-- What a checker proves of its entries from the claims `R`: a statement that gives values (or a call that returns) completes the
+    entries it is the location of, at a point where the aliases, the claims and the fit of the environment hold. -/
+structure ClaimsHid (f : HFunc) (R : Hint) (L : List (Nat × Operand)) (c : H.Ctx) (I : ExecutionEnv) where
+  /-- A statement that gives values. -/
+  step : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {st st' : H.State} {vals : List H.Val},
+    f.block? b = some blk → (f.dom.reach.find? b).isSome = true → blk.body[k]? = some s → AliasPoint f L b k e →
+    (factsTake R blk k).Holds e → BoundFit e → HStep c I e st s (.ok vals st') →
+    H.bindVals c.structs e s.dsts vals = some e₁ → AliasGen.Completes f L b k s e₁
+  /-- A call that returns, whatever it returns. -/
+  call : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {g : String} {as : List Operand} {vals : List H.Val},
+    f.block? b = some blk → (f.dom.reach.find? b).isSome = true → blk.body[k]? = some s → AliasPoint f L b k e →
+    s.inst = .base (.call g as) → H.bindVals c.structs e s.dsts vals = some e₁ → AliasGen.Completes f L b k s e₁
+
 /-- The claims `R` along the statements of a block, and the environment fits: the client of the aliases, where the calldata
-    fits. -/
-def bodyClient (hP : hPre f = true) (hW : Wf f R L) (hcf : CalldataFits I) : AliasGen.BodyClient f L c I where
+    fits.  The entries are completed by `hid`. -/
+def claimsBody (hid : ClaimsHid f R L c I) (hcf : CalldataFits I) : AliasGen.BodyClient f L c I where
   P b k e := (∀ blk, f.block? b = some blk → (factsTake R blk k).Holds e) ∧ BoundFit e
   stepOk hb _ hs _ hF hst hbv := ⟨fun _ hb' => by
     obtain rfl := Option.some.inj (hb.symm.trans hb')
@@ -391,10 +404,19 @@ def bodyClient (hP : hPre f = true) (hW : Wf f R L) (hcf : CalldataFits I) : Ali
     rw [factsTake_succ hs]
     refine stepFacts_erase (hF.1 _ hb) hbv (resultIv_none (fun _ _ _ h => ?_) fun h => ?_)
       (resultCond_none (fun _ _ _ h => ?_) fun _ h => ?_) <;> rw [hsi] at h <;> cases h), hF.2.bindVals hbv⟩
-  hidStep hb hr hs hα hF hst hbv :=
-    completes_of_idx hP hW.locatedDef.mix hb hr hs hbv (hid_alias hP hW hb hr hs hα (hF.1 _ hb) hF.2 hst)
-  hidCall hb hr hs _ _ hsi hbv := completes_of_idx hP hW.locatedDef.mix hb hr hs hbv
+  hidStep hb hr hs hα hF hst hbv := hid.step hb hr hs hα (hF.1 _ hb) hF.2 hst hbv
+  hidCall hb hr hs hα _ hsi hbv := hid.call hb hr hs hα hsi hbv
+
+/-- What this checker's entries are completed by: the identity, mask and fold statements they are the aliases of. -/
+def kbHid (hP : hPre f = true) (hW : Wf f R L) : ClaimsHid f R L c I where
+  step hb hr hs hα hF hE hst hbv :=
+    completes_of_idx hP hW.locatedDef.mix hb hr hs hbv (hid_alias hP hW hb hr hs hα hF hE hst)
+  call hb hr hs _ hsi hbv := completes_of_idx hP hW.locatedDef.mix hb hr hs hbv
     fun _ _ hl _ hj => (hid_call hP hW hb hs hsi hl (mem_of_idx hj)).elim
+
+/-- The claims `R` along the statements of a block, and the environment fits: the client of this checker's aliases. -/
+def bodyClient (hP : hPre f = true) (hW : Wf f R L) (hcf : CalldataFits I) : AliasGen.BodyClient f L c I :=
+  claimsBody (kbHid hP hW) hcf
 
 /-- The statements of a block with the aliases substituted run as the original, from a point where the aliases and the claims
     hold and the environment fits, and they hold at the end. -/
@@ -448,10 +470,9 @@ theorem holds_enter (hP : hPre f = true) (hok : hintOk f R = true) {structs : Li
     exact Facts.holds_mono hEF himp
 
 /-- The claims `R` along a run, and the environment fits: the client of the aliases, where the claims are inductive and the
-    calldata fits. -/
-def client (hP : hPre f = true) (hW : Wf f R L) (hok : hintOk f R = true) (hcf : CalldataFits I) :
-    AliasGen.Client f L c I where
-  toBodyClient := bodyClient hP hW hcf
+    calldata fits.  The entries are completed by `hid`. -/
+def claimsClient (hP : hPre f = true) (hid : ClaimsHid f R L c I) (hok : hintOk f R = true) (hcf : CalldataFits I) : AliasGen.Client f L c I where
+  toBodyClient := claimsBody hid hcf
   Pb env prev b := RBlk f R env prev b ∧ BoundFit env
   zero hb hi _ hR he := ⟨fun _ hb' => by
     obtain rfl := Option.some.inj (hb.symm.trans hb')
@@ -461,6 +482,11 @@ def client (hP : hPre f = true) (hW : Wf f R L) (hok : hintOk f R = true) (hcf :
     obtain rfl := Option.some.inj (hb.symm.trans hpb)
     exact edgeFacts_holds (hF.1 _ hb) ht⟩, hF.2⟩
   init hb hp := ⟨⟨fun _ => hintOk_entry hok hb, fun _ _ hp => by cases hp⟩, BoundFit.empty.bindVals hp⟩
+
+/-- The claims `R` along a run, and the environment fits: the client of this checker's aliases. -/
+def client (hP : hPre f = true) (hW : Wf f R L) (hok : hintOk f R = true) (hcf : CalldataFits I) :
+    AliasGen.Client f L c I :=
+  claimsClient hP (kbHid hP hW) hok hcf
 
 /-- The aliases substituted: the same behaviour, for any calls, where the calldata fits. -/
 theorem aliasSim (hP : hPre f = true) (hW : Wf f R L) (hok : hintOk f R = true) (c : H.Ctx) (I : ExecutionEnv)
