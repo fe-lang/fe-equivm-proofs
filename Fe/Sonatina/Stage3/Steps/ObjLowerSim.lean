@@ -148,6 +148,10 @@ structure Setup (tb : Tab) (S : HSection) (c' c : H.Ctx) (I : ExecutionEnv) (f f
   hc : c.structs = tb.structs
   hc' : c'.structs = tb.structs'
   hsigs : tb.sigs = sigsOf S
+  /-- The symbols and the globals of the two contexts are the same (`whyHead`): what `sym_addr`, `sym_size` and the
+      `const.*` instructions read. -/
+  hsym : c'.symbol = c.symbol
+  hglob : c'.globals = c.globals
   hC : CallLeConv (objK S c' c tb.em tb.les I) C' C
 
 /-! ## Calls -/
@@ -1064,10 +1068,11 @@ theorem func_sim {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f 
     (hW : ∀ (C' : CallRel (HLang c' I)), WinSim tb S c' c I f f' C' (ExecFunc (HLang c I) S.module.func?))
     (hF : ∀ (C' : CallRel (HLang c' I)), FoldSim tb S c' c I f f' C' (ExecFunc (HLang c I) S.module.func?))
     (hG : Good tb f f') (hT : TableOk c.structs c'.structs tb.em tb.dead tb.les) (hc : c.structs = tb.structs)
-    (hc' : c'.structs = tb.structs') (hsigs : tb.sigs = sigsOf S) (hf : S.module.func? g = some f) :
+    (hc' : c'.structs = tb.structs') (hsigs : tb.sigs = sigsOf S) (hsym : c'.symbol = c.symbol)
+    (hglob : c'.globals = c.globals) (hf : S.module.func? g = some f) :
     FuncSimConv (objK S c' c tb.em tb.les I) g (ExecFunc (HLang c I) S.module.func?) f' f := by
   intro C' hC ρ cl o' hpre ⟨e', env₀', he', hp', hr'⟩
-  have T : Setup tb S c' c I f f' C' (ExecFunc (HLang c I) S.module.func?) := ⟨hG, hT, hc, hc', hsigs, hC⟩
+  have T : Setup tb S c' c I f f' C' (ExecFunc (HLang c I) S.module.func?) := ⟨hG, hT, hc, hc', hsigs, hsym, hglob, hC⟩
   have hP := hG.hP
   simp only [objK, hf] at hpre
   obtain ⟨hargs, hst, hff⟩ := hpre

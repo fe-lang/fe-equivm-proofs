@@ -51,7 +51,8 @@ theorem secRefines_of_whySec (hW : WinFacts) {S S' : HSection} (h : whySec S S' 
     obtain ⟨f, hf, hwf⟩ := S11a.func?_aligned (P := fun f f' => whyFn (Tab.ofHead S S' r) f f' = .ok ())
       hnames (fun p hp => hpairs p hp) hg
     exact ⟨f, hf, fun I => func_sim (fun C' => (hW _ S S'.ctx S.ctx I f f' C' _).1)
-      (fun C' => (hW _ S S'.ctx S.ctx I f f' C' _).2) (whyFn_good hwf) hT rfl rfl rfl hf⟩
+      (fun C' => (hW _ S S'.ctx S.ctx I f f' C' _).2) (whyFn_good hwf) hT rfl rfl rfl
+      (by simp only [HSection.ctx, hsym]) hglob hf⟩
 
 
 /-- An accepted pair of objects is a refinement. -/
