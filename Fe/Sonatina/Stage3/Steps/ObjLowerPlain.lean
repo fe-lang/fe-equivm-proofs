@@ -767,8 +767,6 @@ theorem winSim_plain {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv}
     (hgep : ∀ P base i rest', s.inst = .gep (.ptr P) base (i :: rest') →
       liveTy (mkCx tb f f').structs (mkCx tb f f').em (mkCx tb f f').dead sizeFuel P = true ∧
         (mkCx tb f f').pathOk sizeFuel P rest' = true)
-    (hnconst : ∀ ty g, s.inst ≠ .constRef ty g) (hnconst2 : ∀ ty o i, s.inst ≠ .constProj ty o i)
-    (hnconst3 : ∀ ty o i, s.inst ≠ .constIndex ty o i) (hnconst4 : ∀ ty o, s.inst ≠ .constLoad ty o)
     (hnf : (mkCx tb f f').noFold s.inst.ops = true)
     (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env) (hEF : EnvFit env')
     (hpi : PointInv f c.structs b k env) (hff : st'.FragFit) (hS : StP st' st)
@@ -794,6 +792,7 @@ theorem winSim_plain {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv}
     have hinv0 : (mkCx tb f f').involved s = false := by
       simp only [Cx.needsCheck, Bool.or_eq_false_iff] at hnc0; exact hnc0.1
     obtain ⟨hdr, hopr, htyr⟩ := involved_false hinv0
+    have hconst := involved_isConst hinv0
     have hlv := hlive hnc0
     have hty : ∀ T0 ∈ s.inst.tys, PlainTy c tb.em tb.dead T0 := fun T0 hT0 =>
       plainTy_of_refTy T (live_of_liveTy T (hlv T0 hT0)) (htyr T0 hT0)
@@ -839,10 +838,10 @@ theorem winSim_plain {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv}
       subst hP; subst hj
       obtain ⟨hl1, hl2⟩ := hgep P base j rest' rfl
       exact ⟨plainTy_of_ptr T (live_of_liveTy T hl1) (htyr _ (by simp [HInst.tys])), hl2⟩
-    | constRef ty g => exact absurd rfl (hnconst ty g)
-    | constProj ty o i => exact absurd rfl (hnconst2 ty o i)
-    | constIndex ty o i => exact absurd rfl (hnconst3 ty o i)
-    | constLoad ty o => exact absurd rfl (hnconst4 ty o)
+    | constRef ty g => simp [HInst.isConst] at hconst
+    | constProj ty o i => simp [HInst.isConst] at hconst
+    | constIndex ty o i => simp [HInst.isConst] at hconst
+    | constLoad ty o => simp [HInst.isConst] at hconst
     | _ => simp [HInst.isObj] at hno
 
 /-- A deleted `enum.assert_variant_ref`: the input's reference is the output's, or the input is `ub`. -/
