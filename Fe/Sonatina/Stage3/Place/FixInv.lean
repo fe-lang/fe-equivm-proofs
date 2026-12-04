@@ -30,7 +30,7 @@ def IntEnv (f : HFunc) (envH : HEnv) : Prop :=
 /-- Statement `it` of block `bt` of `fn` is a terminal fixed buffer with result `t`. -/
 def FixSite (fn : Fn) (bt : HBlock) (it t : Nat) : Prop :=
   bt ∈ fn.f.blocks ∧ ∃ st a tx, bt.body[it]? = some st ∧ st.inst = .base (.malloc a) ∧
-    st.dsts = [(t, tx)] ∧ fn.c.frec.isFixed t = true
+    st.dsts = [(t, tx)] ∧ fn.c.frec.isTerminalBuf t = true
 
 /-- The blocks after the site in block `bt`, as `s6Site` computes them. -/
 def fixR (f : HFunc) (bt : HBlock) : List Nat :=

@@ -191,6 +191,7 @@ theorem Inv.mem_congr {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI
     rw [show fpWord m' = fpWord w.memory from fpWord_congr fun k _ => hm (64 + k)]
     exact hI.fp hh
   frame := hI.frame
+  noheap := hI.noheap
 
 theorem tyOf_any {c : FCtx} {a : Operand} (h : (c.tyOf a).any Ty.value = true) :
     ∃ t, c.tyOf a = some t ∧ Ty.value t = true := by

@@ -29,21 +29,24 @@ theorem stmt_fixed {c : FCtx} {vm vm' : VM} {s : HStmt} {mb mb' : Nat} {ms ms' :
   simp only [Bool.and_eq_true] at hc
   exact ⟨hc.1, hc.2, he, rfl, rfl, rfl⟩
 
-theorem s45_bases {P : List (Nat × HFunc × FuncRec)} {rs : List Range} {efp : Option Nat}
-    (h : ruleS45 P rs efp = none) {q : Nat × HFunc × FuncRec} (hq : q ∈ P) {xm : Nat × Malloc}
+theorem s45_bases {P : List (Nat × HFunc × FuncRec)} {rs fx : List Range} {efp : Option Nat}
+    (h : ruleS45 P rs fx efp = none) {q : Nat × HFunc × FuncRec} (hq : q ∈ P) {xm : Nat × Malloc}
     (hxm : xm ∈ q.2.2.mallocs) {base : Nat} {rule : FixedRule} (hf : xm.2 = .fixed base rule) :
     base < 2 ^ 32 := by
   unfold ruleS45 at h
   simp only at h
   split at h
   · cases h
-  · split at h
-    · cases h
-    · next h2 =>
-      simp only [Bool.not_eq_true', Bool.and_eq_false_iff, Bool.not_eq_false, List.all_eq_true,
-        decide_eq_true_eq, not_or, Bool.and_eq_true] at h2
-      have := h2.1.2 base (List.mem_flatMap.mpr ⟨q, hq, List.mem_map.mpr ⟨xm, hxm, by rw [hf]⟩⟩)
-      exact this
+  next hc1 =>
+  split at h
+  · cases h
+  next hc1x =>
+  split at h
+  · cases h
+  next hc2 =>
+  simp only [Bool.and_eq_true, Bool.not_eq_true', not_and, Bool.not_eq_false, List.all_eq_true,
+    decide_eq_true_eq, Bool.or_eq_true, beq_iff_eq] at hc2
+  exact hc2.1.1.2 base (List.mem_flatMap.mpr ⟨q, hq, List.mem_map.mpr ⟨xm, hxm, by rw [hf]⟩⟩)
 
 section unp
 
@@ -60,8 +63,8 @@ theorem FnUnp.fixSiteStep {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
     (hS : SecChecked src low efp r) (I : Fe.EVM.Env) {b : HBlock} (hb : b ∈ fn.f.blocks) {i : Nat}
     {s : HStmt} (hs : b.body[i]? = some s) {mb : Nat} {ms : List Stmt} {cs : List Nat}
     (hp : fn.pos b i = some (mb, ms, cs)) {a : Operand} {x : Nat} {tx : Ty}
-    (hi : s.inst = .base (.malloc a)) (hd : s.dsts = [(x, tx)]) {base : Nat} {rule : FixedRule}
-    (hl : fr.mallocs.lookup x = some (.fixed base rule)) {vm' : VM} {mb' : Nat} {ms' : List Stmt}
+    (hi : s.inst = .base (.malloc a)) (hd : s.dsts = [(x, tx)]) {base : Nat}
+    (hl : fr.mallocs.lookup x = some (.fixed base .terminal)) {vm' : VM} {mb' : Nat} {ms' : List Stmt}
     {ds : List Nat} (hstm : stmt fn.c true fn.F.vm s mb ms (calleeOf s cs).1 = some (vm', mb', ms', ds))
     {g : Ghost} {hst : H.State} {w : World} {envH : HEnv} {envM : Env}
     (hI : Inv (secS src r efp) hst w g)
@@ -74,11 +77,11 @@ theorem FnUnp.fixSiteStep {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
   have hnd := U.defsNodup
   have hsm : s ∈ b.body := List.mem_of_getElem? hs
   have hA := U.at hS hb hs hp hstm
-  have hl' : fn.c.frec.mallocs.lookup x = some (.fixed base rule) := by rw [U.frec]; exact hl
+  have hl' : fn.c.frec.mallocs.lookup x = some (.fixed base .terminal) := by rw [U.frec]; exact hl
   obtain ⟨hwx, hta, hvx, rfl, rfl, rfl⟩ := stmt_fixed hi hd hl' hstm
-  have hmem : (x, Malloc.fixed base rule) ∈ fr.mallocs := lookup_mem hl
+  have hmem : (x, Malloc.fixed base .terminal) ∈ fr.mallocs := lookup_mem hl
   have hF : FixSite fn b i x :=
-    ⟨hb, s, a, tx, hs, hi, hd, by rw [U.frec]; simp [FuncRec.isFixed]; exact ⟨_, hmem, rfl⟩⟩
+    ⟨hb, s, a, tx, hs, hi, hd, by rw [U.frec]; simp [FuncRec.isTerminalBuf, hl]⟩
   refine ⟨hF, rfl, rfl, ?_⟩
   have hbase : base < 2 ^ 32 := s45_bases hS.s45 U.mplaced hmem rfl
   -- The size operand.

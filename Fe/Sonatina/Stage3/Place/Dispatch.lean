@@ -1,5 +1,6 @@
 import Fe.Sonatina.Stage3.Place.Facts
 import Fe.Sonatina.Stage3.Place.FixInv
+import Fe.Sonatina.Stage3.Place.FixSite
 import Fe.Sonatina.Stage3.Place.InstEvmCalls
 import Fe.Sonatina.Stage3.Place.Bytes
 import Fe.Sonatina.Stage3.Place.Clamp
@@ -45,8 +46,8 @@ def FixSiteOk (src : HSection) (low : Module) (r : Record) (efp : Option Nat) (I
     (cM : Ctx) (CP : Oracle → Prop) (fn : Fn) : Prop :=
   ∀ b ∈ fn.f.blocks, ∀ i s, b.body[i]? = some s → ∀ mb ms cs, fn.pos b i = some (mb, ms, cs) →
     ∀ vm' mb' ms' ds, stmt fn.c true fn.F.vm s mb ms (calleeOf s cs).1 = some (vm', mb', ms', ds) →
-    ∀ a x tx base rule, s.inst = .base (.malloc a) → s.dsts = [(x, tx)] →
-      fn.c.frec.mallocs.lookup x = some (.fixed base rule) →
+    ∀ a x tx base, s.inst = .base (.malloc a) → s.dsts = [(x, tx)] →
+      fn.c.frec.mallocs.lookup x = some (.fixed base .terminal) →
       FixK src I cM (secS src r efp) (secX src r).derived CP FixInv fn b i mb ms
 
 section disp
@@ -142,12 +143,12 @@ theorem FnUnp.stmtObl {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be r
       obtain ⟨hwx, hta, -, b0, rest1, base, mb1, ms1, dc, szo, ms2, dsz, nf, ms3, hms, hcl, hsz,
         hms2, hms3, hx, hmb, hds⟩ := stmt_heap hi hd hl hst
       rcases hcl with hcl | ⟨rfl, rfl, rfl, rfl⟩
-      · have hbump : fn.F.bumps x = true := by
-          rw [U.bumpsEq]; simp [FuncRec.bumps, hl]
+      · have hbump : fn.F.bumps x = true ∧ (secS src r efp).nobump = false :=
+          ⟨by rw [U.bumpsEq]; simp [FuncRec.bumps, hl], U.nobump_false hl⟩
         exact Or.inr (Or.inl (DiaOk.diaK (inst_clamp hheap hF0 hmin hfpH hA1 hA hmd hnd hi hd hwx
           hta hbump hms hcl hsz hms2 hms3 hx hmb hds)))
-      · have hbump : fn.F.bumps x = true := by
-          rw [U.bumpsEq]; simp [FuncRec.bumps, hl]
+      · have hbump : fn.F.bumps x = true ∧ (secS src r efp).nobump = false :=
+          ⟨by rw [U.bumpsEq]; simp [FuncRec.bumps, hl], U.nobump_false hl⟩
         have hds' : ds.Nodup := by
           obtain ⟨pre2, hpre2, hdsz⟩ := mallocSize_defs hsz
           have : defsOf ms = ds ++ defsOf ms' := by
@@ -179,14 +180,32 @@ theorem FnUnp.stmtObl {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be r
         stmt_exactB hi hd hl hst
       obtain ⟨hfp, hbase⟩ := U.exactSite hS hb hs hi hd hl
       rw [hbase] at hx hms2
-      have hbump : fn.F.bumps x = true := by
-        rw [U.bumpsEq]; simp [FuncRec.bumps, hl]
+      have hbump : fn.F.bumps x = true ∧ (secS src r efp).nobump = false :=
+        ⟨by rw [U.bumpsEq]; simp [FuncRec.bumps, hl], U.nobump_false hl⟩
       have heF0 : (secS src r efp).e ≤ (secS src r efp).F0 := foldl_max_ge_init _ _
       exact Or.inl (stdK_of_fresh fun _ _ _ _ _ hI hE hfr => by
         obtain ⟨pre, h1, h2⟩ := inst_exactB hheap hF0 heF0 hfpH hA1 hI hE hA hi hd hwx hta hbump
           (hfr hfp) hsz hms2 hms3 hx hds
         exact ⟨pre, h1, hmb, h2⟩)
-    · exact Or.inr (Or.inr (hFix b hb i s hs mb ms cs hp vm' mb' ms' ds hst a x tx base rule hi hd hl))
+    · by_cases hterm : rule = .terminal
+      · subst hterm
+        exact Or.inr (Or.inr (hFix b hb i s hs mb ms cs hp vm' mb' ms' ds hst a x tx base hi hd hl))
+      · obtain ⟨rg, hR, hrg1, himm, hvar, hb32, -, hz, hh, hfp, hA1⟩ :=
+          U.fixedFacts hS hb hs hp hi hd hl hterm
+        obtain ⟨hwx, hta, hx, hmb, hms', hds⟩ := stmt_fixed hi hd hl hst
+        have hFx : fn.c.frec.isFixed x = true := by
+          unfold FuncRec.isFixed
+          exact List.any_eq_true.mpr ⟨(x, .fixed base rule), lookup_mem hl, by simp⟩
+        have he32 : (secS src r efp).hasHeap = true → (secS src r efp).e < 2 ^ 32 := by
+          intro hhp
+          obtain ⟨e0, he0, -⟩ := hS.s1' hhp
+          have := hS.s45'.2.1 e0 he0
+          show efp.getD 0 < 2 ^ 32
+          rw [he0]; exact this
+        exact Or.inl (stdK_of fun _ _ _ _ _ hI hE => by
+          obtain ⟨pre, h1, h2⟩ := inst_fixed hI hE hA hi hd hwx hta hFx hR hrg1 himm hvar hb32 he32
+            hz hh hfp hA1 hms'.symm hx hds
+          exact ⟨pre, h1, hmb, h2⟩)
   next gn args dsts hi =>
     exact Or.inl fun O hO g hst' w envH envM hI hE _ =>
       inst_call hO hI hE hA hnd hi hst (U.callFacts hc hb hs hp hi)

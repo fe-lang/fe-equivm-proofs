@@ -122,6 +122,37 @@ example : check identityO1Rt.src identityO1Rt.low identityO1Rt.efp identityO1Rt.
 example : check holderO1Rt.src holderO1Rt.low holderO1Rt.efp holderO1Rt.rec = true := by
   decide +kernel
 
+-- Fixed blocks (rule F), in real `-O1` sections: `PayableReturnBox`'s runtime has a `program` block
+-- of 64 bytes at address 0 (address-0 mode); `Runner`'s a size-0 `exact_entry` block next to an
+-- exact bump; `Texts`' `private_static` block of 128 bytes in its frame; `Factory`'s `program`
+-- blocks of variable size (`evm_create2`'s init code).
+place_fixture payableBoxO1Rt "Fe/Sonatina/Stage3/Place/Tests/PayableReturnBox.O1.sidecar.json" "runtime"
+place_fixture runnerO1Rt "Fe/Sonatina/Stage3/Place/Tests/Runner.O1.sidecar.json" "runtime"
+place_fixture textsO1Rt "Fe/Sonatina/Stage3/Place/Tests/Texts.O1.sidecar.json" "runtime"
+place_fixture factoryO1Rt "Fe/Sonatina/Stage3/Place/Tests/Factory.O1.sidecar.json" "runtime"
+
+example : check payableBoxO1Rt.src payableBoxO1Rt.low payableBoxO1Rt.efp payableBoxO1Rt.rec = true := by
+  decide +kernel
+example : check runnerO1Rt.src runnerO1Rt.low runnerO1Rt.efp runnerO1Rt.rec = true := by
+  decide +kernel
+example : check textsO1Rt.src textsO1Rt.low textsO1Rt.efp textsO1Rt.rec = true := by
+  decide +kernel
+example : check factoryO1Rt.src factoryO1Rt.low factoryO1Rt.efp factoryO1Rt.rec = true := by
+  decide +kernel
+
+/-- A section's non-terminal fixed blocks moved to base `b`. -/
+def withFixedBase (r : Record) (b : Nat) : Record :=
+  { r with funcs := r.funcs.map fun fr =>
+      { fr with mallocs := fr.mallocs.map fun (x, m) => match m with
+        | .fixed _ rule => if rule == .terminal then (x, m) else (x, .fixed b rule)
+        | m => (x, m) } }
+
+#guard payableBoxO1Rt.rec.funcs.any fun fr => fr.mallocs.any (·.2 matches .fixed _ .program)
+#guard (diagnose payableBoxO1Rt.src payableBoxO1Rt.low payableBoxO1Rt.efp
+  (withFixedBase payableBoxO1Rt.rec 64)).isSome
+#guard (diagnose factoryO1Rt.src factoryO1Rt.low factoryO1Rt.efp
+  (withFixedBase factoryO1Rt.rec 64)).isSome
+
 /-- A section's exact bases changed to `b`. -/
 def withExactBase (r : Record) (b : Nat) : Record :=
   { r with funcs := r.funcs.map fun fr =>
@@ -337,12 +368,12 @@ def r2 : Record := rec1 160 [fr "main" [] [(1, .heap 128 none true)]]
 #guard rule (run s2 m2 r2 (some 0x40)) == "S1"
 -- Attack 21: an entry free pointer of 2^40.
 #guard rule (run s2 m2 r2 (some (2 ^ 40))) == "S5"
--- A free-pointer restore; a fixed malloc that is not terminal.  A transient record with the
--- machine statements of a bumping malloc is a translation rejection, and so is an exact-base one.
+-- A free-pointer restore.  A transient record with the machine statements of a bumping malloc is
+-- a translation rejection, and so is an exact-base one, and a fixed one.
 #guard rule (run s2 m2 { r2 with funcs := [{ fr "main" [] [(1, .heap 128 none true)] with restoresFp := true }] } (some 128)) == "S2"
 #guard rule (run s2 m2 (rec1 160 [fr "main" [] [(1, .heap 128 none false)]]) (some 128)) == "translation"
 #guard rule (run s2 m2 (rec1 160 [fr "main" [] [(1, .heap 128 (some 128) true)]]) (some 128)) == "translation"
-#guard rule (run s2 m2 (rec1 160 [fr "main" [] [(1, .fixed 128 .program)]]) (some 128)) == "S2"
+#guard rule (run s2 m2 (rec1 160 [fr "main" [] [(1, .fixed 128 .program)]]) (some 128)) == "translation"
 -- The machine does not bump the free pointer.
 #guard rule (run s2 (m2.replace "evm_mstore 64.i256 v1;" "") r2 (some 128)) == "translation"
 -- The bump is by the wrong size.
@@ -461,6 +492,69 @@ func private %main() {
 #guard rule (run s2l m2 (rec1 160 [fr "main" [] [(1, .heap 128 (some 128) true)]]) (some 128)) == "E"
 -- No entry free pointer, or the entry is called.
 #guard rule (run s2 m2x rx) == "S1"
+-- Rule F, a fixed block that is not a terminal buffer (`program`, `private_static`, `exact_entry`):
+-- the machine has no statement for it, and its range is the record's base and the size.
+#guard rule (run s2t m2t (rec1 160 [fr "main" [] [(1, .fixed 128 .program)]])) == "accepted"
+#guard rule (run s2t m2t (rec1 160 [fr "main" [] [(1, .fixed 128 .privateStatic)]])) == "accepted"
+-- The machine puts it elsewhere.
+#guard rule (run s2t m2t (rec1 160 [fr "main" [] [(1, .fixed 160 .program)]])) == "translation"
+-- At address 0, in address-0 mode.
+def m2z : String := "
+func private %main() {
+    block0:
+        evm_mstore 0.i256 7.i256;
+        evm_return 0.i256 32.i256;
+}
+"
+#guard rule (run s2t m2z (rec1 160 [fr "main" [] [(1, .fixed 0 .program)]])) == "accepted"
+-- Two blocks live together at one base.
+def s2d : String := "
+func private %main() {
+    block0:
+        v1.*i256 = evm_malloc 64.i256;
+        v2.*i256 = evm_malloc 64.i256;
+        mstore v1 7.i256 i256;
+        mstore v2 8.i256 i256;
+        evm_return v1 32.i256;
+}
+"
+def m2d : String := "
+func private %main() {
+    block0:
+        evm_mstore 128.i256 7.i256;
+        evm_mstore 128.i256 8.i256;
+        evm_return 128.i256 32.i256;
+}
+"
+#guard rule (run s2d m2d (rec1 160 [fr "main" [] [(1, .fixed 128 .program), (2, .fixed 128 .program)]])) == "S7"
+#guard rule (run s2d m2d (rec1 160 [fr "main" [] [(1, .fixed 128 .program), (2, .fixed 192 .program)]])) == "translation"
+-- With a heap: the block may lie above the free pointer only where nothing bumps it; it may not be
+-- live across a heap allocation, and it may not meet the heap floor.
+def s2h : String := "
+func private %main() {
+    block0:
+        v1.*i256 = evm_malloc 64.i256;
+        v2.*i256 = evm_malloc 32.i256;
+        mstore v1 7.i256 i256;
+        mstore v2 8.i256 i256;
+        evm_return v1 32.i256;
+}
+"
+def m2h : String := "
+func private %main() {
+    block0:
+        v0.i256 = evm_mload 64.i256;
+        evm_mstore 160.i256 7.i256;
+        evm_mstore v0 8.i256;
+        evm_return 160.i256 32.i256;
+}
+"
+#guard rule (run s2h m2h (rec1 160 [fr "main" [] [(1, .fixed 160 .program), (2, .heap 128 none false)]])
+  (some 128)) == "S7"
+#guard rule (run s2h m2h (rec1 160 [fr "main" [] [(1, .fixed 160 .program), (2, .heap 128 none true)]])
+  (some 128)) == "S4"
+#guard rule (run s2h m2h (rec1 160 [fr "main" [] [(1, .fixed 96 .program), (2, .heap 128 none false)]])
+  (some 128)) == "S4"
 -- A dynamic frame.
 #guard rule (run s1 m1 { r1 with funcs := [{ fr "main" [(1, .scratch 0)] with dynFrame := true }] }) == "S1"
 
