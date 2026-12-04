@@ -42,7 +42,8 @@ through an `obj.index` out of bounds, which has no origin, U1b.  U4a and U4c are
 annotations and enums, which H does not read or does not have (U4a).
 
 **Memory-free terminals** (§3.6): `evm_return_code` returns code, `evm_revert_word` reverts
-with the 36 bytes of its operands (`revertWordData`); neither touches memory.
+with the 36 bytes of its operands (`revertWordData`); `evm_return_word` and `evm_revert_bare_word`
+return and revert with the 32 bytes of their operand's word (`wordBytes`); none touches memory.
 
 **Aggregates**: `agg.make` builds a struct or array value from operands and `zero.T` fields (field
 count and types checked against the type), constant-index `extract_value` projects a field, an
@@ -914,5 +915,15 @@ def stepTerm (I : ExecutionEnv) (env : HEnv) (st : State) : HTerm → TRes
         .halt (.ends (.error (.revert (revertWordData (st.word x) (st.word y)))))
       else .stuck "an aggregate operand of a scalar instruction"
     | _, _ => .stuck "an operand with no value"
+  | .returnWord w => match evalOp env w with
+    | some x =>
+      if x.isScalar then .halt (.ends (.error (.stop (wordBytes (st.word x)) st.world)))
+      else .stuck "an aggregate operand of a scalar instruction"
+    | none => .stuck "an operand with no value"
+  | .revertBareWord w => match evalOp env w with
+    | some x =>
+      if x.isScalar then .halt (.ends (.error (.revert (wordBytes (st.word x)))))
+      else .stuck "an aggregate operand of a scalar instruction"
+    | none => .stuck "an operand with no value"
 
 end Fe.Sonatina.H

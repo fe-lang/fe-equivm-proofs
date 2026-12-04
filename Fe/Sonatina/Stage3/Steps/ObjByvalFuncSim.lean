@@ -26,6 +26,8 @@ theorem stepTerm_not_ret' (I : ExecutionEnv) (env : HEnv) (st : H.State) {t : HT
     | _ => simp only [H.stepTerm]; (repeat' split) <;> simp
   | returnCode o l => simp only [H.stepTerm]; (repeat' split) <;> simp
   | revertWord a w => simp only [H.stepTerm]; (repeat' split) <;> simp
+  | returnWord w => simp only [H.stepTerm]; (repeat' split) <;> simp
+  | revertBareWord w => simp only [H.stepTerm]; (repeat' split) <;> simp
 
 theorem term_state_goto {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : H.State} {t : HTerm} {d : Nat}
     {st₃ : H.State} (h : (HLang c I).term env st t (.goto d st₃)) : st₃ = st := by

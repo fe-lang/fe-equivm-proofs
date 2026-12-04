@@ -20,13 +20,10 @@ groups: `PassCheck.empty`, so each pass of a group that lists a function is refu
 
 where `status` is `accepted` (every checker accepts), `rejected` (some refuses; the first place, in the compiler's order,
 and its reason follow; the step kind is that of a refused pass of a group, the reason's first word) or `reader error` (the
-sidecar or its record cannot be read: the line has mode `error`, and the error is the reason; a word terminal is the error `the
-word terminal ...`), `refused` is every pass refused and `active` every place where a section's pass has a step, adds, drops or
-declares something (from the JSON).  After them, one line `fn`, path, place, pass, step kind, section, function, `true` or `false`, for each
-function a step of a pass of a group lists: whether the checker of the step kind accepts that function alone, given the object after
-the step.  A sidecar whose error is a word terminal has the lines `after` and `before` of its stand-in
-too (the path with `:w`: each `evm_return_word w` is read as `evm_return w w`, and the refusal of `reuse_terminal_word_buffers`,
-place 63, is left out: the table once the word terminals are read and that step is accepted).  Then, per `ROOT`, the counts.
+sidecar or its record cannot be read: the line has mode `error`, and the error is the reason), `refused` is every pass refused and
+`active` every place where a section's pass has a step, adds, drops or declares something (from the JSON).  After them, one line `fn`,
+path, place, pass, step kind, section, function, `true` or `false`, for each function a step of a pass of a group lists: whether the
+checker of the step kind accepts that function alone, given the object after the step.  Then, per `ROOT`, the counts.
 -/
 
 open Lean Fe.Sonatina Fe.Sonatina.Stage3.Place Fe.Sonatina.Stage3.Place.S13
@@ -55,7 +52,7 @@ def preRefusals (r : Pre.Rec) (h : H.Object) : List (Nat × Verdict) :=
   let h₁ := r.keccakWords.before h₂
   [(plFold, Pre.whyChanged "fold_fresh" (Pre.checkFoldFresh h₁ r.foldFresh) r.foldFresh),
    (plFold + 1, (Pre.whyKeccakWords h₂ r.keccakWords).map fun (s, d) => ("keccak_words", s, d)),
-   (plFold + 2, Pre.whyChanged "promote_mallocs" (Pre.checkPromoteMallocs h₃ r.promoteMallocs) r.promoteMallocs),
+   (plFold + 2, (Pre.whyPromoteMallocs h₃ r.promoteMallocs).map fun (s, d) => ("promote_mallocs", s, d)),
    (plFold + 3, Pre.whyChanged "unit_erasure" (Pre.checkUnitErasure h r.unitErasure) r.unitErasure)]
 
 /-- Each function a step of a pass of a group lists, with whether the checker of the step's kind accepts it alone: the place and
@@ -122,30 +119,23 @@ def activePlaces (text : String) : List Nat :=
         !((p.getObjValD "removed").getArr?.toOption.getD #[]).isEmpty || (p.getObjValD "decls") != .null
     (List.range passKinds.length).filter fun i => secs.any fun s => (passesOf s)[i]?.any active
 
+/-- The text contains a word terminal. -/
+def hasWordTerminal (text : String) : Bool :=
+  ["evm_return_word", "evm_revert_bare_word"].any fun w => (text.splitOn w).length > 1
+
 /-- The sections whose lowering contains a word terminal (in its `source_ir` or any text of its record). -/
 def wordSections (text : String) : Nat :=
   match Json.parse text with
   | .error _ => 0
   | .ok json =>
     ((json.getObjValAs? (Array Json) "sections").toOption.getD #[]).foldl
-      (fun n s => if (wordTerminalIn s.compress).isSome then n + 1 else n) 0
+      (fun n s => if hasWordTerminal s.compress then n + 1 else n) 0
 
 def sidecarsUnder (root : String) : IO (Array System.FilePath) := do
   let fs ← System.FilePath.walkDir root
   return (fs.filter fun p => p.toString.endsWith ".sidecar.json").qsort (·.toString < ·.toString)
 
 def passName (i : Nat) : String := passKinds.getD i "?"
-
-/-- `text` with each word terminal replaced by a terminal H reads that uses the same operand (`scripts/GroupCensus.lean`). -/
-def standIn (text : String) : String :=
-  let one (marker repl : String) (t : String) : String :=
-    match t.splitOn marker with
-    | [] => t
-    | first :: rest =>
-      first ++ String.join (rest.map fun piece =>
-        let op := piece.takeWhile (· != ';')
-        s!"{repl} {op} {op}{piece.drop op.length}")
-  one "evm_revert_bare_word " "evm_revert" (one "evm_return_word " "evm_return" text)
 
 /-- The step kind of a refusal of a pass of a group (`<step kind>: <function>: ...`), else the empty string. -/
 def kindOf (j : Nat) (sec r : String) : String :=
@@ -161,15 +151,11 @@ def tableLine (mode path active : String) (rs : List (Nat × (String × String �
     let all := ", ".intercalate (rs.map fun (j, (n, sec, r)) => s!"{j}:{n}/{kindOf j sec r}")
     s!"{mode}\t{path}\trejected\t{i}\t{pass}\t{kindOf i sec reason}\t{sec}\t{reason.replace "\t" " "}\t{all}\t{active}"
 
-/-- For each sidecar, the table's lines with the groups' checkers (`after`) and with none (`before`); a sidecar with a word terminal
-    has the lines `after` and `before` of its stand-in (path with `:w`: `scripts/GroupCensus.lean`'s `standIn`) too, without the
-    refusals of `reuse_terminal_word_buffers` (place 63: the table once its step is accepted), after its `error` line. -/
+/-- For each sidecar, the table's lines with the groups' checkers (`after`) and with none (`before`). -/
 def main (roots : List String) : IO Unit := do
-  let wordPlace := passKinds.idxOf "reuse_terminal_word_buffers"
   for root in roots do
     let paths ← sidecarsUnder root
     let mut readerErrors := 0
-    let mut wordTerminal := 0
     let mut wordSecs := 0
     for p in paths do
       let text ← IO.FS.readFile p
@@ -183,14 +169,4 @@ def main (roots : List String) : IO Unit := do
       | .error e =>
         readerErrors := readerErrors + 1
         IO.println s!"error\t{p}\treader error\t\t\t\t\t{e.replace "\t" " "}\t\t{active}"
-        if (e.splitOn "the word terminal").length > 1 then
-          wordTerminal := wordTerminal + 1
-          match refusalsOf (standIn text) with
-          | .ok (after, before, fns) =>
-            let keep := List.filter (·.1 != wordPlace)
-            IO.println (tableLine "after" s!"{p}:w" active (keep after))
-            IO.println (tableLine "before" s!"{p}:w" active (keep before))
-            for (i, n, k, sec, fn, ok) in fns do IO.println s!"fn\t{p}:w\t{i}\t{n}\t{k}\t{sec}\t{fn}\t{ok}"
-          | .error e => IO.println s!"error\t{p}:w\treader error\t\t\t\t\t{e.replace "\t" " "}\t\t{active}"
-    IO.println s!"# {root}: {paths.size} sidecars, {readerErrors} reader errors ({wordTerminal} of them a word terminal; \
-      {wordSecs} sections contain one)"
+    IO.println s!"# {root}: {paths.size} sidecars, {readerErrors} reader errors ({wordSecs} sections contain a word terminal)"

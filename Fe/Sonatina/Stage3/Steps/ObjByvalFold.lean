@@ -489,14 +489,19 @@ theorem FoldsAt.after {c : H.Ctx} {cx : Cx} {outBs : List Nat} {w w₁ : InjW} {
 
 /-- The input stores a value in a block of the size of the value's type: the store succeeds. -/
 theorem hstep_store_ok {env : HEnv} {st : H.State} {cc : Nat} {T : Ty} {v : Operand} {b n : Nat} {y : H.Val}
-    {blk : H.MemBlock} (hc : env[cc]? = some (.ptr b 0)) (hv : H.evalOp env v = some y)
+    {blk : H.MemBlock} {cs : List MByte} (hc : env[cc]? = some (.ptr b 0)) (hv : H.evalOp env v = some y)
     (hn : H.sizeOf c.structs sizeFuel T = some n) (hn0 : n ≠ 0) (hblk : st.blocks[b]? = some blk)
-    (hsz : n ≤ blk.size) (hlt : n < 2 ^ 256) (hht : Ty.hType c.structs sizeFuel T = true)
-    (hfit : y.fitsIn c.structs T = true) :
-    HStep c I env st (storeStmt cc T v) (.ok [] (st.write (.at b 0) y.cells)) := by
+    (hsz : n ≤ blk.size) (hlt : n < 2 ^ 256) (hvt : Ty.vType c.structs sizeFuel T = true)
+    (hfit : y.fitsIn c.structs T = true) (hcs : Val.cellsOf c.structs sizeFuel T y = some cs) :
+    HStep c I env st (storeStmt c.structs cc T v) (.ok [] (st.write (.at b 0) cs)) := by
   have hc' : H.evalOp env (.var cc) = some (.ptr b 0) := hc
   have hrange := range_ptr_zero hblk hsz hlt hn0
-  exact .ok (by simp [storeStmt, H.stepInst, hc', hv, hn, hrange, hht, hfit, H.Val.isScalar])
+  by_cases hht : Ty.hType c.structs sizeFuel T = true
+  · have := Val.cellsOf_hType c.structs sizeFuel T y hht hfit
+    rw [hcs] at this
+    obtain rfl := Option.some.inj this
+    exact .ok (by simp [storeStmt, storeInst, hht, H.stepInst, hc', hv, hn, hrange, hfit, H.Val.isScalar])
+  · exact .ok (by simp [storeStmt, storeInst, hht, hvt, H.stepInst, hc', hv, hn, hrange, hfit, hcs, H.Val.isScalar])
 
 theorem MByteRel.getD {inj : Inj} {cs' cs : List H.MByte} (h : List.Forall₂ (MByteRel inj) cs' cs) {i : Nat}
     (hi : i < cs'.length) : MByteRel inj (cs'.getD i (.byte 0)) (cs.getD i (.byte 0)) := by
@@ -506,32 +511,41 @@ theorem MByteRel.getD {inj : Inj} {cs' cs : List H.MByte} (h : List.Forall₂ (M
 
 /-- A block of the size and address of one that holds a copy of `a₀`, written with `a₀`'s cells, is related to it. -/
 theorem blockRel_written {structs : List (String × List Ty)} {inj : Inj} {T : Ty} {a₀ : H.Val}
-    {blkq blkr : H.MemBlock} (hH : HoldsBlk structs inj T a₀ blkq) {n : Nat}
+    {cs₀ : List MByte} {blkq blkr : H.MemBlock} (hH : HoldsBlk structs inj T a₀ blkq) {n : Nat}
+    (hcs₀ : Val.cellsOf structs sizeFuel T a₀ = some cs₀)
     (hn : H.sizeOf structs sizeFuel T = some n) (hsz : blkr.size = n) (hbs : blkr.bytes.size = n)
-    (haddr : blkr.addr = blkq.addr) : BlockRel inj blkq (writeBlk 0 a₀.cells blkr) := by
-  obtain ⟨n', a', hn', hht, hsz', hbs', hk, hA, hfit, hv, hcells⟩ := hH
+    (haddr : blkr.addr = blkq.addr) : BlockRel inj blkq (writeBlk 0 cs₀ blkr) := by
+  obtain ⟨n', a', cs', hn', hvt, hsz', hbs', hk, hA, hfit, hv, hcs', hcells⟩ := hH
   have hnn : n' = n := by rw [hn] at hn'; exact (Option.some.inj hn').symm
   subst hnn
   have hfit₀ : a₀.fitsIn structs T = true := by rw [← ValRel.fitsIn_eq structs hv T]; exact hfit
-  have hlen₀ := Val.fitsIn_cells_length structs sizeFuel T a₀ n' hht hn' hfit₀
-  have hlen' := Val.fitsIn_cells_length structs sizeFuel T a' n' hht hn' hfit
-  have hrel : ∀ i, i < a'.cells.length →
-      MByteRel inj (a'.cells.getD i (.byte 0)) (a₀.cells.getD i (.byte 0)) :=
-    fun i hi => MByteRel.getD (ValRel.cells hv) hi
+  obtain ⟨c₀, hc₀, hlen₀⟩ := Val.cellsOf_length structs sizeFuel T a₀ n' hvt hn' hfit₀
+  rw [hcs₀] at hc₀
+  obtain rfl := Option.some.inj hc₀
+  obtain ⟨c₁, hc₁, hlen'⟩ := Val.cellsOf_length structs sizeFuel T a' n' hvt hn' hfit
+  rw [hcs'] at hc₁
+  obtain rfl := Option.some.inj hc₁
+  have hF : List.Forall₂ (MByteRel inj) cs' cs₀ := by
+    have := ValRel.cellsOf_rel structs sizeFuel T hv
+    rw [hcs', hcs₀] at this
+    cases this with
+    | some h => exact h
+  have hrel : ∀ i, i < cs'.length → MByteRel inj (cs'.getD i (.byte 0)) (cs₀.getD i (.byte 0)) :=
+    fun i hi => MByteRel.getD hF hi
   refine ⟨by simp [writeBlk, hsz, hsz'], haddr.symm, ?_, fun i h' h => ?_⟩
-  · show blkq.bytes.size = (a₀.cells.zipIdx.foldl (fun a (c, i) => a.set! (0 + i) c) blkr.bytes).size
+  · show blkq.bytes.size = (cs₀.zipIdx.foldl (fun a (c, i) => a.set! (0 + i) c) blkr.bytes).size
     rw [H.foldl_set_size]
     omega
   · have hi : i < n' := by omega
     have e1 : blkq.bytes[i] = blkq.bytes.getD i (.byte 0) := by
       simp [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem h']
-    have e2 : (writeBlk 0 a₀.cells blkr).bytes[i] = a₀.cells.getD i (.byte 0) := by
-      have hh : (writeBlk 0 a₀.cells blkr).bytes[i] = (writeBlk 0 a₀.cells blkr).bytes.getD i (.byte 0) := by
+    have e2 : (writeBlk 0 cs₀ blkr).bytes[i] = cs₀.getD i (.byte 0) := by
+      have hh : (writeBlk 0 cs₀ blkr).bytes[i] = (writeBlk 0 cs₀ blkr).bytes.getD i (.byte 0) := by
         simp [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem h]
       rw [hh]
-      show (a₀.cells.zipIdx.foldl (fun a (c, i) => a.set! (0 + i) c) blkr.bytes).getD i (.byte 0) = _
-      rw [H.foldl_set_getD 0 (.byte 0) a₀.cells 0 blkr.bytes i, if_pos ⟨by omega, by omega⟩]
-      simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega : i < a₀.cells.length)]
+      show (cs₀.zipIdx.foldl (fun a (c, i) => a.set! (0 + i) c) blkr.bytes).getD i (.byte 0) = _
+      rw [H.foldl_set_getD 0 (.byte 0) cs₀ 0 blkr.bytes i, if_pos ⟨by omega, by omega⟩]
+      simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega : i < cs₀.length)]
     rw [e1, e2, hcells i hi]
     exact hrel i (by omega)
 
@@ -607,7 +621,7 @@ theorem win_falloc (F : FnFacts c.structs sigMap f f' cx a zs us) {outBs : List 
   obtain ⟨hpre, -⟩ := hF G hG
   obtain ⟨bq, blkq, a₀, hqv, hbq, hH, hp, hnL, hunm, hpriv, hnout, hpos⟩ := hpre (by omega)
   have hH' := hH
-  obtain ⟨n, a', hn, hht, hsz, hbs, hkd, hA, hfit, hv, hcells⟩ := hH
+  obtain ⟨n, a', cs', hn, hvt, hsz, hbs, hkd, hA, hfit, hv, hcs', hcells⟩ := hH
   obtain ⟨hs₁, hnR, hrng⟩ := hs₀.allocObj_right n blkq.addr (List.replicate n 0)
   have hRA' : RAt c cx outBs w b (k + 1) env' (env.insert G.r (.ptr st.blocks.size 0)) st' :=
     hFA.2.step (InjW.le_refl w) (fun R hR hb => hb.pred) (fun R hR hb hp => hp)
@@ -681,7 +695,7 @@ theorem win_falloc (F : FnFacts c.structs sigMap f f' cx a zs us) {outBs : List 
     output's block of the parameter. -/
 theorem win_fstore (F : FnFacts c.structs sigMap f f' cx a zs us) {pd outBs : List Nat} {outTys : List Ty}
     {w : InjW} {b k : Nat} {env' env : HEnv} {st' st : H.State} {G : Fold} {s : HStmt}
-    (hG : G ∈ cx.hints.folds) (hbe : b = cx.entry) (hk : k = G.is) (hs : s = storeStmt G.r G.T (.var G.p))
+    (hG : G ∈ cx.hints.folds) (hbe : b = cx.entry) (hk : k = G.is) (hs : s = storeStmt c.structs G.r G.T (.var G.p))
     (hs₀ : StRelW w st' st) (hid : HidInv c.structs pd outBs outTys w st')
     (hFA : FoldsAt c cx outBs w b k env' env st' st) :
     ∃ (st₁ : H.State) (w₁ : InjW) (bq br : Nat), HStep c I env st s (.ok [] st₁) ∧ InjW.le w w₁ ∧
@@ -698,18 +712,19 @@ theorem win_fstore (F : FnFacts c.structs sigMap f f' cx a zs us) {pd outBs : Li
   obtain rfl : blkq = blkq' := Option.some.inj (hbq.symm.trans hbq')
   subst hs
   have hH' := hH
-  obtain ⟨n₀, a', hn₀, hht, hsz₀, hbs₀, hkd, hA, hfit, hv, hcells⟩ := hH
+  obtain ⟨n₀, a', cs', hn₀, hvt, hsz₀, hbs₀, hkd, hA, hfit, hv, hcs', hcells⟩ := hH
   have hnn : n₀ = n := by rw [hn] at hn₀; exact (Option.some.inj hn₀).symm
   subst hnn
   have hfit₀ : a₀.fitsIn c.structs G.T = true := by rw [← ValRel.fitsIn_eq c.structs hv G.T]; exact hfit
   have hlt2 : n₀ < 2 ^ 256 := by have := hA.2; omega
-  have hstep : HStep c I env st (storeStmt G.r G.T (.var G.p)) (.ok [] (st.write (.at br 0) a₀.cells)) :=
-    hstep_store_ok hr hp hn (Nat.pos_iff_ne_zero.mp (hpos n₀ hn)) hbr (by omega) hlt2 hht hfit₀
-  have hs₁ := hs₀.write_unmapped_right hrng 0 a₀.cells
-  have hbr₁ : (st.write (.at br 0) a₀.cells).blocks[br]? = some (writeBlk 0 a₀.cells blkr) := by
+  obtain ⟨cs₀, hcs₀, -⟩ := Val.cellsOf_length c.structs sizeFuel G.T a₀ n₀ hvt hn₀ hfit₀
+  have hstep : HStep c I env st (storeStmt c.structs G.r G.T (.var G.p)) (.ok [] (st.write (.at br 0) cs₀)) :=
+    hstep_store_ok hr hp hn (Nat.pos_iff_ne_zero.mp (hpos n₀ hn)) hbr (by omega) hlt2 hvt hfit₀ hcs₀
+  have hs₁ := hs₀.write_unmapped_right hrng 0 cs₀
+  have hbr₁ : (st.write (.at br 0) cs₀).blocks[br]? = some (writeBlk 0 cs₀ blkr) := by
     rw [write_get?, hbr]
     simp
-  have hrel : BlockRel w.inj blkq (writeBlk 0 a₀.cells blkr) := blockRel_written hH' hn hsz hbs haddr
+  have hrel : BlockRel w.inj blkq (writeBlk 0 cs₀ blkr) := blockRel_written hH' hcs₀ hn hsz hbs haddr
   obtain ⟨w₁, hle, hs₂, hpr, hnL₁, hnR₁, hmap, -, hother⟩ :=
     hs₁.pair_unmapped hbq hbr₁ hnL hnR hunm hrng hpriv hrel
   have hneq : ∀ G' ∈ cx.hints.folds, G' ≠ G → ∀ bq', env'[G'.q]? = some (.ptr bq' 0) → bq' ≠ bq := by

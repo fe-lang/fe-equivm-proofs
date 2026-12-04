@@ -20,6 +20,10 @@ functions: `sigMapOf`).
 * **A call** of a planned function allocates a block for each hidden output and a copy of each
   by-value argument, passes them, and loads each used hidden output after the call.
 * **Everything else** is the input's statement with its operands renamed.
+* **The types** passed by object are structs, arrays and enums of H's value types (`Ty.vType`) that span some cells,
+  enums and structs that hold one included.  A store at a type that holds an enum (`¬hType ∧ vType`) is `objStoreV`,
+  as H's reader reads `obj.store` there (`storeInst`); its cells have poison for the inactive payload, and a load
+  at such a type asks only the tag and the active variant's cells.
 * **The renaming** `ren` is read off the output by `infer` (untrusted) and checked by the walk, which
   consumes exactly its entries.  The hints say where the folds are; the walk checks each.  An entry fold's alias
   holds from the statement after its store (its *activation*); a return fold's from the allocation.
@@ -86,9 +90,10 @@ def hiddenTys (p : SigPlan) : List Ty := p.outTys.map .objRef
 
 end SigPlan
 
-/-- A type the pass passes by object: a struct or an array of H's types that spans some cells. -/
+/-- A type the pass passes by object: a struct, an array or an enum of H's value types that spans some
+    cells. -/
 def abiTy (structs : List (String × List Ty)) (T : Ty) : Bool :=
-  (match T with | .struct _ | .array _ _ => true | _ => false) && Ty.hType structs sizeFuel T &&
+  (match T with | .struct _ | .array _ _ | .enum _ => true | _ => false) && Ty.vType structs sizeFuel T &&
     (match H.sizeOf structs sizeFuel T with | some n => decide (0 < n) | none => false)
 
 /-- The modes of the parameters from the input's types and the output's. -/
@@ -131,7 +136,7 @@ def planOf (structs : List (String × List Ty)) (f f' : HFunc) : Except String (
         if plan.args.all (fun a => !a.isByval || abiTy structs a.ty) &&
             plan.rets.all (fun r => match r with | .out t => abiTy structs t | .direct _ => true) then
           .ok (some plan)
-        else .error "a type passed by object is not an aggregate of H's types that spans a cell"
+        else .error "a type passed by object is not an aggregate or enum of H's value types that spans a cell"
       | _, _ => .error "the signature is not the input's through hidden outputs and by-value parameters"
 
 /-- The plans of the section's pairs, by function name. -/
@@ -229,21 +234,27 @@ end Cx
 /-- The allocation of a block of type `T` named `o`. -/
 def allocStmt (o : Nat) (T : Ty) : HStmt := ⟨[(o, .objRef T)], .objAlloc T⟩
 
+/-- The store of `v` in the object `o` of type `T`: `obj.store`, which H reads as `objStoreV` at a type that
+    holds an enum (`H/Parse.lean`). -/
+def storeInst (structs : List (String × List Ty)) (T : Ty) (o v : Operand) : HInst :=
+  if !Ty.hType structs sizeFuel T && Ty.vType structs sizeFuel T then .objStoreV T o v else .objStore T o v
+
 /-- The store of `v` in the block `c` of type `T`. -/
-def storeStmt (c : Nat) (T : Ty) (v : Operand) : HStmt := ⟨[], .objStore T (.var c) v⟩
+def storeStmt (structs : List (String × List Ty)) (c : Nat) (T : Ty) (v : Operand) : HStmt :=
+  ⟨[], storeInst structs T (.var c) v⟩
 
 /-- The load, as `l`, of the block `o` at type `T`. -/
 def loadStmt (l : Nat) (T : Ty) (o : Nat) : HStmt := ⟨[(l, T)], .objLoad T (.var o)⟩
 
 /-- The by-value copies of a call and its new arguments, from the blocks `cs` of the copies. -/
-def copyStmts (rn : Operand → Operand) : List (Operand × ArgMode) → List Nat →
-    Option (List HStmt × List Operand)
+def copyStmts (structs : List (String × List Ty)) (rn : Operand → Operand) :
+    List (Operand × ArgMode) → List Nat → Option (List HStmt × List Operand)
   | [], [] => some ([], [])
   | (a, .direct _) :: l, cs =>
-    (copyStmts rn l cs).map fun (ss, as) => (ss, rn a :: as)
+    (copyStmts structs rn l cs).map fun (ss, as) => (ss, rn a :: as)
   | (a, .byval T) :: l, c :: cs =>
-    (copyStmts rn l cs).map fun (ss, as) =>
-      (allocStmt c T :: storeStmt c T (rn a) :: ss, Operand.var c :: as)
+    (copyStmts structs rn l cs).map fun (ss, as) =>
+      (allocStmt c T :: storeStmt structs c T (rn a) :: ss, Operand.var c :: as)
   | _, _ => none
 
 namespace Cx
@@ -284,7 +295,7 @@ def callWin (cx : Cx) (s : HStmt) (g : String) (args : List Operand) (gp : SigPl
   else if !(args.all fun o => o.ids.all fun x => !cx.hints.foldParams.contains x) then
     .error "a call passes a parameter an entry fold deleted"
   else
-    match copyStmts cx.rn (args.zip gp.args) h.cs, cx.resultStmts (s.dsts.zip gp.rets) h.ds' h.os h.ls with
+    match copyStmts cx.structs cx.rn (args.zip gp.args) h.cs, cx.resultStmts (s.dsts.zip gp.rets) h.ds' h.os h.ls with
     | some (cps, newArgs), some (lds, al, us) =>
       let stmts := (h.os.zip gp.outTys).map (fun p => allocStmt p.1 p.2) ++ cps ++
         [⟨h.ds'.zip gp.outRetTys, .base (.call g (h.os.map Operand.var ++ newArgs))⟩] ++ lds
@@ -316,7 +327,7 @@ def win (cx : Cx) (b k : Nat) (s : HStmt) (out : List HStmt) :
     if k == F.ia then
       if decide (s = allocStmt F.r F.T) then .ok (out, 0, [], [])
       else .error "an entry fold does not delete the allocation of its root"
-    else if decide (s = storeStmt F.r F.T (.var F.p)) then .ok (out, 1, [], [])
+    else if decide (s = storeStmt cx.structs F.r F.T (.var F.p)) then .ok (out, 1, [], [])
     else .error "an entry fold does not delete the store of its parameter"
   | none =>
     match cx.hints.rfolds.find? (fun R => b == R.b && k == R.ia) with
@@ -361,7 +372,7 @@ def retSplit (cx : Cx) : List (RetMode × Operand) → List Nat →
     | .error e => .error e
     | .ok (st, ld, ds) =>
       match cx.hints.rfolds.find? (·.h == h) with
-      | none => .ok (⟨[], .objStore T (.var h) (cx.rn o)⟩ :: st, ld, ds)
+      | none => .ok (storeStmt cx.structs h T (cx.rn o) :: st, ld, ds)
       | some R =>
         match o with
         | .var v =>
@@ -480,6 +491,11 @@ def siteOk (f : HFunc) (b ia : Nat) : Bool :=
 
 /-! ## Reading the hints off the output (untrusted) -/
 
+/-- The object and the value of a store statement (`obj.store`, or `objStoreV` at a type that holds an enum). -/
+def storeOf? : HStmt → Option (Operand × Operand)
+  | ⟨[], .objStore _ o v⟩ | ⟨[], .objStoreV _ o v⟩ => some (o, v)
+  | _ => none
+
 /-- The loads at the head of the output's entry block that read a by-value parameter's block. -/
 def inferLoads (byvals : List (Nat × Nat × Ty)) : List HStmt → List (Nat × Nat × Nat)
   | ⟨[(v, _)], .objLoad _ (.var q)⟩ :: rest =>
@@ -496,15 +512,18 @@ def inferFolds (f : HFunc) (byvals : List (Nat × Nat × Ty)) (loaded : List Nat
     byvals.filterMap fun (p, q, T) =>
       if loaded.contains p then none
       else
-        match e.body.zipIdx.find? (fun (s, _) => match s with
-            | ⟨[], .objStore _ (.var _) (.var p')⟩ => p' == p
+        match e.body.zipIdx.find? (fun (s, _) => match storeOf? s with
+            | some (.var _, .var p') => p' == p
             | _ => false) with
-        | some (⟨_, .objStore _ (.var r) _⟩, is) =>
-          match e.body.zipIdx.find? (fun (s, _) => match s with
-              | ⟨[(r', _)], .objAlloc _⟩ => r' == r
-              | _ => false) with
-          | some (_, ia) => some ⟨p, r, q, T, ia, is⟩
-          | none => none
+        | some (s, is) =>
+          match storeOf? s with
+          | some (.var r, _) =>
+            match e.body.zipIdx.find? (fun (s, _) => match s with
+                | ⟨[(r', _)], .objAlloc _⟩ => r' == r
+                | _ => false) with
+            | some (_, ia) => some ⟨p, r, q, T, ia, is⟩
+            | none => none
+          | _ => none
         | _ => none
 
 /-- The position of the statement that allocates `r`, if one does. -/
@@ -521,8 +540,8 @@ def inferRFolds (f f' : HFunc) (p : SigPlan) (hid : List Nat) : List RFold :=
   (outs.zip hid).filterMap fun ((r, idx), h) =>
     let stored := f'.blocks.any fun blk =>
       (match blk.term with | .base (.ret _) => true | _ => false) &&
-        blk.body.any fun s => match s with
-          | ⟨[], .objStore _ (.var h') _⟩ => h' == h
+        blk.body.any fun s => match storeOf? s with
+          | some (.var h', _) => h' == h
           | _ => false
     if stored then none
     else
@@ -648,13 +667,13 @@ def byvalsOk (f : HFunc) (hints : Hints) (byvals : List (Nat × Nat × Ty)) : Bo
 
 /-- A fold of the entry block: its allocation, its store of the parameter, no call before the store, and no
     use of the root before it. -/
-def foldOk (f : HFunc) (F : Fold) : Bool :=
+def foldOk (structs : List (String × List Ty)) (f : HFunc) (F : Fold) : Bool :=
   match f.blocks.head? with
   | none => false
   | some e =>
     F.ia < F.is &&
       decide (e.body[F.ia]? = some ⟨[(F.r, .objRef F.T)], .objAlloc F.T⟩) &&
-      decide (e.body[F.is]? = some ⟨[], .objStore F.T (.var F.r) (.var F.p)⟩) &&
+      decide (e.body[F.is]? = some (storeStmt structs F.r F.T (.var F.p))) &&
       !((e.body.take F.is).any isCallStmt) &&
       !((e.body.take F.is).any fun s => (s.inst.ops.flatMap Operand.ids).contains F.r)
 
@@ -675,7 +694,7 @@ def chkList (f f' : HFunc) (cx : Cx) (a : Nat) (zs us : List Nat) : List (Bool �
   let outs := match cx.plan? with | some p => p.outTys | none => []
   [(byvalsOk f hints cx.byvals, "a by-value parameter is neither loaded, folded nor unused"),
    (decide (f'.params.map (·.1)).Nodup, "two parameters have one id"),
-   (hints.folds.all (foldOk f), "an entry fold is not of the shape the pass folds"),
+   (hints.folds.all (foldOk cx.structs f), "an entry fold is not of the shape the pass folds"),
    (hints.rfolds.all (rfoldOk f outs cx.hid), "a return fold is not of the shape the pass folds"),
    (cx.ren.length == a && decide (cx.ren.map (·.1)).Nodup && decide (cx.ren.map (·.2)).Nodup,
     "the aliases are not those of the deleted and replaced statements"),
@@ -708,17 +727,11 @@ def whyBody (structs : List (String × List Ty)) (sigMap : List (String × SigPl
     | .error err => .error err
     | .ok (a, zs, us) => whyChecks f f' cx a zs us
 
-/-- Whether a statement of the function is an `obj.store` at a type that holds an enum (`HInst.objStoreV`). -/
-def hasStoreV (f : HFunc) : Bool :=
-  f.blocks.any fun b => b.body.any fun s => match s.inst with | .objStoreV .. => true | _ => false
-
 /-- Why the pair `(f, f')` is not the pass's rewrite of `f`: `structs` is the section's table and `sigMap`
     the plans of its functions. -/
 def whyFn (structs : List (String × List Ty)) (sigMap : List (String × SigPlan)) (f f' : HFunc) :
     Except String Unit :=
   if f'.name != f.name then .error "function name"
-  else if hasStoreV f || hasStoreV f' then
-    .error "an obj.store at a type that holds an enum (the enum tier is not built)"
   else
     let hdr : Except String (List Nat × List (Nat × Nat × Ty)) :=
       match sigMap.lookup f.name with

@@ -96,6 +96,43 @@ def feErc20InitHeap (g : Nat → Option Nat → Bool → Malloc) : Record :=
 #guard ((diagnose feErc20Init.src feErc20Init.low feErc20Init.efp
   (feErc20InitHeap fun b _ u => .heap b (some 0) u)).getD "").startsWith "stage 1"
 
+/-! ## The word terminals (`-O1`) -/
+
+-- `evm_return_word` and `evm_revert_bare_word` are expanded by machine lowering to `evm_mstore 0 w; evm_return 0 32` and
+-- `evm_mstore 0 w; evm_revert 0 32`: the check accepts the runtime sections of `FeConstant` and `RevertingNft` at `-O1`, which have one each.
+place_fixture feConstantO1Rt "Fe/Sonatina/Stage3/Steps/S13Tests/FeConstant.O1.sidecar.json" "runtime"
+place_fixture revertingNftO1Rt "Fe/Sonatina/Stage3/Steps/S13Tests/RevertingNft.O1.sidecar.json" "runtime"
+
+example : check feConstantO1Rt.src feConstantO1Rt.low feConstantO1Rt.efp feConstantO1Rt.rec = true := by
+  decide +kernel
+example : check revertingNftO1Rt.src revertingNftO1Rt.low revertingNftO1Rt.efp revertingNftO1Rt.rec = true := by
+  decide +kernel
+
+#guard feConstantO1Rt.src.module.funcs.any fun f => f.blocks.any (·.term matches .returnWord ..)
+#guard revertingNftO1Rt.src.module.funcs.any fun f => f.blocks.any (·.term matches .revertBareWord ..)
+
+/-- The section with each of its terminators `t` replaced by `g t`. -/
+def mapTerms (s : HSection) (g : HTerm → HTerm) : HSection :=
+  { s with module := { s.module with funcs := s.module.funcs.map fun f =>
+      { f with blocks := f.blocks.map fun b => { b with term := g b.term } } } }
+
+/-- A word return made a revert, and conversely: the machine terminator is the other one. -/
+def swapWordTerms : HTerm → HTerm
+  | .returnWord w => .revertBareWord w
+  | .revertBareWord w => .returnWord w
+  | t => t
+
+/-- A word terminal that returns another word: the machine stores the first. -/
+def otherWord : HTerm → HTerm
+  | .returnWord _ => .returnWord (.imm 256 7)
+  | .revertBareWord _ => .revertBareWord (.imm 256 7)
+  | t => t
+
+#guard (diagnose (mapTerms feConstantO1Rt.src swapWordTerms) feConstantO1Rt.low feConstantO1Rt.efp feConstantO1Rt.rec).isSome
+#guard (diagnose (mapTerms revertingNftO1Rt.src swapWordTerms) revertingNftO1Rt.low revertingNftO1Rt.efp revertingNftO1Rt.rec).isSome
+#guard (diagnose (mapTerms feConstantO1Rt.src otherWord) feConstantO1Rt.low feConstantO1Rt.efp feConstantO1Rt.rec).isSome
+#guard (diagnose (mapTerms revertingNftO1Rt.src otherWord) revertingNftO1Rt.low revertingNftO1Rt.efp revertingNftO1Rt.rec).isSome
+
 /-! ## The fixed memory limit (`placeSec`) -/
 
 /-- `placeCheck` of a sidecar's text, read as `slice1_fixture` reads it. -/

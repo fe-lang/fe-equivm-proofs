@@ -414,7 +414,7 @@ def fixStmtOk (O : Orig) (M : List Nat) (t : Nat) (s : HStmt) : Bool :=
 def fixTermOk (O : Orig) (M : List Nat) (t : Nat) (tm : HTerm) : Bool :=
   match tm with
   | .base (.jump _) | .base .evmStop | .base .evmInvalid | .base .unreachable | .returnCode ..
-  | .revertWord .. => true
+  | .revertWord .. | .returnWord .. | .revertBareWord .. => true
   | .base (.br c _ _) => fixNoT O t c
   | .base (.brTable s _ cs) => fixNoT O t s && cs.all (fixNoT O t ·.1)
   | .base (.evmReturn a l) | .base (.evmRevert a l) => fixInM M a || isZeroImm l
@@ -563,6 +563,14 @@ theorem stepTerm_succ {I : Fe.EVM.Env} {env : HEnv} {st : H.State} {t : HTerm} {
     repeat' split at h
     all_goals cases h
   | revertWord s w =>
+    simp only [stepTerm] at h
+    repeat' split at h
+    all_goals cases h
+  | returnWord w =>
+    simp only [stepTerm] at h
+    repeat' split at h
+    all_goals cases h
+  | revertBareWord w =>
     simp only [stepTerm] at h
     repeat' split at h
     all_goals cases h
