@@ -813,13 +813,16 @@ structure Frame where
   D : Nat → Bool
   /-- Whether the `evm_malloc` that defines a value bumps the free pointer (rule E). -/
   bumps : Nat → Bool := fun _ => true
+  /-- The functions (by name) that leave the free pointer where the call found it (rule E). -/
+  keeps : List String := []
 
-/-- The statement may move the free pointer (`bumpsAt`): a malloc that bumps it, or a call. -/
+/-- The statement may move the free pointer (`bumpsAt`): a malloc that bumps it, or a call to a
+    function that does not keep it. -/
 def Frame.bumpsStmt (F : Frame) (s : HStmt) : Bool :=
   match s.inst, s.dsts with
   | .base (.malloc _), [(x, _)] => F.bumps x
   | .base (.malloc _), _ => true
-  | .base (.call ..), _ => true
+  | .base (.call g _), _ => !F.keeps.contains g
   | _, _ => false
 
 /-- The frame relation at a point whose live values are `L`: each is defined in H with a value of

@@ -62,7 +62,7 @@ theorem inst_call_sp {P : HSection} {S : SecFacts} {Dr : Derived} {fns : Nat →
     (hi : s.inst = .base (.call gn args))
     (h : stmt c true F.vm s mb ms callee? = some (vm', mb', ms', ds))
     (hfg : ∀ kg, callee? = some kg → ∃ fg, fns kg = some fg ∧ c.src.funcs[kg]? = some fg.f ∧
-      fg.k = kg ∧ ¬ fg.entryFresh ∧
+      fg.k = kg ∧ ¬ fg.exactFn ∧ (F.keeps.contains fg.f.name = true → fg.retsFresh) ∧
       (∀ (j : Nat) (a : Operand) (p : Nat × Ty), args[j]? = some a → fg.f.params[j]? = some p →
         (S.z = true → Dr.op k a = true → fg.F.D p.1 = true) ∧
         (origOf F.O a ≠ [] → 0 ∈ origOf fg.F.O (.var p.1))) ∧
@@ -85,7 +85,7 @@ theorem inst_call_sp {P : HSection} {S : SecFacts} {Dr : Derived} {fns : Nat →
     rfl, rfl⟩ := stmt_call hi h
   refine ⟨ds', args', hms, rfl, ?_⟩
   intro inh g hst w envH envM vs ws hI hP hE hvs hws hdis
-  obtain ⟨fg, hfns, hfgf, hfk, -, harg, hfp, hA2⟩ := hfg kg rfl
+  obtain ⟨fg, hfns, hfgf, hfk, -, -, harg, hfp, hA2⟩ := hfg kg rfl
   rw [hfgf] at hcal
   obtain rfl : fg.f = callee := Option.some.inj hcal
   simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hc

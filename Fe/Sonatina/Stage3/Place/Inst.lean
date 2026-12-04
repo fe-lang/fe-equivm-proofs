@@ -575,8 +575,9 @@ theorem GhostLe.trans {fp : List Range} {g g' g'' : Ghost} {hst hst' hst'' : H.S
     related to the machine's at the point after `s`, whose live values are `L'`.  Unless `s` is a
     call, the machine's step changes no byte outside the covered ones (`WriteLocalB`): a write
     elsewhere is one H does not resolve, so H halts in `ub`, which excuses it.  Unless `s` may move
-    the free pointer (`Frame.bumpsStmt`: a heap bump or a call), it changes no byte of the
-    free-pointer word either (`WriteLocal`). -/
+    the free pointer (`Frame.bumpsStmt`: a heap bump or a call to a function that does not keep
+    it), it changes no byte of the free-pointer word either (`WriteLocal`); a call to a function
+    that keeps it leaves its word. -/
 def StepOk (P : HSection) (I : Fe.EVM.Env) (S : SecFacts) (F : Frame) (g : Ghost) (hst : H.State)
     (w : World) (envH : HEnv) (s : HStmt) (L' : List Nat)
     (r : Except (Exit World) (Env × World)) : Prop :=
@@ -584,9 +585,30 @@ def StepOk (P : HSection) (I : Fe.EVM.Env) (S : SecFacts) (F : Frame) (g : Ghost
   ∃ envM' w', r = .ok (envM', w') ∧ ∃ envH' hst' g', Inv S hst' w' g' ∧
     EnvRel S.z F g' hst' envH' envM' L' ∧ GhostLe F.fpf g g' hst hst' ∧
     (∀ rest o, ExecBody P I envH' rest hst' o → ExecBody P I envH (s :: rest) hst o) ∧
+    (((∀ callee args, s.inst ≠ .base (.call callee args)) →
+      WriteLocalB g hst w w' ∧ NewLive F g g' hst' ∧
+        (F.bumpsStmt s = false → WriteLocal g hst w w')) ∧
+     ∀ callee args, s.inst = .base (.call callee args) → F.keeps.contains callee = true →
+       fpWord w'.memory = fpWord w.memory)
+
+/-- H's step of an instruction that ends in values is no call's. -/
+theorem stepInst_not_call {c : H.Ctx} {I : Fe.EVM.Env} {env : HEnv} {st st' : H.State} {i : HInst}
+    {vs : List H.Val} (h : stepInst c I env st i = .ok vs st') :
+    ∀ callee args, i ≠ .base (.call callee args) := by
+  rintro callee args rfl
+  simp [stepInst] at h
+
+/-- The write sets and free pointer a step that is no call leaves (the tail of `StepOk`). -/
+theorem StepOk.tail_nc {F : Frame} {g g' : Ghost} {hst hst' : H.State} {w w' : World} {s : HStmt}
+    (hnc : ∀ callee args, s.inst ≠ .base (.call callee args))
+    (h : WriteLocalB g hst w w' ∧ NewLive F g g' hst' ∧
+      (F.bumpsStmt s = false → WriteLocal g hst w w')) :
     ((∀ callee args, s.inst ≠ .base (.call callee args)) →
       WriteLocalB g hst w w' ∧ NewLive F g g' hst' ∧
-        (F.bumpsStmt s = false → WriteLocal g hst w w'))
+        (F.bumpsStmt s = false → WriteLocal g hst w w')) ∧
+     ∀ callee args, s.inst = .base (.call callee args) → F.keeps.contains callee = true →
+       fpWord w'.memory = fpWord w.memory :=
+  ⟨fun _ => h, fun callee args hc _ => absurd hc (hnc callee args)⟩
 
 /-- The machine statements `pre` of `s`'s template, run from `envM` and `w` with calls by any
     oracle, end in a result H's step at `s` matches. -/
@@ -654,7 +676,8 @@ theorem stepOk_pure1 {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} 
   have hdefs : s.defs = [x] := by simp [HStmt.defs, hd]
   refine Or.inr ⟨envM', w, rfl, envH.insert x v, hst, g, hI, ?_, GhostLe.refl _ _ _,
     fun rest o hr => ExecBody.step hstep hb hr,
-    fun _ => ⟨(WriteLocal.refl _ _ _).weak, NewLive.refl _ _ _, fun _ => WriteLocal.refl _ _ _⟩⟩
+    StepOk.tail_nc (stepInst_not_call hstep)
+      ⟨(WriteLocal.refl _ _ _).weak, NewLive.refl _ _ _, fun _ => WriteLocal.refl _ _ _⟩⟩
   refine envRel_step hE (fun y hy hn => hA.keep y hy (by rw [hdefs]; rwa [hd] at hn)) hb hkeep
     (fun y hy hn => hA.clob y (Or.inr hy) (by rw [hdefs]; rwa [hd] at hn)) (fun _ h => h) (fun _ _ h => h) ?_
   have hdt : F.decls.find? x = some tx := hA.dsts (x, tx) (by simp [hd])

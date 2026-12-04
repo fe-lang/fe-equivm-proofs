@@ -441,7 +441,8 @@ def TermGoal (I : Fe.EVM.Env) (S : SecFacts) (Dr : Derived) (fn : Fn) (b : HBloc
   (∃ envM' d' db dblk, r = .ok (.goto envM' d', w) ∧ stepTerm I envH hst t = .goto db.id ∧
     db ∈ fn.f.blocks ∧ fn.start db = some (d', dblk) ∧ EdgeRel S fn g hst (some b.id) db envH envM') ∨
   (∃ vals w' valsH, r = .ok (.done vals, w') ∧ stepTerm I envH hst t = .ret valsH ∧
-    Inv S hst w' g ∧ RetRel S g hst (fn.dret Dr) fn.f.rets valsH vals)
+    Inv S hst w' g ∧ RetRel S g hst (fn.dret Dr) fn.f.rets valsH vals ∧ w' = w ∧
+    ∃ ws, t = .base (.ret ws))
 
 /-- An exit of the machine that H's halt in the same exit excuses. -/
 theorem excuses_exit {e : Exit World} {α : Type} : Excuses (.ends (.error e))
@@ -734,7 +735,8 @@ theorem FnUnp.termBase {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be 
             · cases h0)
       simp only [runTerm, mapM_evalOperand hmws, pure_bind, Fe.M.exec_pure, Option.some.injEq] at hres
       subst hres
-      refine Or.inr (Or.inr ⟨_, w, valsH, rfl, by simp [stepTerm, hvals, forall₂_fits_scalar hfits], hI, ?_, hfits⟩)
+      refine Or.inr (Or.inr ⟨_, w, valsH, rfl, by simp [stepTerm, hvals, forall₂_fits_scalar hfits], hI,
+        ⟨?_, hfits⟩, rfl, vs, rfl⟩)
       rw [List.forall₂_map_right_iff]
       exact hrel.imp fun v m ⟨_, _, h1, h2, h3⟩ => ⟨m, rfl, h1, h2, h3⟩
     · cases hmt

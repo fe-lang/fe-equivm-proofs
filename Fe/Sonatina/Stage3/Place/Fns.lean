@@ -44,6 +44,7 @@ def frameOf (X : Facts) (k : Nat) (f : HFunc) (fl : FuncLower) (fr : FuncRec) : 
   fpf := fpOf X.fp k
   D := X.derived.has k
   bumps := fr.bumps
+  keeps := X.keeps
 
 /-- The callee places of the calls of the block with id `id`. -/
 def callsOf (c : FCtx) (f : HFunc) (id : Nat) : List Nat :=
@@ -61,9 +62,7 @@ def mkFn (src : HSection) (low : Module) (r : Record) (k : Nat) : Option Fn := d
     let L := liveRec fr f
     some { f, k, c, F := frameOf (secX src r) k f fl fr, L, pts := pointsOf f L, tb := fl.tb,
            cs := callsOf c f,
-           fresh := match entryOf src (placed src r) with
-             | some (ke, _, _) => if ke == k then (secX src r).fresh else .empty
-             | none => .empty }
+           fresh := (secX src r).freshAt k }
   else none
 
 /-- What `mkFn` and `check` give about one function. -/
@@ -77,9 +76,7 @@ structure FnUnp (src : HSection) (low : Module) (r : Record) (fn : Fn) (fr : Fun
   hc : fn.c = fctx src r fr fn.f fn.c.mf
   hfl : funcLower fn.c fn.f = some fl
   hF : fn.F = frameOf (secX src r) fn.k fn.f fl fr
-  hfresh : fn.fresh = match entryOf src (placed src r) with
-    | some (ke, _, _) => if ke == fn.k then (secX src r).fresh else .empty
-    | none => .empty
+  hfresh : fn.fresh = (secX src r).freshAt fn.k
   hL : fn.L = liveRec fr fn.f
   hpts : fn.pts = pointsOf fn.f fn.L
   htb : fn.tb = fl.tb
