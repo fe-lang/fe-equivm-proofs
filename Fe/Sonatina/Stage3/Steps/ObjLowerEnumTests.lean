@@ -2135,4 +2135,27 @@ def cxM : Cx :=
   | .error e => e == "a reference or an enum in an instruction the pass does not lower"
   | .ok _ => false
 
+/-! ### X11: a folded store of an enum is refused if the enum is not live or no value type
+
+`objStoreV` steps only at a value type; the layout of a type with a dead struct is no layout of the table. -/
+
+def leK (F : Ty) : LoweredEnum := ⟨"E", "E.l", 1, [(0, .int 256)], [[(0, F)]]⟩
+
+def cxF (F : Ty) (dead : List String) : Cx :=
+  ⟨enumDecl "E" [("a", [F])] ++ [("D", [.int 256])], [], [("E", "E.l")], [leK F], dead, [],
+    [(0, .objRef (.enum "E")), (1, F), (2, .enum "E")], [], [], [], []⟩
+
+def foldS : HStmt := ⟨[(2, .enum "E")], .enumMake "E" 0 [.op (.var 1)]⟩
+def foldS₂ : HStmt := ⟨[], .objStoreV (.enum "E") (.var 0) (.var 2)⟩
+
+#guard
+  match (cxF (.int 7) []).winFold foldS foldS₂ [] with
+  | .error e => e == "a folded store of an enum the pass leaves unlowered, or that is no value type"
+  | .ok _ => false
+
+#guard
+  match (cxF (.struct "D") ["D"]).winFold foldS foldS₂ [] with
+  | .error e => e == "a folded store of an enum the pass leaves unlowered, or that is no value type"
+  | .ok _ => false
+
 end Fe.Sonatina.Stage3.Place.ObjLower.Tests

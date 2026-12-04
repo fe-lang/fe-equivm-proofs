@@ -159,7 +159,9 @@ inductive WinFold (cx : Cx) (fresh : Nat → Prop) : HStmt → HStmt → List HS
       {stmts rest : List HStmt} (hn : cx.ren.lookup v = none) (hno : cx.noFold [o] = true)
       (ho : cx.opTy' o = some (.objRef (.enum E))) (hv : cx.variant E V = some (le, tys))
       (ha : cx.argsOk args tys = true)
-      (hg : GenRun fresh (enumWriteG cx.structs' le (cx.rn o) V (args.map cx.rnArg)) () stmts) :
+      (hg : GenRun fresh (enumWriteG cx.structs' le (cx.rn o) V (args.map cx.rnArg)) () stmts)
+      (hlv : liveTy cx.structs cx.em cx.dead sizeFuel (.enum E) = true)
+      (hvt : Ty.vType cx.structs sizeFuel (.enum E) = true) :
       WinFold cx fresh ⟨[(v, .enum E)], .enumMake E V args⟩ ⟨[], .objStoreV (.enum E) o (.var v)⟩
         (stmts ++ rest) rest
 
@@ -717,18 +719,22 @@ theorem winFold_spec {cx : Cx} {fresh : Nat → Prop} {s s₂ : HStmt} {out rest
                   split at h
                   · rename_i ha
                     split at h
-                    · simp at h
-                    · rename_i a stmts rest' zs hg
+                    · rename_i hlvt
+                      simp only [Bool.and_eq_true] at hlvt
                       split at h
-                      · rename_i hall
-                        simp only [Except.ok.injEq] at h
-                        subst h
-                        obtain ⟨hrun, hnd, hout⟩ := gen_spec hg
-                        subst hout
-                        cases a
-                        exact .fold hn hno ho hv ha ⟨zs, hrun, hnd,
-                          fun y hy => hf y (Cx.fresh_iff.mp (List.all_eq_true.mp hall y hy))⟩
                       · simp at h
+                      · rename_i a stmts rest' zs hg
+                        split at h
+                        · rename_i hall
+                          simp only [Except.ok.injEq] at h
+                          subst h
+                          obtain ⟨hrun, hnd, hout⟩ := gen_spec hg
+                          subst hout
+                          cases a
+                          exact .fold hn hno ho hv ha ⟨zs, hrun, hnd,
+                            fun y hy => hf y (Cx.fresh_iff.mp (List.all_eq_true.mp hall y hy))⟩ hlvt.1 hlvt.2
+                        · simp at h
+                    · simp at h
                   · simp at h
               · simp at h
             | imm _ _ => simp [Cx.winFold] at h

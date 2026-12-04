@@ -279,14 +279,15 @@ def leOf (cx : Cx) (E : String) : Option LoweredEnum := cx.les.find? (·.enumNam
 
 /-- The layout of the enum `E` and the field types of its variant `V` (before the pass), where the enum holds no
     reference, its lowered struct is `E`'s in the map, its tag is the table's, and the layout's fields of `V` are
-    the variant's fields lowered. -/
+    the variant's fields lowered, and the variant's index fits the tag. -/
 def variant (cx : Cx) (E : String) (V : Nat) : Option (LoweredEnum × List Ty) :=
   match cx.leOf E, enumVariants cx.structs E with
   | some le, some vss =>
     match vss[V]?, le.fields[V]? with
     | some tys, some wfs =>
       if !hasRef cx.structs sizeFuel (.enum E) && cx.em.lookup E == some le.loweredName &&
-          enumTagBits cx.structs E == some le.tagBits && wfs.map (·.2) == tys.map cx.lt then some (le, tys)
+          enumTagBits cx.structs E == some le.tagBits && wfs.map (·.2) == tys.map cx.lt &&
+          decide (V < 2 ^ le.tagBits) then some (le, tys)
       else none
     | _, _ => none
   | _, _ => none
@@ -435,10 +436,12 @@ def winFold (cx : Cx) (s s₂ : HStmt) (out : List HStmt) : Except String (List 
       | none => .error "a folded store of a variant the layout lacks, or of an enum that holds a reference"
       | some (le, tys) =>
         if cx.argsOk args tys then
-          match gen (enumWriteG cx.structs' le (cx.rn o) V (args.map cx.rnArg)) out with
-          | .error e => .error e
-          | .ok (_, _, rest, zs) =>
-            if zs.all cx.fresh then .ok rest else .error "a folded store defines an id that is not fresh"
+          if liveTy cx.structs cx.em cx.dead sizeFuel (.enum E) && Ty.vType cx.structs sizeFuel (.enum E) then
+            match gen (enumWriteG cx.structs' le (cx.rn o) V (args.map cx.rnArg)) out with
+            | .error e => .error e
+            | .ok (_, _, rest, zs) =>
+              if zs.all cx.fresh then .ok rest else .error "a folded store defines an id that is not fresh"
+          else .error "a folded store of an enum the pass leaves unlowered, or that is no value type"
         else .error "the arguments of an enum.make are not the variant's fields"
     else .error "an enum.make and the store of it are not a fold"
   | _, _, _, _ => .error "an enum.make and the store of it are not a fold"
