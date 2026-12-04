@@ -54,18 +54,24 @@ inductive Win (cx : Cx) (fresh : Nat → Prop) : HStmt → List HStmt → List H
         (⟨[(v, .ptr (cx.lt T))], .base (.alloca (cx.lt T))⟩ :: rest) rest
   | proj {baseTy R : Ty} {base : Operand} {idxs : List Operand} {v : Nat} {rest : List HStmt}
       (hb : cx.opTy' base = some (.objRef baseTy)) (hi : idxs.any cx.refOp = false)
-      (hm : mentionsRef baseTy = false) (hp : cx.pathOk sizeFuel baseTy idxs = true) :
+      (hm : mentionsRef baseTy = false) (hp : cx.pathOk sizeFuel baseTy idxs = true)
+      (hsz : (H.sizeOf cx.structs sizeFuel baseTy).isSome = true)
+      (hlv : liveTy cx.structs cx.em cx.dead sizeFuel baseTy = true) :
       Win cx fresh ⟨[(v, .objRef R)], .objProj baseTy base idxs⟩
         (⟨[(v, .ptr (cx.lt R))], .gep (.ptr (cx.lt baseTy)) (cx.rn base)
           (.imm 64 0 :: idxs.map cx.rn)⟩ :: rest) rest
   | index {e E : Ty} {len : Nat} {base idx : Operand} {v : Nat} {rest : List HStmt}
-      (hb : cx.opTy' base = some (.objRef (.array e len))) (hw : cx.opTy' idx = some (.int 256)) :
+      (hb : cx.opTy' base = some (.objRef (.array e len))) (hw : cx.opTy' idx = some (.int 256))
+      (hsz : (H.sizeOf cx.structs sizeFuel (.array e len)).isSome = true)
+      (hlv : liveTy cx.structs cx.em cx.dead sizeFuel (.array e len) = true) :
       Win cx fresh ⟨[(v, .objRef E)], .objIndex (.array e len) base idx⟩
         (⟨[(v, .ptr (cx.lt E))], .gep (.ptr (cx.lt (.array e len))) (cx.rn base)
           [.imm 64 0, cx.rn idx]⟩ :: rest) rest
   | indexNarrow {e E : Ty} {len w : Nat} {base idx : Operand} {v z : Nat} {rest : List HStmt}
       (hb : cx.opTy' base = some (.objRef (.array e len))) (hw : cx.opTy' idx = some (.int w))
-      (hw256 : w < 256) (hi : cx.idxOk idx w = true) (hz : fresh z) :
+      (hw256 : w < 256) (hi : cx.idxOk idx w = true) (hz : fresh z)
+      (hsz : (H.sizeOf cx.structs sizeFuel (.array e len)).isSome = true)
+      (hlv : liveTy cx.structs cx.em cx.dead sizeFuel (.array e len) = true) :
       Win cx fresh ⟨[(v, .objRef E)], .objIndex (.array e len) base idx⟩
         (⟨[(z, .int 256)], .base (.cast .zext (cx.rn idx) (.int 256))⟩ ::
           ⟨[(v, .ptr (cx.lt E))], .gep (.ptr (cx.lt (.array e len))) (cx.rn base)
@@ -77,7 +83,8 @@ inductive Win (cx : Cx) (fresh : Nat → Prop) : HStmt → List HStmt → List H
         (⟨[(v, cx.lt ty)], .base (.mload (cx.rn obj) (cx.lt ty))⟩ :: rest) rest
   | store {ty : Ty} {obj val : Operand} {rest : List HStmt}
       (ho : cx.opTy' obj = some (.objRef ty)) (hv : cx.opTy' val = some ty)
-      (hc : hasRef cx.structs sizeFuel ty = false) (hs : cx.sizePos ty = true) :
+      (hc : hasRef cx.structs sizeFuel ty = false) (hs : cx.sizePos ty = true)
+      (hh : Ty.hType cx.structs sizeFuel ty = true) :
       Win cx fresh ⟨[], .objStore ty obj val⟩
         (⟨[], .base (.mstore (cx.rn obj) (cx.rn val) (cx.lt ty))⟩ :: rest) rest
   /-- `obj.store` at a type that holds an enum (`objStoreV`): one `mstore` of the lowered type. -/
@@ -117,19 +124,25 @@ inductive Win (cx : Cx) (fresh : Nat → Prop) : HStmt → List HStmt → List H
       Win cx fresh ⟨[(v, F)], .enumExtract a V k⟩ (stmts ++ rest) rest
   | enumGetTag {o : Operand} {v : Nat} {E : String} {W : Nat} {le : LoweredEnum} {stmts rest : List HStmt}
       (hl : cx.tagged E W = some le) (ho : cx.opTy' o = some (.objRef (.enum E)))
-      (hg : GenAt cx fresh v (enumGetTagG le (cx.rn o)) stmts) :
+      (hg : GenAt cx fresh v (enumGetTagG le (cx.rn o)) stmts)
+      (hsz : (H.sizeOf cx.structs sizeFuel (.enum E)).isSome = true)
+      (hlv : liveTy cx.structs cx.em cx.dead sizeFuel (.enum E) = true) :
       Win cx fresh ⟨[(v, .int W)], .enumGetTag E o⟩ (stmts ++ rest) rest
   /-- `enum.assert_variant_ref`: deleted, its result named by its operand. -/
   | enumAssertVariantRef {E : String} {vO vR V : Nat} {vss : List (List Ty)} {out : List HStmt}
       (hvs : enumVariants cx.structs E = some vss) (hV : V < vss.length) (hl : (cx.leOf E).isSome = true)
       (hd : cx.decls.lookup vO = some (.objRef (.enum E)))
       (hr : cx.ren.lookup vR = some (S11a.renId cx.ren vO))
-      (hch : cx.ren.lookup vO = none ∨ vO ∈ cx.fdefs) :
+      (hch : cx.ren.lookup vO = none ∨ vO ∈ cx.fdefs)
+      (hsz : (H.sizeOf cx.structs sizeFuel (.enum E)).isSome = true)
+      (hlv : liveTy cx.structs cx.em cx.dead sizeFuel (.enum E) = true) :
       Win cx fresh ⟨[(vR, .objRef (.enum E))], .enumAssertVariantRef E (.var vO) V⟩ out out
   | enumProj {E : String} {o : Operand} {V k v : Nat} {F : Ty} {le : LoweredEnum} {tys : List Ty}
       {stmts rest : List HStmt} (ho : cx.opTy' o = some (.objRef (.enum E))) (hv : cx.variant E V = some (le, tys))
       (hk : tys[k]? = some F) (hw : wordsOf cx.structs' (cx.lt F) ≠ some 0)
-      (hg : GenAt cx fresh v (enumProjG cx.structs' le (cx.rn o) V k) stmts) :
+      (hg : GenAt cx fresh v (enumProjG cx.structs' le (cx.rn o) V k) stmts)
+      (hsz : (H.sizeOf cx.structs sizeFuel (.enum E)).isSome = true)
+      (hlv : liveTy cx.structs cx.em cx.dead sizeFuel (.enum E) = true) :
       Win cx fresh ⟨[(v, .objRef F)], .enumProj E o V k⟩ (stmts ++ rest) rest
   | plain {s : HStmt} {rest : List HStmt} (hn : HInst.isObj s.inst = false)
       (hinv : cx.needsCheck s = true → cx.refStmtOk s = .ok ()) :
@@ -194,14 +207,18 @@ theorem freshWin_spec {cx : Cx} {fresh : Nat → Prop} {v : Nat} {g : GM Operand
 
 /-! ## The windows of the object instructions -/
 
+theorem pteeOk_split {cx : Cx} {P : Ty} (h : cx.pteeOk P = true) :
+    (H.sizeOf cx.structs sizeFuel P).isSome = true ∧ liveTy cx.structs cx.em cx.dead sizeFuel P = true := by
+  simpa only [Cx.pteeOk, Bool.and_eq_true] using h
+
 theorem win_alloc_spec {cx : Cx} {fresh : Nat → Prop} {T : Ty} {dsts : List (Nat × Ty)} {out rest : List HStmt}
-    {ks : List Nat} (h : cx.win ⟨dsts, .objAlloc T⟩ out = .ok (rest, ks)) :
+    {ks : List Nat} (h : cx.winCore ⟨dsts, .objAlloc T⟩ out = .ok (rest, ks)) :
     Win cx fresh ⟨dsts, .objAlloc T⟩ out rest := by
   rcases dsts with _ | ⟨⟨v, ty⟩, _ | ⟨d2, ds⟩⟩
-  · simp [Cx.win] at h
+  · simp [Cx.winCore] at h
   · cases ty with
     | objRef T₀ =>
-      simp only [Cx.win] at h
+      simp only [Cx.winCore] at h
       rcases out with _ | ⟨s', rest'⟩
       · simp at h
       · simp only [] at h
@@ -217,18 +234,18 @@ theorem win_alloc_spec {cx : Cx} {fresh : Nat → Prop} {T : Ty} {dsts : List (N
             exact Win.alloc hsz.1 hsz.2
           · simp at h
         · split at h <;> simp at h
-    | _ => simp [Cx.win] at h
-  · simp [Cx.win] at h
+    | _ => simp [Cx.winCore] at h
+  · simp [Cx.winCore] at h
 
 theorem win_proj_spec {cx : Cx} {fresh : Nat → Prop} {baseTy : Ty} {base : Operand} {idxs : List Operand}
-    {dsts : List (Nat × Ty)} {out rest : List HStmt} {ks : List Nat}
-    (h : cx.win ⟨dsts, .objProj baseTy base idxs⟩ out = .ok (rest, ks)) :
+    {dsts : List (Nat × Ty)} {out rest : List HStmt} {ks : List Nat} (hpt : cx.pteeOk baseTy = true)
+    (h : cx.winCore ⟨dsts, .objProj baseTy base idxs⟩ out = .ok (rest, ks)) :
     Win cx fresh ⟨dsts, .objProj baseTy base idxs⟩ out rest := by
   rcases dsts with _ | ⟨⟨v, ty⟩, _ | ⟨d2, ds⟩⟩
-  · simp [Cx.win] at h
+  · simp [Cx.winCore] at h
   · cases ty with
     | objRef R =>
-      simp only [Cx.win] at h
+      simp only [Cx.winCore] at h
       rcases out with _ | ⟨s', rest'⟩
       · simp at h
       · simp only [] at h
@@ -238,20 +255,20 @@ theorem win_proj_spec {cx : Cx} {fresh : Nat → Prop} {baseTy : Ty} {base : Ope
           obtain ⟨⟨⟨⟨hb, hi⟩, hm⟩, hp⟩, rfl⟩ := hc
           simp only [Except.ok.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, -⟩ := h
-          exact Win.proj hb hi hm hp
+          exact Win.proj hb hi hm hp (pteeOk_split hpt).1 (pteeOk_split hpt).2
         · simp at h
-    | _ => simp [Cx.win] at h
-  · simp [Cx.win] at h
+    | _ => simp [Cx.winCore] at h
+  · simp [Cx.winCore] at h
 
 theorem win_index_spec {cx : Cx} {fresh : Nat → Prop} {baseTy : Ty} {base idx : Operand}
     {dsts : List (Nat × Ty)} {out rest : List HStmt} {ks : List Nat} (hf : ∀ y, cx.FreshP y → fresh y)
-    (h : cx.win ⟨dsts, .objIndex baseTy base idx⟩ out = .ok (rest, ks)) :
+    (hpt : cx.pteeOk baseTy = true) (h : cx.winCore ⟨dsts, .objIndex baseTy base idx⟩ out = .ok (rest, ks)) :
     Win cx fresh ⟨dsts, .objIndex baseTy base idx⟩ out rest := by
   rcases dsts with _ | ⟨⟨v, ty⟩, _ | ⟨d2, ds⟩⟩
-  · simp [Cx.win] at h
+  · simp [Cx.winCore] at h
   · cases ty with
     | objRef E =>
-      simp only [Cx.win] at h
+      simp only [Cx.winCore] at h
       cases baseTy with
       | array e len =>
         rcases hidx : cx.opTy' idx with _ | ity
@@ -275,7 +292,7 @@ theorem win_index_spec {cx : Cx} {fresh : Nat → Prop} {baseTy : Ty} {base idx 
                     obtain ⟨rfl, -⟩ := h
                     simp only [beq_iff_eq] at hw
                     subst hw
-                    exact Win.index hb hidx
+                    exact Win.index hb hidx (pteeOk_split hpt).1 (pteeOk_split hpt).2
                   · simp at h
                 · have hw' : (w == 256) = false := by simpa using hw
                   simp only [hw', Bool.false_eq_true, ↓reduceIte] at h
@@ -294,7 +311,8 @@ theorem win_index_spec {cx : Cx} {fresh : Nat → Prop} {baseTy : Ty} {base idx 
                           simp only [Except.ok.injEq, Prod.mk.injEq] at h
                           obtain ⟨rfl, -⟩ := h
                           subst h1 h2
-                          exact Win.indexNarrow hb hidx hlt'.1 hlt'.2 (hf z (Cx.fresh_iff.mp h3))
+                          exact Win.indexNarrow hb hidx hlt'.1 hlt'.2 (hf z (Cx.fresh_iff.mp h3)) (pteeOk_split hpt).1
+                            (pteeOk_split hpt).2
                         · simp at h
                       · simp at h
                     · simp at h
@@ -303,15 +321,15 @@ theorem win_index_spec {cx : Cx} {fresh : Nat → Prop} {baseTy : Ty} {base idx 
                 simp at h
           | _ => rw [hidx] at h; simp at h
       | _ => simp at h
-    | _ => simp [Cx.win] at h
-  · simp [Cx.win] at h
+    | _ => simp [Cx.winCore] at h
+  · simp [Cx.winCore] at h
 
 theorem win_load_spec {cx : Cx} {fresh : Nat → Prop} {ty : Ty} {obj : Operand} {dsts : List (Nat × Ty)}
-    {out rest : List HStmt} {ks : List Nat} (h : cx.win ⟨dsts, .objLoad ty obj⟩ out = .ok (rest, ks)) :
+    {out rest : List HStmt} {ks : List Nat} (h : cx.winCore ⟨dsts, .objLoad ty obj⟩ out = .ok (rest, ks)) :
     Win cx fresh ⟨dsts, .objLoad ty obj⟩ out rest := by
   rcases dsts with _ | ⟨⟨v, ty₀⟩, _ | ⟨d2, ds⟩⟩
-  · simp [Cx.win] at h
-  · simp only [Cx.win] at h
+  · simp [Cx.winCore] at h
+  · simp only [Cx.winCore] at h
     rcases out with _ | ⟨s', rest'⟩
     · simp at h
     · simp only [] at h
@@ -323,13 +341,13 @@ theorem win_load_spec {cx : Cx} {fresh : Nat → Prop} {ty : Ty} {obj : Operand}
         obtain ⟨rfl, -⟩ := h
         exact Win.load ho hr hvt hsz
       · simp at h
-  · simp [Cx.win] at h
+  · simp [Cx.winCore] at h
 
 theorem win_store_spec {cx : Cx} {fresh : Nat → Prop} {ty : Ty} {obj val : Operand} {dsts : List (Nat × Ty)}
-    {out rest : List HStmt} {ks : List Nat} (h : cx.win ⟨dsts, .objStore ty obj val⟩ out = .ok (rest, ks)) :
+    {out rest : List HStmt} {ks : List Nat} (h : cx.winCore ⟨dsts, .objStore ty obj val⟩ out = .ok (rest, ks)) :
     Win cx fresh ⟨dsts, .objStore ty obj val⟩ out rest := by
   rcases dsts with _ | ⟨d1, ds⟩
-  · simp only [Cx.win] at h
+  · simp only [Cx.winCore] at h
     rcases out with _ | ⟨s', rest'⟩
     · simp at h
     · simp only [] at h
@@ -337,17 +355,20 @@ theorem win_store_spec {cx : Cx} {fresh : Nat → Prop} {ty : Ty} {obj val : Ope
       · rename_i hc
         simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, Bool.not_eq_true'] at hc
         obtain ⟨⟨⟨⟨ho, hv⟩, hr⟩, hsz⟩, rfl⟩ := hc
-        simp only [Except.ok.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, -⟩ := h
-        exact Win.store ho hv hr hsz
+        split at h
+        · rename_i hh
+          simp only [Except.ok.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, -⟩ := h
+          exact Win.store ho hv hr hsz hh
+        · simp at h
       · simp at h
-  · simp [Cx.win] at h
+  · simp [Cx.winCore] at h
 
 theorem win_storeV_spec {cx : Cx} {fresh : Nat → Prop} {ty : Ty} {obj val : Operand} {dsts : List (Nat × Ty)}
-    {out rest : List HStmt} {ks : List Nat} (h : cx.win ⟨dsts, .objStoreV ty obj val⟩ out = .ok (rest, ks)) :
+    {out rest : List HStmt} {ks : List Nat} (h : cx.winCore ⟨dsts, .objStoreV ty obj val⟩ out = .ok (rest, ks)) :
     Win cx fresh ⟨dsts, .objStoreV ty obj val⟩ out rest := by
   rcases dsts with _ | ⟨d1, ds⟩
-  · simp only [Cx.win] at h
+  · simp only [Cx.winCore] at h
     rcases out with _ | ⟨s', rest'⟩
     · simp at h
     · simp only [] at h
@@ -359,18 +380,18 @@ theorem win_storeV_spec {cx : Cx} {fresh : Nat → Prop} {ty : Ty} {obj val : Op
         obtain ⟨rfl, -⟩ := h
         exact Win.storeV ho hv hr hvt hsz
       · simp at h
-  · simp [Cx.win] at h
+  · simp [Cx.winCore] at h
 
 theorem win_materialize_spec {cx : Cx} {fresh : Nat → Prop} {ty : Ty} {o : Operand} {dsts : List (Nat × Ty)}
-    {out rest : List HStmt} {ks : List Nat} (h : cx.win ⟨dsts, .objMaterializeStack ty o⟩ out = .ok (rest, ks)) :
+    {out rest : List HStmt} {ks : List Nat} (h : cx.winCore ⟨dsts, .objMaterializeStack ty o⟩ out = .ok (rest, ks)) :
     Win cx fresh ⟨dsts, .objMaterializeStack ty o⟩ out rest := by
   cases o with
   | var vO =>
     rcases dsts with _ | ⟨⟨vR, ty₁⟩, _ | ⟨d2, ds⟩⟩
-    · simp [Cx.win] at h
+    · simp [Cx.winCore] at h
     · cases ty₁ with
       | ptr ty₀ =>
-        simp only [Cx.win] at h
+        simp only [Cx.winCore] at h
         split at h
         · rename_i hc
           simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', Bool.or_eq_true, Option.isNone_iff_eq_none,
@@ -380,21 +401,21 @@ theorem win_materialize_spec {cx : Cx} {fresh : Nat → Prop} {ty : Ty} {o : Ope
           obtain ⟨rfl, -⟩ := h
           exact Win.materialize hd hc' hr hch
         · simp at h
-      | _ => simp [Cx.win] at h
-    · simp [Cx.win] at h
-  | imm _ _ => simp [Cx.win] at h
+      | _ => simp [Cx.winCore] at h
+    · simp [Cx.winCore] at h
+  | imm _ _ => simp [Cx.winCore] at h
 
 /-! ## The windows of the enum instructions -/
 
 theorem win_enumMake_spec {cx : Cx} {fresh : Nat → Prop} {E : String} {V : Nat} {args : List AggArg}
     {dsts : List (Nat × Ty)} {out rest : List HStmt} {ks : List Nat} (hf : ∀ y, cx.FreshP y → fresh y)
-    (h : cx.win ⟨dsts, .enumMake E V args⟩ out = .ok (rest, ks)) :
+    (h : cx.winCore ⟨dsts, .enumMake E V args⟩ out = .ok (rest, ks)) :
     Win cx fresh ⟨dsts, .enumMake E V args⟩ out rest := by
   rcases dsts with _ | ⟨⟨v, ty⟩, _ | ⟨d2, ds⟩⟩
-  · simp [Cx.win] at h
+  · simp [Cx.winCore] at h
   · cases ty with
     | enum E₀ =>
-      simp only [Cx.win] at h
+      simp only [Cx.winCore] at h
       split at h
       · rename_i hE
         simp only [beq_iff_eq] at hE
@@ -410,18 +431,18 @@ theorem win_enumMake_spec {cx : Cx} {fresh : Nat → Prop} {E : String} {V : Nat
             exact Win.enumMake hv ha hg
           · simp at h
       · simp at h
-    | _ => simp [Cx.win] at h
-  · simp [Cx.win] at h
+    | _ => simp [Cx.winCore] at h
+  · simp [Cx.winCore] at h
 
 theorem win_enumTag_spec {cx : Cx} {fresh : Nat → Prop} {a : Operand} {dsts : List (Nat × Ty)}
     {out rest : List HStmt} {ks : List Nat} (hf : ∀ y, cx.FreshP y → fresh y)
-    (h : cx.win ⟨dsts, .enumTag a⟩ out = .ok (rest, ks)) :
+    (h : cx.winCore ⟨dsts, .enumTag a⟩ out = .ok (rest, ks)) :
     Win cx fresh ⟨dsts, .enumTag a⟩ out rest := by
   rcases dsts with _ | ⟨⟨v, ty⟩, _ | ⟨d2, ds⟩⟩
-  · simp [Cx.win] at h
+  · simp [Cx.winCore] at h
   · cases ty with
     | int W =>
-      simp only [Cx.win] at h
+      simp only [Cx.winCore] at h
       split at h
       · rename_i E ha
         split at h
@@ -431,20 +452,20 @@ theorem win_enumTag_spec {cx : Cx} {fresh : Nat → Prop} {a : Operand} {dsts : 
           exact Win.enumTag ha hl hg
         · simp at h
       · simp at h
-    | _ => simp [Cx.win] at h
-  · simp [Cx.win] at h
+    | _ => simp [Cx.winCore] at h
+  · simp [Cx.winCore] at h
 
 theorem win_enumIsVariant_spec {cx : Cx} {fresh : Nat → Prop} {a : Operand} {V : Nat} {dsts : List (Nat × Ty)}
     {out rest : List HStmt} {ks : List Nat} (hf : ∀ y, cx.FreshP y → fresh y)
-    (h : cx.win ⟨dsts, .enumIsVariant a V⟩ out = .ok (rest, ks)) :
+    (h : cx.winCore ⟨dsts, .enumIsVariant a V⟩ out = .ok (rest, ks)) :
     Win cx fresh ⟨dsts, .enumIsVariant a V⟩ out rest := by
   rcases dsts with _ | ⟨⟨v, ty⟩, _ | ⟨d2, ds⟩⟩
-  · simp [Cx.win] at h
+  · simp [Cx.winCore] at h
   · cases ty with
     | int W =>
       by_cases hW : W = 1
       · subst hW
-        simp only [Cx.win] at h
+        simp only [Cx.winCore] at h
         split at h
         · rename_i E ha
           split at h
@@ -457,16 +478,16 @@ theorem win_enumIsVariant_spec {cx : Cx} {fresh : Nat → Prop} {a : Operand} {V
             · simp at h
           · simp at h
         · simp at h
-      · simp [Cx.win, hW] at h
-    | _ => simp [Cx.win] at h
-  · simp [Cx.win] at h
+      · simp [Cx.winCore, hW] at h
+    | _ => simp [Cx.winCore] at h
+  · simp [Cx.winCore] at h
 
 theorem win_enumAssertVariant_spec {cx : Cx} {fresh : Nat → Prop} {a : Operand} {V : Nat}
     {dsts : List (Nat × Ty)} {out rest : List HStmt} {ks : List Nat}
-    (h : cx.win ⟨dsts, .enumAssertVariant a V⟩ out = .ok (rest, ks)) :
+    (h : cx.winCore ⟨dsts, .enumAssertVariant a V⟩ out = .ok (rest, ks)) :
     Win cx fresh ⟨dsts, .enumAssertVariant a V⟩ out rest := by
   rcases dsts with _ | ⟨d1, ds⟩
-  · simp only [Cx.win] at h
+  · simp only [Cx.winCore] at h
     split at h
     · rename_i E ha
       split at h
@@ -479,15 +500,15 @@ theorem win_enumAssertVariant_spec {cx : Cx} {fresh : Nat → Prop} {a : Operand
         · simp at h
       · simp at h
     · simp at h
-  · simp [Cx.win] at h
+  · simp [Cx.winCore] at h
 
 theorem win_enumExtract_spec {cx : Cx} {fresh : Nat → Prop} {a : Operand} {V k : Nat} {dsts : List (Nat × Ty)}
     {out rest : List HStmt} {ks : List Nat} (hf : ∀ y, cx.FreshP y → fresh y)
-    (h : cx.win ⟨dsts, .enumExtract a V k⟩ out = .ok (rest, ks)) :
+    (h : cx.winCore ⟨dsts, .enumExtract a V k⟩ out = .ok (rest, ks)) :
     Win cx fresh ⟨dsts, .enumExtract a V k⟩ out rest := by
   rcases dsts with _ | ⟨⟨v, F⟩, _ | ⟨d2, ds⟩⟩
-  · simp [Cx.win] at h
-  · simp only [Cx.win] at h
+  · simp [Cx.winCore] at h
+  · simp only [Cx.winCore] at h
     split at h
     · rename_i E ha
       split at h
@@ -502,17 +523,17 @@ theorem win_enumExtract_spec {cx : Cx} {fresh : Nat → Prop} {a : Operand} {V k
         · simp at h
       · simp at h
     · simp at h
-  · simp [Cx.win] at h
+  · simp [Cx.winCore] at h
 
 theorem win_enumGetTag_spec {cx : Cx} {fresh : Nat → Prop} {E : String} {o : Operand} {dsts : List (Nat × Ty)}
-    {out rest : List HStmt} {ks : List Nat} (hf : ∀ y, cx.FreshP y → fresh y)
-    (h : cx.win ⟨dsts, .enumGetTag E o⟩ out = .ok (rest, ks)) :
+    {out rest : List HStmt} {ks : List Nat} (hf : ∀ y, cx.FreshP y → fresh y) (hpt : cx.pteeOk (.enum E) = true)
+    (h : cx.winCore ⟨dsts, .enumGetTag E o⟩ out = .ok (rest, ks)) :
     Win cx fresh ⟨dsts, .enumGetTag E o⟩ out rest := by
   rcases dsts with _ | ⟨⟨v, ty⟩, _ | ⟨d2, ds⟩⟩
-  · simp [Cx.win] at h
+  · simp [Cx.winCore] at h
   · cases ty with
     | int W =>
-      simp only [Cx.win] at h
+      simp only [Cx.winCore] at h
       split at h
       · rename_i le hl
         split at h
@@ -520,25 +541,25 @@ theorem win_enumGetTag_spec {cx : Cx} {fresh : Nat → Prop} {E : String} {o : O
           simp only [beq_iff_eq] at ho
           obtain ⟨-, stmts, hout, hg⟩ := freshWin_spec hf h
           subst hout
-          exact Win.enumGetTag hl ho hg
+          exact Win.enumGetTag hl ho hg (pteeOk_split hpt).1 (pteeOk_split hpt).2
         · simp at h
       · simp at h
-    | _ => simp [Cx.win] at h
-  · simp [Cx.win] at h
+    | _ => simp [Cx.winCore] at h
+  · simp [Cx.winCore] at h
 
 theorem win_enumAssertVariantRef_spec {cx : Cx} {fresh : Nat → Prop} {E : String} {o : Operand} {V : Nat}
-    {dsts : List (Nat × Ty)} {out rest : List HStmt} {ks : List Nat}
-    (h : cx.win ⟨dsts, .enumAssertVariantRef E o V⟩ out = .ok (rest, ks)) :
+    {dsts : List (Nat × Ty)} {out rest : List HStmt} {ks : List Nat} (hpt : cx.pteeOk (.enum E) = true)
+    (h : cx.winCore ⟨dsts, .enumAssertVariantRef E o V⟩ out = .ok (rest, ks)) :
     Win cx fresh ⟨dsts, .enumAssertVariantRef E o V⟩ out rest := by
   cases o with
   | var vO =>
     rcases dsts with _ | ⟨⟨vR, ty⟩, _ | ⟨d2, ds⟩⟩
-    · simp [Cx.win] at h
+    · simp [Cx.winCore] at h
     · cases ty with
       | objRef T =>
         cases T with
         | enum E₀ =>
-          simp only [Cx.win] at h
+          simp only [Cx.winCore] at h
           split at h
           · rename_i vss hvs
             split at h
@@ -548,23 +569,23 @@ theorem win_enumAssertVariantRef_spec {cx : Cx} {fresh : Nat → Prop} {E : Stri
               obtain ⟨⟨⟨⟨⟨rfl, hV⟩, hl⟩, hd⟩, hr⟩, hch⟩ := hc
               simp only [Except.ok.injEq, Prod.mk.injEq] at h
               obtain ⟨rfl, -⟩ := h
-              exact Win.enumAssertVariantRef hvs hV hl hd hr hch
+              exact Win.enumAssertVariantRef hvs hV hl hd hr hch (pteeOk_split hpt).1 (pteeOk_split hpt).2
             · simp at h
           · simp at h
-        | _ => simp [Cx.win] at h
-      | _ => simp [Cx.win] at h
-    · simp [Cx.win] at h
-  | imm _ _ => simp [Cx.win] at h
+        | _ => simp [Cx.winCore] at h
+      | _ => simp [Cx.winCore] at h
+    · simp [Cx.winCore] at h
+  | imm _ _ => simp [Cx.winCore] at h
 
 theorem win_enumProj_spec {cx : Cx} {fresh : Nat → Prop} {E : String} {o : Operand} {V k : Nat}
     {dsts : List (Nat × Ty)} {out rest : List HStmt} {ks : List Nat} (hf : ∀ y, cx.FreshP y → fresh y)
-    (h : cx.win ⟨dsts, .enumProj E o V k⟩ out = .ok (rest, ks)) :
+    (hpt : cx.pteeOk (.enum E) = true) (h : cx.winCore ⟨dsts, .enumProj E o V k⟩ out = .ok (rest, ks)) :
     Win cx fresh ⟨dsts, .enumProj E o V k⟩ out rest := by
   rcases dsts with _ | ⟨⟨v, ty⟩, _ | ⟨d2, ds⟩⟩
-  · simp [Cx.win] at h
+  · simp [Cx.winCore] at h
   · cases ty with
     | objRef F =>
-      simp only [Cx.win] at h
+      simp only [Cx.winCore] at h
       split at h
       · rename_i E₀ le tys ho hv
         split at h
@@ -573,19 +594,28 @@ theorem win_enumProj_spec {cx : Cx} {fresh : Nat → Prop} {E : String} {o : Ope
           obtain ⟨⟨rfl, hk⟩, hw⟩ := hc
           obtain ⟨-, stmts, hout, hg⟩ := freshWin_spec hf h
           subst hout
-          exact Win.enumProj ho hv hk hw hg
+          exact Win.enumProj ho hv hk hw hg (pteeOk_split hpt).1 (pteeOk_split hpt).2
         · simp at h
       · simp at h
-    | _ => simp [Cx.win] at h
-  · simp [Cx.win] at h
+    | _ => simp [Cx.winCore] at h
+  · simp [Cx.winCore] at h
+
+theorem pteeInst_of {cx : Cx} {i : HInst} {P : Ty} (hpi : cx.pteeInst i = true) (hP : i.pointee = some P) :
+    cx.pteeOk P = true := by
+  simpa [Cx.pteeInst, hP] using hpi
 
 theorem win_spec {cx : Cx} {fresh : Nat → Prop} {s : HStmt} {out rest : List HStmt} {ks : List Nat}
-    (hf : ∀ y, cx.FreshP y → fresh y) (h : cx.win s out = .ok (rest, ks)) : Win cx fresh s out rest := by
+    (hf : ∀ y, cx.FreshP y → fresh y) (h₀ : cx.win s out = .ok (rest, ks)) : Win cx fresh s out rest := by
+  have hpi : cx.pteeInst s.inst = true := by
+    by_contra hc
+    simp [Cx.win, hc] at h₀
+  have h : cx.winCore s out = .ok (rest, ks) := by simpa [Cx.win, hpi] using h₀
+  clear h₀
   obtain ⟨dsts, inst⟩ := s
   cases inst with
   | objAlloc T => exact win_alloc_spec h
-  | objProj baseTy base idxs => exact win_proj_spec h
-  | objIndex baseTy base idx => exact win_index_spec hf h
+  | objProj baseTy base idxs => exact win_proj_spec (pteeInst_of (P := baseTy) hpi rfl) h
+  | objIndex baseTy base idx => exact win_index_spec hf (pteeInst_of (P := baseTy) hpi rfl) h
   | objLoad ty obj => exact win_load_spec h
   | objStore ty obj val => exact win_store_spec h
   | objStoreV ty obj val => exact win_storeV_spec h
@@ -595,11 +625,11 @@ theorem win_spec {cx : Cx} {fresh : Nat → Prop} {s : HStmt} {out rest : List H
   | enumIsVariant a V => exact win_enumIsVariant_spec hf h
   | enumAssertVariant a V => exact win_enumAssertVariant_spec h
   | enumExtract a V k => exact win_enumExtract_spec hf h
-  | enumGetTag E o => exact win_enumGetTag_spec hf h
-  | enumAssertVariantRef E o V => exact win_enumAssertVariantRef_spec h
-  | enumProj E o V k => exact win_enumProj_spec hf h
+  | enumGetTag E o => exact win_enumGetTag_spec hf (pteeInst_of (P := .enum E) hpi rfl) h
+  | enumAssertVariantRef E o V => exact win_enumAssertVariantRef_spec (pteeInst_of (P := .enum E) hpi rfl) h
+  | enumProj E o V k => exact win_enumProj_spec hf (pteeInst_of (P := .enum E) hpi rfl) h
   | _ =>
-    simp only [Cx.win] at h
+    simp only [Cx.winCore] at h
     rcases out with _ | ⟨s', rest'⟩
     · simp at h
     · simp only [] at h

@@ -2036,4 +2036,45 @@ lowered struct); the `obj.alloc` of the input has no step then.  A struct that h
   | .error e => e == "an object allocated at a type with no size, or one the pass leaves unlowered"
   | .ok _ => false
 
+/-! ### X6: an instruction on a reference to a type with no size is refused
+
+`obj.proj`, `obj.index`, `enum.proj`, `enum.get_tag` and `enum.assert_variant_ref` check the type behind the reference
+(`pteeOk`) before looking at the output: the declared `objref<P>` says nothing of `P`. -/
+
+def cxR : Cx := ⟨[("R", [.struct "R"])], [("R", [.struct "R"])], [], [], [], [], [], [], [], [], []⟩
+
+def pteeMsg : String := "an object instruction on a type with no size, or one the pass leaves unlowered"
+
+def refusedPtee (s : HStmt) : Bool :=
+  match cxR.win s [] with
+  | .error e => e == pteeMsg
+  | .ok _ => false
+
+#guard refusedPtee ⟨[(1, .objRef (.int 256))], .objProj (.struct "R") (.var 0) [.imm 64 0]⟩
+#guard refusedPtee ⟨[(1, .objRef (.struct "R"))], .objIndex (.array (.struct "R") 2) (.var 0) (.var 1)⟩
+#guard refusedPtee ⟨[(1, .int 8)], .enumGetTag "E" (.var 0)⟩
+#guard refusedPtee ⟨[(1, .objRef (.enum "E"))], .enumAssertVariantRef "E" (.var 0) 0⟩
+#guard refusedPtee ⟨[(1, .objRef (.int 256))], .enumProj "E" (.var 0) 0 0⟩
+
+-- A statement that names no pointee is not checked by it.
+#guard !refusedPtee ⟨[(1, .int 256)], .base (.bin .add (.var 0) (.var 0))⟩
+
+/-! ### X7: an `obj.store` at a type that is not a raw type is refused
+
+The input's `obj.store` steps only at an `hType`; a type that holds an enum is stored by `objStoreV`.  `i7` is no `hType`
+and no enum, but has a size and holds no reference: the one check refuses it. -/
+
+def cxS : Cx := ⟨[], [], [], [], [], [], [(0, .objRef (.int 7)), (1, .int 7), (2, .objRef (.int 8)), (3, .int 8)],
+  [], [], [], []⟩
+
+#guard
+  match cxS.win ⟨[], .objStore (.int 7) (.var 0) (.var 1)⟩ [⟨[], .base (.mstore (.var 0) (.var 1) (.int 7))⟩] with
+  | .error e => e == "an object store at a type that is not a raw type (an enum is stored by objStoreV)"
+  | .ok _ => false
+
+#guard
+  match cxS.win ⟨[], .objStore (.int 8) (.var 2) (.var 3)⟩ [⟨[], .base (.mstore (.var 2) (.var 3) (.int 8))⟩] with
+  | .ok (rest, ks) => rest.isEmpty && ks.isEmpty
+  | .error _ => false
+
 end Fe.Sonatina.Stage3.Place.ObjLower.Tests
