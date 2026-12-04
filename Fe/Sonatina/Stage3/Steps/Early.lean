@@ -19,7 +19,7 @@ A sidecar of version 12 records seventy-one passes before the section's `source_
 | 16 | `evm_legalize_adce` | one `Pre.Changed` per dead-code round | `Cfg.AdceNorm` (`checkAdce`: dead statements, phis and `alloca`s, collapsed branches, empty blocks), each round on its own |
 | 17 | `evm_legalize_cfg_cleanup` | `Pre.Changed` | `Cfg.checkMerge` (`Merge.checkUpdate`) |
 | 18 | `post_evm_legalize_cfg_cleanup` | `Pre.Changed` | `Cfg.checkTrimH` (`Trim.checkUpdate`) |
-| 19 to 39 | the aggregate cleanup (`Group.aggregatePasses`, 21 passes) | one `Group.Step` per pass | `PassCheck.empty` for each: accepted only if it listed no function |
+| 19 to 39 | the aggregate cleanup (`Group.aggregatePasses`, 21 passes) | one `Group.Step` per pass | a checker per step kind (`Group.aggregatePasses`): `AdceNorm` for the dead code, `Merge` for the blocks, none for the others |
 | 40 | `post_validate_prune` | `Prune.Dropped` | `Prune.checkUpdate`: the functions it dropped |
 
 `Early.Rec` is, for these, what `Pre.Rec` and `Mem.Rec` are for the passes after: what each changed

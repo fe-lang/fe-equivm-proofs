@@ -63,9 +63,11 @@ namespace Rel2
 
 variable {L' L : Lang Y} (R : Rel2 L' L)
 
-/-- Statements' results, related at an extension of the world. -/
+/-- Statements' results, related at an extension of the world: or the output's statement goes on and
+    the input's halts in an excuse. -/
 def sres (ρ : R.W) : SRes L'.V L'.St L'.H → SRes L.V L.St L.H → Prop
   | .ok vs' st', .ok vs st => ∃ ρ', R.le ρ ρ' ∧ List.Forall₂ (R.val ρ') vs' vs ∧ R.st ρ' st' st
+  | .ok _ _, .halt h => L.Excuse h
   | .halt h', .halt h => R.halt h' h
   | _, _ => False
 
@@ -437,7 +439,7 @@ theorem ExecBodyO.fund2 {G : String → Prop} (hF : R.Fund) (hC : CallLe2 R G C'
     intro hG ρ e st he hs
     obtain ⟨r, hr, hrel⟩ := hF.stmt he hs h
     cases r with
-    | halt x => simp [Rel2.sres] at hrel
+    | halt x => exact ⟨_, .halt hr, .inl ⟨x, rfl, hrel⟩⟩
     | ok vs st₁ =>
       obtain ⟨ρ', hle, hvs, hst⟩ := hrel
       obtain ⟨e₁, he₁, hrel₁⟩ := hF.bindV (hF.env_mono hle he) hvs hb

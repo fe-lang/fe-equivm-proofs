@@ -45,7 +45,10 @@ def listed (f : Early.Front.Rec) : List Nat :=
   let ld (x : Early.Head.Slot Early.Head.DChanged) : Nat :=
     match x with | .step c => c.changed.init.length + c.changed.runtime.length | .unread _ => 0
   let lg (cs : List Group.Step) : Nat :=
-    (cs.map fun | .step c => c.changed.init.length + c.changed.runtime.length + c.dropped.init.length + c.dropped.runtime.length | .unread _ => 0).foldl (· + ·) 0
+    (cs.map fun
+      | .step c => (c.steps.map fun s => s.changed.init.length + s.changed.runtime.length).foldl (· + ·) 0 +
+          c.dropped.init.length + c.dropped.runtime.length
+      | .unread _ => 0).foldl (· + ·) 0
   let dd (x : Early.Head.Slot Early.Head.DChanged) : Nat :=
     match x with
     | .step c => (if c.declsInit.isSome then 1 else 0) + (if c.declsRuntime.isSome then 1 else 0)
