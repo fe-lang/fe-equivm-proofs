@@ -22,9 +22,12 @@ statement that is not a fold removed (`add x 1`); a fold whose operand is a valu
 is not zero-index; a changed statement; an input that is not strict SSA.  `mul x 1` and `shl 0 x` at `i256` (a pointer is not its
 word); `mul x 1` of a variable of another width; `trunc (zext y)` to a width that is not `y`'s.
 
-The static `const.load` (R2): the aliases are inferred and checked (`aliasesOf`, `wfAB`), the load to its immediate and a `sext` of it
-through the fold chain; a load at an index past the array is not aliased.  A pair whose output lacks the load is refused at hop B:
-`AdceH` does not remove a `const.load`.
+The static `const.load` (R2, hop L): the load the output lacks is rewritten to the `bitcast` of its immediate (`rewriteLoads`), which the
+aliases take as a fold, and a `sext`, an `add` and a `zext` of it through the fold chain; an element of an array and a field of a struct.
+Accepted: the load folded and removed, the `const.ref` and the `const.index` or `const.proj` left; a load the output keeps, left as it
+is.  Refused: an index past the array (`ub` in H: `foldLoad` reads no immediate), a load at a type that is not constant data (`*i64`),
+a load of a reference that is not static (a parameter), another constant, the load kept with its use replaced; each accepted pair under
+the mutations of its output.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.SccpAlias.Tests
@@ -33,8 +36,9 @@ open Fe.Sonatina Fe.Sonatina.H
 
 def hdr : String := "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n"
 
-/-- The constant global of the `const.load` tests. -/
-def globalA : String := "global private const [i64; 3] $a = [10, 20, 30];\n"
+/-- The constant globals of the `const.load` tests: an array and a struct. -/
+def globalA : String :=
+  "type @p = {i64, i256};\nglobal private const [i64; 3] $a = [10, 20, 30];\nglobal private const @p $s = {7, 8};\n"
 
 def readMod (fn : String) : Except String HModule :=
   match H.Parse.parseModule (hdr ++ globalA ++ fn) with
@@ -74,13 +78,24 @@ def rejects (r : String) (f f' : String) : Bool :=
 def acceptsMut (f f' : String) (a a' b b' : String) : Bool :=
   accepts f f' && has f' a && has f' b && refuses f (f'.replace a a') && refuses f (f'.replace b b')
 
-/-- The aliases `aliasesOf` infers for a pair, and whether `wfAB` accepts them (`none` for a text that does not parse). -/
-def aliasesB (f f' : String) : Option (List (Nat × Operand) × Bool) :=
+/-- The input of a pair with its static loads rewritten (`none` for a text that does not parse). -/
+def rewritten (f f' : String) : Option HFunc :=
   match readMod f, read f, read f' with
-  | .ok m, .ok f, .ok f' =>
-    let L := aliasesOf m.structs m.globals f f'
-    some (L, wfAB m.structs m.globals f L)
+  | .ok m, .ok f, .ok f' => some (SccpLoad.rewriteLoads m.structs m.globals f f')
   | _, _, _ => none
+
+/-- The aliases `aliasesOf` infers for a pair, its input's static loads rewritten, and whether `wfAB` accepts them (`none` for a text
+    that does not parse). -/
+def aliasesB (f f' : String) : Option (List (Nat × Operand) × Bool) :=
+  (rewritten f f').bind fun f₁ => (read f').toOption.map fun f' =>
+    let L := aliasesOf f₁ f'
+    (L, wfAB f₁ L)
+
+/-- The immediate `foldLoad` reads for `x` at `ty` in the function of the text (`none` for a text that does not parse). -/
+def foldB (fn : String) (x : Nat) (ty : Ty) : Option (Option Operand) :=
+  match readMod fn, read fn with
+  | .ok m, .ok f => some (FoldRules.foldLoad m.structs m.globals (SccpLoad.refsOf m.structs f) x ty)
+  | _, _ => none
 
 /-- A function with a block of statements ending in a return of `v9`. -/
 def fn (body : String) : String := "
@@ -360,16 +375,133 @@ func private %f(v0.i128) -> i128 {
 ".replace "@I@" idx).replace "@K@" k
 
 #guard stmts (load "1") == some [5]
--- the aliases: the load to the element, the `sext` through the fold chain
+#guard foldB (load "1") 2 (.int 64) == some (some (.imm 64 20))
+-- the load the output lacks made the `bitcast` of its immediate, the aliases: the load's, and the `sext`'s through the fold chain
+#guard ((rewritten (load "1") (loadOut "1" "20")).bind fun f => (f.blocks.headD default).body[2]?) ==
+  some ⟨[(3, .int 64)], .base (.cast .bitcast (.imm 64 20) (.int 64))⟩
 #guard aliasesB (load "1") (loadOut "1" "20") == some ([(3, .imm 64 20), (4, .imm 128 20)], true)
 #guard aliasesB (load "2") (loadOut "2" "30") == some ([(3, .imm 64 30), (4, .imm 128 30)], true)
--- an index past the array is `ub` in H: no alias, and the pair is refused
+#guard acceptsMut (load "1") (loadOut "1" "20") "add v0 20.i128" "add v0 21.i128" "const.index v1 1.i256" "const.index v1 2.i256"
+#guard acceptsMut (load "2") (loadOut "2" "30") "add v0 30.i128" "add v0 20.i128" "const.ref $a" "const.ref $s"
+#guard acceptsMut (load "0") (loadOut "0" "10") "add v0 10.i128" "add v0 0.i128" "add v0 10.i128" "sub v0 10.i128"
+-- a load the output keeps, with its uses, is left as it is
+#guard accepts (load "1") (load "1")
+#guard (rewritten (load "1") (load "1")).map (·.blocks) == (read (load "1")).toOption.map (·.blocks)
+
+-- an `add` and a `zext` of the load through the fold chain
+def loadAdd : String := "
+func private %f(v0.i128) -> i128 {
+    block0:
+        v1.constref<[i64; 3]> = const.ref $a;
+        v2.constref<i64> = const.index v1 0.i256;
+        v3.i64 = const.load v2;
+        v4.i64 = add v3 5.i64;
+        v5.i128 = zext v4 i128;
+        v9.i128 = add v0 v5;
+        return v9;
+}
+"
+
+def loadAddOut : String := "
+func private %f(v0.i128) -> i128 {
+    block0:
+        v1.constref<[i64; 3]> = const.ref $a;
+        v2.constref<i64> = const.index v1 0.i256;
+        v9.i128 = add v0 15.i128;
+        return v9;
+}
+"
+
+#guard acceptsMut loadAdd loadAddOut "add v0 15.i128" "add v0 10.i128" "const.index v1 0.i256" "const.index v1 1.i256"
+#guard aliasesB loadAdd loadAddOut == some ([(3, .imm 64 10), (4, .imm 64 15), (5, .imm 128 15)], true)
+
+-- a field of a struct (`const.proj`)
+def loadField : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.constref<@p> = const.ref $s;
+        v2.constref<i256> = const.proj v1 1.i256;
+        v3.i256 = const.load v2;
+        v9.i256 = add v0 v3;
+        return v9;
+}
+"
+
+def loadFieldOut : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.constref<@p> = const.ref $s;
+        v2.constref<i256> = const.proj v1 1.i256;
+        v9.i256 = add v0 8.i256;
+        return v9;
+}
+"
+
+#guard acceptsMut loadField loadFieldOut "add v0 8.i256" "add v0 7.i256" "const.proj v1 1.i256" "const.proj v1 0.i256"
+
+/-! ### Refused -/
+
+-- an index past the array is `ub` in H: no immediate, the load stays, and the output that lacks it is refused
+#guard foldB (load "3") 2 (.int 64) == some none
 #guard aliasesB (load "3") (loadOut "3" "0") == some ([], true)
-#guard rejects "not the input with the folds" (load "3") (loadOut "3" "0")
--- the pair is refused at hop B: `AdceH` does not remove a `const.load` (it may be stuck)
-#guard rejects "a const.load may be stuck or ub" (load "1") (loadOut "1" "20")
--- and with another constant
-#guard refuses (load "1") (loadOut "1" "30")
+#guard rejects "a const.load the output lacks is not a static load" (load "3") (loadOut "3" "0")
+-- another constant
+#guard rejects "not the input with the folds" (load "1") (loadOut "1" "30")
+-- the load kept, with the use of the `sext` replaced: the `sext` is no fold
+#guard refuses (load "1") ("
+func private %f(v0.i128) -> i128 {
+    block0:
+        v1.constref<[i64; 3]> = const.ref $a;
+        v2.constref<i64> = const.index v1 1.i256;
+        v3.i64 = const.load v2;
+        v9.i128 = add v0 20.i128;
+        return v9;
+}
+")
+
+-- a load at a type that is not constant data (`const.load` is stuck there): no immediate
+def loadPtr : String := "
+func private %f(v0.i128) -> i128 {
+    block0:
+        v1.constref<*i64> = const.ref $a;
+        v3.*i64 = const.load v1;
+        v4.i256 = ptr_to_int v3 i256;
+        v9.i128 = add v0 0.i128;
+        return v9;
+}
+"
+
+#guard foldB loadPtr 1 (.ptr (.int 64)) == some none
+#guard rejects "a const.load the output lacks is not a static load" loadPtr ("
+func private %f(v0.i128) -> i128 {
+    block0:
+        v1.constref<*i64> = const.ref $a;
+        v9.i128 = add v0 0.i128;
+        return v9;
+}
+")
+
+-- a load of a reference that is not static (a parameter)
+def loadParam : String := "
+func private %f(v0.i128, v1.constref<[i64; 3]>) -> i128 {
+    block0:
+        v2.constref<i64> = const.index v1 1.i256;
+        v3.i64 = const.load v2;
+        v4.i128 = sext v3 i128;
+        v9.i128 = add v0 v4;
+        return v9;
+}
+"
+
+#guard foldB loadParam 2 (.int 64) == some none
+#guard rejects "a const.load the output lacks is not a static load" loadParam ("
+func private %f(v0.i128, v1.constref<[i64; 3]>) -> i128 {
+    block0:
+        v2.constref<i64> = const.index v1 1.i256;
+        v9.i128 = add v0 20.i128;
+        return v9;
+}
+")
 
 /-! ## With a `gep` made a `bitcast` -/
 
