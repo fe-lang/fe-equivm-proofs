@@ -508,4 +508,96 @@ theorem win_proj {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f 
     rw [T.hc, ← liveTy_eq]; exact hl
   exact stepSim_proj T.hT hag.structs hl' (by rw [T.hc]; exact hsz) hp hvb hvb' hRef hvi hvi' hS
 
+theorem win_index {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat}
+    {blk : HBlock} {v : Nat} {E e : Ty} {len : Nat} {base idx : Operand} {rest : List HStmt}
+    {env' env : HEnv} {st' st : H.State} {bo : (HLang c' I).BO} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true)
+    (hs : blk.body[k]? = some ⟨[(v, .objRef E)], .objIndex (.array e len) base idx⟩)
+    (hbt : (mkCx tb f f').opTy' base = some (.objRef (.array e len)))
+    (hw : (mkCx tb f f').opTy' idx = some (.int 256))
+    (hsz : (H.sizeOf (mkCx tb f f').structs sizeFuel (.array e len)).isSome = true)
+    (hl : liveTy (mkCx tb f f').structs (mkCx tb f f').em (mkCx tb f f').dead sizeFuel (.array e len) = true)
+    (hnf : (mkCx tb f f').noFold (HInst.objIndex (.array e len) base idx).ops = true)
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env) (hEF : EnvFit env')
+    (hpi : PointInv f c.structs b k env) (hff : st'.FragFit) (hS : StP st' st)
+    (hrun : ExecBodyO (HLang c' I) C' env'
+      (⟨[(v, .ptr ((mkCx tb f f').lt E))], .gep (.ptr ((mkCx tb f f').lt (.array e len)))
+        ((mkCx tb f f').rn base) [.imm 64 0, (mkCx tb f f').rn idx]⟩ :: rest) st' bo) :
+    WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k
+      [⟨[(v, .objRef E)], .objIndex (.array e len) base idx⟩] rest env st bo := by
+  have hag := mkCx_agrees T
+  have hrel := stmt_ops_rel hag T.G.hP hb hr hs hnf hE hpi
+  obtain ⟨vb, vb', hvb, hvb', -, hVb⟩ := hrel base (by simp [HInst.ops])
+  obtain ⟨vi, vi', hvi, hvi', -, hVi⟩ := hrel idx (by simp [HInst.ops])
+  have hRef := (hVb _ hbt).objRef_inv
+  have hvieq : vi' = vi := (hVi _ hw).int_inv
+  subst hvieq
+  refine win_one T hb hr hs (by simp [HInst.isAlias, HInst.isFresh]) (tier_dsts T hb hs) hE hEF hff rfl
+    (by intro g as h; cases h) (by intro ty o v h; cases h) hrun ?_
+  have hl' : Ty.live c.structs tb.em tb.dead sizeFuel (.array e len) = true := by
+    rw [T.hc, ← liveTy_eq]; exact hl
+  exact stepSim_index T.hT hl' (by rw [T.hc]; exact hsz) hvb hvb' hRef hvi hvi' rfl rfl hS
+
+/-- A narrow `obj.index`: the output casts the index to a word and then indexes. -/
+theorem win_indexNarrow {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat}
+    {blk : HBlock} {v z w : Nat} {E e : Ty} {len : Nat} {base idx : Operand} {rest : List HStmt}
+    {env' env : HEnv} {st' st : H.State} {bo : (HLang c' I).BO} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true)
+    (hs : blk.body[k]? = some ⟨[(v, .objRef E)], .objIndex (.array e len) base idx⟩)
+    (hbt : (mkCx tb f f').opTy' base = some (.objRef (.array e len)))
+    (hw : (mkCx tb f f').opTy' idx = some (.int w)) (hw256 : w < 256) (hz : (mkCx tb f f').FreshP z)
+    (hsz : (H.sizeOf (mkCx tb f f').structs sizeFuel (.array e len)).isSome = true)
+    (hl : liveTy (mkCx tb f f').structs (mkCx tb f f').em (mkCx tb f f').dead sizeFuel (.array e len) = true)
+    (hfit : ∀ vi, H.evalOp env idx = some vi → vi.fitsIn c.structs (.int w) = true)
+    (hnf : (mkCx tb f f').noFold (HInst.objIndex (.array e len) base idx).ops = true)
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env) (hEF : EnvFit env')
+    (hpi : PointInv f c.structs b k env) (hff : st'.FragFit) (hS : StP st' st)
+    (hrun : ExecBodyO (HLang c' I) C' env'
+      (⟨[(z, .int 256)], .base (.cast .zext ((mkCx tb f f').rn idx) (.int 256))⟩ ::
+        ⟨[(v, .ptr ((mkCx tb f f').lt E))], .gep (.ptr ((mkCx tb f f').lt (.array e len)))
+          ((mkCx tb f f').rn base) [.imm 64 0, .var z]⟩ :: rest) st' bo) :
+    WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k
+      [⟨[(v, .objRef E)], .objIndex (.array e len) base idx⟩] rest env st bo := by
+  have hag := mkCx_agrees T
+  have hP := T.G.hP
+  have hrel := stmt_ops_rel hag hP hb hr hs hnf hE hpi
+  obtain ⟨vi, vi', hvi, hvi', -, hVi⟩ := hrel idx (by simp [HInst.ops])
+  have hvieq : vi' = vi := (hVi _ hw).int_inv
+  subst hvieq
+  have hf := hfit vi' hvi
+  obtain ⟨bits, n, rfl, hbits, hn⟩ : ∃ bits n, vi' = .int bits n ∧ bits = w ∧ n < 2 ^ w := by
+    cases vi' with
+    | int bits n =>
+      simp only [H.Val.fitsIn, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hf
+      exact ⟨bits, n, rfl, hf.1, hf.2⟩
+    | ptr _ _ =>
+      simp only [H.Val.fitsIn, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hf
+      exact absurd hf.1 (by omega)
+    | agg _ => simp [H.Val.fitsIn, Ty.fieldTys] at hf
+    | cref _ _ _ => simp [H.Val.fitsIn] at hf
+  subst hbits
+  have hn256 : n < 2 ^ 256 := lt_of_lt_of_le hn (Nat.pow_le_pow_right (by decide) (by omega))
+  have hnk : ¬ ((HInst.objIndex (.array e len) base idx).isAlias = true ∨
+      (HInst.objIndex (.array e len) base idx).isFresh = true) := by simp [HInst.isAlias, HInst.isFresh]
+  rcases exec_cons_nocall (by intro g as h; cases h) hrun with ⟨vs₁, st₁', env₁', hst', hbind', hrest⟩ |
+    ⟨x, hst', rfl⟩
+  · have h1 := hstep_cast_zext hvi' hn256 hst'
+    cases h1
+    have hEF₁ := bindVals_envFit hbind' hEF
+    obtain ⟨-, -, rfl⟩ := Cfg.AdceH.bindVals_iff.mp hbind'
+    simp only [List.zip_cons_cons, List.zip_nil_left, List.foldl_cons, List.foldl_nil] at hrest hEF₁
+    have hE₁ := hE.fresh (by rw [← hag.decls]; exact hz.1) hz.2.2 (.int 256 n)
+    obtain ⟨vb, vb', hvb, hvb', -, hVb⟩ := (stmt_ops_rel hag hP hb hr hs hnf hE₁ hpi) base (by simp [HInst.ops])
+    have hRef := (hVb _ hbt).objRef_inv
+    refine win_one T hb hr hs hnk (tier_dsts T hb hs) hE₁ hEF₁ hff rfl
+      (by intro g as h; cases h) (by intro ty o v h; cases h) hrest ?_
+    have hl' : Ty.live c.structs tb.em tb.dead sizeFuel (.array e len) = true := by
+      rw [T.hc, ← liveTy_eq]; exact hl
+    exact stepSim_index (vi' := .int 256 n) T.hT hl' (by rw [T.hc]; exact hsz) hvb hvb' hRef hvi
+      (by simp [H.evalOp, insert_get]) rfl rfl hS
+  · have h1 := hstep_cast_zext hvi' hn256 hst'
+    cases h1
+
 end Fe.Sonatina.Stage3.Place.ObjLower
