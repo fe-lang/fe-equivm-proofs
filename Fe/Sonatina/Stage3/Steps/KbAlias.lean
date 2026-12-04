@@ -361,8 +361,8 @@ def bodyClient (hP : hPre f = true) (hW : Wf f R L) (hcf : CalldataFits I) : Ali
     refine stepFacts_erase (hF _ hb) hbv (resultIv_none (fun _ _ _ h => ?_) fun h => ?_)
       (resultCond_none (fun _ _ _ h => ?_) fun _ h => ?_) <;> rw [hsi] at h <;> cases h
   hidStep hb hr hs hα hF hst hbv :=
-    completes_of_idx hP hW.locatedDef hb hr hs hbv (hid_alias hP hW hb hr hs hα (hF _ hb) hst)
-  hidCall hb hr hs _ _ hsi hbv := completes_of_idx hP hW.locatedDef hb hr hs hbv
+    completes_of_idx hP hW.locatedDef.mix hb hr hs hbv (hid_alias hP hW hb hr hs hα (hF _ hb) hst)
+  hidCall hb hr hs _ _ hsi hbv := completes_of_idx hP hW.locatedDef.mix hb hr hs hbv
     fun _ _ hl _ hj => (hid_call hP hW hb hs hsi hl (mem_of_idx hj)).elim
 
 /-- The statements of a block with the aliases substituted run as the original, from a point where the aliases and the claims

@@ -191,11 +191,21 @@ def Covered (f : HFunc) (L : List (Nat × Operand)) : Prop :=
     ∀ φ ∈ blk.phis, ∀ q ∈ φ.incoming, q.1 = .var v → ∀ pblk, f.block? q.2 = some pblk →
       (f.dom.reach.find? q.2).isSome = true → DomAt f.skel f.dom q.2 pblk.body.length x
 
-/-- The usual location: each `v ↦ o` of `L` is a result of a statement of `f`, and the value of `o`, if it is one, is in scope at
-    that statement. -/
-def LocatedDef (f : HFunc) (L : List (Nat × Operand)) : Prop :=
-  ∀ v o, L.lookup v = some o → ∃ ba ka blk s, f.block? ba = some blk ∧ blk.body[ka]? = some s ∧
+/-- The usual location of the entry `v ↦ o`: `v` is a result of a statement of `f`, and the value of `o`, if it is one, is in scope
+    at that statement. -/
+def DefLocated (f : HFunc) (v : Nat) (o : Operand) : Prop :=
+  ∃ ba ka blk s, f.block? ba = some blk ∧ blk.body[ka]? = some s ∧
     v ∈ s.dsts.map (·.1) ∧ ∀ x, o = .var x → DomAt f.skel f.dom ba ka x
+
+/-- Each entry of `L` has the usual location. -/
+def LocatedDef (f : HFunc) (L : List (Nat × Operand)) : Prop :=
+  ∀ v o, L.lookup v = some o → DefLocated f v o
+
+/-- Each entry of `L` is located at `v`'s definition (`DefLocated`) or at a block entry (`AtEntry`). -/
+def LocatedMix (f : HFunc) (L : List (Nat × Operand)) : Prop :=
+  ∀ v o, L.lookup v = some o → DefLocated f v o ∨ ∃ ba, AtEntry f ba v o
+
+theorem LocatedDef.mix (hN : LocatedDef f L) : LocatedMix f L := fun v o hl => .inl (hN v o hl)
 
 theorem LocatedDef.located (hN : LocatedDef f L) : Located f L := fun v o hl => by
   obtain ⟨ba, ka, blk, s, hb, hs, hv, hdx⟩ := hN v o hl
@@ -392,17 +402,19 @@ theorem entry_not_defined (hP : hPre f = true) {ba v : Nat} {o : Operand} (hE : 
 
 /-- Located at `v`'s definition, what a statement completes, from what it produces (whatever produced it): the result `j` that
     is an aliased value is the alias's value. -/
-theorem completes_of_idx (hP : hPre f = true) (hN : LocatedDef f L) {structs : List (String × List Ty)} {b k : Nat}
+theorem completes_of_idx (hP : hPre f = true) (hN : LocatedMix f L) {structs : List (String × List Ty)} {b k : Nat}
     {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
     (hs : blk.body[k]? = some s) {e e₁ : HEnv} {vals : List H.Val} (hbv : H.bindVals structs e s.dsts vals = some e₁)
     (hid : ∀ v o, L.lookup v = some o → ∀ j : Nat, (s.dsts[j]?).map (·.1) = some v →
       ∃ w, vals[j]? = some w ∧ H.evalOp e o = some w) : Completes f L b k s e₁ := by
   intro v o hl hd hv _
+  obtain ⟨ba, ka, bl, sv, hbl, hsv, hvm, hdx⟩ | ⟨ba, hE⟩ := hN v o hl
+  swap
+  · exact absurd hd (entry_not_defined hP hE hb hr hs hv)
   have hU := uniqueDefs_of hP
   obtain ⟨e₀, hroot, hre⟩ := root_anc hP hb hr
   have hbs : f.skel.block? b = some blk.skel := by rw [skel_block?, hb]; rfl
   have hss : blk.skel.body[k]? = some ⟨s.dsts, s.inst.skel⟩ := by simp [H.HBlock.skel, hs]
-  obtain ⟨ba, ka, bl, sv, hbl, hsv, hvm, hdx⟩ := hN v o hl
   have hSv := stmtAt_of_hblock hbl hsv hvm
   by_cases hvs : v ∈ s.dsts.map (·.1)
   · obtain ⟨rfl, rfl⟩ := hSv.unique hU (stmtAt_of_hblock hb hs hvs)
@@ -423,7 +435,7 @@ theorem completes_of_idx (hP : hPre f = true) (hN : LocatedDef f L) {structs : L
       (hdx x rfl)).elim
 
 /-- `alias_succ` located at `v`'s definition, the obligation indexed by the results of the statement. -/
-theorem alias_succ_idx (hP : hPre f = true) (hN : LocatedDef f L) {structs : List (String × List Ty)} {b k : Nat}
+theorem alias_succ_idx (hP : hPre f = true) (hN : LocatedMix f L) {structs : List (String × List Ty)} {b k : Nat}
     {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
     (hs : blk.body[k]? = some s) {e e₁ : HEnv} {vals : List H.Val} (hα : AliasPoint f L b k e)
     (hbv : H.bindVals structs e s.dsts vals = some e₁)
