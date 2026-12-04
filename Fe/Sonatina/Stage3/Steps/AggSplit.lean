@@ -79,6 +79,11 @@ structure Plan where
   seeds : List Sp
   synth : List (Nat × Phi)
   fix : List (Nat × List Nat)
+  makes : List (Nat × HStmt)
+
+def Plan.empty : Plan := ⟨[], [], [], []⟩
+
+def Plan.append (a b : Plan) : Plan := ⟨a.seeds ++ b.seeds, a.synth ++ b.synth, a.fix ++ b.fix, a.makes ++ b.makes⟩
 
 /-- The operand `j` of the make that `a` is. -/
 def fieldOp (M : List (Nat × List AggArg)) (a : Operand) (j : Nat) : Option Operand :=
@@ -97,13 +102,34 @@ def planOne (f₁ : HFunc) (b₂ : HBlock) (blk : Nat) (φ : Phi) (t : Nat) (qs 
       | some ⟨[(_, ty)], .aggMake _ args⟩ =>
         match makeVars args, φ.incoming.mapM (fun (a, pb) => (fieldOp M a j).map fun o => (o, pb)) with
         | some qs', some inc =>
-          (acc ++ [n], ⟨⟨n, q, blk, qs'⟩ :: pl.seeds, (blk, ⟨n, ty, inc⟩) :: pl.synth, pl.fix⟩, n + 1)
+          (acc ++ [n], ⟨⟨n, q, blk, qs'⟩ :: pl.seeds, (blk, ⟨n, ty, inc⟩) :: pl.synth, pl.fix, pl.makes⟩, n + 1)
         | _, _ => (acc ++ [q], pl, n)
       | _ => (acc ++ [q], pl, n)
-  let (qs', pl, n') := (qs.zipIdx.map fun (q, j) => (j, q)).foldl step ([], ⟨[], [], []⟩, n)
-  (⟨⟨φ.dst, t, blk, qs'⟩ :: pl.seeds, pl.synth, (t, qs') :: pl.fix⟩, n')
+  let (qs', pl, n') := (qs.zipIdx.map fun (q, j) => (j, q)).foldl step ([], Plan.empty, n)
+  (⟨⟨φ.dst, t, blk, qs'⟩ :: pl.seeds, pl.synth, (t, qs') :: pl.fix, pl.makes⟩, n')
 
-/-- The plan of a pair: in each block the removed aggregate phis of `f₁` matched, in order, with the rebuilt makes of `f₂`. -/
+/-- The scalarized aggregate phis `olds` of block `blk` (`aggregate_scalarize`: no rebuilt make is left in `f₂`): each takes the next
+    `k` new phis of `f₂`, `k` the number of fields of the first make that is an incoming value, as its fields, and gets a fresh make over
+    them (an addition to `f₁`, dead in the output). -/
+def planScal (f₁ : HFunc) (b₂ : HBlock) (blk : Nat) (olds : List Phi) (n : Nat) : Plan × Nat :=
+  let M := makesOf f₁
+  let news := (b₂.phis.filter fun φ => !f₁.ids.contains φ.dst).map (·.dst)
+  let step : Plan × List Nat × Nat → Phi → Plan × List Nat × Nat := fun (pl, rest, n) φ =>
+    match φ.incoming.findSome? fun (a, _) => match a with
+      | .var av => (M.lookup av).map List.length
+      | .imm .. => none with
+    | some k =>
+      let qs := rest.take k
+      if qs.length == k then
+        (⟨⟨φ.dst, n, blk, qs⟩ :: pl.seeds, pl.synth, pl.fix,
+          (blk, ⟨[(n, φ.ty)], .aggMake φ.ty (qs.map fun q => AggArg.op (.var q))⟩) :: pl.makes⟩, rest.drop k, n + 1)
+      else (pl, rest, n)
+    | none => (pl, rest, n)
+  let (pl, _, n') := olds.foldl step (Plan.empty, news, n)
+  (pl, n')
+
+/-- The plan of a pair: in each block the removed aggregate phis of `f₁` matched, in order, with the rebuilt makes of `f₂`, or, when it
+    has none, scalarized. -/
 def planOf (f₁ f₂ : HFunc) : Plan :=
   let base := (f₁.ids ++ f₂.ids).foldl max 0 + 1
   (f₁.blocks.foldl (fun (acc : Plan × Nat) b =>
@@ -111,16 +137,21 @@ def planOf (f₁ f₂ : HFunc) : Plan :=
     | none => acc
     | some b₂ =>
       let olds := b.phis.filter fun φ => !f₂.ids.contains φ.dst && isAgg φ.ty
-      (olds.zip (topMakes f₁ b₂)).foldl (fun (acc : Plan × Nat) (φ, t) =>
-        let (pl, n) := planOne f₁ b₂ b.id φ t.1 t.2 acc.2
-        (⟨acc.1.seeds ++ pl.seeds, acc.1.synth ++ pl.synth, acc.1.fix ++ pl.fix⟩, n)) acc)
-    (⟨[], [], []⟩, base)).1
+      let tops := topMakes f₁ b₂
+      if tops.isEmpty then
+        let (pl, n) := planScal f₁ b₂ b.id olds acc.2
+        (acc.1.append pl, n)
+      else
+        (olds.zip tops).foldl (fun (acc : Plan × Nat) (φ, t) =>
+          let (pl, n) := planOne f₁ b₂ b.id φ t.1 t.2 acc.2
+          (acc.1.append pl, n)) acc)
+    (Plan.empty, base)).1
 
 /-- The splits of a pair. -/
 def seedsOf (f₁ f₂ : HFunc) : List Sp := (planOf f₁ f₂).seeds
 
-/-- `f₁` with `f₂`'s new phis merged into each block's phi list, the phis of the plan after them, and `f₂`'s new makes (the rebuilt
-    makes over the plan's phis) put in front of its body. -/
+/-- `f₁` with `f₂`'s new phis merged into each block's phi list, the phis of the plan after them, and the makes of the plan and `f₂`'s
+    new makes (the rebuilt makes over the plan's phis) put in front of its body. -/
 def addNew (f₁ f₂ : HFunc) : HFunc :=
   let pl := planOf f₁ f₂
   { f₁ with blocks := f₁.blocks.map fun b =>
@@ -133,7 +164,7 @@ def addNew (f₁ f₂ : HFunc) : HFunc :=
             | none => s
           | _, _ => s
         { b with phis := mergePhis b.phis b₂.phis ++ (pl.synth.filter (·.1 == b.id)).map (·.2),
-                 body := (newMakes f₁ b₂).map fixMake ++ b.body } }
+                 body := (pl.makes.filter (·.1 == b.id)).map (·.2) ++ (newMakes f₁ b₂).map fixMake ++ b.body } }
 
 def seedL (S : List Sp) : List (Nat × Operand) := S.map fun sd => (sd.p, Operand.var sd.p')
 
@@ -992,8 +1023,8 @@ def whyBoth (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ 
   | some w =>
     if !(seedsOf f₁ f₂).isEmpty then whyFunc structs globals f₁ f₂
     else if f₁.blocks.any fun b => b.phis.any fun φ => !f₂.ids.contains φ.dst && isAgg φ.ty then
-      some s!"{w}; an aggregate phi is lost and no make over field phis replaces it in the output (the pass's own output is not read when \
-        the next pass is unread, as with `zero.@layout_1` as a phi operand: H has no such operand)"
+      some s!"{w}; an aggregate phi is lost, and the output has no make over field phis and not as many new phis as the fields of its incoming makes (the \
+        pass's own output is not read when the next pass is unread, as with `zero.@layout_1` as a phi operand: H has no such operand)"
     else some w
 
 /-- Each function of `pre` is the function of its name in `S'`, or `S'`'s is its aliases substituted (and phis split). -/
