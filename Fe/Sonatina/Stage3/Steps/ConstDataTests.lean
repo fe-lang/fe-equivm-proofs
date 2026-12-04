@@ -724,6 +724,138 @@ def affWord : String := s!"return {List.replicate 30 0 ++ [1, 133]}"
 #guard !refinesUnder H.Tests.same affPtrDecls [1] affPtrPre (replaceOnce affPtrPost "mul v0 3.i256" "mul v0 4.i256")
 #guard rejects true "no blob holds the words of $a" affPtrDecls [1] affPtrPre (replaceOnce affPtrPost "mul v0 3.i256" "mul v0 4.i256")
 
+/-! ## A small table that is no progression (`Table`): the indicator sum
+
+The table `[c0, w_1, …]` is read at a variable index by `c0 + Σ_{k ≥ 1} (x == k) * (w_k - c0)` (`eq`, `zext`, `mul`, `add` for each element
+`k ≥ 1`, the deltas mod `2^256`): the pass reads no code.  The input is `ub` for an index past the table.  The first word is added as an
+immediate, the others to the sum so far. -/
+
+def tDecls : List String := ["global private const [i256; 4] $t = [10, 30, 5, 100];"]
+def tWs : List Nat := [10, 30, 5, 100]
+-- 5 - 10, a delta that wraps: the writer prints the immediate `2^256 - 5` as `-5`
+def tWrap : String := "-5"
+
+def tPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.constref<[i256; 4]> = const.ref $t;
+        v2.constref<i256> = const.index v1 v0;
+        v3.i256 = const.load v2;
+        return v3;
+}
+"
+
+def tPost : String := s!"
+func private %f(v0.i256) -> i256 \{
+    block0:
+        v10.i1 = eq v0 1.i256;
+        v11.i256 = zext v10 i256;
+        v12.i256 = mul v11 20.i256;
+        v13.i256 = add 10.i256 v12;
+        v14.i1 = eq v0 2.i256;
+        v15.i256 = zext v14 i256;
+        v16.i256 = mul v15 {tWrap}.i256;
+        v17.i256 = add v13 v16;
+        v18.i1 = eq v0 3.i256;
+        v19.i256 = zext v18 i256;
+        v20.i256 = mul v19 90.i256;
+        v21.i256 = add v17 v20;
+        return v21;
+}
+"
+
+#guard accepts true tDecls tWs tPre tPost
+#guard accepts false tDecls tWs tPre tPost
+-- a wrong delta, a wrong first word, a delta that does not wrap
+#guard rejects true "unmatched scalar const.load" tDecls tWs tPre (replaceOnce tPost "mul v11 20.i256" "mul v11 21.i256")
+#guard rejects true "unmatched scalar const.load" tDecls tWs tPre (replaceOnce tPost "add 10.i256 v12" "add 11.i256 v12")
+#guard rejects true "unmatched scalar const.load" tDecls tWs tPre (replaceOnce tPost s!"mul v15 {tWrap}.i256" "mul v15 5.i256")
+#guard rejects true "unmatched scalar const.load" tDecls tWs tPre (replaceOnce tPost "mul v19 90.i256" "mul v19 91.i256")
+-- the comparison of another element, a comparison twice, the comparisons in another order
+#guard rejects true "unmatched scalar const.load" tDecls tWs tPre (replaceOnce tPost "eq v0 2.i256" "eq v0 1.i256")
+#guard rejects true "unmatched scalar const.load" tDecls tWs tPre
+  (replaceOnce (replaceOnce tPost "eq v0 2.i256" "eq v0 3.i256") "eq v0 3.i256;\n        v19" "eq v0 2.i256;\n        v19")
+-- a missing element: the sum stops after the second term, or the output returns the sum of the first two
+#guard rejects true "unmatched scalar const.load" tDecls tWs tPre
+  (replaceOnce (replaceOnce (replaceOnce (replaceOnce tPost "        v18.i1 = eq v0 3.i256;\n" "") "        v19.i256 = zext v18 i256;\n" "")
+    "        v20.i256 = mul v19 90.i256;\n" "") "        v21.i256 = add v17 v20;\n        return v21;" "        return v17;")
+-- an element of the sum added to the first word instead of the sum so far
+#guard rejects true "unmatched scalar const.load" tDecls tWs tPre (replaceOnce tPost "add v13 v16" "add 10.i256 v16")
+#guard rejects true "unmatched scalar const.load" tDecls tWs tPre (replaceOnce tPost "add v17 v20" "add v13 v20")
+-- a zero-extension of another comparison, a product of another value
+#guard rejects true "unmatched scalar const.load" tDecls tWs tPre (replaceOnce tPost "zext v14 i256" "zext v10 i256")
+#guard rejects true "unmatched scalar const.load" tDecls tWs tPre (replaceOnce tPost "mul v15 " "mul v11 ")
+-- the index of another variable
+#guard rejects true "unmatched scalar const.load" tDecls tWs (replaceOnce tPre "func private %f(v0.i256)" "func private %f(v0.i256, v9.i256)")
+  (replaceOnce (replaceOnce tPost "func private %f(v0.i256)" "func private %f(v0.i256, v9.i256)") "eq v0 1.i256" "eq v9 1.i256")
+-- another table
+#guard rejects true "unmatched scalar const.load" ["global private const [i256; 4] $t = [10, 30, 5, 101];"] [10, 30, 5, 101] tPre tPost
+-- a table of one element has no window: the pass has nothing to compute
+#guard rejects true "unmatched scalar const.load" ["global private const [i256; 1] $t = [10];"] [10] (replaceOnce tPre "[i256; 4]" "[i256; 1]")
+  "
+func private %f(v0.i256) -> i256 {
+    block0:
+        return 10.i256;
+}
+"
+-- two elements (one term) and a negative first word
+#guard accepts true ["global private const [i256; 2] $t = [10, 30];"] [10, 30] (replaceOnce tPre "[i256; 4]" "[i256; 2]")
+  "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v10.i1 = eq v0 1.i256;
+        v11.i256 = zext v10 i256;
+        v12.i256 = mul v11 20.i256;
+        v13.i256 = add 10.i256 v12;
+        return v13;
+}
+"
+#guard accepts true ["global private const [i256; 2] $t = [-5, 7];"] [10, 30] (replaceOnce tPre "[i256; 4]" "[i256; 2]")
+  s!"
+func private %f(v0.i256) -> i256 \{
+    block0:
+        v10.i1 = eq v0 1.i256;
+        v11.i256 = zext v10 i256;
+        v12.i256 = mul v11 12.i256;
+        v13.i256 = add {tWrap}.i256 v12;
+        return v13;
+}
+"
+
+/-- The runs: the input and the output agree for every index of the table and the input is `ub` past it. -/
+def tMain (k : String) : String := s!"
+func private %main() \{
+    block0:
+        v1.i256 = call %f {k}.i256;
+        evm_return_word v1;
+}
+"
+
+def tWord (n : Nat) : String := s!"return {List.replicate 31 0 ++ [n]}"
+
+#guard (ptrRuns H.Tests.same tDecls tWs (tPre ++ tMain "0") (tPost ++ tMain "0")) == some (tWord 10, tWord 10)
+#guard (ptrRuns H.Tests.same tDecls tWs (tPre ++ tMain "1") (tPost ++ tMain "1")) == some (tWord 30, tWord 30)
+#guard (ptrRuns H.Tests.same tDecls tWs (tPre ++ tMain "2") (tPost ++ tMain "2")) == some (tWord 5, tWord 5)
+#guard (ptrRuns H.Tests.same tDecls tWs (tPre ++ tMain "3") (tPost ++ tMain "3")) == some (tWord 100, tWord 100)
+-- past the table the input is `ub` and the output refines it
+#guard (ptrRuns H.Tests.same tDecls tWs (tPre ++ tMain "4") (tPost ++ tMain "4")).map (·.1) == some "ub"
+#guard refinesUnder H.Tests.same tDecls tWs (tPre ++ tMain "4") (tPost ++ tMain "4")
+-- a wrong delta is told apart by the run
+#guard !refinesUnder H.Tests.same tDecls tWs (tPre ++ tMain "1") (replaceOnce tPost "mul v11 20.i256" "mul v11 21.i256" ++ tMain "1")
+-- an index that holds a pointer: its word `0x80` is past the table (the input is `ub`), under both oracles
+def tPtrMain : String := "
+func private %main() {
+    block0:
+        v9.*i256 = alloca i256;
+        v0.i256 = ptr_to_int v9 i256;
+        v1.i256 = call %f v0;
+        evm_return_word v1;
+}
+"
+#guard (ptrRuns H.Tests.same tDecls tWs (tPre ++ tPtrMain) (tPost ++ tPtrMain)).map (·.1) == some "ub"
+#guard refinesUnder H.Tests.same tDecls tWs (tPre ++ tPtrMain) (tPost ++ tPtrMain)
+#guard refinesUnder H.Tests.apart tDecls tWs (tPre ++ tPtrMain) (tPost ++ tPtrMain)
+
 /-! ## An aggregate stored: zero fill (`A1a`) and bulk copy (`A1b`) -/
 
 def aTypes : List String := ["type @S = {i256, i256};"]
