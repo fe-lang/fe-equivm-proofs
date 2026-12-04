@@ -184,4 +184,274 @@ theorem run_enumWriteG {structs' : List (String × List Ty)} {le : LoweredEnum} 
       exact absurd h (by intro h; cases h)
 
 
+/-! ## State lemmas -/
+
+theorem write_nil_at (st : H.State) (b o : Nat) : st.write (.at b o) [] = st := by
+  simp only [State.write, List.zipIdx_nil, List.foldl_nil]
+  congr 1
+  apply Array.ext_getElem?
+  intro i
+  rw [Array.getElem?_modify]
+  by_cases h : b = i <;> cases st.blocks[i]? <;> simp [h]
+
+theorem range_write (st : H.State) (r : H.Range) (cs : List H.MByte) (a : H.Val) (len : Nat) :
+    (st.write r cs).range a len = st.range a len := by
+  cases r with
+  | empty => rfl
+  | «at» b o =>
+    unfold State.range
+    by_cases hl : len = 0
+    · simp [hl]
+    · simp only [hl, ite_false]
+      cases a with
+      | ptr b' o' =>
+        simp only [write_blocks_get?]
+        cases st.blocks[b']? with
+        | none => rfl
+        | some blk => by_cases hb : b' = b <;> simp [hb]
+      | int _ _ => rfl
+      | agg _ => rfl
+      | cref _ _ _ => rfl
+
+theorem range_sub {st : H.State} {b o n k len : Nat} (h : st.range (.ptr b o) n = some (.at b o))
+    (hk : k + len ≤ n) (hl : len ≠ 0) : st.range (.ptr b (o + k)) len = some (.at b (o + k)) := by
+  have hn : n ≠ 0 := by omega
+  unfold State.range at h ⊢
+  simp only [hn, hl, ite_false] at h ⊢
+  cases hb : st.blocks[b]? with
+  | none => simp [hb] at h
+  | some blk =>
+    simp only [hb] at h ⊢
+    by_cases hc : o + n ≤ blk.size ∧ o + n < 2 ^ 256
+    · have : o + k + len ≤ blk.size ∧ o + k + len < 2 ^ 256 := by omega
+      rw [if_pos this]
+    · rw [if_neg hc] at h
+      cases h
+
+mutual
+theorem cells_ne_poison : ∀ (v : H.Val) (c : H.MByte), c ∈ v.cells → c ≠ .poison
+  | .int _ _, c, hc => by
+    simp only [H.Val.cells, List.mem_map] at hc
+    obtain ⟨_, _, rfl⟩ := hc
+    simp
+  | .ptr b o, c, hc => by
+    simp only [H.Val.cells, List.mem_map] at hc
+    obtain ⟨_, _, rfl⟩ := hc
+    simp
+  | .agg fs, c, hc => cellsAll_ne_poison fs c (by simpa [H.Val.cells] using hc)
+  | .cref .., c, hc => by simp [H.Val.cells] at hc
+
+theorem cellsAll_ne_poison : ∀ (fs : List H.Val) (c : H.MByte), c ∈ H.Val.cellsAll fs → c ≠ .poison
+  | [], c, hc => by simp [H.Val.cellsAll] at hc
+  | v :: fs, c, hc => by
+    simp only [H.Val.cellsAll, List.mem_append] at hc
+    rcases hc with hc | hc
+    · exact cells_ne_poison v c hc
+    · exact cellsAll_ne_poison fs c hc
+end
+
+theorem stepInst_mstore_cases {c' : H.Ctx} {I : ExecutionEnv} {envC : HEnv} {stC : H.State} {p x : Operand}
+    {ty : Ty} {b q n : Nat} {y : H.Val} (hp : H.evalOp envC p = some (.ptr b q)) (hy : H.evalOp envC x = some y)
+    (hsz : H.sizeOf c'.structs sizeFuel ty = some n) (hrg : stC.range (.ptr b q) n = some (.at b q)) :
+    (y.fitsIn c'.structs ty = true ∧ y.cells.length = n ∧
+      H.stepInst c' I envC stC (.base (.mstore p x ty)) = .ok [] (stC.write (.at b q) y.cells)) ∨
+    ∃ msg, H.stepInst c' I envC stC (.base (.mstore p x ty)) = .stuck msg := by
+  have hscp : (H.Val.ptr b q).isScalar = true := rfl
+  by_cases hv : Ty.value ty = true
+  · have hn32 : n = 32 := by rw [Ty.sizeOf_value hv] at hsz; exact (Option.some.inj hsz).symm
+    subst hn32
+    by_cases hf : y.fits ty = true
+    · left
+      refine ⟨by rw [Val.fitsIn_eq_fits_of_value hv]; exact hf, cells_length y (Val.isScalar_of_fits hf), ?_⟩
+      simp [H.stepInst, hp, hy, hscp, hv, hf, hrg]
+    · right
+      exact ⟨"a store of a type that is not a value, or of a value not of its type", by simp [H.stepInst, hp, hy, hscp, hv, hf]⟩
+  · have hv' : Ty.value ty = false := by simpa using hv
+    by_cases hh : Ty.hType c'.structs sizeFuel ty = true
+    · by_cases hf : y.fitsIn c'.structs ty = true
+      · left
+        refine ⟨hf, Val.fitsIn_cells_length c'.structs sizeFuel ty y n hh hsz hf, ?_⟩
+        simp [H.stepInst, hp, hy, hscp, hv', hh, hf, hsz, hrg]
+      · right
+        exact ⟨"a store of a type that is not a value, or of a value not of its type", by simp [H.stepInst, hp, hy, hscp, hv', hh, hf]⟩
+    · right
+      exact ⟨"a store of a type that is not a value, or of a value not of its type", by simp [H.stepInst, hp, hy, hscp, hv', hh]⟩
+
+/-- A run of an `mstore` whose pointer and value are known and whose range exists: the value fits, its cells fill the
+    range, and the run goes on from the state with the cells written. -/
+theorem exec_mstore {c' : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {envC : HEnv} {stC : H.State}
+    {p x : Operand} {ty : Ty} {b q n : Nat} {y : H.Val} {rest : List HStmt} {bo : (HLang c' I).BO}
+    (hff : stC.FragFit) (hEF : EnvFit envC) (hp : H.evalOp envC p = some (.ptr b q))
+    (hy : H.evalOp envC x = some y) (hsz : H.sizeOf c'.structs sizeFuel ty = some n)
+    (hrg : stC.range (.ptr b q) n = some (.at b q))
+    (hrun : ExecBodyO (HLang c' I) C' envC (⟨[], .base (.mstore p x ty)⟩ :: rest) stC bo) :
+    y.fitsIn c'.structs ty = true ∧ y.cells.length = n ∧ (stC.write (.at b q) y.cells).FragFit ∧
+      ExecBodyO (HLang c' I) C' envC rest (stC.write (.at b q) y.cells) bo := by
+  rcases stepInst_mstore_cases (c' := c') (I := I) hp hy hsz hrg with ⟨hfit, hlen, heq⟩ | ⟨msg, heq⟩
+  · rcases exec_cons_nocall (by intro g as h; cases h) hrun with ⟨vs', st₁', env₁', hst', hbind', hrest⟩ |
+      ⟨x₀, hst', rfl⟩
+    · have hffs := HStep.ff hff hEF (by intro ty o v h; cases h) hst'
+      cases hst' with
+      | ok hi =>
+        rw [heq] at hi
+        simp only [IRes.ok.injEq] at hi
+        obtain ⟨rfl, rfl⟩ := hi
+        have henv : env₁' = envC := by
+          have := (Cfg.AdceH.bindVals_iff.mp hbind').2.2
+          simpa using this
+        subst henv
+        exact ⟨hfit, hlen, hffs, hrest⟩
+      | alloca hs => cases hs
+      | objAlloc hs => cases hs
+      | malloc hs => cases hs
+    · cases hst' with
+      | exit hi => rw [heq] at hi; cases hi
+      | ub hi => rw [heq] at hi; cases hi
+      | exhausted hs => cases hs
+  · exfalso
+    rcases exec_cons_nocall (by intro g as h; cases h) hrun with ⟨vs', st₁', env₁', hst', hbind', hrest⟩ |
+      ⟨x₀, hst', rfl⟩
+    · cases hst' with
+      | ok hi => rw [heq] at hi; cases hi
+      | alloca hs => cases hs
+      | objAlloc hs => cases hs
+      | malloc hs => cases hs
+    · cases hst' with
+      | exit hi => rw [heq] at hi; cases hi
+      | ub hi => rw [heq] at hi; cases hi
+      | exhausted hs => cases hs
+
+/-- Where a field of a variant lies: its lowered type, its size, and that it is within the enum's. -/
+theorem enumField_data {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) {le : LoweredEnum} (hle : le ∈ les) {E : String}
+    (hEq : le.enumName = E) {vss : List (List Ty)} (hvss : enumVariants c.structs E = some vss) {V k : Nat}
+    {tys : List Ty} (hV : vss[V]? = some tys) {wfs : List (Nat × Ty)} (hwfs : le.fields[V]? = some wfs) {F : Ty}
+    (hk : tys[k]? = some F) {word : Nat} {lty : Ty} (hwk : wfs[k]? = some (word, lty))
+    (hlv : Ty.live c.structs em dead sizeFuel (.enum E) = true) :
+    lty = lowerTyE em F ∧ ∃ n sk, H.sizeOf c.structs sizeFuel (.enum E) = some n ∧
+      H.sizeOf c'.structs sizeFuel (.struct le.loweredName) = some n ∧ H.sizeOf c.structs sizeFuel F = some sk ∧
+      H.sizeOf c'.structs sizeFuel lty = some sk ∧ 32 + 32 * word + sk ≤ n ∧
+      ∀ g, sizeFuel = g + 1 → H.sizeOf c.structs g F = some sk := by
+  subst hEq
+  have spec := hT.enums le hle
+  obtain ⟨n, hsE, hsL⟩ := spec.size
+  obtain ⟨tb', vs, hent, -, hlen, hlk⟩ := enumVariants_spec hvss
+  obtain ⟨hVlt, hlookup⟩ := hlk V tys hV
+  obtain ⟨g, hg⟩ : ∃ g, sizeFuel = g + 1 := ⟨sizeFuel - 1, by simp [sizeFuel]⟩
+  have hsE' := hsE
+  rw [hg] at hsE'
+  obtain ⟨f', ss, hgf, hss, hsum⟩ := enum_variant_sizes hsE' hent hVlt hlookup
+  have hssF : tys.mapM (H.sizeOf c.structs sizeFuel) = some ss := mapM_sizeOf_mono (by omega) hss
+  have hlvg : ∀ F' ∈ tys, Ty.live c.structs em dead sizeFuel F' = true := by
+    intro F' hF'
+    have hlv' := hlv
+    rw [hg] at hlv'
+    simp only [Ty.live, Bool.and_eq_true, hvss] at hlv'
+    exact live_mono g F' sizeFuel (by omega)
+      (List.all_eq_true.mp (List.all_eq_true.mp hlv'.2 tys (List.mem_of_getElem? hV)) F' hF')
+  have hssL : ((tys.take k).map (lowerTyE em)).mapM (H.sizeOf c'.structs sizeFuel) = some (ss.take k) :=
+    mapM_sizeOf_lowerTyE hT le_rfl (tys.take k) (ss.take k) (fun F' hF' => hlvg F' (List.mem_of_mem_take hF'))
+      (mapM_take hssF k)
+  obtain ⟨vss', hvss', -, -, -, -, hfields, -⟩ := spec.variants
+  obtain rfl : vss' = vss := Option.some.inj (hvss'.symm.trans hvss)
+  have hfw := fieldWords_of_mapM hfields (t := V) (tys := tys.map (lowerTyE em)) (by simp [hV]) hwfs
+  obtain ⟨hlt', ws, hws, hwordeq⟩ := fieldWords_pos hfw k word lty hwk
+  have hlty : lty = lowerTyE em F := by simpa [hk] using hlt'.symm
+  rw [← List.map_take] at hws
+  have hsw : (ss.take k).sum = 32 * ws.sum := mapM_sizes_words (le_refl _) _ _ _ hssL hws
+  obtain ⟨sk, hsk, hssk⟩ := mapM_getElem?_some hssF hk
+  have hsk' : H.sizeOf c'.structs sizeFuel lty = some sk := by
+    rw [hlty]; exact sizeOf_lowerTyE hT sizeFuel le_rfl F sk (hlvg F (List.mem_of_getElem? hk)) hsk
+  have hsplit := congrArg List.sum (List.take_append_drop (k + 1) ss)
+  rw [List.sum_append, List.take_add_one, hssk] at hsplit
+  simp only [List.sum_append, Option.toList_some, List.sum_cons, List.sum_nil] at hsplit
+  refine ⟨hlty, n, sk, hsE, hsL, hsk, hsk', by omega, fun g' hg' => ?_⟩
+  obtain ⟨sk0, hsk0, hssk0⟩ := mapM_getElem?_some hss hk
+  have hg'' : g' = g := by omega
+  subst hg''
+  have : sk0 = sk := by
+    rw [hssk0] at hssk; exact Option.some.inj hssk
+  subst this
+  exact sizeOf_mono c.structs f' F sk0 g' (by omega) hsk0
+
+theorem gep_step_eq {c' : H.Ctx} {I : ExecutionEnv} {stC : H.State} {envC : HEnv} {obj : Operand}
+    {le : LoweredEnum} {p : List (Nat × Ty)} {z : Nat} {nodeTy : Ty} {b₀ o₀ off : Nat}
+    (hv : H.evalOp envC obj = some (.ptr b₀ o₀))
+    (hoff : gepOffset c'.structs stC.word (.ptr (.struct le.loweredName)) (.int 64 0 :: p.map fun q => H.Val.int 64 q.1) =
+      some off) (hlt : o₀ + off < 2 ^ 256) :
+    H.stepInst c' I envC stC (gepS le obj p z nodeTy).inst = .ok [.ptr b₀ (o₀ + off)] stC := by
+  have hg := stepInst_gep_shift (c' := c') (I := I) (st' := stC) hv rfl hoff
+  have hshift : shiftVal (.ptr b₀ o₀) off = .ptr b₀ (o₀ + off) := by
+    simp only [shiftVal]; rw [Nat.mod_eq_of_lt hlt]
+  rw [hshift] at hg
+  exact hg
+
+theorem bind_ptr {c' : H.Ctx} {envC : HEnv} {z : Nat} {T : Ty} {b₀ q : Nat} (hlt : q < 2 ^ 256) :
+    H.bindVals c'.structs envC [(z, .ptr T)] [.ptr b₀ q] = some (envC.insert z (.ptr b₀ q)) := by
+  refine Cfg.AdceH.bindVals_iff.mpr ⟨rfl, ?_, by simp⟩
+  intro r hr
+  simp only [List.zip_cons_cons, List.zip_nil_left, List.mem_singleton] at hr
+  subst hr
+  simp only [H.Val.fitsIn, decide_eq_true_eq]
+  exact hlt
+
+/-- A `gep` along a path to a pointer that fits, as a pure run. -/
+theorem prun_gep {c' : H.Ctx} {I : ExecutionEnv} {stC : H.State} {envC : HEnv} {obj : Operand}
+    {le : LoweredEnum} {p : List (Nat × Ty)} {z : Nat} {nodeTy : Ty} {b₀ o₀ off : Nat}
+    (hv : H.evalOp envC obj = some (.ptr b₀ o₀))
+    (hoff : gepOffset c'.structs stC.word (.ptr (.struct le.loweredName)) (.int 64 0 :: p.map fun q => H.Val.int 64 q.1) =
+      some off) (hlt : o₀ + off < 2 ^ 256) :
+    PRun c' I stC envC [gepS le obj p z nodeTy] (envC.insert z (.ptr b₀ (o₀ + off))) :=
+  .cons (vs := [.ptr b₀ (o₀ + off)]) (by simp [gepS, HInst.noAlloc]) (by intro g as h; cases h)
+    (gep_step_eq hv hoff hlt) (bind_ptr (by simpa using hlt)) .nil
+
+/-- The same with the bitcast of the pointer to the field's type. -/
+theorem prun_gep_cast {c' : H.Ctx} {I : ExecutionEnv} {stC : H.State} {envC : HEnv} {obj : Operand}
+    {le : LoweredEnum} {p : List (Nat × Ty)} {z₁ z : Nat} {nodeTy ty : Ty} {b₀ o₀ off : Nat}
+    (hv : H.evalOp envC obj = some (.ptr b₀ o₀))
+    (hoff : gepOffset c'.structs stC.word (.ptr (.struct le.loweredName)) (.int 64 0 :: p.map fun q => H.Val.int 64 q.1) =
+      some off) (hlt : o₀ + off < 2 ^ 256) :
+    PRun c' I stC envC [gepS le obj p z₁ nodeTy, castS z₁ z ty]
+      ((envC.insert z₁ (.ptr b₀ (o₀ + off))).insert z (.ptr b₀ (o₀ + off))) := by
+  refine .cons (env₁ := envC.insert z₁ (.ptr b₀ (o₀ + off))) (vs := [.ptr b₀ (o₀ + off)])
+    (by simp [gepS, HInst.noAlloc]) (by intro g as h; cases h) (gep_step_eq hv hoff hlt)
+    (bind_ptr (by simpa using hlt))
+    (.cons (vs := [.ptr b₀ (o₀ + off)]) (by simp [castS, HInst.noAlloc]) (by intro g as h; cases h) ?_
+      (bind_ptr (by simpa using hlt)) .nil)
+  simp [castS, H.stepInst, H.evalOp, insert_get, H.Val.isScalar, castVal, Ty.value]
+
+/-- The first words of the fields are the words of the fields before, from `w0`. -/
+def WChain (structs' : List (String × List Ty)) : List (Nat × Ty) → Nat → Prop
+  | [], _ => True
+  | (word, ty) :: l, w0 => word = w0 ∧ ∃ wd, wordsOf structs' ty = some wd ∧ WChain structs' l (w0 + wd)
+
+theorem fieldWords_chain {structs : List (String × List Ty)} {fields : List Ty} {r : List (Nat × Ty)}
+    (h : fieldWords structs fields = some r) : WChain structs r 0 := by
+  unfold fieldWords at h
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+  obtain ⟨p, hp, rfl⟩ := h
+  have key : ∀ (fs : List Ty) (w0 : Nat) (acc : List (Nat × Ty)) (q : Nat × List (Nat × Ty)),
+      fs.foldlM (fun (a : Nat × List (Nat × Ty)) ty => do
+        let w ← wordsOf structs ty
+        return (a.1 + w, a.2 ++ [(a.1, ty)])) (w0, acc) = some q →
+      ∃ tail, q.2 = acc ++ tail ∧ WChain structs tail w0 := by
+    intro fs
+    induction fs with
+    | nil =>
+      intro w0 acc q h
+      simp only [List.foldlM_nil, Option.pure_def, Option.some.injEq] at h
+      subst h
+      exact ⟨[], by simp, trivial⟩
+    | cons ty fs ih =>
+      intro w0 acc q h
+      simp only [List.foldlM_cons] at h
+      cases hw : wordsOf structs ty with
+      | none => simp [hw] at h
+      | some w =>
+        simp only [hw, Option.bind_eq_bind, Option.bind_some, Option.pure_def] at h
+        obtain ⟨tail', hq, hc⟩ := ih (w0 + w) (acc ++ [(w0, ty)]) q h
+        exact ⟨(w0, ty) :: tail', by simpa using hq, rfl, w, hw, hc⟩
+  obtain ⟨tail, hq, hc⟩ := key fields 0 [] p hp
+  simpa [hq] using hc
+
 end Fe.Sonatina.Stage3.Place.ObjLower
