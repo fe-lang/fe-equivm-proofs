@@ -229,10 +229,12 @@ structure MemRec where
   deriving Repr
 
 /-- What a pass listed in a section, as the functions stood before it: the functions of its steps, and the functions it
-    dropped (a prune). -/
+    dropped (a prune); and its steps, each as its kind and the functions it lists as they stood before that step (the output of
+    the last earlier step that lists a function, else its text before the pass), first step first. -/
 structure Listed where
   changed : List HFunc
   dropped : List HFunc
+  steps : List (String × List HFunc) := []
   deriving Repr
 
 /-- The declarations the record changes: before `const_data` and `obj_lower` where they changed them, before
@@ -457,8 +459,15 @@ def softListed (p : EarlyPass) (cur : List (RawSnap × String)) (table : List (S
     throw s!"the pass {p.kind} changes the declarations"
   if let some t := p.decls then
     discard <| (parseDeclsText t).mapError (s!"the declarations after {p.kind}: " ++ ·)
+  let mut step := cur
+  let mut steps : List (String × List HFunc) := []
+  for (sk, outs) in p.steps do
+    steps := steps ++ [(sk, ← readNames p.kind step (outs.map (·.name)) table)]
+    step := step.map fun (g, w) => match outs.find? (·.name == g.name) with
+      | some o => (o, s!"pass {p.kind}, step {sk}")
+      | none => (g, w)
   return ⟨← readNames p.kind cur (stepNames p.steps) table,
-    ← readNames p.kind cur (if p.kind == "prune_funcs" then p.removed else []) table⟩
+    ← readNames p.kind cur (if p.kind == "prune_funcs" then p.removed else []) table, steps⟩
 
 /-- A pass outside the groups and the first sixteen declares nothing, adds no function and drops none (but
     `post_validate_prune`): the compiler never does it, so such a record is a reader error. -/
@@ -471,8 +480,8 @@ def checkHard (p : EarlyPass) : P Unit := do
 /-- What a pass outside the groups and the first sixteen listed, as it stood before it (`checkHard` has been asked of the
     pass): a text H cannot read is a reader error. -/
 def hardListed (p : EarlyPass) (cur : List (RawSnap × String)) : P Listed := do
-  return ⟨← readNames p.kind cur (stepNames p.steps),
-    ← readNames p.kind cur (if p.kind == "post_validate_prune" then p.removed else [])⟩
+  return { changed := ← readNames p.kind cur (stepNames p.steps),
+           dropped := ← readNames p.kind cur (if p.kind == "post_validate_prune" then p.removed else []) }
 
 /-- A section's record, as sidecar version 12 writes it (`pre_machine_steps`): a `profile` of
     `profiles`, the declarations (`start_decls`), the functions as they were (`lowered`, each once) and exactly the passes
@@ -537,7 +546,7 @@ def parsePreSteps (j : Json) : P PreSteps := do
   for (p, k) in ps.zipIdx do
     if k == plEdgeSplit + 2 then
       -- `mem_cleanup`'s steps are in the composite step and `memCfgCleanup`: the texts between its steps are not read
-      listed := listed ++ [.ok ⟨[], []⟩]
+      listed := listed ++ [.ok { changed := [], dropped := [] }]
     else if isHard k then
       let l ← hardListed p (textsBefore k)
       listed := listed ++ [.ok l]
@@ -681,11 +690,14 @@ def objectsOf (text : String) :
     let c ← changedAt k
     let (di, dr) ← both (f ·.decls)
     return ⟨c, di, dr⟩
+  -- the steps of a group's pass: each step of the constructor section, then each of the runtime's (a step changes one
+  -- section, and the sections do not depend on each other)
   let groupAt (k : Nat) : Group.Step :=
     slot (do
-      let c ← changedAt k
-      let d ← droppedAt k
-      return ⟨c, d⟩)
+      let (i, r) ← both fun p => p.listedAt k
+      let steps := i.steps.map (fun (sk, fs) => (⟨sk, ⟨fs, []⟩⟩ : Group.Sub)) ++
+        r.steps.map fun (sk, fs) => (⟨sk, ⟨[], fs⟩⟩ : Group.Sub)
+      return ⟨steps, ⟨i.dropped, r.dropped⟩⟩)
   -- the passes whose reader errors are not unread steps (`hardListed`) are always `.ok`
   let hardAt (k : Nat) : P Pre.Changed := changedAt k
   let hardPrune (k : Nat) : P Prune.Dropped := droppedAt k
