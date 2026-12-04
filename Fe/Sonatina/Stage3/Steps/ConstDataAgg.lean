@@ -22,7 +22,7 @@ def AggOut (fx : Fx) (key : Nat) (st st' : St) (bo' : List HStmt) (r : Operand) 
     (o' : BOut H.Val H.State H.Outcome) : Prop :=
   ∃ (e₁ : HEnv) (O : List Nat), ExecBodyO (HLang c' I) C' e₁ bo' σ o' ∧ H.evalOp e₁ r = some v ∧
     st'.owned = O.map (·, key) ++ st.owned ∧ (∀ x ∈ O, x ∉ st.owned.map (·.1)) ∧ (∀ x, x ∉ O → e₁[x]? = e[x]?) ∧ (∀ x ∈ O, fx.fresh x = true) ∧
-    st' = { st with owned := st'.owned } ∧ (∀ x, r = .var x → x ∈ st'.owned.map (·.1))
+    st' = { st with owned := st'.owned } ∧ (∀ x, r = .var x → x ∈ O)
 
 theorem matchMake_run {fx : Fx} {key : Nat} {st st' : St} {ty : Ty} {args : List AggArg} {bo bo' : List HStmt} {r : Operand}
     {vals : List H.Val} {e : HEnv} {σ : H.State} {o' : BOut H.Val H.State H.Outcome}
@@ -149,7 +149,7 @@ theorem matchKids_run {fx : Fx} {key : Nat}
               exact ⟨o, rfl, fun x hx => by rw [hids1]; exact List.mem_append_right _ (ho x hx)⟩
             · simp only [List.mem_singleton] at ha
               subst ha
-              exact ⟨r, rfl, hop1⟩
+              exact ⟨r, rfl, fun x hx => by rw [hids1]; exact List.mem_append_left _ (hop1 x hx)⟩
           have hev' : (args ++ [AggArg.op r]).mapM (H.evalAggArg c' e₁) = some (vals0 ++ [v]) := by
             rw [List.mapM_append]
             simp [hargs1, H.evalAggArg, hev1]
@@ -227,7 +227,7 @@ theorem matchAgg_run {fx : Fx} {key : Nat} : ∀ (f : Nat) (ty : Ty) (init : GIn
                   _ [] st bo args st1 bo1 vs [] e σ o' hk hkv (fun a ha => by cases ha) rfl h
               obtain ⟨e₂, O₂, hr2, hev2, how2, hnew2, hfr2, hfresh2, hst2, hop2⟩ :=
                 matchMake_run (c' := c') (I := I) (C' := C') hm' (by simpa using hev1) hr1
-              refine ⟨e₂, O₂ ++ O₁, hr2, by simpa using hev2, ?_, ?_, ?_, ?_, ?_, hop2⟩
+              refine ⟨e₂, O₂ ++ O₁, hr2, by simpa using hev2, ?_, ?_, ?_, ?_, ?_, fun x hx => List.mem_append_left _ (hop2 x hx)⟩
               · rw [how2, how1, List.map_append, List.append_assoc]
               · intro x hx
                 rcases List.mem_append.mp hx with hx | hx
@@ -277,7 +277,7 @@ theorem matchAgg_run {fx : Fx} {key : Nat} : ∀ (f : Nat) (ty : Ty) (init : GIn
                     _ [] st bo args st1 bo1 vs [] e σ o' hk hkv (fun a ha => by cases ha) rfl h
                 obtain ⟨e₂, O₂, hr2, hev2, how2, hnew2, hfr2, hfresh2, hst2, hop2⟩ :=
                   matchMake_run (c' := c') (I := I) (C' := C') hm' (by simpa using hev1) hr1
-                refine ⟨e₂, O₂ ++ O₁, hr2, by simpa using hev2, ?_, ?_, ?_, ?_, ?_, hop2⟩
+                refine ⟨e₂, O₂ ++ O₁, hr2, by simpa using hev2, ?_, ?_, ?_, ?_, ?_, fun x hx => List.mem_append_left _ (hop2 x hx)⟩
                 · rw [how2, how1, List.map_append, List.append_assoc]
                 · intro x hx
                   rcases List.mem_append.mp hx with hx | hx

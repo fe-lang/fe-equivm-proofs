@@ -622,7 +622,7 @@ where
 def walkBlocks (fx : Fx) : St → List (HBlock × HBlock) → Except String St
   | st, [] => pure st
   | st, (b, b') :: rest => do
-    let (st1, bo) ← walkBody fx st b.body b'.body
+    let (st1, bo) ← walkBody fx { st with lin := [] } b.body b'.body
     unless bo.isEmpty do throw s!"block{b.id}: the output has statements no window explains"
     walkBlocks fx st1 rest
 

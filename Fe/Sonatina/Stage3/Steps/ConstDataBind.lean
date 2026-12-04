@@ -83,7 +83,6 @@ def St.erased (S : St) (x : Nat) : Prop :=
 
 structure Final (fx : Fx) (S : St) : Prop where
   ownedFresh : ∀ x ∈ S.ids, fx.fresh x = true
-  subTargets : ∀ k y, S.sub.lookup k = some (.var y) → y ∈ S.ids
   keysFresh : ∀ x, S.erased x → fx.fresh x = false
   paramsOrg : ∀ p ∈ fx.refParams, (S.org.lookup p).isSome = true
   expStable : ∀ x o l, S.org.lookup x = some o → o.exp = .ok l → l.stable fx.refParams = true
@@ -98,6 +97,7 @@ structure Final (fx : Fx) (S : St) : Prop where
   ownedND : (S.owned.map (·.1)).Nodup
   paramsFresh : ∀ p ∈ fx.refParams, fx.fresh p = false
   orgData : ∀ x o, S.org.lookup x = some o → Ty.constData fx.cx.structs sizeFuel o.ty = true
+  rootOk : ∀ x o, S.org.lookup x = some o → ∀ p, o.root = .param p → p ∈ fx.refParams
   aggData : ∀ x ty o, S.agg.lookup x = some (ty, o) → Ty.constData fx.cx.structs sizeFuel ty = true
 
 theorem LinInv.of_agree {c' : H.Ctx} {params : List Nat} {e e₁ : HEnv} {lin : List (Nat × Lin)}
@@ -165,7 +165,7 @@ theorem Inv.bind_both {fx : Fx} {c' c : H.Ctx} {S st : St} {ρ ρ' : InjW} {e' e
         cases op with
         | imm b n => rw [hin x hxe]; exact hw.sub x _ hop v' hv'
         | var y =>
-          have hy : fx.fresh y = true := hF.ownedFresh y (hF.subTargets x y hop)
+          have hy : fx.fresh y = true := hF.ownedFresh y (List.mem_map_of_mem (f := (·.1)) (hF.subTagged x y hop))
           rw [hin x hxe]
           refine hw.sub x _ hop v' ?_
           simpa [H.evalOp, hout y (.inr hy)] using hv'
