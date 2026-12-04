@@ -89,7 +89,8 @@ theorem phis_step (hstruct : S'.ctx.structs = c.structs) (hF : Final fx S) {st :
     (hfr : ∀ φ ∈ b.phis, ∀ q ∈ φ.incoming, ∀ x, q.1 = .var x → fx.fresh x = false)
     (hno : ∀ φ ∈ b.phis, ∀ q ∈ φ.incoming, ∀ x, q.1 = .var x →
       (S.org.lookup x).isNone = true ∧ (S.agg.lookup x).isNone = true)
-    (hds : ∀ φ ∈ b.phis, fx.fresh φ.dst = false ∧ ¬ S.erased φ.dst)
+    (hds : ∀ φ ∈ b.phis, fx.fresh φ.dst = false ∧ ¬ S.erased φ.dst) (hfz : ∀ q ∈ st.fz, fx.fresh q = false)
+    (hfzp : ∀ φ ∈ b.phis, φ.dst ∉ st.fz)
     (hout : (HLang S'.ctx I).enter e' prev b' = some e'₁) :
     ∃ e₁, (HLang c I).enter e prev b = some e₁ ∧ Inv fx S'.ctx c S st ρ e'₁ e₁ σ' σ := by
   rw [← enter_eq] at hout ⊢
@@ -125,10 +126,14 @@ theorem phis_step (hstruct : S'.ctx.structs = c.structs) (hF : Final fx S) {st :
     obtain ⟨e₁, hb1, -⟩ := bindVals_relOn (structs := S'.ctx.structs) (P := fun _ => False) (ρ := ρ.inj) (e' := e') (e := e)
       (fun _ _ _ h => h.elim) hrelv hout
     rw [hstruct] at hb1
-    refine ⟨e₁, hb1, hinv.bind_both hF hlk hstruct (InjW.le_refl ρ) hinv.rel hrelv hout hb1 ?_⟩
-    intro d hd
-    obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hd
-    exact hds φ hφ
+    refine ⟨e₁, hb1, hinv.bind_both hF hlk hstruct (InjW.le_refl ρ) hinv.rel hrelv hout hb1 ?_ hfz (H.State.Ext.refl _) ?_⟩
+    · intro d hd
+      obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hd
+      exact hds φ hφ
+    · intro q hq hm
+      obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hm
+      obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hd
+      exact hfzp φ hφ hq
 
 /-- The output's terminator is the input's with the final state's renaming applied. -/
 theorem term_step {st : St} {b b' : HBlock} {ρ : InjW} {e' e : HEnv} {σ' σ : H.State}
@@ -151,7 +156,7 @@ theorem term_step {st : St} {b b' : HBlock} {ρ : InjW} {e' e : HEnv} {σ' σ : 
     final renaming, and that the ids they read are the input's and not removed. -/
 structure BlockFacts (fx : Fx) (S : St) (blk blk' : HBlock) (st_in st_out : St) : Prop where
   good : Good fx st_in
-  outND : (st_out.lin.map (·.1)).Nodup
+  goodOut : Good fx st_out
   extIn : st_in.Ext S
   extOut : st_out.Ext S
   walk : walkBody fx st_in blk.body blk'.body = .ok (st_out, [])
@@ -164,7 +169,10 @@ structure BlockFacts (fx : Fx) (S : St) (blk blk' : HBlock) (st_in st_out : St) 
   termFr : ∀ o ∈ blk.term.ops, ∀ x, o = .var x → fx.fresh x = false
   termNo : ∀ o ∈ blk.term.ops, ∀ x, o = .var x → (S.org.lookup x).isNone = true ∧ (S.agg.lookup x).isNone = true
   stmts : ∀ s ∈ blk.body, (∀ d ∈ s.dsts, DstOk fx d.1) ∧ (∀ o ∈ s.inst.ops, ∀ x, o = .var x → fx.fresh x = false) ∧
-    ∀ n, (s.inst = .base (.symAddr n) ∨ s.inst = .base (.symSize n)) → n ∉ fx.cx.blobs
+    (∀ n, (s.inst = .base (.symAddr n) ∨ s.inst = .base (.symSize n)) → n ∉ fx.cx.blobs) ∧
+    ∀ d ∈ s.dsts, d.1 ∉ fzOf fx blk
+  fzIn : st_in.fz = fzOf fx blk
+  phiFz : ∀ φ ∈ blk.phis, φ.dst ∉ fzOf fx blk
   out : ∀ s' ∈ blk'.body, ∀ d ∈ s'.dsts, ¬ S.erased d.1
 
 /-- Where the output's block goes, and where the input's goes with it. -/
@@ -178,7 +186,7 @@ def BlockOut (fx : Fx) (c' c : H.Ctx) (I : ExecutionEnv) (C : CallRel (HLang c I
   | .done (.halt x) => OneBlock (HLang c I) C f (e, prev, id, σ) (.done (.halt x))
 
 /-- One block of the output against the input's: the phis, the body along the walk, the terminator. -/
-theorem block_sim (W : WalkCtx fx S' c I C' C S) {f f' : HFunc} (hP : hPre f = true) {id : Nat} {blk blk' : HBlock}
+theorem block_sim (W : WalkCtx fx S' c I C' C S) {f f' : HFunc} (hP : hPre f = true) (hfd : fx.decls = f.decls) {id : Nat} {blk blk' : HBlock}
     (hb : f.block? id = some blk) (hb' : f'.block? id = some blk') (hr : (f.dom.reach.find? id).isSome = true)
     {st_in st_out : St} (BF : BlockFacts fx S blk blk' st_in st_out) {prev : Option Nat} {ρ : InjW} {e' e : HEnv}
     {σ' σ : H.State} (hinv : Inv fx S'.ctx c S st_in ρ e' e σ' σ) (hbi : BlockInv f c.structs e prev id)
@@ -186,7 +194,8 @@ theorem block_sim (W : WalkCtx fx S' c I C' C S) {f f' : HFunc} (hP : hPre f = t
     (∃ x, (HLang c I).Excuse x ∧ ExecBlocksO (HLang c I) C f (e, prev, id, σ) (.halt x)) ∨
       BlockOut fx S'.ctx c I C S st_out ρ f id e σ prev n' := by
   have hF := W.final
-  have hwo : WalkOk fx S st_in := BF.good.walkOk hF BF.extIn
+  have hwo : WalkOk fx S st_in := BF.good.walkOk hF W.dyn BF.extIn
+  have hfzO : ∀ q ∈ st_out.fz, fx.fresh q = false := fun q hq => BF.good.fzFresh q (by rw [← walkBody_fz _ _ _ _ _ BF.walk]; exact hq)
   -- the input's block entry, the body's relation, the end
   have common : ∀ {e'₁ : HEnv} {o' : BOut H.Val H.State H.Outcome}, (HLang S'.ctx I).enter e' prev blk' = some e'₁ →
       ExecBodyO (HLang S'.ctx I) C' e'₁ blk'.body σ' o' →
@@ -197,10 +206,11 @@ theorem block_sim (W : WalkCtx fx S' c I C' C S) {f f' : HFunc} (hP : hPre f = t
             ExecBodyO (HLang c I) C e₁ blk.body σ (.cont e₂ σ₂) ∧ Inv fx S'.ctx c S st_out ρ' e'₂ e₂ σ'₂ σ₂ ∧
             o' = .cont e'₂ σ'₂) := by
     intro e'₁ o' hen hbody
-    obtain ⟨e₁, hen₁, hinv₁⟩ := phis_step W.sg.structs hF hinv (fun k hk => BF.extIn.ids (BF.good.linOwned k hk)) BF.phis BF.phiFr BF.phiNo BF.phiDst hen
+    obtain ⟨e₁, hen₁, hinv₁⟩ := phis_step W.sg.structs hF hinv (fun k hk => BF.extIn.ids (BF.good.linOwned k hk)) BF.phis BF.phiFr BF.phiNo BF.phiDst
+      BF.good.fzFresh (fun φ hφ hq => BF.phiFz φ hφ (BF.fzIn ▸ hq)) hen
     refine ⟨e₁, hen₁, ?_⟩
     have hpi := point_zero (I := I) hP hbi hb hen₁
-    rcases walkBody_sim W hP hb hr BF.stmts blk.body 0 rfl blk'.body st_in st_out ρ e'₁ e₁ σ' σ o' BF.walk BF.good BF.extOut BF.out
+    rcases walkBody_sim W hP hb hr hfd BF.stmts blk.body 0 rfl blk'.body st_in st_out ρ e'₁ e₁ σ' σ o' BF.walk BF.good BF.fzIn BF.extOut BF.out
       hpi hinv₁ hbody with ⟨x, hx, hh⟩ | ⟨x, hh, ho⟩ | ⟨e₂, e'₂, σ₂, σ'₂, ρ', hle, hrun, hinv₂, ho⟩
     · exact .inl ⟨x, hx, .bodyHalt hb hen₁ hh⟩
     · exact .inr (.inl ⟨x, hh, ho⟩)
@@ -219,7 +229,8 @@ theorem block_sim (W : WalkCtx fx S' c I C' C S) {f f' : HFunc} (hP : hPre f = t
         obtain ⟨hdd, ρ'', hle', hst⟩ := htres
         subst hdd
         have hone : OneBlock (HLang c I) C f (e, prev, id, σ) (.next (e₂, some id, _, σ₃)) := .goto hb hen₁ hrun hr₀
-        exact .inr ⟨rfl, ρ'', e₂, σ₃, InjW.le_trans hle hle', hone, hinv₂.world hF hle' hst,
+        exact .inr ⟨rfl, ρ'', e₂, σ₃, InjW.le_trans hle hle', hone,
+          hinv₂.world hF hfzO (by rw [(hTRes_goto ht).2]; exact H.State.Ext.refl _) hle' hst,
           oneBlock_inv hP hbi hone⟩
       | ret vs σ₃ => exact htres.elim
       | halt x => exact htres.elim
