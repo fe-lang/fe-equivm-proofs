@@ -364,7 +364,7 @@ def rawFirst (m : Mem.Rec) : Pre.Changed :=
 
 /-- The raw cleanup's steps with `c` as what its first pass (`cfg_cleanup`) listed. -/
 def rawAt (c : Pre.Changed) : List Group.Step :=
-  (Group.empty Group.rawPasses).set 0 (.step ⟨[⟨"cfg_cleanup", c⟩], ⟨[], []⟩⟩)
+  (Group.empty Group.rawPasses).set 0 (.step ⟨[⟨"cfg_cleanup", c⟩], ⟨[], []⟩, ⟨[], []⟩⟩)
 
 /-- The element `i` of the array `j` edited by `f`. -/
 def modIdx (i : Nat) (f : Json → Json) : Json → Json

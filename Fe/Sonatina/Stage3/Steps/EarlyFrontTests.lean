@@ -124,13 +124,23 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
     match (Early.Front.verdicts f h).findSome? id with
     | some (p, s, r) => unless p == pass && s == sec && (r.splitOn sub).length > 1 do fail s!"{n}: {p}: {s}: {r}"
     | w => fail s!"{n}: why {repr w}"
-  -- a constant region: `const_data` is read, and refused while its checker is the empty one, with the function it lists
-  for (n, file, pass, sub) in [
-      ("Probe", "Fe/Sonatina/Stage3/Place/Tests/Probe.O0.sidecar.json", "const_data", "a function the pass changed")] do
-    let (f, h) ← loadFront file
-    match (Early.Front.verdicts f h).findSome? id with
-    | some (p, _, r) => unless p == pass && (r.splitOn sub).length > 1 do fail s!"{n}: {p}: {r}"
-    | w => fail s!"{n}: why {repr w}"
+  -- a constant region: `const_data` lists one function (it is read: `const.ref`, `const.load`) and `ConstData.check` accepts it; the
+  -- function before the pass with its first constant statement deleted is refused by `const_data`, with the function in the reason
+  let (f, h) ← loadFront "Fe/Sonatina/Stage3/Place/Tests/Probe.O0.sidecar.json"
+  unless Early.Front.check f h && (Early.Front.why f h).isNone && refusals f h == [] do
+    fail s!"Probe: refused by {refusals f h}: {repr (Early.Front.why f h)}"
+  let .step c := f.constData | fail "Probe: const_data unread"
+  let some g := c.changed.runtime.head? | fail "Probe: const_data lists no runtime function"
+  let isConst (s : HStmt) : Bool := s.inst.isConst
+  unless g.blocks.any (·.body.any isConst) do fail "Probe: the listed function has no constant statement"
+  let k := g.blocks.findIdx (·.body.any isConst)
+  let g' : HFunc := { g with blocks := g.blocks.zipIdx.map fun (b, i) =>
+    if i == k then { b with body := b.body.eraseIdx (b.body.findIdx isConst) } else b }
+  let f' : Early.Front.Rec := { f with constData := .step { c with changed := { c.changed with runtime := g' :: c.changed.runtime.drop 1 } } }
+  if Early.Front.check f' h then fail "Probe: a const_data step with a statement deleted: accepted"
+  match Early.Front.why f' h with
+  | some ("const_data", "runtime", r) => unless (r.splitOn g.name).length > 1 do fail s!"Probe: const_data: {r}"
+  | w => fail s!"Probe: const_data mutant: why {repr w}"
   -- no step at all: accepted
   let (f, h) ← loadFront (path "StorageOther")
   unless Early.Front.check f h && (Early.Front.why f h).isNone && refusals f h == [] && listed f == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] do
@@ -230,19 +240,51 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
     match Early.Front.why f (d.before hh) with
     | some ("obj_lower", "", r2) => unless r2 == r1 do fail "the reason differs"
     | w => fail s!"why: {repr w}"
-  -- a function added by `constref_specialize` and dropped by `post_validate_prune`: the step is unread; `decls` of a
-  -- pass whose step has none: unread
+  -- a function added by `constref_specialize` (a clone, named as the compiler names it) and dropped by `post_validate_prune`:
+  -- the step is read, lists the clone in `added`, and the object before the pass lacks it; a name that is no clone's, or a
+  -- function added by another pass, is an unread step; `decls` of a pass whose step has none: unread
   let snap := loweredSnap record "contract_runtime_root_FeConstant"
-  let other := snap.setObjVal! "func" (.str "other") |> modObj "text"
-    (modStr (·.replace "%contract_runtime_root_FeConstant(" "%other("))
-  let addEffects (i : Nat) : Json → Json :=
-    editEarly i (modObj "func_behavior" fun | .arr rs => .arr (rs.push (rs[0]!.setObjVal! "func" (.str "other"))) | x => x)
-  match read (fun j => editEarly plPostPrune (modObj "removed" fun _ => .arr #[.str "other"])
-      (addEffects (plAdce + 2) (addEffects (plAdce + 1) (editEarly 0 (modObj "added" fun _ => .arr #[other]) j)))) with
+  let cloneName := "contract_runtime_root_FeConstant__constref_a0_g1"
+  let cloneOf (n : String) := snap.setObjVal! "func" (.str n) |> modObj "text"
+    (modStr (·.replace "%contract_runtime_root_FeConstant(" s!"%{n}("))
+  let addEffects (n : String) (i : Nat) : Json → Json :=
+    editEarly i (modObj "func_behavior" fun | .arr rs => .arr (rs.push (rs[0]!.setObjVal! "func" (.str n))) | x => x)
+  let withAddedAt (i : Nat) (n : String) (j : Json) : Json :=
+    editEarly plPostPrune (modObj "removed" fun _ => .arr #[.str n])
+      (addEffects n (plAdce + 2) (addEffects n (plAdce + 1) (editEarly i (modObj "added" fun _ => .arr #[cloneOf n]) j)))
+  match read (withAddedAt 0 cloneName) with
   | .error err => fail s!"added in constref_specialize: not read: {err}"
+  | .ok (f, d, e, m, r, h, _) =>
+    let .step c := f.constref.headD (.unread "") | fail s!"added in constref_specialize: `{slotReason (f.constref.headD (.unread ""))}`"
+    unless c.added.init.isEmpty && c.added.runtime == [⟨cloneName, "contract_runtime_root_FeConstant", 0⟩] && c.steps.isEmpty &&
+        c.dropped.init.isEmpty && c.dropped.runtime.isEmpty do
+      fail "added in constref_specialize: the step"
+    -- the object after the pass has the clone (the record puts back what `post_validate_prune` dropped), the object before it
+    -- has not, and the group's other passes keep it
+    let hF := d.before (e.before (m.before (r.before h)))
+    unless (hF.runtime.module.func? cloneName).isSome && (hF.init.module.func? cloneName).isNone do
+      fail "added in constref_specialize: the object after the front passes"
+    let hClone := Group.before (f.constref.drop 1) hF
+    unless (hClone.runtime.module.func? cloneName).isSome do fail "added in constref_specialize: the object after the pass"
+    unless (Early.Front.Rec.before f hF).runtime.module.func? cloneName == none do
+      fail "added in constref_specialize: the object before the pass has the clone"
+    -- the pass is refused by its checker, alone: a verdict, not a reader error
+    match (Early.Front.verdicts f hF)[0]? with
+    | some (some ("constref_specialize", "runtime", r)) =>
+      unless (r.splitOn s!"{cloneName}: not the clone of contract_runtime_root_FeConstant").length > 1 do
+        fail s!"added: the reason `{r}`"
+    | w => fail s!"added in constref_specialize: the verdict {repr w}"
+  -- a function the pass adds that is no clone's name: unread, with the name; any other pass that adds one: unread
+  match read (withAddedAt 0 "other") with
+  | .error err => fail s!"an added function that is no clone: not read: {err}"
   | .ok (f, _, _, _, _, _, _) =>
-    unless ((slotReason (f.constref.headD (.unread ""))).splitOn "the pass constref_specialize adds a function").length > 1 do
-      fail s!"added in constref_specialize: `{slotReason (f.constref.headD (.unread ""))}`"
+    unless ((slotReason (f.constref.headD (.unread ""))).splitOn "other: not a constref clone name").length > 1 do
+      fail s!"an added function that is no clone: `{slotReason (f.constref.headD (.unread ""))}`"
+  match read (withAddedAt 1 cloneName) with
+  | .error err => fail s!"added in dead_arg_elim: not read: {err}"
+  | .ok (f, _, _, _, _, _, _) =>
+    unless ((slotReason (f.constref.getD 1 (.unread ""))).splitOn "the pass dead_arg_elim adds a function").length > 1 do
+      fail s!"added in dead_arg_elim: `{slotReason (f.constref.getD 1 (.unread ""))}`"
   match read (editEarly (plConstData + 2) (modObj "decls" fun _ => .str "x")) with
   | .error err => fail s!"decls in obj_out_param: not read: {err}"
   | .ok (f, _, _, _, _, _, _) =>

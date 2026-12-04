@@ -56,7 +56,7 @@ open Lean Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place Fe.Sonatina.Stage3.
       fail s!"{what}: the reason of a record with another number of steps"
     for (pc, i) in pcs.zipIdx do
       -- a function the pass lists, in the runtime section: refused, with the pass's name
-      let listing := empty.set i (.step ⟨[⟨"bogus", ⟨[], [f]⟩⟩], ⟨[], []⟩⟩)
+      let listing := empty.set i (.step ⟨[⟨"bogus", ⟨[], [f]⟩⟩], ⟨[], []⟩, ⟨[], []⟩⟩)
       if Group.check pcs listing h₀ then fail s!"{what} {i} {pc.name}: a listed function is accepted"
       let some (p, sec, why) := Group.why pcs listing h₀ | fail s!"{what} {i}: no reason"
       unless p == pc.name && sec == "runtime" && (why.splitOn s!"bogus: {f.name}: no checker for the step kind bogus").length > 1 do
@@ -65,8 +65,8 @@ open Lean Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place Fe.Sonatina.Stage3.
         fail s!"{what} {i}: the passes refused"
       -- a function the pass dropped: `prune_funcs` accepts it if the object after the pass lacks it (`f` is not in the
       -- constructor section) and refuses it if the object has it; every other pass refuses it, as one that drops no function
-      let dropping := empty.set i (.step ⟨[], ⟨[f], []⟩⟩)
-      let keeping := empty.set i (.step ⟨[], ⟨[], [f]⟩⟩)
+      let dropping := empty.set i (.step ⟨[], ⟨[f], []⟩, ⟨[], []⟩⟩)
+      let keeping := empty.set i (.step ⟨[], ⟨[], [f]⟩, ⟨[], []⟩⟩)
       if pc.name == "prune_funcs" then
         unless Group.check pcs dropping h₀ && (Group.before dropping h₀).init.module.func? f.name == some f do
           fail s!"{what} {i}: a function the pass dropped is refused"
@@ -107,9 +107,9 @@ open Lean Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place Fe.Sonatina.Stage3.
   let some f₀ := (match (parseRawSnap "t" after >>= (·.read "t")) with | .ok f => some f | .error _ => none)
     | fail "the function's text"
   let rawProfile : Json → Json := modObj "profile" fun _ => .str "speed"
-  -- (place, step kind, the text before, profile edit): one pass of each group; the constref group's pass runs before every
-  -- pass that lists the function, so the text before it is `lowered`'s, the others have `after`
-  for (k, sk, before, edit) in [(0, "constref_specialize", snapOfLowered, id), (plAggregate + 15, "load_store", after, id),
+  -- (place, step kind, the text before, profile edit): one pass of each group that has no checker for the kind; the constref
+  -- group's passes run before every pass that lists the function, so the text before them is `lowered`'s, the others have `after`
+  for (k, sk, before, edit) in [(3, "sccp_prune", snapOfLowered, id), (plAggregate + 15, "load_store", after, id),
       (plRaw + 3, "gvn_rewrite", after, rawProfile), (plRaw + 12, "loop_strength_reduce", after, rawProfile)] do
     let kind := passKinds.getD k "?"
     let step := stepOf sk [before]
@@ -153,21 +153,38 @@ open Lean Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place Fe.Sonatina.Stage3.
           fail s!"place {k}: the reason `{err}`"
       | .ok _ => fail s!"place {k}: {sub}: read as a step"
   -- the passes `prune_funcs` of the constref group may drop a function (`Group.Changed.dropped`): the first one, with a
-  -- function added by `constref_specialize` (the record then needs the effects of the section's functions to follow)
+  -- clone added by `constref_specialize` (`Group.Changed.added`; the record then needs the effects of the section's functions
+  -- to follow)
+  let cloneName := s!"{fname}__constref_a0_g1"
+  let clone := snap.setObjVal! "func" (.str cloneName) |> modObj "text" (modStr (·.replace s!"%{fname}(" s!"%{cloneName}("))
   let addEffects (i : Nat) : Json → Json :=
-    editEarly i (modObj "func_behavior" fun | .arr rs => .arr (rs.push (rs[0]!.setObjVal! "func" (.str "other"))) | x => x)
+    editEarly i (modObj "func_behavior" fun | .arr rs => .arr (rs.push (rs[0]!.setObjVal! "func" (.str cloneName))) | x => x)
   let withClone (j : Json) : Json :=
-    -- `constref_specialize` adds `other`, `prune_funcs` (place 2) drops it, and the passes after it keep the section's functions
-    editEarly 2 (modObj "removed" fun _ => .arr #[.str "other"])
-      (editEarly 0 (modObj "added" fun _ => .arr #[other]) j)
+    -- `constref_specialize` adds the clone, `prune_funcs` (place 2) drops it, and the passes after it keep the section's functions
+    editEarly 2 (modObj "removed" fun _ => .arr #[.str cloneName])
+      (editEarly 0 (modObj "added" fun _ => .arr #[clone]) j)
   match readPre withClone with
   | .error err => fail s!"a clone added and pruned: not read: {err}"
   | .ok pre =>
     let .ok l := pre.listedAt 2 | fail "prune_funcs (place 2): unread"
-    unless l.changed.isEmpty && l.dropped.map (·.name) == ["other"] do fail "prune_funcs (place 2): what it dropped"
-    match pre.listedAt 0 with
-    | .error err => unless (err.splitOn "the pass constref_specialize adds a function").length > 1 do fail s!"place 0: `{err}`"
-    | .ok _ => fail "constref_specialize adds a function: read as a step"
+    unless l.changed.isEmpty && l.dropped.map (·.name) == [cloneName] do fail "prune_funcs (place 2): what it dropped"
+    let .ok l0 := pre.listedAt 0 | fail "constref_specialize (place 0): unread"
+    unless l0.changed.isEmpty && l0.dropped.isEmpty && l0.added == [⟨cloneName, fname, 0⟩] do
+      fail "constref_specialize (place 0): what it added"
+  -- the object before the group has no clone, the one after the first pass has it, and the dropped clone is put back by place 2
+  match read withClone with
+  | .error err => fail s!"a clone added and pruned: the objects are not read: {err}"
+  | .ok (f, d, e, m, r, h, _) =>
+    let hF := d.before (e.before (m.before (r.before h)))
+    unless (Group.before (f.constref.drop 1) hF).runtime.module.func? cloneName |>.isSome do
+      fail "the object after constref_specialize lacks the clone"
+    unless (Group.before f.constref hF).runtime.module.func? cloneName == none do
+      fail "the object before constref_specialize has the clone"
+    unless (hF.runtime.module.func? cloneName).isNone do fail "the clone is not pruned"
+  -- an added function the pass `Clone.parseFn` cannot read the name of
+  for n in ["other", s!"{fname}__constref_ax_g1", s!"{fname}__constref_a1", s!"{fname}__constref_a1_g1__constref_a2_g3"] do
+    unless (Clone.parseFn n).toOption.isNone do fail s!"{n}: read as a clone name"
+  unless (Clone.parseFn cloneName).toOption == some ⟨cloneName, fname, 0⟩ do fail "a clone name is not read"
   let _ := addEffects
   -- a group's pass that lists a text H cannot read is an unread step, not a reader error
   let bad := fun (t : String) => t.replace "block0:\n" "block0:\n        v9999.i256 = frobnicate 1.i256;\n"

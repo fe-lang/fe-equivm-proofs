@@ -1,6 +1,8 @@
 import Fe.Sonatina.Stage3.Steps.AdceNorm
 import Fe.Sonatina.Stage3.Steps.AggAlias
 import Fe.Sonatina.Stage3.Steps.BrCanon
+import Fe.Sonatina.Stage3.Steps.Clone
+import Fe.Sonatina.Stage3.Steps.ConstRef
 import Fe.Sonatina.Stage3.Steps.GepFold
 import Fe.Sonatina.Stage3.Steps.KbAlias
 import Fe.Sonatina.Stage3.Steps.Merge
@@ -85,11 +87,12 @@ structure Sub where
   changed : Pre.Changed
   deriving Repr, DecidableEq
 
-/-- What one pass of a group changed in an object: its steps, first step first, and the functions it dropped
-    (`prune_funcs`), each as it stood before it. -/
+/-- What one pass of a group changed in an object: its steps, first step first, the functions it dropped
+    (`prune_funcs`), each as it stood before it, and the functions it added (`constref_specialize`: the clones). -/
 structure Changed where
   steps : List Sub
   dropped : Prune.Dropped
+  added : Clone.Added
   deriving Repr, DecidableEq
 
 /-- The object before the first of the steps, from the object `h` after the last: a function a later step lists again is
@@ -98,11 +101,12 @@ def subsBefore : List Sub → H.Object → H.Object
   | [], h => h
   | s :: ss, h => s.changed.before (subsBefore ss h)
 
-/-- No step lists a function and the pass dropped none. -/
-def Changed.isEmpty (c : Changed) : Bool := c.steps.all (·.changed.isEmpty) && c.dropped.isEmpty
+/-- No step lists a function and the pass dropped and added none. -/
+def Changed.isEmpty (c : Changed) : Bool := c.steps.all (·.changed.isEmpty) && c.dropped.isEmpty && c.added.isEmpty
 
-/-- The object before the pass, from the object `h` after it: the dropped functions added, the steps undone last first. -/
-def Changed.before (c : Changed) (h : H.Object) : H.Object := subsBefore c.steps (c.dropped.before h)
+/-- The object before the pass, from the object `h` after it: the dropped functions added, the steps undone last first,
+    the added functions removed. -/
+def Changed.before (c : Changed) (h : H.Object) : H.Object := c.added.before (subsBefore c.steps (c.dropped.before h))
 
 theorem subsBefore_of_empty : ∀ {ss : List Sub}, ss.all (·.changed.isEmpty) = true → ∀ h : H.Object, subsBefore ss h = h
   | [], _, _ => rfl
@@ -112,7 +116,8 @@ theorem subsBefore_of_empty : ∀ {ss : List Sub}, ss.all (·.changed.isEmpty) =
 
 theorem Changed.before_of_isEmpty {c : Changed} (hc : c.isEmpty = true) (h : H.Object) : c.before h = h := by
   simp only [Changed.isEmpty, Bool.and_eq_true] at hc
-  simp only [Changed.before, Prune.Dropped.before_of_isEmpty hc.2, subsBefore_of_empty hc.1]
+  simp only [Changed.before, Clone.Added.before_of_isEmpty hc.2, Prune.Dropped.before_of_isEmpty hc.1.2,
+    subsBefore_of_empty hc.1.1]
 
 /-- The code reads each global of `h`'s sections at its symbol, so it does those of `subsBefore ss h`: putting functions back
     keeps the globals, struct types and symbols. -/
@@ -238,9 +243,10 @@ theorem dropOk_sound (rc ic : ByteArray) {prune : Bool} {h : H.Object} {d : Prun
     rw [Prune.Dropped.before_of_isEmpty hd]
     exact ObjRefinesQ.refl rc ic h
 
-/-- The step of a pass is accepted: its dropped functions (`dropOk`) and each of its steps by the checker of its kind. -/
+/-- The step of a pass is accepted: it added no function (no checker of added functions here), its dropped functions
+    (`dropOk`) and each of its steps by the checker of its kind. -/
 def subsCheck (scs : List SubCheck) (prune : Bool) (h : H.Object) : Step → Bool
-  | .step c => dropOk prune h c.dropped && checkSteps scs c.steps (c.dropped.before h)
+  | .step c => c.added.isEmpty && dropOk prune h c.dropped && checkSteps scs c.steps (c.dropped.before h)
   | .unread _ => false
 
 theorem subsCheck_sound (rc ic : ByteArray) {scs : List SubCheck} {prune : Bool} {h : H.Object} {c : Step}
@@ -249,7 +255,9 @@ theorem subsCheck_sound (rc ic : ByteArray) {scs : List SubCheck} {prune : Bool}
   | unread _ => simp [subsCheck] at hc
   | step c =>
     simp only [subsCheck, Bool.and_eq_true] at hc
-    exact (checkSteps_sound rc ic scs hc.2).trans (dropOk_sound rc ic hc.1)
+    show ObjRefinesQ rc ic (c.added.before (subsBefore c.steps (c.dropped.before h))) h
+    rw [Clone.Added.before_of_isEmpty hc.1.1]
+    exact (checkSteps_sound rc ic scs hc.2).trans (dropOk_sound rc ic hc.1.2)
 
 theorem subsCheck_globalsRead {h : H.Object} {c : Step} {rc ic : ByteArray}
     (hr : GlobalsReadBoth h rc ic) : GlobalsReadBoth (c.apply Changed.before h) rc ic := by
@@ -261,7 +269,9 @@ theorem subsCheck_globalsRead {h : H.Object} {c : Step} {rc ic : ByteArray}
 def subsWhy (name : String) (scs : List SubCheck) (prune : Bool) (h : H.Object) : Step → Option (String × String × String)
   | .unread r => some (name, "", r)
   | .step c =>
-    ((if prune then (Prune.whyUpdate h c.dropped).map fun (sec, r) => (name, sec, s!"dropped: {r}")
+    ((c.added.init.head?.map fun f => (name, "init", s!"added: {f.name}: no checker for added functions yet")) <|>
+      (c.added.runtime.head?.map fun f => (name, "runtime", s!"added: {f.name}: no checker for added functions yet")) <|>
+      (if prune then (Prune.whyUpdate h c.dropped).map fun (sec, r) => (name, sec, s!"dropped: {r}")
       else (c.dropped.init.head?.map fun f => (name, "init", s!"dropped: {f.name}: the pass drops no function")) <|>
         (c.dropped.runtime.head?.map fun f => (name, "runtime", s!"dropped: {f.name}: the pass drops no function"))) <|>
       (whySteps scs c.steps (c.dropped.before h)).map fun (k, sec, r) => (name, sec, s!"{k}: {r}"))
@@ -353,7 +363,7 @@ theorem globalsRead_before (cs : List Step) {h : H.Object} {rc ic : ByteArray} (
     | unread _ => exact ih
 
 /-- A record of the group `pcs` in which no pass changed or dropped a function (a step for each pass). -/
-def empty (pcs : List PassCheck) : List Step := pcs.map fun _ => .step ⟨[], ⟨[], []⟩⟩
+def empty (pcs : List PassCheck) : List Step := pcs.map fun _ => .step ⟨[], ⟨[], []⟩, ⟨[], []⟩⟩
 
 /-! ## Why a group is refused (a diagnostic) -/
 
@@ -395,9 +405,12 @@ def whyBoth (whyFunc : List (String × List Ty) → List HGlobal → HFunc → H
 def adceAs (kind : String) : SubCheck :=
   .ofUpdate kind AdceNorm.checkUpdate AdceNorm.checkUpdate_sound (whyBoth AdceNorm.whyFunc)
 
-/-- A step kind checked by `KbAlias.checkUpdate`. -/
+/-- A step kind checked by `KbAlias.checkUpdate`, which uses the bound on the calldata (`CalldataFits`), so its soundness is under
+    the conditions of the frame.  The compiler's claims are not read yet: they are `[]`. -/
 def kbAliasAs (kind : String) : SubCheck :=
-  .ofUpdate kind KbAlias.checkUpdate KbAlias.checkUpdate_sound (whyBoth KbAlias.whyFunc)
+  .ofUpdateIf kind (fun h i r => KbAlias.checkUpdate h [] i r)
+    (fun rc ic {_ _ _} hc => KbAlias.checkUpdate_soundIf rc ic hc)
+    (whyBoth fun structs globals => KbAlias.whyFunc structs globals [])
 
 /-- A step kind checked by `AggAlias.checkUpdate` (`aggregate_combine`: an `extract_value` of an `agg.make` is the field). -/
 def aggAliasAs (kind : String) : SubCheck :=
@@ -455,6 +468,7 @@ existing checker covers are those the census of `scripts/GroupCensus.lean` found
 | `scalar_canonicalize` | `ScalarCanon` (`and (shr k x) 255`, `sar k (shl k x)` and `mul x 2^j` rewritten in place) | the `scalar_canonicalize` passes |
 | `known_bits_simplify` | `KbAlias` (the identities `or x 0`, `xor x 0`) | the two `known_bits_simplify` |
 | `sccp_fold` | `GepFold` (a `gep` with zero indices to a `bitcast`; no other fold) | the `sccp` passes |
+| `constref_specialize` (with the clones it adds) | `ConstRef` (the clone is its original with a `const.ref` read where the parameter was, the callers pass that reference and call the clone, no other function calls a clone) | `constref_specialize` |
 | `branch_canonicalize` | `BrCanon` (`ne` to `eq`, `ne x 0` to `is_zero x`, `eq x 1.i1` to `x`) | every `branch_canonicalize` |
 | `dead_arg_elim`, `uniform_const_arg`, `dead_ret_elim`, `forwarded_ret_elim` | `SigOpt` (a parameter or result lane dropped, an immediate put in the body, a forwarded result replaced by the argument, with the calls) | every pass of these names |
 | `cfg_cleanup` | `Merge`, or `TrivPhi` (trivial phis) | every `cfg_cleanup` pass, and the step of `sccp` and `licm` |
@@ -483,10 +497,64 @@ def cfgCleanupPass : PassCheck := .ofSubs "cfg_cleanup" [cleanupAs "cfg_cleanup"
 /-- `prune_funcs`: it drops the functions nothing reaches (`Prune`), and lists none. -/
 def prunePass : PassCheck := .ofSubs "prune_funcs" [] (prune := true)
 
+/-- The callers `constref_specialize` lists: the functions of its one step. -/
+def constrefCallers (c : Changed) : Pre.Changed :=
+  match c.steps with
+  | [s] => s.changed
+  | _ => ⟨[], []⟩
+
+/-- The object before a pass with at most one step is the object with that step's functions put back. -/
+theorem subsBefore_callers {c : Changed} (hl : c.steps.length ≤ 1) (h : H.Object) :
+    subsBefore c.steps h = ⟨h.init.update (constrefCallers c).init, h.runtime.update (constrefCallers c).runtime⟩ := by
+  rcases hs : c.steps with _ | ⟨s, _ | ⟨s', rest⟩⟩
+  · simp [subsBefore, constrefCallers, hs]
+  · simp only [subsBefore, constrefCallers, hs]
+    exact Pre.Changed.before_eq s.changed h
+  · simp [hs] at hl
+
+/-- `constref_specialize`: it clones functions for the callers that pass a static `const.ref` and rewrites those calls
+    (`ConstRef`: the clones are the specialisations of their originals, the callers their rewrites, and no other function calls a
+    clone); the step lists the callers, as they were, and the clones are `added`. -/
+def constrefSpecializePass : PassCheck where
+  name := "constref_specialize"
+  check h
+    | .step c => c.isEmpty || (c.dropped.isEmpty && decide (c.steps.length ≤ 1) &&
+        c.steps.all (·.kind == "constref_specialize") &&
+        ConstRef.checkUpdate h c.added (constrefCallers c).init (constrefCallers c).runtime)
+    | .unread _ => false
+  soundIf rc ic {h c} hc := by
+    cases c with
+    | unread _ => simp at hc
+    | step c =>
+      rcases Bool.or_eq_true_iff.1 hc with he | hc
+      · show ObjRefinesQ rc ic (Changed.before c h) h
+        rw [Changed.before_of_isEmpty he]
+        exact ObjRefinesQ.refl rc ic h
+      · simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+        obtain ⟨⟨⟨hd, hl⟩, -⟩, hcheck⟩ := hc
+        show ObjRefinesQ rc ic (Changed.before c h) h
+        simp only [Changed.before, Prune.Dropped.before_of_isEmpty hd, subsBefore_callers hl]
+        exact (ConstRef.checkUpdate_sound hcheck).toIf
+  globalsRead {h c rc ic} _ hr := by
+    cases c with
+    | unread _ => exact hr
+    | step c => exact subsBefore_globalsRead c.steps hr
+  why h
+    | .unread r => some ("constref_specialize", "", r)
+    | .step c =>
+      if c.isEmpty then none else
+      (c.dropped.init.head?.map fun f => ("constref_specialize", "init", s!"dropped: {f.name}: the pass drops no function")) <|>
+        (c.dropped.runtime.head?.map fun f => ("constref_specialize", "runtime", s!"dropped: {f.name}: the pass drops no function")) <|>
+        (if c.steps.length ≤ 1 then none else some ("constref_specialize", "", "more than one step")) <|>
+        (c.steps.findSome? fun s => if s.kind == "constref_specialize" then none
+          else some ("constref_specialize", s.first.1, s!"{s.kind}: {s.first.2}: no checker for the step kind {s.kind}")) <|>
+        (ConstRef.whyUpdate h c.added (constrefCallers c).init (constrefCallers c).runtime).map
+          fun (sec, r) => ("constref_specialize", sec, r)
+
 /-- The passes of the constref group, places 0 to 5: the specialization, and the passes that clean up after it (they run
     only if it cloned a function). -/
 def constrefPasses : List PassCheck :=
-  [.empty "constref_specialize",
+  [constrefSpecializePass,
     sigOptPass "dead_arg_elim",
     prunePass,
     sccpPass,
