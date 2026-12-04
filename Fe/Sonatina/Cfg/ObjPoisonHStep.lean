@@ -4,7 +4,7 @@ import Fe.Sonatina.Cfg.ObjPoisonStep
 /-!
 # A statement of the lowered code against a statement of the objects (`s3/enumtier`, step 2)
 
-`hstep_P` is `hstep_erase` (`Stage3/Steps/ObjLowerExec.lean`) for the poison relation: a step of the output from a state
+`hstep_P` is the step lemma of the `obj_lower` windows for the poison relation: a step of the output from a state
 `st'` that `StP` relates to `st` is matched by a step of the input from `st`, or the input is `ub`, and where both go on their states
 are related.  The statement is a kept one: no `obj.alloc`, `obj.load`, `enum.get_tag`, `enum.assert_variant_ref` or `obj.store` at an enum.
 -/
