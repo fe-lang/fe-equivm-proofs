@@ -17,6 +17,7 @@ import Fe.Sonatina.Stage3.Steps.ScalarCanon
 import Fe.Sonatina.Stage3.Steps.SccpAlias
 import Fe.Sonatina.Stage3.Steps.Licm
 import Fe.Sonatina.Stage3.Steps.Lsr
+import Fe.Sonatina.Stage3.Steps.Gvn
 import Fe.Sonatina.Stage3.Steps.SigOptSound
 import Fe.Sonatina.Stage3.Steps.Slice3a
 import Fe.Sonatina.Stage3.Steps.Tunnel
@@ -519,6 +520,11 @@ def lsrAs (kind : String) : SubCheck :=
   .ofUpdateFacts kind (fun h i r F => Lsr.checkUpdate h F i r) (fun {_ _ _ _} hc => Lsr.checkUpdate_sound hc)
     (fun h i r F => Lsr.whyUpdate h F i r)
 
+/-- A step kind checked by `Gvn.checkUpdate` (`gvn_rewrite`: `gep`s and `sym_addr`s merged into an earlier identical statement, the
+    uses renamed; the other classes of the pass are refused, as is a phi it inserts). -/
+def gvnAs (kind : String) : SubCheck :=
+  .ofUpdate kind Gvn.checkUpdate Gvn.checkUpdate_sound Gvn.whyUpdate
+
 /-- A step kind checked by `ScalarCanon.checkUpdate` (`scalar_canonicalize`: `and (shr k x) 255` is `evm_byte`, `sar k (shl k x)` is
     `evm_signextend`, `mul x 2^j` is `shl j x`, two shifts are one, `shr 248 x` is `evm_byte 0 x`, `eq x 0` is `is_zero x`). -/
 def scalarAs (kind : String) : SubCheck :=
@@ -682,7 +688,7 @@ def rawPasses : List PassCheck :=
   [cfgCleanupPass,
     brCanonPass,
     .ofSubs "scalar_canonicalize" [scalarAs "scalar_canonicalize"],
-    .empty "gvn",
+    .ofSubs "gvn" [gvnAs "gvn_rewrite"],
     .ofSubs "licm" [licmAs "licm", cleanupAs "cfg_cleanup"],
     cfgCleanupPass,
     brCanonPass,

@@ -168,7 +168,7 @@ theorem scalar_sim {x d bits : Nat} {o : COrigin} {bo rest : List HStmt} {ρ : I
   subst hst1 hst' hbo
   have hS : S.org.lookup x = some o := hok.orgExt x o (originOf_lookup hox)
   obtain ⟨v, hxv⟩ := hv
-  obtain ⟨g, P, hvv, hroot, hrel⟩ := hinv.org x o hS (originOf_guard hox) v hxv
+  obtain ⟨g, P, hvv, hroot, -, hrel⟩ := hinv.org x o hS (originOf_guard hox) v hxv
   rw [hoty] at hvv hrel
   subst hvv
   have hrel' := hrel exp hexp
@@ -255,6 +255,180 @@ theorem scalar_sim {x d bits : Nat} {o : COrigin} {bo rest : List HStmt} {ρ : I
             simp [insert_get, Ne.symm this.1, Ne.symm this.2]
         · exact scratchSt_ext σ' addr fresh _
     · exact absurd hwlt (Nat.not_lt.mpr hge)
+
+
+/-! ## The affine lookup (`S2`) -/
+
+theorem stepLoadAffine_spec {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COrigin} {bo rest : List HStmt}
+    (h : stepLoadAffine fx st d ty o bo = .ok (st', rest)) :
+    ∃ (g : String) (p : List Nat) (x : Nat) (gl : HGlobal) (items : List GInit) (c₀ k d1 d2 : Nat) (st1 : St),
+      ty = .int 256 ∧ o.ty = ty ∧ o.root = .global g ∧ o.pin = some p ∧ o.dyn = [(x, 1)] ∧
+      st.lin.lookup d1 = some ⟨none, 0, [(x, k)]⟩ ∧ fx.cx.globals.find? (·.name == g) = some gl ∧
+      evalConstPath fx.cx.structs gl.ty gl.init p = .ok (.array (.int 256) items.length) (.array items) ∧
+      isProg c₀ k items = true ∧ (items.isEmpty = true ∨ c₀ + k * (items.length - 1) < 2 ^ 255) ∧
+      bo = ⟨[(d2, .int 256)], .base (.bin .add (.imm 256 c₀) (.var d1))⟩ :: rest ∧
+      fx.fresh d2 = true ∧ st.newKey d = true ∧ st.claim d [d2] = some st1 ∧
+      st' = { st1 with sub := (d, .var d2) :: st1.sub } := by
+  unfold stepLoadAffine at h
+  split at h
+  · next d2 c₀ d1 rest' =>
+    split at h
+    · next g p x x' k hroot hpin hdyn hlin =>
+      split at h
+      · next gl hgl =>
+        split at h
+        · next len items hpath =>
+          split at h
+          · next hc =>
+            split at h
+            · next st1 hcl =>
+              simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              simp only [Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, decide_eq_true_eq] at hc
+              obtain ⟨⟨⟨⟨⟨⟨⟨hty, hoty⟩, hx⟩, hlen⟩, hprog⟩, hbnd⟩, hf2⟩, hnk⟩ := hc
+              subst hx hlen
+              exact ⟨g, p, x', gl, items, c₀, k, d1, d2, st1, hty, hoty, hroot, hpin, hdyn, hlin, hgl, hpath, hprog, hbnd, rfl, hf2, hnk,
+                hcl, rfl⟩
+            · cases h
+          · cases h
+        · cases h
+      · cases h
+    · cases h
+  · cases h
+
+theorem isProg_get : ∀ (items : List GInit) (c₀ k : Nat), isProg c₀ k items = true →
+    ∀ j (hj : j < items.length), items[j] = .int ((c₀ + k * j : Nat) : Int)
+  | [], _, _, _, j, hj => by simp at hj
+  | .int n :: rest, c₀, k, h, 0, hj => by
+    simp only [isProg, Bool.and_eq_true, beq_iff_eq] at h
+    simp [h.1]
+  | .int n :: rest, c₀, k, h, j + 1, hj => by
+    simp only [isProg, Bool.and_eq_true, beq_iff_eq] at h
+    have := isProg_get rest (c₀ + k) k h.2 j (by simpa using hj)
+    simp only [List.getElem_cons_succ, this]
+    congr 1
+    push_cast
+    ring
+  | .array _ :: _, _, _, h, _, _ => by simp [isProg] at h
+  | .struct _ :: _, _, _, h, _, _ => by simp [isProg] at h
+
+theorem wrap_natCast_lt {bits n : Nat} (h : n < 2 ^ bits) : wrap bits (n : Int) = n := by
+  unfold wrap
+  have h1 : ((n : Int) % ((2 ^ bits : Nat) : Int)) = n := Int.emod_eq_of_lt (by omega) (by exact_mod_cast h)
+  have h2 : (((2 ^ bits : Nat) : Int)) = (2 ^ bits : Int) := by push_cast; rfl
+  rw [← h2, h1]
+  rfl
+
+/-- The affine lookup window against the input's `const.load` of the element at a variable index. -/
+theorem affine_sim {x d : Nat} {o : COrigin} {bo rest : List HStmt} {ρ : InjW} {e' e : HEnv} {σ' σ : H.State}
+    {o' : BOut H.Val H.State H.Outcome} (hspec : stepLoadAffine fx st d (.int 256) o bo = .ok (st', rest))
+    (hox : originOf st (.var x) = some o) (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hok : WalkOk fx S st)
+    (hokn : WalkOk fx S st') (hsg : SecGood S'.ctx c fx.cx) (hv : ∃ v, e[x]? = some v)
+    (h : ExecBodyO (HLang S'.ctx I) C' e' bo σ' o') :
+    StepOut fx S'.ctx c I C' S st' e σ ⟨[(d, .int 256)], .constLoad (.int 256) (.var x)⟩ ρ rest o' := by
+  obtain ⟨g, p, xi, gl, items, c₀, k, d1, d2, st1, -, hoty, hroot, hpin, hdyn, hform, hfind, hpath, hprog, hbnd, hbo, hf2, hnk, hcl, hst'⟩ :=
+    stepLoadAffine_spec hspec
+  obtain ⟨hst1, hdist, hnew⟩ := St.claim_eq hcl
+  subst hst1 hst' hbo
+  have hS : S.org.lookup x = some o := hok.orgExt x o (originOf_lookup hox)
+  obtain ⟨v, hxv⟩ := hv
+  obtain ⟨g', P, hvv, -, hpinOk, -⟩ := hinv.org x o hS (originOf_guard hox) v hxv
+  rw [hoty] at hvv
+  subst hvv
+  obtain ⟨hgg, xi', w', v', hd', hx', hW, hP⟩ := hpinOk p hpin
+  rw [hdyn] at hd'
+  simp only [List.cons.injEq, Prod.mk.injEq, and_true] at hd'
+  obtain ⟨rfl, -⟩ := hd'
+  obtain rfl := hgg g hroot
+  subst hP
+  have hcd : Ty.constData c.structs sizeFuel (.int 256) = true := constData_int (by simp [widths])
+  have hgl : c.global? g' = some gl := by rw [H.Ctx.global?, ← hsg.cxGlobals]; exact hfind
+  rw [hsg.cxStructs] at hpath
+  by_cases hw : σ'.word v' < items.length
+  · have hpl : evalConstPath c.structs gl.ty gl.init (p ++ [σ'.word v']) = .ok (.int 256) items[σ'.word v'] := by
+      rw [evalConstPath_append, hpath]
+      simp [CPathRes.andThen, evalConstPath, hw]
+    have hleaf := isProg_get items c₀ k hprog (σ'.word v') hw
+    rw [hleaf] at hpl
+    have hlt : c₀ + k * σ'.word v' < 2 ^ 255 := by
+      rcases hbnd with hemp | hb
+      · have : items = [] := List.isEmpty_iff.mp hemp
+        subst this
+        simp at hw
+      · have h1 : σ'.word v' ≤ items.length - 1 := by omega
+        have h2 : k * σ'.word v' ≤ k * (items.length - 1) := Nat.mul_le_mul_left k h1
+        omega
+    have hlt256 : c₀ + k * σ'.word v' < 2 ^ 256 :=
+      lt_of_lt_of_le hlt (Nat.pow_le_pow_right (by omega) (by omega))
+    have hfit : intFits 256 ((c₀ + k * σ'.word v' : Nat) : Int) = true := by
+      simp only [intFits, show (256 == 1) = false by decide, Bool.false_eq_true, ite_false, decide_eq_true_eq]
+      constructor
+      · have : (0 : Int) ≤ ((c₀ + k * σ'.word v' : Nat) : Int) := Int.natCast_nonneg _
+        have : (0 : Int) ≤ 2 ^ (256 - 1) := by positivity
+        omega
+      · exact_mod_cast hlt
+    have hval := ginitToVal_int (structs := c.structs) (f := sizeFuel) (by simp [widths]) hfit
+    rw [wrap_natCast_lt hlt256] at hval
+    have hstep := stepInst_constLoad_ok (I := I) (σ := σ) hxv hcd hgl hpl hval
+    -- the output: `d2 = add c₀ d1`, `d1` a form of the walk, `k` times the word of the index
+    obtain ⟨vals, e'₁, hi, hbd, hr⟩ := pure_run (c' := S'.ctx) (I := I) (C' := C') (stepInst_bin_okstuck (c' := S'.ctx) (I := I) e' σ' .add
+      (.imm 256 c₀) (.var d1)) (by simp) (by simp) (by simp) (by simp) h
+    obtain ⟨-, ⟨vb, heb, -⟩⟩ := bin_bound hi
+    have hy : ((st.lin.lookup d1).isSome = true) ∨ d1 ∈ fx.refParams := Or.inl (by simp [hform])
+    obtain ⟨n₁, hvb, hn₁⟩ := operand_var256 hinv.lin.ok hinv.lin.fresh_rp hinv.lin.params hy heb
+    subst hvb
+    have hea : H.evalOp e' (.imm 256 c₀) = some (.int 256 c₀) := rfl
+    have hs2 := stepInst_bin256 (c := S'.ctx) (I := I) (st := σ') (op := .add) (by rfl) hea heb
+    rw [eval_add256] at hs2
+    have hi2 : H.stepInst S'.ctx I e' σ' (.base (.bin .add (.imm 256 c₀) (.var d1))) = .ok vals σ' := hi
+    rw [hs2] at hi2
+    simp only [IRes.ok.injEq, and_true] at hi2
+    subst hi2
+    have he1 := bindVals_single_eq hbd
+    subst he1
+    have hmul : n₁ = k * σ'.word v' := by
+      rw [hn₁]
+      have hw1 : wordOf σ' e' xi = σ'.word v' := by simp [wordOf, hx']
+      simp only [linOf, hform, Option.getD_some, Lin.val, Lin.eval, hw1, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil,
+        Nat.add_zero, Nat.zero_add]
+      exact Nat.mod_eq_of_lt (by omega)
+    have hadd : (c₀ + n₁) % 2 ^ 256 = c₀ + k * σ'.word v' := by
+      rw [hmul]
+      exact Nat.mod_eq_of_lt hlt256
+    rw [hadd] at hr
+    refine .inr (.inr ⟨[.int 256 (c₀ + k * σ'.word v')], σ, e.insert d (.int 256 (c₀ + k * σ'.word v')), _, ρ, σ', .ok hstep, ?_,
+      InjW.le_refl ρ, ?_, hr⟩)
+    · exact bindVals_single_fitsIn (by simpa [H.Val.fitsIn] using hlt256)
+    · have hkp : ∀ k', k' ∈ st.ids → k' ≠ d2 := fun k' hk' h2 => hnew d2 (by simp) (h2 ▸ hk')
+      refine (Inv.sub_window (N := [d2]) (key := d) (r := .var d2) hinv hok.final ?_ ?_ ?_ ?_ ?_ (InjW.le_refl ρ)
+        hinv.rel ?_ hok.fzFresh (H.State.Ext.refl σ')).lin_eq rfl rfl rfl
+      · intro y hy
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+        rcases hy with rfl
+        exact hf2
+      · intro y hy
+        refine hokn.ownedExt (y, d) ?_
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+        rcases hy with rfl
+        simp
+      · intro y hy
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+        simp [insert_get, Ne.symm hy]
+      · exact hokn.subExt d (.var d2) (by simp [List.lookup])
+      · intro v'' hv''
+        simp [H.evalOp, insert_get] at hv''
+        subst hv''
+        exact .int
+      · refine LinInv.of_agree hinv.lin (fun k' hk' => ?_) (fun q hq => ?_) (fun q hq v hv => rfl)
+        · have := hkp k' (hok.linOwned k' hk')
+          simp [insert_get, Ne.symm this]
+        · have hq' := hok.fzFresh q hq
+          have : q ≠ d2 := fun h => (by rw [h, hf2] at hq'; cases hq')
+          simp [insert_get, Ne.symm this]
+  · have hpl : evalConstPath c.structs gl.ty gl.init (p ++ [σ'.word v']) = .oob := by
+      rw [evalConstPath_append, hpath]
+      simp [CPathRes.andThen, evalConstPath, hw]
+    exact .inl ⟨.ub, Or.inl rfl, .ub (stepInst_constLoad_oob hxv hcd hgl hpl)⟩
 
 
 /-! ## The deferred aggregate load -/
@@ -433,7 +607,7 @@ theorem aggDefer_sim {x d : Nat} {ty : Ty} {o : COrigin} {ρ : InjW} {e' e : HEn
   have hS := hok.orgExt x o hox
   have hSd := hok.aggExt d (ty, o) hd
   obtain ⟨v, hxv⟩ := hv
-  obtain ⟨g, P, hvv, hroot, hrel⟩ := hinv.org x o hS hg v hxv
+  obtain ⟨g, P, hvv, hroot, -, hrel⟩ := hinv.org x o hS hg v hxv
   rw [hoty] at hvv hrel
   subst hvv
   have hcd : Ty.constData c.structs sizeFuel ty = true := by
@@ -472,7 +646,7 @@ theorem aggBuild_sim {x d : Nat} {ty : Ty} {o : COrigin} {linit : GInit} {r : Op
     StepOut fx S'.ctx c I C' S { st1 with sub := (d, r) :: st1.sub } e σ ⟨[(d, ty)], .constLoad ty (.var x)⟩ ρ bo1 o' := by
   have hS := hok.orgExt x o hox
   obtain ⟨v, hxv⟩ := hv
-  obtain ⟨g, P, hvv, hroot, hrel⟩ := hinv.org x o hS hg v hxv
+  obtain ⟨g, P, hvv, hroot, -, hrel⟩ := hinv.org x o hS hg v hxv
   rw [hoty] at hvv hrel
   subst hvv
   have hcd : Ty.constData c.structs sizeFuel ty = true := by
