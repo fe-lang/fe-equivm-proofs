@@ -599,7 +599,12 @@ theorem hasHeap_of_hasExact {P : List (Nat × HFunc × FuncRec)}
   · simp at hh
 
 /-- The section's fresh sets are `freshOf`. -/
-theorem secX_fresh (src : HSection) (r : Record) : (secX src r).fresh = freshOf src (placed src r) := by
+theorem secX_fresh (src : HSection) (r : Record) : (secX src r).fresh = freshOf (placed src r) := by
+  unfold secX facts
+  split <;> rfl
+
+/-- The section's summary is `keepsOf`. -/
+theorem secX_keeps (src : HSection) (r : Record) : (secX src r).keeps = keepsOf (placed src r) := by
   unfold secX facts
   split <;> rfl
 
@@ -610,7 +615,10 @@ theorem ruleExact_facts {src : HSection} {P : List (Nat × HFunc × FuncRec)} {e
     ∃ ke f fr e, entryOf src P = some (ke, f, fr) ∧ efp = some e ∧
       (∀ k g gr, (k, g, gr) ∈ P → k ≠ ke → gr.hasExact g = false) ∧
       (∀ k g gr, (k, g, gr) ∈ P → (callees gr g).contains ke = false) ∧
-      freshOk fr f.blocks X.fresh = true ∧ exactOk e fr f.blocks X.fresh = true := by
+      (∀ k g gr, (k, g, gr) ∈ P → freshOk gr X.keeps g.blocks (X.freshAt k) = true) ∧
+      (∀ k g gr, (k, g, gr) ∈ P → X.keeps.contains g.name = true →
+        retsFresh gr X.keeps g.blocks (X.freshAt k) = true) ∧
+      exactOk e fr X.keeps f.blocks (X.freshAt ke) = true := by
   unfold ruleExact at h
   rw [if_neg (by simp [hany])] at h
   rcases hent : entryOf src P with _ | ⟨ke, f, fr⟩
@@ -618,12 +626,19 @@ theorem ruleExact_facts {src : HSection} {P : List (Nat × HFunc × FuncRec)} {e
   rcases hefp : efp with _ | e
   · simp [hent, hefp] at h
   simp only [hent, hefp] at h
-  split_ifs at h with h1 h2 h3 h4 h5
+  split_ifs at h with h1 h2 h3 h4 h5 h6
   have hA : ∀ k g gr, (k, g, gr) ∈ P → k ≠ ke → gr.hasExact g = false := by simpa using h1
   have hB : ∀ k g gr, (k, g, gr) ∈ P → (callees gr g).contains ke = false := by simpa using h2
-  have hC : freshOk fr f.blocks X.fresh = true := by simpa using h4
-  have hD : exactOk e fr f.blocks X.fresh = true := by simpa using h5
-  exact ⟨ke, f, fr, e, rfl, rfl, hA, hB, hC, hD⟩
+  have hC : ∀ k g gr, (k, g, gr) ∈ P → freshOk gr X.keeps g.blocks (X.freshAt k) = true := by
+    simpa using h4
+  have hK : ∀ k g gr, (k, g, gr) ∈ P → X.keeps.contains g.name = true →
+      retsFresh gr X.keeps g.blocks (X.freshAt k) = true := by
+    intro k g gr hm hk
+    have h5' := h5
+    simp at h5'
+    exact h5' k g gr hm (by simpa using hk)
+  have hD : exactOk e fr X.keeps f.blocks (X.freshAt ke) = true := by simpa using h6
+  exact ⟨ke, f, fr, e, rfl, rfl, hA, hB, hC, hK, hD⟩
 
 /-- The section entry found for a function of the section is the function itself. -/
 theorem entryOf_fn {src : HSection} {r : Record} {k : Nat} {f : HFunc} {fr : FuncRec} {f' : HFunc}
@@ -642,26 +657,48 @@ theorem entryOf_fn {src : HSection} {r : Record} {k : Nat} {f : HFunc} {fr : Fun
   obtain ⟨-, rfl, rfl⟩ := hfind
   exact ⟨rfl, rfl⟩
 
-/-- A function's fresh sets are empty, or it is the section entry of a section with an exact-base
-    malloc and they are the section's. -/
+/-- A function's fresh sets are empty, or the section has an exact-base malloc. -/
 theorem FnUnp.freshCases (U : FnUnp src low r fn fr fl e me be rs) :
-    fn.fresh = .empty ∨ ((secP src r).any (fun (_, f, fr) => fr.hasExact f) = true ∧
-      entryOf src (secP src r) = some (fn.k, fn.f, fr) ∧ fn.fresh = (secX src r).fresh) := by
-  rw [U.hfresh]
-  rcases hent : entryOf src (placed src r) with _ | ⟨ke, f', fr'⟩
-  · left; rfl
-  · by_cases hke : ke == fn.k
-    · have hke' : ke = fn.k := by simpa using hke
-      subst hke'
-      by_cases hany : ((placed src r).any fun (_, f, fr) => fr.hasExact f) = true
-      · right
-        obtain ⟨rfl, rfl⟩ := entryOf_fn U.memP hent
-        exact ⟨hany, rfl, by simp⟩
-      · left
-        have : (secX src r).fresh = .empty := by
-          rw [secX_fresh]; unfold freshOf; rw [if_neg hany]
-        simp [hke, this]
-    · left; simp [hke]
+    fn.fresh = .empty ∨ (secP src r).any (fun (_, f, fr) => fr.hasExact f) = true := by
+  by_cases hany : ((secP src r).any fun (_, f, fr) => fr.hasExact f) = true
+  · exact Or.inr hany
+  · left
+    have : (secX src r).fresh = .empty := by
+      rw [secX_fresh]; unfold freshOf; rw [if_neg hany]
+    rw [U.hfresh]
+    simp [Facts.freshAt, this, NatMap.find?_empty]
+
+/-- A function with no exact-base malloc of the record has none in its statements. -/
+theorem hasExact_false {fr : FuncRec} {f : HFunc}
+    (h : ∀ x m, (x, m) ∈ fr.mallocs → ∀ b eb u, m ≠ .heap b (some eb) u) :
+    ¬ fr.hasExact f = true := by
+  intro hh
+  unfold FuncRec.hasExact at hh
+  simp only [List.any_eq_true] at hh
+  obtain ⟨b, -, s, -, hs⟩ := hh
+  split at hs
+  · next a x tx hi hd =>
+    simp only [List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at hs
+    obtain ⟨⟨y, m⟩, hm, rfl, hmm⟩ := hs
+    cases m with
+    | heap b' eb u =>
+      cases eb with
+      | none => simp at hmm
+      | some eb => exact h y _ hm b' eb u rfl
+    | fixed _ _ => simp at hmm
+  · simp at hs
+
+/-- The frame's summary is the section's. -/
+theorem FnUnp.keepsEq (U : FnUnp src low r fn fr fl e me be rs) :
+    fn.F.keeps = (secX src r).keeps := by rw [U.hF]; rfl
+
+/-- A summary with a name has a section with an exact-base malloc. -/
+theorem keepsOf_any {P : List (Nat × HFunc × FuncRec)} {n : String} (h : (keepsOf P).contains n = true) :
+    (P.any fun (_, f, fr) => fr.hasExact f) = true := by
+  unfold keepsOf at h
+  split at h
+  · assumption
+  · simp at h
 
 /-- An `alloca`'s range (the record's location and its type's size), the section's rules on it
     (S1, S4, S5, address-0 mode, the footprint), and rule A1 at it. -/
@@ -836,8 +873,8 @@ theorem FnUnp.bumpsEq (U : FnUnp src low r fn fr fl e me be rs) :
 theorem FnUnp.freshHeap (U : FnUnp src low r fn fr fl e me be rs) {efp : Option Nat} :
     (∃ id, fn.startFresh id = true) → (secS src r efp).hasHeap = true := by
   rintro ⟨id, hid⟩
-  rcases U.freshCases with hem | ⟨hany, -, -⟩
-  · simp [Fn.startFresh, hem] at hid
+  rcases U.freshCases with hem | hany
+  · simp [Fn.startFresh, hem, NatMap.find?_empty] at hid
   · exact hasHeap_of_hasExact hany
 
 /-- A block of the function that starts fresh is entered from blocks that end fresh. -/
@@ -845,19 +882,16 @@ theorem FnUnp.freshEdge {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
     (hS : SecChecked src low efp r) :
     ∀ b ∈ fn.f.blocks, ∀ c ∈ b.term.succs, fn.startFresh c = true → fn.fp b b.body.length = true := by
   intro b hb c hc hsf
-  rcases U.freshCases with hem | ⟨hany, hent, hfe⟩
-  · simp [Fn.startFresh, hem] at hsf
-  · obtain ⟨ke, f, fr', e0, hent', -, -, -, hC, -⟩ := ruleExact_facts hS.sE hany
-    rw [hent] at hent'
-    simp only [Option.some.injEq, Prod.mk.injEq] at hent'
-    obtain ⟨-, rfl, rfl⟩ := hent'
-    have h1 := List.all_eq_true.mp hC b hb
+  rcases U.freshCases with hem | hany
+  · simp [Fn.startFresh, hem, NatMap.find?_empty] at hsf
+  · obtain ⟨ke, f, fr', e0, hent', -, -, -, hC, -, -⟩ := ruleExact_facts hS.sE hany
+    have h1 := List.all_eq_true.mp (hC fn.k fn.f fr U.memP) b hb
     have h2 := List.all_eq_true.mp h1 c hc
     simp only [Bool.or_eq_true, Bool.not_eq_true'] at h2
     unfold Fn.startFresh at hsf
-    rw [hfe] at hsf
+    rw [U.hfresh] at hsf
     unfold Fn.fp
-    rw [hfe, U.frec]
+    rw [U.hfresh, U.frec, U.keepsEq]
     rcases h2 with h2 | h2
     · simp [hsf] at h2
     · exact h2
@@ -868,7 +902,7 @@ theorem FnUnp.exactSite {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
     (hs : b.body[i]? = some s) {a : Operand} {x : Nat} {tx : Ty} {mb base : Nat} {u : Bool}
     (hi : s.inst = .base (.malloc a)) (hd : s.dsts = [(x, tx)])
     (hl : fn.c.frec.mallocs.lookup x = some (.heap mb (some base) u)) :
-    fn.fp b i = true ∧ base = (secS src r efp).e := by
+    fn.exactFn ∧ fn.fp b i = true ∧ base = (secS src r efp).e := by
   rw [U.frec] at hl
   have hex : fr.hasExact fn.f = true := by
     unfold FuncRec.hasExact
@@ -879,7 +913,7 @@ theorem FnUnp.exactSite {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
     exact ⟨(x, .heap mb (some base) u), lookup_mem hl, by simp⟩
   have hany : ((secP src r).any fun (_, f, fr) => fr.hasExact f) = true :=
     List.any_eq_true.mpr ⟨(fn.k, fn.f, fr), U.memP, hex⟩
-  obtain ⟨ke, f, fr', e0, hent', hefp, hA, -, -, hD⟩ := ruleExact_facts hS.sE hany
+  obtain ⟨ke, f, fr', e0, hent', hefp, hA, -, -, -, hD⟩ := ruleExact_facts hS.sE hany
   have hke : fn.k = ke := by
     by_contra hne
     have := hA fn.k fn.f fr U.memP hne
@@ -887,18 +921,17 @@ theorem FnUnp.exactSite {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
     cases this
   subst hke
   obtain ⟨rfl, rfl⟩ := entryOf_fn U.memP hent'
-  have hfe : fn.fresh = (secX src r).fresh := by
-    rw [U.hfresh, hent']; simp
   have h1 := List.all_eq_true.mp hD b hb
   have h2 := List.all_eq_true.mp h1 (s, i) (mem_zipIdx_of_getElem? hs)
   dsimp only at h2
   rw [hi, hd] at h2
   simp only [hl, Bool.and_eq_true, beq_iff_eq] at h2
-  unfold Fn.fp
-  rw [hfe, U.frec]
-  refine ⟨h2.1, ?_⟩
-  rw [h2.2]
-  simp [secS, hefp]
+  refine ⟨by unfold Fn.exactFn; rw [U.frec]; exact hex, ?_, ?_⟩
+  · unfold Fn.fp
+    rw [U.hfresh, U.frec, U.keepsEq]
+    exact h2.1
+  · rw [h2.2]
+    simp [secS, hefp]
 
 /-- A call's callee: its `Fn`, its parameters' derived flags and origins from the arguments
     (S8, S3), its footprint within the caller's, and rule A2 at the call. -/
@@ -908,7 +941,8 @@ theorem FnUnp.callFacts {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
     (hp : fn.pos b i = some (mb, ms, cs)) {gn : String} {args : List Operand}
     (hi : s.inst = .base (.call gn args)) :
     ∀ kg, (calleeOf s cs).1 = some kg → ∃ fg, mkFn src low r kg = some fg ∧
-      fn.c.src.funcs[kg]? = some fg.f ∧ fg.k = kg ∧ ¬ fg.entryFresh ∧
+      fn.c.src.funcs[kg]? = some fg.f ∧ fg.k = kg ∧ ¬ fg.exactFn ∧
+      (fn.F.keeps.contains fg.f.name = true → fg.retsFresh) ∧
       (∀ (j : Nat) (a : Operand) (p : Nat × Ty), args[j]? = some a → fg.f.params[j]? = some p →
         ((secS src r efp).z = true → (secX src r).derived.op fn.k a = true → fg.F.D p.1 = true) ∧
         (origOf fn.F.O a ≠ [] → 0 ∈ origOf fg.F.O (.var p.1))) ∧
@@ -947,19 +981,32 @@ theorem FnUnp.callFacts {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
     unfold callSites
     exact List.mem_flatMap.mpr ⟨(b, j), mem_zipIdx_of_getElem? hj, go_zip hgo hi⟩
   have hkc : kg ∈ callees fr fn.f := mem_dedupB.mpr (List.mem_map.mpr ⟨(kg, args), hcs, rfl⟩)
-  have hnef : ¬ fg.entryFresh := by
-    rintro ⟨e', he', hsf⟩
-    rcases Ug.freshCases with hem | ⟨hany, hentg, -⟩
-    · simp [Fn.startFresh, hem] at hsf
-    · obtain ⟨ke, f, fr', e0, hent', -, -, hB, -, -⟩ := ruleExact_facts hS.sE hany
-      rw [hentg] at hent'
-      simp only [Option.some.injEq, Prod.mk.injEq] at hent'
-      obtain ⟨hke, -, -⟩ := hent'
-      have := hB fn.k fn.f fr U.memP
+  have hnef : ¬ fg.exactFn := by
+    intro hex
+    have hex' : frg.hasExact fg.f = true := by
+      simpa [Fn.exactFn, Ug.frec] using hex
+    have hany : ((secP src r).any fun (_, f, fr) => fr.hasExact f) = true :=
+      List.any_eq_true.mpr ⟨(fg.k, fg.f, frg), Ug.memP, hex'⟩
+    obtain ⟨ke, f, fr', e0, hent', -, hA, hB, -, -, -⟩ := ruleExact_facts hS.sE hany
+    by_cases hke : fg.k = ke
+    · have := hB fn.k fn.f fr U.memP
       rw [← hke, hfk] at this
       simp [hkc] at this
-  refine ⟨fg, hfg, by rw [U.cSrc]; exact hg, hfk, hnef, fun j' a p ha hp' => ⟨fun hz hd => ?_, fun ho => ?_⟩,
-    fun x hx => ?_, ?_⟩
+    · have := hA fg.k fg.f frg Ug.memP hke
+      rw [hex'] at this
+      cases this
+  have hrets : fn.F.keeps.contains fg.f.name = true → fg.retsFresh := by
+    intro hk b hb' vs hbt
+    rw [U.keepsEq, secX_keeps] at hk
+    obtain ⟨ke, f, fr', e0, hent', -, -, -, -, hK, -⟩ := ruleExact_facts hS.sE (keepsOf_any hk)
+    have h1 := hK fg.k fg.f frg Ug.memP (by rw [secX_keeps]; exact hk)
+    have h2 := List.all_eq_true.mp h1 b hb'
+    rw [hbt] at h2
+    unfold Fn.fp
+    rw [Ug.hfresh, Ug.frec, Ug.keepsEq]
+    exact h2
+  refine ⟨fg, hfg, by rw [U.cSrc]; exact hg, hfk, hnef, hrets,
+    fun j' a p ha hp' => ⟨fun hz hd => ?_, fun ho => ?_⟩, fun x hx => ?_, ?_⟩
   · rw [Ug.hD, hfk]
     have hder := hS.der hz
     have hmem : (fn.k, fn.f, withCallees fr fn.f) ∈ derivedInput (secP src r) :=

@@ -123,11 +123,12 @@ theorem place_lower_sound_of {src : HSection} {low : Module} {efp : Option Nat} 
     have e : ({ w with memory := w₁.memory } : World) = w₁ := by rw [hw₁def]
     rwa [e] at h
   -- The entry function starts with the free pointer at the entry value.
-  have hfr : fnE.entryFresh → fpWord w₁.memory = (secS src rec efp).e := by
-    intro hef
+  have hfr : fnE.exactFn → fpWord w₁.memory = (secS src rec efp).e := by
+    intro hex
     obtain ⟨-, fr, fl, e', me, be, rs, U⟩ := fn_unp hc hmk
-    obtain ⟨e1, -, hsf⟩ := hef
-    obtain ⟨e, he, -, -⟩ := hS.s1' (U.freshHeap (efp := efp) ⟨e1.id, hsf⟩)
+    have hany : ((secP src rec).any fun (_, f, fr) => fr.hasExact f) = true :=
+      List.any_eq_true.mpr ⟨(fnE.k, fnE.f, fr), U.memP, by simpa [Fn.exactFn, U.frec] using hex⟩
+    obtain ⟨e, he, -, -⟩ := hS.s1' (hasHeap_of_hasExact hany)
     rw [hm e he]
     simp [secS, he]
   rw [hw₁, runFuncG_none] at h
