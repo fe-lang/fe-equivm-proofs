@@ -3,18 +3,20 @@ import Fe.Sonatina.Stage3.Steps.ConstRefSites
 /-!
 # The recognisers and obligations of the folds of `sccp_fold` (`s3/constref`)
 
-Two rules of the fold of `sccp`, stated as the obligations the alias layer takes (`AggAlias.hid_extract`'s shape: the statement that
-defines the value gives the alias's value):
+Two rules of the fold of `sccp`:
 
-* **R2, a static `const.load`** (`foldLoad`, `hid_constLoad`).  A *static reference* is a variable that one statement defines and that
-  statement is `const.ref $g`, or a `const.proj`/`const.index` of a static reference at immediate indices: it holds, whenever it
+* **R2, a static `const.load`** (`foldLoad`, `hstep_constLoad`).  A *static reference* is a variable that one statement defines and
+  that statement is `const.ref $g`, or a `const.proj`/`const.index` of a static reference at immediate indices: it holds, whenever it
   holds anything, `cref ty g path`, the path read off the statements (`SRInv`: the point invariant, kept through a block entry
   (`srinv_enter`), a statement (`srinv_ok`, `srinv_call`) and the parameters (`srinv_params`), with no dominance: the
   variable is written by its one statement only).  `foldLoad` follows the path through the global's initializer
-  (`evalConstPath`, `ginitToVal`, H's own functions) and returns the immediate it reads; an index at or past an array's length is
-  `ub` in H and is not folded, nor is a leaf that is not an integer.  `hid_constLoad`: if `v = const.load x` steps to `vals`, then
-  `vals = [w]` and the immediate evaluates to `w`.
-* **R3, the identities** (`identityOf`, `hid_identity`), below.
+  (`evalConstPath`, `ginitToVal`, H's own functions) and returns the immediate it reads, at a type of constant data
+  (`Ty.constData`, without which `const.load` is stuck); an index at or past an array's length is `ub` in H and is not folded, nor
+  is a leaf that is not an integer.  `hstep_constLoad`, forward: where `x` is bound, `v = const.load x` steps, in the same state, to
+  the value the immediate evaluates to.  (The check of `sccp_fold` rewrites the load to the `bitcast` of the immediate,
+  `SccpLoad`.)
+* **R3, the identities** (`identityOf`, `hid_identity`), below, stated as the obligations the alias layer takes
+  (`AggAlias.hid_extract`'s shape: the statement that defines the value gives the alias's value).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.FoldRules
@@ -333,13 +335,14 @@ def valImm : H.Val → Option Operand
   | _ => none
 
 /-- The immediate a `const.load` of the static reference `x` at the type `ty` reads: the leaf of the global's initializer at the
-    path, an integer.  `none` if `x` is no static reference, at another type, the global is not there, the path runs out of an array
-    (`ub` in H) or does not fit the initializer, or the leaf is no integer. -/
+    path, an integer.  `none` if `x` is no static reference, at another type, `ty` is not constant data (`const.load` is stuck
+    there), the global is not there, the path runs out of an array (`ub` in H) or does not fit the initializer, or the leaf is no
+    integer. -/
 def foldLoad (structs : List (String × List Ty)) (globals : List HGlobal) (S : List SEntry) (x : Nat) (ty : Ty) :
     Option Operand :=
   match S.find? (·.x == x) with
   | some q =>
-    if q.r.ty = ty then
+    if q.r.ty = ty ∧ Ty.constData structs H.sizeFuel ty = true then
       match globals.find? (·.name == q.r.g) with
       | some gl =>
         match H.evalConstPath structs gl.ty gl.init q.r.path with
@@ -350,42 +353,13 @@ def foldLoad (structs : List (String × List Ty)) (globals : List HGlobal) (S : 
     else none
   | none => none
 
-theorem stepInst_constLoad_ok {e : HEnv} {st st₁ : H.State} {ty : Ty} {ref : Operand} {vals : List H.Val}
-    (h : H.stepInst c I e st (.constLoad ty ref) = .ok vals st₁) :
-    ∃ vty g path gl leafTy leafInit v, H.evalOp e ref = some (.cref vty g path) ∧ vty = ty ∧ c.global? g = some gl ∧
-      H.evalConstPath c.structs gl.ty gl.init path = .ok leafTy leafInit ∧ leafTy = ty ∧
-      H.ginitToVal c.structs H.sizeFuel leafTy leafInit = some v ∧ vals = [v] ∧ st₁ = st := by
-  simp only [H.stepInst] at h
-  split at h
-  · next vty g path hr =>
-    split at h
-    · cases h
-    · next hvty =>
-      split at h
-      · cases h
-      · split at h
-        · next gl hgl =>
-          split at h
-          · cases h
-          · cases h
-          · next leafTy leafInit hpath =>
-            split at h
-            · next hleaf =>
-              split at h
-              · next v hv =>
-                cases h
-                exact ⟨vty, g, path, gl, leafTy, leafInit, v, hr, by simpa using hvty, hgl, hpath, by simpa using hleaf, hv, rfl, rfl⟩
-              · cases h
-            · cases h
-        · cases h
-  · cases h
-
-/-- **R2's obligation.**  If `v = const.load x` steps to `vals` where `x` is a static reference that `foldLoad` reads, then the
-    value is the immediate it computed. -/
-theorem hid_constLoad {structs : List (String × List Ty)} {globals : List HGlobal} (hstr : c.structs = structs)
-    (hglob : c.globals = globals) {S : List SEntry} {e : HEnv} {st st₁ : H.State} {ds : List (Nat × Ty)} {x : Nat}
-    {ty : Ty} {vals : List H.Val} {o : Operand} (hinv : SRInv S e) (hrec : foldLoad structs globals S x ty = some o)
-    (hst : HStep c I e st ⟨ds, .constLoad ty (.var x)⟩ (.ok vals st₁)) : ∃ w, vals = [w] ∧ H.evalOp e o = some w := by
+/-- **R2, forward.**  `v = const.load x` of a static reference `x` that is bound (to its reference: `SRInv`), at the type `ty` at which
+    `foldLoad` reads the immediate `o`, steps, in the same state, to the value `o` evaluates to. -/
+theorem hstep_constLoad {structs : List (String × List Ty)} {globals : List HGlobal} (hstr : c.structs = structs)
+    (hglob : c.globals = globals) {S : List SEntry} {e : HEnv} {x : Nat} {xv : H.Val} {ty : Ty} {o : Operand}
+    (hinv : SRInv S e) (hx : e[x]? = some xv) (hrec : foldLoad structs globals S x ty = some o) (ds : List (Nat × Ty))
+    (st : H.State) : ∃ w, HStep c I e st ⟨ds, .constLoad ty (.var x)⟩ (.ok [w] st) ∧ H.evalOp e o = some w := by
+  subst hstr hglob
   unfold foldLoad at hrec
   cases hq : S.find? (·.x == x) with
   | none => simp [hq] at hrec
@@ -393,47 +367,33 @@ theorem hid_constLoad {structs : List (String × List Ty)} {globals : List HGlob
     simp only [hq] at hrec
     split at hrec
     · next hty =>
-      cases hgl : globals.find? (·.name == q.r.g) with
+      obtain ⟨hty, hcd⟩ := hty
+      cases hgl : c.globals.find? (·.name == q.r.g) with
       | none => simp [hgl] at hrec
       | some gl =>
         simp only [hgl] at hrec
-        cases hpath : H.evalConstPath structs gl.ty gl.init q.r.path with
+        cases hpath : H.evalConstPath c.structs gl.ty gl.init q.r.path with
         | invalid => simp [hpath] at hrec
         | oob => simp [hpath] at hrec
         | ok leafTy leafInit =>
           simp only [hpath] at hrec
           split at hrec
           · next hleaf =>
-            cases hv : H.ginitToVal structs H.sizeFuel leafTy leafInit with
+            subst hleaf
+            cases hv : H.ginitToVal c.structs H.sizeFuel leafTy leafInit with
             | none => simp [hv] at hrec
             | some v =>
               simp only [hv, Option.bind_some] at hrec
-              cases hst with
-              | ok hi =>
-                obtain ⟨vty, g, path, gl', leafTy', leafInit', v', hr, hvty, hgl', hpath', hleaf', hv', hvals, -⟩ :=
-                  stepInst_constLoad_ok hi
-                have hqx : q.x = x := by simpa using List.find?_some hq
-                have hqm := List.mem_of_find?_eq_some hq
-                rcases hinv q hqm with h0 | h0
-                · rw [hqx] at h0
-                  simp [H.evalOp, h0] at hr
-                · rw [hqx] at h0
-                  simp only [H.evalOp, h0, Option.some.injEq, H.Val.cref.injEq] at hr
-                  obtain ⟨rfl, rfl, rfl⟩ := hr
-                  simp only [H.Ctx.global?, hglob] at hgl'
-                  rw [hgl] at hgl'
-                  cases hgl'
-                  rw [hstr, hpath] at hpath'
-                  cases hpath'
-                  rw [hstr, hv] at hv'
-                  cases hv'
-                  cases v <;> simp only [valImm, Option.some.injEq] at hrec
-                  · subst hrec
-                    exact ⟨_, hvals, rfl⟩
-                  all_goals cases hrec
-              | alloca hs => cases hs
-              | objAlloc hs => cases hs
-              | malloc hs => cases hs
+              have hqx : q.x = x := by simpa using List.find?_some hq
+              rcases hinv q (List.mem_of_find?_eq_some hq) with h0 | h0
+              · rw [hqx, hx] at h0
+                cases h0
+              · rw [hqx] at h0
+                refine ⟨v, .ok ?_, ?_⟩
+                · simp [H.stepInst, H.evalOp, h0, hty, hcd, H.Ctx.global?, hgl, hpath, hv]
+                · cases v <;> simp only [valImm, Option.some.injEq, reduceCtorEq] at hrec
+                  subst hrec
+                  rfl
           · cases hrec
     · cases hrec
 
@@ -762,7 +722,7 @@ theorem hid_truncZext {structs : List (String × List Ty)} {tys : Nat → Option
 
 The shared alias layer (`AliasGen`) asks, for an entry `v ↦ o` whose defining statement has destinations `ds` and produced `vals`, that
 `Obl ds v vals e o` hold: the value at the position `v` has among the destinations is what `o` evaluates to.  For one destination
-(every statement of R2 and R3) it is the obligations above at position 0. -/
+(every statement of R3) it is the obligations above at position 0. -/
 
 /-- The obligation of an alias entry over the produced values, indexed by the destination's position. -/
 def Obl (ds : List (Nat × Ty)) (v : Nat) (vals : List H.Val) (e : HEnv) (o : Operand) : Prop :=
@@ -777,12 +737,6 @@ theorem obl_single {ds : List (Nat × Ty)} {v : Nat} {ty : Ty} {vals : List H.Va
   cases j with
   | zero => exact ⟨w, rfl, hw⟩
   | succ j => simp at hj
-
-theorem hid_constLoad_obl {structs : List (String × List Ty)} {globals : List HGlobal} (hstr : c.structs = structs)
-    (hglob : c.globals = globals) {S : List SEntry} {e : HEnv} {st st₁ : H.State} {v x : Nat} {t ty : Ty}
-    {vals : List H.Val} {o : Operand} (hinv : SRInv S e) (hrec : foldLoad structs globals S x ty = some o)
-    (hst : HStep c I e st ⟨[(v, t)], .constLoad ty (.var x)⟩ (.ok vals st₁)) : Obl [(v, t)] v vals e o :=
-  obl_single rfl (hid_constLoad hstr hglob hinv hrec hst)
 
 theorem hid_identity_obl {structs : List (String × List Ty)} {tys : Nat → Option Ty} {e : HEnv}
     (hfit : FitAt tys structs e) {st st₁ : H.State} {v : Nat} {t : Ty} {op : BinOp} {a b ra rb : Operand}

@@ -7,7 +7,7 @@ import Fe.Sonatina.Stage3.Steps.KbAliasTests
 
 * an EVM operation's result is a word, and the false edge of `gt x 255` bounds it (the shape of `FeNarrowAbi`'s decoding);
 * `evm_mload_bytes a 16` is below `2 ^ 128`;
-* `evm_byte` is below `2 ^ 8`;
+* `evm_byte` is below `2 ^ 8`, of two claimed operands and of a parameter, which has no claim;
 * `sym_size` and `evm_code_size` are words, but nothing bounds them below `2 ^ 64`;
 * a binary operation of two claimed values that may wrap is a word, which a comparison then bounds.
 
@@ -109,6 +109,33 @@ func private %main() -> i256 {
 
 #guard accepts [] evmByte evmBytePost
 #guard rejects "redundant mask" [] (evmByte.replace "and v3 255" "and v3 127") evmBytePost
+
+/-- `evm_byte` of a parameter, which may be a pointer: H never keeps a pointer's origin for it, so the result is below `2 ^ 8`
+    although the operand has no claim. -/
+def evmByteParam : String := "
+func private %main(v91.i256) -> i256 {
+    block0:
+        v48.i256 = evm_byte 0.i256 v91;
+        v92.i256 = and v48 255.i256;
+        v93.i256 = add v92 1.i256;
+        return v93;
+}
+"
+
+def evmByteParamPost : String := "
+func private %main(v91.i256) -> i256 {
+    block0:
+        v48.i256 = evm_byte 0.i256 v91;
+        v93.i256 = add v48 1.i256;
+        return v93;
+}
+"
+
+#guard accepts [] evmByteParam evmByteParamPost
+#guard rejects "redundant mask" [] (evmByteParam.replace "and v48 255" "and v48 127") evmByteParamPost
+-- neither operand has a claim
+#guard accepts [] (evmByteParam.replace "evm_byte 0.i256 v91" "evm_byte v91 v91")
+  (evmByteParamPost.replace "evm_byte 0.i256 v91" "evm_byte v91 v91")
 
 /-! ## `sym_size` and `evm_code_size`: words, unbounded -/
 
