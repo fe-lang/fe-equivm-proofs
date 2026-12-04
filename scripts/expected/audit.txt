@@ -39,6 +39,7 @@ Fe.Sonatina.Cfg.AdceVia.checkFunc_sound: [Classical.choice, Quot.sound, propext]
 Fe.Sonatina.Cfg.AddFresh.addFresh_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AddFresh.addOkB_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.BrConst.brConst_funcSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.CallLe.eqSubV_of_valid: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.Collapse.body_frame: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.Collapse.body_get: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.Collapse.chase_run: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -79,25 +80,39 @@ Fe.Sonatina.Cfg.EnvFits.execBodyO: [Classical.choice, Quot.sound, propext] + 0 n
 Fe.Sonatina.Cfg.EnvFits.oneBlock: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.ExecBlocksO.fund2: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.ExecBlocksO.fund_of_fund2: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.ExecBlocksO.valid: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.ExecBlocksO.word_valid: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.ExecBodyO.ext: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.ExecBodyO.fund2: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.ExecBodyO.valid: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.ExecBodyO.word_valid: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.ExecFunc.ext_calls: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.ExecFunc.of_funcs_conv: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.ExecFunc.valid_calls: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.FuncSim.ofEqSub: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.FuncSim.trans_eqWith: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.FuncSimV.trans: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.HStep.valid: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.OneBlock.fund2: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.OneBlock.valid: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.RangeH.binIv_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.RangeH.decideCond_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.RangeH.decidedBy_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.RangeH.edgeFacts_holds: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.RangeH.enterFacts_holds: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.RangeH.stepFacts_holds: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.Rel.eqSubV_fund: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.RelValidTests.sec_refines: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.StRelW.freeze_before: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.StRelW.pair_unmapped: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.arrive: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.callLe_iff: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.chain_run: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.checkVia_funcSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.depth_valid: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.entry_valid: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.esLawsHSub: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.execFunc_valid: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.funcSimAt_iff: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.funcSimConv_refl: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.fundEqH: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -124,6 +139,7 @@ Fe.Sonatina.Cfg.secRefinesH_of_funcSim: [Classical.choice, Quot.sound, propext] 
 Fe.Sonatina.Cfg.secRefinesH_of_funcSim_conv: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.secRefinesH_refl_inj: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.secRefinesH_refl_injW: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.secRefinesIfH_of_funcSimV: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.stepInst_ctxFree: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.trim_funcSimAt: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.trim_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -149,10 +165,12 @@ Fe.Sonatina.H.State.loadV_hType: [Classical.choice, Quot.sound, propext] + 0 nat
 Fe.Sonatina.H.State.loadV_of_cellsOf: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.State.loadV_write: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.State.load_fits: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.H.State.load_valid: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.State.range_no_wrap: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.Ty.hType_sizeOf: [Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.Ty.hType_zeroOf: [Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.Val.cellsOf_length: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.H.Val.cellsOf_valid: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.Val.fitsIn_cells_length: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.Val.zeroOf_cells: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.Val.zeroOf_fitsIn: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -163,6 +181,8 @@ Fe.Sonatina.H.runDeploy_sound: [Classical.choice, Quot.sound, propext] + 0 nativ
 Fe.Sonatina.H.runH_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.runRuntime_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.stepInst_ext: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.H.stepInst_pure_agree: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.H.stepInst_valid: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.write_append: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.zeroOf_write_eq_memzero: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Sidecar.embedsGlobals_of_placeCheck: [Classical.choice, Quot.sound, propext] + 0 native_decide
