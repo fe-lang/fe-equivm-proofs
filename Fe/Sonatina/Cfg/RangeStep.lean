@@ -1,13 +1,25 @@
 import Fe.Sonatina.Cfg.RangeFacts
 import Fe.Sonatina.Cfg.HInst
+import Fe.Sonatina.Cfg.AdceHEvm
 
 /-!
 # The facts after a statement (tier 3 of `known_bits_simplify`, `s3/kb3`)
 
 `stepFacts F s` is the claim after statement `s` from the claim `F` before it: the facts about the values `s` defines are
-erased, and `s` adds an interval for its result when a rule gives one (`resultIv`: `binIv` on operands that have intervals;
-`and x m` for a mask `m` below the word's maximum, whatever `x` is; the size of the calldata, which is below `2 ^ 64` where
-`CalldataFits`), and the comparison it makes when its operands have intervals (`resultCond`).  `stepFacts_holds` is the soundness.
+erased, and `s` adds an interval for its result when a rule gives one (`resultIv`), and the comparison it makes when its
+operands have intervals (`resultCond`).  `stepFacts_holds` is the soundness.  The rules of `resultIv`:
+
+* a binary operation on operands that have intervals: `binIv`, else, when the operation is not a generic division (which H
+  leaves stuck), every word (`Iv.word`: the operands are integers, so the result is one: `bin_result`);
+* `and x m` for a mask `m` below the word's maximum, whatever `x` is;
+* the size of the calldata, which is below `2 ^ 64` where `CalldataFits`;
+* an EVM operation whose result H gives as an integer (`evmWordOp`: the operations that touch no memory and give one value,
+  and `keccak256`), `sym_size`: every word (`evmH_word`, `stepInst_symSize`; the size of a symbol is bounded by the type of
+  the value it is bound to, `bindVals_int_lt`);
+* `evm_mload_bytes a len` with an immediate `len ≤ 32`: below `2 ^ (8 * len)` (`stepInst_mloadBytes`).
+
+A pointer is never claimed: no rule claims a parameter, a phi, a load, a call or a cast, nor an `add`, `or`, ... with an operand
+that has no claim (which keep a pointer's origin in H).
 -/
 
 namespace Fe.Sonatina.Cfg.RangeH
@@ -21,18 +33,33 @@ def maskIv : Operand → Operand → Option Iv
   | .imm 256 m, _ => if m < 2 ^ 256 - 1 then some ⟨0, m⟩ else none
   | _, _ => none
 
+/-- The EVM operations whose result H gives as an integer of 256 bits: those that touch no memory and give one value (a word
+    of the model library's `EvmOp.run`), and `keccak256`.  Not `mload`, which gives a stored pointer back, nor the calls and
+    creations. -/
+def evmWordOp (op : EvmOp) : Bool :=
+  (op.memFree && op.arity.map (·.2) == some 1) || op matches .keccak256
+
 /-- The interval of the value a statement defines. -/
 def resultIv (F : Facts) (s : HStmt) : Option Iv :=
   match s.inst with
   | .base (.bin op a b) =>
-    let viaIv : Option Iv := match F.opIv a, F.opIv b with
-      | some ia, some ib => binIv op ia ib
-      | _, _ => none
-    match viaIv with
-    | some i => some i
-    | none => if op = .and then maskIv a b else none
+    match F.opIv a, F.opIv b with
+    | some ia, some ib =>
+      match binIv op ia ib with
+      | some i => some i
+      | none => if op.generic then none else some Iv.word
+    | _, _ => if op = .and then maskIv a b else none
   | .base (.evm .calldataSize []) => some ⟨0, 2 ^ 64 - 1⟩
+  | .base (.evm op _) => if evmWordOp op then some Iv.word else none
+  | .base (.symSize _) => some Iv.word
+  | .mloadBytes _ (.imm 256 len) => if len ≤ 32 then some ⟨0, 2 ^ (8 * len) - 1⟩ else none
   | _ => none
+
+/-- The instructions other than a binary operation that `resultIv` may give an interval. -/
+inductive IvSource : HInst → Prop
+  | evm (op : EvmOp) (args : List Operand) : IvSource (.base (.evm op args))
+  | symSize (sym : String) : IvSource (.base (.symSize sym))
+  | mloadBytes (a l : Operand) : IvSource (.mloadBytes a l)
 
 /-- The comparison a statement makes, on operands that have intervals, to a value it does not use. -/
 def resultCond (F : Facts) (s : HStmt) : Option Cond :=
@@ -109,11 +136,14 @@ theorem stepFacts_single_cond {F : Facts} {s : HStmt} {v : Nat} {ty : Ty} {k : C
   simp only [hsd, hr, hk, List.map_cons, List.map_nil]
 
 theorem resultIv_none {F : Facts} {s : HStmt} (h1 : ∀ op a b, s.inst ≠ .base (.bin op a b))
-    (h2 : s.inst ≠ .base (.evm .calldataSize [])) : resultIv F s = none := by
+    (h2 : ¬ IvSource s.inst) : resultIv F s = none := by
   unfold resultIv
   split
   · exfalso; exact h1 _ _ _ ‹_›
-  · exfalso; exact h2 ‹_›
+  · exfalso; exact h2 (by rw [‹s.inst = _›]; exact .evm _ _)
+  · exfalso; exact h2 (by rw [‹s.inst = _›]; exact .evm _ _)
+  · exfalso; exact h2 (by rw [‹s.inst = _›]; exact .symSize _)
+  · exfalso; exact h2 (by rw [‹s.inst = _›]; exact .mloadBytes _ _)
   · rfl
 
 theorem resultCond_none {F : Facts} {s : HStmt} (h1 : ∀ op a b, s.inst ≠ .base (.cmp op a b))
@@ -140,32 +170,43 @@ theorem maskIv_eq {a b : Operand} {i : Iv} (h : maskIv a b = some i) :
 
 theorem resultIv_some {F : Facts} {s : HStmt} {i : Iv} (h : resultIv F s = some i) :
     (∃ op a b, s.inst = .base (.bin op a b) ∧
-      ((∃ ia ib, F.opIv a = some ia ∧ F.opIv b = some ib ∧ binIv op ia ib = some i) ∨
+      ((∃ ia ib, F.opIv a = some ia ∧ F.opIv b = some ib ∧
+          (binIv op ia ib = some i ∨ (op.generic = false ∧ i = Iv.word))) ∨
         (op = .and ∧ maskIv a b = some i))) ∨
-    (s.inst = .base (.evm .calldataSize []) ∧ i = ⟨0, 2 ^ 64 - 1⟩) := by
+    (s.inst = .base (.evm .calldataSize []) ∧ i = ⟨0, 2 ^ 64 - 1⟩) ∨
+    (∃ op args, s.inst = .base (.evm op args) ∧ evmWordOp op = true ∧ i = Iv.word) ∨
+    (∃ sym, s.inst = .base (.symSize sym) ∧ i = Iv.word) ∨
+    (∃ a len, s.inst = .mloadBytes a (.imm 256 len) ∧ len ≤ 32 ∧ i = ⟨0, 2 ^ (8 * len) - 1⟩) := by
   unfold resultIv at h
   split at h
   · rename_i op a b hsi
     refine Or.inl ⟨op, a, b, hsi, ?_⟩
-    try dsimp only at h
     split at h
-    · rename_i i' hv
-      cases h
-      left
-      split at hv
-      · rename_i ia ib hia hib
-        exact ⟨ia, ib, hia, hib, hv⟩
-      · cases hv
-    · rename_i hv
-      right
+    · rename_i ia ib hia hib
+      refine Or.inl ⟨ia, ib, hia, hib, ?_⟩
       split at h
-      · rename_i hop
-        exact ⟨hop, h⟩
+      · rename_i j hj
+        cases h
+        exact Or.inl hj
+      · split at h
+        · cases h
+        · cases h
+          exact Or.inr ⟨Bool.eq_false_iff.mpr ‹_›, rfl⟩
+    · split at h
+      · exact Or.inr ⟨‹_›, h⟩
       · cases h
-  · rename_i hsi
-    right
-    cases h
-    exact ⟨hsi, rfl⟩
+  · cases h
+    exact Or.inr (Or.inl ⟨‹_›, rfl⟩)
+  · split at h
+    · cases h
+      exact Or.inr (Or.inr (Or.inl ⟨_, _, ‹_›, ‹_›, rfl⟩))
+    · cases h
+  · cases h
+    exact Or.inr (Or.inr (Or.inr (Or.inl ⟨_, ‹_›, rfl⟩)))
+  · split at h
+    · cases h
+      exact Or.inr (Or.inr (Or.inr (Or.inr ⟨_, _, ‹_›, ‹_›, rfl⟩)))
+    · cases h
   · cases h
 
 theorem resultCond_some {F : Facts} {s : HStmt} {v : Nat} {ty : Ty} {k : Cond} (hsd : s.dsts = [(v, ty)])
@@ -250,10 +291,11 @@ theorem binVal_and_mask {st : H.State} {x y r : H.Val} {m : Nat} (hm : m < 2 ^ 2
 theorem bin_result {F : Facts} {e : HEnv} {st : H.State} {op : BinOp} {a b : Operand} {i : Iv} {x y r : H.Val}
     (hF : F.Holds e) (hxa : evalOp e a = some x) (hyb : evalOp e b = some y)
     (hbin : H.binVal st op x y = some r)
-    (hcase : (∃ ia ib, F.opIv a = some ia ∧ F.opIv b = some ib ∧ binIv op ia ib = some i) ∨
+    (hcase : (∃ ia ib, F.opIv a = some ia ∧ F.opIv b = some ib ∧
+        (binIv op ia ib = some i ∨ (op.generic = false ∧ i = Iv.word))) ∨
       (op = .and ∧ maskIv a b = some i)) :
     ∃ n, r = .int 256 n ∧ n < 2 ^ 256 ∧ i.Sat n := by
-  rcases hcase with ⟨ia, ib, hia, hib, hbi⟩ | ⟨hop, hmi⟩
+  rcases hcase with ⟨ia, ib, hia, hib, hcl⟩ | ⟨hop, hmi⟩
   · obtain ⟨n, hn, hn1, hn2⟩ := Facts.holds_opIv hF hia
     obtain ⟨m, hm, hm1, hm2⟩ := Facts.holds_opIv hF hib
     rw [hn] at hxa
@@ -261,12 +303,18 @@ theorem bin_result {F : Facts} {e : HEnv} {st : H.State} {op : BinOp} {a b : Ope
     obtain rfl := Option.some.inj hxa
     obtain rfl := Option.some.inj hyb
     have hg : op.generic = false := by
-      cases op <;> first | rfl | (exfalso; simp [binIv] at hbi)
+      rcases hcl with hbi | ⟨hg, -⟩
+      · cases op <;> first | rfl | (exfalso; simp [binIv] at hbi)
+      · exact hg
     have h' : H.binVal st op (.int 256 n) (.int 256 m) = some (.int 256 (op.eval 256 n m)) := by
       simp [H.binVal, hg, H.Val.bits]
     rw [h'] at hbin
     obtain rfl := Option.some.inj hbin
-    exact ⟨_, rfl, binIv_lt hbi hn1 hm1, binIv_sound hbi hn2 hm2 hn1 hm1⟩
+    have hlt : op.eval 256 n m < 2 ^ 256 := eval_lt_two_pow256 hn1 hm1
+    refine ⟨_, rfl, hlt, ?_⟩
+    rcases hcl with hbi | ⟨-, rfl⟩
+    · exact binIv_sound hbi hn2 hm2 hn1 hm1
+    · exact Iv.sat_word hlt
   · subst hop
     obtain ⟨m, hm', rfl, hab⟩ := maskIv_eq hmi
     have hxy : y = .int 256 m ∨ x = .int 256 m := by
@@ -281,7 +329,7 @@ theorem bin_result {F : Facts} {e : HEnv} {st : H.State} {op : BinOp} {a b : Ope
 
 theorem stepInst_bin {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {op : BinOp} {a b : Operand}
     {vals : List H.Val} (h : H.stepInst c I e st (.base (.bin op a b)) = .ok vals st') :
-    ∃ x y r, evalOp e a = some x ∧ evalOp e b = some y ∧ H.binVal st op x y = some r ∧ vals = [r] := by
+    ∃ x y r, evalOp e a = some x ∧ evalOp e b = some y ∧ H.binVal st op x y = some r ∧ vals = [r] ∧ st' = st := by
   rcases hxa : evalOp e a with _ | x
   · simp [H.stepInst, hxa] at h
   rcases hxs : x.isScalar
@@ -293,7 +341,7 @@ theorem stepInst_bin {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State
   rcases hbv : H.binVal st op x y with _ | r
   · simp [H.stepInst, hxa, hxs, hyb, hys, hbv] at h
   simp [H.stepInst, hxa, hxs, hyb, hys, hbv] at h
-  exact ⟨x, y, r, rfl, rfl, hbv, h.1.symm⟩
+  exact ⟨x, y, r, rfl, rfl, hbv, h.1.symm, h.2.symm⟩
 
 theorem stepInst_cmp {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {op : CmpOp} {a b : Operand}
     {vals : List H.Val} (h : H.stepInst c I e st (.base (.cmp op a b)) = .ok vals st') :
@@ -334,6 +382,164 @@ theorem stepInst_calldataSize {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' 
   simp [H.stepInst, evmH_calldataSize] at h
   exact h.1.symm
 
+theorem stepInst_evm {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {op : EvmOp} {args : List Operand}
+    {vals : List H.Val} (h : H.stepInst c I e st (.base (.evm op args)) = .ok vals st') :
+    ∃ vs, H.evmH I st op vs = .ok vals st' := by
+  rcases hvs : args.mapM (H.evalOp e) with _ | vs
+  · simp [H.stepInst, hvs] at h
+  rcases hsc : vs.all H.Val.isScalar
+  · simp [H.stepInst, hvs, hsc] at h
+  simp [H.stepInst, hvs, hsc] at h
+  exact ⟨vs, h⟩
+
+/-- An EVM operation that gives values was given as many operands as it takes. -/
+theorem evmH_arity {I : ExecutionEnv} {st st' : H.State} {op : EvmOp} {vs vals : List H.Val}
+    (h : H.evmH I st op vs = .ok vals st') : op.arity.map (·.1) = some vs.length := by
+  by_contra hne
+  have hb : (op.arity.map (·.1) != some vs.length) = true := bne_iff_ne.mpr hne
+  unfold H.evmH at h
+  simp only [hb, ↓reduceIte, reduceCtorEq] at h
+
+/-- An EVM operation that touches no memory gives the values of the model library's run of it. -/
+theorem evmH_memFree_ok {I : ExecutionEnv} {st st' : H.State} {op : EvmOp} {vs vals : List H.Val}
+    (hm : op.memFree = true) (h : H.evmH I st op vs = .ok vals st') :
+    ∃ rs w, (op.run (vs.map st.uword)).exec I st.world = some (.ok (rs, w)) ∧ rs.mapM H.ofSonatina = some vals := by
+  have har := evmH_arity h
+  unfold H.evmH at h
+  rcases hx : (op.run (vs.map st.uword)).exec I st.world with _ | (e | ⟨rs, w⟩)
+  · simp [har, hm, H.liftFe, hx] at h
+  · simp [har, hm, H.liftFe, hx] at h
+  · rcases hrs : rs.mapM H.ofSonatina with _ | vs'
+    · simp [har, hm, H.liftFe, hx, hrs] at h
+    · simp [har, hm, H.liftFe, hx, hrs] at h
+      exact ⟨rs, w, rfl, by rw [hrs, h.1]⟩
+
+/-- The operations of `evmWordOp`: the reads of the context and the world (`AdceH.evmReadOp`), `gas` and `keccak256`. -/
+theorem evmWordOp_cases {op : EvmOp} (h : evmWordOp op = true) :
+    AdceH.evmReadOp op = true ∨ op = .gas ∨ op = .keccak256 := by
+  cases op <;> first
+    | exact .inl rfl
+    | exact .inr (.inl rfl)
+    | exact .inr (.inr rfl)
+    | simp [evmWordOp, EvmOp.memFree, EvmOp.arity] at h
+
+/-- An EVM operation of `evmWordOp` that gives values gives one integer of 256 bits. -/
+theorem evmH_word {I : ExecutionEnv} {st st' : H.State} {op : EvmOp} {vs vals : List H.Val}
+    (hw : evmWordOp op = true) (h : H.evmH I st op vs = .ok vals st') :
+    ∃ n, vals = [.int 256 n] ∧ n < 2 ^ 256 := by
+  have har := evmH_arity h
+  rcases evmWordOp_cases hw with hr | rfl | rfl
+  · obtain ⟨v, hv⟩ := AdceH.evmH_read hr har
+    rw [hv] at h
+    obtain ⟨rfl, -⟩ := IRes.ok.inj h
+    exact ⟨_, rfl, AdceH.uint256_toNat_lt v⟩
+  · have hl : vs.length = 0 := by
+      simp only [EvmOp.arity, Option.map_some, Option.some.injEq] at har
+      omega
+    obtain rfl := List.eq_nil_of_length_eq_zero hl
+    obtain ⟨rs, w, hx, hrs⟩ := evmH_memFree_ok rfl h
+    have hx' : (do return [Fe.Sonatina.word (← Fe.EVM.gas)] : FeM (List Fe.Sonatina.Val)).exec I st.world =
+        some (.ok (rs, w)) := hx
+    rw [Fe.M.exec_bind] at hx'
+    rcases hg : Fe.EVM.gas.exec I st.world with _ | (e | ⟨u, w'⟩) <;> simp [hg] at hx'
+    obtain ⟨rfl, -⟩ := hx'
+    simp [Fe.Sonatina.word, H.ofSonatina] at hrs
+    exact ⟨_, hrs.symm, AdceH.uint256_toNat_lt u⟩
+  · have hl : vs.length = 2 := by
+      simp only [EvmOp.arity, Option.map_some, Option.some.injEq] at har
+      omega
+    obtain ⟨x, y, rfl⟩ := List.length_eq_two.mp hl
+    rcases AdceH.evmH_keccak I st x y with hu | ⟨r, hr, hv⟩
+    · rw [hu] at h
+      cases h
+    · rw [hv] at h
+      obtain ⟨rfl, -⟩ := IRes.ok.inj h
+      exact ⟨r, rfl, hr⟩
+
+theorem stepInst_symSize {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {sym : String}
+    {vals : List H.Val} (h : H.stepInst c I e st (.base (.symSize sym)) = .ok vals st') :
+    ∃ n, vals = [.int 256 n] := by
+  rcases hs : c.symbol sym with _ | ⟨off, size⟩
+  · simp [H.stepInst, hs] at h
+  · simp [H.stepInst, hs] at h
+    exact ⟨size, h.1.symm⟩
+
+/-- An integer of 256 bits bound to a result fits its declared type: it is a word (the semantics bounds nothing else, the
+    size of a symbol for one). -/
+theorem bindVals_int_lt {structs : List (String × List Ty)} {e e₁ : HEnv} {d : Nat × Ty} {n : Nat}
+    (h : H.bindVals structs e [d] [.int 256 n] = some e₁) : n < 2 ^ 256 := by
+  unfold H.bindVals at h
+  split at h
+  · rename_i hc
+    simp at hc
+    rcases d with ⟨v, ty⟩
+    cases ty <;> simp [H.Val.fitsIn] at hc
+    all_goals first
+      | exact hc
+      | (obtain ⟨rfl, hc⟩ := hc; exact hc)
+  · cases h
+
+theorem mapM_length_of_some {α β : Type} {f : α → Option β} :
+    ∀ {xs : List α} {l : List β}, xs.mapM f = some l → l.length = xs.length
+  | [], l, h => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h
+    rfl
+  | x :: xs, l, h => by
+    rcases hfx : f x with _ | y
+    · simp [List.mapM_cons, hfx] at h
+    rcases hxs : xs.mapM f with _ | ys
+    · simp [List.mapM_cons, hfx, hxs] at h
+    simp [List.mapM_cons, hfx, hxs] at h
+    subst h
+    simp [mapM_length_of_some hxs]
+
+theorem cells_length_le (st : H.State) (r : H.Range) (len : Nat) : (st.cells r len).length ≤ len := by
+  cases r with
+  | empty => exact Nat.zero_le _
+  | «at» b o =>
+    show (st.cellsAt b o len).length ≤ len
+    unfold H.State.cellsAt
+    cases st.blocks[b]? with
+    | none => exact Nat.zero_le _
+    | some blk => simp
+
+/-- A read of `len` bytes gives at most `len`. -/
+theorem readBytes_size_le {st : H.State} {r : H.Range} {len : Nat} {bs : ByteArray}
+    (h : st.readBytes r len = some bs) : bs.size ≤ len := by
+  simp only [H.State.readBytes, Option.map_eq_some_iff] at h
+  obtain ⟨l, hl, rfl⟩ := h
+  have h1 := mapM_length_of_some hl
+  have h2 := cells_length_le st r len
+  show l.toArray.size ≤ len
+  simp only [List.size_toArray]
+  omega
+
+/-- `evm_mload_bytes a len` gives an integer of `len` bytes. -/
+theorem stepInst_mloadBytes {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {a : Operand} {len : Nat}
+    {vals : List H.Val} (h : H.stepInst c I e st (.mloadBytes a (.imm 256 len)) = .ok vals st') :
+    ∃ n, vals = [.int 256 n] ∧ n < 2 ^ (8 * len) := by
+  have hl : H.evalOp e (.imm 256 len) = some (.int 256 len) := rfl
+  have hw : st.word (.int 256 len) = len := rfl
+  have hns : (H.Val.int 256 len).isScalar = true := rfl
+  rcases hxa : H.evalOp e a with _ | x
+  · simp [H.stepInst, hxa, hl] at h
+  rcases hxs : x.isScalar
+  · simp [H.stepInst, hxa, hxs, hl] at h
+  by_cases h32 : 32 < len
+  · simp [H.stepInst, hxa, hxs, hl, hw, h32, hns] at h
+  by_cases h0 : len = 0
+  · subst h0
+    simp [H.stepInst, hxa, hxs, hl, hw, hns] at h
+    exact ⟨0, h.1.symm, by norm_num⟩
+  rcases hr : st.range x len with _ | r
+  · simp [H.stepInst, hxa, hxs, hl, hw, h32, h0, hr, hns] at h
+  rcases hb : st.readBytes r len with _ | bs
+  · simp [H.stepInst, hxa, hxs, hl, hw, h32, h0, hr, hb, hns] at h
+  simp [H.stepInst, hxa, hxs, hl, hw, h32, h0, hr, hb, hns] at h
+  refine ⟨_, h.1.symm, lt_of_lt_of_le (Ethereum.EVM.fromByteArrayBigEndian_lt bs) ?_⟩
+  exact Nat.pow_le_pow_right (by norm_num) (by have := readBytes_size_le hb; omega)
+
 /-! ## The soundness of a step -/
 
 /-- A call, or any statement whose results no rule bounds, only defines its results. -/
@@ -349,34 +555,41 @@ theorem stepFacts_iv {c : H.Ctx} {I : ExecutionEnv} {F : Facts} {e e' : HEnv} {s
     (hsd : s.dsts = [(v, ty)]) (hi : H.stepInst c I e st s.inst = .ok vals st')
     (hbv : H.bindVals c.structs e s.dsts vals = some e') (hr : resultIv F s = some i) :
     (stepFacts F s).Holds e' := by
-  have hnat : ∃ n, vals = [.int 256 n] ∧ n < 2 ^ 256 ∧ i.Sat n ∧ resultCond F s = none := by
-    rcases resultIv_some hr with ⟨op, a, b, hsi, hcase⟩ | ⟨hsi, hii⟩
-    · rw [hsi] at hi
-      obtain ⟨x, y, r, hxa, hyb, hbin, hvals⟩ := stepInst_bin hi
-      obtain ⟨n, hrn, hn, hs⟩ := bin_result hF hxa hyb hbin hcase
-      exact ⟨n, by rw [hvals, hrn], hn, hs,
-        resultCond_none (fun _ _ _ => by simp [hsi]) (fun _ => by simp [hsi])⟩
-    · rw [hsi] at hi
-      have hv := stepInst_calldataSize hi
+  have hnat : ∃ n, vals = [.int 256 n] ∧ (n < 2 ^ 256 → i.Sat n) ∧ resultCond F s = none := by
+    rcases resultIv_some hr with ⟨op, a, b, hsi, hcase⟩ | ⟨hsi, rfl⟩ | ⟨op, args, hsi, hw, rfl⟩ | ⟨sym, hsi, rfl⟩ |
+        ⟨a, len, hsi, hlen, rfl⟩ <;>
+      have hk : resultCond F s = none := resultCond_none (fun _ _ _ h => by rw [hsi] at h; cases h)
+        (fun _ h => by rw [hsi] at h; cases h) <;>
+      rw [hsi] at hi
+    · obtain ⟨x, y, r, hxa, hyb, hbin, hvals, -⟩ := stepInst_bin hi
+      obtain ⟨n, hrn, -, hs⟩ := bin_result hF hxa hyb hbin hcase
+      exact ⟨n, by rw [hvals, hrn], fun _ => hs, hk⟩
+    · have hv := stepInst_calldataSize hi
       have hcf' : I.calldata.size < 2 ^ 64 := hcf
       have hu : (UInt256.ofNat I.calldata.size).toNat = I.calldata.size := by
         have h1 : (UInt256.ofNat I.calldata.size).toNat = I.calldata.size % 2 ^ 256 := rfl
         rw [h1]
         exact Nat.mod_eq_of_lt (by omega)
-      refine ⟨I.calldata.size, by rw [hv, hu], by omega, ?_,
-        resultCond_none (fun _ _ _ => by simp [hsi]) (fun _ => by simp [hsi])⟩
-      subst hii
+      refine ⟨I.calldata.size, by rw [hv, hu], fun _ => ?_, hk⟩
       simp only [Iv.Sat]
       omega
-  obtain ⟨n, hvals, hn, hs, hk⟩ := hnat
-  subst hvals
-  have he' : e' = e.insert v (.int 256 n) := by
-    rw [hsd] at hbv
-    exact bindVals_single_env hbv
+    · obtain ⟨vs, hvs⟩ := stepInst_evm hi
+      obtain ⟨n, rfl, -⟩ := evmH_word hw hvs
+      exact ⟨n, rfl, Iv.sat_word, hk⟩
+    · obtain ⟨n, rfl⟩ := stepInst_symSize hi
+      exact ⟨n, rfl, Iv.sat_word, hk⟩
+    · obtain ⟨n, rfl, hn⟩ := stepInst_mloadBytes hi
+      refine ⟨n, rfl, fun _ => ?_, hk⟩
+      simp only [Iv.Sat]
+      omega
+  obtain ⟨n, rfl, hs, hk⟩ := hnat
+  rw [hsd] at hbv
+  have hn := bindVals_int_lt hbv
+  have he' : e' = e.insert v (.int 256 n) := bindVals_single_env hbv
   rw [stepFacts_single_iv hsd hr hk]
   refine Facts.holds_setIv (o := .var v) (Facts.holds_erase_insert hF he') fun w hw => ?_
   obtain rfl := Operand.var.inj hw
-  exact ⟨n, by rw [he', insert_get, ite_eq_left rfl], hn, hs⟩
+  exact ⟨n, by rw [he', insert_get, ite_eq_left rfl], hn, hs hn⟩
 
 /-- A comparison a statement makes that has operands with intervals: it holds of the values it binds. -/
 theorem stepFacts_cond {c : H.Ctx} {I : ExecutionEnv} {F : Facts} {e e' : HEnv} {st st' : H.State} {s : HStmt}
@@ -435,13 +648,13 @@ theorem stepFacts_holds {c : H.Ctx} {I : ExecutionEnv} {F : Facts} {e e' : HEnv}
     (hbv : H.bindVals c.structs e s.dsts vals = some e') : (stepFacts F s).Holds e' := by
   cases hs with
   | alloca hsi _ _ _ =>
-    exact stepFacts_erase hF hbv (resultIv_none (fun _ _ _ => by simp [hsi]) (by simp [hsi]))
+    exact stepFacts_erase hF hbv (resultIv_none (fun _ _ _ => by simp [hsi]) fun h => by rw [hsi] at h; cases h)
       (resultCond_none (fun _ _ _ => by simp [hsi]) (fun _ => by simp [hsi]))
   | objAlloc hsi _ _ _ =>
-    exact stepFacts_erase hF hbv (resultIv_none (fun _ _ _ => by simp [hsi]) (by simp [hsi]))
+    exact stepFacts_erase hF hbv (resultIv_none (fun _ _ _ => by simp [hsi]) fun h => by rw [hsi] at h; cases h)
       (resultCond_none (fun _ _ _ => by simp [hsi]) (fun _ => by simp [hsi]))
   | malloc hsi _ _ _ _ _ =>
-    exact stepFacts_erase hF hbv (resultIv_none (fun _ _ _ => by simp [hsi]) (by simp [hsi]))
+    exact stepFacts_erase hF hbv (resultIv_none (fun _ _ _ => by simp [hsi]) fun h => by rw [hsi] at h; cases h)
       (resultCond_none (fun _ _ _ => by simp [hsi]) (fun _ => by simp [hsi]))
   | ok hi =>
     by_cases hsd : ∃ v ty, s.dsts = [(v, ty)]

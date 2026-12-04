@@ -102,14 +102,12 @@ open Lean Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place Fe.Sonatina.Stage3.
   -- the text the function has after every early pass (`evm_legalize_cfg_cleanup`'s output): a step that lists it with
   -- that text changes nothing, so the record is read and the section is still the record's
   let after := loweredSnap record fname
-  let snapOfLowered := (((record.getObjValD "lowered").getArr?.toOption.getD #[]).find?
-    (·.getObjValAs? String "func" == .ok fname)).getD .null
   let some f₀ := (match (parseRawSnap "t" after >>= (·.read "t")) with | .ok f => some f | .error _ => none)
     | fail "the function's text"
   let rawProfile : Json → Json := modObj "profile" fun _ => .str "speed"
-  -- (place, step kind, the text before, profile edit): one pass of each group that has no checker for the kind; the constref
-  -- group's passes run before every pass that lists the function, so the text before them is `lowered`'s, the others have `after`
-  for (k, sk, before, edit) in [(3, "sccp_prune", snapOfLowered, id), (plAggregate + 15, "load_store", after, id),
+  -- (place, step kind, the text before, profile edit): one pass of each group that has no checker for the kind (the constref
+  -- group has none left: its `sccp` pass checks `sccp_prune`)
+  for (k, sk, before, edit) in [(plAggregate + 15, "load_store", after, id),
       (plRaw + 3, "gvn_rewrite", after, rawProfile), (plRaw + 12, "loop_strength_reduce", after, rawProfile)] do
     let kind := passKinds.getD k "?"
     let step := stepOf sk [before]

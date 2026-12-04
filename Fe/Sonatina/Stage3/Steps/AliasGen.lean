@@ -400,15 +400,16 @@ theorem entry_not_defined (hP : hPre f = true) {ba v : Nat} {o : Operand} (hE : 
   obtain ⟨e₀, hroot, hre⟩ := root_anc hP hb hr
   exact hne (Steps.DomTree.anc_antisymm hroot hre ((domAt_phi hU hPv).mp hv) hanc).symm
 
-/-- Located at `v`'s definition, what a statement completes, from what it produces (whatever produced it): the result `j` that
-    is an aliased value is the alias's value. -/
-theorem completes_of_idx (hP : hPre f = true) (hN : LocatedMix f L) {structs : List (String × List Ty)} {b k : Nat}
-    {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
-    (hs : blk.body[k]? = some s) {e e₁ : HEnv} {vals : List H.Val} (hbv : H.bindVals structs e s.dsts vals = some e₁)
-    (hid : ∀ v o, L.lookup v = some o → ∀ j : Nat, (s.dsts[j]?).map (·.1) = some v →
-      ∃ w, vals[j]? = some w ∧ H.evalOp e o = some w) : Completes f L b k s e₁ := by
-  intro v o hl hd hv _
-  obtain ⟨ba, ka, bl, sv, hbl, hsv, hvm, hdx⟩ | ⟨ba, hE⟩ := hN v o hl
+/-- What a statement completes of one entry located at `v`'s definition or at a block entry, from what it produces (whatever
+    produced it): the result `j` that is the aliased value is the alias's value. -/
+theorem completes_entry (hP : hPre f = true) {v : Nat} {o : Operand} (hN : DefLocated f v o ∨ ∃ ba, AtEntry f ba v o)
+    {structs : List (String × List Ty)} {b k : Nat} {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s) {e e₁ : HEnv} {vals : List H.Val}
+    (hbv : H.bindVals structs e s.dsts vals = some e₁)
+    (hid : ∀ j : Nat, (s.dsts[j]?).map (·.1) = some v → ∃ w, vals[j]? = some w ∧ H.evalOp e o = some w)
+    (hd : v ∈ s.dsts.map (·.1) ∨ ∃ x, o = .var x ∧ x ∈ s.dsts.map (·.1)) (hv : DomAt f.skel f.dom b (k + 1) v) :
+    ∃ val, e₁[v]? = some val ∧ H.evalOp e₁ o = some val := by
+  obtain ⟨ba, ka, bl, sv, hbl, hsv, hvm, hdx⟩ | ⟨ba, hE⟩ := hN
   swap
   · exact absurd hd (entry_not_defined hP hE hb hr hs hv)
   have hU := uniqueDefs_of hP
@@ -421,7 +422,7 @@ theorem completes_of_idx (hP : hPre f = true) (hN : LocatedMix f L) {structs : L
     obtain ⟨hframe, -⟩ := DefinedH.bindVals_get hbv
     obtain ⟨d, hd', rfl⟩ := List.mem_map.mp hvs
     obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hd'
-    obtain ⟨w, hw, hew⟩ := hid d.1 o hl j (by rw [hj]; rfl)
+    obtain ⟨w, hw, hew⟩ := hid j (by rw [hj]; rfl)
     -- the statement does not bind the alias: a value in scope before it, or an immediate
     have hon : H.evalOp e₁ o = H.evalOp e o := by
       cases o with
@@ -433,6 +434,27 @@ theorem completes_of_idx (hP : hPre f = true) (hN : LocatedMix f L) {structs : L
     obtain ⟨x, rfl, hxs⟩ := hd.resolve_left hvs
     exact (no_clobber_stmt hU hroot hre hSv (stmtAt_of_hblock hb hs hxs) ((domAt_succ hbs hss hv).resolve_right hvs)
       (hdx x rfl)).elim
+
+/-- Located at `v`'s definition or at a block entry, what a statement completes, from what it produces. -/
+theorem completes_of_idx (hP : hPre f = true) (hN : LocatedMix f L) {structs : List (String × List Ty)} {b k : Nat}
+    {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+    (hs : blk.body[k]? = some s) {e e₁ : HEnv} {vals : List H.Val} (hbv : H.bindVals structs e s.dsts vals = some e₁)
+    (hid : ∀ v o, L.lookup v = some o → ∀ j : Nat, (s.dsts[j]?).map (·.1) = some v →
+      ∃ w, vals[j]? = some w ∧ H.evalOp e o = some w) : Completes f L b k s e₁ :=
+  fun v o hl hd hv _ => completes_entry hP (hN v o hl) hb hr hs hbv (hid v o hl) hd hv
+
+/-- What a statement completes of an entry `v ↦ x` whose alias `x` it defines after `v` is in scope (`v` is not one of its
+    results): `v` keeps its value, which the statement gives to `x`.  The obligation is indexed by the result `j` that is `x`. -/
+theorem completes_tgt (hP : hPre f = true) {v x : Nat} {structs : List (String × List Ty)} {b k : Nat} {blk : HBlock}
+    {s : HStmt} (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) {e e₁ : HEnv} {vals : List H.Val}
+    (hbv : H.bindVals structs e s.dsts vals = some e₁) (hxs : x ∈ s.dsts.map (·.1)) (hvs : v ∉ s.dsts.map (·.1))
+    (hid : ∀ j : Nat, (s.dsts[j]?).map (·.1) = some x → ∃ w, vals[j]? = some w ∧ e[v]? = some w) :
+    ∃ val, e₁[v]? = some val ∧ H.evalOp e₁ (.var x) = some val := by
+  obtain ⟨hframe, -⟩ := DefinedH.bindVals_get hbv
+  obtain ⟨d, hd', rfl⟩ := List.mem_map.mp hxs
+  obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hd'
+  obtain ⟨w, hw, hew⟩ := hid j (by rw [hj]; rfl)
+  exact ⟨w, by rw [hframe v hvs]; exact hew, bind_nth hbv (stmt_dsts_nodup hP hb hs) hj hw⟩
 
 /-- `alias_succ` located at `v`'s definition, the obligation indexed by the results of the statement. -/
 theorem alias_succ_idx (hP : hPre f = true) (hN : LocatedMix f L) {structs : List (String × List Ty)} {b k : Nat}
