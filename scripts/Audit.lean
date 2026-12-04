@@ -76,7 +76,8 @@ counterexample `not_frameSafeAt` (the route replaces `FrameSafeAt`), and the ins
 `S13.Examples.FeERC20.refines_bin_h00`, `S13.Examples.WETH9.refines_bin_h00` and `S13.Examples.Identity.refines_bin_h00` (the bytes to the IR
 before the memory legalization), with
 the deployment and globals links of Slice 3b instantiated at the same objects (`deploy_code_bin`,
-`globalsRead_mem`); Slice 2a's `S13.check_sound`, `slice2_sound` and
+`globalsRead_mem`); the transfer of a step under the conditions of the frame to the bytes (`RefinesOnH.of_frame`,
+`RefinesDeployH.of_frame`, `ObjRefinesQ.deploy_excuse`); Slice 2a's `S13.check_sound`, `slice2_sound` and
 `slice2_deploy_code`, and Slice 3a's `Pre.check_sound`, `slice3a_sound`, `slice3a_deploy_code`,
 `Pre.globalsRead_before` and `slice3a_globalsRead`, and Slice 3b's `Mem.check_sound`, `slice3b_sound`,
 `slice3b_deploy_code`, `Mem.globalsRead_before` and `slice3b_globalsRead`, and Slice 3c's `Early.check_sound`
@@ -431,6 +432,9 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.Early.checkCfgCleanup_sound,
           ``Fe.Sonatina.Stage3.Place.Early.checkPostCfgCleanup_sound,
           ``Fe.Sonatina.Stage3.Place.Early.checkRounds_sound,
+          ``Fe.Sonatina.H.RefinesOnH.of_frame,
+          ``Fe.Sonatina.H.RefinesDeployH.of_frame,
+          ``Fe.Sonatina.H.ObjRefinesQ.deploy_excuse,
           ``Fe.Sonatina.Stage3.Place.Group.checkSteps_sound,
           ``Fe.Sonatina.Stage3.Place.Group.dropOk_sound,
           ``Fe.Sonatina.Stage3.Place.Group.subsCheck_sound,

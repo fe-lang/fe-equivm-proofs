@@ -35,8 +35,8 @@ theorem slice3d_sound {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec
       RefinesDeployH .P1 (s.code "init") (d.before (e.before (m.before (r.before h)))) (fun _ => True)
         CalldataFits := by
   obtain ⟨hR, hD⟩ := slice3c_sound hv hc hp he hpre hmem hearly
-  have hm := Early.Head.check_sound hhead
-  exact ⟨hR.of_refines hm, hD.of_refines hm⟩
+  have hm := Early.Head.check_sound (s.code "runtime") (s.code "init") hhead
+  exact ⟨hR.of_frame hm, hD.of_frame hm⟩
 
 /-- `slice3c_deploy_code` for the object `d.before (e.before (m.before (r.before h)))` just before `expand_abi`:
     a deployment by the init bytes that succeeds returns the runtime bytes as the code, unless, under the call's
@@ -57,7 +57,7 @@ theorem slice3d_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : M
         (d.before (e.before (m.before (r.before h)))).Deploy args I (World.init σ A feed) .exhausted) := by
   rcases slice3c_deploy_code hv hc hp hd he hpre hmem hearly hI ho hperm hcf hx with hcode | ⟨feed, hreal, hex⟩
   · exact .inl hcode
-  · exact .inr ⟨feed, hreal, (Early.Head.check_sound hhead).deploy_excuse hex⟩
+  · exact .inr ⟨feed, hreal, (Early.Head.check_sound (s.code "runtime") (s.code "init") hhead).deploy_excuse hI hcf hex⟩
 
 /-- The code reads each global of `h'`'s sections at its symbol, so it does those of the object just before
     `expand_abi`: through `slice3c_globalsRead`, then the three steps (`Early.Head.globalsRead_before`: the

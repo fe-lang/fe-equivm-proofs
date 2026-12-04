@@ -30,8 +30,9 @@ theorem Identity.s13_check : check Identity.before Identity.after = true := by
   decide +kernel
 
 /-- Identity's object before `fold_fresh` refines to the handover object `source_ir` gives. -/
-theorem Identity.refines_h0 : ObjRefines (Identity.pre.before Identity.before) Identity.after :=
-  (Pre.check_sound Identity.pre_check).trans (S13.check_sound Identity.s13_check)
+theorem Identity.refines_h0 (rc ic : ByteArray) :
+    ObjRefinesQ rc ic (Identity.pre.before Identity.before) Identity.after :=
+  (Pre.check_sound rc ic Identity.pre_check).trans (S13.check_sound rc ic Identity.s13_check)
 
 /-- Identity's memory legalization changed 11 functions: `Mem.check` accepts the record, the composite
 step by `MemLegTunnel.checkUpdate` (tier 3: aggregate `phi`s and their copies, with the removal of
@@ -41,8 +42,8 @@ theorem Identity.mem_check :
   decide +kernel
 
 /-- The object before the memory legalization refines to the handover object `source_ir` gives. -/
-theorem Identity.refines_h00 :
-    ObjRefines (Identity.mem.before (Identity.pre.before Identity.before)) Identity.after :=
-  (Mem.check_sound Identity.mem_check).trans Identity.refines_h0
+theorem Identity.refines_h00 (rc ic : ByteArray) :
+    ObjRefinesQ rc ic (Identity.mem.before (Identity.pre.before Identity.before)) Identity.after :=
+  (Mem.check_sound rc ic Identity.mem_check).trans (Identity.refines_h0 rc ic)
 
 end Fe.Sonatina.Stage3.Place.S13.Examples
