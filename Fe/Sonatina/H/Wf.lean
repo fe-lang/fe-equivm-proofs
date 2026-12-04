@@ -119,13 +119,30 @@ def HInst.skel : HInst → Inst
   | .constIndex _ b i => .keccakWords [b, i]
   | .constLoad _ r => .blackBox r
 
-/-- A terminator as one of the machine IR's syntax with the same successors and operands (the word terminals, which
-    read one operand and have no successor, as `evm_selfdestruct`). -/
+/-- A terminator as one of the machine IR's syntax with the same successors and operands.
+
+    The skeleton is read for these two facts only, its operand list (`Term.args`: `HTerm.uses`, rule S8's `notObserved`,
+    `FnUnp.topnd`, `HFunc.skel`'s dominance and strict SSA, `wfH`'s operand checks, `HTerm.ops_eq_args`) and its successors
+    (`Term.succs`: `DefinedH.skel_succs`); nothing looks at which terminator it is.  `Term` is the machine IR's own syntax, which
+    every machine pass and its semantics match on, so the word terminals (`evm_return_word w`, `evm_revert_bare_word w`: one
+    operand, no successor, no memory) have no constructor of their own here: their skeleton is `evm_selfdestruct w`, the machine
+    terminator with the same operand list and successors.  `skel_returnWord`, `skel_revertBareWord` and `succs_returnWord`
+    pin the two facts, so that a use of the kind would have to confront them; `H/Tests.lean` checks them too. -/
 def HTerm.skel : HTerm → Term
   | .base t => t
   | .returnCode o l => .evmReturn o l
   | .revertWord s w => .evmRevert s w
   | .returnWord w | .revertBareWord w => .evmSelfDestruct w
+
+/-- The skeleton of a word terminal reads its word and has no successor. -/
+theorem HTerm.skel_returnWord (w : Operand) :
+    (HTerm.returnWord w).skel.args = [w] ∧ (HTerm.returnWord w).skel.succs = [] ∧ (HTerm.returnWord w).succs = [] :=
+  ⟨rfl, rfl, rfl⟩
+
+theorem HTerm.skel_revertBareWord (w : Operand) :
+    (HTerm.revertBareWord w).skel.args = [w] ∧ (HTerm.revertBareWord w).skel.succs = [] ∧
+      (HTerm.revertBareWord w).succs = [] :=
+  ⟨rfl, rfl, rfl⟩
 
 /-- The function as the machine IR's syntax: its control flow, definitions and uses. -/
 def HFunc.skel (f : HFunc) : Func where
