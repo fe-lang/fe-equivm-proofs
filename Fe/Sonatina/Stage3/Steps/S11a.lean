@@ -552,23 +552,6 @@ theorem HInst.mapOps_eq_call {g : Operand → Operand} {i : HInst} {f : String} 
 The bytes `evm_keccak256` reads from the scratch block are the words' encodings, so the digest is
 the input's `evm_keccak256_words`. -/
 
-theorem mapM_some_length {α β : Type} (f : α → Option β) :
-    ∀ (l : List α) {r : List β}, l.mapM f = some r → r.length = l.length
-  | [], r, h => by
-    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
-    subst h
-    rfl
-  | a :: l, r, h => by
-    rw [List.mapM_cons] at h
-    rcases hf : f a with _ | b
-    · rw [hf] at h; simp at h
-    rcases hl : l.mapM f with _ | rs
-    · rw [hf, hl] at h; simp at h
-    rw [hf, hl] at h
-    simp only [Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq] at h
-    subst h
-    simp [mapM_some_length f l hl]
-
 theorem flatMap_forall₂ {α β γ : Type} {R : α → β → Prop} {f : α → List γ} {g : β → List γ}
     (h : ∀ a b, R a b → f a = g b) :
     ∀ {l' : List α} {l : List β}, List.Forall₂ R l' l → l'.flatMap f = l.flatMap g
@@ -593,11 +576,10 @@ theorem toNat_ofNat' (n : Nat) : (UInt256.ofNat n).toNat = n % 2 ^ 256 := rfl
 theorem digest_eq {ρ : Inj} {st' st : H.State} (hs : StRel ρ st' st) {vs' vs : List H.Val}
     (hr : List.Forall₂ (ValRel ρ) vs' vs) (addr : Nat) (fresh : List UInt8)
     (hf : fresh.length = vs'.length * 32) (hsc : ∀ v ∈ vs', v.isScalar = true) :
-    fromByteArrayBigEndian (KEC ((winSt st' (vs'.length * 32) addr fresh vs').bytes
-        (.at st'.blocks.size 0) (32 * vs'.length))) % 2 ^ 256 =
+    fromByteArrayBigEndian (KEC (winBytes st' (vs'.length * 32) addr fresh vs')) % 2 ^ 256 =
       (keccakOfWords (vs.map st.uword)).toNat := by
-  rw [winSt_bytes st' addr fresh vs' hf hsc,
-    flatMap_forall₂ (R := ValRel ρ) (g := fun v => (wordBytes (st.word v)).toList)
+  unfold winBytes
+  rw [flatMap_forall₂ (R := ValRel ρ) (g := fun v => (wordBytes (st.word v)).toList)
       (fun a b hab => by rw [winSt_word_eq hs hab]) hr]
   unfold keccakOfWords
   rw [foldl_toByteArray, ByteArray.empty_append, List.flatMap_map, toNat_ofNat']

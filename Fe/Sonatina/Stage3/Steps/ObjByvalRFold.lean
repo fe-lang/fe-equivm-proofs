@@ -177,7 +177,7 @@ theorem win_ralloc (F : FnFacts c.structs sigMap f f' cx a zs us) {pd outBs : Li
   obtain ⟨hnone, bh, blkh, hq, hbh, hFr, hum, hp, hnL, hbo, hpos⟩ := hRA.1 R hR (Or.inl ⟨hbR, by omega⟩)
   have hFr' := hFr
   obtain ⟨n, hn, hsz, hbs, hkd, hA, hunw⟩ := hFr
-  set fresh : List UInt8 := blkh.bytes.toList.map (MByte.val fun _ => 0) with hfresh
+  set fresh : List UInt8 := blkh.bytes.toList.map (MByte.valD fun _ => 0) with hfresh
   have hflen : fresh.length = n := by simp [hfresh, hbs]
   obtain ⟨hs₁, hnR, hrng⟩ := hs₀.allocObj_right n blkh.addr fresh
   have hbytes : (fresh.map MByte.unw).toArray = blkh.bytes := by
@@ -185,7 +185,7 @@ theorem win_ralloc (F : FnFacts c.structs sigMap f f' cx a zs us) {pd outBs : Li
     · simp [hflen, hbs]
     · intro i h1 h2
       obtain ⟨x, hx⟩ := hunw i h2
-      simp [hfresh, hx, MByte.val]
+      simp [hfresh, hx, MByte.valD, MByte.val?]
   have hrel : BlockRel w.inj blkh ⟨n, (fresh.map MByte.unw).toArray, blkh.addr, .obj⟩ := by
     refine ⟨hsz, rfl, by simp [hflen, hbs], fun i h' h => ?_⟩
     obtain ⟨x, hx⟩ := hunw i h'

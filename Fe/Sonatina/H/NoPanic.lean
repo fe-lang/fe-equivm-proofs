@@ -67,6 +67,14 @@ theorem noPanic_createCore (salt : Option ByteArray) (v : UInt256) (init : ByteA
     NoPanic (createCore salt v init) := by
   unfold createCore; no_panic; exact noPanic_next
 
+theorem callH_np (I : ExecutionEnv) (st : State) (ar : Range) (al : Nat) (rr : Range) (rl : UInt256)
+    (fe : ByteArray → FeM (UInt256 × ByteArray)) (hm : ∀ input, NoPanic (fe input)) :
+    (callH I st ar al rr rl fe).NP := by
+  unfold callH
+  split
+  · trivial
+  · exact liftFe_np _ _ _ _ (hm _) (fun _ _ => trivial)
+
 /-- The leaves of `np_ires`: what closes a goal without splitting it. -/
 macro "np_leaf" : tactic => `(tactic| first
   | (simp only [IRes.NP, TRes.NP, Outcome.NP, reduceCtorEq, ne_eq, not_false_eq_true,
@@ -85,6 +93,7 @@ theorem evmH_np (I : ExecutionEnv) (st : State) (op : EvmOp) (args : List Val) :
   dsimp only
   repeat' first
     | np_leaf
+    | refine callH_np _ _ _ _ _ _ _ (fun _ => ?_)
     | refine liftFe_np _ _ _ _ ?_ (fun _ _ => ?_)
     | split
 
@@ -92,6 +101,7 @@ theorem evmH_np (I : ExecutionEnv) (st : State) (op : EvmOp) (args : List Val) :
 macro "np_ires" : tactic => `(tactic| repeat' first
   | exact evmH_np _ _ _ _
   | np_leaf
+  | refine callH_np _ _ _ _ _ _ _ (fun _ => ?_)
   | refine liftFe_np _ _ _ _ ?_ (fun _ _ => ?_)
   | split)
 
@@ -382,7 +392,6 @@ theorem ExecBody.np {P : HSection} {I : ExecutionEnv} {env : HEnv} {ss : List HS
   | .ub _ => trivial
   | .alloca _ _ _ _ _ hr => ExecBody.np hr
   | .objAlloc _ _ _ _ _ hr => ExecBody.np hr
-  | .objStoreEnum _ _ _ _ _ _ _ _ _ hr => ExecBody.np hr
   | .malloc _ _ _ _ _ _ _ hr => ExecBody.np hr
   | .exhausted .. => trivial
   | .call _ _ _ _ hr => ExecBody.np hr

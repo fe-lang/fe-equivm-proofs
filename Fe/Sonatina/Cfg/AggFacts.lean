@@ -633,8 +633,15 @@ theorem loadAux_fits {f : Option (Nat × Nat)} {w : Nat} {ty : Ty} {v : Val}
 theorem State.load_fits_leaf (st : H.State) {b o : Nat} {ty : Ty} {v : Val}
     (hty : (∃ n, ty = .int n) ∨ (∃ p, ty = .ptr p) ∨ ∃ p, ty = .objRef p)
     (h : st.load b o ty = some v) : v.fits ty = true := by
-  have hw := uInt256OfByteArray_toNat_lt ⟨((st.cellsAt b o 32).map (·.val st.addrOf)).toArray⟩
-  exact loadAux_fits hw hty h
+  cases hm : (st.cellsAt b o 32).mapM (fun c => c.val? st.addrOf) with
+  | none =>
+    have : st.load b o ty = none := by simp [State.load, hm]
+    rw [this] at h
+    cases h
+  | some bs =>
+    have h' := h
+    simp only [State.load, hm] at h'
+    exact loadAux_fits (uInt256OfByteArray_toNat_lt ⟨bs.toArray⟩) hty h'
 
 /-- A scalar load at an integer or pointer type gives a value that fits the type. -/
 theorem State.load_fits (st : H.State) {b o : Nat} {ty : Ty} {v : Val}

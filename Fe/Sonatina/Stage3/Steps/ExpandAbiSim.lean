@@ -249,7 +249,6 @@ theorem body_sim {c : H.Ctx} {I : ExecutionEnv} {sigMap : List (String × SigPla
             exact ⟨vals, hv, rfl⟩
           | alloca hs' _ _ _ => rw [h] at hs'; cases hs'
           | objAlloc hs' _ _ _ => rw [h] at hs'; cases hs'
-          | objStoreEnum hs' _ _ _ _ _ _ _ => rw [h] at hs'; cases hs'
           | malloc hs' _ _ _ _ _ => rw [h] at hs'; cases hs'
         have hok₁ := aggOk_step G.hP' hb' hr' hbk hok hbind hmake
         have hpi₁ := point_succ G.hP hb hs hpi hbind₁

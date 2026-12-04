@@ -160,34 +160,7 @@ def runBody (P : HSection) (O : Oracle) (I : ExecutionEnv) (f : HFunc) (bid : Na
         | none => .stuck s!"ill-typed result at {at_}"
       | .exit e => .halt (.ends (.error e)) at_
       | .ub => .halt .ub at_
-      | .stuck why => match s.inst with
-        | .objStoreV ty obj val =>
-          -- a store of a type that holds an enum: the relation runs it (`ExecBody.objStoreEnum`), the bytes of
-          -- the inactive payload are the oracle's
-          match evalOp env obj, evalOp env val with
-          | some x, some y =>
-            if hxs : x.isScalar = true then
-              if hty : (!Ty.hType P.module.structs sizeFuel ty && Ty.vType P.module.structs sizeFuel ty &&
-                  y.fitsIn P.module.structs ty) = true then
-                match sizeOf P.module.structs sizeFuel ty with
-                | some n => match st.range x n with
-                  | some r =>
-                    let info : AllocInfo := ⟨f.name, s.site, .obj, n, st.blocks.size, st.heapReq⟩
-                    let big := (List.range n).map (O.fresh info)
-                    match Val.cellsOf P.module.structs sizeFuel ty y big with
-                    | some (_, left) =>
-                      match Val.cellsOf P.module.structs sizeFuel ty y (big.take (big.length - left.length)) with
-                      | some (cs, []) => match bindVals P.module.structs env s.dsts [] with
-                        | some env' => runBody P O I f bid fuel (k + 1) env' rest (st.write r cs)
-                        | none => .stuck s!"ill-typed result at {at_}"
-                      | _ => .stuck s!"the padding of the store at {at_}"
-                    | none => .stuck s!"the cells of the store at {at_}"
-                  | none => .stuck s!"{why} at {at_}"
-                | none => .stuck s!"{why} at {at_}"
-              else .stuck s!"{why} at {at_}"
-            else .stuck s!"{why} at {at_}"
-          | _, _ => .stuck s!"{why} at {at_}"
-        | _ => .stuck s!"{why} at {at_}"
+      | .stuck why => .stuck s!"{why} at {at_}"
       | .diverge => .diverge at_
 
 /-- Run `f` from block `id`, entered from `prev`. -/
@@ -358,59 +331,7 @@ theorem runH_sound (P : HSection) (O : Oracle) (I : ExecutionEnv) :
                 (fun _ h => ExecBody.step hi hb h) (fun _ h => ExecBody.step hi hb h)
           | exit e => simpa [RRes.Sound] using ExecBody.exit hi
           | ub => simpa [RRes.Sound] using ExecBody.ub hi
-          | stuck why =>
-            dsimp only
-            cases hsi : s.inst with
-            | objStoreV ty obj val =>
-              dsimp only
-              cases hx : evalOp env obj with
-              | none => simp [RRes.Sound]
-              | some x =>
-                cases hy : evalOp env val with
-                | none => simp [RRes.Sound]
-                | some y =>
-                  dsimp only
-                  by_cases hxs : x.isScalar = true
-                  swap
-                  · simp [hxs, RRes.Sound]
-                  rw [dif_pos hxs]
-                  by_cases hty : (!Ty.hType P.module.structs sizeFuel ty &&
-                      Ty.vType P.module.structs sizeFuel ty && y.fitsIn P.module.structs ty) = true
-                  swap
-                  · rw [dif_neg hty]; simp [RRes.Sound]
-                  rw [dif_pos hty]
-                  cases hn : sizeOf P.module.structs sizeFuel ty with
-                  | none => simp [RRes.Sound]
-                  | some n =>
-                    dsimp only
-                    cases hr : st.range x n with
-                    | none => simp [RRes.Sound]
-                    | some r =>
-                      dsimp only
-                      generalize (List.range n).map
-                        (O.fresh ⟨f.name, s.site, .obj, n, st.blocks.size, st.heapReq⟩) = big
-                      cases hc0 : Val.cellsOf P.module.structs sizeFuel ty y big with
-                      | none => simp [RRes.Sound]
-                      | some p =>
-                        obtain ⟨cs0, left⟩ := p
-                        dsimp only
-                        cases hc : Val.cellsOf P.module.structs sizeFuel ty y
-                            (big.take (big.length - left.length)) with
-                        | none => simp [RRes.Sound]
-                        | some q =>
-                          obtain ⟨cs, pad'⟩ := q
-                          cases pad' with
-                          | cons _ _ => simp [RRes.Sound]
-                          | nil =>
-                            dsimp only
-                            cases hb : bindVals P.module.structs env s.dsts [] with
-                            | none => simp [RRes.Sound]
-                            | some env' =>
-                              dsimp only
-                              exact (ihBody f bid (k + 1) env' rest _).mono
-                                (fun _ h => ExecBody.objStoreEnum hsi hx hxs hy hty hn hr hc hb h)
-                                (fun _ h => ExecBody.objStoreEnum hsi hx hxs hy hty hn hr hc hb h)
-            | _ => simp [RRes.Sound]
+          | stuck why => simp [RRes.Sound]
           | diverge => simp [RRes.Sound]
     · intro f env prev id st
       rw [runBlocks]

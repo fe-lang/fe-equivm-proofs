@@ -176,7 +176,6 @@ theorem load_inv {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st st₁ : H.State
         · cases hi
   | alloca hs => simp [loadStmt] at hs
   | objAlloc hs => simp [loadStmt] at hs
-  | objStoreEnum hs => simp [loadStmt] at hs
   | malloc hs => simp [loadStmt] at hs
 
 /-- The output's block paired with a loadable input block is loadable, with a related value. -/
