@@ -49,6 +49,12 @@ def accepts (f f' : String) : Bool :=
   | .ok (true, none) => true
   | r => dbgTrace s!"expected acceptance, got {repr r}" fun _ => false
 
+/-- The pair is refused, for whatever reason. -/
+def refuses (f f' : String) : Bool :=
+  match run f f' with
+  | .ok (false, some _) => true
+  | other => dbgTrace s!"expected a refusal, got {repr other}" fun _ => false
+
 def rejects (r : String) (f f' : String) : Bool :=
   match run f f' with
   | .ok (false, some w) => has w r || dbgTrace s!"expected {repr r}, got {repr w}" fun _ => false
@@ -117,6 +123,39 @@ def notConst : String := "v1.i1 = lt v0 5.i256;"
 #guard accepts (input "" "br 1.i1 block1 block2;") (pruned "" "block1" b1)
 -- nothing changed
 #guard accepts (input selfNe "br v1 block1 block2;") (input selfNe "br v1 block1 block2;")
+
+/-! ## Each accepted pair is refused when it is mutated -/
+
+/-- The block text of the live target `t`, and of the dead one. -/
+def liveOf (t : String) : String := if t == "block1" then b1 else b2
+def deadOf (t : String) : String := if t == "block1" then b2 else b1
+def otherOf (t : String) : String := if t == "block1" then "block2" else "block1"
+
+/-- The pair is accepted, and refused when the decided constant is flipped (the input's condition has the other value and the jump is
+    the one for the first), when the jump goes to the dead target, when a statement of the block that stays differs, when the block
+    the jump goes to is removed, and when the dead block is kept with the jump still to the live one (an extra block: the check does
+    not ask for the removal of an unreachable block, so that pair is accepted by the soundness, not tested here). -/
+def battery (cond flipCond br flipBr : String) (t : String) : Bool :=
+  let ok := accepts (input cond br) (pruned cond t (liveOf t))
+  -- the jump to the dead target
+  let dead := refuses (input cond br) (pruned cond (otherOf t) (deadOf t))
+  -- the constant flipped in the input and the output, the jump unchanged
+  let flip := refuses (input flipCond flipBr) (pruned flipCond t (liveOf t))
+  -- a statement of the block that stays differs
+  let stmt := refuses (input cond br) (pruned cond t ((liveOf t).replace "return" "v9.i256 = add v0 7.i256;\n        return"))
+  -- the block the jump goes to is removed
+  let gone := rejects "without the blocks" (input cond br) (pruned cond t "")
+  ok && dead && flip && stmt && gone
+
+#guard battery selfNe selfEq "br v1 block1 block2;" "br v1 block1 block2;" "block2"
+#guard battery selfEq selfNe "br v1 block1 block2;" "br v1 block1 block2;" "block1"
+#guard battery zeroImm "v1.i1 = is_zero 1.i256;" "br v1 block1 block2;" "br v1 block1 block2;" "block1"
+#guard battery zeroImm "v1.i1 = is_zero 1.i256;" "br v1 block2 block1;" "br v1 block2 block1;" "block2"
+#guard battery chain "v3.i256 = shr 0.i256 1.i256;
+        v1.i1 = is_zero v3;" "br v1 block1 block2;" "br v1 block1 block2;" "block1"
+-- a branch already on an immediate
+#guard battery "" "" "br 0.i1 block1 block2;" "br 1.i1 block1 block2;" "block2"
+#guard battery "" "" "br 1.i1 block1 block2;" "br 0.i1 block1 block2;" "block1"
 
 /-! ## Refused -/
 
@@ -199,7 +238,7 @@ func private %f(v0.i256) -> i256 {
 #guard rejects "both ways" (two "br v1 block4 block3;") (twoOut "jump block4;")
 
 /-- A join with a phi: the dead predecessor's entry is dropped, the live one stays (the phi is not folded). -/
-def join (phi : String) (preds : String) : String := "
+def join (phi : String) : String := "
 func private %f(v0.i256) -> i256 {
     block0:
         v1.i1 = ne v0 v0;
@@ -215,9 +254,9 @@ func private %f(v0.i256) -> i256 {
         @PHI@
         return v5;
 }
-".replace "@PHI@" phi |>.replace "@P@" preds
+".replace "@PHI@" phi
 
-def joinOut (phi : String) (blocks : String) : String := "
+def joinOut (phi : String) : String := "
 func private %f(v0.i256) -> i256 {
     block0:
         v1.i1 = ne v0 v0;
@@ -232,9 +271,9 @@ func private %f(v0.i256) -> i256 {
 }
 ".replace "@PHI@" phi
 
-#guard accepts (join "v5.i256 = phi (1.i256 block1) (2.i256 block2);" "") (joinOut "v5.i256 = phi (2.i256 block2);" "")
+#guard accepts (join "v5.i256 = phi (1.i256 block1) (2.i256 block2);") (joinOut "v5.i256 = phi (2.i256 block2);")
 -- the phi folded to its operand is hop C: refused here
-#guard rejects "without the blocks" (join "v5.i256 = phi (1.i256 block1) (2.i256 block2);" "") ("
+#guard rejects "without the blocks" (join "v5.i256 = phi (1.i256 block1) (2.i256 block2);") ("
 func private %f(v0.i256) -> i256 {
     block0:
         v1.i1 = ne v0 v0;
@@ -248,6 +287,6 @@ func private %f(v0.i256) -> i256 {
 }
 ")
 -- a phi operand changed on the edge that stays
-#guard rejects "without the blocks" (join "v5.i256 = phi (1.i256 block1) (2.i256 block2);" "") (joinOut "v5.i256 = phi (9.i256 block2);" "")
+#guard rejects "without the blocks" (join "v5.i256 = phi (1.i256 block1) (2.i256 block2);") (joinOut "v5.i256 = phi (9.i256 block2);")
 
 end Fe.Sonatina.Stage3.Place.BranchPrune.Tests
