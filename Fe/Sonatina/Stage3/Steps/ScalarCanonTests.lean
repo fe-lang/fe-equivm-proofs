@@ -475,4 +475,78 @@ func private %main(v0.i256) -> i256 \{
 #guard !states.all fun x => agrees (word x) (shrOne 240) (byteAny 0)
 #guard !states.all fun x => agrees (word x) (shrOne 247) (byteAny 0)
 
+/-! ## `bitcast (bitcast x i256) i1` is `x` -/
+
+def preCast (xty : String) (x : String := "v0") (mid : String := "i256") (outer : String := "i1") : String := s!"
+func private %main(v0.{xty}) -> i256 \{
+    block0:
+        v1.{mid} = bitcast {x} {mid};
+        v2.{outer} = bitcast v1 {outer};
+        v3.i256 = zext v2 i256;
+        return v3;
+}
+"
+
+def postCast (x : String) : String := s!"
+func private %main(v0.i1) -> i256 \{
+    block0:
+        v3.i256 = zext {x} i256;
+        return v3;
+}
+"
+
+#guard accepts (preCast "i1") (postCast "v0")
+-- an `i1` immediate: the alias is the immediate
+#guard accepts (preCast "i1" "1.i1") (postCast "1.i1")
+#guard accepts (preCast "i1" "0.i1") (postCast "0.i1")
+-- another alias, or none
+#guard refuses (preCast "i1") (postCast "1.i1")
+#guard refuses (preCast "i1") (postCast "v3")
+#guard refuses (preCast "i1") (preCast "i1" |>.replace "v3.i256 = zext v2 i256;" "v3.i256 = zext v2 i256;\n        v9.i1 = bitcast v1 i1;")
+-- `x` of another width: the round trip keeps the low bit of an `i8` (a value of 2 or more is not `bitcast`-stable), refused
+#guard refuses (preCast "i8") ((postCast "v0").replace "v0.i1" "v0.i8")
+#guard refuses (preCast "i128") ((postCast "v0").replace "v0.i1" "v0.i128")
+-- a pointer is no `i1`: the chain on a `*i256` is the low bit of its address
+#guard refuses (preCast "*i256") ((postCast "v0").replace "v0.i1" "v0.*i256")
+-- the middle type is not `i256`, or the outer is not `i1`
+#guard refuses (preCast "i1" "v0" "i128") (postCast "v0")
+#guard refuses (preCast "i1" "v0" "i256" "i8") ((postCast "v0").replace "zext v0 i256" "zext v0 i256")
+-- `t` kept for another use: the casts of `u` go, `t` stays
+#guard accepts ((preCast "i1").replace "return v3;" "v4.i256 = add v3 v1;\n        return v4;")
+  ((postCast "v0").replace "v3.i256 = zext v0 i256;" "v1.i256 = bitcast v0 i256;\n        v3.i256 = zext v0 i256;"
+    |>.replace "return v3;" "v4.i256 = add v3 v1;\n        return v4;")
+-- the use in a terminator and a phi, in other blocks
+def castBlocks (x : String) : String := s!"
+func private %main(v0.i1, v5.i256) -> i256 \{
+    block0:
+        v1.i256 = bitcast v0 i256;
+        v2.i1 = bitcast v1 i1;
+        br {x} block1 block2;
+    block1:
+        jump block3;
+    block2:
+        jump block3;
+    block3:
+        v4.i1 = phi ({x} block1) ({x} block2);
+        v6.i256 = zext v4 i256;
+        return v6;
+}
+"
+
+#guard accepts (castBlocks "v2") (castBlocks "v0" |>.replace "v1.i256 = bitcast v0 i256;\n        v2.i1 = bitcast v1 i1;\n" "")
+-- the use of `u` left where `f₂` no longer defines it
+#guard refuses (castBlocks "v2") (castBlocks "v2" |>.replace "v1.i256 = bitcast v0 i256;\n        v2.i1 = bitcast v1 i1;\n" "")
+
+-- the round trip, run: on an `i1` it is the identity, on an `i8` it is not
+def castPair (xty : String) (n : Nat) : String :=
+  s!"        v0.{xty} = trunc {n}.i256 {xty};\n        v1.i256 = bitcast v0 i256;\n        v4.i1 = bitcast v1 i1;\n        v2.i256 = zext v4 i256;\n"
+
+def castOne (xty : String) (n : Nat) : String :=
+  s!"        v0.{xty} = trunc {n}.i256 {xty};\n        v2.i256 = zext v0 i256;\n"
+
+#guard [0, 1, 2, 3, 255, 256].all fun n => same "" (castPair "i1" n) (castOne "i1" n)
+#guard [0, 1].all fun n => same "" (castPair "i8" n) (castOne "i8" n)
+#guard !([0, 1, 2, 3, 255].all fun n => agrees "" (castPair "i8" n) (castOne "i8" n))
+#guard !([2, 3].all fun n => agrees "" (castPair "i128" n) (castOne "i128" n))
+
 end Fe.Sonatina.Stage3.Place.ScalarCanon.Tests

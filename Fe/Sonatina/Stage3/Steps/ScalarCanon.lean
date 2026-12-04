@@ -9,6 +9,7 @@ import Fe.Sonatina.Steps.SchemasS
 import Fe.Sonatina.Steps.SchemasI
 import Fe.Sonatina.Steps.SchemasS2
 import Fe.Sonatina.Stage3.Steps.DefFacts
+import Fe.Sonatina.Stage3.Steps.CastAlias
 
 /-!
 # The word identities `scalar_canonicalize` rewrites by (`s3/aggcomb`, tier 2)
@@ -24,6 +25,7 @@ import Fe.Sonatina.Stage3.Steps.DefFacts
 | `t = shr a x; v = shr b t` (`a + b` below 256) | `v = shr (a + b) x` |
 | `v = shr 248 x` | `v = evm_byte 0 x` |
 | `v = eq x 0` (`x` declared `i256`) | `v = is_zero x` |
+| `u = bitcast t i1; t = bitcast x i256` (`x` declared `i1`, or an `i1` immediate) | the uses of `u` read `x` (`CastAlias`) |
 | `t = shl k c; v = sar k t` (`c` an operand) | `v = evm_signextend ((248 - k) / 8) c` |
 
 (at `i256`).  `checkFunc f₁ f₂` is, as `KbAlias`'s, two hops:
@@ -1145,20 +1147,28 @@ end sim
 
 /-! ## The check -/
 
-/-- `f₂` is `f₁` with the rewrites applied (hop A) and the dead statements removed (hop B). -/
+/-- `f₂` is `f₁` with the rewrites applied (hop A) and the dead statements removed (hop B), or with the rewrites applied, the uses
+    of the casts `bitcast (bitcast x i256) i1` replaced by `x` (`CastAlias`) and the dead statements removed. -/
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ f₂ : HFunc) : Bool :=
-  decide (DeclsNodup f₁) && AdceH.checkFunc structs globals (rwFunc f₁) f₂
+  decide (DeclsNodup f₁) &&
+    (AdceH.checkFunc structs globals (rwFunc f₁) f₂ || CastAlias.checkFunc structs globals (rwFunc f₁) f₂)
 
 theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f₁ f₂ : HFunc}
     (h : checkFunc structs globals f₁ f₂ = true) (c : H.Ctx) (I : ExecutionEnv)
     (hc : c.structs = structs) (hg : c.globals = globals) :
     FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f₂ f₁ := by
-  simp only [checkFunc, Bool.and_eq_true] at h
-  exact FuncSim.trans_eqWith (AdceH.checkFunc_sound h.2 c I hc hg) (rwSim (of_decide_eq_true h.1) c I)
+  simp only [checkFunc, Bool.and_eq_true, Bool.or_eq_true] at h
+  rcases h.2 with h₂ | h₂
+  · exact FuncSim.trans_eqWith (AdceH.checkFunc_sound h₂ c I hc hg) (rwSim (of_decide_eq_true h.1) c I)
+  · exact FuncSim.trans_eqWith (CastAlias.checkFunc_sound h₂ c I hc hg) (rwSim (of_decide_eq_true h.1) c I)
 
 /-- Why a pair is refused (a diagnostic). -/
 def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ f₂ : HFunc) : Option String :=
-  AdceH.whyFunc structs globals (rwFunc f₁) f₂
+  match AdceH.whyFunc structs globals (rwFunc f₁) f₂ with
+  | none => none
+  | some w =>
+    if (CastAlias.aliases (rwFunc f₁) f₂).isEmpty then some w
+    else CastAlias.whyFunc structs globals (rwFunc f₁) f₂
 
 /-! ## As a step -/
 
