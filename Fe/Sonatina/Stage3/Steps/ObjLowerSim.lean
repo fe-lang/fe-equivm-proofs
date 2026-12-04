@@ -549,3 +549,567 @@ theorem body_sim {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f 
     exact cont_winres (ws := [s, s₂]) hP hb (by simpa using hss) hpi
       (fun hE₁ hEF₁ hpi₁ hst₁ hff₁ hrun₁ => ih (by simpa using hss') hE₁ hEF₁ hpi₁ hst₁ hff₁ hrun₁)
       (hF T hb hr hs hs₂ hw hnf hE hEF hpi hst hff hrun)
+
+/-! ## What the checker says of the statements it keeps -/
+
+/-- A statement the checker does not look into names no reference and no enum. -/
+theorem involved_false {cx : Cx} {s : HStmt} (h : cx.involved s = false) :
+    (∀ d ∈ s.dsts, cx.refTy d.2 = false) ∧ (∀ o ∈ s.inst.ops, cx.refOp o = false) ∧
+      ∀ T ∈ s.inst.tys, cx.refTy T = false := by
+  simp only [Cx.involved, Bool.or_eq_false_iff, List.any_eq_false, Bool.not_eq_true] at h
+  exact ⟨fun d hd => by simpa using h.1.1 d hd, fun o ho => by simpa using h.1.2 o ho,
+    fun T hT => by simpa using h.2 T hT⟩
+
+/-- The statements `refStmtOk` accepts: a call, a `select`, an `agg.make` of an aggregate with no reference, an
+    `extract_value` of one. -/
+theorem refStmtOk_shape {cx : Cx} {s : HStmt} (h : cx.refStmtOk s = .ok ()) :
+    (∃ g as, s.inst = .base (.call g as) ∧ cx.callOk s g as = .ok ()) ∨
+    (∃ cnd a b D v, s.inst = .base (.select cnd a b) ∧ s.dsts = [(v, D)] ∧ cx.opTy' a = some D ∧
+      cx.opTy' b = some D ∧ cx.refOp cnd = false) ∨
+    (∃ T args v ftys, s.inst = .aggMake T args ∧ s.dsts = [(v, T)] ∧ T.fieldTys cx.structs = some ftys ∧
+      hasRef cx.structs sizeFuel T = false ∧ Ty.vType cx.structs sizeFuel T = true ∧ cx.argsOk args ftys = true) ∨
+    (∃ a k v F T ftys, s.inst = .extractConst a k ∧ s.dsts = [(v, F)] ∧ cx.opTy' a = some T ∧
+      T.fieldTys cx.structs = some ftys ∧ hasRef cx.structs sizeFuel T = false ∧ ftys[k]? = some F) := by
+  obtain ⟨dsts, inst⟩ := s
+  unfold Cx.refStmtOk at h
+  cases inst with
+  | base i =>
+    cases i with
+    | call g as => exact Or.inl ⟨g, as, rfl, h⟩
+    | select cnd a b =>
+      right; left
+      simp only at h
+      rcases hD : cx.opTy' a with _ | D
+      · rw [hD] at h; simp at h
+      · rw [hD] at h
+        simp only [] at h
+        by_cases hc : (!cx.refOp cnd && cx.opTy' b == some D && dsts.map (·.2) == [D]) = true
+        · simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hc
+          obtain ⟨⟨h1, h2⟩, h3⟩ := hc
+          obtain ⟨v, hv⟩ : ∃ v, dsts = [(v, D)] := by
+            cases dsts with
+            | nil => simp at h3
+            | cons d ds =>
+              cases ds with
+              | nil => simp at h3; exact ⟨d.1, by rw [← h3]⟩
+              | cons d' ds' => simp at h3
+          exact ⟨cnd, a, b, D, v, rfl, hv, hD, h2, h1⟩
+        · simp [hc] at h
+    | _ => simp at h
+  | aggMake T args =>
+    right; right; left
+    rcases dsts with _ | ⟨⟨v, T₀⟩, _ | ⟨d2, ds⟩⟩
+    · simp at h
+    · rcases hf : T.fieldTys cx.structs with _ | ftys
+      · cases T <;> simp [hf] at h
+      · rcases Ty.fieldTys_cases hf with ⟨n, rfl⟩ | ⟨e, n, rfl⟩
+        all_goals
+          simp only [hf] at h
+          split at h
+          · rename_i hc
+            simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hc
+            obtain ⟨⟨⟨rfl, hr⟩, hv⟩, ha⟩ := hc
+            exact ⟨_, args, v, ftys, rfl, rfl, hf, hr, hv, ha⟩
+          · simp at h
+    · simp at h
+  | extractConst a k =>
+    right; right; right
+    rcases dsts with _ | ⟨⟨v, F⟩, _ | ⟨d2, ds⟩⟩
+    · simp at h
+    · rcases hT : cx.opTy' a with _ | T
+      · simp [hT] at h
+      · rcases hf : T.fieldTys cx.structs with _ | ftys
+        · cases T <;> simp [hT, hf] at h
+        · rcases Ty.fieldTys_cases hf with ⟨n, rfl⟩ | ⟨e, n, rfl⟩
+          all_goals
+            simp only [hT, hf] at h
+            split at h
+            · rename_i hc
+              simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hc
+              exact ⟨a, k, v, F, _, ftys, rfl, rfl, hT, hf, hc.1, hc.2⟩
+            · simp at h
+    · simp at h
+  | _ => simp at h
+
+
+theorem TResP.cases' {x y : H.TRes} (h : TResP x y) (hnr : ∀ vs, x ≠ .ret vs) {st : H.State}
+    {r' : TRes H.Val H.State H.Outcome} (hr : hTRes st y = some r') :
+    x = .halt .ub ∨ (∃ d, x = .goto d ∧ y = .goto d) ∨ ∃ o, x = .halt o ∧ y = .halt o := by
+  cases x with
+  | halt o =>
+    by_cases ho : o = .ub
+    · exact .inl (by rw [ho])
+    · right; right
+      refine ⟨o, rfl, ?_⟩
+      cases y <;> cases o <;> simp_all [TResP, hTRes]
+  | goto d =>
+    right; left
+    refine ⟨d, rfl, ?_⟩
+    cases y <;> simp_all [TResP, hTRes]
+  | ret vs => exact absurd rfl (hnr vs)
+  | stuck w => cases y <;> simp_all [TResP, hTRes]
+  | diverge => cases y <;> simp_all [TResP, hTRes]
+
+theorem isScalar_of_fitsInt {structs : List (String × List Ty)} {w : Nat} {v : H.Val}
+    (h : v.fitsIn structs (.int w) = true) : v.isScalar = true := by
+  cases v <;> simp_all [Val.fitsIn, Val.isScalar, Ty.fieldTys]
+
+theorem stepTerm_jump (I : ExecutionEnv) (env : HEnv) (st : H.State) (b : Nat) :
+    H.stepTerm I env st (.base (.jump b)) = .goto b := rfl
+
+theorem stepTerm_brTable_one (I : ExecutionEnv) (env : HEnv) (st : H.State) {s k : Operand} {b : Nat}
+    {x kv : H.Val} (hs : H.evalOp env s = some x) (hk : H.evalOp env k = some kv) (hx : x.isScalar = true)
+    (hkv : kv.isScalar = true) :
+    H.stepTerm I env st (.base (.brTable s none [(k, b)])) =
+      if st.word kv = st.word x then .goto b else .halt .ub := by
+  have e : H.scalarWord st.word kv = some (st.word kv) := by simp [H.scalarWord, hkv]
+  simp only [H.stepTerm, hs, List.mapM_cons, List.mapM_nil, H.caseEval, hk, Option.bind_some, e, Option.map_some]
+  by_cases h : st.word kv = st.word x
+  · simp [h, hx]
+  · simp [h, hx]
+
+
+
+theorem stepTerm_brTable_input (I : ExecutionEnv) (env : HEnv) (st : H.State) {s kl : Operand} {bl : Nat}
+    {init : List (Operand × Nat)} {x kv : H.Val} {vals : List (Nat × Nat)} (hs : H.evalOp env s = some x)
+    (hx : x.isScalar = true) (hinit : init.mapM (H.caseEval st.word env) = some vals)
+    (hk : H.evalOp env kl = some kv) (hkv : kv.isScalar = true) :
+    H.stepTerm I env st (.base (.brTable s none (init ++ [(kl, bl)]))) =
+      match vals.find? (·.1 == st.word x) with
+      | some q => .goto q.2
+      | none => if st.word kv = st.word x then .goto bl else .halt .ub := by
+  have e : H.scalarWord st.word kv = some (st.word kv) := by simp [H.scalarWord, hkv]
+  have hm : (init ++ [(kl, bl)]).mapM (H.caseEval st.word env) = some (vals ++ [(st.word kv, bl)]) := by
+    rw [List.mapM_append, hinit]
+    simp [List.mapM_cons, H.caseEval, hk, e]
+  simp only [H.stepTerm, hs, hm, hx, if_true, List.find?_append]
+  rcases hf : vals.find? (·.1 == st.word x) with _ | q
+  · by_cases h : st.word kv = st.word x <;> simp [h, hf]
+  · simp [hf]
+
+theorem stepTerm_brTable_output (I : ExecutionEnv) (env : HEnv) (st : H.State) {s : Operand} {bl : Nat}
+    {init : List (Operand × Nat)} {x : H.Val} {vals : List (Nat × Nat)} (hs : H.evalOp env s = some x)
+    (hx : x.isScalar = true) (hinit : init.mapM (H.caseEval st.word env) = some vals) :
+    H.stepTerm I env st (.base (.brTable s (some bl) init)) =
+      match vals.find? (·.1 == st.word x) with
+      | some q => .goto q.2
+      | none => .goto bl := by
+  simp only [H.stepTerm, hs, hinit]
+  rcases hf : vals.find? (·.1 == st.word x) with _ | q <;> simp [hx, hf]
+
+theorem mapM_caseEval_some (w : H.Val → Nat) (env : HEnv) :
+    ∀ cs : List (Operand × Nat), (∀ p ∈ cs, ∃ v, H.evalOp env p.1 = some v ∧ v.isScalar = true) →
+      ∃ vals, cs.mapM (H.caseEval w env) = some vals
+  | [], _ => ⟨[], rfl⟩
+  | (o, b) :: cs, h => by
+    obtain ⟨v, hv, hs⟩ := h (o, b) (List.mem_cons_self ..)
+    obtain ⟨vals, hvals⟩ := mapM_caseEval_some w env cs (fun p hp => h p (List.mem_cons_of_mem _ hp))
+    refine ⟨(w v, b) :: vals, ?_⟩
+    simp [List.mapM_cons, H.caseEval, hv, H.scalarWord, hs, hvals]
+
+
+/-! ## Terminators -/
+
+theorem stepTerm_not_ret (I : ExecutionEnv) (env : HEnv) (st : H.State) {t : HTerm}
+    (h : ∀ ops, t ≠ .base (.ret ops)) (vs : List H.Val) : H.stepTerm I env st t ≠ .ret vs := by
+  cases t with
+  | base t' =>
+    cases t' with
+    | ret os => exact absurd rfl (h os)
+    | _ => simp only [H.stepTerm]; (repeat' split) <;> simp
+  | returnCode o l => simp only [H.stepTerm]; (repeat' split) <;> simp
+  | revertWord a w => simp only [H.stepTerm]; (repeat' split) <;> simp
+  | returnWord w => simp only [H.stepTerm]; (repeat' split) <;> simp
+  | revertBareWord w => simp only [H.stepTerm]; (repeat' split) <;> simp
+
+/-- The output's terminator result against the input's. -/
+def TermRel (c' c : H.Ctx) (em : EnumMap) (les : List LoweredEnum) (rets : List Ty) (st₂' st₂ : H.State) :
+    TRes H.Val H.State H.Outcome → TRes H.Val H.State H.Outcome → Prop
+  | .goto d' st', .goto d st => d' = d ∧ st' = st₂' ∧ st = st₂
+  | .ret vs' st', .ret vs st => (vs'.length = rets.length ∧ VTl c' c em les rets vs' vs) ∧ st' = st₂' ∧ st = st₂
+  | .halt x', .halt x => x' = x
+  | _, _ => False
+
+theorem decl_of_opTy {cx : Cx} {f : HFunc} (hc : cx.decls = f.decls) {o : Operand} {T : Ty}
+    (h : cx.opTy' o = some T) : ∀ x, o = .var x → f.Decl x T := by
+  intro x hx
+  subst hx
+  simp only [Cx.opTy', opTy, hc] at h
+  exact decl_of_lookup h
+
+/-- An operand of an integer type evaluates to a scalar. -/
+theorem scalar_of_opTy {cx : Cx} {f : HFunc} {structs : List (String × List Ty)} (hc : cx.decls = f.decls)
+    {env : HEnv} {o : Operand} {W : Nat} (hT : cx.opTy' o = some (.int W)) (hok : OperandOk f structs env o) :
+    ∃ v, H.evalOp env o = some v ∧ v.isScalar = true := by
+  obtain ⟨val, hval, hfit⟩ := hok
+  refine ⟨val, hval, ?_⟩
+  cases o with
+  | imm w n =>
+    simp only [H.evalOp] at hval
+    obtain rfl := Option.some.inj hval
+    rfl
+  | var x => exact isScalar_of_fitsInt (hfit x (.int W) rfl (decl_of_opTy hc hT x rfl))
+
+/-- Each operand a terminator reads is bound in both environments, to related values. -/
+theorem term_ops_rel {c' c : H.Ctx} {em : EnumMap} {les : List LoweredEnum} {cx : Cx} {f : HFunc}
+    (hag : cx.Agrees f c' c em les) (hP : hPre f = true) {b : Nat} {bb : HBlock} (hb : f.block? b = some bb)
+    (hr : (f.dom.reach.find? b).isSome = true) (hnf : cx.noFold bb.term.ops = true) {env' env : HEnv}
+    (hE : EnvT c' c em les f cx.ren b bb.body.length env' env) (hpi : PointInv f c.structs b bb.body.length env) :
+    ∀ o ∈ bb.term.ops, ∃ v v', H.evalOp env o = some v ∧
+      H.evalOp env' (renOp (S11a.renId cx.ren) o) = some v' ∧
+      (cx.refOp o = false → v' = v) ∧ ∀ T, cx.opTy' o = some T → VT c' c em les T v' v := by
+  intro o ho
+  have ho' : o ∈ bb.term.args := by rw [← MemLeg.HTerm.ops_eq_args]; exact ho
+  obtain ⟨v, hv, -⟩ := term_uses hP hb hr hpi o ho'
+  obtain ⟨v', h1, h2, h3⟩ := hE.eval_op' (hPre_declUnique hP) hag
+    (o := o) (fun x hx => MemLeg.term_ops_domAt hP hb hr o ho x hx) (Cx.noFold_of_mem hnf ho) hv
+  exact ⟨v, v', hv, h1, h2, h3⟩
+
+theorem TermWin.ret_eq {cx : Cx} {t t' : HTerm} (h : TermWin cx t t') {ops : List Operand}
+    (ht : t = .base (.ret ops)) : t' = t.mapOps (renOp (S11a.renId cx.ren)) := by
+  cases h with
+  | same => rfl
+  | jump hs hW hk => exact absurd ht (by simp)
+  | promote hne hs hW hkl hinit => exact absurd ht (by simp)
+
+/-- The result of a terminator that is no `ret`, of the output's against the input's. -/
+def GotoRel (st₂' st₂ : H.State) : TRes H.Val H.State H.Outcome → TRes H.Val H.State H.Outcome → Prop
+  | .goto d' st', .goto d st => d' = d ∧ st' = st₂' ∧ st = st₂
+  | .halt x', .halt x => x' = x
+  | _, _ => False
+
+/-- A terminator that is no `ret`, with its window: the input's result, or it halts with `ub`. -/
+theorem term_win_sim {c' c : H.Ctx} {em : EnumMap} {les : List LoweredEnum} {cx : Cx} {f : HFunc}
+    {structs : List (String × List Ty)} (hc : cx.decls = f.decls) {I : ExecutionEnv} {tin tout : HTerm}
+    (hw : TermWin cx tin tout) (hne : ∀ ops, tin ≠ .base (.ret ops)) (hplain : tin.ops.any cx.refOp = false)
+    {env' env : HEnv}
+    (hrel : ∀ o ∈ tin.ops, ∃ v v', H.evalOp env o = some v ∧
+      H.evalOp env' (renOp (S11a.renId cx.ren) o) = some v' ∧
+      (cx.refOp o = false → v' = v) ∧ ∀ T, cx.opTy' o = some T → VT c' c em les T v' v)
+    (hok : ∀ o ∈ tin.ops, OperandOk f structs env o) {st' st : H.State} (hst : StP st' st)
+    {r' : TRes H.Val H.State H.Outcome} (ht : hTRes st' (H.stepTerm I env' st' tout) = some r') :
+    ∃ r, hTRes st (H.stepTerm I env st tin) = some r ∧
+      ((∃ x, r = .halt x ∧ (HLang c I).Excuse x) ∨ GotoRel st' st r' r) := by
+  have hag : ∀ o ∈ tin.ops, H.evalOp env' (renOp (S11a.renId cx.ren) o) = H.evalOp env o := by
+    intro o ho
+    obtain ⟨v, v', hv, hv', h1, -⟩ := hrel o ho
+    rw [hv', hv, h1 (by simpa using List.any_eq_false.mp hplain o ho)]
+  cases hw with
+  | same =>
+    rw [stepTerm_mapOps I st' (renOp (S11a.renId cx.ren)) _ hag] at ht
+    have hPP := stepTerm_P I env hst tin
+    rcases TResP.cases' hPP (stepTerm_not_ret I env st hne) ht with hub | ⟨d, hx, hy⟩ | ⟨o, hx, hy⟩
+    · exact ⟨.halt .ub, by rw [hub]; rfl, .inl ⟨.ub, rfl, Or.inl rfl⟩⟩
+    · rw [hy] at ht
+      simp only [hTRes, Option.some.injEq] at ht
+      subst ht
+      exact ⟨.goto d st, by rw [hx]; rfl, .inr ⟨rfl, rfl, rfl⟩⟩
+    · rw [hy] at ht
+      simp only [hTRes, Option.some.injEq] at ht
+      subst ht
+      exact ⟨.halt o, by rw [hx]; rfl, .inr rfl⟩
+  | @jump s k b₁ W hs hW hk =>
+    simp only [stepTerm_jump, hTRes, Option.some.injEq] at ht
+    subst ht
+    obtain ⟨x, hx, hxs⟩ := scalar_of_opTy hc hs (hok s (by simp [HTerm.ops, Term.args]))
+    obtain ⟨kv, hkv, hkvs⟩ := scalar_of_opTy hc hk (hok k (by simp [HTerm.ops, Term.args]))
+    rw [stepTerm_brTable_one I env st hx hkv hxs hkvs]
+    by_cases h : st.word kv = st.word x
+    · exact ⟨.goto b₁ st, by simp [hTRes, h], .inr ⟨rfl, rfl, rfl⟩⟩
+    · exact ⟨.halt .ub, by simp [hTRes, h], .inl ⟨.ub, rfl, Or.inl rfl⟩⟩
+  | @promote s kl bl W init hne' hs hW hkl hinit =>
+    have hmem : ∀ o, o ∈ s :: init.map (·.1) → o ∈ (HTerm.base (.brTable s none (init ++ [(kl, bl)]))).ops := by
+      intro o ho
+      simp only [HTerm.ops, Term.args, List.mem_cons, List.mem_map, List.mem_append, List.mem_singleton] at ho ⊢
+      rcases ho with rfl | ⟨p, hp, rfl⟩
+      · exact .inl rfl
+      · exact .inr ⟨p, .inl hp, rfl⟩
+    obtain ⟨x, hx, hxs⟩ := scalar_of_opTy hc hs (hok s (hmem s (by simp)))
+    obtain ⟨kv, hkv, hkvs⟩ := scalar_of_opTy hc hkl (hok kl (by simp [HTerm.ops, Term.args]))
+    obtain ⟨vals, hvals⟩ := mapM_caseEval_some st.word env init (fun p hp =>
+      scalar_of_opTy hc (hinit p hp) (hok p.1 (hmem p.1 (by simp only [List.mem_cons, List.mem_map]; exact .inr ⟨p, hp, rfl⟩))))
+    have hvals' : init.mapM (H.caseEval st'.word env) = some vals := by rw [hst.word]; exact hvals
+    change hTRes st' (H.stepTerm I env' st'
+      ((HTerm.base (.brTable s (some bl) init)).mapOps (renOp (S11a.renId cx.ren)))) = some r' at ht
+    rw [stepTerm_mapOps I st' (renOp (S11a.renId cx.ren)) _ (fun o ho => hag o (hmem o (by
+      simpa [HTerm.ops, Term.args] using ho)))] at ht
+    rw [stepTerm_brTable_output I env st' hx hxs hvals', hst.word_apply] at ht
+    rw [stepTerm_brTable_input I env st hx hxs hvals hkv hkvs]
+    rcases hf : vals.find? (·.1 == st.word x) with _ | q
+    · rw [hf] at ht
+      simp only [hTRes, Option.some.injEq] at ht
+      subst ht
+      by_cases h : st.word kv = st.word x
+      · exact ⟨.goto bl st, by simp [hTRes, hf, h], .inr ⟨rfl, rfl, rfl⟩⟩
+      · exact ⟨.halt .ub, by simp [hTRes, hf, h], .inl ⟨.ub, rfl, Or.inl rfl⟩⟩
+    · rw [hf] at ht
+      simp only [hTRes, Option.some.injEq] at ht
+      subst ht
+      exact ⟨.goto q.2 st, by simp [hTRes, hf], .inr ⟨rfl, rfl, rfl⟩⟩
+
+
+theorem GotoRel.toTermRel {c' c : H.Ctx} {em : EnumMap} {les : List LoweredEnum} {rets : List Ty}
+    {st₂' st₂ : H.State} {r' r : TRes H.Val H.State H.Outcome} (h : GotoRel st₂' st₂ r' r) :
+    TermRel c' c em les rets st₂' st₂ r' r := by
+  cases r' <;> cases r <;> simpa [GotoRel, TermRel] using h
+
+theorem TermRel.goto_inv {c' c : H.Ctx} {em : EnumMap} {les : List LoweredEnum} {rets : List Ty}
+    {st₂' st₂ : H.State} {r' : TRes H.Val H.State H.Outcome} {d : Nat} {st : H.State}
+    (h : TermRel c' c em les rets st₂' st₂ r' (.goto d st)) : ∃ st', r' = .goto d st' ∧ st' = st₂' ∧ st = st₂ := by
+  cases r' with
+  | goto d' st' =>
+    simp only [TermRel] at h
+    obtain ⟨rfl, h1, h2⟩ := h
+    exact ⟨st', rfl, h1, h2⟩
+  | ret _ _ => exact h.elim
+  | halt _ => exact h.elim
+
+theorem TermRel.ret_inv {c' c : H.Ctx} {em : EnumMap} {les : List LoweredEnum} {rets : List Ty}
+    {st₂' st₂ : H.State} {r' : TRes H.Val H.State H.Outcome} {vs : List H.Val} {st : H.State}
+    (h : TermRel c' c em les rets st₂' st₂ r' (.ret vs st)) :
+    ∃ vs' st', r' = .ret vs' st' ∧ (vs'.length = rets.length ∧ VTl c' c em les rets vs' vs) ∧ st' = st₂' ∧
+      st = st₂ := by
+  cases r' with
+  | ret vs' st' =>
+    simp only [TermRel] at h
+    exact ⟨vs', st', rfl, h⟩
+  | goto _ _ => exact h.elim
+  | halt _ => exact h.elim
+
+theorem TermRel.halt_inv {c' c : H.Ctx} {em : EnumMap} {les : List LoweredEnum} {rets : List Ty}
+    {st₂' st₂ : H.State} {r' : TRes H.Val H.State H.Outcome} {x : Outcome}
+    (h : TermRel c' c em les rets st₂' st₂ r' (.halt x)) : ∃ x', r' = .halt x' ∧ x' = x := by
+  cases r' with
+  | halt x' => exact ⟨x', rfl, h⟩
+  | goto _ _ => exact h.elim
+  | ret _ _ => exact h.elim
+
+theorem term_sim {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b : Nat}
+    {bb ob : HBlock} (hb : f.block? b = some bb) (hr : (f.dom.reach.find? b).isSome = true)
+    (hBO : BlockOk (mkCx tb f f') (mkCx tb f f').FreshP bb ob) {env₂' env₂ : HEnv} {st₂' st₂ : H.State}
+    {r' : TRes H.Val H.State H.Outcome}
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b bb.body.length env₂' env₂)
+    (hpi : PointInv f c.structs b bb.body.length env₂) (hst : StP st₂' st₂)
+    (ht : (HLang c' I).term env₂' st₂' ob.term r') :
+    ∃ r, (HLang c I).term env₂ st₂ bb.term r ∧
+      ((∃ x, r = .halt x ∧ (HLang c I).Excuse x) ∨ TermRel c' c tb.em tb.les f.rets st₂' st₂ r' r) := by
+  have hP := T.G.hP
+  have hag := mkCx_agrees T
+  have hrel := term_ops_rel hag hP hb hr hBO.termNoFold hE hpi
+  by_cases hret : ∃ ops, bb.term = .base (.ret ops)
+  · obtain ⟨ops, hops⟩ := hret
+    have hsame := hBO.term.ret_eq hops
+    have ht' : hTRes st₂' (H.stepTerm I env₂' st₂' ob.term) = some r' := ht
+    rw [hsame, hops] at ht'
+    change hTRes st₂' (H.stepTerm I env₂' st₂' (.base (.ret (ops.map (renOp (S11a.renId (mkCx tb f f').ren))))))
+      = some r' at ht'
+    obtain ⟨vs', hvs', rfl⟩ := (ConvTests.term_ret I _ env₂' st₂' r').mp ht'
+    rw [hops] at hrel
+    have hops' : ∀ o ∈ ops, ∃ v v', H.evalOp env₂ o = some v ∧
+        H.evalOp env₂' (renOp (S11a.renId (mkCx tb f f').ren) o) = some v' ∧
+        ((mkCx tb f f').refOp o = false → v' = v) ∧
+        ∀ T, (mkCx tb f f').opTy' o = some T → VT c' c tb.em tb.les T v' v :=
+      fun o ho => hrel o (by simp [HTerm.ops, Term.args, ho])
+    have hlen := hBO.retLen ops hops
+    have hz : ∀ p ∈ ops.zip f.rets, (mkCx tb f f').opTy' p.1 = some p.2 ∨
+        ((mkCx tb f f').refOp p.1 = false ∧ (mkCx tb f f').refTy p.2 = false) := by
+      intro p hp
+      rcases hBO.retTy ops hops with ⟨hn1, hn2⟩ | ht2
+      · exact Or.inr ⟨hn1 p.1 (List.of_mem_zip hp).1, hn2 p.2 (List.of_mem_zip hp).2⟩
+      · exact Or.inl (ht2 p hp)
+    obtain ⟨vs, vs'', hvs, hvs'', hv⟩ := argsVTl (cx := mkCx tb f f') (em := tb.em) (les := tb.les) hag.structs
+      ops f.rets hlen hz hops'
+    rw [hvs''] at hvs'
+    obtain rfl := Option.some.inj hvs'
+    refine ⟨.ret vs st₂, ?_, .inr ⟨⟨(VTl.length_eq hv).1, hv⟩, rfl, rfl⟩⟩
+    rw [hops]
+    exact (ConvTests.term_ret I ops env₂ st₂ _).mpr ⟨vs, hvs, rfl⟩
+  · have hne : ∀ ops, bb.term ≠ .base (.ret ops) := fun ops h => hret ⟨ops, h⟩
+    have hplain := hBO.termPlain hne
+    have hok : ∀ o ∈ bb.term.ops, OperandOk f c.structs env₂ o := fun o ho =>
+      term_uses hP hb hr hpi o (by rw [← MemLeg.HTerm.ops_eq_args]; exact ho)
+    obtain ⟨r, hr1, hr2⟩ := term_win_sim (cx := mkCx tb f f') (c' := c') (c := c) (em := tb.em) (les := tb.les)
+      (f := f) (structs := c.structs) rfl hBO.term hne hplain hrel hok hst ht
+    exact ⟨r, hr1, hr2.imp id fun h => h.toTermRel⟩
+
+/-! ## The blocks -/
+
+theorem block_aligned {cx : Cx} {fresh : Nat → Prop} :
+    ∀ {bs bs' : List HBlock}, List.Forall₂ (BlockOk cx fresh) bs bs' → ∀ {id : Nat} {ob : HBlock},
+      bs'.find? (·.id == id) = some ob → ∃ bb, bs.find? (·.id == id) = some bb ∧ BlockOk cx fresh bb ob
+  | _, _, .nil, _, _, h => by simp at h
+  | b :: bs, b' :: bs', .cons hb hrest, id, ob, h => by
+    simp only [List.find?_cons] at h ⊢
+    have hid : (b.id == id) = (b'.id == id) := by rw [hb.id]
+    by_cases hc : (b'.id == id) = true
+    · simp only [hc] at h
+      obtain rfl := Option.some.inj h
+      simp only [hid, hc]
+      exact ⟨b, rfl, hb⟩
+    · have hc' : (b'.id == id) = false := by simpa using hc
+      simp only [hc'] at h
+      simp only [hid, hc']
+      exact block_aligned hrest h
+
+theorem enter_nil_phis' {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {prev : Option Nat} {b : HBlock}
+    (h : b.phis = []) : (HLang c I).enter env prev b = some env := by
+  rw [← enter_eq c I env prev b, enter_phiVals, h]
+  simp [phiVals, H.bindVals]
+
+theorem enter_none_phis {structs : List (String × List Ty)} {env : HEnv} {ob : HBlock} {env₁ : HEnv}
+    (h : H.enter structs env none ob = some env₁) : ob.phis = [] ∧ env₁ = env := by
+  rw [enter_phiVals] at h
+  cases hp : ob.phis with
+  | nil =>
+    rw [hp] at h
+    simp [phiVals, H.bindVals] at h
+    exact ⟨rfl, h.symm⟩
+  | cons φ φs =>
+    rw [hp] at h
+    simp [phiVals, phiVal] at h
+
+/-- The block states of the input and the output: the same block, entered from the same block, the states related, the
+    input's environment as the run of its function reaches it, and the environments related at the end of the
+    predecessor (at the first point of the entry block). -/
+def QRel (c' c : H.Ctx) (I : ExecutionEnv) (em : EnumMap) (les : List LoweredEnum) (f : HFunc)
+    (ren : List (Nat × Nat)) : (HLang c' I).BState → (HLang c I).BState → Prop
+  | (env', prev', id', st'), (env, prev, id, st) =>
+    prev' = prev ∧ id' = id ∧ StP st' st ∧ st'.FragFit ∧ EnvFit env' ∧ BlockInv f c.structs env prev id ∧
+      (match prev with
+        | none => EnvT c' c em les f ren id 0 env' env
+        | some p => ∃ pblk, f.block? p = some pblk ∧ EnvT c' c em les f ren p pblk.body.length env' env)
+
+/-- The functions' results: related values and states, or equal halts. -/
+def FRel (c' c : H.Ctx) (I : ExecutionEnv) (em : EnumMap) (les : List LoweredEnum) (rets : List Ty) :
+    (HLang c' I).FO → (HLang c I).FO → Prop
+  | .ret vs' st', .ret vs st => (vs'.length = rets.length ∧ VTl c' c em les rets vs' vs) ∧ StP st' st ∧ st'.FragFit
+  | .halt x', .halt x => x' = x
+  | _, _ => False
+
+theorem sim_step {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C)
+    (hW : WinSim tb S c' c I f f' C' C) (hF : FoldSim tb S c' c I f f' C' C) :
+    Sim2 (HLang c' I) (HLang c I) C' C f' f (QRel c' c I tb.em tb.les f (mkCx tb f f').ren)
+      (FRel c' c I tb.em tb.les f.rets) := by
+  rintro ⟨env', prev', id', st'⟩ ⟨env, prev, id, st⟩ n' ⟨hprev, hid, hS, hff, hEF, hbi, hrelE⟩ h₁
+  subst hprev hid
+  have hP := T.G.hP
+  have hag := mkCx_agrees T
+  have hr := hbi.reach
+  obtain ⟨ob, env₁', hob, he, hrest'⟩ := h₁.parts
+  obtain ⟨bb, hbb, hBO⟩ := block_aligned T.G.blocks hob
+  have hbb' : f.block? id' = some bb := hbb
+  have hmem : bb ∈ f.blocks := List.mem_of_find?_eq_some hbb
+  have htierφ : ∀ φ ∈ bb.phis, tierTy c.structs tb.em tb.dead φ.ty = true := by
+    intro φ hφ
+    rw [T.hc]
+    exact T.G.tier φ.ty (by
+      simp only [List.mem_append, List.mem_map]
+      exact Or.inr ⟨(φ.dst, φ.ty), decl_phi hmem hφ, rfl⟩)
+  have hEF₁ : EnvFit env₁' := enter_envFit ((enter_eq c' I env' prev' ob).trans he) hEF
+  obtain ⟨env₁, he₁, hE₁⟩ : ∃ env₁, (HLang c I).enter env prev' bb = some env₁ ∧
+      EnvT c' c tb.em tb.les f (mkCx tb f f').ren id' 0 env₁' env₁ := by
+    cases prev' with
+    | none =>
+      obtain ⟨hph, rfl⟩ := enter_none_phis ((enter_eq c' I env' none ob).trans he)
+      have hbph : bb.phis = [] := by
+        have := hBO.phis
+        rw [hph] at this
+        simpa using this.symm
+      exact ⟨env, enter_nil_phis' hbph, hrelE⟩
+    | some p =>
+      obtain ⟨pblk, hpb, hEp⟩ := hrelE
+      obtain ⟨env₁, he₁, hE₁⟩ := EnvT.enter T.hT (hPre_declUnique hP) T.G.renOk hag hP hpb hbb' hbi hEp hBO htierφ
+        ((enter_eq c' I env' (some p) ob).trans he)
+      exact ⟨env₁, (enter_eq c I env (some p) bb).symm.trans he₁, hE₁⟩
+  have hpi := point_zero hP hbi hbb' he₁
+  rcases hrest' with ⟨x, hbody, rfl⟩ | ⟨env₂', st₂', r', hbody, ht, rfl⟩
+  · rcases body_sim T hW hF hbb' hr hBO.body (k := 0) (by simp) hE₁ hEF₁ hpi hS hff hbody with
+      ⟨x', hx, hex⟩ | ⟨x', hxx, hex⟩ | ⟨_, _, _, _, h, -⟩
+    · exact .inl ⟨x', hx, .done (.bodyHalt hbb' he₁ hex)⟩
+    · cases hxx
+      exact .inr ⟨.halt x, .done (.bodyHalt hbb' he₁ hex), rfl⟩
+    · cases h
+  · rcases body_sim T hW hF hbb' hr hBO.body (k := 0) (by simp) hE₁ hEF₁ hpi hS hff hbody with
+      ⟨x', hx, hex⟩ | ⟨x', hh, -⟩ | ⟨env₂'', env₂, st₂, st₂'', hbo, hex, hE₂, hEF₂, hS₂, hff₂⟩
+    · exact .inl ⟨x', hx, .done (.bodyHalt hbb' he₁ hex)⟩
+    · cases hh
+    · cases hbo
+      have hE₂' : EnvT c' c tb.em tb.les f (mkCx tb f f').ren id' bb.body.length env₂' env₂ := by simpa using hE₂
+      have hpi₂ := body_inv hP hbb' hex hpi
+      obtain ⟨r, hterm, hrel⟩ := term_sim T hbb' hr hBO hE₂' hpi₂ hS₂ ht
+      rcases hrel with ⟨x, rfl, hx⟩ | hrel
+      · exact .inl ⟨x, hx, .done (.halt hbb' he₁ hex hterm)⟩
+      · rcases r with ⟨d, st₃⟩ | ⟨vs, st₃⟩ | x
+        · obtain ⟨st'', hr', h1, h2⟩ := hrel.goto_inv
+          subst hr'
+          have hS₃ : StP st'' st₃ := by rw [h1, h2]; exact hS₂
+          have hF₃ : st''.FragFit := by rw [h1]; exact hff₂
+          have hin : OneBlock (HLang c I) C f (env, prev', id', st) (.next (env₂, some id', d, st₃)) :=
+            .goto hbb' he₁ hex hterm
+          exact .inr ⟨(env₂, some id', d, st₃), ⟨rfl, rfl, hS₃, hF₃, hEF₂, oneBlock_inv hP hbi hin, bb, hbb', hE₂'⟩,
+            fun o ho => .next hin ho⟩
+        · obtain ⟨vs', st'', hr', hv, h1, h2⟩ := hrel.ret_inv
+          subst hr'
+          exact .inr ⟨.ret vs st₃, .done (.ret hbb' he₁ hex hterm), hv, (by rw [h1, h2]; exact hS₂),
+            (by rw [h1]; exact hff₂)⟩
+        · obtain ⟨x', hr', hx'⟩ := hrel.halt_inv
+          subst hr' hx'
+          exact .inr ⟨.halt x', .done (.halt hbb' he₁ hex hterm), rfl⟩
+
+/-! ## The function -/
+
+theorem func_sim {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc} {g : String}
+    (hW : ∀ (C' : CallRel (HLang c' I)), WinSim tb S c' c I f f' C' (ExecFunc (HLang c I) S.module.func?))
+    (hF : ∀ (C' : CallRel (HLang c' I)), FoldSim tb S c' c I f f' C' (ExecFunc (HLang c I) S.module.func?))
+    (hG : Good tb f f') (hT : TableOk c.structs c'.structs tb.em tb.dead tb.les) (hc : c.structs = tb.structs)
+    (hc' : c'.structs = tb.structs') (hsigs : tb.sigs = sigsOf S) (hf : S.module.func? g = some f) :
+    FuncSimConv (objK S c' c tb.em tb.les I) g (ExecFunc (HLang c I) S.module.func?) f' f := by
+  intro C' hC ρ cl o' hpre ⟨e', env₀', he', hp', hr'⟩
+  have T : Setup tb S c' c I f f' C' (ExecFunc (HLang c I) S.module.func?) := ⟨hG, hT, hc, hc', hsigs, hC⟩
+  have hP := hG.hP
+  simp only [objK, hf] at hpre
+  obtain ⟨hargs, hst, hff⟩ := hpre
+  have he'' : f'.blocks.head? = some e' := he'
+  obtain ⟨e, hhead, hBOe⟩ : ∃ e, f.blocks.head? = some e ∧
+      BlockOk (mkCx tb f f') (mkCx tb f f').FreshP e e' := by
+    have h := hG.blocks
+    cases hb : f'.blocks with
+    | nil => rw [hb] at he''; simp at he''
+    | cons x xs =>
+      rw [hb] at he'' h
+      simp only [List.head?_cons, Option.some.injEq] at he''
+      subst he''
+      obtain ⟨y, ys, hx, -, hl⟩ := List.forall₂_cons_right_iff.mp h
+      exact ⟨y, by rw [hl]; rfl, hx⟩
+  have hhead' : (hSyn.blocks f).head? = some e := hhead
+  have hp'' : H.bindVals c'.structs {} (f.params.map (lowerDst tb.em)) cl.args' = some env₀' := by
+    have := hp'
+    simp only [HLang, hSyn] at this
+    rw [hG.params] at this
+    exact this
+  have htier : ∀ d ∈ f.params, tierTy c.structs tb.em tb.dead d.2 = true := fun d hd => by
+    rw [hc]
+    exact hG.tier d.2 (by
+      simp only [List.mem_append, List.mem_map]
+      exact Or.inl (Or.inl ⟨d, hd, rfl⟩))
+  have hargs' : VTs c' c tb.em tb.les f.params cl.args' cl.args :=
+    VTl.strong hT hargs htier (Cfg.AdceH.bindVals_iff.mp hp'').2.1
+  obtain ⟨env₀, hp₀, hE₀⟩ := EnvT.entry hT (hPre_declUnique hP) hG.renOk hP hhead hargs' htier hp''
+  have hQ : QRel c' c I tb.em tb.les f (mkCx tb f f').ren (env₀', none, hSyn.bid e', cl.st') (env₀, none, hSyn.bid e, cl.st) := by
+    refine ⟨rfl, ?_, hst, hff, bindVals_envFit hp'' EnvFit.empty, entry_inv hP hhead hp₀, ?_⟩
+    · exact hBOe.id
+    · have : e'.id = e.id := hBOe.id
+      simpa [hSyn, this] using hE₀
+  obtain ⟨o, hex, hrel⟩ := Sim2.run (sim_step T (hW C') (hF C')) hr' (env₀, none, hSyn.bid e, cl.st) hQ
+  refine ⟨o, ⟨e, env₀, hhead', hp₀, hex⟩, ?_⟩
+  rcases hrel with hx | hrel
+  · exact .inl hx
+  · refine .inr ?_
+    cases o' <;> cases o <;> simp only [FRel] at hrel
+    · obtain ⟨hv, hst', hff'⟩ := hrel
+      exact ⟨(), trivial, ⟨hst', hff'⟩, by simp only [objK, hf]; exact hv.2⟩
+    · exact hrel
+
+end Fe.Sonatina.Stage3.Place.ObjLower
