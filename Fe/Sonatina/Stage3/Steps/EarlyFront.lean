@@ -17,7 +17,7 @@ is the theorem for this boundary.
 | places | pass | step | checker today |
 |---|---|---|---|
 | 0 to 5 | the constref group (`Group.constrefPasses`: `constref_specialize`, `dead_arg_elim`, `prune_funcs`, `sccp`, `cfg_cleanup`, `prune_funcs`) | one `Group.Step` per pass | a checker per step kind (`Group.lean`): `AdceNorm` for the `sccp` pass's `adce`, `Merge` for its `cfg_cleanup`, `Prune` for the `prune_funcs`, none for the others |
-| 6 | `const_data` | `DChanged` (adds globals: the declarations before lack them) | empty |
+| 6 | `const_data` | `DChanged` (adds globals: the declarations before lack them) | `ConstData.check` |
 | 7 | `object_combine` | `Pre.Changed` | empty |
 | 8 | `obj_out_param` | `Pre.Changed` | empty |
 | 9 | `obj_byval_abi` | `Pre.Changed` | `ObjByval.checkUpdate` |
@@ -45,7 +45,12 @@ section); the step that changed no function and no declaration is accepted as be
 `checkUpdate_globalsRead`; it accepts the unfolded modes (a by-value parameter loaded or unused, a hidden output stored, the
 windows of a rewritten call) and refuses the folds of an entry copy-root and of a return root.  `checkObjByvalAbi` accepts a step that
 listed no function, or one the checker accepts; the pass has no `decls`, so its step is a `Pre.Changed`.  The other six passes' checks are
-the empty one (`const_data` has a step in 43 sidecars, all unread today).
+the empty one.
+
+**`const_data`.**  `ConstData.check (c.before h) h` (`ConstData.lean`: the references of the input to constant globals are erased
+or computed from the blobs the pass added, a load is a code copy, a call passes addresses; `check_sound` takes the globals the
+code reads of the object after the pass and `rc.size < 2 ^ 256`), together with `c.globalsOk h`; the step that changed nothing is accepted
+as before.  At `-O0` 26 of the 43 sidecars with a step are accepted.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.Early.Front

@@ -10,9 +10,10 @@ The sidecar's record of the thirteen passes before it (`Early.Front.Rec`, `Early
 the object `f.before (d.before (…))` just before `constref_specialize`: its functions are the sidecar's `lowered`
 texts, the functions of the section right after its selection, and its declarations are `start_decls` (the reader
 checks it when every step is read: `S13.checkFuncsOf`, `S13.checkFrontEnd`).  `Early.Front.check f (d.before (…)) = true`
-accepts the thirteen when each step's checker does: today the empty one for the first twelve passes (a pass that listed a
-function is refused) and `ObjLower.checkUpdate` for `obj_lower`.  `slice3e_sound` is `slice3d_sound` with that
-hypothesis; `slice3c_*`, `slice3d_*` and their capstones are unchanged.
+accepts the thirteen when each step's checker does: the checkers of the constref group, `ConstData.check` for `const_data`,
+`ObjByval.checkUpdate` for `obj_byval_abi`, `ObjLower.checkUpdate` for `obj_lower` and the empty one for the rest (a pass
+that listed a function is refused).  `slice3e_sound` is `slice3d_sound` with that hypothesis (the runtime bytes' size, which
+`ConstData.check_sound` asks, comes from `checkSpills`); `slice3c_*`, `slice3d_*` and their capstones are unchanged.
 -/
 
 namespace Fe.Sonatina.Stage3.Place
