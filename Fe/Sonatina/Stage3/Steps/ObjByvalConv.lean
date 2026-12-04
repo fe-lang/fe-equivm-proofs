@@ -1,6 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.ObjByval
 import Fe.Sonatina.Cfg.ConvInjWBefore
-import Fe.Sonatina.Cfg.AggFacts
+import Fe.Sonatina.Cfg.AggFactsV
 
 /-!
 # The convention of a function with a plan (`s3/s4b`)
@@ -22,20 +22,21 @@ def FreshBlk (structs : List (String × List Ty)) (T : Ty) (blk : H.MemBlock) : 
   ∃ n, H.sizeOf structs sizeFuel T = some n ∧ blk.size = n ∧ blk.bytes.size = n ∧ blk.kind = .obj ∧
     AddrOk blk.addr n ∧ ∀ i (h : i < blk.bytes.size), ∃ x, blk.bytes[i] = .unw x
 
-/-- A block is an object of type `T` that holds the cells of a value that fits `T` and is related to
-    `a`. -/
+/-- A block is an object of type `T` that holds the cells (`Val.cellsOf`) of a value that fits `T` and is
+    related to `a`. -/
 def HoldsBlk (structs : List (String × List Ty)) (inj : Inj) (T : Ty) (a : H.Val) (blk : H.MemBlock) :
     Prop :=
-  ∃ n a', H.sizeOf structs sizeFuel T = some n ∧ Ty.hType structs sizeFuel T = true ∧ blk.size = n ∧
+  ∃ n a' cs, H.sizeOf structs sizeFuel T = some n ∧ Ty.vType structs sizeFuel T = true ∧ blk.size = n ∧
     blk.bytes.size = n ∧ blk.kind = .obj ∧ AddrOk blk.addr n ∧ a'.fitsIn structs T = true ∧
-    ValRel inj a' a ∧ ∀ i, i < n → blk.bytes.getD i (.byte 0) = a'.cells.getD i (.byte 0)
+    ValRel inj a' a ∧ Val.cellsOf structs sizeFuel T a' = some cs ∧
+    ∀ i, i < n → blk.bytes.getD i (.byte 0) = cs.getD i (.byte 0)
 
 /-- `obj.load` of block `b'` at type `T` succeeds in `st'`, with a value related to `v`. -/
 def ObjLoadable (structs : List (String × List Ty)) (inj : Inj) (st' : H.State) (b' : Nat) (T : Ty)
     (v : H.Val) : Prop :=
-  ∃ n blk v', H.sizeOf structs sizeFuel T = some n ∧ 0 < n ∧ Ty.hType structs sizeFuel T = true ∧
-    st'.blocks[b']? = some blk ∧ n ≤ blk.size ∧ n < 2 ^ 256 ∧ (st'.cellsAt b' 0 n).all MByte.written = true ∧
-    st'.loadTy structs b' sizeFuel 0 T = some (v', n) ∧ ValRel inj v' v
+  ∃ n blk v', H.sizeOf structs sizeFuel T = some n ∧ 0 < n ∧ Ty.vType structs sizeFuel T = true ∧
+    st'.blocks[b']? = some blk ∧ n ≤ blk.size ∧ n < 2 ^ 256 ∧
+    st'.loadV structs b' sizeFuel 0 T = some (v', n) ∧ ValRel inj v' v
 
 /-- The parameters a call passes after the hidden outputs, against the plan: a direct one related, a
     by-value one a pointer to a block (recorded) that holds a related copy. -/

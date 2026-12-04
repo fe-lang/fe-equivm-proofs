@@ -88,7 +88,7 @@ structure RFoldFacts (f : HFunc) (cx : Cx) (R : RFold) : Prop where
 structure FoldFacts (f : HFunc) (cx : Cx) (F : Fold) : Prop where
   lt : F.ia < F.is
   alloc : ∀ e, f.blocks.head? = some e → e.body[F.ia]? = some (allocStmt F.r F.T)
-  store : ∀ e, f.blocks.head? = some e → e.body[F.is]? = some (storeStmt F.r F.T (.var F.p))
+  store : ∀ e, f.blocks.head? = some e → e.body[F.is]? = some (storeStmt cx.structs F.r F.T (.var F.p))
   nocall : ∀ e, f.blocks.head? = some e → ∀ s ∈ e.body.take F.is, isCallStmt s = false
   unused : ∀ e, f.blocks.head? = some e → ∀ s ∈ e.body.take F.is, ∀ o ∈ s.inst.ops, F.r ∉ o.ids
   byval : (F.p, F.q, F.T) ∈ cx.byvals
@@ -118,16 +118,11 @@ structure FnFacts (structs : List (String × List Ty)) (sigMap : List (String ×
   folds : ∀ F ∈ cx.hints.folds, FoldFacts f cx F
   foldPos : (cx.hints.folds.map (·.is) ++ cx.hints.folds.map (·.ia)).Nodup
   rfolds : ∀ R ∈ cx.hints.rfolds, RFoldFacts f cx R
-  noStoreV : hasStoreV f = false
 
-/-- No statement of the input is an `obj.store` at a type that holds an enum. -/
-theorem FnFacts.not_storeV (F : FnFacts structs sigMap f f' cx a zs us) {b k : Nat} {blk : HBlock} {s : HStmt}
-    (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) : ∀ ty o v, s.inst ≠ .objStoreV ty o v := by
-  intro ty o v h
-  have hmem : blk ∈ f.blocks := List.mem_of_find?_eq_some hb
-  have h0 : f.blocks.any (fun b => b.body.any fun s => match s.inst with | .objStoreV .. => true | _ => false) =
-      false := F.noStoreV
-  exact List.any_eq_false.mp h0 blk hmem (List.any_eq_true.mpr ⟨s, List.mem_of_getElem? hs, by simp [h]⟩)
+/-- The table the checker's context reads is the section's. -/
+theorem FnFacts.structs_eq {structs : List (String × List Ty)} {sigMap : List (String × SigPlan)} {f f' : HFunc}
+    {cx : Cx} {a : Nat} {zs us : List Nat} (F : FnFacts structs sigMap f f' cx a zs us) : cx.structs = structs :=
+  congrArg Cx.structs F.cxdef
 
 theorem not_bnot_all {α : Type} {l : List α} {g : α → Bool} (h : ¬(!l.all g) = true) :
     ∀ x ∈ l, g x = true := by simpa using h
@@ -146,15 +141,15 @@ structure ChkFacts (f f' : HFunc) (cx : Cx) (a : Nat) (zs us : List Nat) : Prop 
   imgExtra : ∀ p ∈ cx.ren, p.2 ∈ extraOf cx zs
   callRenParams : ∀ p ∈ cx.hints.callRen, ∀ q ∈ f.params, p.1 ≠ q.1
   goneUsed : ∀ x ∈ opIds f, x ∈ goneOf cx us → (∃ p ∈ cx.ren, p.1 = x) ∨ x ∈ cx.hints.foldParams
-  foldsOk : ∀ F ∈ cx.hints.folds, foldOk f F = true
+  foldsOk : ∀ F ∈ cx.hints.folds, foldOk cx.structs f F = true
   foldBv : ∀ F ∈ cx.hints.folds, (F.p, F.q, F.T) ∈ cx.byvals
   foldPos : (cx.hints.folds.map (·.is) ++ cx.hints.folds.map (·.ia)).Nodup
   rfoldsOk : ∀ R ∈ cx.hints.rfolds, rfoldOk f (match cx.plan? with | some p => p.outTys | none => []) cx.hid R = true
 
 /-- What the checker says of the shape of an entry fold. -/
-theorem foldOk_shape {f : HFunc} {F : Fold} (h : foldOk f F = true) :
+theorem foldOk_shape {structs : List (String × List Ty)} {f : HFunc} {F : Fold} (h : foldOk structs f F = true) :
     F.ia < F.is ∧ ∀ e, f.blocks.head? = some e → e.body[F.ia]? = some (allocStmt F.r F.T) ∧
-      e.body[F.is]? = some (storeStmt F.r F.T (.var F.p)) ∧ (∀ s ∈ e.body.take F.is, isCallStmt s = false) ∧
+      e.body[F.is]? = some (storeStmt structs F.r F.T (.var F.p)) ∧ (∀ s ∈ e.body.take F.is, isCallStmt s = false) ∧
       ∀ s ∈ e.body.take F.is, ∀ o ∈ s.inst.ops, F.r ∉ o.ids := by
   unfold foldOk at h
   split at h
@@ -223,12 +218,6 @@ theorem whyFn_good {structs : List (String × List Ty)} {sigMap : List (String �
   split at h
   · cases h
   rename_i hn
-  split at h
-  · cases h
-  rename_i hsv
-  have hsv₁ : hasStoreV f = false := by
-    simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at hsv
-    exact hsv.1
   dsimp only at h
   split at h
   · cases h
@@ -246,7 +235,7 @@ theorem whyFn_good {structs : List (String × List Ty)} {sigMap : List (String �
     sigMap.lookup f.name, e₀.id, hid, byvals⟩, a, zs, us, ?_⟩
   refine ⟨by simpa using hn, hc.hP, ?hdr, rfl, hbl, hc.byvals, hc.paramsNd, hc.domNd, hc.imgNd, hc.extraNd,
     hc.extraFresh, hc.imgExtra, hc.callRenParams, hc.goneUsed, ⟨e₀, he₀, rfl⟩, fun F hF => ?fold, hc.foldPos,
-    fun R hR => ?rfold, hsv₁⟩
+    fun R hR => ?rfold⟩
   case fold =>
     obtain ⟨hlt, hsh⟩ := foldOk_shape (hc.foldsOk F hF)
     refine ⟨hlt, fun e he => (hsh e he).1, fun e he => (hsh e he).2.1, fun e he => (hsh e he).2.2.1,
@@ -315,7 +304,7 @@ theorem win_cases {cx : Cx} {b k : Nat} {s : HStmt}
     {out rest : List HStmt} {a : Nat} {z u : List Nat} (h : cx.win b k s out = .ok (rest, a, z, u)) :
     (∃ F ∈ cx.hints.folds, b = cx.entry ∧ k = F.ia ∧ s = allocStmt F.r F.T ∧ rest = out ∧ a = 0 ∧ z = [] ∧
         u = []) ∨
-    (∃ F ∈ cx.hints.folds, b = cx.entry ∧ k = F.is ∧ s = storeStmt F.r F.T (.var F.p) ∧ rest = out ∧ a = 1 ∧
+    (∃ F ∈ cx.hints.folds, b = cx.entry ∧ k = F.is ∧ s = storeStmt cx.structs F.r F.T (.var F.p) ∧ rest = out ∧ a = 1 ∧
         z = [] ∧ u = []) ∨
     (∃ R ∈ cx.hints.rfolds, b = R.b ∧ k = R.ia ∧ s = allocStmt R.r R.T ∧ rest = out ∧ a = 1 ∧ z = [] ∧ u = [] ∧
         ∀ F ∈ cx.hints.folds, ¬(b = cx.entry ∧ (k = F.ia ∨ k = F.is))) ∨
@@ -565,7 +554,7 @@ theorem blocksSpec_find {cx : Cx} {id : Nat} :
 /-! ## The plans -/
 
 theorem abiTy_spec {structs : List (String × List Ty)} {T : Ty} (h : abiTy structs T = true) :
-    ∃ n, H.sizeOf structs sizeFuel T = some n ∧ 0 < n ∧ Ty.hType structs sizeFuel T = true := by
+    ∃ n, H.sizeOf structs sizeFuel T = some n ∧ 0 < n ∧ Ty.vType structs sizeFuel T = true := by
   unfold abiTy at h
   simp only [Bool.and_eq_true] at h
   obtain ⟨⟨-, hh⟩, hs⟩ := h

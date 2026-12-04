@@ -16,8 +16,9 @@ hand-written objects:
 - the rounds of `evm_legalize_adce` (`Early.Rec.evmLegalizeAdce`: a `Pre.Changed` per round): two rounds, each removing
   one dead statement, are accepted, a round that removes a dead call is refused, and the rounds compose to the pass's
   pair;
-- the word terminals `evm_return_word` and `evm_revert_bare_word`: a text of the sidecar that contains one is a reader error
-  that names it;
+- the word terminals `evm_return_word` and `evm_revert_bare_word`: a snapshot whose text contains one is read, and the `-O1`
+  sidecars of `FeConstant` (a return) and `RevertingNft` (a revert) are read, with the terminal in the objects (`HTerm.returnWord`,
+  `HTerm.revertBareWord`);
 - `ir_unoptimized`: `S13.irIsUnoptimized` holds for the `-O0` fixtures, not when the field differs or is lacking, and the
   module read from it is the module read from `ir` (`Select.moduleOfUnoptimized_eq`).
 -/
@@ -253,30 +254,27 @@ def tA (s₁ s₂ : String) : String :=
 
 /-! ## The word terminals -/
 
+-- A text of the record may contain a word terminal; the reader reads it as a terminator of H.
 #eval show IO Unit from do
   let text ← IO.FS.readFile (path "FeConstant")
   let .ok json := Json.parse text | fail "FeConstant: not JSON"
   let record := recordOf json "runtime"
-  let read (f : Json → Json) := objectsOf (editRecord "runtime" f json).compress
-  unless (read id).isOk do fail "FeConstant: not read"
   let fname := "contract_runtime_root_FeConstant"
-  for w in wordTerminals do
-    -- in a text of the record: `lowered`, a step's `out`
-    errorsWith s!"{w} in a lowered text" s!"the word terminal {w}"
-      (read (editLoweredOf fname (· ++ s!"\n{w} 0.i256;")))
-    errorsWith s!"{w} in a step's text" s!"the word terminal {w}"
-      (read (editOut 8 (· ++ s!"\n{w} 0.i256;")))
-    -- in a text the record does not read, and in the sidecar's other fields
-    errorsWith s!"{w} in the ir" s!"the word terminal {w}"
-      (objectsOf (modObj "ir" (modStr (· ++ s!"\n{w}")) json).compress)
-    errorsWith s!"{w} in the source_ir" s!"the word terminal {w}"
-      (objectsOf (editLowering "runtime" "source_ir" (modStr (· ++ s!"\n{w}")) json).compress)
-    -- the reader of the record on its own
-    errorsWith s!"{w} in a snapshot" s!"the word terminal {w}"
-      (parseRawSnap "t" (modObj "text" (modStr (· ++ s!"\n{w} 0.i256;")) (loweredSnap record fname)))
-  unless wordTerminals == ["evm_return_word", "evm_revert_bare_word"] do fail "the word terminals"
-  unless (wordTerminalIn "x evm_revert_bare_word y").isSome && (wordTerminalIn "evm_revert_word").isNone do
-    fail "wordTerminalIn: the other terminals"
+  for w in ["evm_return_word", "evm_revert_bare_word"] do
+    unless (parseRawSnap "t" (modObj "text" (modStr (· ++ s!"\n{w} 0.i256;")) (loweredSnap record fname))).isOk do
+      fail s!"{w} in a snapshot: refused"
+  -- the sidecars of `-O1` the compiler writes them in: read, with the terminal in both objects
+  let isWord (t : HTerm) : Bool := match t with | .returnWord _ | .revertBareWord _ => true | _ => false
+  let has (o : H.Object) (p : HTerm → Bool) : Bool :=
+    o.runtime.module.funcs.any fun f => f.blocks.any fun b => p b.term
+  for (name, word) in [("FeConstant", "evm_return_word"), ("RevertingNft", "evm_revert_bare_word")] do
+    let (text, _, _, h, h') ← loadFile s!"Fe/Sonatina/Stage3/Steps/S13Tests/{name}.O1.sidecar.json"
+    unless (text.splitOn word).length > 1 do fail s!"{name}: no {word}"
+    unless has h isWord && has h' isWord do fail s!"{name}: the object has no word terminal"
+    unless has h' (fun t => match t, word with
+        | .returnWord _, "evm_return_word" | .revertBareWord _, "evm_revert_bare_word" => true
+        | _, _ => false) do
+      fail s!"{name}: the object has no {word}"
 
 /-! ## `ir_unoptimized` -/
 

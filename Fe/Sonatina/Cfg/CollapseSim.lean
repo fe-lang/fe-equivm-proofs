@@ -253,12 +253,11 @@ theorem termOk_cases {g : HFunc} {b : HBlock} {t' : HTerm} (h : termOk g b t' = 
   simp only [Bool.or_eq_true, decide_eq_true_eq] at h'
   rcases h' with h' | h'
   · exact absurd h' heq
-  rcases t' with t | _ | _
+  rcases t' with t | _ | _ | _ | _
   · rcases t with d | _ | _ | _ | _ | _ | _ | _ | _ | _
     · exact ⟨d, rfl, h, heq⟩
-    all_goals (generalize b.term = u at h'; rcases u with u | _ | _ <;> (try cases u) <;> simp at h')
-  · generalize b.term = u at h'; rcases u with u | _ | _ <;> (try cases u) <;> simp at h'
-  · generalize b.term = u at h'; rcases u with u | _ | _ <;> (try cases u) <;> simp at h'
+    all_goals (generalize b.term = u at h'; rcases u with u | _ | _ | _ | _ <;> (try cases u) <;> simp at h')
+  all_goals (generalize b.term = u at h'; rcases u with u | _ | _ | _ | _ <;> (try cases u) <;> simp at h')
 
 /-! ## Running through the empty blocks -/
 

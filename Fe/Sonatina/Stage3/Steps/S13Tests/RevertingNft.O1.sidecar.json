@@ -1,0 +1,3454 @@
+{
+  "version": 12,
+  "object": "RevertingNft",
+  "ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {@layout_0, @layout_0, i256};\ntype @layout_3 = {};\ntype @layout_4 = {@layout_3};\ntype @layout_5 = {i256, i256};\ntype @layout_6 = {i256, i256, i256};\n\nfunc private %contract_init_root_RevertingNft() {\n    block0:\n        v3.i256 = evm_call_value;\n        v7.i1 = is_zero v3;\n        br v7 block2 block5;\n\n    block5:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        v1.i256 = sym_addr &RevertingNft_runtime;\n        v2.i256 = sym_size &RevertingNft_runtime;\n        evm_return_code v1 v2;\n}\n\nfunc private %contract_recv_abi_RevertingNft_599290589() {\n    block0:\n        v1.i256 = evm_call_value;\n        v152.i1 = is_zero v1;\n        br v152 block3 block2;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v14.i256 = evm_calldata_size;\n        v188.i64 = trunc v14 i64;\n        v167.i256 = zext v188 i256;\n        v30.i256 = sub v167 4.i256;\n        v31.i1 = slt v30 96.i256;\n        br v31 block35 block46;\n\n    block35:\n        evm_revert 0.i256 0.i256;\n\n    block46:\n        v74.i256 = evm_calldata_load 4.i256;\n        v75.i256 = shr 160.i256 v74;\n        v156.i1 = is_zero v75;\n        br v156 block120 block115;\n\n    block115:\n        evm_revert 0.i256 0.i256;\n\n    block120:\n        v114.i256 = evm_calldata_load 36.i256;\n        v115.i256 = shr 160.i256 v114;\n        v159.i1 = is_zero v115;\n        br v159 block189 block184;\n\n    block184:\n        evm_revert 0.i256 0.i256;\n\n    block189:\n        v189.*i8 = evm_malloc 32.i256;\n        v190.i256 = ptr_to_int v189 i256;\n        mstore v190 -15071654513013380519988577257490521357053583463079774783510087797534590238720.i256 i256;\n        evm_revert v190 32.i256;\n}\n\nfunc private %contract_runtime_root_RevertingNft() {\n    block0:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        v7.i32 = trunc v6 i32;\n        br_table v7 block3 (599290589.i32 block4);\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block4:\n        call %contract_recv_abi_RevertingNft_599290589;\n        unreachable;\n}\n\n\nobject @RevertingNft {\n    section init {\n        entry %contract_init_root_RevertingNft;\n        embed .runtime as &RevertingNft_runtime;\n    }\n    section runtime {\n        entry %contract_runtime_root_RevertingNft;\n    }\n}\n",
+  "ir_unoptimized": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {@layout_0, @layout_0, i256};\ntype @layout_3 = {};\ntype @layout_4 = {@layout_3};\ntype @layout_5 = {i256, i256};\ntype @layout_6 = {i256, i256, i256};\n\nfunc private %__RevertingNft_recv_0_0(v0.@layout_0, v1.@layout_0, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        call %revert -15071654513013380519988577257490521357053583463079774783510087797534590238720.i256;\n        unreachable;\n}\n\nfunc private %abi_field_size(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %payload_size v0;\n        br 0.i1 block2 block3;\n\n    block2:\n        (v6.i256, v7.i1) = uaddo 32.i256 v2;\n        br v7 block5 block6;\n\n    block3:\n        jump block4;\n\n    block4:\n        return v2;\n\n    block5:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block6:\n        return v6;\n}\n\nfunc private %abi_single_root_size(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %abi_field_size v0;\n        return v2;\n}\n\nfunc inline(always) private %alloc_bytes(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i1 = gt v0 18446744073709551615.i256;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert_word 1313373041.i32 65.i256;\n\n    block3:\n        jump block4;\n\n    block4:\n        v7.*i8 = evm_malloc v0;\n        v8.i256 = ptr_to_int v7 i256;\n        return v8;\n}\n\nfunc inline(always) private %allocation_len(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i1 = gt v0 -1.i256;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert_word 1313373041.i32 65.i256;\n\n    block3:\n        jump block4;\n\n    block4:\n        v7.i256 = call %word_to_usize v0;\n        return v7;\n}\n\nfunc private %cast(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc inline(always) private %checked_frame_end(v0.i256, v1.i256, v2.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i1 = gt v0 v2;\n        br v5 block2 block5;\n\n    block2:\n        call %decode_error;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v8.i256 = add v0 v1;\n        return v8;\n\n    block5:\n        v12.i256 = sub v2 v0;\n        v13.i1 = gt v1 v12;\n        br v13 block2 block3;\n}\n\nfunc inline(always) private %checked_tail(v0.i256, v1.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v6.i256 = sub -1.i256 v0;\n        v7.i1 = gt v1 v6;\n        br v7 block2 block3;\n\n    block2:\n        call %decode_error;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v10.i256 = add v0 v1;\n        return v10;\n}\n\nfunc inline(always) private %contract_init_abi_RevertingNft() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        return;\n}\n\nfunc private %contract_init_root_RevertingNft() {\n    block0:\n        jump block1;\n\n    block1:\n        call %contract_init_abi_RevertingNft;\n        v1.i256 = sym_addr &RevertingNft_runtime;\n        v2.i256 = sym_size &RevertingNft_runtime;\n        evm_return_code v1 v2;\n}\n\nfunc private %contract_recv_abi_RevertingNft_599290589() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v4.objref<@layout_4> = obj.alloc @layout_4;\n        v5.@layout_2 = call %decode_runtime_args v4;\n        v6.@layout_0 = extract_value v5 0.i256;\n        v8.@layout_0 = extract_value v5 1.i256;\n        v10.i256 = extract_value v5 2.i256;\n        call %__RevertingNft_recv_0_0 v6 v8 v10;\n        evm_return 0.i256 0.i256;\n}\n\nfunc private %contract_runtime_root_RevertingNft() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        v7.i32 = trunc v6 i32;\n        br_table v7 block3 (599290589.i32 block4);\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block4:\n        call %contract_recv_abi_RevertingNft_599290589;\n        unreachable;\n}\n\nfunc private %decode_error() {\n    block0:\n        jump block1;\n\n    block1:\n        evm_revert 0.i256 0.i256;\n}\n\nfunc inline(always) private %decode_field_from__g877a(v0.@layout_1, v1.i256, v2.i256) -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v6.i256 = call %word_at v0 v2;\n        v8.i256 = call %checked_tail v1 v6;\n        v9.@layout_0 = call %impl_trait_Address__decode_from__gc8cd v0 v8;\n        return v9;\n\n    block3:\n        jump block4;\n\n    block4:\n        v12.@layout_0 = call %impl_trait_Address__decode_from__gc8cd v0 v2;\n        return v12;\n}\n\nfunc inline(always) private %decode_field_from__g7f14(v0.@layout_1, v1.i256, v2.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v6.i256 = call %word_at v0 v2;\n        v8.i256 = call %checked_tail v1 v6;\n        v9.i256 = call %impl_trait_u256__decode_from__gc8cd v0 v8;\n        return v9;\n\n    block3:\n        jump block4;\n\n    block4:\n        v12.i256 = call %impl_trait_u256__decode_from__gc8cd v0 v2;\n        return v12;\n}\n\nfunc inline(always) private %decode_field_from_prechecked_head__g877a(v0.@layout_1, v1.i256, v2.i256, v3.i256) -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v7.i256 = call %word_at v0 v2;\n        v9.i256 = call %checked_tail v1 v7;\n        v11.@layout_0 = call %decode_from_bounded__g447b v0 v9 v3;\n        return v11;\n\n    block3:\n        jump block4;\n\n    block4:\n        v14.@layout_0 = call %impl_trait_Address__decode_from__gc8cd v0 v2;\n        return v14;\n}\n\nfunc inline(always) private %decode_field_from_prechecked_head__g7f14(v0.@layout_1, v1.i256, v2.i256, v3.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v7.i256 = call %word_at v0 v2;\n        v9.i256 = call %checked_tail v1 v7;\n        v11.i256 = call %decode_from_bounded__g5ccd v0 v9 v3;\n        return v11;\n\n    block3:\n        jump block4;\n\n    block4:\n        v14.i256 = call %impl_trait_u256__decode_from__gc8cd v0 v2;\n        return v14;\n}\n\nfunc inline(always) private %impl_trait_Address__decode_from__gc8cd(v0.@layout_1, v1.i256) -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i256 = call %word_at v0 v1;\n        v6.i256 = shr 160.i256 v4;\n        v8.i1 = eq v6 0.i256;\n        v9.i1 = is_zero v8;\n        br v9 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        jump block4;\n\n    block4:\n        v11.@layout_0 = agg.make @layout_0 v4;\n        return v11;\n}\n\nfunc inline(always) private %decode_from__g8f43(v0.@layout_1, v1.i256) -> @layout_2 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = call %len__g8f43 v0;\n        v5.@layout_0 = call %decode_msg_field_from__g877a v0 v1 v1 v3;\n        (v7.i256, v8.i1) = uaddo v1 32.i256;\n        br v8 block2 block3;\n\n    block2:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block3:\n        v14.@layout_0 = call %decode_msg_field_from__g877a v0 v1 v7 v3;\n        (v15.i256, v16.i1) = uaddo v1 32.i256;\n        br v16 block2 block4;\n\n    block4:\n        (v17.i256, v18.i1) = uaddo v15 32.i256;\n        br v18 block2 block5;\n\n    block5:\n        v22.i256 = call %decode_msg_field_from__g7f14 v0 v1 v17 v3;\n        v25.@layout_2 = agg.make @layout_2 v5 v14 v22;\n        return v25;\n}\n\nfunc inline(always) private %impl_trait_u256__decode_from__gc8cd(v0.@layout_1, v1.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i256 = call %word_at v0 v1;\n        return v4;\n}\n\nfunc private %decode_from_bounded__g5ccd(v0.@layout_1, v1.i256, v2.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v6.i256 = call %checked_frame_end v1 32.i256 v2;\n        v8.i256 = call %impl_trait_u256__decode_from__gc8cd v0 v1;\n        return v8;\n}\n\nfunc private %decode_from_bounded__g447b(v0.@layout_1, v1.i256, v2.i256) -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        v6.i256 = call %checked_frame_end v1 32.i256 v2;\n        v8.@layout_0 = call %impl_trait_Address__decode_from__gc8cd v0 v1;\n        return v8;\n}\n\nfunc inline(always) private %decode_from_prechecked_head(v0.@layout_1, v1.i256, v2.i256) -> @layout_2 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.@layout_2 = call %decode_from__g8f43 v0 v1;\n        return v5;\n}\n\nfunc inline(always) private %decode_msg_field_from__g877a(v0.@layout_1, v1.i256, v2.i256, v3.i256) -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v9.@layout_0 = call %decode_field_from_prechecked_head__g877a v0 v1 v2 v3;\n        return v9;\n\n    block3:\n        jump block4;\n\n    block4:\n        v13.@layout_0 = call %decode_field_from__g877a v0 v1 v2;\n        return v13;\n}\n\nfunc inline(always) private %decode_msg_field_from__g7f14(v0.@layout_1, v1.i256, v2.i256, v3.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v9.i256 = call %decode_field_from_prechecked_head__g7f14 v0 v1 v2 v3;\n        return v9;\n\n    block3:\n        jump block4;\n\n    block4:\n        v13.i256 = call %decode_field_from__g7f14 v0 v1 v2;\n        return v13;\n}\n\nfunc inline(always) private %decode_runtime_args(noalias nocapture v0.objref<@layout_4>) -> @layout_2 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_1 = call %input;\n        v3.i256 = call %len__g8f43 v1;\n        call %validate_runtime_head v3 4.i256 96.i256;\n        v6.@layout_2 = call %decode_from_prechecked_head v1 4.i256 v3;\n        return v6;\n}\n\nfunc private %downcast_truncate(v0.i256) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %to_word v0;\n        br 0.i1 block2 block3;\n\n    block2:\n        v7.i256 = call %sign_extend v2 18446744073709551615.i256 0.i256;\n        v8.i64 = call %impl_trait_u64__from_word v7;\n        jump block4;\n\n    block3:\n        v10.i256 = and v2 18446744073709551615.i256;\n        v11.i64 = call %impl_trait_u64__from_word v10;\n        jump block4;\n\n    block4:\n        v12.i64 = phi (v8 block2) (v11 block3);\n        return v12;\n}\n\nfunc inline(always) private %encode(v0.i256, v1.@layout_5) {\n    block0:\n        jump block1;\n\n    block1:\n        call %impl_AbiFrame__store_word v1 0.i256 v0;\n        return;\n}\n\nfunc inline(always) private %encode_field(v0.i256, v1.@layout_5, v2.i256, v3.@layout_5) -> @layout_5 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v6.i256 = call %payload_size v0;\n        v8.i256 = call %impl_AbiFrame__len v1;\n        v10.i256 = call %impl_AbiFrame__len v3;\n        v11.i256 = sub v8 v10;\n        call %impl_AbiFrame__store_word v1 v2 v11;\n        v15.@layout_5 = call %slice v3 0.i256 v6;\n        call %encode v0 v15;\n        v16.@layout_5 = call %tail v3 v6;\n        return v16;\n\n    block3:\n        jump block4;\n\n    block4:\n        v20.@layout_5 = call %slice v1 v2 32.i256;\n        call %encode v0 v20;\n        return v3;\n}\n\nfunc inline(always) private %encode_single_root_alloc(v0.i256) -> @layout_6 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %abi_single_root_size v0;\n        v3.i256 = call %allocation_len v2;\n        v4.@layout_6 = call %impl_MemBuffer__new v3;\n        v5.i256 = call %ptr v4;\n        v6.@layout_5 = call %from_raw_parts v5 v2;\n        v9.@layout_5 = call %tail v6 32.i256;\n        v10.@layout_5 = call %encode_field v0 v6 0.i256 v9;\n        return v4;\n}\n\nfunc inline(always) private %from_raw_parts(v0.i256, v1.i256) -> @layout_5 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.@layout_5 = agg.make @layout_5 v0 v1;\n        return v4;\n}\n\nfunc private %impl_trait_i256__from_word(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc private %impl_trait_u64__from_word(v0.i256) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i64 = trunc v0 i64;\n        return v2;\n}\n\nfunc private %index_out_of_bounds() {\n    block0:\n        jump block1;\n\n    block1:\n        evm_revert_word 1313373041.i32 50.i256;\n}\n\nfunc private %input() -> @layout_1 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_1 = call %impl_CallData__new;\n        return v0;\n}\n\nfunc private %impl_MemBuffer__len(v0.@layout_6) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 1.i256;\n        return v3;\n}\n\nfunc inline(always) private %impl_AbiFrame__len(v0.@layout_5) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 1.i256;\n        return v3;\n}\n\nfunc inline(always) private %len__g8f43(v0.@layout_1) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i64 = call %size v0;\n        v3.i256 = zext v2 i256;\n        return v3;\n}\n\nfunc private %impl_MemBuffer__new(v0.i256) -> @layout_6 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.@layout_6 = call %new_uninit v0;\n        v4.i256 = extract_value v2 0.i256;\n        call %zero_bytes v4 v0;\n        return v2;\n}\n\nfunc inline(always) private %impl_CallData__new() -> @layout_1 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_1 = agg.make @layout_1 0.i256;\n        return v1;\n}\n\nfunc private %new_uninit(v0.i256) -> @layout_6 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %alloc_bytes v0;\n        v3.@layout_6 = agg.make @layout_6 v2 v0 v0;\n        return v3;\n}\n\nfunc private %payload_size(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return 32.i256;\n}\n\nfunc private %ptr(v0.@layout_6) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 0.i256;\n        return v3;\n}\n\nfunc inline(always) private %ptr_offset(v0.i256, v1.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = call %word_to_usize v1;\n        v5.i256 = add v0 v3;\n        return v5;\n}\n\nfunc private %revert(v0.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v2.@layout_6 = call %encode_single_root_alloc v0;\n        v3.i256 = call %ptr v2;\n        v4.i256 = call %impl_MemBuffer__len v2;\n        evm_revert v3 v4;\n}\n\nfunc private %sign_extend(v0.i256, v1.i256, v2.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i256 = and v0 v1;\n        v7.i256 = and v5 v2;\n        v9.i1 = eq v7 0.i256;\n        v10.i1 = is_zero v9;\n        br v10 block2 block3;\n\n    block2:\n        v13.i256 = xor -1.i256 v1;\n        v15.i256 = or v5 v13;\n        jump block4;\n\n    block3:\n        jump block4;\n\n    block4:\n        v17.i256 = phi (v15 block2) (v5 block3);\n        return v17;\n}\n\nfunc inline(always) private %size(v0.@layout_1) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_calldata_size;\n        v4.i256 = extract_value v0 0.i256;\n        v5.i1 = gt v4 v1;\n        br v5 block2 block3;\n\n    block2:\n        jump block4;\n\n    block3:\n        v8.i256 = extract_value v0 0.i256;\n        (v10.i256, v11.i1) = usubo v1 v8;\n        br v11 block5 block6;\n\n    block4:\n        v15.i64 = phi (0.i64 block2) (v14 block6);\n        return v15;\n\n    block5:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block6:\n        v14.i64 = call %downcast_truncate v10;\n        jump block4;\n}\n\nfunc inline(always) private %slice(v0.@layout_5, v1.i256, v2.i256) -> @layout_5 {\n    block0:\n        jump block1;\n\n    block1:\n        v6.i256 = extract_value v0 1.i256;\n        v7.i1 = gt v1 v6;\n        br v7 block2 block5;\n\n    block2:\n        call %index_out_of_bounds;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v10.i256 = extract_value v0 0.i256;\n        v12.i256 = call %ptr_offset v10 v1;\n        v14.@layout_5 = agg.make @layout_5 v12 v2;\n        return v14;\n\n    block5:\n        v17.i256 = extract_value v0 1.i256;\n        v19.i256 = sub v17 v1;\n        v20.i1 = gt v2 v19;\n        br v20 block2 block3;\n}\n\nfunc private %lib__abi__store_word(v0.i256, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i256 = call %cast v0;\n        mstore v4 v1 i256;\n        return;\n}\n\nfunc inline(always) private %impl_AbiFrame__store_word(v0.@layout_5, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v6.@layout_5 = call %slice v0 v1 32.i256;\n        v8.i256 = extract_value v6 0.i256;\n        call %lib__abi__store_word v8 v2;\n        return;\n}\n\nfunc inline(always) private %tail(v0.@layout_5, v1.i256) -> @layout_5 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i256 = extract_value v0 1.i256;\n        v6.i1 = gt v1 v5;\n        br v6 block2 block3;\n\n    block2:\n        call %index_out_of_bounds;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v9.i256 = extract_value v0 0.i256;\n        v11.i256 = call %ptr_offset v9 v1;\n        v12.i256 = extract_value v0 1.i256;\n        v13.i256 = sub v12 v1;\n        v14.@layout_5 = agg.make @layout_5 v11 v13;\n        return v14;\n}\n\nfunc private %to_word(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc inline(always) private %validate_runtime_head(v0.i256, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i1 = eq v2 0.i256;\n        v6.i1 = is_zero v5;\n        br v6 block2 block3;\n\n    block2:\n        v9.i256 = sub v0 v1;\n        v10.i256 = call %impl_trait_i256__from_word v9;\n        v12.i256 = call %impl_trait_i256__from_word v2;\n        v13.i1 = slt v10 v12;\n        br v13 block5 block6;\n\n    block3:\n        jump block4;\n\n    block4:\n        return;\n\n    block5:\n        evm_revert 0.i256 0.i256;\n\n    block6:\n        jump block7;\n\n    block7:\n        jump block4;\n}\n\nfunc inline(always) private %word_at(v0.@layout_1, v1.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i256 = extract_value v0 0.i256;\n        v6.i256 = add v4 v1;\n        v7.i256 = evm_calldata_load v6;\n        return v7;\n}\n\nfunc inline(always) private %word_to_usize(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc private %zero_bytes(v0.i256, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        memzero v0 v1;\n        return;\n}\n\n\nobject @RevertingNft {\n    section init {\n        entry %contract_init_root_RevertingNft;\n        embed .runtime as &RevertingNft_runtime;\n    }\n    section runtime {\n        entry %contract_runtime_root_RevertingNft;\n    }\n}\n",
+  "sections": [
+    {
+      "name": "init",
+      "bytecode": "34156008575f5ffd5b6013605980915f395ff336600490106055575f3560e01c6323b872dd8114601a576055565b601f56fe5b346055575b36600490036060901260555760043560a01c60555760243560a01c605557676f56df77e57f5d5f60c11b5f5260205ffd5b5f5ffd",
+      "symbols": [
+        {
+          "symbol": "%contract_init_root_RevertingNft",
+          "offset": 0,
+          "size": 19
+        },
+        {
+          "symbol": ".",
+          "offset": 0,
+          "size": 108
+        },
+        {
+          "symbol": "&RevertingNft_runtime",
+          "offset": 19,
+          "size": 89
+        }
+      ],
+      "lowering": {
+        "source_ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {@layout_0, @layout_0, i256};\ntype @layout_3 = {};\ntype @layout_4 = {@layout_3};\ntype @layout_5 = {i256, i256};\ntype @layout_6 = {i256, i256, i256};\n\nfunc private %contract_init_root_RevertingNft() {\n    block0:\n        v3.i256 = evm_call_value;\n        v7.i1 = is_zero v3;\n        br v7 block2 block5;\n\n    block5:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        v1.i256 = sym_addr &RevertingNft_runtime;\n        v2.i256 = sym_size &RevertingNft_runtime;\n        evm_return_code v1 v2;\n}\n\n",
+        "machine_ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {@layout_0, @layout_0, i256};\ntype @layout_3 = {};\ntype @layout_4 = {@layout_3};\ntype @layout_5 = {i256, i256};\ntype @layout_6 = {i256, i256, i256};\n\nfunc private %contract_init_root_RevertingNft() {\n    block0:\n        v0.i256 = evm_call_value;\n        br v0 block1 block2;\n\n    block1:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        v2.i256 = sym_addr &RevertingNft_runtime;\n        v3.i256 = sym_size &RevertingNft_runtime;\n        evm_code_copy 0.i256 v2 v3;\n        evm_return 0.i256 v3;\n}\n\n",
+        "code_size": 19,
+        "arena_base": 0,
+        "dyn_base": 0,
+        "entry_free_ptr": null,
+        "fixed_slot_spills": false,
+        "funcs": [
+          {
+            "name": "contract_init_root_RevertingNft",
+            "offset": 0,
+            "blocks": [
+              {
+                "block": 0,
+                "sources": [
+                  0
+                ],
+                "offset": 0,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 1,
+                "sources": [
+                  5
+                ],
+                "offset": 5,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 2,
+                "sources": [
+                  2
+                ],
+                "offset": 8,
+                "alias": null,
+                "entry_stack": []
+              }
+            ],
+            "lowered_blocks": [
+              [
+                0,
+                0
+              ],
+              [
+                5,
+                1
+              ],
+              [
+                2,
+                2
+              ]
+            ],
+            "spills": [],
+            "frame": {
+              "stable": "none",
+              "scratch_words": 0,
+              "stable_words": 0,
+              "lazy_frame": false,
+              "dyn_sp_entry_init": null,
+              "dyn_sp_init_calls": 0,
+              "call_preserves": []
+            },
+            "mallocs": [],
+            "allocas": [],
+            "restores_free_ptr": false,
+            "spill_reserve": {
+              "scratch": {
+                "start": 0,
+                "words": 0
+              },
+              "stable": null
+            }
+          }
+        ],
+        "units": [],
+        "redirects": [],
+        "machine_steps": {
+          "profile": "speed",
+          "lowered": [
+            {
+              "func": "contract_init_root_RevertingNft",
+              "func_ref": 9,
+              "text": "func private %contract_init_root_RevertingNft() {\n    block0:\n        v0.i256 = evm_call_value;\n        v1.i256 = is_zero v0;\n        br v1 block2 block1;\n\n    block1:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        v2.i256 = sym_addr &RevertingNft_runtime;\n        v3.i256 = sym_size &RevertingNft_runtime;\n        evm_code_copy 0.i256 v2 v3;\n        evm_return 0.i256 v3;\n}\n",
+              "insts": [
+                [
+                  0,
+                  1,
+                  2
+                ],
+                [
+                  7
+                ],
+                [
+                  3,
+                  4,
+                  5,
+                  6
+                ]
+              ]
+            }
+          ],
+          "passes": [
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "steps": [
+                {
+                  "kind": "branch_canonicalize",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_init_root_RevertingNft",
+                        "func_ref": 9,
+                        "text": "func private %contract_init_root_RevertingNft() {\n    block0:\n        v0.i256 = evm_call_value;\n        br v0 block1 block2;\n\n    block1:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        v2.i256 = sym_addr &RevertingNft_runtime;\n        v3.i256 = sym_size &RevertingNft_runtime;\n        evm_code_copy 0.i256 v2 v3;\n        evm_return 0.i256 v3;\n}\n",
+                        "insts": [
+                          [
+                            0,
+                            2
+                          ],
+                          [
+                            7
+                          ],
+                          [
+                            3,
+                            4,
+                            5,
+                            6
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "gvn",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "adce",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "lower_switches",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "coalesce_copies",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "edge_split",
+              "func_behavior": null,
+              "steps": []
+            }
+          ]
+        },
+        "pre_machine_steps": {
+          "profile": "speed",
+          "start_decls": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {@layout_0, @layout_0, i256};\ntype @layout_3 = {};\ntype @layout_4 = {@layout_3};\ntype @layout_5 = {i256, i256};\ntype @layout_6 = {i256, i256, i256};\n\n",
+          "lowered": [
+            {
+              "func": "contract_init_root_RevertingNft",
+              "func_ref": 9,
+              "text": "func private %contract_init_root_RevertingNft() {\n    block0:\n        v3.i256 = evm_call_value;\n        v7.i1 = is_zero v3;\n        br v7 block2 block5;\n\n    block5:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        v1.i256 = sym_addr &RevertingNft_runtime;\n        v2.i256 = sym_size &RevertingNft_runtime;\n        evm_return_code v1 v2;\n}\n",
+              "insts": [
+                [
+                  7,
+                  13,
+                  10
+                ],
+                [
+                  11
+                ],
+                [
+                  2,
+                  3,
+                  4
+                ]
+              ]
+            }
+          ],
+          "passes": [
+            {
+              "kind": "constref_specialize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "const_data",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "object_combine",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_out_param",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_byval_abi",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_abi_elide",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_lower",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "expand_abi",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "evm_legalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "evm_legalize_adce",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "evm_legalize_cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "post_evm_legalize_cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_combine",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_scalarize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "uniform_const_arg",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "forwarded_ret_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_ret_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "post_validate_prune",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "legalize_edge_split",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "mem_legalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "mem_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "gvn",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "licm",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "checked_arith_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "merge_index_checks",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "range_branch_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "loop_strength_reduce",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_alloca_trees",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "reuse_terminal_word_buffers",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "fold_fresh",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "keccak_words",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "promote_mallocs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "unit_erasure",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "edge_split",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "runtime",
+      "bytecode": "36600490106055575f3560e01c6323b872dd8114601a576055565b601f56fe5b346055575b36600490036060901260555760043560a01c60555760243560a01c605557676f56df77e57f5d5f60c11b5f5260205ffd5b5f5ffd",
+      "symbols": [
+        {
+          "symbol": "%contract_runtime_root_RevertingNft",
+          "offset": 0,
+          "size": 31
+        },
+        {
+          "symbol": ".",
+          "offset": 0,
+          "size": 89
+        },
+        {
+          "symbol": "%contract_recv_abi_RevertingNft_599290589",
+          "offset": 31,
+          "size": 54
+        }
+      ],
+      "lowering": {
+        "source_ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {@layout_0, @layout_0, i256};\ntype @layout_3 = {};\ntype @layout_4 = {@layout_3};\ntype @layout_5 = {i256, i256};\ntype @layout_6 = {i256, i256, i256};\n\nfunc private %contract_recv_abi_RevertingNft_599290589() {\n    block0:\n        v1.i256 = evm_call_value;\n        v152.i1 = is_zero v1;\n        br v152 block3 block2;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v14.i256 = evm_calldata_size;\n        v30.i256 = sub v14 4.i256;\n        v31.i1 = slt v30 96.i256;\n        br v31 block35 block46;\n\n    block35:\n        evm_revert 0.i256 0.i256;\n\n    block46:\n        v74.i256 = evm_calldata_load 4.i256;\n        v75.i256 = shr 160.i256 v74;\n        v156.i1 = is_zero v75;\n        br v156 block120 block115;\n\n    block115:\n        evm_revert 0.i256 0.i256;\n\n    block120:\n        v114.i256 = evm_calldata_load 36.i256;\n        v115.i256 = shr 160.i256 v114;\n        v159.i1 = is_zero v115;\n        br v159 block189 block184;\n\n    block184:\n        evm_revert 0.i256 0.i256;\n\n    block189:\n        evm_revert_bare_word -15071654513013380519988577257490521357053583463079774783510087797534590238720.i256;\n}\n\nfunc private %contract_runtime_root_RevertingNft() {\n    block0:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block5 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block6 (599290589.i256 block4);\n\n    block5:\n        jump block3;\n\n    block6:\n        jump block3;\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block4:\n        call %contract_recv_abi_RevertingNft_599290589;\n        unreachable;\n}\n\n",
+        "machine_ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {@layout_0, @layout_0, i256};\ntype @layout_3 = {};\ntype @layout_4 = {@layout_3};\ntype @layout_5 = {i256, i256};\ntype @layout_6 = {i256, i256, i256};\n\nfunc private %contract_recv_abi_RevertingNft_599290589() {\n    block0:\n        v0.i256 = evm_call_value;\n        br v0 block1 block2;\n\n    block1:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        v3.i256 = evm_calldata_size;\n        v5.i256 = sub v3 4.i256;\n        v7.i256 = slt v5 96.i256;\n        br v7 block3 block4;\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block4:\n        v8.i256 = evm_calldata_load 4.i256;\n        v10.i256 = shr 160.i256 v8;\n        br v10 block5 block6;\n\n    block5:\n        evm_revert 0.i256 0.i256;\n\n    block6:\n        v13.i256 = evm_calldata_load 36.i256;\n        v14.i256 = shr 160.i256 v13;\n        br v14 block7 block8;\n\n    block7:\n        evm_revert 0.i256 0.i256;\n\n    block8:\n        evm_mstore 0.i256 -15071654513013380519988577257490521357053583463079774783510087797534590238720.i256;\n        evm_revert 0.i256 32.i256;\n}\n\nfunc private %contract_runtime_root_RevertingNft() {\n    block0:\n        v0.i256 = evm_calldata_size;\n        v2.i256 = lt v0 4.i256;\n        br v2 block6 block1;\n\n    block1:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block7 (599290589.i256 block5);\n\n    block6:\n        jump block4;\n\n    block7:\n        jump block4;\n\n    block4:\n        evm_revert 0.i256 0.i256;\n\n    block5:\n        call %contract_recv_abi_RevertingNft_599290589;\n        unreachable;\n}\n\n",
+        "code_size": 89,
+        "arena_base": 0,
+        "dyn_base": 0,
+        "entry_free_ptr": null,
+        "fixed_slot_spills": false,
+        "funcs": [
+          {
+            "name": "contract_runtime_root_RevertingNft",
+            "offset": 0,
+            "blocks": [
+              {
+                "block": 0,
+                "sources": [
+                  0
+                ],
+                "offset": 0,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 1,
+                "sources": [
+                  2
+                ],
+                "offset": 8,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 6,
+                "sources": [],
+                "offset": null,
+                "alias": 4,
+                "entry_stack": []
+              },
+              {
+                "block": 7,
+                "sources": [],
+                "offset": null,
+                "alias": 4,
+                "entry_stack": []
+              },
+              {
+                "block": 4,
+                "sources": [
+                  3
+                ],
+                "offset": null,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 5,
+                "sources": [
+                  4
+                ],
+                "offset": 26,
+                "alias": null,
+                "entry_stack": []
+              }
+            ],
+            "lowered_blocks": [
+              [
+                0,
+                0
+              ],
+              [
+                2,
+                1
+              ],
+              [
+                5,
+                2
+              ],
+              [
+                6,
+                3
+              ],
+              [
+                3,
+                4
+              ],
+              [
+                4,
+                5
+              ]
+            ],
+            "spills": [],
+            "frame": {
+              "stable": "none",
+              "scratch_words": 0,
+              "stable_words": 0,
+              "lazy_frame": false,
+              "dyn_sp_entry_init": null,
+              "dyn_sp_init_calls": 0,
+              "call_preserves": []
+            },
+            "mallocs": [],
+            "allocas": [],
+            "restores_free_ptr": false,
+            "spill_reserve": {
+              "scratch": {
+                "start": 0,
+                "words": 0
+              },
+              "stable": null
+            }
+          },
+          {
+            "name": "contract_recv_abi_RevertingNft_599290589",
+            "offset": 31,
+            "blocks": [
+              {
+                "block": 0,
+                "sources": [
+                  0
+                ],
+                "offset": 31,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 1,
+                "sources": [
+                  2
+                ],
+                "offset": null,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 2,
+                "sources": [
+                  3
+                ],
+                "offset": 36,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 3,
+                "sources": [
+                  35
+                ],
+                "offset": null,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 4,
+                "sources": [
+                  46
+                ],
+                "offset": 49,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 5,
+                "sources": [
+                  115
+                ],
+                "offset": null,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 6,
+                "sources": [
+                  120
+                ],
+                "offset": 58,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 7,
+                "sources": [
+                  184
+                ],
+                "offset": null,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 8,
+                "sources": [
+                  189
+                ],
+                "offset": 67,
+                "alias": null,
+                "entry_stack": []
+              }
+            ],
+            "lowered_blocks": [
+              [
+                0,
+                0
+              ],
+              [
+                2,
+                1
+              ],
+              [
+                3,
+                2
+              ],
+              [
+                35,
+                3
+              ],
+              [
+                46,
+                4
+              ],
+              [
+                115,
+                5
+              ],
+              [
+                120,
+                6
+              ],
+              [
+                184,
+                7
+              ],
+              [
+                189,
+                8
+              ]
+            ],
+            "spills": [],
+            "frame": {
+              "stable": "none",
+              "scratch_words": 0,
+              "stable_words": 0,
+              "lazy_frame": false,
+              "dyn_sp_entry_init": null,
+              "dyn_sp_init_calls": 0,
+              "call_preserves": []
+            },
+            "mallocs": [],
+            "allocas": [],
+            "restores_free_ptr": false,
+            "spill_reserve": {
+              "scratch": {
+                "start": 0,
+                "words": 0
+              },
+              "stable": null
+            }
+          }
+        ],
+        "units": [
+          {
+            "name": "__evm_shared_tail_0",
+            "offset": 85,
+            "size": 4
+          }
+        ],
+        "redirects": [
+          {
+            "from": {
+              "block": {
+                "func": "contract_runtime_root_RevertingNft",
+                "block": 4
+              }
+            },
+            "to": {
+              "unit": "__evm_shared_tail_0"
+            }
+          },
+          {
+            "from": {
+              "block": {
+                "func": "contract_recv_abi_RevertingNft_599290589",
+                "block": 7
+              }
+            },
+            "to": {
+              "block": {
+                "func": "contract_recv_abi_RevertingNft_599290589",
+                "block": 1
+              }
+            }
+          },
+          {
+            "from": {
+              "block": {
+                "func": "contract_recv_abi_RevertingNft_599290589",
+                "block": 5
+              }
+            },
+            "to": {
+              "block": {
+                "func": "contract_recv_abi_RevertingNft_599290589",
+                "block": 1
+              }
+            }
+          },
+          {
+            "from": {
+              "block": {
+                "func": "contract_recv_abi_RevertingNft_599290589",
+                "block": 3
+              }
+            },
+            "to": {
+              "block": {
+                "func": "contract_recv_abi_RevertingNft_599290589",
+                "block": 1
+              }
+            }
+          },
+          {
+            "from": {
+              "block": {
+                "func": "contract_recv_abi_RevertingNft_599290589",
+                "block": 1
+              }
+            },
+            "to": {
+              "unit": "__evm_shared_tail_0"
+            }
+          }
+        ],
+        "machine_steps": {
+          "profile": "speed",
+          "lowered": [
+            {
+              "func": "contract_runtime_root_RevertingNft",
+              "func_ref": 11,
+              "text": "func private %contract_runtime_root_RevertingNft() {\n    block0:\n        v0.i256 = evm_calldata_size;\n        v2.i256 = lt v0 4.i256;\n        br v2 block2 block1;\n\n    block1:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block3 (599290589.i256 block5);\n\n    block2:\n        jump block4;\n\n    block3:\n        jump block4;\n\n    block4:\n        evm_revert 0.i256 0.i256;\n\n    block5:\n        call %contract_recv_abi_RevertingNft_599290589;\n        unreachable;\n}\n",
+              "insts": [
+                [
+                  0,
+                  1,
+                  2
+                ],
+                [
+                  3,
+                  4,
+                  5
+                ],
+                [
+                  9
+                ],
+                [
+                  8
+                ],
+                [
+                  10
+                ],
+                [
+                  6,
+                  7
+                ]
+              ]
+            },
+            {
+              "func": "contract_recv_abi_RevertingNft_599290589",
+              "func_ref": 10,
+              "text": "func private %contract_recv_abi_RevertingNft_599290589() {\n    block0:\n        v0.i256 = evm_call_value;\n        v1.i256 = is_zero v0;\n        br v1 block2 block1;\n\n    block1:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        v3.i256 = evm_calldata_size;\n        v5.i256 = sub v3 4.i256;\n        v7.i256 = slt v5 96.i256;\n        br v7 block3 block4;\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block4:\n        v8.i256 = evm_calldata_load 4.i256;\n        v10.i256 = shr 160.i256 v8;\n        v11.i256 = is_zero v10;\n        br v11 block6 block5;\n\n    block5:\n        evm_revert 0.i256 0.i256;\n\n    block6:\n        v13.i256 = evm_calldata_load 36.i256;\n        v14.i256 = shr 160.i256 v13;\n        v15.i256 = is_zero v14;\n        br v15 block8 block7;\n\n    block7:\n        evm_revert 0.i256 0.i256;\n\n    block8:\n        evm_mstore 0.i256 -15071654513013380519988577257490521357053583463079774783510087797534590238720.i256;\n        evm_revert 0.i256 32.i256;\n}\n",
+              "insts": [
+                [
+                  0,
+                  1,
+                  2
+                ],
+                [
+                  3
+                ],
+                [
+                  4,
+                  5,
+                  6,
+                  7
+                ],
+                [
+                  8
+                ],
+                [
+                  9,
+                  10,
+                  11,
+                  12
+                ],
+                [
+                  13
+                ],
+                [
+                  14,
+                  15,
+                  16,
+                  17
+                ],
+                [
+                  18
+                ],
+                [
+                  19,
+                  20
+                ]
+              ]
+            }
+          ],
+          "passes": [
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                }
+              ],
+              "steps": [
+                {
+                  "kind": "cfg_cleanup",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_RevertingNft",
+                        "func_ref": 11,
+                        "text": "func private %contract_runtime_root_RevertingNft() {\n    block0:\n        v0.i256 = evm_calldata_size;\n        v2.i256 = lt v0 4.i256;\n        br v2 block4 block1;\n\n    block1:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block4 (599290589.i256 block5);\n\n    block4:\n        evm_revert 0.i256 0.i256;\n\n    block5:\n        call %contract_recv_abi_RevertingNft_599290589;\n        unreachable;\n}\n",
+                        "insts": [
+                          [
+                            0,
+                            1,
+                            2
+                          ],
+                          [
+                            3,
+                            4,
+                            5
+                          ],
+                          [
+                            10
+                          ],
+                          [
+                            6,
+                            7
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "steps": [
+                {
+                  "kind": "branch_canonicalize",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_recv_abi_RevertingNft_599290589",
+                        "func_ref": 10,
+                        "text": "func private %contract_recv_abi_RevertingNft_599290589() {\n    block0:\n        v0.i256 = evm_call_value;\n        br v0 block1 block2;\n\n    block1:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        v3.i256 = evm_calldata_size;\n        v5.i256 = sub v3 4.i256;\n        v7.i256 = slt v5 96.i256;\n        br v7 block3 block4;\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block4:\n        v8.i256 = evm_calldata_load 4.i256;\n        v10.i256 = shr 160.i256 v8;\n        br v10 block5 block6;\n\n    block5:\n        evm_revert 0.i256 0.i256;\n\n    block6:\n        v13.i256 = evm_calldata_load 36.i256;\n        v14.i256 = shr 160.i256 v13;\n        br v14 block7 block8;\n\n    block7:\n        evm_revert 0.i256 0.i256;\n\n    block8:\n        evm_mstore 0.i256 -15071654513013380519988577257490521357053583463079774783510087797534590238720.i256;\n        evm_revert 0.i256 32.i256;\n}\n",
+                        "insts": [
+                          [
+                            0,
+                            2
+                          ],
+                          [
+                            3
+                          ],
+                          [
+                            4,
+                            5,
+                            6,
+                            7
+                          ],
+                          [
+                            8
+                          ],
+                          [
+                            9,
+                            10,
+                            12
+                          ],
+                          [
+                            13
+                          ],
+                          [
+                            14,
+                            15,
+                            17
+                          ],
+                          [
+                            18
+                          ],
+                          [
+                            19,
+                            20
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "gvn",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "adce",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": false
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "lower_switches",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "coalesce_copies",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "edge_split",
+              "func_behavior": null,
+              "steps": [
+                {
+                  "kind": "edge_split",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_RevertingNft",
+                        "func_ref": 11,
+                        "text": "func private %contract_runtime_root_RevertingNft() {\n    block0:\n        v0.i256 = evm_calldata_size;\n        v2.i256 = lt v0 4.i256;\n        br v2 block6 block1;\n\n    block1:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block7 (599290589.i256 block5);\n\n    block6:\n        jump block4;\n\n    block7:\n        jump block4;\n\n    block4:\n        evm_revert 0.i256 0.i256;\n\n    block5:\n        call %contract_recv_abi_RevertingNft_599290589;\n        unreachable;\n}\n",
+                        "insts": [
+                          [
+                            0,
+                            1,
+                            2
+                          ],
+                          [
+                            3,
+                            4,
+                            5
+                          ],
+                          [
+                            11
+                          ],
+                          [
+                            12
+                          ],
+                          [
+                            10
+                          ],
+                          [
+                            6,
+                            7
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "pre_machine_steps": {
+          "profile": "speed",
+          "start_decls": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {@layout_0, @layout_0, i256};\ntype @layout_3 = {};\ntype @layout_4 = {@layout_3};\ntype @layout_5 = {i256, i256};\ntype @layout_6 = {i256, i256, i256};\n\n",
+          "lowered": [
+            {
+              "func": "contract_recv_abi_RevertingNft_599290589",
+              "func_ref": 10,
+              "text": "func private %contract_recv_abi_RevertingNft_599290589() {\n    block0:\n        v1.i256 = evm_call_value;\n        v152.i1 = is_zero v1;\n        br v152 block3 block2;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v14.i256 = evm_calldata_size;\n        v188.i64 = trunc v14 i64;\n        v167.i256 = zext v188 i256;\n        v30.i256 = sub v167 4.i256;\n        v31.i1 = slt v30 96.i256;\n        br v31 block35 block46;\n\n    block35:\n        evm_revert 0.i256 0.i256;\n\n    block46:\n        v74.i256 = evm_calldata_load 4.i256;\n        v75.i256 = shr 160.i256 v74;\n        v156.i1 = is_zero v75;\n        br v156 block120 block115;\n\n    block115:\n        evm_revert 0.i256 0.i256;\n\n    block120:\n        v114.i256 = evm_calldata_load 36.i256;\n        v115.i256 = shr 160.i256 v114;\n        v159.i1 = is_zero v115;\n        br v159 block189 block184;\n\n    block184:\n        evm_revert 0.i256 0.i256;\n\n    block189:\n        v189.*i8 = evm_malloc 32.i256;\n        v190.i256 = ptr_to_int v189 i256;\n        mstore v190 -15071654513013380519988577257490521357053583463079774783510087797534590238720.i256 i256;\n        evm_revert v190 32.i256;\n}\n",
+              "insts": [
+                [
+                  1,
+                  390,
+                  4
+                ],
+                [
+                  5
+                ],
+                [
+                  27,
+                  423,
+                  405,
+                  47,
+                  54,
+                  55
+                ],
+                [
+                  56
+                ],
+                [
+                  174,
+                  176,
+                  394,
+                  179
+                ],
+                [
+                  180
+                ],
+                [
+                  280,
+                  282,
+                  397,
+                  285
+                ],
+                [
+                  286
+                ],
+                [
+                  424,
+                  425,
+                  426,
+                  427
+                ]
+              ]
+            },
+            {
+              "func": "contract_runtime_root_RevertingNft",
+              "func_ref": 11,
+              "text": "func private %contract_runtime_root_RevertingNft() {\n    block0:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        v7.i32 = trunc v6 i32;\n        br_table v7 block3 (599290589.i32 block4);\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block4:\n        call %contract_recv_abi_RevertingNft_599290589;\n        unreachable;\n}\n",
+              "insts": [
+                [
+                  1,
+                  2,
+                  3
+                ],
+                [
+                  4,
+                  5,
+                  6,
+                  7
+                ],
+                [
+                  8
+                ],
+                [
+                  9,
+                  10
+                ]
+              ]
+            }
+          ],
+          "passes": [
+            {
+              "kind": "constref_specialize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "const_data",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "object_combine",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_out_param",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_byval_abi",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_abi_elide",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_lower",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "expand_abi",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "evm_legalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": [
+                {
+                  "kind": "evm_legalize",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_RevertingNft",
+                        "func_ref": 11,
+                        "text": "func private %contract_runtime_root_RevertingNft() {\n    block0:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        v11.i256 = or v6 0.i256;\n        br_table v11 block3 (599290589.i256 block4);\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block4:\n        call %contract_recv_abi_RevertingNft_599290589;\n        unreachable;\n}\n",
+                        "insts": [
+                          [
+                            1,
+                            2,
+                            3
+                          ],
+                          [
+                            4,
+                            5,
+                            11,
+                            7
+                          ],
+                          [
+                            8
+                          ],
+                          [
+                            9,
+                            10
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    },
+                    {
+                      "out": {
+                        "func": "contract_recv_abi_RevertingNft_599290589",
+                        "func_ref": 10,
+                        "text": "func private %contract_recv_abi_RevertingNft_599290589() {\n    block0:\n        v1.i256 = evm_call_value;\n        v152.i1 = is_zero v1;\n        br v152 block3 block2;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v14.i256 = evm_calldata_size;\n        v192.i256 = and v14 18446744073709551615.i256;\n        v193.i256 = or v192 0.i256;\n        v30.i256 = sub v193 4.i256;\n        v31.i1 = slt v30 96.i256;\n        br v31 block35 block46;\n\n    block35:\n        evm_revert 0.i256 0.i256;\n\n    block46:\n        v74.i256 = evm_calldata_load 4.i256;\n        v75.i256 = shr 160.i256 v74;\n        v156.i1 = is_zero v75;\n        br v156 block120 block115;\n\n    block115:\n        evm_revert 0.i256 0.i256;\n\n    block120:\n        v114.i256 = evm_calldata_load 36.i256;\n        v115.i256 = shr 160.i256 v114;\n        v159.i1 = is_zero v115;\n        br v159 block189 block184;\n\n    block184:\n        evm_revert 0.i256 0.i256;\n\n    block189:\n        v189.*i256 = evm_malloc 32.i256;\n        v190.i256 = ptr_to_int v189 i256;\n        mstore v190 -15071654513013380519988577257490521357053583463079774783510087797534590238720.i256 i256;\n        evm_revert v190 32.i256;\n}\n",
+                        "insts": [
+                          [
+                            1,
+                            390,
+                            4
+                          ],
+                          [
+                            5
+                          ],
+                          [
+                            27,
+                            428,
+                            429,
+                            47,
+                            54,
+                            55
+                          ],
+                          [
+                            56
+                          ],
+                          [
+                            174,
+                            176,
+                            394,
+                            179
+                          ],
+                          [
+                            180
+                          ],
+                          [
+                            280,
+                            282,
+                            397,
+                            285
+                          ],
+                          [
+                            286
+                          ],
+                          [
+                            424,
+                            425,
+                            426,
+                            427
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "evm_legalize_adce",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "evm_legalize_cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "post_evm_legalize_cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_combine",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_scalarize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": [
+                {
+                  "kind": "known_bits_simplify",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_RevertingNft",
+                        "func_ref": 11,
+                        "text": "func private %contract_runtime_root_RevertingNft() {\n    block0:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block3 (599290589.i256 block4);\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block4:\n        call %contract_recv_abi_RevertingNft_599290589;\n        unreachable;\n}\n",
+                        "insts": [
+                          [
+                            1,
+                            2,
+                            3
+                          ],
+                          [
+                            4,
+                            5,
+                            7
+                          ],
+                          [
+                            8
+                          ],
+                          [
+                            9,
+                            10
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [
+                          [
+                            6,
+                            "115792089237316195423570985008687907853269984665640564039457584007908834672640",
+                            "0"
+                          ],
+                          [
+                            11,
+                            "115792089237316195423570985008687907853269984665640564039457584007908834672640",
+                            "0"
+                          ]
+                        ],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    },
+                    {
+                      "out": {
+                        "func": "contract_recv_abi_RevertingNft_599290589",
+                        "func_ref": 10,
+                        "text": "func private %contract_recv_abi_RevertingNft_599290589() {\n    block0:\n        v1.i256 = evm_call_value;\n        v152.i1 = is_zero v1;\n        br v152 block3 block2;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v14.i256 = evm_calldata_size;\n        v30.i256 = sub v14 4.i256;\n        v31.i1 = slt v30 96.i256;\n        br v31 block35 block46;\n\n    block35:\n        evm_revert 0.i256 0.i256;\n\n    block46:\n        v74.i256 = evm_calldata_load 4.i256;\n        v75.i256 = shr 160.i256 v74;\n        v156.i1 = is_zero v75;\n        br v156 block120 block115;\n\n    block115:\n        evm_revert 0.i256 0.i256;\n\n    block120:\n        v114.i256 = evm_calldata_load 36.i256;\n        v115.i256 = shr 160.i256 v114;\n        v159.i1 = is_zero v115;\n        br v159 block189 block184;\n\n    block184:\n        evm_revert 0.i256 0.i256;\n\n    block189:\n        v189.*i256 = evm_malloc 32.i256;\n        v190.i256 = ptr_to_int v189 i256;\n        mstore v190 -15071654513013380519988577257490521357053583463079774783510087797534590238720.i256 i256;\n        evm_revert v190 32.i256;\n}\n",
+                        "insts": [
+                          [
+                            1,
+                            390,
+                            4
+                          ],
+                          [
+                            5
+                          ],
+                          [
+                            27,
+                            47,
+                            54,
+                            55
+                          ],
+                          [
+                            56
+                          ],
+                          [
+                            174,
+                            176,
+                            394,
+                            179
+                          ],
+                          [
+                            180
+                          ],
+                          [
+                            280,
+                            282,
+                            397,
+                            285
+                          ],
+                          [
+                            286
+                          ],
+                          [
+                            424,
+                            425,
+                            426,
+                            427
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [
+                          [
+                            192,
+                            "115792089237316195423570985008687907853269984665640564039439137263839420088320",
+                            "0"
+                          ],
+                          [
+                            193,
+                            "115792089237316195423570985008687907853269984665640564039439137263839420088320",
+                            "0"
+                          ],
+                          [
+                            75,
+                            "115792089237316195423570985008687907853269984665561335876943319670319585689600",
+                            "0"
+                          ],
+                          [
+                            115,
+                            "115792089237316195423570985008687907853269984665561335876943319670319585689600",
+                            "0"
+                          ]
+                        ],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": {
+                          "unreachable": [],
+                          "entry": [
+                            [
+                              0,
+                              []
+                            ],
+                            [
+                              2,
+                              []
+                            ],
+                            [
+                              3,
+                              []
+                            ],
+                            [
+                              35,
+                              []
+                            ],
+                            [
+                              46,
+                              []
+                            ],
+                            [
+                              115,
+                              []
+                            ],
+                            [
+                              120,
+                              []
+                            ],
+                            [
+                              184,
+                              []
+                            ],
+                            [
+                              189,
+                              []
+                            ]
+                          ],
+                          "guarded_subs": []
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "uniform_const_arg",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "forwarded_ret_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_ret_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "post_validate_prune",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "legalize_edge_split",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "mem_legalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "mem_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "gvn",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "licm",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "checked_arith_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "merge_index_checks",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "range_branch_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "loop_strength_reduce",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_alloca_trees",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "reuse_terminal_word_buffers",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": [
+                {
+                  "kind": "reuse_terminal_word_buffers",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_recv_abi_RevertingNft_599290589",
+                        "func_ref": 10,
+                        "text": "func private %contract_recv_abi_RevertingNft_599290589() {\n    block0:\n        v1.i256 = evm_call_value;\n        v152.i1 = is_zero v1;\n        br v152 block3 block2;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v14.i256 = evm_calldata_size;\n        v30.i256 = sub v14 4.i256;\n        v31.i1 = slt v30 96.i256;\n        br v31 block35 block46;\n\n    block35:\n        evm_revert 0.i256 0.i256;\n\n    block46:\n        v74.i256 = evm_calldata_load 4.i256;\n        v75.i256 = shr 160.i256 v74;\n        v156.i1 = is_zero v75;\n        br v156 block120 block115;\n\n    block115:\n        evm_revert 0.i256 0.i256;\n\n    block120:\n        v114.i256 = evm_calldata_load 36.i256;\n        v115.i256 = shr 160.i256 v114;\n        v159.i1 = is_zero v115;\n        br v159 block189 block184;\n\n    block184:\n        evm_revert 0.i256 0.i256;\n\n    block189:\n        v189.*i256 = evm_malloc 32.i256;\n        v190.i256 = ptr_to_int v189 i256;\n        evm_revert_bare_word -15071654513013380519988577257490521357053583463079774783510087797534590238720.i256;\n}\n",
+                        "insts": [
+                          [
+                            1,
+                            390,
+                            4
+                          ],
+                          [
+                            5
+                          ],
+                          [
+                            27,
+                            47,
+                            54,
+                            55
+                          ],
+                          [
+                            56
+                          ],
+                          [
+                            174,
+                            176,
+                            394,
+                            179
+                          ],
+                          [
+                            180
+                          ],
+                          [
+                            280,
+                            282,
+                            397,
+                            285
+                          ],
+                          [
+                            286
+                          ],
+                          [
+                            424,
+                            425,
+                            427
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": [
+                {
+                  "kind": "adce",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_recv_abi_RevertingNft_599290589",
+                        "func_ref": 10,
+                        "text": "func private %contract_recv_abi_RevertingNft_599290589() {\n    block0:\n        v1.i256 = evm_call_value;\n        v152.i1 = is_zero v1;\n        br v152 block3 block2;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v14.i256 = evm_calldata_size;\n        v30.i256 = sub v14 4.i256;\n        v31.i1 = slt v30 96.i256;\n        br v31 block35 block46;\n\n    block35:\n        evm_revert 0.i256 0.i256;\n\n    block46:\n        v74.i256 = evm_calldata_load 4.i256;\n        v75.i256 = shr 160.i256 v74;\n        v156.i1 = is_zero v75;\n        br v156 block120 block115;\n\n    block115:\n        evm_revert 0.i256 0.i256;\n\n    block120:\n        v114.i256 = evm_calldata_load 36.i256;\n        v115.i256 = shr 160.i256 v114;\n        v159.i1 = is_zero v115;\n        br v159 block189 block184;\n\n    block184:\n        evm_revert 0.i256 0.i256;\n\n    block189:\n        v189.*i256 = evm_malloc 32.i256;\n        evm_revert_bare_word -15071654513013380519988577257490521357053583463079774783510087797534590238720.i256;\n}\n",
+                        "insts": [
+                          [
+                            1,
+                            390,
+                            4
+                          ],
+                          [
+                            5
+                          ],
+                          [
+                            27,
+                            47,
+                            54,
+                            55
+                          ],
+                          [
+                            56
+                          ],
+                          [
+                            174,
+                            176,
+                            394,
+                            179
+                          ],
+                          [
+                            180
+                          ],
+                          [
+                            280,
+                            282,
+                            397,
+                            285
+                          ],
+                          [
+                            286
+                          ],
+                          [
+                            424,
+                            427
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": [
+                {
+                  "func": "contract_recv_abi_RevertingNft_599290589",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                },
+                {
+                  "func": "contract_runtime_root_RevertingNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": [
+                {
+                  "kind": "load_store",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_recv_abi_RevertingNft_599290589",
+                        "func_ref": 10,
+                        "text": "func private %contract_recv_abi_RevertingNft_599290589() {\n    block0:\n        v1.i256 = evm_call_value;\n        v152.i1 = is_zero v1;\n        br v152 block3 block2;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v14.i256 = evm_calldata_size;\n        v30.i256 = sub v14 4.i256;\n        v31.i1 = slt v30 96.i256;\n        br v31 block35 block46;\n\n    block35:\n        evm_revert 0.i256 0.i256;\n\n    block46:\n        v74.i256 = evm_calldata_load 4.i256;\n        v75.i256 = shr 160.i256 v74;\n        v156.i1 = is_zero v75;\n        br v156 block120 block115;\n\n    block115:\n        evm_revert 0.i256 0.i256;\n\n    block120:\n        v114.i256 = evm_calldata_load 36.i256;\n        v115.i256 = shr 160.i256 v114;\n        v159.i1 = is_zero v115;\n        br v159 block189 block184;\n\n    block184:\n        evm_revert 0.i256 0.i256;\n\n    block189:\n        evm_revert_bare_word -15071654513013380519988577257490521357053583463079774783510087797534590238720.i256;\n}\n",
+                        "insts": [
+                          [
+                            1,
+                            390,
+                            4
+                          ],
+                          [
+                            5
+                          ],
+                          [
+                            27,
+                            47,
+                            54,
+                            55
+                          ],
+                          [
+                            56
+                          ],
+                          [
+                            174,
+                            176,
+                            394,
+                            179
+                          ],
+                          [
+                            180
+                          ],
+                          [
+                            280,
+                            282,
+                            397,
+                            285
+                          ],
+                          [
+                            286
+                          ],
+                          [
+                            427
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "fold_fresh",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "keccak_words",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "promote_mallocs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "unit_erasure",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "edge_split",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": [
+                {
+                  "kind": "edge_split",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_RevertingNft",
+                        "func_ref": 11,
+                        "text": "func private %contract_runtime_root_RevertingNft() {\n    block0:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block5 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block6 (599290589.i256 block4);\n\n    block5:\n        jump block3;\n\n    block6:\n        jump block3;\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block4:\n        call %contract_recv_abi_RevertingNft_599290589;\n        unreachable;\n}\n",
+                        "insts": [
+                          [
+                            1,
+                            2,
+                            3
+                          ],
+                          [
+                            4,
+                            5,
+                            7
+                          ],
+                          [
+                            12
+                          ],
+                          [
+                            13
+                          ],
+                          [
+                            8
+                          ],
+                          [
+                            9,
+                            10
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

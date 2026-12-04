@@ -1,6 +1,8 @@
 import Fe.Sonatina.Stage3.Steps.AdceNorm
+import Fe.Sonatina.Stage3.Steps.KbAlias
 import Fe.Sonatina.Stage3.Steps.Merge
 import Fe.Sonatina.Stage3.Steps.Prune
+import Fe.Sonatina.Stage3.Steps.ReuseWord
 import Fe.Sonatina.Stage3.Steps.Slice3a
 import Fe.Sonatina.Stage3.Steps.Tunnel
 
@@ -368,6 +370,10 @@ def whyBoth (whyFunc : List (String × List Ty) → List HGlobal → HFunc → H
 def adceAs (kind : String) : SubCheck :=
   .ofUpdate kind AdceNorm.checkUpdate AdceNorm.checkUpdate_sound (whyBoth AdceNorm.whyFunc)
 
+/-- A step kind checked by `KbAlias.checkUpdate`. -/
+def kbAliasAs (kind : String) : SubCheck :=
+  .ofUpdate kind KbAlias.checkUpdate KbAlias.checkUpdate_sound (whyBoth KbAlias.whyFunc)
+
 /-- A step kind checked by `Tunnel.checkUpdate`. -/
 def tunnelAs (kind : String) : SubCheck :=
   .ofUpdate kind Tunnel.checkUpdate Tunnel.checkUpdate_sound Tunnel.whyUpdate
@@ -375,6 +381,11 @@ def tunnelAs (kind : String) : SubCheck :=
 /-- A step kind checked by `Merge.checkUpdate`. -/
 def mergeAs (kind : String) : SubCheck :=
   .ofUpdate kind Merge.checkUpdate Merge.checkUpdate_sound Merge.whyUpdate
+
+/-- A step kind checked by `ReuseWord.checkUpdate` (`reuse_terminal_word_buffers`: a stored word returned or reverted becomes a
+    word terminal). -/
+def reuseAs (kind : String) : SubCheck :=
+  .ofUpdate kind ReuseWord.checkUpdate ReuseWord.checkUpdate_sound ReuseWord.whyUpdate
 
 /-! ## The groups and their checkers
 
@@ -386,10 +397,12 @@ existing checker covers are those the census of `scripts/GroupCensus.lean` found
 |---|---|---|
 | `adce` | `AdceNorm` | the `sccp` passes |
 | `aggregate_scalarize` | `AdceNorm` | `aggregate_scalarize` |
+| `known_bits_simplify` | `KbAlias` (the identities `or x 0`, `xor x 0`) | the two `known_bits_simplify` |
 | `cfg_cleanup` | `Merge` | every `cfg_cleanup` pass, and the step of `sccp` and `licm` |
 | `mem_adce`, `mem_cfg_cleanup` | `AdceNorm`, `Merge` | `dead_alloca_trees` |
 | `load_store` | `AdceNorm` | the last `load_store` of the raw cleanup (place 65): the dead `evm_malloc`s it removes |
 | the functions `prune_funcs` drops | `Prune` | the two `prune_funcs` |
+| `reuse_terminal_word_buffers` | `ReuseWord` | `reuse_terminal_word_buffers` (a word returned through a 32-byte buffer becomes `evm_return_word`) |
 
 A step of another kind is refused with its kind as the reason (`<kind>: <function>: no checker for the step kind <kind>`),
 and a pass with steps of covered and uncovered kinds accepts the covered ones and refuses at the first uncovered one. -/
@@ -421,7 +434,7 @@ def aggregatePasses : List PassCheck :=
     .ofSubs "aggregate_scalarize" [adceAs "aggregate_scalarize"],
     cfgCleanupPass,
     .empty "scalar_canonicalize",
-    .empty "known_bits_simplify",
+    .ofSubs "known_bits_simplify" [kbAliasAs "known_bits_simplify"],
     sccpPass,
     cfgCleanupPass,
     .empty "uniform_const_arg",
@@ -433,7 +446,7 @@ def aggregatePasses : List PassCheck :=
     .empty "branch_canonicalize",
     .empty "load_store",
     .empty "scalar_canonicalize",
-    .empty "known_bits_simplify",
+    .ofSubs "known_bits_simplify" [kbAliasAs "known_bits_simplify"],
     sccpPass,
     .empty "branch_canonicalize",
     cfgCleanupPass]
@@ -459,7 +472,7 @@ def rawPasses : List PassCheck :=
     .empty "branch_canonicalize",
     cfgCleanupPass,
     .ofSubs "dead_alloca_trees" [adceAs "mem_adce", mergeAs "mem_cfg_cleanup"],
-    .empty "reuse_terminal_word_buffers",
+    .ofSubs "reuse_terminal_word_buffers" [reuseAs "reuse_terminal_word_buffers"],
     sccpPass,
     .ofSubs "load_store" [adceAs "load_store"]]
 

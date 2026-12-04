@@ -6,9 +6,10 @@ import Fe.Sonatina.Stage3.Steps.S13
 
 `slice2_sound` takes the bytes to the handover object `h` before the last edge split.  The
 sidecar's record of the four earlier passes (`Pre.Rec`, `Pre.lean`) gives the object `r.before h`
-before `fold_fresh`; `Pre.check r h` accepts `fold_fresh`, `promote_mallocs` and `unit_erasure` only
-when they changed nothing, so that their object is the one after them
-(`Pre.Changed.before_of_isEmpty`), and `keccak_words` when `S11a.checkUpdate` accepts it; `slice3a_sound` is `slice2_sound` for the object before them.  Each pass has its own
+before `fold_fresh`; `Pre.check r h` accepts `fold_fresh` and `unit_erasure` only when they changed nothing,
+so that their object is the one after them (`Pre.Changed.before_of_isEmpty`), `keccak_words` when
+`S11a.checkUpdate` accepts it and `promote_mallocs` when `S11b.checkUpdate` accepts it; `slice3a_sound` is
+`slice2_sound` for the object before them.  Each pass has its own
 soundness lemma, `checkX h c = true → ObjRefines (c.before h) h` for the object `h` after the pass,
 the shape a pass with a real checker proves in its place; `check_sound` chains them, so that the
 theorems keep their statements when a pass gets one.
@@ -42,8 +43,8 @@ theorem checkKeccakWords_sound {h : H.Object} {c : Changed} (hc : checkKeccakWor
 
 theorem checkPromoteMallocs_sound {h : H.Object} {c : Changed}
     (hc : checkPromoteMallocs h c = true) : ObjRefines (c.before h) h := by
-  rw [Changed.before_of_isEmpty hc]
-  exact ObjRefines.refl h
+  rw [Changed.before_eq]
+  exact S11b.checkUpdate_sound hc
 
 theorem checkUnitErasure_sound {h : H.Object} {c : Changed} (hc : checkUnitErasure h c = true) :
     ObjRefines (c.before h) h := by

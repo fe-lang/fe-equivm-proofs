@@ -110,7 +110,7 @@ def main (args : List String) : IO Unit := do
   for root in roots do
     for p in ← sidecarsUnder root do
       let text ← IO.FS.readFile p
-      let w := (wordTerminalIn text).isSome
+      let w := ["evm_return_word", "evm_revert_bare_word"].any fun m => (text.splitOn m).length > 1
       let text := if standin then standIn text else text
       let res : Except String (Array String) := do
         let json ← Json.parse text
