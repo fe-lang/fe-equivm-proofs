@@ -457,9 +457,28 @@ def revertWordOk (c : FCtx) (vm : VM) (s w : Operand) (ms : List Stmt) (mt : Ter
     unless rest.isEmpty && mt == Term.evmRevert (imm 0) (imm 36) do none
     some ()).isSome
 
+/-- The expansion of `evm_return_word w` and of `evm_revert_bare_word w` (`lower_word_terminal`): the
+    word stored at 0, and the terminator `mt₀` of `[0, 32)`, `evm_return 0 32` or `evm_revert 0 32`, in the
+    typed form of the pair `reuse_terminal_word_buffers` replaces (`evm_mstore 0.i256 w; evm_return 0.i256
+    32.i256`).  `w` is a word (the verifier types it `i256`). -/
+def wordTermOk (c : FCtx) (vm : VM) (w : Operand) (ms : List Stmt) (mt mt₀ : Term) : Bool :=
+  (do
+    unless (c.tyOf w).any isWord do none
+    let w' ← mop vm w
+    let rest ← take0 (.evm .mstore [imm 0, w']) ms
+    unless rest.isEmpty && mt == mt₀ do none
+    some ()).isSome
+
+/-- The machine terminator of `evm_return_word`: the return of the word stored at 0. -/
+def returnWordTerm : Term := .evmReturn (imm 0) (imm 32)
+
+/-- The machine terminator of `evm_revert_bare_word`: the revert of the word stored at 0. -/
+def revertBareWordTerm : Term := .evmRevert (imm 0) (imm 32)
+
 /-- The source terminator `t`, with the machine statements `ms` left in the region's last block,
     is lowered as the machine terminator `mt`: `evm_return_code o l` is `evm_code_copy 0 o l;
     evm_return 0 l` (`lower_return_code`), `evm_revert_word` is `revertWordOk`'s two stores and
+    revert, `evm_return_word` and `evm_revert_bare_word` are `wordTermOk`'s store and return or
     revert, every other terminator is `mapTerm`'s with nothing before it. -/
 def termOk (c : FCtx) (vm : VM) (rets : List Ty) (t : HTerm) (ms : List Stmt) (mt : Term) :
     Bool :=
@@ -471,7 +490,8 @@ def termOk (c : FCtx) (vm : VM) (rets : List Ty) (t : HTerm) (ms : List Stmt) (m
       unless rest.isEmpty && mt == Term.evmReturn (imm 0) l' do none
       some ()).isSome
   | .revertWord s w => revertWordOk c vm s w ms mt
-  | .returnWord _ | .revertBareWord _ => false
+  | .returnWord w => wordTermOk c vm w ms mt returnWordTerm
+  | .revertBareWord w => wordTermOk c vm w ms mt revertBareWordTerm
   | .base t => ms.isEmpty && mapTerm c vm rets t == some mt
 
 /-- The list without repeats, its first occurrences kept last to first (structural, so that the

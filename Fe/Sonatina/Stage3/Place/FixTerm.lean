@@ -378,6 +378,49 @@ theorem FnUnp.sfxTermWord {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
   subst hr
   exact ⟨_, by simp [stepTerm, ht, hx, hy, hwx, hwy], excuses_exit⟩
 
+/-- `evm_return_word` after the site: the machine stores the word at 0 and returns it; H returns its 32 bytes. -/
+theorem FnUnp.sfxTermReturnWord {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
+    (I : Fe.EVM.Env) (cM : Ctx) {b : HBlock} (hb : b ∈ fn.f.blocks)
+    {wd : Operand} (ht : b.term = .returnWord wd) {ms : List Stmt} {mt : Term}
+    (hto : termOk fn.c fn.F.vm fn.f.rets b.term ms mt = true) (O : Oracle) {kt base n t : Nat}
+    {g : Ghost} {hst : H.State} {w : World} {envH : HEnv} {envM : Env}
+    (hR : SR (secS src r efp) fn kt base n t b b.body.length (fn.live b b.body.length) g hst w envH envM)
+    {res : Except (Exit World) (Next × World)}
+    (hres : (runBodyO O cM envM ms >>= fun e => runTerm e mt).exec I w = some res) :
+    ∃ o', stepTerm I envH hst b.term = .halt o' ∧ Excuses o' res := by
+  rw [ht] at hto
+  have hto' : wordTermOk fn.c fn.F.vm wd ms mt returnWordTerm = true := hto
+  obtain ⟨w', hw', -, hty, -⟩ := wordTermOk_some hto'
+  obtain ⟨tW, htW, hvW⟩ := wordTy_value hty
+  obtain ⟨x, mx, hx, hmx, -, -, -, hwx⟩ := U.sfxOpnd hb hR (a := wd)
+    (by rw [ht]; simp [HTerm.skel, Term.args]) htW hvW hw'
+  have hwx := hwx fun hz => U.obsWordTerm hb (Or.inl ht) hz
+  obtain ⟨m, rfl⟩ := run_returnWord hto' O cM I (nw := mx)
+    (fun w'' h => by rw [hw'] at h; cases h; exact hmx) hres
+  exact ⟨_, by simp [stepTerm, ht, hx, hwx], excuses_stop hR.world⟩
+
+/-- `evm_revert_bare_word` after the site. -/
+theorem FnUnp.sfxTermRevertBareWord {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
+    (I : Fe.EVM.Env) (cM : Ctx) {b : HBlock} (hb : b ∈ fn.f.blocks)
+    {wd : Operand} (ht : b.term = .revertBareWord wd) {ms : List Stmt} {mt : Term}
+    (hto : termOk fn.c fn.F.vm fn.f.rets b.term ms mt = true) (O : Oracle) {kt base n t : Nat}
+    {g : Ghost} {hst : H.State} {w : World} {envH : HEnv} {envM : Env}
+    (hR : SR (secS src r efp) fn kt base n t b b.body.length (fn.live b b.body.length) g hst w envH envM)
+    {res : Except (Exit World) (Next × World)}
+    (hres : (runBodyO O cM envM ms >>= fun e => runTerm e mt).exec I w = some res) :
+    ∃ o', stepTerm I envH hst b.term = .halt o' ∧ Excuses o' res := by
+  rw [ht] at hto
+  have hto' : wordTermOk fn.c fn.F.vm wd ms mt revertBareWordTerm = true := hto
+  obtain ⟨w', hw', -, hty, -⟩ := wordTermOk_some hto'
+  obtain ⟨tW, htW, hvW⟩ := wordTy_value hty
+  obtain ⟨x, mx, hx, hmx, -, -, -, hwx⟩ := U.sfxOpnd hb hR (a := wd)
+    (by rw [ht]; simp [HTerm.skel, Term.args]) htW hvW hw'
+  have hwx := hwx fun hz => U.obsWordTerm hb (Or.inr ht) hz
+  have hr := run_revertBareWord hto' O cM I (nw := mx)
+    (fun w'' h => by rw [hw'] at h; cases h; exact hmx) hres
+  subst hr
+  exact ⟨_, by simp [stepTerm, ht, hx, hwx], excuses_exit⟩
+
 end unp
 
 end Fe.Sonatina.Stage3.Place

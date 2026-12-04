@@ -304,6 +304,81 @@ theorem run_revertWord {c : FCtx} {vm : VM} {s wd : Operand} {ms : List Stmt} {m
     rw [read_two_words, sel_bytes (by rw [toNat_ofNat_mod, Nat.mod_mod, eval_shl224])] at hres
     exact hres.symm
 
+/-! ## `evm_return_word` and `evm_revert_bare_word`: the bytes of their expansion -/
+
+/-- A word stored at 0 and read back at `[0, 32)`. -/
+theorem read_one_word (m : ByteArray) (x : Ethereum.UInt256) :
+    (x.toByteArray.write 0 m 0 32).readWithPadding 0 32 = x.toByteArray := by
+  have hx : x.toByteArray.data.size = 32 := Reasoning.Theory.toByteArray_size x
+  rw [read_write_zero]
+  refine readWithPadding_of_mem (l := x.toByteArray.data.toList) (by simp [hx]) fun i hi => ?_
+  simp [mem, hx, hi]
+
+/-- What `wordTermOk` accepts: the machine operand of the word, the store of it at 0, the terminator,
+    and the word's type. -/
+theorem wordTermOk_some {c : FCtx} {vm : VM} {w : Operand} {ms : List Stmt} {mt mt₀ : Term}
+    (h : wordTermOk c vm w ms mt mt₀ = true) :
+    ∃ w', mop vm w = some w' ∧ mt = mt₀ ∧ (c.tyOf w).any isWord = true ∧
+      ms = [⟨[], .evm .mstore [imm 0, w']⟩] := by
+  unfold wordTermOk at h
+  cases hc : (c.tyOf w).any isWord with
+  | false => simp [hc] at h
+  | true =>
+  cases hw' : mop vm w with
+  | none => simp [hc, hw'] at h
+  | some w' =>
+  cases h1 : take0 (.evm .mstore [imm 0, w']) ms with
+  | none => simp [hc, hw', h1] at h
+  | some rest =>
+  simp [hc, hw', h1] at h
+  obtain ⟨rfl, rfl⟩ := h
+  have e1 := take0_some h1
+  subst e1
+  exact ⟨w', rfl, rfl, rfl, rfl⟩
+
+/-- The machine run of `evm_return_word`'s expansion (`wordTermOk`): it stops with H's data of the word's
+    machine word, in a world that differs from the start's in memory only. -/
+theorem run_returnWord {c : FCtx} {vm : VM} {wd : Operand} {ms : List Stmt} {mt : Term}
+    (hto : wordTermOk c vm wd ms mt returnWordTerm = true) (O : Oracle) (cM : Ctx) (I : Fe.EVM.Env)
+    {envM : Env} {w : World} {nw : Nat}
+    (hw : ∀ w', mop vm wd = some w' → mval envM w' = some nw)
+    {res : Except (Exit World) (Next × World)}
+    (hres : (runBodyO O cM envM ms >>= fun e => runTerm e mt).exec I w = some res) :
+    ∃ m, res = .error (.stop (wordBytes nw) { w with memory := m }) := by
+  obtain ⟨w', hw', hmt, -, rfl⟩ := wordTermOk_some hto
+  have hmw := hw w' hw'
+  have hi : ∀ (env : Env) n, evalWord env (imm n) = pure (Ethereum.UInt256.ofNat n) := fun _ _ =>
+    mval_evalWord (by simp [imm, mval])
+  have h0' : (Ethereum.UInt256.ofNat 0).toNat = 0 := toNat_ofNat_lt (by unfold W; norm_num)
+  have h32' : (Ethereum.UInt256.ofNat 32).toNat = 32 := toNat_ofNat_lt (by unfold W; norm_num)
+  subst hmt
+  rw [runBodyO_plain O cM envM _ (by simp)] at hres
+  simp [runPlain, runInst, EvmOp.run, Fe.EVM.mstore, hi, mval_evalWord hmw, Fe.Sonatina.bind,
+    runTerm, returnWordTerm, returnData, Fe.M.stop, h0', h32', -Nat.reducePow] at hres
+  rw [read_one_word] at hres
+  exact ⟨_, hres.symm⟩
+
+/-- The machine run of `evm_revert_bare_word`'s expansion. -/
+theorem run_revertBareWord {c : FCtx} {vm : VM} {wd : Operand} {ms : List Stmt} {mt : Term}
+    (hto : wordTermOk c vm wd ms mt revertBareWordTerm = true) (O : Oracle) (cM : Ctx) (I : Fe.EVM.Env)
+    {envM : Env} {w : World} {nw : Nat}
+    (hw : ∀ w', mop vm wd = some w' → mval envM w' = some nw)
+    {res : Except (Exit World) (Next × World)}
+    (hres : (runBodyO O cM envM ms >>= fun e => runTerm e mt).exec I w = some res) :
+    res = .error (.revert (wordBytes nw)) := by
+  obtain ⟨w', hw', hmt, -, rfl⟩ := wordTermOk_some hto
+  have hmw := hw w' hw'
+  have hi : ∀ (env : Env) n, evalWord env (imm n) = pure (Ethereum.UInt256.ofNat n) := fun _ _ =>
+    mval_evalWord (by simp [imm, mval])
+  have h0' : (Ethereum.UInt256.ofNat 0).toNat = 0 := toNat_ofNat_lt (by unfold W; norm_num)
+  have h32' : (Ethereum.UInt256.ofNat 32).toNat = 32 := toNat_ofNat_lt (by unfold W; norm_num)
+  subst hmt
+  rw [runBodyO_plain O cM envM _ (by simp)] at hres
+  simp [runPlain, runInst, EvmOp.run, Fe.EVM.mstore, hi, mval_evalWord hmw, Fe.Sonatina.bind,
+    runTerm, revertBareWordTerm, revertData, Fe.M.revert, h0', h32', -Nat.reducePow] at hres
+  rw [read_one_word] at hres
+  exact hres.symm
+
 section unp
 
 variable {src : HSection} {low : Module} {r : Record} {fn : Fn} {fr : FuncRec} {fl : FuncLower}
@@ -855,6 +930,74 @@ theorem FnUnp.termWord {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be 
   subst hr
   exact Or.inl ⟨_, by simp [stepTerm, ht, hx, hy, hwx, hwy], excuses_exit⟩
 
+/-- The word of a word terminal: its declared type is a value type. -/
+theorem wordTy_value {c : FCtx} {w : Operand} (h : (c.tyOf w).any isWord = true) :
+    ∃ t, c.tyOf w = some t ∧ Ty.value t = true := by
+  cases e : c.tyOf w with
+  | none => rw [e] at h; cases h
+  | some t =>
+    rw [e] at h
+    simp only [Option.any_some, isWord, Bool.and_eq_true] at h
+    exact ⟨t, rfl, h.1⟩
+
+/-- Rule S8 at `evm_return_word` and `evm_revert_bare_word`: in address-0 mode the word is not derived
+    (it is observed, `notObserved`'s last case). -/
+theorem FnUnp.obsWordTerm {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs) {b : HBlock}
+    (hb : b ∈ fn.f.blocks) {wd : Operand} (ht : b.term = .returnWord wd ∨ b.term = .revertBareWord wd)
+    (hz : (secS src r efp).z = true) : fn.F.dOp wd = false := by
+  have h := U.rules.s8 hz
+  simp only [notObserved, List.all_eq_true, Bool.and_eq_true] at h
+  have h1 := (h b hb).2
+  rw [U.dOp]
+  rcases ht with ht | ht <;> rw [ht] at h1 <;>
+    simp only [HTerm.skel, Term.args, List.any_eq_false, Bool.not_eq_true'] at h1 <;>
+    simpa using h1 wd (by simp)
+
+/-- `evm_return_word`: the machine stores the word at 0 and returns `[0, 32)`; H returns the 32 bytes of the word
+    and touches no memory.  Nothing runs after the halt, so what the store overwrote at address 0 (a block, a spill
+    slot) is never read: the machine's result is that of the store and the return alone (`run_returnWord`). -/
+theorem FnUnp.termReturnWord {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
+    (I : Fe.EVM.Env) (cM : Ctx) {b : HBlock} (hb : b ∈ fn.f.blocks)
+    {wd : Operand} (ht : b.term = .returnWord wd) {ms : List Stmt} {mt : Term}
+    (hto : termOk fn.c fn.F.vm fn.f.rets b.term ms mt = true) (O : Oracle) {g : Ghost}
+    {hst : H.State} {w : World} {envH : HEnv} {envM : Env} (hI : Inv (secS src r efp) hst w g)
+    (hE : EnvRel (secS src r efp).z fn.F g hst envH envM (fn.live b b.body.length))
+    {res : Except (Exit World) (Next × World)}
+    (hres : (runBodyO O cM envM ms >>= fun e => runTerm e mt).exec I w = some res) :
+    TermGoal I (secS src r efp) (secX src r).derived fn b b.term g hst w envH res := by
+  rw [ht] at hto
+  have hto' : wordTermOk fn.c fn.F.vm wd ms mt returnWordTerm = true := hto
+  obtain ⟨w', hw', -, hty, -⟩ := wordTermOk_some hto'
+  obtain ⟨tW, htW, hvW⟩ := wordTy_value hty
+  obtain ⟨x, mx, hx, -, hmx, -, hvx, hox, -⟩ := U.topnd hb hE (a := wd)
+    (by rw [ht]; simp [HTerm.skel, Term.args]) htW hvW hw'
+  have hwx : hst.word x = mx := vrel_exact hI hvx hox fun hz => U.obsWordTerm hb (Or.inl ht) hz
+  obtain ⟨m, rfl⟩ := run_returnWord hto' O cM I (nw := mx)
+    (fun w'' h => by rw [hw'] at h; cases h; exact hmx) hres
+  exact Or.inl ⟨_, by simp [stepTerm, ht, hx, hwx], excuses_stop hI.world⟩
+
+/-- `evm_revert_bare_word`: the machine stores the word at 0 and reverts `[0, 32)`; H reverts with its 32 bytes. -/
+theorem FnUnp.termRevertBareWord {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
+    (I : Fe.EVM.Env) (cM : Ctx) {b : HBlock} (hb : b ∈ fn.f.blocks)
+    {wd : Operand} (ht : b.term = .revertBareWord wd) {ms : List Stmt} {mt : Term}
+    (hto : termOk fn.c fn.F.vm fn.f.rets b.term ms mt = true) (O : Oracle) {g : Ghost}
+    {hst : H.State} {w : World} {envH : HEnv} {envM : Env} (hI : Inv (secS src r efp) hst w g)
+    (hE : EnvRel (secS src r efp).z fn.F g hst envH envM (fn.live b b.body.length))
+    {res : Except (Exit World) (Next × World)}
+    (hres : (runBodyO O cM envM ms >>= fun e => runTerm e mt).exec I w = some res) :
+    TermGoal I (secS src r efp) (secX src r).derived fn b b.term g hst w envH res := by
+  rw [ht] at hto
+  have hto' : wordTermOk fn.c fn.F.vm wd ms mt revertBareWordTerm = true := hto
+  obtain ⟨w', hw', -, hty, -⟩ := wordTermOk_some hto'
+  obtain ⟨tW, htW, hvW⟩ := wordTy_value hty
+  obtain ⟨x, mx, hx, -, hmx, -, hvx, hox, -⟩ := U.topnd hb hE (a := wd)
+    (by rw [ht]; simp [HTerm.skel, Term.args]) htW hvW hw'
+  have hwx : hst.word x = mx := vrel_exact hI hvx hox fun hz => U.obsWordTerm hb (Or.inr ht) hz
+  have hr := run_revertBareWord hto' O cM I (nw := mx)
+    (fun w'' h => by rw [hw'] at h; cases h; exact hmx) hres
+  subst hr
+  exact Or.inl ⟨_, by simp [stepTerm, ht, hx, hwx], excuses_exit⟩
+
 /-- Every block's terminator. -/
 theorem FnUnp.termObl {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
     (hS : SecChecked src low efp r) (I : Fe.EVM.Env) (cM : Ctx) :
@@ -873,8 +1016,8 @@ theorem FnUnp.termObl {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be r
       rw [← ht]; exact U.termCode I cM hb ht hto O hI hE hres
     | revertWord s wd =>
       rw [← ht]; exact U.termWord I cM hb ht hto O hI hE hres
-    | returnWord w => rw [ht] at hto; simp [termOk] at hto
-    | revertBareWord w => rw [ht] at hto; simp [termOk] at hto
+    | returnWord w => rw [← ht]; exact U.termReturnWord I cM hb ht hto O hI hE hres
+    | revertBareWord w => rw [← ht]; exact U.termRevertBareWord I cM hb ht hto O hI hE hres
     | base t =>
       rw [ht] at hto
       simp only [termOk, Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at hto

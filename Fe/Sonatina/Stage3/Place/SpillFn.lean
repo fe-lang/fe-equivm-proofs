@@ -34,7 +34,7 @@ theorem FnUnp.tshape (U : FnUnp src low r fn fr fl e me be rs)
     (hnoret : ∀ b ∈ fn.f.blocks, ∀ o l, b.term ≠ .returnCode o l) :
     ∀ b ∈ fn.f.blocks, ∀ mb ms cs, fn.pos b b.body.length = some (mb, ms, cs) →
       ∀ mblk, fn.c.mf.block? mb = some mblk →
-        ms = [] ∨ ((∀ s ∈ ms, LowStmt s) ∧ mblk.term = .evmRevert (imm 0) (imm 36)) := by
+        ms = [] ∨ ((∀ s ∈ ms, LowStmt s) ∧ LowTerm mblk.term) := by
   intro b hb mb ms cs hp mblk hmblk
   obtain ⟨mb₀, mblk₀, tbk, ms₀, cs₀, dss, tblk, -, hpos, htb, -, htblk, hto, -⟩ := U.walkOk hb
   rw [hpos] at hp
@@ -53,7 +53,7 @@ theorem FnUnp.tshape (U : FnUnp src low r fn fr fl e me be rs)
     rw [ht] at hto
     have hto' : revertWordOk fn.c fn.F.vm s wd ms tblk.term = true := hto
     obtain ⟨w', hw', hmt, -, -, hsel⟩ := revertWordOk_some hto'
-    refine Or.inr ⟨?_, hmt⟩
+    refine Or.inr ⟨?_, Or.inl hmt⟩
     rcases hsel with ⟨b', v, rfl, rfl⟩ | ⟨x, s', t, rfl, hs', hne, rfl⟩
     · intro st hst
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hst
@@ -66,8 +66,26 @@ theorem FnUnp.tshape (U : FnUnp src low r fn fr fl e me be rs)
       · exact LowStmt.ro (LowRO.pure rfl)
       · exact LowStmt.store (a := 0) (by norm_num)
       · exact LowStmt.store (a := 4) (by norm_num)
-  | returnWord w => rw [ht] at hto; simp [termOk] at hto
-  | revertBareWord w => rw [ht] at hto; simp [termOk] at hto
+  | returnWord wd =>
+    rw [ht] at hto
+    have hto' : wordTermOk fn.c fn.F.vm wd ms tblk.term returnWordTerm = true := hto
+    obtain ⟨w', hw', hmt, -, hms⟩ := wordTermOk_some hto'
+    subst hms
+    refine Or.inr ⟨?_, Or.inr (Or.inl hmt)⟩
+    intro st hst
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hst
+    subst hst
+    exact LowStmt.store (a := 0) (by norm_num)
+  | revertBareWord wd =>
+    rw [ht] at hto
+    have hto' : wordTermOk fn.c fn.F.vm wd ms tblk.term revertBareWordTerm = true := hto
+    obtain ⟨w', hw', hmt, -, hms⟩ := wordTermOk_some hto'
+    subst hms
+    refine Or.inr ⟨?_, Or.inr (Or.inr hmt)⟩
+    intro st hst
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hst
+    subst hst
+    exact LowStmt.store (a := 0) (by norm_num)
 
 /-- The footprint table at the name of a function of the section is the function's. -/
 theorem mkFn_fp {src : HSection} {low : Module} {r : Record} {efp : Option Nat} {k : Nat}

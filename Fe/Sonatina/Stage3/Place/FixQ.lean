@@ -416,7 +416,7 @@ def fixStmtOk (O : Orig) (M : List Nat) (t : Nat) (s : HStmt) : Bool :=
 def fixTermOk (O : Orig) (M : List Nat) (t : Nat) (tm : HTerm) : Bool :=
   match tm with
   | .base (.jump _) | .base .evmStop | .base .evmInvalid | .base .unreachable | .returnCode ..
-  | .revertWord .. => true
+  | .revertWord .. | .returnWord .. | .revertBareWord .. => true
   | .base (.br c _ _) => fixNoT O t c
   | .base (.brTable s _ cs) => fixNoT O t s && cs.all (fixNoT O t ·.1)
   | .base (.evmReturn a l) | .base (.evmRevert a l) => fixInM M a || isZeroImm l
