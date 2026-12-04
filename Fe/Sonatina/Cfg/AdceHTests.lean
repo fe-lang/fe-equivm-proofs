@@ -7,18 +7,21 @@ import Fe.Sonatina.H.Parse
 `AdceH.checkFunc` on hand-written pairs in the IR text syntax (read by the handover reader) and on a
 real pair of corpus v17 (the `input` function of FeConstant: `mem_adce` removes the `agg.make`
 of a legalized aggregate).  Each accepted pair is accepted by `checkFunc` and by `whyFunc`; each
-rejected one is rejected by both, for the reason `whyFunc` names.
+rejected one is rejected by both, for the reason `whyFunc` names.  The helpers take the symbols the
+check is given (`checkFuncS`, `whyFuncS`) as a last argument, none by default.
 
 Accepted: a dead `agg.make`; a dead `extract_value` and the `agg.make` it reads; dead scalar and
 aggregate `mload`s; a dead `gep`; a dead phi and the `agg.make`s it joins; a dead phi over a back
-edge together with the `gep` that feeds it; a removed statement in the other block of its operand.
+edge together with the `gep` that feeds it; a removed statement in the other block of its operand; a
+dead `sym_addr` of a symbol the check is given, and the dead statement that reads it.
 
 Rejected: a removed call, store, `alloca`, `clz`; a removed statement whose result a kept statement,
 phi (on a back edge) or terminator names; the statements reordered or changed; a block removed; the
 terminator changed; an extra statement; an `extract_value` or `mload` whose result type is not the
 one it gives (the input would be stuck at the binding); an `agg.make` with a field of the wrong
 type; a `gep` with a variable index; a phi with an operand of another type; an input that fails
-`hPre`.
+`hPre`; a `sym_addr` of a symbol the check is not given (or given none, or the symbol of a section
+that declares it at no word), or declared at a type other than `i256`.
 -/
 
 namespace Fe.Sonatina.Cfg.AdceH.Tests
@@ -40,27 +43,28 @@ def readFn (types : List String) (fn : String) : List (String × List Ty) × HFu
   let (s, _, f) := readMod types fn
   (s, f)
 
-def why (types : List String) (pre post : String) : Option String :=
+def why (types : List String) (pre post : String) (syms : List String := []) : Option String :=
   let (s, g, f) := readMod types pre
-  whyFunc s g f (readFn types post).2
+  whyFuncS s g syms f (readFn types post).2
 
-/-- `checkFunc` and `whyFunc` agree. -/
-def agree (types : List String) (pre post : String) : Bool :=
+/-- `checkFuncS` and `whyFuncS` agree. -/
+def agree (types : List String) (pre post : String) (syms : List String := []) : Bool :=
   let (s, g, f) := readMod types pre
-  checkFunc s g f (readFn types post).2 == (why types pre post).isNone
+  checkFuncS s g syms f (readFn types post).2 == (why types pre post syms).isNone
 
 def has (s sub : String) : Bool := (s.splitOn sub).length > 1
 
-def accepts (types : List String) (pre post : String) : Bool :=
+def accepts (types : List String) (pre post : String) (syms : List String := []) : Bool :=
   let (s, g, f) := readMod types pre
-  (checkFunc s g f (readFn types post).2 && agree types pre post) ||
-    dbgTrace s!"rejected: {repr (why types pre post)}" fun _ => false
+  (checkFuncS s g syms f (readFn types post).2 && agree types pre post syms) ||
+    dbgTrace s!"rejected: {repr (why types pre post syms)}" fun _ => false
 
 /-- The pair is rejected, with a reason that contains `r`. -/
-def rejects (r : String) (types : List String) (pre post : String) : Bool :=
+def rejects (r : String) (types : List String) (pre post : String) (syms : List String := []) :
+    Bool :=
   let (s, g, f) := readMod types pre
-  let w := why types pre post
-  (!checkFunc s g f (readFn types post).2 && agree types pre post && w.any (has · r)) ||
+  let w := why types pre post syms
+  (!checkFuncS s g syms f (readFn types post).2 && agree types pre post syms && w.any (has · r)) ||
     dbgTrace s!"expected {repr r}, got {repr w}" fun _ => false
 
 def l1 : List String := ["type @layout_1 = {i256};"]
@@ -307,6 +311,80 @@ def gA : HGlobal := ⟨"a", .array (.int 64) 3, .array [.int 10, .int 20, .int 3
 #guard !constRefOk [] [gA] (.constRef (.int 64)) (.array (.int 64) 3) "a"
 #guard !constRefOk [("t", [.constRef (.int 64)])] [⟨"t", .struct "t", .struct [.int 1]⟩] (.constRef (.struct "t"))
   (.struct "t") "t"
+
+/-! ## Symbols: a dead `sym_addr` of a symbol the check is given
+
+`sym_addr $S` gives the symbol's address when the section declares it and is stuck when it does not,
+which the check cannot see: it is given the names the section declares (`HSection.declared`), and
+removes only a `sym_addr` of one of them, declared at `i256`.  `checkFunc`, which is given none, keeps
+every `sym_addr`. -/
+
+def symPre (stmts : String) : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        @STMTS@
+        v2.i256 = call %g;
+        return v2;
+}
+".replace "@STMTS@" stmts
+def symPost : String := symPre ""
+def symDead : String := symPre "v1.i256 = sym_addr $S;"
+
+-- accepted when the check is given the symbol (among others)
+#guard accepts [] symDead symPost (syms := ["$S"])
+#guard accepts [] symDead symPost (syms := ["$T", "$S"])
+-- refused when it is given none, another name or a prefix of the name (the pair is the same)
+#guard rejects "a symbol the section does not declare" [] symDead symPost
+#guard rejects "a symbol the section does not declare" [] symDead symPost (syms := [])
+#guard rejects "a symbol the section does not declare" [] symDead symPost (syms := ["$T"])
+#guard rejects "a symbol the section does not declare" [] symDead symPost (syms := ["$", "S", "$S2"])
+-- `checkFunc` is `checkFuncS` of no symbols
+#guard
+  let (s, g, f) := readMod [] symDead
+  !checkFunc s g f (readFn [] symPost).2 &&
+    (whyFunc s g f (readFn [] symPost).2).any (has · "a symbol the section does not declare")
+-- nothing removed: accepted whatever the check is given
+#guard accepts [] symDead symDead
+#guard accepts [] symDead symDead (syms := ["$S"])
+-- the value is declared at a type other than `i256`: the input would be stuck at the binding
+#guard rejects "whose result is not declared at i256" [] (symPre "v1.i32 = sym_addr $S;") symPost
+  (syms := ["$S"])
+#guard rejects "whose result is not declared at i256" [] (symPre "v1.*i256 = sym_addr $S;") symPost
+  (syms := ["$S"])
+-- `sym_size` is not removed (not proved)
+#guard rejects "a symbol lookup is stuck" [] (symPre "v1.i256 = sym_size $S;") symPost (syms := ["$S"])
+
+/- Used by a kept statement: removing the `sym_addr` alone is refused as the removal of any used value
+   is (the output names it), whatever the check is given. -/
+def symKept (stmts : String) : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        @STMTS@
+        v3.i256 = add v0 v1;
+        return v3;
+}
+".replace "@STMTS@" stmts
+#guard rejects "named in the output" [] (symKept "v1.i256 = sym_addr $S;") (symKept "") (syms := ["$S"])
+#guard accepts [] (symKept "v1.i256 = sym_addr $S;") (symKept "v1.i256 = sym_addr $S;") (syms := ["$S"])
+
+/- Used by a dead statement: both go, or the reader alone (which needs no symbol); the `sym_addr`
+   alone is refused, for the reader that stays. -/
+def symChain : String := symPre "v1.i256 = sym_addr $S;\n        v3.i256 = add v0 v1;"
+#guard accepts [] symChain symPost (syms := ["$S"])
+#guard accepts [] symChain symDead (syms := ["$S"])
+#guard accepts [] symChain symDead
+#guard rejects "a symbol the section does not declare" [] symChain symPost
+#guard rejects "named in the output" [] symChain (symPre "v3.i256 = add v0 v1;") (syms := ["$S"])
+
+/- The symbols of a section that its context declares at an address that fits a word (the name is
+   looked up as `HSection.ctx` looks it up, the first entry of the name). -/
+def symSec (syms : List (String × Nat × Nat)) : HSection := { (default : HSection) with symbols := syms }
+#guard (symSec []).declared == []
+#guard (symSec [("$S", 5, 7), ("$T", 2 ^ 256, 0), ("$U", 2 ^ 256 - 1, 0)]).declared == ["$S", "$U"]
+#guard (symSec [("$V", 2 ^ 256, 0), ("$V", 3, 0)]).declared == []
+#guard accepts [] symDead symPost (syms := (symSec [("$S", 5, 7), ("$T", 1, 1)]).declared)
+-- an address past a word: the input would be stuck at the binding, so the check is not given the symbol
+#guard rejects "a symbol the section does not declare" [] symDead symPost (syms := (symSec [("$S", 2 ^ 256, 7)]).declared)
 
 /-! ## Scalar statements -/
 

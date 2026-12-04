@@ -6,7 +6,7 @@ import Fe.Sonatina.Cfg.AggFacts
 
 `DeadAt c I env st s`: the statement `s`, at an environment and state, steps to values that bind in
 the same state, or halts `ub` or `exhausted` (which excuse any output).  This file proves it of the
-scalar statements `rmInst` accepts, at operands that evaluate to values that fit their declared
+scalar statements `rmInstS` accepts, at operands that evaluate to values that fit their declared
 types (`DefinedH.OperandOk`, which `DefinedH.stmt_uses` gives at a point of the input): a binary
 operation, a comparison, `iszero`, `not`, `neg`, a cast, `trunc_nuw`, `select`, `black_box`
 and an overflow operation.  What each needs is that H's run is not stuck: its operands have a value
