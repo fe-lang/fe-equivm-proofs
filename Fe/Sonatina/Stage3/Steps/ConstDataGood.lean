@@ -22,12 +22,6 @@ theorem lookup_cons_ne {α β : Type} [BEq α] [LawfulBEq α] {k x : α} (h : x 
   have : (x == k) = false := by simp [h]
   simp [List.lookup, this]
 
-theorem distinct_nodup : ∀ {xs : List Nat}, distinct xs = true → xs.Nodup
-  | [], _ => List.nodup_nil
-  | x :: xs, h => by
-    simp only [distinct, Bool.and_eq_true, Bool.not_eq_true'] at h
-    exact List.nodup_cons.mpr ⟨by simpa using h.1, distinct_nodup h.2⟩
-
 /-! ## Tables grow -/
 
 /-- The tables of `st'` extend those of `st`. -/
@@ -665,6 +659,9 @@ inductive StmtSpec (fx : Fx) (st : St) (s : HStmt) (bo : List HStmt) : St → Li
   | affine {d : Nat} {ty : Ty} {r : Operand} {o : COrigin} {st' : St} {rest : List HStmt} :
       s = ⟨[(d, ty)], .constLoad ty r⟩ → originOf st r = some o → Ty.value ty = true →
       stepLoadAffine fx st d ty o bo = .ok (st', rest) → StmtSpec fx st s bo st' rest
+  | table {d : Nat} {ty : Ty} {r : Operand} {o : COrigin} {st' : St} {rest : List HStmt} :
+      s = ⟨[(d, ty)], .constLoad ty r⟩ → originOf st r = some o → Ty.value ty = true →
+      stepLoadTable fx st d ty o bo = .ok (st', rest) → StmtSpec fx st s bo st' rest
   | agg {d : Nat} {ty : Ty} {r : Operand} {o : COrigin} {st' : St} {rest : List HStmt} :
       s = ⟨[(d, ty)], .constLoad ty r⟩ → originOf st r = some o → Ty.value ty = false →
       stepLoadAgg fx st d ty o bo = .ok (st', rest) → StmtSpec fx st s bo st' rest
@@ -798,6 +795,22 @@ theorem good_affine {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COrigin} {b
   exact ⟨fun k o' ho => ho, fun k op ho => by
       have : k ≠ d := fun hkd => by subst hkd; simp [St.newKey, ho] at hnk
       simpa [lookup_cons_ne this] using ho, fun _ _ h => h, fun q hq => List.mem_append_right _ hq⟩
+
+theorem good_table {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COrigin} {bo rest : List HStmt} (hg : Good fx st)
+    (hfd : DstOk fx d) (h : stepLoadTable fx st d ty o bo = .ok (st', rest)) : Good fx st' ∧ st.Ext st' := by
+  obtain ⟨g, p, x, gl, n₀, item, items, r, st1, hty, hoty, hroot, hpin, hdyn, hgl, hpath, hfit, hnk, hm, hst'⟩ := stepLoadTable_spec h
+  obtain ⟨⟨O, hst1, hf, hnd, hr⟩, -, -⟩ := matchTable_state _ _ _ _ _ _ _ _ hm
+  subst hst1 hst'
+  have h1 : Final fx { st with owned := O.map (·, d) ++ st.owned } :=
+    hg.final.owned_ext rfl rfl rfl (xs := O) (tag := fun _ => d) rfl (fun y hy => (hf y hy).1) (fun y hy => (hf y hy).2) hnd
+  have hrO : r ∈ O := (hr r rfl).resolve_right (by simp)
+  have h2 := h1.addSub (d := d) (op := .var r) hnk hfd (fun y hy => by
+    cases hy
+    exact List.mem_append_left _ (List.mem_map.mpr ⟨r, hrO, rfl⟩)) ⟨r, rfl⟩
+  exact ⟨hg.of_final (h2.congr rfl rfl rfl rfl) rfl (fun q hq => List.mem_append_right _ hq),
+    ⟨fun k o' ho => ho, fun k op ho => by
+      have : k ≠ d := fun hkd => by subst hkd; simp [St.newKey, ho] at hnk
+      simpa [lookup_cons_ne this] using ho, fun _ _ h => h, fun q hq => List.mem_append_right _ hq⟩⟩
 
 theorem matchMake_var {fx : Fx} {key : Nat} {ty : Ty} {args : List AggArg} {st st' : St} {r : Operand} {rest rest' : List HStmt}
     (h : matchMake fx key ty args st rest = .ok (r, st', rest')) : ∃ d, r = .var d := by
@@ -964,6 +977,9 @@ theorem good_stmt {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStmt} (hg
   | @affine d ty r o st' rest hs ho hv h =>
     subst hs
     exact good_affine hg (hds (d, ty) (by simp)) h
+  | @table d ty r o st' rest hs ho hv h =>
+    subst hs
+    exact good_table hg (hds (d, ty) (by simp)) h
   | @agg d ty r o st' rest hs ho hv h =>
     subst hs
     obtain ⟨x, rfl, hx⟩ := originOf_var ho
@@ -1050,7 +1066,14 @@ theorem stepStmt_spec {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStmt}
               exact .affine rfl ho hv (by rw [ha, h])
             | error e =>
               simp only [ha] at h
-              exact .scalar rfl ho hv h
+              cases ht : stepLoadTable fx st d T o bo with
+              | ok r =>
+                rw [ht] at h
+                simp only [pure, Except.pure, Except.ok.injEq] at h
+                exact .table rfl ho hv (by rw [ht, h])
+              | error e' =>
+                simp only [ht] at h
+                exact .scalar rfl ho hv h
           · rw [if_neg hv] at h
             exact .agg rfl ho (by simpa using hv) h
     | base i =>
@@ -1076,6 +1099,9 @@ theorem StmtSpec.suffix {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStm
     obtain ⟨g, p, x, gl, items, c₀, k, d1, d2, st1, hty, hoty, hroot, hpin, hdyn, hform, hfind, hpath, hprog, hbnd, hbo, hf2, hnk, hcl, hst'⟩ := stepLoadAffine_spec hstep
     rw [hbo]
     exact List.suffix_cons _ _
+  | table hs ho hv hstep =>
+    obtain ⟨g, p, x, gl, n₀, item, items, r, st1, hty, hoty, hroot, hpin, hdyn, hgl, hpath, hfit, hnk, hm, hst'⟩ := stepLoadTable_spec hstep
+    exact (matchTable_state _ _ _ _ _ _ _ _ hm).2.1
   | agg hs ho hv hstep =>
     cases stepLoadAgg_spec hstep with
     | defer => exact List.suffix_refl _
@@ -1187,6 +1213,11 @@ theorem stmt_fz {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStmt} (h : 
   | affine hs ho hv hstep =>
     obtain ⟨g, p, x, gl, items, c₀, k, d1, d2, st1, hty, hoty, hroot, hpin, hdyn, hform, hfind, hpath, hprog, hbnd, hbo, hf2, hnk, hcl, hst'⟩ := stepLoadAffine_spec hstep
     obtain ⟨hst1, -, -⟩ := St.claim_eq hcl
+    subst hst1 hst'
+    rfl
+  | table hs ho hv hstep =>
+    obtain ⟨g, p, x, gl, n₀, item, items, r, st1, hty, hoty, hroot, hpin, hdyn, hgl, hpath, hfit, hnk, hm, hst'⟩ := stepLoadTable_spec hstep
+    obtain ⟨⟨O, hst1, -⟩, -, -⟩ := matchTable_state _ _ _ _ _ _ _ _ hm
     subst hst1 hst'
     rfl
   | agg hs ho hv hstep =>

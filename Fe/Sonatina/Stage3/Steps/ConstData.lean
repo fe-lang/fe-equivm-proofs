@@ -15,10 +15,9 @@ address of the data.  The data is a blob `$__sonatina_const_words_*: [i8; N]` th
 same, every other function is matched statement by statement against the window the pass writes for the statement of `S`
 (`checkFunc`); the reasons are in `whySec`.  The design and the statement of its soundness are `s3/constdata/DESIGN.md`.
 
-Tier 1 (this file): carriers erased or materialized for a call, scalar loads copied from the code (`S3`), aggregate loads stored by an
-`obj.store` (zero fill `A1a`, bulk copy `A1b`) or built by `agg.make` (`A2a`), `constref` parameters.  Not here (tier 2): the
-affine lookup `S2`, `A1c` (inline `obj.store`s), `A2b` (a fresh `obj.alloc`).  A function with one of them is refused with the reason
-`unmatched …`.
+Windows: carriers erased or materialized for a call, scalar loads copied from the code (`S3`), the affine lookup (`S2`) and the table of
+indicator sums (`Table`), aggregate loads stored by an `obj.store` (zero fill `A1a`, bulk copy `A1b`, leaf by leaf) or built by `agg.make`
+(`A2a`) or copied into a new object (`A2b`), `constref` parameters.  A function with another window is refused with the reason `unmatched …`.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.ConstData
@@ -473,6 +472,45 @@ def stepLoadAffine (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : L
     | _, _, _, _ => throw s!"unmatched affine const.load v{d}"
   | _ => throw s!"unmatched affine const.load v{d}"
 
+/-- The table `c0 = w_0, w_1, …` as the output reads it without the code (`Table`): for each element `k ≥ 1` the terms
+    `e = eq x k; z = zext e i256; m = mul z δ; a = add acc m`, `δ` the element's word less the first (mod `2^256`) and `acc` the sum so far
+    (the first word for `k = 1`).  The sum is `r`, the last `a`. -/
+def matchTable (fx : Fx) (key x c0 : Nat) : Nat → List GInit → Operand → St → List HStmt →
+    Except String (Operand × St × List HStmt)
+  | _, [], acc, st, bo => pure (acc, st, bo)
+  | k, .int n :: rest, acc, st, bo =>
+    match bo with
+    | ⟨[(e, .int 1)], .base (.cmp .eq (.var x') (.imm 256 k'))⟩ :: ⟨[(z, .int 256)], .base (.cast .zext (.var e') (.int 256))⟩ ::
+        ⟨[(m, .int 256)], .base (.bin .mul (.var z') (.imm 256 δ))⟩ :: ⟨[(a, .int 256)], .base (.bin .add acc' (.var m'))⟩ :: bo' =>
+      match st.claim key [e, z, m, a] with
+      | some st1 =>
+        if x' == x && k' == k && e' == e && z' == z && m' == m && decide (acc' = acc) && intFits 256 n &&
+            δ == (wrap 256 n + 2 ^ 256 - c0) % 2 ^ 256 && fx.fresh e && fx.fresh z && fx.fresh m && fx.fresh a then
+          matchTable fx key x c0 (k + 1) rest (.var a) st1 bo'
+        else throw "a term of the indicator sum that is not the table's"
+      | none => throw "a term of the indicator sum that is not the table's"
+    | _ => throw "the output lacks a term of the indicator sum"
+  | _, _, _, _, _ => throw "a table of something other than integers"
+
+/-- A scalar `const.load` at a variable index of a small table whose words are no progression (`Table`): the pass reads no code and
+    computes the sum `c0 + Σ (x == k) * (w_k - c0)`.  Like the affine lookup it needs the pin: the reference is the global at `p ++ [word of x]`. -/
+def stepLoadTable (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : List HStmt) : Except String (St × List HStmt) :=
+  match o.root, o.pin, o.dyn with
+  | .global g, some p, [(x, 1)] =>
+    match fx.cx.globals.find? (·.name == g) with
+    | some gl =>
+      match evalConstPath fx.cx.structs gl.ty gl.init p with
+      | .ok (.array (.int 256) len) (.array (.int n₀ :: item :: items)) =>
+        if ty == .int 256 && o.ty == ty && items.length + 2 == len && intFits 256 n₀ && st.newKey d then
+          match matchTable fx d x (wrap 256 n₀) 1 (item :: items) (.imm 256 (wrap 256 n₀)) st bo with
+          | .ok (.var r, st1, bo1) => pure ({ st1 with sub := (d, .var r) :: st1.sub }, bo1)
+          | .ok (.imm .., _, _) => throw s!"unmatched table const.load v{d}"
+          | .error e => throw e
+        else throw s!"unmatched table const.load v{d}"
+      | _ => throw s!"unmatched table const.load v{d}"
+    | none => throw s!"unmatched table const.load v{d}"
+  | _, _, _ => throw s!"unmatched table const.load v{d}"
+
 /-- What an aggregate load reads, when it is static: the initializer at the path of a reference to a global, which must be of
     the type and fit it. -/
 def staticLeaf (fx : Fx) (ty : Ty) (o : COrigin) : Option GInit :=
@@ -734,7 +772,10 @@ def stepStmt (fx : Fx) (st : St) (s : HStmt) (bo : List HStmt) : Except String (
       else if Ty.value ty then
         match stepLoadAffine fx st d ty o bo with
         | .ok r => pure r
-        | .error _ => stepLoadScalar fx st d ty o bo
+        | .error _ =>
+          match stepLoadTable fx st d ty o bo with
+          | .ok r => pure r
+          | .error _ => stepLoadScalar fx st d ty o bo
       else stepLoadAgg fx st d ty o bo
     | none =>
       if staleRef st r then throw "const.load: a reference with a dynamic index made in another block (no reaching-definition condition)"
