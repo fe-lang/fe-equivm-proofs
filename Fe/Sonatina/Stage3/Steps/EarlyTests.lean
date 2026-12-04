@@ -320,7 +320,8 @@ def recOf (t0 t1 t2 : String) (agg : List HFunc := []) (d : List HFunc := [readF
 /-! ## The checkers of the passes of the groups
 
 Each step of a pass is checked by the checker of its kind: `adce` and `aggregate_scalarize` by `AdceNorm`, `cfg_cleanup` by `Merge`,
-`mem_adce` and `mem_cfg_cleanup` by `AdceNorm` and `Merge`, the functions `prune_funcs` dropped by `Prune`.  A pass with a step of
+`mem_adce` and `mem_cfg_cleanup` by `AdceNorm` and `Merge`, `load_store` at place 65 by `AdceNorm` (dead `evm_malloc`s), the functions
+`prune_funcs` dropped by `Prune`.  A pass with a step of
 another kind refuses it, with the kind as the reason, even if covered steps come before; a step that lists no function is accepted. -/
 
 #eval show IO Unit from do
@@ -368,6 +369,25 @@ another kind refuses it, with the kind as the reason, even if covered steps come
     unless p == "dead_alloca_trees" && (r.splitOn "dead_slots: main: no checker for the step kind dead_slots").length > 1 do
       fail s!"dead_alloca_trees: dead_slots: `{p}`, `{r}`"
   | none => fail "dead_alloca_trees: dead_slots accepted"
+  -- the last `load_store` of the raw cleanup (the twenty-second pass, place 65) removes dead `evm_malloc`s: `AdceNorm`
+  let atLast (ss : List Group.Sub) : List Group.Step := (Group.empty rawPcs).set 21 (.step ⟨ss, ⟨[], []⟩⟩)
+  unless Group.check rawPcs (atLast [⟨"load_store", l (withDead m1 "v8.*i256 = evm_malloc 32.i256;")⟩]) (objOf m1) &&
+      (Group.why rawPcs (atLast [⟨"load_store", l (withDead m1 "v8.*i256 = evm_malloc 32.i256;")⟩]) (objOf m1)).isNone do
+    fail "load_store: a dead evm_malloc"
+  -- not an `evm_malloc` of a variable size, nor a store: the step is refused by `AdceNorm`, not for lack of a checker
+  for dead in ["v8.*i256 = evm_malloc v0;", "v8.i256 = evm_sload 0.i256;\n        mstore v0 v8 i256;"] do
+    match Group.why rawPcs (atLast [⟨"load_store", l (withDead m1 dead)⟩]) (objOf m1) with
+    | some (p, _, r) =>
+      unless p == "load_store" && (r.splitOn "load_store: main: ").length > 1 &&
+          (r.splitOn "no checker for the step kind").length == 1 do
+        fail s!"load_store: {dead}: `{p}`, `{r}`"
+    | none => fail s!"load_store: {dead} accepted"
+  -- the other `load_store` passes have no checker
+  match Group.why rawPcs ((Group.empty rawPcs).set 7 (.step ⟨[⟨"load_store", l m1⟩], ⟨[], []⟩⟩)) (objOf m1) with
+  | some (p, _, r) =>
+    unless p == "load_store" && (r.splitOn "no checker for the step kind load_store").length > 1 do
+      fail s!"load_store at place 51: `{p}`, `{r}`"
+  | none => fail "load_store at place 51 accepted"
   -- the word terminals' pass is not plugged in (`reuse_terminal_word_buffers`, the twentieth)
   match Group.why rawPcs ((Group.empty rawPcs).set 19 (.step ⟨[⟨"reuse_terminal_word_buffers", l m1⟩], ⟨[], []⟩⟩)) (objOf m1) with
   | some (p, _, _) => unless p == "reuse_terminal_word_buffers" do fail s!"reuse_terminal_word_buffers: `{p}`"

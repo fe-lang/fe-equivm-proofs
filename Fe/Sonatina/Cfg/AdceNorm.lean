@@ -15,10 +15,10 @@ that check each of them are proved:
   to it;
 * `checkTunnelH` (`Rel.eq`): the empty blocks the output lacks are removed, the edges into them
   retargeted;
-* `AdceAlloc.checkFunc` (`Rel.injSub`): dead `alloca`s removed.
+* `AdceAlloc.checkFunc` (`Rel.injLeSub`): dead `alloca`s and `evm_malloc`s removed.
 
 `checkFunc structs f f'` runs them in rounds, each one hop, from the input `f` to an intermediate function `g`
-that the output is the removal of the empty blocks and the dead `alloca`s of.  A round collapses the
+that the output is the removal of the empty blocks and the dead `alloca`s and `evm_malloc`s of.  A round collapses the
 branches that the output has as jumps, or that lie in a block it lacks, whose targets reach one block now
 (`collapseStep?`); if there is none, it removes the statements and phis that the output does not define and
 nothing left names (`deadStep?`); if there is none, it ends (`finish`).  The functions between the hops are
@@ -29,9 +29,9 @@ and its statements go, then the block that branched to it collapses, and so on; 
 the one round of `AdceVia`.
 
 `finish`: the output is `g` without its empty blocks (`checkTunnelH g f'`) and, if `g` has dead `alloca`s, also
-without them (`AdceAlloc.checkFunc`, at the injection).  `alloca`s stay in the intermediate functions until
-then, because removing one needs the injection (`Rel.injSub`), which does not compose with another injection
-hop; so a removed block that has an `alloca` is refused.  The cost the kernel pays on a pair with no collapse
+without them (`AdceAlloc.checkFunc`, at the injection).  `alloca`s and `evm_malloc`s stay in the intermediate functions until
+then, because removing one needs the injection (`Rel.injLeSub`), which does not compose with another injection
+hop; so a removed block that has an allocation is refused.  The cost the kernel pays on a pair with no collapse
 is `AdceH.checkFunc`'s (`hPre` and the merge of the statements) and `checkTunnelH`'s, as `AdceVia`'s, plus
 the inference, which compares the statements by their results and no further.
 -/
@@ -99,9 +99,9 @@ def collapseStep? (g f' : HFunc) : Option HFunc :=
       | none => b }
   else none
 
-def isAllocaStmt (s : HStmt) : Bool :=
+def isAllocStmt (s : HStmt) : Bool :=
   match s.inst with
-  | .base (.alloca _) => true
+  | .base (.alloca _) | .base (.malloc _) => true
   | _ => false
 
 /-- The statements of `g`'s block, each with whether it is a candidate for removal: the output's block
@@ -109,10 +109,10 @@ def isAllocaStmt (s : HStmt) : Bool :=
     comparing the statements: the hop does); an `alloca` stays. -/
 def classify : List HStmt → List HStmt → List (HStmt × Bool)
   | [], _ => []
-  | s :: ss, [] => (s, !s.dsts.isEmpty && !isAllocaStmt s) :: classify ss []
+  | s :: ss, [] => (s, !s.dsts.isEmpty && !isAllocStmt s) :: classify ss []
   | s :: ss, t :: ts =>
     if s.dsts == t.dsts then (s, false) :: classify ss ts
-    else (s, !s.dsts.isEmpty && !isAllocaStmt s) :: classify ss (t :: ts)
+    else (s, !s.dsts.isEmpty && !isAllocStmt s) :: classify ss (t :: ts)
 
 /-- A phi the output's block lacks (the output has no such block: `none`). -/
 def candPhi (b' : Option HBlock) (φ : Phi) : Bool :=
@@ -179,14 +179,14 @@ def plus (g f' : HFunc) : HFunc :=
 /-! ## The check -/
 
 /-- Some `alloca` of `g` has a result the output does not define. -/
-def hasDeadAlloca (g f' : HFunc) : Bool :=
+def hasDeadAlloc (g f' : HFunc) : Bool :=
   g.blocks.any fun b => b.body.any fun s =>
-    isAllocaStmt s && !((outBlock f' b.id).any fun o => o.body.any (·.dsts == s.dsts))
+    isAllocStmt s && !((outBlock f' b.id).any fun o => o.body.any (·.dsts == s.dsts))
 
 /-- The end: the output is `g` without its empty blocks and, if `g` has dead `alloca`s, which `AdceAlloc`
-    removes, without them.  (`hasDeadAlloca` only chooses between the two checks.) -/
+    removes, without them.  (`hasDeadAlloc` only chooses between the two checks.) -/
 def finish (structs : List (String × List Ty)) (f' g : HFunc) : Bool :=
-  if hasDeadAlloca g f' then AdceAlloc.checkFunc structs (plus g f') f' && checkTunnelH g (plus g f')
+  if hasDeadAlloc g f' then AdceAlloc.checkFunc structs (plus g f') f' && checkTunnelH g (plus g f')
   else checkTunnelH g f'
 
 /-- Rounds of one hop: a collapse of the branches that now lead to one block, else the removal of the
@@ -210,16 +210,16 @@ def checkFunc (structs : List (String × List Ty)) (f f' : HFunc) : Bool :=
 
 theorem finish_sound {structs : List (String × List Ty)} {f' g : HFunc}
     (h : finish structs f' g = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) :
-    FuncSim (HLang c I) (Rel.injSub c I) f' g := by
+    FuncSim (HLang c I) (Rel.injLeSub c I) f' g := by
   unfold finish at h
   split at h
   · simp only [Bool.and_eq_true] at h
     exact FuncSim.trans_inj_eq (AdceAlloc.checkFunc_sound h.1 c I hc) (tunnelH_funcSim h.2 c I)
-  · exact FuncSim.trans_inj_eq (FuncSim.refl (fundInjSub c I) f') (tunnelH_funcSim h c I)
+  · exact FuncSim.trans_inj_eq (FuncSim.refl (fundInjLeSub c I) f') (tunnelH_funcSim h c I)
 
 theorem go_sound {structs : List (String × List Ty)} {f' : HFunc} (c : H.Ctx) (I : ExecutionEnv)
     (hc : c.structs = structs) :
-    ∀ (n : Nat) (g : HFunc), go structs f' n g = true → FuncSim (HLang c I) (Rel.injSub c I) f' g
+    ∀ (n : Nat) (g : HFunc), go structs f' n g = true → FuncSim (HLang c I) (Rel.injLeSub c I) f' g
   | 0, _, h => by simp [go] at h
   | n + 1, g, h => by
     unfold go at h
@@ -238,7 +238,7 @@ theorem go_sound {structs : List (String × List Ty)} {f' : HFunc} (c : H.Ctx) (
 
 theorem checkFunc_sound {structs : List (String × List Ty)} {f f' : HFunc}
     (h : checkFunc structs f f' = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) :
-    FuncSim (HLang c I) (Rel.injSub c I) f' f :=
+    FuncSim (HLang c I) (Rel.injLeSub c I) f' f :=
   go_sound c I hc _ _ h
 
 end Fe.Sonatina.Cfg.AdceNorm
