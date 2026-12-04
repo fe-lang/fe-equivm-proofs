@@ -6,9 +6,9 @@ import Fe.Sonatina.Stage3.Steps.S13
 import Fe.Sonatina.Stage3.Steps.Tunnel
 
 /-!
-# The memory legalization (sidecar version 12)
+# The memory legalization (sidecar version 13)
 
-A sidecar of version 12 records, before the passes of `Pre.lean` and after the forty-one passes of the EVM pipeline before the
+A sidecar of version 13 records, before the passes of `Pre.lean` and after the forty-one passes of the EVM pipeline before the
 memory legalization (kept as strings, `S13Read.lean`'s `EarlyRec`), the memory legalization (`legalize_edge_split`,
 `mem_legalize`, `mem_cleanup`: steps `dead_slots`, `mem_adce` and `mem_cfg_cleanup`, as many as it has) and the raw memory
 cleanup after it, twenty-two passes (`Group.rawPasses`: `cfg_cleanup`, `branch_canonicalize`, ..., `dead_alloca_trees`,

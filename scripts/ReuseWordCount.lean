@@ -4,7 +4,7 @@ import Fe.Sonatina.Stage3.Steps.ReuseWord
 /-!
 # `reuse_terminal_word_buffers` over the corpus
 
-`lake lean scripts/ReuseWordCount.lean -- --run scripts/ReuseWordCount.lean ROOT…`: for each sidecar (`*.sidecar.json`, version 12)
+`lake lean scripts/ReuseWordCount.lean -- --run scripts/ReuseWordCount.lean ROOT…`: for each sidecar (`*.sidecar.json`, version 13)
 under each `ROOT`, the step of `reuse_terminal_word_buffers` (place 63) of each section that has one, and whether
 `ReuseWord.checkUpdate` accepts it, given the object after the pass.  One line per sidecar section with a step, tab separated:
 `path`, `section`, `accepted` or the reason, the number of functions the step lists.  Then, per `ROOT`, the counts: sidecars,

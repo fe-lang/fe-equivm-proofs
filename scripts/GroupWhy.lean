@@ -8,7 +8,7 @@ import Fe.Sonatina.Stage3.Steps.Mem
 /-!
 # Why the passes of the three groups refuse a record
 
-`lake lean scripts/GroupWhy.lean -- --run scripts/GroupWhy.lean SIDECAR…`: for each sidecar (version 12), tab separated:
+`lake lean scripts/GroupWhy.lean -- --run scripts/GroupWhy.lean SIDECAR…`: for each sidecar (version 13), tab separated:
 
 - `pass`, sidecar, place, pass, section, reason: every pass of the constref group, the aggregate cleanup and the raw memory
   cleanup that its checkers refuse, each on its own (not only the first one a record is refused at, as `scripts/PassTable.lean`'s
@@ -31,7 +31,7 @@ def refusedSteps (place : Nat) (pcs : List Group.PassCheck) (cs : List Group.Ste
       ch.steps.zipIdx.flatMap fun (s, j) =>
         let hStep := Group.subsBefore (ch.steps.drop (j + 1)) hDropped
         let one (c : Pre.Changed) (f : H.HFunc) : List (Nat × String × String × String × String × String) :=
-          match pc.why hStep (.step ⟨[⟨s.kind, c⟩], ⟨[], []⟩, ⟨[], []⟩⟩) with
+          match pc.why hStep (.step ⟨[⟨s.kind, c, s.facts⟩], ⟨[], []⟩, ⟨[], []⟩⟩) with
           | some (_, sec, r) => [(place + i, pc.name, s.kind, sec, f.name, r.replace "\t" " ")]
           | none => []
         s.changed.init.flatMap (fun f => one ⟨[f], []⟩ f) ++ s.changed.runtime.flatMap fun f => one ⟨[], [f]⟩ f

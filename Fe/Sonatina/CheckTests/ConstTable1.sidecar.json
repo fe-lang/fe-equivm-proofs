@@ -1,5 +1,5 @@
 {
-  "version": 12,
+  "version": 13,
   "object": "ConstTable1",
   "ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\nfunc private %root() {\n    block0:\n        br_table 1.i256 block1 (0.i256 block2);\n\n    block1:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        evm_stop;\n}\n\n\nobject @ConstTable1 {\n    section init {\n        entry %root;\n    }\n    section runtime {\n        entry %root;\n    }\n}\n",
   "ir_unoptimized": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\nfunc private %root() {\n    block0:\n        br_table 1.i256 block1 (0.i256 block2);\n\n    block1:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        evm_stop;\n}\n\n\nobject @ConstTable1 {\n    section init {\n        entry %root;\n    }\n    section runtime {\n        entry %root;\n    }\n}\n",

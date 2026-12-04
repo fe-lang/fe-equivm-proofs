@@ -7,7 +7,7 @@ import Fe.Sonatina.Stage3.Steps.EarlyHead
 # The early passes 1 to 41 on a corpus
 
 `lake lean scripts/EarlyCount.lean -- --run scripts/EarlyCount.lean ROOT…`: for each sidecar
-(`*.sidecar.json`, version 12) under each `ROOT`, read the records (`S13.objectsOf`, which also checks that the
+(`*.sidecar.json`, version 13) under each `ROOT`, read the records (`S13.objectsOf`, which also checks that the
 object the early record ends at is the one the memory legalization starts from) and run each of the five passes
 after `evm_legalize` (the rounds of `evm_legalize_adce`, `evm_legalize_cfg_cleanup`, `post_evm_legalize_cfg_cleanup`,
 the twenty-one passes of the aggregate cleanup, `post_validate_prune`) on its own (`Early.verdicts`), and the same for the passes

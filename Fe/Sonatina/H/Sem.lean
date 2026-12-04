@@ -89,7 +89,7 @@ so that it composes with `RefinesDeployFut` for any of them (`H/Compose.lean`).
   terminator's are); `wfH` does (`operandType`: `sel` of width 32 or 256, `word` of width 256).  The
   low four bytes are the selector's value for an `i32`, and for the `i256` EVM legalization
   widens it to.
-- **I13** `evm_return_word w` and `evm_revert_bare_word w` (`w : i256`, sidecar version 12, what
+- **I13** `evm_return_word w` and `evm_revert_bare_word w` (`w : i256`, sidecar version 13, what
   `reuse_terminal_word_buffers` makes of `p = evm_malloc 32; mstore p w; evm_return p 32` and its
   revert) read `w` as `I12` reads its operands and halt with the 32 bytes `wordBytes (st.word w)`
   (a stop, whose world is the state's, and a revert).  A pointer operand is its address word: the

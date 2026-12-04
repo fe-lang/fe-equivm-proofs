@@ -1,7 +1,7 @@
 import Lean.Data.Json
 
 /-!
-# The function texts just before `legalize_edge_split`, from the JSON (sidecar version 12)
+# The function texts just before `legalize_edge_split`, from the JSON (sidecar version 13)
 
 For the corpus scripts and the tests that read a section's `lowering.pre_machine_steps` as JSON, not as
 the reader of `S13Read.lean` does (which checks the whole record and reads the texts into objects):

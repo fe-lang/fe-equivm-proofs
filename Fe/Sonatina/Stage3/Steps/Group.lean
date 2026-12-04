@@ -7,6 +7,7 @@ import Fe.Sonatina.Stage3.Steps.ConstRef
 import Fe.Sonatina.Stage3.Steps.GepFold
 import Fe.Sonatina.Stage3.Steps.KbAlias
 import Fe.Sonatina.Stage3.Steps.Merge
+import Fe.Sonatina.Stage3.Steps.OptFacts
 import Fe.Sonatina.Stage3.Steps.Prune
 import Fe.Sonatina.Stage3.Steps.ReuseWord
 import Fe.Sonatina.Stage3.Steps.ScalarCanon
@@ -16,9 +17,9 @@ import Fe.Sonatina.Stage3.Steps.Tunnel
 import Fe.Sonatina.Stage3.Steps.TrivPhi
 
 /-!
-# The split groups of passes (sidecar version 12)
+# The split groups of passes (sidecar version 13)
 
-Version 12 of the sidecar records seventy-one passes, where version 11 recorded twenty-five: three of those, which are
+Version 12 of the sidecar recorded seventy-one passes, where version 11 recorded twenty-five: three of those, which are
 each a group of the compiler's passes, are split into the passes they run:
 
 | group | places | version 11 | passes |
@@ -32,6 +33,15 @@ before it (`Changed`: its sub-steps, `Sub`, each a kind (`adce`, `cfg_cleanup`, 
 they stood before it, and, for `prune_funcs`, the functions the pass dropped), or why the reader could not say
 (`Slot.unread`).  `before cs h` is the object before the first pass, from the object `h` after the last (`check` takes
 each pass's checker, `PassCheck`, in the same order, and the object after the pass).
+
+**The facts of a step.**  A `Sub` is a step's kind, the functions it lists (`changed`) and the compiler's facts about each of
+them (`facts`, `OptFacts.SubFacts`; version 13): the `ranges` of `known_bits_simplify` and `range_branch_simplify`, the `hoists`
+of `licm`, the `strength` recurrences of `loop_strength_reduce` and what `load_store` removed.  They are claims, read for their
+shape (`OptFacts.read`) and used by no checker yet.  `SubCheck.ofUpdate` and `ofUpdateIf` build a checker from the functions
+only (they ignore the facts); `SubCheck.ofUpdateFacts` and `ofUpdateIfFacts` build one whose `check` and `why` are also given
+the step's `OptFacts.SubFacts` (`F.find? false f.name` is the `OptFacts.FuncFacts` of the function `f` of the runtime section,
+`true`: the constructor's); a `SubCheck` built directly has `check` and `why` handed the whole `Sub`.  The facts are the
+compiler's claims: the checker proves what it uses of them.
 
 **One checker per pass, a checker per step kind.**  `PassCheck` is a pass's name, its checker, the checker's soundness and
 globals-read statements, and its diagnostic.  `PassCheck.ofSubs name scs prune` builds it from the checkers of the step kinds
@@ -81,11 +91,13 @@ namespace Fe.Sonatina.Stage3.Place.Group
 
 open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place.Early.Head
 
-/-- One step of a pass: its kind (`adce`, `cfg_cleanup`, `sccp_fold`, `licm`, ..., or the pass's own) and the functions it
-    lists, in the constructor section and in the runtime, each as it stood before the step. -/
+/-- One step of a pass: its kind (`adce`, `cfg_cleanup`, `sccp_fold`, `licm`, ..., or the pass's own), the functions it
+    lists, in the constructor section and in the runtime, each as it stood before the step, and the compiler's facts about
+    each function step (`OptFacts.SubFacts`: empty where the record has none; used by no checker yet). -/
 structure Sub where
   kind : String
   changed : Pre.Changed
+  facts : OptFacts.SubFacts := {}
   deriving Repr, DecidableEq
 
 /-- What one pass of a group changed in an object: its steps, first step first, the functions it dropped
@@ -138,16 +150,17 @@ def emptyStep : Step → Bool
 
 /-! ## The checkers of the steps of a pass -/
 
-/-- The checker of one kind of step of a pass, built from an existing checker of H objects: `check h c` is given the object
-    `h` after the step and the functions `c` the step lists, as they were before it (`ofUpdate`); its soundness, and the
-    diagnostic, `none` for an accepted step, else the section and the reason. -/
+/-- The checker of one kind of step of a pass: `check h s` is given the object `h` after the step and the step `s`: the
+    functions it lists, as they were before it (`s.changed`), and the compiler's facts about them (`s.facts`); its soundness,
+    and the diagnostic, `none` for an accepted step, else the section and the reason.  The checkers built from an existing
+    checker of H objects (`ofUpdate`) read the functions only. -/
 structure SubCheck where
   kind : String
-  check : H.Object → Pre.Changed → Bool
+  check : H.Object → Sub → Bool
   /-- The object before the step is refined by the one after it, under the conditions of the frame (`QR rc`, `QI ic`: the
       calldata fits, the code is the bytes').  A checker that needs neither condition has `ObjRefines.toIf` of its theorem. -/
-  soundIf : ∀ (rc ic : ByteArray) {h : H.Object} {c : Pre.Changed}, check h c = true → ObjRefinesQ rc ic (c.before h) h
-  why : H.Object → Pre.Changed → Option (String × String)
+  soundIf : ∀ (rc ic : ByteArray) {h : H.Object} {s : Sub}, check h s = true → ObjRefinesQ rc ic (s.changed.before h) h
+  why : H.Object → Sub → Option (String × String)
 
 /-- The checker of the step kind `kind` from a checker `check h init runtime` of the form of `AdceNorm.checkUpdate`: the object
     after the step and the functions it lists in each section, with its soundness `sound`. -/
@@ -156,11 +169,11 @@ def SubCheck.ofUpdate (kind : String) (check : H.Object → List HFunc → List 
       ObjRefines ⟨h.init.update i, h.runtime.update r⟩ h)
     (why : H.Object → List HFunc → List HFunc → Option (String × String)) : SubCheck where
   kind := kind
-  check h c := check h c.init c.runtime
+  check h s := check h s.changed.init s.changed.runtime
   soundIf _ _ _ _ hc := by
     rw [Pre.Changed.before_eq]
     exact (sound hc).toIf
-  why h c := why h c.init c.runtime
+  why h s := why h s.changed.init s.changed.runtime
 
 /-- The checker of a step kind whose soundness holds under the conditions of the frame only: from a checker `check h init runtime`
     of the form of `AdceNorm.checkUpdate`, its soundness under `QR rc` and `QI ic`. -/
@@ -169,28 +182,55 @@ def SubCheck.ofUpdateIf (kind : String) (check : H.Object → List HFunc → Lis
       ObjRefinesQ rc ic ⟨h.init.update i, h.runtime.update r⟩ h)
     (why : H.Object → List HFunc → List HFunc → Option (String × String)) : SubCheck where
   kind := kind
-  check h c := check h c.init c.runtime
+  check h s := check h s.changed.init s.changed.runtime
   soundIf rc ic _ _ hc := by
     rw [Pre.Changed.before_eq]
     exact soundIf rc ic hc
-  why h c := why h c.init c.runtime
+  why h s := why h s.changed.init s.changed.runtime
+
+/-- The checker of a step kind that reads the compiler's facts about the step (`licm`, `loop_strength_reduce`, `load_store`,
+    `range_branch_simplify`, `known_bits_simplify`): as `ofUpdate`, but `check h i r F` is also given the facts `F` of the step's
+    function steps (`OptFacts.SubFacts`), and so are its soundness (the facts are the compiler's claims: the checker proves what it
+    uses of them) and its diagnostic. -/
+def SubCheck.ofUpdateFacts (kind : String) (check : H.Object → List HFunc → List HFunc → OptFacts.SubFacts → Bool)
+    (sound : ∀ {h : H.Object} {i r : List HFunc} {F : OptFacts.SubFacts}, check h i r F = true →
+      ObjRefines ⟨h.init.update i, h.runtime.update r⟩ h)
+    (why : H.Object → List HFunc → List HFunc → OptFacts.SubFacts → Option (String × String)) : SubCheck where
+  kind := kind
+  check h s := check h s.changed.init s.changed.runtime s.facts
+  soundIf _ _ _ _ hc := by
+    rw [Pre.Changed.before_eq]
+    exact (sound hc).toIf
+  why h s := why h s.changed.init s.changed.runtime s.facts
+
+/-- As `ofUpdateFacts`, for a checker whose soundness holds under the conditions of the frame only (`ofUpdateIf`). -/
+def SubCheck.ofUpdateIfFacts (kind : String) (check : H.Object → List HFunc → List HFunc → OptFacts.SubFacts → Bool)
+    (soundIf : ∀ (rc ic : ByteArray) {h : H.Object} {i r : List HFunc} {F : OptFacts.SubFacts}, check h i r F = true →
+      ObjRefinesQ rc ic ⟨h.init.update i, h.runtime.update r⟩ h)
+    (why : H.Object → List HFunc → List HFunc → OptFacts.SubFacts → Option (String × String)) : SubCheck where
+  kind := kind
+  check h s := check h s.changed.init s.changed.runtime s.facts
+  soundIf rc ic _ _ hc := by
+    rw [Pre.Changed.before_eq]
+    exact soundIf rc ic hc
+  why h s := why h s.changed.init s.changed.runtime s.facts
 
 /-- The step kind `kind` is accepted when either of two checkers accepts it (no diagnostic then; else the first's). -/
 def SubCheck.orElse (kind : String) (a b : SubCheck) : SubCheck where
   kind := kind
-  check h c := a.check h c || b.check h c
-  soundIf rc ic {h c} hc := by
+  check h s := a.check h s || b.check h s
+  soundIf rc ic {h s} hc := by
     rcases Bool.or_eq_true_iff.1 hc with hc | hc
     · exact a.soundIf rc ic hc
     · exact b.soundIf rc ic hc
-  why h c := if b.check h c then none else a.why h c
+  why h s := if b.check h s then none else a.why h s
 
 /-- A step is accepted when it lists no function, or the checker for its kind accepts it (a kind with no checker is
     refused), given the object after the step. -/
 def stepOk (scs : List SubCheck) (s : Sub) (h : H.Object) : Bool :=
   s.changed.isEmpty ||
     match scs.find? (·.kind == s.kind) with
-    | some sc => sc.check h s.changed
+    | some sc => sc.check h s
     | none => false
 
 /-- Every step is accepted, `h` being the object after the last: the object after a step is the object before the next. -/
@@ -228,7 +268,7 @@ def whySteps (scs : List SubCheck) : List Sub → H.Object → Option (String ×
   | s :: ss, h =>
     (if s.changed.isEmpty then none else
       match scs.find? (·.kind == s.kind) with
-      | some sc => (sc.why (subsBefore ss h) s.changed).map fun (sec, r) => (s.kind, sec, r)
+      | some sc => (sc.why (subsBefore ss h) s).map fun (sec, r) => (s.kind, sec, r)
       | none => some (s.kind, s.first.1, s!"{s.first.2}: no checker for the step kind {s.kind}")) <|>
       whySteps scs ss h
 
