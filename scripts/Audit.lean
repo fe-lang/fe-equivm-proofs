@@ -32,7 +32,13 @@ import Fe.Sonatina.Stage3.Steps.ConstRefKernel
 import Fe.Sonatina.Stage3.Steps.FoldRules
 import Fe.Sonatina.Stage3.Steps.BranchPrune
 import Fe.Sonatina.Stage3.Steps.BranchPruneKernel
+import Fe.Sonatina.Stage3.Steps.SccpAlias
+import Fe.Sonatina.Stage3.Steps.SccpLoad
+import Fe.Sonatina.Stage3.Steps.SccpAliasKernel
+import Fe.Sonatina.Stage3.Steps.BranchPruneRange
+import Fe.Sonatina.Stage3.Steps.BranchPruneRangeKernel
 import Fe.Sonatina.Cfg.BrConst
+import Fe.Sonatina.Cfg.PtrAgree
 import Fe.Sonatina.Cfg.InjH
 import Fe.Sonatina.Cfg.InjW
 import Fe.Sonatina.Cfg.Conv
@@ -126,23 +132,25 @@ statements that run the same in two contexts (`stepInst_ctxFree`, `hstep_ctxFree
 `S11b.Kernel.deposit_objRefines` and `S11b.Kernel.direct_static_funcSim`, BrCanon's (`branch_canonicalize`) `BrCanon.checkFunc_sound`,
 `BrCanon.secCheckUpdate_sound`, `BrCanon.checkUpdate_sound` and GepFold's (`sccp_fold`) `GepFold.checkFunc_sound`,
 `GepFold.secCheckUpdate_sound`, `GepFold.checkUpdate_sound`, with their kernel examples `BrCanon.Kernel.{neEq,neZero,eqOne}_funcSim`,
-`BrCanon.Kernel.neZero_objRefines` and `GepFold.Kernel.echo_funcSim`, SigOpt's (`dead_arg_elim`, `dead_ret_elim`, `uniform_const_arg`, `forwarded_ret_elim`)
+`BrCanon.Kernel.neZero_objRefines` and `GepFold.Kernel.echo_funcSim`, the folds of `sccp_fold` (`SccpLoad.loadSim`: a static `const.load` rewritten to a `bitcast` of the immediate it reads; `SccpAlias`: the constants, the identities `mul x 1`, `add x 0`, `shl 0 x` and `trunc (zext y)` as aliases of `AliasGen`, then `AdceH` and `GepFold`) `SccpAlias.checkFunc_sound`, `SccpAlias.secCheckUpdate_sound`, `SccpAlias.checkUpdate_sound`, with the kernel's check of a real `-O1` function of corpus v20 before and after its step, `SccpAlias.Kernel.tested_funcSim`, SigOpt's (`dead_arg_elim`, `dead_ret_elim`, `uniform_const_arg`, `forwarded_ret_elim`)
 `SigOpt.secCheck_sound`, `SigOpt.secCheckUpdate_sound`, `SigOpt.checkUpdate_sound`, with their kernel examples `SigOpt.Kernel.e{1,2,3,4,5}_refines`
 and `SigOpt.Kernel.e2_objRefines` (the kernel's check of real `-O1` functions of
 corpus v20 before and after the pass), ConstRef's (`constref_specialize`: the clones are never run and the callers call them) `ConstRef.clone_exec`,
 `ConstRef.execFunc_rw`, `ConstRef.sec_remove`, `ConstRef.sec_rewrite`, `ConstRef.secCheck_sound` and `ConstRef.checkUpdate_sound`, with the kernel's check of
 the first pass of `feproofs/O1/Precompiles/Bn254Mul`, `ConstRef.Kernel.ex_refines`, the obligations of the folds of `sccp_fold` (`FoldRules`: the
-static references `srinv_{params,enter,ok,call}`, `staticOf_step`, `staticWf_of`, the load `hid_constLoad`, the identities `hid_identity` and
+static references `srinv_{params,enter,ok,call}`, `staticOf_step`, `staticWf_of`, the load `hstep_constLoad`, the identities `hid_identity` and
 `hid_truncZext`), `sccp_prune`'s (`BranchPrune`: the constants client `constSim`, the phis folded to their operand `entrySim` and `foldPhis_sound`, the check `checkFunc_sound` and the step
 `checkUpdate_sound`, with `BrConst.brConst_funcSim`: a branch on an immediate made the jump it takes, and the kernel's check of a real `-Os` function of corpus v20 before and after
-its step, `BranchPrune.Kernel.update_funcSim`), and the same for the edge split of the
+its step, `BranchPrune.Kernel.update_funcSim`), `range_branch_simplify`'s (`BranchPrune`: a comparison the range claims decide, `decideCond_sound` and `decidedBy_sound`, the aliases `rangeSim`, the check `checkFuncR_sound` and the step `checkUpdateR_soundIf`, under the bound on the calldata, with the kernel's check of a real `-O1` function of corpus v20 before and after its step, `BranchPrune.RangeKernel.probe_funcSim`), and the same for the edge split of the
 memory legalization, `S13.secCheckUpdate_sound` and `S13.checkUpdate_sound`, with `S13.Examples.Response.les_refines`
 (the kernel's check of a real split of an aggregate `phi`'s critical edges) and
 `S13.Examples.ZeroOptionC.{les,cfg}_refines` (the kernel's check of a real split, and of the removal of the empty
 blocks the cleanup leaves, of one contract); the removal of empty
 blocks, `Cfg.tunnel_funcSim` and `Cfg.tunnelH_funcSim` (a `FuncSim` at equality, generic over the shared
 language and at H) and its step form `Tunnel.secCheckUpdate_sound`, `Tunnel.checkUpdate_sound` and
-`Tunnel.checkUpdate_globalsRead`; a run never resizes a block (`H.stepInst_ext`, `Cfg.ExecBodyO.ext`, `Cfg.ExecFunc.ext_calls`: `H/RunFacts.lean`, `Cfg/RunFacts.lean`) and
+`Tunnel.checkUpdate_globalsRead`; a run never resizes a block (`H.stepInst_ext`, `Cfg.ExecBodyO.ext`, `Cfg.ExecFunc.ext_calls`: `H/RunFacts.lean`, `Cfg/RunFacts.lean`), every pointer a run holds is into an allocated block (`H.stepInst_valid`,
+`Cfg.ExecBodyO.valid`, `Cfg.ExecFunc.valid_calls`, `Cfg.execFunc_valid`, `Cfg.entry_valid`: `Cfg/PtrValid*.lean`), so that a pure instruction gives the same
+result at two states of a run (`H.stepInst_pure_agree`: `Cfg/PtrAgree.lean`), and
 the values it binds fit their declared types (`Cfg.EnvFits.execBodyO`, `Cfg.EnvFits.oneBlock`), which `reuse_terminal_word_buffers`' check uses
 (`Place.ReuseWord`: `reuse_funcSimAt`, `secCheckUpdate_sound`, `checkUpdate_sound`, `checkUpdate_globalsRead`); block merging and the removal of forwarding blocks with phis
 (`Cfg/MergeCheck.lean`, `CfgCleanup`'s merges and bridges): the simulation `Cfg.merge_sim` with its pieces `chain_run`,
@@ -259,6 +267,11 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.BrCanon.Kernel.eqOne_funcSim,
           ``Fe.Sonatina.Stage3.Place.BrCanon.Kernel.neZero_objRefines,
           ``Fe.Sonatina.Stage3.Place.GepFold.Kernel.echo_funcSim,
+          ``Fe.Sonatina.Stage3.Place.SccpLoad.loadSim,
+          ``Fe.Sonatina.Stage3.Place.SccpAlias.checkFunc_sound,
+          ``Fe.Sonatina.Stage3.Place.SccpAlias.secCheckUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.SccpAlias.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.SccpAlias.Kernel.tested_funcSim,
           ``Fe.Sonatina.Stage3.Place.SigOpt.secCheck_sound,
           ``Fe.Sonatina.Stage3.Place.SigOpt.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.SigOpt.checkUpdate_sound,
@@ -281,10 +294,9 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.FoldRules.srinv_call,
           ``Fe.Sonatina.Stage3.Place.FoldRules.staticOf_step,
           ``Fe.Sonatina.Stage3.Place.FoldRules.staticWf_of,
-          ``Fe.Sonatina.Stage3.Place.FoldRules.hid_constLoad,
+          ``Fe.Sonatina.Stage3.Place.FoldRules.hstep_constLoad,
           ``Fe.Sonatina.Stage3.Place.FoldRules.hid_identity,
           ``Fe.Sonatina.Stage3.Place.FoldRules.hid_truncZext,
-          ``Fe.Sonatina.Stage3.Place.FoldRules.hid_constLoad_obl,
           ``Fe.Sonatina.Stage3.Place.FoldRules.hid_identity_obl,
           ``Fe.Sonatina.Stage3.Place.FoldRules.hid_truncZext_obl,
           ``Fe.Sonatina.Stage3.Place.BranchPrune.constSim,
@@ -294,6 +306,12 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.BranchPrune.checkUpdate_sound,
           ``Fe.Sonatina.Cfg.BrConst.brConst_funcSim,
           ``Fe.Sonatina.Stage3.Place.BranchPrune.Kernel.update_funcSim,
+          ``Fe.Sonatina.Cfg.RangeH.decideCond_sound,
+          ``Fe.Sonatina.Cfg.RangeH.decidedBy_sound,
+          ``Fe.Sonatina.Stage3.Place.BranchPrune.rangeSim,
+          ``Fe.Sonatina.Stage3.Place.BranchPrune.checkFuncR_sound,
+          ``Fe.Sonatina.Stage3.Place.BranchPrune.checkUpdateR_soundIf,
+          ``Fe.Sonatina.Stage3.Place.BranchPrune.RangeKernel.probe_funcSim,
           ``Fe.Sonatina.Stage3.Place.S13.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.S13.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.Response.les_refines,
@@ -304,6 +322,12 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.Tunnel.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.Tunnel.checkUpdate_globalsRead,
           ``Fe.Sonatina.H.stepInst_ext, ``Fe.Sonatina.Cfg.ExecBodyO.ext, ``Fe.Sonatina.Cfg.ExecFunc.ext_calls,
+          ``Fe.Sonatina.H.State.load_valid, ``Fe.Sonatina.H.Val.cellsOf_valid, ``Fe.Sonatina.H.stepInst_valid,
+          ``Fe.Sonatina.Cfg.HStep.valid, ``Fe.Sonatina.Cfg.ExecBodyO.valid, ``Fe.Sonatina.Cfg.OneBlock.valid,
+          ``Fe.Sonatina.Cfg.ExecBlocksO.valid, ``Fe.Sonatina.Cfg.depth_valid, ``Fe.Sonatina.Cfg.ExecFunc.valid_calls,
+          ``Fe.Sonatina.Cfg.execFunc_valid, ``Fe.Sonatina.Cfg.entry_valid,
+          ``Fe.Sonatina.H.stepInst_pure_agree, ``Fe.Sonatina.Cfg.ExecBodyO.word_valid,
+          ``Fe.Sonatina.Cfg.ExecBlocksO.word_valid,
           ``Fe.Sonatina.Cfg.EnvFits.execBodyO, ``Fe.Sonatina.Cfg.EnvFits.oneBlock,
           ``Fe.Sonatina.Stage3.Place.ReuseWord.reuse_funcSimAt,
           ``Fe.Sonatina.Stage3.Place.ReuseWord.secCheckUpdate_sound,
@@ -488,6 +512,13 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.ScalarCanon.rwSim,
           ``Fe.Sonatina.Stage3.Place.ScalarCanon.checkFunc_sound,
           ``Fe.Sonatina.Stage3.Place.ScalarCanon.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.CastAlias.aliasSim,
+          ``Fe.Sonatina.Stage3.Place.CastAlias.checkFunc_sound,
+          ``Fe.Sonatina.Cfg.AddFresh.addFresh_sim,
+          ``Fe.Sonatina.Cfg.AddFresh.addOkB_sound,
+          ``Fe.Sonatina.Stage3.Place.AggSplit.aliasSim,
+          ``Fe.Sonatina.Stage3.Place.AggSplit.checkFunc_sound,
+          ``Fe.Sonatina.Stage3.Place.AggSplit.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.TrivPhi.enter_get,
           ``Fe.Sonatina.Stage3.Place.TrivPhi.zinv_enter,
           ``Fe.Sonatina.Stage3.Place.TrivPhi.oneBlock_map,

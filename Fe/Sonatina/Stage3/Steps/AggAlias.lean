@@ -343,15 +343,16 @@ theorem Wf.locatedDef (hW : Wf f L) : LocatedDef f L := fun v o hl => by
 
 /-- A statement that gives values and defines a value that has an alias is the extract of a field of a make, and gives
     the alias's value. -/
-theorem hid_extract {c : H.Ctx} {I : ExecutionEnv} (hP : hPre f = true) (hW : Wf f L) {b k : Nat} {blk : HBlock}
-    {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+theorem hid_extract {c : H.Ctx} {I : ExecutionEnv} (hP : hPre f = true)
+    {b k : Nat} {blk : HBlock} {s : HStmt}
+    (hW : ∀ v o, L.lookup v = some o → v ∈ s.dsts.map (·.1) → Entry f L v o) (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
     (hs : blk.body[k]? = some s) {e : HEnv} {st st₁ : H.State} {vals : List H.Val}
     (hα : AliasPoint f L b k e) (hd : DefPoint (makeSpec c) f b k e) (h : HStep c I e st s (.ok vals st₁)) :
     ∀ v o, L.lookup v = some o → ∀ i : Nat, (s.dsts[i]?).map (·.1) = some v →
       ∃ w, vals[i]? = some w ∧ H.evalOp e o = some w := by
   intro v o hl i hi
   obtain ⟨b₀, k₀, blk₀, s₀, u, j, a, om, ba, ka, blkm, T, ty, args, hb₀, hs₀, hx, hsrc, hbm, hsm, hargs, hao, hda,
-    hdom, -⟩ := hW v o hl
+    hdom, hdo⟩ := hW v o hl (mem_of_idx hi)
   obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hb₀ hs₀ (by simp [extractOf_dsts hx]) hb hs (mem_of_idx hi)
   obtain ⟨tyv, hdv, hinst⟩ := extractOf_inst hx
   obtain rfl : i = 0 := by
@@ -386,18 +387,19 @@ theorem hid_extract {c : H.Ctx} {I : ExecutionEnv} (hP : hPre f = true) (hW : Wf
     cases hw'
     simp only [H.evalAggArg] at hom
     refine ⟨w, by simp, ?_⟩
-    rw [← hao, aliasOp_agree hα hdom fun x y hx hly => hW.locatedDef.target hP hly hb hr (hdom x hx) y rfl]
+    rw [← hao, aliasOp_agree hα hdom fun x y hx hly => hdo y (by rw [← hao, hx]; simp [aliasOp, hly])]
     exact hom
   | alloca hs' _ _ _ => rw [hinst] at hs'; cases hs'
   | objAlloc hs' _ _ _ => rw [hinst] at hs'; cases hs'
   | malloc hs' _ _ _ _ _ => rw [hinst] at hs'; cases hs'
 
 /-- A statement that is a call defines no value that has an alias. -/
-theorem hid_call (hP : hPre f = true) (hW : Wf f L) {b k : Nat} {blk : HBlock} {s : HStmt}
+theorem hid_call (hP : hPre f = true) {b k : Nat} {blk : HBlock} {s : HStmt}
+    (hW : ∀ v o, L.lookup v = some o → v ∈ s.dsts.map (·.1) → Entry f L v o)
     (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) {g : String} {as : List Operand}
     (hsi : s.inst = .base (.call g as)) {v : Nat} {o : Operand} (hl : L.lookup v = some o)
     (hvm : v ∈ s.dsts.map (·.1)) : False := by
-  obtain ⟨b₀, k₀, blk₀, s₀, u, j, a, om, ba, ka, blkm, T, ty, args, hb₀, hs₀, hx, -⟩ := hW v o hl
+  obtain ⟨b₀, k₀, blk₀, s₀, u, j, a, om, ba, ka, blkm, T, ty, args, hb₀, hs₀, hx, -⟩ := hW v o hl hvm
   obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hb₀ hs₀ (by simp [extractOf_dsts hx]) hb hs hvm
   obtain ⟨tyv, -, hinst⟩ := extractOf_inst hx
   rw [hinst] at hsi
@@ -411,9 +413,9 @@ def client {c : H.Ctx} {I : ExecutionEnv} (hP : hPre f = true) (hW : Wf f L) : A
     obtain ⟨_, _, _, _, rfl⟩ := makeSupp_inv hsupp
     cases hsi
   hidStep hb hr hs hα hd hst hbv :=
-    completes_of_idx hP hW.locatedDef.mix hb hr hs hbv (hid_extract hP hW hb hr hs hα hd hst)
+    completes_of_idx hP hW.locatedDef.mix hb hr hs hbv (hid_extract hP (fun v o hl _ => hW v o hl) hb hr hs hα hd hst)
   hidCall hb hr hs _ _ hsi hbv := completes_of_idx hP hW.locatedDef.mix hb hr hs hbv
-    fun _ _ hl _ hj => (hid_call hP hW hb hs hsi hl (mem_of_idx hj)).elim
+    fun _ _ hl _ hj => (hid_call hP (fun v o hl _ => hW v o hl) hb hs hsi hl (mem_of_idx hj)).elim
   Pb e prev _ := DefBlk (makeSpec c) f e prev
   zero hb hi _ hd he := DefFacts.defPoint_zero hP hb hi hd he
   edge hb _ _ hd _ := DefFacts.defPoint_edge hb hd
