@@ -106,7 +106,7 @@ theorem stepOk_st1 {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} {g
   have had : ∀ b, hst'.addrOf b = hst.addrOf b := fun b => by simp [State.addrOf, hbl]
   refine Or.inr ⟨envM', w', rfl, envH.insert x v, hst', g, hI', ?_,
     ⟨by rw [hbl], fun _ _ => rfl, fun b _ => hbs b, fun b _ => had b, fun _ h => h,
-      fun _ h _ => h⟩, fun rest o hr => ExecBody.step hstep hb hr, fun _ => ⟨hloc, NewLive.refl _ _ _⟩⟩
+      fun _ h _ => h⟩, fun rest o hr => ExecBody.step hstep hb hr, fun _ => ⟨hloc.weak, NewLive.refl _ _ _, fun _ => hloc⟩⟩
   refine envRel_step hE (fun y hy hn => hA.keep y hy (by rw [hdefs]; rwa [hd] at hn)) hb hkeep
     (fun y hy hn => hA.clob y (Or.inr hy) (by rw [hdefs]; rwa [hd] at hn))
     (fun v h => h.state (by rw [hbl])) (fun _ _ h => h.state hI.live_lt fun b _ => hbs b) ?_

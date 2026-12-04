@@ -104,7 +104,7 @@ theorem fnOkSp_of {src : HSection} {low : Module} {r : Record} {efp : Option Nat
     FnOkSp src (secS src r efp) (secX src r).derived FixInv low E (mkFn src low r) fn := by
   have hS := check_facts hc
   obtain ⟨-, fr, fl, e, me, be, rs, U⟩ := fn_unp hc hk
-  obtain ⟨hnofix, hnoret, hres⟩ := s9_facts hS.s9 hsp
+  obtain ⟨hnofix, hnoex, hnoret, hres⟩ := s9_facts hS.s9 hsp
   have hname : fn.c.mf.name = fn.f.name := Module.func_name (U.hname hS.hints)
   have hrs : E.Res fn.c.mf.name = reserveRanges r fr := by rw [hname, hRes]; exact resTable_get U
   have hX := fixObls_of hc hk E.I hcM
@@ -127,13 +127,16 @@ theorem fnOkSp_of {src : HSection} {low : Module} {r : Record} {efp : Option Nat
   refine ⟨U.hname hS.hints, U.hsrc, fun b hb => U.blk hb, fun b hb => U.walks hb, U.entryObl E.I,
     U.phiObl hS E.I, ?_, U.termObl hS E.I E.c, U.tshape hmf, hX.qEntry, hX.qStep, hX.qEdge, hRs,
     ?_, ?_⟩
-  · refine U.stmtOblSp hc hcd hcM hRs ?_ ?_
+  · refine U.stmtOblSp hc hcd hcM hRs ?_ ?_ ?_
     · intro kg fg hkg
       rw [hFP]
       exact mkFn_fp hc hkg
     · intro x base rule hl
       rw [hfr] at hl
       exact hnofix _ U.memP x _ (lookup_mem hl) base rule rfl
+    · intro x mb eb u hl
+      rw [hfr] at hl
+      exact hnoex _ U.memP x _ (lookup_mem hl) mb eb u rfl
   · intro rg hrg
     rw [hrs] at hrg
     rw [U.hfpf]

@@ -31,9 +31,8 @@ width equals the machine's at 256 bits on the values of that width (PLAN F9): at
 `or`, `xor`, `is_zero`, `eq`, `ne` and the unsigned comparisons.
 
 **Patterns** (`lower.rs`): see `stmt`.  Not accepted, each a rejection: `select`, generic
-division, `get_function_ptr`, `evm_msize`, aggregates, `evm_keccak256_words`, an exact-base
-heap malloc (rule S2's first-stage switch), a transient heap malloc whose lowering kept the
-clamp of its base (no `-O0` case has one), a default-less `br_table` (H has no rule
+division, `get_function_ptr`, `evm_msize`, aggregates, `evm_keccak256_words`, a transient
+heap malloc whose lowering kept the clamp of its base (no `-O0` case has one), a default-less `br_table` (H has no rule
 for a miss on a word), narrow operations other than those above.
 -/
 
@@ -361,7 +360,18 @@ def stmt (c : FCtx) (chk : Bool) (vm : VM) (s : HStmt) (mb : Nat) (ms : List Stm
       let (b0, ms) ← take1 (.evm .mload [imm 64]) ms
       let vm ← bindV chk vm x (.var b0)
       some (vm, mb, ms, [b0])
-    | _ => none
+    -- An exact base: the free pointer still holds the entry value (rule E), which lowering uses
+    -- as an immediate.  A transient block computes nothing; a bump stores `b` plus the aligned
+    -- size (the machine passes fold the sum later).
+    | .heap _ (some b) false => do
+      let vm ← bindV chk vm x (imm b)
+      some (vm, mb, ms, [])
+    | .heap _ (some b) true => do
+      let (sz, ms, ds) ← mallocSize vm a ms
+      let (nf, ms) ← take1 (.bin .add (imm b) sz) ms
+      let ms ← take0 (.evm .mstore [imm 64, .var nf]) ms
+      let vm ← bindV chk vm x (imm b)
+      some (vm, mb, ms, ds ++ [nf])
   | .base (.call g args), dsts => do
     let callee ← c.src.funcs[← callee?]?
     unless callee.name == g do none

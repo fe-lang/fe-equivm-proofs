@@ -128,6 +128,7 @@ theorem s9_facts {src : HSection} {r : Record} {efp : Option Nat}
     (hs9 : ruleS9 r (secP src r) (secX src r).ranges efp = none)
     (hsp : ∃ kf ∈ secP src r, ¬ kf.2.2.reserves.isEmpty) :
     (∀ kf ∈ secP src r, ∀ x m, (x, m) ∈ kf.2.2.mallocs → ∀ b ru, m ≠ .fixed b ru) ∧
+    (∀ kf ∈ secP src r, ∀ x m, (x, m) ∈ kf.2.2.mallocs → ∀ b eb u, m ≠ .heap b (some eb) u) ∧
     (∀ kf ∈ secP src r, ∀ b ∈ kf.2.1.blocks, ∀ o l, b.term ≠ .returnCode o l) ∧
     (∀ kf ∈ secP src r, ∀ rg ∈ reserveRanges r kf.2.2, 0x60 ≤ rg.1 ∧
       (hasHeap (secP src r) = true → rg.2 ≤ efp.getD 0) ∧
@@ -148,13 +149,20 @@ theorem s9_facts {src : HSection} {r : Record} {efp : Option Nat}
   next h2 =>
   split at hs9
   · cases hs9
+  next h2x =>
+  split at hs9
+  · cases hs9
   next h3 =>
   split at hs9
   · cases hs9
   · next hfind =>
-    refine ⟨?_, ?_, ?_⟩
+    refine ⟨?_, ?_, ?_, ?_⟩
     · intro kf hkf x m hm b ru hmf
       apply h2
+      refine List.any_eq_true.mpr ⟨kf, hkf, List.any_eq_true.mpr ⟨(x, m), hm, ?_⟩⟩
+      subst hmf; simp
+    · intro kf hkf x m hm b eb u hmf
+      apply h2x
       refine List.any_eq_true.mpr ⟨kf, hkf, List.any_eq_true.mpr ⟨(x, m), hm, ?_⟩⟩
       subst hmf; simp
     · intro kf hkf b hb o l ht

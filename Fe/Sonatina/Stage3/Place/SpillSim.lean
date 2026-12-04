@@ -15,7 +15,7 @@ derivation instead of a run under an oracle:
 - A statement that is no call or diamond: the havocs move to the ends of its template
   (`btail_sandwich`) and the template runs exactly, at a world the invariant holds of (`inv_havoc`).
   The statement is the one of `TemplOk`; a step that changes the reserve or a protected word is
-  one H ends in `ub` (`StepOk`'s `WriteLocal`).
+  one H ends in `ub` (`StepOk`'s `WriteLocalB`).
 - A call: the callee's run is `ExecSp`'s, by induction on `ExecSp` (`func_sim_sp`): it gets the live
   blocks that miss its footprint (`gCall`), and the caller gets back those it had that are still
   live (`gRet`).
@@ -295,7 +295,7 @@ theorem walk_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn
         · exact tail_halt hall (Excuses.of_ok hx r)
         · simp only [Except.ok.injEq, Prod.mk.injEq] at heq
           obtain ⟨rfl, rfl⟩ := heq
-          have hP' := protOk_step hP hI₁ hI' hgl' (hwl hnc).2 hfn.hRn hfn.hRs
+          have hP' := protOk_step hP hI₁ hI' hgl' (hwl hnc).2.1 hfn.hRn hfn.hRs
           have hI₃ := inv_havoc hI' hP' hd hv₃
           rw [hmb'] at hp'
           exact tail_step hc (ih (i + 1) (by omega) mb ms' _ hp' mblk hmb g₀ hst₀ g' hst' w₃
@@ -324,7 +324,7 @@ theorem walk_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn
         · exact tail_halt hall (Excuses.of_ok hx r)
         · simp only [Except.ok.injEq, Prod.mk.injEq] at heq
           obtain ⟨rfl, rfl⟩ := heq
-          have hP' := protOk_step hP hIW hI' hgl' (hwl hnc).2 hfn.hRn hfn.hRs
+          have hP' := protOk_step hP hIW hI' hgl' (hwl hnc).2.1 hfn.hRn hfn.hRs
           have hI₃ := inv_havoc hI' hP' hd hv₃
           exact tail_step hc (ih (i + 1) (by omega) mb' ms' _ hp' jb hjb g₀ hst₀ g' hst' w₃
             envH' env₂ hI₃ hP' hE' (hgl.trans hgl' hlt) hlt
