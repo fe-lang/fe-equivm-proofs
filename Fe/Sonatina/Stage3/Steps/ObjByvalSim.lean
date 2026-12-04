@@ -69,7 +69,7 @@ theorem step_kept (F : FnFacts c.structs sigMap f f' cx a zs us) {outBs : List N
     fun G hG h => hnofold G hG ⟨h.1, Or.inr h.2⟩
   have hops := stmt_ops_rel F hb hr hs hpi hE hnf (F.hact_stmt hb hs hnofold')
   rw [hout] at hrun
-  rcases win_kept (S11a.renId cx.ren) hnc (F.not_storeV hb hs) hs₀ hops hrun with
+  rcases win_kept (S11a.renId cx.ren) hnc hs₀ hops hrun with
     ⟨x, rfl, hst⟩ | ⟨vs, vs', st₁, st₁', env₁', w₁, hst, hle, hpr, hnL, hnR, hv, hs₁, hfr, hfi, hbind', hrest⟩
   · exact .inl ⟨x, rfl, hst⟩
   · have hbind := bindVals_rel_in (env := env) hv hbind'
@@ -215,7 +215,7 @@ theorem step_pcall (hC : CallLeConv (kOf sigMap c I) C' C) (F : FnFacts c.struct
           rw [← MemLeg.HInst.ops_eq_args, hsi]; simpa [HInst.ops, Inst.args] using ha'
         obtain ⟨T, hT⟩ := ObjLower.domAt_decl (ops_domAt F.hP hb hr hs (.var x) hym x rfl)
         exact hfresh x (List.mem_append.mpr (Or.inl (List.mem_append.mpr (Or.inl hxm)))) T hT
-  rcases win_pcall hC cx hg hplan hwin hzn hs₀ (S := storedBs (rfBlocks cx outBs) outBs) hid.sizes hys hrel hfr hrun with
+  rcases win_pcall hC cx F.structs_eq hg hplan hwin hzn hs₀ (S := storedBs (rfBlocks cx outBs) outBs) hid.sizes hys hrel hfr hrun with
     ⟨x, hx, hCo⟩ | ⟨x, rfl, hCo⟩ |
     ⟨rs, st₁, w₁, env₃, st₁', lds', al', hCo, hle, hpr, hs₁, hfin, henv, hres', hfit, hlen, halias, hexec⟩
   · exact .inl ⟨vs, x, hx, hvs, hCo⟩
@@ -353,7 +353,7 @@ theorem body_sim (hC : CallLeConv (kOf sigMap c I) C' C) (F : FnFacts c.structs 
       -- output's block
       subst hrest
       obtain ⟨st₁, w₁, bq, br, hst, hle, hpr, hnL, hnR, hs₁, hid₁, hq, hr', hmap, hFA₁⟩ :=
-        win_fstore F hG hbe hkG hsG hs₀ hid hFA
+        win_fstore F (s := s) hG hbe hkG (by rw [hsG, F.structs_eq]) hs₀ hid hFA
       have hbind : H.bindVals c.structs env s.dsts [] = some env := by
         subst hsG
         simpa [storeStmt] using bindVals_of_fitsEach (structs := c.structs) (env := env) (ds := []) (vs := [])

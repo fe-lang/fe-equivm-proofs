@@ -22,7 +22,7 @@ theorem mapOps_ne_call' {g : Operand → Operand} {i : HInst}
 
 /-- A statement the pass leaves, with its operands renamed: the output's run is the input's. -/
 theorem win_kept {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} {s : HStmt} (rid : Nat → Nat)
-    (hnc : ∀ g as, s.inst ≠ .base (.call g as)) (hnv : ∀ ty o v, s.inst ≠ .objStoreV ty o v)
+    (hnc : ∀ g as, s.inst ≠ .base (.call g as))
     {rest : List HStmt} {bo : (HLang c I).BO}
     {env' env : HEnv} {st' st : H.State} {w : InjW} (hs : StRelW w st' st)
     (hops : ∀ o ∈ s.inst.ops, ∃ v v', H.evalOp env o = some v ∧ H.evalOp env' (renOp rid o) = some v' ∧
@@ -62,13 +62,13 @@ theorem win_kept {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} {s : 
     obtain rfl := Option.some.inj ha
     exact ⟨v₂, by rw [← hag o ho]; exact hv₂, hrel⟩
   rcases exec_cons_nocall (mapOps_ne_call' hnc) hrun with ⟨vs', st₁', env₁', hst', hbind', hrest⟩ | ⟨x, hst', rfl⟩
-  · obtain ⟨r, hr, hfr⟩ := hstep_relW_frame2 hs hE.pull heR hnv (hstep_mapOps (fun o ho => hag o ho) hst')
+  · obtain ⟨r, hr, hfr⟩ := hstep_relW_frame2 hs hE.pull heR (hstep_mapOps (fun o ho => hag o ho) hst')
     cases r with
     | halt x => exact hfr.elim
     | ok vs st₁ =>
       obtain ⟨w₁, hle, hpr, hnL, hnR, hv, hs₁, hfr₁, hfr₂⟩ := hfr
       exact Or.inr ⟨vs, vs', st₁, st₁', env₁', w₁, hr, hle, hpr, hnL, hnR, hv, hs₁, hfr₁, hfr₂, hbind', hrest⟩
-  · obtain ⟨r, hr, hfr⟩ := hstep_relW_frame2 hs hE.pull heR hnv (hstep_mapOps (fun o ho => hag o ho) hst')
+  · obtain ⟨r, hr, hfr⟩ := hstep_relW_frame2 hs hE.pull heR (hstep_mapOps (fun o ho => hag o ho) hst')
     cases r with
     | halt x₂ =>
       have : x = x₂ := hfr
@@ -153,29 +153,6 @@ theorem win_ucall {c : H.Ctx} {I : ExecutionEnv} {C' C : CallRel (HLang c I)}
         exact Or.inr (Or.inl ⟨vs, x, rfl, hvs, hCo⟩)
 
 
-mutual
-theorem Val.cells_written : ∀ v : H.Val, ∀ c ∈ v.cells, c.written = true
-  | .int _ x, c, hc => by
-    simp only [H.Val.cells, List.mem_map] at hc
-    obtain ⟨b, -, rfl⟩ := hc
-    rfl
-  | .ptr b o, c, hc => by
-    simp only [H.Val.cells, List.mem_map] at hc
-    obtain ⟨i, -, rfl⟩ := hc
-    rfl
-  | .agg fs, c, hc => by
-    simp only [H.Val.cells] at hc
-    exact Val.cellsAll_written fs c hc
-
-theorem Val.cellsAll_written : ∀ fs : List H.Val, ∀ c ∈ H.Val.cellsAll fs, c.written = true
-  | [], c, hc => by simp [H.Val.cellsAll] at hc
-  | v :: vs, c, hc => by
-    simp only [H.Val.cellsAll, List.mem_append] at hc
-    rcases hc with hc | hc
-    · exact Val.cells_written v c hc
-    · exact Val.cellsAll_written vs c hc
-end
-
 theorem cellsAt_eq_of_getD {st : H.State} {b n : Nat} {blk : H.MemBlock} (hb : st.blocks[b]? = some blk)
     (cs : List MByte) (hl : cs.length = n)
     (hg : ∀ i, i < n → blk.bytes.getD i (.byte 0) = cs.getD i (.byte 0)) : st.cellsAt b 0 n = cs := by
@@ -193,12 +170,12 @@ theorem objLoadable_of_holds {structs : List (String × List Ty)} {inj : Inj} {s
     {blk : H.MemBlock} {T : Ty} {a : H.Val} (hb : st'.blocks[b]? = some blk)
     (h : HoldsBlk structs inj T a blk) (hn0 : ∀ n, H.sizeOf structs sizeFuel T = some n → 0 < n) :
     ObjLoadable structs inj st' b T a := by
-  obtain ⟨n, a', hn, hht, hsz, hbs, hk, hA, hfit, hv, hbytes⟩ := h
-  have hlen := Val.fitsIn_cells_length structs sizeFuel T a' n hht hn hfit
-  have hcell := cellsAt_eq_of_getD hb a'.cells hlen hbytes
-  refine ⟨n, blk, a', hn, hn0 n hn, hht, hb, by omega, by have := hA.2; omega, ?_, ?_, hv⟩
-  · rw [hcell]
-    exact List.all_eq_true.mpr fun c hc => Val.cells_written a' c hc
-  · exact State.loadTy_of_cells structs st' b sizeFuel T a' n 0 hht hn hfit hcell
+  obtain ⟨n, a', cs, hn, hvt, hsz, hbs, hk, hA, hfit, hv, hcs, hbytes⟩ := h
+  obtain ⟨cs', hcs', hlen⟩ := Val.cellsOf_length structs sizeFuel T a' n hvt hn hfit
+  rw [hcs] at hcs'
+  obtain rfl := Option.some.inj hcs'
+  have hcell := cellsAt_eq_of_getD hb cs hlen hbytes
+  exact ⟨n, blk, a', hn, hn0 n hn, hvt, hb, by omega, by have := hA.2; omega,
+    State.loadV_of_cellsOf structs st' b sizeFuel T a' n 0 cs hvt hn hfit hcs hcell, hv⟩
 
 end Fe.Sonatina.Stage3.Place.ObjByval

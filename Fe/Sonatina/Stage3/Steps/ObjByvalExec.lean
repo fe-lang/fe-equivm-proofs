@@ -57,37 +57,55 @@ theorem range_ptr_zero {st : H.State} {b n : Nat} {blk : H.MemBlock} (hb : st.bl
   simp only [hb]
   rw [if_pos ⟨by simpa using hsz, by simpa using hlt⟩]
 
+theorem storeInst_cases (structs : List (String × List Ty)) (T : Ty) (o v : Operand) :
+    storeInst structs T o v = .objStore T o v ∨ storeInst structs T o v = .objStoreV T o v := by
+  unfold storeInst
+  split <;> simp
+
+theorem storeStmt_inst_ne (structs : List (String × List Ty)) (c : Nat) (T : Ty) (v : Operand) :
+    (∀ ty, (storeStmt structs c T v).inst ≠ .base (.alloca ty)) ∧ (∀ ty, (storeStmt structs c T v).inst ≠ .objAlloc ty) ∧
+      (∀ a, (storeStmt structs c T v).inst ≠ .base (.malloc a)) := by
+  rcases storeInst_cases structs T (.var c) v with h | h <;> simp [storeStmt, h]
+
 /-- A store of a value in the block `b` at the type `T`, whose size the block has: the value fits `T`
-    and the block's cells are the value's. -/
+    and the block's cells are the value's `Val.cellsOf`. -/
 theorem hstep_store {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : H.State} {cc : Nat} {T : Ty}
     {v : Operand} {r : SRes H.Val H.State H.Outcome} {b n : Nat} {y : H.Val} {blk : H.MemBlock}
     (hc : env[cc]? = some (.ptr b 0)) (hv : H.evalOp env v = some y)
     (hn : H.sizeOf c.structs sizeFuel T = some n) (hn0 : n ≠ 0) (hblk : st.blocks[b]? = some blk)
-    (hsz : n ≤ blk.size) (hlt : n < 2 ^ 256) (h : HStep c I env st (storeStmt cc T v) r) :
-    Ty.hType c.structs sizeFuel T = true ∧ y.fitsIn c.structs T = true ∧
-      r = .ok [] (st.write (.at b 0) y.cells) := by
+    (hsz : n ≤ blk.size) (hlt : n < 2 ^ 256) (hvt : Ty.vType c.structs sizeFuel T = true)
+    (h : HStep c I env st (storeStmt c.structs cc T v) r) :
+    y.fitsIn c.structs T = true ∧ ∃ cs, Val.cellsOf c.structs sizeFuel T y = some cs ∧
+      r = .ok [] (st.write (.at b 0) cs) := by
   have hc' : H.evalOp env (.var cc) = some (.ptr b 0) := hc
   have hrange := range_ptr_zero hblk hsz hlt hn0
-  have key : H.stepInst c I env st (storeStmt cc T v).inst =
-      if Ty.hType c.structs sizeFuel T && y.fitsIn c.structs T then
-        .ok [] (st.write (.at b 0) y.cells)
-      else .stuck "a store of a type that is not a value, or of a value not of its type" := by
-    simp [storeStmt, H.stepInst, hc', hv, hn, hrange, H.Val.isScalar]
-  by_cases hf : (Ty.hType c.structs sizeFuel T && y.fitsIn c.structs T) = true
-  · rw [if_pos hf] at key
-    have := HStep.of_ok (s := storeStmt cc T v) (by simp [storeStmt]) (by simp [storeStmt])
-      (by simp [storeStmt]) key h
-    simp only [Bool.and_eq_true] at hf
-    exact ⟨hf.1, hf.2, this⟩
-  · rw [if_neg hf] at key
+  obtain ⟨hna, hno, hnm⟩ := storeStmt_inst_ne c.structs cc T v
+  by_cases hfit : y.fitsIn c.structs T = true
+  · obtain ⟨cs, hcs, -⟩ := Val.cellsOf_length c.structs sizeFuel T y n hvt hn hfit
+    have key : H.stepInst c I env st (storeStmt c.structs cc T v).inst = .ok [] (st.write (.at b 0) cs) := by
+      by_cases hht : Ty.hType c.structs sizeFuel T = true
+      · have := Val.cellsOf_hType c.structs sizeFuel T y hht hfit
+        rw [hcs] at this
+        obtain rfl := Option.some.inj this
+        simp [storeStmt, storeInst, hht, H.stepInst, hc', hv, hn, hrange, hfit, H.Val.isScalar]
+      · simp [storeStmt, storeInst, hht, hvt, H.stepInst, hc', hv, hn, hrange, hfit, hcs, H.Val.isScalar]
+    exact ⟨hfit, cs, hcs, HStep.of_ok hna hno hnm key h⟩
+  · exfalso
+    have key : ∃ m, H.stepInst c I env st (storeStmt c.structs cc T v).inst = .stuck m := by
+      by_cases hht : Ty.hType c.structs sizeFuel T = true
+      · exact ⟨"a store of a type that is not a value, or of a value not of its type",
+          by simp [storeStmt, storeInst, hht, H.stepInst, hc', hv, hn, hrange, hfit, H.Val.isScalar]⟩
+      · exact ⟨"a store at a type that holds no enum, or of a value not of its type",
+          by simp [storeStmt, storeInst, hht, hvt, H.stepInst, hc', hv, hn, hrange, hfit, H.Val.isScalar]⟩
+    obtain ⟨m, hm⟩ := key
     cases h with
-    | ok hi => rw [key] at hi; cases hi
-    | exit hi => rw [key] at hi; cases hi
-    | ub hi => rw [key] at hi; cases hi
-    | alloca hs => simp [storeStmt] at hs
-    | objAlloc hs => simp [storeStmt] at hs
-    | malloc hs => simp [storeStmt] at hs
-    | exhausted hs => simp [storeStmt] at hs
+    | ok hi => rw [hm] at hi; cases hi
+    | exit hi => rw [hm] at hi; cases hi
+    | ub hi => rw [hm] at hi; cases hi
+    | alloca hs => exact hna _ hs
+    | objAlloc hs => exact hno _ hs
+    | malloc hs => exact hnm _ hs
+    | exhausted hs => exact hnm _ hs
 
 
 /-- The first statement of a run that is not a call. -/
@@ -107,8 +125,10 @@ theorem exec_cons_nocall {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)
 theorem allocStmt_nocall (o : Nat) (T : Ty) : ∀ g as, (allocStmt o T).inst ≠ .base (.call g as) := by
   intro g as h; simp [allocStmt] at h
 
-theorem storeStmt_nocall (o : Nat) (T : Ty) (v : Operand) : ∀ g as, (storeStmt o T v).inst ≠ .base (.call g as) := by
-  intro g as h; simp [storeStmt] at h
+theorem storeStmt_nocall (structs : List (String × List Ty)) (o : Nat) (T : Ty) (v : Operand) :
+    ∀ g as, (storeStmt structs o T v).inst ≠ .base (.call g as) := by
+  intro g as h
+  rcases storeInst_cases structs T (.var o) v with h' | h' <;> simp [storeStmt, h'] at h
 
 theorem loadStmt_nocall (l : Nat) (T : Ty) (o : Nat) : ∀ g as, (loadStmt l T o).inst ≠ .base (.call g as) := by
   intro g as h; simp [loadStmt] at h
@@ -173,26 +193,29 @@ theorem exec_allocs {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} :
 
 theorem HoldsBlk.mono {structs : List (String × List Ty)} {inj inj₁ : Inj} (hle : Inj.le inj inj₁) {T : Ty}
     {a : H.Val} {blk : H.MemBlock} (h : HoldsBlk structs inj T a blk) : HoldsBlk structs inj₁ T a blk := by
-  obtain ⟨n, a', h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := h
-  exact ⟨n, a', h1, h2, h3, h4, h5, h6, h7, h8.mono hle, h9⟩
+  obtain ⟨n, a', cs, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := h
+  exact ⟨n, a', cs, h1, h2, h3, h4, h5, h6, h7, h8.mono hle, h9, h10⟩
 
-/-- A fresh block of the type, written with a value that fits it, holds the value. -/
+/-- A fresh block of the type, written with the cells of a value that fits it, holds the value. -/
 theorem holds_of_write {structs : List (String × List Ty)} {inj : Inj} {T : Ty} {st : H.State} {b : Nat}
-    {blk : H.MemBlock} {y v : H.Val} (hb : st.blocks[b]? = some blk) (hF : FreshBlk structs T blk)
-    (hht : Ty.hType structs sizeFuel T = true) (hfit : y.fitsIn structs T = true) (hv : ValRel inj y v) :
-    ∃ blk₁, (st.write (.at b 0) y.cells).blocks[b]? = some blk₁ ∧ HoldsBlk structs inj T v blk₁ := by
+    {blk : H.MemBlock} {y v : H.Val} {cs : List MByte} (hb : st.blocks[b]? = some blk)
+    (hF : FreshBlk structs T blk) (hvt : Ty.vType structs sizeFuel T = true) (hfit : y.fitsIn structs T = true)
+    (hcs : Val.cellsOf structs sizeFuel T y = some cs) (hv : ValRel inj y v) :
+    ∃ blk₁, (st.write (.at b 0) cs).blocks[b]? = some blk₁ ∧ HoldsBlk structs inj T v blk₁ := by
   obtain ⟨n, hn, hsz, hby, hk, hA, -⟩ := hF
-  have hlen := Val.fitsIn_cells_length structs sizeFuel T y n hht hn hfit
-  refine ⟨{ blk with bytes := y.cells.zipIdx.foldl (fun a (c, i) => a.set! (0 + i) c) blk.bytes }, ?_, ?_⟩
+  obtain ⟨cs', hcs', hlen⟩ := Val.cellsOf_length structs sizeFuel T y n hvt hn hfit
+  rw [hcs] at hcs'
+  obtain rfl := Option.some.inj hcs'
+  refine ⟨{ blk with bytes := cs.zipIdx.foldl (fun a (c, i) => a.set! (0 + i) c) blk.bytes }, ?_, ?_⟩
   · rw [H.write_blocks_get?, hb]
     simp
-  · refine ⟨n, y, hn, hht, hsz, ?_, hk, hA, hfit, hv, fun i hi => ?_⟩
-    · show (y.cells.zipIdx.foldl (fun a (c, i) => a.set! (0 + i) c) blk.bytes).size = n
+  · refine ⟨n, y, cs, hn, hvt, hsz, ?_, hk, hA, hfit, hv, hcs, fun i hi => ?_⟩
+    · show (cs.zipIdx.foldl (fun a (c, i) => a.set! (0 + i) c) blk.bytes).size = n
       rw [H.foldl_set_size, hby]
-    · show (y.cells.zipIdx.foldl (fun a (c, i) => a.set! (0 + i) c) blk.bytes).getD i (.byte 0) = _
-      rw [H.foldl_set_getD 0 (.byte 0) y.cells 0 blk.bytes i]
+    · show (cs.zipIdx.foldl (fun a (c, i) => a.set! (0 + i) c) blk.bytes).getD i (.byte 0) = _
+      rw [H.foldl_set_getD 0 (.byte 0) cs 0 blk.bytes i]
       rw [if_pos ⟨by omega, by omega⟩]
-      have hc : y.cells[i]? = some (y.cells[i]'(by omega)) := List.getElem?_eq_getElem (by omega)
+      have hc : cs[i]? = some (cs[i]'(by omega)) := List.getElem?_eq_getElem (by omega)
       simp [List.getD_eq_getElem?_getD, hc]
 
 
@@ -230,9 +253,9 @@ theorem exec_copies {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (r
       (ys vs : List H.Val) (rest : List HStmt) (env' : HEnv) (st' : H.State) (bo : (HLang c I).BO)
       (w ρ : InjW) (st : H.State), ρ.inj = w.inj → ρ.nL ≤ st'.blocks.size →
       (∀ b, st'.blocks.size ≤ b → ρ.inj.map b = none ∧ ρ.priv b = none) →
-      copyStmts rn l cs = some (ss, as) → cs.Nodup → (∀ p ∈ l, ∀ x ∈ (rn p.1).ids, x ∉ cs) →
+      copyStmts c.structs rn l cs = some (ss, as) → cs.Nodup → (∀ p ∈ l, ∀ x ∈ (rn p.1).ids, x ∉ cs) →
       (∀ p ∈ l, ∀ T, p.2 = .byval T → ∃ n, H.sizeOf c.structs sizeFuel T = some n ∧ 0 < n ∧
-        Ty.hType c.structs sizeFuel T = true) →
+        Ty.vType c.structs sizeFuel T = true) →
       List.Forall₂ (fun p y => H.evalOp env' (rn p.1) = some y) l ys →
       List.Forall₂ (ValRel w.inj) ys vs → StRelW w st' st →
       ExecBodyO (HLang c I) C' env' (ss ++ rest) st' bo →
@@ -301,7 +324,7 @@ theorem exec_copies {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (r
       obtain ⟨rfl, rfl⟩ := he
       obtain ⟨-, -, rfl⟩ := Cfg.AdceH.bindVals_iff.mp hbindA
       simp only [allocStmt, List.zip_cons_cons, List.zip_nil_left, List.foldl_cons, List.foldl_nil] at hrestA
-      obtain ⟨n₁, hn₁, hpos₁, hht⟩ := hpos (a, .byval T) (List.mem_cons_self ..) T rfl
+      obtain ⟨n₁, hn₁, hpos₁, hvt⟩ := hpos (a, .byval T) (List.mem_cons_self ..) T rfl
       rw [hn] at hn₁
       obtain rfl := Option.some.inj hn₁
       have hlt : n < 2 ^ 256 := by
@@ -317,28 +340,28 @@ theorem exec_copies {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (r
         exact evalOp_agree fun x hx => by
           rw [insert_get, if_neg (fun e => hfr (a, .byval T) (List.mem_cons_self ..) x hx
             (by rw [← e]; exact List.mem_cons_self ..))]
-      rcases exec_cons_nocall (storeStmt_nocall c₀ T (rn a)) hrestA with
+      rcases exec_cons_nocall (storeStmt_nocall c.structs c₀ T (rn a)) hrestA with
         ⟨vsS, st₃, env₃, hstS, hbindS, hrestS⟩ | ⟨x, hstS, rfl⟩
-      · obtain ⟨-, hfitY, hSt⟩ := hstep_store (b := st'.blocks.size)
+      · obtain ⟨hfitY, cs, hcsY, hSt⟩ := hstep_store (b := st'.blocks.size)
           (blk := ⟨n, (fresh.map MByte.unw).toArray, addr, .obj⟩) hc₀ hy' hn (by omega) hNew
-          (by simp [hf]) hlt hstS
+          (by simp [hf]) hlt hvt hstS
         simp only [SRes.ok.injEq] at hSt
         obtain ⟨-, rfl⟩ := hSt
         obtain ⟨-, -, rfl⟩ := Cfg.AdceH.bindVals_iff.mp hbindS
         simp only [storeStmt, List.zip_nil_left, List.foldl_nil] at hrestS
         obtain ⟨hAL, -, hdom, hpriv⟩ := StRelW.allocObj_left hs n addr fresh
-        have hs₃ := hAL.write_unmapped_left (b' := st'.blocks.size) hdom hpriv 0 y.cells
+        have hs₃ := hAL.write_unmapped_left (b' := st'.blocks.size) hdom hpriv 0 cs
         obtain ⟨blk₁, hblk₁, hHold⟩ := holds_of_write (inj := ρ.inj) (v := v) hNew
-          (FreshBlk.of_alloc hn ha hf) hht hfitY (hρ ▸ hv)
+          (FreshBlk.of_alloc hn ha hf) hvt hfitY hcsY (hρ ▸ hv)
         have hsz₂ : (st'.allocObj n addr fresh).blocks.size = st'.blocks.size + 1 := H.allocObj_size _ _ _ _
-        have hsz₃ : ((st'.allocObj n addr fresh).write (.at st'.blocks.size 0) y.cells).blocks.size =
+        have hsz₃ : ((st'.allocObj n addr fresh).write (.at st'.blocks.size 0) cs).blocks.size =
             st'.blocks.size + 1 := by rw [H.write_blocks_size, hsz₂]
         have henv₃ : ∀ x, x ≠ c₀ → (env'.insert c₀ (H.Val.ptr st'.blocks.size 0))[x]? = env'[x]? := by
           intro x hx
           rw [insert_get, if_neg (fun e => hx e.symm)]
         obtain ⟨env₄, st₄, vs'', bs, hsz, hold, hw, hh, henv, hrel, hmap, hargs, hbs, hnd, hexec⟩ :=
           exec_copies rn l cs₀ ss' as' ys' vs₀ rest (env'.insert c₀ (H.Val.ptr st'.blocks.size 0))
-          ((st'.allocObj n addr fresh).write (.at st'.blocks.size 0) y.cells) bo w ρ st hρ (by rw [hsz₃]; omega)
+          ((st'.allocObj n addr fresh).write (.at st'.blocks.size 0) cs) bo w ρ st hρ (by rw [hsz₃]; omega)
           (fun b hb => hρ' b (by rw [hsz₃] at hb; omega)) hcp'
           (List.nodup_cons.mp hcs).2
           (fun p hp x hx hm => hfr p (List.mem_cons_of_mem _ hp) x hx (List.mem_cons_of_mem _ hm))
@@ -349,10 +372,10 @@ theorem exec_copies {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (r
               (by rw [← e]; exact List.mem_cons_self ..)))
           hvs' hs₃ (by simpa using hrestS)
         have hc₀' : c₀ ∉ cs₀ := (List.nodup_cons.mp hcs).1
-        have hbN : ((st'.allocObj n addr fresh).write (.at st'.blocks.size 0) y.cells).blocks[st'.blocks.size]? =
+        have hbN : ((st'.allocObj n addr fresh).write (.at st'.blocks.size 0) cs).blocks[st'.blocks.size]? =
             some blk₁ := hblk₁
         have hold₁ : ∀ b, b < st'.blocks.size →
-            ((st'.allocObj n addr fresh).write (.at st'.blocks.size 0) y.cells).blocks[b]? = st'.blocks[b]? := by
+            ((st'.allocObj n addr fresh).write (.at st'.blocks.size 0) cs).blocks[b]? = st'.blocks[b]? := by
           intro b hb
           rw [H.write_blocks_get?_ne _ _ (by omega), H.allocObj_get?, if_neg (by omega)]
         refine ⟨env₄, st₄, (H.Val.ptr st'.blocks.size 0) :: vs'', st'.blocks.size :: bs, ?_, ?_, ?_, ?_, ?_, hrel, ?_, ?_, ?_, ?_, hexec⟩
@@ -388,9 +411,9 @@ theorem exec_copies {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c I)} (r
           rw [hsz₃] at this
           omega
       · exfalso
-        obtain ⟨-, -, hh⟩ := hstep_store (b := st'.blocks.size)
+        obtain ⟨-, cs, -, hh⟩ := hstep_store (b := st'.blocks.size)
           (blk := ⟨n, (fresh.map MByte.unw).toArray, addr, .obj⟩) hc₀ hy' hn (by omega) hNew
-          (by simp [hf]) hlt hstS
+          (by simp [hf]) hlt hvt hstS
         cases hh
     · exfalso
       obtain ⟨n, addr, fresh, -, -, -, h⟩ := hstep_alloc hstA
@@ -403,11 +426,14 @@ theorem hstep_load {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : H.State} {l
     (hc : env[o]? = some (.ptr b 0)) (hl : ObjLoadable c.structs inj st b T v)
     (h : HStep c I env st (loadStmt l T o) r) :
     ∃ v', ValRel inj v' v ∧ r = .ok [v'] st := by
-  obtain ⟨n, blk, v', hn, hn0, hht, hblk, hsz, hlt, hw, hload, hrel⟩ := hl
+  obtain ⟨n, blk, v', hn, hn0, hvt, hblk, hsz, hlt, hload, hrel⟩ := hl
   have hc' : H.evalOp env (.var o) = some (.ptr b 0) := hc
   have hrange := range_ptr_zero hblk hsz hlt (by omega)
   have key : H.stepInst c I env st (loadStmt l T o).inst = .ok [v'] st := by
-    simp [loadStmt, H.stepInst, hc', hht, hn, hrange, hw, hload, H.Val.isScalar]
+    by_cases hht : Ty.hType c.structs sizeFuel T = true
+    · obtain ⟨hw, hlt'⟩ := (State.loadV_hType c.structs st b sizeFuel T 0 n (v', n) hht hn).mp hload
+      simp [loadStmt, H.stepInst, hc', hht, hn, hrange, hw, hlt', H.Val.isScalar]
+    · simp [loadStmt, H.stepInst, hc', hht, hvt, hn, hrange, hload, H.Val.isScalar]
   have := HStep.of_ok (s := loadStmt l T o) (by simp [loadStmt]) (by simp [loadStmt]) (by simp [loadStmt]) key h
   exact ⟨v', hrel, this⟩
 
@@ -662,9 +688,9 @@ theorem retsRel_fitsEach {structs : List (String × List Ty)} {inj : Inj} {st' :
     simp only [List.filterMap_cons] at h
     simp only [List.map_cons, H.Val.fitsEach, Bool.and_eq_true, RetMode.ty]
     refine ⟨?_, retsRel_fitsEach hr h⟩
-    obtain ⟨n, blk, v', hn, hn0, hht, hblk, hsz, hlt, hw, hload, hrel⟩ := hl
+    obtain ⟨n, blk, v', hn, hn0, hvt, hblk, hsz, hlt, hload, hrel⟩ := hl
     rw [← ValRel.fitsIn_eq structs hrel]
-    exact State.loadTy_fitsIn structs st' b sizeFuel T 0 v' n hload
+    exact State.loadV_fitsIn structs st' b sizeFuel T 0 v' n hload
 
 
 /-- What the checker says of the window of a call it accepts. -/
@@ -672,7 +698,7 @@ theorem callWin_spec {cx : Cx} {s : HStmt} {g : String} {args : List Operand} {g
     {out rest : List HStmt} {a : Nat} {zs us : List Nat}
     (hw : cx.callWin s g args gp h out = .ok (rest, a, zs, us)) :
     ∃ (cps : List HStmt) (newArgs : List Operand) (lds : List HStmt) (al : List (Nat × Nat)),
-      copyStmts cx.rn (args.zip gp.args) h.cs = some (cps, newArgs) ∧
+      copyStmts cx.structs cx.rn (args.zip gp.args) h.cs = some (cps, newArgs) ∧
       cx.resultStmts (s.dsts.zip gp.rets) h.ds' h.os h.ls = some (lds, al, us) ∧
       out = ((h.os.zip gp.outTys).map (fun p => allocStmt p.1 p.2) ++ cps ++
         [⟨h.ds'.zip gp.outRetTys, .base (.call g (h.os.map Operand.var ++ newArgs))⟩] ++ lds) ++ rest ∧

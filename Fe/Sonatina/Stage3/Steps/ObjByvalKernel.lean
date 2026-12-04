@@ -709,4 +709,123 @@ example : secCheckUpdate (kRSec { kRPost with blocks := kRPost.blocks.map fun b 
 example : secCheckUpdate (kFSec { kFPost with params := [(11, Fe.Sonatina.Ty.objRef (Fe.Sonatina.Ty.struct "layout_2"))] })
     [kFPre] = false := by decide +kernel
 
+
+/-! ## A pair that holds an enum
+
+`@W = {i256, @E}` with `@E = enum {#A(i256), #B}`: `mk` returns a `@W` through a hidden output, which it stores with
+`objStoreV` (the cells of the inactive payload are poison), and `get` takes one by value, which it loads at the start
+(`ObjByvalTests`, `preV`/`postV`).  The kernel decides the check; the same pair with the store read as `objStore` is
+refused. -/
+
+def kVStructs : List (String × List Ty) :=
+    [("E", [Fe.Sonatina.Ty.int 1, Fe.Sonatina.Ty.struct "E#0", Fe.Sonatina.Ty.struct "E#1"]),
+     ("E#names", [Fe.Sonatina.Ty.struct "A", Fe.Sonatina.Ty.struct "B"]),
+     ("E#0", [Fe.Sonatina.Ty.int 256]),
+     ("E#1", []),
+     ("W", [Fe.Sonatina.Ty.int 256, Fe.Sonatina.Ty.enum "E"])]
+
+def kVMkPre : HFunc :=
+    { name := "mk",
+      params := [(0, Fe.Sonatina.Ty.int 256)],
+      rets := [Fe.Sonatina.Ty.struct "W"],
+      blocks := [{ id := 0,
+                   phis := [],
+                   body := [{ dsts := [(1, Fe.Sonatina.Ty.enum "E")],
+                              inst := Fe.Sonatina.H.HInst.enumMake
+                                        "E"
+                                        0
+                                        [Fe.Sonatina.H.AggArg.op (Fe.Sonatina.Operand.var 0)] },
+                            { dsts := [(2, Fe.Sonatina.Ty.struct "W")],
+                              inst := Fe.Sonatina.H.HInst.aggMake
+                                        (Fe.Sonatina.Ty.struct "W")
+                                        [Fe.Sonatina.H.AggArg.op (Fe.Sonatina.Operand.var 0),
+                                         Fe.Sonatina.H.AggArg.op (Fe.Sonatina.Operand.var 1)] }],
+                   term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.ret [Fe.Sonatina.Operand.var 2]) }] }
+
+def kVMkPost : HFunc :=
+    { name := "mk",
+      params := [(10, Fe.Sonatina.Ty.objRef (Fe.Sonatina.Ty.struct "W")), (0, Fe.Sonatina.Ty.int 256)],
+      rets := [],
+      blocks := [{ id := 0,
+                   phis := [],
+                   body := [{ dsts := [(1, Fe.Sonatina.Ty.enum "E")],
+                              inst := Fe.Sonatina.H.HInst.enumMake
+                                        "E"
+                                        0
+                                        [Fe.Sonatina.H.AggArg.op (Fe.Sonatina.Operand.var 0)] },
+                            { dsts := [(2, Fe.Sonatina.Ty.struct "W")],
+                              inst := Fe.Sonatina.H.HInst.aggMake
+                                        (Fe.Sonatina.Ty.struct "W")
+                                        [Fe.Sonatina.H.AggArg.op (Fe.Sonatina.Operand.var 0),
+                                         Fe.Sonatina.H.AggArg.op (Fe.Sonatina.Operand.var 1)] },
+                            { dsts := [],
+                              inst := Fe.Sonatina.H.HInst.objStoreV
+                                        (Fe.Sonatina.Ty.struct "W")
+                                        (Fe.Sonatina.Operand.var 10)
+                                        (Fe.Sonatina.Operand.var 2) }],
+                   term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.ret []) }] }
+
+def kVGetPre : HFunc :=
+    { name := "get",
+      params := [(0, Fe.Sonatina.Ty.struct "W"), (1, Fe.Sonatina.Ty.int 256)],
+      rets := [Fe.Sonatina.Ty.int 256],
+      blocks := [{ id := 0,
+                   phis := [],
+                   body := [{ dsts := [(2, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.extractConst (Fe.Sonatina.Operand.var 0) 0 },
+                            { dsts := [(3, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.bin
+                                          (Fe.Sonatina.BinOp.add)
+                                          (Fe.Sonatina.Operand.var 2)
+                                          (Fe.Sonatina.Operand.var 1)) }],
+                   term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.ret [Fe.Sonatina.Operand.var 3]) }] }
+
+def kVGetPost : HFunc :=
+    { name := "get",
+      params := [(10, Fe.Sonatina.Ty.objRef (Fe.Sonatina.Ty.struct "W")), (1, Fe.Sonatina.Ty.int 256)],
+      rets := [Fe.Sonatina.Ty.int 256],
+      blocks := [{ id := 0,
+                   phis := [],
+                   body := [{ dsts := [(12, Fe.Sonatina.Ty.struct "W")],
+                              inst := Fe.Sonatina.H.HInst.objLoad
+                                        (Fe.Sonatina.Ty.struct "W")
+                                        (Fe.Sonatina.Operand.var 10) },
+                            { dsts := [(2, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.extractConst (Fe.Sonatina.Operand.var 12) 0 },
+                            { dsts := [(3, Fe.Sonatina.Ty.int 256)],
+                              inst := Fe.Sonatina.H.HInst.base
+                                        (Fe.Sonatina.Inst.bin
+                                          (Fe.Sonatina.BinOp.add)
+                                          (Fe.Sonatina.Operand.var 2)
+                                          (Fe.Sonatina.Operand.var 1)) }],
+                   term := Fe.Sonatina.H.HTerm.base (Fe.Sonatina.Term.ret [Fe.Sonatina.Operand.var 3]) }] }
+
+def kVSec (a b : HFunc) : HSection := ⟨⟨kVStructs, [kMain, a, b], none, []⟩, "main", []⟩
+
+theorem kernel_venum_secCheckUpdate :
+    secCheckUpdate (kVSec kVMkPost kVGetPost) [kVMkPre, kVGetPre] = true := by
+  decide +kernel
+
+theorem kernel_venum_checkUpdate :
+    checkUpdate ⟨kVSec kVMkPost kVGetPost, kVSec kVMkPost kVGetPost⟩ [kVMkPre, kVGetPre] [kVMkPre, kVGetPre] = true := by
+  decide +kernel
+
+theorem kernel_venum_refines :
+    ObjRefines ⟨(kVSec kVMkPost kVGetPost).update [kVMkPre, kVGetPre],
+      (kVSec kVMkPost kVGetPost).update [kVMkPre, kVGetPre]⟩ ⟨kVSec kVMkPost kVGetPost, kVSec kVMkPost kVGetPost⟩ :=
+  checkUpdate_sound kernel_venum_checkUpdate
+
+/-- The hidden output is stored with `objStore` at a type that holds an enum, which H does not read there: refused. -/
+example : secCheckUpdate (kVSec { kVMkPost with blocks := kVMkPost.blocks.map fun b =>
+    { b with body := b.body.map fun s => match s.inst with
+      | .objStoreV ty o v => { s with inst := .objStore ty o v }
+      | _ => s } } kVGetPost) [kVMkPre, kVGetPre] = false := by decide +kernel
+
+/-- The by-value parameter is loaded at another type: refused. -/
+example : secCheckUpdate (kVSec kVMkPost { kVGetPost with blocks := kVGetPost.blocks.map fun b =>
+    { b with body := b.body.map fun s => match s.inst with
+      | .objLoad _ o => { s with inst := .objLoad (Fe.Sonatina.Ty.enum "E") o }
+      | _ => s } }) [kVMkPre, kVGetPre] = false := by decide +kernel
+
 end Fe.Sonatina.Stage3.Place.ObjByval.Tests
