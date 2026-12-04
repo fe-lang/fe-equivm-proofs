@@ -39,6 +39,9 @@ import Fe.Sonatina.Cfg.RenameDef
 import Fe.Sonatina.Stage3.Steps.LicmHoist
 import Fe.Sonatina.Stage3.Steps.Licm
 import Fe.Sonatina.Stage3.Steps.LicmKernel
+import Fe.Sonatina.Cfg.PreheaderSplit
+import Fe.Sonatina.Stage3.Steps.LicmP
+import Fe.Sonatina.Stage3.Steps.LicmPKernel
 import Fe.Sonatina.Stage3.Steps.BranchPruneRange
 import Fe.Sonatina.Stage3.Steps.BranchPruneRangeKernel
 import Fe.Sonatina.Cfg.BrConst
@@ -289,6 +292,11 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.Licm.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.Licm.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.Licm.Kernel.add_funcSim,
+          ``Fe.Sonatina.Cfg.PreheaderSplit.preheaderSplit_sim,
+          ``Fe.Sonatina.Stage3.Place.LicmP.checkFunc_sound,
+          ``Fe.Sonatina.Stage3.Place.LicmP.secCheckUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.LicmP.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.LicmP.Kernel.lp_funcSim,
           ``Fe.Sonatina.Stage3.Place.SigOpt.secCheck_sound,
           ``Fe.Sonatina.Stage3.Place.SigOpt.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.SigOpt.checkUpdate_sound,
