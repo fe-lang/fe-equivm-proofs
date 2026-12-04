@@ -9,9 +9,9 @@ import Fe.Sonatina.Stage3.Steps.Trim
 import Fe.Sonatina.Stage3.Steps.AdceHUpdate
 
 /-!
-# The early passes after `evm_legalize` as steps (sidecar version 12, Slice 3c)
+# The early passes after `evm_legalize` as steps (sidecar version 13, Slice 3c)
 
-A sidecar of version 12 records seventy-one passes before the section's `source_ir` (`S13Read.lean`).  The passes after
+A sidecar of version 13 records seventy-one passes before the section's `source_ir` (`S13Read.lean`).  The passes after
 `evm_legalize` and before the memory legalization (places 16 to 40) run on IR that H reads:
 
 | places | pass | step | checker |

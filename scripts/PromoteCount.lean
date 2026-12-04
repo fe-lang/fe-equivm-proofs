@@ -5,7 +5,7 @@ import Fe.Sonatina.Stage3.Steps.S13Why
 # `promote_mallocs` on a corpus
 
 `lake lean scripts/PromoteCount.lean -- --run scripts/PromoteCount.lean ROOT…`: for each sidecar
-(`*.sidecar.json`, version 12) under each `ROOT`, read the record of the four passes before the last
+(`*.sidecar.json`, version 13) under each `ROOT`, read the record of the four passes before the last
 edge split (`S13.objectsOf`) and ask `S11b` about the functions `promote_mallocs` lists.  Prints one line
 per sidecar, tab separated: the path, `read` or `reader error`, the functions the pass lists (both
 sections), how many of them `S11b.checkFunc` accepts, the sites (`S11b.pairsOf`) in the accepted ones,

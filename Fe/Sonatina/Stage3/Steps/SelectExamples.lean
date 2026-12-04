@@ -5,7 +5,7 @@ import Fe.Sonatina.Stage3.Steps.SelectRead
 /-!
 # The module `ir` of a sidecar as a constant (`s3/select`)
 
-`select_fixture name "sidecar"` defines `name : Select.Handover`, the module `ir` of a sidecar file of version 12 (path from the
+`select_fixture name "sidecar"` defines `name : Select.Handover`, the module `ir` of a sidecar file of version 13 (path from the
 project root) and the entries of the `object` declaration it names, read by `Select.moduleOf`: what `Select.check` and
 `slice3f_sound` take.
 -/

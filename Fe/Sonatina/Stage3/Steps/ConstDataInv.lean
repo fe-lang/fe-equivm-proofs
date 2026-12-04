@@ -59,6 +59,34 @@ theorem lookup_suffix {α β : Type} [BEq α] [LawfulBEq α] {l₁ l₂ : List (
   exact h
 
 
+/-- The walk's final state takes an input id once, for what the pass removed, and the ids it takes for the output are fresh. -/
+def St.erased (S : St) (x : Nat) : Prop :=
+  (S.org.lookup x).isSome = true ∨ (S.sub.lookup x).isSome = true ∨ (S.agg.lookup x).isSome = true
+
+/-! ## Related pointers are into existing blocks, at the same address -/
+
+/-- A pointer of the output related to one of the input is into a block of the output's state. -/
+theorem valRel_inBlocks {w : InjW} {σ' σ : H.State} (hs : StRelW w σ' σ) {v' v : H.Val} (h : ValRel w.inj v' v) :
+    v'.inBlocks σ'.blocks.size := by
+  cases h with
+  | ptr hm =>
+    obtain ⟨blk', blk, hb', -, -⟩ := hs.base.blocks hm
+    exact (Array.getElem?_eq_some_iff.mp hb').1
+  | int => trivial
+  | agg => trivial
+  | cref => trivial
+
+/-- Related values have the same word: related pointers are into blocks at the same address. -/
+theorem valRel_word_eq {w : InjW} {σ' σ : H.State} (hs : StRelW w σ' σ) {v' v : H.Val} (h : ValRel w.inj v' v) :
+    σ'.word v' = σ.word v := by
+  cases h with
+  | ptr hm =>
+    obtain ⟨blk', blk, hb', hb, hr⟩ := hs.base.blocks hm
+    simp [H.State.word, H.Val.word, H.State.addrOf, hb', hb, hr.addr]
+  | int => rfl
+  | agg => rfl
+  | cref => rfl
+
 /-! ## The relation of the simulation -/
 
 /-- What `S` (the walk's state after the whole function) says of the output's environment `e'` and state `σ'` against the input's `e`
@@ -76,14 +104,32 @@ structure Inv (fx : Fx) (c' c : H.Ctx) (S st : St) (ρ : InjW) (e' e : HEnv) (σ
     x ∉ fx.refParams → e'[x]? = none
   sub : ∀ x op, S.sub.lookup x = some op → ∀ v', H.evalOp e' op = some v' →
     ∃ v, e[x]? = some v ∧ ValRel ρ.inj v' v
-  org : ∀ x o, S.org.lookup x = some o → ∀ v, e[x]? = some v →
+  org : ∀ x o, S.org.lookup x = some o → (o.dyn = [] ∨ x ∈ st.loc) → ∀ v, e[x]? = some v →
     ∃ g P, v = .cref o.ty g P ∧ (∀ g0, o.root = .global g0 → o.dyn = [] → g = g0 ∧ P = o.path) ∧
       ∀ l, o.exp = .ok l → ConstRel c' c o.ty g P (l.val c' σ' e')
-  agg : ∀ x ty o, S.agg.lookup x = some (ty, o) → ∀ v, e[x]? = some v →
+  agg : ∀ x ty o, S.agg.lookup x = some (ty, o) → (o.dyn = [] ∨ x ∈ st.loc) → ∀ v, e[x]? = some v →
     ∃ g P init, (∀ g0, o.root = .global g0 → o.dyn = [] → g = g0 ∧ P = o.path) ∧
       (∀ l, o.exp = .ok l → ConstRel c' c ty g P (l.val c' σ' e')) ∧
       (∃ gl, c.global? g = some gl ∧ evalConstPath c.structs gl.ty gl.init P = .ok ty init) ∧
       ginitToVal c.structs sizeFuel ty init = some v
-  lin : LinInv c' fx.refParams σ' e' st.lin
+  lin : LinInv c' fx.refParams st.fz σ' e' st.lin
+  keptRev : ∀ x v, e[x]? = some v → fx.fresh x = false → x ∉ fx.refParams → ¬ S.erased x →
+    ∃ v', e'[x]? = some v' ∧ ValRel ρ.inj v' v
+  locFz : ∀ x ∈ st.loc, (∀ o, S.org.lookup x = some o → ∀ y ∈ o.dyn, y.1 ∈ st.fz) ∧
+    (∀ ty o, S.agg.lookup x = some (ty, o) → ∀ y ∈ o.dyn, y.1 ∈ st.fz)
+
+/-- The relation at a walk state with the same forms, frozen ids and usable references. -/
+theorem Inv.lin_eq {fx : Fx} {c' c : H.Ctx} {S st st₂ : St} {ρ : InjW} {e' e : HEnv} {σ' σ : H.State}
+    (h : Inv fx c' c S st ρ e' e σ' σ) (hl : st₂.lin = st.lin) (hfz : st₂.fz = st.fz) (hloc : st₂.loc = st.loc) :
+    Inv fx c' c S st₂ ρ e' e σ' σ where
+  rel := h.rel
+  kept := h.kept
+  keptRev := h.keptRev
+  hide := h.hide
+  sub := h.sub
+  org x o ho hg v hv := h.org x o ho (hg.imp id fun hx => hloc ▸ hx) v hv
+  agg x ty o ho hg v hv := h.agg x ty o ho (hg.imp id fun hx => hloc ▸ hx) v hv
+  lin := by rw [hl, hfz]; exact h.lin
+  locFz x hx := by rw [hfz]; exact h.locFz x (hloc ▸ hx)
 
 end Fe.Sonatina.Stage3.Place.ConstData

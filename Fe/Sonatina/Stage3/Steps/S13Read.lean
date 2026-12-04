@@ -4,12 +4,13 @@ import Fe.Sonatina.Stage3.Steps.EarlyFront
 import Fe.Sonatina.Stage3.Steps.EarlyHead
 import Fe.Sonatina.Stage3.Steps.Group
 import Fe.Sonatina.Stage3.Steps.Mem
+import Fe.Sonatina.Stage3.Steps.OptFacts
 import Fe.Sonatina.Stage3.Steps.Pre
 
 /-!
-# Reading the record of the passes before the last edge split (sidecar version 12)
+# Reading the record of the passes before the last edge split (sidecar version 13)
 
-Version 12 of the sidecar has, in each section's lowering, a record of the compiler's passes between the section's
+Version 13 of the sidecar has, in each section's lowering, a record of the compiler's passes between the section's
 selected functions and its `source_ir`, `pre_machine_steps`, in the shape of `machine_steps` (`Steps.MachineSteps`,
 read by `Parse.parseMachineSteps`) but about the IR before the section's `source_ir`: `start_decls`, the declarations of the
 section's module just after its functions are selected, `lowered`, every function of the section then (the handover IR:
@@ -28,8 +29,12 @@ step lists, as `source_ir` has them, the functions its kind changed, each with i
 
 **Rounds and facts.**  A pass that runs in rounds has a step per round (`sccp`: `sccp_prune`, `sccp_fold`, `adce`;
 `evm_legalize_adce`, `mem_cleanup`'s `dead_slots`, `mem_adce` and `mem_cfg_cleanup`, ...), and a function a later round
-changes again is listed again.  A step's facts are read for their shape and keys (`stepFactKeys`) and not used; the
-`finite_loops` facts of the dead code eliminations are counted (`EarlyPass.finiteLoops`).  The dead code checker decides
+changes again is listed again.  A step's facts have exactly the keys of version 13 (`Parse.factKeys`) and only those of
+`stepFactKeys` may be non-empty.  The `ranges` (of `known_bits_simplify` and `range_branch_simplify`), `hoists` (`licm`),
+`strength` (`loop_strength_reduce`) and `load_store` (`load_store`) are read into typed records (`OptFacts.FuncFacts`, a malformed
+one is a reader error) and carried, per function step, to the `Group.Sub` of the step (`EarlyPass.stepFacts`, `Listed.steps`,
+`Group.Sub.facts`); no checker uses them yet.  The other facts are not read, but the `finite_loops` facts of the dead code
+eliminations are counted (`EarlyPass.finiteLoops`).  The dead code checker decides
 a round on its texts: a round that removes a loop is refused by it, whatever its facts.  `func_behavior` is listed by the passes of
 `behaviorKinds` (where they ran): one row per function of the section after the pass.
 
@@ -199,6 +204,10 @@ def stepFactKeys (sk : String) : List String :=
   | "evm_legalize_adce" | "mem_adce" | "adce" => ["finite_loops"]
   | "gvn_prune" | "gvn_rewrite" => ["known_bits", "gvn"]
   | "known_bits_simplify" => ["known_bits", "ranges", "demanded_bits"]
+  | "range_branch_simplify" => ["ranges"]
+  | "licm" => ["hoists"]
+  | "loop_strength_reduce" => ["strength"]
+  | "load_store" => ["load_store"]
   | "sccp_fold" | "sccp_prune" => ["known_bits", "sccp"]
   | _ => []
 
@@ -216,12 +225,13 @@ structure MemRec where
   deriving Repr
 
 /-- What a pass listed in a section, as the functions stood before it: the functions of its steps, and the functions it
-    dropped (a prune); and its steps, each as its kind and the functions it lists as they stood before that step (the output of
-    the last earlier step that lists a function, else its text before the pass), first step first. -/
+    dropped (a prune); and its steps, each as its kind, the functions it lists as they stood before that step (the output of
+    the last earlier step that lists a function, else its text before the pass) and the facts of each function step
+    (`OptFacts.FuncFacts`, named by the function, in the step's order), first step first. -/
 structure Listed where
   changed : List HFunc
   dropped : List HFunc
-  steps : List (String × List HFunc) := []
+  steps : List (String × List HFunc × List OptFacts.FuncFacts) := []
   added : List Clone.Fn := []
   deriving Repr
 
@@ -259,7 +269,8 @@ structure FuncBehavior where
 
 /-- One of the first sixty-six passes, as strings: its effects of every function (for the kinds that carry them), the
     declarations after it if it changed them, the functions it added (whole), the names of those it dropped, its steps (as
-    their kind and the functions each lists: the `out` of each) and the number of function steps with `finite_loops` facts. -/
+    their kind and the functions each lists: the `out` of each), the facts of the function steps of each step (`stepFacts`: one
+    list per step, in the order of `steps`) and the number of function steps with `finite_loops` facts. -/
 structure EarlyPass where
   kind : String
   behavior : Option (List FuncBehavior)
@@ -267,6 +278,7 @@ structure EarlyPass where
   added : List RawSnap
   removed : List String
   steps : List (String × List RawSnap)
+  stepFacts : List (List OptFacts.FuncFacts)
   finiteLoops : Nat
   deriving Repr, Inhabited
 
@@ -313,10 +325,11 @@ def passKeys : List String := ["kind", "func_behavior", "decls", "added", "remov
 
 /-- The steps of a pass of the record: at most one, but for the passes of `roundKinds`, of the kinds of `stepKinds kind`, none of which lists no function (the writer omits
     such a step), whose function steps have the facts `stepFactKeys` allows, and no function twice in a step.  Each `out`
-    is read by `read`, given what it is a snapshot of.  The steps, each as its kind and the functions it lists, and the
-    number of function steps with `finite_loops` facts. -/
+    is read by `read`, given what it is a snapshot of.  The steps, each as its kind and the functions it lists, the facts of
+    the function steps of each step (`OptFacts.read`: `ranges`, `hoists`, `strength` and `load_store`, the others are not kept)
+    and the number of function steps with `finite_loops` facts. -/
 def parseSteps {α : Type} (read : String → Json → P α) (name : α → String) (kind : String)
-    (pass : Json) : P (List (String × List α) × Nat) := do
+    (pass : Json) : P (List (String × List α) × List (List OptFacts.FuncFacts) × Nat) := do
   let steps := (← pass.getObjValAs? (Array Json) "steps").toList
   unless steps.length ≤ 1 || roundKinds.contains kind do
     throw s!"pre_machine_steps: the pass {kind} has more than one step"
@@ -327,16 +340,19 @@ def parseSteps {α : Type} (read : String → Json → P α) (name : α → Stri
       throw s!"pre_machine_steps: the step of the pass {kind} is {sk}"
     let outs ← (← st.getObjValAs? (Array Json) "funcs").toList.mapM fun fs => do
       Schemas.exactKeys "function step" ["out", "facts"] fs
-      let facts ← parseFacts (← fs.getObjVal? "facts")
+      let facts ← parseFacts chainVersion (← fs.getObjVal? "facts")
       for (k, _) in facts do
         unless (stepFactKeys sk).contains k do
           throw s!"pre_machine_steps: a function step of {sk} in the pass {kind} has the fact {k}"
-      return (← read s!"pass {kind}" (← fs.getObjVal? "out"), facts.any (·.1 == "finite_loops"))
+      let out ← read s!"pass {kind}" (← fs.getObjVal? "out")
+      let optFacts ← (OptFacts.read (name out) facts).mapError
+        (s!"pre_machine_steps: a function step of {sk} in the pass {kind}, {name out}: " ++ ·)
+      return (out, optFacts, facts.any (·.1 == "finite_loops"))
     if outs.isEmpty then
       throw s!"pre_machine_steps: a step of the pass {kind} lists no function"
     distinctNames s!"{kind} step" (outs.map (name ·.1))
-    return ((sk, outs.map (·.1)), (outs.filter (·.2)).length)
-  return (parsed.map (·.1), (parsed.map (·.2)).foldl (· + ·) 0)
+    return ((sk, outs.map (·.1)), outs.map (·.2.1), (outs.filter (·.2.2)).length)
+  return (parsed.map (·.1), parsed.map (·.2.1), (parsed.map (·.2.2)).foldl (· + ·) 0)
 
 /-- The keys of a pass and its kind, which must be `kind`. -/
 def parsePassHead (kind : String) (pass : Json) : P Unit := do
@@ -386,10 +402,10 @@ def parseEarlyPass (kind : String) (pass : Json) : P EarlyPass := do
   distinctNames s!"{kind} added" (added.map (·.name))
   let removed ← pass.getObjValAs? (List String) "removed"
   distinctNames s!"{kind} removed" removed
-  let (steps, finiteLoops) ← parseSteps parseRawSnap (·.name) kind pass
+  let (steps, stepFacts, finiteLoops) ← parseSteps parseRawSnap (·.name) kind pass
   if earlyNoStep.contains kind && !steps.isEmpty then
     throw s!"pre_machine_steps: the pass {kind} has a step"
-  return { kind, behavior, decls, added, removed, steps, finiteLoops }
+  return { kind, behavior, decls, added, removed, steps, stepFacts, finiteLoops }
 
 /-- The functions after a pass, from those before it, each with where its text comes from: the functions its steps list
     have the text of the last step that lists them, the dropped ones are gone and the added ones come last.  An error if a
@@ -449,9 +465,9 @@ def softListed (p : EarlyPass) (cur : List (RawSnap × String)) (table : List (S
   if let some t := p.decls then
     discard <| (parseDeclsText t).mapError (s!"the declarations after {p.kind}: " ++ ·)
   let mut step := cur
-  let mut steps : List (String × List HFunc) := []
-  for (sk, outs) in p.steps do
-    steps := steps ++ [(sk, ← readNames p.kind step (outs.map (·.name)) table)]
+  let mut steps : List (String × List HFunc × List OptFacts.FuncFacts) := []
+  for ((sk, outs), facts) in p.steps.zip p.stepFacts do
+    steps := steps ++ [(sk, ← readNames p.kind step (outs.map (·.name)) table, facts)]
     step := step.map fun (g, w) => match outs.find? (·.name == g.name) with
       | some o => (o, s!"pass {p.kind}, step {sk}")
       | none => (g, w)
@@ -473,7 +489,7 @@ def hardListed (p : EarlyPass) (cur : List (RawSnap × String)) : P Listed := do
   return { changed := ← readNames p.kind cur (stepNames p.steps),
            dropped := ← readNames p.kind cur (if p.kind == "post_validate_prune" then p.removed else []) }
 
-/-- A section's record, as sidecar version 12 writes it (`pre_machine_steps`): a `profile` of
+/-- A section's record, as sidecar version 13 writes it (`pre_machine_steps`): a `profile` of
     `profiles`, the declarations (`start_decls`), the functions as they were (`lowered`, each once) and exactly the passes
     of `passKinds` in this order, each as `parseEarlyPass` or `parsePass` reads it; the raw cleanup's have no step at the
     profile `off`, where the compiler does not run them.  The function snapshots of the first sixty-six passes are read for
@@ -628,7 +644,7 @@ def bothSections {α : Type} (pi pr : PreSteps) (f : PreSteps → Except String 
   let r ← (f pr).mapError ("runtime: " ++ ·)
   return (i, r)
 
-/-- The records of the passes before the last edge split, from the sidecar `text` of version 12: `Early.Front.Rec` (places
+/-- The records of the passes before the last edge split, from the sidecar `text` of version 13: `Early.Front.Rec` (places
     0 to 12), `Early.Head.Rec` (13 to 15), `Early.Rec` (16 to 40), `Mem.Rec` (41 to 65), `Pre.Rec` (66 to 69), the handover
     object `h` before the last edge split and the handover object `h'` of the sidecar (`H.Parse.objectOfSidecar`), as
     `(f, d, e, m, r, h, h')`: `h` is `h'` with, in each section, the functions the split changed as they were
@@ -643,7 +659,7 @@ def objectsOf (text : String) :
     P (Early.Front.Rec × Early.Head.Rec × Early.Rec × Mem.Rec × Pre.Rec × H.Object × H.Object) := do
   let json ← Json.parse text
   let version ← json.getObjValAs? Nat "version"
-  unless version == 12 do
+  unless version == chainVersion do
     throw s!"sidecar version {version}: no record of the {passKinds.length} passes before the edge split"
   let h' ← H.Parse.objectOfSidecar text
   let sections ← json.getObjValAs? (Array Json) "sections"
@@ -683,8 +699,8 @@ def objectsOf (text : String) :
   let groupAt (k : Nat) : Group.Step :=
     slot (do
       let (i, r) ← both fun p => p.listedAt k
-      let steps := i.steps.map (fun (sk, fs) => (⟨sk, ⟨fs, []⟩⟩ : Group.Sub)) ++
-        r.steps.map fun (sk, fs) => (⟨sk, ⟨[], fs⟩⟩ : Group.Sub)
+      let steps := i.steps.map (fun (sk, fs, ff) => (⟨sk, ⟨fs, []⟩, ⟨ff, []⟩⟩ : Group.Sub)) ++
+        r.steps.map fun (sk, fs, ff) => (⟨sk, ⟨[], fs⟩, ⟨[], ff⟩⟩ : Group.Sub)
       return ⟨steps, ⟨i.dropped, r.dropped⟩, ⟨i.added, r.added⟩⟩)
   -- the passes whose reader errors are not unread steps (`hardListed`) are always `.ok`
   let hardAt (k : Nat) : P Pre.Changed := changedAt k
