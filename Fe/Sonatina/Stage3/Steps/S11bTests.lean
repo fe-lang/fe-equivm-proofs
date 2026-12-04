@@ -1,11 +1,12 @@
 import Fe.Sonatina.Stage3.Steps.S11b
 import Fe.Sonatina.H.Parse
+import Fe.Sonatina.H.Run
 
 /-!
 # Tests of S11b (`promote_mallocs`, `s3/promote`)
 
 `S11b.checkFunc` on hand-written pairs of functions in the IR text syntax (read by the handover
-reader), and on four real pairs of corpus v20 (`WETH9`'s `deposit`, `Case44Bank`'s `credit`, and
+reader), with runs of a pair at a size that is not a multiple of 32, and on four real pairs of corpus v20 (`WETH9`'s `deposit`, `Case44Bank`'s `credit`, and
 `direct_static` and `lane` of `storage_map_recursive_views/C`: the `lowered` text brought up to the
 pass and the pass's `out`); each rejected mutant is rejected for the reason it should be
 (`S11b.whyFunc`); the section and object checks; and one accepted pair decided by the kernel
@@ -14,7 +15,7 @@ pass and the pass's `out`); each rejected mutant is rejected for the reason it s
 
 namespace Fe.Sonatina.Stage3.Place.S11b.Tests
 
-open Fe.Sonatina Fe.Sonatina.H
+open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
 
 /-- The first function of the text. -/
 def fn (text : String) : HFunc :=
@@ -440,12 +441,81 @@ func private %lane(v0.i256, v1.i256, v2.i256) -> i256 {
 #guard accepts realDirectStaticPre realDirectStaticPost
 #guard accepts realLanePre realLanePost
 
+/-! ## A size that is not a multiple of 32
+
+The window is `⌈C / 32⌉` words, so the output's block is larger than the input's by `32 k - C` bytes. -/
+
+#guard accepts (sub one "evm_malloc 32.i256" "evm_malloc 36.i256") (sub oneP "[i256; 1]" "[i256; 2]")
+#guard accepts (sub one "evm_malloc 32.i256" "evm_malloc 66.i256") (sub oneP "[i256; 1]" "[i256; 3]")
+#guard accepts (sub one "evm_malloc 32.i256" "evm_malloc 85.i256") (sub oneP "[i256; 1]" "[i256; 3]")
+#guard accepts (sub one "evm_malloc 32.i256" "evm_malloc 33.i256") (sub oneP "[i256; 1]" "[i256; 2]")
+#guard accepts (sub one "evm_malloc 32.i256" "evm_malloc 1.i256") oneP
+#guard accepts (sub one "evm_malloc 32.i256" "evm_malloc 0.i256") (sub oneP "[i256; 1]" "[i256; 0]")
+-- two sites of 36 and 68 bytes, and one of 32
+#guard accepts (sub (sub two "evm_malloc 64" "evm_malloc 36") "evm_malloc 96" "evm_malloc 68") twoP
+
+/-! ### Runs
+
+A block of `C` bytes read at `[off, off + len)`: the input's access in `[C, 32 k)` is `ub` where the output's is
+defined (the excused direction, which `Rel.injPadSub` relates), the accesses in `[0, C)` return the same bytes, and a
+window of `k - 1` words (refused) would make the output `ub` where the input is defined. -/
+
+/-- `%main`: the pointer `ptr` (defined by `site`) returned from `off`, `len` bytes. -/
+def retProg (site ptr : String) (off len : Nat) : String :=
+  s!"func private %main() \{\n    block0:\n{site}        v2.i256 = ptr_to_int {ptr} i256;\n        v3.i256 = add v2 {off}.i256;\n        evm_return v3 {len}.i256;\n}\n"
+
+def inM (C off len : Nat) : String :=
+  retProg s!"        v1.*i256 = evm_malloc {C}.i256;\n" "v1" off len
+
+def outW (k off len : Nat) : String :=
+  retProg s!"        v8.*[i256; {k}] = alloca [i256; {k}];\n        v9.*i256 = bitcast v8 *i256;\n" "v9" off len
+
+def apart : Oracle := { addr := fun i => 2 ^ 200 * (i.id + 1), fresh := fun _ _ => 0xab }
+def same : Oracle := { addr := fun _ => 0x80, fresh := fun _ _ => 0xab }
+
+/-- The outcome of `%main` in a few words: the returned bytes, or the kind of halt. -/
+def runOut (o : Oracle) (text : String) : String :=
+  let m := (H.Parse.parseModule text).toOption.getD default
+  let s : HSection := ⟨m, "main", [(".", 0, 0)]⟩
+  let I : ExecutionEnv := default
+  match runRuntime 100000 o ⟨s, s⟩ I (World.init ((∅ : AccountMap).insert I.codeOwner default) default) with
+  | .halt (.ends (.error (.stop d _))) _ => s!"return {d.toList}"
+  | .halt .ub _ => "ub"
+  | .halt .exhausted _ => "exhausted"
+  | _ => "other"
+
+-- the pair is accepted; a read of [8, 40) of a block of 36 bytes is `ub` in the input and defined in the output
+#guard accepts (inM 36 8 32) (outW 2 8 32)
+#guard runOut apart (inM 36 8 32) == "ub"
+#guard runOut same (inM 36 8 32) == "ub"
+#guard (runOut apart (outW 2 8 32)).startsWith "return"
+#guard (runOut same (outW 2 8 32)).startsWith "return"
+-- a read inside [0, 36): both return the same bytes
+#guard accepts (inM 36 4 32) (outW 2 4 32)
+#guard (runOut apart (inM 36 4 32)).startsWith "return"
+#guard runOut apart (inM 36 4 32) == runOut apart (outW 2 4 32)
+#guard runOut same (inM 36 0 36) == runOut same (outW 2 0 36)
+-- the first byte past the block, 66 bytes in three words, 85 bytes
+#guard runOut apart (inM 36 0 37) == "ub"
+#guard (runOut apart (outW 2 0 37)).startsWith "return"
+#guard runOut apart (inM 66 0 67) == "ub" && (runOut apart (outW 3 0 67)).startsWith "return"
+#guard runOut apart (inM 85 0 86) == "ub" && (runOut apart (outW 3 0 86)).startsWith "return"
+-- the window one word short is refused, and a run shows why: the output is `ub` where the input is defined
+#guard rejects "site differs" (inM 36 4 32) (outW 1 4 32)
+#guard (runOut apart (inM 36 4 32)).startsWith "return"
+#guard runOut apart (outW 1 4 32) == "ub"
+-- a window of one word more is refused; it is no refinement problem, only not the pass's window
+#guard rejects "site differs" (inM 36 4 32) (outW 3 4 32)
+
 /-! ## Rejected -/
 
--- the size is not a multiple of 32: the output block is larger than the input's
-#guard rejects "evm_malloc 36: the size is not a multiple of 32" (sub one "evm_malloc 32.i256" "evm_malloc 36.i256")
-  (sub oneP "[i256; 1]" "[i256; 2]")
-#guard rejects "evm_malloc 1: the size is not a multiple of 32" (sub one "evm_malloc 32.i256" "evm_malloc 1.i256") oneP
+-- a window of one word less than `⌈C / 32⌉` (the output's block smaller than the input's), or one word more
+#guard rejects "site differs" (sub one "evm_malloc 32.i256" "evm_malloc 36.i256") oneP
+#guard rejects "site differs" (sub one "evm_malloc 32.i256" "evm_malloc 33.i256") oneP
+#guard rejects "site differs" (sub one "evm_malloc 32.i256" "evm_malloc 65.i256") (sub oneP "[i256; 1]" "[i256; 2]")
+#guard rejects "site differs" (sub one "evm_malloc 32.i256" "evm_malloc 36.i256") (sub oneP "[i256; 1]" "[i256; 3]")
+#guard rejects "site differs" (sub one "evm_malloc 32.i256" "evm_malloc 1.i256") (sub oneP "[i256; 1]" "[i256; 2]")
+#guard rejects "site differs" (sub one "evm_malloc 32.i256" "evm_malloc 0.i256") oneP
 -- the `alloca` smaller or larger than the request
 #guard rejects "site differs" two (sub twoP "v10.*[i256; 2] = alloca [i256; 2]" "v10.*[i256; 1] = alloca [i256; 1]")
 #guard rejects "site differs" one (sub (sub oneP "v3.*[i256; 1]" "v3.*[i256; 2]") "= alloca [i256; 1]" "= alloca [i256; 2]")
