@@ -113,12 +113,32 @@ def reachesDead (structs : List (String × List Ty)) (dead : List String) : Nat 
       | some fs => fs.any (reachesDead structs dead fuel)
       | none => false
 
+/-- The type is lowered consistently by `tableOk`'s result: no dead struct or enum entry by value, every enum of the
+    map, and `constref`'s pointee unchanged (`Ty.live` of `ObjLowerFits` is this, `live_eq`). -/
+def liveTy (structs : List (String × List Ty)) (em : EnumMap) (dead : List String) : Nat → Ty → Bool
+  | _, .int _ | _, .ptr _ | _, .objRef _ | _, .unit => true
+  | _, .constRef U => lowerTyE em U == U
+  | 0, _ => false
+  | fuel + 1, .array e _ => liveTy structs em dead fuel e
+  | fuel + 1, .struct n =>
+    !dead.contains n && !isEnumTableEntry structs n &&
+      match structs.lookup n with
+      | some fs => fs.all (liveTy structs em dead fuel)
+      | none => false
+  | fuel + 1, .enum E =>
+    (em.lookup E).isSome &&
+      match enumVariants structs E with
+      | some vss => vss.all (·.all (liveTy structs em dead fuel))
+      | none => false
+
 /-- The declared types the tier takes: an `objref<_>` or a plain pointer to a type whose enums the pass lowers, and
-    any other type that holds no reference (an aggregate by value that holds one is out) and whose enums it lowers. -/
-def tierTy (structs : List (String × List Ty)) (em : EnumMap) (T : Ty) : Bool :=
-  match T with
-  | .objRef U | .ptr U => enumMapped structs em sizeFuel U
-  | _ => !hasRef structs sizeFuel T && enumMapped structs em sizeFuel T
+    any other type that holds no reference (an aggregate by value that holds one is out) and whose enums it lowers;
+    each is live. -/
+def tierTy (structs : List (String × List Ty)) (em : EnumMap) (dead : List String) (T : Ty) : Bool :=
+  liveTy structs em dead sizeFuel T &&
+    match T with
+    | .objRef U | .ptr U => enumMapped structs em sizeFuel U
+    | _ => !hasRef structs sizeFuel T && enumMapped structs em sizeFuel T
 
 def lowerDst (em : EnumMap) (d : Nat × Ty) : Nat × Ty := (d.1, lowerTyE em d.2)
 
@@ -725,6 +745,9 @@ structure Tab where
   les : List LoweredEnum
   sigs : List (String × (List Ty × List Ty))
 
+/-- The tables are the ones `tableOk` accepts. -/
+def Tab.Ok (tb : Tab) : Prop := tableOk tb.structs tb.structs' = .ok (tb.em, tb.dead, tb.les)
+
 /-- The context of the checker for the function `f` and its output `f'`, with the aliases and fresh results read
     off the two (`inferRen`). -/
 def mkCx (tb : Tab) (f f' : HFunc) : Cx :=
@@ -741,7 +764,7 @@ def whyFn (tb : Tab) (f f' : HFunc) : Except String Unit :=
   if f'.name != f.name then .error "function name"
   else if f'.params != f.params.map (lowerDst tb.em) then .error "the parameters are not the input's lowered"
   else if f'.rets != f.rets.map (lowerTyE tb.em) then .error "the results are not the input's lowered"
-  else if !((f.params.map (·.2) ++ f.rets ++ f.decls.map (·.2)).all (tierTy tb.structs tb.em)) then
+  else if !((f.params.map (·.2) ++ f.rets ++ f.decls.map (·.2)).all (tierTy tb.structs tb.em tb.dead)) then
     .error "an aggregate holds a reference, or a type names an enum the pass does not lower"
   else if usesDead tb f then .error "the function names a struct the pass leaves unlowered"
   else if !immOk f then .error "an immediate out of its width"

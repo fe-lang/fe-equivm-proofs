@@ -850,7 +850,7 @@ def Fresh (f : HFunc) (ren : List (Nat × Nat)) (z : Nat) : Prop :=
 structure Good (tb : Tab) (f f' : HFunc) : Prop where
   params : f'.params = f.params.map (lowerDst tb.em)
   rets : f'.rets = f.rets.map (lowerTyE tb.em)
-  tier : ∀ T ∈ f.params.map (·.2) ++ f.rets ++ f.decls.map (·.2), tierTy tb.structs tb.em T = true
+  tier : ∀ T ∈ f.params.map (·.2) ++ f.rets ++ f.decls.map (·.2), tierTy tb.structs tb.em tb.dead T = true
   dead : usesDead tb f = false
   imm : immOk f = true
   hP : hPre f = true
@@ -874,7 +874,7 @@ theorem whyFn_good {tb : Tab} {f f' : HFunc} (h : whyFn tb f f' = .ok ()) : Good
   split at h
   · simp at h
   rename_i h4
-  have h4' : (f.params.map (·.2) ++ f.rets ++ f.decls.map (·.2)).all (tierTy tb.structs tb.em) = true := by
+  have h4' : (f.params.map (·.2) ++ f.rets ++ f.decls.map (·.2)).all (tierTy tb.structs tb.em tb.dead) = true := by
     simpa using h4
   split at h
   · simp at h
@@ -926,13 +926,13 @@ theorem whyHead_spec {S S' : HSection} {r : EnumMap × List String × List Lower
   simp_all
 
 theorem whySec_spec {S S' : HSection} (h : whySec S S' = none) :
-    ∃ r, whyHead S S' = .ok r ∧
+    ∃ r, whyHead S S' = .ok r ∧ (Tab.ofHead S S' r).Ok ∧
       ∀ p ∈ S.module.funcs.zip S'.module.funcs, whyFn (Tab.ofHead S S' r) p.1 p.2 = .ok () := by
   unfold whySec at h
   rcases hh : whyHead S S' with e | r
   · rw [hh] at h; simp at h
   · rw [hh] at h
-    refine ⟨r, rfl, fun p hp => ?_⟩
+    refine ⟨r, rfl, (whyHead_spec hh).2.2.2.2.1, fun p hp => ?_⟩
     have := List.findSome?_eq_none_iff.mp h p hp
     obtain ⟨f, f'⟩ := p
     rcases hw : whyFn (Tab.ofHead S S' r) f f' with e | u
