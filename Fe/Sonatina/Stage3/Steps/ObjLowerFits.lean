@@ -150,10 +150,10 @@ theorem fitsIn_of_VT {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : L
           (fun i ty x' x h1 h2 h3 hfit => ih i ty x' x h1 h2 h3 f ?_ hfit) hf
         obtain ⟨-, rfl⟩ := List.mem_replicate.mp (List.mem_of_getElem? h1)
         exact hlive
-  | @enum E le tb t vs vss tys wfs fs parts' hle hE hem hent hvar htys hfs hwfs hwl hread hrel ih =>
+  | @enum E le tb t vs vss tys wfs fs parts' hle hE hem hent hvar htys hfs hwfs hwl hread hrel hzero ih =>
     intro fuel hlive hf
     subst hE
-    obtain ⟨-, ⟨vs0, hent0⟩, ⟨vss0, hvar0, hne, hvt, hparts, hfields, htag⟩, htable, -, hwt⟩ := hT.enums le hle
+    obtain ⟨-, ⟨vs0, hent0⟩, ⟨vss0, hvar0, hne, hvt, hallw, hparts, hfields, htag⟩, htable, -, hwt⟩ := hT.enums le hle
     obtain ⟨rfl, -⟩ := enumEntry_unique hent hent0
     have hvss : vss0 = vss := Option.some.inj (hvar0.symm.trans hvar)
     rw [hvss] at hfields
@@ -187,10 +187,12 @@ theorem fitsIn_of_VT {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : L
         have h1 : (wfs.map (·.2))[k]? = some lty := by simp [List.getElem?_map, hwk]
         rw [hmap] at h1
         simpa [List.getElem?_map, hk] using h1.symm
-      obtain ⟨fv', hrd⟩ := hread k w lty hwk
+      by_cases hz0 : wordsOf c'.structs lty = some 0
+      · exact hzero k w lty ty f hwk hz0 hk hfk
+      obtain ⟨fv', hrd⟩ := hread k w lty hwk hz0
       have hfit : fv'.fitsIn c'.structs lty = true :=
         readWordVal_fitsIn htable hwt hfull sizeFuel w lty fv' hrd
-      exact ih k w lty ty f fv' hwk hk hfk hrd f0 (hlive_ty ty (List.mem_of_getElem? hk)) (hlty ▸ hfit)
+      exact ih k w lty ty f fv' hwk hz0 hk hfk hrd f0 (hlive_ty ty (List.mem_of_getElem? hk)) (hlty ▸ hfit)
 
 theorem fitsEach_lower {structs structs' : List (String × List Ty)} {em : EnumMap} :
     ∀ (fs : List H.Val) (tys : List Ty),

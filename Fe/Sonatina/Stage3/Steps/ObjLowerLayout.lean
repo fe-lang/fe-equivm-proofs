@@ -249,6 +249,39 @@ def deadOf (structs structs' : List (String × List Ty)) (em : EnumMap) : List (
     let rest ← deadOf structs structs' em rest
     return here ++ rest
 
+/-- Every part of a payload type, down to its leaves, takes a word: no zero-size aggregate among its fields or their
+    children.  (`readWordF` of a field with no word is a `zero.T`, which a load of the lowered struct does not give.) -/
+def allWords (structs : List (String × List Ty)) : Nat → Ty → Bool
+  | 0, ty =>
+    match wordsOf structs ty with
+    | some w => decide (0 < w) && (ty.fieldTys structs).isNone
+    | none => false
+  | fuel + 1, ty =>
+    match wordsOf structs ty with
+    | some w =>
+      decide (0 < w) &&
+        match ty.fieldTys structs with
+        | none => true
+        | some cs => cs.all (allWords structs fuel)
+    | none => false
+
+/-- The parts start where the previous ones end (part `i` starts at the total words of the parts before it), and each has a
+    word. -/
+def partsCumulative (structs : List (String × List Ty)) : Nat → List (Nat × Ty) → Bool
+  | _, [] => true
+  | pos, (w, ty) :: rest =>
+    w == pos && match wordsOf structs ty with
+      | some n => 0 < n && partsCumulative structs (pos + n) rest
+      | none => false
+
+/-- The lowered struct has a size wherever the enum has one, at every fuel, and the same: the lowered type nests no
+    deeper than the enum. -/
+def sizeAtEveryFuel (structs structs' : List (String × List Ty)) (E L : String) : Bool :=
+  (List.range (sizeFuel + 1)).all fun f =>
+    match H.sizeOf structs f (.enum E) with
+    | none => true
+    | some a => H.sizeOf structs' f (.struct L) == some a
+
 /-- The layout of the lowered enum `E`, whose lowered struct is `L`, in the table `structs'` after the pass. -/
 def leOf (structs structs' : List (String × List Ty)) (em : EnumMap) (p : String × String) :
     Except String LoweredEnum :=
@@ -264,6 +297,12 @@ def leOf (structs structs' : List (String × List Ty)) (em : EnumMap) (p : Strin
           .error s!"the struct {p.2} is not the layout of {p.1}"
         else if !parts.all (fun q => wordType structs' sizeFuel q.2) then
           .error s!"the struct {p.2} has a part with a narrow word"
+        else if !(vs.map (·.map (lowerTyE em))).all (·.all fun F =>
+            wordsOf structs' F == some 0 || allWords structs' (sizeFuel - 1) F) then
+          .error s!"the enum {p.1} has a field with a part that has no word"
+        else if !partsCumulative structs' 0 parts then .error s!"the parts of the struct {p.2} do not follow each other"
+        else if !sizeAtEveryFuel structs structs' p.1 p.2 then
+          .error s!"the struct {p.2} nests deeper than the enum {p.1}"
         else match H.sizeOf structs sizeFuel (.enum p.1), H.sizeOf structs' sizeFuel (.struct p.2) with
           | some a, some b =>
             if a != b then .error s!"the struct {p.2} is not the size of {p.1}"
