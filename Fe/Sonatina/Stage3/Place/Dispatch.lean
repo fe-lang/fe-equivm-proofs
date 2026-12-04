@@ -29,16 +29,17 @@ theorem stdK_of {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {CP : 
   obtain ⟨pre, h1, h2, h3⟩ := h g hst w envH envM hI hE
   exact ⟨pre, h1, h2, h3 O⟩
 
-/-- A plain template that needs the free pointer fresh at its statement. -/
+/-- A plain template that needs the free pointer fresh at its statement, in the function with the
+    exact-base mallocs. -/
 theorem stdK_of_fresh {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {CP : Oracle → Prop}
     {fn : Fn} {b : HBlock} {i : Nat} {s : HStmt} {mb : Nat} {ms : List Stmt} {mb' : Nat}
-    {ms' : List Stmt}
+    {ms' : List Stmt} (hex : fn.exactFn)
     (h : ∀ g hst w envH envM, Inv S hst w g → EnvRel S.z fn.F g hst envH envM (fn.live b i) →
       (fn.fp b i = true → fpWord w.memory = S.e) →
       ∃ pre, ms = pre ++ ms' ∧ mb' = mb ∧
         TemplOk P I cM S fn.F g hst w envH envM s (fn.live b (i + 1)) pre) :
     StdK P I cM S CP fn b i s mb ms mb' ms' := fun O _ g hst w envH envM hI hE hfr => by
-  obtain ⟨pre, h1, h2, h3⟩ := h g hst w envH envM hI hE hfr
+  obtain ⟨pre, h1, h2, h3⟩ := h g hst w envH envM hI hE (hfr hex)
   exact ⟨pre, h1, h2, h3 O⟩
 
 /-- The terminal fixed buffers of `fn`, as the dispatch needs their obligation. -/
@@ -164,12 +165,12 @@ theorem FnUnp.stmtObl {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be r
       obtain ⟨hheap, hF0, -⟩ := U.heapFacts hS hb hsm hd hl
       obtain ⟨hRx, hfpH, hA1⟩ := U.mallocFacts hS hb hs hp hi hd hl
       obtain ⟨hwx, hta, -, rfl, hx, hmb, hds⟩ := stmt_exactT hi hd hl hst
-      obtain ⟨hfp, hbase⟩ := U.exactSite hS hb hs hi hd hl
+      obtain ⟨hex, hfp, hbase⟩ := U.exactSite hS hb hs hi hd hl
       rw [hbase] at hx
       have hT : fn.c.frec.isTransient x = true := by
         unfold FuncRec.isTransient
         exact List.any_eq_true.mpr ⟨(x, .heap minBase (some eb) false), lookup_mem hl, by simp⟩
-      exact Or.inl (stdK_of_fresh fun _ _ _ _ _ hI hE hfr => by
+      exact Or.inl (stdK_of_fresh hex fun _ _ _ _ _ hI hE hfr => by
         obtain ⟨pre, h1, h2⟩ := inst_exactT hheap hF0 hRx hfpH hA1 hI hE hA hi hd hwx hta hT
           (hfr hfp) rfl hx hds
         exact ⟨pre, h1, hmb, h2⟩)
@@ -178,12 +179,12 @@ theorem FnUnp.stmtObl {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be r
       obtain ⟨-, hfpH, hA1⟩ := U.mallocFacts hS hb hs hp hi hd hl
       obtain ⟨hwx, hta, -, szo, ms2, dsz, nf, ms3, hsz, hms2, hms3, hx, hmb, hds⟩ :=
         stmt_exactB hi hd hl hst
-      obtain ⟨hfp, hbase⟩ := U.exactSite hS hb hs hi hd hl
+      obtain ⟨hex, hfp, hbase⟩ := U.exactSite hS hb hs hi hd hl
       rw [hbase] at hx hms2
       have hbump : fn.F.bumps x = true ∧ (secS src r efp).nobump = false :=
         ⟨by rw [U.bumpsEq]; simp [FuncRec.bumps, hl], U.nobump_false hl⟩
       have heF0 : (secS src r efp).e ≤ (secS src r efp).F0 := foldl_max_ge_init _ _
-      exact Or.inl (stdK_of_fresh fun _ _ _ _ _ hI hE hfr => by
+      exact Or.inl (stdK_of_fresh hex fun _ _ _ _ _ hI hE hfr => by
         obtain ⟨pre, h1, h2⟩ := inst_exactB hheap hF0 heF0 hfpH hA1 hI hE hA hi hd hwx hta hbump
           (hfr hfp) hsz hms2 hms3 hx hds
         exact ⟨pre, h1, hmb, h2⟩)

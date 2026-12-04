@@ -231,7 +231,7 @@ theorem inst_call {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {Dr 
     (hi : s.inst = .base (.call gn args))
     (h : stmt c true F.vm s mb ms callee? = some (vm', mb', ms', ds))
     (hfg : ∀ kg, callee? = some kg → ∃ fg, fns kg = some fg ∧ c.src.funcs[kg]? = some fg.f ∧
-      fg.k = kg ∧ ¬ fg.entryFresh ∧
+      fg.k = kg ∧ ¬ fg.exactFn ∧ (F.keeps.contains fg.f.name = true → fg.retsFresh) ∧
       (∀ (j : Nat) (a : Operand) (p : Nat × Ty), args[j]? = some a → fg.f.params[j]? = some p →
         (S.z = true → Dr.op k a = true → fg.F.D p.1 = true) ∧
         (origOf F.O a ≠ [] → 0 ∈ origOf fg.F.O (.var p.1))) ∧
@@ -241,7 +241,7 @@ theorem inst_call {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {Dr 
     ∃ pre, ms = pre ++ ms' ∧ mb' = mb ∧ TemplOkC P I cM S O F g hst w envH envM s L' pre := by
   obtain ⟨kg, callee, tas, args', ds', rfl, hcal, hname, htas, hc, hargs', hms, hlen, hty, rfl, hvmx,
     rfl, rfl⟩ := stmt_call hi h
-  obtain ⟨fg, hfns, hfgf, hfk, hnef, harg, hfp, hA2⟩ := hfg kg rfl
+  obtain ⟨fg, hfns, hfgf, hfk, hnef, hrets, harg, hfp, hA2⟩ := hfg kg rfl
   rw [hfgf] at hcal
   obtain rfl : fg.f = callee := Option.some.inj hcal
   simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hc
@@ -288,7 +288,7 @@ theorem inst_call {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {Dr 
     · cases heq
   · obtain ⟨fo, hex, hfr⟩ := hO kg fg hfns _ vs g hst w hI hArg (fun h => absurd h hnef) _ (by rw [hname]; exact h1)
     rw [hname] at hex
-    rcases hfr with ⟨o, rfl, hx⟩ | ⟨vals₁, w₁, valsH, hst', g', heq, rfl, hI', hle, hrr⟩
+    rcases hfr with ⟨o, rfl, hx⟩ | ⟨vals₁, w₁, valsH, hst', g', heq, rfl, hI', hle, hrr, hkeep⟩
     · exact Or.inl ⟨o, fun rest => ExecBody.callHalt hi hvs hex, Excuses.of_ok hx _⟩
     · simp only [Except.ok.injEq, Prod.mk.injEq] at heq
       obtain ⟨h5, h6⟩ := heq
@@ -318,8 +318,16 @@ theorem inst_call {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {Dr 
         rw [List.getElem?_zip_eq_some] at hqi
         exact H.Val.fitsIn_of_fits (hfit i q.1 q.2 hqi.1 hqi.2)
       have hdl : s.dsts.length = valsH.length := by rw [hl3, hlr]
+      have hkp : ∀ callee args', s.inst = .base (.call callee args') →
+          F.keeps.contains callee = true → fpWord w'.memory = fpWord w.memory := by
+        intro callee args' hc hk
+        rw [hi] at hc
+        simp only [HInst.base.injEq, Inst.call.injEq] at hc
+        obtain ⟨rfl, -⟩ := hc
+        exact hkeep (hrets (by rw [hname]; exact hk))
       refine Or.inr ⟨_, w', rfl, _, hst', g', hI', ?_, hle.mono_fp hfp,
-        fun rest o hr => ExecBody.call hi hvs hex hbv hr, fun hn => absurd hi (hn _ _)⟩
+        fun rest o hr => ExecBody.call hi hvs hex hbv hr,
+        ⟨fun hn => absurd hi (hn _ _), hkp⟩⟩
       have hdefs : s.defs = s.dsts.map (·.1) := rfl
       refine envRel_step' hE (fun y hy hn => hA.keep y hy (by rw [hdefs]; exact hn)) hbv ?_
         (fun y hy hn => hA.clob y (Or.inr hy) (by rw [hdefs]; exact hn)) ?_ ?_

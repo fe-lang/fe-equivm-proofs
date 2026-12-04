@@ -135,7 +135,7 @@ theorem fnOkSp_of {src : HSection} {low : Module} {r : Record} {efp : Option Nat
     · exact h2 x hx
   refine ⟨U.hname hS.hints, U.hsrc, fun b hb => U.blk hb, fun b hb => U.walks hb, U.entryObl E.I,
     U.phiObl hS E.I, ?_, U.termObl hS E.I E.c, U.tshape hmf, hX.qEntry, hX.qStep, hX.qEdge, hRs,
-    ?_, ?_⟩
+    ?_, ?_, ?_⟩
   · refine U.stmtOblSp hc hcd hcM hRs ?_ ?_ ?_
     · intro kg fg hkg
       rw [hFP]
@@ -157,6 +157,11 @@ theorem fnOkSp_of {src : HSection} {low : Module} {r : Record} {efp : Option Nat
     refine ⟨hfpR _ hmem, fun rg hrg => ?_⟩
     rw [hrs] at hrg
     exact (disjoint_iff _ _).mp (List.all_eq_true.mp (hres _ U.memP rg hrg).2.2 rr hmem)
+  · rcases U.freshCases with hem | hany
+    · exact hem
+    · exfalso
+      obtain ⟨⟨k', f', fr'⟩, hm, hex⟩ := List.any_eq_true.mp hany
+      exact hasExact_false (fun x m hxm b eb u => hnoex _ hm x m hxm b eb u) hex
 
 /-- The memory after the entry free-pointer store. -/
 def entryMem (efp : Option Nat) (m : ByteArray) : ByteArray :=
