@@ -17,7 +17,7 @@ that check each of them are proved:
   retargeted;
 * `AdceAlloc.checkFunc` (`Rel.injLeSub`): dead `alloca`s and `evm_malloc`s removed.
 
-`checkFunc structs f f'` runs them in rounds, each one hop, from the input `f` to an intermediate function `g`
+`checkFunc structs globals f f'` runs them in rounds, each one hop, from the input `f` to an intermediate function `g`
 that the output is the removal of the empty blocks and the dead `alloca`s and `evm_malloc`s of.  A round collapses the
 branches that the output has as jumps, or that lie in a block it lacks, whose targets reach one block now
 (`collapseStep?`); if there is none, it removes the statements and phis that the output does not define and
@@ -191,20 +191,20 @@ def finish (structs : List (String × List Ty)) (f' g : HFunc) : Bool :=
 
 /-- Rounds of one hop: a collapse of the branches that now lead to one block, else the removal of the
     statements and phis nothing names, else the end. -/
-def go (structs : List (String × List Ty)) (f' : HFunc) : Nat → HFunc → Bool
+def go (structs : List (String × List Ty)) (globals : List HGlobal) (f' : HFunc) : Nat → HFunc → Bool
   | 0, _ => false
   | n + 1, g =>
     match collapseStep? g f' with
-    | some c => Collapse.checkFunc g c && go structs f' n c
+    | some c => Collapse.checkFunc g c && go structs globals f' n c
     | none =>
       match deadStep? g f' with
-      | some d => AdceH.checkFunc structs g d && go structs f' n d
+      | some d => AdceH.checkFunc structs globals g d && go structs globals f' n d
       | none => finish structs f' g
 
 /-- The check of the pass `evm_legalize_adce` on one function: `f'` is `f` with dead statements, phis and
     `alloca`s removed, the blocks they empty removed and the branches that lead to one block made jumps. -/
-def checkFunc (structs : List (String × List Ty)) (f f' : HFunc) : Bool :=
-  go structs f' (2 * f.blocks.length + 3) f
+def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
+  go structs globals f' (2 * f.blocks.length + 3) f
 
 /-! ## Soundness -/
 
@@ -217,9 +217,9 @@ theorem finish_sound {structs : List (String × List Ty)} {f' g : HFunc}
     exact FuncSim.trans_inj_eq (AdceAlloc.checkFunc_sound h.1 c I hc) (tunnelH_funcSim h.2 c I)
   · exact FuncSim.trans_inj_eq (FuncSim.refl (fundInjLeSub c I) f') (tunnelH_funcSim h c I)
 
-theorem go_sound {structs : List (String × List Ty)} {f' : HFunc} (c : H.Ctx) (I : ExecutionEnv)
-    (hc : c.structs = structs) :
-    ∀ (n : Nat) (g : HFunc), go structs f' n g = true → FuncSim (HLang c I) (Rel.injLeSub c I) f' g
+theorem go_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f' : HFunc}
+    (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) (hg : c.globals = globals) :
+    ∀ (n : Nat) (g : HFunc), go structs globals f' n g = true → FuncSim (HLang c I) (Rel.injLeSub c I) f' g
   | 0, _, h => by simp [go] at h
   | n + 1, g, h => by
     unfold go at h
@@ -231,14 +231,15 @@ theorem go_sound {structs : List (String × List Ty)} {f' : HFunc} (c : H.Ctx) (
         exact finish_sound h c I hc
       · rw [hd] at h
         simp only [Bool.and_eq_true] at h
-        exact FuncSim.trans_inj_eq (go_sound c I hc n d h.2) (AdceH.checkFunc_sound h.1 c I hc)
+        exact FuncSim.trans_inj_eq (go_sound c I hc hg n d h.2) (AdceH.checkFunc_sound h.1 c I hc hg)
     · rw [hcol] at h
       simp only [Bool.and_eq_true] at h
-      exact FuncSim.trans_inj_eq (go_sound c I hc n c' h.2) (Collapse.collapse_funcSim h.1 c I)
+      exact FuncSim.trans_inj_eq (go_sound c I hc hg n c' h.2) (Collapse.collapse_funcSim h.1 c I)
 
-theorem checkFunc_sound {structs : List (String × List Ty)} {f f' : HFunc}
-    (h : checkFunc structs f f' = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) :
+theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
+    (h : checkFunc structs globals f f' = true) (c : H.Ctx) (I : ExecutionEnv)
+    (hc : c.structs = structs) (hg : c.globals = globals) :
     FuncSim (HLang c I) (Rel.injLeSub c I) f' f :=
-  go_sound c I hc _ _ h
+  go_sound c I hc hg _ _ h
 
 end Fe.Sonatina.Cfg.AdceNorm

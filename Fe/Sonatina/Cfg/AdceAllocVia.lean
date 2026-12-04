@@ -9,7 +9,7 @@ no one uses (`AdceSolver` does not treat `alloca` as a live root), or an `evm_ma
 pass finds dead, needs a hop at the block injection between them (`Rel.injLeSub`: the input's heap
 counter may be larger, `Cfg/InjHeap.lean`):
 
-1. `AdceH.checkFunc structs f g⁺`: `g⁺` is `f` with every dead statement and phi removed except the dead
+1. `AdceH.checkFunc structs globals f g⁺`: `g⁺` is `f` with every dead statement and phi removed except the dead
    allocations (at `Rel.eqSub`);
 2. `AdceAlloc.checkFunc structs g⁺ g`: `g` is `g⁺` without them (at `Rel.injLeSub`);
 3. the empty blocks, as `AdceVia`: `checkTunnelH g f'` (at equality), or `g = f'` when the block list
@@ -89,21 +89,21 @@ def infer (f f' : HFunc) : HFunc × HFunc :=
     { b with body := b.body.filter fun s => !isDeadAlloc f'.ids s } })
 
 /-- The check of a dead code step that may also remove dead `alloca`s and the blocks it empties. -/
-def Via.checkFunc (structs : List (String × List Ty)) (f f' : HFunc) : Bool :=
-  AdceH.checkFunc structs f (infer f f').1 &&
+def Via.checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
+  AdceH.checkFunc structs globals f (infer f f').1 &&
     AdceAlloc.checkFunc structs (infer f f').1 (infer f f').2 &&
     (if f.blocks.length == f'.blocks.length then decide ((infer f f').2 = f')
       else checkTunnelH (infer f f').2 f')
 
 /-- An accepted pair is a `FuncSim` at the block injection, in every context whose struct types are
     `structs`. -/
-theorem Via.checkFunc_sound {structs : List (String × List Ty)} {f f' : HFunc}
-    (h : Via.checkFunc structs f f' = true) (c : H.Ctx) (I : ExecutionEnv)
-    (hc : c.structs = structs) : FuncSim (HLang c I) (Rel.injLeSub c I) f' f := by
+theorem Via.checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal}
+    {f f' : HFunc} (h : Via.checkFunc structs globals f f' = true) (c : H.Ctx) (I : ExecutionEnv)
+    (hc : c.structs = structs) (hg : c.globals = globals) : FuncSim (HLang c I) (Rel.injLeSub c I) f' f := by
   unfold Via.checkFunc at h
   simp only [Bool.and_eq_true] at h
   obtain ⟨⟨h₁, h₂⟩, h₃⟩ := h
-  have s₁ := AdceH.checkFunc_sound h₁ c I hc
+  have s₁ := AdceH.checkFunc_sound h₁ c I hc hg
   have s₂ := AdceAlloc.checkFunc_sound h₂ c I hc
   have s₃ : FuncSim (HLang c I) (Rel.eqWith (HLang c I) Eq) f' (infer f f').2 := by
     split at h₃

@@ -35,8 +35,9 @@ or a change of the state (the output's state must equal the input's).  So per in
   the result is declared at the field's type.  Never stuck; no `ub`.
 * `mload a T`: `a` is declared at a value type, `T` a type of H, the result declared at `T`.  Never
   stuck; `ub` when the address is out of range (excused).
-* `gep` through immediate indices of a base declared at a value type, a path H defines, the result
-  declared at a pointer or `i256`.  Never stuck.
+* `gep` of a base declared at a value type, along a path H defines whatever the variable indices hold
+  (an immediate through a struct, a scalar through a pointer or an array), the result declared at a
+  pointer or `i256`.  Never stuck.
 * the pure scalar instructions (`Cfg/AdceHOps.lean`): a binary operation other than a generic
   division, on two scalars of one width (`exp`, `byte`, `signextend` only at 256 bits), a comparison,
   `is_zero`, `not`, `neg`, a cast, `trunc_nuw` (which is `ub` past its width, and of a pointer to a narrow type), `select`,
@@ -133,11 +134,6 @@ def argOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : 
   | .op (.imm b v) => (H.Val.int b v).fitsIn structs τ
   | .zero t => decide (t = τ) && !Ty.value t && !Ty.isObjRef t && (H.Val.zeroOf structs sizeFuel t).isSome
 
-/-- The value of an immediate. -/
-def immVal : Operand → Option H.Val
-  | .imm b v => some (.int b v)
-  | .var _ => none
-
 /-- A `gep` result is a pointer or a word: a pointer or a word fits it. -/
 def gepDst (τ : Ty) : Bool := match τ with
   | .ptr _ => true
@@ -168,15 +164,6 @@ def mloadOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ 
     (a : Operand) : Bool :=
   scalarOp decls a && decide (τ = ty) && Ty.hType structs sizeFuel ty
 
-/-- A `gep` through immediate indices, of a scalar base, along a path H defines, to a pointer or a
-    word. -/
-def gepOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ pt : Ty)
-    (base : Operand) (idxs : List Operand) : Bool :=
-  scalarOp decls base && gepDst τ &&
-    match idxs.mapM immVal with
-    | some is => (gepOffset structs (H.Val.word fun _ => 0) (.ptr pt) is).isSome
-    | none => false
-
 /-- An immediate fits its width: it evaluates to an integer of its own type. -/
 def immOk : Operand → Bool
   | .imm b v => decide (v < 2 ^ b)
@@ -188,6 +175,32 @@ def valOp (decls : List (Nat × Ty)) (o : Operand) : Bool := (opTy decls o).any 
 
 /-- The width of an operand's type. -/
 def opBits (decls : List (Nat × Ty)) (o : Operand) : Option Nat := (opTy decls o).map Ty.bits
+
+/-- The path of a `gep` through the type `ty` is one H defines whatever its variable indices hold: an index
+    through a pointer or an array is any scalar of a value type (it is multiplied by the element's size,
+    which `sizeOf` gives), an index through a struct is an immediate that names a field (`gepOffset` reads
+    the field from the index's word, and is stuck past the last one). -/
+def gepPathOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) :
+    Ty → List Operand → Bool
+  | _, [] => true
+  | .ptr elem, i :: rest | .array elem _, i :: rest =>
+    valOp decls i && (H.sizeOf structs H.sizeFuel elem).isSome && gepPathOk structs decls elem rest
+  | .struct name, .imm _ k :: rest =>
+    match structs.lookup name with
+    | some fields =>
+      match fields[k]? with
+      | some field =>
+        ((fields.take k).foldlM (fun acc t => (acc + ·) <$> H.sizeOf structs H.sizeFuel t) 0).isSome &&
+          gepPathOk structs decls field rest
+      | none => false
+    | none => false
+  | _, _ => false
+
+/-- A `gep` of a scalar base, along a path H defines whatever its variable indices hold, to a pointer
+    or a word. -/
+def gepOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ pt : Ty)
+    (base : Operand) (idxs : List Operand) : Bool :=
+  scalarOp decls base && gepDst τ && gepPathOk structs decls (.ptr pt) idxs
 
 /-- An integer of `n` bits fits the declared type `τ`: `τ = iN`, or a pointer if `n = 256`. -/
 def dstInt (τ : Ty) (n : Nat) : Bool :=
@@ -269,10 +282,42 @@ def evmOk (decls : List (Nat × Ty)) (τ : Ty) (eop : EvmOp) (args : List Operan
 def keccakWordsOk (decls : List (Nat × Ty)) (τ : Ty) (ws : List Operand) : Bool :=
   ws.all (valOp decls) && dstInt τ 256
 
+/-- A `const.ref` of a global of the module whose type is `ty`, which is constant data (`stepInst` is
+    stuck at an unknown global, one of another type, and at a type that is not constant data), with one result
+    declared at `constref<ty>`, the type of the reference it gives. -/
+def constRefOk (structs : List (String × List Ty)) (globals : List HGlobal) (τ ty : Ty) (g : String) :
+    Bool :=
+  decide (τ = .constRef ty) && (globals.find? (·.name == g)).any (·.ty == ty) &&
+    Ty.constData structs sizeFuel ty
+
+/-- An index that is an immediate, non-negative as `const.proj` reads it. -/
+def projIdx : Operand → Option Nat
+  | .imm b v => if v < 2 ^ (b - 1) then some v else none
+  | .var _ => none
+
+/-- A `const.proj` of a base declared at `constref<baseTy>`, through immediate non-negative field indices
+    that `constProjTy` follows, with one result declared at the reference to the field's type. -/
+def constProjOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ baseTy : Ty)
+    (base : Operand) (idxs : List Operand) : Bool :=
+  decide (opTy decls base = some (.constRef baseTy)) &&
+    match idxs.mapM projIdx with
+    | some ks => !ks.isEmpty && match constProjTy structs baseTy ks with
+      | some fty => decide (τ = .constRef fty)
+      | none => false
+    | none => false
+
+/-- A `const.index` of a base declared at `constref<[elem; n]>` by a scalar of a value type, with one result
+    declared at `constref<elem>`. -/
+def constIndexOk (decls : List (Nat × Ty)) (τ baseTy : Ty) (base idx : Operand) : Bool :=
+  decide (opTy decls base = some (.constRef baseTy)) && valOp decls idx &&
+    match baseTy with
+    | .array elem _ => decide (τ = .constRef elem)
+    | _ => false
+
 /-- The statement is removable: it is never stuck at operands that evaluate to values of their
     declared types, never exits, diverges or changes the state, and its values fit their declared
     types.  It may be `ub` (excused). -/
-def rmInst (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (s : HStmt) : Bool :=
+def rmInst (structs : List (String × List Ty)) (globals : List HGlobal) (decls : List (Nat × Ty)) (s : HStmt) : Bool :=
   match s.dsts, s.inst with
   | [(_, τ)], .aggMake ty args => aggMakeOk structs decls τ ty args
   | [(_, τ)], .extractConst a k => extractOk structs decls τ a k
@@ -289,6 +334,9 @@ def rmInst (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (s : 
   | [(_, τ₁), (_, τ₂)], .base (.ovf _ a b) => ovfOk decls τ₁ τ₂ a b
   | [(_, τ)], .base (.evm eop args) => evmOk decls τ eop args
   | [(_, τ)], .base (.keccakWords ws) => keccakWordsOk decls τ ws
+  | [(_, τ)], .constRef ty g => constRefOk structs globals τ ty g
+  | [(_, τ)], .constProj baseTy base idxs => constProjOk structs decls τ baseTy base idxs
+  | [(_, τ)], .constIndex baseTy base idx => constIndexOk decls τ baseTy base idx
   | _, _ => false
 
 /-- A phi is removable: each operand it takes fits its type, so that entering the block binds it. -/
@@ -300,17 +348,17 @@ def rmPhi (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (φ : 
 /-- A block of the input `b` and of the output `b'`: the same id and terminator; the phis and the
     statements merge, removing only removable ones whose values `fresh` (not named in the output)
     allows. -/
-def blockOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (fresh : Nat → Bool)
-    (b b' : HBlock) : Bool :=
+def blockOk (structs : List (String × List Ty)) (globals : List HGlobal) (decls : List (Nat × Ty))
+    (fresh : Nat → Bool) (b b' : HBlock) : Bool :=
   b'.id == b.id && decide (b'.term = b.term) &&
     mergeOk (fun φ => rmPhi structs decls φ && fresh φ.dst) b.phis b'.phis &&
-    mergeOk (fun s => rmInst structs decls s && s.dsts.all fun d => fresh d.1) b.body b'.body
+    mergeOk (fun s => rmInst structs globals decls s && s.dsts.all fun d => fresh d.1) b.body b'.body
 
 /-- `f'` is `f` with dead statements and phis removed. -/
-def checkFunc (structs : List (String × List Ty)) (f f' : HFunc) : Bool :=
+def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
   hPre f && f'.name == f.name && decide (f'.params = f.params) && decide (f'.rets = f.rets) &&
     f'.blocks.length == f.blocks.length &&
-    (f'.blocks.zip f.blocks).all fun p => blockOk structs f.decls (fun x => !f'.ids.contains x) p.2 p.1
+    (f'.blocks.zip f.blocks).all fun p => blockOk structs globals f.decls (fun x => !f'.ids.contains x) p.2 p.1
 
 /-! ## Why a pair is rejected
 
@@ -323,7 +371,7 @@ def whyInst (s : HStmt) : String :=
   | .aggMake .. => "an agg.make whose type, fields or result type do not match (aggMakeOk)"
   | .extractConst .. => "an extract_value of a value not declared at an aggregate type with that field (extractOk)"
   | .base (.mload ..) => "an mload of an operand not declared at a value type, or of a type not of H (mloadOk)"
-  | .gep .. => "a gep with a variable index, an unscalar base, a path H does not define or a result type that is no pointer or word (gepOk)"
+  | .gep .. => "a gep with an unscalar base, a variable index through a struct or an index of no value type, a path H does not define or a result type that is no pointer or word (gepOk)"
   | .base (.call ..) => "a call is never removed: it may change the state"
   | .base (.alloca _) => "an alloca adds a memory block: removing it changes the state (needs an injection world)"
   | .base (.malloc _) => "an evm_malloc adds a memory block and counts the heap: removing it changes the state"
@@ -348,31 +396,34 @@ def whyInst (s : HStmt) : String :=
   | .divOvf .. | .bswap _ => "an overflowing division or bswap: not proved removable here"
   | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objStoreV ..
   | .objMaterializeStack .. => "an object instruction: not proved removable here"
-  | .constRef .. | .constProj .. | .constIndex .. | .constLoad .. =>
-    "a constant reference instruction: not proved removable here"
+  | .constRef .. => "a const.ref of a global the module lacks, of another type or not constant data, or one declared at another type than the reference (constRefOk)"
+  | .constProj .. => "a const.proj of a base not declared at its constant reference type, through an index that is not an immediate field index, or one declared at another type than the field's reference (constProjOk)"
+  | .constIndex .. => "a const.index of a base not declared at an array's constant reference type, by an index that is no scalar of a value type, or one declared at another type than the element's reference (constIndexOk)"
+  | .constLoad .. => "a const.load may be stuck or ub: not proved removable here"
 
 /-- Why a removed phi is rejected. -/
 def whyPhi (φ : Phi) : String := s!"v{φ.dst}: an incoming operand's type is not the phi's (rmPhi)"
 
 /-- Why the statement may not be removed: it is not removable, or a value of it is named in `f'`. -/
-def whyStmt (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (s : HStmt) : String :=
-  if rmInst structs decls s then "a result of a removed statement is named in the output"
+def whyStmt (structs : List (String × List Ty)) (globals : List HGlobal) (decls : List (Nat × Ty)) (s : HStmt) :
+    String :=
+  if rmInst structs globals decls s then "a result of a removed statement is named in the output"
   else whyInst s
 
 /-- Why a block of the input and a block of the output do not match, if they do not. -/
-def whyBlock (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (fresh : Nat → Bool)
-    (b b' : HBlock) : Option String :=
+def whyBlock (structs : List (String × List Ty)) (globals : List HGlobal) (decls : List (Nat × Ty))
+    (fresh : Nat → Bool) (b b' : HBlock) : Option String :=
   if b'.id != b.id then some s!"block {b.id}: the ids differ"
   else if !decide (b'.term = b.term) then some s!"block {b.id}: the terminator differs"
   else
     (mergeWhy (fun φ => rmPhi structs decls φ && fresh φ.dst)
       (fun φ => if rmPhi structs decls φ then s!"phi v{φ.dst} is named in the output" else whyPhi φ)
       b.phis b'.phis).map (s!"block {b.id}, phis: " ++ ·) <|>
-    (mergeWhy (fun s => rmInst structs decls s && s.dsts.all fun d => fresh d.1)
-      (whyStmt structs decls) b.body b'.body).map (s!"block {b.id}, statements: " ++ ·)
+    (mergeWhy (fun s => rmInst structs globals decls s && s.dsts.all fun d => fresh d.1)
+      (whyStmt structs globals decls) b.body b'.body).map (s!"block {b.id}, statements: " ++ ·)
 
 /-- Why `checkFunc` rejects the pair, if it does. -/
-def whyFunc (structs : List (String × List Ty)) (f f' : HFunc) : Option String :=
+def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Option String :=
   if f'.name != f.name then some "the name differs"
   else if !decide (f'.params = f.params) then some "the parameters differ"
   else if !decide (f'.rets = f.rets) then some "the return types differ"
@@ -382,28 +433,28 @@ def whyFunc (structs : List (String × List Ty)) (f f' : HFunc) : Option String 
       if f'.blocks.length != f.blocks.length then
         some "the block lists differ in length (a pass that removes blocks is not this check)"
       else (f'.blocks.zip f.blocks).findSome? fun p =>
-        whyBlock structs f.decls (fun x => !f'.ids.contains x) p.2 p.1
+        whyBlock structs globals f.decls (fun x => !f'.ids.contains x) p.2 p.1
 
 /-! ## What an accepted pair is -/
 
 /-- A removed statement: removable, and none of its values is named in `f'`. -/
-def RmStmt (structs : List (String × List Ty)) (f f' : HFunc) (s : HStmt) : Prop :=
-  rmInst structs f.decls s = true ∧ ∀ d ∈ s.dsts, d.1 ∉ f'.ids
+def RmStmt (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) (s : HStmt) : Prop :=
+  rmInst structs globals f.decls s = true ∧ ∀ d ∈ s.dsts, d.1 ∉ f'.ids
 
 /-- A removed phi: removable, and its value is not named in `f'`. -/
 def RmPhi (structs : List (String × List Ty)) (f f' : HFunc) (φ : Phi) : Prop :=
   rmPhi structs f.decls φ = true ∧ φ.dst ∉ f'.ids
 
 /-- Block `b'` of `f'` is block `b` of `f` with removable phis and statements removed. -/
-def BlockRm (structs : List (String × List Ty)) (f f' : HFunc) (b' b : HBlock) : Prop :=
+def BlockRm (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) (b' b : HBlock) : Prop :=
   b'.id = b.id ∧ b'.term = b.term ∧ Merge (RmPhi structs f f') b'.phis b.phis ∧
-    Merge (RmStmt structs f f') b'.body b.body
+    Merge (RmStmt structs globals f f') b'.body b.body
 
 /-- What `checkFunc` accepting says. -/
-structure Spec (structs : List (String × List Ty)) (f f' : HFunc) : Prop where
+structure Spec (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Prop where
   pre : hPre f = true
   params : f'.params = f.params
-  blocks : List.Forall₂ (BlockRm structs f f') f'.blocks f.blocks
+  blocks : List.Forall₂ (BlockRm structs globals f f') f'.blocks f.blocks
 
 theorem Merge.mono {α : Type} {rm rm' : α → Prop} (h : ∀ a, rm a → rm' a) :
     ∀ {out inp : List α}, Merge rm out inp → Merge rm' out inp
@@ -413,8 +464,8 @@ theorem Merge.mono {α : Type} {rm rm' : α → Prop} (h : ∀ a, rm a → rm' a
 theorem not_mem_of_not_contains {l : List Nat} {x : Nat} (h : (!l.contains x) = true) : x ∉ l := by
   simpa using h
 
-theorem checkFunc_spec {structs : List (String × List Ty)} {f f' : HFunc}
-    (h : checkFunc structs f f' = true) : Spec structs f f' := by
+theorem checkFunc_spec {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
+    (h : checkFunc structs globals f f' = true) : Spec structs globals f f' := by
   simp only [checkFunc, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true] at h
   obtain ⟨⟨⟨⟨⟨hpre, -⟩, hparams⟩, -⟩, hlen⟩, hall⟩ := h
   refine ⟨hpre, hparams, ?_⟩

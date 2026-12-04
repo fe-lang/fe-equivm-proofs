@@ -348,17 +348,19 @@ Each is an existing checker of H objects with its soundness theorem, no new proo
 dead statements, phis and `alloca`s, collapsed branches, empty blocks), the removal of empty blocks (`Tunnel`) and the
 merging of blocks and removal of forwarding blocks (`Merge`). -/
 
-/-- The first function of `pre` that `S'` does not have, or whose pair a pair checker refuses (`whyFunc structs f f'`), with the
+/-- The first function of `pre` that `S'` does not have, or whose pair a pair checker refuses (`whyFunc structs globals f f'`), with the
     function's name and the reason. -/
-def whyPairs (whyFunc : List (String × List Ty) → HFunc → HFunc → Option String) (S' : HSection) (pre : List HFunc) :
+def whyPairs (whyFunc : List (String × List Ty) → List HGlobal → HFunc → HFunc → Option String) (S' : HSection)
+    (pre : List HFunc) :
     Option String :=
   pre.findSome? fun f => match S'.module.func? f.name with
     | none => some s!"{f.name}: not in the object after the step"
     | some f' =>
-      if decide (f' = f) then none else (whyFunc S'.module.structs f f').map fun d => s!"{f.name}: {d}"
+      if decide (f' = f) then none else (whyFunc S'.module.structs S'.module.globals f f').map fun d => s!"{f.name}: {d}"
 
 /-- The section and the reason `whyPairs` gives for the first section refused. -/
-def whyBoth (whyFunc : List (String × List Ty) → HFunc → HFunc → Option String) (h : H.Object) (init runtime : List HFunc) :
+def whyBoth (whyFunc : List (String × List Ty) → List HGlobal → HFunc → HFunc → Option String) (h : H.Object)
+    (init runtime : List HFunc) :
     Option (String × String) :=
   ((whyPairs whyFunc h.init init).map ("init", ·)) <|> ((whyPairs whyFunc h.runtime runtime).map ("runtime", ·))
 
