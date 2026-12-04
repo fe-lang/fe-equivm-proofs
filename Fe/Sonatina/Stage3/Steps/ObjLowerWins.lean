@@ -135,4 +135,165 @@ theorem stepSim_alloc {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : 
   | malloc hs => cases hs
   | exhausted hs => cases hs
 
+/-! ## Offsets -/
+
+theorem foldlM_sizes_lower {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) {g : Nat} (hg : g ≤ sizeFuel) :
+    ∀ (ts : List Ty) (ss : List Nat) (acc : Nat), ts.mapM (H.sizeOf c.structs g) = some ss →
+      (∀ t ∈ ts, Ty.live c.structs em dead g t = true) →
+      (ts.map (lowerTyE em)).foldlM (fun (acc : Nat) t => (acc + ·) <$> H.sizeOf c'.structs sizeFuel t) acc =
+        ts.foldlM (fun (acc : Nat) t => (acc + ·) <$> H.sizeOf c.structs sizeFuel t) acc
+  | [], ss, acc, _, _ => rfl
+  | t :: ts, ss, acc, hss, hl => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hss
+    obtain ⟨s, hs, ss', hss', rfl⟩ := hss
+    have h1 : H.sizeOf c.structs sizeFuel t = some s := sizeOf_mono c.structs g t s sizeFuel hg hs
+    have h2 : H.sizeOf c'.structs sizeFuel (lowerTyE em t) = some s :=
+      sizeOf_mono c'.structs g _ s sizeFuel hg (sizeOf_lowerTyE hT g hg t s (hl t (List.mem_cons_self ..)) hs)
+    simp only [List.map_cons, List.foldlM_cons, h1, h2, Functor.map, Option.map_some, Option.bind_some]
+    exact foldlM_sizes_lower hT hg ts ss' _ hss' (fun t' ht' => hl t' (List.mem_cons_of_mem _ ht'))
+
+/-- The offset a path of indices reaches in a type that holds no reference is the lowered type's. -/
+theorem gepOffset_lowerE {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) {cx : Cx} (hcx : cx.structs = c.structs) {w : H.Val → Nat}
+    (hw : ∀ b k, w (.int b k) = k) {env : HEnv} :
+    ∀ (g : Nat), g ≤ sizeFuel → ∀ (T : Ty) (n : Nat) (ops : List Operand) (is : List H.Val),
+      Ty.live c.structs em dead g T = true → H.sizeOf c.structs g T = some n → cx.pathOk g T ops = true →
+      ops.mapM (H.evalOp env) = some is →
+      gepOffset c'.structs w (lowerTyE em T) is = gepOffset c.structs w T is
+  | g, hg, T, n, [], is, hl, hs, hp, hev => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at hev
+    subst hev
+    cases T <;> simp [gepOffset, lowerTyE]
+  | 0, hg, T, n, o :: os, is, hl, hs, hp, hev => by simp [Cx.pathOk] at hp
+  | g + 1, hg, T, n, o :: os, is, hl, hs, hp, hev => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hev
+    obtain ⟨x, hx, xs, hxs, rfl⟩ := hev
+    cases T with
+    | array e k =>
+      simp only [Cx.pathOk, Ty.fieldTys] at hp
+      simp only [H.sizeOf, Option.map_eq_some_iff] at hs
+      obtain ⟨s, hse, -⟩ := hs
+      simp only [Ty.live] at hl
+      have ih := gepOffset_lowerE hT hcx hw g (by omega) e s os xs hl hse hp hxs
+      have hsz1 : H.sizeOf c.structs sizeFuel e = some s := sizeOf_mono c.structs g e s sizeFuel (by omega) hse
+      have hsz2 : H.sizeOf c'.structs sizeFuel (lowerTyE em e) = some s :=
+        sizeOf_mono c'.structs g _ s sizeFuel (by omega) (sizeOf_lowerTyE hT g (by omega) e s hl hse)
+      simp only [lowerTyE, gepOffset, hsz1, hsz2, ih, Option.bind_eq_bind, Option.bind_some]
+    | struct nm =>
+      cases hlk : c.structs.lookup nm with
+      | none => simp [Cx.pathOk, Ty.fieldTys, hcx, hlk] at hp
+      | some fs =>
+        have hF : (Ty.struct nm).fieldTys c.structs = some fs := hlk
+        cases o with
+        | var _ => simp [Cx.pathOk, Ty.fieldTys, hcx, hlk] at hp
+        | imm b k0 =>
+          simp only [Cx.pathOk, Ty.fieldTys, hcx, hlk] at hp
+          cases hfk : fs[k0]? with
+          | none => simp [hfk] at hp
+          | some F =>
+            simp only [hfk] at hp
+            obtain ⟨ss, hss, -⟩ := sizeOf_agg_inv hF hs
+            obtain ⟨sF, hsF, -⟩ := mapM_getElem?_some hss hfk
+            have hlive := Ty.live_children hF hl
+            have hlow : c'.structs.lookup nm = some (fs.map (lowerTyE em)) := by
+              simp only [Ty.live, Bool.and_eq_true, Bool.not_eq_true'] at hl
+              obtain ⟨⟨hd, he⟩, -⟩ := hl
+              exact hT.lower nm fs hlk (by simpa using he) (by simpa using hd)
+            have hxv : x = .int b k0 := by simpa [H.evalOp] using hx.symm
+            have hwx : w x = k0 := by rw [hxv, hw]
+            have ih := gepOffset_lowerE hT hcx hw g (by omega) F sF os xs (hlive F (List.mem_of_getElem? hfk)) hsF hp hxs
+            have hfold := foldlM_sizes_lower hT (g := g) (by omega) (fs.take k0) (ss.take k0) 0 (mapM_take hss k0)
+              (fun t ht => hlive t (List.mem_of_mem_take ht))
+            simp only [lowerTyE, gepOffset, hlk, hlow, hwx, List.getElem?_map, hfk, Option.map_some,
+              Option.bind_some, ← List.map_take, hfold, ih, Option.bind_eq_bind]
+    | _ => simp [Cx.pathOk, Ty.fieldTys] at hp
+
+theorem gepOffset_ptr_lower {c' c : H.Ctx} {structs' structs : List (String × List Ty)} {w : H.Val → Nat} {em : EnumMap}
+    {T : Ty} {i' i : H.Val} {rest' rest : List H.Val} (hi : w i' = w i)
+    (hs : H.sizeOf structs' sizeFuel (lowerTyE em T) = H.sizeOf structs sizeFuel T)
+    (ht : gepOffset structs' w (lowerTyE em T) rest' = gepOffset structs w T rest) :
+    gepOffset structs' w (.ptr (lowerTyE em T)) (i' :: rest') = gepOffset structs w (.ptr T) (i :: rest) := by
+  simp only [gepOffset, hs, ht, hi]
+
+theorem stepInst_gep_cases (c : H.Ctx) (I : ExecutionEnv) (env : HEnv) (st : H.State) (ty : Ty)
+    (b : Operand) (idxs : List Operand) :
+    (∃ vs, H.stepInst c I env st (.gep ty b idxs) = .ok vs st) ∨
+      ∃ w, H.stepInst c I env st (.gep ty b idxs) = .stuck w := by
+  simp only [H.stepInst]
+  (repeat' split) <;> first | (left; exact ⟨_, rfl⟩) | (right; exact ⟨_, rfl⟩)
+
+/-- `obj.proj` against `gep` of the lowered types. -/
+theorem stepSim_proj {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) {cx : Cx} (hcx : cx.structs = c.structs) {I : ExecutionEnv}
+    {env' env : HEnv} {st' st : H.State} {v : Nat} {R baseTy : Ty} {base base' : Operand}
+    {idxs idxs' : List Operand} (hl : Ty.live c.structs em dead sizeFuel baseTy = true)
+    (hsz : (H.sizeOf c.structs sizeFuel baseTy).isSome = true) (hp : cx.pathOk sizeFuel baseTy idxs = true)
+    {vb vb' : H.Val} {is : List H.Val} (hvb : H.evalOp env base = some vb) (hvb' : H.evalOp env' base' = some vb')
+    (hrel : RefRel vb' vb) (hvi : idxs.mapM (H.evalOp env) = some is)
+    (hvi' : idxs'.mapM (H.evalOp env') = some is) (hS : StP st' st) :
+    StepSim c' c em les I env' env st' st ⟨[(v, .objRef R)], .objProj baseTy base idxs⟩
+      ⟨[(v, .ptr (lowerTyE em R))], .gep (.ptr (lowerTyE em baseTy)) base' (.imm 64 0 :: idxs')⟩ := by
+  intro r' h
+  have hmap' : (Operand.imm 64 0 :: idxs').mapM (H.evalOp env') = some (.int 64 0 :: is) := by
+    simp only [List.mapM_cons, hvi', H.evalOp]; rfl
+  obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp hsz
+  have hsize : H.sizeOf c'.structs sizeFuel (lowerTyE em baseTy) = H.sizeOf c.structs sizeFuel baseTy := by
+    rw [hn]
+    exact sizeOf_mono c'.structs sizeFuel _ n sizeFuel le_rfl (sizeOf_lowerTyE hT sizeFuel le_rfl baseTy n hl hn)
+  have hwd : ∀ b k, st.word (.int b k) = k := fun b k => rfl
+  have htail := gepOffset_lowerE hT hcx hwd sizeFuel le_rfl baseTy n idxs is hl hn hp hvi
+  have hoff : gepOffset c'.structs st.word (.ptr (lowerTyE em baseTy)) (.int 64 0 :: is) =
+      gepOffset c.structs st.word (.ptr baseTy) (.int 256 0 :: is) :=
+    gepOffset_ptr_lower (c' := c') (c := c) rfl hsize htail
+  cases h with
+  | ok hi =>
+    simp only [H.stepInst, hS.word, hvb', hmap'] at hi
+    split at hi
+    · rename_i hsc
+      simp only [Bool.and_eq_true, List.all_cons] at hsc
+      have hall : is.all H.Val.isScalar = true := hsc.2.2
+      split at hi
+      · rename_i off pointee hoff0 hty
+        have hoff' : gepOffset c.structs st.word (.ptr baseTy) (.int 256 0 :: is) = some off := by
+          rw [← hoff]; exact hoff0
+        have hvbs : vb.isScalar = true := by
+          rcases hrel with rfl | ⟨b0, o0, w0, rfl, rfl, hw0⟩
+          · exact hsc.1
+          · rfl
+        rcases hrel with rfl | ⟨b0, o0, w0, rfl, rfl, hw0⟩
+        · cases vb' with
+          | ptr blk o =>
+            simp only [IRes.ok.injEq] at hi
+            obtain ⟨rfl, rfl⟩ := hi
+            refine .inr ⟨.ok [H.Val.ptr blk ((o + off) % 2 ^ 256)] st, .ok ?_, ?_⟩
+            · simp only [H.stepInst, hvb, hvi, hvbs, hall, Bool.and_self, if_true, hoff', Bool.and_true]
+            · exact ⟨fun _ => .cons (.objRef R (Or.inl rfl)) .nil, hS⟩
+          | int bits n =>
+            simp only [IRes.ok.injEq] at hi
+            obtain ⟨rfl, rfl⟩ := hi
+            refine .inr ⟨.ok [H.Val.int 256 ((n + off) % 2 ^ 256)] st, .ok ?_, ?_⟩
+            · simp only [H.stepInst, hvb, hvi, hvbs, hall, Bool.and_self, if_true, hoff', Bool.and_true]
+            · exact ⟨fun _ => .cons (.objRef R (Or.inl rfl)) .nil, hS⟩
+          | agg fs => simp [H.Val.isScalar] at hvbs
+          | cref t g p => simp [H.Val.isScalar] at hvbs
+        · simp only [IRes.ok.injEq] at hi
+          obtain ⟨rfl, rfl⟩ := hi
+          refine .inr ⟨.ok [H.Val.int 256 ((w0 + off) % 2 ^ 256)] st, .ok ?_, ?_⟩
+          · simp only [H.stepInst, hvb, hvi, hvbs, hall, Bool.and_self, if_true, hoff', Bool.and_true]
+          · exact ⟨fun _ => .cons (.objRef R (Or.inr ⟨b0, (o0 + off) % 2 ^ 256, (w0 + off) % 2 ^ 256, rfl, rfl,
+              Nat.mod_lt _ (by positivity)⟩)) .nil, hS⟩
+      · simp at hi
+    · simp at hi
+  | exit hi =>
+    rcases stepInst_gep_cases c' I env' st' (.ptr (lowerTyE em baseTy)) base' (.imm 64 0 :: idxs') with
+      ⟨vs, h2⟩ | ⟨w, h2⟩ <;> simp [h2] at hi
+  | ub hi =>
+    rcases stepInst_gep_cases c' I env' st' (.ptr (lowerTyE em baseTy)) base' (.imm 64 0 :: idxs') with
+      ⟨vs, h2⟩ | ⟨w, h2⟩ <;> simp [h2] at hi
+  | alloca hs => cases hs
+  | objAlloc hs => cases hs
+  | malloc hs => cases hs
+  | exhausted hs => cases hs
+
 end Fe.Sonatina.Stage3.Place.ObjLower
