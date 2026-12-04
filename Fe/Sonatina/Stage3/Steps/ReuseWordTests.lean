@@ -9,6 +9,13 @@ The step of the pass in the `-O1` sidecars `FeConstant` (an `evm_return_word`) a
 mutant of the recorded step or of the object after it is refused for the reason it should be (`passCheck.why`): a store of
 another address, a return of another length, a word of another type, an address that is not a 32-byte `evm_malloc`
 of the block, a return that became a revert, a function that differs elsewhere.
+
+The allocation in a block that dominates the store's (`s3/relvalid/PLAN-reuse.md`): a hand-written function whose entry block
+allocates, casts and branches to a return and a revert block that store and return the word (the output `checkFunc`
+accepts, kernel decided, and `reuse_funcSimAt` follows), the same with the store's block not dominated by the allocation
+(refused: the input fails `hPre`), an allocation of another size, the cast of a pointer that is not an allocation of the
+function, an allocation id also defined by a phi (`winScan` refuses); and the real `Ripemd160.O1` pair of corpus v21, whose
+allocation is in block 47, a block that dominates the store's.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.ReuseWord.Tests
@@ -117,5 +124,115 @@ def fail {α : Type} (msg : String) : IO α := throw (IO.userError msg)
     -- the output differs in a statement
     refused "a statement differs" step (mapRuntime hAfter fun f => mapBlocks f fun b =>
       if isWordBlock b then { b with body := b.body.reverse } else b)
+
+/-! ## The allocation in a block that dominates the store -/
+
+section dominating
+
+open Fe.Sonatina.Cfg
+
+/-- `v1 = evm_malloc 32; v2 = ptr_to_int v1`, then a branch to a return block (1) and a revert block (2). -/
+def allocBlock : HBlock :=
+  { id := 0, phis := [],
+    body := [{ dsts := [(1, .ptr (.int 8))], inst := .base (.malloc (.imm 256 32)) },
+             { dsts := [(2, .int 256)], inst := .base (.cast .ptrToInt (.var 1) (.int 256)) }],
+    term := .base (.br (.imm 1 1) 1 2) }
+
+def storeWord (a : Nat) : HStmt := { dsts := [], inst := .base (.mstore (.var a) (.imm 256 7) (.int 256)) }
+
+/-- Block 1 of the input: store the word at `v2` and return the 32 bytes of it. -/
+def retIn : HBlock :=
+  { id := 1, phis := [], body := [storeWord 2], term := .base (.evmReturn (.var 2) (.imm 256 32)) }
+
+def retOut : HBlock := { id := 1, phis := [], body := [], term := .returnWord (.imm 256 7) }
+
+def revIn : HBlock :=
+  { id := 2, phis := [], body := [storeWord 2], term := .base (.evmRevert (.var 2) (.imm 256 32)) }
+
+def revOut : HBlock := { id := 2, phis := [], body := [], term := .revertBareWord (.imm 256 7) }
+
+def domIn : HFunc := { name := "f", params := [], rets := [], blocks := [allocBlock, retIn, revIn] }
+def domOut : HFunc := { domIn with blocks := [allocBlock, retOut, revOut] }
+
+theorem dom_ok : checkFunc domIn domOut = true := by decide +kernel
+
+/-- The pass's output is a `FuncSimAt` of its input (at equality, calls the module's own). -/
+theorem dom_funcSimAt {c : H.Ctx} {I : Ethereum.ExecutionEnv} {P : String → Option HFunc} :
+    FuncSimAt (HLang c I) (Rel.eq _) (ExecFunc (HLang c I) P) domOut domIn :=
+  reuse_funcSimAt dom_ok
+
+/-- The allocation and the cast in block 1, which the branch of block 0 may skip: block 3 is not dominated by them. -/
+def skipIn : HFunc :=
+  { name := "f", params := [], rets := [],
+    blocks := [{ id := 0, phis := [], body := [], term := .base (.br (.imm 1 1) 1 2) },
+               { id := 1, phis := [], body := allocBlock.body, term := .base (.jump 3) },
+               { id := 2, phis := [], body := [], term := .base (.jump 3) },
+               { id := 3, phis := [], body := [storeWord 2], term := .base (.evmReturn (.var 2) (.imm 256 32)) }] }
+
+def skipOut : HFunc := { skipIn with blocks := skipIn.blocks.map fun b => if b.id == 3 then
+  { id := 3, phis := [], body := [], term := .returnWord (.imm 256 7) } else b }
+
+theorem skip_refused : checkFunc skipIn skipOut = false := by decide +kernel
+
+theorem skip_why : whyFunc skipIn skipOut = some "the input fails hPre (SSA with dominance)" := by decide +kernel
+
+/-- Another size of the allocation: `v2` is no address of a 32-byte block. -/
+def bigIn : HFunc := { domIn with blocks := { allocBlock with body := match allocBlock.body with
+  | m :: rest => { m with inst := .base (.malloc (.imm 256 64)) } :: rest
+  | [] => [] } :: domIn.blocks.tail }
+
+def bigOut : HFunc := { bigIn with blocks := bigIn.blocks.head! :: domOut.blocks.tail }
+
+theorem big_refused : checkFunc bigIn bigOut = false := by decide +kernel
+
+theorem big_why : whyFunc bigIn bigOut =
+    some "block1: the store's address is not the result of an evm_malloc 32 of the function (or of its ptr_to_int)" := by
+  decide +kernel
+
+/-- The cast of a parameter pointer, not of an allocation. -/
+def castBlock : HBlock :=
+  { allocBlock with body := [{ dsts := [(2, .int 256)], inst := .base (.cast .ptrToInt (.var 0) (.int 256)) }] }
+
+def castParamIn : HFunc := { domIn with params := [(0, .ptr (.int 8))], blocks := castBlock :: domIn.blocks.tail }
+
+def castParamOut : HFunc := { castParamIn with blocks := castBlock :: domOut.blocks.tail }
+
+theorem castParam_refused : checkFunc castParamIn castParamOut = false := by decide +kernel
+
+/-- An allocation id that a phi of block 1 defines as well. -/
+def phiBlock : HBlock := { retIn with phis := [{ dst := 1, ty := .ptr (.int 8), incoming := [(.imm 256 0, 0)] }] }
+
+theorem twice_scan : winScan { domIn with blocks := [allocBlock, phiBlock, revIn] } = false := by decide +kernel
+
+theorem dom_scan : winScan domIn = true := by decide +kernel
+
+theorem dom_winVars : winVars domIn = [1, 2] := by decide +kernel
+
+end dominating
+
+/- The real pair: `contract_runtime_root_Ripemd160` of the `-O1` fixture has its `evm_malloc 32` in a block that dominates the
+    block of the store, and `reuse_terminal_word_buffers`'s step is accepted, by the checker and by the plugged-in pass. -/
+#eval show IO Unit from do
+  let (_, m, r, h, _) ← loadFile "Fe/Sonatina/Stage3/Steps/S13Tests/Ripemd160.O1.sidecar.json"
+  let steps := m.rawMemoryCleanup
+  let some step := steps[19]? | fail "Ripemd160: no step"
+  let hAfter := Group.before (steps.drop 20) (r.before h)
+  let .step c := step | fail "Ripemd160: unread"
+  let [sub] := c.steps | fail s!"Ripemd160: {c.steps.length} sub-steps"
+  unless sub.kind == "reuse_terminal_word_buffers" do fail "Ripemd160: the kind of the step"
+  let pc := (Group.rawPasses.getD 19 (.empty "none"))
+  unless pc.check hAfter step do fail s!"Ripemd160: the step is refused: {pc.why hAfter step}"
+  unless checkUpdate hAfter sub.changed.init sub.changed.runtime do
+    fail s!"Ripemd160: the step is refused: {whyUpdate hAfter sub.changed.init sub.changed.runtime}"
+  -- the allocation is not in the block of the store
+  let some fb := sub.changed.runtime.find? (·.name == "contract_runtime_root_Ripemd160") | fail "Ripemd160: no function"
+  let defines (b : HBlock) (x : Nat) : Bool := b.body.any fun s => s.dsts.any (·.1 == x)
+  let storesTo (b : HBlock) (x : Nat) : Bool := b.body.any fun s => match s.inst with
+    | .base (.mstore (.var y) _ _) => y == x
+    | _ => false
+  let far := fb.blocks.any fun b => match b.term with
+    | .base (.evmReturn (.var x) _) | .base (.evmRevert (.var x) _) => storesTo b x && !defines b x
+    | _ => false
+  unless far do fail "Ripemd160: the store's block defines its address"
 
 end Fe.Sonatina.Stage3.Place.ReuseWord.Tests
