@@ -250,8 +250,8 @@ theorem Inv.entry {fx : Fx} {c' c : H.Ctx} {S : St} {f : HFunc} (hfx : fx.f = f)
     rw [hexp] at hl
     cases hl
     rw [hty]
-    have : Lin.val c' env' ⟨none, 0, [(x, 1)]⟩ = addr := by
-      simp only [Lin.val, Lin.eval, intWord, h1, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil]
+    have : Lin.val c' σ' env' ⟨none, 0, [(x, 1)]⟩ = addr := by
+      simp only [Lin.val, Lin.eval, wordOf, h1, H.State.word, H.Val.word, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil]
       simp
       exact hcr.1
     rw [this]

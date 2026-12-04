@@ -25,9 +25,9 @@ structure SecGood (c' c : H.Ctx) (cx : Cx) : Prop where
   blobSym : ∀ b ∈ cx.blobs, ∃ off N, c'.symbol b = some (off, N) ∧ off + N < 2 ^ 256
 
 /-- A reference `v` of the input has the origin's type, root and path, and its address is what the output's form of it holds. -/
-def OrgOk (c' c : H.Ctx) (e' : HEnv) (o : COrigin) (v : H.Val) : Prop :=
+def OrgOk (c' c : H.Ctx) (σ' : H.State) (e' : HEnv) (o : COrigin) (v : H.Val) : Prop :=
   ∃ g P, v = .cref o.ty g P ∧ (∀ g0, o.root = .global g0 → o.dyn = [] → g = g0 ∧ P = o.path) ∧
-    ∀ l, o.exp = .ok l → ConstRel c' c o.ty g P (l.val c' e')
+    ∀ l, o.exp = .ok l → ConstRel c' c o.ty g P (l.val c' σ' e')
 
 /-! ## The forms of static references -/
 
@@ -55,9 +55,9 @@ theorem expLin_ok_of_ok {cx : Cx} {st st' : St} {root : CRoot} {off off' : Nat} 
   · exact ⟨⟨none, 32 * off', [(p, 1)]⟩, by simp [expLin, expDyn, pure, Except.pure]⟩
 
 /-- Moving the offset moves the value. -/
-theorem expLin_shift {c' : H.Ctx} {e' : HEnv} {cx : Cx} {st st' : St} {root : CRoot} {off wo : Nat} {l l' : Lin}
+theorem expLin_shift {c' : H.Ctx} {σ' : H.State} {e' : HEnv} {cx : Cx} {st st' : St} {root : CRoot} {off wo : Nat} {l l' : Lin}
     (h : expLin cx st root off [] = .ok l) (h' : expLin cx st' root (off + wo) [] = .ok l') :
-    l'.val c' e' = (l.val c' e' + 32 * wo) % 2 ^ 256 := by
+    l'.val c' σ' e' = (l.val c' σ' e' + 32 * wo) % 2 ^ 256 := by
   rcases expLin_static h with ⟨g, b, rfl, hb, rfl⟩ | ⟨p, rfl, rfl⟩
   · rcases expLin_static h' with ⟨g', b', hr, hb', rfl⟩ | ⟨p', hr, _⟩
     · cases hr
@@ -135,17 +135,17 @@ theorem projSpec_wo {structs : List (String × List Ty)} {ty ty' : Ty} {off off'
 
 
 /-- A deferred aggregate `v` of the input is the constant at a reference of the origin, whose address the output's form holds. -/
-def AggOk (c' c : H.Ctx) (e' : HEnv) (ty : Ty) (o : COrigin) (v : H.Val) : Prop :=
+def AggOk (c' c : H.Ctx) (σ' : H.State) (e' : HEnv) (ty : Ty) (o : COrigin) (v : H.Val) : Prop :=
   ∃ g P init, (∀ g0, o.root = .global g0 → o.dyn = [] → g = g0 ∧ P = o.path) ∧
-    (∀ l, o.exp = .ok l → ConstRel c' c ty g P (l.val c' e')) ∧
+    (∀ l, o.exp = .ok l → ConstRel c' c ty g P (l.val c' σ' e')) ∧
     (∃ gl, c.global? g = some gl ∧ evalConstPath c.structs gl.ty gl.init P = .ok ty init) ∧
     ginitToVal c.structs sizeFuel ty init = some v
 
 /-- The input binds a key of the removed values: the clause of its table says what the new value is. -/
 theorem Inv.insert_in {fx : Fx} {c' c : H.Ctx} {S st : St} {ρ : InjW} {e' e : HEnv} {σ' σ : H.State} {d : Nat} {v : H.Val}
     (hinv : Inv fx c' c S st ρ e' e σ' σ) (hF : Final fx S) (hd : S.erased d)
-    (horg : ∀ o, S.org.lookup d = some o → OrgOk c' c e' o v)
-    (hagg : ∀ ty o, S.agg.lookup d = some (ty, o) → AggOk c' c e' ty o v)
+    (horg : ∀ o, S.org.lookup d = some o → OrgOk c' c σ' e' o v)
+    (hagg : ∀ ty o, S.agg.lookup d = some (ty, o) → AggOk c' c σ' e' ty o v)
     (hsub : ∀ op, S.sub.lookup d = some op → ∀ v', H.evalOp e' op = some v' → ValRel ρ.inj v' v) :
     Inv fx c' c S st ρ e' (e.insert d v) σ' σ where
   rel := hinv.rel
@@ -187,9 +187,9 @@ section refs
 variable {fx : Fx} {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {S st st' : St} {rest : List HStmt}
 
 /-- The reference to a whole global: the symbol of its blob. -/
-theorem orgOk_ref {e' : HEnv} {g : String} {ty : Ty} {gl : HGlobal} (hsg : SecGood c' c fx.cx) (hglob : c.global? g = some gl)
+theorem orgOk_ref {σ' : H.State} {e' : HEnv} {g : String} {ty : Ty} {gl : HGlobal} (hsg : SecGood c' c fx.cx) (hglob : c.global? g = some gl)
     (hgl : gl.ty = ty) :
-    OrgOk c' c e' (mkOrigin fx.cx st (.global g) ty [] 0 []) (.cref ty g []) := by
+    OrgOk c' c σ' e' (mkOrigin fx.cx st (.global g) ty [] 0 []) (.cref ty g []) := by
   refine ⟨g, [], rfl, fun g0 h _ => ?_, fun l hl => ?_⟩
   · cases h
     exact ⟨rfl, rfl⟩
@@ -199,7 +199,7 @@ theorem orgOk_ref {e' : HEnv} {g : String} {ty : Ty} {gl : HGlobal} (hsg : SecGo
       obtain ⟨gl', blob, off, N, bs, hgl', hblob, hname, hsym, hoff, hbs, hsz, hw⟩ := hsg.blob g b hb
       rw [hglob] at hgl'
       cases hgl'
-      have hv : (⟨some b, 32 * 0, []⟩ : Lin).val c' e' = off := by
+      have hv : (⟨some b, 32 * 0, []⟩ : Lin).val c' σ' e' = off := by
         simp [Lin.val, Lin.eval, Lin.sym, hsym]
         omega
       show ConstRel c' c ty g [] _
@@ -209,10 +209,10 @@ theorem orgOk_ref {e' : HEnv} {g : String} {ty : Ty} {gl : HGlobal} (hsg : SecGo
 
 
 /-- The reference to fields of a struct reference. -/
-theorem orgOk_proj {e' : HEnv} {o : COrigin} {baseTy ty : Ty} {off : Nat} {path : List Nat} {idxs : List Operand}
+theorem orgOk_proj {σ' : H.State} {e' : HEnv} {o : COrigin} {baseTy ty : Ty} {off : Nat} {path : List Nat} {idxs : List Operand}
     {v : H.Val} (hsg : SecGood c' c fx.cx) (hdyn : o.dyn = []) (hexp : ∃ st₀, o.exp = expLin fx.cx st₀ o.root o.off o.dyn)
-    (hp : OrgOk c' c e' o v) (hty : o.ty = baseTy) (hs : ProjSpec fx.cx.structs baseTy o.off o.path idxs ty off path) :
-    ∃ g P, v = .cref baseTy g P ∧ OrgOk c' c e' (mkOrigin fx.cx st o.root ty path off o.dyn) (.cref ty g (P ++ idxKs idxs)) := by
+    (hp : OrgOk c' c σ' e' o v) (hty : o.ty = baseTy) (hs : ProjSpec fx.cx.structs baseTy o.off o.path idxs ty off path) :
+    ∃ g P, v = .cref baseTy g P ∧ OrgOk c' c σ' e' (mkOrigin fx.cx st o.root ty path off o.dyn) (.cref ty g (P ++ idxKs idxs)) := by
   obtain ⟨g, P, hv, hroot, hrel⟩ := hp
   refine ⟨g, P, hty ▸ hv, g, P ++ idxKs idxs, rfl, fun g0 h0 _ => ?_, fun l hl => ?_⟩
   · obtain ⟨rfl, hP⟩ := hroot g0 h0 hdyn
@@ -226,18 +226,18 @@ theorem orgOk_proj {e' : HEnv} {o : COrigin} {baseTy ty : Ty} {off : Nat} {path 
     rw [hty] at hr₀
     obtain ⟨wo, hwo, hr⟩ := projSpec_wo hs hsg.cxStructs hr₀
     rw [hwo] at hl'
-    have hv := expLin_shift (c' := c') (e' := e') hl₀ hl'
-    show ConstRel c' c ty g (P ++ idxKs idxs) (l.val c' e')
+    have hv := expLin_shift (c' := c') (σ' := σ') (e' := e') hl₀ hl'
+    show ConstRel c' c ty g (P ++ idxKs idxs) (l.val c' σ' e')
     rw [hv]
     exact hr
 
 
 /-- The reference to an element of an array reference, at an immediate index. -/
-theorem orgOk_index {e' : HEnv} {o : COrigin} {el : Ty} {len w k : Nat} {v : H.Val} (hsg : SecGood c' c fx.cx)
-    (hdyn : o.dyn = []) (hexp : ∃ st₀, o.exp = expLin fx.cx st₀ o.root o.off o.dyn) (hp : OrgOk c' c e' o v)
+theorem orgOk_index {σ' : H.State} {e' : HEnv} {o : COrigin} {el : Ty} {len w k : Nat} {v : H.Val} (hsg : SecGood c' c fx.cx)
+    (hdyn : o.dyn = []) (hexp : ∃ st₀, o.exp = expLin fx.cx st₀ o.root o.off o.dyn) (hp : OrgOk c' c σ' e' o v)
     (hty : o.ty = .array el len) (hw : words fx.cx.structs sizeFuel el = some w) :
     ∃ g P, v = .cref (.array el len) g P ∧
-      OrgOk c' c e' (mkOrigin fx.cx st o.root el (o.path ++ [k]) (o.off + k * w) o.dyn) (.cref el g (P ++ [k])) := by
+      OrgOk c' c σ' e' (mkOrigin fx.cx st o.root el (o.path ++ [k]) (o.off + k * w) o.dyn) (.cref el g (P ++ [k])) := by
   obtain ⟨g, P, hv, hroot, hrel⟩ := hp
   refine ⟨g, P, hty ▸ hv, g, P ++ [k], rfl, fun g0 h0 _ => ?_, fun l hl => ?_⟩
   · obtain ⟨rfl, hP⟩ := hroot g0 h0 hdyn
@@ -250,8 +250,8 @@ theorem orgOk_index {e' : HEnv} {o : COrigin} {el : Ty} {len w k : Nat} {v : H.V
     have hr₀ := hrel l₀ hol₀
     rw [hty] at hr₀
     have hr := constRel_index hr₀ (by rw [← hsg.cxStructs]; exact hw) k
-    have hv := expLin_shift (c' := c') (e' := e') hl₀ hl'
-    show ConstRel c' c el g (P ++ [k]) (l.val c' e')
+    have hv := expLin_shift (c' := c') (σ' := σ') (e' := e') hl₀ hl'
+    show ConstRel c' c el g (P ++ [k]) (l.val c' σ' e')
     rw [hv, show 32 * (k * w) = 32 * w * k by ring]
     exact hr
 
@@ -317,7 +317,7 @@ theorem Inv.lin_eq {ρ : InjW} {e' e : HEnv} {σ' σ : H.State} {st₂ : St} (h 
 /-- A reference statement of the input binds the new key to the reference; the output does nothing. -/
 theorem stepOut_ref {ρ : InjW} {e' e : HEnv} {σ' σ : H.State} {s : HStmt} {d : Nat} {T : Ty} {o : COrigin} {v : H.Val}
     {bo : List HStmt} {o' : BOut H.Val H.State H.Outcome} (hinv : Inv fx c' c S st' ρ e' e σ' σ) (hok : WalkOk fx S st')
-    (hd : st'.org.lookup d = some o) (horg : OrgOk c' c e' o v) (hs : s.dsts = [(d, T)])
+    (hd : st'.org.lookup d = some o) (horg : OrgOk c' c σ' e' o v) (hs : s.dsts = [(d, T)])
     (hstep : H.stepInst c I e σ s.inst = .ok [v] σ) (hfits : v.fitsIn c.structs T = true)
     (h : ExecBodyO (HLang c' I) C' e' bo σ' o') : StepOut fx c' c I C' S st' e σ s ρ bo o' := by
   have hS := hok.orgExt d o hd
