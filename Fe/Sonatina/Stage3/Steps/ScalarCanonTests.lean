@@ -417,4 +417,62 @@ def eqzOne : String := "        v1.i1 = is_zero v0;\n        v2.i256 = zext v1 i
   | _ => false
 #guard !agrees narrowDef eqzPair eqzOne
 
+/-! ## `shr 248 x` alone is `evm_byte 0 x` -/
+
+def preB0 (k : Nat) (ty : String := "i256") : String := s!"
+func private %main(v0.{ty}) -> i256 \{
+    block0:
+        v2.{ty} = shr {k}.{ty} v0;
+        v3.i256 = add v2 v2;
+        return v3;
+}
+"
+
+def postB0 (i : Nat) : String := postByte i
+
+#guard accepts (preB0 248) (postB0 0)
+-- another amount, another index, a wrong pair, an amount of 256 or more
+#guard refuses (preB0 240) (postB0 0)
+#guard refuses (preB0 248) (postB0 1)
+#guard refuses (preB0 247) (postB0 0)
+#guard refuses (preB0 256) (postB0 0)
+#guard refuses (preB0 0) (postB0 0)
+-- a narrow value: the checker rewrites only `i256`
+#guard refuses (preB0 248 "i128") (postB0 0)
+-- the shifted value defined in the function, in a block below the entry, with the result also read elsewhere
+def b0Below (op : String) : String := s!"
+func private %main(v0.i256) -> i256 \{
+    block0:
+        v1.i256 = add v0 1.i256;
+        jump block1;
+    block1:
+        v2.i256 = {op};
+        v3.i256 = add v2 v1;
+        return v3;
+}
+"
+
+#guard accepts (b0Below "shr 248.i256 v1") (b0Below "evm_byte 0.i256 v1")
+#guard refuses (b0Below "shr 248.i256 v1") (b0Below "evm_byte 1.i256 v1")
+-- the `shr 248` of a byte pair, kept for another use: it is rewritten too
+#guard accepts (preByte 248 |>.replace "v3.i256 = add v2 v2;" "v3.i256 = add v2 v1;")
+  ((postByte 0).replace "v2.i256 = evm_byte 0.i256 v0;" "v1.i256 = evm_byte 0.i256 v0;\n        v2.i256 = evm_byte 0.i256 v0;"
+    |>.replace "v3.i256 = add v2 v2;" "v3.i256 = add v2 v1;")
+
+-- run: the top byte of a word (the states hold the ends of the range and a byte pattern), of a pointer in an `i256`, and of a narrow value,
+-- which is stuck on both sides.  `evm_byte` reads the word modulo `2 ^ 256`, `shr` the word itself: they agree because the values of
+-- the program are below `2 ^ 256` (`shr_byte0`: the reader refuses an immediate of `2 ^ 256` or more, and `EnvFits` keeps the values bound).
+#guard states.all fun x => same (word x) (shrOne 248) (byteAny 0)
+#guard same ptrDef (shrOne 248) (byteAny 0)
+#guard same narrowDef (shrOne 248) (byteAny 0)
+#guard (runs H.Tests.apart (narrowDef ++ shrOne 248 ++ retw "v2")).startsWith "stuck"
+#guard (runs H.Tests.apart (narrowDef ++ byteAny 0 ++ retw "v2")).startsWith "stuck"
+-- the words: the top byte of all ones is 255, of `2 ^ 255` is 128, of a small word is 0
+#guard (runs H.Tests.apart (word (2 ^ 256 - 1) ++ shrOne 248 ++ retw "v2")) == s!"return {List.replicate 31 0 ++ [255]}"
+#guard (runs H.Tests.apart (word (2 ^ 255) ++ shrOne 248 ++ retw "v2")) == s!"return {List.replicate 31 0 ++ [128]}"
+#guard (runs H.Tests.apart (word 255 ++ shrOne 248 ++ retw "v2")) == s!"return {List.replicate 32 0}"
+-- other amounts are no top byte: `shr 240` of a word with a second byte
+#guard !states.all fun x => agrees (word x) (shrOne 240) (byteAny 0)
+#guard !states.all fun x => agrees (word x) (shrOne 247) (byteAny 0)
+
 end Fe.Sonatina.Stage3.Place.ScalarCanon.Tests

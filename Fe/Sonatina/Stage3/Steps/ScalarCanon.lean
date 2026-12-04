@@ -129,6 +129,21 @@ theorem shr_shr {a b : Nat} (hab : a + b < 256) (n : Nat) :
     if_neg (show ¬ 256 ≤ a + b by omega)]
   exact (Nat.shiftRight_add n a b).symm
 
+/-- `shr 248` of a word is its top byte.  The word must be below `2 ^ 256`: `evm_byte` reads `n % 2 ^ 256` and `shr` reads `n`
+    (`n = 2 ^ 256` gives `256` and `0`, `shr_byte0_wrap`). -/
+theorem shr_byte0 {n : Nat} (hn : n < W) : BinOp.eval .shr 256 248 n = BinOp.eval .evmByte 256 0 n := by
+  rw [eval_byte n (by decide), eval_shr, Nat.mod_eq_of_lt hn]
+  simp only [byteW, shrW, if_neg (show ¬ 31 < 0 by omega), if_neg (show ¬ 256 ≤ 248 by omega)]
+  rw [show (31 - 0) * 8 = 248 from rfl, show (255 : Nat) = 2 ^ 8 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod,
+    Nat.mod_eq_of_lt]
+  rw [Nat.shiftRight_eq_div_pow, Nat.div_lt_iff_lt_mul (by decide)]
+  exact lt_of_lt_of_eq hn (by decide)
+
+/-- Without the bound the two differ. -/
+theorem shr_byte0_wrap : BinOp.eval .shr 256 248 W ≠ BinOp.eval .evmByte 256 0 W := by
+  rw [eval_byte W (by decide), eval_shr]
+  decide +kernel
+
 /-- Two arithmetic shifts are one, saturating at 255, of a word. -/
 theorem sar_sar {a b : Nat} (ha : a < 256) (hb : b < 256) {n : Nat} (hn : n < W) :
     BinOp.eval .sar 256 b (BinOp.eval .sar 256 a n) = BinOp.eval .sar 256 (min (a + b) 255) n := by
@@ -445,6 +460,10 @@ def shrRw (b t : Nat) (p : HStmt) : Option HInst :=
     else none
   | _ => none
 
+/-- `v = shr 248 x` of a declared value (its word is below `2 ^ 256`, `WordsLt`): `evm_byte 0 x`. -/
+def byte0Rw (D : List (Nat × Ty)) (b x : Nat) : Option HInst :=
+  if b == 248 && D.any (·.1 == x) then some (.base (.bin .evmByte (.imm 256 0) (.var x))) else none
+
 /-- A multiplication by `2 ^ j`. -/
 def mulRw (x c : Nat) : Option HInst :=
   (pow2? c).map fun j => .base (.bin .shl (.imm 256 j) (.var x))
@@ -484,7 +503,12 @@ def rewriteBin (D : List (Nat × Ty)) (prev : Option HStmt) (s : HStmt) : Option
       | some i => some i
       | none => prev.bind (sarRw D k t)
     else none
-  | some (_, _, .shr, .imm w b, .var t) => if w == 256 then prev.bind (shrRw b t) else none
+  | some (_, _, .shr, .imm w b, .var t) =>
+    if w == 256 then
+      match prev.bind (shrRw b t) with
+      | some i => some i
+      | none => byte0Rw D b t
+    else none
   | some (_, _, .mul, .var x, .imm w c) => if w == 256 then mulRw x c else none
   | some (_, _, .mul, .imm w c, .var x) => if w == 256 then mulRw x c else none
   | _ => none
@@ -528,6 +552,8 @@ inductive Rw (D : List (Nat × Ty)) : Option HStmt → HStmt → HInst → Prop
       Rw D (some ⟨[(t, ty')], .base (.bin .shr (.imm 256 a) (.var x))⟩)
         ⟨[(v, ty)], .base (.bin .shr (.imm 256 b) (.var t))⟩
         (.base (.bin .shr (.imm 256 (a + b)) (.var x)))
+  | byte0 {prev : Option HStmt} {v x : Nat} {ty : Ty} (hd : ∃ ty', (x, ty') ∈ D) :
+      Rw D prev ⟨[(v, ty)], .base (.bin .shr (.imm 256 248) (.var x))⟩ (.base (.bin .evmByte (.imm 256 0) (.var x)))
   | eqz {prev : Option HStmt} {v x : Nat} {ty : Ty} (hd : (x, Ty.int 256) ∈ D) :
       Rw D prev ⟨[(v, ty)], .base (.cmp .eq (.var x) (.imm 256 0))⟩ (.base (.isZero (.var x)))
   | mulR {prev : Option HStmt} {v x c j : Nat} {ty : Ty} (hj : pow2? c = some j) :
@@ -632,6 +658,19 @@ theorem shrRw_spec {b t : Nat} {p : HStmt} {i' : HInst} (h : shrRw b t p = some 
       · rw [if_neg hc] at h
         cases h
 
+theorem byte0Rw_spec {D : List (Nat × Ty)} {b x : Nat} {i' : HInst} (h : byte0Rw D b x = some i') :
+    b = 248 ∧ (∃ ty', (x, ty') ∈ D) ∧ i' = .base (.bin .evmByte (.imm 256 0) (.var x)) := by
+  unfold byte0Rw at h
+  by_cases hc : (b == 248 && D.any (·.1 == x)) = true
+  · rw [if_pos hc] at h
+    simp only [Bool.and_eq_true, beq_iff_eq] at hc
+    obtain ⟨hb, hd⟩ := hc
+    obtain ⟨⟨y, ty''⟩, hm, hy⟩ := List.any_eq_true.mp hd
+    simp only [beq_iff_eq] at hy
+    exact ⟨hb, ⟨ty'', hy ▸ hm⟩, (Option.some.inj h).symm⟩
+  · rw [if_neg hc] at h
+    cases h
+
 theorem mulRw_spec {x c : Nat} {i' : HInst} (h : mulRw x c = some i') : ∃ j, pow2? c = some j ∧
     i' = .base (.bin .shl (.imm 256 j) (.var x)) := by
   unfold mulRw at h
@@ -730,11 +769,18 @@ theorem rewriteBin_rw {D : List (Nat × Ty)} {prev : Option HStmt} {s : HStmt} {
           · rw [if_pos hc] at h
             simp only [beq_iff_eq] at hc
             subst hc
-            cases prev with
-            | none => simp at h
-            | some p =>
-              obtain ⟨ty', a, x, rfl, hx, hab, rfl⟩ := shrRw_spec (by simpa using h)
+            cases hs : prev.bind (shrRw k t) with
+            | some i =>
+              simp only [hs, Option.some.injEq] at h
+              subst h
+              obtain ⟨p, hp, hsp⟩ := Option.bind_eq_some_iff.mp hs
+              subst hp
+              obtain ⟨ty', a, x, rfl, hx, hab, rfl⟩ := shrRw_spec hsp
               exact .shrshr hx hab
+            | none =>
+              simp only [hs] at h
+              obtain ⟨rfl, hd, rfl⟩ := byte0Rw_spec h
+              exact .byte0 hd
           · rw [if_neg hc] at h
             cases h
 
@@ -883,6 +929,23 @@ theorem rewrite_ok {c : H.Ctx} {I : ExecutionEnv} {D : List (Nat × Ty)} {prev :
       simp only [H.Val.bits, H.State.word, H.Val.word, ↓reduceIte]
       congr 2
       exact shr_shr hab _
+  | @byte0 prev v x ty hd =>
+    obtain ⟨c', y, v', hc', hcs, hy, hys, hv, rfl, rfl⟩ := stepInst_bin_ok.mp hi
+    simp only [H.evalOp, Option.some.injEq] at hc'
+    subst hc'
+    have hbits : y.bits = 256 := by
+      rw [binVal_L (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl rfl))))) hys] at hv
+      by_contra hb'
+      simp [hb'] at hv
+    obtain ⟨ty'', hd''⟩ := hd
+    have hy' : e[x]? = some y := hy
+    have hlt := hl x ty'' y hd'' hy' hys hbits st₁
+    rw [binVal_L (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl rfl))))) hys, if_pos hbits] at hv
+    have hv' := (Option.some.inj hv).symm
+    refine stepInst_bin_ok.mpr ⟨.int 256 248, y, v', rfl, rfl, hy, hys, ?_, rfl, rfl⟩
+    rw [hv', binVal_L (Or.inl rfl) hys, if_pos hbits]
+    congr 2
+    exact shr_byte0 hlt
   | @eqz prev v x ty hd =>
     obtain ⟨xv, hxe, hxs, hvals, rfl⟩ := stepInst_isZero_ok.mp hi
     simp only [H.evalOp] at hxe
