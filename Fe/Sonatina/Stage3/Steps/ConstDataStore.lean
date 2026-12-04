@@ -1,4 +1,4 @@
-import Fe.Sonatina.Stage3.Steps.ConstDataLoad
+import Fe.Sonatina.Stage3.Steps.ConstDataLeaf
 
 /-!
 # The deferred `obj.store` window (`s3/constdata`, `A1a` and `A1b`)
@@ -12,71 +12,6 @@ from the code to the same range.
 namespace Fe.Sonatina.Stage3.Place.ConstData
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Stage3.Place.S11a
-
-/-! ## Words and sizes -/
-
-theorem foldlM_sizeOf_sum (structs : List (String × List Ty)) (f : Nat) :
-    ∀ (tys : List Ty) (ws : List Nat) (a : Nat),
-      (∀ t ∈ tys, ∀ w, words structs f t = some w → H.sizeOf structs f t = some (32 * w)) →
-      tys.mapM (words structs f) = some ws →
-      tys.foldlM (fun acc t => (acc + ·) <$> H.sizeOf structs f t) a = some (a + 32 * ws.sum)
-  | [], ws, a, _, h => by
-    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
-    subst h
-    simp [List.foldlM]
-  | t :: tys, ws, a, hs, h => by
-    simp only [List.mapM_cons] at h
-    cases hw : words structs f t with
-    | none => simp [hw] at h
-    | some wt =>
-      cases hl : tys.mapM (words structs f) with
-      | none => simp [hw, hl] at h
-      | some ws' =>
-        simp [hw, hl] at h
-        subst h
-        have ht := hs t (List.mem_cons_self ..) wt hw
-        have := foldlM_sizeOf_sum structs f tys ws' (a + 32 * wt) (fun t' ht' => hs t' (List.mem_cons_of_mem _ ht')) hl
-        have e1 : ((fun x => a + x) <$> H.sizeOf structs f t) = some (a + 32 * wt) := by rw [ht]; rfl
-        show (((fun x => a + x) <$> H.sizeOf structs f t) >>= fun s' =>
-          tys.foldlM (fun acc t' => (acc + ·) <$> H.sizeOf structs f t') s') = _
-        rw [e1]
-        show tys.foldlM _ (a + 32 * wt) = _
-        rw [this]
-        simp only [List.sum_cons]
-        congr 1
-        omega
-
-/-- A type with words has the size of its words. -/
-theorem sizeOf_words (structs : List (String × List Ty)) :
-    ∀ (f : Nat) (ty : Ty) (w : Nat), words structs f ty = some w → H.sizeOf structs f ty = some (32 * w) := by
-  intro f
-  induction f with
-  | zero =>
-    intro ty w h
-    cases ty <;> simp_all [words, H.sizeOf]
-  | succ f ih =>
-    intro ty w h
-    cases ty with
-    | int bits => simp_all [words, H.sizeOf]
-    | array e len =>
-      simp only [words, Option.map_eq_some_iff] at h
-      obtain ⟨we, hwe, rfl⟩ := h
-      simp only [H.sizeOf, ih e we hwe, Option.map_some]
-      congr 1
-      rw [Nat.mul_left_comm]
-    | struct name =>
-      cases hs : structs.lookup name with
-      | none => simp [words, hs] at h
-      | some tys =>
-        simp [words, hs, Option.bind_eq_some_iff] at h
-        obtain ⟨ws, hm, rfl⟩ := h
-        have := foldlM_sizeOf_sum structs f tys ws 0 (fun t _ w hw => ih t w hw) hm
-        simp only [H.sizeOf, hs]
-        show tys.foldlM _ 0 = _
-        rw [this]
-        simp
-    | _ => simp [words] at h
-
 
 /-! ## Windows that only add the output's own ids -/
 
@@ -135,8 +70,8 @@ theorem Inv.fresh_window {fx : Fx} {c' c : H.Ctx} {S st st₂ : St} {ρ ρ' : In
             cases this
           exact hw.sub x _ hop v' (by simpa [H.evalOp, hag y hyN] using hv')
       org := fun x o hx hg w hw' => by
-        obtain ⟨g, P, hvv, hroot, hrel⟩ := hw.org x o hx (hg.imp id fun h => hloc₂ ▸ h) w hw'
-        refine ⟨g, P, hvv, hroot, fun l hl => ?_⟩
+        obtain ⟨g, P, hvv, hroot, hpin, hrel⟩ := hw.org x o hx (hg.imp id fun h => hloc₂ ▸ h) w hw'
+        refine ⟨g, P, hvv, hroot, hpin.env fun y hy => hP x o hx y.1 (.inr ⟨y.2, hy⟩), fun l hl => ?_⟩
         rw [Lin.val_congr_on (σ := σ'₁) (P := fun q => q ∈ fx.refParams ∨ ∃ w, (q, w) ∈ o.dyn) (hF.expWithin x o l hx hl)
           (hP x o hx) (fun _ _ _ _ => rfl)]
         exact hrel l hl
@@ -274,6 +209,10 @@ inductive StoreSpec (fx : Fx) (st : St) (ty : Ty) (dst : Operand) (aty : Ty) (o 
       skipFresh fx st0 rest = (st1, ⟨[], .base (.evm .codeCopy [.var p, a, .imm 256 (32 * w)])⟩ :: rest2) →
       o.exp = .ok exp → linOf st1.lin a = exp → addOperand fx.refParams st1.lin a = true →
       StoreSpec fx st ty dst aty o bo { st1 with scratch := (p, 1) :: st1.scratch } rest2
+  | leaves {w : Nat} {linit : GInit} {st' : St} {rest : List HStmt} :
+      ty = aty → words fx.cx.structs sizeFuel ty = some w → w ≠ 0 → startsLeaves (st.subOp dst) bo = true →
+      (∀ x, st.subOp dst = .var x → x ∈ st.ids ∨ fx.fresh x = false) → staticLeaf fx ty o = some linit →
+      matchLeaves fx sizeFuel ty linit (st.subOp dst) st bo = .ok (st', rest) → StoreSpec fx st ty dst aty o bo st' rest
 
 theorem stepStore_spec {fx : Fx} {st st' : St} {ty aty : Ty} {dst : Operand} {o : COrigin} {bo rest : List HStmt}
     (h : stepStore fx st ty dst aty o bo = .ok (st', rest)) : StoreSpec fx st ty dst aty o bo st' rest := by
@@ -292,6 +231,30 @@ theorem stepStore_spec {fx : Fx} {st st' : St} {ty aty : Ty} {dst : Operand} {o 
         cases h
       · rw [if_neg hn] at h
         have hw0 : w ≠ 0 := by simpa using hn
+        by_cases hsl : startsLeaves (st.subOp dst) bo = true
+        · rw [if_pos hsl] at h
+          by_cases hbc : (!(st.subOp dst).settled fx st) = true
+          · rw [if_pos hbc] at h
+            cases h
+          · rw [if_neg hbc] at h
+            have hbase : ∀ x, st.subOp dst = .var x → x ∈ st.ids ∨ fx.fresh x = false := by
+              intro x hx
+              rw [hx] at hbc
+              by_cases hm : x ∈ st.ids
+              · exact Or.inl hm
+              · right
+                have hcf : (st.owned.map (·.1)).contains x = false := by
+                  cases hc : (st.owned.map (·.1)).contains x
+                  · rfl
+                  · exact absurd (List.contains_iff_mem.mp hc) hm
+                simp only [Operand.settled, hcf, Bool.false_or, Bool.not_not] at hbc
+                simpa using hbc
+            cases hl : staticLeaf fx ty o with
+            | none => simp [hl] at h
+            | some linit =>
+              simp only [hl] at h
+              exact .leaves hty' hw hw0 hsl hbase hl h
+        rw [if_neg hsl] at h
         rcases bo with _ | ⟨⟨dsts, inst⟩, rest1⟩
         · simp at h
         · rcases dsts with _ | ⟨⟨p, T⟩, _ | ⟨d2, ds⟩⟩
@@ -719,6 +682,82 @@ theorem store_sim {ty aty : Ty} {dst : Operand} {v : Nat} {o : COrigin} {bo rest
       rcases hm with rfl | hm
       · exact ⟨x, hokn.ownedExt (x, x) (by simp), hfp⟩
       · exact ⟨x, hokn.ownedExt (x, x) (by simp [hm]), (hnew x hm).1⟩
+  | @leaves w linit _ _ hty hw hw0 hsl hbase hleaf hm =>
+    subst hty
+    have hS := hok.aggExt v (ty, o) hagg
+    obtain ⟨g, P, init, gl, bs, hroot, hrelc, hgl, hpath, hbs, hF⟩ := store_agg hinv hok hsg hw hS hg hy
+    obtain ⟨x', hx', hxs⟩ := leaf_head_scalar hsl h
+    obtain ⟨xin, hin, hvr⟩ := subOp_rel hinv hok (fun x hx => (hdst x hx).1) (fun x hx => (hdst x hx).2) hx'
+    have hpos : 32 * w ≠ 0 := by omega
+    cases x' with
+    | int bits n =>
+      cases hvr
+      have := stepInst_objStore_agg (c := c) (I := I) (σ := σ) (e := e) (ty := ty) (dst := dst) (v := v) hin rfl hy
+        hF.hType hF.fits hF.size
+      rw [range_int hpos] at this
+      exact .inl ⟨.ub, Or.inl rfl, .ub this⟩
+    | agg fs => simp [H.Val.isScalar] at hxs
+    | cref t g' path => simp [H.Val.isScalar] at hxs
+    | ptr b' off =>
+      cases hvr with
+      | ptr hmap =>
+        rename_i b
+        have hstepI := stepInst_objStore_agg (c := c) (I := I) (σ := σ) (e := e) (ty := ty) (dst := dst) (v := v) hin rfl hy
+          hF.hType hF.fits hF.size
+        cases hr' : σ'.range (.ptr b' off) (32 * w) with
+        | none =>
+          rw [hinv.rel.base.range_none (.ptr hmap) hr'] at hstepI
+          exact .inl ⟨.ub, Or.inl rfl, .ub hstepI⟩
+        | some r' =>
+          obtain rfl := range_ptr_eq hpos hr'
+          obtain ⟨r, hr, hrr⟩ := hinv.rel.base.range_some (.ptr hmap) hr'
+          rw [hr] at hstepI
+          obtain ⟨g0, gl0, hr0, hd0, hfind, hpath0, -⟩ := staticLeaf_spec hleaf
+          obtain ⟨rfl, rfl⟩ := hroot g0 hr0 hd0
+          have hgl0 : c.global? g = some gl0 := by rw [H.Ctx.global?, ← hsg.cxGlobals]; exact hfind
+          rw [hgl] at hgl0
+          obtain rfl := Option.some.inj hgl0
+          rw [hsg.cxStructs] at hpath0
+          rw [hpath0] at hpath
+          obtain rfl : linit = init := by simpa using hpath
+          have hbsf : encodeConstWords fx.cx.structs sizeFuel ty linit = some bs := by rw [hsg.cxStructs]; exact hbs
+          have hst : fx.cx.structs = S'.ctx.structs := hsg.cxStructs.trans hsg.structs.symm
+          obtain ⟨hsc, -, e'₁, hag, hrun⟩ := matchLeaves_run hst sizeFuel le_rfl ty linit (st.subOp dst) st st' _ _ w bs b' off
+            e' σ' o' hm hw hbsf hw0 hx' hr' hbase h
+          obtain ⟨O, rfl, hfO, -⟩ := hsc
+          have hagr : ∀ x, fx.fresh x = false → e'₁[x]? = e'[x]? := by
+            intro x hx
+            apply hag
+            by_cases hmi : x ∈ st.ids
+            · exact Or.inl hmi
+            · right
+              intro hm'
+              have hm'' : x ∈ O ∨ x ∈ st.ids := by
+                simpa [St.ids, List.map_append, List.map_map, Function.comp_def] using hm'
+              rcases hm'' with hO | hO
+              · rw [(hfO x hO).1] at hx
+                cases hx
+              · exact hmi hO
+          have hagw : ∀ x, (¬ ∃ k, (x, k) ∈ S.owned ∧ fx.fresh k = true) → e'₁[x]? = e'[x]? := by
+            intro x hx
+            apply hag
+            by_cases hmi : x ∈ st.ids
+            · exact Or.inl hmi
+            · right
+              intro hm'
+              have hm'' : x ∈ O ∨ x ∈ st.ids := by
+                simpa [St.ids, List.map_append, List.map_map, Function.comp_def] using hm'
+              rcases hm'' with hO | hO
+              · exact hx ⟨x, hokn.ownedExt (x, x) (by simp [hO]), (hfO x hO).1⟩
+              · exact hmi hO
+          have hσ : StRelW ρ (σ'.write (.at b' off) (bs.map MByte.byte)) (σ.write r y.cells) := by
+            rw [hF.cells]
+            exact hinv.rel.write_mapped hrr (forall₂_map_rel _ _ _ (fun _ => .byte) bs)
+          have hext : σ'.Ext (σ'.write (.at b' off) (bs.map MByte.byte)) := (H.State.Ext.refl _).write _ _
+          refine .inr (.inr ⟨[], σ.write r y.cells, e, e'₁, ρ, _, .ok hstepI, by simp [H.bindVals], InjW.le_refl ρ, ?_, hrun⟩)
+          refine Inv.fresh_window hinv hok.final hagw (InjW.le_refl ρ) hσ ?_ hok.fzFresh hext rfl rfl
+          exact hinv.lin.of_agree (fun k hk => hag k (Or.inl (hok.linOwned k hk))) (fun q hq => hagr q (hok.fzFresh q hq))
+            (fun q hq v hv => hinv.word_stable hext (hok.fzFresh q hq) v hv)
 
 end store
 

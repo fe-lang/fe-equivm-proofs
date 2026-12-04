@@ -244,7 +244,7 @@ theorem addrStmt_spec {blobs : List String} {params : List Nat} {lin : List (Nat
       obtain ⟨rfl, rfl⟩ := hxe
       rename_i hop
       simp only [Bool.and_eq_true] at hop
-      exact .inr (.inl ⟨a, b, rfl, hop.1, hop.2, hx⟩)
+      exact .inr (.inl ⟨a, b, rfl, hop.1.2, hop.2, hx⟩)
     · cases h
   · next d' c b =>
     obtain ⟨x, hx, hxe⟩ := Option.map_eq_some_iff.mp h
