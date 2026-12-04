@@ -190,7 +190,7 @@ theorem check_globalsRead {h h' : H.Object} (hc : check h h' = true) {rc ic : By
 def whyFuncFull (M : HModule) (structs' : List (String × List Ty)) (f f' : HFunc) : Option String :=
   let g := CodeLoad.unfoldFunc f f'
   whyFunc M f (foldFunc M.structs f g) <|>
-    (if decide (foldFunc M.structs f g = g) || FoldConst.checkFunc structs' (foldFunc M.structs f g) g
+    (if decide (foldFunc M.structs f g = g) || FoldConst.checkFunc structs' M.globals (foldFunc M.structs f g) g
       then none else some "a folded flag differs") <|>
     (if decide (f' = g) then none else CodeLoad.whyFunc g f')
 

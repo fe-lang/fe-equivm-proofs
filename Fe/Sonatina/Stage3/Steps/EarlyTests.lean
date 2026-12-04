@@ -342,17 +342,45 @@ another kind refuses it, with the kind as the reason, even if covered steps come
   -- `cfg_cleanup` (the first pass): two blocks merged (`Merge`)
   accepts "cfg_cleanup: two blocks merged" (at' 0 [⟨"cfg_cleanup", l m1⟩]) (objOf m2)
   refuses "cfg_cleanup: another function" (at' 0 [⟨"cfg_cleanup", l m3⟩]) (objOf m2) "cfg_cleanup" "cfg_cleanup: main: "
-  -- `sccp` (the seventh pass): `adce` and `cfg_cleanup` are covered, `sccp_fold` and `sccp_prune` are not
+  -- `sccp` (the seventh pass): `adce` and `cfg_cleanup` are covered, `sccp_fold` only for the `gep` fold (`GepFold`), `sccp_prune` not
   let sccp := fun ss => at' 6 ss
   accepts "sccp: a dead statement" (sccp [⟨"adce", l (withDead m1)⟩]) (objOf m1)
   accepts "sccp: a dead statement, then the blocks merged" (sccp [⟨"adce", l (withDead m1)⟩, ⟨"cfg_cleanup", l m1⟩]) (objOf m2)
   accepts "sccp: a step that lists no function" (sccp [⟨"sccp_fold", ⟨[], []⟩⟩, ⟨"adce", l (withDead m1)⟩]) (objOf m1)
-  refuses "sccp: a fold" (sccp [⟨"sccp_fold", l m1⟩]) (objOf m1) "sccp" "sccp_fold: main: no checker for the step kind sccp_fold"
-  refuses "sccp: a fold after a covered step" (sccp [⟨"adce", l (withDead m1)⟩, ⟨"sccp_fold", l m1⟩]) (objOf m1) "sccp"
-    "sccp_fold: main: no checker for the step kind sccp_fold"
+  accepts "sccp: a fold that changes nothing" (sccp [⟨"sccp_fold", l m1⟩]) (objOf m1)
+  refuses "sccp: a fold of another shape" (sccp [⟨"sccp_fold", l m3⟩]) (objOf m1) "sccp"
+    "sccp_fold: main: a change other than a `gep` with zero indices"
+  refuses "sccp: a fold before a covered step" (sccp [⟨"sccp_fold", l m3⟩, ⟨"adce", l (withDead m1)⟩]) (objOf m1) "sccp"
+    "sccp_fold: main: a change other than a `gep` with zero indices"
   refuses "sccp: a prune" (sccp [⟨"sccp_prune", l m1⟩, ⟨"adce", l (withDead m1)⟩]) (objOf m1) "sccp"
     "sccp_prune: main: no checker for the step kind sccp_prune"
   refuses "sccp: a covered step the checker refuses" (sccp [⟨"adce", l m3⟩]) (objOf m1) "sccp" "adce: main: "
+  -- `cfg_cleanup` also substitutes trivial phis (`TrivPhi`, `s3/adcex`)
+  let trivPre : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        jump block1;
+
+    block1:
+        v1.i256 = phi (0.i256 block0);
+        v2.i256 = add v1 v0;
+        return v2;
+}
+"
+  let trivPost : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        jump block1;
+
+    block1:
+        v2.i256 = add 0.i256 v0;
+        return v2;
+}
+"
+  accepts "sccp: a trivial phi" (sccp [⟨"cfg_cleanup", l trivPre⟩]) (objOf trivPost)
+  accepts "cfg_cleanup: a trivial phi" (at' 0 [⟨"cfg_cleanup", l trivPre⟩]) (objOf trivPost)
+  refuses "sccp: a phi of another immediate" (sccp [⟨"cfg_cleanup", l (trivPre.replace "phi (0.i256 block0)" "phi (1.i256 block0)")⟩])
+    (objOf trivPost) "sccp" "cfg_cleanup: main: "
   -- the steps are checked one after the other, each given the object after it: a function the second lists, as the first leaves it
   accepts "sccp: two steps of one function" (sccp [⟨"adce", l (withDead (withDead m1 "v8.i256 = add v0 9.i256;"))⟩,
     ⟨"adce", l (withDead m1)⟩]) (objOf m1)

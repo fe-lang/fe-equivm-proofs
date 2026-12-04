@@ -21,7 +21,7 @@ open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool :=
   pre.all fun f => match S'.module.func? f.name with
     | none => false
-    | some f' => decide (f' = f) || Cfg.AdceAlloc.Via.checkFunc S'.module.structs f f'
+    | some f' => decide (f' = f) || Cfg.AdceAlloc.Via.checkFunc S'.module.structs S'.module.globals f f'
 
 def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=
   secCheckUpdate h'.init init && secCheckUpdate h'.runtime runtime
@@ -52,7 +52,7 @@ theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc}
     · have := of_decide_eq_true hd
       subst this
       exact FuncSim.refl (fundInjLeSub (S'.update pre).ctx I) f' _
-    · exact Cfg.AdceAlloc.Via.checkFunc_sound hc (S'.update pre).ctx I rfl _
+    · exact Cfg.AdceAlloc.Via.checkFunc_sound hc (S'.update pre).ctx I rfl rfl _
 
 /-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined
     by `h'`, when `checkUpdate` accepts them. -/
@@ -70,10 +70,10 @@ theorem checkUpdate_globalsRead {h' : H.Object} {init runtime : List HFunc} {rc 
       (⟨h'.init.update init, h'.runtime.update runtime⟩ : H.Object).init.GlobalsRead ic := hr
 
 /-- Why a pair is refused: the first hop's reason, the second's, or the third's. -/
-def whyFunc (structs : List (String × List Ty)) (f f' : HFunc) : Option String :=
+def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Option String :=
   let gp := (Cfg.AdceAlloc.infer f f').1
   let g := (Cfg.AdceAlloc.infer f f').2
-  ((AdceH.whyFunc structs f gp).map fun w => s!"statements: {w}") <|>
+  ((AdceH.whyFunc structs globals f gp).map fun w => s!"statements: {w}") <|>
     ((Cfg.AdceAlloc.whyFunc structs gp g).map fun w => s!"allocas: {w}") <|>
     (if f.blocks.length == f'.blocks.length then
       (if g = f' then none else some "blocks: the output is not the function without the dead statements")

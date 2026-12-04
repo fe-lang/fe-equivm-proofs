@@ -73,9 +73,9 @@ def readFunc (text : String) : Except String HFunc := do
   | _ => throw "a snapshot of one function"
 
 /-- The check the frame used before `AdceNorm`. -/
-def whyOld (structs : List (String × List Ty)) (f f' : HFunc) : Option String :=
-  if f.blocks.length == f'.blocks.length then Cfg.AdceH.whyFunc structs f f'
-  else Stage3.Place.AdceVia.whyFunc structs f f'
+def whyOld (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Option String :=
+  if f.blocks.length == f'.blocks.length then Cfg.AdceH.whyFunc structs globals f f'
+  else Stage3.Place.AdceVia.whyFunc structs globals f f'
 
 def main (args : List String) : IO Unit := do
   let evm := args.head? == some "evm"
@@ -96,26 +96,26 @@ def main (args : List String) : IO Unit := do
       match (do
           let json ← Json.parse text
           let sections ← json.getObjValAs? (Array Json) "sections"
-          let mut out : List (String × List (String × List Ty) × List (String × String × String)) := []
+          let mut out : List (String × List (String × List Ty) × List HGlobal × List (String × String × String)) := []
           for s in sections do
             let name ← s.getObjValAs? String "name"
             let low ← s.getObjVal? "lowering"
             let module ← H.Parse.parseModule (← low.getObjValAs? String "source_ir")
             let (decls, prs) ← adcePairs (← low.getObjVal? "pre_machine_steps") evm
-            let structs ← if evm then pure (← H.Parse.parseModule decls).structs else pure module.structs
-            out := out ++ [(name, structs, prs)]
+            let m ← if evm then H.Parse.parseModule decls else pure module
+            out := out ++ [(name, m.structs, m.globals, prs)]
           return out : Except String _) with
       | .error e => IO.println s!"{p}\tunreadable\t{e}"
       | .ok secs =>
         let mut badSidecar := false
-        for (sec, structs, prs) in secs do
+        for (sec, structs, globals, prs) in secs do
           for (name, before, after) in prs do
             pairs := pairs + 1
             match readFunc before, readFunc after with
             | .ok f, .ok f' =>
-              let old := whyOld structs f f'
-              let new := Stage3.Place.AdceNorm.whyFunc structs f f'
-              if Cfg.AdceNorm.checkFunc structs f f' != new.isNone then
+              let old := whyOld structs globals f f'
+              let new := Stage3.Place.AdceNorm.whyFunc structs globals f f'
+              if Cfg.AdceNorm.checkFunc structs globals f f' != new.isNone then
                 disagree := disagree + 1
                 IO.println s!"DISAGREES\t{p}\t{sec}\t{name}"
               if old.isNone then accOld := accOld + 1

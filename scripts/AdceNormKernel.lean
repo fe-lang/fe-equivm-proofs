@@ -89,8 +89,8 @@ adce_pairs FeERC20 "Fe/Sonatina/Stage3/Steps/S13Tests/FeERC20.O0.sidecar.json"
 
 /-- The check the frame used. -/
 def oldCheck (structs : List (String × List Ty)) (f f' : HFunc) : Bool :=
-  if f'.blocks.length == f.blocks.length then AdceH.checkFunc structs f f'
-  else AdceVia.checkFunc structs f f'
+  if f'.blocks.length == f.blocks.length then AdceH.checkFunc structs [] f f'
+  else AdceVia.checkFunc structs [] f f'
 
 set_option Elab.async false
 set_option profiler true
@@ -104,7 +104,7 @@ theorem old_runtime : FeERC20.runtime.pairs.all (fun p => decide (p.2 = p.1) ||
 #eval IO.println "--- new_runtime"
 
 theorem new_runtime : FeERC20.runtime.pairs.all (fun p => decide (p.2 = p.1) ||
-    AdceNorm.checkFunc FeERC20.runtime.structs p.1 p.2) = true := by decide +kernel
+    AdceNorm.checkFunc FeERC20.runtime.structs [] p.1 p.2) = true := by decide +kernel
 
 #eval IO.println "--- old_init"
 
@@ -114,7 +114,7 @@ theorem old_init : FeERC20.init.pairs.all (fun p => decide (p.2 = p.1) ||
 #eval IO.println "--- new_init"
 
 theorem new_init : FeERC20.init.pairs.all (fun p => decide (p.2 = p.1) ||
-    AdceNorm.checkFunc FeERC20.init.structs p.1 p.2) = true := by decide +kernel
+    AdceNorm.checkFunc FeERC20.init.structs [] p.1 p.2) = true := by decide +kernel
 
 
 end Fe.Sonatina.Stage3.Place.AdceNormKernel

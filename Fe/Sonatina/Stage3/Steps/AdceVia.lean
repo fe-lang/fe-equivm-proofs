@@ -17,21 +17,21 @@ open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 /-- Each function of `pre` is the function of its name in `S'`, or `S'`'s is a dead code step of it that
     removes the blocks it empties. -/
 def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool :=
-  PairStep.secCheckUpdateWith (fun S => AdceVia.checkFunc S.module.structs) S' pre
+  PairStep.secCheckUpdateWith (fun S => AdceVia.checkFunc S.module.structs S.module.globals) S' pre
 
 def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=
-  PairStep.checkUpdateWith (fun S => AdceVia.checkFunc S.module.structs) h' init runtime
+  PairStep.checkUpdateWith (fun S => AdceVia.checkFunc S.module.structs S.module.globals) h' init runtime
 
 theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc}
     (h : secCheckUpdate S' pre = true) : H.SecRefines (S'.update pre) S' :=
   PairStep.secCheckUpdateWith_sound (E := fun c I => Rel.subEnv (HLang c I)) (fun c I => fundH c I)
-    (fun _ _ hc I => AdceVia.checkFunc_sound hc _ I rfl) h
+    (fun _ _ hc I => AdceVia.checkFunc_sound hc _ I rfl rfl) h
 
 theorem checkUpdate_sound {h' : H.Object} {init runtime : List HFunc}
     (he : checkUpdate h' init runtime = true) :
     ObjRefines ⟨h'.init.update init, h'.runtime.update runtime⟩ h' :=
   PairStep.checkUpdateWith_sound (E := fun c I => Rel.subEnv (HLang c I)) (fun c I => fundH c I)
-    (fun _ _ _ hc I => AdceVia.checkFunc_sound hc _ I rfl) he
+    (fun _ _ _ hc I => AdceVia.checkFunc_sound hc _ I rfl rfl) he
 
 theorem checkUpdate_globalsRead {h' : H.Object} {init runtime : List HFunc} {rc ic : ByteArray}
     (hr : h'.runtime.GlobalsRead rc ∧ h'.init.GlobalsRead ic) :
@@ -40,11 +40,12 @@ theorem checkUpdate_globalsRead {h' : H.Object} {init runtime : List HFunc} {rc 
   PairStep.checkUpdateWith_globalsRead hr
 
 /-- Why a pair is refused: the first hop's reason, or the second's. -/
-def whyFunc (structs : List (String × List Ty)) (f f' : HFunc) : Option String :=
+def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) :
+    Option String :=
   match AdceVia.infer f f' with
   | none => some "no intermediate function"
   | some g =>
-    ((AdceH.whyFunc structs f g).map fun w => s!"statements: {w}") <|>
+    ((AdceH.whyFunc structs globals f g).map fun w => s!"statements: {w}") <|>
       ((Tunnel.whyFunc g f').map fun (c, d) => s!"blocks: {c} ({d})")
 
 end Fe.Sonatina.Stage3.Place.AdceVia

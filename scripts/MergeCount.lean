@@ -187,18 +187,18 @@ def adceMain (evm : Bool) (roots : List String) : IO Unit := do
       match (do
           let json ← Json.parse text
           let sections ← json.getObjValAs? (Array Json) "sections"
-          let mut out : List (String × List (String × List Ty) × List (String × String × String)) := []
+          let mut out : List (String × List (String × List Ty) × List HGlobal × List (String × String × String)) := []
           for s in sections do
             let name ← s.getObjValAs? String "name"
             let low ← s.getObjVal? "lowering"
             let module ← H.Parse.parseModule (← low.getObjValAs? String "source_ir")
             let (decls, prs) ← adcePairs (← low.getObjVal? "pre_machine_steps") evm
-            let structs ← if evm then pure (← H.Parse.parseModule decls).structs else pure module.structs
-            out := out ++ [(name, structs, prs)]
+            let m ← if evm then H.Parse.parseModule decls else pure module
+            out := out ++ [(name, m.structs, m.globals, prs)]
           return out : Except String _) with
       | .error e => IO.println s!"{p}\tunreadable\t{e}"
       | .ok secs =>
-        for (sec, structs, prs) in secs do
+        for (sec, structs, globals, prs) in secs do
           for (name, before, after) in prs do
             pairs := pairs + 1
             match readFunc before, readFunc after with
@@ -208,8 +208,8 @@ def adceMain (evm : Bool) (roots : List String) : IO Unit := do
                 let rm := f.blocks.filter fun b => !(f'.blocks.any (·.id == b.id))
                 let lone := rm.all fun b => b.phis.isEmpty && b.body.isEmpty
                 let cls := if lone then "all lone jumps" else "other"
-                let ok := Cfg.AdceVia.checkFunc structs f f'
-                let why := Stage3.Place.AdceVia.whyFunc structs f f'
+                let ok := Cfg.AdceVia.checkFunc structs globals f f'
+                let why := Stage3.Place.AdceVia.whyFunc structs globals f f'
                 let w := why.map (fun s => (s.take 90).toString)
                 if ok != why.isNone then IO.println s!"{p}\t{sec}\t{name}\tDISAGREES"
                 unless ok do IO.println s!"{p}\t{sec}\t{name}\t{cls}\t{why.getD ""}"

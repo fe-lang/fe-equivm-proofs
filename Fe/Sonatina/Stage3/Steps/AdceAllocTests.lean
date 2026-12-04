@@ -40,8 +40,8 @@ def objOf (S : HSection) : H.Object := ⟨S, S⟩
   [pre1, pre2] [pre2]
 
 -- the reason names the hop
-#guard (let (s, f) := readFn l1 (viaPre.replace "return v0;" "mstore v1 v0 i256;\n        return v0;")
-  (AdceAlloc.whyFunc s f (readFn l1 viaPost).2).any (has · "statements: "))
+#guard (let (s, g, f) := readMod l1 (viaPre.replace "return v0;" "mstore v1 v0 i256;\n        return v0;")
+  (AdceAlloc.whyFunc s g f (readFn l1 viaPost).2).any (has · "statements: "))
 
 /-- A function with a dead `alloca` and its output, as terms: the kernel decides the pair, and the
     section pair. -/
@@ -55,13 +55,13 @@ def kPre : HFunc :=
 def kPost : HFunc := { kPre with blocks := [⟨0, [], [kPre.blocks.head!.body.getD 1 default],
   .base (.ret [.var 9])⟩] }
 
-example : Cfg.AdceAlloc.Via.checkFunc [] kPre kPost = true := by decide +kernel
+example : Cfg.AdceAlloc.Via.checkFunc [] [] kPre kPost = true := by decide +kernel
 
 example : AdceAlloc.secCheckUpdate ⟨⟨[], [kPost], none, []⟩, "f", []⟩ [kPre] = true := by
   decide +kernel
 
 /-- The other way round: an `alloca` the output has and the input lacks. -/
-example : Cfg.AdceAlloc.Via.checkFunc [] kPost kPre = false := by decide +kernel
+example : Cfg.AdceAlloc.Via.checkFunc [] [] kPost kPre = false := by decide +kernel
 
 /-- A dead `evm_malloc` of an immediate size, as the `load_store` step at place 65 of the corpus removes it
     (`s3/adcex`): the kernel decides the pair, the section pair and the object. -/
@@ -75,8 +75,8 @@ def mPre : HFunc :=
 def mPost : HFunc := { mPre with blocks := [⟨0, [], [mPre.blocks.head!.body.getD 1 default],
   .base (.ret [.var 9])⟩] }
 
-example : Cfg.AdceAlloc.Via.checkFunc [] mPre mPost = true := by decide +kernel
-example : Cfg.AdceAlloc.Via.checkFunc [] mPost mPre = false := by decide +kernel
+example : Cfg.AdceAlloc.Via.checkFunc [] [] mPre mPost = true := by decide +kernel
+example : Cfg.AdceAlloc.Via.checkFunc [] [] mPost mPre = false := by decide +kernel
 def mSec : HSection := ⟨⟨[], [mPost], none, []⟩, "f", []⟩
 
 example : AdceAlloc.secCheckUpdate mSec [mPre] = true := by decide +kernel

@@ -574,23 +574,24 @@ end sim
 /-! ## The check -/
 
 /-- `f₂` is `f₁` with the identities it lost substituted by their aliases (hop A) and the dead statements removed (hop B). -/
-def checkFunc (structs : List (String × List Ty)) (f₁ f₂ : HFunc) : Bool :=
+def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ f₂ : HFunc) : Bool :=
   let L := aliases f₁ f₂
-  hPre f₁ && aliasWf f₁ L && AdceH.checkFunc structs (mapFunc L f₁) f₂
+  hPre f₁ && aliasWf f₁ L && AdceH.checkFunc structs globals (mapFunc L f₁) f₂
 
-theorem checkFunc_sound {structs : List (String × List Ty)} {f₁ f₂ : HFunc}
-    (h : checkFunc structs f₁ f₂ = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) :
+theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f₁ f₂ : HFunc}
+    (h : checkFunc structs globals f₁ f₂ = true) (c : H.Ctx) (I : ExecutionEnv)
+    (hc : c.structs = structs) (hg : c.globals = globals) :
     FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f₂ f₁ := by
   simp only [checkFunc, Bool.and_eq_true] at h
   obtain ⟨⟨hP, hW⟩, hA⟩ := h
-  exact FuncSim.trans_eqWith (AdceH.checkFunc_sound hA c I hc) (aliasSim hP (wf_of_aliasWf hP hW) c I)
+  exact FuncSim.trans_eqWith (AdceH.checkFunc_sound hA c I hc hg) (aliasSim hP (wf_of_aliasWf hP hW) c I)
 
 /-- Why a pair is refused (a diagnostic). -/
-def whyFunc (structs : List (String × List Ty)) (f₁ f₂ : HFunc) : Option String :=
+def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ f₂ : HFunc) : Option String :=
   let L := aliases f₁ f₂
   if !hPre f₁ then some "the input fails hPre"
   else if !aliasWf f₁ L then some "a value the output lost is not an identity of a value in scope"
-  else AdceH.whyFunc structs (mapFunc L f₁) f₂
+  else AdceH.whyFunc structs globals (mapFunc L f₁) f₂
 
 /-! ## As a step -/
 
@@ -598,7 +599,7 @@ def whyFunc (structs : List (String × List Ty)) (f₁ f₂ : HFunc) : Option St
 def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool :=
   pre.all fun f => match S'.module.func? f.name with
     | none => false
-    | some f' => decide (f' = f) || checkFunc S'.module.structs f f'
+    | some f' => decide (f' = f) || checkFunc S'.module.structs S'.module.globals f f'
 
 def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=
   secCheckUpdate h'.init init && secCheckUpdate h'.runtime runtime
@@ -632,7 +633,7 @@ theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc}
     · have := of_decide_eq_true hd
       subst this
       exact FuncSim.refl (fundH (S'.update pre).ctx I) f' _
-    · exact checkFunc_sound hc (S'.update pre).ctx I rfl _
+    · exact checkFunc_sound hc (S'.update pre).ctx I rfl rfl _
 
 /-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined by `h'`, when
     `checkUpdate` accepts them. -/
