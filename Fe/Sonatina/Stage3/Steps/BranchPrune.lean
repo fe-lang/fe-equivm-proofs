@@ -76,20 +76,23 @@ def restrictF (f₁ f' : HFunc) : HFunc :=
   { f₁ with blocks := bs.map fun b =>
     { b with phis := b.phis.map fun φ => { φ with incoming := φ.incoming.filter fun q => (live b.id).contains q.2 } } }
 
-/-- The check of a pair: `f'` is `f` with the branches the constants decide made jumps, the blocks that leaves unreachable removed,
-    the phi entries of the predecessors that are gone dropped and the phis left with one operand folded into it. -/
+/-- What comes after hop A, whichever way the conditions were decided: `f'` is `f₁`, the function with the decided conditions
+    replaced by their immediates, with the branches on immediates made jumps, the blocks that leaves unreachable removed, the phi
+    entries of the predecessors that are gone dropped and the phis left with one operand folded into it. -/
+def tailOk (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ f' : HFunc) : Bool :=
+  let f₁j := jumpsOf f₁ f'
+  let f₂ := restrictF f₁j f'
+  BrConst.checkFunc f₁ f₁j && checkTunnelH f₁j f₂ &&
+    foldPhis structs globals (f₂.blocks.foldl (fun n b => n + b.phis.length) 0) f₂ f'
+
+/-- The check of a pair decided by constants (`sccp_prune`). -/
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
   hPre f &&
     match decideOf f f' with
     | none => false
     | some L =>
       let K := constsOf f
-      kOkB f K && wfDB f K L &&
-        let f₁ := mapFunc L f
-        let f₁j := jumpsOf f₁ f'
-        let f₂ := restrictF f₁j f'
-        BrConst.checkFunc f₁ f₁j && checkTunnelH f₁j f₂ &&
-          foldPhis structs globals (f₂.blocks.foldl (fun n b => n + b.phis.length) 0) f₂ f'
+      kOkB f K && wfDB f K L && tailOk structs globals (mapFunc L f) f'
 
 /-! ## Soundness -/
 
@@ -123,6 +126,18 @@ theorem wfD_of_wfDB {f : HFunc} (hP : hPre f = true) {K : Konst} {L : List (Nat 
     obtain ⟨k, hk⟩ := List.mem_iff_getElem?.mp hsm
     exact ⟨b.id, k, b, s, w, n, hblock?_of_mem hP hbm, hk, hf, rfl⟩
 
+/-- The hops after A are a refinement of `f₁`. -/
+theorem tail_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f₁ f' : HFunc}
+    (h : tailOk structs globals f₁ f' = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs)
+    (hg : c.globals = globals) : FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f' f₁ := by
+  unfold tailOk at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨hb, ht⟩, hf⟩ := h
+  exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
+    (foldPhis_sound c I hc hg _ hf)
+    (FuncSim.trans_eqWith (E₁ := Eq) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
+      (tunnelH_funcSim ht c I) (BrConst.brConst_funcSim hb c I))
+
 /-- An accepted pair is a refinement. -/
 theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
     (h : checkFunc structs globals f f' = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs)
@@ -134,14 +149,9 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGl
   · rw [hd] at h; cases h
   rw [hd] at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨hk, hw⟩, ⟨hb, ht⟩, hf⟩ := h
+  obtain ⟨⟨hk, hw⟩, ht⟩ := h
   exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
-    (foldPhis_sound c I hc hg _ hf)
-    (FuncSim.trans_eqWith (E₁ := Eq) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
-      (tunnelH_funcSim ht c I)
-      (FuncSim.trans_eqWith (E₁ := Eq) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
-        (BrConst.brConst_funcSim hb c I)
-        (constSim hP (kOk_of_kOkB hk) (wfD_of_wfDB hP hw) c I)))
+    (tail_sound ht c I hc hg) (constSim hP (kOk_of_kOkB hk) (wfD_of_wfDB hP hw) c I)
 
 /-! ## As a step -/
 

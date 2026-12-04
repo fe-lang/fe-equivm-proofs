@@ -10,6 +10,7 @@ import Fe.Sonatina.Stage3.Steps.Merge
 import Fe.Sonatina.Stage3.Steps.Prune
 import Fe.Sonatina.Stage3.Steps.ReuseWord
 import Fe.Sonatina.Stage3.Steps.ScalarCanon
+import Fe.Sonatina.Stage3.Steps.SccpAlias
 import Fe.Sonatina.Stage3.Steps.SigOptSound
 import Fe.Sonatina.Stage3.Steps.Slice3a
 import Fe.Sonatina.Stage3.Steps.Tunnel
@@ -434,6 +435,12 @@ def sigOptAs (kind : String) : SubCheck :=
 def gepFoldAs (kind : String) : SubCheck :=
   .ofUpdate kind GepFold.checkUpdate GepFold.checkUpdate_sound (whyBoth fun structs _ => GepFold.whyFunc structs)
 
+/-- A step kind checked by `SccpAlias.checkUpdate` (`sccp_fold`: the statements that fold replaced by their constants, the dead ones removed, the
+    zero-index `gep`s made `bitcast`s), or by `GepFold` alone. -/
+def sccpFoldAs (kind : String) : SubCheck :=
+  .orElse kind (gepFoldAs kind)
+    (.ofUpdate kind SccpAlias.checkUpdate SccpAlias.checkUpdate_sound (whyBoth SccpAlias.whyFunc))
+
 /-- A step kind checked by `ScalarCanon.checkUpdate` (`scalar_canonicalize`: `and (shr k x) 255` is `evm_byte`, `sar k (shl k x)` is
     `evm_signextend`, `mul x 2^j` is `shl j x`, two shifts are one, `shr 248 x` is `evm_byte 0 x`, `eq x 0` is `is_zero x`). -/
 def scalarAs (kind : String) : SubCheck :=
@@ -490,7 +497,7 @@ and a pass with steps of covered and uncovered kinds accepts the covered ones an
     `gep`s with zero indices it turns into `bitcast`s (`sccp_fold`, `GepFold`: a step with any other fold is refused) and the branches it decides
     (`sccp_prune`, `BranchPrune`). -/
 def sccpPass : PassCheck :=
-  .ofSubs "sccp" [adceAs "adce", cleanupAs "cfg_cleanup", gepFoldAs "sccp_fold", branchPruneAs "sccp_prune"]
+  .ofSubs "sccp" [adceAs "adce", cleanupAs "cfg_cleanup", sccpFoldAs "sccp_fold", branchPruneAs "sccp_prune"]
 
 /-- `branch_canonicalize`: the condition of a `br` rewritten (`BrCanon`). -/
 def brCanonPass : PassCheck := .ofSubs "branch_canonicalize" [brCanonAs "branch_canonicalize"]

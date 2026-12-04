@@ -44,9 +44,13 @@ def selfOf (s : HStmt) : Option (Nat × Nat × Nat) :=
   | [(v, _)], .base (.cmp op (.var x) (.var y)) => if x == y then some (v, 1, if selfCmp op then 1 else 0) else none
   | _, _ => none
 
+/-- The constant a statement computes once the aliases `L` are substituted for its operands: from immediates (`ImmFold.foldOf`), or a
+    value against itself. -/
+def foldA (L : List (Nat × Operand)) (s : HStmt) : Option (Nat × Nat × Nat) :=
+  (foldOf (s.mapOps (aliasOp L))).or (selfOf s)
+
 /-- The constant a statement computes, from immediates and the constants `K`. -/
-def foldK (K : Konst) (s : HStmt) : Option (Nat × Nat × Nat) :=
-  (foldOf (s.mapOps (aliasOp K.alias))).or (selfOf s)
+abbrev foldK (K : Konst) (s : HStmt) : Option (Nat × Nat × Nat) := foldA K.alias s
 
 theorem selfOf_dsts {s : HStmt} {v w n : Nat} (h : selfOf s = some (v, w, n)) : ∃ ty, s.dsts = [(v, ty)] := by
   rcases s with ⟨ds, i⟩
@@ -60,18 +64,22 @@ theorem selfOf_dsts {s : HStmt} {v w n : Nat} (h : selfOf s = some (v, w, n)) : 
     · cases h
   · cases h
 
-theorem foldK_dsts {K : Konst} {s : HStmt} {v w n : Nat} (h : foldK K s = some (v, w, n)) :
+theorem foldA_dsts {L : List (Nat × Operand)} {s : HStmt} {v w n : Nat} (h : foldA L s = some (v, w, n)) :
     ∃ ty, s.dsts = [(v, ty)] := by
-  unfold foldK at h
-  cases hf : foldOf (s.mapOps (aliasOp K.alias)) with
+  unfold foldA at h
+  cases hf : foldOf (s.mapOps (aliasOp L)) with
   | some r =>
     rw [hf] at h
     simp only [Option.some_or, Option.some.injEq] at h
     subst h
-    exact foldOf_dsts (s := s.mapOps (aliasOp K.alias)) hf
+    exact foldOf_dsts (s := s.mapOps (aliasOp L)) hf
   | none =>
     rw [hf] at h
     exact selfOf_dsts (by simpa using h)
+
+
+theorem foldK_dsts {K : Konst} {s : HStmt} {v w n : Nat} (h : foldK K s = some (v, w, n)) : ∃ ty, s.dsts = [(v, ty)] :=
+  foldA_dsts h
 
 theorem selfOf_eq_none {s : HStmt} (h2 : ∀ op a b, s.inst ≠ .base (.cmp op a b)) : selfOf s = none := by
   rcases s with ⟨ds, i⟩
@@ -83,10 +91,10 @@ theorem selfOf_eq_none {s : HStmt} (h2 : ∀ op a b, s.inst ≠ .base (.cmp op a
 
 /-- The operations that are a fold when their operands are immediates are of one of four shapes, and a statement of any other
     shape is no constant: the substitution of operands keeps the shape. -/
-theorem foldK_eq_none {K : Konst} {s : HStmt} (h1 : ∀ op a b, s.inst ≠ .base (.bin op a b))
+theorem foldA_eq_none {L : List (Nat × Operand)} {s : HStmt} (h1 : ∀ op a b, s.inst ≠ .base (.bin op a b))
     (h2 : ∀ op a b, s.inst ≠ .base (.cmp op a b)) (h3 : ∀ a, s.inst ≠ .base (.isZero a))
-    (h4 : ∀ op a ty, s.inst ≠ .base (.cast op a ty)) : foldK K s = none := by
-  unfold foldK
+    (h4 : ∀ op a ty, s.inst ≠ .base (.cast op a ty)) : foldA L s = none := by
+  unfold foldA
   rw [selfOf_eq_none h2]
   rcases s with ⟨ds, i⟩
   simp only at h1 h2 h3 h4
@@ -99,6 +107,11 @@ theorem foldK_eq_none {K : Konst} {s : HStmt} (h1 : ∀ op a b, s.inst ≠ .base
       | exact absurd rfl (h4 _ _ _)
       | (simp only [HStmt.mapOps, HInst.mapOps, Inst.mapOps, foldOf]; rfl)
   | _ => simp only [HStmt.mapOps, HInst.mapOps, foldOf]; rfl
+
+theorem foldK_eq_none {K : Konst} {s : HStmt} (h1 : ∀ op a b, s.inst ≠ .base (.bin op a b))
+    (h2 : ∀ op a b, s.inst ≠ .base (.cmp op a b)) (h3 : ∀ a, s.inst ≠ .base (.isZero a))
+    (h4 : ∀ op a ty, s.inst ≠ .base (.cast op a ty)) : foldK K s = none :=
+  foldA_eq_none h1 h2 h3 h4
 
 /-! ## What a statement that is a constant gives -/
 
@@ -122,21 +135,21 @@ theorem selfOf_inst {s : HStmt} {v w n : Nat} (h : selfOf s = some (v, w, n)) :
     · cases h
   · cases h
 
-/-- A statement that gives values and is a constant of `K` gives it, if its operands read as the constants of `K` say. -/
-theorem hstep_foldK {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {s : HStmt} {vals : List H.Val}
-    {K : Konst} {v w n : Nat} (h : HStep c I e st s (.ok vals st')) (hf : foldK K s = some (v, w, n))
-    (hag : ∀ o ∈ s.inst.ops, H.evalOp e (aliasOp K.alias o) = H.evalOp e o) : vals = [.int w n] := by
+/-- A statement that gives values and is a constant after the aliases `L` gives it, if its operands read as the aliases say. -/
+theorem hstep_foldA {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {s : HStmt} {vals : List H.Val}
+    {L : List (Nat × Operand)} {v w n : Nat} (h : HStep c I e st s (.ok vals st')) (hf : foldA L s = some (v, w, n))
+    (hag : ∀ o ∈ s.inst.ops, H.evalOp e (aliasOp L o) = H.evalOp e o) : vals = [.int w n] := by
   cases h with
   | ok hi =>
-    unfold foldK at hf
-    cases hfo : foldOf (s.mapOps (aliasOp K.alias)) with
+    unfold foldA at hf
+    cases hfo : foldOf (s.mapOps (aliasOp L)) with
     | some r =>
       rw [hfo] at hf
       simp only [Option.some_or, Option.some.injEq] at hf
       subst hf
-      have hi' : H.stepInst c I e st (s.mapOps (aliasOp K.alias)).inst = .ok vals st' := by
-        show H.stepInst c I e st (s.inst.mapOps (aliasOp K.alias)) = _
-        rw [stepInst_mapOps c I st (aliasOp K.alias) s.inst hag]
+      have hi' : H.stepInst c I e st (s.mapOps (aliasOp L)).inst = .ok vals st' := by
+        show H.stepInst c I e st (s.inst.mapOps (aliasOp L)) = _
+        rw [stepInst_mapOps c I st (aliasOp L) s.inst hag]
         exact hi
       exact (stepInst_fold hfo hi').1
     | none =>
@@ -149,17 +162,22 @@ theorem hstep_foldK {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State}
       obtain rfl := Option.some.inj hy
       rw [hv, cmpEval_self]
   | alloca hs _ _ _ =>
-    rw [foldK_eq_none (fun _ _ _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)
+    rw [foldA_eq_none (fun _ _ _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)
       (fun _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)] at hf
     cases hf
   | objAlloc hs _ _ _ =>
-    rw [foldK_eq_none (fun _ _ _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)
+    rw [foldA_eq_none (fun _ _ _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)
       (fun _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)] at hf
     cases hf
   | malloc hs _ _ _ _ _ =>
-    rw [foldK_eq_none (fun _ _ _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)
+    rw [foldA_eq_none (fun _ _ _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)
       (fun _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)] at hf
     cases hf
+
+theorem hstep_foldK {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {s : HStmt} {vals : List H.Val}
+    {K : Konst} {v w n : Nat} (h : HStep c I e st s (.ok vals st')) (hf : foldK K s = some (v, w, n))
+    (hag : ∀ o ∈ s.inst.ops, H.evalOp e (aliasOp K.alias o) = H.evalOp e o) : vals = [.int w n] :=
+  hstep_foldA h hf hag
 
 /-! ## The invariant -/
 
