@@ -16,6 +16,7 @@ import Fe.Sonatina.Stage3.Steps.ReuseWord
 import Fe.Sonatina.Stage3.Steps.ScalarCanon
 import Fe.Sonatina.Stage3.Steps.SccpAlias
 import Fe.Sonatina.Stage3.Steps.Licm
+import Fe.Sonatina.Stage3.Steps.Lsr
 import Fe.Sonatina.Stage3.Steps.SigOptSound
 import Fe.Sonatina.Stage3.Steps.Slice3a
 import Fe.Sonatina.Stage3.Steps.Tunnel
@@ -511,6 +512,13 @@ def sccpFoldAs (kind : String) : SubCheck :=
 def licmAs (kind : String) : SubCheck :=
   .ofUpdate kind Licm.checkUpdate Licm.checkUpdate_sound Licm.whyUpdate
 
+/-- A step kind checked by `Lsr.checkUpdate` (`loop_strength_reduce`: the address of a loop's access is a new phi of the header that
+    adds the stride in the latch; the compiler's record of the recurrences (`strength`) seeds the check, which proves each).  Created
+    preheaders and an old address read through two different offsets are refused. -/
+def lsrAs (kind : String) : SubCheck :=
+  .ofUpdateFacts kind (fun h i r F => Lsr.checkUpdate h F i r) (fun {_ _ _ _} hc => Lsr.checkUpdate_sound hc)
+    (fun h i r F => Lsr.whyUpdate h F i r)
+
 /-- A step kind checked by `ScalarCanon.checkUpdate` (`scalar_canonicalize`: `and (shr k x) 255` is `evm_byte`, `sar k (shl k x)` is
     `evm_signextend`, `mul x 2^j` is `shl j x`, two shifts are one, `shr 248 x` is `evm_byte 0 x`, `eq x 0` is `is_zero x`). -/
 def scalarAs (kind : String) : SubCheck :=
@@ -683,7 +691,7 @@ def rawPasses : List PassCheck :=
     .empty "merge_index_checks",
     .ofSubs "range_branch_simplify" [rangePruneAs "range_branch_simplify"],
     sccpPass,
-    .empty "loop_strength_reduce",
+    .ofSubs "loop_strength_reduce" [lsrAs "loop_strength_reduce"],
     .ofSubs "scalar_canonicalize" [scalarAs "scalar_canonicalize"],
     .empty "load_store",
     sccpPass,
