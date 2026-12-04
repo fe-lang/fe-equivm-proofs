@@ -422,7 +422,7 @@ def stepLoadScalar (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : L
         match st.claim d [p, d'] with
         | some st1 =>
           if p == p' && p == p'' && ty' == ty && ty'' == ty && fx.fresh p && fx.fresh d' && decide (linOf st.lin a = exp) &&
-              st.newKey d then
+              addOperand fx.refParams st.lin a && st.newKey d then
             pure ({ st1 with sub := (d, .var d') :: st1.sub, scratch := (p, 2) :: st1.scratch }, rest)
           else throw s!"unmatched scalar const.load v{d}"
         | none => throw s!"unmatched scalar const.load v{d}"
@@ -503,7 +503,7 @@ def stepStore (fx : Fx) (st : St) (ty : Ty) (dst : Operand) (aty : Ty) (o : COri
             | none => throw "a zero fill that is not one"
           | ⟨[], .base (.evm .codeCopy [.var p', a, .imm 256 n'])⟩ :: rest2 =>
             let exp ← o.exp
-            if p == p' && n == n' && decide (linOf st.lin a = exp) then
+            if p == p' && n == n' && decide (linOf st.lin a = exp) && addOperand fx.refParams st.lin a then
               pure ({ st with scratch := (p, 1) :: st.scratch }, rest2)
             else throw "a bulk copy that is not one"
           | _ => throw "unmatched deferred obj.store"
@@ -511,11 +511,11 @@ def stepStore (fx : Fx) (st : St) (ty : Ty) (dst : Operand) (aty : Ty) (o : COri
 
 /-- The argument `a'` of the output for the argument `a` of the input at the parameter type `pt`: the address the form of the
     reference's origin says, for a `constref`; the argument renamed, for another. -/
-def argOk (st : St) (pt : Ty) (a a' : Operand) : Bool :=
+def argOk (rp : List Nat) (st : St) (pt : Ty) (a a' : Operand) : Bool :=
   match pt with
   | .constRef t =>
     match originOf st a with
-    | some o => o.ty == t && (match o.exp with | .ok exp => decide (linOf st.lin a' = exp) | .error _ => false)
+    | some o => o.ty == t && addOperand rp st.lin a' && (match o.exp with | .ok exp => decide (linOf st.lin a' = exp) | .error _ => false)
     | none => false
   | _ =>
     match a with
@@ -530,7 +530,7 @@ def argWhy (st : St) (g : String) (pt : Ty) (a a' : Operand) : String :=
     | some o =>
       if o.ty != t then s!"a call of {g}: a reference to another type"
       else match o.exp with
-        | .ok _ => s!"a call of {g}: an argument is not the address of its reference"
+        | .ok _ => s!"a call of {g}: an argument is not the address of its reference (a key of the forms or a reference parameter)"
         | .error e => e
     | none => s!"a call of {g}: a constref parameter gets a value that is no reference"
   | _ =>
@@ -543,7 +543,7 @@ def argWhy (st : St) (g : String) (pt : Ty) (a a' : Operand) : String :=
 /-- The arguments of a call of a function of the input: the address of each reference for a `constref` parameter, the others kept. -/
 def checkArgs (fx : Fx) (st : St) (g : String) : List Operand → List Operand → List Ty → Except String Unit
   | a :: as, a' :: as', pt :: ps => do
-    unless argOk st pt a a' do throw (argWhy st g pt a a')
+    unless argOk fx.refParams st pt a a' do throw (argWhy st g pt a a')
     checkArgs fx st g as as' ps
   | [], [], [] => pure ()
   | _, _, _ => throw s!"unmatched call of {g}"

@@ -423,7 +423,10 @@ theorem operand_ok {c' : H.Ctx} {σ : H.State} {e : HEnv} {rp fz : List Nat} {li
       · obtain ⟨n, hn, hh⟩ := operand256 hlin hfr hpar (by simp [addOperand]; exact Or.inr hr) hv
         subst hn
         exact .inl ⟨.inl ⟨n, rfl⟩, by simpa [H.State.word, H.Val.word] using hh⟩
-      · have hl : lin.lookup x = none := by simpa using hk
+      · have hl : lin.lookup x = none := by
+          cases h : lin.lookup x with
+          | none => rfl
+          | some l => exact absurd (by simp [h]) hk
         have hval : (linOf lin (.var x)).val c' σ e = σ.word v % 2 ^ 256 := by
           simp only [H.evalOp] at hv
           simp [linOf, hl, Lin.val, Lin.eval, wordOf, hv]
@@ -471,8 +474,7 @@ theorem stepInst_zext_word {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.Sta
   rcases hv with ⟨bb, n, rfl⟩ | ⟨b₀, o, rfl⟩
   · simp [H.stepInst, hea, H.castVal, H.Val.isScalar, H.Ty.value, widths, CastOp.eval, H.Val.bits,
       H.State.word, H.Val.word, Ty.bits, wrap256]
-  · simp [H.stepInst, hea, H.castVal, H.Val.isScalar, H.Ty.value, widths, CastOp.eval, H.Val.bits,
-      H.State.word, H.Val.word, Ty.bits, wrap256]
+  · simp [H.stepInst, hea, H.castVal, H.Val.isScalar, H.Ty.value, widths, CastOp.eval, H.Val.bits, Ty.bits, wrap256]
 
 section absorb
 
@@ -588,23 +590,26 @@ theorem absorb_run {st : H.State} {e : HEnv} {blobs : List String} {rp fz : List
     obtain ⟨vals, e₁, hi, hbd, hr⟩ := pure_run (stepInst_cast_okstuck e st .zext a (.int 256)) (by simp) (by simp)
       (by simp) (by simp) h
     obtain ⟨va, hea, hsc⟩ := cast_bound hi
-    have key : ∀ n, st.word va % 2 ^ 256 = n % 2 ^ 256 → n % 2 ^ 256 = (linOf lin a).val c' st e →
+    have hsw : (∃ bb n, va = .int bb n) ∨ ∃ b o, va = .ptr b o := by
+      cases va with
+      | int bb n => exact .inl ⟨bb, n, rfl⟩
+      | ptr b o => exact .inr ⟨b, o, rfl⟩
+      | agg vs => simp [H.Val.isScalar] at hsc
+      | cref ty g path => simp [H.Val.isScalar] at hsc
+    have key : st.word va % 2 ^ 256 = (linOf lin a).val c' st e →
         ExecBodyO (HLang c' I) C' (e.insert d (.int 256 ((linOf lin a).val c' st e))) rest st o' := by
-      intro n hwn hn
+      intro hval
       have hv : vals = [.int 256 (st.word va % 2 ^ 256)] := by
         have := hi
-        rw [stepInst_zext_word hea (by
-          cases va with
-          | int bb n => exact .inl ⟨bb, n, rfl⟩
-          | ptr b o => exact .inr ⟨b, o, rfl⟩
-          | agg vs => simp [H.Val.isScalar] at hsc
-          | cref ty g path => simp [H.Val.isScalar] at hsc)] at this
+        rw [stepInst_zext_word hea hsw] at this
         simp at this
         exact this.symm
       subst hv
-      rw [bindVals_single_eq hbd, ← hn, ← hwn] at hr
-      sorry
-    sorry
+      rw [bindVals_single_eq hbd, hval] at hr
+      exact hr
+    rcases operand_ok hlin hfr hpar hls hst hea hsc with ⟨-, hx⟩ | ⟨bb, n, -, rfl, hx⟩
+    · exact key hx
+    · exact key (by simpa [H.State.word, H.Val.word] using hx)
 
 end absorb
 
@@ -625,29 +630,48 @@ theorem Lin.val_insert {c' : H.Ctx} {σ : H.State} {params : List Nat} {l : Lin}
     rw [wordOf_insert σ e v (fun h => hd (by rw [← h]; exact this))]
   rw [this]
 
-/-- A stable form has the same value in two states and environments that agree on the parameters, which hold integers (an integer's word
-    does not depend on the state). -/
-theorem Lin.val_agree {c' : H.Ctx} {σ σ₁ : H.State} {e e₁ : HEnv} {params : List Nat} {l : Lin} (hl : l.stable params = true)
-    (hP : ParamsOk e params) (hp : ∀ q ∈ params, e₁[q]? = e[q]?) : l.val c' σ₁ e₁ = l.val c' σ e := by
+/-- A stable form has the same value in two states and environments that agree on the ids it reads, if each of them has the same word in both
+    states (an integer; a pointer into a block that exists in the first state, in a later state of a run: `State.Ext.word`). -/
+theorem Lin.val_congr {c' : H.Ctx} {σ σ₁ : H.State} {e e₁ : HEnv} {fz : List Nat} {l : Lin} (hl : l.stable fz = true)
+    (hp : ∀ q ∈ fz, e₁[q]? = e[q]?) (hw : ∀ q ∈ fz, ∀ v, e[q]? = some v → σ₁.word v = σ.word v) :
+    l.val c' σ₁ e₁ = l.val c' σ e := by
   unfold Lin.val Lin.eval
   have : (l.terms.map fun t => t.2 * wordOf σ₁ e₁ t.1) = l.terms.map fun t => t.2 * wordOf σ e t.1 := by
     apply List.map_congr_left
     intro t ht
-    have hm : t.1 ∈ params := stable_iff.mp hl t ht
-    obtain ⟨n, hn, -⟩ := hP t.1 hm
-    rw [wordOf_int (σ := σ₁) (by rw [hp t.1 hm]; exact hn), wordOf_int hn]
+    have hm : t.1 ∈ fz := stable_iff.mp hl t ht
+    unfold wordOf
+    rw [hp t.1 hm]
+    cases hv : e[t.1]? with
+    | none => rfl
+    | some v => exact congrArg (t.2 * ·) (hw t.1 hm v hv)
   rw [this]
 
-/-- What the address statements of the output keep true of their forms and the parameters. -/
-structure LinInv (c' : H.Ctx) (params : List Nat) (σ : H.State) (e : HEnv) (lin : List (Nat × Lin)) : Prop where
-  ok : LinOk c' σ e lin
-  stable : LinStable params lin
-  fresh : ∀ k, (lin.lookup k).isSome = true → k ∉ params
-  params : ParamsOk e params
+/-- The same where the ids are the reference parameters, which hold integers (an integer's word does not depend on the state). -/
+theorem Lin.val_agree {c' : H.Ctx} {σ σ₁ : H.State} {e e₁ : HEnv} {params : List Nat} {l : Lin} (hl : l.stable params = true)
+    (hP : ParamsOk e params) (hp : ∀ q ∈ params, e₁[q]? = e[q]?) : l.val c' σ₁ e₁ = l.val c' σ e :=
+  Lin.val_congr hl hp fun q hq v hv => by
+    obtain ⟨n, hn, -⟩ := hP q hq
+    rw [hn] at hv
+    cases hv
+    simp [H.State.word, H.Val.word]
 
-theorem LinInv.insert {c' : H.Ctx} {params : List Nat} {σ : H.State} {e : HEnv} {lin : List (Nat × Lin)}
-    (hi : LinInv c' params σ e lin) {d : Nat} {l : Lin} (hd : d ∉ params) (hs : l.stable params = true) :
-    LinInv c' params σ (e.insert d (.int 256 (l.val c' σ e))) ((d, l) :: lin) where
+/-- What the address statements of the output keep true of their forms, the reference parameters `rp` (integers) and the ids `fz` the
+    block does not rebind (the forms read only those). -/
+structure LinInv (c' : H.Ctx) (rp fz : List Nat) (σ : H.State) (e : HEnv) (lin : List (Nat × Lin)) : Prop where
+  ok : LinOk c' σ e lin
+  stable : LinStable fz lin
+  fresh : ∀ k, (lin.lookup k).isSome = true → k ∉ fz
+  params : ParamsOk e rp
+  rpfz : ∀ p ∈ rp, p ∈ fz
+
+theorem LinInv.fresh_rp {c' : H.Ctx} {rp fz : List Nat} {σ : H.State} {e : HEnv} {lin : List (Nat × Lin)}
+    (h : LinInv c' rp fz σ e lin) : ∀ k, (lin.lookup k).isSome = true → k ∉ rp :=
+  fun k hk hr => h.fresh k hk (h.rpfz k hr)
+
+theorem LinInv.insert {c' : H.Ctx} {rp fz : List Nat} {σ : H.State} {e : HEnv} {lin : List (Nat × Lin)}
+    (hi : LinInv c' rp fz σ e lin) {d : Nat} {l : Lin} (hd : d ∉ fz) (hs : l.stable fz = true) :
+    LinInv c' rp fz σ (e.insert d (.int 256 (l.val c' σ e))) ((d, l) :: lin) where
   ok k l' hl' v hv := by
     by_cases hk : k = d
     · subst hk
@@ -678,8 +702,9 @@ theorem LinInv.insert {c' : H.Ctx} {params : List Nat} {σ : H.State} {e : HEnv}
       exact hi.fresh k hk
   params p hp := by
     obtain ⟨n, hn, hlt⟩ := hi.params p hp
-    have hpd : p ≠ d := fun h => hd (h ▸ hp)
+    have hpd : p ≠ d := fun h => hd (h ▸ hi.rpfz p hp)
     exact ⟨n, by rw [insert_get, if_neg (Ne.symm hpd)]; exact hn, hlt⟩
+  rpfz := hi.rpfz
 
 
 section skip
@@ -689,35 +714,36 @@ variable {c' : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
 /-- The run of the output, past the leading address statements `skipFresh` takes: the same run from the environment they bind, the
     forms they add still true, and nothing but the table of forms and the ids taken changed.  The ids it takes are `new`, each
     claimed under itself, and the environment changed only at them. -/
-theorem skipFresh_run {fx : Fx} (hfx : ∀ p ∈ fx.refParams, fx.fresh p = false)
+theorem skipFresh_run {fx : Fx} {fz : List Nat} (hfx : ∀ p ∈ fz, fx.fresh p = false)
     (hblob : ∀ b ∈ fx.cx.blobs, ∃ off N, c'.symbol b = some (off, N) ∧ off + N < 2 ^ 256) :
-    ∀ (bo : List HStmt) (st : St) (e : HEnv) (stt : H.State) (o' : BOut H.Val H.State H.Outcome),
-      LinInv c' fx.refParams stt e st.lin → ExecBodyO (HLang c' I) C' e bo stt o' →
+    ∀ (bo : List HStmt) (st : St) (e : HEnv) (stt : H.State) (o' : BOut H.Val H.State H.Outcome), st.fz = fz →
+      LinInv c' fx.refParams fz stt e st.lin → ExecBodyO (HLang c' I) C' e bo stt o' →
       ∃ e₁, ExecBodyO (HLang c' I) C' e₁ (skipFresh fx st bo).2 stt o' ∧
-        LinInv c' fx.refParams stt e₁ (skipFresh fx st bo).1.lin ∧ (∀ x, fx.fresh x = false → e₁[x]? = e[x]?) ∧
+        LinInv c' fx.refParams fz stt e₁ (skipFresh fx st bo).1.lin ∧ (∀ x, fx.fresh x = false → e₁[x]? = e[x]?) ∧
         ∃ (L : List (Nat × Lin)) (new : List Nat), (skipFresh fx st bo).1 = { st with lin := L, owned := new.map (fun d => (d, d)) ++ st.owned } ∧
           (∀ d ∈ new, fx.fresh d = true ∧ d ∉ st.owned.map (·.1)) ∧ (∀ x, x ∉ new → e₁[x]? = e[x]?) ∧
           ∀ k, (L.lookup k).isSome = true → (st.lin.lookup k).isSome = true ∨ k ∈ new
-  | [], st, e, stt, o', hi, h => ⟨e, h, hi, fun _ _ => rfl, st.lin, [], rfl, fun _ h => by simp at h, fun _ _ => rfl,
+  | [], st, e, stt, o', _, hi, h => ⟨e, h, hi, fun _ _ => rfl, st.lin, [], rfl, fun _ h => by simp at h, fun _ _ => rfl,
       fun _ hk => .inl hk⟩
-  | s :: rest, st, e, stt, o', hi, h => by
+  | s :: rest, st, e, stt, o', hfz, hi, h => by
     unfold skipFresh
     cases hs : addrStmt fx.cx.blobs fx.refParams st.lin s with
     | none => exact ⟨e, h, hi, fun _ _ => rfl, st.lin, [], rfl, fun _ h => by simp at h, fun _ _ => rfl, fun _ hk => .inl hk⟩
     | some dl =>
       obtain ⟨d, l⟩ := dl
-      by_cases hc : (l.stable fx.refParams && fx.fresh d && !(st.isOwned d) && noClobber d l rest) = true
+      by_cases hc : (l.stable st.fz && fx.fresh d && !(st.isOwned d) && noClobber d l rest) = true
       · simp only [hc, ite_true]
-        have hst : l.stable fx.refParams = true := by
+        have hst : l.stable fz = true := by
           simp only [Bool.and_eq_true] at hc
+          rw [← hfz]
           exact hc.1.1.1
         have hfd : fx.fresh d = true := by
           simp only [Bool.and_eq_true] at hc
           exact hc.1.1.2
-        have hdp : d ∉ fx.refParams := fun hp => by rw [hfx d hp] at hfd; cases hfd
-        have hr := absorb_run hs hst hi.ok hi.fresh hi.params hi.stable hblob h
+        have hdp : d ∉ fz := fun hp => by rw [hfx d hp] at hfd; cases hfd
+        have hr := absorb_run hs hst hi.ok hi.fresh_rp hi.params hi.stable hblob h
         obtain ⟨e₁, hrun, hli, hfr, L, new, hL, hnew, hag, hlk⟩ := skipFresh_run hfx hblob rest
-          { st with lin := (d, l) :: st.lin, owned := (d, d) :: st.owned } _ stt o' (hi.insert hdp hst) hr
+          { st with lin := (d, l) :: st.lin, owned := (d, d) :: st.owned } _ stt o' hfz (hi.insert hdp hst) hr
         refine ⟨e₁, hrun, hli, fun x hx => ?_, L, new ++ [d], ?_, ?_, fun x hx => ?_, fun k hk => ?_⟩
         · rw [hfr x hx, insert_get, if_neg]
           intro hxd
