@@ -5,6 +5,7 @@ import Fe.Sonatina.Stage3.Steps.Prune
 import Fe.Sonatina.Stage3.Steps.ReuseWord
 import Fe.Sonatina.Stage3.Steps.Slice3a
 import Fe.Sonatina.Stage3.Steps.Tunnel
+import Fe.Sonatina.Stage3.Steps.TrivPhi
 
 /-!
 # The split groups of passes (sidecar version 12)
@@ -145,7 +146,7 @@ def SubCheck.ofUpdate (kind : String) (check : H.Object → List HFunc → List 
     exact sound hc
   why h c := why h c.init c.runtime
 
-/-- The step kind `kind` is accepted when either of two checkers accepts it (the diagnostic is the first's). -/
+/-- The step kind `kind` is accepted when either of two checkers accepts it (no diagnostic then; else the first's). -/
 def SubCheck.orElse (kind : String) (a b : SubCheck) : SubCheck where
   kind := kind
   check h c := a.check h c || b.check h c
@@ -153,7 +154,7 @@ def SubCheck.orElse (kind : String) (a b : SubCheck) : SubCheck where
     rcases Bool.or_eq_true_iff.1 hc with hc | hc
     · exact a.sound hc
     · exact b.sound hc
-  why h c := a.why h c
+  why h c := if b.check h c then none else a.why h c
 
 /-- A step is accepted when it lists no function, or the checker for its kind accepts it (a kind with no checker is
     refused), given the object after the step. -/
@@ -382,6 +383,13 @@ def tunnelAs (kind : String) : SubCheck :=
 def mergeAs (kind : String) : SubCheck :=
   .ofUpdate kind Merge.checkUpdate Merge.checkUpdate_sound Merge.whyUpdate
 
+/-- A step kind checked by `TrivPhi.checkUpdate`. -/
+def trivPhiAs (kind : String) : SubCheck :=
+  .ofUpdate kind TrivPhi.checkUpdate TrivPhi.checkUpdate_sound (whyBoth TrivPhi.whyFunc)
+
+/-- The block cleanup: the merging and removal of blocks (`Merge`), or the trivial phis it substitutes (`TrivPhi`). -/
+def cleanupAs (kind : String) : SubCheck := .orElse kind (mergeAs kind) (trivPhiAs kind)
+
 /-- A step kind checked by `ReuseWord.checkUpdate` (`reuse_terminal_word_buffers`: a stored word returned or reverted becomes a
     word terminal). -/
 def reuseAs (kind : String) : SubCheck :=
@@ -398,7 +406,7 @@ existing checker covers are those the census of `scripts/GroupCensus.lean` found
 | `adce` | `AdceNorm` | the `sccp` passes |
 | `aggregate_scalarize` | `AdceNorm` | `aggregate_scalarize` |
 | `known_bits_simplify` | `KbAlias` (the identities `or x 0`, `xor x 0`) | the two `known_bits_simplify` |
-| `cfg_cleanup` | `Merge` | every `cfg_cleanup` pass, and the step of `sccp` and `licm` |
+| `cfg_cleanup` | `Merge`, or `TrivPhi` (trivial phis) | every `cfg_cleanup` pass, and the step of `sccp` and `licm` |
 | `mem_adce`, `mem_cfg_cleanup` | `AdceNorm`, `Merge` | `dead_alloca_trees` |
 | `load_store` | `AdceNorm` | the last `load_store` of the raw cleanup (place 65): the dead `evm_malloc`s it removes |
 | the functions `prune_funcs` drops | `Prune` | the two `prune_funcs` |
@@ -409,10 +417,10 @@ and a pass with steps of covered and uncovered kinds accepts the covered ones an
 
 /-- `sccp`: the dead code its propagation leaves (`adce`, `AdceNorm`) and the empty blocks (`cfg_cleanup`, `Merge`); its
     `sccp_prune` and `sccp_fold` have no checker. -/
-def sccpPass : PassCheck := .ofSubs "sccp" [adceAs "adce", mergeAs "cfg_cleanup"]
+def sccpPass : PassCheck := .ofSubs "sccp" [adceAs "adce", cleanupAs "cfg_cleanup"]
 
 /-- `cfg_cleanup`: the removal and merging of blocks (`Merge`). -/
-def cfgCleanupPass : PassCheck := .ofSubs "cfg_cleanup" [mergeAs "cfg_cleanup"]
+def cfgCleanupPass : PassCheck := .ofSubs "cfg_cleanup" [cleanupAs "cfg_cleanup"]
 
 /-- `prune_funcs`: it drops the functions nothing reaches (`Prune`), and lists none. -/
 def prunePass : PassCheck := .ofSubs "prune_funcs" [] (prune := true)
@@ -457,7 +465,7 @@ def rawPasses : List PassCheck :=
     .empty "branch_canonicalize",
     .empty "scalar_canonicalize",
     .empty "gvn",
-    .ofSubs "licm" [mergeAs "cfg_cleanup"],
+    .ofSubs "licm" [cleanupAs "cfg_cleanup"],
     cfgCleanupPass,
     .empty "branch_canonicalize",
     .empty "load_store",
