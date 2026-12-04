@@ -113,7 +113,7 @@ theorem ap_succ (F : Facts P f) {structs : List (String × List Ty)} {b k : Nat}
     {vals : List H.Val} (hα : AP f (fsub P f) b k e) (hbv : H.bindVals structs e s.dsts vals = some e₁)
     (hnew : ∀ x o, (fsub P f).lookup x = some o → ∀ (j : Nat) (d : Nat × Ty), s.dsts[j]? = some d → d.1 = x →
       ∃ v, H.evalOp e o = some v ∧ vals[j]? = some v) : AP f (fsub P f) b (k + 1) e₁ :=
-  AliasGen.alias_succ_idx F.hP (locatedDef F) hb hr hs hα hbv fun x o hl j hj => by
+  AliasGen.alias_succ_idx F.hP (locatedDef F).mix hb hr hs hα hbv fun x o hl j hj => by
     obtain ⟨d, hd, hdx⟩ := Option.map_eq_some_iff.mp hj
     obtain ⟨v, hev, hvj⟩ := hnew x o hl j d hd hdx
     exact ⟨v, hvj, hev⟩

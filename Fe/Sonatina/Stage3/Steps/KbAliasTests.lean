@@ -11,12 +11,14 @@ them, and the passes of the aggregate cleanup (`Group.aggregatePasses`, places 2
 Accepted: an `or v 0` removed, its uses replaced by `v`; `xor` and the zero first; a chain of identities; a use in another
 block, in a terminator and in a phi; an identity of a pointer (`or p 0` keeps its origin: the address of a store);
 two functions' worth of identities in one block; masks the claims say are redundant; a comparison or a binary operation of two
-immediates removed, its uses replaced by the constant (in a statement, in a branch, through an identity of it).
+immediates removed, its uses replaced by the constant (in a statement, in a branch, through an identity of it); full masks
+(`and 1.i1 v` in a branch, `and v -1.i256` of an integer or a pointer).
 
 Rejected, each with the reason `whyFunc` names: the uses are replaced by another value; the identity is removed with its uses
 left; the uses are replaced and the identity kept; an `or` with a nonzero immediate; an `and` with a mask the claims do not
 bound; a statement that is no identity (an `add`); an input that is not strict SSA; a fold replaced by another constant; a
-generic division of immediates (stuck in H, so no fold).
+generic division of immediates (stuck in H, so no fold); an `and` with a mask that is not full (`0.i1`, `2 ^ 256 - 2`); the
+full mask of another width than the operand's (stuck in H, so not removable).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.KbAlias.Tests
@@ -480,6 +482,71 @@ example : checkFunc [] [] [] kFoldPre kFoldPost = true := by decide +kernel
 example : checkFunc [] [] [] kFoldPre
     ⟨"main", [(0, .int 256)], [.int 256],
       [⟨0, [], [⟨[(3, .int 256)], .base (.bin .add (.imm 256 4) (.imm 256 4))⟩], .base (.ret [.var 3])⟩]⟩ = false := by
+  decide +kernel
+
+/-! ## Full masks -/
+
+/-- The second round of `known_bits_simplify` after a fold: the first folds `ne 100 0` to `1.i1` in `and v230 v232`, the second
+    removes `and 1.i1 v232`, the identity of `v232` (`1` is the full mask of an `i1`). -/
+def preFull : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        v232.i1 = lt v0 100.i256;
+        v233.i1 = and 1.i1 v232;
+        br v233 block1 block2;
+    block1:
+        return v0;
+    block2:
+        return 0.i256;
+}
+"
+
+def postFull : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        v232.i1 = lt v0 100.i256;
+        br v232 block1 block2;
+    block1:
+        return v0;
+    block2:
+        return 0.i256;
+}
+"
+
+#guard accepts [] preFull postFull
+#guard accepts [] (preFull.replace "and 1.i1 v232" "and v232 1.i1") postFull
+-- a mask that is not the full mask of its width
+#guard rejects "the terminator differs" [] (preFull.replace "and 1.i1 v232" "and v232 0.i1") postFull
+-- the full mask of 256 bits (`2 ^ 256 - 1`, written as a negative immediate), on an integer and on a pointer
+#guard accepts [] (pre1 "v2.i256 = and v1 -1.i256;") post1
+#guard accepts [] (pre1 "v2.i256 = and -1.i256 v1;") post1
+#guard accepts [] (prePtr.replace "or v1 0.i256" "and v1 -1.i256") postPtr
+-- one less is no mask
+#guard rejects "named in the output" [] (pre1 "v2.i256 = and v1 -2.i256;") post1
+-- the full mask of 8 bits (`255`, written as a negative immediate) on a value of 256 bits: the widths differ, so the statement
+-- may be stuck and stays
+#guard rejects "may be stuck" [] (pre1 "v2.i256 = and v1 -1.i8;") post1
+
+#guard [preFull, postFull, pre1 "v2.i256 = and v1 -1.i256;", pre1 "v2.i256 = and v1 -1.i8;"].all (parses [])
+#guard secCheckUpdate (secOf [postFull]) [] [funcOf preFull]
+
+/-- The full mask of an `i1`, as terms: the kernel decides the pair. -/
+def kFullPre : HFunc :=
+  ⟨"main", [(0, .int 256)], [.int 1],
+    [⟨0, [], [⟨[(1, .int 1)], .base (.cmp .lt (.var 0) (.imm 256 100))⟩,
+        ⟨[(2, .int 1)], .base (.bin .and (.imm 1 1) (.var 1))⟩], .base (.ret [.var 2])⟩]⟩
+
+def kFullPost : HFunc :=
+  ⟨"main", [(0, .int 256)], [.int 1],
+    [⟨0, [], [⟨[(1, .int 1)], .base (.cmp .lt (.var 0) (.imm 256 100))⟩], .base (.ret [.var 1])⟩]⟩
+
+example : checkFunc [] [] [] kFullPre kFullPost = true := by decide +kernel
+
+-- the mask `0` of an `i1` is no full mask
+example : checkFunc [] [] []
+    ⟨"main", [(0, .int 256)], [.int 1],
+      [⟨0, [], [⟨[(1, .int 1)], .base (.cmp .lt (.var 0) (.imm 256 100))⟩,
+          ⟨[(2, .int 1)], .base (.bin .and (.imm 1 0) (.var 1))⟩], .base (.ret [.var 2])⟩]⟩ kFullPost = false := by
   decide +kernel
 
 end Fe.Sonatina.Stage3.Place.KbAlias.Tests
