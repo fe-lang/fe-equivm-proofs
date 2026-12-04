@@ -8,28 +8,16 @@ import Fe.Sonatina.Stage3.Steps.Mem
 /-!
 # Why the passes of the three groups refuse a record
 
-`lake lean scripts/GroupWhy.lean -- --run scripts/GroupWhy.lean [--standin] SIDECAR…`: for each sidecar (version 12), tab separated:
+`lake lean scripts/GroupWhy.lean -- --run scripts/GroupWhy.lean SIDECAR…`: for each sidecar (version 12), tab separated:
 
 - `pass`, sidecar, place, pass, section, reason: every pass of the constref group, the aggregate cleanup and the raw memory
   cleanup that its checkers refuse, each on its own (not only the first one a record is refused at, as `scripts/PassTable.lean`'s
   lines have it), with the reason `<step kind>: <function>: ...` of its first refused step;
 - `step`, sidecar, place, pass, step kind, section, function, reason: every function a step lists whose checker of the step kind
   refuses it alone, given the object after the step (as `scripts/PassTable.lean`'s `fn` lines have it), with the reason.
-
-`--standin` reads a word terminal as `scripts/PassTable.lean` does.
 -/
 
 open Lean Fe.Sonatina Fe.Sonatina.Stage3.Place Fe.Sonatina.Stage3.Place.S13
-
-def standIn (text : String) : String :=
-  let one (marker repl : String) (t : String) : String :=
-    match t.splitOn marker with
-    | [] => t
-    | first :: rest =>
-      first ++ String.join (rest.map fun piece =>
-        let op := piece.takeWhile (· != ';')
-        s!"{repl} {op} {op}{piece.drop op.length}")
-  one "evm_revert_bare_word " "evm_revert" (one "evm_return_word " "evm_return" text)
 
 /-- The reason each function a step of a pass of a group lists is refused alone: the place and name of the pass, the step kind, the
     section, the function and the reason (`PassTable.functionSteps`, with the diagnostic). -/
@@ -49,12 +37,9 @@ def refusedSteps (place : Nat) (pcs : List Group.PassCheck) (cs : List Group.Ste
         s.changed.init.flatMap (fun f => one ⟨[f], []⟩ f) ++ s.changed.runtime.flatMap fun f => one ⟨[], [f]⟩ f
 
 def main (args : List String) : IO Unit := do
-  let (stand, paths) := match args with
-    | "--standin" :: rest => (true, rest)
-    | rest => (false, rest)
-  for p in paths do
+  for p in args do
     let text ← IO.FS.readFile p
-    match objectsOf (if stand then standIn text else text) with
+    match objectsOf text with
     | .error e => IO.println s!"error\t{p}\t{e}"
     | .ok (f, d, e, m, r, h, _) =>
       let h₀ := m.before (r.before h)
