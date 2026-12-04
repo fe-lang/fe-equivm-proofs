@@ -509,6 +509,14 @@ theorem stepTerm_P (I : ExecutionEnv) (env : HEnv) {st' st : State} (h : StP st'
     dsimp only
     simp only [h.word, h.word_apply, h.world]
     t_ires
+  | returnWord w =>
+    dsimp only
+    simp only [h.word_apply, h.world]
+    t_ires
+  | revertBareWord w =>
+    dsimp only
+    simp only [h.word_apply]
+    t_ires
 
 /-! ## Allocation -/
 
