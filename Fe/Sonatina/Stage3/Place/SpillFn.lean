@@ -116,8 +116,17 @@ theorem fnOkSp_of {src : HSection} {low : Module} {r : Record} {efp : Option Nat
     intro rg hrg
     obtain ⟨h60, hh, -⟩ := hres _ U.memP rg hrg
     exact ⟨h60, hh⟩
+  have hnf : ∀ s, fr.isFixedBlock s = false := by
+    intro s
+    unfold FuncRec.isFixedBlock
+    cases hl : fr.mallocs.lookup s with
+    | none => rfl
+    | some m =>
+      cases m with
+      | heap _ _ _ => rfl
+      | fixed b ru => exact absurd rfl (hnofix _ U.memP s _ (lookup_mem hl) b ru)
   have hfpR : ∀ x ∈ ownRanges ((secX src r).rangesAt fn.k) fn.f ++
-      heapRanges ((secX src r).rangesAt fn.k) fn.f, x ∈ fn.F.fpf := by
+      heapRanges fr ((secX src r).rangesAt fn.k) fn.f, x ∈ fn.F.fpf := by
     intro x hx
     rw [U.hfpf]
     obtain ⟨h1, h2, -⟩ := fpOk_get hS.fp U.memP
@@ -144,7 +153,7 @@ theorem fnOkSp_of {src : HSection} {low : Module} {r : Record} {efp : Option Nat
   · intro s rr hf
     rw [U.hR] at hf
     have hsite := rangesOf_sites (by rwa [rangesAt_eq U.memP] at hf)
-    have hmem := mem_ownHeap hsite hf
+    have hmem := mem_ownHeap hnf hsite hf
     refine ⟨hfpR _ hmem, fun rg hrg => ?_⟩
     rw [hrs] at hrg
     exact (disjoint_iff _ _).mp (List.all_eq_true.mp (hres _ U.memP rg hrg).2.2 rr hmem)
