@@ -630,22 +630,26 @@ theorem Lin.val_insert {c' : H.Ctx} {σ : H.State} {params : List Nat} {l : Lin}
     rw [wordOf_insert σ e v (fun h => hd (by rw [← h]; exact this))]
   rw [this]
 
-/-- A stable form has the same value in two states and environments that agree on the ids it reads, if each of them has the same word in both
+/-- A form has the same value in two states and environments that agree on the ids it reads, if each of them has the same word in both
     states (an integer; a pointer into a block that exists in the first state, in a later state of a run: `State.Ext.word`). -/
-theorem Lin.val_congr {c' : H.Ctx} {σ σ₁ : H.State} {e e₁ : HEnv} {fz : List Nat} {l : Lin} (hl : l.stable fz = true)
-    (hp : ∀ q ∈ fz, e₁[q]? = e[q]?) (hw : ∀ q ∈ fz, ∀ v, e[q]? = some v → σ₁.word v = σ.word v) :
+theorem Lin.val_congr_on {c' : H.Ctx} {σ σ₁ : H.State} {e e₁ : HEnv} {P : Nat → Prop} {l : Lin} (hl : ∀ t ∈ l.terms, P t.1)
+    (hp : ∀ q, P q → e₁[q]? = e[q]?) (hw : ∀ q, P q → ∀ v, e[q]? = some v → σ₁.word v = σ.word v) :
     l.val c' σ₁ e₁ = l.val c' σ e := by
   unfold Lin.val Lin.eval
   have : (l.terms.map fun t => t.2 * wordOf σ₁ e₁ t.1) = l.terms.map fun t => t.2 * wordOf σ e t.1 := by
     apply List.map_congr_left
     intro t ht
-    have hm : t.1 ∈ fz := stable_iff.mp hl t ht
     unfold wordOf
-    rw [hp t.1 hm]
+    rw [hp t.1 (hl t ht)]
     cases hv : e[t.1]? with
     | none => rfl
-    | some v => exact congrArg (t.2 * ·) (hw t.1 hm v hv)
+    | some v => exact congrArg (t.2 * ·) (hw t.1 (hl t ht) v hv)
   rw [this]
+
+theorem Lin.val_congr {c' : H.Ctx} {σ σ₁ : H.State} {e e₁ : HEnv} {fz : List Nat} {l : Lin} (hl : l.stable fz = true)
+    (hp : ∀ q ∈ fz, e₁[q]? = e[q]?) (hw : ∀ q ∈ fz, ∀ v, e[q]? = some v → σ₁.word v = σ.word v) :
+    l.val c' σ₁ e₁ = l.val c' σ e :=
+  Lin.val_congr_on (P := (· ∈ fz)) (fun t ht => stable_iff.mp hl t ht) hp hw
 
 /-- The same where the ids are the reference parameters, which hold integers (an integer's word does not depend on the state). -/
 theorem Lin.val_agree {c' : H.Ctx} {σ σ₁ : H.State} {e e₁ : HEnv} {params : List Nat} {l : Lin} (hl : l.stable params = true)
@@ -664,6 +668,17 @@ structure LinInv (c' : H.Ctx) (rp fz : List Nat) (σ : H.State) (e : HEnv) (lin 
   fresh : ∀ k, (lin.lookup k).isSome = true → k ∉ fz
   params : ParamsOk e rp
   rpfz : ∀ p ∈ rp, p ∈ fz
+
+/-- The forms keep their values in a state where the words of the ids they may read are the same. -/
+theorem LinInv.ext {c' : H.Ctx} {rp fz : List Nat} {σ σ₁ : H.State} {e : HEnv} {lin : List (Nat × Lin)}
+    (h : LinInv c' rp fz σ e lin) (hw : ∀ q ∈ fz, ∀ v, e[q]? = some v → σ₁.word v = σ.word v) : LinInv c' rp fz σ₁ e lin where
+  ok k l hl v hv := by
+    rw [Lin.val_congr (σ := σ) (h.stable k l hl) (fun _ _ => rfl) hw]
+    exact h.ok k l hl v hv
+  stable := h.stable
+  fresh := h.fresh
+  params := h.params
+  rpfz := h.rpfz
 
 theorem LinInv.fresh_rp {c' : H.Ctx} {rp fz : List Nat} {σ : H.State} {e : HEnv} {lin : List (Nat × Lin)}
     (h : LinInv c' rp fz σ e lin) : ∀ k, (lin.lookup k).isSome = true → k ∉ rp :=

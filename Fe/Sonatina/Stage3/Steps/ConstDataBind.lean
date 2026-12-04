@@ -89,11 +89,13 @@ structure Final (fx : Fx) (S : St) : Prop where
   ownedFresh : ∀ x ∈ S.ids, fx.fresh x = true
   keysFresh : ∀ x, S.erased x → fx.fresh x = false
   paramsOrg : ∀ p ∈ fx.refParams, (S.org.lookup p).isSome = true
-  expStable : ∀ x o l, S.org.lookup x = some o → o.exp = .ok l → l.stable fx.refParams = true
-  aggStable : ∀ x ty o l, S.agg.lookup x = some (ty, o) → o.exp = .ok l → l.stable fx.refParams = true
-  noDyn : ∀ x o, S.org.lookup x = some o → o.dyn = []
+  expWithin : ∀ x o l, S.org.lookup x = some o → o.exp = .ok l →
+    ∀ t ∈ l.terms, t.1 ∈ fx.refParams ∨ ∃ w, (t.1, w) ∈ o.dyn
+  aggWithin : ∀ x ty o l, S.agg.lookup x = some (ty, o) → o.exp = .ok l →
+    ∀ t ∈ l.terms, t.1 ∈ fx.refParams ∨ ∃ w, (t.1, w) ∈ o.dyn
+  dynOk : ∀ x o, S.org.lookup x = some o → ∀ y ∈ o.dyn, fx.fresh y.1 = false
+  aggDynOk : ∀ x ty o, S.agg.lookup x = some (ty, o) → ∀ y ∈ o.dyn, fx.fresh y.1 = false
   expOf : ∀ x o, S.org.lookup x = some o → ∃ st₀, o.exp = expLin fx.cx st₀ o.root o.off o.dyn
-  aggNoDyn : ∀ x ty o, S.agg.lookup x = some (ty, o) → o.dyn = []
   aggExpOf : ∀ x ty o, S.agg.lookup x = some (ty, o) → ∃ st₀, o.exp = expLin fx.cx st₀ o.root o.off o.dyn
   disjOrg : ∀ x, (S.org.lookup x).isSome = true → (S.sub.lookup x).isNone = true ∧ (S.agg.lookup x).isNone = true
   disjSub : ∀ x, (S.sub.lookup x).isSome = true → (S.agg.lookup x).isNone = true
@@ -106,22 +108,39 @@ structure Final (fx : Fx) (S : St) : Prop where
   aggData : ∀ x ty o, S.agg.lookup x = some (ty, o) → Ty.constData fx.cx.structs sizeFuel ty = true
   subVar : ∀ k op, S.sub.lookup k = some op → ∃ y, op = .var y
 
-theorem LinInv.of_agree {c' : H.Ctx} {params : List Nat} {σ σ₁ : H.State} {e e₁ : HEnv} {lin : List (Nat × Lin)}
-    (hi : LinInv c' params σ e lin) (hk : ∀ k, (lin.lookup k).isSome = true → e₁[k]? = e[k]?)
-    (hp : ∀ p ∈ params, e₁[p]? = e[p]?) : LinInv c' params σ₁ e₁ lin where
+theorem LinInv.of_agree {c' : H.Ctx} {rp fz : List Nat} {σ σ₁ : H.State} {e e₁ : HEnv} {lin : List (Nat × Lin)}
+    (hi : LinInv c' rp fz σ e lin) (hk : ∀ k, (lin.lookup k).isSome = true → e₁[k]? = e[k]?)
+    (hp : ∀ p ∈ fz, e₁[p]? = e[p]?) (hw : ∀ q ∈ fz, ∀ v, e[q]? = some v → σ₁.word v = σ.word v) :
+    LinInv c' rp fz σ₁ e₁ lin where
   ok k l hl v hv := by
-    rw [Lin.val_agree (σ := σ) (hi.stable k l hl) hi.params hp]
+    rw [Lin.val_congr (σ := σ) (hi.stable k l hl) hp hw]
     exact hi.ok k l hl v (by rw [← hk k (by simp [hl])]; exact hv)
   stable := hi.stable
   fresh := hi.fresh
   params p hp' := by
     obtain ⟨n, hn, hlt⟩ := hi.params p hp'
-    exact ⟨n, by rw [hp p hp']; exact hn, hlt⟩
+    exact ⟨n, by rw [hp p (hi.rpfz p hp')]; exact hn, hlt⟩
+  rpfz := hi.rpfz
 
-/-- The relation holds at a larger world and later states of both runs: the forms read parameters, which hold integers. -/
+/-- The word of a kept id is the same in a later state of the output's run: an integer, or a pointer into a block that exists (the
+    relation to the input's value says so). -/
+theorem Inv.word_stable {fx : Fx} {c' c : H.Ctx} {S st : St} {ρ : InjW} {e' e : HEnv} {σ' σ σ'₁ : H.State}
+    (h : Inv fx c' c S st ρ e' e σ' σ) (hext : σ'.Ext σ'₁) {q : Nat} (hq : fx.fresh q = false) :
+    ∀ v, e'[q]? = some v → σ'₁.word v = σ'.word v := by
+  intro v hv
+  by_cases hr : q ∈ fx.refParams
+  · obtain ⟨n, hn, -⟩ := h.lin.params q hr
+    rw [hn] at hv
+    cases hv
+    simp [H.State.word, H.Val.word]
+  · obtain ⟨v₀, -, hrel⟩ := h.kept q v hv hq hr
+    exact hext.word (valRel_inBlocks h.rel hrel)
+
+/-- The relation holds at a larger world and later states of both runs: the forms read reference parameters (integers), ids the
+    block does not rebind and the indices of references (kept ids), whose words a run does not change. -/
 theorem Inv.world {fx : Fx} {c' c : H.Ctx} {S st : St} {ρ ρ' : InjW} {e' e : HEnv} {σ' σ σ'₁ σ₁ : H.State}
-    (h : Inv fx c' c S st ρ e' e σ' σ) (hF : Final fx S) (hle : InjW.le ρ ρ') (hs : StRelW ρ' σ'₁ σ₁) :
-    Inv fx c' c S st ρ' e' e σ'₁ σ₁ where
+    (h : Inv fx c' c S st ρ e' e σ' σ) (hF : Final fx S) (hfz : ∀ q ∈ st.fz, fx.fresh q = false) (hext : σ'.Ext σ'₁)
+    (hle : InjW.le ρ ρ') (hs : StRelW ρ' σ'₁ σ₁) : Inv fx c' c S st ρ' e' e σ'₁ σ₁ where
   rel := hs
   kept x v' hx hf hp := by
     obtain ⟨v, hv, hr⟩ := h.kept x v' hx hf hp
@@ -130,15 +149,26 @@ theorem Inv.world {fx : Fx} {c' c : H.Ctx} {S st : St} {ρ ρ' : InjW} {e' e : H
   sub x op hop v' hv' := by
     obtain ⟨v, hv, hr⟩ := h.sub x op hop v' hv'
     exact ⟨v, hv, hr.mono hle.inj⟩
-  org x o ho v hv := by
-    obtain ⟨g, P, hvv, hroot, hrel⟩ := h.org x o ho v hv
-    exact ⟨g, P, hvv, hroot, fun l hl => by
-      rw [Lin.val_agree (σ := σ') (hF.expStable x o l ho hl) h.lin.params (fun _ _ => rfl)]; exact hrel l hl⟩
-  agg x ty o ho v hv := by
-    obtain ⟨g, P, init, hroot, hrel, hleaf, hval⟩ := h.agg x ty o ho v hv
-    exact ⟨g, P, init, hroot, fun l hl => by
-      rw [Lin.val_agree (σ := σ') (hF.aggStable x ty o l ho hl) h.lin.params (fun _ _ => rfl)]; exact hrel l hl, hleaf, hval⟩
-  lin := LinInv.of_agree h.lin (fun _ _ => rfl) (fun _ _ => rfl)
+  org x o ho hg v hv := by
+    obtain ⟨g, P, hvv, hroot, hrel⟩ := h.org x o ho hg v hv
+    refine ⟨g, P, hvv, hroot, fun l hl => ?_⟩
+    rw [Lin.val_congr_on (σ := σ') (P := fun q => q ∈ fx.refParams ∨ ∃ w, (q, w) ∈ o.dyn) (hF.expWithin x o l ho hl)
+      (fun _ _ => rfl) (fun q hq => ?_)]
+    · exact hrel l hl
+    · rcases hq with hq | ⟨w, hw⟩
+      · exact h.word_stable hext (hF.paramsFresh q hq)
+      · exact h.word_stable hext (hF.dynOk x o ho (q, w) hw)
+  agg x ty o ho hg v hv := by
+    obtain ⟨g, P, init, hroot, hrel, hleaf, hval⟩ := h.agg x ty o ho hg v hv
+    refine ⟨g, P, init, hroot, fun l hl => ?_, hleaf, hval⟩
+    rw [Lin.val_congr_on (σ := σ') (P := fun q => q ∈ fx.refParams ∨ ∃ w, (q, w) ∈ o.dyn) (hF.aggWithin x ty o l ho hl)
+      (fun _ _ => rfl) (fun q hq => ?_)]
+    · exact hrel l hl
+    · rcases hq with hq | ⟨w, hw⟩
+      · exact h.word_stable hext (hF.paramsFresh q hq)
+      · exact h.word_stable hext (hF.aggDynOk x ty o ho (q, w) hw)
+  lin := h.lin.ext fun q hq => h.word_stable hext (hfz q hq)
+  locFz := h.locFz
 
 /-- Both runs bind related values to ids of the input that the pass kept. -/
 theorem Inv.bind_both {fx : Fx} {c' c : H.Ctx} {S st : St} {ρ ρ' : InjW} {e' e e'₁ e₁ : HEnv} {σ' σ σ'₁ σ₁ : H.State}
@@ -147,8 +177,9 @@ theorem Inv.bind_both {fx : Fx} {c' c : H.Ctx} {S st : St} {ρ ρ' : InjW} {e' e
     (hstruct : c'.structs = c.structs) (hle : InjW.le ρ ρ') (hst : StRelW ρ' σ'₁ σ₁)
     (hv : List.Forall₂ (ValRel ρ'.inj) vals' vals)
     (hb' : H.bindVals c'.structs e' ds vals' = some e'₁) (hb : H.bindVals c.structs e ds vals = some e₁)
-    (hds : ∀ d ∈ ds, fx.fresh d.1 = false ∧ ¬ S.erased d.1) : Inv fx c' c S st ρ' e'₁ e₁ σ'₁ σ₁ := by
-  have hw := hinv.world hF hle hst
+    (hds : ∀ d ∈ ds, fx.fresh d.1 = false ∧ ¬ S.erased d.1) (hfz : ∀ q ∈ st.fz, fx.fresh q = false)
+    (hext : σ'.Ext σ'₁) (hfzds : ∀ q ∈ st.fz, q ∉ ds.map (·.1)) : Inv fx c' c S st ρ' e'₁ e₁ σ'₁ σ₁ := by
+  have hw := hinv.world hF hfz hext hle hst
   obtain ⟨e₁', hb1, hkept⟩ := bindVals_relOn (P := fun x => fx.fresh x = false ∧ x ∉ fx.refParams) (ρ := ρ'.inj)
     (fun x v' hx hP => hw.kept x v' hx hP.1 hP.2) hv hb'
   rw [hstruct] at hb1
@@ -167,8 +198,22 @@ theorem Inv.bind_both {fx : Fx} {c' c : H.Ctx} {S st : St} {ρ ρ' : InjW} {e' e
   have hin : ∀ x, S.erased x → e₁[x]? = e[x]? := fun x hx => bindVals_other hb (hnd x hx)
   have hpar : ∀ p ∈ fx.refParams, e'₁[p]? = e'[p]? := fun p hp =>
     hout p (.inl (Or.inl (hF.paramsOrg p hp)))
-  have hval : ∀ l : Lin, l.stable fx.refParams = true → l.val c' σ'₁ e'₁ = l.val c' σ'₁ e' := fun l hl =>
-    Lin.val_agree hl hinv.lin.params hpar
+  have hP : ∀ x o, S.org.lookup x = some o → (o.dyn = [] ∨ x ∈ st.loc) → ∀ q,
+      (q ∈ fx.refParams ∨ ∃ w, (q, w) ∈ o.dyn) → e'₁[q]? = e'[q]? := by
+    intro x o ho hg q hq
+    rcases hq with hq | ⟨w, hw'⟩
+    · exact hpar q hq
+    · rcases hg with hg | hg
+      · rw [hg] at hw'; simp at hw'
+      · exact bindVals_other hb' (hfzds q ((hinv.locFz x hg).1 o ho (q, w) hw'))
+  have hPa : ∀ x ty o, S.agg.lookup x = some (ty, o) → (o.dyn = [] ∨ x ∈ st.loc) → ∀ q,
+      (q ∈ fx.refParams ∨ ∃ w, (q, w) ∈ o.dyn) → e'₁[q]? = e'[q]? := by
+    intro x ty o ho hg q hq
+    rcases hq with hq | ⟨w, hw'⟩
+    · exact hpar q hq
+    · rcases hg with hg | hg
+      · rw [hg] at hw'; simp at hw'
+      · exact bindVals_other hb' (hfzds q ((hinv.locFz x hg).2 ty o ho (q, w) hw'))
   exact
     { rel := hst
       kept := fun x v' hx hf hp => by rw [← he₁]; exact hkept x v' hx ⟨hf, hp⟩
@@ -182,17 +227,25 @@ theorem Inv.bind_both {fx : Fx} {c' c : H.Ctx} {S st : St} {ρ ρ' : InjW} {e' e
           rw [hin x hxe]
           refine hw.sub x _ hop v' ?_
           simpa [H.evalOp, hout y (.inr hy)] using hv'
-      org := fun x o hx v hv => by
+      org := fun x o hx hg v hv => by
         have hxe : S.erased x := .inl (by simp [hx])
         rw [hin x hxe] at hv
-        obtain ⟨g, P, hvv, hroot, hrel⟩ := hw.org x o hx v hv
-        exact ⟨g, P, hvv, hroot, fun l hl => by rw [hval l (hF.expStable x o l hx hl)]; exact hrel l hl⟩
-      agg := fun x ty o hx v hv => by
+        obtain ⟨g, P, hvv, hroot, hrel⟩ := hw.org x o hx hg v hv
+        refine ⟨g, P, hvv, hroot, fun l hl => ?_⟩
+        rw [Lin.val_congr_on (σ := σ'₁) (P := fun q => q ∈ fx.refParams ∨ ∃ w, (q, w) ∈ o.dyn) (hF.expWithin x o l hx hl)
+          (hP x o hx hg) (fun _ _ _ _ => rfl)]
+        exact hrel l hl
+      agg := fun x ty o hx hg v hv => by
         have hxe : S.erased x := .inr (.inr (by simp [hx]))
         rw [hin x hxe] at hv
-        obtain ⟨g, P, init, hroot, hrel, hleaf, hval'⟩ := hw.agg x ty o hx v hv
-        exact ⟨g, P, init, hroot, fun l hl => by rw [hval l (hF.aggStable x ty o l hx hl)]; exact hrel l hl, hleaf, hval'⟩
-      lin := hw.lin.of_agree (fun k hk => hout k (.inr (hF.ownedFresh k (hlk k hk)))) hpar }
+        obtain ⟨g, P, init, hroot, hrel, hleaf, hval'⟩ := hw.agg x ty o hx hg v hv
+        refine ⟨g, P, init, hroot, fun l hl => ?_, hleaf, hval'⟩
+        rw [Lin.val_congr_on (σ := σ'₁) (P := fun q => q ∈ fx.refParams ∨ ∃ w, (q, w) ∈ o.dyn) (hF.aggWithin x ty o l hx hl)
+          (hPa x ty o hx hg) (fun _ _ _ _ => rfl)]
+        exact hrel l hl
+      lin := hw.lin.of_agree (fun k hk => hout k (.inr (hF.ownedFresh k (hlk k hk))))
+        (fun p hp => bindVals_other hb' (hfzds p hp)) (fun _ _ _ _ => rfl)
+      locFz := hw.locFz }
 
 
 /-- Two ids the walk took for different inputs are different. -/
@@ -208,9 +261,10 @@ theorem Inv.sub_window {fx : Fx} {c' c : H.Ctx} {S st₁ : St} {ρ ρ' : InjW} {
     (hinv : Inv fx c' c S st₁ ρ e' e σ' σ) (hF : Final fx S) (hN : ∀ x ∈ N, fx.fresh x = true)
     (hNtag : ∀ x ∈ N, (x, key) ∈ S.owned) (hag : ∀ x, x ∉ N → e'₁[x]? = e'[x]?)
     (hr : S.sub.lookup key = some r) (hv : ∀ v', H.evalOp e'₁ r = some v' → ValRel ρ'.inj v' v)
-    (hle : InjW.le ρ ρ') (hσ : StRelW ρ' σ'₁ σ₁) (hlin : LinInv c' fx.refParams σ'₁ e'₁ st₁.lin) :
+    (hle : InjW.le ρ ρ') (hσ : StRelW ρ' σ'₁ σ₁) (hlin : LinInv c' fx.refParams st₁.fz σ'₁ e'₁ st₁.lin)
+    (hfz : ∀ q ∈ st₁.fz, fx.fresh q = false) (hext : σ'.Ext σ'₁) :
     Inv fx c' c S st₁ ρ' e'₁ (e.insert key v) σ'₁ σ₁ := by
-  have hw := hinv.world hF hle hσ
+  have hw := hinv.world hF hfz hext hle hσ
   have hkey : S.erased key := .inr (.inl (by simp [hr]))
   have hnN : ∀ x, S.erased x → x ∉ N := by
     intro x hx hxN
@@ -220,8 +274,17 @@ theorem Inv.sub_window {fx : Fx} {c' c : H.Ctx} {S st₁ : St} {ρ ρ' : InjW} {
     cases h1
   have hpar : ∀ p ∈ fx.refParams, e'₁[p]? = e'[p]? := fun p hp =>
     hag p (hnN p (.inl (hF.paramsOrg p hp)))
-  have hval : ∀ l : Lin, l.stable fx.refParams = true → l.val c' σ'₁ e'₁ = l.val c' σ'₁ e' := fun l hl =>
-    Lin.val_agree hl hinv.lin.params hpar
+  have hagz : ∀ q, fx.fresh q = false → e'₁[q]? = e'[q]? := fun q hq => hag q fun hqN => by rw [hN q hqN] at hq; cases hq
+  have hP : ∀ x o, S.org.lookup x = some o → ∀ q, (q ∈ fx.refParams ∨ ∃ w, (q, w) ∈ o.dyn) → e'₁[q]? = e'[q]? := by
+    intro x o ho q hq
+    rcases hq with hq | ⟨w, hw'⟩
+    · exact hpar q hq
+    · exact hagz q (hF.dynOk x o ho (q, w) hw')
+  have hPa : ∀ x ty o, S.agg.lookup x = some (ty, o) → ∀ q, (q ∈ fx.refParams ∨ ∃ w, (q, w) ∈ o.dyn) → e'₁[q]? = e'[q]? := by
+    intro x ty o ho q hq
+    rcases hq with hq | ⟨w, hw'⟩
+    · exact hpar q hq
+    · exact hagz q (hF.aggDynOk x ty o ho (q, w) hw')
   exact
     { rel := hσ
       kept := fun x v' hx hf hp => by
@@ -252,24 +315,31 @@ theorem Inv.sub_window {fx : Fx} {c' c : H.Ctx} {S st₁ : St} {ρ ρ' : InjW} {
               exact hxk (hF.owned_tag h1 h2)
             obtain ⟨w, hw', hr'⟩ := hw.sub x _ hop v' (by simpa [H.evalOp, hag y hyN] using hv')
             exact ⟨w, by rw [insert_get, if_neg (Ne.symm hxk)]; exact hw', hr'⟩
-      org := fun x o hx w hw' => by
+      org := fun x o hx hg w hw' => by
         have hxk : x ≠ key := by
           intro hxk
           subst hxk
           have := (hF.disjOrg x (by simp [hx])).1
           simp [hr] at this
         rw [insert_get, if_neg (Ne.symm hxk)] at hw'
-        obtain ⟨g, P, hvv, hroot, hrel⟩ := hw.org x o hx w hw'
-        exact ⟨g, P, hvv, hroot, fun l hl => by rw [hval l (hF.expStable x o l hx hl)]; exact hrel l hl⟩
-      agg := fun x ty o hx w hw' => by
+        obtain ⟨g, P, hvv, hroot, hrel⟩ := hw.org x o hx hg w hw'
+        refine ⟨g, P, hvv, hroot, fun l hl => ?_⟩
+        rw [Lin.val_congr_on (σ := σ'₁) (P := fun q => q ∈ fx.refParams ∨ ∃ w, (q, w) ∈ o.dyn) (hF.expWithin x o l hx hl)
+          (hP x o hx) (fun _ _ _ _ => rfl)]
+        exact hrel l hl
+      agg := fun x ty o hx hg w hw' => by
         have hxk : x ≠ key := by
           intro hxk
           subst hxk
           have := hF.disjSub x (by simp [hr])
           simp [hx] at this
         rw [insert_get, if_neg (Ne.symm hxk)] at hw'
-        obtain ⟨g, P, init, hroot, hrel, hleaf, hval'⟩ := hw.agg x ty o hx w hw'
-        exact ⟨g, P, init, hroot, fun l hl => by rw [hval l (hF.aggStable x ty o l hx hl)]; exact hrel l hl, hleaf, hval'⟩
-      lin := hlin }
+        obtain ⟨g, P, init, hroot, hrel, hleaf, hval'⟩ := hw.agg x ty o hx hg w hw'
+        refine ⟨g, P, init, hroot, fun l hl => ?_, hleaf, hval'⟩
+        rw [Lin.val_congr_on (σ := σ'₁) (P := fun q => q ∈ fx.refParams ∨ ∃ w, (q, w) ∈ o.dyn) (hF.aggWithin x ty o l hx hl)
+          (hPa x ty o hx) (fun _ _ _ _ => rfl)]
+        exact hrel l hl
+      lin := hlin
+      locFz := hw.locFz }
 
 end Fe.Sonatina.Stage3.Place.ConstData

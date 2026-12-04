@@ -59,6 +59,30 @@ theorem lookup_suffix {α β : Type} [BEq α] [LawfulBEq α] {l₁ l₂ : List (
   exact h
 
 
+/-! ## Related pointers are into existing blocks, at the same address -/
+
+/-- A pointer of the output related to one of the input is into a block of the output's state. -/
+theorem valRel_inBlocks {w : InjW} {σ' σ : H.State} (hs : StRelW w σ' σ) {v' v : H.Val} (h : ValRel w.inj v' v) :
+    v'.inBlocks σ'.blocks.size := by
+  cases h with
+  | ptr hm =>
+    obtain ⟨blk', blk, hb', -, -⟩ := hs.base.blocks hm
+    exact (Array.getElem?_eq_some_iff.mp hb').1
+  | int => trivial
+  | agg => trivial
+  | cref => trivial
+
+/-- Related values have the same word: related pointers are into blocks at the same address. -/
+theorem valRel_word_eq {w : InjW} {σ' σ : H.State} (hs : StRelW w σ' σ) {v' v : H.Val} (h : ValRel w.inj v' v) :
+    σ'.word v' = σ.word v := by
+  cases h with
+  | ptr hm =>
+    obtain ⟨blk', blk, hb', hb, hr⟩ := hs.base.blocks hm
+    simp [H.State.word, H.Val.word, H.State.addrOf, hb', hb, hr.addr]
+  | int => rfl
+  | agg => rfl
+  | cref => rfl
+
 /-! ## The relation of the simulation -/
 
 /-- What `S` (the walk's state after the whole function) says of the output's environment `e'` and state `σ'` against the input's `e`
@@ -76,14 +100,16 @@ structure Inv (fx : Fx) (c' c : H.Ctx) (S st : St) (ρ : InjW) (e' e : HEnv) (σ
     x ∉ fx.refParams → e'[x]? = none
   sub : ∀ x op, S.sub.lookup x = some op → ∀ v', H.evalOp e' op = some v' →
     ∃ v, e[x]? = some v ∧ ValRel ρ.inj v' v
-  org : ∀ x o, S.org.lookup x = some o → ∀ v, e[x]? = some v →
+  org : ∀ x o, S.org.lookup x = some o → (o.dyn = [] ∨ x ∈ st.loc) → ∀ v, e[x]? = some v →
     ∃ g P, v = .cref o.ty g P ∧ (∀ g0, o.root = .global g0 → o.dyn = [] → g = g0 ∧ P = o.path) ∧
       ∀ l, o.exp = .ok l → ConstRel c' c o.ty g P (l.val c' σ' e')
-  agg : ∀ x ty o, S.agg.lookup x = some (ty, o) → ∀ v, e[x]? = some v →
+  agg : ∀ x ty o, S.agg.lookup x = some (ty, o) → (o.dyn = [] ∨ x ∈ st.loc) → ∀ v, e[x]? = some v →
     ∃ g P init, (∀ g0, o.root = .global g0 → o.dyn = [] → g = g0 ∧ P = o.path) ∧
       (∀ l, o.exp = .ok l → ConstRel c' c ty g P (l.val c' σ' e')) ∧
       (∃ gl, c.global? g = some gl ∧ evalConstPath c.structs gl.ty gl.init P = .ok ty init) ∧
       ginitToVal c.structs sizeFuel ty init = some v
-  lin : LinInv c' fx.refParams σ' e' st.lin
+  lin : LinInv c' fx.refParams st.fz σ' e' st.lin
+  locFz : ∀ x ∈ st.loc, (∀ o, S.org.lookup x = some o → ∀ y ∈ o.dyn, y.1 ∈ st.fz) ∧
+    (∀ ty o, S.agg.lookup x = some (ty, o) → ∀ y ∈ o.dyn, y.1 ∈ st.fz)
 
 end Fe.Sonatina.Stage3.Place.ConstData
