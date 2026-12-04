@@ -264,13 +264,14 @@ end sim
 /-! ## The check -/
 
 /-- `f₂` is `f₁` with the constant flags substituted and the dead statements removed. -/
-def checkFunc (structs : List (String × List Ty)) (f₁ f₂ : HFunc) : Bool :=
-  AdceH.checkFunc structs (mapFunc f₁) f₂
+def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ f₂ : HFunc) : Bool :=
+  AdceH.checkFunc structs globals (mapFunc f₁) f₂
 
-theorem checkFunc_sound {structs : List (String × List Ty)} {f₁ f₂ : HFunc}
-    (h : checkFunc structs f₁ f₂ = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) :
+theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f₁ f₂ : HFunc}
+    (h : checkFunc structs globals f₁ f₂ = true) (c : H.Ctx) (I : ExecutionEnv)
+    (hc : c.structs = structs) (hg : c.globals = globals) :
     FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f₂ f₁ :=
-  FuncSim.trans_eqWith (AdceH.checkFunc_sound h c I hc) (constProp_funcSim c I f₁)
+  FuncSim.trans_eqWith (AdceH.checkFunc_sound h c I hc hg) (constProp_funcSim c I f₁)
 
 /-- Why a function of the output section is not the input's with its flags folded: each is the input's
     function of its name, or the substitution and the removal of the dead statements (`checkFunc`). -/
@@ -279,8 +280,8 @@ def secWhy (S₁ S₂ : HSection) : Option (String × String) :=
     match S₁.module.funcN f₂.name with
     | none => some (f₂.name, "a function the input does not have")
     | some f₁ =>
-      if decide (f₁ = f₂) || checkFunc S₂.module.structs f₁ f₂ then none
-      else some (f₂.name, (AdceH.whyFunc S₂.module.structs (mapFunc f₁) f₂).getD "the flags differ")
+      if decide (f₁ = f₂) || checkFunc S₂.module.structs S₂.module.globals f₁ f₂ then none
+      else some (f₂.name, (AdceH.whyFunc S₂.module.structs S₂.module.globals (mapFunc f₁) f₂).getD "the flags differ")
 
 theorem secWhy_sound {S₁ S₂ : HSection} (h : secWhy S₁ S₂ = none) (hent : S₂.entry = S₁.entry)
     (hsym : S₂.symbols = S₁.symbols) (hstr : S₂.module.structs = S₁.module.structs)
@@ -297,12 +298,12 @@ theorem secWhy_sound {S₁ S₂ : HSection} (h : secWhy S₁ S₂ = none) (hent 
   · simp [hf] at this
   · rw [hf] at this
     refine ⟨f₁, hname ▸ hf, fun I => ?_⟩
-    have hc : (decide (f₁ = f₂) || checkFunc S₂.module.structs f₁ f₂) = true := by
+    have hc : (decide (f₁ = f₂) || checkFunc S₂.module.structs S₂.module.globals f₁ f₂) = true := by
       by_contra hn
       simp [hn] at this
     rcases Bool.or_eq_true_iff.1 hc with hd | hd
     · obtain rfl := of_decide_eq_true hd
       exact FuncSim.refl (fundH _ I) f₁ _
-    · exact checkFunc_sound hd S₁.ctx I (by simp [H.HSection.ctx, ← hstr]) _
+    · exact checkFunc_sound hd S₁.ctx I (by simp [H.HSection.ctx, ← hstr]) (by simp [H.HSection.ctx, hglob]) _
 
 end Fe.Sonatina.Stage3.Place.FoldConst

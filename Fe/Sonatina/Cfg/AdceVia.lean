@@ -34,15 +34,16 @@ def infer (f f' : HFunc) : Option HFunc :=
     | none => { b with phis := [], body := [] } }
 
 /-- The check of a dead code step that also removes the blocks it empties. -/
-def checkFunc (structs : List (String × List Ty)) (f f' : HFunc) : Bool :=
-  checkVia (AdceH.checkFunc structs) checkTunnelH infer f f'
+def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
+  checkVia (AdceH.checkFunc structs globals) checkTunnelH infer f f'
 
 /-- An accepted pair is a `FuncSim` at equality with the output's environment binding less, in every
-    context whose struct types are `structs`. -/
-theorem checkFunc_sound {structs : List (String × List Ty)} {f f' : HFunc}
-    (h : checkFunc structs f f' = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) :
+    context whose struct types are `structs` and globals `globals`. -/
+theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
+    (h : checkFunc structs globals f f' = true) (c : H.Ctx) (I : ExecutionEnv)
+    (hc : c.structs = structs) (hg : c.globals = globals) :
     FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f' f :=
   checkVia_funcSim (E₁ := Rel.subEnv (HLang c I)) (E₂ := Eq) (E₃ := Rel.subEnv (HLang c I))
-    (fun _ _ hg => AdceH.checkFunc_sound hg c I hc) (fun _ _ hg => tunnelH_funcSim hg c I) h
+    (fun _ _ h' => AdceH.checkFunc_sound h' c I hc hg) (fun _ _ h' => tunnelH_funcSim h' c I) h
 
 end Fe.Sonatina.Cfg.AdceVia

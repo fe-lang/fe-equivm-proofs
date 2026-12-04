@@ -6,9 +6,10 @@ import Fe.Sonatina.Stage3.Steps.S13
 
 `slice2_sound` takes the bytes to the handover object `h` before the last edge split.  The
 sidecar's record of the four earlier passes (`Pre.Rec`, `Pre.lean`) gives the object `r.before h`
-before `fold_fresh`; `Pre.check r h` accepts `fold_fresh`, `promote_mallocs` and `unit_erasure` only
-when they changed nothing, so that their object is the one after them
-(`Pre.Changed.before_of_isEmpty`), and `keccak_words` when `S11a.checkUpdate` accepts it; `slice3a_sound` is `slice2_sound` for the object before them.  Each pass has its own
+before `fold_fresh`; `Pre.check r h` accepts `fold_fresh` and `unit_erasure` only when they changed nothing,
+so that their object is the one after them (`Pre.Changed.before_of_isEmpty`), `keccak_words` when
+`S11a.checkUpdate` accepts it and `promote_mallocs` when `S11b.checkUpdate` accepts it; `slice3a_sound` is
+`slice2_sound` for the object before them.  Each pass has its own
 soundness lemma, `checkX h c = true → ObjRefines (c.before h) h` for the object `h` after the pass,
 the shape a pass with a real checker proves in its place; `check_sound` chains them, so that the
 theorems keep their statements when a pass gets one.
@@ -42,8 +43,8 @@ theorem checkKeccakWords_sound {h : H.Object} {c : Changed} (hc : checkKeccakWor
 
 theorem checkPromoteMallocs_sound {h : H.Object} {c : Changed}
     (hc : checkPromoteMallocs h c = true) : ObjRefines (c.before h) h := by
-  rw [Changed.before_of_isEmpty hc]
-  exact ObjRefines.refl h
+  rw [Changed.before_eq]
+  exact S11b.checkUpdate_sound hc
 
 theorem checkUnitErasure_sound {h : H.Object} {c : Changed} (hc : checkUnitErasure h c = true) :
     ObjRefines (c.before h) h := by
@@ -52,12 +53,12 @@ theorem checkUnitErasure_sound {h : H.Object} {c : Changed} (hc : checkUnitErasu
 
 /-- An accepted record is a step: every run of `h`'s runtime and constructor, `h` being the object
     before the edge split, is matched by a run of the object before `fold_fresh`. -/
-theorem check_sound {r : Rec} {h : H.Object} (hc : check r h = true) :
-    ObjRefines (r.before h) h := by
+theorem check_sound (rc ic : ByteArray) {r : Rec} {h : H.Object} (hc : check r h = true) :
+    ObjRefinesQ rc ic (r.before h) h := by
   simp only [check, Bool.and_eq_true] at hc
   obtain ⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩ := hc
-  exact (checkFoldFresh_sound h₁).trans ((checkKeccakWords_sound h₂).trans
-    ((checkPromoteMallocs_sound h₃).trans (checkUnitErasure_sound h₄)))
+  exact (checkFoldFresh_sound h₁).toIf.trans ((checkKeccakWords_sound h₂).toIf.trans
+    ((checkPromoteMallocs_sound h₃).toIf.trans (checkUnitErasure_sound h₄).toIf))
 
 /-- A record with no step leaves the object as it was: the object before `fold_fresh` is the one
     before the edge split. -/
@@ -88,8 +89,8 @@ theorem slice3a_sound {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {rr ri : Rec
     RefinesOnH .P1 (s.code "runtime") (r.before h) CalldataFits ∧
       RefinesDeployH .P1 (s.code "init") (r.before h) (fun _ => True) CalldataFits := by
   obtain ⟨hR, hD⟩ := slice2_sound hv hc hp he
-  have hr := Pre.check_sound (h := h) hpre
-  exact ⟨hR.of_refines hr, hD.of_refines hr⟩
+  have hr := Pre.check_sound (s.code "runtime") (s.code "init") (h := h) hpre
+  exact ⟨hR.of_frame hr, hD.of_frame hr⟩
 
 /-- `slice2_deploy_code` for the object `r.before h` before `fold_fresh`: a deployment by the init
     bytes that succeeds returns the runtime bytes as the code, unless, under the call's real feed,
@@ -107,7 +108,7 @@ theorem slice3a_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {rr ri
         (r.before h).Deploy args I (World.init σ A feed) .exhausted) := by
   rcases slice2_deploy_code hv hc hp hd he hI ho hperm hcf hx with hcode | ⟨feed, hreal, hex⟩
   · exact .inl hcode
-  · exact .inr ⟨feed, hreal, (Pre.check_sound (h := h) hpre).deploy_excuse hex⟩
+  · exact .inr ⟨feed, hreal, (Pre.check_sound (s.code "runtime") (s.code "init") (h := h) hpre).deploy_excuse hI hcf hex⟩
 
 /-- An accepted edge split: the code reads each global of the sections of `h'` at its symbol (`placeCheck`
     has `embedsGlobals`: `globalsRead_of_placeCheck`), so it does those of `h` (`S13.globalsRead_of_check`)

@@ -52,7 +52,7 @@ def preRefusals (r : Pre.Rec) (h : H.Object) : List (Nat × Verdict) :=
   let h₁ := r.keccakWords.before h₂
   [(plFold, Pre.whyChanged "fold_fresh" (Pre.checkFoldFresh h₁ r.foldFresh) r.foldFresh),
    (plFold + 1, (Pre.whyKeccakWords h₂ r.keccakWords).map fun (s, d) => ("keccak_words", s, d)),
-   (plFold + 2, Pre.whyChanged "promote_mallocs" (Pre.checkPromoteMallocs h₃ r.promoteMallocs) r.promoteMallocs),
+   (plFold + 2, (Pre.whyPromoteMallocs h₃ r.promoteMallocs).map fun (s, d) => ("promote_mallocs", s, d)),
    (plFold + 3, Pre.whyChanged "unit_erasure" (Pre.checkUnitErasure h r.unitErasure) r.unitErasure)]
 
 /-- Each function a step of a pass of a group lists, with whether the checker of the step's kind accepts it alone: the place and

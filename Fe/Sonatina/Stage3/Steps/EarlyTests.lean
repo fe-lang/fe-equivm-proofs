@@ -320,7 +320,8 @@ def recOf (t0 t1 t2 : String) (agg : List HFunc := []) (d : List HFunc := [readF
 /-! ## The checkers of the passes of the groups
 
 Each step of a pass is checked by the checker of its kind: `adce` and `aggregate_scalarize` by `AdceNorm`, `cfg_cleanup` by `Merge`,
-`mem_adce` and `mem_cfg_cleanup` by `AdceNorm` and `Merge`, the functions `prune_funcs` dropped by `Prune`.  A pass with a step of
+`mem_adce` and `mem_cfg_cleanup` by `AdceNorm` and `Merge`, `load_store` at place 65 by `AdceNorm` (dead `evm_malloc`s), the functions
+`prune_funcs` dropped by `Prune`.  A pass with a step of
 another kind refuses it, with the kind as the reason, even if covered steps come before; a step that lists no function is accepted. -/
 
 #eval show IO Unit from do
@@ -341,17 +342,45 @@ another kind refuses it, with the kind as the reason, even if covered steps come
   -- `cfg_cleanup` (the first pass): two blocks merged (`Merge`)
   accepts "cfg_cleanup: two blocks merged" (at' 0 [⟨"cfg_cleanup", l m1⟩]) (objOf m2)
   refuses "cfg_cleanup: another function" (at' 0 [⟨"cfg_cleanup", l m3⟩]) (objOf m2) "cfg_cleanup" "cfg_cleanup: main: "
-  -- `sccp` (the seventh pass): `adce` and `cfg_cleanup` are covered, `sccp_fold` and `sccp_prune` are not
+  -- `sccp` (the seventh pass): `adce` and `cfg_cleanup` are covered, `sccp_fold` only for the `gep` fold (`GepFold`), `sccp_prune` not
   let sccp := fun ss => at' 6 ss
   accepts "sccp: a dead statement" (sccp [⟨"adce", l (withDead m1)⟩]) (objOf m1)
   accepts "sccp: a dead statement, then the blocks merged" (sccp [⟨"adce", l (withDead m1)⟩, ⟨"cfg_cleanup", l m1⟩]) (objOf m2)
   accepts "sccp: a step that lists no function" (sccp [⟨"sccp_fold", ⟨[], []⟩⟩, ⟨"adce", l (withDead m1)⟩]) (objOf m1)
-  refuses "sccp: a fold" (sccp [⟨"sccp_fold", l m1⟩]) (objOf m1) "sccp" "sccp_fold: main: no checker for the step kind sccp_fold"
-  refuses "sccp: a fold after a covered step" (sccp [⟨"adce", l (withDead m1)⟩, ⟨"sccp_fold", l m1⟩]) (objOf m1) "sccp"
-    "sccp_fold: main: no checker for the step kind sccp_fold"
+  accepts "sccp: a fold that changes nothing" (sccp [⟨"sccp_fold", l m1⟩]) (objOf m1)
+  refuses "sccp: a fold of another shape" (sccp [⟨"sccp_fold", l m3⟩]) (objOf m1) "sccp"
+    "sccp_fold: main: a change other than a `gep` with zero indices"
+  refuses "sccp: a fold before a covered step" (sccp [⟨"sccp_fold", l m3⟩, ⟨"adce", l (withDead m1)⟩]) (objOf m1) "sccp"
+    "sccp_fold: main: a change other than a `gep` with zero indices"
   refuses "sccp: a prune" (sccp [⟨"sccp_prune", l m1⟩, ⟨"adce", l (withDead m1)⟩]) (objOf m1) "sccp"
     "sccp_prune: main: no checker for the step kind sccp_prune"
   refuses "sccp: a covered step the checker refuses" (sccp [⟨"adce", l m3⟩]) (objOf m1) "sccp" "adce: main: "
+  -- `cfg_cleanup` also substitutes trivial phis (`TrivPhi`, `s3/adcex`)
+  let trivPre : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        jump block1;
+
+    block1:
+        v1.i256 = phi (0.i256 block0);
+        v2.i256 = add v1 v0;
+        return v2;
+}
+"
+  let trivPost : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        jump block1;
+
+    block1:
+        v2.i256 = add 0.i256 v0;
+        return v2;
+}
+"
+  accepts "sccp: a trivial phi" (sccp [⟨"cfg_cleanup", l trivPre⟩]) (objOf trivPost)
+  accepts "cfg_cleanup: a trivial phi" (at' 0 [⟨"cfg_cleanup", l trivPre⟩]) (objOf trivPost)
+  refuses "sccp: a phi of another immediate" (sccp [⟨"cfg_cleanup", l (trivPre.replace "phi (0.i256 block0)" "phi (1.i256 block0)")⟩])
+    (objOf trivPost) "sccp" "cfg_cleanup: main: "
   -- the steps are checked one after the other, each given the object after it: a function the second lists, as the first leaves it
   accepts "sccp: two steps of one function" (sccp [⟨"adce", l (withDead (withDead m1 "v8.i256 = add v0 9.i256;"))⟩,
     ⟨"adce", l (withDead m1)⟩]) (objOf m1)
@@ -368,6 +397,25 @@ another kind refuses it, with the kind as the reason, even if covered steps come
     unless p == "dead_alloca_trees" && (r.splitOn "dead_slots: main: no checker for the step kind dead_slots").length > 1 do
       fail s!"dead_alloca_trees: dead_slots: `{p}`, `{r}`"
   | none => fail "dead_alloca_trees: dead_slots accepted"
+  -- the last `load_store` of the raw cleanup (the twenty-second pass, place 65) removes dead `evm_malloc`s: `AdceNorm`
+  let atLast (ss : List Group.Sub) : List Group.Step := (Group.empty rawPcs).set 21 (.step ⟨ss, ⟨[], []⟩⟩)
+  unless Group.check rawPcs (atLast [⟨"load_store", l (withDead m1 "v8.*i256 = evm_malloc 32.i256;")⟩]) (objOf m1) &&
+      (Group.why rawPcs (atLast [⟨"load_store", l (withDead m1 "v8.*i256 = evm_malloc 32.i256;")⟩]) (objOf m1)).isNone do
+    fail "load_store: a dead evm_malloc"
+  -- not an `evm_malloc` of a variable size, nor a store: the step is refused by `AdceNorm`, not for lack of a checker
+  for dead in ["v8.*i256 = evm_malloc v0;", "v8.i256 = evm_sload 0.i256;\n        mstore v0 v8 i256;"] do
+    match Group.why rawPcs (atLast [⟨"load_store", l (withDead m1 dead)⟩]) (objOf m1) with
+    | some (p, _, r) =>
+      unless p == "load_store" && (r.splitOn "load_store: main: ").length > 1 &&
+          (r.splitOn "no checker for the step kind").length == 1 do
+        fail s!"load_store: {dead}: `{p}`, `{r}`"
+    | none => fail s!"load_store: {dead} accepted"
+  -- the other `load_store` passes have no checker
+  match Group.why rawPcs ((Group.empty rawPcs).set 7 (.step ⟨[⟨"load_store", l m1⟩], ⟨[], []⟩⟩)) (objOf m1) with
+  | some (p, _, r) =>
+    unless p == "load_store" && (r.splitOn "no checker for the step kind load_store").length > 1 do
+      fail s!"load_store at place 51: `{p}`, `{r}`"
+  | none => fail "load_store at place 51 accepted"
   -- the word terminals' pass (`reuse_terminal_word_buffers`, the twentieth) has `ReuseWord`'s checker: it accepts a function as it is,
   -- and refuses one that is not the pass's rewrite (`m3` is not `m1` with a pair replaced)
   let atReuse (ss : List Group.Sub) : List Group.Step := (Group.empty rawPcs).set 19 (.step ⟨ss, ⟨[], []⟩⟩)

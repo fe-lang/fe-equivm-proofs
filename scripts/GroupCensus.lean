@@ -12,7 +12,7 @@ import Fe.Sonatina.Stage3.Steps.Prune
 /-!
 # The census of the function steps of the 71 passes, and what the existing checkers accept as they are
 
-`lake lean scripts/GroupCensus.lean -- --run scripts/GroupCensus.lean [--standin] ROOT…`: for each sidecar (`*.sidecar.json`,
+`lake lean scripts/GroupCensus.lean -- --run scripts/GroupCensus.lean ROOT…`: for each sidecar (`*.sidecar.json`,
 version 12) under each `ROOT` and each section, every function step of the first 66 passes (the groups and every other pass
 before the last five), as `(pass, step kind, function)`, with the text of the function before the step (the output of the
 last step that listed it, else the text before the pass) and the step's `out`.  Both texts are read as H functions
@@ -22,9 +22,7 @@ function alone (the checkers read the function by name, and `structs` of the dec
     N `AdceNorm`, L `AdceAlloc`, V `AdceVia`, H `AdceH`, T `Tunnel`, M `Merge`, R `Trim`, F `FoldConst.checkFunc`, P `Prune`
 
 `P` is for the functions a pass dropped (`removed`): accepted when none has the name of a function the pass leaves.
-`--standin` replaces each word terminal (`evm_return_word w`, `evm_revert_bare_word w`) by `evm_return w w` or
-`evm_revert w w` in the whole text first, so that H can read it: the checkers that look at uses (the dead code ones) decide as if
-the terminal used `w`.  Prints one line per function step, tab separated:
+Prints one line per function step, tab separated:
 
     path, section, place, pass, step kind, function, status, same, bits
 
@@ -34,18 +32,6 @@ prints `# path: error`.  `w` in the path column's suffix marks a sidecar with a 
 -/
 
 open Lean Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place Fe.Sonatina.Stage3.Place.S13
-
-/-- `text` with each word terminal replaced by a terminal H reads that uses the same operand. -/
-def standIn (text : String) : String :=
-  let one (marker repl : String) (t : String) : String :=
-    match t.splitOn marker with
-    | [] => t
-    | first :: rest =>
-      first ++ String.join (rest.map fun piece =>
-        let op := piece.takeWhile (· != ';')
-        let tail := piece.drop op.length
-        s!"{repl} {op} {op}{tail}")
-  one "evm_revert_bare_word " "evm_revert" (one "evm_return_word " "evm_return" text)
 
 /-- A section that holds the function `f` alone, with the struct types `ds`. -/
 def mini (ds : Early.Head.Decls) (f : HFunc) : HSection :=
@@ -58,7 +44,7 @@ def bitsOf (ds : Early.Head.Decls) (f f' : HFunc) : String :=
   let b (x : Bool) : String := if x then "1" else "0"
   b (AdceNorm.checkUpdate h [f] []) ++ b (AdceAlloc.checkUpdate h [f] []) ++ b (AdceVia.checkUpdate h [f] []) ++
     b (Cfg.AdceH.checkUpdate h [f] []) ++ b (Tunnel.checkUpdate h [f] []) ++ b (Merge.checkUpdate h [f] []) ++
-    b (Trim.checkUpdate h [f] []) ++ b (FoldConst.checkFunc ds.structs f f') ++ "-"
+    b (Trim.checkUpdate h [f] []) ++ b (FoldConst.checkFunc ds.structs ds.globals f f') ++ "-"
 
 def censusSection (path sec : String) (w : Bool) (pre : PreSteps) : Except String (Array String) := do
   let ps := pre.early.passes
@@ -104,14 +90,10 @@ def sidecarsUnder (root : String) : IO (Array System.FilePath) := do
   return (fs.filter fun p => p.toString.endsWith ".sidecar.json").qsort (·.toString < ·.toString)
 
 def main (args : List String) : IO Unit := do
-  let (standin, roots) := match args with
-    | "--standin" :: rest => (true, rest)
-    | rest => (false, rest)
-  for root in roots do
+  for root in args do
     for p in ← sidecarsUnder root do
       let text ← IO.FS.readFile p
       let w := ["evm_return_word", "evm_revert_bare_word"].any fun m => (text.splitOn m).length > 1
-      let text := if standin then standIn text else text
       let res : Except String (Array String) := do
         let json ← Json.parse text
         let sections ← json.getObjValAs? (Array Json) "sections"

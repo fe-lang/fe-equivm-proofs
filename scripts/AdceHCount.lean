@@ -76,7 +76,7 @@ def readFunc (text : String) : Except String HFunc := do
   | _ => throw "a snapshot of one function"
 
 /-- The class of a removed statement, and whether the check can remove it. -/
-def classOf (structs : List (String × List Ty)) (f : HFunc) (s : HStmt) : String :=
+def classOf (structs : List (String × List Ty)) (globals : List HGlobal) (f : HFunc) (s : HStmt) : String :=
   let c := match s.inst with
     | .aggMake .. => "agg.make"
     | .extractConst .. => "extract_value"
@@ -93,7 +93,7 @@ def classOf (structs : List (String × List Ty)) (f : HFunc) (s : HStmt) : Strin
     | .base (.mstore ..) | .base (.memzero ..) => "store"
     | .mloadBytes .. | .base (.keccakWords _) => "memory or hash read"
     | _ => "other"
-  if rmInst structs f.decls s then c else s!"{c} [not removable]"
+  if rmInst structs globals f.decls s then c else s!"{c} [not removable]"
 
 /-- The statements the output lacks, in the order the check matches them. -/
 def removedStmts : List HStmt → List HStmt → List HStmt
@@ -107,16 +107,16 @@ def removedPhis : List Phi → List Phi → List Phi
   | a :: inp, o :: out => if a = o then removedPhis inp out else a :: removedPhis inp (o :: out)
 
 /-- What a removed block is, for the pairs that remove blocks. -/
-def blockClass (structs : List (String × List Ty)) (f : HFunc) (b : HBlock) : String :=
+def blockClass (structs : List (String × List Ty)) (globals : List HGlobal) (f : HFunc) (b : HBlock) : String :=
   match b.term with
   | .base (.jump _) =>
     if b.phis.isEmpty && b.body.isEmpty then "lone jump"
-    else if b.phis.all (rmPhi structs f.decls) && b.body.all (rmInst structs f.decls) then
+    else if b.phis.all (rmPhi structs f.decls) && b.body.all (rmInst structs globals f.decls) then
       "jump block of removable phis and statements"
     else "jump block with other statements"
   | .base (.br ..) | .base (.brTable ..) =>
     if b.phis.isEmpty && b.body.isEmpty then "branch block, no statements"
-    else if b.phis.all (rmPhi structs f.decls) && b.body.all (rmInst structs f.decls) then
+    else if b.phis.all (rmPhi structs f.decls) && b.body.all (rmInst structs globals f.decls) then
       "branch block of removable phis and statements"
     else "branch block with other statements"
   | _ => "block ending in another terminator"
@@ -144,9 +144,9 @@ def removedCycle (f : HFunc) (rm : List Nat) : Bool :=
 
 /-- The statements of the output's kept blocks are the input's minus removable ones, so that
     only the blocks and the terminators and phis differ (the phis' operands may differ too). -/
-def keptBodiesOk (structs : List (String × List Ty)) (f f' : HFunc) : Bool :=
+def keptBodiesOk (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
   f'.blocks.all fun b' => match f.blocks.find? (·.id == b'.id) with
-    | some b => mergeOk (fun s => rmInst structs f.decls s) b.body b'.body
+    | some b => mergeOk (fun s => rmInst structs globals f.decls s) b.body b'.body
     | none => false
 
 def main (args : List String) : IO Unit := do
@@ -176,18 +176,18 @@ def main (args : List String) : IO Unit := do
       match (do
           let json ← Json.parse text
           let sections ← json.getObjValAs? (Array Json) "sections"
-          let mut out : List (String × List (String × List Ty) × List (String × String × String)) := []
+          let mut out : List (String × List (String × List Ty) × List HGlobal × List (String × String × String)) := []
           for s in sections do
             let name ← s.getObjValAs? String "name"
             let low ← s.getObjVal? "lowering"
             let module ← H.Parse.parseModule (← low.getObjValAs? String "source_ir")
             let (decls, prs) ← adcePairs (← low.getObjVal? "pre_machine_steps") evm
-            let structs ← if evm then pure (← H.Parse.parseModule decls).structs else pure module.structs
-            out := out ++ [(name, structs, prs)]
+            let m ← if evm then H.Parse.parseModule decls else pure module
+            out := out ++ [(name, m.structs, m.globals, prs)]
           return out : Except String _) with
       | .error e => IO.println s!"{p}\tunreadable\t{e}"; unreadable := unreadable + 1
       | .ok secs =>
-        for (sec, structs, prs) in secs do
+        for (sec, structs, globals, prs) in secs do
           for (name, before, after) in prs do
             pairs := pairs + 1
             match readFunc before, readFunc after with
@@ -197,13 +197,13 @@ def main (args : List String) : IO Unit := do
                 let key := s!"{p} {sec} {name}"
                 let rm := f.blocks.filter fun b => !(f'.blocks.any (·.id == b.id))
                 for b in rm do
-                  blockCls := bump blockCls (blockClass structs f b) key
+                  blockCls := bump blockCls (blockClass structs globals f b) key
                   for st in b.body do
-                    inBlockCls := bump inBlockCls (classOf structs f st) key
+                    inBlockCls := bump inBlockCls (classOf structs globals f st) key
                 for (b, b') in (f.blocks.filter fun b => f'.blocks.any (·.id == b.id)).filterMap
                     (fun b => (f'.blocks.find? (·.id == b.id)).map (b, ·)) do
                   for st in removedStmts b.body b'.body do
-                    keptCls := bump keptCls (classOf structs f st) key
+                    keptCls := bump keptCls (classOf structs globals f st) key
                 let mut tc : List String := []
                 for b' in f'.blocks do
                   if let some b := f.blocks.find? (·.id == b'.id) then
@@ -211,13 +211,13 @@ def main (args : List String) : IO Unit := do
                       let k := termClass b'.term b.term
                       termCls := bump termCls k key
                       tc := tc ++ [k]
-                let rcs := (rm.map (blockClass structs f)).eraseDups
+                let rcs := (rm.map (blockClass structs globals f)).eraseDups
                 pairCls := bump pairCls
-                  s!"removed blocks: {rcs}; terminator changes: {tc.eraseDups}; kept statements removable-only: {keptBodiesOk structs f f'}; removed blocks on a cycle: {removedCycle f (rm.map (·.id))}; output passes hPre: {hPre f'}" key
+                  s!"removed blocks: {rcs}; terminator changes: {tc.eraseDups}; kept statements removable-only: {keptBodiesOk structs globals f f'}; removed blocks on a cycle: {removedCycle f (rm.map (·.id))}; output passes hPre: {hPre f'}" key
               else
                 same := same + 1
-                let why := whyFunc structs f f'
-                if checkFunc structs f f' != why.isNone then
+                let why := whyFunc structs globals f f'
+                if checkFunc structs globals f f' != why.isNone then
                   disagree := disagree + 1
                   IO.println s!"{p}\t{sec}\t{name}\tDISAGREES"
                 match why with
@@ -228,7 +228,7 @@ def main (args : List String) : IO Unit := do
                     IO.println s!"{p}\t{sec}\t{name}\taccepted, but the output fails hPre"
                   for (b, b') in f.blocks.zip f'.blocks do
                     for s in removedStmts b.body b'.body do
-                      classes := bump classes (classOf structs f s) s!"{p} {sec} {name}"
+                      classes := bump classes (classOf structs globals f s) s!"{p} {sec} {name}"
                     removedPhiCount := removedPhiCount + (removedPhis b.phis b'.phis).length
                 | some w =>
                   rej := rej + 1

@@ -28,33 +28,39 @@ open Fe.Sonatina Fe.Sonatina.H
 def hdr (types : List String) : String :=
   "\n".intercalate (["target = \"evm-ethereum-osaka\"", "evm_fixed_memory_limit = 0x0"] ++ types) ++ "\n"
 
-/-- The struct table and the first function of a module text with these type declarations. -/
-def readFn (types : List String) (fn : String) : List (String × List Ty) × HFunc :=
+/-- The struct table, the globals and the first function of a module text with these declarations. -/
+def readMod (types : List String) (fn : String) :
+    List (String × List Ty) × List HGlobal × HFunc :=
   match H.Parse.parseModule (hdr types ++ fn) with
-  | .ok m => (m.structs, m.funcs.head?.getD default)
+  | .ok m => (m.structs, m.globals, m.funcs.head?.getD default)
   | .error e => panic! e
 
+/-- The struct table and the first function of a module text with these declarations. -/
+def readFn (types : List String) (fn : String) : List (String × List Ty) × HFunc :=
+  let (s, _, f) := readMod types fn
+  (s, f)
+
 def why (types : List String) (pre post : String) : Option String :=
-  let (s, f) := readFn types pre
-  whyFunc s f (readFn types post).2
+  let (s, g, f) := readMod types pre
+  whyFunc s g f (readFn types post).2
 
 /-- `checkFunc` and `whyFunc` agree. -/
 def agree (types : List String) (pre post : String) : Bool :=
-  let (s, f) := readFn types pre
-  checkFunc s f (readFn types post).2 == (why types pre post).isNone
+  let (s, g, f) := readMod types pre
+  checkFunc s g f (readFn types post).2 == (why types pre post).isNone
 
 def has (s sub : String) : Bool := (s.splitOn sub).length > 1
 
 def accepts (types : List String) (pre post : String) : Bool :=
-  let (s, f) := readFn types pre
-  (checkFunc s f (readFn types post).2 && agree types pre post) ||
+  let (s, g, f) := readMod types pre
+  (checkFunc s g f (readFn types post).2 && agree types pre post) ||
     dbgTrace s!"rejected: {repr (why types pre post)}" fun _ => false
 
 /-- The pair is rejected, with a reason that contains `r`. -/
 def rejects (r : String) (types : List String) (pre post : String) : Bool :=
-  let (s, f) := readFn types pre
+  let (s, g, f) := readMod types pre
   let w := why types pre post
-  (!checkFunc s f (readFn types post).2 && agree types pre post && w.any (has · r)) ||
+  (!checkFunc s g f (readFn types post).2 && agree types pre post && w.any (has · r)) ||
     dbgTrace s!"expected {repr r}, got {repr w}" fun _ => false
 
 def l1 : List String := ["type @layout_1 = {i256};"]
@@ -209,6 +215,98 @@ func private %f(v0.*@layout_2) -> i256 {
 }
 "
 #guard accepts l2 gepPre gepPost
+
+/-- A dead `gep` with a variable index through an array, as the `adce` of the corpus's place 59 removes it
+    (`gep v41 0.i256 v104`), and through the pointer. -/
+def gepArrPre (idx : String) : String := "
+func private %f(v0.*[i256; 8], v9.i256) -> i256 {
+    block0:
+        v1.*i256 = gep v0 @IDX@;
+        v2.i256 = call %g;
+        return v2;
+}
+".replace "@IDX@" idx
+def gepArrPost : String := "
+func private %f(v0.*[i256; 8], v9.i256) -> i256 {
+    block0:
+        v2.i256 = call %g;
+        return v2;
+}
+"
+#guard accepts [] (gepArrPre "0.i256 v9") gepArrPost
+#guard accepts [] (gepArrPre "v9 v9") gepArrPost
+#guard accepts [] (gepArrPre "0.i256 3.i256") gepArrPost
+-- a variable index through a struct field, after an array one
+def gepArrStructPre (idx : String) : String := "
+func private %f(v0.*[@layout_2; 4], v9.i256) -> i256 {
+    block0:
+        v1.*i256 = gep v0 @IDX@;
+        v2.i256 = call %g;
+        return v2;
+}
+".replace "@IDX@" idx
+def gepArrStructPost : String := "
+func private %f(v0.*[@layout_2; 4], v9.i256) -> i256 {
+    block0:
+        v2.i256 = call %g;
+        return v2;
+}
+"
+#guard accepts l2 (gepArrStructPre "0.i256 v9 1.i256") gepArrStructPost
+#guard rejects "a variable index through a struct" l2 (gepArrStructPre "0.i256 v9 v9") gepArrStructPost
+#guard rejects "a variable index through a struct" l2 (gepArrStructPre "0.i256 v9 2.i256") gepArrStructPost
+-- an index through a scalar
+#guard rejects "a variable index through a struct" [] (gepArrPre "0.i256 v9 v9") gepArrPost
+-- an index that is an aggregate
+#guard rejects "a variable index through a struct" l1
+  ((gepArrPre "0.i256 v9").replace "v9.i256" "v9.@layout_1") (gepArrPost.replace "v9.i256" "v9.@layout_1")
+
+/-! ## Constant references (`s3/adcex`): dead `const.ref`, `const.proj` and `const.index` -/
+
+def cTypes : List String :=
+  ["type @p = {i64, i256};", "global private const [i64; 3] $a = [10, 20, 30];",
+   "global private const @p $s = {7, 8};"]
+
+def constPre (body : String) : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        @BODY@
+        v2.i256 = call %g;
+        return v2;
+}
+".replace "@BODY@" body
+def constPost : String := constPre ""
+
+#guard accepts cTypes (constPre "v1.constref<[i64; 3]> = const.ref $a;") constPost
+#guard accepts cTypes (constPre "v1.constref<@p> = const.ref $s;") constPost
+-- the corpus's chains: a reference, then an element of it, then a field
+#guard accepts cTypes (constPre "v1.constref<[i64; 3]> = const.ref $a;\n        v3.constref<i64> = const.index v1 1.i256;") constPost
+#guard accepts cTypes (constPre "v1.constref<[i64; 3]> = const.ref $a;\n        v3.constref<i64> = const.index v1 v0;") constPost
+#guard accepts cTypes (constPre "v1.constref<@p> = const.ref $s;\n        v3.constref<i64> = const.proj v1 0.i256;") constPost
+#guard accepts cTypes (constPre "v1.constref<@p> = const.ref $s;\n        v3.constref<i256> = const.proj v1 1.i256;") constPost
+-- rejected: a field past the struct's, a variable field index
+-- a `const.load` is not removed (it may be `ub` or stuck: not proved removable)
+#guard rejects "a const.load may be stuck" cTypes
+  (constPre "v1.constref<[i64; 3]> = const.ref $a;\n        v3.constref<i64> = const.index v1 1.i256;\n        v4.i64 = const.load v3;")
+  (constPre "v1.constref<[i64; 3]> = const.ref $a;\n        v3.constref<i64> = const.index v1 1.i256;")
+#guard rejects "a const.proj of a base" cTypes
+  (constPre "v1.constref<@p> = const.ref $s;\n        v3.constref<i64> = const.proj v1 5.i256;") constPost
+#guard rejects "a const.proj of a base" cTypes
+  (constPre "v1.constref<@p> = const.ref $s;\n        v3.constref<i64> = const.proj v1 v0;") constPost
+-- rejected: a `const.index` of a struct; a result declared at another type than the element's
+#guard rejects "a const.index of a base" cTypes
+  (constPre "v1.constref<@p> = const.ref $s;\n        v3.constref<i64> = const.index v1 0.i256;") constPost
+#guard rejects "a const.index of a base" cTypes
+  (constPre "v1.constref<[i64; 3]> = const.ref $a;\n        v3.constref<i256> = const.index v1 0.i256;") constPost
+-- the checks that the text reader leaves to the statement: the global is the module's, of the type
+def gA : HGlobal := ⟨"a", .array (.int 64) 3, .array [.int 10, .int 20, .int 30]⟩
+#guard constRefOk [] [gA] (.constRef (.array (.int 64) 3)) (.array (.int 64) 3) "a"
+#guard !constRefOk [] [] (.constRef (.array (.int 64) 3)) (.array (.int 64) 3) "a"
+#guard !constRefOk [] [gA] (.constRef (.array (.int 64) 3)) (.array (.int 64) 3) "b"
+#guard !constRefOk [] [gA] (.constRef (.array (.int 64) 4)) (.array (.int 64) 4) "a"
+#guard !constRefOk [] [gA] (.constRef (.int 64)) (.array (.int 64) 3) "a"
+#guard !constRefOk [("t", [.constRef (.int 64)])] [⟨"t", .struct "t", .struct [.int 1]⟩] (.constRef (.struct "t"))
+  (.struct "t") "t"
 
 /-! ## Scalar statements -/
 
@@ -644,7 +742,7 @@ func private %f(v0.*@layout_2, v9.i256) -> i256 {
         return v2;
 }
 "
-#guard rejects "a gep with a variable index" l2 gepVarPre gepVarPost
+#guard rejects "a gep with an unscalar base, a variable index through a struct" l2 gepVarPre gepVarPost
 
 /-- A `gep` with a struct index past the fields. -/
 def gepOobPre : String := "
@@ -655,7 +753,7 @@ func private %f(v0.*@layout_2) -> i256 {
         return v2;
 }
 "
-#guard rejects "a gep with a variable index" l2 gepOobPre gepPost
+#guard rejects "a gep with an unscalar base, a variable index through a struct" l2 gepOobPre gepPost
 
 /-- A phi whose operand `v1` is an `i1`, not the phi's `i256`: entering the block would be stuck. -/
 def phiBadPre : String := "
@@ -729,16 +827,16 @@ def kPre : HFunc :=
 
 def kPost : HFunc := kBody []
 
-example : checkFunc [("layout_1", [.int 256])] kPre kPost = true := by decide +kernel
+example : checkFunc [("layout_1", [.int 256])] [] kPre kPost = true := by decide +kernel
 
 /-- The struct table gives the type another field: the `agg.make` has the wrong number of
     operands. -/
-example : checkFunc [("layout_1", [.int 256, .int 256])] kPre kPost = false := by decide +kernel
+example : checkFunc [("layout_1", [.int 256, .int 256])] [] kPre kPost = false := by decide +kernel
 
 /-- No struct table: the type has no fields. -/
-example : checkFunc [] kPre kPost = false := by decide +kernel
+example : checkFunc [] [] kPre kPost = false := by decide +kernel
 
 /-- The other way round (a statement added). -/
-example : checkFunc [("layout_1", [.int 256])] kPost kPre = false := by decide +kernel
+example : checkFunc [("layout_1", [.int 256])] [] kPost kPre = false := by decide +kernel
 
 end Fe.Sonatina.Cfg.AdceH.Tests

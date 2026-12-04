@@ -152,7 +152,7 @@ variable {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)} {f f' : HFunc}
 theorem drops_run (hP : hPre f = true) {b : Nat} {bb : HBlock} (hbb : f.block? b = some bb)
     (hr : (f.dom.reach.find? b).isSome = true) (st : H.State) {e' : HEnv}
     (hod : OutD c I f' e') :
-    ∀ (ds : List HStmt), (∀ d ∈ ds, RmStmt c.structs f f' d) → ∀ {k : Nat} {rest : List HStmt},
+    ∀ (ds : List HStmt), (∀ d ∈ ds, RmStmt c.structs c.globals f f' d) → ∀ {k : Nat} {rest : List HStmt},
       bb.body.drop k = ds ++ rest → ∀ {e : HEnv}, PointInv f c.structs b k e → Sub e' e →
       (∃ x, (x = .ub ∨ x = .exhausted) ∧ ExecBodyO (HLang c I) C e ds st (.halt x)) ∨
         ∃ e₂, ExecBodyO (HLang c I) C e ds st (.cont e₂ st) ∧
@@ -191,7 +191,7 @@ theorem drops_run (hP : hPre f = true) {b : Nat} {bb : HBlock} (hbb : f.block? b
 theorem body_sim {C' : CallRel (HLang c I)} (hC : CallLe (Rel.eqSub (HLang c I)) C' C)
     (hP : hPre f = true) {b : Nat} {bb : HBlock} (hbb : f.block? b = some bb)
     (hr : (f.dom.reach.find? b).isSome = true) :
-    ∀ {out inp : List HStmt}, Merge (RmStmt c.structs f f') out inp → ∀ {k : Nat},
+    ∀ {out inp : List HStmt}, Merge (RmStmt c.structs c.globals f f') out inp → ∀ {k : Nat},
       bb.body.drop k = inp → (∀ s ∈ out, ∀ d ∈ s.dsts, Defines hSyn f' d.1) →
       ∀ {e' e : (HLang c I).Env} {st : (HLang c I).St}, OutD c I f' e' →
       PointInv f c.structs b k e → Sub e' e →
@@ -384,10 +384,10 @@ theorem enter_rm {c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc} (hP : hPre f = tr
 
 /-! ## The blocks -/
 
-theorem blocks_find {structs : List (String × List Ty)} {f f' : HFunc} {id : Nat} :
-    ∀ {l' l : List HBlock}, List.Forall₂ (BlockRm structs f f') l' l → ∀ {b' : HBlock},
+theorem blocks_find {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc} {id : Nat} :
+    ∀ {l' l : List HBlock}, List.Forall₂ (BlockRm structs globals f f') l' l → ∀ {b' : HBlock},
       l'.find? (hSyn.bid · == id) = some b' →
-      ∃ b, l.find? (hSyn.bid · == id) = some b ∧ BlockRm structs f f' b' b
+      ∃ b, l.find? (hSyn.bid · == id) = some b ∧ BlockRm structs globals f f' b' b
   | _, _, .nil, _, hb => by cases hb
   | a' :: _, a :: _, .cons hr hl, b', hb => by
     simp only [List.find?_cons] at hb ⊢
@@ -398,8 +398,8 @@ theorem blocks_find {structs : List (String × List Ty)} {f f' : HFunc} {id : Na
     | true => rw [hh] at hb; cases hb; exact ⟨a, rfl, hr⟩
     | false => rw [hh] at hb; exact blocks_find hl hb
 
-theorem blocks_head {structs : List (String × List Ty)} {f f' : HFunc} :
-    ∀ {l' l : List HBlock}, List.Forall₂ (BlockRm structs f f') l' l → ∀ {b' : HBlock},
+theorem blocks_head {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc} :
+    ∀ {l' l : List HBlock}, List.Forall₂ (BlockRm structs globals f f') l' l → ∀ {b' : HBlock},
       l'.head? = some b' → ∃ b, l.head? = some b ∧ b'.id = b.id
   | _, _, .nil, _, h => by cases h
   | _ :: _, b :: _, .cons hr _, _, h => by cases h; exact ⟨b, rfl, hr.1⟩
@@ -418,7 +418,7 @@ theorem entry_phis {f : HFunc} (hP : hPre f = true) {e : HBlock} (he : f.blocks.
 /-- An accepted pair of functions is a refinement, at every call relation: from the same
     arguments and state, the output's run is the input's, which halts `ub` or goes on to the same
     result. -/
-theorem adce_sim {c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc} (hs : Spec c.structs f f') :
+theorem adce_sim {c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc} (hs : Spec c.structs c.globals f f') :
     FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f' f := by
   intro C C' hC ρ args' args st' st o' ha hst ⟨e₀', env', he₀', hp', hr'⟩
   have hF := fundH c I
@@ -525,10 +525,11 @@ theorem adce_sim {c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc} (hs : Spec c.stru
     ⟨rfl, hid, hod₀, entry_inv hs.pre hh hp, fun _ => hfirst, Rel.eqSub_env henv, rfl⟩
   exact ⟨o, ⟨e₀, env, hh, hp, ho⟩, hor⟩
 
-theorem checkFunc_sound {structs : List (String × List Ty)} {f f' : HFunc}
-    (h : checkFunc structs f f' = true) (c : H.Ctx) (I : ExecutionEnv)
-    (hc : c.structs = structs) : FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f' f := by
-  subst hc
+theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
+    (h : checkFunc structs globals f f' = true) (c : H.Ctx) (I : ExecutionEnv)
+    (hc : c.structs = structs) (hg : c.globals = globals) :
+    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f' f := by
+  subst hc hg
   exact adce_sim (checkFunc_spec h)
 
 end Fe.Sonatina.Cfg.AdceH

@@ -22,7 +22,7 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
 def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool :=
   pre.all fun f => match S'.module.func? f.name with
     | none => false
-    | some f' => decide (f' = f) || checkFunc S'.module.structs f f'
+    | some f' => decide (f' = f) || checkFunc S'.module.structs S'.module.globals f f'
 
 /-- Both sections of `h'`, with the functions `init` and `runtime` put back, are checked by
     `secCheckUpdate`. -/
@@ -58,7 +58,7 @@ theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc}
     · have := of_decide_eq_true hd
       subst this
       exact FuncSim.refl (fundH (S'.update pre).ctx I) f' _
-    · exact checkFunc_sound hc (S'.update pre).ctx I rfl _
+    · exact checkFunc_sound hc (S'.update pre).ctx I rfl rfl _
 
 /-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined
     by `h'`, when `checkUpdate` accepts them. -/

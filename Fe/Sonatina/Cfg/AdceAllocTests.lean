@@ -2,10 +2,11 @@ import Fe.Sonatina.Cfg.AdceAllocVia
 import Fe.Sonatina.Cfg.AdceHTests
 
 /-!
-# Tests of the dead `alloca` checks (`Cfg/AdceAlloc.lean`, `Cfg/AdceAllocVia.lean`, `s3/adce2`)
+# Tests of the dead allocation checks (`Cfg/AdceAlloc.lean`, `Cfg/AdceAllocVia.lean`, `s3/adce2`, `s3/adcex`)
 
-`AdceAlloc.checkFunc`, the hop that removes only `alloca`s, and `AdceAlloc.Via.checkFunc`, the dead code
-check through the injection, on hand-written pairs in the IR text syntax.
+`AdceAlloc.checkFunc`, the hop that removes only `alloca`s and `evm_malloc`s, and
+`AdceAlloc.Via.checkFunc`, the dead code check through the injection, on hand-written pairs in the IR
+text syntax.
 
 Accepted: a dead `alloca` of a struct, of an array, of a scalar; two of them, with a kept statement
 between; one in a loop body; with a dead `agg.make` and the empty block the step removes, as the corpus
@@ -35,8 +36,8 @@ def hopRejects (r : String) (types : List String) (pre post : String) : Bool :=
     dbgTrace s!"expected {repr r}, got {repr (hop types pre post)}" fun _ => false
 
 def via (types : List String) (pre post : String) : Bool :=
-  let (s, f) := readFn types pre
-  Via.checkFunc s f (readFn types post).2
+  let (s, g, f) := readMod types pre
+  Via.checkFunc s g f (readFn types post).2
 
 def allocPre (stmts : String) : String := "
 func private %f(v0.i256) -> i256 {
@@ -100,24 +101,61 @@ func private %f(v0.i256) -> i256 {
 #guard hopAccepts [] (allocPre "v1.*i256 = alloca i256;") (allocPre "v1.*i256 = alloca i256;")
 
 -- rejected: the output names the result
-#guard hopRejects "the result of a removed alloca is named in the output" []
+#guard hopRejects "the result of a removed allocation is named in the output" []
   (allocPre "v1.*i256 = alloca i256;\n        mstore v1 v0 i256;")
   (allocPre "mstore v1 v0 i256;")
 -- rejected: a result declared at another type than a pointer or a word
-#guard hopRejects "a statement that is not an alloca the check can remove" []
+#guard hopRejects "a statement that is not an allocation the check can remove" []
   (allocPre "v1.i8 = alloca i256;") allocPost
 -- rejected: a type whose size leaves no address word
-#guard hopRejects "a statement that is not an alloca the check can remove" []
+#guard hopRejects "a statement that is not an allocation the check can remove" []
   (allocPre "v1.*[i256; 3618502788666131106986593281521497120414687020801267626233049500247285301248] = alloca [i256; 3618502788666131106986593281521497120414687020801267626233049500247285301248];")
   allocPost
 -- rejected: other statements removed or changed
-#guard hopRejects "a statement that is not an alloca the check can remove" []
+#guard hopRejects "a statement that is not an allocation the check can remove" []
   (allocPre "v1.i256 = call %h;") allocPost
-#guard hopRejects "a statement that is not an alloca the check can remove" []
+#guard hopRejects "a statement that is not an allocation the check can remove" []
   (allocPre "v1.*i256 = alloca i256;\n        mstore v1 v0 i256;") allocPost
 -- rejected: the terminator or the phis changed, a statement added
 #guard hopRejects "the terminator differs" [] loopAllocPre (loopAllocPost.replace "br v3 block1 block2" "jump block2")
-#guard hopRejects "a statement that is not an alloca the check can remove" [] allocPost (allocPre "v1.*i256 = alloca i256;")
+#guard hopRejects "a statement that is not an allocation the check can remove" [] allocPost (allocPre "v1.*i256 = alloca i256;")
+
+/-! ## The hop that removes `evm_malloc`s -/
+
+-- a dead `evm_malloc` of an immediate size, as the `load_store` step of the corpus removes it
+#guard hopAccepts [] (allocPre "v1.*i256 = evm_malloc 32.i256;") allocPost
+#guard hopAccepts [] (allocPre "v1.*i256 = evm_malloc 32.i256;\n        v2.*i256 = evm_malloc 64.i256;") allocPost
+-- the result declared at a word, as `evm_malloc` is written at `-O0`
+#guard hopAccepts [] (allocPre "v1.i256 = evm_malloc 32.i256;") allocPost
+-- a size of zero, and one the input exhausts the heap at (2 ^ 255 - 1)
+#guard hopAccepts [] (allocPre "v1.*i256 = evm_malloc 0.i256;") allocPost
+#guard hopAccepts [] (allocPre "v1.*i256 = evm_malloc 57896044618658097711785492504343953926634992332820282019728792003956564819967.i256;")
+  allocPost
+-- an `alloca` and an `evm_malloc` together, with a kept statement between
+#guard hopAccepts [] (allocPre "v1.*i256 = alloca i256;\n        v3.i256 = call %h;\n        v2.*i256 = evm_malloc 32.i256;")
+  (allocPre "v3.i256 = call %h;")
+-- one of two `evm_malloc`s stays (its result is used)
+#guard hopAccepts [] (allocPre "v1.*i256 = evm_malloc 32.i256;\n        v2.*i256 = evm_malloc 32.i256;\n        mstore v2 v0 i256;")
+  (allocPre "v2.*i256 = evm_malloc 32.i256;\n        mstore v2 v0 i256;")
+-- rejected: the output names the result
+#guard hopRejects "the result of a removed allocation is named in the output" []
+  (allocPre "v1.*i256 = evm_malloc 32.i256;\n        mstore v1 v0 i256;")
+  (allocPre "mstore v1 v0 i256;")
+-- rejected: a size that is a variable (the input is stuck where it has no value or an aggregate one)
+#guard hopRejects "a statement that is not an allocation the check can remove" []
+  (allocPre "v1.*i256 = evm_malloc v0;") allocPost
+-- rejected: a result declared at another type than a pointer or a word
+#guard hopRejects "a statement that is not an allocation the check can remove" []
+  (allocPre "v1.i8 = evm_malloc 32.i256;") allocPost
+-- rejected: an immediate that does not fit its width (the text reader refuses one; the statement is built)
+#guard mallocOk ⟨[(1, .int 256)], .base (.malloc (.imm 8 255))⟩
+#guard !mallocOk ⟨[(1, .int 256)], .base (.malloc (.imm 8 256))⟩
+-- rejected: the output allocates where the input does not, or another size
+#guard hopRejects "a statement that is not an allocation the check can remove" [] allocPost
+  (allocPre "v1.*i256 = evm_malloc 32.i256;")
+#guard hopRejects "the result of a removed allocation is named in the output" []
+  (allocPre "v1.*i256 = evm_malloc 32.i256;")
+  (allocPre "v1.*i256 = evm_malloc 64.i256;")
 
 /-! ## Through the injection: dead statements, dead `alloca`s and the blocks emptied -/
 
@@ -154,5 +192,25 @@ func private %f(v0.i256) -> i256 {
 #guard !via l1 (viaPre.replace "return v0;" "mstore v1 v0 i256;\n        return v0;") viaPost
 -- a block the output lacks that holds a statement the check cannot remove
 #guard !via l1 (viaPre.replace "block1:\n        jump block2;" "block1:\n        v5.i256 = call %h;\n        jump block2;") viaPost
+-- the dead `evm_malloc`, its dead `ptr_to_int`, and the empty block: the corpus's `-O1` shape
+def viaMallocPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.*i256 = evm_malloc 32.i256;
+        v2.i256 = ptr_to_int v1 i256;
+        jump block1;
+
+    block1:
+        jump block2;
+
+    block2:
+        return v0;
+}
+"
+#guard via [] viaMallocPre viaPost
+-- the `ptr_to_int` stays: its result is used
+#guard !via [] (viaMallocPre.replace "return v0;" "return v2;") viaPost
+-- an `evm_malloc` whose result a kept statement uses
+#guard !via [] (viaMallocPre.replace "return v0;" "mstore v1 v0 i256;\n        return v0;") viaPost
 
 end Fe.Sonatina.Cfg.AdceAlloc.Tests

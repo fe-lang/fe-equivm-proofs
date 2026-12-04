@@ -35,8 +35,9 @@ theorem slice3e_sound {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec
       RefinesDeployH .P1 (s.code "init") (f.before (d.before (e.before (m.before (r.before h)))))
         (fun _ => True) CalldataFits := by
   obtain ⟨hR, hD⟩ := slice3d_sound hv hc hp he hpre hmem hearly hhead
-  have hm := Early.Front.check_sound hfront
-  exact ⟨hR.of_refines hm, hD.of_refines hm⟩
+  have hm := Early.Front.check_sound (s.code "runtime") (s.code "init") hfront
+    (slice3d_globalsRead (m := m) (r := r) (e := e) (d := d) hp he hhead)
+  exact ⟨hR.of_frame hm, hD.of_frame hm⟩
 
 /-- `slice3d_deploy_code` for the object `f.before (d.before (e.before (m.before (r.before h))))` just before
     `constref_specialize`: a deployment by the init bytes that succeeds returns the runtime bytes as the code,
@@ -58,7 +59,8 @@ theorem slice3e_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : M
         (f.before (d.before (e.before (m.before (r.before h))))).Deploy args I (World.init σ A feed) .exhausted) := by
   rcases slice3d_deploy_code hv hc hp hd he hpre hmem hearly hhead hI ho hperm hcf hx with hcode | ⟨feed, hreal, hex⟩
   · exact .inl hcode
-  · exact .inr ⟨feed, hreal, (Early.Front.check_sound hfront).deploy_excuse hex⟩
+  · exact .inr ⟨feed, hreal, (Early.Front.check_sound (s.code "runtime") (s.code "init") hfront
+    (slice3d_globalsRead (m := m) (r := r) (e := e) (d := d) hp he hhead)).deploy_excuse hI hcf hex⟩
 
 /-- The code reads each global of `h'`'s sections at its symbol, so it does those of the object just before
     `constref_specialize`: through `slice3d_globalsRead`, then the eight steps (`Early.Front.globalsRead_before`: the

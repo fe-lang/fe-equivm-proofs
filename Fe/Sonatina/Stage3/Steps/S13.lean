@@ -13,7 +13,7 @@ edge-split, so that the bytes refine `h`, the IR before the split (`slice2_sound
 memory limit of `S`, and each of its functions is the function of its name in `S` (unchanged) or an
 edge split of it that `checkEdgeSplitH` accepts.  It establishes the hypotheses of
 `Cfg.edgeSplitH_stepRefines` (`secCheck_sound`), and `S13.check` asks it of both sections
-(`check_sound`: `ObjRefines`).  A function of `S` that `S'` lacks is not asked about: no run of
+(`check_sound`: `ObjRefines`, lifted to the conditions of the frame).  A function of `S` that `S'` lacks is not asked about: no run of
 `S'` calls it.  The fixed memory limit is not a hypothesis of the proof (H's semantics does not read
 it, `HSection.ctx`), but Slice 1 requires `some 0` of `h'` (`placeSec`), and `h` carries the same
 header, so that the facts about `h` are those about `h'`.
@@ -95,9 +95,9 @@ theorem secCheck_sound {S S' : HSection} (h : secCheck S S' = true) : StepRefine
 
 /-- An accepted pair of objects is a step: the runs of `h'`'s runtime and constructor are
     matched by runs of `h`'s from the same world, feed included. -/
-theorem check_sound {h h' : H.Object} (he : check h h' = true) : ObjRefines h h' := by
+theorem check_sound (rc ic : ByteArray) {h h' : H.Object} (he : check h h' = true) : ObjRefinesQ rc ic h h' := by
   simp only [check, Bool.and_eq_true] at he
-  exact ObjRefines.of_steps (secCheck_sound he.1) (secCheck_sound he.2)
+  exact (ObjRefines.of_steps (secCheck_sound he.1) (secCheck_sound he.2)).toIf
 
 /-- The code reads each global of the section `S'` at its symbol (`GlobalsRead`), and `secCheck S S'`
     gives `S` the same globals, struct types and symbols (the three things `GlobalsRead` reads: the
@@ -186,8 +186,8 @@ theorem slice2_sound {s : Sidecar} {h h' : H.Object} {rr ri : Record}
     RefinesOnH .P1 (s.code "runtime") h CalldataFits ∧
       RefinesDeployH .P1 (s.code "init") h (fun _ => True) CalldataFits := by
   obtain ⟨hR, hD⟩ := slice1_sound hv hc hp
-  have hr := S13.check_sound he
-  exact ⟨hR.of_refines hr, hD.of_refines hr⟩
+  have hr := S13.check_sound (s.code "runtime") (s.code "init") he
+  exact ⟨hR.of_frame hr, hD.of_frame hr⟩
 
 /-- `slice1_deploy_code` for the handover object before the last edge split: a deployment by the
     init bytes that succeeds returns the runtime bytes as the code, unless, under the call's real
@@ -206,6 +206,6 @@ theorem slice2_deploy_code {s : Sidecar} {h h' : H.Object} {rr ri : Record}
         h.Deploy args I (World.init σ A feed) .exhausted) := by
   rcases slice1_deploy_code hv hc hp hd hI ho hperm hcf hx with hcode | ⟨feed, hreal, hex⟩
   · exact .inl hcode
-  · exact .inr ⟨feed, hreal, (S13.check_sound he).deploy_excuse hex⟩
+  · exact .inr ⟨feed, hreal, (S13.check_sound (s.code "runtime") (s.code "init") he).deploy_excuse hI hcf hex⟩
 
 end Fe.Sonatina.Stage3.Place
