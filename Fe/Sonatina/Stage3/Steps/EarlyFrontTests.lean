@@ -124,13 +124,23 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
     match (Early.Front.verdicts f h).findSome? id with
     | some (p, s, r) => unless p == pass && s == sec && (r.splitOn sub).length > 1 do fail s!"{n}: {p}: {s}: {r}"
     | w => fail s!"{n}: why {repr w}"
-  -- a constant region: `const_data` is read, and refused while its checker is the empty one, with the function it lists
-  for (n, file, pass, sub) in [
-      ("Probe", "Fe/Sonatina/Stage3/Place/Tests/Probe.O0.sidecar.json", "const_data", "a function the pass changed")] do
-    let (f, h) ← loadFront file
-    match (Early.Front.verdicts f h).findSome? id with
-    | some (p, _, r) => unless p == pass && (r.splitOn sub).length > 1 do fail s!"{n}: {p}: {r}"
-    | w => fail s!"{n}: why {repr w}"
+  -- a constant region: `const_data` lists one function (it is read: `const.ref`, `const.load`) and `ConstData.check` accepts it; the
+  -- function before the pass with its first constant statement deleted is refused by `const_data`, with the function in the reason
+  let (f, h) ← loadFront "Fe/Sonatina/Stage3/Place/Tests/Probe.O0.sidecar.json"
+  unless Early.Front.check f h && (Early.Front.why f h).isNone && refusals f h == [] do
+    fail s!"Probe: refused by {refusals f h}: {repr (Early.Front.why f h)}"
+  let .step c := f.constData | fail "Probe: const_data unread"
+  let some g := c.changed.runtime.head? | fail "Probe: const_data lists no runtime function"
+  let isConst (s : HStmt) : Bool := s.inst.isConst
+  unless g.blocks.any (·.body.any isConst) do fail "Probe: the listed function has no constant statement"
+  let k := g.blocks.findIdx (·.body.any isConst)
+  let g' : HFunc := { g with blocks := g.blocks.zipIdx.map fun (b, i) =>
+    if i == k then { b with body := b.body.eraseIdx (b.body.findIdx isConst) } else b }
+  let f' : Early.Front.Rec := { f with constData := .step { c with changed := { c.changed with runtime := g' :: c.changed.runtime.drop 1 } } }
+  if Early.Front.check f' h then fail "Probe: a const_data step with a statement deleted: accepted"
+  match Early.Front.why f' h with
+  | some ("const_data", "runtime", r) => unless (r.splitOn g.name).length > 1 do fail s!"Probe: const_data: {r}"
+  | w => fail s!"Probe: const_data mutant: why {repr w}"
   -- no step at all: accepted
   let (f, h) ← loadFront (path "StorageOther")
   unless Early.Front.check f h && (Early.Front.why f h).isNone && refusals f h == [] && listed f == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] do
@@ -261,7 +271,8 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
     -- the pass is refused by its checker, alone: a verdict, not a reader error
     match (Early.Front.verdicts f hF)[0]? with
     | some (some ("constref_specialize", "runtime", r)) =>
-      unless (r.splitOn s!"added: {cloneName}: no checker for added functions yet").length > 1 do fail s!"added: the reason `{r}`"
+      unless (r.splitOn s!"{cloneName}: not the clone of contract_runtime_root_FeConstant").length > 1 do
+        fail s!"added: the reason `{r}`"
     | w => fail s!"added in constref_specialize: the verdict {repr w}"
   -- a function the pass adds that is no clone's name: unread, with the name; any other pass that adds one: unread
   match read (withAddedAt 0 "other") with
