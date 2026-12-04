@@ -108,6 +108,9 @@ theorem byteAt_le (a b : Ethereum.UInt256) : (Ethereum.UInt256.byteAt a b).toNat
     show (z &&& 255) % Ethereum.UInt256.size ≤ 255
     exact le_trans (Nat.mod_le _ _) Nat.and_le_right
 
+/-- `evm_byte` gives a byte at every width: `BinOp.eval` computes it on the words, whatever `bits` is. -/
+theorem eval_evmByte_le (bits x y : Nat) : BinOp.eval .evmByte bits x y ≤ 255 := byteAt_le _ _
+
 /-- A result of `binIv` is an interval of the result of the operation. -/
 theorem binIv_sound {op : BinOp} {a b r : Iv} {x y : Nat} (h : binIv op a b = some r) (hx : a.Sat x) (hy : b.Sat y)
     (hx' : x < 2 ^ 256) (hy' : y < 2 ^ 256) : r.Sat (BinOp.eval op 256 x y) := by

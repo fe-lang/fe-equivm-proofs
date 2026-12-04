@@ -1,5 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.AdceNorm
 import Fe.Sonatina.Stage3.Steps.AggAlias
+import Fe.Sonatina.Stage3.Steps.AggSplit
 import Fe.Sonatina.Stage3.Steps.BranchPrune
 import Fe.Sonatina.Stage3.Steps.BranchPruneRange
 import Fe.Sonatina.Stage3.Steps.BrCanon
@@ -9,6 +10,7 @@ import Fe.Sonatina.Stage3.Steps.GepFold
 import Fe.Sonatina.Stage3.Steps.KbAlias
 import Fe.Sonatina.Stage3.Steps.Merge
 import Fe.Sonatina.Stage3.Steps.OptFacts
+import Fe.Sonatina.Stage3.Steps.RangeRecord
 import Fe.Sonatina.Stage3.Steps.Prune
 import Fe.Sonatina.Stage3.Steps.ReuseWord
 import Fe.Sonatina.Stage3.Steps.ScalarCanon
@@ -449,15 +451,22 @@ def adceAs (kind : String) : SubCheck :=
   .ofUpdate kind AdceNorm.checkUpdate AdceNorm.checkUpdate_sound (whyBoth AdceNorm.whyFunc)
 
 /-- A step kind checked by `KbAlias.checkUpdate`, which uses the bound on the calldata (`CalldataFits`), so its soundness is under
-    the conditions of the frame.  The compiler's claims are not read yet: they are `[]`. -/
+    the conditions of the frame.  The compiler's claims of a function (`ranges`: the intervals at the entry of its blocks) seed the
+    check's own claims, which it verifies (`RangeRecord.recordsOf`). -/
 def kbAliasAs (kind : String) : SubCheck :=
-  .ofUpdateIf kind (fun h i r => KbAlias.checkUpdate h [] i r)
-    (fun rc ic {_ _ _} hc => KbAlias.checkUpdate_soundIf rc ic hc)
-    (whyBoth fun structs globals => KbAlias.whyFunc structs globals [])
+  .ofUpdateIfFacts kind
+    (fun h i r F => KbAlias.checkUpdate h (RangeRecord.recordsOf F.init) (RangeRecord.recordsOf F.runtime) i r)
+    (fun rc ic {_ _ _ _} hc => KbAlias.checkUpdate_soundIf rc ic hc)
+    (fun h i r F =>
+      let why (recs : List (String × Cfg.RangeH.Hint)) (structs : List (String × List Ty)) (globals : List HGlobal)
+          (f f' : HFunc) := KbAlias.whyFunc structs globals ((recs.lookup f.name).getD []) f f'
+      ((whyPairs (why (RangeRecord.recordsOf F.init)) h.init i).map ("init", ·)) <|>
+        ((whyPairs (why (RangeRecord.recordsOf F.runtime)) h.runtime r).map ("runtime", ·)))
 
-/-- A step kind checked by `AggAlias.checkUpdate` (`aggregate_combine`: an `extract_value` of an `agg.make` is the field). -/
+/-- A step kind checked by `AggSplit.checkUpdate` (`aggregate_combine`: an `extract_value` of an `agg.make` is the field; an aggregate
+    phi of makes is split into a phi per field). -/
 def aggAliasAs (kind : String) : SubCheck :=
-  .ofUpdate kind AggAlias.checkUpdate AggAlias.checkUpdate_sound (whyBoth AggAlias.whyFunc)
+  .ofUpdate kind AggSplit.checkUpdate AggSplit.checkUpdate_sound (whyBoth AggSplit.whyBoth)
 
 /-- A step kind checked by `BranchPrune.checkUpdate`. -/
 def branchPruneAs (kind : String) : SubCheck :=
