@@ -209,4 +209,142 @@ theorem win_plain_free {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEn
     cases hi : s.inst <;> simp_all [HStmt.mapOps, HInst.mapOps, HInst.isObj]
   · exact stepSim_plain T.hT T.hsym hkf hty hdp hag hno hS
 
+theorem stepInst_select_cases (c : H.Ctx) (I : ExecutionEnv) (env : HEnv) (st : H.State) (x a b : Operand) :
+    (∃ vs, H.stepInst c I env st (.base (.select x a b)) = .ok vs st) ∨
+      ∃ w, H.stepInst c I env st (.base (.select x a b)) = .stuck w := by
+  simp only [H.stepInst]
+  (repeat' split) <;> first | (left; exact ⟨_, rfl⟩) | (right; exact ⟨_, rfl⟩)
+
+/-- `select` of related values: the output's pick is the input's. -/
+theorem stepSim_select {c' c : H.Ctx} {em : EnumMap} {les : List LoweredEnum} {I : ExecutionEnv}
+    {env' env : HEnv} {st' st : H.State} {v : Nat} {D : Ty} {cnd cnd' a a' b b' : Operand}
+    {x va va' vb vb' : H.Val} (hx : H.evalOp env cnd = some x) (hx' : H.evalOp env' cnd' = some x)
+    (ha : H.evalOp env a = some va) (ha' : H.evalOp env' a' = some va') (hb : H.evalOp env b = some vb)
+    (hb' : H.evalOp env' b' = some vb') (hVa : VT c' c em les D va' va) (hVb : VT c' c em les D vb' vb)
+    (hS : StP st' st) :
+    StepSim c' c em les I env' env st' st ⟨[(v, D)], .base (.select cnd a b)⟩
+      ⟨[(v, lowerTyE em D)], .base (.select cnd' a' b')⟩ := by
+  intro r' h
+  have hsa := VT_isScalar hVa
+  have hsb := VT_isScalar hVb
+  cases h with
+  | ok hi =>
+    simp only [H.stepInst, hx', ha', hb', hS.word] at hi
+    split at hi
+    · rename_i hxs
+      split at hi
+      · rename_i has
+        split at hi
+        · rename_i hbs
+          simp only [IRes.ok.injEq] at hi
+          obtain ⟨rfl, rfl⟩ := hi
+          have hin : H.stepInst c I env st (.base (.select cnd a b)) =
+              .ok [if st.word x != 0 then va else vb] st := by
+            simp only [H.stepInst, hx, ha, hb, hxs, if_true]
+            rw [hsa] at has; rw [hsb] at hbs
+            simp [has, hbs]
+          refine .inr ⟨.ok [if st.word x != 0 then va else vb] st, .ok hin, fun _ _ => ?_, hS⟩
+          refine .cons ?_ .nil
+          by_cases hz : (st.word x != 0) = true
+          · simp [hz, hVa]
+          · simp [hz, hVb]
+        · simp at hi
+      · simp at hi
+    · simp at hi
+  | exit hi =>
+    rcases stepInst_select_cases c' I env' st' cnd' a' b' with ⟨vs, h2⟩ | ⟨w, h2⟩ <;> simp [h2] at hi
+  | ub hi =>
+    rcases stepInst_select_cases c' I env' st' cnd' a' b' with ⟨vs, h2⟩ | ⟨w, h2⟩ <;> simp [h2] at hi
+  | alloca hs => cases hs
+  | objAlloc hs => cases hs
+  | malloc hs => cases hs
+  | exhausted hs => cases hs
+
+/-- A `select` of two values of one declared type, whose condition is no reference. -/
+theorem win_select {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat}
+    {blk : HBlock} {v : Nat} {D : Ty} {cnd a bb : Operand} {rest : List HStmt} {env' env : HEnv}
+    {st' st : H.State} {bo : (HLang c' I).BO} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true)
+    (hs : blk.body[k]? = some ⟨[(v, D)], .base (.select cnd a bb)⟩)
+    (ha : (mkCx tb f f').opTy' a = some D) (hbb : (mkCx tb f f').opTy' bb = some D)
+    (hc : (mkCx tb f f').refOp cnd = false)
+    (hnf : (mkCx tb f f').noFold (HInst.base (.select cnd a bb)).ops = true)
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env) (hEF : EnvFit env')
+    (hpi : PointInv f c.structs b k env) (hff : st'.FragFit) (hS : StP st' st)
+    (hrun : ExecBodyO (HLang c' I) C'  env'
+      (lowerStmt tb.em (mkCx tb f f').ren ⟨[(v, D)], .base (.select cnd a bb)⟩ :: rest) st' bo) :
+    WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k [⟨[(v, D)], .base (.select cnd a bb)⟩] rest env st bo := by
+  have hag := mkCx_agrees T
+  have hrel := stmt_ops_rel hag T.G.hP hb hr hs hnf hE hpi
+  obtain ⟨xc, xc', hxc, hxc', h1, -⟩ := hrel cnd (by simp [HInst.ops, Inst.args])
+  obtain ⟨va, va', hva, hva', -, hVa⟩ := hrel a (by simp [HInst.ops, Inst.args])
+  obtain ⟨vb, vb', hvb, hvb', -, hVb⟩ := hrel bb (by simp [HInst.ops, Inst.args])
+  have hx : xc' = xc := h1 hc
+  subst hx
+  have hlow : lowerStmt tb.em (mkCx tb f f').ren ⟨[(v, D)], .base (.select cnd a bb)⟩ =
+      ⟨[(v, lowerTyE tb.em D)], .base (.select ((mkCx tb f f').rn cnd) ((mkCx tb f f').rn a)
+        ((mkCx tb f f').rn bb))⟩ := rfl
+  rw [hlow] at hrun
+  refine win_one T hb hr hs (by simp [HInst.isAlias, HInst.isFresh]) (tier_dsts T hb hs) hE hEF hff rfl
+    (by intro g as h; cases h) (by intro ty o v h; cases h) hrun ?_
+  exact stepSim_select hxc hxc' hva hva' hvb hvb' (hVa D ha) (hVb D hbb) hS
+
+/-- `extract_value` of an aggregate whose fields are related. -/
+theorem stepSim_extract {c' c : H.Ctx} {em : EnumMap} {les : List LoweredEnum} {I : ExecutionEnv}
+    {env' env : HEnv} {st' st : H.State} {v k : Nat} {F T : Ty} {ftys : List Ty} {a a' : Operand} {va va' : H.Val}
+    (hva : H.evalOp env a = some va) (hva' : H.evalOp env' a' = some va') (hVa : VT c' c em les T va' va)
+    (hft : T.fieldTys c.structs = some ftys) (hk : ftys[k]? = some F) (hS : StP st' st) :
+    StepSim c' c em les I env' env st' st ⟨[(v, F)], .extractConst a k⟩
+      ⟨[(v, lowerTyE em F)], .extractConst a' k⟩ := by
+  intro r' h
+  cases hVa with
+  | agg _ hF hl' hl hrel =>
+    rename_i tys fs' fs
+    rw [hft] at hF
+    obtain rfl := Option.some.inj hF
+    have hkl : k < ftys.length := (List.getElem?_eq_some_iff.mp hk).1
+    have hx : fs[k]? = some (fs[k]'(by omega)) := List.getElem?_eq_getElem _
+    have hx' : fs'[k]? = some (fs'[k]'(by omega)) := List.getElem?_eq_getElem _
+    have hin : H.stepInst c I env st (.extractConst a k) = .ok [fs[k]'(by omega)] st := by
+      simp [H.stepInst, hva, hx]
+    have hout : H.stepInst c' I env' st' (.extractConst a' k) = .ok [fs'[k]'(by omega)] st' := by
+      simp [H.stepInst, hva', hx']
+    cases h with
+    | ok hi =>
+      rw [hout] at hi
+      simp only [IRes.ok.injEq] at hi
+      obtain ⟨rfl, rfl⟩ := hi
+      exact .inr ⟨.ok _ st, .ok hin, fun _ _ => .cons (hrel k F _ _ hk hx' hx) .nil, hS⟩
+    | exit hi => rw [hout] at hi; cases hi
+    | ub hi => rw [hout] at hi; cases hi
+    | alloca hs => cases hs
+    | objAlloc hs => cases hs
+    | malloc hs => cases hs
+    | exhausted hs => cases hs
+  | _ => simp [Ty.fieldTys] at hft
+
+/-- An `extract_value` of an aggregate that holds no reference. -/
+theorem win_extract {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k n : Nat}
+    {blk : HBlock} {v : Nat} {F T0 : Ty} {ftys : List Ty} {a : Operand} {rest : List HStmt} {env' env : HEnv}
+    {st' st : H.State} {bo : (HLang c' I).BO} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some ⟨[(v, F)], .extractConst a n⟩)
+    (hty : (mkCx tb f f').opTy' a = some T0) (hft : T0.fieldTys (mkCx tb f f').structs = some ftys)
+    (hn : ftys[n]? = some F) (hnf : (mkCx tb f f').noFold (HInst.extractConst a n).ops = true)
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env) (hEF : EnvFit env')
+    (hpi : PointInv f c.structs b k env) (hff : st'.FragFit) (hS : StP st' st)
+    (hrun : ExecBodyO (HLang c' I) C' env'
+      (lowerStmt tb.em (mkCx tb f f').ren ⟨[(v, F)], .extractConst a n⟩ :: rest) st' bo) :
+    WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k [⟨[(v, F)], .extractConst a n⟩] rest env st bo := by
+  have hag := mkCx_agrees T
+  have hrel := stmt_ops_rel hag T.G.hP hb hr hs hnf hE hpi
+  obtain ⟨va, va', hva, hva', -, hVa⟩ := hrel a (by simp [HInst.ops])
+  have hlow : lowerStmt tb.em (mkCx tb f f').ren ⟨[(v, F)], .extractConst a n⟩ =
+      ⟨[(v, lowerTyE tb.em F)], .extractConst ((mkCx tb f f').rn a) n⟩ := rfl
+  rw [hlow] at hrun
+  refine win_one T hb hr hs (by simp [HInst.isAlias, HInst.isFresh]) (tier_dsts T hb hs) hE hEF hff rfl
+    (by intro g as h; cases h) (by intro ty o v h; cases h) hrun ?_
+  exact stepSim_extract hva hva' (hVa T0 hty) (by rw [T.hc]; exact hft) hn hS
+
 end Fe.Sonatina.Stage3.Place.ObjLower
