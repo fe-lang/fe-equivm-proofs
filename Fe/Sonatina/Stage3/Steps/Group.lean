@@ -1,4 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.AdceNorm
+import Fe.Sonatina.Stage3.Steps.BrCanon
+import Fe.Sonatina.Stage3.Steps.GepFold
 import Fe.Sonatina.Stage3.Steps.KbAlias
 import Fe.Sonatina.Stage3.Steps.Merge
 import Fe.Sonatina.Stage3.Steps.Prune
@@ -372,6 +374,14 @@ def adceAs (kind : String) : SubCheck :=
 def kbAliasAs (kind : String) : SubCheck :=
   .ofUpdate kind KbAlias.checkUpdate KbAlias.checkUpdate_sound (whyBoth KbAlias.whyFunc)
 
+/-- A step kind checked by `BrCanon.checkUpdate`. -/
+def brCanonAs (kind : String) : SubCheck :=
+  .ofUpdate kind BrCanon.checkUpdate BrCanon.checkUpdate_sound BrCanon.whyUpdate
+
+/-- A step kind checked by `GepFold.checkUpdate` (`sccp_fold`: a `gep` with zero indices becomes a `bitcast` of its base). -/
+def gepFoldAs (kind : String) : SubCheck :=
+  .ofUpdate kind GepFold.checkUpdate GepFold.checkUpdate_sound (whyBoth GepFold.whyFunc)
+
 /-- A step kind checked by `Tunnel.checkUpdate`. -/
 def tunnelAs (kind : String) : SubCheck :=
   .ofUpdate kind Tunnel.checkUpdate Tunnel.checkUpdate_sound Tunnel.whyUpdate
@@ -396,6 +406,8 @@ existing checker covers are those the census of `scripts/GroupCensus.lean` found
 | `adce` | `AdceNorm` | the `sccp` passes |
 | `aggregate_scalarize` | `AdceNorm` | `aggregate_scalarize` |
 | `known_bits_simplify` | `KbAlias` (the identities `or x 0`, `xor x 0`) | the two `known_bits_simplify` |
+| `sccp_fold` | `GepFold` (a `gep` with zero indices to a `bitcast`; no other fold) | the `sccp` passes |
+| `branch_canonicalize` | `BrCanon` (`ne` to `eq`, `ne x 0` to `is_zero x`, `eq x 1.i1` to `x`) | every `branch_canonicalize` |
 | `cfg_cleanup` | `Merge` | every `cfg_cleanup` pass, and the step of `sccp` and `licm` |
 | `mem_adce`, `mem_cfg_cleanup` | `AdceNorm`, `Merge` | `dead_alloca_trees` |
 | `load_store` | `AdceNorm` | the last `load_store` of the raw cleanup (place 65): the dead `evm_malloc`s it removes |
@@ -405,9 +417,12 @@ existing checker covers are those the census of `scripts/GroupCensus.lean` found
 A step of another kind is refused with its kind as the reason (`<kind>: <function>: no checker for the step kind <kind>`),
 and a pass with steps of covered and uncovered kinds accepts the covered ones and refuses at the first uncovered one. -/
 
-/-- `sccp`: the dead code its propagation leaves (`adce`, `AdceNorm`) and the empty blocks (`cfg_cleanup`, `Merge`); its
-    `sccp_prune` and `sccp_fold` have no checker. -/
-def sccpPass : PassCheck := .ofSubs "sccp" [adceAs "adce", mergeAs "cfg_cleanup"]
+/-- `sccp`: the dead code its propagation leaves (`adce`, `AdceNorm`), the empty blocks (`cfg_cleanup`, `Merge`) and the `gep`s with zero
+    indices it turns into `bitcast`s (`sccp_fold`, `GepFold`: a step with any other fold is refused); its `sccp_prune` has no checker. -/
+def sccpPass : PassCheck := .ofSubs "sccp" [adceAs "adce", mergeAs "cfg_cleanup", gepFoldAs "sccp_fold"]
+
+/-- `branch_canonicalize`: the condition of a `br` rewritten (`BrCanon`). -/
+def brCanonPass : PassCheck := .ofSubs "branch_canonicalize" [brCanonAs "branch_canonicalize"]
 
 /-- `cfg_cleanup`: the removal and merging of blocks (`Merge`). -/
 def cfgCleanupPass : PassCheck := .ofSubs "cfg_cleanup" [mergeAs "cfg_cleanup"]
@@ -441,23 +456,23 @@ def aggregatePasses : List PassCheck :=
     .empty "dead_ret_elim",
     .empty "dead_arg_elim",
     cfgCleanupPass,
-    .empty "branch_canonicalize",
+    brCanonPass,
     .empty "load_store",
     .empty "scalar_canonicalize",
     .ofSubs "known_bits_simplify" [kbAliasAs "known_bits_simplify"],
     sccpPass,
-    .empty "branch_canonicalize",
+    brCanonPass,
     cfgCleanupPass]
 
 /-- The passes of the raw memory cleanup, places 44 to 65, `dead_alloca_trees` and `reuse_terminal_word_buffers` among them. -/
 def rawPasses : List PassCheck :=
   [cfgCleanupPass,
-    .empty "branch_canonicalize",
+    brCanonPass,
     .empty "scalar_canonicalize",
     .empty "gvn",
     .ofSubs "licm" [mergeAs "cfg_cleanup"],
     cfgCleanupPass,
-    .empty "branch_canonicalize",
+    brCanonPass,
     .empty "load_store",
     .empty "checked_arith_elim",
     .empty "merge_index_checks",
@@ -467,7 +482,7 @@ def rawPasses : List PassCheck :=
     .empty "scalar_canonicalize",
     .empty "load_store",
     sccpPass,
-    .empty "branch_canonicalize",
+    brCanonPass,
     cfgCleanupPass,
     .ofSubs "dead_alloca_trees" [adceAs "mem_adce", mergeAs "mem_cfg_cleanup"],
     .ofSubs "reuse_terminal_word_buffers" [reuseAs "reuse_terminal_word_buffers"],

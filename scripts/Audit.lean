@@ -22,6 +22,9 @@ import Fe.Sonatina.Stage3.Steps.S13ExamplesHead
 import Fe.Sonatina.Stage3.Steps.S11a
 import Fe.Sonatina.Stage3.Steps.S11b
 import Fe.Sonatina.Stage3.Steps.S11bKernel
+import Fe.Sonatina.Stage3.Steps.BrCanon
+import Fe.Sonatina.Stage3.Steps.GepFold
+import Fe.Sonatina.Stage3.Steps.BrCanonKernel
 import Fe.Sonatina.Cfg.InjH
 import Fe.Sonatina.Cfg.InjW
 import Fe.Sonatina.Cfg.Conv
@@ -111,7 +114,10 @@ statements that run the same in two contexts (`stepInst_ctxFree`, `hstep_ctxFree
 `S11a.secCheck_globalsRead`, and the check of only the functions a step changed,
 `S11a.secCheckUpdate_sound` and `S11a.checkUpdate_sound`, S11b's (`promote_mallocs`, at `Rel.injLeSub`)
 `S11b.checkFunc_sound`, `S11b.secCheckUpdate_sound` and `S11b.checkUpdate_sound`, with `S11b.Kernel.deposit_refines`,
-`S11b.Kernel.deposit_objRefines` and `S11b.Kernel.direct_static_funcSim` (the kernel's check of real `-O1` functions of
+`S11b.Kernel.deposit_objRefines` and `S11b.Kernel.direct_static_funcSim`, BrCanon's (`branch_canonicalize`) `BrCanon.checkFunc_sound`,
+`BrCanon.secCheckUpdate_sound`, `BrCanon.checkUpdate_sound` and GepFold's (`sccp_fold`) `GepFold.checkFunc_sound`,
+`GepFold.secCheckUpdate_sound`, `GepFold.checkUpdate_sound`, with their kernel examples `BrCanon.Kernel.{neEq,neZero,eqOne}_funcSim`,
+`BrCanon.Kernel.neZero_objRefines` and `GepFold.Kernel.echo_funcSim` (the kernel's check of real `-O1` functions of
 corpus v20 before and after the pass), and the same for the edge split of the
 memory legalization, `S13.secCheckUpdate_sound` and `S13.checkUpdate_sound`, with `S13.Examples.Response.les_refines`
 (the kernel's check of a real split of an aggregate `phi`'s critical edges) and
@@ -224,6 +230,17 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.S11b.Kernel.deposit_refines,
           ``Fe.Sonatina.Stage3.Place.S11b.Kernel.deposit_objRefines,
           ``Fe.Sonatina.Stage3.Place.S11b.Kernel.direct_static_funcSim,
+          ``Fe.Sonatina.Stage3.Place.BrCanon.checkFunc_sound,
+          ``Fe.Sonatina.Stage3.Place.BrCanon.secCheckUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.BrCanon.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.GepFold.checkFunc_sound,
+          ``Fe.Sonatina.Stage3.Place.GepFold.secCheckUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.GepFold.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.BrCanon.Kernel.neEq_funcSim,
+          ``Fe.Sonatina.Stage3.Place.BrCanon.Kernel.neZero_funcSim,
+          ``Fe.Sonatina.Stage3.Place.BrCanon.Kernel.eqOne_funcSim,
+          ``Fe.Sonatina.Stage3.Place.BrCanon.Kernel.neZero_objRefines,
+          ``Fe.Sonatina.Stage3.Place.GepFold.Kernel.echo_funcSim,
           ``Fe.Sonatina.Stage3.Place.S13.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.S13.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.Response.les_refines,
