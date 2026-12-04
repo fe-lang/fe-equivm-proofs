@@ -139,6 +139,11 @@ theorem oneBlock_block {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)} 
   | halt hb => exact ⟨_, hb⟩
   | bodyHalt hb => exact ⟨_, hb⟩
 
+/-- What a block's walk starts from besides its forms: no locals, frozen ids that are the input's, and the reference parameters among
+    them. -/
+def StartOk (fx : Fx) (st : St) : Prop :=
+  st.loc = [] ∧ (∀ q ∈ st.fz, fx.fresh q = false) ∧ ∀ p ∈ fx.refParams, p ∈ st.fz
+
 /-- What the check of a changed function gives the simulation. -/
 structure FuncFacts (fx : Fx) (S : St) (f f' : HFunc) : Prop where
   fx_f : fx.f = f
@@ -147,30 +152,148 @@ structure FuncFacts (fx : Fx) (S : St) (f f' : HFunc) : Prop where
   hP : hPre f = true
   params : f'.params = f.params.map fun q => (q.1, paramOut q.2)
   ids : f.blocks.map (·.id) = f'.blocks.map (·.id)
+  decls : fx.decls = f.decls
   final : Final fx S
+  dyn : FinalDyn fx S
   org : ∀ p o, S.org.lookup p = some o → p ∈ fx.refParams →
     ∃ t, (p, Ty.constRef t) ∈ f.params ∧ o.ty = t ∧ o.root = .param p ∧ o.exp = .ok ⟨none, 0, [(p, 1)]⟩
   /-- The state each block's walk starts and ends in, by block id; the entry starts with no forms and a block with forms its
       predecessors end with. -/
   recs : ∃ stIn stOut : Nat → St,
     (∀ blk blk', (blk, blk') ∈ f.blocks.zip f'.blocks → BlockFacts fx S blk blk' (stIn blk.id) (stOut blk.id)) ∧
-    (∀ e, f.blocks.head? = some e → (stIn e.id).lin = []) ∧
+    (∀ e, f.blocks.head? = some e → (stIn e.id).lin = [] ∧ StartOk fx (stIn e.id)) ∧
     (∀ a d blk, f.block? a = some blk → (f.dom.reach.find? a).isSome = true → Steps.Edge f.skel a d →
-      (stIn d).lin <:+ (stOut a).lin)
+      (∃ lp, (stIn d).lin = stableLin fx lp ∧ lp <:+ (stOut a).lin) ∧ StartOk fx (stIn d))
 
-theorem LinInv.suffix {c' : H.Ctx} {params : List Nat} {σ : H.State} {e : HEnv} {l₁ l₂ : List (Nat × Lin)} (hs : l₁ <:+ l₂)
-    (hnd : (l₂.map (·.1)).Nodup) (h : LinInv c' params σ e l₂) : LinInv c' params σ e l₁ where
-  ok k l hl v hv := h.ok k l (lookup_suffix hs hnd hl) v hv
-  stable k l hl := h.stable k l (lookup_suffix hs hnd hl)
-  fresh k hk := by
-    obtain ⟨l, hl⟩ := Option.isSome_iff_exists.mp hk
-    exact h.fresh k (by rw [lookup_suffix hs hnd hl]; rfl)
-  params := h.params
+theorem stableLin_lookup (fx : Fx) {l : List (Nat × Lin)} (hnd : (l.map (·.1)).Nodup) {k : Nat} {f : Lin}
+    (h : (stableLin fx l).lookup k = some f) : l.lookup k = some f ∧ f.stable fx.refParams = true := by
+  induction l with
+  | nil => simp [stableLin] at h
+  | cons a l ih =>
+    obtain ⟨k₀, v⟩ := a
+    have hnd2 : k₀ ∉ l.map (·.1) ∧ (l.map (·.1)).Nodup := List.nodup_cons.mp hnd
+    by_cases hv : v.stable fx.refParams = true
+    · have hs : stableLin fx ((k₀, v) :: l) = (k₀, v) :: stableLin fx l := by simp [stableLin, hv]
+      rw [hs] at h
+      by_cases hk : k = k₀
+      · subst hk
+        simp only [List.lookup, beq_self_eq_true, ite_true, Option.some.injEq] at h ⊢
+        subst h
+        exact ⟨rfl, hv⟩
+      · have hkb : (k == k₀) = false := by simp [hk]
+        simp only [List.lookup, hkb, Bool.false_eq_true, ite_false] at h ⊢
+        exact ih hnd2.2 h
+    · have hf : v.stable fx.refParams = false := by simpa using hv
+      have hs : stableLin fx ((k₀, v) :: l) = stableLin fx l := by simp [stableLin, List.filter_cons, hf]
+      rw [hs] at h
+      have hk : k ≠ k₀ := by
+        intro hk
+        subst hk
+        exact hnd2.1 (mem_keys_of_lookup (ih hnd2.2 h).1)
+      have hkb : (k == k₀) = false := by simp [hk]
+      simp only [List.lookup, hkb, Bool.false_eq_true, ite_false]
+      exact ih hnd2.2 h
 
-theorem Inv.lin_suffix {fx : Fx} {c' c : H.Ctx} {S st st₂ : St} {ρ : InjW} {e' e : HEnv} {σ' σ : H.State}
-    (h : Inv fx c' c S st ρ e' e σ' σ) (hs : st₂.lin <:+ st.lin) (hnd : (st.lin.map (·.1)).Nodup) :
-    Inv fx c' c S st₂ ρ e' e σ' σ :=
-  ⟨h.rel, h.kept, h.hide, h.sub, h.org, h.agg, LinInv.suffix hs hnd h.lin⟩
+theorem Lin.stable_mono {l : Lin} {p q : List Nat} (h : l.stable p = true) (hsub : ∀ x ∈ p, x ∈ q) : l.stable q = true :=
+  stable_iff.mpr fun t ht => hsub _ (stable_iff.mp h t ht)
+
+/-- A block entered from another starts with the forms of an ancestor that read only reference parameters, no reference with a dynamic
+    index, and the ids it does not define as frozen. -/
+theorem Inv.enter_block {fx : Fx} {c' c : H.Ctx} {S st st₂ : St} {ρ : InjW} {e' e : HEnv} {σ' σ : H.State}
+    (h : Inv fx c' c S st ρ e' e σ' σ) {lp : List (Nat × Lin)} (hs : lp <:+ st.lin) (hnd : (st.lin.map (·.1)).Nodup)
+    (hkeys : ∀ k, (st.lin.lookup k).isSome = true → fx.fresh k = true) (hl : st₂.lin = stableLin fx lp)
+    (hloc : st₂.loc = []) (hfz : ∀ q ∈ st₂.fz, fx.fresh q = false) (hrp : ∀ p ∈ fx.refParams, p ∈ st₂.fz) :
+    Inv fx c' c S st₂ ρ e' e σ' σ where
+  rel := h.rel
+  kept := h.kept
+  keptRev := h.keptRev
+  hide := h.hide
+  sub := h.sub
+  org x o ho hg v hv := h.org x o ho (hg.imp id fun hx => by rw [hloc] at hx; cases hx) v hv
+  agg x ty o ho hg v hv := h.agg x ty o ho (hg.imp id fun hx => by rw [hloc] at hx; cases hx) v hv
+  lin :=
+    { ok := fun k l' hl' v hv => by
+        rw [hl] at hl'
+        obtain ⟨hlk, -⟩ := stableLin_lookup fx ((hnd.sublist (List.Sublist.map _ hs.sublist))) hl'
+        exact h.lin.ok k l' (lookup_suffix hs hnd hlk) v hv
+      stable := fun k l' hl' => by
+        rw [hl] at hl'
+        exact Lin.stable_mono (stableLin_lookup fx (hnd.sublist (List.Sublist.map _ hs.sublist)) hl').2 hrp
+      fresh := fun k hk hkz => by
+        rw [hl] at hk
+        obtain ⟨f, hf⟩ := Option.isSome_iff_exists.mp hk
+        obtain ⟨hlk, -⟩ := stableLin_lookup fx (hnd.sublist (List.Sublist.map _ hs.sublist)) hf
+        have := hkeys k (by rw [lookup_suffix hs hnd hlk]; rfl)
+        rw [hfz k hkz] at this
+        cases this
+      params := h.lin.params
+      rpfz := hrp }
+  locFz x hx := by rw [hloc] at hx; cases hx
+
+/-! ## Simulation against the module's own runs
+
+The walk needs the output's calls to keep the blocks of the state they are called in; the module's own runs do (`depth_ext`), so a
+function is simulated against the call relations that do. -/
+
+section ext
+
+variable {c' c : H.Ctx} {I : ExecutionEnv} {R : Rel2 (HLang c' I) (HLang c I)}
+
+/-- `FuncSimConv` for the call relations that keep the blocks of the state a call is made in. -/
+def FuncSimConvE (K : String → Conv R) (g : String) (C : CallRel (HLang c I)) (f' f : HFunc) : Prop :=
+  ∀ C', CallExt C' → CallLeConv K C' C → ∀ ρ (cl : Call (HLang c' I) (HLang c I)) o', (K g).pre ρ cl →
+    ExecFuncO (HLang c' I) C' f' cl.args' cl.st' o' → ∃ o, ExecFuncO (HLang c I) C f cl.args cl.st o ∧ (K g).ref ρ cl o' o
+
+theorem FuncSimConv.toE {K : String → Conv R} {g : String} {C : CallRel (HLang c I)} {f' f : HFunc}
+    (h : FuncSimConv K g C f' f) : FuncSimConvE K g C f' f := fun C' _ hC => h C' hC
+
+/-- `ExecFunc.of_funcs_conv` for `FuncSimConvE`. -/
+theorem ExecFunc.of_funcs_conv_ext {K : String → Conv R} {P P' : String → Option HFunc}
+    (hP : ∀ g f', P' g = some f' → (K g).Dead ∨ ∃ f, P g = some f ∧ FuncSimConvE K g (ExecFunc (HLang c I) P) f' f) :
+    CallLeConv K (ExecFunc (HLang c' I) P') (ExecFunc (HLang c I) P) := by
+  have key : ∀ n, CallLeConv K (Depth (HLang c' I) P' n) (ExecFunc (HLang c I) P) := by
+    intro n
+    induction n with
+    | zero => intro g ρ cl o' _ h; exact h.elim
+    | succ n ih =>
+      intro g ρ cl o' hpre ⟨f', hf', hx⟩
+      rcases hP g f' hf' with hd | ⟨f, hf, hsim⟩
+      · exact (hd ρ cl hpre).elim
+      · obtain ⟨o, ho, hr⟩ := hsim _ (depth_ext n) ih ρ cl o' hpre hx
+        exact ⟨o, ho.inline hf, hr⟩
+  intro g ρ cl o' hpre h
+  obtain ⟨n, hd⟩ := h.depth
+  exact key n g ρ cl o' hpre hd
+
+/-- `secRefinesIfH_of_conv` for `FuncSimConvE`. -/
+theorem secRefinesIfH_of_convE {Q : ExecutionEnv → Prop} {S S' : H.HSection} {c' c : H.Ctx} (hc' : S'.ctx = c')
+    (hc : S.ctx = c) {R : ∀ I, Q I → Rel2 (HLang c' I) (HLang c I)}
+    (K : ∀ I (hQ : Q I), String → Conv (R I hQ))
+    (ρ₀ : ∀ I (hQ : Q I) (_ : World), (R I hQ).W)
+    (hρ₀ : ∀ I (hQ : Q I) (w : World), (K I hQ S.entry).pre (ρ₀ I hQ w)
+      ⟨[], H.State.init w, [], H.State.init w⟩)
+    (hres : ∀ I (hQ : Q I) (out out₀ : H.Outcome), (R I hQ).halt out out₀ → H.OutRefines out₀ out)
+    (hentry : S'.entry = S.entry)
+    (hf : ∀ g f', S'.module.func? g = some f' → (∀ I hQ, (K I hQ g).Dead) ∨
+      ∃ f, S.module.func? g = some f ∧
+        ∀ I hQ, FuncSimConvE (K I hQ) g (ExecFunc (HLang c I) S.module.func?) f' f) :
+    H.SecRefinesIf Q S S' := by
+  subst hc' hc
+  intro I w out hQ h
+  have h' := execFunc_gen h
+  rw [hentry] at h'
+  have hC := ExecFunc.of_funcs_conv_ext (K := K I hQ) (P := S.module.func?) (P' := S'.module.func?)
+    fun g f' hg => (hf g f' hg).imp (fun hd => hd I hQ) fun ⟨f, hfS, hsim⟩ => ⟨f, hfS, hsim I hQ⟩
+  obtain ⟨o₀, h₀, hr⟩ := hC S.entry (ρ₀ I hQ w) ⟨[], H.State.init w, [], H.State.init w⟩ (.halt out)
+    (hρ₀ I hQ w) h'
+  rcases hr with ⟨x, rfl, rfl | rfl⟩ | hr
+  · exact ⟨.ub, gen_execFunc h₀, .inl rfl⟩
+  · exact ⟨.exhausted, gen_execFunc h₀, .inr (.inl rfl)⟩
+  · cases o₀ with
+    | ret _ _ => exact hr.elim
+    | halt out₀ => exact ⟨out₀, gen_execFunc h₀, hres I hQ out out₀ hr⟩
+
+end ext
 
 section changed
 
@@ -179,8 +302,8 @@ variable {fx : Fx} {S' : HSection} {c : H.Ctx} {I : ExecutionEnv} {S : St} {f f'
 theorem funcSim_changed {g : String} (FF : FuncFacts fx S f f') (hps : fx.cx.calleeParams g = some (f.params.map (·.2)))
     (hsg : SecGood S'.ctx c fx.cx) (hcode : ∃ code tail, S'.GlobalsRead code ∧ I.code = code ++ tail)
     (hfit : fx.cx.allowZeroFill = true → I.code.size < 2 ^ 256) (hsym : ∀ n, n ∉ fx.cx.blobs → S'.ctx.symbol n = c.symbol n)
-    (C : CallRel (HLang c I)) : FuncSimConv (kOf S'.ctx c I fx.cx.calleeParams) g C f' f := by
-  intro C' hC ρ₀ cl o' hpre ⟨e', env', he', hp', hr'⟩
+    (C : CallRel (HLang c I)) : FuncSimConvE (kOf S'.ctx c I fx.cx.calleeParams) g C f' f := by
+  intro C' hCE hC ρ₀ cl o' hpre ⟨e', env', he', hp', hr'⟩
   have hp'' : H.bindVals S'.ctx.structs {} (f.params.map fun q => (q.1, paramOut q.2)) cl.args' = some env' := by
     rw [← FF.params]; exact hp'
   obtain ⟨hargs, hst⟩ := kOf_pre hps hpre (by
@@ -206,9 +329,9 @@ theorem funcSim_changed {g : String} (FF : FuncFacts fx S f f') (hps : fx.cx.cal
         exact ⟨b, rfl, (List.cons.inj this).1⟩
   obtain ⟨stIn, stOut, hBF, hentry, hedge⟩ := FF.recs
   have hbi := entry_inv FF.hP he₀ hb
-  have hinv := Inv.entry FF.fx_f FF.fresh FF.refs FF.hP FF.final FF.org hst hargs hp'' hb
+  have hinv := Inv.entry (st₀ := stIn e₀.id) (hentry e₀ he₀).1 (hentry e₀ he₀).2.1 (hentry e₀ he₀).2.2.2 FF.fx_f FF.fresh FF.refs FF.hP FF.final FF.org hst hargs hp'' hb
   have W : WalkCtx fx S' c I C' C S :=
-    { final := FF.final, sg := hsg, code := hcode, fit := hfit, calls := callOk_of_table hC, sym := hsym }
+    { final := FF.final, dyn := FF.dyn, callExt := hCE, sg := hsg, code := hcode, fit := hfit, calls := callOk_of_table hC, sym := hsym }
   have sim : Sim2 (HLang S'.ctx I) (HLang c I) C' C f' f
       (fun s' s => ∃ ρ, InjW.le ρ₀ ρ ∧ s'.2.1 = s.2.1 ∧ s'.2.2.1 = s.2.2.1 ∧ Inv fx S'.ctx c S (stIn s.2.2.1) ρ s'.1 s.1 s'.2.2.2 s.2.2.2 ∧
         BlockInv f c.structs s.1 s.2.1 s.2.2.1)
@@ -221,7 +344,7 @@ theorem funcSim_changed {g : String} (FF : FuncFacts fx S f f') (hps : fx.cx.cal
     have BF := hBF blk blk' hpair
     have hid : blk.id = id' := by simpa using List.find?_some hb
     rw [hid] at BF
-    rcases block_sim W FF.hP hb hb' hbi.reach BF hinv hbi h with ⟨x, hx, hex⟩ | hout
+    rcases block_sim W FF.hP FF.decls hb hb' hbi.reach BF hinv hbi h with ⟨x, hx, hex⟩ | hout
     · exact .inl ⟨x, hx, hex⟩
     · right
       cases n' with
@@ -229,7 +352,8 @@ theorem funcSim_changed {g : String} (FF : FuncFacts fx S f f') (hps : fx.cx.cal
         obtain ⟨e'₂, p', d, σ'₃⟩ := t'
         obtain ⟨hp, ρ', e₂, σ₃, hle, hone, hinv₂, hbi₂⟩ := hout
         exact ⟨(e₂, some id', d, σ₃), ⟨ρ', InjW.le_trans hle₀ hle, hp, rfl,
-          hinv₂.lin_suffix (hedge id' d blk hb hbi.reach hbi₂.2.2.2.1) BF.outND, hbi₂⟩, fun o ho => .next hone ho⟩
+          (hedge id' d blk hb hbi.reach hbi₂.2.2.2.1).elim fun ⟨lp, hl, hs⟩ ⟨hloc, hfz, hrp⟩ =>
+            hinv₂.enter_block hs BF.goodOut.linND (fun k hk => BF.goodOut.final.ownedFresh k (BF.goodOut.linOwned k hk)) hl hloc hfz hrp, hbi₂⟩, fun o ho => .next hone ho⟩
       | done o'' =>
         cases o'' with
         | ret vs' σ'₃ =>
@@ -242,7 +366,7 @@ theorem funcSim_changed {g : String} (FF : FuncFacts fx S f f') (hps : fx.cx.cal
           show (kOf S'.ctx c I fx.cx.calleeParams g).post ρ₀ cl (.halt x) (.halt x)
           exact rfl
   obtain ⟨o, ho, hres⟩ := sim.run hr' (env, none, e₀.id, cl.st)
-    ⟨ρ₀, InjW.le_refl ρ₀, rfl, he₀id.symm, hinv.lin_eq (by rw [hentry e₀ he₀]), hbi⟩
+    ⟨ρ₀, InjW.le_refl ρ₀, rfl, he₀id.symm, hinv, hbi⟩
   exact ⟨o, ⟨e₀, env, he₀, hb, ho⟩, hres⟩
 
 end changed

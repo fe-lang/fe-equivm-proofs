@@ -156,7 +156,7 @@ theorem term_step {st : St} {b b' : HBlock} {ρ : InjW} {e' e : HEnv} {σ' σ : 
     final renaming, and that the ids they read are the input's and not removed. -/
 structure BlockFacts (fx : Fx) (S : St) (blk blk' : HBlock) (st_in st_out : St) : Prop where
   good : Good fx st_in
-  outND : (st_out.lin.map (·.1)).Nodup
+  goodOut : Good fx st_out
   extIn : st_in.Ext S
   extOut : st_out.Ext S
   walk : walkBody fx st_in blk.body blk'.body = .ok (st_out, [])

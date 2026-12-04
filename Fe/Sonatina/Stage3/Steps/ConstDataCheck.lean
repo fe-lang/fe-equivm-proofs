@@ -391,7 +391,7 @@ theorem checkFunc_ok {cx : Cx} {f f' : HFunc}
     obtain ⟨hphis, hphiNo, hterm, htermNo⟩ := checkEnds_ok hce (blk, blk') hmem
     rw [show blk.id = (blk, blk').1.id from rfl, hIn _ hmem', hOut _ hmem']
     exact
-      { good := hgin _ hmem', outND := (hgout _ hmem').linND, extIn := hxin _ hmem', extOut := hxout _ hmem'
+      { good := hgin _ hmem', goodOut := hgout _ hmem', extIn := hxin _ hmem', extOut := hxout _ hmem'
         walk := hwalk _ hmem', phis := hphis, term := hterm
         phiFr := fun φ hφ q hq x hx => hfr x ((HFunc.blockIn hb).phiOps φ hφ q hq x (by rw [hx]; simp [Operand.ids]))
         phiNo := hphiNo
