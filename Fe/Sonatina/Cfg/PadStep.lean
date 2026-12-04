@@ -615,8 +615,8 @@ theorem evmH_trunc (hfit : X.Fits sz) (eop : EvmOp) (vs : List Val) (hsc : ∀ v
         exact ok_write_trunc hfit [] hwd (by simpa using cells_length_le X rs (X.word l))
       · rename_i _ _ p l topics _
         by_cases hp : I.perm = false
-        · rw [if_pos hp, if_pos hp]; exact Or.inr rfl
-        · rw [if_neg hp, if_neg hp]
+        · rw [ite_eq_left hp, ite_eq_left hp]; exact Or.inr rfl
+        · rw [ite_eq_right hp, ite_eq_right hp]
           rcases trunc_range hfit p (X.word l) with hr | hr
           · left; rw [hr]
           rw [hr]
@@ -666,8 +666,8 @@ theorem evmH_trunc (hfit : X.Fits sz) (eop : EvmOp) (vs : List Val) (hsc : ∀ v
           exact ok_writeBytes_trunc hfit [] hw (Nat.le_of_eq (readWithPadding_size _ _ _))
       · rename_i _ _ v p l _
         by_cases hp : I.perm = false
-        · rw [if_pos hp, if_pos hp]; exact Or.inr rfl
-        · rw [if_neg hp, if_neg hp]
+        · rw [ite_eq_left hp, ite_eq_left hp]; exact Or.inr rfl
+        · rw [ite_eq_right hp, ite_eq_right hp]
           by_cases hl : X.word l > 49152
           · simp only [hl, ↓reduceIte]; exact Or.inr rfl
           · simp only [hl, ↓reduceIte]
@@ -683,8 +683,8 @@ theorem evmH_trunc (hfit : X.Fits sz) (eop : EvmOp) (vs : List Val) (hsc : ∀ v
             exact liftFe_truncOrUb _ fun _ w => Or.inr rfl
       · rename_i _ _ v p l s _
         by_cases hp : I.perm = false
-        · rw [if_pos hp, if_pos hp]; exact Or.inr rfl
-        · rw [if_neg hp, if_neg hp]
+        · rw [ite_eq_left hp, ite_eq_left hp]; exact Or.inr rfl
+        · rw [ite_eq_right hp, ite_eq_right hp]
           by_cases hl : X.word l > 49152
           · simp only [hl, ↓reduceIte]; exact Or.inr rfl
           · simp only [hl, ↓reduceIte]
@@ -700,8 +700,8 @@ theorem evmH_trunc (hfit : X.Fits sz) (eop : EvmOp) (vs : List Val) (hsc : ∀ v
             exact liftFe_truncOrUb _ fun _ w => Or.inr rfl
       · rename_i _ _ g a v ap al rp rl _
         by_cases hg : I.perm = false ∧ X.uword v ≠ { val := 0 }
-        · rw [if_pos hg, if_pos hg]; exact Or.inr rfl
-        · rw [if_neg hg, if_neg hg]
+        · rw [ite_eq_left hg, ite_eq_left hg]; exact Or.inr rfl
+        · rw [ite_eq_right hg, ite_eq_right hg]
           rcases trunc_range hfit ap (X.word al) with hr | hr
           · left; rw [hr]
           rw [hr]
@@ -757,10 +757,8 @@ theorem evmH_trunc (hfit : X.Fits sz) (eop : EvmOp) (vs : List Val) (hsc : ∀ v
         · exact Or.inl rfl
         have hwr := trunc_range_within (st := X) (sz := sz) (by rw [hr]; exact hX)
         exact callH_trunc hfit hwa hwr (uword_toNat_le X rl) _
-      · rename_i _ _ _
-        exact Or.inr rfl
-      · rename_i _ _ _ _
-        exact Or.inr rfl
+      · exact Or.inr rfl
+      · exact Or.inr rfl
 
 /-- The whole key lemma for instructions: the cut state's result is `ub`, or the original's, cut. -/
 theorem stepInst_trunc (hfit : X.Fits sz) (i : HInst) :

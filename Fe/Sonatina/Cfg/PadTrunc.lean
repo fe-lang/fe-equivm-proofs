@@ -30,7 +30,7 @@ theorem getD_extract_zero (arr : Array MByte) (n i : Nat) (d : MByte) :
   by_cases h : i < n
   · by_cases h2 : i < arr.size
     · simp [h, h2]
-    · simp [h, h2, Array.getElem?_eq_none (by omega : arr.size ≤ i)]
+    · simp [h, h2]
   · simp [h]
 
 theorem getElem?_extract_zero_getD (arr : Array MByte) (n i : Nat) (d : MByte) :
@@ -98,7 +98,7 @@ theorem trunc_cellsAt {b o len : Nat} (h : o + len ≤ sz b) :
     intro i hi
     have hi' : i < len := List.mem_range.mp hi
     simp only [getD_extract_zero]
-    rw [if_pos (by omega)]
+    rw [ite_eq_left (by omega)]
 
 /-- Where a range lies inside the cut. -/
 def Range.Within (sz : Nat → Nat) (len : Nat) : Range → Prop
@@ -127,10 +127,10 @@ theorem trunc_range_within {a : Val} {len : Nat} {r : Range} (h : (st.trunc sz).
     r.Within sz len := by
   unfold State.range at h
   by_cases hl : len = 0
-  · rw [if_pos hl] at h
+  · rw [ite_eq_left hl] at h
     cases h
     trivial
-  · rw [if_neg hl] at h
+  · rw [ite_eq_right hl] at h
     cases a with
     | ptr b o =>
       simp only [trunc_blocks_get?] at h
@@ -162,9 +162,9 @@ theorem trunc_range (hfit : st.Fits sz) (a : Val) (len : Nat) :
         have := (hfit b blk hb).1
         by_cases hc : o + len ≤ sz b ∧ o + len < 2 ^ 256
         · right
-          rw [if_pos hc, if_pos ⟨by omega, hc.2⟩]
+          rw [ite_eq_left hc, ite_eq_left ⟨by omega, hc.2⟩]
         · left
-          rw [if_neg hc]
+          rw [ite_eq_right hc]
     | int _ _ => simp
     | agg _ => simp
     | cref _ _ _ => simp
@@ -180,8 +180,7 @@ theorem array_ext_getD {a b : Array MByte} (d : MByte) (hs : a.size = b.size)
   simpa [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem h1, Array.getElem?_eq_getElem h2] using this
 
 /-- The set-loop of a write commutes with cutting the array it writes into, when it writes inside the cut. -/
-theorem foldl_set_extract (o : Nat) (cs : List MByte) (arr : Array MByte) (n : Nat) (hn : n ≤ arr.size)
-    (h : o + cs.length ≤ n) :
+theorem foldl_set_extract (o : Nat) (cs : List MByte) (arr : Array MByte) (n : Nat) (hn : n ≤ arr.size) :
     (cs.zipIdx.foldl (fun a (c, i) => a.set! (o + i) c) (arr.extract 0 n)) =
       (cs.zipIdx.foldl (fun a (c, i) => a.set! (o + i) c) arr).extract 0 n := by
   have hsz : (arr.extract 0 n).size = n := by simp; omega
@@ -190,8 +189,8 @@ theorem foldl_set_extract (o : Nat) (cs : List MByte) (arr : Array MByte) (n : N
   · simp only [foldl_set_getD, getD_extract_zero, hsz, Nat.add_zero]
     by_cases hi : i < n
     · by_cases hc : o ≤ i
-      · simp only [hi, hc, true_and, if_true]
-        rw [if_pos (by omega)]
+      · simp only [hi, hc, true_and, ite_true]
+        rw [ite_eq_left (by omega)]
       · simp [hc, hi]
     · simp [hi]
 
@@ -216,9 +215,9 @@ theorem trunc_write (hfit : st.Fits sz) {b o : Nat} {cs : List MByte} (h : o + c
     simp only [Option.map_some, Option.some.injEq]
     by_cases hbb : b' = b
     · subst hbb
-      simp only [if_true]
+      simp only [ite_true]
       have := (hfit b' blk hb').2
-      rw [foldl_set_extract o cs blk.bytes (sz b') this h]
+      rw [foldl_set_extract o cs blk.bytes (sz b') this]
     · simp [hbb]
 
 /-- A write keeps the truncation sizes within the blocks. -/
@@ -235,11 +234,11 @@ theorem State.Fits.write (hfit : st.Fits sz) (r : Range) (cs : List MByte) : (st
       have := hfit b' blk0 hb
       by_cases hbb : b' = b
       · subst hbb
-        simp only [if_true] at hb'
+        simp only [ite_true] at hb'
         subst hb'
         simp only [foldl_set_size]
         exact this
-      · simp only [hbb, if_false] at hb'
+      · simp only [hbb, ite_false] at hb'
         subst hb'
         exact this
 
@@ -263,7 +262,7 @@ theorem trunc_alloc_cut (k : BlockKind) (n m a : Nat) (fresh : List UInt8) (hf :
   rw [alloc_get?, trunc_blocks_size]
   by_cases hb : b' = st.blocks.size
   · subst hb
-    simp only [if_true, Option.map_some, szPush]
+    simp only [ite_true, Option.map_some, szPush]
     have h1 : ((fresh.map MByte.byte).toArray.extract 0 m) = ((fresh.take m).map MByte.byte).toArray := by
       apply Array.ext_getElem?
       intro i
@@ -272,7 +271,7 @@ theorem trunc_alloc_cut (k : BlockKind) (n m a : Nat) (fresh : List UInt8) (hf :
       · simp [hi, hm, hf]
       · simp [hi]
     simp [h1]
-  · simp only [hb, if_false, szPush, trunc_blocks_get?]
+  · simp only [hb, ite_false, szPush, trunc_blocks_get?]
 
 theorem trunc_alloc (k : BlockKind) (n a : Nat) (fresh : List UInt8) (hf : fresh.length = n) :
     (st.alloc k n a fresh).trunc (szPush st sz n) = (st.trunc sz).alloc k n a fresh := by
@@ -286,23 +285,23 @@ theorem trunc_allocObj (n a : Nat) (fresh : List UInt8) (hf : fresh.length = n) 
   rw [allocObj_get?, trunc_blocks_size]
   by_cases hb : b' = st.blocks.size
   · subst hb
-    simp only [if_true, Option.map_some, szPush]
+    simp only [ite_true, Option.map_some, szPush]
     have : (fresh.map MByte.unw).toArray.extract 0 n = (fresh.map MByte.unw).toArray := by
       apply Array.extract_eq_self_of_le
       simp [hf]
     simp [this]
-  · simp only [hb, if_false, szPush, trunc_blocks_get?]
+  · simp only [hb, ite_false, szPush, trunc_blocks_get?]
 
 theorem State.Fits.alloc (hfit : st.Fits sz) (k : BlockKind) (n a : Nat) (fresh : List UInt8) (hf : fresh.length = n) :
     (st.alloc k n a fresh).Fits (szPush st sz n) := by
   intro b blk hb
   rw [alloc_get?] at hb
   by_cases hbb : b = st.blocks.size
-  · simp only [hbb, if_true, Option.some.injEq] at hb
+  · simp only [hbb, ite_true, Option.some.injEq] at hb
     subst hb
     simp [szPush, hbb, hf]
-  · simp only [hbb, if_false] at hb
-    simp only [szPush, hbb, if_false]
+  · simp only [hbb, ite_false] at hb
+    simp only [szPush, hbb, ite_false]
     exact hfit b blk hb
 
 theorem State.Fits.alloc_cut (hfit : st.Fits sz) (k : BlockKind) (n m a : Nat) (fresh : List UInt8)
@@ -310,11 +309,11 @@ theorem State.Fits.alloc_cut (hfit : st.Fits sz) (k : BlockKind) (n m a : Nat) (
   intro b blk hb
   rw [alloc_get?] at hb
   by_cases hbb : b = st.blocks.size
-  · simp only [hbb, if_true, Option.some.injEq] at hb
+  · simp only [hbb, ite_true, Option.some.injEq] at hb
     subst hb
     simp [szPush, hbb, hf, hm]
-  · simp only [hbb, if_false] at hb
-    simp only [szPush, hbb, if_false]
+  · simp only [hbb, ite_false] at hb
+    simp only [szPush, hbb, ite_false]
     exact hfit b blk hb
 
 theorem State.Fits.allocObj (hfit : st.Fits sz) (n a : Nat) (fresh : List UInt8) (hf : fresh.length = n) :
@@ -322,11 +321,11 @@ theorem State.Fits.allocObj (hfit : st.Fits sz) (n a : Nat) (fresh : List UInt8)
   intro b blk hb
   rw [allocObj_get?] at hb
   by_cases hbb : b = st.blocks.size
-  · simp only [hbb, if_true, Option.some.injEq] at hb
+  · simp only [hbb, ite_true, Option.some.injEq] at hb
     subst hb
     simp [szPush, hbb, hf]
-  · simp only [hbb, if_false] at hb
-    simp only [szPush, hbb, if_false]
+  · simp only [hbb, ite_false] at hb
+    simp only [szPush, hbb, ite_false]
     exact hfit b blk hb
 
 /-- A state with the same number of blocks and the same sizes in each keeps the cut. -/
@@ -435,7 +434,7 @@ theorem State.loadTy_agree (structs : List (String × List Ty)) {X Y : State} {b
       rfl
   | 0, .struct _, _, _, hs, _ | 0, .array _ _, _, _, hs, _ | 0, .unit, _, _, hs, _
   | 0, .constRef _, _, _, hs, _ | 0, .enum _, _, _, hs, _ => by
-    first | (simp [sizeOf] at hs) | skip
+    simp [sizeOf] at hs
     all_goals (exact ⟨by simp [State.loadTy], fun v m h => by simp [State.loadTy] at h⟩)
   | _ + 1, .unit, _, _, _, _ | _ + 1, .constRef _, _, _, _, _ | _ + 1, .enum _, _, _, _, _ => by
     exact ⟨by simp [State.loadTy, Ty.fieldTys], fun v m h => by simp [State.loadTy, Ty.fieldTys] at h⟩
@@ -581,7 +580,7 @@ theorem State.loadV_agree (structs : List (String × List Ty)) {X Y : State} {b 
           cases hl : structs.lookup (variantName name t) with
           | none => rfl
           | some tys =>
-            simp only [hl, some_bind']
+            simp only [some_bind']
             obtain ⟨f, s, hf, hvt, hsum, hle⟩ := enum_variant he ht hl hvs hm
             subst hf
             have hsum' := foldlM_sizeOf_mono structs f (f + 1)
