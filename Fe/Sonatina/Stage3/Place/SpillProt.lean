@@ -103,7 +103,7 @@ theorem inv_havoc {S : SecFacts} {hst : H.State} {w w' : World} {g : Ghost} {fpf
     and below `0x60` miss them. -/
 theorem writeLocal_kept {S : SecFacts} {hst : H.State} {w w' : World} {g : Ghost}
     {fpf Res : List Range} {inh : List Nat} (hP : ProtOk S fpf Res inh g hst)
-    (hR : ∀ r ∈ Res, 0x60 ≤ r.1) (hwl : WriteLocal g hst w w') :
+    (hR : ∀ r ∈ Res, 0x60 ≤ r.1) (hwl : WriteLocalB g hst w w') :
     Kept (fun b => InWords inh b ∨ InRanges Res b) w w' := by
   intro x hx
   apply hwl x
