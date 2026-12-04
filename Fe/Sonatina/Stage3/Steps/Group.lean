@@ -6,6 +6,7 @@ import Fe.Sonatina.Stage3.Steps.KbAlias
 import Fe.Sonatina.Stage3.Steps.Merge
 import Fe.Sonatina.Stage3.Steps.Prune
 import Fe.Sonatina.Stage3.Steps.ReuseWord
+import Fe.Sonatina.Stage3.Steps.ScalarCanon
 import Fe.Sonatina.Stage3.Steps.Slice3a
 import Fe.Sonatina.Stage3.Steps.Tunnel
 import Fe.Sonatina.Stage3.Steps.TrivPhi
@@ -409,6 +410,11 @@ def brCanonAs (kind : String) : SubCheck :=
 def gepFoldAs (kind : String) : SubCheck :=
   .ofUpdate kind GepFold.checkUpdate GepFold.checkUpdate_sound (whyBoth fun structs _ => GepFold.whyFunc structs)
 
+/-- A step kind checked by `ScalarCanon.checkUpdate` (`scalar_canonicalize`: `and (shr k x) 255` is `evm_byte`, `sar k (shl k x)` is
+    `evm_signextend`, `mul x 2^j` is `shl j x`). -/
+def scalarAs (kind : String) : SubCheck :=
+  .ofUpdate kind ScalarCanon.checkUpdate ScalarCanon.checkUpdate_sound (whyBoth ScalarCanon.whyFunc)
+
 /-- A step kind checked by `Tunnel.checkUpdate`. -/
 def tunnelAs (kind : String) : SubCheck :=
   .ofUpdate kind Tunnel.checkUpdate Tunnel.checkUpdate_sound Tunnel.whyUpdate
@@ -440,6 +446,7 @@ existing checker covers are those the census of `scripts/GroupCensus.lean` found
 | `adce` | `AdceNorm` | the `sccp` passes |
 | `aggregate_scalarize` | `AdceNorm` | `aggregate_scalarize` |
 | `aggregate_combine` | `AggAlias` (an `extract_value` of an `agg.make`, or of a field that is one, is the field operand) | `aggregate_combine` |
+| `scalar_canonicalize` | `ScalarCanon` (`and (shr k x) 255`, `sar k (shl k x)` and `mul x 2^j` rewritten in place) | the `scalar_canonicalize` passes |
 | `known_bits_simplify` | `KbAlias` (the identities `or x 0`, `xor x 0`) | the two `known_bits_simplify` |
 | `sccp_fold` | `GepFold` (a `gep` with zero indices to a `bitcast`; no other fold) | the `sccp` passes |
 | `branch_canonicalize` | `BrCanon` (`ne` to `eq`, `ne x 0` to `is_zero x`, `eq x 1.i1` to `x`) | every `branch_canonicalize` |
@@ -482,7 +489,7 @@ def aggregatePasses : List PassCheck :=
     .ofSubs "aggregate_combine" [aggAliasAs "aggregate_combine"],
     .ofSubs "aggregate_scalarize" [adceAs "aggregate_scalarize"],
     cfgCleanupPass,
-    .empty "scalar_canonicalize",
+    .ofSubs "scalar_canonicalize" [scalarAs "scalar_canonicalize"],
     .ofSubs "known_bits_simplify" [kbAliasAs "known_bits_simplify"],
     sccpPass,
     cfgCleanupPass,
@@ -494,7 +501,7 @@ def aggregatePasses : List PassCheck :=
     cfgCleanupPass,
     brCanonPass,
     .empty "load_store",
-    .empty "scalar_canonicalize",
+    .ofSubs "scalar_canonicalize" [scalarAs "scalar_canonicalize"],
     .ofSubs "known_bits_simplify" [kbAliasAs "known_bits_simplify"],
     sccpPass,
     brCanonPass,
@@ -504,7 +511,7 @@ def aggregatePasses : List PassCheck :=
 def rawPasses : List PassCheck :=
   [cfgCleanupPass,
     brCanonPass,
-    .empty "scalar_canonicalize",
+    .ofSubs "scalar_canonicalize" [scalarAs "scalar_canonicalize"],
     .empty "gvn",
     .ofSubs "licm" [cleanupAs "cfg_cleanup"],
     cfgCleanupPass,
@@ -515,7 +522,7 @@ def rawPasses : List PassCheck :=
     .empty "range_branch_simplify",
     sccpPass,
     .empty "loop_strength_reduce",
-    .empty "scalar_canonicalize",
+    .ofSubs "scalar_canonicalize" [scalarAs "scalar_canonicalize"],
     .empty "load_store",
     sccpPass,
     brCanonPass,
