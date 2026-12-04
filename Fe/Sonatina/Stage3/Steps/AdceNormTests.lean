@@ -25,22 +25,22 @@ namespace Fe.Sonatina.Stage3.Place.AdceNorm.Tests
 open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.AdceH.Tests
 
 def why (types : List String) (pre post : String) : Option String :=
-  let (s, f) := readFn types pre
-  whyFunc s f (readFn types post).2
+  let (s, g, f) := readMod types pre
+  whyFunc s g f (readFn types post).2
 
 def agree (types : List String) (pre post : String) : Bool :=
-  let (s, f) := readFn types pre
-  Cfg.AdceNorm.checkFunc s f (readFn types post).2 == (why types pre post).isNone
+  let (s, g, f) := readMod types pre
+  Cfg.AdceNorm.checkFunc s g f (readFn types post).2 == (why types pre post).isNone
 
 def accepts (types : List String) (pre post : String) : Bool :=
-  let (s, f) := readFn types pre
-  (Cfg.AdceNorm.checkFunc s f (readFn types post).2 && agree types pre post) ||
+  let (s, g, f) := readMod types pre
+  (Cfg.AdceNorm.checkFunc s g f (readFn types post).2 && agree types pre post) ||
     dbgTrace s!"rejected: {repr (why types pre post)}" fun _ => false
 
 def rejects (r : String) (types : List String) (pre post : String) : Bool :=
-  let (s, f) := readFn types pre
+  let (s, g, f) := readMod types pre
   let w := why types pre post
-  (!Cfg.AdceNorm.checkFunc s f (readFn types post).2 && agree types pre post && w.any (has · r)) ||
+  (!Cfg.AdceNorm.checkFunc s g f (readFn types post).2 && agree types pre post && w.any (has · r)) ||
     dbgTrace s!"expected {repr r}, got {repr w}" fun _ => false
 
 /-! ## The corpus: a dispatcher with no selectors -/
@@ -336,8 +336,8 @@ def mallocPre : String := allocPre.replace "v9.*i256 = alloca i256;"
   (allocPre.replace "block1:\n        jump block3;" "block1:\n        v8.*i256 = evm_malloc 32.i256;\n        jump block3;") allocPost
 -- an `evm_malloc` of a variable size, or one whose result a kept statement uses, is refused
 #guard rejects "allocas: " [] (allocPre.replace "v9.*i256 = alloca i256;" "v9.*i256 = evm_malloc v0;") allocPost
-#guard !(let (s, f) := readFn [] (allocPre.replace "v9.*i256 = alloca i256;" "v9.*i256 = evm_malloc 32.i256;")
-  Cfg.AdceNorm.checkFunc s f (readFn [] (allocPost.replace "return v0;" "mstore v9 v0 i256;\n        return v0;")).2)
+#guard !(let (s, g, f) := readMod [] (allocPre.replace "v9.*i256 = alloca i256;" "v9.*i256 = evm_malloc 32.i256;")
+  Cfg.AdceNorm.checkFunc s g f (readFn [] (allocPost.replace "return v0;" "mstore v9 v0 i256;\n        return v0;")).2)
 
 /-! ## The step -/
 
@@ -368,8 +368,8 @@ def kPost : HFunc :=
   ⟨"f", [(0, .int 256)], [.int 256],
     [⟨0, [], [], .base (.jump 3)⟩, ⟨3, [], [], .base (.ret [.var 0])⟩]⟩
 
-example : Cfg.AdceNorm.checkFunc [] kPre kPost = true := by decide +kernel
+example : Cfg.AdceNorm.checkFunc [] [] kPre kPost = true := by decide +kernel
 
-example : Cfg.AdceNorm.checkFunc [] kPost kPre = false := by decide +kernel
+example : Cfg.AdceNorm.checkFunc [] [] kPost kPre = false := by decide +kernel
 
 end Fe.Sonatina.Stage3.Place.AdceNorm.Tests

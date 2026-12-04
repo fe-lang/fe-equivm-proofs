@@ -32,46 +32,67 @@ theorem scalar_operand {f : HFunc} {structs : List (String × List Ty)} {env : H
       rw [Val.fitsIn_eq_fits_of_value hs] at this
       exact ⟨val, hval, Val.isScalar_of_fits this⟩
 
-/-- An immediate index list evaluates to itself. -/
-theorem mapM_immVal {env : HEnv} :
-    ∀ {idxs : List Operand} {is : List H.Val}, idxs.mapM immVal = some is →
-      idxs.mapM (H.evalOp env) = some is ∧ ∀ i ∈ is, ∃ b v, i = .int b v
-  | [], is, h => by
-    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
-    subst h
-    exact ⟨rfl, fun _ h => nomatch h⟩
-  | o :: idxs, is, h => by
-    rw [List.mapM_cons] at h
-    cases o with
-    | var x => simp [immVal] at h
-    | imm b v =>
-      cases hm : idxs.mapM immVal with
-      | none => simp [immVal, hm] at h
-      | some is' =>
-        simp [immVal, hm] at h
-        subst h
-        obtain ⟨h₁, h₂⟩ := mapM_immVal hm
-        refine ⟨?_, ?_⟩
-        · rw [List.mapM_cons, h₁]; rfl
-        · intro i hi
-          rcases List.mem_cons.mp hi with rfl | hi
-          · exact ⟨b, v, rfl⟩
-          · exact h₂ i hi
-
-/-- `gepOffset` reads its word function only at the indices (`MemLeg.gepOffset_congr`, which
-    `Cfg/` does not import). -/
-theorem gepOffset_congr (structs : List (String × List Ty)) {w₁ w₂ : H.Val → Nat} :
-    ∀ (idxs : List H.Val) (ty : Ty), (∀ i ∈ idxs, w₁ i = w₂ i) →
-      gepOffset structs w₁ ty idxs = gepOffset structs w₂ ty idxs
-  | [], ty, _ => by cases ty <;> rfl
-  | i :: rest, ty, h => by
-    have hi := h i (List.mem_cons_self ..)
-    have hr := fun ty => gepOffset_congr structs rest ty (fun x hx => h x (List.mem_cons_of_mem _ hx))
+/-- The indices of a path `gepPathOk` accepts evaluate to scalars, and `gepOffset` gives an offset along
+    it, whatever the variable indices hold (`w` reads an integer as its value, as `State.word` does). -/
+theorem gepPath_run {f : HFunc} {structs : List (String × List Ty)} {env : HEnv}
+    {w : H.Val → Nat} (hw : ∀ b v, w (.int b v) = v) :
+    ∀ (idxs : List Operand) (ty : Ty), gepPathOk structs f.decls ty idxs = true →
+      (∀ o ∈ idxs, OperandOk f structs env o) →
+      ∃ is off, idxs.mapM (H.evalOp env) = some is ∧ is.all H.Val.isScalar = true ∧
+        gepOffset structs w ty is = some off
+  | [], ty, _, _ => ⟨[], 0, rfl, rfl, by cases ty <;> rfl⟩
+  | i :: rest, ty, h, hx => by
+    have hxr : ∀ o ∈ rest, OperandOk f structs env o := fun o ho => hx o (List.mem_cons_of_mem _ ho)
+    have elem_case : ∀ elem : Ty, (valOp f.decls i && (H.sizeOf structs H.sizeFuel elem).isSome &&
+        gepPathOk structs f.decls elem rest) = true →
+        ∃ x is size off, H.evalOp env i = some x ∧ x.isScalar = true ∧
+          rest.mapM (H.evalOp env) = some is ∧ is.all H.Val.isScalar = true ∧
+          H.sizeOf structs H.sizeFuel elem = some size ∧ gepOffset structs w elem is = some off := by
+      intro elem he
+      simp only [Bool.and_eq_true] at he
+      obtain ⟨⟨hv, hsz⟩, hrest⟩ := he
+      obtain ⟨x, t, hxv, -, ht, hfit⟩ := valOp_eval hv (hx i (List.mem_cons_self ..))
+      obtain ⟨size, hsize⟩ := Option.isSome_iff_exists.mp hsz
+      obtain ⟨is, off, hev, hsc, hoff⟩ := gepPath_run hw rest elem hrest hxr
+      exact ⟨x, is, size, off, hxv, Val.isScalar_of_fits hfit, hev, hsc, hsize, hoff⟩
     cases ty with
-    | ptr elem => simp only [gepOffset, hi, hr]
-    | array elem n => simp only [gepOffset, hi, hr]
-    | struct name => simp only [gepOffset, hi, hr]
-    | int _ | unit | objRef _ | constRef _ | enum _ => rfl
+    | ptr elem =>
+      simp only [gepPathOk] at h
+      obtain ⟨x, is, size, off, hxv, hxs, hev, hsc, hsize, hoff⟩ := elem_case elem h
+      refine ⟨x :: is, w x * size + off, ?_, ?_, ?_⟩
+      · rw [List.mapM_cons, hxv, hev]; rfl
+      · simp [List.all_cons, hxs, hsc]
+      · simp [gepOffset, hsize, hoff]
+    | array elem n =>
+      simp only [gepPathOk] at h
+      obtain ⟨x, is, size, off, hxv, hxs, hev, hsc, hsize, hoff⟩ := elem_case elem h
+      refine ⟨x :: is, w x * size + off, ?_, ?_, ?_⟩
+      · rw [List.mapM_cons, hxv, hev]; rfl
+      · simp [List.all_cons, hxs, hsc]
+      · simp [gepOffset, hsize, hoff]
+    | struct name =>
+      cases i with
+      | var _ => simp [gepPathOk] at h
+      | imm b k =>
+        simp only [gepPathOk] at h
+        cases hl : structs.lookup name with
+        | none => simp [hl] at h
+        | some fields =>
+          simp only [hl] at h
+          cases hf : fields[k]? with
+          | none => simp [hf] at h
+          | some field =>
+            simp only [hf, Bool.and_eq_true] at h
+            obtain ⟨hbefore, hrest⟩ := h
+            obtain ⟨before, hbef⟩ := Option.isSome_iff_exists.mp hbefore
+            obtain ⟨is, off, hev, hsc, hoff⟩ := gepPath_run hw rest field hrest hxr
+            refine ⟨.int b k :: is, before + off, ?_, ?_, ?_⟩
+            · rw [List.mapM_cons, hev]; rfl
+            · simp [List.all_cons, hsc, H.Val.isScalar]
+            · have hbef' := hbef
+              simp only [Option.map_eq_map, Functor.map] at hbef'
+              simp [gepOffset, hl, hw, hf, hbef', hoff]
+    | int _ | unit | objRef _ | constRef _ | enum _ => simp [gepPathOk] at h
 
 /-! ## `agg.make` -/
 
@@ -229,43 +250,161 @@ theorem dead_gep {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {env : HEnv} {st : H
     (h : gepOk c.structs f.decls τ pt base idxs = true)
     (hx : ∀ o ∈ s.inst.args, OperandOk f c.structs env o) : DeadAt c I env st s := by
   simp only [gepOk, Bool.and_eq_true] at h
-  obtain ⟨⟨hb, hτ⟩, hoff⟩ := h
+  obtain ⟨⟨hb, hτ⟩, hpath⟩ := h
   obtain ⟨bv, hbv, hbsc⟩ := scalar_operand hb
     (hx base (by simp [hinst, H.HInst.args, H.HInst.skel, Inst.args]))
-  cases hi : idxs.mapM immVal with
-  | none => simp [hi] at hoff
-  | some is =>
-    simp only [hi] at hoff
-    obtain ⟨off, hoff'⟩ := Option.isSome_iff_exists.mp hoff
-    obtain ⟨hev, hint⟩ := mapM_immVal (env := env) hi
-    have hscal : is.all H.Val.isScalar = true := by
-      simp only [List.all_eq_true]
-      intro i hi'
-      obtain ⟨b, v, rfl⟩ := hint i hi'
-      rfl
-    have hoff'' : gepOffset c.structs st.word (.ptr pt) is = some off := by
-      rw [← hoff']
-      exact gepOffset_congr c.structs is _ (fun i hi' => by
-        obtain ⟨b, v, rfl⟩ := hint i hi'
-        rfl)
-    cases bv with
-    | agg fs => simp [H.Val.isScalar] at hbsc
-    | cref _ g pth => simp [H.Val.isScalar] at hbsc
-    | ptr blk o =>
-      have hfit : (H.Val.ptr blk ((o + off) % 2 ^ 256)).fitsIn c.structs τ = true := by
-        cases τ <;> simp_all [gepDst, Val.fitsIn, Nat.mod_lt]
-      exact DeadAt.ok1 hd (by rw [hinst]; simp [H.stepInst, hbv, hev, hbsc, hscal, hoff'']) hfit
-    | int n v =>
-      have hfit : (H.Val.int 256 ((v + off) % 2 ^ 256)).fitsIn c.structs τ = true := by
-        cases τ <;> simp_all [gepDst, Val.fitsIn, Nat.mod_lt]
-      exact DeadAt.ok1 hd (by rw [hinst]; simp [H.stepInst, hbv, hev, hbsc, hscal, hoff'']) hfit
+  obtain ⟨is, off, hev, hscal, hoff⟩ := gepPath_run (env := env) (w := st.word)
+    (fun b v => rfl) idxs (.ptr pt) hpath
+    (fun o ho => hx o (by simp [hinst, H.HInst.args, H.HInst.skel, Inst.args, ho]))
+  cases bv with
+  | agg fs => simp [H.Val.isScalar] at hbsc
+  | cref _ g pth => simp [H.Val.isScalar] at hbsc
+  | ptr blk o =>
+    have hfit : (H.Val.ptr blk ((o + off) % 2 ^ 256)).fitsIn c.structs τ = true := by
+      cases τ <;> simp_all [gepDst, Val.fitsIn, Nat.mod_lt]
+    exact DeadAt.ok1 hd (by rw [hinst]; simp [H.stepInst, hbv, hev, hbsc, hscal, hoff]) hfit
+  | int n v =>
+    have hfit : (H.Val.int 256 ((v + off) % 2 ^ 256)).fitsIn c.structs τ = true := by
+      cases τ <;> simp_all [gepDst, Val.fitsIn, Nat.mod_lt]
+    exact DeadAt.ok1 hd (by rw [hinst]; simp [H.stepInst, hbv, hev, hbsc, hscal, hoff]) hfit
+
+/-! ## Constant references -/
+
+/-- The derived `BEq` of `Ty` is reflexive (the instance `LawfulBEq Ty` is derived in `Steps/SchemasPair.lean`,
+    which `Cfg/` does not import). -/
+theorem ty_beq_self : ∀ ty : Ty, (ty == ty) = true := by
+  intro ty
+  induction ty with
+  | int n => exact Nat.beq_refl n
+  | ptr p ih => exact ih
+  | struct n => exact beq_self_eq_true n
+  | array e n ih =>
+    show (e == e && n == n) = true
+    have h : (e == e) = true := ih
+    rw [h]
+    simp
+  | unit => rfl
+  | objRef p ih => exact ih
+  | constRef p ih => exact ih
+  | enum n => exact beq_self_eq_true n
+
+theorem dead_constRef {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : H.State} {s : HStmt}
+    {d : Nat} {τ ty : Ty} {g : String} (hd : s.dsts = [(d, τ)]) (hinst : s.inst = .constRef ty g)
+    (h : constRefOk c.structs c.globals τ ty g = true) : DeadAt c I env st s := by
+  simp only [constRefOk, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨hτ, hg⟩, hcd⟩ := h
+  cases hf : c.globals.find? (·.name == g) with
+  | none => simp [hf] at hg
+  | some gl =>
+    simp only [hf, Option.any_some] at hg
+    refine DeadAt.ok1 (v := .cref ty g []) hd ?_ ?_
+    · rw [hinst]; simp [H.stepInst, H.Ctx.global?, hf, bne, hg, hcd]
+    · subst hτ
+      simp only [Val.fitsIn]
+      exact ty_beq_self ty
+
+/-- The immediate indices `projIdx` accepts evaluate to the integers `Val.nonnegIdx` reads. -/
+theorem projIdx_eval {env : HEnv} :
+    ∀ {idxs : List Operand} {ks : List Nat}, idxs.mapM projIdx = some ks →
+      ∃ is, idxs.mapM (H.evalOp env) = some is ∧ is.mapM H.Val.nonnegIdx = some ks
+  | [], ks, h => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h
+    exact ⟨[], rfl, rfl⟩
+  | o :: idxs, ks, h => by
+    cases o with
+    | var x => simp [List.mapM_cons, projIdx] at h
+    | imm b v =>
+      cases hm : idxs.mapM projIdx with
+      | none => simp [List.mapM_cons, hm] at h
+      | some ks' =>
+        by_cases hv : v < 2 ^ (b - 1)
+        · simp only [List.mapM_cons, projIdx, hv, ↓reduceIte, hm, Option.pure_def,
+            Option.bind_eq_bind, Option.bind_some, Option.some.injEq] at h
+          subst h
+          obtain ⟨is, h₁, h₂⟩ := projIdx_eval (env := env) hm
+          refine ⟨.int b v :: is, ?_, ?_⟩
+          · rw [List.mapM_cons, h₁]; rfl
+          · rw [List.mapM_cons, h₂]; simp [H.Val.nonnegIdx, hv]
+        · simp [List.mapM_cons, projIdx, hv] at h
+
+/-- The value of a variable declared at a constant reference type is a constant reference to that type. -/
+theorem constref_value {f : HFunc} {structs : List (String × List Ty)} {env : HEnv} {x : Nat}
+    {baseTy : Ty} (hty : f.decls.lookup x = some (.constRef baseTy))
+    (hx : OperandOk f structs env (.var x)) :
+    ∃ vty g path, H.evalOp env (.var x) = some (.cref vty g path) ∧ (vty == baseTy) = true := by
+  obtain ⟨val, hval, hfit⟩ := hx
+  have := hfit x (.constRef baseTy) rfl (decl_of_lookup hty)
+  cases val with
+  | cref vty g path =>
+    simp only [Val.fitsIn] at this
+    exact ⟨vty, g, path, hval, this⟩
+  | int _ _ => simp [Val.fitsIn] at this
+  | ptr _ _ => simp [Val.fitsIn] at this
+  | agg fs => simp [Val.fitsIn_agg_of_ne_enum (ty := .constRef baseTy) (fun _ => nofun), Ty.fieldTys] at this
+
+theorem dead_constProj {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {env : HEnv} {st : H.State}
+    {s : HStmt} {d : Nat} {τ baseTy : Ty} {base : Operand} {idxs : List Operand}
+    (hd : s.dsts = [(d, τ)]) (hinst : s.inst = .constProj baseTy base idxs)
+    (h : constProjOk c.structs f.decls τ baseTy base idxs = true)
+    (hx : ∀ o ∈ s.inst.args, OperandOk f c.structs env o) : DeadAt c I env st s := by
+  simp only [constProjOk, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨hty, hrest⟩ := h
+  cases base with
+  | imm b v => simp [opTy] at hty
+  | var x =>
+    simp only [opTy] at hty
+    obtain ⟨vty, g, path, hbv, hvty⟩ := constref_value hty
+      (hx (.var x) (by simp [hinst, H.HInst.args, H.HInst.skel, Inst.args]))
+    cases hm : idxs.mapM projIdx with
+    | none => simp [hm] at hrest
+    | some ks =>
+      simp only [hm, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff] at hrest
+      obtain ⟨hne, hrest⟩ := hrest
+      cases hp : constProjTy c.structs baseTy ks with
+      | none => simp [hp] at hrest
+      | some fty =>
+        simp only [hp, decide_eq_true_eq] at hrest
+        obtain ⟨is, hev, hks⟩ := projIdx_eval (env := env) hm
+        refine DeadAt.ok1 (v := .cref fty g (path ++ ks)) hd ?_ ?_
+        · rw [hinst]
+          simp [H.stepInst, hbv, hev, hks, hp, hne, bne, hvty]
+        · subst hrest
+          simp only [Val.fitsIn]
+          exact ty_beq_self fty
+
+theorem dead_constIndex {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {env : HEnv} {st : H.State}
+    {s : HStmt} {d : Nat} {τ baseTy : Ty} {base idx : Operand} (hd : s.dsts = [(d, τ)])
+    (hinst : s.inst = .constIndex baseTy base idx)
+    (h : constIndexOk f.decls τ baseTy base idx = true)
+    (hx : ∀ o ∈ s.inst.args, OperandOk f c.structs env o) : DeadAt c I env st s := by
+  simp only [constIndexOk, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨hty, hi⟩, hrest⟩ := h
+  cases base with
+  | imm b v => simp [opTy] at hty
+  | var x =>
+    simp only [opTy] at hty
+    obtain ⟨vty, g, path, hbv, hvty⟩ := constref_value hty
+      (hx (.var x) (by simp [hinst, H.HInst.args, H.HInst.skel, Inst.args]))
+    obtain ⟨iv, t, hiv, -, ht, hfit⟩ := valOp_eval hi
+      (hx idx (by simp [hinst, H.HInst.args, H.HInst.skel, Inst.args]))
+    have hisc := Val.isScalar_of_fits hfit
+    cases baseTy with
+    | array elem n =>
+      simp only [decide_eq_true_eq] at hrest
+      refine DeadAt.ok1 (v := .cref elem g (path ++ [st.word iv])) hd ?_ ?_
+      · rw [hinst]; simp [H.stepInst, hbv, hiv, hisc, bne, hvty]
+      · subst hrest
+        simp only [Val.fitsIn]
+        exact ty_beq_self elem
+    | int _ | ptr _ | objRef _ | unit | struct _ | constRef _ | enum _ => simp at hrest
 
 /-! ## The classes together -/
 
 /-- A statement `rmInst` accepts, at operands that evaluate to values of their declared types,
     steps to values that bind in the same state, or halts `ub`. -/
 theorem rmInst_dead {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {s : HStmt}
-    (h : rmInst c.structs f.decls s = true) {env : HEnv} {st : H.State}
+    (h : rmInst c.structs c.globals f.decls s = true) {env : HEnv} {st : H.State}
     (hx : ∀ o ∈ s.inst.args, OperandOk f c.structs env o) : DeadAt c I env st s := by
   unfold rmInst at h
   split at h
@@ -285,6 +424,9 @@ theorem rmInst_dead {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {s : HStmt}
   · next d₁ τ₁ d₂ τ₂ oop a b hd hinst => exact dead_ovf hd hinst h hx
   · next d τ eop args hd hinst => exact dead_evm hd hinst h hx
   · next d τ ws hd hinst => exact dead_keccakWords hd hinst h hx
+  · next d τ ty g hd hinst => exact dead_constRef hd hinst h
+  · next d τ baseTy base idxs hd hinst => exact dead_constProj hd hinst h hx
+  · next d τ baseTy base idx hd hinst => exact dead_constIndex hd hinst h hx
   · cases h
 
 end Fe.Sonatina.Cfg.AdceH
