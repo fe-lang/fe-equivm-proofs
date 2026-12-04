@@ -19,7 +19,9 @@ bits or a pointer) whose word **at the state `st`** is in its interval, and each
 * The word of a binary operation that is not a generic division, on two scalars of 256 bits, is `op.eval 256` of their words,
   whatever operand is a pointer (`binVal_word`): `binIv`'s rules hold of words unchanged.
 * The transfer is the integer one (`stepFacts`, `refine`, `edgeFacts`, `enterFacts`, `decideCond`, `decidedBy`: the same
-  definitions), and a single result bound at a 256-bit type (`Ty.word256`) that no rule bounds has the whole word (`wstep`).
+  definitions), and a single result bound at a 256-bit type (`Ty.word256`) that no rule bounds has the whole word (`wstep`); the entry
+  block claims the whole word of the 256-bit parameters (`wentry`).  `Transfer.word` is this transfer for the hint functions of
+  `Cfg/RangeHint.lean`, with the integer claims' derivation (`deriveHintT`, `wordHint`) and check (`hintOkW`).
   Their soundness at `WHolds`: `stepFacts_wholds`, `wstep_wholds`, `refine_wholds`, `edgeFacts_wholds`, `enterFacts_wholds`,
   `decideCond_wsound`, `decidedBy_wsound`.
 
@@ -786,64 +788,40 @@ theorem decidedBy_wsound {c : H.Ctx} {I : ExecutionEnv} {F : Facts} {e e₁ : HE
       rw [hval]
     · exact absurd (AdceH.bindVals_iff.mp hbv).1 (by simp)
 
-/-! ## The word claims of a function
-
-Provisional: these are `Cfg/RangeHint.lean`'s `factsTake`, `exitFacts`, `hintOk`, `candidate`, `prune`, `deriveHint` with the transfer
-`wstep` and the entry claims `wentry`; they become instances of that file's functions generalised over the transfer when it is
-generalised (after the per-value meet of the recorded claims lands there). -/
+/-! ## The word claims of a function: the transfer `Transfer.word` of `Cfg/RangeHint.lean` -/
 
 /-- The entry block claims the whole word for a parameter every declaration of whose id is at a 256-bit type (`H.bindVals` typed
     it). -/
 def wentry (f : HFunc) : List (Nat × Iv) :=
   f.params.filterMap fun p => if f.params.all (fun q => q.1 != p.1 || q.2.word256) then some (p.1, Iv.word) else none
 
-/-- The claims about the words before statement `k` of a block. -/
-def factsTakeW (R : Hint) (blk : HBlock) (k : Nat) : Facts :=
-  (blk.body.take k).foldl wstep ⟨R.get blk.id, []⟩
+/-- The claims about the words: `wstep`, and the entry block claims `wentry`. -/
+def Transfer.word : Transfer := ⟨wstep, wentry⟩
 
-def exitFactsW (R : Hint) (blk : HBlock) : Facts := factsTakeW R blk blk.body.length
+/-- The claims about the words before statement `k` of a block. -/
+def factsTakeW (R : Hint) (blk : HBlock) (k : Nat) : Facts := factsTakeT .word R blk k
+
+def exitFactsW (R : Hint) (blk : HBlock) : Facts := exitFactsT .word R blk
 
 theorem factsTakeW_succ {R : Hint} {blk : HBlock} {k : Nat} {s : HStmt} (hs : blk.body[k]? = some s) :
-    factsTakeW R blk (k + 1) = wstep (factsTakeW R blk k) s := by
-  unfold factsTakeW
-  rw [List.take_add_one, hs]
-  simp [List.foldl_append]
+    factsTakeW R blk (k + 1) = wstep (factsTakeW R blk k) s :=
+  factsTakeT_succ hs
 
-/-- The claims about the words are inductive: the entry block claims what `wentry` implies, and each reachable predecessor's
-    claims, along its edge and through the phis, give the claims of the block. -/
-def hintOkW (f : HFunc) (R : Hint) : Bool :=
-  f.blocks.all fun blk =>
-    ((f.blocks.head?.map (·.id)) != some blk.id || Facts.impliesIv (wentry f) (R.get blk.id)) &&
-    decide ((blk.phis.map (·.dst)).Nodup) &&
-    (predsOf f blk.id).all fun p =>
-      (f.dom.reach.find? p.id).isNone ||
-        Facts.impliesIv (enterFacts (edgeFacts (exitFactsW R p) p.term blk.id) blk p.id) (R.get blk.id)
+/-- The claims about the words are inductive. -/
+def hintOkW (f : HFunc) (R : Hint) : Bool := hintOkT .word f R
 
 theorem hintOkW_nodup {f : HFunc} {R : Hint} (h : hintOkW f R = true) {blk : HBlock} (hb : blk ∈ f.blocks) :
-    (blk.phis.map (·.dst)).Nodup := by
-  have := (List.all_eq_true.mp h) blk hb
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at this
-  exact this.1.2
+    (blk.phis.map (·.dst)).Nodup :=
+  hintOkT_nodup h hb
 
 theorem hintOkW_entry {f : HFunc} {R : Hint} (h : hintOkW f R = true) {e : HBlock} (he : f.blocks.head? = some e) :
-    Facts.impliesIv (wentry f) (R.get e.id) = true := by
-  have hm : e ∈ f.blocks := List.mem_of_mem_head? he
-  have := (List.all_eq_true.mp h) e hm
-  simp only [Bool.and_eq_true, he, Option.map_some, bne_self_eq_false, Bool.false_or] at this
-  exact this.1.1
+    Facts.impliesIv (wentry f) (R.get e.id) = true :=
+  hintOkT_entry h he
 
 theorem hintOkW_pred {f : HFunc} {R : Hint} (h : hintOkW f R = true) {blk p : HBlock} (hb : blk ∈ f.blocks)
     (hp : p ∈ predsOf f blk.id) (hr : (f.dom.reach.find? p.id).isSome = true) :
-    Facts.impliesIv (enterFacts (edgeFacts (exitFactsW R p) p.term blk.id) blk p.id) (R.get blk.id) = true := by
-  have := (List.all_eq_true.mp h) blk hb
-  simp only [Bool.and_eq_true] at this
-  have h2 := (List.all_eq_true.mp this.2) p hp
-  simp only [Bool.or_eq_true] at h2
-  rcases h2 with h2 | h2
-  · have hn : f.dom.reach.find? p.id = none := Option.isNone_iff_eq_none.mp h2
-    rw [hn] at hr
-    simp at hr
-  · exact h2
+    Facts.impliesIv (enterFacts (edgeFacts (exitFactsW R p) p.term blk.id) blk p.id) (R.get blk.id) = true :=
+  hintOkT_pred h hb hp hr
 
 /-- Where the integer claims of a function are inductive, no claim about the words is: the check `hintOkW` holds of the empty hint
     (the phis' check is `hintOk`'s), so the word claims never make a checker refuse what it accepted on the integer claims. -/
@@ -853,38 +831,10 @@ theorem hintOkW_nil {f : HFunc} {R : Hint} (h : hintOk f R = true) : hintOkW f [
   simp only [Bool.and_eq_true, decide_eq_true_eq] at this
   simp [Hint.get, Facts.impliesIv, this.1.2]
 
-/-- The claims from the earlier predecessors, as `candidate`, with the word transfer; the entry block claims `wentry`. -/
-def candidateW (f : HFunc) (record : Hint) : Hint :=
-  let order := rpo f
-  let live := liveSets f order (f.blocks.length + 3) []
-  let pos (b : Nat) : Nat := (order.idxOf b)
-  order.foldl (fun R b => match f.block? b with
-    | none => R
-    | some blk =>
-      let derived : List (Nat × Iv) :=
-        match ((predsOf f b).filter fun p => pos p.id < pos b).map
-            (fun p => enterFacts (edgeFacts (exitFactsW R p) p.term b) blk p.id) with
-        | [] => []
-        | g :: gs => gs.foldl joinIv g
-      let facts : List (Nat × Iv) :=
-        if f.blocks.head?.map (·.id) == some b then wentry f else (record.lookup b).getD [] ++ derived
-      (b, facts.filter fun p => ((live.lookup b).getD []).contains p.1) :: R) []
-
-def pruneW (f : HFunc) : Nat → Hint → Hint
-  | 0, R => R
-  | n + 1, R =>
-    let R' := R.map fun (b, facts) => match f.block? b with
-      | none => (b, [])
-      | some blk =>
-        let gs := ((predsOf f b).filter fun q => (f.dom.reach.find? q.id).isSome).map fun q =>
-          enterFacts (edgeFacts (exitFactsW R q) q.term b) blk q.id
-        (b, facts.filter fun p => gs.all fun g => Facts.impliesIv g [p])
-    if R' == R then R else pruneW f n R'
-
-/-- The claims about the words of `f`, found from the record's (untrusted: `hintOkW` checks them); the empty hint if the result is
-    not inductive (`hintOkW_nil`). -/
+/-- The claims about the words of `f`, found as the integer ones are (`deriveHintT`: the record-free claims met with those seeded by the
+    record, so that the record only adds), and checked (`hintOkW`); the empty hint if the result is not inductive (`hintOkW_nil`). -/
 def wordHint (f : HFunc) (record : Hint) : Hint :=
-  let RW := pruneW f 40 (candidateW f record)
+  let RW := deriveHintT .word f record
   if hintOkW f RW then RW else []
 
 theorem wordHint_ok {f : HFunc} {R record : Hint} (h : hintOk f R = true) : hintOkW f (wordHint f record) = true := by

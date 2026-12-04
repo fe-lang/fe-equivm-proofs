@@ -60,7 +60,7 @@ theorem holds_enter_w (hok : hintOkW f RW = true) {structs : List (String × Lis
     (hi : BlockInv f structs env prev b) (hR : RBlkW f RW env st prev b) (he : H.enter structs env prev blk = some env₁) :
     (factsTakeW RW blk 0).WHolds st env₁ := by
   have hid : blk.id = b := by simpa using List.find?_some hb
-  have h0 : factsTakeW RW blk 0 = ⟨RW.get b, []⟩ := by simp [factsTakeW, hid]
+  have h0 : factsTakeW RW blk 0 = ⟨RW.get b, []⟩ := by simp [factsTakeW, factsTakeT, hid]
   rw [h0]
   cases prev with
   | none =>
