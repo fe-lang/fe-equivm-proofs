@@ -432,4 +432,80 @@ theorem VT.int_inv {c' c : H.Ctx} {em : EnumMap} {les : List LoweredEnum} {n : N
   | int => rfl
   | agg _ hF => simp [Ty.fieldTys] at hF
 
+/-! ## The windows -/
+
+theorem tier_dsts {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat}
+    {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) :
+    ∀ d ∈ s.dsts, tierTy c.structs tb.em tb.dead d.2 = true := by
+  intro d hd
+  have hD := decl_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd
+  rw [T.hc]
+  exact T.G.tier d.2 (by
+    simp only [List.mem_append, List.mem_map]
+    exact Or.inr ⟨(d.1, d.2), hD, rfl⟩)
+
+theorem mapM_eval_exists {env : HEnv} :
+    ∀ (os : List Operand), (∀ o ∈ os, ∃ v, H.evalOp env o = some v) → ∃ vs, os.mapM (H.evalOp env) = some vs
+  | [], _ => ⟨[], rfl⟩
+  | o :: os, h => by
+    obtain ⟨v, hv⟩ := h o (List.mem_cons_self ..)
+    obtain ⟨vs, hvs⟩ := mapM_eval_exists os fun o' ho' => h o' (List.mem_cons_of_mem _ ho')
+    exact ⟨v :: vs, by simp [List.mapM_cons, hv, hvs]⟩
+
+theorem win_alloc {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat}
+    {blk : HBlock} {v : Nat} {T0 : Ty} {rest : List HStmt} {env' env : HEnv} {st' st : H.State}
+    {bo : (HLang c' I).BO} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+    (hs : blk.body[k]? = some ⟨[(v, .objRef T0)], .objAlloc T0⟩)
+    (hsz : (H.sizeOf (mkCx tb f f').structs sizeFuel T0).isSome = true)
+    (hl : liveTy (mkCx tb f f').structs (mkCx tb f f').em (mkCx tb f f').dead sizeFuel T0 = true)
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env) (hEF : EnvFit env') (hff : st'.FragFit)
+    (hS : StP st' st)
+    (hrun : ExecBodyO (HLang c' I) C' env'
+      (⟨[(v, .ptr ((mkCx tb f f').lt T0))], .base (.alloca ((mkCx tb f f').lt T0))⟩ :: rest) st' bo) :
+    WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k [⟨[(v, .objRef T0)], .objAlloc T0⟩] rest env st bo := by
+  refine win_one T hb hr hs (by simp [HInst.isAlias, HInst.isFresh]) (tier_dsts T hb hs) hE hEF hff rfl
+    (by intro g as h; cases h) (by intro ty o v h; cases h) hrun ?_
+  have hl' : Ty.live c.structs tb.em tb.dead sizeFuel T0 = true := by
+    rw [T.hc, ← liveTy_eq]; exact hl
+  exact stepSim_alloc T.hT hl' (by rw [T.hc]; exact hsz) hS
+
+theorem win_proj {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat}
+    {blk : HBlock} {v : Nat} {R baseTy : Ty} {base : Operand} {idxs : List Operand} {rest : List HStmt}
+    {env' env : HEnv} {st' st : H.State} {bo : (HLang c' I).BO} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true)
+    (hs : blk.body[k]? = some ⟨[(v, .objRef R)], .objProj baseTy base idxs⟩)
+    (hbt : (mkCx tb f f').opTy' base = some (.objRef baseTy)) (hi : idxs.any (mkCx tb f f').refOp = false)
+    (hp : (mkCx tb f f').pathOk sizeFuel baseTy idxs = true)
+    (hsz : (H.sizeOf (mkCx tb f f').structs sizeFuel baseTy).isSome = true)
+    (hl : liveTy (mkCx tb f f').structs (mkCx tb f f').em (mkCx tb f f').dead sizeFuel baseTy = true)
+    (hnf : (mkCx tb f f').noFold (HInst.objProj baseTy base idxs).ops = true)
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env) (hEF : EnvFit env')
+    (hpi : PointInv f c.structs b k env) (hff : st'.FragFit) (hS : StP st' st)
+    (hrun : ExecBodyO (HLang c' I) C' env'
+      (⟨[(v, .ptr ((mkCx tb f f').lt R))], .gep (.ptr ((mkCx tb f f').lt baseTy)) ((mkCx tb f f').rn base)
+        (.imm 64 0 :: idxs.map (mkCx tb f f').rn)⟩ :: rest) st' bo) :
+    WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k [⟨[(v, .objRef R)], .objProj baseTy base idxs⟩] rest
+      env st bo := by
+  have hag := mkCx_agrees T
+  have hrel := stmt_ops_rel hag T.G.hP hb hr hs hnf hE hpi
+  obtain ⟨vb, vb', hvb, hvb', -, hVb⟩ := hrel base (by simp [HInst.ops])
+  have hRef := (hVb _ hbt).objRef_inv
+  have hidx : ∀ o ∈ idxs, ∃ v, H.evalOp env o = some v := fun o ho => by
+    obtain ⟨x, x', hx, -⟩ := hrel o (by simp [HInst.ops, ho]); exact ⟨x, hx⟩
+  obtain ⟨is, hvi⟩ := mapM_eval_exists idxs hidx
+  have hagi : ∀ o ∈ idxs, H.evalOp env' ((mkCx tb f f').rn o) = H.evalOp env o := fun o ho => by
+    obtain ⟨x, x', hx, hx', h1, -⟩ := hrel o (by simp [HInst.ops, ho])
+    have hr0 : (mkCx tb f f').refOp o = false := by simpa using (List.any_eq_false.mp hi) o ho
+    rw [Cx.rn, hx', hx, h1 hr0]
+  have hvi' : (idxs.map (mkCx tb f f').rn).mapM (H.evalOp env') = some is := by
+    rw [mapM_agree _ _ _ idxs hagi]; exact hvi
+  refine win_one T hb hr hs (by simp [HInst.isAlias, HInst.isFresh]) (tier_dsts T hb hs) hE hEF hff rfl
+    (by intro g as h; cases h) (by intro ty o v h; cases h) hrun ?_
+  have hl' : Ty.live c.structs tb.em tb.dead sizeFuel baseTy = true := by
+    rw [T.hc, ← liveTy_eq]; exact hl
+  exact stepSim_proj T.hT hag.structs hl' (by rw [T.hc]; exact hsz) hp hvb hvb' hRef hvi hvi' hS
+
 end Fe.Sonatina.Stage3.Place.ObjLower
