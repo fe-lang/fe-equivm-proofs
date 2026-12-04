@@ -21,6 +21,13 @@ namespace Fe.Sonatina.Stage3.Place.KbAlias.Tests
 
 open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.AdceH.Tests
 
+/-- The text parses to a module with a function: an unparsable text reads as the empty function, and every check of it says the
+    same, so a test that compares texts must fail when one does not parse. -/
+def parses (types : List String) (fn : String) : Bool :=
+  match H.Parse.parseModule (hdr types ++ fn) with
+  | .ok m => !m.funcs.isEmpty
+  | .error _ => false
+
 def why (types : List String) (pre post : String) : Option String :=
   let (s, g, f) := readMod types pre
   whyFunc s g [] f (readFn types post).2
@@ -31,14 +38,16 @@ def agree (types : List String) (pre post : String) : Bool :=
 
 def accepts (types : List String) (pre post : String) : Bool :=
   let (s, g, f) := readMod types pre
-  (checkFunc s g [] f (readFn types post).2 && agree types pre post) ||
-    dbgTrace s!"rejected: {repr (why types pre post)}" fun _ => false
+  parses types pre && parses types post &&
+    ((checkFunc s g [] f (readFn types post).2 && agree types pre post) ||
+      dbgTrace s!"rejected: {repr (why types pre post)}" fun _ => false)
 
 def rejects (r : String) (types : List String) (pre post : String) : Bool :=
   let (s, g, f) := readMod types pre
   let w := why types pre post
-  (!checkFunc s g [] f (readFn types post).2 && agree types pre post && w.any (has · r)) ||
-    dbgTrace s!"expected {repr r}, got {repr w}" fun _ => false
+  parses types pre && parses types post &&
+    ((!checkFunc s g [] f (readFn types post).2 && agree types pre post && w.any (has · r)) ||
+      dbgTrace s!"expected {repr r}, got {repr w}" fun _ => false)
 
 /-! ## One identity -/
 
@@ -188,6 +197,9 @@ def secOf (fns : List String) : HSection :=
   | .error e => panic! e
 
 def funcOf (fn : String) : HFunc := (readFn [] fn).2
+
+-- every text below parses (an unparsable one reads as the empty function)
+#guard [post1, postChain, preChain, pre1 "v2.i256 = or v1 0.i256;", pre1 "v2.i256 = or v1 1.i256;"].all (parses [])
 
 #guard secCheckUpdate (secOf [post1]) [] [funcOf (pre1 "v2.i256 = or v1 0.i256;")]
 #guard secCheckUpdate (secOf [postChain]) [] [funcOf preChain]
