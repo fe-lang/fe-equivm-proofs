@@ -18,8 +18,8 @@ theorem stepLoadScalar_spec {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COr
       o.exp = .ok exp ∧
       bo = ⟨[(p, .ptr (.int 256))], .base (.alloca (.int 256))⟩ ::
         ⟨[], .base (.evm .codeCopy [.var p, a, .imm 256 32])⟩ :: ⟨[(d', ty)], .base (.mload (.var p) ty)⟩ :: rest ∧
-      st.claim d [p, d'] = some st1 ∧ fx.fresh p = true ∧ fx.fresh d' = true ∧ linOf st.lin a = exp ∧ st.newKey d = true ∧
-      st' = { st1 with sub := (d, .var d') :: st1.sub, scratch := (p, 2) :: st1.scratch } := by
+      st.claim d [p, d'] = some st1 ∧ fx.fresh p = true ∧ fx.fresh d' = true ∧ linOf st.lin a = exp ∧ addOperand fx.refParams st.lin a = true ∧
+      st.newKey d = true ∧ st' = { st1 with sub := (d, .var d') :: st1.sub, scratch := (p, 2) :: st1.scratch } := by
   unfold stepLoadScalar at h
   cases ty with
   | int bits =>
@@ -42,9 +42,9 @@ theorem stepLoadScalar_spec {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COr
               simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
               obtain ⟨rfl, rfl⟩ := h
               simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hcond
-              obtain ⟨⟨⟨⟨⟨⟨⟨hp1, hp2⟩, hty'⟩, hty''⟩, hfp⟩, hfd⟩, hlin⟩, hnk⟩ := hcond
+              obtain ⟨⟨⟨⟨⟨⟨⟨⟨hp1, hp2⟩, hty'⟩, hty''⟩, hfp⟩, hfd⟩, hlin⟩, hao⟩, hnk⟩ := hcond
               subst hp1 hp2 hty' hty''
-              exact ⟨bits, p, d', a, st1, exp, rfl, by simpa using hc.1, not_not.mp hc.2, rfl, rfl, hcl, hfp, hfd, hlin, hnk, rfl⟩
+              exact ⟨bits, p, d', a, st1, exp, rfl, by simpa using hc.1, not_not.mp hc.2, rfl, rfl, hcl, hfp, hfd, hlin, hao, hnk, rfl⟩
             · cases h
           · cases h
         · cases h
@@ -123,52 +123,36 @@ section scalar
 
 variable {fx : Fx} {S' : HSection} {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang S'.ctx I)} {S st st' : St}
 
-/-- The operand of the copy is an integer word of the address of the reference. -/
-theorem scalar_addr {a : Operand} {exp : Lin} {o : COrigin} {x : Nat} {e' : HEnv} {ρ : InjW} {e : HEnv} {σ' σ : H.State}
-    (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hok : WalkOk fx S st) (hS : S.org.lookup x = some o) (hexp : o.exp = .ok exp)
-    (hlin : linOf st.lin a = exp) {v : H.Val} (hv : H.evalOp e' a = some v) :
-    ∃ y n, a = .var y ∧ ((st.lin.lookup y).isSome = true ∨ y ∈ fx.refParams) ∧ v = .int 256 n ∧
-      n = exp.val S'.ctx σ' e' := by
-  have hst : (linOf st.lin a).stable fx.refParams = true := by
-    rw [hlin]; exact hok.final.expStable x o exp hS hexp
-  cases a with
-  | var y =>
-    have hy := linOf_stable_var hinv.lin.stable y hst
-    obtain ⟨n, hn, hval⟩ := operand_var256 hinv.lin.ok hinv.lin.fresh hinv.lin.params hy hv
-    exact ⟨y, n, rfl, hy, hn, by rw [hval, hlin]⟩
-  | imm bb n0 =>
-    exfalso
-    obtain ⟨st₀, hst₀⟩ := hok.final.expOf x o hS
-    have hdyn := hok.final.noDyn x o hS
-    rw [hdyn] at hst₀
-    rw [hexp] at hst₀
-    rcases expLin_static hst₀.symm with ⟨g, b, -, -, hl⟩ | ⟨p, -, hl⟩
-    · rw [hl] at hlin
-      simp [linOf] at hlin
-    · rw [hl] at hlin
-      simp [linOf] at hlin
-
-
 /-- The address operand of the copy is a variable: a form of this computation or a reference parameter. -/
 theorem scalar_shape {a : Operand} {exp : Lin} {o : COrigin} {x : Nat} {ρ : InjW} {e' e : HEnv} {σ' σ : H.State}
     (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hok : WalkOk fx S st) (hS : S.org.lookup x = some o) (hexp : o.exp = .ok exp)
-    (hlin : linOf st.lin a = exp) :
+    (hlin : linOf st.lin a = exp) (hao : addOperand fx.refParams st.lin a = true) :
     ∃ y, a = .var y ∧ ((st.lin.lookup y).isSome = true ∨ y ∈ fx.refParams) := by
-  have hst : (linOf st.lin a).stable fx.refParams = true := by
-    rw [hlin]; exact hok.final.expStable x o exp hS hexp
   cases a with
-  | var y => exact ⟨y, rfl, linOf_stable_var hinv.lin.stable y hst⟩
+  | var y => exact ⟨y, rfl, by simpa [addOperand, List.contains_iff_mem] using hao⟩
   | imm bb n0 =>
     exfalso
     obtain ⟨st₀, hst₀⟩ := hok.final.expOf x o hS
-    have hdyn := hok.final.noDyn x o hS
-    rw [hdyn] at hst₀
     rw [hexp] at hst₀
-    rcases expLin_static hst₀.symm with ⟨g, b, -, -, hl⟩ | ⟨p, -, hl⟩
-    · rw [hl] at hlin
-      simp [linOf] at hlin
-    · rw [hl] at hlin
-      simp [linOf] at hlin
+    rcases expLin_shape hst₀.symm with hb | ht
+    · rw [← hlin] at hb
+      simp [linOf] at hb
+    · rw [← hlin] at ht
+      simp [linOf] at ht
+
+/-- The operand of the copy is an integer word of the address of the reference. -/
+theorem scalar_addr {a : Operand} {exp : Lin} {o : COrigin} {x : Nat} {e' : HEnv} {ρ : InjW} {e : HEnv} {σ' σ : H.State}
+    (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hok : WalkOk fx S st) (hS : S.org.lookup x = some o) (hexp : o.exp = .ok exp)
+    (hlin : linOf st.lin a = exp) (hao : addOperand fx.refParams st.lin a = true) {v : H.Val} (hv : H.evalOp e' a = some v) :
+    ∃ y n, a = .var y ∧ ((st.lin.lookup y).isSome = true ∨ y ∈ fx.refParams) ∧ v = .int 256 n ∧
+      n = exp.val S'.ctx σ' e' := by
+  obtain ⟨y, rfl, hy⟩ := scalar_shape hinv hok hS hexp hlin hao
+  obtain ⟨n, hn, hval⟩ := operand_var256 hinv.lin.ok hinv.lin.fresh_rp hinv.lin.params hy hv
+  exact ⟨y, n, rfl, hy, hn, by rw [hval, hlin]⟩
+
+theorem scratchSt_ext (σ' : H.State) (addr : Nat) (fresh : List UInt8) (bs : ByteArray) :
+    σ'.Ext (CodeLoad.scratchSt σ' addr fresh bs) :=
+  (((H.State.Ext.refl σ').alloc _ _ _ _).writeBytes _ _)
 
 /-- The scalar load window against the input's `const.load` of the leaf. -/
 theorem scalar_sim {x d bits : Nat} {o : COrigin} {bo rest : List HStmt} {ρ : InjW} {e' e : HEnv} {σ' σ : H.State}
@@ -177,14 +161,14 @@ theorem scalar_sim {x d bits : Nat} {o : COrigin} {bo rest : List HStmt} {ρ : I
     (hokn : WalkOk fx S st') (hsg : SecGood S'.ctx c fx.cx) (hcode : ∃ code tail, S'.GlobalsRead code ∧ I.code = code ++ tail)
     (hv : ∃ v, e[x]? = some v) (h : ExecBodyO (HLang S'.ctx I) C' e' bo σ' o') :
     StepOut fx S'.ctx c I C' S st' e σ ⟨[(d, .int bits)], .constLoad (.int bits) (.var x)⟩ ρ rest o' := by
-  obtain ⟨bits', p, d', a, st1, exp, hty, hw, hoty, hexp, hbo, hcl, hfp, hfd, hlin, hnk, hst'⟩ := stepLoadScalar_spec hspec
+  obtain ⟨bits', p, d', a, st1, exp, hty, hw, hoty, hexp, hbo, hcl, hfp, hfd, hlin, hao, hnk, hst'⟩ := stepLoadScalar_spec hspec
   have hb : bits = bits' := by injection hty
   subst hb
   obtain ⟨hst1, hdist, hnew⟩ := St.claim_eq hcl
   subst hst1 hst' hbo
   have hS : S.org.lookup x = some o := hok.orgExt x o (originOf_lookup hox)
   obtain ⟨v, hxv⟩ := hv
-  obtain ⟨g, P, hvv, hroot, hrel⟩ := hinv.org x o hS v hxv
+  obtain ⟨g, P, hvv, hroot, hrel⟩ := hinv.org x o hS (originOf_guard hox) v hxv
   rw [hoty] at hvv hrel
   subst hvv
   have hrel' := hrel exp hexp
@@ -201,7 +185,7 @@ theorem scalar_sim {x d bits : Nat} {o : COrigin} {bo rest : List HStmt} {ρ : I
     have hval := ginitToVal_int (structs := c.structs) (f := sizeFuel) hw' hf
     have hstep := stepInst_constLoad_ok (I := I) (σ := σ) hxv hcd hgl hpath hval
     obtain ⟨code, tail, hgr, hI⟩ := hcode
-    obtain ⟨y, hay, hy⟩ := scalar_shape hinv hok hS hexp hlin
+    obtain ⟨y, hay, hy⟩ := scalar_shape hinv hok hS hexp hlin hao
     subst hay
     have hpy : p ≠ y := by
       rcases hy with hk | hp
@@ -216,7 +200,7 @@ theorem scalar_sim {x d bits : Nat} {o : COrigin} {bo rest : List HStmt} {ρ : I
     have hpa : p ∉ (Operand.var y).ids := by simpa [Operand.ids] using hpy
     obtain ⟨v₀, addr, fresh, hev, hsc, hfl, hadr, hout⟩ :=
       s3_run (c := S'.ctx) (I := I) (C := C') (by simpa [H.Ty.value] using hw) hpa h
-    obtain ⟨n_a, hv₀, hna⟩ := operand_var256 hinv.lin.ok hinv.lin.fresh hinv.lin.params hy hev
+    obtain ⟨n_a, hv₀, hna⟩ := operand_var256 hinv.lin.ok hinv.lin.fresh_rp hinv.lin.params hy hev
     rw [hlin] at hna
     subst hv₀
     have hword : (σ'.alloc .alloca 32 addr fresh).word (.int 256 n_a) = n_a := by simp [H.State.word, H.Val.word]
@@ -243,7 +227,7 @@ theorem scalar_sim {x d bits : Nat} {o : COrigin} {bo rest : List HStmt} {ρ : I
           have := hok.final.paramsFresh q hq
           exact ⟨fun h => (by rw [h, hfp] at this; cases this), fun h => (by rw [h, hfd] at this; cases this)⟩
         refine (Inv.sub_window (N := [p, d']) (key := d) (r := .var d') hinv hok.final ?_ ?_ ?_ ?_ ?_ (InjW.le_refl ρ)
-          ?_ ?_).lin_eq rfl
+          ?_ ?_ hok.fzFresh ?_).lin_eq rfl rfl rfl
         · intro x hx
           simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
           rcases hx with rfl | rfl
@@ -263,10 +247,13 @@ theorem scalar_sim {x d bits : Nat} {o : COrigin} {bo rest : List HStmt} {ρ : I
         · obtain ⟨hs1, -, hmap, hpriv⟩ := hinv.rel.alloc_left .alloca 32 addr fresh
           exact hs1.write_unmapped_left hmap hpriv 0 _
         · refine LinInv.of_agree hinv.lin (fun k hk => ?_) (fun q hq => ?_)
+            (fun q hq v hv => hinv.word_stable (scratchSt_ext σ' addr fresh _) (hok.fzFresh q hq) v hv)
           · have := hkp k (hok.linOwned k hk)
             simp [insert_get, Ne.symm this.1, Ne.symm this.2]
-          · have := hpar q hq
+          · have hq' := hok.fzFresh q hq
+            have : q ≠ p ∧ q ≠ d' := ⟨fun h => (by rw [h, hfp] at hq'; cases hq'), fun h => (by rw [h, hfd] at hq'; cases hq')⟩
             simp [insert_get, Ne.symm this.1, Ne.symm this.2]
+        · exact scratchSt_ext σ' addr fresh _
     · exact absurd hwlt (Nat.not_lt.mpr hge)
 
 
@@ -419,12 +406,11 @@ theorem defer_load {x : Nat} {ty : Ty} {o : COrigin} {σ' : H.State} {e' : HEnv}
     rw [hsg.cxStructs] at hpath hv₀
     exact .inr ⟨gl, linit, v₀, hgl, hpath, hv₀⟩
   · obtain ⟨st₀, hexpo⟩ := hok.final.expOf x o hS
-    have hdyn := hok.final.noDyn x o hS
-    have hexp : o.exp = .ok ⟨none, 32 * o.off, [(q, 1)]⟩ := by
-      rw [hexpo, hdyn, hq]
-      simp only [expLin, expDyn]
-      rfl
-    obtain ⟨-, gl, hgl, hres⟩ := hrel _ hexp
+    obtain ⟨l₁, hl₁⟩ : ∃ l₁, o.exp = .ok l₁ := by
+      rw [hexpo, hq]
+      unfold expLin
+      exact expDyn_ok _ _
+    obtain ⟨-, gl, hgl, hres⟩ := hrel _ hl₁
     cases hpath : evalConstPath c.structs gl.ty gl.init P with
     | oob => exact .inl ⟨gl, hgl, hpath⟩
     | invalid => rw [hpath] at hres; exact hres.elim
@@ -441,12 +427,12 @@ theorem aggDefer_sim {x d : Nat} {ty : Ty} {o : COrigin} {ρ : InjW} {e' e : HEn
     {o' : BOut H.Val H.State H.Outcome} (hinv : Inv fx S'.ctx c S st' ρ e' e σ' σ) (hok : WalkOk fx S st')
     (hsg : SecGood S'.ctx c fx.cx) (hd : st'.agg.lookup d = some (ty, o)) (hox : st'.org.lookup x = some o)
     (hoty : o.ty = ty) (hdef : (∃ linit, staticLeaf fx ty o = some linit) ∨ ∃ q, o.root = .param q)
-    (hv : ∃ v, e[x]? = some v) (h : ExecBodyO (HLang S'.ctx I) C' e' bo σ' o') :
+    (hg : o.dyn = [] ∨ x ∈ st'.loc) (hv : ∃ v, e[x]? = some v) (h : ExecBodyO (HLang S'.ctx I) C' e' bo σ' o') :
     StepOut fx S'.ctx c I C' S st' e σ ⟨[(d, ty)], .constLoad ty (.var x)⟩ ρ bo o' := by
   have hS := hok.orgExt x o hox
   have hSd := hok.aggExt d (ty, o) hd
   obtain ⟨v, hxv⟩ := hv
-  obtain ⟨g, P, hvv, hroot, hrel⟩ := hinv.org x o hS v hxv
+  obtain ⟨g, P, hvv, hroot, hrel⟩ := hinv.org x o hS hg v hxv
   rw [hoty] at hvv hrel
   subst hvv
   have hcd : Ty.constData c.structs sizeFuel ty = true := by
@@ -457,8 +443,16 @@ theorem aggDefer_sim {x d : Nat} {ty : Ty} {o : COrigin} {ρ : InjW} {e' e : HEn
   · have hstep := stepInst_constLoad_ok (I := I) (σ := σ) hxv hcd hgl hpath hv₀
     refine .inr (.inr ⟨[v₀], σ, e.insert d v₀, e', ρ, σ', .ok hstep, ?_, InjW.le_refl ρ, ?_, h⟩)
     · exact bindVals_single_fitsIn (ginitToVal_fitsIn _ _ _ _ _ hv₀)
-    · refine hinv.insert_in hok.final (.inr (.inr (by simp [hSd]))) (fun o₁ ho₁ => ?_) (fun ty₁ o₁ ho₁ => ?_)
-        (fun op hop => ?_)
+    · refine hinv.insert_in (.inr (.inr (by simp [hSd]))) rfl rfl (fun x hx => .inr hx)
+        (fun _ => ⟨fun o₁ ho₁ => ?_, fun ty₁ o₁ ho₁ y hy => ?_⟩) (fun o₁ ho₁ => ?_) (fun ty₁ o₁ ho₁ => ?_) (fun op hop => ?_)
+      · have := (hok.final.disjOrg d (by simp [ho₁])).1
+        have h2 := (hok.final.disjOrg d (by simp [ho₁])).2
+        simp [hSd] at h2
+      · rw [hSd] at ho₁
+        cases ho₁
+        rcases hg with h | h
+        · rw [h] at hy; simp at hy
+        · exact (hinv.locFz x h).1 o hS y hy
       · have := (hok.final.disjOrg d (by simp [ho₁])).2
         simp [hSd] at this
       · rw [hSd] at ho₁
@@ -473,11 +467,11 @@ theorem aggBuild_sim {x d : Nat} {ty : Ty} {o : COrigin} {linit : GInit} {r : Op
     (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hok : WalkOk fx S st) (hokn : WalkOk fx S { st1 with sub := (d, r) :: st1.sub })
     (hsg : SecGood S'.ctx c fx.cx) (hox : st.org.lookup x = some o) (hoty : o.ty = ty)
     (hleaf : staticLeaf fx ty o = some linit) (hm : matchAgg fx d sizeFuel ty linit st bo = .ok (r, st1, bo1))
-    (hv : ∃ v, e[x]? = some v) (h : ExecBodyO (HLang S'.ctx I) C' e' bo σ' o') :
+    (hg : o.dyn = [] ∨ x ∈ st.loc) (hv : ∃ v, e[x]? = some v) (h : ExecBodyO (HLang S'.ctx I) C' e' bo σ' o') :
     StepOut fx S'.ctx c I C' S { st1 with sub := (d, r) :: st1.sub } e σ ⟨[(d, ty)], .constLoad ty (.var x)⟩ ρ bo1 o' := by
   have hS := hok.orgExt x o hox
   obtain ⟨v, hxv⟩ := hv
-  obtain ⟨g, P, hvv, hroot, hrel⟩ := hinv.org x o hS v hxv
+  obtain ⟨g, P, hvv, hroot, hrel⟩ := hinv.org x o hS hg v hxv
   rw [hoty] at hvv hrel
   subst hvv
   have hcd : Ty.constData c.structs sizeFuel ty = true := by
@@ -501,8 +495,11 @@ theorem aggBuild_sim {x d : Nat} {ty : Ty} {o : COrigin} {linit : GInit} {r : Op
     refine .inr (.inr ⟨[v₀], σ, e.insert d v₀, e₁, ρ, σ', .ok hstep, bindVals_single_fitsIn (ginitToVal_fitsIn _ _ _ _ _ hv₀),
       InjW.le_refl ρ, ?_, hrun⟩)
     have hlin : st1.lin = st.lin := by rw [hst1]
+    have hfz1 : st1.fz = st.fz := by rw [hst1]
+    have hloc1 : st1.loc = st.loc := by rw [hst1]
     refine (Inv.sub_window (N := O) (key := d) (r := r) hinv hok.final hfr (fun y hy => ?_) hag
-      (hokn.subExt d r (by simp [List.lookup])) (fun v' hv' => ?_) (InjW.le_refl ρ) hinv.rel ?_).lin_eq hlin
+      (hokn.subExt d r (by simp [List.lookup])) (fun v' hv' => ?_) (InjW.le_refl ρ) hinv.rel ?_ hok.fzFresh
+      (H.State.Ext.refl σ')).lin_eq hlin hfz1 hloc1
     · refine hokn.ownedExt (y, d) ?_
       show (y, d) ∈ st1.owned
       rw [hown]
@@ -511,8 +508,9 @@ theorem aggBuild_sim {x d : Nat} {ty : Ty} {o : COrigin} {linit : GInit} {r : Op
       cases hv'
       exact ginitToVal_valRel _ _ _ _ _ _ hv₀
     · refine LinInv.of_agree hinv.lin (fun k hk => hag k fun hkO => ?_) (fun q hq => hag q fun hqO => ?_)
+        (fun q hq v hv => rfl)
       · exact hnin k hkO (by simpa [St.ids] using hok.linOwned k hk)
-      · have := hok.final.paramsFresh q hq
+      · have := hok.fzFresh q hq
         rw [hfr q hqO] at this
         cases this
 

@@ -54,19 +54,21 @@ theorem expLin_static {cx : Cx} {st : St} {root : CRoot} {off : Nat} {l : Lin} (
     the static part and the indices, and the value the sum of the static part's and the scaled words of the indices. -/
 theorem expDyn_spec {st : St} : ∀ (dyn : List (Nat × Nat)) (l l' : Lin), expDyn st l dyn = .ok l' →
     l'.base = l.base ∧ l'.off = l.off ∧ (∀ t ∈ l'.terms, t.1 ∈ l.terms.map (·.1) ∨ ∃ w, (t.1, w) ∈ dyn) ∧
+      (∀ t ∈ l.terms, t.1 ∈ l'.terms.map (·.1)) ∧
       ∀ (sym : String → Nat) (wd : Nat → Nat), l'.eval sym wd = l.eval sym wd + (dyn.map fun y => 32 * y.2 * wd y.1).sum
   | [], l, l', h => by
     simp only [expDyn, pure, Except.pure, Except.ok.injEq] at h
     subst h
-    exact ⟨rfl, rfl, fun t ht => .inl (List.mem_map.mpr ⟨t, ht, rfl⟩), fun _ _ => by simp⟩
+    exact ⟨rfl, rfl, fun t ht => .inl (List.mem_map.mpr ⟨t, ht, rfl⟩), fun t ht => List.mem_map.mpr ⟨t, ht, rfl⟩,
+      fun _ _ => by simp⟩
   | (x, w) :: rest, l, l', h => by
     unfold expDyn at h
     have hadd : Lin.add l ⟨none, 0, [(x, 32 * w)]⟩ = some ⟨l.base, l.off + 0, addTerms l.terms [(x, 32 * w)]⟩ := by
       unfold Lin.add
       cases hb : l.base <;> simp
     simp only [hadd] at h
-    obtain ⟨hb, ho, ht, he⟩ := expDyn_spec rest _ l' h
-    refine ⟨hb, by simp [ho], fun t htm => ?_, fun sym wd => ?_⟩
+    obtain ⟨hb, ho, ht, hk, he⟩ := expDyn_spec rest _ l' h
+    refine ⟨hb, by simp [ho], fun t htm => ?_, fun t htl => ?_, fun sym wd => ?_⟩
     · rcases ht t htm with h1 | ⟨w', hw'⟩
       · simp only [List.mem_map] at h1
         obtain ⟨u, hu, hu1⟩ := h1
@@ -77,6 +79,11 @@ theorem expDyn_spec {st : St} : ∀ (dyn : List (Nat × Nat)) (l l' : Lin), expD
         · exact .inl (List.mem_map.mpr ⟨v, hv, by rw [hv1, hu1]⟩)
         · exact .inr ⟨w, by rw [← hu1, ← hv1, hv]; simp⟩
       · exact .inr ⟨w', List.mem_cons_of_mem _ hw'⟩
+    · obtain ⟨u, hu, hu1⟩ := List.mem_map.mp (show t.1 ∈ (addTerms l.terms [(x, 32 * w)]).map (·.1) by
+        rw [mem_addTerms]
+        exact .inl (List.mem_map.mpr ⟨t, htl, rfl⟩))
+      have := hk u hu
+      rwa [hu1] at this
     · have h1 : Lin.eval sym wd ⟨l.base, l.off + 0, addTerms l.terms [(x, 32 * w)]⟩ =
           Lin.eval sym wd l + 32 * w * wd x := by
         unfold Lin.eval
@@ -187,8 +194,8 @@ theorem expLin_shift_dyn {c' : H.Ctx} {σ' : H.State} {e' : HEnv} {cx : Cx} {st 
     | none => simp [hb] at h
     | some b =>
       simp only [hb] at h h'
-      obtain ⟨-, -, -, he⟩ := expDyn_spec dyn _ l h
-      obtain ⟨-, -, -, he'⟩ := expDyn_spec dyn _ l' h'
+      obtain ⟨-, -, -, -, he⟩ := expDyn_spec dyn _ l h
+      obtain ⟨-, -, -, -, he'⟩ := expDyn_spec dyn _ l' h'
       unfold Lin.val
       rw [he, he']
       unfold Lin.eval
@@ -197,14 +204,36 @@ theorem expLin_shift_dyn {c' : H.Ctx} {σ' : H.State} {e' : HEnv} {cx : Cx} {st 
       omega
   | param p =>
     unfold expLin at h h'
-    obtain ⟨-, -, -, he⟩ := expDyn_spec dyn _ l h
-    obtain ⟨-, -, -, he'⟩ := expDyn_spec dyn _ l' h'
+    obtain ⟨-, -, -, -, he⟩ := expDyn_spec dyn _ l h
+    obtain ⟨-, -, -, -, he'⟩ := expDyn_spec dyn _ l' h'
     unfold Lin.val
     rw [he, he']
     unfold Lin.eval
     dsimp only
     simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil]
     omega
+
+/-- The form of a reference has a base or a term: it is no plain number. -/
+theorem expLin_shape {cx : Cx} {st : St} {root : CRoot} {off : Nat} {dyn : List (Nat × Nat)} {l : Lin}
+    (h : expLin cx st root off dyn = .ok l) : l.base.isSome = true ∨ l.terms ≠ [] := by
+  cases root with
+  | global g =>
+    unfold expLin at h
+    dsimp only at h
+    cases hb : cx.blobMap.lookup g with
+    | none => simp [hb] at h
+    | some b =>
+      simp only [hb] at h
+      obtain ⟨hb', -, -, -, -⟩ := expDyn_spec dyn _ l h
+      exact .inl (by simp [hb'])
+  | param p =>
+    unfold expLin at h
+    dsimp only at h
+    obtain ⟨-, -, -, hk, -⟩ := expDyn_spec dyn _ l h
+    refine .inr fun hnil => ?_
+    have := hk (p, 1) (by simp)
+    rw [hnil] at this
+    simp at this
 
 theorem expLin_ok_of_ok {cx : Cx} {st st' : St} {root : CRoot} {off off' : Nat} {l : Lin}
     (h : expLin cx st root off [] = .ok l) : ∃ l', expLin cx st' root off' [] = .ok l' := by
@@ -443,7 +472,7 @@ theorem orgOk_indexVar {σ' : H.State} {e' : HEnv} {o : COrigin} {el : Ty} {len 
     have hr₀ := hrel l₁ hol₀
     rw [hty] at hr₀
     have hr := constRel_index hr₀ (by rw [← hsg.cxStructs]; exact hw) k
-    obtain ⟨-, -, -, he⟩ := expDyn_spec [(x, w)] l₁ l hl₂
+    obtain ⟨-, -, -, -, he⟩ := expDyn_spec [(x, w)] l₁ l hl₂
     have hv : l.val c' σ' e' = (l₁.val c' σ' e' + 32 * w * k) % 2 ^ 256 := by
       unfold Lin.val
       rw [he, ← hk]

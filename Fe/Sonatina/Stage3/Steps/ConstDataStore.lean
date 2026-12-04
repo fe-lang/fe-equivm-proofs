@@ -657,7 +657,7 @@ theorem store_sim {ty aty : Ty} {dst : Operand} {v : Nat} {o : COrigin} {bo rest
       subst hay
       have hdx : H.evalOp e'₂ (.var p) = some (.ptr b' off) := hp
       obtain ⟨va, hev0, -⟩ := codeCopy_operand (c := S'.ctx) (I := I) (C := C') hdx rfl hrun
-      obtain ⟨n_a, hva, hna⟩ := operand_var256 hli.ok hli.fresh hli.params hya hev0
+      obtain ⟨n_a, hva, hna⟩ := operand_var256 hli.ok hli.fresh_rp hli.params hya hev0
       subst hva
       have hev := hev0
       rw [hlin] at hna

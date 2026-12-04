@@ -118,4 +118,18 @@ structure Inv (fx : Fx) (c' c : H.Ctx) (S st : St) (ρ : InjW) (e' e : HEnv) (σ
   locFz : ∀ x ∈ st.loc, (∀ o, S.org.lookup x = some o → ∀ y ∈ o.dyn, y.1 ∈ st.fz) ∧
     (∀ ty o, S.agg.lookup x = some (ty, o) → ∀ y ∈ o.dyn, y.1 ∈ st.fz)
 
+/-- The relation at a walk state with the same forms, frozen ids and usable references. -/
+theorem Inv.lin_eq {fx : Fx} {c' c : H.Ctx} {S st st₂ : St} {ρ : InjW} {e' e : HEnv} {σ' σ : H.State}
+    (h : Inv fx c' c S st ρ e' e σ' σ) (hl : st₂.lin = st.lin) (hfz : st₂.fz = st.fz) (hloc : st₂.loc = st.loc) :
+    Inv fx c' c S st₂ ρ e' e σ' σ where
+  rel := h.rel
+  kept := h.kept
+  keptRev := h.keptRev
+  hide := h.hide
+  sub := h.sub
+  org x o ho hg v hv := h.org x o ho (hg.imp id fun hx => hloc ▸ hx) v hv
+  agg x ty o ho hg v hv := h.agg x ty o ho (hg.imp id fun hx => hloc ▸ hx) v hv
+  lin := by rw [hl, hfz]; exact h.lin
+  locFz x hx := by rw [hfz]; exact h.locFz x (hloc ▸ hx)
+
 end Fe.Sonatina.Stage3.Place.ConstData
