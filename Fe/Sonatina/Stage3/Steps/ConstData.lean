@@ -243,6 +243,11 @@ def GInit.allZero : List GInit → Bool
   | g :: gs => GInit.isZero g && GInit.allZero gs
 end
 
+/-- A constant-reference instruction. -/
+def _root_.Fe.Sonatina.H.HInst.isConst : H.HInst → Bool
+  | .constRef .. | .constProj .. | .constIndex .. | .constLoad .. => true
+  | _ => false
+
 /-! ## The walk: each statement of the input against the output's -/
 
 /-- The origin of a reference the block may use: one with a dynamic index only in the block that made it. -/
@@ -542,10 +547,12 @@ where
     match readsRef st s with
     | some x => throw s!"a statement keeps v{x}, a constref or an aggregate load the pass removed"
     | none =>
-      match bo with
-      | s' :: rest =>
-        if decide (s' = s.mapOps st.subOp) then pure (st, rest) else throw "a statement differs"
-      | [] => throw "the output lacks a statement"
+      if s.inst.isConst then throw "a constant-reference statement the pass cannot have written"
+      else
+        match bo with
+        | s' :: rest =>
+          if decide (s' = s.mapOps st.subOp) then pure (st, rest) else throw "a statement differs"
+        | [] => throw "the output lacks a statement"
 
 /-- A block's statements against the output's, from the leaves up: the state, and what the output has left. -/
 def walkBody (fx : Fx) : St → List HStmt → List HStmt → Except String (St × List HStmt)
@@ -647,10 +654,7 @@ def checkFunc (cx : Cx) (f f' : HFunc) : Except String Unit := do
 def hasConst (f : HFunc) : Bool :=
   f.params.any (hasRef ·.2) || f.rets.any hasRef ||
     f.blocks.any fun b =>
-      b.phis.any (hasRef ·.ty) ||
-      b.body.any fun s => s.dsts.any (hasRef ·.2) || match s.inst with
-        | .constRef .. | .constProj .. | .constIndex .. | .constLoad .. => true
-        | _ => false
+      b.phis.any (hasRef ·.ty) || b.body.any fun s => s.dsts.any (hasRef ·.2) || s.inst.isConst
 
 /-- The words of the globals of the input the output's blobs hold: for each global, the added global whose bytes are its words. -/
 def blobMapOf (S S' : HSection) (added : List HGlobal) : List (String × String) :=
