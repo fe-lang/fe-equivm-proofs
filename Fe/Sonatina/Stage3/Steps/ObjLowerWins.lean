@@ -1195,4 +1195,166 @@ theorem win_storeV {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {
   exact stepSim_storeV T.hT hlive (by rw [T.hc]; exact hvt) (by rw [T.hc]; exact hnh) (by rw [T.hc]; exact hc)
     (hfy vy hvy) (by rw [T.hc]; exact hn) hpos hvo hvo' hsc hRef hvy hvy' (hVy _ hv) hS
 
+/-! ## The windows, by the statement they match -/
+
+theorem imm_of_stmt {f : HFunc} (h : immOk f = true) {blk : HBlock} (hb : blk ∈ f.blocks) {s : HStmt}
+    (hs : s ∈ blk.body) {w n : Nat} (ho : Operand.imm w n ∈ s.inst.ops) : n < 2 ^ w := by
+  simp only [immOk, List.all_eq_true, Bool.and_eq_true] at h
+  have h1 := (h blk hb).1.2 s hs
+  have := h1 _ ho
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at this
+  exact this.2
+
+/-- An operand a statement reads, of a declared type, is bound to a value that fits it. -/
+theorem fits_operand {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat}
+    {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+    (hs : blk.body[k]? = some s) {env : HEnv} (hpi : PointInv f c.structs b k env) {o : Operand}
+    (ho : o ∈ s.inst.ops) {ty : Ty} (hty : (mkCx tb f f').opTy' o = some ty) {y : H.Val}
+    (hy : H.evalOp env o = some y) : y.fitsIn c.structs ty = true := by
+  have ho' : o ∈ s.inst.args := by rw [← MemLeg.HInst.ops_eq_args]; exact ho
+  cases o with
+  | imm w n =>
+    simp only [Cx.opTy', opTy, Option.some.injEq] at hty
+    subst hty
+    simp only [H.evalOp, Option.some.injEq] at hy
+    subst hy
+    have := imm_of_stmt T.G.imm (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) ho
+    simp [H.Val.fitsIn, this]
+  | var x =>
+    obtain ⟨val, hval, hfit⟩ := stmt_uses T.G.hP hb hr hs hpi (.var x) ho'
+    rw [hval] at hy
+    obtain rfl := Option.some.inj hy
+    have hlk : f.decls.lookup x = some ty := by
+      have := (mkCx_agrees T).decls
+      simpa [Cx.opTy', opTy, this] using hty
+    exact hfit x ty rfl (decl_of_lookup hlk)
+
+/-- The window of an `obj.alloc`. -/
+theorem winSim_alloc {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat} {blk : HBlock} {env' env : HEnv} {st' st : H.State}
+    {bo : (HLang c' I).BO} {out rest : List HStmt} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true)
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env) (hEF : EnvFit env')
+    (hpi : PointInv f c.structs b k env) (hff : st'.FragFit) (hS : StP st' st)
+    (hrun : ExecBodyO (HLang c' I) C' env' out st' bo)
+    {dsts : List (Nat × Ty)} {T0 : Ty}
+    (hs : blk.body[k]? = some ⟨dsts, .objAlloc T0⟩)
+    (hw : Win (mkCx tb f f') (mkCx tb f f').FreshP ⟨dsts, .objAlloc T0⟩ out rest)
+    (hnf : (mkCx tb f f').noFold (HInst.objAlloc T0).ops = true) :
+    WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k [⟨dsts, .objAlloc T0⟩] rest env st bo := by
+  cases hw with
+  | alloc hsz hl => exact win_alloc T hb hr hs hsz hl hE hEF hff hS hrun
+  | plain hn _ => simp [HInst.isObj] at hn
+
+/-- The window of an `obj.proj`. -/
+theorem winSim_proj {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat} {blk : HBlock} {env' env : HEnv} {st' st : H.State}
+    {bo : (HLang c' I).BO} {out rest : List HStmt} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true)
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env) (hEF : EnvFit env')
+    (hpi : PointInv f c.structs b k env) (hff : st'.FragFit) (hS : StP st' st)
+    (hrun : ExecBodyO (HLang c' I) C' env' out st' bo)
+    {dsts : List (Nat × Ty)} {baseTy : Ty} {base : Operand} {idxs : List Operand}
+    (hs : blk.body[k]? = some ⟨dsts, .objProj baseTy base idxs⟩)
+    (hw : Win (mkCx tb f f') (mkCx tb f f').FreshP ⟨dsts, .objProj baseTy base idxs⟩ out rest)
+    (hnf : (mkCx tb f f').noFold (HInst.objProj baseTy base idxs).ops = true) :
+    WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k [⟨dsts, .objProj baseTy base idxs⟩] rest env st bo := by
+  cases hw with
+  | proj hb' hi hm hp hsz hlv => exact win_proj T hb hr hs hb' hi hp hsz hlv hnf hE hEF hpi hff hS hrun
+  | plain hn _ => simp [HInst.isObj] at hn
+
+/-- The windows of an `obj.index`. -/
+theorem winSim_index {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat} {blk : HBlock} {env' env : HEnv} {st' st : H.State}
+    {bo : (HLang c' I).BO} {out rest : List HStmt} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true)
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env) (hEF : EnvFit env')
+    (hpi : PointInv f c.structs b k env) (hff : st'.FragFit) (hS : StP st' st)
+    (hrun : ExecBodyO (HLang c' I) C' env' out st' bo)
+    {dsts : List (Nat × Ty)} {e : Ty} {len : Nat} {base idx : Operand}
+    (hs : blk.body[k]? = some ⟨dsts, .objIndex (.array e len) base idx⟩)
+    (hw : Win (mkCx tb f f') (mkCx tb f f').FreshP ⟨dsts, .objIndex (.array e len) base idx⟩ out rest)
+    (hnf : (mkCx tb f f').noFold (HInst.objIndex (.array e len) base idx).ops = true) :
+    WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k [⟨dsts, .objIndex (.array e len) base idx⟩] rest env st bo := by
+  cases hw with
+  | index hb' hw' hsz hlv => exact win_index T hb hr hs hb' hw' hsz hlv hnf hE hEF hpi hff hS hrun
+  | indexNarrow hb' hw' hw256 hi hz hsz hlv =>
+    exact win_indexNarrow T hb hr hs hb' hw' hw256 hz hsz hlv
+      (fun vi hvi => fits_operand T hb hr hs hpi (o := idx) (by simp [HInst.ops]) hw' hvi) hnf hE hEF hpi hff hS hrun
+  | plain hn _ => simp [HInst.isObj] at hn
+
+/-- The window of an `obj.load`. -/
+theorem winSim_load {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat} {blk : HBlock} {env' env : HEnv} {st' st : H.State}
+    {bo : (HLang c' I).BO} {out rest : List HStmt} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true)
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env) (hEF : EnvFit env')
+    (hpi : PointInv f c.structs b k env) (hff : st'.FragFit) (hS : StP st' st)
+    (hrun : ExecBodyO (HLang c' I) C' env' out st' bo)
+    {dsts : List (Nat × Ty)} {ty : Ty} {obj : Operand}
+    (hs : blk.body[k]? = some ⟨dsts, .objLoad ty obj⟩)
+    (hw : Win (mkCx tb f f') (mkCx tb f f').FreshP ⟨dsts, .objLoad ty obj⟩ out rest)
+    (hnf : (mkCx tb f f').noFold (HInst.objLoad ty obj).ops = true) :
+    WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k [⟨dsts, .objLoad ty obj⟩] rest env st bo := by
+  cases hw with
+  | load ho hc hvt hs' => exact win_load T hb hr hs ho hc hvt hs' hnf hE hEF hpi hff hS hrun
+  | plain hn _ => simp [HInst.isObj] at hn
+
+/-- The window of an `obj.store` at a type with no enum. -/
+theorem winSim_store {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat} {blk : HBlock} {env' env : HEnv} {st' st : H.State}
+    {bo : (HLang c' I).BO} {out rest : List HStmt} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true)
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env) (hEF : EnvFit env')
+    (hpi : PointInv f c.structs b k env) (hff : st'.FragFit) (hS : StP st' st)
+    (hrun : ExecBodyO (HLang c' I) C' env' out st' bo)
+    {dsts : List (Nat × Ty)} {ty : Ty} {obj val : Operand}
+    (hs : blk.body[k]? = some ⟨dsts, .objStore ty obj val⟩)
+    (hw : Win (mkCx tb f f') (mkCx tb f f').FreshP ⟨dsts, .objStore ty obj val⟩ out rest)
+    (hnf : (mkCx tb f f').noFold (HInst.objStore ty obj val).ops = true) :
+    WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k [⟨dsts, .objStore ty obj val⟩] rest env st bo := by
+  cases hw with
+  | store ho hv hc hs' hh =>
+    exact win_store T hb hr hs ho hv hc hs' hh
+      (fun y hy => fits_operand T hb hr hs hpi (o := val) (by simp [HInst.ops]) hv hy) hnf hE hEF hpi hff hS hrun
+  | plain hn _ => simp [HInst.isObj] at hn
+
+/-- The window of an `obj.store` at a type that holds an enum; `hnh` is what `Win.storeV` should state. -/
+theorem winSim_storeV {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat} {blk : HBlock} {env' env : HEnv} {st' st : H.State}
+    {bo : (HLang c' I).BO} {out rest : List HStmt} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true)
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env) (hEF : EnvFit env')
+    (hpi : PointInv f c.structs b k env) (hff : st'.FragFit) (hS : StP st' st)
+    (hrun : ExecBodyO (HLang c' I) C' env' out st' bo)
+    {dsts : List (Nat × Ty)} {ty : Ty} {obj val : Operand}
+    (hnh : Ty.hType (mkCx tb f f').structs sizeFuel ty = false)
+    (hs : blk.body[k]? = some ⟨dsts, .objStoreV ty obj val⟩)
+    (hw : Win (mkCx tb f f') (mkCx tb f f').FreshP ⟨dsts, .objStoreV ty obj val⟩ out rest)
+    (hnf : (mkCx tb f f').noFold (HInst.objStoreV ty obj val).ops = true) :
+    WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k [⟨dsts, .objStoreV ty obj val⟩] rest env st bo := by
+  cases hw with
+  | storeV ho hv hc hvt hs' =>
+    exact win_storeV T hb hr hs ho hv hc hvt hs' hnh
+      (fun y hy => fits_operand T hb hr hs hpi (o := val) (by simp [HInst.ops]) hv hy) hnf hE hEF hpi hff hS hrun
+  | plain hn _ => simp [HInst.isObj] at hn
+
+/-- The window of a deleted `obj.materialize.stack`. -/
+theorem winSim_mat {tb : Tab} {S : HSection} {c' c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+    {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} (T : Setup tb S c' c I f f' C' C) {b k : Nat} {blk : HBlock} {env' env : HEnv} {st' st : H.State}
+    {bo : (HLang c' I).BO} {out rest : List HStmt} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true)
+    (hE : EnvT c' c tb.em tb.les f (mkCx tb f f').ren b k env' env) (hEF : EnvFit env')
+    (hpi : PointInv f c.structs b k env) (hff : st'.FragFit) (hS : StP st' st)
+    (hrun : ExecBodyO (HLang c' I) C' env' out st' bo)
+    {dsts : List (Nat × Ty)} {ty : Ty} {o : Operand}
+    (hs : blk.body[k]? = some ⟨dsts, .objMaterializeStack ty o⟩)
+    (hw : Win (mkCx tb f f') (mkCx tb f f').FreshP ⟨dsts, .objMaterializeStack ty o⟩ out rest)
+    (hnf : (mkCx tb f f').noFold (HInst.objMaterializeStack ty o).ops = true) :
+    WinRes c' c I C' C tb.em tb.les f (mkCx tb f f').ren b k [⟨dsts, .objMaterializeStack ty o⟩] rest env st bo := by
+  cases hw with
+  | materialize hd hc hr' hch => exact win_mat T hb hr hs hd hr' hnf hE hEF hpi hff hS hrun
+  | plain hn _ => simp [HInst.isObj] at hn
+
 end Fe.Sonatina.Stage3.Place.ObjLower
