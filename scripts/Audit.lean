@@ -35,6 +35,10 @@ import Fe.Sonatina.Stage3.Steps.BranchPruneKernel
 import Fe.Sonatina.Stage3.Steps.SccpAlias
 import Fe.Sonatina.Stage3.Steps.SccpLoad
 import Fe.Sonatina.Stage3.Steps.SccpAliasKernel
+import Fe.Sonatina.Cfg.RenameDef
+import Fe.Sonatina.Stage3.Steps.LicmHoist
+import Fe.Sonatina.Stage3.Steps.Licm
+import Fe.Sonatina.Stage3.Steps.LicmKernel
 import Fe.Sonatina.Stage3.Steps.BranchPruneRange
 import Fe.Sonatina.Stage3.Steps.BranchPruneRangeKernel
 import Fe.Sonatina.Cfg.BrConst
@@ -135,7 +139,7 @@ statements that run the same in two contexts (`stepInst_ctxFree`, `hstep_ctxFree
 `S11b.Kernel.deposit_objRefines` and `S11b.Kernel.direct_static_funcSim`, BrCanon's (`branch_canonicalize`) `BrCanon.checkFunc_sound`,
 `BrCanon.secCheckUpdate_sound`, `BrCanon.checkUpdate_sound` and GepFold's (`sccp_fold`) `GepFold.checkFunc_sound`,
 `GepFold.secCheckUpdate_sound`, `GepFold.checkUpdate_sound`, with their kernel examples `BrCanon.Kernel.{neEq,neZero,eqOne}_funcSim`,
-`BrCanon.Kernel.neZero_objRefines` and `GepFold.Kernel.echo_funcSim`, the folds of `sccp_fold` (`SccpLoad.loadSim`: a static `const.load` rewritten to a `bitcast` of the immediate it reads; `SccpAlias`: the constants, the identities `mul x 1`, `add x 0`, `shl 0 x` and `trunc (zext y)` as aliases of `AliasGen`, then `AdceH` and `GepFold`) `SccpAlias.checkFunc_sound`, `SccpAlias.secCheckUpdate_sound`, `SccpAlias.checkUpdate_sound`, with the kernel's check of a real `-O1` function of corpus v20 before and after its step, `SccpAlias.Kernel.tested_funcSim`, SigOpt's (`dead_arg_elim`, `dead_ret_elim`, `uniform_const_arg`, `forwarded_ret_elim`)
+`BrCanon.Kernel.neZero_objRefines` and `GepFold.Kernel.echo_funcSim`, the folds of `sccp_fold` (`SccpLoad.loadSim`: a static `const.load` rewritten to a `bitcast` of the immediate it reads; `SccpAlias`: the constants, the identities `mul x 1`, `add x 0`, `shl 0 x` and `trunc (zext y)` as aliases of `AliasGen`, then `AdceH` and `GepFold`) `SccpAlias.checkFunc_sound`, `SccpAlias.secCheckUpdate_sound`, `SccpAlias.checkUpdate_sound`, with the kernel's check of a real `-O1` function of corpus v20 before and after its step, `SccpAlias.Kernel.tested_funcSim`, `licm`'s (`Licm`: the statements it hoists to the end of an existing preheader, as `AddFresh` of the copy, an `AliasGen` hop and `AdceH` of the original, under a rename of the moved ids, `RenameDef.renameFunc_sim`, `LicmHoist.hoistSim`, `AdceH.checkFuncS_sound` with its removable `sym_addr`; `Licm.checkFunc_sound`, `Licm.checkUpdate_sound`, with the kernel's check of a real `-O1` function of corpus v21, `Licm.Kernel.add_funcSim`), SigOpt's (`dead_arg_elim`, `dead_ret_elim`, `uniform_const_arg`, `forwarded_ret_elim`)
 `SigOpt.secCheck_sound`, `SigOpt.secCheckUpdate_sound`, `SigOpt.checkUpdate_sound`, with their kernel examples `SigOpt.Kernel.e{1,2,3,4,5}_refines`
 and `SigOpt.Kernel.e2_objRefines` (the kernel's check of real `-O1` functions of
 corpus v20 before and after the pass), ConstRef's (`constref_specialize`: the clones are never run and the callers call them) `ConstRef.clone_exec`,
@@ -183,7 +187,7 @@ an aggregate's leaves, `aggSrcs_sound`, and the dominance
 facts its proof calls, `Cfg.DefinedH.no_clobber_stmt`, `no_clobber_phi`, `domAt_succ`, `domAt_edge`
 and `no_domAt_entry`; the legalization check's soundness (`MemLeg.checkFunc_sound`,
 `secCheckUpdate_sound`, `checkUpdate_sound` and `checkUpdate_globalsRead`); the dead code elimination
-check (`Cfg.AdceH`): its pieces `checkFunc_spec`, `rmInst_dead`, `drops_run`, `body_sim`, `enter_rm` and
+check (`Cfg.AdceH`, with the symbols it may remove a `sym_addr` of): its pieces `checkFuncS_spec`, `rmInstS_dead`, `drops_run`, `body_sim`, `enter_rm` and
 `adce_sim`, and its soundness (`checkFunc_sound`, `secCheckUpdate_sound`, `checkUpdate_sound` and
 `checkUpdate_globalsRead`; `s3/adce2`: the EVM reads it removes, `run_read`, `evmH_read`, `evmH_mload`, `evmH_keccak`,
 `dead_evm` and `dead_keccakWords`; `s3/adcex`: the `gep` with variable indices, `gepPath_run`, `dead_gep`, and the dead
@@ -277,6 +281,15 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.SccpAlias.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.SccpAlias.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.SccpAlias.Kernel.tested_funcSim,
+          ``Fe.Sonatina.Cfg.AdceH.checkFuncS_sound,
+          ``Fe.Sonatina.Cfg.AdceH.declared_symbols,
+          ``Fe.Sonatina.Cfg.RenameDef.renameFunc_sim,
+          ``Fe.Sonatina.Cfg.RenameDef.renameAll_sim,
+          ``Fe.Sonatina.Stage3.Place.LicmHoist.hoistSim,
+          ``Fe.Sonatina.Stage3.Place.Licm.checkFunc_sound,
+          ``Fe.Sonatina.Stage3.Place.Licm.secCheckUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.Licm.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.Licm.Kernel.add_funcSim,
           ``Fe.Sonatina.Stage3.Place.SigOpt.secCheck_sound,
           ``Fe.Sonatina.Stage3.Place.SigOpt.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.SigOpt.checkUpdate_sound,
@@ -440,7 +453,7 @@ open Lean
           ``Fe.Sonatina.Cfg.DefinedH.no_clobber_stmt, ``Fe.Sonatina.Cfg.DefinedH.no_clobber_phi,
           ``Fe.Sonatina.Cfg.DefinedH.domAt_succ, ``Fe.Sonatina.Cfg.DefinedH.domAt_edge,
           ``Fe.Sonatina.Cfg.DefinedH.no_domAt_entry,
-          ``Fe.Sonatina.Cfg.AdceH.checkFunc_spec, ``Fe.Sonatina.Cfg.AdceH.rmInst_dead,
+          ``Fe.Sonatina.Cfg.AdceH.checkFuncS_spec, ``Fe.Sonatina.Cfg.AdceH.rmInstS_dead,
           ``Fe.Sonatina.Cfg.AdceH.drops_run, ``Fe.Sonatina.Cfg.AdceH.body_sim,
           ``Fe.Sonatina.Cfg.AdceH.enter_rm, ``Fe.Sonatina.Cfg.AdceH.adce_sim,
           ``Fe.Sonatina.Cfg.AdceH.checkFunc_sound, ``Fe.Sonatina.Cfg.AdceH.secCheckUpdate_sound,
