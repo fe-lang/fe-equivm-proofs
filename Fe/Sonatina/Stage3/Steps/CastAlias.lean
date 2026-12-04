@@ -324,8 +324,8 @@ def client {c : H.Ctx} {I : ExecutionEnv} (hP : hPre g = true) (hn : DeclsNodup 
       simp [castSpec, innerOf, hsi] at hsupp,
       EnvFits.bindVals hn (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2 hbv⟩
   hidStep hb hr hs _ hd hst hbv :=
-    completes_of_idx hP hW.locatedDef hb hr hs hbv (hid_outer hP hW hb hr hs hd.1 hst)
-  hidCall hb hr hs _ _ hsi hbv := completes_of_idx hP hW.locatedDef hb hr hs hbv
+    completes_of_idx hP hW.locatedDef.mix hb hr hs hbv (hid_outer hP hW hb hr hs hd.1 hst)
+  hidCall hb hr hs _ _ hsi hbv := completes_of_idx hP hW.locatedDef.mix hb hr hs hbv
     fun _ _ hl _ hj => (hid_call hP hW hb hs hsi hl (mem_of_idx hj)).elim
   Pb e prev _ := DefBlk (castSpec c g) g e prev ∧ EnvFits c.structs g e
   zero hb hi _ hpb he :=
