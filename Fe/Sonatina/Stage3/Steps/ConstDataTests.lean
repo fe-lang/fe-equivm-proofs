@@ -213,6 +213,39 @@ def cDecls : List String := aTypes ++ ["global private const @S $g2 = {7, 9};"]
 #guard rejects false "the output has statements no window explains" cDecls [7, 9] aCopyPre
   (replaceOnce aCopyPost "return;" "mstore v10 v9 i256;\n        return;")
 
+/-! ### A deferred aggregate load that reads nothing static (review 92's C2)
+
+An aggregate load whose only uses are `obj.store`s is erased and the store carries the copy.  If the input's load is stuck (`ub`: the path
+runs past its array), a deferred copy would hide it where the input is `ub` before a later `evm_revert`: the checker refuses a deferred
+load with no static initializer.  The in-range program is the control. -/
+
+def idxDecls : List String := aTypes ++ ["global private const [@S; 2] $ga = [{7, 9}, {1, 2}];"]
+
+def idxPre (k : String) : String := replaceOnce "
+func private %f(v0.objref<@S>) {
+    block0:
+        v1.constref<[@S; 2]> = const.ref $ga;
+        v5.constref<@S> = const.index v1 K.i256;
+        v2.@S = const.load v5;
+        obj.store v0 v2;
+        return;
+}
+" "K.i256" s!"{k}.i256"
+
+def idxPost (off : String) : String := replaceOnce s!"
+func private %f(v0.objref<@S>) \{
+    block0:
+        v8.i256 = sym_addr {blobSym};
+        v9.i256 = add v8 OFF.i256;
+        v10.*@S = obj.materialize.stack v0;
+        evm_code_copy v10 v9 64.i256;
+        return;
+}
+" "OFF.i256" s!"{off}.i256"
+
+#guard accepts false idxDecls [7, 9, 1, 2] (idxPre "1") (idxPost "64")
+#guard rejects false "a deferred aggregate load that reads nothing static" idxDecls [7, 9, 1, 2] (idxPre "2") (idxPost "128")
+
 /-! ## An aggregate used by value: `agg.make` (`A2a`) -/
 
 def vPre : String := "
