@@ -334,6 +334,10 @@ Fe.Sonatina.Stage3.Place.Group.globalsRead_before: [propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Group.subsBefore_globalsRead: [propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Group.subsCheck_globalsRead: [propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Group.subsCheck_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.Gvn.Kernel.gvn_funcSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.Gvn.checkFunc_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.Gvn.checkUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.Gvn.secCheckUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.KbAlias.aliasSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.KbAlias.body_map: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.KbAlias.checkFunc_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -343,6 +347,7 @@ Fe.Sonatina.Stage3.Place.Licm.Kernel.add_funcSim: [Classical.choice, Quot.sound,
 Fe.Sonatina.Stage3.Place.Licm.checkFunc_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Licm.checkUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Licm.secCheckUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.LicmHoist.aliasSim_of_aliasesOk: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.LicmHoist.hoistSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Mem.check_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Mem.globalsRead_before: [propext] + 0 native_decide
