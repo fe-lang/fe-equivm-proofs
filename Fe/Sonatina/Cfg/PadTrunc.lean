@@ -254,20 +254,29 @@ variable {st : State} {sz : Nat → Nat}
 /-- The sizes extended with the size of the next block. -/
 def szPush (st : State) (sz : Nat → Nat) (n : Nat) : Nat → Nat := fun b => if b = st.blocks.size then n else sz b
 
-theorem trunc_alloc (k : BlockKind) (n a : Nat) (fresh : List UInt8) (hf : fresh.length = n) :
-    (st.alloc k n a fresh).trunc (szPush st sz n) = (st.trunc sz).alloc k n a fresh := by
+/-- A new block of `n` bytes, cut at once to `m ≤ n`: the block of `m` bytes the first `m` fresh bytes make. -/
+theorem trunc_alloc_cut (k : BlockKind) (n m a : Nat) (fresh : List UInt8) (hf : fresh.length = n) (hm : m ≤ n) :
+    (st.alloc k n a fresh).trunc (szPush st sz m) = (st.trunc sz).alloc k m a (fresh.take m) := by
   refine State.ext_of rfl (Array.ext_getElem? fun b' => ?_) rfl
   rw [trunc_blocks_get?, alloc_get?]
-  show _ = ((st.trunc sz).alloc k n a fresh).blocks[b']?
+  show _ = ((st.trunc sz).alloc k m a (fresh.take m)).blocks[b']?
   rw [alloc_get?, trunc_blocks_size]
   by_cases hb : b' = st.blocks.size
   · subst hb
     simp only [if_true, Option.map_some, szPush]
-    have : (fresh.map MByte.byte).toArray.extract 0 n = (fresh.map MByte.byte).toArray := by
-      apply Array.extract_eq_self_of_le
-      simp [hf]
-    simp [this]
+    have h1 : ((fresh.map MByte.byte).toArray.extract 0 m) = ((fresh.take m).map MByte.byte).toArray := by
+      apply Array.ext_getElem?
+      intro i
+      simp only [Array.getElem?_extract, List.getElem?_toArray, List.getElem?_map, List.getElem?_take]
+      by_cases hi : i < m
+      · simp [hi, hm, hf]
+      · simp [hi]
+    simp [h1]
   · simp only [hb, if_false, szPush, trunc_blocks_get?]
+
+theorem trunc_alloc (k : BlockKind) (n a : Nat) (fresh : List UInt8) (hf : fresh.length = n) :
+    (st.alloc k n a fresh).trunc (szPush st sz n) = (st.trunc sz).alloc k n a fresh := by
+  rw [trunc_alloc_cut k n n a fresh hf (Nat.le_refl n), List.take_of_length_le (by omega)]
 
 theorem trunc_allocObj (n a : Nat) (fresh : List UInt8) (hf : fresh.length = n) :
     (st.allocObj n a fresh).trunc (szPush st sz n) = (st.trunc sz).allocObj n a fresh := by
@@ -292,6 +301,18 @@ theorem State.Fits.alloc (hfit : st.Fits sz) (k : BlockKind) (n a : Nat) (fresh 
   · simp only [hbb, if_true, Option.some.injEq] at hb
     subst hb
     simp [szPush, hbb, hf]
+  · simp only [hbb, if_false] at hb
+    simp only [szPush, hbb, if_false]
+    exact hfit b blk hb
+
+theorem State.Fits.alloc_cut (hfit : st.Fits sz) (k : BlockKind) (n m a : Nat) (fresh : List UInt8)
+    (hf : fresh.length = n) (hm : m ≤ n) : (st.alloc k n a fresh).Fits (szPush st sz m) := by
+  intro b blk hb
+  rw [alloc_get?] at hb
+  by_cases hbb : b = st.blocks.size
+  · simp only [hbb, if_true, Option.some.injEq] at hb
+    subst hb
+    simp [szPush, hbb, hf, hm]
   · simp only [hbb, if_false] at hb
     simp only [szPush, hbb, if_false]
     exact hfit b blk hb

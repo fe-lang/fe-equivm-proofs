@@ -231,6 +231,22 @@ theorem hterm_rel_pad (hs : StRelP ρ st' st) {e' e : H.HEnv} (he : EnvRel ρ e'
   · obtain ⟨r, hr, hrel⟩ := hterm_rel_le (c := c) hT he hrT
     exact ⟨r, hr, tres_pad_of_le htr hrel⟩
 
+/-- The site of `promote_mallocs`: the output allocates a block of `n` bytes, the input one of `m ≤ n` bytes (with the
+    first `m` of the output's bytes, the same address word), and counts it in the heap budget; the two new pointers are
+    related. -/
+theorem StRelP.site (hs : StRelP ρ st' st) (k' k : H.BlockKind) (n m addr : Nat) (fresh : List UInt8)
+    (hf : fresh.length = n) (hm : m ≤ n) :
+    ∃ ρ', Inj.le ρ ρ' ∧ ValRel ρ' (.ptr st'.blocks.size 0) (.ptr st.blocks.size 0) ∧
+      StRelP ρ' (st'.alloc k' n addr fresh)
+        { st.alloc k m addr (fresh.take m) with heapReq := st.heapReq + H.align32 m } := by
+  obtain ⟨sz, hfit, hT⟩ := hs
+  obtain ⟨hle, hst, hptr⟩ := hT.alloc_both k' k m addr (fresh.take m)
+  generalize (ρ.extend (st'.trunc sz).blocks.size st.blocks.size hT.dom_fresh hT.rng_fresh) = ρ'' at hle hst hptr
+  rw [trunc_blocks_size] at hptr
+  refine ⟨ρ'', hle, hptr, szPush st' sz m, hfit.alloc_cut k' n m addr fresh hf hm, ?_⟩
+  rw [trunc_alloc_cut k' n m addr fresh hf hm]
+  exact ⟨hst.world, Nat.le_add_right_of_le hT.heapReq, hst.blocks⟩
+
 end rel
 
 /-- The fundamental law of H for the injection at which the output's blocks may be larger. -/

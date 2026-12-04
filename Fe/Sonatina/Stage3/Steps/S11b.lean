@@ -1,4 +1,4 @@
-import Fe.Sonatina.Cfg.InjHeap
+import Fe.Sonatina.Cfg.PadRel
 import Fe.Sonatina.Stage3.Steps.S11a
 
 /-!
@@ -11,20 +11,23 @@ Sonatina's `promote_local_mallocs` (`crates/codegen/src/isa/evm/local_malloc.rs`
     vB.T = bitcast vA T;
 
 (`k = ⌈C / 32⌉`) and renames every use of `vR` to `vB`.  `S11b.checkFunc f f'` checks that `f'` is `f`
-so rewritten, at each site it chooses and only where `C` is a multiple of 32 (so that `k * 32 = C`);
-`secCheckUpdate` and `checkUpdate` do it for the functions a step lists, and `checkFunc_sound`,
-`secCheckUpdate_sound` and `checkUpdate_sound` say that a pair they accept is a refinement
-(`FuncSim` at `Rel.injLeSub`, `H.SecRefines`, `H.ObjRefines`).
+so rewritten, at each site it chooses; `secCheckUpdate` and `checkUpdate` do it for the functions a step
+lists, and `checkFunc_sound`, `secCheckUpdate_sound` and `checkUpdate_sound` say that a pair they accept is
+a refinement (`FuncSim` at `Rel.injPadSub`, `H.SecRefines`, `H.ObjRefines`).
 
-**Why it is a refinement.**  The output allocates a block of `32 k = C` bytes at an address word
-`addr` with `AddrOk addr C`, and does not count it in the heap budget; the input allocates a block of
-`C` bytes, with the same constraint, and counts `align32 C = C`.  The simulation gives the input the
-output's address word and bytes, so the two blocks are equal (`StRelH.alloc_both`), and the pointers
-`vB` (a `bitcast` of a pointer to a pointer type keeps its origin) and `vR` are related.  The input's
-counter is the larger (`Rel.injLeSub`): where it is past the budget the input's `evm_malloc` ends the
-run `exhausted`, which excuses the output's continuing.  No other instruction reads the counter or the
-block's kind.  A block that is not a multiple of 32 bytes would have a larger output block, which
-`Rel.injLeSub` does not relate: such a site is refused.
+**Why it is a refinement.**  The output allocates a block of `32 k ≥ C` bytes at an address word `addr`
+with `AddrOk addr (32 k)`, and does not count it in the heap budget; the input allocates a block of `C`
+bytes at the same address word, with `AddrOk addr C` (which the larger block gives), and counts
+`align32 C`.  The simulation gives the input the first `C` of the output's bytes, so the output's block
+is larger than the input's by `32 k - C < 32` bytes (`StRelP.site`, `Cfg/PadRel.lean`: the output state
+is related through its truncation to the input's block sizes).  The pointers `vB` (a `bitcast` of a
+pointer to a pointer type keeps its origin) and `vR` are related.  An output access in `[C, 32 k)` is `ub`
+in the input (`H.State.range` is the only reader of a block's size), which `Rel.injPadSub` excuses; an
+output that halts is related to an input that halts `ub`.  The input's counter is the larger
+(`Rel.injPadSub`): where it is past the budget the input's `evm_malloc` ends the run `exhausted`, which
+excuses the output's continuing.  No other instruction reads the counter or the block's kind.  A window
+whose block is smaller than `C` (`k - 1`) is not related: it is refused, as is any `k` other than
+`⌈C / 32⌉`.
 
 **What `checkFunc` checks.**  As `S11a.checkFunc`, with the site in place of the window.  `pairsOf`
 reads off `f'` which sites it has and the `vB` of each, as a renaming `ps` (`vR` to `vB`): a guess,
@@ -32,8 +35,8 @@ never trusted.  `blocksOk` and `bodyOk` then check, with `ps`:
 - the same name, parameters and return types, the same blocks in the same order with the same ids;
   each block's phis and terminator are the input's with each operand renamed (`vR ↦ vB`);
 - each block's statements are the input's, each with its operands renamed (the same definitions),
-  except that `vR.T = evm_malloc C.i256` with `C` a multiple of 32 and `T` a pointer type may be,
-  at its place, exactly `winStmts (C / 32) vA vB T`, with `ps.lookup vR = some vB`;
+  except that `vR.T = evm_malloc C.i256` with `T` a pointer type may be, at its place, exactly
+  `winStmts ((C + 31) / 32) vA vB T`, with `ps.lookup vR = some vB`;
 - the `vB`s and the `vA`s are pairwise distinct (`Glob.news`) and none occurs anywhere in `f`
   (`Glob.newsK`); no replaced result `vR` is named anywhere in `f'` (`Glob.rsK'`).
 -/
@@ -59,24 +62,24 @@ def isPtrTy : Ty → Bool
   | _ => false
 
 /-- The ids of the site at the head of `body`, read off it: if the first two statements are the
-    site's window for a request of `C` bytes (a multiple of 32) whose result has the pointer type
+    site's window for a request of `C` bytes (`⌈C / 32⌉` words) whose result has the pointer type
     `T`, the ids and the statements that follow. -/
 def winOk (T : Ty) (C : Nat) (body : List HStmt) : Option (Nat × Nat × List HStmt) :=
   let vA := dstOf (body.getD 0 default)
   let vB := dstOf (body.getD 1 default)
-  if C % 32 = 0 ∧ isPtrTy T = true ∧ body.take 2 = winStmts (C / 32) vA vB T then
+  if isPtrTy T = true ∧ body.take 2 = winStmts ((C + 31) / 32) vA vB T then
     some (vA, vB, body.drop 2)
   else none
 
 theorem winOk_spec {T : Ty} {C : Nat} {body : List HStmt} {vA vB : Nat} {rest : List HStmt}
     (h : winOk T C body = some (vA, vB, rest)) :
-    C % 32 = 0 ∧ isPtrTy T = true ∧ body = winStmts (C / 32) vA vB T ++ rest := by
+    isPtrTy T = true ∧ body = winStmts ((C + 31) / 32) vA vB T ++ rest := by
   simp only [winOk] at h
   split at h
   · rename_i hc
     cases h
-    refine ⟨hc.1, hc.2.1, ?_⟩
-    rw [← hc.2.2]
+    refine ⟨hc.1, ?_⟩
+    rw [← hc.2]
     exact (List.take_append_drop _ _).symm
   · cases h
 
@@ -99,8 +102,8 @@ def pairsOf (f f' : HFunc) : List (Nat × Nat) :=
   (f.blocks.zip f'.blocks).flatMap fun p => pairsBody p.1.body p.2.body
 
 /-- A block's statements against the output's: each is the input's with its operands renamed, or
-    `vR.T = evm_malloc C.i256` is the site's window for `C` (a multiple of 32) and `T` (a pointer
-    type), whose `vB` the renaming pairs with `vR`.  The ids the windows define besides the
+    `vR.T = evm_malloc C.i256` is the site's window for `C` and `T` (a pointer type), whose `vB` the
+    renaming pairs with `vR`.  The ids the windows define besides the
     `vB`s. -/
 def bodyOk (ps : List (Nat × Nat)) : List HStmt → List HStmt → Except String (List Nat)
   | [], [] => .ok []
@@ -115,9 +118,7 @@ def bodyOk (ps : List (Nat × Nat)) : List HStmt → List HStmt → Except Strin
           if ps.lookup vR = some vB then
             Except.map (fun sc => vA :: sc) (bodyOk ps rest rest'')
           else .error "pointer is not the malloc's result renamed"
-        | none =>
-          if C % 32 = 0 then .error "site differs"
-          else .error s!"evm_malloc {C}: the size is not a multiple of 32"
+        | none => .error "site differs"
       | _, _ => .error "statements differ"
 
 /-- The blocks, one by one: the same id, their phis and terminators renamed, their statements
@@ -226,7 +227,7 @@ theorem bodyOk_cons {ps : List (Nat × Nat)} {s : HStmt} {rest body' : List HStm
               simp only [Except.map, Except.ok.injEq] at h
               exact ⟨vR, T, bits, C, vA, vB, rest'', scb', hd, hi, hw, hl, hb, h.symm⟩
           · cases h
-        · split at h <;> cases h
+        · cases h
       · cases h
 
 /-- An aligned block: the same id, phis and terminator renamed, statements accepted by `bodyOk`
@@ -292,19 +293,19 @@ section sim
 variable {c : H.Ctx} {I : ExecutionEnv}
 
 theorem stmt_sim {keys : List Nat} {ren : Nat → Nat} {ρ : Inj} {e' e : HEnv} {st' st : H.State}
-    {s : HStmt} {r' : SRes H.Val H.State H.Outcome} (hs : StRelH (· ≤ ·) ρ st' st)
+    {s : HStmt} {r' : SRes H.Val H.State H.Outcome} (hs : StRelP ρ st' st)
     (he : EnvM keys ren ρ e' e) (hk : KeysOps keys s.inst.ops)
     (h : HStep c I e' st' (s.mapOps (renOp ren)) r') :
-    ∃ r, HStep c I e st s r ∧ (Rel.injLeSub c I).sres ρ r' r :=
-  hstep_rel_le hs he.pull (hstep_mapOps (fun o ho => (evalOp_pull (hk o ho)).symm) h)
+    ∃ r, HStep c I e st s r ∧ (Rel.injPadSub c I).sres ρ r' r :=
+  hstep_rel_pad hs he.pull (hstep_mapOps (fun o ho => (evalOp_pull (hk o ho)).symm) h)
 
 theorem term_sim {keys : List Nat} {ren : Nat → Nat} {ρ : Inj} {e' e : HEnv} {st' st : H.State}
-    {t : HTerm} {r' : TRes H.Val H.State H.Outcome} (hs : StRelH (· ≤ ·) ρ st' st)
+    {t : HTerm} {r' : TRes H.Val H.State H.Outcome} (hs : StRelP ρ st' st)
     (he : EnvM keys ren ρ e' e) (hk : KeysOps keys t.ops)
     (h : hTRes st' (H.stepTerm I e' st' (t.mapOps (renOp ren))) = some r') :
-    ∃ r, hTRes st (H.stepTerm I e st t) = some r ∧ (Rel.injLeSub c I).tres ρ r' r := by
+    ∃ r, hTRes st (H.stepTerm I e st t) = some r ∧ (Rel.injPadSub c I).tres ρ r' r := by
   rw [stepTerm_mapOps I st' (renOp ren) t (fun o ho => (evalOp_pull (hk o ho)).symm)] at h
-  exact hterm_rel_le hs he.pull h
+  exact hterm_rel_pad hs he.pull h
 
 /-! ### The environment after a site -/
 
@@ -358,14 +359,14 @@ theorem exec_bitcast {C : CallRel (HLang c I)} {e : HEnv} {vA vB b : Nat} {q : T
 /-! ### A block's statements -/
 
 theorem body_sim {ps : List (Nat × Nat)} {sc : List Nat} {f f' : HFunc}
-    (G : Glob ps sc f f') {C' C : CallRel (HLang c I)} (hC : CallLe (Rel.injLeSub c I) C' C) :
+    (G : Glob ps sc f f') {C' C : CallRel (HLang c I)} (hC : CallLe (Rel.injPadSub c I) C' C) :
     ∀ (body body' : List HStmt) (scb : List Nat), bodyOk ps body body' = .ok scb →
       scb.Sublist sc → BodyIn f.ids body → BodyDefs f'.ids body' →
       ∀ (ρ : Inj) (e' e : HEnv) (st' st : H.State) (o' : BOut H.Val H.State H.Outcome),
-        EnvM f.ids (renId ps) ρ e' e → StRelH (· ≤ ·) ρ st' st →
+        EnvM f.ids (renId ps) ρ e' e → StRelP ρ st' st →
         ExecBodyO (HLang c I) C' e' body' st' o' →
         ∃ b, ExecBodyO (HLang c I) C e body st b ∧
-          (Rel.injLeWith c I (EnvM f.ids (renId ps))).bref ρ o' b := by
+          (Rel.injPadWith c I (EnvM f.ids (renId ps))).bref ρ o' b := by
   intro body
   induction body with
   | nil =>
@@ -399,10 +400,7 @@ theorem body_sim {ps : List (Nat × Nat)} {sc : List Nat} {f f' : HFunc}
       · obtain ⟨r, hr₀, hrel⟩ := stmt_sim hs he hins.1 hstep
         cases r with
         | ok vs st₁ => exact hrel.elim
-        | halt x =>
-          have hx : x' = x := hrel
-          subst hx
-          exact ⟨_, .halt hr₀, .inr rfl⟩
+        | halt x => exact ⟨_, .halt hr₀, .inr hrel⟩
       · obtain ⟨as, hsi, rfl⟩ := S11a.HInst.mapOps_eq_call hcall
         have hargs : as.mapM (H.evalOp (pullEnv f.ids (renId ps) e')) = some vs' := by
           rw [← mapM_agree (H.evalOp e') (H.evalOp (pullEnv f.ids (renId ps) e')) (renOp (renId ps))
@@ -433,20 +431,16 @@ theorem body_sim {ps : List (Nat × Nat)} {sc : List Nat} {f f' : HFunc}
         · exact ⟨_, .callHalt hcs hvs ho, .inl ⟨x, rfl, hx⟩⟩
         · cases o with
           | ret rs st₁ => exact hor.elim
-          | halt x =>
-            have hx : x' = x := hor
-            subst hx
-            exact ⟨_, .callHalt hcs hvs ho, .inr rfl⟩
+          | halt x => exact ⟨_, .callHalt hcs hvs ho, .inr hor⟩
     · -- a malloc promoted to a scratch block
       have hs₀ : s = ⟨[(vR, T)], .base (.malloc (.imm bits C₀))⟩ := by
         cases s
         simp_all
       subst hs₀
-      obtain ⟨hal, hT, hbody⟩ := winOk_spec hw
+      obtain ⟨hT, hbody⟩ := winOk_spec hw
       obtain ⟨q, rfl⟩ : ∃ q, T = .ptr q := by
         cases T <;> simp [isPtrTy] at hT
         exact ⟨_, rfl⟩
-      have hk : C₀ / 32 * 32 = C₀ := Nat.div_mul_cancel (Nat.dvd_of_mod_eq_zero hal)
       have hsub₁ : vA ∈ sc := hsub.subset (List.mem_cons_self ..)
       have hsub₂ : scb'.Sublist sc := (List.sublist_cons_self vA scb').trans hsub
       have hdef' : BodyDefs f'.ids rest'' := fun t ht =>
@@ -456,22 +450,23 @@ theorem body_sim {ps : List (Nat × Nat)} {sc : List Nat} {f f' : HFunc}
       obtain ⟨n, addr, fresh, hn, ha, hf, h₁⟩ := exec_alloca h
       rw [sizeOf_arr] at hn
       obtain rfl := Option.some.inj hn
-      rw [hk] at ha hf h₁
+      have hk : C₀ ≤ (C₀ + 31) / 32 * 32 := by omega
       have h₂ := exec_bitcast (b := st'.blocks.size) (by rw [insert_get]; simp) h₁
       have hw : st.word (.int bits C₀) = C₀ := rfl
       by_cases hbud : st.heapReq + H.align32 C₀ < H.heapBudget
-      · have hstep : HStep c I e st ⟨[(vR, .ptr q)], .base (.malloc (.imm bits C₀))⟩
+      · -- the input's block is the first `C₀` bytes of the output's
+        have ha₀ : H.AddrOk addr C₀ := ⟨ha.1, Nat.lt_of_le_of_lt (Nat.add_le_add_left hk _) ha.2⟩
+        have hf₀ : (fresh.take C₀).length = C₀ := by
+          rw [List.length_take, hf]; exact Nat.min_eq_left hk
+        have hstep : HStep c I e st ⟨[(vR, .ptr q)], .base (.malloc (.imm bits C₀))⟩
             (.ok [.ptr st.blocks.size 0]
-              { st.alloc .malloc C₀ addr fresh with heapReq := st.heapReq + H.align32 C₀ }) :=
-          HStep.malloc (v := .int bits C₀) rfl rfl rfl (by rw [hw]; exact hbud) (by rw [hw]; exact ha)
-            (by rw [hw]; exact hf)
+              { st.alloc .malloc C₀ addr (fresh.take C₀) with heapReq := st.heapReq + H.align32 C₀ }) :=
+          HStep.malloc (v := .int bits C₀) rfl rfl rfl (by rw [hw]; exact hbud) (by rw [hw]; exact ha₀)
+            (by rw [hw]; exact hf₀)
         have hbind : H.bindVals c.structs e [(vR, .ptr q)] [.ptr st.blocks.size 0] =
             some (e.insert vR (.ptr st.blocks.size 0)) :=
           bindVals_single _ _ _ _ _ (by simp [H.Val.fits])
-        obtain ⟨hle, hst, hptr⟩ := hs.alloc_both .alloca .malloc C₀ addr fresh
-        have hst₂ : StRelH (· ≤ ·) _ (st'.alloc .alloca C₀ addr fresh)
-            { st.alloc .malloc C₀ addr fresh with heapReq := st.heapReq + H.align32 C₀ } :=
-          ⟨hst.world, Nat.le_add_right_of_le hs.heapReq, hst.blocks⟩
+        obtain ⟨ρ', hle, hptr, hst₂⟩ := hs.site .alloca .malloc _ C₀ addr fresh hf hk
         have hnew := EnvM.site (e'₁ := (e'.insert vA (.ptr st'.blocks.size 0)).insert vB
             (.ptr st'.blocks.size 0)) G rfl (he.mono hle) hl hsub₁ hptr
           (by rw [insert_get]; simp)
@@ -490,13 +485,13 @@ theorem body_sim {ps : List (Nat × Nat)} {sc : List Nat} {f f' : HFunc}
 theorem promote_funcSimAt {ps : List (Nat × Nat)} {sc : List Nat} {f f' : HFunc}
     (G : Glob ps sc f f') (hp : f'.params = f.params)
     (hb : blocksOk ps f.blocks f'.blocks = .ok sc) (C : CallRel (HLang c I)) :
-    FuncSimAt (HLang c I) (Rel.injLeSub c I) C f' f := by
+    FuncSimAt (HLang c I) (Rel.injPadSub c I) C f' f := by
   have hF : List.Forall₂ (BlkSpec ps sc) f'.blocks f.blocks := blocksOk_spec hb
   intro C' hC ρ args' args st' st o' hargs hst ⟨e₀', env', he₀', hp', hr'⟩
-  let R : Rel (HLang c I) := Rel.injLeWith c I (EnvM f.ids (renId ps))
+  let R : Rel (HLang c I) := Rel.injPadWith c I (EnvM f.ids (renId ps))
   let Q : (HLang c I).BState → (HLang c I).BState → Prop :=
     fun ⟨e', p', b', st'⟩ ⟨e, p, b, st⟩ => p' = p ∧ b' = b ∧
-      ∃ ρ', Inj.le ρ ρ' ∧ EnvM f.ids (renId ps) ρ' e' e ∧ StRelH (· ≤ ·) ρ' st' st
+      ∃ ρ', Inj.le ρ ρ' ∧ EnvM f.ids (renId ps) ρ' e' e ∧ StRelP ρ' st' st
   have sim : Sim (HLang c I) C' C f' f Q (R.fres ρ) := by
     rintro ⟨e', p, id, st₁'⟩ ⟨e, p₀, id₀, st₁⟩ n' ⟨hp₀, hid, ρ₁, hle, he, hst₁⟩ h₁
     subst p₀
@@ -570,7 +565,7 @@ theorem promote_funcSimAt {ps : List (Nat × Nat)} {sc : List Nat} {f f' : HFunc
 
 /-- An accepted pair of functions is a refinement, at every call relation. -/
 theorem checkFunc_sound {f f' : HFunc} (h : checkFunc f f' = true) (c : H.Ctx)
-    (I : ExecutionEnv) : FuncSim (HLang c I) (Rel.injLeSub c I) f' f := by
+    (I : ExecutionEnv) : FuncSim (HLang c I) (Rel.injPadSub c I) f' f := by
   obtain ⟨-, hp, sc, hb, G⟩ := checkFunc_spec h
   exact fun C => promote_funcSimAt G hp hb C
 
@@ -596,9 +591,9 @@ def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=
 
 theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc}
     (h : secCheckUpdate S' pre = true) : H.SecRefines (S'.update pre) S' := by
-  refine secRefinesH_of_funcSim (R := fun I => Rel.injLeSub (S'.update pre).ctx I)
-    (fun _ _ => Inj.empty) (fun _ w => StRelH.init_le w)
-    (fun I _ _ hh => Rel.injLeSub_halt (S'.update pre).ctx I hh) rfl rfl rfl rfl fun g f' hg => ?_
+  refine secRefinesH_of_funcSim (R := fun I => Rel.injPadSub (S'.update pre).ctx I)
+    (fun _ _ => Inj.empty) (fun _ w => StRelP.init w)
+    (fun I _ _ hh => Rel.injPadSub_halt (S'.update pre).ctx I hh) rfl rfl rfl rfl fun g f' hg => ?_
   have hname : f'.name = g := by
     have := List.find?_some hg
     simpa using this
@@ -608,7 +603,7 @@ theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc}
   cases hf : pre.find? (·.name == g) with
   | none =>
     rw [hf] at hup
-    exact ⟨f', hup, fun I => FuncSim.refl (fundInjLeSub (S'.update pre).ctx I) f' _⟩
+    exact ⟨f', hup, fun I => FuncSim.refl (fundInjPadSub (S'.update pre).ctx I) f' _⟩
   | some f =>
     rw [hf] at hup
     refine ⟨f, hup, fun I => ?_⟩
@@ -619,7 +614,7 @@ theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc}
     rcases Bool.or_eq_true_iff.1 hok with hd | hc
     · have := of_decide_eq_true hd
       subst this
-      exact FuncSim.refl (fundInjLeSub (S'.update pre).ctx I) f' _
+      exact FuncSim.refl (fundInjPadSub (S'.update pre).ctx I) f' _
     · exact checkFunc_sound hc (S'.update pre).ctx I _
 
 /-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined
