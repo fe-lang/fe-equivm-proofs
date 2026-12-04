@@ -33,6 +33,7 @@ import Fe.Sonatina.Stage3.Steps.FoldRules
 import Fe.Sonatina.Stage3.Steps.BranchPrune
 import Fe.Sonatina.Stage3.Steps.BranchPruneKernel
 import Fe.Sonatina.Stage3.Steps.SccpAlias
+import Fe.Sonatina.Stage3.Steps.SccpLoad
 import Fe.Sonatina.Stage3.Steps.SccpAliasKernel
 import Fe.Sonatina.Cfg.BrConst
 import Fe.Sonatina.Cfg.InjH
@@ -128,13 +129,13 @@ statements that run the same in two contexts (`stepInst_ctxFree`, `hstep_ctxFree
 `S11b.Kernel.deposit_objRefines` and `S11b.Kernel.direct_static_funcSim`, BrCanon's (`branch_canonicalize`) `BrCanon.checkFunc_sound`,
 `BrCanon.secCheckUpdate_sound`, `BrCanon.checkUpdate_sound` and GepFold's (`sccp_fold`) `GepFold.checkFunc_sound`,
 `GepFold.secCheckUpdate_sound`, `GepFold.checkUpdate_sound`, with their kernel examples `BrCanon.Kernel.{neEq,neZero,eqOne}_funcSim`,
-`BrCanon.Kernel.neZero_objRefines` and `GepFold.Kernel.echo_funcSim`, the folds of `sccp_fold` (`SccpAlias`: the constants, the identities `mul x 1`, `add x 0`, `shl 0 x` and `trunc (zext y)` as aliases of `AliasGen`, then `AdceH` and `GepFold`) `SccpAlias.checkFunc_sound`, `SccpAlias.secCheckUpdate_sound`, `SccpAlias.checkUpdate_sound`, with the kernel's check of a real `-O1` function of corpus v20 before and after its step, `SccpAlias.Kernel.tested_funcSim`, SigOpt's (`dead_arg_elim`, `dead_ret_elim`, `uniform_const_arg`, `forwarded_ret_elim`)
+`BrCanon.Kernel.neZero_objRefines` and `GepFold.Kernel.echo_funcSim`, the folds of `sccp_fold` (`SccpLoad.loadSim`: a static `const.load` rewritten to a `bitcast` of the immediate it reads; `SccpAlias`: the constants, the identities `mul x 1`, `add x 0`, `shl 0 x` and `trunc (zext y)` as aliases of `AliasGen`, then `AdceH` and `GepFold`) `SccpAlias.checkFunc_sound`, `SccpAlias.secCheckUpdate_sound`, `SccpAlias.checkUpdate_sound`, with the kernel's check of a real `-O1` function of corpus v20 before and after its step, `SccpAlias.Kernel.tested_funcSim`, SigOpt's (`dead_arg_elim`, `dead_ret_elim`, `uniform_const_arg`, `forwarded_ret_elim`)
 `SigOpt.secCheck_sound`, `SigOpt.secCheckUpdate_sound`, `SigOpt.checkUpdate_sound`, with their kernel examples `SigOpt.Kernel.e{1,2,3,4,5}_refines`
 and `SigOpt.Kernel.e2_objRefines` (the kernel's check of real `-O1` functions of
 corpus v20 before and after the pass), ConstRef's (`constref_specialize`: the clones are never run and the callers call them) `ConstRef.clone_exec`,
 `ConstRef.execFunc_rw`, `ConstRef.sec_remove`, `ConstRef.sec_rewrite`, `ConstRef.secCheck_sound` and `ConstRef.checkUpdate_sound`, with the kernel's check of
 the first pass of `feproofs/O1/Precompiles/Bn254Mul`, `ConstRef.Kernel.ex_refines`, the obligations of the folds of `sccp_fold` (`FoldRules`: the
-static references `srinv_{params,enter,ok,call}`, `staticOf_step`, `staticWf_of`, the load `hid_constLoad`, the identities `hid_identity` and
+static references `srinv_{params,enter,ok,call}`, `staticOf_step`, `staticWf_of`, the load `hstep_constLoad`, the identities `hid_identity` and
 `hid_truncZext`), `sccp_prune`'s (`BranchPrune`: the constants client `constSim`, the phis folded to their operand `entrySim` and `foldPhis_sound`, the check `checkFunc_sound` and the step
 `checkUpdate_sound`, with `BrConst.brConst_funcSim`: a branch on an immediate made the jump it takes, and the kernel's check of a real `-Os` function of corpus v20 before and after
 its step, `BranchPrune.Kernel.update_funcSim`), and the same for the edge split of the
@@ -261,6 +262,7 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.BrCanon.Kernel.eqOne_funcSim,
           ``Fe.Sonatina.Stage3.Place.BrCanon.Kernel.neZero_objRefines,
           ``Fe.Sonatina.Stage3.Place.GepFold.Kernel.echo_funcSim,
+          ``Fe.Sonatina.Stage3.Place.SccpLoad.loadSim,
           ``Fe.Sonatina.Stage3.Place.SccpAlias.checkFunc_sound,
           ``Fe.Sonatina.Stage3.Place.SccpAlias.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.SccpAlias.checkUpdate_sound,
@@ -287,10 +289,9 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.FoldRules.srinv_call,
           ``Fe.Sonatina.Stage3.Place.FoldRules.staticOf_step,
           ``Fe.Sonatina.Stage3.Place.FoldRules.staticWf_of,
-          ``Fe.Sonatina.Stage3.Place.FoldRules.hid_constLoad,
+          ``Fe.Sonatina.Stage3.Place.FoldRules.hstep_constLoad,
           ``Fe.Sonatina.Stage3.Place.FoldRules.hid_identity,
           ``Fe.Sonatina.Stage3.Place.FoldRules.hid_truncZext,
-          ``Fe.Sonatina.Stage3.Place.FoldRules.hid_constLoad_obl,
           ``Fe.Sonatina.Stage3.Place.FoldRules.hid_identity_obl,
           ``Fe.Sonatina.Stage3.Place.FoldRules.hid_truncZext_obl,
           ``Fe.Sonatina.Stage3.Place.BranchPrune.constSim,
