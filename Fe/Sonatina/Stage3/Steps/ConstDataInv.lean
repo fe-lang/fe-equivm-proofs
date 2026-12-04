@@ -74,9 +74,9 @@ structure Inv (fx : Fx) (c' c : H.Ctx) (S st : St) (ρ : InjW) (e' e : HEnv) (σ
       ginitToVal c.structs sizeFuel ty init = some v
   lin : LinInv c' fx.refParams e' st.lin
 
-theorem Inv.world {fx : Fx} {c' c : H.Ctx} {S st : St} {ρ ρ' : InjW} {e' e : HEnv} {σ' σ : H.State}
-    (h : Inv fx c' c S st ρ e' e σ' σ) (hle : InjW.le ρ ρ') (hs : StRelW ρ' σ' σ) :
-    Inv fx c' c S st ρ' e' e σ' σ where
+theorem Inv.world {fx : Fx} {c' c : H.Ctx} {S st : St} {ρ ρ' : InjW} {e' e : HEnv} {σ' σ σ'₁ σ₁ : H.State}
+    (h : Inv fx c' c S st ρ e' e σ' σ) (hle : InjW.le ρ ρ') (hs : StRelW ρ' σ'₁ σ₁) :
+    Inv fx c' c S st ρ' e' e σ'₁ σ₁ where
   rel := hs
   kept x v' hx hf hp := by
     obtain ⟨v, hv, hr⟩ := h.kept x v' hx hf hp
