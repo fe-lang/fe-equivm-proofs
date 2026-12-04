@@ -414,7 +414,8 @@ theorem stepOk_pure2 {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {F : Frame} 
   have hdt2 : F.decls.find? y = some ty := hA.dsts (y, ty) (by simp [hd])
   refine Or.inr ⟨envM', w, rfl, _, hst, g, hI, ?_, GhostLe.refl _ _ _,
     fun rest o hr => ExecBody.step hstep hb hr,
-    fun _ => ⟨(WriteLocal.refl _ _ _).weak, NewLive.refl _ _ _, fun _ => WriteLocal.refl _ _ _⟩⟩
+    StepOk.tail_nc (stepInst_not_call hstep)
+      ⟨(WriteLocal.refl _ _ _).weak, NewLive.refl _ _ _, fun _ => WriteLocal.refl _ _ _⟩⟩
   refine envRel_step hE (fun z hz hn => hA.keep z hz (by rw [hdefs]; rwa [hd] at hn)) hb hkeep
     (fun z hz hn => hA.clob z (Or.inr hz) (by rw [hdefs]; rwa [hd] at hn)) (fun _ h => h)
     (fun _ _ h => h) ?_

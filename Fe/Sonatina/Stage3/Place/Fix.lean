@@ -306,7 +306,7 @@ theorem FnUnp.fixObl {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs
     (hl : fr.mallocs.lookup x = some (.fixed base .terminal)) {vm' : VM} {mb' : Nat} {ms' : List Stmt}
     {ds : List Nat} (hstm : stmt fn.c true fn.F.vm s mb ms (calleeOf s cs).1 = some (vm', mb', ms', ds)) :
     FixK src I cM (secS src r efp) (secX src r).derived CP FixInv fn b i mb ms := by
-  intro O _ g₀ hst₀ g hst w envH envM hI hE hQ B hB mblk hmblk res hres
+  intro O _ g₀ hst₀ _ g hst w envH envM hI hE hQ B hB mblk hmblk res hres
   obtain ⟨hF, hmb, hms, hsite⟩ := U.fixSiteStep hS I hb hs hp hi hd hl hstm hI hE hQ
   rw [hmb, hms] at hstm
   rw [drop_cons hs]

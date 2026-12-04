@@ -405,48 +405,76 @@ def FuncRec.bumps (fr : FuncRec) (x : Nat) : Bool :=
   | some (.heap _ _ false) | some (.fixed ..) => false
   | _ => true
 
-/-- The statement may move the free pointer: a malloc that bumps it, or a call (the callee is
-    not examined). -/
-def bumpsAt (fr : FuncRec) (s : HStmt) : Bool :=
+/-- The statement may move the free pointer: a malloc that bumps it, or a call to a function that
+    the summary `K` (function names) does not say leaves it where the call found it. -/
+def bumpsAt (fr : FuncRec) (K : List String) (s : HStmt) : Bool :=
   match s.inst, s.dsts with
   | .base (.malloc _), [(x, _)] => fr.bumps x
   | .base (.malloc _), _ => true
-  | .base (.call ..), _ => true
+  | .base (.call g _), _ => !K.contains g
   | _, _ => false
 
-/-- The free pointer is fresh (it holds the section's entry value) before statement `i` of block
-    `b`: the block starts fresh (`Fr`) and no earlier statement bumps it. -/
-def fpFresh (fr : FuncRec) (Fr : NatMap Bool) (b : HBlock) (i : Nat) : Bool :=
-  ((Fr.find? b.id).getD false) && !((b.body.take i).any (bumpsAt fr))
+/-- The free pointer is fresh (it holds the value it had when the function, or for the section
+    entry the section, started) before statement `i` of block `b`: the block starts fresh (`Fr`)
+    and no earlier statement bumps it. -/
+def fpFresh (fr : FuncRec) (K : List String) (Fr : NatMap Bool) (b : HBlock) (i : Nat) : Bool :=
+  ((Fr.find? b.id).getD false) && !((b.body.take i).any (bumpsAt fr K))
 
 /-- One round of the fresh sets: a block stays fresh only if every predecessor ends fresh. -/
-def freshRound (fr : FuncRec) (bs : List HBlock) (Fr : NatMap Bool) : NatMap Bool :=
+def freshRound (fr : FuncRec) (K : List String) (bs : List HBlock) (Fr : NatMap Bool) :
+    NatMap Bool :=
   bs.foldl (fun (F : NatMap Bool) c => F.insert c.id (((Fr.find? c.id).getD false) &&
-    bs.all fun p => !p.term.succs.contains c.id || fpFresh fr Fr p p.body.length)) .empty
+    bs.all fun p => !p.term.succs.contains c.id || fpFresh fr K Fr p p.body.length)) .empty
 
 /-- Block id ↦ whether the free pointer is fresh at the start of the block, by rounds from every
     block fresh. -/
-def freshIter (fr : FuncRec) (bs : List HBlock) : Nat → NatMap Bool → NatMap Bool
+def freshIter (fr : FuncRec) (K : List String) (bs : List HBlock) : Nat → NatMap Bool →
+    NatMap Bool
   | 0, Fr => Fr
   | n + 1, Fr =>
-    let Fr' := freshRound fr bs Fr
-    if bs.all (fun b => Fr'.find? b.id == Fr.find? b.id) then Fr else freshIter fr bs n Fr'
+    let Fr' := freshRound fr K bs Fr
+    if bs.all (fun b => Fr'.find? b.id == Fr.find? b.id) then Fr else freshIter fr K bs n Fr'
 
 def freshStart (bs : List HBlock) : NatMap Bool :=
   bs.foldl (fun (F : NatMap Bool) b => F.insert b.id true) .empty
 
 /-- The fresh certificate: a block that is fresh has only predecessors that end fresh. -/
-def freshOk (fr : FuncRec) (bs : List HBlock) (Fr : NatMap Bool) : Bool :=
+def freshOk (fr : FuncRec) (K : List String) (bs : List HBlock) (Fr : NatMap Bool) : Bool :=
   bs.all fun p => p.term.succs.all fun c =>
-    !((Fr.find? c).getD false) || fpFresh fr Fr p p.body.length
+    !((Fr.find? c).getD false) || fpFresh fr K Fr p p.body.length
+
+/-- Every return of the function ends fresh. -/
+def retsFresh (fr : FuncRec) (K : List String) (bs : List HBlock) (Fr : NatMap Bool) : Bool :=
+  bs.all fun b => match b.term with
+    | .base (.ret _) => fpFresh fr K Fr b b.body.length
+    | _ => true
+
+/-- The fresh sets of a function, from its start fresh, under the summary `K`. -/
+def freshFn (fr : FuncRec) (K : List String) (f : HFunc) : NatMap Bool :=
+  freshIter fr K f.blocks (f.blocks.length + 2) (freshStart f.blocks)
+
+/-- One round of the summary: the functions of `K` (by name) whose returns all end fresh under
+    `K`, for every function of that name. -/
+def keepRound (P : List (Nat × HFunc × FuncRec)) (K : List String) : List String :=
+  K.filter fun n => P.all fun (_, f, fr) =>
+    f.name != n || retsFresh fr K f.blocks (freshFn fr K f)
+
+/-- The summary: the names of the functions that leave the free pointer where the call found it,
+    by rounds from every function. -/
+def keepIter (P : List (Nat × HFunc × FuncRec)) : Nat → List String → List String
+  | 0, K => K
+  | n + 1, K =>
+    let K' := keepRound P K
+    if K'.length == K.length then K else keepIter P n K'
 
 /-- The exact-base sites of the function: each is at a fresh point, with the base the section's
     entry free pointer `e` (the compiler starts the free pointer at the largest minimum base of the
     section's heap mallocs, so `max e min_base` is `e`). -/
-def exactOk (e : Nat) (fr : FuncRec) (bs : List HBlock) (Fr : NatMap Bool) : Bool :=
+def exactOk (e : Nat) (fr : FuncRec) (K : List String) (bs : List HBlock) (Fr : NatMap Bool) :
+    Bool :=
   bs.all fun b => b.body.zipIdx.all fun (s, i) => match s.inst, s.dsts with
     | .base (.malloc _), [(x, _)] => (match fr.mallocs.lookup x with
-      | some (.heap _ (some base) _) => fpFresh fr Fr b i && base == e
+      | some (.heap _ (some base) _) => fpFresh fr K Fr b i && base == e
       | _ => true)
     | _, _ => true
 
