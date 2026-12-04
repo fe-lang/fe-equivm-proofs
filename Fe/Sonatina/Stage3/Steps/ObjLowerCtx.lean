@@ -132,6 +132,23 @@ theorem hType_lt_eq {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : Li
     simp only [lowerTyE, Ty.hType, hlk, hlk']
     exact all_lt_eq fs fun F hF' => hType_lt_eq hT f F (hF F hF').1 (hF F hF').2
 
+theorem vType_lt_eq {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
+    (hT : TableOk c.structs c'.structs em dead les) :
+    ∀ (f : Nat) (T : Ty), Ty.live c.structs em dead f T = true → Ty.enumFree c.structs f T = true →
+      Ty.vType c'.structs f (lowerTyE em T) = Ty.vType c.structs f T
+  | _, .int _, _, _ | _, .ptr _, _, _ | _, .objRef _, _, _ => by simp [lowerTyE, Ty.vType]
+  | f, .unit, _, _ | f, .constRef _, _, _ => by cases f <;> simp [lowerTyE, Ty.vType]
+  | _, .enum _, _, he => by simp [Ty.enumFree] at he
+  | 0, .array _ _, hl, _ | 0, .struct _, hl, _ => by simp [Ty.live] at hl
+  | f + 1, .array e n, hl, he => by
+    simp only [Ty.live] at hl
+    simp only [Ty.enumFree] at he
+    simp [lowerTyE, Ty.vType, vType_lt_eq hT f e hl he]
+  | f + 1, .struct nm, hl, he => by
+    obtain ⟨fs, hlk, hlk', hF⟩ := struct_data hT hl he
+    simp only [lowerTyE, Ty.vType, hlk, hlk']
+    exact all_lt_eq fs fun F hF' => vType_lt_eq hT f F (hF F hF').1 (hF F hF').2
+
 theorem zeroOf_lt_eq {c' c : H.Ctx} {em : EnumMap} {dead : List String} {les : List LoweredEnum}
     (hT : TableOk c.structs c'.structs em dead les) :
     ∀ (f : Nat) (T : Ty), Ty.live c.structs em dead f T = true → Ty.enumFree c.structs f T = true →
