@@ -48,6 +48,7 @@ import Fe.Sonatina.Stage3.Steps.GvnPrune
 import Fe.Sonatina.Stage3.Steps.GvnPruneKernel
 import Fe.Sonatina.Stage3.Steps.GvnPureKernel
 import Fe.Sonatina.Stage3.Steps.GvnRuleKernel
+import Fe.Sonatina.Stage3.Steps.GvnPhiKernel
 import Fe.Sonatina.Cfg.AddArith
 import Fe.Sonatina.Stage3.Steps.Lsr
 import Fe.Sonatina.Stage3.Steps.LsrKernel
@@ -332,6 +333,9 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.Gvn.PureKernel.pure_funcSim,
           ``Fe.Sonatina.Stage3.Place.Gvn.hid_rule,
           ``Fe.Sonatina.Stage3.Place.Gvn.RuleKernel.rule_funcSim,
+          ``Fe.Sonatina.Stage3.Place.Gvn.target_val,
+          ``Fe.Sonatina.Stage3.Place.Gvn.phiFacts_zero,
+          ``Fe.Sonatina.Stage3.Place.Gvn.PhiKernel.phi_funcSim,
           ``Fe.Sonatina.Stage3.Place.GvnPrune.checkFunc_sound,
           ``Fe.Sonatina.Stage3.Place.GvnPrune.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.GvnPrune.checkUpdate_sound,
