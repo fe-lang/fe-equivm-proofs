@@ -42,6 +42,7 @@ import Fe.Sonatina.Stage3.Steps.LicmKernel
 import Fe.Sonatina.Cfg.PreheaderSplit
 import Fe.Sonatina.Stage3.Steps.LicmP
 import Fe.Sonatina.Stage3.Steps.LicmPKernel
+import Fe.Sonatina.Stage3.Steps.LicmIsZeroKernel
 import Fe.Sonatina.Stage3.Steps.Gvn
 import Fe.Sonatina.Stage3.Steps.GvnKernel
 import Fe.Sonatina.Stage3.Steps.GvnPrune
@@ -347,6 +348,7 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.LicmP.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.LicmP.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.LicmP.Kernel.lp_funcSim,
+          ``Fe.Sonatina.Stage3.Place.LicmP.EvenPower.ep_funcSim,
           ``Fe.Sonatina.Stage3.Place.LicmHoist.aliasSim_of_aliasesOk,
           ``Fe.Sonatina.Stage3.Place.Gvn.checkFunc_sound,
           ``Fe.Sonatina.Stage3.Place.Gvn.secCheckUpdate_sound,

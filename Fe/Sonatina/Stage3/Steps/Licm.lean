@@ -15,12 +15,14 @@ destinations and the same instruction in another block, is *moved* to `p`.  The 
 moved `v` gets a fresh id `w` (`maxId f f' + 1 + i`).  A moved statement that reads another moved statement has the same text in both
 functions: in `f` the id it reads is the in-loop definition, in `f'` the hoisted one.
 
-**The hops**, each a refinement with the output first (`checkFunc_sound` composes them by `FuncSim.trans_eqWith`):
+**The hops**, each a refinement with the output first (`checkFunc_sound` composes them by `FuncSimV.trans`, the other two lifted by `FuncSim.ofEqSub`):
 1. `g := renameAll [(v, w)…] f` (`RenameDef.renameAll_sim`): the in-loop definition of each moved `v` and all its uses are named `w`, so
    `f` and `g` define no id twice once the copies are added;
 2. `g2 := mapFunc L (hoistAdd g ms)` (`LicmHoist.hoistSim`, with the check `LicmHoist.hoistCheck g ms`): `v = inst` is added at the end of `p`
-   (`AddFresh`, pure and fresh), and the uses of each `w` read `v`, from the definition fact of the statement at the environment where
-   it is read (`AliasGen`, `DefFacts`: this is what makes the move independent of the loop);
+   (`AddFresh`, pure and fresh), and the uses of each `w` read `v`, from the definition fact of the statement at the environment (and, for
+   the `is_zero` of an `i256` variable, the state) where it is read (`AliasGen`, `DefFacts`: this is what makes the move independent of
+   the loop).  This hop is at `Rel.eqSubV` (`FuncSimV`: the word of a pointer is stable only at valid states), so the hops compose by
+   `FuncSimV.trans`;
 3. `g3 := dropDefs g2 [w…]` (`AdceH.checkFuncS_sound`): the in-loop statements `w = inst`, which nothing reads now, are removed.  A `gep`
    and an `is_zero` are removable by `AdceH.rmInstS`; a `sym_addr` of a symbol of `syms` is, if the context declares the symbol
    (`AdceH.SymsDeclared`, from the section: `HSection.declared`);
@@ -86,17 +88,15 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (sym
 theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal} {syms : List String} {f f' : HFunc}
     (h : checkFunc structs globals syms f f' = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs)
     (hg : c.globals = globals) (hsyms : AdceH.SymsDeclared c syms) :
-    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f' f := by
+    FuncSimV c I f' f := by
   unfold checkFunc at h
   generalize movesOf f f' = ms at h
   simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, Bool.not_eq_true'] at h
   obtain ⟨⟨⟨⟨⟨-, hfresh⟩, hnd⟩, hh⟩, hA⟩, heq⟩ := h
   subst heq
-  refine FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I))
-    (E₃ := Rel.subEnv (HLang c I)) (AdceH.checkFuncS_sound hA c I hc hg hsyms)
-    (FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I))
-      (E₃ := Rel.subEnv (HLang c I)) (LicmHoist.hoistSim hh c I)
-      (RenameDef.renameAll_sim c I _ (fun p hp => ?_) ?_))
+  refine FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFuncS_sound hA c I hc hg hsyms))
+    (FuncSimV.trans (LicmHoist.hoistSim hh c I)
+      (FuncSim.ofEqSub (RenameDef.renameAll_sim c I _ (fun p hp => ?_) ?_)))
   · obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hp
     simpa using hfresh m hm
   · simpa [List.map_map, Function.comp_def] using hnd
@@ -116,12 +116,7 @@ def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=
 
 theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc} (h : secCheckUpdate S' pre = true) :
     H.SecRefines (S'.update pre) S' := by
-  refine secRefinesH_of_funcSim (R := fun I => Rel.eqSub (HLang (S'.update pre).ctx I))
-    (fun _ _ => ()) (fun _ _ => rfl)
-    (fun I out out₀ hh => by
-      have : out = out₀ := hh
-      subst this
-      exact H.OutRefines.refl _) rfl rfl rfl rfl fun g f' hg => ?_
+  refine H.SecRefines.ofIfTrue (secRefinesIfH_of_funcSimV rfl rfl rfl rfl fun g f' hg => ?_)
   have hname : f'.name = g := by
     have := List.find?_some hg
     simpa using this
@@ -130,10 +125,10 @@ theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc} (h : secCheckUpd
   cases hf : pre.find? (·.name == g) with
   | none =>
     rw [hf] at hup
-    exact ⟨f', hup, fun I => FuncSim.refl (fundH (S'.update pre).ctx I) f' _⟩
+    exact ⟨f', hup, fun I _ => FuncSim.ofEqSub (FuncSim.refl (fundH (S'.update pre).ctx I) f')⟩
   | some f =>
     rw [hf] at hup
-    refine ⟨f, hup, fun I => ?_⟩
+    refine ⟨f, hup, fun I _ => ?_⟩
     have hmem := List.mem_of_find?_eq_some hf
     have hfn : f.name = g := by simpa using List.find?_some hf
     have hok := List.all_eq_true.mp h f hmem
@@ -141,8 +136,8 @@ theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc} (h : secCheckUpd
     rcases Bool.or_eq_true_iff.1 hok with hd | hc
     · have := of_decide_eq_true hd
       subst this
-      exact FuncSim.refl (fundH (S'.update pre).ctx I) f' _
-    · exact checkFunc_sound hc (S'.update pre).ctx I rfl rfl (AdceH.declared_symbols S') _
+      exact FuncSim.ofEqSub (FuncSim.refl (fundH (S'.update pre).ctx I) f')
+    · exact checkFunc_sound hc (S'.update pre).ctx I rfl rfl (AdceH.declared_symbols S')
 
 /-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined by `h'`, when `checkUpdate`
     accepts them.  Unconditional: no fact about the calldata or the code. -/
