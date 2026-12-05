@@ -32,7 +32,7 @@ immediate of another width; a representative that is an `mload`, an `evm_gas`, a
 Stage G2c, the identities and cancellations (`Gvn.ruleTargets`), each with an `i256` operand that holds a POINTER where the rule is an
 equality of values for one (`pin`: `v5 = ptr_to_int v0`): accepted, a fold of immediates (R-const), a comparison of a value with itself,
 `sub x x`, `add x 0`, `shr 0`/`shl 0` of an `evm_mload_bytes`, the cancellations `sub (add x k) k`, `sub (add k x) k`, `add (sub x k) k`,
-`add k (sub x k)` and `sub (add k x) x`, a chain of folds.  For the cancellations H runs the input and the output (`runOne`) to the same
+`add k (sub x k)` and `sub (add k x) x`, a chain of folds, a representative the inference fills.  For the cancellations H runs the input and the output (`runOne`) to the same
 value under two address words of the pointer's block.  Refused, each with the H state that shows it is not an equality of values: a
 cancellation by a variable `k`, `sub k (sub k x)`, `add (sub k x) x`, `mul x 1` at `i256`, `shr 0 x` of an `i256` parameter and of a
 `ptr_to_int`; a wrong constant, a wrong operand.  A wrong entry in the aliases is refused by the check (the inference is untrusted).
@@ -494,6 +494,14 @@ def wethIn : String := pin ++ "\nv6.i256 = add 32.i256 v5;\nv8.i256 = sub v6 32.
 def wethOut : String := pin ++ "\nv6.i256 = add 32.i256 v5;\nv7.i256 = add 32.i256 v2;\nreturn v7;"
 #guard acceptsMut (one wethIn) (one wethOut) [("add 32.i256 v2", "add 64.i256 v2")]
 #guard sameRun (one wethIn) (one wethOut) (.int 256 37)
+
+-- a representative filled for a lost statement read only by lost statements (`v8 = sub v2 1`, merged into `v6`), then `sub v6 v6` is 0
+def fillIn : String := "v6.i256 = sub v2 1.i256;\nv8.i256 = sub v2 1.i256;\nv9.i256 = sub v8 v6;\nv7.i256 = add v9 v2;\nreturn v7;"
+def fillOut : String := "v6.i256 = sub v2 1.i256;\nv7.i256 = add 0.i256 v2;\nreturn v7;"
+#guard acceptsMut (one fillIn) (one fillOut) [("add 0.i256 v2", "add 1.i256 v2")]
+-- `sub (add k x) z` with another `z` is not `k`
+#guard rejects "which no fold" (one (pin ++ "\nv6.i256 = add 32.i256 v5;\nv8.i256 = sub v6 v2;\nv7.i256 = add v8 v2;\nreturn v7;"))
+  (one (pin ++ "\nv6.i256 = add 32.i256 v5;\nv7.i256 = add 32.i256 v2;\nreturn v7;"))
 
 -- a wrong entry is refused by the check, whatever the inference: `v6 ↦ v2` for `v6 = add v5 0`, `v8 ↦ v6` for a cancellation, an
 -- immediate `v6 ↦ 1` for `sub x x`; and what the inference gives for the accepted pairs is accepted
