@@ -1038,9 +1038,9 @@ def affWord : String := s!"return {List.replicate 30 0 ++ [1, 133]}"
 
 /-! ## A small table that is no progression (`Table`): the indicator sum
 
-The table `[c0, w_1, …]` is read at a variable index by `c0 + Σ_{k ≥ 1} (x == k) * (w_k - c0)` (`eq`, `zext`, `mul`, `add` for each element
-`k ≥ 1`, the deltas mod `2^256`): the pass reads no code.  The input is `ub` for an index past the table.  The first word is added as an
-immediate, the others to the sum so far. -/
+The table `[c0, w_1, …]` of all-distinct words is read at a variable index by `c0 + Σ_{k ≥ 1} (x == k) * (w_k - c0)` (`eq`, `zext`, `mul`, `add` for each
+element `k ≥ 1`, the deltas mod `2^256`): the pass reads no code.  The input is `ub` for an index past the table.  The first word is added as an
+immediate, the others to the sum so far.  The base `c0` is the table's first word here, so element 0 has no term. -/
 
 def tDecls : List String := ["global private const [i256; 4] $t = [10, 30, 5, 100];"]
 def tWs : List Nat := [10, 30, 5, 100]
@@ -1167,6 +1167,221 @@ func private %main() {
 #guard (ptrRuns H.Tests.same tDecls tWs (tPre ++ tPtrMain) (tPost ++ tPtrMain)).map (·.1) == some "ub"
 #guard refinesUnder H.Tests.same tDecls tWs (tPre ++ tPtrMain) (tPost ++ tPtrMain)
 #guard refinesUnder H.Tests.apart tDecls tWs (tPre ++ tPtrMain) (tPost ++ tPtrMain)
+
+/-! ## The table at a narrow width, with the terms of zero delta left out
+
+The pass takes the most frequent word `b` of the table as the base and gives a term only to the elements that differ from it, at the width of the
+element: `Ecrecover`'s `[i64; 5]` is read as `b + (x == 0) * δ_0 + (x == 4) * δ_4` (`sparse_exceptions`).  The first term adds to the immediate
+`b`, the others to the sum so far; the deltas are `w_k - b` mod `2^64`.  The `sext` after the load is a kept statement on the renamed sum. -/
+
+def nwDecls : List String := ["global private const [i64; 5] $t = [1, 3, 3, 3, 9];"]
+def nwWs : List Nat := [1, 3, 3, 3, 9]
+
+def nwPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.constref<[i64; 5]> = const.ref $t;
+        v2.constref<i64> = const.index v1 v0;
+        v3.i64 = const.load v2;
+        v4.i128 = sext v3 i128;
+        v5.i256 = zext v4 i256;
+        return v5;
+}
+"
+
+-- the base is 3; element 0 differs by 1 - 3 = -2 (a delta that wraps at i64), element 4 by 9 - 3 = 6; elements 1, 2, 3 have no term
+def nwPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v10.i1 = eq v0 0.i256;
+        v11.i64 = zext v10 i64;
+        v12.i64 = mul v11 -2.i64;
+        v13.i64 = add 3.i64 v12;
+        v14.i1 = eq v0 4.i256;
+        v15.i64 = zext v14 i64;
+        v16.i64 = mul v15 6.i64;
+        v17.i64 = add v13 v16;
+        v4.i128 = sext v17 i128;
+        v5.i256 = zext v4 i256;
+        return v5;
+}
+"
+
+#guard accepts true nwDecls nwWs nwPre nwPost
+#guard accepts false nwDecls nwWs nwPre nwPost
+-- a skipped term whose delta is not zero: the table has 4 at index 2, the base is 3, the output has no term for it
+#guard rejects true "unmatched scalar const.load" ["global private const [i64; 5] $t = [1, 3, 4, 3, 9];"] [1, 3, 4, 3, 9] nwPre nwPost
+-- the last element differs from the base and has no term (9 at index 4; the output stops after the term of 0)
+#guard rejects true "unmatched scalar const.load" nwDecls nwWs nwPre
+  (replaceOnce (replaceOnce (replaceOnce (replaceOnce (replaceOnce nwPost "        v14.i1 = eq v0 4.i256;\n" "")
+    "        v15.i64 = zext v14 i64;\n" "") "        v16.i64 = mul v15 6.i64;\n" "") "        v17.i64 = add v13 v16;\n" "")
+    "sext v17" "sext v13")
+-- the first element differs from the base (1 against 3) and has no term (the output starts at the term of 4)
+#guard rejects true "unmatched scalar const.load" nwDecls nwWs nwPre
+  (replaceOnce (replaceOnce (replaceOnce (replaceOnce (replaceOnce nwPost "        v10.i1 = eq v0 0.i256;\n" "")
+    "        v11.i64 = zext v10 i64;\n" "") "        v12.i64 = mul v11 -2.i64;\n" "") "        v13.i64 = add 3.i64 v12;\n" "")
+    "add v13 v16" "add 3.i64 v16")
+-- a present term with a wrong delta: 7 where the word 9 needs 6 (and -3 where 1 needs -2)
+#guard rejects true "unmatched scalar const.load" nwDecls nwWs nwPre (replaceOnce nwPost "mul v15 6.i64" "mul v15 7.i64")
+#guard rejects true "unmatched scalar const.load" nwDecls nwWs nwPre (replaceOnce nwPost "mul v11 -2.i64" "mul v11 -3.i64")
+-- a delta that does not wrap: 2^64 - 2 is the word of -2, the unwrapped 2 is not
+#guard rejects true "unmatched scalar const.load" nwDecls nwWs nwPre (replaceOnce nwPost "mul v11 -2.i64" "mul v11 2.i64")
+-- another base: 4 is no word of the table at the elements 1, 2, 3
+#guard rejects true "unmatched scalar const.load" nwDecls nwWs nwPre (replaceOnce nwPost "add 3.i64 v12" "add 4.i64 v12")
+-- a sum at a width other than the element's: the table is `[i128; 5]` and the load is an i128, the sum is at i64
+def nwPre128 : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.constref<[i128; 5]> = const.ref $t;
+        v2.constref<i128> = const.index v1 v0;
+        v3.i128 = const.load v2;
+        v5.i256 = zext v3 i256;
+        return v5;
+}
+"
+def nwPost128 : String := replaceOnce nwPost "        v4.i128 = sext v17 i128;\n        v5.i256 = zext v4 i256;\n        return v5;" "        v5.i256 = zext v17 i256;\n        return v5;"
+#guard rejects true "unmatched scalar const.load" ["global private const [i128; 5] $t = [1, 3, 3, 3, 9];"] nwWs nwPre128 nwPost128
+-- the zero-extension, the product or the sum at another width than the rest of the term
+#guard rejects true "unmatched scalar const.load" nwDecls nwWs nwPre (replaceOnce nwPost "zext v10 i64" "zext v10 i128")
+#guard rejects true "unmatched scalar const.load" nwDecls nwWs nwPre (replaceOnce nwPost "mul v11 -2.i64" "mul v11 -2.i128")
+#guard rejects true "unmatched scalar const.load" nwDecls nwWs nwPre (replaceOnce nwPost "add 3.i64 v12" "add 3.i128 v12")
+-- a comparison at another width: the index is an i256
+#guard rejects true "unmatched scalar const.load" nwDecls nwWs nwPre (replaceOnce nwPost "eq v0 4.i256" "eq v0 4.i64")
+-- the comparison of the index of another variable
+#guard rejects true "unmatched scalar const.load" nwDecls nwWs (replaceOnce nwPre "func private %f(v0.i256)" "func private %f(v0.i256, v9.i256)")
+  (replaceOnce (replaceOnce nwPost "func private %f(v0.i256)" "func private %f(v0.i256, v9.i256)") "eq v0 4.i256" "eq v9 4.i256")
+-- the terms in the other order; a term twice and a term for an index past the table (the extra statements are no window: the walk
+-- finds them where the input's `sext` is)
+#guard rejects true "unmatched scalar const.load" nwDecls nwWs nwPre
+  (replaceOnce (replaceOnce nwPost "eq v0 0.i256" "eq v0 4.i256") "eq v0 4.i256;\n        v15" "eq v0 0.i256;\n        v15")
+#guard rejects true "a statement differs" nwDecls nwWs nwPre
+  (replaceOnce nwPost "        v4.i128 = sext v17 i128;\n" "        v20.i1 = eq v0 4.i256;
+        v21.i64 = zext v20 i64;
+        v22.i64 = mul v21 6.i64;
+        v23.i64 = add v17 v22;
+        v4.i128 = sext v23 i128;\n")
+#guard rejects true "a statement differs" nwDecls nwWs nwPre
+  (replaceOnce nwPost "        v4.i128 = sext v17 i128;\n" "        v20.i1 = eq v0 7.i256;
+        v21.i64 = zext v20 i64;
+        v22.i64 = mul v21 1.i64;
+        v23.i64 = add v17 v22;
+        v4.i128 = sext v23 i128;\n")
+-- the second term adds to the first word instead of the sum so far
+#guard rejects true "unmatched scalar const.load" nwDecls nwWs nwPre (replaceOnce nwPost "add v13 v16" "add 3.i64 v16")
+-- an element that does not fit its type: 2^63 is no i64 (the parser refuses such a global, so the last initializer is changed after reading).
+-- The reference check refuses it first (no blob can hold the words); the window's own `intFits` test, which the proof needs, is behind it
+def nwUnfit (m : HModule) : HModule :=
+  { m with globals := m.globals.map fun g =>
+      match g.ty, g.init with
+      | .array (.int 64) 5, .array (x :: xs) => { g with init := .array (x :: xs.dropLast ++ [.int (2 ^ 63)]) }
+      | _, _ => g }
+#guard match whySec true ⟨nwUnfit (readMod nwDecls nwPre), "main", []⟩
+    ⟨nwUnfit (readMod (nwDecls ++ [blobDecl nwWs]) nwPost), "main", [(blobSym, 4096, 32 * nwWs.length)]⟩ with
+  | some e => (e.splitOn "no blob holds the words of $t").length > 1 || dbgTrace s!"got `{e}`" fun _ => false
+  | none => dbgTrace "accepted" fun _ => false
+-- a table of equal words has no term to match: no window (the terms here are for another table)
+#guard rejects true "unmatched scalar const.load" ["global private const [i64; 3] $t = [3, 3, 3];"] [3, 3, 3] (replaceOnce nwPre "[i64; 5]" "[i64; 3]") nwPost
+
+/-- The runs: the input and the output agree for every index of the table and the input is `ub` past it. -/
+def nwWord (n : Nat) : String := s!"return {List.replicate 31 0 ++ [n]}"
+
+#guard (ptrRuns H.Tests.same nwDecls nwWs (nwPre ++ tMain "0") (nwPost ++ tMain "0")) == some (nwWord 1, nwWord 1)
+#guard (ptrRuns H.Tests.same nwDecls nwWs (nwPre ++ tMain "1") (nwPost ++ tMain "1")) == some (nwWord 3, nwWord 3)
+#guard (ptrRuns H.Tests.same nwDecls nwWs (nwPre ++ tMain "2") (nwPost ++ tMain "2")) == some (nwWord 3, nwWord 3)
+#guard (ptrRuns H.Tests.same nwDecls nwWs (nwPre ++ tMain "3") (nwPost ++ tMain "3")) == some (nwWord 3, nwWord 3)
+#guard (ptrRuns H.Tests.same nwDecls nwWs (nwPre ++ tMain "4") (nwPost ++ tMain "4")) == some (nwWord 9, nwWord 9)
+-- past the table the input is `ub` and the output refines it
+#guard (ptrRuns H.Tests.same nwDecls nwWs (nwPre ++ tMain "5") (nwPost ++ tMain "5")).map (·.1) == some "ub"
+#guard refinesUnder H.Tests.same nwDecls nwWs (nwPre ++ tMain "5") (nwPost ++ tMain "5")
+-- a wrong delta, a wrong base are told apart by the run
+#guard !refinesUnder H.Tests.same nwDecls nwWs (nwPre ++ tMain "4") (replaceOnce nwPost "mul v15 6.i64" "mul v15 7.i64" ++ tMain "4")
+#guard !refinesUnder H.Tests.same nwDecls nwWs (nwPre ++ tMain "2") (replaceOnce nwPost "add 3.i64 v12" "add 4.i64 v12" ++ tMain "2")
+-- the pointer-valued index of `tPtrMain`: its word `0x80` is past the table, under both oracles
+#guard (ptrRuns H.Tests.same nwDecls nwWs (nwPre ++ tPtrMain) (nwPost ++ tPtrMain)).map (·.1) == some "ub"
+#guard refinesUnder H.Tests.same nwDecls nwWs (nwPre ++ tPtrMain) (nwPost ++ tPtrMain)
+#guard refinesUnder H.Tests.apart nwDecls nwWs (nwPre ++ tPtrMain) (nwPost ++ tPtrMain)
+
+-- other shapes: terms in the middle (base 3 at 0, 2, 3, 5), a term of zero delta that is present (element 1), an `i8` and an `i128` table, and an
+-- `i256` table with equal words (the old `Table` skipped none)
+def nwShape (ty : String) (len : Nat) : String := s!"
+func private %f(v0.i256) -> i256 \{
+    block0:
+        v1.constref<[{ty}; {len}]> = const.ref $t;
+        v2.constref<{ty}> = const.index v1 v0;
+        v3.{ty} = const.load v2;
+        v4.i256 = zext v3 i256;
+        return v4;
+}
+"
+
+#guard accepts true ["global private const [i64; 6] $t = [3, 7, 3, 3, 9, 3];"] [3, 7, 3, 3, 9, 3] (nwShape "i64" 6)
+  "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v10.i1 = eq v0 1.i256;
+        v11.i64 = zext v10 i64;
+        v12.i64 = mul v11 4.i64;
+        v13.i64 = add 3.i64 v12;
+        v14.i1 = eq v0 4.i256;
+        v15.i64 = zext v14 i64;
+        v16.i64 = mul v15 6.i64;
+        v17.i64 = add v13 v16;
+        v4.i256 = zext v17 i256;
+        return v4;
+}
+"
+#guard accepts true ["global private const [i64; 3] $t = [3, 3, 9];"] [3, 3, 9] (nwShape "i64" 3)
+  "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v10.i1 = eq v0 1.i256;
+        v11.i64 = zext v10 i64;
+        v12.i64 = mul v11 0.i64;
+        v13.i64 = add 3.i64 v12;
+        v14.i1 = eq v0 2.i256;
+        v15.i64 = zext v14 i64;
+        v16.i64 = mul v15 6.i64;
+        v17.i64 = add v13 v16;
+        v4.i256 = zext v17 i256;
+        return v4;
+}
+"
+#guard accepts true ["global private const [i8; 3] $t = [2, 2, -5];"] [2, 2, 5] (nwShape "i8" 3)
+  "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v10.i1 = eq v0 2.i256;
+        v11.i8 = zext v10 i8;
+        v12.i8 = mul v11 -7.i8;
+        v13.i8 = add 2.i8 v12;
+        v4.i256 = zext v13 i256;
+        return v4;
+}
+"
+#guard accepts true ["global private const [i128; 4] $t = [8, 1, 8, 8];"] [8, 1, 8, 8] (nwShape "i128" 4)
+  "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v10.i1 = eq v0 1.i256;
+        v11.i128 = zext v10 i128;
+        v12.i128 = mul v11 -7.i128;
+        v13.i128 = add 8.i128 v12;
+        v4.i256 = zext v13 i256;
+        return v4;
+}
+"
+#guard accepts true ["global private const [i256; 4] $t = [10, 10, 5, 10];"] [10, 10, 5, 10] (nwShape "i256" 4)
+  "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v10.i1 = eq v0 2.i256;
+        v11.i256 = zext v10 i256;
+        v12.i256 = mul v11 -5.i256;
+        v13.i256 = add 10.i256 v12;
+        v4.i256 = zext v13 i256;
+        return v4;
+}
+"
 
 /-! ## An aggregate stored: zero fill (`A1a`) and bulk copy (`A1b`) -/
 

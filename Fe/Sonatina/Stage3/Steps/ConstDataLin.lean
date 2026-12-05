@@ -349,22 +349,22 @@ theorem pure_run {e : HEnv} {s : HStmt} {rest : List HStmt} {st : H.State}
 end run
 
 
-theorem binVal_int256 (st : H.State) (op : BinOp) (hg : op.generic = false) (x y : Nat) :
-    H.binVal st op (.int 256 x) (.int 256 y) = some (.int 256 (op.eval 256 x y)) := by
+theorem binVal_int (st : H.State) (op : BinOp) (hg : op.generic = false) (N x y : Nat) :
+    H.binVal st op (.int N x) (.int N y) = some (.int N (op.eval N x y)) := by
   simp [H.binVal, hg, H.Val.bits]
 
-theorem stepInst_bin256 {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.State} {op : BinOp} (hg : op.generic = false)
-    {a b : Operand} {x y : Nat} (ha : H.evalOp e a = some (.int 256 x)) (hb : H.evalOp e b = some (.int 256 y)) :
-    H.stepInst c I e st (.base (.bin op a b)) = .ok [.int 256 (op.eval 256 x y)] st := by
-  simp [H.stepInst, ha, hb, binVal_int256 st op hg, H.Val.isScalar]
+theorem stepInst_bin_int {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.State} {op : BinOp} (hg : op.generic = false)
+    {N : Nat} {a b : Operand} {x y : Nat} (ha : H.evalOp e a = some (.int N x)) (hb : H.evalOp e b = some (.int N y)) :
+    H.stepInst c I e st (.base (.bin op a b)) = .ok [.int N (op.eval N x y)] st := by
+  simp [H.stepInst, ha, hb, binVal_int st op hg, H.Val.isScalar]
 
-theorem eval_add256 (x y : Nat) : BinOp.eval .add 256 x y = (x + y) % 2 ^ 256 := by
+theorem eval_add_wrap (N x y : Nat) : BinOp.eval .add N x y = (x + y) % 2 ^ N := by
   simp only [BinOp.eval]
-  rw [← Nat.cast_add, wrap256]
+  rw [← Nat.cast_add, wrap_nat]
 
-theorem eval_mul256 (x y : Nat) : BinOp.eval .mul 256 x y = (x * y) % 2 ^ 256 := by
+theorem eval_mul_wrap (N x y : Nat) : BinOp.eval .mul N x y = (x * y) % 2 ^ N := by
   simp only [BinOp.eval]
-  rw [← Nat.cast_mul, wrap256]
+  rw [← Nat.cast_mul, wrap_nat]
 
 theorem eval_shl256 (k y : Nat) (hk : k < 256) : BinOp.eval .shl 256 k y = (y * 2 ^ k) % 2 ^ 256 := by
   simp only [BinOp.eval, Nat.not_le.mpr hk, ite_false]
@@ -512,7 +512,7 @@ theorem absorb_run {st : H.State} {e : HEnv} {blobs : List String} {rp fz : List
     obtain ⟨y, rfl, hy⟩ := operand256 hlin hfr hpar hob heb
     have hv : vals = [.int 256 ((x + y) % 2 ^ 256)] := by
       have := hi
-      rw [stepInst_bin256 (by rfl) hea heb, eval_add256] at this
+      rw [stepInst_bin_int (by rfl) hea heb, eval_add_wrap] at this
       simp at this
       exact this.symm
     subst hv
@@ -532,7 +532,7 @@ theorem absorb_run {st : H.State} {e : HEnv} {blobs : List String} {rp fz : List
     rcases operand_ok hlin hfr hpar hls hsb heb hsc with ⟨hw, hy⟩ | ⟨bb, n, hbb, rfl, -⟩
     · have hv : vals = [.int 256 ((c * st.word vb) % 2 ^ 256)] := by
         have := hi
-        rw [stepInst_mulshl_word (Or.inl rfl) hea heb hw, eval_mul256] at this
+        rw [stepInst_mulshl_word (Or.inl rfl) hea heb hw, eval_mul_wrap] at this
         simp at this
         exact this.symm
       subst hv
@@ -553,7 +553,7 @@ theorem absorb_run {st : H.State} {e : HEnv} {blobs : List String} {rp fz : List
     rcases operand_ok hlin hfr hpar hls hsa hea hsc with ⟨hw, hx⟩ | ⟨bb, n, hbb, rfl, -⟩
     · have hv : vals = [.int 256 ((st.word va * c) % 2 ^ 256)] := by
         have := hi
-        rw [stepInst_mulshl_word' (Or.inl rfl) hea heb hw, eval_mul256] at this
+        rw [stepInst_mulshl_word' (Or.inl rfl) hea heb hw, eval_mul_wrap] at this
         simp at this
         exact this.symm
       subst hv

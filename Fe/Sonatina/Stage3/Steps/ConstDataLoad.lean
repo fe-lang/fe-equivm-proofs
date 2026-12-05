@@ -303,12 +303,38 @@ theorem distinct_nodup : ∀ {xs : List Nat}, distinct xs = true → xs.Nodup
     simp only [distinct, Bool.and_eq_true, Bool.not_eq_true'] at h
     exact List.nodup_cons.mpr ⟨by simpa using h.1, distinct_nodup h.2⟩
 
+/-- What `matchTerm` takes of the output: the four statements of the term of the element `n` at the index `k`, their ids claimed for `key`. -/
+theorem matchTerm_spec {fx : Fx} {key x N b k : Nat} {n : Int} {acc r : Operand} {st st' : St} {bo bo' : List HStmt}
+    (h : matchTerm fx key x N b k n acc st bo = some (r, st', bo')) :
+    ∃ (e z m a δ : Nat),
+      bo = ⟨[(e, .int 1)], .base (.cmp .eq (.var x) (.imm 256 k))⟩ :: ⟨[(z, .int N)], .base (.cast .zext (.var e) (.int N))⟩ ::
+        ⟨[(m, .int N)], .base (.bin .mul (.var z) (.imm N δ))⟩ :: ⟨[(a, .int N)], .base (.bin .add acc (.var m))⟩ :: bo' ∧
+      r = .var a ∧ st.claim key [e, z, m, a] = some st' ∧ δ = (wrap N n + 2 ^ N - b) % 2 ^ N ∧
+      fx.fresh e = true ∧ fx.fresh z = true ∧ fx.fresh m = true ∧ fx.fresh a = true := by
+  unfold matchTerm at h
+  split at h
+  · next e x' k' z N₁ e' N₂ m N₃ z' N₄ δ a N₅ acc' m' bo1 =>
+    cases hcl : st.claim key [e, z, m, a] with
+    | none => simp [hcl] at h
+    | some st1 =>
+      simp only [hcl] at h
+      split at h
+      · next hc =>
+        simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, and_assoc] at hc
+        obtain ⟨hx', hk', he', hz', hm', hacc', hN₁, hN₂, hN₃, hN₄, hN₅, hδ, hfe, hfz, hfm, hfa⟩ := hc
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl, rfl⟩ := h
+        refine ⟨e, z, m, a, δ, ?_, rfl, hcl, hδ, hfe, hfz, hfm, hfa⟩
+        simp only [hx', hk', he', hz', hm', hacc', hN₁, hN₂, hN₃, hN₄, hN₅]
+      · cases h
+  · cases h
+
 /-- What `matchTable` takes of the output: the ids it claims (each new, fresh, distinct), the statements it leaves, and the leaves it read. -/
-theorem matchTable_state {fx : Fx} {key x c0 : Nat} :
+theorem matchTable_state {fx : Fx} {key x N b : Nat} :
     ∀ (items : List GInit) (k : Nat) (acc : Operand) (st st' : St) (bo bo' : List HStmt) (r : Operand),
-      matchTable fx key x c0 k items acc st bo = .ok (r, st', bo') →
+      matchTable fx key x N b k items acc st bo = .ok (r, st', bo') →
       (∃ O : List Nat, st' = { st with owned := O.map (·, key) ++ st.owned } ∧ (∀ y ∈ O, fx.fresh y = true ∧ y ∉ st.ids) ∧ O.Nodup ∧
-        ∀ y, r = .var y → y ∈ O ∨ acc = .var y) ∧ bo' <:+ bo ∧ ∀ g ∈ items, ∃ n, g = .int n ∧ intFits 256 n = true
+        ∀ y, r = .var y → y ∈ O ∨ acc = .var y) ∧ bo' <:+ bo ∧ ∀ g ∈ items, ∃ n, g = .int n ∧ intFits N n = true
   | [], k, acc, st, st', bo, bo', r, hm => by
     simp only [matchTable, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hm
     obtain ⟨rfl, rfl, rfl⟩ := hm
@@ -316,50 +342,54 @@ theorem matchTable_state {fx : Fx} {key x c0 : Nat} :
   | .int n :: rest, k, acc, st, st', bo, bo', r, hm => by
     unfold matchTable at hm
     split at hm
-    · next e1 x' k' z e1' m z' δ a acc' m' bo1 =>
-      cases hcl : st.claim key [e1, z, m, a] with
-      | none => simp [hcl] at hm
-      | some st1 =>
-        simp only [hcl] at hm
-        split at hm
-        · next hc =>
-          simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, and_assoc] at hc
-          obtain ⟨hx', hk', he', hz', hm', hacc', hfit, hδ, hfe, hfz, hfm, hfa⟩ := hc
-          obtain ⟨hst1, hdist, hnew⟩ := St.claim_eq hcl
-          obtain ⟨⟨O, hO, hOf, hOn, hOr⟩, hsuf, hits⟩ := matchTable_state rest (k + 1) (.var a) st1 st' bo1 bo' r hm
-          subst hst1
-          have hnd : [e1, z, m, a].Nodup := distinct_nodup hdist
-          refine ⟨⟨O ++ [e1, z, m, a], ?_, ?_, ?_, ?_⟩, hsuf.trans (List.suffix_cons _ _ |>.trans ((List.suffix_cons _ _).trans
-            ((List.suffix_cons _ _).trans (List.suffix_cons _ _)))), ?_⟩
-          · rw [hO]; simp [List.map_append, List.append_assoc]
-          · intro y hy
-            rcases List.mem_append.mp hy with hy | hy
-            · obtain ⟨h1, h2⟩ := hOf y hy
-              refine ⟨h1, fun hmem => h2 ?_⟩
-              simp only [St.ids, List.map_append, List.mem_append] at hmem ⊢
-              exact Or.inr hmem
-            · simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
-              refine ⟨?_, hnew y (by simpa using hy)⟩
-              rcases hy with rfl | rfl | rfl | rfl <;> assumption
-          · rw [List.nodup_append]
-            refine ⟨hOn, hnd, fun y hy y' hy' hyy => ?_⟩
-            subst hyy
-            obtain ⟨-, h2⟩ := hOf y hy
-            refine h2 ?_
-            simp only [St.ids, List.map_append, List.mem_append, List.map_map]
-            exact Or.inl (by simpa using hy')
-          · intro y hy
-            rcases hOr y hy with h1 | h1
-            · exact Or.inl (List.mem_append_left _ h1)
-            · simp only [Operand.var.injEq] at h1
-              subst h1
-              exact Or.inl (List.mem_append_right _ (by simp))
-          · intro g hg
-            rcases List.mem_cons.mp hg with rfl | hg
-            · exact ⟨n, rfl, hfit⟩
-            · exact hits g hg
-        · cases hm
     · cases hm
+    · next hfit =>
+      have hfit' : intFits N n = true := by simpa using hfit
+      split at hm
+      · next acc1 st1 bo1 hterm =>
+        obtain ⟨e1, z, m, a, δ, hbo, hacc1, hcl, -, hfe, hfz, hfm, hfa⟩ := matchTerm_spec hterm
+        obtain ⟨hst1, hdist, hnew⟩ := St.claim_eq hcl
+        obtain ⟨⟨O, hO, hOf, hOn, hOr⟩, hsuf, hits⟩ := matchTable_state rest (k + 1) acc1 st1 st' bo1 bo' r hm
+        subst hst1 hacc1
+        have hnd : [e1, z, m, a].Nodup := distinct_nodup hdist
+        have hsuf1 : bo1 <:+ bo := by
+          rw [hbo]
+          exact (List.suffix_cons _ _).trans ((List.suffix_cons _ _).trans ((List.suffix_cons _ _).trans (List.suffix_cons _ _)))
+        refine ⟨⟨O ++ [e1, z, m, a], ?_, ?_, ?_, ?_⟩, hsuf.trans hsuf1, ?_⟩
+        · rw [hO]; simp [List.map_append, List.append_assoc]
+        · intro y hy
+          rcases List.mem_append.mp hy with hy | hy
+          · obtain ⟨h1, h2⟩ := hOf y hy
+            refine ⟨h1, fun hmem => h2 ?_⟩
+            simp only [St.ids, List.map_append, List.mem_append] at hmem ⊢
+            exact Or.inr hmem
+          · simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+            refine ⟨?_, hnew y (by simpa using hy)⟩
+            rcases hy with rfl | rfl | rfl | rfl <;> assumption
+        · rw [List.nodup_append]
+          refine ⟨hOn, hnd, fun y hy y' hy' hyy => ?_⟩
+          subst hyy
+          obtain ⟨-, h2⟩ := hOf y hy
+          refine h2 ?_
+          simp only [St.ids, List.map_append, List.mem_append, List.map_map]
+          exact Or.inl (by simpa using hy')
+        · intro y hy
+          rcases hOr y hy with h1 | h1
+          · exact Or.inl (List.mem_append_left _ h1)
+          · simp only [Operand.var.injEq] at h1
+            subst h1
+            exact Or.inl (List.mem_append_right _ (by simp))
+        · intro g hg
+          rcases List.mem_cons.mp hg with rfl | hg
+          · exact ⟨n, rfl, hfit'⟩
+          · exact hits g hg
+      · split at hm
+        · obtain ⟨⟨O, hO, hOf, hOn, hOr⟩, hsuf, hits⟩ := matchTable_state rest (k + 1) acc st st' bo bo' r hm
+          refine ⟨⟨O, hO, hOf, hOn, hOr⟩, hsuf, fun g hg => ?_⟩
+          rcases List.mem_cons.mp hg with rfl | hg
+          · exact ⟨n, rfl, hfit'⟩
+          · exact hits g hg
+        · cases hm
   | .array _ :: _, k, acc, st, st', bo, bo', r, hm => by
     simp [matchTable] at hm
   | .struct _ :: _, k, acc, st, st', bo, bo', r, hm => by
@@ -367,30 +397,30 @@ theorem matchTable_state {fx : Fx} {key x c0 : Nat} :
 
 theorem stepLoadTable_spec {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COrigin} {bo rest : List HStmt}
     (h : stepLoadTable fx st d ty o bo = .ok (st', rest)) :
-    ∃ (g : String) (p : List Nat) (x : Nat) (gl : HGlobal) (n₀ : Int) (item : GInit) (items : List GInit) (r : Nat) (st1 : St),
-      ty = .int 256 ∧ o.ty = ty ∧ o.root = .global g ∧ o.pin = some (p, []) ∧ o.dyn = [(x, 1)] ∧ fx.cx.globals.find? (·.name == g) = some gl ∧
-      evalConstPath fx.cx.structs gl.ty gl.init p = .ok (.array (.int 256) (items.length + 2)) (.array (.int n₀ :: item :: items)) ∧
-      intFits 256 n₀ = true ∧ st.newKey d = true ∧
-      matchTable fx d x (wrap 256 n₀) 1 (item :: items) (.imm 256 (wrap 256 n₀)) st bo = .ok (.var r, st1, rest) ∧
+    ∃ (g : String) (p : List Nat) (x N b : Nat) (gl : HGlobal) (items : List GInit) (r : Nat) (st1 : St),
+      widths.contains N = true ∧ ty = .int N ∧ o.ty = ty ∧ o.root = .global g ∧ o.pin = some (p, []) ∧ o.dyn = [(x, 1)] ∧
+      fx.cx.globals.find? (·.name == g) = some gl ∧
+      evalConstPath fx.cx.structs gl.ty gl.init p = .ok (.array (.int N) items.length) (.array items) ∧
+      b < 2 ^ N ∧ st.newKey d = true ∧
+      matchTable fx d x N b 0 items (.imm N b) st bo = .ok (.var r, st1, rest) ∧
       st' = { st1 with sub := (d, .var r) :: st1.sub } := by
   unfold stepLoadTable at h
   split at h
-  · next g p x hroot hpin hdyn =>
+  · next g p x s1 s2 s3 dsts N b opd brest hroot hpin hdyn =>
     split at h
     · next gl hgl =>
       split at h
-      · next len n₀ item items hpath =>
+      · next N' len items hpath =>
         split at h
         · next hc =>
-          simp only [Bool.and_eq_true, beq_iff_eq, and_assoc] at hc
-          obtain ⟨hty, hoty, hlen, hfit, hnk⟩ := hc
+          simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, and_assoc] at hc
+          obtain ⟨hty, hN', hoty, hN, hlen, hb, hnk⟩ := hc
           split at h
           · next r st1 bo1 hm =>
             simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
             obtain ⟨rfl, rfl⟩ := h
-            have hlen' : len = items.length + 2 := by omega
-            subst hlen'
-            exact ⟨g, p, x, gl, n₀, item, items, r, st1, hty, hoty, hroot, hpin, hdyn, hgl, hpath, hfit, hnk, hm, rfl⟩
+            rw [hN', ← hlen] at hpath
+            exact ⟨g, p, x, N, b, gl, items, r, st1, hN, hty, hoty, hroot, hpin, hdyn, hgl, hpath, hb, hnk, hm, rfl⟩
           · cases h
           · cases h
         · cases h
@@ -481,8 +511,8 @@ theorem affine_sim {x d : Nat} {o : COrigin} {bo rest : List HStmt} {ρ : InjW} 
     obtain ⟨n₁, hvb, hn₁⟩ := operand_var256 hinv.lin.ok hinv.lin.fresh_rp hinv.lin.params hy heb
     subst hvb
     have hea : H.evalOp e' (.imm 256 c₀) = some (.int 256 c₀) := rfl
-    have hs2 := stepInst_bin256 (c := S'.ctx) (I := I) (st := σ') (op := .add) (by rfl) hea heb
-    rw [eval_add256] at hs2
+    have hs2 := stepInst_bin_int (c := S'.ctx) (I := I) (st := σ') (op := .add) (by rfl) hea heb
+    rw [eval_add_wrap] at hs2
     have hi2 : H.stepInst S'.ctx I e' σ' (.base (.bin .add (.imm 256 c₀) (.var d1))) = .ok vals σ' := hi
     rw [hs2] at hi2
     simp only [IRes.ok.injEq, and_true] at hi2
@@ -667,8 +697,8 @@ theorem affine1_sim {x d : Nat} {o : COrigin} {bo rest : List HStmt} {ρ : InjW}
       (.imm 256 c₀) (.var xi)) (by simp) (by simp) (by simp) (by simp) h
     have hea : H.evalOp e' (.imm 256 c₀) = some (.int 256 c₀) := rfl
     have heb : H.evalOp e' (.var xi) = some (.int 256 n₀) := hx'
-    have hs2 := stepInst_bin256 (c := S'.ctx) (I := I) (st := σ') (op := .add) (by rfl) hea heb
-    rw [eval_add256] at hs2
+    have hs2 := stepInst_bin_int (c := S'.ctx) (I := I) (st := σ') (op := .add) (by rfl) hea heb
+    rw [eval_add_wrap] at hs2
     have hi2 : H.stepInst S'.ctx I e' σ' (.base (.bin .add (.imm 256 c₀) (.var xi))) = .ok vals σ' := hi
     rw [hs2] at hi2
     simp only [IRes.ok.injEq, and_true] at hi2

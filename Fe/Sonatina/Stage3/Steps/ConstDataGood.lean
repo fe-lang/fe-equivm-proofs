@@ -871,7 +871,7 @@ theorem good_affine1 {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COrigin} {
 
 theorem good_table {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COrigin} {bo rest : List HStmt} (hg : Good fx st)
     (hfd : DstOk fx d) (h : stepLoadTable fx st d ty o bo = .ok (st', rest)) : Good fx st' ∧ st.Ext st' := by
-  obtain ⟨g, p, x, gl, n₀, item, items, r, st1, hty, hoty, hroot, hpin, hdyn, hgl, hpath, hfit, hnk, hm, hst'⟩ := stepLoadTable_spec h
+  obtain ⟨g, p, x, N, b, gl, items, r, st1, hN, hty, hoty, hroot, hpin, hdyn, hgl, hpath, hb, hnk, hm, hst'⟩ := stepLoadTable_spec h
   obtain ⟨⟨O, hst1, hf, hnd, hr⟩, -, -⟩ := matchTable_state _ _ _ _ _ _ _ _ hm
   subst hst1 hst'
   have h1 : Final fx { st with owned := O.map (·, d) ++ st.owned } :=
@@ -1200,7 +1200,7 @@ theorem StmtSpec.suffix {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStm
     rw [hbo]
     exact List.suffix_cons _ _
   | table hs ho hv hstep =>
-    obtain ⟨g, p, x, gl, n₀, item, items, r, st1, hty, hoty, hroot, hpin, hdyn, hgl, hpath, hfit, hnk, hm, hst'⟩ := stepLoadTable_spec hstep
+    obtain ⟨g, p, x, N, b, gl, items, r, st1, hN, hty, hoty, hroot, hpin, hdyn, hgl, hpath, hb, hnk, hm, hst'⟩ := stepLoadTable_spec hstep
     exact (matchTable_state _ _ _ _ _ _ _ _ hm).2.1
   | agg hs ho hv hstep =>
     cases stepLoadAgg_spec hstep with
@@ -1354,7 +1354,7 @@ theorem stmt_fz_ints {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStmt} 
     subst hst1 hst'
     exact ⟨rfl, rfl⟩
   | table hs ho hv hstep =>
-    obtain ⟨g, p, x, gl, n₀, item, items, r, st1, hty, hoty, hroot, hpin, hdyn, hgl, hpath, hfit, hnk, hm, hst'⟩ := stepLoadTable_spec hstep
+    obtain ⟨g, p, x, N, b, gl, items, r, st1, hN, hty, hoty, hroot, hpin, hdyn, hgl, hpath, hb, hnk, hm, hst'⟩ := stepLoadTable_spec hstep
     obtain ⟨⟨O, hst1, -⟩, -, -⟩ := matchTable_state _ _ _ _ _ _ _ _ hm
     subst hst1 hst'
     exact ⟨rfl, rfl⟩

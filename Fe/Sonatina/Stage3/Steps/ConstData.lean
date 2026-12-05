@@ -16,7 +16,7 @@ same, every other function is matched statement by statement against the window 
 (`checkFunc`); the reasons are in `whySec`.  The design and the statement of its soundness are `s3/constdata/DESIGN.md`.
 
 Windows: carriers erased or materialized for a call, scalar loads copied from the code (`S3`), the affine lookup (`S2`), the stride-one lookup
-through a projection at an index known to be an integer (`Affine1`) and the table of indicator sums (`Table`), aggregate loads stored by an `obj.store` (zero fill `A1a`, bulk copy `A1b`, leaf by leaf) or built by `agg.make`
+through a projection at an index known to be an integer (`Affine1`) and the table of indicator sums (`Table`, at the element's width `iN`, with no term for the elements equal to the base), aggregate loads stored by an `obj.store` (zero fill `A1a`, bulk copy `A1b`, leaf by leaf) or built by `agg.make`
 (`A2a`) or copied into a new object (`A2b`), `constref` parameters.  A function with another window is refused with the reason `unmatched …`.
 -/
 
@@ -517,44 +517,56 @@ def stepLoadAffine1 (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : 
     | _, _, _ => throw s!"unmatched stride-one const.load v{d}"
   | _ => throw s!"unmatched stride-one const.load v{d}"
 
-/-- The table `c0 = w_0, w_1, …` as the output reads it without the code (`Table`): for each element `k ≥ 1` the terms
-    `e = eq x k; z = zext e i256; m = mul z δ; a = add acc m`, `δ` the element's word less the first (mod `2^256`) and `acc` the sum so far
-    (the first word for `k = 1`).  The sum is `r`, the last `a`. -/
-def matchTable (fx : Fx) (key x c0 : Nat) : Nat → List GInit → Operand → St → List HStmt →
+/-- One term of the indicator sum at `iN` for the element `n` at the index `k` (`Table`): `e = eq x k; z = zext e iN; m = mul z δ; a = add acc m`,
+    `δ` the element's word less the base `b` (mod `2^N`) and `acc` the sum so far.  The sum becomes `a`.  `none` if the output does not start so. -/
+def matchTerm (fx : Fx) (key x N b k : Nat) (n : Int) (acc : Operand) (st : St) (bo : List HStmt) :
+    Option (Operand × St × List HStmt) :=
+  match bo with
+  | ⟨[(e, .int 1)], .base (.cmp .eq (.var x') (.imm 256 k'))⟩ :: ⟨[(z, .int N₁)], .base (.cast .zext (.var e') (.int N₂))⟩ ::
+      ⟨[(m, .int N₃)], .base (.bin .mul (.var z') (.imm N₄ δ))⟩ :: ⟨[(a, .int N₅)], .base (.bin .add acc' (.var m'))⟩ :: bo' =>
+    match st.claim key [e, z, m, a] with
+    | some st1 =>
+      if x' == x && k' == k && e' == e && z' == z && m' == m && decide (acc' = acc) && N₁ == N && N₂ == N && N₃ == N && N₄ == N &&
+          N₅ == N && δ == (wrap N n + 2 ^ N - b) % 2 ^ N && fx.fresh e && fx.fresh z && fx.fresh m && fx.fresh a then
+        some (.var a, st1, bo')
+      else none
+    | none => none
+  | _ => none
+
+/-- The table `w_0, w_1, …` of `iN` as the output reads it without the code (`Table`): the element at the index `k` has the term of
+    `matchTerm`, or its word is the base `b` (the term's delta is zero, the pass leaves it out).  The sum is `acc` at the end. -/
+def matchTable (fx : Fx) (key x N b : Nat) : Nat → List GInit → Operand → St → List HStmt →
     Except String (Operand × St × List HStmt)
   | _, [], acc, st, bo => pure (acc, st, bo)
   | k, .int n :: rest, acc, st, bo =>
-    match bo with
-    | ⟨[(e, .int 1)], .base (.cmp .eq (.var x') (.imm 256 k'))⟩ :: ⟨[(z, .int 256)], .base (.cast .zext (.var e') (.int 256))⟩ ::
-        ⟨[(m, .int 256)], .base (.bin .mul (.var z') (.imm 256 δ))⟩ :: ⟨[(a, .int 256)], .base (.bin .add acc' (.var m'))⟩ :: bo' =>
-      match st.claim key [e, z, m, a] with
-      | some st1 =>
-        if x' == x && k' == k && e' == e && z' == z && m' == m && decide (acc' = acc) && intFits 256 n &&
-            δ == (wrap 256 n + 2 ^ 256 - c0) % 2 ^ 256 && fx.fresh e && fx.fresh z && fx.fresh m && fx.fresh a then
-          matchTable fx key x c0 (k + 1) rest (.var a) st1 bo'
-        else throw "a term of the indicator sum that is not the table's"
-      | none => throw "a term of the indicator sum that is not the table's"
-    | _ => throw "the output lacks a term of the indicator sum"
+    if !intFits N n then throw "a leaf out of its type's range"
+    else
+      match matchTerm fx key x N b k n acc st bo with
+      | some (acc', st', bo') => matchTable fx key x N b (k + 1) rest acc' st' bo'
+      | none =>
+        if wrap N n == b then matchTable fx key x N b (k + 1) rest acc st bo
+        else throw s!"element {k} of the table is not the base and has no term of the indicator sum"
   | _, _, _, _, _ => throw "a table of something other than integers"
 
 /-- A scalar `const.load` at a variable index of a small table whose words are no progression (`Table`): the pass reads no code and
-    computes the sum `c0 + Σ (x == k) * (w_k - c0)`.  Like the affine lookup it needs the pin: the reference is the global at `p ++ [word of x]`. -/
+    computes the sum `b + Σ_{k ∈ K} (x == k) * (w_k - b)` at the element's width, over the elements `K` that differ from the base `b`
+    (the first term's accumulator, an immediate).  Like the affine lookup it needs the pin: the reference is the global at `p ++ [word of x]`. -/
 def stepLoadTable (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : List HStmt) : Except String (St × List HStmt) :=
-  match o.root, o.pin, o.dyn with
-  | .global g, some (p, []), [(x, 1)] =>
+  match o.root, o.pin, o.dyn, bo with
+  | .global g, some (p, []), [(x, 1)], _ :: _ :: _ :: ⟨_, .base (.bin .add (.imm N b) _)⟩ :: _ =>
     match fx.cx.globals.find? (·.name == g) with
     | some gl =>
       match evalConstPath fx.cx.structs gl.ty gl.init p with
-      | .ok (.array (.int 256) len) (.array (.int n₀ :: item :: items)) =>
-        if ty == .int 256 && o.ty == ty && items.length + 2 == len && intFits 256 n₀ && st.newKey d then
-          match matchTable fx d x (wrap 256 n₀) 1 (item :: items) (.imm 256 (wrap 256 n₀)) st bo with
+      | .ok (.array (.int N') len) (.array items) =>
+        if ty == .int N && N' == N && o.ty == ty && widths.contains N && items.length == len && b < 2 ^ N && st.newKey d then
+          match matchTable fx d x N b 0 items (.imm N b) st bo with
           | .ok (.var r, st1, bo1) => pure ({ st1 with sub := (d, .var r) :: st1.sub }, bo1)
           | .ok (.imm .., _, _) => throw s!"unmatched table const.load v{d}"
           | .error e => throw e
         else throw s!"unmatched table const.load v{d}"
       | _ => throw s!"unmatched table const.load v{d}"
     | none => throw s!"unmatched table const.load v{d}"
-  | _, _, _ => throw s!"unmatched table const.load v{d}"
+  | _, _, _, _ => throw s!"unmatched table const.load v{d}"
 
 /-- What an aggregate load reads, when it is static: the initializer at the path of a reference to a global, which must be of
     the type and fit it. -/
