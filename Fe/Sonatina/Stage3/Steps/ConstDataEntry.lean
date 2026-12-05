@@ -41,6 +41,15 @@ theorem hPre_params_phis {f : HFunc} (h : hPre f = true) :
   refine List.mem_flatMap.mpr ⟨blk, hb, List.mem_append.mpr (.inl ?_)⟩
   exact List.mem_map.mpr ⟨φ, hφ, rfl⟩
 
+/-- A block's phis and statements bind distinct ids. -/
+theorem hPre_blockDefs_nodup {f : HFunc} (h : hPre f = true) : ∀ blk ∈ f.blocks, (blockDefs blk).Nodup := by
+  have hnd := hPre_decls_nodup h
+  simp only [H.HFunc.decls, H.Parse.declTypes, List.map_append, List.map_flatMap] at hnd
+  intro blk hb
+  have h2 := (List.nodup_append.mp hnd).2.1
+  rw [List.nodup_flatMap] at h2
+  simpa [blockDefs, List.map_append, List.map_map, Function.comp_def, List.map_flatMap] using h2.1 blk hb
+
 theorem mem_refParams {f : HFunc} {x : Nat} : x ∈ (org0Of f).map (·.1) ↔ ∃ t, (x, Ty.constRef t) ∈ f.params := by
   unfold org0Of
   simp only [List.mem_map, List.mem_filterMap]

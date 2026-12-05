@@ -131,6 +131,17 @@ theorem StepOut.toBodyStep {fx : Fx} {c' c : H.Ctx} {I : ExecutionEnv} {C' : Cal
   · exact .inr (.inl ⟨x, fun rest => .halt hs, rfl⟩)
   · exact .inr (.inr ⟨e₁, e'₂, σ₁, σ'₂, ρ', hle, ⟨vals, hb⟩, fun rest o ho => .step hs hb ho, hinv, hr⟩)
 
+/-- A statement's step, at the walk state with more ids frozen. -/
+theorem BodyStep.fz_extend {fx : Fx} {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} {S st : St}
+    {e : HEnv} {σ : H.State} {s : HStmt} {ρ : InjW} {bo₁ : List HStmt} {o' : BOut H.Val H.State H.Outcome}
+    (h : BodyStep fx c' c I C' C S st e σ s ρ bo₁ o') {N : List Nat} (hN : ∀ q ∈ N, fx.fresh q = false)
+    (hk : ∀ k, (st.lin.lookup k).isSome = true → fx.fresh k = true) :
+    BodyStep fx c' c I C' C S { st with fz := N ++ st.fz } e σ s ρ bo₁ o' := by
+  rcases h with h | h | ⟨e₁, e'₂, σ₁, σ'₂, ρ', hle, hb, hcont, hinv, hrun⟩
+  · exact .inl h
+  · exact .inr (.inl h)
+  · exact .inr (.inr ⟨e₁, e'₂, σ₁, σ'₂, ρ', hle, hb, hcont, hinv.fz_extend hN hk, hrun⟩)
+
 section call
 
 variable {fx : Fx} {S' : HSection} {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang S'.ctx I)}
