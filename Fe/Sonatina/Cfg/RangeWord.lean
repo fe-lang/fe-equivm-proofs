@@ -217,11 +217,6 @@ theorem wsat_of_eval {F : Facts} {st : H.State} {e : HEnv} {o : Operand} {i : Iv
 
 /-! ## The word of a binary operation -/
 
-/-- The integer `wrap 256 z` is `z` modulo `2 ^ 256`. -/
-theorem wrap256_cast (z : Int) : ((wrap 256 z : Nat) : Int) = z % 2 ^ 256 := by
-  unfold wrap
-  exact Int.toNat_of_nonneg (Int.emod_nonneg _ (by positivity))
-
 /-- The word of `ptr b ((o + k) % 2 ^ 256)` (`ptrBin .add`) is the sum of the words, wrapped; the pointer first or second. -/
 theorem word_add_r (A o k : Nat) :
     (A + (o + k) % 2 ^ 256) % 2 ^ 256 = wrap 256 (((A + o) % 2 ^ 256 : Nat) + (k : Int)) := by
@@ -407,7 +402,7 @@ theorem stepFacts_wiv {c : H.Ctx} {I : ExecutionEnv} {F : Facts} {e e' : HEnv} {
         (fun _ h => by rw [hsi] at h; cases h) <;>
       rw [hsi] at hi
     · obtain ⟨x, y, r, hxa, hyb, hbin, hvals, rfl⟩ := stepInst_bin hi
-      rcases hcase with ⟨ia, ib, hia, hib, hcl⟩ | ⟨hop, hmi⟩
+      rcases hcase with ⟨ia, ib, hia, hib, hcl⟩ | ⟨hop, hmi⟩ | ⟨hop, hsh⟩
       · obtain ⟨hxb, hxl, hxs⟩ := wsat_of_eval hF hia hxa
         obtain ⟨hyb', hyl, hys⟩ := wsat_of_eval hF hib hyb
         obtain ⟨hrb, hrw⟩ := binVal_word hxb hyb' hbin
@@ -424,6 +419,11 @@ theorem stepFacts_wiv {c : H.Ctx} {I : ExecutionEnv} {F : Facts} {e e' : HEnv} {
           · right; simpa [evalOp] using hxa.symm
         obtain ⟨n, rfl, hnm⟩ := binVal_and_mask hm' hbin hxy
         exact ⟨_, hvals, rfl, fun _ => ⟨Nat.zero_le _, hnm⟩, hk⟩
+      · subst hop
+        obtain ⟨k, rfl, rfl⟩ := shlImmIv_eq hsh
+        obtain rfl : x = .int 256 k := by simpa [evalOp] using hxa.symm
+        obtain ⟨n, rfl, -, hs⟩ := binVal_shl_imm hbin
+        exact ⟨_, hvals, rfl, fun _ => hs, hk⟩
     · obtain ⟨x, y, r, hxa, hyb, hbin, hvals, -⟩ := stepInst_bin hi
       obtain ⟨bits, m, rfl, hm⟩ := binVal_evmByte hbin
       rw [hdst, hvals] at hbv
@@ -612,6 +612,8 @@ theorem Facts.refine_wholds {F : Facts} {st : H.State} {e : HEnv} {k : Cond} {po
           | exact wholds_setIv_pair hF hia hib hx hy (Iv.refGe_sound hsx hsy (by simp [CmpOp.eval] at hev; omega))
           | exact wholds_setIv_pair hF hia hib hx hy (Iv.refLe_sound hsx hsy (by simp [CmpOp.eval] at hev; omega))
           | exact wholds_setIv_pair hF hia hib hx hy (Iv.refGt_sound hsx hsy (by simp [CmpOp.eval] at hev; omega))
+          | exact wholds_setIv_pair hF hia hib hx hy (Iv.refEq_sound hsx hsy (by simp [CmpOp.eval] at hev; omega))
+          | exact wholds_setIv_pair hF hia hib hx hy (Iv.refNe_sound hsx hsy (by simp [CmpOp.eval] at hev; omega))
   | isZero c a =>
     obtain ⟨x, hx, -, hc⟩ := hk
     have hev : (st.word x == 0) = pol := ite_bool_inj (H.Val.int.inj (Option.some.inj (hc.symm.trans hpol))).2

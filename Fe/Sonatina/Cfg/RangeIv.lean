@@ -5,7 +5,9 @@ import Fe.Sonatina.Interp
 
 The abstract domain of the range checker: an interval `[lo, hi]` of unsigned naturals (`Iv`), and, for each operation of
 `BinOp.eval` at width 256 that the corpus's masks depend on, the interval of the result from the intervals of the operands
-(`binIv`), with its soundness against `BinOp.eval`.  Where the result could wrap, the rule gives `none`.
+(`binIv`), with its soundness against `BinOp.eval`.  Where the result could wrap, the rule gives `none`, except a shift left by a
+known amount `k`, which wraps to a multiple of `2 ^ k` (`shlTop`).  The edges of a comparison: the intervals of its operands where it is
+true or false (`Iv.refLt` ... and, for `eq`/`ne`, the meet and `Iv.dropPoint`).
 
 The shifts take the amount first (`BinOp.eval .shl bits x y = wrap bits (y <<< x)`).
 
@@ -71,8 +73,11 @@ theorem Iv.sat_word {n : Nat} (h : n < 2 ^ 256) : Iv.word.Sat n := by
   show 0 ≤ n ∧ n ≤ 2 ^ 256 - 1
   omega
 
+/-- `shl k y` at 256 bits, for any `y`: a multiple of `2 ^ k` below `2 ^ 256`, so at most `2 ^ 256 - 2 ^ k`; `0` for `k ≥ 256`. -/
+def shlTop (k : Nat) : Iv := if k < 256 then ⟨0, 2 ^ 256 - 2 ^ k⟩ else ⟨0, 0⟩
+
 /-- The interval of `BinOp.eval op 256 x y` from the intervals of `x` and `y` (`none`: no rule, or the result may wrap).
-    The amount of a shift is the first operand. -/
+    The amount of a shift is the first operand; a shift by a known amount whose result may wrap is `shlTop`. -/
 def binIv : BinOp → Iv → Iv → Option Iv
   | .add, a, b => if a.hi + b.hi < 2 ^ 256 then some ⟨a.lo + b.lo, a.hi + b.hi⟩ else none
   | .sub, a, b => if b.hi ≤ a.lo then some ⟨a.lo - b.hi, a.hi - b.lo⟩ else none
@@ -80,7 +85,10 @@ def binIv : BinOp → Iv → Iv → Option Iv
   | .and, a, b => some ⟨0, min a.hi b.hi⟩
   | .or, a, b => some ⟨max a.lo b.lo, 2 ^ (Nat.log2 (max a.hi b.hi) + 1) - 1⟩
   | .xor, a, b => some ⟨0, 2 ^ (Nat.log2 (max a.hi b.hi) + 1) - 1⟩
-  | .shl, a, b => if a.lo = a.hi ∧ a.lo < 256 ∧ b.hi <<< a.lo < 2 ^ 256 then some ⟨b.lo <<< a.lo, b.hi <<< a.lo⟩ else none
+  | .shl, a, b =>
+    if a.lo = a.hi then
+      (if a.lo < 256 ∧ b.hi <<< a.lo < 2 ^ 256 then some ⟨b.lo <<< a.lo, b.hi <<< a.lo⟩ else some (shlTop a.lo))
+    else none
   | .shr, a, b => some ⟨if a.hi < 256 then b.lo >>> a.hi else 0, b.hi >>> a.lo⟩
   | .evmUdiv, a, b => if 0 < b.lo then some ⟨a.lo / b.hi, a.hi / b.lo⟩ else some ⟨0, a.hi⟩
   | .evmUmod, a, b => some ⟨0, min a.hi (b.hi - 1)⟩
@@ -110,6 +118,40 @@ theorem byteAt_le (a b : Ethereum.UInt256) : (Ethereum.UInt256.byteAt a b).toNat
 
 /-- `evm_byte` gives a byte at every width: `BinOp.eval` computes it on the words, whatever `bits` is. -/
 theorem eval_evmByte_le (bits x y : Nat) : BinOp.eval .evmByte bits x y ≤ 255 := byteAt_le _ _
+
+/-- The integer `wrap 256 z` is `z` modulo `2 ^ 256`. -/
+theorem wrap256_cast (z : Int) : ((wrap 256 z : Nat) : Int) = z % 2 ^ 256 := by
+  unfold wrap
+  exact Int.toNat_of_nonneg (Int.emod_nonneg _ (by positivity))
+
+/-- A multiple of `2 ^ k` below `2 ^ 256` leaves room for `2 ^ k` more. -/
+theorem shl_mod_add_le {k y : Nat} (hk : k < 256) : (y <<< k) % 2 ^ 256 + 2 ^ k ≤ 2 ^ 256 := by
+  have h1 : 2 ^ k ∣ 2 ^ 256 := Nat.pow_dvd_pow 2 (by omega)
+  have h2 : 2 ^ k ∣ (y <<< k) % 2 ^ 256 :=
+    (Nat.dvd_mod_iff h1).2 (by rw [Nat.shiftLeft_eq]; exact Dvd.intro_left _ rfl)
+  have hlt : (y <<< k) % 2 ^ 256 < 2 ^ 256 := Nat.mod_lt _ (Nat.two_pow_pos _)
+  obtain ⟨q, hq⟩ := h2
+  obtain ⟨r, hr⟩ := h1
+  rw [hq] at hlt ⊢
+  rw [hr] at hlt ⊢
+  have hqr : q < r := Nat.lt_of_mul_lt_mul_left hlt
+  calc 2 ^ k * q + 2 ^ k = 2 ^ k * (q + 1) := by ring
+    _ ≤ 2 ^ k * r := Nat.mul_le_mul_left _ hqr
+
+/-- `shl k y` at 256 bits is in `shlTop k`, whatever `y` is. -/
+theorem eval_shl_shlTop (k y : Nat) : (shlTop k).Sat (BinOp.eval .shl 256 k y) := by
+  unfold shlTop
+  split
+  · rename_i hk
+    have hlt : ¬ k ≥ 256 := by omega
+    simp only [BinOp.eval, ite_eq_right hlt, Iv.Sat]
+    have h1 := shl_mod_add_le (y := y) hk
+    have h2 := wrap256_cast ((y <<< k : Nat) : Int)
+    omega
+  · rename_i hk
+    have hge : k ≥ 256 := by omega
+    simp only [BinOp.eval, ite_eq_left hge, Iv.Sat]
+    omega
 
 /-- A result of `binIv` is an interval of the result of the operation. -/
 theorem binIv_sound {op : BinOp} {a b r : Iv} {x y : Nat} (h : binIv op a b = some r) (hx : a.Sat x) (hy : b.Sat y)
@@ -188,25 +230,29 @@ theorem binIv_sound {op : BinOp} {a b r : Iv} {x y : Nat} (h : binIv op a b = so
     have h1 : x ^^^ y < 2 ^ (Nat.log2 (max a.hi b.hi) + 1) := Nat.xor_lt_two_pow (by omega) (by omega)
     omega
   case shl =>
-    by_cases hg : a.lo = a.hi ∧ a.lo < 256 ∧ b.hi <<< a.lo < 2 ^ 256
-    · simp only [binIv, ite_eq_left hg] at h
-      cases h
-      obtain ⟨h1, h2, h3⟩ := hg
-      have hxe : x = a.lo := by omega
+    by_cases hp : a.lo = a.hi
+    · have hxe : x = a.lo := by omega
       subst hxe
-      have hs1 : b.lo <<< a.lo ≤ y <<< a.lo := by
-        simp only [Nat.shiftLeft_eq]
-        exact Nat.mul_le_mul_right _ hyl
-      have hs2 : y <<< a.lo ≤ b.hi <<< a.lo := by
-        simp only [Nat.shiftLeft_eq]
-        exact Nat.mul_le_mul_right _ hyh
-      have hlt : ¬ (a.lo ≥ 256) := by omega
-      have e : BinOp.eval .shl 256 a.lo y = y <<< a.lo := by
-        simp only [BinOp.eval, ite_eq_right hlt]
-        exact hw 256 (y <<< a.lo) (by omega)
-      simp only [e, Iv.Sat]
-      exact ⟨hs1, hs2⟩
-    · have h' : binIv .shl a b = none := by simp only [binIv, ite_eq_right hg]
+      by_cases hg : a.lo < 256 ∧ b.hi <<< a.lo < 2 ^ 256
+      · simp only [binIv, ite_eq_left hp, ite_eq_left hg] at h
+        cases h
+        obtain ⟨h2, h3⟩ := hg
+        have hs1 : b.lo <<< a.lo ≤ y <<< a.lo := by
+          simp only [Nat.shiftLeft_eq]
+          exact Nat.mul_le_mul_right _ hyl
+        have hs2 : y <<< a.lo ≤ b.hi <<< a.lo := by
+          simp only [Nat.shiftLeft_eq]
+          exact Nat.mul_le_mul_right _ hyh
+        have hlt : ¬ (a.lo ≥ 256) := by omega
+        have e : BinOp.eval .shl 256 a.lo y = y <<< a.lo := by
+          simp only [BinOp.eval, ite_eq_right hlt]
+          exact hw 256 (y <<< a.lo) (by omega)
+        simp only [e, Iv.Sat]
+        exact ⟨hs1, hs2⟩
+      · simp only [binIv, ite_eq_left hp, ite_eq_right hg] at h
+        cases h
+        exact eval_shl_shlTop _ _
+    · have h' : binIv .shl a b = none := by simp only [binIv, ite_eq_right hp]
       rw [h'] at h
       cases h
   case shr =>
@@ -290,6 +336,24 @@ def Iv.refLe (a b : Iv) : Iv × Iv := (a.meet ⟨a.lo, b.hi⟩, b.meet ⟨a.lo, 
 
 /-- ... given `x > y`. -/
 def Iv.refGt (a b : Iv) : Iv × Iv := (a.meet ⟨b.lo + 1, a.hi⟩, b.meet ⟨b.lo, a.hi - 1⟩)
+
+/-- `a` without the point `p` where `p` is one of its ends (`a` itself otherwise: an interval cannot lose an inner point). -/
+def Iv.dropPoint (a p : Iv) : Iv :=
+  if p.lo = p.hi ∧ p.lo = a.lo then ⟨a.lo + 1, a.hi⟩
+  else if p.lo = p.hi ∧ p.lo = a.hi then ⟨a.lo, a.hi - 1⟩
+  else a
+
+theorem Iv.refEq_sound {a b : Iv} {x y : Nat} (hx : a.Sat x) (hy : b.Sat y) (h : x = y) :
+    (a.meet b).Sat x ∧ (b.meet a).Sat y := by
+  unfold Iv.Sat at hx hy
+  simp only [Iv.meet, Iv.Sat]
+  omega
+
+theorem Iv.refNe_sound {a b : Iv} {x y : Nat} (hx : a.Sat x) (hy : b.Sat y) (h : x ≠ y) :
+    (a.dropPoint b).Sat x ∧ (b.dropPoint a).Sat y := by
+  unfold Iv.Sat at hx hy
+  unfold Iv.dropPoint
+  constructor <;> split_ifs <;> simp only [Iv.Sat] <;> omega
 
 theorem Iv.refLt_sound {a b : Iv} {x y : Nat} (hx : a.Sat x) (hy : b.Sat y) (h : x < y) :
     (a.refLt b).1.Sat x ∧ (a.refLt b).2.Sat y := by

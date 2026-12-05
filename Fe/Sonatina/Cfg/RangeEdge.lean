@@ -14,7 +14,8 @@ namespace Fe.Sonatina.Cfg.RangeH
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
 
-/-- The facts after the comparison `k` took the value `pol`. -/
+/-- The facts after the comparison `k` took the value `pol`: an ordered comparison bounds both operands; `eq` meets them where they are
+    equal, and where they differ an operand whose interval ends at the other's point loses that end (`Iv.dropPoint`). -/
 def Facts.refine (F : Facts) (k : Cond) (pol : Bool) : Facts :=
   match k with
   | .cmp _ op a b =>
@@ -25,6 +26,8 @@ def Facts.refine (F : Facts) (k : Cond) (pol : Bool) : Facts :=
         | .ge, true | .lt, false => some (ia.refGe ib)
         | .le, true | .gt, false => some (ia.refLe ib)
         | .gt, true | .le, false => some (ia.refGt ib)
+        | .eq, true | .ne, false => some (ia.meet ib, ib.meet ia)
+        | .eq, false | .ne, true => some (ia.dropPoint ib, ib.dropPoint ia)
         | _, _ => none
       match r with
       | some (ia', ib') => (F.setIv a ia').setIv b ib'
@@ -92,6 +95,8 @@ theorem Facts.refine_holds {F : Facts} {e : HEnv} {k : Cond} {pol : Bool} (hF : 
           | exact holds_setIv_pair hF hia hib hx hy (Iv.refGe_sound hsx hsy (by simp [CmpOp.eval] at hev; omega))
           | exact holds_setIv_pair hF hia hib hx hy (Iv.refLe_sound hsx hsy (by simp [CmpOp.eval] at hev; omega))
           | exact holds_setIv_pair hF hia hib hx hy (Iv.refGt_sound hsx hsy (by simp [CmpOp.eval] at hev; omega))
+          | exact holds_setIv_pair hF hia hib hx hy (Iv.refEq_sound hsx hsy (by simp [CmpOp.eval] at hev; omega))
+          | exact holds_setIv_pair hF hia hib hx hy (Iv.refNe_sound hsx hsy (by simp [CmpOp.eval] at hev; omega))
   | isZero c a =>
     obtain ⟨x, hx, hc⟩ := hk
     have hev : (x == 0) = pol := ite_bool_inj (H.Val.int.inj (Option.some.inj (hc.symm.trans hpol))).2
