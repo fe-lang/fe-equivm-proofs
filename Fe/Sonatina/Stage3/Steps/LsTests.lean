@@ -2,7 +2,7 @@ import Fe.Sonatina.Stage3.Steps.Group
 import Fe.Sonatina.Cfg.AdceHTests
 
 /-!
-# Tests of the `load_store` checker (`s3/loops`, tier A)
+# Tests of the `load_store` checker (`s3/loops`, tiers A and B)
 
 `LoadStore.checkFunc` on hand-written pairs in the IR text syntax, the step `secCheckUpdate` and `checkUpdate`, and the passes
 of the groups at the places 34, 51 and 58.  Each accepted pair is accepted by `checkFunc` and by `whyFunc`; each rejected one is
@@ -12,8 +12,13 @@ Accepted: a load replaced by the value an `mstore` of the same block wrote, the 
 the same with the store and the root dead; a load replaced by an earlier load of the place; the field of a struct stored beside
 another; a dead `evm_malloc` with its `ptr_to_int` and a store through it; a function as it is.
 
-Rejected: a load replaced across a store through an unknown pointer, an overlapping narrower store, a call and a block boundary
-(tier B); a load replaced by a wrong value; a load replaced by the value of a narrower store or at another type; a store removed
+Tier B (`## Across blocks`): a load replaced by a value stored in an earlier block, through a diamond where both sides keep the fact,
+past a loop that writes another field, and by a phi's value; rejected: a join where one predecessor lacks the fact or the two give
+another value, a loop that writes the place on its back edge, a call or a store through an unknown pointer in a block between, a
+claim at the entry block, a claim a predecessor does not give, and a claim that names a value not in scope or a phi of its block
+(`hintOk` on hand-written claims).
+
+Rejected: a load replaced across a store through an unknown pointer, an overlapping narrower store, a call; a load replaced by a wrong value; a load replaced by the value of a narrower store or at another type; a store removed
 that a later load reads, that one path reads, whose root escapes through a call, a store or a variable index; a store left in a
 root whose other stores are removed; a removed `evm_sstore` or `evm_tstore`.
 -/
@@ -108,7 +113,7 @@ func private %f(v0.i256, v5.*i256) -> i256 {
 #guard accepts [] unkPre unkPre
 #guard rejects "statements differ" [] unkPre unkPost
 
-/-- The load is in the next block (tier B). -/
+/-- The load is in the next block (tier B: the fact is claimed at its entry). -/
 def blkPre : String := "
 func private %f(v0.i256) -> i256 {
     block0:
@@ -135,7 +140,260 @@ func private %f(v0.i256) -> i256 {
 }
 "
 #guard accepts [] blkPre blkPre
-#guard rejects "statements differ" [] blkPre blkPost
+#guard accepts [] blkPre blkPost
+
+
+/-! ## Across blocks (tier B) -/
+
+/-- A diamond: the store before the branch gives the load after the join its value, whichever side runs. -/
+def diaPre (arm1 arm2 : String) : String := "
+func private %f(v0.i256, v5.*i256) -> i256 {
+    block0:
+        v1.*i256 = alloca i256;
+        mstore v1 v0 i256;
+        br v0 block1 block2;
+
+    block1:
+        " ++ arm1 ++ "
+        jump block3;
+
+    block2:
+        " ++ arm2 ++ "
+        jump block3;
+
+    block3:
+        v2.i256 = mload v1 i256;
+        call %g v1;
+        return v2;
+}
+"
+def diaPost (arm1 arm2 : String) : String := "
+func private %f(v0.i256, v5.*i256) -> i256 {
+    block0:
+        v1.*i256 = alloca i256;
+        mstore v1 v0 i256;
+        br v0 block1 block2;
+
+    block1:
+        " ++ arm1 ++ "
+        jump block3;
+
+    block2:
+        " ++ arm2 ++ "
+        jump block3;
+
+    block3:
+        call %g v1;
+        return v0;
+}
+"
+#guard accepts [] (diaPre "v3.i256 = add v0 1.i256;" "v4.i256 = add v0 2.i256;") (diaPost "v3.i256 = add v0 1.i256;" "v4.i256 = add v0 2.i256;")
+-- a side that stores another value, a store through an unknown pointer, a call: the fact is lost on one side
+#guard rejects "statements differ" [] (diaPre "mstore v1 7.i256 i256;" "v4.i256 = add v0 2.i256;")
+  (diaPost "mstore v1 7.i256 i256;" "v4.i256 = add v0 2.i256;")
+#guard rejects "statements differ" [] (diaPre "v3.i256 = add v0 1.i256;" "mstore v5 7.i256 i256;")
+  (diaPost "v3.i256 = add v0 1.i256;" "mstore v5 7.i256 i256;")
+#guard rejects "statements differ" [] (diaPre "call %g v1;" "v4.i256 = add v0 2.i256;")
+  (diaPost "call %g v1;" "v4.i256 = add v0 2.i256;")
+-- a side that stores the same value again keeps the fact; a store to another root does too
+#guard accepts [] (diaPre "mstore v1 v0 i256;" "v4.i256 = add v0 2.i256;") (diaPost "mstore v1 v0 i256;" "v4.i256 = add v0 2.i256;")
+
+/-- A join where each side stores its own value: the facts differ, nothing is forwarded (no phi is made). -/
+def joinPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.*i256 = alloca i256;
+        br v0 block1 block2;
+
+    block1:
+        mstore v1 v0 i256;
+        jump block3;
+
+    block2:
+        mstore v1 1.i256 i256;
+        jump block3;
+
+    block3:
+        v2.i256 = mload v1 i256;
+        call %g v1;
+        return v2;
+}
+"
+#guard accepts [] joinPre joinPre
+#guard rejects "terminator differs" [] joinPre (joinPre.replace "        call %g v1;\n        return v2;" "        call %g v1;\n        return v0;")
+-- the same value on both sides is forwarded
+def join2Pre : String := joinPre.replace "mstore v1 1.i256 i256;" "mstore v1 v0 i256;"
+#guard accepts [] join2Pre (join2Pre.replace "        v2.i256 = mload v1 i256;\n" "" |>.replace "return v2;" "return v0;")
+-- the store on one side only
+def join1Pre : String := joinPre.replace "        mstore v1 1.i256 i256;\n" ""
+#guard accepts [] join1Pre join1Pre
+#guard rejects "statements differ" [] join1Pre (join1Pre.replace "        v2.i256 = mload v1 i256;\n" "" |>.replace "return v2;" "return v0;")
+
+/-- A loop: the store before it gives the load in its body the value when the body writes another field only. -/
+def loopPre (body : String) : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.*@layout_2 = alloca @layout_2;
+        v2.*i256 = gep v1 0.i64 0.i64;
+        v3.*i256 = gep v1 0.i64 1.i64;
+        mstore v2 v0 i256;
+        jump block1;
+
+    block1:
+        v4.i256 = phi (0.i256 block0) (v7 block1);
+        " ++ body ++ "
+        v7.i256 = add v4 1.i256;
+        v8.i1 = lt v7 10.i256;
+        br v8 block1 block2;
+
+    block2:
+        call %g v1;
+        return v7;
+}
+"
+def loopPost (body : String) : String := (loopPre body).replace "v5.i256 = mload v2 i256;\n        " ""
+  |>.replace "v6.i256 = add v5 v4;" "v6.i256 = add v0 v4;"
+def loopRd : String := "v5.i256 = mload v2 i256;\n        v6.i256 = add v5 v4;"
+#guard accepts l2 (loopPre loopRd) (loopPre loopRd |>.replace "v5.i256 = mload v2 i256;\n        " "" |>.replace "v6.i256 = add v5 v4;" "v6.i256 = add v0 v4;")
+#guard accepts l2 (loopPre ("mstore v3 v4 i256;\n        " ++ loopRd))
+  ((loopPre ("mstore v3 v4 i256;\n        " ++ loopRd)).replace "v5.i256 = mload v2 i256;\n        " "" |>.replace "v6.i256 = add v5 v4;" "v6.i256 = add v0 v4;")
+-- the body writes the place: the back edge loses the fact
+#guard rejects "statements differ" l2 (loopPre ("mstore v2 v4 i256;\n        " ++ loopRd))
+  ((loopPre ("mstore v2 v4 i256;\n        " ++ loopRd)).replace "v5.i256 = mload v2 i256;\n        " "" |>.replace "v6.i256 = add v5 v4;" "v6.i256 = add v0 v4;")
+-- a store after the load in the body, to the place, reaches the next iteration's load
+#guard rejects "named in the output" l2 (loopPre (loopRd ++ "\n        mstore v2 v6 i256;"))
+  ((loopPre (loopRd ++ "\n        mstore v2 v6 i256;")).replace "v5.i256 = mload v2 i256;\n        " "" |>.replace "v6.i256 = add v5 v4;" "v6.i256 = add v0 v4;")
+-- a call in the loop
+#guard rejects "named in the output" l2 (loopPre ("call %g v1;\n        " ++ loopRd))
+  ((loopPre ("call %g v1;\n        " ++ loopRd)).replace "v5.i256 = mload v2 i256;\n        " "" |>.replace "v6.i256 = add v5 v4;" "v6.i256 = add v0 v4;")
+
+/-- Blocks between: a call, and a store through an unknown pointer that may alias, lose the fact. -/
+def chainPre (mid : String) : String := "
+func private %f(v0.i256, v5.*i256) -> i256 {
+    block0:
+        v1.*i256 = alloca i256;
+        mstore v1 v0 i256;
+        jump block1;
+
+    block1:
+        " ++ mid ++ "
+        jump block2;
+
+    block2:
+        v2.i256 = mload v1 i256;
+        call %g v1;
+        return v2;
+}
+"
+def chainPost (mid : String) : String := "
+func private %f(v0.i256, v5.*i256) -> i256 {
+    block0:
+        v1.*i256 = alloca i256;
+        mstore v1 v0 i256;
+        jump block1;
+
+    block1:
+        " ++ mid ++ "
+        jump block2;
+
+    block2:
+        call %g v1;
+        return v0;
+}
+"
+#guard accepts [] (chainPre "v3.i256 = add v0 1.i256;") (chainPost "v3.i256 = add v0 1.i256;")
+#guard rejects "statements differ" [] (chainPre "call %g v1;") (chainPost "call %g v1;")
+#guard rejects "statements differ" [] (chainPre "call %g;") (chainPost "call %g;")
+#guard rejects "statements differ" [] (chainPre "mstore v5 3.i256 i256;") (chainPost "mstore v5 3.i256 i256;")
+
+-- an overlapping narrower store in a block between kills the fact
+#guard accepts [] (chainPre "v9.*i128 = bitcast v1 *i128;") (chainPost "v9.*i128 = bitcast v1 *i128;")
+#guard rejects "statements differ" [] (chainPre "v9.*i128 = bitcast v1 *i128;\n        mstore v9 3.i128 i128;")
+  (chainPost "v9.*i128 = bitcast v1 *i128;\n        mstore v9 3.i128 i128;")
+
+/-- The value is an immediate; the value is another load's; an aggregate is stored in one block and loaded in the next. -/
+def immPre : String := keepPre.replace "mstore v1 v0 i256;" "mstore v1 5.i256 i256;" |>.replace "mstore v1 5.i256 i256;\n        v2.i256 = mload v1 i256;\n        call %g v1;"
+  "mstore v1 5.i256 i256;\n        jump block1;\n\n    block1:\n        v2.i256 = mload v1 i256;\n        call %g v1;"
+def immPost : String := immPre.replace "        v2.i256 = mload v1 i256;\n" "" |>.replace "return v2;" "return 5.i256;"
+#guard accepts [] immPre immPost
+#guard rejects "terminator differs" [] immPre (immPost.replace "5.i256;" "6.i256;")
+
+def ldPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.*i256 = evm_malloc 32.i256;
+        v2.i256 = mload v1 i256;
+        jump block1;
+
+    block1:
+        v3.i256 = mload v1 i256;
+        v4.i256 = add v2 v3;
+        call %g v1;
+        return v4;
+}
+"
+#guard accepts [] ldPre ((ldPre.replace "        v3.i256 = mload v1 i256;\n" "").replace "add v2 v3" "add v2 v2")
+
+
+/-- The fact names a phi of the loop header: it is claimed after the loop, not at the header's entry. -/
+def phiPre (body : String) : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.*i256 = alloca i256;
+        jump block1;
+
+    block1:
+        v2.i256 = phi (v0 block0) (v4 block1);
+        " ++ body ++ "
+        mstore v1 v2 i256;
+        v4.i256 = add v2 1.i256;
+        v8.i1 = lt v4 10.i256;
+        br v8 block1 block2;
+
+    block2:
+        v6.i256 = mload v1 i256;
+        call %g v1;
+        return v6;
+}
+"
+#guard accepts [] (phiPre "") ((phiPre "").replace "        v6.i256 = mload v1 i256;\n" "" |>.replace "return v6;" "return v2;")
+-- a load at the header sees the value of the previous iteration, not of the entry
+#guard rejects "a call is never removed" [] (phiPre "v7.i256 = mload v1 i256;\n        call %g v7;")
+  ((phiPre "v7.i256 = mload v1 i256;\n        call %g v7;").replace "v7.i256 = mload v1 i256;\n        call %g v7;" "call %g v2;")
+
+/-! ### The claims `hintOk` checks -/
+
+def hk (s : String) (R : MemAvail.Entry) : Bool :=
+  let (st, _, f) := readMod [] s
+  MemAvail.hintOk st f R
+
+def hkOf (s : String) : MemAvail.Entry :=
+  let (st, _, f) := readMod [] s
+  MemAvail.availHint st f
+
+def fact (root off : Nat) (val : Operand) : MemAvail.Fact := ⟨root, off, .int 256, 32, val⟩
+
+-- the claims the checker finds are inductive; none claimed at the entry block
+#guard hk blkPre (hkOf blkPre)
+#guard hkOf blkPre == [(1, [fact 1 0 (.var 0)]), (0, [])]
+-- a claim at the entry block
+#guard !hk blkPre [(0, [fact 1 0 (.var 0)]), (1, [])]
+-- a claim the predecessor does not give (another value, another offset, another root)
+#guard hk blkPre [(0, []), (1, [fact 1 0 (.var 0)])]
+#guard !hk blkPre [(0, []), (1, [fact 1 0 (.imm 256 5)])]
+#guard !hk blkPre [(0, []), (1, [fact 1 8 (.var 0)])]
+#guard !hk blkPre [(0, []), (1, [fact 7 0 (.var 0)])]
+-- a join where one side lacks the fact
+#guard hk join1Pre (hkOf join1Pre)
+#guard !hk join1Pre [(0, []), (1, [fact 1 0 (.var 0)]), (2, []), (3, [fact 1 0 (.var 0)])]
+#guard (hkOf join1Pre).lookup 3 == some []
+-- a loop: the header claims the fact only if the back edge keeps it
+#guard hk (loopPre ("mstore v3 v4 i256;\n        " ++ loopRd)) (hkOf (loopPre ("mstore v3 v4 i256;\n        " ++ loopRd)))
+#guard !hk (loopPre ("mstore v2 v4 i256;\n        " ++ loopRd)) [(0, []), (1, [fact 2 0 (.var 0)]), (2, [])]
+-- a claim that names a value of a later block, or a phi of its block
+#guard !hk (phiPre "") [(0, []), (1, [fact 1 0 (.var 2)]), (2, [])]
+#guard !hk (phiPre "") [(0, []), (1, []), (2, [fact 1 0 (.var 99)])]
+
 
 /-- A narrower store, then a wider load. -/
 def narrowPre : String := "
@@ -250,6 +508,11 @@ def aggNarrowPost : String := aggPost.replace "call %g v0;"
 #guard accepts l2 aggPre aggPost
 #guard accepts l2 aggNarrowPre aggNarrowPre
 #guard rejects "a call is never removed" l2 aggNarrowPre aggNarrowPost
+
+-- the aggregate stored in one block, loaded in the next
+def aggBlkPre : String := aggPre.replace "        v4.@layout_2 = mload v1 @layout_2;" "        jump block1;\n\n    block1:\n        v4.@layout_2 = mload v1 @layout_2;"
+def aggBlkPost : String := aggPost.replace "        call %g v0;" "        jump block1;\n\n    block1:\n        call %g v0;"
+#guard accepts l2 aggBlkPre aggBlkPost
 
 /-! ## Dead stores and allocations -/
 
@@ -430,6 +693,10 @@ def atAgg (k : Nat) (ss : List Group.Sub) : List Group.Step :=
     (objOf (secOf [] [sstorePre.replace "        evm_sstore 0.i256 v0;\n" ""])) &&
   (Group.why rawPcs (atRaw k [⟨"load_store", l callPre, {}⟩]) (objOf (secOf [] [callPost]))).any
     fun (p, _, r) => p == "load_store" && has r "load_store: f: dead code: "
+-- a load forwarded from the previous block is accepted at the places 34, 51 and 58 too
+#guard [7, 14].all fun k => Group.check rawPcs (atRaw k [⟨"load_store", l blkPre, {}⟩]) (objOf (secOf [] [blkPost]))
+#guard Group.check Group.aggregatePasses (atAgg 15 [⟨"load_store", l blkPre, {}⟩]) (objOf (secOf [] [blkPost]))
+#guard !Group.check rawPcs (atRaw 21 [⟨"load_store", l blkPre, {}⟩]) (objOf (secOf [] [blkPost]))
 #guard Group.check Group.aggregatePasses (atAgg 15 [⟨"load_store", l mallocPre, {}⟩]) (objOf (secOf [] [mallocPost]))
 #guard !Group.check Group.aggregatePasses (atAgg 15 [⟨"load_store", l callPre, {}⟩]) (objOf (secOf [] [callPost]))
 -- the last `load_store` (place 65) keeps `AdceNorm`'s checker: dead allocations only, no forwarding

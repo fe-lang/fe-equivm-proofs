@@ -13,7 +13,8 @@ instruction that may write memory through an address the checker cannot read, or
 instructions in `writeFree` keep them.  A load that a fact matches (same root, offset and type) is **forwardable**: it
 gives the fact's value.
 
-This file is the analysis, as functions; `scanBody` is the list of forwardable loads of a block.
+This file is the analysis, as functions; `scanBody` is the list of forwardable loads of a block, from the facts it starts with
+(`MemAvailHint`: the facts claimed at its entry).
 -/
 
 namespace Fe.Sonatina.Cfg.MemAvail
@@ -155,9 +156,5 @@ def scanBody (structs : List (String × List Ty)) (f : HFunc) (rm : Nat → Bool
     (match fwdAt structs f F s with
       | some (y, v) => if rm y then [(y, v)] else []
       | none => []) ++ scanBody structs f rm (tr structs f F s) ss
-
-/-- The forwardable loads of a function that `rm` names: each block from no facts. -/
-def fwdOf (structs : List (String × List Ty)) (f : HFunc) (rm : Nat → Bool) : List (Nat × Operand) :=
-  f.blocks.flatMap fun b => scanBody structs f rm [] b.body
 
 end Fe.Sonatina.Cfg.MemAvail
