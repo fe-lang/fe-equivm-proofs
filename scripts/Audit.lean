@@ -58,6 +58,7 @@ import Fe.Sonatina.Stage3.Steps.LoadStore
 import Fe.Sonatina.Stage3.Steps.LsKernel
 import Fe.Sonatina.Stage3.Steps.LsKernelB
 import Fe.Sonatina.Stage3.Steps.TrivPhiKernel
+import Fe.Sonatina.Stage3.Steps.ScalarCanonKernel
 import Fe.Sonatina.Stage3.Steps.BranchPruneRange
 import Fe.Sonatina.Stage3.Steps.BranchPruneRangeKernel
 import Fe.Sonatina.Stage3.Steps.RangeWordKernel
@@ -657,6 +658,7 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.AggAlias.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.ScalarCanon.rwSim,
           ``Fe.Sonatina.Stage3.Place.ScalarCanon.checkFunc_sound,
+          ``Fe.Sonatina.Stage3.Place.ScalarCanon.Kernel.tested_funcSim,
           ``Fe.Sonatina.Stage3.Place.ScalarCanon.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.CastAlias.aliasSim,
           ``Fe.Sonatina.Stage3.Place.CastAlias.checkFunc_sound,

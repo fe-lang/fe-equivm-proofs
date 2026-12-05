@@ -12,9 +12,17 @@ Accepted: `and (shr k x) 255` as `evm_byte` at the ends of its range (`k = 0`, `
 (`k = 8`, `192`, `248`); `mul x 2^j` as `shl j x`, the constant first or second, at `j = 0` and `j = 255`; the shifted temporary
 kept when it has another use; the pair in a block below the entry.
 
+`shl b (shl a x)` as `shl (a + b) x` (`a + b` below 256), at the ends of the range, with the shifted temporary kept for another use, and on
+a pointer operand (`shl` computes on the word: the identity is a value equality).
+
+A statement between the two of a pair does not stop the rewrite when it keeps the state (`keepsState`: arithmetic, comparisons, casts,
+`sym_addr`, ...) and binds neither the shifted value nor the variable the first statement reads: the pair, `and (shr k x) 255` and the
+rest of the table are then rewritten across it.
+
 Refused (the pass's output differs from what the check rewrites): a shift amount that is no multiple of 8 or is 256 or more; `sar` and
-`shl` by different amounts, or by 0; a `mul` by something that is no power of two, by 0, or at a narrow type; a narrow `shr` pair; a
-statement between the two of a pair.
+`shl` by different amounts, or by 0; a `mul` by something that is no power of two, by 0, or at a narrow type; a narrow `shr` or `shl` pair; a `shl` pair
+whose amounts add up to 256 or more; a call, a store, an allocation or a load between the two of a pair; a statement between that binds
+the shifted value or the variable it reads.
 
 Identities: on each state (words at the ends of the range, a byte pattern, a pointer, a narrow integer) the program with the pair and
 the program with the rewritten instruction have the same outcome (a returned word, or the same stuck outcome).
@@ -93,9 +101,12 @@ func private %main(v0.i256) -> i256 \{
 #guard accepts (preByte 56 |>.replace "v3.i256 = add v2 v2;" "v3.i256 = add v2 v1;")
   ((postByte 24).replace "v2.i256 = evm_byte 24.i256 v0;" "v1.i256 = shr 56.i256 v0;\n        v2.i256 = evm_byte 24.i256 v0;"
     |>.replace "v3.i256 = add v2 v2;" "v3.i256 = add v2 v1;")
--- a statement between the two: no pair
-#guard refuses (preByte 56 |>.replace "v2.i256 = and v1 255.i256;" "v8.i256 = add v0 1.i256;\n        v2.i256 = and v1 255.i256;")
+-- a statement that keeps the state between the two (here arithmetic that reads neither): the pair is rewritten all the same
+#guard accepts (preByte 56 |>.replace "v2.i256 = and v1 255.i256;" "v8.i256 = add v0 1.i256;\n        v2.i256 = and v1 255.i256;")
   ((postByte 24).replace "v2.i256 = evm_byte 24.i256 v0;" "v8.i256 = add v0 1.i256;\n        v2.i256 = evm_byte 24.i256 v0;")
+-- a statement that may change the state between the two: no pair (a call)
+#guard refuses (preByte 56 |>.replace "v2.i256 = and v1 255.i256;" "v8.i256 = call %g v0;\n        v2.i256 = and v1 255.i256;")
+  ((postByte 24).replace "v2.i256 = evm_byte 24.i256 v0;" "v8.i256 = call %g v0;\n        v2.i256 = evm_byte 24.i256 v0;")
 
 /-! ## `sar k (shl k x)` -/
 
@@ -319,6 +330,106 @@ func private %main(v0.i256) -> i256 \{
   ((postSar 224 |>.replace "sar" "shr").replace "v2.i256 = shr 224.i256 v0;" "v1.i256 = shr 192.i256 v0;\n        v2.i256 = shr 224.i256 v0;"
     |>.replace "v3.i256 = add v2 v2;" "v3.i256 = add v2 v1;")
 
+/-! ## `shl b (shl a x)` -/
+
+def preShl (a b : Nat) (ty : String := "i256") : String := s!"
+func private %main(v0.{ty}) -> i256 \{
+    block0:
+        v1.{ty} = shl {a}.{ty} v0;
+        v2.{ty} = shl {b}.{ty} v1;
+        v3.i256 = add v2 v2;
+        return v3;
+}
+"
+
+def postShl (c : Nat) : String := (postSar c).replace "sar" "shl"
+
+-- the pair of the corpus (`Blake2F`'s `compress`: `shl 4`, then `shl 5`), the ends of the range
+#guard accepts (preShl 4 5) (postShl 9)
+#guard accepts (preShl 0 0) (postShl 0)
+#guard accepts (preShl 255 0) (postShl 255)
+#guard accepts (preShl 0 255) (postShl 255)
+#guard accepts (preShl 128 127) (postShl 255)
+-- a sum of 256 or more is 0, as `shl 256` is, and is not rewritten (at the width, and beyond it)
+#guard refuses (preShl 128 128) (postShl 256)
+#guard refuses (preShl 200 100) (postShl 300)
+#guard refuses (preShl 255 1) (postShl 256)
+-- the wrong sum, the amounts swapped as a difference, a narrow pair
+#guard refuses (preShl 4 5) (postShl 10)
+#guard refuses (preShl 4 5) (postShl 8)
+#guard refuses (preShl 4 5 "i128") (postShl 9)
+-- the temporary also used elsewhere stays
+#guard accepts ((preShl 4 5).replace "v3.i256 = add v2 v2;" "v3.i256 = add v2 v1;")
+  ((postShl 9).replace "v2.i256 = shl 9.i256 v0;" "v1.i256 = shl 4.i256 v0;\n        v2.i256 = shl 9.i256 v0;"
+    |>.replace "v3.i256 = add v2 v2;" "v3.i256 = add v2 v1;")
+-- a statement between the two that keeps the state: the pair is rewritten (`preMid` below)
+#guard accepts (preShl 4 5 |>.replace "v2.i256 = shl 5.i256 v1;" "v8.i256 = add v0 1.i256;\n        v2.i256 = shl 5.i256 v1;")
+  ((postShl 9).replace "v2.i256 = shl 9.i256 v0;" "v8.i256 = add v0 1.i256;\n        v2.i256 = shl 9.i256 v0;")
+-- a variable amount (no immediate): no rewrite
+#guard refuses ((preShl 4 5).replace "shl 5.i256 v1" "shl v0 v1") (postShl 9)
+
+/-! ## A statement between the two of a pair -/
+
+/-- `before`, the first shift `v1 = shl a v0`, `mid`, the second `v2 = shl b v1`. -/
+def preMid (op : String) (a b : Nat) (before mid : String) : String := s!"
+func private %main(v0.i256) -> i256 \{
+    block0:
+{before}        v1.i256 = {op} {a}.i256 v0;
+{mid}        v2.i256 = {op} {b}.i256 v1;
+        v3.i256 = add v2 v2;
+        return v3;
+}
+"
+
+/-- The same with the second shift read as `op c v0`; the first stays. -/
+def postMid (op : String) (a c : Nat) (before mid : String) : String := s!"
+func private %main(v0.i256) -> i256 \{
+    block0:
+{before}        v1.i256 = {op} {a}.i256 v0;
+{mid}        v2.i256 = {op} {c}.i256 v0;
+        v3.i256 = add v2 v2;
+        return v3;
+}
+"
+
+def symMid : String := "        v7.i256 = sym_addr $__sonatina_const_words_const_region_2_2;\n"
+def addMid : String := "        v8.i256 = add v1 1.i256;\n"
+
+-- the corpus's shape (Blake2F's `compress`): a hoisted `sym_addr` between the two shifts; an arithmetic statement (reading the
+-- first shift too); two statements; a pair of `shr`s, and the byte rule, across one
+#guard accepts (preMid "shl" 4 5 "" symMid) (postMid "shl" 4 9 "" symMid)
+#guard accepts (preMid "shl" 4 5 "" addMid) (postMid "shl" 4 9 "" addMid)
+#guard accepts (preMid "shl" 4 5 "" (symMid ++ addMid)) (postMid "shl" 4 9 "" (symMid ++ addMid))
+#guard accepts (preMid "shr" 192 32 "" symMid) (postMid "shr" 192 224 "" symMid)
+#guard accepts (preMid "sar" 192 63 "" symMid) (postMid "sar" 192 255 "" symMid)
+-- the wrong sum across the statement, and the statement removed from the output with the rewrite
+#guard refuses (preMid "shl" 4 5 "" symMid) (postMid "shl" 4 10 "" symMid)
+#guard refuses (preMid "shl" 4 5 "" symMid) (postMid "shl" 4 9 "" "")
+-- a statement that does not keep the state between them: no pair (a call, a store, an allocation, an EVM operation)
+def mstoreBefore : String := "        v9.*i256 = alloca i256;\n"
+#guard refuses (preMid "shl" 4 5 "" "        v7.i256 = call %g v0;\n") (postMid "shl" 4 9 "" "        v7.i256 = call %g v0;\n")
+#guard refuses (preMid "shl" 4 5 mstoreBefore "        mstore v9 v0 i256;\n") (postMid "shl" 4 9 mstoreBefore "        mstore v9 v0 i256;\n")
+#guard refuses (preMid "shl" 4 5 "" "        v9.*i256 = alloca i256;\n") (postMid "shl" 4 9 "" "        v9.*i256 = alloca i256;\n")
+#guard refuses (preMid "shl" 4 5 mstoreBefore "        v7.i256 = mload v9 i256;\n") (postMid "shl" 4 9 mstoreBefore "        v7.i256 = mload v9 i256;\n")
+-- a statement between that binds the shifted value `v1` or the variable `v0` the first shift reads: `nextPrev` keeps no fact (and the
+-- function is not in single assignment form: `hPre` refuses it, `duplicateDef`)
+def stmtOf (t : Nat) (x : Nat) : HStmt := ⟨[(t, .int 256)], .base (.bin .shl (.imm 256 4) (.var x))⟩
+def skipOf (d : Nat) : HStmt := ⟨[(d, .int 256)], .base (.symAddr "s")⟩
+#guard nextPrev (some (stmtOf 1 0)) (skipOf 7) == some (stmtOf 1 0)
+#guard nextPrev (some (stmtOf 1 0)) (skipOf 1) == some (skipOf 1)
+#guard nextPrev (some (stmtOf 1 0)) (skipOf 0) == some (skipOf 0)
+#guard nextPrev (some (stmtOf 1 0)) ⟨[(7, .int 256)], .base (.call "g" [])⟩ == some ⟨[(7, .int 256)], .base (.call "g" [])⟩
+#guard nextPrev none (skipOf 7) == some (skipOf 7)
+-- a shift by an immediate between is itself the first of a pair: it is next
+#guard nextPrev (some (stmtOf 1 0)) (stmtOf 7 0) == some (stmtOf 7 0)
+#guard nextPrev (some (stmtOf 1 0)) ⟨[(7, .int 256)], .base (.bin .add (.var 0) (.imm 256 1))⟩ == some (stmtOf 1 0)
+-- so the first shift is not read across another shift: not rewritten
+#guard refuses (preMid "shl" 4 5 "" "        v7.i256 = shl 3.i256 v0;\n") (postMid "shl" 4 9 "" "        v7.i256 = shl 3.i256 v0;\n")
+#guard refuses (preMid "shl" 4 5 "" "        v1.i256 = sym_addr $s;\n") (postMid "shl" 4 9 "" "        v1.i256 = sym_addr $s;\n")
+#guard (((why (preMid "shl" 4 5 "" "        v1.i256 = sym_addr $s;\n") (postMid "shl" 4 9 "" "        v1.i256 = sym_addr $s;\n")).getD "").splitOn "duplicateDef").length > 1
+#guard refuses (preMid "shl" 4 5 "" "        v0.i256 = sym_addr $s;\n") (postMid "shl" 4 9 "" "        v0.i256 = sym_addr $s;\n")
+#guard (((why (preMid "shl" 4 5 "" "        v0.i256 = sym_addr $s;\n") (postMid "shl" 4 9 "" "        v0.i256 = sym_addr $s;\n")).getD "").splitOn "duplicateDef").length > 1
+
 def sarPair (a b : Nat) : String :=
   s!"        v1.i256 = sar {a}.i256 v0;\n        v2.i256 = sar {b}.i256 v1;\n"
 
@@ -329,6 +440,9 @@ def shrPair (a b : Nat) : String :=
 
 def shrOne (c : Nat) : String := s!"        v2.i256 = shr {c}.i256 v0;\n"
 
+def shlPair (a b : Nat) : String :=
+  s!"        v1.i256 = shl {a}.i256 v0;\n        v2.i256 = shl {b}.i256 v1;\n"
+
 -- the words are below `2 ^ 256`: an `i256` immediate is, and so is every value a run binds at a declared type (`EnvFits`)
 #guard [(0, 0), (0, 255), (255, 0), (1, 254), (192, 63), (100, 100), (200, 100), (255, 255)].all fun p =>
   states.all fun x => same (word x) (sarPair p.1 p.2) (sarOne (min (p.1 + p.2) 255))
@@ -337,6 +451,22 @@ def shrOne (c : Nat) : String := s!"        v2.i256 = shr {c}.i256 v0;\n"
 #guard [(192, 63), (255, 255)].all fun p => same ptrDef (sarPair p.1 p.2) (sarOne (min (p.1 + p.2) 255))
 #guard [(192, 32), (128, 127)].all fun p => same ptrDef (shrPair p.1 p.2) (shrOne (p.1 + p.2))
 #guard [(192, 63), (100, 100)].all fun p => same narrowDef (sarPair p.1 p.2) (sarOne (min (p.1 + p.2) 255))
+#guard [(0, 0), (0, 255), (255, 0), (4, 5), (192, 32), (128, 127)].all fun p =>
+  states.all fun x => same (word x) (shlPair p.1 p.2) (shlOne (p.1 + p.2))
+-- a pointer operand: `shl` of it is the integer of its word, so is the pair, and the sum of the amounts gives the same word
+#guard [(4, 5), (192, 32), (128, 127)].all fun p => same ptrDef (shlPair p.1 p.2) (shlOne (p.1 + p.2))
+-- a narrow operand: the pair and the single `shl` are stuck alike
+#guard [(4, 5), (100, 100)].all fun p => same narrowDef (shlPair p.1 p.2) (shlOne (p.1 + p.2))
+-- across a statement that keeps the state: the same word, on words and on a pointer
+def shlMid (a b : Nat) : String :=
+  s!"        v1.i256 = shl {a}.i256 v0;\n        v7.i256 = add v1 1.i256;\n        v2.i256 = shl {b}.i256 v1;\n"
+#guard states.all fun x => same (word x) (shlMid 4 5) (shlOne 9)
+#guard same ptrDef (shlMid 4 5) (shlOne 9)
+-- `shl` past the word is 0: the unsaturated sum is the same word (not rewritten)
+#guard states.all fun x => same (word x) (shlPair 128 128) (shlOne 256)
+#guard states.all fun x => same (word x) (shlPair 200 100) (shlOne 300)
+-- the wrong sum is no identity (so the check must be, and is, exact about it)
+#guard !states.all fun x => agrees (word x) (shlPair 4 5) (shlOne 10)
 -- `shr` past the word is 0, and so is `sar` past it the sign word: the unsaturated sum is the same word (not rewritten: the pass writes 255)
 #guard states.all fun x => same (word x) (shrPair 128 128) (shrOne 256)
 #guard states.all fun x => same (word x) (sarPair 200 100) (sarOne 300)
