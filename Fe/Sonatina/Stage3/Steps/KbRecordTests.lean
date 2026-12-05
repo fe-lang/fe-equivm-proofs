@@ -16,17 +16,17 @@ open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.AdceH.Tests Fe.So
 
 def whyWith (record : Hint) (pre post : String) : Option String :=
   let (s, g, f) := readMod [] pre
-  whyFunc s g record f (readFn [] post).2
+  whyFunc false s g record f (readFn [] post).2
 
 def acceptsWith (record : Hint) (pre post : String) : Bool :=
   let (s, g, f) := readMod [] pre
   parses [] pre && parses [] post &&
-    (checkFunc s g record f (readFn [] post).2 ||
+    (checkFunc false s g record f (readFn [] post).2 ||
       dbgTrace s!"rejected: {repr (whyWith record pre post)}" fun _ => false)
 
 def rejectsWith (record : Hint) (pre post : String) : Bool :=
   let (s, g, f) := readMod [] pre
-  parses [] pre && parses [] post && !checkFunc s g record f (readFn [] post).2
+  parses [] pre && parses [] post && !checkFunc false s g record f (readFn [] post).2
 
 def loopPre : String := "
 func private %main(v0.i256) -> i256 {

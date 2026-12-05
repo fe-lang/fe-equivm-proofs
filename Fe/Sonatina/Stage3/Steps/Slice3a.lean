@@ -87,7 +87,7 @@ theorem slice3a_sound {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {rr ri : Rec
     (hp : s.placeCheck h' rr ri = true) (he : S13.check h h' = true)
     (hpre : Pre.check r h = true) :
     RefinesOnH .P1 (s.code "runtime") (r.before h) CalldataFits ∧
-      RefinesDeployH .P1 (s.code "init") (r.before h) (fun _ => True) CalldataFits := by
+      RefinesDeployH .P1 (s.code "init") (r.before h) (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) := by
   obtain ⟨hR, hD⟩ := slice2_sound hv hc hp he
   have hr := Pre.check_sound (s.code "runtime") (s.code "init") (h := h) hpre
   exact ⟨hR.of_frame hr, hD.of_frame hr⟩
@@ -101,14 +101,14 @@ theorem slice3a_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {rr ri
     (he : S13.check h h' = true) (hpre : Pre.check r h = true)
     {σ σ₀ : AccountMap} {g : UInt256} {A : Substate} {I : ExecutionEnv} {args : ByteArray}
     (hI : I.code = s.code "init" ++ args) (ho : OwnerExists σ I) (hperm : I.perm = true)
-    (hcf : CalldataFits I) {accounts : AccountMap} {g' : UInt256} {A' : Substate}
+    (hcf : CalldataFits I) (hcs : CodeFits I) {accounts : AccountMap} {g' : UInt256} {A' : Substate}
     {code : ByteArray} (hx : Ξ σ σ₀ g A I = .ok (.success (accounts, g', A') code)) :
     code = s.code "runtime" ∨ ∃ feed, RealFeed σ σ₀ g A I feed ∧
       ((r.before h).Deploy args I (World.init σ A feed) .ub ∨
         (r.before h).Deploy args I (World.init σ A feed) .exhausted) := by
-  rcases slice2_deploy_code hv hc hp hd he hI ho hperm hcf hx with hcode | ⟨feed, hreal, hex⟩
+  rcases slice2_deploy_code hv hc hp hd he hI ho hperm hcf hcs hx with hcode | ⟨feed, hreal, hex⟩
   · exact .inl hcode
-  · exact .inr ⟨feed, hreal, (Pre.check_sound (s.code "runtime") (s.code "init") (h := h) hpre).deploy_excuse hI hcf hex⟩
+  · exact .inr ⟨feed, hreal, (Pre.check_sound (s.code "runtime") (s.code "init") (h := h) hpre).deploy_excuse hI hcf hcs hex⟩
 
 /-- An accepted edge split: the code reads each global of the sections of `h'` at its symbol (`placeCheck`
     has `embedsGlobals`: `globalsRead_of_placeCheck`), so it does those of `h` (`S13.globalsRead_of_check`)

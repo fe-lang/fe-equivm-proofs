@@ -318,16 +318,16 @@ def viewPost : HFunc :=
                              (Fe.Sonatina.Term.ret
                                [Fe.Sonatina.Operand.var 58, Fe.Sonatina.Operand.var 36, Fe.Sonatina.Operand.var 39]) }] }
 
-theorem view_check : checkFunc [] [] [] viewPre viewPost = true := by decide +kernel
+theorem view_check : checkFunc false [] [] [] viewPre viewPost = true := by decide +kernel
 
 /-- Without claims about the words the comparison `gt v58 v6` is not kept (`v58` has no claim), so the mask is not redundant. -/
-theorem view_int : aliasWf viewPre (deriveHint viewPre []) [] (aliases viewPre (deriveHint viewPre []) viewPost) = false := by
+theorem view_int : aliasWf .int viewPre (deriveHint viewPre []) [] (aliases .int viewPre (deriveHint viewPre []) viewPost) = false := by
   decide +kernel
 
 theorem view_funcSim (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = []) (hg : c.globals = []) (hcf : CalldataFits I) :
     FuncSimV c I viewPost viewPre :=
-  checkFunc_sound view_check c I hc hg hcf
+  checkFunc_sound view_check c I hc hg hcf fun h => by cases h
 
-example : checkFunc [] [] [] viewPost viewPre = false := by decide +kernel
+example : checkFunc false [] [] [] viewPost viewPre = false := by decide +kernel
 
 end Fe.Sonatina.Stage3.Place.KbAlias.GuardKernel

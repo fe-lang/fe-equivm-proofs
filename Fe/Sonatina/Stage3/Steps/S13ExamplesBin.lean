@@ -37,7 +37,7 @@ theorem FeConstant.refines_code :
         (FeConstant.mem.before (FeConstant.pre.before FeConstant.before)) CalldataFits ∧
       RefinesDeployH .P1 (_root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.s.code "init")
         (FeConstant.mem.before (FeConstant.pre.before FeConstant.before)) (fun _ => True)
-        CalldataFits :=
+        (fun I => CalldataFits I ∧ CodeFits I) :=
   slice3b_sound _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.validate
     _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.check
     _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.placeCheck FeConstant.s13_check_h
@@ -49,7 +49,7 @@ theorem FeConstant.refines_bin_h00 :
         (FeConstant.mem.before (FeConstant.pre.before FeConstant.before)) CalldataFits ∧
       RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.initBin
         (FeConstant.mem.before (FeConstant.pre.before FeConstant.before)) (fun _ => True)
-        CalldataFits := by
+        (fun I => CalldataFits I ∧ CodeFits I) := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.code_runtime,
     ← _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.code_init]
   exact FeConstant.refines_code
@@ -60,7 +60,7 @@ call's real feed (`slice3b_deploy_code`; `deployCheck` decided by the kernel). -
 theorem FeConstant.deploy_code_bin {σ σ₀ : AccountMap} {g : UInt256} {A : Substate}
     {I : ExecutionEnv} {args : ByteArray}
     (hI : I.code = _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.initBin ++ args)
-    (ho : OwnerExists σ I) (hperm : I.perm = true) (hcf : CalldataFits I)
+    (ho : OwnerExists σ I) (hperm : I.perm = true) (hcf : CalldataFits I) (hcs : CodeFits I)
     {accounts : AccountMap} {g' : UInt256} {A' : Substate} {code : ByteArray}
     (hx : Ξ σ σ₀ g A I = .ok (.success (accounts, g', A') code)) :
     code = _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.runtimeBin ∨
@@ -75,7 +75,7 @@ theorem FeConstant.deploy_code_bin {σ σ₀ : AccountMap} {g : UInt256} {A : Su
     _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.check
     _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.placeCheck
     _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.deployCheck FeConstant.s13_check_h
-    FeConstant.pre_check FeConstant.mem_check hI ho hperm hcf hx
+    FeConstant.pre_check FeConstant.mem_check hI ho hperm hcf hcs hx
 
 /-- The bytes embed the sections' globals (`placeCheck` has `embedsGlobals`), so the code reads each global
 of the object before the memory legalization at its symbol (`slice3b_globalsRead`). -/
@@ -102,7 +102,7 @@ theorem FeERC20.refines_code :
         (FeERC20.mem.before (FeERC20.pre.before FeERC20.before)) CalldataFits ∧
       RefinesDeployH .P1 (_root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.s.code "init")
         (FeERC20.mem.before (FeERC20.pre.before FeERC20.before)) (fun _ => True)
-        CalldataFits :=
+        (fun I => CalldataFits I ∧ CodeFits I) :=
   slice3b_sound _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.validate
     _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.check
     _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.placeCheck FeERC20.s13_check_h
@@ -114,7 +114,7 @@ theorem FeERC20.refines_bin_h00 :
         (FeERC20.mem.before (FeERC20.pre.before FeERC20.before)) CalldataFits ∧
       RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.initBin
         (FeERC20.mem.before (FeERC20.pre.before FeERC20.before)) (fun _ => True)
-        CalldataFits := by
+        (fun I => CalldataFits I ∧ CodeFits I) := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.code_runtime,
     ← _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.code_init]
   exact FeERC20.refines_code
@@ -122,7 +122,7 @@ theorem FeERC20.refines_bin_h00 :
 theorem FeERC20.deploy_code_bin {σ σ₀ : AccountMap} {g : UInt256} {A : Substate}
     {I : ExecutionEnv} {args : ByteArray}
     (hI : I.code = _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.initBin ++ args)
-    (ho : OwnerExists σ I) (hperm : I.perm = true) (hcf : CalldataFits I)
+    (ho : OwnerExists σ I) (hperm : I.perm = true) (hcf : CalldataFits I) (hcs : CodeFits I)
     {accounts : AccountMap} {g' : UInt256} {A' : Substate} {code : ByteArray}
     (hx : Ξ σ σ₀ g A I = .ok (.success (accounts, g', A') code)) :
     code = _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.runtimeBin ∨
@@ -137,7 +137,7 @@ theorem FeERC20.deploy_code_bin {σ σ₀ : AccountMap} {g : UInt256} {A : Subst
     _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.check
     _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.placeCheck
     _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.deployCheck FeERC20.s13_check_h
-    FeERC20.pre_check FeERC20.mem_check hI ho hperm hcf hx
+    FeERC20.pre_check FeERC20.mem_check hI ho hperm hcf hcs hx
 
 theorem FeERC20.globalsRead_mem :
     (FeERC20.mem.before (FeERC20.pre.before FeERC20.before)).runtime.GlobalsRead

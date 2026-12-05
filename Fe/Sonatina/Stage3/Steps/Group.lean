@@ -455,18 +455,18 @@ def whyBoth (whyFunc : List (String × List Ty) → List HGlobal → HFunc → H
 def adceAs (kind : String) : SubCheck :=
   .ofUpdate kind AdceNorm.checkUpdate AdceNorm.checkUpdate_sound (whyBoth AdceNorm.whyFunc)
 
-/-- A step kind checked by `KbAlias.checkUpdate`, which uses the bound on the calldata (`CalldataFits`), so its soundness is under
-    the conditions of the frame.  The compiler's claims of a function (`ranges`: the intervals at the entry of its blocks) seed the
+/-- A step kind checked by `KbAlias.checkUpdate`, which uses the bound on the calldata (`CalldataFits`), and in the constructor the
+    bound on the code (`CodeFits`), so its soundness is under the conditions of the frame.  The compiler's claims of a function (`ranges`: the intervals at the entry of its blocks) seed the
     check's own claims, which it verifies (`RangeRecord.recordsOf`). -/
 def kbAliasAs (kind : String) : SubCheck :=
   .ofUpdateIfFacts kind
     (fun h i r F => KbAlias.checkUpdate h (RangeRecord.recordsOf F.init) (RangeRecord.recordsOf F.runtime) i r)
     (fun rc ic {_ _ _ _} hc => KbAlias.checkUpdate_soundIf rc ic hc)
     (fun h i r F =>
-      let why (recs : List (String × Cfg.RangeH.Hint)) (structs : List (String × List Ty)) (globals : List HGlobal)
-          (f f' : HFunc) := KbAlias.whyFunc structs globals ((recs.lookup f.name).getD []) f f'
-      ((whyPairs (why (RangeRecord.recordsOf F.init)) h.init i).map ("init", ·)) <|>
-        ((whyPairs (why (RangeRecord.recordsOf F.runtime)) h.runtime r).map ("runtime", ·)))
+      let why (codeFits : Bool) (recs : List (String × Cfg.RangeH.Hint)) (structs : List (String × List Ty))
+          (globals : List HGlobal) (f f' : HFunc) := KbAlias.whyFunc codeFits structs globals ((recs.lookup f.name).getD []) f f'
+      ((whyPairs (why true (RangeRecord.recordsOf F.init)) h.init i).map ("init", ·)) <|>
+        ((whyPairs (why false (RangeRecord.recordsOf F.runtime)) h.runtime r).map ("runtime", ·)))
 
 /-- A step kind checked by `AggSplit.checkUpdate` (`aggregate_combine`: an `extract_value` of an `agg.make` is the field; an aggregate
     phi of makes is split into a phi per field). -/

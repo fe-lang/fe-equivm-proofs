@@ -35,7 +35,7 @@ theorem WETH9.refines_code_early :
         (WETH9.early.before (WETH9.mem.before (WETH9.pre.before WETH9.before))) CalldataFits ∧
       RefinesDeployH .P1 (_root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.s.code "init")
         (WETH9.early.before (WETH9.mem.before (WETH9.pre.before WETH9.before))) (fun _ => True)
-        CalldataFits :=
+        (fun I => CalldataFits I ∧ CodeFits I) :=
   slice3c_sound _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.validate _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.check
     _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.placeCheck WETH9.s13_check_h WETH9.pre_check WETH9.mem_check WETH9.early_check
 
@@ -45,7 +45,7 @@ theorem WETH9.refines_bin_early :
         (WETH9.early.before (WETH9.mem.before (WETH9.pre.before WETH9.before))) CalldataFits ∧
       RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.initBin
         (WETH9.early.before (WETH9.mem.before (WETH9.pre.before WETH9.before))) (fun _ => True)
-        CalldataFits := by
+        (fun I => CalldataFits I ∧ CodeFits I) := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.code_init]
   exact WETH9.refines_code_early
 
@@ -55,7 +55,7 @@ the object just after `evm_legalize` has a run that is `ub` or `exhausted` under
 theorem WETH9.deploy_code_bin_early {σ σ₀ : AccountMap} {g : UInt256} {A : Substate}
     {I : ExecutionEnv} {args : ByteArray}
     (hI : I.code = _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.initBin ++ args)
-    (ho : OwnerExists σ I) (hperm : I.perm = true) (hcf : CalldataFits I)
+    (ho : OwnerExists σ I) (hperm : I.perm = true) (hcf : CalldataFits I) (hcs : CodeFits I)
     {accounts : AccountMap} {g' : UInt256} {A' : Substate} {code : ByteArray}
     (hx : Ξ σ σ₀ g A I = .ok (.success (accounts, g', A') code)) :
     code = _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.runtimeBin ∨
@@ -69,7 +69,7 @@ theorem WETH9.deploy_code_bin_early {σ σ₀ : AccountMap} {g : UInt256} {A : S
   exact slice3c_deploy_code _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.validate
     _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.check _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.placeCheck
     _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.deployCheck WETH9.s13_check_h
-    WETH9.pre_check WETH9.mem_check WETH9.early_check hI ho hperm hcf hx
+    WETH9.pre_check WETH9.mem_check WETH9.early_check hI ho hperm hcf hcs hx
 
 /-- The code reads each global of the object just after `evm_legalize` at its symbol
 (`slice3c_globalsRead`). -/

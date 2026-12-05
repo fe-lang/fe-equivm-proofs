@@ -66,14 +66,14 @@ theorem MultiToken.select_check :
 /-- MultiToken's bytes refine the object its module `ir` denotes, on every call and deployment. -/
 theorem MultiToken.refines_code_ir :
     RefinesOnH .P1 (_root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.s.code "runtime") (Object.ofModule MultiToken.ir.module MultiToken.ir.initEntry MultiToken.ir.runtimeEntry (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).init.symbols (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).runtime.symbols) CalldataFits ∧
-      RefinesDeployH .P1 (_root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.s.code "init") (Object.ofModule MultiToken.ir.module MultiToken.ir.initEntry MultiToken.ir.runtimeEntry (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).init.symbols (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).runtime.symbols) (fun _ => True) CalldataFits :=
+      RefinesDeployH .P1 (_root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.s.code "init") (Object.ofModule MultiToken.ir.module MultiToken.ir.initEntry MultiToken.ir.runtimeEntry (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).init.symbols (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).runtime.symbols) (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) :=
   slice3f_sound _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.validate _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.check _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.placeCheck MultiToken.s13_check_h MultiToken.pre_check
     MultiToken.mem_check MultiToken.early_check MultiToken.head_check MultiToken.front_check MultiToken.select_check
 
 /-- `MultiToken.refines_code_ir` of the bytes of the corpus `.bin` files. -/
 theorem MultiToken.refines_bin_ir :
     RefinesOnH .P1 _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.runtimeBin (Object.ofModule MultiToken.ir.module MultiToken.ir.initEntry MultiToken.ir.runtimeEntry (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).init.symbols (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).runtime.symbols) CalldataFits ∧
-      RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.initBin (Object.ofModule MultiToken.ir.module MultiToken.ir.initEntry MultiToken.ir.runtimeEntry (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).init.symbols (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).runtime.symbols) (fun _ => True) CalldataFits := by
+      RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.initBin (Object.ofModule MultiToken.ir.module MultiToken.ir.initEntry MultiToken.ir.runtimeEntry (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).init.symbols (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).runtime.symbols) (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.code_init]
   exact MultiToken.refines_code_ir
 
@@ -81,7 +81,7 @@ theorem MultiToken.refines_bin_ir :
 (`MultiToken.irU_eq`). -/
 theorem MultiToken.refines_bin_ir_unoptimized :
     RefinesOnH .P1 _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.runtimeBin (Object.ofModule MultiToken.irU.module MultiToken.irU.initEntry MultiToken.irU.runtimeEntry (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).init.symbols (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).runtime.symbols) CalldataFits ∧
-      RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.initBin (Object.ofModule MultiToken.irU.module MultiToken.irU.initEntry MultiToken.irU.runtimeEntry (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).init.symbols (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).runtime.symbols) (fun _ => True) CalldataFits := by
+      RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.initBin (Object.ofModule MultiToken.irU.module MultiToken.irU.initEntry MultiToken.irU.runtimeEntry (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).init.symbols (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).runtime.symbols) (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) := by
   rw [MultiToken.irU_eq]
   exact MultiToken.refines_bin_ir
 
@@ -90,7 +90,7 @@ denotes has a run that is `ub` or `exhausted` under the call's real feed (`slice
 theorem MultiToken.deploy_code_bin_ir {σ σ₀ : AccountMap} {g : UInt256} {A : Substate}
     {I : ExecutionEnv} {args : ByteArray}
     (hI : I.code = _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.initBin ++ args)
-    (ho : OwnerExists σ I) (hperm : I.perm = true) (hcf : CalldataFits I)
+    (ho : OwnerExists σ I) (hperm : I.perm = true) (hcf : CalldataFits I) (hcs : CodeFits I)
     {accounts : AccountMap} {g' : UInt256} {A' : Substate} {code : ByteArray}
     (hx : Ξ σ σ₀ g A I = .ok (.success (accounts, g', A') code)) :
     code = _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.runtimeBin ∨ ∃ feed, RealFeed σ σ₀ g A I feed ∧
@@ -100,7 +100,7 @@ theorem MultiToken.deploy_code_bin_ir {σ σ₀ : AccountMap} {g : UInt256} {A :
   rw [← _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.code_runtime]
   exact slice3f_deploy_code _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.validate _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.check _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.placeCheck _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.deployCheck MultiToken.s13_check_h
     MultiToken.pre_check MultiToken.mem_check MultiToken.early_check MultiToken.head_check MultiToken.front_check
-    MultiToken.select_check hI ho hperm hcf hx
+    MultiToken.select_check hI ho hperm hcf hcs hx
 
 /-- The code reads each global of the object the module denotes at its symbol (`slice3f_globalsRead`: `placeCheck` includes
 `embedsGlobals`). -/

@@ -33,7 +33,7 @@ theorem slice3d_sound {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec
     (hhead : Early.Head.check d (e.before (m.before (r.before h))) = true) :
     RefinesOnH .P1 (s.code "runtime") (d.before (e.before (m.before (r.before h)))) CalldataFits ∧
       RefinesDeployH .P1 (s.code "init") (d.before (e.before (m.before (r.before h)))) (fun _ => True)
-        CalldataFits := by
+        (fun I => CalldataFits I ∧ CodeFits I) := by
   obtain ⟨hR, hD⟩ := slice3c_sound hv hc hp he hpre hmem hearly
   have hm := Early.Head.check_sound (s.code "runtime") (s.code "init") hhead
   exact ⟨hR.of_frame hm, hD.of_frame hm⟩
@@ -50,14 +50,14 @@ theorem slice3d_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : M
     (hhead : Early.Head.check d (e.before (m.before (r.before h))) = true)
     {σ σ₀ : AccountMap} {g : UInt256} {A : Substate} {I : ExecutionEnv} {args : ByteArray}
     (hI : I.code = s.code "init" ++ args) (ho : OwnerExists σ I) (hperm : I.perm = true)
-    (hcf : CalldataFits I) {accounts : AccountMap} {g' : UInt256} {A' : Substate}
+    (hcf : CalldataFits I) (hcs : CodeFits I) {accounts : AccountMap} {g' : UInt256} {A' : Substate}
     {code : ByteArray} (hx : Ξ σ σ₀ g A I = .ok (.success (accounts, g', A') code)) :
     code = s.code "runtime" ∨ ∃ feed, RealFeed σ σ₀ g A I feed ∧
       ((d.before (e.before (m.before (r.before h)))).Deploy args I (World.init σ A feed) .ub ∨
         (d.before (e.before (m.before (r.before h)))).Deploy args I (World.init σ A feed) .exhausted) := by
-  rcases slice3c_deploy_code hv hc hp hd he hpre hmem hearly hI ho hperm hcf hx with hcode | ⟨feed, hreal, hex⟩
+  rcases slice3c_deploy_code hv hc hp hd he hpre hmem hearly hI ho hperm hcf hcs hx with hcode | ⟨feed, hreal, hex⟩
   · exact .inl hcode
-  · exact .inr ⟨feed, hreal, (Early.Head.check_sound (s.code "runtime") (s.code "init") hhead).deploy_excuse hI hcf hex⟩
+  · exact .inr ⟨feed, hreal, (Early.Head.check_sound (s.code "runtime") (s.code "init") hhead).deploy_excuse hI hcf hcs hex⟩
 
 /-- The code reads each global of `h'`'s sections at its symbol, so it does those of the object just before
     `expand_abi`: through `slice3c_globalsRead`, then the three steps (`Early.Head.globalsRead_before`: the

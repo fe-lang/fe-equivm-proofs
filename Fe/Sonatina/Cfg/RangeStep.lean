@@ -20,6 +20,9 @@ operands have intervals (`resultCond`).  `stepFacts_holds` is the soundness.  Th
   the value it is bound to, `bindVals_int_lt`);
 * `evm_mload_bytes a len` with an immediate `len ≤ 32`: below `2 ^ (8 * len)` (`stepInst_mloadBytes`).
 
+`codeStep` is `stepFacts` where the code is shorter than `2 ^ 64` bytes (`CodeFits`, a condition of constructors only): the size of
+the code is below `2 ^ 64` (`codeStep_holds`).
+
 A pointer is never claimed: no rule claims a parameter, a phi, a load, a call or a cast, nor an `add`, `or`, ... with an operand
 that has no claim (which keep a pointer's origin in H; `evm_byte` and the masks below the word's maximum do not).
 -/
@@ -740,5 +743,60 @@ theorem stepFacts_holds {c : H.Ctx} {I : ExecutionEnv} {F : Facts} {e e' : HEnv}
       · exact stepFacts_iv hcf hF hsd hi hbv hr
     · rw [stepFacts_not_single fun v ty h => hsd ⟨v, ty, h⟩]
       exact Facts.holds_erase hF (DefinedH.bindVals_get hbv).1
+
+/-! ## The size of the code in a constructor
+
+The code of a constructor is its creation bytes followed by the arguments, which nothing bounds; where the code is shorter than
+`2 ^ 64` bytes (`CodeFits`), its size is below `2 ^ 64`.  `codeStep` is `stepFacts` with that claim for `evm_code_size`, which
+`stepFacts` claims every word. -/
+
+/-- The claim after the statement `s` from the claim `F` before it, where the code is shorter than `2 ^ 64` bytes: as `stepFacts`,
+    but the result of `evm_code_size` is below `2 ^ 64`. -/
+def codeStep (F : Facts) (s : HStmt) : Facts :=
+  match s.dsts, s.inst with
+  | [(v, _)], .base (.evm .codeSize []) => (F.erase [v]).setIv (.var v) ⟨0, 2 ^ 64 - 1⟩
+  | _, _ => stepFacts F s
+
+theorem codeStep_eq {F : Facts} {s : HStmt} (h : s.inst ≠ .base (.evm .codeSize [])) : codeStep F s = stepFacts F s := by
+  unfold codeStep
+  split
+  · exact absurd ‹s.inst = _› h
+  · rfl
+
+theorem evmH_codeSize (I : ExecutionEnv) (st : H.State) :
+    H.evmH I st .codeSize [] = .ok [.int 256 (UInt256.ofNat I.code.size).toNat] st := by
+  unfold H.evmH
+  simp [EvmOp.arity, EvmOp.memFree, H.liftFe, EvmOp.run, Fe.EVM.codesize, Fe.Sonatina.word, H.ofSonatina]
+
+theorem stepInst_codeSize {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State}
+    {vals : List H.Val} (h : H.stepInst c I e st (.base (.evm .codeSize [])) = .ok vals st') :
+    vals = [.int 256 (UInt256.ofNat I.code.size).toNat] := by
+  simp [H.stepInst, evmH_codeSize] at h
+  exact h.1.symm
+
+/-- A statement that gives values and binds them: the claim after it by `codeStep` holds, where the calldata and the code fit. -/
+theorem codeStep_holds {c : H.Ctx} {I : ExecutionEnv} {F : Facts} {e e' : HEnv} {st st' : H.State} {s : HStmt}
+    {vals : List H.Val} (hcf : CalldataFits I) (hcs : CodeFits I) (hF : F.Holds e) (hs : Cfg.HStep c I e st s (.ok vals st'))
+    (hbv : H.bindVals c.structs e s.dsts vals = some e') : (codeStep F s).Holds e' := by
+  unfold codeStep
+  split
+  · rename_i v _ hsd hsi
+    cases hs with
+    | ok hi =>
+      rw [hsi] at hi
+      have hcs' : I.code.size < 2 ^ 64 := hcs
+      have hu : (UInt256.ofNat I.code.size).toNat = I.code.size := by
+        have h1 : (UInt256.ofNat I.code.size).toNat = I.code.size % 2 ^ 256 := rfl
+        rw [h1]
+        exact Nat.mod_eq_of_lt (by omega)
+      rw [hsd, stepInst_codeSize hi, hu] at hbv
+      have he' : e' = e.insert v (.int 256 I.code.size) := bindVals_single_env hbv
+      refine Facts.holds_setIv (o := .var v) (Facts.holds_erase_insert hF he') fun w hw => ?_
+      obtain rfl := Operand.var.inj hw
+      exact ⟨I.code.size, by rw [he', insert_get, ite_eq_left rfl], by omega, by simp only [Iv.Sat]; omega⟩
+    | alloca hsi' _ _ _ => rw [hsi] at hsi'; cases hsi'
+    | objAlloc hsi' _ _ _ => rw [hsi] at hsi'; cases hsi'
+    | malloc hsi' _ _ _ _ _ => rw [hsi] at hsi'; cases hsi'
+  · exact stepFacts_holds hcf hF hs hbv
 
 end Fe.Sonatina.Cfg.RangeH

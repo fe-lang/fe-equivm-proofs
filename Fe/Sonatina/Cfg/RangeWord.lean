@@ -823,9 +823,10 @@ theorem hintOkW_pred {f : HFunc} {R : Hint} (h : hintOkW f R = true) {blk p : HB
     Facts.impliesIv (enterFacts (edgeFacts (exitFactsW R p) p.term blk.id) blk p.id) (R.get blk.id) = true :=
   hintOkT_pred h hb hp hr
 
-/-- Where the integer claims of a function are inductive, no claim about the words is: the check `hintOkW` holds of the empty hint
-    (the phis' check is `hintOk`'s), so the word claims never make a checker refuse what it accepted on the integer claims. -/
-theorem hintOkW_nil {f : HFunc} {R : Hint} (h : hintOk f R = true) : hintOkW f [] = true := by
+/-- Where the integer claims of a function are inductive (by any transfer), no claim about the words is: the check `hintOkW` holds
+    of the empty hint (the phis' check is `hintOkT`'s), so the word claims never make a checker refuse what it accepted on the
+    integer claims. -/
+theorem hintOkW_nil {T : Transfer} {f : HFunc} {R : Hint} (h : hintOkT T f R = true) : hintOkW f [] = true := by
   refine List.all_eq_true.mpr fun blk hb => ?_
   have := (List.all_eq_true.mp h) blk hb
   simp only [Bool.and_eq_true, decide_eq_true_eq] at this
@@ -837,7 +838,8 @@ def wordHint (f : HFunc) (record : Hint) : Hint :=
   let RW := deriveHintT .word f record
   if hintOkW f RW then RW else []
 
-theorem wordHint_ok {f : HFunc} {R record : Hint} (h : hintOk f R = true) : hintOkW f (wordHint f record) = true := by
+theorem wordHint_ok {T : Transfer} {f : HFunc} {R record : Hint} (h : hintOkT T f R = true) :
+    hintOkW f (wordHint f record) = true := by
   unfold wordHint
   dsimp only
   split

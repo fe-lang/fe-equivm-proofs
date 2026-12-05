@@ -32,14 +32,14 @@ theorem FeConstant.head_check :
 /-- FeConstant's bytes refine the IR just before `expand_abi`, on every call and deployment. -/
 theorem FeConstant.refines_code_head :
     RefinesOnH .P1 (_root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.s.code "runtime") (FeConstant.head.before (FeConstant.early.before (FeConstant.mem.before (FeConstant.pre.before FeConstant.before)))) CalldataFits ∧
-      RefinesDeployH .P1 (_root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.s.code "init") (FeConstant.head.before (FeConstant.early.before (FeConstant.mem.before (FeConstant.pre.before FeConstant.before)))) (fun _ => True) CalldataFits :=
+      RefinesDeployH .P1 (_root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.s.code "init") (FeConstant.head.before (FeConstant.early.before (FeConstant.mem.before (FeConstant.pre.before FeConstant.before)))) (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) :=
   slice3d_sound _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.validate _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.check _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.placeCheck FeConstant.s13_check_h FeConstant.pre_check FeConstant.mem_check
     FeConstant.early_check FeConstant.head_check
 
 /-- `FeConstant.refines_code_head` of the bytes of the corpus `.bin` files. -/
 theorem FeConstant.refines_bin_head :
     RefinesOnH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.runtimeBin (FeConstant.head.before (FeConstant.early.before (FeConstant.mem.before (FeConstant.pre.before FeConstant.before)))) CalldataFits ∧
-      RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.initBin (FeConstant.head.before (FeConstant.early.before (FeConstant.mem.before (FeConstant.pre.before FeConstant.before)))) (fun _ => True) CalldataFits := by
+      RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.initBin (FeConstant.head.before (FeConstant.early.before (FeConstant.mem.before (FeConstant.pre.before FeConstant.before)))) (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.code_init]
   exact FeConstant.refines_code_head
 
@@ -48,7 +48,7 @@ just before `expand_abi` has a run that is `ub` or `exhausted` under the call's 
 theorem FeConstant.deploy_code_bin_head {σ σ₀ : AccountMap} {g : UInt256} {A : Substate}
     {I : ExecutionEnv} {args : ByteArray}
     (hI : I.code = _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.initBin ++ args)
-    (ho : OwnerExists σ I) (hperm : I.perm = true) (hcf : CalldataFits I)
+    (ho : OwnerExists σ I) (hperm : I.perm = true) (hcf : CalldataFits I) (hcs : CodeFits I)
     {accounts : AccountMap} {g' : UInt256} {A' : Substate} {code : ByteArray}
     (hx : Ξ σ σ₀ g A I = .ok (.success (accounts, g', A') code)) :
     code = _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.runtimeBin ∨
@@ -58,7 +58,7 @@ theorem FeConstant.deploy_code_bin_head {σ σ₀ : AccountMap} {g : UInt256} {A
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.code_init] at hI
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.code_runtime]
   exact slice3d_deploy_code _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.validate _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.check _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.placeCheck _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.deployCheck FeConstant.s13_check_h
-    FeConstant.pre_check FeConstant.mem_check FeConstant.early_check FeConstant.head_check hI ho hperm hcf hx
+    FeConstant.pre_check FeConstant.mem_check FeConstant.early_check FeConstant.head_check hI ho hperm hcf hcs hx
 
 /-- The code reads each global of the object just before `expand_abi` at its symbol (`slice3d_globalsRead`). -/
 theorem FeConstant.globalsRead_head :
@@ -80,14 +80,14 @@ theorem FeERC20.head_check :
 /-- FeERC20's bytes refine the IR just before `expand_abi`, on every call and deployment. -/
 theorem FeERC20.refines_code_head :
     RefinesOnH .P1 (_root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.s.code "runtime") (FeERC20.head.before (FeERC20.early.before (FeERC20.mem.before (FeERC20.pre.before FeERC20.before)))) CalldataFits ∧
-      RefinesDeployH .P1 (_root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.s.code "init") (FeERC20.head.before (FeERC20.early.before (FeERC20.mem.before (FeERC20.pre.before FeERC20.before)))) (fun _ => True) CalldataFits :=
+      RefinesDeployH .P1 (_root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.s.code "init") (FeERC20.head.before (FeERC20.early.before (FeERC20.mem.before (FeERC20.pre.before FeERC20.before)))) (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) :=
   slice3d_sound _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.validate _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.check _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.placeCheck FeERC20.s13_check_h FeERC20.pre_check FeERC20.mem_check
     FeERC20.early_check FeERC20.head_check
 
 /-- `FeERC20.refines_code_head` of the bytes of the corpus `.bin` files. -/
 theorem FeERC20.refines_bin_head :
     RefinesOnH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.runtimeBin (FeERC20.head.before (FeERC20.early.before (FeERC20.mem.before (FeERC20.pre.before FeERC20.before)))) CalldataFits ∧
-      RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.initBin (FeERC20.head.before (FeERC20.early.before (FeERC20.mem.before (FeERC20.pre.before FeERC20.before)))) (fun _ => True) CalldataFits := by
+      RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.initBin (FeERC20.head.before (FeERC20.early.before (FeERC20.mem.before (FeERC20.pre.before FeERC20.before)))) (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.code_init]
   exact FeERC20.refines_code_head
 
@@ -96,7 +96,7 @@ just before `expand_abi` has a run that is `ub` or `exhausted` under the call's 
 theorem FeERC20.deploy_code_bin_head {σ σ₀ : AccountMap} {g : UInt256} {A : Substate}
     {I : ExecutionEnv} {args : ByteArray}
     (hI : I.code = _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.initBin ++ args)
-    (ho : OwnerExists σ I) (hperm : I.perm = true) (hcf : CalldataFits I)
+    (ho : OwnerExists σ I) (hperm : I.perm = true) (hcf : CalldataFits I) (hcs : CodeFits I)
     {accounts : AccountMap} {g' : UInt256} {A' : Substate} {code : ByteArray}
     (hx : Ξ σ σ₀ g A I = .ok (.success (accounts, g', A') code)) :
     code = _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.runtimeBin ∨
@@ -106,7 +106,7 @@ theorem FeERC20.deploy_code_bin_head {σ σ₀ : AccountMap} {g : UInt256} {A : 
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.code_init] at hI
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.code_runtime]
   exact slice3d_deploy_code _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.validate _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.check _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.placeCheck _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.deployCheck FeERC20.s13_check_h
-    FeERC20.pre_check FeERC20.mem_check FeERC20.early_check FeERC20.head_check hI ho hperm hcf hx
+    FeERC20.pre_check FeERC20.mem_check FeERC20.early_check FeERC20.head_check hI ho hperm hcf hcs hx
 
 /-- The code reads each global of the object just before `expand_abi` at its symbol (`slice3d_globalsRead`). -/
 theorem FeERC20.globalsRead_head :

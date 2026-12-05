@@ -39,23 +39,23 @@ def parses (types : List String) (fn : String) : Bool :=
 
 def why (types : List String) (pre post : String) : Option String :=
   let (s, g, f) := readMod types pre
-  whyFunc s g [] f (readFn types post).2
+  whyFunc false s g [] f (readFn types post).2
 
 def agree (types : List String) (pre post : String) : Bool :=
   let (s, g, f) := readMod types pre
-  checkFunc s g [] f (readFn types post).2 == (why types pre post).isNone
+  checkFunc false s g [] f (readFn types post).2 == (why types pre post).isNone
 
 def accepts (types : List String) (pre post : String) : Bool :=
   let (s, g, f) := readMod types pre
   parses types pre && parses types post &&
-    ((checkFunc s g [] f (readFn types post).2 && agree types pre post) ||
+    ((checkFunc false s g [] f (readFn types post).2 && agree types pre post) ||
       dbgTrace s!"rejected: {repr (why types pre post)}" fun _ => false)
 
 def rejects (r : String) (types : List String) (pre post : String) : Bool :=
   let (s, g, f) := readMod types pre
   let w := why types pre post
   parses types pre && parses types post &&
-    ((!checkFunc s g [] f (readFn types post).2 && agree types pre post && w.any (has · r)) ||
+    ((!checkFunc false s g [] f (readFn types post).2 && agree types pre post && w.any (has · r)) ||
       dbgTrace s!"expected {repr r}, got {repr w}" fun _ => false)
 
 /-! ## One identity -/
@@ -211,12 +211,12 @@ def funcOf (fn : String) : HFunc := (readFn [] fn).2
 -- every text below parses (an unparsable one reads as the empty function)
 #guard [post1, postChain, preChain, pre1 "v2.i256 = or v1 0.i256;", pre1 "v2.i256 = or v1 1.i256;"].all (parses [])
 
-#guard secCheckUpdate (secOf [post1]) [] [funcOf (pre1 "v2.i256 = or v1 0.i256;")]
-#guard secCheckUpdate (secOf [postChain]) [] [funcOf preChain]
-#guard secCheckUpdate (secOf [post1]) [] []
-#guard !secCheckUpdate (secOf [post1]) [] [funcOf (pre1 "v2.i256 = or v1 1.i256;")]
+#guard secCheckUpdate false (secOf [post1]) [] [funcOf (pre1 "v2.i256 = or v1 0.i256;")]
+#guard secCheckUpdate false (secOf [postChain]) [] [funcOf preChain]
+#guard secCheckUpdate false (secOf [post1]) [] []
+#guard !secCheckUpdate false (secOf [post1]) [] [funcOf (pre1 "v2.i256 = or v1 1.i256;")]
 -- a function the section lacks
-#guard !secCheckUpdate (secOf [postChain]) [] [funcOf (pre1 "v2.i256 = or v1 0.i256;")]
+#guard !secCheckUpdate false (secOf [postChain]) [] [funcOf (pre1 "v2.i256 = or v1 0.i256;")]
 
 -- `known_bits_simplify` of the aggregate cleanup (the sixth pass, place 24) is checked by `KbAlias`; the step of another
 -- kind in it is refused with the kind; a step that lists no function is accepted
@@ -255,9 +255,9 @@ def kPost : HFunc :=
     [⟨0, [], [⟨[(1, .int 256)], .base (.bin .add (.var 0) (.imm 256 1))⟩,
         ⟨[(3, .int 256)], .base (.bin .add (.var 1) (.var 1))⟩], .base (.ret [.var 3])⟩]⟩
 
-example : checkFunc [] [] [] kPre kPost = true := by decide +kernel
+example : checkFunc false [] [] [] kPre kPost = true := by decide +kernel
 
-example : checkFunc [] [] [] kPost kPre = false := by decide +kernel
+example : checkFunc false [] [] [] kPost kPre = false := by decide +kernel
 
 /-! ## Redundant masks, from the intervals of the values -/
 
@@ -469,8 +469,8 @@ func private %main(v0.i256) -> i256 {
 #guard rejects "named in the output" [] preFoldChain (postFoldChain.replace "add 3.i256 3.i256" "add v2 3.i256")
 
 #guard [preCmp, postCmp, preBr, postBr, preFoldChain, postFoldChain].all (parses [])
-#guard secCheckUpdate (secOf [postFoldChain]) [] [funcOf preFoldChain]
-#guard !secCheckUpdate (secOf [postFoldChain.replace "add 3.i256 3.i256" "add 3.i256 4.i256"]) [] [funcOf preFoldChain]
+#guard secCheckUpdate false (secOf [postFoldChain]) [] [funcOf preFoldChain]
+#guard !secCheckUpdate false (secOf [postFoldChain.replace "add 3.i256 3.i256" "add 3.i256 4.i256"]) [] [funcOf preFoldChain]
 
 /-- A fold, as terms: the kernel decides the pair. -/
 def kFoldPre : HFunc :=
@@ -482,10 +482,10 @@ def kFoldPost : HFunc :=
   ⟨"main", [(0, .int 256)], [.int 256],
     [⟨0, [], [⟨[(3, .int 256)], .base (.bin .add (.imm 256 3) (.imm 256 3))⟩], .base (.ret [.var 3])⟩]⟩
 
-example : checkFunc [] [] [] kFoldPre kFoldPost = true := by decide +kernel
+example : checkFunc false [] [] [] kFoldPre kFoldPost = true := by decide +kernel
 
 -- the wrong constant
-example : checkFunc [] [] [] kFoldPre
+example : checkFunc false [] [] [] kFoldPre
     ⟨"main", [(0, .int 256)], [.int 256],
       [⟨0, [], [⟨[(3, .int 256)], .base (.bin .add (.imm 256 4) (.imm 256 4))⟩], .base (.ret [.var 3])⟩]⟩ = false := by
   decide +kernel
@@ -534,7 +534,7 @@ func private %main(v0.i256) -> i256 {
 #guard rejects "may be stuck" [] (pre1 "v2.i256 = and v1 -1.i8;") post1
 
 #guard [preFull, postFull, pre1 "v2.i256 = and v1 -1.i256;", pre1 "v2.i256 = and v1 -1.i8;"].all (parses [])
-#guard secCheckUpdate (secOf [postFull]) [] [funcOf preFull]
+#guard secCheckUpdate false (secOf [postFull]) [] [funcOf preFull]
 
 /-- The full mask of an `i1`, as terms: the kernel decides the pair. -/
 def kFullPre : HFunc :=
@@ -546,10 +546,10 @@ def kFullPost : HFunc :=
   ⟨"main", [(0, .int 256)], [.int 1],
     [⟨0, [], [⟨[(1, .int 1)], .base (.cmp .lt (.var 0) (.imm 256 100))⟩], .base (.ret [.var 1])⟩]⟩
 
-example : checkFunc [] [] [] kFullPre kFullPost = true := by decide +kernel
+example : checkFunc false [] [] [] kFullPre kFullPost = true := by decide +kernel
 
 -- the mask `0` of an `i1` is no full mask
-example : checkFunc [] [] []
+example : checkFunc false [] [] []
     ⟨"main", [(0, .int 256)], [.int 1],
       [⟨0, [], [⟨[(1, .int 1)], .base (.cmp .lt (.var 0) (.imm 256 100))⟩,
           ⟨[(2, .int 1)], .base (.bin .and (.imm 1 0) (.var 1))⟩], .base (.ret [.var 2])⟩]⟩ kFullPost = false := by
@@ -652,8 +652,8 @@ func private %main(v0.i256) -> i256 {
 #guard [postZero, preSub6, postSub6, preZeroChain, postZeroChain, preZero "v21.i256 = add 0.i256 v1;",
   preZero "v21.i256 = sub 0.i256 v1;", preZero "v21.i256 = add v1 0.i8;", preZero "v21.i256 = add v1 1.i256;",
   prePtr.replace "or v1 0.i256" "add v1 0.i256", prePtr.replace "or v1 0.i256" "sub 0.i256 v1"].all (parses [])
-#guard secCheckUpdate (secOf [postZero]) [] [funcOf (preZero "v21.i256 = add 0.i256 v1;")]
-#guard !secCheckUpdate (secOf [postZero]) [] [funcOf (preZero "v21.i256 = sub 0.i256 v1;")]
+#guard secCheckUpdate false (secOf [postZero]) [] [funcOf (preZero "v21.i256 = add 0.i256 v1;")]
+#guard !secCheckUpdate false (secOf [postZero]) [] [funcOf (preZero "v21.i256 = sub 0.i256 v1;")]
 
 /-- A zero sum and a zero difference, as terms: the kernel decides the pairs. -/
 def kZeroPre (op : BinOp) (zeroFirst : Bool) : HFunc :=
@@ -665,14 +665,14 @@ def kZeroPost : HFunc :=
   ⟨"main", [(1, .int 256)], [.int 256],
     [⟨0, [], [⟨[(22, .int 256)], .base (.evm .calldataLoad [.var 1])⟩], .base (.ret [.var 22])⟩]⟩
 
-example : checkFunc [] [] [] (kZeroPre .add true) kZeroPost = true := by decide +kernel
+example : checkFunc false [] [] [] (kZeroPre .add true) kZeroPost = true := by decide +kernel
 
-example : checkFunc [] [] [] (kZeroPre .add false) kZeroPost = true := by decide +kernel
+example : checkFunc false [] [] [] (kZeroPre .add false) kZeroPost = true := by decide +kernel
 
-example : checkFunc [] [] [] (kZeroPre .sub false) kZeroPost = true := by decide +kernel
+example : checkFunc false [] [] [] (kZeroPre .sub false) kZeroPost = true := by decide +kernel
 
 -- `sub 0 v1` is no identity
-example : checkFunc [] [] [] (kZeroPre .sub true) kZeroPost = false := by decide +kernel
+example : checkFunc false [] [] [] (kZeroPre .sub true) kZeroPost = false := by decide +kernel
 
 /-! ## Comparisons the claims decide -/
 
@@ -729,8 +729,8 @@ func private %main() -> i256 {
   ((preDec "v9.i1 = lt v6 18446744073709551616.i256;").replace "br v9" "v10.i1 = and v9 v9;\n        br v10")
   ((postDec "" "v10").replace "br v10" "v10.i1 = and 1.i1 1.i1;\n        br v10")
 -- the step
-#guard secCheckUpdate (secOf [postDec "" "0.i1"]) [] [funcOf (preDec "v9.i1 = gt 0.i256 v6;")]
-#guard !secCheckUpdate (secOf [postDec "" "1.i1"]) [] [funcOf (preDec "v9.i1 = gt 0.i256 v6;")]
+#guard secCheckUpdate false (secOf [postDec "" "0.i1"]) [] [funcOf (preDec "v9.i1 = gt 0.i256 v6;")]
+#guard !secCheckUpdate false (secOf [postDec "" "1.i1"]) [] [funcOf (preDec "v9.i1 = gt 0.i256 v6;")]
 
 -- not decided: `v6` may be anything below `2 ^ 64`
 #guard rejects "the terminator differs" [] (preDec "v9.i1 = gt v6 0.i256;") (postDec "" "0.i1")
@@ -763,9 +763,9 @@ def kDecPost (c : Nat) : HFunc :=
     [⟨0, [], [⟨[(6, .int 256)], .base (.evm .calldataSize [])⟩], .base (.br (.imm 1 c) 9 8)⟩,
       ⟨8, [], [], .base (.ret [.imm 256 1])⟩, ⟨9, [], [], .base (.ret [.imm 256 0])⟩]⟩
 
-example : checkFunc [] [] [] kDecPre (kDecPost 0) = true := by decide +kernel
+example : checkFunc false [] [] [] kDecPre (kDecPost 0) = true := by decide +kernel
 
 -- the other constant
-example : checkFunc [] [] [] kDecPre (kDecPost 1) = false := by decide +kernel
+example : checkFunc false [] [] [] kDecPre (kDecPost 1) = false := by decide +kernel
 
 end Fe.Sonatina.Stage3.Place.KbAlias.Tests

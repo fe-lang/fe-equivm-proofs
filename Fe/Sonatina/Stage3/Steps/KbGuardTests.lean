@@ -4,7 +4,7 @@ import Fe.Sonatina.Stage3.Steps.BranchPruneTests
 /-!
 # Tests of the guarded difference (`Cfg/RangeGuard.lean`, `KbAlias`, tier 2 of `s3/wordclaims`)
 
-`KbAlias.checkFunc [] [] [] f f'` on hand-written pairs in the IR text syntax: a decoder's `x = sub a b` under the mask
+`KbAlias.checkFunc false [] [] [] f f'` on hand-written pairs in the IR text syntax: a decoder's `x = sub a b` under the mask
 `and x (2 ^ 64 − 1)`, in a block entered only on the edge where `word b ≤ word a`, with `a` the calldata size (an integer below
 `2 ^ 64`) and `b` a parameter (possibly a pointer).  Accepted: the mask removed.  Refused, one mutant per side condition: the comparison
 the other way, the edge the other way, a second predecessor, `a` with a word claim only (a parameter), `a`'s bound above the mask, a
@@ -23,7 +23,7 @@ open Fe.Sonatina.Stage3.Place.BranchPrune.Tests (read)
 def kb (f f' : String) : Except String (Bool × Option String) := do
   let f ← read f
   let f' ← read f'
-  return (checkFunc [] [] [] f f', whyFunc [] [] [] f f')
+  return (checkFunc false [] [] [] f f', whyFunc false [] [] [] f f')
 
 def accepts (f f' : String) : Bool :=
   match kb f f' with
@@ -234,7 +234,7 @@ func private %f(v0.i256) -> i256 {
 def gAt (body : String) (k : Nat) : Option GFacts := do
   let f ← (read (dec "v2.i1 = gt v0 v1;" "br v2 block9 block1;" body)).toOption
   let blk ← f.block? 1
-  return gTake f (deriveHint f []) (wordHint f []) blk k
+  return gTake .int f (deriveHint f []) (wordHint f []) blk k
 
 def relOf (body : String) (k : Nat) : Option (Option (Nat × Nat)) := (gAt body k).map (·.rel)
 def ivOf (body : String) (k : Nat) : Option (List (Nat × Iv)) := (gAt body k).map (·.iv)

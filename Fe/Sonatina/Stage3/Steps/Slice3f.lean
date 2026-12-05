@@ -31,7 +31,7 @@ theorem slice3f_sound {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec
     (hsel : Select.check M ei er (f.before (d.before (e.before (m.before (r.before h))))) = true) :
     RefinesOnH .P1 (s.code "runtime") (Object.ofModule M ei er (f.before (d.before (e.before (m.before (r.before h))))).init.symbols (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols) CalldataFits ∧
       RefinesDeployH .P1 (s.code "init") (Object.ofModule M ei er (f.before (d.before (e.before (m.before (r.before h))))).init.symbols (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols)
-        (fun _ => True) CalldataFits := by
+        (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) := by
   obtain ⟨hR, hD⟩ := slice3e_sound hv hc hp he hpre hmem hearly hhead hfront
   have hm := Select.check_sound hsel
   exact ⟨hR.of_refines hm, hD.of_refines hm⟩
@@ -50,12 +50,12 @@ theorem slice3f_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : M
     (hsel : Select.check M ei er (f.before (d.before (e.before (m.before (r.before h))))) = true)
     {σ σ₀ : AccountMap} {g : UInt256} {A : Substate} {I : ExecutionEnv} {args : ByteArray}
     (hI : I.code = s.code "init" ++ args) (ho : OwnerExists σ I) (hperm : I.perm = true)
-    (hcf : CalldataFits I) {accounts : AccountMap} {g' : UInt256} {A' : Substate}
+    (hcf : CalldataFits I) (hcs : CodeFits I) {accounts : AccountMap} {g' : UInt256} {A' : Substate}
     {code : ByteArray} (hx : Ξ σ σ₀ g A I = .ok (.success (accounts, g', A') code)) :
     code = s.code "runtime" ∨ ∃ feed, RealFeed σ σ₀ g A I feed ∧
       ((Object.ofModule M ei er (f.before (d.before (e.before (m.before (r.before h))))).init.symbols (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols).Deploy args I (World.init σ A feed) .ub ∨
         (Object.ofModule M ei er (f.before (d.before (e.before (m.before (r.before h))))).init.symbols (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols).Deploy args I (World.init σ A feed) .exhausted) := by
-  rcases slice3e_deploy_code hv hc hp hd he hpre hmem hearly hhead hfront hI ho hperm hcf hx with
+  rcases slice3e_deploy_code hv hc hp hd he hpre hmem hearly hhead hfront hI ho hperm hcf hcs hx with
     hcode | ⟨feed, hreal, hex⟩
   · exact .inl hcode
   · exact .inr ⟨feed, hreal, (Select.check_sound hsel).deploy_excuse hex⟩
