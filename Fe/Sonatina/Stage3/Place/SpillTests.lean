@@ -8,9 +8,9 @@ import Fe.Sonatina.Stage3.Place.SpillJoin
 memory spills.  Mutants of its placement record, source section, spill plan, footprint table and
 step record, each rejected by the rule it attacks, evaluated natively: rule S9 (`ruleS9`) on a
 reserve below `0x60`, a reserve that meets an `alloca`, a fixed buffer, `evm_return_code`, fixed
-spill slots; `spillKindsOk` on a step kind the spill route does not handle; `spillPlanOk` on a
-plan word outside the reserve, two spilled values at one word, and a call whose guarded word
-meets the callee's footprint; `fpClosed` on a footprint without the reserve.  Last, the case the
+spill slots; `spillPlanOk` on a plan word outside the reserve, two spilled values at one word,
+and a call whose guarded word meets the callee's footprint; `fpClosed` on a footprint without the
+reserve; and that every step kind is in `spillKinds`.  Last, the case the
 corpus has none of: a section whose spills are all in registers or the frame (`secNoSpills` false,
 the plan empty, no reserve word), which `implementsH_runtime` takes down the unspilled path.
 -/
@@ -88,11 +88,8 @@ def mapFn (rec : Record) (name : String) (f : FuncRec → FuncRec) : Record :=
   expect "baseline: footprints" (fpClosed m res fp)
   expect "baseline: kinds" (spillKindsOk (s.stepsOf "runtime"))
   expect "baseline: link" (spillLinkSec s hs "runtime" rr)
-  -- a step kind the spill route does not handle
-  let st := s.stepsOf "runtime"
-  expect "kinds: the record has a step" (!st.kinds.isEmpty)
-  expect "step kind outside spillKindsOk" (!spillKindsOk { st with passes := st.passes.map fun p =>
-    { p with steps := p.steps.map fun x => { x with kind := .lowerSwitches } } })
+  -- every step kind has a simulation against `ExecSp`
+  expect "every step kind is in spillKinds" (StepKind.all.all spillKinds.contains)
   -- a plan word outside its function's reserve
   expect "plan word outside the reserve" (!spillPlanOk (plan.map fun (n, p) =>
     (n, p.map fun x => { x with word := x.word + 1000000 })) m res fp)
