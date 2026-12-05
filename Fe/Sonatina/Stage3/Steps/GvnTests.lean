@@ -553,6 +553,12 @@ def ipOut : String := branch "" "" "" ("v30.i1 = phi (0.i1 block1) (1.i1 block2)
 #guard acceptsMut ipIn ipOut [("(0.i1 block1)", "(1.i1 block1)"), ("(0.i1 block1) (1.i1 block2)", "(0.i1 block2) (1.i1 block1)"),
   ("(0.i1 block1)", "(1.i1 block1) (0.i1 block1)")]
 #guard accepts ipIn (branch "" "" "" ("v30.i1 = phi (0.i1 block1) (1.i1 block2);\n" ++ ipTail))
+-- a predecessor listed twice: strict SSA refuses the phi (`Func.cfgOk`: one operand from each predecessor), and the fact's own check
+-- refuses it too (`enter` reads the first operand from `block1`, 1; the check asks every operand from it to be the fold, 0)
+def ipInst : H.HInst := .base (.cast .bitcast (.var 20) (.int 1))
+#guard match read ipOut, read (ipOut.replace "(0.i1 block1)" "(1.i1 block1) (0.i1 block1)") with
+  | .ok g, .ok g' => Gvn.phiOk g [] [(30, ipInst)] 30 ipInst && !Gvn.phiOk g' [] [(30, ipInst)] 30 ipInst
+  | _, _ => false
 -- the operands in another order than the phi read: paired by block
 #guard accepts ipIn (branch "" "" "" ("v30.i1 = phi (1.i1 block2) (0.i1 block1);\n" ++ ipTail))
 -- an operand not in scope at the end of its predecessor (`v40` is defined in the sibling `block2`): the input with the inserted phi is
@@ -589,6 +595,15 @@ def selfOut : String := loop "v30.i1 = phi (0.i1 block0) (v30 block2);\nv20.i256
 -- an instruction that reads a value defined in the phi's block (`v26`, after the phis): no fact at the block's entry speaks of it
 #guard rejects "not in scope at the entry" (branch "" "" "" "v20.i256 = phi (0.i256 block1) (1.i256 block2);\nv26.i256 = add v2 1.i256;\nv21.i256 = sub v20 v26;\nreturn v21;")
   (branch "" "" "" "v30.i256 = phi (0.i256 block1) (0.i256 block2);\nv20.i256 = phi (0.i256 block1) (1.i256 block2);\nv26.i256 = add v2 1.i256;\nreturn v30;")
+
+-- the same in a loop, where each operand's check holds: `v26 = add v20 1` is defined in the header after its phis, and `ψ` would be
+-- `mul v20 v26` with the `v26` of the previous pass (from the latch, `v28 = mul v22 v26`; from the preheader, `mul 0 v26` is 0).  With
+-- `v20` stepping by 1, `ψ` is `v22 * v22` where `v21` is `v22 * (v22 + 1)`: refused
+#guard rejects "not in scope at the entry"
+  (loop "v20.i256 = phi (0.i256 block0) (v22 block2);\nv26.i256 = add v20 1.i256;\nv21.i256 = mul v20 v26;\nbr v11 block2 block3;"
+    "v22.i256 = add v20 1.i256;\nv28.i256 = mul v22 v26;" "return v21;")
+  (loop "v30.i256 = phi (0.i256 block0) (v28 block2);\nv20.i256 = phi (0.i256 block0) (v22 block2);\nv26.i256 = add v20 1.i256;\nbr v11 block2 block3;"
+    "v22.i256 = add v20 1.i256;\nv28.i256 = mul v22 v26;" "return v30;")
 
 -- the cast round trip (c6, Modexp root, Mandelbrot): `trunc (zext x i256) i1` and `trunc (bitcast x i256) i1` of `v11 : i1` are `v11`
 def c6In : String := branch "" "v40.i256 = zext v11 i256;" "v41.i256 = bitcast v11 i256;"
