@@ -1,12 +1,13 @@
 import Fe.Sonatina.Cfg.RangeWord
 import Fe.Sonatina.Stage3.Steps.AliasGenV
-import Fe.Sonatina.Stage3.Steps.KbAlias
+import Fe.Sonatina.Stage3.Steps.KbClaims
 
 /-!
 # The claims of the range library along a run, at the relation that carries pointer validity (`s3/wordclaims`)
 
-`KbAlias.claimsClient` carries the integer claims `R` of a function along its run (`Facts.Holds`, state-free).  `claimsClientV` carries
-them and the claims about the words `RW` (`Facts.WHolds st e`, `Cfg/RangeWord.lean`), whose truth depends on the state: it is a client of
+`claimsClientV` carries the integer claims `R` of a function along its run (`Facts.Holds`, state-free: `KbAlias.RBlk`,
+`KbAlias.holds_enter`) and the claims about the words `RW` (`Facts.WHolds st e`, `Cfg/RangeWord.lean`), whose truth depends on the
+state: it is a client of
 the alias layer at `SimInv.eqSubV` (`AliasGen.ClientV`), which hands it the validity of the environment at the state's blocks and the
 extension of the state (`State.Ext`) at every statement and call, so the words of the values in scope do not change (`Facts.WHolds.ext`).
 A checker of the entries `L` supplies `ClaimsHidV`: each statement completes the entries it is the location of, from both claims.

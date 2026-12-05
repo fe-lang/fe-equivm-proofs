@@ -6,8 +6,8 @@ import Fe.Sonatina.Stage3.Steps.KbAlias
 
 Two tests of `AliasGen.aliasSimV_gen`, the aliases at `Rel.eqSubV` (`SimInv.eqSubV`):
 
-* `kbAlias_simV`: the state-free client of `KbAlias` works at the new relation unchanged (`Client.toVAt`), so `known_bits_simplify`'s
-  alias hop is a `FuncSimV` as it is a `FuncSim` (`KbAlias.aliasSim`).
+* `kbAlias_simV`: `known_bits_simplify`'s alias hop is a `FuncSimV` (`KbAlias.aliasSim`: its client carries the integer claims,
+  the claims about the words and the facts of the guarded difference at `SimInv.eqSubV`).
 * `stateClient`: a client whose facts read the state (`EnvValid` of the environment at the state's blocks, `MemValid` of the state),
   for the empty list of aliases.  Each field takes the invariant the layer keeps (`S.V e st`, after a statement or a call
   `S.V e₁ st'`, after entering a block by the layer's `enter`) instead of proving it again: `aliasSimV_gen_nil`.
@@ -20,14 +20,14 @@ open Fe.Sonatina.Cfg.RangeH
 open Fe.Sonatina.Stage3.Place.ImmFold
 open Fe.Sonatina.Stage3.Place.AliasGen
 
-/-! ## The checker's state-free client -/
+/-! ## The checker's client -/
 
-/-- `KbAlias.aliasSim` at `Rel.eqSubV`: the aliases substituted, for the call relations that keep pointers valid, where the calldata
+/-- `KbAlias.aliasSim`: the aliases substituted, at `Rel.eqSubV`, for the call relations that keep pointers valid, where the calldata
     fits. -/
 theorem kbAlias_simV {f : HFunc} {R : Hint} {L : List (Nat × Operand)} (hP : hPre f = true)
     (hW : KbAlias.Wf f R L) (hok : hintOk f R = true) (c : H.Ctx) (I : ExecutionEnv) (hcf : CalldataFits I) :
     FuncSimV c I (mapFunc L f) f :=
-  aliasSimV_gen hP hW.locatedDef.located (hW.locatedDef.covered hP) ((KbAlias.client hP hW hok hcf).toVAt (SimInv.eqSubV c I))
+  KbAlias.aliasSim hP hW hok c I hcf
 
 /-! ## A client that reads the state -/
 

@@ -8,7 +8,7 @@ import Fe.Sonatina.Stage3.Steps.UpdateF
 Sonatina's `sccp` replaces a `gep` whose indices are all the constant zero by a `bitcast` of its base (`SimplifyAction::Bitcast`,
 `crates/codegen/src/optim/sccp.rs`): `d.*T = gep b 0.i64 0.i64` becomes `d.*T = bitcast b *T`, the result id unchanged.
 `GepFold.checkFunc structs f f'` checks that `f'` is `f` with some such statements rewritten, and `checkFunc_sound` that a pair it
-accepts is a refinement (`FuncSim` at `Rel.eqSub`: the same environments and states, as `KbAlias`'s first hop).
+accepts is a refinement (`FuncSim` at `Rel.eqSub`: the same environments and states).
 
 **What `checkFunc` checks.**  `mapFunc structs G f` rewrites each statement of `f` that is *eligible* and whose result is among
 `G`; `checkFunc structs f f'` is `mapFunc structs G f = f'` for the `G` that `guess` reads off `f'` (the results `f'` defines by a

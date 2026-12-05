@@ -51,6 +51,7 @@ import Fe.Sonatina.Stage3.Steps.LsrKernel
 import Fe.Sonatina.Stage3.Steps.BranchPruneRange
 import Fe.Sonatina.Stage3.Steps.BranchPruneRangeKernel
 import Fe.Sonatina.Stage3.Steps.RangeWordKernel
+import Fe.Sonatina.Stage3.Steps.KbGuardKernel
 import Fe.Sonatina.Cfg.BrConst
 import Fe.Sonatina.Cfg.PtrAgree
 import Fe.Sonatina.Cfg.RelValidTests
@@ -173,7 +174,7 @@ language and at H) and its step form `Tunnel.secCheckUpdate_sound`, `Tunnel.chec
 `Cfg.ExecBodyO.valid`, `Cfg.ExecFunc.valid_calls`, `Cfg.execFunc_valid`, `Cfg.entry_valid`: `Cfg/PtrValid*.lean`), so that a pure instruction gives the same
 result at two states of a run (`H.stepInst_pure_agree`: `Cfg/PtrAgree.lean`), and a simulation relation that carries it, `Rel.eqSubV` (`Cfg/RelValid.lean`: its fundamental law
 `Rel.eqSubV_fund`, `FuncSim.ofEqSub` from a simulation at `Rel.eqSub` to `FuncSimV`, `FuncSimV.trans`, the section lemma `secRefinesIfH_of_funcSimV`, with
-`CallLe.eqSubV_of_valid` and the test `RelValidTests.sec_refines`), the alias simulation over a relation (`AliasGen.aliasSim_genV`: the one proof, at `Rel.eqSub` for the state-free clients, at `Rel.eqSubV` as `AliasGen.aliasSimV_gen`, with `AliasGenVTests.kbAlias_simV`: the checker of `known_bits_simplify` at `FuncSimV`), and
+`CallLe.eqSubV_of_valid` and the test `RelValidTests.sec_refines`), the alias simulation over a relation (`AliasGen.aliasSim_genV`: the one proof, at `Rel.eqSub` for the state-free clients, at `Rel.eqSubV` as `AliasGen.aliasSimV_gen`, with `AliasGenVTests.kbAlias_simV`: the checker of `known_bits_simplify` at `FuncSimV`, whose client carries the guarded difference: `RangeH.relAt_sound`, `guard_edge`, `guard_enter`, `gstep_holds`, `gstep_call`, `GFacts.Holds.ext`, with the kernel's check of a real decoder step of corpus v21, `KbAlias.GuardKernel.view_funcSim`), and
 the values it binds fit their declared types (`Cfg.EnvFits.execBodyO`, `Cfg.EnvFits.oneBlock`), which `reuse_terminal_word_buffers`' check uses
 (`Place.ReuseWord`: `reuse_funcSimAt`, `secCheckUpdate_sound`, `checkUpdate_sound`, `checkUpdate_globalsRead`, with the 32-byte block allocated in a block that dominates the store's: every window variable the run binds holds the address of a 32-byte block, `winInv_stmt`, `winInv_body`, `winInv_oneBlock`, and the test `ReuseWord.Tests.dom_funcSimAt`); block merging and the removal of forwarding blocks with phis
 (`Cfg/MergeCheck.lean`, `CfgCleanup`'s merges and bridges): the simulation `Cfg.merge_sim` with its pieces `chain_run`,
@@ -585,6 +586,13 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.KbAlias.holds_enter,
           ``Fe.Sonatina.Stage3.Place.KbAlias.body_map,
           ``Fe.Sonatina.Stage3.Place.KbAlias.checkUpdate_soundIf,
+          ``Fe.Sonatina.Cfg.RangeH.relAt_sound,
+          ``Fe.Sonatina.Cfg.RangeH.guard_edge,
+          ``Fe.Sonatina.Cfg.RangeH.guard_enter,
+          ``Fe.Sonatina.Cfg.RangeH.gstep_holds,
+          ``Fe.Sonatina.Cfg.RangeH.gstep_call,
+          ``Fe.Sonatina.Cfg.RangeH.GFacts.Holds.ext,
+          ``Fe.Sonatina.Stage3.Place.KbAlias.GuardKernel.view_funcSim,
           ``Fe.Sonatina.Cfg.RangeH.binIv_sound,
           ``Fe.Sonatina.Cfg.RangeH.stepFacts_holds,
           ``Fe.Sonatina.Cfg.RangeH.edgeFacts_holds,
