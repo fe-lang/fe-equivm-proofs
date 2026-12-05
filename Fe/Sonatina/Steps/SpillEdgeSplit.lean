@@ -237,9 +237,10 @@ theorem es_funcSim (hwf : f.wf sig syms = true) (hc : checkEdgeSplit mSyn mPre f
   exact this
 
 theorem edgeSplit_stepSp : StepSp .edgeSplit :=
-  StepSp.of_func fun _ _ _ E f _ s _ hw h hname => by
+  StepSp.of_func fun _ _ _ E f _ s _ _ hw h hname => by
     simp only [Steps.checkFunc, Bool.and_eq_true] at h
-    exact es_funcSim hw h.2 E hname
+    obtain ⟨R, hR⟩ := es_funcSim hw h.2 E hname
+    exact ⟨R, fun Cl' Cl hcl _ => hR Cl' Cl hcl⟩
 
 end edgeSplit
 

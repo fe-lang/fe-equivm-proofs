@@ -246,8 +246,9 @@ theorem spilled_section_implements {s t : Sidecar} {hs : HSection}
     ⟨rfl, fun _ => rfl, fun _ => rfl, hpo, hfc⟩
   obtain ⟨r1, hr1, hr1'⟩ := spilled_run_execSp H1 (inh := []) (name := sec.entry) (args := [])
     (fun _ h => absurd h (List.not_mem_nil)) hrun
-  obtain ⟨r2, hr2, hres⟩ := validate_execSp (syms := s.symbolsOf name) hk hv E [] sec.entry [] w₁ r1
-    (by rfl) hr1
+  have hsy : s.symbolsOf name = code.symbols.map (·.1) := by simp [Sidecar.symbolsOf, hcode]
+  obtain ⟨r2, hr2, hres⟩ := validate_execSp (syms := s.symbolsOf name) hk hv E
+    (hsy ▸ lookup_has _ _ code.symbols) [] sec.entry [] w₁ r1 (by rfl) hr1
   have hMm : M.machine = true := by
     simp only [Steps.validate, validateWith, Bool.and_eq_true] at hv
     rw [hM]
