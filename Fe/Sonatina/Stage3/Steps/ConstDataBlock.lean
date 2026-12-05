@@ -159,7 +159,7 @@ structure BlockFacts (fx : Fx) (S : St) (blk blk' : HBlock) (st_in st_out : St) 
   goodOut : Good fx st_out
   extIn : st_in.Ext S
   extOut : st_out.Ext S
-  walk : walkBody fx st_in blk.body blk'.body = .ok (st_out, [])
+  walk : walkBody fx { st_in with fz := fzStart fx blk } blk.body blk'.body = .ok (st_out, [])
   phis : blk'.phis = blk.phis.map (mapPhi S.subOp)
   term : blk'.term = blk.term.mapOps S.subOp
   phiFr : ∀ φ ∈ blk.phis, ∀ q ∈ φ.incoming, ∀ x, q.1 = .var x → fx.fresh x = false
@@ -169,8 +169,10 @@ structure BlockFacts (fx : Fx) (S : St) (blk blk' : HBlock) (st_in st_out : St) 
   termFr : ∀ o ∈ blk.term.ops, ∀ x, o = .var x → fx.fresh x = false
   termNo : ∀ o ∈ blk.term.ops, ∀ x, o = .var x → (S.org.lookup x).isNone = true ∧ (S.agg.lookup x).isNone = true
   stmts : ∀ s ∈ blk.body, (∀ d ∈ s.dsts, DstOk fx d.1) ∧ (∀ o ∈ s.inst.ops, ∀ x, o = .var x → fx.fresh x = false) ∧
-    (∀ n, (s.inst = .base (.symAddr n) ∨ s.inst = .base (.symSize n)) → n ∉ fx.cx.blobs) ∧
-    ∀ d ∈ s.dsts, d.1 ∉ fzOf fx blk
+    (∀ n, (s.inst = .base (.symAddr n) ∨ s.inst = .base (.symSize n)) → n ∉ fx.cx.blobs)
+  /-- The statements bind distinct ids, none frozen where the walk starts (a phi's result or an id the block does not define). -/
+  bodyFz : ∀ s ∈ blk.body, ∀ d ∈ s.dsts, d.1 ∉ fzStart fx blk
+  bodyNd : (blk.body.flatMap fun s => s.dsts.map (·.1)).Nodup
   fzIn : st_in.fz = fzOf fx blk
   phiFz : ∀ φ ∈ blk.phis, φ.dst ∉ fzOf fx blk
   out : ∀ s' ∈ blk'.body, ∀ d ∈ s'.dsts, ¬ S.erased d.1
@@ -195,7 +197,7 @@ theorem block_sim (W : WalkCtx fx S' c I C' C S) {f f' : HFunc} (hP : hPre f = t
       BlockOut fx S'.ctx c I C S st_out ρ f id e σ prev n' := by
   have hF := W.final
   have hwo : WalkOk fx S st_in := BF.good.walkOk hF W.dyn BF.extIn
-  have hfzO : ∀ q ∈ st_out.fz, fx.fresh q = false := fun q hq => BF.good.fzFresh q (by rw [← walkBody_fz _ _ _ _ _ BF.walk]; exact hq)
+  have hfzO : ∀ q ∈ st_out.fz, fx.fresh q = false := BF.goodOut.fzFresh
   -- the input's block entry, the body's relation, the end
   have common : ∀ {e'₁ : HEnv} {o' : BOut H.Val H.State H.Outcome}, (HLang S'.ctx I).enter e' prev blk' = some e'₁ →
       ExecBodyO (HLang S'.ctx I) C' e'₁ blk'.body σ' o' →
@@ -210,8 +212,22 @@ theorem block_sim (W : WalkCtx fx S' c I C' C S) {f f' : HFunc} (hP : hPre f = t
       BF.good.fzFresh (fun φ hφ hq => BF.phiFz φ hφ (BF.fzIn ▸ hq)) hen
     refine ⟨e₁, hen₁, ?_⟩
     have hpi := point_zero (I := I) hP hbi hb hen₁
-    rcases walkBody_sim W hP hb hr hfd BF.stmts blk.body 0 rfl blk'.body st_in st_out ρ e'₁ e₁ σ' σ o' BF.walk BF.good BF.fzIn BF.extOut BF.out
-      hpi hinv₁ hbody with ⟨x, hx, hh⟩ | ⟨x, hh, ho⟩ | ⟨e₂, e'₂, σ₂, σ'₂, ρ', hle, hrun, hinv₂, ho⟩
+    have hfzS : ({ st_in with fz := blk.phis.map (·.dst) ++ st_in.fz } : St) = { st_in with fz := fzStart fx blk } := by
+      rw [BF.fzIn]; rfl
+    have hinvW : Inv fx S'.ctx c S { st_in with fz := fzStart fx blk } ρ e'₁ e₁ σ' σ := by
+      rw [← hfzS]
+      exact hinv₁.fz_extend (fun q hq => by
+          obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hq
+          exact (BF.phiDst φ hφ).1)
+        (fun k hk => hF.ownedFresh k (BF.extIn.ids (BF.good.linOwned k hk)))
+    have hgW : Good fx { st_in with fz := fzStart fx blk } :=
+      BF.good.with_start BF.good.linND BF.good.linOwned fun q hq => by
+        rcases List.mem_append.mp hq with hq | hq
+        · obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hq
+          exact (BF.phiDst φ hφ).1
+        · exact BF.good.fzFresh q (BF.fzIn ▸ hq)
+    rcases walkBody_sim W hP hb hr hfd BF.stmts blk.body 0 rfl blk'.body { st_in with fz := fzStart fx blk } st_out ρ e'₁ e₁ σ' σ o'
+      BF.walk hgW BF.bodyFz BF.bodyNd BF.extOut BF.out hpi hinvW hbody with ⟨x, hx, hh⟩ | ⟨x, hh, ho⟩ | ⟨e₂, e'₂, σ₂, σ'₂, ρ', hle, hrun, hinv₂, ho⟩
     · exact .inl ⟨x, hx, .bodyHalt hb hen₁ hh⟩
     · exact .inr (.inl ⟨x, hh, ho⟩)
     · exact .inr (.inr ⟨e₂, e'₂, σ₂, σ'₂, ρ', hle, hrun, hinv₂, ho⟩)

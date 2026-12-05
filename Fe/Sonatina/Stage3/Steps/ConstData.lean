@@ -191,8 +191,9 @@ structure St where
   owned : List (Nat × Nat) := []
   /-- A value the pass introduced for a window and how many times the output must use it. -/
   scratch : List (Nat × Nat) := []
-  /-- The ids whose value nothing in the current block rebinds: the reference parameters and the ids of the input that the block does not
-      define (it rebinds the ids it defines and the output's fresh ids, nothing else).  The forms may read these. -/
+  /-- The ids whose value nothing in the rest of the current block rebinds: the reference parameters, the ids of the input that the block does not
+      define, the results of its phis and the results of the statements it kept that were walked already (the input is in strict SSA form: an id has
+      one definition, and the block binds the ids it defines once).  The forms may read these. -/
   fz : List Nat := []
 
 def St.subOp (st : St) : Operand → Operand
@@ -806,6 +807,14 @@ where
           if decide (s' = s.mapOps st.subOp) then pure (st, rest) else throw "a statement differs"
         | [] => throw "the output lacks a statement"
 
+/-- The results of a statement the pass keeps, which the output binds to the same ids (a constant statement is removed: its result is erased or
+    renamed). -/
+def keptIds (s : HStmt) : List Nat := if s.inst.isConst then [] else s.dsts.map (·.1)
+
+/-- The walk state after the statement `s`: the ids it keeps are frozen for the rest of the block (the input is in strict SSA form, so nothing
+    binds them again there), and a reference may take one as its index. -/
+def St.freeze (st : St) (s : HStmt) : St := { st with fz := keptIds s ++ st.fz }
+
 /-- A block's statements against the output's, from the leaves up: the state, and what the output has left. -/
 def walkBody (fx : Fx) : St → List HStmt → List HStmt → Except String (St × List HStmt)
   | st, [], bo => pure (skipFresh fx st bo)
@@ -815,7 +824,7 @@ def walkBody (fx : Fx) : St → List HStmt → List HStmt → Except String (St 
     | some st' => walkBody fx st' rest bo
     | none =>
       let (st', bo') ← stepStmt fx st s bo
-      walkBody fx st' rest bo'
+      walkBody fx (st'.freeze s) rest bo'
 
 def hasRef : Ty → Bool
   | .constRef _ => true
@@ -849,8 +858,11 @@ where
 /-- The ids a block defines. -/
 def blockDefs (b : HBlock) : List Nat := b.phis.map (·.dst) ++ b.body.flatMap fun s => s.dsts.map (·.1)
 
-/-- What nothing in the block `b` rebinds: the reference parameters and the ids of the input it does not define. -/
+/-- What nothing in the block `b` rebinds, as it starts: the reference parameters and the ids of the input it does not define. -/
 def fzOf (fx : Fx) (b : HBlock) : List Nat := fx.refParams ++ fx.f.ids.filter fun y => !(blockDefs b).contains y
+
+/-- What the walk of the body of `b` starts with frozen: `fzOf` and the results of its phis (bound before its first statement, never again). -/
+def fzStart (fx : Fx) (b : HBlock) : List Nat := b.phis.map (·.dst) ++ fzOf fx b
 
 /-- The forms that read only the ids `fz` (frozen in a block): the ones that still hold there. -/
 def stableLin (fz : List Nat) (lin : List (Nat × Lin)) : List (Nat × Lin) := lin.filter fun (_, l) => l.stable fz
@@ -894,7 +906,7 @@ def walkBlocks (fx : Fx) (idom : Nat → Option Nat) : St → Ends → List (HBl
     match startOf fx st idom E b with
     | .error e => .error e
     | .ok (l₀, loc₀) =>
-      match walkBody fx { st with lin := l₀, loc := loc₀, fz := fzOf fx b } b.body b'.body with
+      match walkBody fx { st with lin := l₀, loc := loc₀, fz := fzStart fx b } b.body b'.body with
       | .error e => .error e
       | .ok (st1, bo) =>
         if bo.isEmpty then walkBlocks fx idom st1 ((b.id, ⟨l₀, loc₀, st1.lin, st1.loc⟩) :: E) rest
