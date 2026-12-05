@@ -28,9 +28,9 @@ its input (`SummariesOk`, `Summary.lean`).
 `StepSound k`: a step of kind `k` that the check accepts on a well-formed module gives, for
 every function, an output that approximates the input on integers under any oracle that
 approximates itself, returns integers, and never returns from a function the pass's table
-claims does not return (`NoRetHolds`), in any context with the symbols.  `edgeSplit_stepSound`
-(`Cfg/EdgeSplitMSound.lean`, for the check `checkFunc` runs: the shared layer's at the machine IR)
-proves it for `edge_split`, and `StepKind.proved_sound` (`Machine.lean`) for every proved kind;
+claims does not return (`NoRetHolds`), in any context with the symbols.  `stepSound_of_stepSp`
+(`SpillStepSound.lean`) gives it from a kind's simulation against `ExecSp` (`StepSp`), for
+`coalesce_copies` and `edge_split`, and `StepKind.proved_sound` (`Machine.lean`) for every proved kind;
 `validate_sound` takes it as a hypothesis on the allowed kinds.  Within a pass
 every step runs calls by the pass input's semantics, the module the table is checked against;
 C1 (`modRefines_of_funcs`) closes each pass, and passes compose by `ModRefines.trans`.

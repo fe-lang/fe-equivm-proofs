@@ -12,8 +12,9 @@ branch passes share it.  `approx_runTerm`: a terminator `termRel P` accepts, run
 that binds less, approximates the input's, targets related by `P`, when the input's operands are
 integers (a collapsed branch's condition is defined by the definedness invariant, `Defined.lean`).
 
-The check of `edge_split` and its proof are the shared layer's (`Cfg/EdgeSplit.lean`), at the
-machine IR in `Cfg/EdgeSplitM.lean` (the check) and `Cfg/EdgeSplitMSound.lean` (`edgeSplit_stepSound`).
+The check of `edge_split` is the shared layer's (`Cfg/EdgeSplit.lean`), at the machine IR in
+`Cfg/EdgeSplitM.lean`; its proof is `edgeSplit_stepSp` (`SpillEdgeSplit.lean`), from which
+`edgeSplit_stepSound` follows (`SpillStepSound.lean`).
 -/
 
 namespace Fe.Sonatina.Steps
