@@ -1,7 +1,6 @@
-import Fe.Sonatina.Cfg.EdgeSplitMSound
+import Fe.Sonatina.Steps.SpillStepSound
 import Fe.Sonatina.Steps.CfgCleanupSound
 import Fe.Sonatina.Steps.BranchCanonSound
-import Fe.Sonatina.Steps.CoalesceSound
 import Fe.Sonatina.Steps.LowerSwitchesSound
 import Fe.Sonatina.Steps.AdceSound
 import Fe.Sonatina.Steps.SchemasStepSound
