@@ -4,11 +4,13 @@ import Fe.Sonatina.Stage3.Steps.RangeRecord
 /-!
 # Tests of the compiler's claims as the seed of the checker's (`KbAlias.recordsOf`, `Group.kbAliasAs`, `s3/kb3`)
 
-A loop counter `v1 = phi (0, v6)` with the guard `lt v1 8`: the claims derived from the statements start from the entry edge
-(`[0, 0]`), which the back edge breaks, so none is left and the mask `and (shl 3 v1) (2 ^ 64 - 1)` is not redundant.  The
-compiler's claim `v1 ∈ [0, 8]` at the header is inductive, and `hintOk` checks it, so the mask is.  A claim that is not inductive
-(`v1 ∈ [0, 7]`) leaves the pair refused.  The loop stores `add v5 v0`, so every bit of the mask's value is read and the check of a
-demand round (`KbDemand`, which reads nothing of an undemanded value) does not take the pair either.
+A loop counter `v1 = phi (0, v6)` with the guard `lt v1 8`: the forward claims start from the entry edge (`[0, 0]`), which the back
+edge breaks; the claims around loops (`RangeH.loopHintT`) find `v1 ∈ [0, 8]` at the header from the guard, so the mask
+`and (shl 3 v1) (2 ^ 64 - 1)` is redundant with no record, and a recorded claim that is not inductive is dropped without effect.  With the
+guard `ne v1 8` no interval bound comes back from the edges (`8` is no end of the widened claim), and only the compiler's claim
+`v1 ∈ [0, 8]` at the header, inductive (`hintOk` checks it: the edge where `v1 ≠ 8` drops the end `8`), makes the mask redundant; a claim
+that is not inductive (`v1 ∈ [0, 7]`) leaves the pair refused.  The loop stores `add v5 v0`, so every bit of the mask's value is read and
+the check of a demand round (`KbDemand`, which reads nothing of an undemanded value) does not take the pair either.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.KbAlias.Tests
@@ -77,10 +79,18 @@ func private %main(v0.i256) -> i256 {
 /-- The compiler's claim: `v1` is in `[0, 8]` at the entry of block 1. -/
 def loopRecord : Hint := [(1, [(1, ⟨0, 8⟩)])]
 
-#guard rejectsWith [] loopPre loopPost
+#guard acceptsWith [] loopPre loopPost
 #guard acceptsWith loopRecord loopPre loopPost
-#guard rejectsWith [(1, [(1, ⟨0, 7⟩)])] loopPre loopPost
-#guard rejectsWith [(1, [(1, ⟨0, 0⟩)])] loopPre loopPost
+#guard acceptsWith [(1, [(1, ⟨0, 7⟩)])] loopPre loopPost
+#guard acceptsWith [(1, [(1, ⟨0, 0⟩)])] loopPre loopPost
+
+/-- The same loop exiting on `ne v1 8`. -/
+def loopNe (s : String) : String := s.replace "v2.i1 = lt v1 8.i256;" "v2.i1 = ne v1 8.i256;"
+
+#guard rejectsWith [] (loopNe loopPre) (loopNe loopPost)
+#guard acceptsWith loopRecord (loopNe loopPre) (loopNe loopPost)
+#guard rejectsWith [(1, [(1, ⟨0, 7⟩)])] (loopNe loopPre) (loopNe loopPost)
+#guard rejectsWith [(1, [(1, ⟨0, 0⟩)])] (loopNe loopPre) (loopNe loopPost)
 
 /-- A recorded claim that is not inductive is dropped and does not hide the derived one: `v5 = and v0 255` has the derived claim
     `[0, 255]` at block 1, so `and v5 255` is redundant, with the record's `[0, 1]` for `v5` (stronger, not inductive) as well. -/
@@ -167,11 +177,14 @@ func private %main() -> i256 {
 -- a mask that is not redundant stays refused with any of these records
 #guard rejectsWith [(0, []), (1, [(5, ⟨0, 1⟩)]), (2, [])] (upPre.replace "and v5 255" "and v5 127") upPost
 
-/-- With no record the claims are the record-free ones, and a record never loses one of them. -/
+/-- With no record the claims are the record-free ones (and, in a loop, the claims around it), and a record never loses one of them. -/
 def claimsOf (record : Hint) (pre : String) : Hint := deriveHint (readMod [] pre).2.2 record
 
 #guard claimsOf [] upPre == prune (readMod [] upPre).2.2 40 (candidate (readMod [] upPre).2.2 [])
-#guard claimsOf [] loopPre == prune (readMod [] loopPre).2.2 40 (candidate (readMod [] loopPre).2.2 [])
+#guard recordHintT .int (readMod [] loopPre).2.2 [] == prune (readMod [] loopPre).2.2 40 (candidate (readMod [] loopPre).2.2 [])
+#guard (claimsOf [] loopPre).atLeast (recordHintT .int (readMod [] loopPre).2.2 [])
+-- the claim around the loop: `v1 ∈ [0, 8]` at the header
+#guard ((claimsOf [] loopPre).get 1).lookup 1 == some ⟨0, 8⟩
 #guard (claimsOf [(0, []), (1, [(5, ⟨0, 1⟩)]), (2, [])] upPre).atLeast (claimsOf [] upPre)
 #guard (claimsOf loopRecord loopPre).atLeast (claimsOf [] loopPre)
 #guard meetAll [(1, ⟨0, 9⟩), (2, ⟨3, 4⟩), (1, ⟨2, 20⟩)] == [(1, ⟨2, 9⟩), (2, ⟨3, 4⟩)]

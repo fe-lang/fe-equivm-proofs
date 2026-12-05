@@ -10,7 +10,10 @@ statement is the fold of `stepFacts` over the statements before it (`factsTake`)
 
 `deriveHint f record` is how the checker finds `R`: it is not trusted, only its result is checked by `hintOk`.  It takes the
 facts of each block, in reverse postorder, from its predecessors that come before it in the order; for a block `record` has a
-claim for it takes the record's; then it deletes the claims that are not inductive until none is left to delete.
+claim for it takes the record's; then it deletes the claims that are not inductive until none is left to delete (`recordHintT`).
+Around loops (`loopHintT`) it also joins each block's claims with what every predecessor gives, back edges included, to a fixpoint,
+widening a loop header's claim that still grows, then narrows with the edges (a loop's exit test gives the bound back); the two are
+met, and the meet is kept only if it claims at least what `recordHintT` does.
 
 Each of these is stated for a `Transfer` (`factsTakeT`, `exitFactsT`, `hintOkT`, `candidateT`, `pruneT`, `deriveHintT`): the transfer
 of the claims over a statement and the claims the entry block may make.  The integer claims are `Transfer.int` (`stepFacts`, none),
@@ -671,7 +674,7 @@ def meetHints (A B : Hint) : Hint :=
 def Hint.atLeast (M A : Hint) : Bool :=
   A.all fun (b, fa) => fa.all fun p => ((M.get b).lookup p.1).any (·.subset p.2)
 
-/-- The claims of `f`, found from the record's (untrusted: `hintOk` checks them).
+/-- The claims of `f` from its forward edges and the record's (untrusted: `hintOk` checks them).
 
     Two systems are derived and pruned SEPARATELY: `A` with no record (what the statements give alone) and `B` seeded with the
     record; the result is their per-value meet.  So the record can only add to what is claimed without it: a recorded claim that
@@ -680,10 +683,84 @@ def Hint.atLeast (M A : Hint) : Bool :=
     other.  The meet of two inductive systems is inductive, because the transfer along an edge is monotone in the claims (the
     facts computed from the meet are inside those computed from `A` and inside those computed from `B`); the last `prune` is a
     safety net, and if it ever weakens a claim of `A` the result is `A` itself.  With an empty record `B` is `A`. -/
-def deriveHintT (T : Transfer) (f : HFunc) (record : Hint) : Hint :=
+def recordHintT (T : Transfer) (f : HFunc) (record : Hint) : Hint :=
   let A := pruneT T f 40 (candidateT T f [])
   let M := pruneT T f 40 (meetHints A (pruneT T f 40 (candidateT T f record)))
   if M.atLeast A then M else A
+
+/-! ## Claims around loops -/
+
+/-- The loop headers: the blocks with a reachable predecessor that is not earlier in the reverse postorder `order` (a back edge). -/
+def loopHeaders (f : HFunc) (reach : Steps.NatMap Unit) (order : List Nat) : List Nat :=
+  order.filter fun b => (predsOf f b).any fun q => (reach.find? q.id).isSome && order.idxOf b ≤ order.idxOf q.id
+
+/-- `new` widened against `old`: an end that moved out goes to the end of the word. -/
+def widenIvs (old new : List (Nat × Iv)) : List (Nat × Iv) :=
+  new.map fun (v, j) => match old.lookup v with
+    | some i => (v, ⟨if j.lo < i.lo then 0 else j.lo, if i.hi < j.hi then 2 ^ 256 - 1 else j.hi⟩)
+    | none => (v, j)
+
+/-- What each reachable predecessor of `blk` gives it, along its edge and through the phis, by the transfer `T` from `R`. -/
+def predFacts (T : Transfer) (f : HFunc) (reach : Steps.NatMap Unit) (R : Hint) (blk : HBlock) : List (List (Nat × Iv)) :=
+  ((predsOf f blk.id).filter fun q => (reach.find? q.id).isSome).map fun q =>
+    enterFacts (edgeFacts (exitFactsT T R q) q.term blk.id) blk q.id
+
+/-- One round in reverse postorder (a block sees this round's claims of the blocks before it): each block's claims, but the entry
+    block's, joined with what its reachable predecessors give, back edges included; a loop header's widened when `w`. -/
+def growRound (T : Transfer) (f : HFunc) (reach : Steps.NatMap Unit) (order hdrs : List Nat) (w : Bool) (R : Hint) : Hint :=
+  order.foldl (fun R b => match f.block? b with
+    | none => R
+    | some blk =>
+      if f.blocks.head?.map (·.id) == some b then R else
+      let old := R.get b
+      let j := (predFacts T f reach R blk).foldl joinIv old
+      let new := if w && hdrs.contains b then widenIvs old j else j
+      R.map fun p => if p.1 == b then (b, new) else p) R
+
+/-- `growRound` until nothing changes (`n` rounds at most), widening at the loop headers from round `delay` on. -/
+def growT (T : Transfer) (f : HFunc) (reach : Steps.NatMap Unit) (order hdrs : List Nat) (delay : Nat) :
+    Nat → Nat → Hint → Hint
+  | 0, _, R => R
+  | n + 1, r, R =>
+    let R' := growRound T f reach order hdrs (decide (delay ≤ r)) R
+    if R' == R then R else growT T f reach order hdrs delay n (r + 1) R'
+
+/-- One narrowing sweep in reverse postorder: each claim met with the join of what the reachable predecessors give (the edges give
+    back the bounds the widening lost, as the exit test of a loop). -/
+def narrowRound (T : Transfer) (f : HFunc) (reach : Steps.NatMap Unit) (order : List Nat) (R : Hint) : Hint :=
+  order.foldl (fun R b => match f.block? b with
+    | none => R
+    | some blk =>
+      if f.blocks.head?.map (·.id) == some b then R else
+      match predFacts T f reach R blk with
+      | [] => R
+      | g :: gs =>
+        let j := gs.foldl joinIv g
+        let new := (R.get b).filterMap fun (v, i) => (j.lookup v).map fun i' => (v, i.meet i')
+        R.map fun p => if p.1 == b then (b, new) else p) R
+
+/-- `narrowRound` until nothing changes, `n` sweeps at most. -/
+def narrowT (T : Transfer) (f : HFunc) (reach : Steps.NatMap Unit) (order : List Nat) : Nat → Hint → Hint
+  | 0, R => R
+  | n + 1, R =>
+    let R' := narrowRound T f reach order R
+    if R' == R then R else narrowT T f reach order n R'
+
+/-- The claims of `f` around its loops: from the forward candidate, rounds over every edge (a loop header joins what its back edges
+    give) to a fixpoint, widening a loop header's claim that still grows after two rounds to the end of the word, then narrowing sweeps
+    that give back the bounds the edges carry (a loop's exit test), pruned. -/
+def loopHintT (T : Transfer) (f : HFunc) : Hint :=
+  let reach := f.dom.reach
+  let order := rpo f
+  pruneT T f 40 (narrowT T f reach order 2 (growT T f reach order (loopHeaders f reach order) 2 30 0 (candidateT T f [])))
+
+/-- The claims of `f` (untrusted: `hintOk` checks them): the forward claims with the record's (`recordHintT`), met with the claims around
+    loops (`loopHintT`), kept only if the meet claims at least what the first does (`Hint.atLeast`), so that no claim of
+    `recordHintT` is lost, whatever the loops give. -/
+def deriveHintT (T : Transfer) (f : HFunc) (record : Hint) : Hint :=
+  let R0 := recordHintT T f record
+  let M := pruneT T f 40 (meetHints R0 (loopHintT T f))
+  if M.atLeast R0 then M else R0
 
 /-- The integer claims from the earlier predecessors (`candidateT`). -/
 def candidate (f : HFunc) (record : Hint) : Hint := candidateT .int f record

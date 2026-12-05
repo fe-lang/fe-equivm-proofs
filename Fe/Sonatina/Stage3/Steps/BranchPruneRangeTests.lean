@@ -243,13 +243,14 @@ func private %f() -> i256 {
 #guard rejects "strict SSA" (input "v1.i1 = lt v5 256.i256;\n        v1.i1 = lt v5 256.i256;" "br v1 block1 block2;")
   (pruned "v1.i1 = lt v5 256.i256;" "block1" b1)
 
-/-! ## A loop header's claim from the compiler's record
+/-! ## A loop header's claim
 
-A counter `v1 = phi (0, v6)` with `v6 = and (add v1 1) 7` and the guard `lt v1 8`.  The claims derived from the statements start from
-the entry edge (`v1 ∈ [0, 0]`), which the back edge (`v6 ∈ [0, 7]`) breaks, so none is left at the header and the guard is not decided.  The
-compiler's claim `v1 ∈ [0, 7]` at the header is inductive (the entry edge gives `[0, 0]`, the back edge `[0, 7]`), `hintOk` checks it, and
-the guard is true.  A claim that is not inductive (`[0, 6]`, `[0, 0]`) is dropped, one that is inductive but does not decide the guard (`[0, 8]`)
-leaves it open: in each case the pair is refused.  The record is a seed, never trusted.
+A counter `v1 = phi (0, v6)` with `v6 = and (add v1 1) 7` and the guard `lt v1 8`.  The forward claims start from the entry edge
+(`v1 ∈ [0, 0]`), which the back edge (`v6 ∈ [0, 7]`) breaks; the claims around loops (`RangeH.loopHintT`: every edge, back edges included)
+find `v1 ∈ [0, 7]` at the header, `hintOk` checks it, and the guard is true, with no record.  The compiler's claim `v1 ∈ [0, 7]` is inductive
+and agrees; a recorded claim that is not inductive (`[0, 6]`, `[0, 0]`) is dropped, one that does not decide the guard (`[0, 8]`) is met with
+the derived one: none of them changes the verdict.  The record is a seed, never trusted.  A loop whose claim only the record gives:
+`RangeLoopTests`.
 -/
 
 def runR (record : Hint) (f f' : String) : Except String (Bool × Option String) := do
@@ -306,20 +307,22 @@ func private %f() -> i256 {
 
 #guard blocks (counter "br v2 block2 block3;") == some [0, 1, 2, 3]
 #guard blocks counterPruned == some [0, 1, 2]
--- no claim at the header without the record
-#guard refusesR [] (counter "br v2 block2 block3;") counterPruned
+-- the claim at the header without the record
+#guard acceptsR [] (counter "br v2 block2 block3;") counterPruned
 -- the compiler's claim is inductive and decides the guard
 #guard acceptsR [(1, [(1, ⟨0, 7⟩)])] (counter "br v2 block2 block3;") counterPruned
 -- the guard decided true: the jump to the other target is refused
 #guard refusesR [(1, [(1, ⟨0, 7⟩)])] (counter "br v2 block2 block3;")
   (counterPruned.replace "jump block2;\n\n    block2:" "jump block3;\n\n    block2:")
--- a claim that is not inductive is dropped, one that does not decide the guard leaves it open
-#guard refusesR [(1, [(1, ⟨0, 6⟩)])] (counter "br v2 block2 block3;") counterPruned
-#guard refusesR [(1, [(1, ⟨0, 0⟩)])] (counter "br v2 block2 block3;") counterPruned
-#guard refusesR [(1, [(1, ⟨0, 8⟩)])] (counter "br v2 block2 block3;") counterPruned
+#guard refusesR [] (counter "br v2 block2 block3;")
+  (counterPruned.replace "jump block2;\n\n    block2:" "jump block3;\n\n    block2:")
+-- a claim that is not inductive is dropped, one that does not decide the guard is met with the derived one
+#guard acceptsR [(1, [(1, ⟨0, 6⟩)])] (counter "br v2 block2 block3;") counterPruned
+#guard acceptsR [(1, [(1, ⟨0, 0⟩)])] (counter "br v2 block2 block3;") counterPruned
+#guard acceptsR [(1, [(1, ⟨0, 8⟩)])] (counter "br v2 block2 block3;") counterPruned
 -- a claim about another block or value claims nothing at the header
-#guard refusesR [(2, [(1, ⟨0, 7⟩)])] (counter "br v2 block2 block3;") counterPruned
-#guard refusesR [(1, [(4, ⟨0, 7⟩)])] (counter "br v2 block2 block3;") counterPruned
+#guard acceptsR [(2, [(1, ⟨0, 7⟩)])] (counter "br v2 block2 block3;") counterPruned
+#guard acceptsR [(1, [(4, ⟨0, 7⟩)])] (counter "br v2 block2 block3;") counterPruned
 
 /-! ## A recorded claim the check cannot keep does not hide a derived one
 
