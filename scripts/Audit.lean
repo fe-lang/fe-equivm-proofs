@@ -57,6 +57,7 @@ import Fe.Sonatina.Stage3.Steps.LsrPKernel
 import Fe.Sonatina.Stage3.Steps.LoadStore
 import Fe.Sonatina.Stage3.Steps.LsKernel
 import Fe.Sonatina.Stage3.Steps.LsKernelB
+import Fe.Sonatina.Stage3.Steps.TrivPhiKernel
 import Fe.Sonatina.Stage3.Steps.BranchPruneRange
 import Fe.Sonatina.Stage3.Steps.BranchPruneRangeKernel
 import Fe.Sonatina.Stage3.Steps.RangeWordKernel
@@ -664,11 +665,8 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.AggSplit.aliasSim,
           ``Fe.Sonatina.Stage3.Place.AggSplit.checkFunc_sound,
           ``Fe.Sonatina.Stage3.Place.AggSplit.checkUpdate_sound,
-          ``Fe.Sonatina.Stage3.Place.TrivPhi.enter_get,
-          ``Fe.Sonatina.Stage3.Place.TrivPhi.zinv_enter,
-          ``Fe.Sonatina.Stage3.Place.TrivPhi.oneBlock_map,
-          ``Fe.Sonatina.Stage3.Place.TrivPhi.trivPhi_funcSim,
           ``Fe.Sonatina.Stage3.Place.TrivPhi.checkFunc_sound,
+          ``Fe.Sonatina.Stage3.Place.TrivPhi.Kernel.tested_funcSim,
           ``Fe.Sonatina.Stage3.Place.TrivPhi.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.TrivPhi.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.TrivPhi.checkUpdate_globalsRead,
