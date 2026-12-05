@@ -1,5 +1,5 @@
 import Fe.Sonatina.Steps.Wf
-import Fe.Sonatina.Steps.Sim
+import Fe.Sonatina.Steps.Oracle
 
 /-!
 # The definedness invariant (design §5.3, review M-1)

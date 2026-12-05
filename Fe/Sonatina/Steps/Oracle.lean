@@ -19,8 +19,8 @@ Every comparison is on integer arguments, with oracles that return integers on i
 (`Oracle.IntRet`): a machine function is called with integers and its values are integers
 (`runFunc_intRet`), which a checker that drops an evaluation needs (`Steps/NOTES.md`).
 
-`Sim` is the simulation schema every step kind uses: a relation on block states preserved by
-one output block against any number of input blocks.
+A block state (`BState`) is the environment, the block entered from and the block: the simulations
+of the step kinds (`SimSp`, `SpillSteps.lean`) relate those of an output function and its input.
 -/
 
 namespace Fe.Sonatina.Steps
@@ -100,6 +100,9 @@ def runTerm (env : Env) : Term → FeM Next
   | .unreachable => do
     let e ← trap
     nomatch e
+
+/-- A block state: the environment, the block entered from, the block. -/
+abbrev BState := Env × Option Nat × Nat
 
 /-- One block: enter block `id` of `f` from `prev`, run its statements with calls by `o`, and
     its terminator. -/
@@ -312,20 +315,6 @@ theorem admissible_approx {α : Type} (R : α → α → Prop) (t : FeM α) (con
     funext x
     apply propext
     exact ⟨fun hx I w' hc w hw => hx hc I w' w hw, fun hx hc I w' w hw => hx I w' hc w hw⟩
-  rw [e]; exact h
-
-/-- Approximating each of a family of runs, under conditions, is admissible. -/
-theorem admissible_approx_forall {α A : Type} (R : α → α → Prop) (t : A → FeM α)
-    (cond : A → Prop) : admissible (fun x : FeM α => ∀ a, cond a → Approx R x (t a)) := by
-  have h := Fe.M.admissible_outcome (α := α)
-    (fun I w' r => ∀ a, cond a → ∀ w, WRel w' w → ResRel R r ((t a).exec I w))
-    (fun _ _ _ _ _ _ => trivial)
-  have e : (fun x : FeM α => ∀ a, cond a → Approx R x (t a)) =
-      fun x => ∀ I w', (fun I w' r => ∀ a, cond a → ∀ w, WRel w' w → ResRel R r ((t a).exec I w))
-        I w' (x.exec I w') := by
-    funext x
-    apply propext
-    exact ⟨fun hx I w' a hc w hw => hx a hc I w' w hw, fun hx a hc I w' w hw => hx I w' a hc w hw⟩
   rw [e]; exact h
 
 theorem admissible_approx' {α : Type} (R : α → α → Prop) (t : FeM α) :

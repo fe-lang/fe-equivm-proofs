@@ -9,23 +9,22 @@ Design: `fe-correctness-scratch/provable-pipeline/m1/design.md` (with section 10
 | `Refine.lean` (existing) | `EndsAsP`, `ImplementsP`, `ImplementsDeployP`, transitivity, `RefinesOn.of_implementsP`, `RefinesDeploy.of_implementsP` |
 | `Mem.lean` | `write_getD`, `MemEq`, `MemEq.write` (Mem0), `WRel`, `ExitRel`, `ResRel`, `Approx` (the order `⊑`), Mem0 for every model-library primitive |
 | `Prim.lean` | `Inst.machine`/`Func.machine` (no `evm_malloc`, `alloca`, aggregates), `EnvSub`, operand evaluation as `lift`, `Approx.runInst`, `approx_auto`; integer values (`IntVals`, `EnvInt`, `Returns`, `Total`, `Approx.strengthen`, `returns_runInst`, `returns_bind`, `returns_enter`) |
-| `Oracle.lean` | `runStmtO`/`runBodyO`/`stepBlock`/`runBlocksO`/`runFuncO`, `runBlocks_iter`, `runFunc_approx`, `runFunc_intRet`, `runFunc_ctx` (C0 and reflexivity), `runFuncO_approx`, `Ctx.Has`, `ModRefines syms`, `FuncRef`, C1 `modRefines_of_funcs`; `Oracle.IntRet` |
+| `Oracle.lean` | `runStmtO`/`runBodyO`/`BState`, `stepBlock`/`runBlocksO`/`runFuncO`, `runBlocks_iter`, `runFunc_approx`, `runFunc_intRet`, `runFunc_ctx` (C0 and reflexivity), `runFuncO_approx`, `Ctx.Has`, `ModRefines syms`, `FuncRef`, C1 `modRefines_of_funcs`; `Oracle.IntRet` |
 | `Wf.lean` | `Func.wf`, `Module.wf`, `FuncSnap.wf` (review C-6), `VFunc`, `defsOf`, `ssa` (review H-1, M-1), `DomAt`, `useOk_sound`, `phiUseOk_sound` |
 | `Defined.lean` | the definedness invariant: `BlockInv`, `PointInv`, `stepBlock_inv`, `Reaches`, `reaches_inv`, `defined`, `term_defined`, `phis_defined` |
-| `Sim.lean` | `Sim`, `Sim.approx`, `Sim.of_steps_env` (a stutter step may bind), `Sim.of_steps` |
 | `NatMap.lean` | bit trie, `find?_insert`, `find?_ofList`, `find?_ofListBy` |
 | `Eq.lean` | `DecidableEq` for the IR |
 | `EdgeSplit.lean` | `optRel`, `termRel` (terminators slot by slot, shared with `cfg_cleanup`), `NextTgt`, `approx_runTerm`; the `edge_split` check and proof are the shared layer's: `Cfg/EdgeSplit.lean` (generic), `Cfg/EdgeSplitM.lean` (`mPre`, so `checkFunc` runs `Cfg.checkEdgeSplit Cfg.mSyn Cfg.mPre`); the proof is `SpillEdgeSplit.lean` (`edgeSplit_stepSp`), and `edgeSplit_stepSound` follows (`SpillStepSound.lean`) |
 | `Summary.lean` | `noRet`, `trimIdx`, `cut`, `liveSet`, `noRetOk`, `SummariesOk`, `NoRetHolds`, `summariesOk_sound` |
 | `CfgCleanup.lean` | `Inst.mapOps`/`Term.mapOps`, `CCtx` (the check's context), `sigmaOf`, `walk`, `slotOk`, `linkOk`, `chainFrom`, `blockOk`, `blockIdsOk`, `checkCfgCleanup` |
-| `Run.lean` | lemmas the simulations share: `Inst.mapOps`/`Term.mapOps`, `inc`, `Fol`, `enterOpt`, binding lemmas, `UniqueDefs`, `DomTree.anc_antisymm`, `phi_has_pred`, `blockInv_of_point`, `enter_total`, `DomSub` |
+| `Run.lean` | lemmas the simulations share: `Inst.mapOps`/`Term.mapOps`, `inc`, `enterOpt`, binding lemmas, `UniqueDefs`, `DomTree.anc_antisymm`, `phi_has_pred`, `blockInv_of_point`, `enter_total`, `DomSub` |
 | `L2.lean` | `Inst.pure`, `pureVals`, `runInst_pure`, `Before`, `PureInv`, `BlockPure`, `pureInv_enter`, `pureInv_stmt`, `pureInv_take`, `pureInv_step`, `l2` |
 | `CfgCleanupSound.lean` | `CCFacts`, `PointTPI`, `hat_congr`, `tpi_enter`, `tpi_stmt`, `tunnel_spec`, `envSub_enter_gone`, `Mid`, `PhiRel`, `CR`, `arrive_spec`, `linkOk_spec`, `enter_rel`; the simulation is `SpillCfgCleanup.lean` (`walk_sp`, `stmts_sp`, `term_sp`, `chain_sp`, `cc_sim_sp`, `cfgCleanup_stepSp`), and `cfgCleanup_sound`/`cfgCleanup_stepSound` follow (`funcRef_of_funcSimSp`, `stepSound_of_stepSp`) |
 | `Coalesce.lean` | `addrNorm`, `useCount`, `loadsFirst`, `fresh`, `KCtx.runOk`, `keptOk`, `cbodyOk`, `unusedOk'`, `checkCoalesce` |
 | `CoalesceSound.lean` | `toByteArray_uInt256`, `CopyMem`, `copyMem_store`, `copyMem_read`, `copyMem_end`, `memEq_write_mod`, `writes`, `writes_read`, `writes_copyMem`, `addrNorm_sound`, `baseVal`, `addrNorm_base_sound`, `exec_mcopy`, `exec_mcopy_big`, `KFacts`, `WinFacts`, `runOk_spec`, `WInv`, `WInv.env`, `keep_operand`, `store_load_before`, `in_step`, `win_walk`, `win_exec`, `termRel_refl`; the simulation is `SpillCoalesce.lean` (`coalesceCopies_stepSp`), and `coalesceCopies_stepSound` follows (`SpillStepSound.lean`) |
 | `BranchCanon.lean` | `isZeroArg`, `peelOk`, `deletable`, `bodyOk`, `unusedOk`, `bcIdsOk`, `checkBranchCanon` |
 | `LowerSwitches.lean` | `funcVars`, `look`, `subtree`, `leafOk`, `LSCtx` (`lab`, `pivot?`, `nodeOk`, `rootOk`, `expected`, `phiOk`, `blockOk`, `shapeOk`, `idsOk`), `checkLowerSwitches` |
-| `LowerSwitchesSound.lean` | `LSCtx.Agree`, `runInst_congr`, `runStmtO_congr`, `runTerm_congr`, `approx_runTerm_agree`, `LSCtx.approx_runBodyO`, `LSCtx.approx_enter`, `leafOk_sel`, `runTerm_table`, `lt_br_run`, `stepBlock_leaf`, `stepBlock_node`, `LSCtx.R`, `lowerSwitches_sound`, `lowerSwitches_stepSound` |
+| `LowerSwitchesSound.lean` | `LSCtx.Agree`, `runInst_congr`, `runTerm_congr`, `approx_runTerm_agree`, `AgreeOut`, `ExecSpBody.agree` (statements from agreeing environments), `LSCtx.approx_enter`, `leafOk_sel`, `runTerm_table`, `lt_run`, `br_run`, `ExecSpBody.lt_inv`, `LSCtx.R`, `ls_body`, `lowerSwitches_sim_sp` (a `SimSp` directly, in the prefix form), `lowerSwitches_funcSim`, `lowerSwitches_stepSp`, `lowerSwitches_stepSound` |
 | `Adce.lean` | `EvmOp.readArity`, `Inst.deadRes`, `freshV`, `removable`, `adBodyOk`, `Term.isGoto`, `ACtx` (`crossOk`, `chainOk`, `region`, `peel`, `order`, `bypassOrder`, `bypassOk`, `loopBypass`, `slotOk`, `blockOk`), `closedOk`, `adIdsOk`, `adceFactsOk`, `checkAdce`, `adceWhy` |
 | `AdceSound.lean` | `total_read`, `total_dead`, `AFacts`, `OutAgree`, `rem_stmt`, `rem_body`, `total_term`, `cross_sp`, `ad_walk_sp` (the bypass as `Reach`), `AR`, `AMid`, `ad_enter`, `ad_stmts_sp`, `ad_term_sp`, `ad_sim_sp`, `ad_funcSim`, `adce_stepSp`, `adce_stepSound` |
 | `BranchCanonSound.lean` | `BCFacts`, `peel_sound`, `BMid`, `BR`, `enterOpt_sub`, `out_stmt_def`; the simulation is `SpillBranchCanon.lean` (`bc_stmts_sp`, `bc_term_approx`, `bc_sim_sp`, `branchCanon_stepSp`, `branchConditions_stepSp`), and the two `…_stepSound` follow (`stepSound_of_stepSp`) |
@@ -34,22 +33,22 @@ Design: `fe-correctness-scratch/provable-pipeline/m1/design.md` (with section 10
 | `GvnRewrite.lean` | `GTerm.toTerm`, `instById`, `insPhis`, `newPhisOf`, `insOk`, `keepValid`, `gvnPrep`, `gvnRewriteReject`, `checkGvnRewrite`; the `gvn` mode's checks (`gRoot`, `gTerm`, `StepCtx.before`, `repTerm`, `pairOk`, `clsOk`, `substPhis`, `ptOk`, `Mode.certOk`, `entryGvn`) are in `SchemasStep.lean` |
 | `GvnInv.lean` | `GInv`, `PInv`, `before_domAt`, `gRoot_ok`, `gTerm_ok`, `repTerm_ok`, `ginv_stmt`, `ginv_enter`, `ginv_root`, `pinv_stmt`, `pinv_enter`, `pinv_root`, `substPhis_eval`, `entryGvn_sound` |
 | `GvnInsert.lean` | `insPhis_wf`, `approx_enter_ins`, `insPhis_head` |
-| `GvnRewriteSound.lean` | `ExecSpBody.agree`, `insPhis_lock` (the input with the inserted phis runs as the input, `Lock`), `gvnRewrite_funcSim` (`FuncSimSpR.lock` of the schemas' `gvn` mode and `insPhis_lock`), `gvnRewrite_stepSp`, `gvnRewrite_stepSound` |
+| `GvnRewriteSound.lean` | `insPhis_lock` (the input with the inserted phis runs as the input, `Lock`), `gvnRewrite_funcSim` (`FuncSimSpR.lock` of the schemas' `gvn` mode and `insPhis_lock`), `gvnRewrite_stepSp`, `gvnRewrite_stepSound` |
 | `GvnTests.lean`, `GvnTests/` | `gvn_rewrite` records (five real, four hand-written) and twenty mutants; symbol instructions in `scalar_canonicalize` and `known_bits_simplify` |
 | `Prune.lean` | `liveCases`, `pruneTerm` (`br` and `br_table`), `keepIn`, `pruneBlock`, `pruneFunc`: the input with its dead slots removed, shared by `gvn_prune` and `sccp_prune` |
-| `PruneSound.lean` | `pruneFunc_block?`, `liveCases_sublist`, `caseIdx`, `look_liveFrom`, `tableSlot`, `Takes`, `TermLive`, `pruneTerm_succ`, `enterOpt_prune`, `pruneTerm_wf`, `pruneFunc_wf`, `prune_term_of`, `enter_prune`, `PruneRun` (what the oracle simulation needs of an invariant, for `sccp_prune`), `prune_exec_of`, `prune_sound_of`; `PruneSp` (the same on `ExecSp`), `prune_lock` |
+| `PruneSound.lean` | `pruneFunc_block?`, `liveCases_sublist`, `caseIdx`, `look_liveFrom`, `tableSlot`, `Takes`, `TermLive`, `pruneTerm_succ`, `enterOpt_prune`, `pruneTerm_wf`, `pruneFunc_wf`, `prune_term_of`, `enter_prune`, `PruneSp` (what the simulation needs of an invariant of the input's block states), `prune_lock` |
 | `GvnPrune.lean` | `pruneShapeOk`, `predOk`, `inSlots`, `UPred`, `usePred`, `gTermAt`, `pairOkP`, `clsOkP`, `keepValidP`, `deadOk`, `prunePrep`, `gvnPruneReject`, `checkGvnPrune` |
 | `GvnPruneInv.lean` | `PredInv`, `SlotSem`, `runTerm_sem`, `predOk_sound`, `above_opAt`, `gTermAt_ok`, `pairOkP_phi`, `ginv_enterP`, `predInv_stmt`, `predInv_enter`, `EdgeOk`, `PSpec`, `PPt`, `PS`, `ps_stmt`, `ps_enter`, `ps_live`, `ps_term` |
 | `GvnPruneSound.lean` | `ps_termLive`, `ps_entry`, `ps_body` (`PS` along a derivation, `ExecSpBody.inv`), `ps_sp` (`PS` as a `PruneSp`, calls returning integers), `ps_funcSim` (`FuncSimSpR.lock` of `cc_funcSim` and `prune_lock`), `gvnPruneReject_spec`, `gvnPrune_funcSim`, `gvnPrune_stepSp`, `gvnPrune_stepSound` |
 | `GvnPruneTests.lean`, `GvnPruneTests/` | `gvn_prune` records (four real, three hand-written) and twenty-two mutants |
 | `SccpPrune.lean` | `SPReject`, `sccpPruneReject`, `checkSccpPrune` |
-| `SccpPruneSound.lean` | `constOf_key`, `find_constOf`, `slotTaken_of`, `QSpec`, `QPt`, `QS`, `qs_stmt`, `qs_take`, `qs_enter`, `qs_live`, `qs_termLive`, `qs_term`, `qs_step`, `qs_entry`, `qs_run`, `sccpPruneReject_spec`, `sccpPrune_sound`, `sccpPrune_stepSound` |
+| `SccpPruneSound.lean` | `constOf_key`, `find_constOf`, `slotTaken_of`, `QSpec`, `QPt`, `QS`, `qs_stmt`, `qs_enter`, `qs_live`, `qs_termLive`, `qs_term`, `qs_entry`, `qs_body` (`QS` along a derivation, `ExecSpBody.inv`), `qs_sp` (`QS` as a `PruneSp`), `qs_funcSim` (`FuncSimSpR.lock` of `cc_funcSim` and `prune_lock`), `sccpPruneReject_spec`, `sccpPrune_funcSim`, `sccpPrune_stepSp`, `sccpPrune_stepSound` |
 | `SccpPruneTests.lean`, `SccpPruneTests/` | `sccp_prune` records (eight hand-written) and twenty-two mutants; two real sidecars with the step (`real_*`), `machine_sound_sidecar` applied to each |
 | `ScalarStepTests.lean`, `ScalarStepTests/` | `scalar_canonicalize` records (real steps of corpus v6 and one per rewrite) and mutants |
 | `Record.lean` | `MachineSteps`, the record of a section's machine steps (`Lowering.machineSteps`, `Sidecar.lean`), read with the sidecar by `Parse.parseMachineSteps` |
 | `Read.lean` | `machine_steps_file`: a record alone, for the tests |
 | `ReadTests.lean`, `ReadTests/` | the reader's rejections of malformed records (mutations of a real sidecar) |
-| `Validate.lean` | `IdTab`, `checkFunc`, `checkStep`, `StepSound`, `stepOut_wf`, `validateStep`, `validatePass` (checks `SummariesOk`), `validateWith`, `StepKind.proved`, `validate` (the proved kinds only), `validate_sound` |
+| `Validate.lean` | `IdTab`, `checkFunc`, `checkStep`, `StepSound`, `FuncRef.refl`, `stepOut_wf`, `validateStep`, `validatePass` (checks `SummariesOk`), `validateWith`, `StepKind.proved`, `validate` (the proved kinds only), `validate_sound` |
 | `Machine.lean` | `Sidecar.lowered`, `Sidecar.symbolsOf`, `Sidecar.stepsOf`, `machine_implementsP`, `machine_sound_of_sound` (from `Sound s`), `machine_sound`, `machine_sound_edgeSplit`, `StepKind.proved_sound`, `machine_sound_proved_of_sound`, `machine_sound_proved` (on `validate` and `check`), `machine_sound_spills_proved` (on `validate`, `checkSpills` and `FrameSafe`); at the sidecar's own records `Sidecar.validate`, `Sidecar.asLowered`, `machine_sound_sidecar`, `machine_sound_spills_sidecar` |
 | `Dom.lean` | `domTree`, `DomTree.valid` (review H-1, review 6 F-8), D1 `DomTree.dominates`, `valid_root` |
 | `Tests.lean`, `Tests/` | hand-written records, accepted and mutated |
@@ -933,6 +932,35 @@ The checker accepts both steps and both records, `check` accepts both sidecars, 
 step comes out at `-Os`, and in three standalone programs (one section, `main`); all ten are
 accepted (`bind/sccp-real` on mb16).  None of the 128 codegen fixtures of Fe has the step (none
 tests a pointer), nor does any corpus program.
+
+## The oracle framework is deleted (tip (d))
+
+Every machine step kind is now proved once, as a simulation against `ExecSp` (`StepSp`), and its
+`…_stepSound` is `stepSound_of_stepSp`.  `sccp_prune` and `lower_switches` were the last two; with
+them the framework the other kinds' oracle proofs ran on is gone: `Fol` (`Run.lean`), `Sim.lean`
+(`Sim`, `Sim.approx`, `Sim.of_steps(_env)`, `runFrom`, `NextRel`), `StepSound.of_func(_has)`,
+`PruneRun`/`prune_sound_of`/`prune_exec_of`, `cfgCleanup_sound`, and what only they used (`inRun`,
+`runFrom_enter`, `jump_step`, `Approx.runStmtO_sub`, `runStmtO_congr`, `LSCtx.approx_runBodyO`).
+The sections above that name them (the proofs of `lower_switches`, `sccp_prune`, `cfg_cleanup`,
+`adce`, the GVN kinds, and the C1 and integer sections) describe the proofs as they were; the
+checks, the facts and the invariants they list are unchanged.  `BState` moved to `Oracle.lean`.
+
+- `sccp_prune` follows `gvn_prune`: `qs_body` (`QS` along a derivation whose calls return integers,
+  `ExecSpBody.inv` from `qs_stmt`), `qs_sp` (`QS` as a `PruneSp`), `qs_funcSim` (`cc_funcSim` from
+  the pruned input, composed with `prune_lock` by `FuncSimSpR.lock`).
+- `lower_switches` is a `SimSp` in the prefix form (`lowerSwitches_sim_sp`), with no composition.
+  An input block of the output steps with the input's: its statements run by the output in an
+  environment that agrees with the input's are rebuilt in the input's (`ExecSpBody.agree`, then
+  `ExecSpBody.refl_inv` with the point invariant: `ls_body`).  A lowered switch's `lt` and `br` are
+  output-only: the havocs around the `lt` are added to the input's statements
+  (`ExecSpBody.havoc_end`) and its `br_table` runs at that world.  A tree node steps alone, the input
+  staying where it is: its havocs are the input's before the block it stays at
+  (`ExecSpBlocks.havoc_front`), which `Reach` cannot follow, so the proof does not use the reach
+  form.
+- `FuncRef.refl` (`Validate.lean`), which `validate_sound` uses, is proved by `runBlocksO`'s
+  fixpoint induction in place.
+- `spillKinds` holds all thirteen kinds, so `spillKindsOk` holds of every record; it is still a
+  conjunct of `spillLinkSec`.
 
 ## Review 6 (phase 1) findings taken up in phase 2
 

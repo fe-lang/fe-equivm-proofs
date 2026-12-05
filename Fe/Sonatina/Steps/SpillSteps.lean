@@ -8,14 +8,14 @@ import Fe.Sonatina.Steps.CoalesceSound
 
 `ExecSp` (`SpillExec.lean`) runs the machine IR with arbitrary writes in each function's spill
 reserve between statements.  A step of the machine pipeline changes some functions of a module
-(`Steps/Validate.lean`); here, for the step kinds the spill route handles (`edge_split` and
-`coalesce_copies`), a run of the output module is matched by a run of the input module: the same
+(`Steps/Validate.lean`); here, for the step kinds the spill route handles (every kind: each has a
+simulation against `ExecSp`, `StepSp`), a run of the output module is matched by a run of the input module: the same
 result, in worlds that agree up to the memory's length (`WRel`), or the panic `spillClobbered`
 (the input's statements may change a protected byte where the output's one `mcopy` does not).
 
 - Worlds: a havoc of one world is a havoc of a related one, and a related world keeps the bytes a
   statement keeps.
-- `SimSp`: the schema, as `Sim` (`Steps/Sim.lean`) is for runs by an oracle: from related states, one
+- `SimSp`: the schema: from related states, one
   output block ends as the input's run does, or reaches a state related to one the input's run
   reaches, and a derivation from there is a derivation from the start (`SimSp.lift`).
 - Functions a step leaves alone: `SimSp.refl`.

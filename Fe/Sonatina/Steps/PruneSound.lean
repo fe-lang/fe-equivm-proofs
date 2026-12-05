@@ -5,13 +5,13 @@ import Fe.Sonatina.Steps.SpillSteps
 /-!
 # Removing dead slots is sound where the run takes none
 
-`prune_sound_of`: the pruned input `pruneFunc f dead` approximates the input on integers, given
-an invariant of the input's block states (`PruneRun`) under which a block is entered over a slot
+The pruned input `pruneFunc f dead` runs as the input block for block, from every block state of
+an invariant of the input's block states (`PruneSp`) under which a block is entered over a slot
 not claimed dead, and at each block's end the slot the terminator takes (`Takes`) is not claimed
-dead.  The two run alike, block for block from the same state: a terminator the prune changed goes
-where the input's goes (`prune_term_of`), and entering a block over a live edge reads the phi
-operand the prune kept (`enterOpt_prune`).  `gvn_prune` (`GvnPruneSound.lean`) and `sccp_prune`
-(`SccpPruneSound.lean`) each give the invariant from their facts.
+dead (`prune_lock`): a terminator the prune changed goes where the input's goes
+(`prune_term_of`), and entering a block over a live edge reads the phi operand the prune kept
+(`enterOpt_prune`).  `gvn_prune` (`GvnPruneSound.lean`) and `sccp_prune` (`SccpPruneSound.lean`)
+each give the invariant from their facts.
 -/
 
 namespace Fe.Sonatina.Steps.Schemas
@@ -424,7 +424,7 @@ theorem prune_term_of {e : Env} {dead : List (Nat × Nat)} {b n : Nat} {t : Fe.S
             rw [hlook]; cases look cases v <;> rfl), hrun]
   | _ => rfl
 
-/-! ## The simulation -/
+/-! ## Entering a block -/
 
 /-- Entering a block at the root, where it has no phis, or over an edge not claimed dead: the pruned
     block's entry is the block's. -/
@@ -446,106 +446,6 @@ theorem enter_prune {f : Func} {dead : List (Nat × Nat)} {env : Env} {prev : Op
     have hq : (f.blocks.find? fun x => x.id == q) = some qblk := hqb
     rw [hid]
     simp only [keepIn, NatMap.find?_ofListBy, hq, hm, Bool.or_true]
-
-theorem exec_bind_congr {α β : Type} {x : FeM α} {k k' : α → FeM β} {P : α → Prop}
-    (hx : Returns P x) (h : ∀ a, P a → ∀ I w, (k' a).exec I w = (k a).exec I w) :
-    ∀ I w, (x >>= k').exec I w = (x >>= k).exec I w := by
-  intro I w
-  rw [Fe.M.exec_bind, Fe.M.exec_bind]
-  rcases hxe : x.exec I w with _ | (e | ⟨a, w'⟩)
-  · rfl
-  · rfl
-  · exact h a (hx I w a w' hxe) I w'
-
-/-- What the prune's simulation needs of an invariant of the input's block states: integers bound;
-    the entry has no phis; a block entered over a slot not claimed dead; at a block's end, the
-    slot taken not claimed dead; the invariant kept by a step and established at the entry. -/
-structure PruneRun (o : Oracle) (c : Ctx) (f : Func) (dead : List (Nat × Nat))
-    (Inv : BState → Prop) : Prop where
-  int : ∀ s, Inv s → EnvInt s.1
-  root : ∀ env b blk, Inv (env, none, b) → f.block? b = some blk → blk.phis = []
-  edge : ∀ env q b, Inv (env, some q, b) → ∃ qblk k, f.block? q = some qblk ∧
-    qblk.term.succs[k]? = some b ∧ dead.contains (q, k) = false
-  body : ∀ env prev b blk, Inv (env, prev, b) → f.block? b = some blk →
-    Returns (fun e₁ => Returns (fun e₂ => TermLive dead b e₂ blk.term) (runBodyO o c e₁ blk.body))
-      (enter env prev blk)
-  step : ∀ s, Inv s → Returns (fun n => match n with
-      | .goto e d => Inv (e, some s.2.2, d)
-      | .done _ => True) (stepBlock o c f s.1 s.2.1 s.2.2)
-  entry : ∀ e, f.blocks.head? = some e → ∀ args, IntVals args →
-    Returns (fun env => Inv (env, none, e.id)) (bind {} f.params args)
-
-section sim
-
-variable {o : Oracle} {c : Ctx} {f : Func} {dead : List (Nat × Nat)} {Inv : BState → Prop}
-  (P : PruneRun o c f dead Inv)
-
-include P
-
-/-- From a block state of the input's run, the pruned input's block runs as the input's. -/
-theorem prune_exec_of (hwf : f.wf sig syms = true) {env : Env} {prev : Option Nat} {b : Nat}
-    (hS : Inv (env, prev, b)) :
-    ∀ I w, (stepBlock o c (pruneFunc f dead) env prev b).exec I w =
-      (stepBlock o c f env prev b).exec I w := by
-  unfold stepBlock
-  rw [pruneFunc_block?]
-  cases hb : f.block? b with
-  | none => intro I w; rfl
-  | some blk =>
-    have hmem := List.mem_of_find?_eq_some hb
-    have hid : blk.id = b := by simpa using List.find?_some hb
-    have henter := enter_prune (env := env) (prev := prev) (dead := dead) hb
-      (fun h => by subst h; exact P.root env b blk hS hb) fun q h => by subst h; exact P.edge env q b hS
-    have htw : blk.term.wf f.rets.length = true := by
-      have hw := hwf
-      unfold Func.wf at hw
-      simp only [Bool.and_eq_true, List.all_eq_true] at hw
-      exact (hw.2 blk hmem).2
-    simp only [Option.map_some]
-    rw [henter]
-    refine exec_bind_congr (P.body env prev b blk hS hb) fun e₁ h₁ => ?_
-    refine exec_bind_congr h₁ fun e₂ H => ?_
-    show ∀ I w, (runTerm e₂ (pruneTerm dead blk.id blk.term)).exec I w = _
-    rw [hid, prune_term_of htw H]
-    exact fun _ _ => rfl
-
-/-- **The prune**: the pruned input approximates the input on integers. -/
-theorem prune_sound_of (hwf : f.wf sig syms = true) (ho : Oracle.Mono o) (hoi : o.IntRet) :
-    FuncRef o c (some (pruneFunc f dead)) (some f) := by
-  have hm := Func.wf_machine hwf
-  have sim : Sim o c (pruneFunc f dead) f (fun s' s => s' = s ∧ Inv s) := Sim.of_steps fun s' s hR => by
-    obtain ⟨rfl, hS⟩ := hR
-    left
-    have happ := Approx.strengthen (Approx.stepBlock ho hoi rfl hm s'.1 (P.int _ hS) s'.2.1 s'.2.2)
-      (P.step _ hS)
-    intro I w' w hw
-    rw [prune_exec_of P hwf hS I w']
-    have := happ I w' w hw
-    revert this
-    rcases (stepBlock o c f s'.1 s'.2.1 s'.2.2).exec I w' with _ | (_ | ⟨n', _⟩) <;>
-      rcases (stepBlock o c f s'.1 s'.2.1 s'.2.2).exec I w with _ | (_ | ⟨n, _⟩) <;>
-      simp only [ResRel] <;> try exact id
-    rintro ⟨⟨rfl, hn⟩, hw'⟩
-    refine ⟨?_, hw'⟩
-    cases n' with
-    | goto env d => exact ⟨rfl, hn⟩
-    | done v => rfl
-  intro args hargs
-  unfold runFuncO
-  dsimp only
-  rw [pruneFunc_head]
-  cases he : f.blocks.head? with
-  | none => exact Approx.stuck _
-  | some e =>
-    simp only [Option.map_some]
-    show Approx Eq (do let env ← bind {} f.params args; runBlocksO o c (pruneFunc f dead) env none e.id)
-      (do let env ← bind {} f.params args; runBlocksO o c f env none e.id)
-    exact Approx.bind (Approx.strengthen (Approx.bindVals _ _ _) (P.entry e he args hargs))
-      fun env env₀ ⟨e₁, hS⟩ => by
-        cases e₁
-        exact Sim.approx sim (env, none, e.id) _ ⟨rfl, hS⟩
-
-end sim
 
 /-! ## The simulation on `ExecSp` -/
 

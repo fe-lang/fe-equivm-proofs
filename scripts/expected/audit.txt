@@ -687,6 +687,7 @@ Fe.Sonatina.Steps.Schemas.scalarCanonicalize_stepSp: [Classical.choice, Quot.sou
 Fe.Sonatina.Steps.Schemas.sccpFold_stepSound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Steps.Schemas.sccpFold_stepSp: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Steps.Schemas.sccpPrune_stepSound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Steps.Schemas.sccpPrune_stepSp: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Steps.StepKind.proved_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Steps.adce_stepSound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Steps.adce_stepSp: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -701,6 +702,7 @@ Fe.Sonatina.Steps.edgeSplit_stepSound: [Classical.choice, Quot.sound, propext] +
 Fe.Sonatina.Steps.escape_breaks_funcRef: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Steps.funcRef_of_funcSimSp: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Steps.lowerSwitches_stepSound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Steps.lowerSwitches_stepSp: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Steps.machine_deploy_spills_at: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Steps.machine_sound_proved: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Steps.machine_sound_proved_fut: [Classical.choice, Quot.sound, propext] + 0 native_decide

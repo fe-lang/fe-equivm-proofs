@@ -20,51 +20,6 @@ open Ethereum Fe Fe.EVM Fe.Sonatina.Steps
 
 variable {sig : Sigs} {syms : List String}
 
-/-- Two outcomes of statements alike: environments that agree, at one world, or one exit. -/
-def AgreeOut (X : LSCtx) : Except (Exit World) (Env × World) → Except (Exit World) (Env × World) →
-    Prop
-  | .ok (a₁, w₁), .ok (a, w₂) => X.Agree a₁ a ∧ w₁ = w₂
-  | .error x₁, .error x => x₁ = x
-  | _, _ => False
-
-/-- Statements run from agreeing environments, with the same calls and worlds, to agreeing
-    environments. -/
-theorem ExecSpBody.agree {X : LSCtx} {E : SpEnv} {Cl : SpCallRel} {fn : String} {inh : List Nat}
-    {e₁ : Env} {ss : List Stmt} {w : World} {out₁ : Except (Exit World) (Env × World)}
-    (D : ExecSpBody E Cl fn inh e₁ ss w out₁) (hv : ∀ s ∈ ss, ∀ a ∈ s.inst.args, X.inV a) :
-    ∀ e, X.Agree e₁ e → ∃ out, ExecSpBody E Cl fn inh e ss w out ∧ AgreeOut X out₁ out :=
-  match D with
-  | .nil => fun e ha => ⟨_, .nil, ha, rfl⟩
-  | .havoc hh h => fun e ha => by
-    obtain ⟨out, hout, hres⟩ := ExecSpBody.agree h hv e ha
-    exact ⟨out, .havoc hh hout, hres⟩
-  | .step (s := s) hc hr hk hb h => fun e ha => by
-    have hs := hv s (List.mem_cons_self ..)
-    rw [runInst_congr E.c s.inst fun o ho => ha.opVal (hs o ho)] at hr
-    obtain ⟨hl, hfold, -⟩ := bind_ok_spec hb
-    obtain ⟨out, hout, hres⟩ := ExecSpBody.agree h (fun s' hs' => hv s' (List.mem_cons_of_mem _ hs'))
-      _ (hfold ▸ ha.fold _)
-    exact ⟨out, .step hc hr hk (bind_exec_of hl) hout, hres⟩
-  | .exit (s := s) hc hr => fun e ha => by
-    rw [runInst_congr E.c s.inst fun o ho => ha.opVal (hv s (List.mem_cons_self ..) o ho)] at hr
-    exact ⟨_, .exit hc hr, rfl⟩
-  | .clobber (s := s) hc hr hk => fun e ha => by
-    rw [runInst_congr E.c s.inst fun o ho => ha.opVal (hv s (List.mem_cons_self ..) o ho)] at hr
-    exact ⟨_, .clobber hc hr hk, rfl⟩
-  | .call (s := s) (args := args) hi ha' hws hdis hg hb h => fun e ha => by
-    have hs := hv s (List.mem_cons_self ..)
-    simp only [hi, Inst.args] at hs
-    rw [mapM_congr' fun a hm => (ev_congr_env (ha.opVal (hs a hm))).1] at ha'
-    obtain ⟨hl, hfold, -⟩ := bind_ok_spec hb
-    obtain ⟨out, hout, hres⟩ := ExecSpBody.agree h (fun s' hs' => hv s' (List.mem_cons_of_mem _ hs'))
-      _ (hfold ▸ ha.fold _)
-    exact ⟨out, .call hi ha' hws hdis hg (bind_exec_of hl) hout, hres⟩
-  | .callExit (s := s) (args := args) hi ha' hws hdis hg => fun e ha => by
-    have hs := hv s (List.mem_cons_self ..)
-    simp only [hi, Inst.args] at hs
-    rw [mapM_congr' fun a hm => (ev_congr_env (ha.opVal (hs a hm))).1] at ha'
-    exact ⟨_, .callExit hi ha' hws hdis hg, rfl⟩
-
 /-- The input with unused phis inserted runs block for block as the input. -/
 theorem insPhis_lock {f : Func} {news : List (List Phi)} (h : insOk f news = true) (E : SpEnv)
     (Cl : SpCallRel) :

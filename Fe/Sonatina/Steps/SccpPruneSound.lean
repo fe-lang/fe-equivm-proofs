@@ -3,18 +3,18 @@ import Fe.Sonatina.Steps.PruneSound
 import Fe.Sonatina.Steps.SpillCfgCleanup
 
 /-!
-# `sccp_prune` is sound
+# `sccp_prune` on `ExecSp`
 
-`sccpPrune_sound` composes two approximations at the pruned input `pruneFunc f dead`:
-
-- the pruned input approximates the input (`prune_sound_of`), on the invariant `QS` of the
-  input's block states: definedness, L2 at the predecessor's end, the known bits and SCCP's
-  constants (`CHolds`, `cholds_enter`, `cholds_stmt`), the block executable and entered over a
-  slot not claimed dead.  At a block's end the slot the terminator takes is one `slotTaken`
-  allows under the constants (`slotTaken_of`), so it is not claimed dead (`qs_live`, from
-  `sccpFactsOk`);
-- `cfgCleanup_sound` with no summary table: the output approximates the pruned input, which is
-  well formed (`pruneFunc_wf`, with the control flow the check checks).
+The check runs `cfg_cleanup`'s from the pruned input `pruneFunc f dead` to the output, so the
+output is simulated by the pruned input (`cc_funcSim`, no summary table, the pruned input well
+formed by `pruneFunc_wf`), and the pruned input runs as the input block for block from every block
+state of `QS`, the invariant of the input's block states (`prune_lock`): definedness, L2 at the
+predecessor's end, the known bits and SCCP's constants (`CHolds`, `cholds_enter`, `cholds_stmt`),
+the block executable and entered over a slot not claimed dead.  At a block's end the slot the
+terminator takes is one `slotTaken` allows under the constants (`slotTaken_of`), so it is not
+claimed dead (`qs_live`, from `sccpFactsOk`).  `QS` is kept along a derivation whose calls return
+integers (`qs_body`, by `ExecSpBody.inv` from `qs_stmt`), so the two compose at those calls
+(`FuncSimSpR.lock`), which every lifted call is.
 -/
 
 namespace Fe.Sonatina.Steps.Schemas
@@ -165,23 +165,6 @@ theorem qs_stmt {o : Oracle} (hoi : o.IntRet) (c : Ctx) {e : Env} {b k : Nat}
   exact ⟨SidePt.step H.side hb hst hiv hpv hl, hkv hl,
     cholds_stmt P.hB P.hD P.sp H.side c (by rw [P.hK]; exact H.kb) H.cs H.ex hb hst hpv hl, H.ex⟩
 
-/-- A block's first `k` statements keep the facts. -/
-theorem qs_take {o : Oracle} (hoi : o.IntRet) (c : Ctx) {b : Nat} {blk : Block}
-    (hb : f.block? b = some blk) {e₁ : Env} (h₀ : QPt sig syms f X F e₁ b 0) :
-    ∀ k, k ≤ blk.body.length → Returns (fun e => QPt sig syms f X F e b k)
-      (runBodyO o c e₁ (blk.body.take k))
-  | 0, _ => by simp only [List.take_zero, runBodyO]; exact Returns.pure h₀
-  | k + 1, hkl => by
-    have hlt : k < blk.body.length := by omega
-    have hsk : blk.body[k]? = some blk.body[k] := List.getElem?_eq_getElem hlt
-    rw [List.take_add_one, hsk, Option.toList_some, runBodyO_append]
-    refine Returns.bind (qs_take hoi c hb h₀ k (by omega)) fun env H => ?_
-    simp only [runBodyO]
-    refine Returns.bind (qs_stmt P hoi c H hb hsk) fun vals hv =>
-      Returns.bind (returns_bind env _ vals) fun env₂ ⟨hl, he⟩ => Returns.pure ?_
-    subst he
-    exact hv hl
-
 /-- Entering the block of a block state establishes the facts at its start. -/
 theorem qs_enter {env : Env} {prev : Option Nat} {b : Nat}
     (hS : QS f X F (env, prev, b)) {blk : Block} (hb : f.block? b = some blk) :
@@ -255,23 +238,6 @@ theorem qs_term {e : Env} {b : Nat} {blk : Block} (hb : f.block? b = some blk)
       subst hp
       exact ⟨H.ex, blk, k, hb, hk, hnd⟩
 
-/-- A block of a block state goes to a block state where the facts hold. -/
-theorem qs_step {o : Oracle} (hoi : o.IntRet) (c : Ctx) {s : BState}
-    (hS : QS f X F s) :
-    Returns (fun n => match n with
-      | .goto e d => QS f X F (e, some s.2.2, d)
-      | .done _ => True) (stepBlock o c f s.1 s.2.1 s.2.2) := by
-  obtain ⟨env, prev, b⟩ := s
-  unfold stepBlock
-  cases hb : f.block? b with
-  | none => exact Returns.stuck _
-  | some blk =>
-    dsimp only
-    refine Returns.bind (qs_enter P hS hb) fun e₁ h₀ => ?_
-    have hbody := qs_take P hoi c hb h₀ blk.body.length le_rfl
-    rw [List.take_length] at hbody
-    exact Returns.bind hbody fun e₂ H => qs_term P hb H
-
 /-- The block state at the entry: the parameters have no claims. -/
 theorem qs_entry {e : Block} (he : f.blocks.head? = some e) {args : List Val}
     (hargs : IntVals args) :
@@ -301,18 +267,45 @@ theorem qs_entry {e : Block} (he : f.blocks.head? = some e) {args : List Val}
     rw [he] at this
     simpa using this.1
 
-/-- `sccp_prune`'s invariant is one the prune's simulation runs on. -/
-theorem qs_run {o : Oracle} (hoi : o.IntRet) (c : Ctx) :
-    PruneRun o c f X.dead (QS f X F) where
-  int _ hS := hS.1.1.int
+/-- At a block's end, from a block state of the input whose calls return integers. -/
+theorem qs_body {En : SpEnv} {Cl : SpCallRel} {env : Env} {prev : Option Nat} {b : Nat}
+    {blk : Block} (hS : QS f X F (env, prev, b)) (hb : f.block? b = some blk)
+    {inh : List Nat} {w w₂ : World} {e₁ e₂ : Env}
+    (hen : (enter env prev blk).exec En.I w = some (.ok (e₁, w)))
+    (hbody : ExecSpBody En (SpCallRel.int Cl) f.name inh e₁ blk.body w (.ok (e₂, w₂))) :
+    QPt sig syms f X F e₂ b blk.body.length :=
+  ExecSpBody.inv (blk := blk) (Q := fun k e => QPt sig syms f X F e b k)
+    (fun _ _ _ hst H _ hoi => qs_stmt P hoi En.c H hb hst) hbody 0 rfl (Nat.zero_le _)
+    (qs_enter P hS hb En.I w e₁ w hen) e₂ w₂ rfl
+
+/-- `sccp_prune`'s invariant is one the prune's simulation on `ExecSp` runs on, for calls that
+    return integers. -/
+theorem qs_sp (En : SpEnv) (Cl : SpCallRel) :
+    PruneSp En (SpCallRel.int Cl) f X.dead (QS f X F) where
   root _ _ _ hS hb := phis_nil_of_root P.wf P.hv hb hS.1.2.2.1 hS.1.2.2.2
   edge _ q _ hS := (hS.2.2.2.2.2.2 q rfl).2
-  body _ _ _ blk hS hb := Returns.mono (qs_enter P hS hb) fun _ h₀ => by
-    have hbody := qs_take P hoi c hb h₀ blk.body.length le_rfl
-    rw [List.take_length] at hbody
-    exact Returns.mono hbody fun _ H => qs_termLive P hb H
-  step _ hS := qs_step P hoi c hS
-  entry _ he _ hargs := qs_entry P he hargs
+  body _ _ _ _ _ _ _ _ _ hS hb hen hbody := qs_termLive P hb (qs_body P hS hb hen hbody)
+  step s _ _ _ _ _ hS hst := by
+    obtain ⟨env, prev, b⟩ := s
+    obtain ⟨blk, e₁, hb, hen, out, hbody, ht⟩ := hst
+    rcases out with x | ⟨e₂, w₃⟩
+    · cases ht
+    exact qs_term P hb (qs_body P hS hb hen hbody) En.I w₃ _ _ ht
+
+/-- The output of the cleanup check from the pruned input is simulated by the input. -/
+theorem qs_funcSim {is : List (List Nat)} {s : FuncSnap}
+    (hcfg : (pruneFunc f X.dead).cfgOk = true)
+    (hcc : checkCfgCleanup none (pruneFunc f X.dead) (some is) s = true) (En : SpEnv)
+    (hname : s.func.name = f.name) :
+    ∃ R, ∀ Cl' Cl, CallLift Cl' Cl → FuncSimSp En Cl' Cl s.func f R := by
+  obtain ⟨R, hR⟩ := cc_funcSim (pruneFunc_wf P.wf hcfg) (checkCfgCleanup_facts hcc) En
+    (congrArg En.Res hname)
+  refine ⟨fun s' s₀ => ∃ s₁, R s' s₁ ∧ s₁ = s₀ ∧ QS f X F s₀, fun Cl' Cl hcall => ?_⟩
+  refine ((((hR Cl' (SpCallRel.int Cl) hcall.int fun _ _ _ _ _ _ hn => by simp [noRet] at hn).lock
+    (prune_lock (qs_sp P En Cl) P.wf) rfl fun e₁ he₁ => ?_).mono fun _ _ _ _ _ h => h.1)).funcSimSp
+  rw [pruneFunc_head] at he₁
+  obtain ⟨e, he, rfl⟩ := Option.map_eq_some_iff.mp he₁
+  exact ⟨e, he, fun args hargs I w w₁ env hb => ⟨rfl, qs_entry P he hargs I w env w₁ hb⟩⟩
 
 end spec
 
@@ -356,20 +349,20 @@ theorem sccpPruneReject_spec {f : Func} {ids : Option (List (List Nat))} {s : Fu
       simp [kbFactsOk, h, distinct, distinctAux]
     · exact h
 
-/-- An `sccp_prune` step the checker accepts is sound: the output approximates the well-formed
-    input on integers. -/
-theorem sccpPrune_sound {f : Func} {ids : Option (List (List Nat))} {s : FuncSnap}
-    {F : StepFacts} (hwf : f.wf sig syms = true) (h : checkSccpPrune f ids s F = true)
-    {o : Oracle} (ho : Oracle.Mono o) (hoi : o.IntRet) (c : Ctx) :
-    FuncRef o c (some s.func) (some f) := by
+/-- An `sccp_prune` step the checker accepts: the output is simulated by the well-formed input. -/
+theorem sccpPrune_funcSim {f : Func} {ids : Option (List (List Nat))} {s : FuncSnap}
+    {F : StepFacts} (hwf : f.wf sig syms = true) (h : checkSccpPrune f ids s F = true) (En : SpEnv)
+    (hname : s.func.name = f.name) :
+    ∃ R, ∀ Cl' Cl, CallLift Cl' Cl → FuncSimSp En Cl' Cl s.func f R := by
   unfold checkSccpPrune at h
   obtain ⟨is, _, P, hcfg, hcc⟩ := sccpPruneReject_spec hwf (Option.isNone_iff_eq_none.mp h)
-  have hnr : NoRetHolds none o := fun g _ hg => by simp [noRet] at hg
-  exact (cfgCleanup_sound (sig := sig) (syms := syms) ho hoi hnr c (pruneFunc_wf hwf hcfg) hcc).trans
-    (prune_sound_of (qs_run P hoi c) hwf ho hoi)
+  exact qs_funcSim P hcfg hcc En hname
 
-theorem sccpPrune_stepSound : StepSound .sccpPrune :=
-  StepSound.of_func fun _ _ _ _ c ho hoi _ _ _ _ _ hw h =>
-    sccpPrune_sound hw (by simpa only [checkFunc] using h) ho hoi c
+theorem sccpPrune_stepSp : StepSp .sccpPrune :=
+  StepSp.of_func fun _ _ _ E _ _ _ _ _ hw h hname => by
+    obtain ⟨R, hR⟩ := sccpPrune_funcSim hw (by simpa only [checkFunc] using h) E hname
+    exact ⟨R, fun Cl' Cl hcl _ => hR Cl' Cl hcl⟩
+
+theorem sccpPrune_stepSound : StepSound .sccpPrune := stepSound_of_stepSp sccpPrune_stepSp
 
 end Fe.Sonatina.Steps.Schemas
