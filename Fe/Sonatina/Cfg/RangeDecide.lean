@@ -19,8 +19,8 @@ import Fe.Sonatina.Cfg.RangeStep
 `decideCond F k` is the decision of a comparison `k` the claims record (`Cond`), and `decideCond_sound` its soundness.  A statement
 `v = lt a b`, `v = is_zero a`, ... whose comparison the claims before it decide has `decidedBy F s v`, the value `v` has
 (`decidedBy_sound`, under `CalldataFits`): the comparison is the one `resultCond` gives, on the claims after the statement, which
-keep the intervals of the operands.  Only the comparisons `resultCond` gives are decided that way: `lt`, `gt`, `le`, `ge` and
-`is_zero`.  It is the one definition of "the claims decide this comparison" that the checkers of `known_bits_simplify`
+keep the intervals of the operands.  Only the comparisons `resultCond` gives are decided that way: `lt`, `gt`, `le`, `ge`, `eq`, `ne`
+and `is_zero`.  It is the one definition of "the claims decide this comparison" that the checkers of `known_bits_simplify`
 (`Stage3/Steps/KbAlias.lean`) and of the branch pruning (`Stage3/Steps/BranchPruneRange.lean`) share.
 -/
 

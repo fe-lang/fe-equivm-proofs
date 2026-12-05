@@ -1,6 +1,7 @@
 import Fe.Sonatina.Cfg.RangeWord
 import Fe.Sonatina.Stage3.Steps.AliasGenV
 import Fe.Sonatina.Stage3.Steps.KbClaims
+import Fe.Sonatina.Stage3.Steps.PureSpec
 
 /-!
 # The claims of the range library along a run, at the relation that carries pointer validity (`s3/wordclaims`)
@@ -10,7 +11,10 @@ import Fe.Sonatina.Stage3.Steps.KbClaims
 state: it is a client of
 the alias layer at `SimInv.eqSubV` (`AliasGen.ClientV`), which hands it the validity of the environment at the state's blocks and the
 extension of the state (`State.Ext`) at every statement and call, so the words of the values in scope do not change (`Facts.WHolds.ext`).
-A checker of the entries `L` supplies `ClaimsHidV`: each statement completes the entries it is the location of, from both claims.
+It also carries the definitions of the pure statements (`DefFacts.DefPoint (Gvn.pureSpec c)`: a statement of one pure result whose result
+is in scope holds the value of its instruction now), from which a comparison is decided by the definition of an operand
+(`RangeRel.decidedRel`).  A checker of the entries `L` supplies `ClaimsHidV`: each statement completes the entries it is the location of,
+from both claims and the definitions.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.RangeClientV
@@ -20,20 +24,23 @@ open Fe.Sonatina.Stage3.Place.MemLeg
 open Fe.Sonatina.Stage3.Place.ImmFold
 open Fe.Sonatina.Stage3.Place.AliasGen (AliasPoint)
 open Fe.Sonatina.Stage3.Place.KbAlias (RBlk holds_enter)
+open Fe.Sonatina.Stage3.Place.DefFacts (DefPoint DefBlk)
+open Fe.Sonatina.Stage3.Place.Gvn (pureSpec pureSpec_not_call)
 
 section sim
 
 variable {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {R RW : Hint} {L : List (Nat × Operand)}
 
 /-- What a checker proves of its entries from both claims: a statement that gives values (or a call that returns) completes the
-    entries it is the location of, at a point where the aliases, the integer claims, the claims about the words at the state and the
-    fit of the environment hold, the environment valid at the state's blocks. -/
+    entries it is the location of, at a point where the aliases, the integer claims, the claims about the words at the state, the fit
+    of the environment and the definitions of the pure statements hold, the environment valid at the state's blocks. -/
 structure ClaimsHidV (f : HFunc) (R RW : Hint) (L : List (Nat × Operand)) (c : H.Ctx) (I : ExecutionEnv) where
   /-- A statement that gives values. -/
   step : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {st st' : H.State} {vals : List H.Val},
     f.block? b = some blk → (f.dom.reach.find? b).isSome = true → blk.body[k]? = some s → AliasPoint f L b k e →
     EnvValid st.blocks.size e → (factsTake R blk k).Holds e → (factsTakeW RW blk k).WHolds st e → BoundFit e →
-    HStep c I e st s (.ok vals st') → H.bindVals c.structs e s.dsts vals = some e₁ → AliasGen.Completes f L b k s e₁
+    DefPoint (pureSpec c) f b k e st → HStep c I e st s (.ok vals st') → H.bindVals c.structs e s.dsts vals = some e₁ →
+    AliasGen.Completes f L b k s e₁
   /-- A call that returns, whatever it returns. -/
   call : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {g : String} {as : List Operand} {vals : List H.Val},
     f.block? b = some blk → (f.dom.reach.find? b).isSome = true → blk.body[k]? = some s → AliasPoint f L b k e →
@@ -111,43 +118,53 @@ theorem wentry_holds {structs : List (String × List Ty)} {args : List H.Val} {e
     exact ⟨val, hval, hb, hlt, Iv.sat_word hlt⟩
   · cases hf
 
-/-- The integer claims `R` and the claims about the words `RW` along the statements of a block, and the environment fits: the client
-    of the aliases at `SimInv.eqSubV`, where the calldata fits.  The entries are completed by `hid`. -/
-def claimsBodyV (hid : ClaimsHidV f R RW L c I) (hcf : CalldataFits I) :
+/-- The integer claims `R` and the claims about the words `RW` along the statements of a block, the environment fits, and the
+    definitions of the pure statements: the client of the aliases at `SimInv.eqSubV`, where the calldata fits.  Through a statement or a
+    call the definitions move to the new state first (`DefFacts.defPoint_stab`), then past the statement.  The entries are completed by
+    `hid`. -/
+def claimsBodyV (hP : hPre f = true) (hid : ClaimsHidV f R RW L c I) (hcf : CalldataFits I) :
     AliasGen.BodyClientV f L c I (AliasGen.SimInv.eqSubV c I) where
-  P b k e st := (∀ blk, f.block? b = some blk → (factsTake R blk k).Holds e ∧ (factsTakeW RW blk k).WHolds st e) ∧ BoundFit e
-  stepOk hb _ hs _ hV hF hst hbv _ _ := ⟨fun _ hb' => (by
+  P b k e st := (∀ blk, f.block? b = some blk → (factsTake R blk k).Holds e ∧ (factsTakeW RW blk k).WHolds st e) ∧ BoundFit e ∧
+    DefPoint (pureSpec c) f b k e st
+  stepOk hb hr hs _ hV hF hst hbv _ hadv := ⟨fun _ hb' => (by
     obtain rfl := Option.some.inj (hb.symm.trans hb')
     rw [factsTake_succ hs, factsTakeW_succ hs]
-    exact ⟨stepFacts_holds hcf (hF.1 _ hb).1 hst hbv, wstep_wholds hcf hV.1 (hF.1 _ hb).2 hst hbv⟩), hF.2.bindVals hbv⟩
-  stepCall hb _ hs _ hV hF hsi hbv _ hadv := ⟨fun _ hb' => (by
+    exact ⟨stepFacts_holds hcf (hF.1 _ hb).1 hst hbv, wstep_wholds hcf hV.1 (hF.1 _ hb).2 hst hbv⟩), hF.2.1.bindVals hbv,
+    DefFacts.defPoint_succ hP hb hr hs (DefFacts.defPoint_stab hF.2.2 hV.1 hadv) hbv fun hsupp => by
+      obtain ⟨w, hw, hv⟩ := (pureSpec c).run hsupp trivial hst
+      exact ⟨w, by rw [(pureSpec c).stab hsupp hV.1 hadv]; exact hw, hv⟩⟩
+  stepCall hb hr hs _ hV hF hsi hbv _ hadv := ⟨fun _ hb' => (by
     obtain rfl := Option.some.inj (hb.symm.trans hb')
     rw [factsTake_succ hs, factsTakeW_succ hs]
     refine ⟨?_, wstep_wholds_call hV.1 hadv (hF.1 _ hb).2 hsi hbv⟩
     refine stepFacts_erase (hF.1 _ hb).1 hbv (resultIv_none (fun _ _ _ h => ?_) fun h => ?_)
-      (resultCond_none (fun _ _ _ h => ?_) fun _ h => ?_) <;> rw [hsi] at h <;> cases h), hF.2.bindVals hbv⟩
-  hidStep hb hr hs hα hV hF hst hbv := hid.step hb hr hs hα hV.1 (hF.1 _ hb).1 (hF.1 _ hb).2 hF.2 hst hbv
+      (resultCond_none (fun _ _ _ h => ?_) fun _ h => ?_) <;> rw [hsi] at h <;> cases h), hF.2.1.bindVals hbv,
+    DefFacts.defPoint_succ hP hb hr hs (DefFacts.defPoint_stab hF.2.2 hV.1 hadv) hbv fun hsupp =>
+      (pureSpec_not_call hsi hsupp).elim⟩
+  hidStep hb hr hs hα hV hF hst hbv := hid.step hb hr hs hα hV.1 (hF.1 _ hb).1 (hF.1 _ hb).2 hF.2.1 hF.2.2 hst hbv
   hidCall hb hr hs hα _ _ hsi hbv := hid.call hb hr hs hα hsi hbv
 
-/-- The integer claims and the claims about the words along a run, and the environment fits: the client of the aliases at
-    `SimInv.eqSubV`, where both claims are inductive and the calldata fits.  The entries are completed by `hid`. -/
+/-- The integer claims and the claims about the words along a run, the environment fits, and the definitions of the pure statements:
+    the client of the aliases at `SimInv.eqSubV`, where both claims are inductive and the calldata fits.  The entries are completed by
+    `hid`. -/
 def claimsClientV (hP : hPre f = true) (hid : ClaimsHidV f R RW L c I) (hok : hintOk f R = true)
     (hokW : hintOkW f RW = true) (hcf : CalldataFits I) : AliasGen.ClientV f L c I (AliasGen.SimInv.eqSubV c I) where
-  toBodyClientV := claimsBodyV hid hcf
-  Pb env st prev b := RBlk f R env prev b ∧ RBlkW f RW env st prev b ∧ BoundFit env
+  toBodyClientV := claimsBodyV hP hid hcf
+  Pb env st prev b := RBlk f R env prev b ∧ RBlkW f RW env st prev b ∧ BoundFit env ∧ DefBlk (pureSpec c) f env st prev
   zero hb hi _ _ hR he := ⟨fun _ hb' => by
     obtain rfl := Option.some.inj (hb.symm.trans hb')
-    exact ⟨holds_enter hP hok hb hi hR.1 he, holds_enter_w hokW hb hi hR.2.1 he⟩, hR.2.2.enter he⟩
+    exact ⟨holds_enter hP hok hb hi hR.1 he, holds_enter_w hokW hb hi hR.2.1 he⟩, hR.2.2.1.enter he,
+    DefFacts.defPoint_zero hP hb hi hR.2.2.2 he⟩
   edge hb _ _ _ hF ht := ⟨⟨(fun h => by cases h), fun p pb hp hpb => by
     obtain rfl := Option.some.inj hp
     obtain rfl := Option.some.inj (hb.symm.trans hpb)
     exact edgeFacts_holds (hF.1 _ hb).1 ht⟩, ⟨(fun h => by cases h), fun p pb hp hpb => by
     obtain rfl := Option.some.inj hp
     obtain rfl := Option.some.inj (hb.symm.trans hpb)
-    exact edgeFacts_wholds (hF.1 _ hb).2 ht⟩, hF.2⟩
+    exact edgeFacts_wholds (hF.1 _ hb).2 ht⟩, hF.2.1, DefFacts.defPoint_edge hb hF.2.2⟩
   init hb hp _ := ⟨⟨fun _ => hintOk_entry hok hb, fun _ _ hp => by cases hp⟩,
     ⟨fun _ => Facts.wholds_mono (wentry_holds _ hp) (hintOkW_entry hokW hb), fun _ _ hp => by cases hp⟩,
-    BoundFit.empty.bindVals hp⟩
+    BoundFit.empty.bindVals hp, fun _ hp => by cases hp⟩
 
 end sim
 

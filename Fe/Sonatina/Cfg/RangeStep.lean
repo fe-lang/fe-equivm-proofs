@@ -7,11 +7,13 @@ import Fe.Sonatina.Cfg.AdceHEvm
 
 `stepFacts F s` is the claim after statement `s` from the claim `F` before it: the facts about the values `s` defines are
 erased, and `s` adds an interval for its result when a rule gives one (`resultIv`), and the comparison it makes when its
-operands have intervals (`resultCond`).  `stepFacts_holds` is the soundness.  The rules of `resultIv`:
+operands have intervals (`resultCond`: `lt`, `gt`, `le`, `ge`, `eq`, `ne`, `is_zero`).  `stepFacts_holds` is the soundness.  The rules of `resultIv`:
 
 * a binary operation on operands that have intervals: `binIv`, else, when the operation is not a generic division (which H
   leaves stuck), every word (`Iv.word`: the operands are integers, so the result is one: `bin_result`);
 * `and x m` for a mask `m` below the word's maximum, whatever `x` is;
+* `shl k y` with an immediate amount `k`, whatever `y` is: `shlTop k` (at most `2 ^ 256 - 2 ^ k`, a multiple of `2 ^ k`; `binVal_shl_imm`:
+  H keeps no pointer's origin for `shl`, so the result is an integer of 256 bits); `binIv` gives the same where the shift may overflow;
 * `evm_byte a b` bound to an `i256`, whatever `a` and `b` are: below `2 ^ 8` (`byteIv`, `binVal_evmByte`: H never keeps a
   pointer's origin for it, and a value bound at `i256` is an integer of 256 bits, `bindVals_i256`);
 * the size of the calldata, which is below `2 ^ 64` where `CalldataFits`;
@@ -24,7 +26,7 @@ operands have intervals (`resultCond`).  `stepFacts_holds` is the soundness.  Th
 the code is below `2 ^ 64` (`codeStep_holds`).
 
 A pointer is never claimed: no rule claims a parameter, a phi, a load, a call or a cast, nor an `add`, `or`, ... with an operand
-that has no claim (which keep a pointer's origin in H; `evm_byte` and the masks below the word's maximum do not).
+that has no claim (which keep a pointer's origin in H; `evm_byte`, `shl` and the masks below the word's maximum do not).
 -/
 
 namespace Fe.Sonatina.Cfg.RangeH
@@ -44,6 +46,12 @@ def byteIv : BinOp → List (Nat × Ty) → Option Iv
   | .evmByte, [(_, .int 256)] => some ⟨0, 255⟩
   | _, _ => none
 
+/-- A shift by an immediate amount `k` of any operand: `shlTop k`.  H gives an integer of 256 bits whatever the operand is (`ptrBin` keeps
+    no pointer for `shl`, so a pointer is read as its word, and an operand of another width is stuck). -/
+def shlImmIv : Operand → Option Iv
+  | .imm 256 k => some (shlTop k)
+  | _ => none
+
 /-- The EVM operations whose result H gives as an integer of 256 bits: those that touch no memory and give one value (a word
     of the model library's `EvmOp.run`), and `keccak256`.  Not `mload`, which gives a stored pointer back, nor the calls and
     creations. -/
@@ -59,7 +67,7 @@ def resultIv (F : Facts) (s : HStmt) : Option Iv :=
       match binIv op ia ib with
       | some i => some i
       | none => if op.generic then none else some Iv.word
-    | _, _ => if op = .and then maskIv a b else byteIv op s.dsts
+    | _, _ => if op = .and then maskIv a b else if op = .shl then shlImmIv a else byteIv op s.dsts
   | .base (.evm .calldataSize []) => some ⟨0, 2 ^ 64 - 1⟩
   | .base (.evm op _) => if evmWordOp op then some Iv.word else none
   | .base (.symSize _) => some Iv.word
@@ -76,7 +84,7 @@ inductive IvSource : HInst → Prop
 def resultCond (F : Facts) (s : HStmt) : Option Cond :=
   match s.dsts, s.inst with
   | [(v, _)], .base (.cmp op a b) =>
-    if (op = .lt || op = .gt || op = .le || op = .ge) && (F.opIv a).isSome && (F.opIv b).isSome &&
+    if (op = .lt || op = .gt || op = .le || op = .ge || op = .eq || op = .ne) && (F.opIv a).isSome && (F.opIv b).isSome &&
         !([a, b].any fun | .var u => u == v | _ => false) then some (.cmp v op a b) else none
   | [(v, _)], .base (.isZero a) =>
     if (F.opIv a).isSome && !([a].any fun | .var u => u == v | _ => false) then some (.isZero v a) else none
@@ -191,7 +199,7 @@ theorem resultIv_some {F : Facts} {s : HStmt} {i : Iv} (h : resultIv F s = some 
     (∃ op a b, s.inst = .base (.bin op a b) ∧
       ((∃ ia ib, F.opIv a = some ia ∧ F.opIv b = some ib ∧
           (binIv op ia ib = some i ∨ (op.generic = false ∧ i = Iv.word))) ∨
-        (op = .and ∧ maskIv a b = some i))) ∨
+        (op = .and ∧ maskIv a b = some i) ∨ (op = .shl ∧ shlImmIv a = some i))) ∨
     (∃ a b w, s.inst = .base (.bin .evmByte a b) ∧ s.dsts = [(w, .int 256)] ∧ i = ⟨0, 255⟩) ∨
     (s.inst = .base (.evm .calldataSize []) ∧ i = ⟨0, 2 ^ 64 - 1⟩) ∨
     (∃ op args, s.inst = .base (.evm op args) ∧ evmWordOp op = true ∧ i = Iv.word) ∨
@@ -212,9 +220,11 @@ theorem resultIv_some {F : Facts} {s : HStmt} {i : Iv} (h : resultIv F s = some 
         · cases h
           exact Or.inr ⟨Bool.eq_false_iff.mpr ‹_›, rfl⟩
     · split at h
-      · exact Or.inl ⟨op, a, b, hsi, Or.inr ⟨‹_›, h⟩⟩
-      · obtain ⟨rfl, w, hd, rfl⟩ := byteIv_eq h
-        exact Or.inr (Or.inl ⟨a, b, w, hsi, hd, rfl⟩)
+      · exact Or.inl ⟨op, a, b, hsi, Or.inr (Or.inl ⟨‹_›, h⟩)⟩
+      · split at h
+        · exact Or.inl ⟨op, a, b, hsi, Or.inr (Or.inr ⟨‹_›, h⟩)⟩
+        · obtain ⟨rfl, w, hd, rfl⟩ := byteIv_eq h
+          exact Or.inr (Or.inl ⟨a, b, w, hsi, hd, rfl⟩)
   · cases h
     exact Or.inr (Or.inr (Or.inl ⟨‹_›, rfl⟩))
   · split at h
@@ -349,15 +359,52 @@ theorem binVal_evmByte {st : H.State} {x y r : H.Val} (h : H.binVal st .evmByte 
   | agg fs => cases y <;> simp [H.binVal, BinOp.generic, H.Val.bits] at h
   | cref ty g p => cases y <;> simp [H.binVal, BinOp.generic, H.Val.bits] at h
 
+theorem shlImmIv_eq {a : Operand} {i : Iv} (h : shlImmIv a = some i) : ∃ k, a = .imm 256 k ∧ i = shlTop k := by
+  unfold shlImmIv at h
+  split at h
+  · cases h
+    exact ⟨_, rfl, rfl⟩
+  · cases h
+
+theorem shlTop_hi_lt (k : Nat) : (shlTop k).hi < 2 ^ 256 := by
+  unfold shlTop
+  split
+  · have : 0 < 2 ^ k := Nat.two_pow_pos k
+    show 2 ^ 256 - 2 ^ k < 2 ^ 256
+    omega
+  · show 0 < 2 ^ 256
+    exact Nat.two_pow_pos 256
+
+/-- `shl k y` with an immediate amount gives an integer of 256 bits in `shlTop k`, whatever scalar `y` is: `ptrBin` keeps no pointer for
+    `shl`, so a pointer operand is read as its word. -/
+theorem binVal_shl_imm {st : H.State} {k : Nat} {y r : H.Val} (h : H.binVal st .shl (.int 256 k) y = some r) :
+    ∃ n, r = .int 256 n ∧ n < 2 ^ 256 ∧ (shlTop k).Sat n := by
+  have hp : ∀ bl o pf, H.ptrBin .shl bl o k pf = none := fun _ _ _ => rfl
+  have hfin : ∀ n, (shlTop k).Sat n → n < 2 ^ 256 := fun n hn => lt_of_le_of_lt hn.2 (shlTop_hi_lt k)
+  cases y with
+  | int bz m =>
+    by_cases hb : bz = 256
+    · subst hb
+      simp [H.binVal, BinOp.generic, H.Val.bits] at h
+      subst h
+      exact ⟨_, rfl, hfin _ (eval_shl_shlTop _ _), eval_shl_shlTop _ _⟩
+    · simp [H.binVal, BinOp.generic, H.Val.bits, hb, Ne.symm hb] at h
+  | ptr bl o =>
+    simp [H.binVal, BinOp.generic, H.Val.bits, hp] at h
+    subst h
+    exact ⟨_, rfl, hfin _ (eval_shl_shlTop _ _), eval_shl_shlTop _ _⟩
+  | agg fs => simp [H.binVal, BinOp.generic, H.Val.bits] at h
+  | cref ty g p => simp [H.binVal, BinOp.generic, H.Val.bits] at h
+
 /-- The value of a binary statement is an integer of 256 bits in the interval its rule gives. -/
 theorem bin_result {F : Facts} {e : HEnv} {st : H.State} {op : BinOp} {a b : Operand} {i : Iv} {x y r : H.Val}
     (hF : F.Holds e) (hxa : evalOp e a = some x) (hyb : evalOp e b = some y)
     (hbin : H.binVal st op x y = some r)
     (hcase : (∃ ia ib, F.opIv a = some ia ∧ F.opIv b = some ib ∧
         (binIv op ia ib = some i ∨ (op.generic = false ∧ i = Iv.word))) ∨
-      (op = .and ∧ maskIv a b = some i)) :
+      (op = .and ∧ maskIv a b = some i) ∨ (op = .shl ∧ shlImmIv a = some i)) :
     ∃ n, r = .int 256 n ∧ n < 2 ^ 256 ∧ i.Sat n := by
-  rcases hcase with ⟨ia, ib, hia, hib, hcl⟩ | ⟨hop, hmi⟩
+  rcases hcase with ⟨ia, ib, hia, hib, hcl⟩ | ⟨hop, hmi⟩ | ⟨hop, hsh⟩
   · obtain ⟨n, hn, hn1, hn2⟩ := Facts.holds_opIv hF hia
     obtain ⟨m, hm, hm1, hm2⟩ := Facts.holds_opIv hF hib
     rw [hn] at hxa
@@ -388,6 +435,10 @@ theorem bin_result {F : Facts} {e : HEnv} {st : H.State} {op : BinOp} {a b : Ope
     refine ⟨n, rfl, by omega, ?_⟩
     simp only [Iv.Sat]
     omega
+  · subst hop
+    obtain ⟨k, rfl, rfl⟩ := shlImmIv_eq hsh
+    obtain rfl : x = .int 256 k := by simpa [evalOp] using hxa.symm
+    exact binVal_shl_imm hbin
 
 theorem stepInst_bin {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {op : BinOp} {a b : Operand}
     {vals : List H.Val} (h : H.stepInst c I e st (.base (.bin op a b)) = .ok vals st') :

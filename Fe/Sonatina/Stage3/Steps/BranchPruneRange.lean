@@ -3,6 +3,7 @@ import Fe.Sonatina.Cfg.RangeWord
 import Fe.Sonatina.Stage3.Steps.BranchPrune
 import Fe.Sonatina.Stage3.Steps.KbAlias
 import Fe.Sonatina.Stage3.Steps.RangeClientV
+import Fe.Sonatina.Stage3.Steps.RangeRel
 
 /-!
 # Ranges decide a branch (`s3/prune`, `range_branch_simplify`; word claims `s3/wordclaims`)
@@ -11,11 +12,12 @@ The range client of the branch pruning: a comparison `v = lt a b`, `v = is_zero 
 bound so that the comparison has one value, is that value.  Two kinds of claims, both derived from the statements, the comparisons of a
 branch and the phis, and checked (none of it trusted): the integer claims (`Cfg/RangeHint.lean`, `deriveHint`, `hintOk`: a value is an
 integer of 256 bits in an interval) and the claims about the words (`Cfg/RangeWord.lean`, `wordHint`, `hintOkW`: a value is a scalar of 256
-bits, an integer or a pointer, whose word is in an interval), which a comparison reads.  The aliases are `c ↦ imm 1 k` for the conditions
-`BranchPrune.decideOf` reads off the pair, each located at the statement that defines `c` (`WfR`: the claims before that statement, integer
-or word, decide the comparison it makes: `decidedIW`), and the client is `RangeClientV.claimsClientV`: both claims along the run, at the
-relation that carries pointer validity (`Rel.eqSubV`, `FuncSimV`), since a word claim about a pointer holds only of the state and the
-blocks the run has (`State.Ext.word`).  The hops after the aliases are those of `sccp_prune` (`BranchPrune.tailOk`, at `Rel.eqSub`, lifted
+bits, an integer or a pointer, whose word is in an interval), which a comparison reads.  A comparison of a value with itself plus an
+immediate is decided by that definition where the claims exclude the wrap (`RangeRel.decidedRel`: `lt (x + c) x` is false).  The aliases
+are `c ↦ imm 1 k` for the conditions `BranchPrune.decideOf` reads off the pair, each located at the statement that defines `c` (`WfR`: the
+claims before that statement, integer or word, or the definitions of its operands, decide the comparison it makes: `decidedR`), and the
+client is `RangeClientV.claimsClientV`: both claims and the definitions along the run, at the relation that carries pointer validity
+(`Rel.eqSubV`, `FuncSimV`), since a word claim about a pointer holds only of the state and the blocks the run has (`State.Ext.word`).  The hops after the aliases are those of `sccp_prune` (`BranchPrune.tailOk`, at `Rel.eqSub`, lifted
 by `FuncSim.ofEqSub`).  The soundness is under `CalldataFits` (the size of the calldata is below `2 ^ 64`, one of the claims' rules), so the
 step is checked as `KbAlias.checkUpdate` is (`checkUpdate_soundIf`).
 -/
@@ -28,6 +30,9 @@ open Fe.Sonatina.Stage3.Place.ImmFold (aliasOp mapFunc)
 open Fe.Sonatina.Stage3.Place.AliasGen (LocatedDef AliasPoint same_stmt mem_of_idx completes_of_idx)
 open Fe.Sonatina.Stage3.Place.MemLeg (hblock?_of_mem)
 open Fe.Sonatina.Stage3.Place.RangeClientV (ClaimsHidV claimsClientV)
+open Fe.Sonatina.Stage3.Place.RangeRel (decidedRel decidedRel_sound decidedRel_dsts decidedRel_ne_call)
+open Fe.Sonatina.Stage3.Place.DefFacts (DefPoint)
+open Fe.Sonatina.Stage3.Place.Gvn (pureSpec)
 
 /-! ## The entries -/
 
@@ -64,15 +69,54 @@ theorem decidedIW_sound {c : H.Ctx} {I : ExecutionEnv} {R RW : Hint} {blk : HBlo
   · exact decidedBy_sound hcf hF hd h hbv
   · exact decidedBy_wsound hcf hV hW hd h hbv
 
-/-- An entry `v ↦ t` of `L`: the statement of `f` that defines `v` makes a comparison that the claims before it decide, and `t` is
-    its value. -/
+/-- The value of the comparison `v` that the statement `s` makes, decided by the claims (`decidedIW`) or else by the definitions of its
+    operands, where the claims exclude the wrap (`RangeRel.decidedRel`). -/
+def decidedR (f : HFunc) (R RW : Hint) (blk : HBlock) (k : Nat) (s : HStmt) (v : Nat) : Option Bool :=
+  (decidedIW R RW blk k s v).or (decidedRel f (factsTake R blk k) (factsTakeW RW blk k) s v)
+
+theorem decidedR_cases {f : HFunc} {R RW : Hint} {blk : HBlock} {k : Nat} {s : HStmt} {v : Nat} {bb : Bool}
+    (h : decidedR f R RW blk k s v = some bb) :
+    decidedIW R RW blk k s v = some bb ∨ decidedRel f (factsTake R blk k) (factsTakeW RW blk k) s v = some bb := by
+  unfold decidedR at h
+  cases hd : decidedIW R RW blk k s v with
+  | none => rw [hd, Option.none_or] at h; exact .inr h
+  | some b => rw [hd, Option.some_or] at h; exact .inl h
+
+theorem decidedR_dsts {f : HFunc} {R RW : Hint} {blk : HBlock} {k : Nat} {s : HStmt} {v : Nat} {bb : Bool}
+    (h : decidedR f R RW blk k s v = some bb) : ∃ ty, s.dsts = [(v, ty)] := by
+  rcases decidedR_cases h with h | h
+  · exact decidedIW_dsts h
+  · obtain ⟨ty, -, -, -, hsd, -⟩ := decidedRel_dsts h
+    exact ⟨ty, hsd⟩
+
+theorem decidedR_ne_call {f : HFunc} {R RW : Hint} {blk : HBlock} {k : Nat} {s : HStmt} {v : Nat} {bb : Bool}
+    (h : decidedR f R RW blk k s v = some bb) {g : String} {as : List Operand} (hsi : s.inst = .base (.call g as)) : False := by
+  rcases decidedR_cases h with h | h
+  · exact decidedIW_ne_call h hsi
+  · exact decidedRel_ne_call h hsi
+
+/-- A statement the claims or the definitions of its operands decide gives that value, at a point where the definitions hold now
+    (`DefPoint`) and every value fits its kind. -/
+theorem decidedR_sound {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true) {R RW : Hint} {b k : Nat} {blk : HBlock}
+    {e e₁ : HEnv} {st st' : H.State} {s : HStmt} {vals : List H.Val} {v : Nat} {bb : Bool} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s) (hcf : CalldataFits I) (hV : EnvValid st.blocks.size e)
+    (hF : (factsTake R blk k).Holds e) (hW : (factsTakeW RW blk k).WHolds st e) (hE : BoundFit e)
+    (hD : DefPoint (pureSpec c) f b k e st) (hd : decidedR f R RW blk k s v = some bb) (h : Cfg.HStep c I e st s (.ok vals st'))
+    (hbv : H.bindVals c.structs e s.dsts vals = some e₁) :
+    ∃ ty, s.dsts = [(v, ty)] ∧ vals = [.int 1 (if bb then 1 else 0)] := by
+  rcases decidedR_cases hd with hd | hd
+  · exact decidedIW_sound hcf hV hF hW hd h hbv
+  · exact decidedRel_sound hP hb hr hs hD hF hW hE hd h
+
+/-- An entry `v ↦ t` of `L`: the statement of `f` that defines `v` makes a comparison that the claims before it, or the definitions of
+    its operands, decide, and `t` is its value. -/
 def WfR (f : HFunc) (R RW : Hint) (L : List (Nat × Operand)) : Prop :=
   ∀ v t, L.lookup v = some t → ∃ b k blk s bb, f.block? b = some blk ∧ blk.body[k]? = some s ∧
-    decidedIW R RW blk k s v = some bb ∧ t = .imm 1 (if bb then 1 else 0)
+    decidedR f R RW blk k s v = some bb ∧ t = .imm 1 (if bb then 1 else 0)
 
 /-- `WfR` as a check. -/
 def wfRB (f : HFunc) (R RW : Hint) (L : List (Nat × Operand)) : Bool :=
-  L.all fun p => f.blocks.any fun b => b.body.zipIdx.any fun q => match decidedIW R RW b q.2 q.1 p.1 with
+  L.all fun p => f.blocks.any fun b => b.body.zipIdx.any fun q => match decidedR f R RW b q.2 q.1 p.1 with
     | some bb => p.2 == .imm 1 (if bb then 1 else 0)
     | none => false
 
@@ -84,7 +128,7 @@ theorem wfR_of_wfRB {f : HFunc} {R RW : Hint} (hP : hPre f = true) {L : List (Na
   obtain ⟨b, hbm, he⟩ := List.any_eq_true.mp this
   obtain ⟨⟨s, k⟩, hsk, he⟩ := List.any_eq_true.mp he
   have hs : b.body[k]? = some s := List.mem_zipIdx_iff_getElem?.mp hsk
-  cases hd : decidedIW R RW b k s v with
+  cases hd : decidedR f R RW b k s v with
   | none => simp [hd] at he
   | some bb =>
     simp only [hd, beq_iff_eq] at he
@@ -94,7 +138,7 @@ theorem wfR_of_wfRB {f : HFunc} {R RW : Hint} (hP : hPre f = true) {L : List (Na
 theorem WfR.locatedDef {f : HFunc} {R RW : Hint} {L : List (Nat × Operand)} (hW : WfR f R RW L) : LocatedDef f L :=
   fun v t hl => by
   obtain ⟨b, k, blk, s, bb, hb, hs, hd, rfl⟩ := hW v t hl
-  obtain ⟨ty, hty⟩ := decidedIW_dsts hd
+  obtain ⟨ty, hty⟩ := decidedR_dsts hd
   exact ⟨b, k, blk, s, hb, hs, by simp [hty], fun x hx => by cases hx⟩
 
 /-! ## The run -/
@@ -109,18 +153,18 @@ theorem not_call (hP : hPre f = true) (hW : WfR f R RW L) {b k : Nat} {blk : HBl
     (hsi : s.inst = .base (.call g as)) {v : Nat} {t : Operand} (hl : L.lookup v = some t)
     (hvm : v ∈ s.dsts.map (·.1)) : False := by
   obtain ⟨ba, ka, bk, sv, bb, hbl, hsv, hd, -⟩ := hW v t hl
-  obtain ⟨ty, hty⟩ := decidedIW_dsts hd
+  obtain ⟨ty, hty⟩ := decidedR_dsts hd
   obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hbl hsv (by simp [hty]) hb hs hvm
-  exact decidedIW_ne_call hd hsi
+  exact decidedR_ne_call hd hsi
 
-/-- The entries are completed by the statements that define them: they give the value the claims say. -/
+/-- The entries are completed by the statements that define them: they give the value the claims or the definitions say. -/
 def rangeHid (hP : hPre f = true) (hW : WfR f R RW L) (hcf : CalldataFits I) : ClaimsHidV f R RW L c I where
-  step hb hr hs _ hV hF hFW _ hst hbv :=
+  step hb hr hs _ hV hF hFW hE hD hst hbv :=
     completes_of_idx hP hW.locatedDef.mix hb hr hs hbv fun v t hl j hj => by
       obtain ⟨ba, ka, bk, sv, bb, hbl, hsv, hd, rfl⟩ := hW v t hl
-      obtain ⟨ty, hty⟩ := decidedIW_dsts hd
+      obtain ⟨ty, hty⟩ := decidedR_dsts hd
       obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hbl hsv (by simp [hty]) hb hs (mem_of_idx hj)
-      obtain ⟨-, -, rfl⟩ := decidedIW_sound hcf hV hF hFW hd hst hbv
+      obtain ⟨-, -, rfl⟩ := decidedR_sound hP hb hr hs hcf hV hF hFW hE hD hd hst hbv
       obtain rfl : j = 0 := by
         rw [hty] at hj
         cases j with
@@ -230,7 +274,8 @@ def whyFuncR (structs : List (String × List Ty)) (globals : List HGlobal) (reco
     | none => some "a condition is decided both ways"
     | some L =>
       if !wfRB f R RW L then
-        some "a decided condition is not decided by the range claims (integer or word) before the statement that defines it"
+        some ("a decided condition is not decided by the range claims (integer or word) before the statement that defines it, " ++
+          "nor by the definitions of its operands")
       else
         let f₁ := mapFunc L f
         let f₁j := jumpsOf f₁ f'

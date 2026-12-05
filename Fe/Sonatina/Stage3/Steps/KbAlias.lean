@@ -32,8 +32,8 @@ import Fe.Sonatina.Stage3.Steps.RangeClientV
   with `hi ≤ m` makes the mask redundant (`Cfg/RangeGuard.lean`: `guardOf`, `gTake`).  `b` may be a pointer: the relation reads
   words at the state, which a run keeps for valid values, so the checker's client is at `SimInv.eqSubV`;
 * a fold, a binary operation or a comparison of two immediates (`ImmFold.foldOf`): the value is the constant H computes;
-* a decided comparison, `v = lt a b`, `v = is_zero a`, ... (`lt`, `gt`, `le`, `ge` and `is_zero`: the comparisons the claims
-  record, `resultCond`) whose operands' intervals, from the claims at that point, decide it (`decidedBy`, `Cfg/RangeDecide.lean`,
+* a decided comparison, `v = lt a b`, `v = is_zero a`, ... (`lt`, `gt`, `le`, `ge`, `eq`, `ne` and `is_zero`: the comparisons the
+  claims record, `resultCond`) whose operands' intervals, from the claims at that point, decide it (`decidedBy`, `Cfg/RangeDecide.lean`,
   which the branch pruning of the ranges uses as well): the value is the constant `imm 1 (if bb then 1 else 0)` of the decision
   `bb`, under `CalldataFits` as the masks are (`decidedBy_sound`).
 
