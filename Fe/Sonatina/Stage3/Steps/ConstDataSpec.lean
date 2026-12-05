@@ -58,7 +58,7 @@ inductive RefSpec (fx : Fx) (st : St) (rest : List HStmt) : HStmt → St → Pro
   | proj {d T baseTy base idxs o ty off path} : originOf st base = some o → o.ty = baseTy → idxs.isEmpty = false →
       ProjSpec fx.cx.structs baseTy o.off o.path idxs ty off path → T = .constRef ty → st.newKey d = true →
       RefSpec fx st rest ⟨[(d, T)], .constProj baseTy base idxs⟩
-        (st.addOrg d (mkOrigin fx.cx st o.root ty path off o.dyn))
+        (st.addOrg d (mkOrigin fx.cx st o.root ty path off o.dyn (o.projPin path)))
   | index {d T e len base b k o w} : originOf st base = some o → o.ty = .array e len →
       words fx.cx.structs sizeFuel e = some w → T = .constRef e → st.newKey d = true →
       RefSpec fx st rest ⟨[(d, T)], .constIndex (.array e len) base (.imm b k)⟩

@@ -174,6 +174,8 @@ structure BlockFacts (fx : Fx) (S : St) (blk blk' : HBlock) (st_in st_out : St) 
   bodyFz : ∀ s ∈ blk.body, ∀ d ∈ s.dsts, d.1 ∉ fzStart fx blk
   bodyNd : (blk.body.flatMap fun s => s.dsts.map (·.1)).Nodup
   fzIn : st_in.fz = fzOf fx blk
+  /-- No id is recorded as an integer where the block starts. -/
+  intsIn : st_in.ints = []
   phiFz : ∀ φ ∈ blk.phis, φ.dst ∉ fzOf fx blk
   out : ∀ s' ∈ blk'.body, ∀ d ∈ s'.dsts, ¬ S.erased d.1
 
@@ -227,7 +229,8 @@ theorem block_sim (W : WalkCtx fx S' c I C' C S) {f f' : HFunc} (hP : hPre f = t
           exact (BF.phiDst φ hφ).1
         · exact BF.good.fzFresh q (BF.fzIn ▸ hq)
     rcases walkBody_sim W hP hb hr hfd BF.stmts blk.body 0 rfl blk'.body { st_in with fz := fzStart fx blk } st_out ρ e'₁ e₁ σ' σ o'
-      BF.walk hgW BF.bodyFz BF.bodyNd BF.extOut BF.out hpi hinvW hbody with ⟨x, hx, hh⟩ | ⟨x, hh, ho⟩ | ⟨e₂, e'₂, σ₂, σ'₂, ρ', hle, hrun, hinv₂, ho⟩
+      BF.walk hgW BF.bodyFz BF.bodyNd BF.extOut BF.out hpi
+      ⟨fun x hx => absurd hx (by simp [BF.intsIn]), fun x hx => absurd hx (by simp [BF.intsIn])⟩ hinvW hbody with ⟨x, hx, hh⟩ | ⟨x, hh, ho⟩ | ⟨e₂, e'₂, σ₂, σ'₂, ρ', hle, hrun, hinv₂, ho⟩
     · exact .inl ⟨x, hx, .bodyHalt hb hen₁ hh⟩
     · exact .inr (.inl ⟨x, hh, ho⟩)
     · exact .inr (.inr ⟨e₂, e'₂, σ₂, σ'₂, ρ', hle, hrun, hinv₂, ho⟩)

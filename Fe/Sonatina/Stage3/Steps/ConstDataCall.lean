@@ -142,6 +142,15 @@ theorem BodyStep.fz_extend {fx : Fx} {c' c : H.Ctx} {I : ExecutionEnv} {C' : Cal
   · exact .inr (.inl h)
   · exact .inr (.inr ⟨e₁, e'₂, σ₁, σ'₂, ρ', hle, hb, hcont, hinv.fz_extend hN hk, hrun⟩)
 
+/-- A statement's step, at the walk state that records other integers. -/
+theorem BodyStep.ints {fx : Fx} {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)} {C : CallRel (HLang c I)} {S st : St}
+    {e : HEnv} {σ : H.State} {s : HStmt} {ρ : InjW} {bo₁ : List HStmt} {o' : BOut H.Val H.State H.Outcome}
+    (h : BodyStep fx c' c I C' C S st e σ s ρ bo₁ o') (L : List Nat) : BodyStep fx c' c I C' C S { st with ints := L } e σ s ρ bo₁ o' := by
+  rcases h with h | h | ⟨e₁, e'₂, σ₁, σ'₂, ρ', hle, hb, hcont, hinv, hrun⟩
+  · exact .inl h
+  · exact .inr (.inl h)
+  · exact .inr (.inr ⟨e₁, e'₂, σ₁, σ'₂, ρ', hle, hb, hcont, hinv.lin_eq rfl rfl rfl, hrun⟩)
+
 section call
 
 variable {fx : Fx} {S' : HSection} {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang S'.ctx I)}

@@ -1664,6 +1664,291 @@ func private %f() -> i256 {
 #guard rejects true "the output has statements no window explains" g3 [10, 20, 30] erasePre
   (replaceOnce erasePost "return 3.i256;" "evm_sstore 1.i256 2.i256;\n        return 3.i256;")
 
+/-! ## The stride-one lookup (`Affine1`): `add c x` for an index `x` that is an integer
+
+A table of one-field structs `[{c}, {c + 1}, …]` read at `x` through `const.proj` (Lottery's `choose`): the pass computes `c + x` with no `mul` and
+no read of the code.  `add c x` is the table's value only if `x` is an integer.  In H an `i256` variable may hold a pointer (`ptr_to_int` keeps
+it), and `add` keeps the pointer's origin (`ptrBin`): for `x = ptr b o` the output's value is `ptr b (o + c)` and the input's is the integer
+`c + word` (`ptrIdx` below: the two programs return the same bytes under `same`, but their values are a pointer and an integer, which
+the relation of the simulation does not relate).  So the window is matched for an index that the checker knows is an integer: the one result of a
+`bin` that keeps no pointer's origin (`evm_umod`, `mul`, a shift, … : `ptrBin` is `none` for them, `binVal` reads a pointer as its word) that
+a statement the walk kept defined earlier in the same block.  Every other index is refused: a parameter, a phi, a `ptr_to_int`, the result of
+an `add`, `sub`, `and`, `or`, `xor` (they keep a pointer's origin), of an `mload`, an `obj.load` or a call, an index defined in another block. -/
+
+def l1Decls : List String := ["type @L = {i256};", "global private const [@L; 3] $t = [{10}, {11}, {12}];"]
+def l1Ws : List Nat := [10, 11, 12]
+
+/-- The function `f`: `v1` is the index, defined by the statements `idx` (the parameters `params`); `v5` the field of its element. -/
+def l1Pre (params idx : String) : String := s!"
+func private %f({params}) -> i256 \{
+    block0:
+{idx}        v2.constref<[@L; 3]> = const.ref $t;
+        v3.constref<@L> = const.index v2 v1;
+        v4.constref<i256> = const.proj v3 0.i256;
+        v5.i256 = const.load v4;
+        return v5;
+}
+"
+
+def l1Post (params idx add : String) : String := s!"
+func private %f({params}) -> i256 \{
+    block0:
+{idx}        v6.i256 = {add};
+        return v6;
+}
+"
+
+def l1Umod : String := "        v1.i256 = evm_umod v0 3.i256;\n"
+def l1Add : String := "add 10.i256 v1"
+
+#guard accepts true l1Decls l1Ws (l1Pre "v0.i256" l1Umod) (l1Post "v0.i256" l1Umod l1Add)
+#guard accepts false l1Decls l1Ws (l1Pre "v0.i256" l1Umod) (l1Post "v0.i256" l1Umod l1Add)
+-- the other `bin` that keep no pointer's origin
+#guard accepts true l1Decls l1Ws (l1Pre "v0.i256" "        v1.i256 = mul v0 3.i256;\n") (l1Post "v0.i256" "        v1.i256 = mul v0 3.i256;\n" l1Add)
+#guard accepts true l1Decls l1Ws (l1Pre "v0.i256" "        v1.i256 = shr 1.i256 v0;\n") (l1Post "v0.i256" "        v1.i256 = shr 1.i256 v0;\n" l1Add)
+-- the table without the struct: `[i256; 3]`, no projection
+#guard accepts true ["global private const [i256; 3] $t = [10, 11, 12];"] l1Ws
+  "func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i256 = evm_umod v0 3.i256;
+        v2.constref<[i256; 3]> = const.ref $t;
+        v3.constref<i256> = const.index v2 v1;
+        v5.i256 = const.load v3;
+        return v5;
+}
+"
+  "func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i256 = evm_umod v0 3.i256;
+        v6.i256 = add 10.i256 v1;
+        return v6;
+}
+"
+-- a table of one element: any index but 0 is `ub`
+#guard accepts true ["type @L = {i256};", "global private const [@L; 1] $t = [{10}];"] [10]
+  (replaceOnce (l1Pre "v0.i256" l1Umod) "[@L; 3]" "[@L; 1]") (l1Post "v0.i256" l1Umod l1Add)
+
+/-- Each condition of the window, mutated. -/
+def l1Refused (r : String) (post : String) : Bool := rejects true r l1Decls l1Ws (l1Pre "v0.i256" l1Umod) post
+
+-- the constant, the stride (a `mul` is the window of `S2`, and `add` of the product is no stride one), the index, the width, the operand order
+#guard l1Refused "unmatched scalar const.load" (l1Post "v0.i256" l1Umod "add 11.i256 v1")
+#guard l1Refused "unmatched scalar const.load" (l1Post "v0.i256" l1Umod "add 9.i256 v1")
+#guard l1Refused "unmatched scalar const.load" (l1Post "v0.i256" l1Umod "add 10.i256 v0")
+#guard l1Refused "unmatched scalar const.load" (l1Post "v0.i256" l1Umod "add 10.i128 v1")
+#guard l1Refused "unmatched scalar const.load" (l1Post "v0.i256" l1Umod "add v1 10.i256")
+#guard l1Refused "unmatched scalar const.load" (l1Post "v0.i256" l1Umod "sub 10.i256 v1")
+#guard l1Refused "unmatched scalar const.load" (l1Post "v0.i256" l1Umod "mul 10.i256 v1")
+-- the index computed by another statement than the block's own: the output's `evm_umod` differs from the input's
+#guard rejects true "a statement differs" l1Decls l1Ws (l1Pre "v0.i256" l1Umod)
+  (l1Post "v0.i256" "        v1.i256 = evm_umod v0 4.i256;\n" l1Add)
+-- the table is no progression of stride one: another stride, a wrong word, a repeated word, a negative word
+#guard rejects true "unmatched scalar const.load" ["type @L = {i256};", "global private const [@L; 3] $t = [{10}, {12}, {14}];"] [10, 12, 14]
+  (l1Pre "v0.i256" l1Umod) (l1Post "v0.i256" l1Umod l1Add)
+#guard rejects true "unmatched scalar const.load" ["type @L = {i256};", "global private const [@L; 3] $t = [{10}, {11}, {13}];"] [10, 11, 13]
+  (l1Pre "v0.i256" l1Umod) (l1Post "v0.i256" l1Umod l1Add)
+#guard rejects true "unmatched scalar const.load" ["type @L = {i256};", "global private const [@L; 3] $t = [{10}, {10}, {10}];"] [10, 10, 10]
+  (l1Pre "v0.i256" l1Umod) (l1Post "v0.i256" l1Umod l1Add)
+#guard rejects true "unmatched scalar const.load" ["type @L = {i256};", "global private const [@L; 3] $t = [{9}, {10}, {11}];"] [9, 10, 11]
+  (l1Pre "v0.i256" l1Umod) (l1Post "v0.i256" l1Umod l1Add)
+-- an element of two words (the index steps two words: not stride one)
+#guard rejects true "unmatched scalar const.load" ["type @L2 = {i256, i256};", "global private const [@L2; 3] $t = [{10, 0}, {11, 0}, {12, 0}];"]
+  [10, 0, 11, 0, 12, 0]
+  ((l1Pre "v0.i256" l1Umod).replace "@L" "@L2") (l1Post "v0.i256" l1Umod l1Add)
+-- the progression reaches 2^255: its leaves are no non-negative numbers of `i256` (the window is then read as a copy and the pair has no blob)
+#guard rejects true "no blob holds the words of $t"
+  ["type @L = {i256};", "global private const [@L; 2] $t = [{57896044618658097711785492504343953926634992332820282019728792003956564819967}, {-57896044618658097711785492504343953926634992332820282019728792003956564819968}];"]
+  [1, 2] (replaceOnce (l1Pre "v0.i256" l1Umod) "[@L; 3]" "[@L; 2]")
+  (l1Post "v0.i256" l1Umod "add 57896044618658097711785492504343953926634992332820282019728792003956564819967.i256 v1")
+-- the largest leaf that fits is the window
+#guard accepts true
+  ["type @L = {i256};", "global private const [@L; 2] $t = [{57896044618658097711785492504343953926634992332820282019728792003956564819966}, {57896044618658097711785492504343953926634992332820282019728792003956564819967}];"]
+  [1, 2] (replaceOnce (l1Pre "v0.i256" l1Umod) "[@L; 3]" "[@L; 2]")
+  (l1Post "v0.i256" l1Umod "add 57896044618658097711785492504343953926634992332820282019728792003956564819966.i256 v1")
+/-! ### The index must be an integer the walk knows
+
+Each pair has the output Lottery's `choose` has (`add 10.i256 v1` where the load stood) and an input that differs only in how `v1` is defined.  The
+accepted pair defines it by `evm_umod`; each refused one by something that may hold a pointer, with the values H gives under the oracle `same` in
+the comment. -/
+
+def l1Refuses (params idx : String) : Bool :=
+  rejects true "unmatched scalar const.load" l1Decls l1Ws (l1Pre params idx) (l1Post params idx l1Add)
+
+-- a parameter: `v1 = ptr b 0` (`ptr_to_int` of an `alloca` in the caller): the output's `add 10 v1` is `ptr b 10`, the input's load is `int (10 + word)`
+#guard l1Refuses "v1.i256" ""
+-- `ptr_to_int` keeps the pointer: `v1 = ptr b 0`, the output's value `ptr b 10`, the input's `int (10 + 0x80)` under `same`
+#guard l1Refuses "v0.i256" "        v9.*i256 = alloca i256;\n        v1.i256 = ptr_to_int v9 i256;\n"
+-- `add`, `sub`, `and` (with all ones), `or`, `xor` (with 0) of a pointer are that pointer (`ptrBin`): the result may be a pointer
+#guard l1Refuses "v0.i256" "        v1.i256 = add v0 0.i256;\n"
+#guard l1Refuses "v0.i256" "        v1.i256 = add v0 3.i256;\n"
+#guard l1Refuses "v0.i256" "        v1.i256 = sub v0 0.i256;\n"
+#guard l1Refuses "v0.i256" "        v1.i256 = or v0 0.i256;\n"
+#guard l1Refuses "v0.i256" "        v1.i256 = xor v0 0.i256;\n"
+#guard l1Refuses "v0.i256" "        v1.i256 = and v0 -1.i256;\n"
+-- a loaded word may be a stored pointer
+#guard l1Refuses "v0.i256" "        v9.*i256 = alloca i256;\n        mstore v9 v0 i256;\n        v1.i256 = mload v9 i256;\n"
+-- an object's field may be a stored pointer too
+#guard l1Refuses "v0.i256" "        v8.objref<i256> = obj.alloc i256;\n        obj.store v8 v0;\n        v1.i256 = obj.load v8;\n"
+
+/-- A call's result may be a pointer: the callee returns its argument. -/
+def l1Callee : String := "
+func private %g(v0.i256) -> i256 {
+    block0:
+        return v0;
+}
+"
+
+#guard rejects true "unmatched scalar const.load" l1Decls l1Ws (l1Pre "v0.i256" "        v1.i256 = call %g v0;\n" ++ l1Callee)
+  (l1Post "v0.i256" "        v1.i256 = call %g v0;\n" l1Add ++ l1Callee)
+
+/-- The index is a phi of a join: the branch that takes the parameter keeps a pointer. -/
+def l1PhiPre : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v4.i1 = lt v5 3.i256;
+        br v4 block1 block2;
+    block1:
+        jump block3;
+    block2:
+        v8.i256 = evm_umod v5 3.i256;
+        jump block3;
+    block3:
+        v1.i256 = phi (v5 block1) (v8 block2);
+        v2.constref<[@L; 3]> = const.ref $t;
+        v3.constref<@L> = const.index v2 v1;
+        v10.constref<i256> = const.proj v3 0.i256;
+        v11.i256 = const.load v10;
+        return v11;
+}
+"
+
+def l1PhiPost : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v4.i1 = lt v5 3.i256;
+        br v4 block1 block2;
+    block1:
+        jump block3;
+    block2:
+        v8.i256 = evm_umod v5 3.i256;
+        jump block3;
+    block3:
+        v1.i256 = phi (v5 block1) (v8 block2);
+        v12.i256 = add 10.i256 v1;
+        return v12;
+}
+"
+
+#guard rejects true "unmatched scalar const.load" l1Decls l1Ws l1PhiPre l1PhiPost
+
+/-- An `evm_umod` of another block: the walk records the integers of the block it is in, so the index of a reference in a later block is not known. -/
+def l1OtherPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i256 = evm_umod v0 3.i256;
+        jump block1;
+    block1:
+        v2.constref<[@L; 3]> = const.ref $t;
+        v3.constref<@L> = const.index v2 v1;
+        v4.constref<i256> = const.proj v3 0.i256;
+        v5.i256 = const.load v4;
+        return v5;
+}
+"
+
+def l1OtherPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i256 = evm_umod v0 3.i256;
+        jump block1;
+    block1:
+        v6.i256 = add 10.i256 v1;
+        return v6;
+}
+"
+
+#guard rejects true "unmatched scalar const.load" l1Decls l1Ws l1OtherPre l1OtherPost
+
+/-! ### Runs
+
+`%main` calls `f` with the dividend `k`: the index is `k mod 3` (in range) or `k mod 4` (3: past the table, the input is `ub` and any output refines it). -/
+
+def l1Main (k : String) : String := s!"
+func private %main() \{
+    block0:
+        v1.i256 = call %f {k}.i256;
+        evm_return_word v1;
+}
+"
+
+def l1Word (n : Nat) : String := s!"return {List.replicate 31 0 ++ [n]}"
+
+#guard ptrRuns H.Tests.same l1Decls l1Ws (l1Pre "v0.i256" l1Umod ++ l1Main "7") (l1Post "v0.i256" l1Umod l1Add ++ l1Main "7") == some (l1Word 11, l1Word 11)
+#guard ptrRuns H.Tests.same l1Decls l1Ws (l1Pre "v0.i256" l1Umod ++ l1Main "5") (l1Post "v0.i256" l1Umod l1Add ++ l1Main "5") == some (l1Word 12, l1Word 12)
+-- the index 3 is past the table: the input is `ub`, the output computes 13
+def l1Umod4 : String := "        v1.i256 = evm_umod v0 4.i256;\n"
+#guard (ptrRuns H.Tests.same l1Decls l1Ws (l1Pre "v0.i256" l1Umod4 ++ l1Main "7") (l1Post "v0.i256" l1Umod4 l1Add ++ l1Main "7")).map (·.1) == some "ub"
+#guard (ptrRuns H.Tests.same l1Decls l1Ws (l1Pre "v0.i256" l1Umod4 ++ l1Main "7") (l1Post "v0.i256" l1Umod4 l1Add ++ l1Main "7")).map (·.2) == some (l1Word 13)
+#guard accepts true l1Decls l1Ws (l1Pre "v0.i256" l1Umod4) (l1Post "v0.i256" l1Umod4 l1Add)
+#guard refinesUnder H.Tests.same l1Decls l1Ws (l1Pre "v0.i256" l1Umod4 ++ l1Main "7") (l1Post "v0.i256" l1Umod4 l1Add ++ l1Main "7")
+-- a wrong constant, the next word, is told apart by the run and refused by the checker
+#guard !refinesUnder H.Tests.same l1Decls l1Ws (l1Pre "v0.i256" l1Umod ++ l1Main "7") (l1Post "v0.i256" l1Umod "add 11.i256 v1" ++ l1Main "7")
+-- a table whose last word is not the progression's
+#guard !refinesUnder H.Tests.same ["type @L = {i256};", "global private const [@L; 3] $t = [{10}, {11}, {13}];"] [10, 11, 13]
+  (l1Pre "v0.i256" l1Umod ++ l1Main "5") (l1Post "v0.i256" l1Umod l1Add ++ l1Main "5")
+
+/-- An index that holds a pointer: a table of 200 words `{10 + i}`, read at `ptr_to_int` of an `alloca`, whose word under `same` is `0x80` (in range).
+    The input loads the integer `10 + 0x80`.  The output computes `add 10 v1`, the pointer `ptr b 10` (`ptrBin`): the two programs return the same
+    bytes (the word `0x8a`), but their values are an integer and a pointer, which `ValRel` does not relate, and the checker refuses. -/
+def ptrIdxDecls : List String :=
+  ["type @L = {i256};", s!"global private const [@L; 200] $t = [{", ".intercalate ((List.range 200).map fun i => s!"\{{10 + i}}")}];"]
+
+def ptrIdxPre : String := "
+func private %main() {
+    block0:
+        v9.*i256 = alloca i256;
+        v1.i256 = ptr_to_int v9 i256;
+        v2.constref<[@L; 200]> = const.ref $t;
+        v3.constref<@L> = const.index v2 v1;
+        v4.constref<i256> = const.proj v3 0.i256;
+        v5.i256 = const.load v4;
+        v6.*i8 = evm_malloc 32.i256;
+        v7.i256 = ptr_to_int v6 i256;
+        mstore v7 v5 i256;
+        evm_return v7 32.i256;
+}
+"
+
+def ptrIdxPost : String := "
+func private %main() {
+    block0:
+        v9.*i256 = alloca i256;
+        v1.i256 = ptr_to_int v9 i256;
+        v10.i256 = add 10.i256 v1;
+        v6.*i8 = evm_malloc 32.i256;
+        v7.i256 = ptr_to_int v6 i256;
+        mstore v7 v10 i256;
+        evm_return v7 32.i256;
+}
+"
+
+-- the values H gives: the sum of an integer and a pointer is a pointer, the sum of two integers an integer
+def l1St : H.State := H.State.init (Fe.EVM.World.init default default)
+#guard H.binVal l1St .add (.int 256 10) (.ptr 0 0) == some (.ptr 0 10)
+#guard H.binVal l1St .add (.int 256 10) (.int 256 128) == some (.int 256 138)
+-- a `bin` that keeps no pointer's origin gives an integer for a pointer operand: the word of the pointer is read
+#guard H.binVal l1St .mul (.ptr 0 0) (.int 256 1) == some (.int 256 0) && H.binVal l1St .evmUmod (.ptr 0 0) (.int 256 3) == some (.int 256 0)
+#guard (ptrRuns H.Tests.same ptrIdxDecls [] ptrIdxPre ptrIdxPost).map (·.1) == some s!"return {List.replicate 30 0 ++ [0, 138]}"
+#guard (ptrRuns H.Tests.same ptrIdxDecls [] ptrIdxPre ptrIdxPost).map (·.2) == some s!"return {List.replicate 30 0 ++ [0, 138]}"
+#guard rejects true "no blob holds the words of $t" ptrIdxDecls [] ptrIdxPre ptrIdxPost
+-- with an index the checker knows is an integer (`mul` of the pointer reads its word) the same program is a refinement and is accepted
+def ptrIdxMulPre : String := replaceOnce ptrIdxPre "v1.i256 = ptr_to_int v9 i256;" "v8.i256 = ptr_to_int v9 i256;\n        v1.i256 = mul v8 1.i256;"
+def ptrIdxMulPost : String := replaceOnce ptrIdxPost "v1.i256 = ptr_to_int v9 i256;" "v8.i256 = ptr_to_int v9 i256;\n        v1.i256 = mul v8 1.i256;"
+#guard accepts true ptrIdxDecls [] ptrIdxMulPre ptrIdxMulPost
+#guard (ptrRuns H.Tests.same ptrIdxDecls [] ptrIdxMulPre ptrIdxMulPost).map (·.1) == some s!"return {List.replicate 30 0 ++ [0, 138]}"
+#guard (ptrRuns H.Tests.same ptrIdxDecls [] ptrIdxMulPre ptrIdxMulPost).map (·.2) == some s!"return {List.replicate 30 0 ++ [0, 138]}"
+#guard refinesUnder H.Tests.same ptrIdxDecls [] ptrIdxMulPre ptrIdxMulPost
+
 /-! ## Real steps of corpus fixtures -/
 
 def load (file : String) : IO (Early.Front.Rec × H.Object) := do
@@ -1671,6 +1956,11 @@ def load (file : String) : IO (Early.Front.Rec × H.Object) := do
   match S13.objectsOf text with
   | .ok (f, d, e, m, r, h, _) => pure (f, d.before (e.before (m.before (r.before h))))
   | .error err => throw (IO.userError s!"{file}: {err}")
+
+/-- Every statement of the section's functions mapped. -/
+def mapStmts (g : HStmt → HStmt) (S : HSection) : HSection :=
+  { S with module := { S.module with funcs := S.module.funcs.map fun f =>
+    { f with blocks := f.blocks.map fun b => { b with body := b.body.map g } } } }
 
 /-- The first byte of every added blob incremented. -/
 def flipBlob (g : HGlobal) : HGlobal :=
@@ -1722,5 +2012,23 @@ def stepOf (f : Early.Front.Rec) (b : H.Object) : Option (Early.Head.DChanged ×
   match ConstData.why h1 badL with
   | some ("runtime", e) => unless (e.splitOn "no blob holds").length > 1 do throw (IO.userError s!"Lottery bad blob: {e}")
   | other => throw (IO.userError s!"Lottery bad blob: {repr other}")
+  -- Lottery at `-O1` (`contract_runtime_root_Lottery`: `add 10 v27` for the field of the element at `v27 = evm_umod v25 3`, no read of the code):
+  -- accepted, and refused with the constant changed or the index defined by a statement that may hold a pointer
+  let (f, b) ← load "Fe/Sonatina/Stage3/Place/Tests/Lottery.O1.sidecar.json"
+  let some (c, h2) := stepOf f b | throw (IO.userError "Lottery O1: const_data unread")
+  let h1 := c.before h2
+  unless (ConstData.why h1 h2).isNone && ConstData.check h1 h2 do throw (IO.userError s!"Lottery O1: refused: {repr (ConstData.why h1 h2)}")
+  let refusesWith (gIn gOut : HStmt → HStmt) : Bool :=
+    match ConstData.why { h1 with runtime := mapStmts gIn h1.runtime } { h2 with runtime := mapStmts gOut h2.runtime } with
+    | some ("runtime", e) => (e.splitOn "no blob holds").length > 1
+    | _ => false
+  let bump : HStmt → HStmt := fun s => match s.inst with
+    | .base (.bin .add (.imm 256 10) y) => { s with inst := .base (.bin .add (.imm 256 11) y) }
+    | _ => s
+  let toAdd : HStmt → HStmt := fun s => match s.inst with
+    | .base (.bin .evmUmod a b) => { s with inst := .base (.bin .add a b) }
+    | _ => s
+  unless refusesWith id bump do throw (IO.userError "Lottery O1: another constant accepted")
+  unless refusesWith toAdd toAdd do throw (IO.userError "Lottery O1: an index that is an `add` accepted")
 
 end Fe.Sonatina.Stage3.Place.ConstData.Tests

@@ -385,7 +385,7 @@ theorem checkFunc_ok {cx : Cx} {f f' : HFunc}
       simp [this])
     hnd (fun _ _ => rfl)
   have : Nonempty St := ⟨{}⟩
-  choose! sIn sOut hgin hgout hxin hxout hwalk hEout hnone hstab hfzIn hlocFz using hpairs
+  choose! sIn sOut hgin hgout hxin hxout hwalk hEout hnone hstab hfzIn hintsIn hlocFz using hpairs
   have huniq : ∀ pr ∈ byDepth (domDepth (Steps.domTree f.skel)) [] (f.blocks.zip f'.blocks),
       ∀ pr' ∈ byDepth (domDepth (Steps.domTree f.skel)) [] (f.blocks.zip f'.blocks), pr.1.id = pr'.1.id → pr = pr' :=
     fun pr hpr pr' hpr' h => List.inj_on_of_nodup_map hnd hpr hpr' h
@@ -449,6 +449,7 @@ theorem checkFunc_ok {cx : Cx} {f f' : HFunc}
     exact
       { good := hgin _ hmem', goodOut := hgout _ hmem', extIn := hxin _ hmem', extOut := hxout _ hmem'
         fzIn := hfzIn _ hmem'
+        intsIn := hintsIn _ hmem'
         phiFz := fun φ hφ => fzOf_disj (hrpDef blk hb) _ (List.mem_append_left _ (List.mem_map_of_mem hφ))
         walk := hwalk _ hmem', phis := hphis, term := hterm
         phiFr := fun φ hφ q hq x hx => hfr x ((HFunc.blockIn hb).phiOps φ hφ q hq x (by rw [hx]; simp [Operand.ids]))

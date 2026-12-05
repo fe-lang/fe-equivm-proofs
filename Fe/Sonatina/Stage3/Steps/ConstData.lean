@@ -15,8 +15,8 @@ address of the data.  The data is a blob `$__sonatina_const_words_*: [i8; N]` th
 same, every other function is matched statement by statement against the window the pass writes for the statement of `S`
 (`checkFunc`); the reasons are in `whySec`.  The design and the statement of its soundness are `s3/constdata/DESIGN.md`.
 
-Windows: carriers erased or materialized for a call, scalar loads copied from the code (`S3`), the affine lookup (`S2`) and the table of
-indicator sums (`Table`), aggregate loads stored by an `obj.store` (zero fill `A1a`, bulk copy `A1b`, leaf by leaf) or built by `agg.make`
+Windows: carriers erased or materialized for a call, scalar loads copied from the code (`S3`), the affine lookup (`S2`), the stride-one lookup
+through a projection at an index known to be an integer (`Affine1`) and the table of indicator sums (`Table`), aggregate loads stored by an `obj.store` (zero fill `A1a`, bulk copy `A1b`, leaf by leaf) or built by `agg.make`
 (`A2a`) or copied into a new object (`A2b`), `constref` parameters.  A function with another window is refused with the reason `unmatched …`.
 -/
 
@@ -142,16 +142,20 @@ structure COrigin where
   /-- The form the output's address computation of the reference must have, as the walk knew the forms when it made the
       reference (or why there is none). -/
   exp : Except String Lin
-  /-- For the element at a variable index of a reference to a global that has no dynamic index: the static path of that reference.  The
-      reference's value is the global at this path extended by the word of the index. -/
-  pin : Option (List Nat)
+  /-- For the element at a variable index of a reference to a global that has no dynamic index: the static path `p` of that reference, and
+      the struct fields `tl` that `const.proj`s followed from the element.  The reference's value is the global at `p`, then the word of the
+      index, then `tl`. -/
+  pin : Option (List Nat × List Nat)
 
-/-- The path an element reference made from this one at a variable index is pinned to: this one points at a global and has no dynamic
-    index. -/
-def COrigin.pinOf (o : COrigin) : Option (List Nat) :=
+/-- The pin an element reference made from this one at a variable index gets: this one points at a global and has no dynamic index. -/
+def COrigin.pinOf (o : COrigin) : Option (List Nat × List Nat) :=
   match o.root with
-  | .global _ => if o.dyn.isEmpty then some o.path else none
+  | .global _ => if o.dyn.isEmpty then some (o.path, []) else none
   | .param _ => none
+
+/-- The pin of the field of a pinned element that a `const.proj` reaches (the path `path` extends this one's): the fields follow. -/
+def COrigin.projPin (o : COrigin) (path : List Nat) : Option (List Nat × List Nat) :=
+  o.pin.map fun (p, tl) => (p, tl ++ path.drop o.path.length)
 
 /-- The words of the section pair the function check reads. -/
 structure Cx where
@@ -195,6 +199,9 @@ structure St where
       define, the results of its phis and the results of the statements it kept that were walked already (the input is in strict SSA form: an id has
       one definition, and the block binds the ids it defines once).  The forms may read these. -/
   fz : List Nat := []
+  /-- The ids the block's kept statements defined before this point whose value is an integer whatever the operands are (a `mul`, a shift or a
+      division: no pointer's origin is kept).  Frozen like the ids of `fz`; a block starts with none. -/
+  ints : List Nat := []
 
 def St.subOp (st : St) : Operand → Operand
   | .var x => (st.sub.lookup x).getD (.var x)
@@ -232,7 +239,7 @@ def expLin (cx : Cx) (st : St) (root : CRoot) (off : Nat) (dyn : List (Nat × Na
 
 /-- The origin of a reference: where it points and the form of its address. -/
 def mkOrigin (cx : Cx) (st : St) (root : CRoot) (ty : Ty) (path : List Nat) (off : Nat) (dyn : List (Nat × Nat))
-    (pin : Option (List Nat) := none) : COrigin :=
+    (pin : Option (List Nat × List Nat) := none) : COrigin :=
   ⟨root, ty, path, off, dyn, expLin cx st root off dyn, pin⟩
 
 /-- No later statement of the block defines the id of an address statement or an id its form reads. -/
@@ -331,7 +338,7 @@ def stepRef (fx : Fx) (st : St) (rest : List HStmt) : HStmt → Except String (O
       else
         match projWalk fx.cx.structs baseTy o.off o.path idxs with
         | .ok (ty, off, path) =>
-          if T == .constRef ty && st.newKey d then pure (some (st.addOrg d (mkOrigin fx.cx st o.root ty path off o.dyn)))
+          if T == .constRef ty && st.newKey d then pure (some (st.addOrg d (mkOrigin fx.cx st o.root ty path off o.dyn (o.projPin path))))
           else throw "const.proj: the result is of another type"
         | .error e => throw e
     | none =>
@@ -457,7 +464,7 @@ def stepLoadAffine (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : L
   match bo with
   | ⟨[(d2, .int 256)], .base (.bin .add (.imm 256 c) (.var d1))⟩ :: rest =>
     match o.root, o.pin, o.dyn, st.lin.lookup d1 with
-    | .global g, some p, [(x, 1)], some ⟨none, 0, [(x', k)]⟩ =>
+    | .global g, some (p, []), [(x, 1)], some ⟨none, 0, [(x', k)]⟩ =>
       match fx.cx.globals.find? (·.name == g) with
       | some gl =>
         match evalConstPath fx.cx.structs gl.ty gl.init p with
@@ -472,6 +479,43 @@ def stepLoadAffine (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : L
       | none => throw s!"unmatched affine const.load v{d}"
     | _, _, _, _ => throw s!"unmatched affine const.load v{d}"
   | _ => throw s!"unmatched affine const.load v{d}"
+
+/-- A path ends in the leaf `c` of `i256`. -/
+def isLeaf (r : CPathRes) (c : Nat) : Bool :=
+  match r with
+  | .ok (.int 256) (.int n) => n == (c : Int)
+  | _ => false
+
+/-- The words `c, c + 1, …` at the path `tl` of each element of an array of the type `e`. -/
+def isProgAt (structs : List (String × List Ty)) (e : Ty) (tl : List Nat) : Nat → List GInit → Bool
+  | _, [] => true
+  | c, item :: rest => isLeaf (evalConstPath structs e item tl) c && isProgAt structs e tl (c + 1) rest
+
+/-- The stride-one lookup (`Affine1`): the reference is the field `tl` of the element at the variable index `x` of an array whose such
+    fields are `c, c + 1, …` (all below `2^255`).  The pass computes `c + x` with no `mul` and no read of the code: the one statement
+    `d2 = add c x`.  The sum of an integer and a pointer is a pointer, so `x` must be an integer whatever the run: the result of a
+    statement the walk kept (`St.ints`). -/
+def stepLoadAffine1 (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : List HStmt) :
+    Except String (St × List HStmt) :=
+  match bo with
+  | ⟨[(d2, .int 256)], .base (.bin .add (.imm 256 c) (.var x'))⟩ :: rest =>
+    match o.root, o.pin, o.dyn with
+    | .global g, some (p, tl), [(x, 1)] =>
+      match fx.cx.globals.find? (·.name == g) with
+      | some gl =>
+        match evalConstPath fx.cx.structs gl.ty gl.init p with
+        | .ok (.array e len) (.array items) =>
+          if ty == .int 256 && o.ty == ty && x' == x && st.ints.contains x && items.length == len &&
+              isProgAt fx.cx.structs e tl c items && (items.isEmpty || c + (items.length - 1) < 2 ^ 255) && fx.fresh d2 &&
+              st.newKey d then
+            match st.claim d [d2] with
+            | some st1 => pure ({ st1 with sub := (d, .var d2) :: st1.sub }, rest)
+            | none => throw s!"unmatched stride-one const.load v{d}"
+          else throw s!"unmatched stride-one const.load v{d}"
+        | _ => throw s!"unmatched stride-one const.load v{d}"
+      | none => throw s!"unmatched stride-one const.load v{d}"
+    | _, _, _ => throw s!"unmatched stride-one const.load v{d}"
+  | _ => throw s!"unmatched stride-one const.load v{d}"
 
 /-- The table `c0 = w_0, w_1, …` as the output reads it without the code (`Table`): for each element `k ≥ 1` the terms
     `e = eq x k; z = zext e i256; m = mul z δ; a = add acc m`, `δ` the element's word less the first (mod `2^256`) and `acc` the sum so far
@@ -497,7 +541,7 @@ def matchTable (fx : Fx) (key x c0 : Nat) : Nat → List GInit → Operand → S
     computes the sum `c0 + Σ (x == k) * (w_k - c0)`.  Like the affine lookup it needs the pin: the reference is the global at `p ++ [word of x]`. -/
 def stepLoadTable (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : List HStmt) : Except String (St × List HStmt) :=
   match o.root, o.pin, o.dyn with
-  | .global g, some p, [(x, 1)] =>
+  | .global g, some (p, []), [(x, 1)] =>
     match fx.cx.globals.find? (·.name == g) with
     | some gl =>
       match evalConstPath fx.cx.structs gl.ty gl.init p with
@@ -774,9 +818,12 @@ def stepStmt (fx : Fx) (st : St) (s : HStmt) (bo : List HStmt) : Except String (
         match stepLoadAffine fx st d ty o bo with
         | .ok r => pure r
         | .error _ =>
-          match stepLoadTable fx st d ty o bo with
+          match stepLoadAffine1 fx st d ty o bo with
           | .ok r => pure r
-          | .error _ => stepLoadScalar fx st d ty o bo
+          | .error _ =>
+            match stepLoadTable fx st d ty o bo with
+            | .ok r => pure r
+            | .error _ => stepLoadScalar fx st d ty o bo
       else stepLoadAgg fx st d ty o bo
     | none =>
       if staleRef st r then throw "const.load: a reference with a dynamic index made in another block (no reaching-definition condition)"
@@ -811,9 +858,19 @@ where
     renamed). -/
 def keptIds (s : HStmt) : List Nat := if s.inst.isConst then [] else s.dsts.map (·.1)
 
+/-- The `bin` operations that keep the origin of a pointer operand (`ptrBin`): every other gives an integer, whatever its operands are. -/
+def _root_.Fe.Sonatina.BinOp.keepsPtr : BinOp → Bool
+  | .add | .sub | .and | .or | .xor => true
+  | _ => false
+
+/-- The id a statement binds to an integer whatever its operands are: the one result of a `bin` that keeps no pointer's origin. -/
+def intIds : HStmt → List Nat
+  | ⟨[(d, .int 256)], .base (.bin op _ _)⟩ => if op.keepsPtr then [] else [d]
+  | _ => []
+
 /-- The walk state after the statement `s`: the ids it keeps are frozen for the rest of the block (the input is in strict SSA form, so nothing
-    binds them again there), and a reference may take one as its index. -/
-def St.freeze (st : St) (s : HStmt) : St := { st with fz := keptIds s ++ st.fz }
+    binds them again there), and a reference may take one as its index.  Those that are integers are recorded. -/
+def St.freeze (st : St) (s : HStmt) : St := { st with fz := keptIds s ++ st.fz, ints := intIds s ++ st.ints }
 
 /-- A block's statements against the output's, from the leaves up: the state, and what the output has left. -/
 def walkBody (fx : Fx) : St → List HStmt → List HStmt → Except String (St × List HStmt)
@@ -906,7 +963,7 @@ def walkBlocks (fx : Fx) (idom : Nat → Option Nat) : St → Ends → List (HBl
     match startOf fx st idom E b with
     | .error e => .error e
     | .ok (l₀, loc₀) =>
-      match walkBody fx { st with lin := l₀, loc := loc₀, fz := fzStart fx b } b.body b'.body with
+      match walkBody fx { st with lin := l₀, loc := loc₀, fz := fzStart fx b, ints := [] } b.body b'.body with
       | .error e => .error e
       | .ok (st1, bo) =>
         if bo.isEmpty then walkBlocks fx idom st1 ((b.id, ⟨l₀, loc₀, st1.lin, st1.loc⟩) :: E) rest

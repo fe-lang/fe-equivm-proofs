@@ -262,7 +262,7 @@ theorem scalar_sim {x d bits : Nat} {o : COrigin} {bo rest : List HStmt} {ρ : I
 theorem stepLoadAffine_spec {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COrigin} {bo rest : List HStmt}
     (h : stepLoadAffine fx st d ty o bo = .ok (st', rest)) :
     ∃ (g : String) (p : List Nat) (x : Nat) (gl : HGlobal) (items : List GInit) (c₀ k d1 d2 : Nat) (st1 : St),
-      ty = .int 256 ∧ o.ty = ty ∧ o.root = .global g ∧ o.pin = some p ∧ o.dyn = [(x, 1)] ∧
+      ty = .int 256 ∧ o.ty = ty ∧ o.root = .global g ∧ o.pin = some (p, []) ∧ o.dyn = [(x, 1)] ∧
       st.lin.lookup d1 = some ⟨none, 0, [(x, k)]⟩ ∧ fx.cx.globals.find? (·.name == g) = some gl ∧
       evalConstPath fx.cx.structs gl.ty gl.init p = .ok (.array (.int 256) items.length) (.array items) ∧
       isProg c₀ k items = true ∧ (items.isEmpty = true ∨ c₀ + k * (items.length - 1) < 2 ^ 255) ∧
@@ -367,7 +367,7 @@ theorem matchTable_state {fx : Fx} {key x c0 : Nat} :
 theorem stepLoadTable_spec {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COrigin} {bo rest : List HStmt}
     (h : stepLoadTable fx st d ty o bo = .ok (st', rest)) :
     ∃ (g : String) (p : List Nat) (x : Nat) (gl : HGlobal) (n₀ : Int) (item : GInit) (items : List GInit) (r : Nat) (st1 : St),
-      ty = .int 256 ∧ o.ty = ty ∧ o.root = .global g ∧ o.pin = some p ∧ o.dyn = [(x, 1)] ∧ fx.cx.globals.find? (·.name == g) = some gl ∧
+      ty = .int 256 ∧ o.ty = ty ∧ o.root = .global g ∧ o.pin = some (p, []) ∧ o.dyn = [(x, 1)] ∧ fx.cx.globals.find? (·.name == g) = some gl ∧
       evalConstPath fx.cx.structs gl.ty gl.init p = .ok (.array (.int 256) (items.length + 2)) (.array (.int n₀ :: item :: items)) ∧
       intFits 256 n₀ = true ∧ st.newKey d = true ∧
       matchTable fx d x (wrap 256 n₀) 1 (item :: items) (.imm 256 (wrap 256 n₀)) st bo = .ok (.var r, st1, rest) ∧
@@ -436,11 +436,12 @@ theorem affine_sim {x d : Nat} {o : COrigin} {bo rest : List HStmt} {ρ : InjW} 
   obtain ⟨g', P, hvv, -, hpinOk, -⟩ := hinv.org x o hS (originOf_guard hox) v hxv
   rw [hoty] at hvv
   subst hvv
-  obtain ⟨hgg, xi', w', v', hd', hx', hW, hP⟩ := hpinOk p hpin
+  obtain ⟨hgg, xi', w', v', hd', hx', hW, hP⟩ := hpinOk p [] hpin
   rw [hdyn] at hd'
   simp only [List.cons.injEq, Prod.mk.injEq, and_true] at hd'
   obtain ⟨rfl, -⟩ := hd'
   obtain rfl := hgg g hroot
+  rw [List.append_nil] at hP
   subst hP
   have hcd : Ty.constData c.structs sizeFuel (.int 256) = true := constData_int (by simp [widths])
   have hgl : c.global? g' = some gl := by rw [H.Ctx.global?, ← hsg.cxGlobals]; exact hfind
@@ -531,6 +532,182 @@ theorem affine_sim {x d : Nat} {o : COrigin} {bo rest : List HStmt} {ρ : InjW} 
       simp [CPathRes.andThen, evalConstPath, hw]
     exact .inl ⟨.ub, Or.inl rfl, .ub (stepInst_constLoad_oob hxv hcd hgl hpl)⟩
 
+
+/-! ## The stride-one lookup (`Affine1`) -/
+
+theorem stepLoadAffine1_spec {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COrigin} {bo rest : List HStmt}
+    (h : stepLoadAffine1 fx st d ty o bo = .ok (st', rest)) :
+    ∃ (g : String) (p tl : List Nat) (x : Nat) (gl : HGlobal) (e : Ty) (items : List GInit) (c₀ d2 : Nat) (st1 : St),
+      ty = .int 256 ∧ o.ty = ty ∧ o.root = .global g ∧ o.pin = some (p, tl) ∧ o.dyn = [(x, 1)] ∧ st.ints.contains x = true ∧
+      fx.cx.globals.find? (·.name == g) = some gl ∧
+      evalConstPath fx.cx.structs gl.ty gl.init p = .ok (.array e items.length) (.array items) ∧
+      isProgAt fx.cx.structs e tl c₀ items = true ∧ (items.isEmpty = true ∨ c₀ + (items.length - 1) < 2 ^ 255) ∧
+      bo = ⟨[(d2, .int 256)], .base (.bin .add (.imm 256 c₀) (.var x))⟩ :: rest ∧
+      fx.fresh d2 = true ∧ st.newKey d = true ∧ st.claim d [d2] = some st1 ∧
+      st' = { st1 with sub := (d, .var d2) :: st1.sub } := by
+  unfold stepLoadAffine1 at h
+  split at h
+  · next d2 c₀ x' rest' =>
+    split at h
+    · next g p tl x hroot hpin hdyn =>
+      split at h
+      · next gl hgl =>
+        split at h
+        · next e len items hpath =>
+          split at h
+          · next hc =>
+            split at h
+            · next st1 hcl =>
+              simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              simp only [Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, decide_eq_true_eq] at hc
+              obtain ⟨⟨⟨⟨⟨⟨⟨⟨hty, hoty⟩, hx⟩, hint⟩, hlen⟩, hprog⟩, hbnd⟩, hf2⟩, hnk⟩ := hc
+              subst hx hlen
+              exact ⟨g, p, tl, x', gl, e, items, c₀, d2, st1, hty, hoty, hroot, hpin, hdyn, hint, hgl, hpath, hprog, hbnd, rfl, hf2, hnk,
+                hcl, rfl⟩
+            · cases h
+          · cases h
+        · cases h
+      · cases h
+    · cases h
+  · cases h
+
+theorem isLeaf_eq {r : CPathRes} {c : Nat} (h : isLeaf r c = true) : r = .ok (.int 256) (.int (c : Int)) := by
+  rcases r with ⟨t, i⟩ | _ | _
+  · cases t with
+    | int bits =>
+      cases i with
+      | int n =>
+        by_cases hb : bits = 256
+        · subst hb
+          simp only [isLeaf, beq_iff_eq] at h
+          rw [h]
+        · simp [isLeaf, hb] at h
+      | _ => simp [isLeaf] at h
+    | _ => simp [isLeaf] at h
+  · simp [isLeaf] at h
+  · simp [isLeaf] at h
+
+theorem isProgAt_get {structs : List (String × List Ty)} {e : Ty} {tl : List Nat} :
+    ∀ (items : List GInit) (c₀ : Nat), isProgAt structs e tl c₀ items = true →
+      ∀ j (hj : j < items.length), evalConstPath structs e items[j] tl = .ok (.int 256) (.int ((c₀ + j : Nat) : Int))
+  | [], _, _, j, hj => by simp at hj
+  | item :: rest, c₀, h, 0, hj => by
+    simp only [isProgAt, Bool.and_eq_true] at h
+    simpa using isLeaf_eq h.1
+  | item :: rest, c₀, h, j + 1, hj => by
+    simp only [isProgAt, Bool.and_eq_true] at h
+    have := isProgAt_get rest (c₀ + 1) h.2 j (by simpa using hj)
+    simp only [List.getElem_cons_succ, this]
+    congr 2
+    push_cast
+    ring
+
+/-- The stride-one lookup against the input's `const.load` of a field of the element at a variable index: the index is an integer. -/
+theorem affine1_sim {x d : Nat} {o : COrigin} {bo rest : List HStmt} {ρ : InjW} {e' e : HEnv} {σ' σ : H.State}
+    {o' : BOut H.Val H.State H.Outcome} (hspec : stepLoadAffine1 fx st d (.int 256) o bo = .ok (st', rest))
+    (hox : originOf st (.var x) = some o) (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hok : WalkOk fx S st)
+    (hokn : WalkOk fx S st') (hsg : SecGood S'.ctx c fx.cx) (hv : ∃ v, e[x]? = some v) (hint : IntsHold st e)
+    (h : ExecBodyO (HLang S'.ctx I) C' e' bo σ' o') :
+    StepOut fx S'.ctx c I C' S st' e σ ⟨[(d, .int 256)], .constLoad (.int 256) (.var x)⟩ ρ rest o' := by
+  obtain ⟨g, p, tl, xi, gl, ety, items, c₀, d2, st1, -, hoty, hroot, hpin, hdyn, hxint, hfind, hpath, hprog, hbnd, hbo, hf2, hnk, hcl, hst'⟩ :=
+    stepLoadAffine1_spec hspec
+  obtain ⟨hst1, hdist, hnew⟩ := St.claim_eq hcl
+  subst hst1 hst' hbo
+  have hS : S.org.lookup x = some o := hok.orgExt x o (originOf_lookup hox)
+  obtain ⟨v, hxv⟩ := hv
+  obtain ⟨g', P, hvv, -, hpinOk, -⟩ := hinv.org x o hS (originOf_guard hox) v hxv
+  rw [hoty] at hvv
+  subst hvv
+  obtain ⟨hgg, xi', w', v', hd', hx', hW, hP⟩ := hpinOk p tl hpin
+  rw [hdyn] at hd'
+  simp only [List.cons.injEq, Prod.mk.injEq, and_true] at hd'
+  obtain ⟨rfl, -⟩ := hd'
+  obtain rfl := hgg g hroot
+  subst hP
+  -- the index is an integer: the input's value is one, and the output's is related to it
+  have hxF : fx.fresh xi = false := hok.final.dynOk x o hS (xi, 1) (by simp [hdyn])
+  have hxN : xi ∉ fx.refParams := (hok.dyn.dynKept x o hS (xi, 1) (by simp [hdyn])).2
+  obtain ⟨w, hw, hrel⟩ := hinv.kept xi v' hx' hxF hxN
+  obtain ⟨n₀, rfl⟩ := hint.2 xi (List.contains_iff_mem.mp hxint) w hw
+  have hv' : v' = .int 256 n₀ := by cases hrel; rfl
+  subst hv'
+  have hword : σ'.word (.int 256 n₀) = n₀ := rfl
+  rw [hword] at hxv
+  have hcd : Ty.constData c.structs sizeFuel (.int 256) = true := constData_int (by simp [widths])
+  have hgl : c.global? g' = some gl := by rw [H.Ctx.global?, ← hsg.cxGlobals]; exact hfind
+  rw [hsg.cxStructs] at hpath hprog
+  by_cases hw : n₀ < items.length
+  · have hleaf := isProgAt_get items c₀ hprog n₀ hw
+    have hpl : evalConstPath c.structs gl.ty gl.init (p ++ [n₀] ++ tl) = .ok (.int 256) (.int ((c₀ + n₀ : Nat) : Int)) := by
+      rw [List.append_assoc, evalConstPath_append, hpath]
+      simp [CPathRes.andThen, evalConstPath, hw, hleaf]
+    have hlt : c₀ + n₀ < 2 ^ 255 := by
+      rcases hbnd with hemp | hb
+      · have : items = [] := List.isEmpty_iff.mp hemp
+        subst this
+        simp at hw
+      · omega
+    have hlt256 : c₀ + n₀ < 2 ^ 256 :=
+      lt_of_lt_of_le hlt (Nat.pow_le_pow_right (by omega) (by omega))
+    have hfit : intFits 256 ((c₀ + n₀ : Nat) : Int) = true := by
+      simp only [intFits, show (256 == 1) = false by decide, Bool.false_eq_true, ite_false, decide_eq_true_eq]
+      constructor
+      · have : (0 : Int) ≤ ((c₀ + n₀ : Nat) : Int) := Int.natCast_nonneg _
+        have : (0 : Int) ≤ 2 ^ (256 - 1) := by positivity
+        omega
+      · exact_mod_cast hlt
+    have hval := ginitToVal_int (structs := c.structs) (f := sizeFuel) (by simp [widths]) hfit
+    rw [wrap_natCast_lt hlt256] at hval
+    have hstep := stepInst_constLoad_ok (I := I) (σ := σ) hxv hcd hgl hpl hval
+    -- the output: `d2 = add c₀ x`, the index an integer
+    obtain ⟨vals, e'₁, hi, hbd, hr⟩ := pure_run (c' := S'.ctx) (I := I) (C' := C') (stepInst_bin_okstuck (c' := S'.ctx) (I := I) e' σ' .add
+      (.imm 256 c₀) (.var xi)) (by simp) (by simp) (by simp) (by simp) h
+    have hea : H.evalOp e' (.imm 256 c₀) = some (.int 256 c₀) := rfl
+    have heb : H.evalOp e' (.var xi) = some (.int 256 n₀) := hx'
+    have hs2 := stepInst_bin256 (c := S'.ctx) (I := I) (st := σ') (op := .add) (by rfl) hea heb
+    rw [eval_add256] at hs2
+    have hi2 : H.stepInst S'.ctx I e' σ' (.base (.bin .add (.imm 256 c₀) (.var xi))) = .ok vals σ' := hi
+    rw [hs2] at hi2
+    simp only [IRes.ok.injEq, and_true] at hi2
+    subst hi2
+    have he1 := bindVals_single_eq hbd
+    subst he1
+    have hadd : (c₀ + n₀) % 2 ^ 256 = c₀ + n₀ := Nat.mod_eq_of_lt hlt256
+    rw [hadd] at hr
+    refine .inr (.inr ⟨[.int 256 (c₀ + n₀)], σ, e.insert d (.int 256 (c₀ + n₀)), _, ρ, σ', .ok hstep, ?_,
+      InjW.le_refl ρ, ?_, hr⟩)
+    · exact bindVals_single_fitsIn (by simpa [H.Val.fitsIn] using hlt256)
+    · have hkp : ∀ k', k' ∈ st.ids → k' ≠ d2 := fun k' hk' h2 => hnew d2 (by simp) (h2 ▸ hk')
+      refine (Inv.sub_window (N := [d2]) (key := d) (r := .var d2) hinv hok.final ?_ ?_ ?_ ?_ ?_ (InjW.le_refl ρ)
+        hinv.rel ?_ hok.fzFresh (H.State.Ext.refl σ')).lin_eq rfl rfl rfl
+      · intro y hy
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+        rcases hy with rfl
+        exact hf2
+      · intro y hy
+        refine hokn.ownedExt (y, d) ?_
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+        rcases hy with rfl
+        simp
+      · intro y hy
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+        simp [insert_get, Ne.symm hy]
+      · exact hokn.subExt d (.var d2) (by simp [List.lookup])
+      · intro v'' hv''
+        simp [H.evalOp, insert_get] at hv''
+        subst hv''
+        exact .int
+      · refine LinInv.of_agree hinv.lin (fun k' hk' => ?_) (fun q hq => ?_) (fun q hq v hv => rfl)
+        · have := hkp k' (hok.linOwned k' hk')
+          simp [insert_get, Ne.symm this]
+        · have hq' := hok.fzFresh q hq
+          have : q ≠ d2 := fun h => (by rw [h, hf2] at hq'; cases hq')
+          simp [insert_get, Ne.symm this]
+  · have hpl : evalConstPath c.structs gl.ty gl.init (p ++ [n₀] ++ tl) = .oob := by
+      rw [List.append_assoc, evalConstPath_append, hpath]
+      simp [CPathRes.andThen, evalConstPath, hw]
+    exact .inl ⟨.ub, Or.inl rfl, .ub (stepInst_constLoad_oob hxv hcd hgl hpl)⟩
 
 /-! ## The deferred aggregate load -/
 
