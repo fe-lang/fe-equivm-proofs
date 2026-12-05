@@ -4,6 +4,7 @@ import Fe.Sonatina.Cfg.RangeDecide
 import Fe.Sonatina.Cfg.RangeGuard
 import Fe.Sonatina.Stage3.Steps.KbClaims
 import Fe.Sonatina.Stage3.Steps.RangeClientV
+import Fe.Sonatina.Stage3.Steps.KbDemand
 
 /-!
 # Identities, full and redundant masks, zero sums and differences, folds and decided comparisons that `known_bits_simplify` removes (`s3/kb1`, `s3/kb3`)
@@ -51,7 +52,9 @@ import Fe.Sonatina.Stage3.Steps.RangeClientV
 * the removal of the dead statements (**hop B**) is `AdceH.checkFunc` (`Rel.eqSub`, lifted by `FuncSim.ofEqSub`).
 
 `checkFunc codeFits` is `checkFuncT .int`, or else, in a constructor (`codeFits`), `checkFuncT .code`: the bound on the code only
-adds to what is accepted, whatever the derivation of the claims does with it.
+adds to what is accepted, whatever the derivation of the claims does with it; or else `KbDemand.checkFunc`, a demand round of the
+pass (masks removed because their uses read only bits inside them: no alias, a relation on the demanded bits, `s3/demand`).  The
+pass applies demand rewrites only in a round with no other rewrite, so a step is one or the other.
 
 `aliases T f₁ R f₂` infers `L`, a list `v ↦ t` of final aliases, from the claims `R` of `f₁` (`deriveHintT`: they say which
 comparisons are decided); `aliasWf` checks what the proof uses of it: each entry is an
@@ -550,10 +553,11 @@ theorem checkFuncT_sound {structs : List (String × List Ty)} {globals : List HG
     (aliasSim hP ⟨_, wordHint_ok hok, wf_of_aliasWf hP hW⟩ hok c I hcf hT)
 
 /-- The check by the integer claims, or else, in a constructor (`codeFits`), the check by the integer claims with the size of the
-    code below `2 ^ 64` (`Transfer.code`). -/
+    code below `2 ^ 64` (`Transfer.code`), or else the check of a demand round (`KbDemand.checkFunc`). -/
 def checkFunc (codeFits : Bool) (structs : List (String × List Ty)) (globals : List HGlobal) (record : Hint) (f₁ f₂ : HFunc) :
     Bool :=
-  checkFuncT .int structs globals record f₁ f₂ || codeFits && checkFuncT .code structs globals record f₁ f₂
+  checkFuncT .int structs globals record f₁ f₂ || codeFits && checkFuncT .code structs globals record f₁ f₂ ||
+    KbDemand.checkFunc structs globals f₁ f₂
 
 /-- An accepted pair is a refinement at `Rel.eqSubV`, where the calldata fits, and the code fits if `codeFits`. -/
 theorem checkFunc_sound {codeFits : Bool} {structs : List (String × List Ty)} {globals : List HGlobal} {record : Hint}
@@ -561,9 +565,11 @@ theorem checkFunc_sound {codeFits : Bool} {structs : List (String × List Ty)} {
     (hc : c.structs = structs) (hg : c.globals = globals) (hcf : CalldataFits I) (hcs : codeFits = true → CodeFits I) :
     FuncSimV c I f₂ f₁ := by
   rcases Bool.or_eq_true_iff.mp h with h | h
-  · exact checkFuncT_sound h c I hc hg hcf (Transfer.int_sound hcf)
-  · simp only [Bool.and_eq_true] at h
-    exact checkFuncT_sound h.2 c I hc hg hcf (Transfer.code_sound hcf (hcs h.1))
+  · rcases Bool.or_eq_true_iff.mp h with h | h
+    · exact checkFuncT_sound h c I hc hg hcf (Transfer.int_sound hcf)
+    · simp only [Bool.and_eq_true] at h
+      exact checkFuncT_sound h.2 c I hc hg hcf (Transfer.code_sound hcf (hcs h.1))
+  · exact KbDemand.checkFunc_sound h c I hc hg
 
 /-- Why an entry of `L` is refused (a diagnostic): the statement `v = ...` that defines it, and for an alias `x` that is a value,
     what the claims say of `x` there and how `x` is defined; for an immediate, the constant. -/
@@ -594,11 +600,13 @@ def whyFuncT (T : Transfer) (structs : List (String × List Ty)) (globals : List
       (whyEntry T f₁ R RW L).getD "")
   else AdceH.whyFunc structs globals (mapFunc L f₁) f₂
 
-/-- Why `checkFunc` refuses a pair (a diagnostic): in a constructor, the reason of the check with the bound on the code. -/
+/-- Why `checkFunc` refuses a pair (a diagnostic): in a constructor, the reason of the check with the bound on the code; and why the
+    check of a demand round refuses it. -/
 def whyFunc (codeFits : Bool) (structs : List (String × List Ty)) (globals : List HGlobal) (record : Hint) (f₁ f₂ : HFunc) :
     Option String :=
-  (whyFuncT .int structs globals record f₁ f₂).bind fun r =>
-    if codeFits then whyFuncT .code structs globals record f₁ f₂ else some r
+  ((whyFuncT .int structs globals record f₁ f₂).bind fun r =>
+    if codeFits then whyFuncT .code structs globals record f₁ f₂ else some r).bind fun r =>
+      (KbDemand.whyFunc structs globals f₁ f₂).map fun r' => r ++ "; as a demand round: " ++ r'
 
 /-! ## As a step -/
 

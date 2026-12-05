@@ -9,7 +9,8 @@ edge breaks; the claims around loops (`RangeH.loopHintT`) find `v1 ∈ [0, 8]` a
 `and (shl 3 v1) (2 ^ 64 - 1)` is redundant with no record, and a recorded claim that is not inductive is dropped without effect.  With the
 guard `ne v1 8` no interval bound comes back from the edges (`8` is no end of the widened claim), and only the compiler's claim
 `v1 ∈ [0, 8]` at the header, inductive (`hintOk` checks it: the edge where `v1 ≠ 8` drops the end `8`), makes the mask redundant; a claim
-that is not inductive (`v1 ∈ [0, 7]`) leaves the pair refused.
+that is not inductive (`v1 ∈ [0, 7]`) leaves the pair refused.  The loop stores `add v5 v0`, so every bit of the mask's value is read and
+the check of a demand round (`KbDemand`, which reads nothing of an undemanded value) does not take the pair either.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.KbAlias.Tests
@@ -44,6 +45,7 @@ func private %main(v0.i256) -> i256 {
         v4.i256 = shl 3.i256 v1;
         v5.i256 = and v4 18446744073709551615.i256;
         v7.i256 = add v5 v0;
+        mstore v0 v7 i256;
         v6.i256 = add v1 1.i256;
         jump block1;
 
@@ -65,6 +67,7 @@ func private %main(v0.i256) -> i256 {
     block2:
         v4.i256 = shl 3.i256 v1;
         v7.i256 = add v4 v0;
+        mstore v0 v7 i256;
         v6.i256 = add v1 1.i256;
         jump block1;
 

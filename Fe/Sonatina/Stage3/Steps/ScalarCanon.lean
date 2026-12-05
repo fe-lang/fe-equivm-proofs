@@ -23,6 +23,7 @@ import Fe.Sonatina.Stage3.Steps.CastAlias
 | `v = mul x 2^j`, `v = mul 2^j x` | `v = shl j x` |
 | `t = sar a x; v = sar b t` (`a`, `b` below 256) | `v = sar (min (a + b) 255) x` |
 | `t = shr a x; v = shr b t` (`a + b` below 256) | `v = shr (a + b) x` |
+| `t = shl a x; v = shl b t` (`a + b` below 256) | `v = shl (a + b) x` |
 | `v = shr 248 x` | `v = evm_byte 0 x` |
 | `v = eq x 0` (`x` declared `i256`) | `v = is_zero x` |
 | `u = bitcast t i1; t = bitcast x i256` (`x` declared `i1`, or an `i1` immediate) | the uses of `u` read `x` (`CastAlias`) |
@@ -31,9 +32,10 @@ import Fe.Sonatina.Stage3.Steps.CastAlias
 (at `i256`).  `checkFunc f₁ f₂` is, as `KbAlias`'s, two hops:
 
 * `rwFunc f₁` (**hop A**, `rwSim`): the statement `v` of each of these is replaced by its new instruction; the temporary stays.  The
-  environments and states are equal, and no dominance is needed: the temporary is the statement just before, so what it computed
-  is still in the environment and the state is still the one it ran in (`PrevFact`, `rwGo_sim`).  The identities are `BinOp.eval`
-  equalities on words (`eval_byte`, `byte_pair`, `sext_pair`, `mul_shl`), true of a pointer operand too: none of the operations
+  environments and states are equal, and no dominance is needed: the temporary is the statement just before (or before statements that
+  keep the state and bind neither it nor the variable it reads, `keepsState`, `nextPrev`: a hoisted `sym_addr` between the two
+  shifts of a pair), so what it computed is still in the environment and the state is still the one it ran in (`PrevFact`, `rwGo_sim`).  The identities are `BinOp.eval`
+  equalities on words (`eval_byte`, `byte_pair`, `sext_pair`, `mul_shl`, `shl_shl`), true of a pointer operand too: none of the operations
   keeps a pointer's origin, they compute on its word (`binVal_L`, `binVal_R`);
 * the removal of the dead temporary (**hop B**) is `AdceH.checkFunc`.
 -/
@@ -135,6 +137,12 @@ theorem shr_shr {a b : Nat} (hab : a + b < 256) (n : Nat) :
   simp only [eval_shr, shrW, if_neg (show ¬ 256 ≤ a by omega), if_neg (show ¬ 256 ≤ b by omega),
     if_neg (show ¬ 256 ≤ a + b by omega)]
   exact (Nat.shiftRight_add n a b).symm
+
+theorem shl_shl {a b : Nat} (hab : a + b < 256) (n : Nat) :
+    BinOp.eval .shl 256 b (BinOp.eval .shl 256 a n) = BinOp.eval .shl 256 (a + b) n := by
+  simp only [eval_shl, shlW, if_neg (show ¬ 256 ≤ a by omega), if_neg (show ¬ 256 ≤ b by omega),
+    if_neg (show ¬ 256 ≤ a + b by omega), Nat.shiftLeft_eq, Nat.pow_add]
+  rw [Nat.mod_mul_mod, Nat.mul_assoc]
 
 /-- `shr 248` of a word is its top byte.  The word must be below `2 ^ 256`: `evm_byte` reads `n % 2 ^ 256` and `shr` reads `n`
     (`n = 2 ^ 256` gives `256` and `0`, `shr_byte0_wrap`). -/
@@ -467,6 +475,15 @@ def shrRw (b t : Nat) (p : HStmt) : Option HInst :=
     else none
   | _ => none
 
+/-- `t = shl a x` before `v = shl b t`: `shl (a + b) x`. -/
+def shlRw (b t : Nat) (p : HStmt) : Option HInst :=
+  match binOf? p with
+  | some (t', _, .shl, .imm w a, .var x) =>
+    if t' == t && w == 256 && x != t && decide (a + b < 256) then
+      some (.base (.bin .shl (.imm 256 (a + b)) (.var x)))
+    else none
+  | _ => none
+
 /-- `v = shr 248 x` of a declared value (its word is below `2 ^ 256`, `WordsLt`): `evm_byte 0 x`. -/
 def byte0Rw (D : List (Nat × Ty)) (b x : Nat) : Option HInst :=
   if b == 248 && D.any (·.1 == x) then some (.base (.bin .evmByte (.imm 256 0) (.var x))) else none
@@ -516,6 +533,7 @@ def rewriteBin (D : List (Nat × Ty)) (prev : Option HStmt) (s : HStmt) : Option
       | some i => some i
       | none => byte0Rw D b t
     else none
+  | some (_, _, .shl, .imm w b, .var t) => if w == 256 then prev.bind (shlRw b t) else none
   | some (_, _, .mul, .var x, .imm w c) => if w == 256 then mulRw x c else none
   | some (_, _, .mul, .imm w c, .var x) => if w == 256 then mulRw x c else none
   | _ => none
@@ -525,13 +543,35 @@ def rewriteInst (D : List (Nat × Ty)) (prev : Option HStmt) (s : HStmt) : Optio
   | some i => some i
   | none => eqzRw D s
 
-/-- The statements of a block with each rewrite applied, `prev` the original statement before the first. -/
+/-- The instructions that give values and keep the state, whatever the environment: the pure ones (`HInst.Pure` but `clz`/`ctz`, which
+    read the fork, and the ones with two results) and `sym_addr` (`stepInst_keeps`). -/
+def keepsState : HInst → Bool
+  | .base (.bin ..) | .base (.cmp ..) | .base (.isZero _) | .base (.not _) | .base (.neg _) | .base (.sat ..)
+  | .base (.cast ..) | .base (.select ..) | .base (.blackBox _) | .base (.symAddr _) | .truncNuw .. | .bswap _ => true
+  | _ => false
+
+/-- A statement a rule reads as the first of a pair: a shift by an immediate. -/
+def shiftImm (s : HStmt) : Bool :=
+  match binOf? s with
+  | some (_, _, op, .imm _ _, _) => op == .shr || op == .shl || op == .sar
+  | _ => false
+
+/-- The statement the next one reads as its predecessor: `s`, or the one before `s` when `s` keeps the state, is itself no first of
+    a pair, and defines neither the result of that statement nor a variable it reads (the shifts of a pair may have such a
+    statement between them: the pass leaves a hoisted `sym_addr` there). -/
+def nextPrev (prev : Option HStmt) (s : HStmt) : Option HStmt :=
+  match prev.bind binOf? with
+  | some (t, _, _, _, xo) =>
+    if keepsState s.inst && !shiftImm s && s.dsts.all (fun d => d.1 != t && notVar xo d.1) then prev else some s
+  | none => some s
+
+/-- The statements of a block with each rewrite applied, `prev` the original statement before the first (`nextPrev` for the next). -/
 def rwGo (D : List (Nat × Ty)) : Option HStmt → List HStmt → List HStmt
   | _, [] => []
   | prev, s :: rest =>
     (match rewriteInst D prev s with
       | some i' => (⟨s.dsts, i'⟩ : HStmt)
-      | none => s) :: rwGo D (some s) rest
+      | none => s) :: rwGo D (nextPrev prev s) rest
 
 def rwBlock (D : List (Nat × Ty)) (b : HBlock) : HBlock := { b with body := rwGo D none b.body }
 
@@ -559,6 +599,10 @@ inductive Rw (D : List (Nat × Ty)) : Option HStmt → HStmt → HInst → Prop
       Rw D (some ⟨[(t, ty')], .base (.bin .shr (.imm 256 a) (.var x))⟩)
         ⟨[(v, ty)], .base (.bin .shr (.imm 256 b) (.var t))⟩
         (.base (.bin .shr (.imm 256 (a + b)) (.var x)))
+  | shlshl {v t a b x : Nat} {ty ty' : Ty} (hx : x ≠ t) (hab : a + b < 256) :
+      Rw D (some ⟨[(t, ty')], .base (.bin .shl (.imm 256 a) (.var x))⟩)
+        ⟨[(v, ty)], .base (.bin .shl (.imm 256 b) (.var t))⟩
+        (.base (.bin .shl (.imm 256 (a + b)) (.var x)))
   | byte0 {prev : Option HStmt} {v x : Nat} {ty : Ty} (hd : ∃ ty', (x, ty') ∈ D) :
       Rw D prev ⟨[(v, ty)], .base (.bin .shr (.imm 256 248) (.var x))⟩ (.base (.bin .evmByte (.imm 256 0) (.var x)))
   | eqz {prev : Option HStmt} {v x : Nat} {ty : Ty} (hd : (x, Ty.int 256) ∈ D) :
@@ -646,6 +690,29 @@ theorem shrRw_spec {b t : Nat} {p : HStmt} {i' : HInst} (h : shrRw b t p = some 
     ∃ (ty' : Ty) (a x : Nat), p = ⟨[(t, ty')], .base (.bin .shr (.imm 256 a) (.var x))⟩ ∧ x ≠ t ∧ a + b < 256 ∧
       i' = .base (.bin .shr (.imm 256 (a + b)) (.var x)) := by
   unfold shrRw at h
+  cases hb : binOf? p with
+  | none => simp [hb] at h
+  | some r =>
+    obtain ⟨t', ty', op, a₁, a₂⟩ := r
+    rw [hb] at h
+    cases op <;> try (simp at h; done)
+    cases a₁ <;> try (simp at h; done)
+    cases a₂ <;> try (simp at h; done)
+    next w a x =>
+      dsimp only at h
+      by_cases hc : (t' == t && w == 256 && x != t && decide (a + b < 256)) = true
+      · rw [if_pos hc] at h
+        simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq, decide_eq_true_eq] at hc
+        obtain ⟨⟨⟨ht, hw⟩, hx⟩, hab⟩ := hc
+        subst ht hw
+        exact ⟨ty', a, x, binOf?_eq hb, hx, hab, (Option.some.inj h).symm⟩
+      · rw [if_neg hc] at h
+        cases h
+
+theorem shlRw_spec {b t : Nat} {p : HStmt} {i' : HInst} (h : shlRw b t p = some i') :
+    ∃ (ty' : Ty) (a x : Nat), p = ⟨[(t, ty')], .base (.bin .shl (.imm 256 a) (.var x))⟩ ∧ x ≠ t ∧ a + b < 256 ∧
+      i' = .base (.bin .shl (.imm 256 (a + b)) (.var x)) := by
+  unfold shlRw at h
   cases hb : binOf? p with
   | none => simp [hb] at h
   | some r =>
@@ -764,6 +831,22 @@ theorem rewriteBin_rw {D : List (Nat × Ty)} {prev : Option HStmt} {s : HStmt} {
                 simp only [Option.bind_some, hs] at h
                 obtain ⟨ty', a, x, rfl, hx, ha, hb, hd, rfl⟩ := sarRw_spec h
                 exact .sarsar hx ha hb hd
+          · rw [if_neg hc] at h
+            cases h
+    case shl =>
+      cases a <;> try (simp at h; done)
+      next w k =>
+        cases b <;> try (simp at h; done)
+        next t =>
+          dsimp only at h
+          by_cases hc : (w == 256) = true
+          · rw [if_pos hc] at h
+            simp only [beq_iff_eq] at hc
+            subst hc
+            obtain ⟨p, hp, hsp⟩ := Option.bind_eq_some_iff.mp h
+            subst hp
+            obtain ⟨ty', a, x, rfl, hx, hab, rfl⟩ := shlRw_spec hsp
+            exact .shlshl hx hab
           · rw [if_neg hc] at h
             cases h
     case shr =>
@@ -936,6 +1019,29 @@ theorem rewrite_ok {c : H.Ctx} {I : ExecutionEnv} {D : List (Nat × Ty)} {prev :
       simp only [H.Val.bits, H.State.word, H.Val.word, ↓reduceIte]
       congr 2
       exact shr_shr hab _
+  | @shlshl v t a b x ty ty' hx hab =>
+    obtain ⟨xv, w, hxe, hxs, hte, hw⟩ := hp _ _ _ _ _ rfl (Or.inr (Or.inl rfl)) (fun y hy => by cases hy; exact hx)
+    have hxe : e[x]? = some xv := hxe
+    obtain ⟨c', y, v', hc', hcs, hy, hys, hv, rfl, rfl⟩ := stepInst_bin_ok.mp hi
+    simp only [H.evalOp, Option.some.injEq] at hc' hy
+    subst hc'
+    rw [hxe] at hy
+    cases hy
+    have hbits : xv.bits = 256 := by
+      rw [binVal_L (Or.inr (Or.inl rfl)) hxs] at hw
+      by_contra hb'
+      simp [hb'] at hw
+    rw [binVal_L (Or.inr (Or.inl rfl)) hxs, if_pos hbits] at hw
+    rw [binVal_L (Or.inr (Or.inl rfl)) hxs, if_pos hbits] at hv
+    have hw' := (Option.some.inj hw).symm
+    have hv' := (Option.some.inj hv).symm
+    refine stepInst_bin_ok.mpr ⟨.int 256 b, w, v', rfl, rfl, ?_, ?_, ?_, rfl, rfl⟩
+    · simpa [H.evalOp] using hte
+    · rw [hw']; rfl
+    · rw [hw', hv', binVal_L (Or.inr (Or.inl rfl)) rfl]
+      simp only [H.Val.bits, H.State.word, H.Val.word, ↓reduceIte]
+      congr 2
+      exact shl_shl hab _
   | @byte0 prev v x ty hd =>
     obtain ⟨c', y, v', hc', hcs, hy, hys, hv, rfl, rfl⟩ := stepInst_bin_ok.mp hi
     simp only [H.evalOp, Option.some.injEq] at hc'
@@ -1030,6 +1136,85 @@ theorem prevFact_succ {c : H.Ctx} {I : ExecutionEnv} {s : HStmt} {e e₁ : HEnv}
   | objAlloc hs' _ _ _ => cases hs'
   | malloc hs' _ _ _ _ _ => cases hs'
 
+/-- An instruction of `keepsState` that gives values keeps the state. -/
+theorem stepInst_keeps {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st₁ : H.State} {i : HInst} {vals : List H.Val}
+    (h : keepsState i = true) (hi : H.stepInst c I e st i = .ok vals st₁) : st₁ = st := by
+  cases i with
+  | base i =>
+    cases i <;> simp [keepsState] at h <;> simp only [H.stepInst] at hi <;> (repeat' split at hi) <;>
+      first | (cases hi; rfl) | cases hi
+  | truncNuw _ _ | bswap _ =>
+    simp only [H.stepInst] at hi
+    (repeat' split at hi) <;> first | (cases hi; rfl) | cases hi
+  | _ => simp [keepsState] at h
+
+/-- A statement that keeps the state and binds no name the fact speaks of (the shifted value, and the variable it reads) keeps the
+    fact. -/
+theorem prevFact_skip {c : H.Ctx} {I : ExecutionEnv} {prev : Option HStmt} {s : HStmt} {e e₁ : HEnv} {st st₁ : H.State}
+    {vs : List H.Val} (hk : keepsState s.inst = true)
+    (hd : ∀ op k xo t ty, prev = some ⟨[(t, ty)], .base (.bin op (.imm 256 k) xo)⟩ →
+      ∀ d ∈ s.dsts, d.1 ≠ t ∧ ∀ x, xo = .var x → x ≠ d.1)
+    (hp : PrevFact prev e st) (hs : HStep c I e st s (.ok vs st₁)) (hbv : H.bindVals c.structs e s.dsts vs = some e₁) :
+    PrevFact prev e₁ st₁ := by
+  have hst : st₁ = st := by
+    cases hs with
+    | ok hi => exact stepInst_keeps hk hi
+    | alloca hs' _ _ _ => rw [hs'] at hk; simp [keepsState] at hk
+    | objAlloc hs' _ _ _ => rw [hs'] at hk; simp [keepsState] at hk
+    | malloc hs' _ _ _ _ _ => rw [hs'] at hk; simp [keepsState] at hk
+  subst hst
+  intro op k xo t ty hsome hop hxt
+  obtain ⟨xv, w, hxe, hxs, hte, hw⟩ := hp op k xo t ty hsome hop hxt
+  have hdt := hd op k xo t ty hsome
+  have hkeep : ∀ y, (∀ d ∈ s.dsts, d.1 ≠ y) → e₁[y]? = e[y]? := fun y hy =>
+    (DefinedH.bindVals_get hbv).1 y (fun hm => by
+      obtain ⟨d, hdm, hdp⟩ := List.mem_map.mp hm
+      exact hy d hdm hdp)
+  refine ⟨xv, w, ?_, hxs, ?_, hw⟩
+  · cases xo with
+    | imm n m => exact hxe
+    | var x =>
+      simp only [H.evalOp] at hxe ⊢
+      rw [hkeep x (fun d hdm => Ne.symm ((hdt d hdm).2 x rfl))]
+      exact hxe
+  · rw [hkeep t (fun d hdm => (hdt d hdm).1)]
+    exact hte
+
+/-- After a statement that gave values: the fact about `nextPrev prev s`. -/
+theorem prevFact_next {c : H.Ctx} {I : ExecutionEnv} {prev : Option HStmt} {s : HStmt} {e e₁ : HEnv} {st st₁ : H.State}
+    {vs : List H.Val} (hp : PrevFact prev e st) (hs : HStep c I e st s (.ok vs st₁))
+    (hbv : H.bindVals c.structs e s.dsts vs = some e₁) : PrevFact (nextPrev prev s) e₁ st₁ := by
+  unfold nextPrev
+  cases hb : prev.bind binOf? with
+  | none => exact prevFact_succ hs hbv
+  | some r =>
+    obtain ⟨t, ty, op, a, xo⟩ := r
+    dsimp only
+    by_cases hc : (keepsState s.inst && !shiftImm s && s.dsts.all fun d => d.1 != t && notVar xo d.1) = true
+    · rw [if_pos hc]
+      simp only [Bool.and_eq_true, List.all_eq_true] at hc
+      obtain ⟨⟨hk, -⟩, hall⟩ := hc
+      refine prevFact_skip hk ?_ hp hs hbv
+      intro op' k xo' t' ty' hsome d hdm
+      rw [hsome] at hb
+      simp only [Option.bind_some, binOf?, Option.some.injEq, Prod.mk.injEq] at hb
+      obtain ⟨rfl, -, -, -, rfl⟩ := hb
+      have h1 := hall d hdm
+      simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at h1
+      exact ⟨h1.1, notVar_iff.mp h1.2⟩
+    · rw [if_neg hc]
+      exact prevFact_succ hs hbv
+
+/-- After a call, which keeps no state fact: the statement itself is next. -/
+theorem nextPrev_call {prev : Option HStmt} {s : HStmt} {g : String} {as : List Operand}
+    (hi : s.inst = .base (.call g as)) : nextPrev prev s = some s := by
+  unfold nextPrev
+  cases hb : prev.bind binOf? with
+  | none => rfl
+  | some r =>
+    obtain ⟨t, ty, op, a, xo⟩ := r
+    simp [hi, keepsState]
+
 section sim
 
 variable {c : H.Ctx} {I : ExecutionEnv}
@@ -1064,7 +1249,7 @@ theorem rwGo_sim {C : CallRel (HLang c I)} {f : HFunc} (hn : DeclsNodup f) {b : 
           ⟨g, as, vs, rs, st₁, e₁, hi, ha, hc, hbv, hrr⟩ | ⟨g, as, vs, x, hi, ha, hc, rfl⟩
       · have hs₀ := hstep_rw_ok hrw hp hl hb6 hs
         exact .step hs₀ hbv
-          (rwGo_sim hn hb rest (some s) hrest (EnvFits.bindVals hn hdst hf hbv) (prevFact_succ hs₀ hbv) hrr)
+          (rwGo_sim hn hb rest (nextPrev prev s) hrest (EnvFits.bindVals hn hdst hf hbv) (prevFact_next hp hs₀ hbv) hrr)
       · exact (hstep_rw_halt hrw hs).elim
       · rcases hrw.pure with ⟨op, a, b, rfl⟩ | ⟨a, rfl⟩ <;> cases hi
       · rcases hrw.pure with ⟨op, a, b, rfl⟩ | ⟨a, rfl⟩ <;> cases hi
@@ -1073,10 +1258,11 @@ theorem rwGo_sim {C : CallRel (HLang c I)} {f : HFunc} (hn : DeclsNodup f) {b : 
       rcases S11a.execBody_full h with ⟨vs, st₁, e₁, hs, hbv, hrr⟩ | ⟨x, hs, rfl⟩ |
           ⟨g, as, vs, rs, st₁, e₁, hi, ha, hc, hbv, hrr⟩ | ⟨g, as, vs, x, hi, ha, hc, rfl⟩
       · exact .step hs hbv
-          (rwGo_sim hn hb rest (some s) hrest (EnvFits.bindVals hn hdst hf hbv) (prevFact_succ hs hbv) hrr)
+          (rwGo_sim hn hb rest (nextPrev prev s) hrest (EnvFits.bindVals hn hdst hf hbv) (prevFact_next hp hs hbv) hrr)
       · exact .halt hs
       · refine .call (hSyn_call.mpr hi) ha hc hbv
-          (rwGo_sim hn hb rest (some s) hrest (EnvFits.bindVals hn hdst hf hbv) ?_ hrr)
+          (rwGo_sim hn hb rest (nextPrev prev s) hrest (EnvFits.bindVals hn hdst hf hbv) ?_ hrr)
+        rw [nextPrev_call hi]
         intro op k xo t ty hsome
         have hs' : s = ⟨[(t, ty)], .base (.bin op (.imm 256 k) xo)⟩ := Option.some.inj hsome
         subst hs'

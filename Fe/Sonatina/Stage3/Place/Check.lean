@@ -17,8 +17,8 @@ The rules, in the order `diagnose` tries them (PLAN §3):
   (rule E) or not; fixed mallocs, a terminal one a buffer (S6), another (`program`,
   `private_static`, `exact_entry`) a block with a range (rule F); no free-pointer restore.
 - **F** a fixed block that is not a terminal buffer has the range `[base, base + n)` of its bytes (a
-  constant size) or `[base, 2^256)`; with a heap it ends at or below the entry free pointer, or lies
-  above it in a section no malloc of which bumps it (S4).  It is an origin site like an `alloca`
+  constant size) or `[base, 2^256)`; with a heap it ends at or below the entry free pointer, or the
+  section has no malloc that bumps it (S4: then there is no heap block for it to meet).  It is an origin site like an `alloca`
   (S3, S7, S8), and its range is in its function's footprint.
 - **E** an exact-base heap malloc lies in the section entry function, at a point where the free
   pointer still holds the entry value: no malloc that bumps it and no call to a function outside
@@ -135,8 +135,8 @@ def ruleS45 (P : List (Nat × HFunc × FuncRec)) (rs fx : List Range) (efp : Opt
     | .fixed b _ => b
   if hasHeap P && !(rs.all fun x => x.2 ≤ efp.getD 0) then
     some "S4: an alloca range ends above the heap floor"
-  else if hasHeap P && !(fx.all fun x => x.2 ≤ efp.getD 0 || (efp.getD 0 ≤ x.1 && noBump P)) then
-    some "S4: a fixed block meets the heap floor, or lies above it in a section that bumps"
+  else if hasHeap P && !(fx.all fun x => x.2 ≤ efp.getD 0 || noBump P) then
+    some "S4: a fixed block ends above the heap floor in a section that bumps"
   else if !(efp.all (· < 2 ^ 32) && bases.all (· < 2 ^ 32) && rs.all (·.2 < 2 ^ 32) &&
       fx.all fun x => x.2 < 2 ^ 32 || x.2 == 2 ^ 256) then
     some "S5: an address of the record is not below 2^32"

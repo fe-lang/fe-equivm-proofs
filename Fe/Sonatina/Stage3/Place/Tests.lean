@@ -160,6 +160,25 @@ def withFixedBase (r : Record) (b : Nat) : Record :=
 #guard (diagnose factoryO1Rt.src factoryO1Rt.low factoryO1Rt.efp
   (withFixedBase factoryO1Rt.rec 64)).isSome
 
+-- Rule S4 in a real `-O1` section: `address_static_method/Relay`'s runtime has a `program` block of
+-- variable size at 96, whose range `[96, 2^256)` meets the heap floor 160, next to two exact
+-- transient blocks, and no malloc that bumps the free pointer.
+place_fixture relayO1Rt "Fe/Sonatina/Stage3/Place/Tests/Relay.O1.sidecar.json" "runtime"
+
+example : check relayO1Rt.src relayO1Rt.low relayO1Rt.efp relayO1Rt.rec = true := by
+  decide +kernel
+
+/-- A section's heap mallocs made bumping ones at no exact base. -/
+def withBumps (r : Record) : Record :=
+  { r with funcs := r.funcs.map fun fr =>
+      { fr with mallocs := fr.mallocs.map fun (x, m) => match m with
+        | .heap b _ _ => (x, .heap b none true)
+        | m => (x, m) } }
+
+#guard relayO1Rt.rec.funcs.any fun fr => fr.mallocs.any (·.2 matches .fixed _ .program)
+#guard ((diagnose relayO1Rt.src relayO1Rt.low relayO1Rt.efp (withBumps relayO1Rt.rec)).getD "").startsWith
+  "S4"
+
 /-- A section's exact bases changed to `b`. -/
 def withExactBase (r : Record) (b : Nat) : Record :=
   { r with funcs := r.funcs.map fun fr =>
@@ -670,8 +689,9 @@ func private %main() {
 "
 #guard rule (run s2d m2d (rec1 160 [fr "main" [] [(1, .fixed 128 .program), (2, .fixed 128 .program)]])) == "S7"
 #guard rule (run s2d m2d (rec1 160 [fr "main" [] [(1, .fixed 128 .program), (2, .fixed 192 .program)]])) == "translation"
--- With a heap: the block may lie above the free pointer only where nothing bumps it; it may not be
--- live across a heap allocation, and it may not meet the heap floor.
+-- With a heap: the block may end above the heap floor only where no malloc bumps the free pointer
+-- (rule S4: then there is no heap block for it to meet), and it may not be live across a heap
+-- allocation (A1, rule S7).
 def s2h : String := "
 func private %main() {
     block0:
@@ -695,7 +715,70 @@ func private %main() {
   (some 128)) == "S7"
 #guard rule (run s2h m2h (rec1 160 [fr "main" [] [(1, .fixed 160 .program), (2, .heap 128 none true)]])
   (some 128)) == "S4"
-#guard rule (run s2h m2h (rec1 160 [fr "main" [] [(1, .fixed 96 .program), (2, .heap 128 none false)]])
+-- A block that meets the heap floor (`[96, 160)` against 128) in a section that never bumps: S4 lets
+-- it through, A1 refuses it, since it is live across the transient allocation at the floor.
+def m4h : String := "
+func private %main() {
+    block0:
+        v0.i256 = evm_mload 64.i256;
+        evm_mstore 96.i256 7.i256;
+        evm_mstore v0 8.i256;
+        evm_return 96.i256 32.i256;
+}
+"
+#guard rule (run s2h m4h (rec1 160 [fr "main" [] [(1, .fixed 96 .program), (2, .heap 128 none false)]])
+  (some 128)) == "S7"
+-- The same block where a malloc bumps: S4.
+#guard rule (run s2h m4h (rec1 160 [fr "main" [] [(1, .fixed 96 .program), (2, .heap 128 none true)]])
+  (some 128)) == "S4"
+-- Next to an exact transient block at the floor (rule E), live at the same time: A1 at the exact site.
+def m4e : String := "
+func private %main() {
+    block0:
+        evm_mstore 96.i256 7.i256;
+        evm_mstore 128.i256 8.i256;
+        evm_return 96.i256 32.i256;
+}
+"
+#guard rule (run s2h m4e (rec1 160 [fr "main" [] [(1, .fixed 96 .program), (2, .heap 128 (some 128) false)]])
+  (some 128)) == "S7"
+-- Live apart (the shape of `address_static_method/Relay` and `ownable/NonOwnerCaller`): accepted.
+def s4s : String := "
+func private %main() {
+    block0:
+        v3.i256 = evm_calldata_size;
+        br v3 block1 block2;
+
+    block1:
+        v1.*i256 = evm_malloc 64.i256;
+        mstore v1 7.i256 i256;
+        evm_return v1 32.i256;
+
+    block2:
+        v2.*i256 = evm_malloc 32.i256;
+        mstore v2 8.i256 i256;
+        evm_return v2 32.i256;
+}
+"
+def m4s : String := "
+func private %main() {
+    block0:
+        v0.i256 = evm_calldata_size;
+        br v0 block1 block2;
+
+    block1:
+        evm_mstore 96.i256 7.i256;
+        evm_return 96.i256 32.i256;
+
+    block2:
+        evm_mstore 128.i256 8.i256;
+        evm_return 128.i256 32.i256;
+}
+"
+#guard rule (run s4s m4s (rec1 160 [fr "main" [] [(1, .fixed 96 .program), (2, .heap 128 (some 128) false)]])
+  (some 128)) == "accepted"
+-- The same where a malloc bumps (the second one a bumping heap malloc): S4.
+#guard rule (run s4s m4s (rec1 160 [fr "main" [] [(1, .fixed 96 .program), (2, .heap 128 none true)]])
   (some 128)) == "S4"
 -- A dynamic frame.
 #guard rule (run s1 m1 { r1 with funcs := [{ fr "main" [(1, .scratch 0)] with dynFrame := true }] }) == "S1"
