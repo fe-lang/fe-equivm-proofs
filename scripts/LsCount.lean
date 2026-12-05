@@ -5,6 +5,7 @@ import Fe.Sonatina.Stage3.Steps.EarlyFront
 import Fe.Sonatina.Stage3.Steps.EarlyHead
 import Fe.Sonatina.Stage3.Steps.Mem
 import Fe.Sonatina.Stage3.Steps.LsDead
+import Fe.Sonatina.Stage3.Steps.LoadStore
 
 /-!
 # `load_store` function steps (`s3/loops`)
@@ -13,9 +14,11 @@ import Fe.Sonatina.Stage3.Steps.LsDead
 or a `.list` file), every function step of a `load_store` step with the pair of functions before and after it.  One line per
 function step, tab separated:
 
-    ls, path, place, section, function, ok, d1, d2, m, fwd, rmLoads, sload, dwo, dgen, ds, alloc, addr, other
+    ls, path, place, section, function, ok, pass, d1, d2, m, fwd, rmLoads, sload, dwo, dgen, ds, alloc, addr, other, why
 
-`ok` is whether the three hops accept (`d1`: `AdceH` on the aliases, `d2`: `deadOk`, `m`: `AdceNorm`); the counts are of the
+`ok` is `LoadStore.checkFunc` on the pair, `pass` is the checker of the pass at its place (`Group.PassCheck.check`, on the whole
+step: `true` when every function of the step is accepted), `why` the reason `LoadStore.whyFunc` gives for a refusal (`-` if none);
+`d1`: `AdceH` on the aliases, `d2`: `deadOk`, `m`: `AdceNorm`, each on the functions between the hops; the counts are of the
 changes the pair makes, by class: `fwd` the loads the scan forwards (`LsPlan.fwdList`), `rmLoads` the `mload`s the output lacks,
 `sload` the `evm_sload`s it lacks, `dwo` the `mstore`s it lacks (by address) at an address derived from a root that is write-only
 once every removed load is gone, `dgen` the other `mstore`s it lacks, `ds` the `evm_sstore`/`evm_tstore` it lacks, `alloc` the
@@ -41,8 +44,8 @@ def lostKind (s : HStmt) : String :=
   | .base (.cast ..) | .gep .. => "addr"
   | _ => "other"
 
-def analyse (path : String) (place : Nat) (sec : String) (structs : List (String × List Ty)) (globals : List HGlobal)
-    (f f' : HFunc) : List String :=
+def analyse (path : String) (place : Nat) (sec : String) (passOk : Bool) (structs : List (String × List Ty))
+    (globals : List HGlobal) (f f' : HFunc) : List String :=
   let ids' := f'.ids
   let lost := f.blocks.flatMap fun b => b.body.filter fun s => !s.dsts.isEmpty && s.dsts.all fun d => !ids'.contains d.1
   let rmLoads := lost.filter fun s => lostKind s == "mload"
@@ -69,21 +72,24 @@ def analyse (path : String) (place : Nat) (sec : String) (structs : List (String
     | .base (.evm .sstore _) | .base (.evm .tstore _) => true
     | _ => false
   let cnt (k : String) := (lost.filter fun s => lostKind s == k).length
-  [s!"ls\t{path}\t{place}\t{sec}\t{f.name}\t{d1 && d2 && m}\t{d1}\t{d2}\t{m}\t{L.length}\t{rmLoads.length}\t{cnt "sload"}\t{dwo.length}\t{gone.length - dwo.length}\t{sst.length - sst'.length}\t{cnt "alloc"}\t{cnt "addr"}\t{cnt "other"}"]
+  let ok := LoadStore.checkFunc structs globals f f'
+  let why := ((LoadStore.whyFunc structs globals f f').getD "-").replace "\t" " " |>.replace "\n" " "
+  [s!"ls\t{path}\t{place}\t{sec}\t{f.name}\t{ok}\t{passOk}\t{d1}\t{d2}\t{m}\t{L.length}\t{rmLoads.length}\t{cnt "sload"}\t{dwo.length}\t{gone.length - dwo.length}\t{sst.length - sst'.length}\t{cnt "alloc"}\t{cnt "addr"}\t{cnt "other"}\t{why}"]
 
 def lsSteps (place : Nat) (path : String) (pcs : List Group.PassCheck) (cs : List Group.Step) (h : H.Object) : List String :=
-  (pcs.zip cs).zipIdx.flatMap fun ((_, c), i) =>
+  (pcs.zip cs).zipIdx.flatMap fun ((pc, c), i) =>
     match c with
     | .unread _ => []
     | .step ch =>
       let hPass := (Group.before (cs.drop (i + 1)) h)
+      let passOk := pc.check hPass c
       let hDropped := ch.dropped.before hPass
       ch.steps.zipIdx.flatMap fun (s, j) =>
         if s.kind != "load_store" then [] else
         let hStep := Group.subsBefore (ch.steps.drop (j + 1)) hDropped
         let one (sec : String) (obj : H.HSection) (f : H.HFunc) : List String :=
           match obj.module.func? f.name with
-          | some f' => analyse path (place + i) sec obj.module.structs obj.module.globals f f'
+          | some f' => analyse path (place + i) sec passOk obj.module.structs obj.module.globals f f'
           | none => [s!"nofn\t{path}\t{place + i}\t{sec}\t{f.name}"]
         s.changed.init.flatMap (one "init" hStep.init) ++ s.changed.runtime.flatMap (one "runtime" hStep.runtime)
 
@@ -115,4 +121,5 @@ def main (roots : List String) : IO Unit := do
     let acc := rows.filter fun r => r.getD 5 "" == "true"
     let sidecars := (rows.map (·.getD 1 "")).toList.eraseDups
     let allOk := sidecars.filter fun sc => (rows.filter fun r => r.getD 1 "" == sc).all fun r => r.getD 5 "" == "true"
-    IO.println s!"# {root}: {paths.size} sidecars; {rows.size} load_store function steps; accepted {acc.size}; sidecars with a load_store step {sidecars.length}, with every one accepted {allOk.length}"
+    let passAcc := rows.filter fun r => r.getD 6 "" == "true"
+    IO.println s!"# {root}: {paths.size} sidecars; {rows.size} load_store function steps; accepted {acc.size}, passes accepting {passAcc.size}; sidecars with a load_store step {sidecars.length}, with every one accepted {allOk.length}"
