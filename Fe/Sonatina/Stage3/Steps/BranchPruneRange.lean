@@ -30,7 +30,8 @@ open Fe.Sonatina.Stage3.Place.ImmFold (aliasOp mapFunc)
 open Fe.Sonatina.Stage3.Place.AliasGen (LocatedDef AliasPoint same_stmt mem_of_idx completes_of_idx)
 open Fe.Sonatina.Stage3.Place.MemLeg (hblock?_of_mem)
 open Fe.Sonatina.Stage3.Place.RangeClientV (ClaimsHidV claimsClientV)
-open Fe.Sonatina.Stage3.Place.RangeRel (decidedRel decidedRel_sound decidedRel_dsts decidedRel_ne_call)
+open Fe.Sonatina.Stage3.Place.RangeRel (decidedRel decidedRel_sound decidedRel_dsts decidedRel_ne_call decidedAlign
+  decidedAlign_sound decidedAlign_spec decidedAlign_ne_call)
 open Fe.Sonatina.Stage3.Place.DefFacts (DefPoint)
 open Fe.Sonatina.Stage3.Place.Gvn (pureSpec)
 
@@ -69,31 +70,40 @@ theorem decidedIW_sound {c : H.Ctx} {I : ExecutionEnv} {R RW : Hint} {blk : HBlo
   · exact decidedBy_sound hcf hF hd h hbv
   · exact decidedBy_wsound hcf hV hW hd h hbv
 
-/-- The value of the comparison `v` that the statement `s` makes, decided by the claims (`decidedIW`) or else by the definitions of its
-    operands, where the claims exclude the wrap (`RangeRel.decidedRel`). -/
+/-- The value of the comparison `v` that the statement `s` makes, decided by the claims (`decidedIW`), or else by the definitions of its
+    operands: one operand the other plus an immediate where the claims exclude the wrap (`RangeRel.decidedRel`), or an `is_zero` of a
+    mask below the known low zero bits of its operand (`RangeRel.decidedAlign`). -/
 def decidedR (f : HFunc) (R RW : Hint) (blk : HBlock) (k : Nat) (s : HStmt) (v : Nat) : Option Bool :=
-  (decidedIW R RW blk k s v).or (decidedRel f (factsTake R blk k) (factsTakeW RW blk k) s v)
+  ((decidedIW R RW blk k s v).or (decidedRel f (factsTake R blk k) (factsTakeW RW blk k) s v)).or (decidedAlign f s v)
 
 theorem decidedR_cases {f : HFunc} {R RW : Hint} {blk : HBlock} {k : Nat} {s : HStmt} {v : Nat} {bb : Bool}
     (h : decidedR f R RW blk k s v = some bb) :
-    decidedIW R RW blk k s v = some bb ∨ decidedRel f (factsTake R blk k) (factsTakeW RW blk k) s v = some bb := by
+    decidedIW R RW blk k s v = some bb ∨ decidedRel f (factsTake R blk k) (factsTakeW RW blk k) s v = some bb ∨
+      decidedAlign f s v = some bb := by
   unfold decidedR at h
   cases hd : decidedIW R RW blk k s v with
-  | none => rw [hd, Option.none_or] at h; exact .inr h
-  | some b => rw [hd, Option.some_or] at h; exact .inl h
+  | some b => rw [hd, Option.some_or, Option.some_or] at h; exact .inl h
+  | none =>
+    rw [hd, Option.none_or] at h
+    cases hr : decidedRel f (factsTake R blk k) (factsTakeW RW blk k) s v with
+    | some b => rw [hr, Option.some_or] at h; exact .inr (.inl h)
+    | none => rw [hr, Option.none_or] at h; exact .inr (.inr h)
 
 theorem decidedR_dsts {f : HFunc} {R RW : Hint} {blk : HBlock} {k : Nat} {s : HStmt} {v : Nat} {bb : Bool}
     (h : decidedR f R RW blk k s v = some bb) : ∃ ty, s.dsts = [(v, ty)] := by
-  rcases decidedR_cases h with h | h
+  rcases decidedR_cases h with h | h | h
   · exact decidedIW_dsts h
   · obtain ⟨ty, -, -, -, hsd, -⟩ := decidedRel_dsts h
+    exact ⟨ty, hsd⟩
+  · obtain ⟨ty, -, hsd, -⟩ := decidedAlign_spec h
     exact ⟨ty, hsd⟩
 
 theorem decidedR_ne_call {f : HFunc} {R RW : Hint} {blk : HBlock} {k : Nat} {s : HStmt} {v : Nat} {bb : Bool}
     (h : decidedR f R RW blk k s v = some bb) {g : String} {as : List Operand} (hsi : s.inst = .base (.call g as)) : False := by
-  rcases decidedR_cases h with h | h
+  rcases decidedR_cases h with h | h | h
   · exact decidedIW_ne_call h hsi
   · exact decidedRel_ne_call h hsi
+  · exact decidedAlign_ne_call h hsi
 
 /-- A statement the claims or the definitions of its operands decide gives that value, at a point where the definitions hold now
     (`DefPoint`) and every value fits its kind. -/
@@ -104,9 +114,10 @@ theorem decidedR_sound {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f =
     (hD : DefPoint (pureSpec c) f b k e st) (hd : decidedR f R RW blk k s v = some bb) (h : Cfg.HStep c I e st s (.ok vals st'))
     (hbv : H.bindVals c.structs e s.dsts vals = some e₁) :
     ∃ ty, s.dsts = [(v, ty)] ∧ vals = [.int 1 (if bb then 1 else 0)] := by
-  rcases decidedR_cases hd with hd | hd
+  rcases decidedR_cases hd with hd | hd | hd
   · exact decidedIW_sound hcf hV hF hW hd h hbv
   · exact decidedRel_sound hP hb hr hs hD hF hW hE hd h
+  · exact decidedAlign_sound hP hb hr hs hD hd h
 
 /-- An entry `v ↦ t` of `L`: the statement of `f` that defines `v` makes a comparison that the claims before it, or the definitions of
     its operands, decide, and `t` is its value. -/
