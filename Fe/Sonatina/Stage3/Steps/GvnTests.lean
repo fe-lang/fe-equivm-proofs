@@ -36,6 +36,17 @@ equality of values for one (`pin`: `v5 = ptr_to_int v0`): accepted, a fold of im
 value under two address words of the pointer's block.  Refused, each with the H state that shows it is not an equality of values: a
 cancellation by a variable `k`, `sub k (sub k x)`, `add (sub k x) x`, `mul x 1` at `i256`, `shr 0 x` of an `i256` parameter and of a
 `ptr_to_int`; a wrong constant, a wrong operand.  A wrong entry in the aliases is refused by the check (the inference is untrusted).
+
+Stage G3, the phis: accepted, a `bitcast` of a phi of immediates replaced by an inserted phi of the folded immediates (with the phi read
+kept, removed, or its operands listed in another order); a `sub` at a loop header replaced by an inserted phi whose operand from the
+preheader is `sub x 0`'s `x` and from the latch a representative; an inserted phi whose operand from the latch is itself; the cast round
+trip (`trunc (zext x i256) i1`); `sub x 0` of a pointer (H runs both to the pointer under two address words); two induction phis of one
+header that justify each other around the loop, with a representative read through the aliases; a phi of one operand removed.  Refused,
+each a mutant of an accepted output or with the H state that differs: a wrong constant, an operand from the wrong predecessor, a
+predecessor listed twice with another operand, a wrong operand from the latch, an operand not in scope at its predecessor's end, an
+operand that does not evaluate (which `AddFresh` alone accepts: the output has no run there), an inserted phi in a block that does not
+dominate the use, an instruction that reads a value defined in the phi's block, a cyclic pair that is not congruent, the cast round trip
+at 256 bits (`zext` of a pointer is the integer of its word), of an `x` not declared `iN`, with `N > W`, and `sub 0 x`.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.Gvn.Tests
@@ -260,11 +271,11 @@ def phiOut : String := branch g5 "" "" "v8.*i256 = phi (v5 block1) (v5 block2);\
 #guard accepts (one (g5 ++ "\n" ++ g6 ++ "\n" ++ use5 ++ "\nreturn v7;")) (one (g5 ++ "\n" ++ use5 ++ "\nreturn v7;"))
 -- a statement added
 #guard rejects "a statement is inserted" (one (g5 ++ "\n" ++ use5 ++ "\nreturn v7;")) (one (g5 ++ "\nv15.*i256 = gep v0 0.i64 2.i64;\n" ++ use5 ++ "\nreturn v7;"))
--- a phi added; a phi removed
-#guard rejects "a phi is inserted" (two g5 (g6 ++ "\n" ++ use6 ++ "\n" ++ ret7))
+-- a phi added for a `gep` (G3 adds phis for the pure instructions of one value only); a phi of one operand removed, read as the operand
+-- (`AliasGen.AtEnter`)
+#guard rejects "not the same instruction" (two g5 (g6 ++ "\n" ++ use6 ++ "\n" ++ ret7))
   (two g5 ("v15.*i256 = phi (v5 block0);\nv7.i256 = mload v15 i256;\n" ++ ret7))
-#guard rejects "a phi is removed" (two g5 ("v15.*i256 = phi (v5 block0);\nv7.i256 = mload v15 i256;\n" ++ ret7))
-  (two g5 (use5 ++ "\n" ++ ret7))
+#guard accepts (two g5 ("v15.*i256 = phi (v5 block0);\nv7.i256 = mload v15 i256;\n" ++ ret7)) (two g5 (use5 ++ "\n" ++ ret7))
 -- a block removed
 #guard rejects "the blocks differ" (two g5 (g6 ++ "\n" ++ use6 ++ "\n" ++ ret7)) (one (g5 ++ "\n" ++ use5 ++ "\n" ++ ret7))
 -- the terminator changed
@@ -507,8 +518,142 @@ def fillOut : String := "v6.i256 = sub v2 1.i256;\nv7.i256 = add 0.i256 v2;\nret
 -- immediate `v6 ↦ 1` for `sub x x`; and what the inference gives for the accepted pairs is accepted
 #guard match read (one addZeroIn), read (one c1a), read (one subSelfIn) with
   | .ok f₁, .ok f₂, .ok f₃ =>
-    !Gvn.aliasesOkSt f₁ [(6, .var 2)] && !Gvn.aliasesOkSt f₂ [(8, .var 6)] && !Gvn.aliasesOkSt f₃ [(6, .imm 256 1)] &&
-      Gvn.aliasesOkSt f₁ [(6, .var 5)] && Gvn.aliasesOkSt f₂ [(8, .var 5)] && Gvn.aliasesOkSt f₃ [(6, .imm 256 0)]
+    !Gvn.aliasesOkSt f₁ [(6, .var 2)] [] && !Gvn.aliasesOkSt f₂ [(8, .var 6)] [] && !Gvn.aliasesOkSt f₃ [(6, .imm 256 1)] [] &&
+      Gvn.aliasesOkSt f₁ [(6, .var 5)] [] && Gvn.aliasesOkSt f₂ [(8, .var 5)] [] && Gvn.aliasesOkSt f₃ [(6, .imm 256 0)] []
   | _, _, _ => false
+
+/-! ## G3: a phi inserted for an instruction, a phi removed for a congruent one, `sub x 0`, the cast round trip
+
+Each accepted pair with mutants of its output: a wrong constant, an operand from the wrong predecessor (operands paired by position, not by
+block), a predecessor listed twice with another operand (`enter` reads the first), a wrong operand from a latch, an inserted phi in a
+block that does not dominate the use, an operand not in scope at its predecessor's end, an instruction reading a value defined in the
+phi's block, a cyclic pair that is not congruent. -/
+
+/-- A loop: `block0` enters the header `block1` (`h`, ending in its terminator), whose latch `block2` holds `l` and jumps back; `block3`
+    holds `x`. -/
+def loop (h l x : String) : String := ((("
+func private %f(v0.*[i256; 4], v1.i64, v2.i256, v11.i1, v12.*@p, v13.*[i256; 4]) -> i256 {
+    block0:
+        jump block1;
+    block1:
+        @H@
+    block2:
+        @L@
+        jump block1;
+    block3:
+        @X@
+}
+").replace "@H@" h).replace "@L@" l).replace "@X@" x
+
+-- a `bitcast` of a phi of immediates replaced by a phi of the folded immediates (Modexp `try_alloc_bytes`); the phi read is kept, or
+-- removed as dead
+def ipTail : String := "v22.i256 = zext v30 i256;\nreturn v22;"
+def ipIn : String := branch "" "" "" "v20.i256 = phi (0.i256 block1) (1.i256 block2);\nv21.i1 = bitcast v20 i1;\nv22.i256 = zext v21 i256;\nreturn v22;"
+def ipOut : String := branch "" "" "" ("v30.i1 = phi (0.i1 block1) (1.i1 block2);\nv20.i256 = phi (0.i256 block1) (1.i256 block2);\n" ++ ipTail)
+#guard acceptsMut ipIn ipOut [("(0.i1 block1)", "(1.i1 block1)"), ("(0.i1 block1) (1.i1 block2)", "(0.i1 block2) (1.i1 block1)"),
+  ("(0.i1 block1)", "(1.i1 block1) (0.i1 block1)")]
+#guard accepts ipIn (branch "" "" "" ("v30.i1 = phi (0.i1 block1) (1.i1 block2);\n" ++ ipTail))
+-- a predecessor listed twice: strict SSA refuses the phi (`Func.cfgOk`: one operand from each predecessor), and the fact's own check
+-- refuses it too (`enter` reads the first operand from `block1`, 1; the check asks every operand from it to be the fold, 0)
+def ipInst : H.HInst := .base (.cast .bitcast (.var 20) (.int 1))
+#guard match read ipOut, read (ipOut.replace "(0.i1 block1)" "(1.i1 block1) (0.i1 block1)") with
+  | .ok g, .ok g' => Gvn.phiOk g [] [(30, ipInst)] 30 ipInst && !Gvn.phiOk g' [] [(30, ipInst)] 30 ipInst
+  | _, _ => false
+-- the operands in another order than the phi read: paired by block
+#guard accepts ipIn (branch "" "" "" ("v30.i1 = phi (1.i1 block2) (0.i1 block1);\n" ++ ipTail))
+-- an operand not in scope at the end of its predecessor (`v40` is defined in the sibling `block2`): the input with the inserted phi is
+-- not in strict SSA form.  In a loop such an operand holds the value of an earlier pass (PLAN-G3 §5 (b)).
+#guard rejects "strict SSA" (branch "" "" "v40.i1 = bitcast 1.i256 i1;" "v20.i256 = phi (0.i256 block1) (1.i256 block2);\nv21.i1 = bitcast v20 i1;\nv22.i256 = zext v21 i256;\nreturn v22;")
+  (branch "" "" "v40.i1 = bitcast 1.i256 i1;" ("v30.i1 = phi (v40 block1) (1.i1 block2);\nv20.i256 = phi (0.i256 block1) (1.i256 block2);\n" ++ ipTail))
+-- `AddFresh` itself accepts a fresh phi whose operand does not evaluate (`v99` is defined nowhere): entering `block3` from `block1`, the
+-- output has no run, and `AddFresh.addFresh_sim` (every run of the output is one of the input) holds; `Gvn.checkFunc` refuses it, the
+-- input with the phi not being in strict SSA form
+#guard match read ipIn, read (branch "" "" "" ("v31.i1 = phi (v99 block1) (0.i1 block2);\nv20.i256 = phi (0.i256 block1) (1.i256 block2);\nv21.i1 = bitcast v20 i1;\nv22.i256 = zext v21 i256;\nreturn v22;")) with
+  | .ok f, .ok g => Cfg.AddFresh.addOkB f g
+  | _, _ => false
+#guard rejects "strict SSA" ipIn (branch "" "" "" ("v30.i1 = phi (v99 block1) (1.i1 block2);\nv20.i256 = phi (0.i256 block1) (1.i256 block2);\n" ++ ipTail))
+-- an inserted phi in a block that does not dominate the use (`block1`, a sibling of `block2`): not in scope
+#guard rejects "not in scope" (branch "" "" "" "v20.i256 = phi (0.i256 block1) (0.i256 block2);\nv21.i1 = bitcast v20 i1;\nv22.i256 = zext v21 i256;\nreturn v22;")
+  (branch "" "v30.i1 = phi (0.i1 block0);" "" "v20.i256 = phi (0.i256 block1) (0.i256 block2);\nv22.i256 = zext v30 i256;\nreturn v22;")
+
+-- a `sub` at a loop header (Blob): `sub v2 φ`, `φ = phi (0) (v22)`, replaced by `ψ = phi (v2) (v25)`: from the preheader `sub v2 0` is
+-- `v2` (c4z), from the latch `v25 = sub v2 v22` (a representative); mutants: the latch operand `v22` (the next `φ`, not the `sub`), the
+-- preheader operand `0`
+def blobIn : String := loop "v20.i256 = phi (0.i256 block0) (v22 block2);\nv24.i256 = sub v2 v20;\nv23.i1 = lt v24 32.i256;\nbr v23 block2 block3;"
+  "v22.i256 = add v20 1.i256;\nv25.i256 = sub v2 v22;" "return v24;"
+def blobOut : String := loop "v30.i256 = phi (v2 block0) (v25 block2);\nv20.i256 = phi (0.i256 block0) (v22 block2);\nv23.i1 = lt v30 32.i256;\nbr v23 block2 block3;"
+  "v22.i256 = add v20 1.i256;\nv25.i256 = sub v2 v22;" "return v30;"
+#guard acceptsMut blobIn blobOut [("(v25 block2)", "(v22 block2)"), ("(v2 block0)", "(0.i256 block0)")]
+
+-- a phi whose operand from the latch is itself (a loop-invariant phi read through `bitcast`): justified at the latch by its own fact
+def selfIn : String := loop "v20.i256 = phi (0.i256 block0) (v20 block2);\nv21.i1 = bitcast v20 i1;\nbr v11 block2 block3;" ""
+  "v22.i256 = zext v21 i256;\nreturn v22;"
+def selfOut : String := loop "v30.i1 = phi (0.i1 block0) (v30 block2);\nv20.i256 = phi (0.i256 block0) (v20 block2);\nbr v11 block2 block3;" ""
+  "v22.i256 = zext v30 i256;\nreturn v22;"
+#guard acceptsMut selfIn selfOut [("(v30 block2)", "(1.i1 block2)")]
+
+-- an instruction that reads a value defined in the phi's block (`v26`, after the phis): no fact at the block's entry speaks of it
+#guard rejects "not in scope at the entry" (branch "" "" "" "v20.i256 = phi (0.i256 block1) (1.i256 block2);\nv26.i256 = add v2 1.i256;\nv21.i256 = sub v20 v26;\nreturn v21;")
+  (branch "" "" "" "v30.i256 = phi (0.i256 block1) (0.i256 block2);\nv20.i256 = phi (0.i256 block1) (1.i256 block2);\nv26.i256 = add v2 1.i256;\nreturn v30;")
+
+-- the same in a loop, where each operand's check holds: `v26 = add v20 1` is defined in the header after its phis, and `ψ` would be
+-- `mul v20 v26` with the `v26` of the previous pass (from the latch, `v28 = mul v22 v26`; from the preheader, `mul 0 v26` is 0).  With
+-- `v20` stepping by 1, `ψ` is `v22 * v22` where `v21` is `v22 * (v22 + 1)`: refused
+#guard rejects "not in scope at the entry"
+  (loop "v20.i256 = phi (0.i256 block0) (v22 block2);\nv26.i256 = add v20 1.i256;\nv21.i256 = mul v20 v26;\nbr v11 block2 block3;"
+    "v22.i256 = add v20 1.i256;\nv28.i256 = mul v22 v26;" "return v21;")
+  (loop "v30.i256 = phi (0.i256 block0) (v28 block2);\nv20.i256 = phi (0.i256 block0) (v22 block2);\nv26.i256 = add v20 1.i256;\nbr v11 block2 block3;"
+    "v22.i256 = add v20 1.i256;\nv28.i256 = mul v22 v26;" "return v30;")
+
+-- the cast round trip (c6, Modexp root, Mandelbrot): `trunc (zext x i256) i1` and `trunc (bitcast x i256) i1` of `v11 : i1` are `v11`
+def c6In : String := branch "" "v40.i256 = zext v11 i256;" "v41.i256 = bitcast v11 i256;"
+  "v42.i256 = phi (v40 block1) (v41 block2);\nv43.i1 = trunc v42 i1;\nv44.i256 = zext v43 i256;\nreturn v44;"
+def c6Out : String := branch "" "v40.i256 = zext v11 i256;" "v41.i256 = bitcast v11 i256;"
+  "v50.i1 = phi (v11 block1) (v11 block2);\nv42.i256 = phi (v40 block1) (v41 block2);\nv44.i256 = zext v50 i256;\nreturn v44;"
+#guard acceptsMut c6In c6Out [("(v11 block2)", "(0.i1 block2)")]
+-- refused: at 256 bits.  H: `v5` holds `ptr 0 0`; `zext v5 i256` is the integer of its word, and `bitcast` of it too, not the pointer
+def c6WideIn : String := pin ++ "\nv40.i256 = zext v5 i256;\nv43.i256 = bitcast v40 i256;\nreturn v43;"
+#guard rejects "nor what an identity" (one c6WideIn) (one (pin ++ "\nreturn v5;"))
+#guard differ (one c6WideIn) (one (pin ++ "\nreturn v5;"))
+-- refused: `x` not declared `iN` (`v1 : i64` cast to `i8` and back is not `v1` when `v1 = 0x1ff`)
+#guard rejects "nor what an identity" (one "v40.i256 = zext v1 i256;\nv43.i8 = trunc v40 i8;\nv44.i256 = zext v43 i256;\nreturn v44;")
+  (one "v44.i256 = zext v1 i256;\nreturn v44;")
+-- refused: `N > W` (`v1 = 0x1ff`: `bitcast` to `i8` is `0xff`, and back to `i64` still `0xff`)
+#guard rejects "nor what an identity" (one "v40.i8 = bitcast v1 i8;\nv43.i64 = bitcast v40 i64;\nv44.i256 = zext v43 i256;\nreturn v44;")
+  (one "v44.i256 = zext v1 i256;\nreturn v44;")
+
+-- `sub x 0` (c4z) of a pointer is the pointer, under both address assignments (the second makes the words wrap)
+def subZeroIn : String := pin ++ "\nv6.i256 = sub v5 0.i256;\nreturn v6;"
+#guard acceptsMut (one subZeroIn) (one (pin ++ "\nreturn v5;")) [("return v5", "return v2")]
+#guard sameRun (one subZeroIn) (one (pin ++ "\nreturn v5;")) (.ptr 0 0)
+-- refused: `sub 0 x` is not `x` (`v2 = 5`: `0 - 5 + 5` is 0, `5 + 5` is 10)
+def subZeroRev : String := "v6.i256 = sub 0.i256 v2;\nv7.i256 = add v6 v2;\nreturn v7;"
+#guard rejects "nor what an identity" (one subZeroRev) (one "v7.i256 = add v2 v2;\nreturn v7;")
+#guard differ (one subZeroRev) (one "v7.i256 = add v2 v2;\nreturn v7;")
+
+-- two induction phis of one header (`from_slice`): `v20 ↦ v21` at the header's entry needs `v22 ↦ v23` at the latch's end, and
+-- `v22 ↦ v23` needs `v20 ↦ v21` at `v22`'s statement; `v27 = shl 5 v21` is `v26 = shl 5 v20` read through the aliases (VecContract)
+def indH : String := "v20.i256 = phi (0.i256 block0) (v22 block2);\nv21.i256 = phi (0.i256 block0) (v23 block2);\nv24.i1 = lt v20 v2;\nbr v24 block2 block3;"
+def indIn (k : String) : String := loop indH ("v23.i256 = add v21 " ++ k ++ ";\nv22.i256 = add v20 1.i256;")
+  "v26.i256 = shl 5.i256 v20;\nv27.i256 = shl 5.i256 v21;\nv25.i256 = add v26 v27;\nreturn v25;"
+def indOut (k : String) : String := loop "v21.i256 = phi (0.i256 block0) (v23 block2);\nv24.i1 = lt v21 v2;\nbr v24 block2 block3;"
+  ("v23.i256 = add v21 " ++ k ++ ";") "v26.i256 = shl 5.i256 v21;\nv25.i256 = add v26 v26;\nreturn v25;"
+#guard acceptsMut (indIn "1.i256") (indOut "1.i256") [("lt v21 v2", "lt v23 v2"), ("add v26 v26", "add v26 v21")]
+-- not congruent (`v21` steps by 2): refused (the values are 0, 1, 2 … and 0, 2, 4 …)
+#guard rejects "is not located at its block's entry" (indIn "2.i256") (indOut "2.i256")
+
+-- the output defines a value the input reads and does not define (`v99`): no fresh phi, refused (the input is stuck there, the output
+-- is not, so the output would have runs the input lacks)
+#guard rejects "not fresh phis" (branch "" "" "" "v22.i256 = zext v99 i256;\nreturn v22;")
+  (branch "" "" "" "v99.i1 = phi (0.i1 block1) (1.i1 block2);\nv22.i256 = zext v99 i256;\nreturn v22;")
+-- an entry to an inserted phi whose fact is another instruction is refused by the check, whatever the facts the inference gives:
+-- `v23 = is_zero v20 ↦ v30` with `v30`'s fact `bitcast v20 i1`
+#guard match read ipOut with
+  | .ok g =>
+    let ipFact : List (Nat × H.HInst) := [(30, .base (.cast .bitcast (.var 20) (.int 1)))]
+    let g₁ : H.HFunc := { g with blocks := g.blocks.map fun b =>
+      if b.id == 3 then { b with body := ⟨[(23, .int 1)], .base (.isZero (.var 20))⟩ :: b.body } else b }
+    Gvn.aliasesOkSt g₁ [] ipFact && !Gvn.aliasesOkSt g₁ [(23, .var 30)] ipFact
+  | _ => false
 
 end Fe.Sonatina.Stage3.Place.Gvn.Tests
