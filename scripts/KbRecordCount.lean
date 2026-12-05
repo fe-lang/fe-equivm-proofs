@@ -13,7 +13,7 @@ import Fe.Sonatina.Stage3.Steps.RangeRecord
 
 `lake lean scripts/KbRecordCount.lean -- --run scripts/KbRecordCount.lean ROOT...`: for each sidecar (`*.sidecar.json`, version 13) under each
 `ROOT`, every function step of a `known_bits_simplify` step, with the pair of functions before and after it, is checked by
-`KbAlias.checkFunc structs globals record f f'` twice: with the compiler's claims of the function read from the step's `facts`
+`KbAlias.checkFunc (sec == "init") structs globals record f f'` twice: with the compiler's claims of the function read from the step's `facts`
 (`RangeRecord.recordsOf`: the `ranges.entry` intervals, the seed of `RangeH.deriveHint`), and with no claims (`[]`).  Prints one line per
 function step
 
@@ -33,8 +33,8 @@ def analyse (path : String) (place : Nat) (kind sec : String) (structs : List (S
   if kind != "known_bits_simplify" then [] else
   let recs := RangeRecord.recordsOf (if sec == "init" then facts.init else facts.runtime)
   let record := (recs.lookup f.name).getD []
-  let okRec := KbAlias.checkFunc structs globals record f f''
-  let ok0 := KbAlias.checkFunc structs globals [] f f''
+  let okRec := KbAlias.checkFunc (sec == "init") structs globals record f f''
+  let ok0 := KbAlias.checkFunc (sec == "init") structs globals [] f f''
   [s!"kb\t{path}\t{place}\t{kind}\t{sec}\t{f.name}\t{okRec}\t{ok0}\t{record.length}"]
 
 def pruneKinds : List String := ["known_bits_simplify"]

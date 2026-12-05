@@ -66,14 +66,14 @@ theorem FieldProj.select_check :
 /-- FieldProj's bytes refine the object its module `ir` denotes, on every call and deployment. -/
 theorem FieldProj.refines_code_ir :
     RefinesOnH .P1 (_root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.s.code "runtime") (Object.ofModule FieldProj.ir.module FieldProj.ir.initEntry FieldProj.ir.runtimeEntry (FieldProj.front.before (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))))).init.symbols (FieldProj.front.before (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))))).runtime.symbols) CalldataFits ∧
-      RefinesDeployH .P1 (_root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.s.code "init") (Object.ofModule FieldProj.ir.module FieldProj.ir.initEntry FieldProj.ir.runtimeEntry (FieldProj.front.before (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))))).init.symbols (FieldProj.front.before (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))))).runtime.symbols) (fun _ => True) CalldataFits :=
+      RefinesDeployH .P1 (_root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.s.code "init") (Object.ofModule FieldProj.ir.module FieldProj.ir.initEntry FieldProj.ir.runtimeEntry (FieldProj.front.before (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))))).init.symbols (FieldProj.front.before (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))))).runtime.symbols) (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) :=
   slice3f_sound _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.validate _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.check _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.placeCheck FieldProj.s13_check_h FieldProj.pre_check
     FieldProj.mem_check FieldProj.early_check FieldProj.head_check FieldProj.front_check FieldProj.select_check
 
 /-- `FieldProj.refines_code_ir` of the bytes of the corpus `.bin` files. -/
 theorem FieldProj.refines_bin_ir :
     RefinesOnH .P1 _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.runtimeBin (Object.ofModule FieldProj.ir.module FieldProj.ir.initEntry FieldProj.ir.runtimeEntry (FieldProj.front.before (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))))).init.symbols (FieldProj.front.before (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))))).runtime.symbols) CalldataFits ∧
-      RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.initBin (Object.ofModule FieldProj.ir.module FieldProj.ir.initEntry FieldProj.ir.runtimeEntry (FieldProj.front.before (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))))).init.symbols (FieldProj.front.before (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))))).runtime.symbols) (fun _ => True) CalldataFits := by
+      RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.initBin (Object.ofModule FieldProj.ir.module FieldProj.ir.initEntry FieldProj.ir.runtimeEntry (FieldProj.front.before (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))))).init.symbols (FieldProj.front.before (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))))).runtime.symbols) (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.code_init]
   exact FieldProj.refines_code_ir
 
@@ -81,7 +81,7 @@ theorem FieldProj.refines_bin_ir :
 (`FieldProj.irU_eq`). -/
 theorem FieldProj.refines_bin_ir_unoptimized :
     RefinesOnH .P1 _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.runtimeBin (Object.ofModule FieldProj.irU.module FieldProj.irU.initEntry FieldProj.irU.runtimeEntry (FieldProj.front.before (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))))).init.symbols (FieldProj.front.before (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))))).runtime.symbols) CalldataFits ∧
-      RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.initBin (Object.ofModule FieldProj.irU.module FieldProj.irU.initEntry FieldProj.irU.runtimeEntry (FieldProj.front.before (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))))).init.symbols (FieldProj.front.before (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))))).runtime.symbols) (fun _ => True) CalldataFits := by
+      RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.initBin (Object.ofModule FieldProj.irU.module FieldProj.irU.initEntry FieldProj.irU.runtimeEntry (FieldProj.front.before (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))))).init.symbols (FieldProj.front.before (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))))).runtime.symbols) (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) := by
   rw [FieldProj.irU_eq]
   exact FieldProj.refines_bin_ir
 
@@ -90,7 +90,7 @@ denotes has a run that is `ub` or `exhausted` under the call's real feed (`slice
 theorem FieldProj.deploy_code_bin_ir {σ σ₀ : AccountMap} {g : UInt256} {A : Substate}
     {I : ExecutionEnv} {args : ByteArray}
     (hI : I.code = _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.initBin ++ args)
-    (ho : OwnerExists σ I) (hperm : I.perm = true) (hcf : CalldataFits I)
+    (ho : OwnerExists σ I) (hperm : I.perm = true) (hcf : CalldataFits I) (hcs : CodeFits I)
     {accounts : AccountMap} {g' : UInt256} {A' : Substate} {code : ByteArray}
     (hx : Ξ σ σ₀ g A I = .ok (.success (accounts, g', A') code)) :
     code = _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.runtimeBin ∨ ∃ feed, RealFeed σ σ₀ g A I feed ∧
@@ -100,7 +100,7 @@ theorem FieldProj.deploy_code_bin_ir {σ σ₀ : AccountMap} {g : UInt256} {A : 
   rw [← _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.code_runtime]
   exact slice3f_deploy_code _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.validate _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.check _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.placeCheck _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.deployCheck FieldProj.s13_check_h
     FieldProj.pre_check FieldProj.mem_check FieldProj.early_check FieldProj.head_check FieldProj.front_check
-    FieldProj.select_check hI ho hperm hcf hx
+    FieldProj.select_check hI ho hperm hcf hcs hx
 
 /-- The code reads each global of the object the module denotes at its symbol (`slice3f_globalsRead`: `placeCheck` includes
 `embedsGlobals`). -/

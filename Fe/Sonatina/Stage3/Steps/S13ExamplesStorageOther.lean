@@ -105,14 +105,14 @@ theorem StorageOther.select_check :
 /-- StorageOther's bytes refine the object its module `ir` denotes, on every call and deployment. -/
 theorem StorageOther.refines_code_ir :
     RefinesOnH .P1 (_root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.s.code "runtime") (Object.ofModule StorageOther.ir.module StorageOther.ir.initEntry StorageOther.ir.runtimeEntry (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).init.symbols (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).runtime.symbols) CalldataFits ∧
-      RefinesDeployH .P1 (_root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.s.code "init") (Object.ofModule StorageOther.ir.module StorageOther.ir.initEntry StorageOther.ir.runtimeEntry (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).init.symbols (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).runtime.symbols) (fun _ => True) CalldataFits :=
+      RefinesDeployH .P1 (_root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.s.code "init") (Object.ofModule StorageOther.ir.module StorageOther.ir.initEntry StorageOther.ir.runtimeEntry (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).init.symbols (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).runtime.symbols) (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) :=
   slice3f_sound _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.validate _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.check _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.placeCheck StorageOther.s13_check_h StorageOther.pre_check
     StorageOther.mem_check StorageOther.early_check StorageOther.head_check StorageOther.front_check StorageOther.select_check
 
 /-- `StorageOther.refines_code_ir` of the bytes of the corpus `.bin` files. -/
 theorem StorageOther.refines_bin_ir :
     RefinesOnH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.runtimeBin (Object.ofModule StorageOther.ir.module StorageOther.ir.initEntry StorageOther.ir.runtimeEntry (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).init.symbols (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).runtime.symbols) CalldataFits ∧
-      RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.initBin (Object.ofModule StorageOther.ir.module StorageOther.ir.initEntry StorageOther.ir.runtimeEntry (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).init.symbols (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).runtime.symbols) (fun _ => True) CalldataFits := by
+      RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.initBin (Object.ofModule StorageOther.ir.module StorageOther.ir.initEntry StorageOther.ir.runtimeEntry (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).init.symbols (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).runtime.symbols) (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.code_init]
   exact StorageOther.refines_code_ir
 
@@ -120,7 +120,7 @@ theorem StorageOther.refines_bin_ir :
 (`StorageOther.irU_eq`). -/
 theorem StorageOther.refines_bin_ir_unoptimized :
     RefinesOnH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.runtimeBin (Object.ofModule StorageOther.irU.module StorageOther.irU.initEntry StorageOther.irU.runtimeEntry (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).init.symbols (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).runtime.symbols) CalldataFits ∧
-      RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.initBin (Object.ofModule StorageOther.irU.module StorageOther.irU.initEntry StorageOther.irU.runtimeEntry (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).init.symbols (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).runtime.symbols) (fun _ => True) CalldataFits := by
+      RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.initBin (Object.ofModule StorageOther.irU.module StorageOther.irU.initEntry StorageOther.irU.runtimeEntry (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).init.symbols (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).runtime.symbols) (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) := by
   rw [StorageOther.irU_eq]
   exact StorageOther.refines_bin_ir
 
@@ -129,7 +129,7 @@ its module denotes has a run that is `ub` or `exhausted` under the call's real f
 theorem StorageOther.deploy_code_bin_ir {σ σ₀ : AccountMap} {g : UInt256} {A : Substate}
     {I : ExecutionEnv} {args : ByteArray}
     (hI : I.code = _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.initBin ++ args)
-    (ho : OwnerExists σ I) (hperm : I.perm = true) (hcf : CalldataFits I)
+    (ho : OwnerExists σ I) (hperm : I.perm = true) (hcf : CalldataFits I) (hcs : CodeFits I)
     {accounts : AccountMap} {g' : UInt256} {A' : Substate} {code : ByteArray}
     (hx : Ξ σ σ₀ g A I = .ok (.success (accounts, g', A') code)) :
     code = _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.runtimeBin ∨ ∃ feed, RealFeed σ σ₀ g A I feed ∧
@@ -139,7 +139,7 @@ theorem StorageOther.deploy_code_bin_ir {σ σ₀ : AccountMap} {g : UInt256} {A
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.code_runtime]
   exact slice3f_deploy_code _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.validate _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.check _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.placeCheck _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.deployCheck StorageOther.s13_check_h
     StorageOther.pre_check StorageOther.mem_check StorageOther.early_check StorageOther.head_check StorageOther.front_check
-    StorageOther.select_check hI ho hperm hcf hx
+    StorageOther.select_check hI ho hperm hcf hcs hx
 
 /-- The bytes embed the sections' globals (`placeCheck` has `embedsGlobals`), so the code reads each global of the object
 the module denotes at its symbol (`slice3f_globalsRead`). -/

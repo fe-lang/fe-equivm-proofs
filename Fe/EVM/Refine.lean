@@ -232,6 +232,12 @@ def Refines (p : Profile) (bytecode : ByteArray) (m : ContractModel) : Prop :=
     such calls.  No transaction comes near the bound. -/
 def CalldataFits (I : ExecutionEnv) : Prop := I.calldata.size < 2 ^ 64
 
+/-- The running code is shorter than `2 ^ 64` bytes.  In a deployment the code is the creation
+    bytes followed by the constructor's arguments, which nothing else bounds, and the compiler
+    takes the arguments' length, `codesize` less the creation bytes' size, as a `u64`.  The EVM
+    runs no longer init code: since EIP-3860 the init code of a creation has at most 49152 bytes. -/
+def CodeFits (I : ExecutionEnv) : Prop := I.code.size < 2 ^ 64
+
 /-- Deployment: run with any valid argument bytes after it, at an account that exists
     (`OwnerExists`), the creation bytecode runs out of gas or of stack, or does what the model's
     constructor does, under some feed, and returns the runtime bytecode followed by the immutable

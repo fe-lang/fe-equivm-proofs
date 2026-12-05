@@ -184,10 +184,10 @@ theorem slice2_sound {s : Sidecar} {h h' : H.Object} {rr ri : Record}
     (hv : s.validate = true) (hc : Fe.Sonatina.Check.checkSpills s = true)
     (hp : s.placeCheck h' rr ri = true) (he : S13.check h h' = true) :
     RefinesOnH .P1 (s.code "runtime") h CalldataFits ∧
-      RefinesDeployH .P1 (s.code "init") h (fun _ => True) CalldataFits := by
+      RefinesDeployH .P1 (s.code "init") h (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) := by
   obtain ⟨hR, hD⟩ := slice1_sound hv hc hp
   have hr := S13.check_sound (s.code "runtime") (s.code "init") he
-  exact ⟨hR.of_frame hr, hD.of_frame hr⟩
+  exact ⟨hR.of_frame hr, (hD.mono fun _ h => h.1).of_frame hr⟩
 
 /-- `slice1_deploy_code` for the handover object before the last edge split: a deployment by the
     init bytes that succeeds returns the runtime bytes as the code, unless, under the call's real
@@ -199,13 +199,13 @@ theorem slice2_deploy_code {s : Sidecar} {h h' : H.Object} {rr ri : Record}
     (he : S13.check h h' = true)
     {σ σ₀ : AccountMap} {g : UInt256} {A : Substate} {I : ExecutionEnv} {args : ByteArray}
     (hI : I.code = s.code "init" ++ args) (ho : OwnerExists σ I) (hperm : I.perm = true)
-    (hcf : CalldataFits I) {accounts : AccountMap} {g' : UInt256} {A' : Substate}
+    (hcf : CalldataFits I) (hcs : CodeFits I) {accounts : AccountMap} {g' : UInt256} {A' : Substate}
     {code : ByteArray} (hx : Ξ σ σ₀ g A I = .ok (.success (accounts, g', A') code)) :
     code = s.code "runtime" ∨ ∃ feed, RealFeed σ σ₀ g A I feed ∧
       (h.Deploy args I (World.init σ A feed) .ub ∨
         h.Deploy args I (World.init σ A feed) .exhausted) := by
   rcases slice1_deploy_code hv hc hp hd hI ho hperm hcf hx with hcode | ⟨feed, hreal, hex⟩
   · exact .inl hcode
-  · exact .inr ⟨feed, hreal, (S13.check_sound (s.code "runtime") (s.code "init") he).deploy_excuse hI hcf hex⟩
+  · exact .inr ⟨feed, hreal, (S13.check_sound (s.code "runtime") (s.code "init") he).deploy_excuse hI hcf hcs hex⟩
 
 end Fe.Sonatina.Stage3.Place

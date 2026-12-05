@@ -348,15 +348,18 @@ theorem ObjRefinesIf.deploy_excuse {Qr Qi : ExecutionEnv → Prop} {h h' : Objec
 
 Every step of the frame (`Stage3/Steps`) refines under the one pair of conditions the bytes' theorem hands over
 (`RefinesOnH.of_refinesIf`, `RefinesDeployH.of_refinesIf`): in a call of the runtime bytes `rc` whose calldata fits
-(`QR rc`), and in a call of the creation bytes `ic` followed by arguments whose calldata fits (`QI ic`).  A step that holds
-unconditionally is lifted by `ObjRefines.toIf`; a step that needs the bound on the calldata (`known_bits_simplify`'s `and`
-masks of a length) or the code (`const_data`'s reads of the embedded data) uses the condition. -/
+(`QR rc`), and in a call of the creation bytes `ic` followed by arguments whose calldata and code fit (`QI ic`: the arguments
+are unbounded otherwise).  A step that holds unconditionally is lifted by `ObjRefines.toIf`; a step that needs the bound on the
+calldata (`known_bits_simplify`'s `and` masks of a length), the bound on the code in the constructor (its masks of the
+arguments' length, `codesize` less the creation bytes') or the code itself (`const_data`'s reads of the embedded data) uses the
+condition.  The deployments the frame's theorems speak of are those whose calldata and code fit; the bytes' theorem is for
+those whose calldata fits (`RefinesDeployH.mono`). -/
 
 /-- The calls of the runtime bytes `rc` whose calldata fits. -/
 def QR (rc : ByteArray) (I : ExecutionEnv) : Prop := CalldataFits I ∧ I.code = rc
 
-/-- The calls of the creation bytes `ic` followed by arguments whose calldata fits. -/
-def QI (ic : ByteArray) (I : ExecutionEnv) : Prop := CalldataFits I ∧ ∃ args, I.code = ic ++ args
+/-- The calls of the creation bytes `ic` followed by arguments whose calldata and code fit. -/
+def QI (ic : ByteArray) (I : ExecutionEnv) : Prop := CalldataFits I ∧ CodeFits I ∧ ∃ args, I.code = ic ++ args
 
 /-- `h'` is refined by `h` under the conditions of the frame for the runtime bytes `rc` and the creation bytes `ic`. -/
 abbrev ObjRefinesQ (rc ic : ByteArray) (h h' : Object) : Prop := ObjRefinesIf (QR rc) (QI ic) h h'
@@ -367,20 +370,27 @@ theorem RefinesOnH.of_frame {p : Profile} {rc : ByteArray} {ic : ByteArray} {h h
     (hb : RefinesOnH p rc h' CalldataFits) (r : ObjRefinesQ rc ic h h') : RefinesOnH p rc h CalldataFits :=
   hb.of_refinesIf (fun _ hc ha => ⟨ha, hc⟩) r
 
-/-- The same for deployments by the creation bytes `ic`. -/
+/-- `RefinesDeployH` on fewer calls: those `admits'` holds of, when `admits` holds of each. -/
+theorem RefinesDeployH.mono {p : Profile} {creation : ByteArray} {h : Object} {validArgs : ByteArray → Prop}
+    {admits admits' : ExecutionEnv → Prop} (hb : RefinesDeployH p creation h validArgs admits)
+    (ha : ∀ I, admits' I → admits I) : RefinesDeployH p creation h validArgs admits' := by
+  intro σ σ₀ g A I args hv hc ho hp hI
+  exact hb σ σ₀ g A I args hv hc ho hp (ha I hI)
+
+/-- The same for deployments by the creation bytes `ic` whose calldata and code fit. -/
 theorem RefinesDeployH.of_frame {p : Profile} {rc : ByteArray} {ic : ByteArray} {h h' : Object}
     {validArgs : ByteArray → Prop}
-    (hb : RefinesDeployH p ic h' validArgs CalldataFits) (r : ObjRefinesQ rc ic h h') :
-    RefinesDeployH p ic h validArgs CalldataFits :=
-  hb.of_refinesIf (fun _ args _ hc ha => ⟨ha, args, hc⟩) r
+    (hb : RefinesDeployH p ic h' validArgs (fun I => CalldataFits I ∧ CodeFits I)) (r : ObjRefinesQ rc ic h h') :
+    RefinesDeployH p ic h validArgs (fun I => CalldataFits I ∧ CodeFits I) :=
+  hb.of_refinesIf (fun _ args _ hc ha => ⟨ha.1, ha.2, args, hc⟩) r
 
-/-- The excuse of a deployment of the creation bytes `ic` with arguments `args` and a calldata that fits, along a step under the
-    conditions of the frame. -/
+/-- The excuse of a deployment of the creation bytes `ic` with arguments `args`, a calldata and a code that fit, along a step under
+    the conditions of the frame. -/
 theorem ObjRefinesQ.deploy_excuse {rc ic : ByteArray} {h h' : Object} (r : ObjRefinesQ rc ic h h') {args : ByteArray}
-    {I : ExecutionEnv} {w : World} (hI : I.code = ic ++ args) (hcf : CalldataFits I)
+    {I : ExecutionEnv} {w : World} (hI : I.code = ic ++ args) (hcf : CalldataFits I) (hcs : CodeFits I)
     (hx : h'.Deploy args I w .ub ∨ h'.Deploy args I w .exhausted) :
     h.Deploy args I w .ub ∨ h.Deploy args I w .exhausted :=
-  ObjRefinesIf.deploy_excuse r ⟨hcf, args, hI⟩ hx
+  ObjRefinesIf.deploy_excuse r ⟨hcf, hcs, args, hI⟩ hx
 
 /-- Entry-level refinements of both sections under conditions give a step of the object under them. -/
 theorem ObjRefinesIf.of_secs {Qr Qi : ExecutionEnv → Prop} {h h' : Object} (ri : SecRefinesIf Qi h.init h'.init)

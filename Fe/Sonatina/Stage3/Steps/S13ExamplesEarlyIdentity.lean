@@ -35,7 +35,7 @@ theorem Identity.refines_code_early :
         (Identity.early.before (Identity.mem.before (Identity.pre.before Identity.before))) CalldataFits ∧
       RefinesDeployH .P1 (_root_.Fe.Sonatina.Stage3.Place.Examples.Identity.s.code "init")
         (Identity.early.before (Identity.mem.before (Identity.pre.before Identity.before))) (fun _ => True)
-        CalldataFits :=
+        (fun I => CalldataFits I ∧ CodeFits I) :=
   slice3c_sound _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.validate _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.check
     _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.placeCheck Identity.s13_check_h Identity.pre_check Identity.mem_check Identity.early_check
 
@@ -45,7 +45,7 @@ theorem Identity.refines_bin_early :
         (Identity.early.before (Identity.mem.before (Identity.pre.before Identity.before))) CalldataFits ∧
       RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.initBin
         (Identity.early.before (Identity.mem.before (Identity.pre.before Identity.before))) (fun _ => True)
-        CalldataFits := by
+        (fun I => CalldataFits I ∧ CodeFits I) := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.code_init]
   exact Identity.refines_code_early
 
@@ -55,7 +55,7 @@ the object just after `evm_legalize` has a run that is `ub` or `exhausted` under
 theorem Identity.deploy_code_bin_early {σ σ₀ : AccountMap} {g : UInt256} {A : Substate}
     {I : ExecutionEnv} {args : ByteArray}
     (hI : I.code = _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.initBin ++ args)
-    (ho : OwnerExists σ I) (hperm : I.perm = true) (hcf : CalldataFits I)
+    (ho : OwnerExists σ I) (hperm : I.perm = true) (hcf : CalldataFits I) (hcs : CodeFits I)
     {accounts : AccountMap} {g' : UInt256} {A' : Substate} {code : ByteArray}
     (hx : Ξ σ σ₀ g A I = .ok (.success (accounts, g', A') code)) :
     code = _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.runtimeBin ∨
@@ -69,7 +69,7 @@ theorem Identity.deploy_code_bin_early {σ σ₀ : AccountMap} {g : UInt256} {A 
   exact slice3c_deploy_code _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.validate
     _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.check _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.placeCheck
     _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.deployCheck Identity.s13_check_h
-    Identity.pre_check Identity.mem_check Identity.early_check hI ho hperm hcf hx
+    Identity.pre_check Identity.mem_check Identity.early_check hI ho hperm hcf hcs hx
 
 /-- The code reads each global of the object just after `evm_legalize` at its symbol
 (`slice3c_globalsRead`). -/

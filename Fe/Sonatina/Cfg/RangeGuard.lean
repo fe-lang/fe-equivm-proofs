@@ -109,27 +109,28 @@ def gstep (F : Facts) (G : GFacts) (s : HStmt) : GFacts :=
   ⟨G.rel.bind (fun (a, b) => if ds.contains a || ds.contains b then none else some (a, b)),
     gnew F G s ++ G.iv.filter fun p => !ds.contains p.1⟩
 
-/-- The integer claims and the facts of the guard before statement `k` of block `t`, in one pass. -/
-def gTakeP (f : HFunc) (R RW : Hint) (t : HBlock) (k : Nat) : Facts × GFacts :=
-  (t.body.take k).foldl (fun FG s => (stepFacts FG.1 s, gstep FG.1 FG.2 s)) (⟨R.get t.id, []⟩, ⟨guardOf f RW t, []⟩)
+/-- The integer claims by the transfer `T` and the facts of the guard before statement `k` of block `t`, in one pass. -/
+def gTakeP (T : Transfer) (f : HFunc) (R RW : Hint) (t : HBlock) (k : Nat) : Facts × GFacts :=
+  (t.body.take k).foldl (fun FG s => (T.step FG.1 s, gstep FG.1 FG.2 s)) (⟨R.get t.id, []⟩, ⟨guardOf f RW t, []⟩)
 
-/-- The facts of the guard before statement `k` of block `t`. -/
-def gTake (f : HFunc) (R RW : Hint) (t : HBlock) (k : Nat) : GFacts := (gTakeP f R RW t k).2
+/-- The facts of the guard before statement `k` of block `t`, beside the integer claims by the transfer `T`. -/
+def gTake (T : Transfer) (f : HFunc) (R RW : Hint) (t : HBlock) (k : Nat) : GFacts := (gTakeP T f R RW t k).2
 
 theorem foldl_pair_fst {α β γ : Type} (g : α → γ → α) (h : α → β → γ → β) :
     ∀ (l : List γ) (a : α) (b : β), (l.foldl (fun ab s => (g ab.1 s, h ab.1 ab.2 s)) (a, b)).1 = l.foldl g a
   | [], _, _ => rfl
   | s :: l, a, b => foldl_pair_fst g h l (g a s) (h a b s)
 
-theorem gTakeP_fst (f : HFunc) (R RW : Hint) (t : HBlock) (k : Nat) : (gTakeP f R RW t k).1 = factsTake R t k :=
-  foldl_pair_fst stepFacts gstep _ _ _
+theorem gTakeP_fst (T : Transfer) (f : HFunc) (R RW : Hint) (t : HBlock) (k : Nat) :
+    (gTakeP T f R RW t k).1 = factsTakeT T R t k :=
+  foldl_pair_fst T.step gstep _ _ _
 
-theorem gTake_zero (f : HFunc) (R RW : Hint) (t : HBlock) : gTake f R RW t 0 = ⟨guardOf f RW t, []⟩ := by
+theorem gTake_zero (T : Transfer) (f : HFunc) (R RW : Hint) (t : HBlock) : gTake T f R RW t 0 = ⟨guardOf f RW t, []⟩ := by
   simp [gTake, gTakeP]
 
-theorem gTake_succ {f : HFunc} {R RW : Hint} {t : HBlock} {k : Nat} {s : HStmt} (hs : t.body[k]? = some s) :
-    gTake f R RW t (k + 1) = gstep (factsTake R t k) (gTake f R RW t k) s := by
-  rw [← gTakeP_fst f R RW t k]
+theorem gTake_succ {T : Transfer} {f : HFunc} {R RW : Hint} {t : HBlock} {k : Nat} {s : HStmt} (hs : t.body[k]? = some s) :
+    gTake T f R RW t (k + 1) = gstep (factsTakeT T R t k) (gTake T f R RW t k) s := by
+  rw [← gTakeP_fst T f R RW t k]
   unfold gTake gTakeP
   rw [List.take_add_one, hs]
   simp only [Option.toList_some, List.foldl_append, List.foldl_cons, List.foldl_nil]

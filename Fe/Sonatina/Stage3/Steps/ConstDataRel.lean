@@ -292,7 +292,7 @@ end Fe.Sonatina.Stage3.Place.ConstData
 namespace Fe.Sonatina
 
 /-- The bytes of a sidecar the byte checker accepts fit a word: `evm_code_size` is the size, with no wrap
-    (`CodeFits`, the zero fill's condition and the addresses' below `2^256`). -/
+    (the zero fill's condition, the code below `2^256`, and the addresses' below `2^256`). -/
 theorem Check.checkSpills_code_lt {s : Sidecar} (hc : Check.checkSpills s = true) :
     (s.code "runtime").size < 2 ^ 256 ∧ (s.code "init").size < 2 ^ 256 := by
   obtain ⟨hall, hinit, hrun⟩ := Check.checkWith_ok (Check.checkSpills_checkWith hc)

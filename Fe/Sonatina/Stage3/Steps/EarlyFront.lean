@@ -154,7 +154,7 @@ theorem checkConstData_sound (rc ic : ByteArray) (hrc : rc.size < 2 ^ 256) {h : 
   · cases c with
     | step c =>
       simp only [Bool.and_eq_true] at hn
-      exact (ConstData.check_sound hn.1 hg hrc).mono (fun I hI => hI.2) (fun I hI => hI.2)
+      exact (ConstData.check_sound hn.1 hg hrc).mono (fun I hI => hI.2) (fun I hI => hI.2.2)
     | unread _ => cases hn
 
 theorem checkConstData_globalsRead {h : H.Object} {c : Head.Slot DChanged} {rc ic : ByteArray} (hc : checkConstData h c = true)

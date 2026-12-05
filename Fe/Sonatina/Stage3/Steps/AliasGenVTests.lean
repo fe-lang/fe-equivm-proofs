@@ -25,9 +25,9 @@ open Fe.Sonatina.Stage3.Place.AliasGen
 /-- `KbAlias.aliasSim`: the aliases substituted, at `Rel.eqSubV`, for the call relations that keep pointers valid, where the calldata
     fits. -/
 theorem kbAlias_simV {f : HFunc} {R : Hint} {L : List (Nat × Operand)} (hP : hPre f = true)
-    (hW : KbAlias.Wf f R L) (hok : hintOk f R = true) (c : H.Ctx) (I : ExecutionEnv) (hcf : CalldataFits I) :
+    (hW : KbAlias.Wf .int f R L) (hok : hintOk f R = true) (c : H.Ctx) (I : ExecutionEnv) (hcf : CalldataFits I) :
     FuncSimV c I (mapFunc L f) f :=
-  KbAlias.aliasSim hP hW hok c I hcf
+  KbAlias.aliasSim hP hW hok c I hcf (Transfer.int_sound hcf)
 
 /-! ## A client that reads the state -/
 

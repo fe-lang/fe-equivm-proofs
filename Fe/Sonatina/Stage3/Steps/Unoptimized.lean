@@ -75,7 +75,7 @@ theorem slice3f_sound_unoptimized {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} 
         (Object.ofModule U.module U.initEntry U.runtimeEntry
           (f.before (d.before (e.before (m.before (r.before h))))).init.symbols
           (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols)
-        (fun _ => True) CalldataFits := by
+        (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) := by
   obtain rfl := Select.handover_unoptimized_eq hu hI hU
   exact slice3f_sound hv hc hp he hpre hmem hearly hhead hfront hsel
 

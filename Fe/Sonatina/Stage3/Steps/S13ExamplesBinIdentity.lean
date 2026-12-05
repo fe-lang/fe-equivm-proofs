@@ -32,7 +32,7 @@ theorem Identity.refines_code :
         (Identity.mem.before (Identity.pre.before Identity.before)) CalldataFits ∧
       RefinesDeployH .P1 (_root_.Fe.Sonatina.Stage3.Place.Examples.Identity.s.code "init")
         (Identity.mem.before (Identity.pre.before Identity.before)) (fun _ => True)
-        CalldataFits :=
+        (fun I => CalldataFits I ∧ CodeFits I) :=
   slice3b_sound _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.validate
     _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.check
     _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.placeCheck Identity.s13_check_h
@@ -44,7 +44,7 @@ theorem Identity.refines_bin_h00 :
         (Identity.mem.before (Identity.pre.before Identity.before)) CalldataFits ∧
       RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.initBin
         (Identity.mem.before (Identity.pre.before Identity.before)) (fun _ => True)
-        CalldataFits := by
+        (fun I => CalldataFits I ∧ CodeFits I) := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.code_runtime,
     ← _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.code_init]
   exact Identity.refines_code
@@ -52,7 +52,7 @@ theorem Identity.refines_bin_h00 :
 theorem Identity.deploy_code_bin {σ σ₀ : AccountMap} {g : UInt256} {A : Substate}
     {I : ExecutionEnv} {args : ByteArray}
     (hI : I.code = _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.initBin ++ args)
-    (ho : OwnerExists σ I) (hperm : I.perm = true) (hcf : CalldataFits I)
+    (ho : OwnerExists σ I) (hperm : I.perm = true) (hcf : CalldataFits I) (hcs : CodeFits I)
     {accounts : AccountMap} {g' : UInt256} {A' : Substate} {code : ByteArray}
     (hx : Ξ σ σ₀ g A I = .ok (.success (accounts, g', A') code)) :
     code = _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.runtimeBin ∨
@@ -67,7 +67,7 @@ theorem Identity.deploy_code_bin {σ σ₀ : AccountMap} {g : UInt256} {A : Subs
     _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.check
     _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.placeCheck
     _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.deployCheck Identity.s13_check_h
-    Identity.pre_check Identity.mem_check hI ho hperm hcf hx
+    Identity.pre_check Identity.mem_check hI ho hperm hcf hcs hx
 
 theorem Identity.globalsRead_mem :
     (Identity.mem.before (Identity.pre.before Identity.before)).runtime.GlobalsRead

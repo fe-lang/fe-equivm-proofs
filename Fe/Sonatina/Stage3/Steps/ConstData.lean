@@ -1158,7 +1158,7 @@ def secCx (allowZeroFill : Bool) (S S' : HSection) : Cx :=
     calleeParams := fun g => (S.module.funcN g).map (·.params.map (·.2))
     allowZeroFill := allowZeroFill }
 
-/-- Why `S'` is not the output of the pass on `S`, with `allowZeroFill` as the code may be read past its end (`CodeFits`). -/
+/-- Why `S'` is not the output of the pass on `S`, with `allowZeroFill` as the code may be read past its end (the code below `2^256`). -/
 def secCheck (allowZeroFill : Bool) (S S' : HSection) : Except String Unit :=
   if S'.entry != S.entry then throw "the entry differs"
   else if !((S.module.funcN S.entry).all (·.params.isEmpty)) then throw "the entry takes parameters"

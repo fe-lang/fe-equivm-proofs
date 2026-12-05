@@ -14,8 +14,9 @@ claim for it takes the record's; then it deletes the claims that are not inducti
 
 Each of these is stated for a `Transfer` (`factsTakeT`, `exitFactsT`, `hintOkT`, `candidateT`, `pruneT`, `deriveHintT`): the transfer
 of the claims over a statement and the claims the entry block may make.  The integer claims are `Transfer.int` (`stepFacts`, none),
-and `factsTake`, `exitFacts`, `hintOk`, `candidate`, `prune`, `deriveHint` are its instances; the claims about the words
-(`Cfg/RangeWord.lean`) are another.
+and `factsTake`, `exitFacts`, `hintOk`, `candidate`, `prune`, `deriveHint` are its instances; `Transfer.code` (`codeStep`) is the
+integer claims where the code is shorter than `2 ^ 64` bytes (a constructor's, `CodeFits`); the claims about the words
+(`Cfg/RangeWord.lean`) are another.  `Transfer.IntSound T I` is what a client of the integer claims needs of `T` along a run in `I`.
 
 A statement needs no claim when it is the identity on a value that fits its kind (`Val.Fits`), and every value bound in an
 environment does (`BoundFit`: `H.bindVals` checks the declared types): a mask that is the full mask `2 ^ w - 1` of its width
@@ -39,6 +40,37 @@ structure Transfer where
 
 /-- The integer claims: `stepFacts`, and the entry block claims nothing. -/
 def Transfer.int : Transfer := ⟨stepFacts, fun _ => []⟩
+
+/-- The integer claims where the code is shorter than `2 ^ 64` bytes (`CodeFits`, a constructor): `codeStep`, and the entry block
+    claims nothing. -/
+def Transfer.code : Transfer := ⟨codeStep, fun _ => []⟩
+
+/-- The transfer `T` keeps the integer claims along a run in the environment `I`: after a statement that gives values and after a
+    call they hold of the environment that binds the results, and the entry block claims nothing. -/
+structure Transfer.IntSound (T : Transfer) (I : ExecutionEnv) : Prop where
+  step : ∀ {c : H.Ctx} {F : Facts} {e e' : HEnv} {st st' : H.State} {s : HStmt} {vals : List H.Val},
+    F.Holds e → Cfg.HStep c I e st s (.ok vals st') → H.bindVals c.structs e s.dsts vals = some e' → (T.step F s).Holds e'
+  call : ∀ {F : Facts} {e e' : HEnv} {s : HStmt} {g : String} {as : List Operand} {vals : List H.Val}
+      {structs : List (String × List Ty)},
+    F.Holds e → s.inst = .base (.call g as) → H.bindVals structs e s.dsts vals = some e' → (T.step F s).Holds e'
+  entry : ∀ f, T.entry f = []
+
+/-- The integer claims hold along a run where the calldata fits. -/
+theorem Transfer.int_sound {I : ExecutionEnv} (hcf : CalldataFits I) : Transfer.int.IntSound I where
+  step hF hs hbv := stepFacts_holds hcf hF hs hbv
+  call hF hsi hbv := stepFacts_erase hF hbv
+    (resultIv_none (fun _ _ _ h => by rw [hsi] at h; cases h) fun h => by rw [hsi] at h; cases h)
+    (resultCond_none (fun _ _ _ h => by rw [hsi] at h; cases h) fun _ h => by rw [hsi] at h; cases h)
+  entry _ := rfl
+
+/-- The integer claims with the size of the code below `2 ^ 64` hold along a run where the calldata and the code fit. -/
+theorem Transfer.code_sound {I : ExecutionEnv} (hcf : CalldataFits I) (hcs : CodeFits I) : Transfer.code.IntSound I where
+  step hF hs hbv := codeStep_holds hcf hcs hF hs hbv
+  call hF hsi hbv := by
+    show (codeStep _ _).Holds _
+    rw [codeStep_eq fun h => by rw [hsi] at h; cases h]
+    exact (Transfer.int_sound hcf).call hF hsi hbv
+  entry _ := rfl
 
 /-- The claim before statement `k` of a block, by the transfer `T`. -/
 def factsTakeT (T : Transfer) (R : Hint) (blk : HBlock) (k : Nat) : Facts :=
@@ -505,14 +537,20 @@ theorem hintOk_nodup {f : HFunc} {R : Hint} (h : hintOk f R = true) {blk : HBloc
     (blk.phis.map (·.dst)).Nodup :=
   hintOkT_nodup h hb
 
-theorem hintOk_entry {f : HFunc} {R : Hint} (h : hintOk f R = true) {e : HBlock} (he : f.blocks.head? = some e) :
-    R.get e.id = [] := by
-  have h1 : Facts.impliesIv [] (R.get e.id) = true := hintOkT_entry h he
+/-- The entry block claims nothing where the transfer's entry claims nothing. -/
+theorem hintOkT_entry_nil {T : Transfer} {f : HFunc} {R : Hint} (hT : T.entry f = []) (h : hintOkT T f R = true) {e : HBlock}
+    (he : f.blocks.head? = some e) : R.get e.id = [] := by
+  have h1 := hintOkT_entry h he
+  rw [hT] at h1
   cases hg : R.get e.id with
   | nil => rfl
   | cons p ps =>
     rw [hg] at h1
     simp [Facts.impliesIv] at h1
+
+theorem hintOk_entry {f : HFunc} {R : Hint} (h : hintOk f R = true) {e : HBlock} (he : f.blocks.head? = some e) :
+    R.get e.id = [] :=
+  hintOkT_entry_nil rfl h he
 
 theorem hintOk_pred {f : HFunc} {R : Hint} (h : hintOk f R = true) {blk p : HBlock} (hb : blk ∈ f.blocks)
     (hp : p ∈ predsOf f blk.id) (hr : (f.dom.reach.find? p.id).isSome = true) :

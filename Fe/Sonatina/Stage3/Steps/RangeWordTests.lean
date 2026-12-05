@@ -44,7 +44,7 @@ def refuses (f f' : String) : Bool :=
 def kb (f f' : String) : Except String Bool := do
   let f ← read f
   let f' ← read f'
-  return KbAlias.checkFunc [] [] [] f f'
+  return KbAlias.checkFunc false [] [] [] f f'
 
 /-! ## The word of `add 32 p`, across an allocation (the shape of `return_value` in WETH9, corpus v21) -/
 

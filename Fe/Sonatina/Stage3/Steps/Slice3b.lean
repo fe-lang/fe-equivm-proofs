@@ -79,7 +79,7 @@ theorem slice3b_sound {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec
     (hp : s.placeCheck h' rr ri = true) (he : S13.check h h' = true)
     (hpre : Pre.check r h = true) (hmem : Mem.check m (r.before h) = true) :
     RefinesOnH .P1 (s.code "runtime") (m.before (r.before h)) CalldataFits ∧
-      RefinesDeployH .P1 (s.code "init") (m.before (r.before h)) (fun _ => True) CalldataFits := by
+      RefinesDeployH .P1 (s.code "init") (m.before (r.before h)) (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) := by
   obtain ⟨hR, hD⟩ := slice3a_sound hv hc hp he hpre
   have hm := Mem.check_sound (s.code "runtime") (s.code "init") hmem
   exact ⟨hR.of_frame hm, hD.of_frame hm⟩
@@ -95,14 +95,14 @@ theorem slice3b_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : M
     (hmem : Mem.check m (r.before h) = true)
     {σ σ₀ : AccountMap} {g : UInt256} {A : Substate} {I : ExecutionEnv} {args : ByteArray}
     (hI : I.code = s.code "init" ++ args) (ho : OwnerExists σ I) (hperm : I.perm = true)
-    (hcf : CalldataFits I) {accounts : AccountMap} {g' : UInt256} {A' : Substate}
+    (hcf : CalldataFits I) (hcs : CodeFits I) {accounts : AccountMap} {g' : UInt256} {A' : Substate}
     {code : ByteArray} (hx : Ξ σ σ₀ g A I = .ok (.success (accounts, g', A') code)) :
     code = s.code "runtime" ∨ ∃ feed, RealFeed σ σ₀ g A I feed ∧
       ((m.before (r.before h)).Deploy args I (World.init σ A feed) .ub ∨
         (m.before (r.before h)).Deploy args I (World.init σ A feed) .exhausted) := by
-  rcases slice3a_deploy_code hv hc hp hd he hpre hI ho hperm hcf hx with hcode | ⟨feed, hreal, hex⟩
+  rcases slice3a_deploy_code hv hc hp hd he hpre hI ho hperm hcf hcs hx with hcode | ⟨feed, hreal, hex⟩
   · exact .inl hcode
-  · exact .inr ⟨feed, hreal, (Mem.check_sound (s.code "runtime") (s.code "init") hmem).deploy_excuse hI hcf hex⟩
+  · exact .inr ⟨feed, hreal, (Mem.check_sound (s.code "runtime") (s.code "init") hmem).deploy_excuse hI hcf hcs hex⟩
 
 /-- An accepted edge split: the code reads each global of the sections of `h'` at its symbol (`placeCheck`
     has `embedsGlobals`), so it does those of `h`, of `r.before h` and of `m.before (r.before h)`.  This

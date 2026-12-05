@@ -1410,7 +1410,7 @@ func private %f(v0.objref<@S>) {
 def zDecls : List String := aTypes ++ ["global private const @S $z = {0, 0};"]
 
 #guard accepts true zDecls [0, 0] aZeroPre aZeroPost
--- review 92's `CodeFits`: no zero fill in a section whose code may be as long as the arguments make it
+-- review 92: no zero fill in a section whose code may be as long as the arguments make it (the code below `2^256`)
 #guard rejects false "a zero fill that is not one" zDecls [0, 0] aZeroPre aZeroPost
 -- the fill of a global with a non-zero leaf, a length that is not the type's
 #guard rejects true "a zero fill that is not one" (aTypes ++ ["global private const @S $z = {0, 7};"]) [0, 7] aZeroPre aZeroPost
@@ -1524,7 +1524,7 @@ func private %f() -> @S {
 "
 
 #guard accepts true zDecls [0, 0] zlPre zlPost
--- review 92's `CodeFits`: no zero fill in a section whose code may be as long as the arguments make it
+-- review 92: no zero fill in a section whose code may be as long as the arguments make it (the code below `2^256`)
 #guard rejects false "unmatched by-value aggregate const.load" zDecls [0, 0] zlPre zlPost
 -- a fill shorter than the type, a global with a non-zero leaf, a code offset that is not the code's size
 #guard rejects true "unmatched by-value aggregate const.load" zDecls [0, 0] zlPre (replaceOnce zlPost "64.i256" "32.i256")
