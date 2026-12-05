@@ -114,7 +114,10 @@ refinement, `Fe.EVM.RefinesOnFut.toH`, `Fe.EVM.RefinesDeployFut.toH`; Stage 3 Sl
 `place_lower_sound`, `place_sidecar_sound` and `slice1_sound`, with the deployed code
 `slice1_deploy_runtime` and `slice1_deploy_code` (which take `Check.checkSpills`, so cover sidecars with memory
 spills), the spill route's links, S-1 `spilled_run_execSp` (the instrumented run is an `ExecSp` run), S-2 `validate_execSp`
-with `coalesceCopies_stepSp` and `edgeSplit_stepSp` (the two machine steps preserve `ExecSp`), S-3
+with `coalesceCopies_stepSp` and `edgeSplit_stepSp` (the two machine steps preserve `ExecSp`), from which
+`stepSound_of_stepSp` gives their `…_stepSound` (with the counterexample `escape_breaks_funcRef`:
+a simulation against `ExecSp` is not plain soundness under an oracle whose calls end in the
+reserved panic, so the oracle's codes are renamed), S-3
 `place_lower_sound_spills` (with its core `callPSp_execSp` and `fnOkSp_of`), the join `matches_spill`,
 `spilled_section_implements`, `implementsH_runtime`, `implementsDeployH_init`, `implementsH_spilled`,
 `refinesOnH_spilled` and `refinesDeployH_spilled`, H's `Object.runtime_noPanic` and `Object.deploy_noPanic`, the
@@ -277,6 +280,7 @@ open Lean
     "stepInst_ctxFree", "hstep_ctxFree", "exA_secRefines", "exA_variants", "exB_secRefines",
     "extract_across_contexts", "outParam_call",
     "spilled_run_execSp", "validate_execSp", "coalesceCopies_stepSp", "edgeSplit_stepSp",
+    "stepSound_of_stepSp", "escape_breaks_funcRef",
     "callPSp_execSp", "fnOkSp_of", "place_lower_sound_spills", "matches_spill",
     "spilled_section_implements", "implementsH_runtime", "implementsDeployH_init",
     "implementsH_spilled", "refinesOnH_spilled", "refinesDeployH_spilled",

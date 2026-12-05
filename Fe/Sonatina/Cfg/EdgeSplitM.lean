@@ -9,7 +9,7 @@ import Fe.Sonatina.Cfg.MInst
 A `br` or `br_table` the output turned into a `jump` evaluates operands the output does not, and
 the definedness invariant (`Defined.lean`) of the input, which these give, says they are words.
 `checkFunc` (`Steps/Validate.lean`) runs `checkEdgeSplit mSyn mPre`; the proof that it is sound
-is `edgeSplit_stepSound` (`Cfg/EdgeSplitMSound.lean`).
+is `edgeSplit_stepSp` (`Steps/SpillEdgeSplit.lean`).
 -/
 
 namespace Fe.Sonatina.Cfg
