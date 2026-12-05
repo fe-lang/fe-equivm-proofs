@@ -261,6 +261,7 @@ Fe.Sonatina.Stage3.Place.BranchPrune.Kernel.update_funcSim: [Classical.choice, Q
 Fe.Sonatina.Stage3.Place.BranchPrune.RangeKernel.probe_funcSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.BranchPrune.RelKernel.tail_funcSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.BranchPrune.RelKernel.vec_funcSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.BranchPrune.RelKernel.vec_funcSim_nil: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.BranchPrune.WordKernel.ret_funcSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.BranchPrune.checkFuncR_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.BranchPrune.checkFunc_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
