@@ -12,6 +12,11 @@ statement is the fold of `stepFacts` over the statements before it (`factsTake`)
 facts of each block, in reverse postorder, from its predecessors that come before it in the order; for a block `record` has a
 claim for it takes the record's; then it deletes the claims that are not inductive until none is left to delete.
 
+Each of these is stated for a `Transfer` (`factsTakeT`, `exitFactsT`, `hintOkT`, `candidateT`, `pruneT`, `deriveHintT`): the transfer
+of the claims over a statement and the claims the entry block may make.  The integer claims are `Transfer.int` (`stepFacts`, none),
+and `factsTake`, `exitFacts`, `hintOk`, `candidate`, `prune`, `deriveHint` are its instances; the claims about the words
+(`Cfg/RangeWord.lean`) are another.
+
 A statement needs no claim when it is the identity on a value that fits its kind (`Val.Fits`), and every value bound in an
 environment does (`BoundFit`: `H.bindVals` checks the declared types): a mask that is the full mask `2 ^ w - 1` of its width
 `w`, `add x 0`, `add 0 x` and `sub x 0` (`fitIdOf`).
@@ -26,18 +31,37 @@ abbrev Hint := List (Nat × List (Nat × Iv))
 
 def Hint.get (R : Hint) (b : Nat) : List (Nat × Iv) := (R.lookup b).getD []
 
+/-- A transfer of the claims: the claim after a statement from the claim before it, and the claims the entry block of a function
+    may make. -/
+structure Transfer where
+  step : Facts → HStmt → Facts
+  entry : HFunc → List (Nat × Iv)
+
+/-- The integer claims: `stepFacts`, and the entry block claims nothing. -/
+def Transfer.int : Transfer := ⟨stepFacts, fun _ => []⟩
+
+/-- The claim before statement `k` of a block, by the transfer `T`. -/
+def factsTakeT (T : Transfer) (R : Hint) (blk : HBlock) (k : Nat) : Facts :=
+  (blk.body.take k).foldl T.step ⟨R.get blk.id, []⟩
+
+/-- The claim at the end of a block, by the transfer `T`. -/
+def exitFactsT (T : Transfer) (R : Hint) (blk : HBlock) : Facts := factsTakeT T R blk blk.body.length
+
+theorem factsTakeT_succ {T : Transfer} {R : Hint} {blk : HBlock} {k : Nat} {s : HStmt} (hs : blk.body[k]? = some s) :
+    factsTakeT T R blk (k + 1) = T.step (factsTakeT T R blk k) s := by
+  unfold factsTakeT
+  rw [List.take_add_one, hs]
+  simp [List.foldl_append]
+
 /-- The claim before statement `k` of a block. -/
-def factsTake (R : Hint) (blk : HBlock) (k : Nat) : Facts :=
-  (blk.body.take k).foldl stepFacts ⟨R.get blk.id, []⟩
+def factsTake (R : Hint) (blk : HBlock) (k : Nat) : Facts := factsTakeT .int R blk k
 
 /-- The claim at the end of a block. -/
-def exitFacts (R : Hint) (blk : HBlock) : Facts := factsTake R blk blk.body.length
+def exitFacts (R : Hint) (blk : HBlock) : Facts := exitFactsT .int R blk
 
 theorem factsTake_succ {R : Hint} {blk : HBlock} {k : Nat} {s : HStmt} (hs : blk.body[k]? = some s) :
-    factsTake R blk (k + 1) = stepFacts (factsTake R blk k) s := by
-  unfold factsTake
-  rw [List.take_succ, hs]
-  simp [List.foldl_append]
+    factsTake R blk (k + 1) = stepFacts (factsTake R blk k) s :=
+  factsTakeT_succ hs
 
 /-! ## Masks -/
 
@@ -437,32 +461,32 @@ theorem stepInst_fitId_env {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.Sta
 /-- The blocks that end in an edge to `b`. -/
 def predsOf (f : HFunc) (b : Nat) : List HBlock := f.blocks.filter fun p => b ∈ p.term.succs
 
-/-- The claims are inductive: the entry block claims nothing, and each reachable predecessor's claim, along its edge and through
-    the phis, gives the claim of the block. -/
-def hintOk (f : HFunc) (R : Hint) : Bool :=
+/-- The claims are inductive by the transfer `T`: the entry block claims what `T.entry` implies, and each reachable predecessor's
+    claim, along its edge and through the phis, gives the claim of the block. -/
+def hintOkT (T : Transfer) (f : HFunc) (R : Hint) : Bool :=
   f.blocks.all fun blk =>
-    ((f.blocks.head?.map (·.id)) != some blk.id || (R.get blk.id).isEmpty) &&
+    ((f.blocks.head?.map (·.id)) != some blk.id || Facts.impliesIv (T.entry f) (R.get blk.id)) &&
     decide ((blk.phis.map (·.dst)).Nodup) &&
     (predsOf f blk.id).all fun p =>
       (f.dom.reach.find? p.id).isNone ||
-        Facts.impliesIv (enterFacts (edgeFacts (exitFacts R p) p.term blk.id) blk p.id) (R.get blk.id)
+        Facts.impliesIv (enterFacts (edgeFacts (exitFactsT T R p) p.term blk.id) blk p.id) (R.get blk.id)
 
-theorem hintOk_nodup {f : HFunc} {R : Hint} (h : hintOk f R = true) {blk : HBlock} (hb : blk ∈ f.blocks) :
-    (blk.phis.map (·.dst)).Nodup := by
+theorem hintOkT_nodup {T : Transfer} {f : HFunc} {R : Hint} (h : hintOkT T f R = true) {blk : HBlock}
+    (hb : blk ∈ f.blocks) : (blk.phis.map (·.dst)).Nodup := by
   have := (List.all_eq_true.mp h) blk hb
   simp only [Bool.and_eq_true, decide_eq_true_eq] at this
   exact this.1.2
 
-theorem hintOk_entry {f : HFunc} {R : Hint} (h : hintOk f R = true) {e : HBlock} (he : f.blocks.head? = some e) :
-    R.get e.id = [] := by
+theorem hintOkT_entry {T : Transfer} {f : HFunc} {R : Hint} (h : hintOkT T f R = true) {e : HBlock}
+    (he : f.blocks.head? = some e) : Facts.impliesIv (T.entry f) (R.get e.id) = true := by
   have hm : e ∈ f.blocks := List.mem_of_mem_head? he
   have := (List.all_eq_true.mp h) e hm
-  simp only [Bool.and_eq_true, he, Option.map_some, bne_self_eq_false, Bool.false_or, List.isEmpty_iff] at this
+  simp only [Bool.and_eq_true, he, Option.map_some, bne_self_eq_false, Bool.false_or] at this
   exact this.1.1
 
-theorem hintOk_pred {f : HFunc} {R : Hint} (h : hintOk f R = true) {blk p : HBlock} (hb : blk ∈ f.blocks)
-    (hp : p ∈ predsOf f blk.id) (hr : (f.dom.reach.find? p.id).isSome = true) :
-    Facts.impliesIv (enterFacts (edgeFacts (exitFacts R p) p.term blk.id) blk p.id) (R.get blk.id) = true := by
+theorem hintOkT_pred {T : Transfer} {f : HFunc} {R : Hint} (h : hintOkT T f R = true) {blk p : HBlock}
+    (hb : blk ∈ f.blocks) (hp : p ∈ predsOf f blk.id) (hr : (f.dom.reach.find? p.id).isSome = true) :
+    Facts.impliesIv (enterFacts (edgeFacts (exitFactsT T R p) p.term blk.id) blk p.id) (R.get blk.id) = true := by
   have := (List.all_eq_true.mp h) blk hb
   simp only [Bool.and_eq_true] at this
   have h2 := (List.all_eq_true.mp this.2) p hp
@@ -472,6 +496,28 @@ theorem hintOk_pred {f : HFunc} {R : Hint} (h : hintOk f R = true) {blk p : HBlo
     rw [hn] at hr
     simp at hr
   · exact h2
+
+/-- The claims are inductive: the entry block claims nothing, and each reachable predecessor's claim, along its edge and through
+    the phis, gives the claim of the block. -/
+def hintOk (f : HFunc) (R : Hint) : Bool := hintOkT .int f R
+
+theorem hintOk_nodup {f : HFunc} {R : Hint} (h : hintOk f R = true) {blk : HBlock} (hb : blk ∈ f.blocks) :
+    (blk.phis.map (·.dst)).Nodup :=
+  hintOkT_nodup h hb
+
+theorem hintOk_entry {f : HFunc} {R : Hint} (h : hintOk f R = true) {e : HBlock} (he : f.blocks.head? = some e) :
+    R.get e.id = [] := by
+  have h1 : Facts.impliesIv [] (R.get e.id) = true := hintOkT_entry h he
+  cases hg : R.get e.id with
+  | nil => rfl
+  | cons p ps =>
+    rw [hg] at h1
+    simp [Facts.impliesIv] at h1
+
+theorem hintOk_pred {f : HFunc} {R : Hint} (h : hintOk f R = true) {blk p : HBlock} (hb : blk ∈ f.blocks)
+    (hp : p ∈ predsOf f blk.id) (hr : (f.dom.reach.find? p.id).isSome = true) :
+    Facts.impliesIv (enterFacts (edgeFacts (exitFacts R p) p.term blk.id) blk p.id) (R.get blk.id) = true :=
+  hintOkT_pred h hb hp hr
 
 /-! ## Finding the claims -/
 
@@ -537,13 +583,13 @@ def liveSets (f : HFunc) (order : List Nat) : Nat → List (Nat × List Nat) →
     if E'.all (fun p => ((E.lookup p.1).getD []).length == p.2.length) then E' else liveSets f order n E'
 
 /-- The claims from the facts of the predecessors that come earlier in the order (a back edge is ignored), behind the record's for a
-    block it claims for; the entry block claims nothing.  Only the values live at the entry of a block are claimed there.
+    block it claims for; the entry block claims `T.entry f`.  Only the values live at the entry of a block are claimed there.
 
     The record's claims come FIRST and the derived ones follow, all of them: a list is read at its first entry for a value, so a
     recorded claim that `prune` drops (it is not inductive under the check's own transfer rules, or it rests on a bound the proofs
     lack, as the calldata or the code below `2 ^ 62`) uncovers the derived claim for that value instead of leaving it unclaimed, and a
     value the record leaves out (it records only the values with a non-trivial fact) keeps its derived claim. -/
-def candidate (f : HFunc) (record : Hint) : Hint :=
+def candidateT (T : Transfer) (f : HFunc) (record : Hint) : Hint :=
   let order := rpo f
   let live := liveSets f order (f.blocks.length + 3) []
   let pos (b : Nat) : Nat := (order.idxOf b)
@@ -552,24 +598,24 @@ def candidate (f : HFunc) (record : Hint) : Hint :=
     | some blk =>
       let derived : List (Nat × Iv) :=
         match ((predsOf f b).filter fun p => pos p.id < pos b).map
-            (fun p => enterFacts (edgeFacts (exitFacts R p) p.term b) blk p.id) with
+            (fun p => enterFacts (edgeFacts (exitFactsT T R p) p.term b) blk p.id) with
         | [] => []
         | g :: gs => gs.foldl joinIv g
       let facts : List (Nat × Iv) :=
-        if f.blocks.head?.map (·.id) == some b then [] else (record.lookup b).getD [] ++ derived
+        if f.blocks.head?.map (·.id) == some b then T.entry f else (record.lookup b).getD [] ++ derived
       (b, facts.filter fun p => ((live.lookup b).getD []).contains p.1) :: R) []
 
 /-- Delete the claims no predecessor supports, until none is left to delete (at most `n` rounds). -/
-def prune (f : HFunc) : Nat → Hint → Hint
+def pruneT (T : Transfer) (f : HFunc) : Nat → Hint → Hint
   | 0, R => R
   | n + 1, R =>
     let R' := R.map fun (b, facts) => match f.block? b with
       | none => (b, [])
       | some blk =>
         let gs := ((predsOf f b).filter fun q => (f.dom.reach.find? q.id).isSome).map fun q =>
-          enterFacts (edgeFacts (exitFacts R q) q.term b) blk q.id
+          enterFacts (edgeFacts (exitFactsT T R q) q.term b) blk q.id
         (b, facts.filter fun p => gs.all fun g => Facts.impliesIv g [p])
-    if R' == R then R else prune f n R'
+    if R' == R then R else pruneT T f n R'
 
 /-- The claims of one block with one entry per value: the meet of all its entries, in the order of first appearance. -/
 def meetAll (l : List (Nat × Iv)) : List (Nat × Iv) :=
@@ -596,9 +642,18 @@ def Hint.atLeast (M A : Hint) : Bool :=
     other.  The meet of two inductive systems is inductive, because the transfer along an edge is monotone in the claims (the
     facts computed from the meet are inside those computed from `A` and inside those computed from `B`); the last `prune` is a
     safety net, and if it ever weakens a claim of `A` the result is `A` itself.  With an empty record `B` is `A`. -/
-def deriveHint (f : HFunc) (record : Hint) : Hint :=
-  let A := prune f 40 (candidate f [])
-  let M := prune f 40 (meetHints A (prune f 40 (candidate f record)))
+def deriveHintT (T : Transfer) (f : HFunc) (record : Hint) : Hint :=
+  let A := pruneT T f 40 (candidateT T f [])
+  let M := pruneT T f 40 (meetHints A (pruneT T f 40 (candidateT T f record)))
   if M.atLeast A then M else A
+
+/-- The integer claims from the earlier predecessors (`candidateT`). -/
+def candidate (f : HFunc) (record : Hint) : Hint := candidateT .int f record
+
+/-- The integer claims no predecessor supports deleted (`pruneT`). -/
+def prune (f : HFunc) (n : Nat) (R : Hint) : Hint := pruneT .int f n R
+
+/-- The integer claims of `f` (`deriveHintT`). -/
+def deriveHint (f : HFunc) (record : Hint) : Hint := deriveHintT .int f record
 
 end Fe.Sonatina.Cfg.RangeH
