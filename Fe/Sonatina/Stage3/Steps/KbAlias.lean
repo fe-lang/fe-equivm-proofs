@@ -481,7 +481,7 @@ theorem holds_enter (hP : hPre f = true) (hok : hintOk f R = true) {structs : Li
     {prev : Option Nat} {b : Nat} {blk : HBlock} (hb : f.block? b = some blk) (hi : BlockInv f structs env prev b)
     (hR : RBlk f R env prev b) (he : H.enter structs env prev blk = some env₁) : (factsTake R blk 0).Holds env₁ := by
   have hid : blk.id = b := by simpa using List.find?_some hb
-  have h0 : factsTake R blk 0 = ⟨R.get b, []⟩ := by simp [factsTake, hid]
+  have h0 : factsTake R blk 0 = ⟨R.get b, []⟩ := by simp [factsTake, factsTakeT, hid]
   rw [h0]
   cases prev with
   | none =>
