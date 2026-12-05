@@ -747,9 +747,8 @@ theorem inst_fixed {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F 
     (hta : (c.tyOf a).any Ty.value = true) (hFx : c.frec.isFixed x = true)
     (hR : F.R.find? x = some rg) (hrg1 : rg.1 = base)
     (himm : ∀ bits n, a = .imm bits n → rg.2 = base + n) (hvar : ∀ y, a = .var y → rg.2 = 2 ^ 256)
-    (hb32 : base < 2 ^ 32) (he32 : S.hasHeap = true → S.e < 2 ^ 32) (hz : base = 0 → S.z = true)
-    (hh : S.hasHeap = true →
-      (rg.2 ≤ S.e ∨ (S.e ≤ rg.1 ∧ S.nobump = true)) ∧ Disj rg (0x40, 0x60))
+    (hb32 : base < 2 ^ 32) (hz : base = 0 → S.z = true)
+    (hh : S.hasHeap = true → (rg.2 ≤ S.e ∨ S.nobump = true) ∧ Disj rg (0x40, 0x60))
     (hfp : rg ∈ F.fpf)
     (hA1 : ∀ y ∈ L', y ≠ x → ∀ o ∈ origOf F.O (.var y), o ≠ 0 →
       ∀ r', F.R.find? (o - 1) = some r' → Disj rg r')
@@ -787,28 +786,21 @@ theorem inst_fixed {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F 
     cases a with
     | imm bits n => have := himm bits n rfl; have := himm' bits n rfl; omega
     | var y => have := hvar y rfl; omega
-  have hcase : S.hasHeap = true → base + ma ≤ S.e ∨ (S.e ≤ base ∧ S.nobump = true) := by
+  have hcase : S.hasHeap = true → base + ma ≤ S.e ∨ S.nobump = true := by
     intro hhp
     obtain ⟨h1, -⟩ := hh hhp
-    have he := he32 hhp
     rcases h1 with h1 | h1
-    · have : rg.2 < 2 ^ 256 := by omega
-      exact Or.inl (by omega)
-    · exact Or.inr ⟨by omega, h1.2⟩
-  have hhh : S.hasHeap = true → (base + ma ≤ S.e ∨ S.e ≤ base) ∧ Disj (base, base + ma) (0x40, 0x60) := by
-    intro hhp
-    refine ⟨?_, ?_⟩
-    · rcases hcase hhp with h1 | h1
-      · exact Or.inl h1
-      · exact Or.inr h1.1
-    · exact (hh hhp).2.symm.symm |>.mono (by omega) hrg2 (by omega)
+    · exact Or.inl (by omega)
+    · exact Or.inr h1
+  have hhh : S.hasHeap = true → Disj (base, base + ma) (0x40, 0x60) := fun hhp =>
+    (hh hhp).2.symm.symm |>.mono (by omega) hrg2 (by omega)
   have hhd : ∀ b, g.heap b → Disj (g.rg hst b) (base, base + ma) := by
     intro b hb
     have hhp := hI.heap_has b hb
     rcases hcase hhp with h1 | h1
     · have := hI.heap_floor b hb
       unfold Disj Ghost.rg; simp only; omega
-    · exact absurd hb (hI.noheap h1.2 b)
+    · exact absurd hb (hI.noheap h1 b)
   obtain ⟨haddr, hI'⟩ := inv_fixed hI hb32 hn hz hhd hhh hbud
   set kb := hst.blocks.size with hkb
   set g' := g.add kb base (fun b => g.live b ∧ Disj (g.rg hst b) (base, base + ma)) False with hg'
