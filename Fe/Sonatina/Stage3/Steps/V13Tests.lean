@@ -124,9 +124,9 @@ open Lean Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place Fe.Sonatina.Stage3.
   let rawProfile : Json → Json := modObj "profile" fun _ => .str "speed"
   -- (place, step kind, the text before, profile edit): one pass of each group that has no checker for the kind (the constref
   -- group has none left: its `sccp` pass checks `sccp_prune`; the `gvn` pass checks `gvn_rewrite` since `Gvn` and `gvn_prune` since
-  -- `GvnPrune`; the `loop_strength_reduce` pass checks its own kind since `Lsr`, and `checked_arith_elim` and `merge_index_checks`
-  -- have none)
-  for (k, sk, before, edit) in [(plAggregate + 15, "load_store", after, id),
+  -- `GvnPrune`; the `loop_strength_reduce` pass checks its own kind since `Lsr`, the `load_store` passes of places 34, 51 and 58
+  -- since `LoadStore`, and `checked_arith_elim` and `merge_index_checks` have none)
+  for (k, sk, before, edit) in [
       (plRaw + 9, "merge_index_checks", after, rawProfile), (plRaw + 8, "checked_arith_elim", after, rawProfile)] do
     let kind := passKinds.getD k "?"
     let step := stepOf sk [before]
