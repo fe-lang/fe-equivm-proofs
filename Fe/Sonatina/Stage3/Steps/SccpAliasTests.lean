@@ -536,4 +536,49 @@ func private %f(v0.*i256) -> i256 {
 }
 ")
 
+/-! ## `evm_keccak256_words` of immediates
+
+`H.stepInst` gives the 256-bit hash of the words (`keccakOfWords`: each word as 32 big-endian bytes), whatever the state, so a
+statement whose words are all immediates (or aliased to immediates) is a fold.  The constants below are `keccakOfWords` of the
+words: `[100]`, `[100, 7]`, `[7, 100]` and `[7]` (written signed, as the text syntax has it: that of `[7]` is above `2^255`) (and, in `ImmFoldTests`, `[]`, the well-known `0xc5d2…a470`).  Refused: the hash of a
+variable (not a constant), another constant, the constant of other words (another count, another order). -/
+
+def kec1 : String := fn "v1.i256 = evm_keccak256_words 100.i256;
+        v9.i256 = add v0 v1;"
+
+def kec1Out : String := fn "v9.i256 = add v0 17385872270140913825666367956517731270094621555228275961425792378517567244498.i256;"
+
+#guard acceptsMut kec1 kec1Out "17385872270140913825666367956517731270094621555228275961425792378517567244498.i256" "17385872270140913825666367956517731270094621555228275961425792378517567244499.i256" "add v0" "sub v0"
+#guard aliasesB kec1 kec1Out == some ([(1, .imm 256 17385872270140913825666367956517731270094621555228275961425792378517567244498)], true)
+-- two words, in order; the width of an immediate does not matter, its word does
+def kec2 : String := fn "v1.i256 = evm_keccak256_words 100.i256 7.i8;
+        v9.i256 = add v0 v1;"
+
+#guard acceptsMut kec2 (fn "v9.i256 = add v0 2755607029049448990916822204642026402588397346677266453856562502590253006354.i256;") "2755607029049448990916822204642026402588397346677266453856562502590253006354.i256" "2755607029049448990916822204642026402588397346677266453856562502590253006355.i256" "add v0" "sub v0"
+-- another count: the hash of `[100]` where the input hashes `[100, 7]`, and `[100, 7]` where it hashes `[100]`
+#guard rejects "not the input with the folds" kec2 (fn "v9.i256 = add v0 17385872270140913825666367956517731270094621555228275961425792378517567244498.i256;")
+#guard rejects "not the input with the folds" kec1 (fn "v9.i256 = add v0 2755607029049448990916822204642026402588397346677266453856562502590253006354.i256;")
+-- another order, and another word
+#guard rejects "not the input with the folds" kec2 (fn "v9.i256 = add v0 22467602033876336006389152518198493505785644056443618496860695266637149242441.i256;")
+#guard rejects "not the input with the folds" kec2 (fn "v9.i256 = add v0 -40515948540925020973265170959111588746623062155340076979737421334906745207160.i256;")
+-- a chain: the word is the constant an earlier fold gave
+#guard accepts (fn "v2.i256 = add 99.i256 1.i256;
+        v1.i256 = evm_keccak256_words v2;
+        v9.i256 = add v0 v1;") kec1Out
+-- the hash of a variable is no constant, alone or beside an immediate
+#guard rejects "not the input with the folds" (fn "v1.i256 = evm_keccak256_words v0;
+        v9.i256 = add v0 v1;") kec1Out
+#guard rejects "not the input with the folds" (fn "v1.i256 = evm_keccak256_words v0 7.i256;
+        v9.i256 = add v0 v1;") (fn "v9.i256 = add v0 -40515948540925020973265170959111588746623062155340076979737421334906745207160.i256;")
+#guard rejects "not the input with the folds" (fn "v2.i256 = add v0 1.i256;
+        v1.i256 = evm_keccak256_words v2;
+        v9.i256 = add v0 v1;") kec1Out
+-- the statement removed and its use left, the statement kept with its use replaced, a changed statement
+#guard refuses kec1 (fn "v9.i256 = add v0 v1;")
+#guard refuses kec1 (fn "v1.i256 = evm_keccak256_words 100.i256;
+        v9.i256 = add v0 17385872270140913825666367956517731270094621555228275961425792378517567244498.i256;")
+#guard refuses kec1 (fn "v9.i256 = sub v0 17385872270140913825666367956517731270094621555228275961425792378517567244498.i256;")
+-- left as it is: the hash is not folded
+#guard accepts kec1 kec1
+
 end Fe.Sonatina.Stage3.Place.SccpAlias.Tests

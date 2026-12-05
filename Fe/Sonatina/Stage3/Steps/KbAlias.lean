@@ -430,7 +430,7 @@ theorem hid_call (hP : hPre f = true) (hW : WfW T f R RW L) {b k : Nat} {blk : H
     cases hm
   · rw [foldOf_eq_none (fun op a b h => by rw [hsi] at h; cases h)
       (fun op a b h => by rw [hsi] at h; cases h) (fun a h => by rw [hsi] at h; cases h)
-      (fun op a ty h => by rw [hsi] at h; cases h)] at hf
+      (fun op a ty h => by rw [hsi] at h; cases h) (fun ws h => by rw [hsi] at h; cases h)] at hf
     cases hf
   · exact decidedBy_ne_call hd hsi
 

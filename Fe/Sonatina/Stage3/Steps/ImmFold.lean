@@ -5,7 +5,7 @@ import Fe.Sonatina.Cfg.Rename
 # Statements computed from immediates, and the substitution of operands
 
 A statement whose operands are immediates computes a constant: `foldOf` reads it off the statement, with H's own evaluation
-(`stepInst_fold`, `hstep_fold`): a binary operation, a comparison, `is_zero`, and a `zext`, `sext`, `trunc` or `bitcast` of an immediate.  A checker that replaces the uses of such a value by the constant (`KbAlias`, for
+(`stepInst_fold`, `hstep_fold`): a binary operation, a comparison, `is_zero`, a `zext`, `sext`, `trunc` or `bitcast` of an immediate, and the hash of immediate words.  A checker that replaces the uses of such a value by the constant (`KbAlias`, for
 `known_bits_simplify`) substitutes the operands of a function through a list `L` of aliases `v ↦ t`, `t` a value or an
 immediate (`aliasOp`, `mapFunc`): an operand reads the same through the aliases where each aliased value holds its alias's value
 (`evalOp_aliasOp`).
@@ -30,7 +30,10 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
     `is_zero` of an immediate is the `i1` `1` for zero, else `0` (`H.stepInst`).  A cast of an immediate integer to an integer type
     of H (`Ty.value`) by `zext`, `sext`, `trunc` or `bitcast` is `CastOp.eval` of the word at the target's width (`H.castVal`: the
     arm that is neither a pointer's nor an aggregate's); `intToPtr` or `bitcast` of an immediate to a pointer type is the
-    256-bit integer of its value.  The other casts of an immediate (`ptrToInt`, `intToPtr` to an integer type) are not folded. -/
+    256-bit integer of its value.  The other casts of an immediate (`ptrToInt`, `intToPtr` to an integer type) are not folded.
+
+    `evm_keccak256_words` of immediates is the 256-bit hash of their words (`keccakOfWords`, as `H.stepInst` computes it: each word
+    as 32 big-endian bytes; the words of immediates are state independent).  A word that is a variable is no fold. -/
 def intCast : CastOp → Bool
   | .zext | .sext | .trunc | .bitcast => true
   | _ => false
@@ -45,6 +48,11 @@ theorem intCast_cases {op : CastOp} (h : intCast op = true) : op = .zext ∨ op 
 theorem ptrCast_cases {op : CastOp} (h : ptrCast op = true) : op = .intToPtr ∨ op = .bitcast := by
   cases op <;> simp [ptrCast] at h ⊢
 
+/-- The word an immediate operand denotes. -/
+def immWord : Operand → Option Nat
+  | .imm _ a => some a
+  | .var _ => none
+
 def foldOf (s : HStmt) : Option (Nat × Nat × Nat) :=
   match s.dsts, s.inst with
   | [(v, _)], .base (.bin op (.imm w a) (.imm w' b)) =>
@@ -56,6 +64,8 @@ def foldOf (s : HStmt) : Option (Nat × Nat × Nat) :=
     if Ty.value (.int tb) && intCast op then some (v, tb, op.eval w a tb)
     else none
   | [(v, _)], .base (.cast op (.imm _ a) (.ptr _)) => if ptrCast op then some (v, 256, a) else none
+  | [(v, _)], .base (.keccakWords ws) =>
+    (ws.mapM immWord).map fun l => (v, 256, (keccakOfWords (l.map UInt256.ofNat)).toNat)
   | _, _ => none
 
 /-- A fold defines exactly its one value. -/
@@ -87,21 +97,27 @@ theorem foldOf_dsts {s : HStmt} {v w n : Nat} (h : foldOf s = some (v, w, n)) : 
       obtain ⟨rfl, -, -⟩ := h
       exact ⟨_, rfl⟩
     · cases h
+  · obtain ⟨l, -, hl⟩ := Option.map_eq_some_iff.mp h
+    simp only [Prod.mk.injEq] at hl
+    obtain ⟨rfl, -, -⟩ := hl
+    exact ⟨_, rfl⟩
   · cases h
 
-/-- Only a binary operation, a comparison, `is_zero` or a cast is a fold (stated here so that no other module unfolds `foldOf`). -/
+/-- Only a binary operation, a comparison, `is_zero`, a cast or a hash of words is a fold (stated here so that no other module unfolds `foldOf`). -/
 theorem foldOf_eq_none {s : HStmt} (h1 : ∀ op a b, s.inst ≠ .base (.bin op a b))
     (h2 : ∀ op a b, s.inst ≠ .base (.cmp op a b)) (h3 : ∀ a, s.inst ≠ .base (.isZero a))
-    (h4 : ∀ op a ty, s.inst ≠ .base (.cast op a ty)) : foldOf s = none := by
+    (h4 : ∀ op a ty, s.inst ≠ .base (.cast op a ty)) (h5 : ∀ ws, s.inst ≠ .base (.keccakWords ws)) :
+    foldOf s = none := by
   rcases s with ⟨ds, i⟩
   unfold foldOf
-  simp only at h1 h2 h3 h4 ⊢
+  simp only at h1 h2 h3 h4 h5 ⊢
   split
   · exact absurd rfl (h1 _ _ _)
   · exact absurd rfl (h2 _ _ _)
   · exact absurd rfl (h3 _)
   · exact absurd rfl (h4 _ _ _)
   · exact absurd rfl (h4 _ _ _)
+  · exact absurd rfl (h5 _)
   · rfl
 
 /-- `castVal` of an immediate integer to an integer type of H by `zext`, `sext`, `trunc` or `bitcast`: the word, wrapped to the
@@ -115,6 +131,25 @@ theorem castVal_intImm {st : H.State} {op : CastOp} {w a tb : Nat} (hv : Ty.valu
 theorem castVal_intPtr {st : H.State} {op : CastOp} {w a : Nat} {T : Ty} (hop : op = .intToPtr ∨ op = .bitcast) :
     H.castVal st op (.int w a) (.ptr T) = some (.int 256 a) := by
   rcases hop with rfl | rfl <;> simp [H.castVal, Ty.value]
+
+/-- Immediate operands evaluate to scalars whose words, at any state, are the immediates'. -/
+theorem immWords_eval (e : HEnv) (st : H.State) : ∀ {ws : List Operand} {l : List Nat}, ws.mapM immWord = some l →
+    ∃ vs, ws.mapM (H.evalOp e) = some vs ∧ vs.all Val.isScalar = true ∧ vs.map st.uword = l.map UInt256.ofNat
+  | [], l, h => by
+    obtain rfl : l = [] := (Option.some.inj h).symm
+    exact ⟨[], rfl, rfl, rfl⟩
+  | .var _ :: ws, l, h => by simp [immWord] at h
+  | .imm w a :: ws, l, h => by
+    obtain ⟨l', hl', rfl⟩ : ∃ l', ws.mapM immWord = some l' ∧ l = a :: l' := by
+      simp only [List.mapM_cons, immWord, Option.pure_def, Option.bind_eq_bind, Option.bind_some,
+        Option.bind_eq_some_iff, Option.some.injEq] at h
+      obtain ⟨l', hl', hl⟩ := h
+      exact ⟨l', hl', hl.symm⟩
+    obtain ⟨vs, hvs, hsc, hw⟩ := immWords_eval e st hl'
+    refine ⟨.int w a :: vs, ?_, ?_, ?_⟩
+    · simp [List.mapM_cons, H.evalOp, hvs]
+    · simp [Val.isScalar, hsc]
+    · simp [hw, State.uword, State.word, Val.word]
 
 /-- A fold that runs gives its constant, and keeps the state. -/
 theorem stepInst_fold {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.State} {s : HStmt} {v w n : Nat}
@@ -201,6 +236,17 @@ theorem stepInst_fold {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.State} {
       injection h with h1 h2
       exact ⟨h1.symm, h2.symm⟩
     · cases hf
+  · rename_i ws
+    obtain ⟨l, hl, hf'⟩ := Option.map_eq_some_iff.mp hf
+    simp only [Prod.mk.injEq] at hf'
+    obtain ⟨rfl, rfl, rfl⟩ := hf'
+    obtain ⟨vs, hvs, hsc, hw⟩ := immWords_eval e st hl
+    have hs : H.stepInst c I e st (.base (.keccakWords ws)) =
+        .ok [.int 256 (keccakOfWords (l.map UInt256.ofNat)).toNat] st := by
+      simp [H.stepInst, hvs, hsc, hw]
+    rw [hs] at h
+    injection h with h1 h2
+    exact ⟨h1.symm, h2.symm⟩
   · cases hf
 
 /-- A fold that gives values gives its constant, and keeps the state. -/
@@ -211,15 +257,18 @@ theorem hstep_fold {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} 
   | ok hi => exact stepInst_fold hf hi
   | alloca hs _ _ _ =>
     rw [foldOf_eq_none (fun _ _ _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)
-      (fun _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)] at hf
+      (fun _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)
+      (fun _ h => by rw [hs] at h; cases h)] at hf
     cases hf
   | objAlloc hs _ _ _ =>
     rw [foldOf_eq_none (fun _ _ _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)
-      (fun _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)] at hf
+      (fun _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)
+      (fun _ h => by rw [hs] at h; cases h)] at hf
     cases hf
   | malloc hs _ _ _ _ _ =>
     rw [foldOf_eq_none (fun _ _ _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)
-      (fun _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)] at hf
+      (fun _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)
+      (fun _ h => by rw [hs] at h; cases h)] at hf
     cases hf
 
 /-! ## The substitution -/
