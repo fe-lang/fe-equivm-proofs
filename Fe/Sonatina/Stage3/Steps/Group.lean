@@ -17,7 +17,7 @@ import Fe.Sonatina.Stage3.Steps.ScalarCanon
 import Fe.Sonatina.Stage3.Steps.SccpAlias
 import Fe.Sonatina.Stage3.Steps.Licm
 import Fe.Sonatina.Stage3.Steps.LicmP
-import Fe.Sonatina.Stage3.Steps.Lsr
+import Fe.Sonatina.Stage3.Steps.LsrP
 import Fe.Sonatina.Stage3.Steps.Gvn
 import Fe.Sonatina.Stage3.Steps.SigOptSound
 import Fe.Sonatina.Stage3.Steps.Slice3a
@@ -515,12 +515,12 @@ def sccpFoldAs (kind : String) : SubCheck :=
 def licmAs (kind : String) : SubCheck :=
   .ofUpdate kind LicmP.checkUpdate LicmP.checkUpdate_sound LicmP.whyUpdate
 
-/-- A step kind checked by `Lsr.checkUpdate` (`loop_strength_reduce`: the address of a loop's access is a new phi of the header that
-    adds the stride in the latch; the compiler's record of the recurrences (`strength`) seeds the check, which proves each).  Created
-    preheaders and an old address read through two different offsets are refused. -/
+/-- A step kind checked by `LsrP.checkUpdate` (`loop_strength_reduce`: the address of a loop's access is a new phi of the header that
+    adds the stride in the latch, with the preheaders the pass creates split off first; the compiler's record of the recurrences
+    (`strength`) seeds the check, which proves each).  An old address read through two different offsets is refused. -/
 def lsrAs (kind : String) : SubCheck :=
-  .ofUpdateFacts kind (fun h i r F => Lsr.checkUpdate h F i r) (fun {_ _ _ _} hc => Lsr.checkUpdate_sound hc)
-    (fun h i r F => Lsr.whyUpdate h F i r)
+  .ofUpdateFacts kind (fun h i r F => LsrP.checkUpdate h F i r) (fun {_ _ _ _} hc => LsrP.checkUpdate_sound hc)
+    (fun h i r F => LsrP.whyUpdate h F i r)
 
 /-- A step kind checked by `Gvn.checkUpdate` (`gvn_rewrite`: `gep`s and `sym_addr`s merged into an earlier identical statement, the
     uses renamed; the other classes of the pass are refused, as is a phi it inserts). -/

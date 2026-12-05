@@ -45,9 +45,12 @@ import Fe.Sonatina.Stage3.Steps.LicmPKernel
 import Fe.Sonatina.Stage3.Steps.Gvn
 import Fe.Sonatina.Stage3.Steps.GvnKernel
 import Fe.Sonatina.Stage3.Steps.GvnPureKernel
+import Fe.Sonatina.Stage3.Steps.GvnRuleKernel
 import Fe.Sonatina.Cfg.AddArith
 import Fe.Sonatina.Stage3.Steps.Lsr
 import Fe.Sonatina.Stage3.Steps.LsrKernel
+import Fe.Sonatina.Stage3.Steps.LsrP
+import Fe.Sonatina.Stage3.Steps.LsrPKernel
 import Fe.Sonatina.Stage3.Steps.BranchPruneRange
 import Fe.Sonatina.Stage3.Steps.BranchPruneRangeKernel
 import Fe.Sonatina.Stage3.Steps.RangeWordKernel
@@ -154,7 +157,7 @@ so a site of any size)
 `H.stepTerm_trunc`: a statement or terminator run on a state cut to smaller blocks is `ub` or the cut of the run on the state; `Cfg/PadStep.lean`), BrCanon's (`branch_canonicalize`) `BrCanon.checkFunc_sound`,
 `BrCanon.secCheckUpdate_sound`, `BrCanon.checkUpdate_sound` and GepFold's (`sccp_fold`) `GepFold.checkFunc_sound`,
 `GepFold.secCheckUpdate_sound`, `GepFold.checkUpdate_sound`, with their kernel examples `BrCanon.Kernel.{neEq,neZero,eqOne}_funcSim`,
-`BrCanon.Kernel.neZero_objRefines` and `GepFold.Kernel.echo_funcSim`, the folds of `sccp_fold` (`SccpLoad.loadSim`: a static `const.load` rewritten to a `bitcast` of the immediate it reads; `SccpAlias`: the constants, the identities `mul x 1`, `add x 0`, `shl 0 x` and `trunc (zext y)` as aliases of `AliasGen`, then `AdceH` and `GepFold`) `SccpAlias.checkFunc_sound`, `SccpAlias.secCheckUpdate_sound`, `SccpAlias.checkUpdate_sound`, with the kernel's check of a real `-O1` function of corpus v20 before and after its step, `SccpAlias.Kernel.tested_funcSim`, `licm`'s (`Licm`: the statements it hoists to the end of an existing preheader, as `AddFresh` of the copy, an `AliasGen` hop and `AdceH` of the original, under a rename of the moved ids, `RenameDef.renameFunc_sim`, `LicmHoist.hoistSim`, `AdceH.checkFuncS_sound` with its removable `sym_addr`; `Licm.checkFunc_sound`, `Licm.checkUpdate_sound`, with the kernel's check of a real `-O1` function of corpus v21, `Licm.Kernel.add_funcSim`), `loop_strength_reduce`'s (`Lsr`: the output's fresh arithmetic added, `AddFresh.addOkWithB_sound`, then each old address replaced by the loop's new phi or an offset add of it, an `AliasGen` client with the invariant `p = base + c + coeff * iv`: `LsrAlias.loopInv_*`, `LsrAlias.completes_lsr`, `LsrAlias.lsr_sim`, `LsrSpec.affP_sound`, `IntVars.intVars_*`; `Lsr.checkFunc_sound`, `Lsr.checkUpdate_sound`, with the kernel's check of a real `-O1` function of corpus v21, `Lsr.Kernel.tested_funcSim`), SigOpt's (`dead_arg_elim`, `dead_ret_elim`, `uniform_const_arg`, `forwarded_ret_elim`)
+`BrCanon.Kernel.neZero_objRefines` and `GepFold.Kernel.echo_funcSim`, the folds of `sccp_fold` (`SccpLoad.loadSim`: a static `const.load` rewritten to a `bitcast` of the immediate it reads; `SccpAlias`: the constants, the identities `mul x 1`, `add x 0`, `shl 0 x` and `trunc (zext y)` as aliases of `AliasGen`, then `AdceH` and `GepFold`) `SccpAlias.checkFunc_sound`, `SccpAlias.secCheckUpdate_sound`, `SccpAlias.checkUpdate_sound`, with the kernel's check of a real `-O1` function of corpus v20 before and after its step, `SccpAlias.Kernel.tested_funcSim`, `licm`'s (`Licm`: the statements it hoists to the end of an existing preheader, as `AddFresh` of the copy, an `AliasGen` hop and `AdceH` of the original, under a rename of the moved ids, `RenameDef.renameFunc_sim`, `LicmHoist.hoistSim`, `AdceH.checkFuncS_sound` with its removable `sym_addr`; `Licm.checkFunc_sound`, `Licm.checkUpdate_sound`, with the kernel's check of a real `-O1` function of corpus v21, `Licm.Kernel.add_funcSim`), `loop_strength_reduce`'s (`Lsr`: the output's fresh arithmetic added, `AddFresh.addOkWithB_sound`, then each old address replaced by the loop's new phi or an offset add of it, an `AliasGen` client with the invariant `p = base + c + coeff * iv`: `LsrAlias.loopInv_*`, `LsrAlias.completes_lsr`, `LsrAlias.lsr_sim`, `LsrSpec.affP_sound`, `IntVars.intVars_*`; `Lsr.checkFunc_sound`, `Lsr.checkUpdate_sound`, with the kernel's check of a real `-O1` function of corpus v21, `Lsr.Kernel.tested_funcSim`; with the preheaders the pass creates, `LsrP.checkFunc_sound`, `LsrP.checkUpdate_sound`: the preheader split first (`PreheaderSplit`), the init chain read from the preheader's phi as the induction variable, `LsrAlias.init_val`, with the kernel's check of the `-O1` `contract_runtime_root_Ripemd160` of corpus v21, `LsrP.Kernel.tested_funcSim`), SigOpt's (`dead_arg_elim`, `dead_ret_elim`, `uniform_const_arg`, `forwarded_ret_elim`)
 `SigOpt.secCheck_sound`, `SigOpt.secCheckUpdate_sound`, `SigOpt.checkUpdate_sound`, with their kernel examples `SigOpt.Kernel.e{1,2,3,4,5}_refines`
 and `SigOpt.Kernel.e2_objRefines` (the kernel's check of real `-O1` functions of
 corpus v20 before and after the pass), ConstRef's (`constref_specialize`: the clones are never run and the callers call them) `ConstRef.clone_exec`,
@@ -322,6 +325,8 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.Gvn.Kernel.gvn_funcSim,
           ``Fe.Sonatina.Stage3.Place.Gvn.aliasSimV,
           ``Fe.Sonatina.Stage3.Place.Gvn.PureKernel.pure_funcSim,
+          ``Fe.Sonatina.Stage3.Place.Gvn.hid_rule,
+          ``Fe.Sonatina.Stage3.Place.Gvn.RuleKernel.rule_funcSim,
           ``Fe.Sonatina.Cfg.AddFresh.addOkWithB_sound,
           ``Fe.Sonatina.Cfg.AddFresh.pure_of_arithInst,
           ``Fe.Sonatina.Cfg.IntVars.intVars_init,
@@ -331,6 +336,7 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.LsrSpec.valInst_run,
           ``Fe.Sonatina.Stage3.Place.LsrSpec.affP_sound,
           ``Fe.Sonatina.Stage3.Place.LsrSpec.affP_val,
+          ``Fe.Sonatina.Stage3.Place.LsrAlias.init_val,
           ``Fe.Sonatina.Stage3.Place.LsrAlias.loopInv_succ,
           ``Fe.Sonatina.Stage3.Place.LsrAlias.loopInv_hdr,
           ``Fe.Sonatina.Stage3.Place.LsrAlias.loopInv_other,
@@ -342,6 +348,10 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.Lsr.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.Lsr.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.Lsr.Kernel.tested_funcSim,
+          ``Fe.Sonatina.Stage3.Place.LsrP.checkFunc_sound,
+          ``Fe.Sonatina.Stage3.Place.LsrP.secCheckUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.LsrP.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.LsrP.Kernel.tested_funcSim,
           ``Fe.Sonatina.Stage3.Place.SigOpt.secCheck_sound,
           ``Fe.Sonatina.Stage3.Place.SigOpt.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.SigOpt.checkUpdate_sound,

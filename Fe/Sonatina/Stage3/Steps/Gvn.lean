@@ -1,28 +1,32 @@
 import Fe.Sonatina.Stage3.Steps.Licm
 import Fe.Sonatina.Stage3.Steps.AliasGenV
 import Fe.Sonatina.Cfg.PtrAgree
+import Fe.Sonatina.Cfg.IntVars
 
 /-!
-# `gvn_rewrite`: the state-free classes (`s3/gvn`, stage G1) and the pure instructions (stage G2)
+# `gvn_rewrite`: the state-free classes (`s3/gvn`, stage G1), the pure instructions (stage G2), the identities and cancellations (G2c)
 
 Sonatina's `gvn_rewrite` replaces each value `v` of an equivalence class by the class's representative `r` (a value in scope where `v` is
 defined) and removes the definition of `v`.  Most of the 3,157 statements it removes in the corpus are `gep`s of a variable base with
 immediate indices, and a few are `sym_addr`s: their value is a function of the environment alone (`LicmHoist.hoistVal`), so replacing
-`v` by `r` needs no fact about the state.  A pure instruction of one value merged into an identical one is stage G2 (below).
+`v` by `r` needs no fact about the state.  A pure instruction of one value merged into an identical one is stage G2, and a value its
+symbolic evaluation finds equal to an operand or a constant is stage G2c (below).
 `Gvn.checkFunc structs globals syms f f'` checks a pair `f`, `f'` of a function before and after the step when it removes only
 statements of those classes and changes nothing else: the same blocks, phis and terminators, the operands that read a removed value read
 its representative.  Everything is inferred from the pair; the compiler's record of the classes (`facts.gvn`) is not read.  Every other
-step (a value replaced by an immediate or by another instruction's value, a phi inserted or removed, a terminator or a phi operand changed
-other than by the aliases, a block removed) is refused, and `whyFunc` names the cause.  (`gvn_prune` runs before `gvn_rewrite` in the
-pass; the branches it decides are not this step's.)
+step (a phi inserted or removed, a terminator or a phi operand changed other than by the aliases, a block removed) is refused, and
+`whyFunc` names the cause.  (`gvn_prune` runs before `gvn_rewrite` in the pass; the branches it decides are not this step's.)
 
 **The inference** (`aliasesOf`).  A value is *lost* when `f` defines it by a statement and `f'` defines it nowhere.  The entries `v ↦ o`:
 1. `useEntries`: the blocks of `f` and `f'` are walked in parallel (the same ids in the same order), the phis by destination, the
    statements by destination (a statement of `f` that `f'` lacks is skipped, one without a result is aligned by order), the terminators
    by block.  At an aligned pair of operand lists, where `f` reads a lost `v` and `f'` reads `o`, the entry is `v ↦ o`.
 2. `propagate`: a lost `w` that has an entry `w ↦ r` and whose statement reads a lost `x` is the same instruction as the statement of
-   `r`, so `x` gets the operand of that statement in the same place (a chain: `v₂ = gep v₁ …` merged into `r₂ = gep r₁ …`, where `v₁` is
-   itself merged and has no use left in `f'`).  The statements are visited from the last to the first, so a chain of any length is followed.
+   `r` when the two have one shape and agree on their other operands, so `x` gets the operand of that statement in the same place (a
+   chain: `v₂ = gep v₁ …` merged into `r₂ = gep r₁ …`, where `v₁` is itself merged and has no use left in `f'`).  The statements are
+   visited from the last to the first, so a chain of any length is followed.
+3. `fill`: each lost statement still without an entry, in reverse postorder, gets the first operand a G2c rule gives it, else a
+   representative (a statement whose uses are all lost: `v87 = sub v247 32`, read by `v222 = sub v247 v87` alone, which becomes `32`).
 The first entry of a value is the one `aliasOp` reads (`firstEntries`).  Nothing depends on this inference being right: every entry is
 checked, and a wrong one makes the pair refused.
 
@@ -36,11 +40,29 @@ is valid (`stab`, from `H.stepInst_pure_agree`).  The client (`client`) is a `Cl
 `State.Ext` at every statement; it carries both definition facts, G1's (`hoistSpec`, at every state) and G2's (`pureSpec`, at the run's
 state).
 
+**Stage G2c: values equal to an operand or a constant** (`ruleTargets`).  A `pureOne` statement `v = m` (its instruction read through
+`L`) is replaced by the operand `t` one of these rules gives.  An `i256` variable may hold a pointer, and `H.binVal` keeps a pointer's
+origin only for `add`/`sub` with an integer (`sub` with the pointer first), `or`/`xor` with 0 and `and` with all ones; every other operation
+on a pointer gives the integer of its word.  So each rule is an equality of VALUES for a pointer operand too, or asks that the operand be
+an integer:
+* `constOf`: `m` folds (`ImmFold.foldOf`, immediates only), or compares a value with itself (`BranchPrune.selfOf`: the same word);
+* `SccpAlias.identR`: `FoldRules.identityBin` by the declared types (`add x 0` at every width; `mul x 1`, `shl 0 x` below 256 bits);
+* `cancelOf`: `sub y k` where `y = add x k` or `add k x`, and `add y k`, `add k y` where `y = sub x k`, `k` one immediate: `x` (a pointer
+  `x` keeps its origin through both, `binVal_add_sub`, `binVal_sub_add`); with a variable `k` it is not an equality and is refused;
+* `subSelfOf`: `sub y x` where `y = add k x` or `add x k`: `k` (for a pointer, the difference of two words at one state,
+  `binVal_add_sub_r`); `sub x x`: zero (`binVal_sub_self`);
+* `shiftZeroOf`: `shr 0 x`, `shl 0 x` of an `x` that is an integer: the result of an `evm_mload_bytes` (`intSrcs`; `IntVars` of
+  them is a run invariant in strict SSA form, `intSrcs_step`); for a pointer they give the integer of its word, so any other `x` is
+  refused.
+The definition `y` a rule reads is the statement of `f` that defines it (`defInst`), whose value at the point is its `pureVal` at the run's
+state (the `pureSpec` fact); the operands' values fit their declared types (`EnvFits`: an integer in the range of its width, a pointer at
+an offset below `2 ^ 256`, `Normal`).
+
 **The check.**  `lostOk` (the scope: no phi is lost, every lost statement has one result and is of the classes of `LicmHoist.classOk` or
 `pureOne`), `aliasesOkSt f L` (hop A: `f` is in strict SSA form, and each entry `v ↦ var r` is well formed for the classes of G1
 (`LicmHoist.entryOk`) or for `pureOne` (`LicmHoist.entryOkBy pureOne`): the statements `s_v`, `s_r` that define `v` and `r` are of the
-class, at one type, `s_r` is `s_v` with its operands read through `L`, and `r` is in scope at `s_v`), and
-`AdceH.checkFuncS structs globals syms (mapFunc L f) f'` (hop B: `f'` is `mapFunc L f` with its dead statements removed; the removed
+class, at one type, `s_r` is `s_v` with its operands read through `L`, and `r` is in scope at `s_v`; or `v ↦ t` is a G2c rule at `s_v`,
+`ruleEntryOk`), and `AdceH.checkFuncS structs globals syms (mapFunc L f) f'` (hop B: `f'` is `mapFunc L f` with its dead statements removed; the removed
 `sym_addr`s are of the symbols `syms` the section declares).  Hop B is the whole of the "output is the input with the aliases
 substituted and the lost statements removed" check, including the terminators and the operands of the phis: an extra change, an operand
 replaced by another value, or two replacements of one value make `f'` differ from `mapFunc L f` and the pair is refused; so no
@@ -55,72 +77,13 @@ unconditional (`checkUpdate_sound`).
 namespace Fe.Sonatina.Stage3.Place.Gvn
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
-open Fe.Sonatina.Steps (NatMap)
-open Fe.Sonatina.Stage3.Place.ImmFold (aliasOp mapFunc)
+open Fe.Sonatina.Steps (NatMap DomAt)
+open Fe.Sonatina.Stage3.Place.ImmFold (aliasOp mapFunc foldOf)
 open Fe.Sonatina.Stage3.Place.LicmHoist (classOk locate entryOk entryOkBy EntryWf EntryWfBy hoistSpec)
-open Fe.Sonatina.Stage3.Place.SccpAlias (orderOf declsNodup_of_hPre)
+open Fe.Sonatina.Stage3.Place.SccpAlias (orderOf declsNodup_of_hPre tysOf fitAt_tysOf identR identR_eq aliasOp_dom)
 open Fe.Sonatina.Stage3.Place.DefFacts (DefSpec DefPoint DefBlk)
 open Fe.Sonatina.Stage3.Place.AliasGen (AliasPoint same_stmt mem_of_idx completes_of_idx)
-
-/-! ## The inference -/
-
-/-- The values `f` declares: its parameters, and the results of its phis and statements. -/
-def defMap (f : HFunc) : NatMap Unit := .ofList ((Cfg.declsOf f).map fun d => (d.1, ()))
-
-/-- The values the statements of `f` define that `f'` does not define at all. -/
-def lostOf (f f' : HFunc) : NatMap Unit :=
-  let D := defMap f'
-  .ofList (f.blocks.flatMap fun b => b.body.flatMap fun s =>
-    s.dsts.filterMap fun d => if (D.find? d.1).isNone then some (d.1, ()) else none)
-
-/-- The entries of one aligned pair of operand lists: `v ↦ o'` where the first reads a lost `v` and the second reads another operand
-    `o'`. -/
-def pairEntries (lost : NatMap Unit) (ops ops' : List Operand) : List (Nat × Operand) :=
-  (ops.zip ops').filterMap fun p => match p.1 with
-    | .var v => if (lost.find? v).isSome && p.1 != p.2 then some (v, p.2) else none
-    | .imm .. => none
-
-/-- The statements of `f` and `f'` that align, in order: a statement of `f` that is not the next of `f'` (same results, none for the
-    statements without) is one `f'` lacks. -/
-def stmtPairs : List HStmt → List HStmt → List (HStmt × HStmt)
-  | s :: ss, s' :: ss' =>
-    if s.dsts.map (·.1) = s'.dsts.map (·.1) then (s, s') :: stmtPairs ss ss' else stmtPairs ss (s' :: ss')
-  | _, _ => []
-
-/-- The entries from the operands that `f'` replaced: the phis by destination, the statements by `stmtPairs`, the terminators. -/
-def useEntries (f f' : HFunc) : List (Nat × Operand) :=
-  let lost := lostOf f f'
-  (f.blocks.zip f'.blocks).flatMap fun p =>
-    p.1.phis.flatMap (fun φ => match p.2.phis.find? (·.dst == φ.dst) with
-      | some φ' => pairEntries lost (φ.incoming.map (·.1)) (φ'.incoming.map (·.1))
-      | none => []) ++
-    (stmtPairs p.1.body p.2.body).flatMap (fun q => pairEntries lost q.1.inst.ops q.2.inst.ops) ++
-    pairEntries lost p.1.term.ops p.2.term.ops
-
-/-- The entries for the lost operands of the lost statements: a statement `s_w` of `f` that has an entry `w ↦ r` is the instruction of
-    the statement `s_r` that defines `r`, so each lost operand of `s_w` is read in `s_r` as the operand there.  The statements are
-    visited from the last to the first, the blocks from the last of the reverse postorder, so an entry added for an operand is used for
-    the statement that defines it. -/
-def propagate (f : HFunc) (lost : NatMap Unit) (L : List (Nat × Operand)) : List (Nat × Operand) :=
-  let S := Licm.stmtsOf f
-  (orderOf f).reverse.foldl (fun L b => b.body.reverse.foldl (fun L sw => match sw.dsts with
-    | [(w, _)] => match L.lookup w with
-      | some (.var r) => match S.find? r with
-        | some (_, sv) => L ++ pairEntries lost sw.inst.ops sv.inst.ops
-        | none => L
-      | _ => L
-    | _ => L) L) L
-
-/-- The first entry of each value. -/
-def firstEntries (L : List (Nat × Operand)) : List (Nat × Operand) :=
-  (L.foldl (fun (acc : NatMap Unit × List (Nat × Operand)) p =>
-    if (acc.1.find? p.1).isSome then acc else (acc.1.insert p.1 (), p :: acc.2)) (.empty, [])).2.reverse
-
-/-- The aliases of a pair: each lost value of `f` that `f'` reads in its place (or that a lost statement reads), with the operand. -/
-def aliasesOf (f f' : HFunc) : List (Nat × Operand) :=
-  firstEntries (propagate f (lostOf f f') (useEntries f f'))
-
-/-! ## The check -/
+open Fe.Sonatina.Cfg.IntVars (IntVars)
 
 /-! ## The pure instructions (G2) -/
 
@@ -157,12 +120,34 @@ theorem stepInst_pureOne_ok {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : 
     (repeat' split at hi) <;> first | (cases hi; exact ⟨_, rfl, rfl⟩) | cases hi
   | _ => simp [pureOne] at h
 
+/-- A `pureOne` statement that gives values: what `stepInst` gives. -/
+theorem stepInst_of_hstep {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {s : HStmt} {vals : List H.Val}
+    (hp : pureOne s.inst = true) (h : HStep c I e st s (.ok vals st')) : H.stepInst c I e st s.inst = .ok vals st' := by
+  cases h with
+  | ok hi => exact hi
+  | alloca hs => rw [hs] at hp; simp [pureOne] at hp
+  | objAlloc hs => rw [hs] at hp; simp [pureOne] at hp
+  | malloc hs => rw [hs] at hp; simp [pureOne] at hp
+
 /-- The value a `pureOne` instruction gives at an environment and a state (`stepInst`'s, whatever the execution environment:
     `stepInst_pureOne_env`). -/
 def pureVal (c : H.Ctx) (e : HEnv) (st : H.State) (i : HInst) : Option H.Val :=
   match H.stepInst c default e st i with
   | .ok [w] _ => some w
   | _ => none
+
+/-- The value of a binary operation: `binVal` of its operands' values. -/
+theorem pureVal_bin {c : H.Ctx} {e : HEnv} {st : H.State} {op : BinOp} {a b : Operand} {Y : H.Val}
+    (h : pureVal c e st (.base (.bin op a b)) = some Y) :
+    ∃ X B, H.evalOp e a = some X ∧ X.isScalar = true ∧ H.evalOp e b = some B ∧ H.binVal st op X B = some Y := by
+  unfold pureVal at h
+  split at h
+  · rename_i w st₁ hi
+    obtain ⟨x, y, v, hx, hxs, hy, -, hv, hvals, -⟩ := (FoldRules.stepInst_bin_ok (c := c) (I := default)).mp hi
+    obtain rfl := (List.singleton_inj.mp hvals)
+    cases h
+    exact ⟨x, y, hx, hxs, hy, hv⟩
+  · cases h
 
 /-- The statements of `pureSpec`: one result, a `pureOne` instruction. -/
 def pureSupp (s : HStmt) : Bool :=
@@ -220,36 +205,555 @@ theorem pureSpec_not_call {c : H.Ctx} {s : HStmt} {g : String} {as : List Operan
   rw [hsi] at this
   simp [pureOne] at this
 
+/-! ## The values the G2c rules compute with
+
+An operand's value that fits its declared type is `Normal`: an integer in the range of its width, or a pointer at an offset below
+`2 ^ 256`.  On such values the cancellations by an immediate are the identity, for a pointer too (`ptrBin` keeps the origin of `add`
+with the integer on either side, and of `sub` with the pointer first). -/
+
+/-- A scalar that fits a type: an integer in the range of its width, or a pointer at an offset below `2 ^ 256`. -/
+def Normal (v : H.Val) : Prop := (∃ bits n, v = .int bits n ∧ n < 2 ^ bits) ∨ ∃ b o, v = .ptr b o ∧ o < 2 ^ 256
+
+theorem normal_of_fit {structs : List (String × List Ty)} {v : H.Val} {T : Ty} (h : v.fitsIn structs T = true)
+    (hs : v.isScalar = true) : Normal v := by
+  cases v with
+  | int bits n =>
+    refine .inl ⟨bits, n, rfl, ?_⟩
+    cases T <;> simp only [H.Val.fitsIn, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, Bool.false_eq_true] at h
+    · obtain ⟨rfl, h⟩ := h; exact h
+    · obtain ⟨rfl, h⟩ := h; exact h
+    · obtain ⟨rfl, h⟩ := h; exact h
+  | ptr b o =>
+    refine .inr ⟨b, o, rfl, ?_⟩
+    cases T <;> simp only [H.Val.fitsIn, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, Bool.false_eq_true] at h
+    · exact h.2
+    · exact h
+    · exact h
+  | agg _ => simp [H.Val.isScalar] at hs
+  | cref _ _ _ => simp [H.Val.isScalar] at hs
+
+/-- The width of a value declared at a scalar type: `iN`'s, a pointer's 256. -/
+def scalarBits : Ty → Option Nat
+  | .int n => some n
+  | .ptr _ => some 256
+  | _ => none
+
+theorem bits_of_fit {structs : List (String × List Ty)} {v : H.Val} {T : Ty} {N : Nat} (h : v.fitsIn structs T = true)
+    (hs : v.isScalar = true) (hT : scalarBits T = some N) : v.bits = N := by
+  cases v with
+  | agg _ => simp [H.Val.isScalar] at hs
+  | cref _ _ _ => simp [H.Val.isScalar] at hs
+  | _ => cases T <;> simp only [scalarBits, reduceCtorEq, Option.some.injEq] at hT <;> subst hT <;>
+    simp_all [H.Val.fitsIn, H.Val.bits]
+
+theorem wrap_coe (w : Nat) (x : Int) : ((wrap w x : Nat) : Int) = x % 2 ^ w :=
+  Int.toNat_of_nonneg (Int.emod_nonneg _ (by positivity))
+
+theorem wrap_eq_of {w n : Nat} {x : Int} (hn : n < 2 ^ w) (h : x % 2 ^ w = (n : Int) % 2 ^ w) : wrap w x = n := by
+  have h1 := wrap_coe w x
+  rw [h, Int.emod_eq_of_lt (by omega) (by exact_mod_cast hn)] at h1
+  exact_mod_cast h1
+
+theorem eval_add_comm {w a b : Nat} : BinOp.eval .add w a b = BinOp.eval .add w b a := by
+  simp only [BinOp.eval]
+  congr 1
+  omega
+
+/-- `(n + k) - k` at a width: `n`. -/
+theorem eval_add_sub {w n k : Nat} (hn : n < 2 ^ w) : BinOp.eval .sub w (BinOp.eval .add w n k) k = n := by
+  simp only [BinOp.eval]
+  apply wrap_eq_of hn
+  rw [Int.sub_emod, wrap_coe, Int.emod_emod, ← Int.sub_emod]
+  ring_nf
+
+/-- `(n - k) + k` at a width: `n`. -/
+theorem eval_sub_add {w n k : Nat} (hn : n < 2 ^ w) : BinOp.eval .add w (BinOp.eval .sub w n k) k = n := by
+  simp only [BinOp.eval]
+  apply wrap_eq_of hn
+  rw [Int.add_emod, wrap_coe, Int.emod_emod, ← Int.add_emod]
+  ring_nf
+
+/-- `(k + n) - n` at a width: `k` wrapped. -/
+theorem eval_add_sub_r {w n k : Nat} : BinOp.eval .sub w (BinOp.eval .add w k n) n = k % 2 ^ w := by
+  simp only [BinOp.eval]
+  apply wrap_eq_of (Nat.mod_lt _ (by positivity))
+  rw [Int.sub_emod, wrap_coe, Int.emod_emod, ← Int.sub_emod]
+  push_cast
+  ring_nf
+  rw [Int.emod_emod]
+
+theorem pow256 : (2 : Nat) ^ 256 = 115792089237316195423570985008687907853269984665640564039457584007913129639936 := by
+  norm_num
+
+theorem binVal_ii {st : H.State} {op : BinOp} {a b x y : Nat} {Z : H.Val} (h : H.binVal st op (.int a x) (.int b y) = some Z) :
+    a = b ∧ Z = .int a (op.eval a x y) := by
+  unfold H.binVal at h
+  by_cases hg : op.generic = true
+  · simp [hg] at h
+  by_cases hab : a = b
+  · subst hab
+    simp only [hg, H.Val.bits, bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h
+    exact ⟨rfl, h.symm⟩
+  · simp [H.Val.bits, hab] at h
+
+theorem binVal_pi_add {st : H.State} {b o w k : Nat} {Z : H.Val} (h : H.binVal st .add (.ptr b o) (.int w k) = some Z) :
+    w = 256 ∧ Z = .ptr b ((o + k) % 2 ^ 256) := by
+  unfold H.binVal at h
+  by_cases hw : w = 256
+  · subst hw
+    simp only [BinOp.generic, H.Val.bits, bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte, H.ptrBin,
+      Option.getD_some, Option.some.injEq] at h
+    exact ⟨rfl, h.symm⟩
+  · simp [BinOp.generic, H.Val.bits, Ne.symm hw] at h
+
+theorem binVal_ip_add {st : H.State} {b o w k : Nat} {Z : H.Val} (h : H.binVal st .add (.int w k) (.ptr b o) = some Z) :
+    w = 256 ∧ Z = .ptr b ((o + k) % 2 ^ 256) := by
+  unfold H.binVal at h
+  by_cases hw : w = 256
+  · subst hw
+    simp only [BinOp.generic, H.Val.bits, bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte, H.ptrBin,
+      Option.getD_some, Option.some.injEq] at h
+    exact ⟨rfl, h.symm⟩
+  · simp [BinOp.generic, H.Val.bits, hw] at h
+
+theorem binVal_pi_sub {st : H.State} {b o w k : Nat} {Z : H.Val} (h : H.binVal st .sub (.ptr b o) (.int w k) = some Z) :
+    w = 256 ∧ Z = .ptr b ((o + (2 ^ 256 - k % 2 ^ 256)) % 2 ^ 256) := by
+  unfold H.binVal at h
+  by_cases hw : w = 256
+  · subst hw
+    simp only [BinOp.generic, H.Val.bits, bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte, H.ptrBin,
+      Option.getD_some, Option.some.injEq] at h
+    exact ⟨rfl, h.symm⟩
+  · simp [BinOp.generic, H.Val.bits, Ne.symm hw] at h
+
+theorem binVal_pp {st : H.State} {op : BinOp} {b o b' o' : Nat} {Z : H.Val}
+    (h : H.binVal st op (.ptr b o) (.ptr b' o') = some Z) :
+    Z = .int 256 (op.eval 256 (st.word (.ptr b o)) (st.word (.ptr b' o'))) := by
+  unfold H.binVal at h
+  by_cases hg : op.generic = true
+  · simp [hg] at h
+  · simp only [hg, H.Val.bits, bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h
+    exact h.symm
+
+/-- `k` added to a normal value (either side), then subtracted: the value. -/
+theorem binVal_add_sub {st : H.State} {X Y Z : H.Val} {w k : Nat} (hX : Normal X)
+    (h1 : H.binVal st .add X (.int w k) = some Y ∨ H.binVal st .add (.int w k) X = some Y)
+    (h2 : H.binVal st .sub Y (.int w k) = some Z) : Z = X := by
+  rcases hX with ⟨bx, n, rfl, hn⟩ | ⟨b, o, rfl, ho⟩
+  · have hY : bx = w ∧ Y = .int bx (BinOp.eval .add bx n k) := by
+      rcases h1 with h1 | h1
+      · exact binVal_ii h1
+      · obtain ⟨rfl, rfl⟩ := binVal_ii h1
+        exact ⟨rfl, by rw [eval_add_comm]⟩
+    obtain ⟨rfl, rfl⟩ := hY
+    obtain ⟨-, rfl⟩ := binVal_ii h2
+    rw [eval_add_sub hn]
+  · have hY : w = 256 ∧ Y = .ptr b ((o + k) % 2 ^ 256) := by
+      rcases h1 with h1 | h1
+      · exact binVal_pi_add h1
+      · exact binVal_ip_add h1
+    obtain ⟨rfl, rfl⟩ := hY
+    obtain ⟨-, rfl⟩ := binVal_pi_sub h2
+    congr 1
+    rw [pow256] at ho ⊢
+    omega
+
+/-- `k` subtracted from a normal value, then added (either side): the value. -/
+theorem binVal_sub_add {st : H.State} {X Y Z : H.Val} {w k : Nat} (hX : Normal X)
+    (h1 : H.binVal st .sub X (.int w k) = some Y)
+    (h2 : H.binVal st .add Y (.int w k) = some Z ∨ H.binVal st .add (.int w k) Y = some Z) : Z = X := by
+  rcases hX with ⟨bx, n, rfl, hn⟩ | ⟨b, o, rfl, ho⟩
+  · obtain ⟨rfl, rfl⟩ := binVal_ii h1
+    rcases h2 with h2 | h2
+    · obtain ⟨-, rfl⟩ := binVal_ii h2
+      rw [eval_sub_add hn]
+    · obtain ⟨-, rfl⟩ := binVal_ii h2
+      rw [eval_add_comm, eval_sub_add hn]
+  · obtain ⟨rfl, rfl⟩ := binVal_pi_sub h1
+    have hZ : Z = .ptr b (((o + (2 ^ 256 - k % 2 ^ 256)) % 2 ^ 256 + k) % 2 ^ 256) := by
+      rcases h2 with h2 | h2
+      · exact (binVal_pi_add h2).2
+      · exact (binVal_ip_add h2).2
+    subst hZ
+    congr 1
+    rw [pow256] at ho ⊢
+    omega
+
+/-- `k` added to a normal value (either side), then the value subtracted: `k` at its width.  For a pointer it is the difference
+    of two words at one state, whose block address cancels. -/
+theorem binVal_add_sub_r {st : H.State} {X Y Z : H.Val} {w k : Nat} (hX : Normal X)
+    (h1 : H.binVal st .add (.int w k) X = some Y ∨ H.binVal st .add X (.int w k) = some Y)
+    (h2 : H.binVal st .sub Y X = some Z) : Z = .int w (k % 2 ^ w) := by
+  rcases hX with ⟨bx, n, rfl, hn⟩ | ⟨b, o, rfl, ho⟩
+  · have hY : w = bx ∧ Y = .int w (BinOp.eval .add w k n) := by
+      rcases h1 with h1 | h1
+      · exact binVal_ii h1
+      · obtain ⟨rfl, rfl⟩ := binVal_ii h1
+        exact ⟨rfl, by rw [eval_add_comm]⟩
+    obtain ⟨rfl, rfl⟩ := hY
+    obtain ⟨-, rfl⟩ := binVal_ii h2
+    rw [eval_add_sub_r]
+  · have hY : w = 256 ∧ Y = .ptr b ((o + k) % 2 ^ 256) := by
+      rcases h1 with h1 | h1
+      · exact binVal_ip_add h1
+      · exact binVal_pi_add h1
+    obtain ⟨rfl, rfl⟩ := hY
+    rw [binVal_pp h2]
+    congr 1
+    simp only [BinOp.eval, H.State.word, H.Val.word]
+    apply wrap_eq_of (Nat.mod_lt _ (by positivity))
+    rw [pow256] at ho ⊢
+    push_cast
+    omega
+
+/-- `x - x` of a scalar: the zero of its width. -/
+theorem binVal_sub_self {st : H.State} {X Z : H.Val} (hs : X.isScalar = true) (h : H.binVal st .sub X X = some Z) :
+    Z = .int X.bits 0 := by
+  cases X with
+  | int bx n =>
+    simp [H.binVal, BinOp.generic, H.Val.bits] at h
+    subst h
+    simp [BinOp.eval, wrap, H.Val.bits]
+  | ptr b o =>
+    simp [H.binVal, BinOp.generic, H.Val.bits] at h
+    subst h
+    simp [BinOp.eval, wrap, H.Val.bits]
+  | agg _ => simp [H.Val.isScalar] at hs
+  | cref _ _ _ => simp [H.Val.isScalar] at hs
+
+/-- A shift by zero of an integer of 256 bits in range: the integer. -/
+theorem binVal_shift_zero {st : H.State} {op : BinOp} (hop : op = .shr ∨ op = .shl) {w n : Nat} {Z : H.Val}
+    (hn : n < 2 ^ 256) (h : H.binVal st op (.int w 0) (.int 256 n) = some Z) : Z = .int 256 n := by
+  rcases hop with rfl | rfl <;> obtain ⟨rfl, rfl⟩ := binVal_ii h
+  · simp [BinOp.eval]
+  · simp only [BinOp.eval]
+    simp [wrap_eq_of hn (by push_cast; rfl)]
+
+/-! ## The G2c rules -/
+
+/-- The results of the single-result `evm_mload_bytes` statements of `f`: integers of 256 bits wherever bound (`stepInst_mloadBytes`,
+    `intSrcs_step`). -/
+def intSrcs (f : HFunc) : List Nat :=
+  f.blocks.flatMap fun b => b.body.filterMap fun s => match s.dsts, s.inst with
+    | [(x, _)], .mloadBytes .. => some x
+    | _, _ => none
+
+/-- The instruction of the statement of `f` that defines `y` alone. -/
+def defInst (f : HFunc) (y : Nat) : Option HInst :=
+  (f.blocks.findSome? fun b => b.body.find? fun (s : HStmt) => s.dsts.map (·.1) == [y]).map (·.inst)
+
+theorem dsts_single {s : HStmt} {y : Nat} (h : s.dsts.map (·.1) = [y]) : ∃ ty, s.dsts = [(y, ty)] := by
+  rcases hm : s.dsts with _ | ⟨d, _ | ⟨d', ds⟩⟩
+  · simp [hm] at h
+  · simp only [hm, List.map_cons, List.map_nil, List.cons.injEq, and_true] at h
+    exact ⟨d.2, by rw [← h]⟩
+  · simp [hm] at h
+
+theorem defInst_spec {f : HFunc} (hP : hPre f = true) {y : Nat} {i : HInst} (h : defInst f y = some i) :
+    ∃ (b k : Nat) (blk : HBlock) (s : HStmt) (ty : Ty), f.block? b = some blk ∧ blk.body[k]? = some s ∧ s.dsts = [(y, ty)] ∧ s.inst = i := by
+  unfold defInst at h
+  obtain ⟨s, hs, rfl⟩ := Option.map_eq_some_iff.mp h
+  obtain ⟨blk, hbm, hf⟩ := List.exists_of_findSome?_eq_some hs
+  have hd : s.dsts.map (·.1) = [y] := by simpa using List.find?_some hf
+  obtain ⟨k, hk⟩ := List.mem_iff_getElem?.mp (List.mem_of_find?_eq_some hf)
+  obtain ⟨ty, hty⟩ := dsts_single hd
+  exact ⟨blk.id, k, blk, s, ty, MemLeg.hblock?_of_mem hP hbm, hk, hty, rfl⟩
+
+/-! ## The results of `evm_mload_bytes` are integers
+
+`IntVars (intSrcs f) e` holds along a run: in strict SSA form a member of `intSrcs f` is defined by its `evm_mload_bytes` statement
+alone, which gives an integer of 256 bits (`stepInst_mloadBytes`), and by no phi, parameter or call. -/
+
+/-- A member of `intSrcs` is the one result of an `evm_mload_bytes` statement of `f`. -/
+theorem intSrcs_mem {f : HFunc} (hP : hPre f = true) {x : Nat} (h : x ∈ intSrcs f) :
+    ∃ (b k : Nat) (blk : HBlock) (s : HStmt) (ty : Ty) (a l : Operand), f.block? b = some blk ∧ blk.body[k]? = some s ∧
+      s.dsts = [(x, ty)] ∧ s.inst = .mloadBytes a l := by
+  unfold intSrcs at h
+  obtain ⟨blk, hbm, hx⟩ := List.mem_flatMap.mp h
+  obtain ⟨s, hsm, hs⟩ := List.mem_filterMap.mp hx
+  obtain ⟨k, hk⟩ := List.mem_iff_getElem?.mp hsm
+  split at hs
+  · next x' ty a l hd hi =>
+    cases hs
+    exact ⟨blk.id, k, blk, s, ty, a, l, MemLeg.hblock?_of_mem hP hbm, hk, hd, hi⟩
+  · cases hs
+
+/-- A statement of `f` that defines a member of `intSrcs` is its `evm_mload_bytes`. -/
+theorem intSrcs_def {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk)
+    (hs : blk.body[k]? = some s) {x : Nat} (hx : x ∈ intSrcs f) (hxd : x ∈ s.dsts.map (·.1)) :
+    ∃ ty a l, s.dsts = [(x, ty)] ∧ s.inst = .mloadBytes a l := by
+  obtain ⟨b', k', blk', s', ty, a, l, hb', hs', hd', hi'⟩ := intSrcs_mem hP hx
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hb' hs' (by simp [hd']) hb hs hxd
+  exact ⟨ty, a, l, hd', hi'⟩
+
+/-- An `evm_mload_bytes` that gives values gives one integer of 256 bits. -/
+theorem stepInst_mloadBytes {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {a l : Operand}
+    {vals : List H.Val} (h : H.stepInst c I e st (.mloadBytes a l) = .ok vals st') : ∃ n, vals = [.int 256 n] := by
+  simp only [H.stepInst] at h
+  (repeat' split at h) <;> first | (cases h; exact ⟨_, rfl⟩) | cases h
+
+theorem intSrcs_step {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock} {s : HStmt}
+    (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) {e e₁ : HEnv} {st st' : H.State} {vals : List H.Val}
+    (hX : IntVars (intSrcs f) e) (hst : HStep c I e st s (.ok vals st'))
+    (hbv : H.bindVals c.structs e s.dsts vals = some e₁) : IntVars (intSrcs f) e₁ := by
+  refine IntVars.intVars_bind hX (fun z hz hzX => ?_) hbv
+  obtain ⟨ty, a, l, hd, hi⟩ := intSrcs_def hP hb hs hzX (List.mem_map_of_mem (List.of_mem_zip hz).1)
+  cases hst with
+  | ok hok =>
+    rw [hi] at hok
+    obtain ⟨n, rfl⟩ := stepInst_mloadBytes hok
+    rw [hd] at hz
+    simp only [List.zip_cons_cons, List.zip_nil_right, List.mem_cons, List.not_mem_nil, or_false] at hz
+    exact ⟨n, by rw [hz]⟩
+  | alloca h' => rw [hi] at h'; cases h'
+  | objAlloc h' => rw [hi] at h'; cases h'
+  | malloc h' => rw [hi] at h'; cases h'
+
+theorem intSrcs_call {structs : List (String × List Ty)} {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock}
+    {s : HStmt} (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) {g : String} {as : List Operand}
+    (hsi : s.inst = .base (.call g as)) {e e₁ : HEnv} {vals : List H.Val} (hX : IntVars (intSrcs f) e)
+    (hbv : H.bindVals structs e s.dsts vals = some e₁) : IntVars (intSrcs f) e₁ := by
+  refine IntVars.intVars_bind hX (fun z hz hzX => ?_) hbv
+  obtain ⟨ty, a, l, -, hi⟩ := intSrcs_def hP hb hs hzX (List.mem_map_of_mem (List.of_mem_zip hz).1)
+  rw [hsi] at hi
+  cases hi
+
+theorem intSrcs_enter {structs : List (String × List Ty)} {f : HFunc} (hP : hPre f = true) {b : Nat} {blk : HBlock}
+    (hb : f.block? b = some blk) {e e₁ : HEnv} {prev : Option Nat} (hX : IntVars (intSrcs f) e)
+    (he : H.enter structs e prev blk = some e₁) : IntVars (intSrcs f) e₁ := by
+  intro x hx v hv
+  have hxn : x ∉ blk.phis.map (·.dst) := fun hxp => by
+    obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hxp
+    obtain ⟨b', k', blk', s', ty, a, l, hb', hs', hd', -⟩ := intSrcs_mem hP hx
+    exact (AliasGen.phiAt_of_hblock hb hφ).not_stmt (MemLeg.uniqueDefs_of hP)
+      (MemLeg.stmtAt_of_hblock hb' hs' (by simp [hd']))
+  rw [MemLeg.enter_get he x hxn] at hv
+  exact hX x hx v hv
+
+theorem intSrcs_init {structs : List (String × List Ty)} {f : HFunc} (hP : hPre f = true) {args : List H.Val} {env : HEnv}
+    (hp : H.bindVals structs {} f.params args = some env) : IntVars (intSrcs f) env := by
+  intro x hx v hv
+  have hn : x ∉ f.params.map (·.1) := fun hxp => by
+    obtain ⟨p, hp', rfl⟩ := List.mem_map.mp hxp
+    obtain ⟨b', k', blk', s', ty, a, l, hb', hs', hd', -⟩ := intSrcs_mem hP hx
+    exact (MemLeg.stmtAt_of_hblock hb' hs' (by simp [hd'])).not_param (MemLeg.uniqueDefs_of hP) hp' rfl
+  rw [(DefinedH.bindVals_get hp).1 x hn] at hv
+  simp at hv
+
+/-- R-const and a value compared with itself: `m` folds (`ImmFold.foldOf`, immediates only), or compares one value with itself
+    (`BranchPrune.selfOf`: one word at one state).  `ds` are the results of the statement. -/
+def constOf (ds : List (Nat × Ty)) (m : HInst) : Option Operand :=
+  ((foldOf ⟨ds, m⟩).or (BranchPrune.selfOf ⟨ds, m⟩)).map fun p => .imm p.2.1 p.2.2
+
+/-- `x` when the definition `i` of `y` is `add x k` or `add k x`, `k` the immediate `imm w k` and `x` declared. -/
+def addOf (f : HFunc) (i : HInst) (w k : Nat) : Option Operand :=
+  match i with
+  | .base (.bin .add (.var x) (.imm w' k')) => if w' = w ∧ k' = k ∧ (tysOf f x).isSome then some (.var x) else none
+  | .base (.bin .add (.imm w' k') (.var x)) => if w' = w ∧ k' = k ∧ (tysOf f x).isSome then some (.var x) else none
+  | _ => none
+
+/-- `x` when the definition `i` of `y` is `sub x k`, `k` the immediate `imm w k` and `x` declared. -/
+def subOf (f : HFunc) (i : HInst) (w k : Nat) : Option Operand :=
+  match i with
+  | .base (.bin .sub (.var x) (.imm w' k')) => if w' = w ∧ k' = k ∧ (tysOf f x).isSome then some (.var x) else none
+  | _ => none
+
+/-- Cancellation by an immediate `k`: `sub y k` with `y = add x k` or `add k x`, and `add y k`, `add k y` with `y = sub x k`, are `x`. -/
+def cancelOf (f : HFunc) : HInst → Option Operand
+  | .base (.bin .sub (.var y) (.imm w k)) => (defInst f y).bind (addOf f · w k)
+  | .base (.bin .add (.var y) (.imm w k)) => (defInst f y).bind (subOf f · w k)
+  | .base (.bin .add (.imm w k) (.var y)) => (defInst f y).bind (subOf f · w k)
+  | _ => none
+
+/-- `k` wrapped to its width when the definition `i` of `y` is `add k x` or `add x k`, `x` declared. -/
+def addBackOf (f : HFunc) (i : HInst) (x : Nat) : Option Operand :=
+  match i with
+  | .base (.bin .add (.imm w k) (.var x')) => if x' = x ∧ (tysOf f x).isSome then some (.imm w (k % 2 ^ w)) else none
+  | .base (.bin .add (.var x') (.imm w k)) => if x' = x ∧ (tysOf f x).isSome then some (.imm w (k % 2 ^ w)) else none
+  | _ => none
+
+/-- `sub x x` is the zero of `x`'s declared width; `sub y x` with `y = add k x` or `add x k` is `k`. -/
+def subSelfOf (f : HFunc) : HInst → Option Operand
+  | .base (.bin .sub (.var y) (.var x)) =>
+    if y = x then ((tysOf f x).bind scalarBits).map (.imm · 0) else (defInst f y).bind (addBackOf f · x)
+  | _ => none
+
+/-- `shr 0 x` and `shl 0 x` of an integer `x` of `X` (declared) are `x`. -/
+def shiftZeroOf (f : HFunc) (X : List Nat) : HInst → Option Operand
+  | .base (.bin .shr (.imm _ 0) (.var x)) => if X.contains x && (tysOf f x).isSome then some (.var x) else none
+  | .base (.bin .shl (.imm _ 0) (.var x)) => if X.contains x && (tysOf f x).isSome then some (.var x) else none
+  | _ => none
+
+/-- The operands the G2c rules say the statement `s` of `f` equals, its operands read through `L`. -/
+def ruleTargets (f : HFunc) (L : List (Nat × Operand)) (s : HStmt) : List (Option Operand) :=
+  let m := s.inst.mapOps (aliasOp L)
+  [constOf s.dsts m, (identR (tysOf f) L s).map (·.2), cancelOf f m, subSelfOf f m, shiftZeroOf f (intSrcs f) m]
+
+/-- `s` is a `pureOne` statement that a G2c rule says equals `t`. -/
+def ruleOk (f : HFunc) (L : List (Nat × Operand)) (s : HStmt) (t : Operand) : Bool :=
+  pureOne s.inst && decide (some t ∈ ruleTargets f L s)
+
+/-- The entry `w ↦ t` is a G2c rule at the statement of `f` that defines `w` alone, and the value of `t`, if it is one, is in scope
+    there. -/
+def ruleEntryOk (f : HFunc) (L : List (Nat × Operand)) (w : Nat) (t : Operand) : Bool :=
+  let D := Steps.defsOf f.skel
+  f.blocks.any fun b => b.body.zipIdx.any fun q =>
+    decide (q.1.dsts.map (·.1) = [w]) && ruleOk f L q.1 t && Steps.useOk D f.dom b.id q.2 t
+
+/-- What `ruleEntryOk` says of an entry. -/
+def RuleWf (f : HFunc) (L : List (Nat × Operand)) (w : Nat) (t : Operand) : Prop :=
+  ∃ (b k : Nat) (blk : HBlock) (s : HStmt) (ty : Ty), f.block? b = some blk ∧ blk.body[k]? = some s ∧ s.dsts = [(w, ty)] ∧
+    ruleOk f L s t = true ∧ ∀ x, t = .var x → DomAt f.skel f.dom b k x
+
+theorem ruleWf_of {f : HFunc} (hP : hPre f = true) {L : List (Nat × Operand)} {w : Nat} {t : Operand}
+    (h : ruleEntryOk f L w t = true) : RuleWf f L w t := by
+  unfold ruleEntryOk at h
+  obtain ⟨b, hbm, h1⟩ := List.any_eq_true.mp h
+  obtain ⟨⟨s, k⟩, hsk, h2⟩ := List.any_eq_true.mp h1
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h2
+  obtain ⟨⟨hd, hok⟩, hu⟩ := h2
+  obtain ⟨ty, hty⟩ := dsts_single hd
+  exact ⟨b.id, k, b, s, ty, MemLeg.hblock?_of_mem hP hbm, List.mem_zipIdx_iff_getElem?.mp hsk, hty, hok, fun x hx => by
+    subst hx
+    exact Steps.useOk_sound (DefinedH.hPre_ids hP) hu⟩
+
+/-! ## The inference -/
+
+/-- The values `f` declares: its parameters, and the results of its phis and statements. -/
+def defMap (f : HFunc) : NatMap Unit := .ofList ((Cfg.declsOf f).map fun d => (d.1, ()))
+
+/-- The values the statements of `f` define that `f'` does not define at all. -/
+def lostOf (f f' : HFunc) : NatMap Unit :=
+  let D := defMap f'
+  .ofList (f.blocks.flatMap fun b => b.body.flatMap fun s =>
+    s.dsts.filterMap fun d => if (D.find? d.1).isNone then some (d.1, ()) else none)
+
+/-- The entries of one aligned pair of operand lists: `v ↦ o'` where the first reads a lost `v` and the second reads another operand
+    `o'`. -/
+def pairEntries (lost : NatMap Unit) (ops ops' : List Operand) : List (Nat × Operand) :=
+  (ops.zip ops').filterMap fun p => match p.1 with
+    | .var v => if (lost.find? v).isSome && p.1 != p.2 then some (v, p.2) else none
+    | .imm .. => none
+
+/-- The statements of `f` and `f'` that align, in order: a statement of `f` that is not the next of `f'` (same results, none for the
+    statements without) is one `f'` lacks. -/
+def stmtPairs : List HStmt → List HStmt → List (HStmt × HStmt)
+  | s :: ss, s' :: ss' =>
+    if s.dsts.map (·.1) = s'.dsts.map (·.1) then (s, s') :: stmtPairs ss ss' else stmtPairs ss (s' :: ss')
+  | _, _ => []
+
+/-- The entries from the operands that `f'` replaced: the phis by destination, the statements by `stmtPairs`, the terminators. -/
+def useEntries (f f' : HFunc) : List (Nat × Operand) :=
+  let lost := lostOf f f'
+  (f.blocks.zip f'.blocks).flatMap fun p =>
+    p.1.phis.flatMap (fun φ => match p.2.phis.find? (·.dst == φ.dst) with
+      | some φ' => pairEntries lost (φ.incoming.map (·.1)) (φ'.incoming.map (·.1))
+      | none => []) ++
+    (stmtPairs p.1.body p.2.body).flatMap (fun q => pairEntries lost q.1.inst.ops q.2.inst.ops) ++
+    pairEntries lost p.1.term.ops p.2.term.ops
+
+/-- The shape of an instruction: its operands blanked. -/
+def shape (i : HInst) : HInst := i.mapOps fun _ => .imm 0 0
+
+/-- The operands of a lost statement and of its representative agree, except where the first reads a lost value. -/
+def agreeOps (lost : NatMap Unit) (L : List (Nat × Operand)) (os os' : List Operand) : Bool :=
+  os.length == os'.length && (os.zip os').all fun p => match p.1 with
+    | .var v => (lost.find? v).isSome || aliasOp L p.1 == p.2
+    | .imm .. => p.1 == p.2
+
+/-- The entries for the lost operands of the lost statements: a statement `s_w` of `f` that has an entry `w ↦ r` and the statement
+    `s_r` that defines `r` of the same shape, agreeing on the other operands, are one instruction, so each lost operand of `s_w` is read
+    in `s_r` as the operand there.  The statements are visited from the last to the first, the blocks from the last of the reverse
+    postorder, so an entry added for an operand is used for the statement that defines it. -/
+def propagate (f : HFunc) (lost : NatMap Unit) (L : List (Nat × Operand)) : List (Nat × Operand) :=
+  let S := Licm.stmtsOf f
+  (orderOf f).reverse.foldl (fun L b => b.body.reverse.foldl (fun L sw => match sw.dsts with
+    | [(w, _)] => match L.lookup w with
+      | some (.var r) => match S.find? r with
+        | some (_, sv) =>
+          if decide (shape sw.inst = shape sv.inst) && agreeOps lost L sw.inst.ops sv.inst.ops then
+            L ++ pairEntries lost sw.inst.ops sv.inst.ops
+          else L
+        | none => L
+      | _ => L
+    | _ => L) L) L
+
+/-- The first entry of each value. -/
+def firstEntries (L : List (Nat × Operand)) : List (Nat × Operand) :=
+  (L.foldl (fun (acc : NatMap Unit × List (Nat × Operand)) p =>
+    if (acc.1.find? p.1).isSome then acc else (acc.1.insert p.1 (), p :: acc.2)) (.empty, [])).2.reverse
+
+/-- The first operand a G2c rule gives the statement `s` at `(b, k)`, its operands read through `L`, in scope there. -/
+def ruleTarget (f : HFunc) (D : NatMap Steps.Def) (L : List (Nat × Operand)) (b k : Nat) (s : HStmt) : Option Operand :=
+  if pureOne s.inst then (ruleTargets f L s).findSome? fun o => o.filter (Steps.useOk D f.dom b k ·) else none
+
+/-- A representative of the `pureOne` statement `s` at `(b, k)`: a statement of `f` that `f'` keeps, of one result of `s`'s type, whose
+    instruction is `s`'s read through `L`, in scope there. -/
+def sameTarget (f : HFunc) (D : NatMap Steps.Def) (lost : NatMap Unit) (L : List (Nat × Operand)) (b k : Nat) (s : HStmt) :
+    Option Operand :=
+  match s.dsts with
+  | [(w, ty)] =>
+    if !pureOne s.inst then none else
+    let m := s.inst.mapOps (aliasOp L)
+    (orderOf f).findSome? fun b' => b'.body.findSome? fun sr => match sr.dsts with
+      | [(r, ty')] =>
+        if r != w && decide (ty' = ty) && (lost.find? r).isNone && decide (sr.inst = m) && Steps.useOk D f.dom b k (.var r) then
+          some (.var r)
+        else none
+      | _ => none
+  | _ => none
+
+/-- The entries of the lost statements of one result that have none, in the order of `orderOf`: the first operand a G2c rule gives,
+    else a representative (a statement whose uses are all lost: `v1634 = sub v2145 1`, read only by `v1635 = sub v1634 v2407`). -/
+def fill (f : HFunc) (lost : NatMap Unit) (L : List (Nat × Operand)) : List (Nat × Operand) :=
+  let D := Steps.defsOf f.skel
+  (orderOf f).foldl (fun L b => b.body.zipIdx.foldl (fun L q => match q.1.dsts with
+    | [(w, _)] =>
+      if (lost.find? w).isNone || (L.lookup w).isSome then L
+      else match ruleTarget f D L b.id q.2 q.1 <|> sameTarget f D lost L b.id q.2 q.1 with
+        | some t => L ++ [(w, t)]
+        | none => L
+    | _ => L) L) L
+
+/-- The aliases of a pair: each lost value of `f` that `f'` reads in its place (or that a lost statement reads), with the operand, then
+    the lost statements a G2c rule gives an operand. -/
+def aliasesOf (f f' : HFunc) : List (Nat × Operand) :=
+  let lost := lostOf f f'
+  fill f lost (firstEntries (propagate f lost (useEntries f f')))
+
 /-! ## The entries -/
 
 /-- The aliases `L` of `f`: `f` is in strict SSA form and each entry is `v ↦ var r`, well formed for the classes of G1
-    (`LicmHoist.entryOk`) or for the `pureOne` instructions (`LicmHoist.entryOkBy pureOne`). -/
+    (`LicmHoist.entryOk`) or for the `pureOne` instructions (`LicmHoist.entryOkBy pureOne`), or a G2c rule (`ruleEntryOk`). -/
 def aliasesOkSt (f : HFunc) (L : List (Nat × Operand)) : Bool :=
-  hPre f && L.all fun p => match p.2 with
+  hPre f && L.all fun p => (match p.2 with
     | .var r => entryOk f L p.1 r || entryOkBy pureOne f L p.1 r
-    | .imm .. => false
+    | .imm .. => false) || ruleEntryOk f L p.1 p.2
 
 /-- What `aliasesOkSt` says of each entry. -/
 def GvnWf (f : HFunc) (L : List (Nat × Operand)) : Prop :=
-  ∀ w o, L.lookup w = some o → ∃ r, o = .var r ∧ (EntryWf f L w r ∨ EntryWfBy pureOne f L w r)
+  ∀ w o, L.lookup w = some o → (∃ r, o = .var r ∧ (EntryWf f L w r ∨ EntryWfBy pureOne f L w r)) ∨ RuleWf f L w o
 
 theorem gvnWf_of_aliasesOkSt {f : HFunc} {L : List (Nat × Operand)} (h : aliasesOkSt f L = true) :
     hPre f = true ∧ GvnWf f L := by
   simp only [aliasesOkSt, Bool.and_eq_true, List.all_eq_true] at h
   refine ⟨h.1, fun w o hl => ?_⟩
   have hw := h.2 (w, o) (Steps.mem_of_lookup hl)
-  cases o with
-  | imm bits n => cases hw
-  | var r =>
-    rcases Bool.or_eq_true_iff.mp hw with h1 | h2
-    · exact ⟨r, rfl, .inl (LicmHoist.entryWf_of_entryOk h.1 h1)⟩
-    · exact ⟨r, rfl, .inr (LicmHoist.entryWfBy_of_entryOkBy h.1 h2)⟩
+  rcases Bool.or_eq_true_iff.mp hw with hw | hw
+  · cases o with
+    | imm bits n => cases hw
+    | var r =>
+      rcases Bool.or_eq_true_iff.mp hw with h1 | h2
+      · exact .inl ⟨r, rfl, .inl (LicmHoist.entryWf_of_entryOk h.1 h1)⟩
+      · exact .inl ⟨r, rfl, .inr (LicmHoist.entryWfBy_of_entryOkBy h.1 h2)⟩
+  · exact .inr (ruleWf_of h.1 hw)
 
 theorem GvnWf.locatedDef {f : HFunc} {L : List (Nat × Operand)} (hW : GvnWf f L) : AliasGen.LocatedDef f L :=
   fun w o hl => by
-    obtain ⟨r, rfl, hE | hE⟩ := hW w o hl
+    rcases hW w o hl with ⟨r, rfl, hE | hE⟩ | ⟨b, k, blk, s, ty, hb, hs, hd, -, hdom⟩
     · exact LicmHoist.EntryWfBy.defLocated hE
     · exact LicmHoist.EntryWfBy.defLocated hE
+    · exact ⟨b, k, blk, s, hb, hs, by simp [hd], hdom⟩
 
 /-! ## The aliases, a client of `AliasGen` at `Rel.eqSubV` -/
 
@@ -286,52 +790,323 @@ theorem hid_same (hP : hPre f = true) (hC : AliasGen.Covered f L) {w r : Nat} (h
   have hwe : w' = wv := Option.some.inj hval'
   exact ⟨wv, by simp [hvals, hwe], hev⟩
 
+/-- The value of a variable `y` an instruction read through the aliases names, whose definition `i` is a `pureOne` statement of `f`:
+    `y` is in scope at the statement (`SccpAlias.aliasOp_dom`), so it holds `pureVal` of `i` at the run's state (`DefPoint`). -/
+theorem def_val (hP : hPre f = true) (hC : AliasGen.Covered f L) {b k : Nat} {blk : HBlock} {s : HStmt}
+    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
+    {e : HEnv} {st : H.State} (hd : DefPoint (pureSpec c) f b k e st) {y : Nat} {i : HInst}
+    (hy : Operand.var y ∈ (s.inst.mapOps (aliasOp L)).ops) (hi : defInst f y = some i) (hpi : pureOne i = true) :
+    ∃ Y, e[y]? = some Y ∧ pureVal c e st i = some Y := by
+  rw [RenameDef.ops_mapOps] at hy
+  obtain ⟨a, ha, hu⟩ := List.mem_map.mp hy
+  have hdom := aliasOp_dom hP hC hb hr hs ha hu
+  obtain ⟨by', ky, blky, sy, ty, hby, hsy, hdy, rfl⟩ := defInst_spec hP hi
+  have hsupp : (pureSpec c).supp sy = true := by simp [pureSpec, pureSupp, hdy, hpi]
+  obtain ⟨-, Y, hY, hv⟩ := hd by' ky blky sy hby hsy hsupp y (by simp [hdy]) hdom
+  exact ⟨Y, hY, hv⟩
+
+/-- What the G2c rules read at a statement whose instruction, read through the aliases, is `m`: the values of the variables `m` names
+    that `f` defines by a `pureOne` statement are that statement's `pureVal` at the run's state. -/
+def DefVals (c : H.Ctx) (f : HFunc) (m : HInst) (e : HEnv) (st : H.State) : Prop :=
+  ∀ y i, Operand.var y ∈ m.ops → defInst f y = some i → pureOne i = true → ∃ Y, e[y]? = some Y ∧ pureVal c e st i = some Y
+
+/-- The value of a declared variable is normal. -/
+theorem normal_var {e : HEnv} (hfit : FoldRules.FitAt (tysOf f) c.structs e) {x : Nat} (hx : (tysOf f x).isSome = true)
+    {X : H.Val} (hX : e[x]? = some X) (hs : X.isScalar = true) : Normal X := by
+  obtain ⟨T, hT⟩ := Option.isSome_iff_exists.mp hx
+  exact normal_of_fit (hfit x T X hT hX) hs
+
+theorem const_val {ds : List (Nat × Ty)} {m : HInst} {t : Operand} {e : HEnv} {st st' : H.State} {vals : List H.Val}
+    (h : constOf ds m = some t) (hm : H.stepInst c I e st m = .ok vals st') : ∃ x, vals = [x] ∧ H.evalOp e t = some x := by
+  obtain ⟨p, hp, rfl⟩ := Option.map_eq_some_iff.mp h
+  cases hf : foldOf ⟨ds, m⟩ with
+  | some q =>
+    rw [hf, Option.some_or] at hp
+    cases hp
+    exact ⟨_, (ImmFold.stepInst_fold (s := ⟨ds, m⟩) hf hm).1, rfl⟩
+  | none =>
+    rw [hf, Option.none_or] at hp
+    obtain ⟨op, x, hsi, hw, hn⟩ := BranchPrune.selfOf_inst hp
+    simp only at hsi
+    subst hsi
+    obtain ⟨X, Y, hX, hY, hv⟩ := RangeH.stepInst_cmp hm
+    rw [hX] at hY
+    obtain rfl := Option.some.inj hY
+    refine ⟨_, hv, ?_⟩
+    rw [BranchPrune.cmpEval_self, hw, hn]
+    rfl
+
+theorem evalOp_imm {e : HEnv} {w k : Nat} {B : H.Val} (h : H.evalOp e (.imm w k) = some B) : B = .int w k := by
+  simp only [H.evalOp, Option.some.injEq] at h
+  exact h.symm
+
+/-- The value of a definition `add x k` or `add k x` (an immediate `k`): `binVal` of `x`'s value, a scalar, and `k`. -/
+theorem addOf_val {e : HEnv} {st : H.State} {i : HInst} {w k : Nat} {t : Operand} (ha : addOf f i w k = some t) {Y : H.Val}
+    (hv : pureVal c e st i = some Y) :
+    pureOne i = true ∧ ∃ x X, t = .var x ∧ (tysOf f x).isSome = true ∧ e[x]? = some X ∧ X.isScalar = true ∧
+      (H.binVal st .add X (.int w k) = some Y ∨ H.binVal st .add (.int w k) X = some Y) := by
+  unfold addOf at ha
+  split at ha
+  · rename_i x w' k'
+    split at ha
+    · rename_i hc
+      obtain ⟨rfl, rfl, hx⟩ := hc
+      cases ha
+      obtain ⟨X, B, hX, hXs, hB, hbin⟩ := pureVal_bin hv
+      rw [evalOp_imm hB] at hbin
+      exact ⟨rfl, x, X, rfl, hx, hX, hXs, .inl hbin⟩
+    · cases ha
+  · rename_i w' k' x
+    split at ha
+    · rename_i hc
+      obtain ⟨rfl, rfl, hx⟩ := hc
+      cases ha
+      obtain ⟨B, X, hB, -, hX, hbin⟩ := pureVal_bin hv
+      rw [evalOp_imm hB] at hbin
+      have hXs : X.isScalar = true := by
+        cases X <;> simp_all [H.binVal, H.Val.isScalar, BinOp.generic, H.Val.bits]
+      exact ⟨rfl, x, X, rfl, hx, hX, hXs, .inr hbin⟩
+    · cases ha
+  · cases ha
+
+/-- The value of a definition `sub x k` (an immediate `k`): `binVal` of `x`'s value, a scalar, and `k`. -/
+theorem subOf_val {e : HEnv} {st : H.State} {i : HInst} {w k : Nat} {t : Operand} (ha : subOf f i w k = some t) {Y : H.Val}
+    (hv : pureVal c e st i = some Y) :
+    pureOne i = true ∧ ∃ x X, t = .var x ∧ (tysOf f x).isSome = true ∧ e[x]? = some X ∧ X.isScalar = true ∧
+      H.binVal st .sub X (.int w k) = some Y := by
+  unfold subOf at ha
+  split at ha
+  · rename_i x w' k'
+    split at ha
+    · rename_i hc
+      obtain ⟨rfl, rfl, hx⟩ := hc
+      cases ha
+      obtain ⟨X, B, hX, hXs, hB, hbin⟩ := pureVal_bin hv
+      rw [evalOp_imm hB] at hbin
+      exact ⟨rfl, x, X, rfl, hx, hX, hXs, hbin⟩
+    · cases ha
+  · cases ha
+
+theorem pureOne_of_addOf {i : HInst} {w k : Nat} {t : Operand} (ha : addOf f i w k = some t) : pureOne i = true := by
+  unfold addOf at ha
+  split at ha <;> first | rfl | cases ha
+
+theorem pureOne_of_subOf {i : HInst} {w k : Nat} {t : Operand} (ha : subOf f i w k = some t) : pureOne i = true := by
+  unfold subOf at ha
+  split at ha <;> first | rfl | cases ha
+
+/-- c1: a cancellation by an immediate gives the value of the operand it names. -/
+theorem cancel_val {m : HInst} {t : Operand} {e : HEnv} {st st' : H.State} {vals : List H.Val}
+    (h : cancelOf f m = some t) (hm : H.stepInst c I e st m = .ok vals st') (hD : DefVals c f m e st)
+    (hfit : FoldRules.FitAt (tysOf f) c.structs e) : ∃ x, vals = [x] ∧ H.evalOp e t = some x := by
+  unfold cancelOf at h
+  split at h
+  · rename_i y w k
+    obtain ⟨i, hi, ha⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨Y', B, Z, hY', -, hB, -, hZ, rfl, -⟩ := FoldRules.stepInst_bin_ok.mp hm
+    rw [evalOp_imm hB] at hZ
+    obtain ⟨Y, hY, hv⟩ := hD y i (by simp [HInst.ops, Inst.args]) hi (pureOne_of_addOf ha)
+    obtain ⟨-, x, X, rfl, hx, hX, hXs, hbin⟩ := addOf_val ha hv
+    obtain rfl : Y' = Y := Option.some.inj (hY'.symm.trans hY)
+    exact ⟨X, by rw [binVal_add_sub (normal_var hfit hx hX hXs) hbin hZ], hX⟩
+  · rename_i y w k
+    obtain ⟨i, hi, ha⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨Y', B, Z, hY', -, hB, -, hZ, rfl, -⟩ := FoldRules.stepInst_bin_ok.mp hm
+    rw [evalOp_imm hB] at hZ
+    obtain ⟨Y, hY, hv⟩ := hD y i (by simp [HInst.ops, Inst.args]) hi (pureOne_of_subOf ha)
+    obtain ⟨-, x, X, rfl, hx, hX, hXs, hbin⟩ := subOf_val ha hv
+    obtain rfl : Y' = Y := Option.some.inj (hY'.symm.trans hY)
+    exact ⟨X, by rw [binVal_sub_add (normal_var hfit hx hX hXs) hbin (.inl hZ)], hX⟩
+  · rename_i w k y
+    obtain ⟨i, hi, ha⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨B, Y', Z, hB, -, hY', -, hZ, rfl, -⟩ := FoldRules.stepInst_bin_ok.mp hm
+    rw [evalOp_imm hB] at hZ
+    obtain ⟨Y, hY, hv⟩ := hD y i (by simp [HInst.ops, Inst.args]) hi (pureOne_of_subOf ha)
+    obtain ⟨-, x, X, rfl, hx, hX, hXs, hbin⟩ := subOf_val ha hv
+    obtain rfl : Y' = Y := Option.some.inj (hY'.symm.trans hY)
+    exact ⟨X, by rw [binVal_sub_add (normal_var hfit hx hX hXs) hbin (.inr hZ)], hX⟩
+  · cases h
+
+theorem pureOne_of_addBackOf {i : HInst} {x : Nat} {t : Operand} (ha : addBackOf f i x = some t) : pureOne i = true := by
+  unfold addBackOf at ha
+  split at ha <;> first | rfl | cases ha
+
+/-- c2 and c3s: `sub y x` with `y = add k x` or `add x k` gives `k`, `sub x x` the zero of `x`'s width. -/
+theorem subSelf_val {m : HInst} {t : Operand} {e : HEnv} {st st' : H.State} {vals : List H.Val}
+    (h : subSelfOf f m = some t) (hm : H.stepInst c I e st m = .ok vals st') (hD : DefVals c f m e st)
+    (hfit : FoldRules.FitAt (tysOf f) c.structs e) : ∃ x, vals = [x] ∧ H.evalOp e t = some x := by
+  unfold subSelfOf at h
+  split at h
+  · rename_i y x
+    obtain ⟨Y', X, Z, hY', -, hX, hXs, hZ, rfl, -⟩ := FoldRules.stepInst_bin_ok.mp hm
+    split at h
+    · rename_i hyx
+      subst hyx
+      obtain ⟨N, hN, rfl⟩ := Option.map_eq_some_iff.mp h
+      obtain ⟨T, hT, hTN⟩ := Option.bind_eq_some_iff.mp hN
+      obtain rfl : Y' = X := Option.some.inj (hY'.symm.trans hX)
+      rw [binVal_sub_self hXs hZ, bits_of_fit (hfit y T Y' hT hX) hXs hTN]
+      exact ⟨_, rfl, rfl⟩
+    · obtain ⟨i, hi, ha⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨Y, hY, hv⟩ := hD y i (by simp [HInst.ops, Inst.args]) hi (pureOne_of_addBackOf ha)
+      obtain rfl : Y' = Y := Option.some.inj (hY'.symm.trans hY)
+      unfold addBackOf at ha
+      split at ha
+      · rename_i w k x'
+        split at ha
+        · rename_i hc
+          obtain ⟨rfl, hx⟩ := hc
+          cases ha
+          obtain ⟨B, X', hB, -, hX', hbin⟩ := pureVal_bin hv
+          rw [evalOp_imm hB] at hbin
+          obtain rfl : X' = X := Option.some.inj (hX'.symm.trans hX)
+          exact ⟨_, by rw [binVal_add_sub_r (normal_var hfit hx hX hXs) (.inl hbin) hZ], rfl⟩
+        · cases ha
+      · rename_i x' w k
+        split at ha
+        · rename_i hc
+          obtain ⟨rfl, hx⟩ := hc
+          cases ha
+          obtain ⟨X', B, hX', -, hB, hbin⟩ := pureVal_bin hv
+          rw [evalOp_imm hB] at hbin
+          obtain rfl : X' = X := Option.some.inj (hX'.symm.trans hX)
+          exact ⟨_, by rw [binVal_add_sub_r (normal_var hfit hx hX hXs) (.inr hbin) hZ], rfl⟩
+        · cases ha
+      · cases ha
+  · cases h
+
+/-- c4s: a shift by zero of an integer of `X` (an `IntVars` set) gives the integer. -/
+theorem shift_val {X : List Nat} {m : HInst} {t : Operand} {e : HEnv} {st st' : H.State} {vals : List H.Val}
+    (h : shiftZeroOf f X m = some t) (hm : H.stepInst c I e st m = .ok vals st') (hX : IntVars X e)
+    (hfit : FoldRules.FitAt (tysOf f) c.structs e) : ∃ x, vals = [x] ∧ H.evalOp e t = some x := by
+  have key : ∀ op w x, (op = .shr ∨ op = .shl) → m = .base (.bin op (.imm w 0) (.var x)) →
+      (X.contains x && (tysOf f x).isSome) = true → t = .var x → ∃ v, vals = [v] ∧ H.evalOp e t = some v := by
+    intro op w x hop hme hc ht
+    subst hme ht
+    simp only [Bool.and_eq_true, List.contains_iff_mem] at hc
+    obtain ⟨A, V, Z, hA, -, hV, hVs, hZ, rfl, -⟩ := FoldRules.stepInst_bin_ok.mp hm
+    rw [evalOp_imm hA] at hZ
+    obtain ⟨n, rfl⟩ := hX x hc.1 V hV
+    have hn : n < 2 ^ 256 := by
+      rcases normal_var hfit hc.2 hV hVs with ⟨bits, n', he, hn'⟩ | ⟨b, o, he, -⟩
+      · cases he; exact hn'
+      · cases he
+    exact ⟨_, by rw [binVal_shift_zero hop hn hZ], hV⟩
+  unfold shiftZeroOf at h
+  split at h
+  · rename_i w x
+    split at h
+    · rename_i hc; cases h; exact key .shr w x (.inl rfl) rfl hc rfl
+    · cases h
+  · rename_i w x
+    split at h
+    · rename_i hc; cases h; exact key .shl w x (.inr rfl) rfl hc rfl
+    · cases h
+  · cases h
+
+/-- A statement that gives values and defines `w`, of an entry `w ↦ t` a G2c rule gives: `t`'s value.  The instruction read through
+    the aliases runs as the statement does (`AliasGen.stmt_agree`); each rule reads the definitions of the variables it names
+    (`def_val`), the declared types (`EnvFits`) and the integers of `intSrcs` (`IntVars`). -/
+theorem hid_rule (hP : hPre f = true) (hC : AliasGen.Covered f L) {w : Nat} {t : Operand} (hE : RuleWf f L w t)
+    {b k : Nat} {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+    (hs : blk.body[k]? = some s) {e : HEnv} {st st' : H.State} {vals : List H.Val} (hα : AliasPoint f L b k e)
+    (hd : DefPoint (pureSpec c) f b k e st) (hfit : EnvFits c.structs f e) (hX : IntVars (intSrcs f) e)
+    (hst : HStep c I e st s (.ok vals st')) {j : Nat} (hj : (s.dsts[j]?).map (·.1) = some w) :
+    ∃ x, vals[j]? = some x ∧ H.evalOp e t = some x := by
+  obtain ⟨bw, kw, blkw, sw, ty, hbw, hsw, hdw, hok, -⟩ := hE
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hbw hsw (by simp [hdw]) hb hs (mem_of_idx hj)
+  obtain rfl : j = 0 := by
+    cases j with
+    | zero => rfl
+    | succ j => simp [hdw] at hj
+  suffices h : ∃ x, vals = [x] ∧ H.evalOp e t = some x by
+    obtain ⟨x, rfl, hx⟩ := h
+    exact ⟨x, rfl, hx⟩
+  simp only [ruleOk, Bool.and_eq_true, decide_eq_true_eq] at hok
+  obtain ⟨hp, hmem⟩ := hok
+  have hag := AliasGen.stmt_agree hP hC hb hr hs hα
+  have hm : H.stepInst c I e st (s.inst.mapOps (aliasOp L)) = .ok vals st' := by
+    rw [Cfg.stepInst_mapOps c I st (aliasOp L) s.inst hag]
+    exact stepInst_of_hstep hp hst
+  have hD : DefVals c f (s.inst.mapOps (aliasOp L)) e st := fun y i hy hi hpi => def_val hP hC hb hr hs hd hy hi hpi
+  have hft := fitAt_tysOf hfit
+  simp only [ruleTargets, List.mem_cons, List.not_mem_nil, or_false] at hmem
+  rcases hmem with h | h | h | h | h
+  · exact const_val h.symm hm
+  · obtain ⟨⟨v', o⟩, hid, he⟩ := Option.map_eq_some_iff.mp h.symm
+    obtain rfl : o = t := he
+    obtain ⟨t', op, a, a', hse, hrec⟩ := identR_eq hid
+    have ha : a ∈ s.inst.ops := by rw [hse]; simp [HInst.ops, Inst.args]
+    have ha' : a' ∈ s.inst.ops := by rw [hse]; simp [HInst.ops, Inst.args]
+    rw [hse] at hst
+    exact FoldRules.hid_identity hft (hag a ha) (hag a' ha') hrec hst
+  · exact cancel_val h.symm hm hD hft
+  · exact subSelf_val h.symm hm hD hft
+  · exact shift_val h.symm hm hX hft
+
 /-- A call defines no aliased id. -/
 theorem hid_call (hP : hPre f = true) (hW : GvnWf f L) {b k : Nat} {blk : HBlock} {s : HStmt}
     (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) {g : String} {as : List Operand}
     (hsi : s.inst = .base (.call g as)) {v : Nat} {o : Operand} (hl : L.lookup v = some o)
     (hvm : v ∈ s.dsts.map (·.1)) : False := by
-  obtain ⟨r, rfl, hE | hE⟩ := hW v o hl <;>
+  rcases hW v o hl with ⟨r, rfl, hE | hE⟩ | ⟨bw, kw, blkw, sw, ty, hbw, hsw, hdw, hok, -⟩
   · obtain ⟨bw, kw, blkw, sw, -, -, -, -, _, hbw, hsw, hdw, hcw, -⟩ := hE
     obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hbw hsw (by simp [hdw]) hb hs hvm
     rw [hsi] at hcw
-    simp [classOk, pureOne] at hcw
+    simp [classOk] at hcw
+  · obtain ⟨bw, kw, blkw, sw, -, -, -, -, _, hbw, hsw, hdw, hcw, -⟩ := hE
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hbw hsw (by simp [hdw]) hb hs hvm
+    rw [hsi] at hcw
+    simp [pureOne] at hcw
+  · obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hbw hsw (by simp [hdw]) hb hs hvm
+    simp only [ruleOk, Bool.and_eq_true] at hok
+    have := hok.1
+    rw [hsi] at this
+    simp [pureOne] at this
 
-/-- The definitions of G1's statements (at every state: `hoistVal` reads none), the declared types, and the definitions of the
-    `pureOne` statements at the run's state, along a run: the client of the aliases at `SimInv.eqSubV`.  Through a statement or a
-    call, the pure facts move to the new state first (`DefFacts.defPoint_stab`, with `EnvValid` of the environment before it), then
-    past the statement. -/
-def client (hP : hPre f = true) (hW : GvnWf f L) : AliasGen.ClientV f L c I (AliasGen.SimInv.eqSubV c I) where
-  P b k e st := (∀ st, DefPoint (hoistSpec c f) f b k e st) ∧ EnvFits c.structs f e ∧ DefPoint (pureSpec c) f b k e st
+/-- The definitions of G1's statements (at every state: `hoistVal` reads none), the declared types, the definitions of the
+    `pureOne` statements at the run's state, and the integers of `intSrcs`, along a run: the client of the aliases at
+    `SimInv.eqSubV`.  Through a statement or a call, the pure facts move to the new state first (`DefFacts.defPoint_stab`, with
+    `EnvValid` of the environment before it), then past the statement. -/
+def client (hP : hPre f = true) (hW : GvnWf f L) :
+    AliasGen.ClientV f L c I (AliasGen.SimInv.eqSubV c I) where
+  P b k e st := (∀ st, DefPoint (hoistSpec c f) f b k e st) ∧ EnvFits c.structs f e ∧ DefPoint (pureSpec c) f b k e st ∧
+    IntVars (intSrcs f) e
   stepOk hb hr hs _ hV hd hst hbv _ hadv :=
     ⟨fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.1 _) hbv fun hsupp =>
         let ⟨w, hw, hv⟩ := (hoistSpec c f).run hsupp hd.2.1 hst; ⟨w, hw, hv⟩,
       EnvFits.bindVals (declsNodup_of_hPre hP)
         (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2.1 hbv,
-      DefFacts.defPoint_succ hP hb hr hs (DefFacts.defPoint_stab hd.2.2 hV.1 hadv) hbv fun hsupp => by
+      DefFacts.defPoint_succ hP hb hr hs (DefFacts.defPoint_stab hd.2.2.1 hV.1 hadv) hbv fun hsupp => by
         obtain ⟨w, hw, hv⟩ := (pureSpec c).run hsupp trivial hst
-        exact ⟨w, by rw [(pureSpec c).stab hsupp hV.1 hadv]; exact hw, hv⟩⟩
+        exact ⟨w, by rw [(pureSpec c).stab hsupp hV.1 hadv]; exact hw, hv⟩,
+      intSrcs_step hP hb hs hd.2.2.2 hst hbv⟩
   stepCall hb hr hs _ hV hd hsi hbv _ hadv :=
     ⟨fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.1 _) hbv fun hsupp =>
         (LicmHoist.hoistSpec_not_call hsi hsupp).elim,
       EnvFits.bindVals (declsNodup_of_hPre hP)
         (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2.1 hbv,
-      DefFacts.defPoint_succ hP hb hr hs (DefFacts.defPoint_stab hd.2.2 hV.1 hadv) hbv fun hsupp =>
-        (pureSpec_not_call hsi hsupp).elim⟩
+      DefFacts.defPoint_succ hP hb hr hs (DefFacts.defPoint_stab hd.2.2.1 hV.1 hadv) hbv fun hsupp =>
+        (pureSpec_not_call hsi hsupp).elim,
+      intSrcs_call hP hb hs hsi hd.2.2.2 hbv⟩
   hidStep hb hr hs hα _ hd hst hbv :=
     completes_of_idx hP hW.locatedDef.mix hb hr hs hbv fun w o hl _ hj => by
-      obtain ⟨r, rfl, hE | hE⟩ := hW w o hl
+      rcases hW w o hl with ⟨r, rfl, hE | hE⟩ | hE
       · exact LicmHoist.hid_entry hP (hW.locatedDef.covered hP) hE hb hr hs hα (hd.1 _) hd.2.1 hst hj
-      · exact hid_same hP (hW.locatedDef.covered hP) hE hb hr hs hα hd.2.2 hst hj
+      · exact hid_same hP (hW.locatedDef.covered hP) hE hb hr hs hα hd.2.2.1 hst hj
+      · exact hid_rule hP (hW.locatedDef.covered hP) hE hb hr hs hα hd.2.2.1 hd.2.1 hd.2.2.2 hst hj
   hidCall hb hr hs _ _ _ hsi hbv := completes_of_idx hP hW.locatedDef.mix hb hr hs hbv
     fun _ _ hl _ hj => (hid_call hP hW hb hs hsi hl (mem_of_idx hj)).elim
-  Pb e st prev _ := (∀ st, DefBlk (hoistSpec c f) f e st prev) ∧ EnvFits c.structs f e ∧ DefBlk (pureSpec c) f e st prev
+  Pb e st prev _ := (∀ st, DefBlk (hoistSpec c f) f e st prev) ∧ EnvFits c.structs f e ∧ DefBlk (pureSpec c) f e st prev ∧
+    IntVars (intSrcs f) e
   zero hb hi _ _ hpb he :=
     ⟨fun _ => DefFacts.defPoint_zero hP hb hi (hpb.1 _) he,
       EnvFits.enter (declsNodup_of_hPre hP) (List.mem_of_find?_eq_some hb) hpb.2.1 (by rw [← enter_eq c I]; exact he),
-      DefFacts.defPoint_zero hP hb hi hpb.2.2 he⟩
-  edge hb _ _ _ hd _ := ⟨fun _ => DefFacts.defPoint_edge hb (hd.1 _), hd.2.1, DefFacts.defPoint_edge hb hd.2.2⟩
-  init _ hbv _ := ⟨(fun _ _ hp => by cases hp), EnvFits.entry (I := I) (declsNodup_of_hPre hP) hbv, (fun _ hp => by cases hp)⟩
+      DefFacts.defPoint_zero hP hb hi hpb.2.2.1 he,
+      intSrcs_enter hP hb hpb.2.2.2 he⟩
+  edge hb _ _ _ hd _ := ⟨fun _ => DefFacts.defPoint_edge hb (hd.1 _), hd.2.1, DefFacts.defPoint_edge hb hd.2.2.1, hd.2.2.2⟩
+  init _ hbv _ := ⟨(fun _ _ hp => by cases hp), EnvFits.entry (I := I) (declsNodup_of_hPre hP) hbv, (fun _ hp => by cases hp),
+    intSrcs_init hP hbv⟩
 
 /-- Hop A: the uses of each aliased value replaced by its alias, at `Rel.eqSubV`. -/
 theorem aliasSimV (hP : hPre f = true) (hW : GvnWf f L) (c : H.Ctx) (I : ExecutionEnv) : FuncSimV c I (mapFunc L f) f :=
@@ -439,23 +1214,23 @@ def instKind : HInst → String
 /-- Why the entry `w ↦ o` of `L` is not well formed in `f` (`aliasesOkSt`), as a short reason. -/
 def whyEntry (f : HFunc) (L : List (Nat × Operand)) (p : Nat × Operand) : Option String :=
   let D := Cfg.declsOf f
+  let ok := (match p.2 with
+    | .var r => entryOk f L p.1 r || entryOkBy pureOne f L p.1 r
+    | .imm .. => false) || ruleEntryOk f L p.1 p.2
+  if ok then none else
   match p.2 with
-  | .imm .. => some s!"v{p.1} is replaced by an immediate"
+  | .imm .. => some s!"v{p.1} is replaced by {repr p.2}, which no fold of immediates, comparison of a value with itself, identity or cancellation gives"
   | .var v =>
     match locate f p.1 with
     | none => some s!"v{p.1}, replaced by v{v}, is defined by no statement"
     | some (b, k, sw) =>
       match sw.dsts with
-      | [(_, ty)] =>
+      | [_] =>
         if !(classOk D sw.inst || pureOne sw.inst) then
           some s!"v{p.1}, replaced by v{v}, is {instKind sw.inst}, not a gep of a variable base with immediate indices, a sym_addr, an is_zero of a variable declared narrower than 256 bits, or a pure instruction of one value"
-        else if !f.blocks.any (fun b' => b'.body.any fun sv =>
-            decide (sv.dsts = [(v, ty)]) && decide (sv.inst = sw.inst.mapOps (aliasOp L)) &&
-              (classOk D sw.inst && classOk D sv.inst || pureOne sw.inst && pureOne sv.inst)) then
-          some s!"v{v} is not the same instruction as v{p.1} (another operand, index, symbol or type), so it cannot replace it"
         else if !Steps.useOk (Steps.defsOf f.skel) f.dom b k (.var v) then
           some s!"v{v} is not in scope where v{p.1} is defined (it does not dominate it, or comes after it)"
-        else none
+        else some s!"v{v} is not the same instruction as v{p.1} (another operand, index, symbol or type), nor what an identity, a cancellation by an immediate or a shift by 0 of an integer gives, so it cannot replace it"
       | _ => some s!"v{p.1}, replaced by v{v}, has not exactly one result"
 
 /-- Why `checkFunc structs globals syms f f'` refuses the pair, as a short reason. -/
