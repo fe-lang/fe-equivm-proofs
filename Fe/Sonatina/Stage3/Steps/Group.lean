@@ -225,16 +225,6 @@ def SubCheck.ofUpdateIfFacts (kind : String) (check : H.Object → List HFunc �
     exact soundIf rc ic hc
   why h s := why h s.changed.init s.changed.runtime s.facts
 
-/-- The step kind `kind` is accepted when either of two checkers accepts it (no diagnostic then; else the first's). -/
-def SubCheck.orElse (kind : String) (a b : SubCheck) : SubCheck where
-  kind := kind
-  check h s := a.check h s || b.check h s
-  soundIf rc ic {h s} hc := by
-    rcases Bool.or_eq_true_iff.1 hc with hc | hc
-    · exact a.soundIf rc ic hc
-    · exact b.soundIf rc ic hc
-  why h s := if b.check h s then none else a.why h s
-
 /-- A step is accepted when it lists no function, or the checker for its kind accepts it (a kind with no checker is
     refused), given the object after the step. -/
 def stepOk (scs : List SubCheck) (s : Sub) (h : H.Object) : Bool :=
@@ -281,6 +271,109 @@ def whySteps (scs : List SubCheck) : List Sub → H.Object → Option (String ×
       | some sc => (sc.why (subsBefore ss h) s).map fun (sec, r) => (s.kind, sec, r)
       | none => some (s.kind, s.first.1, s!"{s.first.2}: no checker for the step kind {s.kind}")) <|>
       whySteps scs ss h
+
+/-! ## A step checked one function at a time
+
+A step whose functions need different checkers is accepted by `SubCheck.orElse a b` when each function, as a step of its own, is
+accepted by `a` or by `b`.  The step is split into one step per function (`Sub.perFunction`, the constructor section's functions
+first), and the steps are taken in the order the frame takes the steps of a pass: the object after a step is the object before the
+next (`subsBefore`; `stepsAfter` builds each of them once).  The soundness is the transitivity of the single-function steps',
+whatever relation each of the two checkers concludes at. -/
+
+/-- The step as one step per function, the constructor section's functions first and then the runtime's.  Each has the step's kind and
+    all its facts (a checker finds the facts of a function by its name) and lists its one function. -/
+def Sub.perFunction (s : Sub) : List Sub :=
+  s.changed.init.map (fun f => { s with changed := ⟨[f], []⟩ }) ++
+    s.changed.runtime.map fun f => { s with changed := ⟨[], [f]⟩ }
+
+/-- The steps, each with the object after it, and the object before the first: `h` is the object after the last step, and the object
+    after a step is the object before the next (`subsBefore`).  Each object is built once. -/
+def stepsAfter : List Sub → H.Object → H.Object × List (Sub × H.Object)
+  | [], h => (h, [])
+  | s :: ss, h =>
+    let r := stepsAfter ss h
+    (s.changed.before r.1, (s, r.1) :: r.2)
+
+theorem stepsAfter_fst : ∀ (ss : List Sub) (h : H.Object), (stepsAfter ss h).1 = subsBefore ss h
+  | [], _ => rfl
+  | s :: ss, h => by simp only [stepsAfter, subsBefore, stepsAfter_fst ss h]
+
+/-- The steps are refined as a whole when `ok` accepts each of them, given the object after it, and an accepted step is refined. -/
+theorem stepsAfter_sound (rc ic : ByteArray) (ok : Sub → H.Object → Bool)
+    (hok : ∀ {u : Sub} {h : H.Object}, ok u h = true → ObjRefinesQ rc ic (u.changed.before h) h) :
+    ∀ (ss : List Sub) (h : H.Object), (stepsAfter ss h).2.all (fun p => ok p.1 p.2) = true →
+      ObjRefinesQ rc ic (subsBefore ss h) h
+  | [], h, _ => ObjRefinesQ.refl rc ic h
+  | s :: ss, h, hc => by
+    simp only [stepsAfter, List.all_cons, Bool.and_eq_true, stepsAfter_fst] at hc
+    exact (hok hc.1).trans (stepsAfter_sound rc ic ok hok ss h hc.2)
+
+theorem subsBefore_append (xs ys : List Sub) (h : H.Object) :
+    subsBefore (xs ++ ys) h = subsBefore xs (subsBefore ys h) := by
+  induction xs with
+  | nil => rfl
+  | cons s xs ih => simp only [List.cons_append, subsBefore, ih]
+
+/-- Replacing the functions `f :: fs` is replacing `fs`, then `f`. -/
+theorem _root_.Fe.Sonatina.H.HModule.update_cons (M : HModule) (f : HFunc) (fs : List HFunc) :
+    M.update (f :: fs) = (M.update fs).update [f] := by
+  unfold HModule.update
+  simp only [List.map_map]
+  congr 1
+  refine List.map_congr_left fun g _ => ?_
+  simp only [Function.comp_apply]
+  have hname : ((fs.find? (·.name == g.name)).getD g).name = g.name := by
+    cases hf : fs.find? (·.name == g.name) with
+    | none => rfl
+    | some r => simpa using List.find?_some hf
+  simp only [hname, List.find?_cons, List.find?_nil]
+  cases f.name == g.name <;> simp
+
+theorem _root_.Fe.Sonatina.H.HSection.update_cons (S : HSection) (f : HFunc) (fs : List HFunc) :
+    S.update (f :: fs) = (S.update fs).update [f] := by
+  unfold HSection.update
+  rw [HModule.update_cons]
+
+/-- The functions of the constructor section, one step each, put back one after the other. -/
+theorem subsBefore_inits (s : Sub) :
+    ∀ (fs : List HFunc) (h : H.Object),
+      subsBefore (fs.map fun f => { s with changed := ⟨[f], []⟩ }) h = ⟨h.init.update fs, h.runtime⟩
+  | [], h => by simp [subsBefore]
+  | f :: fs, h => by
+    simp only [List.map_cons, subsBefore, subsBefore_inits s fs h, Pre.Changed.before_eq, HSection.update_nil]
+    rw [HSection.update_cons h.init f fs]
+
+/-- The same for the runtime. -/
+theorem subsBefore_runtimes (s : Sub) :
+    ∀ (fs : List HFunc) (h : H.Object),
+      subsBefore (fs.map fun f => { s with changed := ⟨[], [f]⟩ }) h = ⟨h.init, h.runtime.update fs⟩
+  | [], h => by simp [subsBefore]
+  | f :: fs, h => by
+    simp only [List.map_cons, subsBefore, subsBefore_runtimes s fs h, Pre.Changed.before_eq, HSection.update_nil]
+    rw [HSection.update_cons h.runtime f fs]
+
+/-- The steps of the functions, one after the other, are the step. -/
+theorem subsBefore_perFunction (s : Sub) (h : H.Object) : subsBefore s.perFunction h = s.changed.before h := by
+  simp only [Sub.perFunction, subsBefore_append, subsBefore_runtimes, subsBefore_inits, Pre.Changed.before_eq]
+
+/-- The step kind `kind` is accepted when, for each function it lists, as a step of its own (`Sub.perFunction`) given the object after
+    it, either of two checkers accepts it.  No diagnostic then; else the first function both refuse, with the reason of each. -/
+def SubCheck.orElse (kind : String) (a b : SubCheck) : SubCheck where
+  kind := kind
+  check h s := (stepsAfter s.perFunction h).2.all fun p => a.check p.2 p.1 || b.check p.2 p.1
+  soundIf rc ic {h s} hc := by
+    rw [← subsBefore_perFunction]
+    refine stepsAfter_sound rc ic (fun u h' => a.check h' u || b.check h' u) (fun {u h'} hu => ?_) s.perFunction h hc
+    rcases Bool.or_eq_true_iff.1 hu with hu | hu
+    · exact a.soundIf rc ic hu
+    · exact b.soundIf rc ic hu
+  why h s := (stepsAfter s.perFunction h).2.findSome? fun p =>
+    if a.check p.2 p.1 || b.check p.2 p.1 then none else
+      match a.why p.2 p.1, b.why p.2 p.1 with
+      | some (sec, ra), some (_, rb) => some (sec, s!"{ra} (the other checker: {rb})")
+      | some w, none => some w
+      | none, some w => some w
+      | none, none => some (p.1.first.1, s!"{p.1.first.2}: refused")
 
 /-- The dropped functions of a pass: accepted by `Prune.checkUpdate` for a pass that prunes, and none otherwise. -/
 def dropOk (prune : Bool) (h : H.Object) (d : Prune.Dropped) : Bool :=
@@ -506,7 +599,7 @@ def gepFoldAs (kind : String) : SubCheck :=
   .ofUpdate kind GepFold.checkUpdate GepFold.checkUpdate_sound (whyBoth fun structs _ => GepFold.whyFunc structs)
 
 /-- A step kind checked by `SccpAlias.checkUpdate` (`sccp_fold`: the statements that fold replaced by their constants, the dead ones removed, the
-    zero-index `gep`s made `bitcast`s), or by `GepFold` alone. -/
+    zero-index `gep`s made `bitcast`s), or by `GepFold` alone, each function by one of them. -/
 def sccpFoldAs (kind : String) : SubCheck :=
   .orElse kind (gepFoldAs kind)
     (.ofUpdate kind SccpAlias.checkUpdate SccpAlias.checkUpdate_sound (whyBoth SccpAlias.whyFunc))
@@ -537,7 +630,8 @@ def gvnAs (kind : String) : SubCheck :=
   .ofUpdate kind Gvn.checkUpdate Gvn.checkUpdate_sound Gvn.whyUpdate
 
 /-- A step kind checked by `GvnPrune.checkUpdate` (`gvn_prune`: a branch whose condition has the instruction of an `i1` a dominating `br`
-    edge pins, or compares a value with itself, made the jump it takes), or else by the range claims (`rangePruneAs`). -/
+    edge pins, or compares a value with itself, made the jump it takes), or else by the range claims (`rangePruneAs`), each function
+    by one of them. -/
 def gvnPruneAs (kind : String) : SubCheck :=
   .orElse kind (.ofUpdate kind GvnPrune.checkUpdate GvnPrune.checkUpdate_sound GvnPrune.whyUpdate) (rangePruneAs kind)
 
@@ -558,7 +652,8 @@ def mergeAs (kind : String) : SubCheck :=
 def trivPhiAs (kind : String) : SubCheck :=
   .ofUpdate kind TrivPhi.checkUpdate TrivPhi.checkUpdate_sound (whyBoth TrivPhi.whyFunc)
 
-/-- The block cleanup: the merging and removal of blocks (`Merge`), or the trivial phis it substitutes (`TrivPhi`). -/
+/-- The block cleanup: the merging and removal of blocks (`Merge`), or the trivial phis it substitutes (`TrivPhi`), each function
+    by one of them. -/
 def cleanupAs (kind : String) : SubCheck := .orElse kind (mergeAs kind) (trivPhiAs kind)
 
 /-- A step kind checked by `ReuseWord.checkUpdate` (`reuse_terminal_word_buffers`: a stored word returned or reverted becomes a
@@ -592,7 +687,8 @@ existing checker covers are those the census of `scripts/GroupCensus.lean` found
 | the functions `prune_funcs` drops | `Prune` | the two `prune_funcs` |
 | `reuse_terminal_word_buffers` | `ReuseWord` | `reuse_terminal_word_buffers` (a word returned through a 32-byte buffer becomes `evm_return_word`) |
 
-A step of another kind is refused with its kind as the reason (`<kind>: <function>: no checker for the step kind <kind>`),
+A kind with two checkers (`cfg_cleanup`, `sccp_fold`, `gvn_prune` and `aggregate_scalarize`: `SubCheck.orElse`) takes each function from either: a step
+is accepted when each function it lists is accepted by one of them.  A step of another kind is refused with its kind as the reason (`<kind>: <function>: no checker for the step kind <kind>`),
 and a pass with steps of covered and uncovered kinds accepts the covered ones and refuses at the first uncovered one. -/
 
 /-- `sccp`: the dead code its propagation leaves (`adce`, `AdceNorm`), the empty blocks and trivial phis (`cfg_cleanup`, `Merge`, `TrivPhi`) and the

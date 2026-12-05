@@ -719,6 +719,7 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.Group.subsCheck_sound,
           ``Fe.Sonatina.Stage3.Place.Group.subsCheck_globalsRead,
           ``Fe.Sonatina.Stage3.Place.Group.subsBefore_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.Group.subsBefore_perFunction,
           ``Fe.Sonatina.Stage3.Place.Group.check_sound,
           ``Fe.Sonatina.Stage3.Place.Group.check_globalsRead,
           ``Fe.Sonatina.Stage3.Place.Group.before_of_allEmpty,

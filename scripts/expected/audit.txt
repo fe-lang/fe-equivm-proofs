@@ -379,6 +379,7 @@ Fe.Sonatina.Stage3.Place.Group.check_sound: [Classical.choice, Quot.sound, prope
 Fe.Sonatina.Stage3.Place.Group.dropOk_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Group.globalsRead_before: [propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Group.subsBefore_globalsRead: [propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.Group.subsBefore_perFunction: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Group.subsCheck_globalsRead: [propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Group.subsCheck_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Gvn.Kernel.gvn_funcSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
