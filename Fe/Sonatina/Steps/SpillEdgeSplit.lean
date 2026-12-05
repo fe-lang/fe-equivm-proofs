@@ -8,7 +8,7 @@ input's, entered from the block each predecessor stands for (`ESCtx.lab`), or a 
 jumps: the input stays put, and the new block's havocs are the input's before the block it jumps
 to (`ExecSpBlocks.havoc_front`).  The statements of an input block are the output's, so they are
 lifted by `ExecSpBody.refl_inv`, with the input's definedness invariant (`PointInv`) as the
-invariant; the terminators are related by `approx_runTerm`, as in `Cfg/EdgeSplitMSound.lean`.
+invariant; the terminators are related by `approx_runTerm`.
 -/
 
 namespace Fe.Sonatina
@@ -237,9 +237,10 @@ theorem es_funcSim (hwf : f.wf sig syms = true) (hc : checkEdgeSplit mSyn mPre f
   exact this
 
 theorem edgeSplit_stepSp : StepSp .edgeSplit :=
-  StepSp.of_func fun _ _ _ E f _ s _ hw h hname => by
+  StepSp.of_func fun _ _ _ E f _ s _ _ hw h hname => by
     simp only [Steps.checkFunc, Bool.and_eq_true] at h
-    exact es_funcSim hw h.2 E hname
+    obtain ⟨R, hR⟩ := es_funcSim hw h.2 E hname
+    exact ⟨R, fun Cl' Cl hcl _ => hR Cl' Cl hcl⟩
 
 end edgeSplit
 

@@ -3,7 +3,7 @@ import Fe.Sonatina.Steps.SpillSteps
 /-!
 # `coalesce_copies` on `ExecSp`
 
-The simulation of `Steps/CoalesceSound.lean` against runs with havocs: `kc_stmts_sp` takes a
+The simulation of the input by the output, against runs with havocs: `kc_stmts_sp` takes a
 derivation of the output block's statements to one of the input's.  A statement both blocks keep
 steps on both, its calls answered by `CallLift`.  A window of the input's loads and stores is
 the output's kept arithmetic and its `mcopy`: the output's havocs inside it move to its start
@@ -464,9 +464,10 @@ theorem kc_funcSim (hwf : f.wf sig syms = true) (F : KFacts f f') (E : SpEnv) :
       · simp at he₀⟩⟩
 
 theorem coalesceCopies_stepSp : StepSp .coalesceCopies :=
-  StepSp.of_func fun _ _ _ E f _ s _ hw h hname => by
+  StepSp.of_func fun _ _ _ E f _ s _ _ hw h hname => by
     simp only [Steps.checkFunc, Bool.and_eq_true] at h
-    exact kc_funcSim hw (checkCoalesce_facts h.2) E hname
+    obtain ⟨R, hR⟩ := kc_funcSim hw (checkCoalesce_facts h.2) E hname
+    exact ⟨R, fun Cl' Cl hcl _ => hR Cl' Cl hcl⟩
 
 end coalesce
 

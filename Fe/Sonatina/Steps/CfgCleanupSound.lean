@@ -1,9 +1,9 @@
 import Fe.Sonatina.Steps.Validate
 
 /-!
-# `cfg_cleanup` is sound
+# `cfg_cleanup`: the facts of the check
 
-The simulation (`CCtx.R`): the output at block `b` entered from output block `p'` against the
+What the simulation on `ExecSp` (`SpillCfgCleanup.lean`) rests on.  The simulation (`CR`): the output at block `b` entered from output block `p'` against the
 input at `b` entered from the last block `q` of the input's path (the end of `p'`'s chain or a
 tunnel block), with
 
@@ -19,9 +19,9 @@ tunnel block), with
   takes from `q`.
 
 One output block runs its chain's statements against the input's blocks of the chain, the input
-stepping alone through each link's terminator, tunnel blocks and the next block's phis, all
-total (`Fol`, a simulation of one output computation against the input's remaining run).  A
-statement whose operands `σ` rewrites reads, in the input, values equal to them by the invariant.
+stepping alone through each link's terminator, tunnel blocks and the next block's phis.  A
+statement whose operands `σ` rewrites reads, in the input, values equal to them by the invariant
+(`hat_congr`).
 -/
 
 namespace Fe.Sonatina.Steps
@@ -419,80 +419,6 @@ theorem envSub_enter_gone (F : CCFacts O f f') {e' env e₂ : Env} (hes : EnvSub
     rw [h] at this; cases this
   · rw [hid, hno] at hob; cases hob
 
-/-- From a slot target, the input runs through the tunnel blocks the check walked, to the state
-    entering the output's target, keeping the invariants; the operands there read as `θ'` says at
-    the slot's block's end. -/
-theorem walk_run {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
-    (F : CCFacts O f f') (o : Oracle) (c : Ctx) {d' : Nat} {e' e₀ : Env} (hds : DomSub f' e') :
-    ∀ (n : Nat) (θ : Operand → Operand) (r t : Nat) (env : Env) (q : Nat)
-      (θ' : Operand → Operand), (CCtx.of O f f').walk d' n θ r t = some (q, θ') →
-      BlockInv f (domTree f) (env, some r, t) → PointTPI (CCtx.of O f f') f env r →
-      (CCtx.of O f f').live r = true → (CCtx.of O f f').cutAt r = false → EnvSub e' env →
-      (∀ a, opVal env a = opVal e₀ (θ a)) →
-      ∃ env₁, (∀ I w, (runFrom o c f (env, some r, t)).exec I w =
-          (runFrom o c f (env₁, some q, d')).exec I w) ∧
-        BlockInv f (domTree f) (env₁, some q, d') ∧ PointTPI (CCtx.of O f f') f env₁ q ∧
-        (CCtx.of O f f').live q = true ∧ (CCtx.of O f f').cutAt q = false ∧ EnvSub e' env₁ ∧
-        ∀ a, opVal env₁ a = opVal e₀ (θ' a)
-  | 0, _, _, _, _, _, _, hw, _, _, _, _, _, _ => by simp [CCtx.walk] at hw
-  | n + 1, θ, r, t, env, q, θ', hw, hi, ht, hl, hc, hes, hθ => by
-    unfold CCtx.walk at hw
-    split at hw
-    · next htd =>
-      simp only [beq_iff_eq] at htd
-      simp only [Option.some.injEq, Prod.mk.injEq] at hw
-      obtain ⟨rfl, rfl⟩ := hw
-      subst htd
-      exact ⟨env, fun _ _ => rfl, hi, ht, hl, hc, hes, hθ⟩
-    · cases htn : (CCtx.of O f f').tunnel t with
-      | none => rw [htn] at hw; cases hw
-      | some p =>
-      rcases p with ⟨tb, t₂⟩
-      rw [htn] at hw
-      obtain ⟨htb, hbody, hno, hlt, hterm⟩ := tunnel_spec htn
-      have hmem := List.mem_of_find?_eq_some htb
-      obtain ⟨e₂, he₂⟩ := enter_total hwf F.ssa hi htb
-      have hpz : PointInv f (domTree f) t 0 e₂ := returns_lift_some
-        (by rw [← he₂, ← enter_eq]; exact point_zero hwf F.valid hi htb)
-      have hbi : BlockInv f (domTree f) (e₂, some t, t₂) :=
-        blockInv_of_point F.valid htb hi.2.2.1 (by rw [hbody]; exact hpz)
-          (by rw [hterm]; exact List.mem_singleton_self _)
-      have htp := tpi_enter hwf F hi ht hl hc htb he₂
-      have hct : (CCtx.of O f f').cutAt t = false := by
-        simp only [CCtx.cutAt, CCtx.find_B, htb, Option.any_some, cut, trimIdx, hbody,
-          List.findIdx?_nil, Option.isSome_none]
-      have hes₂ := envSub_enter_gone F hes hds htb hlt hno he₂
-      have hθ₂ : ∀ a, opVal e₂ a = opVal e₀ (CCtx.through θ tb r a) := by
-        obtain ⟨vals, hF2, hlen, rfl⟩ := enterOpt_spec he₂
-        have hU := UniqueDefs.of_ssa F.ssa
-        intro a
-        cases a with
-        | var w =>
-          simp only [CCtx.through]
-          cases hfd : tb.phis.find? (·.dst == w) with
-          | none =>
-            show (List.foldl bindStep env _)[w]? = _
-            rw [fold_get_not _ _ _ (by
-              rw [enter_keys hlen]
-              intro hm
-              obtain ⟨φ, hφ, e⟩ := List.mem_map.mp hm
-              have := List.find?_eq_none.mp hfd φ hφ
-              simp [e] at this)]
-            exact hθ (.var w)
-          | some φ =>
-            have hφ := List.mem_of_find?_eq_some hfd
-            have hφd : φ.dst = w := by simpa using List.find?_some hfd
-            obtain ⟨ao, val, hinc, hov, hget⟩ := enter_val hF2 hlen (hU.phis hmem) hφ
-            simp only [hinc]
-            show (List.foldl bindStep env _)[w]? = _
-            rw [← hφd, hget, ← hθ ao, hov,
-              ((Func.wf_words hwf).2 tb hmem).1 φ hφ, phi_val_word hwf hmem hφ (inc_mem hinc)
-                hi.1 hov]
-        | imm bits v => exact hθ (.imm bits v)
-      obtain ⟨env₁, hex, hrest⟩ :=
-        walk_run hwf F o c hds n _ t t₂ e₂ q θ' hw hbi htp hlt hct hes₂ hθ₂
-      exact ⟨env₁, fun I w => (jump_step o c htb hbody hterm he₂ I w).trans (hex I w), hrest⟩
-
 end run
 
 /-! ## One output block against the input -/
@@ -520,70 +446,6 @@ def CR (O : Option (List Summary)) (f f' : Func) (s' s : BState) : Prop :=
       ∃ p' q, s'.2.1 = some p' ∧ s.2.1 = some q ∧ (CCtx.of O f f').live q = true ∧
         (CCtx.of O f f').cutAt q = false ∧ PointTPI (CCtx.of O f f') f s.1 q ∧
         PhiRel f f' s'.1 s.1 p' q s.2.2)
-
-/-- Where the input's remaining run `y` stands once output block `b` ends with `n`. -/
-def Qs (o : Oracle) (c : Ctx) (O : Option (List Summary)) (f f' : Func) (b : Nat) :
-    Next → FeM (List Val) → Prop
-  | .goto e d, y => ∃ t, (∀ I w, y.exec I w = (runFrom o c f t).exec I w) ∧ CR O f f' (e, some b, d) t
-  | .done v, y => y = pure v
-
-/-- Statements of an input block against the same statements through `σ` in the output. -/
-theorem stmts_fol {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
-    (F : CCFacts O f f') {o : Oracle} (ho : Oracle.Mono o) (hoi : o.IntRet) (c : Ctx) {b : Nat}
-    {blk : Block} (hb : f.block? b = some blk) {ob : Block} (hob : ob ∈ f'.blocks)
-    (K : Env → FeM (List Val)) :
-    ∀ n k e' e, k + n ≤ blk.body.length →
-      (∀ s ∈ (blk.body.drop k).take n, s.mapOps (CCtx.of O f f').hat ∈ ob.body) →
-      Mid O f f' e' e b k →
-      Fol (fun e₂' y₁ => ∃ e₂, y₁ = K e₂ ∧ Mid O f f' e₂' e₂ b (k + n))
-        (runBodyO o c e' (((blk.body.drop k).take n).map (Stmt.mapOps (CCtx.of O f f').hat)))
-        (runBodyO o c e ((blk.body.drop k).take n) >>= K)
-  | 0, k, e', e, _, _, hm => by
-    simp only [List.take_zero, List.map_nil, runBodyO, pure_bind, Nat.add_zero]
-    exact Fol.pure ⟨e, rfl, hm⟩
-  | n + 1, k, e', e, hk, hin, hm => by
-    have hmem := List.mem_of_find?_eq_some hb
-    have hid : blk.id = b := by simpa using List.find?_some hb
-    have hlt : k < blk.body.length := by omega
-    have hs : blk.body[k]? = some blk.body[k] := List.getElem?_eq_getElem hlt
-    have hdt : (blk.body.drop k).take (n + 1) = blk.body[k] :: (blk.body.drop (k + 1)).take n := by
-      rw [List.drop_eq_getElem_cons hlt, List.take_succ_cons]
-    rw [hdt] at hin ⊢
-    generalize blk.body[k] = s at hs hin
-    obtain ⟨hes, hds, hpi, htp, hr⟩ := hm
-    have hsob : s.mapOps (CCtx.of O f f').hat ∈ ob.body := hin s (List.mem_cons_self ..)
-    have hmach : (s.mapOps (CCtx.of O f f').hat).inst.machine = true :=
-      Func.machine_of_mem F.machine' hob _ hsob
-    have hsm : s.inst.machine = true :=
-      Func.machine_block (Func.wf_machine hwf) hb s (List.mem_of_getElem? hs)
-    have hcong : ∀ a ∈ s.inst.args, opVal e ((CCtx.of O f f').hat a) = opVal e a := fun a ha =>
-      hat_congr hwf F htp (hid ▸ (ssa_block F.ssa hmem (hid ▸ hr)).2.1 k s hs a ha)
-    have happ : Approx Eq (runStmtO o c e' (s.mapOps (CCtx.of O f f').hat)) (runStmtO o c e s) := by
-      rw [← runStmtO_mapOps o c s hcong]
-      exact Approx.runStmtO_sub ho hes hpi.1.int _ hmach
-    simp only [List.map_cons, runBodyO, bind_assoc]
-    refine Fol.bind (Fol.approx (Approx.strengthen happ (returns_runStmtO hoi c hpi.1.int hsm))
-      (Q := fun vals y₁ => IntVals vals ∧ y₁ = (Fe.Sonatina.bind e s.dsts vals >>= fun e₁ =>
-        runBodyO o c e₁ ((blk.body.drop (k + 1)).take n) >>= K))
-      fun a' a ⟨h1, h2⟩ => ⟨h1 ▸ h2, h1 ▸ rfl⟩) ?_
-    rintro vals y₁ ⟨hiv, rfl⟩
-    refine Fol.bind (Fol.approx (bind_rel e' e s.dsts vals)
-      (Q := fun e₁' y₂ => ∃ e₁, y₂ = (runBodyO o c e₁ ((blk.body.drop (k + 1)).take n) >>= K) ∧
-        Mid O f f' e₁' e₁ b (k + 1)) fun a' a ⟨hl, h1, h2⟩ => ⟨a, rfl, ?_⟩) ?_
-    · subst h1 h2
-      refine ⟨EnvSub.fold hes _, fun k' hk' => ?_, point_succ' hwf hb hs hpi hiv hl,
-        tpi_stmt hwf F hb hr hs htp _ fun y hy => (List.of_mem_zip hy).1, hr⟩
-      obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hk'
-      rcases fold_get_cases _ _ _ _ hv with ⟨x, hx, rfl, _⟩ | ⟨he, _⟩
-      · obtain ⟨j, hj⟩ := List.getElem?_of_mem hsob
-        exact defsOf_isSome (stmt_def hob hj (List.of_mem_zip hx).1)
-      · exact hds k' (by rw [he]; rfl)
-    · rintro e₁' y₂ ⟨e₁, rfl, hm₁⟩
-      have := stmts_fol hwf F ho hoi c hb hob K n (k + 1) e₁' e₁ (by omega)
-        (fun s' hs' => hin s' (List.mem_cons_of_mem _ hs')) hm₁
-      refine Fol.mono this fun a y h => ?_
-      rw [show k + (n + 1) = k + 1 + n by omega]
-      exact h
 
 theorem arrive_spec {X : CCtx} {b cm k d' : Nat} {θ : Operand → Operand} {q : Nat}
     (h : X.arrive b cm k d' θ q = true) :
@@ -615,63 +477,6 @@ theorem arrive_spec {X : CCtx} {b cm k d' : Nat} {θ : Operand → Operand} {q :
         exact ⟨φ, List.mem_of_find?_eq_some hφ, by simpa using List.find?_some hφ, hty, a, ha,
           hrest.1, hrest.2⟩
 
-/-- The last block's terminator against the output's: each slot through its tunnel blocks to
-    a state related to the output's target. -/
-theorem term_fol {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
-    (F : CCFacts O f f') (o : Oracle) (c : Ctx) {ob : Block} {cm : Nat} {cmb : Block}
-    (hcm : f.block? cm = some cmb) (hlive : (CCtx.of O f f').live cm = true)
-    (htrim : trimIdx O cmb = none)
-    (ht : termRel (fun d' d => (CCtx.of O f f').slotOk ob.id cmb.id cmb.body.length d' d) ob.term
-      (cmb.term.mapOps (CCtx.of O f f').hat) = true)
-    {e' e : Env} (hm : Mid O f f' e' e cm cmb.body.length) :
-    Fol (Qs o c O f f' ob.id) (runTerm e' ob.term) (runTerm e cmb.term >>= fun
-      | .goto e d => runFrom o c f (e, some cm, d)
-      | .done v => pure v) := by
-  obtain ⟨hes, hds, hpi, htp, hr⟩ := hm
-  have hmem := List.mem_of_find?_eq_some hcm
-  have hid : cmb.id = cm := by simpa using List.find?_some hcm
-  have hcong : ∀ a ∈ cmb.term.args, opVal e ((CCtx.of O f f').hat a) = opVal e a := fun a ha =>
-    hat_congr hwf F htp (hid ▸ (ssa_block F.ssa hmem (hid ▸ hr)).2.2 a ha)
-  have hdef : ∀ op ∈ (cmb.term.mapOps (CCtx.of O f f').hat).args, ∃ v, intVal e op = some v := by
-    rw [Term.args_mapOps]
-    intro op hop
-    obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hop
-    obtain ⟨n, hn⟩ := term_defined hwf F.ssa hcm hr hpi a ha
-    exact ⟨_, by unfold intVal at hn ⊢; rw [hcong a ha]; exact hn⟩
-  have happ := approx_runTerm _ hes ob.term _ ht hdef
-  rw [runTerm_mapOps _ hcong] at happ
-  have happ2 := Approx.strengthen happ (returns_runTerm hpi.1.int cmb.term)
-  refine Fol.approx happ2 fun n' n ⟨hn, hok⟩ => ?_
-  rcases n' with ⟨ea, d'⟩ | v' <;> rcases n with ⟨eb, d⟩ | v <;> simp only [NextTgt] at hn
-  · obtain ⟨⟨hea, heb⟩, hslot⟩ := hn
-    subst ea eb
-    obtain ⟨_, hd⟩ := hok
-    unfold CCtx.slotOk at hslot
-    rcases hw : (CCtx.of O f f').walk d' (CCtx.of O f f').fuel id cmb.id d with _ | ⟨q, θ⟩
-    · rw [hw] at hslot; cases hslot
-    rw [hw] at hslot
-    dsimp only at hslot
-    rw [hid] at hw
-    have hbi := blockInv_of_point F.valid hcm hr hpi hd
-    have hcc : (CCtx.of O f f').cutAt cm = false := by
-      simp only [CCtx.cutAt, CCtx.find_B, hcm, Option.any_some, cut]
-      show (trimIdx O cmb).isSome = false
-      rw [htrim]; rfl
-    obtain ⟨env₁, hex, hbi₁, htp₁, hl₁, hc₁, hes₁, hθ⟩ :=
-      walk_run hwf F o c hds _ id cm d e q θ hw hbi htp hlive hcc hes fun _ => rfl
-    obtain ⟨_, _, hall⟩ := arrive_spec hslot
-    refine ⟨(env₁, some q, d'), hex, rfl, hes₁, hds, hbi₁,
-      Or.inr ⟨ob.id, q, rfl, rfl, hl₁, hc₁, htp₁, ?_⟩⟩
-    intro ob₂ hob₂ φ' hφ' val hval
-    obtain ⟨ib, hib, hph⟩ := hall ob₂ (by rw [CCtx.find_B']; exact hob₂)
-    obtain ⟨o', ho', hov'⟩ := Option.bind_eq_some_iff.mp hval
-    obtain ⟨φ, hφ, hdst, hty, a, ha, rfl, huse⟩ := hph φ' hφ' o' ho'
-    refine ⟨ib, φ, by rw [← CCtx.find_B O f f']; exact hib, hφ, hdst, hty, ?_⟩
-    rw [ha, Option.bind_some, hθ a, ← hat_congr hwf F htp (hid ▸ huse)]
-    exact hes.opVal hov'
-  · subst hn
-    rfl
-
 theorem linkOk_spec {X : CCtx} {c n : Nat} (h : X.linkOk c n = true) :
     X.live c = true ∧ (∃ cb, X.B.find? c = some cb ∧ cut X.O cb = false ∧
       termRel (X.linkTo c) (.jump n) cb.term = true) ∧ X.B'.find? n = none := by
@@ -702,140 +507,6 @@ theorem linksOk_block {X : CCtx} {c n : Nat} {rest : List Nat}
     simp only [CCtx.linksOk, Bool.and_eq_true] at h
     obtain ⟨nb, hnb, _⟩ := (linkOk_spec h.2.1).2.1
     exact ⟨nb, hnb⟩
-
-theorem callsNoRet_mapOps (O : Option (List Summary)) (g : Operand → Operand) (s : Stmt) :
-    callsNoRet O (s.mapOps g) = callsNoRet O s := by
-  rcases s with ⟨_, i⟩
-  cases i <;> rfl
-
-/-- An output block's chain against the input's run from its first block. -/
-theorem chain_fol {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
-    (F : CCFacts O f f') {o : Oracle} (ho : Oracle.Mono o) (hoi : o.IntRet) (hnr : NoRetHolds O o)
-    (c : Ctx) {ob : Block}
-    (hob : ob ∈ f'.blocks) :
-    ∀ (ch : List Nat) (cid : Nat) (cb : Block), f.block? cid = some cb →
-      (CCtx.of O f f').linksOk (cid :: ch) = true → ∀ cmb : Block,
-      ((cid :: ch).getLast? >>= (CCtx.of O f f').B.find?) = some cmb →
-      (CCtx.of O f f').termOk ob cmb = true →
-      (∀ s ∈ (CCtx.of O f f').chainBody (cid :: ch), s.mapOps (CCtx.of O f f').hat ∈ ob.body) →
-      ∀ e' e, Mid O f f' e' e cid 0 →
-      Fol (Qs o c O f f' ob.id)
-        (runBodyO o c e' (((CCtx.of O f f').chainBody (cid :: ch)).map
-          (Stmt.mapOps (CCtx.of O f f').hat)) >>= fun e₂' => runTerm e₂' ob.term)
-        (inRun o c f cid cb e) := by
-  intro ch
-  induction ch with
-  | nil =>
-    intro cid cb hcb hlinks cmb hlast hterm hin e' e hm
-    simp only [List.getLast?_singleton, Option.bind_eq_bind, Option.bind_some, CCtx.find_B, hcb,
-      Option.some.injEq] at hlast
-    subst hlast
-    have hcbody : (CCtx.of O f f').chainBody [cid] = (CCtx.of O f f').lastBody cb := by
-      simp only [CCtx.chainBody, CCtx.find_B, hcb, Option.map_some, Option.getD_some]
-    rw [hcbody] at hin ⊢
-    unfold inRun
-    unfold CCtx.lastBody at hin ⊢
-    unfold CCtx.termOk at hterm
-    cases htr : trimIdx (CCtx.of O f f').O cb with
-    | some k =>
-      simp only [htr] at hin hterm ⊢
-      simp only [decide_eq_true_eq] at hterm
-      obtain ⟨hk, hck, _⟩ := List.findIdx?_eq_some_iff_getElem.mp htr
-      have hsplit : runBodyO o c e cb.body = runBodyO o c e (cb.body.take (k + 1)) >>= fun e =>
-          runBodyO o c e (cb.body.drop (k + 1)) := by
-        rw [← runBodyO_append, List.take_append_drop]
-      rw [hsplit, bind_assoc]
-      have := stmts_fol hwf F ho hoi c hcb hob (fun e => runBodyO o c e (cb.body.drop (k + 1)) >>=
-          fun e => runTerm e cb.term >>= fun
-            | .goto e d => runFrom o c f (e, some cid, d)
-            | .done v => pure v) (k + 1) 0 e' e (by omega) (by simpa using hin) hm
-      simp only [List.drop_zero] at this
-      -- The output stops at the call to the claimed-noreturn function: it never reaches its
-      -- `unreachable`.
-      have hmk : cb.body[k] ∈ cb.body.take (k + 1) := by
-        rw [List.mem_iff_getElem]
-        exact ⟨k, by rw [List.length_take]; omega, by rw [List.getElem_take]⟩
-      refine Fol.bind (Fol.strengthen this (noRet_runBodyO hnr c e' _
-        ⟨_, List.mem_map_of_mem hmk, by rw [callsNoRet_mapOps]; exact hck⟩)) fun _ _ h => h.2.elim
-    | none =>
-      simp only [htr] at hin hterm ⊢
-      have := stmts_fol hwf F ho hoi c hcb hob (fun e => runTerm e cb.term >>= fun
-            | .goto e d => runFrom o c f (e, some cid, d)
-            | .done v => pure v) cb.body.length 0 e' e (by omega) (by simpa using hin) hm
-      simp only [List.drop_zero, List.take_length] at this
-      refine Fol.bind this fun e₂' y₁ ⟨e₂, hy, hm₂⟩ => ?_
-      subst hy
-      simp only [Nat.zero_add] at hm₂
-      exact term_fol hwf F o c hcb (linksOk_live hlinks) (htr : trimIdx O cb = none) hterm hm₂
-  | cons n ch ih =>
-    intro cid cb hcb hlinks cmb hlast hterm hin e' e hm
-    have hlinks' := hlinks
-    simp only [CCtx.linksOk, Bool.and_eq_true] at hlinks'
-    obtain ⟨hlink, hrest⟩ := hlinks'
-    obtain ⟨hlc, ⟨cb', hcb', hcut, hrel⟩, hno⟩ := linkOk_spec hlink
-    rw [CCtx.find_B, hcb] at hcb'
-    cases hcb'
-    rw [CCtx.find_B'] at hno
-    obtain ⟨nb, hnb⟩ := linksOk_block hlinks hlast
-    rw [CCtx.find_B] at hnb
-    have hcbody : (CCtx.of O f f').chainBody (cid :: n :: ch) =
-        cb.body ++ (CCtx.of O f f').chainBody (n :: ch) := by
-      simp only [CCtx.chainBody, CCtx.find_B, hcb, Option.map_some, Option.getD_some]
-    rw [hcbody] at hin
-    rw [hcbody, List.map_append, runBodyO_append, bind_assoc]
-    unfold inRun
-    have := stmts_fol hwf F ho hoi c hcb hob (fun e => runTerm e cb.term >>= fun
-          | .goto e d => runFrom o c f (e, some cid, d)
-          | .done v => pure v) cb.body.length 0 e' e (by omega)
-      (by simpa using fun s hs => hin s (List.mem_append_left _ hs)) hm
-    simp only [List.drop_zero, List.take_length] at this
-    refine Fol.bind this fun e₁' y₁ ⟨e₁, hy, hm₁⟩ => ?_
-    subst hy
-    simp only [Nat.zero_add] at hm₁
-    obtain ⟨hes₁, hds₁, hpi₁, htp₁, hr₁⟩ := hm₁
-    have hmem := List.mem_of_find?_eq_some hcb
-    have hdef : ∀ op ∈ cb.term.args, ∃ v, intVal e₁ op = some v := fun op hop => by
-      obtain ⟨k, hk⟩ := term_defined hwf F.ssa hcb hr₁ hpi₁ op hop
-      exact ⟨_, hk⟩
-    have happ := Approx.strengthen (Approx.pure_left
-      (approx_runTerm _ (EnvSub.refl e₁) (.jump n) cb.term hrel hdef))
-      (returns_runTerm hpi₁.1.int cb.term)
-    rw [show (runBodyO o c e₁' ((CCtx.of O f f').chainBody (n :: ch) |>.map
-        (Stmt.mapOps (CCtx.of O f f').hat)) >>= fun e₂' => runTerm e₂' ob.term) =
-        (runTerm e₁ (.jump n) >>= fun _ => runBodyO o c e₁' ((CCtx.of O f f').chainBody (n :: ch)
-          |>.map (Stmt.mapOps (CCtx.of O f f').hat)) >>= fun e₂' => runTerm e₂' ob.term) by
-      simp only [runTerm, pure_bind]]
-    refine Fol.bind (Fol.approx happ (Q := fun _ y₂ => ∃ d, y₂ = runFrom o c f (e₁, some cid, d) ∧
-        d ∈ cb.term.succs ∧ (CCtx.of O f f').linkTo cid n d = true) fun n' n0 ⟨hn, hok⟩ => ?_) ?_
-    · obtain ⟨hn, hn'⟩ := hn
-      subst hn'
-      rcases n0 with ⟨eb, d⟩ | v <;> simp only [NextTgt] at hn
-      obtain ⟨⟨_, heb⟩, hld⟩ := hn
-      subst eb
-      obtain ⟨_, hd⟩ := hok
-      exact ⟨d, rfl, hd, hld⟩
-    rintro _ y₂ ⟨d, rfl, hd, hld⟩
-    unfold CCtx.linkTo at hld
-    rcases hw : (CCtx.of O f f').walk n (CCtx.of O f f').fuel id cid d with _ | ⟨q, θ⟩
-    · rw [hw] at hld; cases hld
-    rw [hw] at hld
-    simp only [Option.any_some, Bool.and_eq_true, Bool.not_eq_true'] at hld
-    have hbi := blockInv_of_point F.valid hcb hr₁ hpi₁ hd
-    have hcc : (CCtx.of O f f').cutAt cid = false := by
-      simp only [CCtx.cutAt, CCtx.find_B, hcb, Option.any_some]; exact hcut
-    obtain ⟨env₂, hex, hbi₂, htp₂, hl₂, hc₂, hes₂, _⟩ :=
-      walk_run hwf F o c hds₁ _ id cid d e₁ q θ hw hbi htp₁ hlc hcc hes₁ fun _ => rfl
-    obtain ⟨e₃, he₃⟩ := enter_total hwf F.ssa hbi₂ hnb
-    refine Fol.congr (fun I w => (hex I w).trans (by rw [runFrom_enter o c hnb])) ?_
-    rw [enter_eq, he₃]
-    refine Fol.total (P := fun x => x = e₃) (Total.lift rfl rfl) fun x hx => ?_
-    rw [hx]
-    have hpz : PointInv f (domTree f) n 0 e₃ := returns_lift_some
-      (by rw [← he₃, ← enter_eq]; exact point_zero hwf F.valid hbi₂ hnb)
-    refine ih n nb hnb hrest cmb (by simpa using hlast) hterm
-      (fun s hs => hin s (List.mem_append_right _ hs)) e₁' e₃
-      ⟨envSub_enter_gone F hes₂ hds₁ hnb (linksOk_live hrest) hno he₃, hds₁, hpz,
-        tpi_enter hwf F hbi₂ htp₂ hl₂ hc₂ hnb he₃, hbi₂.2.2.1⟩
 
 end sim
 
@@ -940,88 +611,6 @@ theorem enter_rel {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
         exact defsOf_isSome (phi_def hobm (List.of_mem_zip hz).1)
       · exact hds k (by rw [he]; rfl)
 
-/-- One output block against the input's run from a related state. -/
-theorem block_fol {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
-    (F : CCFacts O f f') {o : Oracle} (ho : Oracle.Mono o) (hoi : o.IntRet) (hnr : NoRetHolds O o)
-    (c : Ctx)
-    {s' s : BState} (hR : CR O f f' s' s) :
-    Fol (Qs o c O f f' s'.2.2) (stepBlock o c f' s'.1 s'.2.1 s'.2.2) (runFrom o c f s) := by
-  obtain ⟨env', prev', b⟩ := s'
-  obtain ⟨env, prev, b'⟩ := s
-  obtain ⟨hbb, hes, hds, hbi, hprev⟩ := hR
-  simp only at hbb hes hds hbi hprev ⊢
-  subst hbb
-  unfold stepBlock
-  cases hob : f'.block? b with
-  | none => exact Fol.stuck
-  | some ob =>
-  dsimp only
-  have hobm := List.mem_of_find?_eq_some hob
-  have hobid : ob.id = b := by simpa using List.find?_some hob
-  obtain ⟨c0, rest, cmb, hc0, hlinks, hlast, _, hbody, hterm⟩ := blockOk_spec (F.blocks ob hobm)
-  rw [CCtx.find_B, hobid] at hc0
-  rw [hobid] at hlinks hlast hbody
-  rw [runFrom_enter o c hc0]
-  refine Fol.bind (Fol.approx (enter_rel hwf F hob hc0 (linksOk_live hlinks) hes hds hbi hprev)
-    (Q := fun e₁' y => ∃ e₁, y = inRun o c f b c0 e₁ ∧ Mid O f f' e₁' e₁ b 0)
-    fun a' a h => ⟨a, rfl, h⟩) ?_
-  rintro e₁' _ ⟨e₁, rfl, hm⟩
-  rw [hbody]
-  have := chain_fol hwf F ho hoi hnr c hobm rest b c0 hc0 hlinks cmb hlast hterm
-    (fun s hs => by rw [hbody]; exact List.mem_map_of_mem hs) e₁' e₁ hm
-  rwa [hobid] at this
-
-theorem cfg_sim {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
-    (F : CCFacts O f f') {o : Oracle} (ho : Oracle.Mono o) (hoi : o.IntRet) (hnr : NoRetHolds O o)
-    (c : Ctx) : Sim o c f' f (CR O f f') := by
-  intro s' s hR I w' w hw
-  have h := block_fol hwf F ho hoi hnr c hR I w' w hw
-  revert h
-  rcases (stepBlock o c f' s'.1 s'.2.1 s'.2.2).exec I w' with _ | (e' | ⟨n, w₁'⟩)
-  · intro _; trivial
-  · exact id
-  · rintro ⟨y₁, w₁, hy, hq, hw₁⟩
-    cases n with
-    | goto env d =>
-      obtain ⟨t, ht, hR'⟩ := hq
-      exact ⟨t, w₁, hy.trans (ht I w₁), hR', hw₁⟩
-    | done v =>
-      simp only [Qs] at hq
-      subst hq
-      exact ⟨w₁, by rw [hy, Fe.M.exec_pure], hw₁⟩
-
-/-- A `cfg_cleanup` step is sound: the output function, its calls run by an oracle that
-    approximates itself, returns integers on integers and never returns from a function the
-    table claims does not return, approximates the well-formed input function on integers. -/
-theorem cfgCleanup_sound {sig : Sigs} {syms : List String} {o : Oracle} (ho : Oracle.Mono o)
-    (hoi : o.IntRet) (hnr : NoRetHolds O o) (c : Ctx) {ids : Option (List (List Nat))}
-    {s : FuncSnap} (hwf : f.wf sig syms = true) (h : checkCfgCleanup O f ids s = true) :
-    FuncRef o c (some s.func) (some f) := by
-  have F := checkCfgCleanup_facts h
-  have sim := cfg_sim hwf F ho hoi hnr c
-  obtain ⟨e, e', he, he', hid⟩ := F.head
-  intro args hargs
-  unfold runFuncO
-  dsimp only
-  rw [he, he']
-  dsimp only
-  rw [F.params, hid]
-  refine Approx.bind (Approx.strengthen (Approx.bindVals _ _ _)
-    (Returns.and (entry_inv hwf F.valid he hargs) (returns_bind {} f.params args)))
-    fun env env₀ ⟨e₁, hi, _, hfold⟩ => ?_
-  cases e₁
-  refine Sim.approx sim (env, none, e.id) (env, none, e.id)
-    ⟨rfl, EnvSub.refl _, fun k hk => ?_, hi, Or.inl ⟨rfl, rfl⟩⟩
-  obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hk
-  rw [hfold] at hv
-  rcases fold_get_cases _ _ _ _ hv with ⟨x, hx, rfl, _⟩ | ⟨he₀, _⟩
-  · exact defsOf_isSome (param_def (F.params ▸ (List.of_mem_zip hx).1))
-  · simp at he₀
-
 end sound
-
-theorem cfgCleanup_stepSound : StepSound .cfgCleanup :=
-  StepSound.of_func fun _ _ _ _ c ho hoi hnr _ _ _ _ hw h =>
-    cfgCleanup_sound ho hoi hnr c hw (by simp only [checkFunc, Bool.and_eq_true] at h; exact h.2)
 
 end Fe.Sonatina.Steps

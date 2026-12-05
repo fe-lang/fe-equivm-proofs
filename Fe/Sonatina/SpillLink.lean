@@ -73,8 +73,13 @@ def fpClosed (m : Module) (res fp : RangeTable) : Bool :=
       | .call g _ => (fp.lookup g).isSome && (fp.get g).all ((fp.get f.name).contains ·)
       | _ => true
 
-/-- The steps of the record are `edge_split` and `coalesce_copies`. -/
+/-- The step kinds with a simulation against `ExecSp` (`Steps/SpillValidate.lean`). -/
+def spillKinds : List Steps.StepKind :=
+  [.coalesceCopies, .edgeSplit, .cfgCleanup, .branchCanonicalize, .branchConditions, .sccpFold,
+    .knownBitsSimplify, .scalarCanonicalize]
+
+/-- The steps of the record are of the kinds of `spillKinds`. -/
 def spillKindsOk (r : Steps.MachineSteps) : Bool :=
-  r.kinds.all fun k => k == .coalesceCopies || k == .edgeSplit
+  r.kinds.all spillKinds.contains
 
 end Fe.Sonatina

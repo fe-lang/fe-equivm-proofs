@@ -92,7 +92,7 @@ def mapFn (rec : Record) (name : String) (f : FuncRec → FuncRec) : Record :=
   let st := s.stepsOf "runtime"
   expect "kinds: the record has a step" (!st.kinds.isEmpty)
   expect "step kind outside spillKindsOk" (!spillKindsOk { st with passes := st.passes.map fun p =>
-    { p with steps := p.steps.map fun x => { x with kind := .cfgCleanup } } })
+    { p with steps := p.steps.map fun x => { x with kind := .adce } } })
   -- a plan word outside its function's reserve
   expect "plan word outside the reserve" (!spillPlanOk (plan.map fun (n, p) =>
     (n, p.map fun x => { x with word := x.word + 1000000 })) m res fp)

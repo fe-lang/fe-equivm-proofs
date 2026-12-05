@@ -15,21 +15,21 @@ Design: `fe-correctness-scratch/provable-pipeline/m1/design.md` (with section 10
 | `Sim.lean` | `Sim`, `Sim.approx`, `Sim.of_steps_env` (a stutter step may bind), `Sim.of_steps` |
 | `NatMap.lean` | bit trie, `find?_insert`, `find?_ofList`, `find?_ofListBy` |
 | `Eq.lean` | `DecidableEq` for the IR |
-| `EdgeSplit.lean` | `optRel`, `termRel` (terminators slot by slot, shared with `cfg_cleanup`), `NextTgt`, `approx_runTerm`; the `edge_split` check and proof are the shared layer's: `Cfg/EdgeSplit.lean` (generic), `Cfg/EdgeSplitM.lean` (`mPre`, so `checkFunc` runs `Cfg.checkEdgeSplit Cfg.mSyn Cfg.mPre`) and `Cfg/EdgeSplitMSound.lean` (`edgeSplit_stepSound`) |
+| `EdgeSplit.lean` | `optRel`, `termRel` (terminators slot by slot, shared with `cfg_cleanup`), `NextTgt`, `approx_runTerm`; the `edge_split` check and proof are the shared layer's: `Cfg/EdgeSplit.lean` (generic), `Cfg/EdgeSplitM.lean` (`mPre`, so `checkFunc` runs `Cfg.checkEdgeSplit Cfg.mSyn Cfg.mPre`); the proof is `SpillEdgeSplit.lean` (`edgeSplit_stepSp`), and `edgeSplit_stepSound` follows (`SpillStepSound.lean`) |
 | `Summary.lean` | `noRet`, `trimIdx`, `cut`, `liveSet`, `noRetOk`, `SummariesOk`, `NoRetHolds`, `summariesOk_sound` |
 | `CfgCleanup.lean` | `Inst.mapOps`/`Term.mapOps`, `CCtx` (the check's context), `sigmaOf`, `walk`, `slotOk`, `linkOk`, `chainFrom`, `blockOk`, `blockIdsOk`, `checkCfgCleanup` |
 | `Run.lean` | lemmas the simulations share: `Inst.mapOps`/`Term.mapOps`, `inc`, `Fol`, `enterOpt`, binding lemmas, `UniqueDefs`, `DomTree.anc_antisymm`, `phi_has_pred`, `blockInv_of_point`, `enter_total`, `DomSub` |
 | `L2.lean` | `Inst.pure`, `pureVals`, `runInst_pure`, `Before`, `PureInv`, `BlockPure`, `pureInv_enter`, `pureInv_stmt`, `pureInv_take`, `pureInv_step`, `l2` |
-| `CfgCleanupSound.lean` | `PointTPI`, `tpi_enter`, `tpi_stmt`, `walk_run`, `stmts_fol`, `chain_fol`, `term_fol`, `enter_rel`, `block_fol`, `CR`, `cfg_sim`, `cfgCleanup_sound`, `cfgCleanup_stepSound` |
+| `CfgCleanupSound.lean` | `CCFacts`, `PointTPI`, `hat_congr`, `tpi_enter`, `tpi_stmt`, `tunnel_spec`, `envSub_enter_gone`, `Mid`, `PhiRel`, `CR`, `arrive_spec`, `linkOk_spec`, `enter_rel`; the simulation is `SpillCfgCleanup.lean` (`walk_sp`, `stmts_sp`, `term_sp`, `chain_sp`, `cc_sim_sp`, `cfgCleanup_stepSp`), and `cfgCleanup_sound`/`cfgCleanup_stepSound` follow (`funcRef_of_funcSimSp`, `stepSound_of_stepSp`) |
 | `Coalesce.lean` | `addrNorm`, `useCount`, `loadsFirst`, `fresh`, `KCtx.runOk`, `keptOk`, `cbodyOk`, `unusedOk'`, `checkCoalesce` |
-| `CoalesceSound.lean` | `toByteArray_uInt256`, `CopyMem`, `copyMem_store`, `copyMem_read`, `copyMem_end`, `memEq_write_mod`, `writes`, `writes_read`, `writes_copyMem`, `addrNorm_sound`, `baseVal`, `addrNorm_base_sound`, `exec_mcopy`, `exec_mcopy_big`, `KFacts`, `WinFacts`, `runOk_spec`, `WInv`, `WInv.env`, `keep_operand`, `store_load_before`, `in_step`, `win_walk`, `win_fol`, `kc_stmts`, `kc_term`, `kc_sim`, `coalesce_sound`, `coalesceCopies_stepSound` |
+| `CoalesceSound.lean` | `toByteArray_uInt256`, `CopyMem`, `copyMem_store`, `copyMem_read`, `copyMem_end`, `memEq_write_mod`, `writes`, `writes_read`, `writes_copyMem`, `addrNorm_sound`, `baseVal`, `addrNorm_base_sound`, `exec_mcopy`, `exec_mcopy_big`, `KFacts`, `WinFacts`, `runOk_spec`, `WInv`, `WInv.env`, `keep_operand`, `store_load_before`, `in_step`, `win_walk`, `win_exec`, `termRel_refl`; the simulation is `SpillCoalesce.lean` (`coalesceCopies_stepSp`), and `coalesceCopies_stepSound` follows (`SpillStepSound.lean`) |
 | `BranchCanon.lean` | `isZeroArg`, `peelOk`, `deletable`, `bodyOk`, `unusedOk`, `bcIdsOk`, `checkBranchCanon` |
 | `LowerSwitches.lean` | `funcVars`, `look`, `subtree`, `leafOk`, `LSCtx` (`lab`, `pivot?`, `nodeOk`, `rootOk`, `expected`, `phiOk`, `blockOk`, `shapeOk`, `idsOk`), `checkLowerSwitches` |
 | `LowerSwitchesSound.lean` | `LSCtx.Agree`, `runInst_congr`, `runStmtO_congr`, `runTerm_congr`, `approx_runTerm_agree`, `LSCtx.approx_runBodyO`, `LSCtx.approx_enter`, `leafOk_sel`, `runTerm_table`, `lt_br_run`, `stepBlock_leaf`, `stepBlock_node`, `LSCtx.R`, `lowerSwitches_sound`, `lowerSwitches_stepSound` |
 | `Adce.lean` | `EvmOp.readArity`, `Inst.deadRes`, `freshV`, `removable`, `adBodyOk`, `Term.isGoto`, `ACtx` (`crossOk`, `chainOk`, `region`, `peel`, `order`, `bypassOrder`, `bypassOk`, `loopBypass`, `slotOk`, `blockOk`), `closedOk`, `adIdsOk`, `adceFactsOk`, `checkAdce`, `adceWhy` |
 | `AdceSound.lean` | `total_read`, `total_dead`, `AFacts`, `OutAgree`, `total_stmt`, `total_body`, `total_term`, `total_cross`, `ad_walk`, `AR`, `AMid`, `AQ`, `ad_enter`, `ad_stmts`, `Fol.approx_walk`, `ad_term`, `ad_block_fol`, `ad_sim`, `adce_sound`, `adce_stepSound` |
-| `BranchCanonSound.lean` | `peel_sound`, `bc_stmts`, `bc_term`, `bc_block_fol`, `BR`, `bc_sim`, `branchCanon_sound`, `branchCanon_stepSound`, `branchConditions_stepSound` |
-| `SchemasPair.lean`, `SchemasEval.lean`, `SchemasInv.lean`, `SchemasStepSound.lean` | `sccpFold_stepSound`, `knownBitsSimplify_stepSound`, `scalarCanonicalize_stepSound` and what they rest on (`SCHEMAS-NOTES.md`) |
+| `BranchCanonSound.lean` | `BCFacts`, `peel_sound`, `BMid`, `BR`, `enterOpt_sub`, `out_stmt_def`; the simulation is `SpillBranchCanon.lean` (`bc_stmts_sp`, `bc_term_approx`, `bc_sim_sp`, `branchCanon_stepSp`, `branchConditions_stepSp`), and the two `…_stepSound` follow (`stepSound_of_stepSp`) |
+| `SchemasPair.lean`, `SchemasEval.lean`, `SchemasInv.lean`, `SchemasStepSound.lean`, `SpillSchemas.lean` | the facts and invariants (`SF`, `InPt`, `Mid`, `RS`, `enter_approx`); the simulation on `ExecSp` (`SpillSchemas.lean`: `SF.keep_sp`, `del_sp`, `repl_sp`, `body_sp`, `term_sp`, `sim_sp`, `funcSim`, the three `…_stepSp`), from which `aliasReject_sound` (`gvn_rewrite`'s) and the three `…_stepSound` follow (`SCHEMAS-NOTES.md`) |
 | `SchemasS2.lean` | the `scalar_canonicalize` rewrites Sonatina added after the design, S16–S24, proved (`SCHEMAS-NOTES.md`) |
 | `GvnRewrite.lean` | `GTerm.toTerm`, `instById`, `insPhis`, `newPhisOf`, `insOk`, `keepValid`, `gvnPrep`, `gvnRewriteReject`, `checkGvnRewrite`; the `gvn` mode's checks (`gRoot`, `gTerm`, `StepCtx.before`, `repTerm`, `pairOk`, `clsOk`, `substPhis`, `ptOk`, `Mode.certOk`, `entryGvn`) are in `SchemasStep.lean` |
 | `GvnInv.lean` | `GInv`, `PInv`, `before_domAt`, `gRoot_ok`, `gTerm_ok`, `repTerm_ok`, `ginv_stmt`, `ginv_enter`, `ginv_root`, `pinv_stmt`, `pinv_enter`, `pinv_root`, `substPhis_eval`, `entryGvn_sound` |
@@ -406,9 +406,9 @@ are constant, none past `u32`).  Tests: `kc_base`, `kc_base2` (one base; a base 
 stage-1 mutant `kc_bad_past`); mutants `kc_bad_base_inter`, `kc_bad_past_inter`,
 `kc_bad_two_base` (loads at two bases).
 
-Proof (`CoalesceSound.lean`, `coalesce_sound`, `coalesceCopies_stepSound`; no hypothesis beyond
-`StepSound.of_func`'s): the block-for-block simulation of `branch_canonicalize` (`BR`, `BMid`,
-`kc_stmts`), a window in place of a deleted `is_zero`.  In a window (`win_walk`) the input runs
+Proof (`SpillCoalesce.lean`, `coalesceCopies_stepSp`, the windows in `CoalesceSound.lean`;
+`coalesceCopies_stepSound` by `stepSound_of_stepSp`): the block-for-block simulation of
+`branch_canonicalize` (`BR`, `BMid`, `kc_stmts_sp`), a window in place of a deleted `is_zero`.  In a window (`win_walk`) the input runs
 each statement and the output its kept `add`/`sub` alongside, in order, binding the same values
 (`pureVals_sub`); the window's other statements bind results the output does not define
 (`fresh`), so the output's environment still binds less.  Memory (`WInv`): each load of the
@@ -419,11 +419,11 @@ keeps its value (`keep_operand`: what defines it comes before).  A load reads `m
 before every store (`loadsFirst`), or, constant and in bounds, its word is disjoint from every
 store's so far (`writes_read`).  Store `i` writes load `i`'s word unchanged
 (`toByteArray_uInt256`); `ssa` and unique definitions put that load before the store
-(`store_load_before`).  At the copy (`win_fol`), L2 on the input at the window's end gives each
+(`store_load_before`).  At the copy (`win_exec`), L2 on the input at the window's end gives each
 address as its base's value plus its `addrNorm` offset modulo `2 ^ 256` (`addrNorm_base_sound`),
 so load `i`'s is `S + 32 i` and store `i`'s `D + 32 i` modulo `2 ^ 256`, `S` and `D` the copy's
 operands.  If `S + 32 n` or `D + 32 n` exceeds `2 ^ 256`, the output's copy does not terminate
-(`exec_mcopy_big`), which `Approx` allows.  Otherwise no address wraps, the writes are the
+(`exec_mcopy_big`), which a refinement allows.  Otherwise no address wraps, the writes are the
 copy's (`writes_copyMem`, `CopyMem`), and since `ByteArray.write` reads its source before it
 writes, that is the output's `mcopy` on a memory related to `m₀` (`copyMem_end`, `MemEq.write`).
 So snapshot windows may overlap in either direction, and interleaved ones must be disjoint, as
