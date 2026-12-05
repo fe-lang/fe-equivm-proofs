@@ -63,10 +63,10 @@ theorem stmt_nonD {c : H.Ctx} {I : ExecutionEnv} {D : List Nat} {w : InjW} {e' e
   exact hstep_relW_frame hs hD.envRel h''
 
 /-- A terminator none of whose operands is a value of `D`, run by the output, is run by the input. -/
-theorem term_D {c : H.Ctx} {I : ExecutionEnv} {D : List Nat} {w : InjW} {e' e : HEnv} {st' st : H.State}
+theorem term_D {c : H.Ctx} {I : ExecutionEnv} {env : InjW → HEnv → HEnv → Prop} {D : List Nat} {w : InjW} {e' e : HEnv} {st' st : H.State}
     (hD : DRel D w e' e) (hs : StRelW w st' st) {t : HTerm} (hops : ∀ o ∈ t.ops, ∀ x ∈ o.ids, x ∉ D)
     {r' : TRes H.Val H.State H.Outcome} (h : hTRes st' (H.stepTerm I e' st' t) = some r') :
-    ∃ r, hTRes st (H.stepTerm I e st t) = some r ∧ (Rel.injWWith c I (fun _ _ _ => True)).tres w r' r := by
+    ∃ r, hTRes st (H.stepTerm I e st t) = some r ∧ (Rel.injWWith c I env).tres w r' r := by
   have h'' : hTRes st' (H.stepTerm I (eraseD D e') st' t) = some r' := by
     have := stepTerm_mapOps I st' (fun o => o) (e₁ := e') (e₂ := eraseD D e') t
       (fun o ho => (evalOp_eraseD (hops o ho)).symm)
