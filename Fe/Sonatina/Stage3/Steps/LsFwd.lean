@@ -30,7 +30,7 @@ theorem factsAt_zero (structs : List (String × List Ty)) (f : HFunc) (blk : HBl
 theorem factsAt_succ {structs : List (String × List Ty)} {f : HFunc} {blk : HBlock} {k : Nat} {s : HStmt}
     (hs : blk.body[k]? = some s) : factsAt structs f blk (k + 1) = tr structs f (factsAt structs f blk k) s := by
   unfold factsAt
-  rw [List.take_succ, List.foldl_append]
+  rw [List.take_add_one, List.foldl_append]
   simp [hs]
 
 theorem scanBody_mem {structs : List (String × List Ty)} {f : HFunc} {rm : Nat → Bool} :
@@ -171,7 +171,7 @@ def bodyClient (hP : hPre f = true) (hW : FwdWf c f L) : BodyClientV f L c I (Si
     · have h1 := DefFacts.defPoint_succ (st := st) hP hb hr hs hdp hbv (fun hsupp => (addrSpec c).run hsupp trivial hst)
       exact h1
     · by_cases hroot : isRoot s = true
-      · exact rootInv_root hP hroot hri hV.1 hadv hst hbv hb hs
+      · exact rootInv_root hroot hri hV.1 hadv hst hbv
       · exact rootInv_nonroot hP hb hs (by simpa using hroot) hri hadv hbv
     · obtain rfl : blk = blk' := Option.some.inj (hb.symm.trans hb')
       rw [factsAt_succ hs]

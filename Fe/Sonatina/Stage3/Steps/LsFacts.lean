@@ -254,7 +254,7 @@ theorem tr_mload {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true)
           · rw [bind_frame hP hb hs hbv hdr, hrr] at hr''
             obtain rfl : blk' = blk'' := (Val.ptr.inj (Option.some.inj hr'')).1
             have hbv' : H.bindVals c.structs e [(y, τ)] [v] = some e₁ := by rw [hd] at hbv; exact hbv
-            refine ⟨v, by rw [DefFacts.bindVals_single hbv']; simp [H.evalOp, insert_get], ?_⟩
+            refine ⟨v, by rw [DefFacts.bindVals_single hbv']; simp [H.evalOp], ?_⟩
             obtain rfl : n = 32 := by
               rw [MemAvail.sizeOf_value hg.1.2] at hsz'
               exact (Option.some.inj hsz').symm
@@ -359,9 +359,9 @@ theorem tr_inv {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true) {
       · rfl
     rw [this]
     by_cases hw : writeFree s.inst = true
-    · rw [if_pos hw]
+    · rw [ite_eq_left hw]
       exact tr_ro hP hb hs hw hF h hbv
-    · rw [if_neg hw]
+    · rw [ite_eq_right hw]
       intro φ hφ
       simp at hφ
 

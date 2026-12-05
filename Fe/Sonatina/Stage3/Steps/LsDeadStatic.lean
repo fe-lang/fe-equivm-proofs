@@ -63,7 +63,7 @@ theorem not_of_any_false {D : List Nat} {os : List Operand} (h : os.any (inD D) 
   | var y =>
     simp only [Operand.ids, List.mem_singleton] at hx
     subst hx
-    simp only [inD, List.contains_iff_mem, Bool.not_eq_true] at this
+    simp only [inD, List.contains_iff_mem] at this
     exact this hxD
 
 theorem inD_false_ids {D : List Nat} {o : Operand} (h : inD D o = false) : ∀ x ∈ o.ids, x ∉ D := by
@@ -73,7 +73,7 @@ theorem inD_false_ids {D : List Nat} {o : Operand} (h : inD D o = false) : ∀ x
   | var y =>
     simp only [Operand.ids, List.mem_singleton] at hx
     subst hx
-    simp [inD, List.contains_iff_mem, hxD] at h
+    simp [inD, hxD] at h
 
 theorem stmtUseOk_addr {structs : List (String × List Ty)} {D : List Nat} {s : HStmt} {a : AddrStep}
     (ha : addrStep structs s = some a) (h : stmtUseOk structs D s = true) (hb : a.base ∈ D) :

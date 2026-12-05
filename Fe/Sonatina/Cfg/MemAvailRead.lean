@@ -219,7 +219,7 @@ theorem stepInst_mload_ok {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.
 theorem range_ptr {st : H.State} {b o n : Nat} {r : H.Range} (h : st.range (.ptr b o) n = some r) (hn : 0 < n) :
     r = .at b o ∧ ∃ blk, st.blocks[b]? = some blk ∧ o + n ≤ blk.size ∧ o + n < 2 ^ 256 := by
   unfold State.range at h
-  rw [if_neg (by omega)] at h
+  rw [ite_eq_right (by omega)] at h
   dsimp only at h
   cases hb : st.blocks[b]? with
   | none => simp [hb] at h

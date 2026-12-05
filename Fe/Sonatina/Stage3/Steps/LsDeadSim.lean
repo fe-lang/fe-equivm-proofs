@@ -213,7 +213,7 @@ theorem deadOk_spec {structs : List (String × List Ty)} {D : List Nat} {f f' : 
   rw [List.forall₂_iff_zip]
   refine ⟨hlen, fun {b' b} hm => ?_⟩
   have hb := hall (b', b) hm
-  simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at hb
+  simp only [Bool.not_eq_true'] at hb
   obtain ⟨⟨⟨⟨hid, hphis⟩, hterm⟩, hmerge⟩, hnd⟩ := hb
   exact ⟨hid, hphis, hterm, AdceH.Merge.mono (fun s hs => by simpa [Bool.and_eq_true] using hs) (AdceH.mergeOk_spec hmerge), hnd⟩
 

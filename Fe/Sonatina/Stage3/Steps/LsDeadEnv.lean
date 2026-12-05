@@ -56,8 +56,8 @@ theorem mono (h : DRel D w e' e) (hle : InjW.le w w') : DRel D w' e' e where
 theorem envRel (h : DRel D w e' e) : Fe.Sonatina.Cfg.EnvRel w.inj (eraseD D e') e := fun k v' hk => by
   rw [eraseD_get] at hk
   by_cases hD : k ∈ D
-  · rw [if_pos hD] at hk; cases hk
-  · rw [if_neg hD] at hk
+  · rw [ite_eq_left hD] at hk; cases hk
+  · rw [ite_eq_right hD] at hk
     exact h.ok k v' hD hk
 
 theorem empty (D : List Nat) (w : InjW) : DRel D w {} {} where

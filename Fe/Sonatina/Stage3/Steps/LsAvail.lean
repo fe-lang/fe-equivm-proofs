@@ -317,21 +317,20 @@ theorem rootVar_not_phi {f : HFunc} (hP : hPre f = true) {b : Nat} {blk : HBlock
 theorem rootInv_enter {f : HFunc} (hP : hPre f = true) {structs : List (String × List Ty)} {e e₁ : HEnv} {st : H.State}
     {prev : Option Nat} {b : Nat} {blk : HBlock} (hb : f.block? b = some blk) (hR : RootInv f e st)
     (he : H.enter structs e prev blk = some e₁) : RootInv f e₁ st :=
-  rootInv_frame hR (H.State.Ext.refl st) (fun x hx => rootVar_not_phi hP hb hx) (enter_get he)
+  rootInv_frame hR (H.State.Ext.refl st) (fun _ hx => rootVar_not_phi hP hb hx) (enter_get he)
 
 /-- A statement that is not a root statement keeps the roots' values. -/
 theorem rootInv_nonroot {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk)
     (hs : blk.body[k]? = some s) (hnr : isRoot s = false) {structs : List (String × List Ty)} {e e₁ : HEnv}
     {st st' : H.State} (hR : RootInv f e st) (hext : st.Ext st') {vals : List H.Val}
     (hbv : H.bindVals structs e s.dsts vals = some e₁) : RootInv f e₁ st' :=
-  rootInv_frame hR hext (fun x hx => rootVar_not_dst hP hb hs hnr hx) (DefinedH.bindVals_get hbv).1
+  rootInv_frame hR hext (fun _ hx => rootVar_not_dst hP hb hs hnr hx) (DefinedH.bindVals_get hbv).1
 
 /-- A root statement that runs: the new root is a pointer to the new block, and the old ones are other blocks. -/
-theorem rootInv_root {f : HFunc} (hP : hPre f = true) {c : H.Ctx} {I : ExecutionEnv} {s : HStmt} (hr : isRoot s = true)
+theorem rootInv_root {f : HFunc} {c : H.Ctx} {I : ExecutionEnv} {s : HStmt} (hr : isRoot s = true)
     {e e₁ : HEnv} {st st' : H.State} {vals : List H.Val} (hR : RootInv f e st) (hV : EnvValid st.blocks.size e)
     (hext : st.Ext st') (h : HStep c I e st s (.ok vals st'))
-    (hbv : H.bindVals c.structs e s.dsts vals = some e₁) {b k : Nat} {blk : HBlock} (hb : f.block? b = some blk)
-    (hs : blk.body[k]? = some s) : RootInv f e₁ st' := by
+    (hbv : H.bindVals c.structs e s.dsts vals = some e₁) : RootInv f e₁ st' := by
   obtain ⟨n, rfl, hdn⟩ := root_run hr h
   obtain ⟨d, hd⟩ := isRoot_dsts hr
   rw [hd] at hbv
