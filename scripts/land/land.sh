@@ -131,13 +131,21 @@ base_sha=$(rev "${base:-$LAND_REMOTE/$LAND_CHAIN}") || { meta error "cannot reso
 base_tree=$(G rev-parse "$base_sha^{tree}")
 meta base "$base_sha"
 meta base_tree "$base_tree"
+br=$LAND_BRANCH_PREFIX/$name
 tip_shas=()
+tip_msgs=()
 for t in "${tips[@]}"; do
-  sha=$(rev "$LAND_REMOTE/${t#"$LAND_REMOTE"/}") || sha=$(rev "$t") || { meta error "cannot resolve the tip $t"; finish; }
+  if sha=$(rev "$LAND_REMOTE/${t#"$LAND_REMOTE"/}"); then
+    tip_msgs+=("Merge remote-tracking branch '$LAND_REMOTE/${t#"$LAND_REMOTE"/}' into $br")
+  elif sha=$(rev "$t"); then
+    tip_msgs+=("Merge branch '$t' into $br")
+  else
+    meta error "cannot resolve the tip $t"
+    finish
+  fi
   meta tip "$t"$'\t'"$sha"
   tip_shas+=("$sha")
 done
-br=$LAND_BRANCH_PREFIX/$name
 if G show-ref --verify --quiet "refs/heads/$br" || [ -n "$(G ls-remote --heads "$LAND_REMOTE" "$br")" ]; then
   meta error "branch $br exists locally or on $LAND_REMOTE (choose another --name)"
   finish
@@ -146,8 +154,9 @@ fi
 # --- merge on a detached HEAD at the base; a conflict aborts the merge and holds the landing
 tick
 quiet G switch --detach "$base_sha"
-for sha in "${tip_shas[@]}"; do
-  if ! quiet G merge --no-edit "$sha"; then
+for i in "${!tip_shas[@]}"; do
+  sha=${tip_shas[i]}
+  if ! quiet G merge --no-edit -m "${tip_msgs[i]}" "$sha"; then
     if G rev-parse -q --verify MERGE_HEAD > /dev/null; then
       meta conflict "$(G diff --name-only --diff-filter=U | paste -sd, -)"
       quiet G merge --abort
