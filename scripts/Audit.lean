@@ -61,6 +61,7 @@ import Fe.Sonatina.Cfg.PtrAgree
 import Fe.Sonatina.Cfg.RelValidTests
 import Fe.Sonatina.Stage3.Steps.ReuseWordTests
 import Fe.Sonatina.Stage3.Steps.AliasGenVTests
+import Fe.Sonatina.Stage3.Steps.AliasGenTests
 import Fe.Sonatina.Cfg.InjH
 import Fe.Sonatina.Cfg.InjW
 import Fe.Sonatina.Cfg.Conv
@@ -432,6 +433,7 @@ open Lean
           ``Fe.Sonatina.Cfg.RelValidTests.sec_refines,
           ``Fe.Sonatina.Stage3.Place.AliasGen.aliasSim_genV, ``Fe.Sonatina.Stage3.Place.AliasGen.aliasSimV_gen,
           ``Fe.Sonatina.Stage3.Place.AliasGenVTests.kbAlias_simV, ``Fe.Sonatina.Stage3.Place.AliasGenVTests.aliasSimV_gen_nil,
+          ``Fe.Sonatina.Stage3.Place.AliasGen.enterSim, ``Fe.Sonatina.Stage3.Place.AliasGen.Tests.pair_sim,
           ``Fe.Sonatina.Cfg.EnvFits.execBodyO, ``Fe.Sonatina.Cfg.EnvFits.oneBlock,
           ``Fe.Sonatina.Stage3.Place.ReuseWord.reuse_funcSimAt,
           ``Fe.Sonatina.Stage3.Place.ReuseWord.secCheckUpdate_sound,

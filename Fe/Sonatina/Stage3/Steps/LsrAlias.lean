@@ -660,7 +660,7 @@ theorem completes_lsr (hW : Wf c g X fams L) {b k : Nat} {blk : HBlock} {s : HSt
       ops_domAt hP hb hr hs _ (by rw [← HInst.ops_eq_args]; exact hy) y rfl
     obtain ⟨vb, n, hp, hval⟩ := entry_val hW hF hb hr hd hX (hI F hF) hdp hvb hread hdi hops
     have hw' : w = addrF vb (cT + aT * n) := Option.some.inj (hw.symm.trans hval)
-    refine AliasGen.completes_entry hP (.inl ⟨b, k, blk, s, hb, hs, hvd, fun x hx => by cases hx; exact hdp⟩) hb hr hs hbv ?_ hdv hv
+    refine AliasGen.completes_entry (L := L) hP (.inl ⟨b, k, blk, s, hb, hs, hvd, fun x hx => by cases hx; exact hdp⟩) hb hr hs hbv ?_ hdv hv
     intro j hj
     obtain rfl : j = 0 := by
       cases j with

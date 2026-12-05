@@ -7,9 +7,9 @@ import Fe.Sonatina.Cfg.Compose
 
 After the dead edges are dropped, a phi whose entries are all one operand `o` is replaced by it: `v = phi (o p)` makes the uses of
 `v` uses of `o`, and the phi is removed.  The aliases are `v ↦ o`, each located at the block entry that binds `v` (`AliasGen.AtEntry`: the
-operand of the phi from each real predecessor is `o`, and `o` is in scope at the entry above the phis), so a run owes nothing for
-them (`entryClient`: no fact, the entries are never defined by a statement).  `mapFunc L f` keeps the phis, now unused, and
-`AdceH.checkFunc` removes them.
+operand of the phi from each real predecessor is `o`, and `o` is in scope at the entry above the phis; `AtEntry.enter` makes it the
+`AliasGen.AtEnter` that `Located` names), so a run owes nothing for them (`AliasGen.enterClient`: no fact, the entries are never
+defined by a statement).  `mapFunc L f` keeps the phis, now unused, and `AdceH.checkFunc` removes them.
 
 A phi whose operand is itself a phi the pass folds is folded in a later round: `entriesOf` takes the phis whose operand is not one that
 the same round folds, `nextOf` is the function after the round, and `foldPhis` runs the rounds until the output.
@@ -21,7 +21,7 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cf
 open Fe.Sonatina.Steps (DomAt useOk)
 open Fe.Sonatina.Stage3.Place.ImmFold
 open Fe.Sonatina.Stage3.Place.MemLeg (hblock?_of_mem)
-open Fe.Sonatina.Stage3.Place.AliasGen (AtEntry Located)
+open Fe.Sonatina.Stage3.Place.AliasGen (AtEntry)
 
 /-! ## The entries and their client -/
 
@@ -29,28 +29,10 @@ section sim
 
 variable {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {L : List (Nat × Operand)}
 
-/-- Entries all located at a block entry: the aliases of a run owe nothing. -/
-def entryClient (hP : hPre f = true) (hE : ∀ v o, L.lookup v = some o → ∃ ba, AtEntry f ba v o) :
-    AliasGen.Client f L c I where
-  P _ _ _ := True
-  stepOk _ _ _ _ _ _ _ := trivial
-  stepCall _ _ _ _ _ _ _ := trivial
-  hidStep hb hr hs _ _ _ _ := fun v o hl hd hv _ =>
-    (AliasGen.entry_not_defined hP (hE v o hl).choose_spec hb hr hs hv hd).elim
-  hidCall hb hr hs _ _ _ _ := fun v o hl hd hv _ =>
-    (AliasGen.entry_not_defined hP (hE v o hl).choose_spec hb hr hs hv hd).elim
-  Pb _ _ _ := True
-  zero _ _ _ _ _ := trivial
-  edge _ _ _ _ _ := trivial
-  init _ _ := trivial
-
-/-- The phis aliased to their operands: the same behaviour. -/
+/-- The phis aliased to their operands: the same behaviour (`AliasGen.enterSim`, each `AtEntry` an `AtEnter`). -/
 theorem entrySim (hP : hPre f = true) (hE : ∀ v o, L.lookup v = some o → ∃ ba, AtEntry f ba v o) (c : H.Ctx)
     (I : ExecutionEnv) : FuncSim (HLang c I) (Rel.eqSub (HLang c I)) (mapFunc L f) f :=
-  AliasGen.aliasSim_gen hP (fun v o hl => .inr (hE v o hl))
-    (AliasGen.covered_of hP fun v x hl _ _ _ hb hr hv =>
-      AliasGen.covered_entry hP (hE v (.var x) hl).choose_spec hb hr hv x rfl)
-    (entryClient hP hE)
+  AliasGen.enterSim hP fun v o hl => (hE v o hl).imp fun _ h => h.enter
 
 end sim
 
