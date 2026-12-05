@@ -1,18 +1,19 @@
 import Fe.Sonatina.Steps.BranchCanonSound
+import Fe.Sonatina.Steps.SpillStepSound
 
 /-!
-# `adce` is sound
+# `adce` on `ExecSp`
 
 The simulation (`AR`) relates the output and the input at the same block, entered from the same
 block or, where the output's block has no phis, from another: the output's environment binds
 less (`EnvSub`) and only output values (`DomSub`), the input carries the definedness invariant
-(`BlockInv`).  In a block, an output statement steps with the same input statement, and the
-input steps alone through a removed one (total on the words the definedness invariant gives,
-without a change of the world, `total_dead`; its results are no output values).  Where the
-output's terminator goes to `t` and the input's to `d`, a bypass, the input runs on alone from
-`d` to `t` through the blocks of the check's order, each a step to a later one or to `t`
-(`ad_walk`), so it gets there, with the world as it was and only values the output does not have
-bound anew.
+(`BlockInv`).  In a block, an output statement steps with the same input statement
+(`ExecSpBody.step_map`), and the input steps alone through a removed one (total on the words the
+definedness invariant gives, at any world and without a change of it, `total_dead`; its results
+are no output values).  Where the output's terminator goes to `t` and the input's to `d`, a
+bypass, the input runs on alone from `d` to `t` through the blocks of the check's order, each a
+step to a later one or to `t` (`ad_walk_sp`), so it reaches `t`, with the world as it was and only
+values the output does not have bound anew.
 -/
 
 namespace Fe.Sonatina.Steps
@@ -20,10 +21,6 @@ namespace Fe.Sonatina.Steps
 open Ethereum Fe Fe.EVM
 
 /-! ## Removable instructions are total -/
-
-theorem Total.mono {α : Type} {P Q : α → Prop} {x : FeM α} (h : Total P x)
-    (hPQ : ∀ a, P a → Q a) : Total Q x := fun I w => by
-  obtain ⟨a, hx, hp⟩ := h I w; exact ⟨a, hx, hPQ a hp⟩
 
 theorem total_read (op : EvmOp) (ws : List UInt256) (h : op.readArity = some ws.length) :
     Total (fun vals => IntVals vals ∧ vals.length = 1) (op.run ws) := by
@@ -207,15 +204,16 @@ section total
 
 variable {sig : Sigs} {syms : List String} {f f' : Func}
 
-/-- A removable statement of a block the input reaches, from the point before it: the input
-    runs it and binds its results, without a change of the world, to the point after it. -/
-theorem total_stmt (hwf : f.wf sig syms = true) (hs : ssa f (domTree f) = true) {b : Nat}
+/-- A removable statement of a block the input reaches, from the point before it: the input runs
+    it, at any world and without a change of it, to the point after it, binding no output value. -/
+theorem rem_stmt (hwf : f.wf sig syms = true) (hs : ssa f (domTree f) = true) {b : Nat}
     {blk : Block} (hb : f.block? b = some blk) (hr : ((domTree f).reach.find? b).isSome = true)
     {k : Nat} {s : Stmt} (hsk : blk.body[k]? = some s) {e : Env}
-    (hpi : PointInv f (domTree f) b k e) (hrem : removable (defsOf f') s = true) (o : Oracle)
-    (c : Ctx) :
-    Total (fun e₁ => PointInv f (domTree f) b (k + 1) e₁ ∧ OutAgree f' e e₁)
-      (runStmtO o c e s >>= fun vals => Fe.Sonatina.bind e s.dsts vals) := by
+    (hpi : PointInv f (domTree f) b k e) (hrem : removable (defsOf f') s = true) (c : Ctx)
+    (I : ExecutionEnv) (w : World) :
+    ∃ vals, (runInst c e s.inst).exec I w = some (.ok (vals, w)) ∧ s.dsts.length = vals.length ∧
+      PointInv f (domTree f) b (k + 1) ((s.dsts.zip vals).foldl bindStep e) ∧
+      OutAgree f' e ((s.dsts.zip vals).foldl bindStep e) := by
   unfold removable at hrem
   simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, freshV,
     Option.isNone_iff_eq_none] at hrem
@@ -223,49 +221,34 @@ theorem total_stmt (hwf : f.wf sig syms = true) (hs : ssa f (domTree f) = true) 
   have hk : k < blk.body.length := (List.getElem?_eq_some_iff.mp hsk).1
   have hargs : ∀ op ∈ s.inst.args, ∃ x, intVal e op = some (256, x) := fun op hop =>
     uses_defined hwf hs hb hr (Nat.le_of_lt hk) hpi op (by unfold usesAt; rw [hsk]; exact hop)
-  have hrun : runStmtO o c e s = runInst c e s.inst := by
-    unfold runStmtO
-    split
-    · next heq => rw [heq] at hd; simp [Inst.deadRes] at hd
-    · rfl
-  rw [hrun]
-  refine Total.bind (total_dead c hd hargs) fun vals ⟨hiv, hl⟩ => ?_
-  have hbind : Fe.Sonatina.bind e s.dsts vals = pure ((s.dsts.zip vals).foldl bindStep e) := by
-    unfold Fe.Sonatina.bind
-    simp only [hl, beq_self_eq_true, ↓reduceIte]
-    congr 1
-  rw [hbind]
-  refine Total.pure ⟨point_succ' hwf hb hsk hpi hiv hl.symm, fold_fresh _ _ fun x hx => ?_⟩
-  exact hfr x.1 (List.of_mem_zip hx).1
+  obtain ⟨vals, hx, hiv, hl⟩ := total_dead c hd hargs I w
+  exact ⟨vals, hx, hl.symm, point_succ' hwf hb hsk hpi hiv hl.symm,
+    fold_fresh _ _ fun x hx => hfr x.1 (List.of_mem_zip hx).1⟩
 
-/-- The statements of a block the input reaches from `k` on, all removable. -/
-theorem total_body (hwf : f.wf sig syms = true) (hs : ssa f (domTree f) = true) {b : Nat}
+theorem removable_nc {OD : NatMap Def} {s : Stmt} (h : removable OD s = true) :
+    ∀ g args, s.inst ≠ .call g args := fun g args hc => by
+  simp [removable, hc, Inst.deadRes] at h
+
+/-- The statements of a block the input reaches from `k` on, all removable: the input runs them
+    alone, at any world and without a change of it. -/
+theorem rem_body (hwf : f.wf sig syms = true) (hs : ssa f (domTree f) = true) {b : Nat}
     {blk : Block} (hb : f.block? b = some blk) (hr : ((domTree f).reach.find? b).isSome = true)
-    (hall : ∀ s ∈ blk.body, removable (defsOf f') s = true) (o : Oracle) (c : Ctx) :
+    (E : SpEnv) (Cl : SpCallRel) (fn : String) (inh : List Nat) (w : World) :
     ∀ (is : List Stmt) (k : Nat) (e : Env), blk.body.drop k = is → k ≤ blk.body.length →
-      PointInv f (domTree f) b k e →
-      Total (fun e₂ => PointInv f (domTree f) b blk.body.length e₂ ∧ OutAgree f' e e₂)
-        (runBodyO o c e is)
-  | [], k, e, hd, _, hpi => by
+      (∀ s ∈ is, removable (defsOf f') s = true) → PointInv f (domTree f) b k e →
+      ∃ e₂, ExecSpBody E Cl fn inh e is w (.ok (e₂, w)) ∧
+        PointInv f (domTree f) b blk.body.length e₂ ∧ OutAgree f' e e₂
+  | [], k, e, hd, hk, _, hpi => by
     have : k = blk.body.length := by have := List.drop_eq_nil_iff.mp hd; omega
     subst this
-    exact Total.pure ⟨hpi, OutAgree.refl _ _⟩
-  | s :: is, k, e, hd, _, hpi => by
-    have hlt : k < blk.body.length := by
-      rcases Nat.lt_or_ge k blk.body.length with h | h
-      · exact h
-      · rw [List.drop_eq_nil_of_le h] at hd; cases hd
-    rw [List.drop_eq_getElem_cons hlt] at hd
-    simp only [List.cons.injEq] at hd
-    obtain ⟨hsk, hdk⟩ := hd
-    have hsk' : blk.body[k]? = some s := by rw [List.getElem?_eq_getElem hlt, hsk]
-    have h1 := total_stmt hwf hs hb hr hsk' hpi (hall s (List.mem_of_getElem? hsk')) o c (f' := f')
-    simp only [runBodyO]
-    rw [← bind_assoc]
-    refine Total.bind h1 fun e₁ ⟨hpi₁, ha₁⟩ => ?_
-    exact Total.mono (total_body hwf hs hb hr hall o c is (k + 1) e₁ hdk (by omega) hpi₁)
-      fun e₂ ⟨h₂, ha₂⟩ => ⟨h₂, ha₁.trans ha₂⟩
-
+    exact ⟨e, .nil, hpi, OutAgree.refl _ _⟩
+  | s :: is, k, e, hd, _, hall, hpi => by
+    obtain ⟨hlt, hsk, hdk⟩ := drop_cons_spec hd
+    have hrem := hall s (List.mem_cons_self ..)
+    obtain ⟨vals, hx, hl, hpi₁, ha₁⟩ := rem_stmt hwf hs hb hr hsk hpi hrem E.c E.I w
+    obtain ⟨e₂, D, hpi₂, ha₂⟩ := rem_body hwf hs hb hr E Cl fn inh w is (k + 1) _ hdk hlt
+      (fun s' hs' => hall s' (List.mem_cons_of_mem _ hs')) hpi₁
+    exact ⟨e₂, .cons_quiet (removable_nc hrem) hx hl D, hpi₂, ha₁.trans ha₂⟩
 /-- A terminator that goes on, its operands integers: it goes to one of its successors. -/
 theorem total_term {e : Env} {t : Term} (ht : t.isGoto = true)
     (hdef : ∀ op ∈ t.args, ∃ v, intVal e op = some v) :
@@ -306,14 +289,15 @@ theorem total_term {e : Env} {t : Term} (ht : t.isGoto = true)
         exact Or.inr ⟨c, hc, hpc.symm⟩
   | _ => simp [Term.isGoto] at ht
 
-/-- A block a bypassed path crosses, entered from a predecessor: the input runs it, without a
-    change of the world, to one of its successors, binding only values the output does not
+/-- A block a bypassed path crosses, entered from a predecessor: the input runs it, at any world
+    and without a change of it, to one of its successors, binding only values the output does not
     define. -/
-theorem total_cross (hwf : f.wf sig syms = true) (F : AFacts f f') {r : Nat} {blk : Block}
+theorem cross_sp (hwf : f.wf sig syms = true) (F : AFacts f f') {r : Nat} {blk : Block}
     (hb : f.block? r = some blk) (hc : (ACtx.of f f').crossOk blk = true) {e : Env} {p : Nat}
-    (hi : BlockInv f (domTree f) (e, some p, r)) (o : Oracle) (c : Ctx) :
-    Total (fun n => ∃ e₂ x, n = .goto e₂ x ∧ OutAgree f' e e₂ ∧
-        BlockInv f (domTree f) (e₂, some r, x)) (stepBlock o c f e (some p) r) := by
+    (hi : BlockInv f (domTree f) (e, some p, r)) (E : SpEnv) (Cl : SpCallRel) (inh : List Nat)
+    (w : World) :
+    ∃ e₂ x, BlockStep E Cl f inh (e, some p, r) w (.ok (.goto e₂ x, w)) ∧ OutAgree f' e e₂ ∧
+      BlockInv f (domTree f) (e₂, some r, x) := by
   unfold ACtx.crossOk at hc
   simp only [Bool.and_eq_true, List.all_eq_true, freshV, Option.isNone_iff_eq_none,
     ACtx.OD_eq] at hc
@@ -328,29 +312,25 @@ theorem total_cross (hwf : f.wf sig syms = true) (F : AFacts f f') {r : Nat} {bl
     have := (List.of_mem_zip hx).1
     obtain ⟨φ, hφ, hx1⟩ := List.mem_map.mp this
     rw [← hx1]; exact hph φ hφ
-  unfold stepBlock
-  rw [hb]
-  dsimp only
-  rw [enter_eq, he₁]
-  simp only [lift, pure_bind]
-  have hbt := total_body hwf F.ssa hb hr hbody o c blk.body 0 e₁ rfl (Nat.zero_le _) hpi₀
-  refine Total.bind hbt fun e₂ ⟨hpi₂, ha₂⟩ => ?_
+  obtain ⟨e₂, D, hpi₂, ha₂⟩ := rem_body hwf F.ssa hb hr E Cl f.name inh w blk.body 0 e₁ rfl
+    (Nat.zero_le _) hbody hpi₀
   have hdef : ∀ op ∈ blk.term.args, ∃ v, intVal e₂ op = some v := fun op hop => by
     obtain ⟨n, hn⟩ := term_defined hwf F.ssa hb hr hpi₂ op hop
     exact ⟨_, hn⟩
-  refine Total.mono (total_term hgo hdef) fun n ⟨x, hn, hx⟩ => ?_
-  subst hn
-  exact ⟨e₂, x, rfl, ha₁.trans ha₂, blockInv_of_point F.valid hb hr hpi₂ hx⟩
+  obtain ⟨n, hn, x, rfl, hx⟩ := total_term hgo hdef E.I w
+  exact ⟨e₂, x, ⟨blk, e₁, hb, by rw [enter_eq, he₁]; simp only [lift, Fe.M.exec_pure], _, D, hn⟩,
+    ha₁.trans ha₂, blockInv_of_point F.valid hb hr hpi₂ hx⟩
 
-/-- The input from a block of the check's order runs on, without a change of the world, to `t`,
-    binding only values the output does not define. -/
-theorem ad_walk (hwf : f.wf sig syms = true) (F : AFacts f f') (o : Oracle) (c : Ctx) {t : Nat} :
+/-- The input from a block of the check's order reaches `t`, at any world and without a change
+    of it, binding only values the output does not define. -/
+theorem ad_walk_sp (hwf : f.wf sig syms = true) (F : AFacts f f') (E : SpEnv) (Cl : SpCallRel)
+    (inh : List Nat) {t : Nat} (w : World) :
     ∀ L, (ACtx.of f f').chainOk t L = true → ∀ r ∈ L, ∀ e p,
-      BlockInv f (domTree f) (e, some p, r) → ∀ I w, ∃ e₂ q,
-        (runFrom o c f (e, some p, r)).exec I w = (runFrom o c f (e₂, some q, t)).exec I w ∧
+      BlockInv f (domTree f) (e, some p, r) → ∃ e₂ q,
+        Reach E Cl f inh (e, some p, r) w (e₂, some q, t) w ∧
         BlockInv f (domTree f) (e₂, some q, t) ∧ OutAgree f' e e₂
-  | [], _, r, hr, _, _, _, _, _ => nomatch hr
-  | r₀ :: rest, hch, r, hr, e, p, hi, I, w => by
+  | [], _, r, hr, _, _, _ => nomatch hr
+  | r₀ :: rest, hch, r, hr, e, p, hi => by
     unfold ACtx.chainOk at hch
     simp only [Bool.and_eq_true] at hch
     obtain ⟨hhd, hrest⟩ := hch
@@ -361,17 +341,16 @@ theorem ad_walk (hwf : f.wf sig syms = true) (F : AFacts f f') (o : Oracle) (c :
         simp only [Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, beq_iff_eq,
           List.contains_iff_mem] at hhd
         obtain ⟨hc, hsucc⟩ := hhd
-        obtain ⟨n, hn, e₂, x, rfl, ha, hi₂⟩ := total_cross hwf F hb hc hi o c I w
-        have hstep := runFrom_goto (s := (e, some p, r)) hn
+        obtain ⟨e₂, x, hstep, ha, hi₂⟩ := cross_sp hwf F hb hc hi E Cl inh w
         have hx : x ∈ blk.term.succs := by
           obtain ⟨_, _, _, _, ⟨qb, hqb, hs⟩, _⟩ := hi₂
           rw [hb] at hqb; cases hqb; exact hs
         rcases hsucc x hx with rfl | hxr
-        · exact ⟨e₂, r, hstep, hi₂, ha⟩
-        · obtain ⟨e₃, q, h3, hi₃, ha₃⟩ := ad_walk hwf F o c rest hrest x hxr e₂ r hi₂ I w
-          exact ⟨e₃, q, hstep.trans h3, hi₃, ha.trans ha₃⟩
+        · exact ⟨e₂, r, .step hstep (.refl _ _), hi₂, ha⟩
+        · obtain ⟨e₃, q, h3, hi₃, ha₃⟩ := ad_walk_sp hwf F E Cl inh w rest hrest x hxr e₂ r hi₂
+          exact ⟨e₃, q, .step hstep h3, hi₃, ha.trans ha₃⟩
       · cases hhd
-    · exact ad_walk hwf F o c rest hrest r hr e p hi I w
+    · exact ad_walk_sp hwf F E Cl inh w rest hrest r hr e p hi
 
 end total
 
@@ -395,11 +374,6 @@ def AR (f f' : Func) (s' s : BState) : Prop :=
 def AMid (f f' : Func) (e' e : Env) (b k : Nat) : Prop :=
   EnvSub e' e ∧ DomSub f' e' ∧ PointInv f (domTree f) b k e ∧
     ((domTree f).reach.find? b).isSome = true
-
-/-- Where the input's run stands once an output block ends. -/
-def AQ (o : Oracle) (c : Ctx) (f f' : Func) (b : Nat) : Next → FeM (List Val) → Prop
-  | .goto e d, y => ∃ t, y = runFrom o c f t ∧ AR f f' (e, some b, d) t
-  | .done v, y => y = pure v
 
 theorem forall₂_of_mem_zip {α β : Type} {R : α → β → Prop} :
     ∀ {l : List α} {vs : List β}, List.Forall₂ R l vs → ∀ {a : α} {b : β}, (a, b) ∈ l.zip vs →
@@ -486,191 +460,115 @@ theorem ad_enter (hwf : f.wf sig syms = true) (F : AFacts f f') {b : Nat} {ob ib
         · rw [hfresh] at hkd; cases hkd
 
 /-- An output block's statements against the input block's, from point `k`. -/
-theorem ad_stmts (hwf : f.wf sig syms = true) (F : AFacts f f') {o : Oracle} (ho : Oracle.Mono o)
-    (hoi : o.IntRet) (c : Ctx) {b : Nat} {blk : Block} (hb : f.block? b = some blk) {ob : Block}
-    (hob : ob ∈ f'.blocks) (K : Env → FeM (List Val)) :
+theorem ad_stmts_sp (hwf : f.wf sig syms = true) (F : AFacts f f') {E : SpEnv}
+    {Cl' Cl : SpCallRel} (hcall : CallLift Cl' Cl) {fn : String} {inh : List Nat} {b : Nat}
+    {blk : Block} (hb : f.block? b = some blk) {ob : Block} (hob : ob ∈ f'.blocks) :
     ∀ (is os : List Stmt) (k : Nat) (e' e : Env), blk.body.drop k = is → k ≤ blk.body.length →
       adBodyOk (defsOf f') os is = true → (∀ s ∈ os, s ∈ ob.body) → AMid f f' e' e b k →
-      Fol (fun e₂' y => ∃ e₂, y = K e₂ ∧ AMid f f' e₂' e₂ b blk.body.length)
-        (runBodyO o c e' os) (runBodyO o c e is >>= K)
-  | [], os, k, e', e, hd, hk, hok, _, hm => by
-    have hkl : k = blk.body.length := by
-      have := List.drop_eq_nil_iff.mp hd; omega
+      ∀ w' w, WRel w' w → ∀ out', ExecSpBody E Cl' fn inh e' os w' out' →
+      ∃ out, ExecSpBody E Cl fn inh e is w out ∧
+        SpResV (fun e₂' e₂ => AMid f f' e₂' e₂ b blk.body.length) out' out
+  | [], os, k, e', e, hd, hk, hok, _, hm, w', w, hw, out', D => by
+    have hkl : k = blk.body.length := by have := List.drop_eq_nil_iff.mp hd; omega
     subst hkl
     cases os with
-    | nil => simp only [runBodyO, pure_bind]; exact Fol.pure ⟨e, rfl, hm⟩
+    | nil =>
+      obtain ⟨w1, hv, rfl⟩ := ExecSpBody.nil_inv D
+      obtain ⟨w1i, hvi, hw1⟩ := WRel.havoc hw hv
+      exact ⟨_, .havoc hvi .nil, Or.inr ⟨hm, hw1⟩⟩
     | cons _ _ => simp [adBodyOk] at hok
-  | s :: is, os, k, e', e, hd, hk, hok, hin, hm => by
-    have hlt : k < blk.body.length := by
-      rcases Nat.lt_or_ge k blk.body.length with h | h
-      · exact h
-      · rw [List.drop_eq_nil_of_le h] at hd; cases hd
-    have hsk : blk.body[k]? = some s := by
-      rw [List.drop_eq_getElem_cons hlt] at hd
-      simp only [List.cons.injEq] at hd
-      rw [List.getElem?_eq_getElem hlt, hd.1]
-    have hdk : blk.body.drop (k + 1) = is := by
-      rw [List.drop_eq_getElem_cons hlt] at hd
-      simp only [List.cons.injEq] at hd
-      exact hd.2
+  | s :: is, os, k, e', e, hd, _, hok, hin, hm, w', w, hw, out', D => by
+    obtain ⟨hlt, hsk, hdk⟩ := drop_cons_spec hd
     obtain ⟨hes, hds, hpi, hr⟩ := hm
     have hmach : s.inst.machine = true :=
       Func.machine_block (Func.wf_machine hwf) hb s (List.mem_of_getElem? hsk)
     -- the input alone through a removed statement
     have removed : removable (defsOf f') s = true →
         ∀ os', adBodyOk (defsOf f') os' is = true → (∀ s ∈ os', s ∈ ob.body) →
-        Fol (fun e₂' y => ∃ e₂, y = K e₂ ∧ AMid f f' e₂' e₂ b blk.body.length)
-          (runBodyO o c e' os') (runBodyO o c e (s :: is) >>= K) := by
-      intro hrem os' hok' hin'
-      simp only [runBodyO, bind_assoc]
-      rw [← bind_assoc]
-      refine Fol.total (total_stmt hwf F.ssa hb hr hsk hpi hrem o c) fun e₁ ⟨hpi₁, ha₁⟩ => ?_
-      exact ad_stmts hwf F ho hoi c hb hob K is os' (k + 1) e' e₁ hdk (by omega) hok' hin'
-        ⟨ha₁.sub hes hds, hds, hpi₁, hr⟩
+        ∀ out', ExecSpBody E Cl' fn inh e' os' w' out' →
+        ∃ out, ExecSpBody E Cl fn inh e (s :: is) w out ∧
+          SpResV (fun e₂' e₂ => AMid f f' e₂' e₂ b blk.body.length) out' out := by
+      intro hrem os' hok' hin' out' D'
+      obtain ⟨vals, hx, hl, hpi₁, ha₁⟩ := rem_stmt hwf F.ssa hb hr hsk hpi hrem E.c E.I w
+      obtain ⟨out, hout, hres⟩ := ad_stmts_sp hwf F hcall hb hob is os' (k + 1) e' _ hdk hlt hok'
+        hin' ⟨ha₁.sub hes hds, hds, hpi₁, hr⟩ w' w hw out' D'
+      exact ⟨out, .cons_quiet (removable_nc hrem) hx hl hout, hres⟩
     cases os with
     | nil =>
       simp only [adBodyOk, Bool.and_eq_true] at hok
-      exact removed hok.1 [] hok.2 (fun _ h => nomatch h)
+      exact removed hok.1 [] hok.2 (fun _ h => nomatch h) out' D
     | cons s' os =>
       simp only [adBodyOk, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hok
-      rcases hok with ⟨rfl, hok⟩ | ⟨hrem, hok⟩
+      rcases hok with ⟨heq, hok⟩ | ⟨hrem, hok⟩
       · -- the same statement on both sides
+        subst heq
         have hsob : s' ∈ ob.body := hin s' (List.mem_cons_self ..)
-        simp only [runBodyO, bind_assoc]
-        refine Fol.bind (Fol.approx (Approx.strengthen (Approx.runStmtO_sub ho hes hpi.1.int s' hmach)
-            (returns_runStmtO hoi c hpi.1.int hmach))
-          (Q := fun vals y => IntVals vals ∧
-            y = (Fe.Sonatina.bind e s'.dsts vals >>= fun e₁ => runBodyO o c e₁ is >>= K))
-          fun a' a ⟨h1, h2⟩ => ⟨h1 ▸ h2, h1 ▸ rfl⟩) ?_
-        rintro vals y ⟨hiv, rfl⟩
-        refine Fol.bind (Fol.approx (bind_rel e' e s'.dsts vals)
-          (Q := fun e₁' y₂ => ∃ e₁, y₂ = (runBodyO o c e₁ is >>= K) ∧ AMid f f' e₁' e₁ b (k + 1))
-          fun a' a ⟨hl, h1, h2⟩ => ⟨a, rfl, ?_⟩) ?_
-        · subst h1 h2
-          refine ⟨EnvSub.fold hes _, fun k' hk' => ?_, point_succ' hwf hb hsk hpi hiv hl, hr⟩
-          obtain ⟨v, hv'⟩ := Option.isSome_iff_exists.mp hk'
-          rcases fold_get_cases _ _ _ _ hv' with ⟨x, hx, rfl, _⟩ | ⟨he, _⟩
-          · exact out_stmt_def hob hsob (List.of_mem_zip hx).1
-          · exact hds k' (by rw [he]; rfl)
-        · rintro e₁' y₂ ⟨e₁, rfl, hm₁⟩
-          exact ad_stmts hwf F ho hoi c hb hob K is os (k + 1) e₁' e₁ hdk (by omega) hok
-            (fun s hs => hin s (List.mem_cons_of_mem _ hs)) hm₁
-      · exact removed hrem (s' :: os) hok hin
-
-/-- `Fol.approx` where the input's continuation runs on alone to where `Q` holds. -/
-theorem Fol.approx_walk {α : Type} {S : α → α → Prop} {Q : α → FeM (List Val) → Prop}
-    {x' x : FeM α} {k : α → FeM (List Val)} (hx : Approx S x' x)
-    (hk : ∀ a' a, S a' a → ∀ I w, ∃ y₁, (k a).exec I w = y₁.exec I w ∧ Q a' y₁) :
-    Fol Q x' (x >>= k) := by
-  intro I w' w hw
-  have h := hx I w' w hw
-  rw [Fe.M.exec_bind]
-  revert h
-  rcases x'.exec I w' with _ | (e' | ⟨a', w₁'⟩) <;> rcases x.exec I w with _ | (e | ⟨a, w₁⟩) <;>
-    simp only [ResRel, imp_self, IsEmpty.forall_iff]
-  · intro h; exact ⟨e, rfl, h⟩
-  · intro h
-    obtain ⟨y₁, hy, hq⟩ := hk a' a h.1 I w₁
-    exact ⟨y₁, w₁, hy, hq, h.2⟩
+        rw [← Stmt.mapOps_id s'] at D
+        refine ExecSpBody.step_map (g := id) hcall hes hpi.1.int hmach
+          (by rw [Stmt.mapOps_id]; exact hmach)
+          (fun _ _ => rfl) (fun vals w₂' w₂ out'' hiv hl _ _ hw₂ D'' => ?_) hw D
+        refine ad_stmts_sp hwf F hcall hb hob is os (k + 1) _ _ hdk hlt hok
+          (fun s hs => hin s (List.mem_cons_of_mem _ hs))
+          ⟨EnvSub.fold hes _, fun k' hk' => ?_, point_succ' hwf hb hsk hpi hiv hl, hr⟩
+          w₂' w₂ hw₂ out'' D''
+        obtain ⟨v, hv'⟩ := Option.isSome_iff_exists.mp hk'
+        rcases fold_get_cases _ _ _ _ hv' with ⟨x, hx, rfl, _⟩ | ⟨he, _⟩
+        · exact out_stmt_def hob hsob (List.of_mem_zip hx).1
+        · exact hds k' (by rw [he]; rfl)
+      · exact removed hrem (s' :: os) hok hin out' D
 
 /-- A terminator the check accepts against the input's: the same target, or a bypass the input
     runs to the output's target. -/
-theorem ad_term (hwf : f.wf sig syms = true) (F : AFacts f f') (o : Oracle) (c : Ctx) {b : Nat}
-    {ib : Block} (hib : f.block? b = some ib) {t' : Term}
+theorem ad_term_sp (hwf : f.wf sig syms = true) (F : AFacts f f') {E : SpEnv} {Cl : SpCallRel}
+    {inh : List Nat} {b : Nat} {ib : Block} (hib : f.block? b = some ib) {t' : Term}
     (ht : termRel (ACtx.of f f').slotOk t' ib.term = true) {e' e : Env}
-    (hm : AMid f f' e' e b ib.body.length) :
-    Fol (AQ o c f f' b) (runTerm e' t') (runTerm e ib.term >>= fun
-      | .goto e d => runFrom o c f (e, some b, d)
-      | .done v => pure v) := by
+    (hm : AMid f f' e' e b ib.body.length) {w' w : World} (hw : WRel w' w)
+    {r' : Except (Exit World) (Next × World)} (hr' : (runTerm e' t').exec E.I w' = some r') :
+    SimOut (AR f f') b (AfterBody E Cl f inh b ib (.ok (e, w)))
+      (AfterBodyR E Cl f inh b ib (.ok (e, w))) r' := by
   obtain ⟨hes, hds, hpi, hr⟩ := hm
   have hdef : ∀ op ∈ ib.term.args, ∃ v, intVal e op = some v := fun op hop => by
     obtain ⟨n, hn⟩ := term_defined hwf F.ssa hib hr hpi op hop
     exact ⟨_, hn⟩
-  have happ := Approx.strengthen (approx_runTerm _ hes t' ib.term ht hdef)
-    (returns_runTerm hpi.1.int ib.term)
-  refine Fol.approx_walk happ fun n' n ⟨hn, hok⟩ I w => ?_
-  rcases n' with ⟨ea, d'⟩ | v' <;> rcases n with ⟨eb, d⟩ | v <;> simp only [NextTgt] at hn
-  · obtain ⟨⟨rfl, rfl⟩, hsl⟩ := hn
-    obtain ⟨_, hd⟩ := hok
-    have hbi := blockInv_of_point F.valid hib hr hpi hd
-    simp only [ACtx.slotOk, Bool.or_eq_true, beq_iff_eq] at hsl
-    rcases hsl with rfl | hby
-    · exact ⟨_, rfl, _, rfl, rfl, Or.inl rfl, fun h => by simp at h, hes, hds, hbi⟩
-    · simp only [ACtx.bypassOk, Bool.and_eq_true, List.contains_iff_mem] at hby
-      obtain ⟨⟨_, hnp⟩, hdL, hch⟩ := hby
-      obtain ⟨e₂, q, hx, hbi₂, ha⟩ := ad_walk hwf F o c _ hch d hdL _ b hbi I w
-      refine ⟨runFrom o c f (e₂, some q, d'), hx, _, rfl, rfl, Or.inr ⟨⟨q, rfl⟩, ?_⟩,
-        fun h => by simp at h, ha.sub hes hds, hds, hbi₂⟩
-      intro ob hob
-      simp only [ACtx.noPhis', ACtx.B'_find, hob, Option.all_some, List.isEmpty_iff] at hnp
-      exact hnp
-  · subst hn; exact ⟨pure _, rfl, rfl⟩
+  refine SimOut.of_term hw (approx_runTerm _ hes t' ib.term ht hdef) hpi.1.int
+    (S := fun _ => True) (fun _ _ _ _ _ => trivial) (fun d' d hsl _ hd w₃ => ?_) hr'
+  have hbi := blockInv_of_point F.valid hib hr hpi hd
+  simp only [ACtx.slotOk, Bool.or_eq_true, beq_iff_eq] at hsl
+  rcases hsl with rfl | hby
+  · exact ⟨(e, some b, d'), .refl _ _, rfl, Or.inl rfl, fun h => by simp at h, hes, hds, hbi⟩
+  · simp only [ACtx.bypassOk, Bool.and_eq_true, List.contains_iff_mem] at hby
+    obtain ⟨⟨_, hnp⟩, hdL, hch⟩ := hby
+    obtain ⟨e₂, q, hx, hbi₂, ha⟩ := ad_walk_sp hwf F E Cl inh w₃ _ hch d hdL _ b hbi
+    refine ⟨(e₂, some q, d'), hx, rfl, Or.inr ⟨⟨q, rfl⟩, ?_⟩, fun h => by simp at h,
+      ha.sub hes hds, hds, hbi₂⟩
+    intro ob hob
+    simp only [ACtx.noPhis', ACtx.B'_find, hob, Option.all_some, List.isEmpty_iff] at hnp
+    exact hnp
 
-/-- One output block against the input's run from a related state. -/
-theorem ad_block_fol (hwf : f.wf sig syms = true) (F : AFacts f f') {o : Oracle}
-    (ho : Oracle.Mono o) (hoi : o.IntRet) (c : Ctx) {s' s : BState} (hR : AR f f' s' s) :
-    Fol (AQ o c f f' s'.2.2) (stepBlock o c f' s'.1 s'.2.1 s'.2.2) (runFrom o c f s) := by
-  obtain ⟨env', prev', b⟩ := s'
-  obtain ⟨env, prev, b₀⟩ := s
+/-- `AR` is a simulation of the input by the output of an `adce` check. -/
+theorem ad_sim_sp (hwf : f.wf sig syms = true) (F : AFacts f f') {E : SpEnv} {Cl' Cl : SpCallRel}
+    (hcall : CallLift Cl' Cl) (hname : f'.name = f.name) : SimSpR E Cl' Cl f' f (AR f f') := by
+  rintro ⟨env', prev', b⟩ ⟨env, prev, b₀⟩ hR inh w' w hw r' ⟨ob, env₁', hob, he', out', hbody', hterm'⟩
   have hbb : b = b₀ := hR.1
   subst hbb
-  unfold stepBlock
-  cases hob : f'.block? b with
-  | none => exact Fol.stuck
-  | some ob =>
-  dsimp only
+  simp only at hob he' hbody' hterm' ⊢
   have hobm := List.mem_of_find?_eq_some hob
   obtain ⟨ib, hib, hsub, hfr, hbody, hterm⟩ := ad_block F hob
-  rw [runFrom_enter o c hib]
-  refine Fol.bind (Fol.approx (ad_enter hwf F hob hib hsub hfr hR)
-    (Q := fun e₁' y => ∃ e₁, y = inRun o c f b ib e₁ ∧ AMid f f' e₁' e₁ b 0)
-    fun a' a h => ⟨a, rfl, h⟩) ?_
-  rintro e₁' _ ⟨e₁, rfl, hm⟩
-  unfold inRun
-  have := ad_stmts hwf F ho hoi c hib hobm (fun e => runTerm e ib.term >>= fun
-      | .goto e d => runFrom o c f (e, some b, d)
-      | .done v => pure v) ib.body ob.body 0 e₁' e₁ rfl (Nat.zero_le _) hbody (fun _ h => h) hm
-  refine Fol.bind this fun e₂' y ⟨e₂, hy, hm₂⟩ => ?_
-  subst hy
-  exact ad_term hwf F o c hib hterm hm₂
+  obtain ⟨e₁, hex, hm⟩ := enter_of_approx (ad_enter hwf F hob hib hsub hfr hR) hw he'
+  obtain ⟨out, hbody_in, hres⟩ := ad_stmts_sp hwf F hcall hib hobm ib.body ob.body 0 env₁' e₁ rfl
+    (Nat.zero_le _) hbody (fun _ h => h) hm w' w hw out'
+    (ExecSpBody.rename (congrArg E.Res hname) hbody')
+  exact SimOut.of_body (fun ob out hb ha => spFrom_of_body hib hex hb ha)
+    (fun ob t w₁ hb ha => reach_of_body hib hex hb ha) hbody_in hres
+    (by rcases out' with _ | ⟨_, _⟩ <;> exact hterm')
+    fun e₂' e₂ w₂' w₂ r' hm₂ hw₂ hr' => ad_term_sp hwf F hib hterm hm₂ hw₂ hr'
 
-theorem ad_sim (hwf : f.wf sig syms = true) (F : AFacts f f') {o : Oracle} (ho : Oracle.Mono o)
-    (hoi : o.IntRet) (c : Ctx) : Sim o c f' f (AR f f') := by
-  intro s' s hR I w' w hw
-  have h := ad_block_fol hwf F ho hoi c hR I w' w hw
-  revert h
-  rcases (stepBlock o c f' s'.1 s'.2.1 s'.2.2).exec I w' with _ | (e' | ⟨n, w₁'⟩)
-  · intro _; trivial
-  · exact id
-  · rintro ⟨y₁, w₁, hy, hq, hw₁⟩
-    cases n with
-    | goto env d =>
-      obtain ⟨t, rfl, hR'⟩ := hq
-      exact ⟨t, w₁, hy, hR', hw₁⟩
-    | done v =>
-      simp only [AQ] at hq
-      subst hq
-      exact ⟨w₁, by rw [hy, Fe.M.exec_pure], hw₁⟩
-
-/-- An `adce` step is sound: the output function, its calls run by an oracle that approximates
-    itself and returns integers on integers, approximates the well-formed input function on
-    integers. -/
-theorem adce_sound {o : Oracle} (ho : Oracle.Mono o) (hoi : o.IntRet) (c : Ctx)
-    {ids : Option (List (List Nat))} {s : FuncSnap} {F : Schemas.StepFacts}
-    (hwf : f.wf sig syms = true) (h : checkAdce f ids s F = true) :
-    FuncRef o c (some s.func) (some f) := by
-  have Fa := checkAdce_facts h
-  have sim := ad_sim hwf Fa ho hoi c
-  intro args hargs
-  unfold runFuncO
-  dsimp only
-  cases he' : s.func.blocks.head? with
-  | none => exact Approx.stuck _
-  | some e' =>
-  obtain ⟨e, he, hid⟩ := Fa.entry e' he'
-  rw [he]
-  dsimp only
-  rw [Fa.params, hid]
+/-- A function an `adce` check accepts is simulated by the input. -/
+theorem ad_funcSim (hwf : f.wf sig syms = true) (F : AFacts f f') (E : SpEnv)
+    (hname : f'.name = f.name) : ∃ R, ∀ Cl' Cl, CallLift Cl' Cl → FuncSimSp E Cl' Cl f' f R := by
+  refine ⟨AR f f', fun Cl' Cl hcall => ⟨F.params, (ad_sim_sp hwf F hcall hname).simSp,
+    fun e' he' => ?_⟩⟩
+  obtain ⟨e, he, hid⟩ := F.entry e' he'
   have hnp : NoPhis f e.id := fun blk hblk => by
     have : f.block? e.id = some e := by
       cases hf : f.blocks with
@@ -682,22 +580,24 @@ theorem adce_sound {o : Oracle} (ho : Oracle.Mono o) (hoi : o.IntRet) (c : Ctx)
         simp [Func.block?, hf]
     rw [this] at hblk; cases hblk
     exact entry_phis hwf he
-  refine Approx.bind (Approx.strengthen (Approx.bindVals _ _ _)
-    (Returns.and (entry_inv hwf Fa.valid he hargs) (returns_bind {} f.params args)))
-    fun env env₀ ⟨e₁, hi, _, hfold⟩ => ?_
-  cases e₁
-  refine Sim.approx sim (env, none, e.id) (env, none, e.id)
-    ⟨rfl, Or.inl rfl, fun _ => hnp, EnvSub.refl _, fun k hk => ?_, hi⟩
+  refine ⟨e, he, fun args hargs I w w₁ env hb => ?_⟩
+  have hi := (entry_inv hwf F.valid he hargs) I w env w₁ hb
+  have hfold := (returns_bind {} f.params args) I w env w₁ hb
+  rw [hid]
+  refine ⟨rfl, Or.inl rfl, fun _ => hnp, EnvSub.refl _, fun k hk => ?_, hi⟩
   obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hk
-  rw [hfold] at hv
+  rw [hfold.2] at hv
   rcases fold_get_cases _ _ _ _ hv with ⟨x, hx, rfl, _⟩ | ⟨he₀, _⟩
-  · exact defsOf_isSome (param_def (Fa.params ▸ (List.of_mem_zip hx).1))
+  · exact defsOf_isSome (param_def (F.params ▸ (List.of_mem_zip hx).1))
   · simp at he₀
 
 end sim
 
-theorem adce_stepSound : StepSound .adce :=
-  StepSound.of_func fun _ _ _ _ c ho hoi _ _ _ _ _ hw h =>
-    adce_sound ho hoi c hw (by simpa only [checkFunc] using h)
+theorem adce_stepSp : StepSp .adce :=
+  StepSp.of_func fun _ _ _ E _ _ _ _ _ hw h hname => by
+    obtain ⟨R, hR⟩ := ad_funcSim hw (checkAdce_facts (by simpa only [checkFunc] using h)) E hname
+    exact ⟨R, fun Cl' Cl hcl _ => hR Cl' Cl hcl⟩
+
+theorem adce_stepSound : StepSound .adce := stepSound_of_stepSp adce_stepSp
 
 end Fe.Sonatina.Steps

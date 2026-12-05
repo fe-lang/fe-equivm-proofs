@@ -76,7 +76,7 @@ def fpClosed (m : Module) (res fp : RangeTable) : Bool :=
 /-- The step kinds with a simulation against `ExecSp` (`Steps/SpillValidate.lean`). -/
 def spillKinds : List Steps.StepKind :=
   [.coalesceCopies, .edgeSplit, .cfgCleanup, .branchCanonicalize, .branchConditions, .sccpFold,
-    .knownBitsSimplify, .scalarCanonicalize]
+    .knownBitsSimplify, .scalarCanonicalize, .gvnRewrite, .adce, .gvnPrune]
 
 /-- The steps of the record are of the kinds of `spillKinds`. -/
 def spillKindsOk (r : Steps.MachineSteps) : Bool :=

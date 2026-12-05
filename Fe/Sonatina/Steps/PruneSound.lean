@@ -1,5 +1,6 @@
 import Fe.Sonatina.Steps.Prune
 import Fe.Sonatina.Steps.LowerSwitchesSound
+import Fe.Sonatina.Steps.SpillSteps
 
 /-!
 # Removing dead slots is sound where the run takes none
@@ -425,6 +426,27 @@ theorem prune_term_of {e : Env} {dead : List (Nat × Nat)} {b n : Nat} {t : Fe.S
 
 /-! ## The simulation -/
 
+/-- Entering a block at the root, where it has no phis, or over an edge not claimed dead: the pruned
+    block's entry is the block's. -/
+theorem enter_prune {f : Func} {dead : List (Nat × Nat)} {env : Env} {prev : Option Nat} {b : Nat}
+    {blk : Block} (hb : f.block? b = some blk) (hroot : prev = none → blk.phis = [])
+    (hedge : ∀ q, prev = some q → ∃ qblk k, f.block? q = some qblk ∧
+      qblk.term.succs[k]? = some b ∧ dead.contains (q, k) = false) :
+    enter env prev (pruneBlock (.ofListBy (·.id) f.blocks) dead blk) = enter env prev blk := by
+  have hid : blk.id = b := by simpa using List.find?_some hb
+  rw [enter_eq, enter_eq]
+  congr 1
+  cases prev with
+  | none => simp [enterOpt, pruneBlock, hroot rfl]
+  | some q =>
+    obtain ⟨qblk, kq, hqb, hkq, hnd⟩ := hedge q rfl
+    refine enterOpt_prune fun o => ?_
+    have hm : (pruneTerm dead q qblk.term).succs.contains b = true :=
+      List.contains_iff_mem.mpr (pruneTerm_succ hkq hnd)
+    have hq : (f.blocks.find? fun x => x.id == q) = some qblk := hqb
+    rw [hid]
+    simp only [keepIn, NatMap.find?_ofListBy, hq, hm, Bool.or_true]
+
 theorem exec_bind_congr {α β : Type} {x : FeM α} {k k' : α → FeM β} {P : α → Prop}
     (hx : Returns P x) (h : ∀ a, P a → ∀ I w, (k' a).exec I w = (k a).exec I w) :
     ∀ I w, (x >>= k').exec I w = (x >>= k).exec I w := by
@@ -472,23 +494,8 @@ theorem prune_exec_of (hwf : f.wf sig syms = true) {env : Env} {prev : Option Na
   | some blk =>
     have hmem := List.mem_of_find?_eq_some hb
     have hid : blk.id = b := by simpa using List.find?_some hb
-    -- entering reads the same operands
-    have henter : enter env prev (pruneBlock (.ofListBy (·.id) f.blocks) dead blk) =
-        enter env prev blk := by
-      rw [enter_eq, enter_eq]
-      congr 1
-      cases prev with
-      | none =>
-        have hph := P.root env b blk hS hb
-        simp [enterOpt, pruneBlock, hph]
-      | some q =>
-        obtain ⟨qblk, kq, hqb, hkq, hnd⟩ := P.edge env q b hS
-        refine enterOpt_prune fun o => ?_
-        have hm : (pruneTerm dead q qblk.term).succs.contains b = true :=
-          List.contains_iff_mem.mpr (pruneTerm_succ hkq hnd)
-        have hq : (f.blocks.find? fun x => x.id == q) = some qblk := hqb
-        rw [hid]
-        simp only [keepIn, NatMap.find?_ofListBy, hq, hm, Bool.or_true]
+    have henter := enter_prune (env := env) (prev := prev) (dead := dead) hb
+      (fun h => by subst h; exact P.root env b blk hS hb) fun q h => by subst h; exact P.edge env q b hS
     have htw : blk.term.wf f.rets.length = true := by
       have hw := hwf
       unfold Func.wf at hw
@@ -539,5 +546,56 @@ theorem prune_sound_of (hwf : f.wf sig syms = true) (ho : Oracle.Mono o) (hoi : 
         exact Sim.approx sim (env, none, e.id) _ ⟨rfl, hS⟩
 
 end sim
+
+/-! ## The simulation on `ExecSp` -/
+
+/-- What the prune's simulation on `ExecSp` needs of an invariant of the input's block states, its
+    calls `Cl`: the entry has no phis; a block entered over a slot not claimed dead; at a block's
+    end, the slot taken not claimed dead; the invariant kept by a block. -/
+structure PruneSp (E : SpEnv) (Cl : SpCallRel) (f : Func) (dead : List (Nat × Nat))
+    (Inv : BState → Prop) : Prop where
+  root : ∀ env b blk, Inv (env, none, b) → f.block? b = some blk → blk.phis = []
+  edge : ∀ env q b, Inv (env, some q, b) → ∃ qblk k, f.block? q = some qblk ∧
+    qblk.term.succs[k]? = some b ∧ dead.contains (q, k) = false
+  body : ∀ env prev b blk inh w e₁ e₂ w₂, Inv (env, prev, b) → f.block? b = some blk →
+    (enter env prev blk).exec E.I w = some (.ok (e₁, w)) →
+    ExecSpBody E Cl f.name inh e₁ blk.body w (.ok (e₂, w₂)) → TermLive dead b e₂ blk.term
+  step : ∀ s inh w env d w₂, Inv s → BlockStep E Cl f inh s w (.ok (.goto env d, w₂)) →
+    Inv (env, some s.2.2, d)
+
+/-- From a block state of the invariant, the pruned input's block runs as the input's. -/
+theorem prune_lock {E : SpEnv} {Cl : SpCallRel} {f : Func} {dead : List (Nat × Nat)}
+    {Inv : BState → Prop} (P : PruneSp E Cl f dead Inv) (hwf : f.wf sig syms = true) :
+    Lock E Cl (pruneFunc f dead) f (fun s₁ s => s₁ = s ∧ Inv s) := by
+  rintro s₁ ⟨env, prev, b⟩ ⟨rfl, hS⟩ inh w r₁ ⟨pb, e₁, hpb, hen, out, hbody, hterm⟩
+  dsimp only at hpb hen
+  rw [pruneFunc_block?] at hpb
+  rcases hb : f.block? b with _ | blk
+  · rw [hb] at hpb; cases hpb
+  rw [hb] at hpb
+  simp only [Option.map_some, Option.some.injEq] at hpb
+  subst hpb
+  have hid : blk.id = b := by simpa using List.find?_some hb
+  rw [enter_prune hb (fun h => by subst h; exact P.root env b blk hS hb)
+    fun q h => by subst h; exact P.edge env q b hS] at hen
+  have hstep : BlockStep E Cl f inh (env, prev, b) w r₁ := by
+    refine ⟨blk, e₁, hb, hen, out, hbody, ?_⟩
+    rcases out with x | ⟨e₂, w₂⟩
+    · exact hterm
+    · have htw : blk.term.wf f.rets.length = true := by
+        have hw := hwf
+        unfold Func.wf at hw
+        simp only [Bool.and_eq_true, List.all_eq_true] at hw
+        exact (hw.2 blk (List.mem_of_find?_eq_some hb)).2
+      have ht := prune_term_of htw (P.body env prev b blk inh w e₁ e₂ w₂ hS hb hen hbody)
+      rw [← hid] at ht
+      change (runTerm e₂ (pruneTerm dead blk.id blk.term)).exec E.I w₂ = some r₁ at hterm
+      show (runTerm e₂ blk.term).exec E.I w₂ = some r₁
+      rw [← ht]; exact hterm
+  refine ⟨r₁, hstep, ?_⟩
+  rcases r₁ with x | ⟨⟨e', d⟩ | v, w₂⟩
+  · rfl
+  · exact ⟨rfl, rfl, P.step _ inh w e' d w₂ hS hstep⟩
+  · exact ⟨rfl, rfl⟩
 
 end Fe.Sonatina.Steps.Schemas

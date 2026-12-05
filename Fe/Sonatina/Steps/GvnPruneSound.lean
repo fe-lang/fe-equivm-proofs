@@ -3,17 +3,16 @@ import Fe.Sonatina.Steps.PruneSound
 import Fe.Sonatina.Steps.SpillCfgCleanup
 
 /-!
-# `gvn_prune` is sound
+# `gvn_prune` on `ExecSp`
 
-`gvnPrune_sound` composes two approximations at the pruned input `pruneFunc f dead`:
-
-- `prune_sound`: the pruned input approximates the input.  The two run alike, block for block
-  from the same state: the run of the input never takes a dead slot (`ps_live`, on the facts of
-  `prune_reaches`'s invariant `PS`), so a `br` the prune turned into a `jump` goes where the input's
-  goes, and entering a block over a live edge reads the phi operand the prune kept.  Each step of
-  the pruned input equals the input's, run on the same world (`prune_exec`).
-- `cfgCleanup_sound` with no summary table: the output approximates the pruned input, which is
-  well formed (`pruneFunc_wf`, with the control flow the check checks).
+The check runs `cfg_cleanup`'s from the pruned input `pruneFunc f dead` to the output, so the
+output is simulated by the pruned input (`cc_funcSim`, no summary table, the pruned input well
+formed by `pruneFunc_wf`), and the pruned input runs as the input block for block from every block
+state of `gvn_prune`'s invariant `PS` (`prune_lock`): the input never takes a dead slot (`ps_live`,
+on the facts of `PS`, `GvnPruneInv.lean`), so a `br` the prune turned into a `jump` goes where the
+input's goes, and entering a block over a live edge reads the phi operand the prune kept.  `PS` is
+kept along a derivation whose calls return integers (`ps_body`, by `ExecSpBody.inv` from `ps_stmt`),
+so the two compose at those calls (`FuncSimSpR.lock`), which every lifted call is.
 -/
 
 namespace Fe.Sonatina.Steps.Schemas
@@ -23,6 +22,7 @@ open Ethereum Fe Fe.EVM Fe.Sonatina.Steps
 variable {sig : Sigs} {syms : List String}
 
 /-! ## The simulation (`PruneSound.lean`), from `gvn_prune`'s invariant -/
+
 
 section sim
 
@@ -51,18 +51,6 @@ theorem ps_termLive {e : Env} {b : Nat} {blk : Block} (hb : f.block? b = some bl
         rw [hx] at hno; cases hno
       · simp [hib, ht] at hok
 
-/-- The terminator the prune left, at a block's end, goes where the input's goes. -/
-theorem prune_term {e : Env} {b : Nat} {blk : Block} (hb : f.block? b = some blk)
-    (H : PPt sig syms f F E PU cls e b blk.body.length) :
-    ∀ I w, (runTerm e (pruneTerm dead b blk.term)).exec I w = (runTerm e blk.term).exec I w := by
-  have htw : blk.term.wf f.rets.length = true := by
-    have hw := P.wf
-    unfold Func.wf at hw
-    simp only [Bool.and_eq_true, List.all_eq_true] at hw
-    exact (hw.2 blk (List.mem_of_find?_eq_some hb)).2
-  intro I w
-  rw [prune_term_of htw (ps_termLive P hb H)]
-
 /-- The block state at the entry. -/
 theorem ps_entry {e : Block} (he : f.blocks.head? = some e) {args : List Val}
     (hargs : IntVals args) :
@@ -82,34 +70,50 @@ theorem ps_entry {e : Block} (he : f.blocks.head? = some e) {args : List Val}
     rw [he] at this
     simpa using this.1
 
-/-- `gvn_prune`'s invariant is one the prune's simulation runs on. -/
-theorem ps_run {o : Oracle} (hoi : o.IntRet) (c : Ctx) :
-    PruneRun o c f dead (PS sig syms f F E dead PU cls) where
-  int _ hS := hS.1.1.int
+/-- At a block's end, from a block state of the input whose calls return integers. -/
+theorem ps_body {En : SpEnv} {Cl : SpCallRel} {env : Env} {prev : Option Nat} {b : Nat}
+    {blk : Block} (hS : PS sig syms f F E dead PU cls (env, prev, b)) (hb : f.block? b = some blk)
+    {inh : List Nat} {w w₂ : World} {e₁ e₂ : Env}
+    (hen : (enter env prev blk).exec En.I w = some (.ok (e₁, w)))
+    (hbody : ExecSpBody En (SpCallRel.int Cl) f.name inh e₁ blk.body w (.ok (e₂, w₂))) :
+    PPt sig syms f F E PU cls e₂ b blk.body.length :=
+  ExecSpBody.inv (blk := blk) (Q := fun k e => PPt sig syms f F E PU cls e b k)
+    (fun _ _ _ hst H _ hoi => ps_stmt P hoi En.c H hb hst) hbody 0 rfl (Nat.zero_le _)
+    (ps_enter P hS hb En.I w e₁ w hen) e₂ w₂ rfl
+
+/-- `gvn_prune`'s invariant is one the prune's simulation on `ExecSp` runs on, for calls that
+    return integers. -/
+theorem ps_sp (En : SpEnv) (Cl : SpCallRel) :
+    PruneSp En (SpCallRel.int Cl) f dead (PS sig syms f F E dead PU cls) where
   root _ _ _ hS hb := phis_nil_of_root P.wf P.hv hb hS.1.2.2.1 hS.1.2.2.2
   edge _ q _ hS := by
     obtain ⟨qblk, hqb, _, qblk', kq, hqb', hkq, hnd, _⟩ := hS.2.2.2.2.2 q rfl
     rw [hqb] at hqb'
     cases hqb'
     exact ⟨qblk, kq, hqb, hkq, hnd⟩
-  body _ _ _ blk hS hb := Returns.mono (ps_enter P hS hb) fun _ h₀ => by
-    have hbody := ps_take P hoi c hb h₀ blk.body.length le_rfl
-    rw [List.take_length] at hbody
-    exact Returns.mono hbody fun _ H => ps_termLive P hb H
-  step _ hS := ps_step P hoi c hS
-  entry _ he _ hargs := ps_entry P he hargs
+  body _ _ _ _ _ _ _ _ _ hS hb hen hbody := ps_termLive P hb (ps_body P hS hb hen hbody)
+  step s _ _ _ _ _ hS hst := by
+    obtain ⟨env, prev, b⟩ := s
+    obtain ⟨blk, e₁, hb, hen, out, hbody, ht⟩ := hst
+    rcases out with x | ⟨e₂, w₃⟩
+    · cases ht
+    exact ps_term P hb (ps_body P hS hb hen hbody) En.I w₃ _ _ ht
 
-/-- From a block state of the input's run, the pruned input's block runs as the input's. -/
-theorem prune_exec {o : Oracle} (hoi : o.IntRet) (c : Ctx) {env : Env} {prev : Option Nat}
-    {b : Nat} (hS : PS sig syms f F E dead PU cls (env, prev, b)) :
-    ∀ I w, (stepBlock o c (pruneFunc f dead) env prev b).exec I w =
-      (stepBlock o c f env prev b).exec I w :=
-  prune_exec_of (ps_run P hoi c) P.wf hS
-
-/-- **The prune**: the pruned input approximates the input on integers. -/
-theorem prune_sound {o : Oracle} (ho : Oracle.Mono o) (hoi : o.IntRet) (c : Ctx) :
-    FuncRef o c (some (pruneFunc f dead)) (some f) :=
-  prune_sound_of (ps_run P hoi c) P.wf ho hoi
+/-- The output of the cleanup check from the pruned input is simulated by the input. -/
+theorem ps_funcSim {is : List (List Nat)} {s : FuncSnap}
+    (hcfg : (pruneFunc f dead).cfgOk = true)
+    (hcc : checkCfgCleanup none (pruneFunc f dead) (some is) s = true) (En : SpEnv)
+    (hname : s.func.name = f.name) :
+    ∃ R, ∀ Cl' Cl, CallLift Cl' Cl → FuncSimSp En Cl' Cl s.func f R := by
+  obtain ⟨R, hR⟩ := cc_funcSim (pruneFunc_wf P.wf hcfg) (checkCfgCleanup_facts hcc) En
+    (congrArg En.Res hname)
+  refine ⟨fun s' s₀ => ∃ s₁, R s' s₁ ∧ s₁ = s₀ ∧ PS sig syms f F E dead PU cls s₀,
+    fun Cl' Cl hcall => ?_⟩
+  refine ((((hR Cl' (SpCallRel.int Cl) hcall.int fun _ _ _ _ _ _ hn => by simp [noRet] at hn).lock
+    (prune_lock (ps_sp P En Cl) P.wf) rfl fun e₁ he₁ => ?_).mono fun _ _ _ _ _ h => h.1)).funcSimSp
+  rw [pruneFunc_head] at he₁
+  obtain ⟨e, he, rfl⟩ := Option.map_eq_some_iff.mp he₁
+  exact ⟨e, he, fun args hargs I w w₁ env hb => ⟨rfl, ps_entry P he hargs I w env w₁ hb⟩⟩
 
 end sim
 
@@ -170,19 +174,20 @@ theorem gvnPruneReject_spec {f : Func} {ids : Option (List (List Nat))} {s : Fun
     obtain ⟨e, _, he⟩ := List.mem_filterMap.mp hu
     exact ⟨e, he⟩
 
-/-- A `gvn_prune` step the checker accepts is sound: the output approximates the well-formed
-    input on integers. -/
-theorem gvnPrune_sound {f : Func} {ids : Option (List (List Nat))} {s : FuncSnap} {F : StepFacts}
-    (hwf : f.wf sig syms = true) (h : checkGvnPrune f ids s F = true) {o : Oracle}
-    (ho : Oracle.Mono o) (hoi : o.IntRet) (c : Ctx) : FuncRef o c (some s.func) (some f) := by
+/-- A `gvn_prune` step the checker accepts: the output is simulated by the well-formed input. -/
+theorem gvnPrune_funcSim {f : Func} {ids : Option (List (List Nat))} {s : FuncSnap}
+    {F : StepFacts} (hwf : f.wf sig syms = true) (h : checkGvnPrune f ids s F = true) (En : SpEnv)
+    (hname : s.func.name = f.name) :
+    ∃ R, ∀ Cl' Cl, CallLift Cl' Cl → FuncSimSp En Cl' Cl s.func f R := by
   unfold checkGvnPrune at h
   obtain ⟨is, G, _, _, P, hcfg, hcc⟩ := gvnPruneReject_spec hwf (Option.isNone_iff_eq_none.mp h)
-  have hnr : NoRetHolds none o := fun g _ hg => by simp [noRet] at hg
-  exact (cfgCleanup_sound (sig := sig) (syms := syms) ho hoi hnr c (pruneFunc_wf hwf hcfg) hcc).trans
-    (prune_sound P ho hoi c)
+  exact ps_funcSim P hcfg hcc En hname
 
-theorem gvnPrune_stepSound : StepSound .gvnPrune :=
-  StepSound.of_func fun _ _ _ _ c ho hoi _ _ _ _ _ hw h =>
-    gvnPrune_sound hw (by simpa only [checkFunc] using h) ho hoi c
+theorem gvnPrune_stepSp : StepSp .gvnPrune :=
+  StepSp.of_func fun _ _ _ E _ _ _ _ _ hw h hname => by
+    obtain ⟨R, hR⟩ := gvnPrune_funcSim hw (by simpa only [checkFunc] using h) E hname
+    exact ⟨R, fun Cl' Cl hcl _ => hR Cl' Cl hcl⟩
+
+theorem gvnPrune_stepSound : StepSound .gvnPrune := stepSound_of_stepSp gvnPrune_stepSp
 
 end Fe.Sonatina.Steps.Schemas

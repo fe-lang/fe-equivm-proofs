@@ -278,6 +278,16 @@ theorem EnvSub.fold {env' env : Env} (h : EnvSub env' env) :
     · exact hv
     · exact h k v hv
 
+theorem drop_cons_spec {α : Type} {l rest : List α} {a : α} {k : Nat} (h : l.drop k = a :: rest) :
+    k < l.length ∧ l[k]? = some a ∧ l.drop (k + 1) = rest := by
+  have hlt : k < l.length := by
+    rcases Nat.lt_or_ge k l.length with h' | h'
+    · exact h'
+    · rw [List.drop_eq_nil_of_le h'] at h; cases h
+  rw [List.drop_eq_getElem_cons hlt] at h
+  simp only [List.cons.injEq] at h
+  exact ⟨hlt, by rw [List.getElem?_eq_getElem hlt, h.1], h.2⟩
+
 /-- A word value is its own `i256`. -/
 theorem as_word {v : Val} {n : Nat} (hv : v = .int 256 n) (hn : n < 2 ^ 256) :
     v.as (.int 256) = v := by

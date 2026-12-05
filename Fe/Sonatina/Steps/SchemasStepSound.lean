@@ -375,17 +375,6 @@ theorem envSub_bind1 {e' e : Env} (h : EnvSub e' e) (d : Nat × Ty) {v' v : Val}
   · rw [if_neg ‹_›]; exact h k w hk
 
 omit Sf in
-theorem drop_cons_spec {α : Type} {l rest : List α} {a : α} {k : Nat} (h : l.drop k = a :: rest) :
-    k < l.length ∧ l[k]? = some a ∧ l.drop (k + 1) = rest := by
-  have hlt : k < l.length := by
-    rcases Nat.lt_or_ge k l.length with h' | h'
-    · exact h'
-    · rw [List.drop_eq_nil_of_le h'] at h; cases h
-  rw [List.drop_eq_getElem_cons hlt] at h
-  simp only [List.cons.injEq] at h
-  exact ⟨hlt, by rw [List.getElem?_eq_getElem hlt, h.1], h.2⟩
-
-omit Sf in
 /-- The simulation: the same block entered from the same block, with both sides' invariants. -/
 def RS (m : Mode) (f : Func) (s : FuncSnap) (F : StepFacts) (c : Ctx) (s' s0 : BState) : Prop :=
   s'.2 = s0.2 ∧ EnvSub s'.1 s0.1 ∧ DomSub s.func s'.1 ∧ SymInv c f s0.1 ∧

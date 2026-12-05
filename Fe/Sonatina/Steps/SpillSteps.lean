@@ -22,6 +22,14 @@ result, in worlds that agree up to the memory's length (`WRel`), or the panic `s
 - Combinators for the kinds' simulations: a statement both blocks run (`ExecSpBody.step_map`), a
   statement the input runs alone (`cons_quiet`), a derivation split at a list boundary (`split`), a
   block's body and terminator against the input's (`SimOut.of_body`, `SimOut.of_term`).
+- The reach form (`Reach`, `SimSpR`, `FuncSimSpR`; back by `SimSpR.simSp` only): the input's
+  blocks from a state to the related one, not just the prefix property of `SimStepSp`.  A kind that
+  checks its output against an intermediate function (`gvn_rewrite`: the input with phis inserted;
+  `gvn_prune`: the pruned input) composes that simulation with one of the input by the
+  intermediate that runs block for block (`Lock`, `SimSpR.lock`), which carries the path; the
+  prefix alone cannot be carried back, since the intermediate need not run where the input does
+  (an inserted phi's operand unbound; the pruned input runs as the input only on the prune's
+  invariant).
 - Calls to functions the summary table claims do not return (`NoRetSp`), which holds of `ExecSp` of
   the module the table is checked against (`noRetSp_execSp`).
 - A record: within a pass every step answers calls by `ExecSp` of the pass input (`CallsBy`), and
@@ -1023,23 +1031,105 @@ theorem spFrom_of_body {E : SpEnv} {Cl : SpCallRel} {f : Func} {inh : List Nat} 
         cases hm
         exact .done hib he hbody hr
 
-/-- What the input's run, which `P` says how may end, gives for an output block's outcome `r'`: the
-    panic, an end like the block's, or a state related to the block's next one from which every
-    derivation is one `P` allows.  `SimStepSp` is the instance of `P` the input's run from a state. -/
-def SimOut (E : SpEnv) (Cl : SpCallRel) (f : Func) (R : BState → BState → Prop) (id' : Nat)
-    (inh : List Nat) (P : Except (Exit World) (List Val × World) → Prop)
+/-- A block's outcome and what follows it are a run from the block's state. -/
+theorem BlockStep.spFrom {E : SpEnv} {Cl : SpCallRel} {f : Func} {inh : List Nat} {s : BState}
+    {w : World} {r : Except (Exit World) (Next × World)} (h : BlockStep E Cl f inh s w r)
+    {out : Except (Exit World) (List Val × World)}
+    (hn : match r with
+      | .error x => out = .error x
+      | .ok (.done v, w₁) => out = .ok (v, w₁)
+      | .ok (.goto env d, w₁) => ExecSpBlocks E Cl f inh env (some s.2.2) d w₁ out) :
+    SpFrom E Cl f inh s w out := by
+  obtain ⟨b, e₁, hb, he, ob, hbody, ht⟩ := h
+  refine spFrom_of_body hb he hbody ?_
+  rcases ob with x | ⟨env₂, w₂⟩
+  · simp only at ht; subst ht; exact hn
+  · exact ⟨r, ht, by rcases r with x | ⟨_ | _, _⟩ <;> exact hn⟩
+
+/-- The input from `s` at `w` reaches `t` at `w₁` through whole blocks. -/
+inductive Reach (E : SpEnv) (Cl : SpCallRel) (f : Func) (inh : List Nat) :
+    BState → World → BState → World → Prop
+  | refl (s : BState) (w : World) : Reach E Cl f inh s w s w
+  | step {s : BState} {w : World} {env : Env} {d : Nat} {w₂ : World} {t : BState} {w₁ : World}
+      (h : BlockStep E Cl f inh s w (.ok (.goto env d, w₂)))
+      (hr : Reach E Cl f inh (env, some s.2.2, d) w₂ t w₁) : Reach E Cl f inh s w t w₁
+
+theorem Reach.spFrom {E : SpEnv} {Cl : SpCallRel} {f : Func} {inh : List Nat} {s t : BState}
+    {w w₁ : World} (h : Reach E Cl f inh s w t w₁) {out : Except (Exit World) (List Val × World)}
+    (ht : SpFrom E Cl f inh t w₁ out) : SpFrom E Cl f inh s w out := by
+  induction h with
+  | refl => exact ht
+  | step hb _ ih => exact hb.spFrom (ih ht)
+
+theorem Reach.trans {E : SpEnv} {Cl : SpCallRel} {f : Func} {inh : List Nat} {s t u : BState}
+    {w w₁ w₂ : World} (h₁ : Reach E Cl f inh s w t w₁) (h₂ : Reach E Cl f inh t w₁ u w₂) :
+    Reach E Cl f inh s w u w₂ := by
+  induction h₁ with
+  | refl => exact h₂
+  | step hb _ ih => exact .step hb (ih h₂)
+
+theorem BlockStep.mono {E : SpEnv} {Cl Cl₂ : SpCallRel}
+    (hCl : ∀ i g a w r, Cl i g a w r → Cl₂ i g a w r) {f : Func} {inh : List Nat} {s : BState}
+    {w : World} {r : Except (Exit World) (Next × World)} (h : BlockStep E Cl f inh s w r) :
+    BlockStep E Cl₂ f inh s w r :=
+  let ⟨b, e₁, hb, he, ob, hbody, ht⟩ := h
+  ⟨b, e₁, hb, he, ob, ExecSpBody.mono hCl hbody, ht⟩
+
+theorem Reach.mono {E : SpEnv} {Cl Cl₂ : SpCallRel}
+    (hCl : ∀ i g a w r, Cl i g a w r → Cl₂ i g a w r) {f : Func} {inh : List Nat} {s t : BState}
+    {w w₁ : World} (h : Reach E Cl f inh s w t w₁) : Reach E Cl₂ f inh s w t w₁ := by
+  induction h with
+  | refl => exact .refl _ _
+  | step hb _ ih => exact .step (hb.mono hCl) ih
+
+/-- The states the input reaches once the body of its block `b` (`ib`) ends in `ob`: through the
+    terminator, then whole blocks. -/
+def AfterBodyR (E : SpEnv) (Cl : SpCallRel) (f : Func) (inh : List Nat) (b : Nat) (ib : Block) :
+    Except (Exit World) (Env × World) → BState → World → Prop
+  | .error _, _, _ => False
+  | .ok (env₂, w₂), t, w₁ => ∃ env₃ d w₃,
+      (runTerm env₂ ib.term).exec E.I w₂ = some (.ok (.goto env₃ d, w₃)) ∧
+        Reach E Cl f inh (env₃, some b, d) w₃ t w₁
+
+/-- A block's entry, a body derivation and the states reached after it are reached from the
+    block's state. -/
+theorem reach_of_body {E : SpEnv} {Cl : SpCallRel} {f : Func} {inh : List Nat} {env : Env}
+    {prev : Option Nat} {b : Nat} {ib : Block} {e₁ : Env} {w : World}
+    {ob : Except (Exit World) (Env × World)} {t : BState} {w₁ : World}
+    (hib : f.block? b = some ib) (he : (enter env prev ib).exec E.I w = some (.ok (e₁, w)))
+    (hbody : ExecSpBody E Cl f.name inh e₁ ib.body w ob) (ha : AfterBodyR E Cl f inh b ib ob t w₁) :
+    Reach E Cl f inh (env, prev, b) w t w₁ := by
+  rcases ob with x | ⟨env₂, w₂⟩
+  · exact ha.elim
+  · obtain ⟨env₃, d, w₃, ht, hr⟩ := ha
+    exact .step ⟨ib, e₁, hib, he, _, hbody, ht⟩ hr
+
+/-- The input's states after a body reach what its run after the body does. -/
+theorem AfterBodyR.after {E : SpEnv} {Cl : SpCallRel} {f : Func} {inh : List Nat} {b : Nat}
+    {ib : Block} {ob : Except (Exit World) (Env × World)} {t : BState} {w₁ : World}
+    (ha : AfterBodyR E Cl f inh b ib ob t w₁) {out : Except (Exit World) (List Val × World)}
+    (ht : SpFrom E Cl f inh t w₁ out) : AfterBody E Cl f inh b ib ob out := by
+  rcases ob with x | ⟨env₂, w₂⟩
+  · exact ha.elim
+  · obtain ⟨env₃, d, w₃, hx, hr⟩ := ha
+    exact ⟨_, hx, hr.spFrom ht⟩
+
+/-- What the input's run gives for an output block's outcome `r'`, where `P` says how the run may
+    end and `G` which states it may reach: the panic, an end like the block's, or a state `G`
+    allows related to the block's next one. -/
+def SimOut (R : BState → BState → Prop) (id' : Nat)
+    (P : Except (Exit World) (List Val × World) → Prop) (G : BState → World → Prop)
     (r' : Except (Exit World) (Next × World)) : Prop :=
   P (.error (.panic spillClobbered)) ∨
     match r' with
     | .error e' => ∃ e, P (.error e) ∧ ExitRel e' e
     | .ok (.done v, w₁') => ∃ w₁, P (.ok (v, w₁)) ∧ WRel w₁' w₁ ∧ IntVals v
-    | .ok (.goto env d, w₁') => ∃ t w₁,
-        (∀ out, SpFrom E Cl f inh t w₁ out → P out) ∧ R (env, some id', d) t ∧ WRel w₁' w₁
+    | .ok (.goto env d, w₁') => ∃ t w₁, G t w₁ ∧ R (env, some id', d) t ∧ WRel w₁' w₁
 
-theorem SimOut.mono {E : SpEnv} {Cl : SpCallRel} {f : Func} {R : BState → BState → Prop}
-    {id' : Nat} {inh : List Nat} {P P' : Except (Exit World) (List Val × World) → Prop}
-    {r' : Except (Exit World) (Next × World)} (h : SimOut E Cl f R id' inh P r')
-    (hP : ∀ out, P out → P' out) : SimOut E Cl f R id' inh P' r' := by
+theorem SimOut.mono {R : BState → BState → Prop} {id' : Nat}
+    {P P' : Except (Exit World) (List Val × World) → Prop} {G G' : BState → World → Prop}
+    {r' : Except (Exit World) (Next × World)} (h : SimOut R id' P G r')
+    (hP : ∀ out, P out → P' out) (hG : ∀ t w₁, G t w₁ → G' t w₁) : SimOut R id' P' G' r' := by
   rcases h with h | h
   · exact Or.inl (hP _ h)
   right
@@ -1049,7 +1139,44 @@ theorem SimOut.mono {E : SpEnv} {Cl : SpCallRel} {f : Func} {R : BState → BSta
   | done v => obtain ⟨w₁, h1, h2, h3⟩ := h; exact ⟨w₁, hP _ h1, h2, h3⟩
   | goto env d =>
     obtain ⟨t, w₁, h1, h2, h3⟩ := h
-    exact ⟨t, w₁, fun out ho => hP _ (h1 out ho), h2, h3⟩
+    exact ⟨t, w₁, hG _ _ h1, h2, h3⟩
+
+/-- `SimStepSp` with the states the input reaches through whole blocks. -/
+abbrev SimStepR (E : SpEnv) (Cl : SpCallRel) (f : Func) (R : BState → BState → Prop) (id' : Nat)
+    (inh : List Nat) (s : BState) (w : World) (r' : Except (Exit World) (Next × World)) : Prop :=
+  SimOut R id' (SpFrom E Cl f inh s w) (Reach E Cl f inh s w) r'
+
+/-- `SimSp` where the input reaches the related state through whole blocks. -/
+def SimSpR (E : SpEnv) (Cl' Cl : SpCallRel) (f' f : Func) (R : BState → BState → Prop) : Prop :=
+  ∀ s' s, R s' s → ∀ inh w' w, WRel w' w → ∀ r', BlockStep E Cl' f' inh s' w' r' →
+    SimStepR E Cl f R s'.2.2 inh s w r'
+
+theorem SimSpR.simSp {E : SpEnv} {Cl' Cl : SpCallRel} {f' f : Func} {R : BState → BState → Prop}
+    (h : SimSpR E Cl' Cl f' f R) : SimSp E Cl' Cl f' f R := fun s' s hR inh w' w hw r' hb =>
+  (h s' s hR inh w' w hw r' hb).mono (fun _ h => h) fun _ _ hr _ ht => hr.spFrom ht
+
+theorem SimSpR.mono {E : SpEnv} {Cl' Cl Cl₂ : SpCallRel}
+    (hCl : ∀ i g a w r, Cl i g a w r → Cl₂ i g a w r) {f' f : Func} {R : BState → BState → Prop}
+    (h : SimSpR E Cl' Cl f' f R) : SimSpR E Cl' Cl₂ f' f R := fun s' s hR inh w' w hw r' hb =>
+  (h s' s hR inh w' w hw r' hb).mono (fun _ h => ExecSpBlocks.mono hCl h)
+    fun _ _ h => h.mono hCl
+
+/-- `FuncSimSp` where the input reaches the related states through whole blocks. -/
+def FuncSimSpR (E : SpEnv) (Cl' Cl : SpCallRel) (f' f : Func) (R : BState → BState → Prop) :
+    Prop :=
+  f'.params = f.params ∧ SimSpR E Cl' Cl f' f R ∧
+    ∀ entry', f'.blocks.head? = some entry' → ∃ entry, f.blocks.head? = some entry ∧
+      ∀ args, IntVals args → ∀ I w w₁ env, (bind {} f.params args).exec I w = some (.ok (env, w₁)) →
+        R (env, none, entry'.id) (env, none, entry.id)
+
+theorem FuncSimSpR.funcSimSp {E : SpEnv} {Cl' Cl : SpCallRel} {f' f : Func}
+    {R : BState → BState → Prop} (h : FuncSimSpR E Cl' Cl f' f R) : FuncSimSp E Cl' Cl f' f R :=
+  ⟨h.1, h.2.1.simSp, h.2.2⟩
+
+theorem FuncSimSpR.mono {E : SpEnv} {Cl' Cl Cl₂ : SpCallRel}
+    (hCl : ∀ i g a w r, Cl i g a w r → Cl₂ i g a w r) {f' f : Func} {R : BState → BState → Prop}
+    (h : FuncSimSpR E Cl' Cl f' f R) : FuncSimSpR E Cl' Cl₂ f' f R :=
+  ⟨h.1, h.2.1.mono hCl, h.2.2⟩
 
 /-- How a block ends from its body's outcome: an exit is the block's, else its terminator runs. -/
 def TermOut (I : ExecutionEnv) (t : Term) :
@@ -1061,16 +1188,19 @@ def TermOut (I : ExecutionEnv) (t : Term) :
     terminator from related end states matched by the input's terminator and what follows. -/
 theorem SimOut.of_body {E : SpEnv} {Cl : SpCallRel} {f : Func} {R : BState → BState → Prop}
     {id' : Nat} {inh : List Nat} {b : Nat} {ib : Block} {e₁ : Env} {w : World}
-    {P : Except (Exit World) (List Val × World) → Prop}
+    {P : Except (Exit World) (List Val × World) → Prop} {G : BState → World → Prop}
     (hP : ∀ ob out, ExecSpBody E Cl f.name inh e₁ ib.body w ob → AfterBody E Cl f inh b ib ob out →
       P out)
+    (hG : ∀ ob t w₁, ExecSpBody E Cl f.name inh e₁ ib.body w ob →
+      AfterBodyR E Cl f inh b ib ob t w₁ → G t w₁)
     {Q : Env → Env → Prop} {out' out : Except (Exit World) (Env × World)}
     (hbody : ExecSpBody E Cl f.name inh e₁ ib.body w out) (hres : SpResV Q out' out)
     {t' : Term} {r' : Except (Exit World) (Next × World)} (hout' : TermOut E.I t' out' r')
     (hterm : ∀ env₂' env₂ w₂' w₂ r', Q env₂' env₂ → WRel w₂' w₂ →
       (runTerm env₂' t').exec E.I w₂' = some r' →
-      SimOut E Cl f R id' inh (AfterBody E Cl f inh b ib (.ok (env₂, w₂))) r') :
-    SimOut E Cl f R id' inh P r' := by
+      SimOut R id' (AfterBody E Cl f inh b ib (.ok (env₂, w₂)))
+        (AfterBodyR E Cl f inh b ib (.ok (env₂, w₂))) r') :
+    SimOut R id' P G r' := by
   rcases hres with rfl | hres
   · exact Or.inl (hP _ _ hbody rfl)
   rcases out' with x' | ⟨env₂', w₂'⟩ <;> rcases out with x | ⟨env₂, w₂⟩
@@ -1080,21 +1210,22 @@ theorem SimOut.of_body {E : SpEnv} {Cl : SpCallRel} {f : Func} {R : BState → B
   · exact hres.elim
   · exact hres.elim
   · simp only [TermOut] at hout' hres
-    exact (hterm _ _ _ _ _ hres.1 hres.2 hout').mono fun o h => hP _ _ hbody h
+    exact (hterm _ _ _ _ _ hres.1 hres.2 hout').mono (fun o h => hP _ _ hbody h)
+      fun t w₁ h => hG _ _ _ hbody h
 
 /-- The terminators: the output's approximated by the input's, each output target related to a
-    state that a jump of the input to its target reaches. -/
+    state that the input reaches from its target, at the same world. -/
 theorem SimOut.of_term {E : SpEnv} {Cl : SpCallRel} {f : Func} {R : BState → BState → Prop}
     {id' : Nat} {inh : List Nat} {b : Nat} {ib : Block} {env₂' env₂ : Env} {w₂' w₂ : World}
     (hw : WRel w₂' w₂) {t' : Term} {T : Nat → Nat → Prop}
     (happ : Approx (NextTgt (fun a c => a = env₂' ∧ c = env₂) T) (runTerm env₂' t')
       (runTerm env₂ ib.term))
     (hint : EnvInt env₂) {S : Next → Prop} (hS : Returns S (runTerm env₂ ib.term))
-    (hgoto : ∀ d' d, T d' d → S (.goto env₂ d) → d ∈ ib.term.succs → ∃ t,
-      (∀ w₃ out, SpFrom E Cl f inh t w₃ out → ExecSpBlocks E Cl f inh env₂ (some b) d w₃ out) ∧
-        R (env₂', some id', d') t)
+    (hgoto : ∀ d' d, T d' d → S (.goto env₂ d) → d ∈ ib.term.succs → ∀ w₃, ∃ t,
+      Reach E Cl f inh (env₂, some b, d) w₃ t w₃ ∧ R (env₂', some id', d') t)
     {r' : Except (Exit World) (Next × World)} (hr' : (runTerm env₂' t').exec E.I w₂' = some r') :
-    SimOut E Cl f R id' inh (AfterBody E Cl f inh b ib (.ok (env₂, w₂))) r' := by
+    SimOut R id' (AfterBody E Cl f inh b ib (.ok (env₂, w₂)))
+      (AfterBodyR E Cl f inh b ib (.ok (env₂, w₂))) r' := by
   have h := (Approx.strengthen (Approx.strengthen happ hS) (returns_runTerm hint ib.term)) E.I w₂'
     w₂ hw
   rw [hr'] at h
@@ -1110,8 +1241,8 @@ theorem SimOut.of_term {E : SpEnv} {Cl : SpCallRel} {f : Func} {R : BState → B
   rcases n' with ⟨ea, d'⟩ | v' <;> rcases n with ⟨eb, d⟩ | v <;> simp only [NextTgt] at hn
   · obtain ⟨⟨rfl, rfl⟩, hT⟩ := hn
     obtain ⟨-, hd⟩ := hok
-    obtain ⟨t, hpre, hR⟩ := hgoto d' d hT hs hd
-    exact ⟨t, w₃, fun out hs => ⟨_, hx, hpre w₃ out hs⟩, hR, hw₃⟩
+    obtain ⟨t, hpre, hR⟩ := hgoto d' d hT hs hd w₃
+    exact ⟨t, w₃, ⟨_, _, _, hx, hpre⟩, hR, hw₃⟩
   · subst hn
     exact ⟨w₃, ⟨_, hx, rfl⟩, hw₃, hok⟩
 
@@ -1128,6 +1259,139 @@ theorem enter_of_approx {S : Env → Env → Prop} {env' env : Env} {prev' prev 
   · exact h1.elim
   obtain rfl := QuietM.world (QuietM.enter env prev ib) hx
   exact ⟨e₁, rfl, h1.1⟩
+
+/-! ## Composing with a function that runs block for block -/
+
+/-- How a block of `f₁` and the block of `f` it runs as end: alike, at the same world, a jump to
+    states related by `R`. -/
+def LockNext (R : BState → BState → Prop) (id₁ id : Nat) :
+    Except (Exit World) (Next × World) → Except (Exit World) (Next × World) → Prop
+  | .ok (.goto e₁ d₁, w₁), .ok (.goto e d, w) => w₁ = w ∧ R (e₁, some id₁, d₁) (e, some id, d)
+  | .ok (.done v₁, w₁), .ok (.done v, w) => v₁ = v ∧ w₁ = w
+  | .error x₁, .error x => x₁ = x
+  | _, _ => False
+
+/-- `R` relates states of `f₁` to states of `f` whose block runs as `f₁`'s does. -/
+def Lock (E : SpEnv) (Cl : SpCallRel) (f₁ f : Func) (R : BState → BState → Prop) : Prop :=
+  ∀ s₁ s, R s₁ s → ∀ inh w r₁, BlockStep E Cl f₁ inh s₁ w r₁ →
+    ∃ r, BlockStep E Cl f inh s w r ∧ LockNext R s₁.2.2 s.2.2 r₁ r
+
+/-- A run of `f₁` is a run of `f` from a related state. -/
+theorem Lock.spFrom {E : SpEnv} {Cl : SpCallRel} {f₁ f : Func} {R : BState → BState → Prop}
+    (hL : Lock E Cl f₁ f R) {inh : List Nat} {env₁ : Env} {prev₁ : Option Nat} {id₁ : Nat}
+    {w : World} {out : Except (Exit World) (List Val × World)}
+    (D : ExecSpBlocks E Cl f₁ inh env₁ prev₁ id₁ w out) :
+    ∀ s, R (env₁, prev₁, id₁) s → SpFrom E Cl f inh s w out :=
+  match D with
+  | .goto hb he hbody ht h => fun s hR => by
+    obtain ⟨r, hr, hn⟩ := hL _ s hR inh w _ ⟨_, _, hb, he, _, hbody, ht⟩
+    rcases r with x | ⟨⟨e, d⟩ | v, w₂⟩ <;> simp only [LockNext] at hn
+    obtain ⟨rfl, hR'⟩ := hn
+    exact hr.spFrom (Lock.spFrom hL h _ hR')
+  | .done hb he hbody ht => fun s hR => by
+    obtain ⟨r, hr, hn⟩ := hL _ s hR inh w _ ⟨_, _, hb, he, _, hbody, ht⟩
+    rcases r with x | ⟨⟨e, d⟩ | v, w₂⟩ <;> simp only [LockNext] at hn
+    obtain ⟨rfl, rfl⟩ := hn
+    exact hr.spFrom rfl
+  | .termExit hb he hbody ht => fun s hR => by
+    obtain ⟨r, hr, hn⟩ := hL _ s hR inh w _ ⟨_, _, hb, he, _, hbody, ht⟩
+    rcases r with x | ⟨⟨e, d⟩ | v, w₂⟩ <;> simp only [LockNext] at hn
+    subst hn
+    exact hr.spFrom rfl
+  | .bodyExit hb he hbody => fun s hR => by
+    obtain ⟨r, hr, hn⟩ := hL _ s hR inh w _ ⟨_, _, hb, he, _, hbody, rfl⟩
+    rcases r with x | ⟨⟨e, d⟩ | v, w₂⟩ <;> simp only [LockNext] at hn
+    subst hn
+    exact hr.spFrom rfl
+
+/-- What `f₁` reaches, `f` reaches from a related state, to a related state. -/
+theorem Lock.reach {E : SpEnv} {Cl : SpCallRel} {f₁ f : Func} {R : BState → BState → Prop}
+    (hL : Lock E Cl f₁ f R) {inh : List Nat} {s₁ t₁ : BState} {w w₁ : World}
+    (h : Reach E Cl f₁ inh s₁ w t₁ w₁) : ∀ s, R s₁ s → ∃ t, Reach E Cl f inh s w t w₁ ∧ R t₁ t := by
+  induction h with
+  | refl => exact fun s hR => ⟨s, .refl _ _, hR⟩
+  | step hb _ ih =>
+    intro s hR
+    obtain ⟨r, hr, hn⟩ := hL _ s hR inh _ _ hb
+    rcases r with x | ⟨⟨e, d⟩ | v, w₂⟩ <;> simp only [LockNext] at hn
+    obtain ⟨rfl, hR'⟩ := hn
+    obtain ⟨t, ht, hRt⟩ := ih _ hR'
+    exact ⟨t, .step hr ht, hRt⟩
+
+/-- A simulation of `f₁` by `f'` and one of `f` by `f₁` that runs block for block compose. -/
+theorem SimSpR.lock {E : SpEnv} {Cl' Cl : SpCallRel} {f' f₁ f : Func}
+    {R₁ R₂ : BState → BState → Prop} (h₁ : SimSpR E Cl' Cl f' f₁ R₁) (h₂ : Lock E Cl f₁ f R₂) :
+    SimSpR E Cl' Cl f' f (fun s' s => ∃ s₁, R₁ s' s₁ ∧ R₂ s₁ s) := by
+  rintro s' s ⟨s₁, hR₁, hR₂⟩ inh w' w hw r' hb
+  have hl : ∀ out, SpFrom E Cl f₁ inh s₁ w out → SpFrom E Cl f inh s w out :=
+    fun _ h => h₂.spFrom h s hR₂
+  rcases h₁ s' s₁ hR₁ inh w' w hw r' hb with hp | h
+  · exact Or.inl (hl _ hp)
+  right
+  rcases r' with e' | ⟨n, w₁'⟩
+  · obtain ⟨e, he, hx⟩ := h; exact ⟨e, hl _ he, hx⟩
+  cases n with
+  | done v => obtain ⟨w₁, h1, h2, h3⟩ := h; exact ⟨w₁, hl _ h1, h2, h3⟩
+  | goto env d =>
+    obtain ⟨t₁, w₁, hr, hRt, hw₁⟩ := h
+    obtain ⟨t, hrt, hR₂t⟩ := h₂.reach hr s hR₂
+    exact ⟨t, w₁, hrt, ⟨t₁, hRt, hR₂t⟩, hw₁⟩
+
+/-- The composition from the entries. -/
+theorem FuncSimSpR.lock {E : SpEnv} {Cl' Cl : SpCallRel} {f' f₁ f : Func}
+    {R₁ R₂ : BState → BState → Prop} (h₁ : FuncSimSpR E Cl' Cl f' f₁ R₁) (h₂ : Lock E Cl f₁ f R₂)
+    (hpar : f₁.params = f.params)
+    (hent : ∀ e₁, f₁.blocks.head? = some e₁ → ∃ e, f.blocks.head? = some e ∧
+      ∀ args, IntVals args → ∀ I w w₁ env, (bind {} f.params args).exec I w = some (.ok (env, w₁)) →
+        R₂ (env, none, e₁.id) (env, none, e.id)) :
+    FuncSimSpR E Cl' Cl f' f (fun s' s => ∃ s₁, R₁ s' s₁ ∧ R₂ s₁ s) := by
+  obtain ⟨hp, hs, he⟩ := h₁
+  refine ⟨hp.trans hpar, hs.lock h₂, fun e' he' => ?_⟩
+  obtain ⟨e₁, he₁, hR₁⟩ := he e' he'
+  obtain ⟨e, hee, hR₂⟩ := hent e₁ he₁
+  exact ⟨e, hee, fun args hargs I w w₁ env hb =>
+    ⟨_, hR₁ args hargs I w w₁ env (by rw [hpar]; exact hb), hR₂ args hargs I w w₁ env hb⟩⟩
+
+/-- The calls of `Cl` that return integers if they return. -/
+def SpCallRel.int (Cl : SpCallRel) : SpCallRel := fun inh g vs w r =>
+  Cl inh g vs w r ∧ ∀ vals w₁, r = .ok (vals, w₁) → IntVals vals
+
+theorem CallLift.int {Cl' Cl : SpCallRel} (h : CallLift Cl' Cl) : CallLift Cl' (SpCallRel.int Cl) :=
+  fun inh g vs w' r' hg w hw hv =>
+    let ⟨r, hr, hres, hint⟩ := h inh g vs w' r' hg w hw hv
+    ⟨r, ⟨hr, hint⟩, hres, hint⟩
+
+/-- Statements of a block from point `k` on, whose calls return integers, keep an invariant that
+    every oracle's run of each statement keeps. -/
+theorem ExecSpBody.inv {E : SpEnv} {Cl : SpCallRel} {fn : String} {inh : List Nat} {blk : Block}
+    {Q : Nat → Env → Prop}
+    (hQ : ∀ k e st, blk.body[k]? = some st → Q k e → ∀ o : Oracle, o.IntRet →
+      Returns (fun vals => st.dsts.length = vals.length →
+        Q (k + 1) ((st.dsts.zip vals).foldl bindStep e)) (runStmtO o E.c e st))
+    {e : Env} {ss : List Stmt} {w : World} {out : Except (Exit World) (Env × World)}
+    (D : ExecSpBody E (SpCallRel.int Cl) fn inh e ss w out) :
+    ∀ k, blk.body.drop k = ss → k ≤ blk.body.length → Q k e →
+      ∀ e₂ w₂, out = .ok (e₂, w₂) → Q blk.body.length e₂ :=
+  match D with
+  | .nil => fun k hd hk hq _ _ ho => by
+    cases ho
+    have : k = blk.body.length := by have := List.drop_eq_nil_iff.mp hd; omega
+    subst this; exact hq
+  | .havoc _ h => ExecSpBody.inv hQ h
+  | .step (s := s) (vals := vals) hc hr _ hb h => fun k hd _ hq => by
+    obtain ⟨hlt, hsk, hdk⟩ := drop_cons_spec hd
+    obtain ⟨hl, hfold, -⟩ := bind_ok_spec hb
+    exact ExecSpBody.inv hQ h (k + 1) hdk hlt (hfold ▸ hQ k _ s hsk hq (constO [])
+      (constO_intRet rfl) E.I _ vals _ (by rw [runStmtO_inst hc]; exact hr) hl)
+  | .call (s := s) (vals := vals) (w := w) hi ha _ _ hg hb h => fun k hd _ hq => by
+    obtain ⟨hlt, hsk, hdk⟩ := drop_cons_spec hd
+    obtain ⟨hl, hfold, -⟩ := bind_ok_spec hb
+    exact ExecSpBody.inv hQ h (k + 1) hdk hlt (hfold ▸ hQ k _ s hsk hq (constO vals)
+      (constO_intRet (hg.2 _ _ rfl)) E.I w vals w
+      (by simp only [runStmtO, hi, Fe.M.exec_bind, ha, constO, Fe.M.exec_pure]) hl)
+  | .exit .. => fun _ _ _ _ _ _ ho => by cases ho
+  | .clobber .. => fun _ _ _ _ _ _ ho => by cases ho
+  | .callExit .. => fun _ _ _ _ _ _ ho => by cases ho
 
 /-! ## Calls to functions claimed not to return -/
 
