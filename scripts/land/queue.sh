@@ -132,4 +132,4 @@ case $cmd in
   ack) cmd_ack "$@" ;;
   run) cmd_run "$@" ;;
   *) sed -n '2,/^set -/p' "$0" | sed '$d;s/^# \{0,1\}//'; [ -z "$cmd" ] || exit 1 ;;
-esac
+esac; exit

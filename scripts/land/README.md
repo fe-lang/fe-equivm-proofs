@@ -17,7 +17,9 @@ Several tips given together go into one merge, in the order given.  A reviewer o
 report), `stale`, `error`.  A hold stays in the list until `queue.sh ack ID` or `queue.sh retry ID`.
 
 Run the scripts from a checkout of this repository that is not the landing worktree (`land.sh` refuses
-otherwise): the landing worktree is switched between trees and rebuilt while a landing runs.
+otherwise): the landing worktree is switched between trees and rebuilt while a landing runs.  `land.sh` first
+copies the scripts to `$LAND_STATE/snapshots/` and runs from the copy, so updating the checkout during a
+landing is harmless (`queue.sh run` picks up the update at the next landing).
 
 ## Verdicts
 

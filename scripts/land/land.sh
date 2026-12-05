@@ -9,14 +9,25 @@
 #          statement, a failed build, a table regression, ...)
 #   STALE  --push was given and origin/chain is no longer the base; nothing was pushed
 #   ERROR  the tool failed
-# Exit status: 0 CLEAN, 2 HOLD, 3 STALE, 1 ERROR, 4 another landing is running (nothing done).  Output: RUN/REPORT.md and RUN/verdict.json in
+# Exit status: 0 CLEAN, 2 HOLD, 3 STALE, 1 ERROR, 4 another landing is running (nothing done).
+# Output: RUN/REPORT.md and RUN/verdict.json in
 # $LAND_STATE/runs/NAME/, one line in $LAND_STATE/LANDINGS.tsv, the merge on branch $LAND_BRANCH_PREFIX/NAME.
 # The static checks run before the build; when one fails the verdict is HOLD and the build is skipped, unless
 # --build-anyway.  --static-only stops after the static checks (verdict PREVIEW when they hold: nothing was built).
 # Run this script from a checkout that is NOT the landing worktree (README.md).
 set -Eeuo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+case "${1:-}" in -h | --help) sed -n '2,/^set -E/p' "$0" | sed '$d;s/^# \{0,1\}//'; exit 0 ;; esac
 . "$here/config.sh"
+# Run from a private copy of the scripts: updating the checkout they live in cannot change a landing in progress.
+if [ -z "${LAND_SNAPSHOT:-}" ]; then
+  W0=$(cd "$LAND_WORKTREE" 2> /dev/null && pwd -P) || { echo "land.sh: no landing worktree at $LAND_WORKTREE (README.md)" >&2; exit 1; }
+  case "$here/" in "$W0"/*) echo "land.sh: run this script from a checkout other than the landing worktree $W0" >&2; exit 1 ;; esac
+  snap=$LAND_STATE/snapshots/$(date +%Y%m%d-%H%M%S)-$$
+  mkdir -p "$snap"
+  cp "$here"/*.sh "$here"/*.py "$snap/"
+  LAND_SNAPSHOT=$snap exec bash "$snap/land.sh" "$@"
+fi
 
 push=no all=no anyway=no static_only=no pushmerge=yes base='' name=''
 tips=()
@@ -29,7 +40,6 @@ while (($#)); do
     --build-anyway) anyway=yes ;;
     --static-only) static_only=yes ;;
     --no-push-merge) pushmerge=no ;;
-    -h | --help) sed -n '2,/^set -E/p' "$0" | sed '$d;s/^# \{0,1\}//'; exit 0 ;;
     -*) echo "land.sh: unknown option $1" >&2; exit 1 ;;
     *) tips+=("$1") ;;
   esac
@@ -41,7 +51,6 @@ die() { echo "land.sh: $*" >&2; exit 1; }
 [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "bad name: $name"
 
 W=$(cd "$LAND_WORKTREE" 2>/dev/null && pwd -P) || die "no landing worktree at $LAND_WORKTREE (README.md)"
-case "$here/" in "$W"/*) die "run this script from a checkout other than the landing worktree $W" ;; esac
 G() { git -C "$W" "$@"; }
 T=$LAND_STATE/tables
 mkdir -p "$T" "$LAND_STATE/runs"
@@ -94,6 +103,7 @@ merge=''
 say "landing $name: tips ${tips[*]}"
 meta name "$name"
 meta started "$(date +%s)"
+meta tools "$LAND_SNAPSHOT"
 meta push_requested "$push"
 
 # --- the landing worktree: clean, and no lake or lean process works in it

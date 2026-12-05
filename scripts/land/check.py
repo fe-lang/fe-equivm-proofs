@@ -31,6 +31,7 @@ CREDIT = re.compile(r'co-authored|claude|codex|generated with|anthropic', re.I)
 STD = r'(?:Classical\.choice|Quot\.sound|propext)'
 CLEAN_AUDIT_LINE = re.compile(r'^\S+: \[(?:' + STD + r'(?:, ' + STD + r')*)?\] \+ 0 native_decide$')
 SHOW = 40  # lines of a list shown in the report
+CHAIN = os.environ.get('LAND_CHAIN', 'chain')
 
 
 def env(name):
@@ -256,18 +257,14 @@ def verdict_of(run):
     else:
         return 'ERROR', ['the run did not finish'], notes
     if m.get('push_result') == 'stale':
-        return 'STALE', [f"push of {m.get('merge', '')[:9]} rejected: {LAND_CHAIN()} moved"], notes
+        return 'STALE', [f"push of {m.get('merge', '')[:9]} rejected: {CHAIN} moved"], notes
     if m.get('push_result') == 'error':
         return 'ERROR', [f"push failed: {m.get('push_error', '')}"], notes
     if not reasons and m.get('push_requested') == 'yes' and m.get('chain_at_end') not in (None, '', m.get('base')):
-        return 'STALE', [f"{LAND_CHAIN()} is now {m['chain_at_end'][:9]}, not the base {m['base'][:9]}"], notes
+        return 'STALE', [f"{CHAIN} is now {m['chain_at_end'][:9]}, not the base {m['base'][:9]}"], notes
     if m.get('chain_at_end') not in (None, '', m.get('base')):
-        notes.append(f"{LAND_CHAIN()} is now {m['chain_at_end'][:9]}, not the base {m['base'][:9]}")
+        notes.append(f"{CHAIN} is now {m['chain_at_end'][:9]}, not the base {m['base'][:9]}")
     return ('HOLD' if reasons else 'CLEAN'), reasons, notes
-
-
-def LAND_CHAIN():
-    return os.environ.get('LAND_CHAIN', 'chain')
 
 
 def expected_parts():
@@ -335,7 +332,7 @@ def report(args):
     L += [f"- base: `{m.get('base', '?')}` (tree `{m.get('base_tree', '?')[:12]}`)",
           *[f"- tip `{x['name']}`: `{x['sha']}`" for x in m['tips']],
           f"- merge: `{m.get('merge', '-')}` (tree `{m.get('tree', '-')[:12]}`), branch `{m.get('merge_branch', '-')}`, pushed: {m.get('merge_pushed', 'no')}",
-          f"- pushed to {LAND_CHAIN()}: {m.get('pushed', 'no')}" + (' (requested)' if m.get('push_requested') == 'yes' else ' (not requested)'),
+          f"- pushed to {CHAIN}: {m.get('pushed', 'no')}" + (' (requested)' if m.get('push_requested') == 'yes' else ' (not requested)'),
           f"- stages: " + (', '.join(f"{st}{' (forced)' if v.get('forced') else ''}" for st, v in s.get('stages', {}).items() if v['selected']) or 'none'), '']
     L += ['## Verdict reasons', *lst(reasons, n=200), '']
     if notes:
