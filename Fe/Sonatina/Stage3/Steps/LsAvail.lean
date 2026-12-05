@@ -399,8 +399,8 @@ theorem norm_sound {c : H.Ctx} {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk
     (hr : (f.dom.reach.find? b).isSome = true) {e : HEnv} {st : H.State}
     (hD : DefPoint (addrSpec c) f b k e st) (hpi : PointInv f c.structs b k e) (hR : RootInv f e st) :
     ∀ (n x r d : Nat), MemAvail.norm c.structs f n (.var x) = some (r, d) → DomAt f.skel f.dom b k x →
-      ∃ blk' m, e[r]? = some (.ptr blk' 0) ∧ e[x]? = some (.ptr blk' (d % 2 ^ 256)) ∧ DomAt f.skel f.dom b k r ∧
-        st.dims blk' = some (m, m) := by
+      ∃ blk' m, RootVar f r ∧ e[r]? = some (.ptr blk' 0) ∧ e[x]? = some (.ptr blk' (d % 2 ^ 256)) ∧
+        DomAt f.skel f.dom b k r ∧ st.dims blk' = some (m, m) := by
   intro n
   induction n with
   | zero => intro x r d h; simp [MemAvail.norm] at h
@@ -416,7 +416,7 @@ theorem norm_sound {c : H.Ctx} {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk
         obtain ⟨rfl, rfl⟩ : x = r ∧ 0 = d := by simpa using h
         obtain ⟨val, hval, -⟩ := hpi x hdom
         obtain ⟨blk', m, rfl, hdm⟩ := hR.1 x val ⟨s, hdef, hroot⟩ hval
-        exact ⟨blk', m, hval, by simpa using hval, hdom, hdm⟩
+        exact ⟨blk', m, ⟨s, hdef, hroot⟩, hval, by simpa using hval, hdom, hdm⟩
       · rw [ite_eq_right hroot] at h
         have hsome : ∃ a, addrStep c.structs s = some a := by
           cases ha : addrStep c.structs s with
@@ -438,14 +438,14 @@ theorem norm_sound {c : H.Ctx} {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk
             obtain ⟨r₀, k₀⟩ := p
             simp only [hn, Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
             obtain ⟨rfl, rfl⟩ := h
-            obtain ⟨blk', m, hr₀, hb', hdr, hdm⟩ := ih b' r₀ k₀ hn (hbase b' (by simp [hinst, HInst.ops]))
-            refine ⟨blk', m, hr₀, ?_, hdr, hdm⟩
+            obtain ⟨blk', m, hrv, hr₀, hb', hdr, hdm⟩ := ih b' r₀ k₀ hn (hbase b' (by simp [hinst, HInst.ops]))
+            refine ⟨blk', m, hrv, hr₀, ?_, hdr, hdm⟩
             simp only [addrSpec, ha, AddrStep.base, hb', addrVal, Option.bind_some] at hval
             obtain rfl := Option.some.inj hval
             rw [hxw, Nat.mod_add_mod]
         · simp only [ha] at h
-          obtain ⟨blk', m, hr₀, hb', hdr, hdm⟩ := ih x' r d h (hbase x' (by simp [hinst, HInst.ops, Inst.args]))
-          refine ⟨blk', m, hr₀, ?_, hdr, hdm⟩
+          obtain ⟨blk', m, hrv, hr₀, hb', hdr, hdm⟩ := ih x' r d h (hbase x' (by simp [hinst, HInst.ops, Inst.args]))
+          refine ⟨blk', m, hrv, hr₀, ?_, hdr, hdm⟩
           simp only [addrSpec, ha, AddrStep.base, hb', addrVal, Option.bind_some, LsrVal.castV] at hval
           obtain rfl := Option.some.inj hval
           exact hxw

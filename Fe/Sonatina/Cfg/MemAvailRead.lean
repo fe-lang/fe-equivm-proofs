@@ -2,6 +2,7 @@ import Fe.Sonatina.Cfg.MemAvail
 import Fe.Sonatina.Cfg.AggFacts
 import Fe.Sonatina.Cfg.HInst
 import Fe.Sonatina.Cfg.RunFacts
+import Fe.Sonatina.Cfg.PtrValid
 
 /-!
 # What a fact says about memory, and the instructions that make it (`s3/loops`, `load_store`)
@@ -21,8 +22,18 @@ def Reads (structs : List (String × List Ty)) (st : H.State) (blk off len : Nat
   if Ty.value ty = true then st.load blk off ty = some v
   else v.fitsIn structs ty = true ∧ st.cellsAt blk off len = v.cells
 
+theorem mapM_val?_congr {a₁ a₂ : Nat → Nat} :
+    ∀ (cs : List MByte), (∀ c ∈ cs, c.val? a₂ = c.val? a₁) → cs.mapM (fun c => c.val? a₂) = cs.mapM (fun c => c.val? a₁)
+  | [], _ => rfl
+  | c :: cs, h => by
+    rw [List.mapM_cons, List.mapM_cons, h c (List.mem_cons_self ..),
+      mapM_val?_congr cs (fun c' hc' => h c' (List.mem_cons_of_mem _ hc'))]
+
+/-- What a fact reads is the same in a state with the same cells, if the cells' fragments name blocks with the same address
+    words. -/
 theorem Reads.congr {structs : List (String × List Ty)} {st₁ st₂ : H.State} {blk off len : Nat} {ty : Ty} {v : H.Val}
-    (hw : st₂.cellsAt blk off len = st₁.cellsAt blk off len) (ha : st₂.addrOf = st₁.addrOf)
+    (hw : st₂.cellsAt blk off len = st₁.cellsAt blk off len)
+    (hc : ∀ c ∈ st₁.cellsAt blk off len, c.val? st₂.addrOf = c.val? st₁.addrOf)
     (hl : Ty.value ty = true → len = 32) (h : Reads structs st₁ blk off len ty v) : Reads structs st₂ blk off len ty v := by
   unfold Reads at h ⊢
   by_cases hv : Ty.value ty = true
@@ -31,9 +42,37 @@ theorem Reads.congr {structs : List (String × List Ty)} {st₁ st₂ : H.State}
     subst h32
     rw [← h]
     unfold State.load
-    rw [hw, ha]
+    dsimp only
+    rw [hw, mapM_val?_congr _ hc]
   · rw [ite_eq_right hv] at h ⊢
     exact ⟨h.1, hw.trans h.2⟩
+
+/-- The same where the address words are the same everywhere. -/
+theorem Reads.congr_addr {structs : List (String × List Ty)} {st₁ st₂ : H.State} {blk off len : Nat} {ty : Ty} {v : H.Val}
+    (hw : st₂.cellsAt blk off len = st₁.cellsAt blk off len) (ha : st₂.addrOf = st₁.addrOf)
+    (hl : Ty.value ty = true → len = 32) (h : Reads structs st₁ blk off len ty v) : Reads structs st₂ blk off len ty v :=
+  Reads.congr hw (fun c _ => by rw [ha]) hl h
+
+/-- The cells of a valid state are valid. -/
+theorem cellsAt_valid {st : H.State} (hm : MemValid st) (b o len : Nat) :
+    ∀ c ∈ st.cellsAt b o len, c.Valid st.blocks.size := by
+  intro c hc
+  unfold State.cellsAt at hc
+  cases hb : st.blocks[b]? with
+  | none => simp [hb] at hc
+  | some blk =>
+    simp only [hb, List.mem_map, List.mem_range] at hc
+    obtain ⟨i, -, rfl⟩ := hc
+    exact getD_valid (hm b blk hb) (o + i)
+
+/-- The same where the address words agree below the blocks of the first state, which a valid state's cells name. -/
+theorem Reads.congr_valid {structs : List (String × List Ty)} {st₁ st₂ : H.State} {blk off len : Nat} {ty : Ty} {v : H.Val}
+    (hm : MemValid st₁) (hw : st₂.cellsAt blk off len = st₁.cellsAt blk off len)
+    (ha : ∀ b, b < st₁.blocks.size → st₂.addrOf b = st₁.addrOf b)
+    (hl : Ty.value ty = true → len = 32) (h : Reads structs st₁ blk off len ty v) : Reads structs st₂ blk off len ty v :=
+  Reads.congr hw (fun c hc => by
+    have := cellsAt_valid hm blk off len c hc
+    cases c <;> simp_all [MByte.val?, MByte.Valid]) hl h
 
 /-- A scalar type has 32 bytes. -/
 theorem sizeOf_value {structs : List (String × List Ty)} {ty : Ty} (h : Ty.value ty = true) :
@@ -201,5 +240,57 @@ theorem dims_blocks {st : H.State} {b m : Nat} (h : st.dims b = some (m, m)) :
   | some blk =>
     simp only [hb, Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
     exact ⟨blk, rfl, h.1, h.2⟩
+
+/-! ## Instructions that write no block -/
+
+/-- The result of an instruction keeps the blocks of the state. -/
+def _root_.Fe.Sonatina.H.IRes.Blocks (st : H.State) : IRes → Prop
+  | .ok _ st₁ => st₁.blocks = st.blocks
+  | _ => True
+
+theorem liftFe_blocks {α : Type} (I : ExecutionEnv) (st : H.State) (m : FeM α) (k : α → H.State → IRes)
+    (hk : ∀ a w, (k a { st with world := w }).Blocks st) : (liftFe I st m k).Blocks st := by
+  unfold liftFe
+  split
+  · trivial
+  · trivial
+  · next a w _ => exact hk a w
+
+/-- An EVM operation that touches no memory keeps the blocks. -/
+theorem evmH_blocks_memFree (I : ExecutionEnv) (st : H.State) (op : EvmOp) (args : List H.Val) (h : op.memFree = true) :
+    (evmH I st op args).Blocks st := by
+  unfold evmH
+  dsimp only
+  split
+  · trivial
+  · refine liftFe_blocks I st _ _ fun vals w => ?_
+    split
+    · exact rfl
+    · trivial
+
+/-- An instruction `writeFree` accepts, other than an allocation, keeps the blocks. -/
+theorem stepInst_blocks (c : H.Ctx) (I : ExecutionEnv) (env : HEnv) (st : H.State) {i : HInst}
+    (hw : writeFree i = true) : (H.stepInst c I env st i).Blocks st := by
+  cases i with
+  | base i =>
+    cases i with
+    | evm op args =>
+      simp only [writeFree] at hw
+      unfold H.stepInst
+      dsimp only
+      split
+      · next vs _ =>
+        split
+        · exact evmH_blocks_memFree I st op vs hw
+        · trivial
+      · trivial
+    | _ =>
+      first
+      | (simp [writeFree] at hw; done)
+      | (unfold H.stepInst; dsimp only; repeat' first | exact trivial | exact rfl | split)
+  | _ =>
+    first
+    | (simp [writeFree] at hw; done)
+    | (unfold H.stepInst; dsimp only; repeat' first | exact trivial | exact rfl | split)
 
 end Fe.Sonatina.Cfg.MemAvail
