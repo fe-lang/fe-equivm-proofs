@@ -15,7 +15,8 @@ address `v` replaced by its new one (`mapFunc L f₁`): the phi `p` of a family,
 * `LoopInv F`, for each family `F`: wherever the family's phi `p` is in scope, `base` holds an address `vb`, `iv` an integer `n`, and `p`
   holds `addrF vb (c + coeff * n)`.
 
-`LoopInv` is the induction: it holds on entering the header from the preheader (`p` is the init chain, whose reading is `c + coeff * init`) and from
+`LoopInv` is the induction: it holds on entering the header from the preheader (`p` is the init chain, whose reading is `c + coeff * init`; `init` is an immediate, or
+an integer variable `ψ`, the phi of a preheader the pass created, which the chain's reading takes as the induction variable) and from
 the latch (`p + step_bytes` is `c + coeff * (n + step)`, `step_bytes = coeff * step`), is kept by each statement (a variable in scope is
 not redefined) and by each block entered below the header.  `Wf` is what the Bool checks give.
 -/
@@ -39,9 +40,10 @@ def readFuel : Nat := 12
 /-! ## The families -/
 
 /-- An address recurrence of a loop: the address of iteration `iv` is `base + c + coeff * iv`.  `iv` is a phi of `hdr` that takes the
-    immediate `init` from `pre` and `ivN = iv + step` from `latch`; `p` is the new phi of `hdr`, taking `initAddr` (computed in `pre`)
-    from `pre` and `stepValue = p + stepBytes` (computed in `latch`) from `latch`.  The checker reads these off the compiler's record
-    and the function, and checks every one. -/
+    operand `init` (an immediate, or a variable of the integer variables `X`: the phi of a preheader the pass created) from `pre` and
+    `ivN = iv + step` from `latch`; `p` is the new phi of `hdr`, taking `initAddr` (computed in `pre`) from `pre` and
+    `stepValue = p + stepBytes` (computed in `latch`) from `latch`.  The checker reads these off the compiler's record and the
+    function, and checks every one. -/
 structure Fam where
   hdr : Nat
   pre : Nat
@@ -49,7 +51,7 @@ structure Fam where
   iv : Nat
   ivN : Nat
   step : Nat
-  init : Nat
+  init : Operand
   base : Nat
   p : Nat
   initAddr : Nat
@@ -58,6 +60,38 @@ structure Fam where
   coeff : Nat
   c : Nat
   deriving Repr, DecidableEq
+
+/-- The variable of an init operand, if it is one: the init chain's reading takes it as the induction variable. -/
+def initIvOf : Operand → Option Nat
+  | .var x => some x
+  | .imm .. => none
+
+/-- The reading `(cI, aI)` of the init chain is the family's `c₀ + co * init`: from an immediate init `k` the chain is the address
+    `c₀ + co * k`; from a variable init `ψ` it is `c₀ + co * ψ`, whatever the integer `ψ` holds. -/
+def InitRd (cI aI c₀ co : Nat) : Operand → Prop
+  | .imm _ k => (cI : Z) = c₀ + co * k
+  | .var _ => (cI : Z) = c₀ ∧ (aI : Z) = co
+
+/-- The init operand of a family read as the induction variable of the init chain (`affP`'s `iv`). -/
+def Fam.initIv (F : Fam) : Option Nat := initIvOf F.init
+
+/-- The reading `(cI, aI)` of the init chain (`affP` with `initIv` as the induction variable) is the family's. -/
+def InitRead (F : Fam) (cI aI : Nat) : Prop := InitRd cI aI F.c F.coeff F.init
+
+def initReadB (F : Fam) (cI aI : Nat) : Bool :=
+  match F.init with
+  | .imm _ k => cI % 2 ^ 256 == (F.c + F.coeff * k) % 2 ^ 256
+  | .var _ => cI % 2 ^ 256 == F.c % 2 ^ 256 && aI % 2 ^ 256 == F.coeff % 2 ^ 256
+
+theorem initRead_of_b {F : Fam} {cI aI : Nat} (h : initReadB F cI aI = true) : InitRead F cI aI := by
+  unfold initReadB at h
+  unfold InitRead InitRd
+  split at h
+  · have := cg_iff.mp (beq_iff_eq.mp h)
+    push_cast at this
+    exact this
+  · simp only [Bool.and_eq_true, beq_iff_eq] at h
+    exact ⟨cg_iff.mp h.1, cg_iff.mp h.2⟩
 
 /-- The phi takes `o₁` from `p₁` and `o₂` from `p₂`, and from no other block. -/
 def TwoIn (φ : Phi) (p₁ : Nat) (o₁ : Operand) (p₂ : Nat) (o₂ : Operand) : Prop :=
@@ -85,7 +119,7 @@ def LoopInv (g : HFunc) (F : Fam) (b k : Nat) (e : HEnv) : Prop :=
 /-- What the Bool check of a family gives. -/
 def FamWf (structs : List (String × List Ty)) (g : HFunc) (X : List Nat) (F : Fam) : Prop :=
   ∃ bh bp bl φi φp ty, g.block? F.hdr = some bh ∧ g.block? F.pre = some bp ∧ g.block? F.latch = some bl ∧ F.pre ≠ F.latch ∧
-    φi ∈ bh.phis ∧ φi.dst = F.iv ∧ TwoIn φi F.pre (.imm 256 F.init) F.latch (.var F.ivN) ∧
+    φi ∈ bh.phis ∧ φi.dst = F.iv ∧ TwoIn φi F.pre F.init F.latch (.var F.ivN) ∧
     φp ∈ bh.phis ∧ φp.dst = F.p ∧ TwoIn φp F.pre (.var F.initAddr) F.latch (.var F.stepValue) ∧
     F.base ∉ bh.phis.map (·.dst) ∧ DomAt g.skel g.dom F.hdr 0 F.base ∧
     g.decls.lookup F.base = some ty ∧ ((∃ t, ty = .ptr t) ∨ ty = .int 256) ∧
@@ -94,15 +128,15 @@ def FamWf (structs : List (String × List Ty)) (g : HFunc) (X : List Nat) (F : F
     defInst g F.stepValue = some (.base (.bin .add (.var F.p) (.imm 256 F.stepBytes))) ∧
     DomAt g.skel g.dom F.latch bl.body.length F.stepValue ∧ DomAt g.skel g.dom F.latch bl.body.length F.p ∧
     (F.stepBytes : Z) = F.coeff * F.step ∧
-    DomAt g.skel g.dom F.pre bp.body.length F.initAddr ∧ DomAt g.skel g.dom F.pre bp.body.length F.base ∧
-    ∃ cI aI, affP structs g X F.base none readFuel (.var F.initAddr) = some (cI, aI) ∧ (cI : Z) = F.c + F.coeff * F.init
+    DomAt g.skel g.dom F.pre bp.body.length F.initAddr ∧ DomAt g.skel g.dom F.pre bp.body.length F.base ∧ opOk X F.init = true ∧
+    ∃ cI aI, affP structs g X F.base F.initIv readFuel (.var F.initAddr) = some (cI, aI) ∧ InitRead F cI aI
 
 /-- The Bool check of a family on `g`, whose dominator facts are read through `D = defsOf g.skel`. -/
 def famOk (structs : List (String × List Ty)) (g : HFunc) (X : List Nat) (D : Steps.NatMap Steps.Def) (F : Fam) : Bool :=
   match g.block? F.hdr, g.block? F.pre, g.block? F.latch with
   | some bh, some bp, some bl =>
     decide (F.pre ≠ F.latch) &&
-    bh.phis.any (fun φ => φ.dst == F.iv && twoInB φ F.pre (.imm 256 F.init) F.latch (.var F.ivN)) &&
+    bh.phis.any (fun φ => φ.dst == F.iv && twoInB φ F.pre F.init F.latch (.var F.ivN)) &&
     bh.phis.any (fun φ => φ.dst == F.p && twoInB φ F.pre (.var F.initAddr) F.latch (.var F.stepValue)) &&
     !(bh.phis.map (·.dst)).contains F.base && useOk D g.dom F.hdr 0 (.var F.base) && baseDeclB g F.base &&
     decide (defInst g F.ivN = some (.base (.bin .add (.var F.iv) (.imm 256 F.step)))) &&
@@ -110,9 +144,9 @@ def famOk (structs : List (String × List Ty)) (g : HFunc) (X : List Nat) (D : S
     decide (defInst g F.stepValue = some (.base (.bin .add (.var F.p) (.imm 256 F.stepBytes)))) &&
     useOk D g.dom F.latch bl.body.length (.var F.stepValue) && useOk D g.dom F.latch bl.body.length (.var F.p) &&
     (F.stepBytes % 2 ^ 256 == (F.coeff * F.step) % 2 ^ 256) &&
-    useOk D g.dom F.pre bp.body.length (.var F.initAddr) && useOk D g.dom F.pre bp.body.length (.var F.base) &&
-    match affP structs g X F.base none readFuel (.var F.initAddr) with
-    | some (cI, _) => cI % 2 ^ 256 == (F.c + F.coeff * F.init) % 2 ^ 256
+    useOk D g.dom F.pre bp.body.length (.var F.initAddr) && useOk D g.dom F.pre bp.body.length (.var F.base) && opOk X F.init &&
+    match affP structs g X F.base F.initIv readFuel (.var F.initAddr) with
+    | some (cI, aI) => initReadB F cI aI
     | none => false
   | _, _, _ => false
 
@@ -278,6 +312,31 @@ theorem defPoint_of_blk {c : H.Ctx} {env : HEnv} {st : H.State} {q : Nat} {qb : 
   · exact .refl
   · exact hanc
 
+/-- The value of the init operand, an integer `m`, and the reading of the init chain at the induction variable `n` it names: an
+    immediate gives itself (the chain does not read it), a variable of `X` the value `m` it holds, which is also its reading's `n`. -/
+theorem init_val {X : List Nat} {env : HEnv} (hX : IntVars X env) {o : Operand} {cI aI c₀ co : Nat} {vi : H.Val}
+    (hok : opOk X o = true) (hv : H.evalOp env o = some vi)
+    (hc : InitRd cI aI c₀ co o) :
+    ∃ m n : Nat, vi = .int 256 m ∧ (∀ i, initIvOf o = some i → env[i]? = some (.int 256 n)) ∧
+      (cI : Z) + aI * n = c₀ + co * m := by
+  unfold InitRd at hc
+  unfold initIvOf
+  cases o with
+  | var x =>
+    simp only [H.evalOp] at hv
+    obtain ⟨m, rfl⟩ := hX x (by simpa [opOk] using hok) vi hv
+    refine ⟨m, m, rfl, fun i hi => ?_, ?_⟩
+    · cases hi
+      exact hv
+    · rw [hc.1, hc.2]
+  | imm bits k =>
+    simp only [opOk, beq_iff_eq] at hok
+    subst hok
+    simp only [H.evalOp, Option.some.injEq] at hv
+    subst hv
+    refine ⟨k, 0, rfl, (fun i hi => by cases hi), ?_⟩
+    simpa using hc
+
 /-- Entering the header of a family from a block gives the invariant at its first point.  The header's phis take the values of `iv` and
     `p` of the family: from the preheader the first address (the init chain's reading), from the latch the next one (`p + stepBytes`);
     from no other block. -/
@@ -288,7 +347,7 @@ theorem loopInv_hdr {c : H.Ctx} (hP : hPre g = true) {F : Fam} (hF : FamWf c.str
     (he : H.enter c.structs env (some q) blk = some env₁) : LoopInv g F F.hdr 0 env₁ := by
   intro _
   obtain ⟨bh, bp, bl, φi, φp, ty, hbh, hbp, hbl, hne, hφi, hdi, hTi, hφp, hdp, hTp, hbaseφ, hbase0, hty, hcast, hivN, hdivN,
-    hsv, hdsv, hdp', hsb, hinit, hbasepre, cI, aI, hread, hcI⟩ := hF
+    hsv, hdsv, hdp', hsb, hinit, hbasepre, hinitX, cI, aI, hread, hcI⟩ := hF
   have hU := uniqueDefs_of hP
   obtain rfl : blk = bh := Option.some.inj (hb.symm.trans hbh)
   have he0 := he
@@ -310,23 +369,23 @@ theorem loopInv_hdr {c : H.Ctx} (hP : hPre g = true) {F : Fam} (hF : FamWf c.str
       rcases phiVal_two hne hTi hvi with ⟨-, hv2⟩ | ⟨h, -⟩
       swap
       · exact absurd h hne
-      simp only [H.evalOp, Option.some.injEq] at hv2
-      subst hv2
       obtain ⟨vb, hvb, hfit⟩ := bound_of_domAt hi hbasepre
       have hao : LsrVal.AddrOk vb := addrOk_of_fits hcast (hfit ty (decl_of_lookup hty))
+      obtain ⟨m, n, hvim, hivn, hmn⟩ := init_val hX hinitX hv2 hcI
       obtain ⟨e₀, hroot, hre⟩ := root_anc hP hbp hi.2.2.1
-      have pt : Pt c g X F.pre bp.body.length env none 0 :=
-        ⟨hP, ⟨e₀, hroot, hre⟩, ⟨st, defPoint_of_blk hP hd hbp⟩, hX, fun i hi => by cases hi⟩
+      have pt : Pt c g X F.pre bp.body.length env F.initIv n :=
+        ⟨hP, ⟨e₀, hroot, hre⟩, ⟨st, defPoint_of_blk hP hd hbp⟩, hX, hivn⟩
       have hr := affP_sound pt hao hvb readFuel (.var F.initAddr) cI aI hread (fun x hx => by cases hx; exact hinit)
       simp only [PtrAff] at hr
       rw [hv1] at hr
       cases hr
-      refine ⟨vb, F.init, by rw [hbase_e]; exact hvb, hao, hgi, ?_⟩
+      subst hvim
+      refine ⟨vb, m, by rw [hbase_e]; exact hvb, hao, hgi, ?_⟩
       rw [hgp]
       congr 1
       refine addrF_congr vb ?_
       push_cast
-      simpa using hcI
+      exact hmn
     · -- from the latch
       rcases phiVal_two hne hTi hvi with ⟨h, -⟩ | ⟨-, hv2⟩
       · exact absurd h hne.symm
@@ -415,18 +474,16 @@ theorem famWf_of_ok (hP : hPre g = true) {F : Fam} (h : famOk structs g X (Steps
     simp only [Bool.and_eq_true, decide_eq_true_eq, List.any_eq_true, beq_iff_eq, Bool.not_eq_true'] at h
     split at h
     · next cI aI hread =>
-      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨c1, ⟨φi, hφi, hdi, hTi⟩⟩, ⟨φp, hφp, hdp, hTp⟩⟩, c4⟩, c5⟩, c6⟩, c7⟩, c8⟩, c9⟩, c10⟩, c11⟩, c12⟩,
-        c13⟩, c14⟩, c15⟩ := h
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨c1, ⟨φi, hφi, hdi, hTi⟩⟩, ⟨φp, hφp, hdp, hTp⟩⟩, c4⟩, c5⟩, c6⟩, c7⟩, c8⟩, c9⟩, c10⟩, c11⟩, c12⟩,
+        c13⟩, c14⟩, c14'⟩, c15⟩ := h
       obtain ⟨ty, hty, hcast⟩ := baseDeclB_spec c6
       have hids := hPre_ids hP
       refine ⟨bh, bp, bl, φi, φp, ty, h1, h2, h3, c1, hφi, hdi, twoIn_of_b hTi, hφp, hdp, twoIn_of_b hTp, ?_,
         Steps.useOk_sound hids c5, hty, hcast, c7, Steps.useOk_sound hids c8, c9, Steps.useOk_sound hids c10,
-        Steps.useOk_sound hids c11, ?_, Steps.useOk_sound hids c13, Steps.useOk_sound hids c14, cI, aI, hread, ?_⟩
+        Steps.useOk_sound hids c11, ?_, Steps.useOk_sound hids c13, Steps.useOk_sound hids c14, c14', cI, aI, hread,
+        initRead_of_b c15⟩
       · simpa using c4
       · have := cg_iff.mp c12
-        push_cast at this
-        exact this
-      · have := cg_iff.mp (beq_iff_eq.mp c15)
         push_cast at this
         exact this
     · exact absurd h.2 (by simp)

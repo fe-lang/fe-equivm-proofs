@@ -20,6 +20,9 @@ recorded (`OptFacts.Strength`, read by `famOf`; they are claims, and each is che
 The conditions on a family (`LsrAlias.famOk`), on each replacement (`LsrAlias.entryOk`) and on the scope of the replaced uses
 (`LsrAlias.coveredB`) are Bool checks; the invariant they give is `LsrAlias.LoopInv`.  No hypothesis on the loop, the calldata or the
 code: `checkUpdate_sound` is unconditional.
+
+A loop with no preheader in the input, which the pass creates, is `LsrP`'s: the preheader split first, then this check on the result (the
+induction variable's init is then the preheader's phi, an operand `Fam.init`).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.Lsr
@@ -40,9 +43,7 @@ def famOf (f₁ : HFunc) (s : OptFacts.Strength) : Option Fam := do
     | _ => none
   let bh ← f₁.block? s.header
   let φi ← bh.phis.find? (·.dst == s.iv)
-  let init ← match φi.incoming.find? (·.2 == s.preheader) with
-    | some (.imm 256 n, _) => some n
-    | _ => none
+  let init ← (φi.incoming.find? (·.2 == s.preheader)).map (·.1)
   let ivN ← match φi.incoming.find? (·.2 == s.latch) with
     | some (.var x, _) => some x
     | _ => none
