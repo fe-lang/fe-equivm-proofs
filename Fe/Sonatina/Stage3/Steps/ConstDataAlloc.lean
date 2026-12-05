@@ -148,7 +148,7 @@ variable {fx : Fx} {S' : HSection} {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel 
 
 /-- The relation after the window: the output's ids `N` are new, `d` is renamed to the output's `d'`, which holds the constant. -/
 theorem alloc_inv {d d' : Nat} {N : List Nat} {v₀ : H.Val} {ρ : InjW} {e' e e'₁ : HEnv} {σ' σ σ'₁ : H.State}
-    (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hok : WalkOk fx S st) (hN : ∀ y ∈ N, fx.fresh y = true)
+    (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hok : WalkOk fx S st) (hagn : S.agg.lookup d = none) (hN : ∀ y ∈ N, fx.fresh y = true)
     (hNnew : ∀ y ∈ N, y ∉ st.ids) (hNtag : ∀ y ∈ N, (y, d) ∈ S.owned) (hsub : S.sub.lookup d = some (.var d'))
     (hd' : e'₁[d']? = some v₀) (hrel : ValRel ρ.inj v₀ v₀) (hag : ∀ y, y ∉ N → e'₁[y]? = e'[y]?)
     (hσ : StRelW ρ σ'₁ σ) (hext : σ'.Ext σ'₁) (hl : st'.lin = st.lin) (hfz : st'.fz = st.fz) (hloc : st'.loc = st.loc) :
@@ -165,13 +165,13 @@ theorem alloc_inv {d d' : Nat} {N : List Nat} {v₀ : H.Val} {ρ : InjW} {e' e e
         rw [hok.fzFresh q hq] at this
         cases this)
       (fun q hq v hv => hinv.word_stable hext (hok.fzFresh q hq) v hv))
-    hok.fzFresh hext).lin_eq hl hfz hloc
+    hok.fzFresh hext (fun ty o ha => by rw [hagn] at ha; cases ha)).lin_eq hl hfz hloc
 
 /-- The output's run of the window ended in the state with the new object written, and `d'` bound to the constant: the step of the
     input (`const.load` is `ok`) and the relation after it. -/
 theorem alloc_finish {x d d' : Nat} {ty : Ty} {N : List Nat} {v₀ : H.Val} {n addr : Nat} {fresh : List UInt8} {E : HEnv}
     {rest : List HStmt} {ρ : InjW} {e' e : HEnv} {σ' σ : H.State} {o' : BOut H.Val H.State H.Outcome}
-    (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hok : WalkOk fx S st) (hokn : WalkOk fx S st')
+    (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hok : WalkOk fx S st) (hokn : WalkOk fx S st') (hagn : S.agg.lookup d = none)
     (hstep : H.stepInst c I e σ (.constLoad ty (.var x)) = .ok [v₀] σ) (hfits : v₀.fitsIn c.structs ty = true)
     (hrel : ValRel ρ.inj v₀ v₀) (hN : ∀ y ∈ N, fx.fresh y = true) (hNnew : ∀ y ∈ N, y ∉ st.ids)
     (hNtag : ∀ y ∈ N, (y, d) ∈ S.owned) (hsub : S.sub.lookup d = some (.var d')) (hd'N : d' ∈ N)
@@ -181,7 +181,7 @@ theorem alloc_finish {x d d' : Nat} {ty : Ty} {N : List Nat} {v₀ : H.Val} {n a
   refine .inr (.inr ⟨[v₀], σ, e.insert d v₀, E.insert d' v₀, ρ, _, .ok hstep, bindVals_single_fitsIn hfits,
     InjW.le_refl ρ, ?_, hrun⟩)
   obtain ⟨hs1, -, hmap, hpriv⟩ := StRelW.allocObj_left hinv.rel n addr fresh
-  refine alloc_inv hinv hok hN hNnew hNtag hsub (by simp [insert_get]) hrel (fun y hy => ?_)
+  refine alloc_inv hinv hok hagn hN hNnew hNtag hsub (by simp [insert_get]) hrel (fun y hy => ?_)
     (hs1.write_unmapped_left hmap hpriv 0 _) (((H.State.Ext.refl σ').allocObj n addr fresh).write _ _) hl hfz hloc
   have hyd : d' ≠ y := fun h => hy (h ▸ hd'N)
   rw [insert_get, if_neg hyd]
@@ -191,8 +191,8 @@ theorem alloc_finish {x d d' : Nat} {ty : Ty} {N : List Nat} {v₀ : H.Val} {n a
 theorem alloc_sim {x d : Nat} {ty : Ty} {o : COrigin} {bo rest : List HStmt} {ρ : InjW} {e' e : HEnv} {σ' σ : H.State}
     {o' : BOut H.Val H.State H.Outcome} (hspec : AllocSpec fx st d ty o bo st' rest)
     (hox : st.org.lookup x = some o) (hoty : o.ty = ty) (hg : o.dyn = [] ∨ x ∈ st.loc)
-    (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hok : WalkOk fx S st) (hokn : WalkOk fx S st') (hsg : SecGood S'.ctx c fx.cx)
-    (hcode : ∃ code tail, S'.GlobalsRead code ∧ I.code = code ++ tail) (hfit : fx.cx.allowZeroFill = true → I.code.size < 2 ^ 256)
+    (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hok : WalkOk fx S st) (hokn : WalkOk fx S st') (hnk : st.newKey d = true)
+    (hsg : SecGood S'.ctx c fx.cx) (hcode : ∃ code tail, S'.GlobalsRead code ∧ I.code = code ++ tail) (hfit : fx.cx.allowZeroFill = true → I.code.size < 2 ^ 256)
     (hv : ∃ v, e[x]? = some v) (h : ExecBodyO (HLang S'.ctx I) C' e' bo σ' o') :
     StepOut fx S'.ctx c I C' S st' e σ ⟨[(d, ty)], .constLoad ty (.var x)⟩ ρ rest o' := by
   have hS := hok.orgExt x o hox
@@ -244,7 +244,8 @@ theorem alloc_sim {x d : Nat} {ty : Ty} {o : COrigin} {bo rest : List HStmt} {ρ
       (by rw [ins_ne (Ne.symm haz), ins_ne (Ne.symm hap), ins_eq]) (by rw [ins_ne (Ne.symm hpz), ins_eq])
       (by show (_ : HEnv)[z]? = _; exact ins_eq)
       hht (by rw [hsg.structs]; exact hfits) hbytes hcells hrun3
-    refine alloc_finish (N := [a, p, z, d']) hinv hok hokn hstep hfits (ginitToVal_valRel _ _ _ _ _ _ hv₀) ?_ hnew
+    have hagn : S.agg.lookup d = none := hokn.aggNone' (op := .var d') (by simp [List.lookup]) hnk rfl
+    refine alloc_finish (N := [a, p, z, d']) hinv hok hokn hagn hstep hfits (ginitToVal_valRel _ _ _ _ _ _ hv₀) ?_ hnew
       (fun y hy => hokn.ownedExt (y, d) (by
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
         rcases hy with rfl | rfl | rfl | rfl <;> simp))
@@ -308,7 +309,8 @@ theorem alloc_sim {x d : Nat} {ty : Ty} {o : COrigin} {bo rest : List HStmt} {ρ
       have hrun4 := copyLoad_run (c := S'.ctx) (I := I) (C := C') (a := a) (p := p) (d' := d') (m := n_a)
         (addrOp := .var y) (v₀ := v₀) (leaf := leaf) (by rw [hsg.structs]; exact hsz) (by omega) hadr hfl
         (by rw [ins_ne (Ne.symm hap), ins_eq]) ins_eq hev0 hht (by rw [hsg.structs]; exact hfits) hrd hcells hrun
-      refine alloc_finish (N := [a, p, d']) hinv hok hokn hstep hfits (ginitToVal_valRel _ _ _ _ _ _ hv₀) ?_ hnew
+      have hagn : S.agg.lookup d = none := hokn.aggNone' (op := .var d') (by simp [List.lookup]) hnk rfl
+      refine alloc_finish (N := [a, p, d']) hinv hok hokn hagn hstep hfits (ginitToVal_valRel _ _ _ _ _ _ hv₀) ?_ hnew
         (fun y hy => hokn.ownedExt (y, d) (by
           simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
           rcases hy with rfl | rfl | rfl <;> simp))

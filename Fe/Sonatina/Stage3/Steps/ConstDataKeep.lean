@@ -114,10 +114,40 @@ structure WalkOk (fx : Fx) (S st : St) : Prop where
   orgExt : ∀ k o, st.org.lookup k = some o → S.org.lookup k = some o
   subExt : ∀ k op, st.sub.lookup k = some op → S.sub.lookup k = some op
   aggExt : ∀ k a, st.agg.lookup k = some a → S.agg.lookup k = some a
+  subNew : ∀ k op, S.sub.lookup k = some op → st.sub.lookup k = some op ∨ st.newKey k = true
+  aggNew : ∀ k a, S.agg.lookup k = some a → st.agg.lookup k = some a ∨ st.newKey k = true
   linOwned : ∀ k, (st.lin.lookup k).isSome = true → k ∈ st.ids
   paramsOrg : ∀ p ∈ fx.refParams, (st.org.lookup p).isSome = true
   ownedExt : ∀ q ∈ st.owned, q ∈ S.owned
   fzFresh : ∀ q ∈ st.fz, fx.fresh q = false
+
+theorem St.newKey_iff {st : St} {k : Nat} :
+    st.newKey k = true ↔ st.org.lookup k = none ∧ st.sub.lookup k = none ∧ st.agg.lookup k = none := by
+  simp [St.newKey, Option.isNone_iff_eq_none, and_assoc]
+
+/-- A key the walk has taken into `sub` and not into `agg` is in no `agg` of a later state: only a rebuilt aggregate is in both. -/
+theorem WalkOk.aggNone {fx : Fx} {S st : St} (h : WalkOk fx S st) {d : Nat} {op : Operand} (hs : st.sub.lookup d = some op)
+    (ha : st.agg.lookup d = none) : S.agg.lookup d = none := by
+  cases hS : S.agg.lookup d with
+  | none => rfl
+  | some a =>
+    rcases h.aggNew d a hS with h1 | h1
+    · rw [ha] at h1; cases h1
+    · rw [St.newKey_iff] at h1; rw [hs] at h1; cases h1.2.1
+
+theorem WalkOk.aggNone' {fx : Fx} {S st st' : St} (h : WalkOk fx S st') {d : Nat} {op : Operand} (hs : st'.sub.lookup d = some op)
+    (hnk : st.newKey d = true) (hag : st'.agg = st.agg) : S.agg.lookup d = none :=
+  h.aggNone hs (by rw [hag]; exact (St.newKey_iff.mp hnk).2.2)
+
+/-- A key the walk has taken into `agg` and not into `sub` is in no `sub` of a later state. -/
+theorem WalkOk.subNone {fx : Fx} {S st : St} (h : WalkOk fx S st) {d : Nat} {a : Ty × COrigin} (ha : st.agg.lookup d = some a)
+    (hs : st.sub.lookup d = none) : S.sub.lookup d = none := by
+  cases hS : S.sub.lookup d with
+  | none => rfl
+  | some op =>
+    rcases h.subNew d op hS with h1 | h1
+    · rw [hs] at h1; cases h1
+    · rw [St.newKey_iff] at h1; rw [ha] at h1; cases h1.2.2
 
 theorem WalkOk.idsExt {fx : Fx} {S st : St} (h : WalkOk fx S st) {x : Nat} (hx : x ∈ st.ids) : x ∈ S.ids := by
   obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hx

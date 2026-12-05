@@ -133,7 +133,6 @@ structure Final (fx : Fx) (S : St) : Prop where
   expOf : ∀ x o, S.org.lookup x = some o → ∃ st₀, o.exp = expLin fx.cx st₀ o.root o.off o.dyn
   aggExpOf : ∀ x ty o, S.agg.lookup x = some (ty, o) → ∃ st₀, o.exp = expLin fx.cx st₀ o.root o.off o.dyn
   disjOrg : ∀ x, (S.org.lookup x).isSome = true → (S.sub.lookup x).isNone = true ∧ (S.agg.lookup x).isNone = true
-  disjSub : ∀ x, (S.sub.lookup x).isSome = true → (S.agg.lookup x).isNone = true
   subTagged : ∀ k y, S.sub.lookup k = some (.var y) → (y, k) ∈ S.owned
   ownedND : (S.owned.map (·.1)).Nodup
   paramsFresh : ∀ p ∈ fx.refParams, fx.fresh p = false
@@ -309,7 +308,12 @@ theorem Inv.sub_window {fx : Fx} {c' c : H.Ctx} {S st₁ : St} {ρ ρ' : InjW} {
     (hNtag : ∀ x ∈ N, (x, key) ∈ S.owned) (hag : ∀ x, x ∉ N → e'₁[x]? = e'[x]?)
     (hr : S.sub.lookup key = some r) (hv : ∀ v', H.evalOp e'₁ r = some v' → ValRel ρ'.inj v' v)
     (hle : InjW.le ρ ρ') (hσ : StRelW ρ' σ'₁ σ₁) (hlin : LinInv c' fx.refParams st₁.fz σ'₁ e'₁ st₁.lin)
-    (hfz : ∀ q ∈ st₁.fz, fx.fresh q = false) (hext : σ'.Ext σ'₁) :
+    (hfz : ∀ q ∈ st₁.fz, fx.fresh q = false) (hext : σ'.Ext σ'₁)
+    (hagg : ∀ ty o, S.agg.lookup key = some (ty, o) →
+      ∃ g P init, (∀ g0, o.root = .global g0 → o.dyn = [] → g = g0 ∧ P = o.path) ∧
+        (∀ l, o.exp = .ok l → ConstRel c' c ty g P (l.val c' σ'₁ e')) ∧
+        (∃ gl, c.global? g = some gl ∧ evalConstPath c.structs gl.ty gl.init P = .ok ty init) ∧
+        ginitToVal c.structs sizeFuel ty init = some v) :
     Inv fx c' c S st₁ ρ' e'₁ (e.insert key v) σ'₁ σ₁ := by
   have hw := hinv.world hF hfz hext hle hσ
   have hkey : S.erased key := .inr (.inl (by simp [hr]))
@@ -381,17 +385,21 @@ theorem Inv.sub_window {fx : Fx} {c' c : H.Ctx} {S st₁ : St} {ρ ρ' : InjW} {
           (hP x o hx) (fun _ _ _ _ => rfl)]
         exact hrel l hl
       agg := fun x ty o hx hg w hw' => by
-        have hxk : x ≠ key := by
-          intro hxk
-          subst hxk
-          have := hF.disjSub x (by simp [hr])
-          simp [hx] at this
-        rw [insert_get, if_neg (Ne.symm hxk)] at hw'
-        obtain ⟨g, P, init, hroot, hrel, hleaf, hval'⟩ := hw.agg x ty o hx hg w hw'
-        refine ⟨g, P, init, hroot, fun l hl => ?_, hleaf, hval'⟩
-        rw [Lin.val_congr_on (σ := σ'₁) (P := fun q => q ∈ fx.refParams ∨ ∃ w, (q, w) ∈ o.dyn) (hF.aggWithin x ty o l hx hl)
-          (hPa x ty o hx) (fun _ _ _ _ => rfl)]
-        exact hrel l hl
+        by_cases hxk : x = key
+        · subst hxk
+          rw [insert_get, if_pos rfl] at hw'
+          cases hw'
+          obtain ⟨g, P, init, hroot, hrel, hleaf, hval'⟩ := hagg ty o hx
+          refine ⟨g, P, init, hroot, fun l hl => ?_, hleaf, hval'⟩
+          rw [Lin.val_congr_on (σ := σ'₁) (P := fun q => q ∈ fx.refParams ∨ ∃ w, (q, w) ∈ o.dyn) (hF.aggWithin x ty o l hx hl)
+            (hPa x ty o hx) (fun _ _ _ _ => rfl)]
+          exact hrel l hl
+        · rw [insert_get, if_neg (Ne.symm hxk)] at hw'
+          obtain ⟨g, P, init, hroot, hrel, hleaf, hval'⟩ := hw.agg x ty o hx hg w hw'
+          refine ⟨g, P, init, hroot, fun l hl => ?_, hleaf, hval'⟩
+          rw [Lin.val_congr_on (σ := σ'₁) (P := fun q => q ∈ fx.refParams ∨ ∃ w, (q, w) ∈ o.dyn) (hF.aggWithin x ty o l hx hl)
+            (hPa x ty o hx) (fun _ _ _ _ => rfl)]
+          exact hrel l hl
       lin := hlin
       locFz := hw.locFz }
 

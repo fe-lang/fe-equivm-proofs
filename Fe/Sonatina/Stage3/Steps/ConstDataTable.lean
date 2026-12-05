@@ -337,7 +337,8 @@ theorem table_sim {x d : Nat} {o : COrigin} {bo rest : List HStmt} {ρ : InjW} {
       bindVals_single_fitsIn (by simpa [H.Val.fitsIn] using wrap_lt_pow 256 n_w), InjW.le_refl ρ, ?_, hrun⟩)
     refine (Inv.sub_window (N := O') (key := d) (r := .var r) hinv hok.final hfr (fun y hy => ?_) hag
       (hokn.subExt d (.var r) (by simp [List.lookup])) (fun v'' hv'' => ?_) (InjW.le_refl ρ) hinv.rel ?_ hok.fzFresh
-      (H.State.Ext.refl σ')).lin_eq rfl rfl rfl
+      (H.State.Ext.refl σ') (fun ty o ha => by
+        rw [hokn.aggNone' (op := .var r) (by simp [List.lookup]) hnk rfl] at ha; cases ha)).lin_eq rfl rfl rfl
     · refine hokn.ownedExt (y, d) ?_
       show (y, d) ∈ ({ st with owned := O.map (·, d) ++ st.owned } : St).owned
       rw [how]
