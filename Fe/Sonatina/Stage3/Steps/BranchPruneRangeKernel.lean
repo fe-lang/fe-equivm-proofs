@@ -7,8 +7,8 @@ import Fe.Sonatina.Stage3.Steps.BranchPruneRange
 step, as the handover reader reads them: two branches decided, `br v73 block20 block26` and `br v51 block27 block28`, each made the `jump` it
 takes (`block26`, `block28`), and the blocks that leaves unreachable removed.  The conditions are comparisons of words the range claims bound
 (`deriveHint`: derived from the statements, the comparisons of the branches that lead there and the phis, none of it trusted).
-`probe_check` is the checker decided by the kernel; `probe_funcSim` is what `checkFuncR_sound` gives from it, with no hypothesis but that
-decision and the bound on the calldata.
+`probe_check` is the checker decided by the kernel; `probe_funcSim` is what `checkFuncR_sound` gives from it (a simulation at the relation
+that carries pointer validity, `FuncSimV`), with no hypothesis but that decision and the bound on the calldata.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.BranchPrune.RangeKernel
@@ -327,7 +327,7 @@ def probePost : HFunc :=
 theorem probe_check : checkFuncR [] [] [] probePre probePost = true := by decide +kernel
 
 theorem probe_funcSim (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = []) (hg : c.globals = []) (hcf : CalldataFits I) :
-    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) probePost probePre :=
+    FuncSimV c I probePost probePre :=
   checkFuncR_sound probe_check c I hc hg hcf
 
 -- the other way round is no refinement the check accepts (the output has fewer blocks)
