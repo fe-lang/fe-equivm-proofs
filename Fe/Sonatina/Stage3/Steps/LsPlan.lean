@@ -1,4 +1,4 @@
-import Fe.Sonatina.Cfg.MemAvail
+import Fe.Sonatina.Cfg.MemAvailHint
 import Fe.Sonatina.Cfg.AdceNorm
 import Fe.Sonatina.Stage3.Steps.ImmFold
 
@@ -7,7 +7,7 @@ import Fe.Sonatina.Stage3.Steps.ImmFold
 
 `load_store`'s checker is four hops from the input `f` to the output `f'` (`LoadStore.checkFunc`):
 
-1. `f₁ = mapFunc L f`: the uses of each forwarded load replaced by the value `fwdOf` finds for it (`MemAvail`);
+1. `f₁ = mapFunc L f`: the uses of each forwarded load replaced by the value `fwdOf` finds for it (`MemAvail`, `MemAvailHint`);
 2. `f₂`: `f₁` without those loads (`AdceH.checkFunc`);
 3. `f₃`: `f₂` without the stores into write-only roots (`deadOk`, an injection with private blocks);
 4. `f'`: `f₃` without the dead statements and allocations (`AdceNorm.checkFunc`).
@@ -23,10 +23,11 @@ namespace Fe.Sonatina.Stage3.Place.LsPlan
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.MemAvail
 open Fe.Sonatina.Stage3.Place.ImmFold
 
-/-- The loads `f'` lacks and the scan can forward, with their values. -/
+/-- The loads `f'` lacks and the scan can forward from the facts claimed at the entry of each block (`availHint`), with their
+    values. -/
 def fwdList (structs : List (String × List Ty)) (f f' : HFunc) : List (Nat × Operand) :=
   let ids := f'.ids
-  fwdOf structs f fun y => !ids.contains y
+  fwdOf structs f (availHint structs f) fun y => !ids.contains y
 
 /-- `f` without the statements that define a value of `L`. -/
 def dropDefs (L : List (Nat × Operand)) (f : HFunc) : HFunc :=

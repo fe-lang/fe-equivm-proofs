@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.LsAvail
+import Fe.Sonatina.Cfg.MemAvailHint
 
 /-!
 # The availability facts hold along a block (`s3/loops`, `load_store`, tier A)
@@ -364,5 +365,50 @@ theorem tr_inv {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true) {
     · rw [ite_eq_right hw]
       intro φ hφ
       simp at hφ
+
+/-! ## The entry of a block
+
+A block claims facts at its entry (`MemAvailHint.hintOk`): their root and value are in scope there (`entryOk`), and none is a phi of the
+block.  Entering the block binds its phis only (`enter_get`), so a fact that held before the phis holds after them. -/
+
+theorem inScopeAt_spec {f : HFunc} (hP : hPre f = true) {blk : HBlock} {x : Nat}
+    (h : inScopeAt (Steps.defsOf f.skel) f blk x = true) :
+    DomAt f.skel f.dom blk.id 0 x ∧ x ∉ blk.phis.map (·.dst) := by
+  unfold inScopeAt at h
+  rw [Bool.and_eq_true] at h
+  obtain ⟨h1, h2⟩ := h
+  have h2' : ¬ (blk.phis.any (·.dst == x) = true) := fun hh => by
+    rw [hh] at h2
+    exact absurd h2 (by decide)
+  refine ⟨Steps.useOk_sound (DefinedH.hPre_ids hP) h1, fun hm => ?_⟩
+  obtain ⟨φ, hφ, hx⟩ := List.mem_map.mp hm
+  exact h2' (List.any_eq_true.mpr ⟨φ, hφ, by simp [hx]⟩)
+
+theorem entryOk_spec {f : HFunc} (hP : hPre f = true) {blk : HBlock} {φ : Fact}
+    (h : φ.entryOk (Steps.defsOf f.skel) f blk = true) :
+    φ.Scoped f blk.id 0 ∧ φ.root ∉ blk.phis.map (·.dst) ∧ ∀ x, φ.val = .var x → x ∉ blk.phis.map (·.dst) := by
+  unfold Fact.entryOk at h
+  rw [Bool.and_eq_true] at h
+  obtain ⟨h1, h2⟩ := h
+  obtain ⟨hd, hn⟩ := inScopeAt_spec hP h1
+  have key : ∀ x, φ.val = .var x → DomAt f.skel f.dom blk.id 0 x ∧ x ∉ blk.phis.map (·.dst) := fun x hx => by
+    simp only [hx] at h2
+    exact inScopeAt_spec hP h2
+  exact ⟨⟨hd, fun x hx => (key x hx).1⟩, hn, fun x hx => (key x hx).2⟩
+
+/-- A fact that holds before the phis of a block holds after them, when its root and value are no phi of the block. -/
+theorem holds_enter {structs : List (String × List Ty)} {e e₁ : HEnv} {prev : Option Nat} {blk : HBlock}
+    (he : H.enter structs e prev blk = some e₁) {st : H.State} {φ : Fact} (hr : φ.root ∉ blk.phis.map (·.dst))
+    (hv : ∀ x, φ.val = .var x → x ∉ blk.phis.map (·.dst)) (hH : φ.Holds structs e st) : φ.Holds structs e₁ st := by
+  intro b hroot
+  rw [enter_get he _ hr] at hroot
+  obtain ⟨v, hval, hrd⟩ := hH b hroot
+  refine ⟨v, ?_, hrd⟩
+  cases hq : φ.val with
+  | imm w n => simpa [H.evalOp, hq] using hval
+  | var x =>
+    simp only [H.evalOp, hq] at hval ⊢
+    rw [enter_get he x (hv x hq)]
+    exact hval
 
 end Fe.Sonatina.Stage3.Place.LsFacts
