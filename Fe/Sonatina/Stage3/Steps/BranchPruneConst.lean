@@ -89,15 +89,16 @@ theorem selfOf_eq_none {s : HStmt} (h2 : ∀ op a b, s.inst ≠ .base (.cmp op a
   · exact absurd rfl (h2 _ _ _)
   · rfl
 
-/-- The operations that are a fold when their operands are immediates are of one of four shapes, and a statement of any other
+/-- The operations that are a fold when their operands are immediates are of one of five shapes, and a statement of any other
     shape is no constant: the substitution of operands keeps the shape. -/
 theorem foldA_eq_none {L : List (Nat × Operand)} {s : HStmt} (h1 : ∀ op a b, s.inst ≠ .base (.bin op a b))
     (h2 : ∀ op a b, s.inst ≠ .base (.cmp op a b)) (h3 : ∀ a, s.inst ≠ .base (.isZero a))
-    (h4 : ∀ op a ty, s.inst ≠ .base (.cast op a ty)) : foldA L s = none := by
+    (h4 : ∀ op a ty, s.inst ≠ .base (.cast op a ty)) (h5 : ∀ ws, s.inst ≠ .base (.keccakWords ws)) :
+    foldA L s = none := by
   unfold foldA
   rw [selfOf_eq_none h2]
   rcases s with ⟨ds, i⟩
-  simp only at h1 h2 h3 h4
+  simp only at h1 h2 h3 h4 h5
   cases i with
   | base i =>
     cases i <;> first
@@ -105,13 +106,14 @@ theorem foldA_eq_none {L : List (Nat × Operand)} {s : HStmt} (h1 : ∀ op a b, 
       | exact absurd rfl (h2 _ _ _)
       | exact absurd rfl (h3 _)
       | exact absurd rfl (h4 _ _ _)
+      | exact absurd rfl (h5 _)
       | (simp only [HStmt.mapOps, HInst.mapOps, Inst.mapOps, foldOf]; rfl)
   | _ => simp only [HStmt.mapOps, HInst.mapOps, foldOf]; rfl
 
 theorem foldK_eq_none {K : Konst} {s : HStmt} (h1 : ∀ op a b, s.inst ≠ .base (.bin op a b))
     (h2 : ∀ op a b, s.inst ≠ .base (.cmp op a b)) (h3 : ∀ a, s.inst ≠ .base (.isZero a))
-    (h4 : ∀ op a ty, s.inst ≠ .base (.cast op a ty)) : foldK K s = none :=
-  foldA_eq_none h1 h2 h3 h4
+    (h4 : ∀ op a ty, s.inst ≠ .base (.cast op a ty)) (h5 : ∀ ws, s.inst ≠ .base (.keccakWords ws)) : foldK K s = none :=
+  foldA_eq_none h1 h2 h3 h4 h5
 
 /-! ## What a statement that is a constant gives -/
 
@@ -163,15 +165,18 @@ theorem hstep_foldA {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State}
       rw [hv, cmpEval_self]
   | alloca hs _ _ _ =>
     rw [foldA_eq_none (fun _ _ _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)
-      (fun _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)] at hf
+      (fun _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)
+      (fun _ h => by rw [hs] at h; cases h)] at hf
     cases hf
   | objAlloc hs _ _ _ =>
     rw [foldA_eq_none (fun _ _ _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)
-      (fun _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)] at hf
+      (fun _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)
+      (fun _ h => by rw [hs] at h; cases h)] at hf
     cases hf
   | malloc hs _ _ _ _ _ =>
     rw [foldA_eq_none (fun _ _ _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)
-      (fun _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)] at hf
+      (fun _ h => by rw [hs] at h; cases h) (fun _ _ _ h => by rw [hs] at h; cases h)
+      (fun _ h => by rw [hs] at h; cases h)] at hf
     cases hf
 
 theorem hstep_foldK {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {s : HStmt} {vals : List H.Val}
@@ -281,7 +286,8 @@ theorem constInv_call (hK : KOk f K) {b k : Nat} {blk : HBlock} {s : HStmt} (hb 
   by_cases hv : v ∈ s.dsts.map (·.1)
   · have hf := hK.stmt hb hs hm hv
     rw [foldK_eq_none (fun op a b h => by rw [hsi] at h; cases h) (fun op a b h => by rw [hsi] at h; cases h)
-      (fun a h => by rw [hsi] at h; cases h) (fun op a ty h => by rw [hsi] at h; cases h)] at hf
+      (fun a h => by rw [hsi] at h; cases h) (fun op a ty h => by rw [hsi] at h; cases h)
+      (fun ws h => by rw [hsi] at h; cases h)] at hf
     cases hf
   · rw [(bindVals_get hbv).1 v hv]
     exact hci v w n hm
@@ -311,7 +317,8 @@ def constBody (hP : hPre f = true) (hK : KOk f K) (hW : WfD f K L) : AliasGen.Bo
     obtain ⟨ty, hty⟩ := foldK_dsts hf
     obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hbl hsv (by simp [hty]) hb hs (mem_of_idx hj)
     rw [foldK_eq_none (fun op a b h => by rw [hsi] at h; cases h) (fun op a b h => by rw [hsi] at h; cases h)
-      (fun a h => by rw [hsi] at h; cases h) (fun op a ty h => by rw [hsi] at h; cases h)] at hf
+      (fun a h => by rw [hsi] at h; cases h) (fun op a ty h => by rw [hsi] at h; cases h)
+      (fun ws h => by rw [hsi] at h; cases h)] at hf
     cases hf
 
 /-- The constants along a run: the client of the aliases, with no condition on the environment. -/

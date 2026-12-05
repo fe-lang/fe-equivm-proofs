@@ -1,9 +1,9 @@
 import Fe.Sonatina.Stage3.Steps.ImmFold
 
 /-!
-# Tests of `ImmFold.foldOf` on the unary folds
+# Tests of `ImmFold.foldOf` on the unary folds and the hash of words
 
-`is_zero` of an immediate, and `zext`, `sext`, `trunc` and `bitcast` of an immediate to an integer type or a pointer type, with the
+`is_zero` of an immediate, `zext`, `sext`, `trunc` and `bitcast` of an immediate to an integer type or a pointer type, and `evm_keccak256_words` of immediates, with the
 statements built directly (no text), each against the value `H.stepInst` computes (`Fe.Sonatina.H.stepInst` on the empty environment).
 -/
 
@@ -33,5 +33,16 @@ def st (inst : Inst) (ty : Ty) : HStmt := ⟨[(9, ty)], .base inst⟩
 -- the binary folds are as they were
 #guard foldOf (st (.bin .add (.imm 256 1) (.imm 256 2)) (.int 256)) == some (9, 256, 3)
 #guard foldOf (st (.cmp .lt (.imm 256 1) (.imm 256 2)) (.int 1)) == some (9, 1, 1)
+
+-- `evm_keccak256_words` of immediates: `keccakOfWords` of the words, `i256` (the word of an immediate does not depend on its width)
+#guard foldOf (st (.keccakWords [.imm 256 100]) (.int 256)) == some (9, 256, 17385872270140913825666367956517731270094621555228275961425792378517567244498)
+#guard foldOf (st (.keccakWords [.imm 256 100, .imm 8 7]) (.int 256)) == some (9, 256, 2755607029049448990916822204642026402588397346677266453856562502590253006354)
+#guard foldOf (st (.keccakWords [.imm 8 7, .imm 256 100]) (.int 256)) == some (9, 256, 22467602033876336006389152518198493505785644056443618496860695266637149242441)
+-- the hash of no words is the well-known `0xc5d2…a470`
+#guard foldOf (st (.keccakWords []) (.int 256)) == some (9, 256, 0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470)
+-- a variable among the words: no fold
+#guard foldOf (st (.keccakWords [.var 3]) (.int 256)) == none
+#guard foldOf (st (.keccakWords [.imm 256 100, .var 3]) (.int 256)) == none
+#guard foldOf ⟨[(9, .int 256), (10, .int 256)], .base (.keccakWords [.imm 256 100])⟩ == none
 
 end Fe.Sonatina.Stage3.Place.ImmFold.Tests
