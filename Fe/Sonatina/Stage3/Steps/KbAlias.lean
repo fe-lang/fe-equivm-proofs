@@ -538,8 +538,9 @@ end sim
     `record` is the compiler's claims for `f₁`, which the check does not trust. -/
 def checkFuncT (T : Transfer) (structs : List (String × List Ty)) (globals : List HGlobal) (record : Hint) (f₁ f₂ : HFunc) :
     Bool :=
-  let R := deriveHintT T f₁ record
-  let RW := wordHint f₁ record
+  let pre := hintPre f₁
+  let R := deriveHintT T f₁ pre record
+  let RW := wordHint f₁ pre record
   let L := aliases T f₁ R f₂
   hPre f₁ && hintOkT T f₁ R && aliasWf T f₁ R RW L && AdceH.checkFunc structs globals (mapFunc L f₁) f₂
 
@@ -589,8 +590,9 @@ def whyEntry (T : Transfer) (f : HFunc) (R RW : Hint) (L : List (Nat × Operand)
 /-- Why `checkFuncT` refuses a pair (a diagnostic). -/
 def whyFuncT (T : Transfer) (structs : List (String × List Ty)) (globals : List HGlobal) (record : Hint) (f₁ f₂ : HFunc) :
     Option String :=
-  let R := deriveHintT T f₁ record
-  let RW := wordHint f₁ record
+  let pre := hintPre f₁
+  let R := deriveHintT T f₁ pre record
+  let RW := wordHint f₁ pre record
   let L := aliases T f₁ R f₂
   if !hPre f₁ then some "the input fails hPre"
   else if !hintOkT T f₁ R then some "the claims about the values' intervals are not inductive"

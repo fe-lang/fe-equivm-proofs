@@ -190,7 +190,7 @@ def entryGuard : Option (Option (Nat × Nat) × Option (Nat × Nat)) := do
         jump block1;")).toOption
   let b0 ← f.block? 0
   let b1 ← f.block? 1
-  return (relAt (wordHint f []) b1 0, guardOf f (wordHint f []) b0)
+  return (relAt (wordHint f (hintPre f) []) b1 0, guardOf f (wordHint f (hintPre f) []) b0)
 
 -- (`hPre` refuses a function whose entry block has a predecessor; the guard of an entry block is none in any case)
 #guard entryGuard == some (some (1, 0), none)
@@ -234,7 +234,7 @@ func private %f(v0.i256) -> i256 {
 def gAt (body : String) (k : Nat) : Option GFacts := do
   let f ← (read (dec "v2.i1 = gt v0 v1;" "br v2 block9 block1;" body)).toOption
   let blk ← f.block? 1
-  return gTake .int f (deriveHint f []) (wordHint f []) blk k
+  return gTake .int f (deriveHint f []) (wordHint f (hintPre f) []) blk k
 
 def relOf (body : String) (k : Nat) : Option (Option (Nat × Nat)) := (gAt body k).map (·.rel)
 def ivOf (body : String) (k : Nat) : Option (List (Nat × Iv)) := (gAt body k).map (·.iv)
