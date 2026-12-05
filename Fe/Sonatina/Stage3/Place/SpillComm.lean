@@ -211,6 +211,13 @@ def TemplShape (c : Ctx) (I : ExecutionEnv) (pre : List Stmt) : Prop :=
   ∃ pre₁ m pre₂, pre = pre₁ ++ m :: pre₂ ∧ (∀ s ∈ pre₁, LowRO s) ∧ (∀ s ∈ pre₂, LowRO s) ∧
     (∀ g args, m.inst ≠ .call g args) ∧ MidOk c I m pre₂
 
+/-- One EVM operation that binds as many results as it has. -/
+theorem shape_evm1 {c : Ctx} {I : ExecutionEnv} {ds : List (Nat × Ty)} {op : EvmOp}
+    {args : List Operand} {nA : Nat} (h : op.arity = some (nA, ds.length)) :
+    TemplShape c I [⟨ds, .evm op args⟩] :=
+  Or.inr ⟨[], ⟨ds, .evm op args⟩, [], rfl, by simp, by simp, fun _ _ e => Inst.noConfusion e,
+    Or.inr ⟨rfl, ds, op, args, nA, rfl, h⟩⟩
+
 /-- The machine run of a template from its first world, and the havocs of a derivation over it
     and the statements after it: a havoc, the template's run at the world it ends in, and a
     havoc and the derivation over the rest; or the run ends in an exit; or a statement changes the

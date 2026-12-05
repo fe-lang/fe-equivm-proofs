@@ -7,7 +7,7 @@ import Fe.Sonatina.Stage3.Place.SpillSim
 The simulation against `ExecSp` (`SpillSim.lean`) moves the havocs inside a template to its ends.
 That takes the template's statements to be `LowRO` ones around at most one that reads or writes the
 memory of a live block (`TemplShape`).  `stmt_shape` shows it of every statement the checking walk
-accepts that is no call, no diamond and no fixed buffer.
+accepts that is no call and no diamond.
 -/
 
 set_option linter.unusedSimpArgs false
@@ -156,12 +156,6 @@ theorem shape_keep1 {c : Ctx} {I : ExecutionEnv} {ds : List (Nat × Ty)} {inst :
     (hk : WKeepStmt c I ⟨ds, inst⟩) (hnc : ∀ g a, inst ≠ .call g a) : TemplShape c I [⟨ds, inst⟩] :=
   Or.inr ⟨[], ⟨ds, inst⟩, [], rfl, by simp, by simp, hnc,
     Or.inl fun env w vals w' h => by rw [hk env w vals w' h]⟩
-
-theorem shape_evm1 {c : Ctx} {I : ExecutionEnv} {ds : List (Nat × Ty)} {op : EvmOp}
-    {args : List Operand} {nA : Nat} (h : op.arity = some (nA, ds.length)) :
-    TemplShape c I [⟨ds, .evm op args⟩] :=
-  Or.inr ⟨[], ⟨ds, .evm op args⟩, [], rfl, by simp, by simp, fun _ _ e => Inst.noConfusion e,
-    Or.inr ⟨rfl, ds, op, args, nA, rfl, h⟩⟩
 
 theorem shape_low {c : Ctx} {I : ExecutionEnv} {l : List Stmt} (h : ∀ s ∈ l, LowRO s) :
     TemplShape c I l := Or.inl h
@@ -502,6 +496,24 @@ theorem shape_heap {a : Operand} {b0 : Nat} {rest1 : List Stmt} {szo : Operand}
   simp only [List.mem_cons, List.mem_append, List.not_mem_nil, or_false] at hs'
   rcases hs' with rfl | hs' | rfl
   · exact LowRO.mload64
+  · exact hp2 s' hs'
+  · exact LowRO.pure rfl
+
+/-- An exact-base bumping malloc's template: the size, `nf = add b size`, `mstore 0x40 nf`. -/
+theorem shape_exactB {a szo : Operand} {ms2 ms3 : List Stmt} {dsz : List Nat} {nf b : Nat}
+    (hsz : mallocSize vm a ms = some (szo, ms2, dsz))
+    (hms2 : ms2 = ⟨[(nf, .int 256)], .bin .add (imm b) szo⟩ :: ms3)
+    (hms3 : ms3 = ⟨[], .evm .mstore [imm 64, .var nf]⟩ :: ms') :
+    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
+  obtain ⟨pre2, hpre2, hp2⟩ := mallocSize_pure hsz
+  refine ⟨pre2 ++ [⟨[(nf, .int 256)], .bin .add (imm b) szo⟩, ⟨[], .evm .mstore [imm 64, .var nf]⟩],
+    by rw [hpre2, hms2, hms3]; simp, ?_⟩
+  refine Or.inr ⟨pre2 ++ [⟨[(nf, .int 256)], .bin .add (imm b) szo⟩],
+    ⟨[], .evm .mstore [imm 64, .var nf]⟩, [], by simp, ?_, by simp,
+    fun _ _ e => Inst.noConfusion e, Or.inr ⟨rfl, [], .mstore, _, 2, rfl, rfl⟩⟩
+  intro s' hs'
+  simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hs'
+  rcases hs' with hs' | rfl
   · exact hp2 s' hs'
   · exact LowRO.pure rfl
 

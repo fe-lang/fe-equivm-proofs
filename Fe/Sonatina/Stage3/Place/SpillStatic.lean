@@ -1,11 +1,12 @@
-import Fe.Sonatina.Stage3.Place.SpillSound
+import Fe.Sonatina.Stage3.Place.Facts
 
 /-!
 # What the checks give about the reserves and footprints (S-3)
 
-Rule S9 on a section with a reserve, and the tables `resTable` and `fpTable` read at a function's
-name: the reserves of the function are those of its record, its footprint the one the analysis
-computes.  Every range of the function's own frame or heap region misses the reserve.
+Rule S9 on a section with a reserve (`SecFacts.spills`), and the tables `resTable` and `fpTable`
+read at a function's name: the reserves of the function are those of its record, its footprint the
+one the analysis computes.  Every range of the function's own frame or heap region misses the
+reserve; a section with a fixed buffer or `evm_return_code` has no reserve.
 -/
 
 namespace Fe.Sonatina.Stage3.Place
@@ -51,13 +52,15 @@ theorem rangesOf_sites {prec : Record} {fr : FuncRec} {structs : List (String ×
          · exact hR' s' rr' h')
   · exact hR' s' rr' h'
 
-theorem mem_ownHeap {R : NatMap Range} {f : HFunc} {fr : FuncRec} {s : Nat} {rr : Range}
-    (hnf : ∀ s, fr.isFixedBlock s = false)
+/-- A site's range is the range of an `alloca`, a fixed block or the heap region. -/
+theorem mem_ranges {R : NatMap Range} {f : HFunc} {fr : FuncRec} {s : Nat} {rr : Range}
     (hs : s ∈ allocaSites f ∨ s ∈ mallocSites f) (hf : R.find? s = some rr) :
-    rr ∈ ownRanges R f ++ heapRanges fr R f := by
+    rr ∈ ownRanges R f ∨ rr ∈ fixedRanges fr R f ∨ rr ∈ heapRanges fr R f := by
   rcases hs with hs | hs
-  · exact List.mem_append_left _ (List.mem_filterMap.mpr ⟨s, hs, hf⟩)
-  · exact List.mem_append_right _ (List.mem_filterMap.mpr ⟨s, by simpa using hs, by simp [hnf, hf]⟩)
+  · exact Or.inl (List.mem_filterMap.mpr ⟨s, hs, hf⟩)
+  · cases h : fr.isFixedBlock s
+    · exact Or.inr (Or.inr (List.mem_filterMap.mpr ⟨s, hs, by simp [h, hf]⟩))
+    · exact Or.inr (Or.inl (List.mem_filterMap.mpr ⟨s, hs, by simp [h, hf]⟩))
 
 /-- A table built over the module's functions by place, read at the name of the `k`-th, the first
     of its name. -/
@@ -124,10 +127,17 @@ theorem fpTable_get (U : FnUnp src low r fn fr fl e me be rs) :
   rw [this]
   simp [U.hfpf]
 
+/-- A function with a nonempty reserve: the section has a spill reserve. -/
+theorem spills_of_mem {src : HSection} {r : Record} {efp : Option Nat} {kf : Nat × HFunc × FuncRec}
+    (hkf : kf ∈ secP src r) (h : kf.2.2.reserves ≠ []) : (secS src r efp).spills = true := by
+  show (!(secP src r).all fun (_, _, fr) => fr.reserves.isEmpty) = true
+  rw [Bool.not_eq_true', List.all_eq_false]
+  exact ⟨kf, hkf, by simpa [List.isEmpty_iff] using h⟩
+
 /-- Rule S9 on a section with a spill reserve. -/
 theorem s9_facts {src : HSection} {r : Record} {efp : Option Nat}
     (hs9 : ruleS9 r (secP src r) (secX src r).ranges efp = none)
-    (hsp : ∃ kf ∈ secP src r, ¬ kf.2.2.reserves.isEmpty) :
+    (hsp : (secS src r efp).spills = true) :
     (∀ kf ∈ secP src r, ∀ x m, (x, m) ∈ kf.2.2.mallocs → ∀ b ru, m ≠ .fixed b ru) ∧
     (∀ kf ∈ secP src r, ∀ x m, (x, m) ∈ kf.2.2.mallocs → ∀ b eb u, m ≠ .heap b (some eb) u) ∧
     (∀ kf ∈ secP src r, ∀ b ∈ kf.2.1.blocks, ∀ o l, b.term ≠ .returnCode o l) ∧
@@ -136,10 +146,8 @@ theorem s9_facts {src : HSection} {r : Record} {efp : Option Nat}
       (ownRanges ((secX src r).rangesAt kf.1) kf.2.1 ++
         heapRanges kf.2.2 ((secX src r).rangesAt kf.1) kf.2.1).all (disjoint rg) = true) := by
   unfold ruleS9 at hs9
-  have hne : ¬ ((secP src r).all fun (_, _, fr) => fr.reserves.isEmpty) = true := by
-    obtain ⟨kf, hkf, hn⟩ := hsp
-    intro h
-    exact hn (List.all_eq_true.mp h kf hkf)
+  have hne : ¬ ((secP src r).all fun (_, _, fr) => fr.reserves.isEmpty) = true := fun h => by
+    simp [secS, h] at hsp
   split at hs9
   · next hall => exact absurd hall hne
   split at hs9
@@ -179,6 +187,24 @@ theorem s9_facts {src : HSection} {r : Record} {efp : Option Nat}
       rcases hh with hh | hh
       · rw [hh] at hH; cases hH
       · exact hh
+
+/-- A section with a fixed malloc has no spill reserve (rule S9). -/
+theorem spills_false_of_fixed {src : HSection} {r : Record} {efp : Option Nat}
+    (hs9 : ruleS9 r (secP src r) (secX src r).ranges efp = none) {kf : Nat × HFunc × FuncRec}
+    (hkf : kf ∈ secP src r) {x : Nat} {b : Nat} {ru : FixedRule}
+    (hm : (x, Malloc.fixed b ru) ∈ kf.2.2.mallocs) : (secS src r efp).spills = false := by
+  cases h : (secS src r efp).spills
+  · rfl
+  · exact absurd rfl ((s9_facts hs9 h).1 kf hkf x _ hm b ru)
+
+/-- A section with `evm_return_code` has no spill reserve (rule S9). -/
+theorem spills_false_of_returnCode {src : HSection} {r : Record} {efp : Option Nat}
+    (hs9 : ruleS9 r (secP src r) (secX src r).ranges efp = none) {kf : Nat × HFunc × FuncRec}
+    (hkf : kf ∈ secP src r) {b : HBlock} (hb : b ∈ kf.2.1.blocks) {o l : Operand}
+    (ht : b.term = .returnCode o l) : (secS src r efp).spills = false := by
+  cases h : (secS src r efp).spills
+  · rfl
+  · exact absurd ht ((s9_facts hs9 h).2.2.1 kf hkf b hb o l)
 
 end tables
 

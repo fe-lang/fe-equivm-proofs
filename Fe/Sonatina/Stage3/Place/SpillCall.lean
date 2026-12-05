@@ -3,11 +3,11 @@ import Fe.Sonatina.Stage3.Place.SpillDefs
 /-!
 # The call pattern against `ExecSp`
 
-`inst_call` (`InstCall.lean`) takes the machine call's result from an oracle that satisfies the
-call contract `CallP`.  Here the result is one `ExecSp` allows: the callee's run `Cl (inh ++ ws)`
-(`CallPSp`), from words `ws` of the caller's reserve that its footprint misses.  The callee gets
-the caller's ghost, with its protected words and the caller's, and returns a ghost with the
-blocks the caller did not have dropped (`FRelSp`).
+The machine call's result is one `ExecSp` allows: the callee's run `Cl (inh ++ ws)` (`CallPSp`),
+from words `ws` of the caller's reserve that its footprint misses.  The callee gets the caller's
+ghost, with its protected words and the caller's, and returns a ghost with the blocks the caller
+did not have dropped (`FRelSp`); a callee of the summary of rule E returns the free pointer where
+the call found it.
 -/
 
 namespace Fe.Sonatina.Stage3.Place
@@ -18,12 +18,15 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Steps
     that excuses it, or both go on, related at the point after it, the ghost extended by the
     callee's heap blocks and the blocks the caller had. -/
 def CallOk (P : HSection) (I : Fe.EVM.Env) (S : SecFacts) (F : Frame) (g : Ghost) (hst : H.State)
-    (envH : HEnv) (s : HStmt) (L' : List Nat) (r : Except (Exit World) (Env × World)) : Prop :=
+    (w : World) (envH : HEnv) (s : HStmt) (L' : List Nat) (r : Except (Exit World) (Env × World)) :
+    Prop :=
   (∃ o, (∀ rest, ExecBody P I envH (s :: rest) hst (.halt o)) ∧ Excuses o r) ∨
   ∃ envM' w', r = .ok (envM', w') ∧ ∃ envH' hst' g', Inv S hst' w' g' ∧
     EnvRel S.z F g' hst' envH' envM' L' ∧ GhostLe F.fpf g g' hst hst' ∧
     (∀ rest o, ExecBody P I envH' rest hst' o → ExecBody P I envH (s :: rest) hst o) ∧
-    ∀ b, g'.live b → g'.heap b ∨ (b < hst.blocks.size ∧ g.live b)
+    (∀ b, g'.live b → g'.heap b ∨ (b < hst.blocks.size ∧ g.live b)) ∧
+    ∀ callee args, s.inst = .base (.call callee args) → F.keeps.contains callee = true →
+      fpWord w'.memory = fpWord w.memory
 
 /-- A word of a range is disjoint from what the range is. -/
 theorem Disj.of_word {r s : Nat × Nat} {x : Nat} (h : Disj r s) (hx : r.1 ≤ x ∧ x + 32 ≤ r.2) :
@@ -77,15 +80,15 @@ theorem inst_call_sp {P : HSection} {S : SecFacts} {Dr : Derived} {fns : Nat →
         (∀ x ∈ ws, ∃ r ∈ E.Res fname, r.1 ≤ x ∧ x + 32 ≤ r.2) →
         (∀ x ∈ ws, ∀ r ∈ E.FP gn, r.2 ≤ x ∨ x + 32 ≤ r.1) →
         (∀ e, CallPSp P E.I S Dr fns (inh ++ ws) gn vs w (.error e) →
-          CallOk P E.I S F g hst envH s L' (.error e)) ∧
+          CallOk P E.I S F g hst w envH s L' (.error e)) ∧
         (∀ vals w' env', CallPSp P E.I S Dr fns (inh ++ ws) gn vs w (.ok (vals, w')) →
           (bind envM ds' vals).exec E.I w' = some (.ok (env', w')) →
-          CallOk P E.I S F g hst envH s L' (.ok (env', w'))) := by
+          CallOk P E.I S F g hst w envH s L' (.ok (env', w'))) := by
   obtain ⟨kg, callee, tas, args', ds', rfl, hcal, hname, htas, hc, hargs', hms, hlen, hty, rfl, hvmx,
     rfl, rfl⟩ := stmt_call hi h
   refine ⟨ds', args', hms, rfl, ?_⟩
   intro inh g hst w envH envM vs ws hI hP hE hvs hws hdis
-  obtain ⟨fg, hfns, hfgf, hfk, -, -, harg, hfp, hA2⟩ := hfg kg rfl
+  obtain ⟨fg, hfns, hfgf, hfk, hnex, hkeep, harg, hfp, hA2⟩ := hfg kg rfl
   rw [hfgf] at hcal
   obtain rfl : fg.f = callee := Option.some.inj hcal
   simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hc
@@ -148,12 +151,12 @@ theorem inst_call_sp {P : HSection} {S : SecFacts} {Dr : Derived} {fns : Nat →
     | imm => simp [origOf] at ho'
   -- What the callee is given.
   have hInh : InhOk S fg.F.fpf (inh ++ ws) g hst := by
-    refine { inh_lo := ?_, inh_fp := ?_, inh_live := ?_ }
+    refine { inh_lo := ?_, inh_fp := ?_, inh_live := ?_, inh_spills := fun hne => ?_ }
     · intro x hx
       rcases List.mem_append.mp hx with hx | hx
       · exact hP.inh_lo x hx
       · obtain ⟨r, hr, h1, h2⟩ := hws x hx
-        have := hRs r hr
+        have := hRs.lo r hr
         exact ⟨by omega, fun hh => by have := this.2 hh; omega⟩
     · intro x hx r hr
       rcases List.mem_append.mp hx with hx | hx
@@ -164,15 +167,21 @@ theorem inst_call_sp {P : HSection} {S : SecFacts} {Dr : Derived} {fns : Nat →
       · exact hP.inh_live x hx b hb
       · obtain ⟨r, hr, h1, h2⟩ := hws x hx
         exact (hP.res_live r hr b hb).of_word ⟨h1, h2⟩
+    · cases inh with
+      | cons x xs => exact hP.inh_spills (List.cons_ne_nil x xs)
+      | nil =>
+        obtain ⟨x, hx⟩ := List.exists_mem_of_ne_nil ws (by simpa using hne)
+        obtain ⟨r, hr, -⟩ := hws x hx
+        exact hRs.spills (List.ne_nil_of_mem hr)
   have hrun := fun r (hcall : CallPSp P E.I S Dr fns (inh ++ ws) gn (mws.map (Val.int 256 ·)) w r) =>
-    hcall kg fg hfns hname vsH g hst hI hInh hArgSp
+    hcall kg fg hfns hname vsH g hst hI hInh hArgSp fun hx => absurd hx hnex
   refine ⟨fun e hcall => ?_, fun vals w' env' hcall hb => ?_⟩
   · obtain ⟨fo, hex, hfr⟩ := hrun _ hcall
     rcases hfr with ⟨o, rfl, hx⟩ | ⟨_, _, _, _, _, heq, _⟩
     · exact Or.inl ⟨o, fun rest => ExecBody.callHalt hi hvsH hex, Excuses.of_error hx⟩
     · cases heq
   · obtain ⟨fo, hex, hfr⟩ := hrun _ hcall
-    rcases hfr with ⟨o, rfl, hx⟩ | ⟨vals₁, w₁, valsH, hst', g', heq, rfl, hI', hle, hrr, hsh⟩
+    rcases hfr with ⟨o, rfl, hx⟩ | ⟨vals₁, w₁, valsH, hst', g', heq, rfl, hI', hle, hrr, hsh, hfw⟩
     · exact Or.inl ⟨o, fun rest => ExecBody.callHalt hi hvsH hex, Excuses.of_ok hx _⟩
     · simp only [Except.ok.injEq, Prod.mk.injEq] at heq
       obtain ⟨h5, h6⟩ := heq
@@ -200,8 +209,14 @@ theorem inst_call_sp {P : HSection} {S : SecFacts} {Dr : Derived} {fns : Nat →
         rw [List.getElem?_zip_eq_some] at hqi
         exact H.Val.fitsIn_of_fits (hfit i q.1 q.2 hqi.1 hqi.2)
       have hdl : s.dsts.length = valsH.length := by rw [hl3, hlr]
+      have hkp : ∀ callee args₂, s.inst = .base (.call callee args₂) →
+          F.keeps.contains callee = true → fpWord w'.memory = fpWord w.memory := by
+        intro callee args₂ hci hk
+        rw [hi] at hci
+        obtain ⟨rfl, -⟩ : gn = callee ∧ args = args₂ := by simpa using hci
+        exact hfw (hkeep (by rw [hname]; exact hk))
       refine Or.inr ⟨_, w', rfl, _, hst', g', hI', ?_, hle.mono_fp hfp,
-        fun rest o hr => ExecBody.call hi hvsH hex hbv hr, hsh⟩
+        fun rest o hr => ExecBody.call hi hvsH hex hbv hr, hsh, hkp⟩
       have hdefs : s.defs = s.dsts.map (·.1) := rfl
       refine envRel_step' hE (fun y hy hn => hA.keep y hy (by rw [hdefs]; exact hn)) hbv ?_
         (fun y hy hn => hA.clob y (Or.inr hy) (by rw [hdefs]; exact hn)) ?_ ?_

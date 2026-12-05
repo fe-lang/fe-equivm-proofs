@@ -1,14 +1,17 @@
-import Fe.Sonatina.Stage3.Place.Sound
-import Fe.Sonatina.Stage3.Place.SpillShape
+import Fe.Sonatina.Stage3.Place.Fix
+import Fe.Sonatina.Stage3.Place.SpillStatic
+import Fe.Sonatina.Stage3.Place.InstEvmCalls
+import Fe.Sonatina.Stage3.Place.Bytes
+import Fe.Sonatina.Stage3.Place.Clamp
+import Fe.Sonatina.Stage3.Place.Term
 
 /-!
-# S-3: Slice 1 against `ExecSp` for one section
+# Every statement is one of the four kinds (`StmtOblSp`)
 
-The obligations of every function of a checked section with a spill reserve (`FnOkSp`), from the
-checks (`fnOkSp_of`), and the statement (`place_lower_sound_spills`): every `ExecSp` run of the
-lowered section's entry function is matched by a run of H.  A section with a reserve has no fixed
-buffer and no `evm_return_code` (rule S9), so the unspilled proof's terminal fixed buffers do not
-arise.
+`FnUnp.stmtOblSp`: at every statement the checking walk reaches, the pattern `stmt` matched gives
+its obligation: a plain template (`StdKSp`) by its pattern lemma and its shape, a diamond (`DiaKSp`:
+the dynamic `evm_mload_bytes`, the heap base clamp), a call (`CallKSp`), or a terminal fixed buffer
+(`FixKSp`, rule S6), whose obligation is `Fix.lean`'s.
 -/
 
 namespace Fe.Sonatina.Stage3.Place
@@ -25,11 +28,12 @@ theorem stdKsp_of {P : HSection} {S : SecFacts} {E : SpEnv} {fn : Fn} {b : HBloc
     (hnc : ∀ callee args, s.inst ≠ .base (.call callee args))
     (hsh : ∃ pre, ms = pre ++ ms' ∧ TemplShape E.c E.I pre)
     (h : ∀ g hst w envH envM, Inv S hst w g → EnvRel S.z fn.F g hst envH envM (fn.live b i) →
+      (fn.exactFn → fn.fp b i = true → fpWord w.memory = S.e) →
       ∃ pre, ms = pre ++ ms' ∧ mb' = mb ∧
         TemplOk P E.I E.c S fn.F g hst w envH envM s (fn.live b (i + 1)) pre) :
     StdKSp P S E fn b i s mb ms mb' ms' := by
-  refine ⟨hnc, fun g hst w envH envM hI hE => ?_⟩
-  obtain ⟨pre, h1, h2, h3⟩ := h g hst w envH envM hI hE
+  refine ⟨hnc, fun g hst w envH envM hI hE hfr => ?_⟩
+  obtain ⟨pre, h1, h2, h3⟩ := h g hst w envH envM hI hE hfr
   obtain ⟨ps, hps, hshape⟩ := hsh
   obtain rfl : ps = pre := List.append_cancel_right (hps.symm.trans h1)
   exact ⟨ps, h1, h2, hshape, h3⟩
@@ -50,16 +54,14 @@ theorem diaKsp_of {P : HSection} {S : SecFacts} {E : SpEnv} {fn : Fn} {b : HBloc
 theorem ncall {s : HStmt} {x : HInst} (hi : s.inst = x) (hx : ∀ g a, x ≠ .base (.call g a)) :
     ∀ g a, s.inst ≠ .base (.call g a) := fun g a e => hx g a (hi ▸ e)
 
-/-- Every statement the walk reaches is one of the three kinds, in the shape the simulation
+/-- Every statement the walk reaches is one of the four kinds, in the shape the simulation
     against `ExecSp` takes. -/
 theorem FnUnp.stmtOblSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
     (hc : check src low efp r = true) {E : SpEnv} (hcd : E.I.calldata.size < W)
     (hcM : E.c.symbol = fun s => src.symbols.lookup s)
     (hRs : ResOk (secS src r efp) (E.Res fn.c.mf.name))
-    (hFP : ∀ kg fg, mkFn src low r kg = some fg → E.FP fg.f.name = fg.F.fpf)
-    (hnofix : ∀ x base rule, fn.c.frec.mallocs.lookup x ≠ some (.fixed base rule))
-    (hnoex : ∀ x mb eb u, fn.c.frec.mallocs.lookup x ≠ some (.heap mb (some eb) u)) :
-    StmtOblSp src (secS src r efp) (secX src r).derived E (mkFn src low r) fn := by
+    (hFP : ∀ kg fg, mkFn src low r kg = some fg → E.FP fg.f.name = fg.F.fpf) :
+    StmtOblSp src (secS src r efp) (secX src r).derived FixInv E (mkFn src low r) fn := by
   intro b hb i s hs mb ms cs hp vm' mb' ms' ds hst
   have hS := check_facts hc
   have hA := U.at hS hb hs hp hst
@@ -71,62 +73,62 @@ theorem FnUnp.stmtOblSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
   split at h0
   next op a b' x tx hi hd =>
     exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_bin hi hd hst)
-      fun _ _ _ _ _ hI hE => inst_bin hI hE hA hi hd hst)
+      fun _ _ _ _ _ hI hE _ => inst_bin hI hE hA hi hd hst)
   next op a b' x tx hi hd =>
     exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_cmp hi hd hst)
-      fun _ _ _ _ _ hI hE => inst_cmp hI hE hA hi hd hst)
+      fun _ _ _ _ _ hI hE _ => inst_cmp hI hE hA hi hd hst)
   next a x tx hi hd =>
     exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_isZero hi hd hst)
-      fun _ _ _ _ _ hI hE => inst_isZero hI hE hA hi hd hst)
+      fun _ _ _ _ _ hI hE _ => inst_isZero hI hE hA hi hd hst)
   next a x tx hi hd =>
     exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_not hi hd hst)
-      fun _ _ _ _ _ hI hE => inst_unary (mk := Inst.not) (Or.inl rfl) hI hE hA hi hd hst)
+      fun _ _ _ _ _ hI hE _ => inst_unary (mk := Inst.not) (Or.inl rfl) hI hE hA hi hd hst)
   next a x tx hi hd =>
     exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_neg hi hd hst)
-      fun _ _ _ _ _ hI hE => inst_unary (mk := Inst.neg) (Or.inr (Or.inl rfl)) hI hE hA hi hd hst)
+      fun _ _ _ _ _ hI hE _ => inst_unary (mk := Inst.neg) (Or.inr (Or.inl rfl)) hI hE hA hi hd hst)
   next a x tx hi hd =>
     exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_clz hi hd hst)
-      fun _ _ _ _ _ hI hE =>
+      fun _ _ _ _ _ hI hE _ =>
         inst_unary (mk := Inst.clz) (Or.inr (Or.inr rfl)) hI hE hA hi hd hst)
   next => simp at h0
   next op a b' x tx y ty hi hd =>
     exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_ovf hi hd hst)
-      fun _ _ _ _ _ hI hE => inst_ovf hI hE hA hnd hi hd hst)
+      fun _ _ _ _ _ hI hE _ => inst_ovf hI hE hA hnd hi hd hst)
   next op a b' t x tx hi hd =>
     exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_sat hi hd hst)
-      fun _ _ _ _ _ hI hE => inst_sat hI hE hA hi hd hst)
+      fun _ _ _ _ _ hI hE _ => inst_sat hI hE hA hi hd hst)
   next op a t x tx hi hd =>
     exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_cast hi hd hst)
-      fun _ _ _ _ _ hI hE => inst_cast hI hE hA hi hd hst)
+      fun _ _ _ _ _ hI hE _ => inst_cast hI hE hA hi hd hst)
   next a x tx hi hd =>
     exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_blackBox hi hd hst)
-      fun _ _ _ _ _ hI hE => inst_blackBox hI hE hA hi hd hst)
+      fun _ _ _ _ _ hI hE _ => inst_blackBox hI hE hA hi hd hst)
   next sym x tx hi hd =>
     exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_symAddr hi hd hst)
-      fun _ _ _ _ _ hI hE => inst_symAddr U.cSym hcM hI hE hA hi hd hst)
+      fun _ _ _ _ _ hI hE _ => inst_symAddr U.cSym hcM hI hE hA hi hd hst)
   next sym x tx hi hd =>
     exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_symSize hi hd hst)
-      fun _ _ _ _ _ hI hE => inst_symSize U.cSym hcM hI hE hA hi hd hst)
+      fun _ _ _ _ _ hI hE _ => inst_symSize U.cSym hcM hI hE hA hi hd hst)
   next dsts op args hi =>
     cases hfree : op.memFree
     · exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_evm hi hst)
-        fun _ _ _ _ _ hI hE => inst_evmMem hfree hI hE hA hi hst)
+        fun _ _ _ _ _ hI hE _ => inst_evmMem hfree hI hE hA hi hst)
     · exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_evm hi hst)
-        fun _ _ _ _ _ hI hE => inst_evmFree hfree hI hE hA hi hst)
+        fun _ _ _ _ _ hI hE _ => inst_evmFree hfree hI hE hA hi hst)
   next a t x tx hi hd =>
     exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_mload hi hd hst)
-      fun _ _ _ _ _ hI hE => inst_mload hI hE hA hi hd hst)
+      fun _ _ _ _ _ hI hE _ => inst_mload hI hE hA hi hd hst)
   next a v t hi hd =>
     exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_mstore hi hd hst)
-      fun _ _ _ _ _ hI hE => inst_mstore hI hE hA hi hd hst)
+      fun _ _ _ _ _ hI hE _ => inst_mstore hI hE hA hi hd hst)
   next d l hi hd =>
     exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_memzero hi hd hst)
-      fun _ _ _ _ _ hI hE => inst_memzero hcd hI hE hA hi hd hst)
+      fun _ _ _ _ _ hI hE _ => inst_memzero hcd hI hE hA hi hd hst)
   next a l x tx hi hd =>
     cases l with
     | imm bits n =>
       exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_bytesImm hi hd hst)
-        fun _ _ _ _ _ hI hE => inst_bytesImm hI hE hA hi hd hst)
+        fun _ _ _ _ _ hI hE _ => inst_bytesImm hI hE hA hi hd hst)
     | var y =>
       obtain ⟨-, -, -, a', l', cur, ld, jn, lb, w, t1, t2, sh, jb, φ, -, -, hms0, hcur, hterm, hld,
         hlb, hph, hlt, hjb, hjbp, hφt, hinc, hx, hvm, hmb, hms', hds⟩ := stmt_bytesDyn hi hd hst
@@ -135,14 +137,14 @@ theorem FnUnp.stmtOblSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
         (inst_bytesDyn hA hmd hi hd hst) (dynShape hcur hterm hld hlb hjb)))
   next a t x tx hi hd =>
     exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_truncNuw hi hd hst)
-      fun _ _ _ _ _ hI hE => inst_truncNuw hI hE hA hi hd hst)
+      fun _ _ _ _ _ hI hE _ => inst_truncNuw hI hE hA hi hd hst)
   next bt base idxs x tx hi hd =>
     exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_gep hi hd hst)
-      fun _ _ _ _ _ hI hE => inst_gep (by rw [U.cSrc]) hI hE hA hnd hi hd hst)
+      fun _ _ _ _ _ hI hE _ => inst_gep (by rw [U.cSrc]) hI hE hA hnd hi hd hst)
   next t x tx hi hd =>
     obtain ⟨hRx, hsec, hA1⟩ := U.allocaFacts hS hb hs hp hi hd
     exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_alloca hi hd hst)
-      fun _ _ _ _ _ hI hE => inst_alloca (by rw [U.cSrc]) hRx hsec hA1 hI hE hA hi hd hst)
+      fun _ _ _ _ _ hI hE _ => inst_alloca (by rw [U.cSrc]) hRx hsec hA1 hI hE hA hi hd hst)
   next a x tx hi hd =>
     rcases hl : fn.c.frec.mallocs.lookup x with _ | m
     · simp [hl] at h0
@@ -154,7 +156,7 @@ theorem FnUnp.stmtOblSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
         unfold FuncRec.isTransient
         exact List.any_eq_true.mpr ⟨(x, .heap minBase none false), lookup_mem hl, by simp⟩
       exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_trans hi hd hl hst)
-        fun _ _ _ _ _ hI hE => by
+        fun _ _ _ _ _ hI hE _ => by
           obtain ⟨pre, h1, h2⟩ := inst_trans hheap hF0 hRx hfpH hA1 hI hE hA hi hd hwx hta hT hms
             hx hds
           exact ⟨pre, h1, hmb, h2⟩)
@@ -180,17 +182,59 @@ theorem FnUnp.stmtOblSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
           rw [this] at hnd
           exact (List.nodup_append.mp hnd).1
         exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) (shape_heap hms hsz hms2 hms3)
-          fun _ _ _ _ _ hI hE => by
+          fun _ _ _ _ _ hI hE _ => by
             obtain ⟨pre, h1, h2⟩ := inst_heap hheap hF0 hfpH hA1 hI hE hA hds' hi hd hwx hta hbump hms
               hsz hms2 hms3 hx hds
             exact ⟨pre, h1, hmb, h2⟩)
-    · exact absurd hl (hnoex x minBase eb false)
-    · exact absurd hl (hnoex x minBase eb true)
-    · exact absurd hl (hnofix x base rule)
+    · -- an exact-base transient block
+      obtain ⟨hheap, hF0, -⟩ := U.heapFacts hS hb hsm hd hl
+      obtain ⟨hRx, hfpH, hA1⟩ := U.mallocFacts hS hb hs hp hi hd hl
+      obtain ⟨hwx, hta, -, rfl, hx, hmb, hds⟩ := stmt_exactT hi hd hl hst
+      obtain ⟨hex, hfp, hbase⟩ := U.exactSite hS hb hs hi hd hl
+      rw [hbase] at hx
+      have hT : fn.c.frec.isTransient x = true := by
+        unfold FuncRec.isTransient
+        exact List.any_eq_true.mpr ⟨(x, .heap minBase (some eb) false), lookup_mem hl, by simp⟩
+      exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) ⟨[], rfl, shape_low (by simp)⟩
+        fun _ _ _ _ _ hI hE hfr => by
+          obtain ⟨pre, h1, h2⟩ := inst_exactT hheap hF0 hRx hfpH hA1 hI hE hA hi hd hwx hta hT
+            (hfr hex hfp) rfl hx hds
+          exact ⟨pre, h1, hmb, h2⟩)
+    · -- an exact-base bump
+      obtain ⟨hheap, hF0, -⟩ := U.heapFacts hS hb hsm hd hl
+      obtain ⟨-, hfpH, hA1⟩ := U.mallocFacts hS hb hs hp hi hd hl
+      obtain ⟨hwx, hta, -, szo, ms2, dsz, nf, ms3, hsz, hms2, hms3, hx, hmb, hds⟩ :=
+        stmt_exactB hi hd hl hst
+      have hsh := shape_exactB (cM := E.c) (I := E.I) hsz hms2 hms3
+      obtain ⟨hex, hfp, hbase⟩ := U.exactSite hS hb hs hi hd hl
+      rw [hbase] at hx hms2
+      have hbump : fn.F.bumps x = true ∧ (secS src r efp).nobump = false :=
+        ⟨by rw [U.bumpsEq]; simp [FuncRec.bumps, hl], U.nobump_false hl⟩
+      have heF0 : (secS src r efp).e ≤ (secS src r efp).F0 := foldl_max_ge_init _ _
+      exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e) hsh fun _ _ _ _ _ hI hE hfr => by
+        obtain ⟨pre, h1, h2⟩ := inst_exactB hheap hF0 heF0 hfpH hA1 hI hE hA hi hd hwx hta hbump
+          (hfr hex hfp) hsz hms2 hms3 hx hds
+        exact ⟨pre, h1, hmb, h2⟩)
+    · have hlr : fr.mallocs.lookup x = some (.fixed base rule) := by rw [← U.frec]; exact hl
+      by_cases hterm : rule = .terminal
+      · subst hterm
+        have hsp := spills_false_of_fixed (efp := efp) hS.s9 U.memP (lookup_mem hlr)
+        exact Or.inr (Or.inr (Or.inr (U.fixOblSp hS hcM hRs hsp hb hs hp hi hd hlr hst)))
+      · obtain ⟨rg, hR, hrg1, himm, hvar, hb32, -, hz, hh, hfp, hA1⟩ :=
+          U.fixedFacts hS hb hs hp hi hd hl hterm
+        obtain ⟨hwx, hta, hx, hmb, hms', hds⟩ := stmt_fixed hi hd hl hst
+        have hFx : fn.c.frec.isFixed x = true := by
+          unfold FuncRec.isFixed
+          exact List.any_eq_true.mpr ⟨(x, .fixed base rule), lookup_mem hl, by simp⟩
+        exact Or.inl (stdKsp_of (ncall hi fun _ _ e => by cases e)
+          ⟨[], by rw [hms']; rfl, shape_low (by simp)⟩ fun _ _ _ _ _ hI hE _ => by
+            obtain ⟨pre, h1, h2⟩ := inst_fixed hI hE hA hi hd hwx hta hFx hR hrg1 himm hvar hb32
+              hz hh hfp hA1 hms'.symm hx hds
+            exact ⟨pre, h1, hmb, h2⟩)
   next dsts gn args hi =>
     obtain ⟨ds', args', hms, hmb, hcall⟩ := inst_call_sp (fns := mkFn src low r) (E := E)
       (fname := fn.c.mf.name) hRs hFP hA hnd hi hst (U.callFacts hc hb hs hp hi)
-    exact Or.inr (Or.inr ⟨gn, args, ds', args', hi, hms, hmb, hcall⟩)
+    exact Or.inr (Or.inr (Or.inl ⟨gn, args, ds', args', hi, hms, hmb, hcall⟩))
   next => simp at h0
 
 end disp

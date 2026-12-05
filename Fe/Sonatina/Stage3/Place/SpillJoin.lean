@@ -162,65 +162,10 @@ theorem matches_spill {out : Outcome} {e e'' : Exit World}
         · exact Or.inr (Or.inr ⟨r', rfl, hend.trans (endsAs_of_exitRel h)⟩)
       · exact absurd (ExitRel.panic_eq h) hp
 
-/-- Each function of the plan of a section spills a word (`CodeSection.spillPlan` leaves out the
-    others). -/
-theorem spillPlan_ne_nil {s : Sidecar} {name : String} {x : String × FuncPlan}
-    (hx : x ∈ s.spillPlan name) : x.2 ≠ [] := by
-  unfold Sidecar.spillPlan at hx
-  split at hx
-  · next code entry hcode hentry =>
-    unfold CodeSection.spillPlan at hx
-    split at hx
-    · cases hx
-    · obtain ⟨hint, -, hh⟩ := List.mem_filterMap.mp hx
-      split at hh
-      · cases hh
-      · next hne =>
-        cases hh
-        simpa [List.isEmpty_iff] using hne
-  · cases hx
-
-/-- A plan that names a word has a section with a spill reserve: a function of the plan has a
-    word in its reserve in the table the record gives. -/
-theorem reserve_of_plan {s : Sidecar} {name : String} {m : Module} {hs : HSection} {rec : Record}
-    (hne : (s.spillPlan name).isEmpty = false)
-    (hpo : spillPlanOk (s.spillPlan name) m (resTable hs rec) (fpTable hs rec) = true) :
-    ∃ kf ∈ secP hs rec, ¬ kf.2.2.reserves.isEmpty := by
-  obtain ⟨x, hx⟩ := List.exists_mem_of_ne_nil _ (by simpa [List.isEmpty_iff] using hne)
-  obtain ⟨n, p⟩ := x
-  obtain ⟨sp, hsp⟩ := List.exists_mem_of_ne_nil p (spillPlan_ne_nil hx)
-  unfold spillPlanOk at hpo
-  have h1 := List.all_eq_true.mp hpo (n, p) hx
-  simp only at h1
-  split at h1
-  · next f hf =>
-    unfold Func.spillOk at h1
-    simp only [Bool.and_eq_true, List.all_eq_true] at h1
-    have h2 := h1.1 sp hsp
-    simp only [List.any_eq_true, decide_eq_true_eq] at h2
-    obtain ⟨rg, hrg, -⟩ := h2.1
-    unfold RangeTable.get at hrg
-    cases hl : (resTable hs rec).lookup n with
-    | none => simp [hl] at hrg
-    | some v =>
-      rw [hl] at hrg
-      have hm := mem_of_lookup hl
-      unfold resTable at hm
-      obtain ⟨⟨k, f', fr⟩, hkf, hkv⟩ := List.mem_map.mp hm
-      simp only [Prod.mk.injEq] at hkv
-      refine ⟨(k, f', fr), hkf, fun hemp => ?_⟩
-      have hnil : fr.reserves = [] := List.isEmpty_iff.mp hemp
-      have : v = [] := by
-        rw [← hkv.2]
-        simp [reserveRanges, hnil]
-      simp [this] at hrg
-  · cases h1
-
 /-- A section with spills: the instrumented machine IR's run that ends is matched by a run of H of
     the section (S-1, S-2, S-3 and H's having no panic).  `hL`: the section's lowered module, in
     a sidecar `placeSec` accepts; `hv`, `hk`, `hfc`, `hpo`: its record validates, uses only the
-    kinds the spill route handles, and the plan agrees with the reserves and footprints; `hne`:
-    the plan names a reserve word. -/
+    kinds the spill route handles, and the plan agrees with the reserves and footprints. -/
 theorem spilled_section_implements {s t : Sidecar} {hs : HSection}
     {name : String} {rec : Record} {M : Module} (hL : LoweredAt s t name M)
     (hM : M = (s.stepsOf name).module (s.machineOf name).structs)
@@ -228,7 +173,6 @@ theorem spilled_section_implements {s t : Sidecar} {hs : HSection}
     (hp : placeSec t hs name rec = true) (hk : spillKindsOk (s.stepsOf name) = true)
     (hfc : fpClosed (s.machineOf name) (resTable hs rec) (fpTable hs rec) = true)
     (hpo : spillPlanOk (s.spillPlan name) (s.machineOf name) (resTable hs rec) (fpTable hs rec) = true)
-    (hne : (s.spillPlan name).isEmpty = false)
     {I : ExecutionEnv} {σ : AccountMap} {A : Substate} {feed : List Supply}
     {r : Except (Exit World) (ByteArray × World)} (hcd : I.calldata.size < 2 ^ 256)
     (hr : (s.runSectionWith name .machine (s.spillPlan name).prepare).exec I
@@ -258,9 +202,8 @@ theorem spilled_section_implements {s t : Sidecar} {hs : HSection}
   · rcases hr1' with rfl | rfl <;> simp [SpResV] at hres
   have hr3 := ExecSp.ctx (c' := ⟨(hs.symbols.lookup ·), M.fixedEnd, M.structs⟩)
     (E := { E with m := M }) (by rw [hsym]) (by simpa [hM] using hMm) (by rw [hM]; exact hr2)
-  have hsp := reserve_of_plan hne hpo
   obtain ⟨out, hx, hm⟩ := place_lower_sound_spills (src := hs) (low := M) (efp := low.entryFreePtr)
-    (rec := rec) (symbols := hs.symbols) (entry := hs.entry) hcheck hsp rfl rfl I σ A feed
+    (rec := rec) (symbols := hs.symbols) (entry := hs.entry) hcheck (Or.inl rfl) rfl rfl I σ A feed
     (.error e'') hcd ⟨w₁, hpre, e'', rfl, by rw [hentry]; exact hr3⟩
   exact ⟨out, hx, matches_spill (ExecFunc.np hx) hm hr1' hres⟩
 
@@ -353,7 +296,7 @@ theorem implementsH_runtime {s : Sidecar}
     obtain ⟨hk, hfc, hpo⟩ := spillLinkSec_spec hlr hns'
     intro I σ A feed r _ hI hr
     exact spilled_section_implements (lowered_runtime s (s.stepsOf "runtime") (s.stepsOf "init"))
-      rfl hv.1 hpr hk hfc hpo hne (calldata_lt hI) hr
+      rfl hv.1 hpr hk hfc hpo (calldata_lt hI) hr
 
 theorem implementsDeployH_init {s : Sidecar}
     {h : H.Object} {rr ri : Record} (hv : s.validate = true)
@@ -382,7 +325,7 @@ theorem implementsDeployH_init {s : Sidecar}
     intro I σ A feed args r _ _ _ _ hI hr
     rcases exec_bind_some hr with ⟨ex, h1, rfl⟩ | ⟨v, w', h1, -⟩
     · exact spilled_section_implements (lowered_init s (s.stepsOf "runtime") (s.stepsOf "init"))
-        rfl hv.2 hpi hk hfc hpo hne (calldata_lt hI) h1
+        rfl hv.2 hpi hk hfc hpo (calldata_lt hI) h1
     · exact absurd h1 (Fe.Sonatina.Check.runSectionWith_not_ok s "init" .machine _ I _ v w')
 
 /-- **S-4.**  The spilled model implements the handover object (S-3 and S14). -/
