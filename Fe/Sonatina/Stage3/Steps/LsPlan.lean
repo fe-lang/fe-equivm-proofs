@@ -23,11 +23,14 @@ namespace Fe.Sonatina.Stage3.Place.LsPlan
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.MemAvail
 open Fe.Sonatina.Stage3.Place.ImmFold
 
-/-- The loads `f'` lacks and the scan can forward from the facts claimed at the entry of each block (`availHint`), with their
-    values. -/
-def fwdList (structs : List (String × List Ty)) (f f' : HFunc) : List (Nat × Operand) :=
+/-- The loads `f'` lacks and the scan can forward from the facts `R` claimed at the entry of each block, with their values. -/
+def fwdListFrom (structs : List (String × List Ty)) (f f' : HFunc) (R : Entry) : List (Nat × Operand) :=
   let ids := f'.ids
-  fwdOf structs f (availHint structs f) fun y => !ids.contains y
+  fwdOf structs f R fun y => !ids.contains y
+
+/-- The loads `f'` lacks and the scan can forward from the facts the checker claims (`availHint`). -/
+def fwdList (structs : List (String × List Ty)) (f f' : HFunc) : List (Nat × Operand) :=
+  fwdListFrom structs f f' (availHint structs f)
 
 /-- `f` without the statements that define a value of `L`. -/
 def dropDefs (L : List (Nat × Operand)) (f : HFunc) : HFunc :=

@@ -14,12 +14,13 @@ import Fe.Sonatina.Stage3.Steps.LoadStore
 or a `.list` file), every function step of a `load_store` step with the pair of functions before and after it.  One line per
 function step, tab separated:
 
-    ls, path, place, section, function, ok, pass, d1, d2, m, fwd, rmLoads, sload, dwo, dgen, ds, alloc, addr, other, why
+    ls, path, place, section, function, ok, pass, d1, d2, m, hint, fwd, rmLoads, sload, dwo, dgen, ds, alloc, addr, other, why
 
 `ok` is `LoadStore.checkFunc` on the pair, `pass` is the checker of the pass at its place (`Group.PassCheck.check`, on the whole
 step: `true` when every function of the step is accepted), `why` the reason `LoadStore.whyFunc` gives for a refusal (`-` if none);
-`d1`: `AdceH` on the aliases, `d2`: `deadOk`, `m`: `AdceNorm`, each on the functions between the hops; the counts are of the
-changes the pair makes, by class: `fwd` the loads the scan forwards (`LsPlan.fwdList`), `rmLoads` the `mload`s the output lacks,
+`d1`: `AdceH` on the aliases, `d2`: `deadOk`, `m`: `AdceNorm`, each on the functions between the hops, `hint`: `MemAvail.hintOk` on the claims at the
+entry of each block (`availHint`); the counts are of the
+changes the pair makes, by class: `fwd` the loads the scan forwards from those claims (`LsPlan.fwdList`), `rmLoads` the `mload`s the output lacks,
 `sload` the `evm_sload`s it lacks, `dwo` the `mstore`s it lacks (by address) at an address derived from a root that is write-only
 once every removed load is gone, `dgen` the other `mstore`s it lacks, `ds` the `evm_sstore`/`evm_tstore` it lacks, `alloc` the
 `alloca`/`evm_malloc`s it lacks, `addr` the `gep`s and casts it lacks, `other` the other statements with a result it lacks.
@@ -57,6 +58,7 @@ def analyse (path : String) (place : Nat) (sec : String) (passOk : Bool) (struct
   let d1 := Cfg.AdceH.checkFunc structs globals f₁ f₂
   let d2 := deadOk structs D f₂ f₃
   let m := Cfg.AdceNorm.checkFunc structs globals f₃ f'
+  let hint := hintOk structs f (availHint structs f)
   -- the classes of change, with every removed load taken as forwarded: the stores `f'` lacks (by address), at an address
   -- of a root that is write-only once those loads are gone (`dwo`) or not (`dgen`)
   let fAll := dropDefs (lost.filterMap fun s => if lostKind s == "mload" then s.dsts.head?.map (·.1, .imm 0 0) else none) f
@@ -74,7 +76,7 @@ def analyse (path : String) (place : Nat) (sec : String) (passOk : Bool) (struct
   let cnt (k : String) := (lost.filter fun s => lostKind s == k).length
   let ok := LoadStore.checkFunc structs globals f f'
   let why := ((LoadStore.whyFunc structs globals f f').getD "-").replace "\t" " " |>.replace "\n" " "
-  [s!"ls\t{path}\t{place}\t{sec}\t{f.name}\t{ok}\t{passOk}\t{d1}\t{d2}\t{m}\t{L.length}\t{rmLoads.length}\t{cnt "sload"}\t{dwo.length}\t{gone.length - dwo.length}\t{sst.length - sst'.length}\t{cnt "alloc"}\t{cnt "addr"}\t{cnt "other"}\t{why}"]
+  [s!"ls\t{path}\t{place}\t{sec}\t{f.name}\t{ok}\t{passOk}\t{d1}\t{d2}\t{m}\t{hint}\t{L.length}\t{rmLoads.length}\t{cnt "sload"}\t{dwo.length}\t{gone.length - dwo.length}\t{sst.length - sst'.length}\t{cnt "alloc"}\t{cnt "addr"}\t{cnt "other"}\t{why}"]
 
 def lsSteps (place : Nat) (path : String) (pcs : List Group.PassCheck) (cs : List Group.Step) (h : H.Object) : List String :=
   (pcs.zip cs).zipIdx.flatMap fun ((pc, c), i) =>

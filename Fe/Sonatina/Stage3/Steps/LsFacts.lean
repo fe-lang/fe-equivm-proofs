@@ -372,7 +372,7 @@ A block claims facts at its entry (`MemAvailHint.hintOk`): their root and value 
 block.  Entering the block binds its phis only (`enter_get`), so a fact that held before the phis holds after them. -/
 
 theorem inScopeAt_spec {f : HFunc} (hP : hPre f = true) {blk : HBlock} {x : Nat}
-    (h : inScopeAt (Steps.defsOf f.skel) f blk x = true) :
+    (h : inScopeAt (Steps.defsOf f.skel) f.dom blk x = true) :
     DomAt f.skel f.dom blk.id 0 x ∧ x ∉ blk.phis.map (·.dst) := by
   unfold inScopeAt at h
   rw [Bool.and_eq_true] at h
@@ -385,7 +385,7 @@ theorem inScopeAt_spec {f : HFunc} (hP : hPre f = true) {blk : HBlock} {x : Nat}
   exact h2' (List.any_eq_true.mpr ⟨φ, hφ, by simp [hx]⟩)
 
 theorem entryOk_spec {f : HFunc} (hP : hPre f = true) {blk : HBlock} {φ : Fact}
-    (h : φ.entryOk (Steps.defsOf f.skel) f blk = true) :
+    (h : φ.entryOk (Steps.defsOf f.skel) f.dom blk = true) :
     φ.Scoped f blk.id 0 ∧ φ.root ∉ blk.phis.map (·.dst) ∧ ∀ x, φ.val = .var x → x ∉ blk.phis.map (·.dst) := by
   unfold Fact.entryOk at h
   rw [Bool.and_eq_true] at h
