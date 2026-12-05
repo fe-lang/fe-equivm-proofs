@@ -596,6 +596,7 @@ Fe.Sonatina.Stage3.Place.ScalarCanon.Kernel.tested_funcSim: [Classical.choice, Q
 Fe.Sonatina.Stage3.Place.ScalarCanon.checkFunc_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.ScalarCanon.checkUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.ScalarCanon.rwSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.SccpAlias.Kernel.kec_funcSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.SccpAlias.Kernel.tested_funcSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.SccpAlias.checkFunc_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.SccpAlias.checkUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
