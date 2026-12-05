@@ -1,6 +1,9 @@
 import Fe.Sonatina.Steps.SpillBranchCanon
 import Fe.Sonatina.Steps.SpillCfgCleanup
 import Fe.Sonatina.Steps.SpillSchemas
+import Fe.Sonatina.Steps.GvnRewriteSound
+import Fe.Sonatina.Steps.AdceSound
+import Fe.Sonatina.Steps.GvnPruneSound
 import Fe.Sonatina.SpillLink
 
 /-!
@@ -28,7 +31,7 @@ theorem validateWith_of_kinds {allowed allowed' : List StepKind} {syms : List St
 theorem spillKinds_stepSp : ∀ k ∈ spillKinds, StepSp k := by
   intro k hk
   simp only [spillKinds, List.mem_cons, List.not_mem_nil, or_false] at hk
-  rcases hk with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases hk with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact coalesceCopies_stepSp
   · exact edgeSplit_stepSp
   · exact cfgCleanup_stepSp
@@ -37,6 +40,9 @@ theorem spillKinds_stepSp : ∀ k ∈ spillKinds, StepSp k := by
   · exact Schemas.sccpFold_stepSp
   · exact Schemas.knownBitsSimplify_stepSp
   · exact Schemas.scalarCanonicalize_stepSp
+  · exact Schemas.gvnRewrite_stepSp
+  · exact adce_stepSp
+  · exact Schemas.gvnPrune_stepSp
 
 theorem validate_execSp {syms : List String} {r : MachineSteps} {final : Module}
     (hk : spillKindsOk r = true) (hv : validate syms r final = true) :

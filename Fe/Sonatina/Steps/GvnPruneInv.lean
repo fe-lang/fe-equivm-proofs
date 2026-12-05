@@ -734,23 +734,6 @@ theorem ps_stmt {o : Oracle} (hoi : o.IntRet) (c : Ctx) {e : Env} {b k : Nat}
     ⟨(P.hok v r h).1, (P.hok v r h).2.1, fun B j hv => Or.inl ((P.hok v r h).2.2 B j hv)⟩) H.side H.gi
     hb hst S' (hkv hl), predInv_stmt P.hD P.hT P.wf P.hs P.hPU H.side H.pr hb hst vals, H.ex⟩
 
-/-- A block's first `k` statements keep the facts. -/
-theorem ps_take {o : Oracle} (hoi : o.IntRet) (c : Ctx) {b : Nat} {blk : Block}
-    (hb : f.block? b = some blk) {e₁ : Env} (h₀ : PPt sig syms f F E PU cls e₁ b 0) :
-    ∀ k, k ≤ blk.body.length → Returns (fun e => PPt sig syms f F E PU cls e b k)
-      (runBodyO o c e₁ (blk.body.take k))
-  | 0, _ => by simp only [List.take_zero, runBodyO]; exact Returns.pure h₀
-  | k + 1, hkl => by
-    have hlt : k < blk.body.length := by omega
-    have hsk : blk.body[k]? = some blk.body[k] := List.getElem?_eq_getElem hlt
-    rw [List.take_add_one, hsk, Option.toList_some, runBodyO_append]
-    refine Returns.bind (ps_take hoi c hb h₀ k (by omega)) fun env H => ?_
-    simp only [runBodyO]
-    refine Returns.bind (ps_stmt P hoi c H hb hsk) fun vals hv =>
-      Returns.bind (returns_bind env _ vals) fun env₂ ⟨hl, he⟩ => Returns.pure ?_
-    subst he
-    exact hv hl
-
 /-- Entering the block of a block state establishes the facts at its start. -/
 theorem ps_enter {env : Env} {prev : Option Nat} {b : Nat}
     (hS : PS sig syms f F E dead PU cls (env, prev, b)) {blk : Block} (hb : f.block? b = some blk) :
@@ -890,47 +873,6 @@ theorem ps_term {e : Env} {b : Nat} {blk : Block} (hb : f.block? b = some blk)
     · simp only [Option.some.injEq] at hp
       subst hp
       exact ⟨blk, hb, H, blk, k, hb, hk, hnd, hfacts⟩
-
-/-- A block of a block state goes to a block state where the facts hold. -/
-theorem ps_step {o : Oracle} (hoi : o.IntRet) (c : Ctx) {s : BState}
-    (hS : PS sig syms f F E dead PU cls s) :
-    Returns (fun n => match n with
-      | .goto e d => PS sig syms f F E dead PU cls (e, some s.2.2, d)
-      | .done _ => True) (stepBlock o c f s.1 s.2.1 s.2.2) := by
-  obtain ⟨env, prev, b⟩ := s
-  unfold stepBlock
-  cases hb : f.block? b with
-  | none => exact Returns.stuck _
-  | some blk =>
-    dsimp only
-    refine Returns.bind (ps_enter P hS hb) fun e₁ h₀ => ?_
-    have hbody := ps_take P hoi c hb h₀ blk.body.length le_rfl
-    rw [List.take_length] at hbody
-    exact Returns.bind hbody fun e₂ H => ps_term P hb H
-
-/-- **The run's facts**: at every block state a run of the input from its entry reaches, with
-    integer arguments and an oracle that returns integers. -/
-theorem ps_reaches {o : Oracle} (hoi : o.IntRet) (c : Ctx) {e : Block}
-    (he : f.blocks.head? = some e) {args : List Val} (hargs : IntVals args) {I : ExecutionEnv}
-    {w w₀ : World} {env₀ : Env} (h₀ : (bind {} f.params args).exec I w = some (.ok (env₀, w₀)))
-    {s : BState} (hr : Reaches o c f (env₀, none, e.id) s) : PS sig syms f F E dead PU cls s := by
-  have hU := UniqueDefs.of_ssa P.hs
-  induction hr with
-  | start =>
-    refine ⟨entry_inv P.wf P.hv he hargs I w env₀ w₀ h₀, trivial, ?_, ancReach_entry P.hv he, ?_,
-      fun p hp => by cases hp⟩
-    · obtain ⟨_, rfl⟩ := returns_bind {} f.params args I w env₀ w₀ h₀
-      intro v n hvn
-      rcases fold_get_cases _ _ _ _ hvn with ⟨x, hx, rfl, _⟩ | ⟨he', _⟩
-      · rw [kb_param P.kb (defsOf_find hU (param_def (List.of_mem_zip hx).1))]
-        exact sat_unknown n
-      · simp at he'
-    · have := P.closed
-      unfold execClosed at this
-      simp only [Bool.and_eq_true, Option.any_eq_true] at this
-      rw [he] at this
-      simpa using this.1
-  | step _ hx ih => exact ps_step P hoi c ih _ _ _ _ hx
 
 end spec
 

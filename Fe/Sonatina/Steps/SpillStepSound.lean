@@ -14,11 +14,11 @@ under the oracle with its calls' reserved panic code renamed (`SpillRename.lean`
 derivation ends in that panic (`noClob_blocks`), so its escape is never taken; the summary table
 holds of the renamed oracle's calls (`noRetSp_oCl`).  The argument is per function
 (`funcRef_of_funcSimSp`), so a function-level plain soundness that another kind's proof composes
-(`cfgCleanup_sound`, `aliasReject_sound`) follows from the same simulation.
+(`cfgCleanup_sound`, for `sccp_prune`) follows from the same simulation.
 
 `coalesceCopies_stepSound` and `edgeSplit_stepSound` are the two kinds' instances here; the other
 kinds' are beside their simulations (`SpillBranchCanon.lean`, `SpillCfgCleanup.lean`,
-`SpillSchemas.lean`).
+`SpillSchemas.lean`, `GvnRewriteSound.lean`, `AdceSound.lean`, `GvnPruneSound.lean`).
 -/
 
 namespace Fe.Sonatina.Steps

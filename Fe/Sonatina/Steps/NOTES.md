@@ -27,20 +27,20 @@ Design: `fe-correctness-scratch/provable-pipeline/m1/design.md` (with section 10
 | `LowerSwitches.lean` | `funcVars`, `look`, `subtree`, `leafOk`, `LSCtx` (`lab`, `pivot?`, `nodeOk`, `rootOk`, `expected`, `phiOk`, `blockOk`, `shapeOk`, `idsOk`), `checkLowerSwitches` |
 | `LowerSwitchesSound.lean` | `LSCtx.Agree`, `runInst_congr`, `runStmtO_congr`, `runTerm_congr`, `approx_runTerm_agree`, `LSCtx.approx_runBodyO`, `LSCtx.approx_enter`, `leafOk_sel`, `runTerm_table`, `lt_br_run`, `stepBlock_leaf`, `stepBlock_node`, `LSCtx.R`, `lowerSwitches_sound`, `lowerSwitches_stepSound` |
 | `Adce.lean` | `EvmOp.readArity`, `Inst.deadRes`, `freshV`, `removable`, `adBodyOk`, `Term.isGoto`, `ACtx` (`crossOk`, `chainOk`, `region`, `peel`, `order`, `bypassOrder`, `bypassOk`, `loopBypass`, `slotOk`, `blockOk`), `closedOk`, `adIdsOk`, `adceFactsOk`, `checkAdce`, `adceWhy` |
-| `AdceSound.lean` | `total_read`, `total_dead`, `AFacts`, `OutAgree`, `total_stmt`, `total_body`, `total_term`, `total_cross`, `ad_walk`, `AR`, `AMid`, `AQ`, `ad_enter`, `ad_stmts`, `Fol.approx_walk`, `ad_term`, `ad_block_fol`, `ad_sim`, `adce_sound`, `adce_stepSound` |
+| `AdceSound.lean` | `total_read`, `total_dead`, `AFacts`, `OutAgree`, `rem_stmt`, `rem_body`, `total_term`, `cross_sp`, `ad_walk_sp` (the bypass as `Reach`), `AR`, `AMid`, `ad_enter`, `ad_stmts_sp`, `ad_term_sp`, `ad_sim_sp`, `ad_funcSim`, `adce_stepSp`, `adce_stepSound` |
 | `BranchCanonSound.lean` | `BCFacts`, `peel_sound`, `BMid`, `BR`, `enterOpt_sub`, `out_stmt_def`; the simulation is `SpillBranchCanon.lean` (`bc_stmts_sp`, `bc_term_approx`, `bc_sim_sp`, `branchCanon_stepSp`, `branchConditions_stepSp`), and the two `…_stepSound` follow (`stepSound_of_stepSp`) |
-| `SchemasPair.lean`, `SchemasEval.lean`, `SchemasInv.lean`, `SchemasStepSound.lean`, `SpillSchemas.lean` | the facts and invariants (`SF`, `InPt`, `Mid`, `RS`, `enter_approx`); the simulation on `ExecSp` (`SpillSchemas.lean`: `SF.keep_sp`, `del_sp`, `repl_sp`, `body_sp`, `term_sp`, `sim_sp`, `funcSim`, the three `…_stepSp`), from which `aliasReject_sound` (`gvn_rewrite`'s) and the three `…_stepSound` follow (`SCHEMAS-NOTES.md`) |
+| `SchemasPair.lean`, `SchemasEval.lean`, `SchemasInv.lean`, `SchemasStepSound.lean`, `SpillSchemas.lean` | the facts and invariants (`SF`, `InPt`, `Mid`, `RS`, `enter_approx`); the simulation on `ExecSp` (`SpillSchemas.lean`: `SF.keep_sp`, `del_sp`, `repl_sp`, `body_sp`, `term_sp`, `sim_sp`, `funcSim`, the three `…_stepSp`), in the reach form (`SimSpR`, composed by `gvn_rewrite`), from which the three `…_stepSound` follow (`SCHEMAS-NOTES.md`) |
 | `SchemasS2.lean` | the `scalar_canonicalize` rewrites Sonatina added after the design, S16–S24, proved (`SCHEMAS-NOTES.md`) |
 | `GvnRewrite.lean` | `GTerm.toTerm`, `instById`, `insPhis`, `newPhisOf`, `insOk`, `keepValid`, `gvnPrep`, `gvnRewriteReject`, `checkGvnRewrite`; the `gvn` mode's checks (`gRoot`, `gTerm`, `StepCtx.before`, `repTerm`, `pairOk`, `clsOk`, `substPhis`, `ptOk`, `Mode.certOk`, `entryGvn`) are in `SchemasStep.lean` |
 | `GvnInv.lean` | `GInv`, `PInv`, `before_domAt`, `gRoot_ok`, `gTerm_ok`, `repTerm_ok`, `ginv_stmt`, `ginv_enter`, `ginv_root`, `pinv_stmt`, `pinv_enter`, `pinv_root`, `substPhis_eval`, `entryGvn_sound` |
-| `GvnInsert.lean` | `insPhis_wf`, `approx_enter_ins`, `insPhis_sound` |
-| `GvnRewriteSound.lean` | `gvnRewrite_sound`, `gvnRewrite_stepSound` |
+| `GvnInsert.lean` | `insPhis_wf`, `approx_enter_ins`, `insPhis_head` |
+| `GvnRewriteSound.lean` | `ExecSpBody.agree`, `insPhis_lock` (the input with the inserted phis runs as the input, `Lock`), `gvnRewrite_funcSim` (`FuncSimSpR.lock` of the schemas' `gvn` mode and `insPhis_lock`), `gvnRewrite_stepSp`, `gvnRewrite_stepSound` |
 | `GvnTests.lean`, `GvnTests/` | `gvn_rewrite` records (five real, four hand-written) and twenty mutants; symbol instructions in `scalar_canonicalize` and `known_bits_simplify` |
 | `Prune.lean` | `liveCases`, `pruneTerm` (`br` and `br_table`), `keepIn`, `pruneBlock`, `pruneFunc`: the input with its dead slots removed, shared by `gvn_prune` and `sccp_prune` |
-| `PruneSound.lean` | `pruneFunc_block?`, `liveCases_sublist`, `caseIdx`, `look_liveFrom`, `tableSlot`, `Takes`, `TermLive`, `pruneTerm_succ`, `enterOpt_prune`, `pruneTerm_wf`, `pruneFunc_wf`, `prune_term_of`, `PruneRun` (what the simulation needs of an invariant), `prune_exec_of`, `prune_sound_of` |
+| `PruneSound.lean` | `pruneFunc_block?`, `liveCases_sublist`, `caseIdx`, `look_liveFrom`, `tableSlot`, `Takes`, `TermLive`, `pruneTerm_succ`, `enterOpt_prune`, `pruneTerm_wf`, `pruneFunc_wf`, `prune_term_of`, `enter_prune`, `PruneRun` (what the oracle simulation needs of an invariant, for `sccp_prune`), `prune_exec_of`, `prune_sound_of`; `PruneSp` (the same on `ExecSp`), `prune_lock` |
 | `GvnPrune.lean` | `pruneShapeOk`, `predOk`, `inSlots`, `UPred`, `usePred`, `gTermAt`, `pairOkP`, `clsOkP`, `keepValidP`, `deadOk`, `prunePrep`, `gvnPruneReject`, `checkGvnPrune` |
-| `GvnPruneInv.lean` | `PredInv`, `SlotSem`, `runTerm_sem`, `predOk_sound`, `above_opAt`, `gTermAt_ok`, `pairOkP_phi`, `ginv_enterP`, `predInv_stmt`, `predInv_enter`, `EdgeOk`, `PSpec`, `PPt`, `PS`, `ps_stmt`, `ps_take`, `ps_enter`, `ps_live`, `ps_term`, `ps_step`, `ps_reaches` |
-| `GvnPruneSound.lean` | `ps_termLive`, `prune_term`, `ps_entry`, `ps_run` (`PS` as a `PruneRun`), `prune_exec`, `prune_sound`, `gvnPruneReject_spec`, `gvnPrune_sound`, `gvnPrune_stepSound` |
+| `GvnPruneInv.lean` | `PredInv`, `SlotSem`, `runTerm_sem`, `predOk_sound`, `above_opAt`, `gTermAt_ok`, `pairOkP_phi`, `ginv_enterP`, `predInv_stmt`, `predInv_enter`, `EdgeOk`, `PSpec`, `PPt`, `PS`, `ps_stmt`, `ps_enter`, `ps_live`, `ps_term` |
+| `GvnPruneSound.lean` | `ps_termLive`, `ps_entry`, `ps_body` (`PS` along a derivation, `ExecSpBody.inv`), `ps_sp` (`PS` as a `PruneSp`, calls returning integers), `ps_funcSim` (`FuncSimSpR.lock` of `cc_funcSim` and `prune_lock`), `gvnPruneReject_spec`, `gvnPrune_funcSim`, `gvnPrune_stepSp`, `gvnPrune_stepSound` |
 | `GvnPruneTests.lean`, `GvnPruneTests/` | `gvn_prune` records (four real, three hand-written) and twenty-two mutants |
 | `SccpPrune.lean` | `SPReject`, `sccpPruneReject`, `checkSccpPrune` |
 | `SccpPruneSound.lean` | `constOf_key`, `find_constOf`, `slotTaken_of`, `QSpec`, `QPt`, `QS`, `qs_stmt`, `qs_take`, `qs_enter`, `qs_live`, `qs_termLive`, `qs_term`, `qs_step`, `qs_entry`, `qs_run`, `sccpPruneReject_spec`, `sccpPrune_sound`, `sccpPrune_stepSound` |
@@ -598,21 +598,19 @@ this first stage, counted 0 in both corpora.  A `remove_succ` slot is accepted o
 amounts to a collapse to a target every slot relates to (`termRel`); `br c d o → jump o` with
 `d`'s region ending at `o` is a bypass; a `jump` to `unreachable` is rejected (the input goes on).
 
-Proof (`AdceSound.lean`, `adce_sound`, `adce_stepSound`; no hypothesis beyond
-`StepSound.of_func`'s): the simulation `AR` relates the output and the input at the same block,
+Proof (`AdceSound.lean`, `adce_stepSp`, and `adce_stepSound` by `stepSound_of_stepSp`): the simulation `AR` relates the output and the input at the same block,
 entered from the same block or, where the output's block has no phis, from another (a bypass's
 last block); the output's environment binds less (`EnvSub`) and only output values (`DomSub`);
 the input carries the definedness invariant (`BlockInv`; entered from nowhere, its block has no
 phis).  Entering (`ad_enter`): kept phis are input phis, so they bind what the input binds, and
-dropped ones bind no output value.  Statements (`ad_stmts`, `bc_stmts`'s shape): a kept one steps
-with the input's; a removed one is an input-only step (`total_stmt`: `total_dead` on the words the
-invariant gives, then `bind`, the results fresh, `OutAgree`).  The terminator (`ad_term`,
-`Fol.approx_walk`): where the targets agree, the next states are related; at a bypass the input
-runs on alone from `d` (`ad_walk`, by induction on the order: each block a total step,
-`total_cross`, to `t` or a later block), so for every input and world it reaches `t` with the
-world unchanged and only fresh values bound anew, related to the output entering `t`, which has
-no phis.  `Sim` lets the input take any number of blocks per output block, so `Sim.of_steps`
-needed no extension: the bypass is a `Fol` step, as `cfg_cleanup`'s tunnels are.
+dropped ones bind no output value.  Statements (`ad_stmts_sp`): a kept one steps with the input's
+(`ExecSpBody.step_map`); a removed one is an input-only step (`rem_stmt`: `total_dead` on the words
+the invariant gives, at any world and without a change of it, then `bind`, the results fresh,
+`OutAgree`).  The terminator (`ad_term_sp`, `SimOut.of_term`): where the targets agree, the next
+states are related; at a bypass the input runs on alone from `d` (`ad_walk_sp`, by induction on
+the order: each block a total step, `cross_sp`, to `t` or a later block), so at every world it
+reaches `t` (`Reach`) with the world unchanged and only fresh values bound anew, related to the
+output entering `t`, which has no phis.
 
 The `finite_loops` fact as a certificate: it names the loop's header, latch, induction phi,
 step value and exit block, from which a checker can recompute and verify everything
@@ -694,12 +692,13 @@ operand equal by a schema to `t` with `Q`'s phis replaced by their operands from
 The record's `value_phis` and predicates are not read: each replacement is justified anew, and a
 class only a predicate justifies is dropped (none is used by a replacement in the corpora).
 
-Proof (`StepSound.of_func_has`: in a context with the section's symbols, `c.Has syms`, which a
-deleted symbol instruction needs; **Symbol instructions** below): `gvnRewrite_sound` composes two
-approximations.  `insPhis_sound`: `f₁` approximates `f`, block for block, its environment
-agreeing with `f`'s on every value `f` mentions (`LSCtx.Agree` over `funcVars`, from
-`lower_switches`), the new phis bound besides or the run stuck; `insPhis_wf` gives `f₁.wf`.  The
-rewrite from `f₁`: the schema simulation (`SF.sim`), whose mode predicate is now `Mode.Ok` (`exact`,
+Proof (`gvnRewrite_stepSp` by `StepSp.of_func`, in a context with the section's symbols,
+`E.c.Has syms`, which a deleted symbol instruction needs; **Symbol instructions** below;
+`gvnRewrite_stepSound` by `stepSound_of_stepSp`): `gvnRewrite_funcSim` composes two simulations on
+`ExecSp` (`FuncSimSpR.lock`).  `insPhis_lock`: `f₁` runs as `f` block for block, at the same worlds
+and calls, its environment agreeing with `f`'s on every value `f` mentions (`LSCtx.Agree` over
+`funcVars`, from `lower_switches`), the new phis bound besides; `insPhis_wf` gives `f₁.wf`.  The
+rewrite from `f₁`: the schema simulation (`SF.sim_sp`, in the reach form `SimSpR`), whose mode predicate is now `Mode.Ok` (`exact`,
 `sccp`, `scalar` or `gvn`), with two invariants of the input's run in `InPt` and, at the
 predecessor's end, in `RS`: `GInv` (each class pair whose value dominates the point holds) and
 `PInv` (each inserted phi dominating the point holds its term's value).  `ginv_stmt`: a statement
@@ -747,10 +746,10 @@ every bound result of a symbol instruction at the context's value (`SymInv`, a f
 a conjunct of `RS`, which take the context; `symInv_stmt`, `symInv_enter`, `symInv_params`), so the
 two results of a pair are equal where the later is bound (`ginv_stmt_of`'s second case).  A deleted
 symbol instruction runs on the input alone, which needs the symbol in the context: `f.wf` puts it
-among `syms` (`Inst.wf`), and `c.Has syms` gives it a value (`runStmtO_sym`), so `SF.del_fol`,
-`SF.sound` and `aliasReject_sound` take `m.symDel = true → c.Has syms` (the other modes pass
-`fun h => by cases h`), and `gvnRewrite_sound` and `scalarCanonicalize_sound` take `c.Has syms`,
-which their `…_stepSound` get from `StepSound.of_func_has`.  Tests: `gvn_sym`, `gvn_permute` (the
+among `syms` (`Inst.wf`), and `c.Has syms` gives it a value (`runStmtO_sym`), so `SF.del_sp`,
+`SF.funcSim` and `aliasReject_funcSim` take `m.symDel = true → E.c.Has syms` (the other modes pass
+`fun h => by cases h`), and `gvnRewrite_funcSim` and `scalarCanonicalize_funcSim` take
+`E.c.Has syms`, which their `…_stepSp` get from `StepSp.of_func`.  Tests: `gvn_sym`, `gvn_permute` (the
 real step); mutants of another symbol and of `sym_size`; a dead `sym_addr` deleted by
 `scalar_canonicalize` (`sc_sym_dead`), and rejected in `known_bits_simplify` (`kb_bad_sym_dead`).
 `adce` does not delete symbol instructions (`removable`); the same change there would be a case of
@@ -807,10 +806,11 @@ slot) and each phi operand dropped whose predecessor went to the phi's block and
 2. `f₁`'s control flow (`cfgOk`), and `checkCfgCleanup none f₁ ids s`: the cleanup check with no
    summary table, which deletes the blocks `f₁` does not reach and checks the trivial phis' `σ`.
 
-Proof (`GvnPruneInv.lean`, `GvnPruneSound.lean`; `gvnPrune_stepSound` by `StepSound.of_func`, no
-hypothesis beyond it): `gvnPrune_sound` composes `cfgCleanup_sound` (with `NoRetHolds none`, true
-of any oracle, and `pruneFunc_wf`) and `prune_sound`.  `prune_sound`: the run of `f` keeps, at
-every block state it reaches (`PS`, `ps_step`, `ps_reaches`), definedness, L2, the known bits, the
+Proof (`GvnPruneInv.lean`, `GvnPruneSound.lean`; `gvnPrune_stepSp`, and `gvnPrune_stepSound` by
+`stepSound_of_stepSp`): `ps_funcSim` composes `cc_funcSim` (no summary table, `NoRetSp none` true of
+any calls, `pruneFunc_wf`) and `prune_lock` (`FuncSimSpR.lock`), at calls that return integers
+(`SpCallRel.int`, which `CallLift` gives).  The run of `f` keeps, at every block state of a
+derivation (`PS`, `ps_body` by `ExecSpBody.inv` from `ps_stmt`, `ps_term`), definedness, L2, the known bits, the
 block executable, entered over a slot not claimed dead whose predicates held at the predecessor's
 end (`EdgeOk`), and at every point (`PPt`) the classes (`GInv`) and the usable predicates
 (`PredInv`: each holds where its target dominates).  The terminator goes by the slot its
@@ -821,12 +821,11 @@ and it stays: its sides are defined strictly above the target, so no statement a
 the target's region rebinds them (`above_opAt`, `above_not_phi`), and every edge into a block the
 target strictly dominates comes from one it dominates (`DomTree.anc_of_edge`).  A phi's pair is
 established from the predecessor's end through the predicates there (`ginv_enterP`).  On those
-facts the pruned function's block runs as the input's, world for world (`prune_exec`): the phis
-read the operand the prune kept (`enterOpt_prune`), the statements are the same, and a `br` turned
-into a `jump` goes where the input's goes (`prune_term`); `Sim.of_steps` with the relation
-"same state, `PS`" gives the approximation.  That simulation is `PruneSound.lean`'s
-(`prune_exec_of`, `prune_sound_of`), over any invariant with the fields of `PruneRun`; `PS` is one
-(`ps_run`), and `prune_term`, `prune_exec`, `prune_sound` keep their statements.
+facts the pruned function's block runs as the input's, world for world (`prune_lock`): the phis
+read the operand the prune kept (`enter_prune`, `enterOpt_prune`), the statements are the same,
+and a `br` turned into a `jump` goes where the input's goes (`prune_term_of`); the relation is
+"same state, `PS`".  That simulation is `PruneSound.lean`'s, over any invariant with the fields of
+`PruneSp`; `PS` is one (`ps_sp`).
 
 Tests (`GvnPruneTests.lean`, `GvnPruneTests/gen.py`; `decide +kernel`, 44 s): accepted, the four
 real steps by the check alone and three hand-written by `validateWith` and the check (a `br` on a

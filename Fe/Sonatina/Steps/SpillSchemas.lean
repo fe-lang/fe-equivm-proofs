@@ -279,7 +279,8 @@ theorem SF.term_sp {E : SpEnv} {Cl : SpCallRel} {inh : List Nat} {b : Nat} {ib o
     {e' e : Env} {w' w : World} (hw : WRel w' w)
     (hm : Mid sig syms m f s F E.c e' e b ib.body.length ob.body.length)
     {r' : Except (Exit World) (Next × World)} (hr' : (runTerm e' ob.term).exec E.I w' = some r') :
-    SimOut E Cl f (RS m f s F E.c) b inh (AfterBody E Cl f inh b ib (.ok (e, w))) r' := by
+    SimOut (RS m f s F E.c) b (AfterBody E Cl f inh b ib (.ok (e, w)))
+      (AfterBodyR E Cl f inh b ib (.ok (e, w))) r' := by
   obtain ⟨hes, hds, H, H'⟩ := hm
   have hmem := List.mem_of_find?_eq_some hib
   have hobm := List.mem_of_find?_eq_some hob
@@ -319,7 +320,7 @@ theorem SF.term_sp {E : SpEnv} {Cl : SpCallRel} {inh : List Nat} {b : Nat} {ib o
     simp only [Bool.and_eq_true, List.all_eq_true] at hw
     exact (hw.2 ib hmem).2
   refine SimOut.of_term hw happ H.side.pi.1.int (runTerm_slot H.cs hwfT hdef)
-    (fun d' d hdd hslot hd => ?_) hr'
+    (fun d' d hdd hslot hd w₃ => ?_) hr'
   simp only [beq_iff_eq] at hdd
   subst hdd
   obtain ⟨k, hk, hks⟩ := hslot
@@ -327,7 +328,7 @@ theorem SF.term_sp {E : SpEnv} {Cl : SpCallRel} {inh : List Nat} {b : Nat} {ib o
   have hex : m = .sccp → ((ctxOf m f s F).E.find? d').isSome = true ∧
       edgeExec (ctxOf m f s F).inB (ctxOf m f s F).E (ctxOf m f s F).dead b d' = true :=
     fun h => exec_next (Sf.sccp h) rfl hib (H.sc h).1 hk hks
-  refine ⟨(e, some b, d'), fun _ _ h => h, rfl, hes, hds, H.sy,
+  refine ⟨(e, some b, d'), .refl _ _, rfl, hes, hds, H.sy,
     blockInv_of_point Sf.hv hib H.side.reach H.side.pi hd,
     fun pblk hp => by rw [hib] at hp; cases hp; exact H.side.pu, H.kb, H.cs,
     ancReach_edge Sf.hv H.side.anc ⟨ib, hib, hd⟩,
@@ -342,7 +343,7 @@ theorem SF.term_sp {E : SpEnv} {Cl : SpCallRel} {inh : List Nat} {b : Nat} {ib o
 
 /-- `RS` is a simulation of the input by the output. -/
 theorem SF.sim_sp {E : SpEnv} {Cl' Cl : SpCallRel} (hcall : CallLift Cl' Cl)
-    (hc : m.symDel = true → E.c.Has syms) : SimSp E Cl' Cl s.func f (RS m f s F E.c) := by
+    (hc : m.symDel = true → E.c.Has syms) : SimSpR E Cl' Cl s.func f (RS m f s F E.c) := by
   rintro ⟨env', prev', b⟩ ⟨env, prev, b₀⟩ hR inh w' w hw r' ⟨ob, env₁', hob, he', out', hbody', hterm'⟩
   have hbb := hR.1
   simp only [Prod.mk.injEq] at hbb
@@ -353,13 +354,14 @@ theorem SF.sim_sp {E : SpEnv} {Cl' Cl : SpCallRel} (hcall : CallLift Cl' Cl)
   obtain ⟨out, hbody_in, hres⟩ := Sf.body_sp hcall hc hib hob B.body 0 0 env₁' e₁ rfl rfl
     (Nat.zero_le _) (Nat.zero_le _) hm w' w hw out'
     (ExecSpBody.rename (congrArg E.Res Sf.A.name) hbody')
-  exact SimOut.of_body (fun ob out hb ha => spFrom_of_body hib hex hb ha) hbody_in hres
+  exact SimOut.of_body (fun ob out hb ha => spFrom_of_body hib hex hb ha)
+    (fun ob t w₁ hb ha => reach_of_body hib hex hb ha) hbody_in hres
     (by rcases out' with _ | ⟨_, _⟩ <;> exact hterm')
     fun e₂' e₂ w₂' w₂ r' hm₂ hw₂ hr' => Sf.term_sp hib hob B hw₂ hm₂ hr'
 
 /-- The output function is simulated by the input function from the entry. -/
 theorem SF.funcSim (E : SpEnv) (hc : m.symDel = true → E.c.Has syms) :
-    ∃ R, ∀ Cl' Cl, CallLift Cl' Cl → FuncSimSp E Cl' Cl s.func f R := by
+    ∃ R, ∀ Cl' Cl, CallLift Cl' Cl → FuncSimSpR E Cl' Cl s.func f R := by
   refine ⟨RS m f s F E.c, fun Cl' Cl hcall => ⟨Sf.A.params, Sf.sim_sp hcall hc,
     fun e' he' => ?_⟩⟩
   -- the entries have one id
@@ -438,25 +440,13 @@ theorem aliasReject_funcSim {m : Mode} (hm : m.Ok) {f : Func}
     {ids : Option (List (List Nat))} {s : FuncSnap} {F : StepFacts} (hwf : f.wf sig syms = true)
     (h : aliasReject m f ids s F = none) (hsc : m = .sccp → SccpSpec f (ctxOf m f s F))
     (E : SpEnv) (hc : m.symDel = true → E.c.Has syms) :
-    ∃ R, ∀ Cl' Cl, CallLift Cl' Cl → FuncSimSp E Cl' Cl s.func f R := by
+    ∃ R, ∀ Cl' Cl, CallLift Cl' Cl → FuncSimSpR E Cl' Cl s.func f R := by
   obtain ⟨_, pairs, deleted, σ, _, A⟩ := aliasReject_spec h
   exact SF.funcSim (sig := sig) (syms := syms) ⟨A, hwf, hm, hsc⟩ E hc
 
-/-- The shared check is sound for plain runs (`gvn_rewrite`'s proof uses it, in `gvn` mode). -/
-theorem aliasReject_sound {m : Mode} (hm : m.Ok) {f : Func}
-    {ids : Option (List (List Nat))} {s : FuncSnap} {F : StepFacts} (hwf : f.wf sig syms = true)
-    (h : aliasReject m f ids s F = none) (hsc : m = .sccp → SccpSpec f (ctxOf m f s F))
-    {o : Oracle} (ho : Oracle.Mono o) (hoi : o.IntRet) (c : Ctx)
-    (hc : m.symDel = true → c.Has syms) :
-    FuncRef o c (some s.func) (some f) :=
-  funcRef_of_funcSimSp (O := none) (m := ⟨[], []⟩) ho hoi (fun _ _ h => by simp [noRet] at h)
-    (Func.wf_machine hwf) fun I => by
-      obtain ⟨R, hR⟩ := aliasReject_funcSim hm hwf h hsc (plainEnv _ c I) hc
-      exact ⟨R, fun Cl' Cl hcl _ => hR Cl' Cl hcl⟩
-
 theorem knownBitsSimplify_funcSim {f : Func} {ids : Option (List (List Nat))} {s : FuncSnap}
     {F : StepFacts} (hwf : f.wf sig syms = true) (h : checkKnownBitsSimplify f ids s F = true)
-    (E : SpEnv) : ∃ R, ∀ Cl' Cl, CallLift Cl' Cl → FuncSimSp E Cl' Cl s.func f R := by
+    (E : SpEnv) : ∃ R, ∀ Cl' Cl, CallLift Cl' Cl → FuncSimSpR E Cl' Cl s.func f R := by
   unfold checkKnownBitsSimplify kbsReject kbsRejectWith at h
   split at h
   · cases h
@@ -469,7 +459,7 @@ theorem knownBitsSimplify_funcSim {f : Func} {ids : Option (List (List Nat))} {s
 
 theorem sccpFold_funcSim {f : Func} {ids : Option (List (List Nat))} {s : FuncSnap}
     {F : StepFacts} (hwf : f.wf sig syms = true) (h : checkSccpFold f ids s F = true)
-    (E : SpEnv) : ∃ R, ∀ Cl' Cl, CallLift Cl' Cl → FuncSimSp E Cl' Cl s.func f R := by
+    (E : SpEnv) : ∃ R, ∀ Cl' Cl, CallLift Cl' Cl → FuncSimSpR E Cl' Cl s.func f R := by
   unfold checkSccpFold sccpReject at h
   split at h
   · cases h
@@ -485,7 +475,7 @@ theorem sccpFold_funcSim {f : Func} {ids : Option (List (List Nat))} {s : FuncSn
 theorem scalarCanonicalize_funcSim {f : Func} {ids : Option (List (List Nat))} {s : FuncSnap}
     {F : StepFacts} (hwf : f.wf sig syms = true) (h : checkScalarCanonicalize f ids s F = true)
     (E : SpEnv) (hc : E.c.Has syms) :
-    ∃ R, ∀ Cl' Cl, CallLift Cl' Cl → FuncSimSp E Cl' Cl s.func f R := by
+    ∃ R, ∀ Cl' Cl, CallLift Cl' Cl → FuncSimSpR E Cl' Cl s.func f R := by
   unfold checkScalarCanonicalize scalarReject at h
   split at h
   · cases h
@@ -497,17 +487,17 @@ theorem scalarCanonicalize_funcSim {f : Func} {ids : Option (List (List Nat))} {
 theorem knownBitsSimplify_stepSp : StepSp .knownBitsSimplify :=
   StepSp.of_func fun _ _ _ E _ _ _ _ _ hw h _ => by
     obtain ⟨R, hR⟩ := knownBitsSimplify_funcSim hw (by simpa only [checkFunc] using h) E
-    exact ⟨R, fun Cl' Cl hcl _ => hR Cl' Cl hcl⟩
+    exact ⟨R, fun Cl' Cl hcl _ => (hR Cl' Cl hcl).funcSimSp⟩
 
 theorem sccpFold_stepSp : StepSp .sccpFold :=
   StepSp.of_func fun _ _ _ E _ _ _ _ _ hw h _ => by
     obtain ⟨R, hR⟩ := sccpFold_funcSim hw (by simpa only [checkFunc] using h) E
-    exact ⟨R, fun Cl' Cl hcl _ => hR Cl' Cl hcl⟩
+    exact ⟨R, fun Cl' Cl hcl _ => (hR Cl' Cl hcl).funcSimSp⟩
 
 theorem scalarCanonicalize_stepSp : StepSp .scalarCanonicalize :=
   StepSp.of_func fun _ _ _ E _ _ _ _ hE hw h _ => by
     obtain ⟨R, hR⟩ := scalarCanonicalize_funcSim hw (by simpa only [checkFunc] using h) E hE
-    exact ⟨R, fun Cl' Cl hcl _ => hR Cl' Cl hcl⟩
+    exact ⟨R, fun Cl' Cl hcl _ => (hR Cl' Cl hcl).funcSimSp⟩
 
 theorem knownBitsSimplify_stepSound : StepSound .knownBitsSimplify :=
   stepSound_of_stepSp knownBitsSimplify_stepSp

@@ -189,7 +189,7 @@ theorem bc_term_approx (hwf : f.wf sig syms = true) (F : BCFacts f f') {b : Nat}
 
 /-- `BR` is a simulation of the input by the output of a `branch_canonicalize` check. -/
 theorem bc_sim_sp (hwf : f.wf sig syms = true) (F : BCFacts f f') {E : SpEnv} {Cl' Cl : SpCallRel}
-    (hcall : CallLift Cl' Cl) (hname : f'.name = f.name) : SimSp E Cl' Cl f' f (BR f f') := by
+    (hcall : CallLift Cl' Cl) (hname : f'.name = f.name) : SimSpR E Cl' Cl f' f (BR f f') := by
   rintro ⟨env', prev', b⟩ ⟨env, prev, b₀⟩ hR inh w' w hw r' ⟨ob, env₁', hob, he', out', hbody', hterm'⟩
   obtain ⟨hbb, hes, hds, hbi, hbp⟩ := hR
   simp only [Prod.mk.injEq] at hbb
@@ -219,19 +219,20 @@ theorem bc_sim_sp (hwf : f.wf sig syms = true) (F : BCFacts f f') {E : SpEnv} {C
   obtain ⟨out, hbody_in, hres⟩ := bc_stmts_sp hwf F hcall hib hobm ib.body ob.body 0 env₁' e₁ rfl
     (Nat.zero_le _) hbody (fun _ h => h) hmid₀ w' w hw out' hbody'
   have hbody_in : ExecSpBody E Cl f.name inh e₁ ib.body w out := by rw [← hname]; exact hbody_in
-  refine SimOut.of_body (fun ob out hb ha => spFrom_of_body hib hex hb ha) hbody_in hres
+  refine SimOut.of_body (fun ob out hb ha => spFrom_of_body hib hex hb ha)
+    (fun ob t w₁ hb ha => reach_of_body hib hex hb ha) hbody_in hres
     (by rcases out' with _ | ⟨_, _⟩ <;> exact hterm')
     fun e₂' e₂ w₂' w₂ r' hm hw₂ hr' => SimOut.of_term hw₂ (bc_term_approx hwf F hib hterm hm)
-      hm.2.2.1.1.int (S := fun _ => True) (fun _ _ _ _ _ => trivial) (fun d' d hdd _ hd => ?_) hr'
+      hm.2.2.1.1.int (S := fun _ => True) (fun _ _ _ _ _ => trivial) (fun d' d hdd _ hd w₃ => ?_) hr'
   subst hdd
   obtain ⟨hes₂, hds₂, hpi₂, hpu₂, hr₂⟩ := hm
-  exact ⟨(e₂, some b, d'), fun _ _ h => h, rfl, hes₂, hds₂,
+  exact ⟨(e₂, some b, d'), .refl _ _, rfl, hes₂, hds₂,
     blockInv_of_point F.valid hib hr₂ hpi₂ hd, fun pblk hp => by rw [hib] at hp; cases hp; exact hpu₂⟩
 
 /-- A function a `branch_canonicalize` check accepts is simulated by the input. -/
 theorem bc_funcSim (hwf : f.wf sig syms = true) (F : BCFacts f f') (E : SpEnv)
     (hname : f'.name = f.name) : ∃ R, ∀ Cl' Cl, CallLift Cl' Cl → FuncSimSp E Cl' Cl f' f R :=
-  ⟨BR f f', fun Cl' Cl hcall => ⟨F.params, bc_sim_sp hwf F hcall hname, fun entry' he' => by
+  ⟨BR f f', fun Cl' Cl hcall => ⟨F.params, (bc_sim_sp hwf F hcall hname).simSp, fun entry' he' => by
     obtain ⟨e, he, hid⟩ := bc_head F he'
     refine ⟨e, he, fun args hargs I w w₁ env hb => ?_⟩
     have hbi := (entry_inv hwf F.valid he hargs) I w env w₁ hb

@@ -116,7 +116,7 @@ refinement, `Fe.EVM.RefinesOnFut.toH`, `Fe.EVM.RefinesDeployFut.toH`; Stage 3 Sl
 spills), the spill route's links, S-1 `spilled_run_execSp` (the instrumented run is an `ExecSp` run), S-2 `validate_execSp`
 with the machine steps' simulations against `ExecSp` (`coalesceCopies_stepSp`, `edgeSplit_stepSp`, `cfgCleanup_stepSp`,
 `branchCanon_stepSp`, `branchConditions_stepSp`, `sccpFold_stepSp`, `knownBitsSimplify_stepSp`,
-`scalarCanonicalize_stepSp`; `noRetSp_execSp`: the summary table holds of `ExecSp`), from which
+`scalarCanonicalize_stepSp`, `gvnRewrite_stepSp`, `adce_stepSp`, `gvnPrune_stepSp`; `noRetSp_execSp`: the summary table holds of `ExecSp`), from which
 `stepSound_of_stepSp` (through `funcRef_of_funcSimSp`) gives their `…_stepSound` (with the counterexample `escape_breaks_funcRef`:
 a simulation against `ExecSp` is not plain soundness under an oracle whose calls end in the
 reserved panic, so the oracle's codes are renamed), S-3
@@ -287,7 +287,8 @@ open Lean
     "spilled_run_execSp", "validate_execSp", "coalesceCopies_stepSp", "edgeSplit_stepSp",
     "stepSound_of_stepSp", "escape_breaks_funcRef", "funcRef_of_funcSimSp", "noRetSp_execSp",
     "cfgCleanup_stepSp", "branchCanon_stepSp", "branchConditions_stepSp", "sccpFold_stepSp",
-    "knownBitsSimplify_stepSp", "scalarCanonicalize_stepSp",
+    "knownBitsSimplify_stepSp", "scalarCanonicalize_stepSp", "gvnRewrite_stepSp", "adce_stepSp",
+    "gvnPrune_stepSp",
     "callPSp_execSp", "fnOkSp_of", "place_lower_sound_spills", "matches_spill",
     "spilled_section_implements", "implementsH_runtime", "implementsDeployH_init",
     "implementsH_spilled", "refinesOnH_spilled", "refinesDeployH_spilled",
