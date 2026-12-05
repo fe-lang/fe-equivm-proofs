@@ -7,13 +7,12 @@ What the step kinds' simulations share:
 
 - operand maps (`Inst.mapOps`, `Term.mapOps`, `Stmt.mapOps`) and `inc`, a phi's operand from a
   block, with the congruences `runInst_mapOps`, `runStmtO_mapOps`, `runTerm_mapOps`;
-- `Fol`: an output computation against the input's remaining run, which may step alone;
 - `enterOpt`, `enter` as an option (`enter_eq`), `enterOpt_spec`, `enter_val`, `enter_total`;
 - bindings (`fold_get_not`, `fold_get_mem`, `fold_get_cases`, `EnvSub.fold`);
 - unique definitions (`UniqueDefs`, from `ssa`), and the tree's antisymmetry
   (`DomTree.anc_antisymm`);
 - `phi_has_pred` (a phi has an operand from each predecessor), `blockInv_of_point`,
-  `point_succ'`, `runFrom_enter`, `jump_step`.
+  `point_succ'`.
 -/
 
 namespace Fe.Sonatina.Steps
@@ -63,102 +62,6 @@ def _root_.Fe.Sonatina.Term.mapOps (g : Operand → Operand) : Term → Term
 
 /-- A phi's first operand from block `p`, the one `enter` takes. -/
 def inc (φ : Phi) (p : Nat) : Option Operand := (φ.incoming.find? (·.2 == p)).map (·.1)
-
-/-! ## Following the input's run -/
-
-/-- The output's computation `x'` against the input's remaining run `y`: from related worlds,
-    `x'` diverges, or exits as `y` does, or returns `a` where `y` goes on as `y₁` with
-    `Q a y₁`. -/
-def Fol {α : Type} (Q : α → FeM (List Val) → Prop) (x' : FeM α) (y : FeM (List Val)) : Prop :=
-  ∀ I w' w, WRel w' w → match x'.exec I w' with
-    | none => True
-    | some (.error e') => ∃ e, y.exec I w = some (.error e) ∧ ExitRel e' e
-    | some (.ok (a, w₁')) => ∃ y₁ w₁, y.exec I w = y₁.exec I w₁ ∧ Q a y₁ ∧ WRel w₁' w₁
-
-namespace Fol
-
-variable {α β : Type}
-
-theorem bind {Q : α → FeM (List Val) → Prop} {Q' : β → FeM (List Val) → Prop} {x' : FeM α}
-    {k' : α → FeM β} {y : FeM (List Val)} (hx : Fol Q x' y)
-    (hk : ∀ a y₁, Q a y₁ → Fol Q' (k' a) y₁) : Fol Q' (x' >>= k') y := by
-  intro I w' w hw
-  have h := hx I w' w hw
-  rw [Fe.M.exec_bind]
-  revert h
-  rcases x'.exec I w' with _ | (e' | ⟨a, w₁'⟩)
-  · intro _; trivial
-  · exact id
-  · rintro ⟨y₁, w₁, hy, hQ, hw₁⟩
-    have h₂ := hk a y₁ hQ I w₁' w₁ hw₁
-    revert h₂
-    dsimp only
-    rcases (k' a).exec I w₁' with _ | (e'' | ⟨b, w₂'⟩)
-    · intro _; trivial
-    · rintro ⟨e, he, hr⟩; exact ⟨e, hy.trans he, hr⟩
-    · rintro ⟨y₂, w₂, hy₂, hQ', hw₂⟩; exact ⟨y₂, w₂, hy.trans hy₂, hQ', hw₂⟩
-
-theorem approx {S : α → α → Prop} {Q : α → FeM (List Val) → Prop} {x' x : FeM α}
-    {k : α → FeM (List Val)} (hx : Approx S x' x) (hk : ∀ a' a, S a' a → Q a' (k a)) :
-    Fol Q x' (x >>= k) := by
-  intro I w' w hw
-  have h := hx I w' w hw
-  rw [Fe.M.exec_bind]
-  revert h
-  rcases x'.exec I w' with _ | (e' | ⟨a', w₁'⟩) <;> rcases x.exec I w with _ | (e | ⟨a, w₁⟩) <;>
-    simp only [ResRel, imp_self, IsEmpty.forall_iff]
-  · intro h; exact ⟨e, rfl, h⟩
-  · intro h; exact ⟨k a, w₁, rfl, hk a' a h.1, h.2⟩
-
-theorem total {P : β → Prop} {Q : α → FeM (List Val) → Prop} {x' : FeM α} {x : FeM β}
-    {k : β → FeM (List Val)} (hx : Total P x) (hk : ∀ b, P b → Fol Q x' (k b)) :
-    Fol Q x' (x >>= k) := by
-  intro I w' w hw
-  obtain ⟨b, hb, hP⟩ := hx I w
-  have e : (x >>= k).exec I w = (k b).exec I w := by rw [Fe.M.exec_bind, hb]
-  have := hk b hP I w' w hw
-  rw [e]; exact this
-
-theorem congr {Q : α → FeM (List Val) → Prop} {x' : FeM α} {y y₂ : FeM (List Val)}
-    (h : ∀ I w, y.exec I w = y₂.exec I w) (hy : Fol Q x' y₂) : Fol Q x' y := by
-  intro I w' w hw
-  have := hy I w' w hw
-  rw [h]; exact this
-
-theorem pure {Q : α → FeM (List Val) → Prop} {a : α} {y : FeM (List Val)} (h : Q a y) :
-    Fol Q (Pure.pure a) y := by
-  intro I w' w hw
-  simp only [Fe.M.exec_pure]
-  exact ⟨y, w, rfl, h, hw⟩
-
-theorem stuck {Q : α → FeM (List Val) → Prop} {y : FeM (List Val)} : Fol Q Fe.Sonatina.stuck y := by
-  intro I w' w _
-  simp only [Fe.Sonatina.stuck, Fe.M.exec_diverge]
-
-theorem mono {Q Q' : α → FeM (List Val) → Prop} {x' : FeM α} {y : FeM (List Val)}
-    (h : Fol Q x' y) (hQ : ∀ a y₁, Q a y₁ → Q' a y₁) : Fol Q' x' y := by
-  intro I w' w hw
-  have := h I w' w hw
-  revert this
-  rcases x'.exec I w' with _ | (e' | ⟨a, w₁'⟩)
-  · exact id
-  · exact id
-  · rintro ⟨y₁, w₁, hy, hq, hw₁⟩; exact ⟨y₁, w₁, hy, hQ _ _ hq, hw₁⟩
-
-/-- What the output's computation returns also satisfies what it is known to return. -/
-theorem strengthen {P : α → Prop} {Q : α → FeM (List Val) → Prop} {x' : FeM α}
-    {y : FeM (List Val)} (h : Fol Q x' y) (hP : Returns P x') :
-    Fol (fun a y₁ => Q a y₁ ∧ P a) x' y := by
-  intro I w' w hw
-  have := h I w' w hw
-  have hP' : ∀ a w₁', x'.exec I w' = some (.ok (a, w₁')) → P a := fun a w₁' => hP I w' a w₁'
-  revert this hP'
-  rcases x'.exec I w' with _ | (e' | ⟨a, w₁'⟩)
-  · exact fun h _ => h
-  · exact fun h _ => h
-  · rintro ⟨y₁, w₁, hy, hq, hw₁⟩ hP'; exact ⟨y₁, w₁, hy, ⟨hq, hP' a w₁' rfl⟩, hw₁⟩
-
-end Fol
 
 /-! ## Entering a block as an option -/
 
@@ -506,19 +409,6 @@ theorem runTerm_mapOps (t : Term) (h : ∀ o ∈ t.args, opVal env (g o) = opVal
 
 end congr
 
-/-- A statement run in an environment that binds less approximates it in the larger one. -/
-theorem Approx.runStmtO_sub {o : Oracle} (ho : Oracle.Mono o) {c : Ctx} {env' env : Env}
-    (h : EnvSub env' env) (he : EnvInt env) (s : Stmt) (hs : s.inst.machine = true) :
-    Approx Eq (runStmtO o c env' s) (runStmtO o c env s) := by
-  unfold runStmtO
-  split
-  · next callee args heq =>
-    rw [heq] at hs
-    exact Approx.bind (Approx.strengthen (Approx.mapM' (Approx.evalOperand h) _)
-      (returns_evalOperands he _)) fun a a₀ ⟨e, hv⟩ => by
-        cases e; exact ho _ _ hv
-  · exact Approx.runInst h rfl _ hs
-
 /-! ## Phis have an operand from each predecessor -/
 
 theorem predFold_keep {id : Nat} : ∀ (l : List Nat) (m : NatMap (List Nat)) {t x : Nat},
@@ -716,12 +606,6 @@ theorem defsOf_isSome {f : Func} {k : Nat} {d : Def} (h : (k, d) ∈ defList f) 
   rw [defsOf, NatMap.find?_ofList, List.lookup_isSome_iff]
   exact ⟨(k, d), h, by simp⟩
 
-/-- The rest of the input's run after entering block `b`, `cb`. -/
-def inRun (o : Oracle) (c : Ctx) (f : Func) (b : Nat) (cb : Block) (e : Env) : FeM (List Val) :=
-  runBodyO o c e cb.body >>= fun e => runTerm e cb.term >>= fun
-    | .goto e d => runFrom o c f (e, some b, d)
-    | .done v => pure v
-
 theorem bind_rel (e' e : Env) (dsts : List (Nat × Ty)) (vals : List Val) :
     Approx (fun a' a => dsts.length = vals.length ∧ a' = (dsts.zip vals).foldl bindStep e' ∧
         a = (dsts.zip vals).foldl bindStep e)
@@ -750,14 +634,6 @@ section run
 
 variable {f : Func}
 
-theorem runFrom_enter (o : Oracle) (c : Ctx) {b : Nat} {cb : Block} (hb : f.block? b = some cb)
-    (env : Env) (prev : Option Nat) :
-    runFrom o c f (env, prev, b) = enter env prev cb >>= inRun o c f b cb := by
-  unfold runFrom inRun
-  rw [runBlocksO]
-  simp only [stepBlock, hb, bind_assoc]
-  rfl
-
 /-- Entering a block the input reaches from a predecessor: its phis all have values. -/
 theorem enter_total {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true) {T : DomTree}
     (hs : ssa f T = true) {env : Env} {q b : Nat} (hi : BlockInv f T (env, some q, b))
@@ -778,16 +654,6 @@ theorem enter_total {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = tru
   rw [hv]
   simp only [Option.bind_eq_bind, Option.bind_some, List.length_map, hlen, beq_self_eq_true,
     ↓reduceIte]
-
-/-- The input's step through a block with no statements that jumps. -/
-theorem jump_step (o : Oracle) (c : Ctx) {env : Env} {r t t₂ : Nat} {tb : Block}
-    (htb : f.block? t = some tb) (hbody : tb.body = []) (hterm : tb.term = .jump t₂) {e₂ : Env}
-    (he : enterOpt env (some r) tb = some e₂) (I : ExecutionEnv) (w : World) :
-    (runFrom o c f (env, some r, t)).exec I w = (runFrom o c f (e₂, some t, t₂)).exec I w := by
-  apply runFrom_goto
-  show (stepBlock o c f env (some r) t).exec I w = _
-  simp only [stepBlock, htb, enter_eq, he, lift, pure_bind, hbody, runBodyO, hterm, runTerm,
-    Fe.M.exec_pure]
 
 /-- A phi operand's value is a word. -/
 theorem phi_val_word {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true) {blk : Block}
