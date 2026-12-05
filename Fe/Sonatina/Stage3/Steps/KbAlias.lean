@@ -1,8 +1,9 @@
 import Fe.Sonatina.Cfg.Compose
 import Fe.Sonatina.Cfg.Conv
 import Fe.Sonatina.Cfg.RangeDecide
-import Fe.Sonatina.Cfg.RangeHint
-import Fe.Sonatina.Stage3.Steps.AliasGen
+import Fe.Sonatina.Cfg.RangeGuard
+import Fe.Sonatina.Stage3.Steps.KbClaims
+import Fe.Sonatina.Stage3.Steps.RangeClientV
 
 /-!
 # Identities, full and redundant masks, zero sums and differences, folds and decided comparisons that `known_bits_simplify` removes (`s3/kb1`, `s3/kb3`)
@@ -23,6 +24,11 @@ import Fe.Sonatina.Stage3.Steps.AliasGen
   the checker derives them from the statements, the comparisons of a branch and the phis (`deriveHint`, not trusted) and checks
   that they are inductive (`hintOk`).  The only fact about the environment they use is that the calldata is shorter than `2 ^ 64`
   (`CalldataFits`), so the soundness is under the conditions of the frame (`checkUpdate_soundIf`);
+* a guarded difference under a mask, `v = and x m` with `x = sub a b` earlier in its block, whose unique predecessor branched on a
+  comparison of the words of `a` and `b` (the claims about the words `RW` keep it: `Cfg/RangeWord.lean`) to the block on the
+  edge where `word b ≤ word a`: `x` is the integer `a - word b` (`sub` with an integer first), and `a`'s INTEGER claim `[lo, hi]`
+  with `hi ≤ m` makes the mask redundant (`Cfg/RangeGuard.lean`: `guardOf`, `gTake`).  `b` may be a pointer: the relation reads
+  words at the state, which a run keeps for valid values, so the checker's client is at `SimInv.eqSubV`;
 * a fold, a binary operation or a comparison of two immediates (`ImmFold.foldOf`): the value is the constant H computes;
 * a decided comparison, `v = lt a b`, `v = is_zero a`, ... (`lt`, `gt`, `le`, `ge` and `is_zero`: the comparisons the claims
   record, `resultCond`) whose operands' intervals, from the claims at that point, decide it (`decidedBy`, `Cfg/RangeDecide.lean`,
@@ -33,18 +39,19 @@ import Fe.Sonatina.Stage3.Steps.AliasGen
 
 * `mapFunc L f₁` (**hop A**, `aliasSim`): the uses of each `v` that `f₂` no longer defines, an alias statement of `f₁`, are
   replaced by its final alias, a value or an immediate.  The environments and the states are equal, so it is a refinement at
-  `Rel.eqSub` with one environment.  The defining statements stay (hop B removes them), so they run, or are stuck, in both.  It
-  is `AliasGen.aliasSim_gen`: `AliasGen.AliasPoint`, at a point where `v` and its alias are in scope, they hold one value
-  (a redefinition of an alias that is a value is impossible while `v` is in scope, and an immediate's value does not depend on
-  the environment), with this checker's `client`: `Holds`, the claims at the point hold of the environment, and `BoundFit`,
-  along the run (`holds_enter`, `body_map`), from which a mask the claims say is redundant, or a fit identity, gives its
-  operand's value, and a comparison the claims decide gives its constant (`hid_alias`);
-* the removal of the dead statements (**hop B**) is `AdceH.checkFunc` (`Rel.eqSub`).
+  `Rel.eqSubV` (equality where pointers are valid) with one environment.  The defining statements stay (hop B removes them), so
+  they run, or are stuck, in both.  It is `AliasGen.aliasSimV_gen`: `AliasGen.AliasPoint`, at a point where `v` and its alias are
+  in scope, they hold one value (a redefinition of an alias that is a value is impossible while `v` is in scope, and an immediate's
+  value does not depend on the environment), with this checker's `client`: the integer claims, the claims about the words and the
+  facts of the guard at the point hold of the environment at the state, and `BoundFit`, along the run (`holds_enter`,
+  `RangeClientV.holds_enter_w`, `guard_enter`, `body_map`), from which a mask the claims say is redundant, a guarded difference, or
+  a fit identity gives its operand's value, and a comparison the claims decide gives its constant (`hid_alias`);
+* the removal of the dead statements (**hop B**) is `AdceH.checkFunc` (`Rel.eqSub`, lifted by `FuncSim.ofEqSub`).
 
 `aliases f₁ R f₂` infers `L`, a list `v ↦ t` of final aliases, from the claims `R` of `f₁` (`deriveHint`: they say which
 comparisons are decided); `aliasWf` checks what the proof uses of it: each entry is an
 identity statement of `f₁`, a fit identity (a full mask, a zero sum or difference), or a mask that the claims there say is
-redundant, its operand is `t` or an entry of
+redundant or that guards a guarded difference, its operand is `t` or an entry of
 `L` with the final alias `t`, and both are in scope at the statement (`useOk`); or it is a fold of `f₁` to the immediate `t`; or
 it is a comparison of `f₁` that the claims before it decide, and `t` is the constant of the decision.
 -/
@@ -56,7 +63,8 @@ open Fe.Sonatina.Steps (DomAt UniqueDefs DefinedIn useOk)
 open Fe.Sonatina.Stage3.Place.MemLeg
 open Fe.Sonatina.Cfg.RangeH
 open Fe.Sonatina.Stage3.Place.ImmFold
-open Fe.Sonatina.Stage3.Place.AliasGen (LocatedDef AliasPoint same_stmt mem_of_idx completes_of_idx)
+open Fe.Sonatina.Stage3.Place.AliasGen (LocatedDef AliasPoint same_stmt mem_of_idx completes_of_idx SimInv)
+open Fe.Sonatina.Stage3.Place.RangeClientV (RBlkW holds_enter_w wentry_holds)
 
 /-! ## The identities -/
 
@@ -171,13 +179,18 @@ def aliases (f₁ : HFunc) (R : Hint) (f₂ : HFunc) : List (Nat × Operand) :=
   let D := directs f₁ R f₂
   D.map fun p => (p.1, final D D.length p.2)
 
+/-- The mask `and xd m` at statement `k` of block `b` is redundant: by the integer claims `R` there, or by the guarded difference
+    the facts of the guard (`gTake`, from the claims about the words `RW` at the end of the block's predecessor) give `xd`. -/
+def maskOk (f : HFunc) (R RW : Hint) (b : HBlock) (k xd m : Nat) : Bool :=
+  maskRedundant (factsTake R b k) xd m || maskRedundant ⟨(gTake f R RW b k).iv, []⟩ xd m
+
 /-- `v ↦ t` is an entry of `L` the proof can use: `v` is the identity of a statement of `f` of operand `xd`, its fit identity
-    (full mask, zero sum or difference), or the mask of one that the claims `R` say is redundant there, `xd` is `t` or has the
+    (full mask, zero sum or difference), or the mask of one that is redundant there (`maskOk`), `xd` is `t` or has the
     final alias `t`, and both are in scope at that statement (`useOk` holds of an immediate); or `v` is the fold of a statement
     of `f` to the immediate `t`; or `v` is a comparison of `f` that the claims `R` before it decide (`decidedBy`), and `t` is the
     constant of the decision.  The kinds are tried in this order (the statement of a kind is none of the others', but a
     comparison of two immediates is a fold and a decided comparison). -/
-def entryOk (f : HFunc) (R : Hint) (L : List (Nat × Operand)) (v : Nat) (t : Operand) : Bool :=
+def entryOk (f : HFunc) (R RW : Hint) (L : List (Nat × Operand)) (v : Nat) (t : Operand) : Bool :=
   f.blocks.any fun b => b.body.zipIdx.any fun p =>
     let ok (xd : Nat) : Bool := (t == .var xd || L.lookup xd == some t) &&
       useOk (Steps.defsOf f.skel) f.dom b.id p.2 t && useOk (Steps.defsOf f.skel) f.dom b.id p.2 (.var xd)
@@ -186,7 +199,7 @@ def entryOk (f : HFunc) (R : Hint) (L : List (Nat × Operand)) (v : Nat) (t : Op
     | none => match fitIdOf p.1 with
       | some (v', xd) => v' == v && ok xd
       | none => match maskOf p.1 with
-        | some (v', xd, m) => v' == v && maskRedundant (factsTake R b p.2) xd m && ok xd
+        | some (v', xd, m) => v' == v && maskOk f R RW b p.2 xd m && ok xd
         | none => match foldOf p.1 with
           | some (v', w, n) => v' == v && t == .imm w n
           | none => p.1.dsts.map (·.1) == [v] &&
@@ -194,7 +207,7 @@ def entryOk (f : HFunc) (R : Hint) (L : List (Nat × Operand)) (v : Nat) (t : Op
                 | some bb => t == .imm 1 (if bb then 1 else 0)
                 | none => false)
 
-def aliasWf (f : HFunc) (R : Hint) (L : List (Nat × Operand)) : Bool := L.all fun p => entryOk f R L p.1 p.2
+def aliasWf (f : HFunc) (R RW : Hint) (L : List (Nat × Operand)) : Bool := L.all fun p => entryOk f R RW L p.1 p.2
 
 /-! ## What the check gives -/
 
@@ -205,17 +218,17 @@ theorem identityOf_dsts {s : HStmt} {v x : Nat} (h : identityOf s = some (v, x))
   simp only at h
   split at h <;> simp_all
 
-/-- The statement `s` at `(blk, k)` defines `v` as `t`: an identity of the value `t`, a fit identity of it, or a mask of it the
-    claims `R` at that point say is redundant, or a fold to the immediate `t`, or a comparison the claims `R` at that point
-    decide, `t` the constant of the decision. -/
-def AliasAt (R : Hint) (blk : HBlock) (k : Nat) (s : HStmt) (v : Nat) (t : Operand) : Prop :=
+/-- The statement `s` at `(blk, k)` defines `v` as `t`: an identity of the value `t`, a fit identity of it, or a mask of it that
+    is redundant at that point (`maskOk`), or a fold to the immediate `t`, or a comparison the claims `R` at that point decide, `t`
+    the constant of the decision. -/
+def AliasAt (f : HFunc) (R RW : Hint) (blk : HBlock) (k : Nat) (s : HStmt) (v : Nat) (t : Operand) : Prop :=
   (∃ xd, t = .var xd ∧ (identityOf s = some (v, xd) ∨ fitIdOf s = some (v, xd) ∨
-    ∃ m, maskOf s = some (v, xd, m) ∧ maskRedundant (factsTake R blk k) xd m = true)) ∨
+    ∃ m, maskOf s = some (v, xd, m) ∧ maskOk f R RW blk k xd m = true)) ∨
   (∃ w n, t = .imm w n ∧ foldOf s = some (v, w, n)) ∨
   ∃ bb, decidedBy (factsTake R blk k) s v = some bb ∧ t = .imm 1 (if bb then 1 else 0)
 
-theorem AliasAt.dsts {R : Hint} {blk : HBlock} {k : Nat} {s : HStmt} {v : Nat} {t : Operand}
-    (h : AliasAt R blk k s v t) : ∃ ty, s.dsts = [(v, ty)] := by
+theorem AliasAt.dsts {f : HFunc} {R RW : Hint} {blk : HBlock} {k : Nat} {s : HStmt} {v : Nat} {t : Operand}
+    (h : AliasAt f R RW blk k s v t) : ∃ ty, s.dsts = [(v, ty)] := by
   rcases h with ⟨xd, -, h | h | ⟨m, h, -⟩⟩ | ⟨w, n, -, h⟩ | ⟨bb, h, -⟩
   · have := identityOf_dsts h
     cases hd : s.dsts with
@@ -229,18 +242,21 @@ theorem AliasAt.dsts {R : Hint} {blk : HBlock} {k : Nat} {s : HStmt} {v : Nat} {
   · exact foldOf_dsts h
   · exact decidedBy_dsts h
 
-/-- An entry `v ↦ t` of `L`: the statement of `f` that defines `v` aliases it to `t₀` (`AliasAt`), which is `t` or a value with
-    the final alias `t`, and the values among `t` and `t₀` are in scope at it. -/
-def Wf (f : HFunc) (R : Hint) (L : List (Nat × Operand)) : Prop :=
+/-- An entry `v ↦ t` of `L`: the statement of `f` that defines `v` aliases it to `t₀` (`AliasAt`, by the claims `R` and `RW`),
+    which is `t` or a value with the final alias `t`, and the values among `t` and `t₀` are in scope at it. -/
+def WfW (f : HFunc) (R RW : Hint) (L : List (Nat × Operand)) : Prop :=
   ∀ v t, L.lookup v = some t → ∃ b k blk s t₀, f.block? b = some blk ∧ blk.body[k]? = some s ∧
-    AliasAt R blk k s v t₀ ∧ (t₀ = t ∨ ∃ xd, t₀ = .var xd ∧ L.lookup xd = some t) ∧
+    AliasAt f R RW blk k s v t₀ ∧ (t₀ = t ∨ ∃ xd, t₀ = .var xd ∧ L.lookup xd = some t) ∧
     (∀ x, t = .var x → DomAt f.skel f.dom b k x) ∧ (∀ xd, t₀ = .var xd → DomAt f.skel f.dom b k xd)
 
-theorem wf_of_aliasWf {f : HFunc} {R : Hint} (hP : hPre f = true) {L : List (Nat × Operand)}
-    (h : aliasWf f R L = true) : Wf f R L := by
+/-- The entries of `L` are aliases by the integer claims `R` and some inductive claims about the words. -/
+def Wf (f : HFunc) (R : Hint) (L : List (Nat × Operand)) : Prop := ∃ RW, hintOkW f RW = true ∧ WfW f R RW L
+
+theorem wf_of_aliasWf {f : HFunc} {R RW : Hint} (hP : hPre f = true) {L : List (Nat × Operand)}
+    (h : aliasWf f R RW L = true) : WfW f R RW L := by
   intro v t hl
   have hm := Steps.mem_of_lookup hl
-  have he : entryOk f R L v t = true := by
+  have he : entryOk f R RW L v t = true := by
     unfold aliasWf at h
     exact List.all_eq_true.mp h (v, t) hm
   unfold entryOk at he
@@ -307,11 +323,11 @@ theorem wf_of_aliasWf {f : HFunc} {R : Hint} (hP : hPre f = true) {L : List (Nat
 
 section inv
 
-variable {f : HFunc} {R : Hint} {L : List (Nat × Operand)}
+variable {f : HFunc} {R RW : Hint} {L : List (Nat × Operand)}
 
 /-- What `AliasGen` needs of an entry of `L`: `v` is the result of its alias statement, and its final alias is in scope
     there. -/
-theorem Wf.locatedDef (hW : Wf f R L) : LocatedDef f L := fun v t hl => by
+theorem WfW.locatedDef (hW : WfW f R RW L) : LocatedDef f L := fun v t hl => by
   obtain ⟨b, k, blk, s, t₀, hb, hs, hid, -, hdx, -⟩ := hW v t hl
   obtain ⟨ty, hty⟩ := hid.dsts
   exact ⟨b, k, blk, s, hb, hs, by simp [hty], hdx⟩
@@ -328,12 +344,14 @@ theorem hstep_identity {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.Sta
   | objAlloc hs _ _ _ => rcases s with ⟨ds, i⟩; simp only at hs; subst hs; simp [identityOf] at hid
   | malloc hs _ _ _ _ _ => rcases s with ⟨ds, i⟩; simp only at hs; subst hs; simp [identityOf] at hid
 
-/-- A statement that gives values and is an alias entry (an identity, a fit identity, a mask the claims say is redundant, a
-    fold, or a comparison the claims decide) gives its alias's value, where the environment fits and the calldata fits. -/
+/-- A statement that gives values and is an alias entry (an identity, a fit identity, a mask the claims or the guard say is
+    redundant, a fold, or a comparison the claims decide) gives its alias's value, where the environment fits and the calldata
+    fits. -/
 theorem hstep_alias {c : H.Ctx} {I : ExecutionEnv} {e e₁ : HEnv} {st st' : H.State} {blk : HBlock} {k : Nat} {s : HStmt}
     {vals : List H.Val} {v : Nat} {t : Operand} (hcf : CalldataFits I) (hF : (factsTake R blk k).Holds e)
-    (hE : BoundFit e) (h : HStep c I e st s (.ok vals st')) (hbv : H.bindVals c.structs e s.dsts vals = some e₁)
-    (hid : AliasAt R blk k s v t) : ∃ tv, H.evalOp e t = some tv ∧ vals = [tv] := by
+    (hG : Facts.Holds e ⟨(gTake f R RW blk k).iv, []⟩) (hE : BoundFit e) (h : HStep c I e st s (.ok vals st'))
+    (hbv : H.bindVals c.structs e s.dsts vals = some e₁) (hid : AliasAt f R RW blk k s v t) :
+    ∃ tv, H.evalOp e t = some tv ∧ vals = [tv] := by
   rcases hid with ⟨xd, rfl, hid | hfm | ⟨m, hm, hr⟩⟩ | ⟨w, n, rfl, hf⟩ | ⟨bb, hd, rfl⟩
   · exact hstep_identity h hid
   · cases h with
@@ -344,7 +362,11 @@ theorem hstep_alias {c : H.Ctx} {I : ExecutionEnv} {e e₁ : HEnv} {st st' : H.S
     | objAlloc hs _ _ _ => rw [fitIdOf_eq_none fun op a b h => by rw [hs] at h; cases h] at hfm; cases hfm
     | malloc hs _ _ _ _ _ => rw [fitIdOf_eq_none fun op a b h => by rw [hs] at h; cases h] at hfm; cases hfm
   · cases h with
-    | ok hi => exact stepInst_mask hm hr hF hi
+    | ok hi =>
+      unfold maskOk at hr
+      rcases Bool.or_eq_true_iff.mp hr with hr | hr
+      · exact stepInst_mask hm hr hF hi
+      · exact stepInst_mask hm hr hG hi
     | alloca hs _ _ _ => rw [maskOf_eq_none fun op a b h => by rw [hs] at h; cases h] at hm; cases hm
     | objAlloc hs _ _ _ => rw [maskOf_eq_none fun op a b h => by rw [hs] at h; cases h] at hm; cases hm
     | malloc hs _ _ _ _ _ => rw [maskOf_eq_none fun op a b h => by rw [hs] at h; cases h] at hm; cases hm
@@ -354,18 +376,18 @@ theorem hstep_alias {c : H.Ctx} {I : ExecutionEnv} {e e₁ : HEnv} {st st' : H.S
 
 /-- A statement that gives values and defines a value that has an alias is its alias statement, and gives the final alias's
     value: its alias `t₀` is the final alias, or a value in scope whose final alias it is. -/
-theorem hid_alias {c : H.Ctx} {I : ExecutionEnv} (hP : hPre f = true) (hW : Wf f R L) {b k : Nat} {blk : HBlock}
+theorem hid_alias {c : H.Ctx} {I : ExecutionEnv} (hP : hPre f = true) (hW : WfW f R RW L) {b k : Nat} {blk : HBlock}
     {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
     {e e₁ : HEnv} {st st' : H.State} {vals : List H.Val} (hα : AliasPoint f L b k e) (hcf : CalldataFits I)
-    (hF : (factsTake R blk k).Holds e) (hE : BoundFit e) (h : HStep c I e st s (.ok vals st'))
-    (hbv : H.bindVals c.structs e s.dsts vals = some e₁) :
+    (hF : (factsTake R blk k).Holds e) (hG : Facts.Holds e ⟨(gTake f R RW blk k).iv, []⟩) (hE : BoundFit e)
+    (h : HStep c I e st s (.ok vals st')) (hbv : H.bindVals c.structs e s.dsts vals = some e₁) :
     ∀ v t, L.lookup v = some t → ∀ j : Nat, (s.dsts[j]?).map (·.1) = some v →
       ∃ w, vals[j]? = some w ∧ H.evalOp e t = some w := by
   intro v t hl j hj
   obtain ⟨ba, ka, bk, sv, t₀, hbl, hsv, hidv, ht₀, -, hdxd⟩ := hW v t hl
   obtain ⟨ty, hty⟩ := hidv.dsts
   obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hbl hsv (by simp [hty]) hb hs (mem_of_idx hj)
-  obtain ⟨tv, htv, rfl⟩ := hstep_alias hcf hF hE h hbv hidv
+  obtain ⟨tv, htv, rfl⟩ := hstep_alias hcf hF hG hE h hbv hidv
   obtain rfl : j = 0 := by
     rw [hty] at hj
     cases j with
@@ -381,7 +403,7 @@ theorem hid_alias {c : H.Ctx} {I : ExecutionEnv} (hP : hPre f = true) (hW : Wf f
     exact h2
 
 /-- A statement that is a call defines no value that has an alias. -/
-theorem hid_call (hP : hPre f = true) (hW : Wf f R L) {b k : Nat} {blk : HBlock} {s : HStmt}
+theorem hid_call (hP : hPre f = true) (hW : WfW f R RW L) {b k : Nat} {blk : HBlock} {s : HStmt}
     (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) {g : String} {as : List Operand}
     (hsi : s.inst = .base (.call g as)) {v : Nat} {t : Operand} (hl : L.lookup v = some t)
     (hvm : v ∈ s.dsts.map (·.1)) : False := by
@@ -409,123 +431,95 @@ end inv
 
 section sim
 
-variable {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {R : Hint} {L : List (Nat × Operand)}
+variable {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {R RW : Hint} {L : List (Nat × Operand)}
 
-/-- What a checker proves of its entries from the claims `R`: a statement that gives values (or a call that returns) completes the
-    entries it is the location of, at a point where the aliases, the claims and the fit of the environment hold. -/
-structure ClaimsHid (f : HFunc) (R : Hint) (L : List (Nat × Operand)) (c : H.Ctx) (I : ExecutionEnv) where
-  /-- A statement that gives values. -/
-  step : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {st st' : H.State} {vals : List H.Val},
-    f.block? b = some blk → (f.dom.reach.find? b).isSome = true → blk.body[k]? = some s → AliasPoint f L b k e →
-    (factsTake R blk k).Holds e → BoundFit e → HStep c I e st s (.ok vals st') →
-    H.bindVals c.structs e s.dsts vals = some e₁ → AliasGen.Completes f L b k s e₁
-  /-- A call that returns, whatever it returns. -/
-  call : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {g : String} {as : List Operand} {vals : List H.Val},
-    f.block? b = some blk → (f.dom.reach.find? b).isSome = true → blk.body[k]? = some s → AliasPoint f L b k e →
-    s.inst = .base (.call g as) → H.bindVals c.structs e s.dsts vals = some e₁ → AliasGen.Completes f L b k s e₁
+/-- The claims at the point before statement `k` of `blk`, in `e` at `st`: the integer claims `R`, the claims about the words `RW`
+    and the facts of the guard. -/
+def ClaimsAt (f : HFunc) (R RW : Hint) (blk : HBlock) (k : Nat) (e : HEnv) (st : H.State) : Prop :=
+  (factsTake R blk k).Holds e ∧ (factsTakeW RW blk k).WHolds st e ∧ (gTake f R RW blk k).Holds st e
 
-/-- The claims `R` along the statements of a block, and the environment fits: the client of the aliases, where the calldata
-    fits.  The entries are completed by `hid`. -/
-def claimsBody (hid : ClaimsHid f R L c I) (hcf : CalldataFits I) : AliasGen.BodyClient f L c I where
-  P b k e := (∀ blk, f.block? b = some blk → (factsTake R blk k).Holds e) ∧ BoundFit e
-  stepOk hb _ hs _ hF hst hbv := ⟨fun _ hb' => by
+/-- The claims along the statements of a block, and the environment fits: the client of the aliases at `SimInv.eqSubV`, where the
+    calldata fits. -/
+def bodyClient (hP : hPre f = true) (hW : WfW f R RW L) (hcf : CalldataFits I) :
+    AliasGen.BodyClientV f L c I (SimInv.eqSubV c I) where
+  P b k e st := (∀ blk, f.block? b = some blk → ClaimsAt f R RW blk k e st) ∧ BoundFit e
+  stepOk hb _ hs _ hV hF hst hbv _ hadv := ⟨fun _ hb' => (by
     obtain rfl := Option.some.inj (hb.symm.trans hb')
-    rw [factsTake_succ hs]
-    exact stepFacts_holds hcf (hF.1 _ hb) hst hbv, hF.2.bindVals hbv⟩
-  stepCall hb _ hs _ hF hsi hbv := ⟨fun _ hb' => (by
+    obtain ⟨hFi, hFw, hFg⟩ := hF.1 _ hb
+    rw [ClaimsAt, factsTake_succ hs, factsTakeW_succ hs, gTake_succ hs]
+    exact ⟨stepFacts_holds hcf hFi hst hbv, wstep_wholds hcf hV.1 hFw hst hbv, gstep_holds hFi hFg hV.1 hst hbv hadv⟩),
+    hF.2.bindVals hbv⟩
+  stepCall hb _ hs _ hV hF hsi hbv _ hadv := ⟨fun _ hb' => (by
     obtain rfl := Option.some.inj (hb.symm.trans hb')
-    rw [factsTake_succ hs]
-    refine stepFacts_erase (hF.1 _ hb) hbv (resultIv_none (fun _ _ _ h => ?_) fun h => ?_)
+    obtain ⟨hFi, hFw, hFg⟩ := hF.1 _ hb
+    rw [ClaimsAt, factsTake_succ hs, factsTakeW_succ hs, gTake_succ hs]
+    refine ⟨?_, wstep_wholds_call hV.1 hadv hFw hsi hbv, gstep_call hFg hV.1 hsi hbv hadv⟩
+    refine stepFacts_erase hFi hbv (resultIv_none (fun _ _ _ h => ?_) fun h => ?_)
       (resultCond_none (fun _ _ _ h => ?_) fun _ h => ?_) <;> rw [hsi] at h <;> cases h), hF.2.bindVals hbv⟩
-  hidStep hb hr hs hα hF hst hbv := hid.step hb hr hs hα (hF.1 _ hb) hF.2 hst hbv
-  hidCall hb hr hs hα _ hsi hbv := hid.call hb hr hs hα hsi hbv
-
-/-- What this checker's entries are completed by: the identity, mask, fold and comparison statements they are the aliases of,
-    where the calldata fits. -/
-def kbHid (hP : hPre f = true) (hW : Wf f R L) (hcf : CalldataFits I) : ClaimsHid f R L c I where
-  step hb hr hs hα hF hE hst hbv :=
-    completes_of_idx hP hW.locatedDef.mix hb hr hs hbv (hid_alias hP hW hb hr hs hα hcf hF hE hst hbv)
-  call hb hr hs _ hsi hbv := completes_of_idx hP hW.locatedDef.mix hb hr hs hbv
+  hidStep hb hr hs hα _ hF hst hbv :=
+    completes_of_idx hP hW.locatedDef.mix hb hr hs hbv
+      (hid_alias hP hW hb hr hs hα hcf (hF.1 _ hb).1 (hF.1 _ hb).2.2.2 hF.2 hst hbv)
+  hidCall hb hr hs _ _ _ hsi hbv := completes_of_idx hP hW.locatedDef.mix hb hr hs hbv
     fun _ _ hl _ hj => (hid_call hP hW hb hs hsi hl (mem_of_idx hj)).elim
 
-/-- The claims `R` along the statements of a block, and the environment fits: the client of this checker's aliases. -/
-def bodyClient (hP : hPre f = true) (hW : Wf f R L) (hcf : CalldataFits I) : AliasGen.BodyClient f L c I :=
-  claimsBody (kbHid hP hW hcf) hcf
-
 /-- The statements of a block with the aliases substituted run as the original, from a point where the aliases and the claims
-    hold and the environment fits, and they hold at the end. -/
-theorem body_map {C : CallRel (HLang c I)} (hP : hPre f = true) (hW : Wf f R L) (hcf : CalldataFits I) {b : Nat}
-    {blk : HBlock} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) :
+    hold, the environment fits and is valid at the state's blocks and the memory is valid, and they hold at the end. -/
+theorem body_map {C : CallRel (HLang c I)} (hP : hPre f = true) (hW : WfW f R RW L) (hcf : CalldataFits I)
+    (hCk : CallValid C) {b : Nat} {blk : HBlock} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) :
     ∀ (l : List HStmt) {k : Nat} {post : List HStmt} {e : HEnv} {st : H.State}
       {o : BOut H.Val H.State H.Outcome},
-      blk.body.drop k = l ++ post → AliasPoint f L b k e → (factsTake R blk k).Holds e → BoundFit e →
+      blk.body.drop k = l ++ post → AliasPoint f L b k e → (SimInv.eqSubV c I).V e st → ClaimsAt f R RW blk k e st →
+        BoundFit e →
       ExecBodyO (HLang c I) C e (l.map (HStmt.mapOps (aliasOp L))) st o →
       ExecBodyO (HLang c I) C e l st o ∧
         ∀ e₂ st₂, o = .cont e₂ st₂ →
-          AliasPoint f L b (k + l.length) e₂ ∧ (factsTake R blk (k + l.length)).Holds e₂ ∧ BoundFit e₂ := by
-  intro l k post e st o hd hα hF hE h
-  have hK : (bodyClient (c := c) hP hW hcf).P b k e := ⟨fun _ hb' => by
+          AliasPoint f L b (k + l.length) e₂ ∧ (SimInv.eqSubV c I).V e₂ st₂ ∧ ClaimsAt f R RW blk (k + l.length) e₂ st₂ ∧
+            BoundFit e₂ := by
+  intro l k post e st o hd hα hV hF hE h
+  have hK : (bodyClient (c := c) hP hW hcf).P b k e st := ⟨fun _ hb' => by
     obtain rfl := Option.some.inj (hb.symm.trans hb')
     exact hF, hE⟩
-  obtain ⟨hrun, hend⟩ := AliasGen.body_map hP (hW.locatedDef.covered hP) (bodyClient hP hW hcf) hb hr l hd hα hK h
-  exact ⟨hrun, fun e₂ st₂ ho => ⟨(hend e₂ st₂ ho).1, (hend e₂ st₂ ho).2.1 blk hb, (hend e₂ st₂ ho).2.2⟩⟩
+  obtain ⟨hrun, hend⟩ := AliasGen.body_mapV hP (hW.locatedDef.covered hP) (bodyClient hP hW hcf) hCk hb hr l hd hα hV hK h
+  exact ⟨hrun, fun e₂ st₂ ho => ⟨(hend e₂ st₂ ho).1, (hend e₂ st₂ ho).2.1, (hend e₂ st₂ ho).2.2.1 blk hb,
+    (hend e₂ st₂ ho).2.2.2⟩⟩
 
-/-- On entering block `b` from `prev` in `env`, before its phis: the first block claims nothing, and from `p` the claim at the end of
-    `p`, along the edge to `b`, holds. -/
-def RBlk (f : HFunc) (R : Hint) (env : HEnv) (prev : Option Nat) (b : Nat) : Prop :=
-  (prev = none → R.get b = []) ∧
-    ∀ p pb, prev = some p → f.block? p = some pb → (edgeFacts (exitFacts R pb) pb.term b).Holds env
+/-- On entering block `b` in `env` at `st`, before its phis: the relation the guard of `b` names holds. -/
+def RBlkG (f : HFunc) (RW : Hint) (env : HEnv) (st : H.State) (b : Nat) : Prop :=
+  ∀ blk, f.block? b = some blk → GFacts.Holds st env ⟨guardOf f RW blk, []⟩
 
-/-- Entering a block: the claim at its entry holds after its phis (the claims are inductive: `hintOk`). -/
-theorem holds_enter (hP : hPre f = true) (hok : hintOk f R = true) {structs : List (String × List Ty)} {env env₁ : HEnv}
-    {prev : Option Nat} {b : Nat} {blk : HBlock} (hb : f.block? b = some blk) (hi : BlockInv f structs env prev b)
-    (hR : RBlk f R env prev b) (he : H.enter structs env prev blk = some env₁) : (factsTake R blk 0).Holds env₁ := by
-  have hid : blk.id = b := by simpa using List.find?_some hb
-  have h0 : factsTake R blk 0 = ⟨R.get b, []⟩ := by simp [factsTake, factsTakeT, hid]
-  rw [h0]
-  cases prev with
-  | none =>
-    have h : R.get b = [] := hR.1 rfl
-    refine ⟨fun v i hl => ?_, fun k hk => by simp at hk⟩
-    simp [h] at hl
-  | some p =>
-    obtain ⟨hpr, hedge, -⟩ := hi.2.2
-    obtain ⟨pb, hpb, hsucc⟩ := edge_skel.mp hedge
-    have hblm : blk ∈ f.blocks := List.mem_of_find?_eq_some hb
-    have hpm : pb ∈ f.blocks := List.mem_of_find?_eq_some hpb
-    have hpid : pb.id = p := by simpa using List.find?_some hpb
-    have hpreds : pb ∈ predsOf f blk.id := by
-      simp only [predsOf, List.mem_filter, hid]
-      exact ⟨hpm, by simpa using hsucc⟩
-    have hG := hR.2 p pb rfl hpb
-    have hEF := enterFacts_holds hG (hintOk_nodup hok hblm) he
-    have himp := hintOk_pred hok hblm hpreds (by rw [hpid]; exact hpr)
-    rw [hid, hpid] at himp
-    exact Facts.holds_mono hEF himp
-
-/-- The claims `R` along a run, and the environment fits: the client of the aliases, where the claims are inductive and the
-    calldata fits.  The entries are completed by `hid`. -/
-def claimsClient (hP : hPre f = true) (hid : ClaimsHid f R L c I) (hok : hintOk f R = true) (hcf : CalldataFits I) : AliasGen.Client f L c I where
-  toBodyClient := claimsBody hid hcf
-  Pb env prev b := RBlk f R env prev b ∧ BoundFit env
-  zero hb hi _ hR he := ⟨fun _ hb' => by
+/-- The claims along a run, and the environment fits: the client of the aliases at `SimInv.eqSubV`, where the integer claims and
+    the claims about the words are inductive and the calldata fits. -/
+def client (hP : hPre f = true) (hW : WfW f R RW L) (hok : hintOk f R = true) (hokW : hintOkW f RW = true)
+    (hcf : CalldataFits I) : AliasGen.ClientV f L c I (SimInv.eqSubV c I) where
+  toBodyClientV := bodyClient hP hW hcf
+  Pb env st prev b := RBlk f R env prev b ∧ RBlkW f RW env st prev b ∧ RBlkG f RW env st b ∧ BoundFit env
+  zero hb hi _ _ hR he := ⟨fun _ hb' => by
     obtain rfl := Option.some.inj (hb.symm.trans hb')
-    exact holds_enter hP hok hb hi hR.1 he, hR.2.enter he⟩
-  edge hb _ _ hF ht := ⟨⟨(fun h => by cases h), fun p pb hp hpb => by
+    refine ⟨holds_enter hP hok hb hi hR.1 he, holds_enter_w hokW hb hi hR.2.1 he, ?_⟩
+    rw [gTake_zero]
+    exact guard_enter (hR.2.2.1 _ hb) he, hR.2.2.2.enter he⟩
+  edge hb _ _ _ hF ht := ⟨⟨(fun h => by cases h), fun p pb hp hpb => by
     obtain rfl := Option.some.inj hp
     obtain rfl := Option.some.inj (hb.symm.trans hpb)
-    exact edgeFacts_holds (hF.1 _ hb) ht⟩, hF.2⟩
-  init hb hp := ⟨⟨fun _ => hintOk_entry hok hb, fun _ _ hp => by cases hp⟩, BoundFit.empty.bindVals hp⟩
+    exact edgeFacts_holds (hF.1 _ hb).1 ht⟩, ⟨(fun h => by cases h), fun p pb hp hpb => by
+    obtain rfl := Option.some.inj hp
+    obtain rfl := Option.some.inj (hb.symm.trans hpb)
+    exact edgeFacts_wholds (hF.1 _ hb).2.1 ht⟩, fun _ hd => guard_edge hb (hF.1 _ hb).2.1 ht hd, hF.2⟩
+  init hb hp _ := ⟨⟨fun _ => hintOk_entry hok hb, fun _ _ hp => by cases hp⟩,
+    ⟨fun _ => Facts.wholds_mono (wentry_holds _ hp) (hintOkW_entry hokW hb), fun _ _ hp => by cases hp⟩,
+    fun blk' hblk => by
+      have hid := List.find?_some hblk
+      simp only [beq_iff_eq] at hid
+      rw [guardOf_head (by rw [hb, Option.map_some, hid])]
+      exact ⟨fun _ _ h => by simp at h, fun _ _ h => by simp at h, fun _ h => by simp at h⟩,
+    BoundFit.empty.bindVals hp⟩
 
-/-- The claims `R` along a run, and the environment fits: the client of this checker's aliases. -/
-def client (hP : hPre f = true) (hW : Wf f R L) (hok : hintOk f R = true) (hcf : CalldataFits I) :
-    AliasGen.Client f L c I :=
-  claimsClient hP (kbHid hP hW hcf) hok hcf
-
-/-- The aliases substituted: the same behaviour, for any calls, where the calldata fits. -/
+/-- The aliases substituted: the same behaviour at the relation that carries pointer validity, for the call relations that keep
+    pointers valid, where the calldata fits. -/
 theorem aliasSim (hP : hPre f = true) (hW : Wf f R L) (hok : hintOk f R = true) (c : H.Ctx) (I : ExecutionEnv)
-    (hcf : CalldataFits I) : FuncSim (HLang c I) (Rel.eqSub (HLang c I)) (mapFunc L f) f :=
-  AliasGen.aliasSim_gen hP hW.locatedDef.located (hW.locatedDef.covered hP) (client hP hW hok hcf)
+    (hcf : CalldataFits I) : FuncSimV c I (mapFunc L f) f := by
+  obtain ⟨RW, hokW, hW⟩ := hW
+  exact AliasGen.aliasSimV_gen hP hW.locatedDef.located (hW.locatedDef.covered hP) (client hP hW hok hokW hcf)
 
 end sim
 
@@ -536,21 +530,23 @@ end sim
     `record` is the compiler's claims for `f₁`, which the check does not trust. -/
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (record : Hint) (f₁ f₂ : HFunc) : Bool :=
   let R := deriveHint f₁ record
+  let RW := wordHint f₁ record
   let L := aliases f₁ R f₂
-  hPre f₁ && hintOk f₁ R && aliasWf f₁ R L && AdceH.checkFunc structs globals (mapFunc L f₁) f₂
+  hPre f₁ && hintOk f₁ R && aliasWf f₁ R RW L && AdceH.checkFunc structs globals (mapFunc L f₁) f₂
 
+/-- An accepted pair is a refinement at `Rel.eqSubV`, where the calldata fits. -/
 theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal} {record : Hint} {f₁ f₂ : HFunc}
     (h : checkFunc structs globals record f₁ f₂ = true) (c : H.Ctx) (I : ExecutionEnv)
-    (hc : c.structs = structs) (hg : c.globals = globals) (hcf : CalldataFits I) :
-    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f₂ f₁ := by
+    (hc : c.structs = structs) (hg : c.globals = globals) (hcf : CalldataFits I) : FuncSimV c I f₂ f₁ := by
   simp only [checkFunc, Bool.and_eq_true] at h
   obtain ⟨⟨⟨hP, hok⟩, hW⟩, hA⟩ := h
-  exact FuncSim.trans_eqWith (AdceH.checkFunc_sound hA c I hc hg) (aliasSim hP (wf_of_aliasWf hP hW) hok c I hcf)
+  exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound hA c I hc hg))
+    (aliasSim hP ⟨_, wordHint_ok hok, wf_of_aliasWf hP hW⟩ hok c I hcf)
 
 /-- Why an entry of `L` is refused (a diagnostic): the statement `v = ...` that defines it, and for an alias `x` that is a value,
     what the claims say of `x` there and how `x` is defined; for an immediate, the constant. -/
-def whyEntry (f : HFunc) (R : Hint) (L : List (Nat × Operand)) : Option String :=
-  (L.find? fun p => !entryOk f R L p.1 p.2).bind fun (v, t) =>
+def whyEntry (f : HFunc) (R RW : Hint) (L : List (Nat × Operand)) : Option String :=
+  (L.find? fun p => !entryOk f R RW L p.1 p.2).bind fun (v, t) =>
     f.blocks.findSome? fun b => b.body.zipIdx.findSome? fun (s, k) =>
       if s.dsts.map (·.1) == [v] then
         let about : String := match t with
@@ -565,13 +561,14 @@ def whyEntry (f : HFunc) (R : Hint) (L : List (Nat × Operand)) : Option String 
 /-- Why a pair is refused (a diagnostic). -/
 def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (record : Hint) (f₁ f₂ : HFunc) : Option String :=
   let R := deriveHint f₁ record
+  let RW := wordHint f₁ record
   let L := aliases f₁ R f₂
   if !hPre f₁ then some "the input fails hPre"
   else if !hintOk f₁ R then some "the claims about the values' intervals are not inductive"
-  else if !aliasWf f₁ R L then
+  else if !aliasWf f₁ R RW L then
     some ("a value the output lost is not an identity, a full mask, a zero sum or difference or a redundant mask of a value " ++
       "in scope, nor a fold of immediates, nor a comparison the range claims decide: " ++
-      (whyEntry f₁ R L).getD "")
+      (whyEntry f₁ R RW L).getD "")
   else AdceH.whyFunc structs globals (mapFunc L f₁) f₂
 
 /-! ## As a step -/
@@ -593,12 +590,7 @@ def checkUpdate (h' : H.Object) (recsI recsR : List (String × Hint)) (init runt
 theorem secCheckUpdate_soundIf {Q : ExecutionEnv → Prop} (hQ : ∀ I, Q I → CalldataFits I) {S' : HSection}
     {recs : List (String × Hint)} {pre : List HFunc} (h : secCheckUpdate S' recs pre = true) :
     H.SecRefinesIf Q (S'.update pre) S' := by
-  refine secRefinesIfH_of_funcSim_conv (R := fun I _ => Rel.eqSub (HLang (S'.update pre).ctx I))
-    (fun _ _ _ => ()) (fun _ _ _ => rfl)
-    (fun I _ out out₀ hh => by
-      have : out = out₀ := hh
-      subst this
-      exact H.OutRefines.refl _) rfl rfl rfl rfl fun g f' hg => ?_
+  refine secRefinesIfH_of_funcSimV rfl rfl rfl rfl fun g f' hg => ?_
   have hname : f'.name = g := by
     have := List.find?_some hg
     simpa using this
@@ -608,7 +600,7 @@ theorem secCheckUpdate_soundIf {Q : ExecutionEnv → Prop} (hQ : ∀ I, Q I → 
   cases hf : pre.find? (·.name == g) with
   | none =>
     rw [hf] at hup
-    exact ⟨f', hup, fun I _ => FuncSim.refl (fundH (S'.update pre).ctx I) f' _⟩
+    exact ⟨f', hup, fun I _ => FuncSim.ofEqSub (FuncSim.refl (fundH (S'.update pre).ctx I) f')⟩
   | some f =>
     rw [hf] at hup
     refine ⟨f, hup, fun I hQI => ?_⟩
@@ -619,8 +611,8 @@ theorem secCheckUpdate_soundIf {Q : ExecutionEnv → Prop} (hQ : ∀ I, Q I → 
     rcases Bool.or_eq_true_iff.1 hok with hd | hc
     · have := of_decide_eq_true hd
       subst this
-      exact FuncSim.refl (fundH (S'.update pre).ctx I) f' _
-    · exact checkFunc_sound hc (S'.update pre).ctx I rfl rfl (hQ I hQI) _
+      exact FuncSim.ofEqSub (FuncSim.refl (fundH (S'.update pre).ctx I) f')
+    · exact checkFunc_sound hc (S'.update pre).ctx I rfl rfl (hQ I hQI)
 
 /-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined by `h'` under the conditions
     of the frame, when `checkUpdate` accepts them. -/
