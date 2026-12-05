@@ -112,7 +112,7 @@ def entryPass (structs : List (String × List Ty)) (f : HFunc) (D : Steps.NatMap
   order.foldl (fun (st : Entry × List (Nat × List Fact) × Bool) b => match f.block? b with
     | none => st
     | some blk =>
-      let (R, X, ch) := st
+      let (R, X, _) := st
       let gs := ((predsOf f b).filter fun q => (T.reach.find? q.id).isSome).map fun q =>
         edgeFacts D T blk ((X.lookup q.id).getD [])
       let old := R.get b
