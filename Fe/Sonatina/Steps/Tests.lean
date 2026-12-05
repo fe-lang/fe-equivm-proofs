@@ -454,4 +454,14 @@ example : (match ad_bad_loop.lowered.head?, ad_bad_loop.passes.head?.bind (·.st
 example : (ad_facts.passes.head?.bind (·.steps.head?) |>.bind (·.funcs.head?) |>.map
     (·.facts.finiteLoops)) = some [(1, 2, 2, 4, 1)] := by decide +kernel
 
+/-! A `scalar_canonicalize` step deleting a dead `sym_addr $g` (`GvnTests/sc_sym_dead.json`): the
+record validates only for a section whose symbols include `$g`, since the lowered module is checked
+well formed against them (`Inst.wf`).  So the spill route (`validate_execSp`), whose `ExecLift`
+quantifies over contexts with the section's symbols, never meets a deleted symbol instruction its
+context lacks. -/
+machine_steps_file sc_sym_del "Fe/Sonatina/Steps/GvnTests/sc_sym_dead.json"
+example : validate [] sc_sym_del (replay sc_sym_del) = false := by decide +kernel
+example : validate ["$g"] sc_sym_del (replay sc_sym_del) = true := by decide +kernel
+example : validate ["$h"] sc_sym_del (replay sc_sym_del) = false := by decide +kernel
+
 end Fe.Sonatina.Steps.Tests

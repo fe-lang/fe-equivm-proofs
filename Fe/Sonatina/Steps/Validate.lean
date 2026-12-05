@@ -30,7 +30,9 @@ every function, an output that approximates the input on integers under any orac
 approximates itself, returns integers, and never returns from a function the pass's table
 claims does not return (`NoRetHolds`), in any context with the symbols.  `stepSound_of_stepSp`
 (`SpillStepSound.lean`) gives it from a kind's simulation against `ExecSp` (`StepSp`), for
-`coalesce_copies` and `edge_split`, and `StepKind.proved_sound` (`Machine.lean`) for every proved kind;
+`coalesce_copies`, `edge_split`, `cfg_cleanup`, `branch_canonicalize`, `branch_conditions`,
+`sccp_fold`, `known_bits_simplify` and `scalar_canonicalize`, and `StepKind.proved_sound`
+(`Machine.lean`) for every proved kind;
 `validate_sound` takes it as a hypothesis on the allowed kinds.  Within a pass
 every step runs calls by the pass input's semantics, the module the table is checked against;
 C1 (`modRefines_of_funcs`) closes each pass, and passes compose by `ModRefines.trans`.

@@ -11,9 +11,14 @@ soundness for plain runs under an oracle (`StepSound`) follows by one theorem,
 and the oracle's graph as its calls (`embed_blocks`); a derivation of the input there is the
 input's plain run, in worlds equal up to the memory's length (`proj_blocks`); the simulation runs
 under the oracle with its calls' reserved panic code renamed (`SpillRename.lean`), where no
-derivation ends in that panic (`noClob_blocks`), so its escape is never taken.
+derivation ends in that panic (`noClob_blocks`), so its escape is never taken; the summary table
+holds of the renamed oracle's calls (`noRetSp_oCl`).  The argument is per function
+(`funcRef_of_funcSimSp`), so a function-level plain soundness that another kind's proof composes
+(`cfgCleanup_sound`, `aliasReject_sound`) follows from the same simulation.
 
-`coalesceCopies_stepSound` and `edgeSplit_stepSound` are the two kinds' instances.
+`coalesceCopies_stepSound` and `edgeSplit_stepSound` are the two kinds' instances here; the other
+kinds' are beside their simulations (`SpillBranchCanon.lean`, `SpillCfgCleanup.lean`,
+`SpillSchemas.lean`).
 -/
 
 namespace Fe.Sonatina.Steps
@@ -360,38 +365,6 @@ theorem noClob_blocks {o : Oracle} {f : Func} {inh : List Nat} {env : Env} {prev
     cases h
     exact noClob_body hbody hi rfl
 
-/-- A plain run of a function that ends is a run of `ExecSp`'s shape, with no reserve and the
-    oracle's graph as its calls. -/
-theorem embed_func (o : Oracle) {M' : Module} {name : String} {f' : Func}
-    (hf' : M'.func? name = some f') {args : List Val} {I' : ExecutionEnv} {w : World}
-    {r : Except (Exit World) (List Val × World)} (h : (runFuncO o c (some f') args).exec I' w = some r) :
-    SpRun (plainEnv M' c I') (oCl o I') [] name args w r := by
-  unfold runFuncO at h
-  rcases he : f'.blocks.head? with _ | e
-  · simp [he, stuck] at h
-  simp only [he, Fe.M.exec_bind] at h
-  rcases hb : (bind {} f'.params args).exec I' w with _ | (x | ⟨env, w₁⟩) <;> rw [hb] at h <;>
-    dsimp only at h
-  · cases h
-  · obtain ⟨_, hx⟩ := QuietM.bindEnv {} f'.params args I' w _ hb; cases hx
-  have hw₁ := QuietM.world (QuietM.bindEnv {} f'.params args) hb
-  subst w₁
-  exact ⟨f', e, env, hf', he, hb, embed_blocks o f' env none e.id I' w r h⟩
-
-/-- A run of `ExecSp`'s shape of a machine function, with no reserve and the oracle's graph as its
-    calls, is the function's plain run, in related worlds. -/
-theorem proj_func {o : Oracle} (hmono : o.Mono) (hoi : o.IntRet) {M : Module} {name : String}
-    {f : Func} (hf : M.func? name = some f) (hfm : f.machine = true) {args : List Val}
-    (hargs : IntVals args) {I' : ExecutionEnv} {w : World} {r : Except (Exit World) (List Val × World)}
-    (h : SpRun (plainEnv M c I') (oCl o I') [] name args w r) :
-    ResRel Eq (some r) ((runFuncO o c (some f) args).exec I' w) := by
-  obtain ⟨f₂, e, env, hf₂, he, hb, hr⟩ := h
-  obtain rfl : f₂ = f := Option.some.inj (hf₂.symm.trans hf)
-  have hint := returns_bind_int (fun _ _ h => by simp at h) hargs I' w env w hb
-  simp only [runFuncO, he, Fe.M.exec_bind]
-  rw [show (bind {} f₂.params args).exec I' w = some (.ok (env, w)) from hb]
-  exact proj_blocks hmono hoi hfm hr rfl hint w (WRel.refl w)
-
 /-- The renamed oracle's graph lifts to itself. -/
 theorem callLift_oCl {o : Oracle} (hmono : o.Mono) (hoi : o.IntRet) (I' : ExecutionEnv) :
     CallLift (oCl o I') (oCl o I') := by
@@ -420,35 +393,78 @@ theorem resRel_unrename {r' r r₀ : Except (Exit World) (List Val × World)}
 
 end plain
 
-/-- A step kind with a simulation against `ExecSp` is sound for plain runs under any oracle.  The
-    simulation runs under the oracle with its reserved panic code renamed (`SpillRename.lean`),
-    where its escape cannot be taken; the runs move to it and back. -/
-theorem stepSound_of_stepSp {k : StepKind} (h : StepSp k) : StepSound k := by
-  intro syms O M It fs hM hc o c _ hmono hoi _ name
-  rcases hf' : (stepOut M fs).func? name with _ | f'
-  · exact fun _ _ => Approx.stuck _
-  obtain ⟨f, -, hf, -⟩ := h syms O M It fs hM hc (plainEnv M c default) name f' hf'
-  rw [hf]
+/-- The renamed oracle never returns from a function the table claims does not return. -/
+theorem noRetSp_oCl {O : Option (List Summary)} {o : Oracle} (hnr : NoRetHolds O o)
+    (I' : ExecutionEnv) : NoRetSp O (oCl (renameOracle o) I') := by
+  intro inh g vs w vals w' hn hg
+  rw [oCl, renameOracle_exec] at hg
+  rcases hx : (o g vs).exec I' w with _ | r <;> rw [hx] at hg
+  · cases hg
+  rcases r with e | ⟨a, w₁⟩
+  · simp [renameRes] at hg
+  · exact hnr g vs hn I' w a w₁ hx
+
+/-- A function's simulation against `ExecSp` for every execution environment, every calls that lift
+    and of which the table `O` holds, gives its plain soundness under any oracle that approximates
+    itself, returns integers and never returns from a function the table claims does not return.  A
+    plain run under the renamed oracle is a derivation (`embed_blocks`); the simulation gives the
+    input's, which is no reserved panic (`noClob_blocks`) and is the input's plain run
+    (`proj_blocks`); the renaming is undone (`runFuncO_unrename`). -/
+theorem funcRef_of_funcSimSp {O : Option (List Summary)} {o : Oracle} (hmono : o.Mono)
+    (hoi : o.IntRet) (hnr : NoRetHolds O o) {m : Module} {c : Ctx} {f' f : Func}
+    (hfm : f.machine = true)
+    (h : ∀ I, ∃ R, ∀ Cl' Cl, CallLift Cl' Cl → NoRetSp O Cl →
+      FuncSimSp (plainEnv m c I) Cl' Cl f' f R) :
+    FuncRef o c (some f') (some f) := by
   intro args hargs I' w' w hw
   rcases hr' : (runFuncO o c (some f') args).exec I' w' with _ | r'
   · trivial
-  obtain ⟨f₂, R, hf₂, hF⟩ := h syms O M It fs hM hc (plainEnv M c I') name f' hf'
-  obtain rfl : f = f₂ := Option.some.inj (hf.symm.trans hf₂)
-  have hrun : SpRun { plainEnv M c I' with m := stepOut M fs } (oCl (renameOracle o) I') [] name
-      args w' (renameRes r') := embed_func (renameOracle o) hf' (runFuncO_rename o c _ args I' w' r' hr')
-  obtain ⟨r, hr, hres, -⟩ :=
-    (hF _ _ (callLift_oCl hmono.rename hoi.rename I')).run hf hf' hrun w hw hargs
-  have hnp : r ≠ .error (.panic spillClobbered) := by
-    obtain ⟨_, _, _, _, _, _, hd⟩ := hr
-    exact noClob_blocks hd rfl
-  have hp := proj_func hmono.rename hoi.rename hf (Module.machine_func (Module.wf_machine hM) hf)
-    hargs hr
+  obtain ⟨R, hF⟩ := h I'
+  obtain ⟨hpar, hsim, hstart⟩ :=
+    hF _ _ (callLift_oCl hmono.rename hoi.rename I') (noRetSp_oCl hnr I')
+  have hrn := runFuncO_rename o c _ args I' w' r' hr'
+  unfold runFuncO at hrn
+  rcases he' : f'.blocks.head? with _ | e'
+  · simp [he', stuck] at hrn
+  simp only [he', Fe.M.exec_bind] at hrn
+  rcases hb : (bind {} f'.params args).exec I' w' with _ | (x | ⟨env, w₁⟩) <;> rw [hb] at hrn <;>
+    dsimp only at hrn
+  · cases hrn
+  · obtain ⟨_, hx⟩ := QuietM.bindEnv {} f'.params args I' w' _ hb; cases hx
+  have hw₁ := QuietM.world (QuietM.bindEnv {} f'.params args) hb
+  subst w₁
+  have D := embed_blocks (m := m) (c := c) (renameOracle o) f' env none e'.id I' w' _ hrn
+  obtain ⟨e, he, hR⟩ := hstart e' he'
+  have hbw : (bind {} f.params args).exec I' w = some (.ok (env, w)) := by
+    rw [← hpar]; exact (bind_world hb).2 w
+  obtain ⟨out, hout, hres, -⟩ :=
+    SimSp.lift hsim D (env, none, e.id) w (hR args hargs I' w w env hbw) hw
+  have hnp : out ≠ .error (.panic spillClobbered) := noClob_blocks hout rfl
+  have hint := returns_bind_int (fun _ _ h => by simp at h) hargs I' w env w hbw
+  have hp := proj_blocks hmono.rename hoi.rename hfm hout rfl hint w (WRel.refl w)
+  have hrun : (runFuncO (renameOracle o) c (some f) args).exec I' w =
+      (runBlocksO (renameOracle o) c f env none e.id).exec I' w := by
+    simp only [runFuncO, he, Fe.M.exec_bind, hbw]
+  rw [← hrun] at hp
   rcases hx : (runFuncO (renameOracle o) c (some f) args).exec I' w with _ | r''
-  · rw [hx] at hp; rcases r with _ | _ <;> exact hp.elim
+  · rw [hx] at hp; rcases out with _ | _ <;> exact hp.elim
   rw [hx] at hp
   obtain ⟨r₀, hr₀, rfl⟩ := runFuncO_unrename o c _ args I' w r'' hx
   rw [hr₀]
   exact resRel_unrename hres hnp hp
+
+/-- A step kind with a simulation against `ExecSp` is sound for plain runs under any oracle. -/
+theorem stepSound_of_stepSp {k : StepKind} (h : StepSp k) : StepSound k := by
+  intro syms O M It fs hM hc o c hcs hmono hoi hnr name
+  rcases hf' : (stepOut M fs).func? name with _ | f'
+  · exact fun _ _ => Approx.stuck _
+  obtain ⟨f, -, hf, -⟩ := h syms O M It fs hM hc (plainEnv M c default) hcs name f' hf'
+  rw [hf]
+  refine funcRef_of_funcSimSp (m := M) hmono hoi hnr
+    (Module.machine_func (Module.wf_machine hM) hf) fun I => ?_
+  obtain ⟨f₂, R, hf₂, hF⟩ := h syms O M It fs hM hc (plainEnv M c I) hcs name f' hf'
+  obtain rfl : f = f₂ := Option.some.inj (hf.symm.trans hf₂)
+  exact ⟨R, hF⟩
 
 /-- `coalesce_copies` is sound for plain runs, from its simulation against `ExecSp`. -/
 theorem coalesceCopies_stepSound : StepSound .coalesceCopies := stepSound_of_stepSp coalesceCopies_stepSp

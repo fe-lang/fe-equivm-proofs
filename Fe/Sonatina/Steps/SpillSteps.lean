@@ -19,6 +19,13 @@ result, in worlds that agree up to the memory's length (`WRel`), or the panic `s
   output block ends as the input's run does, or reaches a state related to one the input's run
   reaches, and a derivation from there is a derivation from the start (`SimSp.lift`).
 - Functions a step leaves alone: `SimSp.refl`.
+- Combinators for the kinds' simulations: a statement both blocks run (`ExecSpBody.step_map`), a
+  statement the input runs alone (`cons_quiet`), a derivation split at a list boundary (`split`), a
+  block's body and terminator against the input's (`SimOut.of_body`, `SimOut.of_term`).
+- Calls to functions the summary table claims do not return (`NoRetSp`), which holds of `ExecSp` of
+  the module the table is checked against (`noRetSp_execSp`).
+- A record: within a pass every step answers calls by `ExecSp` of the pass input (`CallsBy`), and
+  C1 on `ExecSp` closes the pass (`CallsBy.execLift`), in contexts with the section's symbols.
 -/
 
 namespace Fe.Sonatina
@@ -762,25 +769,535 @@ theorem ExecSp.lift {E : SpEnv} {M' : Module}
         ⟨f₂, entry', env, hf₂, he', hp', hr'⟩ w hw hargs
       exact ⟨r, ExecSp.run hr, hres, hint⟩) h
 
+/-! ## Combinators for the kinds' simulations -/
+
+/-- The oracle that returns `vals` from every call: a call of an `ExecSp` derivation that returns
+    `vals` is its run, so a fact about every oracle's run of the statement holds of `vals`. -/
+def constO (vals : List Val) : Oracle := fun _ _ => pure vals
+
+theorem constO_intRet {vals : List Val} (h : IntVals vals) : (constO vals).IntRet :=
+  fun _ _ _ => Returns.pure h
+
+theorem _root_.Fe.Sonatina.Inst.mapOps_call {g : Operand → Operand} {i : Inst} {fn : String}
+    {args : List Operand} (h : i.mapOps g = .call fn args) : ∃ a0, i = .call fn a0 ∧ args = a0.map g := by
+  cases i <;> simp only [Inst.mapOps, reduceCtorEq, Inst.call.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  exact ⟨_, rfl, rfl⟩
+
+theorem _root_.Fe.Sonatina.Inst.mapOps_id (i : Inst) : i.mapOps id = i := by
+  cases i <;> simp [Inst.mapOps]
+
+theorem _root_.Fe.Sonatina.Stmt.mapOps_id (s : Stmt) : s.mapOps id = s := by
+  simp [Stmt.mapOps, Inst.mapOps_id]
+
+/-- An output statement `s.mapOps g` against the input's `s`, whose operands it reads with the same
+    values: the output's havocs before it move to the input, both run (a call by `CallLift`), and the
+    rest goes on from the results, of which every fact about every oracle's run of `s` holds. -/
+theorem ExecSpBody.step_map {E : SpEnv} {Cl' Cl : SpCallRel} (hcall : CallLift Cl' Cl)
+    {fn : String} {inh : List Nat} {g : Operand → Operand} {s : Stmt} {os is : List Stmt}
+    {e' e : Env} (hes : EnvSub e' e) (hint : EnvInt e) (hmach : s.inst.machine = true)
+    (hmach' : (s.mapOps g).inst.machine = true)
+    (hcong : ∀ a ∈ s.inst.args, opVal e (g a) = opVal e a) {Q : Env → Env → Prop}
+    (hk : ∀ (vals : List Val) (w₂' w₂ : World) (out' : Except (Exit World) (Env × World)),
+      IntVals vals → s.dsts.length = vals.length →
+      (∀ P : List Val → Prop, (∀ o : Oracle, o.IntRet → Returns P (runStmtO o E.c e s)) → P vals) →
+      (∀ P : List Val → Prop,
+        (∀ o : Oracle, o.IntRet → Returns P (runStmtO o E.c e' (s.mapOps g))) → P vals) →
+      WRel w₂' w₂ → ExecSpBody E Cl' fn inh ((s.dsts.zip vals).foldl bindStep e') os w₂' out' →
+      ∃ out, ExecSpBody E Cl fn inh ((s.dsts.zip vals).foldl bindStep e) is w₂ out ∧
+        SpResV Q out' out)
+    {w' w : World} (hw : WRel w' w) {out' : Except (Exit World) (Env × World)}
+    (D : ExecSpBody E Cl' fn inh e' (s.mapOps g :: os) w' out') :
+    ∃ out, ExecSpBody E Cl fn inh e (s :: is) w out ∧ SpResV Q out' out := by
+  by_cases hc : ∀ fn' args, s.inst ≠ .call fn' args
+  · have hc' : ∀ fn' args, (s.mapOps g).inst ≠ .call fn' args := fun fn' args h => by
+      obtain ⟨a0, h0, -⟩ := Inst.mapOps_call h
+      exact hc _ _ h0
+    obtain ⟨w1, hv, hcase⟩ := ExecSpBody.cons_nc D hc'
+    obtain ⟨w1i, hvi, hw1⟩ := WRel.havoc hw hv
+    have h1 := (Approx.runInst hes (c' := E.c) (c := E.c) rfl _ hmach') E.I w1 w1i hw1
+    have hrm : runInst E.c e (s.mapOps g).inst = runInst E.c e s.inst := runInst_mapOps E.c _ hcong
+    rw [hrm] at h1
+    rcases hcase with ⟨vals, w2, env₂', hr', hk', hb', D'⟩ | ⟨ex, hr', rfl⟩ |
+      ⟨vals, w2, hr', hnk, rfl⟩
+    · rw [hr'] at h1
+      rcases hx : (runInst E.c e s.inst).exec E.I w1i with _ | (_ | ⟨vals₂, w2i⟩) <;>
+        rw [hx] at h1
+      · exact h1.elim
+      · exact h1.elim
+      obtain ⟨rfl, hw2⟩ := h1
+      have hiv := returns_runInst hint E.c s.inst hmach E.I _ _ _ hx
+      obtain ⟨hl, rfl, -⟩ := bind_ok_spec hb'
+      have hret : ∀ P : List Val → Prop,
+          (∀ o : Oracle, o.IntRet → Returns P (runStmtO o E.c e s)) → P vals := fun P hP =>
+        hP (constO vals) (constO_intRet hiv) E.I w1i vals w2i (by rw [runStmtO_inst hc]; exact hx)
+      have hret' : ∀ P : List Val → Prop,
+          (∀ o : Oracle, o.IntRet → Returns P (runStmtO o E.c e' (s.mapOps g))) → P vals :=
+        fun P hP => hP (constO vals) (constO_intRet hiv) E.I w1 vals w2 (by
+          rw [runStmtO_inst hc']; exact hr')
+      obtain ⟨out, hout, hres⟩ := hk vals w2 w2i out' hiv hl hret hret' hw2 D'
+      exact ⟨out, .havoc hvi (.step hc hx (Kept.wrel hw1 hw2 hk') (bind_exec_of hl) hout), hres⟩
+    · rw [hr'] at h1
+      rcases hx : (runInst E.c e s.inst).exec E.I w1i with _ | (ey | ⟨vals₂, w2i⟩) <;>
+        rw [hx] at h1
+      · exact h1.elim
+      · exact ⟨_, .havoc hvi (.exit hc hx), Or.inr h1⟩
+      · exact h1.elim
+    · rw [hr'] at h1
+      rcases hx : (runInst E.c e s.inst).exec E.I w1i with _ | (_ | ⟨vals₂, w2i⟩) <;>
+        rw [hx] at h1
+      · exact h1.elim
+      · exact h1.elim
+      exact ⟨_, .havoc hvi (.clobber hc hx (Kept.wrel_not hw1 h1.2 hnk)), SpResV.panic _⟩
+  · push Not at hc
+    obtain ⟨fn', args, hi⟩ := hc
+    have hi' : (s.mapOps g).inst = .call fn' (args.map g) := by
+      simp only [Stmt.mapOps, hi, Inst.mapOps]
+    have hcg : ∀ a ∈ args, opVal e (g a) = opVal e a := fun a ha =>
+      hcong a (by rw [hi]; exact ha)
+    have hmap : (args.map g).mapM (evalOperand e) = args.mapM (evalOperand e) :=
+      mapM_map_eq fun a ha => (ev_congr (hcg a ha)).1
+    obtain ⟨w1, hv, hcase⟩ := ExecSpBody.cons_call D hi'
+    obtain ⟨w1i, hvi, hw1⟩ := WRel.havoc hw hv
+    have hargs : ∀ {vs : List Val}, ((args.map g).mapM (evalOperand e')).exec E.I w1 =
+        some (.ok (vs, w1)) → (args.mapM (evalOperand e)).exec E.I w1i = some (.ok (vs, w1i)) ∧
+          IntVals vs := fun ha => by
+      have h1 := (Approx.mapM' (Approx.evalOperand hes) (args.map g)) E.I w1 w1i hw1
+      rw [ha, hmap] at h1
+      rcases hx : (args.mapM (evalOperand e)).exec E.I w1i with _ | (_ | ⟨vs₂, w₂⟩) <;>
+        rw [hx] at h1
+      · exact h1.elim
+      · exact h1.elim
+      obtain ⟨rfl, -⟩ := h1
+      obtain rfl := QuietM.world (QuietM.mapM (QuietM.evalOperand e) args) hx
+      exact ⟨rfl, returns_evalOperands hint args E.I _ _ _ hx⟩
+    rcases hcase with ⟨vs, vals, ws, w2, env₂', ha, hws, hdis, hg, hb', D'⟩ |
+      ⟨vs, ws, ex, ha, hws, hdis, hg, rfl⟩
+    · obtain ⟨hxa, hvsi⟩ := hargs ha
+      obtain ⟨r, hr, hres, hintr⟩ := hcall _ _ _ _ _ hg _ hw1 hvsi
+      rcases hres with rfl | hres
+      · exact ⟨_, .havoc hvi (.callExit hi hxa hws hdis hr), SpResV.panic _⟩
+      rcases r with ex | ⟨vals₂, w2i⟩
+      · exact hres.elim
+      obtain ⟨rfl, hw2⟩ := hres
+      have hiv := hintr _ _ rfl
+      obtain ⟨hl, rfl, -⟩ := bind_ok_spec hb'
+      have hret : ∀ P : List Val → Prop,
+          (∀ o : Oracle, o.IntRet → Returns P (runStmtO o E.c e s)) → P vals := fun P hP =>
+        hP (constO vals) (constO_intRet hiv) E.I w1i vals w1i (by
+          simp only [runStmtO, hi, Fe.M.exec_bind, hxa, constO, Fe.M.exec_pure])
+      have hret' : ∀ P : List Val → Prop,
+          (∀ o : Oracle, o.IntRet → Returns P (runStmtO o E.c e' (s.mapOps g))) → P vals :=
+        fun P hP => hP (constO vals) (constO_intRet hiv) E.I w1 vals w1 (by
+          simp only [runStmtO, hi', Fe.M.exec_bind, ha, constO, Fe.M.exec_pure])
+      obtain ⟨out, hout, hres⟩ := hk vals w2 w2i out' hiv hl hret hret' hw2 D'
+      exact ⟨out, .havoc hvi (.call hi hxa hws hdis hr (bind_exec_of hl) hout), hres⟩
+    · obtain ⟨hxa, hvsi⟩ := hargs ha
+      obtain ⟨r, hr, hres, -⟩ := hcall _ _ _ _ _ hg _ hw1 hvsi
+      rcases hres with rfl | hres
+      · exact ⟨_, .havoc hvi (.callExit hi hxa hws hdis hr), SpResV.panic _⟩
+      rcases r with ey | ⟨vals₂, w2i⟩
+      · exact ⟨_, .havoc hvi (.callExit hi hxa hws hdis hr), Or.inr hres⟩
+      · exact hres.elim
+
+/-- A derivation of a function depends on its name only through its reserve. -/
+theorem ExecSpBody.rename {E : SpEnv} {Cl : SpCallRel} {fn fn' : String} (h : E.Res fn = E.Res fn')
+    {inh : List Nat} {env : Env} {ss : List Stmt} {w : World}
+    {out : Except (Exit World) (Env × World)} (D : ExecSpBody E Cl fn inh env ss w out) :
+    ExecSpBody E Cl fn' inh env ss w out :=
+  match D with
+  | .nil => .nil
+  | .havoc hv h' => .havoc (h ▸ hv) (ExecSpBody.rename h h')
+  | .step hc hr hk hb h' => .step hc hr (h ▸ hk) hb (ExecSpBody.rename h h')
+  | .exit hc hr => .exit hc hr
+  | .clobber hc hr hk => .clobber hc hr (h ▸ hk)
+  | .call hi ha hws hdis hg hb h' => .call hi ha (h ▸ hws) hdis hg hb (ExecSpBody.rename h h')
+  | .callExit hi ha hws hdis hg => .callExit hi ha (h ▸ hws) hdis hg
+
+/-- The input alone through a statement that is no call and leaves the world as it was. -/
+theorem ExecSpBody.cons_quiet {E : SpEnv} {Cl : SpCallRel} {fn : String} {inh : List Nat}
+    {s : Stmt} {is : List Stmt} {e : Env} {vals : List Val} {w : World}
+    {out : Except (Exit World) (Env × World)} (hc : ∀ g args, s.inst ≠ .call g args)
+    (hr : (runInst E.c e s.inst).exec E.I w = some (.ok (vals, w)))
+    (hl : s.dsts.length = vals.length)
+    (D : ExecSpBody E Cl fn inh ((s.dsts.zip vals).foldl bindStep e) is w out) :
+    ExecSpBody E Cl fn inh e (s :: is) w out :=
+  .step hc hr (Kept.refl _ _) (bind_exec_of hl) D
+
+/-- A derivation over `xs ++ ys`: one over `xs`, then, if it ends `ok`, one over `ys`. -/
+theorem ExecSpBody.split' {E : SpEnv} {Cl : SpCallRel} {fn : String} {inh : List Nat} {env : Env}
+    {ss0 : List Stmt} {w : World} {out : Except (Exit World) (Env × World)}
+    (D : ExecSpBody E Cl fn inh env ss0 w out) :
+    ∀ (xs ys : List Stmt), ss0 = xs ++ ys →
+      ∃ mid, ExecSpBody E Cl fn inh env xs w mid ∧
+        match mid with
+        | .error x => out = .error x
+        | .ok (e₂, w₂) => ExecSpBody E Cl fn inh e₂ ys w₂ out :=
+  match D with
+  | .nil => fun xs ys h => by
+    obtain ⟨rfl, rfl⟩ := List.append_eq_nil_iff.mp h.symm
+    exact ⟨_, .nil, .nil⟩
+  | .havoc hv h => fun xs ys hss => by
+    cases xs with
+    | nil => subst hss; exact ⟨_, .nil, .havoc hv h⟩
+    | cons x xs =>
+      obtain ⟨mid, h1, h2⟩ := ExecSpBody.split' h (x :: xs) ys hss
+      exact ⟨mid, .havoc hv h1, h2⟩
+  | .step hc hr hk hb h => fun xs ys hss => by
+    cases xs with
+    | nil => subst hss; exact ⟨_, .nil, .step hc hr hk hb h⟩
+    | cons x xs =>
+      rw [List.cons_append] at hss
+      have hc' := List.cons.inj hss
+      obtain ⟨mid, h1, h2⟩ := ExecSpBody.split' h xs ys hc'.2
+      obtain rfl := hc'.1
+      exact ⟨mid, .step hc hr hk hb h1, h2⟩
+  | .exit hc hr => fun xs ys hss => by
+    cases xs with
+    | nil => subst hss; exact ⟨_, .nil, .exit hc hr⟩
+    | cons x xs =>
+      rw [List.cons_append] at hss
+      obtain rfl := (List.cons.inj hss).1
+      exact ⟨_, .exit hc hr, rfl⟩
+  | .clobber hc hr hk => fun xs ys hss => by
+    cases xs with
+    | nil => subst hss; exact ⟨_, .nil, .clobber hc hr hk⟩
+    | cons x xs =>
+      rw [List.cons_append] at hss
+      obtain rfl := (List.cons.inj hss).1
+      exact ⟨_, .clobber hc hr hk, rfl⟩
+  | .call hi ha hws hdis hg hb h => fun xs ys hss => by
+    cases xs with
+    | nil => subst hss; exact ⟨_, .nil, .call hi ha hws hdis hg hb h⟩
+    | cons x xs =>
+      rw [List.cons_append] at hss
+      have hc' := List.cons.inj hss
+      obtain ⟨mid, h1, h2⟩ := ExecSpBody.split' h xs ys hc'.2
+      obtain rfl := hc'.1
+      exact ⟨mid, .call hi ha hws hdis hg hb h1, h2⟩
+  | .callExit hi ha hws hdis hg => fun xs ys hss => by
+    cases xs with
+    | nil => subst hss; exact ⟨_, .nil, .callExit hi ha hws hdis hg⟩
+    | cons x xs =>
+      rw [List.cons_append] at hss
+      obtain rfl := (List.cons.inj hss).1
+      exact ⟨_, .callExit hi ha hws hdis hg, rfl⟩
+
+theorem ExecSpBody.split {E : SpEnv} {Cl : SpCallRel} {fn : String} {inh : List Nat} {env : Env}
+    {xs ys : List Stmt} {w : World} {out : Except (Exit World) (Env × World)}
+    (D : ExecSpBody E Cl fn inh env (xs ++ ys) w out) :
+    ∃ mid, ExecSpBody E Cl fn inh env xs w mid ∧
+      match mid with
+      | .error x => out = .error x
+      | .ok (e₂, w₂) => ExecSpBody E Cl fn inh e₂ ys w₂ out :=
+  ExecSpBody.split' D xs ys rfl
+
+/-- The input's run once the body of its block `b` (`ib`) ends in `ob`: the terminator, then on. -/
+def AfterBody (E : SpEnv) (Cl : SpCallRel) (f : Func) (inh : List Nat) (b : Nat) (ib : Block) :
+    Except (Exit World) (Env × World) → Except (Exit World) (List Val × World) → Prop
+  | .error x, out => out = .error x
+  | .ok (env₂, w₂), out => ∃ r, (runTerm env₂ ib.term).exec E.I w₂ = some r ∧
+      match r with
+      | .error x => out = .error x
+      | .ok (.done v, w₃) => out = .ok (v, w₃)
+      | .ok (.goto env₃ d, w₃) => ExecSpBlocks E Cl f inh env₃ (some b) d w₃ out
+
+/-- A block's entry, a body derivation and what follows it are a run from the block's state. -/
+theorem spFrom_of_body {E : SpEnv} {Cl : SpCallRel} {f : Func} {inh : List Nat} {env : Env}
+    {prev : Option Nat} {b : Nat} {ib : Block} {e₁ : Env} {w : World}
+    {ob : Except (Exit World) (Env × World)} {out : Except (Exit World) (List Val × World)}
+    (hib : f.block? b = some ib) (he : (enter env prev ib).exec E.I w = some (.ok (e₁, w)))
+    (hbody : ExecSpBody E Cl f.name inh e₁ ib.body w ob) (ha : AfterBody E Cl f inh b ib ob out) :
+    SpFrom E Cl f inh (env, prev, b) w out := by
+  rcases ob with x | ⟨env₂, w₂⟩
+  · cases ha; exact .bodyExit hib he hbody
+  · obtain ⟨r, hr, hm⟩ := ha
+    rcases r with x | ⟨n, w₃⟩
+    · cases hm; exact .termExit hib he hbody hr
+    · obtain ⟨rfl, hn⟩ := runTerm_okQ env₂ ib.term E.I w₂ n w₃ hr
+      cases n with
+      | goto env₃ d =>
+        obtain rfl := hn env₃ d rfl
+        exact .goto hib he hbody hr hm
+      | done v =>
+        cases hm
+        exact .done hib he hbody hr
+
+/-- What the input's run, which `P` says how may end, gives for an output block's outcome `r'`: the
+    panic, an end like the block's, or a state related to the block's next one from which every
+    derivation is one `P` allows.  `SimStepSp` is the instance of `P` the input's run from a state. -/
+def SimOut (E : SpEnv) (Cl : SpCallRel) (f : Func) (R : BState → BState → Prop) (id' : Nat)
+    (inh : List Nat) (P : Except (Exit World) (List Val × World) → Prop)
+    (r' : Except (Exit World) (Next × World)) : Prop :=
+  P (.error (.panic spillClobbered)) ∨
+    match r' with
+    | .error e' => ∃ e, P (.error e) ∧ ExitRel e' e
+    | .ok (.done v, w₁') => ∃ w₁, P (.ok (v, w₁)) ∧ WRel w₁' w₁ ∧ IntVals v
+    | .ok (.goto env d, w₁') => ∃ t w₁,
+        (∀ out, SpFrom E Cl f inh t w₁ out → P out) ∧ R (env, some id', d) t ∧ WRel w₁' w₁
+
+theorem SimOut.mono {E : SpEnv} {Cl : SpCallRel} {f : Func} {R : BState → BState → Prop}
+    {id' : Nat} {inh : List Nat} {P P' : Except (Exit World) (List Val × World) → Prop}
+    {r' : Except (Exit World) (Next × World)} (h : SimOut E Cl f R id' inh P r')
+    (hP : ∀ out, P out → P' out) : SimOut E Cl f R id' inh P' r' := by
+  rcases h with h | h
+  · exact Or.inl (hP _ h)
+  right
+  rcases r' with e' | ⟨n, w₁'⟩
+  · obtain ⟨e, he, hx⟩ := h; exact ⟨e, hP _ he, hx⟩
+  cases n with
+  | done v => obtain ⟨w₁, h1, h2, h3⟩ := h; exact ⟨w₁, hP _ h1, h2, h3⟩
+  | goto env d =>
+    obtain ⟨t, w₁, h1, h2, h3⟩ := h
+    exact ⟨t, w₁, fun out ho => hP _ (h1 out ho), h2, h3⟩
+
+/-- How a block ends from its body's outcome: an exit is the block's, else its terminator runs. -/
+def TermOut (I : ExecutionEnv) (t : Term) :
+    Except (Exit World) (Env × World) → Except (Exit World) (Next × World) → Prop
+  | .error x, r => r = .error x
+  | .ok (env, w), r => (runTerm env t).exec I w = some r
+
+/-- A block: the input's body derivation related to the output's, and each outcome of the output's
+    terminator from related end states matched by the input's terminator and what follows. -/
+theorem SimOut.of_body {E : SpEnv} {Cl : SpCallRel} {f : Func} {R : BState → BState → Prop}
+    {id' : Nat} {inh : List Nat} {b : Nat} {ib : Block} {e₁ : Env} {w : World}
+    {P : Except (Exit World) (List Val × World) → Prop}
+    (hP : ∀ ob out, ExecSpBody E Cl f.name inh e₁ ib.body w ob → AfterBody E Cl f inh b ib ob out →
+      P out)
+    {Q : Env → Env → Prop} {out' out : Except (Exit World) (Env × World)}
+    (hbody : ExecSpBody E Cl f.name inh e₁ ib.body w out) (hres : SpResV Q out' out)
+    {t' : Term} {r' : Except (Exit World) (Next × World)} (hout' : TermOut E.I t' out' r')
+    (hterm : ∀ env₂' env₂ w₂' w₂ r', Q env₂' env₂ → WRel w₂' w₂ →
+      (runTerm env₂' t').exec E.I w₂' = some r' →
+      SimOut E Cl f R id' inh (AfterBody E Cl f inh b ib (.ok (env₂, w₂))) r') :
+    SimOut E Cl f R id' inh P r' := by
+  rcases hres with rfl | hres
+  · exact Or.inl (hP _ _ hbody rfl)
+  rcases out' with x' | ⟨env₂', w₂'⟩ <;> rcases out with x | ⟨env₂, w₂⟩
+  · simp only [TermOut] at hout' hres
+    subst hout'
+    exact Or.inr ⟨x, hP _ _ hbody rfl, hres⟩
+  · exact hres.elim
+  · exact hres.elim
+  · simp only [TermOut] at hout' hres
+    exact (hterm _ _ _ _ _ hres.1 hres.2 hout').mono fun o h => hP _ _ hbody h
+
+/-- The terminators: the output's approximated by the input's, each output target related to a
+    state that a jump of the input to its target reaches. -/
+theorem SimOut.of_term {E : SpEnv} {Cl : SpCallRel} {f : Func} {R : BState → BState → Prop}
+    {id' : Nat} {inh : List Nat} {b : Nat} {ib : Block} {env₂' env₂ : Env} {w₂' w₂ : World}
+    (hw : WRel w₂' w₂) {t' : Term} {T : Nat → Nat → Prop}
+    (happ : Approx (NextTgt (fun a c => a = env₂' ∧ c = env₂) T) (runTerm env₂' t')
+      (runTerm env₂ ib.term))
+    (hint : EnvInt env₂) {S : Next → Prop} (hS : Returns S (runTerm env₂ ib.term))
+    (hgoto : ∀ d' d, T d' d → S (.goto env₂ d) → d ∈ ib.term.succs → ∃ t,
+      (∀ w₃ out, SpFrom E Cl f inh t w₃ out → ExecSpBlocks E Cl f inh env₂ (some b) d w₃ out) ∧
+        R (env₂', some id', d') t)
+    {r' : Except (Exit World) (Next × World)} (hr' : (runTerm env₂' t').exec E.I w₂' = some r') :
+    SimOut E Cl f R id' inh (AfterBody E Cl f inh b ib (.ok (env₂, w₂))) r' := by
+  have h := (Approx.strengthen (Approx.strengthen happ hS) (returns_runTerm hint ib.term)) E.I w₂'
+    w₂ hw
+  rw [hr'] at h
+  rcases hx : (runTerm env₂ ib.term).exec E.I w₂ with _ | (ey | ⟨n, w₃⟩) <;> rw [hx] at h
+  · rcases r' with _ | _ <;> exact h.elim
+  · rcases r' with e' | _
+    · exact Or.inr ⟨ey, ⟨_, hx, rfl⟩, h⟩
+    · exact h.elim
+  rcases r' with e' | ⟨n', w₃'⟩
+  · exact h.elim
+  obtain ⟨⟨⟨hn, hs⟩, hok⟩, hw₃⟩ := h
+  right
+  rcases n' with ⟨ea, d'⟩ | v' <;> rcases n with ⟨eb, d⟩ | v <;> simp only [NextTgt] at hn
+  · obtain ⟨⟨rfl, rfl⟩, hT⟩ := hn
+    obtain ⟨-, hd⟩ := hok
+    obtain ⟨t, hpre, hR⟩ := hgoto d' d hT hs hd
+    exact ⟨t, w₃, fun out hs => ⟨_, hx, hpre w₃ out hs⟩, hR, hw₃⟩
+  · subst hn
+    exact ⟨w₃, ⟨_, hx, rfl⟩, hw₃, hok⟩
+
+/-- Entering a block against the input's, from an approximation of the two entries. -/
+theorem enter_of_approx {S : Env → Env → Prop} {env' env : Env} {prev' prev : Option Nat}
+    {ob ib : Block} (h : Approx S (enter env' prev' ob) (enter env prev ib)) {I : ExecutionEnv}
+    {w' w : World} (hw : WRel w' w) {e₁' : Env}
+    (he' : (enter env' prev' ob).exec I w' = some (.ok (e₁', w'))) :
+    ∃ e₁, (enter env prev ib).exec I w = some (.ok (e₁, w)) ∧ S e₁' e₁ := by
+  have h1 := h I w' w hw
+  rw [he'] at h1
+  rcases hx : (enter env prev ib).exec I w with _ | (_ | ⟨e₁, w₁⟩) <;> rw [hx] at h1
+  · exact h1.elim
+  · exact h1.elim
+  obtain rfl := QuietM.world (QuietM.enter env prev ib) hx
+  exact ⟨e₁, rfl, h1.1⟩
+
+/-! ## Calls to functions claimed not to return -/
+
+/-- Calls by `Cl` never return from a function the table `O` claims does not return. -/
+def NoRetSp (O : Option (List Summary)) (Cl : SpCallRel) : Prop :=
+  ∀ inh g vs w vals w', noRet O g = true → ¬ Cl inh g vs w (.ok (vals, w'))
+
+theorem callsNoRet_call {O : Option (List Summary)} {s : Stmt} (h : callsNoRet O s = true) :
+    ∃ g args, s.inst = .call g args ∧ noRet O g = true := by
+  unfold callsNoRet at h
+  split at h
+  · next g args hi => exact ⟨g, args, hi, h⟩
+  · cases h
+
+/-- Statements with a call to a function claimed not to return do not end `ok`. -/
+theorem ExecSpBody.noRet {E : SpEnv} {Cl : SpCallRel} {O : Option (List Summary)}
+    (hnr : NoRetSp O Cl) {fn : String} {inh : List Nat} {env : Env} {ss : List Stmt} {w : World}
+    {out : Except (Exit World) (Env × World)} (D : ExecSpBody E Cl fn inh env ss w out) :
+    (∃ s ∈ ss, callsNoRet O s = true) → ∀ e₂ w₂, out ≠ .ok (e₂, w₂) :=
+  match D with
+  | .nil => fun ⟨_, hm, _⟩ => nomatch hm
+  | .havoc _ h => ExecSpBody.noRet hnr h
+  | .step (s := s) hc _ _ _ h => fun ⟨s', hs', hn⟩ => by
+    rcases List.mem_cons.mp hs' with rfl | hm
+    · obtain ⟨g, args, hi, -⟩ := callsNoRet_call hn
+      exact absurd hi (hc g args)
+    · exact ExecSpBody.noRet hnr h ⟨s', hm, hn⟩
+  | .exit _ _ => fun _ _ _ h => by cases h
+  | .clobber _ _ _ => fun _ _ _ h => by cases h
+  | .call (s := s) hi _ _ _ hg _ h => fun ⟨s', hs', hn⟩ => by
+    rcases List.mem_cons.mp hs' with rfl | hm
+    · obtain ⟨g, args, hi', hng⟩ := callsNoRet_call hn
+      rw [hi] at hi'
+      cases hi'
+      exact absurd hg (hnr _ _ _ _ _ _ hng)
+    · exact ExecSpBody.noRet hnr h ⟨s', hm, hn⟩
+  | .callExit _ _ _ _ _ => fun _ _ _ h => by cases h
+
+/-- A terminator that is no `return` goes to one of its targets, in its environment. -/
+theorem returns_runTerm_live (env : Env) (t : Term) :
+    Returns (fun n => t.isRet = false → ∃ d, n = .goto env d ∧ d ∈ t.succs) (runTerm env t) := by
+  cases t with
+  | jump d => exact Returns.pure fun _ => ⟨d, rfl, List.mem_singleton_self _⟩
+  | br c nz z =>
+    unfold runTerm
+    refine Returns.bind_any fun x => ?_
+    rcases x with ⟨_, v⟩
+    exact Returns.pure fun _ => ⟨_, rfl, by split <;> simp [Term.succs]⟩
+  | brTable s d cases =>
+    unfold runTerm
+    refine Returns.bind_any fun x => ?_
+    rcases x with ⟨_, v⟩
+    dsimp only
+    refine Returns.bind (Returns.mapM (P := fun p => p.2 ∈ cases.map (·.2)) fun cse hc => ?_)
+      fun vals hvals => ?_
+    · rcases cse with ⟨o, dest⟩
+      exact Returns.bind_any fun _ => Returns.pure (List.mem_map_of_mem hc)
+    · split
+      · next dest hdest =>
+        refine Returns.pure fun _ => ⟨dest, rfl, ?_⟩
+        simp only [Term.succs, List.mem_append]
+        revert hdest
+        cases hf : (vals.find? (·.1 == v)).map (·.2) with
+        | none =>
+          intro hdest
+          have h' : d = some dest := hdest
+          exact Or.inl (by simp [h'])
+        | some x =>
+          intro hdest
+          have h' : x = dest := Option.some.inj hdest
+          subst h'
+          obtain ⟨p, hp, rfl⟩ := Option.map_eq_some_iff.mp hf
+          exact Or.inr (hvals p (List.mem_of_find?_eq_some hp))
+      · exact Returns.stuck _
+  | ret vs => exact fun _ _ _ _ _ h => by simp [Term.isRet] at h
+  | evmReturn a l => unfold runTerm; returns_auto
+  | evmRevert a l => unfold runTerm; returns_auto
+  | evmStop => unfold runTerm; returns_auto
+  | evmInvalid => unfold runTerm; returns_auto
+  | evmSelfDestruct a => unfold runTerm; returns_auto
+  | unreachable => unfold runTerm; returns_auto
+
+/-- A block of the live set of a function that passes `noRetOk`: cut by a call claimed not to
+    return, or no `return`, with every target in the live set. -/
+theorem noRetOk_block {O : Option (List Summary)} {f : Func} (hok : noRetOk O f = true) {id : Nat}
+    (hid : ((liveSet O f).find? id).isSome = true) {b : Block} (hb : f.block? id = some b) :
+    cut O b = true ∨
+      (b.term.isRet = false ∧ ∀ s ∈ b.term.succs, ((liveSet O f).find? s).isSome = true) := by
+  have hmem := List.mem_of_find?_eq_some hb
+  have hbid : b.id = id := by simpa using List.find?_some hb
+  unfold noRetOk at hok
+  cases he : f.blocks.head? with
+  | none => rw [List.head?_eq_none_iff] at he; rw [he] at hmem; cases hmem
+  | some e =>
+  rw [he] at hok
+  simp only [Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, Option.isNone_iff_eq_none,
+    Bool.not_eq_true'] at hok
+  rcases hok.2 b hmem with (hr | hc) | ⟨hnr, hs⟩
+  · rw [← hbid, hr] at hid; cases hid
+  · exact Or.inl hc
+  · exact Or.inr ⟨hnr, fun s hs' => hs s hs'⟩
+
+/-- From a block of the live set of a function that passes `noRetOk`, no derivation returns. -/
+theorem noRet_blocks {E : SpEnv} {Cl : SpCallRel} {O : Option (List Summary)} (hnr : NoRetSp O Cl)
+    {f : Func} (hok : noRetOk O f = true) {inh : List Nat} {env : Env} {prev : Option Nat}
+    {id : Nat} {w : World} {out : Except (Exit World) (List Val × World)}
+    (D : ExecSpBlocks E Cl f inh env prev id w out) :
+    ((liveSet O f).find? id).isSome = true → ∀ vals w', out ≠ .ok (vals, w') :=
+  match D with
+  | .goto hb _ hbody ht h => fun hid => by
+    rcases noRetOk_block hok hid hb with hc | ⟨hnr', hs⟩
+    · exact fun _ _ _ => ExecSpBody.noRet hnr hbody (cut_call hc) _ _ rfl
+    · obtain ⟨d, hd, hds⟩ := (returns_runTerm_live _ _) E.I _ _ _ ht hnr'
+      cases hd
+      exact noRet_blocks hnr hok h (hs _ hds)
+  | .done hb _ hbody ht => fun hid => by
+    rcases noRetOk_block hok hid hb with hc | ⟨hnr', -⟩
+    · exact fun _ _ _ => ExecSpBody.noRet hnr hbody (cut_call hc) _ _ rfl
+    · obtain ⟨d, hd, -⟩ := (returns_runTerm_live _ _) E.I _ _ _ ht hnr'
+      cases hd
+  | .termExit _ _ _ _ => fun _ _ _ h => by cases h
+  | .bodyExit _ _ _ => fun _ _ _ h => by cases h
+
+/-- The table holds of the runs of the module it is checked against: by induction on `ExecSp`, a
+    function claimed not to return reaches no `return`, cutting paths at calls to claimed-noreturn
+    functions (`noRetOk`), which do not return by the induction. -/
+theorem noRetSp_execSp {O : Option (List Summary)} {E : SpEnv} (h : SummariesOk O E.m = true) :
+    NoRetSp O (ExecSp E) := by
+  intro inh g vs w vals w' hn hx
+  refine ExecSp.induction (E := E)
+    (P := fun _ g _ _ r => noRet O g = true → ∀ vals w', r ≠ .ok (vals, w'))
+    (fun inh g vs w r hr => ?_) hx hn vals w' rfl
+  intro hn
+  obtain ⟨f, e, env, hf, he, -, hd⟩ := hr
+  have hok : noRetOk O f = true := by
+    have hfn : f.name = g := by simpa using List.find?_some hf
+    have := List.all_eq_true.mp h f (List.mem_of_find?_eq_some hf)
+    rw [hfn, hn] at this
+    simpa using this
+  have hent : ((liveSet O f).find? e.id).isSome = true := by
+    have := hok
+    unfold noRetOk at this
+    rw [he] at this
+    simp only [Bool.and_eq_true] at this
+    exact this.1
+  exact noRet_blocks (fun _ _ _ _ _ _ hng hP => hP hng _ _ rfl) hok hd hent
+
 /-! ## A step -/
 
 /-- A step kind whose accepted steps have, for each function of the output module, an input
-    function of its name that simulates it, in any context, for any calls. -/
+    function of its name that simulates it, in any context with the section's symbols, for any calls
+    of which the step's summary table holds. -/
 def StepSp (k : StepKind) : Prop :=
   ∀ (syms : List String) (O : Option (List Summary)) (M : Module) (I : IdTab)
     (fs : List FuncStep), M.wf syms = true → checkStep k syms O M I fs = true →
-    ∀ (E : SpEnv) (name : String) (f' : Func), (stepOut M fs).func? name = some f' →
-      ∃ f R, M.func? name = some f ∧ ∀ Cl' Cl, CallLift Cl' Cl → FuncSimSp E Cl' Cl f' f R
+    ∀ (E : SpEnv), E.c.Has syms → ∀ (name : String) (f' : Func),
+      (stepOut M fs).func? name = some f' →
+      ∃ f R, M.func? name = some f ∧
+        ∀ Cl' Cl, CallLift Cl' Cl → NoRetSp O Cl → FuncSimSp E Cl' Cl f' f R
 
 /-- A step kind whose check of each function gives a simulation, with the other functions
     simulated by themselves, is a `StepSp`. -/
 theorem StepSp.of_func {k : StepKind}
     (h : ∀ (O : Option (List Summary)) (sig : Sigs) (syms : List String) (E : SpEnv) (f : Func)
       (ids : Option (List (List Nat))) (s : FuncSnap) (F : Schemas.StepFacts),
-      f.wf sig syms = true → checkFunc k O f ids s F = true → s.func.name = f.name →
-      ∃ R, ∀ Cl' Cl, CallLift Cl' Cl → FuncSimSp E Cl' Cl s.func f R) :
+      E.c.Has syms → f.wf sig syms = true → checkFunc k O f ids s F = true →
+      s.func.name = f.name →
+      ∃ R, ∀ Cl' Cl, CallLift Cl' Cl → NoRetSp O Cl → FuncSimSp E Cl' Cl s.func f R) :
     StepSp k := by
-  intro syms O M I fs hM hc E name f' hf'
+  intro syms O M I fs hM hc E hE name f' hf'
   rw [stepOut, Module.update_func?] at hf'
   cases hg : M.func? name with
   | none => rw [hg] at hf'; cases hf'
@@ -788,39 +1305,23 @@ theorem StepSp.of_func {k : StepKind}
     rw [hg] at hf'
     simp only [Option.map_some, Option.some.injEq] at hf'
     have hgw := Module.wf_func hM hg
-    have hgn : g.name = name := by simpa using List.find?_some hg
     rcases stepOut_func hc hg with hr | ⟨s, hs, hr, hsn, _, _, hck⟩
     · rw [hr] at hf'
       simp only [Option.getD_none] at hf'
       subst hf'
-      exact ⟨g, _, rfl, fun Cl' Cl hcl => FuncSimSp.refl hcl (Func.wf_machine hgw)⟩
+      exact ⟨g, _, rfl, fun Cl' Cl hcl _ => FuncSimSp.refl hcl (Func.wf_machine hgw)⟩
     · rw [hr] at hf'
       simp only [Option.getD_some] at hf'
       subst hf'
-      obtain ⟨R, hR⟩ := h O _ syms E g _ s.out s.facts hgw hck hsn
+      obtain ⟨R, hR⟩ := h O _ syms E g _ s.out s.facts hE hgw hck hsn
       exact ⟨g, R, rfl, hR⟩
-
-/-- The run of the output of an accepted step is matched, from a related world, by one of its
-    input module. -/
-theorem StepSp.lift {k : StepKind} (hk : StepSp k) {syms : List String}
-    {O : Option (List Summary)} {M : Module} {I : IdTab} {fs : List FuncStep}
-    (hM : M.wf syms = true) (hc : checkStep k syms O M I fs = true) {E : SpEnv} (hE : E.m = M)
-    {inh : List Nat} {name : String} {args : List Val} {w' : World}
-    {r' : Except (Exit World) (List Val × World)}
-    (h : ExecSp { E with m := stepOut M fs } inh name args w' r') :
-    ∀ w, WRel w' w → IntVals args →
-      ∃ r, ExecSp E inh name args w r ∧ SpResV Eq r' r ∧
-        ∀ vals w₁, r = .ok (vals, w₁) → IntVals vals :=
-  ExecSp.lift (fun name f' hf' => by
-    obtain ⟨f, R, hf, hF⟩ := hk syms O M I fs hM hc E name f' hf'
-    exact ⟨f, R, hE ▸ hf, hF⟩) h
 
 /-! ## A record of steps -/
 
-/-- `M'` is run by `M`: a run of `M'` from a world is matched by one of `M` from it, which is the
-    run's result or the panic. -/
-def ExecLift (M' M : Module) : Prop :=
-  ∀ (E : SpEnv) (inh : List Nat) (name : String) (args : List Val) (w : World)
+/-- `M'` is run by `M` in contexts with the symbols `syms`: a run of `M'` from a world is matched by
+    one of `M` from it, which is the run's result or the panic. -/
+def ExecLift (syms : List String) (M' M : Module) : Prop :=
+  ∀ (E : SpEnv), E.c.Has syms → ∀ (inh : List Nat) (name : String) (args : List Val) (w : World)
     (r' : Except (Exit World) (List Val × World)), IntVals args →
     ExecSp { E with m := M' } inh name args w r' →
       ∃ r, ExecSp { E with m := M } inh name args w r ∧ SpResV Eq r' r
@@ -832,71 +1333,126 @@ theorem SpResV.refl {α : Type} {R : α → α → Prop} (hR : ∀ a, R a a)
     · exact ExitRel.refl e
     · exact ⟨hR a, WRel.refl w⟩)
 
-theorem ExecLift.refl (M : Module) : ExecLift M M := fun _ _ _ _ _ r' _ h =>
-  ⟨r', h, SpResV.refl (fun _ => rfl) r'⟩
+theorem ExecLift.refl (syms : List String) (M : Module) : ExecLift syms M M :=
+  fun _ _ _ _ _ _ r' _ h => ⟨r', h, SpResV.refl (fun _ => rfl) r'⟩
 
-theorem ExecLift.trans {M'' M' M : Module} (h₁ : ExecLift M'' M') (h₂ : ExecLift M' M) :
-    ExecLift M'' M := fun E inh name args w r'' hargs h => by
-  obtain ⟨r', hr', hres₁⟩ := h₁ E inh name args w r'' hargs h
-  obtain ⟨r, hr, hres₂⟩ := h₂ E inh name args w r' hargs hr'
+theorem ExecLift.trans {syms : List String} {M'' M' M : Module} (h₁ : ExecLift syms M'' M')
+    (h₂ : ExecLift syms M' M) : ExecLift syms M'' M := fun E hE inh name args w r'' hargs h => by
+  obtain ⟨r', hr', hres₁⟩ := h₁ E hE inh name args w r'' hargs h
+  obtain ⟨r, hr, hres₂⟩ := h₂ E hE inh name args w r' hargs hr'
   exact ⟨r, hr, SpResV.trans (fun _ _ _ h₁ h₂ => h₁.trans h₂) hres₁ hres₂⟩
 
-/-- An accepted step's output module is run by its input module. -/
-theorem StepSp.execLift {k : StepKind} (hk : StepSp k) {syms : List String}
-    {O : Option (List Summary)} {M : Module} {I : IdTab} {fs : List FuncStep}
-    (hM : M.wf syms = true) (hc : checkStep k syms O M I fs = true) :
-    ExecLift (stepOut M fs) M := fun E inh name args w r' hargs h => by
-  obtain ⟨r, hr, hres, -⟩ := StepSp.lift hk hM hc (E := { E with m := M }) rfl h w
-    (WRel.refl w) hargs
+/-- Runs of a machine module from related worlds: `ExecSp` lifts its calls to itself. -/
+theorem callLift_execSp {E : SpEnv} (hm : E.m.machine = true) : CallLift (ExecSp E) (ExecSp E) :=
+  fun _ _ _ _ _ h w hw hv =>
+    ExecSp.lift (M' := E.m) (fun _ f' hf' => ⟨f', _, hf',
+      fun _ _ hcl => FuncSimSp.refl hcl (Module.machine_func hm hf')⟩) h w hw hv
+
+/-- Each function of `N`, its calls answered by `ExecSp` of the pass input `E.m`, is run by the pass
+    input from a related world (C1's per-function premise, on `ExecSp`). -/
+def CallsBy (E : SpEnv) (N : Module) : Prop :=
+  ∀ inh name args w' r', SpRun { E with m := N } (ExecSp E) inh name args w' r' →
+    ∀ w, WRel w' w → IntVals args →
+      ∃ r, ExecSp E inh name args w r ∧ SpResV Eq r' r ∧
+        ∀ vals w₁, r = .ok (vals, w₁) → IntVals vals
+
+theorem CallsBy.refl {E : SpEnv} (hm : E.m.machine = true) : CallsBy E E.m :=
+  fun _ _ _ _ _ h w hw hv => callLift_execSp hm _ _ _ _ _ (ExecSp.run h) w hw hv
+
+/-- A step of a `StepSp` kind keeps `CallsBy`: its calls answered by the pass input, of which the
+    summary table holds. -/
+theorem CallsBy.step {k : StepKind} (hk : StepSp k) {syms : List String}
+    {O : Option (List Summary)} {N : Module} {I : IdTab} {fs : List FuncStep}
+    (hN : N.wf syms = true) (hc : checkStep k syms O N I fs = true) {E : SpEnv}
+    (hE : E.c.Has syms) (hm : E.m.machine = true) (hnr : NoRetSp O (ExecSp E))
+    (h : CallsBy E N) : CallsBy E (stepOut N fs) := by
+  intro inh name args w' r' hr w hw hargs
+  obtain ⟨f', -, -, hf', -, -, -⟩ := id hr
+  obtain ⟨f, R, hf, hF⟩ := hk syms O N I fs hN hc { E with m := N } hE name f' hf'
+  obtain ⟨r₁, hr₁, hres₁, -⟩ :=
+    (hF _ _ (callLift_execSp hm) hnr).run (E := { E with m := N }) hf hf' hr w hw hargs
+  obtain ⟨r, hr', hres, hint⟩ := h inh name args w r₁ hr₁ w (WRel.refl w) hargs
+  exact ⟨r, hr', SpResV.trans (fun _ _ _ h₁ h₂ => h₁.trans h₂) hres₁ hres, hint⟩
+
+/-- C1 on `ExecSp`: a module whose functions, their calls answered by the pass input, are run by
+    the pass input, is run by it. -/
+theorem CallsBy.execLift {E : SpEnv} {N : Module} (hN : N.machine = true) (h : CallsBy E N)
+    {inh : List Nat} {name : String} {args : List Val} {w : World}
+    {r' : Except (Exit World) (List Val × World)} (hargs : IntVals args)
+    (hr : ExecSp { E with m := N } inh name args w r') :
+    ∃ r, ExecSp E inh name args w r ∧ SpResV Eq r' r := by
+  obtain ⟨r, hr, hres, -⟩ := ExecSp.induction (E := { E with m := N })
+    (P := fun inh name args w' r' => ∀ w, WRel w' w → IntVals args →
+      ∃ r, ExecSp E inh name args w r ∧ SpResV Eq r' r ∧
+        ∀ vals w₁, r = .ok (vals, w₁) → IntVals vals)
+    (fun inh name args w' r' hrun w hw hv => by
+      obtain ⟨f, e, env, hf, he, hp, hd⟩ := hrun
+      obtain ⟨r₁, hr₁, hres₁, -⟩ := (FuncSimSp.refl (E := { E with m := N })
+        (Cl' := fun inh g vs w' r' => ∀ w, WRel w' w → IntVals vs →
+          ∃ r, ExecSp E inh g vs w r ∧ SpResV Eq r' r ∧
+            ∀ vals w₁, r = .ok (vals, w₁) → IntVals vals) (Cl := ExecSp E)
+        (fun _ _ _ _ _ hP w hw hv => hP w hw hv) (Module.machine_func hN hf)).run (M' := N) hf hf
+        ⟨f, e, env, hf, he, hp, hd⟩ w hw hv
+      obtain ⟨r, hr, hres, hint⟩ := h inh name args w r₁ hr₁ w (WRel.refl w) hv
+      exact ⟨r, hr, SpResV.trans (fun _ _ _ h₁ h₂ => h₁.trans h₂) hres₁ hres, hint⟩)
+    hr w (WRel.refl w) hargs
   exact ⟨r, hr, hres⟩
 
-/-- The steps of a pass, each of a kind with a `StepSp`, run the output by the input. -/
+/-- The steps of a pass, each of a kind with a `StepSp`, run the output by the input.  Within the
+    pass every step answers calls by `ExecSp` of the pass input, of which the summary table holds
+    (`noRetSp_execSp`); `CallsBy.execLift` closes the pass. -/
 theorem validatePass_execLift {syms : List String} {p : Pass}
     (hk : ∀ st ∈ p.steps, StepSp st.kind) {MI MI' : Module × IdTab} (hM : MI.1.wf syms = true)
     (h : validatePass p syms MI = some MI') :
-    MI'.1.wf syms = true ∧ ExecLift MI'.1 MI.1 := by
+    MI'.1.wf syms = true ∧ ExecLift syms MI'.1 MI.1 := by
   unfold validatePass at h
   split at h
   case isFalse => cases h
   next hS =>
+  have hMm := Module.wf_machine hM
   suffices H : ∀ (steps : List Step), (∀ st ∈ steps, StepSp st.kind) → ∀ N N',
-      N.1.wf syms = true → steps.foldlM (validateStep p syms) N = some N' →
-      N'.1.wf syms = true ∧ ExecLift N'.1 N.1 from H p.steps hk MI MI' hM h
+      N.1.wf syms = true → (∀ E : SpEnv, E.c.Has syms → CallsBy { E with m := MI.1 } N.1) →
+      steps.foldlM (validateStep p syms) N = some N' →
+      N'.1.wf syms = true ∧ ∀ E : SpEnv, E.c.Has syms → CallsBy { E with m := MI.1 } N'.1 by
+    obtain ⟨hw, hcb⟩ := H p.steps hk MI MI' hM (fun E _ => CallsBy.refl (E := { E with m := MI.1 }) hMm) h
+    exact ⟨hw, fun E hE inh name args w r' hargs hr =>
+      (hcb E hE).execLift (Module.wf_machine hw) hargs hr⟩
   intro steps
   induction steps with
   | nil =>
-    intro _ N N' hN h
+    intro _ N N' hN hcb h
     simp only [List.foldlM_nil, Option.pure_def, Option.some.injEq] at h
-    subst h; exact ⟨hN, ExecLift.refl _⟩
+    subst h; exact ⟨hN, hcb⟩
   | cons st rest ih =>
-    intro hks N N' hN h
+    intro hks N N' hN hcb h
     simp only [List.foldlM_cons] at h
     unfold validateStep at h
     split at h
     · next hc =>
       simp only [Option.bind_eq_bind, Option.bind_some] at h
-      obtain ⟨hw, hl⟩ := ih (fun s hs => hks s (List.mem_cons_of_mem _ hs)) _ N' (stepOut_wf hN hc) h
-      exact ⟨hw, hl.trans ((hks st (List.mem_cons_self ..)).execLift hN hc)⟩
+      exact ih (fun s hs => hks s (List.mem_cons_of_mem _ hs)) _ N' (stepOut_wf hN hc)
+        (fun E hE => CallsBy.step (E := { E with m := MI.1 }) (hks st (List.mem_cons_self ..)) hN hc hE hMm
+          (noRetSp_execSp (E := { E with m := MI.1 }) hS) (hcb E hE)) h
     · simp at h
 
-/-- A record that validates: the final machine IR is run by the lowered module, given a `StepSp`
-    for each step kind it uses. -/
+/-- A record that validates: the final machine IR is run by the lowered module in contexts with the
+    section's symbols, given a `StepSp` for each step kind it uses. -/
 theorem validate_execLift {allowed : List StepKind} {syms : List String} {r : MachineSteps}
     {final : Module} (hk : ∀ k ∈ allowed, StepSp k)
     (h : validateWith allowed syms r final = true) :
-    ExecLift final (r.module final.structs) := by
+    ExecLift syms final (r.module final.structs) := by
   simp only [validateWith, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at h
   obtain ⟨⟨⟨hkinds, hlm⟩, _⟩, hfold⟩ := h
   have hks : ∀ p ∈ r.passes, ∀ st ∈ p.steps, StepSp st.kind := fun p hp st hst =>
     hk _ (hkinds _ (List.mem_flatMap.mpr ⟨p, hp, List.mem_map.mpr ⟨st, hst, rfl⟩⟩))
   suffices H : ∀ (ps : List Pass), (∀ p ∈ ps, ∀ st ∈ p.steps, StepSp st.kind) → ∀ N N',
       N.1.wf syms = true → ps.foldlM (fun MI p => validatePass p syms MI) N = some N' →
-      N'.1.wf syms = true ∧ ExecLift N'.1 N.1 by
+      N'.1.wf syms = true ∧ ExecLift syms N'.1 N.1 by
     split at hfold
     · next MI hM =>
       obtain ⟨hm, hl⟩ := H r.passes hks _ MI hlm hM
       refine ExecLift.trans ?_ hl
-      intro E inh name args w r' _ h
+      intro E _ inh name args w r' _ h
       exact ⟨r', ExecSp.congr_m (E := E) (fun n => sameFuncs_func? hfold n) h,
         SpResV.refl (fun _ => rfl) r'⟩
     · cases hfold
@@ -905,7 +1461,7 @@ theorem validate_execLift {allowed : List StepKind} {syms : List String} {r : Ma
   | nil =>
     intro _ N N' hN h
     simp only [List.foldlM_nil, Option.pure_def, Option.some.injEq] at h
-    subst h; exact ⟨hN, ExecLift.refl _⟩
+    subst h; exact ⟨hN, ExecLift.refl _ _⟩
   | cons p rest ih =>
     intro hks N N' hN h
     simp only [List.foldlM_cons] at h

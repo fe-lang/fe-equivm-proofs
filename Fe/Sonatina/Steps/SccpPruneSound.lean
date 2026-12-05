@@ -1,6 +1,6 @@
 import Fe.Sonatina.Steps.GvnPruneInv
 import Fe.Sonatina.Steps.PruneSound
-import Fe.Sonatina.Steps.CfgCleanupSound
+import Fe.Sonatina.Steps.SpillCfgCleanup
 
 /-!
 # `sccp_prune` is sound
