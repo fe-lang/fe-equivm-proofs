@@ -23,7 +23,10 @@ and its reason follow; the step kind is that of a refused pass of a group, the r
 sidecar or its record cannot be read: the line has mode `error`, and the error is the reason), `refused` is every pass refused and
 `active` every place where a section's pass has a step, adds, drops or declares something (from the JSON).  After them, one line `fn`,
 path, place, pass, step kind, section, function, `true` or `false`, for each function a step of a pass of a group lists: whether the
-checker of the step kind accepts that function alone, given the object after the step.  Then, per `ROOT`, the counts.
+checker of the step kind accepts that function alone, given the object after the step.  Then one line `gap`, path, place, pass, reason,
+for each pass of a group that is refused although it adds and drops no function and every `fn` line of it is `true` (a checker that
+accepts each function of a step alone but not the step: a consistency check of the step checkers).  Then, per `ROOT`, the counts, the
+number of `gap` lines among them.
 -/
 
 open Lean Fe.Sonatina Fe.Sonatina.Stage3.Place Fe.Sonatina.Stage3.Place.S13
@@ -73,6 +76,13 @@ def functionSteps (place : Nat) (pcs : List Group.PassCheck) (cs : List Group.St
           (place + i, pc.name, s.kind, sec, f.name, pc.check hStep (.step ⟨[⟨s.kind, c, s.facts⟩], ⟨[], []⟩, ⟨[], []⟩⟩))
         s.changed.init.map (fun f => one "init" ⟨[f], []⟩ f) ++ s.changed.runtime.map fun f => one "runtime" ⟨[], [f]⟩ f
 
+/-- The places of the passes of a group, starting at `place`, that have a step (not an unread one) which adds and drops no function. -/
+def quietPlaces (place : Nat) (cs : List Group.Step) : List Nat :=
+  cs.zipIdx.filterMap fun (c, i) =>
+    match c with
+    | .step ch => if ch.added.isEmpty && ch.dropped.isEmpty then some (place + i) else none
+    | .unread _ => none
+
 /-- The places of the passes of the three groups. -/
 def inGroup (p : Nat) : Bool := p < plConstData || plAggregate ≤ p && p < plPostPrune || plRaw ≤ p && p < plFold
 
@@ -80,7 +90,7 @@ def inGroup (p : Nat) : Bool := p < plConstData || plAggregate ≤ p && p < plPo
     with none of them plugged in (`PassCheck.empty`: a pass of a group that lists a function is refused, by its kind). -/
 def refusalsOf (text : String) :
     Except String (List (Nat × (String × String × String)) × List (Nat × (String × String × String)) ×
-      List (Nat × String × String × String × String × Bool)) := do
+      List (Nat × String × String × String × String × Bool) × List (Nat × String × String)) := do
   let (f, d, e, m, r, h, h') ← objectsOf text
   let h₀ := m.before (r.before h)
   let h₁ := e.before h₀
@@ -104,7 +114,10 @@ def refusalsOf (text : String) :
   let fns := functionSteps 0 Group.constrefPasses f.constref h1 ++
     functionSteps plAggregate Group.aggregatePasses e.aggregateCleanup (e.postValidatePrune.before h₀) ++
     functionSteps plRaw Group.rawPasses m.rawMemoryCleanup (r.before h)
-  return (refused all, refused (all.filter (fun (p, _) => !inGroup p) ++ unplugged), fns)
+  let quiet := quietPlaces 0 f.constref ++ quietPlaces plAggregate e.aggregateCleanup ++ quietPlaces plRaw m.rawMemoryCleanup
+  let gaps := (refused all).filterMap fun (p, (name, _, r)) =>
+    if quiet.contains p && fns.all (fun (q, _, _, _, _, ok) => q != p || ok) then some (p, name, r) else none
+  return (refused all, refused (all.filter (fun (p, _) => !inGroup p) ++ unplugged), fns, gaps)
 
 /-- The places where some section's pass has a step, adds or drops a function or declares something. -/
 def activePlaces (text : String) : List Nat :=
@@ -157,16 +170,19 @@ def main (roots : List String) : IO Unit := do
     let paths ← sidecarsUnder root
     let mut readerErrors := 0
     let mut wordSecs := 0
+    let mut gapCount := 0
     for p in paths do
       let text ← IO.FS.readFile p
       wordSecs := wordSecs + wordSections text
       let active := ", ".intercalate ((activePlaces text).map fun i => s!"{i}:{passName i}")
       match refusalsOf text with
-      | .ok (after, before, fns) =>
+      | .ok (after, before, fns, gaps) =>
         IO.println (tableLine "after" p.toString active after)
         IO.println (tableLine "before" p.toString active before)
         for (i, n, k, sec, fn, ok) in fns do IO.println s!"fn\t{p}\t{i}\t{n}\t{k}\t{sec}\t{fn}\t{ok}"
+        for (i, n, r) in gaps do IO.println s!"gap\t{p}\t{i}\t{n}\t{r.replace "\t" " "}"
+        gapCount := gapCount + gaps.length
       | .error e =>
         readerErrors := readerErrors + 1
         IO.println s!"error\t{p}\treader error\t\t\t\t\t{e.replace "\t" " "}\t\t{active}"
-    IO.println s!"# {root}: {paths.size} sidecars, {readerErrors} reader errors ({wordSecs} sections contain a word terminal)"
+    IO.println s!"# {root}: {paths.size} sidecars, {readerErrors} reader errors ({wordSecs} sections contain a word terminal), {gapCount} gaps"
