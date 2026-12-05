@@ -17,7 +17,7 @@ The loop: `block0` the preheader, `block1` the header with the induction variabl
 under a `bitcast`; a function left as it is.
 
 Refused: a wrong coefficient, init, step, offset; a base defined in the loop; an induction variable stepped by a variable; the new phi's
-latch operand wrong; the new phi in scope after its use; a created preheader; an index term with a cast (`trunc`, `zext`, `bitcast`,
+latch operand wrong; the new phi in scope after its use; a created preheader (by `Lsr.checkFunc` alone: `LsrPTests` has the pairs `LsrP.checkFunc` accepts); an index term with a cast (`trunc`, `zext`, `bitcast`,
 `int_to_ptr`, `ptr_to_int`), and an address term with a cast other than `bitcast` to a pointer and `ptr_to_int`; a negative narrow constant
 `gep` index and a narrow first index; an old address replaced by two different new ones; two recurrences with the same phi; a record
 that names no recurrence.

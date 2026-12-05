@@ -7,13 +7,15 @@ import Fe.Sonatina.Stage3.Steps.Mem
 import Fe.Sonatina.Cfg.RangeHint
 import Fe.Sonatina.Stage3.Steps.KbAlias
 import Fe.Sonatina.Stage3.Steps.RangeRecord
-import Fe.Sonatina.Stage3.Steps.Lsr
+import Fe.Sonatina.Stage3.Steps.LsrP
 
 /-!
 # `loop_strength_reduce` function steps (`s3/loops`)
 
 `lake lean scripts/LsrCount.lean -- --run scripts/LsrCount.lean ROOT...`: for each sidecar under each `ROOT`, every function step of a
-`loop_strength_reduce` step with the pair of functions before and after it.  Prints one line per function step.
+`loop_strength_reduce` step with the pair of functions before and after it.  Prints one line per function step: whether `LsrP.checkFunc`
+accepts it (the check of `Group`), why not, the number of recurrences it reads, and whether `Lsr.checkFunc` alone (no created preheader)
+accepts it.
 -/
 
 open Lean Fe.Sonatina Fe.Sonatina.Stage3.Place Fe.Sonatina.Stage3.Place.S13 Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.RangeH
@@ -21,10 +23,12 @@ open Lean Fe.Sonatina Fe.Sonatina.Stage3.Place Fe.Sonatina.Stage3.Place.S13 Fe.S
 def analyse (path : String) (place : Nat) (kind sec : String) (structs : List (String × List Ty)) (_globals : List HGlobal)
     (facts : OptFacts.SubFacts) (f f'' : HFunc) : List String :=
   if kind != "loop_strength_reduce" then [] else
-  let fams := Lsr.famsFor (if sec == "init" then facts.init else facts.runtime) f f''
-  let ok := Lsr.checkFunc structs fams f f''
-  let why := (Lsr.whyFunc structs fams f f'').getD ""
-  [s!"lsr\t{path}\t{place}\t{kind}\t{sec}\t{f.name}\t{ok}\t{why}\t{fams.length}"]
+  let F := if sec == "init" then facts.init else facts.runtime
+  let fams := LsrP.famsFor F f f''
+  let ok := LsrP.checkFunc structs fams f f''
+  let why := (LsrP.whyFunc structs fams f f'').getD ""
+  let alone := Lsr.checkFunc structs (Lsr.famsFor F f f'') f f''
+  [s!"lsr\t{path}\t{place}\t{kind}\t{sec}\t{f.name}\t{ok}\t{why}\t{fams.length}\t{alone}"]
 
 def pruneKinds : List String := ["loop_strength_reduce"]
 
@@ -75,4 +79,5 @@ def main (roots : List String) : IO Unit := do
     let acc := rows.filter fun r => r.getD 6 "" == "true"
     let sidecars := (rows.map (·.getD 1 "")).toList.eraseDups
     let allOk := sidecars.filter fun sc => (rows.filter fun r => r.getD 1 "" == sc).all fun r => r.getD 6 "" == "true"
-    IO.println s!"# {root}: {paths.size} sidecars; {rows.size} loop_strength_reduce function steps; accepted {acc.size}; sidecars with an LSR step {sidecars.length}, with every LSR step accepted {allOk.length}"
+    let lost := rows.filter fun r => r.getD 9 "" == "true" && r.getD 6 "" != "true"
+    IO.println s!"# {root}: {paths.size} sidecars; {rows.size} loop_strength_reduce function steps; accepted {acc.size}; sidecars with an LSR step {sidecars.length}, with every LSR step accepted {allOk.length}; accepted by Lsr alone {(rows.filter fun r => r.getD 9 "" == "true").size}, by Lsr alone and refused now {lost.size}"

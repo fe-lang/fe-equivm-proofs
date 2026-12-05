@@ -7,7 +7,7 @@ import Fe.Sonatina.Stage3.Steps.Mem
 import Fe.Sonatina.Cfg.RangeHint
 import Fe.Sonatina.Stage3.Steps.KbAlias
 import Fe.Sonatina.Stage3.Steps.RangeRecord
-import Fe.Sonatina.Stage3.Steps.Lsr
+import Fe.Sonatina.Stage3.Steps.LsrP
 
 /-!
 # One `loop_strength_reduce` function step as a Lean term (`s3/loops`)
@@ -22,7 +22,7 @@ open Lean Fe.Sonatina Fe.Sonatina.Stage3.Place Fe.Sonatina.Stage3.Place.S13 Fe.S
 def analyse (name : String) (sec : String) (kind : String) (structs : List (String × List Ty))
     (facts : OptFacts.SubFacts) (f f'' : HFunc) : List String :=
   if kind != "loop_strength_reduce" || f.name != name || sec != "runtime" then [] else
-  let fams := Lsr.famsFor (if sec == "init" then facts.init else facts.runtime) f f''
+  let fams := LsrP.famsFor (if sec == "init" then facts.init else facts.runtime) f f''
   [s!"def structs : List (String × List Ty) :=\n{repr structs}", s!"def fams : List Fam :=\n{repr fams}",
    s!"def pre : HFunc :=\n{repr f}", s!"def post : HFunc :=\n{repr f''}"]
 
