@@ -19,6 +19,7 @@ import Fe.Sonatina.Stage3.Steps.Licm
 import Fe.Sonatina.Stage3.Steps.LicmP
 import Fe.Sonatina.Stage3.Steps.LsrP
 import Fe.Sonatina.Stage3.Steps.Gvn
+import Fe.Sonatina.Stage3.Steps.GvnPrune
 import Fe.Sonatina.Stage3.Steps.SigOptSound
 import Fe.Sonatina.Stage3.Steps.Slice3a
 import Fe.Sonatina.Stage3.Steps.Tunnel
@@ -527,6 +528,11 @@ def lsrAs (kind : String) : SubCheck :=
 def gvnAs (kind : String) : SubCheck :=
   .ofUpdate kind Gvn.checkUpdate Gvn.checkUpdate_sound Gvn.whyUpdate
 
+/-- A step kind checked by `GvnPrune.checkUpdate` (`gvn_prune`: a branch whose condition has the instruction of an `i1` a dominating `br`
+    edge pins, or compares a value with itself, made the jump it takes), or else by the range claims (`rangePruneAs`). -/
+def gvnPruneAs (kind : String) : SubCheck :=
+  .orElse kind (.ofUpdate kind GvnPrune.checkUpdate GvnPrune.checkUpdate_sound GvnPrune.whyUpdate) (rangePruneAs kind)
+
 /-- A step kind checked by `ScalarCanon.checkUpdate` (`scalar_canonicalize`: `and (shr k x) 255` is `evm_byte`, `sar k (shl k x)` is
     `evm_signextend`, `mul x 2^j` is `shl j x`, two shifts are one, `shr 248 x` is `evm_byte 0 x`, `eq x 0` is `is_zero x`). -/
 def scalarAs (kind : String) : SubCheck :=
@@ -566,6 +572,7 @@ existing checker covers are those the census of `scripts/GroupCensus.lean` found
 | `scalar_canonicalize` | `ScalarCanon` (`and (shr k x) 255`, `sar k (shl k x)`, `mul x 2^j`, shift pairs, `shr 248`, `eq x 0` rewritten in place) | the `scalar_canonicalize` passes |
 | `known_bits_simplify` | `KbAlias` (the identities `or x 0`, `xor x 0`) | the two `known_bits_simplify` |
 | `sccp_fold` | `GepFold` (a `gep` with zero indices to a `bitcast`; no other fold) | the `sccp` passes |
+| `gvn_prune` | `GvnPrune` (a `br` whose condition has the instruction of an `i1` pinned by a dominating `br` edge, or compares a value with itself once a cancellation is read, made the `jump` it takes), or the range claims | the `gvn` pass |
 | `sccp_prune` | `BranchPrune` (a `br` whose condition is a constant, a value against itself or an immediate made the `jump` it takes, the blocks that leaves unreachable removed, the phi entries of the predecessors that are gone dropped; a phi folded to its operand is not yet covered) | the `sccp` passes |
 | `constref_specialize` (with the clones it adds) | `ConstRef` (the clone is its original with a `const.ref` read where the parameter was, the callers pass that reference and call the clone, no other function calls a clone) | `constref_specialize` |
 | `branch_canonicalize` | `BrCanon` (`ne` to `eq`, `ne x 0` to `is_zero x`, `eq x 1.i1` to `x`) | every `branch_canonicalize` |
@@ -690,7 +697,7 @@ def rawPasses : List PassCheck :=
   [cfgCleanupPass,
     brCanonPass,
     .ofSubs "scalar_canonicalize" [scalarAs "scalar_canonicalize"],
-    .ofSubs "gvn" [gvnAs "gvn_rewrite"],
+    .ofSubs "gvn" [gvnPruneAs "gvn_prune", gvnAs "gvn_rewrite"],
     .ofSubs "licm" [licmAs "licm", cleanupAs "cfg_cleanup"],
     cfgCleanupPass,
     brCanonPass,
