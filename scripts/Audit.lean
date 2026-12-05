@@ -62,6 +62,7 @@ import Fe.Sonatina.Stage3.Steps.BranchPruneRangeKernel
 import Fe.Sonatina.Stage3.Steps.RangeWordKernel
 import Fe.Sonatina.Stage3.Steps.KbGuardKernel
 import Fe.Sonatina.Stage3.Steps.KbCodeKernel
+import Fe.Sonatina.Stage3.Steps.KbDemandKernel
 import Fe.EVM.CreateFits
 import Fe.Sonatina.Cfg.BrConst
 import Fe.Sonatina.Cfg.PtrAgree
@@ -186,7 +187,7 @@ language and at H) and its step form `Tunnel.secCheckUpdate_sound`, `Tunnel.chec
 `Cfg.ExecBodyO.valid`, `Cfg.ExecFunc.valid_calls`, `Cfg.execFunc_valid`, `Cfg.entry_valid`: `Cfg/PtrValid*.lean`), so that a pure instruction gives the same
 result at two states of a run (`H.stepInst_pure_agree`: `Cfg/PtrAgree.lean`), and a simulation relation that carries it, `Rel.eqSubV` (`Cfg/RelValid.lean`: its fundamental law
 `Rel.eqSubV_fund`, `FuncSim.ofEqSub` from a simulation at `Rel.eqSub` to `FuncSimV`, `FuncSimV.trans`, the section lemma `secRefinesIfH_of_funcSimV`, with
-`CallLe.eqSubV_of_valid` and the test `RelValidTests.sec_refines`), the alias simulation over a relation (`AliasGen.aliasSim_genV`: the one proof, at `Rel.eqSub` for the state-free clients, at `Rel.eqSubV` as `AliasGen.aliasSimV_gen`, with `AliasGenVTests.kbAlias_simV`: the checker of `known_bits_simplify` at `FuncSimV`, whose client carries the guarded difference: `RangeH.relAt_sound`, `guard_edge`, `guard_enter`, `gstep_holds`, `gstep_call`, `GFacts.Holds.ext`, with the kernel's check of a real decoder step of corpus v21, `KbAlias.GuardKernel.view_funcSim`; in a constructor, with the bound on the code (`CodeFits`, a condition of the frame's deployments: `RefinesDeployH.mono`), `RangeH.codeStep_holds`, `Transfer.int_sound`, `Transfer.code_sound`, `KbAlias.checkFuncT_sound`, `KbAlias.holds_enterT` and the kernel's check of a real constructor step of corpus v21, `KbAlias.CodeKernel.init_funcSim`, and the bound's discharge at a creation by `CREATE`/`CREATE2`: `LambdaCall.frame_calldataFits`, `LambdaCall.frame_codeFits`, `xiOk_initFits`), and
+`CallLe.eqSubV_of_valid` and the test `RelValidTests.sec_refines`), the alias simulation over a relation (`AliasGen.aliasSim_genV`: the one proof, at `Rel.eqSub` for the state-free clients, at `Rel.eqSubV` as `AliasGen.aliasSimV_gen`, with `AliasGenVTests.kbAlias_simV`: the checker of `known_bits_simplify` at `FuncSimV`, whose client carries the guarded difference: `RangeH.relAt_sound`, `guard_edge`, `guard_enter`, `gstep_holds`, `gstep_call`, `GFacts.Holds.ext`, with the kernel's check of a real decoder step of corpus v21, `KbAlias.GuardKernel.view_funcSim`; in a constructor, with the bound on the code (`CodeFits`, a condition of the frame's deployments: `RefinesDeployH.mono`), `RangeH.codeStep_holds`, `Transfer.int_sound`, `Transfer.code_sound`, `KbAlias.checkFuncT_sound`, `KbAlias.holds_enterT` and the kernel's check of a real constructor step of corpus v21, `KbAlias.CodeKernel.init_funcSim`; a demand round of the pass, `KbDemand.checkFunc_sound` by `KbDemand.demandSim` over environments that agree on the demanded bits (`DemandRel.AgreeOn`, equality at a full demand: `AgreeOn.eq_of_full`), with the kernel's check of a real step of corpus v21, `KbDemand.Kernel.narrow_funcSim`, and the bound's discharge at a creation by `CREATE`/`CREATE2`: `LambdaCall.frame_calldataFits`, `LambdaCall.frame_codeFits`, `xiOk_initFits`), and
 the values it binds fit their declared types (`Cfg.EnvFits.execBodyO`, `Cfg.EnvFits.oneBlock`), which `reuse_terminal_word_buffers`' check uses
 (`Place.ReuseWord`: `reuse_funcSimAt`, `secCheckUpdate_sound`, `checkUpdate_sound`, `checkUpdate_globalsRead`, with the 32-byte block allocated in a block that dominates the store's: every window variable the run binds holds the address of a 32-byte block, `winInv_stmt`, `winInv_body`, `winInv_oneBlock`, and the test `ReuseWord.Tests.dom_funcSimAt`); block merging and the removal of forwarding blocks with phis
 (`Cfg/MergeCheck.lean`, `CfgCleanup`'s merges and bridges): the simulation `Cfg.merge_sim` with its pieces `chain_run`,
@@ -635,6 +636,13 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.KbAlias.GuardKernel.view_funcSim,
           ``Fe.Sonatina.Stage3.Place.KbAlias.checkFuncT_sound,
           ``Fe.Sonatina.Stage3.Place.KbAlias.holds_enterT,
+          ``Fe.Sonatina.Stage3.Place.KbDemand.checkFunc_sound,
+          ``Fe.Sonatina.Stage3.Place.KbDemand.demandSim,
+          ``Fe.Sonatina.Stage3.Place.KbDemand.step_demand,
+          ``Fe.Sonatina.Stage3.Place.KbDemand.subst_agree,
+          ``Fe.Sonatina.Stage3.Place.KbDemand.Kernel.narrow_funcSim,
+          ``Fe.Sonatina.Cfg.DemandRel.AgreeOn.eq_of_full,
+          ``Fe.Sonatina.Cfg.DemandRel.bin_agree,
           ``Fe.Sonatina.Cfg.RangeH.codeStep_holds,
           ``Fe.Sonatina.Cfg.RangeH.Transfer.int_sound,
           ``Fe.Sonatina.Cfg.RangeH.Transfer.code_sound,
