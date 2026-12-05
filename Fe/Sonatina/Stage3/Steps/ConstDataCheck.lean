@@ -373,7 +373,17 @@ theorem checkFunc_ok {cx : Cx} {f f' : HFunc}
     simpa [skel_blocks, List.map_map, Function.comp_def, H.HBlock.skel] using hPre_ids hPf
   obtain ⟨hgS, hext0, hES, -, -, hpairs⟩ := walkBlocks_spec (idom := fun b => (Steps.domTree f.skel).idom.find? b) (fx := fxOf cx f)
     (fun x => rfl) _ _ _ []
-    _ hw (good_init hcd') (fun k l hk => by simp [List.lookup] at hk) hdst hnd (fun _ _ => rfl)
+    _ hw (good_init hcd') (fun k l hk => by simp [List.lookup] at hk) hdst
+    (fun pr hpr φ hφ => by
+      have hpr' : pr ∈ f.blocks.zip f'.blocks := by
+        rcases (byDepth_mem _ _ _ pr).mp hpr with h0 | h0
+        · simp at h0
+        · exact h0
+      have hb : pr.1 ∈ f.blocks := (List.of_mem_zip hpr').1
+      have : φ.dst ∈ f.ids := (HFunc.blockIn hb).phiDst φ hφ
+      show (!f.ids.contains φ.dst) = false
+      simp [this])
+    hnd (fun _ _ => rfl)
   have : Nonempty St := ⟨{}⟩
   choose! sIn sOut hgin hgout hxin hxout hwalk hEout hnone hstab hfzIn hlocFz using hpairs
   have huniq : ∀ pr ∈ byDepth (domDepth (Steps.domTree f.skel)) [] (f.blocks.zip f'.blocks),
@@ -458,8 +468,15 @@ theorem checkFunc_ok {cx : Cx} {f f' : HFunc}
         termNo := htermNo
         stmts := fun s hs => ⟨fun d hd => hdst (blk, blk') hmem' s hs d hd,
           fun o ho x hx => hfr x ((HFunc.blockIn hb).ops s hs o ho x (by rw [hx]; simp [Operand.ids])),
-          hsym blk hb s hs,
-          fun d hd => fzOf_disj (hrpDef blk hb) _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨s, hs, List.mem_map_of_mem hd⟩))⟩
+          hsym blk hb s hs⟩
+        bodyFz := fun s hs d hd hz => by
+          have hnd := hPre_blockDefs_nodup hPf blk hb
+          have hdef : d.1 ∈ blockDefs blk :=
+            List.mem_append_right _ (List.mem_flatMap.mpr ⟨s, hs, List.mem_map_of_mem hd⟩)
+          rcases List.mem_append.mp hz with hz | hz
+          · exact (List.nodup_append.mp hnd).2.2 _ hz _ (List.mem_flatMap.mpr ⟨s, hs, List.mem_map_of_mem hd⟩) rfl
+          · exact fzOf_disj (hrpDef blk hb) _ hdef hz
+        bodyNd := (List.nodup_append.mp (hPre_blockDefs_nodup hPf blk hb)).2.1
         out := fun s' hs' d hd hE => by
           have h0 := hnot d.1 hE
           have h1 : outputBinds f' d.1 = true := by

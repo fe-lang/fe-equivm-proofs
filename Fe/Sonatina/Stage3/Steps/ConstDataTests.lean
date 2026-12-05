@@ -63,6 +63,24 @@ def rejects (allowZero : Bool) (r : String) (decls : List String) (ws : List Nat
   | some e => (e.splitOn r).length > 1 || dbgTrace s!"expected `{r}`, got `{e}`" fun _ => false
   | none => dbgTrace s!"expected `{r}`, accepted" fun _ => false
 
+/-- Why the walk of the first function of the pair refuses, without the strict-SSA guard of `checkFunc` (which refuses first on a
+    hand-made input that defines an id twice or uses it before its definition). -/
+def walkWhy (decls : List String) (ws : List Nat) (pre post : String) : Option String :=
+  let b := readMod decls pre
+  let a := readMod (decls ++ [blobDecl ws]) post
+  let f := b.funcs.head!
+  let f' := a.funcs.head!
+  let fx := fxOf (secCx true ⟨b, "main", []⟩ ⟨a, "main", [(blobSym, 4096, 32 * ws.length)]⟩) f
+  let T := Steps.domTree f.skel
+  match walkBlocks fx (fun id => T.idom.find? id) { org := org0Of f } [] (byDepth (domDepth T) [] (f.blocks.zip f'.blocks)) with
+  | .ok _ => none
+  | .error e => some e
+
+def walkRefuses (r : String) (decls : List String) (ws : List Nat) (pre post : String) : Bool :=
+  match walkWhy decls ws pre post with
+  | some e => (e.splitOn r).length > 1 || dbgTrace s!"expected `{r}`, got `{e}`" fun _ => false
+  | none => dbgTrace s!"expected `{r}`, the walk accepts" fun _ => false
+
 /-! ## A scalar load at a dynamic index: `S3` -/
 
 def g3 : List String := ["global private const [i256; 3] $g = [10, 20, 30];"]
@@ -381,7 +399,7 @@ func private %f(v5.i256) -> i256 {
 
 #guard rejects true "the input is not in strict SSA form" g3 [10, 20, 30] redefPre redefPost
 
-/-- The same with the index defined in the block of the reference: the walk does not know that the definition reaches. -/
+/-- The index `v0` is defined in the block of the reference, before it: the walk freezes the results of a statement it has kept. -/
 def sameBlockPre : String := "
 func private %f(v5.i256) -> i256 {
     block0:
@@ -407,7 +425,288 @@ func private %f(v5.i256) -> i256 {
 }
 "
 
-#guard rejects true "an index the block defines (no reaching-definition condition)" g3 [10, 20, 30] sameBlockPre sameBlockPost
+#guard accepts true g3 [10, 20, 30] sameBlockPre sameBlockPost
+-- the address reads the parameter or another stride, not the index the block defines; the definition of the index differs
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] sameBlockPre (replaceOnce sameBlockPost "mul v0 32.i256" "mul v5 32.i256")
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] sameBlockPre (replaceOnce sameBlockPost "mul v0 32.i256" "mul v0 33.i256")
+#guard rejects true "a statement differs" g3 [10, 20, 30] sameBlockPre (replaceOnce sameBlockPost "add v5 1.i256" "add v5 2.i256")
+
+/-- The index is defined AFTER the reference that takes it: not in strict SSA form.  The input is refused for that, and the walk, asked without
+    that guard, refuses the index too: it is not frozen yet. -/
+def afterPre : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v1.constref<[i256; 3]> = const.ref $g;
+        v2.constref<i256> = const.index v1 v0;
+        v0.i256 = add v5 1.i256;
+        v3.i256 = const.load v2;
+        return v3;
+}
+"
+
+#guard rejects true "the input is not in strict SSA form" g3 [10, 20, 30] afterPre sameBlockPost
+#guard walkRefuses "an index the block defines (no reaching-definition condition)" g3 [10, 20, 30] afterPre sameBlockPost
+
+/-- The index is defined twice in the block (`v0` before and after the reference): not SSA; the input is refused. -/
+def twiceIdxPre : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v1.constref<[i256; 3]> = const.ref $g;
+        v0.i256 = add v5 1.i256;
+        v2.constref<i256> = const.index v1 v0;
+        v0.i256 = add v5 2.i256;
+        v3.i256 = const.load v2;
+        return v3;
+}
+"
+
+#guard rejects true "the input is not in strict SSA form" g3 [10, 20, 30] twiceIdxPre sameBlockPost
+
+/-- The index is the result of a call the pass kept. -/
+def callIdxPre : String := "
+func private %h() -> i256 {
+    block0:
+        return 1.i256;
+}
+func private %f(v5.i256) -> i256 {
+    block0:
+        v1.constref<[i256; 3]> = const.ref $g;
+        v0.i256 = call %h;
+        v2.constref<i256> = const.index v1 v0;
+        v3.i256 = const.load v2;
+        return v3;
+}
+"
+
+def callIdxPost : String := "
+func private %h() -> i256 {
+    block0:
+        return 1.i256;
+}
+func private %f(v5.i256) -> i256 {
+    block0:
+        v0.i256 = call %h;
+        v10.i256 = sym_addr $__sonatina_const_words_g_0;
+        v11.i256 = mul v0 32.i256;
+        v12.i256 = add v10 v11;
+        v13.*i256 = alloca i256;
+        evm_code_copy v13 v12 32.i256;
+        v14.i256 = mload v13 i256;
+        return v14;
+}
+"
+
+#guard accepts true g3 [10, 20, 30] callIdxPre callIdxPost
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] callIdxPre (replaceOnce callIdxPost "mul v0 32.i256" "mul v5 32.i256")
+
+/-- The index is a load the pass renamed (it holds no id of the input in the output): not frozen, and refused as an index. -/
+def loadIdxPre : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v1.constref<[i256; 3]> = const.ref $g;
+        v2.constref<i256> = const.index v1 v5;
+        v0.i256 = const.load v2;
+        v4.constref<i256> = const.index v1 v0;
+        v3.i256 = const.load v4;
+        return v3;
+}
+"
+
+def loadIdxPost : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v10.i256 = sym_addr $__sonatina_const_words_g_0;
+        v11.i256 = mul v5 32.i256;
+        v12.i256 = add v10 v11;
+        v13.*i256 = alloca i256;
+        evm_code_copy v13 v12 32.i256;
+        v14.i256 = mload v13 i256;
+        v15.i256 = mul v14 32.i256;
+        v16.i256 = add v10 v15;
+        v17.*i256 = alloca i256;
+        evm_code_copy v17 v16 32.i256;
+        v18.i256 = mload v17 i256;
+        return v18;
+}
+"
+
+#guard rejects true "an index that is a reference or a value the pass removed" g3 [10, 20, 30] loadIdxPre loadIdxPost
+
+/-- The index is a phi of the block that reads it, in a loop that is its own body: rebound at every iteration, a read in the block is of the
+    iteration's value.  The block ends in the branch back to itself. -/
+def selfPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.constref<[i256; 3]> = const.ref $g;
+        jump block1;
+    block1:
+        v2.i256 = phi (v0 block0) (v7 block1);
+        v3.constref<i256> = const.index v1 v2;
+        v5.i256 = const.load v3;
+        v7.i256 = add v2 1.i256;
+        v6.i1 = lt v7 3.i256;
+        br v6 block1 block2;
+    block2:
+        return v5;
+}
+"
+
+def selfPost : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        jump block1;
+    block1:
+        v2.i256 = phi (v0 block0) (v7 block1);
+        v10.i256 = sym_addr $__sonatina_const_words_g_0;
+        v11.i256 = mul v2 32.i256;
+        v12.i256 = add v10 v11;
+        v13.*i256 = alloca i256;
+        evm_code_copy v13 v12 32.i256;
+        v14.i256 = mload v13 i256;
+        v7.i256 = add v2 1.i256;
+        v6.i1 = lt v7 3.i256;
+        br v6 block1 block2;
+    block2:
+        return v14;
+}
+"
+
+#guard accepts true g3 [10, 20, 30] selfPre selfPost
+-- the address reads the loop's initial index, or the next one (not yet defined where the address is computed)
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] selfPre (replaceOnce selfPost "mul v2 32.i256" "mul v0 32.i256")
+#guard rejects true "the output is not in strict SSA form" g3 [10, 20, 30] selfPre (replaceOnce selfPost "mul v2 32.i256" "mul v7 32.i256")
+-- the read returns another value
+#guard rejects true "the terminator differs" g3 [10, 20, 30] selfPre (replaceOnce selfPost "return v14;" "return v7;")
+
+/-- The index is a phi at the join of a branch. -/
+def phiPre : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v1.constref<[i256; 3]> = const.ref $g;
+        v4.i1 = lt v5 3.i256;
+        br v4 block1 block2;
+    block1:
+        jump block3;
+    block2:
+        v8.i256 = add v5 2.i256;
+        jump block3;
+    block3:
+        v0.i256 = phi (v5 block1) (v8 block2);
+        v2.constref<i256> = const.index v1 v0;
+        v3.i256 = const.load v2;
+        return v3;
+}
+"
+
+def phiPost : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v4.i1 = lt v5 3.i256;
+        br v4 block1 block2;
+    block1:
+        jump block3;
+    block2:
+        v8.i256 = add v5 2.i256;
+        jump block3;
+    block3:
+        v0.i256 = phi (v5 block1) (v8 block2);
+        v10.i256 = sym_addr $__sonatina_const_words_g_0;
+        v11.i256 = mul v0 32.i256;
+        v12.i256 = add v10 v11;
+        v13.*i256 = alloca i256;
+        evm_code_copy v13 v12 32.i256;
+        v14.i256 = mload v13 i256;
+        return v14;
+}
+"
+
+#guard accepts true g3 [10, 20, 30] phiPre phiPost
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] phiPre (replaceOnce phiPost "mul v0 32.i256" "mul v5 32.i256")
+-- the other incoming value of the phi is not defined on every path to the block
+#guard rejects true "the output is not in strict SSA form" g3 [10, 20, 30] phiPre (replaceOnce phiPost "mul v0 32.i256" "mul v8 32.i256")
+
+/-- The index is defined in `block1` and the reference made there; it is read in `block2`, which `block1` dominates. -/
+def defRefPre : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v1.constref<[i256; 3]> = const.ref $g;
+        jump block1;
+    block1:
+        v0.i256 = add v5 1.i256;
+        v2.constref<i256> = const.index v1 v0;
+        jump block2;
+    block2:
+        v3.i256 = const.load v2;
+        return v3;
+}
+"
+
+def defRefPost : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        jump block1;
+    block1:
+        v0.i256 = add v5 1.i256;
+        v10.i256 = sym_addr $__sonatina_const_words_g_0;
+        v11.i256 = mul v0 32.i256;
+        v12.i256 = add v10 v11;
+        jump block2;
+    block2:
+        v13.*i256 = alloca i256;
+        evm_code_copy v13 v12 32.i256;
+        v14.i256 = mload v13 i256;
+        return v14;
+}
+"
+
+#guard accepts true g3 [10, 20, 30] defRefPre defRefPost
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] defRefPre (replaceOnce defRefPost "mul v0 32.i256" "mul v5 32.i256")
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] defRefPre (replaceOnce defRefPost "evm_code_copy v13 v12" "evm_code_copy v13 v11")
+
+/-- The reference is made in `block1` (where its index is defined) and read in `block2`, which `block1` does not dominate: not SSA, so the
+    input is refused; the walk, asked without that guard, refuses the read too (`block2` starts with what its dominator `block0` ended
+    with). -/
+def otherPre : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v1.constref<[i256; 3]> = const.ref $g;
+        v4.i1 = lt v5 3.i256;
+        br v4 block1 block3;
+    block1:
+        v0.i256 = add v5 1.i256;
+        v2.constref<i256> = const.index v1 v0;
+        jump block2;
+    block3:
+        jump block2;
+    block2:
+        v3.i256 = const.load v2;
+        return v3;
+}
+"
+
+def otherPost : String := "
+func private %f(v5.i256) -> i256 {
+    block0:
+        v4.i1 = lt v5 3.i256;
+        br v4 block1 block3;
+    block1:
+        v0.i256 = add v5 1.i256;
+        v10.i256 = sym_addr $__sonatina_const_words_g_0;
+        v11.i256 = mul v0 32.i256;
+        v12.i256 = add v10 v11;
+        jump block2;
+    block3:
+        jump block2;
+    block2:
+        v13.*i256 = alloca i256;
+        evm_code_copy v13 v12 32.i256;
+        v14.i256 = mload v13 i256;
+        return v14;
+}
+"
+
+#guard rejects true "the input is not in strict SSA form" g3 [10, 20, 30] otherPre otherPost
+#guard walkRefuses "a reference with a dynamic index made in another block" g3 [10, 20, 30] otherPre otherPost
 
 /-- A loop: the index `v2` is the header's phi, rebound at every iteration.  The reference is made in `block2` and read where `load2` and
     `load3` say: in `block2` (the control) or in `block3` (a use in another block). -/
@@ -508,9 +807,22 @@ func private %f(v0.i256) -> i256 {
 #guard accepts true g3 [10, 20, 30] hdrPre hdrPost
 -- the address computed where the reference is made reads another index (the parameter, or the loop's phi, which the header defines)
 #guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] hdrPre (replaceOnce hdrPost "mul v9 32.i256" "mul v0 32.i256")
-#guard rejects true "a statement differs" g3 [10, 20, 30] hdrPre (replaceOnce hdrPost "mul v9 32.i256" "mul v2 32.i256")
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] hdrPre (replaceOnce hdrPost "mul v9 32.i256" "mul v2 32.i256")
 -- the read after the loop copies from the address of another reference
 #guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] hdrPre (replaceOnce hdrPost "evm_code_copy v15 v12" "evm_code_copy v15 v10")
+
+/-- The reference made in the loop header with the header's own phi as index, read in the body and after the loop; the address is computed
+    where the reference is made, from the phi (frozen after the phis of its block). -/
+def hdrPhiPre : String := replaceOnce hdrPre "const.index v1 v9" "const.index v1 v2"
+
+def hdrPhiPost : String := replaceOnce hdrPost "mul v9 32.i256" "mul v2 32.i256"
+
+#guard accepts true g3 [10, 20, 30] hdrPhiPre hdrPhiPost
+-- the address reads the index from before the loop, or the next iteration's index
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] hdrPhiPre (replaceOnce hdrPhiPost "mul v2 32.i256" "mul v9 32.i256")
+#guard rejects true "the output is not in strict SSA form" g3 [10, 20, 30] hdrPhiPre (replaceOnce hdrPhiPost "mul v2 32.i256" "mul v7 32.i256")
+-- the read after the loop copies from the address of another reference
+#guard rejects true "unmatched scalar const.load" g3 [10, 20, 30] hdrPhiPre (replaceOnce hdrPhiPost "evm_code_copy v15 v12" "evm_code_copy v15 v10")
 
 /-- The edges the check walks: a block starting with a reference the end of its predecessor lacks is refused; a hand-made table. -/
 def edgeBlocks : List (HBlock × HBlock) :=

@@ -185,34 +185,35 @@ theorem stmt_step (W : WalkCtx fx S' c I C' C S) {st st2 : St} {s : HStmt} {bo b
       exact (keep_sim hinv hok W.sg.structs hnc hcall (fun n hn => W.sym n (hsymF n hn)) hrefs hopsF hd' hfzds (by rw [hbo] at h; exact h)).toBodyStep
 
 
-/-- A block's body against the output's, along the walk. -/
+/-- A block's body against the output's, along the walk.  The ids the walk has frozen are not bound by the statements still to come: they
+    are not among their results, which are distinct. -/
 theorem walkBody_sim (W : WalkCtx fx S' c I C' C S) {f : HFunc} (hP : hPre f = true) {b : Nat} {blk : HBlock}
     (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) (hfd : fx.decls = f.decls)
     (hF : ∀ s ∈ blk.body, (∀ d ∈ s.dsts, DstOk fx d.1) ∧
       (∀ o ∈ s.inst.ops, ∀ x, o = .var x → fx.fresh x = false) ∧
-      (∀ n, (s.inst = .base (.symAddr n) ∨ s.inst = .base (.symSize n)) → n ∉ fx.cx.blobs) ∧
-      ∀ d ∈ s.dsts, d.1 ∉ fzOf fx blk) :
+      (∀ n, (s.inst = .base (.symAddr n) ∨ s.inst = .base (.symSize n)) → n ∉ fx.cx.blobs)) :
     ∀ (body : List HStmt) (k : Nat), blk.body.drop k = body → ∀ (bo : List HStmt) (st st' : St) (ρ : InjW) (e' e : HEnv)
       (σ' σ : H.State) (o' : BOut H.Val H.State H.Outcome), walkBody fx st body bo = .ok (st', []) → Good fx st →
-      st.fz = fzOf fx blk → st'.Ext S → (∀ s' ∈ bo, ∀ d ∈ s'.dsts, ¬ S.erased d.1) → PointInv f c.structs b k e →
+      (∀ s ∈ body, ∀ d ∈ s.dsts, d.1 ∉ st.fz) → (body.flatMap fun s => s.dsts.map (·.1)).Nodup →
+      st'.Ext S → (∀ s' ∈ bo, ∀ d ∈ s'.dsts, ¬ S.erased d.1) → PointInv f c.structs b k e →
       Inv fx S'.ctx c S st ρ e' e σ' σ → ExecBodyO (HLang S'.ctx I) C' e' bo σ' o' →
       (∃ x, (HLang c I).Excuse x ∧ ExecBodyO (HLang c I) C e body σ (.halt x)) ∨
       (∃ x, ExecBodyO (HLang c I) C e body σ (.halt x) ∧ o' = .halt x) ∨
       ∃ (e₁ e'₁ : HEnv) (σ₁ σ'₁ : H.State) (ρ' : InjW), InjW.le ρ ρ' ∧
         ExecBodyO (HLang c I) C e body σ (.cont e₁ σ₁) ∧ Inv fx S'.ctx c S st' ρ' e'₁ e₁ σ'₁ σ₁ ∧ o' = .cont e'₁ σ'₁
-  | [], k, hk, bo, st, st', ρ, e', e, σ', σ, o', hw, hg, hfz0, hext, hOut, hpi, hinv, h => by
+  | [], k, hk, bo, st, st', ρ, e', e, σ', σ, o', hw, hg, hdisj, hnd, hext, hOut, hpi, hinv, h => by
     have hsk := walkBody_nil_spec hw
     have hfst : (skipFresh fx st bo).1 = st' := by rw [hsk]
     obtain ⟨e'₁, hrun, hinv1⟩ := skip_step W bo (by rw [hfst]; exact hext) hg.fzFresh hinv h
     rw [hsk] at hrun
     rw [hfst] at hinv1
     exact .inr (.inr ⟨e, e'₁, σ, σ', ρ, InjW.le_refl ρ, .nil, hinv1, ConvTests.execBodyO_nil.mp hrun⟩)
-  | s :: body', k, hk, bo, st, st', ρ, e', e, σ', σ, o', hw, hg, hfz0, hext, hOut, hpi, hinv, h => by
+  | s :: body', k, hk, bo, st, st', ρ, e', e, σ', σ, o', hw, hg, hdisj, hnd, hext, hOut, hpi, hinv, h => by
     have hs : blk.body[k]? = some s := by
       have : (blk.body.drop k)[0]? = some s := by rw [hk]; rfl
       simpa [List.getElem?_drop] using this
     have hk' : blk.body.drop (k + 1) = body' := by rw [← List.tail_drop, hk]; rfl
-    obtain ⟨hFd, hFo, hFs, hFz⟩ := hF s (List.mem_of_getElem? hs)
+    obtain ⟨hFd, hFo, hFs⟩ := hF s (List.mem_of_getElem? hs)
     have hds' : ∀ s' ∈ body', ∀ d ∈ s'.dsts, DstOk fx d.1 := fun s' hs' d hd =>
       (hF s' (List.mem_of_mem_drop (hk ▸ List.mem_cons_of_mem _ hs'))).1 d hd
     have hops := stmt_uses hP hb hr hs hpi
@@ -225,34 +226,39 @@ theorem walkBody_sim (W : WalkCtx fx S' c I C' C S) {f : HFunc} (hP : hPre f = t
       exact ⟨val, hval, fun ty hty => hfit x ty rfl (by rw [H.HFunc.Decl, ← hfd]; exact hty)⟩
     obtain ⟨st1, bo1, hsk, hcase⟩ := walkBody_cons_spec hw
     obtain ⟨hg1, he1⟩ := good_skipFresh (fx := fx) st bo hg
-    have hfz1 : st1.fz = fzOf fx blk := by
+    have hfz1 : st1.fz = st.fz := by
       have := skipFresh_fz (fx := fx) st bo
       rw [hsk] at this
-      exact this.trans hfz0
+      exact this
     rw [hsk] at hg1 he1
     dsimp only at hg1 he1
+    have hnd' : ((s.dsts.map (·.1)) ++ body'.flatMap fun s => s.dsts.map (·.1)).Nodup := by
+      simpa [List.flatMap_cons] using hnd
+    obtain ⟨hndS, hnd'', hsep⟩ := List.nodup_append.mp hnd'
     have hfzds : ∀ q ∈ st1.fz, q ∉ s.dsts.map (·.1) := fun q hq hm => by
       obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hm
-      exact hFz d hd (hfz1 ▸ hq)
+      exact hdisj s (List.mem_cons_self ..) d hd (hfz1 ▸ hq)
     have hsuf : bo1 <:+ bo := by
       have := skipFresh_suffix (fx := fx) bo st
       rw [hsk] at this
       exact this
     have hOut1 : ∀ s' ∈ bo1, ∀ d ∈ s'.dsts, ¬ S.erased d.1 := fun s' hs' d hd => hOut s' (hsuf.subset hs') d hd
-    have fin : ∀ {st2 : St} {bo2 : List HStmt}, BodyStep fx S'.ctx c I C' C S st2 e σ s ρ bo2 o' →
-        walkBody fx st2 body' bo2 = .ok (st', []) → Good fx st2 → st2.fz = fzOf fx blk →
+    have hdisj' : ∀ s' ∈ body', ∀ d ∈ s'.dsts, d.1 ∉ st1.fz := fun s' hs' d hd hq =>
+      hdisj s' (List.mem_cons_of_mem _ hs') d hd (hfz1 ▸ hq)
+    have fin : ∀ {st3 : St} {bo2 : List HStmt}, BodyStep fx S'.ctx c I C' C S st3 e σ s ρ bo2 o' →
+        walkBody fx st3 body' bo2 = .ok (st', []) → Good fx st3 → (∀ s' ∈ body', ∀ d ∈ s'.dsts, d.1 ∉ st3.fz) →
         (∀ s' ∈ bo2, ∀ d ∈ s'.dsts, ¬ S.erased d.1) →
         (∃ x, (HLang c I).Excuse x ∧ ExecBodyO (HLang c I) C e (s :: body') σ (.halt x)) ∨
         (∃ x, ExecBodyO (HLang c I) C e (s :: body') σ (.halt x) ∧ o' = .halt x) ∨
         ∃ (e₁ e'₁ : HEnv) (σ₁ σ'₁ : H.State) (ρ' : InjW), InjW.le ρ ρ' ∧
           ExecBodyO (HLang c I) C e (s :: body') σ (.cont e₁ σ₁) ∧ Inv fx S'.ctx c S st' ρ' e'₁ e₁ σ'₁ σ₁ ∧
           o' = .cont e'₁ σ'₁ := by
-      intro st2 bo2 hbs hw2 hg2 hfz2 hOut2
+      intro st3 bo2 hbs hw2 hg2 hdisj2 hOut2
       rcases hbs with ⟨x, hx, hh⟩ | ⟨x, hh, rfl⟩ | ⟨e₁, e'₂, σ₁, σ'₂, ρ', hle, ⟨vs, hbind⟩, hcont, hinv2, hrun2⟩
       · exact .inl ⟨x, hx, hh body'⟩
       · exact .inr (.inl ⟨x, hh body', rfl⟩)
       · have hpi2 := point_succ hP hb hs hpi hbind
-        rcases walkBody_sim W hP hb hr hfd hF body' (k + 1) hk' bo2 st2 st' ρ' e'₂ e₁ σ'₂ σ₁ o' hw2 hg2 hfz2 hext hOut2 hpi2 hinv2
+        rcases walkBody_sim W hP hb hr hfd hF body' (k + 1) hk' bo2 st3 st' ρ' e'₂ e₁ σ'₂ σ₁ o' hw2 hg2 hdisj2 hnd'' hext hOut2 hpi2 hinv2
           hrun2 with ⟨x, hx, hh⟩ | ⟨x, hh, he⟩ | ⟨e₂, e'₃, σ₂, σ'₃, ρ'', hle', hrun, hinvF, ho'⟩
         · exact .inl ⟨x, hx, hcont _ _ hh⟩
         · exact .inr (.inl ⟨x, hcont _ _ hh, he⟩)
@@ -264,15 +270,20 @@ theorem walkBody_sim (W : WalkCtx fx S' c I C' C S) {f : HFunc} (hP : hPre f = t
       obtain ⟨e'₁, hrun1, hinv1⟩ := skip_step W bo (by rw [hsk]; exact he2.trans hext2) hg.fzFresh hinv h
       rw [hsk] at hrun1 hinv1
       exact fin (ref_sim (stepRef_spec hr') hinv1 (hg2.walkOk W.final W.dyn hext2) W.sg hbound' hrun1).toBodyStep hw2 hg2
-        ((stepRef_fz hr').trans hfz1) hOut1
+        (fun s' hs' d hd hq => hdisj' s' hs' d hd (by rw [← stepRef_fz hr']; exact hq)) hOut1
     · have hspec := stepStmt_spec hs2
       obtain ⟨hg2, he2⟩ := good_stmt hg1 hFd hspec
-      obtain ⟨-, heW⟩ := walkBody_good body' st2 bo2 st' [] hw2 hg2 hds'
-      have hext2 : st2.Ext S := heW.trans hext
+      obtain ⟨-, heW⟩ := walkBody_good body' (st2.freeze s) bo2 st' [] hw2 (hg2.freeze hFd) hds'
+      have hext2 : st2.Ext S := (St.Ext.freeze st2 s).trans heW |>.trans hext
       obtain ⟨e'₁, hrun1, hinv1⟩ := skip_step W bo (by rw [hsk]; exact he2.trans hext2) hg.fzFresh hinv h
       rw [hsk] at hrun1 hinv1
-      exact fin (stmt_step W hspec (hg1.walkOk W.final W.dyn (he2.trans hext2)) (hg2.walkOk W.final W.dyn hext2) hinv1 hbound hFd hFo
-        hfzds hFs hOut1 hrun1) hw2 hg2 ((stmt_fz hspec).trans hfz1) (fun s' hs' => hOut1 s' ((StmtSpec.suffix hspec).subset hs'))
+      have hstep := stmt_step W hspec (hg1.walkOk W.final W.dyn (he2.trans hext2)) (hg2.walkOk W.final W.dyn hext2) hinv1 hbound hFd hFo
+        hfzds hFs hOut1 hrun1
+      refine fin (hstep.fz_extend (keptIds_fresh hFd) fun k hk => hg2.final.ownedFresh k (hg2.linOwned k hk)) hw2 (hg2.freeze hFd)
+        (fun s' hs' d hd hq => ?_) (fun s' hs' => hOut1 s' ((StmtSpec.suffix hspec).subset hs'))
+      rcases List.mem_append.mp hq with hq | hq
+      · exact hsep d.1 (keptIds_sub d.1 hq) d.1 (List.mem_flatMap.mpr ⟨s', hs', List.mem_map_of_mem hd⟩) rfl
+      · exact hdisj' s' hs' d hd (by rw [← stmt_fz hspec]; exact hq)
 
 end walk
 

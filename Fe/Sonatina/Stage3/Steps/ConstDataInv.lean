@@ -157,4 +157,24 @@ theorem Inv.lin_eq {fx : Fx} {c' c : H.Ctx} {S st st₂ : St} {ρ : InjW} {e' e 
   lin := by rw [hl, hfz]; exact h.lin
   locFz x hx := by rw [hfz]; exact h.locFz x (hloc ▸ hx)
 
+/-- The relation after more ids are frozen (ids of the input, so no key of the forms). -/
+theorem Inv.fz_extend {fx : Fx} {c' c : H.Ctx} {S st : St} {ρ : InjW} {e' e : HEnv} {σ' σ : H.State}
+    (h : Inv fx c' c S st ρ e' e σ' σ) {N : List Nat} (hN : ∀ q ∈ N, fx.fresh q = false)
+    (hk : ∀ k, (st.lin.lookup k).isSome = true → fx.fresh k = true) :
+    Inv fx c' c S { st with fz := N ++ st.fz } ρ e' e σ' σ where
+  rel := h.rel
+  kept := h.kept
+  keptRev := h.keptRev
+  hide := h.hide
+  sub := h.sub
+  org := h.org
+  agg := h.agg
+  lin := h.lin.fz_extend fun k hkl hkN => by
+    have := hk k hkl
+    rw [hN k hkN] at this
+    cases this
+  locFz x hx :=
+    ⟨fun o ho y hy => List.mem_append_right _ ((h.locFz x hx).1 o ho y hy),
+      fun ty o ho y hy => List.mem_append_right _ ((h.locFz x hx).2 ty o ho y hy)⟩
+
 end Fe.Sonatina.Stage3.Place.ConstData

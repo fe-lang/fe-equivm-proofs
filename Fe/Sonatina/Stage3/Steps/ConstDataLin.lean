@@ -680,6 +680,16 @@ theorem LinInv.ext {c' : H.Ctx} {rp fz : List Nat} {σ σ₁ : H.State} {e : HEn
   params := h.params
   rpfz := h.rpfz
 
+/-- Freezing more ids keeps the forms' invariant, when none of them is a key of the forms. -/
+theorem LinInv.fz_extend {c' : H.Ctx} {rp fz : List Nat} {σ : H.State} {e : HEnv} {lin : List (Nat × Lin)}
+    (h : LinInv c' rp fz σ e lin) {N : List Nat} (hN : ∀ k, (lin.lookup k).isSome = true → k ∉ N) :
+    LinInv c' rp (N ++ fz) σ e lin where
+  ok := h.ok
+  stable k l hl := stable_iff.mpr fun t ht => List.mem_append_right _ (stable_iff.mp (h.stable k l hl) t ht)
+  fresh k hk hkz := (List.mem_append.mp hkz).elim (hN k hk) (h.fresh k hk)
+  params := h.params
+  rpfz p hp := List.mem_append_right _ (h.rpfz p hp)
+
 theorem LinInv.fresh_rp {c' : H.Ctx} {rp fz : List Nat} {σ : H.State} {e : HEnv} {lin : List (Nat × Lin)}
     (h : LinInv c' rp fz σ e lin) : ∀ k, (lin.lookup k).isSome = true → k ∉ rp :=
   fun k hk hr => h.fresh k hk (h.rpfz k hr)
