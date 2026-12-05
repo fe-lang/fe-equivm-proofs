@@ -399,17 +399,6 @@ theorem cfgCleanup_stepSp : StepSp .cfgCleanup :=
     obtain ⟨R, hR⟩ := cc_funcSim hw (checkCfgCleanup_facts h.2) E (by rw [hname])
     exact ⟨R, fun Cl' Cl hcl hnr => (hR Cl' Cl hcl hnr).funcSimSp⟩
 
-/-- A `cfg_cleanup` step is sound: the output function, its calls run by an oracle that
-    approximates itself, returns integers on integers and never returns from a function the
-    table claims does not return, approximates the well-formed input function on integers. -/
-theorem cfgCleanup_sound {O : Option (List Summary)} {f : Func} {sig : Sigs} {syms : List String}
-    {o : Oracle} (ho : Oracle.Mono o) (hoi : o.IntRet) (hnr : NoRetHolds O o) (c : Ctx)
-    {ids : Option (List (List Nat))} {s : FuncSnap} (hwf : f.wf sig syms = true)
-    (h : checkCfgCleanup O f ids s = true) : FuncRef o c (some s.func) (some f) :=
-  funcRef_of_funcSimSp (m := ⟨[], []⟩) ho hoi hnr (Func.wf_machine hwf) fun _ =>
-    let ⟨R, hR⟩ := cc_funcSim hwf (checkCfgCleanup_facts h) _ rfl
-    ⟨R, fun Cl' Cl hcl hnr => (hR Cl' Cl hcl hnr).funcSimSp⟩
-
 theorem cfgCleanup_stepSound : StepSound .cfgCleanup := stepSound_of_stepSp cfgCleanup_stepSp
 
 end Fe.Sonatina.Steps

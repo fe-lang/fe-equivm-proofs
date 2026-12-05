@@ -29,11 +29,8 @@ its input (`SummariesOk`, `Summary.lean`).
 every function, an output that approximates the input on integers under any oracle that
 approximates itself, returns integers, and never returns from a function the pass's table
 claims does not return (`NoRetHolds`), in any context with the symbols.  `stepSound_of_stepSp`
-(`SpillStepSound.lean`) gives it from a kind's simulation against `ExecSp` (`StepSp`), for
-`coalesce_copies`, `edge_split`, `cfg_cleanup`, `branch_canonicalize`, `branch_conditions`,
-`sccp_fold`, `known_bits_simplify` and `scalar_canonicalize`, and `StepKind.proved_sound`
-(`Machine.lean`) for every proved kind;
-`validate_sound` takes it as a hypothesis on the allowed kinds.  Within a pass
+(`SpillStepSound.lean`) gives it from a kind's simulation against `ExecSp` (`StepSp`), for every
+kind, and `StepKind.proved_sound` (`Machine.lean`) collects them; `validate_sound` takes it as a hypothesis on the allowed kinds.  Within a pass
 every step runs calls by the pass input's semantics, the module the table is checked against;
 C1 (`modRefines_of_funcs`) closes each pass, and passes compose by `ModRefines.trans`.
 -/
@@ -113,16 +110,25 @@ def StepSound (k : StepKind) : Prop :=
 /-- A function approximates itself under an oracle that does and returns integers. -/
 theorem FuncRef.refl {o : Oracle} (ho : Oracle.Mono o) (hoi : o.IntRet) (c : Ctx) {f : Func}
     (hf : f.machine = true) : FuncRef o c (some f) (some f) := by
-  have sim : Sim o c f f (fun s' s => s' = s ∧ EnvInt s.1) := Sim.of_steps fun s' s hR => by
-    obtain ⟨hR, he⟩ := hR
-    subst hR
-    left
-    exact Approx.mono (Approx.strengthen (Approx.stepBlock ho hoi rfl hf _ he _ _)
-      (returns_stepBlock hoi c hf he _ _)) fun n' n ⟨e, hn⟩ => by
-        cases e
-        cases n' with
-        | goto env' d => exact ⟨rfl, hn⟩
-        | done v => rfl
+  have blocks : ∀ env prev id, EnvInt env →
+      Approx Eq (runBlocksO o c f env prev id) (runBlocksO o c f env prev id) := by
+    refine runBlocksO.fixpoint_induct o c f
+      (fun G => ∀ env prev id, EnvInt env → Approx Eq (G env prev id) (runBlocksO o c f env prev id))
+      ?_ ?_
+    · exact Fe.M.admissible_arrow (fun env (G : Option Nat → Nat → FeM (List Val)) =>
+          ∀ prev id, EnvInt env → Approx Eq (G prev id) (runBlocksO o c f env prev id))
+        fun env => Fe.M.admissible_arrow (fun prev (G : Nat → FeM (List Val)) =>
+          ∀ id, EnvInt env → Approx Eq (G id) (runBlocksO o c f env prev id))
+        fun prev => Fe.M.admissible_arrow (fun id (x : FeM (List Val)) =>
+          EnvInt env → Approx Eq x (runBlocksO o c f env prev id)) fun id => admissible_approx _ _ _
+    · intro G hG env prev id he
+      rw [runBlocksO]
+      exact Approx.bind (Approx.strengthen (Approx.stepBlock ho hoi rfl hf env he prev id)
+        (returns_stepBlock hoi c hf he prev id)) fun n n₀ ⟨e, hn⟩ => by
+          cases e
+          cases n with
+          | goto env' d => exact hG _ _ _ hn
+          | done v => exact Approx.pure_eq _
   intro args hargs
   unfold runFuncO
   dsimp only
@@ -131,7 +137,7 @@ theorem FuncRef.refl {o : Oracle} (ho : Oracle.Mono o) (hoi : o.IntRet) (c : Ctx
   | some e =>
     exact Approx.bind (Approx.strengthen (Approx.bindVals _ _ _)
       (returns_bind_int EnvInt.empty hargs)) fun env env₀ ⟨e₁, he⟩ => by
-        cases e₁; exact Sim.approx sim (env, none, e.id) _ ⟨rfl, he⟩
+        cases e₁; exact blocks env none e.id he
 
 theorem FuncRef.none (o : Oracle) (c : Ctx) : FuncRef o c none none := fun _ _ => Approx.stuck _
 
@@ -198,32 +204,6 @@ theorem stepOut_wf {k : StepKind} {syms : List String} {O : Option (List Summary
   | some r =>
     obtain ⟨s, hs, rfl⟩ := List.mem_map.mp (List.mem_of_find?_eq_some hr)
     exact (checkStep_spec h s hs).2.1
-
-/-- A step kind whose check of each function gives `FuncRef`, in a context with the section's
-    symbols, is sound. -/
-theorem StepSound.of_func_has {k : StepKind}
-    (h : ∀ (O : Option (List Summary)) (sig : Sigs) (syms : List String) (o : Oracle) (c : Ctx),
-      c.Has syms → Oracle.Mono o → o.IntRet → NoRetHolds O o → ∀ f ids s F, f.wf sig syms = true →
-        checkFunc k O f ids s F = true → FuncRef o c (some s.func) (some f)) :
-    StepSound k := by
-  intro syms O M I fs hM hc o c hcs ho hoi hnr name
-  rw [stepOut, Module.update_func?]
-  cases hg : M.func? name with
-  | none => exact FuncRef.none o c
-  | some g =>
-    have hgw := Module.wf_func hM hg
-    dsimp only [Option.map]
-    rcases stepOut_func hc hg with hr | ⟨s, _, hr, _, _, _, hck⟩
-    · rw [hr]; exact FuncRef.refl ho hoi c (Func.wf_machine hgw)
-    · rw [hr]; exact h O _ _ o c hcs ho hoi hnr _ _ s.out s.facts hgw hck
-
-/-- A step kind whose check of each function gives `FuncRef` is sound. -/
-theorem StepSound.of_func {k : StepKind}
-    (h : ∀ (O : Option (List Summary)) (sig : Sigs) (syms : List String) (o : Oracle) (c : Ctx),
-      Oracle.Mono o → o.IntRet → NoRetHolds O o → ∀ f ids s F, f.wf sig syms = true →
-        checkFunc k O f ids s F = true → FuncRef o c (some s.func) (some f)) :
-    StepSound k :=
-  StepSound.of_func_has fun O sig syms o c _ => h O sig syms o c
 
 /-! ## Replaying a record -/
 

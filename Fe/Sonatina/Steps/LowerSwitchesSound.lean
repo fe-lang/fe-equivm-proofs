@@ -1,7 +1,7 @@
-import Fe.Sonatina.Steps.Validate
+import Fe.Sonatina.Steps.SpillStepSound
 
 /-!
-# `lower_switches` is sound
+# `lower_switches` on `ExecSp`
 
 The simulation (`LSCtx.R`, with the input's `BlockInv`): the output at an input block `b`,
 entered from `p'`, is the input at `b` entered from the block `p'` stands for (`lab`: itself,
@@ -11,11 +11,15 @@ interval `[a, b)`, is the input entering `t` from `r`, where the input's scrutin
 input's on every value the input mentions (`Agree`); it also binds the trees' fresh `lt`
 results.
 
-A lowered switch's block steps with the input's: the input's phis and statements on both
-sides, then the output's `lt` and `br` to a node of an interval holding `v`, where the input's
-table goes to `t`.  An internal node steps alone (`Sim.of_steps_env`), its `lt` bound and the
-interval narrowed; a leaf steps alone to the table's target for `v`, which on its interval is
-the input's (`leafOk_sel`), and arrives as from `r`.
+A block of the input steps with the input's: its statements in an environment that agrees
+(`ExecSpBody.agree`, then the statements the two share by `ExecSpBody.refl_inv`, with the input's
+point invariant: `ls_body`).  A lowered switch's block then runs the output's `lt` and `br` to a
+node of an interval holding `v`, where the input's table goes to `t`: the havocs around the `lt`
+are the input's at the end of its statements (`ExecSpBody.havoc_end`), and its `br_table` runs
+at that world.  A node steps alone, the input staying where it is: an internal node binds its
+`lt` and narrows the interval, a leaf goes to the table's target for `v`, which on its interval
+is the input's (`leafOk_sel`), and arrives as from `r`; the node's havocs are the input's before
+the block it is related to (`ExecSpBlocks.havoc_front`).
 -/
 
 namespace Fe.Sonatina.Steps
@@ -144,22 +148,10 @@ theorem runInst_congr (c : Ctx) (i : Inst) (h : ∀ o ∈ i.args, opVal env' o =
     implies_true] at E
   all_goals simp only [runInst, evalPair, E]
 
-theorem runStmtO_congr (o : Oracle) (c : Ctx) (s : Stmt)
-    (h : ∀ a ∈ s.inst.args, opVal env' a = opVal env a) :
-    runStmtO o c env' s = runStmtO o c env s := by
-  rcases s with ⟨dsts, inst⟩
-  cases inst
-  case call callee args =>
-    simp only [runStmtO]
-    rw [mapM_congr' (l := args) fun a ha => (ev_congr_env (h a ha)).1]
-  all_goals exact runInst_congr c _ h
-
 /-- A terminator's result with its environment replaced. -/
 def Next.reenv (e : Env) : Next → Next
   | .goto _ d => .goto e d
   | .done v => .done v
-
-theorem stuck_bind {α β : Type} (k : α → FeM β) : (stuck >>= k) = stuck := rfl
 
 theorem runTerm_congr (t : Term) (h : ∀ o ∈ t.args, opVal env' o = opVal env o) :
     runTerm env' t = runTerm env t >>= fun n => pure (n.reenv env') := by
@@ -232,6 +224,53 @@ theorem approx_runTerm_agree {t : Term} (h : ∀ o ∈ t.args, opVal env' o = op
 
 end congr
 
+/-! ## Statements in agreeing environments -/
+
+/-- Two outcomes of statements alike: environments that agree, at one world, or one exit. -/
+def AgreeOut (X : LSCtx) : Except (Exit World) (Env × World) → Except (Exit World) (Env × World) →
+    Prop
+  | .ok (a₁, w₁), .ok (a, w₂) => X.Agree a₁ a ∧ w₁ = w₂
+  | .error x₁, .error x => x₁ = x
+  | _, _ => False
+
+/-- Statements run from agreeing environments, with the same calls and worlds, to agreeing
+    environments. -/
+theorem ExecSpBody.agree {X : LSCtx} {E : SpEnv} {Cl : SpCallRel} {fn : String} {inh : List Nat}
+    {e₁ : Env} {ss : List Stmt} {w : World} {out₁ : Except (Exit World) (Env × World)}
+    (D : ExecSpBody E Cl fn inh e₁ ss w out₁) (hv : ∀ s ∈ ss, ∀ a ∈ s.inst.args, X.inV a) :
+    ∀ e, X.Agree e₁ e → ∃ out, ExecSpBody E Cl fn inh e ss w out ∧ AgreeOut X out₁ out :=
+  match D with
+  | .nil => fun e ha => ⟨_, .nil, ha, rfl⟩
+  | .havoc hh h => fun e ha => by
+    obtain ⟨out, hout, hres⟩ := ExecSpBody.agree h hv e ha
+    exact ⟨out, .havoc hh hout, hres⟩
+  | .step (s := s) hc hr hk hb h => fun e ha => by
+    have hs := hv s (List.mem_cons_self ..)
+    rw [runInst_congr E.c s.inst fun o ho => ha.opVal (hs o ho)] at hr
+    obtain ⟨hl, hfold, -⟩ := bind_ok_spec hb
+    obtain ⟨out, hout, hres⟩ := ExecSpBody.agree h (fun s' hs' => hv s' (List.mem_cons_of_mem _ hs'))
+      _ (hfold ▸ ha.fold _)
+    exact ⟨out, .step hc hr hk (bind_exec_of hl) hout, hres⟩
+  | .exit (s := s) hc hr => fun e ha => by
+    rw [runInst_congr E.c s.inst fun o ho => ha.opVal (hv s (List.mem_cons_self ..) o ho)] at hr
+    exact ⟨_, .exit hc hr, rfl⟩
+  | .clobber (s := s) hc hr hk => fun e ha => by
+    rw [runInst_congr E.c s.inst fun o ho => ha.opVal (hv s (List.mem_cons_self ..) o ho)] at hr
+    exact ⟨_, .clobber hc hr hk, rfl⟩
+  | .call (s := s) (args := args) hi ha' hws hdis hg hb h => fun e ha => by
+    have hs := hv s (List.mem_cons_self ..)
+    simp only [hi, Inst.args] at hs
+    rw [mapM_congr' fun a hm => (ev_congr_env (ha.opVal (hs a hm))).1] at ha'
+    obtain ⟨hl, hfold, -⟩ := bind_ok_spec hb
+    obtain ⟨out, hout, hres⟩ := ExecSpBody.agree h (fun s' hs' => hv s' (List.mem_cons_of_mem _ hs'))
+      _ (hfold ▸ ha.fold _)
+    exact ⟨out, .call hi ha' hws hdis hg (bind_exec_of hl) hout, hres⟩
+  | .callExit (s := s) (args := args) hi ha' hws hdis hg => fun e ha => by
+    have hs := hv s (List.mem_cons_self ..)
+    simp only [hi, Inst.args] at hs
+    rw [mapM_congr' fun a hm => (ev_congr_env (ha.opVal (hs a hm))).1] at ha'
+    exact ⟨_, .callExit hi ha' hws hdis hg, rfl⟩
+
 theorem forall₂_with_mem {α β : Type} {R : α → β → Prop} :
     ∀ {l₁ : List α} {l₂ : List β}, List.Forall₂ R l₁ l₂ →
       List.Forall₂ (fun a b => R a b ∧ b ∈ l₂) l₁ l₂
@@ -242,24 +281,6 @@ theorem forall₂_with_mem {α β : Type} {R : α → β → Prop} :
 namespace LSCtx
 
 variable {X : LSCtx}
-
-theorem approx_runBodyO {o : Oracle} (ho : Oracle.Mono o) (hoi : o.IntRet) (c : Ctx) :
-    ∀ (stmts : List Stmt) (env' env : Env), X.Agree env' env → EnvInt env →
-      (∀ s ∈ stmts, s.inst.machine = true ∧ ∀ a ∈ s.inst.args, X.inV a) →
-      Approx X.Agree (runBodyO o c env' stmts) (runBodyO o c env stmts)
-  | [], _, _, ha, _, _ => Approx.pure ha
-  | s :: rest, env', env, ha, he, hs => by
-    obtain ⟨hm, hargs⟩ := hs s (List.mem_cons_self ..)
-    unfold runBodyO
-    rw [runStmtO_congr o c s fun a h => ha.opVal (hargs a h)]
-    refine Approx.bind (Approx.strengthen (Approx.runStmtO_sub ho (EnvSub.refl env) he s hm)
-      (returns_runStmtO hoi c he hm)) fun vals vals₀ ⟨e, hv⟩ => ?_
-    cases e
-    refine Approx.bind (Approx.strengthen (bind_rel env' env s.dsts vals) (returns_bind_int he hv))
-      fun e₁' e₁ ⟨⟨_, h₁, h₂⟩, he₁⟩ => ?_
-    subst h₁ h₂
-    exact approx_runBodyO ho hoi c rest _ _ (ha.fold _) he₁ fun s hs' =>
-      hs s (List.mem_cons_of_mem _ hs')
 
 theorem phisOk_forall₂ {b : Nat} :
     ∀ {ps' ps : List Phi}, X.phisOk b ps' ps = true →
@@ -438,44 +459,45 @@ theorem enter_nil {env : Env} {prev : Option Nat} {b : Block} (h : b.phis = []) 
     enter env prev b = pure env := by
   simp [Fe.Sonatina.enter, h, Fe.Sonatina.bind]
 
-/-- A leaf block steps to its table's target. -/
-theorem stepBlock_leaf {o : Oracle} {c : Ctx} {f' : Func} {env : Env} {prev : Option Nat}
-    {n : Nat} {nb : Block} (hnb : f'.block? n = some nb) (hph : nb.phis = []) (hbo : nb.body = [])
-    {sc : Operand} {d : Option Nat} {cs : List (Operand × Nat)} (htm : nb.term = .brTable sc d cs)
-    {bits v : Nat} (hs : intVal env sc = some (bits, v))
-    (hk : ∀ c ∈ cs, c.1.immVal?.isSome = true) {t : Nat} (ht : (look cs v <|> d) = some t) :
-    stepBlock o c f' env prev n = pure (.goto env t) := by
-  simp only [stepBlock, hnb, enter_nil hph, pure_bind, hbo, runBodyO, htm,
-    runTerm_table hs hk ht]
+/-! ## A tree node's `lt` and `br` -/
 
-/-- An internal node's `lt` and `br`: to the side of the pivot that holds the scrutinee. -/
-theorem lt_br_run (o : Oracle) (c : Ctx) (env : Env) (d : Nat) (sc : Operand) (k lo hi v : Nat)
+/-- An internal node's `lt`, run on its own. -/
+theorem lt_run (o : Oracle) (c : Ctx) (env : Env) (d : Nat) (sc : Operand) (k v : Nat)
     (hs : intVal env sc = some (256, v)) :
-    (runBodyO o c env [⟨[(d, .int 256)], .cmp .lt sc (.imm 256 k)⟩] >>=
-      fun e => runTerm e (.br (.var d) lo hi)) =
-      pure (.goto (env.insert d (.int 256 (if v < k then 1 else 0))) (if v < k then lo else hi)) := by
+    runBodyO o c env [⟨[(d, .int 256)], .cmp .lt sc (.imm 256 k)⟩] =
+      pure (env.insert d (.int 256 (if v < k then 1 else 0))) := by
   have h1 : evalInt env sc = pure (256, v) := by rw [evalInt_eq, hs]; rfl
   have h2 : evalInt env (.imm 256 k) = pure (256, k) := rfl
-  have h3 : ∀ x, evalInt (env.insert d (.int 256 x)) (.var d) = pure (256, x) := fun x => by
-    rw [evalInt_eq]; simp [intVal, opVal]; rfl
   have hb : (bool (decide (v < k))).as (.int 256) = .int 256 (if v < k then 1 else 0) := by
     by_cases hvk : v < k <;> simp [hvk, bool, Val.as, Ty.bits]
   simp only [runBodyO, runStmtO, runInst, evalPair, h1, h2, pure_bind, beq_self_eq_true,
     ↓reduceIte, CmpOp.eval, Fe.Sonatina.bind, List.length_cons, List.length_nil,
-    List.zip_cons_cons, List.zip_nil_left, List.foldl_cons, List.foldl_nil, hb, runTerm, h3,
-    map_pure, bind_pure_comp]
-  by_cases hvk : v < k <;> simp [hvk]
+    List.zip_cons_cons, List.zip_nil_left, List.foldl_cons, List.foldl_nil, hb, map_pure,
+    bind_pure_comp]
 
-/-- An internal node steps to the side of its pivot that holds the scrutinee, its `lt` bound. -/
-theorem stepBlock_node {o : Oracle} {c : Ctx} {f' : Func} {env : Env} {prev : Option Nat}
-    {n : Nat} {nb : Block} (hnb : f'.block? n = some nb) (hph : nb.phis = []) {d : Nat}
-    {sc : Operand} {k : Nat} (hbo : nb.body = [⟨[(d, .int 256)], .cmp .lt sc (.imm 256 k)⟩])
-    {lo hi : Nat} (htm : nb.term = .br (.var d) lo hi) {v : Nat}
-    (hs : intVal env sc = some (256, v)) :
-    stepBlock o c f' env prev n =
-      pure (.goto (env.insert d (.int 256 (if v < k then 1 else 0))) (if v < k then lo else hi)) := by
-  simp only [stepBlock, hnb, enter_nil hph, pure_bind, hbo, htm]
-  exact lt_br_run o c env d sc k lo hi v hs
+/-- An internal node's `br` on its `lt`'s result. -/
+theorem br_run (env : Env) (d x lo hi : Nat) :
+    runTerm (env.insert d (.int 256 x)) (.br (.var d) lo hi) =
+      pure (.goto (env.insert d (.int 256 x)) (if x != 0 then lo else hi)) := by
+  have h3 : evalInt (env.insert d (.int 256 x)) (.var d) = pure (256, x) := by
+    rw [evalInt_eq]; simp [intVal, opVal]; rfl
+  simp only [runTerm, h3, pure_bind]
+
+/-- A derivation over the `lt` of a tree node: some havocs, and the comparison bound. -/
+theorem ExecSpBody.lt_inv {E : SpEnv} {Cl : SpCallRel} {fn : String} {inh : List Nat} {env : Env}
+    {d : Nat} {sc : Operand} {k v : Nat} (hs : intVal env sc = some (256, v)) {w : World}
+    {out : Except (Exit World) (Env × World)}
+    (D : ExecSpBody E Cl fn inh env [⟨[(d, .int 256)], .cmp .lt sc (.imm 256 k)⟩] w out) :
+    ∃ w₂, Havoc (E.Res fn) inh w w₂ ∧
+      out = .ok (env.insert d (.int 256 (if v < k then 1 else 0)), w₂) := by
+  obtain ⟨w1, env1, hv, hrun, D'⟩ := ExecSpBody.pure_prefix (constO [])
+    [⟨[(d, .int 256)], .cmp .lt sc (.imm 256 k)⟩] [] env w out (by simp [Inst.pure]) D
+  obtain ⟨w2, hv2, rfl⟩ := ExecSpBody.nil_inv D'
+  have h := hrun w
+  rw [lt_run (constO []) E.c env d sc k v hs, Fe.M.exec_pure] at h
+  simp only [Option.some.injEq, Except.ok.injEq, Prod.mk.injEq] at h
+  rw [← h.1]
+  exact ⟨w2, hv.trans hv2, rfl⟩
 
 /-! ## The simulation -/
 
@@ -492,17 +514,296 @@ def R (X : LSCtx) (s' s : BState) : Prop :=
 
 end LSCtx
 
-/-- A switch lowering is sound: the output function, its calls run by an oracle that
-    approximates itself and returns integers on integers, approximates the well-formed input
-    function on integers. -/
-theorem lowerSwitches_sound {sig : Sigs} {syms : List String} {o : Oracle} (ho : Oracle.Mono o)
-    (hoi : o.IntRet) (c : Ctx) {f : Func} {ids : Option (List (List Nat))} {s : FuncSnap}
-    (hwf : f.wf sig syms = true) (h : checkLowerSwitches f ids s = true) :
-    FuncRef o c (some s.func) (some f) := by
-  let f' := s.func
+/-- A block's statements, run by the output in an environment that agrees with the input's on the
+    values the input mentions, are matched by the input's from a related world, which keep the
+    input's point invariant. -/
+theorem ls_body {sig : Sigs} {syms : List String} {f : Func} {T : DomTree} {X : LSCtx}
+    {E : SpEnv} {Cl' Cl : SpCallRel} (hcall : CallLift Cl' Cl) (hwf : f.wf sig syms = true)
+    {b : Nat} {bb : Block} (hbb : f.block? b = some bb)
+    (hin : ∀ s ∈ bb.body, ∀ a ∈ s.inst.args, X.inV a) {fn' fn : String}
+    (hfn : E.Res fn' = E.Res fn) {inh : List Nat} {env₁' env₁ : Env} (ha : X.Agree env₁' env₁)
+    (hpi : PointInv f T b 0 env₁) {w' w : World} (hw : WRel w' w)
+    {out' : Except (Exit World) (Env × World)}
+    (D : ExecSpBody E Cl' fn' inh env₁' bb.body w' out') :
+    ∃ out, ExecSpBody E Cl fn inh env₁ bb.body w out ∧
+      SpResV (fun a' a => X.Agree a' a ∧ PointInv f T b bb.body.length a) out' out := by
+  obtain ⟨out₂, D₂, hag⟩ := ExecSpBody.agree D hin env₁ ha
+  let Inv : List Stmt → Env → Prop := fun ss e =>
+    ∃ k, bb.body.drop k = ss ∧ k ≤ bb.body.length ∧ PointInv f T b k e
+  have hstep : ∀ s ss e vals, Inv (s :: ss) e → IntVals vals → s.dsts.length = vals.length →
+      Inv ss ((s.dsts.zip vals).foldl bindStep e) := by
+    rintro s ss e vals ⟨k, hk, hkle, hp⟩ hv hl
+    have hlt : k < bb.body.length := by
+      rcases Nat.lt_or_ge k bb.body.length with h | h
+      · exact h
+      · rw [List.drop_eq_nil_of_le h] at hk; cases hk
+    have hsk : bb.body[k]? = some s := by
+      rw [List.drop_eq_getElem_cons hlt] at hk
+      simp only [List.cons.injEq] at hk
+      rw [List.getElem?_eq_getElem hlt, hk.1]
+    have hdk : bb.body.drop (k + 1) = ss := by
+      rw [List.drop_eq_getElem_cons hlt] at hk
+      simp only [List.cons.injEq] at hk
+      exact hk.2
+    exact ⟨k + 1, hdk, by omega, point_succ' hwf hbb hsk hp hv hl⟩
+  obtain ⟨out, hout, hres⟩ := ExecSpBody.refl_inv hcall Inv (fun _ _ ⟨_, _, _, hp⟩ => hp.1.int)
+    hstep D₂ (Func.machine_block (Func.wf_machine hwf) hbb) w hw ⟨0, rfl, Nat.zero_le _, hpi⟩
+  refine ⟨out, ExecSpBody.rename hfn hout, ?_⟩
+  rcases hres with rfl | hres
+  · exact SpResV.panic _
+  right
+  rcases out' with x' | ⟨a', w₁'⟩ <;> rcases out₂ with x₂ | ⟨a₂, w₂⟩ <;>
+    rcases out with x | ⟨a, w₃⟩ <;> simp only [AgreeOut] at hag <;> simp only at hres ⊢
+  · rw [hag]; exact hres
+  · obtain ⟨hag1, rfl⟩ := hag
+    obtain ⟨⟨rfl, k, hk, hkle, hp⟩, hw₃⟩ := hres
+    have : k = bb.body.length := by have := List.drop_eq_nil_iff.mp hk; omega
+    subst this
+    exact ⟨⟨hag1, hp⟩, hw₃⟩
+
+/-- The simulation of a switch lowering against `ExecSp`. -/
+theorem lowerSwitches_sim_sp {sig : Sigs} {syms : List String} {f f' : Func}
+    (hwf : f.wf sig syms = true) (hname : f'.name = f.name) (hv : (domTree f).valid f = true)
+    (hs : ssa f (domTree f) = true)
+    (hblocks : ∀ b' ∈ f'.blocks, (LSCtx.of f f').blockOk b' = true) {E : SpEnv}
+    {Cl' Cl : SpCallRel} (hcall : CallLift Cl' Cl) :
+    SimSp E Cl' Cl f' f (fun s' s => (LSCtx.of f f').R s' s ∧ BlockInv f (domTree f) s) := by
   let X := LSCtx.of f f'
   let T := domTree f
   have hm := Func.wf_machine hwf
+  have hres : E.Res f'.name = E.Res f.name := congrArg E.Res hname
+  have hinStmt : ∀ {b : Block}, b ∈ f.blocks → ∀ st ∈ b.body, ∀ a ∈ st.inst.args, X.inV a :=
+    fun hb st hst a ha u hu => LSCtx.of_V (vars_stmt hb hst ha hu)
+  have hinTerm : ∀ {b : Block}, b ∈ f.blocks → ∀ a ∈ b.term.args, X.inV a :=
+    fun hb a ha u hu => LSCtx.of_V (vars_term hb ha hu)
+  have hinPhi : ∀ {b : Block}, b ∈ f.blocks → ∀ φ ∈ b.phis, ∀ p ∈ φ.incoming, X.inV p.1 :=
+    fun hb φ hφ p hp u hu => LSCtx.of_V (vars_phi hb hφ hp hu)
+  rintro ⟨env', prev', b'⟩ ⟨env, prev, b⟩ ⟨⟨ha, hR⟩, hinv⟩ inh w' w hw r'
+    ⟨ob, env₁', hob, he', out, hbody', hterm'⟩
+  simp only at ha hR hinv hob he' ⊢
+  have hobid : ob.id = b' := by simpa using List.find?_some hob
+  have hok := hblocks ob (List.mem_of_find?_eq_some hob)
+  rcases hR with ⟨horig, hbe, hprev⟩ | ⟨r, sc, D, cs, fuel, a, bnd, v, hnode, hprev, hsc, hvv,
+    hav, hvb, ht⟩
+  · -- an input block of the output
+    subst hbe
+    obtain ⟨bb, hbb⟩ := Option.isSome_iff_exists.mp horig
+    have hbb' : f.block? b = some bb := by rw [← LSCtx.of_B f f']; exact hbb
+    have hbbm := List.mem_of_find?_eq_some hbb'
+    have hreach : (T.reach.find? b).isSome = true := hinv.2.2.1
+    simp only [LSCtx.blockOk, hobid] at hok
+    rw [show X.B.find? b = some bb from hbb] at hok
+    simp only [Bool.and_eq_true] at hok
+    obtain ⟨hphis, hrest⟩ := hok
+    obtain ⟨e₁, hen, hae₁⟩ := enter_of_approx (LSCtx.approx_enter hphis (hinPhi hbbm) ha prev') hw he'
+    rw [hprev] at hen
+    have hpi₀ : PointInv f T b 0 e₁ := (point_zero hwf hv hinv hbb') E.I w e₁ w hen
+    split at hrest
+    · -- an unchanged block
+      next hterm =>
+      simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hrest
+      obtain ⟨hbody, hsuccs⟩ := hrest
+      rw [hbody] at hbody'
+      obtain ⟨out_in, hbody_in, hres'⟩ := ls_body hcall hwf hbb' (hinStmt hbbm) hres hae₁ hpi₀ hw hbody'
+      rcases out with ex | ⟨e₂', w₂'⟩
+      · simp only at hterm'
+        subst hterm'
+        rcases hres' with rfl | hres'
+        · exact Or.inl (.bodyExit hbb' hen hbody_in)
+        · rcases out_in with ey | ⟨a, wa⟩
+          · exact Or.inr ⟨ey, .bodyExit hbb' hen hbody_in, hres'⟩
+          · exact hres'.elim
+      · simp only at hterm'
+        rcases hres' with rfl | hres'
+        · exact Or.inl (.bodyExit hbb' hen hbody_in)
+        rcases out_in with ey | ⟨e₂, w₂⟩
+        · exact hres'.elim
+        obtain ⟨⟨ha₂, hpi₂⟩, hw₂⟩ := hres'
+        rw [hterm] at hterm'
+        have ht := approx_runTerm_agree (fun a hx => ha₂.opVal (hinTerm hbbm a hx)) hpi₂.1.int
+          E.I w₂' w₂ hw₂
+        rw [hterm'] at ht
+        rcases r' with ex | ⟨n', w₁'⟩
+        · rcases hx : (runTerm e₂ bb.term).exec E.I w₂ with _ | (ey | ⟨n, w₃⟩) <;> rw [hx] at ht
+          · exact ht.elim
+          · exact Or.inr ⟨ey, .termExit hbb' hen hbody_in hx, ht⟩
+          · exact ht.elim
+        · rcases hx : (runTerm e₂ bb.term).exec E.I w₂ with _ | (ey | ⟨n, w₃⟩) <;> rw [hx] at ht
+          · exact ht.elim
+          · exact ht.elim
+          obtain ⟨hn, hw₃⟩ := ht
+          obtain ⟨rfl, hnok⟩ := runTerm_okQ e₂ bb.term E.I w₂ n w₃ hx
+          have hok := (returns_runTerm hpi₂.1.int bb.term) E.I _ _ _ hx
+          right
+          cases n' with
+          | goto e₃ d' =>
+            cases n with
+            | goto e₄ d =>
+              simp only at hn
+              obtain ⟨rfl, rfl, rfl, hd⟩ := hn
+              refine ⟨(e₄, some b, d'), w₃, fun out h => .goto hbb' hen hbody_in hx h,
+                ⟨⟨ha₂, Or.inl ⟨hsuccs _ (hterm ▸ hd), rfl, ?_⟩⟩,
+                  blockInv_of_point hv hbb' hreach hpi₂ hd⟩, hw₃⟩
+              simp [LSCtx.lab, horig]
+            | done v => exact hn.elim
+          | done v' =>
+            cases n with
+            | goto e₄ d => exact hn.elim
+            | done v =>
+              simp only at hn
+              subst hn
+              exact ⟨w₃, .done hbb' hen hbody_in hx, hw₃, hok⟩
+    · -- a lowered switch
+      next hterm =>
+      unfold LSCtx.rootOk at hrest
+      split at hrest
+      · next sc D cs st cnd lo hi hbt hlast hbt' =>
+        simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hrest
+        obtain ⟨⟨⟨hcs, hD⟩, hbody⟩, hrest⟩ := hrest
+        split at hrest
+        · next k hpiv =>
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hrest
+          obtain ⟨⟨⟨hk0, hk1⟩, hlo⟩, hhi⟩ := hrest
+          obtain ⟨d, rfl, rfl, hfresh⟩ := LSCtx.pivot?_spec hpiv
+          rw [hbody] at hbody'
+          obtain ⟨mid, D₁, hmid⟩ := ExecSpBody.split hbody'
+          obtain ⟨out_in, hbody_in, hres'⟩ := ls_body hcall hwf hbb' (hinStmt hbbm) hres hae₁ hpi₀ hw D₁
+          rcases mid with ex | ⟨e₂', w₂'⟩
+          · simp only at hmid
+            subst hmid
+            simp only at hterm'
+            subst hterm'
+            rcases hres' with rfl | hres'
+            · exact Or.inl (.bodyExit hbb' hen hbody_in)
+            · rcases out_in with ey | ⟨a, wa⟩
+              · exact Or.inr ⟨ey, .bodyExit hbb' hen hbody_in, hres'⟩
+              · exact hres'.elim
+          · simp only at hmid
+            rcases hres' with rfl | hres'
+            · exact Or.inl (.bodyExit hbb' hen hbody_in)
+            rcases out_in with ey | ⟨e₂, w₂⟩
+            · exact hres'.elim
+            obtain ⟨⟨ha₂, hpi₂⟩, hw₂⟩ := hres'
+            have hsc : sc ∈ bb.term.args := by rw [hbt]; exact List.mem_cons_self ..
+            obtain ⟨v, hvv⟩ := term_defined hwf hs hbb' hreach hpi₂ sc hsc
+            have hvlt : v < 2 ^ 256 :=
+              intVal_lt hpi₂.1 ((Func.wf_operands hwf hbbm).2.2 sc hsc) hvv
+            have hv' : intVal e₂' sc = some (256, v) := by
+              unfold intVal; rw [ha₂.opVal (hinTerm hbbm sc hsc)]; exact hvv
+            obtain ⟨w₃', hvh, rfl⟩ := ExecSpBody.lt_inv hv' hmid
+            simp only at hterm'
+            rw [hbt'] at hterm'
+            rw [br_run] at hterm'
+            simp only [Fe.M.exec_pure, Option.some.injEq] at hterm'
+            subst hterm'
+            obtain ⟨w₃, hvh', hw₃⟩ := WRel.havoc hw₂ hvh
+            rw [hres] at hvh'
+            have hbody_in' := ExecSpBody.havoc_end hbody_in _ _ _ rfl hvh'
+            have hkeys : ∀ c ∈ cs, c.1.immVal?.isSome = true := fun c hc => (hcs c hc).2
+            have hx : (runTerm e₂ bb.term).exec E.I w₃ =
+                some (.ok (.goto e₂ ((look cs v).getD D), w₃)) := by
+              rw [hbt, runTerm_table hvv hkeys (t := (look cs v).getD D)
+                (by cases look cs v <;> rfl), Fe.M.exec_pure]
+            have hok := (returns_runTerm hpi₂.1.int bb.term) E.I _ _ _ hx
+            right
+            by_cases hvk : v < k
+            · simp only [hvk, ↓reduceIte]
+              exact ⟨(e₂, some b, (look cs v).getD D), w₃,
+                fun out h => .goto hbb' hen hbody_in' hx h,
+                ⟨⟨ha₂.insert_fresh hfresh _, Or.inr ⟨b, sc, D, cs, X.fuel, 0, k, v, hobid ▸ hlo, rfl,
+                  hinTerm hbbm sc hsc, hvv, Nat.zero_le _, hvk, rfl⟩⟩,
+                  blockInv_of_point hv hbb' hreach hpi₂ hok.2⟩, hw₃⟩
+            · simp only [hvk, ↓reduceIte]
+              exact ⟨(e₂, some b, (look cs v).getD D), w₃,
+                fun out h => .goto hbb' hen hbody_in' hx h,
+                ⟨⟨ha₂.insert_fresh hfresh _, Or.inr ⟨b, sc, D, cs, X.fuel, k, 2 ^ 256, v,
+                  hobid ▸ hhi, rfl, hinTerm hbbm sc hsc, hvv, Nat.le_of_not_lt hvk, hvlt, rfl⟩⟩,
+                  blockInv_of_point hv hbb' hreach hpi₂ hok.2⟩, hw₃⟩
+        · cases hrest
+      · cases hrest
+  · -- a tree node
+    cases fuel with
+    | zero => simp [LSCtx.nodeOk] at hnode
+    | succ fuel =>
+    unfold LSCtx.nodeOk at hnode
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hnode
+    obtain ⟨hnew, hnode⟩ := hnode
+    rcases hfind : X.B'.find? b' with _ | nb
+    · rw [hfind] at hnode; cases hnode
+    rw [hfind] at hnode
+    have hnb : f'.block? b' = some nb := by rw [← LSCtx.of_B' f f']; exact hfind
+    rw [hnb] at hob
+    cases hob
+    simp only [Bool.and_eq_true, List.isEmpty_iff] at hnode
+    obtain ⟨hph, hnode⟩ := hnode
+    have henter : env₁' = env' := by
+      rw [enter_nil hph, Fe.M.exec_pure] at he'
+      simp only [Option.some.injEq, Except.ok.injEq, Prod.mk.injEq] at he'
+      exact he'.1.symm
+    subst henter
+    have hv' : intVal env₁' sc = some (256, v) := by
+      unfold intVal; rw [ha.opVal hsc]; exact hvv
+    split at hnode
+    · -- a leaf
+      next sc' D' cs' hbo htm =>
+      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true] at hnode
+      obtain ⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hD⟩, hcs'⟩, hlab⟩, hleaf⟩, _⟩ := hnode
+      have hsel := leafOk_sel hleaf hav hvb D'
+      have hkeys : ∀ c ∈ cs', c.1.immVal?.isSome = true := fun c hc => by
+        simp only [leafOk, Bool.and_eq_true, List.all_eq_true] at hleaf
+        have := hleaf.1 c hc
+        revert this; cases c.1.immVal? <;> simp
+      rw [hbo] at hbody'
+      obtain ⟨w₁, hvh, rfl⟩ := ExecSpBody.nil_inv hbody'
+      simp only at hterm'
+      rw [htm, runTerm_table hv' hkeys hsel, Fe.M.exec_pure, Option.some.injEq] at hterm'
+      subst hterm'
+      obtain ⟨wi, hvi, hw1⟩ := WRel.havoc hw hvh
+      right
+      refine ⟨(env, prev, b), wi, fun out h => ExecSpBlocks.havoc_front (by rw [← hname]; exact hvi) h,
+        ⟨⟨ha, Or.inl ⟨?_, ht, ?_⟩⟩, hinv⟩, hw1⟩
+      · show X.orig ((look cs v).getD D') = true
+        rcases hl' : look cs' v with _ | t'
+        · rw [hl'] at hsel
+          have e : some D' = some ((look cs v).getD D') := hsel
+          rw [← Option.some.inj e]; exact hD
+        · rw [hl'] at hsel
+          have e : some t' = some ((look cs v).getD D') := hsel
+          obtain ⟨cc, hcc, _, hc2⟩ := look_some hl'
+          rw [← Option.some.inj e, ← hc2]; exact hcs' cc hcc
+      · simp only [Option.bind_some]; rw [hlab, hprev]
+    · -- an internal node
+      next st cnd lo hi hbo htm =>
+      split at hnode
+      · next k hpiv =>
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hnode
+        obtain ⟨⟨_, hlo⟩, hhi⟩ := hnode
+        obtain ⟨d, rfl, rfl, hfresh⟩ := LSCtx.pivot?_spec hpiv
+        rw [hbo] at hbody'
+        obtain ⟨w₂, hvh, rfl⟩ := ExecSpBody.lt_inv hv' hbody'
+        simp only at hterm'
+        rw [htm, br_run, Fe.M.exec_pure, Option.some.injEq] at hterm'
+        subst hterm'
+        obtain ⟨wi, hvi, hw1⟩ := WRel.havoc hw hvh
+        right
+        by_cases hvk : v < k
+        · simp only [hvk, ↓reduceIte]
+          exact ⟨(env, prev, b), wi, fun out h => ExecSpBlocks.havoc_front (by rw [← hname]; exact hvi) h,
+            ⟨⟨ha.insert_fresh hfresh _, Or.inr ⟨r, sc, D, cs, fuel, a, k, v, hlo, hprev, hsc, hvv, hav,
+              hvk, ht⟩⟩, hinv⟩, hw1⟩
+        · simp only [hvk, ↓reduceIte]
+          exact ⟨(env, prev, b), wi, fun out h => ExecSpBlocks.havoc_front (by rw [← hname]; exact hvi) h,
+            ⟨⟨ha.insert_fresh hfresh _, Or.inr ⟨r, sc, D, cs, fuel, k, bnd, v, hhi, hprev, hsc, hvv,
+              Nat.le_of_not_lt hvk, hvb, ht⟩⟩, hinv⟩, hw1⟩
+      · cases hnode
+    · cases hnode
+
+/-- A `lower_switches` step the checker accepts: the output is simulated by the well-formed
+    input. -/
+theorem lowerSwitches_funcSim {sig : Sigs} {syms : List String} {f : Func}
+    {ids : Option (List (List Nat))} {s : FuncSnap} (hwf : f.wf sig syms = true)
+    (h : checkLowerSwitches f ids s = true) (E : SpEnv) (hname : s.func.name = f.name) :
+    ∃ R, ∀ Cl' Cl, CallLift Cl' Cl → FuncSimSp E Cl' Cl s.func f R := by
   unfold checkLowerSwitches at h
   rcases ids with _ | ids
   · simp at h
@@ -512,188 +813,27 @@ theorem lowerSwitches_sound {sig : Sigs} {syms : List String} {o : Oracle} (ho :
   · simp [he, he'] at h
   simp only [he, he', Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨_, hparams⟩, hentry⟩, hv⟩, hs⟩, hblocks⟩, _⟩, _⟩ := h
-  change ∀ b' ∈ f'.blocks, X.blockOk b' = true at hblocks
-  change T.valid f = true at hv
-  change ssa f T = true at hs
-  -- The input's operands are values it mentions.
-  have hinStmt : ∀ {b : Block}, b ∈ f.blocks → ∀ st ∈ b.body,
-      st.inst.machine = true ∧ ∀ a ∈ st.inst.args, X.inV a := fun hb st hst =>
-    ⟨Func.machine_of_mem hm hb st hst, fun a ha u hu => LSCtx.of_V (vars_stmt hb hst ha hu)⟩
-  have hinTerm : ∀ {b : Block}, b ∈ f.blocks → ∀ a ∈ b.term.args, X.inV a :=
-    fun hb a ha u hu => LSCtx.of_V (vars_term hb ha hu)
-  have hinPhi : ∀ {b : Block}, b ∈ f.blocks → ∀ φ ∈ b.phis, ∀ p ∈ φ.incoming, X.inV p.1 :=
-    fun hb φ hφ p hp u hu => LSCtx.of_V (vars_phi hb hφ hp hu)
-  -- The simulation, with the invariant of the input's state.
-  let R : BState → BState → Prop := fun s' s => X.R s' s ∧ BlockInv f T s
-  -- An input block of the output steps with the input's.
-  have lock : ∀ env' env prev' b, X.orig b = true → X.Agree env' env →
-      BlockInv f T (env, prev'.bind X.lab, b) →
-      Approx (NextRel R b b) (stepBlock o c f' env' prev' b)
-        (stepBlock o c f env (prev'.bind X.lab) b) := by
-    intro env' env prev' b horig ha hinv
-    refine Approx.mono (Approx.strengthen (S := NextRel X.R b b) ?_
-      (stepBlock_inv hwf hv hoi c hinv)) fun n' n ⟨hn, hni⟩ => ?_
-    · unfold stepBlock
-      cases h' : f'.block? b with
-      | none => exact Approx.stuck _
-      | some b' =>
-        have hb'id : b'.id = b := by simpa using List.find?_some h'
-        have hok := hblocks b' (List.mem_of_find?_eq_some h')
-        obtain ⟨bb, hbb⟩ := Option.isSome_iff_exists.mp horig
-        have hbb' : f.block? b = some bb := by rw [← LSCtx.of_B f f']; exact hbb
-        have hbbm := List.mem_of_find?_eq_some hbb'
-        have hbbid : bb.id = b := by simpa using List.find?_some hbb'
-        have hreach : (T.reach.find? b).isSome = true := hinv.2.2.1
-        simp only [LSCtx.blockOk, hb'id] at hok
-        rw [show X.B.find? b = some bb from hbb] at hok
-        simp only [Bool.and_eq_true] at hok
-        obtain ⟨hphis, hrest⟩ := hok
-        rw [hbb']
-        dsimp only
-        refine Approx.bind (Approx.strengthen (LSCtx.approx_enter hphis (hinPhi hbbm) ha prev')
-          (point_zero hwf hv hinv hbb')) fun env₁' env₁ ⟨ha₁, h₀⟩ => ?_
-        have htake := point_take hwf hoi c hbb' h₀ bb.body.length le_rfl
-        rw [List.take_length] at htake
-        split at hrest
-        · -- An unchanged block.
-          next hterm =>
-          simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hrest
-          obtain ⟨hbody, hsuccs⟩ := hrest
-          rw [hbody]
-          refine Approx.bind (Approx.strengthen (LSCtx.approx_runBodyO ho hoi c bb.body env₁' env₁
-            ha₁ h₀.1.int (hinStmt hbbm)) htake) fun env₂' env₂ ⟨ha₂, hpi⟩ => ?_
-          rw [hterm]
-          refine Approx.mono (approx_runTerm_agree (fun a hx => ha₂.opVal (hinTerm hbbm a hx))
-            hpi.1.int) fun n' n hn => ?_
-          cases n' <;> cases n <;> simp only [NextRel] at hn ⊢
-          · obtain ⟨rfl, rfl, rfl, hd⟩ := hn
-            refine ⟨ha₂, Or.inl ⟨hsuccs _ (hterm ▸ hd), rfl, ?_⟩⟩
-            simp [LSCtx.lab, horig]
-          · exact hn
-        · -- A lowered switch.
-          next hterm =>
-          unfold LSCtx.rootOk at hrest
-          split at hrest
-          · next sc D cs st cnd lo hi hbt hlast hbt' =>
-            simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hrest
-            obtain ⟨⟨⟨hcs, hD⟩, hbody⟩, hrest⟩ := hrest
-            split at hrest
-            · next k hpiv =>
-              simp only [Bool.and_eq_true, decide_eq_true_eq] at hrest
-              obtain ⟨⟨⟨hk0, hk1⟩, hlo⟩, hhi⟩ := hrest
-              obtain ⟨d, rfl, rfl, hfresh⟩ := LSCtx.pivot?_spec hpiv
-              rw [hbody, runBodyO_append, bind_assoc]
-              refine Approx.bind (Approx.strengthen (LSCtx.approx_runBodyO ho hoi c bb.body env₁'
-                env₁ ha₁ h₀.1.int (hinStmt hbbm)) htake) fun env₂' env₂ ⟨ha₂, hpi⟩ => ?_
-              have hsc : sc ∈ bb.term.args := by rw [hbt]; exact List.mem_cons_self ..
-              obtain ⟨v, hvv⟩ := term_defined hwf hs hbb' hreach hpi sc hsc
-              have hvlt : v < 2 ^ 256 :=
-                intVal_lt hpi.1 ((Func.wf_operands hwf hbbm).2.2 sc hsc) hvv
-              have hv' : intVal env₂' sc = some (256, v) := by
-                unfold intVal; rw [ha₂.opVal (hinTerm hbbm sc hsc)]; exact hvv
-              have hkeys : ∀ c ∈ cs, c.1.immVal?.isSome = true := fun c hc => (hcs c hc).2
-              rw [hbt, hbt', runTerm_table hvv hkeys (t := (look cs v).getD D)
-                (by cases look cs v <;> rfl)]
-              -- The output's `lt` and `br`.
-              have hout := lt_br_run o c env₂' d sc k lo hi v hv'
-              rw [hout]
-              refine Approx.pure ⟨ha₂.insert_fresh hfresh _, Or.inr ?_⟩
-              by_cases hvk : v < k
-              · simp only [hvk, ↓reduceIte]
-                exact ⟨b, sc, D, cs, X.fuel, 0, k, v, hb'id ▸ hlo, rfl,
-                  hinTerm hbbm sc hsc, hvv, Nat.zero_le _, hvk, rfl⟩
-              · simp only [hvk, ↓reduceIte]
-                exact ⟨b, sc, D, cs, X.fuel, k, 2 ^ 256, v, hb'id ▸ hhi, rfl,
-                  hinTerm hbbm sc hsc, hvv, Nat.le_of_not_lt hvk, hvlt, rfl⟩
-            · cases hrest
-          · cases hrest
-    · cases n' <;> cases n <;> simp only [NextRel, NextInv] at hn hni ⊢
-      · exact ⟨hn, hni⟩
-      · exact hn
-  have sim : Sim o c f' f R := by
-    refine Sim.of_steps_env fun s' s hR => ?_
-    rcases s' with ⟨env', prev', b'⟩
-    rcases s with ⟨env, prev, b⟩
-    obtain ⟨⟨ha, hR⟩, hinv⟩ := hR
-    simp only at ha hR
-    rcases hR with ⟨horig, rfl, hprev⟩ | ⟨r, sc, D, cs, fuel, a, bnd, v, hnode, hprev, hsc, hvv,
-      hav, hvb, ht⟩
-    · left; subst hprev; exact lock env' env prev' _ horig ha hinv
-    · right
-      have hv' : intVal env' sc = some (256, v) := by unfold intVal; rw [ha.opVal hsc]; exact hvv
-      cases fuel with
-      | zero => simp [LSCtx.nodeOk] at hnode
-      | succ fuel =>
-      unfold LSCtx.nodeOk at hnode
-      simp only [Bool.and_eq_true, Bool.not_eq_true'] at hnode
-      obtain ⟨hnew, hnode⟩ := hnode
-      rcases hfind : X.B'.find? b' with _ | nb
-      · rw [hfind] at hnode; cases hnode
-      rw [hfind] at hnode
-      have hnb : f'.block? b' = some nb := by rw [← LSCtx.of_B' f f']; exact hfind
-      simp only [Bool.and_eq_true, List.isEmpty_iff] at hnode
-      obtain ⟨hph, hnode⟩ := hnode
-      split at hnode
-      · -- A leaf.
-        next sc' D' cs' hbo htm =>
-        simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true] at hnode
-        obtain ⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hD⟩, hcs'⟩, hlab⟩, hleaf⟩, _⟩ := hnode
-        have hsel := leafOk_sel hleaf hav hvb D'
-        have hkeys : ∀ c ∈ cs', c.1.immVal?.isSome = true := fun c hc => by
-          simp only [leafOk, Bool.and_eq_true, List.all_eq_true] at hleaf
-          have := hleaf.1 c hc
-          revert this; cases c.1.immVal? <;> simp
-        refine ⟨env', (look cs v).getD D', fun I w => ?_, ?_⟩
-        · rw [stepBlock_leaf hnb hph hbo htm hv' hkeys hsel]; rfl
-        · refine ⟨⟨ha, Or.inl ⟨?_, ht, ?_⟩⟩, hinv⟩
-          · show X.orig ((look cs v).getD D') = true
-            rcases hl' : look cs' v with _ | t'
-            · rw [hl'] at hsel
-              have e : some D' = some ((look cs v).getD D') := hsel
-              rw [← Option.some.inj e]; exact hD
-            · rw [hl'] at hsel
-              have e : some t' = some ((look cs v).getD D') := hsel
-              obtain ⟨cc, hcc, _, hc2⟩ := look_some hl'
-              rw [← Option.some.inj e, ← hc2]; exact hcs' cc hcc
-          · simp only [Option.bind_some]; rw [hlab, hprev]
-      · -- An internal node.
-        next st cnd lo hi hbo htm =>
-        split at hnode
-        · next k hpiv =>
-          simp only [Bool.and_eq_true, decide_eq_true_eq] at hnode
-          obtain ⟨⟨_, hlo⟩, hhi⟩ := hnode
-          obtain ⟨d, rfl, rfl, hfresh⟩ := LSCtx.pivot?_spec hpiv
-          refine ⟨env'.insert d (.int 256 (if v < k then 1 else 0)), if v < k then lo else hi,
-            fun I w => ?_, ?_⟩
-          · rw [stepBlock_node hnb hph hbo htm hv']; rfl
-          · refine ⟨⟨ha.insert_fresh hfresh _, Or.inr ?_⟩, hinv⟩
-            by_cases hvk : v < k
-            · simp only [hvk, ↓reduceIte]
-              exact ⟨r, sc, D, cs, fuel, a, k, v, hlo, hprev, hsc, hvv, hav, hvk, ht⟩
-            · simp only [hvk, ↓reduceIte]
-              exact ⟨r, sc, D, cs, fuel, k, bnd, v, hhi, hprev, hsc, hvv, Nat.le_of_not_lt hvk,
-                hvb, ht⟩
-        · cases hnode
-      · cases hnode
-  intro args hargs
-  unfold runFuncO
-  dsimp only
-  rw [he, he']
-  dsimp only
-  rw [hparams]
-  refine Approx.bind (Approx.strengthen (Approx.bindVals _ _ _) (entry_inv hwf hv he hargs))
-    fun env env₀ ⟨e₁, hi⟩ => ?_
-  cases e₁
-  have horig : X.orig e.id = true := by
-    show ((LSCtx.of f f').B.find? e.id).isSome = true
+  have horig : (LSCtx.of f s.func).orig e.id = true := by
+    show ((LSCtx.of f s.func).B.find? e.id).isSome = true
     rw [LSCtx.of_B]
     unfold Func.block?
     exact List.find?_isSome.mpr ⟨e, List.mem_of_mem_head? he, by simp⟩
-  exact Sim.approx sim (env, none, e'.id) (env, none, e.id)
-    ⟨⟨fun _ _ => rfl, Or.inl ⟨hentry ▸ horig, hentry.symm, rfl⟩⟩, hi⟩
+  refine ⟨fun s' s₀ => (LSCtx.of f s.func).R s' s₀ ∧ BlockInv f (domTree f) s₀,
+    fun Cl' Cl hcall => ⟨hparams, lowerSwitches_sim_sp hwf hname hv hs hblocks hcall,
+      fun entry' he'' => ?_⟩⟩
+  rw [he'] at he''
+  cases he''
+  refine ⟨e, he, fun args hargs I w w₁ env hb => ⟨⟨fun _ _ => rfl, Or.inl ⟨?_, hentry.symm, rfl⟩⟩,
+    (entry_inv hwf hv he hargs) I w env w₁ hb⟩⟩
+  rw [hentry]; exact horig
+
+theorem lowerSwitches_stepSp : StepSp .lowerSwitches :=
+  StepSp.of_func fun _ _ _ E _ _ _ _ _ hw h hname => by
+    obtain ⟨R, hR⟩ := lowerSwitches_funcSim hw
+      (by simp only [checkFunc, Bool.and_eq_true] at h; exact h.2) E hname
+    exact ⟨R, fun Cl' Cl hcl _ => hR Cl' Cl hcl⟩
 
 theorem lowerSwitches_stepSound : StepSound .lowerSwitches :=
-  StepSound.of_func fun _ _ _ _ c ho hoi _ _ _ _ _ hw h =>
-    lowerSwitches_sound ho hoi c hw (by simp only [checkFunc, Bool.and_eq_true] at h; exact h.2)
+  stepSound_of_stepSp lowerSwitches_stepSp
 
 end Fe.Sonatina.Steps
