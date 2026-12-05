@@ -1,5 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.Licm
 import Fe.Sonatina.H.Parse
+import Fe.Sonatina.H.Tests
 
 /-!
 # Tests of the check of `licm` (`Stage3/Steps/Licm.lean`, `s3/licm`)
@@ -11,11 +12,12 @@ test passes on an empty function.  Each accepted pair is also refused under muta
 
 Accepted (a real loop: `block0` the preheader, `block1` the header with a phi, `block2` the body, a back edge to `block1`, `block3` the
 exit): a `gep` of a variable base with immediate indices hoisted into the preheader; a chain, the second `gep` reading the first, hoisted
-together, and the first only; a `sym_addr` with the symbol declared (`syms = ["$a"]`); an `is_zero` of an `i64` variable; two loops, one
-statement hoisted out of each into its own preheader; a statement hoisted from a block of the body that is not the header; a statement
+together, and the first only; a `sym_addr` with the symbol declared (`syms = ["$a"]`); an `is_zero` of an `i64` variable, and of an `i256`
+one (it may hold a pointer, whose word depends on the state; the pair and its hoist are run under two address assignments); two loops,
+one statement hoisted out of each into its own preheader; a statement hoisted from a block of the body that is not the header; a statement
 hoisted into the header; a function `licm` left as it is.
 
-Refused: a moved statement whose operand is defined in the loop; an `is_zero` of an `i256` variable (it may hold a pointer); two hoisted
+Refused: a moved statement whose operand is defined in the loop, also for an `is_zero` of an `i256` value; two hoisted
 statements in the other order (the second reads the first); a moved statement whose text changed; a statement the input does not define
 in the preheader; an extra statement in the preheader; the statement left in the loop too; a statement moved to a block that does not
 dominate its old place; a created preheader (a new block); a `gep` H may be stuck at, which cannot be removed from the loop; a
@@ -124,6 +126,10 @@ def chainPre : String := "v5.*i256 = gep v0 0.i64 2.i64;
   [("is_zero v1", "is_zero v11")]
 #guard accepts (loopFn "" "v5.i1 = is_zero v11;
         v6.i256 = zext v5 i256;" "v6") (loopFn "v5.i1 = is_zero v11;" "v6.i256 = zext v5 i256;" "v6")
+-- an `is_zero` of an `i256` variable (the parameter `v2`: it may hold a pointer, whose word depends on the state)
+#guard acceptsMut (loopFn "" "v5.i1 = is_zero v2;
+        v6.i256 = zext v5 i256;" "v6") (loopFn "v5.i1 = is_zero v2;" "v6.i256 = zext v5 i256;" "v6")
+  [("is_zero v2", "is_zero v3")]
 
 -- two loops: one statement hoisted out of each, into its own preheader (`block0` and `block3`)
 def twoLoops (pre0 body5 pre3 body15 : String) : String := (((("
@@ -198,9 +204,14 @@ func private %f(v0.*[i256; 4], v1.i64, v2.i256) -> i256 {
 -- the operand of the moved statement is defined in the loop: the second only is hoisted
 #guard rejects "strict SSA" (loopFn "" chainBody "v6") (loopFn "v7.*i256 = gep v5 1.i64;" "v5.*i256 = gep v0 0.i64 2.i64;
         v6.i256 = mload v7 i256;" "v6")
--- an `is_zero` of an `i256` variable hoisted (it may hold a pointer)
-#guard rejects "declared narrower than 256 bits" (loopFn "" "v5.i1 = is_zero v2;
-        v6.i256 = zext v5 i256;" "v6") (loopFn "v5.i1 = is_zero v2;" "v6.i256 = zext v5 i256;" "v6")
+-- an `is_zero` of an `i256` value the loop defines, hoisted: the header's phi `v3` (it changes with the iteration), and a value computed
+-- from it, are not available in the preheader
+#guard rejects "strict SSA" (loopFn "" "v5.i1 = is_zero v3;
+        v6.i256 = zext v5 i256;" "v6") (loopFn "v5.i1 = is_zero v3;" "v6.i256 = zext v5 i256;" "v6")
+#guard rejects "strict SSA" (loopFn "" "v7.i256 = add v3 1.i256;
+        v5.i1 = is_zero v7;
+        v6.i256 = zext v5 i256;" "v6") (loopFn "v5.i1 = is_zero v7;" "v7.i256 = add v3 1.i256;
+        v6.i256 = zext v5 i256;" "v6")
 -- two hoisted statements, the second reads the first, in the other order in the output
 #guard rejects "strict SSA" (loopFn "" chainBody "v6") (loopFn "v7.*i256 = gep v5 1.i64;
         v5.*i256 = gep v0 0.i64 2.i64;" "v6.i256 = mload v7 i256;" "v6")
@@ -247,6 +258,8 @@ func private %f(v0.*[i256; 4], v1.i64, v2.i256) -> i256 {
 
 #guard blocks (sibling "" gepBody) == some [0, 1, 2, 3]
 #guard rejects "dominate" (sibling "" gepBody) (sibling gepPre gepRest)
+-- the same for an `is_zero` of an `i256` variable
+#guard rejects "dominate" (sibling "" "v5.i1 = is_zero v2;") (sibling "v5.i1 = is_zero v2;" "")
 -- the entry block does dominate it, at the end of its body
 #guard accepts (sibling "" gepBody) ((sibling "" gepRest).replace "v4.i1 = lt v1 v2;" "v4.i1 = lt v1 v2;
         v5.*i256 = gep v0 0.i64 2.i64;")
@@ -263,5 +276,64 @@ func private %f(v0.*[i256; 4], v1.i64, v2.i256) -> i256 {
 
 -- a `sym_addr` of a symbol the check is not given
 #guard rejects "not removable" (loopFn "" "v5.i256 = sym_addr $a;" "v5") (loopFn "v5.i256 = sym_addr $a;" "" "v5")
+
+/-! ## An `is_zero` of a pointer's word, run under two address assignments
+
+Why the check of the hoist is at `Rel.eqSubV` and not `Rel.eqSub`.  The word of a pointer is the address of its block plus the offset,
+and an `is_zero` of an `i256` variable reads it: a value that depends on the address assignment, and on the state.  A pointer into a
+block the state has has the same word at every later state of a run (an existing block keeps its address), so the `is_zero` hoisted
+out of the loop gives the value the one in the loop gave.  A pointer into a block the state does not have (a pointer argument `.ptr 0 0`
+at a state with no block) has the word `0`; if the loop then allocates block `0` at the address `a ≥ 1`, the `is_zero` in the loop gives
+`0` where the copy in the preheader gave `1`: `Rel.eqSub`, which relates every state, valid or not, is false for the hoist, and
+`Rel.eqSubV`, which relates the states of a run, holds.
+
+Here the run: `v8` is the pointer's word shifted right by 200 bits, `0` at the address `0x80` (`same`) and `1` at `2 ^ 200`
+(`apart`), so the loop's three `is_zero v8` add `3` or `0`.  The input and the hoisted output are accepted by the check and give the
+same outcome under both oracles (the outcomes differ between the oracles, so the test depends on the address assignment). -/
+
+def runLoop (pre body : String) : String := ("
+func private %main() {
+    block0:
+        v1.*i256 = alloca i256;
+        v2.i256 = ptr_to_int v1 i256;
+        v8.i256 = shr 200.i256 v2;
+        @P@
+        jump block1;
+    block1:
+        v3.i256 = phi (0.i256 block0) (v9 block2);
+        v7.i256 = phi (0.i256 block0) (v10 block2);
+        v4.i1 = lt v3 3.i256;
+        br v4 block2 block3;
+    block2:
+        @B@
+        v9.i256 = add v3 1.i256;
+        v10.i256 = add v7 v6;
+        jump block1;
+    block3:
+        v90.*i256 = alloca i256;
+        mstore v90 v7 i256;
+        v91.i256 = ptr_to_int v90 i256;
+        v92.i256 = add v91 31.i256;
+        evm_return v92 1.i256;
+}
+".replace "@P@" pre).replace "@B@" body
+
+def zeroIn : String := "v5.i1 = is_zero v8;"
+def zeroRest : String := "v6.i256 = zext v5 i256;"
+
+#guard blocks (runLoop "" (zeroIn ++ "
+        " ++ zeroRest)) == some [0, 1, 2, 3]
+#guard accepts (runLoop "" (zeroIn ++ "
+        " ++ zeroRest)) (runLoop zeroIn zeroRest)
+
+def outcomeOn (o : Oracle) (text : String) : String :=
+  Fe.Sonatina.H.Tests.outcome o text
+
+#guard outcomeOn Fe.Sonatina.H.Tests.apart (runLoop "" (zeroIn ++ "
+        " ++ zeroRest)) == "return [0]"
+#guard outcomeOn Fe.Sonatina.H.Tests.same (runLoop "" (zeroIn ++ "
+        " ++ zeroRest)) == "return [3]"
+#guard outcomeOn Fe.Sonatina.H.Tests.apart (runLoop zeroIn zeroRest) == "return [0]"
+#guard outcomeOn Fe.Sonatina.H.Tests.same (runLoop zeroIn zeroRest) == "return [3]"
 
 end Fe.Sonatina.Stage3.Place.Licm.Tests

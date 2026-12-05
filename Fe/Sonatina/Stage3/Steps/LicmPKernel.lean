@@ -4298,7 +4298,7 @@ def lpPost : HFunc :=
 theorem lp_check : checkFunc structs globals syms lpPre lpPost = true := by decide +kernel
 
 theorem lp_funcSim (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) (hg : c.globals = globals)
-    (hs : AdceH.SymsDeclared c syms) : FuncSim (HLang c I) (Rel.eqSub (HLang c I)) lpPost lpPre :=
+    (hs : AdceH.SymsDeclared c syms) : FuncSimV c I lpPost lpPre :=
   checkFunc_sound lp_check c I hc hg hs
 
 -- `Licm`'s check, which does not create preheaders, refuses the pair: the output has blocks the input has not
