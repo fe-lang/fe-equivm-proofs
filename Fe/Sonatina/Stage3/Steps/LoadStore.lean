@@ -1,0 +1,270 @@
+import Fe.Sonatina.Stage3.Steps.LsFwd
+import Fe.Sonatina.Stage3.Steps.LsDeadSim
+import Fe.Sonatina.Stage3.Steps.AdceNorm
+
+/-!
+# The pass `load_store` as a step, memory only (`s3/loops`, tier A)
+
+`checkFunc structs globals f f'` accepts the pair when `f'` is `f` with, in four hops:
+
+1. the loads `f'` lacks that a fact of their block forwards (`MemAvail.fwdOf`) replaced by the fact's value in their uses
+   (`mapFunc L f`, the aliases of `AliasGen`, a refinement at `Rel.eqSubV`: `LsFwd.fwdSim`);
+2. those loads removed (`AdceH.checkFunc`, at `Rel.eqSub`);
+3. the stores into write-only roots, that `f'` lacks, removed (`LsDead.deadOk`, at the injection with private blocks `Rel.injW`);
+4. the statements and allocations nothing names removed (`AdceNorm.checkFunc`, at `Rel.injLeSub`).
+
+The functions between the hops are built from the pair (`LsPlan`, untrusted); nothing of the compiler's record is read.  The
+first two hops compose at the function level (`FuncSimV.trans`), the others at the level of the sections
+(`H.SecRefines.trans`: `Rel.injW` and `Rel.injLeSub` do not compose with each other).  Only memory is touched: a store is
+dead only into a private `alloca` or `evm_malloc` block, and no `sstore` or `tstore` is removed (a removed one is a
+statement `AdceH` and `deadOk` refuse).
+-/
+
+namespace Fe.Sonatina.Stage3.Place.LoadStore
+
+open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.MemAvail
+open Fe.Sonatina.Stage3.Place.LsPlan Fe.Sonatina.Stage3.Place.LsDead Fe.Sonatina.Stage3.Place.LsFwd
+open Fe.Sonatina.Stage3.Place.ImmFold (mapFunc)
+
+/-! ## The functions between the hops (untrusted) -/
+
+/-- The loads of `f` that `f'` lacks and the scan forwards, with the values. -/
+def fwdOfPair (structs : List (String × List Ty)) (f f' : HFunc) : List (Nat × Operand) := fwdList structs f f'
+
+/-- After hops 1 and 2. -/
+def stage2 (structs : List (String × List Ty)) (f f' : HFunc) : HFunc :=
+  dropDefs (fwdOfPair structs f f') (mapFunc (fwdOfPair structs f f') f)
+
+/-- The values of the write-only roots of the function after hop 2. -/
+def deadOf (structs : List (String × List Ty)) (f f' : HFunc) : List Nat := deadVals structs (stage2 structs f f')
+
+/-- After hop 3. -/
+def stage3 (structs : List (String × List Ty)) (f f' : HFunc) : HFunc :=
+  dropStores (deadOf structs f f') (stage2 structs f f') f'
+
+theorem stage2_name (structs : List (String × List Ty)) (f f' : HFunc) : (stage2 structs f f').name = f.name := rfl
+
+theorem stage3_name (structs : List (String × List Ty)) (f f' : HFunc) : (stage3 structs f f').name = f.name := rfl
+
+/-! ## The check -/
+
+/-- Each entry of `L` is the result of a statement of `f`, and its value, if it is one, is in scope there. -/
+def locatedB (f : HFunc) (L : List (Nat × Operand)) : Bool :=
+  let D := Steps.defsOf f.skel
+  L.all fun p => f.blocks.any fun b => b.body.zipIdx.any fun q =>
+    q.1.dsts.any (·.1 == p.1) && Steps.useOk D f.dom b.id q.2 p.2
+
+theorem locatedB_sound {f : HFunc} {L : List (Nat × Operand)} (hP : hPre f = true) (h : locatedB f L = true) :
+    AliasGen.LocatedDef f L := fun v o hl => by
+  have hm := Steps.mem_of_lookup hl
+  have h1 := List.all_eq_true.mp h (v, o) hm
+  obtain ⟨b, hbm, h2⟩ := List.any_eq_true.mp h1
+  obtain ⟨⟨s, k⟩, hsk, h3⟩ := List.any_eq_true.mp h2
+  simp only [Bool.and_eq_true, List.any_eq_true, beq_iff_eq] at h3
+  obtain ⟨⟨d, hd, hdv⟩, hu⟩ := h3
+  refine ⟨b.id, k, b, s, MemLeg.hblock?_of_mem hP hbm, List.mem_zipIdx_iff_getElem?.mp hsk,
+    List.mem_map.mpr ⟨d, hd, hdv⟩, fun x hx => ?_⟩
+  subst hx
+  exact Steps.useOk_sound (DefinedH.hPre_ids hP) hu
+
+/-- `f'` is `f` with forwarded loads removed (hops 1 and 2), then dead stores (3), then dead code (4). -/
+def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
+  hPre f && locatedB f (fwdOfPair structs f f') &&
+    Cfg.AdceH.checkFunc structs globals (mapFunc (fwdOfPair structs f f') f) (stage2 structs f f') &&
+    deadOk structs (deadOf structs f f') (stage2 structs f f') (stage3 structs f f') &&
+    Cfg.AdceNorm.checkFunc structs globals (stage3 structs f f') f'
+
+/-! ## Soundness of one function -/
+
+theorem fwdWf {c : H.Ctx} {f f' : HFunc} (hP : hPre f = true)
+    (hL : locatedB f (fwdOfPair c.structs f f') = true) : FwdWf c f (fwdOfPair c.structs f f') :=
+  ⟨locatedB_sound hP hL, fun v o hl => by
+    obtain ⟨b, k, blk, s, hb, hs, hf, -⟩ := fwdOf_mem hP (Steps.mem_of_lookup hl)
+    exact ⟨b, k, blk, s, hb, hs, hf⟩⟩
+
+theorem checkFunc_spec {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
+    (h : checkFunc structs globals f f' = true) :
+    hPre f = true ∧ locatedB f (fwdOfPair structs f f') = true ∧
+      Cfg.AdceH.checkFunc structs globals (mapFunc (fwdOfPair structs f f') f) (stage2 structs f f') = true ∧
+      deadOk structs (deadOf structs f f') (stage2 structs f f') (stage3 structs f f') = true ∧
+      Cfg.AdceNorm.checkFunc structs globals (stage3 structs f f') f' = true := by
+  simp only [checkFunc, Bool.and_eq_true] at h
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+/-- Hops 1 and 2: the output refines the input at the relation that carries pointer validity. -/
+theorem hopV {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
+    (h : checkFunc structs globals f f' = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs)
+    (hg : c.globals = globals) : FuncSimV c I (stage2 structs f f') f := by
+  obtain ⟨hP, hL, hA, -, -⟩ := checkFunc_spec h
+  subst hc
+  exact FuncSimV.trans (FuncSim.ofEqSub (Cfg.AdceH.checkFunc_sound hA c I rfl hg)) (fwdSim hP (fwdWf hP hL))
+
+/-- Hop 3. -/
+theorem hopInj {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
+    (h : checkFunc structs globals f f' = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) :
+    FuncSim (HLang c I) (Rel.injW c I) (stage3 structs f f') (stage2 structs f f') := by
+  obtain ⟨-, -, -, hD, -⟩ := checkFunc_spec h
+  subst hc
+  exact LsDeadSim.deadOk_sound hD
+
+/-! ## The sections -/
+
+theorem find_map_name {p : HFunc → HFunc} (hn : ∀ f, (p f).name = f.name) (pre : List HFunc) (g : String) :
+    (pre.map p).find? (·.name == g) = (pre.find? (·.name == g)).map p := by
+  have : ((fun x : HFunc => x.name == g) ∘ p) = fun x => x.name == g := funext fun f => by simp [Function.comp, hn]
+  rw [List.find?_map, this]
+
+/-- The function of `g` in the section with `pre.map p` put back: `p f` where `pre` lists `f`, else the section's own. -/
+theorem update_map_func {S' : HSection} {p : HFunc → HFunc} (hn : ∀ f, (p f).name = f.name) (pre : List HFunc)
+    {g : String} {g₀ : HFunc} (hg₀ : S'.module.func? g = some g₀) :
+    (S'.update (pre.map p)).module.func? g = some ((pre.find? (·.name == g)).map p |>.getD g₀) := by
+  have hname : g₀.name = g := by
+    have := List.find?_some hg₀
+    simpa using this
+  have := HModule.update_func? S'.module (pre.map p) g
+  rw [hg₀] at this
+  simp only [Option.map_some, find_map_name hn, hname] at this
+  exact this
+
+/-- A hop at the relation `Rel.eqSubV`, the functions listed in the section. -/
+theorem secV {S' : HSection} {pre : List HFunc} {p p' : HFunc → HFunc} (hn : ∀ f, (p f).name = f.name)
+    (hn' : ∀ f, (p' f).name = f.name) (hsim : ∀ f ∈ pre, ∀ I, FuncSimV S'.ctx I (p' f) (p f)) :
+    H.SecRefines (S'.update (pre.map p)) (S'.update (pre.map p')) := by
+  refine H.SecRefines.ofIfTrue (secRefinesIfH_of_funcSimV rfl rfl rfl rfl fun g f' hg => ?_)
+  have hg' := HModule.update_func? S'.module (pre.map p') g
+  have hg'' : (S'.module.func? g).map (fun g₀ => ((pre.map p').find? (·.name == g₀.name)).getD g₀) = some f' := by
+    rw [← hg']; exact hg
+  obtain ⟨g₀, hg₀, rfl⟩ := Option.map_eq_some_iff.mp hg''
+  have hname : g₀.name = g := by
+    have := List.find?_some hg₀
+    simpa using this
+  have hup := update_map_func hn pre hg₀
+  simp only [find_map_name hn', hname]
+  cases hf : pre.find? (·.name == g) with
+  | none =>
+    rw [hf] at hup
+    exact ⟨g₀, hup, fun I _ => FuncSim.ofEqSub (FuncSim.refl (fundH (S'.update (pre.map p)).ctx I) g₀)⟩
+  | some f =>
+    rw [hf] at hup
+    exact ⟨p f, hup, fun I _ => hsim f (List.mem_of_find?_eq_some hf) I⟩
+
+/-- A hop at the injection with private blocks, the functions listed in the section. -/
+theorem secInj {S' : HSection} {pre : List HFunc} {p p' : HFunc → HFunc} (hn : ∀ f, (p f).name = f.name)
+    (hn' : ∀ f, (p' f).name = f.name)
+    (hsim : ∀ f ∈ pre, ∀ I, FuncSim (HLang S'.ctx I) (Rel.injW S'.ctx I) (p' f) (p f)) :
+    H.SecRefines (S'.update (pre.map p)) (S'.update (pre.map p')) := by
+  refine secRefinesH_of_funcSim (R := fun I => Rel.injW (S'.update (pre.map p)).ctx I)
+    (fun _ _ => InjW.empty) (fun _ w => StRelW.init w)
+    (fun I _ _ hh => Rel.injW_halt (S'.update (pre.map p)).ctx I hh) rfl rfl rfl rfl fun g f' hg => ?_
+  have hg' := HModule.update_func? S'.module (pre.map p') g
+  have hg'' : (S'.module.func? g).map (fun g₀ => ((pre.map p').find? (·.name == g₀.name)).getD g₀) = some f' := by
+    rw [← hg']; exact hg
+  obtain ⟨g₀, hg₀, rfl⟩ := Option.map_eq_some_iff.mp hg''
+  have hname : g₀.name = g := by
+    have := List.find?_some hg₀
+    simpa using this
+  have hup := update_map_func hn pre hg₀
+  simp only [find_map_name hn', hname]
+  cases hf : pre.find? (·.name == g) with
+  | none =>
+    rw [hf] at hup
+    exact ⟨g₀, hup, fun I => FuncSim.refl (fundInjW (S'.update (pre.map p)).ctx I) g₀ _⟩
+  | some f =>
+    rw [hf] at hup
+    exact ⟨p f, hup, fun I => hsim f (List.mem_of_find?_eq_some hf) I _⟩
+
+/-- The function `st f f'` where the section has a function `f'` other than `f`, else `f`. -/
+def pick (S' : HSection) (st : HFunc → HFunc → HFunc) (f : HFunc) : HFunc :=
+  match S'.module.func? f.name with
+  | some f' => if f' = f then f else st f f'
+  | none => f
+
+theorem pick_name {S' : HSection} {st : HFunc → HFunc → HFunc} (hst : ∀ f f', (st f f').name = f.name) (f : HFunc) :
+    (pick S' st f).name = f.name := by
+  unfold pick
+  split
+  · split <;> simp [hst]
+  · rfl
+
+/-- Each function of `pre` is the function of its name in `S'`, or `S'`'s is the pair `checkFunc` accepts. -/
+def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool :=
+  pre.all fun f => match S'.module.func? f.name with
+    | none => false
+    | some f' => decide (f' = f) || checkFunc S'.module.structs S'.module.globals f f'
+
+def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=
+  secCheckUpdate h'.init init && secCheckUpdate h'.runtime runtime
+
+theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc} (h : secCheckUpdate S' pre = true) :
+    H.SecRefines (S'.update pre) S' := by
+  let p₂ := pick S' (stage2 S'.module.structs)
+  let p₃ := pick S' (stage3 S'.module.structs)
+  have hn₂ : ∀ f, (p₂ f).name = f.name := pick_name (fun f f' => stage2_name _ f f')
+  have hn₃ : ∀ f, (p₃ f).name = f.name := pick_name (fun f f' => stage3_name _ f f')
+  -- what each listed function gives
+  have key : ∀ f ∈ pre, ∃ f', S'.module.func? f.name = some f' ∧
+      (f' = f ∨ checkFunc S'.module.structs S'.module.globals f f' = true) := fun f hf => by
+    have hok := List.all_eq_true.mp h f hf
+    cases hl : S'.module.func? f.name with
+    | none => rw [hl] at hok; cases hok
+    | some f' =>
+      rw [hl] at hok
+      refine ⟨f', rfl, ?_⟩
+      rcases Bool.or_eq_true_iff.1 hok with hd | hc
+      · exact .inl (of_decide_eq_true hd)
+      · exact .inr hc
+  have h₁ : H.SecRefines (S'.update pre) (S'.update (pre.map p₂)) := by
+    have := secV (S' := S') (pre := pre) (p := id) (p' := p₂) (fun _ => rfl) hn₂ (fun f hf I => by
+      obtain ⟨f', hl, hc⟩ := key f hf
+      simp only [id, p₂, pick, hl]
+      rcases hc with rfl | hc
+      · simp only [ite_true]
+        exact FuncSim.ofEqSub (FuncSim.refl (fundH S'.ctx I) f')
+      · split
+        · exact FuncSim.ofEqSub (FuncSim.refl (fundH S'.ctx I) f)
+        · exact hopV hc S'.ctx I rfl rfl)
+    rwa [List.map_id] at this
+  have h₂ : H.SecRefines (S'.update (pre.map p₂)) (S'.update (pre.map p₃)) :=
+    secInj (S' := S') (pre := pre) (p := p₂) (p' := p₃) hn₂ hn₃ (fun f hf I => by
+      obtain ⟨f', hl, hc⟩ := key f hf
+      simp only [p₂, p₃, pick, hl]
+      rcases hc with rfl | hc
+      · simp only [ite_true]
+        exact FuncSim.refl (fundInjW S'.ctx I) f'
+      · split
+        · exact FuncSim.refl (fundInjW S'.ctx I) f
+        · exact hopInj hc S'.ctx I rfl)
+  have h₃ : AdceNorm.secCheckUpdate S' (pre.map p₃) = true := by
+    refine List.all_eq_true.mpr fun f₃ hf₃ => ?_
+    obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hf₃
+    obtain ⟨f', hl, hc⟩ := key f hf
+    simp only [hn₃, hl]
+    simp only [p₃, pick, hl]
+    rcases hc with rfl | hc
+    · simp
+    · split
+      · next hff => simp [hff]
+      · exact Bool.or_eq_true_iff.2 (.inr (checkFunc_spec hc).2.2.2.2)
+  exact h₁.trans (h₂.trans (AdceNorm.secCheckUpdate_sound h₃))
+
+/-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined by `h'`, when `checkUpdate`
+    accepts them.  Unconditional: no fact about the calldata or the code. -/
+theorem checkUpdate_sound {h' : H.Object} {init runtime : List HFunc} (he : checkUpdate h' init runtime = true) :
+    ObjRefines ⟨h'.init.update init, h'.runtime.update runtime⟩ h' := by
+  simp only [checkUpdate, Bool.and_eq_true] at he
+  exact ObjRefines.of_secs (secCheckUpdate_sound he.1) (secCheckUpdate_sound he.2)
+
+/-! ## Why a pair is refused (a diagnostic) -/
+
+/-- Why `checkFunc` fails: the first hop that is refused. -/
+def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Option String :=
+  let L := fwdOfPair structs f f'
+  if !hPre f then some "the input is not in strict SSA form"
+  else if !locatedB f L then some "a forwarded load's value is not in scope at the load"
+  else
+    ((Cfg.AdceH.whyFunc structs globals (mapFunc L f) (stage2 structs f f')).map fun w => s!"forwarded loads: {w}") <|>
+      (if deadOk structs (deadOf structs f f') (stage2 structs f f') (stage3 structs f f') then none
+        else some "stores: a store the output lacks is not into a private root nothing reads, or the output keeps a store there") <|>
+      ((AdceNorm.whyFunc structs globals (stage3 structs f f') f').map fun w => s!"dead code: {w}")
+
+end Fe.Sonatina.Stage3.Place.LoadStore
