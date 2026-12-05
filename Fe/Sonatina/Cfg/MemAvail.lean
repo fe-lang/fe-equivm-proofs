@@ -31,10 +31,15 @@ def immWord : H.Val → Nat
   | .int _ n => n
   | _ => 0
 
+/-- The integer an immediate index is. -/
+def immVal : Operand → Option H.Val
+  | .imm b k => some (.int b k)
+  | .var _ => none
+
 /-- The byte offset a `gep` of type `ty` with immediate indices adds (`H.gepOffset`, whose word function is the
     integer's own number). -/
 def gepImm (structs : List (String × List Ty)) (ty : Ty) (idxs : List Operand) : Option Nat :=
-  match idxs.mapM (fun | .imm b k => some (H.Val.int b k) | .var _ => none) with
+  match idxs.mapM immVal with
   | some vs => H.gepOffset structs immWord ty vs
   | none => none
 
@@ -106,13 +111,14 @@ def Fact.disjoint (φ : Fact) (o n : Nat) : Bool := decide (φ.off + φ.len ≤ 
 /-- The facts that survive a write of `[o, o + n)` in the block of `r`: those of other roots, and the disjoint ones. -/
 def kill (r o n : Nat) (F : List Fact) : List Fact := F.filter fun φ => φ.root != r || φ.disjoint o n
 
-/-- Instructions that write no block: they compute, read memory or the world, or write the world. -/
+/-- Instructions that write no block and allocate none: they compute, or read the world or write it (the EVM operations that
+    touch no memory). -/
 def writeFree : HInst → Bool
   | .base i =>
     match i with
     | .bin .. | .cmp .. | .isZero _ | .not _ | .neg _ | .clz _ | .ctz _ | .ovf .. | .sat .. | .cast .. | .select .. => true
-    | .symAddr _ | .symSize _ | .blackBox _ | .keccakWords _ | .alloca _ | .malloc _ | .mload .. => true
-    | .evm op _ => op.memFree || op == .mload || op == .keccak256 || (match op with | .log _ => true | _ => false)
+    | .symAddr _ | .symSize _ | .blackBox _ | .keccakWords _ => true
+    | .evm op _ => op.memFree
     | _ => false
   | .gep .. | .mloadBytes .. | .truncNuw .. | .aggMake .. | .extractConst .. | .divOvf .. | .bswap .. => true
   | _ => false
@@ -129,6 +135,7 @@ def tr (structs : List (String × List Ty)) (f : HFunc) (F : List Fact) (s : HSt
     | [(y, τ)], some (r, o, n) =>
       if τ == ty && Ty.value ty && !(F.any (·.at r o ty)) then ⟨r, o, ty, n, .var y⟩ :: F else F
     | _, _ => F
+  | .base (.alloca _) | .base (.malloc _) => F
   | i => if writeFree i then F else []
 
 /-- The value a load of the statement is forwardable to: the load's result and the matching fact's value. -/
