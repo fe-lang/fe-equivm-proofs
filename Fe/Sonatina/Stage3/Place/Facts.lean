@@ -311,7 +311,7 @@ variable {src : HSection} {low : Module} {efp : Option Nat} {r : Record}
 theorem SecChecked.s45_all (hS : SecChecked src low efp r) :
     (hasHeap (secP src r) = true → ∀ x ∈ secRs src r, x.2 ≤ efp.getD 0) ∧
     (hasHeap (secP src r) = true → ∀ x ∈ secFx src r,
-      x.2 ≤ efp.getD 0 ∨ (efp.getD 0 ≤ x.1 ∧ noBump (secP src r) = true)) ∧
+      x.2 ≤ efp.getD 0 ∨ noBump (secP src r) = true) ∧
     (∀ e, efp = some e → e < 2 ^ 32) ∧
     (∀ k f fr, (k, f, fr) ∈ secP src r → ∀ y b u v, (y, Malloc.heap b u v) ∈ fr.mallocs →
       b < 2 ^ 32) ∧
@@ -808,7 +808,7 @@ theorem FnUnp.fixedFacts {efp : Option Nat} (U : FnUnp src low r fn fr fl e me b
       base < 2 ^ 32 ∧ (rg.2 < 2 ^ 32 ∨ rg.2 = 2 ^ 256) ∧
       (base = 0 → (secS src r efp).z = true) ∧
       ((secS src r efp).hasHeap = true →
-        (rg.2 ≤ (secS src r efp).e ∨ ((secS src r efp).e ≤ rg.1 ∧ (secS src r efp).nobump = true)) ∧
+        (rg.2 ≤ (secS src r efp).e ∨ (secS src r efp).nobump = true) ∧
           Disj rg (0x40, 0x60)) ∧
       rg ∈ fn.F.fpf ∧
       ∀ y ∈ fn.live b (i + 1), y ≠ x → ∀ o ∈ origOf fn.F.O (.var y), o ≠ 0 →

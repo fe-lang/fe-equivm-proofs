@@ -197,14 +197,8 @@ theorem FnUnp.stmtObl {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be r
         have hFx : fn.c.frec.isFixed x = true := by
           unfold FuncRec.isFixed
           exact List.any_eq_true.mpr ⟨(x, .fixed base rule), lookup_mem hl, by simp⟩
-        have he32 : (secS src r efp).hasHeap = true → (secS src r efp).e < 2 ^ 32 := by
-          intro hhp
-          obtain ⟨e0, he0, -⟩ := hS.s1' hhp
-          have := hS.s45'.2.1 e0 he0
-          show efp.getD 0 < 2 ^ 32
-          rw [he0]; exact this
         exact Or.inl (stdK_of fun _ _ _ _ _ hI hE => by
-          obtain ⟨pre, h1, h2⟩ := inst_fixed hI hE hA hi hd hwx hta hFx hR hrg1 himm hvar hb32 he32
+          obtain ⟨pre, h1, h2⟩ := inst_fixed hI hE hA hi hd hwx hta hFx hR hrg1 himm hvar hb32
             hz hh hfp hA1 hms'.symm hx hds
           exact ⟨pre, h1, hmb, h2⟩)
   next gn args dsts hi =>

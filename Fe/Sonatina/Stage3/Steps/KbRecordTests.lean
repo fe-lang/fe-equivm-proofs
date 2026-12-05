@@ -7,7 +7,8 @@ import Fe.Sonatina.Stage3.Steps.RangeRecord
 A loop counter `v1 = phi (0, v6)` with the guard `lt v1 8`: the claims derived from the statements start from the entry edge
 (`[0, 0]`), which the back edge breaks, so none is left and the mask `and (shl 3 v1) (2 ^ 64 - 1)` is not redundant.  The
 compiler's claim `v1 ∈ [0, 8]` at the header is inductive, and `hintOk` checks it, so the mask is.  A claim that is not inductive
-(`v1 ∈ [0, 7]`) leaves the pair refused.
+(`v1 ∈ [0, 7]`) leaves the pair refused.  The loop stores `add v5 v0`, so every bit of the mask's value is read and the check of a
+demand round (`KbDemand`, which reads nothing of an undemanded value) does not take the pair either.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.KbAlias.Tests
@@ -42,6 +43,7 @@ func private %main(v0.i256) -> i256 {
         v4.i256 = shl 3.i256 v1;
         v5.i256 = and v4 18446744073709551615.i256;
         v7.i256 = add v5 v0;
+        mstore v0 v7 i256;
         v6.i256 = add v1 1.i256;
         jump block1;
 
@@ -63,6 +65,7 @@ func private %main(v0.i256) -> i256 {
     block2:
         v4.i256 = shl 3.i256 v1;
         v7.i256 = add v4 v0;
+        mstore v0 v7 i256;
         v6.i256 = add v1 1.i256;
         jump block1;
 
