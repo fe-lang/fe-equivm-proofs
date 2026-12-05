@@ -321,7 +321,7 @@ def recOf (t0 t1 t2 : String) (agg : List HFunc := []) (d : List HFunc := [readF
 /-! ## The checkers of the passes of the groups
 
 Each step of a pass is checked by the checker of its kind: `adce` and `aggregate_scalarize` by `AdceNorm`, `cfg_cleanup` by `Merge`,
-`mem_adce` and `mem_cfg_cleanup` by `AdceNorm` and `Merge`, `load_store` at place 65 by `AdceNorm` (dead `evm_malloc`s), the functions
+`mem_adce` and `mem_cfg_cleanup` by `AdceNorm` and `Merge`, `load_store` at places 34, 51 and 58 by `LoadStore` and at place 65 by `AdceNorm` (dead `evm_malloc`s), the functions
 `prune_funcs` dropped by `Prune`.  A pass with a step of
 another kind refuses it, with the kind as the reason, even if covered steps come before; a step that lists no function is accepted. -/
 
@@ -413,12 +413,23 @@ func private %main(v0.i256) -> i256 {
           (r.splitOn "no checker for the step kind").length == 1 do
         fail s!"load_store: {dead}: `{p}`, `{r}`"
     | none => fail s!"load_store: {dead} accepted"
-  -- the other `load_store` passes have no checker
-  match Group.why rawPcs ((Group.empty rawPcs).set 7 (.step ⟨[⟨"load_store", l m1, {}⟩], ⟨[], []⟩, ⟨[], []⟩⟩)) (objOf m1) with
-  | some (p, _, r) =>
-    unless p == "load_store" && (r.splitOn "no checker for the step kind load_store").length > 1 do
-      fail s!"load_store at place 51: `{p}`, `{r}`"
-  | none => fail "load_store at place 51 accepted"
+  -- the other `load_store` passes (places 34, 51 and 58) have `LoadStore`'s checker: a function as it is, a dead statement it removes,
+  -- and a store it cannot remove (into a parameter's memory, not a private root) is refused with the checker's reason
+  let atLs (k : Nat) (ss : List Group.Sub) : List Group.Step := (Group.empty rawPcs).set k (.step ⟨ss, ⟨[], []⟩, ⟨[], []⟩⟩)
+  for k in [7, 14] do
+    unless Group.check rawPcs (atLs k [⟨"load_store", l m1, {}⟩]) (objOf m1) &&
+        Group.check rawPcs (atLs k [⟨"load_store", l (withDead m1), {}⟩]) (objOf m1) do
+      fail s!"load_store at pass {k}: a function as it is, a dead statement"
+    match Group.why rawPcs (atLs k [⟨"load_store", l (withDead m1 "v8.i256 = evm_sload 0.i256;\n        mstore v0 v8 i256;"), {}⟩])
+        (objOf m1) with
+    | some (p, _, r) =>
+      unless p == "load_store" && (r.splitOn "load_store: main: ").length > 1 &&
+          (r.splitOn "no checker for the step kind").length == 1 do
+        fail s!"load_store at pass {k}: `{p}`, `{r}`"
+    | none => fail s!"load_store at pass {k}: a store to a parameter's memory accepted"
+  unless Group.check Group.aggregatePasses ((Group.empty Group.aggregatePasses).set 15
+      (.step ⟨[⟨"load_store", l (withDead m1), {}⟩], ⟨[], []⟩, ⟨[], []⟩⟩)) (objOf m1) do
+    fail "load_store at place 34: a dead statement"
   -- the word terminals' pass (`reuse_terminal_word_buffers`, the twentieth) has `ReuseWord`'s checker: it accepts a function as it is,
   -- and refuses one that is not the pass's rewrite (`m3` is not `m1` with a pair replaced)
   let atReuse (ss : List Group.Sub) : List Group.Step := (Group.empty rawPcs).set 19 (.step ⟨ss, ⟨[], []⟩, ⟨[], []⟩⟩)

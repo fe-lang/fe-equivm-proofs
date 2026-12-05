@@ -17,6 +17,7 @@ import Fe.Sonatina.Stage3.Steps.ScalarCanon
 import Fe.Sonatina.Stage3.Steps.SccpAlias
 import Fe.Sonatina.Stage3.Steps.Licm
 import Fe.Sonatina.Stage3.Steps.LicmP
+import Fe.Sonatina.Stage3.Steps.LoadStore
 import Fe.Sonatina.Stage3.Steps.LsrP
 import Fe.Sonatina.Stage3.Steps.Gvn
 import Fe.Sonatina.Stage3.Steps.GvnPrune
@@ -523,6 +524,13 @@ def lsrAs (kind : String) : SubCheck :=
   .ofUpdateFacts kind (fun h i r F => LsrP.checkUpdate h F i r) (fun {_ _ _ _} hc => LsrP.checkUpdate_sound hc)
     (fun h i r F => LsrP.whyUpdate h F i r)
 
+/-- A step kind checked by `LoadStore.checkUpdate` (`load_store`, memory only: a load of a place an `mstore` or an `mload` of the same
+    block wrote or read, with no write that may alias or call between, replaced by the value; the stores into an `alloca` or
+    `evm_malloc` nothing reads, and the allocations nothing names, removed; no `sstore` or `tstore` is removed).  The compiler's record
+    of the step is not read: the check derives the loads and stores from the pair. -/
+def loadStoreAs (kind : String) : SubCheck :=
+  .ofUpdate kind LoadStore.checkUpdate LoadStore.checkUpdate_sound (whyBoth LoadStore.whyFunc)
+
 /-- A step kind checked by `Gvn.checkUpdate` (`gvn_rewrite`: `gep`s and `sym_addr`s merged into an earlier identical statement, the
     uses renamed; the other classes of the pass are refused, as is a phi it inserts). -/
 def gvnAs (kind : String) : SubCheck :=
@@ -579,6 +587,7 @@ existing checker covers are those the census of `scripts/GroupCensus.lean` found
 | `dead_arg_elim`, `uniform_const_arg`, `dead_ret_elim`, `forwarded_ret_elim` | `SigOpt` (a parameter or result lane dropped, an immediate put in the body, a forwarded result replaced by the argument, with the calls) | every pass of these names |
 | `cfg_cleanup` | `Merge`, or `TrivPhi` (trivial phis) | every `cfg_cleanup` pass, and the step of `sccp` and `licm` |
 | `mem_adce`, `mem_cfg_cleanup` | `AdceNorm`, `Merge` | `dead_alloca_trees` |
+| `load_store` | `LoadStore` (a load forwarded from an `mstore` or an `mload` of the same block, the stores into an `alloca` or `evm_malloc` nothing reads and the dead allocations removed; memory only) | the `load_store` passes of places 34, 51 and 58 |
 | `load_store` | `AdceNorm` | the last `load_store` of the raw cleanup (place 65): the dead `evm_malloc`s it removes |
 | the functions `prune_funcs` drops | `Prune` | the two `prune_funcs` |
 | `reuse_terminal_word_buffers` | `ReuseWord` | `reuse_terminal_word_buffers` (a word returned through a 32-byte buffer becomes `evm_return_word`) |
@@ -685,7 +694,7 @@ def aggregatePasses : List PassCheck :=
     sigOptPass "dead_arg_elim",
     cfgCleanupPass,
     brCanonPass,
-    .empty "load_store",
+    .ofSubs "load_store" [loadStoreAs "load_store"],
     .ofSubs "scalar_canonicalize" [scalarAs "scalar_canonicalize"],
     .ofSubs "known_bits_simplify" [kbAliasAs "known_bits_simplify"],
     sccpPass,
@@ -701,14 +710,14 @@ def rawPasses : List PassCheck :=
     .ofSubs "licm" [licmAs "licm", cleanupAs "cfg_cleanup"],
     cfgCleanupPass,
     brCanonPass,
-    .empty "load_store",
+    .ofSubs "load_store" [loadStoreAs "load_store"],
     .empty "checked_arith_elim",
     .empty "merge_index_checks",
     .ofSubs "range_branch_simplify" [rangePruneAs "range_branch_simplify"],
     sccpPass,
     .ofSubs "loop_strength_reduce" [lsrAs "loop_strength_reduce"],
     .ofSubs "scalar_canonicalize" [scalarAs "scalar_canonicalize"],
-    .empty "load_store",
+    .ofSubs "load_store" [loadStoreAs "load_store"],
     sccpPass,
     brCanonPass,
     cfgCleanupPass,
