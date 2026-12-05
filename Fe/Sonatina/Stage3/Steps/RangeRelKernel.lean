@@ -851,4 +851,12 @@ theorem vec_funcSim (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = []) (hg : c
     FuncSimV c I vecPost vecPre :=
   checkFuncR_sound vec_check c I hc hg hcf
 
+/-- Without the record too: the bound `v276 ≤ 2 ^ 256 - 2` of the loop's header phi is found by the claims around loops
+    (`RangeH.loopHintT`). -/
+theorem vec_check_nil : checkFuncR [] [] [] vecPre vecPost = true := by decide +kernel
+
+theorem vec_funcSim_nil (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = []) (hg : c.globals = []) (hcf : CalldataFits I) :
+    FuncSimV c I vecPost vecPre :=
+  checkFuncR_sound vec_check_nil c I hc hg hcf
+
 end Fe.Sonatina.Stage3.Place.BranchPrune.RelKernel
