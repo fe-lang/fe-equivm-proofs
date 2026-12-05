@@ -189,7 +189,8 @@ operand as the other plus an immediate where the claims exclude the wrap, throug
 `decidedR_sound`, with the claims of `shl` by an immediate `RangeH.binVal_shl_imm` and of an `eq` false at an end `RangeH.Iv.refNe_sound`, and the
 kernel's check of a real function of corpus v21 that only the definition decides, `BranchPrune.RelKernel.tail_funcSim`; or an `is_zero` of a mask
 below the low zero bits its operand's definitions give, `RangeRel.decidedAlign_sound`, with the kernel's check of a real function of corpus v21,
-`BranchPrune.RelKernel.vec_funcSim`), and the same for the edge split of the
+`BranchPrune.RelKernel.vec_funcSim`, and without the compiler's record, the loop bound found by the claims around loops,
+`BranchPrune.RelKernel.vec_funcSim_nil`), and the same for the edge split of the
 memory legalization, `S13.secCheckUpdate_sound` and `S13.checkUpdate_sound`, with `S13.Examples.Response.les_refines`
 (the kernel's check of a real split of an aggregate `phi`'s critical edges) and
 `S13.Examples.ZeroOptionC.{les,cfg}_refines` (the kernel's check of a real split, and of the removal of the empty
@@ -455,6 +456,7 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.BranchPrune.RelKernel.tail_funcSim,
           ``Fe.Sonatina.Stage3.Place.RangeRel.decidedAlign_sound,
           ``Fe.Sonatina.Stage3.Place.BranchPrune.RelKernel.vec_funcSim,
+          ``Fe.Sonatina.Stage3.Place.BranchPrune.RelKernel.vec_funcSim_nil,
           ``Fe.Sonatina.Stage3.Place.S13.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.S13.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.Response.les_refines,
