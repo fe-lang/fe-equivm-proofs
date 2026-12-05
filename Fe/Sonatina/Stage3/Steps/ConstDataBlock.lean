@@ -20,7 +20,7 @@ variable {fx : Fx} {S' : HSection} {c : H.Ctx} {I : ExecutionEnv} {C' : CallRel 
 /-- The values of the operands, read through the final state's renaming, are related to the input's. -/
 theorem vEnvS_rel {st : St} {ρ : InjW} {e' e : HEnv} {σ' σ : H.State} (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ)
     (hF : Final fx S) {ops : List Operand} (hfr : ∀ o ∈ ops, ∀ x, o = .var x → fx.fresh x = false)
-    (hno : ∀ o ∈ ops, ∀ x, o = .var x → (S.org.lookup x).isNone = true ∧ (S.agg.lookup x).isNone = true) :
+    (hno : ∀ o ∈ ops, ∀ x, o = .var x → (S.org.lookup x).isNone = true) :
     Fe.Sonatina.Cfg.EnvRel ρ.inj (vEnv S.subOp e' ops) e := by
   intro k v' hk
   obtain ⟨hmem, hval⟩ := vEnv_some hk
@@ -35,7 +35,7 @@ theorem vEnvS_rel {st : St} {ρ : InjW} {e' e : HEnv} {σ' σ : H.State} (hinv :
     have hk' : e'[k]? = some v' := hval
     have hnp : k ∉ fx.refParams := fun hp => by
       obtain ⟨o₀, ho₀⟩ := Option.isSome_iff_exists.mp (hF.paramsOrg k hp)
-      have h2 := (hno _ hmem k rfl).1
+      have h2 := hno _ hmem k rfl
       rw [ho₀] at h2
       cases h2
     exact hinv.kept k v' hk' (hfr _ hmem k rfl) hnp
@@ -88,7 +88,7 @@ theorem phis_step (hstruct : S'.ctx.structs = c.structs) (hF : Final fx S) {st :
     (hphis : b'.phis = b.phis.map (mapPhi S.subOp))
     (hfr : ∀ φ ∈ b.phis, ∀ q ∈ φ.incoming, ∀ x, q.1 = .var x → fx.fresh x = false)
     (hno : ∀ φ ∈ b.phis, ∀ q ∈ φ.incoming, ∀ x, q.1 = .var x →
-      (S.org.lookup x).isNone = true ∧ (S.agg.lookup x).isNone = true)
+      (S.org.lookup x).isNone = true)
     (hds : ∀ φ ∈ b.phis, fx.fresh φ.dst = false ∧ ¬ S.erased φ.dst) (hfz : ∀ q ∈ st.fz, fx.fresh q = false)
     (hfzp : ∀ φ ∈ b.phis, φ.dst ∉ st.fz)
     (hout : (HLang S'.ctx I).enter e' prev b' = some e'₁) :
@@ -140,7 +140,7 @@ theorem term_step {st : St} {b b' : HBlock} {ρ : InjW} {e' e : HEnv} {σ' σ : 
     {r' : TRes H.Val H.State H.Outcome} (hF : Final fx S) (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ)
     (hterm : b'.term = b.term.mapOps S.subOp)
     (hfr : ∀ o ∈ b.term.ops, ∀ x, o = .var x → fx.fresh x = false)
-    (hno : ∀ o ∈ b.term.ops, ∀ x, o = .var x → (S.org.lookup x).isNone = true ∧ (S.agg.lookup x).isNone = true)
+    (hno : ∀ o ∈ b.term.ops, ∀ x, o = .var x → (S.org.lookup x).isNone = true)
     (hout : (HLang S'.ctx I).term e' σ' b'.term r') :
     ∃ r, (HLang c I).term e σ b.term r ∧ (Rel.injWWith c I (fun _ _ _ => True)).tres ρ r' r := by
   have hrel := vEnvS_rel hinv hF (ops := b.term.ops) hfr hno
@@ -164,10 +164,10 @@ structure BlockFacts (fx : Fx) (S : St) (blk blk' : HBlock) (st_in st_out : St) 
   term : blk'.term = blk.term.mapOps S.subOp
   phiFr : ∀ φ ∈ blk.phis, ∀ q ∈ φ.incoming, ∀ x, q.1 = .var x → fx.fresh x = false
   phiNo : ∀ φ ∈ blk.phis, ∀ q ∈ φ.incoming, ∀ x, q.1 = .var x →
-    (S.org.lookup x).isNone = true ∧ (S.agg.lookup x).isNone = true
+    (S.org.lookup x).isNone = true
   phiDst : ∀ φ ∈ blk.phis, fx.fresh φ.dst = false ∧ ¬ S.erased φ.dst
   termFr : ∀ o ∈ blk.term.ops, ∀ x, o = .var x → fx.fresh x = false
-  termNo : ∀ o ∈ blk.term.ops, ∀ x, o = .var x → (S.org.lookup x).isNone = true ∧ (S.agg.lookup x).isNone = true
+  termNo : ∀ o ∈ blk.term.ops, ∀ x, o = .var x → (S.org.lookup x).isNone = true
   stmts : ∀ s ∈ blk.body, (∀ d ∈ s.dsts, DstOk fx d.1) ∧ (∀ o ∈ s.inst.ops, ∀ x, o = .var x → fx.fresh x = false) ∧
     (∀ n, (s.inst = .base (.symAddr n) ∨ s.inst = .base (.symSize n)) → n ∉ fx.cx.blobs)
   /-- The statements bind distinct ids, none frozen where the walk starts (a phi's result or an id the block does not define). -/

@@ -38,7 +38,8 @@ theorem argOk_spec {rp : List Nat} {st : St} {pt : Ty} {a a' : Operand} (h : arg
     (∃ x t o exp, pt = .constRef t ∧ a = .var x ∧ originOf st (.var x) = some o ∧ o.ty = t ∧ o.exp = .ok exp ∧
         linOf st.lin a' = exp ∧ addOperand rp st.lin a' = true) ∨
       ((∀ t, pt ≠ .constRef t) ∧
-        ((∃ x, a = .var x ∧ st.org.lookup x = none ∧ st.agg.lookup x = none ∧ a' = st.subOp a) ∨
+        ((∃ x, a = .var x ∧ st.org.lookup x = none ∧ ((st.agg.lookup x).isNone = true ∨ (st.sub.lookup x).isSome = true) ∧
+            a' = st.subOp a) ∨
           ∃ b n, a = .imm b n ∧ a' = a)) := by
   cases pt with
   | constRef t =>
@@ -62,7 +63,9 @@ theorem argOk_spec {rp : List Nat} {st : St} {pt : Ty} {a a' : Operand} (h : arg
       | var x =>
         left
         simp only [argOk, Bool.and_eq_true, Bool.not_eq_true', Bool.or_eq_false_iff, decide_eq_true_eq] at h
-        exact ⟨x, rfl, by simpa using h.1.1, by simpa using h.1.2, h.2⟩
+        refine ⟨x, rfl, by simpa using h.1.1, ?_, h.2⟩
+        have := h.1.2
+        cases ha : st.agg.lookup x <;> cases hs : st.sub.lookup x <;> simp_all
       | imm b n =>
         right
         simp only [argOk, decide_eq_true_eq] at h

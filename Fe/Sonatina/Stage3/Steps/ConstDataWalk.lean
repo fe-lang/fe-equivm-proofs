@@ -159,7 +159,7 @@ theorem skip_step (W : WalkCtx fx S' c I C' C S) {st : St} (bo : List HStmt) {ρ
 
 
 theorem argsOk_keep {fx : Fx} {st : St} : ∀ (args : List Operand),
-    (∀ x, Operand.var x ∈ args → ((st.org.lookup x).isSome || (st.agg.lookup x).isSome) = false) →
+    (∀ x, Operand.var x ∈ args → ((st.org.lookup x).isSome || ((st.agg.lookup x).isSome && (st.sub.lookup x).isNone)) = false) →
     ArgsOk fx.refParams st args (args.map st.subOp) (List.replicate args.length Ty.unit)
   | [], _ => trivial
   | a :: as, h => by
@@ -214,7 +214,7 @@ theorem stmt_step (W : WalkCtx fx S' c I C' C S) {st st2 : St} {s : HStmt} {bo b
     cases stepLoadAgg_spec hstep with
     | @defer hty hnk hso hroot hdef =>
       refine (aggDefer_sim (x := x) (o := o) (hok := hok2) (hinv := hinv) (hsg := W.sg)
-        (hd := by simp [lookup_cons_self]) (hox := hx) (hoty := hty) (hdef := ?_) (hl := rfl) (hf := rfl)
+        (hd := by simp [lookup_cons_self]) (hox := hx) (hoty := hty) (hdef := ?_) (hsn := by simpa using (St.newKey_iff.mp hnk).2.1) (hl := rfl) (hf := rfl)
         (hlc := fun y hy => by
           simp only at hy
           split at hy
@@ -229,7 +229,7 @@ theorem stmt_step (W : WalkCtx fx S' c I C' C S) {st st2 : St} {s : HStmt} {bo b
     | @build linit r st1 bo1 hty hnk hso hleaf hm =>
       exact (aggBuild_sim hinv hok hok2 W.sg hx hty hleaf hm (originOf_guard ho) hvx h).toBodyStep
     | alloc hty hnk hso hal =>
-      exact (alloc_sim hal hx hty (originOf_guard ho) hinv hok hok2 W.sg W.code W.fit hvx h).toBodyStep
+      exact (alloc_sim hal hx hty (originOf_guard ho) hinv hok hok2 hnk W.sg W.code W.fit hvx h).toBodyStep
   | @store ty aty dst v o st' rest hs hagg hloc hno hstep =>
     subst hs
     have hdst : ∀ x, dst = .var x → x ∉ fx.refParams ∧ fx.fresh x = false := by
@@ -262,11 +262,11 @@ theorem stmt_step (W : WalkCtx fx S' c I C' C S) {st st2 : St} {s : HStmt} {bo b
       obtain ⟨K, hCK, hKpre, hKrv⟩ := W.calls.other g (hkeepCall g args hs)
       have hma : s.mapOps st.subOp = ⟨s.dsts, .base (.call g (args.map st.subOp))⟩ := by
         simp [HStmt.mapOps, hs, HInst.mapOps, Inst.mapOps]
-      have hno : ∀ x, Operand.var x ∈ args → ((st.org.lookup x).isSome || (st.agg.lookup x).isSome) = false := by
+      have hno : ∀ x, Operand.var x ∈ args → ((st.org.lookup x).isSome || ((st.agg.lookup x).isSome && (st.sub.lookup x).isNone)) = false := by
         intro x hx
         have h1 := List.findSome?_eq_none_iff.mp hrefs (.var x) (by simpa [hs, HInst.ops, Inst.args] using hx)
         dsimp only at h1
-        by_cases hb : ((st.org.lookup x).isSome || (st.agg.lookup x).isSome) = true
+        by_cases hb : ((st.org.lookup x).isSome || ((st.agg.lookup x).isSome && (st.sub.lookup x).isNone)) = true
         · rw [if_pos hb] at h1
           cases h1
         · exact Bool.eq_false_iff.mpr hb

@@ -298,7 +298,7 @@ def staleRef (st : St) : Operand → Bool
 /-- A value of the input that is a reference or a deferred aggregate that a statement reads. -/
 def readsRef (st : St) (s : HStmt) : Option Nat :=
   s.inst.ops.findSome? fun o => match o with
-    | .var x => if (st.org.lookup x).isSome || (st.agg.lookup x).isSome then some x else none
+    | .var x => if (st.org.lookup x).isSome || ((st.agg.lookup x).isSome && (st.sub.lookup x).isNone) then some x else none
     | .imm _ _ => none
 
 /-- The field indices of a `const.proj`, one at a time: the type, the words and the path they reach.  Each index is a
@@ -634,7 +634,7 @@ def stepLoadAgg (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : List
       match leaf with
       | some linit =>
         let (r, st', bo') ← matchAgg fx d sizeFuel ty linit st bo
-        pure ({ st' with sub := (d, r) :: st'.sub }, bo')
+        pure ({ st' with sub := (d, r) :: st'.sub, agg := (d, (ty, o)) :: st'.agg }, bo')
       | none => throw s!"unmatched aggregate const.load v{d}"
 
 /-- The writes of the elements of an array one after the other, from the index `i`: for each one `v = obj.index [e; len] base i` (a fresh
@@ -767,7 +767,7 @@ def argOk (rp : List Nat) (st : St) (pt : Ty) (a a' : Operand) : Bool :=
     | none => false
   | _ =>
     match a with
-    | .var x => !((st.org.lookup x).isSome || (st.agg.lookup x).isSome) && decide (a' = st.subOp a)
+    | .var x => !((st.org.lookup x).isSome || ((st.agg.lookup x).isSome && (st.sub.lookup x).isNone)) && decide (a' = st.subOp a)
     | .imm .. => decide (a' = a)
 
 /-- Why `argOk` does not hold. -/
@@ -835,7 +835,15 @@ def stepStmt (fx : Fx) (st : St) (s : HStmt) (bo : List HStmt) : Except String (
       else
         match originOf st dst with
         | some _ => throw "an obj.store into a reference"
-        | none => stepStore fx st ty dst aty o bo
+        | none =>
+          match stepStore fx st ty dst aty o bo with
+          | .ok r => pure r
+          | .error e =>
+            if (st.sub.lookup v).isSome then
+              match keep with
+              | .ok r => pure r
+              | .error _ => throw e
+            else throw e
     | none => keep
   | ⟨_, .base (.call g args)⟩ =>
     match fx.cx.calleeParams g with
@@ -988,7 +996,7 @@ def checkEdges (reach : Nat → Bool) (E : Ends) : List (HBlock × HBlock) → E
 
 /-- The operand is a variable the pass removed: a reference or a deferred aggregate load. -/
 def erasedOp (st : St) : Operand → Bool
-  | .var x => (st.org.lookup x).isSome || (st.agg.lookup x).isSome
+  | .var x => (st.org.lookup x).isSome || ((st.agg.lookup x).isSome && (st.sub.lookup x).isNone)
   | .imm .. => false
 
 /-- The phis and terminators of each block pair equal the input's with the loads renamed. -/

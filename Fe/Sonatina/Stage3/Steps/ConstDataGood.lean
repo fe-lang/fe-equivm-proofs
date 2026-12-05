@@ -24,22 +24,93 @@ theorem lookup_cons_ne {α β : Type} [BEq α] [LawfulBEq α] {k x : α} (h : x 
 
 /-! ## Tables grow -/
 
-/-- The tables of `st'` extend those of `st`. -/
+/-- The tables of `st'` extend those of `st`, and a key `st'` has in `sub` (or `agg`) that `st` does not was new to `st` (in no table). -/
 structure St.Ext (st st' : St) : Prop where
   org : ∀ k o, st.org.lookup k = some o → st'.org.lookup k = some o
   sub : ∀ k op, st.sub.lookup k = some op → st'.sub.lookup k = some op
   agg : ∀ k a, st.agg.lookup k = some a → st'.agg.lookup k = some a
   owned : ∀ q ∈ st.owned, q ∈ st'.owned
+  subNew : ∀ k op, st'.sub.lookup k = some op → st.sub.lookup k = some op ∨ st.newKey k = true
+  aggNew : ∀ k a, st'.agg.lookup k = some a → st.agg.lookup k = some a ∨ st.newKey k = true
 
-theorem St.Ext.refl (st : St) : st.Ext st := ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ h => h⟩
+theorem St.Ext.newKey {st st' : St} (h : st.Ext st') {k : Nat} (hk : st'.newKey k = true) : st.newKey k = true := by
+  rw [St.newKey_iff] at hk ⊢
+  refine ⟨?_, ?_, ?_⟩
+  · cases ho : st.org.lookup k with
+    | none => rfl
+    | some o => rw [h.org k o ho] at hk; cases hk.1
+  · cases ho : st.sub.lookup k with
+    | none => rfl
+    | some o => rw [h.sub k o ho] at hk; cases hk.2.1
+  · cases ho : st.agg.lookup k with
+    | none => rfl
+    | some o => rw [h.agg k o ho] at hk; cases hk.2.2
+
+theorem St.Ext.refl (st : St) : st.Ext st :=
+  ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ h => h, fun _ _ h => .inl h, fun _ _ h => .inl h⟩
 
 theorem St.Ext.trans {st₁ st₂ st₃ : St} (h : st₁.Ext st₂) (h' : st₂.Ext st₃) : st₁.Ext st₃ :=
   ⟨fun k o ho => h'.org k o (h.org k o ho), fun k o ho => h'.sub k o (h.sub k o ho),
-    fun k o ho => h'.agg k o (h.agg k o ho), fun q hq => h'.owned q (h.owned q hq)⟩
+    fun k o ho => h'.agg k o (h.agg k o ho), fun q hq => h'.owned q (h.owned q hq),
+    fun k op hk => (h'.subNew k op hk).elim (fun h2 => (h.subNew k op h2)) (fun h2 => .inr (h.newKey h2)),
+    fun k a hk => (h'.aggNew k a hk).elim (fun h2 => (h.aggNew k a h2)) (fun h2 => .inr (h.newKey h2))⟩
 
 theorem St.Ext.of_eq {st st' : St} (horg : st'.org = st.org) (hsub : st'.sub = st.sub) (hagg : st'.agg = st.agg)
     (howned : ∀ q ∈ st.owned, q ∈ st'.owned) : st.Ext st' :=
-  ⟨fun k o h => by rw [horg]; exact h, fun k o h => by rw [hsub]; exact h, fun k o h => by rw [hagg]; exact h, howned⟩
+  ⟨fun k o h => by rw [horg]; exact h, fun k o h => by rw [hsub]; exact h, fun k o h => by rw [hagg]; exact h, howned,
+    fun k op h => .inl (by rwa [hsub] at h), fun k a h => .inl (by rwa [hagg] at h)⟩
+
+/-- The walk takes a new key `d` into `sub`. -/
+theorem St.Ext.addSub {st st' : St} {d : Nat} {r : Operand} (hnk : st.newKey d = true) (horg : st'.org = st.org)
+    (hsub : st'.sub = (d, r) :: st.sub) (hagg : st'.agg = st.agg) (howned : ∀ q ∈ st.owned, q ∈ st'.owned) : st.Ext st' := by
+  have hd : st.sub.lookup d = none := (St.newKey_iff.mp hnk).2.1
+  refine ⟨fun k o h => by rw [horg]; exact h, fun k o h => ?_, fun k o h => by rw [hagg]; exact h, howned, fun k op h => ?_,
+    fun k a h => .inl (by rwa [hagg] at h)⟩
+  · rw [hsub]
+    by_cases hkd : k = d
+    · subst hkd; rw [hd] at h; cases h
+    · rw [lookup_cons_ne hkd]; exact h
+  · rw [hsub] at h
+    by_cases hkd : k = d
+    · subst hkd; exact .inr hnk
+    · rw [lookup_cons_ne hkd] at h; exact .inl h
+
+/-- The walk takes a new key `d` into `agg`. -/
+theorem St.Ext.addAgg {st st' : St} {d : Nat} {a : Ty × COrigin} (hnk : st.newKey d = true) (horg : st'.org = st.org)
+    (hsub : st'.sub = st.sub) (hagg : st'.agg = (d, a) :: st.agg) (howned : ∀ q ∈ st.owned, q ∈ st'.owned) : st.Ext st' := by
+  have hd : st.agg.lookup d = none := (St.newKey_iff.mp hnk).2.2
+  refine ⟨fun k o h => by rw [horg]; exact h, fun k o h => by rw [hsub]; exact h, fun k o h => ?_, howned,
+    fun k op h => .inl (by rwa [hsub] at h), fun k b h => ?_⟩
+  · rw [hagg]
+    by_cases hkd : k = d
+    · subst hkd; rw [hd] at h; cases h
+    · rw [lookup_cons_ne hkd]; exact h
+  · rw [hagg] at h
+    by_cases hkd : k = d
+    · subst hkd; exact .inr hnk
+    · rw [lookup_cons_ne hkd] at h; exact .inl h
+
+/-- The walk takes a new key `d` into `sub` and `agg` together (a rebuilt aggregate). -/
+theorem St.Ext.addBoth {st st' : St} {d : Nat} {r : Operand} {a : Ty × COrigin} (hnk : st.newKey d = true) (horg : st'.org = st.org)
+    (hsub : st'.sub = (d, r) :: st.sub) (hagg : st'.agg = (d, a) :: st.agg) (howned : ∀ q ∈ st.owned, q ∈ st'.owned) : st.Ext st' := by
+  have hd := St.newKey_iff.mp hnk
+  refine ⟨fun k o h => by rw [horg]; exact h, fun k o h => ?_, fun k o h => ?_, howned, fun k op h => ?_, fun k b h => ?_⟩
+  · rw [hsub]
+    by_cases hkd : k = d
+    · subst hkd; rw [hd.2.1] at h; cases h
+    · rw [lookup_cons_ne hkd]; exact h
+  · rw [hagg]
+    by_cases hkd : k = d
+    · subst hkd; rw [hd.2.2] at h; cases h
+    · rw [lookup_cons_ne hkd]; exact h
+  · rw [hsub] at h
+    by_cases hkd : k = d
+    · subst hkd; exact .inr hnk
+    · rw [lookup_cons_ne hkd] at h; exact .inl h
+  · rw [hagg] at h
+    by_cases hkd : k = d
+    · subst hkd; exact .inr hnk
+    · rw [lookup_cons_ne hkd] at h; exact .inl h
 
 /-- What the walk keeps true at every stage: the final state's facts, and the forms' keys are owned. -/
 structure Good (fx : Fx) (st : St) : Prop where
@@ -56,6 +127,8 @@ theorem Good.walkOk {fx : Fx} {S st : St} (hS : Final fx S) (hD : FinalDyn fx S)
   orgExt := hext.org
   subExt := hext.sub
   aggExt := hext.agg
+  subNew := hext.subNew
+  aggNew := hext.aggNew
   linOwned := hg.linOwned
   paramsOrg := hg.final.paramsOrg
   ownedExt := hext.owned
@@ -83,9 +156,6 @@ theorem Final.owned_ext {fx : Fx} {st st' : St} (h : Final fx st) (horg : st'.or
   disjOrg x hx := by
     rw [horg] at hx
     simpa [hsub, hagg] using h.disjOrg x hx
-  disjSub x hx := by
-    rw [hsub] at hx
-    simpa [hagg] using h.disjSub x hx
   subTagged k y hk := by
     rw [hsub] at hk
     rw [hown]
@@ -119,7 +189,6 @@ theorem Final.addSub {fx : Fx} {st : St} (h : Final fx st) {d : Nat} {op : Opera
       expOf := h.expOf
       aggExpOf := h.aggExpOf
       disjOrg := fun x hx => ?_
-      disjSub := fun x hx => ?_
       subTagged := fun k y hk => ?_
       ownedND := h.ownedND
       paramsFresh := h.paramsFresh
@@ -134,9 +203,6 @@ theorem Final.addSub {fx : Fx} {st : St} (h : Final fx st) {d : Nat} {op : Opera
       simpa [St.erased, lookup_cons_ne hxd] using hx
   · have hxd : x ≠ d := fun hxd => by subst hxd; simp [hno] at hx
     simpa [lookup_cons_ne hxd] using h.disjOrg x hx
-  · by_cases hxd : x = d
-    · subst hxd; simpa using hna
-    · simpa [lookup_cons_ne hxd] using h.disjSub x (by simpa [lookup_cons_ne hxd] using hx)
   · by_cases hkd : k = d
     · subst hkd
       rw [lookup_cons_self] at hk
@@ -175,7 +241,6 @@ theorem Final.addOrg {fx : Fx} {st : St} (h : Final fx st) {d : Nat} {o : COrigi
       expOf := fun x o' ho => ?_
       aggExpOf := h.aggExpOf
       disjOrg := fun x hx => ?_
-      disjSub := h.disjSub
       subTagged := h.subTagged
       ownedND := h.ownedND
       paramsFresh := h.paramsFresh
@@ -241,13 +306,11 @@ theorem Final.addOrg {fx : Fx} {st : St} (h : Final fx st) {d : Nat} {o : COrigi
     · exact h.keysStmt x (by simpa [St.erased, lookup_cons_ne hxd] using hx) hnp
 
 theorem Final.addAgg {fx : Fx} {st : St} (h : Final fx st) {d : Nat} {ty : Ty} {o : COrigin} {L : List Nat}
-    (hnk : st.newKey d = true) (hfd : DstOk fx d)
+    (hno : st.org.lookup d = none) (hfd : DstOk fx d)
     (hwithin : ∀ l, o.exp = .ok l → ∀ t ∈ l.terms, t.1 ∈ fx.refParams ∨ ∃ w, (t.1, w) ∈ o.dyn)
     (hdynf : ∀ y ∈ o.dyn, fx.fresh y.1 = false)
     (hex : ∃ st₀, o.exp = expLin fx.cx st₀ o.root o.off o.dyn) (hdata : Ty.constData fx.cx.structs sizeFuel ty = true) :
     Final fx { st with agg := (d, (ty, o)) :: st.agg, loc := L } := by
-  simp only [St.newKey, Bool.and_eq_true, Option.isNone_iff_eq_none] at hnk
-  obtain ⟨⟨hno, hns⟩, hna⟩ := hnk
   refine
     { ownedFresh := h.ownedFresh
       keysFresh := fun x hx => ?_
@@ -260,7 +323,6 @@ theorem Final.addAgg {fx : Fx} {st : St} (h : Final fx st) {d : Nat} {ty : Ty} {
       expOf := h.expOf
       aggExpOf := fun x ty' o' ho => ?_
       disjOrg := fun x hx => ?_
-      disjSub := fun x hx => ?_
       subTagged := h.subTagged
       ownedND := h.ownedND
       paramsFresh := h.paramsFresh
@@ -299,9 +361,6 @@ theorem Final.addAgg {fx : Fx} {st : St} (h : Final fx st) {d : Nat} {ty : Ty} {
       exact h.aggExpOf x ty' o' ho
   · have hxd : x ≠ d := fun hxd => by subst hxd; simp [hno] at hx
     simpa [lookup_cons_ne hxd] using h.disjOrg x hx
-  · by_cases hxd : x = d
-    · subst hxd; simp [hns] at hx
-    · simpa [lookup_cons_ne hxd] using h.disjSub x hx
   · by_cases hxd : x = d
     · subst hxd; exact hfd.2
     · exact h.keysStmt x (by simpa [St.erased, lookup_cons_ne hxd] using hx) hnp
@@ -712,7 +771,8 @@ theorem good_ref {fx : Fx} {st st' : St} {rest : List HStmt} {s : HStmt} (hg : G
     ⟨fun k o' ho => by
       have : k ≠ d := fun hkd => by
         subst hkd; simp [St.newKey, ho] at hnk
-      simpa [St.addOrg, lookup_cons_ne this] using ho, fun _ _ h => h, fun _ _ h => h, fun _ h => h⟩
+      simpa [St.addOrg, lookup_cons_ne this] using ho, fun _ _ h => h, fun _ _ h => h, fun _ h => h,
+      fun _ _ h => .inl h, fun _ _ h => .inl h⟩
   cases hspec with
   | @ref d g ty gl hfind hgty hcd hnk =>
     have hfd := hds (d, .constRef ty) (by simp)
@@ -757,7 +817,7 @@ theorem good_skipFresh {fx : Fx} (st : St) (bo : List HStmt) (hg : Good fx st) :
   obtain ⟨L, new, hL, hnew, hnd, hlk, -, hND⟩ := skipFresh_state (fx := fx) bo st
   rw [hL]
   refine ⟨⟨hg.final.owned_ext rfl rfl rfl (xs := new) (tag := fun x => x) rfl (fun x hx => (hnew x hx).1)
-    (fun x hx => (hnew x hx).2) hnd, fun k hk => ?_, hND hg.linND hg.linOwned, hg.fzFresh⟩, ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun q hq => ?_⟩⟩
+    (fun x hx => (hnew x hx).2) hnd, fun k hk => ?_, hND hg.linND hg.linOwned, hg.fzFresh⟩, ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun q hq => ?_, fun _ _ h => .inl h, fun _ _ h => .inl h⟩⟩
   · rcases hlk k hk with hk' | hk'
     · have := hg.linOwned k hk'
       simp only [St.ids, List.map_append, List.mem_append] at this ⊢
@@ -779,9 +839,7 @@ theorem good_scalar {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COrigin} {b
       (distinct_nodup hdist)
   have h2 := h1.addSub (d := d) (op := .var d') hnk hfd (fun y hy => by cases hy; simp) ⟨d', rfl⟩
   refine ⟨hg.of_final (h2.congr rfl rfl rfl rfl) rfl (fun q hq => List.mem_append_right _ hq), ?_⟩
-  exact ⟨fun k o' ho => ho, fun k op ho => by
-      have : k ≠ d := fun hkd => by subst hkd; simp [St.newKey, ho] at hnk
-      simpa [lookup_cons_ne this] using ho, fun _ _ h => h, fun q hq => List.mem_append_right _ hq⟩
+  exact St.Ext.addSub hnk rfl rfl rfl (fun q hq => List.mem_append_right _ hq)
 
 theorem good_affine {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COrigin} {bo rest : List HStmt} (hg : Good fx st)
     (hfd : DstOk fx d) (h : stepLoadAffine fx st d ty o bo = .ok (st', rest)) : Good fx st' ∧ st.Ext st' := by
@@ -795,9 +853,7 @@ theorem good_affine {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COrigin} {b
       (distinct_nodup hdist)
   have h2 := h1.addSub (d := d) (op := .var d2) hnk hfd (fun y hy => by cases hy; simp) ⟨d2, rfl⟩
   refine ⟨hg.of_final (h2.congr rfl rfl rfl rfl) rfl (fun q hq => List.mem_append_right _ hq), ?_⟩
-  exact ⟨fun k o' ho => ho, fun k op ho => by
-      have : k ≠ d := fun hkd => by subst hkd; simp [St.newKey, ho] at hnk
-      simpa [lookup_cons_ne this] using ho, fun _ _ h => h, fun q hq => List.mem_append_right _ hq⟩
+  exact St.Ext.addSub hnk rfl rfl rfl (fun q hq => List.mem_append_right _ hq)
 
 theorem good_affine1 {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COrigin} {bo rest : List HStmt} (hg : Good fx st)
     (hfd : DstOk fx d) (h : stepLoadAffine1 fx st d ty o bo = .ok (st', rest)) : Good fx st' ∧ st.Ext st' := by
@@ -811,9 +867,7 @@ theorem good_affine1 {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COrigin} {
       (distinct_nodup hdist)
   have h2 := h1.addSub (d := d) (op := .var d2) hnk hfd (fun y hy => by cases hy; simp) ⟨d2, rfl⟩
   refine ⟨hg.of_final (h2.congr rfl rfl rfl rfl) rfl (fun q hq => List.mem_append_right _ hq), ?_⟩
-  exact ⟨fun k o' ho => ho, fun k op ho => by
-      have : k ≠ d := fun hkd => by subst hkd; simp [St.newKey, ho] at hnk
-      simpa [lookup_cons_ne this] using ho, fun _ _ h => h, fun q hq => List.mem_append_right _ hq⟩
+  exact St.Ext.addSub hnk rfl rfl rfl (fun q hq => List.mem_append_right _ hq)
 
 theorem good_table {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COrigin} {bo rest : List HStmt} (hg : Good fx st)
     (hfd : DstOk fx d) (h : stepLoadTable fx st d ty o bo = .ok (st', rest)) : Good fx st' ∧ st.Ext st' := by
@@ -827,9 +881,7 @@ theorem good_table {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COrigin} {bo
     cases hy
     exact List.mem_append_left _ (List.mem_map.mpr ⟨r, hrO, rfl⟩)) ⟨r, rfl⟩
   exact ⟨hg.of_final (h2.congr rfl rfl rfl rfl) rfl (fun q hq => List.mem_append_right _ hq),
-    ⟨fun k o' ho => ho, fun k op ho => by
-      have : k ≠ d := fun hkd => by subst hkd; simp [St.newKey, ho] at hnk
-      simpa [lookup_cons_ne this] using ho, fun _ _ h => h, fun q hq => List.mem_append_right _ hq⟩⟩
+    St.Ext.addSub hnk rfl rfl rfl (fun q hq => List.mem_append_right _ hq)⟩
 
 theorem matchMake_var {fx : Fx} {key : Nat} {ty : Ty} {args : List AggArg} {st st' : St} {r : Operand} {rest rest' : List HStmt}
     (h : matchMake fx key ty args st rest = .ok (r, st', rest')) : ∃ d, r = .var d := by
@@ -905,23 +957,19 @@ theorem good_claimSub {fx : Fx} {st st1 : St} {d d' : Nat} {xs : List Nat} {sc :
     hg.final.owned_ext rfl rfl rfl (xs := xs) (tag := fun _ => d) rfl hfx hnew (distinct_nodup hdist)
   have h2 := h1.addSub (d := d) (op := .var d') hnk hfd (fun y hy => by cases hy; simp [hd']) ⟨d', rfl⟩
   refine ⟨hg.of_final (h2.congr rfl rfl rfl rfl) rfl (fun q hq => List.mem_append_right _ hq), ?_⟩
-  exact ⟨fun k o' ho => ho, fun k op ho => by
-      have : k ≠ d := fun hkd => by subst hkd; simp [St.newKey, ho] at hnk
-      simpa [lookup_cons_ne this] using ho, fun _ _ h => h, fun q hq => List.mem_append_right _ hq⟩
+  exact St.Ext.addSub hnk rfl rfl rfl (fun q hq => List.mem_append_right _ hq)
 
 theorem good_agg {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {x : Nat} {o : COrigin} {bo rest : List HStmt} (hg : Good fx st)
     (hfd : DstOk fx d) (hx : st.org.lookup x = some o) (hv : Ty.value ty = false)
     (h : stepLoadAgg fx st d ty o bo = .ok (st', rest)) : Good fx st' ∧ st.Ext st' := by
   have hext : ∀ {k}, st.newKey k = true → ∀ {a : Ty × COrigin} {L : List Nat}, st.Ext { st with agg := (k, a) :: st.agg, loc := L } :=
-    fun {k} hnk {a} {L} => ⟨fun _ _ h => h, fun _ _ h => h, fun k' a' ha => by
-      have : k' ≠ k := fun hkd => by subst hkd; simp [St.newKey, ha] at hnk
-      simpa [lookup_cons_ne this] using ha, fun _ hq => hq⟩
+    fun {k} hnk {a} {L} => St.Ext.addAgg hnk rfl rfl rfl (fun q hq => hq)
   cases stepLoadAgg_spec h with
   | defer hty hnk hso hroot hleaf =>
     have hdata : Ty.constData fx.cx.structs sizeFuel ty = true := by
       have := hg.final.orgData x o hx
       rwa [hty] at this
-    exact ⟨hg.of_final (hg.final.addAgg hnk hfd (fun l hl => hg.final.expWithin x o l hx hl) (hg.final.dynOk x o hx)
+    exact ⟨hg.of_final (hg.final.addAgg (St.newKey_iff.mp hnk).1 hfd (fun l hl => hg.final.expWithin x o l hx hl) (hg.final.dynOk x o hx)
       (hg.final.expOf x o hx) hdata) rfl (fun q hq => hq), hext hnk⟩
   | @build linit r st1 bo1 hty hnk hso hleaf hm =>
     obtain ⟨O, hst1, hf, hnd, hroot⟩ := matchAgg_state _ _ _ _ _ _ _ _ hm
@@ -931,10 +979,13 @@ theorem good_agg {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {x : Nat} {o : COri
     have h2 := h1.addSub (d := d) (op := r) hnk hfd (fun y hy => by
       have := hroot y hy
       exact List.mem_append_left _ (List.mem_map.mpr ⟨y, this, rfl⟩)) (matchAgg_var _ _ _ _ _ _ _ _ hm hv)
-    exact ⟨hg.of_final h2 rfl (fun q hq => List.mem_append_right _ hq),
-      ⟨fun k o' ho => ho, fun k op ho => by
-        have : k ≠ d := fun hkd => by subst hkd; simp [St.newKey, ho] at hnk
-        simpa [lookup_cons_ne this] using ho, fun _ _ h => h, fun q hq => List.mem_append_right _ hq⟩⟩
+    have hdata : Ty.constData fx.cx.structs sizeFuel ty = true := by
+      have := hg.final.orgData x o hx
+      rwa [hty] at this
+    have h3 := h2.addAgg (d := d) (ty := ty) (o := o) (L := st.loc) (St.newKey_iff.mp hnk).1 hfd
+      (fun l hl => hg.final.expWithin x o l hx hl) (hg.final.dynOk x o hx) (hg.final.expOf x o hx) hdata
+    exact ⟨hg.of_final (h3.congr rfl rfl rfl rfl) rfl (fun q hq => List.mem_append_right _ hq),
+      St.Ext.addBoth hnk rfl rfl rfl (fun q hq => List.mem_append_right _ hq)⟩
   | alloc hty hnk hso hal =>
     cases hal with
     | @zero w a p z d' linit rest1 st1 hw hw0 hbo hfa hfp hfz hfd' hcl hzf hleaf hzero =>
@@ -959,7 +1010,7 @@ theorem good_store {fx : Fx} {st st' : St} {ty aty : Ty} {dst : Operand} {o : CO
       hg.final.owned_ext rfl rfl rfl (xs := [p]) (tag := fun _ => p) rfl
         (fun x hx => by simp only [List.mem_singleton] at hx; subst hx; exact hfp) hnew (distinct_nodup hdist)
     exact ⟨hg.of_final this rfl (fun q hq => List.mem_append_right _ hq),
-      ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun q hq => List.mem_append_right _ hq⟩⟩
+      St.Ext.of_eq rfl rfl rfl (fun q hq => List.mem_append_right _ hq)⟩
   cases stepStore_spec h with
   | @zero w p z rest1 rest2 st0 st1 stA hty hw hw0 hbo hfp hcl hsk hclz hzf hzl hfz =>
     obtain ⟨hg0, he0⟩ := hclaim hfp hcl
@@ -985,7 +1036,7 @@ theorem good_store {fx : Fx} {st st' : St} {ty aty : Ty} {dst : Operand} {o : CO
     have h1 : Final fx { st with owned := O.map (fun x => (x, x)) ++ st.owned } :=
       hg.final.owned_ext rfl rfl rfl (xs := O) (tag := fun x => x) rfl (fun x hx => (hf x hx).1) (fun x hx => (hf x hx).2) hnd
     exact ⟨hg.of_final h1 rfl (fun q hq => List.mem_append_right _ hq),
-      ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun q hq => List.mem_append_right _ hq⟩⟩
+      St.Ext.of_eq rfl rfl rfl (fun q hq => List.mem_append_right _ hq)⟩
 
 theorem good_stmt {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStmt} (hg : Good fx st)
     (hds : ∀ d ∈ s.dsts, DstOk fx d.1) (hspec : StmtSpec fx st s bo st' rest) : Good fx st' ∧ st.Ext st' := by
@@ -1061,7 +1112,23 @@ theorem stepStmt_spec {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStmt}
             | some _ => simp [hn] at h
             | none =>
               simp only [hn] at h
-              exact .store rfl ha (by revert hl; cases (o.dyn.isEmpty || st.loc.contains v) <;> simp) hn h
+              cases hs : stepStore fx st ty dst aty o bo with
+              | ok r =>
+                simp only [hs, pure, Except.pure, Except.ok.injEq] at h
+                exact .store rfl ha (by revert hl; cases (o.dyn.isEmpty || st.loc.contains v) <;> simp) hn (by rw [hs, h])
+              | error e =>
+                simp only [hs] at h
+                by_cases hsub : (st.sub.lookup v).isSome = true
+                · rw [if_pos hsub] at h
+                  cases hk : stepStmt.keep st ⟨[], .objStore ty dst (.var v)⟩ bo with
+                  | ok r =>
+                    simp only [hk, pure, Except.pure, Except.ok.injEq] at h
+                    exact keepCase (fun g args hg => by cases hg) (by rw [hk, h])
+                  | error e' =>
+                    simp only [hk] at h
+                    cases h
+                · rw [if_neg hsub] at h
+                  cases h
     | base i =>
       cases i with
       | call g args => exact callCase g args rfl h

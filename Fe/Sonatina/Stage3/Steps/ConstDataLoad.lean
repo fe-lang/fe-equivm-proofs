@@ -227,7 +227,8 @@ theorem scalar_sim {x d bits : Nat} {o : COrigin} {bo rest : List HStmt} {ρ : I
           have := hok.final.paramsFresh q hq
           exact ⟨fun h => (by rw [h, hfp] at this; cases this), fun h => (by rw [h, hfd] at this; cases this)⟩
         refine (Inv.sub_window (N := [p, d']) (key := d) (r := .var d') hinv hok.final ?_ ?_ ?_ ?_ ?_ (InjW.le_refl ρ)
-          ?_ ?_ hok.fzFresh ?_).lin_eq rfl rfl rfl
+          ?_ ?_ hok.fzFresh ?_ (fun ty o ha => by
+            rw [hokn.aggNone' (op := .var d') (by simp [List.lookup]) hnk rfl] at ha; cases ha)).lin_eq rfl rfl rfl
         · intro x hx
           simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
           rcases hx with rfl | rfl
@@ -503,7 +504,8 @@ theorem affine_sim {x d : Nat} {o : COrigin} {bo rest : List HStmt} {ρ : InjW} 
     · exact bindVals_single_fitsIn (by simpa [H.Val.fitsIn] using hlt256)
     · have hkp : ∀ k', k' ∈ st.ids → k' ≠ d2 := fun k' hk' h2 => hnew d2 (by simp) (h2 ▸ hk')
       refine (Inv.sub_window (N := [d2]) (key := d) (r := .var d2) hinv hok.final ?_ ?_ ?_ ?_ ?_ (InjW.le_refl ρ)
-        hinv.rel ?_ hok.fzFresh (H.State.Ext.refl σ')).lin_eq rfl rfl rfl
+        hinv.rel ?_ hok.fzFresh (H.State.Ext.refl σ') (fun ty o ha => by
+          rw [hokn.aggNone' (op := .var d2) (by simp [List.lookup]) hnk rfl] at ha; cases ha)).lin_eq rfl rfl rfl
       · intro y hy
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
         rcases hy with rfl
@@ -680,7 +682,8 @@ theorem affine1_sim {x d : Nat} {o : COrigin} {bo rest : List HStmt} {ρ : InjW}
     · exact bindVals_single_fitsIn (by simpa [H.Val.fitsIn] using hlt256)
     · have hkp : ∀ k', k' ∈ st.ids → k' ≠ d2 := fun k' hk' h2 => hnew d2 (by simp) (h2 ▸ hk')
       refine (Inv.sub_window (N := [d2]) (key := d) (r := .var d2) hinv hok.final ?_ ?_ ?_ ?_ ?_ (InjW.le_refl ρ)
-        hinv.rel ?_ hok.fzFresh (H.State.Ext.refl σ')).lin_eq rfl rfl rfl
+        hinv.rel ?_ hok.fzFresh (H.State.Ext.refl σ') (fun ty o ha => by
+          rw [hokn.aggNone' (op := .var d2) (by simp [List.lookup]) hnk rfl] at ha; cases ha)).lin_eq rfl rfl rfl
       · intro y hy
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
         rcases hy with rfl
@@ -789,7 +792,7 @@ inductive AggSpec (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : Li
       AggSpec fx st d ty o bo { st with agg := (d, (ty, o)) :: st.agg, loc := if o.dyn.isEmpty then st.loc else d :: st.loc } bo
   | build {linit r st1 bo1} : o.ty = ty → st.newKey d = true → storeOnly fx.f d = false → staticLeaf fx ty o = some linit →
       matchAgg fx d sizeFuel ty linit st bo = .ok (r, st1, bo1) →
-      AggSpec fx st d ty o bo { st1 with sub := (d, r) :: st1.sub } bo1
+      AggSpec fx st d ty o bo { st1 with sub := (d, r) :: st1.sub, agg := (d, (ty, o)) :: st1.agg } bo1
   | alloc {st1 bo1} : o.ty = ty → st.newKey d = true → storeOnly fx.f d = false →
       AllocSpec fx st d ty o bo st1 bo1 → AggSpec fx st d ty o bo st1 bo1
 
@@ -953,7 +956,7 @@ theorem aggDefer_sim {x d : Nat} {ty : Ty} {o : COrigin} {ρ : InjW} {e' e : HEn
     {o' : BOut H.Val H.State H.Outcome} (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hok : WalkOk fx S st')
     (hsg : SecGood S'.ctx c fx.cx) (hd : st'.agg.lookup d = some (ty, o)) (hox : st'.org.lookup x = some o)
     (hoty : o.ty = ty) (hdef : (∃ linit, staticLeaf fx ty o = some linit) ∨ ∃ q, o.root = .param q)
-    (hl : st'.lin = st.lin) (hf : st'.fz = st.fz) (hlc : ∀ y ∈ st'.loc, y = d ∨ y ∈ st.loc)
+    (hsn : st'.sub.lookup d = none) (hl : st'.lin = st.lin) (hf : st'.fz = st.fz) (hlc : ∀ y ∈ st'.loc, y = d ∨ y ∈ st.loc)
     (hg : o.dyn = [] ∨ x ∈ st.loc) (hv : ∃ v, e[x]? = some v) (h : ExecBodyO (HLang S'.ctx I) C' e' bo σ' o') :
     StepOut fx S'.ctx c I C' S st' e σ ⟨[(d, ty)], .constLoad ty (.var x)⟩ ρ bo o' := by
   have hS := hok.orgExt x o hox
@@ -985,17 +988,17 @@ theorem aggDefer_sim {x d : Nat} {ty : Ty} {o : COrigin} {ρ : InjW} {e' e : HEn
       · rw [hSd] at ho₁
         cases ho₁
         exact ⟨g, P, init, hroot, hrel, ⟨gl, hgl, hpath⟩, hv₀⟩
-      · have := hok.final.disjSub d (by simp [hop])
-        simp [hSd] at this
+      · rw [hok.subNone hd hsn] at hop
+        cases hop
 
 /-- An aggregate load rebuilt by the output's `agg.make` tree (`A2a`): the input loads the constant; the output builds it. -/
 theorem aggBuild_sim {x d : Nat} {ty : Ty} {o : COrigin} {linit : GInit} {r : Operand} {st1 : St} {bo bo1 : List HStmt}
     {ρ : InjW} {e' e : HEnv} {σ' σ : H.State} {o' : BOut H.Val H.State H.Outcome}
-    (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hok : WalkOk fx S st) (hokn : WalkOk fx S { st1 with sub := (d, r) :: st1.sub })
+    (hinv : Inv fx S'.ctx c S st ρ e' e σ' σ) (hok : WalkOk fx S st) (hokn : WalkOk fx S { st1 with sub := (d, r) :: st1.sub, agg := (d, (ty, o)) :: st1.agg })
     (hsg : SecGood S'.ctx c fx.cx) (hox : st.org.lookup x = some o) (hoty : o.ty = ty)
     (hleaf : staticLeaf fx ty o = some linit) (hm : matchAgg fx d sizeFuel ty linit st bo = .ok (r, st1, bo1))
     (hg : o.dyn = [] ∨ x ∈ st.loc) (hv : ∃ v, e[x]? = some v) (h : ExecBodyO (HLang S'.ctx I) C' e' bo σ' o') :
-    StepOut fx S'.ctx c I C' S { st1 with sub := (d, r) :: st1.sub } e σ ⟨[(d, ty)], .constLoad ty (.var x)⟩ ρ bo1 o' := by
+    StepOut fx S'.ctx c I C' S { st1 with sub := (d, r) :: st1.sub, agg := (d, (ty, o)) :: st1.agg } e σ ⟨[(d, ty)], .constLoad ty (.var x)⟩ ρ bo1 o' := by
   have hS := hok.orgExt x o hox
   obtain ⟨v, hxv⟩ := hv
   obtain ⟨g, P, hvv, hroot, -, hrel⟩ := hinv.org x o hS hg v hxv
@@ -1007,7 +1010,16 @@ theorem aggBuild_sim {x d : Nat} {ty : Ty} {o : COrigin} {linit : GInit} {r : Op
   rcases defer_load (hok := hok) hsg hS (.inl ⟨linit, hleaf⟩) hroot hrel with
     ⟨gl, hgl, hpath⟩ | ⟨gl, init, v₀, hgl, hpath, hv₀⟩
   · exact .inl ⟨.ub, Or.inl rfl, .ub (stepInst_constLoad_oob hxv hcd hgl hpath)⟩
-  · obtain ⟨g0, gl0, hr0, hdyn, hfind, hpath0, hconv⟩ := staticLeaf_spec hleaf
+  · have hclaim : ∀ ty' o', S.agg.lookup d = some (ty', o') →
+        ∃ g' P' init', (∀ g0, o'.root = .global g0 → o'.dyn = [] → g' = g0 ∧ P' = o'.path) ∧
+          (∀ l, o'.exp = .ok l → ConstRel S'.ctx c ty' g' P' (l.val S'.ctx σ' e')) ∧
+          (∃ gl', c.global? g' = some gl' ∧ evalConstPath c.structs gl'.ty gl'.init P' = .ok ty' init') ∧
+          ginitToVal c.structs sizeFuel ty' init' = some v₀ := by
+      intro ty' o' ha
+      rw [hokn.aggExt d (ty, o) (by simp [List.lookup])] at ha
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj ha)
+      exact ⟨g, P, init, hroot, hrel, ⟨gl, hgl, hpath⟩, hv₀⟩
+    obtain ⟨g0, gl0, hr0, hdyn, hfind, hpath0, hconv⟩ := staticLeaf_spec hleaf
     obtain ⟨rfl, rfl⟩ := hroot g0 hr0 hdyn
     have hgl0 : c.global? g = some gl0 := by rw [H.Ctx.global?, ← hsg.cxGlobals]; exact hfind
     rw [hgl] at hgl0
@@ -1026,7 +1038,7 @@ theorem aggBuild_sim {x d : Nat} {ty : Ty} {o : COrigin} {linit : GInit} {r : Op
     have hloc1 : st1.loc = st.loc := by rw [hst1]
     refine (Inv.sub_window (N := O) (key := d) (r := r) hinv hok.final hfr (fun y hy => ?_) hag
       (hokn.subExt d r (by simp [List.lookup])) (fun v' hv' => ?_) (InjW.le_refl ρ) hinv.rel ?_ hok.fzFresh
-      (H.State.Ext.refl σ')).lin_eq hlin hfz1 hloc1
+      (H.State.Ext.refl σ') hclaim).lin_eq hlin hfz1 hloc1
     · refine hokn.ownedExt (y, d) ?_
       show (y, d) ∈ st1.owned
       rw [hown]

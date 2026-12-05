@@ -67,7 +67,6 @@ theorem good_init {cx : Cx} {f : HFunc}
         exact ⟨{}, rfl⟩
       aggExpOf := fun x ty o ho => by simp at ho
       disjOrg := fun x hx => by simp
-      disjSub := fun x hx => by simp at hx
       subTagged := fun k y hk => by simp at hk
       ownedND := List.nodup_nil
       paramsFresh := fun p hp => hfresh p (mem_refParams.mp hp)
@@ -120,17 +119,14 @@ theorem ids_of_zip : ∀ (l l' : List HBlock), l.length = l'.length → ((l.zip 
 /-! ## The ends of the blocks -/
 
 theorem not_erased_var {st : St} {ops : List Operand} (hnv : ∀ x, ops.find? (erasedOp st) = some (.var x) → False) :
-    ∀ o ∈ ops, ∀ x, o = .var x → (st.org.lookup x).isNone = true ∧ (st.agg.lookup x).isNone = true := by
+    ∀ o ∈ ops, ∀ x, o = .var x → (st.org.lookup x).isNone = true := by
   intro o ho x hx
   subst hx
   by_contra hcon
   have hp : erasedOp st (Operand.var x) = true := by
     cases h1 : st.org.lookup x with
     | some _ => simp [erasedOp, h1]
-    | none =>
-      cases h2 : st.agg.lookup x with
-      | some _ => simp [erasedOp, h2]
-      | none => exact absurd ⟨by simp [h1], by simp [h2]⟩ hcon
+    | none => exact absurd (by simp [h1]) hcon
   obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.mp (List.find?_isSome.mpr ⟨Operand.var x, ho, hp⟩)
   have hpo := List.find?_some ho'
   cases o' with
@@ -140,9 +136,9 @@ theorem not_erased_var {st : St} {ops : List Operand} (hnv : ∀ x, ops.find? (e
 theorem checkEnds_ok {st : St} : ∀ {l : List (HBlock × HBlock)}, checkEnds st l = .ok () → ∀ pr ∈ l,
     pr.2.phis = pr.1.phis.map (mapPhi st.subOp) ∧
     (∀ φ ∈ pr.1.phis, ∀ q ∈ φ.incoming, ∀ x, q.1 = .var x →
-      (st.org.lookup x).isNone = true ∧ (st.agg.lookup x).isNone = true) ∧
+      (st.org.lookup x).isNone = true) ∧
     pr.2.term = pr.1.term.mapOps st.subOp ∧
-    ∀ o ∈ pr.1.term.ops, ∀ x, o = .var x → (st.org.lookup x).isNone = true ∧ (st.agg.lookup x).isNone = true
+    ∀ o ∈ pr.1.term.ops, ∀ x, o = .var x → (st.org.lookup x).isNone = true
   | [], _, pr, hpr => by simp at hpr
   | (b, b') :: rest, h, pr, hpr => by
     unfold checkEnds at h
@@ -167,16 +163,12 @@ theorem checkEnds_ok {st : St} : ∀ {l : List (HBlock × HBlock)}, checkEnds st
       have h2 := List.findSome?_eq_none_iff.mp h1 q hq
       rw [hx] at h2
       dsimp only at h2
-      have h2' : ¬ ((st.org.lookup x).isSome || (st.agg.lookup x).isSome) = true := fun hc => by
-        have : erasedOp st (Operand.var x) = true := hc
-        rw [if_pos this] at h2
+      have h2' : ¬ erasedOp st (Operand.var x) = true := fun hc => by
+        rw [if_pos hc] at h2
         cases h2
       cases ho : st.org.lookup x with
-      | some _ => simp [ho] at h2'
-      | none =>
-        cases ha : st.agg.lookup x with
-        | some _ => simp [ha] at h2'
-        | none => simp
+      | some _ => exact absurd (by simp [erasedOp, ho]) h2'
+      | none => simp
     · exact checkEnds_ok h pr hpr
 
 

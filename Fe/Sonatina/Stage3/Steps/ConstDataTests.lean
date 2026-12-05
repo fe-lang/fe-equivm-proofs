@@ -1949,6 +1949,62 @@ def ptrIdxMulPost : String := replaceOnce ptrIdxPost "v1.i256 = ptr_to_int v9 i2
 #guard (ptrRuns H.Tests.same ptrIdxDecls [] ptrIdxMulPre ptrIdxMulPost).map (·.2) == some s!"return {List.replicate 30 0 ++ [0, 138]}"
 #guard refinesUnder H.Tests.same ptrIdxDecls [] ptrIdxMulPre ptrIdxMulPost
 
+/-! ## A load rebuilt for one use and stored for another
+
+`aggregate_combine` gives a load uses that are not all stores (a `return`, a phi): the pass rebuilds the value for them (`agg.make`) and writes each
+`obj.store` of it as its own window (the copy from the code), or keeps it as `obj.store dst v` on the rebuilt value.  The key is then renamed (`sub`) and
+a stored aggregate (`agg`) at once.  The two must be the one constant: the rebuild is matched against the initializer (`matchAgg`), the copy against
+the blob that holds its words.  A key that is renamed is a scalar or a rebuilt aggregate only: a deferred (store-only) aggregate is erased and read by
+no statement but its stores. -/
+
+def bPre : String := "
+func private %f(v0.objref<@S>) -> @S {
+    block0:
+        v1.constref<@S> = const.ref $g2;
+        v2.@S = const.load v1;
+        obj.store v0 v2;
+        return v2;
+}
+"
+
+/-- The store is the window. -/
+def bPost : String := "
+func private %f(v0.objref<@S>) -> @S {
+    block0:
+        v10.@S = agg.make @S 7.i256 9.i256;
+        v11.i256 = sym_addr $__sonatina_const_words_g_0;
+        v12.*@S = obj.materialize.stack v0;
+        evm_code_copy v12 v11 64.i256;
+        return v10;
+}
+"
+
+/-- The store is kept, on the rebuilt value. -/
+def bKeptPost : String := "
+func private %f(v0.objref<@S>) -> @S {
+    block0:
+        v10.@S = agg.make @S 7.i256 9.i256;
+        obj.store v0 v10;
+        return v10;
+}
+"
+
+#guard accepts false cDecls [7, 9] bPre bPost
+#guard accepts false cDecls [7, 9] bPre bKeptPost
+-- the rebuild is not the constant (the load is renamed to a value that is not the one the store copies): both ways of storing refuse it
+#guard rejects false "an agg.make differs from the constant" cDecls [7, 9] bPre (replaceOnce bPost "7.i256 9.i256" "7.i256 8.i256")
+#guard rejects false "an agg.make differs from the constant" cDecls [7, 9] bPre (replaceOnce bKeptPost "7.i256 9.i256" "7.i256 8.i256")
+-- the copy is not the constant (the blob holds other words than the global): the stored value differs from the rebuilt one
+#guard rejects false "no blob holds the words of $g2" cDecls [7, 8] bPre bPost
+-- a kept store of something else than the rebuilt value, and a copy of another length or from another address
+#guard rejects false "unmatched deferred obj.store" cDecls [7, 9] bPre (replaceOnce bKeptPost "obj.store v0 v10" "obj.store v0 v0")
+#guard rejects false "a bulk copy that is not one" cDecls [7, 9] bPre (replaceOnce bPost "evm_code_copy v12 v11 64.i256" "evm_code_copy v12 v12 64.i256")
+-- the return reads another value than the rebuilt one
+#guard rejects false "the terminator differs" cDecls [7, 9] bPre (replaceOnce bPost "return v10;" "return v11;")
+-- the store carries no window and is not kept
+#guard rejects false "unmatched deferred obj.store" cDecls [7, 9] bPre
+  (replaceOnce bPost "evm_code_copy v12 v11 64.i256;\n        return v10;" "return v10;")
+
 /-! ## Real steps of corpus fixtures -/
 
 def load (file : String) : IO (Early.Front.Rec × H.Object) := do
