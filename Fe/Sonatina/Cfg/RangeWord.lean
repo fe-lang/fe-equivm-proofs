@@ -835,13 +835,14 @@ theorem hintOkW_nil {T : Transfer} {f : HFunc} {R : Hint} (h : hintOkT T f R = t
   simp [Hint.get, Facts.impliesIv, this.1.2]
 
 /-- The claims about the words of `f`, found as the integer ones are (`deriveHintT`: the record-free claims met with those seeded by the
-    record, so that the record only adds), and checked (`hintOkW`); the empty hint if the result is not inductive (`hintOkW_nil`). -/
-def wordHint (f : HFunc) (record : Hint) : Hint :=
-  let RW := deriveHintT .word f record
+    record, so that the record only adds), and checked (`hintOkW`); the empty hint if the result is not inductive (`hintOkW_nil`).
+    `pre` is `hintPre f`, which a check computes once for the integer and the word claims. -/
+def wordHint (f : HFunc) (pre : HintPre) (record : Hint) : Hint :=
+  let RW := deriveHintT .word f pre record
   if hintOkW f RW then RW else []
 
-theorem wordHint_ok {T : Transfer} {f : HFunc} {R record : Hint} (h : hintOkT T f R = true) :
-    hintOkW f (wordHint f record) = true := by
+theorem wordHint_ok {T : Transfer} {f : HFunc} {pre : HintPre} {R record : Hint} (h : hintOkT T f R = true) :
+    hintOkW f (wordHint f pre record) = true := by
   unfold wordHint
   dsimp only
   split

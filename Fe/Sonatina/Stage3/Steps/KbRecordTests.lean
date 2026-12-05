@@ -181,8 +181,13 @@ func private %main() -> i256 {
 def claimsOf (record : Hint) (pre : String) : Hint := deriveHint (readMod [] pre).2.2 record
 
 #guard claimsOf [] upPre == prune (readMod [] upPre).2.2 40 (candidate (readMod [] upPre).2.2 [])
-#guard recordHintT .int (readMod [] loopPre).2.2 [] == prune (readMod [] loopPre).2.2 40 (candidate (readMod [] loopPre).2.2 [])
-#guard (claimsOf [] loopPre).atLeast (recordHintT .int (readMod [] loopPre).2.2 [])
+/-- The forward claims of `pre` with the record (`recordHintT`). -/
+def forwardOf (record : Hint) (pre : String) : Hint :=
+  let f := (readMod [] pre).2.2
+  recordHintT .int f (hintPre f) (candidate f []) record
+
+#guard forwardOf [] loopPre == prune (readMod [] loopPre).2.2 40 (candidate (readMod [] loopPre).2.2 [])
+#guard (claimsOf [] loopPre).atLeast (forwardOf [] loopPre)
 -- the claim around the loop: `v1 ∈ [0, 8]` at the header
 #guard ((claimsOf [] loopPre).get 1).lookup 1 == some ⟨0, 8⟩
 #guard (claimsOf [(0, []), (1, [(5, ⟨0, 1⟩)]), (2, [])] upPre).atLeast (claimsOf [] upPre)

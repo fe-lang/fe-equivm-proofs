@@ -13,7 +13,9 @@ facts of each block, in reverse postorder, from its predecessors that come befor
 claim for it takes the record's; then it deletes the claims that are not inductive until none is left to delete (`recordHintT`).
 Around loops (`loopHintT`) it also joins each block's claims with what every predecessor gives, back edges included, to a fixpoint,
 widening a loop header's claim that still grows, then narrows with the edges (a loop's exit test gives the bound back); the two are
-met, and the meet is kept only if it claims at least what `recordHintT` does.
+met, and the meet is kept only if it claims at least what `recordHintT` does.  The derivations of a check share what they read of
+the function, computed once (`hintPre`: the reverse postorder, the live values, the reachable blocks), and each computes the facts at
+the end of a block again only when the block's claims change (`ExitCache`).
 
 Each of these is stated for a `Transfer` (`factsTakeT`, `exitFactsT`, `hintOkT`, `candidateT`, `pruneT`, `deriveHintT`): the transfer
 of the claims over a statement and the claims the entry block may make.  The integer claims are `Transfer.int` (`stepFacts`, none),
@@ -499,11 +501,12 @@ def predsOf (f : HFunc) (b : Nat) : List HBlock := f.blocks.filter fun p => b �
 /-- The claims are inductive by the transfer `T`: the entry block claims what `T.entry` implies, and each reachable predecessor's
     claim, along its edge and through the phis, gives the claim of the block. -/
 def hintOkT (T : Transfer) (f : HFunc) (R : Hint) : Bool :=
+  let reach := f.dom.reach
   f.blocks.all fun blk =>
     ((f.blocks.head?.map (·.id)) != some blk.id || Facts.impliesIv (T.entry f) (R.get blk.id)) &&
     decide ((blk.phis.map (·.dst)).Nodup) &&
     (predsOf f blk.id).all fun p =>
-      (f.dom.reach.find? p.id).isNone ||
+      (reach.find? p.id).isNone ||
         Facts.impliesIv (enterFacts (edgeFacts (exitFactsT T R p) p.term blk.id) blk p.id) (R.get blk.id)
 
 theorem hintOkT_nodup {T : Transfer} {f : HFunc} {R : Hint} (h : hintOkT T f R = true) {blk : HBlock}
@@ -585,19 +588,24 @@ def rpo (f : HFunc) : List Nat :=
     let n := f.blocks.length + 1
     dfs (fun b => ((f.block? b).map (·.term.succs)).getD []) (4 * n * n) [(e.id, false)] [] []
 
-/-- Add the values `vs` to the set `acc`. -/
-def addVars (acc : List Nat) (vs : List Nat) : List Nat :=
-  vs.foldl (fun a v => if a.contains v then a else v :: a) acc
+/-- A set of values: the map for membership and the list of its elements, each once. -/
+structure VarSet where
+  map : Steps.NatMap Unit := .empty
+  elems : List Nat := []
+
+/-- The set `s` with the values `vs` added. -/
+def VarSet.add (s : VarSet) (vs : List Nat) : VarSet :=
+  vs.foldl (fun s v => if (s.map.find? v).isSome then s else ⟨s.map.insert v (), v :: s.elems⟩) s
+
+def VarSet.mem (s : VarSet) (v : Nat) : Bool := (s.map.find? v).isSome
 
 /-- The values among operands. -/
 def opVars (os : List Operand) : List Nat := os.filterMap fun | .var v => some v | _ => none
 
-/-- The values a block reads: its statements' operands and its terminator's. -/
-def blockUses (blk : HBlock) : List Nat :=
-  addVars [] (opVars (blk.body.flatMap fun s => s.inst.args) ++ opVars blk.term.args)
-
-/-- The values a block defines by statements. -/
-def stmtDefs (blk : HBlock) : List Nat := blk.body.flatMap fun s => s.dsts.map (·.1)
+/-- The values a block reads (its statements' operands and its terminator's) and the set of those it defines by statements. -/
+def useDefs (blk : HBlock) : List Nat × Steps.NatMap Unit :=
+  (opVars (blk.body.flatMap fun s => s.inst.args) ++ opVars blk.term.args,
+    blk.body.foldl (fun m s => s.dsts.foldl (fun m d => m.insert d.1 ()) m) .empty)
 
 /-- The values the phis of `c` take from the block `b`. -/
 def phiOpsFrom (c : HBlock) (b : Nat) : List Nat :=
@@ -605,23 +613,66 @@ def phiOpsFrom (c : HBlock) (b : Nat) : List Nat :=
 
 /-- One round of the liveness of the values at the entry of each block, after its phis (a value the block defines by a statement
     is not live there): the values the block reads, and those live at the entry of a successor, less the successor's phis, and
-    what its phis read from the block. -/
-def liveRound (f : HFunc) (order : List Nat) (E : List (Nat × List Nat)) : List (Nat × List Nat) :=
-  order.reverse.foldl (fun E b => match f.block? b with
-    | none => E
-    | some blk =>
+    what its phis read from the block.  `U` is `useDefs` of each block. -/
+def liveRound (f : HFunc) (order : List Nat) (U : List (Nat × List Nat × Steps.NatMap Unit)) (E : List (Nat × VarSet)) :
+    List (Nat × VarSet) :=
+  order.reverse.foldl (fun E b => match f.block? b, U.lookup b with
+    | some blk, some (uses, defs) =>
       let out := blk.term.succs.foldl (fun a c => match f.block? c with
         | none => a
-        | some cb => addVars a (((E.lookup c).getD []).filter (fun v => !(cb.phis.map (·.dst)).contains v) ++ phiOpsFrom cb b)) []
-      let e := (addVars (blockUses blk) out).filter fun v => !(stmtDefs blk).contains v
-      (b, e) :: E.filter (·.1 != b)) E
+        | some cb =>
+          let phis := cb.phis.map (·.dst)
+          a.add ((((E.lookup c).map (·.elems)).getD []).filter (fun v => !phis.contains v) ++ phiOpsFrom cb b))
+        ({} : VarSet)
+      let e := (out.add uses).elems.foldl (fun (s : VarSet) v => if (defs.find? v).isSome then s else s.add [v]) {}
+      (b, e) :: E.filter (·.1 != b)
+    | _, _ => E) E
 
 /-- The values live at the entry of each block, `n` rounds at most. -/
-def liveSets (f : HFunc) (order : List Nat) : Nat → List (Nat × List Nat) → List (Nat × List Nat)
+def liveSets (f : HFunc) (order : List Nat) (U : List (Nat × List Nat × Steps.NatMap Unit)) :
+    Nat → List (Nat × VarSet) → List (Nat × VarSet)
   | 0, E => E
   | n + 1, E =>
-    let E' := liveRound f order E
-    if E'.all (fun p => ((E.lookup p.1).getD []).length == p.2.length) then E' else liveSets f order n E'
+    let E' := liveRound f order U E
+    if E'.all (fun p => (((E.lookup p.1).map (·.elems)).getD []).length == p.2.elems.length) then E' else liveSets f order U n E'
+
+/-! ## What the derivation reads of a function, computed once -/
+
+/-- What every derivation of a function's claims reads of it: the blocks reachable from the entry in reverse postorder, the values live
+    at the entry of each block, and the reachable set of the dominator tree.  `hintPre` computes it once for all the derivations of a
+    check (the integer, code and word claims, with and without the record, forward and around loops). -/
+structure HintPre where
+  order : List Nat
+  live : List (Nat × VarSet)
+  reach : Steps.NatMap Unit
+
+def hintPre (f : HFunc) : HintPre :=
+  let order := rpo f
+  ⟨order, liveSets f order (f.blocks.map fun b => (b.id, useDefs b)) (f.blocks.length + 3) [], f.dom.reach⟩
+
+/-- The facts at the end of blocks by block id, each with the claims it was computed from (`exitFactsT` reads only the block's own
+    claims).  The ids of a function `hPre` accepts are distinct (`cfgOk`), and a check refuses any other. -/
+abbrev ExitCache := List (Nat × List (Nat × Iv) × Facts)
+
+/-- The facts at the end of `blk` by the transfer `T` from the claims `R`, from the cache when they were computed from the same claims. -/
+def exitCached (T : Transfer) (R : Hint) (blk : HBlock) (cache : ExitCache) : Facts × ExitCache :=
+  let claims := R.get blk.id
+  match cache.lookup blk.id with
+  | some (c, F) =>
+    if c == claims then (F, cache) else
+    let F' := exitFactsT T R blk
+    (F', (blk.id, claims, F') :: cache.filter (·.1 != blk.id))
+  | none =>
+    let F' := exitFactsT T R blk
+    (F', (blk.id, claims, F') :: cache)
+
+/-- What each of the predecessors `ps` gives `blk`, along its edge and through the phis, by the transfer `T` from `R` (the exit facts from
+    the cache). -/
+def enterAll (T : Transfer) (R : Hint) (blk : HBlock) (ps : List HBlock) (cache : ExitCache) :
+    List (List (Nat × Iv)) × ExitCache :=
+  ps.foldr (fun q (gs, cache) =>
+    let (F, cache) := exitCached T R q cache
+    (enterFacts (edgeFacts F q.term blk.id) blk q.id :: gs, cache)) ([], cache)
 
 /-- The claims from the facts of the predecessors that come earlier in the order (a back edge is ignored), behind the record's for a
     block it claims for; the entry block claims `T.entry f`.  Only the values live at the entry of a block are claimed there.
@@ -630,33 +681,34 @@ def liveSets (f : HFunc) (order : List Nat) : Nat → List (Nat × List Nat) →
     recorded claim that `prune` drops (it is not inductive under the check's own transfer rules, or it rests on a bound the proofs
     lack, as the calldata or the code below `2 ^ 62`) uncovers the derived claim for that value instead of leaving it unclaimed, and a
     value the record leaves out (it records only the values with a non-trivial fact) keeps its derived claim. -/
-def candidateT (T : Transfer) (f : HFunc) (record : Hint) : Hint :=
-  let order := rpo f
-  let live := liveSets f order (f.blocks.length + 3) []
-  let pos (b : Nat) : Nat := (order.idxOf b)
-  order.foldl (fun R b => match f.block? b with
-    | none => R
+def candidateT (T : Transfer) (f : HFunc) (pre : HintPre) (record : Hint) : Hint :=
+  let pos (b : Nat) : Nat := pre.order.idxOf b
+  (pre.order.foldl (fun (R, cache) b => match f.block? b with
+    | none => (R, cache)
     | some blk =>
-      let derived : List (Nat × Iv) :=
-        match ((predsOf f b).filter fun p => pos p.id < pos b).map
-            (fun p => enterFacts (edgeFacts (exitFactsT T R p) p.term b) blk p.id) with
+      let (gs, cache) := enterAll T R blk ((predsOf f b).filter fun p => pos p.id < pos b) cache
+      let derived : List (Nat × Iv) := match gs with
         | [] => []
         | g :: gs => gs.foldl joinIv g
       let facts : List (Nat × Iv) :=
         if f.blocks.head?.map (·.id) == some b then T.entry f else (record.lookup b).getD [] ++ derived
-      (b, facts.filter fun p => ((live.lookup b).getD []).contains p.1) :: R) []
+      let live := (pre.live.lookup b).getD {}
+      ((b, facts.filter fun p => live.mem p.1) :: R, cache)) (([] : Hint), ([] : ExitCache))).1
 
-/-- Delete the claims no predecessor supports, until none is left to delete (at most `n` rounds). -/
-def pruneT (T : Transfer) (f : HFunc) : Nat → Hint → Hint
-  | 0, R => R
-  | n + 1, R =>
-    let R' := R.map fun (b, facts) => match f.block? b with
-      | none => (b, [])
+/-- `pruneT` with the exit facts of the previous rounds. -/
+def pruneLoop (T : Transfer) (f : HFunc) (reach : Steps.NatMap Unit) : Nat → Hint → ExitCache → Hint
+  | 0, R, _ => R
+  | n + 1, R, cache =>
+    let (R', cache) := R.foldr (fun (b, facts) (acc, cache) => match f.block? b with
+      | none => ((b, []) :: acc, cache)
       | some blk =>
-        let gs := ((predsOf f b).filter fun q => (f.dom.reach.find? q.id).isSome).map fun q =>
-          enterFacts (edgeFacts (exitFactsT T R q) q.term b) blk q.id
-        (b, facts.filter fun p => gs.all fun g => Facts.impliesIv g [p])
-    if R' == R then R else pruneT T f n R'
+        let (gs, cache) := enterAll T R blk ((predsOf f b).filter fun q => (reach.find? q.id).isSome) cache
+        ((b, facts.filter fun p => gs.all fun g => Facts.impliesIv g [p]) :: acc, cache)) (([] : Hint), cache)
+    if R' == R then R else pruneLoop T f reach n R' cache
+
+/-- Delete the claims no reachable predecessor supports, until none is left to delete (at most `n` rounds); a block's exit facts are
+    computed again only when its claims changed. -/
+def pruneT (T : Transfer) (f : HFunc) (reach : Steps.NatMap Unit) (n : Nat) (R : Hint) : Hint := pruneLoop T f reach n R []
 
 /-- The claims of one block with one entry per value: the meet of all its entries, in the order of first appearance. -/
 def meetAll (l : List (Nat × Iv)) : List (Nat × Iv) :=
@@ -682,10 +734,13 @@ def Hint.atLeast (M A : Hint) : Bool :=
     claim of `A` with it, whatever the blocks upstream do, and neither of a recorded and a derived claim for one value hides the
     other.  The meet of two inductive systems is inductive, because the transfer along an edge is monotone in the claims (the
     facts computed from the meet are inside those computed from `A` and inside those computed from `B`); the last `prune` is a
-    safety net, and if it ever weakens a claim of `A` the result is `A` itself.  With an empty record `B` is `A`. -/
-def recordHintT (T : Transfer) (f : HFunc) (record : Hint) : Hint :=
-  let A := pruneT T f 40 (candidateT T f [])
-  let M := pruneT T f 40 (meetHints A (pruneT T f 40 (candidateT T f record)))
+    safety net, and if it ever weakens a claim of `A` the result is `A` itself.  With an empty record `B` is `A`.
+
+    `C` is the record-free candidate `candidateT T f pre []`, which `deriveHintT` computes once for this and `loopHintT`. -/
+def recordHintT (T : Transfer) (f : HFunc) (pre : HintPre) (C record : Hint) : Hint :=
+  let A := pruneT T f pre.reach 40 C
+  let B := if record.isEmpty then A else pruneT T f pre.reach 40 (candidateT T f pre record)
+  let M := pruneT T f pre.reach 40 (meetHints A B)
   if M.atLeast A then M else A
 
 /-! ## Claims around loops -/
@@ -700,75 +755,74 @@ def widenIvs (old new : List (Nat × Iv)) : List (Nat × Iv) :=
     | some i => (v, ⟨if j.lo < i.lo then 0 else j.lo, if i.hi < j.hi then 2 ^ 256 - 1 else j.hi⟩)
     | none => (v, j)
 
-/-- What each reachable predecessor of `blk` gives it, along its edge and through the phis, by the transfer `T` from `R`. -/
-def predFacts (T : Transfer) (f : HFunc) (reach : Steps.NatMap Unit) (R : Hint) (blk : HBlock) : List (List (Nat × Iv)) :=
-  ((predsOf f blk.id).filter fun q => (reach.find? q.id).isSome).map fun q =>
-    enterFacts (edgeFacts (exitFactsT T R q) q.term blk.id) blk q.id
-
 /-- One round in reverse postorder (a block sees this round's claims of the blocks before it): each block's claims, but the entry
     block's, joined with what its reachable predecessors give, back edges included; a loop header's widened when `w`. -/
-def growRound (T : Transfer) (f : HFunc) (reach : Steps.NatMap Unit) (order hdrs : List Nat) (w : Bool) (R : Hint) : Hint :=
-  order.foldl (fun R b => match f.block? b with
-    | none => R
+def growRound (T : Transfer) (f : HFunc) (reach : Steps.NatMap Unit) (order hdrs : List Nat) (w : Bool) (R : Hint)
+    (cache : ExitCache) : Hint × ExitCache :=
+  order.foldl (fun (R, cache) b => match f.block? b with
+    | none => (R, cache)
     | some blk =>
-      if f.blocks.head?.map (·.id) == some b then R else
+      if f.blocks.head?.map (·.id) == some b then (R, cache) else
       let old := R.get b
-      let j := (predFacts T f reach R blk).foldl joinIv old
+      let (gs, cache) := enterAll T R blk ((predsOf f b).filter fun q => (reach.find? q.id).isSome) cache
+      let j := gs.foldl joinIv old
       let new := if w && hdrs.contains b then widenIvs old j else j
-      R.map fun p => if p.1 == b then (b, new) else p) R
+      (R.map fun p => if p.1 == b then (b, new) else p, cache)) (R, cache)
 
 /-- `growRound` until nothing changes (`n` rounds at most), widening at the loop headers from round `delay` on. -/
 def growT (T : Transfer) (f : HFunc) (reach : Steps.NatMap Unit) (order hdrs : List Nat) (delay : Nat) :
-    Nat → Nat → Hint → Hint
-  | 0, _, R => R
-  | n + 1, r, R =>
-    let R' := growRound T f reach order hdrs (decide (delay ≤ r)) R
-    if R' == R then R else growT T f reach order hdrs delay n (r + 1) R'
+    Nat → Nat → Hint → ExitCache → Hint × ExitCache
+  | 0, _, R, cache => (R, cache)
+  | n + 1, r, R, cache =>
+    let (R', cache) := growRound T f reach order hdrs (decide (delay ≤ r)) R cache
+    if R' == R then (R, cache) else growT T f reach order hdrs delay n (r + 1) R' cache
 
 /-- One narrowing sweep in reverse postorder: each claim met with the join of what the reachable predecessors give (the edges give
     back the bounds the widening lost, as the exit test of a loop). -/
-def narrowRound (T : Transfer) (f : HFunc) (reach : Steps.NatMap Unit) (order : List Nat) (R : Hint) : Hint :=
-  order.foldl (fun R b => match f.block? b with
-    | none => R
+def narrowRound (T : Transfer) (f : HFunc) (reach : Steps.NatMap Unit) (order : List Nat) (R : Hint) (cache : ExitCache) :
+    Hint × ExitCache :=
+  order.foldl (fun (R, cache) b => match f.block? b with
+    | none => (R, cache)
     | some blk =>
-      if f.blocks.head?.map (·.id) == some b then R else
-      match predFacts T f reach R blk with
-      | [] => R
+      if f.blocks.head?.map (·.id) == some b then (R, cache) else
+      let (gs, cache) := enterAll T R blk ((predsOf f b).filter fun q => (reach.find? q.id).isSome) cache
+      match gs with
+      | [] => (R, cache)
       | g :: gs =>
         let j := gs.foldl joinIv g
         let new := (R.get b).filterMap fun (v, i) => (j.lookup v).map fun i' => (v, i.meet i')
-        R.map fun p => if p.1 == b then (b, new) else p) R
+        (R.map fun p => if p.1 == b then (b, new) else p, cache)) (R, cache)
 
 /-- `narrowRound` until nothing changes, `n` sweeps at most. -/
-def narrowT (T : Transfer) (f : HFunc) (reach : Steps.NatMap Unit) (order : List Nat) : Nat → Hint → Hint
-  | 0, R => R
-  | n + 1, R =>
-    let R' := narrowRound T f reach order R
-    if R' == R then R else narrowT T f reach order n R'
+def narrowT (T : Transfer) (f : HFunc) (reach : Steps.NatMap Unit) (order : List Nat) : Nat → Hint → ExitCache → Hint
+  | 0, R, _ => R
+  | n + 1, R, cache =>
+    let (R', cache) := narrowRound T f reach order R cache
+    if R' == R then R else narrowT T f reach order n R' cache
 
 /-- The claims of `f` around its loops: from the forward candidate, rounds over every edge (a loop header joins what its back edges
     give) to a fixpoint, widening a loop header's claim that still grows after two rounds to the end of the word, then narrowing sweeps
-    that give back the bounds the edges carry (a loop's exit test), pruned. -/
-def loopHintT (T : Transfer) (f : HFunc) : Hint :=
-  let reach := f.dom.reach
-  let order := rpo f
-  pruneT T f 40 (narrowT T f reach order 2 (growT T f reach order (loopHeaders f reach order) 2 30 0 (candidateT T f [])))
+    that give back the bounds the edges carry (a loop's exit test), pruned.  `C` is the record-free candidate `candidateT T f pre []`. -/
+def loopHintT (T : Transfer) (f : HFunc) (pre : HintPre) (C : Hint) : Hint :=
+  let (G, cache) := growT T f pre.reach pre.order (loopHeaders f pre.reach pre.order) 2 30 0 C []
+  pruneT T f pre.reach 40 (narrowT T f pre.reach pre.order 2 G cache)
 
 /-- The claims of `f` (untrusted: `hintOk` checks them): the forward claims with the record's (`recordHintT`), met with the claims around
     loops (`loopHintT`), kept only if the meet claims at least what the first does (`Hint.atLeast`), so that no claim of
-    `recordHintT` is lost, whatever the loops give. -/
-def deriveHintT (T : Transfer) (f : HFunc) (record : Hint) : Hint :=
-  let R0 := recordHintT T f record
-  let M := pruneT T f 40 (meetHints R0 (loopHintT T f))
+    `recordHintT` is lost, whatever the loops give.  `pre` is `hintPre f`, which a check computes once for all its derivations. -/
+def deriveHintT (T : Transfer) (f : HFunc) (pre : HintPre) (record : Hint) : Hint :=
+  let C := candidateT T f pre []
+  let R0 := recordHintT T f pre C record
+  let M := pruneT T f pre.reach 40 (meetHints R0 (loopHintT T f pre C))
   if M.atLeast R0 then M else R0
 
 /-- The integer claims from the earlier predecessors (`candidateT`). -/
-def candidate (f : HFunc) (record : Hint) : Hint := candidateT .int f record
+def candidate (f : HFunc) (record : Hint) : Hint := candidateT .int f (hintPre f) record
 
 /-- The integer claims no predecessor supports deleted (`pruneT`). -/
-def prune (f : HFunc) (n : Nat) (R : Hint) : Hint := pruneT .int f n R
+def prune (f : HFunc) (n : Nat) (R : Hint) : Hint := pruneT .int f f.dom.reach n R
 
 /-- The integer claims of `f` (`deriveHintT`). -/
-def deriveHint (f : HFunc) (record : Hint) : Hint := deriveHintT .int f record
+def deriveHint (f : HFunc) (record : Hint) : Hint := deriveHintT .int f (hintPre f) record
 
 end Fe.Sonatina.Cfg.RangeH
