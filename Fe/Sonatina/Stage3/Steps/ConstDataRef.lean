@@ -418,7 +418,7 @@ variable {fx : Fx} {c' c : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang c' I)}
 theorem orgOk_ref {σ' : H.State} {e' : HEnv} {g : String} {ty : Ty} {gl : HGlobal} (hsg : SecGood c' c fx.cx) (hglob : c.global? g = some gl)
     (hgl : gl.ty = ty) :
     OrgOk c' c σ' e' (mkOrigin fx.cx st (.global g) ty [] 0 []) (.cref ty g []) := by
-  refine ⟨g, [], rfl, fun g0 h _ => ?_, (fun p hp => by simp [mkOrigin] at hp), fun l hl => ?_⟩
+  refine ⟨g, [], rfl, fun g0 h _ => ?_, (fun p tl hp => by simp [mkOrigin] at hp), fun l hl => ?_⟩
   · cases h
     exact ⟨rfl, rfl⟩
   · have hl' : expLin fx.cx st (.global g) 0 [] = .ok l := hl
@@ -440,11 +440,20 @@ theorem orgOk_ref {σ' : H.State} {e' : HEnv} {g : String} {ty : Ty} {gl : HGlob
 theorem orgOk_proj {σ' : H.State} {e' : HEnv} {o : COrigin} {baseTy ty : Ty} {off : Nat} {path : List Nat} {idxs : List Operand}
     {v : H.Val} (hsg : SecGood c' c fx.cx) (hexp : ∃ st₀, o.exp = expLin fx.cx st₀ o.root o.off o.dyn)
     (hp : OrgOk c' c σ' e' o v) (hty : o.ty = baseTy) (hs : ProjSpec fx.cx.structs baseTy o.off o.path idxs ty off path) :
-    ∃ g P, v = .cref baseTy g P ∧ OrgOk c' c σ' e' (mkOrigin fx.cx st o.root ty path off o.dyn) (.cref ty g (P ++ idxKs idxs)) := by
-  obtain ⟨g, P, hv, hroot, -, hrel⟩ := hp
-  refine ⟨g, P, hty ▸ hv, g, P ++ idxKs idxs, rfl, fun g0 h0 hd => ?_, (fun p hp => by simp [mkOrigin] at hp), fun l hl => ?_⟩
+    ∃ g P, v = .cref baseTy g P ∧
+      OrgOk c' c σ' e' (mkOrigin fx.cx st o.root ty path off o.dyn (o.projPin path)) (.cref ty g (P ++ idxKs idxs)) := by
+  obtain ⟨g, P, hv, hroot, hpin, hrel⟩ := hp
+  refine ⟨g, P, hty ▸ hv, g, P ++ idxKs idxs, rfl, fun g0 h0 hd => ?_, fun p tl hp => ?_, fun l hl => ?_⟩
   · obtain ⟨rfl, hP⟩ := hroot g0 h0 hd
     exact ⟨rfl, by rw [hP, projSpec_path hs]; rfl⟩
+  · have hp' : o.projPin path = some (p, tl) := hp
+    unfold COrigin.projPin at hp'
+    obtain ⟨⟨p₀, tl₀⟩, hp₀, hpe⟩ := Option.map_eq_some_iff.mp hp'
+    simp only [Prod.mk.injEq] at hpe
+    obtain ⟨rfl, rfl⟩ := hpe
+    obtain ⟨hg, x, w, v', hd, hx, hs', hP⟩ := hpin p₀ tl₀ hp₀
+    refine ⟨fun g0 h0 => hg g0 h0, x, w, v', hd, hx, hs', ?_⟩
+    rw [hP, projSpec_path hs, List.drop_left, List.append_assoc]
   · have hl' : expLin fx.cx st o.root off o.dyn = .ok l := hl
     obtain ⟨st₀, hst₀⟩ := hexp
     obtain ⟨l₀, hl₀⟩ := expLin_dyn_ok (st' := st₀) (off' := o.off) hl'
@@ -466,7 +475,7 @@ theorem orgOk_index {σ' : H.State} {e' : HEnv} {o : COrigin} {el : Ty} {len w k
     ∃ g P, v = .cref (.array el len) g P ∧
       OrgOk c' c σ' e' (mkOrigin fx.cx st o.root el (o.path ++ [k]) (o.off + k * w) o.dyn) (.cref el g (P ++ [k])) := by
   obtain ⟨g, P, hv, hroot, -, hrel⟩ := hp
-  refine ⟨g, P, hty ▸ hv, g, P ++ [k], rfl, fun g0 h0 hd => ?_, (fun p hp => by simp [mkOrigin] at hp), fun l hl => ?_⟩
+  refine ⟨g, P, hty ▸ hv, g, P ++ [k], rfl, fun g0 h0 hd => ?_, (fun p tl hp => by simp [mkOrigin] at hp), fun l hl => ?_⟩
   · obtain ⟨rfl, hP⟩ := hroot g0 h0 hd
     exact ⟨rfl, by rw [hP]; rfl⟩
   · have hl' : expLin fx.cx st o.root (o.off + k * w) o.dyn = .ok l := hl
@@ -503,9 +512,9 @@ theorem orgOk_indexVar {σ' : H.State} {e' : HEnv} {o : COrigin} {el : Ty} {len 
     ∃ g P, v = .cref (.array el len) g P ∧
       OrgOk c' c σ' e' (mkOrigin fx.cx st o.root el o.path o.off (o.dyn ++ [(x, w)]) o.pinOf) (.cref el g (P ++ [k])) := by
   obtain ⟨g, P, hv, hroot, -, hrel⟩ := hp
-  refine ⟨g, P, hty ▸ hv, g, P ++ [k], rfl, fun g0 h0 hd => ?_, fun p hp => ?_, fun l hl => ?_⟩
+  refine ⟨g, P, hty ▸ hv, g, P ++ [k], rfl, fun g0 h0 hd => ?_, fun p tl hp => ?_, fun l hl => ?_⟩
   · simp [mkOrigin] at hd
-  · have hp' : o.pinOf = some p := hp
+  · have hp' : o.pinOf = some (p, tl) := hp
     unfold COrigin.pinOf at hp'
     cases hr : o.root with
     | param q => simp [hr] at hp'
@@ -515,13 +524,14 @@ theorem orgOk_indexVar {σ' : H.State} {e' : HEnv} {o : COrigin} {el : Ty} {len 
       · next hne =>
         have hd : o.dyn = [] := List.isEmpty_iff.mp hne
         obtain ⟨rfl, hP⟩ := hroot g1 hr hd
-        have hpp : o.path = p := Option.some.inj hp'
+        obtain ⟨hpp, rfl⟩ := Prod.mk.inj (Option.some.inj hp')
         refine ⟨fun g0 h0 => ?_, x, w, v', ?_, hv', hW, ?_⟩
         · have h1 : CRoot.global g = .global g0 := h0
           cases h1
           rfl
         · simp [mkOrigin, hd]
         · rw [hP, hpp, hk]
+          simp
       · cases hp'
   · have hl' : expLin fx.cx st o.root o.off (o.dyn ++ [(x, w)]) = .ok l := hl
     obtain ⟨l₁, hl₁, hl₂⟩ := expLin_append hl'
@@ -705,7 +715,7 @@ theorem ref_sim {ρ : InjW} {e' e : HEnv} {σ' σ : H.State} {s : HStmt} {bo : L
       obtain ⟨g, P, hvv, hch⟩ := orgOk_proj (st := st) hsg (hok.final.expOf x o hS) hp hty hs
       subst hvv
       subst hT
-      obtain ⟨hl, hf, hloc⟩ := addOrg_facts st d (mkOrigin fx.cx st o.root ty path off o.dyn)
+      obtain ⟨hl, hf, hloc⟩ := addOrg_facts st d (mkOrigin fx.cx st o.root ty path off o.dyn (o.projPin path))
       refine stepOut_ref hinv hok hl hf hloc (fun y hy => ?_) (d := d) (by simp [St.addOrg]) hch rfl ?_ ?_ h
       · rcases originOf_guard hbo with hd | hd
         · simp [mkOrigin, hd] at hy

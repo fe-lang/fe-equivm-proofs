@@ -659,6 +659,9 @@ inductive StmtSpec (fx : Fx) (st : St) (s : HStmt) (bo : List HStmt) : St → Li
   | affine {d : Nat} {ty : Ty} {r : Operand} {o : COrigin} {st' : St} {rest : List HStmt} :
       s = ⟨[(d, ty)], .constLoad ty r⟩ → originOf st r = some o → Ty.value ty = true →
       stepLoadAffine fx st d ty o bo = .ok (st', rest) → StmtSpec fx st s bo st' rest
+  | affine1 {d : Nat} {ty : Ty} {r : Operand} {o : COrigin} {st' : St} {rest : List HStmt} :
+      s = ⟨[(d, ty)], .constLoad ty r⟩ → originOf st r = some o → Ty.value ty = true →
+      stepLoadAffine1 fx st d ty o bo = .ok (st', rest) → StmtSpec fx st s bo st' rest
   | table {d : Nat} {ty : Ty} {r : Operand} {o : COrigin} {st' : St} {rest : List HStmt} :
       s = ⟨[(d, ty)], .constLoad ty r⟩ → originOf st r = some o → Ty.value ty = true →
       stepLoadTable fx st d ty o bo = .ok (st', rest) → StmtSpec fx st s bo st' rest
@@ -697,7 +700,7 @@ theorem originOf_var {st : St} {base : Operand} {o : COrigin} (h : originOf st b
 
 /-- A reference of the input a statement of the walk makes: its origin is well formed when the root is. -/
 theorem Final.addMk {fx : Fx} {st : St} (h : Final fx st) {d : Nat} {ro : CRoot} {ty : Ty} {path : List Nat} {off : Nat}
-    {dyn : List (Nat × Nat)} {pin : Option (List Nat)} {L : List Nat} (hnk : st.newKey d = true) (hfd : DstOk fx d)
+    {dyn : List (Nat × Nat)} {pin : Option (List Nat × List Nat)} {L : List Nat} (hnk : st.newKey d = true) (hfd : DstOk fx d)
     (hdynf : ∀ y ∈ dyn, fx.fresh y.1 = false)
     (hroot : ∀ p, ro = .param p → p ∈ fx.refParams) (hdata : Ty.constData fx.cx.structs sizeFuel ty = true) :
     Final fx { st with org := (d, mkOrigin fx.cx st ro ty path off dyn pin) :: st.org, loc := L } :=
@@ -784,6 +787,22 @@ theorem good_affine {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COrigin} {b
     (hfd : DstOk fx d) (h : stepLoadAffine fx st d ty o bo = .ok (st', rest)) : Good fx st' ∧ st.Ext st' := by
   obtain ⟨g, p, x, gl, items, c₀, k, d1, d2, st1, hty, hoty, hroot, hpin, hdyn, hform, hfind, hpath, hprog, hbnd, hbo, hf2, hnk, hcl, hst'⟩ :=
     stepLoadAffine_spec h
+  obtain ⟨hst1, hdist, hnew⟩ := St.claim_eq hcl
+  subst hst1 hst'
+  have h1 : Final fx { st with owned := [d2].map (·, d) ++ st.owned } :=
+    hg.final.owned_ext rfl rfl rfl (xs := [d2]) (tag := fun _ => d) rfl
+      (fun y hy => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hy; rcases hy with rfl; assumption) hnew
+      (distinct_nodup hdist)
+  have h2 := h1.addSub (d := d) (op := .var d2) hnk hfd (fun y hy => by cases hy; simp) ⟨d2, rfl⟩
+  refine ⟨hg.of_final (h2.congr rfl rfl rfl rfl) rfl (fun q hq => List.mem_append_right _ hq), ?_⟩
+  exact ⟨fun k o' ho => ho, fun k op ho => by
+      have : k ≠ d := fun hkd => by subst hkd; simp [St.newKey, ho] at hnk
+      simpa [lookup_cons_ne this] using ho, fun _ _ h => h, fun q hq => List.mem_append_right _ hq⟩
+
+theorem good_affine1 {fx : Fx} {st st' : St} {d : Nat} {ty : Ty} {o : COrigin} {bo rest : List HStmt} (hg : Good fx st)
+    (hfd : DstOk fx d) (h : stepLoadAffine1 fx st d ty o bo = .ok (st', rest)) : Good fx st' ∧ st.Ext st' := by
+  obtain ⟨g, p, tl, x, gl, ety, items, c₀, d2, st1, hty, hoty, hroot, hpin, hdyn, hxint, hfind, hpath, hprog, hbnd, hbo, hf2, hnk, hcl, hst'⟩ :=
+    stepLoadAffine1_spec h
   obtain ⟨hst1, hdist, hnew⟩ := St.claim_eq hcl
   subst hst1 hst'
   have h1 : Final fx { st with owned := [d2].map (·, d) ++ st.owned } :=
@@ -977,6 +996,9 @@ theorem good_stmt {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStmt} (hg
   | @affine d ty r o st' rest hs ho hv h =>
     subst hs
     exact good_affine hg (hds (d, ty) (by simp)) h
+  | @affine1 d ty r o st' rest hs ho hv h =>
+    subst hs
+    exact good_affine1 hg (hds (d, ty) (by simp)) h
   | @table d ty r o st' rest hs ho hv h =>
     subst hs
     exact good_table hg (hds (d, ty) (by simp)) h
@@ -1066,14 +1088,21 @@ theorem stepStmt_spec {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStmt}
               exact .affine rfl ho hv (by rw [ha, h])
             | error e =>
               simp only [ha] at h
-              cases ht : stepLoadTable fx st d T o bo with
+              cases ha1 : stepLoadAffine1 fx st d T o bo with
               | ok r =>
-                rw [ht] at h
+                rw [ha1] at h
                 simp only [pure, Except.pure, Except.ok.injEq] at h
-                exact .table rfl ho hv (by rw [ht, h])
-              | error e' =>
-                simp only [ht] at h
-                exact .scalar rfl ho hv h
+                exact .affine1 rfl ho hv (by rw [ha1, h])
+              | error e1 =>
+                simp only [ha1] at h
+                cases ht : stepLoadTable fx st d T o bo with
+                | ok r =>
+                  rw [ht] at h
+                  simp only [pure, Except.pure, Except.ok.injEq] at h
+                  exact .table rfl ho hv (by rw [ht, h])
+                | error e' =>
+                  simp only [ht] at h
+                  exact .scalar rfl ho hv h
           · rw [if_neg hv] at h
             exact .agg rfl ho (by simpa using hv) h
     | base i =>
@@ -1097,6 +1126,10 @@ theorem StmtSpec.suffix {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStm
     exact (List.suffix_cons _ _).trans ((List.suffix_cons _ _).trans (List.suffix_cons _ _))
   | affine hs ho hv hstep =>
     obtain ⟨g, p, x, gl, items, c₀, k, d1, d2, st1, hty, hoty, hroot, hpin, hdyn, hform, hfind, hpath, hprog, hbnd, hbo, hf2, hnk, hcl, hst'⟩ := stepLoadAffine_spec hstep
+    rw [hbo]
+    exact List.suffix_cons _ _
+  | affine1 hs ho hv hstep =>
+    obtain ⟨g, p, tl, x, gl, ety, items, c₀, d2, st1, hty, hoty, hroot, hpin, hdyn, hxint, hfind, hpath, hprog, hbnd, hbo, hf2, hnk, hcl, hst'⟩ := stepLoadAffine1_spec hstep
     rw [hbo]
     exact List.suffix_cons _ _
   | table hs ho hv hstep =>
@@ -1222,69 +1255,91 @@ theorem skipFresh_fz {fx : Fx} (st : St) (bo : List HStmt) : (skipFresh fx st bo
   obtain ⟨L, new, hL, -⟩ := skipFresh_state (fx := fx) bo st
   rw [hL]
 
+theorem skipFresh_ints {fx : Fx} (st : St) (bo : List HStmt) : (skipFresh fx st bo).1.ints = st.ints := by
+  obtain ⟨L, new, hL, -⟩ := skipFresh_state (fx := fx) bo st
+  rw [hL]
+
 theorem stepRef_fz {fx : Fx} {st st' : St} {rest : List HStmt} {s : HStmt} (h : stepRef fx st rest s = .ok (some st')) :
     st'.fz = st.fz := by
   cases stepRef_spec h <;> rfl
 
-theorem stmt_fz {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStmt} (h : StmtSpec fx st s bo st' rest) :
-    st'.fz = st.fz := by
+theorem stepRef_ints {fx : Fx} {st st' : St} {rest : List HStmt} {s : HStmt} (h : stepRef fx st rest s = .ok (some st')) :
+    st'.ints = st.ints := by
+  cases stepRef_spec h <;> rfl
+
+/-- A window changes neither the frozen ids nor the ids recorded as integers. -/
+theorem stmt_fz_ints {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStmt} (h : StmtSpec fx st s bo st' rest) :
+    st'.fz = st.fz ∧ st'.ints = st.ints := by
   cases h with
   | scalar hs ho hv hstep =>
     obtain ⟨bits, p, d', a, st1, exp, hty, hw, hoty, hexp, hbo, hcl, hfp, hfd, hlin, hao, hnk, hst'⟩ := stepLoadScalar_spec hstep
     obtain ⟨hst1, -, -⟩ := St.claim_eq hcl
     subst hst1 hst'
-    rfl
+    exact ⟨rfl, rfl⟩
   | affine hs ho hv hstep =>
     obtain ⟨g, p, x, gl, items, c₀, k, d1, d2, st1, hty, hoty, hroot, hpin, hdyn, hform, hfind, hpath, hprog, hbnd, hbo, hf2, hnk, hcl, hst'⟩ := stepLoadAffine_spec hstep
     obtain ⟨hst1, -, -⟩ := St.claim_eq hcl
     subst hst1 hst'
-    rfl
+    exact ⟨rfl, rfl⟩
+  | affine1 hs ho hv hstep =>
+    obtain ⟨g, p, tl, x, gl, ety, items, c₀, d2, st1, hty, hoty, hroot, hpin, hdyn, hxint, hfind, hpath, hprog, hbnd, hbo, hf2, hnk, hcl, hst'⟩ := stepLoadAffine1_spec hstep
+    obtain ⟨hst1, -, -⟩ := St.claim_eq hcl
+    subst hst1 hst'
+    exact ⟨rfl, rfl⟩
   | table hs ho hv hstep =>
     obtain ⟨g, p, x, gl, n₀, item, items, r, st1, hty, hoty, hroot, hpin, hdyn, hgl, hpath, hfit, hnk, hm, hst'⟩ := stepLoadTable_spec hstep
     obtain ⟨⟨O, hst1, -⟩, -, -⟩ := matchTable_state _ _ _ _ _ _ _ _ hm
     subst hst1 hst'
-    rfl
+    exact ⟨rfl, rfl⟩
   | agg hs ho hv hstep =>
     cases stepLoadAgg_spec hstep with
-    | defer => rfl
+    | defer => exact ⟨rfl, rfl⟩
     | build hty hnk hso hleaf hm =>
       obtain ⟨O, hst1, -⟩ := matchAgg_state _ _ _ _ _ _ _ _ hm
       subst hst1
-      rfl
+      exact ⟨rfl, rfl⟩
     | alloc hty hnk hso hal =>
       cases hal with
       | zero hw hw0 hbo hfa hfp hfz hfd' hcl =>
         obtain ⟨hst1, -, -⟩ := St.claim_eq hcl
         subst hst1
-        rfl
+        exact ⟨rfl, rfl⟩
       | bulk hw hw0 hbo hfa hfp hfd' hexp hlin hao hcl =>
         obtain ⟨hst1, -, -⟩ := St.claim_eq hcl
         subst hst1
-        rfl
+        exact ⟨rfl, rfl⟩
   | store hs hagg hloc hno hstep =>
     cases stepStore_spec hstep with
     | @zero w p z rest1 rest2 st0 st1 stA hty hw hw0 hbo hfp hcl hsk hclz hzf hzl hfz =>
       obtain ⟨hst0, -, -⟩ := St.claim_eq hcl
       obtain ⟨hstA, -, -⟩ := St.claim_eq hclz
       have h1 := skipFresh_fz (fx := fx) st0 rest1
-      rw [hsk] at h1
+      have h2 := skipFresh_ints (fx := fx) st0 rest1
+      rw [hsk] at h1 h2
       subst hst0 hstA
-      exact h1
+      exact ⟨h1, h2⟩
     | @bulk w p a exp rest1 rest2 st0 st1 hty hw hw0 hbo hfp hcl hsk hexp hlin hao =>
       obtain ⟨hst0, -, -⟩ := St.claim_eq hcl
       have h1 := skipFresh_fz (fx := fx) st0 rest1
-      rw [hsk] at h1
+      have h2 := skipFresh_ints (fx := fx) st0 rest1
+      rw [hsk] at h1 h2
       subst hst0
-      exact h1
+      exact ⟨h1, h2⟩
     | @leaves w linit st'' rest' hty hw hw0 hsl hbase hleaf hm =>
       obtain ⟨⟨O, rfl, -, -⟩, -⟩ := matchLeaves_state _ _ _ _ _ _ _ _ hm
-      rfl
+      exact ⟨rfl, rfl⟩
   | call hs hps hstep =>
     obtain ⟨args', hbo, rfl, -⟩ := stepCall_spec hstep
-    rfl
+    exact ⟨rfl, rfl⟩
   | keep hcp hk =>
     obtain ⟨-, -, rest0, hbo, rfl, rfl⟩ := keep_spec hk
-    rfl
+    exact ⟨rfl, rfl⟩
+
+theorem stmt_fz {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStmt} (h : StmtSpec fx st s bo st' rest) :
+    st'.fz = st.fz := (stmt_fz_ints h).1
+
+theorem stmt_ints {fx : Fx} {st st' : St} {s : HStmt} {bo rest : List HStmt} (h : StmtSpec fx st s bo st' rest) :
+    st'.ints = st.ints := (stmt_fz_ints h).2
 
 /-! ## The blocks, one after the other -/
 
@@ -1300,15 +1355,16 @@ theorem EndsOk.ext {st st' : St} {E : Ends} (h : EndsOk st E) (he : st.Ext st') 
   fun k e hk => ⟨(h k e hk).1, fun x hx => he.ids ((h k e hk).2 x hx)⟩
 
 /-- A block starts with some forms, the frozen ids it fixes and no reference made in it yet. -/
-theorem Good.with_start {fx : Fx} {st : St} (hg : Good fx st) {l : List (Nat × Lin)} {fz loc : List Nat}
+theorem Good.with_start {fx : Fx} {st : St} (hg : Good fx st) {l : List (Nat × Lin)} {fz loc ints : List Nat}
     (hnd : (l.map (·.1)).Nodup) (hown : ∀ x, (l.lookup x).isSome = true → x ∈ st.ids)
-    (hfz : ∀ q ∈ fz, fx.fresh q = false) : Good fx { st with lin := l, loc := loc, fz := fz } where
+    (hfz : ∀ q ∈ fz, fx.fresh q = false) : Good fx { st with lin := l, loc := loc, fz := fz, ints := ints } where
   final := hg.final.congr rfl rfl rfl rfl
   linOwned := hown
   linND := hnd
   fzFresh := hfz
 
-theorem St.Ext.with_start (st : St) (l : List (Nat × Lin)) (fz loc : List Nat) : st.Ext { st with lin := l, loc := loc, fz := fz } :=
+theorem St.Ext.with_start (st : St) (l : List (Nat × Lin)) (fz loc ints : List Nat) :
+    st.Ext { st with lin := l, loc := loc, fz := fz, ints := ints } :=
   St.Ext.of_eq rfl rfl rfl (fun _ h => h)
 
 theorem stableLin_nodup (fz : List Nat) {l : List (Nat × Lin)} (h : (l.map (·.1)).Nodup) : ((stableLin fz l).map (·.1)).Nodup :=
@@ -1401,7 +1457,7 @@ theorem walkBlocks_spec {fx : Fx} {idom : Nat → Option Nat} (hfxf : ∀ x, fx.
         E'.lookup pr.1.id = some ⟨st_in.lin, st_in.loc, st_out.lin, st_out.loc⟩ ∧
         (idom pr.1.id = none → st_in.lin = [] ∧ st_in.loc = []) ∧
         (∀ k l, st_in.lin.lookup k = some l → l.stable (fzOf fx pr.1) = true) ∧
-        st_in.fz = fzOf fx pr.1 ∧
+        st_in.fz = fzOf fx pr.1 ∧ st_in.ints = [] ∧
         ∀ x ∈ st_in.loc, (∀ o, S.org.lookup x = some o → ∀ y ∈ o.dyn, y.1 ∈ st_in.fz) ∧
           (∀ ty o, S.agg.lookup x = some (ty, o) → ∀ y ∈ o.dyn, y.1 ∈ st_in.fz)
   | [], st, S, E, E', h, hg, hE, _, _, _, _ => by
@@ -1448,7 +1504,7 @@ theorem walkBlocks_spec {fx : Fx} {idom : Nat → Option Nat} (hfxf : ∀ x, fx.
           obtain ⟨ep, hep, hl, -⟩ := hl₀.2 p hi
           subst hl
           exact fun k l hk => stableLin_stable _ hk
-      cases hw : walkBody fx { st with lin := l₀, loc := loc₀, fz := fzStart fx b } b.body b'.body with
+      cases hw : walkBody fx { st with lin := l₀, loc := loc₀, fz := fzStart fx b, ints := [] } b.body b'.body with
       | error e => rw [hw] at h; cases h
       | ok res =>
         obtain ⟨st1, bo⟩ := res
@@ -1458,9 +1514,9 @@ theorem walkBlocks_spec {fx : Fx} {idom : Nat → Option Nat} (hfxf : ∀ x, fx.
         · rw [if_pos hbo] at h
           have hbo' : bo = [] := List.isEmpty_iff.mp hbo
           subst hbo'
-          have hg0 : Good fx { st with lin := l₀, loc := loc₀, fz := fzOf fx b } :=
+          have hg0 : Good fx { st with lin := l₀, loc := loc₀, fz := fzOf fx b, ints := [] } :=
             hg.with_start hl₁good.1 hl₁good.2 (fzOf_fresh hfxf hg.final.paramsFresh b)
-          have hgw : Good fx { st with lin := l₀, loc := loc₀, fz := fzStart fx b } :=
+          have hgw : Good fx { st with lin := l₀, loc := loc₀, fz := fzStart fx b, ints := [] } :=
             hg.with_start hl₁good.1 hl₁good.2 fun q hq => by
               rcases List.mem_append.mp hq with hq | hq
               · obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hq
@@ -1477,7 +1533,7 @@ theorem walkBlocks_spec {fx : Fx} {idom : Nat → Option Nat} (hfxf : ∀ x, fx.
               exact ⟨hg1.linND, hg1.linOwned⟩
             · have hkb' : (k == b.id) = false := by simp [hkb]
               simp only [List.lookup, hkb'] at hk
-              exact ⟨(hE k e hk).1, fun x hx => ((St.Ext.with_start st l₀ (fzStart fx b) loc₀).trans he1).ids ((hE k e hk).2 x hx)⟩
+              exact ⟨(hE k e hk).1, fun x hx => ((St.Ext.with_start st l₀ (fzStart fx b) loc₀ []).trans he1).ids ((hE k e hk).2 x hx)⟩
           obtain ⟨hgS, heS, hES, hpers, hkeys, hall⟩ := walkBlocks_spec hfxf rest st1 S ((b.id, ⟨l₀, loc₀, st1.lin, st1.loc⟩) :: E) E' h hg1 hE1
             (fun pr hpr => hds pr (List.mem_cons_of_mem _ hpr)) (fun pr hpr => hphi pr (List.mem_cons_of_mem _ hpr))
             (List.nodup_cons.mp hnd).2
@@ -1486,7 +1542,7 @@ theorem walkBlocks_spec {fx : Fx} {idom : Nat → Option Nat} (hfxf : ∀ x, fx.
               have hne' : (pr.1.id == b.id) = false := by simp [hne]
               simp only [List.lookup, hne']
               exact hnew pr (List.mem_cons_of_mem _ hpr))
-          have hext : st.Ext S := (St.Ext.with_start st l₀ (fzStart fx b) loc₀).trans (he1.trans heS)
+          have hext : st.Ext S := (St.Ext.with_start st l₀ (fzStart fx b) loc₀ []).trans (he1.trans heS)
           refine ⟨hgS, hext, hES, fun k l hk => hpers k l ?_, fun k l hk => ?_, fun pr hpr => ?_⟩
           · by_cases hkb : k = b.id
             · subst hkb
@@ -1503,10 +1559,11 @@ theorem walkBlocks_spec {fx : Fx} {idom : Nat → Option Nat} (hfxf : ∀ x, fx.
                 exact .inl h1
             · exact .inr ⟨pr, List.mem_cons_of_mem _ hpr, hk'⟩
           · rcases List.mem_cons.mp hpr with rfl | hpr
-            · refine ⟨{ st with lin := l₀, loc := loc₀, fz := fzOf fx b }, st1, hg0, hg1,
-                (St.Ext.of_eq (st := { st with lin := l₀, loc := loc₀, fz := fzOf fx b })
-                  (st' := { st with lin := l₀, loc := loc₀, fz := fzStart fx b }) rfl rfl rfl fun _ h => h).trans (he1.trans heS), heS, hw,
-                hpers b.id _ (by simp [List.lookup]), hl₀.1, hl₂, rfl, fun x hx => ?_⟩
+            · refine ⟨{ st with lin := l₀, loc := loc₀, fz := fzOf fx b, ints := [] }, st1, hg0, hg1,
+                (St.Ext.of_eq (st := { st with lin := l₀, loc := loc₀, fz := fzOf fx b, ints := [] })
+                  (st' := { st with lin := l₀, loc := loc₀, fz := fzStart fx b, ints := [] }) rfl rfl rfl fun _ h => h).trans
+                  (he1.trans heS), heS, hw,
+                hpers b.id _ (by simp [List.lookup]), hl₀.1, hl₂, rfl, rfl, fun x hx => ?_⟩
               obtain ⟨p, hi⟩ : ∃ p, idom b.id = some p := by
                 cases hi : idom b.id with
                 | none =>

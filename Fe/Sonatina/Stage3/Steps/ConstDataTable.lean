@@ -281,11 +281,12 @@ theorem table_sim {x d : Nat} {o : COrigin} {bo rest : List HStmt} {ρ : InjW} {
   obtain ⟨g', P, hvv, -, hpinOk, -⟩ := hinv.org x o hS (originOf_guard hox) v hxv
   rw [hoty] at hvv
   subst hvv
-  obtain ⟨hgg, xi', w', v', hd', hx', hW, hP⟩ := hpinOk p hpin
+  obtain ⟨hgg, xi', w', v', hd', hx', hW, hP⟩ := hpinOk p [] hpin
   rw [hdyn] at hd'
   simp only [List.cons.injEq, Prod.mk.injEq, and_true] at hd'
   obtain ⟨rfl, -⟩ := hd'
   obtain rfl := hgg g hroot
+  rw [List.append_nil] at hP
   subst hP
   have hxF : fx.fresh xi = false := hok.final.dynOk x o hS (xi, 1) (by simp [hdyn])
   have hcd : Ty.constData c.structs sizeFuel (.int 256) = true := constData_int (by simp [widths])

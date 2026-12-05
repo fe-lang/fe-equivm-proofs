@@ -264,7 +264,7 @@ theorem Inv.entry {fx : Fx} {c' c : H.Ctx} {S st₀ : St} {f : HFunc} (hlin₀ :
     obtain ⟨v', v₁, h1, h2, g, P, addr, rfl, rfl, hcr⟩ := hget x (.constRef t) ht
     rw [hv] at h2
     cases h2
-    refine ⟨g, P, by rw [hty], ?_, (fun p hp => by rw [hpin] at hp; cases hp), fun l hl => ?_⟩
+    refine ⟨g, P, by rw [hty], ?_, (fun p tl hp => by rw [hpin] at hp; cases hp), fun l hl => ?_⟩
     · intro g0 h
       rw [hroot] at h
       cases h
