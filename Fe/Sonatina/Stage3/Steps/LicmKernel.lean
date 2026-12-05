@@ -654,7 +654,7 @@ def addPost : HFunc :=
 theorem add_check : checkFunc structs globals syms addPre addPost = true := by decide +kernel
 
 theorem add_funcSim (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) (hg : c.globals = globals)
-    (hs : AdceH.SymsDeclared c syms) : FuncSim (HLang c I) (Rel.eqSub (HLang c I)) addPost addPre :=
+    (hs : AdceH.SymsDeclared c syms) : FuncSimV c I addPost addPre :=
   checkFunc_sound add_check c I hc hg hs
 
 -- the other way round is no refinement the check accepts (the output defines a statement the input lacks)

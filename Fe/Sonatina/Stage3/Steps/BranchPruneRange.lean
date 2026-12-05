@@ -199,8 +199,9 @@ end sim
 /-- The check of a pair decided by ranges (`range_branch_simplify`): `record` is the compiler's claims for `f`, which the check does
     not trust; it seeds both the integer claims and the claims about the words. -/
 def checkFuncR (structs : List (String × List Ty)) (globals : List HGlobal) (record : Hint) (f f' : HFunc) : Bool :=
-  let R := deriveHint f record
-  let RW := wordHint f record
+  let pre := hintPre f
+  let R := deriveHintT .int f pre record
+  let RW := wordHint f pre record
   hPre f && hintOk f R &&
     match decideOf f f' with
     | none => false
@@ -278,8 +279,9 @@ theorem checkUpdateR_soundIf (rc ic : ByteArray) {h' : H.Object} {recsI recsR : 
 def whyFuncR (structs : List (String × List Ty)) (globals : List HGlobal) (record : Hint) (f f' : HFunc) : Option String :=
   if !hPre f then some "the input is not in strict SSA form"
   else
-    let R := deriveHint f record
-    let RW := wordHint f record
+    let pre := hintPre f
+    let R := deriveHintT .int f pre record
+    let RW := wordHint f pre record
     if !hintOk f R then some "the range claims are not inductive"
     else match decideOf f f' with
     | none => some "a condition is decided both ways"

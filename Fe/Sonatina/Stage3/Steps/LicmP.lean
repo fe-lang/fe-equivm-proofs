@@ -42,11 +42,10 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (sym
 theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal} {syms : List String} {f f' : HFunc}
     (h : checkFunc structs globals syms f f' = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs)
     (hg : c.globals = globals) (hsyms : AdceH.SymsDeclared c syms) :
-    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f' f := by
+    FuncSimV c I f' f := by
   simp only [checkFunc, Bool.and_eq_true] at h
-  exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I))
-    (E₃ := Rel.subEnv (HLang c I)) (Licm.checkFunc_sound h.2 c I hc hg hsyms)
-    (PreheaderSplit.preheaderSplit_sim h.1.2)
+  exact FuncSimV.trans (Licm.checkFunc_sound h.2 c I hc hg hsyms)
+    (FuncSim.ofEqSub (PreheaderSplit.preheaderSplit_sim h.1.2))
 
 /-! ## As a step -/
 
@@ -63,12 +62,7 @@ def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=
 
 theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc} (h : secCheckUpdate S' pre = true) :
     H.SecRefines (S'.update pre) S' := by
-  refine secRefinesH_of_funcSim (R := fun I => Rel.eqSub (HLang (S'.update pre).ctx I))
-    (fun _ _ => ()) (fun _ _ => rfl)
-    (fun I out out₀ hh => by
-      have : out = out₀ := hh
-      subst this
-      exact H.OutRefines.refl _) rfl rfl rfl rfl fun g f' hg => ?_
+  refine H.SecRefines.ofIfTrue (secRefinesIfH_of_funcSimV rfl rfl rfl rfl fun g f' hg => ?_)
   have hname : f'.name = g := by
     have := List.find?_some hg
     simpa using this
@@ -77,10 +71,10 @@ theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc} (h : secCheckUpd
   cases hf : pre.find? (·.name == g) with
   | none =>
     rw [hf] at hup
-    exact ⟨f', hup, fun I => FuncSim.refl (fundH (S'.update pre).ctx I) f' _⟩
+    exact ⟨f', hup, fun I _ => FuncSim.ofEqSub (FuncSim.refl (fundH (S'.update pre).ctx I) f')⟩
   | some f =>
     rw [hf] at hup
-    refine ⟨f, hup, fun I => ?_⟩
+    refine ⟨f, hup, fun I _ => ?_⟩
     have hmem := List.mem_of_find?_eq_some hf
     have hfn : f.name = g := by simpa using List.find?_some hf
     have hok := List.all_eq_true.mp h f hmem
@@ -88,8 +82,8 @@ theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc} (h : secCheckUpd
     rcases Bool.or_eq_true_iff.1 hok with hd | hc
     · have := of_decide_eq_true hd
       subst this
-      exact FuncSim.refl (fundH (S'.update pre).ctx I) f' _
-    · exact checkFunc_sound hc (S'.update pre).ctx I rfl rfl (AdceH.declared_symbols S') _
+      exact FuncSim.ofEqSub (FuncSim.refl (fundH (S'.update pre).ctx I) f')
+    · exact checkFunc_sound hc (S'.update pre).ctx I rfl rfl (AdceH.declared_symbols S')
 
 /-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined by `h'`, when `checkUpdate` accepts
     them.  Unconditional: no fact about the calldata or the code. -/

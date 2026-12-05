@@ -317,7 +317,7 @@ theorem tail_check : checkFuncR [] [] [] tailPre tailPost = true := by decide +k
 
 /-- The claims alone (integer or word) do not decide `lt v114 v116` in `block8`. -/
 theorem tail_claims : ((tailPre.block? 8).bind fun b => b.body.head?.map fun s =>
-    decidedIW (deriveHint tailPre []) (wordHint tailPre []) b 0 s 119) = some none := by decide +kernel
+    decidedIW (deriveHint tailPre []) (wordHint tailPre (hintPre tailPre) []) b 0 s 119) = some none := by decide +kernel
 
 theorem tail_funcSim (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = []) (hg : c.globals = []) (hcf : CalldataFits I) :
     FuncSimV c I tailPost tailPre :=
@@ -845,7 +845,7 @@ theorem vec_check : checkFuncR [] [] vecRec vecPre vecPost = true := by decide +
 
 /-- Without the definitions, the claims decide neither condition: `is_zero` of a value in `[0, 31]`. -/
 theorem vec_claims : ((vecPre.block? 159).bind fun b => b.body[1]?.map fun s =>
-    decidedIW (deriveHint vecPre vecRec) (wordHint vecPre vecRec) b 1 s 256) = some none := by decide +kernel
+    decidedIW (deriveHint vecPre vecRec) (wordHint vecPre (hintPre vecPre) vecRec) b 1 s 256) = some none := by decide +kernel
 
 theorem vec_funcSim (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = []) (hg : c.globals = []) (hcf : CalldataFits I) :
     FuncSimV c I vecPost vecPre :=

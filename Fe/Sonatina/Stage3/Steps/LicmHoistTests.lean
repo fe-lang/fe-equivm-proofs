@@ -14,11 +14,12 @@ that is the moved id).
 
 Accepted (a real loop: `block0` the preheader, `block1` the header with a phi, `block2` the body, a back edge `block2` to
 `block1`, `block3` the exit): a `gep` with a variable base and two immediate indices; a `sym_addr`; an `is_zero` of an `i64`
-variable; a `gep` and a `sym_addr` together, in the order of the moves, in both orders; a chain, the second `gep` reading the
-first (the copy reads the first's new id); the header as the block the copy goes to.
+variable, and of an `i256` one (a parameter, the header's phi: it may hold a pointer, whose word depends on the state, and the check
+is at `Rel.eqSubV`); a `gep` and a `sym_addr` together, in the order of the moves, in both orders; a chain, the second `gep` reading
+the first (the copy reads the first's new id); the header as the block the copy goes to.
 
-Refused: an operand of the moved statement defined in the loop (not available at the preheader); an `is_zero` of an `i256`
-variable (it may hold a pointer, whose word is state dependent); a `gep` with a variable index; a chain listed in the other
+Refused: an operand of the moved statement defined in the loop (not available at the preheader), also for an `is_zero` of an
+`i256` value; an `is_zero` of a variable that is neither narrow nor `i256` (a pointer type); a `gep` with a variable index; a chain listed in the other
 order (the first's result is not available when the second is added); a fresh id already used; two moves with one fresh id; a
 statement with two results; a statement that is not of the three classes; an id no statement defines; a block that does not
 exist; a preheader that does not dominate the old place (a sibling branch, the exit, the block of the statement itself).
@@ -122,6 +123,13 @@ def gepBody : String := "v5.*i256 = gep v0 0.i64 2.i64;
 #guard acceptsMut (loopFn "" "v5.i1 = is_zero v1;
         v6.i256 = zext v5 i256;" "v6") (loopFn "v15.i1 = is_zero v1;" "v5.i1 = is_zero v1;
         v6.i256 = zext v5 i256;" "v6") [⟨5, 15, 0⟩]
+-- an `is_zero` of an `i256` variable, which may hold a pointer (whose word depends on the state): the parameter `v2`, hoisted to the
+-- preheader, and the header's phi `v3`, hoisted to the header (it is available at the end of the header)
+#guard acceptsMut (loopFn "" "v5.i1 = is_zero v2;
+        v6.i256 = zext v5 i256;" "v6") (loopFn "v15.i1 = is_zero v2;" "v5.i1 = is_zero v2;
+        v6.i256 = zext v5 i256;" "v6") [⟨5, 15, 0⟩]
+#guard accepts (loopFn "" "v5.i1 = is_zero v3;
+        v6.i256 = zext v5 i256;" "v6") [⟨5, 15, 1⟩]
 #guard accepts (loopFn "" "v5.i1 = is_zero v11;
         v6.i256 = zext v5 i256;" "v6") [⟨5, 15, 0⟩]
 
@@ -161,11 +169,13 @@ def loopOperand : String := "v10.*i256 = gep v0 0.i64 1.i64;
 #guard rejects "strict SSA" (loopFn "" "v5.i1 = is_zero v3;
         v6.i256 = zext v5 i256;" "v6") [⟨5, 15, 0⟩]
 
--- an `is_zero` of an `i256` variable, which may hold a pointer
-#guard rejects "declared narrower than 256 bits" (loopFn "" "v5.i1 = is_zero v2;
+-- an `is_zero` of an `i256` value the loop defines is not available at the preheader
+#guard rejects "strict SSA" (loopFn "" "v7.i256 = add v2 1.i256;
+        v5.i1 = is_zero v7;
         v6.i256 = zext v5 i256;" "v6") [⟨5, 15, 0⟩]
-#guard rejects "declared narrower than 256 bits" (loopFn "" "v5.i1 = is_zero v3;
-        v6.i256 = zext v5 i256;" "v6") [⟨5, 15, 1⟩]
+-- an `is_zero` of a variable that is neither narrow nor `i256` (here a pointer) is no class
+#guard rejects "not a gep" (loopFn "" "v5.i1 = is_zero v0;
+        v6.i256 = zext v5 i256;" "v6") [⟨5, 15, 0⟩]
 
 -- a `gep` with a variable index
 #guard rejects "immediate indices" (loopFn "" "v5.*i256 = gep v0 0.i64 v1;
@@ -216,6 +226,9 @@ func private %f(v0.*[i256; 4], v1.i64, v2.i256) -> i256 {
 -- a block that is a sibling branch of the block of the statement
 #guard blocks (sibling gepBody) == some [0, 1, 2, 3]
 #guard rejects "dominate" (sibling gepBody) [⟨5, 15, 1⟩]
+-- the same for an `is_zero` of an `i256` variable: the sibling branch does not dominate its old place, the entry block does
+#guard rejects "dominate" (sibling "v5.i1 = is_zero v2;") [⟨5, 15, 1⟩]
+#guard accepts (sibling "v5.i1 = is_zero v2;") [⟨5, 15, 0⟩]
 -- the entry block dominates it
 #guard accepts (sibling gepBody) [⟨5, 15, 0⟩]
 -- the exit does not (it comes after), nor does the block of the statement itself (the copy is after the old statement)
