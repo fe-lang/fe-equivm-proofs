@@ -269,9 +269,9 @@ theorem addrOk_of_fits {v : H.Val} {ty : Ty} (hty : (∃ t, ty = .ptr t) ∨ ty 
   rcases hty with ⟨t, rfl⟩ | rfl <;> cases v <;> simp_all [H.Val.fitsIn, LsrVal.AddrOk, Ty.fieldTys]
 
 /-- At the end of a block the definition fact is the entry fact of its successors. -/
-theorem defPoint_of_blk {c : H.Ctx} {env : HEnv} {q : Nat} {qb : HBlock} (hP : hPre g = true)
-    (hd : DefBlk (addrSpec c X) g env (some q)) (hqb : g.block? q = some qb) :
-    DefPoint (addrSpec c X) g q qb.body.length env := by
+theorem defPoint_of_blk {c : H.Ctx} {env : HEnv} {st : H.State} {q : Nat} {qb : HBlock} (hP : hPre g = true)
+    (hd : DefBlk (addrSpec c X) g env st (some q)) (hqb : g.block? q = some qb) :
+    DefPoint (addrSpec c X) g q qb.body.length env st := by
   intro ba ka blk s hbl hs hsupp t ht hdom
   refine hd q rfl ba ka blk s hbl hs hsupp ?_ t ht
   rcases (domAt_stmt (uniqueDefs_of hP) (stmtAt_of_hblock hbl hs ht)).mp hdom with ⟨rfl, -⟩ | ⟨-, hanc⟩
@@ -282,8 +282,8 @@ theorem defPoint_of_blk {c : H.Ctx} {env : HEnv} {q : Nat} {qb : HBlock} (hP : h
     `p` of the family: from the preheader the first address (the init chain's reading), from the latch the next one (`p + stepBytes`);
     from no other block. -/
 theorem loopInv_hdr {c : H.Ctx} (hP : hPre g = true) {F : Fam} (hF : FamWf c.structs g X F) {env env₁ : HEnv} {q : Nat}
-    {blk : HBlock} (hb : g.block? F.hdr = some blk) (hi : BlockInv g c.structs env (some q) F.hdr)
-    (hd : DefBlk (addrSpec c X) g env (some q)) (hX : IntVars X env)
+    {blk : HBlock} (hb : g.block? F.hdr = some blk) (hi : BlockInv g c.structs env (some q) F.hdr) {st : H.State}
+    (hd : DefBlk (addrSpec c X) g env st (some q)) (hX : IntVars X env)
     (hLI : ∀ qb, g.block? q = some qb → LoopInv g F q qb.body.length env)
     (he : H.enter c.structs env (some q) blk = some env₁) : LoopInv g F F.hdr 0 env₁ := by
   intro _
@@ -316,7 +316,7 @@ theorem loopInv_hdr {c : H.Ctx} (hP : hPre g = true) {F : Fam} (hF : FamWf c.str
       have hao : LsrVal.AddrOk vb := addrOk_of_fits hcast (hfit ty (decl_of_lookup hty))
       obtain ⟨e₀, hroot, hre⟩ := root_anc hP hbp hi.2.2.1
       have pt : Pt c g X F.pre bp.body.length env none 0 :=
-        ⟨hP, ⟨e₀, hroot, hre⟩, defPoint_of_blk hP hd hbp, hX, fun i hi => by cases hi⟩
+        ⟨hP, ⟨e₀, hroot, hre⟩, ⟨st, defPoint_of_blk hP hd hbp⟩, hX, fun i hi => by cases hi⟩
       have hr := affP_sound pt hao hvb readFuel (.var F.initAddr) cI aI hread (fun x hx => by cases hx; exact hinit)
       simp only [PtrAff] at hr
       rw [hv1] at hr
@@ -333,7 +333,7 @@ theorem loopInv_hdr {c : H.Ctx} (hP : hPre g = true) {F : Fam} (hF : FamWf c.str
       obtain ⟨vb, n, h1, h2, h3, h4⟩ := hLI bl hbl hdp'
       obtain ⟨e₀, hroot, hre⟩ := root_anc hP hbl hi.2.2.1
       have pt : Pt c g X F.latch bl.body.length env (some F.iv) n :=
-        ⟨hP, ⟨e₀, hroot, hre⟩, defPoint_of_blk hP hd hbl, hX, fun i hi => by cases hi; exact h3⟩
+        ⟨hP, ⟨e₀, hroot, hre⟩, ⟨st, defPoint_of_blk hP hd hbl⟩, hX, fun i hi => by cases hi; exact h3⟩
       have hs1 : suppInst c.structs X (.base (.bin .add (.var F.iv) (.imm 256 F.step))) = true := by
         simp [suppInst, opOk]
       have hs2 : suppInst c.structs X (.base (.bin .add (.var F.p) (.imm 256 F.stepBytes))) = true := by
@@ -567,21 +567,21 @@ theorem offOf_cases {i : HInst} {p off : Nat} {isAdd : Bool} (h : offOf i = some
 /-- At a point where the family's phi is in scope, the value of the statement that defines `v` is the reading of `v` at the base and
     the induction variable the invariant gives. -/
 theorem entry_val (hW : Wf c g X fams L) {F : Fam} (hF : F ∈ fams) {b k : Nat} {blk : HBlock}
-    (hb : g.block? b = some blk) (hr : (g.dom.reach.find? b).isSome = true) {e : HEnv}
-    (hd : DefPoint (addrSpec c X) g b k e) (hX : IntVars X e) (hI : LoopInv g F b k e) (hdp : DomAt g.skel g.dom b k F.p)
+    (hb : g.block? b = some blk) (hr : (g.dom.reach.find? b).isSome = true) {e : HEnv} {st : H.State}
+    (hd : DefPoint (addrSpec c X) g b k e st) (hX : IntVars X e) (hI : LoopInv g F b k e) (hdp : DomAt g.skel g.dom b k F.p)
     {v cT aT : Nat} (hvb : v ≠ F.base) (hread : affP c.structs g X F.base (some F.iv) readFuel (.var v) = some (cT, aT))
     {i : HInst} (hdi : defInst g v = some i) (hops : ∀ y, Operand.var y ∈ i.ops → DomAt g.skel g.dom b k y) :
     ∃ (vb : H.Val) (n : Nat), e[F.p]? = some (addrF vb (F.c + F.coeff * n)) ∧
       valInst c.structs e i = some (addrF vb (cT + aT * n)) := by
   obtain ⟨vb, n, h1, h2, h3, h4⟩ := hI hdp
   obtain ⟨e₀, hroot, hre⟩ := root_anc hW.hP hb hr
-  have pt : Pt c g X b k e (some F.iv) n := ⟨hW.hP, ⟨e₀, hroot, hre⟩, hd, hX, fun i hi => by cases hi; exact h3⟩
+  have pt : Pt c g X b k e (some F.iv) n := ⟨hW.hP, ⟨e₀, hroot, hre⟩, ⟨st, hd⟩, hX, fun i hi => by cases hi; exact h3⟩
   exact ⟨vb, n, h4, affP_val (fuel := 11) pt h2 h1 hread hvb hdi hops⟩
 
 /-- A statement that gives values completes the entries it is the location of. -/
 theorem completes_lsr (hW : Wf c g X fams L) {b k : Nat} {blk : HBlock} {s : HStmt} (hb : g.block? b = some blk)
     (hr : (g.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s) {e e₁ : HEnv} {st st' : H.State}
-    {vals : List H.Val} (hd : DefPoint (addrSpec c X) g b k e) (hX : IntVars X e) (hI : ∀ F ∈ fams, LoopInv g F b k e)
+    {vals : List H.Val} (hd : DefPoint (addrSpec c X) g b k e st) (hX : IntVars X e) (hI : ∀ F ∈ fams, LoopInv g F b k e)
     (hst : HStep c I e st s (.ok vals st')) (hbv : H.bindVals c.structs e s.dsts vals = some e₁) :
     AliasGen.Completes g L b k s e₁ := by
   have hP := hW.hP
@@ -638,7 +638,7 @@ theorem completes_lsr (hW : Wf c g X fams L) {b k : Nat} {blk : HBlock} {s : HSt
       obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt (v := t) hP hbt hst₀ htm hb hs hts
       have hI0 := hI F hF
       obtain ⟨vb, n, h1, h2, h3, h4⟩ := hI0 hdp'
-      have pt : Pt c g X b k e (some F.iv) n := ⟨hP, ⟨e₀, hroot, hre⟩, hd, hX, fun i hi => by cases hi; exact h3⟩
+      have pt : Pt c g X b k e (some F.iv) n := ⟨hP, ⟨e₀, hroot, hre⟩, ⟨st, hd⟩, hX, fun i hi => by cases hi; exact h3⟩
       -- the value of `v`
       obtain ⟨hopsv, w', hw', hvalv⟩ := pt.def_at hdv' hdi hsupp0
       have hvalv' := affP_val (fuel := 11) pt h2 h1 hread hvb hdi hopsv
@@ -702,8 +702,8 @@ theorem completes_call (hW : Wf c g X fams L) {b k : Nat} {blk : HBlock} {s : HS
 
 /-- Entering a block: the invariant of each family. -/
 theorem loopInv_zero (hW : Wf c g X fams L) {env env₁ : HEnv} {prev : Option Nat} {b : Nat} {blk : HBlock}
-    (hb : g.block? b = some blk) (hi : BlockInv g c.structs env prev b) (hd : DefBlk (addrSpec c X) g env prev)
-    (hX : IntVars X env)
+    (hb : g.block? b = some blk) (hi : BlockInv g c.structs env prev b) {st : H.State}
+    (hd : DefBlk (addrSpec c X) g env st prev) (hX : IntVars X env)
     (hLI : ∀ F ∈ fams, ∀ q, prev = some q → ∀ qb, g.block? q = some qb → LoopInv g F q qb.body.length env)
     (he : H.enter c.structs env prev blk = some env₁) : ∀ F ∈ fams, LoopInv g F b 0 env₁ := by
   intro F hF
@@ -717,33 +717,38 @@ theorem loopInv_zero (hW : Wf c g X fams L) {env env₁ : HEnv} {prev : Option N
     | some q => exact loopInv_hdr hW.hP (hW.fam F hF) hb hi hd hX (hLI F hF q rfl) he
   · exact loopInv_other hW.hP (hW.fam F hF) hb hi hbe (hLI F hF) he
 
-/-- The facts along a run: the definitions of the address statements, the integer variables, the invariants of the families. -/
+/-- A state, at which the client reads its entry fact for `loopInv_zero` (`addrSpec` reads no state). -/
+def anySt : H.State := { world := { accounts := default, logs := default } }
+
+/-- The facts along a run: the definitions of the address statements (at every state: `valInst` reads none), the integer variables,
+    the invariants of the families. -/
 def client (hW : Wf c g X fams L) : AliasGen.Client g L c I where
-  P b k e := DefPoint (addrSpec c X) g b k e ∧ IntVars X e ∧ ∀ F ∈ fams, LoopInv g F b k e
+  P b k e := (∀ st, DefPoint (addrSpec c X) g b k e st) ∧ IntVars X e ∧ ∀ F ∈ fams, LoopInv g F b k e
   stepOk hb hr hs _ hd hst hbv :=
-    ⟨DefFacts.defPoint_succ hW.hP hb hr hs hd.1 hbv fun hsupp => (addrSpec c X).run hsupp hd.2.1 hst,
+    ⟨fun _ => DefFacts.defPoint_succ hW.hP hb hr hs (hd.1 _) hbv fun hsupp =>
+        let ⟨w, hw, hv⟩ := (addrSpec c X).run hsupp hd.2.1 hst; ⟨w, hw, hv⟩,
       IntVars.intVars_step hW.hX (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd.2.1 hst hbv,
       fun F hF => loopInv_succ hW.hP (hW.fam F hF) hb hr hs hbv (hd.2.2 F hF)⟩
   stepCall hb hr hs _ hd hsi hbv :=
-    ⟨DefFacts.defPoint_succ hW.hP hb hr hs hd.1 hbv fun hsupp => by
+    ⟨fun _ => DefFacts.defPoint_succ hW.hP hb hr hs (hd.1 _) hbv fun hsupp => by
         have := (suppStmt_spec hsupp).2
         rw [hsi] at this
         simp [suppInst] at this,
       IntVars.intVars_call hW.hX (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hsi hd.2.1 hbv,
       fun F hF => loopInv_succ hW.hP (hW.fam F hF) hb hr hs hbv (hd.2.2 F hF)⟩
-  hidStep hb hr hs _ hd hst hbv := completes_lsr hW hb hr hs hd.1 hd.2.1 hd.2.2 hst hbv
+  hidStep hb hr hs _ hd hst hbv := completes_lsr hW hb hr hs (hd.1 _) hd.2.1 hd.2.2 hst hbv
   hidCall hb _ hs _ _ hsi _ := completes_call hW hb hs hsi
-  Pb e prev _ := DefBlk (addrSpec c X) g e prev ∧ IntVars X e ∧
+  Pb e prev _ := (∀ st, DefBlk (addrSpec c X) g e st prev) ∧ IntVars X e ∧
     ∀ F ∈ fams, ∀ q, prev = some q → ∀ qb, g.block? q = some qb → LoopInv g F q qb.body.length e
   zero hb hi _ hpb he :=
-    ⟨DefFacts.defPoint_zero hW.hP hb hi hpb.1 he,
+    ⟨fun _ => DefFacts.defPoint_zero hW.hP hb hi (hpb.1 _) he,
       IntVars.intVars_enter hW.hX (List.mem_of_find?_eq_some hb) hpb.2.1 he,
-      loopInv_zero hW hb hi hpb.1 hpb.2.1 hpb.2.2 he⟩
+      loopInv_zero hW hb hi (hpb.1 anySt) hpb.2.1 hpb.2.2 he⟩
   edge hb _ _ hd _ :=
-    ⟨DefFacts.defPoint_edge hb hd.1, hd.2.1, fun F hF q hq qb hqb => by
+    ⟨fun _ => DefFacts.defPoint_edge hb (hd.1 _), hd.2.1, fun F hF q hq qb hqb => by
       cases hq
       exact (Option.some.inj (hb.symm.trans hqb)) ▸ hd.2.2 F hF⟩
-  init _ hbv := ⟨(fun _ hp => by cases hp), IntVars.intVars_init hW.hX hbv, (fun _ _ _ hp => by cases hp)⟩
+  init _ hbv := ⟨(fun _ _ hp => by cases hp), IntVars.intVars_init hW.hX hbv, (fun _ _ _ hp => by cases hp)⟩
 
 /-- The uses of the old addresses replaced by the new ones: the same behaviour, for any calls. -/
 theorem lsr_sim (hW : Wf c g X fams L) :

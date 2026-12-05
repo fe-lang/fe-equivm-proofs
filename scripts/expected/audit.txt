@@ -253,6 +253,7 @@ Fe.Sonatina.Stage3.Place.ConstRef.secCheck_sound: [Classical.choice, Quot.sound,
 Fe.Sonatina.Stage3.Place.ConstRef.sec_remove: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.ConstRef.sec_rewrite: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.DefFacts.defPoint_edge: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.DefFacts.defPoint_stab: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.DefFacts.defPoint_succ: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.DefFacts.defPoint_zero: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Early.Front.checkConstData_globalsRead: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -349,6 +350,8 @@ Fe.Sonatina.Stage3.Place.Group.subsBefore_globalsRead: [propext] + 0 native_deci
 Fe.Sonatina.Stage3.Place.Group.subsCheck_globalsRead: [propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Group.subsCheck_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Gvn.Kernel.gvn_funcSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.Gvn.PureKernel.pure_funcSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.Gvn.aliasSimV: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Gvn.checkFunc_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Gvn.checkUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Gvn.secCheckUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide

@@ -397,7 +397,7 @@ theorem mapM_length {α β : Type} {F : α → Option β} : ∀ {l : List α} {v
 /-- The edge fact, from the values at the end of the predecessor. -/
 theorem edgeFact_of {c : H.Ctx} {g : HFunc} {L : List (Nat × Operand)} {sd : Sp} (hP : hPre g = true) (hS : SpS g L sd)
     {b : Nat} {pb : HBlock} (hb : g.block? b = some pb) {e : HEnv} (hα : AliasPoint g L b pb.body.length e)
-    (hd : DefPoint (AggAlias.makeSpec c) g b pb.body.length e) : EdgeFact g sd b e := by
+    {st : H.State} (hd : DefPoint (AggAlias.makeSpec c) g b pb.body.length e st) : EdgeFact g sd b e := by
   intro a hfa
   obtain ⟨blkB, φp, kb, ty, T, hbB, hφ, hqs, hmk, hedges⟩ := hS
   rw [hφ] at hfa
@@ -847,7 +847,7 @@ theorem hid_seed {c : H.Ctx} {I : ExecutionEnv} (hP : hPre g = true) (hW : Wf g 
 theorem completes_mix {c : H.Ctx} {I : ExecutionEnv} (hP : hPre g = true) (hW : Wf g L S) {b k : Nat} {blk : HBlock}
     {s : HStmt} (hb : g.block? b = some blk) (hr : (g.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
     {e e₁ : HEnv} {st st₁ : H.State} {vals : List H.Val} (hα : AliasPoint g L b k e)
-    (hd : DefPoint (AggAlias.makeSpec c) g b k e) (hsp : SplitPt g S b k e) (hst : HStep c I e st s (.ok vals st₁))
+    (hd : DefPoint (AggAlias.makeSpec c) g b k e st) (hsp : SplitPt g S b k e) (hst : HStep c I e st s (.ok vals st₁))
     (hbv : H.bindVals c.structs e s.dsts vals = some e₁) : AliasGen.Completes g L b k s e₁ := by
   have hEx : ∀ v o, L.lookup v = some o → v ∈ s.dsts.map (·.1) → AggAlias.Entry g L v o := by
     intro v o hl hv
@@ -953,29 +953,30 @@ variable {g : HFunc} {L : List (Nat × Operand)} {S : List Sp}
 
 /-- The facts along a run: the definitions of the makes and the split facts. -/
 def client {c : H.Ctx} {I : ExecutionEnv} (hP : hPre g = true) (hW : Wf g L S) : AliasGen.Client g L c I where
-  P b k e := DefPoint (AggAlias.makeSpec c) g b k e ∧ SplitPt g S b k e
+  P b k e := (∀ st, DefPoint (AggAlias.makeSpec c) g b k e st) ∧ SplitPt g S b k e
   stepOk hb hr hs _ hd hst hbv :=
-    ⟨DefFacts.defPoint_succ hP hb hr hs hd.1 hbv fun hsupp => (AggAlias.makeSpec c).run hsupp trivial hst,
+    ⟨fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.1 _) hbv fun hsupp =>
+      let ⟨w, hw, hv⟩ := (AggAlias.makeSpec c).run hsupp trivial hst; ⟨w, hw, hv⟩,
       splitPt_succ hP hW.1 hb hs hbv hd.2⟩
   stepCall hb hr hs _ hd hsi hbv :=
-    ⟨DefFacts.defPoint_succ hP hb hr hs hd.1 hbv (fun hsupp => by
+    ⟨fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.1 _) hbv (fun hsupp => by
       obtain ⟨_, _, _, _, rfl⟩ := AggAlias.makeSupp_inv hsupp
       cases hsi),
       splitPt_succ hP hW.1 hb hs hbv hd.2⟩
-  hidStep hb hr hs hα hd hst hbv := completes_mix hP hW hb hr hs hα hd.1 hd.2 hst hbv
+  hidStep hb hr hs hα hd hst hbv := completes_mix hP hW hb hr hs hα (hd.1 _) hd.2 hst hbv
   hidCall hb hr hs _ _ hsi hbv := completes_call hP hW hb hr hs hsi hbv
-  Pb e prev b := DefBlk (AggAlias.makeSpec c) g e prev ∧ SplitBlk g S e prev ∧ EdgeBlk g S e prev b
+  Pb e prev b := (∀ st, DefBlk (AggAlias.makeSpec c) g e st prev) ∧ SplitBlk g S e prev ∧ EdgeBlk g S e prev b
   zero hb hi _ hpb he :=
-    ⟨DefFacts.defPoint_zero hP hb hi hpb.1 he, splitPt_zero hP hW hb hi hpb.2.1 hpb.2.2 he⟩
-  edge hb _ hα hd _ :=
-    ⟨DefFacts.defPoint_edge hb hd.1,
+    ⟨fun _ => DefFacts.defPoint_zero hP hb hi (hpb.1 _) he, splitPt_zero hP hW hb hi hpb.2.1 hpb.2.2 he⟩
+  edge {_ _ _ st _} hb _ hα hd _ :=
+    ⟨fun _ => DefFacts.defPoint_edge hb (hd.1 _),
       fun p0 hp0 sd hsd hanc => by
         cases hp0
         exact hd.2 sd hsd ((domAt_phi (uniqueDefs_of hP) (hW.1 sd hsd).phiAt).mpr hanc),
       fun p0 hp0 sd hsd _ => by
         cases hp0
-        exact edgeFact_of hP (hW.1 sd hsd) hb hα hd.1⟩
-  init _ _ := ⟨(fun _ hp => by cases hp), (fun _ hp => by cases hp), (fun _ hp => by cases hp)⟩
+        exact edgeFact_of hP (hW.1 sd hsd) hb hα (hd.1 st)⟩
+  init _ _ := ⟨(fun _ _ hp => by cases hp), (fun _ hp => by cases hp), (fun _ hp => by cases hp)⟩
 
 /-- The seeds and the extracts' aliases substituted: the same behaviour, for any calls. -/
 theorem aliasSim {c : H.Ctx} {I : ExecutionEnv} (hP : hPre g = true) (hW : Wf g L S)

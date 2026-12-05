@@ -224,7 +224,7 @@ theorem stepInst_cast_none {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.Sta
 /-- The spec of the inner casts: the value of `t = bitcast o i256` is the `i256` the `i1` `o` is. -/
 def castSpec (c : H.Ctx) (g : HFunc) : DefSpec c where
   supp s := (innerOf (Cfg.declsOf g) s).isSome
-  val s e := match s.inst with
+  val s e _ := match s.inst with
     | .base (.cast _ o _) => castInt (H.evalOp e o)
     | _ => none
   Q e := EnvFits c.structs g e
@@ -254,7 +254,7 @@ def castSpec (c : H.Ctx) (g : HFunc) : DefSpec c where
     | alloca hs' => cases hs'
     | objAlloc hs' => cases hs'
     | malloc hs' => cases hs'
-  agree {s e e'} h hn := by
+  agree {s e e' _} h hn := by
     obtain ⟨⟨t, o⟩, hso⟩ := Option.isSome_iff_exists.mp h
     obtain ⟨rfl, -⟩ := innerOf_eq hso
     simp only
@@ -263,6 +263,7 @@ def castSpec (c : H.Ctx) (g : HFunc) : DefSpec c where
       | imm _ _ => rfl
       | var x => exact hn (.var x) (by simp [HInst.ops, Inst.args]) x (by simp [Operand.ids])
     rw [this]
+  stab _ _ _ := rfl
 
 /-! ## The aliases, a client of `AliasGen` -/
 
@@ -274,7 +275,7 @@ variable {g : HFunc} {L : List (Nat × Operand)}
 theorem hid_outer {c : H.Ctx} {I : ExecutionEnv} (hP : hPre g = true) (hW : Wf g L) {b k : Nat} {blk : HBlock} {s : HStmt}
     (hb : g.block? b = some blk) (hr : (g.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
     {e : HEnv} {st st₁ : H.State} {vals : List H.Val}
-    (hd : DefPoint (castSpec c g) g b k e) (h : HStep c I e st s (.ok vals st₁)) :
+    (hd : DefPoint (castSpec c g) g b k e st) (h : HStep c I e st s (.ok vals st₁)) :
     ∀ v o, L.lookup v = some o → ∀ i : Nat, (s.dsts[i]?).map (·.1) = some v →
       ∃ w, vals[i]? = some w ∧ H.evalOp e o = some w := by
   intro v o hl i hi
@@ -312,27 +313,29 @@ theorem hid_call (hP : hPre g = true) (hW : Wf g L) {b k : Nat} {blk : HBlock} {
   rw [outerOf_eq hx] at hsi
   cases hsi
 
-/-- The definition of the inner casts and `EnvFits` along a run: the client of the aliases. -/
+/-- The definition of the inner casts and `EnvFits` along a run: the client of the aliases.  `castSpec` reads no state, so the
+    definition fact holds at every state. -/
 def client {c : H.Ctx} {I : ExecutionEnv} (hP : hPre g = true) (hn : DeclsNodup g) (hW : Wf g L) :
     AliasGen.Client g L c I where
-  P b k e := DefPoint (castSpec c g) g b k e ∧ EnvFits c.structs g e
+  P b k e := (∀ st, DefPoint (castSpec c g) g b k e st) ∧ EnvFits c.structs g e
   stepOk hb hr hs _ hd hst hbv :=
-    ⟨DefFacts.defPoint_succ hP hb hr hs hd.1 hbv fun hsupp => (castSpec c g).run hsupp hd.2 hst,
+    ⟨fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.1 _) hbv fun hsupp =>
+      let ⟨w, hw, hv⟩ := (castSpec c g).run hsupp hd.2 hst; ⟨w, hw, hv⟩,
       EnvFits.bindVals hn (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2 hbv⟩
   stepCall hb hr hs _ hd hsi hbv :=
-    ⟨DefFacts.defPoint_succ hP hb hr hs hd.1 hbv fun hsupp => by
+    ⟨fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.1 _) hbv fun hsupp => by
       simp [castSpec, innerOf, hsi] at hsupp,
       EnvFits.bindVals hn (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2 hbv⟩
   hidStep hb hr hs _ hd hst hbv :=
-    completes_of_idx hP hW.locatedDef.mix hb hr hs hbv (hid_outer hP hW hb hr hs hd.1 hst)
+    completes_of_idx hP hW.locatedDef.mix hb hr hs hbv (hid_outer hP hW hb hr hs (hd.1 _) hst)
   hidCall hb hr hs _ _ hsi hbv := completes_of_idx hP hW.locatedDef.mix hb hr hs hbv
     fun _ _ hl _ hj => (hid_call hP hW hb hs hsi hl (mem_of_idx hj)).elim
-  Pb e prev _ := DefBlk (castSpec c g) g e prev ∧ EnvFits c.structs g e
+  Pb e prev _ := (∀ st, DefBlk (castSpec c g) g e st prev) ∧ EnvFits c.structs g e
   zero hb hi _ hpb he :=
-    ⟨DefFacts.defPoint_zero hP hb hi hpb.1 he,
+    ⟨fun _ => DefFacts.defPoint_zero hP hb hi (hpb.1 _) he,
       EnvFits.enter hn (List.mem_of_find?_eq_some hb) hpb.2 (by rw [← enter_eq c I]; exact he)⟩
-  edge hb _ _ hd _ := ⟨DefFacts.defPoint_edge hb hd.1, hd.2⟩
-  init _ hbv := ⟨(fun _ hp => by cases hp), EnvFits.entry (I := I) hn hbv⟩
+  edge hb _ _ hd _ := ⟨fun _ => DefFacts.defPoint_edge hb (hd.1 _), hd.2⟩
+  init _ hbv := ⟨(fun _ _ hp => by cases hp), EnvFits.entry (I := I) hn hbv⟩
 
 /-- The aliases substituted: the same behaviour, for any calls. -/
 theorem aliasSim (hP : hPre g = true) (hn : DeclsNodup g) (hW : Wf g L) (c : H.Ctx) (I : ExecutionEnv) :

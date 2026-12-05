@@ -264,6 +264,9 @@ def SecRefinesIf (Q : ExecutionEnv → Prop) (S S' : HSection) : Prop :=
 theorem SecRefines.toIf {Q : ExecutionEnv → Prop} {S S' : HSection} (r : SecRefines S S') : SecRefinesIf Q S S' :=
   fun I w out _ h => r I w out h
 
+theorem SecRefines.ofIfTrue {S S' : HSection} (r : SecRefinesIf (fun _ => True) S S') : SecRefines S S' :=
+  fun I w out h => r I w out trivial h
+
 theorem SecRefinesIf.mono {Q Q' : ExecutionEnv → Prop} {S S' : HSection} (r : SecRefinesIf Q S S')
     (hq : ∀ I, Q' I → Q I) : SecRefinesIf Q' S S' :=
   fun I w out hQ h => r I w out (hq I hQ) h

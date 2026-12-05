@@ -169,7 +169,7 @@ theorem valInst_run {c : H.Ctx} {I : ExecutionEnv} {X : List Nat} {e : HEnv} {st
 /-- The definitions of the address statements: each gives `valInst`, which reads the environment at its operands only. -/
 def addrSpec (c : H.Ctx) (X : List Nat) : DefSpec c where
   supp s := suppStmt c.structs X s
-  val s e := valInst c.structs e s.inst
+  val s e _ := valInst c.structs e s.inst
   Q e := IntVars X e
   single {s} h := (suppStmt_spec h).1
   run {I e st st' s vals} h hQ hs := by
@@ -179,7 +179,7 @@ def addrSpec (c : H.Ctx) (X : List Nat) : DefSpec c where
     | alloca hs' => rw [hs'] at hc; simp [suppInst] at hc
     | objAlloc hs' => rw [hs'] at hc; simp [suppInst] at hc
     | malloc hs' => rw [hs'] at hc; simp [suppInst] at hc
-  agree {s e e'} h hn := by
+  agree {s e e' _} h hn := by
     obtain ⟨-, hc⟩ := suppStmt_spec h
     have hev : ∀ o ∈ s.inst.ops, H.evalOp e' o = H.evalOp e o := fun o ho => by
       cases o with
@@ -201,6 +201,7 @@ def addrSpec (c : H.Ctx) (X : List Nat) : DefSpec c where
       have h1 := hev a (by rw [hi]; simp [HInst.ops, Inst.args])
       have h2 := hev b (by rw [hi]; simp [HInst.ops, Inst.args])
       rw [hi]; simp only [valInst, h1, h2]
+  stab _ _ _ := rfl
 
 
 /-! ## Reading an address term -/
@@ -341,7 +342,7 @@ variable {c : H.Ctx} {g : HFunc} {X : List Nat} {b k : Nat} {e : HEnv} {iv : Opt
 structure Pt (c : H.Ctx) (g : HFunc) (X : List Nat) (b k : Nat) (e : HEnv) (iv : Option Nat) (n : Nat) : Prop where
   hP : hPre g = true
   hroot : ∃ e₀, g.dom.idom.find? e₀ = none ∧ g.dom.Anc e₀ b
-  hd : DefPoint (addrSpec c X) g b k e
+  hd : ∃ st, DefPoint (addrSpec c X) g b k e st
   hX : IntVars X e
   hiv : ∀ i, iv = some i → e[i]? = some (.int 256 n)
 
@@ -351,7 +352,8 @@ theorem Pt.def_at (pt : Pt c g X b k e iv n) {x : Nat} (hx : DomAt g.skel g.dom 
     (∀ y, Operand.var y ∈ i.ops → DomAt g.skel g.dom b k y) ∧ ∃ w, e[x]? = some w ∧ valInst c.structs e i = some w := by
   obtain ⟨ba, ka, blk, s, ty, hbl, hsl, hdst, rfl⟩ := defInst_spec pt.hP hdi
   have hsupp : (addrSpec c X).supp s = true := by simp [addrSpec, suppStmt, hdst, hs]
-  obtain ⟨hopd, w, hw, hv⟩ := pt.hd ba ka blk s hbl hsl hsupp x (by simp [hdst]) hx
+  obtain ⟨st, hd⟩ := pt.hd
+  obtain ⟨hopd, w, hw, hv⟩ := hd ba ka blk s hbl hsl hsupp x (by simp [hdst]) hx
   obtain ⟨e₀, hroot, hre⟩ := pt.hroot
   have hSa : StmtAt g.skel ba ka x := stmtAt_of_hblock hbl hsl (by simp [hdst])
   exact ⟨fun y hy => AliasGen.domAt_after (uniqueDefs_of pt.hP) hroot hre hSa hx (.inr (hopd _ hy y rfl)), w, hw, hv⟩

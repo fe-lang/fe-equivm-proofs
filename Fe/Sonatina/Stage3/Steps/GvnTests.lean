@@ -2,7 +2,7 @@ import Fe.Sonatina.Stage3.Steps.Gvn
 import Fe.Sonatina.H.Parse
 
 /-!
-# Tests of the check of `gvn_rewrite`, the state-free classes (`Stage3/Steps/Gvn.lean`, `s3/gvn`)
+# Tests of the check of `gvn_rewrite`: the state-free classes and the pure instructions (`Stage3/Steps/Gvn.lean`, `s3/gvn`)
 
 `Gvn.checkFunc structs globals syms f f'` on hand-written pairs in the IR text syntax: `f` is the function before the step, `f'` after
 it.  Each accepted pair is accepted by `checkFunc` and by `whyFunc`, each refused one refused by both, for the reason `whyFunc` names.
@@ -16,10 +16,18 @@ copies; a step that changes nothing.
 
 Refused: a representative that does not dominate (sibling blocks; in a block that does not dominate the removed definition; defined after
 the removed definition; defined after the use); a `gep` with another index, another base, another type of base; a `sym_addr` of another
-symbol, and of a symbol the check is not given; `add` instead of `gep`; a `gep` with a variable index; a `gep` H may be stuck at; a
-use left unreplaced (the output is the input minus the statement); a use replaced by another value, by a parameter, by a value of another
-instruction; two different replacements for one value; an extra change elsewhere (an operand changed, a dead statement removed, a
-statement or a phi added, a phi removed, a block removed).
+symbol, and of a symbol the check is not given; a `gep` with a variable index; a `gep` H may be stuck at; a use left unreplaced (the
+output is the input minus the statement); a use replaced by another value, by a parameter, by a value of another instruction; two
+different replacements for one value; an extra change elsewhere (an operand changed, a dead `mload` removed, a statement or a phi added,
+a phi removed, a block removed).
+
+Stage G2, the pure instructions of one value (`Gvn.pureOne`), each condition of `aliasesOkSt`: accepted, two `add`s of an `i256` (which
+may hold a pointer); an `is_zero` of an `i256` parameter in a dominated block; an `is_zero` of a `ptr_to_int` whose representative is
+separated from it by an `evm_malloc` (the state changes between them: `DefSpec.stab`); `lt`, `sub`, `evm_signextend`, a `bitcast` of a
+pointer; a chain (a merged `sub` reading a merged `add`); a `gep` and an `add` merged in one step; a dead pure statement removed with no
+entry.  Refused: `sub` with its operands swapped; `lt a b` for `gt b a`; an `add` with the operands swapped (no commutative rule); an
+immediate of another width; a representative that is an `mload`, an `evm_gas`, a call, a `clz` (it reads the fork), a two-result
+`uaddo`; a representative that does not dominate; one of another result type; a value replaced by an immediate (R-const is not in G2).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.Gvn.Tests
@@ -201,9 +209,6 @@ def phiOut : String := branch g5 "" "" "v8.*i256 = phi (v5 block1) (v5 block2);\
 -- the symbol is one the check is not given
 #guard rejects "does not declare" (one "v5.i256 = sym_addr $a;\nv6.i256 = sym_addr $a;\nv7.i256 = add v5 v6;\nreturn v7;")
   (one "v5.i256 = sym_addr $a;\nv7.i256 = add v5 v5;\nreturn v7;")
--- `add` instead of `gep`: not a class
-#guard rejects "an arithmetic instruction" (one "v5.i256 = add v2 v2;\nv6.i256 = add v2 v2;\nv7.i256 = add v6 v6;\nreturn v7;")
-  (one "v5.i256 = add v2 v2;\nv7.i256 = add v5 v5;\nreturn v7;")
 -- a `gep` with a variable index
 #guard rejects "a gep with a variable index"
   (one "v5.*i256 = gep v0 0.i64 v1;\nv6.*i256 = gep v0 0.i64 v1;\nv7.i256 = mload v6 i256;\nreturn v7;")
@@ -238,11 +243,11 @@ def phiOut : String := branch g5 "" "" "v8.*i256 = phi (v5 block1) (v5 block2);\
   (one (g5 ++ "\n" ++ use5 ++ "\nv14.i256 = sub v7 v2;\nreturn v14;"))
 #guard rejects "not the input with the aliases" (one (g5 ++ "\n" ++ use5 ++ "\nv14.i256 = add v7 v2;\nreturn v14;"))
   (one (g5 ++ "\n" ++ use5 ++ "\nv14.i256 = sub v7 v2;\nreturn v14;"))
--- a dead statement removed next to a correct step, and alone
-#guard rejects "removed and is an arithmetic instruction"
-  (one (g5 ++ "\n" ++ g6 ++ "\n" ++ use6 ++ "\nv14.i256 = add v2 v2;\nreturn v7;")) (one (g5 ++ "\n" ++ use5 ++ "\nreturn v7;"))
-#guard rejects "removed and is an arithmetic instruction"
-  (one (g5 ++ "\n" ++ use5 ++ "\nv14.i256 = add v2 v2;\nreturn v7;")) (one (g5 ++ "\n" ++ use5 ++ "\nreturn v7;"))
+-- a dead `mload` removed next to a correct step, and alone (not a class)
+#guard rejects "removed and is an mload"
+  (one (g5 ++ "\n" ++ g6 ++ "\n" ++ use6 ++ "\nv14.i256 = mload v13 i256;\nreturn v7;")) (one (g5 ++ "\n" ++ use5 ++ "\nreturn v7;"))
+#guard rejects "removed and is an mload"
+  (one (g5 ++ "\n" ++ use5 ++ "\nv14.i256 = mload v13 i256;\nreturn v7;")) (one (g5 ++ "\n" ++ use5 ++ "\nreturn v7;"))
 -- a dead `gep` removed alone is not an alias, and is accepted (nothing reads it)
 #guard accepts (one (g5 ++ "\n" ++ g6 ++ "\n" ++ use5 ++ "\nreturn v7;")) (one (g5 ++ "\n" ++ use5 ++ "\nreturn v7;"))
 -- a statement added
@@ -258,5 +263,80 @@ def phiOut : String := branch g5 "" "" "v8.*i256 = phi (v5 block1) (v5 block2);\
 #guard rejects "the terminator differs" (one (g5 ++ "\n" ++ g6 ++ "\n" ++ use6 ++ "\nreturn v7;")) (one (g5 ++ "\n" ++ use5 ++ "\nreturn v2;"))
 -- the input is not in strict SSA form (a use before the definition)
 #guard rejects "strict SSA" (one (use6 ++ "\n" ++ g6 ++ "\n" ++ ret7)) (one (use6 ++ "\n" ++ g6 ++ "\n" ++ ret7))
+
+/-! ## G2: the pure instructions of one value -/
+
+def a5 : String := "v5.i256 = add v2 v2;"
+def a6 : String := "v6.i256 = add v2 v2;"
+
+-- two identical `add`s of an `i256`: the second removed, its use replaced
+#guard acceptsMut (one (a5 ++ "\n" ++ a6 ++ "\nv7.i256 = mul v6 v6;\nreturn v7;")) (one (a5 ++ "\nv7.i256 = mul v5 v5;\nreturn v7;"))
+  [("mul v5 v5", "mul v5 v6"), ("mul v5 v5", "mul v5 v2"), ("add v2 v2", "add v2 3.i256"), ("v5.i256 = add", "v15.i256 = add")]
+-- an `is_zero` of an `i256` parameter, the removed one in a dominated block
+#guard acceptsMut (two "v5.i1 = is_zero v2;" "v6.i1 = is_zero v2;\nv7.i256 = zext v6 i256;\nreturn v7;")
+  (two "v5.i1 = is_zero v2;" "v7.i256 = zext v5 i256;\nreturn v7;")
+  [("zext v5", "zext v11"), ("is_zero v2", "is_zero 0.i256")]
+-- an `is_zero` of a `ptr_to_int` (a pointer's word), the representative before an `evm_malloc`, the removed one after it: the state
+-- changes between them, and the word of the pointer does not
+def mallocIn : String := "v5.i256 = ptr_to_int v0 i256;\nv6.i1 = is_zero v5;\nv8.*i256 = evm_malloc 32.i256;\nv9.i1 = is_zero v5;\n" ++
+  "v10.i1 = and v6 v9;\nv7.i256 = zext v10 i256;\nreturn v7;"
+def mallocOut : String := "v5.i256 = ptr_to_int v0 i256;\nv6.i1 = is_zero v5;\nv8.*i256 = evm_malloc 32.i256;\n" ++
+  "v10.i1 = and v6 v6;\nv7.i256 = zext v10 i256;\nreturn v7;"
+#guard acceptsMut (one mallocIn) (one mallocOut) [("and v6 v6", "and v6 v11"), ("ptr_to_int v0", "ptr_to_int v13")]
+-- a comparison, a `sub`, an `evm_signextend` of `i256`s
+#guard accepts (one "v5.i1 = lt v2 32.i256;\nv6.i1 = lt v2 32.i256;\nv7.i256 = zext v6 i256;\nreturn v7;")
+  (one "v5.i1 = lt v2 32.i256;\nv7.i256 = zext v5 i256;\nreturn v7;")
+#guard accepts (one "v5.i256 = sub v2 32.i256;\nv6.i256 = sub v2 32.i256;\nv7.i256 = mul v5 v6;\nreturn v7;")
+  (one "v5.i256 = sub v2 32.i256;\nv7.i256 = mul v5 v5;\nreturn v7;")
+#guard accepts (one "v5.i256 = evm_signextend 0.i256 v2;\nv6.i256 = evm_signextend 0.i256 v2;\nv7.i256 = mul v5 v6;\nreturn v7;")
+  (one "v5.i256 = evm_signextend 0.i256 v2;\nv7.i256 = mul v5 v5;\nreturn v7;")
+-- a `bitcast` of a pointer (it stays a pointer), used by an `mload`
+#guard accepts (one "v5.*i256 = bitcast v0 *i256;\nv6.*i256 = bitcast v0 *i256;\nv7.i256 = mload v6 i256;\nreturn v7;")
+  (one "v5.*i256 = bitcast v0 *i256;\nv7.i256 = mload v5 i256;\nreturn v7;")
+-- a chain: a merged `sub` reads a merged `add`
+#guard acceptsMut (one (a5 ++ "\n" ++ a6 ++ "\nv8.i256 = sub v5 v2;\nv9.i256 = sub v6 v2;\nv7.i256 = mul v9 v9;\nreturn v7;"))
+  (one (a5 ++ "\nv8.i256 = sub v5 v2;\nv7.i256 = mul v8 v8;\nreturn v7;"))
+  [("mul v8 v8", "mul v5 v5"), ("sub v5 v2", "sub v2 v5")]
+-- a `gep` and an `add` merged in one step
+#guard accepts (one (g5 ++ "\n" ++ g6 ++ "\nv14.i256 = add v2 v2;\nv15.i256 = add v2 v2;\nv8.i256 = mload v6 i256;\n" ++
+    "v7.i256 = add v8 v15;\nreturn v7;"))
+  (one (g5 ++ "\nv14.i256 = add v2 v2;\nv8.i256 = mload v5 i256;\nv7.i256 = add v8 v14;\nreturn v7;"))
+-- a dead pure statement removed, with no entry
+#guard accepts (one (g5 ++ "\n" ++ use5 ++ "\nv14.i256 = add v2 v2;\nreturn v7;")) (one (g5 ++ "\n" ++ use5 ++ "\nreturn v7;"))
+
+-- `sub` with its operands swapped
+#guard rejects "not the same instruction" (one "v5.i256 = sub v2 7.i256;\nv6.i256 = sub 7.i256 v2;\nv7.i256 = mul v6 v6;\nreturn v7;")
+  (one "v5.i256 = sub v2 7.i256;\nv7.i256 = mul v5 v5;\nreturn v7;")
+-- `lt a b` for `gt b a`
+#guard rejects "not the same instruction" (one "v5.i1 = lt v2 7.i256;\nv6.i1 = gt 7.i256 v2;\nv7.i256 = zext v6 i256;\nreturn v7;")
+  (one "v5.i1 = lt v2 7.i256;\nv7.i256 = zext v5 i256;\nreturn v7;")
+-- an `add` with its operands swapped: no commutative rule
+#guard rejects "not the same instruction" (one "v5.i256 = add v2 7.i256;\nv6.i256 = add 7.i256 v2;\nv7.i256 = mul v6 v6;\nreturn v7;")
+  (one "v5.i256 = add v2 7.i256;\nv7.i256 = mul v5 v5;\nreturn v7;")
+-- an immediate of another width
+#guard rejects "not the same instruction" (one "v5.i256 = add v2 7.i256;\nv6.i256 = add v2 7.i64;\nv7.i256 = mul v6 v6;\nreturn v7;")
+  (one "v5.i256 = add v2 7.i256;\nv7.i256 = mul v5 v5;\nreturn v7;")
+-- the representative is an `mload`, an `evm_gas`, a call, a `clz`: not pure of one value
+#guard rejects "is an mload" (one "v5.i256 = mload v0 i256;\nv6.i256 = mload v0 i256;\nv7.i256 = mul v6 v6;\nreturn v7;")
+  (one "v5.i256 = mload v0 i256;\nv7.i256 = mul v5 v5;\nreturn v7;")
+#guard rejects "is an evm instruction" (one "v5.i256 = evm_gas;\nv6.i256 = evm_gas;\nv7.i256 = mul v6 v6;\nreturn v7;")
+  (one "v5.i256 = evm_gas;\nv7.i256 = mul v5 v5;\nreturn v7;")
+#guard rejects "is a call"
+  (one "v5.i256 = call %f v0 v1 v2 v11 v12 v13;\nv6.i256 = call %f v0 v1 v2 v11 v12 v13;\nv7.i256 = mul v6 v6;\nreturn v7;")
+  (one "v5.i256 = call %f v0 v1 v2 v11 v12 v13;\nv7.i256 = mul v5 v5;\nreturn v7;")
+#guard rejects "is another instruction" (one "v5.i256 = clz v2;\nv6.i256 = clz v2;\nv7.i256 = mul v6 v6;\nreturn v7;")
+  (one "v5.i256 = clz v2;\nv7.i256 = mul v5 v5;\nreturn v7;")
+-- a two-result `uaddo`
+#guard rejects "not exactly one result"
+  (one "(v5.i256, v8.i1) = uaddo v2 v2;\n(v6.i256, v9.i1) = uaddo v2 v2;\nv7.i256 = mul v6 v6;\nreturn v7;")
+  (one "(v5.i256, v8.i1) = uaddo v2 v2;\nv7.i256 = mul v5 v5;\nreturn v7;")
+-- a representative that does not dominate (sibling blocks)
+#guard rejects "not in scope" (branch "" a5 (a6 ++ "\nv7.i256 = mul v6 v6;") ret2) (branch "" a5 "v7.i256 = mul v5 v5;" ret2)
+-- a representative of another result type
+#guard rejects "not the same instruction" (one "v5.i64 = add v2 v2;\nv6.i256 = add v2 v2;\nv7.i256 = mul v6 v6;\nreturn v7;")
+  (one "v5.i64 = add v2 v2;\nv7.i256 = mul v5 v5;\nreturn v7;")
+-- a value replaced by an immediate (a fold; R-const is not in G2)
+#guard rejects "replaced by an immediate" (one "v6.i256 = add 2.i256 3.i256;\nv7.i256 = mul v6 v6;\nreturn v7;")
+  (one "v7.i256 = mul 5.i256 5.i256;\nreturn v7;")
 
 end Fe.Sonatina.Stage3.Place.Gvn.Tests

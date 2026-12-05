@@ -6,8 +6,9 @@ import Fe.Sonatina.Stage3.Steps.Gvn
 `add_if_negative` of `Precompiles/Ecrecover` (corpus v21 `feproofs/O1`, the runtime section, place 47), before and after its `gvn_rewrite`
 step, as the handover reader reads them: the step merges one `gep` of a variable base with immediate indices into an earlier identical
 one and renames the uses.  `gvn_check` is the checker decided by the kernel (the section's struct types and globals, and the symbols the
-section declares); `gvn_funcSim` is what `checkFunc_sound` gives from it, for every context that has that module's structs and globals and
-declares those symbols at addresses below `2 ^ 256`, with no other hypothesis: no loop, calldata or code condition.
+section declares); `gvn_funcSim` is what `checkFunc_sound` gives from it (at `Rel.eqSubV`, for the calls that keep pointers valid), for
+every context that has that module's structs and globals and declares those symbols at addresses below `2 ^ 256`, with no other
+hypothesis: no loop, calldata or code condition.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.Gvn.Kernel
@@ -822,7 +823,7 @@ def gvnPost : HFunc :=
 theorem gvn_check : checkFunc structs globals syms gvnPre gvnPost = true := by decide +kernel
 
 theorem gvn_funcSim (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) (hg : c.globals = globals)
-    (hs : AdceH.SymsDeclared c syms) : FuncSim (HLang c I) (Rel.eqSub (HLang c I)) gvnPost gvnPre :=
+    (hs : AdceH.SymsDeclared c syms) : FuncSimV c I gvnPost gvnPre :=
   checkFunc_sound gvn_check c I hc hg hs
 
 -- the other way round is no refinement the check accepts (the output defines a statement the input lacks)

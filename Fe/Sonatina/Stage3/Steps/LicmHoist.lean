@@ -241,7 +241,7 @@ theorem hoistSupp_spec {D : List (Nat × Ty)} {s : HStmt} (h : hoistSupp D s = t
     declared narrower than 256 bits reads an integer, whose word is its number whatever the state. -/
 def hoistSpec (c : H.Ctx) (g : HFunc) : DefSpec c where
   supp s := hoistSupp (Cfg.declsOf g) s
-  val s e := hoistVal c e s.inst
+  val s e _ := hoistVal c e s.inst
   Q e := EnvFits c.structs g e
   single {s} h := (hoistSupp_spec h).1
   run {I e st st' s vals} h hQ hs := by
@@ -258,7 +258,8 @@ def hoistSpec (c : H.Ctx) (g : HFunc) : DefSpec c where
     | alloca hs' => rw [hs'] at hc; simp [classOk] at hc
     | objAlloc hs' => rw [hs'] at hc; simp [classOk] at hc
     | malloc hs' => rw [hs'] at hc; simp [classOk] at hc
-  agree {s e e'} h hn := hoistVal_agree (hoistSupp_spec h).2 hn
+  agree {s e e' _} h hn := hoistVal_agree (hoistSupp_spec h).2 hn
+  stab _ _ _ := rfl
 
 /-! ## The moves -/
 
@@ -294,17 +295,19 @@ def hoistAdd (g : HFunc) (ms : List Move) : HFunc :=
 
 /-! ## The check -/
 
-/-- The entry `w ↦ var v` of the aliases `L` is well formed in `g`: a statement `sw` defines `w` alone, is of the three classes, and
-    has `v` in scope (`v` is defined before it, in the same block or in a dominating one); a statement `sv` defines `v` alone, at
-    the type of `w`, is `sw` with its operands read through `L`, and is of the three classes. -/
-def entryOk (g : HFunc) (L : List (Nat × Operand)) (w v : Nat) : Bool :=
+/-- The entry `w ↦ var v` of the aliases `L` is well formed in `g` for the instructions `cls` accepts: a statement `sw` defines `w`
+    alone, is of `cls`, and has `v` in scope (`v` is defined before it, in the same block or in a dominating one); a statement `sv`
+    defines `v` alone, at the type of `w`, is `sw` with its operands read through `L`, and is of `cls`. -/
+def entryOkBy (cls : HInst → Bool) (g : HFunc) (L : List (Nat × Operand)) (w v : Nat) : Bool :=
   g.blocks.any fun b => b.body.zipIdx.any fun q => match q.1.dsts with
     | [(w', ty)] =>
-      w' == w && classOk (Cfg.declsOf g) q.1.inst && useOk (Steps.defsOf g.skel) g.dom b.id q.2 (.var v) &&
+      w' == w && cls q.1.inst && useOk (Steps.defsOf g.skel) g.dom b.id q.2 (.var v) &&
         g.blocks.any fun b' => b'.body.any fun sv =>
-          decide (sv.dsts = [(v, ty)]) && decide (sv.inst = q.1.inst.mapOps (aliasOp L)) &&
-            classOk (Cfg.declsOf g) sv.inst
+          decide (sv.dsts = [(v, ty)]) && decide (sv.inst = q.1.inst.mapOps (aliasOp L)) && cls sv.inst
     | _ => false
+
+/-- `entryOkBy` for the three classes. -/
+def entryOk (g : HFunc) (L : List (Nat × Operand)) (w v : Nat) : Bool := entryOkBy (classOk (Cfg.declsOf g)) g L w v
 
 /-- The aliases `L` of `g` replace a value by a value of the same instruction, in scope where it is defined: `g` is in strict SSA
     form and every entry is `w ↦ var v` with `entryOk`.  The check of the alias half of a hoist (`hoistCheck`) and of `gvn`. -/
@@ -349,17 +352,20 @@ def whyHoist (g : HFunc) (ms : List Move) : Option String :=
         else none
       | _ => some "a moved statement has not exactly one result"
 
-/-- The entry `w ↦ var v` is well formed in `g1`, as `entryOk` reads it. -/
-def EntryWf (g1 : HFunc) (L : List (Nat × Operand)) (w v : Nat) : Prop :=
+/-- The entry `w ↦ var v` is well formed in `g1`, as `entryOkBy cls` reads it. -/
+def EntryWfBy (cls : HInst → Bool) (g1 : HFunc) (L : List (Nat × Operand)) (w v : Nat) : Prop :=
   ∃ (b k : Nat) (blk : HBlock) (sw : HStmt) (bv kv : Nat) (blkv : HBlock) (sv : HStmt) (ty : Ty),
-    g1.block? b = some blk ∧ blk.body[k]? = some sw ∧ sw.dsts = [(w, ty)] ∧ classOk (Cfg.declsOf g1) sw.inst = true ∧
+    g1.block? b = some blk ∧ blk.body[k]? = some sw ∧ sw.dsts = [(w, ty)] ∧ cls sw.inst = true ∧
     DomAt g1.skel g1.dom b k v ∧
     g1.block? bv = some blkv ∧ blkv.body[kv]? = some sv ∧ sv.dsts = [(v, ty)] ∧ sv.inst = sw.inst.mapOps (aliasOp L) ∧
-    classOk (Cfg.declsOf g1) sv.inst = true
+    cls sv.inst = true
 
-theorem entryWf_of_entryOk {g1 : HFunc} (hP : hPre g1 = true) {L : List (Nat × Operand)} {w v : Nat}
-    (h : entryOk g1 L w v = true) : EntryWf g1 L w v := by
-  unfold entryOk at h
+/-- `EntryWfBy` for the three classes, as `entryOk` reads it. -/
+def EntryWf (g1 : HFunc) (L : List (Nat × Operand)) (w v : Nat) : Prop := EntryWfBy (classOk (Cfg.declsOf g1)) g1 L w v
+
+theorem entryWfBy_of_entryOkBy {cls : HInst → Bool} {g1 : HFunc} (hP : hPre g1 = true) {L : List (Nat × Operand)}
+    {w v : Nat} (h : entryOkBy cls g1 L w v = true) : EntryWfBy cls g1 L w v := by
+  unfold entryOkBy at h
   obtain ⟨b, hbm, h1⟩ := List.any_eq_true.mp h
   obtain ⟨⟨sw, k⟩, hsk, h2⟩ := List.any_eq_true.mp h1
   have hsw : b.body[k]? = some sw := List.mem_zipIdx_iff_getElem?.mp hsk
@@ -374,6 +380,16 @@ theorem entryWf_of_entryOk {g1 : HFunc} (hP : hPre g1 = true) {L : List (Nat × 
     exact ⟨b.id, k, b, sw, b'.id, kv, b', sv, ty, hblock?_of_mem hP hbm, hsw, by rw [hd, hw], hc,
       Steps.useOk_sound (hPre_ids hP) hu, hblock?_of_mem hP hb'm, hkv, h5.1.1, h5.1.2, h5.2⟩
   · cases h2
+
+theorem entryWf_of_entryOk {g1 : HFunc} (hP : hPre g1 = true) {L : List (Nat × Operand)} {w v : Nat}
+    (h : entryOk g1 L w v = true) : EntryWf g1 L w v :=
+  entryWfBy_of_entryOkBy hP h
+
+/-- A well formed entry is located at the statement that defines it. -/
+theorem EntryWfBy.defLocated {cls : HInst → Bool} {g1 : HFunc} {L : List (Nat × Operand)} {w v : Nat}
+    (h : EntryWfBy cls g1 L w v) : AliasGen.DefLocated g1 w (.var v) := by
+  obtain ⟨b, k, blk, sw, -, -, -, -, _, hb, hs, hd, -, hdom, -⟩ := h
+  exact ⟨b, k, blk, sw, hb, hs, by simp [hd], fun x hx => by cases hx; exact hdom⟩
 
 /-- Each entry of `L` is `w ↦ var v` with `v` well formed in `g1`. -/
 def AliasWf (g1 : HFunc) (L : List (Nat × Operand)) : Prop :=
@@ -396,19 +412,18 @@ section sim
 variable {c : H.Ctx} {I : ExecutionEnv} {g1 : HFunc} {L : List (Nat × Operand)}
 
 theorem AliasWf.locatedDef (hW : AliasWf g1 L) : LocatedDef g1 L := fun w o hl => by
-  obtain ⟨v, rfl, b, k, blk, sw, -, -, -, -, _, hb, hs, hd, -, hdom, -, -, -, -, -⟩ := hW w o hl
-  exact ⟨b, k, blk, sw, hb, hs, by simp [hd], fun x hx => by cases hx; exact hdom⟩
+  obtain ⟨v, rfl, hE⟩ := hW w o hl
+  exact EntryWfBy.defLocated hE
 
-/-- A statement that gives values and defines an aliased id gives its alias's value: the alias is in scope there, defines the
-    value of the same instruction (`val`), and `val` reads the operands through the aliases as it reads them. -/
-theorem hid_hoist (hP : hPre g1 = true) (hW : AliasWf g1 L) {b k : Nat} {blk : HBlock} {s : HStmt}
-    (hb : g1.block? b = some blk) (hr : (g1.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
-    {e : HEnv} {st st' : H.State} {vals : List H.Val} (hα : AliasPoint g1 L b k e)
-    (hd : DefPoint (hoistSpec c g1) g1 b k e) (hfit : EnvFits c.structs g1 e) (hst : HStep c I e st s (.ok vals st')) :
-    ∀ v o, L.lookup v = some o → ∀ j : Nat, (s.dsts[j]?).map (·.1) = some v →
-      ∃ w, vals[j]? = some w ∧ H.evalOp e o = some w := by
-  intro w o hl j hj
-  obtain ⟨v, rfl, bw, kw, blkw, sw, bv, kv, blkv, sv, ty, hbw, hsw, hdw, hcw, hdom, hbv, hsv, hdv, hiv, hcv⟩ := hW w o hl
+/-- A statement that gives values and defines `w`, of an entry `w ↦ var v` well formed for the three classes, gives `v`'s value:
+    `v` is in scope there, defines the value of the same instruction (`val`), and `val` reads the operands through the aliases as
+    it reads them. -/
+theorem hid_entry (hP : hPre g1 = true) (hC : AliasGen.Covered g1 L) {w v : Nat} (hE : EntryWf g1 L w v) {b k : Nat}
+    {blk : HBlock} {s : HStmt} (hb : g1.block? b = some blk) (hr : (g1.dom.reach.find? b).isSome = true)
+    (hs : blk.body[k]? = some s) {e : HEnv} {st st' : H.State} {vals : List H.Val} (hα : AliasPoint g1 L b k e)
+    (hd : DefPoint (hoistSpec c g1) g1 b k e st) (hfit : EnvFits c.structs g1 e) (hst : HStep c I e st s (.ok vals st'))
+    {j : Nat} (hj : (s.dsts[j]?).map (·.1) = some w) : ∃ x, vals[j]? = some x ∧ H.evalOp e (.var v) = some x := by
+  obtain ⟨bw, kw, blkw, sw, bv, kv, blkv, sv, ty, hbw, hsw, hdw, hcw, hdom, hbv, hsv, hdv, hiv, hcv⟩ := hE
   obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hbw hsw (by simp [hdw]) hb hs (mem_of_idx hj)
   obtain rfl : j = 0 := by
     cases j with
@@ -418,7 +433,7 @@ theorem hid_hoist (hP : hPre g1 = true) (hW : AliasWf g1 L) {b k : Nat} {blk : H
   have hsuppw : (hoistSpec c g1).supp s = true := by simp [hoistSpec, hoistSupp, hdw, hcw]
   obtain ⟨-, wv, hev, hval⟩ := hd bv kv blkv sv hbv hsv hsuppv v (by simp [hdv]) hdom
   obtain ⟨w', hw', hvals⟩ := (hoistSpec c g1).run hsuppw hfit hst
-  have hag := AliasGen.stmt_agree hP (hW.locatedDef.covered hP) hb hr hs hα
+  have hag := AliasGen.stmt_agree hP hC hb hr hs hα
   have hv : hoistVal c e sv.inst = hoistVal c e s.inst := by
     rw [hiv]
     exact hoistVal_mapOps hcw hag
@@ -427,6 +442,17 @@ theorem hid_hoist (hP : hPre g1 = true) (hW : AliasWf g1 L) {b k : Nat} {blk : H
   rw [hv, hw''] at hval'
   have hwe : w' = wv := Option.some.inj hval'
   exact ⟨wv, by simp [hvals, hwe], hev⟩
+
+/-- A statement that gives values and defines an aliased id gives its alias's value (`hid_entry`). -/
+theorem hid_hoist (hP : hPre g1 = true) (hW : AliasWf g1 L) {b k : Nat} {blk : HBlock} {s : HStmt}
+    (hb : g1.block? b = some blk) (hr : (g1.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
+    {e : HEnv} {st st' : H.State} {vals : List H.Val} (hα : AliasPoint g1 L b k e)
+    (hd : DefPoint (hoistSpec c g1) g1 b k e st) (hfit : EnvFits c.structs g1 e) (hst : HStep c I e st s (.ok vals st')) :
+    ∀ v o, L.lookup v = some o → ∀ j : Nat, (s.dsts[j]?).map (·.1) = some v →
+      ∃ w, vals[j]? = some w ∧ H.evalOp e o = some w := by
+  intro w o hl j hj
+  obtain ⟨v, rfl, hE⟩ := hW w o hl
+  exact hid_entry hP (hW.locatedDef.covered hP) hE hb hr hs hα hd hfit hst hj
 
 /-- A call defines no aliased id. -/
 theorem hid_call (hP : hPre g1 = true) (hW : AliasWf g1 L) {b k : Nat} {blk : HBlock} {s : HStmt}
@@ -444,27 +470,29 @@ theorem hoistSpec_not_call {s : HStmt} {f : String} {as : List Operand} (hsi : s
   rw [hsi] at this
   simp [classOk] at this
 
-/-- The definitions of the hoistable statements and the declared types along a run: the client of the aliases. -/
+/-- The definitions of the hoistable statements and the declared types along a run: the client of the aliases.  `hoistVal`
+    reads no state, so the definition fact holds at every state. -/
 def client (hP : hPre g1 = true) (hW : AliasWf g1 L) : AliasGen.Client g1 L c I where
-  P b k e := DefPoint (hoistSpec c g1) g1 b k e ∧ EnvFits c.structs g1 e
+  P b k e := (∀ st, DefPoint (hoistSpec c g1) g1 b k e st) ∧ EnvFits c.structs g1 e
   stepOk hb hr hs _ hd hst hbv :=
-    ⟨DefFacts.defPoint_succ hP hb hr hs hd.1 hbv fun hsupp => (hoistSpec c g1).run hsupp hd.2 hst,
+    ⟨fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.1 _) hbv fun hsupp =>
+      let ⟨w, hw, hv⟩ := (hoistSpec c g1).run hsupp hd.2 hst; ⟨w, hw, hv⟩,
       EnvFits.bindVals (declsNodup_of_hPre hP)
         (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2 hbv⟩
   stepCall hb hr hs _ hd hsi hbv :=
-    ⟨DefFacts.defPoint_succ hP hb hr hs hd.1 hbv fun hsupp => (hoistSpec_not_call hsi hsupp).elim,
+    ⟨fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.1 _) hbv fun hsupp => (hoistSpec_not_call hsi hsupp).elim,
       EnvFits.bindVals (declsNodup_of_hPre hP)
         (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2 hbv⟩
   hidStep hb hr hs hα hd hst hbv :=
-    completes_of_idx hP hW.locatedDef.mix hb hr hs hbv (hid_hoist hP hW hb hr hs hα hd.1 hd.2 hst)
+    completes_of_idx hP hW.locatedDef.mix hb hr hs hbv (hid_hoist hP hW hb hr hs hα (hd.1 _) hd.2 hst)
   hidCall hb hr hs _ _ hsi hbv := completes_of_idx hP hW.locatedDef.mix hb hr hs hbv
     fun _ _ hl _ hj => (hid_call hP hW hb hs hsi hl (mem_of_idx hj)).elim
-  Pb e prev _ := DefBlk (hoistSpec c g1) g1 e prev ∧ EnvFits c.structs g1 e
+  Pb e prev _ := (∀ st, DefBlk (hoistSpec c g1) g1 e st prev) ∧ EnvFits c.structs g1 e
   zero hb hi _ hpb he :=
-    ⟨DefFacts.defPoint_zero hP hb hi hpb.1 he,
+    ⟨fun _ => DefFacts.defPoint_zero hP hb hi (hpb.1 _) he,
       EnvFits.enter (declsNodup_of_hPre hP) (List.mem_of_find?_eq_some hb) hpb.2 (by rw [← enter_eq c I]; exact he)⟩
-  edge hb _ _ hd _ := ⟨DefFacts.defPoint_edge hb hd.1, hd.2⟩
-  init _ hbv := ⟨(fun _ hp => by cases hp), EnvFits.entry (I := I) (declsNodup_of_hPre hP) hbv⟩
+  edge hb _ _ hd _ := ⟨fun _ => DefFacts.defPoint_edge hb (hd.1 _), hd.2⟩
+  init _ hbv := ⟨(fun _ _ hp => by cases hp), EnvFits.entry (I := I) (declsNodup_of_hPre hP) hbv⟩
 
 /-- The uses of the aliased ids replaced by their aliases: the same behaviour, for any calls. -/
 theorem aliasSim (hP : hPre g1 = true) (hW : AliasWf g1 L) (c : H.Ctx) (I : ExecutionEnv) :
