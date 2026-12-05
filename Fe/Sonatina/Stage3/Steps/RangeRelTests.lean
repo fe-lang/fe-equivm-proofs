@@ -3,7 +3,7 @@ import Fe.Sonatina.Stage3.Steps.BranchPruneTests
 import Fe.Sonatina.Stage3.Steps.KbAliasTests
 
 /-!
-# Tests of the comparisons decided by a definition, `shl` by an immediate, and `eq`/`ne` at an end of an interval (`s3/rangerel`)
+# Tests of the comparisons decided by a definition, `shl` by an immediate, `eq`/`ne` at an end of an interval, alignment (`s3/rangerel`)
 
 `BranchPrune.checkFuncR [] [] [] f f'` on hand-written pairs in the IR text syntax: each accepted pair is accepted by the checker and by
 `whyFuncR`, each refused one by both.  Each refused pair is one the checker must refuse: the comment gives the values at which the
@@ -16,6 +16,8 @@ branch goes the way the step did not take.
   step of 2 leave no room.
 * `eq`/`ne` (`resultCond`, `Facts.refine`): `x ∈ [1, 255]` and `eq x 1` false give `x ∈ [2, 255]`; an inner point refines nothing; on the
   edge where `eq x 1` is TRUE, `lt x 2` is true; `eq` of disjoint intervals is decided by the claims (also for `known_bits_simplify`).
+* `is_zero (and x m)` with `x` a multiple of `2 ^ t` by its definitions and `m < 2 ^ t` (`RangeRel.decidedAlign`): accepted for
+  `add 32 (shl 5 y)` and `31`, also of a pointer `y`; refused for `add 31`, `m = 32`, `shl 4`, and an address with nothing known.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.BranchPrune.RelTests
@@ -264,5 +266,69 @@ open Fe.Sonatina.Stage3.Place.KbAlias.Tests (preDec postDec)
 #guard KbAlias.Tests.rejects "the terminator differs" [] (preDec "v9.i1 = eq v6 5.i256;") (postDec "" "0.i1")
 -- decided, and replaced by the other constant: `eq v6 2 ^ 64` is false for every size
 #guard KbAlias.Tests.rejects "the terminator differs" [] (preDec "v9.i1 = eq v6 18446744073709551616.i256;") (postDec "" "1.i1")
+
+/-! ## Alignment: `is_zero (and (add 32 (shl 5 y)) 31)` (the shape of `VecContract`'s `from_slice`, corpus v21) -/
+
+/-- `v1 = shl 5 v0`, `v2 = @X@` in `block0`; `v3 = and v2 @M@` and `v4 = is_zero v3` in `block5`, which `block0` dominates. -/
+def align (x m b : String) : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i256 = shl 5.i256 v0;
+        v2.i256 = @X@;
+        jump block5;
+
+    block5:
+        v3.i256 = and v2 @M@;
+        v4.i1 = is_zero v3;
+        @B@
+
+    block1:
+        evm_revert_word 1.i256 1.i256;
+
+    block2:
+        return v2;
+}
+".replace "@X@" x |>.replace "@M@" m |>.replace "@B@" b
+
+def brA : String := "br v4 block2 block1;"
+
+-- `v2 = 32 + 32 v0` is a multiple of 32: `and v2 31` is 0, `is_zero` true
+#guard accepts (align "add 32.i256 v1" "31.i256" brA) (align "add 32.i256 v1" "31.i256" "jump block2;")
+-- the immediate second, the mask first
+#guard accepts (align "add v1 64.i256" "31.i256" brA) (align "add v1 64.i256" "31.i256" "jump block2;")
+#guard accepts ((align "add 32.i256 v1" "31.i256" brA).replace "and v2 31.i256" "and 31.i256 v2")
+  ((align "add 32.i256 v1" "31.i256" "jump block2;").replace "and v2 31.i256" "and 31.i256 v2")
+-- the wrong edge
+#guard refuses (align "add 32.i256 v1" "31.i256" brA) (align "add 32.i256 v1" "31.i256" "jump block1;")
+-- `add 31`: `v0 = 0`, `v2 = 31`, `and 31 31 = 31`, `is_zero` false
+#guard refuses (align "add 31.i256 v1" "31.i256" brA) (align "add 31.i256 v1" "31.i256" "jump block2;")
+-- `m = 32` is not below `2 ^ 5`: `v0 = 0`, `v2 = 32`, `and 32 32 = 32`
+#guard refuses (align "add 32.i256 v1" "32.i256" brA) (align "add 32.i256 v1" "32.i256" "jump block2;")
+-- `shl 4`: `v0 = 1`, `v2 = 32 + 16 = 48`, `and 48 31 = 16`
+#guard refuses ((align "add 32.i256 v1" "31.i256" brA).replace "shl 5.i256" "shl 4.i256")
+  ((align "add 32.i256 v1" "31.i256" "jump block2;").replace "shl 5.i256" "shl 4.i256")
+
+/-- A pointer: `v1 = ptr_to_int v0` keeps it in H; `@X@` defines `v2` from it. -/
+def alignPtr (x : String) (b : String) : String := "
+func private %f(v0.*i256) -> i256 {
+    block0:
+        v1.i256 = ptr_to_int v0 i256;
+        v2.i256 = @X@;
+        v3.i256 = and v2 31.i256;
+        v4.i1 = is_zero v3;
+        @B@
+
+    block1:
+        evm_revert_word 1.i256 1.i256;
+
+    block2:
+        return v2;
+}
+".replace "@X@" x |>.replace "@B@" b
+
+-- nothing is known of an address: `v0 = ptr 0 1` at address 64 has the word 65, `v2 = 97`, `and 97 31 = 1`
+#guard refuses (alignPtr "add 32.i256 v1" brA) (alignPtr "add 32.i256 v1" "jump block2;")
+-- `shl 5` of a pointer is the integer `32 · word`, a multiple of 32 whatever the address
+#guard accepts (alignPtr "shl 5.i256 v1" brA) (alignPtr "shl 5.i256 v1" "jump block2;")
 
 end Fe.Sonatina.Stage3.Place.BranchPrune.RelTests

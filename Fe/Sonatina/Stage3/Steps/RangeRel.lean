@@ -26,7 +26,7 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cf
 open Fe.Sonatina.Steps (DomAt)
 open Fe.Sonatina.Stage3.Place.DefFacts (DefPoint)
 open Fe.Sonatina.Stage3.Place.Gvn (pureSpec pureSupp pureVal pureVal_bin)
-open Fe.Sonatina.Stage3.Place.MemLeg (hblock?_of_mem ops_domAt)
+open Fe.Sonatina.Stage3.Place.MemLeg (hblock?_of_mem ops_domAt stmtAt_of_hblock)
 
 /-! ## The definitions -/
 
@@ -358,5 +358,272 @@ theorem decidedRel_ne_call {f : HFunc} {F FW : RangeH.Facts} {s : HStmt} {v : Na
   obtain ⟨ty, op, p, q, hsd, hsi', hor⟩ := decidedRel_dsts h
   rw [hsi] at hsi'
   cases hsi'
+
+/-! ## Alignment: a mask below `2 ^ t` of a multiple of `2 ^ t`
+
+`v = is_zero a` with `a = and x m` is true when `x`'s word is a multiple of `2 ^ t` and `m < 2 ^ t`.  `tzOf f n x` is such a `t` by the
+definitions (`n` levels): an immediate's trailing zero bits, `shl k y` adds `k` to `y`'s, `add c y` with an immediate `c` keeps the fewer.
+Anything else (a parameter, a phi, a load, a call, a pointer) has none: nothing is assumed about the addresses of the blocks. -/
+
+/-- At most `n` trailing zero bits of `c` (`n` for `0`): `2 ^ tzNat n c` divides `c`. -/
+def tzNat : Nat → Nat → Nat
+  | 0, _ => 0
+  | n + 1, c => if c % 2 = 0 then tzNat n (c / 2) + 1 else 0
+
+theorem tzNat_dvd : ∀ n c, 2 ^ tzNat n c ∣ c
+  | 0, c => by simp [tzNat]
+  | n + 1, c => by
+    unfold tzNat
+    split
+    · obtain ⟨q, hq⟩ := tzNat_dvd n (c / 2)
+      refine ⟨q, ?_⟩
+      have h2 : 2 ^ tzNat n (c / 2) * 2 * q = 2 * (2 ^ tzNat n (c / 2) * q) := by ring
+      rw [Nat.pow_succ, h2, ← hq]
+      omega
+    · simp
+
+theorem tzNat_le : ∀ n c, tzNat n c ≤ n
+  | 0, c => by simp [tzNat]
+  | n + 1, c => by
+    unfold tzNat
+    split
+    · have := tzNat_le n (c / 2)
+      omega
+    · omega
+
+/-- The known low zero bits of the result of `s` from those of its operands (`tz`): `shl k y` with an immediate `k`, and `add c y`,
+    `add x c` with an immediate `c`. -/
+def tzStmt (tz : Operand → Nat) (s : HStmt) : Nat :=
+  match s.dsts, s.inst with
+  | [_], .base (.bin .shl (.imm 256 k) y) => if k < 256 then min 256 (k + tz y) else 256
+  | [_], .base (.bin .add (.imm 256 c) y) => min (tzNat 256 c) (tz y)
+  | [_], .base (.bin .add (.var x) (.imm 256 c)) => min (tzNat 256 c) (tz (.var x))
+  | _, _ => 0
+
+/-- Known low zero bits of the word of `o` by the definitions of `f`, `n` levels. -/
+def tzOf (f : HFunc) : Nat → Operand → Nat
+  | 0, _ => 0
+  | _ + 1, .imm 256 c => tzNat 256 c
+  | _ + 1, .imm _ _ => 0
+  | n + 1, .var x =>
+    match defOf f x with
+    | some (_, _, s) => tzStmt (tzOf f n) s
+    | none => 0
+
+/-- The levels `tzOf` follows. -/
+def tzDepth : Nat := 8
+
+/-- `a` is `and x m` (either order) with `m` an immediate below `2 ^ t`, `t` the known low zero bits of `x`: its word is 0. -/
+def alignedZero (f : HFunc) (a : Nat) : Bool :=
+  match defOf f a with
+  | some (_, _, s) => match s.dsts, s.inst with
+    | [_], .base (.bin .and x (.imm 256 m)) => decide (m < 2 ^ tzOf f tzDepth x)
+    | [_], .base (.bin .and (.imm 256 m) x) => decide (m < 2 ^ tzOf f tzDepth x)
+    | _, _ => false
+  | none => false
+
+/-- `v = is_zero a` where `a` is a mask below the known low zero bits of its operand: true. -/
+def decidedAlign (f : HFunc) (s : HStmt) (v : Nat) : Option Bool :=
+  match s.dsts, s.inst with
+  | [(v', _)], .base (.isZero (.var a)) => if v' = v ∧ alignedZero f a = true then some true else none
+  | _, _ => none
+
+theorem decidedAlign_spec {f : HFunc} {s : HStmt} {v : Nat} {bb : Bool} (h : decidedAlign f s v = some bb) :
+    ∃ ty a, s.dsts = [(v, ty)] ∧ s.inst = .base (.isZero (.var a)) ∧ alignedZero f a = true ∧ bb = true := by
+  unfold decidedAlign at h
+  split at h
+  · rename_i v' ty a hsd hsi
+    split at h
+    · rename_i hc
+      obtain ⟨rfl, hz⟩ := hc
+      cases h
+      exact ⟨ty, a, hsd, hsi, hz, rfl⟩
+    · cases h
+  · cases h
+
+theorem decidedAlign_ne_call {f : HFunc} {s : HStmt} {v : Nat} {bb : Bool} (h : decidedAlign f s v = some bb) {g : String}
+    {as : List Operand} (hsi : s.inst = .base (.call g as)) : False := by
+  obtain ⟨ty, a, hsd, hsi', hz, hb⟩ := decidedAlign_spec h
+  rw [hsi] at hsi'
+  cases hsi'
+
+/-- `2 ^ t` divides the remainder by `2 ^ 256` of a multiple of `2 ^ t`, for `t ≤ 256`. -/
+theorem dvd_mod256 {t n : Nat} (ht : t ≤ 256) (h : 2 ^ t ∣ n) : 2 ^ t ∣ n % 2 ^ 256 :=
+  (Nat.dvd_mod_iff (Nat.pow_dvd_pow 2 ht)).2 h
+
+/-- A multiple of `2 ^ t` and a mask below `2 ^ t` have no bit in common. -/
+theorem and_eq_zero_of_dvd {t w m : Nat} (hw : 2 ^ t ∣ w) (hm : m < 2 ^ t) : w &&& m = 0 := by
+  have h1 : m &&& (2 ^ t - 1) = m := Nat.and_two_pow_sub_one_of_lt_two_pow hm
+  have h2 : w &&& (2 ^ t - 1) = 0 := by
+    rw [Nat.and_two_pow_sub_one_eq_mod]
+    exact Nat.mod_eq_zero_of_dvd hw
+  rw [← h1, Nat.and_comm m, ← Nat.and_assoc, h2, Nat.zero_and]
+
+/-- What `tzStmt` says of the value of a statement, from what its operands' words are multiples of. -/
+theorem tzStmt_dvd {c : H.Ctx} {e : HEnv} {st : H.State} {s : HStmt} {X : H.Val} {tz : Operand → Nat}
+    (hv : pureSupp s = true → pureVal c e st s.inst = some X)
+    (hop : pureSupp s = true → ∀ y, y ∈ s.inst.ops → ∀ Y, H.evalOp e y = some Y → Y.bits = 256 → 2 ^ tz y ∣ st.word Y) :
+    2 ^ tzStmt tz s ∣ st.word X := by
+  unfold tzStmt
+  split
+  · rename_i d k y hsd hsi
+    have hsupp : pureSupp s = true := by simp [pureSupp, hsd, hsi, Gvn.pureOne]
+    have hv' := hv hsupp
+    rw [hsi] at hv'
+    obtain ⟨A, Y, hA, -, hY, hbin⟩ := pureVal_bin hv'
+    obtain rfl : A = .int 256 k := by simpa [H.evalOp] using hA.symm
+    have hYb : Y.bits = 256 := (binVal_bits hbin).symm
+    obtain ⟨-, hw⟩ := RangeH.binVal_word rfl hYb hbin
+    have ih := hop hsupp y (by simp [hsi, H.HInst.ops, Inst.args]) Y hY hYb
+    have h2 : st.word (H.Val.int 256 k) = k := rfl
+    rw [hw, h2]
+    split
+    · rename_i hk
+      have hlt : ¬ k ≥ 256 := by omega
+      simp only [BinOp.eval, ite_eq_right hlt]
+      have h1 := wrap256_cast ((st.word Y <<< k : Nat) : Int)
+      have heq : wrap 256 ((st.word Y <<< k : Nat) : Int) = (st.word Y <<< k) % 2 ^ 256 := by omega
+      rw [heq]
+      refine dvd_mod256 (Nat.min_le_left _ _) (Nat.dvd_trans (Nat.pow_dvd_pow 2 (Nat.min_le_right _ _)) ?_)
+      rw [Nat.shiftLeft_eq, Nat.pow_add, Nat.mul_comm (2 ^ k)]
+      exact Nat.mul_dvd_mul_right ih _
+    · rename_i hk
+      have hge : k ≥ 256 := by omega
+      simp [BinOp.eval, hge]
+  · rename_i d cc y hsd hsi
+    have hsupp : pureSupp s = true := by simp [pureSupp, hsd, hsi, Gvn.pureOne]
+    have hv' := hv hsupp
+    rw [hsi] at hv'
+    obtain ⟨A, Y, hA, -, hY, hbin⟩ := pureVal_bin hv'
+    obtain rfl : A = .int 256 cc := by simpa [H.evalOp] using hA.symm
+    have hYb : Y.bits = 256 := (binVal_bits hbin).symm
+    obtain ⟨-, hw⟩ := RangeH.binVal_word rfl hYb hbin
+    have ih := hop hsupp y (by simp [hsi, H.HInst.ops, Inst.args]) Y hY hYb
+    have h2 : st.word (H.Val.int 256 cc) = cc := rfl
+    rw [hw, h2]
+    simp only [BinOp.eval]
+    have h1 := wrap256_cast ((cc : Int) + (st.word Y : Int))
+    have heq : wrap 256 ((cc : Int) + (st.word Y : Int)) = (cc + st.word Y) % 2 ^ 256 := by omega
+    rw [heq]
+    refine dvd_mod256 (le_trans (Nat.min_le_left _ _) (tzNat_le 256 cc)) (Nat.dvd_add ?_ ?_)
+    · exact Nat.dvd_trans (Nat.pow_dvd_pow 2 (Nat.min_le_left _ _)) (tzNat_dvd 256 cc)
+    · exact Nat.dvd_trans (Nat.pow_dvd_pow 2 (Nat.min_le_right _ _)) ih
+  · rename_i d x cc hsd hsi
+    have hsupp : pureSupp s = true := by simp [pureSupp, hsd, hsi, Gvn.pureOne]
+    have hv' := hv hsupp
+    rw [hsi] at hv'
+    obtain ⟨Y, B, hY, -, hB, hbin⟩ := pureVal_bin hv'
+    obtain rfl : B = .int 256 cc := by simpa [H.evalOp] using hB.symm
+    have hYb : Y.bits = 256 := binVal_bits hbin
+    obtain ⟨-, hw⟩ := RangeH.binVal_word hYb rfl hbin
+    have ih := hop hsupp (.var x) (by simp [hsi, H.HInst.ops, Inst.args]) Y hY hYb
+    have h2 : st.word (H.Val.int 256 cc) = cc := rfl
+    rw [hw, h2]
+    simp only [BinOp.eval]
+    have h1 := wrap256_cast ((st.word Y : Int) + (cc : Int))
+    have heq : wrap 256 ((st.word Y : Int) + (cc : Int)) = (st.word Y + cc) % 2 ^ 256 := by omega
+    rw [heq]
+    refine dvd_mod256 (le_trans (Nat.min_le_left _ _) (tzNat_le 256 cc)) (Nat.dvd_add ?_ ?_)
+    · exact Nat.dvd_trans (Nat.pow_dvd_pow 2 (Nat.min_le_right _ _)) ih
+    · exact Nat.dvd_trans (Nat.pow_dvd_pow 2 (Nat.min_le_left _ _)) (tzNat_dvd 256 cc)
+  · simp
+
+/-- The operands of a definition whose result is in scope are in scope, where they are defined by a statement. -/
+theorem defOf_op_dom {c : H.Ctx} {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true) {e : HEnv} {st : H.State} (hd : DefPoint (pureSpec c) f b k e st) {x ba ka : Nat}
+    {s : HStmt} (hdef : defOf f x = some (ba, ka, s)) (hsupp : pureSupp s = true) (hx : DomAt f.skel f.dom b k x) {y : Nat}
+    (hy : Operand.var y ∈ s.inst.ops) {d : Nat × Nat × HStmt} (hdy : defOf f y = some d) : DomAt f.skel f.dom b k y := by
+  obtain ⟨bx, hbx, hsx, hxm⟩ := defOf_spec hP hdef
+  obtain ⟨hops, -⟩ := hd ba ka bx s hbx hsx hsupp x hxm hx
+  obtain ⟨by', ky, sy⟩ := d
+  obtain ⟨bly, hbly, hsy, hym⟩ := defOf_spec hP hdy
+  exact MemLeg.domAt_trans hP hr hb (stmtAt_of_hblock hbx hsx hxm) (stmtAt_of_hblock hbly hsy hym)
+    (hops _ hy y rfl) hx
+
+/-- What `tzOf` says at a point where the definitions hold: `2 ^ t` divides the word of a scalar of 256 bits. -/
+theorem tzOf_dvd {c : H.Ctx} {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true) {e : HEnv} {st : H.State} (hd : DefPoint (pureSpec c) f b k e st) :
+    ∀ (n : Nat) (o : Operand) (X : H.Val), (∀ x d, o = .var x → defOf f x = some d → DomAt f.skel f.dom b k x) →
+      H.evalOp e o = some X → X.bits = 256 → 2 ^ tzOf f n o ∣ st.word X
+  | 0, _, _, _, _, _ => by simp [tzOf]
+  | n + 1, .imm w m, X, _, hX, _ => by
+    by_cases hw : w = 256
+    · subst hw
+      obtain rfl : X = .int 256 m := by simpa [H.evalOp] using hX.symm
+      simp only [tzOf]
+      exact tzNat_dvd 256 m
+    · simp [tzOf]
+  | n + 1, .var x, X, hdom, hX, hXb => by
+    have hXe : e[x]? = some X := by simpa [H.evalOp] using hX
+    cases hdef : defOf f x with
+    | none => simp [tzOf, hdef]
+    | some d =>
+      obtain ⟨ba, ka, s⟩ := d
+      have hx := hdom x _ rfl hdef
+      simp only [tzOf, hdef]
+      exact tzStmt_dvd (fun hsupp => defOf_val hP hd hdef hx hsupp hXe)
+        (fun hsupp y hy Y hY hYb => tzOf_dvd hP hb hr hd n y Y (fun x' d' hyx hdy => by
+          subst hyx
+          exact defOf_op_dom hP hb hr hd hdef hsupp hx hy hdy) hY hYb)
+
+/-- A comparison decided by the alignment of a masked value gives that value. -/
+theorem decidedAlign_sound {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock}
+    {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
+    {e : HEnv} {st st' : H.State} {vals : List H.Val} {v : Nat} {bb : Bool}
+    (hd : DefPoint (pureSpec c) f b k e st) (hdec : decidedAlign f s v = some bb) (h : HStep c I e st s (.ok vals st')) :
+    ∃ ty, s.dsts = [(v, ty)] ∧ vals = [.int 1 (if bb then 1 else 0)] := by
+  obtain ⟨ty, a, hsd, hsi, hz, rfl⟩ := decidedAlign_spec hdec
+  refine ⟨ty, hsd, ?_⟩
+  have hi : H.stepInst c I e st s.inst = .ok vals st' := by
+    cases h with
+    | ok hi => exact hi
+    | alloca hs' _ _ _ => rw [hsi] at hs'; cases hs'
+    | objAlloc hs' _ _ _ => rw [hsi] at hs'; cases hs'
+    | malloc hs' _ _ _ _ _ => rw [hsi] at hs'; cases hs'
+  rw [hsi] at hi
+  obtain ⟨A, hA, rfl⟩ := stepInst_isZero hi
+  have hAe : e[a]? = some A := by simpa [H.evalOp] using hA
+  have hadom : DomAt f.skel f.dom b k a :=
+    ops_domAt hP hb hr hs (.var a) (by simp [hsi, HInst.args, HInst.skel, Inst.args]) a rfl
+  -- the mask's word is 0
+  have h0 : ∀ {ba ka : Nat} {sa : HStmt} {x : Operand} {m : Nat}, defOf f a = some (ba, ka, sa) → pureSupp sa = true →
+      (sa.inst = .base (.bin .and x (.imm 256 m)) ∨ sa.inst = .base (.bin .and (.imm 256 m) x)) →
+      m < 2 ^ tzOf f tzDepth x → st.word A = 0 := by
+    intro ba ka sa x m hdef hsupp hsi' hm
+    have hv := defOf_val hP hd hdef hadom hsupp hAe
+    have hxs : ∀ x' d', x = .var x' → defOf f x' = some d' → DomAt f.skel f.dom b k x' := by
+      intro x' d' hx' hdx
+      subst hx'
+      exact defOf_op_dom hP hb hr hd hdef hsupp hadom (by rcases hsi' with h' | h' <;> simp [h', H.HInst.ops, Inst.args]) hdx
+    rcases hsi' with hsi' | hsi' <;> rw [hsi'] at hv
+    · obtain ⟨X, M, hX, -, hM, hbin⟩ := pureVal_bin hv
+      obtain rfl : M = .int 256 m := by simpa [H.evalOp] using hM.symm
+      have hXb : X.bits = 256 := binVal_bits hbin
+      obtain ⟨-, hw⟩ := RangeH.binVal_word hXb rfl hbin
+      rw [hw]
+      exact and_eq_zero_of_dvd (tzOf_dvd hP hb hr hd tzDepth x X hxs hX hXb) hm
+    · obtain ⟨M, X, hM, -, hX, hbin⟩ := pureVal_bin hv
+      obtain rfl : M = .int 256 m := by simpa [H.evalOp] using hM.symm
+      have hXb : X.bits = 256 := (binVal_bits hbin).symm
+      obtain ⟨-, hw⟩ := RangeH.binVal_word rfl hXb hbin
+      rw [hw]
+      show m &&& st.word X = 0
+      rw [Nat.and_comm]
+      exact and_eq_zero_of_dvd (tzOf_dvd hP hb hr hd tzDepth x X hxs hX hXb) hm
+  unfold alignedZero at hz
+  cases hdef : defOf f a with
+  | none => rw [hdef] at hz; cases hz
+  | some d =>
+    obtain ⟨ba, ka, sa⟩ := d
+    rw [hdef] at hz
+    simp only at hz
+    split at hz
+    · rename_i dd x m hsd' hsi'
+      have hsupp : pureSupp sa = true := by simp [pureSupp, hsd', hsi', Gvn.pureOne]
+      simp [h0 hdef hsupp (.inl hsi') (by simpa using hz)]
+    · rename_i dd m x hsd' hsi'
+      have hsupp : pureSupp sa = true := by simp [pureSupp, hsd', hsi', Gvn.pureOne]
+      simp [h0 hdef hsupp (.inr hsi') (by simpa using hz)]
+    · cases hz
 
 end Fe.Sonatina.Stage3.Place.RangeRel
