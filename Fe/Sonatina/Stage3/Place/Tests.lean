@@ -422,6 +422,15 @@ def rx : Record := rec1 160 [fr "main" [] [(1, .heap 128 (some 128) true)]]
 #guard rule (run s2 m2 rx (some 128)) == "translation"
 -- The machine stores another size.
 #guard rule (run s2 (m2x.replace "add 128.i256 64" "add 128.i256 32") rx (some 128)) == "translation"
+-- With a spill reserve (rule S9): the exact block at the heap floor 128, the reserve the frame words
+-- `res` from 96.
+def rxs (b : Nat) (res : List (Nat × Nat)) : Record :=
+  { arenaBase := 96, funcs := [{ fr "main" [] [(1, .heap 128 (some b) true)] with reserves := res }] }
+#guard rule (run s2 m2x (rxs 128 [(0, 1)]) (some 128)) == "accepted"
+-- The record's base is not the entry free pointer: rule E, before S9.
+#guard rule (run s2 m2x (rxs 192 [(0, 1)]) (some 128)) == "E"
+-- The reserve `[96, 160)` reaches into the exact block.
+#guard rule (run s2 m2x (rxs 128 [(0, 2)]) (some 128)) == "S9"
 -- An exact-base transient block has no machine statement.
 def s2t : String := "
 func private %main() {

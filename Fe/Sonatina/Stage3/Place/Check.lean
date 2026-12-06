@@ -147,19 +147,18 @@ def reserveRanges (r : Record) (fr : FuncRec) : List Range :=
   fr.reserves.map fun (lo, hi) => (r.wordAddr lo, r.wordAddr hi)
 
 /-- Rule S9 (spill reserves): a section whose functions have spill reserves has no fixed spill
-    slots, no fixed buffer, no exact-base malloc (the spill route does not carry the fresh free
-    pointer) and no `evm_return_code` (the machine's `codecopy` to 0 writes the
+    slots, no fixed buffer and no `evm_return_code` (the machine's `codecopy` to 0 writes the
     reserves where H is not undefined), and each reserve starts at or above `0x60` and below
     `2 ^ 32`, ends at or below the heap floor if the section has a heap, and meets none of its
-    function's own ranges or heap region. -/
+    function's own ranges or heap region.  An exact-base malloc (rule E) needs nothing more: its
+    block is a heap block, above every reserve, and the free-pointer word it reads lies below
+    every reserve, so a write in a reserve keeps it. -/
 def ruleS9 (r : Record) (P : List (Nat × HFunc × FuncRec)) (ranges : NatMap (NatMap Range))
     (efp : Option Nat) : Option String :=
   if P.all fun (_, _, fr) => fr.reserves.isEmpty then none
   else if r.fixedSlots then some "S9: fixed spill slots in a section with spill reserves"
   else if P.any fun (_, _, fr) => fr.mallocs.any fun (_, m) => m matches .fixed .. then
     some "S9: a fixed buffer in a section with spill reserves"
-  else if P.any fun (_, _, fr) => fr.mallocs.any fun (_, m) => m matches .heap _ (some _) _ then
-    some "S9: an exact_base malloc in a section with spill reserves"
   else if P.any fun (_, f, _) => f.blocks.any fun b => b.term matches .returnCode .. then
     some "S9: evm_return_code in a section with spill reserves"
   else

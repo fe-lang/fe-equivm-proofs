@@ -112,7 +112,7 @@ theorem fnOkSp_of {src : HSection} {low : Module} {r : Record} {efp : Option Nat
   have hRs : ResOk (secS src r efp) (E.Res fn.c.mf.name) := by
     refine ⟨fun rg hrg => ?_, fun hne => ?_⟩
     · obtain ⟨hsp, hrg'⟩ := hres rg hrg
-      obtain ⟨h60, hh, -⟩ := (s9_facts hS.s9 hsp).2.2.2 _ U.memP rg hrg'
+      obtain ⟨h60, hh, -⟩ := (s9_facts hS.s9 hsp).2.2 _ U.memP rg hrg'
       exact ⟨h60, hh⟩
     · obtain ⟨rg, hrg⟩ := List.exists_mem_of_ne_nil _ hne
       exact (hres rg hrg).1
@@ -155,7 +155,7 @@ theorem fnOkSp_of {src : HSection} {low : Module} {r : Record} {efp : Option Nat
               exact absurd rfl ((s9_facts hS.s9 hsp).1 _ U.memP x _ (lookup_mem hl) b ru)
         · exact List.mem_append_right _ hm
       exact (disjoint_iff _ _).mp (List.all_eq_true.mp
-        ((s9_facts hS.s9 hsp).2.2.2 _ U.memP rg hrg').2.2 rr hown)
+        ((s9_facts hS.s9 hsp).2.2 _ U.memP rg hrg').2.2 rr hown)
 
 /-- The memory after the entry free-pointer store. -/
 def entryMem (efp : Option Nat) (m : ByteArray) : ByteArray :=
