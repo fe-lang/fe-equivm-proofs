@@ -161,19 +161,27 @@ theorem stepInst_identity {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.Stat
 
 /-- The statements of `f₁` whose value `f₂` no longer defines, each with its alias: the operand of an identity, of a fit
     identity or of a mask, the constant of a fold, or the constant of a comparison the claims `R` before it decide (the claims
-    are only taken for a statement `f₂` lost that is none of the others). -/
+    are only taken for a statement `f₂` lost that is none of the others).  The claims before a statement are the fold of the
+    transfer `T` over the block so far (`factsTakeT`), run only in a block that has such a statement. -/
 def directs (T : Transfer) (f₁ : HFunc) (R : Hint) (f₂ : HFunc) : List (Nat × Operand) :=
-  f₁.blocks.flatMap fun b => b.body.zipIdx.filterMap fun (s, k) =>
-    let d : Option (Nat × Operand) :=
-      match identityOf s <|> fitIdOf s <|> (maskOf s).map fun (v, x, _) => (v, x) with
-      | some (v, x) => some (v, .var x)
-      | none => match foldOf s with
-        | some (v, w, n) => some (v, .imm w n)
-        | none => match s.dsts with
-          | [(v, _)] => if f₂.ids.contains v then none else
-              (decidedBy (factsTakeT T R b k) s v).map fun bb => (v, .imm 1 (if bb then 1 else 0))
-          | _ => none
-    d.bind fun (v, t) => if f₂.ids.contains v then none else some (v, t)
+  let ids : Steps.NatMap Unit := .ofList (f₂.ids.map (·, ()))
+  let lost (v : Nat) : Bool := (ids.find? v).isNone
+  let shape (s : HStmt) : Option (Nat × Operand) :=
+    match identityOf s <|> fitIdOf s <|> (maskOf s).map fun (v, x, _) => (v, x) with
+    | some (v, x) => some (v, .var x)
+    | none => (foldOf s).map fun (v, w, n) => (v, .imm w n)
+  let pending (s : HStmt) : Option Nat :=
+    match shape s, s.dsts with
+    | none, [(v, _)] => if lost v then some v else none
+    | _, _ => none
+  let direct (F : RangeH.Facts) (s : HStmt) : Option (Nat × Operand) :=
+    match shape s with
+    | some (v, t) => if lost v then some (v, t) else none
+    | none => (pending s).bind fun v => (decidedBy F s v).map fun bb => (v, .imm 1 (if bb then 1 else 0))
+  f₁.blocks.flatMap fun b =>
+    let claims := b.body.any fun s => (pending s).isSome
+    (b.body.foldl (fun (F, acc) s => (if claims then T.step F s else F, (direct F s).toList ++ acc))
+      (factsTakeT T R b 0, [])).2.reverse
 
 /-- Follow the aliases `D` from `t` through values, at most `n` steps: an immediate is its own. -/
 def final (D : List (Nat × Operand)) : Nat → Operand → Operand

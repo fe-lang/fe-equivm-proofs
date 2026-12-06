@@ -125,9 +125,11 @@ def WfR (f : HFunc) (R RW : Hint) (L : List (Nat × Operand)) : Prop :=
   ∀ v t, L.lookup v = some t → ∃ b k blk s bb, f.block? b = some blk ∧ blk.body[k]? = some s ∧
     decidedR f R RW blk k s v = some bb ∧ t = .imm 1 (if bb then 1 else 0)
 
-/-- `WfR` as a check. -/
+/-- `WfR` as a check.  Only the statement that defines the value is tried: `decidedR` gives `none` elsewhere, and reads the claims
+    before the statement, which a fold of the block's start computes. -/
 def wfRB (f : HFunc) (R RW : Hint) (L : List (Nat × Operand)) : Bool :=
-  L.all fun p => f.blocks.any fun b => b.body.zipIdx.any fun q => match decidedR f R RW b q.2 q.1 p.1 with
+  L.all fun p => f.blocks.any fun b => b.body.zipIdx.any fun q => q.1.dsts.map (·.1) == [p.1] &&
+    match decidedR f R RW b q.2 q.1 p.1 with
     | some bb => p.2 == .imm 1 (if bb then 1 else 0)
     | none => false
 
@@ -138,6 +140,8 @@ theorem wfR_of_wfRB {f : HFunc} {R RW : Hint} (hP : hPre f = true) {L : List (Na
   have := List.all_eq_true.mp h (v, t) hm
   obtain ⟨b, hbm, he⟩ := List.any_eq_true.mp this
   obtain ⟨⟨s, k⟩, hsk, he⟩ := List.any_eq_true.mp he
+  simp only [Bool.and_eq_true] at he
+  obtain ⟨-, he⟩ := he
   have hs : b.body[k]? = some s := List.mem_zipIdx_iff_getElem?.mp hsk
   cases hd : decidedR f R RW b k s v with
   | none => simp [hd] at he
