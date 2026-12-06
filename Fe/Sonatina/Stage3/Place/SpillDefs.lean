@@ -5,9 +5,10 @@ import Fe.Sonatina.Stage3.Place.SpillProt
 /-!
 # Slice 1 against `ExecSp`: definitions (S-3)
 
-`ExecSp` (`SpillExec.lean`) relates a function's runs to its calls' runs by a relation, where
-`Sim.lean` runs the blocks by a fixpoint under an oracle.  The simulation (`SpillSim.lean`) is by
-induction on the run's blocks and, for calls, on `ExecSp`.  This file fixes its vocabulary:
+`ExecSp` (`SpillExec.lean`) relates a function's runs to its calls' runs by a relation.  The
+simulation (`SpillSim.lean`), the only one of the lowered module (a plain run is an `ExecSp` run
+with no reserve, `Sound.lean`), is by induction on the run's blocks and, for calls, on `ExecSp`.
+This file fixes its vocabulary:
 
 - `SzB`: the block run `ExecSpBlocks` with the number of blocks it goes on for, so that the
   induction on blocks can use the runs a diamond's template skips over;
@@ -101,12 +102,13 @@ variable (P : HSection) (I : Fe.EVM.Env) (S : SecFacts) (Dr : Derived)
 
 /-- `FRel`, and the blocks of the ghost it returns are the heap blocks and those the caller had:
     the callee's own blocks are dropped. -/
-def FRelSp (fn : Fn) (g : Ghost) (hst : H.State) (fo : FOut)
+def FRelSp (fn : Fn) (g : Ghost) (hst : H.State) (fe : Nat) (fo : FOut)
     (r : Except (Exit World) (List Val × World)) : Prop :=
   (∃ o, fo = .halt o ∧ Excuses o r) ∨
   ∃ vals w' valsH hst' g', r = .ok (vals, w') ∧ fo = .ret valsH hst' ∧ Inv S hst' w' g' ∧
     GhostLe fn.F.fpf g g' hst hst' ∧ RetRel S g' hst' (fn.dret Dr) fn.f.rets valsH vals ∧
-    ∀ b, g'.live b → g'.heap b ∨ (b < hst.blocks.size ∧ g.live b)
+    (∀ b, g'.live b → g'.heap b ∨ (b < hst.blocks.size ∧ g.live b)) ∧
+    (fn.retsFresh → fpWord w'.memory = fe)
 
 /-- `ArgRel`, and the pointers among the arguments are into heap blocks or blocks that miss the
     callee's footprint (rule S7). -/
@@ -114,12 +116,15 @@ def ArgRelSp (fn : Fn) (g : Ghost) (hst : H.State) (vs : List H.Val) (args : Lis
   ArgRel S fn g hst vs args ∧ ∀ v ∈ vs, ∀ b o, v = .ptr b o →
     g.heap b ∨ (g.live b ∧ ∀ r ∈ fn.F.fpf, Disj r (g.rg hst b))
 
-/-- The call contract against `ExecSp` runs: from related arguments and states, the callee's run
-    that ends, with the words `inh` its callers protect, is matched by a run of H's. -/
+/-- The call contract against `ExecSp` runs: from related arguments and states (and the free
+    pointer at the heap floor if the callee has an exact-base malloc), the callee's run that ends,
+    with the words `inh` its callers protect, is matched by a run of H's, and a callee whose returns
+    end fresh returns the free pointer where the call found it. -/
 def CallPSp (fns : Nat → Option Fn) : SpCallRel :=
   fun inh name args w r => ∀ kg fg, fns kg = some fg → fg.f.name = name →
     ∀ vs g hst, Inv S hst w g → InhOk S fg.F.fpf inh g hst → ArgRelSp S fg g hst vs args →
-      ∃ fo, ExecFunc P I name vs hst fo ∧ FRelSp S Dr fg g hst fo r
+      (fg.exactFn → fpWord w.memory = S.e) →
+      ∃ fo, ExecFunc P I name vs hst fo ∧ FRelSp S Dr fg g hst (fpWord w.memory) fo r
 
 end contract
 

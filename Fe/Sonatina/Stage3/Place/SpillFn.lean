@@ -1,16 +1,73 @@
-import Fe.Sonatina.Stage3.Place.SpillStatic
+import Fe.Sonatina.Stage3.Place.SpillSound
 
 /-!
 # S-3 for one section (`place_lower_sound_spills`)
 
-The obligations of a function of a checked section with a spill reserve (`fnOkSp_of`), and the
-statement: every `ExecSp` run of the section's entry function from the entry free-pointer store
-is matched by a run of H.
+The obligations of a function of a checked section (`fnOkSp_of`), with the section's spill
+reserves or with none, and the statement: every `ExecSp` run of the section's entry function from
+the entry free-pointer store is matched by a run of H.
 -/
 
 namespace Fe.Sonatina.Stage3.Place
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Steps
+
+theorem firstOf_of_findIdx {l : List HFunc} {n : String} {k : Nat} {f : HFunc}
+    (hk : l.findIdx? (·.name == n) = some k) (hf : l[k]? = some f) :
+    f.name = n ∧ firstOf (·.name) l k f.name = true := by
+  obtain ⟨hlt, hp, hbefore⟩ := List.findIdx?_eq_some_iff_getElem.mp hk
+  have hfk : l[k] = f := by rw [List.getElem?_eq_getElem hlt] at hf; exact Option.some.inj hf
+  rw [hfk] at hp
+  have hn : f.name = n := by simpa using hp
+  refine ⟨hn, ?_⟩
+  unfold firstOf
+  rw [hf]
+  simp only [beq_self_eq_true, Bool.true_and, List.all_eq_true, bne_iff_ne, ne_eq]
+  intro y hy
+  obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hy
+  rw [List.length_take] at hj
+  have hjk : j < k := lt_of_lt_of_le hj (min_le_left _ _)
+  have := hbefore j hjk
+  rw [List.getElem_take]
+  simpa [hn] using this
+
+theorem exec_mstore64 (I : Fe.EVM.Env) (w : World) (ep : Nat) :
+    (mstore (UInt256.ofNat 0x40) (UInt256.ofNat ep)).exec I w = some (.ok ((),
+      { w with memory := (UInt256.ofNat ep).toByteArray.write 0 w.memory 64 32 })) := by
+  simp [Fe.EVM.mstore, toNat_ofNat_lt (show 64 < W by unfold W; norm_num)]
+
+/-- The invariant at the section's start, after the entry free-pointer store. -/
+theorem inv_init {src : HSection} {low : Module} {efp : Option Nat} {r : Record}
+    (hS : SecChecked src low efp r) (w : World) (m : ByteArray)
+    (hm : ∀ e, efp = some e → fpWord m = e) :
+    Inv (secS src r efp) (State.init w) { w with memory := m } ⟨fun _ => 0, fun _ => False, fun _ => False⟩ where
+  world := by cases w; rfl
+  live_lt _ h := h.elim
+  heap_live _ h := h.elim
+  heap_has _ h := h.elim
+  bytes_size _ _ h := by simp [State.init] at h
+  exact _ h := by simp [State.init] at h
+  zero _ h := by simp [State.init] at h
+  bound _ h := h.elim
+  disj _ _ h := h.elim
+  bytes _ h := h.elim
+  frags _ h := h.elim
+  e96 hh := by
+    obtain ⟨e, he, h60, -⟩ := hS.s1' hh
+    show 0x60 ≤ efp.getD 0
+    rw [he]; exact h60
+  heap_floor _ h := h.elim
+  fp hh := by
+    obtain ⟨e, he, -, -⟩ := hS.s1' hh
+    have hfp := hm e he
+    refine ⟨?_, ?_, fun _ h => h.elim⟩
+    · show efp.getD 0 ≤ _; rw [he, hfp]; rfl
+    · show fpWord m ≤ secF0 (secP src r) efp + 0
+      rw [hfp, Nat.add_zero]
+      have := secS_e_le (src := src) (r := r) (efp := efp)
+      simpa [secS, he] using this
+  frame _ _ h := h.elim
+  noheap _ _ h := h.elim
 
 section fn
 
@@ -24,69 +81,6 @@ def ExecSpRun (E : SpEnv) (efp : Option Nat) (entry : String) (w : World)
       | none => pure () : FeM Unit).exec E.I w = some (.ok ((), w₁)) ∧
     ∃ e, r = .error e ∧ ExecSp E [] entry [] w₁ (.error e)
 
-
-variable {src : HSection} {low : Module} {r : Record} {fn : Fn} {fr : FuncRec} {fl : FuncLower}
-  {e : HBlock} {me : Block} {be : Nat} {rs : List (Nat × Nat × List (List Nat) × List Nat)}
-
-/-- What follows a block's statements: nothing, or the stores of `evm_revert_word` and its
-    revert (no `evm_return_code` in a section with a reserve). -/
-theorem FnUnp.tshape (U : FnUnp src low r fn fr fl e me be rs)
-    (hnoret : ∀ b ∈ fn.f.blocks, ∀ o l, b.term ≠ .returnCode o l) :
-    ∀ b ∈ fn.f.blocks, ∀ mb ms cs, fn.pos b b.body.length = some (mb, ms, cs) →
-      ∀ mblk, fn.c.mf.block? mb = some mblk →
-        ms = [] ∨ ((∀ s ∈ ms, LowStmt s) ∧ LowTerm mblk.term) := by
-  intro b hb mb ms cs hp mblk hmblk
-  obtain ⟨mb₀, mblk₀, tbk, ms₀, cs₀, dss, tblk, -, hpos, htb, -, htblk, hto, -⟩ := U.walkOk hb
-  rw [hpos] at hp
-  simp only [Option.some.injEq, Prod.mk.injEq] at hp
-  obtain ⟨h1, h2, h3⟩ := hp
-  subst tbk ms₀ cs₀
-  rw [htblk] at hmblk
-  obtain rfl := Option.some.inj hmblk
-  cases ht : b.term with
-  | base t =>
-    rw [ht] at hto
-    simp only [termOk, Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at hto
-    exact Or.inl hto.1
-  | returnCode o l => exact absurd ht (hnoret b hb o l)
-  | revertWord s wd =>
-    rw [ht] at hto
-    have hto' : revertWordOk fn.c fn.F.vm s wd ms tblk.term = true := hto
-    obtain ⟨w', hw', hmt, -, -, hsel⟩ := revertWordOk_some hto'
-    refine Or.inr ⟨?_, Or.inl hmt⟩
-    rcases hsel with ⟨b', v, rfl, rfl⟩ | ⟨x, s', t, rfl, hs', hne, rfl⟩
-    · intro st hst
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hst
-      rcases hst with rfl | rfl
-      · exact LowStmt.store (a := 0) (by norm_num)
-      · exact LowStmt.store (a := 4) (by norm_num)
-    · intro st hst
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hst
-      rcases hst with rfl | rfl | rfl
-      · exact LowStmt.ro (LowRO.pure rfl)
-      · exact LowStmt.store (a := 0) (by norm_num)
-      · exact LowStmt.store (a := 4) (by norm_num)
-  | returnWord wd =>
-    rw [ht] at hto
-    have hto' : wordTermOk fn.c fn.F.vm wd ms tblk.term returnWordTerm = true := hto
-    obtain ⟨w', hw', hmt, -, hms⟩ := wordTermOk_some hto'
-    subst hms
-    refine Or.inr ⟨?_, Or.inr (Or.inl hmt)⟩
-    intro st hst
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hst
-    subst hst
-    exact LowStmt.store (a := 0) (by norm_num)
-  | revertBareWord wd =>
-    rw [ht] at hto
-    have hto' : wordTermOk fn.c fn.F.vm wd ms tblk.term revertBareWordTerm = true := hto
-    obtain ⟨w', hw', hmt, -, hms⟩ := wordTermOk_some hto'
-    subst hms
-    refine Or.inr ⟨?_, Or.inr (Or.inr hmt)⟩
-    intro st hst
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hst
-    subst hst
-    exact LowStmt.store (a := 0) (by norm_num)
-
 /-- The footprint table at the name of a function of the section is the function's. -/
 theorem mkFn_fp {src : HSection} {low : Module} {r : Record} {efp : Option Nat} {k : Nat}
     {fg : Fn} (hc : check src low efp r = true) (hk : mkFn src low r k = some fg) :
@@ -94,74 +88,74 @@ theorem mkFn_fp {src : HSection} {low : Module} {r : Record} {efp : Option Nat} 
   obtain ⟨-, fr, fl, e, me, be, rs, U⟩ := fn_unp hc hk
   exact fpTable_get U
 
-/-- Every function of a section the check accepts, with a spill reserve, satisfies the obligations
-    of the simulation against `ExecSp`. -/
+/-- Every function of a section the check accepts satisfies the obligations of the simulation
+    against `ExecSp`, with the section's spill reserves or with none. -/
 theorem fnOkSp_of {src : HSection} {low : Module} {r : Record} {efp : Option Nat} {k : Nat}
     {fn : Fn} (hc : check src low efp r = true) (hk : mkFn src low r k = some fn) {E : SpEnv}
     (hcd : E.I.calldata.size < W) (hcM : E.c.symbol = fun s => src.symbols.lookup s)
-    (hRes : E.Res = (resTable src r).get) (hFP : E.FP = (fpTable src r).get)
-    (hsp : ∃ kf ∈ secP src r, ¬ kf.2.2.reserves.isEmpty) :
+    (hRes : E.Res = (resTable src r).get ∨ E.Res = fun _ => []) (hFP : E.FP = (fpTable src r).get) :
     FnOkSp src (secS src r efp) (secX src r).derived FixInv low E (mkFn src low r) fn := by
   have hS := check_facts hc
   obtain ⟨-, fr, fl, e, me, be, rs, U⟩ := fn_unp hc hk
-  obtain ⟨hnofix, hnoex, hnoret, hres⟩ := s9_facts hS.s9 hsp
   have hname : fn.c.mf.name = fn.f.name := Module.func_name (U.hname hS.hints)
-  have hrs : E.Res fn.c.mf.name = reserveRanges r fr := by rw [hname, hRes]; exact resTable_get U
-  have hX := fixObls_of hc hk E.I hcM
-  have hfr : fn.c.frec = fr := U.frec
-  have hmf : ∀ b ∈ fn.f.blocks, ∀ o l, b.term ≠ .returnCode o l :=
-    fun b hb o l => hnoret _ U.memP b hb o l
-  have hRs : ResOk (secS src r efp) (E.Res fn.c.mf.name) := by
-    rw [hrs]
+  -- A range of the function's reserve is one of its record's, in a section with a reserve.
+  have hres : ∀ rg ∈ E.Res fn.c.mf.name,
+      (secS src r efp).spills = true ∧ rg ∈ reserveRanges r fr := by
     intro rg hrg
-    obtain ⟨h60, hh, -⟩ := hres _ U.memP rg hrg
-    exact ⟨h60, hh⟩
-  have hnf : ∀ s, fr.isFixedBlock s = false := by
-    intro s
-    unfold FuncRec.isFixedBlock
-    cases hl : fr.mallocs.lookup s with
-    | none => rfl
-    | some m =>
-      cases m with
-      | heap _ _ _ => rfl
-      | fixed b ru => exact absurd rfl (hnofix _ U.memP s _ (lookup_mem hl) b ru)
-  have hfpR : ∀ x ∈ ownRanges ((secX src r).rangesAt fn.k) fn.f ++
-      heapRanges fr ((secX src r).rangesAt fn.k) fn.f, x ∈ fn.F.fpf := by
-    intro x hx
-    rw [U.hfpf]
-    obtain ⟨h1, h2, -⟩ := fpOk_get hS.fp U.memP
-    rcases List.mem_append.mp hx with hx | hx
-    · exact h1 x hx
-    · exact h2 x hx
+    rcases hRes with h | h
+    · rw [hname, h, resTable_get U] at hrg
+      refine ⟨spills_of_mem U.memP fun h0 => ?_, hrg⟩
+      have h0' : fr.reserves = [] := h0
+      simp [reserveRanges, h0'] at hrg
+    · rw [h] at hrg
+      cases hrg
+  have hRs : ResOk (secS src r efp) (E.Res fn.c.mf.name) := by
+    refine ⟨fun rg hrg => ?_, fun hne => ?_⟩
+    · obtain ⟨hsp, hrg'⟩ := hres rg hrg
+      obtain ⟨h60, hh, -⟩ := (s9_facts hS.s9 hsp).2.2.2 _ U.memP rg hrg'
+      exact ⟨h60, hh⟩
+    · obtain ⟨rg, hrg⟩ := List.exists_mem_of_ne_nil _ hne
+      exact (hres rg hrg).1
   refine ⟨U.hname hS.hints, U.hsrc, fun b hb => U.blk hb, fun b hb => U.walks hb, U.entryObl E.I,
-    U.phiObl hS E.I, ?_, U.termObl hS E.I E.c, U.tshape hmf, hX.qEntry, hX.qStep, hX.qEdge, hRs,
-    ?_, ?_, ?_⟩
-  · refine U.stmtOblSp hc hcd hcM hRs ?_ ?_ ?_
-    · intro kg fg hkg
-      rw [hFP]
-      exact mkFn_fp hc hkg
-    · intro x base rule hl
-      rw [hfr] at hl
-      exact hnofix _ U.memP x _ (lookup_mem hl) base rule rfl
-    · intro x mb eb u hl
-      rw [hfr] at hl
-      exact hnoex _ U.memP x _ (lookup_mem hl) mb eb u rfl
+    U.phiObl hS E.I, U.stmtOblSp hc hcd hcM hRs fun kg fg hkg => by rw [hFP]; exact mkFn_fp hc hkg,
+    U.termObl hS E.I E.c, ?_, U.fixEntry, U.fixStep E.I, U.fixEdge E.I, hRs, ?_, ?_, U.bumpsEq,
+    U.freshHeap, U.freshEdge hS⟩
+  · intro b hb mb ms cs hp mblk hmblk
+    rcases U.termShape b hb mb ms cs hp mblk hmblk with h | h | ⟨⟨o, l, ht⟩, h⟩
+    · exact Or.inl h
+    · exact Or.inr (Or.inl h)
+    · exact Or.inr (Or.inr ⟨spills_false_of_returnCode hS.s9 U.memP hb ht, h⟩)
   · intro rg hrg
-    rw [hrs] at hrg
     rw [U.hfpf]
-    exact (fpOk_get hS.fp U.memP).2.2.1 rg hrg
+    exact (fpOk_get hS.fp U.memP).2.2.1 rg (hres rg hrg).2
   · intro s rr hf
     rw [U.hR] at hf
     have hsite := rangesOf_sites (by rwa [rangesAt_eq U.memP] at hf)
-    have hmem := mem_ownHeap hnf hsite hf
-    refine ⟨hfpR _ hmem, fun rg hrg => ?_⟩
-    rw [hrs] at hrg
-    exact (disjoint_iff _ _).mp (List.all_eq_true.mp (hres _ U.memP rg hrg).2.2 rr hmem)
-  · rcases U.freshCases with hem | hany
-    · exact hem
-    · exfalso
-      obtain ⟨⟨k', f', fr'⟩, hm, hex⟩ := List.any_eq_true.mp hany
-      exact hasExact_false (fun x m hxm b eb u => hnoex _ hm x m hxm b eb u) hex
+    have hmem := mem_ranges (fr := fr) hsite hf
+    refine ⟨?_, fun rg hrg => ?_⟩
+    · rw [U.hfpf]
+      have h := fpOk_get hS.fp U.memP
+      rcases hmem with hm | hm | hm
+      · exact h.1 rr hm
+      · exact h.2.2.2.2 rr hm
+      · exact h.2.1 rr hm
+    · obtain ⟨hsp, hrg'⟩ := hres rg hrg
+      have hown : rr ∈ ownRanges ((secX src r).rangesAt fn.k) fn.f ++
+          heapRanges fr ((secX src r).rangesAt fn.k) fn.f := by
+        rcases hmem with hm | hm | hm
+        · exact List.mem_append_left _ hm
+        · exfalso
+          obtain ⟨x, -, hx⟩ := List.mem_filterMap.mp hm
+          cases hl : fr.mallocs.lookup x with
+          | none => simp [FuncRec.isFixedBlock, hl] at hx
+          | some m =>
+            cases m with
+            | heap _ _ _ => simp [FuncRec.isFixedBlock, hl] at hx
+            | fixed b ru =>
+              exact absurd rfl ((s9_facts hS.s9 hsp).1 _ U.memP x _ (lookup_mem hl) b ru)
+        · exact List.mem_append_right _ hm
+      exact (disjoint_iff _ _).mp (List.all_eq_true.mp
+        ((s9_facts hS.s9 hsp).2.2.2 _ U.memP rg hrg').2.2 rr hown)
 
 /-- The memory after the entry free-pointer store. -/
 def entryMem (efp : Option Nat) (m : ByteArray) : ByteArray :=
@@ -188,51 +182,63 @@ theorem entry_store_world {efp : Option Nat} {I : ExecutionEnv} {w w₁ : World}
     rfl
 
 /-- S-3 for one section: every `ExecSp` run of the lowered section from the entry free-pointer
-    store, in a section with a spill reserve, is matched by a run of H of the section on the same
-    call and feed. -/
+    store, with the section's spill reserves or with none, is matched by a run of H of the section
+    on the same call and feed. -/
 theorem place_lower_sound_spills {src : HSection} {low : Module} {efp : Option Nat} {rec : Record}
-    {symbols : List (String × Nat × Nat)} {entry : String}
-    (hc : check src low efp rec = true) (hsp : ∃ kf ∈ secP src rec, ¬ kf.2.2.reserves.isEmpty)
+    {symbols : List (String × Nat × Nat)} {entry : String} {res : String → List (Nat × Nat)}
+    (hc : check src low efp rec = true) (hres : res = (resTable src rec).get ∨ res = fun _ => [])
     (hsym : symbols = src.symbols) (hentry : entry = src.entry) :
     ∀ I σ A feed r, I.calldata.size < 2 ^ 256 →
-      ExecSpRun ⟨low, ⟨(symbols.lookup ·), low.fixedEnd, low.structs⟩, I,
-        (resTable src rec).get, (fpTable src rec).get⟩ efp entry (World.init σ A feed) r →
+      ExecSpRun ⟨low, ⟨(symbols.lookup ·), low.fixedEnd, low.structs⟩, I, res,
+        (fpTable src rec).get⟩ efp entry (World.init σ A feed) r →
       ∃ out, ExecFunc src I src.entry [] (State.init (World.init σ A feed)) (.halt out) ∧
         Matches out r := by
   intro I σ A feed r hcd h
   have hS := check_facts hc
-  set E : SpEnv := ⟨low, ⟨(symbols.lookup ·), low.fixedEnd, low.structs⟩, I,
-    (resTable src rec).get, (fpTable src rec).get⟩ with hE
+  set E : SpEnv := ⟨low, ⟨(symbols.lookup ·), low.fixedEnd, low.structs⟩, I, res,
+    (fpTable src rec).get⟩ with hE
   have hcM : E.c.symbol = fun s => src.symbols.lookup s := by rw [hE]; subst hsym; rfl
   obtain ⟨kE, e₀, hkE, he₀, hpar⟩ := hS.entry
   obtain ⟨hname, hfirst⟩ := firstOf_of_findIdx hkE he₀
   obtain ⟨fnE, hmk, hfE⟩ := mkFn_some hc he₀ hfirst
   have hall : ∀ kg fg, mkFn src low rec kg = some fg →
       FnOkSp src (secS src rec efp) (secX src rec).derived FixInv low E (mkFn src low rec) fg :=
-    fun kg fg hk => fnOkSp_of hc hk hcd hcM rfl rfl hsp
+    fun kg fg hk => fnOkSp_of hc hk hcd hcM hres rfl
   have hFP : ∀ kg fg, mkFn src low rec kg = some fg → E.FP fg.f.name = fg.F.fpf :=
     fun kg fg hk => mkFn_fp hc hk
   obtain ⟨w₁, hpre, e, rfl, hrun⟩ := h
   have hw₁ := entry_store_world hpre
-  have hinv : Inv (secS src rec efp) (State.init (World.init σ A feed)) w₁
-      ⟨fun _ => 0, fun _ => False, fun _ => False⟩ := by
-    rw [hw₁]
-    refine inv_init hS _ _ (fun e he => ?_)
+  have hm : ∀ e, efp = some e → fpWord w₁.memory = e := by
+    intro e he
     have hep : e < 2 ^ 32 := hS.s45'.2.1 e he
     subst he
+    rw [hw₁]
     simp only [entryMem]
     rw [fpWord_mstore, Nat.mod_eq_of_lt (lt_of_lt_of_le hep (by unfold W; norm_num))]
+  have hinv : Inv (secS src rec efp) (State.init (World.init σ A feed)) w₁
+      ⟨fun _ => 0, fun _ => False, fun _ => False⟩ := by
+    rw [hw₁] at hm ⊢
+    exact inv_init hS _ _ hm
   have hArg : ArgRelSp (secS src rec efp) fnE ⟨fun _ => 0, fun _ => False, fun _ => False⟩
       (State.init (World.init σ A feed)) [] [] := by
     refine ⟨⟨by rw [hfE, hpar]; rfl, by rw [hfE, hpar]; rfl, fun j p v a hp _ _ => ?_⟩,
       fun v hv => absurd hv List.not_mem_nil⟩
     rw [hfE, hpar] at hp; cases hp
+  -- The entry function starts with the free pointer at the entry value.
+  have hfr : fnE.exactFn → fpWord w₁.memory = (secS src rec efp).e := by
+    intro hex
+    obtain ⟨-, fr, fl, e', me, be, rs, U⟩ := fn_unp hc hmk
+    have hany : ((secP src rec).any fun (_, f, fr) => fr.hasExact f) = true :=
+      List.any_eq_true.mpr ⟨(fnE.k, fnE.f, fr), U.memP, by simpa [Fn.exactFn, U.frec] using hex⟩
+    obtain ⟨e, he, -, -⟩ := hS.s1' (hasHeap_of_hasExact hany)
+    rw [hm e he]
+    simp [secS, he]
   have hen : fnE.f.name = entry := by rw [hfE, hname, hentry]
-  obtain ⟨fo, hex, hfr⟩ := callPSp_execSp (E := E) rfl hall hFP hrun kE fnE hmk hen [] _ _ hinv
+  obtain ⟨fo, hex, hfo⟩ := callPSp_execSp (E := E) rfl hall hFP hrun kE fnE hmk hen [] _ _ hinv
     ⟨fun _ h => absurd h List.not_mem_nil, fun _ h => absurd h List.not_mem_nil,
-      fun _ h => absurd h List.not_mem_nil⟩ hArg
+      fun _ h => absurd h List.not_mem_nil, fun h => absurd rfl h⟩ hArg hfr
   rw [hentry] at hex
-  rcases hfr with ⟨o, rfl, hx⟩ | ⟨_, _, _, _, _, heq, _⟩
+  rcases hfo with ⟨o, rfl, hx⟩ | ⟨_, _, _, _, _, heq, _⟩
   · refine ⟨o, hex, ?_⟩
     rcases hx with hx | hx | ⟨e', he', hm⟩
     · exact Or.inl hx

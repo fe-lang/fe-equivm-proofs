@@ -12,7 +12,7 @@ is the first of its name has one: H's `call` and the section entry find a functi
 (`HModule.func?`), so the simulation reaches no other (calls by `hintsOk`, the entry by
 `findIdx?`).
 
-From `check`, each such function satisfies the static parts of `FnOk` (`fn_hname`, `fn_hsrc`,
+From `check`, each such function satisfies the static parts of `FnOkSp` (`fn_hname`, `fn_hsrc`,
 `fn_blk`, `fn_walks`) and, at every position the walk reaches, the per-statement facts `At`
 (`fn_at`) and distinct machine definitions in the statements left (`fn_nodup`).
 -/
@@ -34,6 +34,7 @@ def secS (src : HSection) (r : Record) (efp : Option Nat) : SecFacts where
   z := secZ src r
   F0 := secF0 (secP src r) efp
   nobump := noBump (secP src r)
+  spills := !(secP src r).all fun (_, _, fr) => fr.reserves.isEmpty
 
 /-- The frame of function place `k` under the section's facts `X` and its translation `fl`. -/
 def frameOf (X : Facts) (k : Nat) (f : HFunc) (fl : FuncLower) (fr : FuncRec) : Frame where

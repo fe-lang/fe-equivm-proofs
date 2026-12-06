@@ -1,36 +1,20 @@
 import Fe.Sonatina.Stage3.Place.Inst
-import Fe.Sonatina.Stage3.Place.Index
+import Fe.Sonatina.Steps.Oracle
 import Fe.Sonatina.Steps.Defined
 
 /-!
-# The simulation of S14 (PLAN §5)
+# The simulation's vocabulary (S14, PLAN §5)
 
-Every run of the lowered machine module's function that ends is matched by a run of H's: the
-call contract `CallP` (`CallP_runFunc`).  The proof fixes, per function, what the checks give
-about it as obligations (`FnOk`): each statement's template (`StmtObl`: a plain one or a call
-`TemplOkC`, a diamond `DiaK`, a terminal fixed buffer `FixK`), each terminator (`TermObl`),
-each block entry (`PhiObl`) and the function entry (`EntryObl`).  The pattern lemmas
-(`Inst*.lean`) and the static facts of `check` discharge them (`Sound.lean`).
-
-The machine side runs on the oracle layer (`Steps/Oracle.lean`): a function's blocks by
-`runBlocksO` under a fixed oracle `O` that satisfies the call contract, so that a block's
-statements run structurally (`runBodyO`) and each template's statements are a prefix of them;
-calls by the step-indexed oracle `runFuncN` (`Index.lean`), the call contract by induction on
-the index.
-
-**Blocks** (`blocks_sim`), by `runBlocksO.fixpoint_induct`: the motive speaks of every entry
-into a machine block the run may make, whatever its kind, so that no uniqueness of the kind is
-needed: a region start (`QR`: the start block of a source block's region, entered from the block
-a source predecessor's region ends in), and a diamond's arm or join (`QD`: inside the template
-of a source statement whose machine statements branch, the dynamic `evm_mload_bytes` and the
-heap base clamp).  It also says that the approximant is below the fixpoint (`Def`), which the
-terminal fixed buffer's suffix needs.  Inside a block the walk (`walk_sim`) is induction on the
-source statements, one template at a time.
+What the simulation of the lowered module (`SpillSim.lean`) fixes about a source function (`Fn`:
+its translation context, frame, liveness certificate, the walk's positions, the fresh points of
+rule E), how H's run of the rest of a block ends against the machine's result (`Tail`, `FRel`),
+and the obligations of a function's terminators, block entries and entry (`TermObl`, `PhiObl`,
+`EntryObl`) that the pattern lemmas (`Term.lean`) and the static facts of `check` discharge.
 -/
 
 namespace Fe.Sonatina.Stage3.Place
 
-open Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Steps Lean.Order
+open Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Steps
 
 /-! ## The walk, position by position -/
 
@@ -309,24 +293,6 @@ def ArgRel (fn : Fn) (g : Ghost) (hst : H.State) (vs : List H.Val) (args : List 
     args[j]? = some a → ∃ m, a = Val.int 256 m ∧ v.fits p.2 = true ∧ VRel g S.z (fn.F.D p.1) v m ∧ ValOk hst v ∧
       OrigOk g hst fn.F.R fn.F.fpf (origOf fn.F.O (.var p.1)) v
 
-/-- The call contract of oracle `O` for the section's functions `fns` (by place): from related
-    arguments and states, every run of a call that ends is matched by a run of H's. -/
-def CallP (fns : Nat → Option Fn) (O : Oracle) : Prop :=
-  ∀ kg fg, fns kg = some fg → ∀ args vs g hst w, Inv S hst w g → ArgRel S fg g hst vs args →
-    (fg.exactFn → fpWord w.memory = S.e) →
-    ∀ r, (O fg.f.name args).exec I w = some r →
-      ∃ fo, ExecFunc P I fg.f.name vs hst fo ∧ FRel S Dr fg g hst (fpWord w.memory) fo r
-
-/-- `TemplOk` for one oracle. -/
-def TemplOkC (O : Oracle) (F : Frame) (g : Ghost) (hst : H.State) (w : World) (envH : HEnv)
-    (envM : Env) (s : HStmt) (L' : List Nat) (pre : List Stmt) : Prop :=
-  ∀ r, (runBodyO O cM envM pre).exec I w = some r → StepOk P I S F g hst w envH s L' r
-
-theorem TemplOk.c {O : Oracle} {F : Frame} {g : Ghost} {hst : H.State} {w : World} {envH : HEnv}
-    {envM : Env} {s : HStmt} {L' : List Nat} {pre : List Stmt}
-    (h : TemplOk P I cM S F g hst w envH envM s L' pre) :
-    TemplOkC P I cM S O F g hst w envH envM s L' pre := h O
-
 /-- The machine run of a diamond's template from block `mb`: its statements `ms` in `mb`, the
     branch on `cv`, the arm taken (the join itself, or a block without phis that jumps to it),
     the join's phis, and the template's statements `pre₂` at the start of the join's body. -/
@@ -346,52 +312,6 @@ end defs
 section obl
 
 variable (P : HSection) (I : Fe.EVM.Env) (cM : Ctx) (S : SecFacts) (Dr : Derived)
-  (CP : Oracle → Prop) (Q : Fn → HBlock → Nat → HEnv → Prop)
-
-/-- A statement whose template is a list of machine statements of its block (all but the two
-    diamonds and the terminal fixed buffer): run with calls by an oracle that satisfies the call
-    contract, they end as H's step does; the walk stays in block `mb`. -/
-def StdK (fn : Fn) (b : HBlock) (i : Nat) (s : HStmt) (mb : Nat) (ms : List Stmt) (mb' : Nat)
-    (ms' : List Stmt) : Prop :=
-  ∀ O, CP O → ∀ g hst w envH envM, Inv S hst w g → EnvRel S.z fn.F g hst envH envM (fn.live b i) →
-    (fn.exactFn → fn.fp b i = true → fpWord w.memory = S.e) →
-    ∃ pre, ms = pre ++ ms' ∧ mb' = mb ∧
-      TemplOkC P I cM S O fn.F g hst w envH envM s (fn.live b (i + 1)) pre
-
-/-- A statement whose template branches: block `mb` runs the statements `ms` left and branches
-    on `cv`; an arm is the join `mb'` or a block without phis that jumps to it; the join's phis
-    and the statements `pre₂` its body starts with end the template, whose run (`diaRun`) ends as
-    H's step does. -/
-def DiaK (fn : Fn) (b : HBlock) (i : Nat) (s : HStmt) (mb : Nat) (ms : List Stmt) (mb' : Nat)
-    (ms' : List Stmt) : Prop :=
-  ∃ mblk cv t₁ t₂ jb pre₂, fn.c.mf.block? mb = some mblk ∧ mblk.term = .br cv t₁ t₂ ∧
-    fn.c.mf.block? mb' = some jb ∧ jb.body = pre₂ ++ ms' ∧
-    (∀ a, (a = t₁ ∨ a = t₂) → a ≠ mb' →
-      ∃ ab, fn.c.mf.block? a = some ab ∧ ab.phis = [] ∧ ab.term = .jump mb') ∧
-    ∀ O, CP O → ∀ g hst w envH envM, Inv S hst w g →
-      EnvRel S.z fn.F g hst envH envM (fn.live b i) →
-      (fn.exactFn → fn.fp b i = true → fpWord w.memory = S.e) →
-      ∀ r, (diaRun cM O fn.c.mf mb ms cv t₁ t₂ mb' jb pre₂ envM).exec I w = some r →
-        StepOk P I S fn.F g hst w envH s (fn.live b (i + 1)) r
-
-/-- A terminal fixed buffer (rule S6): every run of the rest of the function from the site that
-    ends, with any block runner below the machine's, is matched by H's run of the rest.  The
-    site's H environment satisfies the invariant `Q` of H's runs of the function. -/
-def FixK (fn : Fn) (b : HBlock) (i : Nat) (mb : Nat) (ms : List Stmt) : Prop :=
-  ∀ O, CP O → ∀ g₀ hst₀ fe g hst w envH envM, Inv S hst w g →
-    EnvRel S.z fn.F g hst envH envM (fn.live b i) → Q fn b i envH →
-    ∀ B : Env → Option Nat → Nat → FeM (List Val),
-      (∀ e p id w r, (B e p id).exec I w = some r → (runBlocksO O cM fn.c.mf e p id).exec I w = some r) →
-      ∀ mblk, fn.c.mf.block? mb = some mblk →
-        ∀ r, (runBodyO O cM envM ms >>= fun e => termK B mb e mblk.term).exec I w = some r →
-          Tail P I S Dr fn g₀ hst₀ fe b (b.body.drop i) envH hst r
-
-/-- Every statement of every block, where the walk reaches it, is one of the three kinds. -/
-def StmtObl (fn : Fn) : Prop :=
-  ∀ b ∈ fn.f.blocks, ∀ i s, b.body[i]? = some s → ∀ mb ms cs, fn.pos b i = some (mb, ms, cs) →
-    ∀ vm' mb' ms' ds, stmt fn.c true fn.F.vm s mb ms (calleeOf s cs).1 = some (vm', mb', ms', ds) →
-      StdK P I cM S CP fn b i s mb ms mb' ms' ∨
-      DiaK P I cM S CP fn b i s mb ms mb' ms' ∨ FixK P I cM S Dr CP Q fn b i mb ms
 
 /-- Every block's terminator, with the machine statements left in the block its region ends in:
     H halts excusing the machine's result, or both go to related blocks, or both return. -/
@@ -426,75 +346,13 @@ def EntryObl (fn : Fn) : Prop :=
       (Fe.Sonatina.bind {} fn.c.mf.params args).exec I w = some (.ok (envM, w)) →
       ∃ envH, bindVals P.module.structs {} fn.f.params vs = some envH ∧ EdgeRel S fn g hst none e envH envM
 
-/-- The obligations of one function of the section.  `Q` is an invariant of H's environments at
-    the points of the function's runs (before statement `i` of block `b`): it holds at the entry,
-    each statement and each edge keep it. -/
-structure FnOk (low : Module) (fn : Fn) : Prop where
-  hname : low.func? fn.f.name = some fn.c.mf
-  hsrc : P.module.func? fn.f.name = some fn.f
-  blk : ∀ b ∈ fn.f.blocks, fn.f.block? b.id = some b
-  walks : ∀ b ∈ fn.f.blocks, (fn.pos b b.body.length).isSome
-  entry : EntryObl P I S fn
-  phi : PhiObl P I S fn
-  stmt : StmtObl P I cM S Dr CP Q fn
-  term : TermObl I cM S Dr fn
-  qEntry : ∀ e, fn.f.blocks.head? = some e → ∀ vs envH, bindVals P.module.structs {} fn.f.params vs = some envH →
-    ∀ envH₁, H.enter P.module.structs envH none e = some envH₁ → Q fn e 0 envH₁
-  qStep : ∀ b ∈ fn.f.blocks, ∀ i s, b.body[i]? = some s → ∀ envH hst envH' hst', Q fn b i envH →
-    ExecBody P I envH [s] hst (.cont envH' hst') → Q fn b (i + 1) envH'
-  qEdge : ∀ b ∈ fn.f.blocks, ∀ envH hst d, Q fn b b.body.length envH →
-    stepTerm I envH hst b.term = .goto d → ∀ db ∈ fn.f.blocks, db.id = d →
-    ∀ envH₁, H.enter P.module.structs envH (some b.id) db = some envH₁ → Q fn db 0 envH₁
-  /-- The frame's bump flags are the record's (rule E). -/
-  bumpsEq : ∀ x, fn.F.bumps x = fn.c.frec.bumps x
-  /-- A fresh block needs a heap. -/
-  freshHeap : (∃ id, fn.startFresh id = true) → S.hasHeap = true
-  /-- A block that starts fresh is entered from blocks that end fresh. -/
-  freshEdge : ∀ b ∈ fn.f.blocks, ∀ c ∈ b.term.succs, fn.startFresh c = true →
-    fn.fp b b.body.length = true
-
-/-- What the motive of `blocks_sim` says of a run of machine block `id` of `fn`, entered from
-    `prev` with `env` in world `w`, that ends in `r`: it is a run of `runBlocksO` (the
-    approximant is below the fixpoint); at a region start it is matched by H's run of the source
-    block; at an arm or the join of a diamond, by H's run of the rest of the source block from the
-    diamond's statement. -/
-def BQ (fn : Fn) (fe : Nat) (O : Oracle) (env : Env) (prev : Option Nat) (id : Nat) (w : World)
-    (r : Except (Exit World) (List Val × World)) : Prop :=
-  (runBlocksO O cM fn.c.mf env prev id).exec I w = some r ∧
-  (∀ b ∈ fn.f.blocks, ∀ mblk pH envH g g₀ hst hst₀, fn.start b = some (id, mblk) →
-    PrevOk fn pH prev → EdgeRel S fn g hst pH b envH env → Inv S hst w g →
-    GhostLe fn.F.fpf g₀ g hst₀ hst → (∀ b, g₀.live b → b < hst₀.blocks.size) →
-    (∀ envH₁, H.enter P.module.structs envH pH b = some envH₁ → Q fn b 0 envH₁) →
-    (fn.startFresh b.id = true → fpWord w.memory = fe) →
-    ∃ fo, ExecBlocks P I fn.f envH pH b.id hst fo ∧ FRel S Dr fn g₀ hst₀ fe fo r) ∧
-  (∀ b ∈ fn.f.blocks, ∀ i s mb ms cs vm' jn ms' ds cs' mblk cv t₁ t₂ jb pre₂ envH envM g g₀ hst hst₀
-      w₀,
-    b.body[i]? = some s → fn.pos b i = some (mb, ms, cs) →
-    stmt fn.c true fn.F.vm s mb ms (calleeOf s cs).1 = some (vm', jn, ms', ds) →
-    fn.pos b (i + 1) = some (jn, ms', cs') →
-    fn.c.mf.block? mb = some mblk → mblk.term = .br cv t₁ t₂ → fn.c.mf.block? jn = some jb →
-    jb.body = pre₂ ++ ms' → Inv S hst w₀ g → GhostLe fn.F.fpf g₀ g hst₀ hst →
-    (∀ b, g₀.live b → b < hst₀.blocks.size) → Q fn b i envH →
-    (fn.fp b i = true → fpWord w₀.memory = fe) →
-    (∀ x, (diaRun cM O fn.c.mf mb ms cv t₁ t₂ jn jb pre₂ envM).exec I w₀ = some x →
-      StepOk P I S fn.F g hst w₀ envH s (fn.live b (i + 1)) x) →
-    ((id = jn ∧ ∃ p, prev = some p ∧ ∀ x, (Fe.Sonatina.enter env (some p) jb >>= fun e =>
-        runBodyO O cM e pre₂).exec I w = some x →
-        (diaRun cM O fn.c.mf mb ms cv t₁ t₂ jn jb pre₂ envM).exec I w₀ = some x) ∨
-     (id ≠ jn ∧ prev = some mb ∧ ∃ ab, fn.c.mf.block? id = some ab ∧ ab.phis = [] ∧
-        ab.term = .jump jn ∧ ∀ x, (runBodyO O cM env ab.body >>= fun e =>
-          Fe.Sonatina.enter e (some id) jb >>= fun e' => runBodyO O cM e' pre₂).exec I w = some x →
-          (diaRun cM O fn.c.mf mb ms cv t₁ t₂ jn jb pre₂ envM).exec I w₀ = some x)) →
-    Tail P I S Dr fn g₀ hst₀ fe b (b.body.drop i) envH hst r)
-
 end obl
 
-/-! ## The simulation -/
+/-! ## The walk's positions and H's runs -/
 
 section sim
 
-variable {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {Dr : Derived}
-  {CP : Oracle → Prop} {Q : Fn → HBlock → Nat → HEnv → Prop}
+variable {P : HSection} {I : Fe.EVM.Env} {S : SecFacts} {Dr : Derived}
 
 theorem Fn.fp_succ {fn : Fn} {b : HBlock} {i : Nat} {s : HStmt} (hs : b.body[i]? = some s)
     (h : fn.fp b (i + 1) = true) : fn.fp b i = true ∧ bumpsAt fn.c.frec fn.F.keeps s = false := by
@@ -542,18 +400,6 @@ theorem fp_step {S : SecFacts} {fn : Fn} {b : HBlock} {i : Nat} {s : HStmt} {g g
       exact h1.1
     rw [((hlast.1 hnc).2.2 hbs).fp_keep hI hh]
     exact hfr h1
-
-/-- "Every run that ends from environment `I` satisfies `Q`" is admissible. -/
-theorem admissible_endsAt {α : Type} (I₀ : Fe.EVM.Env)
-    (Q : World → Except (Exit World) (α × World) → Prop) :
-    admissible (fun x : FeM α => ∀ w r, x.exec I₀ w = some r → Q w r) := by
-  have hadm := admissible_ends (α := α) (fun I' w r => I' = I₀ → Q w r)
-  have e : (fun x : FeM α => ∀ w r, x.exec I₀ w = some r → Q w r) =
-      fun x => ∀ I' w r, x.exec I' w = some r → I' = I₀ → Q w r := by
-    funext x
-    exact propext ⟨fun hx I' w r hr e => by subst e; exact hx w r hr,
-      fun hx w r hr => hx I₀ w r hr rfl⟩
-  rw [e]; exact hadm
 
 /-- H's run of a block, from its entry and the run of its body and on. -/
 theorem tail_blocks {fn : Fn} {g₀ : Ghost} {hst₀ : H.State} {fe : Nat} {b : HBlock}
@@ -640,253 +486,6 @@ theorem mem_of_head {α : Type} {l : List α} {a : α} (h : l.head? = some a) : 
   cases l with
   | nil => cases h
   | cons x xs => simp only [List.head?_cons, Option.some.injEq] at h; subst h; simp
-
-/-- The walk of a source block's statements, inside the step of `blocks_sim`: from the point
-    before statement `i`, related, every run of the machine statements left in its block and on
-    (the next blocks by the approximant `G`) that ends is matched by H's run of the rest of the
-    source block. -/
-theorem walk_sim {low : Module} {fn : Fn} (hfn : FnOk P I cM S Dr CP Q low fn) {O : Oracle}
-    {fe : Nat} (hfe : fn.exactFn → fe = S.e) (hO : CP O) {G : Env → Option Nat → Nat → FeM (List Val)}
-    (hG : ∀ env prev id w r, (G env prev id).exec I w = some r →
-      BQ P I cM S Dr Q fn fe O env prev id w r)
-    {b : HBlock} (hb : b ∈ fn.f.blocks) :
-    ∀ n i, i + n = b.body.length → ∀ mb ms cs, fn.pos b i = some (mb, ms, cs) →
-    ∀ mblk, fn.c.mf.block? mb = some mblk →
-    ∀ g₀ hst₀ g hst w envH envM, Inv S hst w g → EnvRel S.z fn.F g hst envH envM (fn.live b i) →
-    GhostLe fn.F.fpf g₀ g hst₀ hst → (∀ b, g₀.live b → b < hst₀.blocks.size) → Q fn b i envH →
-    (fn.fp b i = true → fpWord w.memory = fe) →
-    ∀ r, (runBodyO O cM envM ms >>= fun e => termK G mb e mblk.term).exec I w = some r →
-      Tail P I S Dr fn g₀ hst₀ fe b (b.body.drop i) envH hst r := by
-  intro n
-  induction n with
-  | zero =>
-    intro i hi mb ms cs hp mblk hmb g₀ hst₀ g hst w envH envM hI hE hgl hlt hQ hfr r h
-    simp only [Nat.add_zero] at hi
-    subst hi
-    obtain ⟨htb, hT⟩ := hfn.term b hb mb ms cs hp
-    have hT' := hT mblk hmb O g hst w envH envM hI hE
-    rw [List.drop_length]
-    simp only [termK_eq] at h
-    have nil := ExecBody.nil (P := P) (I := I) (env := envH) (st := hst)
-    rcases exec_bind_some h with ⟨e, h1, rfl⟩ | ⟨envE, w₁, h1, h2⟩
-    · rcases hT' _ (exec_bind_error h1) with ⟨o, ho, hx⟩ | ⟨_, _, _, _, heq, _⟩ | ⟨_, _, _, heq, _⟩
-      · exact ⟨_, nil, .halt o, Or.inr (Or.inr ⟨o, ho, rfl⟩), Or.inl ⟨o, rfl, Excuses.of_error hx⟩⟩
-      · cases heq
-      · cases heq
-    · rcases exec_bind_some h2 with ⟨e, h3, rfl⟩ | ⟨nx, w₂, h3, h4⟩
-      · rcases hT' _ (by rw [exec_bind_ok h1]; exact h3) with ⟨o, ho, hx⟩ | ⟨_, _, _, _, heq, _⟩ |
-          ⟨_, _, _, heq, _⟩
-        · exact ⟨_, nil, .halt o, Or.inr (Or.inr ⟨o, ho, rfl⟩), Or.inl ⟨o, rfl, Excuses.of_error hx⟩⟩
-        · cases heq
-        · cases heq
-      · rcases hT' _ (by rw [exec_bind_ok h1]; exact h3) with ⟨o, ho, hx⟩ |
-          ⟨envM', d', db, dblk, heq, hgo, hdb, hstart, hedge⟩ |
-          ⟨vals, w', valsH, heq, hret, hI', hrr, hww, ws, hws⟩
-        · exact ⟨_, nil, .halt o, Or.inr (Or.inr ⟨o, ho, rfl⟩), Or.inl ⟨o, rfl, Excuses.of_ok hx r⟩⟩
-        · simp only [Except.ok.injEq, Prod.mk.injEq] at heq
-          obtain ⟨h5, h6⟩ := heq
-          subst h5
-          subst w₂
-          have hsucc : db.id ∈ b.term.succs := by
-            obtain ⟨pb, hpb, hpid, hs', -⟩ := hedge
-            have h1 := hfn.blk pb hpb
-            have h2 := hfn.blk b hb
-            rw [hpid] at h1
-            rw [h1] at h2
-            cases Option.some.inj h2
-            exact hs'
-          obtain ⟨fo, hex, hfr'⟩ := (hG envM' (some mb) d' w r h4).2.1 db hdb dblk (some b.id) envH
-            g g₀ hst hst₀ hstart (fun p hp => ⟨mb, by cases hp; exact htb, rfl⟩) hedge hI hgl hlt
-            (fun envH₁ he => hfn.qEdge b hb envH hst db.id hQ hgo db hdb rfl envH₁ he)
-            (fun h => hfr (hfn.freshEdge b hb db.id hsucc h))
-          exact ⟨_, nil, fo, Or.inl ⟨db.id, hgo, hex⟩, hfr'⟩
-        · simp only [Except.ok.injEq, Prod.mk.injEq] at heq
-          obtain ⟨h5, h6⟩ := heq
-          subst h5
-          subst w₂
-          simp only [Fe.M.exec_pure, Option.some.injEq] at h4
-          subst h4
-          exact ⟨_, nil, _, Or.inr (Or.inl ⟨valsH, hret, rfl⟩),
-            Or.inr ⟨vals, w', valsH, hst, g, rfl, rfl, hI', hgl, hrr,
-              fun hrf => by rw [hww]; exact hfr (hrf b hb ws hws)⟩⟩
-  | succ n ih =>
-    intro i hi mb ms cs hp mblk hmb g₀ hst₀ g hst w envH envM hI hE hgl hlt hQ hfr r h
-    obtain ⟨s, hs⟩ : ∃ s, b.body[i]? = some s :=
-      ⟨b.body[i]'(by omega), List.getElem?_eq_getElem (by omega)⟩
-    obtain ⟨vm', mb', ms', ds, hstm, hp'⟩ := pos_succ hp hs (hfn.walks b hb)
-    rcases hfn.stmt b hb i s hs mb ms cs hp vm' mb' ms' ds hstm with hK | hK | hK
-    · obtain ⟨pre, rfl, hmm, hT⟩ := hK O hO g hst w envH envM hI hE
-        (fun hx h => (hfr h).trans (hfe hx))
-      rw [hmm] at hp'
-      rw [drop_cons hs]
-      rw [runBodyO_append, bind_assoc] at h
-      rcases exec_bind_some h with ⟨e, h1, rfl⟩ | ⟨envM₁, w₁, h1, h2⟩
-      · rcases hT _ h1 with ⟨o, hall, hx⟩ | ⟨_, _, heq, _⟩
-        · exact tail_halt hall (Excuses.of_error hx)
-        · cases heq
-      · rcases hT _ h1 with ⟨o, hall, hx⟩ | ⟨envM', w', heq, envH', hst', g', hI', hE', hgl', hc, hlast⟩
-        · exact tail_halt hall (Excuses.of_ok hx r)
-        · simp only [Except.ok.injEq, Prod.mk.injEq] at heq
-          obtain ⟨rfl, rfl⟩ := heq
-          exact tail_step hc (ih (i + 1) (by omega) mb ms' _ hp' mblk hmb g₀ hst₀ g' hst' w₁ envH'
-            envM₁ hI' hE' (hgl.trans hgl' hlt) hlt
-            (hfn.qStep b hb i s hs envH hst envH' hst' hQ (hc [] _ ExecBody.nil))
-            (fp_step hfn.bumpsEq (fun h => hfn.freshHeap ⟨b.id, h⟩) hs hI hfr hlast) r h2)
-    · obtain ⟨mblk', cv, t₁, t₂, jb, pre₂, hmb', hbr, hjb, hms', harms, hD⟩ := hK
-      rw [hmb] at hmb'
-      cases hmb'
-      have hstep := hD O hO g hst w envH envM hI hE (fun hx h => (hfr h).trans (hfe hx))
-      rw [hbr] at h
-      simp only [termK] at h
-      rcases exec_bind_some h with ⟨e, h1, rfl⟩ | ⟨env₁, w₁, h1, h2⟩
-      · rcases hstep _ (by unfold diaRun; exact exec_bind_error h1) with ⟨o, hall, hx⟩ | ⟨_, _, heq, _⟩
-        · rw [drop_cons hs]; exact tail_halt hall (Excuses.of_error hx)
-        · cases heq
-      · rcases exec_bind_some h2 with ⟨e, h3, rfl⟩ | ⟨⟨u, v⟩, w₂, h3, h4⟩
-        · rcases hstep _ (by unfold diaRun; rw [exec_bind_ok h1]; exact exec_bind_error h3) with
-            ⟨o, hall, hx⟩ | ⟨_, _, heq, _⟩
-          · rw [drop_cons hs]; exact tail_halt hall (Excuses.of_error hx)
-          · cases heq
-        · have hq := (hG env₁ (some mb) _ w₂ r h4).2.2 b hb i s mb ms cs vm' mb' ms' ds _ mblk cv
-            t₁ t₂ jb pre₂ envH envM g g₀ hst hst₀ w hs hp hstm hp' hmb hbr hjb hms' hI hgl hlt hQ hfr hstep
-          by_cases ha : (if v != 0 then t₁ else t₂) = mb'
-          · refine hq (Or.inl ⟨ha, mb, rfl, fun x hx => ?_⟩)
-            unfold diaRun
-            rw [exec_bind_ok h1, exec_bind_ok h3]
-            simp only [ha, ite_true, pure_bind]
-            exact hx
-          · have hor : (if v != 0 then t₁ else t₂) = t₁ ∨ (if v != 0 then t₁ else t₂) = t₂ := by
-              split <;> simp
-            obtain ⟨ab, hab, hph, hterm⟩ := harms _ hor ha
-            refine hq (Or.inr ⟨ha, rfl, ab, hab, hph, hterm, fun x hx => ?_⟩)
-            unfold diaRun
-            rw [exec_bind_ok h1, exec_bind_ok h3]
-            simp only [ha, ite_false, hab, bind_assoc, pure_bind]
-            exact hx
-    · exact hK O hO g₀ hst₀ fe g hst w envH envM hI hE hQ G (fun e p id w r h => (hG e p id w r h).1)
-        mblk hmb r h
-
-/-- The blocks of a function, run with calls by an oracle that satisfies the call contract: by
-    fixpoint induction, every run that ends satisfies `BQ`. -/
-theorem blocks_sim {low : Module} {fn : Fn} (hfn : FnOk P I cM S Dr CP Q low fn) {O : Oracle}
-    {fe : Nat} (hfe : fn.exactFn → fe = S.e) (hO : CP O) :
-    ∀ env prev id w r, (runBlocksO O cM fn.c.mf env prev id).exec I w = some r →
-      BQ P I cM S Dr Q fn fe O env prev id w r := by
-  refine runBlocksO.fixpoint_induct O cM fn.c.mf
-    (fun G => ∀ env prev id w r, (G env prev id).exec I w = some r →
-      BQ P I cM S Dr Q fn fe O env prev id w r) ?_ ?_
-  · exact Fe.M.admissible_arrow (fun env (G : Option Nat → Nat → FeM (List Val)) =>
-        ∀ prev id w r, (G prev id).exec I w = some r → BQ P I cM S Dr Q fn fe O env prev id w r)
-      fun env => Fe.M.admissible_arrow (fun prev (G : Nat → FeM (List Val)) =>
-        ∀ id w r, (G id).exec I w = some r → BQ P I cM S Dr Q fn fe O env prev id w r)
-      fun prev => Fe.M.admissible_arrow (fun id (x : FeM (List Val)) =>
-        ∀ w r, x.exec I w = some r → BQ P I cM S Dr Q fn fe O env prev id w r)
-      fun id => admissible_endsAt I _
-  · intro G hG env prev id w r h
-    refine ⟨?_, ?_, ?_⟩
-    · rw [runBlocksO]
-      rcases exec_bind_some h with ⟨e, h1, rfl⟩ | ⟨nx, w₁, h1, h2⟩
-      · exact exec_bind_error h1
-      · rw [exec_bind_ok h1]
-        cases nx with
-        | goto e d => exact (hG e (some id) d w₁ r h2).1
-        | done v => exact h2
-    · intro b hb mblk pH envH g g₀ hst hst₀ hstart hprev hedge hI hgl hlt hQe hfr0
-      have hblk := start_block hstart
-      simp only [stepBlock, hblk, bind_assoc] at h
-      rcases exec_bind_some h with ⟨e, h1, -⟩ | ⟨env₁, w₁, h1, h2⟩
-      · obtain ⟨a, ha⟩ := Quiet.enter env prev mblk I w _ h1
-        cases ha
-      · have hw := Quiet.world (Quiet.enter env prev mblk) h1
-        subst hw
-        obtain ⟨envH₁, he, hE⟩ := hfn.phi b hb id mblk hstart pH prev g hst envH env w env₁ hedge
-          hprev h1
-        refine tail_blocks (hfn.blk b hb) he ?_
-        have h2' : (runBodyO O cM env₁ mblk.body >>= fun e => termK G id e mblk.term).exec I w =
-            some r := by
-          simp only [termK_eq]; exact h2
-        have := walk_sim hfn hfe hO hG hb b.body.length 0 (by omega) id mblk.body (fn.cs b.id)
-          (pos_zero hstart) mblk hblk g₀ hst₀ g hst w envH₁ env₁ hI hE hgl hlt (hQe envH₁ he)
-          (fun h => hfr0 (by unfold Fn.fp fpFresh at h; simpa [Fn.startFresh] using h)) r h2'
-        simpa only [List.drop_zero] using this
-    · intro b hb i s mb ms cs vm' jn ms' ds cs' mblk cv t₁ t₂ jb pre₂ envH envM g g₀ hst hst₀ w₀ hs
-        hp hstm hp' hmb hbr hjb hms' hI hgl hlt hQ hfr0 hstep hkind
-      have hi : i < b.body.length := by rw [List.getElem?_eq_some_iff] at hs; exact hs.1
-      rcases hkind with ⟨rfl, p, rfl, hpre⟩ | ⟨hne, rfl, ab, hab, hph, hterm, hpre⟩
-      · simp only [stepBlock, hjb, hms', runBodyO_append, bind_assoc] at h
-        have h' : ((Fe.Sonatina.enter env (some p) jb >>= fun e => runBodyO O cM e pre₂) >>=
-            fun e => runBodyO O cM e ms' >>= fun e => termK G id e jb.term).exec I w = some r := by
-          simp only [bind_assoc, termK_eq]; exact h
-        rcases exec_bind_some h' with ⟨e, h1, rfl⟩ | ⟨env₂, w₁, h1, h2⟩
-        · rcases hstep _ (hpre _ h1) with ⟨o, hall, hx⟩ | ⟨_, _, heq, _⟩
-          · rw [drop_cons hs]; exact tail_halt hall (Excuses.of_error hx)
-          · cases heq
-        · rcases hstep _ (hpre _ h1) with ⟨o, hall, hx⟩ |
-            ⟨envM', w', heq, envH', hst', g', hI', hE', hgl', hc, hlast⟩
-          · rw [drop_cons hs]; exact tail_halt hall (Excuses.of_ok hx r)
-          · simp only [Except.ok.injEq, Prod.mk.injEq] at heq
-            obtain ⟨h5, h6⟩ := heq
-            subst envM'
-            subst w'
-            rw [drop_cons hs]
-            exact tail_step hc (walk_sim hfn hfe hO hG hb (b.body.length - (i + 1)) (i + 1) (by omega)
-              id ms' cs' hp' jb hjb g₀ hst₀ g' hst' w₁ envH' env₂ hI' hE' (hgl.trans hgl' hlt)
-              hlt (hfn.qStep b hb i s hs envH hst envH' hst' hQ (hc [] _ ExecBody.nil))
-              (fp_step hfn.bumpsEq (fun h => hfn.freshHeap ⟨b.id, h⟩) hs hI hfr0 hlast) r h2)
-      · simp only [stepBlock, hab, enter_nil hph, pure_bind, hterm, runTerm, bind_assoc] at h
-        rcases exec_bind_some h with ⟨e, h1, rfl⟩ | ⟨e, w₁, h1, h2⟩
-        · rcases hstep _ (hpre _ (exec_bind_error h1)) with ⟨o, hall, hx⟩ | ⟨_, _, heq, _⟩
-          · rw [drop_cons hs]; exact tail_halt hall (Excuses.of_error hx)
-          · cases heq
-        · exact (hG e (some id) jn w₁ r h2).2.2 b hb i s mb ms cs vm' jn ms' ds cs' mblk cv t₁ t₂ jb
-            pre₂ envH envM g g₀ hst hst₀ w₀ hs hp hstm hp' hmb hbr hjb hms' hI hgl hlt hQ hfr0 hstep
-            (Or.inl ⟨rfl, id, rfl, fun x hx => hpre x (by rw [exec_bind_ok h1]; exact hx)⟩)
-
-/-- A function run with calls by an oracle that satisfies the call contract satisfies it. -/
-theorem func_sim {low : Module} {fns : Nat → Option Fn}
-    (hall : ∀ kg fg, fns kg = some fg → FnOk P I cM S Dr (CallP P I S Dr fns) Q low fg)
-    {O : Oracle} (hO : CallP P I S Dr fns O) :
-    CallP P I S Dr fns (fun name args => runFuncO O cM (low.func? name) args) := by
-  intro kg fg hfg args vs g hst w hI hA hentF r h
-  have hfn := hall kg fg hfg
-  obtain ⟨e, me, be, ebl, he, hme, hstart, hent, hbind⟩ := hfn.entry
-  simp only [hfn.hname, runFuncO, hme] at h
-  rcases exec_bind_some h with ⟨x, h1, -⟩ | ⟨envM, w₁, h1, h2⟩
-  · obtain ⟨a, ha⟩ := Quiet.bindEnv {} fg.c.mf.params args I w _ h1
-    cases ha
-  · have hw := Quiet.world (Quiet.bindEnv {} fg.c.mf.params args) h1
-    subst hw
-    obtain ⟨envH, hbv, hedge⟩ := hbind args vs g hst envM w hA h1
-    have hR : ∀ prev, (runBlocksO O cM fg.c.mf envM prev be).exec I w = some r →
-        ∃ fo, ExecFunc P I fg.f.name vs hst fo ∧ FRel S Dr fg g hst (fpWord w.memory) fo r := by
-      intro prev hr
-      obtain ⟨fo, hex, hfr⟩ := (blocks_sim hfn hentF hO envM prev be w r hr).2.1 e (mem_of_head he)
-        ebl none envH g g hst hst hstart (fun p hp => by cases hp) hedge hI (GhostLe.refl _ _ _)
-        hI.live_lt (fun envH₁ hen => hfn.qEntry e he vs envH hbv envH₁ hen) (fun _ => rfl)
-      exact ⟨fo, ExecFunc.mk hfn.hsrc he hbv hex, hfr⟩
-    rcases hent with hid | ⟨hph, hbody, hterm⟩
-    · rw [hid] at h2; exact hR none h2
-    · rw [runBlocksO] at h2
-      simp only [stepBlock, head_block hme, enter_nil hph, hbody, runBodyO, hterm, runTerm,
-        pure_bind] at h2
-      exact hR (some me.id) h2
-
-/-- The call contract of the runs with calls at most `n` deep. -/
-theorem callP_runFuncN {low : Module} {fns : Nat → Option Fn}
-    (hall : ∀ kg fg, fns kg = some fg → FnOk P I cM S Dr (CallP P I S Dr fns) Q low fg) :
-    ∀ n, CallP P I S Dr fns (runFuncN low cM n)
-  | 0 => by
-    intro kg fg hfg args vs g hst w hI hA hentF r h
-    simp only [runFuncN, stuck, Fe.M.exec_diverge, reduceCtorEq] at h
-  | n + 1 => func_sim hall (callP_runFuncN hall n)
-
-/-- The call contract of the machine module's runs. -/
-theorem callP_runFunc {low : Module} {fns : Nat → Option Fn}
-    (hall : ∀ kg fg, fns kg = some fg → FnOk P I cM S Dr (CallP P I S Dr fns) Q low fg) :
-    CallP P I S Dr fns (runFunc low cM) := by
-  intro kg fg hfg args vs g hst w hI hA hentF r h
-  obtain ⟨n, hn⟩ := runFunc_index low cM _ _ I w r h
-  exact callP_runFuncN hall n kg fg hfg args vs g hst w hI hA hentF r hn
 
 end sim
 

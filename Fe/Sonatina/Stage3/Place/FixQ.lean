@@ -3,7 +3,7 @@ import Fe.Sonatina.Stage3.Place.FixInv
 /-!
 # H's runs keep `FixInv`
 
-The three obligations `FnOk.qEntry`, `qStep`, `qEdge` for `Q := FixInv` (`FnUnp.fixEntry`,
+The three obligations `FnOkSp.qEntry`, `qStep`, `qEdge` for `Q := FixInv` (`FnUnp.fixEntry`,
 `FnUnp.fixStep`, `FnUnp.fixEdge`): from what H's rules bind (`execBody_one`, `bindVals_find`,
 `H.enter`), each value of the function defined once (`HFunc.defs` distinct), and rule S6 at each
 terminal fixed buffer (`s6Site_eq`: the must-origin set is justified member by member, the reach
