@@ -779,7 +779,11 @@ def enterAll (T : Transfer) (R : HintM) (blk : HBlock) (ps : List HBlock) (cache
     The record's claims come FIRST and the derived ones follow, all of them: a list is read at its first entry for a value, so a
     recorded claim that `prune` drops (it is not inductive under the check's own transfer rules, or it rests on a bound the proofs
     lack, as the calldata or the code below `2 ^ 62`) uncovers the derived claim for that value instead of leaving it unclaimed, and a
-    value the record leaves out (it records only the values with a non-trivial fact) keeps its derived claim. -/
+    value the record leaves out (it records only the values with a non-trivial fact) keeps its derived claim.  An entry equal to an
+    earlier one of the block is dropped (`eraseDups`): a list is read at its first entry for a value, and a later equal entry is
+    implied, pruned and joined as the earlier one is, so dropping it changes no lookup; kept, the recorded claims of a value that
+    stays live came back once per block along a path (`Blake2F`'s `compress` at the inline rung: about 2,300 entries a block where
+    no block has 26 live values). -/
 def candidateT (T : Transfer) (f : HFunc) (pre : HintPre) (record : Hint) : Hint :=
   let recM : HintM := .ofList record
   let entry := f.blocks.head?.map (·.id)
@@ -790,7 +794,7 @@ def candidateT (T : Transfer) (f : HFunc) (pre : HintPre) (record : Hint) : Hint
       let derived : List (Nat × Iv) := match gs with
         | [] => []
         | g :: gs => gs.foldl joinIv g
-      let facts : List (Nat × Iv) := if entry == some b then T.entry f else HintM.get recM b ++ derived
+      let facts : List (Nat × Iv) := if entry == some b then T.entry f else (HintM.get recM b ++ derived).eraseDups
       let live := (pre.live.find? b).getD {}
       (b :: keys, R.insert b (facts.filter fun p => live.mem p.1), cache)) (([] : List Nat), (.empty : HintM), (.empty : ExitCache))
   HintM.toHint R keys
