@@ -97,25 +97,7 @@ theorem wentry_holds {structs : List (String × List Ty)} {args : List H.Val} {e
   split at hf
   · rename_i hall
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hf)
-    obtain ⟨val, d', hd', hd1, hval, hfit⟩ := (DefinedH.bindVals_get hp).2 q hq
-    have hty : d'.2.word256 = true := by
-      have := List.all_eq_true.mp hall d' hd'
-      simp only [Bool.or_eq_true, bne_iff_ne, ne_eq] at this
-      rcases this with h | h
-      · exact absurd hd1 h
-      · exact h
-    have hb : val.bits = 256 := by
-      rcases d' with ⟨u, ty⟩
-      cases val <;> cases ty <;> simp_all [H.Val.fitsIn, H.Val.bits, Ty.word256, Ty.fieldTys]
-    have hlt : st.word val < 2 ^ 256 := by
-      cases val with
-      | int bits n =>
-        rcases d' with ⟨u, ty⟩
-        cases ty <;> simp_all [H.Val.fitsIn, H.Val.bits, Ty.word256, H.State.word, H.Val.word]
-      | ptr b o => exact Nat.mod_lt _ (Nat.two_pow_pos 256)
-      | agg fs => simp [H.Val.bits] at hb
-      | cref ty g p => simp [H.Val.bits] at hb
-    exact ⟨val, hval, hb, hlt, Iv.sat_word hlt⟩
+    exact bindVals_wtop st hp hq hall
   · cases hf
 
 /-- The integer claims `R` and the claims about the words `RW` along the statements of a block, the environment fits, and the

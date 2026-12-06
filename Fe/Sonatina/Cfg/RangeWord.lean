@@ -19,7 +19,8 @@ bits or a pointer) whose word **at the state `st`** is in its interval, and each
 * The word of a binary operation that is not a generic division, on two scalars of 256 bits, is `op.eval 256` of their words,
   whatever operand is a pointer (`binVal_word`): `binIv`'s rules hold of words unchanged.
 * The transfer is the integer one (`stepFacts`, `refine`, `edgeFacts`, `enterFacts`, `decideCond`, `decidedBy`: the same
-  definitions), and a single result bound at a 256-bit type (`Ty.word256`) that no rule bounds has the whole word (`wstep`); the entry
+  definitions), and a single result bound at a 256-bit type (`Ty.word256`) that no rule bounds has the whole word, as has each result of a
+  statement of several results (a call's, `ovf`'s) every declaration of whose id is at a 256-bit type (`wstep`); the entry
   block claims the whole word of the 256-bit parameters (`wentry`).  `Transfer.word` is this transfer for the hint functions of
   `Cfg/RangeHint.lean`, with the integer claims' derivation (`deriveHintT`, `wordHint`) and check (`hintOkW`).
   Their soundness at `WHolds`: `stepFacts_wholds`, `wstep_wholds`, `refine_wholds`, `edgeFacts_wholds`, `enterFacts_wholds`,
@@ -176,6 +177,17 @@ theorem Facts.wholds_setIv {F : Facts} {st : H.State} {e : HEnv} {o : Operand} {
     · have hl' : ((v, i) :: F.iv).lookup u = some j := hl
       rw [lookup_cons_ne huv] at hl'
       exact hiv u j hl'
+
+/-- Claims set one after another, each of which holds. -/
+theorem Facts.wholds_setIvs {F : Facts} {st : H.State} {e : HEnv} :
+    ∀ (l : List (Nat × Iv)), F.WHolds st e → (∀ p ∈ l, ∃ x, e[p.1]? = some x ∧ WSat st x p.2) →
+      (l.foldr (fun p G => G.setIv (.var p.1) p.2) F).WHolds st e
+  | [], hF, _ => hF
+  | p :: l, hF, hl => by
+    simp only [List.foldr_cons]
+    exact Facts.wholds_setIv (Facts.wholds_setIvs l hF fun q hq => hl q (List.mem_cons_of_mem _ hq)) fun v hv => by
+      obtain rfl := Operand.var.inj hv
+      exact hl p (by simp)
 
 theorem Facts.wholds_cons_cond {F : Facts} {st : H.State} {e : HEnv} {k : Cond} (hF : F.WHolds st e) (hk : k.WHolds st e) :
     Facts.WHolds st e ⟨F.iv, k :: F.cond⟩ := by
@@ -349,37 +361,45 @@ theorem bindVals_word_lt {structs : List (String × List Ty)} {e e₁ : HEnv} {d
   | agg fs => simp [H.Val.bits] at hx
   | cref ty g p => simp [H.Val.bits] at hx
 
-/-- A value bound to a 256-bit type is a scalar of 256 bits, with a word (`Val.fitsIn`). -/
-theorem bindVals_word256 {structs : List (String × List Ty)} {e e₁ : HEnv} {v : Nat} {ty : Ty} {x : H.Val} (st : H.State)
-    (hty : ty.word256 = true) (h : H.bindVals structs e [(v, ty)] [x] = some e₁) : WSat st x Iv.word := by
-  have hfit : x.fitsIn structs ty = true := by
-    unfold H.bindVals at h
-    split at h
-    · rename_i hc
-      simpa using hc
-    · cases h
+/-- A result every declaration of whose id is at a 256-bit type, bound by `H.bindVals`: its value is a scalar of 256 bits, with
+    the whole word (`Val.fitsIn`). -/
+theorem bindVals_wtop {structs : List (String × List Ty)} {e e' : HEnv} {ds : List (Nat × Ty)} {vals : List H.Val}
+    (st : H.State) (hbv : H.bindVals structs e ds vals = some e') {d : Nat × Ty} (hd : d ∈ ds)
+    (hall : (ds.all fun q => q.1 != d.1 || q.2.word256) = true) : ∃ x, e'[d.1]? = some x ∧ WSat st x Iv.word := by
+  obtain ⟨x, d', hd', hd1, hx, hfit⟩ := (DefinedH.bindVals_get hbv).2 d hd
+  have hty : d'.2.word256 = true := by
+    have := List.all_eq_true.mp hall d' hd'
+    simp only [Bool.or_eq_true, bne_iff_ne, ne_eq] at this
+    rcases this with h | h
+    · exact absurd hd1 h
+    · exact h
   have hb : x.bits = 256 := by
+    rcases d' with ⟨u, ty⟩
     cases x <;> cases ty <;> simp_all [H.Val.fitsIn, H.Val.bits, Ty.word256, Ty.fieldTys]
-  have hlt := bindVals_word_lt st hb h
-  exact ⟨hb, hlt, Iv.sat_word hlt⟩
-
-/-- A value bound to a single result at a 256-bit type: its value has the whole word. -/
-theorem bindVals_top {structs : List (String × List Ty)} {e e' : HEnv} {v : Nat} {ty : Ty} {vals : List H.Val} (st : H.State)
-    (hbv : H.bindVals structs e [(v, ty)] vals = some e') (hty : ty.word256 = true) :
-    ∃ x, e'[v]? = some x ∧ WSat st x Iv.word := by
-  rcases vals with _ | ⟨x, _ | ⟨x2, xs⟩⟩
-  · exact absurd (AdceH.bindVals_iff.mp hbv).1 (by simp)
-  · exact ⟨x, by rw [bindVals_single_env hbv, insert_get, ite_eq_left rfl], bindVals_word256 st hty hbv⟩
-  · exact absurd (AdceH.bindVals_iff.mp hbv).1 (by simp)
+  have hlt : st.word x < 2 ^ 256 := by
+    cases x with
+    | int bits n =>
+      rcases d' with ⟨u, ty⟩
+      cases ty <;> simp_all [H.Val.fitsIn, H.Val.bits, Ty.word256, H.State.word, H.Val.word]
+    | ptr b o => exact Nat.mod_lt _ (Nat.two_pow_pos 256)
+    | agg fs => simp [H.Val.bits] at hb
+    | cref ty g p => simp [H.Val.bits] at hb
+  exact ⟨x, hx, hb, hlt, Iv.sat_word hlt⟩
 
 /-! ## A statement -/
 
-/-- The claims after the statement `s` about the words: the integer transfer (`stepFacts`), and a single result bound at a 256-bit
-    type that no rule bounds has the whole word. -/
+/-- The results of a statement of the results `ds` whose whole word is claimed: each every declaration of whose id is at a 256-bit
+    type (`H.bindVals` typed it). -/
+def wtops (ds : List (Nat × Ty)) : List (Nat × Iv) :=
+  ds.filterMap fun d => if ds.all (fun q => q.1 != d.1 || q.2.word256) then some (d.1, Iv.word) else none
+
+/-- The claims after the statement `s` about the words: the integer transfer (`stepFacts`); a single result bound at a 256-bit type
+    that no rule bounds has the whole word, and so has each result of a statement of several results (a call's three, `ovf`'s two)
+    every declaration of whose id is at a 256-bit type (`wtops`). -/
 def wstep (F : Facts) (s : HStmt) : Facts :=
   match s.dsts with
   | [(v, ty)] => if (resultIv F s).isNone && ty.word256 then (stepFacts F s).setIv (.var v) Iv.word else stepFacts F s
-  | _ => stepFacts F s
+  | ds => (wtops ds).foldr (fun p G => G.setIv (.var p.1) p.2) (stepFacts F s)
 
 /-- A statement whose results no rule bounds: the claims about the other values, in the state after it. -/
 theorem stepFacts_werase {structs : List (String × List Ty)} {F : Facts} {e e' : HEnv} {st st' : H.State} {s : HStmt}
@@ -529,29 +549,35 @@ theorem stepFacts_wholds {c : H.Ctx} {I : ExecutionEnv} {F : Facts} {e e' : HEnv
     · rw [stepFacts_not_single fun v ty h => hsd ⟨v, ty, h⟩]
       exact Facts.wholds_erase (hF.ext hV hext) (DefinedH.bindVals_get hbv).1
 
-/-- The integer transfer's claims, and the whole word for a single result at a 256-bit type: `wstep`. -/
+/-- The integer transfer's claims, and the whole word for each result that `wstep` claims it of. -/
 theorem wstep_of {F : Facts} {s : HStmt} {st : H.State} {e : HEnv} (h : (stepFacts F s).WHolds st e)
-    (htop : ∀ v ty, s.dsts = [(v, ty)] → ty.word256 = true → ∃ x, e[v]? = some x ∧ WSat st x Iv.word) :
+    (htop : ∀ d ∈ s.dsts, (s.dsts.all fun q => q.1 != d.1 || q.2.word256) = true →
+      ∃ x, e[d.1]? = some x ∧ WSat st x Iv.word) :
     (wstep F s).WHolds st e := by
   unfold wstep
+  generalize s.dsts = ds at htop ⊢
   split
-  · rename_i v ty hd
+  · rename_i v ty
     split
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
       exact Facts.wholds_setIv h fun w hw => by
         obtain rfl := Operand.var.inj hw
-        exact htop _ ty hd hc.2
+        exact htop (v, ty) (by simp) (by simp [hc.2])
     · exact h
-  · exact h
+  · exact Facts.wholds_setIvs _ h fun p hp => by
+      obtain ⟨d, hd, hf⟩ := List.mem_filterMap.mp hp
+      split at hf
+      · rename_i hall
+        cases hf
+        exact htop d hd hall
+      · cases hf
 
 theorem wstep_wholds {c : H.Ctx} {I : ExecutionEnv} {F : Facts} {e e' : HEnv} {st st' : H.State} {s : HStmt}
     {vals : List H.Val} (hcf : CalldataFits I) (hV : EnvValid st.blocks.size e) (hF : F.WHolds st e)
     (hs : Cfg.HStep c I e st s (.ok vals st')) (hbv : H.bindVals c.structs e s.dsts vals = some e') :
     (wstep F s).WHolds st' e' :=
-  wstep_of (stepFacts_wholds hcf hV hF hs hbv) fun v ty hd hty => by
-    rw [hd] at hbv
-    exact bindVals_top st' hbv hty
+  wstep_of (stepFacts_wholds hcf hV hF hs hbv) fun _ hd hall => bindVals_wtop st' hbv hd hall
 
 /-- A call that returns, whatever it returns, in a state that extends the one it was made in. -/
 theorem wstep_wholds_call {structs : List (String × List Ty)} {F : Facts} {e e' : HEnv} {st st' : H.State} {s : HStmt}
@@ -562,9 +588,7 @@ theorem wstep_wholds_call {structs : List (String × List Ty)} {F : Facts} {e e'
     resultIv_none (fun _ _ _ h => by rw [hsi] at h; cases h) fun h => by rw [hsi] at h; cases h
   have hk : resultCond F s = none :=
     resultCond_none (fun _ _ _ h => by rw [hsi] at h; cases h) fun _ h => by rw [hsi] at h; cases h
-  refine wstep_of (stepFacts_werase hV hext hF hbv hr hk) fun v ty hd hty => ?_
-  rw [hd] at hbv
-  exact bindVals_top st' hbv hty
+  exact wstep_of (stepFacts_werase hV hext hF hbv hr hk) fun _ hd hall => bindVals_wtop st' hbv hd hall
 
 /-! ## An edge, a block's entry -/
 
