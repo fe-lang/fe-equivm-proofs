@@ -268,7 +268,7 @@ def verdict_of(run):
 
 
 def expected_parts():
-    return len(os.environ.get('LAND_PT_PARTS', '').split())
+    return len(env('LAND_PT_PARTS').split())
 
 
 def table_reasons(run):
@@ -276,7 +276,7 @@ def table_reasons(run):
     if not t:
         return ['PassTable comparison missing: the table did not complete (see land.log)']
     r = []
-    want, parts = int(os.environ.get('LAND_EXPECT_SIDECARS', '305')), expected_parts()
+    want, parts = int(env('LAND_EXPECT_SIDECARS')), expected_parts()
     for side in ('before', 'after'):
         h = t[side]
         if not h['complete']:
@@ -363,8 +363,8 @@ def report(args):
         L += ['## Build and audit', f"- base build: rc {m.get('base_build_rc', 'not needed')}" + (' (baseline computed in this run)' if m.get('base_ran') == 'yes' else ''),
               f"- build: rc {m.get('build_rc')}", f"- audit (scripts/check_audit.sh): rc {m.get('audit_rc', 'not run')}", '']
     if t:
-        L += ['## PassTable', f"- before: `{t['before']['dir']}` ({t['before']['head']}); {m.get('table_before', '')}",
-              f"- after: `{t['after']['dir']}` ({t['after']['head']}); {m.get('table_after', '')}",
+        L += ['## PassTable', f"- before: `{t['before']['dir']}` ({t['before']['head']}); {m.get('passtable_before', '')}",
+              f"- after: `{t['after']['dir']}` ({t['after']['head']}); {m.get('passtable_after', '')}",
               f"- sidecars {t['sidecars_before']} / {t['sidecars_after']}; accepted by the whole chain {t['accepted_before']} -> {t['accepted_after']}",
               f"- no refused place in the three groups {t['no_refused_group_before']} -> {t['no_refused_group_after']}",
               f"- sidecars accepted before and refused now: {len(t['lost_accepted'])}",
