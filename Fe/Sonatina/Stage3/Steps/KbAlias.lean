@@ -5,6 +5,7 @@ import Fe.Sonatina.Cfg.RangeGuard
 import Fe.Sonatina.Stage3.Steps.KbClaims
 import Fe.Sonatina.Stage3.Steps.RangeClientV
 import Fe.Sonatina.Stage3.Steps.KbDemand
+import Fe.Sonatina.Stage3.Steps.KbBits
 
 /-!
 # Identities, full and redundant masks, zero sums and differences, folds and decided comparisons that `known_bits_simplify` removes (`s3/kb1`, `s3/kb3`)
@@ -32,6 +33,8 @@ import Fe.Sonatina.Stage3.Steps.KbDemand
   edge where `word b ≤ word a`: `x` is the integer `a - word b` (`sub` with an integer first), and `a`'s INTEGER claim `[lo, hi]`
   with `hi ≤ m` makes the mask redundant (`Cfg/RangeGuard.lean`: `guardOf`, `gTake`).  `b` may be a pointer: the relation reads
   words at the state, which a run keeps for valid values, so the checker's client is at `SimInv.eqSubV`;
+* a sign extension the known bits make an identity, `v = evm_signextend b x` where the bits of `x` from `8 b + 7` up are known zero
+  (`KbBits`: known bits claimed along the block, from none at its entry): the value is `x`'s, an integer;
 * a fold, a binary operation or a comparison of two immediates (`ImmFold.foldOf`): the value is the constant H computes;
 * a decided comparison, `v = lt a b`, `v = is_zero a`, ... (`lt`, `gt`, `le`, `ge`, `eq`, `ne` and `is_zero`: the comparisons the
   claims record, `resultCond`) whose operands' intervals, from the claims at that point, decide it (`decidedBy`, `Cfg/RangeDecide.lean`,
@@ -73,6 +76,7 @@ open Fe.Sonatina.Cfg.RangeH
 open Fe.Sonatina.Stage3.Place.ImmFold
 open Fe.Sonatina.Stage3.Place.AliasGen (LocatedDef AliasPoint same_stmt mem_of_idx completes_of_idx SimInv)
 open Fe.Sonatina.Stage3.Place.RangeClientV (RBlkW holds_enter_w wentry_holds)
+open Fe.Sonatina.Stage3.Place.KbBits (kTake kstep sextOf sextOk)
 
 /-! ## The identities -/
 
@@ -167,7 +171,7 @@ def directs (T : Transfer) (f₁ : HFunc) (R : Hint) (f₂ : HFunc) : List (Nat 
   let ids : Steps.NatMap Unit := .ofList (f₂.ids.map (·, ()))
   let lost (v : Nat) : Bool := (ids.find? v).isNone
   let shape (s : HStmt) : Option (Nat × Operand) :=
-    match identityOf s <|> fitIdOf s <|> (maskOf s).map fun (v, x, _) => (v, x) with
+    match identityOf s <|> fitIdOf s <|> (maskOf s).map (fun (v, x, _) => (v, x)) <|> (sextOf s).map fun (v, _, x) => (v, x) with
     | some (v, x) => some (v, .var x)
     | none => (foldOf s).map fun (v, w, n) => (v, .imm w n)
   let pending (s : HStmt) : Option Nat :=
@@ -216,12 +220,14 @@ def entryOk (T : Transfer) (f : HFunc) (R RW : Hint) (L : List (Nat × Operand))
       | some (v', xd) => v' == v && ok xd
       | none => match maskOf p.1 with
         | some (v', xd, m) => v' == v && maskOk T f R RW b p.2 xd m && ok xd
-        | none => match foldOf p.1 with
-          | some (v', w, n) => v' == v && t == .imm w n
-          | none => p.1.dsts.map (·.1) == [v] &&
-              (match decidedBy (factsTakeT T R b p.2) p.1 v with
-                | some bb => t == .imm 1 (if bb then 1 else 0)
-                | none => false)
+        | none => match sextOf p.1 with
+          | some (v', bi, xd) => v' == v && sextOk (kTake b p.2) bi xd && ok xd
+          | none => match foldOf p.1 with
+            | some (v', w, n) => v' == v && t == .imm w n
+            | none => p.1.dsts.map (·.1) == [v] &&
+                (match decidedBy (factsTakeT T R b p.2) p.1 v with
+                  | some bb => t == .imm 1 (if bb then 1 else 0)
+                  | none => false)
 
 def aliasWf (T : Transfer) (f : HFunc) (R RW : Hint) (L : List (Nat × Operand)) : Bool :=
   L.all fun p => entryOk T f R RW L p.1 p.2
@@ -240,13 +246,14 @@ theorem identityOf_dsts {s : HStmt} {v x : Nat} (h : identityOf s = some (v, x))
     the constant of the decision. -/
 def AliasAt (T : Transfer) (f : HFunc) (R RW : Hint) (blk : HBlock) (k : Nat) (s : HStmt) (v : Nat) (t : Operand) : Prop :=
   (∃ xd, t = .var xd ∧ (identityOf s = some (v, xd) ∨ fitIdOf s = some (v, xd) ∨
-    ∃ m, maskOf s = some (v, xd, m) ∧ maskOk T f R RW blk k xd m = true)) ∨
+    (∃ m, maskOf s = some (v, xd, m) ∧ maskOk T f R RW blk k xd m = true) ∨
+    ∃ bi, sextOf s = some (v, bi, xd) ∧ sextOk (kTake blk k) bi xd = true)) ∨
   (∃ w n, t = .imm w n ∧ foldOf s = some (v, w, n)) ∨
   ∃ bb, decidedBy (factsTakeT T R blk k) s v = some bb ∧ t = .imm 1 (if bb then 1 else 0)
 
 theorem AliasAt.dsts {T : Transfer} {f : HFunc} {R RW : Hint} {blk : HBlock} {k : Nat} {s : HStmt} {v : Nat} {t : Operand}
     (h : AliasAt T f R RW blk k s v t) : ∃ ty, s.dsts = [(v, ty)] := by
-  rcases h with ⟨xd, -, h | h | ⟨m, h, -⟩⟩ | ⟨w, n, -, h⟩ | ⟨bb, h, -⟩
+  rcases h with ⟨xd, -, h | h | ⟨m, h, -⟩ | ⟨bi, h, -⟩⟩ | ⟨w, n, -, h⟩ | ⟨bb, h, -⟩
   · have := identityOf_dsts h
     cases hd : s.dsts with
     | nil => simp [hd] at this
@@ -256,6 +263,7 @@ theorem AliasAt.dsts {T : Transfer} {f : HFunc} {R RW : Hint} {blk : HBlock} {k 
       exact ⟨ty, by rw [this.1, this.2]⟩
   · exact fitIdOf_dsts h
   · exact maskOf_dsts h
+  · exact KbBits.sextOf_dsts h
   · exact foldOf_dsts h
   · exact decidedBy_dsts h
 
@@ -304,26 +312,34 @@ theorem wf_of_aliasWf {T : Transfer} {f : HFunc} {R RW : Hint} (hP : hPre f = tr
     | none =>
       cases hmk : maskOf s with
       | none =>
-        cases hfo : foldOf s with
+        cases hsx : sextOf s with
         | none =>
-          cases hdc : decidedBy (factsTakeT T R b k) s v with
-          | none => simp [hid, hfm, hmk, hfo, hdc] at he
-          | some bb =>
-            simp only [hid, hfm, hmk, hfo, hdc, Bool.and_eq_true, beq_iff_eq] at he
-            obtain ⟨-, rfl⟩ := he
-            exact ⟨b.id, k, b, s, .imm 1 (if bb then 1 else 0), hb, hs, Or.inr (Or.inr ⟨bb, hdc, rfl⟩), Or.inl rfl,
-              (fun x hx => by cases hx), (fun xd hx => by cases hx)⟩
+          cases hfo : foldOf s with
+          | none =>
+            cases hdc : decidedBy (factsTakeT T R b k) s v with
+            | none => simp [hid, hfm, hmk, hsx, hfo, hdc] at he
+            | some bb =>
+              simp only [hid, hfm, hmk, hsx, hfo, hdc, Bool.and_eq_true, beq_iff_eq] at he
+              obtain ⟨-, rfl⟩ := he
+              exact ⟨b.id, k, b, s, .imm 1 (if bb then 1 else 0), hb, hs, Or.inr (Or.inr ⟨bb, hdc, rfl⟩), Or.inl rfl,
+                (fun x hx => by cases hx), (fun xd hx => by cases hx)⟩
+          | some p =>
+            obtain ⟨v', w, n⟩ := p
+            simp only [hid, hfm, hmk, hsx, hfo, Bool.and_eq_true, beq_iff_eq] at he
+            obtain ⟨rfl, rfl⟩ := he
+            exact ⟨b.id, k, b, s, .imm w n, hb, hs, Or.inr (Or.inl ⟨w, n, rfl, hfo⟩), Or.inl rfl, (fun x hx => by cases hx),
+              (fun xd hx => by cases hx)⟩
         | some p =>
-          obtain ⟨v', w, n⟩ := p
-          simp only [hid, hfm, hmk, hfo, Bool.and_eq_true, beq_iff_eq] at he
-          obtain ⟨rfl, rfl⟩ := he
-          exact ⟨b.id, k, b, s, .imm w n, hb, hs, Or.inr (Or.inl ⟨w, n, rfl, hfo⟩), Or.inl rfl, (fun x hx => by cases hx),
-            (fun xd hx => by cases hx)⟩
+          obtain ⟨v', bi, xd⟩ := p
+          simp only [hid, hfm, hmk, hsx, Bool.and_eq_true, beq_iff_eq] at he
+          obtain ⟨⟨rfl, hsk⟩, hok⟩ := he
+          exact ⟨b.id, k, b, s, .var xd, hb, hs, Or.inl ⟨xd, rfl, Or.inr (Or.inr (Or.inr ⟨bi, hsx, hsk⟩))⟩,
+            hvar xd (by simpa using hok)⟩
       | some p =>
         obtain ⟨v', xd, m⟩ := p
         simp only [hid, hfm, hmk, Bool.and_eq_true, beq_iff_eq] at he
         obtain ⟨⟨rfl, hr⟩, hok⟩ := he
-        exact ⟨b.id, k, b, s, .var xd, hb, hs, Or.inl ⟨xd, rfl, Or.inr (Or.inr ⟨m, hmk, hr⟩)⟩,
+        exact ⟨b.id, k, b, s, .var xd, hb, hs, Or.inl ⟨xd, rfl, Or.inr (Or.inr (Or.inl ⟨m, hmk, hr⟩))⟩,
           hvar xd (by simpa using hok)⟩
     | some p =>
       obtain ⟨v', xd⟩ := p
@@ -366,10 +382,11 @@ theorem hstep_identity {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.Sta
     fits. -/
 theorem hstep_alias {c : H.Ctx} {I : ExecutionEnv} {e e₁ : HEnv} {st st' : H.State} {blk : HBlock} {k : Nat} {s : HStmt}
     {vals : List H.Val} {v : Nat} {t : Operand} (hcf : CalldataFits I) (hF : (factsTakeT T R blk k).Holds e)
-    (hG : Facts.Holds e ⟨(gTake T f R RW blk k).iv, []⟩) (hE : BoundFit e) (h : HStep c I e st s (.ok vals st'))
+    (hG : Facts.Holds e ⟨(gTake T f R RW blk k).iv, []⟩) (hK : (kTake blk k).Holds e) (hE : BoundFit e)
+    (h : HStep c I e st s (.ok vals st'))
     (hbv : H.bindVals c.structs e s.dsts vals = some e₁) (hid : AliasAt T f R RW blk k s v t) :
     ∃ tv, H.evalOp e t = some tv ∧ vals = [tv] := by
-  rcases hid with ⟨xd, rfl, hid | hfm | ⟨m, hm, hr⟩⟩ | ⟨w, n, rfl, hf⟩ | ⟨bb, hd, rfl⟩
+  rcases hid with ⟨xd, rfl, hid | hfm | ⟨m, hm, hr⟩ | ⟨bi, hsx, hsk⟩⟩ | ⟨w, n, rfl, hf⟩ | ⟨bb, hd, rfl⟩
   · exact hstep_identity h hid
   · cases h with
     | ok hi =>
@@ -387,6 +404,16 @@ theorem hstep_alias {c : H.Ctx} {I : ExecutionEnv} {e e₁ : HEnv} {st st' : H.S
     | alloca hs _ _ _ => rw [maskOf_eq_none fun op a b h => by rw [hs] at h; cases h] at hm; cases hm
     | objAlloc hs _ _ _ => rw [maskOf_eq_none fun op a b h => by rw [hs] at h; cases h] at hm; cases hm
     | malloc hs _ _ _ _ _ => rw [maskOf_eq_none fun op a b h => by rw [hs] at h; cases h] at hm; cases hm
+  · cases h with
+    | ok hi =>
+      exact KbBits.stepInst_sext hK hsx hsk hi fun r hr n hn => by
+        subst hr hn
+        obtain ⟨ty, hty⟩ := KbBits.sextOf_dsts hsx
+        rw [hty] at hbv
+        exact bindVals_int_lt hbv
+    | alloca hs _ _ _ => rw [KbBits.sextOf_inst hsx] at hs; cases hs
+    | objAlloc hs _ _ _ => rw [KbBits.sextOf_inst hsx] at hs; cases hs
+    | malloc hs _ _ _ _ _ => rw [KbBits.sextOf_inst hsx] at hs; cases hs
   · exact ⟨.int w n, rfl, (hstep_fold h hf).1⟩
   · obtain ⟨-, -, rfl⟩ := decidedBy_sound hcf hF hd h hbv
     exact ⟨.int 1 (if bb then 1 else 0), rfl, rfl⟩
@@ -396,15 +423,15 @@ theorem hstep_alias {c : H.Ctx} {I : ExecutionEnv} {e e₁ : HEnv} {st st' : H.S
 theorem hid_alias {c : H.Ctx} {I : ExecutionEnv} (hP : hPre f = true) (hW : WfW T f R RW L) {b k : Nat} {blk : HBlock}
     {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
     {e e₁ : HEnv} {st st' : H.State} {vals : List H.Val} (hα : AliasPoint f L b k e) (hcf : CalldataFits I)
-    (hF : (factsTakeT T R blk k).Holds e) (hG : Facts.Holds e ⟨(gTake T f R RW blk k).iv, []⟩) (hE : BoundFit e)
-    (h : HStep c I e st s (.ok vals st')) (hbv : H.bindVals c.structs e s.dsts vals = some e₁) :
+    (hF : (factsTakeT T R blk k).Holds e) (hG : Facts.Holds e ⟨(gTake T f R RW blk k).iv, []⟩) (hK : (kTake blk k).Holds e)
+    (hE : BoundFit e) (h : HStep c I e st s (.ok vals st')) (hbv : H.bindVals c.structs e s.dsts vals = some e₁) :
     ∀ v t, L.lookup v = some t → ∀ j : Nat, (s.dsts[j]?).map (·.1) = some v →
       ∃ w, vals[j]? = some w ∧ H.evalOp e t = some w := by
   intro v t hl j hj
   obtain ⟨ba, ka, bk, sv, t₀, hbl, hsv, hidv, ht₀, -, hdxd⟩ := hW v t hl
   obtain ⟨ty, hty⟩ := hidv.dsts
   obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hbl hsv (by simp [hty]) hb hs (mem_of_idx hj)
-  obtain ⟨tv, htv, rfl⟩ := hstep_alias hcf hF hG hE h hbv hidv
+  obtain ⟨tv, htv, rfl⟩ := hstep_alias hcf hF hG hK hE h hbv hidv
   obtain rfl : j = 0 := by
     rw [hty] at hj
     cases j with
@@ -427,7 +454,7 @@ theorem hid_call (hP : hPre f = true) (hW : WfW T f R RW L) {b k : Nat} {blk : H
   obtain ⟨ba, ka, bk, sv, t₀, hbl, hsv, hid, -⟩ := hW v t hl
   obtain ⟨ty, hty⟩ := hid.dsts
   obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hbl hsv (by simp [hty]) hb hs hvm
-  rcases hid with ⟨xd, -, hid | hfm | ⟨m, hm, -⟩⟩ | ⟨w, n, -, hf⟩ | ⟨bb, hd, -⟩
+  rcases hid with ⟨xd, -, hid | hfm | ⟨m, hm, -⟩ | ⟨bi, hsx, -⟩⟩ | ⟨w, n, -, hf⟩ | ⟨bb, hd, -⟩
   · rcases s with ⟨ds, i⟩
     simp only at hsi
     subst hsi
@@ -436,6 +463,8 @@ theorem hid_call (hP : hPre f = true) (hW : WfW T f R RW L) {b k : Nat} {blk : H
     cases hfm
   · rw [maskOf_eq_none fun op a b h => by rw [hsi] at h; cases h] at hm
     cases hm
+  · rw [KbBits.sextOf_inst hsx] at hsi
+    cases hsi
   · rw [foldOf_eq_none (fun op a b h => by rw [hsi] at h; cases h)
       (fun op a b h => by rw [hsi] at h; cases h) (fun a h => by rw [hsi] at h; cases h)
       (fun op a ty h => by rw [hsi] at h; cases h) (fun ws h => by rw [hsi] at h; cases h)] at hf
@@ -451,9 +480,9 @@ section sim
 variable {c : H.Ctx} {I : ExecutionEnv} {T : Transfer} {f : HFunc} {R RW : Hint} {L : List (Nat × Operand)}
 
 /-- The claims at the point before statement `k` of `blk`, in `e` at `st`: the integer claims `R` of the transfer `T`, the claims
-    about the words `RW` and the facts of the guard. -/
+    about the words `RW`, the facts of the guard and the known bits. -/
 def ClaimsAt (T : Transfer) (f : HFunc) (R RW : Hint) (blk : HBlock) (k : Nat) (e : HEnv) (st : H.State) : Prop :=
-  (factsTakeT T R blk k).Holds e ∧ (factsTakeW RW blk k).WHolds st e ∧ (gTake T f R RW blk k).Holds st e
+  (factsTakeT T R blk k).Holds e ∧ (factsTakeW RW blk k).WHolds st e ∧ (gTake T f R RW blk k).Holds st e ∧ (kTake blk k).Holds e
 
 /-- The claims along the statements of a block, and the environment fits: the client of the aliases at `SimInv.eqSubV`, where the
     calldata fits and the transfer `T` keeps its claims. -/
@@ -462,19 +491,21 @@ def bodyClient (hP : hPre f = true) (hW : WfW T f R RW L) (hcf : CalldataFits I)
   P b k e st := (∀ blk, f.block? b = some blk → ClaimsAt T f R RW blk k e st) ∧ BoundFit e
   stepOk hb _ hs _ hV hF hst hbv _ hadv := ⟨fun _ hb' => (by
     obtain rfl := Option.some.inj (hb.symm.trans hb')
-    obtain ⟨hFi, hFw, hFg⟩ := hF.1 _ hb
-    rw [ClaimsAt, factsTakeT_succ hs, factsTakeW_succ hs, gTake_succ hs]
-    exact ⟨hT.step hFi hst hbv, wstep_wholds hcf hV.1 hFw hst hbv, gstep_holds hFi hFg hV.1 hst hbv hadv⟩),
+    obtain ⟨hFi, hFw, hFg, hFk⟩ := hF.1 _ hb
+    rw [ClaimsAt, factsTakeT_succ hs, factsTakeW_succ hs, gTake_succ hs, KbBits.kTake_succ hs]
+    exact ⟨hT.step hFi hst hbv, wstep_wholds hcf hV.1 hFw hst hbv, gstep_holds hFi hFg hV.1 hst hbv hadv,
+      KbBits.kstep_holds hFk hst hbv⟩),
     hF.2.bindVals hbv⟩
   stepCall hb _ hs _ hV hF hsi hbv _ hadv := ⟨fun _ hb' => (by
     obtain rfl := Option.some.inj (hb.symm.trans hb')
-    obtain ⟨hFi, hFw, hFg⟩ := hF.1 _ hb
-    rw [ClaimsAt, factsTakeT_succ hs, factsTakeW_succ hs, gTake_succ hs]
-    exact ⟨hT.call hFi hsi hbv, wstep_wholds_call hV.1 hadv hFw hsi hbv, gstep_call hFg hV.1 hsi hbv hadv⟩),
+    obtain ⟨hFi, hFw, hFg, hFk⟩ := hF.1 _ hb
+    rw [ClaimsAt, factsTakeT_succ hs, factsTakeW_succ hs, gTake_succ hs, KbBits.kTake_succ hs]
+    exact ⟨hT.call hFi hsi hbv, wstep_wholds_call hV.1 hadv hFw hsi hbv, gstep_call hFg hV.1 hsi hbv hadv,
+      KbBits.kstep_call hFk hsi hbv⟩),
     hF.2.bindVals hbv⟩
   hidStep hb hr hs hα _ hF hst hbv :=
     completes_of_idx hP hW.locatedDef.mix hb hr hs hbv
-      (hid_alias hP hW hb hr hs hα hcf (hF.1 _ hb).1 (hF.1 _ hb).2.2.2 hF.2 hst hbv)
+      (hid_alias hP hW hb hr hs hα hcf (hF.1 _ hb).1 (hF.1 _ hb).2.2.1.2 (hF.1 _ hb).2.2.2 hF.2 hst hbv)
   hidCall hb hr hs _ _ _ hsi hbv := completes_of_idx hP hW.locatedDef.mix hb hr hs hbv
     fun _ _ hl _ hj => (hid_call hP hW hb hs hsi hl (mem_of_idx hj)).elim
 
@@ -511,7 +542,8 @@ def client (hP : hPre f = true) (hW : WfW T f R RW L) (hok : hintOkT T f R = tru
   Pb env st prev b := RBlkT T f R env prev b ∧ RBlkW f RW env st prev b ∧ RBlkG f RW env st b ∧ BoundFit env
   zero hb hi _ _ hR he := ⟨fun _ hb' => by
     obtain rfl := Option.some.inj (hb.symm.trans hb')
-    refine ⟨holds_enterT hok hb hi hR.1 he, holds_enter_w hokW hb hi hR.2.1 he, ?_⟩
+    refine ⟨holds_enterT hok hb hi hR.1 he, holds_enter_w hokW hb hi hR.2.1 he, ?_,
+      by rw [KbBits.kTake_zero]; exact KbBits.holds_nil _⟩
     rw [gTake_zero]
     exact guard_enter (hR.2.2.1 _ hb) he, hR.2.2.2.enter he⟩
   edge hb _ _ _ hF ht := ⟨⟨(fun h => by cases h), fun p pb hp hpb => by
@@ -606,7 +638,8 @@ def whyFuncT (T : Transfer) (structs : List (String × List Ty)) (globals : List
   else if !hintOkT T f₁ R then some "the claims about the values' intervals are not inductive"
   else if !aliasWf T f₁ R RW L then
     some ("a value the output lost is not an identity, a full mask, a zero sum or difference or a redundant mask of a value " ++
-      "in scope, nor a fold of immediates, nor a comparison the range claims decide: " ++
+      "in scope, nor a sign extension the known bits make an identity, nor a fold of immediates, " ++
+      "nor a comparison the range claims decide: " ++
       (whyEntry T f₁ R RW L).getD "")
   else AdceH.whyFunc structs globals (mapFunc L f₁) f₂
 
