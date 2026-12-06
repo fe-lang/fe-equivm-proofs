@@ -227,6 +227,61 @@ func private %f(v0.i256) -> i256 {
         v5.i256 = add v6 1.i256;") (loop "v4.i256 = sub v2 v1;
         v5.i256 = add v4 1.i256;")
 
+/-- The offset the first of the three results of a call, as in `abi_array_view`'s `Viewer`: each result of a statement of several
+    results bound at a 256-bit type has the whole word (`wstep`), so the comparison is a condition of the claims about the words. -/
+def callDec (cmp body : String) : String := "
+func private %f() -> i256 {
+    block0:
+        (v0.i256, v5.i256, v6.i256) = call %g 4.i256 0.i256;
+        v1.i256 = evm_calldata_size;
+        @C@
+        br v2 block9 block1;
+
+    block1:
+        @B@
+
+    block9:
+        evm_revert_word 1.i256 1.i256;
+}
+".replace "@C@" cmp |>.replace "@B@" body
+
+#guard accepts (callDec "v2.i1 = gt v0 v1;" masked) (callDec "v2.i1 = gt v0 v1;" unmasked)
+-- the comparison the other way: `sub v1 v0` may wrap
+#guard refuses (callDec "v2.i1 = gt v1 v0;" masked) (callDec "v2.i1 = gt v1 v0;" unmasked)
+
+/-- The length another result of the call: it has a word claim only, as a parameter (`wordOnly`). -/
+def callLen (body : String) : String := "
+func private %f() -> i256 {
+    block0:
+        (v0.i256, v1.i256, v6.i256) = call %g 4.i256 0.i256;
+        v2.i1 = gt v0 v1;
+        br v2 block9 block1;
+
+    block1:
+        @B@
+
+    block9:
+        evm_revert_word 1.i256 1.i256;
+}
+".replace "@B@" body
+
+#guard refuses (callLen masked) (callLen unmasked)
+
+/-- The claims about the words after a statement of several results: each result at a 256-bit type has the whole word, an `i1` none. -/
+def wordsAfter (stmt : String) : Option (List (Nat × Iv)) := do
+  let f ← (read s!"
+func private %f() -> i256 \{
+    block0:
+        {stmt}
+        return v0;
+}
+").toOption
+  let blk ← f.block? 0
+  return (factsTakeW [] blk 1).iv
+
+#guard wordsAfter "(v0.i256, v5.i256, v6.i1) = call %g 4.i256 0.i256;" == some [(0, Iv.word), (5, Iv.word)]
+#guard wordsAfter "(v0.i256, v5.i1) = uaddo 4.i256 0.i256;" == some [(0, Iv.word)]
+
 /-! ## The facts of the guard inside a block, where a value is redefined -/
 
 /-- `block1` of `dec` with `@B@`, its facts before statement `k`, with the integer claims and the claims about the words the checker
