@@ -10,7 +10,7 @@ two spilled values in a reserve of three words; the machine pipeline's step `coa
 `MultiToken` (below; both steps).  The hypotheses are decided
 by the kernel: `Check.checkSpills` (the byte checker with the spill plan's stores), `placeCheck`
 (S14 of each section, and for the spilled one the link of its plan to the placement record:
-`spillKindsOk`, `fpClosed`, `spillPlanOk`), and `validate`.  The bytes are the corpus `.bin`
+`fpClosed`, `spillPlanOk`), and `validate`.  The bytes are the corpus `.bin`
 files, so `refines_bin` and `deploy_code` are about those files.
 
 This is a separate file from `Examples.lean`, whose kernel checks rebuild on any change of
@@ -105,7 +105,7 @@ theorem Probe.deploy_code {σ σ₀ : AccountMap} {g : UInt256} {A : Substate} {
 
 `MultiToken` (`top265-O0/erc721_erc1155_try_transfer`): its runtime has one spilled function
 (`contract_recv_abi_MultiToken_783467222`, one spilled value, one reserve word), and the machine
-pipeline has both steps the spill route handles, `coalesce_copies` and `edge_split`. -/
+pipeline has both steps, `coalesce_copies` and `edge_split`. -/
 
 slice1_fixture MultiToken "Fe/Sonatina/Stage3/Place/Tests/MultiToken.O0.sidecar.json"
 hex_bytes MultiToken.runtimeBin "Fe/Sonatina/Stage3/Place/Tests/MultiToken.O0.runtime.bin"

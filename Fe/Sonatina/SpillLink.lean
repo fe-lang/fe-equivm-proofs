@@ -13,9 +13,7 @@ footprint, as byte ranges.
   instrumented function hits a word its statement guards; at each call the guarded words miss the
   callee's footprint;
 - `fpClosed`: each function's footprint holds its reserve and each callee's footprint, and each
-  callee has an entry in the table;
-- `spillKindsOk`: the machine pipeline's steps are of the kinds the spill route proves preserve
-  `ExecSp` (`spillKinds`: all thirteen).
+  callee has an entry in the table.
 -/
 
 namespace Fe.Sonatina
@@ -72,15 +70,5 @@ def fpClosed (m : Module) (res fp : RangeTable) : Bool :=
     f.blocks.all fun b => b.body.all fun s => match s.inst with
       | .call g _ => (fp.lookup g).isSome && (fp.get g).all ((fp.get f.name).contains ·)
       | _ => true
-
-/-- The step kinds with a simulation against `ExecSp` (`Steps/SpillValidate.lean`). -/
-def spillKinds : List Steps.StepKind :=
-  [.coalesceCopies, .edgeSplit, .cfgCleanup, .branchCanonicalize, .branchConditions, .sccpFold,
-    .knownBitsSimplify, .scalarCanonicalize, .gvnRewrite, .adce, .gvnPrune, .sccpPrune,
-    .lowerSwitches]
-
-/-- The steps of the record are of the kinds of `spillKinds`. -/
-def spillKindsOk (r : Steps.MachineSteps) : Bool :=
-  r.kinds.all spillKinds.contains
 
 end Fe.Sonatina

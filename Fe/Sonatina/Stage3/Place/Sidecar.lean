@@ -78,13 +78,12 @@ def _root_.Fe.Sonatina.Sidecar.embedsGlobals (s : Sidecar) (h : H.Object) : Bool
   s.embedsGlobalsAt "runtime" h.runtime && s.embedsGlobalsAt "init" h.init
 
 /-- The link between section `name`'s spill plan and its placement record `rec` against `hs`: a
-    section without memory spills has none to link; else the machine pipeline's steps are the two
-    the spill route handles (`spillKindsOk`) and the spill plan, over the machine IR the plan is
-    for (`s.machineOf name`), agrees with the record's reserves and footprints (`fpClosed`,
-    `spillPlanOk`). -/
+    section without memory spills has none to link; else the spill plan, over the machine IR the
+    plan is for (`s.machineOf name`), agrees with the record's reserves and footprints
+    (`fpClosed`, `spillPlanOk`). -/
 def spillLinkSec (s : Sidecar) (hs : HSection) (name : String) (rec : Record) : Bool :=
   s.secNoSpills name ||
-    (spillKindsOk (s.stepsOf name) && fpClosed (s.machineOf name) (resTable hs rec) (fpTable hs rec) &&
+    (fpClosed (s.machineOf name) (resTable hs rec) (fpTable hs rec) &&
       spillPlanOk ((s.plans.lookup name).getD []) (s.machineOf name) (resTable hs rec) (fpTable hs rec))
 
 /-- Slice 1's check of a sidecar against the handover object `h`, with the placement records
