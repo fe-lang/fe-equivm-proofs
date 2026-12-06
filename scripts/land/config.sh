@@ -14,6 +14,12 @@ PIPE=$HOME/code/fe-correctness-scratch/provable-pipeline
 # verdict.json), LANDINGS.tsv, queue.tsv.
 : "${LAND_STATE:=$PIPE/land}"
 
+# Temporary files.  `lake lean` leaves a `--setup` file of about 2 MB per call in $TMPDIR, and /tmp on lindog is a
+# 15 GB RAM disk: such files filled it once.  Keep them on disk; land.sh deletes those older than a day when it ends.
+: "${LAND_TMP:=$LAND_STATE/tmp}"
+mkdir -p "$LAND_TMP"
+export TMPDIR=$LAND_TMP
+
 # The remote, the branch it lands on, and the prefix of the merge branches land.sh pushes (`land/<name>`).
 : "${LAND_REMOTE:=origin}"
 : "${LAND_CHAIN:=chain}"
@@ -49,4 +55,4 @@ roots-top265-3:$LAND_SPLITS/top265-3 roots-top265-4:$LAND_SPLITS/top265-4 roots-
 : "${LAND_HOLD_PATHS:=(^|/)(lean-toolchain|lake-manifest\\.json|lakefile[^/]*)\$|^scripts/check_audit\\.sh\$|^scripts/land/}"
 
 export LAND_WORKTREE LAND_LOCK LAND_STATE LAND_REMOTE LAND_CHAIN LAND_BRANCH_PREFIX LAND_CORPUS LAND_SPLITS LAND_STREAMS \
-  LAND_PT_PARTS LAND_MACHINE_ROOTS LAND_MACHINE_KINDS LAND_EXPECT_SIDECARS LAND_STAGE_PASSTABLE LAND_STAGE_MACHINE LAND_HOLD_PATHS
+  LAND_TMP LAND_PT_PARTS LAND_MACHINE_ROOTS LAND_MACHINE_KINDS LAND_EXPECT_SIDECARS LAND_STAGE_PASSTABLE LAND_STAGE_MACHINE LAND_HOLD_PATHS

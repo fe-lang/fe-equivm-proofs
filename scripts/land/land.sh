@@ -86,6 +86,7 @@ finish() {
     fi
   fi
   v=$(chk report --landings "$LAND_STATE/LANDINGS.tsv" "$RUN")
+  find "$LAND_TMP" -maxdepth 1 -type f -name 'tmp.*' -mtime +0 -delete 2> /dev/null || true
   say "verdict $v: $RUN/REPORT.md"
   case $v in CLEAN | PREVIEW) exit 0 ;; HOLD) exit 2 ;; STALE) exit 3 ;; *) exit 1 ;; esac
 }
