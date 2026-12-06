@@ -164,13 +164,13 @@ theorem matches_spill {out : Outcome} {e e'' : Exit World}
 
 /-- A section with spills: the instrumented machine IR's run that ends is matched by a run of H of
     the section (S-1, S-2, S-3 and H's having no panic).  `hL`: the section's lowered module, in
-    a sidecar `placeSec` accepts; `hv`, `hk`, `hfc`, `hpo`: its record validates, uses only the
-    kinds the spill route handles, and the plan agrees with the reserves and footprints. -/
+    a sidecar `placeSec` accepts; `hv`, `hfc`, `hpo`: its record validates, and the plan agrees
+    with the reserves and footprints. -/
 theorem spilled_section_implements {s t : Sidecar} {hs : HSection}
     {name : String} {rec : Record} {M : Module} (hL : LoweredAt s t name M)
     (hM : M = (s.stepsOf name).module (s.machineOf name).structs)
     (hv : Steps.validate (s.symbolsOf name) (s.stepsOf name) (s.machineOf name) = true)
-    (hp : placeSec t hs name rec = true) (hk : spillKindsOk (s.stepsOf name) = true)
+    (hp : placeSec t hs name rec = true)
     (hfc : fpClosed (s.machineOf name) (resTable hs rec) (fpTable hs rec) = true)
     (hpo : spillPlanOk (s.spillPlan name) (s.machineOf name) (resTable hs rec) (fpTable hs rec) = true)
     {I : ExecutionEnv} {σ : AccountMap} {A : Substate} {feed : List Supply}
@@ -191,7 +191,7 @@ theorem spilled_section_implements {s t : Sidecar} {hs : HSection}
   obtain ⟨r1, hr1, hr1'⟩ := spilled_run_execSp H1 (inh := []) (name := sec.entry) (args := [])
     (fun _ h => absurd h (List.not_mem_nil)) hrun
   have hsy : s.symbolsOf name = code.symbols.map (·.1) := by simp [Sidecar.symbolsOf, hcode]
-  obtain ⟨r2, hr2, hres⟩ := validate_execSp (syms := s.symbolsOf name) hk hv E
+  obtain ⟨r2, hr2, hres⟩ := validate_execSp (syms := s.symbolsOf name) hv E
     (hsy ▸ lookup_has _ _ code.symbols) [] sec.entry [] w₁ r1 (by rfl) hr1
   have hMm : M.machine = true := by
     simp only [Steps.validate, validateWith, Bool.and_eq_true] at hv
@@ -259,11 +259,9 @@ theorem spilledModel_init_nil {s : Sidecar} (h : s.spillPlan "init" = []) :
 
 theorem spillLinkSec_spec {s : Sidecar} {hs : HSection} {name : String} {rec : Record}
     (h : spillLinkSec s hs name rec = true) (hns : s.secNoSpills name = false) :
-    spillKindsOk (s.stepsOf name) = true ∧
-      fpClosed (s.machineOf name) (resTable hs rec) (fpTable hs rec) = true ∧
+    fpClosed (s.machineOf name) (resTable hs rec) (fpTable hs rec) = true ∧
       spillPlanOk (s.spillPlan name) (s.machineOf name) (resTable hs rec) (fpTable hs rec) = true := by
-  simp only [spillLinkSec, hns, Bool.false_or, Bool.and_eq_true, Sidecar.plans_lookup] at h
-  exact ⟨h.1.1, h.1.2, h.2⟩
+  simpa only [spillLinkSec, hns, Bool.false_or, Bool.and_eq_true, Sidecar.plans_lookup] using h
 
 /-! ## The spilled model implements the handover object -/
 
@@ -293,10 +291,10 @@ theorem implementsH_runtime {s : Sidecar}
       cases h : s.secNoSpills "runtime"
       · rfl
       · rw [spillPlan_eq_nil_of_sec h] at hne; cases hne
-    obtain ⟨hk, hfc, hpo⟩ := spillLinkSec_spec hlr hns'
+    obtain ⟨hfc, hpo⟩ := spillLinkSec_spec hlr hns'
     intro I σ A feed r _ hI hr
     exact spilled_section_implements (lowered_runtime s (s.stepsOf "runtime") (s.stepsOf "init"))
-      rfl hv.1 hpr hk hfc hpo (calldata_lt hI) hr
+      rfl hv.1 hpr hfc hpo (calldata_lt hI) hr
 
 theorem implementsDeployH_init {s : Sidecar}
     {h : H.Object} {rr ri : Record} (hv : s.validate = true)
@@ -321,11 +319,11 @@ theorem implementsDeployH_init {s : Sidecar}
       cases h : s.secNoSpills "init"
       · rfl
       · rw [spillPlan_eq_nil_of_sec h] at hne; cases hne
-    obtain ⟨hk, hfc, hpo⟩ := spillLinkSec_spec hli hns'
+    obtain ⟨hfc, hpo⟩ := spillLinkSec_spec hli hns'
     intro I σ A feed args r _ _ _ _ hI hr
     rcases exec_bind_some hr with ⟨ex, h1, rfl⟩ | ⟨v, w', h1, -⟩
     · exact spilled_section_implements (lowered_init s (s.stepsOf "runtime") (s.stepsOf "init"))
-        rfl hv.2 hpi hk hfc hpo (calldata_lt hI) h1
+        rfl hv.2 hpi hfc hpo (calldata_lt hI) h1
     · exact absurd h1 (Fe.Sonatina.Check.runSectionWith_not_ok s "init" .machine _ I _ v w')
 
 /-- **S-4.**  The spilled model implements the handover object (S-3 and S14). -/
