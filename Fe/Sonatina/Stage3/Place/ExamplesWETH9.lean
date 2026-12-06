@@ -7,10 +7,10 @@ import Fe.Sonatina.Stage3.Place.Examples
 (`Tests/WETH9.O0.sidecar.json`, the corpus sidecar; the `.bin` files are the corpus ones), whose
 runtime has 226 functions (FeERC20's 125) and whose constructor stores through `evm_sstore`.
 
-Not in the default build: its kernel checks take about three minutes and peak at about 21 GB
-resident (`Examples.lean`'s at about 12 GB).  Build it on its own, with
-`lake build Fe.Sonatina.Stage3.Place.ExamplesWETH9`.  It imports `Examples.lean` so that a build
-of both does not check the two at once.
+It is in the default build (the library `FeModel` takes every module under `Fe.Sonatina`).
+Checked alone, the file takes about 100 s and peaks at about 14 GB resident (`Examples.lean`'s
+about 60 s and 10 GB).  It imports `Examples.lean` so that a build of both does not check the two
+at once.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.Examples
