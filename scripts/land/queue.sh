@@ -87,7 +87,7 @@ cmd_ack() {
 cmd_run() {
   local drain=no stop=0 entry id name tips rc st
   [ "${1:-}" != --drain ] || drain=yes
-  exec 6> "$LAND_STATE/queue.run.lock"
+  exec 6> "$LAND_STATE/queue.run.lock" # held by this process alone: the children below close it
   flock -n 6 || die "queue.sh run is already running"
   trap 'stop=1' TERM INT
   locked fix_running
@@ -96,14 +96,14 @@ cmd_run() {
     entry=$(locked take_next)
     if [ -z "$entry" ]; then
       [ "$drain" = no ] || break
-      sleep 30 & wait $! || true
+      sleep 30 6>&- & wait $! || true
       continue
     fi
     IFS=$'\t' read -r id name tips <<< "$entry"
     echo "$(stamp) landing $id: $name ($tips)"
     rc=0
     # shellcheck disable=SC2086
-    "$here/land.sh" --push --name "$name" $tips > "$LAND_STATE/queue-$id.log" 2>&1 || rc=$?
+    "$here/land.sh" --push --name "$name" $tips > "$LAND_STATE/queue-$id.log" 2>&1 6>&- || rc=$?
     case $rc in
       0) st=landed ;;
       2) st=hold ;;
@@ -114,7 +114,7 @@ cmd_run() {
     if [ "$st" = pending ]; then
       echo "$(stamp) another landing is running; retrying $id later"
       locked set_status "$id" pending
-      sleep 60 & wait $! || true
+      sleep 60 6>&- & wait $! || true
       continue
     fi
     locked set_status "$id" "$st" "$LAND_STATE/runs/$name/REPORT.md"
