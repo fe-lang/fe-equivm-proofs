@@ -16,6 +16,10 @@ import Fe.Sonatina.Stage3.Steps.S13ExamplesIr
 import Fe.Sonatina.Stage3.Steps.S13ExamplesIrWETH9
 import Fe.Sonatina.Stage3.Steps.S13ExamplesConstData
 import Fe.Sonatina.Stage3.Steps.S13ExamplesMultiToken
+import Fe.Sonatina.Stage3.Steps.O1Examples.FeERC20.Refines
+import Fe.Sonatina.Stage3.Steps.O1Examples.FeERC20.DeployCode
+import Fe.Sonatina.Stage3.Steps.O1Examples.WETH9.Refines
+import Fe.Sonatina.Stage3.Steps.O1Examples.WETH9.DeployCode
 import Fe.Sonatina.Stage3.Steps.S13ExamplesEarly
 import Fe.Sonatina.Stage3.Steps.S13ExamplesEarlyWETH9
 import Fe.Sonatina.Stage3.Steps.S13ExamplesEarlyIdentity
@@ -149,7 +153,7 @@ steps, the plug-in shape of `obj_lower`'s checker `checkObjLowerOf_sound`, and o
 it), `slice3f_sound`, `slice3f_deploy_code` and `slice3f_globalsRead` (instantiated for StorageOther, the one `-O0` sidecar whose
 every pass is empty, and, with `obj_lower` checked by `ObjLower.checkUpdate` in the frame, FeConstant, FeERC20 and WETH9, and, with `obj_byval_abi` checked by `ObjByval.checkUpdate`, MultiToken, and, with `const_data` checked by `ConstData.check`, FieldProj:
 `refines_bin_ir`, `deploy_code_bin_ir`, `globalsRead_ir`, the bytes the compiler wrote to the object the module of its `ir`
-denotes (and `refines_bin_ir_unoptimized`, `slice3f_sound_unoptimized`: against the module of `ir_unoptimized`, which is `ir` at `-O0`: `Select.moduleOfUnoptimized_eq`); `Early.Front.checkObjLower_sound` is `checkObjLowerOf_sound` at `ObjLower.checkUpdate_sound`), and the pruning step's `Prune.checkUpdate_sound` (with `Prune.addFuncs_refines`), and the
+denotes (and `refines_bin_ir_unoptimized`, `slice3f_sound_unoptimized`: against the module of `ir_unoptimized`, which is `ir` at `-O0`: `Select.moduleOfUnoptimized_eq`), and the same three at `-O1` for FeERC20 and WETH9 as corpus v21 builds them (`O1Examples`), where `ir` is the module optimizer's output; `Early.Front.checkObjLower_sound` is `checkObjLowerOf_sound` at `ObjLower.checkUpdate_sound`), and the pruning step's `Prune.checkUpdate_sound` (with `Prune.addFuncs_refines`), and the
 instances `refines_bin_early`, `deploy_code_bin_early` and `globalsRead_early` for FeConstant, FeERC20, WETH9
 and Identity (the bytes to the IR just after `evm_legalize`); Stage 3's `embedsGlobals_read` and its parts `globalsRead_of_embeds`,
 `embedsGlobalsAt_read` and `globalsRead_window` (and, from `placeCheck`, which has `embedsGlobals`,
@@ -785,6 +789,12 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.S13.Examples.FieldProj.deploy_code_bin_ir,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.FieldProj.globalsRead_ir,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.FieldProj.refines_bin_ir_unoptimized,
+          ``Fe.Sonatina.Stage3.Place.O1Examples.FeERC20.refines_bin_ir,
+          ``Fe.Sonatina.Stage3.Place.O1Examples.FeERC20.deploy_code_bin_ir,
+          ``Fe.Sonatina.Stage3.Place.O1Examples.FeERC20.globalsRead_ir,
+          ``Fe.Sonatina.Stage3.Place.O1Examples.WETH9.refines_bin_ir,
+          ``Fe.Sonatina.Stage3.Place.O1Examples.WETH9.deploy_code_bin_ir,
+          ``Fe.Sonatina.Stage3.Place.O1Examples.WETH9.globalsRead_ir,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.refines_bin_early,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.deploy_code_bin_early,
           ``Fe.Sonatina.Stage3.Place.S13.Examples.FeConstant.globalsRead_early,
