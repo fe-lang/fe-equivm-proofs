@@ -10,8 +10,8 @@ that has made it.  Both are facts of reachable states, not of every state the in
 and the frame relation `EnvRel` admit: a value that `EnvRel` relates may be a pointer though
 its statement only makes integers, and a value of `M_t` may be live, and bound, at the site (in a
 block no run reaches; session 6, `place/s6/t/fix-cex*.lean`).  `FixInv` states them of H's
-environment at a point of `f`, so that the simulation carries them (`FnOk.qEntry/qStep/qEdge`)
-to the site (`FixK`):
+environment at a point of `f`, so that the simulation carries them
+(`FnOkSp.qEntry/qStep/qEdge`) to the site (`FixKSp`):
 
 - every bound integer operand is an integer;
 - per site: if its result is bound, the point is after the site (in the reach set of the site's

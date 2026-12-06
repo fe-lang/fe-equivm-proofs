@@ -46,12 +46,14 @@ theorem inv_shrink {S : SecFacts} {hst : H.State} {w : World} {g : Ghost}
 /-! ## What the reserve and the protected words need -/
 
 /-- The words a function's callers protect are above `0x60` and below the heap floor, they miss
-    its footprint, and no live block of the ghost meets them. -/
+    its footprint, and no live block of the ghost meets them; there are some only in a section with
+    a spill reserve (they are words of a caller's reserve). -/
 structure InhOk (S : SecFacts) (fpf : List Range) (inh : List Nat) (g : Ghost)
     (hst : H.State) : Prop where
   inh_lo : ∀ x ∈ inh, 0x60 ≤ x ∧ (S.hasHeap = true → x + 32 ≤ S.e)
   inh_fp : ∀ x ∈ inh, ∀ r ∈ fpf, r.2 ≤ x ∨ x + 32 ≤ r.1
   inh_live : ∀ x ∈ inh, ∀ b, g.live b → Disj (x, x + 32) (g.rg hst b)
+  inh_spills : inh ≠ [] → S.spills = true
 
 /-- The protected words, and no live block meets the function's reserve `Res`. -/
 structure ProtOk (S : SecFacts) (fpf Res : List Range) (inh : List Nat) (g : Ghost)
@@ -59,9 +61,18 @@ structure ProtOk (S : SecFacts) (fpf Res : List Range) (inh : List Nat) (g : Gho
   res_live : ∀ r ∈ Res, ∀ b, g.live b → Disj r (g.rg hst b)
 
 /-- The facts of the checks about a reserve: it is above `0x60`, and below the heap floor if
-    there is a heap (rule S9). -/
-def ResOk (S : SecFacts) (Res : List Range) : Prop :=
-  ∀ r ∈ Res, 0x60 ≤ r.1 ∧ (S.hasHeap = true → r.2 ≤ S.e)
+    there is a heap (rule S9); it is nonempty only in a section with a spill reserve. -/
+structure ResOk (S : SecFacts) (Res : List Range) : Prop where
+  lo : ∀ r ∈ Res, 0x60 ≤ r.1 ∧ (S.hasHeap = true → r.2 ≤ S.e)
+  spills : Res ≠ [] → S.spills = true
+
+/-- In a section without a spill reserve, the reserve and the protected words are empty. -/
+theorem ProtOk.nil {S : SecFacts} {fpf Res : List Range} {inh : List Nat} {g : Ghost}
+    {hst : H.State} (hP : ProtOk S fpf Res inh g hst) (hRs : ResOk S Res) (hs : S.spills = false) :
+    inh = [] ∧ Res = [] := by
+  refine ⟨?_, ?_⟩
+  · by_contra h; rw [hP.inh_spills h] at hs; cases hs
+  · by_contra h; rw [hRs.spills h] at hs; cases hs
 
 /-- A heap block misses the reserve and the protected words. -/
 theorem heap_disj {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} (hI : Inv S hst w g)
@@ -141,10 +152,11 @@ theorem protOk_gCall {S : SecFacts} {hst : H.State} {w : World} {g : Ghost} {fp 
     ProtOk S fp Res inh (gCall fp g hst) hst where
   inh_lo := hP.inh_lo
   inh_fp := hP.inh_fp
+  inh_spills := hP.inh_spills
   inh_live x hx b hb := hP.inh_live x hx b hb.1
   res_live r hr b hb := by
     rcases hb.2 with hh | hh
-    · exact heap_disj hI hh (hRs r hr).2
+    · exact heap_disj hI hh (hRs.lo r hr).2
     · exact hh r (hRfp r hr)
 
 theorem gRet_inv {S : SecFacts} {hst hst' : H.State} {w' : World} {g g' : Ghost}
@@ -174,6 +186,7 @@ theorem protOk_step {S : SecFacts} {F : Frame} {fpf Res : List Range} {inh : Lis
     (hRs : ResOk S Res) : ProtOk S fpf Res inh g' hst' where
   inh_lo := hP.inh_lo
   inh_fp := hP.inh_fp
+  inh_spills := hP.inh_spills
   inh_live x hx b hb := by
     by_cases hg : g.live b
     · rw [hle.rg (hI.live_lt b hg)]; exact hP.inh_live x hx b hg
@@ -186,7 +199,7 @@ theorem protOk_step {S : SecFacts} {F : Frame} {fpf Res : List Range} {inh : Lis
     by_cases hg : g.live b
     · rw [hle.rg (hI.live_lt b hg)]; exact hP.res_live r hr b hg
     · rcases hnew b hb hg with hh | ⟨s, rr, hs, hw⟩
-      · exact heap_disj hI' hh (hRs r hr).2
+      · exact heap_disj hI' hh (hRs.lo r hr).2
       · exact ((hRn s rr hs).2 r hr).of_sub hw
 
 /-- The caller's protection after a call, from the ghost the callee returns, shrunk. -/
@@ -197,13 +210,14 @@ theorem protOk_ret {S : SecFacts} {fpf Res : List Range} {inh : List Nat} {g g�
     (hRs : ResOk S Res) : ProtOk S fpf Res inh g₂ hst' where
   inh_lo := hP.inh_lo
   inh_fp := hP.inh_fp
+  inh_spills := hP.inh_spills
   inh_live x hx b hb := by
     rcases hsh b hb with hh | ⟨hlt, hg⟩
     · exact heap_disj hI₂ hh (fun hs' => (hP.inh_lo x hx).2 hs')
     · rw [hle.rg hlt]; exact hP.inh_live x hx b hg
   res_live r hr b hb := by
     rcases hsh b hb with hh | ⟨hlt, hg⟩
-    · exact heap_disj hI₂ hh (hRs r hr).2
+    · exact heap_disj hI₂ hh (hRs.lo r hr).2
     · rw [hle.rg hlt]; exact hP.res_live r hr b hg
 
 end Fe.Sonatina.Stage3.Place

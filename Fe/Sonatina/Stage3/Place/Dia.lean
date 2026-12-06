@@ -7,8 +7,8 @@ The dynamic `evm_mload_bytes` and the heap base clamp end the block their templa
 with a branch whose arms meet in a join; the template ends with the join's phis and the
 statements the join's body starts with.  `DiaOk` is what such a pattern lemma gives, for a frame
 and the live sets before and after the statement: the shape of the diamond, and that every run
-of it (`diaRun`) from related states ends as H's step does.  It is `DiaK` of the function
-(`DiaOk.diaK`).
+of it (`diaRun`) from related states ends as H's step does.  It gives `DiaKSp` of the function
+(`diaKsp_of`).
 -/
 
 namespace Fe.Sonatina.Stage3.Place
@@ -27,14 +27,5 @@ def DiaOk (P : HSection) (I : Fe.EVM.Env) (cM : Ctx) (S : SecFacts) (F : Frame) 
     ∀ O g hst w envH envM, Inv S hst w g → EnvRel S.z F g hst envH envM L →
       ∀ r, (diaRun cM O c.mf mb ms cv t₁ t₂ mb' jb pre₂ envM).exec I w = some r →
         StepOk P I S F g hst w envH s L' r
-
-theorem DiaOk.diaK {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts}
-    {CP : Oracle → Prop} {fn : Fn} {b : HBlock} {i : Nat} {s : HStmt} {mb : Nat}
-    {ms : List Stmt} {mb' : Nat} {ms' : List Stmt}
-    (h : DiaOk P I cM S fn.F fn.c s mb ms mb' ms' (fn.live b i) (fn.live b (i + 1))) :
-    DiaK P I cM S CP fn b i s mb ms mb' ms' := by
-  obtain ⟨mblk, cv, t₁, t₂, jb, pre₂, h1, h2, h3, h4, h5, h6⟩ := h
-  exact ⟨mblk, cv, t₁, t₂, jb, pre₂, h1, h2, h3, h4, h5,
-    fun O _ g hst w envH envM hI hE _ r hr => h6 O g hst w envH envM hI hE r hr⟩
 
 end Fe.Sonatina.Stage3.Place

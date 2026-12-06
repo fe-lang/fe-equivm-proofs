@@ -54,6 +54,9 @@ structure SecFacts where
   F0 : Nat
   /-- No malloc of the section bumps the free pointer, so there is no heap block. -/
   nobump : Bool
+  /-- Some function of the section has a spill reserve: only then is a reserve nonempty, or a
+      word protected across a call (`ResOk`, `InhOk`). -/
+  spills : Bool
 
 /-- The ghost state of the simulation. -/
 structure Ghost where
