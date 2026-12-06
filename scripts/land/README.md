@@ -58,6 +58,12 @@ A stage runs when the diff touches its paths (the table `LAND_STAGE_*` in `confi
 - `machine`: `scripts/MachineSteps.lean` validation and `scripts/PlaceCheckCount.lean` over the three roots
   (`runmachine.sh`), compared byte for byte with the base's outputs; any difference is a HOLD.
 
+Durations on lindog with the heavy lock free (measured 2026-12-05): a static HOLD 5 s; a doc-only landing 30 s (the
+build is a no-op) to 5 min (the worktree was last built at another tree); `lake build` after a source change up to
+15 min; the PassTable stage 33 min; the machine stage 2 min per side.  A landing that needs a baseline runs the base
+phase first (build plus stage), so the first landing on a new `chain` tip takes the sum.  A landing waits for the
+heavy lock behind other agents' builds (10 min in one test).
+
 To add a stage: give it a path regular expression `LAND_STAGE_<NAME>` in `config.sh` (and export it), write a
 runner `run<name>.sh WORKTREE OUTDIR` like `runmachine.sh` (up to `LAND_STREAMS` parallel jobs, per job
 `.out`, `.err`, `.rc`, and a done marker), then add the stage to `STAGES`, `healthy`, `verdict_of` and the
