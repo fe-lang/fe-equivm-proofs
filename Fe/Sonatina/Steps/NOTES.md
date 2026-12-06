@@ -959,8 +959,9 @@ checks, the facts and the invariants they list are unchanged.  `BState` moved to
   form.
 - `FuncRef.refl` (`Validate.lean`), which `validate_sound` uses, is proved by `runBlocksO`'s
   fixpoint induction in place.
-- `spillKinds` holds all thirteen kinds, so `spillKindsOk` holds of every record; it is still a
-  conjunct of `spillLinkSec`.
+- All thirteen kinds have a `StepSp` (`stepSp_all`): `validate_execSp` and
+  `spilled_section_implements` take no hypothesis on the kinds of the record, and `spillLinkSec`
+  has no conjunct for them.
 
 ## Review 6 (phase 1) findings taken up in phase 2
 
