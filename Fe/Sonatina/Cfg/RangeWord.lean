@@ -854,9 +854,8 @@ theorem hintOkW_pred {f : HFunc} {R : Hint} (h : hintOkW f R = true) {blk p : HB
     integer claims. -/
 theorem hintOkW_nil {T : Transfer} {f : HFunc} {R : Hint} (h : hintOkT T f R = true) : hintOkW f [] = true := by
   refine List.all_eq_true.mpr fun blk hb => ?_
-  have := (List.all_eq_true.mp h) blk hb
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at this
-  simp [Hint.get, Facts.impliesIv, this.1.2]
+  have := hintOkT_nodup h hb
+  simp [Steps.NatMap.find?_ofList, Facts.impliesIv, this]
 
 /-- The claims about the words of `f`, found as the integer ones are (`deriveHintT`: the record-free claims met with those seeded by the
     record, so that the record only adds), and checked (`hintOkW`); the empty hint if the result is not inductive (`hintOkW_nil`).

@@ -209,11 +209,13 @@ def maskOk (T : Transfer) (f : HFunc) (R RW : Hint) (b : HBlock) (k xd m : Nat) 
     final alias `t`, and both are in scope at that statement (`useOk` holds of an immediate); or `v` is the fold of a statement
     of `f` to the immediate `t`; or `v` is a comparison of `f` that the claims `R` before it decide (`decidedBy`), and `t` is the
     constant of the decision.  The kinds are tried in this order (the statement of a kind is none of the others', but a
-    comparison of two immediates is a fold and a decided comparison). -/
-def entryOk (T : Transfer) (f : HFunc) (R RW : Hint) (L : List (Nat × Operand)) (v : Nat) (t : Operand) : Bool :=
+    comparison of two immediates is a fold and a decided comparison).  `D` and `dom` are `f`'s definitions and dominator tree, which
+    `aliasWf` computes once for all the entries. -/
+def entryOk (T : Transfer) (f : HFunc) (D : Steps.NatMap Steps.Def) (dom : Steps.DomTree) (R RW : Hint) (L : List (Nat × Operand))
+    (v : Nat) (t : Operand) : Bool :=
   f.blocks.any fun b => b.body.zipIdx.any fun p =>
     let ok (xd : Nat) : Bool := (t == .var xd || L.lookup xd == some t) &&
-      useOk (Steps.defsOf f.skel) f.dom b.id p.2 t && useOk (Steps.defsOf f.skel) f.dom b.id p.2 (.var xd)
+      useOk D dom b.id p.2 t && useOk D dom b.id p.2 (.var xd)
     match identityOf p.1 with
     | some (v', xd) => v' == v && ok xd
     | none => match fitIdOf p.1 with
@@ -230,7 +232,9 @@ def entryOk (T : Transfer) (f : HFunc) (R RW : Hint) (L : List (Nat × Operand))
                   | none => false)
 
 def aliasWf (T : Transfer) (f : HFunc) (R RW : Hint) (L : List (Nat × Operand)) : Bool :=
-  L.all fun p => entryOk T f R RW L p.1 p.2
+  let D := Steps.defsOf f.skel
+  let dom := f.dom
+  L.all fun p => entryOk T f D dom R RW L p.1 p.2
 
 /-! ## What the check gives -/
 
@@ -281,7 +285,7 @@ theorem wf_of_aliasWf {T : Transfer} {f : HFunc} {R RW : Hint} (hP : hPre f = tr
     (h : aliasWf T f R RW L = true) : WfW T f R RW L := by
   intro v t hl
   have hm := Steps.mem_of_lookup hl
-  have he : entryOk T f R RW L v t = true := by
+  have he : entryOk T f (Steps.defsOf f.skel) f.dom R RW L v t = true := by
     unfold aliasWf at h
     exact List.all_eq_true.mp h (v, t) hm
   unfold entryOk at he
@@ -615,7 +619,9 @@ theorem checkFunc_sound {codeFits : Bool} {structs : List (String × List Ty)} {
 /-- Why an entry of `L` is refused (a diagnostic): the statement `v = ...` that defines it, and for an alias `x` that is a value,
     what the claims say of `x` there and how `x` is defined; for an immediate, the constant. -/
 def whyEntry (T : Transfer) (f : HFunc) (R RW : Hint) (L : List (Nat × Operand)) : Option String :=
-  (L.find? fun p => !entryOk T f R RW L p.1 p.2).bind fun (v, t) =>
+  let D := Steps.defsOf f.skel
+  let dom := f.dom
+  (L.find? fun p => !entryOk T f D dom R RW L p.1 p.2).bind fun (v, t) =>
     f.blocks.findSome? fun b => b.body.zipIdx.findSome? fun (s, k) =>
       if s.dsts.map (·.1) == [v] then
         let about : String := match t with

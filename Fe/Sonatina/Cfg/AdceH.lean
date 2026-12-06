@@ -391,13 +391,16 @@ def blockOk (structs : List (String × List Ty)) (globals : List HGlobal) (syms 
     mergeOk (fun φ => rmPhi structs decls φ && fresh φ.dst) b.phis b'.phis &&
     mergeOk (fun s => rmInstS structs globals syms decls s && s.dsts.all fun d => fresh d.1) b.body b'.body
 
-/-- `f'` is `f` with dead statements and phis removed, and dead `sym_addr`s of the symbols `syms`. -/
+/-- `f'` is `f` with dead statements and phis removed, and dead `sym_addr`s of the symbols `syms`.  The declarations of `f` and the
+    ids of `f'` are computed once, not per block. -/
 def checkFuncS (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
     (f f' : HFunc) : Bool :=
+  let decls := f.decls
+  let ids := f'.ids
   hPre f && f'.name == f.name && decide (f'.params = f.params) && decide (f'.rets = f.rets) &&
     f'.blocks.length == f.blocks.length &&
     (f'.blocks.zip f.blocks).all fun p =>
-      blockOk structs globals syms f.decls (fun x => !f'.ids.contains x) p.2 p.1
+      blockOk structs globals syms decls (fun x => !ids.contains x) p.2 p.1
 
 /-- `f'` is `f` with dead statements and phis removed: no symbol is known to the check. -/
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
@@ -477,8 +480,10 @@ def whyFuncS (structs : List (String × List Ty)) (globals : List HGlobal) (syms
     | none =>
       if f'.blocks.length != f.blocks.length then
         some "the block lists differ in length (a pass that removes blocks is not this check)"
-      else (f'.blocks.zip f.blocks).findSome? fun p =>
-        whyBlock structs globals syms f.decls (fun x => !f'.ids.contains x) p.2 p.1
+      else
+        let decls := f.decls
+        let ids := f'.ids
+        (f'.blocks.zip f.blocks).findSome? fun p => whyBlock structs globals syms decls (fun x => !ids.contains x) p.2 p.1
 
 /-- Why `checkFunc` rejects the pair, if it does. -/
 def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Option String :=
