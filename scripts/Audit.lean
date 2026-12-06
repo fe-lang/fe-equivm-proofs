@@ -331,6 +331,7 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.SccpAlias.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.SccpAlias.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.SccpAlias.Kernel.tested_funcSim,
+          ``Fe.Sonatina.Stage3.Place.SccpAlias.Kernel.kec_funcSim,
           ``Fe.Sonatina.Cfg.AdceH.checkFuncS_sound,
           ``Fe.Sonatina.Cfg.AdceH.declared_symbols,
           ``Fe.Sonatina.Cfg.RenameDef.renameFunc_sim,

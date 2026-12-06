@@ -145,7 +145,8 @@ theorem AliasRule.not_call {g : String} {as : List Operand} (hsi : s.inst = .bas
   rintro (h | h | h)
   · obtain ⟨w, n, hf, -⟩ := foldR_eq h
     rw [foldA_eq_none (fun op a b h => by rw [hsi] at h; cases h) (fun op a b h => by rw [hsi] at h; cases h)
-      (fun a h => by rw [hsi] at h; cases h) (fun op a ty h => by rw [hsi] at h; cases h)] at hf
+      (fun a h => by rw [hsi] at h; cases h) (fun op a ty h => by rw [hsi] at h; cases h)
+      (fun ws h => by rw [hsi] at h; cases h)] at hf
     cases hf
   · obtain ⟨t, op, a, b, hse, -⟩ := identR_eq h
     rw [hse] at hsi
