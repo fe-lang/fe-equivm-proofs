@@ -196,6 +196,7 @@ Fe.Sonatina.H.Object.deploy_noPanic: [Classical.choice, Quot.sound, propext] + 0
 Fe.Sonatina.H.Object.runtime_noPanic: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.RefinesDeployH.mono: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.RefinesDeployH.of_frame: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.H.RefinesOnH.exact: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.RefinesOnH.of_frame: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.State.loadTy_fitsIn: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.State.loadTy_of_cells: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -686,6 +687,7 @@ Fe.Sonatina.Stage3.Place.slice3f_globalsRead: [Classical.choice, Quot.sound, pro
 Fe.Sonatina.Stage3.Place.slice3f_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.slice3g_deploy_code: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.slice3g_globalsRead: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.slice3g_runtime_exact: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.slice3g_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.spilled_section_implements: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Steps.Schemas.gvnPrune_stepSound: [Classical.choice, Quot.sound, propext] + 0 native_decide

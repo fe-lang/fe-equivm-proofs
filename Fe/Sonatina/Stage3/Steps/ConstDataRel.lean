@@ -288,3 +288,30 @@ theorem encodeConstWords_zero (structs : List (String × List Ty)) :
     | _ => cases init <;> simp [encodeConstWords] at h
 
 end Fe.Sonatina.Stage3.Place.ConstData
+
+namespace Fe.Sonatina
+
+/-- The bytes of a sidecar the byte checker accepts fit a word: `evm_code_size` is the size, with no wrap
+    (`slice3g_runtime_exact` takes the runtime bytes' bound from it, for `RefinesOnH.exact`). -/
+theorem Check.checkSpills_code_lt {s : Sidecar} (hc : Check.checkSpills s = true) :
+    (s.code "runtime").size < 2 ^ 256 ∧ (s.code "init").size < 2 ^ 256 := by
+  obtain ⟨hall, hinit, hrun⟩ := Check.checkWith_ok (Check.checkSpills_checkWith hc)
+  have key : ∀ name, ((Check.entries s).lookup name).isSome = true → (s.code name).size < 2 ^ 256 := by
+    intro name hsome
+    obtain ⟨e, he⟩ := Option.isSome_iff_exists.mp hsome
+    have hmem : (name, e) ∈ Check.entries s := mem_of_lookup he
+    have hent := hall (name, e) hmem
+    unfold Check.checkEntry at hent
+    cases hs : s.section? name with
+    | none => simp [hs] at hent
+    | some code =>
+      simp only [hs] at hent
+      cases hcs : Check.checkSection code e (s.spillPlan name) with
+      | error err => simp [hcs] at hent
+      | ok u =>
+        obtain ⟨-, -, hlt, -⟩ := Check.checkSection_ok hcs
+        simp only [Sidecar.code, hs, Option.map_some, Option.getD_some]
+        exact hlt
+  exact ⟨key "runtime" hrun, key "init" hinit⟩
+
+end Fe.Sonatina

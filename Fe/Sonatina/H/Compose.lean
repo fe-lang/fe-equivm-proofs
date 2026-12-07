@@ -16,10 +16,12 @@ bytes: a constructor may append immutable fields after them, which the runtime r
 the IR right after lowering, under the real feed) with Stage 3 (that model implements the handover
 object under H, `ImplementsDeployH`), for any model, runtime bytes and arguments.  The design's
 `RefinesDeployH` has no `validArgs`; this one takes it, as `RefinesDeployFut` does, so that the
-composition holds for any; the design's form is `validArgs := fun _ => True`.  `RefinesDeployH` and `ImplementsDeployH` are
-stated on the calls `admits` holds of, as `RefinesOnH` and `ImplementsH` are: Slice 1 needs
-`CalldataFits` for deployments too, as machine lowering's `memzero` copies from calldata at
-`calldatasize` (review 25, C3); `RefinesDeployFut` holds on every call, so it composes for any.
+composition holds for any; the design's form is `validArgs := fun _ => True`.  `RefinesDeployH`
+and `ImplementsDeployH` are stated on the calls `admits` holds of, as `RefinesOnH` and
+`ImplementsH` are: Slice 1 needs `CalldataFits` for deployments too, as machine lowering's
+`memzero` copies from calldata at `calldatasize` (review 25, C3); `RefinesDeployFut` holds on
+every call, so it composes for any.  `RefinesOnH.exact` is `RefinesOnH` on calls of exactly the
+runtime bytes, when they are shorter than `2 ^ 256` bytes.
 `stage3_sound` and `o0_sound` are not stated: they need Stage 3's checker.
 -/
 
@@ -43,6 +45,13 @@ def RefinesOnH (p : Profile) (code : ByteArray) (h : Object) (admits : Execution
     Prop :=
   ∀ σ σ₀ g A I tail, I.code = code ++ tail → I.code.size < 2 ^ 256 → OwnerExists σ I → admits I →
     RefinesForH p h σ σ₀ g A I
+
+/-- `RefinesOnH` on every call of exactly `code`, when `code` is shorter than `2 ^ 256` bytes. -/
+theorem RefinesOnH.exact {p : Profile} {code : ByteArray} {h : Object} {admits : ExecutionEnv → Prop}
+    (hb : RefinesOnH p code h admits) (hs : code.size < 2 ^ 256) :
+    ∀ σ σ₀ g A I, I.code = code → OwnerExists σ I → admits I → RefinesForH p h σ σ₀ g A I := by
+  intro σ σ₀ g A I hc ho ha
+  exact hb σ σ₀ g A I .empty (by rw [hc, ByteArray.append_empty]) (by rw [hc]; exact hs) ho ha
 
 /-- The creation bytes refine the handover object's constructor on every deployment with
     arguments `validArgs` holds of (§7.4, with `validArgs` as `RefinesDeployFut` has it) that
