@@ -5,7 +5,7 @@ import Fe.Sonatina.Stage3.Place.Deploy
 
 In H, `sym_addr $g` and `sym_size $g` give the offset and size the section's symbol table has for
 `$g`, and `evm_code_copy` and `evm_code_load` read the running code, `I.code`: in `RefinesOnH` and
-`RefinesDeployH` the code the theorem is about (`s.code "runtime"`; `s.code "init" ++ args`).
+`RefinesDeployH` the code the theorem is about (`s.code "runtime"` and what follows it; `s.code "init" ++ args`).
 Nothing in `slice1_sound` ties those bytes to the global's declared initializer (the vault note
 "The proof chain does not cover constant global data"): a fault in the data section would pass every
 check, because H and the EVM read the same bytes.  This file adds the check and the lemma, without

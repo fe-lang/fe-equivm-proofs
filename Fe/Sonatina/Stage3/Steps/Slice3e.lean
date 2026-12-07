@@ -12,8 +12,8 @@ texts, the functions of the section right after its selection, and its declarati
 checks it when every step is read: `S13.checkFuncsOf`, `S13.checkFrontEnd`).  `Early.Front.check f (d.before (…)) = true`
 accepts the thirteen when each step's checker does: the checkers of the constref group, `ConstData.check` for `const_data`,
 `ObjByval.checkUpdate` for `obj_byval_abi`, `ObjLower.checkUpdate` for `obj_lower` and the empty one for the rest (a pass
-that listed a function is refused).  `slice3e_sound` is `slice3d_sound` with that hypothesis (the runtime bytes' size, which
-`ConstData.check_sound` asks, comes from `checkSpills`); `slice3c_*`, `slice3d_*` and their capstones are unchanged.
+that listed a function is refused).  `slice3e_sound` is `slice3d_sound` with that hypothesis (the code size below `2 ^ 256`, which
+`ConstData.check_sound` asks, is `RefinesOnH`'s); `slice3c_*`, `slice3d_*` and their capstones are unchanged.
 -/
 
 namespace Fe.Sonatina.Stage3.Place
@@ -36,7 +36,7 @@ theorem slice3e_sound {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec
       RefinesDeployH .P1 (s.code "init") (f.before (d.before (e.before (m.before (r.before h)))))
         (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) := by
   obtain ⟨hR, hD⟩ := slice3d_sound hv hc hp he hpre hmem hearly hhead
-  have hm := Early.Front.check_sound (s.code "runtime") (s.code "init") (Fe.Sonatina.Check.checkSpills_code_lt hc).1 hfront
+  have hm := Early.Front.check_sound (s.code "runtime") (s.code "init") hfront
     (slice3d_globalsRead (m := m) (r := r) (e := e) (d := d) hp he hhead)
   exact ⟨hR.of_frame hm, hD.of_frame hm⟩
 
@@ -60,7 +60,7 @@ theorem slice3e_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : M
         (f.before (d.before (e.before (m.before (r.before h))))).Deploy args I (World.init σ A feed) .exhausted) := by
   rcases slice3d_deploy_code hv hc hp hd he hpre hmem hearly hhead hI ho hperm hcf hcs hx with hcode | ⟨feed, hreal, hex⟩
   · exact .inl hcode
-  · exact .inr ⟨feed, hreal, (Early.Front.check_sound (s.code "runtime") (s.code "init") (Fe.Sonatina.Check.checkSpills_code_lt hc).1 hfront
+  · exact .inr ⟨feed, hreal, (Early.Front.check_sound (s.code "runtime") (s.code "init") hfront
     (slice3d_globalsRead (m := m) (r := r) (e := e) (d := d) hp he hhead)).deploy_excuse hI hcf hcs hex⟩
 
 /-- The code reads each global of `h'`'s sections at its symbol, so it does those of the object just before

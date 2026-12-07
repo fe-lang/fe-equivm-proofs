@@ -116,7 +116,7 @@ import Fe.Sonatina.Stage3.Steps.Slice3g
 `StepKind.proved_sound`, each step kind's `…_stepSound`, the known-bits invariant `kb_reaches`
 and `kb_point`, and the handover semantics' `runH_sound`, `runRuntime_sound`,
 `runDeploy_sound`, `message_eq_core`, `createWith_eq_core`, and its composition with the real feed's
-refinement, `Fe.EVM.RefinesOnFut.toH`, `Fe.EVM.RefinesDeployFut.toH`; Stage 3 Slice 1's
+refinement, `Fe.EVM.RefinesDeployFut.toH`; Stage 3 Slice 1's
 `place_lower_sound`, `place_sidecar_sound` and `slice1_sound`, with the deployed code
 `slice1_deploy_runtime` and `slice1_deploy_code` (which take `Check.checkSpills`, so cover sidecars with memory
 spills), the spill route's links, S-1 `spilled_run_execSp` (the instrumented run is an `ExecSp` run), S-2 `validate_execSp`
@@ -308,7 +308,7 @@ open Lean
         || last.startsWith "fe" && (has "Refines" || has "Keeps" || has "Solvent")
         || has "conserves")
       || (`Fe.Sonatina).isPrefixOf n && (machine.contains last || last.endsWith "_stepSound")
-      || [``Fe.EVM.RefinesOnFut.toH, ``Fe.EVM.RefinesDeployFut.toH,
+      || [``Fe.EVM.RefinesDeployFut.toH,
           ``Fe.Sonatina.Stage3.Place.S11a.checkFunc_sound,
           ``Fe.Sonatina.Stage3.Place.S11a.secCheck_sound,
           ``Fe.Sonatina.Stage3.Place.S11a.secCheckUpdate_sound,

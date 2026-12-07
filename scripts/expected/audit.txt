@@ -2,7 +2,6 @@ Ethereum.EVM.Invariant.LambdaCall.frame_calldataFits: [Classical.choice, Quot.so
 Ethereum.EVM.Invariant.LambdaCall.frame_codeFits: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Ethereum.EVM.Invariant.xiOk_initFits: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.EVM.RefinesDeployFut.toH: [Classical.choice, Quot.sound, propext] + 0 native_decide
-Fe.EVM.RefinesOnFut.toH: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceAlloc.FuncSim.trans_eq_inj: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceAlloc.FuncSim.trans_inj_eq: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceAlloc.Via.checkFunc_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide

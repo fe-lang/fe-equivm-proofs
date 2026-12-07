@@ -10,12 +10,13 @@ model: on every call the bytes run out of gas or of stack, or, under the call's 
 run of the handover IR is `ub` or `exhausted`, or ends as the bytes do.  The excuses hold under
 the real feed only (review 22, C1).
 
-`RefinesOnFut.toH` and `RefinesDeployFut.toH` compose the two halves: links 4 and 5 (the bytes
-refine a model of the IR right after lowering, under the real feed) with Stage 3 (that model
-implements the handover object under H, `ImplementsH`, `ImplementsDeployH`).  Both are stated
-for any model, runtime bytes and arguments.  The design's `RefinesDeployH` has no `validArgs`;
-this one takes it, as `RefinesDeployFut` does, so that the composition holds for any; the
-design's form is `validArgs := fun _ => True`.  `RefinesDeployH` and `ImplementsDeployH` are
+`RefinesOnH` speaks of every code that starts with the runtime bytes and is shorter than `2 ^ 256`
+bytes: a constructor may append immutable fields after them, which the runtime reads as code.
+`RefinesDeployFut.toH` composes the deployment halves: links 4 and 5 (the bytes refine a model of
+the IR right after lowering, under the real feed) with Stage 3 (that model implements the handover
+object under H, `ImplementsDeployH`), for any model, runtime bytes and arguments.  The design's
+`RefinesDeployH` has no `validArgs`; this one takes it, as `RefinesDeployFut` does, so that the
+composition holds for any; the design's form is `validArgs := fun _ => True`.  `RefinesDeployH` and `ImplementsDeployH` are
 stated on the calls `admits` holds of, as `RefinesOnH` and `ImplementsH` are: Slice 1 needs
 `CalldataFits` for deployments too, as machine lowering's `memzero` copies from calldata at
 `calldatasize` (review 25, C3); `RefinesDeployFut` holds on every call, so it composes for any.
@@ -35,11 +36,12 @@ def RefinesForH (p : Profile) (h : Object) (σ σ₀ : AccountMap) (g : UInt256)
     ∃ feed, RealFeed σ σ₀ g A I feed ∧ ∃ out, h.Runtime I (World.init σ A feed) out ∧
       (out = .ub ∨ out = .exhausted ∨ ∃ r, out = .ends r ∧ Agrees p (Ξ σ σ₀ g A I) (some r))
 
-/-- `RefinesForH` on every call of `code`, with no immutable fields after it, at an account that
-    exists, that `admits` holds of (§7.4). -/
+/-- `RefinesForH` on every call of a code that starts with `code`, whatever follows it (the
+    immutable fields a constructor appends), and that is shorter than `2 ^ 256` bytes, at an account
+    that exists, that `admits` holds of (§7.4). -/
 def RefinesOnH (p : Profile) (code : ByteArray) (h : Object) (admits : ExecutionEnv → Prop) :
     Prop :=
-  ∀ σ σ₀ g A I tail, I.code = code ++ tail → tail.size = 0 → OwnerExists σ I → admits I →
+  ∀ σ σ₀ g A I tail, I.code = code ++ tail → I.code.size < 2 ^ 256 → OwnerExists σ I → admits I →
     RefinesForH p h σ σ₀ g A I
 
 /-- The creation bytes refine the handover object's constructor on every deployment with
@@ -69,24 +71,6 @@ end Fe.Sonatina.H
 namespace Fe.EVM
 
 open Ethereum Ethereum.EVM Fe Fe.Sonatina.H
-
-/-- Links 4 and 5 composed with Stage 3 on calls: if the bytes refine the model `m` under each
-    call's real feed and `m` implements the handover object under H, the bytes refine the
-    handover object.  `himm`: `RefinesOnFut` asks `tail.size = m.immutables`, `RefinesOnH`
-    asks `tail.size = 0`. -/
-theorem RefinesOnFut.toH {p : Profile} {code : ByteArray} {m : ContractModel} {h : Object}
-    {admits : ExecutionEnv → Prop} (hb : RefinesOnFut p code m admits)
-    (hm : ImplementsH h m admits) (himm : m.immutables = 0) : RefinesOnH p code h admits := by
-  intro σ σ₀ g A I tail hc ht ho ha
-  rcases hb σ σ₀ g A I tail hc (himm ▸ ht) ho ha with hx | ⟨feed, hreal, hag⟩
-  · exact .inl hx
-  · -- `Agrees` excludes a diverging run (`Agrees p evm none = False`), so the machine run ends.
-    cases hrun : m.runtime.exec I (World.init σ A feed) with
-    | none => rw [hrun] at hag; exact hag.elim
-    | some r =>
-      rw [hrun] at hag
-      obtain ⟨out, hout, hmat⟩ := hm I σ A feed r ho ha hrun
-      exact .inr ⟨feed, hreal, out, hout, hmat.agrees hag⟩
 
 /-- Links 4 and 5 composed with Stage 3 on deployments, for any runtime bytes the model's
     result is put after, any arguments and any calls `admits` holds of. -/
